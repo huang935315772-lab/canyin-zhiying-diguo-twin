@@ -3427,6 +3427,7 @@ function loadJs(src) { return new Promise((res, rej) => { const s = document.cre
   try {
     await loadJs('vendor/pmtiles.js');
     await loadJs('vendor/maplibre-gl.js');
+    if (/\.github\.io$/.test(location.hostname)) window.__MAP_BASE__ = location.origin + location.pathname.replace(/[^/]*$/, '') + 'assets/';
     await loadJs('cityreal.js');
     CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: window.MOCK.stores.filter(s => s.city === '广州').map(s => s.name), rev: 253.7, score: 88 });
     CITYREAL.syncClock(gDay, gMin / 60);
