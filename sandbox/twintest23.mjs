@@ -1,0 +1,24 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 130)));
+await p.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(12000);
+const r = await p.evaluate(() => {
+  seedAppr();
+  const ct = APPR.find(a => a.amount === 8600000);
+  const inv = APPR.find(a => a.amount === 1160000);
+  return { ctLevels: ct.levels.map(l => l.role + ' ' + l.name + ':' + l.status), invLevels: inv.levels.map(l => l.role + ':' + l.status), heldTotal: Object.values(BUDGET_HELD).reduce((n, v) => n + v, 0) };
+});
+console.log(JSON.stringify(r));
+await p.evaluate(() => document.querySelectorAll('#rail button')[3].click());
+await p.waitForTimeout(1300);
+await p.evaluate(() => document.querySelectorAll('#sheetTabs button')[2].click());
+await p.waitForTimeout(1500);
+await p.screenshot({ path: '/tmp/ap-center.png', timeout: 60000 });
+await p.evaluate(() => { const el = document.getElementById('sheetBody'); el.scrollTop = 700; });
+await p.waitForTimeout(600);
+await p.screenshot({ path: '/tmp/ap-cards.png', timeout: 60000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 4)));
+await b.close();

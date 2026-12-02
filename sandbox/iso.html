@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset="utf-8">
+<script type="importmap">{ "imports": { "three": "http://127.0.0.1:8896/vendor/three.module.js", "three/addons/": "http://127.0.0.1:8896/vendor/addons/" } }</script>
+<body style="margin:0;background:#888">
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x999999);
+const cam = new THREE.PerspectiveCamera(40, 1, .1, 100); cam.position.set(2.6, 2.6, 2.6); cam.lookAt(0, .6, 0);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(500, 500);
+r.toneMapping = THREE.ACESFilmicToneMapping; document.body.appendChild(r.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 5, 2); scene.add(sun);
+const g = await new GLTFLoader().loadAsync('http://127.0.0.1:8896/assets/models/table_set.glb');
+g.scene.traverse(o => { if (o.isMesh) console.log(o.name, '| mat:', o.material.name, '| map:', !!o.material.map, '| uv:', !!o.geometry.attributes.uv, '| normal:', !!o.geometry.attributes.normal, '| verts:', o.geometry.attributes.position.count); });
+scene.add(g.scene);
+r.render(scene, cam);
+window.__done = true;
+</script>

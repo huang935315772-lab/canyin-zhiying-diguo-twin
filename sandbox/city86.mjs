@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(28000);
+console.log('badges@district:', await p.evaluate(() => document.querySelectorAll('.cr-poi').length));
+console.log('label layers:', JSON.stringify(await p.evaluate(() => { const m = window.CITYREAL._map(); return { pois: m.getLayoutProperty('labels-pois', 'visibility') || 'visible', civic: m.getLayoutProperty('labels-civic', 'visibility') || 'visible', placesFilter: JSON.stringify(m.getFilter('labels-places')).slice(0, 80) }; })));
+await p.evaluate(() => window.CITYREAL._map().flyTo({ center: [113.3245, 23.1195], zoom: 14.6, duration: 1200 }));
+await p.waitForTimeout(22000);
+console.log('badges@street:', await p.evaluate(() => document.querySelectorAll('.cr-poi').length));
+await p.screenshot({ path: '../ui-framework/fw45-badges-full.png', timeout: 90000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

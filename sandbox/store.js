@@ -1,0 +1,299 @@
+/* ================= 中央数据仓 GAME · 统一数据架构 =================
+ * 唯一数据源：时间 / 资金 / 门店 / 员工 / 部门 / 库存订单 / 审批 / 项目 /
+ * 跨部门登记表 / 生态 / 计划，状态只存在 GAME.state 里。
+ * 旧全局量（gDay、gMin、speed、GAME_CASH、GAME_LOAN、GAME_STORES、GAME_GZ_STORES、
+ * EMP、XFLOWS、APPR、BUDGET_HELD、XPROJ2、LIFE、XPROJ/XMEET/XREG/XARCH/XTASK/XWARN）
+ * 现在是 GAME 的代理：读与写都走 GAME.state，旧模块不用大改就能继续工作。
+ * MOCK.stores 与 BIZ.storesX 不再是两份门店表：wireBIZ() 把它们都接到
+ * GAME.state.stores.list 上（同一数组引用）；扩张完成时只写一次。
+ * 注意 68 与 8 的区别（原型固有设定，不改数值）：GAME.stores.total = 68 是
+ * 全公司门店数，GAME.stores.list 是 8 家详细档案（广州样本 + 新开店），
+ * GAME.stores.gz = 8 是广州门店数；三者由 GAME.mut.stores 统一维护。
+ * 派生指标只在 GAME.sel 里算（单一定：义，每次现算——旧模块会原地改对象字段
+ * 如薪资/负荷/编制，跨调用缓存会过期，故意不用；188 人 / 13 部门 / 十几家店
+ * 的量级下现算足够快，等写操作全部收敛到 GAME.mut 后再上缓存）。
+ * 写操作优先走 GAME.mut（校验 + 版本递增 + 事件）；直接写代理也会触发事件。
+ * 事件：GAME.on('money' | 'stores' | 'time' | 'employees' | 'depts' |
+ * 'inventory' | 'orders' | 'approvals' | 'projects' | 'cross' | 'eco', fn)，
+ * UI 订阅刷新，不再由各模块手动调 updateTopCounters。
+ * 注意：本文件只定义数据与规则，不含界面文案；架构术语只出现在注释里，不进界面。
+ */
+const GAME = (function () {
+  var handlers = {};
+  var version = 0;
+  var wiredBIZ = false;
+  var fbPlans = [];
+  var fbDepts = [];
+
+  var state = {
+    time: { day: 214, min: 630, speed: 1 },
+    money: { cash: 265700, loan: 1800000 },
+    stores: { total: 68, gz: 8, list: [] },
+    employees: { list: null, flows: [] },
+    depts: {
+      get list() { try { return (typeof DEPTS !== 'undefined' && DEPTS) ? DEPTS : fbDepts; } catch (e) { return fbDepts; } },
+      set list(v) { fbDepts = v || []; },
+    },
+    inventory: { items: null, orders: null, candidates: null },
+    approvals: { list: null, held: {} },
+    projects: { list: null },
+    get plans() { try { return (typeof PLANS !== 'undefined' && PLANS) ? PLANS : fbPlans; } catch (e) { return fbPlans; } },
+    set plans(v) { fbPlans = v || []; },
+    cross: { proj: null, meet: null, reg: null, arch: null, task: null, warn: null },
+    eco: { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 },
+  };
+
+  function bump() { version++; }
+  function emit(ev, payload) {
+    var list = handlers[ev];
+    if (!list || !list.length) return;
+    list.slice().forEach(function (fn) {
+      try { fn(payload); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[GAME] 事件处理失败 ' + ev, e); }
+    });
+  }
+  function on(ev, fn) { if (typeof fn !== 'function') return; (handlers[ev] = handlers[ev] || []).push(fn); }
+  function off(ev, fn) { var l = handlers[ev]; if (!l) return; var i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }
+
+  function pxGlobal(name, get, set) {
+    try { Object.defineProperty(globalThis, name, { configurable: true, enumerable: true, get: get, set: set }); } catch (e) { /* 已有同名词法绑定时跳过（不应发生：相关 let/const 声明已随迁移删除） */ }
+  }
+  function pxObj(obj, key, get, set) {
+    try { Object.defineProperty(obj, key, { configurable: true, enumerable: true, get: get, set: set }); } catch (e) { /* 忽略 */ }
+  }
+
+  /* ---------------- selectors：派生指标只在这里算 ---------------- */
+  var sel = {
+    day: function () { return state.time.day; },
+    min: function () { return state.time.min; },
+    dateStr: function () { var dt = new Date(2025, 0, 1 + (state.time.day - 1)); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); },
+    timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return '第 ' + state.time.day + ' 天 ' + hh + ':' + mm; },
+    cash: function () { return state.money.cash; },
+    loan: function () { return state.money.loan; },
+    heldTotal: function () { var h = state.approvals.held, n = 0; for (var k in h) n += h[k] || 0; return n; },
+    heldByDept: function (id) { return state.approvals.held[id] || 0; },
+    storeCount: function () { return state.stores.total; },
+    gzStoreCount: function () { return state.stores.gz; },
+    storeList: function () { return state.stores.list; },
+    storeById: function (id) { var l = state.stores.list; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; },
+    storeByCity: function (city) { return state.stores.list.filter(function (s) { return s.city === city; }); },
+    storeRevenueTotal: function () { return state.stores.list.reduce(function (n, s) { return n + (s.revenue || 0); }, 0); },
+    avgHealth: function () { var l = state.stores.list; if (!l.length) return 0; return Math.round(l.reduce(function (n, s) { return n + (s.health || 0); }, 0) / l.length); },
+    totalStaff: function () { var l = state.employees.list; return l ? l.length : 0; },
+    staffedByDept: function (id) { if (typeof deptStaffed === 'function') return deptStaffed(id); var l = state.employees.list, n = 0; if (l) for (var i = 0; i < l.length; i++) if (l[i].dept === id) n++; return n; },
+    laborCost: function () { if (typeof deptLaborCost === 'function') return state.depts.list.reduce(function (n, d) { return n + deptLaborCost(d); }, 0); var l = state.employees.list, n = 0; if (l) for (var i = 0; i < l.length; i++) n += l[i].salary || 0; return n; },
+    laborCostByDept: function (id) { var d = sel.dept(id); if (!d) return 0; if (typeof deptLaborCost === 'function') return deptLaborCost(d); var l = state.employees.list, n = 0; if (l) for (var i = 0; i < l.length; i++) if (l[i].dept === id) n += l[i].salary || 0; return n; },
+    avgAbility: function () { var l = state.employees.list; if (!l || !l.length) return 0; return Math.round(l.reduce(function (n, e) { return n + (e.ability || 0); }, 0) / l.length); },
+    avgWorkload: function () { var l = state.employees.list; if (!l || !l.length) return 0; return Math.round(l.reduce(function (n, e) { return n + (e.workload || 0); }, 0) / l.length); },
+    avgAttrition: function () { var ds = state.depts.list; if (!ds.length || typeof deptAttrition !== 'function') return 0; return +(ds.reduce(function (n, d) { return n + deptAttrition(d); }, 0) / ds.length).toFixed(1); },
+    highRiskStaff: function () { var l = state.employees.list; if (!l) return []; return l.filter(function (e) { return e.risk === '高'; }); },
+    dept: function (id) { var ds = state.depts.list; for (var i = 0; i < ds.length; i++) if (ds[i].id === id) return ds[i]; return null; },
+    deptEff: function (d) { if (typeof d === 'string') d = sel.dept(d); if (!d) return 0; if (typeof deptEffLive === 'function') return deptEffLive(d); return d.eff || 0; },
+    deptAttrition: function (d) { if (typeof d === 'string') d = sel.dept(d); if (!d) return 0; if (typeof deptAttrition === 'function') return deptAttrition(d); return 0; },
+    collab: function (a, b) { if (typeof collabScore === 'function') return collabScore(a, b); return a === b ? 100 : 80; },
+    collabIdx: function (d) { if (typeof d === 'string') d = sel.dept(d); if (!d) return 0; if (typeof deptCollabIdx === 'function') return deptCollabIdx(d); return 0; },
+    hcTotal: function () { return state.depts.list.reduce(function (n, d) { return n + (d.hc || 0); }, 0); },
+    invItems: function () { return state.inventory.items || []; },
+    lowStock: function () { return sel.invItems().filter(function (it) { return (it[3] || 99) < 2; }); },
+    orders: function () { return state.inventory.orders || []; },
+    pendingOrders: function () { return sel.orders().filter(function (o) { return o[4] === '待审批'; }); },
+    candidates: function () { return state.inventory.candidates || {}; },
+    pendingApprCount: function () { var l = state.approvals.list; if (l) return l.filter(function (a) { return a.status === '待审批'; }).length; if (typeof apprCount === 'function') return apprCount(); return 0; },
+    activePlans: function () { return state.plans.filter(function (p) { return p.status === 'active'; }); },
+    activeProjects: function () { var l = state.projects.list; if (!l) return []; return l.filter(function (p) { return p.st === '进行中'; }); },
+  };
+
+  /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
+  var mut = {
+    money: {
+      spend: function (amount, why) {
+        amount = Math.round(+amount || 0);
+        if (amount <= 0) return false;
+        if (state.money.cash < amount) return false;
+        state.money.cash -= amount;
+        bump(); emit('money', { type: 'spend', amount: amount, why: why || '', cash: state.money.cash, loan: state.money.loan });
+        return true;
+      },
+      earn: function (amount, why) {
+        amount = Math.round(+amount || 0);
+        if (amount <= 0) return false;
+        state.money.cash += amount;
+        bump(); emit('money', { type: 'earn', amount: amount, why: why || '', cash: state.money.cash, loan: state.money.loan });
+        return true;
+      },
+      borrow: function (amount) {
+        amount = Math.ceil((+amount || 0) / 10000) * 10000;
+        if (amount <= 0) return 0;
+        state.money.loan += amount; state.money.cash += amount;
+        bump(); emit('money', { type: 'borrow', amount: amount, cash: state.money.cash, loan: state.money.loan });
+        return amount;
+      },
+      repay: function (amount) {
+        amount = Math.round(+amount || 0);
+        var pay = Math.min(amount, state.money.cash, state.money.loan);
+        if (pay <= 0) return 0;
+        state.money.cash -= pay; state.money.loan -= pay;
+        bump(); emit('money', { type: 'repay', amount: pay, cash: state.money.cash, loan: state.money.loan });
+        return pay;
+      },
+    },
+    time: {
+      advanceDays: function (n) {
+        n = Math.round(+n || 0);
+        if (!n) return state.time.day;
+        state.time.day += n;
+        bump(); emit('time', { day: state.time.day, min: state.time.min });
+        return state.time.day;
+      },
+      advanceMinutes: function (m) {
+        m = +m || 0;
+        state.time.min += m;
+        while (state.time.min >= 1440) { state.time.min -= 1440; state.time.day++; }
+        while (state.time.min < 0) { state.time.min += 1440; state.time.day--; }
+        bump(); emit('time', { day: state.time.day, min: state.time.min });
+        return state.time.day;
+      },
+    },
+    stores: {
+      add: function (store) {
+        if (!state.stores.list) state.stores.list = [];
+        state.stores.list.push(store);
+        state.stores.total++;
+        if (store && store.city === '广州') state.stores.gz++;
+        bump(); emit('stores', { type: 'add', store: store, total: state.stores.total, gz: state.stores.gz });
+        return store;
+      },
+      addMany: function (list) {
+        if (!state.stores.list) state.stores.list = [];
+        var n = 0, gz = 0;
+        (list || []).forEach(function (s) { state.stores.list.push(s); n++; if (s && s.city === '广州') gz++; });
+        state.stores.total += n; state.stores.gz += gz;
+        bump(); emit('stores', { type: 'addMany', count: n, total: state.stores.total, gz: state.stores.gz });
+        return n;
+      },
+      setHealth: function (id, h) {
+        var s = sel.storeById(id);
+        if (!s) return false;
+        s.health = h;
+        bump(); emit('stores', { type: 'health', id: id, health: h });
+        return true;
+      },
+    },
+    employees: {
+      hire: function (deptId, posName, name, desc) {
+        if (typeof empHire !== 'function') return null;
+        var e = empHire(deptId, posName, name, desc);
+        bump(); emit('employees', { type: 'hire', emp: e, count: sel.totalStaff() });
+        return e;
+      },
+      leave: function (emp, reason) {
+        if (!emp || typeof empLeave !== 'function') return false;
+        empLeave(emp, reason);
+        bump(); emit('employees', { type: 'leave', emp: emp, count: sel.totalStaff() });
+        return true;
+      },
+      raise: function (emp, amount) {
+        if (!emp) return false;
+        amount = Math.round(+amount || 0);
+        emp.salary = (emp.salary || 0) + amount;
+        emp.risk = '低';
+        bump(); emit('employees', { type: 'raise', emp: emp, amount: amount });
+        return true;
+      },
+      transfer: function (emp, deptId) {
+        if (!emp || !sel.dept(deptId)) return false;
+        var old = sel.dept(emp.dept);
+        emp.dept = deptId;
+        if (old) old._x = null;
+        var d = sel.dept(deptId); if (d) d._x = null;
+        bump(); emit('employees', { type: 'transfer', emp: emp, dept: deptId });
+        return true;
+      },
+    },
+    depts: {
+      expand: function (deptId, n) {
+        var d = sel.dept(deptId);
+        if (!d) return false;
+        n = Math.round(+n || 0);
+        if (n <= 0) return false;
+        var oc = d.cap || d.hc;
+        d.hc += n; d.cap = oc + n; d._x = null;
+        bump(); emit('depts', { type: 'expand', dept: deptId, n: n, hc: d.hc });
+        return true;
+      },
+      shrink: function (deptId, n) {
+        var d = sel.dept(deptId);
+        if (!d) return false;
+        n = Math.round(+n || 0);
+        if (n <= 0) return false;
+        var staffed = (typeof deptStaffed === 'function') ? deptStaffed(deptId) : d.hc - 1;
+        var oc = d.cap || d.hc;
+        d.hc = Math.max(staffed, d.hc - n); d.cap = Math.max(d.hc, oc - n); d._x = null;
+        bump(); emit('depts', { type: 'shrink', dept: deptId, n: n, hc: d.hc });
+        return true;
+      },
+    },
+    inventory: {
+      addOrder: function (order) {
+        if (!state.inventory.orders) state.inventory.orders = [];
+        state.inventory.orders.unshift(order);
+        bump(); emit('orders', { type: 'add', order: order });
+        return order;
+      },
+      addCandidate: function (stage, item) {
+        if (!state.inventory.candidates) state.inventory.candidates = {};
+        var list = state.inventory.candidates[stage] || (state.inventory.candidates[stage] = []);
+        list.unshift(item);
+        bump(); emit('inventory', { type: 'candidate', stage: stage });
+        return item;
+      },
+    },
+  };
+
+  /* ---------------- BIZ / MOCK 接线：单张门店表 + 单份库存订单 ---------------- */
+  function wireBIZ(biz) {
+    if (!biz || wiredBIZ) return false;
+    wiredBIZ = true;
+    if (Array.isArray(biz.storesX)) state.stores.list = biz.storesX;
+    if (Array.isArray(biz.inv)) state.inventory.items = biz.inv;
+    else if (!state.inventory.items) state.inventory.items = [];
+    if (Array.isArray(biz.pos)) state.inventory.orders = biz.pos;
+    else if (!state.inventory.orders) state.inventory.orders = [];
+    if (biz.cand) state.inventory.candidates = biz.cand;
+    else if (!state.inventory.candidates) state.inventory.candidates = {};
+    pxObj(biz, 'storesX', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
+    pxObj(biz, 'inv', function () { return state.inventory.items; }, function (v) { state.inventory.items = v || []; bump(); emit('inventory', { type: 'replace' }); });
+    pxObj(biz, 'pos', function () { return state.inventory.orders; }, function (v) { state.inventory.orders = v || []; bump(); emit('orders', { type: 'replace' }); });
+    pxObj(biz, 'cand', function () { return state.inventory.candidates; }, function (v) { state.inventory.candidates = v || {}; bump(); emit('inventory', { type: 'replace' }); });
+    if (typeof window !== 'undefined' && window.MOCK) {
+      pxObj(window.MOCK, 'stores', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
+    }
+    return true;
+  }
+
+  /* ---------------- 旧全局量代理：读写都走 GAME.state ---------------- */
+  pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
+  pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
+  pxGlobal('speed', function () { return state.time.speed; }, function (v) { state.time.speed = +v || 0; });
+  pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { state.money.cash = Math.round(+v || 0); bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
+  pxGlobal('GAME_LOAN', function () { return state.money.loan; }, function (v) { state.money.loan = Math.round(+v || 0); bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
+  pxGlobal('GAME_STORES', function () { return state.stores.total; }, function (v) { state.stores.total = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
+  pxGlobal('GAME_GZ_STORES', function () { return state.stores.gz; }, function (v) { state.stores.gz = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
+  pxGlobal('EMP', function () { return state.employees.list; }, function (v) { state.employees.list = v; bump(); emit('employees', { count: v ? v.length : 0 }); });
+  pxGlobal('XFLOWS', function () { return state.employees.flows; }, function (v) { state.employees.flows = v || []; bump(); emit('employees', { type: 'flows' }); });
+  pxGlobal('APPR', function () { return state.approvals.list; }, function (v) { state.approvals.list = v; bump(); emit('approvals', { count: v ? v.length : 0 }); });
+  pxGlobal('BUDGET_HELD', function () { return state.approvals.held; }, function (v) { state.approvals.held = v || {}; bump(); });
+  pxGlobal('XPROJ2', function () { return state.projects.list; }, function (v) { state.projects.list = v; bump(); emit('projects', { count: v ? v.length : 0 }); });
+  pxGlobal('LIFE', function () { return state.eco; }, function (v) { state.eco = v; bump(); emit('eco', {}); });
+  pxGlobal('XPROJ', function () { return state.cross.proj; }, function (v) { state.cross.proj = v; bump(); emit('cross', { key: 'proj' }); });
+  pxGlobal('XMEET', function () { return state.cross.meet; }, function (v) { state.cross.meet = v; bump(); emit('cross', { key: 'meet' }); });
+  pxGlobal('XREG', function () { return state.cross.reg; }, function (v) { state.cross.reg = v; bump(); emit('cross', { key: 'reg' }); });
+  pxGlobal('XARCH', function () { return state.cross.arch; }, function (v) { state.cross.arch = v; bump(); emit('cross', { key: 'arch' }); });
+  pxGlobal('XTASK', function () { return state.cross.task; }, function (v) { state.cross.task = v; bump(); emit('cross', { key: 'task' }); });
+  pxGlobal('XWARN', function () { return state.cross.warn; }, function (v) { state.cross.warn = v; bump(); emit('cross', { key: 'warn' }); });
+
+  /* 沙箱里 BIZ 在 store.js 之前已存在，直接接线；浏览器单脚本里 BIZ 尚在
+   * TDZ（typeof 会抛错），由 twin.html 在 BIZ 字面量后显式调用 GAME.wireBIZ(BIZ)。 */
+  try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) wireBIZ(BIZ); } catch (e) { /* 见上 */ }
+
+  return { state: state, on: on, off: off, emit: emit, _bump: bump, version: function () { return version; }, sel: sel, mut: mut, wireBIZ: wireBIZ };
+})();

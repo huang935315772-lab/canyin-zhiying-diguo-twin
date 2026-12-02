@@ -1,0 +1,257 @@
+/* ================= 企业人才与组织成长系统 · 员工不是名字，是能力/经验/薪资/负荷/绩效 ================= */
+let empSeq = 0, lastAttrDay = null; /* EMP / XFLOWS 已迁入 GAME.state.employees（store.js 代理） */
+function _rng(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const _SURN = ['王', '李', '张', '刘', '陈', '杨', '黄', '周', '吴', '徐', '孙', '胡', '朱', '高', '林', '何', '郭', '马', '罗', '梁', '宋', '郑', '谢', '韩', '唐', '冯', '于', '董', '萧', '程', '曹', '袁', '邓', '许', '傅', '沈', '曾', '彭', '吕', '苏', '卢', '蒋', '蔡', '贾', '丁', '魏', '薛', '叶', '阎', '余'];
+const _GIVEN = ['伟', '芳', '娜', '敏', '静', '磊', '洋', '艳', '勇', '杰', '涛', '明', '超', '雪', '晨', '阳', '志强', '晓东', '丽华', '建国', '小红', '建军', '玉兰', '志远', '文博', '子涵', '雨泽', '思远', '一诺', '浩然', '欣怡', '嘉琪', '梓航', '天宇', '雨萱', '俊杰', '婉婷', '子豪', '诗涵', '宇轩', '梦琪', '天翔', '雪儿', '博文', '思琪', '嘉豪', '晓彤', '志豪', '丽娟', '建华', '晓峰', '丽丽', '海涛', '春梅', '文杰', '慧敏', '志刚', '玉梅', '立军', '晓燕'];
+const DEPT_SKILLS = {
+  ceo: ['战略决策', '组织管理', '对外合作', '危机管理'], ops: ['门店运营', '数据分析', '团队管理', '成本控制'],
+  scm: ['采购谈判', '供应商管理', '物流调度', '库存优化'], mkt: ['品牌策划', '新媒体', '用户增长', '活动执行'],
+  fin: ['财务分析', '成本核算', '预算管理', '税务筹划'], hr: ['招聘甄选', '培训发展', '薪酬绩效', '员工关系'],
+  it: ['系统开发', '数据架构', '运维保障', '产品设计'], exp: ['选址评估', '租赁谈判', '工程管理', '项目管理'],
+  qa: ['食品安全', '品控检验', '合规审计', '风险评估'], law: ['合同审查', '合规管理', '知识产权', '纠纷处理'],
+  aud: ['内部审计', '风险控制', '舞弊调查', '流程审计'], str: ['数据建模', '市场分析', '战略规划', '商业智能'],
+  cs: ['客户服务', '投诉处理', '会员运营', '舆情管理'],
+};
+function _parseBand(band) { const m = (band || '¥7–9k').replace(/¥|k/g, '').split('–'); return [+(m[0] || 7) * 1000, +(m[1] || 9) * 1000]; }
+function seedTalent() {
+  if (EMP) return;
+  EMP = [];
+  const used = new Set();
+  // 先把 26 名总监/副总监的真实姓名占住，防止后面随机取名撞上（曾出现 何静/何晓彤 重名）
+  DEPTS.forEach(d => { used.add(leadName(d)); if (DEPT_VP[d.id]) used.add(DEPT_VP[d.id]); });
+  DEPTS.forEach((d, di) => {
+    const r = _rng(1000 + di * 77);
+    const pos = DEPT_POS[d.id] || [];
+    d.cap = d.hc + Math.max(2, Math.round(d.hc * 0.15));
+    const ratio0 = pos.reduce((n, p) => n + p[2], 0) / d.hc;
+    pos.forEach((p, pi) => {
+      const [lo, hi] = _parseBand(p[3]);
+      const isLeadPos = pi === 0;
+      for (let k = 0; k < p[2]; k++) {
+        let name;
+        if (isLeadPos && k === 0) name = leadName(d);
+        else if (pi === 1 && k === 0 && DEPT_VP[d.id]) name = DEPT_VP[d.id];
+        else { do { name = _SURN[Math.floor(r() * _SURN.length)] + _GIVEN[Math.floor(r() * _GIVEN.length)]; } while (used.has(name)); }
+        used.add(name);
+        const isVP = pi === 1 && k === 0 && DEPT_VP[d.id];
+        const lvl = isLeadPos && k === 0 ? '总监' : isVP ? '副总监' : /总监|总裁/.test(p[0]) ? '总监' : /经理/.test(p[0]) ? '经理' : /主管/.test(p[0]) ? '主管' : (r() < .18 ? '资深' : r() < .5 ? '高级' : r() < .82 ? '中级' : '初级');
+        const abBase = { '总监': 84, '副总监': 80, '经理': 74, '主管': 68, '资深': 72, '高级': 64, '中级': 57, '初级': 48 }[lvl] || 60;
+        const ability = Math.max(40, Math.min(98, Math.round(abBase + (r() * 12 - 6))));
+        const yrs = lvl === '总监' ? 8 + Math.floor(r() * 10) : lvl === '副总监' ? 6 + Math.floor(r() * 8) : lvl === '经理' ? 4 + Math.floor(r() * 7) : lvl === '主管' ? 3 + Math.floor(r() * 5) : lvl === '资深' ? 5 + Math.floor(r() * 5) : lvl === '高级' ? 2 + Math.floor(r() * 4) : lvl === '中级' ? 1 + Math.floor(r() * 3) : Math.floor(r() * 2);
+        const salary = Math.round((lo + (hi - lo) * (0.35 + ability / 220)) / 100) * 100;
+        const workload = Math.max(45, Math.min(140, Math.round(78 + r() * 42 + (ratio0 < 0.9 ? 12 : 0))));
+        const perf = Math.max(45, Math.min(99, Math.round(ability * 0.68 + r() * 24 + 6)));
+        const skills = [...DEPT_SKILLS[d.id]].sort(() => r() - .5).slice(0, 2 + Math.floor(r() * 2)).map(s => s + '·' + (ability >= 80 ? '精通' : ability >= 65 ? '熟练' : '了解'));
+        const riskPts = Math.max(0, (workload - 100) / 10) + (perf < 60 ? (60 - perf) / 10 : 0) + (salary < lo * 1.05 ? 1.5 : 0);
+        const risk = riskPts >= 2.5 ? '高' : riskPts >= 1.2 ? '中' : '低';
+        const potential = ability >= 80 && perf >= 85 ? '高' : ability >= 65 ? '中' : '一般';
+        EMP.push({ id: ++empSeq, name, dept: d.id, pos: isVP ? '副总监' : p[0], slot: p[0], level: lvl, ability, yrs, salary, workload, perf, skills, risk, potential, joinDay: gDay - Math.floor(30 + r() * 870), status: yrs < 1 && r() < .4 ? '试用期' : '在职', succ: '' });
+      }
+    });
+  });
+  DEPTS.forEach(d => d._x = null);
+}
+function deptEmps(id) { seedTalent(); return EMP.filter(e => e.dept === id); }
+function deptStaffed(id) { seedTalent(); return EMP.filter(e => e.dept === id).length; }
+function posStaffed(id, posName) { if (!EMP) { const p = (DEPT_POS[id] || []).find(x => x[0] === posName); return p ? p[2] : 0; } return EMP.filter(e => e.dept === id && e.slot === posName).length; }
+function deptAvgAbility(d) { const es = deptEmps(d.id); return es.length ? Math.round(es.reduce((n, e) => n + e.ability, 0) / es.length) : 70; }
+function deptAvgWorkload(d) { const es = deptEmps(d.id); return es.length ? Math.round(es.reduce((n, e) => n + e.workload, 0) / es.length) : 100; }
+function deptLaborCost(d) { return deptEmps(d.id).reduce((n, e) => n + e.salary, 0); }
+function deptAttrition(d) {
+  const es = deptEmps(d.id); if (!es.length) return 0.9;
+  const wl = deptAvgWorkload(d), ratio = es.length / d.hc;
+  const lowPay = es.filter(e => e.salary < _parseBand(((DEPT_POS[d.id] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.05).length / es.length;
+  return Math.max(0.5, Math.min(6.5, +(0.9 + Math.max(0, wl - 100) * 0.06 + lowPay * 1.2 + (ratio < 0.85 ? 0.6 : 0)).toFixed(1)));
+}
+function deptEffLive(d) {
+  if (!EMP) return d.eff;
+  const ab = deptAvgAbility(d), ratio = Math.min(1, deptStaffed(d.id) / d.hc), wl = deptAvgWorkload(d), at = deptAttrition(d);
+  const es = deptEmps(d.id);
+  const sat = es.length ? es.reduce((n, e) => n + (e.satisfaction || 70), 0) / es.length : 75;
+  const en = es.length ? es.reduce((n, e) => n + (e.energy || 75), 0) / es.length : 75;
+  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03)));
+}
+function collabScore(a, b) {
+  if (a === b) return 100;
+  seedTalent(); seedProj();
+  let h = 0; const s = a + '|' + b; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997;
+  let base = 72 + h % 21;
+  const joint = XPROJ2.filter(p => p.tasks.some(t => deptByName(t.dept).id === a) && p.tasks.some(t => deptByName(t.dept).id === b)).length;
+  return Math.min(98, base + joint * 2);
+}
+function deptCollabIdx(d) { const others = DEPTS.filter(x => x.id !== d.id); return Math.round(others.reduce((n, x) => n + collabScore(d.id, x.id), 0) / others.length); }
+function succession(d) {
+  const es = deptEmps(d.id).filter(e => e.level !== '总监' && e.level !== '副总监').sort((a, b) => (b.ability * 0.5 + b.yrs * 2 + b.perf * 0.3) - (a.ability * 0.5 + a.yrs * 2 + a.perf * 0.3));
+  const top = es[0];
+  if (!top) return null;
+  return { name: top.name, pos: top.pos, readiness: Math.max(40, Math.min(98, Math.round(top.ability * 0.5 + top.yrs * 2 + top.perf * 0.3))) };
+}
+function logFlow(kind, text) { XFLOWS.unshift({ day: gDay, kind, text }); }
+function empLeave(e, reason) {
+  seedTalent();
+  EMP = EMP.filter(x => x.id !== e.id);
+  const d = deptById(e.dept); d._x = null;
+  logFlow('离职', e.name + '（' + d.name + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+}
+function empHire(deptId, posName, name, desc) {
+  seedTalent();
+  const d = deptById(deptId), p = (DEPT_POS[deptId] || []).find(x => x[0] === posName) || (DEPT_POS[deptId] || [])[0];
+  const [lo, hi] = _parseBand(p ? p[3] : '¥7–9k');
+  const r = _rng(Date.now() % 100000 + empSeq * 13);
+  const ability = 55 + Math.floor(r() * 25);
+  const salary = Math.round((lo + (hi - lo) * 0.4) / 100) * 100;
+  const e = { id: ++empSeq, name: name || '新员工', dept: deptId, pos: posName, slot: p ? p[0] : posName, level: /经理/.test(posName) ? '经理' : /主管/.test(posName) ? '主管' : '中级', ability, yrs: 1 + Math.floor(r() * 4), salary, workload: 85, perf: 72 + Math.floor(r() * 15), skills: [...DEPT_SKILLS[deptId]].slice(0, 2).map(s => s + '·熟练'), risk: '低', potential: ability >= 75 ? '中' : '一般', joinDay: gDay, status: '试用期', succ: '' };
+  EMP.push(e); d._x = null;
+  logFlow('入职', e.name + ' 入职 ' + d.name + ' · ' + posName + '（' + (desc || '通过招聘') + '）');
+  return e;
+}
+let _attrDoneDay = -1;
+function talentTick() {
+  if (!EMP || gDay % 30 !== 0 || _attrDoneDay === gDay) return;
+  _attrDoneDay = gDay;
+  if (typeof lifeAttrition === 'function') { lifeAttrition(); return; }
+  const left = [];
+  EMP.filter(e => e.risk === '高').forEach(e => { if ((e.id * 7 + gDay) % 100 < 12) left.push(e); });
+  EMP.filter(e => e.risk === '中').forEach(e => { if ((e.id * 13 + gDay) % 100 < 3) left.push(e); });
+  if (!left.length) return;
+  left.forEach(e => empLeave(e, '因工作负荷与发展空间离职'));
+  firePlanToast('💼', '本月人才流失 ' + left.length + ' 人：' + left.slice(0, 3).map(e => e.name).join('、') + (left.length > 3 ? '等' : ''), '离职多为高负荷岗位，建议关注工作负荷与薪资。');
+}
+/* ================= 人才管理（升级） ================= */
+function secHR(B, tab) {
+  seedTalent();
+  setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
+  const totStaff = EMP.length, totCost = EMP.reduce((n, e) => n + e.salary, 0);
+  const avgAb = Math.round(EMP.reduce((n, e) => n + e.ability, 0) / totStaff), avgPf = Math.round(EMP.reduce((n, e) => n + e.perf, 0) / totStaff);
+  const avgAt = (DEPTS.reduce((n, d) => n + deptAttrition(d), 0) / DEPTS.length).toFixed(1);
+  $('#sheetSub').textContent = '总部 ' + totStaff + ' 人 · 月人力成本 ¥' + (totCost / 10000).toFixed(1) + ' 万 · 平均能力 ' + avgAb;
+  if (tab === '人才总览') {
+    B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 高负荷部门偏高'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+      plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
+      plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [e.name, deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
+      plCard('人员变动记录', [{ t: '日期' }, { t: '类型' }, { t: '内容' }], XFLOWS.length ? XFLOWS.slice(0, 8).map(f => ['第 ' + f.day + ' 天', f.kind, f.text]) : [['—', '—', '暂无变动（每月 30 天结算一次流失）']]);
+    B.querySelectorAll('[data-risk]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.risk); e.risk = '低'; e.workload = Math.max(80, e.workload - 25); logFlow('面谈', '与 ' + e.name + ' 面谈后调整工作负荷，离职风险解除'); renderSection('hr', '人才总览'); }));
+    B.querySelectorAll('[data-raise]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.raise); const amt = Math.round(e.salary * 0.1); const ap = newAppr('薪资调整', deptById(e.dept).name, leadName(deptById(e.dept)), amt * 12, '薪资调整：' + e.name + ' 加薪 10%', '挽留核心员工，月薪 ¥' + e.salary.toLocaleString() + ' → ¥' + (e.salary + amt).toLocaleString()); ap.empId = e.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后 ' + e.name + ' 月薪上调 ¥' + amt.toLocaleString() + '。'); renderSection('hr', '人才总览'); }));
+    return;
+  }
+  if (tab === '员工档案') {
+    B.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px"><input id="empQ" placeholder="搜索姓名 / 岗位…" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px"><select id="empD" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px"><option value="">全部部门</option>' + DEPTS.map(d => '<option value="' + d.id + '">' + d.name + '</option>').join('') + '</select></div><div id="empTbl"></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每名员工都有能力、经验、薪资、工作负荷与绩效数据；能力与负荷直接影响部门效率，负荷过高会推高流失率。</div>';
+    const build = () => {
+      const q = ($('#empQ').value || '').trim(), dd = $('#empD').value;
+      const data = EMP.filter(e => (!dd || e.dept === dd) && (!q || e.name.includes(q) || e.pos.includes(q))).map(e => ({ id: e.id, n: e.name, dept: deptById(e.dept).name, pos: e.pos, lv: e.level, ab: e.ability, yrs: e.yrs, sal: e.salary, wl: e.workload, pf: e.perf, pot: e.potential, st: e.status, risk: e.risk, sk: e.skills.join(' ') }));
+      sheetTable = new Tabulator('#empTbl', { data, layout: 'fitColumns', height: 400, pagination: true, paginationSize: 15, columns: [
+        { title: '姓名', field: 'n', width: 68, formatter: c => '<span data-prof="' + c.getRow().getData().id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + c.getValue() + '</span>' }, { title: '部门', field: 'dept', width: 106 }, { title: '岗位', field: 'pos', widthGrow: 0.7 },
+        { title: '职级', field: 'lv', width: 60, hozAlign: 'center' },
+        { title: '能力', field: 'ab', width: 60, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() >= 80 ? '#7BC98F' : c.getValue() >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + c.getValue() + '</b>' },
+        { title: '经验', field: 'yrs', width: 60, hozAlign: 'center', formatter: c => c.getValue() + ' 年' },
+        { title: '月薪', field: 'sal', width: 74, hozAlign: 'right', formatter: c => fmt(c.getValue()) },
+        { title: '负荷', field: 'wl', width: 64, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() > 115 ? '#FF9D9D' : c.getValue() > 100 ? '#F5C86B' : '#7BC98F') + '">' + c.getValue() + '%</b>' },
+        { title: '绩效', field: 'pf', width: 60, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() >= 90 ? '#7BC98F' : c.getValue() >= 80 ? '#F5C86B' : '#FF9D9D') + '">' + c.getValue() + '</b>' },
+        { title: '潜力', field: 'pot', width: 64, hozAlign: 'center' },
+        { title: '状态', field: 'st', width: 66, hozAlign: 'center', formatter: c => '<span class="pill' + (c.getValue() !== '在职' ? ' mid' : '') + '">' + c.getValue() + '</span>' },
+        { title: '技能', field: 'sk', widthGrow: 1 },
+        { title: '操作', width: 148, hozAlign: 'center', formatter: c => { const id = c.getRow().getData().id; return '<button class="actBtn" data-ea="raise" data-id="' + id + '" style="padding:4px 7px">加薪</button> <button class="actBtn" data-ea="move" data-id="' + id + '" style="padding:4px 7px">调岗</button> <button class="actBtn red" data-ea="leave" data-id="' + id + '" style="padding:4px 7px">离职</button>'; } },
+      ] });
+    };
+    build();
+    $('#empQ').addEventListener('input', build); $('#empD').addEventListener('change', build);
+    B.querySelector('#empTbl').addEventListener('click', e => { const s = e.target.closest('[data-prof]'); if (s && typeof openProfile === 'function') openProfile(+s.dataset.prof); });
+    B.querySelector('#empTbl').addEventListener('click', e => {
+      const b = e.target.closest('[data-ea]'); if (!b) return;
+      const emp = EMP.find(x => x.id === +b.dataset.id); if (!emp) return;
+      if (b.dataset.ea === 'raise') { const amt = Math.round(emp.salary * 0.1); const ap = newAppr('薪资调整', deptById(emp.dept).name, leadName(deptById(emp.dept)), amt * 12, '薪资调整：' + emp.name + ' 加薪 10%', '月薪 ¥' + emp.salary.toLocaleString() + ' → ¥' + (emp.salary + amt).toLocaleString()); ap.empId = emp.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后生效。'); }
+      if (b.dataset.ea === 'move') { const others = DEPTS.filter(d => d.id !== emp.dept); const to = others[Math.floor(Math.random() * others.length)]; const fromDept = deptById(emp.dept); const from = fromDept.name; emp.dept = to.id; emp.workload = 85; emp.risk = '低'; fromDept._x = null; to._x = null; logFlow('调岗', emp.name + ' 从' + from + '调岗至 ' + to.name + ' · ' + emp.pos); toastMsg('✔ ' + emp.name + ' 已调岗至 ' + to.name + '。'); build(); }
+      if (b.dataset.ea === 'leave') { empLeave(emp, '主动离职'); toastMsg('✔ ' + emp.name + ' 已办理离职，岗位出现空缺。'); build(); }
+    });
+    return;
+  }
+  if (tab === '招聘与空缺') {
+    const vacs = [];
+    DEPTS.forEach(d => (DEPT_POS[d.id] || []).forEach(p => { const st = posStaffed(d.id, p[0]); if (st < p[1]) vacs.push({ dept: d.id, deptName: d.name, pos: p[0], hc: p[1], st, gap: p[1] - st }); }));
+    B.innerHTML = plCard('岗位空缺（编制 − 在岗）', [{ t: '部门' }, { t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '空缺', r: 1 }, { t: '' }], vacs.map((v, i) => [v.deptName, v.pos, v.hc + ' 人', v.st + ' 人', '<b style="color:#F5C86B">' + v.gap + ' 人</b>', '<button class="actBtn" data-vac="' + i + '">发布招聘</button>'])) +
+      '<div class="kanban">' + Object.entries(BIZ.cand).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + ' 人</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + (c[2] ? ' · ' + deptById(c[2]).name + ' ' + c[3] : '') + '</small>' + (stage === '面试' ? '<br><button class="actBtn" style="margin-top:5px" data-cand="' + c[0] + '">推进录用 →</button>' : '') + (stage === '录用' ? '<br><button class="actBtn" style="margin-top:5px" data-hire="' + c[0] + '">办理入职</button>' : '') + '</div>').join('') + '</div>').join('') + '</div><div id="cdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div>';
+    B.querySelectorAll('[data-vac]').forEach(b => b.addEventListener('click', () => { const v = vacs[+b.dataset.vac]; const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁', '郑浩', '吴倩']; const nm = names[Math.floor(Math.random() * names.length)] + '（新）'; BIZ.cand['投递'].unshift([nm, '3 年经验 · 待筛选', v.dept, v.pos]); renderSection('hr', '招聘与空缺'); $('#cdMsg').textContent = '✔ 已为「' + v.deptName + ' · ' + v.pos + '」发布招聘，候选人进入投递池。'; }));
+    B.querySelectorAll('[data-cand]').forEach(b => b.addEventListener('click', () => { const name = b.dataset.cand; const i = BIZ.cand['面试'].findIndex(c => c[0] === name); if (i >= 0) { BIZ.cand['录用'].push(BIZ.cand['面试'].splice(i, 1)[0]); } renderSection('hr', '招聘与空缺'); $('#cdMsg').textContent = '✔ ' + name + ' 已推进到「录用」，HR 将发送 offer。'; }));
+    B.querySelectorAll('[data-hire]').forEach(b => b.addEventListener('click', () => {
+      const name = b.dataset.hire; const i = BIZ.cand['录用'].findIndex(c => c[0] === name); if (i < 0) return;
+      const c = BIZ.cand['录用'][i];
+      let deptId = c[2], pos = c[3];
+      if (!deptId) { const v = vacs.sort((a, b) => b.gap - a.gap)[0]; if (!v) { toastMsg('暂无空缺岗位，无法办理入职。'); return; } deptId = v.dept; pos = v.pos; }
+      if (posStaffed(deptId, pos) >= ((DEPT_POS[deptId] || []).find(p => p[0] === pos) || [0, 99])[1]) { toastMsg('该岗位已无空缺，请先扩编。'); return; }
+      BIZ.cand['录用'].splice(i, 1);
+      const e = empHire(deptId, pos, name.replace('（新）', ''), c[1]);
+      renderSection('hr', '招聘与空缺');
+      $('#cdMsg').textContent = '✔ ' + e.name + ' 已入职 ' + deptById(deptId).name + ' · ' + pos + '（能力 ' + e.ability + ' · 月薪 ' + fmt(e.salary) + '）。';
+    }));
+    return;
+  }
+  if (tab === '组织编制') {
+    B.innerHTML = plCard('部门编制与上限', [{ t: '部门' }, { t: '总监' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '上限', r: 1 }, { t: '空缺', r: 1 }, { t: '效率', r: 1 }, { t: '流失率', r: 1 }, { t: '' }], DEPTS.map(d => { const st = deptStaffed(d.id); return [d.name, leadName(d), d.hc + ' 人', st + ' 人', (d.cap || d.hc) + ' 人', Math.max(0, d.hc - st) + ' 人', deptEffLive(d) + ' 分', deptAttrition(d) + '%', '<button class="actBtn" data-exp="' + d.id + '">扩编 +2</button><button class="actBtn red" data-cut="' + d.id + '" style="margin-left:5px">缩编 −1</button>']; })) +
+      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>第 ' + f.day + ' 天</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>';
+    B.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
+      const d = deptById(b.dataset.exp);
+      if (d.hc + 2 > (d.cap || d.hc)) { toastMsg('已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'); return; }
+      const amt = Math.round((DEPT_AVG_SAL[d.id] || 8500) * 2 * 12);
+      const ap = newAppr('招聘申请', d.name, leadName(d), amt, d.name + '扩编 2 人', '新增 2 个编制，年度人力成本约 ' + fmt(amt) + '，需招聘2人');
+      ap.expand = { deptId: d.id, n: 2 };
+      toastMsg('已生成扩编审批 ' + ap.no + '，批准执行后编制 +2 并自动发布招聘。');
+    }));
+    B.querySelectorAll('[data-cut]').forEach(b => b.addEventListener('click', () => {
+      const d = deptById(b.dataset.cut);
+      if (deptStaffed(d.id) >= d.hc) { toastMsg('在岗人数已满编，缩编前需先调岗或办理离职。'); return; }
+      const ap = newAppr('组织调整', '人力资源中心', leadName(deptByName('人力资源中心')), 0, d.name + '缩编 1 人', '编制 ' + d.hc + ' → ' + (d.hc - 1) + '，上限同步下调');
+      ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 };
+      toastMsg('已生成组织调整审批 ' + ap.no + '，批准执行后编制 −1。');
+    }));
+    return;
+  }
+  if (tab === '管理层与继任') {
+    const mgrs = [];
+    DEPTS.forEach(d => {
+      const lead = deptEmps(d.id).find(e => e.level === '总监') || { name: leadName(d), ability: 85, yrs: 10, perf: 88 };
+      const vp = deptEmps(d.id).find(e => e.level === '副总监') || { name: deptX(d).vp, ability: 80, yrs: 8, perf: 85 };
+      [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : '副总监', succ: sc, ready: sc ? sc.readiness : 0 }); });
+    });
+    B.innerHTML = plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? g.succ.name + '（' + g.succ.pos + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
+      '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算；低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
+    B.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
+      const d = deptById(b.dataset.rm);
+      const cands = deptEmps(d.id).filter(e => e.level !== '总监' && e.ability >= 75).sort((a, c) => c.ability - a.ability).slice(0, 3);
+      if (!cands.length) { toastMsg('该部门暂无能力 ≥75 的继任人选，请先培养。'); return; }
+      const old = leadName(d), nw = cands[0];
+      d.lead = nw.name + ' · ' + leadRole(d); d._x = null;
+      nw.level = '总监'; nw.pos = (DEPT_POS[d.id] || [])[0][0];
+      const oldEmp = EMP.find(e => e.name === old && e.dept === d.id); if (oldEmp) { oldEmp.level = '经理'; oldEmp.pos = (DEPT_POS[d.id] || [])[1] ? (DEPT_POS[d.id] || [])[1][0] : oldEmp.pos; }
+      logFlow('任免', d.name + '总监由 ' + old + ' 变更为 ' + nw.name + '（能力 ' + nw.ability + ' · 继任准备度 ' + (succession(d) || { readiness: 0 }).readiness + '%），已联签归档');
+      toastMsg('✔ ' + d.name + '总监已变更为 ' + nw.name + '。'); renderSection('hr', '管理层与继任');
+    }));
+    B.querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => {
+      const d = deptById(b.dataset.sc); const sc = succession(d);
+      if (!sc) return;
+      const e = EMP.find(x => x.name === sc.name && x.dept === d.id); if (e) e.succ = '已指定';
+      logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + '副总监继任者（准备度 ' + sc.readiness + '%）');
+      toastMsg('✔ 已指定 ' + sc.name + ' 为 ' + d.name + ' 继任者，纳入管理培训计划。'); renderSection('hr', '管理层与继任');
+    }));
+    return;
+  }
+  if (tab === '薪酬与协作') {
+    const totRev = 2864000;
+    B.innerHTML = plCard('薪酬与人力成本（月）', [{ t: '部门' }, { t: '人数', r: 1 }, { t: '月人力成本', r: 1 }, { t: '人均月薪', r: 1 }, { t: '占人力成本', r: 1 }, { t: '薪资带宽' }], DEPTS.map(d => { const es = deptEmps(d.id), cost = deptLaborCost(d); return [d.name, es.length + ' 人', fmt(cost), fmt(Math.round(cost / Math.max(1, es.length))), (cost / totCost * 100).toFixed(1) + '%', ((DEPT_POS[d.id] || [])[0] || [0, 0, 0, '—'])[3]]; }).concat([['<b>合计</b>', '<b>' + totStaff + ' 人</b>', '<b>' + fmt(totCost) + '</b>', '<b>' + fmt(Math.round(totCost / totStaff)) + '</b>', '<b>100%</b>', '']])) +
+      '<div class="miniCard glass"><h4>部门协作效率矩阵 · 共享项目越多协作越顺畅</h4><div style="overflow-x:auto"><div class="heatGrid">' + [''].concat(DEPTS.map(d => d.name.slice(0, 2))).map(h => '<div class="heatH">' + h + '</div>').join('') + DEPTS.map(d => '<div class="heatH">' + d.name.slice(0, 2) + '</div>' + DEPTS.map(o => { const s = collabScore(d.id, o.id); return '<div class="heatC" data-a="' + d.id + '" data-b="' + o.id + '" style="background:rgba(232,137,12,' + (d.id === o.id ? .06 : (.08 + (s - 70) / 30 * .8)).toFixed(2) + ');color:' + (s >= 88 ? '#FFD98A' : '#EAF2FB') + '">' + (d.id === o.id ? '—' : s) + '</div>'; }).join('')).join('') + '</div></div><div id="heatMsg" style="font-size:12.5px;color:var(--mut);font-weight:800;margin-top:8px">点击任意格子查看两部门协作详情。</div>' +
+      plCard('协作指数排名', [{ t: '排名' }, { t: '部门' }, { t: '协作指数', r: 1 }, { t: '主要协作方' }], DEPTS.map(d => [d.name, deptCollabIdx(d)]).sort((a, b) => b[1] - a[1]).slice(0, 6).map((r, i) => { const d = deptById(DEPTS.find(x => x.name === r[0]).id); const top = DEPTS.filter(x => x.id !== d.id).map(x => [x.name, collabScore(d.id, x.id)]).sort((a, b) => b[1] - a[1])[0]; return [i + 1, r[0], '<b>' + r[1] + ' 分</b>', top[0] + '（' + top[1] + ' 分）']; })) + '</div>';
+    B.querySelectorAll('.heatC').forEach(c => c.addEventListener('click', () => {
+      const a = deptById(c.dataset.a), b = deptById(c.dataset.b);
+      if (a.id === b.id) return;
+      const s = collabScore(a.id, b.id);
+      const joint = XPROJ2.filter(p => p.tasks.some(t => deptByName(t.dept).id === a.id) && p.tasks.some(t => deptByName(t.dept).id === b.id));
+      $('#heatMsg').textContent = a.name + ' × ' + b.name + '：协作效率 ' + s + ' 分 · 共同参与项目 ' + joint.length + ' 个' + (joint.length ? '（' + joint.map(p => p.name).join('、') + '）' : ' · 暂无共同项目，协作主要靠日常对接') + '。';
+    }));
+    return;
+  }
+  if (tab === '企业生态') { renderEco(B); return; }
+  if (tab === '排班培训') {
+    B.innerHTML = '<div class="grid2"><div class="miniCard glass"><h4>本周排班概览（门店）</h4><table class="pl"><tr><th>门店</th><th class="r">早班</th><th class="r">晚班</th><th class="r">缺口</th></tr>' + BIZ.storesX.slice(0, 6).map((s, i) => '<tr><td>' + s.name.slice(0, 10) + '</td><td class="r">' + (5 + i % 4) + ' 人</td><td class="r">' + (6 + i % 5) + ' 人</td><td class="r" style="color:' + (i === 1 ? '#FF9D9D' : '#7BC98F') + '">' + (i === 1 ? '缺 2 人' : '—') + '</td></tr>').join('') + '</table></div>' +
+      '<div class="miniCard glass"><h4>培训计划</h4>' + [['食品安全（全员必修）', 96], ['服务礼仪（门店）', 92], ['新品制作（后厨）', 78], ['店长领导力（储备）', 64]].map(r => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:9px">' + r[0] + ' · ' + r[1] + '%</div><div class="bar2 blue"><i style="width:' + r[1] + '%"></i></div>').join('') + '<div class="kvR" style="margin-top:10px"><span>下期培训</span><b>秋季新品制作 · 本周四 14:00</b></div></div></div>';
+    return;
+  }
+}

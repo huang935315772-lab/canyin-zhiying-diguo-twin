@@ -1,0 +1,18 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(15000);
+await p.evaluate(() => { [...document.querySelectorAll('#crDistSw button')].find(x => x.textContent === '越秀区').click(); });
+await p.waitForTimeout(20000);
+await p.screenshot({ path: '../ui-framework/fw39-routes2-dist.png', timeout: 90000 });
+await p.evaluate(() => window.CITYREAL._map().flyTo({ center: [113.2655, 23.1285], zoom: 15.4, duration: 1200 }));
+await p.waitForTimeout(18000);
+await p.screenshot({ path: '../ui-framework/fw39-routes2-street.png', timeout: 90000 });
+console.log('casing:', await p.evaluate(() => { const m = window.CITYREAL._map(); return m.getLayer('casing-major') ? m.getPaintProperty('casing-major', 'line-color') : 'MISSING'; }));
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

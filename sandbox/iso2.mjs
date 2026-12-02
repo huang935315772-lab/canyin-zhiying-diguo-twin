@@ -1,0 +1,10 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 500, height: 500 } });
+p.on('console', m => console.log('[c]', m.text().slice(0, 170)));
+p.on('pageerror', e => console.log('[err]', e.message.slice(0, 120)));
+await p.goto('http://127.0.0.1:8896/iso.html', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => window.__done, null, { timeout: 30000 }).catch(() => console.log('no done'));
+await p.waitForTimeout(600);
+await p.screenshot({ path: '/tmp/iso.png' });
+await b.close();

@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 80)));
+await p.goto('http://127.0.0.1:8895/', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(5000);
+await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('开启新创业')); if (b) b.click(); });
+await p.waitForTimeout(2500);
+await p.screenshot({ path: '/tmp/desk-create.png', timeout: 60000 });
+console.log('create screen shot; errs:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

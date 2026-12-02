@@ -1,0 +1,18 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [], warns = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 120)));
+p.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') warns.push(m.text().slice(0, 110)); });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店', '深圳海岸城店'], rev: 61.7, score: 88 }));
+await p.waitForFunction(() => window.CITYREAL.state().segs > 0, null, { timeout: 40000 });
+await p.waitForTimeout(5000);
+await p.screenshot({ path: '../ui-framework/fw29-labels-city.png', timeout: 60000 });
+await p.evaluate(() => window.CITYREAL._map().easeTo({ zoom: 15.4, pitch: 0, bearing: 0, duration: 600 }));
+await p.waitForTimeout(4500);
+await p.screenshot({ path: '../ui-framework/fw29-labels-street.png', timeout: 60000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+console.log('warns:', JSON.stringify([...new Set(warns)].slice(0, 4)));
+await b.close();

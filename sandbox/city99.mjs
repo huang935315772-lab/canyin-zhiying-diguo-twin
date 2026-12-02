@@ -1,0 +1,11 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(20000);
+await p.evaluate(() => { const m = window.CITYREAL._map(); for (const id of ['b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'buildings']) { try { m.setLayoutProperty(id, 'visibility', 'none'); } catch (e) {} } m.jumpTo({ center: [113.3282, 23.1187], zoom: 15.0, pitch: 55 }); });
+await p.waitForTimeout(10000);
+await p.screenshot({ path: '../ui-framework/fw57-models-only.png', timeout: 90000 });
+await b.close();

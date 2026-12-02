@@ -1,0 +1,18 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/desktop.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(6000);
+await p.screenshot({ path: '/tmp/dt3-overview.png', timeout: 60000 });
+await p.evaluate(() => document.querySelector('[data-v="finance"]').click());
+await p.waitForTimeout(3500);
+await p.screenshot({ path: '/tmp/dt3-finance.png', timeout: 60000 });
+await p.evaluate(() => { window.__g = true; });
+await p.evaluate(() => document.getElementById('immBtn').click());
+await p.waitForTimeout(1500);
+await p.screenshot({ path: '/tmp/dt3-immersive.png', timeout: 60000 });
+console.log('scene src:', await p.evaluate(() => document.getElementById('scVid').currentSrc.split('/').pop()), '| immersive:', await p.evaluate(() => document.body.classList.contains('immersive')));
+console.log('errors:', JSON.stringify(errs.slice(0, 4)));
+await b.close();

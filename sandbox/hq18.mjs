@@ -1,0 +1,25 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+const p = await ctx.newPage();
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 140)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.HQ3D === 'object', null, { timeout: 60000 });
+await p.waitForTimeout(2500);
+await p.screenshot({ path: '../ui-framework/fw18-hq.png' });
+const buys = await p.evaluate(() => [window.HQ.buy('ws_pro', false), window.HQ.buy('printer', false), window.HQ.buy('sofa', false), window.HQ.buy('server', false)]);
+await p.waitForTimeout(1600);
+await p.screenshot({ path: '../ui-framework/fw18-assets.png' });
+await p.evaluate(() => window.HQ3D.enter());
+await p.waitForTimeout(1200);
+const tap = await p.evaluate(() => {
+  const st = document.getElementById('hqStage');
+  const r = st.getBoundingClientRect();
+  return { x: r.x + r.width * 0.32, y: r.y + r.height * 0.42, w: r.width, h: r.height };
+});
+await p.mouse.click(tap.x, tap.y);
+await p.waitForTimeout(700);
+const sheet = await p.evaluate(() => { const s = document.getElementById('hqSheet'); return s.classList.contains('on') ? s.textContent.trim().slice(0, 40) : '(no sheet)'; });
+console.log('buys:', JSON.stringify(buys), '| sheet:', sheet, '| errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

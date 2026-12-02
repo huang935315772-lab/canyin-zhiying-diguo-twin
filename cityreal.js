@@ -1,0 +1,1174 @@
+/* CityReal: real city map (MapLibre GL + Protomaps PMTiles, OSM data) with game overlays.
+   Day/night styles, traffic flow on real roads, weather, store/rival/candidate pins. */
+(function () {
+  const style = document.createElement('style');
+  style.textContent = `
+  #crFull{position:fixed;inset:0;z-index:510;background:#0E141B;display:none;flex-direction:column}
+  #crFull.on{display:flex}
+  #crBar{display:flex;align-items:center;gap:8px;padding:10px 12px;color:#EDEAE0;background:linear-gradient(180deg,#1B2129,#12161C);flex-wrap:wrap}
+  #crBar button{background:#E8890C;color:#fff;border:none;border-radius:9px;padding:7px 12px;font-weight:800}
+  #crWx{background:#232B35!important;color:#EDEAE0!important;border:1px solid #3A4552!important}
+  #crClock{font-size:12px;color:#F3C26B;font-weight:700}
+  #crLayers{display:flex;gap:6px;padding:8px 12px;background:#141A21;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  #crSeason{white-space:nowrap}
+  #crCitySw button,#crDistSw button{border:1px solid #3A4552;background:#1B232D;color:#9AA3AD;border-radius:999px;padding:4px 13px;font-size:11px;font-weight:700}
+  #crCitySw button.on,#crDistSw button.on{background:#F3C26B;border-color:#F3C26B;color:#23180A}
+  #crDistSw{display:none;gap:6px;padding:6px 12px 0;background:#141A21;overflow-x:auto;scrollbar-width:none}
+  #crDistSw::-webkit-scrollbar{display:none}
+  #crDistSw button{flex:0 0 auto;padding:3px 11px;font-size:10.5px}
+  .crchip{border:1px solid #3A4552;background:#1B232D;color:#9AA3AD;border-radius:999px;padding:4px 11px;font-size:11px;font-weight:700;white-space:nowrap;flex:0 0 auto}
+  .crchip.on{background:#E8890C;border-color:#E8890C;color:#fff}
+  #crStage{flex:1;position:relative;overflow:hidden}
+  #crMap{position:absolute;inset:0}
+  #crWxCanvas{position:absolute;inset:0;pointer-events:none;z-index:3}
+  #crFog{position:absolute;inset:0;background:#E8ECEE;opacity:0;pointer-events:none;z-index:4;transition:opacity 1.2s}
+  #crFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
+  .cr-pin{display:flex;flex-direction:column;align-items:center;cursor:pointer;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
+  .cr-pin .dot{width:26px;height:26px;border-radius:50%;background:#E8890C;border:2.5px solid #fff;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .cr-pin.rival .dot{background:#4A4238;width:21px;height:21px;font-size:11px}
+  .cr-pin.cand .dot{background:#FFF3D6;border:2px dashed #E8890C;color:#B96A00;width:23px;height:23px;font-size:11px;border-radius:7px}
+  .cr-pin .lb{margin-top:2px;background:rgba(255,248,234,.94);color:#7A4A00;font-size:10px;font-weight:800;padding:1px 6px;border-radius:6px;white-space:nowrap}
+  .cr-pin.rival .lb{color:#4A4238}.cr-pin.cand .lb{color:#8A5A00}
+  .cr-place{background:rgba(20,26,34,.55);color:#EDEAE0;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap;pointer-events:none}
+  .cr-poi{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .cr-poi.mall{background:#F6C26B;color:#5A3A00}
+  .cr-poi.metro{background:#3E6FA8;color:#fff}
+  .cr-poi.fun{background:#7A9A5B;color:#fff}
+  .cr-poi.station{background:#6B5B95;color:#fff}
+  .cr-poi.school{background:#2E7D74;color:#fff}
+  .cr-poi.hospital{background:#C4553B;color:#fff}
+  .cr-poi.park{background:#5F8A4C;color:#fff}
+  .cr-poi.bank{background:#8A6D3B;color:#fff}
+  .cr-poi.area{background:#5B6B7B;color:#fff}
+  .cr-poi.food{background:#D96C3F;color:#fff}
+  .cr-poi.shop{background:#A05B8A;color:#fff}
+  .cr-poi.hotel{background:#A9714B;color:#fff}
+  .cr-poi.home{background:#7D8471;color:#fff}
+  .cr-poi.life{background:#4E7A86;color:#fff}
+  .cr-poi.civic{background:#46618A;color:#fff}
+  .cr-refchip{display:inline-block;background:#2E6DA4;color:#fff;border-radius:999px;padding:2px 9px;margin:2px 3px 2px 0;font-weight:800;font-size:11px;cursor:pointer}
+  .cr-hibtn{display:inline-block;background:#E8890C;color:#fff;border:none;border-radius:999px;padding:3px 12px;margin-top:6px;font-weight:800;font-size:11.5px;cursor:pointer}
+  .cr-station{display:flex;align-items:center;gap:4px;cursor:pointer;pointer-events:auto}
+  .cr-station .m{background:#00629B;color:#fff;font-weight:900;font-size:10px;width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+  .cr-station .nm{background:rgba(255,255,255,.94);color:#1B2A3A;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+  .cr-pin .bdg{position:absolute;top:-3px;right:6px;width:10px;height:10px;border-radius:50%;border:2px solid #fff;background:#57A773}
+  .cr-pin .bdg.queue{background:#E8890C;animation:c2pulse 1.6s infinite}
+  .cr-pin .bdg.closed{background:#8A929C}
+  .cr-pin{position:relative}
+  .cr-pin.closed{opacity:.55;filter:grayscale(.6)}
+  #crSheet{position:absolute;left:10px;right:10px;bottom:12px;background:rgba(16,22,30,.94);color:#EDEAE0;border:1px solid rgba(243,194,107,.35);border-radius:14px;padding:12px 14px;display:none;z-index:6}
+  #crSheet.on{display:block}
+  #crSheet h4{margin:0 0 4px;font-size:15px}
+  #crSheet p{margin:2px 0;font-size:12px;color:#B9C0C9;line-height:1.7}
+  #crSheet .x{position:absolute;right:10px;top:8px;background:none;border:none;color:#9AA3AD;font-size:16px}
+  .maplibregl-ctrl-attrib{font-size:9px!important}
+  `;
+  document.head.appendChild(style);
+  const overlay = document.createElement('div');
+  overlay.id = 'crFull';
+  overlay.innerHTML = `<div id="crBar"><button id="crExit">← 返回地图</button><span id="crTitle">真实城市地图</span><span id="crClock"></span><button id="crWx"></button><button id="crSeason" title="点击快进 30 天" style="background:#232B35;color:#EDEAE0;border:1px solid #3A4552;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700"></button></div>
+  <div id="crCitySw" style="display:none;gap:6px;padding:6px 12px 0;background:#141A21"></div>
+  <div id="crDistSw"></div>
+  <div id="crLayers">
+    <button class="crchip on" data-l="labels">地名标注</button>
+    <button class="crchip on" data-l="d3">立体建筑</button>
+    <button class="crchip on" data-l="poi">名称徽章</button>
+    <button class="crchip on" data-l="routes">路线</button>
+    <button class="crchip" data-l="bus">公交</button>
+    <button class="crchip on" data-l="heat">商圈热力</button>
+    <button class="crchip on" data-l="delivery">外卖配送</button>
+    <button class="crchip on" data-l="traffic">交通流量</button>
+    <button class="crchip on" data-l="rivals">竞品</button>
+    <button class="crchip on" data-l="cand">候选铺位</button>
+  </div>
+  <div id="crStage"><div id="crMap"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crSheet"></div></div>`;
+  document.body.appendChild(overlay);
+  const sheet = overlay.querySelector('#crSheet');
+  const clockEl = overlay.querySelector('#crClock');
+  const wxEl = overlay.querySelector('#crWx');
+  const seasonEl = overlay.querySelector('#crSeason');
+  const wxCanvas = overlay.querySelector('#crWxCanvas');
+  const fogEl = overlay.querySelector('#crFog');
+  const flashEl = overlay.querySelector('#crFlash');
+
+  const CITIES = {
+    '广州市': { key: 'guangzhou', center: [113.3300, 23.1330], zoom: 13.6,
+      rivals: { '老灶台': [113.3285, 23.1378], '川香阁': [113.3210, 23.1210], '巷子口': [113.3360, 23.1372] },
+      cands: [[113.3418, 23.1388], [113.3248, 23.1148]] },
+    '上海市': { key: 'shanghai', center: [121.4720, 31.2300], zoom: 13.2,
+      rivals: { '老灶台': [121.4758, 31.2358], '川香阁': [121.4468, 31.2278], '巷子口': [121.4998, 31.2358] },
+      cands: [[121.4698, 31.2218], [121.5118, 31.2298]] }
+  };
+  const CITY_GEO = {
+    '北京市': ['beijing', 116.407, 39.904], '天津市': ['tianjin', 117.201, 39.126], '重庆市': ['chongqing', 106.551, 29.563],
+    '石家庄市': ['shijiazhuang', 114.515, 38.042], '太原市': ['taiyuan', 112.549, 37.871], '沈阳市': ['shenyang', 123.432, 41.805],
+    '长春市': ['changchun', 125.324, 43.887], '哈尔滨市': ['haerbin', 126.642, 45.757], '南京市': ['nanjing', 118.797, 32.060],
+    '杭州市': ['hangzhou', 120.155, 30.274], '合肥市': ['hefei', 117.283, 31.861], '福州市': ['fuzhou', 119.297, 26.078],
+    '南昌市': ['nanchang', 115.858, 28.683], '济南市': ['jinan', 117.021, 36.670], '郑州市': ['zhengzhou', 113.665, 34.758],
+    '武汉市': ['wuhan', 114.305, 30.593], '长沙市': ['changsha', 112.939, 28.228], '海口市': ['haikou', 110.324, 20.032],
+    '成都市': ['chengdu', 104.066, 30.660], '贵阳市': ['guiyang', 106.630, 26.647], '昆明市': ['kunming', 102.712, 25.041],
+    '西安市': ['xian', 108.940, 34.261], '兰州市': ['lanzhou', 103.834, 36.061], '西宁市': ['xining', 101.778, 36.617],
+    '台北市': ['taibei', 121.565, 25.033], '呼和浩特市': ['huhehaote', 111.749, 40.842], '南宁市': ['nanning', 108.366, 22.817],
+    '拉萨市': ['lasa', 91.111, 29.662], '银川市': ['yinchuan', 106.231, 38.487], '乌鲁木齐市': ['wulumuqi', 87.617, 43.826],
+    '香港': ['hongkong', 114.173, 22.320], '澳门': ['macau', 113.550, 22.198], '深圳市': ['shenzhen', 113.995, 22.540]
+  };
+  for (const [name, g] of Object.entries(CITY_GEO)) {
+    if (!CITIES[name]) CITIES[name] = { key: g[0], center: [g[1], g[2]], zoom: 13.4 };
+  }
+  const PROV_CITIES = { '广东省': ['广州市', '深圳市'] };
+  const DISTRICTS = { '广州市': [['天河区', 113.3350, 23.1310], ['越秀区', 113.2666, 23.1286], ['海珠区', 113.3173, 23.0838], ['荔湾区', 113.2389, 23.1259], ['白云区', 113.2660, 23.2060], ['黄埔区', 113.4597, 23.1059], ['番禺区', 113.3838, 22.9376], ['花都区', 113.2115, 23.4037], ['南沙区', 113.5244, 22.7947]] };
+  const POI = { '天河': [113.3237, 23.1355], '外滩': [121.4905, 31.2397], '静安': [121.4409, 31.2243], '陆家嘴': [121.5055, 31.2395], '三里屯': [116.4551, 39.9335], '湖滨': [120.1619, 30.2568], '新街口': [118.7842, 32.0478], '海岸城': [113.9363, 22.5174] };
+  const CITY_KEYS = { '广州市': ['广州', '天河'], '上海市': ['上海', '外滩', '静安', '陆家嘴'], '北京市': ['北京', '三里屯'], '杭州市': ['杭州', '湖滨'], '南京市': ['南京', '新街口'], '深圳市': ['深圳', '海岸城'] };
+
+  const DAY = { earth: '#EDE9DC', landcover: '#CBDCB4', park: '#CFE3BC', water: '#A9CCE8', building: '#DCD5C3', buildingLine: '#B4A98F', roadCasing: '#C9C2AE', roadMajor: '#FFFFFF', roadMinor: '#F7F4EA', highway: '#F6C26B' , routeEdge: '#35B44A' };
+  function shadeOf(hex, f) { const n = parseInt(hex.slice(1), 16); const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * f))), g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * f))), b = Math.max(0, Math.min(255, Math.round((n & 255) * f))); return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0'); }
+  function shadeExpr(base) { return ['match', ['%', ['coalesce', ['id'], 0], 3], 0, shadeOf(base, 0.87), 1, base, shadeOf(base, 1.09)]; }
+  const HGT = (def, jit) => ['coalesce', ['get', 'height'], ['+', def, ['%', ['id'], jit]]];
+  const PAL_NIGHT = { earth: '#141E2B', landcover: '#1B2B22', park: '#1D3020', water: '#0F2C47', building: '#223144', buildingLine: '#33465F', roadCasing: '#0B1119', roadMajor: '#33465E', roadMinor: '#263448', highway: '#8A6A2F', extOffice: '#2F4E6E', extComm: '#8F6C33', extHotel: '#6E5040', extResi: '#3A4656', extBase: '#2A3646', lbRoad: '#93A9C4', lbPlace: '#C3D3E6', lbPoi: '#A9BCD4', lbWater: '#5E84AC', lbHalo: '#131C29', lbCivic: '#7FA98B', routeEdge: '#2F8F4E', roadLocal: '#1E2C3E', extLandmark: '#27435F', dark: 1 };
+  const PAL_DAY = { earth: '#E9E4D2', landcover: '#CBDCB4', park: '#CFE3BC', water: '#93C2E4', building: '#DCD5C3', buildingLine: '#B4A98F', roadCasing: '#C9C2AE', roadMajor: '#FFFFFF', roadMinor: '#F7F4EA', highway: '#F0A83E', extOffice: '#8FB4D6', extComm: '#EBA93F', extHotel: '#D89A72', extResi: '#DAD3BE', extBase: '#E0DACB', lbRoad: '#8A7F63', lbPlace: '#66583F', lbPoi: '#7A6A4F', lbWater: '#4E7CA6', lbHalo: '#F7F3E8', lbCivic: '#4E7A51', routeEdge: '#35B44A', roadLocal: '#E4DDCC', extLandmark: '#5E8CC0', dark: 0 };
+  const PAL_DAWN = { earth: '#EADBC4', landcover: '#C4C39E', park: '#C9D2A8', water: '#9FB8D8', building: '#D9C6A6', buildingLine: '#B09A78', roadCasing: '#CDBBA0', roadMajor: '#FFF3DC', roadMinor: '#F3E7CE', highway: '#F2B25C', extOffice: '#84A8CC', extComm: '#E5A83F', extHotel: '#D6A687', extResi: '#C2B498', extBase: '#CDBFA6', lbRoad: '#96795A', lbPlace: '#7A6748', lbPoi: '#8A7350', lbWater: '#5E84AC', lbHalo: '#F3E8D2', lbCivic: '#5E7A4E', routeEdge: '#3AA84E', roadLocal: '#E2D6BE', extLandmark: '#527CA8', dark: 0.3 };
+  const PAL_DUSK = { earth: '#E6CFAF', landcover: '#B7B78E', park: '#BCC79C', water: '#8FA3C8', building: '#D3B992', buildingLine: '#A8895F', roadCasing: '#C2A87F', roadMajor: '#F7E3C2', roadMinor: '#EDD9B4', highway: '#EE9E4A', extOffice: '#7494B4', extComm: '#E29A38', extHotel: '#C98F6E', extResi: '#B09A80', extBase: '#BFA98C', lbRoad: '#8A6A44', lbPlace: '#6E5638', lbPoi: '#7D6242', lbWater: '#54749C', lbHalo: '#F0DFC2', lbCivic: '#6B7A44', routeEdge: '#379E49', roadLocal: '#DCCBA6', extLandmark: '#4A6E96', dark: 0.5 };
+  const KEYS = [[0, PAL_NIGHT], [5.5, PAL_NIGHT], [7.2, PAL_DAWN], [9.5, PAL_DAY], [16.5, PAL_DAY], [18.2, PAL_DUSK], [19.8, PAL_NIGHT], [24, PAL_NIGHT]];
+  // ===== calendar - seasons - holidays - sun (synced to game date) =====
+  function mulC(hex, m) { const n = parseInt(hex.slice(1), 16); const cl = v => Math.max(0, Math.min(255, Math.round(v))); return '#' + [cl(((n >> 16) & 255) * m[0]), cl(((n >> 8) & 255) * m[1]), cl((n & 255) * m[2])].map(v => v.toString(16).padStart(2, '0')).join(''); }
+  function dateOf(dn) { const d = new Date(Date.UTC(2025, 0, 1) + (dn - 1) * 864e5); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; }
+  function doyOf(y, m, d) { return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1; }
+  function seasonOf(m) { return m >= 3 && m <= 5 ? '春' : m >= 6 && m <= 8 ? '夏' : m >= 9 && m <= 11 ? '秋' : '冬'; }
+  const HOLI_FIXED = [{ m: 1, d: 1, len: 1, name: '元旦', boost: 1.15, color: '#D64533' }, { m: 4, d: 4, len: 3, name: '清明', boost: 0.95, color: '#7A8B6F' }, { m: 5, d: 1, len: 5, name: '五一', boost: 1.22, color: '#D64533' }, { m: 10, d: 1, len: 7, name: '国庆', boost: 1.3, color: '#D64533' }, { m: 12, d: 25, len: 1, name: '圣诞', boost: 1.15, color: '#3E7C4F' }];
+  const HOLI_LUNAR = { 2025: [{ m: 1, d: 28, len: 8, name: '春节', boost: 1.28, color: '#D64533' }, { m: 5, d: 31, len: 1, name: '端午', boost: 1.1, color: '#5F8A4C' }, { m: 10, d: 6, len: 3, name: '中秋', boost: 1.18, color: '#E8A33D' }], 2026: [{ m: 2, d: 16, len: 8, name: '春节', boost: 1.28, color: '#D64533' }, { m: 6, d: 19, len: 1, name: '端午', boost: 1.1, color: '#5F8A4C' }, { m: 9, d: 25, len: 3, name: '中秋', boost: 1.18, color: '#E8A33D' }] };
+  function holidayOf(dt) { const doy = doyOf(dt.y, dt.m, dt.d); for (const h of [...HOLI_FIXED, ...(HOLI_LUNAR[dt.y] || HOLI_LUNAR[2025])]) { const s = doyOf(dt.y, h.m, h.d); if (doy >= s && doy < s + h.len) return h; } return null; }
+  function sunTimes(lat, doy) { const decl = -23.44 * Math.cos((doy + 10) / 365 * 2 * Math.PI) * Math.PI / 180; const la = lat * Math.PI / 180; let cosH = -Math.tan(la) * Math.tan(decl); cosH = Math.max(-1, Math.min(1, cosH)); const H = Math.acos(cosH) * 180 / Math.PI / 15; return { sunrise: 12 - H, sunset: 12 + H, maxElev: Math.max(12, 90 - Math.abs(lat - decl * 180 / Math.PI)) }; }
+  let curDate = dateOf(214), curSeason = seasonOf(curDate.m), curHoliday = null, curSun = sunTimes(23.1, 214), snowF = 0, wetF = 0, curLat = 23.1, curLng = 113.3;
+  function seasonChipText() { const ic = { '春': '🌸', '夏': '🌿', '秋': '🍂', '冬': '❄' }[curSeason]; return `${ic} ${curSeason}季${curHoliday ? ' · ' + curHoliday.name : ''} · ${curDate.m}月${curDate.d}日`; }
+  function refreshCalendar() {
+    curDate = dateOf(day); curSeason = seasonOf(curDate.m); curHoliday = holidayOf(curDate);
+    if (typeof cityCfg !== 'undefined' && cityCfg && cityCfg.center) { curLng = cityCfg.center[0]; curLat = cityCfg.center[1]; } else if (cfg && cfg.center) { curLng = cfg.center[0]; curLat = cfg.center[1]; }
+    const lat = curLat;
+    const doy = doyOf(curDate.y, curDate.m, curDate.d);
+    curSun = sunTimes(lat, doy);
+    const noonShift = (120 - curLng) / 15; curSun.sunrise += noonShift; curSun.sunset += noonShift;
+    const sr = curSun.sunrise, ss = curSun.sunset;
+    const nk = [[0, PAL_NIGHT], [Math.max(0.1, sr - 0.8), PAL_NIGHT], [sr + 0.5, PAL_DAWN], [sr + 1.7, PAL_DAY], [Math.max(sr + 2.2, ss - 1.7), PAL_DAY], [ss - 0.4, PAL_DUSK], [Math.min(23.9, ss + 0.7), PAL_NIGHT], [24, PAL_NIGHT]];
+    KEYS.length = 0; for (const k of nk) KEYS.push(k);
+    tempBase = Math.round((29 - lat * 0.35) + (8 + lat * 0.12) * Math.cos((doy - 200) / 365 * 2 * Math.PI));
+    if (typeof seasonEl !== 'undefined' && seasonEl) seasonEl.textContent = seasonChipText();
+  }
+  function pickWx() {
+    const lat = curLat; const m = curDate.m; let w;
+    if (curSeason === '春') w = { sun: 40, cloud: 30, rain: 20, storm: 3, fog: 5, snow: lat > 36 && m === 3 ? 2 : 0 };
+    else if (curSeason === '夏') w = (m >= 6 && m <= 7 && lat >= 27 && lat <= 34) ? { sun: 24, cloud: 26, rain: 32, storm: 12, fog: 4, snow: 0 } : { sun: 38, cloud: 27, rain: 17, storm: 13, fog: 3, snow: 0 };
+    else if (curSeason === '秋') w = { sun: 54, cloud: 30, rain: 8, storm: 1, fog: 7, snow: 0 };
+    else w = { sun: 40, cloud: 32, rain: 8, storm: 0, fog: 12, snow: lat > 37 ? 16 : lat > 30 ? 6 : 0 };
+    let tot = 0; for (const k in w) tot += w[k];
+    let r = Math.random() * tot;
+    for (let i = 0; i < WXS.length; i++) { r -= w[WXS[i].k] || 0; if (r <= 0) return i; }
+    return 0;
+  }
+  function holidayInfoStr() { return curHoliday ? `<br>节假日（${curHoliday.name}）：商圈客流 ${curHoliday.boost >= 1 ? '+' : ''}${Math.round((curHoliday.boost - 1) * 100)}% · 节庆氛围布置中` : ''; }
+  function lerpC(a, b, t) {
+    const pa = [1, 3, 5].map(i => parseInt(a.substr(i, 2), 16)), pb = [1, 3, 5].map(i => parseInt(b.substr(i, 2), 16));
+    return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  }
+  function paletteAt(h) {
+    for (let i = 0; i < KEYS.length - 1; i++) {
+      const [h0, p0] = KEYS[i], [h1, p1] = KEYS[i + 1];
+      if (h >= h0 && h <= h1) {
+        const t = h1 === h0 ? 0 : (h - h0) / (h1 - h0);
+        const out = {};
+        for (const k in p0) out[k] = k === 'dark' ? p0.dark + (p1.dark - p0.dark) * t : lerpC(p0[k], p1[k], t);
+        return out;
+      }
+    }
+    return PAL_DAY;
+  }
+  const NIGHT = { earth: '#141E2B', landcover: '#1B2B22', park: '#1D3020', water: '#0F2C47', building: '#223144', buildingLine: '#33465F', roadCasing: '#0B1119', roadMajor: '#33465E', roadMinor: '#263448', highway: '#8A6A2F' , routeEdge: '#35B44A' };
+
+  const TILE_BASE = window.__TILE_BASE__ || 'http://127.0.0.1:8897';
+  const MAP_BASE = window.__MAP_BASE__ || null; // hosted mode: absolute URL of map-assets folder
+  const ASSET = MAP_BASE || 'assets/';
+  function makeStyle(key, P) {
+    const src = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/' + key + '.pmtiles', maxzoom: 15, attribution: '© OpenStreetMap contributors · Protomaps' } : { type: 'vector', tiles: [TILE_BASE + '/' + key + '/{z}/{x}/{y}.mvt'], maxzoom: 15, attribution: '© OpenStreetMap contributors · Protomaps' };
+    return {
+      version: 8,
+      glyphs: MAP_BASE ? MAP_BASE + 'fonts/{fontstack}/{range}.pbf' : location.origin + '/assets/fonts/{fontstack}/{range}.pbf',
+      sources: { basemap: src },
+      layers: [
+        { id: 'earth', type: 'fill', source: 'basemap', 'source-layer': 'earth', paint: { 'fill-color': P.earth } },
+        { id: 'landcover', type: 'fill', source: 'basemap', 'source-layer': 'landcover', paint: { 'fill-color': P.landcover, 'fill-opacity': 0.55 } },
+        { id: 'landuse', type: 'fill', source: 'basemap', 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow']]], paint: { 'fill-color': P.park, 'fill-opacity': 0.8 } },
+        { id: 'water', type: 'fill', source: 'basemap', 'source-layer': 'water', paint: { 'fill-color': P.water } },
+        { id: 'buildings', type: 'fill', source: 'basemap', 'source-layer': 'buildings', minzoom: 14, filter: ['!=', ['get', 'kind'], 'address'], paint: { 'fill-color': P.building, 'fill-outline-color': P.buildingLine, 'fill-opacity': 0.9 } },
+        { id: 'b3-base', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['all', ['!=', ['get', 'kind'], 'address'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['office', 'commercial', 'retail', 'hotel', 'residential', 'apartments', 'dormitory']]]], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#E0DACB'), 'fill-extrusion-height': HGT(10, 9), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'b3-resi', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['all', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'apartments', 'dormitory']]], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#DAD3BE'), 'fill-extrusion-height': HGT(24, 12), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'b3-hotel', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['all', ['==', ['get', 'kind_detail'], 'hotel'], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#D89A72'), 'fill-extrusion-height': HGT(45, 15), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.97, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'b3-comm', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['all', ['in', ['get', 'kind_detail'], ['literal', ['commercial', 'retail']]], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#EBA93F'), 'fill-extrusion-height': HGT(17, 8), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.98, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'b3-office', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['all', ['==', ['get', 'kind_detail'], 'office'], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#8FB4D6'), 'fill-extrusion-height': HGT(62, 18), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.97, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'b3-landmark', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['>=', ['coalesce', ['get', 'height'], 0], 110], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#5E8CC0'), 'fill-extrusion-height': ['*', ['get', 'height'], 1.05], 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.99, 'fill-extrusion-vertical-gradient': true } },
+        { id: 'casing-highway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'highway'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.routeEdge, 0.75), 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3.6, 15, 12.5, 16.5, 18] } },
+        { id: 'casing-major', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.routeEdge, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.7, 15, 10, 16.5, 14.5] } },
+        { id: 'casing-minor', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]]], minzoom: 13, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.routeEdge, 1.3), 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.4, 15, 5.2, 16.5, 8] } },
+        { id: 'paths-green', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'path'], minzoom: 14, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.routeEdge, 'line-width': ['interpolate', ['linear'], ['zoom'], 14.5, 1.2, 17, 3], 'line-opacity': 0.78 } },
+        { id: 'roads-highway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'highway'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.highway, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.6, 15, 9, 16.5, 13.5] } },
+        { id: 'roads-major', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadMajor, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.9, 15, 7, 16.5, 10.5] } },
+        { id: 'roads-minor', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]]], minzoom: 13.5, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadMinor, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 0.9, 15, 3.6, 16.5, 5.4] } },
+        { id: 'roads-local', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]], minzoom: 14.6, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E4DDCC', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.6, 0.5, 16.5, 2.3] } },
+        { id: 'streetglow', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F2B25C', 'line-width': 8, 'line-blur': 6, 'line-opacity': 0 } },
+        { id: 'labels-water', type: 'symbol', source: 'basemap', 'source-layer': 'water', minzoom: 11, filter: ['has', 'name'], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 }, paint: { 'text-color': '#4E7CA6', 'text-halo-color': '#EAF2F9', 'text-halo-width': 1.2 } },
+        { id: 'transit-casing', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'rail'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F7F3E8', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.4, 15, 4.4], 'line-opacity': 0.9 } },
+        { id: 'transit-subway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['==', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['in', '18号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '13号线', ['coalesce', ['get', 'name'], '']], '#808000', ['in', '14号线', ['coalesce', ['get', 'name'], '']], '#B8860B', ['in', '21号线', ['coalesce', ['get', 'name'], '']], '#7D55C7', ['in', '22号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '11号线', ['coalesce', ['get', 'name'], '']], '#E8B400', ['in', '10号线', ['coalesce', ['get', 'name'], '']], '#C3A6E0', ['in', '12号线', ['coalesce', ['get', 'name'], '']], '#7BA05B', ['in', '1号线', ['coalesce', ['get', 'name'], '']], '#F3D03E', ['in', '2号线', ['coalesce', ['get', 'name'], '']], '#00629B', ['in', '3号线', ['coalesce', ['get', 'name'], '']], '#ED8B16', ['in', '4号线', ['coalesce', ['get', 'name'], '']], '#008C4C', ['in', '5号线', ['coalesce', ['get', 'name'], '']], '#D2232A', ['in', '6号线', ['coalesce', ['get', 'name'], '']], '#80225F', ['in', '7号线', ['coalesce', ['get', 'name'], '']], '#97C941', ['in', '8号线', ['coalesce', ['get', 'name'], '']], '#009E96', ['in', '9号线', ['coalesce', ['get', 'name'], '']], '#7EC8E3', ['in', '广佛', ['coalesce', ['get', 'name'], '']], '#8CC63E', ['in', '旅客自动输送', ['coalesce', ['get', 'name'], '']], '#A8B8C8', '#3E6FA8'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 3.2] } },
+        { id: 'transit-rail', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['!=', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#8A8F96', 'line-width': 1.6, 'line-dasharray': [3, 2] } },
+        { id: 'labels-roads', type: 'symbol', source: 'basemap', 'source-layer': 'roads', minzoom: 11.5, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['highway', 'major_road', 'minor_road']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'symbol-placement': 'line', 'text-size': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'highway', 10.5, 'major_road', 9.5, 8], 15, ['match', ['get', 'kind'], 'highway', 13.5, 'major_road', 12, 9.5], 17, ['match', ['get', 'kind'], 'highway', 15, 'major_road', 13, 10.5]], 'text-max-angle': 30 }, paint: { 'text-color': '#8A7F63', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.3 } },
+        { id: 'labels-places', type: 'symbol', source: 'basemap', 'source-layer': 'places', filter: ['in', ['get', 'kind'], ['literal', ['city', 'town', 'suburb', 'neighbourhood', 'quarter', 'village', 'hamlet', 'locality']]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14, 14.5, 16, 16] }, paint: { 'text-color': '#66583F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
+        { id: 'labels-pois', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.6, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['restaurant', 'cafe', 'fast_food', 'convenience', 'supermarket', 'bakery', 'bank', 'pharmacy', 'hotel', 'mall', 'company', 'office', 'residential', 'shop', 'store', 'bar', 'marketplace', 'fuel', 'parking', 'department_store']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 9.5, 'text-padding': 1 }, paint: { 'text-color': '#7A6A4F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
+        { id: 'labels-civic', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'doctors', 'library', 'museum', 'theatre', 'cinema', 'sports_centre', 'stadium', 'park', 'police', 'fire_station', 'post_office', 'bus_station', 'station', 'subway_entrance', 'government', 'community_centre', 'place_of_worship', 'townhall']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 10, 'text-padding': 1 }, paint: { 'text-color': '#4E7A51', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } }
+      ]
+    };
+  }
+  let lastCycleH = -9;
+  function applyCycle() {
+    if (!map) return;
+    const P = paletteAt(hour);
+    const SMUL = { '春': { park: [1.03, 1.09, 0.9], lc: [1.02, 1.07, 0.92], earth: [1.0, 1.01, 0.98] }, '夏': { park: [0.9, 1.06, 0.82], lc: [0.92, 1.04, 0.85], earth: [1.01, 1.0, 0.96] }, '秋': { park: [1.22, 1.03, 0.68], lc: [1.16, 1.02, 0.74], earth: [1.04, 1.0, 0.92] }, '冬': { park: [0.93, 0.97, 1.03], lc: [0.94, 0.97, 1.02], earth: [0.97, 0.99, 1.05] } }[curSeason];
+    if (SMUL) { P.park = mulC(P.park, SMUL.park); P.landcover = mulC(P.landcover, SMUL.lc); P.earth = mulC(P.earth, SMUL.earth); }
+    if (curSeason === '冬' && curLat > 33) P.water = lerpC(P.water, '#C3D8E2', 0.45);
+    snowF += ((WXS[wxIdx].k === 'snow' ? 1 : 0) - snowF) * 0.02;
+    wetF += ((WXS[wxIdx].k === 'rain' || WXS[wxIdx].k === 'storm' ? 1 : 0) - wetF) * 0.03;
+    if (snowF > 0.02) { P.earth = lerpC(P.earth, '#EDEEF0', snowF * 0.45); P.park = lerpC(P.park, '#E4E9E4', snowF * 0.5); P.landcover = lerpC(P.landcover, '#E6EBE6', snowF * 0.45); P.extResi = lerpC(P.extResi, '#F2F3F5', snowF * 0.3); P.extBase = lerpC(P.extBase, '#EFF0F2', snowF * 0.3); }
+    if (wetF > 0.02) P.earth = lerpC(P.earth, shadeOf(P.earth, 0.8), wetF * 0.45);
+    const set = (id, prop, v) => { try { map.setPaintProperty(id, prop, v); } catch (e) {} };
+    set('earth', 'fill-color', P.earth); set('landcover', 'fill-color', P.landcover);
+    set('landuse', 'fill-color', P.park); set('water', 'fill-color', P.water);
+    set('buildings', 'fill-color', P.building); set('buildings', 'fill-outline-color', P.buildingLine);
+    set('roads-highway', 'line-color', P.highway);
+    set('roads-major', 'line-color', P.roadMajor); set('roads-minor', 'line-color', P.roadMinor);
+    set('casing-highway', 'line-color', shadeOf(P.routeEdge, 0.75)); set('casing-major', 'line-color', P.routeEdge); set('casing-minor', 'line-color', shadeOf(P.routeEdge, 1.3)); set('paths-green', 'line-color', P.routeEdge); set('roads-local', 'line-color', P.roadLocal);
+    set('transit-casing', 'line-color', P.lbHalo);
+    set('b3-base', 'fill-extrusion-color', shadeExpr(P.extBase)); set('b3-resi', 'fill-extrusion-color', shadeExpr(P.extResi));
+    set('b3-hotel', 'fill-extrusion-color', shadeExpr(P.extHotel)); set('b3-comm', 'fill-extrusion-color', shadeExpr(P.extComm));
+    set('b3-office', 'fill-extrusion-color', shadeExpr(P.extOffice)); set('b3-landmark', 'fill-extrusion-color', shadeExpr(P.extLandmark));
+    try { if (P.dark > 0.5) map.setLight({ anchor: 'viewport', color: '#54678C', intensity: 0.32, position: [1.5, 305, 42] });
+      else { const fr = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise))); const az = 95 + fr * 170; const pol = Math.max(20, 90 - Math.sin(fr * Math.PI) * curSun.maxElev * 0.85); map.setLight({ anchor: 'viewport', color: lerpC('#FFD9A3', '#FFF3E0', Math.sin(fr * Math.PI)), intensity: 0.62, position: [1.5, az, pol] }); } } catch (e) {}
+    set('streetglow', 'line-opacity', P.dark * 0.38);
+    set('winlights', 'circle-opacity', P.dark * 0.95);
+    set('mallglow', 'circle-opacity', 0.07 + P.dark * 0.10);
+    set('cars-glow', 'circle-opacity', P.dark * 0.5);
+    for (const [id, c] of [['labels-roads', P.lbRoad], ['labels-places', P.lbPlace], ['labels-pois', P.lbPoi], ['labels-water', P.lbWater], ['labels-civic', P.lbCivic]]) {
+      set(id, 'text-color', c); set(id, 'text-halo-color', P.lbHalo);
+    }
+  }
+  function collectLights() {
+    if (!map) return;
+    try {
+      const feats = map.querySourceFeatures('basemap', { sourceLayer: 'buildings' });
+      const ctr = map.getCenter().toArray();
+      const pts = []; const seen = new Set();
+      for (const f of feats) {
+        const pr = f.properties || {};
+        const h = pr.height || (pr.kind_detail === 'office' ? 62 : pr.kind_detail === 'hotel' ? 45 : pr.kind_detail === 'residential' || pr.kind_detail === 'apartments' ? 24 : 0);
+        if (h < 26 || !f.geometry) continue;
+        const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates[0][0] : null;
+        if (!ring || ring.length < 2) continue;
+        let cx = 0, cy = 0; const n = Math.min(ring.length, 8);
+        for (let i = 0; i < n; i++) { cx += ring[i][0]; cy += ring[i][1]; }
+        cx /= n; cy /= n;
+        const key = cx.toFixed(4) + ',' + cy.toFixed(4);
+        if (seen.has(key)) continue; seen.add(key);
+        pts.push({ c: [cx, cy], d: distM([cx, cy], ctr) });
+      }
+      pts.sort((a, b) => a.d - b.d);
+      const src = map.getSource('winlights');
+      if (src) src.setData({ type: 'FeatureCollection', features: pts.slice(0, 240).map(o => ({ type: 'Feature', geometry: { type: 'Point', coordinates: o.c }, properties: {} })) });
+    } catch (e) {}
+    const mg = map.getSource('mallglow');
+    if (mg) mg.setData({ type: 'FeatureCollection', features: poiList.filter(x => x.cls === 'mall').map(x => ({ type: 'Feature', geometry: { type: 'Point', coordinates: x.coord }, properties: {} })) });
+  }
+
+  function hashN(str, salt) { let h = 7; const s = str + ':' + salt; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+  const WXS = [
+    { k: 'sun', name: '晴', icon: '☀', fx: '到店客流平稳' },
+    { k: 'cloud', name: '多云', icon: '☁', fx: '客流无明显变化' },
+    { k: 'rain', name: '小雨', icon: '🌧', fx: '外卖 +24% · 到店 -8%' },
+    { k: 'storm', name: '暴雨', icon: '⛈', fx: '外卖 +45% · 到店 -22%' },
+    { k: 'snow', name: '雪', icon: '❄', fx: '热饮火锅 +30% · 路况缓慢' },
+    { k: 'fog', name: '雾', icon: '🌫', fx: '到店 -12% · 能见度低' }
+  ];
+  let map = null, cfg = null, cityCfg = null, isOpen = false, raf = 0;
+  let hour = 10, day = 214, wxIdx = 0, wxTimer = 0, wxHold = 0, tempBase = 24, isNight = false, flashT = 0, lightningAt = 6;
+  let segments = [], cars = [], markers = [];
+  let minorSegs = [], peds = [], poiList = [], poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
+  const layers = { heat: true, traffic: true, rivals: true, cand: true, d3: true, poi: true, labels: true, routes: true, bus: false, delivery: true };
+  let particles = [];
+
+  function circlePoly(c, rMeters, n) {
+    const pts = [];
+    const dLat = rMeters / 111320, dLng = rMeters / (111320 * Math.cos(c[1] * Math.PI / 180));
+    for (let i = 0; i <= (n || 48); i++) { const a = i / (n || 48) * Math.PI * 2; pts.push([c[0] + Math.cos(a) * dLng, c[1] + Math.sin(a) * dLat]); }
+    return pts;
+  }
+  function storeCoord(name, idx, center) {
+    for (const k of Object.keys(POI)) if (name.includes(k)) return POI[k];
+    center = center || (typeof cityCfg !== 'undefined' && cityCfg && cityCfg.center) || [113.33, 23.13]; // cfg.center 从未被赋值（open 只传 province/city/stores），无 POI 命中时回退到城市中心
+    const a = idx * 2.4 + 0.7;
+    return [center[0] + Math.cos(a) * 0.018, center[1] + Math.sin(a) * 0.012];
+  }
+  function cityStores(c) {
+    const keys = CITY_KEYS[c.city] || [c.city.replace(/[市省]$/, '')];
+    return (c.stores || []).filter(n => keys.some(k => n.includes(k)));
+  }
+
+  function segLen(coords) {
+    let L = 0; const cum = [0];
+    for (let i = 1; i < coords.length; i++) {
+      const dx = (coords[i][0] - coords[i - 1][0]) * 95500, dy = (coords[i][1] - coords[i - 1][1]) * 111320;
+      L += Math.hypot(dx, dy); cum.push(L);
+    }
+    return { coords, cum, L };
+  }
+  function pointAlong(seg, d) {
+    const { coords, cum, L } = seg;
+    d = ((d % L) + L) % L;
+    let i = 1; while (i < cum.length - 1 && cum[i] < d) i++;
+    const f = (d - cum[i - 1]) / Math.max(1, cum[i] - cum[i - 1]);
+    const x = coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * f;
+    const y = coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * f;
+    // perpendicular lane offset (~5 m to the right of travel)
+    const vx = (coords[i][0] - coords[i - 1][0]) * 95500, vy = (coords[i][1] - coords[i - 1][1]) * 111320;
+    const vl = Math.hypot(vx, vy) || 1;
+    return [x + (vy / vl) * 5 / 95500, y - (vx / vl) * 5 / 111320];
+  }
+  function collectRoads() {
+    if (!map) return;
+    try {
+      const feats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]] });
+      const seen = new Set(); const segs = [];
+      for (const f of feats) {
+        if (!f.geometry) continue;
+        const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+        for (const line of lines) {
+          if (line.length < 2) continue;
+          const key = line[0].join(',') + '|' + line[line.length - 1].join(',') + '|' + line.length;
+          if (seen.has(key)) continue; seen.add(key);
+          const s = segLen(line);
+          if (s.L > 130) segs.push(s);
+        }
+      }
+      try {
+        const mfeats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind'], ['literal', ['minor_road', 'path']]] });
+        const mseen = new Set(); const msegs = [];
+        for (const f of mfeats) {
+          if (!f.geometry) continue;
+          const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+          for (const line of lines) {
+            if (line.length < 2) continue;
+            const key = line[0].join(',') + '|' + line.length;
+            if (mseen.has(key)) continue; mseen.add(key);
+            const s = segLen(line);
+            if (s.L > 40 && s.L < 500) msegs.push(s);
+          }
+        }
+        if (msegs.length > 6) {
+          minorSegs = msegs;
+          peds = [];
+          for (let i = 0; i < 34; i++) peds.push({ seg: minorSegs[Math.floor(Math.random() * minorSegs.length)], d: 0, speed: 1.1 + Math.random() * 0.9, dir: i % 2 ? 1 : -1 });
+          peds.forEach(pd => pd.d = Math.random() * pd.seg.L);
+        }
+      } catch (e) {}
+      if (segs.length > 4) {
+        segments = segs;
+        buildCongestion();
+        const cols = ['#C0452F', '#4A6B8A', '#E8E6DF', '#39424D', '#E8890C', '#7A8B6F'];
+        cars = [];
+        for (let i = 0; i < 16; i++) cars.push({ seg: segments[i % segments.length], d: Math.random() * segments[i % segments.length].L, speed: 9 + Math.random() * 8, dir: i % 2 ? 1 : -1, rush: i >= 11, color: cols[i % cols.length] });
+        spawnRiders(true);
+      }
+    } catch (e) { /* tiles not ready yet */ }
+  }
+  function carsGeoJSON() {
+    return { type: 'FeatureCollection', features: cars.filter(c => layers.traffic && (!c.rush || rushNow())).map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(c.seg, c.d) }, properties: { color: c.color } })) };
+  }
+  function rushNow() { return (hour >= 7 && hour < 9.5) || (hour >= 16.5 && hour < 19.5); }
+
+  function distM(a, b) { const dx = (a[0] - b[0]) * 95500, dy = (a[1] - b[1]) * 111320; return Math.hypot(dx, dy); }
+  function featCoord(f) {
+    if (!f.geometry) return null;
+    if (f.geometry.type === 'Point') return f.geometry.coordinates;
+    const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates[0][0] : f.geometry.type === 'LineString' ? f.geometry.coordinates : null;
+    if (!ring || ring.length < 1) return null;
+    let cx = 0, cy = 0; const n = Math.min(ring.length, 8);
+    for (let i = 0; i < n; i++) { cx += ring[i][0]; cy += ring[i][1]; }
+    return [cx / n, cy / n];
+  }
+  function collectPOIs() {
+    if (!map) return;
+    try {
+      const feats = map.querySourceFeatures('basemap', { sourceLayer: 'pois' });
+      const byKey = new Map();
+      for (const f of feats) {
+        const pr = f.properties || {};
+        if (!pr.name) continue;
+        const coord = featCoord(f);
+        if (!coord) continue;
+        let cls = null;
+        if (pr.kind === 'mall' || pr.kind === 'department_store' || pr.kind === 'marketplace') cls = 'mall';
+        else if (pr.kind === 'subway_entrance') cls = 'metro';
+        else if (pr.kind === 'station' || pr.kind === 'bus_station') cls = 'station';
+        else if (['school', 'university', 'college', 'kindergarten'].includes(pr.kind)) cls = 'school';
+        else if (pr.kind === 'hospital' || pr.kind === 'clinic' || pr.kind === 'doctors') cls = 'hospital';
+        else if (pr.kind === 'bank') cls = 'bank';
+        else if (pr.kind === 'park') cls = 'park';
+        else if (['museum', 'theatre', 'sports_centre', 'cinema', 'stadium', 'library', 'pitch', 'playground'].includes(pr.kind)) cls = 'fun';
+        else if (['police', 'fire_station', 'post_office', 'government', 'community_centre', 'place_of_worship', 'townhall', 'administrative', 'courthouse'].includes(pr.kind)) cls = 'civic';
+        else if (['restaurant', 'cafe', 'fast_food', 'food_court', 'bar', 'pub', 'bakery', 'ice_cream', 'tea', 'coffee'].includes(pr.kind)) cls = 'food';
+        else if (['hotel', 'hostel', 'motel', 'guest_house'].includes(pr.kind)) cls = 'hotel';
+        else if (['convenience', 'supermarket', 'grocery', 'clothes', 'shoes', 'electronics', 'furniture', 'hardware', 'bookstore', 'florist', 'jewelry', 'store', 'shop', 'retail', 'gift', 'mobile_phone', 'car_repair', 'beauty', 'hairdresser'].includes(pr.kind)) cls = 'shop';
+        else if (pr.kind === 'residential') cls = 'home';
+        else if (['construction', 'toilets', 'bench', 'waste_basket', 'bicycle_parking', 'charging_station'].includes(pr.kind)) continue;
+        else cls = 'life';
+        if (!cls) continue;
+        let nm = pr.name.replace(/[A-ZＡ-Ｚ]?出入口?$/, '').replace(/(地铁)?站$/, '站');
+        if (cls === 'metro' && !/站$/.test(nm)) nm += '站';
+        const key = cls + ':' + nm + '@' + coord[0].toFixed(3) + ',' + coord[1].toFixed(3);
+        const d = distM(coord, map.getCenter().toArray());
+        if (!byKey.has(key) || byKey.get(key).d > d) byKey.set(key, { cls, name: nm, coord, d });
+      }
+      try {
+        const pfeats = map.querySourceFeatures('basemap', { sourceLayer: 'places' });
+        for (const f of pfeats) {
+          const pr = f.properties || {};
+          if (!pr.name || !['suburb', 'neighbourhood', 'village', 'quarter', 'hamlet', 'locality'].includes(pr.kind)) continue;
+          const coord = featCoord(f);
+          if (!coord) continue;
+          const key = 'area:' + pr.name;
+          const d = distM(coord, map.getCenter().toArray());
+          if (!byKey.has(key) || byKey.get(key).d > d) byKey.set(key, { cls: 'area', name: pr.name, coord, d });
+        }
+      } catch (e) {}
+      const QUOTA = { mall: 20, metro: 16, station: 10, school: 40, hospital: 30, park: 20, fun: 20, bank: 16, area: 16, food: 40, shop: 40, hotel: 16, home: 30, life: 44, civic: 24 };
+      const picked = [];
+      for (const cls of Object.keys(QUOTA)) {
+        const list = [...byKey.values()].filter(x => x.cls === cls).sort((a, b) => a.d - b.d).slice(0, QUOTA[cls]);
+        picked.push(...list);
+      }
+      poiList = picked.sort((a, b) => a.d - b.d).slice(0, (MAP_BASE || window.innerWidth <= 820) ? 240 : 420);
+    refreshHeat();
+      poiMarkers.forEach(m => m.remove()); poiMarkers = [];
+      if (layers.poi) for (const poi of poiList) {
+        const el = document.createElement('div');
+        el.className = 'cr-poi ' + poi.cls;
+        el.textContent = (poi.cls === 'mall' ? '商场 · ' : poi.cls === 'metro' ? '地铁 · ' : poi.cls === 'station' ? '车站 · ' : '') + poi.name;
+        poiMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(poi.coord).addTo(map));
+      }
+    } catch (e) {}
+  }
+  const LINE_COLORS = [['18号线', '#004B8D'], ['13号线', '#808000'], ['14号线', '#B8860B'], ['21号线', '#7D55C7'], ['22号线', '#004B8D'], ['11号线', '#E8B400'], ['10号线', '#C3A6E0'], ['12号线', '#7BA05B'], ['1号线', '#F3D03E'], ['2号线', '#00629B'], ['3号线', '#ED8B16'], ['4号线', '#008C4C'], ['5号线', '#D2232A'], ['6号线', '#80225F'], ['7号线', '#97C941'], ['8号线', '#009E96'], ['9号线', '#7EC8E3'], ['广佛', '#8CC63E'], ['旅客自动输送', '#A8B8C8']];
+  function lineOf(name) {
+    if (!name) return null;
+    for (const [k, c] of LINE_COLORS) if (name.includes(k)) return { label: k === '广佛' ? '广佛线' : k === '旅客自动输送' ? 'APM线' : k, color: c };
+    return null;
+  }
+  let stationMarkers = [], stationsDone = false;
+  let lmAttached = false;
+  function applyStationVis() { stationMarkers.forEach(m => { m.getElement().style.display = layers.routes ? '' : 'none'; }); }
+  function collectStations() {
+    if (!map || stationsDone || metroData) return;
+    try {
+      const feats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['==', ['get', 'kind_detail'], 'station'] });
+      try { for (const f of map.querySourceFeatures('basemap', { sourceLayer: 'pois', filter: ['==', ['get', 'kind'], 'station'] })) feats.push(f); } catch (e) {}
+      const byName = new Map();
+      for (const f of feats) {
+        const pr = f.properties || {};
+        if (!pr.name) continue;
+        const coord = featCoord(f);
+        if (!coord) continue;
+        const d = distM(coord, map.getCenter().toArray());
+        if (!byName.has(pr.name) || byName.get(pr.name).d > d) byName.set(pr.name, { name: pr.name, coord, d });
+      }
+      if (!byName.size) return;
+      stationsDone = true;
+      const lineFeats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind_detail'], ['literal', ['subway', 'light_rail']]] });
+      const lines = [];
+      for (const f of lineFeats) {
+        const li = lineOf((f.properties || {}).name);
+        if (!li || !f.geometry) continue;
+        const cs = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+        for (const c of cs) lines.push({ li, coords: c });
+      }
+      const entrances = map.querySourceFeatures('basemap', { sourceLayer: 'pois', filter: ['==', ['get', 'kind'], 'subway_entrance'] });
+      const picked = [...byName.values()].sort((a, b) => a.d - b.d).slice(0, 40);
+      stationMarkers.forEach(m => m.remove()); stationMarkers = [];
+      for (const st of picked) {
+        const el = document.createElement('div');
+        el.className = 'cr-station';
+        el.innerHTML = `<span class="m">M</span><span class="nm">${st.name}</span>`;
+        el.addEventListener('click', ev => {
+          ev.stopPropagation();
+          const serving = new Map();
+          for (const L of lines) { for (const pt of L.coords) { if (distM(pt, st.coord) < 340) { serving.set(L.li.label, L.li); break; } } }
+          let ents = 0;
+          for (const e of entrances) { const c = featCoord(e); if (c && distM(c, st.coord) < 260) ents++; }
+          const chips = [...serving.values()].map(li => { const rf = li.label === 'APM线' ? 'APM' : li.label === '广佛线' ? 'GF' : li.label.replace('号线', ''); return `<span style="background:${li.color};color:#fff;border-radius:4px;padding:1px 7px;font-weight:800;cursor:pointer" onclick="CITYREAL.hiMetro('${rf}')">${li.label}</span>`; }).join(' ');
+          sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${st.name} · 地铁站</h4><p>途经线路：${chips || '—'}<br>出入口 ${ents || '若干'} 个${envLine(st.coord)}</p>`;
+          sheet.classList.add('on');
+        });
+        stationMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(st.coord).addTo(map));
+      }
+      applyStationVis();
+    } catch (e) {}
+  }
+  let metroData = null, metroLoading = false;
+  function metroLineDisplay(ref) {
+    const L = metroData && (metroData.lines || []).find(x => x.ref === ref);
+    if (/^\d+$/.test(ref)) { const li = lineOf(ref + '号线'); return { label: ref + '号线', color: (li && li.color) || (L && L.colour) || '#3E6FA8' }; }
+    if (ref === 'APM') return { label: 'APM线', color: '#A8B8C8' };
+    if (ref === 'GF') return { label: '广佛线', color: '#8CC63E' };
+    if (L) return { label: L.name.replace(/^地铁\s*/, '').split('：')[0].slice(0, 12), color: L.colour || '#3E6FA8' };
+    return { label: ref, color: '#3E6FA8' };
+  }
+  async function loadMetro() {
+    if (metroData || metroLoading) return;
+    metroLoading = true;
+    try { const r = await fetch(ASSET + 'metro-gz.json'); if (r.ok) metroData = await r.json(); } catch (e) {}
+    metroLoading = false;
+    if (metroData && map) { stationsDone = true; buildMetroStations(); buildTrains(); }
+  }
+  function buildMetroStations() {
+    if (!map || !metroData || !cfg || cfg.city !== '广州市') return;
+    const ctr = map.getCenter().toArray();
+    const sorted = metroData.stations.map(s => ({ s, d: distM(s.coord, ctr) })).sort((a, b) => a.d - b.d);
+    const picked = [];
+    for (const { s } of sorted) { if (picked.length >= 60) break; if (picked.every(p => distM(p.coord, s.coord) > 120)) picked.push(s); }
+    stationMarkers.forEach(m => m.remove()); stationMarkers = [];
+    let entrances = [];
+    try { entrances = map.querySourceFeatures('basemap', { sourceLayer: 'pois', filter: ['==', ['get', 'kind'], 'subway_entrance'] }); } catch (e) {}
+    for (const st of picked) {
+      const el = document.createElement('div');
+      el.className = 'cr-station';
+      el.innerHTML = `<span class="m">M</span><span class="nm">${st.name}</span>`;
+      el.addEventListener('click', ev => {
+        ev.stopPropagation();
+        let ents = 0;
+        for (const e of entrances) { const c = featCoord(e); if (c && distM(c, st.coord) < 260) ents++; }
+        const chips = st.lines.map(r => { const d = metroLineDisplay(r); return `<span style="background:${d.color};color:#fff;border-radius:4px;padding:1px 7px;font-weight:800;cursor:pointer" onclick="CITYREAL.hiMetro('${r}')">${d.label}</span>`; }).join(' ');
+        sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${st.name} · 地铁站</h4><p>途经线路：${chips || '—'}<br>出入口 ${ents || '若干'} 个${envLine(st.coord)}</p>`;
+        sheet.classList.add('on');
+      });
+      stationMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(st.coord).addTo(map));
+    }
+    applyStationVis();
+  }
+  let busData = null, busLoading = false;
+  const BUS_COLORS = ['#D96C3F', '#3E6FA8', '#5F8A4C', '#A05B8A', '#C4553B', '#2E7D74', '#8A6D3B', '#46618A', '#7A9A5B', '#B8860B'];
+  function busColor(ref) { let h = 0; for (const ch of String(ref)) h = (h * 31 + ch.charCodeAt(0)) % 997; return BUS_COLORS[h % BUS_COLORS.length]; }
+  async function loadBus() {
+    if (busData || busLoading) return;
+    busLoading = true;
+    try { const r = await fetch(ASSET + 'bus-gz.json'); if (r.ok) busData = await r.json(); } catch (e) {}
+    busLoading = false;
+    if (busData && layers.bus) buildBus();
+  }
+  function buildBus() {
+    if (!map || !busData) return;
+    try {
+      const b = map.getBounds(), pad = 0.03, ctr = map.getCenter().toArray();
+      const inB = (lng, lat) => lng > b.getWest() - pad && lng < b.getEast() + pad && lat > b.getSouth() - pad && lat < b.getNorth() + pad;
+      const scored = [];
+      for (const r of busData.routes) {
+        let best = 1e12, hit = false;
+        for (const ln of r.lines) for (let i = 0; i + 1 < ln.length; i += 2) { if (inB(ln[i], ln[i + 1])) { hit = true; const d = distM([ln[i], ln[i + 1]], ctr); if (d < best) best = d; } }
+        if (hit) scored.push({ r, best });
+      }
+      scored.sort((a, b2) => a.best - b2.best);
+      buildBusVehicles(scored.map(x => x.r));
+      const feats = [];
+      for (const { r } of scored.slice(0, 110)) for (const ln of r.lines) {
+        const coords = [];
+        for (let i = 0; i + 1 < ln.length; i += 2) coords.push([ln[i], ln[i + 1]]);
+        if (coords.length > 1) feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { ref: r.ref, name: r.name, from: r.from, to: r.to, color: busColor(r.ref || r.name) } });
+      }
+      const stopFeats = busData.stops.filter(s => inB(s[0], s[1])).map(s => ({ s, d: distM([s[0], s[1]], ctr) })).sort((a, b2) => a.d - b2.d).slice(0, 420).map(({ s }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s[0], s[1]] }, properties: { name: s[2], refs: s[3] } }));
+      const gj = { type: 'FeatureCollection', features: feats }, sg = { type: 'FeatureCollection', features: stopFeats };
+      if (map.getSource('bus')) { map.getSource('bus').setData(gj); map.getSource('busstops').setData(sg); }
+      else {
+        map.addSource('bus', { type: 'geojson', data: gj });
+        map.addSource('busstops', { type: 'geojson', data: sg });
+        map.addLayer({ id: 'bus-lines', type: 'line', source: 'bus', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.1, 15, 2], 'line-opacity': 0.8 } }, 'labels-roads');
+        map.addLayer({ id: 'bus-stops', type: 'circle', source: 'busstops', minzoom: 13.5, paint: { 'circle-radius': 3.4, 'circle-color': '#2E6DA4', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } }, 'labels-roads');
+        map.on('click', 'bus-lines', e => { const pr = e.features[0].properties; sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${pr.ref ? pr.ref + ' 路 · ' : ''}公交线路</h4><p>${pr.name || ''}<br>${pr.from || ''} → ${pr.to || ''}</p><button class="cr-hibtn" onclick="CITYREAL.hiBus('${String(pr.ref).replace(/'/g, "\\'")}')">高亮全线</button>`; sheet.classList.add('on'); });
+        map.on('click', 'bus-stops', e => { const pr = e.features[0].properties; const refs = pr.refs ? pr.refs.split(',').map(x => { const lab = /路/.test(x) ? x : x + '路'; return `<span class="cr-refchip" onclick="CITYREAL.hiBus('${x.replace(/'/g, "\\'")}')">${lab}</span>`; }).join('') : '—'; sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${pr.name || '公交站'}</h4><p>途经公交（点线路看全线）：<br>${refs}</p>`; sheet.classList.add('on'); });
+      }
+    } catch (e) {}
+  }
+  let hiOn = false;
+  function hiDim(on) {
+    const o = on ? 0.1 : null;
+    try { map.setPaintProperty('bus-lines', 'line-opacity', on ? 0.1 : 0.8); } catch (e) {}
+    try { map.setPaintProperty('bus-stops', 'circle-opacity', on ? 0.2 : 1); } catch (e) {}
+    try { map.setPaintProperty('transit-subway', 'line-opacity', on ? 0.13 : 1); } catch (e) {}
+    try { map.setPaintProperty('transit-rail', 'line-opacity', on ? 0.13 : 1); } catch (e) {}
+  }
+  function hiShow(feats, color, title, sub, ends) {
+    if (!map || !feats.length) return;
+    hiOn = true;
+    const src = map.getSource('hiline'); if (src) src.setData({ type: 'FeatureCollection', features: feats });
+    const ts = map.getSource('hiterm');
+    if (ts) ts.setData({ type: 'FeatureCollection', features: ends.filter(e => e.coord).map(e => ({ type: 'Feature', geometry: { type: 'Point', coordinates: e.coord }, properties: { label: e.label, color } })) });
+    hiDim(true);
+    let minLng = 1e9, minLat = 1e9, maxLng = -1e9, maxLat = -1e9;
+    for (const f of feats) for (const c of f.geometry.coordinates) { if (c[0] < minLng) minLng = c[0]; if (c[0] > maxLng) maxLng = c[0]; if (c[1] < minLat) minLat = c[1]; if (c[1] > maxLat) maxLat = c[1]; }
+    try { map.fitBounds([[minLng, minLat], [maxLng, maxLat]], { padding: 46, duration: 900, maxZoom: 14.2 }); } catch (e) {}
+    sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${title}</h4><p>${sub}</p><button class="cr-hibtn" onclick="CITYREAL.clearHi()">取消高亮</button>`;
+    sheet.classList.add('on');
+  }
+  function hiBusLine(ref) {
+    if (!busData) return;
+    const rs = busData.routes.filter(r => r.ref === ref);
+    if (!rs.length) return;
+    const color = busColor(ref), feats = [];
+    let longest = null;
+    for (const r of rs) for (const ln of r.lines) { const coords = flatToCoords(ln); if (coords.length > 1) { feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { color } }); const s = segLen(coords); if (!longest || s.L > longest.L) longest = { s, coords }; } }
+    const label = ref.length <= 8 && !/路/.test(ref) ? ref + '路' : ref;
+    hiShow(feats, color, `${label} · 全线高亮`, `${rs[0].name || ''}<br>${rs[0].from || ''} → ${rs[0].to || ''}`, longest ? [{ coord: longest.coords[0], label: '起点 ' + (rs[0].from || '') }, { coord: longest.coords[longest.coords.length - 1], label: '终点 ' + (rs[0].to || '') }] : []);
+  }
+  function hiMetroLine(ref) {
+    if (!metroData) return;
+    const L = (metroData.lines || []).find(x => x.ref === ref);
+    if (!L) return;
+    const disp = metroLineDisplay(ref), feats = [];
+    let longest = null;
+    for (const ln of L.lines) {
+      const coords = flatToCoords(ln).filter(c => c[0] > 112.9 && c[0] < 114.0 && c[1] > 22.4 && c[1] < 23.75);
+      if (coords.length > 1) { feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { color: disp.color } }); const s = segLen(coords); if (!longest || s.L > longest.L) longest = { s, coords }; }
+    }
+    const m = L.name.match(/：(.+?)\s*(?:→|->)\s*(.+)$/);
+    const ends = longest ? [{ coord: longest.coords[0], label: m ? '起点 ' + m[1] : '起点' }, { coord: longest.coords[longest.coords.length - 1], label: m ? '终点 ' + m[2] : '终点' }] : [];
+    hiShow(feats, disp.color, `${disp.label} · 全线高亮`, L.name, ends);
+  }
+  function clearHi() {
+    hiOn = false;
+    if (!map) return;
+    const src = map.getSource('hiline'); if (src) src.setData({ type: 'FeatureCollection', features: [] });
+    const ts = map.getSource('hiterm'); if (ts) ts.setData({ type: 'FeatureCollection', features: [] });
+    hiDim(false);
+    sheet.classList.remove('on');
+  }
+  // ===== city dynamics: activity factor + delivery riders =====
+  function actF() { const ph = phaseOf(hour); const base = ph === '午市' ? 1 : ph === '晚市' ? 0.95 : ph === '早市' ? 0.7 : ph === '下午茶' ? 0.5 : ph === '夜宵' ? 0.3 : 0.05; return Math.min(1.25, base * (curHoliday ? curHoliday.boost : 1)); }
+  let riders = [], roadGraph = null, dynT = 0;
+  function buildGraph() {
+    roadGraph = new Map();
+    const key = c => c[0].toFixed(4) + ',' + c[1].toFixed(4);
+    segments.forEach((s, i) => {
+      const a = key(s.coords[0]), b = key(s.coords[s.coords.length - 1]);
+      if (!roadGraph.has(a)) roadGraph.set(a, []);
+      if (!roadGraph.has(b)) roadGraph.set(b, []);
+      roadGraph.get(a).push({ seg: i, end: 0 });
+      roadGraph.get(b).push({ seg: i, end: 1 });
+    });
+  }
+  function makeRoute(from) {
+    if (!segments.length) return null;
+    if (!roadGraph) buildGraph();
+    const key = c => c[0].toFixed(4) + ',' + c[1].toFixed(4);
+    let best = -1, bd = 1e18;
+    segments.forEach((s, i) => { const c = s.coords[Math.floor(s.coords.length / 2)]; const d = (c[0] - from[0]) ** 2 + (c[1] - from[1]) ** 2; if (d < bd) { bd = d; best = i; } });
+    if (best < 0) return null;
+    const target = 650 + Math.random() * 850;
+    const first = segments[best];
+    let coords = Math.random() < 0.5 ? [...first.coords] : [...first.coords].reverse();
+    let total = first.L;
+    const used = new Set([best]);
+    let head = coords[coords.length - 1];
+    while (total < target && used.size < 18) {
+      const opts = (roadGraph.get(key(head)) || []).filter(o => !used.has(o.seg));
+      if (!opts.length) break;
+      const o = opts[Math.floor(Math.random() * opts.length)];
+      const s = segments[o.seg]; used.add(o.seg);
+      const pts = o.end === 0 ? s.coords : [...s.coords].reverse();
+      coords = coords.concat(pts.slice(1));
+      total += s.L; head = coords[coords.length - 1];
+    }
+    return total >= 260 ? segLen(coords) : null;
+  }
+  function spawnRiders(force) {
+    if (!layers.delivery || !segments.length) return;
+    const stores = cityStores(cfg);
+    const cap = Math.round(3 * actF());
+    for (let i = 0; i < stores.length; i++) {
+      const name = stores[i];
+      if (!force && Math.random() < 0.3) continue;
+      let guard = 0;
+      while (riders.filter(r => r.store === name).length < cap && guard++ < 4) {
+        const route = makeRoute(storeCoord(name, i, cfg.center));
+        if (!route) break;
+        riders.push({ store: name, route, d: Math.random() * route.L * 0.35, phase: 'out', pause: 0, speed: 8.5 + Math.random() * 3.5 });
+        if (!force) break;
+      }
+    }
+  }
+  function stepRiders(dt) {
+    const rush = rushNow() ? 0.6 : 1;
+    for (const r of riders) {
+      if (r.phase === 'drop') { r.pause -= dt; if (r.pause <= 0) r.phase = 'back'; continue; }
+      r.d += r.speed * rush * dt * (r.phase === 'out' ? 1 : -1);
+      if (r.phase === 'out' && r.d >= r.route.L) { r.d = r.route.L; r.phase = 'drop'; r.pause = 2.5; }
+      else if (r.phase === 'back' && r.d <= 0) r.done = true;
+    }
+    riders = riders.filter(r => !r.done);
+    const ls = map.getSource('delivery'), ps = map.getSource('riders');
+    if (ls) ls.setData({ type: 'FeatureCollection', features: layers.delivery ? riders.map(r => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: r.route.coords }, properties: {} })) : [] });
+    if (ps) ps.setData({ type: 'FeatureCollection', features: layers.delivery ? riders.map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(r.route, r.d) }, properties: {} })) : [] });
+  }
+  function refreshHeat() {
+    if (!map || !poiList.length) return;
+    const hs = map.getSource('heat');
+    if (hs) { const feats = poiList.filter(p => p.cls === 'mall' || p.cls === 'food' || p.cls === 'shop').slice(0, 70).map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p.coord }, properties: {} })); const sts = cityStores(cfg); sts.forEach((n, i) => feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: storeCoord(n, i, cfg.center) }, properties: {} })); hs.setData({ type: 'FeatureCollection', features: feats }); }
+    const as = map.getSource('activity');
+    if (as) as.setData({ type: 'FeatureCollection', features: poiList.filter(p => p.cls === 'mall').slice(0, 10).map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p.coord }, properties: {} })) });
+    const fs = map.getSource('fest');
+    if (fs) { if (curHoliday) { const pts = poiList.filter(p => p.cls === 'mall').slice(0, 8).map(p => p.coord); const sts2 = cityStores(cfg); sts2.forEach((n, i) => pts.push(storeCoord(n, i, cfg.center))); fs.setData({ type: 'FeatureCollection', features: pts.map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { color: curHoliday.color } })) }); } else fs.setData({ type: 'FeatureCollection', features: [] }); }
+  }
+  function actInfo(coord) {
+    if (!coord || !poiList.length) return '';
+    let n = 0;
+    for (const p of poiList) { const dd = Math.hypot((p.coord[0] - coord[0]) * 95500, (p.coord[1] - coord[1]) * 111320); if (dd < 600) n++; }
+    const base = Math.min(100, 26 + n * 3);
+    const live = Math.round(base * (0.3 + 0.7 * actF()));
+    return `<br>商圈活跃度 <b>${live}</b>（${phaseOf(hour)} · 周边 ${n} 个商业点）`;
+  }
+  function setBusVis() { for (const id of ['bus-lines', 'bus-stops']) { try { map.setLayoutProperty(id, 'visibility', layers.bus ? 'visible' : 'none'); } catch (e) {} } }
+  let trains = [], busVehicles = [], trainsBuilt = false;
+  function flatToCoords(flat) { const c = []; for (let i = 0; i + 1 < flat.length; i += 2) c.push([flat[i], flat[i + 1]]); return c; }
+  function pointAlongRaw(seg, d) { const { coords, cum, L } = seg; d = Math.max(0, Math.min(L, d)); let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const f = (d - cum[i - 1]) / Math.max(1, cum[i] - cum[i - 1]); return [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * f, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * f]; }
+  function buildTrains() {
+    if (!metroData || trainsBuilt) return;
+    trainsBuilt = true; trains = [];
+    for (const L of metroData.lines) {
+      let best = null;
+      for (const ln of L.lines) { const coords = flatToCoords(ln); if (coords.length > 1) { const s = segLen(coords); if (!best || s.L > best.L) best = s; } }
+      if (!best || best.L < 1500) continue;
+      const disp = metroLineDisplay(L.ref);
+      for (let k = 0; k < 2; k++) trains.push({ seg: best, d: best.L * (0.2 + 0.45 * k), speed: 15 + Math.random() * 4, dir: k ? -1 : 1, color: disp.color, label: disp.label.replace('线', '') });
+    }
+  }
+  function buildBusVehicles(routeList) {
+    busVehicles = [];
+    for (const r of routeList.slice(0, 12)) {
+      let best = null;
+      for (const ln of r.lines) { const coords = flatToCoords(ln); if (coords.length > 1) { const s = segLen(coords); if (!best || s.L > best.L) best = s; } }
+      if (!best || best.L < 800) continue;
+      busVehicles.push({ seg: best, d: Math.random() * best.L, speed: 7 + Math.random() * 3, dir: 1, color: busColor(r.ref || r.name), label: (r.ref || '').slice(0, 5) });
+    }
+  }
+  function transitInfo(coord) {
+    if (!coord) return '';
+    let score = 0; const parts = [];
+    if (metroData) {
+      let best = null;
+      for (const s of metroData.stations) { const d = distM(coord, s.coord); if (!best || d < best.d) best = { name: s.name, d }; }
+      if (best && best.d <= 3000) { parts.push(`地铁 ${best.name}站 ${Math.round(best.d)}m`); score += best.d <= 300 ? 50 : best.d <= 600 ? 38 : best.d <= 1000 ? 25 : best.d <= 1500 ? 12 : 4; }
+    }
+    if (busData) {
+      let bd = 1e9;
+      for (const s of busData.stops) { const d = distM(coord, [s[0], s[1]]); if (d < bd) bd = d; }
+      let lineCount = 0;
+      for (const r of busData.routes) { let hit = false; for (const ln of r.lines) { for (let i = 0; i + 1 < ln.length; i += 4) { if (distM(coord, [ln[i], ln[i + 1]]) <= 500) { hit = true; break; } } if (hit) break; } if (hit) lineCount++; }
+      if (bd <= 3000) { parts.push(`公交 ${lineCount} 条线 · 最近站 ${Math.round(bd)}m`); score += lineCount >= 8 ? 30 : lineCount >= 5 ? 22 : lineCount >= 3 ? 14 : lineCount >= 1 ? 7 : 0; score += bd <= 200 ? 20 : bd <= 400 ? 12 : bd <= 800 ? 5 : 0; }
+    }
+    if (!parts.length) return '';
+    return `<br>交通评分 <b>${Math.min(100, score)}</b> · ${parts.join(' · ')}`;
+  }
+  function applyLabelVis() {
+    if (!map) return;
+    const txtVis = (layers.labels && !layers.poi) ? 'visible' : 'none';
+    for (const id of ['labels-pois', 'labels-civic']) { try { map.setLayoutProperty(id, 'visibility', txtVis); } catch (e) {} }
+    try { map.setLayoutProperty('labels-places', 'visibility', layers.labels ? 'visible' : 'none'); } catch (e) {}
+    try { map.setFilter('labels-places', layers.poi ? ['in', ['get', 'kind'], ['literal', ['city', 'town']]] : ['in', ['get', 'kind'], ['literal', ['city', 'town', 'suburb', 'neighbourhood', 'quarter', 'village', 'hamlet', 'locality']]]); } catch (e) {}
+  }
+  function nearestEnv(coord) {
+    const out = {};
+    for (const cls of ['mall', 'metro']) {
+      let best = null;
+      for (const poi of poiList) if (poi.cls === cls) { const d = distM(coord, poi.coord); if (!best || d < best.d) best = { name: poi.name, d: Math.round(d) }; }
+      out[cls] = best;
+    }
+    try {
+      const roads = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]] });
+      let best = null;
+      for (const f of roads) {
+        const nm = f.properties && f.properties.name; if (!nm || !f.geometry) continue;
+        const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+        for (const line of lines) for (const pt of line) { const d = distM(coord, pt); if (!best || d < best.d) best = { name: nm, d: Math.round(d) }; }
+      }
+      out.road = best;
+    } catch (e) {}
+    return out;
+  }
+  function envLine(coord) {
+    const env = nearestEnv(coord);
+    const parts = [];
+    if (env.road && env.road.d < 260) parts.push('临' + env.road.name);
+    if (env.mall) parts.push('近' + env.mall.name + ' ' + env.mall.d + 'm');
+    if (env.metro) parts.push('地铁' + env.metro.name + ' ' + env.metro.d + 'm');
+    return parts.length ? '<br>周边：' + parts.join(' · ') : '';
+  }
+  function buildCongestion() {
+    const ctr = cityCfg ? cityCfg.center : [0, 0];
+    congestionSegs = segments.map(s => ({ s, d: distM(s.coords[0], ctr) })).sort((a, b) => a.d - b.d).slice(0, 110).map(o => o.s);
+    updateCongestion();
+  }
+  function updateCongestion() {
+    if (!map || !congestionSegs.length) return;
+    const rushF = rushNow() ? 1 : (hour >= 11 && hour < 14) || (hour >= 17 && hour < 20) ? 0.55 : 0.2;
+    const wxF = WXS[wxIdx].k === 'rain' || WXS[wxIdx].k === 'storm' ? 0.3 : WXS[wxIdx].k === 'snow' || WXS[wxIdx].k === 'fog' ? 0.2 : 0;
+    const feats = congestionSegs.map((s, i) => {
+      const base = (hashN('cg' + i, cfg ? cfg.city : '') % 100) / 100;
+      const lv = Math.min(1, base * 0.45 + rushF * 0.45 + wxF);
+      return { type: 'Feature', geometry: { type: 'LineString', coordinates: s.coords }, properties: { color: lv > 0.72 ? '#D64532' : lv > 0.45 ? '#E8B13C' : '#57A773' } };
+    });
+    const src = map.getSource('congestion');
+    if (src) src.setData({ type: 'FeatureCollection', features: layers.traffic ? feats : [] });
+  }
+  function phaseOf(h) { return h < 5 ? '打烊' : h < 10.5 ? '早市' : h < 14 ? '午市' : h < 17 ? '下午茶' : h < 21 ? '晚市' : h < 23 ? '夜宵' : '打烊'; }
+  function storeStatus() {
+    const ph = phaseOf(hour);
+    if (ph === '打烊') return { k: 'closed', label: '已打烊' };
+    if ((ph === '午市' || ph === '晚市') && WXS[wxIdx].k !== 'storm') return { k: 'queue', label: '排队中' };
+    if (WXS[wxIdx].k === 'storm' || WXS[wxIdx].k === 'rain') return { k: 'queue', label: '外卖爆单' };
+    return { k: 'open', label: '营业中' };
+  }
+  function applyStoreStatus() {
+    const st = storeStatus();
+    for (const sp of storePins) {
+      const el = sp.mk.getElement();
+      el.classList.toggle('closed', st.k === 'closed');
+      const bdg = el.querySelector('.bdg');
+      if (bdg) bdg.className = 'bdg ' + st.k;
+      const lb = el.querySelector('.lb');
+      if (lb) lb.textContent = sp.name + (st.k === 'queue' ? ' · ' + st.label : st.k === 'closed' ? ' · 打烊' : '');
+    }
+  }
+  function apply3D() {
+    if (!map) return;
+    try {
+      for (const id of ['b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark']) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
+      if (window.LANDMARKS) window.LANDMARKS.setVisible(layers.d3);
+      map.setLayoutProperty('buildings', 'visibility', layers.d3 ? 'none' : 'visible');
+      map.easeTo({ pitch: layers.d3 ? 52 : 0, bearing: layers.d3 ? -16 : 0, duration: 900 });
+    } catch (e) {}
+  }
+
+  function addPin(coord, kind, label, onClick) {
+    const el = document.createElement('div');
+    el.className = 'cr-pin' + (kind === 'store' ? '' : ' ' + kind);
+    el.innerHTML = `<div class="dot">${kind === 'store' ? '店' : kind === 'rival' ? '竞' : '租'}</div>${kind === 'store' ? '<span class="bdg open"></span>' : ''}<div class="lb">${label}</div>`;
+    el.addEventListener('click', ev => { ev.stopPropagation(); onClick(); });
+    const mk = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(coord).addTo(map);
+    markers.push(mk);
+    return mk;
+  }
+  function showInfo(kind, label, coord) {
+    clearInterval(sheetTimer); sheetTimer = 0;
+    let html = '';
+    if (kind === 'store') {
+      const perRev = cfg.rev && cfg.stores.length ? (cfg.rev / cfg.stores.length).toFixed(1) : '—';
+      const st = storeStatus();
+      html = `月营收 <b>¥${perRev}万</b> · 评分 ${(4.5 + (hashN(label, 's') % 5) / 10).toFixed(1)}<br>员工 ${9 + hashN(label, 'e') % 8} 人 · 翻台率 ${(2.6 + (hashN(label, 'f') % 12) / 10).toFixed(1)} · <b>${st.label}</b><br><span id="crLive"></span><br>当前天气（${WXS[wxIdx].name}）：${WXS[wxIdx].fx}${holidayInfoStr()}${coord ? envLine(coord) : ''}${transitInfo(coord)}${actInfo(coord)}`;
+      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${label} · 星火餐厅</h4><p>${html}</p>`;
+      const tick = () => {
+        const el = document.getElementById('crLive'); if (!el) return;
+        const ph = phaseOf(hour);
+        const base = ph === '午市' || ph === '晚市' ? 46 : ph === '夜宵' ? 22 : ph === '下午茶' ? 18 : ph === '早市' ? 26 : 0;
+        const wob = Math.round(Math.sin(Date.now() / 7000 + hashN(label, 'w')) * 5);
+        const guests = st.k === 'closed' ? 0 : Math.max(2, base + wob + (hashN(label, 'g') % 9));
+        const queue = st.k === 'queue' && WXS[wxIdx].k !== 'storm' && WXS[wxIdx].k !== 'rain' ? Math.max(1, Math.round(base / 7) + (hashN(label, 'q') % 4)) : 0;
+        const delivery = WXS[wxIdx].k === 'storm' || WXS[wxIdx].k === 'rain' ? 14 + (hashN(label, 'd') % 10) : 4 + (hashN(label, 'd') % 5);
+        el.textContent = st.k === 'closed' ? '实时：已打烊，明日 09:00 开门' : `实时：在店 ${guests} 人${queue ? ' · 排队 ' + queue + ' 桌' : ''} · 外卖 ${delivery} 单/时 · 配送中 ${riders.filter(r => r.store === label).length} 单`;
+      };
+      tick(); sheetTimer = setInterval(tick, 2000);
+    } else if (kind === 'rival') {
+      html = `同类直营品牌 · 人均 ¥${52 + hashN(label, 'p') % 30}<br>评分 ${(4.1 + (hashN(label, 's') % 7) / 10).toFixed(1)} · 晚市排队约 ${5 + hashN(label, 'q') % 12} 桌`;
+      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>竞品 · ${label}</h4><p>${html}</p>`;
+    } else {
+      const i = hashN(label, 'i') % 3;
+      const rent = 3.2 + (hashN(cfg.city, 'rent' + i) % 40) / 10;
+      const flow = 1.8 + (hashN(cfg.city, 'flow' + i) % 30) / 10;
+      const sc = Math.max(45, Math.min(94, Math.round(cfg.score + 6 - i * 9)));
+      html = `月租金 <b>¥${rent.toFixed(1)}万</b> · 日人流约 ${flow.toFixed(1)} 万<br>选址评分 <b>${sc} 分</b> · 面积 180㎡${coord ? envLine(coord) : ''}${transitInfo(coord)}${actInfo(coord)}`;
+      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${label}</h4><p>${html}</p>`;
+    }
+    sheet.classList.add('on');
+  }
+
+  let protocolAdded = false;
+  function openCity(c) {
+    if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
+    cfg = c; cityCfg = CITIES[c.city];
+    lmAttached = false; riders = []; roadGraph = null;
+    if (c.city === '广州市') { loadMetro(); loadBus(); }
+    refreshCalendar(); wxIdx = pickWx(); wxTimer = 0;
+    overlay.querySelector('#crTitle').textContent = '真实地图 · ' + c.city;
+    const sw = overlay.querySelector('#crCitySw');
+    const sibs = PROV_CITIES[c.province] || [];
+    if (sibs.length > 1) {
+      sw.style.display = 'flex';
+      sw.innerHTML = sibs.map(n => `<button data-city="${n}" class="${n === c.city ? 'on' : ''}">${n.replace(/市$/, '')}</button>`).join('');
+      sw.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+        const next = Object.assign({}, cfg, { city: btn.getAttribute('data-city') });
+        window.CITYREAL.open(next);
+      }));
+    } else sw.style.display = 'none';
+    const dsw = overlay.querySelector('#crDistSw');
+    const dists = DISTRICTS[c.city] || [];
+    if (dists.length) {
+      dsw.style.display = 'flex';
+      dsw.innerHTML = dists.map((d, i) => `<button data-i="${i}" class="${i === 0 ? 'on' : ''}">${d[0]}</button>`).join('');
+      dsw.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+        dsw.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+        btn.classList.add('on');
+        const d = dists[Number(btn.getAttribute('data-i'))];
+        if (map) map.flyTo({ center: [d[1], d[2]], zoom: 13.2, duration: 1600 });
+      }));
+    } else dsw.style.display = 'none';
+    if (map) { map.remove(); map = null; }
+    markers = []; segments = []; cars = [];
+    map = new maplibregl.Map({
+      container: 'crMap', style: makeStyle(cityCfg.key, DAY),
+      center: cityCfg.center, zoom: cityCfg.zoom, attributionControl: { compact: true },
+      maxZoom: 16.5, minZoom: 11, antialias: true, fadeDuration: 0, maxTileCacheSize: 220, pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
+    });
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), 'bottom-right');
+    let setupDone = false;
+    const setup = () => { if (setupDone) return; setupDone = true; setupGameLayers(); };
+    map.on('load', setup);
+    map.on('sourcedata', e => { if (e.sourceId === 'basemap' && e.isSourceLoaded) setup(); });
+    setTimeout(setup, 5000);
+    function setupGameLayers() {
+      const stores = cityStores(cfg);
+      // trade-area circles
+      map.addSource('trade', { type: 'geojson', data: { type: 'FeatureCollection', features: stores.map((n, i) => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [circlePoly(storeCoord(n, i, cityCfg.center), 900)] }, properties: {} })) } });
+      map.addLayer({ id: 'trade-fill', type: 'fill', source: 'trade', paint: { 'fill-color': '#E8890C', 'fill-opacity': 0.07 } });
+      map.addLayer({ id: 'trade-line', type: 'line', source: 'trade', paint: { 'line-color': '#E8890C', 'line-width': 1, 'line-dasharray': [3, 2], 'line-opacity': 0.45 } });
+      // heat
+      map.addSource('heat', { type: 'geojson', data: { type: 'FeatureCollection', features: [...stores.map((n, i) => storeCoord(n, i, cityCfg.center)), cityCfg.center].map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p }, properties: {} })) } });
+      map.addLayer({ id: 'heat', type: 'heatmap', source: 'heat', paint: { 'heatmap-radius': 65, 'heatmap-opacity': 0.5, 'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(232,137,12,0)', 0.5, 'rgba(232,137,12,0.45)', 1, 'rgba(214,69,32,0.75)'] } });
+      // congestion overlay (under the 3D buildings)
+      map.addSource('congestion', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'congestion', type: 'line', source: 'congestion', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 } }, 'b3-base');
+    // pedestrians
+      map.addSource('peds', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'peds', type: 'circle', source: 'peds', paint: { 'circle-radius': 2.1, 'circle-color': '#B96A00', 'circle-stroke-color': '#FFF3D6', 'circle-stroke-width': 0.7, 'circle-opacity': 0.9 } });
+      // mall glow + night window lights
+      map.addSource('mallglow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'mallglow', type: 'circle', source: 'mallglow', paint: { 'circle-radius': 30, 'circle-color': '#F6A821', 'circle-opacity': 0.07, 'circle-blur': 1 } });
+      map.addSource('winlights', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'winlights', type: 'circle', source: 'winlights', paint: { 'circle-radius': 1.7, 'circle-color': '#FFD9A0', 'circle-opacity': 0 } });
+      // cars
+      map.addSource('cars', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'cars-glow', type: 'circle', source: 'cars', paint: { 'circle-radius': 8, 'circle-color': '#FFD9A0', 'circle-opacity': 0 } });
+      map.addLayer({ id: 'cars', type: 'circle', source: 'cars', paint: { 'circle-radius': 3.6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } });
+      // moving trains + buses
+      map.addSource('trains', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'trains', type: 'circle', source: 'trains', paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.4 } });
+      map.addLayer({ id: 'trains-label', type: 'symbol', source: 'trains', layout: { 'text-field': ['get', 'label'], 'text-size': 8.5, 'text-font': ['Noto Sans Bold'], 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-offset': [0, -1.25] }, paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,26,34,0.85)', 'text-halo-width': 2 } });
+      map.addSource('busmove', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'busmove', type: 'circle', source: 'busmove', paint: { 'circle-radius': 4.6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
+      map.addLayer({ id: 'busmove-label', type: 'symbol', source: 'busmove', layout: { 'text-field': ['get', 'label'], 'text-size': 8, 'text-font': ['Noto Sans Bold'], 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-offset': [0, -1.25] }, paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(20,26,34,0.85)', 'text-halo-width': 2 } });
+      // facade window pattern for 3D buildings
+      try {
+        const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
+        const g2 = cv.getContext('2d');
+        let seed = 7;
+        const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+        for (let y = 4; y < 124; y += 8) for (let x = 4; x < 124; x += 8) {
+          const r = rnd();
+          g2.fillStyle = r < 0.13 ? 'rgba(255,255,255,0.20)' : 'rgba(40,50,64,0.20)';
+          g2.fillRect(x, y, 5, 4);
+        }
+        if (!map.hasImage('winpat')) map.addImage('winpat', g2.getImageData(0, 0, 128, 128));
+        for (const id of ['b3-office', 'b3-comm', 'b3-hotel', 'b3-resi', 'b3-landmark']) map.setPaintProperty(id, 'fill-extrusion-pattern', 'winpat');
+      } catch (e) {}
+      // route highlight
+      map.addSource('hiline', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'hiline-casing', type: 'line', source: 'hiline', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#FFFFFF', 'line-width': 9, 'line-opacity': 0.9 } }, 'labels-roads');
+      map.addLayer({ id: 'hiline', type: 'line', source: 'hiline', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 1 } }, 'labels-roads');
+      map.addSource('hiterm', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'hiterm-dot', type: 'circle', source: 'hiterm', paint: { 'circle-radius': 6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'hiterm-label', type: 'symbol', source: 'hiterm', layout: { 'text-field': ['get', 'label'], 'text-size': 10, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.4], 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#1B2A3A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6 } });
+      // city dynamics: delivery routes + riders + commercial activity breathing
+      map.addSource('delivery', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'delivery', type: 'line', source: 'delivery', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#E8890C', 'line-width': 2.6, 'line-opacity': 0.55, 'line-dasharray': [1.8, 1.2] } }, 'labels-roads');
+      map.addSource('riders', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'riders', type: 'circle', source: 'riders', paint: { 'circle-radius': 5, 'circle-color': '#E8890C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.8 } });
+      map.addSource('fest', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'fest', type: 'circle', source: 'fest', paint: { 'circle-radius': 17, 'circle-color': ['get', 'color'], 'circle-opacity': 0.38, 'circle-blur': 0.55 } }, 'labels-roads');
+      map.addSource('activity', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'activity', type: 'circle', source: 'activity', paint: { 'circle-radius': 30, 'circle-color': '#E8890C', 'circle-opacity': 0.1, 'circle-blur': 0.6 } }, 'heat');
+      // pins
+      storePins = [];
+      stores.forEach((n, i) => { const coord = storeCoord(n, i, cityCfg.center); const mk = addPin(coord, 'store', n, () => showInfo('store', n, coord)); storePins.push({ name: n, coord, mk }); });
+      applyStoreStatus();
+      const ctr = cityCfg.center;
+      const ring = (a, dLng, dLat) => [ctr[0] + Math.cos(a) * dLng, ctr[1] + Math.sin(a) * dLat];
+      const rivals = cityCfg.rivals || { '老灶台': ring(0.6, 0.016, 0.011), '川香阁': ring(2.5, 0.019, 0.013), '巷子口': ring(4.4, 0.015, 0.012) };
+      Object.entries(rivals).forEach(([n, coord]) => { const mk = addPin(coord, 'rival', n, () => showInfo('rival', n)); mk.getElement().style.display = layers.rivals ? '' : 'none'; mk.getElement().dataset.grp = 'rivals'; });
+      const nCand = cfg.status === 'in' ? 1 : 2;
+      const cands = cityCfg.cands || [ring(1.6, 0.021, 0.015), ring(5.3, 0.018, 0.014)];
+      cands.slice(0, nCand).forEach((coord, i) => { const mk = addPin(coord, 'cand', '候选铺位 ' + (i + 1), () => showInfo('cand', '候选铺位 ' + (i + 1), coord)); mk.getElement().style.display = layers.cand ? '' : 'none'; mk.getElement().dataset.grp = 'cand'; });
+      // place name chips from real data
+      setTimeout(() => {
+        try {
+          const feats = map.querySourceFeatures('basemap', { sourceLayer: 'places', filter: ['in', ['get', 'kind'], ['literal', ['neighbourhood', 'suburb', 'town', 'quarter']]] });
+          const seen = new Set();
+          for (const f of feats) {
+            const nm = f.properties && f.properties.name;
+            if (!nm || seen.has(nm) || seen.size >= 9) continue;
+            seen.add(nm);
+            const el = document.createElement('div');
+            el.className = 'cr-place'; el.textContent = nm;
+            markers.push(new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map));
+          }
+        } catch (e) {}
+        collectRoads();
+      }, 600);
+      map.on('sourcedata', e => { if (e.sourceId === 'basemap' && e.isSourceLoaded) { if (!segments.length) collectRoads(); else if (!poiList.length) { collectPOIs(); collectLights(); } else if (lastCollectCtr && map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); if (!stationsDone) collectStations(); } });
+      let lastCollectCtr = null, lastCollectZoom = -1;
+      const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); };
+      map.on('idle', () => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); });
+      let mvT = 0;
+      map.on('moveend', () => { clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
+      setTimeout(() => { if (layers.d3) apply3D(); }, 700);
+      applyLabelVis();
+    }
+    map.on('click', () => { sheet.classList.remove('on'); if (hiOn) clearHi(); });
+  }
+
+  function resizeWx() {
+    const r = wxCanvas.parentElement.getBoundingClientRect();
+    wxCanvas.width = r.width; wxCanvas.height = r.height;
+  }
+  function seedParticles(kind) {
+    particles = [];
+    const n = kind === 'rain' || kind === 'storm' ? 130 : kind === 'snow' ? 90 : 0;
+    for (let i = 0; i < n; i++) particles.push({ x: Math.random() * wxCanvas.width, y: Math.random() * wxCanvas.height, s: 0.5 + Math.random() * 0.9, o: Math.random() * 6.28 });
+  }
+  let lastT = 0, frame = 0;
+  let extClock = false, vehT = 0;
+  function loop(t) {
+    if (!isOpen) return;
+    raf = requestAnimationFrame(loop);
+    const dt = Math.min((t - lastT) / 1000 || 0.016, 0.05); lastT = t; frame++;
+    vehT += dt; const vehStep = vehT >= 0.085; const vdt = vehStep ? vehT : 0; if (vehStep) vehT = 0;
+    if (!extClock) { hour += dt * 0.5; if (hour >= 24) { hour -= 24; day++; refreshCalendar(); refreshHeat(); } }
+    const wx = WXS[wxIdx];
+    wxTimer += dt; if (wxHold > 0) wxHold -= dt;
+    if (wxTimer > 25 && wxHold <= 0) { wxTimer = 0; wxIdx = pickWx(); seedParticles(WXS[wxIdx].k); }
+    const dayF = Math.max(0, Math.sin((hour - 6) / 12 * Math.PI));
+    const night = dayF < 0.25;
+    if (map && night !== isNight) isNight = night;
+    if (map && Math.abs(hour - lastCycleH) > 0.12) { lastCycleH = hour; applyCycle(); }
+    // traffic
+    if (map && !segments.length && frame % 110 === 0) collectRoads();
+    if (map && segments.length && !poiList.length && frame % 200 === 0) { collectPOIs(); collectLights(); }
+    if (map && segments.length && !stationsDone && frame % 200 === 0) collectStations();
+    if (map && !lmAttached && cfg.city === '广州市' && window.LANDMARKS) { window.LANDMARKS.attach(map); lmAttached = true; }
+    const spdF = wx.k === 'rain' ? 0.6 : wx.k === 'storm' ? 0.5 : wx.k === 'snow' ? 0.55 : wx.k === 'fog' ? 0.7 : 1;
+    if (map && segments.length && vehStep) {
+      for (const car of cars) car.d += car.speed * spdF * car.dir * vdt * 2;
+      const src = map.getSource('cars');
+      if (src) src.setData(carsGeoJSON());
+    }
+    // trains + moving buses
+    if (map && vehStep && (trains.length || busVehicles.length)) {
+      for (const v of trains) { v.d += v.speed * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
+      const ts = map.getSource('trains');
+      if (ts) ts.setData({ type: 'FeatureCollection', features: layers.routes ? trains.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlongRaw(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) : [] });
+      for (const v of busVehicles) { v.d += v.speed * spdF * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
+      const bs = map.getSource('busmove');
+      if (bs) bs.setData({ type: 'FeatureCollection', features: layers.bus ? busVehicles.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) : [] });
+    }
+    // pedestrians
+    if (map && peds.length && vehStep) {
+      for (const pd of peds) { pd.d += pd.speed * pd.dir * vdt * 3; if (pd.d > pd.seg.L) { pd.d = pd.seg.L; pd.dir = -1; } if (pd.d < 0) { pd.d = 0; pd.dir = 1; } }
+      const ph = phaseOf(hour);
+      const dens = ph === '午市' || ph === '晚市' ? 1 : ph === '早市' ? 0.75 : ph === '下午茶' ? 0.55 : ph === '夜宵' ? 0.3 : 0.06;
+      const src = map.getSource('peds');
+      if (src) src.setData({ type: 'FeatureCollection', features: peds.slice(0, Math.max(2, Math.round(peds.length * dens))).map(pd => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(pd.seg, pd.d) }, properties: {} })) });
+    }
+    if (map && riders.length && vehStep) stepRiders(vdt);
+    if (map) { dynT += dt; if (dynT > 1.2) { dynT = 0; spawnRiders(); refreshHeat(); try { map.setPaintProperty('heat', 'heatmap-intensity', 0.25 + actF() * 1.2); map.setPaintProperty('activity', 'circle-opacity', layers.heat ? 0.04 + actF() * 0.11 : 0); map.setPaintProperty('activity', 'circle-radius', 24 + actF() * 22 + Math.sin(t / 900) * 5); try { map.setPaintProperty('fest', 'circle-opacity', curHoliday ? 0.3 + 0.16 * (0.5 + 0.5 * Math.sin(t / 520)) : 0); } catch (e) {} } catch (e) {} } }
+    // phase-change hooks: store status + congestion refresh
+    const phNow = phaseOf(hour);
+    if (phNow !== lastPhase) { lastPhase = phNow; if (map) { applyStoreStatus(); updateCongestion(); } }
+    if (map && frame % 1500 === 0) updateCongestion();
+    // weather canvas
+    const ctx = wxCanvas.getContext('2d');
+    ctx.clearRect(0, 0, wxCanvas.width, wxCanvas.height);
+    if (wx.k === 'rain' || wx.k === 'storm') {
+      ctx.strokeStyle = 'rgba(174,194,214,0.65)'; ctx.lineWidth = 1.1; ctx.beginPath();
+      for (const p of particles) {
+        p.y += (560 + p.s * 300) * dt; p.x -= 130 * dt;
+        if (p.y > wxCanvas.height) { p.y = -14; p.x = Math.random() * (wxCanvas.width + 60); }
+        ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 3, p.y + 11);
+      }
+      ctx.stroke();
+    } else if (wx.k === 'snow') {
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      for (const p of particles) {
+        p.y += (36 + p.s * 42) * dt; p.x += Math.sin(t / 800 + p.o) * 14 * dt;
+        if (p.y > wxCanvas.height) { p.y = -4; p.x = Math.random() * wxCanvas.width; }
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1 + p.s * 1.3, 0, 6.29); ctx.fill();
+      }
+    }
+    fogEl.style.opacity = wx.k === 'fog' ? 0.45 : 0;
+    flashT = Math.max(0, flashT - dt);
+    if (wx.k === 'storm') { lightningAt -= dt; if (lightningAt <= 0) { flashT = 0.12; lightningAt = 5 + Math.random() * 9; } }
+    flashEl.style.opacity = flashT > 0 ? 0.5 : 0;
+    const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
+    const phase = hour < 5 ? '打烊' : hour < 10 ? '早市' : hour < 14 ? '午市' : hour < 17 ? '下午茶' : hour < 21 ? '晚市' : '夜宵';
+    clockEl.textContent = `第 ${day} 天 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}${curHoliday ? ' · ' + curHoliday.name : ''}`;
+    const tOff = { sun: 2, cloud: 0, rain: -3, storm: -4, snow: -11, fog: -2 }[wx.k];
+    wxEl.textContent = `${wx.icon} ${wx.name} ${Math.round(tempBase + tOff + (dayF - 0.5) * 3)}°`;
+  }
+
+  overlay.querySelectorAll('.crchip').forEach(ch => ch.addEventListener('click', () => {
+    const l = ch.getAttribute('data-l');
+    layers[l] = !layers[l];
+    ch.classList.toggle('on', layers[l]);
+    if (!map) return;
+    if (l === 'heat') map.setLayoutProperty('heat', 'visibility', layers.heat ? 'visible' : 'none');
+    if (l === 'delivery') { try { map.setLayoutProperty('delivery', 'visibility', layers.delivery ? 'visible' : 'none'); map.setLayoutProperty('riders', 'visibility', layers.delivery ? 'visible' : 'none'); } catch (e) {} if (!layers.delivery) riders = []; }
+    if (l === 'd3') apply3D();
+    if (l === 'poi') { if (layers.poi) collectPOIs(); else { poiMarkers.forEach(m => m.remove()); poiMarkers = []; } applyLabelVis(); }
+    if (l === 'traffic') updateCongestion();
+    if (l === 'labels') { for (const id of ['labels-roads', 'labels-water']) { try { map.setLayoutProperty(id, 'visibility', layers.labels ? 'visible' : 'none'); } catch (e) {} } applyLabelVis(); }
+    if (l === 'routes') { for (const id of ['casing-highway', 'casing-major', 'casing-minor', 'paths-green', 'transit-casing', 'transit-subway', 'transit-rail']) { try { map.setLayoutProperty(id, 'visibility', layers.routes ? 'visible' : 'none'); } catch (e) {} } applyStationVis(); }
+    if (l === 'bus') { if (layers.bus) { loadBus(); buildBus(); setBusVis(); } else setBusVis(); }
+    if (l === 'rivals' || l === 'cand') markers.forEach(m => { const el = m.getElement(); if (el.dataset.grp === l) el.style.display = layers[l] ? '' : 'none'; });
+  }));
+  wxEl.addEventListener('click', () => { wxIdx = (wxIdx + 1) % WXS.length; wxTimer = 0; wxHold = 60; seedParticles(WXS[wxIdx].k); });
+  seasonEl.addEventListener('click', () => { day += 30; refreshCalendar(); refreshHeat(); if (map) applyCycle(); });
+  overlay.querySelector('#crExit').addEventListener('click', () => window.CITYREAL.close());
+
+  window.CITYREAL = {
+    has(city) { return !!CITIES[city]; },
+    open(c) {
+      openCity(c);
+      sheet.classList.remove('on');
+      overlay.classList.add('on');
+      isOpen = true;
+      requestAnimationFrame(() => { if (map) map.resize(); resizeWx(); seedParticles(WXS[wxIdx].k); });
+      lastT = 0; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+    },
+    close() { isOpen = false; cancelAnimationFrame(raf); clearInterval(sheetTimer); overlay.classList.remove('on'); if (map) { map.remove(); map = null; } },
+    setTime(h) { hour = h; },
+    syncClock(d, h) { extClock = true; if (d && d !== day) { day = d; refreshCalendar(); refreshHeat(); } if (typeof h === 'number' && isFinite(h)) hour = ((h % 24) + 24) % 24; },
+    setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
+    setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
+    flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
+    state() { return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poiList.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase }; },
+    _map() { return map; },
+    hiBus(ref) { hiBusLine(ref); },
+    hiMetro(ref) { hiMetroLine(ref); },
+    clearHi() { clearHi(); }
+  };
+})();

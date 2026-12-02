@@ -1,0 +1,11 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+p.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('[' + m.type() + ']', m.text().slice(0, 130)); });
+p.on('requestfailed', r => console.log('[reqfail]', r.url().slice(0, 110)));
+await p.goto('http://127.0.0.1:8896/twin.html', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(12000);
+console.log('crFull:', await p.evaluate(() => { const e = document.getElementById('crFull'); return e ? e.className + ' disp=' + getComputedStyle(e).display : 'none'; }));
+console.log('crMap size:', await p.evaluate(() => { const e = document.getElementById('crMap'); return e ? e.clientWidth + 'x' + e.clientHeight : 'none'; }));
+console.log('canvas:', await p.evaluate(() => { const c = document.querySelector('#crMap canvas'); return c ? c.width + 'x' + c.height : 'none'; }));
+await b.close();

@@ -1,0 +1,20 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForFunction(() => window.CITYREAL._map() && window.CITYREAL._map().areTilesLoaded(), null, { timeout: 180000 });
+const read = () => p.evaluate(() => {
+  const m = window.CITYREAL._map();
+  const cars = m.getSource('cars') && m.getSource('cars')._data ? m.getSource('cars')._data.features.length : -1;
+  const cong = m.getSource('cong') && m.getSource('cong')._data ? m.getSource('cong')._data.features.length : -1;
+  const peds = m.getSource('peds') && m.getSource('peds')._data ? m.getSource('peds')._data.features.length : -1;
+  return { clock: window.CITYREAL.state().clock, hour: window.CITYREAL.state().hour, segs: window.CITYREAL.state().segs, carsF: cars, congF: cong, pedsF: peds };
+});
+console.log('t0', JSON.stringify(await read()));
+await p.waitForTimeout(5000);
+console.log('t5', JSON.stringify(await read()));
+await p.waitForTimeout(20000);
+console.log('t25', JSON.stringify(await read()));
+await b.close();

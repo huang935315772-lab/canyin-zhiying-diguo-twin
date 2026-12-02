@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tycoon UI 框架原型 · 餐饮直营帝国</title>
+<link rel="stylesheet" href="vendor/tabulator.min.css">
+<style>
+:root{
+  --brand:#E8890C; --brand-2:#F6A83B; --brand-ink:#9A5B00; --ink:#0F1B2D; --ink-2:#16283F;
+  --paper:#F4F1EA; --card:#FFFFFF; --line:#E9E4D6;
+  --text:#1B2430; --text-2:#77808C; --ok:#1F9D66; --warn:#D98E04; --bad:#DE4B39; --info:#2F7FE0;
+  --fs-cap:11px; --fs-body:13px; --fs-title:15px; --fs-h:19px; --fs-num:23px;
+  --r-s:10px; --r-m:14px; --r-l:20px;
+  --sh-card:0 1px 2px rgba(27,32,48,.05),0 10px 28px -14px rgba(27,32,48,.16);
+  --sh-pop:0 14px 34px -12px rgba(15,27,45,.35);
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:#DDD5C2;color:var(--text);font-size:var(--fs-body)}
+.num{font-variant-numeric:tabular-nums}
+#phone{max-width:480px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;background:
+  radial-gradient(120% 340px at 50% -60px, #FFF8EA 0%, rgba(255,248,234,0) 60%),
+  repeating-linear-gradient(0deg, rgba(27,32,48,.014) 0 1px, transparent 1px 26px),
+  var(--paper);
+  box-shadow:0 0 60px rgba(60,50,20,.18);position:relative;overflow:hidden}
+/* HUD */
+#hud{background:none;color:#fff;padding:12px 12px 0;position:relative;flex:none}
+#hud .row1{display:flex;align-items:flex-start;gap:10px;position:relative;z-index:1}
+/* hanging wooden signboard */
+#hud .sign{flex:1;display:flex;align-items:center;gap:10px;position:relative;padding:10px 13px 11px;border-radius:10px;color:#F5E9D2;
+  background:repeating-linear-gradient(93deg,rgba(0,0,0,.16) 0 2px,transparent 2px 7px),linear-gradient(168deg,#4E3822 0%,#3A2818 55%,#2C1E10 100%);
+  border:1px solid #191007;box-shadow:0 10px 22px -8px rgba(20,12,4,.65),inset 0 0 0 3px rgba(201,162,77,.35),inset 0 1px 0 rgba(255,220,160,.25)}
+#hud .sign .ring{position:absolute;top:-5px;width:11px;height:11px;border-radius:50%;border:2.5px solid #C9A24D;background:#241708;box-shadow:0 2px 4px rgba(0,0,0,.5)}
+#hud .sign .ring.r1{left:26px}#hud .sign .ring.r2{right:26px}
+#hud .logo{width:40px;height:40px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:900;color:#FFF3D6;
+  background:linear-gradient(150deg,#F09A26,#D97A06 60%,#B45F04);border:1px solid #7A4303;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 4px rgba(90,45,0,.45),0 3px 6px rgba(0,0,0,.35)}
+#hud .brand{font-size:16.5px;font-weight:800;letter-spacing:.8px;display:flex;align-items:center;gap:8px;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#hud .brand .tag{font-size:9.5px;font-weight:700;letter-spacing:1.5px;color:#2E2012;background:linear-gradient(180deg,#E8C877,#C9A24D);padding:2.5px 7px;border-radius:4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 1px 2px rgba(0,0,0,.4)}
+#hud .bsub{font-size:10.5px;color:#D8B98A;margin-top:3px;letter-spacing:.4px}
+/* tear-off calendar */
+#hud .cal{flex:none;width:60px;text-align:center;border-radius:7px;overflow:hidden;transform:rotate(1.6deg);
+  background:linear-gradient(175deg,#FFFFFF,#F1EDE2);color:#2A2A2A;box-shadow:0 10px 20px -8px rgba(15,15,20,.55),inset 0 0 0 1px rgba(0,0,0,.06)}
+#hud .cal-band{background:linear-gradient(180deg,#D43A2E,#B92C21);color:#FFE9E4;font-size:9px;font-weight:700;letter-spacing:1px;padding:4px 2px 3px;display:flex;align-items:center;justify-content:space-between}
+#hud .cal-band i{width:5px;height:5px;border-radius:50%;background:#7E1B12;box-shadow:inset 0 1px 1px rgba(0,0,0,.6);margin:0 4px}
+#hud .cal-day{font-size:25px;font-weight:800;line-height:1.12;color:#1F1F22}
+#hud .cal-wk{font-size:9.5px;color:#8A8378;padding-bottom:5px;letter-spacing:2px}
+/* LED board */
+#hud .led{display:flex;align-items:center;gap:0;margin-top:10px;padding:8px 12px;border-radius:9px;position:relative;z-index:1;
+  background:radial-gradient(rgba(255,190,90,.06) 1px,transparent 1.3px) 0 0/5px 5px,linear-gradient(180deg,#191D21,#0B0D0F);
+  border:1px solid #000;box-shadow:0 12px 24px -10px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.09),inset 0 -8px 14px rgba(0,0,0,.55)}
+#hud .led .cell{flex:1}
+#hud .led .cell + .cell{border-left:1px solid rgba(255,180,80,.14);padding-left:12px}
+#hud .led .lb{font-size:9px;color:#B97F2E;letter-spacing:2px;font-weight:700}
+#hud .led .vl{font-size:15.5px;font-weight:600;margin-top:2px;white-space:nowrap;color:#FFB84D;text-shadow:0 0 7px rgba(255,166,40,.5);font-family:ui-monospace,'SF Mono',Menlo,monospace;letter-spacing:.3px}
+#hud .led .vl.up{color:#4ADE80;text-shadow:0 0 7px rgba(60,220,130,.45)}
+#hud .speed{display:flex;gap:6px;align-items:center;margin-left:10px}
+#hud .speed button{width:30px;height:30px;border-radius:50%;border:1px solid #3A3F45;background:radial-gradient(circle at 35% 30%,#3D434A,#1B1E21 70%);color:#C8CDD2;font-size:11.5px;font-weight:700;cursor:pointer;box-shadow:0 3px 6px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.14);padding:0}
+#hud .speed button.on{color:#2A1A05;background:radial-gradient(circle at 35% 30%,#FFD98C,#E8890C 72%);border-color:#8A5A10;text-shadow:0 1px 0 rgba(255,255,255,.35)}
+#hud #sndBtn{width:30px;height:30px;border-radius:50%;border:1px solid #3A3F45;background:radial-gradient(circle at 35% 30%,#3D434A,#1B1E21 70%);font-size:12.5px;margin-left:6px;cursor:pointer;box-shadow:0 3px 6px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.14);padding:0}
+.speed{display:flex;gap:4px;align-items:center;margin-left:11px;flex:none}
+.speed button{border:1px solid rgba(255,255,255,.20);background:rgba(255,255,255,.05);color:#B9C7D8;border-radius:99px;font-size:10.5px;padding:5px 8px;font-weight:700}
+.speed button.on{background:linear-gradient(145deg,#F8C05C,#E8890C);color:#2A1800;border-color:transparent;box-shadow:0 5px 11px -4px rgba(232,137,12,.8)}
+/* main */
+#main{flex:1;overflow-y:auto;padding:16px 14px 108px;scrollbar-width:none}
+#main::-webkit-scrollbar{display:none}
+.view{display:none;animation:fadeUp .28s ease both}
+.view.on{display:block}
+@keyframes fadeUp{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.cap{font-size:var(--fs-cap);font-weight:800;letter-spacing:2.2px;color:#A08C5F;margin:2px 2px 10px;text-transform:uppercase}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-l);padding:16px;margin-bottom:12px;box-shadow:var(--sh-card)}
+.card h3{font-size:var(--fs-title);font-weight:800;display:flex;align-items:center;gap:8px;margin-bottom:12px;color:var(--ink)}
+.card h3 .more{margin-left:auto;font-size:var(--fs-cap);color:var(--text-2);font-weight:600}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.kpi{background:linear-gradient(180deg,#FFFFFF,#FDFBF6);border:1px solid var(--line);border-radius:var(--r-l);padding:13px 14px 10px;box-shadow:var(--sh-card);position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3.5px;border-radius:99px;background:linear-gradient(180deg,var(--brand-2),var(--brand))}
+.kpi .lb{font-size:var(--fs-cap);color:var(--text-2);font-weight:700;letter-spacing:.5px}
+.kpi .vl{font-size:var(--fs-num);font-weight:700;margin:3px 0 1px;color:var(--ink);letter-spacing:-.3px}
+.kpi .dl{font-size:var(--fs-cap);font-weight:700;display:inline-block;padding:1.5px 7px;border-radius:99px;background:#F3EFE3;color:var(--text-2)}
+.kpi .dl.up{color:var(--ok);background:#E5F5EC}
+.kpi .dl.down{color:var(--bad);background:#FBEAE7}
+.kpi .spark{position:absolute;right:10px;bottom:8px;opacity:.9}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:var(--fs-cap);font-weight:800}
+.pill.warn{background:#FCF0D8;color:var(--warn)} .pill.bad{background:#FBEAE7;color:var(--bad)} .pill.info{background:#E4EEFB;color:var(--info)} .pill.ok{background:#E5F5EC;color:var(--ok)}
+.feed{position:relative}
+.feed::before{content:"";position:absolute;left:13px;top:10px;bottom:10px;width:2px;background:linear-gradient(180deg,#F0D9AE,#EFE9DA)}
+.feed .it{display:flex;gap:11px;padding:8px 0;position:relative;align-items:flex-start}
+.feed .ic{width:27px;height:27px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;flex:none;border:2px solid #fff;background:#FDF3E0;box-shadow:0 3px 8px rgba(27,32,48,.14);z-index:1}
+.feed .tx{flex:1;line-height:1.55;font-weight:600}
+.feed .tm{color:var(--text-2);font-size:var(--fs-cap);flex:none;padding-top:3px}
+.grid8{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.grid8 button{border:1px solid var(--line);background:linear-gradient(180deg,#fff,#FBF9F3);border-radius:15px;padding:11px 2px 9px;font-size:var(--fs-cap);font-weight:700;color:var(--text);box-shadow:0 2px 6px rgba(27,32,48,.05)}
+.grid8 button:active{transform:scale(.96)}
+.grid8 .ic{display:block;font-size:19px;margin-bottom:4px}
+.seg{display:flex;background:#E9E3D2;border-radius:99px;padding:3.5px;margin-bottom:12px;box-shadow:inset 0 1px 3px rgba(27,32,48,.08)}
+.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:99px;font-weight:800;font-size:var(--fs-body);color:#8A8271}
+.seg button.on{background:linear-gradient(180deg,#22344E,#16283F);color:#fff;box-shadow:0 5px 12px -4px rgba(15,27,45,.5)}
+.empty{text-align:center;padding:30px 14px;color:var(--text-2);line-height:1.75}
+.empty .big{font-size:37px;margin-bottom:7px;filter:drop-shadow(0 6px 10px rgba(27,32,48,.18))}
+.empty .t{font-size:var(--fs-title);font-weight:800;color:var(--text);margin-bottom:3px}
+/* bottom nav */
+#nav{position:absolute;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));background:rgba(255,255,255,.88);backdrop-filter:blur(14px);border:1px solid rgba(233,228,214,.9);border-radius:22px;box-shadow:var(--sh-pop);display:grid;grid-template-columns:repeat(8,1fr);padding:8px 4px 7px;z-index:5}
+#nav button{border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:2.5px;font-size:10px;color:#98A0AA;font-weight:700;padding:0}
+#nav .ic{width:40px;height:27px;border-radius:99px;display:grid;place-items:center;font-size:16.5px;transition:all .18s}
+#nav button.on{color:var(--brand-ink)}
+#nav button.on .ic{background:linear-gradient(145deg,#F9C15E,#E8890C);box-shadow:0 6px 13px -4px rgba(232,137,12,.75),inset 0 1px 0 rgba(255,255,255,.5);transform:translateY(-1px)}
+/* maps */
+#citymap{width:100%;border-radius:var(--r-m);overflow:hidden;line-height:0;box-shadow:inset 0 0 0 1px var(--line)}
+#citymap svg{width:100%;height:auto;display:block}
+.layers{display:flex;gap:6px;margin-bottom:10px}
+.chip{border:1px solid #E3DED2;background:#fff;color:var(--text-2);border-radius:99px;font-size:var(--fs-cap);font-weight:700;padding:5px 11px}
+.chip.on{background:#FDF3E0;border-color:var(--brand);color:var(--brand-ink)}
+.pin{cursor:pointer;filter:drop-shadow(0 2px 2.5px rgba(27,32,48,.35))}
+.pin:hover{filter:brightness(1.08) drop-shadow(0 2px 2.5px rgba(27,32,48,.35))}
+.dot{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+#chinamap{border-radius:var(--r-m);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+#chinamap svg{width:100%;height:auto;display:block}
+#chinamap path{cursor:pointer;transition:filter .15s}
+#chinamap path:hover{filter:brightness(1.07) drop-shadow(0 0 5px rgba(232,137,12,.55))}
+/* ===== SceneStrip: living city street scene ===== */
+.scene{position:relative;border-radius:var(--r-l);overflow:hidden;margin-bottom:12px;box-shadow:var(--sh-card);border:1px solid var(--line);line-height:0}
+.scene-img{width:100%;height:172px;object-fit:cover;object-position:center 40%;display:block;animation:kenburns 38s ease-in-out infinite alternate;transition:filter 1.2s ease}
+@keyframes kenburns{from{transform:scale(1.02)}to{transform:scale(1.1) translateX(-6px)}}
+.scene .tint{position:absolute;inset:0;pointer-events:none;transition:background 1.2s ease,opacity 1.2s ease}
+#wxCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.scene .fog{position:absolute;inset:-10% -30%;background:radial-gradient(45% 90% at 30% 60%,rgba(235,240,245,.5),transparent 70%),radial-gradient(40% 80% at 75% 40%,rgba(235,240,245,.42),transparent 70%);filter:blur(6px);opacity:0;transition:opacity 1.4s;pointer-events:none;animation:fogdrift 16s ease-in-out infinite alternate}
+@keyframes fogdrift{from{transform:translateX(-3%)}to{transform:translateX(3%)}}
+.scene.wx-fog .fog{opacity:.85}
+.scene.wx-cloudy .fog{opacity:.32}
+.scene .flash{position:absolute;inset:0;background:#EAF4FF;opacity:0;pointer-events:none}
+.scene .wxfx{position:absolute;left:10px;bottom:9px;background:rgba(15,27,45,.55);color:#FFE1B0;backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.20);font-size:10.5px;font-weight:700;border-radius:10px;padding:5px 9px;line-height:1.2}
+.scene .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,16,26,.20),transparent 34%,transparent 62%,rgba(10,16,26,.38));pointer-events:none}
+.scene.ph0 .scene-img{filter:brightness(1.14) saturate(1.06)}
+.scene.ph0 .tint{background:linear-gradient(180deg,rgba(255,214,140,.16),rgba(255,170,60,.05))}
+.scene.ph1 .scene-img{filter:brightness(1.07) saturate(1.02)}
+.scene.ph1 .tint{background:rgba(255,240,200,.05)}
+.scene.ph2 .scene-img{filter:brightness(.98)}
+.scene.ph2 .tint{background:linear-gradient(180deg,rgba(70,50,120,.10),rgba(255,130,40,.06))}
+.scene.ph3 .scene-img{filter:brightness(.74) saturate(.94)}
+.scene.ph3 .tint{background:linear-gradient(180deg,rgba(8,14,40,.42),rgba(8,14,40,.18))}
+.paused .scene-img{animation-play-state:paused}
+.scene.mini{margin-bottom:12px}
+.scene.mini .scene-img{height:118px;animation-duration:46s}
+.scene .chiprow{position:absolute;top:9px;left:10px;display:flex;gap:6px;line-height:1.2}
+.scene .schip{background:rgba(15,27,45,.55);color:#fff;backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.22);font-size:10.5px;font-weight:700;border-radius:99px;padding:4px 9px}
+.scene .schip b{color:#F6C26B}
+.scene .live{position:absolute;right:10px;bottom:9px;background:rgba(15,27,45,.55);color:#fff;backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.22);font-size:10.5px;font-weight:700;border-radius:10px;padding:5px 9px;line-height:1.45}
+.scene .live b{color:#3ED598}
+.cloud{animation:drift 30s ease-in-out infinite alternate}
+.cloud.c2{animation-duration:42s;animation-delay:-14s}
+.cloud.c3{animation-duration:24s;animation-delay:-6s}
+@keyframes drift{from{transform:translateX(-14px)}to{transform:translateX(20px)}}
+.steam{animation:rise 2.6s ease-out infinite;opacity:0}
+.steam.s2{animation-delay:.85s}.steam.s3{animation-delay:1.7s}
+@keyframes rise{0%{transform:translateY(0) scale(.7);opacity:0}25%{opacity:.75}100%{transform:translateY(-17px) scale(1.5);opacity:0}}
+#scooter{animation:ride 10s linear infinite}
+@keyframes ride{0%{transform:translateX(-70px)}55%,100%{transform:translateX(470px)}}
+.flick{animation:flick 3.4s steps(1) infinite}
+@keyframes flick{0%,88%{opacity:1}92%{opacity:.25}96%,100%{opacity:1}}
+.scene.night .win{fill:#FFD98A}
+.scene.night #signBoard{filter:drop-shadow(0 0 6px rgba(246,168,59,.95))}
+.paused .cloud,.paused .steam,.paused #scooter,.paused .flick{animation-play-state:paused}
+.flash{animation:flash .5s ease}
+@keyframes flash{0%{color:#3ED598}100%{}}
+/* news ticker */
+.ticker{display:flex;align-items:center;gap:8px;background:linear-gradient(90deg,#16283F,#1D3554);color:#D9E4F0;border-radius:13px;padding:8px 11px;margin-bottom:12px;overflow:hidden;box-shadow:var(--sh-card)}
+.ticker .lb{flex:none;font-size:10px;font-weight:900;color:#231300;background:linear-gradient(145deg,#F7B955,#E8890C);border-radius:6px;padding:2.5px 6px}
+.ticker .win2{overflow:hidden;flex:1;mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}
+.ticker .track{display:inline-block;white-space:nowrap;font-size:11.5px;animation:tick 26s linear infinite}
+@keyframes tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.rows .row{display:flex;align-items:center;gap:10px;padding:8.5px 0;border-bottom:1px dashed #EFE9DA}
+.rows .row:last-child{border-bottom:0}
+.rows .row .lb2{width:74px;flex:none;font-weight:700}
+.rows .row .amt{margin-left:auto;font-weight:700;white-space:nowrap}
+.bar{flex:1;height:7px;background:#F0EBDC;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px}
+.person{display:flex;gap:11px;align-items:center;padding:9px 0;border-bottom:1px dashed #EFE9DA}
+.person:last-child{border-bottom:0}
+.ava{width:37px;height:37px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:14px;flex:none;box-shadow:0 4px 9px -3px rgba(27,32,48,.4)}
+.person .pn{font-weight:800}
+.person .pr{color:var(--text-2);font-size:var(--fs-cap);margin-top:1px}
+.person .pr2{margin-left:auto;text-align:right}
+.org{display:flex;flex-direction:column;align-items:center}
+.orgbox{background:linear-gradient(180deg,#FFFDF6,#FBF4E2);border:1px solid #EBDFC2;border-radius:11px;padding:7px 12px;font-size:11.5px;font-weight:800;text-align:center;box-shadow:0 2px 6px rgba(27,32,48,.05)}
+.orgbox small{display:block;color:var(--text-2);font-weight:600;font-size:10px;margin-top:1px}
+.orglink{width:2px;height:13px;background:#DCD2B8}
+.orgrow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.fcard{background:linear-gradient(140deg,#24344E,#0F1B2D 70%);color:#fff;border-radius:var(--r-l);padding:17px;margin-bottom:12px;box-shadow:var(--sh-pop);position:relative;overflow:hidden}
+.fcard::after{content:"";position:absolute;inset:0;background:radial-gradient(240px 110px at 90% -30px,rgba(232,137,12,.35),transparent 65%)}
+.fcard .frow{display:flex;gap:13px;align-items:center;position:relative;z-index:1}
+.fava{width:56px;height:56px;border-radius:50%;background:linear-gradient(145deg,#F8C05C,#CE6F02);display:grid;place-items:center;font-size:24px;font-weight:800;color:#fff;box-shadow:0 8px 18px -6px rgba(232,137,12,.8),0 0 0 2px rgba(255,255,255,.25);flex:none}
+.fcard .fn{font-size:17px;font-weight:800}
+.fcard .fs{color:#A9BCD2;font-size:var(--fs-cap);margin-top:3px;line-height:1.6}
+.fcard .fchips{display:flex;gap:7px;margin-top:13px;position:relative;z-index:1}
+.fcard .fchip{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);border-radius:99px;padding:5px 10px;font-size:var(--fs-cap);font-weight:700}
+.fcard .fchip b{color:#F6C26B}
+.staffstrip{display:flex;gap:7px;overflow-x:auto;padding-bottom:9px;scrollbar-width:none}
+.staffstrip::-webkit-scrollbar{display:none}
+.schip2{flex:none;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:#FBF9F3;border-radius:99px;padding:4px 10px 4px 5px;font-size:11px;font-weight:700;cursor:pointer}
+.schip2 .av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:10.5px;font-weight:800}
+.schip2 .dt{width:7px;height:7px;border-radius:50%;background:#1F9D66}
+.schip2.sel{border-color:var(--brand);background:#FDF3E0}
+.stage{position:relative;border-radius:var(--r-m);overflow:hidden;background:linear-gradient(180deg,#EFE7D3,#E7DCC2);box-shadow:inset 0 0 0 1px var(--line)}
+.stage svg{width:100%;height:auto;display:block}
+#gl{width:100%;height:300px;line-height:0}
+#gl canvas{width:100%;height:100%;display:block}
+.actor{cursor:pointer}
+.actor .bob{animation:bob 1.6s ease-in-out infinite alternate}
+@keyframes bob{from{transform:translateY(0)}to{transform:translateY(-1.6px)}}
+.steamP{animation:rise2 2.4s ease-out infinite;opacity:0}
+.steamP.d1{animation-delay:.8s}.steamP.d2{animation-delay:1.5s}
+@keyframes rise2{0%{transform:translateY(0);opacity:0}25%{opacity:.8}100%{transform:translateY(-13px);opacity:0}}
+.bubbleG{transition:opacity .3s}
+.objcard{position:absolute;top:8px;right:8px;background:rgba(255,255,255,.9);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:8px 10px;width:158px;box-shadow:var(--sh-card)}
+.objcard .ot{font-size:10.5px;font-weight:900;letter-spacing:.6px;margin-bottom:6px;color:var(--ink)}
+.objcard .or{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--text-2);margin-top:4px}
+.objcard .or span{width:48px;flex:none}
+.objcard .or .bar{flex:1}
+.objcard .or b{color:var(--text);white-space:nowrap}
+.staffcard{position:absolute;left:8px;bottom:8px;width:158px;background:rgba(15,27,45,.88);backdrop-filter:blur(6px);color:#fff;border-radius:13px;padding:9px 11px;box-shadow:var(--sh-pop)}
+.staffcard .sn{font-weight:800;font-size:13px}
+.staffcard .sr{color:#A9BCD2;font-size:10.5px;margin:1px 0 6px}
+.staffcard .sk{display:flex;align-items:center;gap:6px;font-size:10px;color:#C7D2DF;margin-top:3.5px}
+.staffcard .sk span{width:34px;flex:none}
+.staffcard .sk .bar{flex:1;background:rgba(255,255,255,.16)}
+.staffcard .sk .bar i{height:100%;display:block;border-radius:99px}
+#hqgl{height:352px;position:relative}
+#gl{position:relative}
+#storeEnter{position:absolute;top:10px;right:10px;z-index:5;background:rgba(16,27,45,.82);color:#FFD9A0;border:1px solid rgba(255,217,160,.4);border-radius:99px;padding:6px 13px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit}
+#imHud{position:absolute;top:64px;left:12px;right:12px;display:flex;gap:7px;z-index:6;pointer-events:none}
+.imchip{background:rgba(13,23,38,.72);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);color:#fff;border-radius:13px;padding:7px 11px;font-size:11px;font-weight:700;line-height:1.35}
+.imchip b{display:block;font-size:14.5px;font-weight:800}
+.imchip .up{color:#7BE3A8}
+#imDock{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;z-index:7;display:flex;gap:2px;background:linear-gradient(180deg,#26292D,#141619);border:1px solid #000;border-radius:13px;padding:5px;box-shadow:0 16px 34px -10px rgba(0,0,0,.65),inset 0 1px 0 rgba(232,200,119,.22)}
+#imDock button{border:0;background:transparent;color:#AEB4BA;font-family:inherit;font-weight:600;font-size:12px;letter-spacing:1.2px;border-radius:9px;padding:8px 13px;cursor:pointer;white-space:nowrap}
+#imDock button.on{background:#2E3236;color:#E8C877;box-shadow:inset 0 0 0 1px rgba(232,200,119,.35),inset 0 -2px 0 #C9A24D}
+#centerSheet{position:fixed;left:50%;transform:translate(-50%,106%);bottom:0;width:min(430px,100%);max-height:79%;z-index:350;background:#F6F4EE;border-radius:22px 22px 0 0;box-shadow:0 -18px 44px rgba(0,0,0,.45);transition:transform .36s cubic-bezier(.32,.9,.3,1);display:flex;flex-direction:column}
+#centerSheet.on{transform:translate(-50%,0)}
+#csHead{display:flex;align-items:center;padding:14px 16px 8px;flex:none}
+#csHead b{font-size:15.5px;font-weight:800}
+#csHead button{margin-left:auto;background:#EDEAE0;border:0;width:28px;height:28px;border-radius:50%;font-size:13px;cursor:pointer;color:#5A6B80}
+#csBody{overflow-y:auto;padding:2px 12px 20px}
+#csBody .view{display:none}
+#csBody .view.in-sheet{display:block!important}
+body.scene-mode #nav{display:none}
+body.scene-mode #main{display:none}
+body.scene-mode #hud{position:fixed;top:0;left:50%;transform:translateX(-50%);width:min(430px,100%);z-index:400;pointer-events:none}
+body.scene-mode #hud .speed button,body.scene-mode #hud #sndBtn{pointer-events:auto}
+body.scene-mode #hqFullBar{display:none}
+body.scene-mode #imHud{display:none}
+body.scene-mode #imDock{max-width:95vw;overflow-x:auto;scrollbar-width:none}
+body.scene-mode #imDock::-webkit-scrollbar{display:none}
+.in-sheet #seg-live{display:none!important}
+.in-sheet .seg button[data-seg="live"]{display:none!important}
+#hqFull #hqSheet{bottom:74px}
+#imPanel{position:absolute;left:12px;right:12px;bottom:74px;z-index:8;background:linear-gradient(140deg,rgba(28,42,64,.97),rgba(13,23,38,.97));color:#fff;border-radius:17px;padding:14px 15px;box-shadow:0 18px 38px -10px rgba(0,0,0,.6);display:none;border:1px solid rgba(255,255,255,.1);max-height:46%;overflow-y:auto}
+#imPanel.on{display:block}
+#imPanel h4{font-size:14.5px;font-weight:800;margin-bottom:9px}
+#imPanel h4 span{float:right;font-size:11px;color:#FFD9A0;font-weight:700}
+#imPanel .px2{position:absolute;top:9px;right:11px;background:none;border:0;color:#93A7BC;font-size:16px;cursor:pointer}
+.irow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,.1)}
+.irow:last-child{border-bottom:0}
+.irow .ic2{font-size:19px;width:26px;text-align:center}
+.irow .in2{font-weight:800;font-size:13px}
+.irow .is2{color:#93A7BC;font-size:10.5px}
+.irow .ip2{margin-left:auto;font-weight:800;color:#FFD9A0;font-size:13px;white-space:nowrap}
+.irow .ib2{background:#E8890C;color:#fff;border:0;border-radius:8px;padding:5px 11px;font-weight:800;font-size:11.5px;cursor:pointer;font-family:inherit}
+.irow .ib2:disabled{background:#3A4757;color:#7C8DA1;cursor:default}
+.irow .io2{font-size:10px;color:#7BE3A8;font-weight:800}
+#hqEnter{position:absolute;top:10px;right:10px;z-index:5;background:rgba(16,27,45,.82);color:#FFD9A0;border:1px solid rgba(255,217,160,.4);border-radius:99px;padding:6px 13px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;backdrop-filter:blur(4px)}
+#hqFull{position:fixed;inset:0;z-index:300;background:#0C141F;display:none;flex-direction:column}
+#hqFull.on{display:flex}
+#hqFullBar{display:flex;align-items:center;gap:10px;padding:12px 14px;color:#fff}
+#hqExit{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:99px;padding:7px 14px;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit}
+#hqFullBar .t{font-weight:800;font-size:15px}
+#hqFullBar .hint{margin-left:auto;font-size:11px;color:#93A7BC;text-align:right;line-height:1.5}
+#hqStage{flex:1;position:relative;overflow:hidden}
+#hqStage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;background:radial-gradient(125% 95% at 50% 40%,transparent 52%,rgba(12,13,16,.42) 100%),linear-gradient(180deg,rgba(12,13,16,.14),transparent 18%)}
+#hqgl canvas,#gl canvas,#hqStage canvas{filter:saturate(.84) contrast(1.07) brightness(.99)}
+#hqStage canvas{width:100%!important;height:100%!important;display:block;touch-action:none}
+#hqSheet{position:absolute;left:12px;right:12px;bottom:14px;background:linear-gradient(140deg,rgba(30,44,66,.97),rgba(14,24,38,.97));color:#fff;border-radius:16px;padding:14px 15px;box-shadow:0 14px 34px -8px rgba(0,0,0,.55);display:none;border:1px solid rgba(255,255,255,.09)}
+#hqSheet.on{display:block}
+#hqSheet .pn2{display:flex;align-items:center;gap:11px}
+#hqSheet .pava{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff;flex:none}
+#hqSheet .pname{font-weight:800;font-size:16px}
+#hqSheet .prole{color:#FFD9A0;font-size:12px;font-weight:700;margin-top:1px}
+#hqSheet .ptask{color:#C7D3E0;font-size:12.5px;margin-top:9px;line-height:1.55}
+#hqSheet .sk{display:flex;align-items:center;gap:8px;margin-top:7px;font-size:11.5px;color:#AFC2D6}
+#hqSheet .sk .sl{width:58px;flex:none}
+#hqSheet .sk .bar{flex:1}
+#hqSheet .sk .sv{width:26px;text-align:right;font-weight:700;color:#fff}
+#hqSheet .px{position:absolute;top:10px;right:12px;background:none;border:0;color:#93A7BC;font-size:17px;cursor:pointer};border-radius:14px;overflow:hidden;background:#E9EDF2;box-shadow:inset 0 0 0 1px rgba(27,32,48,.06)}
+#hqgl canvas{width:100%!important;height:100%!important;display:block}
+.hqchips{display:flex;gap:6px;overflow-x:auto;padding:9px 1px 3px;scrollbar-width:none}
+.hqchips::-webkit-scrollbar{display:none}
+.hqchip{flex:none;border:1px solid #E7DFC9;background:#FFFDF6;border-radius:99px;padding:5px 11px;font-size:11.5px;font-weight:700;color:var(--text-2);cursor:pointer;font-family:inherit}
+.hqchip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+#hqInfo{background:linear-gradient(140deg,#24344E,#101D2E);color:#fff;border-radius:13px;padding:11px 13px;margin-top:7px}
+#hqInfo .hqn{font-weight:800;font-size:14px}
+#hqInfo .hqn span{float:right;font-size:11px;color:#FFD9A0;font-weight:700}
+#hqInfo .hqd{font-size:12px;color:#C7D3E0;margin-top:5px;line-height:1.55}
+.astats{display:flex;gap:8px;margin-bottom:11px}
+.astat{flex:1;background:#FBF7EC;border:1px solid #EFE5CB;border-radius:12px;padding:8px 10px;text-align:center}
+.astat .av{font-weight:800;font-size:15px}
+.astat .al{font-size:10.5px;color:var(--text-2);margin-top:1px}
+.ashop{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.aitem{border:1px solid #EFE9DA;border-radius:14px;padding:10px 11px;background:#FFFDF8;position:relative}
+.aitem .ic{font-size:21px}
+.aitem .an{font-weight:800;font-size:13px;margin-top:3px}
+.aitem .as{color:var(--text-2);font-size:10.5px;margin-top:2px;line-height:1.45;min-height:28px}
+.aitem .ap{display:flex;align-items:center;margin-top:6px}
+.aitem .price{font-weight:800;color:#B96A00;font-size:13.5px}
+.aitem .owned{position:absolute;top:8px;right:9px;background:#EEF6F0;color:#177A4C;font-size:10px;font-weight:800;border-radius:99px;padding:2px 7px}
+.buybtn{margin-left:auto;background:#E8890C;color:#fff;border:0;border-radius:9px;padding:6px 13px;font-weight:800;font-size:12px;cursor:pointer;font-family:inherit;box-shadow:0 4px 9px -3px rgba(232,137,12,.6)}
+.buybtn:disabled{background:#D8D2C2;box-shadow:none;cursor:default}
+#atoast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(16px);background:rgba(16,27,45,.94);color:#fff;padding:10px 18px;border-radius:99px;font-size:13px;font-weight:700;opacity:0;pointer-events:none;transition:.3s;z-index:400;white-space:nowrap}
+#atoast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.tabulator{border:0!important;font-size:12px}
+.tabulator .tabulator-header{background:#FBF7EC;border-bottom:1px solid var(--line)}
+.tabulator-row{border-bottom:1px solid #F1EDDF}
+.tabulator-row.tabulator-row-even{background:#FCFAF4}
+</style>
+</head>
+<body>
+<div id="phone">
+  <header id="hud">
+    <div class="row1">
+      <div class="sign">
+        <span class="ring r1"></span><span class="ring r2"></span>
+        <div class="logo">直</div>
+        <div class="binfo">
+          <div class="brand">星火直营餐饮 <span class="tag">连锁总部</span></div>
+          <div class="bsub">第 214 天 · 春季复苏 +3.2%</div>
+        </div>
+      </div>
+      <div class="cal"><div class="cal-band"><i></i>2025 年 3 月<i></i></div><div class="cal-day num">14</div><div class="cal-wk">星期五</div></div>
+    </div>
+    <div class="led num">
+      <div class="cell"><div class="lb">现金</div><div class="vl">¥26.57万</div></div>
+      <div class="cell"><div class="lb">今日营收</div><div class="vl" id="hudRev">¥8.42万</div></div>
+      <div class="cell"><div class="lb">净利</div><div class="vl up">¥0.96万</div></div>
+      <span class="speed"><button>1×</button><button class="on">4×</button><button>⏸</button></span><button id="sndBtn">🔊</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 01 经营中心 -->
+    <section class="view on" id="v-home">
+      <div class="cap">01 · 经营中心</div>
+      <div class="scene" id="scene">
+        <video class="scene-img" id="sceneVideo" autoplay muted loop playsinline poster="assets/scene.jpg"><source src="assets/scene2.mp4" type="video/mp4"></video>
+        <div class="tint"></div><div class="shade"></div><canvas id="wxCanvas" width="400" height="172"></canvas><div class="fog"></div><div class="flash" id="wxFlash"></div>
+        <div class="chiprow"><span class="schip" id="phaseChip">🌇 <b>晚市</b> · 客流高峰</span><span class="schip" id="wxChip" title="点按切换天气">🌧️ 小雨 16°C</span></div>
+        <div class="wxfx" id="wxFx">🌧️ 外卖订单 +24% · 到店客流 -8%</div>
+        <div class="live">旗舰店实况 · 排队 <b>6 桌</b><br>翻台率 <b>3.2</b> · 出餐 <b>14 分钟</b></div>
+      </div>
+      <div class="ticker"><span class="lb">同城快讯</span><div class="win2"><span class="track" id="tickerTrack"></span></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">可用现金</div><div class="vl">¥26.57万</div><div class="dl down">负债 ¥20.00万 · 日息 ¥50</div></div>
+        <div class="kpi"><div class="lb">在营门店</div><div class="vl">7 家</div><div class="dl up">▲ 另有 1 家装修中</div></div>
+        <div class="kpi"><div class="lb">今日营收</div><div class="vl">¥8.42万</div><div class="dl up">▲ 较昨日 +6.3%</div></div>
+        <div class="kpi"><div class="lb">今日净利率</div><div class="vl">11.4%</div><div class="dl up">▲ 健康（目标 ≥10%）</div></div>
+      </div>
+      <div class="card"><h3>📈 近 30 天营收 / 净利<span class="more">ECharts</span></h3><div id="chart"></div></div>
+      <div class="card" style="padding:12px">
+      <div class="ct">🏢 总部大楼 · 3D 实景 <span class="more">按真实公司布局 · 点区域查看</span></div>
+      <div id="hqgl"><button id="hqEnter">⛶ 进入总部</button></div>
+      <div class="hqchips" id="hqChips"></div>
+      <div id="hqInfo"></div>
+    </div>
+      <div class="card">
+      <h3>🛋️ 办公资产 · 升级总部 <span style="float:right;font-size:11px;color:var(--text-2)" id="agrade"></span></h3>
+      <div class="astats">
+        <div class="astat"><div class="av" id="ascore">0</div><div class="al">办公评分</div></div>
+        <div class="astat"><div class="av" id="aassets">¥0</div><div class="al">资产总值</div></div>
+        <div class="astat"><div class="av" id="abuff">+0%</div><div class="al">员工效率</div></div>
+        <div class="astat"><div class="av" id="acash">¥26.6万</div><div class="al">公司现金</div></div>
+      </div>
+      <div class="ashop" id="ashop"></div>
+      <div style="color:var(--text-2);font-size:11px;margin-top:9px">购入的资产会立刻摆进上方 3D 总部（点「进入总部」可近距离看），刷新页面也不会丢。</div>
+    </div>
+      <div class="card"><h3>⚡ 实时动态与预警</h3><div class="feed" id="feed"></div></div>
+    </section>
+
+    <!-- 02 门店网络 -->
+    <section class="view" id="v-stores">
+      <div class="cap">02 · 门店网络</div>
+      <div class="scene mini"><video class="scene-img" autoplay muted loop playsinline poster="assets/sc-stores.jpg"><source src="assets/sc-stores.mp4" type="video/mp4"></video><div class="shade"></div><div class="chiprow"><span class="schip">🏬 旗下 8 家门店 · 午市营业中</span></div></div>
+      <div class="seg"><button class="on" data-seg="list">门店列表</button><button data-seg="live">门店实景</button><button data-seg="map">门店地图</button><button data-seg="menu">菜单菜品</button></div>
+      <div id="seg-list"><div class="card" style="padding:6px"><div id="storeTable"></div></div></div>
+      <div id="seg-live" style="display:none"><div class="card" style="padding:12px">
+        <h3>🍳 上海 1 号店 · 营业实景<span class="more">等距模拟</span></h3>
+        <div class="staffstrip" id="staffStrip"></div>
+        <div class="stage" id="stage">
+          <div id="gl"><button id="storeEnter">⛶ 进入门店</button></div>
+          <div class="objcard">
+            <div class="ot">本店今日目标</div>
+            <div class="or"><span>接待桌数</span><div class="bar"><i id="objTables" style="width:8%;background:#E8890C"></i></div><b id="objTablesT">0/120</b></div>
+            <div class="or"><span>满意度</span><div class="bar"><i id="objSat" style="width:92%;background:#1F9D66"></i></div><b id="objSatT">92%</b></div>
+            <div class="or"><span>出餐时长</span><div class="bar"><i id="objTime" style="width:40%;background:#2F7FE0"></i></div><b id="objTimeT">— 分</b></div>
+          </div>
+          <div class="staffcard" id="staffCard"></div>
+        </div>
+        <div style="font-size:var(--fs-cap);color:var(--text-2);margin-top:8px">点任意员工查看状态与技能；服务员会在后厨与餐桌之间自动跑动，顾客头顶会冒出订单与反馈。</div>
+      </div></div>
+      <div id="seg-map" style="display:none"><div class="card"><h3>🗺️ 城市沙盘 · 门店与商圈<span class="more">SVG 沙盘图</span></h3>
+        <div class="layers">
+          <button class="chip on" data-layer="heat">商圈热力</button>
+          <button class="chip on" data-layer="rival">竞品</button>
+          <button class="chip on" data-layer="plot">候选铺位</button>
+        </div>
+        <div id="citymap"></div>
+        <div id="mapInfo" style="font-size:var(--fs-cap);color:var(--text-2);margin-top:8px">点任意门店或候选铺位查看详情；橙圈为 1.5km 辐射商圈，重叠过高会互相分流。</div></div></div>
+      <div id="seg-menu" style="display:none"><div class="card"><div class="empty"><div class="big">🍽️</div><div class="t">菜单菜品</div>菜品、定价、研发在本中心管理（原型略）</div></div></div>
+    </section>
+
+    <!-- 其余中心占位 -->
+    <section class="view" id="v-finance"><div class="cap">03 · 财务中心</div>
+      <div class="scene mini"><video class="scene-img" autoplay muted loop playsinline poster="assets/sc-finance.jpg"><source src="assets/sc-finance.mp4" type="video/mp4"></video><div class="shade"></div><div class="chiprow"><span class="schip">💰 财务中心 · 资金实时监控中</span></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">本月营收</div><div class="vl">¥241.6万</div><div class="dl up">▲ 环比 +10.6%</div></div>
+        <div class="kpi"><div class="lb">本月净利</div><div class="vl">¥22.7万</div><div class="dl up">净利率 9.4%</div></div>
+        <div class="kpi"><div class="lb">负债总额</div><div class="vl">¥20.0万</div><div class="dl down">日息 ¥50 · 明年 3 月到期</div></div>
+        <div class="kpi"><div class="lb">授信可用</div><div class="vl">¥31.5万</div><div class="dl">工行授信 50 万</div></div>
+      </div>
+      <div class="card"><h3>📈 近 6 月营收 / 净利<span class="more">万元</span></h3><div id="finChart" style="height:190px"></div></div>
+      <div class="card"><h3>🧾 本月利润构成</h3><div class="rows" id="plRows"></div></div>
+      <div class="card"><h3>🏦 银行与融资</h3><div class="rows">
+        <div class="row"><span class="lb2">工行授信</span><div class="bar"><i style="width:37%;background:linear-gradient(90deg,#5B93E6,#2F7FE0)"></i></div><span class="amt">已用 ¥18.5万 / 50万</span></div>
+        <div class="row"><span class="lb2">经营贷款</span><span style="color:var(--text-2);font-size:var(--fs-cap)">年化 4.35% · 2026 年 3 月到期</span><span class="amt">¥20.0万</span></div>
+        <div class="row"><span class="lb2">下期应还</span><span style="color:var(--text-2);font-size:var(--fs-cap)">4 月 1 日 · 本息合计</span><span class="amt" style="color:var(--bad)">¥8,725</span></div>
+      </div></div>
+    </section>
+    <section class="view" id="v-hr"><div class="cap">04 · 组织人事</div>
+      <div class="scene mini"><video class="scene-img" autoplay muted loop playsinline poster="assets/sc-hr.jpg"><source src="assets/sc-hr.mp4" type="video/mp4"></video><div class="shade"></div><div class="chiprow"><span class="schip">👥 门店晨会 · 今日排班已确认</span></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">员工总数</div><div class="vl">86 人</div><div class="dl up">▲ 本月净增 4 人</div></div>
+        <div class="kpi"><div class="lb">人力成本</div><div class="vl">¥55.5万</div><div class="dl">占营收 23.0%</div></div>
+        <div class="kpi"><div class="lb">本月流失</div><div class="vl">3 人</div><div class="dl down">流失率 3.4% · 偏高</div></div>
+        <div class="kpi"><div class="lb">招聘中</div><div class="vl">4 个岗位</div><div class="dl">缺口 5 人</div></div>
+      </div>
+      <div class="card"><h3>🏢 组织架构</h3>
+        <div class="org">
+          <div class="orgbox">创始人 · 陈默<small>CEO</small></div><div class="orglink"></div>
+          <div class="orgrow"><div class="orgbox">运营总监<small>王建军</small></div><div class="orgbox">财务总监<small>李秀英</small></div><div class="orgbox">供应链总监<small>陈阿强</small></div></div>
+          <div class="orglink"></div>
+          <div class="orgrow"><div class="orgbox">华东大区<small>3 店</small></div><div class="orgbox">华南大区<small>2 店</small></div><div class="orgbox">华北大区<small>1 店</small></div><div class="orgbox">筹备组<small>2 店</small></div></div>
+        </div></div>
+      <div class="card"><h3>👥 核心团队</h3><div id="staffList"></div></div>
+      <div class="card"><h3>🎯 招聘进度</h3><div class="rows" id="hireRows"></div></div>
+    </section>
+    <section class="view" id="v-supply"><div class="cap">05 · 供应链</div>
+      <div class="scene mini"><video class="scene-img" autoplay muted loop playsinline poster="assets/sc-supply.jpg"><source src="assets/sc-supply.mp4" type="video/mp4"></video><div class="shade"></div><div class="chiprow"><span class="schip">🚚 清晨采购 · 今日 6 单在途</span></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">库存总值</div><div class="vl">¥18.3万</div><div class="dl down">牛肉库存告急</div></div>
+        <div class="kpi"><div class="lb">在途订单</div><div class="vl">6 单</div><div class="dl">预计明日到仓 4 单</div></div>
+        <div class="kpi"><div class="lb">本月采购</div><div class="vl">¥84.2万</div><div class="dl up">▼ 较上月 -3.1%</div></div>
+        <div class="kpi"><div class="lb">损耗率</div><div class="vl">2.1%</div><div class="dl up">优于行业 3.5%</div></div>
+      </div>
+      <div class="card"><h3>⚠️ 库存水位</h3><div class="rows" id="invRows"></div></div>
+      <div class="card"><h3>🥩 采购行情（今日）</h3><div class="rows" id="priceRows"></div>
+        <div style="font-size:var(--fs-cap);color:var(--text-2);margin-top:8px">牛肉连涨 3 日，供应链已给出替代供应商方案，见动态提醒。</div></div>
+      <div class="card"><h3>🤝 核心供应商</h3><div id="supList"></div></div>
+    </section>
+    <section class="view" id="v-expand"><div class="cap">06 · 市场扩张</div>
+      <div class="seg"><button class="on">全国布局</button><button onclick="alert('城市研究：进入城市后切换为沙盘图（见门店网络）')">城市研究</button><button onclick="alert('舆情口碑：原型略')">舆情口碑</button></div>
+      <div class="card"><h3>全国扩张地图<span class="more">真实省界 · 点省份看详情</span></h3>
+        <div id="cnKpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px"></div>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <button class="cnchip on" data-layer="status">布局状态</button>
+          <button class="cnchip" data-layer="score">扩张评分</button>
+          <button class="cnchip" data-layer="rivals">竞品密度</button>
+        </div>
+        <div id="chinamap"></div>
+        <div id="cnLegend" style="display:flex;gap:12px;font-size:var(--fs-cap);color:var(--text-2);margin-top:6px"></div>
+        <div id="chinaDetail" style="margin-top:10px"></div>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">华东大区</div><div class="vl">5 家</div><div class="dl up">上海 3 · 江苏 1 · 浙江 1</div></div>
+        <div class="kpi"><div class="lb">华南大区</div><div class="vl">2 家</div><div class="dl up">广东 2 · 福建拓展中</div></div>
+        <div class="kpi"><div class="lb">华北大区</div><div class="vl">1 家</div><div class="dl">北京 1 · 旗舰店</div></div>
+        <div class="kpi"><div class="lb">西部大区</div><div class="vl">0 家</div><div class="dl down">四川、陕西已立项调研</div></div>
+      </div>
+    </section>
+    <section class="view" id="v-capital"><div class="cap">07 · 资本市场</div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">持仓市值</div><div class="vl">¥12.6万</div><div class="dl up">▲ 今日 +¥1,240</div></div>
+        <div class="kpi"><div class="lb">累计收益</div><div class="vl">+18.6%</div><div class="dl up">跑赢大盘 9.2pct</div></div>
+        <div class="kpi"><div class="lb">可用资金</div><div class="vl">¥4.8万</div><div class="dl">证券账户</div></div>
+        <div class="kpi"><div class="lb">风险等级</div><div class="vl">稳健</div><div class="dl">仓位 72%</div></div>
+      </div>
+      <div class="card"><h3>🕯️ 餐饮 ETF · 日 K<span class="more">516650</span></h3><div id="capChart" style="height:200px"></div></div>
+      <div class="card"><h3>💼 我的持仓</h3><div class="rows" id="holdRows"></div>
+        <div style="font-size:var(--fs-cap);color:var(--text-2);margin-top:8px">投资有风险：本页为模拟经营玩法，盈亏将计入创始人个人资产。</div></div>
+    </section>
+    <section class="view" id="v-founder"><div class="cap">08 · 创始人</div>
+      <div class="fcard"><div class="frow">
+        <div class="fava">陈</div>
+        <div><div class="fn">陈默 · 创始人</div><div class="fs">声望 ★★★★☆ 4.6 · 同城餐饮影响力 TOP 8%<br>座右铭：先活下去，再谈星辰大海</div></div>
+      </div>
+      <div class="fchips"><span class="fchip">持股 <b>68%</b></span><span class="fchip">累计分红 <b>¥46.0万</b></span><span class="fchip">创业 <b>214 天</b></span></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="lb">个人总资产</div><div class="vl">¥231万</div><div class="dl up">▲ 本月 +9.8%</div></div>
+        <div class="kpi"><div class="lb">个人现金</div><div class="vl">¥38.2万</div><div class="dl">个人银行账户</div></div>
+        <div class="kpi"><div class="lb">股权估值</div><div class="vl">¥186万</div><div class="dl up">按最新一轮估值</div></div>
+        <div class="kpi"><div class="lb">本月消费</div><div class="vl">¥1.6万</div><div class="dl">生活 · 应酬 · 学习</div></div>
+      </div>
+      <div class="card"><h3>🧮 资产构成</h3><div class="rows">
+        <div class="row"><span class="lb2">公司股权</span><div class="bar"><i style="width:80%;background:linear-gradient(90deg,#F6A83B,#E8890C)"></i></div><span class="amt">¥186万</span></div>
+        <div class="row"><span class="lb2">个人存款</span><div class="bar"><i style="width:17%;background:linear-gradient(90deg,#5B93E6,#2F7FE0)"></i></div><span class="amt">¥38.2万</span></div>
+        <div class="row"><span class="lb2">投资持仓</span><div class="bar"><i style="width:6%;background:linear-gradient(90deg,#4CC38A,#1F9D66)"></i></div><span class="amt">¥12.6万</span></div>
+        <div class="row"><span class="lb2">其他资产</span><div class="bar"><i style="width:4%;background:#B9C2CE"></i></div><span class="amt">¥6.8万</span></div>
+      </div></div>
+      <div class="card"><h3>✨ 近期动态</h3><div class="feed">
+        <div class="it"><div class="ic">🎤</div><div class="tx">受邀参加「长三角餐饮创新峰会」并作主题分享，声望 +0.1</div><div class="tm">昨天</div></div>
+        <div class="it"><div class="ic">💸</div><div class="tx">收到 Q1 分红 ¥12.0万，已转入个人账户</div><div class="tm">3 天前</div></div>
+        <div class="it"><div class="ic">🚗</div><div class="tx">为父母购置代步车，支出 ¥8.6万，家庭满意度提升</div><div class="tm">上周</div></div>
+      </div></div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <button class="on" data-v="home"><span class="ic">🧭</span>总览</button>
+    <button data-v="stores"><span class="ic">🏬</span>门店</button>
+    <button data-v="finance"><span class="ic">💰</span>财务</button>
+    <button data-v="hr"><span class="ic">👥</span>人事</button>
+    <button data-v="supply"><span class="ic">🚚</span>供应</button>
+    <button data-v="expand"><span class="ic">🗺️</span>扩张</button>
+    <button data-v="capital"><span class="ic">📈</span>资本</button>
+    <button data-v="founder"><span class="ic">👑</span>创始人</button>
+  </nav>
+</div>
+
+<div id="centerSheet"><div id="csHead"><b id="csTitle">中心</b><button id="csClose">✕</button></div><div id="csBody"></div></div>
+<div id="hqFull">
+  <div id="hqFullBar"><button id="hqExit">‹ 退出</button><div class="t" id="imTitle">🏢 总部大楼</div><div class="hint">拖动旋转 · 捏合缩放<br>点人物 / 区域查看</div></div>
+  <div id="hqStage"></div>
+  <div id="imHud">
+    <div class="imchip">第 214 天<b>03.14 · 周五</b></div>
+    <div class="imchip">公司现金<b id="imCash">¥26.6万</b></div>
+    <div class="imchip">今日营收<b class="up" id="imRev">¥8.53万</b></div>
+  </div>
+  <div id="imPanel"></div>
+  <div id="hqSheet"></div>
+  <div id="imDock">
+    <button data-scene="hq" class="on">🏢 总部</button>
+    <button data-scene="store">🍜 门店</button>
+    <button data-panel="assets">🛋️ 资产</button>
+    <button data-panel="dept">📋 部门</button>
+    <button data-panel="obj">🎯 目标</button>
+  </div>
+</div>
+<script src="vendor/echarts.min.js"></script>
+<script src="vendor/tabulator.min.js"></script>
+<script src="data.js"></script>
+<script src="china.js"></script>
+<script>
+const M = window.MOCK;
+// nav switching
+const navBtns = document.querySelectorAll('#nav button');
+function show(v) {
+  navBtns.forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.getElementById('main').scrollTop = 0;
+  if (v === 'expand') buildChinaMap();
+  if (v === 'finance') setTimeout(initFin, 60);
+  if (v === 'capital') setTimeout(initCap, 60);
+}
+navBtns.forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
+// feed
+document.getElementById('feed').innerHTML = M.feed.map(f =>
+  `<div class="it"><div class="ic">${f.icon}</div><div class="tx">${f.text}</div><div class="tm">${f.time}</div></div>`).join('');
+// chart
+const chart = echarts.init(document.getElementById('chart'));
+chart.setOption({
+  grid: { left: 6, right: 10, top: 26, bottom: 0, containLabel: true },
+  legend: { textStyle: { fontSize: 11, color: '#5B6B7C' }, right: 0, top: 0 },
+  tooltip: { trigger: 'axis' },
+  xAxis: { type: 'category', data: M.days, axisLabel: { fontSize: 10, color: '#93A1B0' }, axisLine: { lineStyle: { color: '#E7E2D6' } } },
+  yAxis: { type: 'value', splitLine: { lineStyle: { color: '#F0ECE2' } }, axisLabel: { fontSize: 10, color: '#93A1B0', formatter: v => (v / 10000) + '万' } },
+  series: [
+    { name: '营收', type: 'line', smooth: true, data: M.revSeries, symbol: 'none', lineStyle: { width: 2.5, color: '#E8890C' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(232,137,12,.30)' }, { offset: 1, color: 'rgba(232,137,12,.02)' }] } } },
+    { name: '净利', type: 'line', smooth: true, data: M.profitSeries, symbol: 'none', lineStyle: { width: 2, color: '#1F9D66' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(31,157,102,.20)' }, { offset: 1, color: 'rgba(31,157,102,.01)' }] } } }
+  ]
+});
+// ===== immersion: living scene =====
+const PHASES = [
+  { n: '早市', icon: '🌅', note: '备餐备料', cls: 'ph0' },
+  { n: '午市', icon: '☀️', note: '客流平稳', cls: 'ph1' },
+  { n: '晚市', icon: '🌇', note: '客流高峰', cls: 'ph2' },
+  { n: '夜宵', icon: '🌙', note: '夜猫子时段', cls: 'ph3' }
+];
+let phaseIdx = 2, speedMul = 1, phaseTimer = null;
+function applyPhase() {
+  const p = PHASES[phaseIdx], scene = document.getElementById('scene');
+  scene.classList.remove('ph0', 'ph1', 'ph2', 'ph3'); scene.classList.add(p.cls);
+  document.getElementById('phaseChip').innerHTML = `${p.icon} <b>${p.n}</b> · ${p.note}`;
+}
+function cyclePhase() { phaseIdx = (phaseIdx + 1) % PHASES.length; applyPhase(); }
+applyPhase();
+function resetPhaseTimer() { clearInterval(phaseTimer); phaseTimer = setInterval(cyclePhase, 11000 / speedMul); }
+resetPhaseTimer();
+// ===== weather engine: canvas particles + fog + lightning =====
+const WEATHERS = [
+  { id: 'sunny', label: '☀️ 晴', temp: '21°C', fx: '☀️ 到店客流 +6% · 外卖平稳', mode: 'none', n: 0 },
+  { id: 'cloudy', label: '☁️ 多云', temp: '18°C', fx: '☁️ 客流平稳 · 适合推新品', mode: 'none', n: 0 },
+  { id: 'rain', label: '🌧️ 小雨', temp: '16°C', fx: '🌧️ 外卖订单 +24% · 到店客流 -8%', mode: 'rain', n: 55 },
+  { id: 'storm', label: '⛈️ 暴雨', temp: '15°C', fx: '⛈️ 外卖订单 +45% · 到店客流 -22%', mode: 'rain', n: 150 },
+  { id: 'snow', label: '❄️ 雪', temp: '-2°C', fx: '❄️ 热饮与火锅类销量 +30%', mode: 'snow', n: 70 },
+  { id: 'fog', label: '🌫️ 雾', temp: '12°C', fx: '🌫️ 能见度低 · 到店客流 -12%', mode: 'none', n: 0 }
+];
+let wxIdx = 2, wxParts = [], wxTimer = null;
+const wxCv = document.getElementById('wxCanvas'), wxCtx = wxCv.getContext('2d');
+function wxSeed() {
+  const w = WEATHERS[wxIdx];
+  wxParts = Array.from({ length: w.n }, () => ({
+    x: Math.random() * 400, y: Math.random() * 172,
+    l: 9 + Math.random() * 9, v: 5.5 + Math.random() * 4,
+    r: 1 + Math.random() * 1.9, ph: Math.random() * 6.28
+  }));
+}
+function wxDraw() {
+  const w = WEATHERS[wxIdx];
+  wxCtx.clearRect(0, 0, 400, 172);
+  if (w.mode === 'rain') {
+    wxCtx.strokeStyle = 'rgba(200,225,245,.55)'; wxCtx.lineWidth = 1.1; wxCtx.beginPath();
+    for (const p of wxParts) { wxCtx.moveTo(p.x, p.y); wxCtx.lineTo(p.x - 2.2, p.y + p.l); }
+    wxCtx.stroke();
+    for (const p of wxParts) { p.y += p.v; p.x -= 0.9; if (p.y > 172) { p.y = -14; p.x = Math.random() * 420; } }
+  } else if (w.mode === 'snow') {
+    wxCtx.fillStyle = 'rgba(255,255,255,.88)';
+    for (const p of wxParts) {
+      wxCtx.beginPath(); wxCtx.arc(p.x + Math.sin(p.ph) * 7, p.y, p.r, 0, 6.29); wxCtx.fill();
+      p.y += p.v * 0.22; p.ph += 0.012; if (p.y > 174) { p.y = -4; p.x = Math.random() * 400; }
+    }
+  }
+  if (!document.getElementById('scene').classList.contains('paused')) requestAnimationFrame(wxDraw);
+}
+function applyWeather() {
+  const w = WEATHERS[wxIdx], scene = document.getElementById('scene');
+  scene.classList.remove('wx-fog', 'wx-cloudy');
+  if (w.id === 'fog') scene.classList.add('wx-fog');
+  if (w.id === 'cloudy') scene.classList.add('wx-cloudy');
+  document.getElementById('wxChip').textContent = `${w.label} ${w.temp}`;
+  document.getElementById('wxFx').textContent = w.fx;
+  wxSeed();
+  if (w.id === 'storm') {
+    clearInterval(wxTimer);
+    wxTimer = setInterval(() => {
+      if (Math.random() < 0.55) { const f = document.getElementById('wxFlash'); f.style.transition = 'none'; f.style.opacity = .5; setTimeout(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; }, 70); }
+    }, 3400);
+  } else clearInterval(wxTimer);
+}
+function cycleWeather() { wxIdx = (wxIdx + 1) % WEATHERS.length; applyWeather(); }
+applyWeather(); wxDraw();
+setInterval(() => { if (!document.getElementById('scene').classList.contains('paused')) cycleWeather(); }, 20000);
+document.getElementById('wxChip').addEventListener('click', cycleWeather);
+// ticker
+const NEWS = '市餐饮协会：本周同城餐饮消费环比 +4.1%　·　滨江新区夜市街招商启动，租金补贴最高 30%　·　老街称盘麻辣烫·1号店登上同城热榜 TOP10　·　生鲜批发价：牛肉 +2.3%，叶菜 -5.6%　·　';
+document.getElementById('tickerTrack').textContent = NEWS + NEWS;
+// speed / pause controls
+document.querySelectorAll('.speed button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.speed button').forEach(x => x.classList.toggle('on', x === b));
+  const scene = document.getElementById('scene');
+  const vid = document.getElementById('sceneVideo');
+  if (b.textContent.includes('⏸')) { scene.classList.add('paused'); clearInterval(phaseTimer); if (vid) vid.pause(); }
+  else { scene.classList.remove('paused'); speedMul = b.textContent.includes('4') ? 2.2 : 1; resetPhaseTimer(); if (vid) { vid.playbackRate = b.textContent.includes('4') ? 1.5 : 0.85; vid.play(); } wxDraw(); }
+}));
+// ticking revenue (alive numbers)
+let revToday = 84200;
+setInterval(() => {
+  if (document.getElementById('scene').classList.contains('paused')) return;
+  revToday += 30 + Math.round(Math.random() * 130);
+  const txt = '¥' + (revToday / 10000).toFixed(2) + '万';
+  document.getElementById('hudRev').textContent = txt;
+  const kpi = document.querySelectorAll('#v-home .kpi .vl')[2];
+  kpi.textContent = txt; kpi.classList.remove('flash'); void kpi.offsetWidth; kpi.classList.add('flash');
+}, 2600);
+// ===== centers: lists + charts =====
+const pill = (t, cls) => `<span class="pill ${cls}">${t}</span>`;
+document.getElementById('plRows').innerHTML = M.pl.map(r =>
+  `<div class="row"><span class="lb2">${r.lb}</span><div class="bar"><i style="width:${r.pct}%;background:${r.c}"></i></div><span class="amt">${r.amt}</span></div>`).join('');
+document.getElementById('staffList').innerHTML = M.staff.map(p =>
+  `<div class="person"><div class="ava" style="background:${p.c}">${p.n[0]}</div><div><div class="pn">${p.n}</div><div class="pr">${p.r} · ${p.s}</div></div><div class="pr2">${pill(p.st, p.st === '在职' ? 'ok' : 'warn')}</div></div>`).join('');
+document.getElementById('hireRows').innerHTML = M.hiring.map(h =>
+  `<div class="row"><span class="lb2" style="width:118px">${h.job}</span><div class="bar"><i style="width:${h.got / h.need * 100}%;background:linear-gradient(90deg,#5B93E6,#2F7FE0)"></i></div><span class="amt">${h.got}/${h.need} 人</span></div>`).join('');
+document.getElementById('invRows').innerHTML = M.inv.map(r =>
+  `<div class="row"><span class="lb2">${r.n}</span><div class="bar"><i style="width:${r.pct}%;background:${r.c}"></i></div><span style="font-size:var(--fs-cap);color:var(--text-2)">${r.q}</span>${pill(r.lv, r.lv === '充足' ? 'ok' : r.lv === '偏低' ? 'warn' : 'bad')}</div>`).join('');
+document.getElementById('priceRows').innerHTML = M.prices.map(r =>
+  `<div class="row"><span class="lb2">${r.n}</span><span style="color:var(--text-2);font-size:var(--fs-cap)">批发价</span><span class="amt">${r.p}</span><span style="font-weight:800;color:${r.up ? '#DE4B39' : '#1F9D66'}">${r.up ? '▲' : '▼'} ${r.d}</span></div>`).join('');
+document.getElementById('supList').innerHTML = M.suppliers.map(s =>
+  `<div class="person"><div class="ava" style="background:#5B6B7C">${s.n[0]}</div><div><div class="pn">${s.n}</div><div class="pr">${s.cat} · ${s.term}</div></div><div class="pr2" style="color:#E8890C;font-size:12px">${s.star}</div></div>`).join('');
+document.getElementById('holdRows').innerHTML = M.holdings.map(h =>
+  `<div class="row"><span class="lb2" style="width:86px">${h.n}<small style="display:block;color:var(--text-2);font-weight:600">${h.code}</small></span><span class="amt">${h.p}</span>${pill(h.chg, h.up ? 'bad' : 'ok')}<span class="amt" style="width:64px;text-align:right">${h.val}</span></div>`).join('');
+let finDone = false, capDone = false;
+function initFin() {
+  if (finDone) return; finDone = true;
+  echarts.init(document.getElementById('finChart')).setOption({
+    grid: { left: 4, right: 6, top: 26, bottom: 0, containLabel: true },
+    legend: { textStyle: { fontSize: 11, color: '#5B6B7C' }, right: 0, top: 0 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: M.months, axisLabel: { fontSize: 10, color: '#93A1B0' }, axisLine: { lineStyle: { color: '#E7E2D6' } } },
+    yAxis: { type: 'value', splitLine: { lineStyle: { color: '#F0ECE2' } }, axisLabel: { fontSize: 10, color: '#93A1B0' } },
+    series: [
+      { name: '营收', type: 'bar', data: M.finRev, barWidth: '38%', itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#F6A83B' }, { offset: 1, color: '#E8890C' }] }, borderRadius: [5, 5, 0, 0] } },
+      { name: '净利', type: 'line', smooth: true, data: M.finProfit, symbolSize: 5, lineStyle: { width: 2.2, color: '#1F9D66' }, itemStyle: { color: '#1F9D66' } }
+    ]
+  });
+}
+function initCap() {
+  if (capDone) return; capDone = true;
+  let base = 1.18; const ks = [], days = [];
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 24; i++) {
+    const o = base, drift = (rnd() - 0.44) * 0.045, c = o * (1 + drift);
+    const h = Math.max(o, c) * (1 + rnd() * 0.012), l = Math.min(o, c) * (1 - rnd() * 0.012);
+    ks.push([+o.toFixed(3), +c.toFixed(3), +l.toFixed(3), +h.toFixed(3)]);
+    days.push((i + 1) + '日'); base = c;
+  }
+  echarts.init(document.getElementById('capChart')).setOption({
+    grid: { left: 4, right: 6, top: 12, bottom: 0, containLabel: true },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+    xAxis: { type: 'category', data: days, axisLabel: { fontSize: 9, color: '#93A1B0' }, axisLine: { lineStyle: { color: '#E7E2D6' } } },
+    yAxis: { scale: true, splitLine: { lineStyle: { color: '#F0ECE2' } }, axisLabel: { fontSize: 9, color: '#93A1B0' } },
+    series: [{ type: 'candlestick', data: ks, itemStyle: { color: '#DE4B39', color0: '#1F9D66', borderColor: '#DE4B39', borderColor0: '#1F9D66' } }]
+  });
+}
+// KPI sparklines
+(function () {
+  const series = [M.revSeries.slice(-10), null, M.revSeries.slice(-10), M.profitSeries.slice(-10)];
+  const colors = ['#E8890C', null, '#E8890C', '#1F9D66'];
+  document.querySelectorAll('#v-home .kpi').forEach((kpi, i) => {
+    const s = series[i]; if (!s) return;
+    const mx = Math.max(...s), mn = Math.min(...s);
+    const pts = s.map((v, j) => `${(j / (s.length - 1)) * 52},${15 - ((v - mn) / (mx - mn || 1)) * 13}`).join(' ');
+    kpi.insertAdjacentHTML('beforeend', `<svg class="spark" width="54" height="17" viewBox="0 0 54 17"><polyline points="${pts}" fill="none" stroke="${colors[i]}" stroke-width="1.8" stroke-linecap="round" opacity=".65"/></svg>`);
+  });
+})();
+// store table
+new Tabulator('#storeTable', {
+  data: M.stores, layout: 'fitColumns',
+  columns: [
+    { title: '门店', field: 'name', width: 114 },
+    { title: '商圈', field: 'zone', width: 70 },
+    { title: '今日营收', field: 'revenue', width: 80, hozAlign: 'right', formatter: c => '¥' + c.getValue().toLocaleString() },
+    { title: '评分', field: 'rating', width: 40, hozAlign: 'center' },
+    { title: '状态', field: 'status', width: 62, formatter: c => `<span class="pill ${c.getValue() === '营业中' ? 'open' : 'reno'}">${c.getValue()}</span>` }
+  ]
+});
+// segments
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.seg button').forEach(x => x.classList.toggle('on', x === b));
+  ['list', 'live', 'map', 'menu'].forEach(k => document.getElementById('seg-' + k).style.display = k === b.dataset.seg ? '' : 'none');
+  if (b.dataset.seg === 'map') buildCityMap();
+}));
+
+/* ===== CityMap: stylized SVG city sandbox (offline, game-style) ===== */
+const CITY = { w: 400, h: 300 };
+const ZONES = [
+  { name: '核心商业区', poly: '150,0 268,0 258,86 168,96', tint: 'rgba(232,137,12,.13)' },
+  { name: '写字楼区域', poly: '0,0 150,0 168,96 96,120 0,104', tint: 'rgba(47,127,224,.10)' },
+  { name: '大学城', poly: '0,104 96,120 108,206 0,224', tint: 'rgba(124,92,224,.10)' },
+  { name: '居民区', poly: '96,120 168,96 210,150 190,236 108,206', tint: 'rgba(31,157,102,.10)' },
+  { name: '商业街', poly: '168,96 258,86 300,140 210,150', tint: 'rgba(224,82,82,.08)' },
+  { name: '滨江新区', poly: '210,150 300,140 400,168 400,300 268,300 190,236', tint: 'rgba(20,160,180,.08)' }
+];
+const RIVALS = [
+  { name: '竞品·香满楼', x: 226, y: 66 }, { name: '竞品·快客堡', x: 128, y: 168 }, { name: '竞品·面面俱到', x: 292, y: 196 }
+];
+const PLOTS = [
+  { id: 'A', x: 238, y: 118, rent: 26, flow: '极高' }, { id: 'B', x: 66, y: 262, rent: 9, flow: '中' }, { id: 'C', x: 330, y: 96, rent: 18, flow: '高' }
+];
+function storeXY(s, i) {
+  const spots = [[196, 52], [86, 66], [238, 128], [140, 176], [52, 156], [300, 232], [168, 236], [330, 150]];
+  return spots[i % spots.length];
+}
+let cityBuilt = false;
+function buildCityMap() {
+  if (cityBuilt) return; cityBuilt = true;
+  const roads = [];
+  for (let x = 34; x < 400; x += 46) roads.push(`M${x} 0 V300`);
+  for (let y = 30; y < 300; y += 42) roads.push(`M0 ${y} H400`);
+  const avenues = ['M0 118 H400', 'M158 0 V300', 'M262 0 L226 300', 'M0 214 H400'];
+  let svg = `<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="300" fill="#EBEEE1"/>
+  ${ZONES.map(z => `<polygon points="${z.poly}" fill="${z.tint}"/>`).join('')}
+  <g id="layer-heat">
+    <circle cx="205" cy="60" r="52" fill="rgba(232,90,12,.20)"/><circle cx="205" cy="60" r="30" fill="rgba(232,90,12,.20)"/>
+    <circle cx="90" cy="180" r="40" fill="rgba(232,160,12,.16)"/><circle cx="300" cy="160" r="36" fill="rgba(232,160,12,.14)"/>
+  </g>
+  <path d="M356 -10 C 330 70, 386 140, 358 210 C 340 252, 366 290, 356 310 L400 310 L400 -10 Z" fill="#BCD9EA"/>
+  <path d="M356 -10 C 330 70, 386 140, 358 210 C 340 252, 366 290, 356 310" stroke="#9CC3DC" stroke-width="2" fill="none"/>
+  <rect x="30" y="238" width="52" height="34" rx="10" fill="#CBE3C0"/><rect x="286" y="30" width="40" height="28" rx="9" fill="#CBE3C0"/>
+  <g stroke="#DCD6C6" stroke-width="5">${roads.map(d => `<path d="${d}"/>`).join('')}</g>
+  <g stroke="#FFFFFF" stroke-width="3">${roads.map(d => `<path d="${d}"/>`).join('')}</g>
+  <g stroke="#F3D9A8" stroke-width="7">${avenues.map(d => `<path d="${d}"/>`).join('')}</g>
+  <g stroke="#FFFFFF" stroke-width="4.4">${avenues.map(d => `<path d="${d}"/>`).join('')}</g>
+  <g font-size="8.5" fill="#8A94A0" font-weight="700">
+    <text x="166" y="112">中山大道</text><text x="6" y="210">学府路</text>
+    <text x="330" y="150" transform="rotate(74 330 150)">滨江大道</text>
+    <text x="206" y="20">核心商业区</text><text x="26" y="52">写字楼区</text>
+    <text x="18" y="140">大学城</text><text x="128" y="140">居民区</text><text x="238" y="112">商业街</text><text x="286" y="262">滨江新区</text>
+  </g>
+  <g id="layer-plot">${PLOTS.map(pl => {
+    const near = M.stores.map((s, i) => { const [sx, sy] = storeXY(s, i); return Math.hypot(pl.x - sx, pl.y - sy); }).sort((a, b) => a - b)[0];
+    const overlap = Math.max(0, Math.round((1 - near / 130) * 100));
+    return `<g class="pin" data-plot="${pl.id}" data-overlap="${overlap}" data-rent="${pl.rent}" data-flow="${pl.flow}">
+      <rect x="${pl.x - 10}" y="${pl.y - 10}" width="20" height="20" rx="5" fill="#fff" stroke="#1F9D66" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <text x="${pl.x}" y="${pl.y + 3.5}" text-anchor="middle" font-size="9" font-weight="800" fill="#1F9D66">租</text></g>`;
+  }).join('')}</g>
+  <g id="layer-rival">${RIVALS.map(r => `<g class="pin" data-rival="${r.name}">
+      <circle cx="${r.x}" cy="${r.y}" r="8.5" fill="#5B6B7C" stroke="#fff" stroke-width="1.8"/>
+      <text x="${r.x}" y="${r.y + 3.2}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#fff">竞</text></g>`).join('')}</g>
+  <g>${M.stores.map((s, i) => { const [x, y] = storeXY(s, i); return `
+    <circle cx="${x}" cy="${y}" r="34" fill="rgba(232,137,12,.10)" stroke="rgba(232,137,12,.45)" stroke-width="1"/>
+    <g class="pin" data-store="${i}">
+      <path d="M${x} ${y + 12} C ${x - 7} ${y + 2}, ${x - 8} ${y - 2}, ${x - 8} ${y - 6} A 8.5 8.5 0 1 1 ${x + 8} ${y - 6} C ${x + 8} ${y - 2}, ${x + 7} ${y + 2}, ${x} ${y + 12} Z" fill="${s.status === '营业中' ? '#E8890C' : '#93A1B0'}" stroke="#fff" stroke-width="1.6"/>
+      <text x="${x}" y="${y - 3}" text-anchor="middle" font-size="8" font-weight="800" fill="#fff">${s.rating}</text></g>`; }).join('')}
+  </g></svg>`;
+  const box = document.getElementById('citymap');
+  box.innerHTML = svg;
+  const info = document.getElementById('mapInfo');
+  box.querySelectorAll('[data-store]').forEach(g => g.addEventListener('click', () => {
+    const s = M.stores[+g.getAttribute('data-store')];
+    info.innerHTML = `🏬 <b>${s.name}</b> · ${s.zone} · 评分 ${s.rating} · 今日营收 ¥${s.revenue.toLocaleString()} · 净利 ¥${s.profit.toLocaleString()} · 员工 ${s.staff} 人 · ${s.status}`;
+  }));
+  box.querySelectorAll('[data-plot]').forEach(g => g.addEventListener('click', () => {
+    info.innerHTML = `📍 <b>候选铺位 ${g.getAttribute('data-plot')}</b> · 租金 ¥${g.getAttribute('data-rent')}/㎡/天 · 客流${g.getAttribute('data-flow')} · 与最近门店商圈重叠 <b style="color:${+g.getAttribute('data-overlap') > 45 ? '#E05252' : '#1F9D66'}">${g.getAttribute('data-overlap')}%</b>${+g.getAttribute('data-overlap') > 45 ? '，重叠过高，预计分流明显' : '，可形成互补'}`;
+  }));
+  box.querySelectorAll('[data-rival]').forEach(g => g.addEventListener('click', () => {
+    info.innerHTML = `⚔️ <b>${g.getAttribute('data-rival')}</b> · 竞品门店，进入其 800m 范围开店将触发价格竞争事件`;
+  }));
+  document.querySelectorAll('.chip').forEach(ch => ch.addEventListener('click', () => {
+    ch.classList.toggle('on');
+    const layer = document.getElementById('layer-' + ch.getAttribute('data-layer'));
+    if (layer) layer.style.display = ch.classList.contains('on') ? '' : 'none';
+  }));
+}
+
+/* ===== NationalMap 2.0: expansion command map ===== */
+(function injectCnStyle() {
+  const s = document.createElement('style');
+  s.textContent = `
+  .cnchip{border:1px solid #D8D2C4;background:#FFFDF6;color:#5A5142;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700}
+  .cnchip.on{background:#0F1B2D;color:#F3C26B;border-color:#0F1B2D}
+  #chinamap svg{width:100%;height:auto;display:block}
+  #chinamap path[data-prov]{cursor:pointer;transition:filter .15s}
+  #chinamap path[data-prov]:hover{filter:brightness(1.07)}
+  #chinamap path.sel{stroke:#0F1B2D;stroke-width:1.8}
+  .cnkpi{background:#F7F3E9;border:1px solid #E7E0CE;border-radius:10px;padding:7px 4px;text-align:center}
+  .cnkpi .v{font-size:16px;font-weight:700;color:#0F1B2D}
+  .cnkpi .l{font-size:10px;color:#8A8170;letter-spacing:.06em}
+  .cndetail{border:1px solid #E7E0CE;border-radius:12px;padding:10px 12px;background:#FFFDF6}
+  .cndetail .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .cndetail .nm{font-size:16px;font-weight:800;color:#0F1B2D}
+  .pill{font-size:10px;font-weight:800;border-radius:999px;padding:2px 8px}
+  .pill.in{background:#E8890C;color:#fff}.pill.ing{background:#F3C26B;color:#6B4E00}.pill.no{background:#E7E2D4;color:#8A8170}
+  .cdgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+  .cdgrid .c{background:#F7F3E9;border-radius:8px;padding:6px 4px;text-align:center}
+  .cdgrid .v{font-size:14px;font-weight:700;color:#0F1B2D}.cdgrid .l{font-size:10px;color:#8A8170}
+  .scorebar{height:7px;border-radius:99px;background:#EDE8DA;overflow:hidden}
+  .scorebar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#F3C26B,#E8890C)}
+  .cnbtn{background:#E8890C;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-weight:800;font-size:13px;width:100%}
+  .cnbtn:disabled{background:#CFC8B4}
+  .storelist{font-size:12px;color:#5A5142;line-height:1.9}
+  `;
+  document.head.appendChild(s);
+})();
+
+const POP = { '广东省': 12706, '山东省': 10123, '河南省': 9872, '江苏省': 8526, '四川省': 8374, '河北省': 7393, '湖南省': 6604, '浙江省': 6577, '安徽省': 6127, '湖北省': 5838, '广西壮族自治区': 5027, '云南省': 4673, '江西省': 4515, '福建省': 4188, '辽宁省': 4182, '陕西省': 3956, '贵州省': 3865, '山西省': 3466, '重庆市': 3191, '上海市': 2487, '新疆维吾尔自治区': 2598, '甘肃省': 2465, '内蒙古自治区': 2396, '吉林省': 2339, '台湾省': 2390, '北京市': 2186, '天津市': 1364, '海南省': 1043, '香港特别行政区': 733, '宁夏回族自治区': 729, '澳门特别行政区': 68, '青海省': 594, '西藏自治区': 366, '黑龙江省': 3099 };
+const SPEND = { '上海市': 97, '北京市': 95, '广东省': 88, '江苏省': 86, '浙江省': 87, '天津市': 78, '福建省': 76, '重庆市': 74, '湖北省': 72, '山东省': 71, '四川省': 73, '湖南省': 68, '陕西省': 66, '安徽省': 65, '江西省': 62, '河南省': 63, '河北省': 61, '辽宁省': 64, '广西壮族自治区': 58, '云南省': 57, '贵州省': 55, '山西省': 56, '黑龙江省': 54, '吉林省': 53, '海南省': 60, '内蒙古自治区': 56, '甘肃省': 48, '新疆维吾尔自治区': 50, '宁夏回族自治区': 49, '青海省': 45, '西藏自治区': 40, '香港特别行政区': 96, '澳门特别行政区': 92, '台湾省': 84 };
+const PROV = {
+  '上海市': { n: 3, rev: 96.2, st: 'in', stores: ['外滩旗舰店', '静安寺店', '陆家嘴店'] },
+  '北京市': { n: 1, rev: 38.5, st: 'in', stores: ['三里屯旗舰店'] },
+  '广东省': { n: 2, rev: 61.7, st: 'in', stores: ['广州天河店', '深圳海岸城店'] },
+  '浙江省': { n: 1, rev: 29.4, st: 'in', stores: ['杭州湖滨店'] },
+  '江苏省': { n: 1, rev: 27.9, st: 'in', stores: ['南京新街口店'] },
+  '四川省': { st: 'ing', note: '成都、重庆方向已立项调研，首店拟选春熙路商圈' },
+  '湖北省': { st: 'ing', note: '武汉选址评估中，楚河汉街、江汉路两处候选' },
+  '福建省': { st: 'ing', note: '厦门、福州选址评估中' },
+  '陕西省': { st: 'ing', note: '西安市场研究中，钟楼商圈消费力达标' }
+};
+function hashN(str, salt) { let h = 0; const s = str + salt; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+function provData(name) {
+  const base = PROV[name] || { st: 'no' };
+  const pop = POP[name] || 800;
+  const spend = SPEND[name] || 50;
+  const rivals = 3 + hashN(name, 'r') % 16;
+  const hq = window.CHINA ? window.CHINA.find(p => p.name === '上海市') : { cx: 313, cy: 238 };
+  const me = window.CHINA ? window.CHINA.find(p => p.name === name) : null;
+  const dist = me ? Math.round(Math.hypot(me.cx - hq.cx, me.cy - hq.cy) * 9) : 800; // ~km proxy
+  const score = Math.max(28, Math.min(96, Math.round(spend * 0.55 + Math.min(pop / 130, 34) + (20 - rivals) * 0.7 - Math.max(0, dist - 900) / 90)));
+  return { ...base, pop, spend, rivals, dist, score };
+}
+let cnLayer = 'status', cnSel = '上海市', cnBuilt = false;
+let cnPlanned = {};
+try { cnPlanned = JSON.parse(localStorage.getItem('tui_expand_v1') || '{}'); } catch (e) { cnPlanned = {}; }
+function effStatus(name) { if (PROV[name] && PROV[name].st === 'in') return 'in'; if ((PROV[name] && PROV[name].st === 'ing') || cnPlanned[name]) return 'ing'; return 'no'; }
+function cnFill(name) {
+  const d = provData(name), st = effStatus(name);
+  if (cnLayer === 'score') { const s = d.score; return s >= 75 ? '#E8890C' : s >= 62 ? '#F0A93E' : s >= 50 ? '#F3C26B' : s >= 40 ? '#EBD9A8' : '#EDEAE0'; }
+  if (cnLayer === 'rivals') { const r = d.rivals; return r >= 14 ? '#C0452F' : r >= 10 ? '#E07B39' : r >= 7 ? '#F3C26B' : '#BFD3AE'; }
+  return st === 'in' ? '#E8890C' : st === 'ing' ? '#F3C26B' : '#EDEAE0';
+}
+function buildChinaMap() {
+  if (!window.CHINA) return;
+  cnBuilt = true;
+  renderChinaKpis(); renderChinaMap(); renderChinaDetail();
+  document.querySelectorAll('.cnchip').forEach(ch => ch.addEventListener('click', () => {
+    document.querySelectorAll('.cnchip').forEach(c => c.classList.remove('on'));
+    ch.classList.add('on'); cnLayer = ch.getAttribute('data-layer'); renderChinaMap();
+  }));
+}
+function renderChinaKpis() {
+  const names = window.CHINA.map(p => p.name);
+  const inN = names.filter(n => effStatus(n) === 'in').length;
+  const ingN = names.filter(n => effStatus(n) === 'ing').length;
+  const stores = Object.values(PROV).reduce((a, d) => a + (d.n || 0), 0);
+  const rev = Object.values(PROV).reduce((a, d) => a + (d.rev || 0), 0);
+  document.getElementById('cnKpis').innerHTML =
+    `<div class="cnkpi"><div class="v">${inN} 省</div><div class="l">已覆盖</div></div>
+     <div class="cnkpi"><div class="v">${stores} 家</div><div class="l">全国门店</div></div>
+     <div class="cnkpi"><div class="v">¥${rev.toFixed(1)}万</div><div class="l">月营收合计</div></div>
+     <div class="cnkpi"><div class="v">${ingN} 省</div><div class="l">拓展中</div></div>`;
+}
+function renderChinaMap() {
+  const hq = window.CHINA.find(p => p.name === '上海市');
+  let svg = '<svg viewBox="0 0 400 340" xmlns="http://www.w3.org/2000/svg"><rect width="400" height="340" fill="#EFF2EA" rx="10"/>';
+  svg += window.CHINA.map(p => `<path d="${p.d}" data-prov="${p.name}" class="${p.name === cnSel ? 'sel' : ''}" fill="${cnFill(p.name)}" stroke="#FFFFFF" stroke-width="0.7"/>`).join('');
+  if (cnLayer === 'status') {
+    svg += window.CHINA.filter(p => effStatus(p.name) === 'in' || effStatus(p.name) === 'ing').map(p => {
+      const mx = (hq.cx + p.cx) / 2, my = Math.min(hq.cy, p.cy) - 16;
+      return `<path d="M${hq.cx} ${hq.cy} Q${mx} ${my} ${p.cx} ${p.cy}" fill="none" stroke="${effStatus(p.name) === 'in' ? '#0F1B2D' : '#B98A2F'}" stroke-width="0.8" stroke-dasharray="3 2.4" opacity="0.55"/>`;
+    }).join('');
+  }
+  svg += window.CHINA.filter(p => effStatus(p.name) === 'in').map(p =>
+    `<circle cx="${p.cx}" cy="${p.cy}" r="4" fill="#0F1B2D" stroke="#fff" stroke-width="1.3"/><text x="${p.cx}" y="${p.cy + 2.6}" font-size="6.5" font-weight="800" fill="#fff" text-anchor="middle">${PROV[p.name].n}</text><text x="${p.cx + 6.5}" y="${p.cy + 3}" font-size="8" font-weight="800" fill="#0F1B2D">${p.name.replace(/省|市/, '')}</text>`).join('');
+  svg += `<text x="${hq.cx}" y="${hq.cy - 8}" font-size="9" text-anchor="middle" fill="#C0452F">★</text>`;
+  svg += '</svg>';
+  const box = document.getElementById('chinamap');
+  box.innerHTML = svg;
+  box.querySelectorAll('[data-prov]').forEach(path => path.addEventListener('click', () => { cnSel = path.getAttribute('data-prov'); renderChinaMap(); renderChinaDetail(); }));
+  const lg = document.getElementById('cnLegend');
+  if (cnLayer === 'status') lg.innerHTML = '<span><i class="dot" style="background:#E8890C"></i>已布局</span><span><i class="dot" style="background:#F3C26B"></i>拓展中</span><span><i class="dot" style="background:#EDEAE0"></i>未开发</span><span>★ 上海总部 · 虚线为辐射范围</span>';
+  else if (cnLayer === 'score') lg.innerHTML = '<span><i class="dot" style="background:#E8890C"></i>评分 75+</span><span><i class="dot" style="background:#F3C26B"></i>50–74</span><span><i class="dot" style="background:#EDEAE0"></i>&lt;40 谨慎</span><span>评分 = 消费力+人口−竞品−物流距离</span>';
+  else lg.innerHTML = '<span><i class="dot" style="background:#C0452F"></i>竞品密集</span><span><i class="dot" style="background:#F3C26B"></i>中等</span><span><i class="dot" style="background:#BFD3AE"></i>蓝海</span><span>数字为同类直营品牌门店数</span>';
+}
+const CAPITAL = { '上海市': '上海市', '北京市': '北京市', '天津市': '天津市', '重庆市': '重庆市', '河北省': '石家庄市', '山西省': '太原市', '辽宁省': '沈阳市', '吉林省': '长春市', '黑龙江省': '哈尔滨市', '江苏省': '南京市', '浙江省': '杭州市', '安徽省': '合肥市', '福建省': '福州市', '江西省': '南昌市', '山东省': '济南市', '河南省': '郑州市', '湖北省': '武汉市', '湖南省': '长沙市', '广东省': '广州市', '海南省': '海口市', '四川省': '成都市', '贵州省': '贵阳市', '云南省': '昆明市', '陕西省': '西安市', '甘肃省': '兰州市', '青海省': '西宁市', '台湾省': '台北市', '内蒙古自治区': '呼和浩特市', '广西壮族自治区': '南宁市', '西藏自治区': '拉萨市', '宁夏回族自治区': '银川市', '新疆维吾尔自治区': '乌鲁木齐市', '香港特别行政区': '香港', '澳门特别行政区': '澳门' };
+function renderChinaDetail() {
+  const el = document.getElementById('chinaDetail');
+  if (!el || !cnSel) return;
+  const name = cnSel, d = provData(name), st = effStatus(name);
+  const pill = st === 'in' ? '<span class="pill in">已布局</span>' : st === 'ing' ? '<span class="pill ing">拓展中</span>' : '<span class="pill no">未开发</span>';
+  let body = `<div class="hd"><span class="nm">${name}</span>${pill}<span style="margin-left:auto;font-size:11px;color:#8A8170">距总部约 ${d.dist} km</span></div>
+  <div class="cdgrid">
+    <div class="c"><div class="v">${st === 'in' ? d.n + ' 家' : '—'}</div><div class="l">门店</div></div>
+    <div class="c"><div class="v">${st === 'in' ? '¥' + d.rev + '万' : '—'}</div><div class="l">月营收</div></div>
+    <div class="c"><div class="v">${d.pop.toLocaleString()}万</div><div class="l">常住人口</div></div>
+    <div class="c"><div class="v">${d.spend}</div><div class="l">消费力指数</div></div>
+    <div class="c"><div class="v">${d.rivals} 家</div><div class="l">同类竞品</div></div>
+    <div class="c"><div class="v">${d.score} 分</div><div class="l">扩张评分</div></div>
+  </div>
+  <div class="scorebar"><i style="width:${d.score}%"></i></div>`;
+  if (st === 'in') body += `<div class="storelist">${d.stores.map(s => '· ' + s).join('<br>')}</div>`;
+  else if (st === 'ing') body += `<div style="font-size:12px;color:#5A5142;margin-top:8px">${cnPlanned[name] ? '已立项 · 选址筹备中，筹备组已派驻，预计下季度签约首店。' : (d.note || '筹备中')}</div>`;
+  else {
+    const cost = Math.round(85 + d.spend * 0.9 + hashN(name, 'c') % 40);
+    const estRev = Math.round(d.score * 0.42);
+    const payback = Math.max(9, Math.round(cost / Math.max(estRev * 0.22, 1)));
+    body += `<div style="font-size:12px;color:#5A5142;margin:8px 0;line-height:1.8">首店测算：开办投入约 <b>¥${cost}万</b> · 预计月营收 <b>¥${estRev}万</b> · 约 <b>${payback} 个月</b>回本</div>
+    <button class="cnbtn" id="cnPlan">立项开发 ${name.replace(/省|市|自治区|特别行政区/g, '')} 首店</button>`;
+  }
+  body += `<button class="cnbtn" id="cnEnter" style="margin-top:10px;background:#0F1B2D">进入城市地图 · ${CAPITAL[name] || name}</button>`;
+  el.innerHTML = `<div class="cndetail">${body}</div>`;
+  const eb = document.getElementById('cnEnter');
+  if (eb) eb.addEventListener('click', () => {
+    const ccfg = { province: name, city: CAPITAL[name] || name, status: st, stores: d.stores || [], rev: d.rev || 0, score: d.score };
+      if (window.CITYREAL && window.CITYREAL.has(ccfg.city)) window.CITYREAL.open(ccfg); else if (window.CITY2D) window.CITY2D.open(ccfg);
+  });
+  const btn = document.getElementById('cnPlan');
+  if (btn) btn.addEventListener('click', () => {
+    cnPlanned[name] = 1;
+    try { localStorage.setItem('tui_expand_v1', JSON.stringify(cnPlanned)); } catch (e) {}
+    renderChinaKpis(); renderChinaMap(); renderChinaDetail();
+  });
+}
+</script>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/" } }</script>
+<script type="module" src="live3d.js"></script>
+<script type="module" src="hq3d.js"></script>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<script src="city2d.js"></script>
+<script src="cityreal.js"></script>
+<script type="module" src="landmarks.js"></script>
+<script src="assets.js"></script>
+<script src="audio.js"></script>
+<script src="immersive.js"></script>
+<script src="scenemode.js"></script>
+
+</body>
+</html>

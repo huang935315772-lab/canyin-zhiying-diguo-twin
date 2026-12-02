@@ -1,0 +1,158 @@
+/* ================= 总部 · 8 大跨部门管理系统 ================= */
+const CROSS = [
+  { id: 'appr', name: '企业审批中心', ic: 'scale', desc: '采购 · 付款 · 招聘 · 预算 · 合同 · 投资 · 门店建设', stat: () => '待审批 ' + apprCount() + ' 件' },
+  { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '新店建设 · 系统开发 · 品牌活动 · 组织改革', stat: () => '进行中 ' + XPROJ.filter(p => p.st === '进行中').length + ' 个' },
+  { id: 'meet', name: '企业会议管理中心', ic: 'users', desc: '会议安排 · 议题 · 纪要 · 决议与任务追踪', stat: () => '待召开 ' + XMEET.filter(m => m.st === '待召开').length + ' 场' },
+  { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '制度发布 · 修订 · 版本管理 · 员工签收 · 执行检查', stat: () => '制度 42 项 · 签收率 91%' },
+  { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '合同 · 证照 · 财务凭证 · 员工档案 · 项目文件', stat: () => '已归档 1,786 份' },
+  { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '跨部门任务分配 · 责任人 · 截止日期 · 逾期提醒', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
+  { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '部门 KPI · 员工绩效 · 目标完成率 · 奖金与考核周期', stat: () => '本月考核进行中' },
+  { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '资金 · 食品安全 · 经营 · 供应链 · 法律 · 信息安全', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
+];
+/* XPROJ / XMEET / XREG / XARCH / XTASK / XWARN 已迁入 GAME.state.cross（store.js 代理） */
+function seedCross() {
+  if (XPROJ) return;
+  XPROJ = [
+    { name: '中央厨房二期', type: '新店建设', dept: '拓展建设中心', lead: '郑强', pr: 82, st: '进行中', due: gDay + 9, bud: 320 },
+    { name: '国庆营销活动', type: '品牌活动', dept: '品牌营销中心', lead: '赵思远', pr: 74, st: '进行中', due: gDay + 6, bud: 86 },
+    { name: '云存档二期（手动槽同步）', type: '系统开发', dept: '信息技术中心', lead: '吴磊', pr: 48, st: '进行中', due: gDay + 12, bud: 28 },
+    { name: '大区架构调整', type: '组织改革', dept: 'CEO 办公室', lead: '林静姝', pr: 35, st: '进行中', due: gDay + 25, bud: 12 },
+    { name: '供应链冷链改造', type: '新店建设', dept: '供应链中心', lead: '王磊', pr: 20, st: '立项', due: gDay + 40, bud: 150 },
+    { name: '会员体系升级', type: '系统开发', dept: '信息技术中心', lead: '吴磊', pr: 100, st: '已完成', due: gDay - 2, bud: 46 },
+  ];
+  XMEET = [
+    { name: '经营周例会', when: '每周一 10:00', depts: '运营 + 财务 + 人力', host: '王建国', st: '已归档', res: 2 },
+    { name: '食品安全专项会', when: '第 ' + (gDay + 1) + ' 天 14:00', depts: '质量安全 + 运营', host: '孙丽', st: '待召开', res: 0 },
+    { name: '预算评审会', when: '第 ' + (gDay + 2) + ' 天 10:00', depts: '财务 + CEO 办公室', host: '刘芳', st: '待召开', res: 0 },
+    { name: '跨部门协调会', when: '本周三 14:00', depts: '运营 + 供应链 + 客服', host: '王建国', st: '待召开', res: 0 },
+    { name: '扩张推进会', when: '第 ' + (gDay + 4) + ' 天 15:00', depts: '拓展 + 战略 + 财务', host: '郑强', st: '待召开', res: 0 },
+  ];
+  XREG = [
+    { name: '食品安全操作规范', ver: '3.2', dept: '质量安全中心', eff: '2026-10-01', sign: 96 },
+    { name: '采购审批权限表', ver: '2.0', dept: '供应链中心', eff: '2026-09-15', sign: 91 },
+    { name: '员工手册', ver: '4.1', dept: '人力资源中心', eff: '2026-08-01', sign: 98 },
+    { name: '门店运营标准', ver: '3.0', dept: '运营管理中心', eff: '2026-10-08', sign: 88 },
+    { name: '财务报销制度', ver: '2.4', dept: '财务管理中心', eff: '2026-09-01', sign: 93 },
+    { name: '数据安全管理办法', ver: '1.8', dept: '信息技术中心', eff: '2026-07-20', sign: 85 },
+  ];
+  XARCH = [
+    ['行无疆·广州天河城店租赁合同', '合同', '法务合规中心', '2026-03-12', '机密'], ['食品经营许可证（总部）', '证照', '法务合规中心', '2026-01-05', '公开'],
+    ['2026 年 8 月财务凭证', '财务凭证', '财务管理中心', '2026-09-05', '内部'], ['店长劳动合同模板', '员工档案', '人力资源中心', '2026-06-18', '内部'],
+    ['云存档项目验收报告', '项目文件', '信息技术中心', '2026-11-20', '内部'], ['行无疆·上海陆家嘴店装修合同', '合同', '拓展建设中心', '2026-04-22', '机密'],
+    ['供应商准入评审记录', '合同', '供应链中心', '2026-08-30', '内部'], ['食品安全巡检记录（9 月）', '项目文件', '质量安全中心', '2026-10-02', '内部'],
+  ];
+  XTASK = [
+    { name: '完成 Q3 门店经营诊断复盘', dept: '运营管理中心', owner: '陈志强', due: gDay + 2, pr: 60 },
+    { name: '供应商价格异常调查', dept: '供应链中心', owner: '王磊', due: gDay - 1, pr: 40 },
+    { name: '国庆营销物料终审', dept: '品牌营销中心', owner: '赵思远', due: gDay + 1, pr: 80 },
+    { name: '预算执行偏差说明', dept: '财务管理中心', owner: '刘芳', due: gDay + 3, pr: 30 },
+    { name: '新店店长招聘（10 人）', dept: '人力资源中心', owner: '张慧', due: gDay + 5, pr: 55 },
+    { name: '冷链温度监控系统上线', dept: '信息技术中心', owner: '吴磊', due: gDay - 2, pr: 90 },
+    { name: '行无疆·北京1店整改复查', dept: '质量安全中心', owner: '孙丽', due: gDay + 0, pr: 70 },
+  ];
+  XWARN = [
+    { name: '可用现金低于安全线', cat: '资金', lv: 3, dept: '财务管理中心', when: '今日' },
+    { name: '行无疆·北京1店卫生评分 58 分', cat: '食品安全', lv: 3, dept: '质量安全中心', when: '昨日' },
+    { name: '原材料价格环比上涨 9.2%', cat: '供应链', lv: 2, dept: '供应链中心', when: '今日' },
+    { name: '3 份租赁合同 90 天内到期', cat: '法律', lv: 2, dept: '法务合规中心', when: '本周' },
+    { name: '门店网络中断 2 起', cat: '信息安全', lv: 2, dept: '信息技术中心', when: '昨日' },
+  ];
+}
+function XRISK() {
+  seedCross();
+  const cashLv = GAME_CASH < 50000 ? 4 : GAME_CASH < 300000 ? 3 : GAME_CASH < 1000000 ? 2 : 1;
+  const cats = [
+    { cat: '资金', ind: '可用现金 ' + fmt(GAME_CASH) + ' · 贷款 ' + fmt(GAME_LOAN), base: cashLv },
+    { cat: '食品安全', ind: '本月巡检 64 家 · 食品安全事件 0 起', base: 1 },
+    { cat: '经营', ind: '异常门店 3 家 · 平均健康度 88.6 分', base: 2 },
+    { cat: '供应链', ind: '在供供应商 42 家 · 2 家履约预警', base: 1 },
+    { cat: '法律', ind: '合同到期提醒 3 份 · 诉讼 0 起', base: 1 },
+    { cat: '信息安全', ind: '系统可用率 99.9% · 本周告警 2 起', base: 1 },
+  ];
+  return cats.map(c => ({ ...c, lv: Math.max(c.base, ...XWARN.filter(w => w.cat === c.cat).map(w => w.lv), 0) }));
+}
+function lvPill(lv) { return ['<span class="pill">低</span>', '<span class="pill">低</span>', '<span class="pill mid">中</span>', '<span class="pill warn">高</span>', '<span class="pill warn">严重</span>'][lv] || ''; }
+function renderCrossHub(B) {
+  seedCross();
+  B.innerHTML = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' + CROSS.map(c => '<div class="miniCard glass" style="margin:0;display:flex;gap:12px;align-items:center"><div style="color:var(--gold2);display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:9px;background:rgba(18,40,68,.6);flex:none">' + ic(c.ic, 20) + '</div><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + c.name + '</div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' + c.desc + '</div><div style="font-size:12px;color:#E8A94C;font-weight:800;margin-top:3px">' + c.stat() + '</div></div><button class="actBtn" data-sys="' + c.id + '">进入</button></div>').join('') + '</div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:12px">这 8 个系统横贯 13 个部门：审批、项目、会议、制度、档案、任务、绩效、风险的数据互相流通——会议决议会变成督办任务，扩张计划会变成项目，现金告警会变成风险预警。</div>';
+  B.querySelectorAll('[data-sys]').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.sys;
+    if (id === 'appr') { renderSection('hq', '审批中心'); return; }
+    crossSys(B, id);
+  }));
+}
+function crossBack(B, title) {
+  return '<button class="actBtn blue" id="bkCross" style="margin-bottom:10px">← 返回跨部门系统</button>';
+}
+function crossSys(B, id) {
+  seedCross();
+  const c = CROSS.find(x => x.id === id);
+  $('#sheetSub').textContent = c.name;
+  if (id === 'proj') return crossProj(B);
+  if (id === 'meet') return crossMeet(B);
+  if (id === 'reg') return crossReg(B);
+  if (id === 'arch') return crossArch(B);
+  if (id === 'task') return crossTask(B);
+  if (id === 'perf') return crossPerf(B);
+  if (id === 'risk') return crossRisk(B);
+}
+function crossProj(B) {
+  const live = PLANS.filter(p => p.status !== 'cancelled').map(p => ({ name: p.city + ' ' + p.count + ' 家新店建设', type: '新店建设', dept: '拓展建设中心', lead: '郑强', pr: Math.round(p.stages.filter(s => s.status === 'done').length / p.stages.length * 100), st: p.status === 'done' ? '已完成' : '进行中', due: p.createdDay + 23, bud: p.cost / 10000, live: p.id }));
+  const rows = [...live, ...XPROJ];
+  const doing = rows.filter(p => p.st === '进行中').length, doneN = rows.filter(p => p.st === '已完成').length;
+  B.innerHTML = crossBack(B) + kvCard('项目总览', [['在管项目', rows.length + ' 个'], ['进行中', doing + ' 个'], ['已完成', doneN + ' 个'], ['在建投资', '¥' + rows.filter(p => p.st !== '已完成').reduce((n, p) => n + p.bud, 0).toFixed(0) + ' 万']]) +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建项目</h4><div class="formGrid"><div><label>项目名称</label><input id="pjName" placeholder="如：深圳海岸城 2 店建设"></div><div><label>类型</label><select id="pjType"><option>新店建设</option><option>系统开发</option><option>品牌活动</option><option>组织改革</option></select></div><div><label>负责部门</label><select id="pjDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>&nbsp;</label><button class="actBtn" id="pjAdd">立项</button></div></div></div>' +
+    plCard('项目全生命周期', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map((p, i) => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + p.pr + '%"></i></span></span> ' + p.pr + '%', p.st === '已完成' ? '<span class="pill">已完成</span>' : p.st === '立项' ? '<span class="pill mid">立项</span>' : '<span class="pill mid">进行中</span>', '第 ' + p.due + ' 天', p.live ? '<button class="actBtn" data-gopipe="' + p.live + '">查看流程</button>' : p.st !== '已完成' ? '<button class="actBtn" data-pj2="' + i + '">推进 +5%</button>' : '']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  $('#pjAdd').addEventListener('click', () => { const nm = $('#pjName').value.trim(); if (!nm) { toastMsg('请填写项目名称。'); return; } XPROJ.unshift({ name: nm, type: $('#pjType').value, dept: $('#pjDept').value, lead: '待定', pr: 0, st: '立项', due: gDay + 30, bud: 0 }); toastMsg('✔ 项目「' + nm + '」已立项。'); crossProj(B); });
+  B.querySelectorAll('[data-pj2]').forEach(b => b.addEventListener('click', () => { const p = rows[+b.dataset.pj2]; if (p.live) return; p.pr = Math.min(100, p.pr + 5); if (p.pr >= 100) { p.st = '已完成'; toastMsg('✔ 「' + p.name + '」已验收完成。'); } crossProj(B); }));
+  B.querySelectorAll('[data-gopipe]').forEach(b => b.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); }));
+}
+function crossMeet(B) {
+  B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：第 248 天 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
+    plCard('会议列表', [{ t: '会议' }, { t: '时间' }, { t: '参会部门' }, { t: '主持人' }, { t: '纪要' }, { t: '决议任务', r: 1 }, { t: '' }], XMEET.map((m, i) => [m.name, m.when, m.depts, m.host, m.st === '已归档' ? '<span style="color:#7BC98F">已归档</span>' : '<span class="pill mid">待召开</span>', m.res + ' 项', m.st === '待召开' ? '<button class="actBtn" data-mn="' + i + '">写纪要</button>' : '']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  $('#mtAdd').addEventListener('click', () => { const nm = $('#mtName').value.trim(); if (!nm) { toastMsg('请填写会议名称。'); return; } XMEET.unshift({ name: nm, when: $('#mtWhen').value || '待定', depts: $('#mtDepts').value, host: '待定', st: '待召开', res: 0 }); toastMsg('✔ 会议「' + nm + '」已发起，邀请已发送。'); crossMeet(B); });
+  B.querySelectorAll('[data-mn]').forEach(b => b.addEventListener('click', () => { const m = XMEET[+b.dataset.mn]; m.st = '已归档'; m.res = 2; XTASK.unshift({ name: '执行「' + m.name + '」决议', dept: m.depts.split(' + ')[0] + '中心', owner: m.host, due: gDay + 3, pr: 0 }); toastMsg('✔ 「' + m.name + '」纪要已归档 · 2 项决议任务已下发至任务督办中心。'); crossMeet(B); }));
+}
+function crossReg(B) {
+  B.innerHTML = crossBack(B) + kvCard('制度总览', [['现行制度', '42 项'], ['平均签收率', '91%'], ['本月修订', '3 项'], ['最近执行检查', '本月 12 日 · 合格率 94% · 整改 2 项']]) +
+    plCard('制度清单', [{ t: '制度' }, { t: '版本' }, { t: '发布部门' }, { t: '生效日期' }, { t: '签收率', r: 1 }, { t: '' }], XREG.map((r, i) => [r.name, 'V' + r.ver, r.dept, r.eff, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + r.sign + '%"></i></span></span> ' + r.sign + '%', '<button class="actBtn" data-rv="' + i + '">修订</button>']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', () => { const r = XREG[+b.dataset.rv]; r.ver = (+r.ver + 0.1).toFixed(1); r.sign = 62; toastMsg('✔ 「' + r.name + '」已发布 V' + r.ver + '，待全员重新签收。'); crossReg(B); }));
+}
+function crossArch(B) {
+  B.innerHTML = crossBack(B) + '<div class="kpiRow">' + [['合同', '486 份'], ['证照', '128 份'], ['财务凭证', '342 份'], ['员工档案', '515 份'], ['项目文件', '315 份']].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
+    '<div class="toolRow" style="margin-bottom:10px"><input id="arQ" placeholder="搜索档案名称 / 类别 / 部门…" style="flex:1"></div>' +
+    '<div id="arTbl">' + plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], XARCH.map((a, i) => [a[0], a[1], a[2], a[3], a[4], '<button class="actBtn" data-bw="' + i + '">借阅</button>'])) + '</div>';
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  const draw = q => { const list = XARCH.map((a, i) => ({ a, i })).filter(x => !q || (x.a[0] + x.a[1] + x.a[2]).includes(q)); $('#arTbl').innerHTML = plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], list.map(x => [x.a[0], x.a[1], x.a[2], x.a[3], x.a[4], '<button class="actBtn" data-bw="' + x.i + '">借阅</button>'])); wireBw(); };
+  const wireBw = () => B.querySelectorAll('[data-bw]').forEach(b => b.addEventListener('click', () => { b.textContent = '已借出'; b.disabled = true; toastMsg('✔ 「' + XARCH[+b.dataset.bw][0] + '」已借出，归还期限 7 天。'); }));
+  wireBw();
+  $('#arQ').addEventListener('input', e => draw(e.target.value.trim()));
+}
+function crossTask(B) {
+  const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
+  const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
+  B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, '第 ' + t.due + ' 天', '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
+  B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
+}
+function crossPerf(B) {
+  const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', '第 ' + (gDay + 5) + ' 天'], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
+    plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
+}
+function crossRisk(B) {
+  const risks = XRISK();
+  B.innerHTML = crossBack(B) + '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px">' + risks.map(r => '<div class="miniCard glass" style="margin:0"><h4>' + r.cat + '风险 ' + lvPill(r.lv) + '</h4><div style="font-size:12px;color:var(--mut);font-weight:700">' + r.ind + '</div></div>').join('') + '</div>' +
+    plCard('在控风险预警', [{ t: '预警' }, { t: '类别' }, { t: '级别' }, { t: '触发部门' }, { t: '发现' }, { t: '' }], XWARN.map((w, i) => [w.name, w.cat, lvPill(w.lv), w.dept, w.when, '<button class="actBtn" data-wx="' + i + '">处理</button>']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
+}

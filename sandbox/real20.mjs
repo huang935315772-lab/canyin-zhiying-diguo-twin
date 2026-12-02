@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 120)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.HQ3D === 'object' && typeof window.STORE3D === 'object', null, { timeout: 90000 });
+await p.waitForTimeout(2500);
+await p.screenshot({ path: '../ui-framework/fw20-hq.png' });
+await p.evaluate(() => document.querySelector('#imDock [data-scene="store"]').click());
+await p.waitForTimeout(26000);
+await p.screenshot({ path: '../ui-framework/fw20-store.png' });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

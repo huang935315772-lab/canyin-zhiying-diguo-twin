@@ -1,0 +1,15 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [], logs = [];
+p.on('pageerror', e => errs.push('PAGEERR: ' + e.message.slice(0, 200)));
+p.on('console', m => logs.push(m.type() + ': ' + m.text().slice(0, 160)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(12000);
+console.log('map exists:', await p.evaluate(() => !!window.CITYREAL._map()));
+console.log('state:', JSON.stringify(await p.evaluate(() => window.CITYREAL.state())));
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+console.log('logs:', JSON.stringify(logs.filter(l => /error|warn|glyph|font/i.test(l)).slice(0, 6)));
+await b.close();

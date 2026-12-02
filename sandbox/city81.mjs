@@ -1,0 +1,24 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 100)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(25000);
+const snap = () => p.evaluate(() => { const m = window.CITYREAL._map(); const t = m.getSource('trains'); const bm = m.getSource('busmove'); return { trains: t && t._data ? t._data.features.length : -1, trainPos: t && t._data && t._data.features[0] ? t._data.features[0].geometry.coordinates.map(v => v.toFixed(4)).join(',') : '', buses: bm && bm._data ? bm._data.features.length : -1 }; });
+console.log('t0:', JSON.stringify(await snap()));
+await p.evaluate(() => { [...document.querySelectorAll('.crchip')].find(x => x.getAttribute('data-l') === 'bus').click(); });
+await p.waitForTimeout(10000);
+const s1 = await snap();
+await p.waitForTimeout(6000);
+const s2 = await snap();
+console.log('bus on:', JSON.stringify(s1), ' later:', JSON.stringify(s2), ' train moved:', s1.trainPos !== s2.trainPos);
+// click the store pin
+await p.evaluate(() => { const el = [...document.querySelectorAll('.cr-pin')].find(e => e.textContent.includes('天河')); if (el) el.click(); });
+await p.waitForTimeout(1500);
+console.log('store sheet:', await p.evaluate(() => document.getElementById('crSheet').innerText.replace(/\n/g, ' ').slice(0, 300)));
+await p.screenshot({ path: '../ui-framework/fw42-live-transit.png', timeout: 90000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

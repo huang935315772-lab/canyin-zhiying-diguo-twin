@@ -1,0 +1,692 @@
+/* ================= 实时模拟引擎 SIM · 连续运转的机器 =================
+ * 把四个系统串成一台引擎：
+ *   ① 连续时间推进 —— SIM.tick(dtMin) 按游戏分钟推进，速度与顶栏共用同一套语义（0 暂停 / 1× / 2× / 4×）；
+ *      日边界与小时边界各触发一次回调，所有子系统读同一天。
+ *   ② 事件调度 —— SIM.schedule / SIM.runDue，优先队列 + 链式后续事件。
+ *   ③ 门店经营结算与实时流程 —— 日结算（客流×客单价×健康×天气/季节/节假日 − 租金/人工/食材）；
+ *      小时客流曲线驱动顾客：到店→排队→下单→厨房（厨师数限流）→出餐/配送（骑手池）→结账；
+ *      全店跑聚合流量，旗舰店跑逐客明细（与 live3d.js 的 3D 流程同构，只做数据层）。
+ *   ④ 员工行为更新 —— 日边界调 lifeTick（若存在），小时边界漂移精力/压力，状态机随引擎事件切换。
+ *   ⑤ 总部协同 —— 每天扫描业务信号，部门主动发起审批/任务/项目/预算动作，落到真实记录里。
+ *
+ * 数据适配：引擎不直接拥有数据。通过 SIM.data 读数——有中央数据仓 GAME 就读 GAME，
+ * 没有就读现有全局量（gDay、gMin、GAME_CASH、GAME_LOAN、BIZ、DEPTS、EMP）。
+ * GAME 的形状约定：{ time:{day,min}, money:{cash,loan}, stores:[], depts:[], employees:[], inventory:[], pos:[] }；
+ * 任一字段缺失即回退到全局量。切仓时只改 SIM.data 这一层。
+ * 本文件不依赖 DOM，可在浏览器与 node:vm 测试沙箱里直接加载。
+ */
+function _simRng(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function _clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _hasGame() { return typeof GAME !== 'undefined' && GAME && typeof GAME === 'object'; }
+/* GAME 的两种可读形状：集成后 GAME.state（store.js：state.time/money/stores.list/depts.list/employees.list/inventory.items/orders + GAME.sel）与文档约定的扁平 GAME.time/GAME.stores；state 优先，扁平其次，最后回退全局量。写操作仍走全局量代理（gDay/gMin/GAME_CASH），代理会写回 GAME.state 并发事件。 */
+function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'object') ? GAME.state : null; }
+function _gNum(name) { return undefined; } // 保留桩：数值全局量一律用 typeof 直接读（见 SIM.data），不用 eval
+
+const SIM = {
+  speed: 1, running: true,
+  day: 214, min: 630, lastHour: 10,
+  queue: [], logArr: [], seq: 0,
+  today: { rev: 0, profit: 0, orders: 0, customers: 0 },
+  lastSettle: null,
+  flags: {}, settled: {}, flows: {},
+  flagshipId: null,
+  // 性能：可播种主随机数（默认 0 时行为与旧版完全一致）、固定步累加器、对象池、脏标记、计数器
+  seed: 0, _rng: null, _flowAcc: 0,
+  _custPool: [], _poolStats: { created: 0, reused: 0 },
+  _sig: {}, _perf: { deptScanned: 0, deptSkipped: 0 },
+  _logPool: [],
+  _curveSum: 0, _curveNorm: null, _dayFactorCache: {},
+  AVG_TICKET: 33, RENT_PER_SQM: 120, LABOR_PER_DAY: 150, FOOD_COST_RATE: 0.38,
+  // 小时客流曲线（0–23 时，归一化后和为 1）：午市 11–13、晚市 17–20 双峰
+  HOUR_CURVE: [0.008, 0.006, 0.004, 0.004, 0.006, 0.015, 0.035, 0.06, 0.045, 0.035, 0.05, 0.115, 0.145, 0.09, 0.05, 0.04, 0.04, 0.085, 0.125, 0.105, 0.065, 0.04, 0.02, 0.012],
+  _weatherCache: {},
+};
+/* 曲线归一化只算一次：旧代码每店每步都 reduce(24) 求和，是快进的第一大热点 */
+SIM._curveSum = SIM.HOUR_CURVE.reduce((a, b) => a + b, 0);
+SIM._curveNorm = SIM.HOUR_CURVE.map(v => v / SIM._curveSum);
+SIM._curvePerMin = SIM._curveNorm.map(v => v / 60); // 每分钟到店占比，步进里不再重复除 60
+/* 确定性随机数：主种子（默认 0 时天气/旗舰店随机流与旧版完全一致）。
+ * SIM.setSeed(s) 后，同一种子跑出完全相同的一天（便于复现、回放与测试）。 */
+SIM.setSeed = function (seed) {
+  SIM.seed = seed >>> 0;
+  SIM._rng = _simRng(SIM.seed);
+  SIM._weatherCache = {}; SIM._dayFactorCache = {};
+  Object.keys(SIM.flows).forEach(k => { delete SIM.flows[k]._expDay; delete SIM.flows[k]._jitterDay; });
+  return SIM.seed;
+};
+/* 顾客对象池：旗舰店逐客明细的顾客对象复用，消灭每 tick 的大量分配与 GC 抖动 */
+SIM._custNew = function () {
+  const c = SIM._custPool.pop();
+  if (c) { SIM._poolStats.reused++; c.state = 'queued'; c.t = 0; c.delivery = false; c.ticket = SIM.AVG_TICKET; return c; }
+  SIM._poolStats.created++;
+  return { id: 0, state: 'queued', t: 0, delivery: false, ticket: SIM.AVG_TICKET };
+};
+SIM._custFree = function (c) { if (SIM._custPool.length < 500) SIM._custPool.push(c); };
+
+/* ================= 适配层：读 GAME，否则读全局量 ================= */
+SIM.data = {
+  day() { const s = _gs(); if (s && s.time && typeof s.time.day === 'number') return s.time.day; if (_hasGame() && GAME.time && typeof GAME.time.day === 'number') return GAME.time.day; return (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : SIM.day; },
+  min() { const s = _gs(); if (s && s.time && typeof s.time.min === 'number') return s.time.min; if (_hasGame() && GAME.time && typeof GAME.time.min === 'number') return GAME.time.min; return (typeof gMin !== 'undefined' && typeof gMin === 'number') ? gMin : SIM.min; },
+  setDay(d) { if (_hasGame() && GAME.time) GAME.time.day = d; else if (typeof gDay !== 'undefined') gDay = d; SIM.day = d; },
+  setMin(m) { if (_hasGame() && GAME.time) GAME.time.min = m; else if (typeof gMin !== 'undefined') gMin = m; SIM.min = m; },
+  cash() { const s = _gs(); if (s && s.money && typeof s.money.cash === 'number') return s.money.cash; if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') return GAME.money.cash; return (typeof GAME_CASH !== 'undefined' && typeof GAME_CASH === 'number') ? GAME_CASH : 0; },
+  addCash(n) { if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') GAME.money.cash += n; else if (typeof GAME_CASH !== 'undefined') GAME_CASH += n; },
+  loan() { const s = _gs(); if (s && s.money && typeof s.money.loan === 'number') return s.money.loan; if (_hasGame() && GAME.money && typeof GAME.money.loan === 'number') return GAME.money.loan; return (typeof GAME_LOAN !== 'undefined' && typeof GAME_LOAN === 'number') ? GAME_LOAN : 0; },
+  stores() { const s = _gs(); if (s && s.stores && Array.isArray(s.stores.list)) return s.stores.list; if (_hasGame() && Array.isArray(GAME.stores)) return GAME.stores; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {} return []; },
+  depts() { const s = _gs(); if (s && s.depts && Array.isArray(s.depts.list)) return s.depts.list; if (_hasGame() && Array.isArray(GAME.depts)) return GAME.depts; try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {} return []; },
+  emps() { const s = _gs(); if (s && s.employees && Array.isArray(s.employees.list)) return s.employees.list; if (_hasGame() && Array.isArray(GAME.employees)) return GAME.employees; try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) return EMP; } catch (e) {} return []; },
+  inv() { const s = _gs(); if (s && s.inventory && Array.isArray(s.inventory.items)) return s.inventory.items; if (_hasGame() && Array.isArray(GAME.inventory)) return GAME.inventory; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.inv)) return BIZ.inv; } catch (e) {} return []; },
+  pos() { const s = _gs(); if (s && s.inventory && Array.isArray(s.inventory.orders)) return s.inventory.orders; if (_hasGame() && Array.isArray(GAME.pos)) return GAME.pos; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.pos)) return BIZ.pos; } catch (e) {} return []; },
+  eff(d) { if (_hasGame() && GAME.select && typeof GAME.select.deptEff === 'function') return GAME.select.deptEff(d); if (typeof deptEffLive === 'function') return deptEffLive(d); return d.eff || 85; },
+  feed(dept, actor, text, kind) {
+    if (typeof feedAdd === 'function') { feedAdd(dept, actor, text, kind); return true; }
+    SIM.log(kind || '经营', dept + ' · ' + actor + ' ' + text);
+    return false;
+  },
+  appr(type, dept, applicant, amount, title, detail) {
+    if (typeof seedAppr === 'function') seedAppr();
+    if (typeof newAppr === 'function') return newAppr(type, dept, applicant, amount, title, detail);
+    SIM.log('审批', '发起 ' + type + ' 未执行（审批引擎未加载）：' + title + ' · ' + detail);
+    return null;
+  },
+  addTask(task) {
+    if (typeof seedCross === 'function') { try { seedCross(); } catch (e) {} }
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { XTASK.unshift(task); return true; }
+    SIM.log('任务', '下发任务未执行（任务中心未加载）：' + task.name);
+    return false;
+  },
+};
+
+/* ================= 引擎日志（不依赖任何 UI） ================= */
+/* 引擎日志（不依赖任何 UI）：上限 100 条，超出的条目对象回收进池复用，不再每条 new 一个对象 */
+SIM.log = function (kind, text) {
+  const hh = String(Math.floor(SIM.min / 60)).padStart(2, '0'), mm = String(Math.floor(SIM.min % 60)).padStart(2, '0');
+  const e = SIM._logPool.pop() || {};
+  e.day = SIM.day; e.time = hh + ':' + mm; e.kind = kind; e.text = text;
+  SIM.logArr.unshift(e);
+  if (SIM.logArr.length > 100) {
+    const dropped = SIM.logArr.splice(100);
+    for (let i = 0; i < dropped.length && SIM._logPool.length < 100; i++) SIM._logPool.push(dropped[i]);
+  }
+};
+SIM.say = function (dept, actor, text, kind) { SIM.data.feed(dept, actor, text, kind); };
+
+/* ================= 时间：日期/天气/季节/节假日系数 ================= */
+SIM.dateOf = function (day) { return new Date(2025, 0, 1 + (day - 1)); };
+SIM.weekdayOf = function (day) { return (3 + day - 1) % 7; }; // 0=周日 … 6=周六；第 1 天=2025-01-01 周三
+SIM.weatherFactor = function (day) {
+  if (SIM._weatherCache[day] !== undefined) return SIM._weatherCache[day];
+  const r = _simRng(SIM.seed + day * 13 + 5)();
+  const f = r < 0.6 ? 1.0 : r < 0.8 ? 0.92 : r < 0.92 ? 0.85 : 0.72;
+  SIM._weatherCache[day] = f;
+  return f;
+};
+SIM.seasonFactor = function (day) { return [0.95, 0.96, 1.0, 1.02, 1.05, 1.06, 1.08, 1.06, 1.03, 1.0, 0.97, 0.95][SIM.dateOf(day).getMonth()]; };
+SIM.holidayFactor = function (day) {
+  const dt = SIM.dateOf(day), m = dt.getMonth() + 1, d = dt.getDate();
+  if (m === 10 && d <= 7) return 1.3;                    // 国庆
+  if ((m === 1 && d >= 28) || (m === 2 && d <= 4)) return 1.15; // 春节
+  if (m === 5 && d <= 5) return 1.2;                     // 五一
+  return 1.0;
+};
+/* 按天缓存的系数：周末/天气/季节/节假日一天内不变。旧代码每店每步都 new 两个 Date
+ * （seasonFactor + holidayFactor 各调一次 dateOf），是快进的第二大热点。 */
+SIM._dayFactor = function (day) {
+  let d = SIM._dayFactorCache[day];
+  if (d) return d;
+  const wd = SIM.weekdayOf(day);
+  d = {
+    wk: (wd === 0 || wd === 6) ? 1.12 : 1.0,
+    weather: SIM.weatherFactor(day),
+    season: SIM.seasonFactor(day),
+    holiday: SIM.holidayFactor(day),
+  };
+  d.all = d.wk * d.weather * d.season * d.holiday;
+  SIM._dayFactorCache[day] = d;
+  return d;
+};
+SIM.trafficFactor = function (day, health) {
+  const hf = 0.6 + (_clamp(health, 0, 100) / 100) * 0.6; // 健康 100→1.2，80→1.08，60→0.96，40→0.84
+  return hf * SIM._dayFactor(day).all;
+};
+SIM.expectedTraffic = function (store, day, f) {
+  // 按店+天+健康缓存：一天内同店同健康只算一次（健康变化或换天时失效）。
+  // 内部调用可把已取到的 flowState 传进来，避免重复查表。
+  f = f || SIM.flowState(store);
+  const health = (typeof store.health === 'number') ? store.health : 80;
+  const seats = store.seats || 40;
+  if (f._expDay === day && f._expHealth === health && f._expSeats === seats) return f._expTraffic;
+  const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health)));
+  f._expDay = day; f._expHealth = health; f._expSeats = seats; f._expTraffic = v;
+  return v;
+};
+
+/* ================= 连续时间推进 ================= */
+SIM.nowAbs = function () { return SIM.day * 1440 + SIM.min; };
+SIM.setSpeed = function (s) { SIM.speed = [0, 1, 2, 4].includes(s) ? s : 1; return SIM.speed; };
+SIM.tick = function (dtMin) {
+  if (!SIM.running || SIM.speed === 0 || !(dtMin > 0)) return;
+  let rem = dtMin;
+  while (rem > 0) {
+    const step = Math.min(rem, 60);
+    SIM._advance(step);
+    rem -= step;
+  }
+};
+SIM._advance = function (m) {
+  // 固定时间步累加器：客流只按 5 分钟固定切片推进，与调用步长（1/5/60 分钟）解耦；
+  // 跨午夜时先把旧日的流量补完再切天，午夜后的流量按新日的天气/季节系数算。
+  let rem = m;
+  while (rem > 0) {
+    const toMidnight = 1440 - SIM.min;
+    const chunk = Math.min(rem, toMidnight);
+    const prevMin = SIM.min;
+    SIM.min += chunk;
+    SIM._flowAcc += chunk;
+    while (SIM._flowAcc >= 5) { SIM._flowAll(5); SIM._flowAcc -= 5; }
+    rem -= chunk;
+    if (SIM.min >= 1440) {
+      if (SIM._flowAcc > 0) { SIM._flowAll(SIM._flowAcc); SIM._flowAcc = 0; }
+      SIM.min -= 1440; SIM.day++;
+      SIM.data.setDay(SIM.day); SIM.data.setMin(SIM.min);
+      SIM._onDayBoundary(SIM.day);
+    } else {
+      SIM.data.setMin(SIM.min);
+      const h0 = Math.floor(prevMin / 60), h1 = Math.floor(SIM.min / 60);
+      if (h1 !== h0) SIM._onHourBoundary(h1 % 24);
+    }
+  }
+  SIM.runDue();
+};
+SIM._onDayBoundary = function (day) {
+  // 1) 结算刚结束的一天（用昨日流量实数；没跑过流量的门店走公式）
+  const stores = SIM.data.stores();
+  const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
+  SIM.lastSettle = { day: day - 1, rev: settled.reduce((n, x) => n + x.rev, 0), profit: settled.reduce((n, x) => n + x.profit, 0), orders: settled.reduce((n, x) => n + x.traffic, 0), perStore: settled };
+  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0 };
+  // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
+  if (typeof lifeTick === 'function') lifeTick();
+  else if (typeof lifeDayTick === 'function') lifeDayTick();
+  // 3) 总部协同扫描
+  SIM.deptTick();
+  // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
+  if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
+  if (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) {
+    LIFE.plans.filter(p => p.status === '已完成' && !p._revisit && (p.kind === 'A' || p.kind === 'B')).forEach(p => {
+      p._revisit = true;
+      SIM.schedule({ day: day + 3, min: 10 * 60, kind: 'visit', payload: { store: p.store, health: SIM._storeHealth(p.store) }, label: '巡店回访：' + p.store });
+    });
+  }
+  // 5) 去重标记过期清理（保留 30 天）
+  Object.keys(SIM.flags).forEach(k => { if (SIM.flags[k] < day - 30) delete SIM.flags[k]; });
+};
+SIM._onHourBoundary = function (hour) {
+  SIM.empTick(hour);
+  SIM.lastHour = hour;
+};
+SIM._storeHealth = function (name) { const s = SIM.data.stores().find(x => x.name === name); return s ? (s.health || 80) : 80; };
+
+/* ================= 事件调度器（二叉堆） =================
+ * 最小堆，按 at 再按 id（同时间先入队先触发）。插入/取出 O(log n)；
+ * 旧版每次 schedule 都对整个数组 sort、每次 runDue 都 shift（O(n)），事件一多就拖慢 tick。
+ * SIM.queue 仍是普通数组（堆本身），length / some 等用法不变；要按时间取前 n 条用 SIM.peekQueue(n)。 */
+SIM._heapLess = function (a, b) { return a.at < b.at || (a.at === b.at && a.id < b.id); };
+SIM._heapPush = function (e) {
+  const q = SIM.queue;
+  q.push(e);
+  let i = q.length - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (!SIM._heapLess(q[i], q[p])) break;
+    const t = q[i]; q[i] = q[p]; q[p] = t; i = p;
+  }
+};
+SIM._heapPop = function () {
+  const q = SIM.queue, top = q[0], last = q.pop();
+  if (q.length) {
+    q[0] = last;
+    let i = 0;
+    for (;;) {
+      const l = i * 2 + 1, r = l + 1;
+      let s = i;
+      if (l < q.length && SIM._heapLess(q[l], q[s])) s = l;
+      if (r < q.length && SIM._heapLess(q[r], q[s])) s = r;
+      if (s === i) break;
+      const t = q[i]; q[i] = q[s]; q[s] = t; i = s;
+    }
+  }
+  return top;
+};
+SIM.peekQueue = function (n) {
+  return SIM.queue.slice().sort((a, b) => a.at - b.at || a.id - b.id).slice(0, n || 8);
+};
+SIM.schedule = function (ev) {
+  const e = { id: ++SIM.seq, day: ev.day !== undefined ? ev.day : SIM.day, min: ev.min !== undefined ? ev.min : SIM.min, kind: ev.kind, payload: ev.payload || {}, label: ev.label || ev.kind };
+  e.at = e.day * 1440 + e.min;
+  SIM._heapPush(e);
+  return e.id;
+};
+SIM.runDue = function () {
+  const now = SIM.nowAbs();
+  let fired = 0;
+  while (SIM.queue.length && SIM.queue[0].at <= now) {
+    const e = SIM._heapPop();
+    fired++;
+    try { SIM.dispatch(e); } catch (err) { SIM.log('错误', '事件 ' + e.kind + ' 执行失败：' + (err && err.message)); }
+  }
+  return fired;
+};
+SIM.dispatch = function (e) {
+  const h = SIM.handlers[e.kind];
+  if (!h) { SIM.log('事件', '未知事件类型 ' + e.kind + '（' + (e.label || '') + '）已跳过'); return; }
+  h(e);
+};
+SIM.handlers = {
+  settle(e) {
+    const stores = e.payload.storeId ? SIM.data.stores().filter(s => s.id === e.payload.storeId) : SIM.data.stores();
+    const done = stores.map(s => SIM.settleDay(s, e.day)).filter(Boolean);
+    const rev = done.reduce((n, x) => n + x.rev, 0);
+    SIM.log('结算', (e.payload.storeId ? done[0].store + ' ' : '全店 ') + '日结算完成 · 营收 ¥' + rev.toLocaleString());
+  },
+  payday(e) {
+    const emps = SIM.data.emps();
+    const payroll = emps.reduce((n, x) => n + (x.salary || 0), 0);
+    const cash = SIM.data.cash();
+    if (cash < payroll) {
+      SIM.say('财务管理中心', '财务总监', '本月薪资合计 ¥' + payroll.toLocaleString() + '，可用现金 ¥' + cash.toLocaleString() + ' 不足，请先安排资金', '预警');
+      SIM.log('发薪', '发薪日现金不足：需 ¥' + payroll.toLocaleString() + '，可用 ¥' + cash.toLocaleString());
+    } else {
+      SIM.log('发薪', '发薪日：总部 ' + emps.length + ' 人，薪资合计 ¥' + payroll.toLocaleString() + '，现金充足');
+    }
+  },
+  'training-done'(e) {
+    const em = SIM.data.emps().find(x => x.id === e.payload.empId);
+    if (!em || !em.trainDue) return;
+    em.trainDue = 0;
+    em.ability = Math.min(98, (em.ability || 60) + 2);
+    em.satisfaction = Math.min(98, (em.satisfaction || 70) + 3);
+    em.state = '工作中';
+    if (typeof memAdd === 'function') memAdd(em, '完成专项培训，能力提升', '成长');
+    SIM.say('人力资源中心', em.name, '完成「' + (em.trainCourse || '专项技能') + '」培训，能力 +2', '成长');
+  },
+  delivery(e) {
+    const pos = SIM.data.pos();
+    const po = e.payload.poNo ? pos.find(p => p[0] === e.payload.poNo) : pos.find(p => p[4] === '已发货');
+    if (!po) { SIM.log('到货', '供应商到货事件：暂无已发货采购单'); return; }
+    po[4] = '已入库';
+    const inv = SIM.data.inv();
+    const cat = po[2] || '';
+    const KW = { '肉类': ['肉', '虾'], '蔬菜': ['菜'], '水产': ['虾', '鱼'], '粮油': ['油', '面', '米'], '冻品': ['冻品', '虾仁'], '调味': ['辣椒', '花椒', '鸡精'] };
+    const kws = KW[cat] || [cat];
+    const row = inv.find(r => kws.some(k => (r[0] || '').indexOf(k) >= 0));
+    if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; }
+    SIM.say('供应链中心', '采购经理', po[1] + ' 的 ' + cat + ' 已到货入库（' + po[0] + '），库存已更新', '经营');
+  },
+  milestone(e) {
+    const p = e.payload;
+    SIM.say(p.dept || '拓展建设中心', p.lead || '', '项目「' + p.name + '」里程碑临近（第 ' + p.due + ' 天到期，进度 ' + p.pr + '%），请确认交付', '经营');
+    if (p.pr < 50) SIM.data.addTask({ name: '跟进项目「' + p.name + '」里程碑', dept: p.dept || '拓展建设中心', owner: p.lead || '', due: p.due, pr: p.pr });
+  },
+  inspection(e) {
+    const s = SIM.data.stores().find(x => x.name === e.payload.store);
+    if (!s) return;
+    s.health = Math.max(40, (s.health || 80) - 2);
+    SIM.data.addTask({ name: '飞行检查整改：' + s.name + '（健康 ' + s.health + ' 分）', dept: '质量安全中心', owner: '孙丽', due: SIM.day + 3, pr: 0 });
+    SIM.say('质量安全中心', '品控总监', '对 ' + s.name + ' 进行飞行检查，发现 2 项整改点，已下发整改任务', '预警');
+  },
+  visit(e) {
+    const s = SIM.data.stores().find(x => x.name === e.payload.store);
+    const now = s ? (s.health || 80) : 80, before = e.payload.health || 80;
+    SIM.say('运营管理中心', '区域经理', '巡店回访：' + e.payload.store + ' 健康 ' + before + ' 分 → ' + now + ' 分' + (now >= before ? '，改善有效' : '，仍需跟进'), '经营');
+  },
+};
+
+/* ================= 门店经营结算（整数分计算） =================
+ * 结算全程用整数分算（客单价 3300 分、租金/人工/食材均按分取整），再换算回元展示；
+ * 旧版 rev * 0.38、area * 120 / 30 是二进制浮点，长期运行会漂移。
+ * 对外字段仍为整数元（与旧版完全一致：food 按元取整，profit 由取整后的分项相减得出）。 */
+SIM.settleDay = function (store, day) {
+  day = day || SIM.day;
+  if (SIM.settled[store.id] === day) return null; // 当天已结算，不重复
+  SIM.settled[store.id] = day;
+  const f = SIM.flowState(store);
+  const seats = store.seats || 40, staff = store.staff || 10, area = store.area || 200;
+  const health = (typeof store.health === 'number') ? store.health : 80;
+  let traffic, revC;
+  if (f.todayArrived > 0) { traffic = f.todayPaid; revC = f.todayRev * 100; } // 有真实流量：按实际结账数算
+  else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100; } // 未跑流量：按公式估算
+  const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
+  const laborC = staff * SIM.LABOR_PER_DAY * 100;
+  const foodC = Math.round(revC * 38 / 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点
+  const profitC = revC - rentC - laborC - foodC;
+  const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
+  const food = Math.round(foodC / 100);
+  const profit = rev - rent - labor - food;
+  store.todayRev = rev; store.todayProfit = profit; store.todayCust = traffic;
+  store.revenue = rev; store.profit = profit; // 门店总览「今日营收」列与单店详情、经营排名读 revenue/profit：结算后即为真实值
+  store.revTotal = (store.revTotal || 0) + rev; store.profitTotal = (store.profitTotal || 0) + profit;
+  SIM.data.addCash(profit);
+  f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0;
+  return { store: store.name, rev, profit, traffic, rent, labor, food, revC, rentC, laborC, foodC, profitC };
+};
+
+/* ================= 门店实时流程 ================= */
+/* 每店固定配置缓存：座位/员工变了才重算，步进里不再反复 Math.round/Math.max */
+SIM._storeCfg = function (store, f) {
+  const seats = store.seats || 40, staff = store.staff || 10;
+  if (f._cfgSeats === seats && f._cfgStaff === staff) return f._cfg;
+  const chefs = Math.max(1, Math.round(staff * 0.3));
+  const riders = Math.max(2, Math.round(staff * 0.2));
+  const cfg = { seats, staff, chefs, riders, capCook: chefs * 2, qcap: Math.max(4, Math.round(seats * 0.5)) };
+  f._cfgSeats = seats; f._cfgStaff = staff; f._cfg = cfg;
+  return cfg;
+};
+SIM.flowState = function (store) {
+  if (!SIM.flows[store.id]) {
+    // 所有字段在字面量里一次建好：后续只赋值不新增属性，各门店的 flow 对象共享同一隐藏类，
+    // 避免运行时动态加属性导致字典模式（实测这是 5 分钟步进的隐性热点）。
+    SIM.flows[store.id] = { acc: 0, accOrder: 0, accCook: 0, accServe: 0, accDeliver: 0, accEat: 0, queue: 0, seated: 0, toCook: 0, cooking: 0, ready: 0, delivering: 0, served: 0, paying: 0, paid: 0, lost: 0, arrived: 0, todayArrived: 0, todayPaid: 0, todayRev: 0, customers: null, _rngDay: -1, _rng: null, _cfgSeats: -1, _cfgStaff: -1, _cfg: null, _expDay: -1, _expHealth: -1, _expSeats: -1, _expTraffic: 0, _jitterDay: -1, _jitter: 1, _staged: false };
+  }
+  return SIM.flows[store.id];
+};
+SIM.bind = function () {
+  SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
+  const stores = SIM.data.stores();
+  const flag = stores.find(s => (s.name || '').indexOf('天河城') >= 0) || stores[0];
+  SIM.flagshipId = flag ? flag.id : null;
+  stores.forEach(s => SIM.flowState(s));
+  return SIM.flagshipId;
+};
+SIM.reset = function () {
+  SIM.queue = []; SIM.logArr = []; SIM.seq = 0;
+  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0 };
+  SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
+  SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
+  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0 };
+  SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
+};
+SIM._flowAll = function (minutes) {
+  if (minutes <= 0) return;
+  const stores = SIM.data.stores();
+  // 同一 _flowAll 内所有门店共享同一小时（_advance 已在午夜处分段），小时只算一次；
+  // 固定步（≤5 分钟）直接调 _flowStep，省掉 flowTick 的切分循环与一次函数调用。
+  const hour = Math.floor(SIM.min / 60) % 24;
+  if (minutes <= 5) { for (const s of stores) SIM._flowStep(s, minutes, hour); return; }
+  for (const s of stores) SIM.flowTick(s, minutes);
+};
+/* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
+   大步长会让厨房等环节的吞吐被步长卡住（每步最多只出 capCook 道菜）。包装层切小步，单步逻辑不变。 */
+SIM.flowTick = function (store, minutes) {
+  if (minutes <= 0) return;
+  let left = minutes;
+  while (left > 0) { const step = Math.min(5, left); SIM._flowStep(store, step); left -= step; }
+};
+SIM._flowStep = function (store, minutes, hour) {
+  const f = SIM.flowState(store);
+  if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
+  const cfg = SIM._storeCfg(store, f);
+  const seats = cfg.seats, capCook = cfg.capCook, riders = cfg.riders;
+  if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
+  const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour]; // 每分钟到店人数
+  if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(store.id * 2.7 + SIM.day); f._jitterDay = SIM.day; } // 同店同日确定性波动
+  // 到店
+  f.acc += expected * f._jitter * minutes;
+  let n = Math.floor(f.acc); f.acc -= n;
+  f.todayArrived += n; f.arrived += n; SIM.today.customers += n;
+  f.queue += n;
+  const qcap = cfg.qcap;
+  if (f.queue > qcap) { f.lost += f.queue - qcap; f.queue = qcap; }
+  // 入座（空位即入座）
+  let m = Math.min(f.queue, Math.max(0, seats - f.seated)); f.queue -= m; f.seated += m;
+  // 下单：入座后平均 3 分钟下单
+  f.accOrder += f.seated * (minutes / 3);
+  m = Math.min(f.seated, Math.floor(f.accOrder)); f.accOrder -= m; f.seated -= m; f.toCook += m;
+  // 进厨房：厨师并行上限 chefs×2
+  m = Math.min(f.toCook, Math.max(0, capCook - f.cooking)); f.toCook -= m; f.cooking += m;
+  // 出菜：平均 8 分钟做好
+  f.accCook += f.cooking * (minutes / 8);
+  m = Math.min(f.cooking, Math.floor(f.accCook)); f.accCook -= m; f.cooking -= m; f.ready += m;
+  // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
+  f.accServe += f.ready * (minutes / 1);
+  m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
+  const d = Math.floor(m * 0.3); f.delivering += d; f.served += (m - d);
+  // 配送完成结账：平均 20 分钟
+  f.accDeliver += f.delivering * (minutes / 20);
+  let paidStep = 0;
+  m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m;
+  // 堂食用餐后结账：平均 35 分钟
+  f.accEat += f.served * (minutes / 35);
+  m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
+  if (paidStep > 0) {
+    const rev = paidStep * SIM.AVG_TICKET;
+    f.todayPaid += paidStep; f.todayRev += rev;
+    SIM.today.orders += paidStep; SIM.today.rev += rev; // 利润在日结算时扣成本
+  }
+};
+/* 旗舰店：逐客明细（与 live3d.js 的顾客状态机同构：排队→入座→点单→制作→出餐/配送→结账→离店） */
+SIM._flagshipTick = function (store, minutes, f, hour) {
+  const cfg = SIM._storeCfg(store, f);
+  const seats = cfg.seats, riders = cfg.riders, capCook = cfg.capCook;
+  if (!f.customers) f.customers = [];
+  if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + store.id * 7919 + SIM.day); f._rngDay = SIM.day; }
+  const rng = f._rng;
+  if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
+  const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];
+  // 阶段计数增量维护（过站只改两个数字，不全量 filter）
+  const cnt = { queued: 0, seated: 0, ordered: 0, cooking: 0, ready: 0, delivering: 0, eating: 0, paying: 0, left: 0 };
+  for (const c of f.customers) cnt[c.state] = (cnt[c.state] || 0) + 1;
+  const occupied = () => cnt.seated + cnt.ordered + cnt.cooking + cnt.ready + cnt.eating;
+  const move = (c, to) => { cnt[c.state]--; cnt[to] = (cnt[to] || 0) + 1; c.state = to; c.t = 0; };
+  f.acc += expected * minutes;
+  let n = Math.floor(f.acc); f.acc -= n;
+  const qcap = cfg.qcap;
+  for (let i = 0; i < n; i++) {
+    if (cnt.queued >= qcap) { f.lost++; continue; }
+    const c = SIM._custNew();
+    c.id = ++SIM.seq; c.delivery = rng() < 0.3;
+    f.customers.push(c);
+    cnt.queued++;
+    f.todayArrived++; f.arrived++; SIM.today.customers++;
+  }
+  // 逐客推进：每人在本 tick 内按剩余分钟连续过站（点单 3 / 制作 8 / 上菜 1 / 用餐 35 / 配送 20 / 结账 1 分钟）；
+  // 容量关口（空位、厨师并行、骑手）关着时原地等待，不跳站
+  for (const c of f.customers) {
+    if (c.state === 'left') continue;
+    let rem = minutes, guard = 0;
+    while (rem > 0 && c.state !== 'left' && guard++ < 12) {
+      if (c.state === 'queued') {
+        if (occupied() < seats) { move(c, 'seated'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'seated') {
+        const need = 3 - c.t;
+        if (rem >= need) { rem -= need; move(c, 'ordered'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'ordered') {
+        if (cnt.cooking < capCook) { move(c, 'cooking'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'cooking') {
+        const need = 8 - c.t;
+        if (rem >= need) { rem -= need; move(c, 'ready'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'ready') {
+        const need = 1 - c.t;
+        if (rem >= need) {
+          rem -= need;
+          if (c.delivery) { if (cnt.delivering < riders) { move(c, 'delivering'); continue; } c.t = 1; rem = 0; }
+          else { move(c, 'eating'); continue; }
+        }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'delivering') {
+        const need = 20 - c.t;
+        if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'eating') {
+        const need = 35 - c.t;
+        if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'paying') {
+        const need = 1 - c.t;
+        if (rem >= need) {
+          rem -= need; move(c, 'left');
+          f.paid++; f.todayPaid++; f.todayRev += c.ticket;
+          SIM.today.orders++; SIM.today.rev += c.ticket;
+          continue;
+        }
+        c.t += rem; rem = 0;
+      }
+    }
+  }
+  // 离店顾客移出列表（保留最近 20 条用于展示）：只在离店数超限时做一次单遍压缩，
+  // 旧版每步都 filter 两次；移出的对象回收进对象池
+  if (cnt.left > 20) {
+    let skip = cnt.left - 20;
+    const out = [];
+    for (const c of f.customers) {
+      if (c.state === 'left' && skip > 0) { skip--; SIM._custFree(c); continue; }
+      out.push(c);
+    }
+    f.customers = out;
+  }
+  // 计数器与逐客明细保持一致（flagshipStages 直接读这些字段，不再全量 filter）
+  f.queue = cnt.queued;
+  f.seated = cnt.seated;
+  f.toCook = cnt.ordered;
+  f.cooking = cnt.cooking;
+  f.ready = cnt.ready;
+  f.delivering = cnt.delivering;
+  f.served = cnt.eating;
+  f.paying = cnt.paying;
+  f._staged = true;
+};
+SIM.flagshipStages = function () {
+  if (SIM.flagshipId === null) return null;
+  const f = SIM.flows[SIM.flagshipId];
+  if (!f) return null;
+  if (!f._staged || !f.customers) {
+    // 未跑过流量：返回零值结构（与旧版 count 全 0 一致）
+    return { queued: 0, seated: 0, ordered: 0, cooking: 0, ready: 0, delivering: 0, eating: 0, paying: 0, paid: f.paid || 0, lost: f.lost || 0, arrived: f.arrived || 0, todayRev: f.todayRev || 0, active: 0, customers: [] };
+  }
+  // O(1)：直接读 _flagshipTick 增量维护的阶段计数，不再对顾客列表做 8 次 filter
+  const active = f.queue + f.seated + f.toCook + f.cooking + f.ready + f.delivering + f.served + f.paying;
+  return { queued: f.queue, seated: f.seated, ordered: f.toCook, cooking: f.cooking, ready: f.ready, delivering: f.delivering, eating: f.served, paying: f.paying, paid: f.paid, lost: f.lost, arrived: f.arrived, todayRev: f.todayRev, active, customers: f.customers.slice(-12) };
+};
+
+/* ================= 员工行为更新 ================= */
+SIM.empTick = function (hour) {
+  let emps = SIM.data.emps();
+  if (!emps.length && typeof seedTalent === 'function') { seedTalent(); emps = SIM.data.emps(); }
+  if (!emps.length && typeof enrichEMP === 'function') { enrichEMP(); emps = SIM.data.emps(); }
+  const plans = (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) ? LIFE.plans.filter(p => p.status === '进行中') : [];
+  emps.forEach(e => {
+    if (e.state === '休假中' || e.state === '病假中') return;
+    const wl = e.workload || 100;
+    if (typeof e.energy === 'number') e.energy = _clamp(e.energy + (100 - wl) * 0.03 - (e.stress > 70 ? 0.3 : 0), 0, 100);
+    if (typeof e.stress === 'number') e.stress = _clamp(e.stress + (wl - 100) * 0.015, 0, 100);
+    if (typeof e.mood === 'number') e.mood = _clamp(e.mood + (((e.satisfaction || 70) - (e.stress || 50) * 0.4) - e.mood) * 0.02, 0, 100);
+    // 状态机：培训 / 休假 / 巡店处理 / 加班 / 工作
+    if (e.trainDue && e.trainDue > SIM.day) { e.state = '培训中'; return; }
+    if (e.leaveDays > 0) { e.state = '休假中'; return; }
+    const plan = plans.find(p => p.owner === e.id);
+    if (plan) {
+      const step = plan.steps[plan.ix] || '';
+      e.state = step.indexOf('巡店') >= 0 ? '巡店中' : '处理问题';
+      return;
+    }
+    if (hour >= 19 && wl > 115 && e.state === '工作中') { e.state = '加班中'; return; }
+    if (hour === 8 && e.state === '加班中') { e.state = '工作中'; return; }
+    if (e.state === '加班中' && hour < 19) e.state = '工作中';
+  });
+};
+
+/* ================= 总部协同：每天扫描业务信号，部门主动行动 ================= */
+SIM.deptTick = function () {
+  SIM._opsRule(); SIM._scmRule(); SIM._finRule(); SIM._hrRule(); SIM._qaRule(); SIM._projRule();
+};
+SIM._flag = function (key, days) {
+  if (SIM.flags[key] !== undefined && SIM.day - SIM.flags[key] < days) return false;
+  SIM.flags[key] = SIM.day;
+  return true;
+};
+/* 脏标记：信号没变且去重期内，直接跳过昂贵的子扫描（XTASK/APPR 的 some + 字符串匹配、feed 扫描）；
+ * 信号变了或去重过期才走完整判断。触发条件与去重语义与旧版完全一致。 */
+SIM._dirty = function (key, signal, days) {
+  if (SIM._sig[key] === signal && SIM.flags[key] !== undefined && SIM.day - SIM.flags[key] < days) {
+    SIM._perf.deptSkipped++;
+    return false;
+  }
+  SIM._sig[key] = signal;
+  SIM._perf.deptScanned++;
+  return true;
+};
+SIM._seenFeed = function (text, days) {
+  if (typeof LIFE === 'undefined' || !LIFE || !Array.isArray(LIFE.feed)) return false;
+  return LIFE.feed.some(f => (f.text || '').indexOf(text) >= 0 && SIM.day - f.day < days);
+};
+SIM._opsRule = function () {
+  const stores = SIM.data.stores().filter(s => (s.health || 80) < 75);
+  stores.forEach(s => {
+    if (!SIM._dirty('ops:' + s.id, s.health || 0, 7)) return;
+    if (!SIM._flag('ops:' + s.id, 7)) return;
+    const hasTask = (typeof XTASK !== 'undefined' && XTASK) ? XTASK.some(t => t.pr < 100 && (t.name || '').indexOf(s.name) >= 0) : false;
+    if (hasTask) return;
+    SIM.data.addTask({ name: '门店经营诊断：' + s.name + '（健康 ' + (s.health || 0) + ' 分）', dept: '运营管理中心', owner: s.mgr || '王建国', due: SIM.day + 3, pr: 0 });
+    SIM.say('运营管理中心', '运营总监', s.name + ' 健康 ' + (s.health || 0) + ' 分，已自动建立经营诊断任务', '经营');
+  });
+};
+SIM._scmRule = function () {
+  const PRICE = [['肉', 30], ['虾', 30], ['冻品', 25], ['菜', 8], ['蛋', 8], ['油', 6], ['面', 6], ['米', 6], ['辣椒', 20], ['花椒', 20], ['鸡精', 20]];
+  SIM.data.inv().forEach((row, i) => {
+    const days = +row[3] || 0;
+    if (days >= 5) return;
+    const name = row[0] || ('原料' + i);
+    if (!SIM._dirty('scm:' + name, days, 7)) return;
+    if (!SIM._flag('scm:' + name, 7)) return;
+    const hasAppr = (typeof APPR !== 'undefined' && APPR) ? APPR.some(a => a.status === '待审批' && a.type === '采购申请' && (a.title || '').indexOf(name) >= 0) : false;
+    if (hasAppr) return;
+    const useM = String(row[2] || '0').match(/[\d,]+/);
+    const dailyUse = useM ? +useM[0].replace(/,/g, '') : 0;
+    const price = (PRICE.find(p => name.indexOf(p[0]) >= 0) || [0, 12])[1];
+    const amount = Math.max(1000, Math.round(dailyUse * 15 * price));
+    SIM.data.appr('采购申请', '供应链中心', '赵天宇', amount, '补货采购：' + name + '（可用 ' + days + ' 天）', name + ' 库存可用天数仅 ' + days + ' 天，按 15 天用量补货');
+    SIM.log('采购', '供应链中心已为 ' + name + ' 发起采购申请 ¥' + amount.toLocaleString() + '（可用 ' + days + ' 天）');
+  });
+};
+SIM._finRule = function () {
+  SIM.data.depts().forEach(d => {
+    const held = (typeof BUDGET_HELD !== 'undefined' && BUDGET_HELD) ? (BUDGET_HELD[d.id] || 0) : 0;
+    const exec = (d.used || 0) + held / ((d.budget || 1) * 10000) * 100;
+    if (exec <= 85) return;
+    if (!SIM._dirty('fin:' + d.id, Math.round(exec), 7)) return;
+    if (!SIM._flag('fin:' + d.id, 7)) return;
+    SIM.data.addTask({ name: '提交费用预测：' + d.name + '（预算执行率 ' + Math.round(exec) + '%）', dept: '财务管理中心', owner: '郑会计', due: SIM.day + 2, pr: 0 });
+    SIM.say('财务管理中心', '财务总监', d.name + ' 本月预算执行率 ' + Math.round(exec) + '%，已要求提交费用预测', '财务');
+  });
+};
+SIM._hrRule = function () {
+  const emps = SIM.data.emps();
+  if ((!emps || !emps.length) && typeof seedTalent === 'function') { seedTalent(); }
+  SIM.data.emps().filter(e => e.potential === '高' && e.perf >= 88 && e.level !== '总监').slice(0, 2).forEach(e => {
+    if (!SIM._dirty('hr:' + e.id, e.perf, 30)) return;
+    if (SIM._seenFeed(e.name + ' 的晋升考察', 5)) return;
+    if (!SIM._flag('hr:' + e.id, 30)) return;
+    const d = SIM.data.depts().find(x => x.id === e.dept);
+    SIM.say('人力资源中心', '林小梅', '提交了 ' + e.name + '（' + (d ? d.name : '') + ' · ' + e.pos + '）的晋升考察建议', '人事');
+  });
+};
+SIM._qaRule = function () {
+  SIM.data.stores().filter(s => (s.health || 80) < 70).forEach(s => {
+    if (!SIM._dirty('qa:' + s.id, s.health || 0, 7)) return;
+    if (!SIM._flag('qa:' + s.id, 7)) return;
+    SIM.schedule({ day: SIM.day + 1, min: 9 * 60, kind: 'inspection', payload: { store: s.name }, label: '飞行检查：' + s.name });
+    SIM.log('质检', s.name + ' 健康 ' + (s.health || 0) + ' 分，已安排明日 9:00 飞行检查');
+  });
+};
+SIM._projRule = function () {
+  let rows = [];
+  if (typeof projAll === 'function') { try { rows = projAll(); } catch (e) { rows = []; } }
+  else if (typeof XPROJ !== 'undefined' && XPROJ) rows = XPROJ;
+  rows.filter(p => p && p.st !== '已完成' && typeof p.due === 'number' && p.due - SIM.day <= 2 && p.due - SIM.day >= 0).forEach(p => {
+    if (!SIM._flag('ms:' + p.name, 7)) return;
+    SIM.schedule({ day: p.due, min: 9 * 60, kind: 'milestone', payload: { name: p.name, dept: p.dept, lead: p.lead, due: p.due, pr: p.pr || 0 }, label: '里程碑：' + p.name });
+  });
+};

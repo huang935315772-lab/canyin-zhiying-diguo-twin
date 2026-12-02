@@ -1,0 +1,55 @@
+# 餐饮直营帝国 · 桌面端数字孪生指挥中心原型
+
+这是「餐饮直营帝国」游戏的桌面端 UI 框架原型（Tycoon UI / twin）：以真实城市地图为底的 3D 数字孪生 + 实时经营指挥中心。当前状态为**原型**，不在游戏本体里。
+
+- 游戏本体仓库：https://github.com/huang935315772-lab/canyin-zhiying-diguo（单文件游戏，V23 为当前发布版）
+- 本仓库只放原型：`twin.html` 为当前主界面；`desktop.html` 为早期 v3 备份；`sandbox/` 为各系统模块源码与测试。
+
+## 目录结构
+
+```
+twin.html                  # 主原型：数字孪生指挥中心（入口）
+index.html                 # 手机端 Tycoon UI 原型（旧版）
+desktop.html               # 桌面框架 v3 备份
+desktop-v3-backup.html     # 同上备份
+data.js / cityreal.js      # 门店数据、真实地图引擎
+china.js / city2d.js / city3d.js / live3d.js / hq3d.js / deskscene.js
+assets/                    # 地图数据（assets/maps/ 35 城 PMTiles，约 117MB）、
+                           # 3D 模型、场景视频、图片
+vendor/                    # 第三方库本地 bundle（MapLibre、ECharts 等）
+DESIGN.md                  # Tycoon UI 设计文档（手机端框架）
+DESKTOP-DESIGN.md          # 桌面端设计文档（当前 twin 状态，v5）
+sandbox/                   # 模块源码（store/hq/wb/expand/cross/appr/proj/talent/life/sim）
+                           # + 测试（Vitest + fast-check + Playwright）
+```
+
+原型内容：顶栏（品牌/现金/门店/时钟倍速）、左栏 9 个入口（城市地图/门店管理/经营分析/总部管理/供应链/人才管理/营销活动/城市发展/系统设置）、总部 13 大中心与部门工作台、扩张计划 8 站流程、8 大跨部门系统、审批引擎、项目管理、人才与员工生态、中央数据仓 GAME、实时模拟引擎 SIM、昼夜自动切换。品牌：行无疆，公司：行无疆餐饮管理有限公司。
+
+## 本地运行
+
+地图瓦片需支持 HTTP Range 请求，不能直接双击打开。需起两个本地服务（端口 8896/8897）：
+
+```bash
+# 1) 页面服务：从仓库根目录起 rangeserver，服务 twin.html
+node sandbox/rangeserver.mjs . 8896
+
+# 2) 瓦片服务：pmtiles serve 出 assets/maps
+pmtiles serve --port=8897 --cors='*' assets/maps
+```
+
+`pmtiles` 二进制不在仓库内（本机在 `~/workspace/game-dev/tools/pmtiles-bin/pmtiles`，由 go-pmtiles 提供）。两个服务都起来后打开 http://127.0.0.1:8896/twin.html。
+
+## 测试
+
+```bash
+cd sandbox
+npm install   # 首次：装 Playwright / Vitest / fast-check（node_modules 不进仓库）
+./test-all.sh # 一键：检查 8896/8897 → Vitest 单元测试 → Playwright 冒烟
+```
+
+注意：`test-all.sh` 的自动启动服务部分按原 game-dev 目录结构写（`$ROOT/ui-framework/prototype` 与 `$ROOT/tools/pmtiles-bin/pmtiles`）。在本仓库里请先按上面命令手动启动 8896/8897，服务已在跑时脚本会跳过自动启动，直接跑单元测试与冒烟。详细流程见 `sandbox/TESTING.md`。
+
+## 状态
+
+- 私有原型仓库，未开 GitHub Pages。
+- 迁入游戏本体（V24）需按游戏六步版本流程另行处理，本仓库不直接发布游戏。

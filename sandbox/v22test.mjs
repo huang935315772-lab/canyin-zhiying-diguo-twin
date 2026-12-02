@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 110)));
+await p.goto('http://127.0.0.1:8895/', { waitUntil: 'load', timeout: 90000 });
+await p.waitForTimeout(6000);
+console.log('title:', await p.title());
+console.log('mapBtn:', await p.evaluate(() => !!document.getElementById('dctMapBtn')));
+await p.evaluate(() => document.getElementById('dctMapBtn').click());
+await p.waitForTimeout(1200);
+console.log('picker:', JSON.stringify(await p.evaluate(() => { const k = document.getElementById('dctMapPick'); return { disp: k.style.display, cities: k.querySelectorAll('.city').length }; })));
+await p.evaluate(() => { const b = [...document.querySelectorAll('#dctMapPick .city')].find(x => x.textContent === '广州市'); if (b) b.click(); });
+await p.waitForTimeout(14000);
+console.log('cityreal:', JSON.stringify(await p.evaluate(() => ({ cr: typeof window.CITYREAL, full: !!document.getElementById('crFull'), disp: document.getElementById('crFull') ? getComputedStyle(document.getElementById('crFull')).display : '-', lm: !!window.LANDMARKS }))));
+console.log('errors:', JSON.stringify(errs.slice(0, 5)));
+await b.close();

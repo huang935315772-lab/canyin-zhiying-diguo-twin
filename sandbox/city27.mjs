@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 120)));
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITY3D === 'object' && typeof window.HQ3D === 'object', null, { timeout: 90000 }); await p.waitForTimeout(2500);
+await p.evaluate(() => window.CITY3D.open({ province: '新疆维吾尔自治区', city: '乌鲁木齐市', status: 'ing', stores: [], rev: 0, score: 52 }));
+await p.waitForTimeout(2400);
+await p.screenshot({ path: '../ui-framework/fw23-city3.png', timeout: 60000 });
+const pt = await p.evaluate(() => window.CITY3D.project(-18.5, 1, -3.6));
+await p.mouse.click(pt.x, pt.y);
+await p.waitForTimeout(500);
+console.log('candidate sheet:', await p.evaluate(() => document.getElementById('citySheet').innerText.replace(/\n/g, ' ').slice(0, 100)));
+console.log('errors:', JSON.stringify(errs.slice(0, 3)));
+await b.close();

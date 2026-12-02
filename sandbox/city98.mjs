@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 110)));
+p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text().slice(0, 110)); });
+await p.goto('http://127.0.0.1:8896/', { waitUntil: 'load', timeout: 60000 });
+await p.waitForFunction(() => typeof window.CITYREAL === 'object', null, { timeout: 90000 });
+await p.evaluate(() => window.CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: ['广州天河店'], rev: 61.7, score: 88 }));
+await p.waitForTimeout(20000);
+console.log('debug:', JSON.stringify(await p.evaluate(() => window.LANDMARKS ? window.LANDMARKS._debug() : 'no LANDMARKS')));
+await p.evaluate(() => window.CITYREAL._map().jumpTo({ center: [113.3256, 23.1189], zoom: 15.4, pitch: 55 }));
+await p.waitForTimeout(10000);
+console.log('IFC screen px:', JSON.stringify(await p.evaluate(() => { const pt = window.CITYREAL._map().project([113.3256, 23.1189]); return { x: Math.round(pt.x), y: Math.round(pt.y) }; })));
+await p.screenshot({ path: '../ui-framework/fw56-ifc-close.png', timeout: 90000 });
+console.log('errors:', JSON.stringify(errs.slice(0, 4)));
+await b.close();

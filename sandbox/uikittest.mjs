@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 1000, height: 700 } });
+const errs = [];
+p.on('pageerror', e => errs.push(e.message.slice(0, 160)));
+await p.goto('http://127.0.0.1:8902/', { waitUntil: 'networkidle', timeout: 30000 });
+await p.waitForTimeout(1200);
+const txt = await p.evaluate(() => document.body.innerText.slice(0, 400));
+console.log('TEXT:', JSON.stringify(txt));
+console.log('errors:', JSON.stringify(errs));
+await p.screenshot({ path: '/tmp/ui-kit.png' });
+await b.close();
