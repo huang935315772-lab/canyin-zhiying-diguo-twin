@@ -292,6 +292,81 @@
   .heatGrid { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; min-width: 560px; }
   .heatH { font-size: 10.5px; font-weight: 800; color: var(--mut); text-align: center; padding: 4px 0; }
   .heatC { height: 30px; display: grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 5px; cursor: pointer; }
+
+  /* ===== mobile: landscape adaptation + portrait hint (desktop unchanged) ===== */
+  .mFab { display: none; }
+  #rotateHint { display: none; }
+  .cpX { display: none; }
+  @media (max-width: 960px) and (orientation: landscape) {
+    #twin { grid-template-rows: 44px 1fr 56px 38px; grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "top" "center" "bottom" "ticker"; }
+    /* top bar: compact, brand single line */
+    #top { padding: 0 10px; gap: 8px; }
+    .brand { padding-right: 8px; gap: 6px; }
+    .brand .bm, .brand .bs { display: none; }
+    .brand .bt { font-size: 16px; }
+    .tchip { font-size: 12px; }
+    .tstat { padding: 4px 10px; gap: 7px; }
+    .tstat .l { display: none; }
+    .tstat .v { font-size: 15px; }
+    .tstat.blue { display: none; }
+    .tbtn { width: 30px; height: 30px; }
+    /* floating buttons */
+    .mFab { display: grid; place-items: center; position: fixed; top: 52px; z-index: 620; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: rgba(15,28,48,.92); color: #DCE9F7; font-family: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 4px 14px rgba(1,4,10,.4); }
+    #btnMenu { left: 10px; }
+    #btnCity { right: 10px; }
+    /* rail -> horizontal strip, toggled by menu button */
+    #rail { position: fixed; top: 96px; left: 10px; right: 10px; z-index: 620; margin: 0; padding: 6px 8px; flex-direction: row; overflow-x: auto; display: none; }
+    #rail.mOpen { display: flex; }
+    #rail button { flex: 0 0 auto; flex-direction: row; gap: 6px; padding: 7px 10px; font-size: 12px; }
+    #rail button .ic { height: 18px; }
+    #rail button .sub { display: none; }
+    #rail .grow { display: none; }
+    /* districts: clear the two FABs, scrollable */
+    #districts { left: 70px; right: 130px; overflow-x: auto; }
+    #districts button { flex: 0 0 auto; padding: 6px 12px; font-size: 12px; }
+    /* trade card: hidden until a district is picked (JS sets display:block) */
+    #tradeCard { display: none; left: 10px; top: 96px; }
+    /* city panel: slide-in card, hidden by default */
+    #cityPanel { position: fixed; top: 52px; right: 10px; z-index: 620; width: 320px; max-width: calc(100vw - 20px); height: auto; max-height: calc(100dvh - 154px); margin: 0; overflow-y: auto; transform: translateX(calc(100% + 20px)); transition: transform .3s ease; }
+    #cityPanel.open { transform: translateX(0); }
+    .cpX { display: grid; place-items: center; position: absolute; top: 9px; right: 9px; width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--line); background: rgba(16,32,54,.7); color: #C7D9EC; font-size: 12px; cursor: pointer; }
+    /* bottom strip -> single-row scrollable chips */
+    #bottom { display: flex; gap: 8px; padding: 4px 8px; overflow-x: auto; align-items: stretch; }
+    #bottom .bcard, #bottom #oppCard { flex: 0 0 auto; height: 48px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; overflow: hidden; }
+    .bcard h3 { font-size: 12.5px; white-space: nowrap; }
+    .bcard h3 .more { display: none; }
+    .kpis3 { margin-top: 0; }
+    .kpi3 { padding: 0; background: none; border: none; }
+    .kpi3:nth-child(n+2) { display: none; }
+    .kpi3 .l, .kpi3 .d, .kpi3 canvas { display: none; }
+    .kpi3 .v { font-size: 15px; margin: 0; }
+    #rankList .rankRow:nth-child(n+2) { display: none; }
+    .rankRow { padding: 0; border: none; white-space: nowrap; }
+    .rankRow .rn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .todoRow:nth-child(n+2) { display: none; }
+    .todoRow { padding: 0; border: none; white-space: nowrap; }
+    #oppCard img { display: none; }
+    #oppCard .ov { position: static; background: none; padding: 0; flex-direction: row; align-items: center; gap: 8px; }
+    #oppCard .ot { font-size: 12.5px; white-space: nowrap; }
+    #oppCard .od { font-size: 11.5px; margin: 0; white-space: nowrap; }
+    #oppCard .od br { display: none; }
+    #oppCard .ob { display: none; }
+    /* event panel: keep on screen */
+    #evPanel { right: 10px; bottom: 102px; width: min(380px, 92vw); max-height: calc(100dvh - 160px); }
+    /* sheet: fullscreen, no radius */
+    #sheet { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+    #sheetTabs { overflow-x: auto; }
+    #sheetTabs button { flex: 0 0 auto; }
+  }
+  @media (max-width: 700px) and (orientation: portrait) {
+    #rotateHint { display: flex; position: fixed; inset: 0; z-index: 9999; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: rgba(6,14,26,.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #F2F7FD; text-align: center; padding: 24px; }
+    #rotateHint.dismissed { display: none; }
+    #rotateHint .rhIc { width: 84px; height: 84px; color: var(--gold2); }
+    #rotateHint .rhTx { font-size: 17px; font-weight: 900; letter-spacing: 1px; }
+    #rotateHint .rhSub { font-size: 13px; color: var(--mut); font-weight: 700; }
+    #rotateHint button { background: linear-gradient(160deg, #F5A83D, #D97A06); color: #fff; border: none; font-family: inherit; font-weight: 900; font-size: 14px; padding: 11px 26px; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 16px rgba(217,122,6,.45); }
+  }
 </style>
 </head>
 <body>
@@ -325,6 +400,7 @@
   </div>
   <!-- right city panel -->
   <aside id="cityPanel" class="glass">
+    <button id="cpClose" class="cpX" title="关闭">✕</button>
     <h3>城市总览<span class="more">更多 ›</span></h3>
     <div class="cityHead">
       <img src="assets/skyline.jpg" alt="广州">
@@ -391,6 +467,31 @@
     </div>
   </footer>
 </div>
+
+<button id="btnMenu" class="mFab">☰ 菜单</button>
+<button id="btnCity" class="mFab">🏙 城市总览</button>
+<div id="rotateHint">
+  <svg class="rhIc" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="22" y="28" width="52" height="32" rx="6"/><line x1="64" y1="40" x2="68" y2="40"/><path d="M28 70a24 24 0 0 1 68 70"/><path d="M60 67l8 3-3 8"/></svg>
+  <div class="rhTx">建议横屏查看，体验更好</div>
+  <div class="rhSub">旋转手机，视野更完整</div>
+  <button id="rhGo">继续竖屏查看</button>
+</div>
+<script>
+(function () {
+  var rail = document.getElementById('rail');
+  var menu = document.getElementById('btnMenu');
+  var cityBtn = document.getElementById('btnCity');
+  var panel = document.getElementById('cityPanel');
+  var cpClose = document.getElementById('cpClose');
+  var hint = document.getElementById('rotateHint');
+  var rhGo = document.getElementById('rhGo');
+  if (menu && rail) menu.addEventListener('click', function () { rail.classList.toggle('mOpen'); if (panel) panel.classList.remove('open'); });
+  if (rail) rail.addEventListener('click', function (e) { if (e.target.closest('button')) rail.classList.remove('mOpen'); });
+  if (cityBtn && panel) cityBtn.addEventListener('click', function () { panel.classList.toggle('open'); if (rail) rail.classList.remove('mOpen'); });
+  if (cpClose && panel) cpClose.addEventListener('click', function () { panel.classList.remove('open'); });
+  if (rhGo && hint) rhGo.addEventListener('click', function () { hint.classList.add('dismissed'); });
+})();
+</script>
 <!-- event toast + panel -->
 <div id="toast" class="glass"><span class="tic" id="toastIc">📣</span><div><div class="tt" id="toastTx"></div><div class="ts" id="toastSub"></div></div><button id="toastBtn">查看</button></div>
 <div id="evPanel" class="glass"><h3 style="font-size:13.5px;font-weight:900;color:#FFF3D6;margin-bottom:4px">🛡 城市事件流</h3><div id="evList"></div></div>
