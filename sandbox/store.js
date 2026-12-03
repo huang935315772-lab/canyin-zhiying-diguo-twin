@@ -18,6 +18,10 @@
  * UI 订阅刷新，不再由各模块手动调 updateTopCounters。
  * 注意：本文件只定义数据与规则，不含界面文案；架构术语只出现在注释里，不进界面。
  */
+/* 公司经营贷 op385：固定年利率 3.85%，与宏观利率脱钩；借多少到手多少，不扣手续费。
+ * 台账在 GAME.state.money.loans（与并行存档工作流共享的位置），GAME_LOAN 仍为债务总额。
+ * 新贷款只由 GAME.mut.money.borrowOp385 产生；旧 borrow 的语义不动。 */
+const OP385_RATE = 0.0385;
 const GAME = (function () {
   var handlers = {};
   var version = 0;
@@ -27,7 +31,7 @@ const GAME = (function () {
 
   var state = {
     time: { day: 214, min: 630, speed: 1 },
-    money: { cash: 265700, loan: 1800000 },
+    money: { cash: 265700, loan: 1800000, loans: [] }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
     stores: { total: 68, gz: 8, list: [] },
     employees: { list: null, flows: [] },
     depts: {
@@ -69,6 +73,10 @@ const GAME = (function () {
     timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return '第 ' + state.time.day + ' 天 ' + hh + ':' + mm; },
     cash: function () { return state.money.cash; },
     loan: function () { return state.money.loan; },
+    /* 经营贷 op385 台账派生：余额合计 / 台账明细 / 按当前余额算的每天利息 */
+    op385Balance: function () { var l = state.money.loans || []; return l.reduce(function (n, x) { return n + ((x && x.kind === 'op385') ? (x.balance || 0) : 0); }, 0); },
+    op385Loans: function () { return (state.money.loans || []).filter(function (x) { return x && x.kind === 'op385'; }); },
+    op385DailyInterest: function () { return Math.round(sel.op385Balance() * OP385_RATE / 365); },
     heldTotal: function () { var h = state.approvals.held, n = 0; for (var k in h) n += h[k] || 0; return n; },
     heldByDept: function (id) { return state.approvals.held[id] || 0; },
     storeCount: function () { return state.stores.total; },
@@ -131,9 +139,53 @@ const GAME = (function () {
         amount = Math.round(+amount || 0);
         var pay = Math.min(amount, state.money.cash, state.money.loan);
         if (pay <= 0) return 0;
+        /* 先还经营贷台账（最早借的先还），剩下的再抵其余贷款；现金与债务总额只动一次 */
+        var rest = pay, loans = state.money.loans || [];
+        for (var i = 0; i < loans.length && rest > 0; i++) {
+          var ln = loans[i];
+          if (!ln || ln.kind !== 'op385' || !(ln.balance > 0)) continue;
+          var cut = Math.min(ln.balance, rest);
+          ln.balance -= cut; rest -= cut;
+        }
         state.money.cash -= pay; state.money.loan -= pay;
         bump(); emit('money', { type: 'repay', amount: pay, cash: state.money.cash, loan: state.money.loan });
         return pay;
+      },
+      /* 公司经营贷 op385：唯一产生台账记录的入口。借多少到手多少，不扣手续费、不取整；
+       * 债务 += 本金、现金 += 本金，台账记一笔 {id, kind:'op385', principal, balance, rate:0.0385, takenDay}。
+       * 旧 borrow 的语义不动（按万取整、不记台账）。 */
+      borrowOp385: function (amount) {
+        amount = Math.round(+amount || 0);
+        if (amount <= 0) return 0;
+        var loans = state.money.loans || (state.money.loans = []);
+        var ln = { id: 'op385-' + (loans.length + 1), kind: 'op385', principal: amount, balance: amount, rate: OP385_RATE, takenDay: state.time.day, lastInterestDay: state.time.day };
+        loans.push(ln);
+        state.money.loan += amount; state.money.cash += amount;
+        bump(); emit('money', { type: 'borrowOp385', amount: amount, loanId: ln.id, cash: state.money.cash, loan: state.money.loan });
+        return amount;
+      },
+      /* 经营贷按日计息：对每笔余额 > 0 的 op385 贷款收利息 = 余额 × 3.85% / 365 × 自上次计息起的天数，
+       * 利息从现金扣，余额不变；余额为 0 的停计。按 lastInterestDay 去重：同一天重复调只收一次，
+       * 快进多日按跨度一次计。现金不够付当日利息时，先扣光现金，差额计入该笔余额（利滚入本金），
+       * 债务总额同步增加，台账与总额始终一致。返回本次共收的利息（元，取整后）。 */
+      accrueOp385Interest: function () {
+        var loans = state.money.loans || (state.money.loans = []);
+        var day = state.time.day, total = 0, changed = false;
+        loans.forEach(function (ln) {
+          if (!ln || ln.kind !== 'op385' || !(ln.balance > 0)) return;
+          var last = (ln.lastInterestDay != null) ? ln.lastInterestDay : ln.takenDay;
+          var days = day - last;
+          if (days <= 0) return;
+          ln.lastInterestDay = day;
+          var interest = Math.round(ln.balance * (ln.rate || OP385_RATE) * days / 365);
+          if (interest <= 0) return;
+          var pay = Math.min(interest, state.money.cash);
+          state.money.cash -= pay;
+          if (pay < interest) { var cap = interest - pay; ln.balance += cap; state.money.loan += cap; }
+          total += interest; changed = true;
+        });
+        if (changed) { bump(); emit('money', { type: 'interestOp385', amount: total, cash: state.money.cash, loan: state.money.loan }); }
+        return total;
       },
     },
     time: {

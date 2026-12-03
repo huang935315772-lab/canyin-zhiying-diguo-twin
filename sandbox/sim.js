@@ -17,6 +17,10 @@
  */
 function _simRng(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function _clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/* V24：游戏门店 id 是字符串（'st_…'），原型门店 id 是数字；SIM 两处把 id 当
+ * 数字用（客流抖动、旗舰店随机种子），字符串会算出 NaN。数字 id 原样返回，
+ * 字符串 id 取确定性哈希，保证同店同日抖动稳定、数值 id 行为与旧版一致。 */
+function _simIdNum(id) { if (typeof id === 'number' && isFinite(id)) return id; var s = String(id == null ? '' : id), h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function _hasGame() { return typeof GAME !== 'undefined' && GAME && typeof GAME === 'object'; }
 /* GAME 的两种可读形状：集成后 GAME.state（store.js：state.time/money/stores.list/depts.list/employees.list/inventory.items/orders + GAME.sel）与文档约定的扁平 GAME.time/GAME.stores；state 优先，扁平其次，最后回退全局量。写操作仍走全局量代理（gDay/gMin/GAME_CASH），代理会写回 GAME.state 并发事件。 */
 function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'object') ? GAME.state : null; }
@@ -219,6 +223,9 @@ SIM._onDayBoundary = function (day) {
   }
   // 5) 去重标记过期清理（保留 30 天）
   Object.keys(SIM.flags).forEach(k => { if (SIM.flags[k] < day - 30) delete SIM.flags[k]; });
+  // 6) 经营贷 op385 按日计息：余额 × 3.85% / 365，利息从现金扣、余额不变；
+  //    每笔按 lastInterestDay 去重，快进多日按跨度一次计，不重复。
+  if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.accrueOp385Interest === 'function') GAME.mut.money.accrueOp385Interest();
 };
 SIM._onHourBoundary = function (hour) {
   SIM.empTick(hour);
@@ -428,7 +435,7 @@ SIM._flowStep = function (store, minutes, hour) {
   const seats = cfg.seats, capCook = cfg.capCook, riders = cfg.riders;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
   const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour]; // 每分钟到店人数
-  if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(store.id * 2.7 + SIM.day); f._jitterDay = SIM.day; } // 同店同日确定性波动
+  if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; } // 同店同日确定性波动
   // 到店
   f.acc += expected * f._jitter * minutes;
   let n = Math.floor(f.acc); f.acc -= n;
@@ -468,7 +475,7 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
   const cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, riders = cfg.riders, capCook = cfg.capCook;
   if (!f.customers) f.customers = [];
-  if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + store.id * 7919 + SIM.day); f._rngDay = SIM.day; }
+  if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + _simIdNum(store.id) * 7919 + SIM.day); f._rngDay = SIM.day; }
   const rng = f._rng;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
   const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];

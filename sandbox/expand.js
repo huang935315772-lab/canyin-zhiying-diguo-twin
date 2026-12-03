@@ -22,7 +22,7 @@ function stageFactor(deptId) {
   if (deptId === 'scm' && typeof collabScore === 'function') f *= 1 + Math.max(0, 88 - collabScore('scm', 'ops')) / 100 * 0.3;
   return { f, eff, ratio };
 }
-function dispVal(v) { return v === 'LOAN' ? '经营贷 ¥' + (GAME_LOAN / 10000).toFixed(0) + ' 万 · 利率 3.85%' : v; }
+function dispVal(v) { if (v !== 'LOAN') return v; var o = GAME.sel.op385Balance(); return o > 0 ? '贷款 ¥' + (GAME_LOAN / 10000).toFixed(0) + ' 万（含 3.85% 经营贷 ¥' + (o / 10000).toFixed(0) + ' 万）' : '贷款 ¥' + (GAME_LOAN / 10000).toFixed(0) + ' 万'; }
 function gameDateStr() { const dt = new Date(2025, 0, 1 + (gDay - 1)); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
 function updateTopCounters() {
   $('#stCash').textContent = fmt(GAME_CASH);
@@ -111,6 +111,8 @@ function completePlan(p) {
 }
 function ffDays(n) {
   gDay += n; lastPlanDay = gDay + gMin / 1440; renderClock();
+  /* 计划快进不走 SIM 日边界，这里直接计经营贷利息；按 lastInterestDay 去重，与 SIM 边界不重复计 */
+  if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.accrueOp385Interest === 'function') GAME.mut.money.accrueOp385Interest();
   if (window.CITYREAL) CITYREAL.syncClock(gDay, gMin / 60);
   PLANS.forEach(p => { if (p.status === 'active') advancePlan(p, n); });
   refreshPlansUI();
@@ -123,7 +125,13 @@ function planStageNode(s, i, cur) {
 }
 function renderPlanList() {
   const host = $('#planList'); if (!host) return;
-  if (!PLANS.length) { host.innerHTML = '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:6px 2px">暂无扩张计划 · 上方新建一个，看看 8 个部门如何接力把一家店开出来。</div>'; return; }
+  const opBal = GAME.sel.op385Balance();
+  const repayBtn = opBal > 0 ? '<button class="actBtn" data-act="repayOp385">还经营贷 ' + fmt(opBal) + '</button>' : '';
+  if (!PLANS.length) {
+    host.innerHTML = '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:6px 2px">暂无扩张计划 · 上方新建一个，看看 8 个部门如何接力把一家店开出来。</div>' +
+      (opBal > 0 ? '<div class="miniCard glass" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:12.5px;color:var(--mut);font-weight:700">经营贷还剩 ' + fmt(opBal) + ' · 每天利息 ' + fmt(GAME.sel.op385DailyInterest()) + '</span>' + repayBtn + '</div>' : '');
+    return;
+  }
   host.innerHTML = PLANS.map(p => {
     const done = p.status === 'done', cancelled = p.status === 'cancelled';
     const cur = p.stages[p.cur];
@@ -136,6 +144,7 @@ function renderPlanList() {
       else if (cur.status === 'active') act = '<button class="actBtn" data-act="overtime" data-p="' + p.id + '">加班赶工（¥8,000 · 剩余时间减半）</button>';
       act += '<button class="actBtn blue" data-act="ff1" data-p="' + p.id + '">快进 1 天</button><button class="actBtn blue" data-act="ff3" data-p="' + p.id + '">快进 3 天</button>';
     }
+    if (opBal > 0) act += repayBtn;
     return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div style="font-size:15px;font-weight:900;color:#FFF3D6">' + p.city + ' · ' + p.count + ' 家直营店</div><div style="font-size:12px;color:var(--mut);font-weight:700">总投资 ' + fmt(p.cost) + ' · 预计 ' + totalDays + ' 天 · 立项第 ' + p.createdDay + ' 天</div><div style="margin-left:auto">' + (done ? '<span class="pill">已营业 · 第 ' + p.doneDay + ' 天开业</span>' : cancelled ? '<span class="pill warn">已取消</span>' : '<span class="pill mid">进行中 · 当前：' + (cur ? cur.name : '') + '</span>') + '</div></div>' +
       '<div class="pipeChain">' + p.stages.map((s, i) => planStageNode(s, i, p.cur)).join('<div class="pipeArr">→</div>') + '</div>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' + act + '</div>' +
@@ -153,18 +162,36 @@ function renderPipelineTab(B) {
   $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。'; renderPlanList(); });
   renderPlanList();
 }
+/* 扩张贷款按钮走公司经营贷 op385：缺口向上取整到万，借多少到手多少（不扣手续费），
+ * 唯一记账入口是 GAME.mut.money.borrowOp385（只在那里产生台账记录）。 */
+function takeOp385Loan(p) {
+  const short = p.cost - GAME_CASH; const borrow = Math.ceil(short / 10000) * 10000;
+  if (borrow <= 0) return 0;
+  GAME.mut.money.borrowOp385(borrow);
+  p.stages[p.cur].status = 'gate'; p.stages[p.cur].note = '贷款已到账 · 等待审批';
+  firePlanToast('💰', '经营贷款已获批 ' + fmt(borrow), '利率 3.85% · 贷款余额 ' + fmt(GAME_LOAN) + ' · 预算审核可继续'); refreshPlansUI();
+  return borrow;
+}
+/* 还经营贷：一次还清台账余额（现金不够时先还现金够的部分）；还清一笔则其利息停计。
+ * 走 GAME.mut.money.repay，还款先抵 op385 台账，现金与债务总额只动一次。 */
+function repayOp385Loan() {
+  const bal = GAME.sel.op385Balance();
+  if (bal <= 0) { toastMsg('目前没有经营贷要还。'); return 0; }
+  const paid = GAME.mut.money.repay(bal);
+  if (paid <= 0) { toastMsg('现金不足，先等门店回款再还经营贷。'); return 0; }
+  const left = GAME.sel.op385Balance();
+  firePlanToast('💰', '已还经营贷 ' + fmt(paid), left > 0 ? '还剩 ' + fmt(left) + ' · 每天利息 ' + fmt(GAME.sel.op385DailyInterest()) : '经营贷已还清 · 不再计利息');
+  refreshPlansUI();
+  return paid;
+}
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const p = PLANS.find(x => x.id === +b.dataset.p); if (!p) return;
   const act = b.dataset.act;
+  if (act === 'repayOp385') { repayOp385Loan(); return; } // 还款不属于某个计划，先处理，不查计划
+  const p = PLANS.find(x => x.id === +b.dataset.p); if (!p) return;
   if (act === 'approve') { approvePlanStage(p); }
   else if (act === 'cancel') { p.status = 'cancelled'; firePlanToast('✘', '扩张计划已取消', p.city + ' ' + p.count + ' 家 · 未产生费用'); refreshPlansUI(); }
-  else if (act === 'loan') {
-    const short = p.cost - GAME_CASH; const borrow = Math.ceil(short / 10000) * 10000;
-    GAME.mut.money.borrow(borrow);
-    p.stages[p.cur].status = 'gate'; p.stages[p.cur].note = '贷款已到账 · 等待审批';
-    firePlanToast('💰', '经营贷款已获批 ' + fmt(borrow), '利率 3.85% · 贷款余额 ' + fmt(GAME_LOAN) + ' · 预算审核可继续'); refreshPlansUI();
-  }
+  else if (act === 'loan') { takeOp385Loan(p); }
   else if (act === 'reduce') {
     const n = Math.max(1, Math.floor(GAME_CASH / PER_STORE));
     p.count = n; p.cost = n * PER_STORE;

@@ -1,0 +1,511 @@
+/* twin 独立存档系统单测：save.js（新建）+ twinsave.js（复用）+ sim.js。
+ * 用 harness 的 vm 沙箱加载 sandbox 模块源码，plain var、不用 window.* 全局；
+ * localStorage 用内存 storage 注入（Node 侧对象经 put 进沙箱，或跨上下文
+ * 用 JSON 字符串 + 沙箱内桩 storage 传递，避免跨 realm 对象问题）。
+ * 开局固定值：68 家店、188 员工、13 部门、现金 ¥265,700、第 214 天。 */
+import { test, expect } from 'vitest';
+import fc from 'fast-check';
+import { createGame, ev, put } from './harness.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { runInContext } from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SIM_SRC = fs.readFileSync(path.join(SB, 'sim.js'), 'utf8');
+const TWIN_SRC = fs.readFileSync(path.join(SB, 'twinsave.js'), 'utf8');
+const SAVE_SRC = fs.readFileSync(path.join(SB, 'save.js'), 'utf8');
+
+function loadAll(g) {
+  runInContext(SIM_SRC, g, { filename: 'sim.js' });
+  runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
+  runInContext(SAVE_SRC, g, { filename: 'save.js' });
+}
+
+function freshGame() {
+  const g = createGame();
+  loadAll(g);
+  return g;
+}
+
+/* 跨上下文恢复：只传存档 JSON 字符串，目标上下文内建桩 storage。 */
+function freshGameWithRaw(raw) {
+  const g = freshGame();
+  put(g, '__raw', raw);
+  ev(g, `globalThis.__st = {
+    getItem: function (k) { return globalThis.__raw; },
+    setItem: function (k, v) { globalThis.__raw = String(v); },
+    removeItem: function (k) { globalThis.__raw = null; }
+  };`);
+  return g;
+}
+
+/* 同上下文内存 storage（Node 侧闭包，不用 this，跨 realm 调用安全）。 */
+function memStorage() {
+  const m = {};
+  return {
+    _map: m,
+    getItem(k) { return k in m ? m[k] : null; },
+    setItem(k, v) { m[k] = String(v); },
+    removeItem(k) { delete m[k]; },
+  };
+}
+
+/* 第一次写盘报配额错、之后成功（验证压缩重试路径）。 */
+function flakyStorage() {
+  const m = {};
+  let failed = false;
+  return {
+    _map: m,
+    getItem(k) { return k in m ? m[k] : null; },
+    setItem(k, v) {
+      if (!failed) {
+        failed = true;
+        const e = new Error('QuotaExceededError');
+        e.name = 'QuotaExceededError';
+        throw e;
+      }
+      m[k] = String(v);
+    },
+    removeItem(k) { delete m[k]; },
+  };
+}
+
+/* 永远写满（验证配额耗尽时返回 ok:false，不抛错）。 */
+function quotaStorage() {
+  const m = {};
+  return {
+    _map: m,
+    getItem(k) { return k in m ? m[k] : null; },
+    setItem() {
+      const e = new Error('QuotaExceededError');
+      e.name = 'QuotaExceededError';
+      throw e;
+    },
+    removeItem(k) { delete m[k]; },
+  };
+}
+
+test('常量与键名：存档格式 1、游戏 v1.0、键 twin_save_v1（不用手机游戏的 3）', () => {
+  const g = freshGame();
+  expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
+  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.0');
+  expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
+});
+
+test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目均为开局值，并写一份存档', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(g, '__r.ok')).toBe(true);
+  expect(ev(g, '__r.restored')).toBe(false);
+  expect(ev(g, '__r.seeded')).toBe(true);
+  expect(ev(g, '__r.format')).toBe(1);
+  expect(ev(g, '__r.gameVersion')).toBe('v1.0');
+  expect(ev(g, '__r.savedDay')).toBe(214);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+  expect(ev(g, 'GAME.state.time.day')).toBe(214);
+  expect(ev(g, 'GAME.state.stores.total')).toBe(68);
+  expect(ev(g, 'GAME.state.stores.gz')).toBe(8);
+  expect(ev(g, 'EMP.length')).toBe(188);
+  expect(ev(g, 'APPR.length')).toBe(38);
+  expect(ev(g, 'XPROJ2.length')).toBe(6);
+  expect(ev(g, 'DEPTS.length')).toBe(13);
+  expect(ev(g, 'GAME.state.money.loan')).toBe(1800000);
+  const raw = st._map['twin_save_v1'];
+  expect(typeof raw).toBe('string');
+  const p = JSON.parse(raw);
+  expect(p.format).toBe(1);
+  expect(p.gameVersion).toBe('v1.0');
+  expect(p.savedDay).toBe(214);
+  expect(typeof p.savedAt).toBe('string');
+  expect(p.savedAt.length).toBeGreaterThan(0);
+  expect(p.game.money.cash).toBe(265700);
+  expect(p.game.time.day).toBe(214);
+  expect(p.game.stores.total).toBe(68);
+  expect(p.twin.employees.list.length).toBe(188);
+  expect(p.sim.day).toBe(214);
+  // 11 个域整体进存档
+  ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
+    .forEach(k => expect(Object.prototype.hasOwnProperty.call(p.game, k)).toBe(true));
+  // 最近一次保存信息可供设置页展示
+  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.0');
+  expect(ev(g, 'twinSaveLastInfo().savedDay')).toBe(214);
+  expect(ev(g, 'twinSaveLastInfo().bytes')).toBeGreaterThan(100000);
+});
+
+test('保存→恢复：现金/天数/门店数/员工数/审批与项目状态全部一致，序号接续', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.earn(50000, '测试入账');
+    GAME.mut.time.advanceDays(5);
+    SIM.day = GAME.state.time.day; SIM.min = GAME.state.time.min;
+    EMP[0].salary += 1000;
+    APPR[0].status = '已批准';
+    XPROJ2[0].tasks[0].pr = 60;
+    globalThis.__plan = createPlan('广州', 2);
+    approvePlanStage(__plan);
+    advancePlan(__plan, 5);
+    globalThis.__cash = GAME.state.money.cash;
+    globalThis.__day = GAME.state.time.day;
+    globalThis.__sal = EMP[0].salary;
+    globalThis.__projPr = XPROJ2[0].tasks[0].pr;
+    globalThis.__planCur = __plan.cur;
+    twinSaveNow(__st);`);
+  const raw = st._map['twin_save_v1'];
+  const b = freshGameWithRaw(raw);
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, '__r.seeded')).toBe(false);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(ev(a, '__cash'));
+  expect(ev(b, 'GAME.state.time.day')).toBe(ev(a, '__day'));
+  expect(ev(b, 'GAME.state.time.day')).toBe(219);
+  expect(ev(b, 'GAME.state.stores.total')).toBe(68);
+  expect(ev(b, 'GAME.state.stores.gz')).toBe(8);
+  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'EMP[0].salary')).toBe(ev(a, '__sal'));
+  expect(ev(b, 'APPR[0].status')).toBe('已批准');
+  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'XPROJ2[0].tasks[0].pr')).toBe(60);
+  expect(ev(b, 'XPROJ2.length')).toBe(6);
+  expect(ev(b, 'PLANS.length')).toBe(1);
+  expect(ev(b, 'PLANS[0].city')).toBe('广州');
+  expect(ev(b, 'PLANS[0].cur')).toBe(ev(a, '__planCur'));
+  // 序号接续：新审批编号不与旧的撞号
+  expect(ev(b, `newAppr('付款申请', '运营管理中心', '王磊', 1000, '测试', '测试').id`)).toBe(39);
+});
+
+test('缺字段旧档：删 twin/sim/cross/eco/employees 后读入，缺失域种子补齐、其他域不丢', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.earn(12345, '测试入账');
+    GAME.mut.time.advanceDays(2);
+    SIM.day = GAME.state.time.day;
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  delete p.twin;
+  delete p.sim;
+  delete p.game.cross;
+  delete p.game.eco;
+  delete p.game.employees;
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, '__r.partial')).toBe(true);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 12345);
+  expect(ev(b, 'GAME.state.time.day')).toBe(216);
+  expect(ev(b, 'GAME.state.stores.total')).toBe(68);
+  expect(ev(b, 'EMP.length')).toBe(188); // 种子补齐
+  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'XPROJ2.length')).toBe(6);
+  expect(ev(b, 'LIFE.feed.length')).toBe(0); // 种子生态
+  expect(ev(b, 'SIM.day')).toBe(216); // 无 SIM 快照时按 GAME 时钟重建
+});
+
+test('版本号不符：format=99 仍尽力恢复已知域并标 partial', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.earn(7777, '测试入账');
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  p.format = 99;
+  p.gameVersion = 'v9.9';
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, '__r.partial')).toBe(true);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 7777);
+  expect(ev(b, 'EMP.length')).toBe(188);
+});
+
+test('损坏存档：非法 JSON 与空档都种子开新局，不抛错', () => {
+  const g1 = freshGameWithRaw('not json{');
+  ev(g1, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(g1, '__r.ok')).toBe(true);
+  expect(ev(g1, '__r.restored')).toBe(false);
+  expect(ev(g1, '__r.seeded')).toBe(true);
+  expect(ev(g1, 'EMP.length')).toBe(188);
+  expect(ev(g1, 'GAME.state.money.cash')).toBe(265700);
+  const g2 = freshGame();
+  const st = memStorage();
+  put(g2, '__st', st);
+  ev(g2, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(g2, '__r.restored')).toBe(false);
+  expect(ev(g2, '__r.seeded')).toBe(true);
+});
+
+test('money.loans（并行工作流新增字段）自动进存档并恢复', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.state.money.loans = [{ id: 'L1', amount: 500000, rate: 0.0385, borrowedDay: 214, dueDay: 244 }];
+    GAME.state.money.cash += 500000;
+    twinSaveNow(__st);`);
+  const raw = st._map['twin_save_v1'];
+  expect(JSON.parse(raw).game.money.loans.length).toBe(1);
+  const b = freshGameWithRaw(raw);
+  ev(b, `twinSaveBoot(__st);`);
+  expect(ev(b, 'GAME.state.money.loans.length')).toBe(1);
+  expect(ev(b, 'GAME.state.money.loans[0].amount')).toBe(500000);
+  expect(ev(b, 'GAME.state.money.loans[0].rate')).toBe(0.0385);
+  expect(ev(b, 'GAME.state.money.loans[0].borrowedDay')).toBe(214);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 500000);
+});
+
+test('经营贷 op385 台账：保存→恢复后台账、余额、lastInterestDay 一致，次日利息正常计、还款优先抵台账', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.borrowOp385(50000);
+    globalThis.__cash0 = GAME.state.money.cash;
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  expect(p.game.money.loans.length).toBe(1);
+  expect(p.game.money.loans[0].kind).toBe('op385');
+  expect(p.game.money.loans[0].id).toBe('op385-1');
+  expect(p.twin.loans.length).toBe(1);
+  expect(p.twin.loans[0].balance).toBe(50000);
+  expect(p.twin.loans[0].lastInterestDay).toBe(214);
+  const b = freshGameWithRaw(st._map['twin_save_v1']);
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, 'GAME.state.money.loans.length')).toBe(1);
+  expect(ev(b, 'GAME.state.money.loans[0].kind')).toBe('op385');
+  expect(ev(b, 'GAME.state.money.loans[0].id')).toBe('op385-1');
+  expect(ev(b, 'GAME.state.money.loans[0].principal')).toBe(50000);
+  expect(ev(b, 'GAME.state.money.loans[0].balance')).toBe(50000);
+  expect(ev(b, 'GAME.state.money.loans[0].rate')).toBe(0.0385);
+  expect(ev(b, 'GAME.state.money.loans[0].takenDay')).toBe(214);
+  expect(ev(b, 'GAME.state.money.loans[0].lastInterestDay')).toBe(214);
+  expect(ev(b, 'GAME.sel.op385Balance()')).toBe(50000);
+  expect(ev(b, 'GAME.sel.op385DailyInterest()')).toBe(5);
+  // 次日利息正常计：推进 1 天 → 计息 5 元，现金扣 5，余额不变
+  ev(b, `GAME.mut.time.advanceDays(1);`);
+  expect(ev(b, 'GAME.mut.money.accrueOp385Interest()')).toBe(5);
+  expect(ev(b, 'GAME.state.money.loans[0].balance')).toBe(50000);
+  expect(ev(b, 'GAME.state.money.loans[0].lastInterestDay')).toBe(215);
+  expect(ev(b, 'GAME_CASH')).toBe(ev(a, '__cash0') - 5);
+  expect(ev(b, 'GAME.mut.money.accrueOp385Interest()')).toBe(0); // 同一天不重复计
+  // 还款优先抵台账
+  ev(b, `GAME.mut.money.repay(20000);`);
+  expect(ev(b, 'GAME.state.money.loans[0].balance')).toBe(30000);
+  expect(ev(b, 'GAME.sel.op385Balance()')).toBe(30000);
+});
+
+test('台账回退：game.money.loans 缺失时用 twin.loans 补齐', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.borrowOp385(50000);
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  delete p.game.money.loans; // 模拟只有 twin 快照带台账的档
+  expect(p.twin.loans.length).toBe(1);
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, 'GAME.state.money.loans.length')).toBe(1);
+  expect(ev(b, 'GAME.state.money.loans[0].balance')).toBe(50000);
+  expect(ev(b, 'GAME.state.money.loans[0].lastInterestDay')).toBe(214);
+  expect(ev(b, 'GAME.sel.op385Balance()')).toBe(50000);
+  ev(b, `GAME.mut.time.advanceDays(1);`);
+  expect(ev(b, 'GAME.mut.money.accrueOp385Interest()')).toBe(5);
+});
+
+test('旧档无台账：game.money 与 twin 都没有 loans 时台账为空，不凭空造贷款', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    GAME.mut.money.borrowOp385(50000);
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  delete p.game.money.loans;
+  delete p.twin.loans; // 模拟 twin 快照时代之前的旧档
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, 'GAME.state.money.loans.length')).toBe(0);
+  expect(ev(b, 'GAME.sel.op385Balance()')).toBe(0);
+  expect(ev(b, 'GAME.mut.money.accrueOp385Interest()')).toBe(0);
+  expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 50000); // 借到的现金仍在（game.money 整体恢复）
+});
+
+test('SIM 状态：待执行事件/日志/今日累计保存→恢复一致，恢复后事件仍能触发', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    SIM.reset(); SIM.bind();
+    SIM.schedule({ day: 216, min: 540, kind: 'payday', label: '发薪日' });
+    SIM.schedule({ day: 215, min: 600, kind: 'visit', payload: { store: '天河城店', health: 88 }, label: '巡店回访：天河城店' });
+    SIM.log('测试', '存档前日志');
+    SIM.today.orders = 42; SIM.today.rev = 1386;
+    globalThis.__q0 = SIM.queue.length;
+    globalThis.__log0 = SIM.logArr.length;
+    twinSaveNow(__st);`);
+  const raw = st._map['twin_save_v1'];
+  const b = freshGameWithRaw(raw);
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, 'SIM.queue.length')).toBe(ev(a, '__q0'));
+  expect(ev(b, `SIM.peekQueue(8).map(e => e.kind).sort().join(',')`)).toBe('payday,visit');
+  expect(ev(b, 'SIM.today.orders')).toBe(42);
+  expect(ev(b, 'SIM.today.rev')).toBe(1386);
+  expect(ev(b, 'SIM.logArr.length')).toBe(ev(a, '__log0'));
+  expect(ev(b, `SIM.logArr.some(x => x.kind === '测试')`)).toBe(true);
+  expect(ev(b, 'SIM.day')).toBe(214);
+  expect(ev(b, 'SIM.min')).toBe(630);
+  // 快进到第 215 天 10:00：visit 事件触发出队，payday（第 216 天）仍在队
+  ev(b, 'SIM.tick(1410)');
+  expect(ev(b, `SIM.queue.some(e => e.kind === 'visit')`)).toBe(false);
+  expect(ev(b, `SIM.queue.some(e => e.kind === 'payday')`)).toBe(true);
+});
+
+test('自动保存：推进 1 天存一次，分钟推进不存', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st); twinSaveInstallAuto(__st);`);
+  const raw0 = st._map['twin_save_v1'];
+  ev(a, `GAME.mut.time.advanceMinutes(30);`);
+  expect(st._map['twin_save_v1']).toBe(raw0);
+  ev(a, `GAME.mut.time.advanceDays(1);`);
+  expect(JSON.parse(st._map['twin_save_v1']).savedDay).toBe(215);
+  expect(st._map['twin_save_v1']).not.toBe(raw0);
+  ev(a, `GAME.mut.time.advanceMinutes(60);`);
+  expect(JSON.parse(st._map['twin_save_v1']).savedDay).toBe(215);
+  ev(a, `GAME.mut.time.advanceDays(1);`);
+  expect(JSON.parse(st._map['twin_save_v1']).savedDay).toBe(216);
+});
+
+test('手动保存 twinSaveManual：返回 ok，含天数/字节/版本号', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st); globalThis.__w = twinSaveManual(__st);`);
+  expect(ev(g, '__w.ok')).toBe(true);
+  expect(ev(g, '__w.day')).toBe(214);
+  expect(ev(g, '__w.format')).toBe(1);
+  expect(ev(g, '__w.gameVersion')).toBe('v1.0');
+  expect(ev(g, '__w.bytes')).toBeGreaterThan(100000);
+});
+
+test('配额：第一次写满时压缩重试，成功则 ok 且 compacted', () => {
+  const g = freshGame();
+  const st = flakyStorage();
+  put(g, '__st', st);
+  ev(g, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(g, '__r.ok')).toBe(true);
+  expect(ev(g, '__r.seeded')).toBe(true);
+  expect(ev(g, '__r.saved.ok')).toBe(true);
+  expect(ev(g, '__r.saved.compacted')).toBe(true);
+  expect(typeof st._map['twin_save_v1']).toBe('string');
+  expect(JSON.parse(st._map['twin_save_v1']).format).toBe(1);
+});
+
+test('配额：始终写满则返回 ok:false quota:true，不抛错，内存状态不受影响', () => {
+  const g = freshGame();
+  const st = quotaStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st); globalThis.__w = twinSaveNow(__st);`);
+  expect(ev(g, '__w.ok')).toBe(false);
+  expect(ev(g, '__w.quota')).toBe(true);
+  expect(ev(g, 'EMP.length')).toBe(188);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
+});
+
+test('压缩后恢复仍可用：业务状态不少，可再生字段按级裁剪', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    LIFE.feed = Array.from({length: 40}, (_, i) => ({ day: 214, time: '10:30', dept: '运营管理中心', actor: '王建国', text: '动态 ' + i, kind: '经营' }));
+    EMP[0].salary = 99999;
+    twinSaveSync({ day: 214 });
+    globalThis.__c = twinSaveCompactPayload(twinSaveBuildPayload(), true);
+    globalThis.__p = twinSaveBuildPayload();
+    twinSaveCompactPayload(__p, true);
+    globalThis.__w = (function () { try { __st.setItem('twin_save_v1', JSON.stringify(__p)); return { ok: true }; } catch (e) { return { ok: false }; } })();`);
+  expect(ev(a, '__w.ok')).toBe(true);
+  expect(ev(a, '__c.ok')).toBe(true);
+  expect(ev(a, '__c.after')).toBeLessThan(ev(a, '__c.before'));
+  const b = freshGameWithRaw(st._map['twin_save_v1']);
+  ev(b, `twinSaveBoot(__st);`);
+  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'EMP[0].salary')).toBe(99999);
+  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'LIFE.feed.length')).toBeLessThanOrEqual(5);
+});
+
+test('twin 缺失时从 game 现场拼 twin 恢复，扩张 dyn 挂回', () => {
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);
+    globalThis.__plan = createPlan('广州', 10);
+    approvePlanStage(__plan);
+    twinSaveNow(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  delete p.twin;
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, '__r.restored')).toBe(true);
+  expect(ev(b, 'PLANS.length')).toBe(1);
+  expect(ev(b, 'typeof PLANS[0].stages[2].dyn')).toBe('function');
+  expect(ev(b, 'PLANS[0].stages[2].dyn(10)')).toBe(5);
+  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'APPR.length')).toBe(38);
+});
+
+test('体积：种子存档远小于 localStorage 5MB', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st);`);
+  const bytes = ev(g, 'twinSavePayloadBytes(twinSaveBuildPayload())');
+  expect(bytes).toBeGreaterThan(100000);
+  expect(bytes).toBeLessThan(5 * 1024 * 1024);
+  expect(st._map['twin_save_v1'].length).toBeLessThan(5 * 1024 * 1024);
+});
+
+test('属性测试：任意天数/现金/贷款数组保存→恢复一致', () => {
+  fc.assert(fc.property(
+    fc.integer({ min: 1, max: 365 }),
+    fc.integer({ min: 0, max: 10000000 }),
+    fc.array(fc.record({ id: fc.string({ minLength: 1, maxLength: 6 }), amount: fc.integer({ min: 0, max: 1000000 }) }), { maxLength: 3 }),
+    (day, cash, loans) => {
+      const a = freshGame();
+      const st = memStorage();
+      put(a, '__st', st);
+      put(a, '__day', day);
+      put(a, '__cash', cash);
+      put(a, '__loans', loans);
+      ev(a, `twinSaveBoot(__st);
+        GAME.state.time.day = __day; SIM.day = __day;
+        GAME.state.money.cash = __cash;
+        GAME.state.money.loans = JSON.parse(JSON.stringify(__loans));
+        twinSaveNow(__st);`);
+      const raw = st._map['twin_save_v1'];
+      const b = freshGameWithRaw(raw);
+      ev(b, `twinSaveBoot(__st);`);
+      return ev(b, 'GAME.state.time.day') === day &&
+        ev(b, 'GAME.state.money.cash') === cash &&
+        ev(b, 'JSON.stringify(GAME.state.money.loans)') === JSON.stringify(loans) &&
+        ev(b, 'EMP.length') === 188 && ev(b, 'APPR.length') === 38;
+    }), { numRuns: 8 });
+});

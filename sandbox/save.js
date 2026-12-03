@@ -1,0 +1,556 @@
+/* ================= twin 独立存档系统 · 本地存档 v1.0 =================
+ * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
+ * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.0；
+ * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
+ *
+ * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
+ * 不直接改 twinsave.js：它是 V24 时代 G.twin 的契约文件，现有测试
+ * （twinsave.test.js）与迁移笔记都依赖它；改它有回退 V24 验收的风险。
+ * save.js 复用它三处已经过验证的逻辑，不复制第二份：
+ *   ① twinSaveSync(shim)：保存前确保种子跑过（seedCross/seedTalent/
+ *      enrichEMP/seedAppr/seedProj 全部幂等），并产出企业 7 域快照；
+ *   ② twinSaveRestore(G)：恢复企业 7 域（部门增量合并、PLANS 原地替换、
+ *      自增序号接续），含 dyn 函数挂回（_twRestorePlanDyn）；
+ *   ③ twinSaveCompact(G, aggressive)：配额不足时的裁剪规则（只裁可再生字段）。
+ *
+ * ---------- 存档格式 ----------
+ *   localStorage['twin_save_v1'] = JSON.stringify({
+ *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
+ *     gameVersion: 'v1.0',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
+ *     savedDay: <number>,        // 保存时的游戏天数
+ *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
+ *                                //   time / money / stores / employees / depts /
+ *                                //   inventory / approvals / projects / cross / eco / plans。
+ *                                //   以后新增字段（例如另一条工作流正在 GAME.state.money
+ *                                //   里加的 loans 数组）自动进存档，不用改本文件。
+ *                                //   JSON 会丢弃函数：PLANS 阶段的 dyn、DEPTS 的
+ *                                //   静态配置不在克隆里求全，恢复时另有处理（见下）。
+ *     twin: <twinSaveSync 快照>, // 企业 7 域的权威恢复源（见「恢复优先级」）
+ *       twin.loans: <经营贷 op385 台账> // 显式附在 twin 快照上（放 tw.plans
+ *         附近的概念位置）：GAME.state.money.loans 的逐笔克隆，元素
+ *         {id, kind:'op385', principal, balance, rate, takenDay,
+ *         lastInterestDay}。twinSaveSync 本身不存资金字段（V24 时现金/
+ *         贷款总额以游戏 G 为准），只靠 game 克隆的话，用 twin 快照做
+ *         唯一恢复源的读者会丢台账，读档后台账为空 → 利息停计、还款
+ *         不再优先抵台账、余额显示 0；故两处都存，恢复时
+ *         game.money.loans 优先，缺失时用 twin.loans 补；旧档两者都
+ *         没有时台账为空，符合预期。
+ *     sim: {                     // SIM 状态（可序列化部分）
+ *       day, min, speed, seq, today, lastSettle, logArr, flags, settled,
+ *       queue: [ { id, day, min, kind, label, at, payload } ] // 待执行事件
+ *     }
+ *   })
+ *   不进存档的 SIM 运行时派生量（恢复后重建，不丢业务状态）：
+ *     flows（各门店实时客流在制品，SIM.bind() 重建）、_rng / _weatherCache /
+ *     _dayFactorCache（确定性缓存，下次计算重建）、_custPool / _logPool
+ *     （对象池）、_curveNorm 等常量。另：运行时注册的自定义事件处理函数
+ *     （SIM.handlers 上后加的 kind）不进存档，恢复后这类事件按 SIM.dispatch
+ *     的既有行为记一条「未知事件类型」日志后跳过。
+ *
+ * ---------- 恢复优先级（读档时） ----------
+ *   ① 先把时钟拨到存档天数，再跑一次 twinSaveSync 种子基线：存档里缺失
+ *      的域一律用种子值补齐，不崩溃、不丢其他已恢复的域。
+ *   ② time / money / stores / inventory：直接用 game 克隆整体覆盖
+ *      （含 money.loans 等未来字段，逐键复制）。
+ *   ③ 企业 7 域（employees / approvals / projects / cross / eco / plans /
+ *      depts）：优先用 payload.twin 走 twinSaveRestore（部门增量合并、
+ *      PLANS 原地替换 + dyn 挂回、序号接续）；twin 缺失或损坏时，从
+ *      game 克隆现场拼一份 twin 形对象再走同一恢复函数；两者都没有
+ *      时保留第 ① 步的种子值。
+ *   ③b 经营贷台账：game.money.loans 已在第 ② 步整体覆盖；若旧档
+ *      game.money 里没有 loans 数组，则用 twin 快照显式带的 tw.loans
+ *      补；两者都没有（旧档）时台账为空，符合预期，不凭空造贷款。
+ *   ④ game 克隆里企业域的「新键」兜底：恢复后把 game 各企业域里 live
+ *      state 没有的顶层键（如以后新增的子对象）补写回去，twin 快照
+ *      不知道的新字段也不丢。depts / plans 是 getter 代理的数组，
+ *      不走这条（见 twinSaveRestore 的合并逻辑）。
+ *   ⑤ SIM：reset 后按快照重建（队列逐条经 _heapPush 重建堆序），再
+ *      SIM.bind() 重建 flows 与旗舰店；无 SIM 快照时 reset + bind。
+ *   ⑥ 版本号：format 缺失视为旧档，按同样流程尽力恢复并标 partial；
+ *      format 大于 1（未来版本）同样尽力恢复已知域并标 partial，不拒绝
+ *      整个存档；gameVersion 只是展示用，不参与恢复判定。
+ *
+ * ---------- 保存时机 ----------
+ *   · 启动：twinSaveBoot()——有档恢复，无档/档损坏种子开新局并立即存一份。
+ *   · 自动：twinSaveInstallAuto()——订阅 GAME 'time' 事件，天数变化时存
+ *     一次（分钟变化不存）；再挂 document 的 pagehide 与 visibilitychange
+ *     （切到隐藏时存），不只靠 beforeunload。
+ *   · 手动：twinSaveManual()——保存 + toast 提示（toastMsg 不存在时静默）。
+ *   · 配额：setItem 报 QuotaExceeded 时先轻压（twinSaveCompactPayload，
+ *     false）重试一次，再重压（true）重试一次，仍失败返回 { ok:false,
+ *     quota:true }，不抛错、不丢内存里的活状态。
+ *
+ * ---------- 约束 ----------
+ * 纯 var / function，不用 window.* 全局、不用 import；localStorage 经
+ * twinSaveStorage() 解析（不存在时返回 null，由调用方传 storage 注入，
+ * 测试用内存 storage）；本文件不碰 DOM（除 toastMsg / document 事件
+ * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
+ */
+var TWIN_SAVE_FORMAT = 1;
+var TWIN_GAME_VERSION = 'v1.0';
+var TWIN_SAVE_KEY = 'twin_save_v1';
+
+var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
+var _saveAutoDay = null;   // 自动保存上次存过的游戏天数
+var _saveAutoInstalled = false;
+
+function _saveClone(v) {
+  if (v === undefined || v === null) return v;
+  try { return JSON.parse(JSON.stringify(v)); } catch (e) { return undefined; }
+}
+function _saveIsObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+function _saveNowISO() {
+  try { return new Date().toISOString(); } catch (e) { return ''; }
+}
+function _saveMaxId(list) {
+  var m = 0;
+  (list || []).forEach(function (x) {
+    if (x && Number.isFinite(x.id) && x.id > m) m = x.id;
+  });
+  return m;
+}
+
+/* localStorage 解析：优先全局 localStorage，其次 window.localStorage；
+ * 两者都没有（如 node:vm 测试沙箱）返回 null，调用方须注入 storage。 */
+function twinSaveStorage() {
+  try { if (typeof localStorage !== 'undefined' && localStorage) return localStorage; } catch (e) {}
+  try { if (typeof window !== 'undefined' && window && window.localStorage) return window.localStorage; } catch (e) {}
+  return null;
+}
+
+/* ---------------- SIM 快照 / 恢复 ---------------- */
+/* 只取可序列化字段；flows / 随机数缓存 / 对象池是派生量，恢复时重建。 */
+function _saveSimSnapshot() {
+  if (typeof SIM === 'undefined' || !SIM) return null;
+  var queue = [];
+  (SIM.queue || []).forEach(function (e) {
+    if (!e || typeof e !== 'object' || typeof e.kind !== 'string') return;
+    queue.push({
+      id: e.id, day: e.day, min: e.min, kind: e.kind,
+      label: e.label || e.kind,
+      at: Number.isFinite(e.at) ? e.at : (e.day * 1440 + e.min),
+      payload: _saveClone(e.payload || {})
+    });
+  });
+  return {
+    day: SIM.day, min: SIM.min, speed: SIM.speed, seq: SIM.seq,
+    today: _saveClone(SIM.today || { rev: 0, profit: 0, orders: 0, customers: 0 }),
+    lastSettle: (SIM.lastSettle === undefined || SIM.lastSettle === null) ? null : _saveClone(SIM.lastSettle),
+    logArr: _saveClone(SIM.logArr || []),
+    flags: _saveClone(SIM.flags || {}),
+    settled: _saveClone(SIM.settled || {}),
+    queue: queue
+  };
+}
+
+function _saveRestoreSim(snap) {
+  if (typeof SIM === 'undefined' || !SIM) return { ok: false, reason: 'no SIM' };
+  if (!snap || typeof snap !== 'object') {
+    try { SIM.reset(); SIM.bind(); } catch (e) {}
+    return { ok: false, reason: 'no sim snapshot' };
+  }
+  try { SIM.reset(); } catch (e) {}
+  if (Number.isFinite(snap.day)) SIM.day = snap.day;
+  if (Number.isFinite(snap.min)) SIM.min = snap.min;
+  if (snap.speed === 0 || snap.speed === 1 || snap.speed === 2 || snap.speed === 4) SIM.speed = snap.speed;
+  if (Number.isFinite(snap.seq)) SIM.seq = snap.seq;
+  if (_saveIsObj(snap.today)) SIM.today = _saveClone(snap.today);
+  SIM.lastSettle = (snap.lastSettle === undefined || snap.lastSettle === null) ? null : _saveClone(snap.lastSettle);
+  if (Array.isArray(snap.logArr)) SIM.logArr = _saveClone(snap.logArr);
+  if (_saveIsObj(snap.flags)) SIM.flags = _saveClone(snap.flags);
+  if (_saveIsObj(snap.settled)) SIM.settled = _saveClone(snap.settled);
+  SIM.queue = [];
+  if (Array.isArray(snap.queue)) {
+    snap.queue.forEach(function (e) {
+      if (!e || typeof e !== 'object' || typeof e.kind !== 'string') return;
+      var ev2 = {
+        id: e.id, day: e.day, min: e.min, kind: e.kind,
+        payload: _saveClone(e.payload || {}), label: e.label || e.kind
+      };
+      ev2.at = Number.isFinite(e.at) ? e.at : (ev2.day * 1440 + ev2.min);
+      try { SIM._heapPush(ev2); } catch (err) { SIM.queue.push(ev2); }
+    });
+  }
+  try { SIM.bind(); } catch (e) {}
+  /* bind() 会按 GAME 时钟重设 day/min；快照天数与 GAME 天数本应一致，
+   * 仍以快照为准再写一次，防止两者漂移。 */
+  if (Number.isFinite(snap.day)) SIM.day = snap.day;
+  if (Number.isFinite(snap.min)) SIM.min = snap.min;
+  return { ok: true, events: Array.isArray(snap.queue) ? snap.queue.length : 0 };
+}
+
+/* ---------------- 构建存档 ---------------- */
+/* 保存前先调 twinSaveSync：① 种子跑过（幂等，缺失才补）；② 产出企业
+ * 7 域快照进 payload.twin。game 全量克隆整体序列化，不做白名单。 */
+function twinSaveBuildPayload() {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+  var day = GAME.state.time.day;
+  var tw = null;
+  if (typeof twinSaveSync === 'function') {
+    try { tw = twinSaveSync({ day: day }); } catch (e) { tw = null; }
+  }
+  /* 经营贷台账显式附在 twin 快照上（见文件头）：twinSaveSync 不存资金
+   * 字段，game 克隆里虽有 loans，但只读 twin 快照的恢复路径会丢台账。 */
+  if (tw && GAME.state.money) {
+    try { tw.loans = _saveClone(GAME.state.money.loans || []); } catch (e) { tw.loans = []; }
+  }
+  var game = null;
+  try { game = JSON.parse(JSON.stringify(GAME.state)); } catch (e) { return null; }
+  if (!game || typeof game !== 'object') return null;
+  return {
+    format: TWIN_SAVE_FORMAT,
+    gameVersion: TWIN_GAME_VERSION,
+    savedAt: _saveNowISO(),
+    savedDay: day,
+    game: game,
+    twin: tw,
+    sim: _saveSimSnapshot()
+  };
+}
+
+function twinSavePayloadBytes(payload) {
+  if (!payload) return -1;
+  try { return JSON.stringify(payload).length; } catch (e) { return -1; }
+}
+
+/* 配额压缩：复用 twinsave.js 的裁剪规则（只裁可再生字段）。
+ * twin 副本直接调 twinSaveCompact；game 全量副本用「引用同一数组的
+ * twin 形视图」调同一函数，原地裁剪，不复制第二份规则。 */
+function twinSaveCompactPayload(payload, aggressive) {
+  if (!payload || typeof payload !== 'object') return { ok: false, applied: [], before: -1, after: -1, reason: 'no payload' };
+  var before = twinSavePayloadBytes(payload);
+  var applied = [];
+  if (typeof twinSaveCompact === 'function') {
+    if (payload.twin && typeof payload.twin === 'object') {
+      try {
+        var c1 = twinSaveCompact({ twin: payload.twin }, aggressive);
+        if (c1 && c1.ok) applied = applied.concat(c1.applied);
+      } catch (e) {}
+    }
+    if (payload.game && typeof payload.game === 'object') {
+      try {
+        var view = {
+          employees: payload.game.employees,
+          approvals: (payload.game.approvals && payload.game.approvals.list) || [],
+          eco: payload.game.eco
+        };
+        var c2 = twinSaveCompact({ twin: view }, aggressive);
+        if (c2 && c2.ok) applied = applied.concat(c2.applied);
+      } catch (e) {}
+    }
+  }
+  return { ok: true, applied: applied, before: before, after: twinSavePayloadBytes(payload) };
+}
+
+/* ---------------- 写盘 / 读盘 ---------------- */
+function _saveWriteOne(storage, json) {
+  try {
+    storage.setItem(TWIN_SAVE_KEY, json);
+    return { ok: true };
+  } catch (e) {
+    var name = (e && e.name) || '';
+    var msg = (e && e.message) || '';
+    if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        e === 22 || e.code === 22 || msg.indexOf('quota') !== -1 || msg.indexOf('Quota') !== -1) {
+      return { ok: false, quota: true, reason: 'quota' };
+    }
+    return { ok: false, quota: false, reason: 'write failed: ' + msg };
+  }
+}
+
+function twinSaveNow(storage) {
+  var payload = twinSaveBuildPayload();
+  if (!payload) return { ok: false, reason: 'build failed' };
+  var st = storage || twinSaveStorage();
+  if (!st) return { ok: false, reason: 'no storage' };
+  var json = null;
+  try { json = JSON.stringify(payload); } catch (e) { return { ok: false, reason: 'stringify failed' }; }
+  var r = _saveWriteOne(st, json);
+  var compacted = false;
+  if (!r.ok && r.quota) {
+    twinSaveCompactPayload(payload, false);
+    compacted = true;
+    try { json = JSON.stringify(payload); } catch (e) { return { ok: false, quota: true, reason: 'stringify failed' }; }
+    r = _saveWriteOne(st, json);
+  }
+  if (!r.ok && r.quota) {
+    twinSaveCompactPayload(payload, true);
+    try { json = JSON.stringify(payload); } catch (e) { return { ok: false, quota: true, reason: 'stringify failed' }; }
+    r = _saveWriteOne(st, json);
+  }
+  if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed', compacted: compacted };
+  _saveLast = { format: payload.format, gameVersion: payload.gameVersion, savedAt: payload.savedAt, savedDay: payload.savedDay, bytes: json.length };
+  return { ok: true, bytes: json.length, savedAt: payload.savedAt, day: payload.savedDay, format: payload.format, gameVersion: payload.gameVersion, compacted: compacted };
+}
+
+function twinSaveParse(raw) {
+  if (!raw || typeof raw !== 'string') return { ok: false, reason: 'empty' };
+  var p = null;
+  try { p = JSON.parse(raw); } catch (e) { return { ok: false, reason: 'bad json' }; }
+  if (!p || typeof p !== 'object') return { ok: false, reason: 'bad shape' };
+  return { ok: true, payload: p };
+}
+
+function twinSaveLoad(storage) {
+  var st = storage || twinSaveStorage();
+  if (!st) return { ok: false, reason: 'no storage' };
+  var raw = null;
+  try { raw = st.getItem(TWIN_SAVE_KEY); } catch (e) { return { ok: false, reason: 'read failed' }; }
+  if (!raw) return { ok: false, reason: 'no save' };
+  var r = twinSaveParse(raw);
+  if (!r.ok) return r;
+  return { ok: true, payload: r.payload, bytes: raw.length };
+}
+
+function twinSaveLastInfo() {
+  if (!_saveLast) return null;
+  return { format: _saveLast.format, gameVersion: _saveLast.gameVersion, savedAt: _saveLast.savedAt, savedDay: _saveLast.savedDay, bytes: _saveLast.bytes };
+}
+
+/* ---------------- 恢复 ---------------- */
+/* 从 game 克隆现场拼 twin 形对象（payload.twin 缺失/损坏时的回退）：
+ * 每个域缺失时用活状态（第 ① 步已种子过的 GAME.state）补齐，绝不拿
+ * 空数组去覆盖种子值。序号取现存最大 id，避免与旧编号撞号。 */
+function _saveTwinFromGame(game) {
+  var live = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : {};
+  var g = game || {};
+  var emps = _saveIsObj(g.employees) ? g.employees : {};
+  var appr = _saveIsObj(g.approvals) ? g.approvals : {};
+  var liveEmps = live.employees || {};
+  var liveAppr = live.approvals || {};
+  var empList = (Array.isArray(emps.list) && emps.list.length) ? emps.list : (liveEmps.list || []);
+  var apprList = (Array.isArray(appr.list) && appr.list.length) ? appr.list : (liveAppr.list || []);
+  var projList = (g.projects && Array.isArray(g.projects.list) && g.projects.list.length)
+    ? g.projects.list : ((live.projects && live.projects.list) || []);
+  var cross = _saveIsObj(g.cross) ? g.cross : (live.cross || {});
+  var eco = _saveIsObj(g.eco) ? g.eco : (live.eco || { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 });
+  var plans = Array.isArray(g.plans) ? g.plans : (live.plans || []);
+  var deptList = (g.depts && Array.isArray(g.depts.list) && g.depts.list.length)
+    ? g.depts.list : ((live.depts && live.depts.list) || []);
+  var tw = {
+    v: 1,
+    seededDay: (g.time && Number.isFinite(g.time.day)) ? g.time.day : 214,
+    employees: { list: empList, flows: Array.isArray(emps.flows) ? emps.flows : (liveEmps.flows || []) },
+    approvals: apprList,
+    held: _saveIsObj(appr.held) ? appr.held : (liveAppr.held || {}),
+    projects: projList,
+    cross: {
+      proj: Array.isArray(cross.proj) ? cross.proj : [],
+      meet: Array.isArray(cross.meet) ? cross.meet : [],
+      reg: Array.isArray(cross.reg) ? cross.reg : [],
+      arch: Array.isArray(cross.arch) ? cross.arch : [],
+      task: Array.isArray(cross.task) ? cross.task : [],
+      warn: Array.isArray(cross.warn) ? cross.warn : []
+    },
+    eco: eco,
+    plans: plans,
+    loans: (g.money && Array.isArray(g.money.loans)) ? g.money.loans : ((live.money && live.money.loans) || []),
+    depts: deptList.map(function (d) {
+      return { id: d.id, hc: d.hc, cap: d.cap || d.hc, budget: d.budget, used: d.used, lead: d.lead };
+    }),
+    seq: {
+      emp: _saveMaxId(empList),
+      appr: _saveMaxId(apprList),
+      proj: _saveMaxId(projList),
+      plan: _saveMaxId(plans)
+    }
+  };
+  return tw;
+}
+
+/* 把 src 的全部键逐键写进 target（深拷贝，与存档脱钩）。
+ * time / money / stores / inventory 用它整体覆盖：money.loans 等
+ * 未来字段自动进来；depts / plans 不走这里（getter 代理数组，
+ * 由 twin 恢复函数合并）。 */
+function _saveApplyScalar(target, src) {
+  if (!target || !_saveIsObj(src)) return;
+  Object.keys(src).forEach(function (k) { target[k] = _saveClone(src[k]); });
+}
+
+/* game 克隆里企业域的「新键」兜底：twin 快照不知道的顶层键
+ * （以后新增的子对象）补写进活状态，已有键不动。 */
+function _saveOverlayNewKeys(liveObj, savedObj) {
+  if (!liveObj || !_saveIsObj(savedObj)) return;
+  Object.keys(savedObj).forEach(function (k) {
+    if (!(k in liveObj)) liveObj[k] = _saveClone(savedObj[k]);
+  });
+}
+
+function twinSaveRestorePayload(payload) {
+  if (!payload || typeof payload !== 'object') return { ok: false, seeded: false, reason: 'no payload' };
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return { ok: false, seeded: false, reason: 'no GAME' };
+  var g = _saveIsObj(payload.game) ? payload.game : null;
+  var savedDay = (g && g.time && Number.isFinite(g.time.day)) ? g.time.day : 214;
+  var partial = false;
+  if (payload.format !== undefined && payload.format !== TWIN_SAVE_FORMAT) partial = true;
+  if (!g) partial = true;
+  /* ① 时钟先拨到存档天数，再种子基线：缺失域用种子值补齐。 */
+  try { GAME.state.time.day = savedDay; } catch (e) {}
+  if (typeof twinSaveSync === 'function') {
+    try { twinSaveSync({ day: savedDay }); } catch (e) {}
+  }
+  /* ② time / money / stores / inventory：整体覆盖（含未来字段）。 */
+  if (g) {
+    if (g.time) _saveApplyScalar(GAME.state.time, g.time);
+    if (g.money) _saveApplyScalar(GAME.state.money, g.money);
+    if (g.stores) _saveApplyScalar(GAME.state.stores, g.stores);
+    if (g.inventory) _saveApplyScalar(GAME.state.inventory, g.inventory);
+  }
+  /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
+  var tw = _saveIsObj(payload.twin) ? payload.twin : null;
+  var twinOk = false;
+  if (tw && typeof _twTwinValid === 'function') {
+    try { twinOk = _twTwinValid(tw); } catch (e) { twinOk = false; }
+  } else if (tw) {
+    twinOk = true;
+  }
+  if (!twinOk) {
+    tw = _saveTwinFromGame(g);
+    partial = true;
+  }
+  var r = { ok: true, seeded: false, reason: 'restored from twin snapshot' };
+  if (typeof twinSaveRestore === 'function') {
+    try {
+      r = twinSaveRestore({ day: savedDay, twin: tw });
+    } catch (e) {
+      r = { ok: false, seeded: false, reason: 'twin restore threw' };
+    }
+    if (!r.ok) return r;
+  } else {
+    /* twinsave.js 未加载的兜底：企业域直接经代理写回，PLANS 原地替换，
+     * 部门增量合并；dyn 挂回只在 _twRestorePlanDyn 可用时做。 */
+    try {
+      if (typeof EMP !== 'undefined') EMP = _saveClone(tw.employees.list);
+      if (typeof XFLOWS !== 'undefined') XFLOWS = _saveClone(tw.employees.flows || []);
+      if (typeof APPR !== 'undefined') APPR = _saveClone(tw.approvals);
+      if (typeof BUDGET_HELD !== 'undefined') BUDGET_HELD = _saveClone(tw.held);
+      if (typeof XPROJ2 !== 'undefined') XPROJ2 = _saveClone(tw.projects);
+      if (typeof XPROJ !== 'undefined') XPROJ = _saveClone(tw.cross.proj);
+      if (typeof XMEET !== 'undefined') XMEET = _saveClone(tw.cross.meet);
+      if (typeof XREG !== 'undefined') XREG = _saveClone(tw.cross.reg);
+      if (typeof XARCH !== 'undefined') XARCH = _saveClone(tw.cross.arch);
+      if (typeof XTASK !== 'undefined') XTASK = _saveClone(tw.cross.task);
+      if (typeof XWARN !== 'undefined') XWARN = _saveClone(tw.cross.warn);
+      if (typeof LIFE !== 'undefined') LIFE = _saveClone(tw.eco);
+      if (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) {
+        var pls = _saveClone(tw.plans);
+        PLANS.length = 0;
+        pls.forEach(function (p) { PLANS.push(p); });
+        if (typeof _twRestorePlanDyn === 'function') { try { _twRestorePlanDyn(PLANS); } catch (e) {} }
+      }
+      if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) {
+        tw.depts.forEach(function (sd) {
+          var d = null;
+          for (var i = 0; i < DEPTS.length; i++) { if (DEPTS[i].id === sd.id) { d = DEPTS[i]; break; } }
+          if (!d) return;
+          if (Number.isFinite(sd.hc)) d.hc = sd.hc;
+          if (Number.isFinite(sd.cap)) d.cap = sd.cap;
+          if (Number.isFinite(sd.budget)) d.budget = sd.budget;
+          if (Number.isFinite(sd.used)) d.used = sd.used;
+          if (typeof sd.lead === 'string') d.lead = sd.lead;
+          d._x = null;
+        });
+      }
+    } catch (e) {
+      return { ok: false, seeded: false, reason: 'direct enterprise restore threw' };
+    }
+  }
+  /* ③b 经营贷台账：game.money.loans 已在第 ② 步整体覆盖；若旧档
+   * game.money 里没有 loans 数组，则用 twin 快照显式带的 tw.loans 补；
+   * 两者都没有（旧档）时台账为空，符合预期，不凭空造一笔贷款。 */
+  var gameLoans = (g && g.money && Array.isArray(g.money.loans)) ? g.money.loans : null;
+  if (!gameLoans && Array.isArray(tw.loans)) {
+    try { GAME.state.money.loans = _saveClone(tw.loans); } catch (e) {}
+  }
+  /* ④ 新键兜底：game 克隆里 twin 不知道的企业域顶层键补写回去。 */
+  if (g) {
+    _saveOverlayNewKeys(GAME.state.employees, g.employees);
+    _saveOverlayNewKeys(GAME.state.approvals, g.approvals);
+    _saveOverlayNewKeys(GAME.state.projects, g.projects);
+    _saveOverlayNewKeys(GAME.state.cross, g.cross);
+    _saveOverlayNewKeys(GAME.state.eco, g.eco);
+  }
+  /* ⑤ SIM。 */
+  var simR = _saveRestoreSim(payload.sim);
+  return {
+    ok: true, seeded: !!r.seeded, partial: partial,
+    format: payload.format, gameVersion: payload.gameVersion,
+    savedDay: savedDay, reason: r.reason || undefined, sim: simR
+  };
+}
+
+/* ---------------- 启动 / 自动保存 / 手动保存 ---------------- */
+/* 启动：有档恢复，无档或档损坏则种子开新局并立即存一份。
+ * 返回 { ok, restored, seeded, reason?, savedDay, format, gameVersion }。 */
+function twinSaveBoot(storage) {
+  var loaded = twinSaveLoad(storage);
+  if (loaded.ok) {
+    var r = twinSaveRestorePayload(loaded.payload);
+    if (r.ok) {
+      _saveLast = {
+        format: loaded.payload.format, gameVersion: loaded.payload.gameVersion,
+        savedAt: loaded.payload.savedAt, savedDay: loaded.payload.savedDay, bytes: loaded.bytes || -1
+      };
+      try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
+      return { ok: true, restored: true, seeded: !!r.seeded, partial: !!r.partial, savedDay: r.savedDay, format: r.format, gameVersion: r.gameVersion, sim: r.sim };
+    }
+    return twinSaveBootFresh(storage, 'restore failed: ' + (r.reason || ''));
+  }
+  return twinSaveBootFresh(storage, loaded.reason || 'no save');
+}
+
+function twinSaveBootFresh(storage, reason) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return { ok: false, restored: false, seeded: false, reason: 'no GAME' };
+  var day = GAME.state.time.day;
+  if (typeof twinSaveSync === 'function') {
+    try { twinSaveSync({ day: day }); } catch (e) {}
+  }
+  if (typeof SIM !== 'undefined' && SIM) {
+    try { SIM.reset(); SIM.bind(); } catch (e) {}
+  }
+  try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
+  var w = twinSaveNow(storage);
+  return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };
+}
+
+/* 自动保存：① 订阅 GAME 'time' 事件，天数变化时存一次（分钟变化不存）；
+ * ② document 的 pagehide 与 visibilitychange（切隐藏时存），不只靠
+ * beforeunload。重复安装只订阅一次 GAME 事件。 */
+function twinSaveInstallAuto(storage) {
+  var st = storage || twinSaveStorage();
+  if (typeof GAME !== 'undefined' && GAME && GAME.on && !_saveAutoInstalled) {
+    _saveAutoInstalled = true;
+    try { _saveAutoDay = GAME.state.time.day; } catch (e) { _saveAutoDay = null; }
+    GAME.on('time', function () {
+      var d = null;
+      try { d = GAME.state.time.day; } catch (e) { return; }
+      if (_saveAutoDay === null) { _saveAutoDay = d; return; }
+      if (d !== _saveAutoDay) { _saveAutoDay = d; twinSaveNow(st); }
+    });
+  }
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    try {
+      document.addEventListener('pagehide', function () { twinSaveNow(st); });
+      document.addEventListener('visibilitychange', function () {
+        var hidden = false;
+        try { hidden = document.hidden === true || document.visibilityState === 'hidden'; } catch (e) {}
+        if (hidden) twinSaveNow(st);
+      });
+    } catch (e) {}
+  }
+  return { ok: true, installed: _saveAutoInstalled };
+}
+
+/* 手动保存：保存 + toast 提示（无 toastMsg 时静默成功）。 */
+function twinSaveManual(storage) {
+  var r = twinSaveNow(storage);
+  if (typeof toastMsg === 'function') {
+    try {
+      if (r.ok) toastMsg('✔ 进度已保存：第 ' + r.day + ' 天 · v1.0');
+      else toastMsg('保存失败：' + (r.reason || '未知原因'));
+    } catch (e) {}
+  }
+  return r;
+}
