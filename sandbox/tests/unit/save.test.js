@@ -2,7 +2,7 @@
  * 用 harness 的 vm 沙箱加载 sandbox 模块源码，plain var、不用 window.* 全局；
  * localStorage 用内存 storage 注入（Node 侧对象经 put 进沙箱，或跨上下文
  * 用 JSON 字符串 + 沙箱内桩 storage 传递，避免跨 realm 对象问题）。
- * 开局固定值：68 家店、188 员工、13 部门、现金 ¥265,700、第 214 天。 */
+ * 开局固定值：68 家店、203 员工、14 部门、现金 ¥265,700、第 214 天。 */
 import { test, expect } from 'vitest';
 import fc from 'fast-check';
 import { createGame, ev, put } from './harness.js';
@@ -108,10 +108,10 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
   expect(ev(g, 'GAME.state.stores.total')).toBe(68);
   expect(ev(g, 'GAME.state.stores.gz')).toBe(8);
-  expect(ev(g, 'EMP.length')).toBe(188);
-  expect(ev(g, 'APPR.length')).toBe(38);
+  expect(ev(g, 'EMP.length')).toBe(203);
+  expect(ev(g, 'APPR.length')).toBe(40);
   expect(ev(g, 'XPROJ2.length')).toBe(6);
-  expect(ev(g, 'DEPTS.length')).toBe(13);
+  expect(ev(g, 'DEPTS.length')).toBe(14);
   expect(ev(g, 'GAME.state.money.loan')).toBe(1800000);
   const raw = st._map['twin_save_v1'];
   expect(typeof raw).toBe('string');
@@ -124,7 +124,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(p.game.money.cash).toBe(265700);
   expect(p.game.time.day).toBe(214);
   expect(p.game.stores.total).toBe(68);
-  expect(p.twin.employees.list.length).toBe(188);
+  expect(p.twin.employees.list.length).toBe(203);
   expect(p.sim.day).toBe(214);
   // 11 个域整体进存档
   ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
@@ -166,17 +166,17 @@ test('保存→恢复：现金/天数/门店数/员工数/审批与项目状态�
   expect(ev(b, 'GAME.state.time.day')).toBe(219);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
   expect(ev(b, 'GAME.state.stores.gz')).toBe(8);
-  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'EMP.length')).toBe(203);
   expect(ev(b, 'EMP[0].salary')).toBe(ev(a, '__sal'));
   expect(ev(b, 'APPR[0].status')).toBe('已批准');
-  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'APPR.length')).toBe(40);
   expect(ev(b, 'XPROJ2[0].tasks[0].pr')).toBe(60);
   expect(ev(b, 'XPROJ2.length')).toBe(6);
   expect(ev(b, 'PLANS.length')).toBe(1);
   expect(ev(b, 'PLANS[0].city')).toBe('广州');
   expect(ev(b, 'PLANS[0].cur')).toBe(ev(a, '__planCur'));
   // 序号接续：新审批编号不与旧的撞号
-  expect(ev(b, `newAppr('付款申请', '运营管理中心', '王磊', 1000, '测试', '测试').id`)).toBe(39);
+  expect(ev(b, `newAppr('付款申请', '运营管理中心', '王磊', 1000, '测试', '测试').id`)).toBe(41);
 });
 
 test('缺字段旧档：删 twin/sim/cross/eco/employees 后读入，缺失域种子补齐、其他域不丢', () => {
@@ -202,8 +202,8 @@ test('缺字段旧档：删 twin/sim/cross/eco/employees 后读入，缺失域�
   expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 12345);
   expect(ev(b, 'GAME.state.time.day')).toBe(216);
   expect(ev(b, 'GAME.state.stores.total')).toBe(68);
-  expect(ev(b, 'EMP.length')).toBe(188); // 种子补齐
-  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'EMP.length')).toBe(203); // 种子补齐
+  expect(ev(b, 'APPR.length')).toBe(40);
   expect(ev(b, 'XPROJ2.length')).toBe(6);
   expect(ev(b, 'LIFE.feed.length')).toBe(0); // 种子生态
   expect(ev(b, 'SIM.day')).toBe(216); // 无 SIM 快照时按 GAME 时钟重建
@@ -225,7 +225,7 @@ test('版本号不符：format=99 仍尽力恢复已知域并标 partial', () =>
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.partial')).toBe(true);
   expect(ev(b, 'GAME.state.money.cash')).toBe(265700 + 7777);
-  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'EMP.length')).toBe(203);
 });
 
 test('损坏存档：非法 JSON 与空档都种子开新局，不抛错', () => {
@@ -234,7 +234,7 @@ test('损坏存档：非法 JSON 与空档都种子开新局，不抛错', () =>
   expect(ev(g1, '__r.ok')).toBe(true);
   expect(ev(g1, '__r.restored')).toBe(false);
   expect(ev(g1, '__r.seeded')).toBe(true);
-  expect(ev(g1, 'EMP.length')).toBe(188);
+  expect(ev(g1, 'EMP.length')).toBe(203);
   expect(ev(g1, 'GAME.state.money.cash')).toBe(265700);
   const g2 = freshGame();
   const st = memStorage();
@@ -424,7 +424,7 @@ test('配额：始终写满则返回 ok:false quota:true，不抛错，内存状
   ev(g, `twinSaveBoot(__st); globalThis.__w = twinSaveNow(__st);`);
   expect(ev(g, '__w.ok')).toBe(false);
   expect(ev(g, '__w.quota')).toBe(true);
-  expect(ev(g, 'EMP.length')).toBe(188);
+  expect(ev(g, 'EMP.length')).toBe(203);
   expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
 });
 
@@ -445,9 +445,9 @@ test('压缩后恢复仍可用：业务状态不少，可再生字段按级裁�
   expect(ev(a, '__c.after')).toBeLessThan(ev(a, '__c.before'));
   const b = freshGameWithRaw(st._map['twin_save_v1']);
   ev(b, `twinSaveBoot(__st);`);
-  expect(ev(b, 'EMP.length')).toBe(188);
+  expect(ev(b, 'EMP.length')).toBe(203);
   expect(ev(b, 'EMP[0].salary')).toBe(99999);
-  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'APPR.length')).toBe(40);
   expect(ev(b, 'LIFE.feed.length')).toBeLessThanOrEqual(5);
 });
 
@@ -468,8 +468,8 @@ test('twin 缺失时从 game 现场拼 twin 恢复，扩张 dyn 挂回', () => {
   expect(ev(b, 'PLANS.length')).toBe(1);
   expect(ev(b, 'typeof PLANS[0].stages[2].dyn')).toBe('function');
   expect(ev(b, 'PLANS[0].stages[2].dyn(10)')).toBe(5);
-  expect(ev(b, 'EMP.length')).toBe(188);
-  expect(ev(b, 'APPR.length')).toBe(38);
+  expect(ev(b, 'EMP.length')).toBe(203);
+  expect(ev(b, 'APPR.length')).toBe(40);
 });
 
 test('体积：种子存档远小于 localStorage 5MB', () => {
@@ -506,6 +506,6 @@ test('属性测试：任意天数/现金/贷款数组保存→恢复一致', () 
       return ev(b, 'GAME.state.time.day') === day &&
         ev(b, 'GAME.state.money.cash') === cash &&
         ev(b, 'JSON.stringify(GAME.state.money.loans)') === JSON.stringify(loans) &&
-        ev(b, 'EMP.length') === 188 && ev(b, 'APPR.length') === 38;
+        ev(b, 'EMP.length') === 203 && ev(b, 'APPR.length') === 40;
     }), { numRuns: 8 });
 });

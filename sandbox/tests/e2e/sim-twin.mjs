@@ -60,7 +60,7 @@ try {
   check('SIM 已加载并绑定旗舰店', wiring.hasSIM && wiring.flagship !== null, 'flagshipId=' + wiring.flagship);
   check('SIM.data 读 GAME：时间/资金与全局量一致', wiring.dayEq && wiring.minEq && wiring.cashEq, JSON.stringify({ dayEq: wiring.dayEq, minEq: wiring.minEq, cashEq: wiring.cashEq }));
   check('SIM.data.stores() 就是 GAME.state.stores.list', wiring.storesIsGame && wiring.storesLen === 8, 'len=' + wiring.storesLen);
-  check('SIM.data 读到 13 部门 / 188 员工 / 库存 / 订单', wiring.deptsLen === 13 && wiring.empsLen === 188 && wiring.invLen === 10 && wiring.posLen === 5, JSON.stringify({ depts: wiring.deptsLen, emps: wiring.empsLen, inv: wiring.invLen, pos: wiring.posLen }));
+  check('SIM.data 读到 14 部门 / 203 员工 / 库存 / 订单', wiring.deptsLen === 14 && wiring.empsLen === 203 && wiring.invLen === 10 && wiring.posLen === 5, JSON.stringify({ depts: wiring.deptsLen, emps: wiring.empsLen, inv: wiring.invLen, pos: wiring.posLen })); // 第 ④ 步：新增配送管理中心（16 人），13/188 → 14/203
   check('SIM.data.eff 走 GAME.sel.deptEff', wiring.effFn);
   check('开场补跑：今日客流/营收已从真实流量累计', wiring.todayOrders > 0 && wiring.todayRev > 0, 'orders=' + wiring.todayOrders + ' rev=' + wiring.todayRev);
 
@@ -71,7 +71,10 @@ try {
   check('时钟在 SIM 驱动下推进（1× ≈ 1 游戏分钟/秒）', t1.gMin > t0.gMin && t1.simMin === t1.gMin && t1.simDay === t1.day, `${t0.gMin}→${t1.gMin}`);
 
   // --- 底栏读 SIM.today / SIM.lastSettle ---
-  const bottom = await page.evaluate(() => ({
+  // 先强制 refreshBottom() 再读：底栏每 2 秒才刷新一次，直接读 DOM 会拿到旧值，与实时 SIM.today 对不上（竞态，非游戏 bug）。
+  const bottom = await page.evaluate(() => {
+    if (typeof refreshBottom === 'function') refreshBottom();
+    return {
     rev: document.querySelector('#bkRev').textContent,
     ord: document.querySelector('#bkOrd').textContent,
     ordUnit: document.querySelector('#bkOrd').nextElementSibling.textContent,
@@ -80,7 +83,8 @@ try {
     expectRev: fmt(SIM.today.rev),
     expectOrd: SIM.today.orders.toLocaleString('zh-CN'),
     expectFlow: SIM.today.customers.toLocaleString('zh-CN'),
-  }));
+    };
+  });
   check('底栏今日营收 = SIM.today.rev', bottom.rev === bottom.expectRev, bottom.rev + ' vs ' + bottom.expectRev);
   check('底栏订单/客流为真实计数（单/人，非旧假数）', bottom.ord === bottom.expectOrd && bottom.ordUnit.trim() === '单' && bottom.flow === bottom.expectFlow && bottom.flowUnit.trim() === '人', JSON.stringify({ ord: bottom.ord, ordUnit: bottom.ordUnit, flow: bottom.flow }));
 
@@ -93,18 +97,27 @@ try {
   check('验收 1：SIM.tick(60) 零报错且 SIM.day 与 gDay 一致', tick60.day === tick60.simDay, JSON.stringify(tick60));
 
   // --- 验收 2/3/5：快进一天，结算落地 ---
-  const day0 = await page.evaluate(() => ({ cash: GAME_CASH, day: gDay, rev0: BIZ.storesX[0].revenue }));
+  // 配送现金监听：第 ② 步起签收/退款在日内直接走 GAME.mut.money（why 含“配送”），
+  // 不进 SIM.settleDay 的 profit；对账须把这部分现金单独累计，否则现金变化恒比 profit 多一笔配送净额。
+  const day0 = await page.evaluate(() => {
+    window.__delivCash = 0;
+    window.__delivCashH = (e) => { if (e && typeof e.why === 'string' && e.why.indexOf('配送') >= 0) window.__delivCash += (e.type === 'earn' ? e.amount : e.type === 'spend' ? -e.amount : 0); }; // 含「配送」即算：第三方配送费的 why 是「第三方配送费：…」，前缀不是「配送」，前缀匹配会漏记
+    if (typeof GAME !== 'undefined' && GAME.on) GAME.on('money', window.__delivCashH);
+    return { cash: GAME_CASH, day: gDay, rev0: BIZ.storesX[0].revenue };
+  });
   const settle = await page.evaluate(() => {
     SIM.tick(1440);
+    const delivCash = window.__delivCash || 0;
+    if (typeof GAME !== 'undefined' && GAME.off && window.__delivCashH) { try { GAME.off('money', window.__delivCashH); } catch (e) {} }
     return {
-      day: gDay, cash: GAME_CASH,
+      day: gDay, cash: GAME_CASH, delivCash,
       ls: SIM.lastSettle ? { day: SIM.lastSettle.day, rev: SIM.lastSettle.rev, profit: SIM.lastSettle.profit, orders: SIM.lastSettle.orders } : null,
       s0: { rev: BIZ.storesX[0].revenue, todayRev: BIZ.storesX[0].todayRev, profit: BIZ.storesX[0].profit },
       diagTask: XTASK.some(t => (t.name || '').includes('门店经营诊断')),
       qingcaiAppr: APPR.some(a => a.type === '采购申请' && (a.title || '').includes('青菜')),
     };
   });
-  check('验收 2：午夜结算后现金变化 = lastSettle.profit', settle.ls && settle.cash - day0.cash === settle.ls.profit, `cash ${day0.cash}→${settle.cash} profit=${settle.ls && settle.ls.profit}`);
+  check('验收 2：午夜结算后现金变化 = lastSettle.profit + 当日配送净现金', settle.ls && settle.cash - day0.cash === settle.ls.profit + settle.delivCash, `cash ${day0.cash}→${settle.cash} profit=${settle.ls && settle.ls.profit} delivCash=${settle.delivCash}`);
   const lastDayOk = await page.evaluate(() => LIFE.lastDay === gDay);
   check('验收 1（续）：越过午夜后 LIFE.lastDay 与 gDay 一致', lastDayOk);
   check('验收 2：lastSettle 为刚结束的一天且营收 > 0', settle.ls && settle.ls.day === day0.day && settle.ls.rev > 0 && settle.ls.orders > 0, JSON.stringify(settle.ls));
@@ -113,7 +126,8 @@ try {
   check('验收 5：青菜库存 1.5 天 → 次日出现真实采购申请', settle.qingcaiAppr);
 
   // --- 培训按钮：排 training-done 事件，3 天后能力 +2 ---
-  await page.evaluate(() => document.querySelectorAll('#rail button')[5].click()); // 人才管理
+  // 按文字点导航，不按序号：第 ② 步在左栏插入「配送」后，「人才管理」序号已从 5 变为 6。
+  await page.evaluate(() => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes('人才管理')); if (b) b.click(); });
   await page.waitForTimeout(1200);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('#sheetTabs button')].find(x => x.textContent.trim() === '企业生态');

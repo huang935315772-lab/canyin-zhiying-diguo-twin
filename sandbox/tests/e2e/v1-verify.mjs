@@ -61,8 +61,8 @@ try {
   check('刷新读档：员工数一致', B.emps === A.emps, `${A.emps} -> ${B.emps}`);
   check('刷新读档：贷款总额一致', B.loan === A.loan, `${A.loan} -> ${B.loan}`);
 
-  // 设置页截图（v1.0 + 保存入口）
-  await page.evaluate(() => document.querySelectorAll('#rail button')[8].click());
+  // 设置页截图（v1.0 + 保存入口）：按文字点导航，不按序号——第 ② 步插入「配送」后「系统设置」序号已从 8 变为 9。
+  await page.evaluate(() => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes('系统设置')); if (b) b.click(); });
   await page.waitForTimeout(1500);
   const settingsText = await page.evaluate(() => document.querySelector('#sheetBody').innerText);
   check('设置页显示 v1.0', settingsText.includes('v1.0'));
@@ -74,7 +74,8 @@ try {
 
   // ---- 贷款：立项 -> 走到财务审核阻塞 -> 点贷款按钮 -> 计息 -> 点还款按钮 ----
   await page.evaluate(() => { if (typeof setSpeed === 'function') setSpeed(0); }); // 暂停，防结算漂移
-  await page.evaluate(() => document.querySelectorAll('#rail button')[7].click());
+  // 按文字点导航：「城市发展」序号已从 7 变为 8（第 ② 步插入「配送」）。
+  await page.evaluate(() => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes('城市发展')); if (b) b.click(); });
   await page.waitForTimeout(1500);
   await page.evaluate(() => { const t = [...document.querySelectorAll('#sheetTabs button')].find(b => b.textContent.includes('开店管线')); if (t) t.click(); });
   await page.waitForTimeout(1200);
@@ -103,13 +104,20 @@ try {
   await page.screenshot({ path: '../ui-framework/desktop-shots/88-twin-loan385.png', timeout: 60000 });
   console.log('[v1] 截图 88-twin-loan385.png');
   // 过 1 天：顶栏 ⏭ 快进一天（SIM 日边界计息 + 当日结算）
+  // 先挂配送现金监听：这一天里签收/退款的配送净现金也进现金，利息对账须扣掉它（同 sim-twin 验收 2）。
+  await page.evaluate(() => {
+    window.__delivCash = 0;
+    window.__delivCashH = (e) => { if (e && typeof e.why === 'string' && e.why.indexOf('配送') >= 0) window.__delivCash += (e.type === 'earn' ? e.amount : e.type === 'spend' ? -e.amount : 0); }; // 含「配送」即算：第三方配送费的 why 是「第三方配送费：…」，前缀不是「配送」，前缀匹配会漏记
+    if (typeof GAME !== 'undefined' && GAME.on) GAME.on('money', window.__delivCashH);
+  });
   await page.evaluate(() => document.querySelector('#btnStep').click()); // 顶栏 ⏭ 快进一天（内部先把速度提到 1 再 SIM.tick(1440)）
   await page.waitForTimeout(800);
   const afterDay = await state();
   const settleProfit = await page.evaluate(() => (SIM.lastSettle ? SIM.lastSettle.profit : 0));
+  const delivCash = await page.evaluate(() => { const v = window.__delivCash || 0; if (typeof GAME !== 'undefined' && GAME.off && window.__delivCashH) { try { GAME.off('money', window.__delivCashH); } catch (e) {} } return v; });
   const interest = Math.round(borrow * 0.0385 / 365);
-  check('过 1 天：利息 = 现金变化 - 当日结算利润', (afterBorrow.cash + settleProfit - afterDay.cash) === interest,
-    `现金 ${afterBorrow.cash} -> ${afterDay.cash}，结算利润 ${settleProfit}，利息 ${interest}`);
+  check('过 1 天：利息 = 现金变化 - 当日结算利润 - 当日配送净现金', (afterBorrow.cash + settleProfit + delivCash - afterDay.cash) === interest,
+    `现金 ${afterBorrow.cash} -> ${afterDay.cash}，结算利润 ${settleProfit}，配送净现金 ${delivCash}，利息 ${interest}`);
   check('过 1 天：台账余额不变', afterDay.opBal === borrow, `台账 ${afterDay.opBal}`);
   await page.evaluate(() => document.querySelector('[data-act="repayOp385"]').click());
   await page.waitForTimeout(800);

@@ -472,6 +472,13 @@
     #rotateHint .rhTx { font-size: 17px; font-weight: 900; letter-spacing: 1px; }
     #rotateHint .rhSub { font-size: 13px; color: var(--mut); font-weight: 700; }
     #rotateHint button { background: linear-gradient(160deg, #F5A83D, #D97A06); color: #fff; border: none; font-family: inherit; font-weight: 900; font-size: 14px; padding: 11px 26px; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 16px rgba(217,122,6,.45); }
+  /* ---- 地图配送开关（delivery-map.js 的 mountControls 挂进顶栏） ---- */
+  #dmCtl { position: relative; display: flex; gap: 6px; align-items: center; }
+  #dmCtl .tbtn.off { opacity: .55; }
+  #dmCityMenu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 900; background: rgba(16,22,30,.97); border: 1px solid rgba(243,194,107,.4); border-radius: 12px; padding: 6px; min-width: 220px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  #dmCityMenu button { display: block; width: 100%; text-align: left; background: none; border: none; color: #EDEAE0; font: inherit; font-size: 12px; font-weight: 700; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+  #dmCityMenu button:hover { background: rgba(243,194,107,.14); }
+  @media (max-width: 960px) { #dmCityMenu { position: fixed; top: 52px; right: 10px; } }
   }
 </style>
 </head>
@@ -698,6 +705,9 @@ const GAME = (function () {
     set plans(v) { fbPlans = v || []; },
     cross: { proj: null, meet: null, reg: null, arch: null, task: null, warn: null },
     eco: { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 },
+    /* 配送域：sandbox/delivery.js 懒种子（orders/riders/providers/zones/ledger/stats）；
+     * 存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②b。 */
+    delivery: null,
   };
 
   function bump() { version++; }
@@ -778,6 +788,15 @@ const GAME = (function () {
     cityDelivery: function () { if (typeof cityDelivery === 'function') return cityDelivery(); return null; },
     cityShareTrend: function (days) { if (typeof cityShareTrend === 'function') return cityShareTrend(days || 7); return { rows: [], avg: 0, recorded: 0 }; },
     cityPanelValues: function () { if (typeof cityPanelValues === 'function') return cityPanelValues(sel.day(), sel.min()); return null; },
+    /* 配送（sandbox/delivery.js）：派生指标只在这里算，delivery.js 未加载时回退 0/空值；
+     * 读之前先懒种子一次（delivState），否则 delivery 域还是 null。 */
+    delivToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayDeliv || 0) : 0; },
+    delivOnTimeRate: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.stats || !d.stats.todayDeliv) return 100; return Math.round(d.stats.todayOnTime / d.stats.todayDeliv * 100); },
+    delivProfitToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayProfit || 0) : 0; },
+    delivRiderAvailable: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.riders) return 0; return d.riders.filter(function (r) { return r.status === 'idle'; }).length; },
+    delivActiveOrders: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.orders) return 0; return d.orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; }).length; },
+    delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || 41) : 41; },
+    delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 }; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
@@ -969,6 +988,18 @@ const GAME = (function () {
         return item;
       },
     },
+    /* 配送：实现在 sandbox/delivery.js（deliv*），这里只留薄委托；
+     * delivery.js 未加载时返回 null/false，不抛错。现金进出由实现走 money.spend/earn。 */
+    delivery: {
+      placeOrder: function (opts) { if (typeof delivPlaceOrder === 'function') { var o = delivPlaceOrder(opts); if (o) { bump(); emit('delivery', { type: 'place', order: o }); } return o; } return null; },
+      acceptOrder: function (id) { if (typeof delivAcceptOrder === 'function') { var ok = delivAcceptOrder(id); if (ok) { bump(); emit('delivery', { type: 'accept', id: id }); } return ok; } return false; },
+      dispatchOrder: function (id, riderId) { if (typeof delivDispatchOrder === 'function') { var r = delivDispatchOrder(id, riderId); if (r) { bump(); emit('delivery', { type: 'dispatch', id: id, rider: r.id }); } return r; } return null; },
+      pickupOrder: function (id) { if (typeof delivPickupOrder === 'function') { var ok = delivPickupOrder(id); if (ok) { bump(); emit('delivery', { type: 'pickup', id: id }); } return ok; } return false; },
+      signOrder: function (id) { if (typeof delivSignOrder === 'function') { var ok = delivSignOrder(id); if (ok) { bump(); emit('delivery', { type: 'sign', id: id }); } return ok; } return false; },
+      cancelOrder: function (id, reason) { if (typeof delivCancelOrder === 'function') { var ok = delivCancelOrder(id, reason); if (ok) { bump(); emit('delivery', { type: 'cancel', id: id, reason: reason }); } return ok; } return false; },
+      anomalyHandle: function (id, type, opts) { if (typeof delivAnomalyHandle === 'function') { var ok = delivAnomalyHandle(id, type, opts); if (ok) { bump(); emit('delivery', { type: 'anomaly', id: id, anomaly: type }); } return ok; } return false; },
+      reassignOrder: function (id) { if (typeof delivReassignOrder === 'function') { var r = delivReassignOrder(id); if (r) { bump(); emit('delivery', { type: 'reassign', id: id, rider: r.id }); } return r; } return null; },
+    },
   };
 
   /* ---------------- BIZ / MOCK 接线：单张门店表 + 单份库存订单 ---------------- */
@@ -1062,7 +1093,7 @@ function refreshBottom() {
   setD(ordEl, '实时累计 · 广州 8 家');
   setD(flowEl, '实时累计 · 广州 8 家');
 }
-setInterval(() => { if (speed <= 0) return; refreshBottom(); if (typeof refreshCityPanel === 'function') refreshCityPanel(); }, 2000);
+setInterval(() => { if (speed <= 0) return; refreshBottom(); if (typeof refreshCityPanel === 'function') refreshCityPanel(); if (curSection === 'delivery' && typeof renderSection === 'function') renderSection('delivery', curTab || '今日订单'); if (typeof DeliveryMap !== 'undefined') DeliveryMap.refresh(); }, 2000);
 
 /* ---- svg icon set (stroke, professional) ---- */
 const IC = {
@@ -1090,14 +1121,14 @@ const IC = {
   flag: '<path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/>',
 };
 function ic(name, size) { return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (IC[name] || IC.chart) + '</svg>'; }
-const DICON = { ceo: 'briefcase', ops: 'target', scm: 'truck', mkt: 'mega', fin: 'coin', hr: 'users', it: 'cpu', exp: 'building', qa: 'shield', law: 'scale', aud: 'search', str: 'chart', cs: 'headset' };
+const DICON = { ceo: 'briefcase', ops: 'target', scm: 'truck', mkt: 'mega', fin: 'coin', hr: 'users', it: 'cpu', exp: 'building', qa: 'shield', law: 'scale', aud: 'search', str: 'chart', cs: 'headset', dlv: 'truck' };
 let toastT = null;
 function toastMsg(msg) { let el = $('#sheetToast'); if (!el) { el = document.createElement('div'); el.id = 'sheetToast'; document.body.appendChild(el); } el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 
 /* ---- left rail ---- */
 const NAV = [
   ['map', 'map', '城市地图', '全局运营'], ['stores', 'store', '门店管理', ''], ['analysis', 'chart', '经营分析', ''],
-  ['hq', 'building', '总部管理', ''], ['supply', 'truck', '供应链', ''], ['hr', 'users', '人才管理', ''],
+  ['hq', 'building', '总部管理', ''], ['supply', 'truck', '供应链', ''], ['delivery', 'truck', '配送', ''], ['hr', 'users', '人才管理', ''],
   ['market', 'mega', '营销活动', ''], ['develop', 'compass', '城市发展', ''], ['settings', 'gear', '系统设置', ''],
 ];
 const rail = $('#rail');
@@ -1128,6 +1159,8 @@ const DISTS = [
 ];
 const dWrap = $('#districts');
 function setTrade(name) {
+  /* 切城后商圈卡片已隐藏：非广州城市时点选区按钮也不应再弹出广州数据。 */
+  if (typeof DeliveryMap !== 'undefined' && DeliveryMap && typeof DeliveryMap.city === 'function' && DeliveryMap.city() !== '广州') return;
   const t = TRADES[name]; if (!t) return;
   $('#tcName').textContent = name; $('#tcFlow').textContent = t.flow; $('#tcSpend').textContent = t.spend;
   $('#tcGrade').textContent = t.grade; const c = $('#tcComp'); c.textContent = t.comp; c.className = t.hot ? 'hot' : '';
@@ -1434,7 +1467,7 @@ function setTabs(list, active) {
 function openSheet(k, title) {
   closeSheet(); curSection = k; curStore = null;
   $('#sheetTitle').textContent = title; $('#sheetCrumb').textContent = title; $('#sheetWrap').classList.add('on');
-  const DEF = { stores: '门店总览', analysis: '损益总览', hq: '总部总览', supply: '库存监控', hr: '人才总览', market: '进行中活动', develop: '全国版图', city: '广州市场', settings: '' };
+  const DEF = { stores: '门店总览', analysis: '损益总览', hq: '总部总览', supply: '库存监控', delivery: '今日订单', hr: '人才总览', market: '进行中活动', develop: '全国版图', city: '广州市场', settings: '' };
   renderSection(k, DEF[k] || '');
 }
 function healthPill(h) { return '<span class="pill' + (h < 80 ? ' warn' : h < 88 ? ' mid' : '') + '">' + h + ' 分</span>'; }
@@ -1445,6 +1478,7 @@ function renderSection(k, tab, arg) {
   if (k === 'analysis') return secAnalysis(B, tab);
   if (k === 'hq') return secHQ(B, tab);
   if (k === 'supply') return secSupply(B, tab);
+  if (k === 'delivery') return secDelivery(B, tab);
   if (k === 'hr') return secHR(B, tab);
   if (k === 'market') return secMarket(B, tab);
   if (k === 'develop') return secDevelop(B, tab);
@@ -1502,6 +1536,9 @@ function storeDetail(B, s) {
   B.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => { $('#sdMsg').textContent = '✔ ' + b.dataset.a; }));
   const c = echarts.init($('#chStore')); c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 46, right: 12, top: 18, bottom: 22 }, xAxis: { type: 'category', data: days, ...AXD }, yAxis: { type: 'value', ...AXD }, series: [{ type: 'bar', data: sdata, itemStyle: { color: '#E8890C', borderRadius: [4, 4, 0, 0] } }] });
   sheetCharts = [c];
+  /* 本店配送工作台（sandbox/delivery-center.js）：订单、骑手、出餐延迟、投诉、成本、范围申请 */
+  B.insertAdjacentHTML('beforeend', '<div id="sdDeliv" style="margin-top:12px"></div>');
+  if (typeof delivStoreBench === 'function') delivStoreBench($('#sdDeliv'), s);
 }
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {
@@ -1593,20 +1630,25 @@ const DEPTS = [
     mods: [{ t: '客诉工单队列', sp: 'tickets' }, { t: '服务质量', rows: [['门店服务评分', '4.5 / 5 · 行无疆·天河城店最高', ''], ['客户流失预警', '高价值会员 86 人待回访', 'mid'], ['退款赔偿（本月）', '¥8,420 · 审批合规', ''], ['服务知识库', '428 条 · 本周更新 12', '']] }],
     appr: [['重大客诉赔偿 ¥2,000', '客服部'], ['会员回访外包方案', '运营部']],
     proj: [['智能客服系统', 38], ['满意度调研体系', 70]] },
+  { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: 58, eff: 89,
+    kpis: [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['复购率', '—']],
+    mods: [{ t: '实时配送地图', sp: 'dlvmap' }, { t: '订单调度', sp: 'dlvorders' }, { t: '运力管理', sp: 'dlvcapacity' }, { t: '配送区域', sp: 'dlvzones' }, { t: '配送时效', sp: 'dlvtimeliness' }, { t: '配送费用', sp: 'dlvfees' }, { t: '配送质量', sp: 'dlvquality' }, { t: '服务商管理', sp: 'dlvproviders' }, { t: '数据分析', sp: 'dlvanalysis' }],
+    appr: [['顺丰同城季度账单核对', '财务部'], ['行无疆·天河城店配送范围扩大申请', '门店']],
+    proj: [['骑手排班优化', 42], ['配送范围全市覆盖', 63]] },
 ];
 DEPTS.forEach(d => d.icon = d.id);
 let curDept = null;
 function deptById(id) { return DEPTS.find(d => d.id === id); }
 function apprCount() { return DEPTS.reduce((n, d) => n + d.appr.length, 0); }
 function secHQ(B, tab) {
-  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '13 大中心'; $('#sheetCrumb').textContent = '';
+  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '14 大中心'; $('#sheetCrumb').textContent = '';
   if (tab === '总部总览') curDept = null;
   if (tab === '组织架构') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return hqOrg(B); }
   if (tab === '审批中心') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return hqApprovals(B); }
   if (tab === '跨部门系统') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return renderCrossHub(B); }
   if (curDept) { setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], ''); return deptWorkbench(B, curDept, 0); }
   setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], '总部总览');
-  $('#sheetSub').textContent = '13 大中心';
+  $('#sheetSub').textContent = '14 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"></div>';
@@ -1645,7 +1687,7 @@ function hqApprovals(B) {
 }
 const WBNAV = ['部门工作台', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
 let wbNav = 0, wbMod = 0;
-const DEPT_VP = { ceo: '陈晓', ops: '李秀英', scm: '王磊', mkt: '赵思远', fin: '刘芳', hr: '张慧', it: '吴磊', exp: '郑强', qa: '孙丽', law: '周文', aud: '何静', str: '高翔', cs: '马丽' };
+const DEPT_VP = { ceo: '陈晓', ops: '李秀英', scm: '王磊', mkt: '赵思远', fin: '刘芳', hr: '张慧', it: '吴磊', exp: '郑强', qa: '孙丽', law: '周文', aud: '何静', str: '高翔', cs: '马丽', dlv: '陈晓峰' };
 const DEPT_POS = {
   ceo: [['董事会秘书', 1, 1, '¥18–24k'], ['战略分析师', 2, 2, '¥15–20k'], ['督办专员', 2, 1, '¥10–14k'], ['行政助理', 2, 2, '¥7–9k'], ['法务顾问', 1, 1, '¥16–22k']],
   ops: [['运营副总裁', 1, 1, '¥22–30k'], ['区域经理', 3, 3, '¥14–18k'], ['运营督导', 8, 7, '¥9–12k'], ['店长教练', 6, 6, '¥10–13k'], ['数据分析师', 4, 4, '¥11–15k'], ['培训讲师', 3, 2, '¥9–12k'], ['门店运营专员', 21, 20, '¥6–8k']],
@@ -1660,8 +1702,9 @@ const DEPT_POS = {
   aud: [['审计总监', 1, 1, '¥20–28k'], ['审计经理', 2, 2, '¥13–17k'], ['审计专员', 3, 3, '¥9–12k'], ['风控分析师', 1, 1, '¥11–14k']],
   str: [['数据总监', 1, 1, '¥22–30k'], ['战略分析师', 3, 3, '¥14–19k'], ['数据分析师', 4, 4, '¥12–16k'], ['商业分析师', 2, 1, '¥13–17k'], ['行业研究员', 2, 2, '¥11–15k']],
   cs: [['客服总监', 1, 1, '¥16–22k'], ['客服主管', 3, 3, '¥9–12k'], ['客服专员', 10, 9, '¥6–8k'], ['客诉处理专员', 3, 3, '¥7–9k'], ['质检专员', 1, 1, '¥8–10k']],
+  dlv: [['配送总监', 1, 1, '¥20–28k'], ['调度主管', 2, 2, '¥12–16k'], ['调度员', 4, 4, '¥8–11k'], ['骑手队长', 3, 3, '¥9–12k'], ['服务商经理', 2, 1, '¥12–16k'], ['配送数据分析师', 2, 2, '¥11–15k'], ['客服协调专员', 2, 2, '¥7–10k']],
 };
-const DEPT_AVG_SAL = { ceo: 15000, ops: 8500, scm: 8200, mkt: 9000, fin: 9500, hr: 8000, it: 12000, exp: 10000, qa: 8500, law: 11000, aud: 10000, str: 11000, cs: 6500 };
+const DEPT_AVG_SAL = { ceo: 15000, ops: 8500, scm: 8200, mkt: 9000, fin: 9500, hr: 8000, it: 12000, exp: 10000, qa: 8500, law: 11000, aud: 10000, str: 11000, cs: 6500, dlv: 8800 };
 const DEPT_ASSETS = {
   ceo: [['董事会会议室', '1 间 · 视频会议系统', '良好'], ['战略分析终端', '4 台', '良好']],
   ops: [['督导巡店终端', '8 台', '良好'], ['门店运营手册 V3', '68 册', '在用'], ['巡店车辆', '3 辆', '良好']],
@@ -1676,8 +1719,9 @@ const DEPT_ASSETS = {
   aud: [['审计工作底稿系统', '1 套', '在用'], ['风险监控看板', '1 套', '运行中']],
   str: [['数据仓库', '14 域', '运行中'], ['BI 分析终端', '6 台', '良好']],
   cs: [['客服坐席', '18 席', '良好'], ['智能客服系统', '1 套', '建设中']],
+  dlv: [['调度终端', '6 台', '良好'], ['骑手保温箱', '42 个', '在用'], ['配送范围图', '68 店', '在用']],
 };
-const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '以最低总成本保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全零事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。' };
+const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '以最低总成本保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全零事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
 function deptX(d) {
   if (d._x) return d._x;
   const pos = DEPT_POS[d.id] || [];
@@ -1704,6 +1748,7 @@ function deptWorkbench(B, d, navIx) {
   if (typeof navIx === 'number') wbNav = navIx; else wbNav = 0;
   wbMod = 0;
   const x = deptX(d);
+  if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
   $('#sheetSub').textContent = d.name;
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">总监 ' + leadName(d) + ' · 副总监 ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
@@ -1733,6 +1778,7 @@ function renderWb(el, B, d, x) {
   if (nav === '部门设置') return wbSettings(el, B, d, x);
 }
 function wbHome(el, B, d) {
+  if (d.id === 'dlv' && typeof dlvCenterHome === 'function') return dlvCenterHome(el, B, d);
   const mod = d.mods[wbMod] || d.mods[0];
   seedAppr(); const myAppr = APPR.filter(a => a.dept === d.name && a.status === '待审批');
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
@@ -1943,6 +1989,7 @@ const DEPT_SKILLS = {
   qa: ['食品安全', '品控检验', '合规审计', '风险评估'], law: ['合同审查', '合规管理', '知识产权', '纠纷处理'],
   aud: ['内部审计', '风险控制', '舞弊调查', '流程审计'], str: ['数据建模', '市场分析', '战略规划', '商业智能'],
   cs: ['客户服务', '投诉处理', '会员运营', '舆情管理'],
+  dlv: ['配送调度', '运力管理', '时效管控', '服务商管理'],
 };
 function _parseBand(band) { const m = (band || '¥7–9k').replace(/¥|k/g, '').split('–'); return [+(m[0] || 7) * 1000, +(m[1] || 9) * 1000]; }
 function seedTalent() {
@@ -2050,6 +2097,765 @@ function talentTick() {
   firePlanToast('💼', '本月人才流失 ' + left.length + ' 人：' + left.slice(0, 3).map(e => e.name).join('、') + (left.length > 3 ? '等' : ''), '离职多为高负荷岗位，建议关注工作负荷与薪资。');
 }
 /* ================= 人才管理（升级） ================= */
+/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */
+/* ================= 配送界面 · 今日订单 / 骑手 / 费用结算 =================
+ * 只读 GAME.state.delivery 与 GAME.sel.delivery*，不自己算钱；
+ * 文案只写游戏世界里的事（发生了什么、谁做的、有什么影响）。
+ * 拼入 twin.html（见 sandbox/splice-delivery.py），不在 node:vm 测试沙箱里加载。
+ */
+function delivStoreName(id) {
+  var s = null;
+  try { s = GAME.sel.storeById(id); } catch (e) { s = null; }
+  if (s) return s.name;
+  try {
+    var l = GAME.state.stores.list || [];
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i].name;
+  } catch (e) {}
+  return '门店';
+}
+function delivStateCn(state) {
+  return (typeof DELIV_STATE_LABEL !== 'undefined' && DELIV_STATE_LABEL[state]) ? DELIV_STATE_LABEL[state] : state;
+}
+function delivRiderName(id) {
+  var d = null;
+  try { d = GAME.state.delivery; } catch (e) {}
+  if (!d || !d.riders) return '—';
+  for (var i = 0; i < d.riders.length; i++) if (d.riders[i].id === id) return d.riders[i].name;
+  return '—';
+}
+function delivProviderName(id) {
+  var d = null;
+  try { d = GAME.state.delivery; } catch (e) {}
+  if (d && d.providers) for (var i = 0; i < d.providers.length; i++) if (d.providers[i].id === id) return d.providers[i].name;
+  return id === 'self' ? '自营骑手' : (id || '—');
+}
+function secDelivery(B, tab) {
+  setTabs(['今日订单', '骑手', '费用结算'], tab);
+  $('#sheetSub').textContent = '外卖与自提 · 今日单量与费用';
+  var d = null;
+  try { d = (typeof delivState === 'function') ? delivState() : GAME.state.delivery; } catch (e) { d = GAME.state.delivery; }
+  if (!d) { B.innerHTML = '<div class="miniCard glass"><h4>今天还没有配送单</h4><div class="cpNote">外卖单会在门店出餐后自动进来，也可以在下面下一单试试。</div></div>'; return; }
+  var st = d.stats || { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
+  var rate = st.todayDeliv ? Math.round(st.todayOnTime / st.todayDeliv * 100) : 100;
+  if (tab === '骑手') {
+    var rows = (d.riders || []).map(function (r) {
+      return '<tr><td>' + r.name + '</td><td>' + delivProviderName(r.provider) + '</td><td>' + (r.storeId ? delivStoreName(r.storeId) : '全市') + '</td><td>' + (r.status === 'idle' ? '待命' : r.status === 'toStore' ? '去门店取餐' : r.status === 'toCustomer' ? '送往顾客' : '忙碌') + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td><td class="r">' + (r.trips || 0) + ' 趟</td><td class="r">' + (r.trips ? Math.round((r.onTime || 0) / r.trips * 100) + '%' : '—') + '</td></tr>';
+    }).join('');
+    B.innerHTML = '<div class="miniCard glass"><h4>骑手 · ' + (d.riders || []).length + ' 人</h4><div class="cpNote">自营骑手只跑本店，忙不过来时加派顺丰同城、达达、闪送。</div><table class="pl"><tr><th>骑手</th><th>归属</th><th>门店</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th class="r">行程</th><th class="r">准时</th></tr>' + (rows || '<tr><td colspan="8">暂无骑手</td></tr>') + '</table></div>';
+    return;
+  }
+  if (tab === '费用结算') {
+    var led = (d.ledger || []).slice(-30).reverse();
+    var tot = { amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, profit: 0 };
+    (d.ledger || []).forEach(function (l) { tot.amount += l.amount || 0; tot.fee += l.fee || 0; tot.providerFee += l.providerFee || 0; tot.subsidy += l.subsidy || 0; tot.compensation += l.compensation || 0; tot.profit += l.profit || 0; });
+    var lrows = led.map(function (l) {
+      return '<tr><td>' + l.id + '</td><td>' + delivStoreName(l.storeId) + '</td><td class="r">¥' + (l.amount || 0) + '</td><td class="r">¥' + (l.fee || 0) + '</td><td class="r">¥' + (l.providerFee || 0) + '</td><td class="r">¥' + (l.subsidy || 0) + '</td><td class="r">¥' + (l.compensation || 0) + '</td><td class="r">' + (l.profit >= 0 ? '+' : '') + '¥' + (l.profit || 0) + '</td><td>' + (l.rating ? l.rating + ' 分' : '—') + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && l.anomaly && DELIV_ANOMALY_LABEL[l.anomaly]) ? DELIV_ANOMALY_LABEL[l.anomaly] : (l.anomaly || '—')) + '</td></tr>';
+    }).join('');
+    B.innerHTML = '<div class="kpiRow">' + [['菜品收入', '¥' + tot.amount.toLocaleString(), '已签收与已退款的单合计'], ['顾客配送费', '¥' + tot.fee.toLocaleString(), '先扣第三方费用与补贴'], ['第三方费用', '¥' + tot.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + tot.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + tot.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (tot.profit >= 0 ? '+' : '') + '¥' + tot.profit.toLocaleString(), '扣完费用与赔偿后剩下']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+      '<div class="miniCard glass"><h4>每单一笔账 · 最近 30 单</h4><div class="cpNote">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div><table class="pl"><tr><th>单号</th><th>门店</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th><th>评分</th><th>异常</th></tr>' + (lrows || '<tr><td colspan="10">今天还没有结清的配送单</td></tr>') + '</table></div>';
+    return;
+  }
+  /* 今日订单 */
+  var actives = (d.orders || []).filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
+  var done = (d.orders || []).filter(function (o) { return o.state === 'signed' || o.state === 'cancelled' || o.state === 'lost'; }).slice(-12).reverse();
+  var orows = actives.map(function (o) {
+    return '<tr><td>' + o.id + '</td><td>' + delivStoreName(o.storeId) + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td class="r">¥' + o.fee + '</td><td>' + delivStateCn(o.state) + '</td><td>' + delivRiderName(o.riderId) + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && o.anomaly && DELIV_ANOMALY_LABEL[o.anomaly.type]) ? DELIV_ANOMALY_LABEL[o.anomaly.type] : '—') + '</td></tr>';
+  }).join('');
+  var drows = done.map(function (o) {
+    return '<tr><td>' + o.id + '</td><td>' + delivStoreName(o.storeId) + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td class="r">¥' + o.fee + '</td><td>' + delivStateCn(o.state) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td class="r">' + (o.cost.profit >= 0 ? '+' : '') + '¥' + o.cost.profit + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && o.anomaly && DELIV_ANOMALY_LABEL[o.anomaly.type]) ? DELIV_ANOMALY_LABEL[o.anomaly.type] : '—') + '</td></tr>';
+  }).join('');
+  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || 41) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+    '<div class="toolRow"><button class="actBtn" id="dvNew">来一单外卖</button><button class="actBtn" id="dvNewPick">来一单自提</button><span class="cnt" id="dvMsg"></span></div>' +
+    '<div class="miniCard glass"><h4>在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="9">现在没有在途的单</td></tr>') + '</table></div>' +
+    '<div class="miniCard glass"><h4>最近完结 · ' + done.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>评分</th><th class="r">毛利</th><th>异常</th></tr>' + (drows || '<tr><td colspan="9">今天还没有完结的单</td></tr>') + '</table></div>';
+  var mk = function (type) {
+    return function () {
+      var stores = [];
+      try { stores = GAME.state.stores.list || []; } catch (e) {}
+      var s = stores.find(function (x) { return x.city === '广州'; }) || stores[0];
+      if (!s) return;
+      var o = GAME.mut.delivery.placeOrder({ storeId: s.id, type: type });
+      var m = $('#dvMsg');
+      if (m) m.textContent = o ? '✔ 已下单 ' + o.id + '（' + s.name + '），骑手正在赶来。' : '下单失败，请稍后再试。';
+      renderSection('delivery', '今日订单');
+    };
+  };
+  var b1 = $('#dvNew'); if (b1) b1.addEventListener('click', mk('delivery'));
+  var b2 = $('#dvNewPick'); if (b2) b2.addEventListener('click', mk('pickup'));
+}
+
+/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入，务必与源文件同步改） ================= */
+/* ================= 总部配送管理中心 · 第 ④ 步（sandbox/delivery-center.js） =================
+ * 只读 GAME.state.delivery（sandbox/delivery.js 的契约字段，不改名、不自己存副本）；
+ * 派生指标现算（delivCenterAgg / delivStoreAgg / delivProviderBill），写操作走
+ * GAME.mut.delivery / GAME.mut.money / 审批引擎 newAppr / execAppr。
+ * 文案只写游戏世界里的事（发生了什么、谁做的、有什么影响）。
+ * 纯函数（deliv* / dlvKpis）可在 node:vm 测试沙箱里直接加载；DOM 渲染函数
+ * （dlvCenterHome / delivStoreBench）只在浏览器里调用，拼入 twin.html
+ * （见 sandbox/splice-delivery-center.py），不在测试沙箱里调用。
+ *
+ * 9 个模块（dlvCenterHome 里的按钮顺序即模块顺序）：
+ *   实时配送地图 / 订单调度 / 运力管理 / 配送区域 / 配送时效 /
+ *   配送费用 / 配送质量 / 服务商管理 / 数据分析。
+ * 门店配送工作台：delivStoreBench(host, store)，挂在单店详情底部。
+ */
+var DLV_CENTER_MODS = [
+  ['map', '实时配送地图'], ['orders', '订单调度'], ['capacity', '运力管理'],
+  ['zones', '配送区域'], ['timeliness', '配送时效'], ['fees', '配送费用'],
+  ['quality', '配送质量'], ['providers', '服务商管理'], ['analysis', '数据分析'],
+];
+var DLV_SHIFTS = ['早班', '午班', '晚班', '休息'];
+var DLV_PROVIDER_TERMS = { sf: '月结 · 30 天', dada: '月结 · 30 天', ss: '周结 · 7 天' };
+var dlvMod = 0;
+
+function dlvCenterState() {
+  try { if (typeof delivState === 'function') return delivState(); } catch (e) {}
+  try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.delivery : null; } catch (e) { return null; }
+}
+function dlvMoney(n) {
+  try { if (typeof fmt === 'function') return fmt(n); } catch (e) {}
+  return '¥' + Math.round(n || 0).toLocaleString();
+}
+function dlvStoreName(id) {
+  try { if (typeof delivStoreName === 'function') return delivStoreName(id); } catch (e) {}
+  try {
+    var l = (GAME.state.stores && GAME.state.stores.list) || [];
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i].name;
+  } catch (e) {}
+  return '门店';
+}
+/* 台账求和（分列）：收入 = 已签收单的菜品 + 顾客配送费（取消 / 丢失的单
+ * 没收到钱，收入为 0，只剩已发生的成本）；成本 = 第三方费 + 补贴 + 赔偿；
+ * 恒等式：收入 − 成本 = 毛利（每条台账都满足，求和后也满足；见属性测试）。 */
+function delivLedgerSum(list) {
+  var t = { count: 0, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 };
+  (list || []).forEach(function (l) {
+    t.count++;
+    var received = (l.state !== 'cancelled' && l.state !== 'lost');
+    if (received) { t.amount += l.amount || 0; t.fee += l.fee || 0; }
+    t.providerFee += l.providerFee || 0; t.subsidy += l.subsidy || 0; t.compensation += l.compensation || 0;
+    t.total += l.total || 0; t.profit += l.profit || 0;
+  });
+  t.income = t.amount + t.fee;
+  t.costs = t.providerFee + t.subsidy + t.compensation;
+  t.balanced = (t.income - t.costs === t.profit);
+  return t;
+}
+/* 准时判定与结算口径一致：签收耗时（签收 − 下单）≤ 预计送达即准时。 */
+function delivOrderElapsed(o) {
+  if (!o || !o.timeline || o.timeline.placed == null) return null;
+  var end = (o.state === 'signed' && o.timeline.signed != null) ? o.timeline.signed : null;
+  if (end == null) { try { end = (typeof delivNowAbs === 'function') ? delivNowAbs() : null; } catch (e) { end = null; } }
+  if (end == null) return null;
+  return end - o.timeline.placed;
+}
+function delivOrderLate(o) {
+  var e = delivOrderElapsed(o);
+  return e != null && e > (o.etaMin || 0);
+}
+/* 中心聚合指标（现算）：今日准时率读 stats（结算时维护，精确）；表内准时率、
+ * 投诉率读订单表；取消率、损坏率读台账（台账留 800 条，比订单表久）。 */
+function delivCenterAgg() {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var orders = st.orders || [], ledger = st.ledger || [], stats = st.stats || {};
+  var signed = orders.filter(function (o) { return o.state === 'signed'; });
+  var signedLate = signed.filter(delivOrderLate);
+  var led = delivLedgerSum(ledger);
+  var ledSigned = ledger.filter(function (l) { return l.state === 'signed'; });
+  var ledCancel = ledger.filter(function (l) { return l.state === 'cancelled' || l.state === 'lost'; });
+  var ledDamaged = ledger.filter(function (l) { return l.anomaly === 'damaged'; });
+  var bad = signed.filter(function (o) { return (o.rating || 5) <= 2; });
+  var active = orders.filter(function (o) { return (typeof DELIV_ACTIVE_STATES !== 'undefined' ? DELIV_ACTIVE_STATES : ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering']).indexOf(o.state) >= 0; });
+  var timeouts = orders.filter(function (o) { return !!o._timeoutFlag; });
+  var rated = signed.filter(function (o) { return typeof o.rating === 'number'; });
+  var avgRating = rated.length ? Math.round(rated.reduce(function (s, o) { return s + o.rating; }, 0) / rated.length * 10) / 10 : null;
+  return {
+    todayDeliv: stats.todayDeliv || 0,
+    todayOnTime: stats.todayOnTime || 0,
+    todayTimeout: stats.todayTimeout || 0,
+    todayAnomaly: stats.todayAnomaly || 0,
+    todayProfit: stats.todayProfit || 0,
+    repurchase: (typeof stats.repurchase === 'number') ? stats.repurchase : 41,
+    onTimeRate: (stats.todayDeliv || 0) ? Math.round((stats.todayOnTime || 0) / stats.todayDeliv * 100) : 100,
+    active: active.length,
+    orders: orders.length,
+    signed: signed.length,
+    signedLate: signedLate.length,
+    liveOnTimeRate: signed.length ? Math.round((signed.length - signedLate.length) / signed.length * 100) : 100,
+    timeouts: timeouts.length,
+    badRate: signed.length ? Math.round(bad.length / signed.length * 1000) / 10 : 0,
+    badCount: bad.length,
+    cancelRate: ledger.length ? Math.round(ledCancel.length / ledger.length * 1000) / 10 : 0,
+    cancelCount: ledCancel.length,
+    damageRate: ledSigned.length ? Math.round(ledDamaged.length / ledSigned.length * 1000) / 10 : 0,
+    damageCount: ledDamaged.length,
+    avgRating: avgRating,
+    ledger: led,
+    ledgerSigned: ledSigned.length,
+    riders: (st.riders || []).length,
+    ridersIdle: (st.riders || []).filter(function (r) { return r.status === 'idle'; }).length,
+  };
+}
+/* 单店聚合：订单表 + 台账 + 配送范围 + 本店骑手。 */
+function delivStoreAgg(storeId) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var orders = (st.orders || []).filter(function (o) { return o.storeId === storeId; });
+  var led = delivLedgerSum((st.ledger || []).filter(function (l) { return l.storeId === storeId; }));
+  var signed = orders.filter(function (o) { return o.state === 'signed'; });
+  var late = signed.filter(delivOrderLate);
+  var active = orders.filter(function (o) { return (typeof DELIV_ACTIVE_STATES !== 'undefined' ? DELIV_ACTIVE_STATES : ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering']).indexOf(o.state) >= 0; });
+  var zone = null;
+  (st.zones || []).forEach(function (z) { if (z.storeId === storeId) zone = z; });
+  var riders = (st.riders || []).filter(function (r) { return r.storeId === storeId; });
+  var rated = signed.filter(function (o) { return typeof o.rating === 'number'; });
+  return {
+    storeId: storeId, orders: orders.length, active: active.length, signed: signed.length,
+    onTimeRate: signed.length ? Math.round((signed.length - late.length) / signed.length * 100) : 100,
+    avgRating: rated.length ? Math.round(rated.reduce(function (s, o) { return s + o.rating; }, 0) / rated.length * 10) / 10 : null,
+    ledger: led, zone: zone, riders: riders,
+  };
+}
+/* 服务商账单：本月应付第三方费用 = 台账里该服务商的第三方费 + 补贴之和
+ * （台账带 provider 字段；旧账没有 provider 的归到“未归属”，不硬摊）。 */
+function delivProviderBill(providerId) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var p = null;
+  (st.providers || []).forEach(function (x) { if (x.id === providerId) p = x; });
+  if (!p && typeof DELIV_PROVIDERS !== 'undefined') DELIV_PROVIDERS.forEach(function (x) { if (x.id === providerId) p = x; });
+  if (!p || providerId === 'self') return null;
+  var entries = (st.ledger || []).filter(function (l) { return l.provider === providerId; });
+  var unattributed = (st.ledger || []).filter(function (l) { return (l.providerFee || 0) > 0 && !l.provider; });
+  var sum = delivLedgerSum(entries);
+  var rec = (st._reconciled && st._reconciled[providerId]) || null;
+  return {
+    provider: p, orders: entries.length, fee: sum.providerFee, subsidy: sum.subsidy,
+    payable: sum.providerFee + sum.subsidy, profit: sum.profit,
+    unattributed: delivLedgerSum(unattributed), reconciled: rec,
+  };
+}
+/* 账单核对：记下“已对账 + 金额 + 日期”，存在 delivery 域的 _reconciled 里。 */
+function delivMarkReconciled(providerId) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var bill = delivProviderBill(providerId);
+  if (!bill) return null;
+  if (!st._reconciled) st._reconciled = {};
+  var day = 0;
+  try { day = (typeof delivNow === 'function') ? delivNow().day : 0; } catch (e) {}
+  var rec = { providerId: providerId, amount: bill.payable, orders: bill.orders, day: day, at: (typeof gameTimeStr === 'function') ? gameTimeStr() : ('第' + day + '天') };
+  st._reconciled[providerId] = rec;
+  return rec;
+}
+/* 配送区域调整申请：只建审批单，不直接改范围。批准后由审批执行（execAppr）
+ * 调 delivApplyZoneChange 落地；驳回则范围不动。 */
+function delivZoneRequest(storeId, radiusKm, districts, applicant) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  if (typeof newAppr !== 'function') return null;
+  var store = (typeof delivStoreById === 'function') ? delivStoreById(storeId) : null;
+  if (!store) return null;
+  radiusKm = Math.round(+radiusKm || 0);
+  if (radiusKm < 1 || radiusKm > 8) return null;
+  if (typeof districts === 'string') districts = [districts];
+  if (!Array.isArray(districts) || !districts.length) districts = [store.zone || store.city || '广州'];
+  districts = districts.map(function (x) { return String(x).trim(); }).filter(function (x) { return !!x; });
+  if (!districts.length) return null;
+  var zone = null;
+  (st.zones || []).forEach(function (z) { if (z.storeId === storeId) zone = z; });
+  var oldR = zone ? zone.radiusKm : 3;
+  if (zone && zone.radiusKm === radiusKm && (zone.districts || []).join() === districts.join()) return null;
+  var who = applicant || '';
+  if (!who) {
+    try { who = (typeof leadName === 'function' && typeof deptById === 'function') ? leadName(deptById('dlv')) : '周建军'; } catch (e) { who = '周建军'; }
+  }
+  var a = newAppr('配送区域调整', '配送管理中心', who, 0,
+    store.name + '配送范围调整为 ' + radiusKm + ' 公里',
+    store.name + '配送范围 ' + oldR + ' 公里 → ' + radiusKm + ' 公里，覆盖 ' + districts.join('、') + '。批准并执行后才生效，执行前门店仍按原范围接单。');
+  if (!a) return null;
+  a.zoneChange = { storeId: storeId, radiusKm: radiusKm, districts: districts };
+  return a;
+}
+/* 审批执行时落地：改该店配送范围（没有记录就新建一条）。 */
+function delivApplyZoneChange(a) {
+  if (!a || !a.zoneChange) return false;
+  var st = dlvCenterState();
+  if (!st) return false;
+  var zc = a.zoneChange;
+  if (!st.zones) st.zones = [];
+  var zone = null;
+  st.zones.forEach(function (z) { if (z.storeId === zc.storeId) zone = z; });
+  if (!zone) { zone = { storeId: zc.storeId, radiusKm: zc.radiusKm, districts: zc.districts.slice() }; st.zones.push(zone); }
+  else { zone.radiusKm = zc.radiusKm; zone.districts = zc.districts.slice(); }
+  return true;
+}
+/* 自营骑手排班：早班 / 午班 / 晚班 / 休息。休息的骑手不再接单（派单会跳过），
+ * 手头有单时不能直接休；恢复上班后回到待命。 */
+function delivSetRiderShift(riderId, shift) {
+  if (DLV_SHIFTS.indexOf(shift) < 0) return false;
+  var st = dlvCenterState();
+  if (!st) return false;
+  var r = null;
+  (st.riders || []).forEach(function (x) { if (x.id === riderId) r = x; });
+  if (!r) return false;
+  if (shift === '休息' && (r.load || 0) > 0) return false;
+  r.shift = shift;
+  if (shift === '休息') r.status = 'off';
+  else if (r.status === 'off') r.status = 'idle';
+  return true;
+}
+/* 自营骑手调拨：换到另一家门店，只跑新店的单。第三方骑手是全市池，不调拨。 */
+function delivMoveRider(riderId, storeId) {
+  var st = dlvCenterState();
+  if (!st) return false;
+  var r = null;
+  (st.riders || []).forEach(function (x) { if (x.id === riderId) r = x; });
+  if (!r || r.provider !== 'self') return false;
+  var store = (typeof delivStoreById === 'function') ? delivStoreById(storeId) : null;
+  if (!store) return false;
+  r.storeId = storeId;
+  return true;
+}
+/* 催单 / 加派厨师：本店正在做的单，剩余制作时间各减 5 分钟（厨房优先赶这批），
+ * 返回受影响的单数。出餐慢是真实拖后取餐与签收的，赶工能把时间追回来。 */
+function delivUrgeCooking(storeId) {
+  var st = dlvCenterState();
+  if (!st) return 0;
+  var n = 0;
+  (st.orders || []).forEach(function (o) {
+    if (o.storeId !== storeId) return;
+    if (o.state !== 'cooking' && o.state !== 'accepted') return;
+    if (typeof o._t === 'number' && o._t > 1) o._t = Math.max(1, o._t - 5);
+    o._urged = (o._urged || 0) + 1;
+    n++;
+  });
+  return n;
+}
+/* 处理顾客配送投诉：道歉只留记录；赔偿走现金（GAME.mut.money.spend），
+ * 现金一出就单独记一条台账，不改该单成本——签收与取消都不会重复记、不会覆盖。 */
+function delivComplaint(orderId, action, amount) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var o = (typeof delivOrderById === 'function') ? delivOrderById(orderId) : null;
+  if (!o) return null;
+  if (action === 'apologize') {
+    o._complaint = '已致歉';
+    if (o.anomaly) o.anomaly.handled = (o.anomaly.handled ? o.anomaly.handled + '；' : '') + '已向顾客致歉';
+    return { ok: true, kind: 'apologize' };
+  }
+  if (action === 'compensate') {
+    amount = Math.round(+amount || 0);
+    if (amount < 1 || amount > 200) return { ok: false, reason: 'amount' };
+    if (!GAME || !GAME.mut || !GAME.mut.money || !GAME.mut.money.spend) return { ok: false, reason: 'money' };
+    if (!GAME.mut.money.spend(amount, '配送投诉赔偿：' + o.id)) return { ok: false, reason: 'cash' };
+    o._complaint = '已赔偿 ¥' + amount;
+    if (o.anomaly) o.anomaly.handled = (o.anomaly.handled ? o.anomaly.handled + '；' : '') + '已赔偿顾客 ¥' + amount;
+    /* 现金一出就单独记一条台账（不改该单 cost.compensation，避免订单后续
+     * 取消时被覆盖、钱出了账上却没有；签收时该单也不再重复记这笔赔偿）。 */
+    var day = 0;
+    try { day = (typeof delivNow === 'function') ? delivNow().day : 0; } catch (e) {}
+    st.ledger.push({ id: o.id + '-赔', day: day, storeId: o.storeId, type: o.type, provider: o.provider || null, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: amount, total: amount, profit: -amount, rating: null, anomaly: 'complaint', state: 'signed' });
+    if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
+    return { ok: true, kind: 'compensate', amount: amount };
+  }
+  return null;
+}
+/* 部门工作台页眉指标（deptWorkbench 调）：今日配送 / 准时率 / 在途 / 复购率。 */
+function dlvKpis() {
+  var a = delivCenterAgg();
+  if (!a) return [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['复购率', '—']];
+  return [['今日配送', a.todayDeliv + ' 单'], ['准时率', a.onTimeRate + '%'], ['在途订单', a.active + ' 单'], ['复购率', a.repurchase + '%']];
+}
+
+/* ================= 界面：总部配送管理中心工作台 ================= */
+function dlvRiderStatus(r) {
+  return r.status === 'idle' ? '待命' : r.status === 'off' ? '休息' : r.status === 'toStore' ? '去门店取餐' : r.status === 'toCustomer' ? '送往顾客' : '忙碌';
+}
+function dlvAnomalyCn(o) {
+  if (!o || !o.anomaly) return '—';
+  try { if (typeof DELIV_ANOMALY_LABEL !== 'undefined' && DELIV_ANOMALY_LABEL[o.anomaly.type]) return DELIV_ANOMALY_LABEL[o.anomaly.type]; } catch (e) {}
+  return o.anomaly.type || '—';
+}
+function dlvKpiRow(cards) {
+  return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
+}
+function dlvCenterHome(el, B, d) {
+  var mods = (d.mods && d.mods.length) ? d.mods : DLV_CENTER_MODS.map(function (m) { return { t: m[1], sp: 'dlv' + m[0] }; });
+  if (dlvMod >= mods.length) dlvMod = 0;
+  var myAppr = [];
+  try { if (typeof seedAppr === 'function') seedAppr(); myAppr = APPR.filter(function (a) { return a.dept === d.name && a.status === '待审批'; }); } catch (e) {}
+  el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + mods.map(function (m, i) { return '<button class="actBtn' + (i === dlvMod ? '' : ' blue') + '" data-dlvmod="' + i + '">' + m.t + '</button>'; }).join('') + '</div>' +
+    '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="dlvModBody"></div>' +
+    '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + dlvMoney(a.amount) : '') + ' · 当前：' + ((typeof curLevel === 'function' && curLevel(a)) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
+    '<div class="miniCard glass"><h4>本部门项目</h4>' + (d.proj || []).map(function (p) { return '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>'; }).join('') + '</div></div></div>';
+  el.querySelectorAll('[data-dlvmod]').forEach(function (b) { b.addEventListener('click', function () { dlvMod = +b.dataset.dlvmod; dlvCenterHome(el, B, d); }); });
+  el.querySelectorAll('[data-dap]').forEach(function (b) { b.addEventListener('click', function () { if (typeof apprAct === 'function') apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }); });
+  var body = el.querySelector('#dlvModBody');
+  if (body) dlvModRender(body, el, B, d, mods[dlvMod]);
+}
+function dlvModRender(body, el, B, d, mod) {
+  var key = (mod && mod.sp) ? mod.sp.replace(/^dlv/, '') : '';
+  if (key === 'map') return dlvModMap(body, el, B, d);
+  if (key === 'orders') return dlvModOrders(body, el, B, d);
+  if (key === 'capacity') return dlvModCapacity(body, el, B, d);
+  if (key === 'zones') return dlvModZones(body, el, B, d);
+  if (key === 'timeliness') return dlvModTimeliness(body, el, B, d);
+  if (key === 'fees') return dlvModFees(body, el, B, d);
+  if (key === 'quality') return dlvModQuality(body, el, B, d);
+  if (key === 'providers') return dlvModProviders(body, el, B, d);
+  if (key === 'analysis') return dlvModAnalysis(body, el, B, d);
+  body.innerHTML = '<h4>' + (mod ? mod.t : '配送管理') + '</h4>';
+}
+/* ① 实时配送地图：调地图工人的 DeliveryMap 图层；未拼入时用守卫 + 实时列表兜底。 */
+function dlvModMap(body, el, B, d) {
+  var st = dlvCenterState();
+  var a = delivCenterAgg();
+  var mapReady = (typeof DeliveryMap !== 'undefined' && DeliveryMap && typeof DeliveryMap.refresh === 'function');
+  var actives = (st && st.orders ? st.orders : []).filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
+  var riders = (st && st.riders) || [];
+  var orows = actives.slice(0, 12).map(function (o) {
+    var r = null;
+    riders.forEach(function (x) { if (x.id === o.riderId) r = x; });
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td>' + (r ? r.name : '待派单') + '</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + dlvAnomalyCn(o) + '</td></tr>';
+  }).join('');
+  var rrows = riders.slice(0, 12).map(function (r) {
+    return '<tr><td>' + r.name + '</td><td>' + (r.provider === 'self' ? '自营' : (typeof delivProviderName === 'function' ? delivProviderName(r.provider) : r.provider)) + '</td><td>' + dlvRiderStatus(r) + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>实时配送地图</h4>' +
+    dlvKpiRow([['在途订单', (a ? a.active : 0) + ' 单', '正在做与正在送的单'], ['在线骑手', (a ? a.ridersIdle : 0) + ' 人待命', '共 ' + (a ? a.riders : 0) + ' 名骑手'], ['今日配送', (a ? a.todayDeliv : 0) + ' 单', '准时率 ' + (a ? a.onTimeRate : 100) + '%']]) +
+    '<div class="cpNote" style="margin:8px 0">' + (mapReady ? '地图图层已接上：骑手位置、配送路线与配送区都在城市地图上实时画出来。' : '城市地图的配送图层正在接线，这里先看实时列表；图层接好后，同一页直接在地图上看骑手与路线。') + '</div>' +
+    '<div class="toolRow"><button class="actBtn" id="dlvOpenMap">在城市地图上看</button><span class="cnt" id="dlvMapMsg"></span></div>' +
+    '<h4 style="margin-top:12px">在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>骑手</th><th>状态</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="6">现在没有在途的单</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">骑手位置 · ' + riders.length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>归属</th><th>状态</th><th class="r">手头</th><th class="r">评分</th></tr>' + (rrows || '<tr><td colspan="5">暂无骑手</td></tr>') + '</table>';
+  var btn = body.querySelector('#dlvOpenMap');
+  if (btn) btn.addEventListener('click', function () {
+    if (mapReady) { try { DeliveryMap.refresh(); } catch (e) {} }
+    var msg = body.querySelector('#dlvMapMsg');
+    if (msg) msg.textContent = mapReady ? '✔ 已刷新地图上的骑手与路线，正在打开城市地图。' : '地图图层还在接线，先在列表里看实时位置。';
+    if (mapReady) {
+      try { if (typeof closeSheet === 'function') closeSheet(); } catch (e) {}
+      try { if (typeof openSheet === 'function') { openSheet('map', '城市地图'); return; } } catch (e) {}
+      var rail = document.querySelectorAll('#rail button');
+      if (rail && rail[0]) rail[0].click();
+    }
+  });
+}
+/* ② 订单调度：超时与高价值单置顶，人工改派调 GAME.mut.delivery.reassign。 */
+function dlvModOrders(body, el, B, d) {
+  var st = dlvCenterState();
+  var orders = (st && st.orders) || [];
+  var actives = orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
+  var waiting = actives.filter(function (o) { return !o.riderId; }).length;
+  var third = actives.filter(function (o) { return o.provider && o.provider !== 'self'; }).length;
+  actives.sort(function (x, y) {
+    var kx = x._timeoutFlag ? 0 : (x.anomaly ? 1 : 2), ky = y._timeoutFlag ? 0 : (y.anomaly ? 1 : 2);
+    if (kx !== ky) return kx - ky;
+    return (y.amount || 0) - (x.amount || 0);
+  });
+  var rows = actives.slice(0, 15).map(function (o) {
+    var canRe = (o.state === 'dispatched' || o.state === 'picked');
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">¥' + o.amount + '</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td>' + (o.riderId ? (function () { var r = null; (st.riders || []).forEach(function (x) { if (x.id === o.riderId) r = x; }); return r ? r.name : '—'; })() : '待派单') + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + (o._timeoutFlag ? '<b style="color:#FF9D9D">超时</b>' : dlvAnomalyCn(o)) + '</td><td class="r">' + (canRe ? '<button class="actBtn" data-re="' + o.id + '">改派</button>' : '') + '</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>订单调度</h4>' +
+    dlvKpiRow([['在途', actives.length + ' 单', '超时与异常的单排在最前面'], ['待派单', waiting + ' 单', '还没有骑手的单'], ['第三方在送', third + ' 单', '顺丰同城 · 达达 · 闪送'], ['今日超时', ((st.stats || {}).todayTimeout || 0) + ' 单', '超时自动升级并补偿顾客 ¥10']]) +
+    '<div class="cpNote" style="margin:8px 0">派单先看距离、预计送达与骑手手头单数，顺路的单拼一趟送；骑手忙不过来时自动加派第三方。超时与异常的单置顶，先处理它们。</div>' +
+    '<div class="toolRow"><button class="actBtn blue" id="dlvGoOrders">去今日订单看全部</button><span class="cnt" id="dlvOrdMsg"></span></div>' +
+    '<table class="pl"><tr><th>单号</th><th>门店</th><th class="r">金额</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th><th class="r"></th></tr>' + (rows || '<tr><td colspan="8">现在没有在途的单</td></tr>') + '</table>';
+  body.querySelectorAll('[data-re]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = null;
+      try { r = GAME.mut.delivery.reassign(b.dataset.re); } catch (e) { r = null; }
+      var m = body.querySelector('#dlvOrdMsg');
+      if (m) m.textContent = r ? '✔ ' + b.dataset.re + ' 已改派给 ' + r.name + '。' : '改派失败：现在没有空闲骑手可接，请稍后再试。';
+      dlvCenterHome(el, B, d);
+    });
+  });
+  var go = body.querySelector('#dlvGoOrders');
+  if (go) go.addEventListener('click', function () { if (typeof renderSection === 'function') renderSection('delivery', '今日订单'); });
+}
+/* ③ 运力管理：自营与第三方分开看；排班与调拨可直接改。 */
+function dlvModCapacity(body, el, B, d) {
+  var st = dlvCenterState();
+  var riders = (st && st.riders) || [];
+  var stores = [];
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  var selfRows = riders.filter(function (r) { return r.provider === 'self'; }).map(function (r) {
+    var shift = r.shift || '早班';
+    var opts = DLV_SHIFTS.map(function (s) { return '<option' + (s === shift ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+    var move = stores.map(function (s) { return '<option value="' + s.id + '"' + (s.id === r.storeId ? ' selected' : '') + '>' + s.name + '</option>'; }).join('');
+    return '<tr><td>' + r.name + '</td><td>' + dlvStoreName(r.storeId) + '</td><td><select data-shift="' + r.id + '" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:6px;color:#fff;padding:4px 6px;font:inherit;font-size:12px">' + opts + '</select></td><td>' + dlvRiderStatus(r) + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td><td><select data-move="' + r.id + '" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:6px;color:#fff;padding:4px 6px;font:inherit;font-size:12px">' + move + '</select></td></tr>';
+  }).join('');
+  var provRows = ((st && st.providers) || []).filter(function (p) { return p.id !== 'self'; }).map(function (p) {
+    var pr = riders.filter(function (r) { return r.provider === p.id; });
+    var online = pr.filter(function (r) { return r.status !== 'off'; }).length;
+    var load = 0;
+    try { load = (typeof delivProviderLoad === 'function') ? delivProviderLoad(p.id) : 0; } catch (e) {}
+    var full = load >= p.cap;
+    return '<tr><td>' + p.name + '</td><td class="r">' + online + ' 人在线</td><td class="r">' + load + ' 单在途</td><td class="r">' + p.cap + ' 单上限</td><td>' + (full ? '<b style="color:#FF9D9D">已满 · 暂不接单</b>' : '<span style="color:#7BC98F">可接单</span>') + '</td><td class="r">' + (p.rating || 0).toFixed(1) + ' 分</td><td class="r">起步 ¥' + p.baseFee + ' + ¥' + p.feePerKm + '/公里</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>运力管理</h4>' +
+    '<div class="cpNote" style="margin:8px 0">自营骑手只跑本店，班次与调拨在这里直接改；第三方是全市池，运力到上限就不再派新单。休息的骑手不接单，手头有单时不能直接休。</div>' +
+    '<span class="cnt" id="dlvCapMsg"></span>' +
+    '<h4 style="margin-top:10px">自营骑手 · ' + riders.filter(function (r) { return r.provider === 'self'; }).length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>门店</th><th>班次</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th>调拨到</th></tr>' + (selfRows || '<tr><td colspan="7">暂无自营骑手</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">第三方运力</h4><table class="pl"><tr><th>服务商</th><th class="r">在线</th><th class="r">在途</th><th class="r">上限</th><th>接单状态</th><th class="r">评分</th><th class="r">费率</th></tr>' + (provRows || '<tr><td colspan="7">暂无第三方运力</td></tr>') + '</table>';
+  body.querySelectorAll('[data-shift]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      var ok = delivSetRiderShift(sel.dataset.shift, sel.value);
+      var m = body.querySelector('#dlvCapMsg');
+      if (m) m.textContent = ok ? '✔ 班次已改为 ' + sel.value + '。' : '改不了：这位骑手手头还有单，先送完再休。';
+      if (ok) dlvCenterHome(el, B, d);
+    });
+  });
+  body.querySelectorAll('[data-move]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      var ok = delivMoveRider(sel.dataset.move, +sel.value);
+      var m = body.querySelector('#dlvCapMsg');
+      if (m) m.textContent = ok ? '✔ 已调拨到 ' + dlvStoreName(+sel.value) + '，以后只跑这家店的单。' : '调拨失败，请再试一次。';
+      if (ok) dlvCenterHome(el, B, d);
+    });
+  });
+}
+
+/* ④ 配送区域：范围调整必须走审批，批准并执行后才生效。 */
+function dlvModZones(body, el, B, d) {
+  var st = dlvCenterState();
+  var zones = (st && st.zones) || [];
+  var stores = [];
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  var zrows = zones.map(function (z) {
+    return '<tr><td>' + dlvStoreName(z.storeId) + '</td><td class="r">' + z.radiusKm + ' 公里</td><td>' + (z.districts || []).join('、') + '</td></tr>';
+  }).join('');
+  var apprs = [];
+  try { if (typeof APPR !== 'undefined' && APPR) apprs = APPR.filter(function (a) { return a.type === '配送区域调整'; }); } catch (e) {}
+  var pend = apprs.filter(function (a) { return a.status === '待审批'; });
+  var done = apprs.filter(function (a) { return a.status === '已执行' || a.status === '已批准'; });
+  var first = stores[0];
+  var fz = null;
+  zones.forEach(function (z) { if (first && z.storeId === first.id) fz = z; });
+  body.innerHTML = '<h4>配送区域</h4>' +
+    '<div class="cpNote" style="margin:8px 0">每家门店一个配送范围，超出范围的单接不了。改范围要先交审批，批准并执行后才生效，执行前门店仍按原范围接单。</div>' +
+    '<table class="pl"><tr><th>门店</th><th class="r">服务半径</th><th>覆盖商圈</th></tr>' + (zrows || '<tr><td colspan="3">暂无配送范围记录</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">申请调整范围</h4><div class="formGrid"><div><label>门店</label><select id="dlvZoneStore">' + stores.map(function (s) { return '<option value="' + s.id + '">' + s.name + '</option>'; }).join('') + '</select></div><div><label>服务半径（公里，1–8）</label><input id="dlvZoneRadius" type="number" min="1" max="8" value="' + (fz ? fz.radiusKm : 3) + '"></div><div><label>覆盖商圈（用、隔开）</label><input id="dlvZoneDist" value="' + (fz ? (fz.districts || []).join('、') : '') + '"></div></div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="actBtn" id="dlvZoneGo">提交审批</button><span class="cnt" id="dlvZoneMsg"></span></div>' +
+    '<h4 style="margin-top:12px">等审批的调整（' + pend.length + '）</h4>' + (pend.length ? pend.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + ' · 当前：' + ((typeof curLevel === 'function' && curLevel(a)) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><span class="pill mid">待审批</span></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">没有等审批的范围调整</div>') +
+    '<h4 style="margin-top:12px">已生效的调整（' + done.length + '）</h4>' + (done.length ? done.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.title + '</span><span class="pill">已生效</span></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有生效过的范围调整</div>');
+  var go = body.querySelector('#dlvZoneGo');
+  if (go) go.addEventListener('click', function () {
+    var sid = +body.querySelector('#dlvZoneStore').value;
+    var radius = +body.querySelector('#dlvZoneRadius').value;
+    var dist = body.querySelector('#dlvZoneDist').value.split(/[、，,]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var a = delivZoneRequest(sid, radius, dist);
+    var m = body.querySelector('#dlvZoneMsg');
+    if (m) m.textContent = a ? '✔ 审批 ' + a.no + ' 已提交，批准并执行后范围才改。' : '提交不了：半径要在 1–8 公里之间，且范围要有变化。';
+    if (a) dlvCenterHome(el, B, d);
+  });
+}
+/* ⑤ 配送时效：预计送达、超时预警、异常监控。 */
+function dlvModTimeliness(body, el, B, d) {
+  var st = dlvCenterState();
+  var a = delivCenterAgg();
+  var orders = (st && st.orders) || [];
+  var actives = orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
+  var avgEta = actives.length ? Math.round(actives.reduce(function (s, o) { return s + (o.etaMin || 0); }, 0) / actives.length) : 0;
+  var warns = actives.filter(function (o) {
+    var e = delivOrderElapsed(o);
+    return e != null && e > (o.etaMin || 0);
+  });
+  var abnormals = orders.filter(function (o) { return !!o.anomaly; }).slice(-10).reverse();
+  var wrows = warns.map(function (o) {
+    var e = delivOrderElapsed(o) || 0;
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">已用 ' + e + ' 分钟</td><td class="r">预计 ' + o.etaMin + ' 分钟</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td class="r">' + ((o.state === 'dispatched' || o.state === 'picked') ? '<button class="actBtn" data-re="' + o.id + '">改派</button>' : '') + '</td></tr>';
+  }).join('');
+  var arows = abnormals.map(function (o) {
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td>' + dlvAnomalyCn(o) + '</td><td>' + (o.anomaly && o.anomaly.handled ? o.anomaly.handled : '—') + '</td><td>' + (o._complaint || '—') + '</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>配送时效</h4>' +
+    dlvKpiRow([['在途平均预计送达', avgEta + ' 分钟', '按距离与当前路况算'], ['超时预警', warns.length + ' 单', '已用时间超过预计送达'], ['今日超时', (a ? a.todayTimeout : 0) + ' 单', '超时赔顾客 ¥10 并升级处理'], ['今日准时率', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比']]) +
+    '<span class="cnt" id="dlvTimeMsg"></span>' +
+    '<h4 style="margin-top:10px">超时预警 · ' + warns.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th class="r">已用</th><th class="r">预计</th><th>状态</th><th class="r"></th></tr>' + (wrows || '<tr><td colspan="6">现在没有超时的单</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">异常监控 · 最近 ' + abnormals.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>异常</th><th>处理</th><th>顾客</th></tr>' + (arows || '<tr><td colspan="5">最近没有异常订单</td></tr>') + '</table>';
+  body.querySelectorAll('[data-re]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = null;
+      try { r = GAME.mut.delivery.reassign(b.dataset.re); } catch (e) { r = null; }
+      var m = body.querySelector('#dlvTimeMsg');
+      if (m) m.textContent = r ? '✔ ' + b.dataset.re + ' 已改派给 ' + r.name + '。' : '改派失败：现在没有空闲骑手可接。';
+      dlvCenterHome(el, B, d);
+    });
+  });
+}
+/* ⑥ 配送费用：收入与成本分列，顾客配送费不直接全算利润。 */
+function dlvModFees(body, el, B, d) {
+  var st = dlvCenterState();
+  var led = delivLedgerSum((st && st.ledger) || []);
+  var byDay = {};
+  ((st && st.ledger) || []).forEach(function (l) { (byDay[l.day] = byDay[l.day] || []).push(l); });
+  var days = Object.keys(byDay).map(Number).sort(function (x, y) { return y - x; }).slice(0, 7);
+  var drows = days.map(function (day) {
+    var s = delivLedgerSum(byDay[day]);
+    return '<tr><td>第 ' + day + ' 天</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + s.providerFee + '</td><td class="r">¥' + s.subsidy + '</td><td class="r">¥' + s.compensation + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
+  }).join('');
+  var byStore = {};
+  ((st && st.ledger) || []).forEach(function (l) { (byStore[l.storeId] = byStore[l.storeId] || []).push(l); });
+  var srows = Object.keys(byStore).map(function (sid) {
+    var s = delivLedgerSum(byStore[sid]);
+    return [sid, s];
+  }).sort(function (x, y) { return y[1].profit - x[1].profit; }).map(function (p) {
+    var s = p[1];
+    return '<tr><td>' + dlvStoreName(+p[0]) + '</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + (s.providerFee + s.subsidy + s.compensation) + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>配送费用</h4>' +
+    dlvKpiRow([['菜品收入', '¥' + led.amount.toLocaleString(), '已结清的单合计'], ['顾客配送费', '¥' + led.fee.toLocaleString(), '先扣费用与补贴，不直接算利润'], ['第三方费用', '¥' + led.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + led.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + led.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '收入 ¥' + led.income.toLocaleString() + ' − 成本 ¥' + led.costs.toLocaleString()]]) +
+    '<div class="cpNote" style="margin:8px 0">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div>' +
+    '<div class="toolRow"><button class="actBtn blue" id="dlvGoFee">去费用结算看每单一笔账</button></div>' +
+    '<h4 style="margin-top:12px">按日汇总 · 最近 ' + days.length + ' 天</h4><table class="pl"><tr><th>日期</th><th class="r">单数</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th></tr>' + (drows || '<tr><td colspan="8">还没有结清的配送单</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">按店汇总</h4><table class="pl"><tr><th>门店</th><th class="r">单数</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">成本合计</th><th class="r">毛利</th></tr>' + (srows || '<tr><td colspan="6">还没有结清的配送单</td></tr>') + '</table>';
+  var go = body.querySelector('#dlvGoFee');
+  if (go) go.addEventListener('click', function () { if (typeof renderSection === 'function') renderSection('delivery', '费用结算'); });
+}
+/* ⑦ 配送质量：准时率、投诉率、取消率、损坏率，现算。 */
+function dlvModQuality(body, el, B, d) {
+  var a = delivCenterAgg();
+  var st = dlvCenterState();
+  var stores = [];
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  var rows = stores.map(function (s) {
+    var sa = delivStoreAgg(s.id);
+    return '<tr><td>' + s.name + '</td><td class="r">' + sa.signed + ' 单</td><td class="r">' + sa.onTimeRate + '%</td><td class="r">' + (sa.avgRating == null ? '—' : sa.avgRating + ' 分') + '</td><td class="r">' + sa.ledger.count + ' 单入账</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>配送质量</h4>' +
+    dlvKpiRow([['准时率（今日）', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比'], ['投诉率', (a ? a.badRate : 0) + '%', (a ? a.badCount : 0) + ' 单评了 2 分及以下'], ['取消率', (a ? a.cancelRate : 0) + '%', (a ? a.cancelCount : 0) + ' 单取消或丢失（按台账）'], ['损坏率', (a ? a.damageRate : 0) + '%', (a ? a.damageCount : 0) + ' 单商品损坏（按台账）'], ['平均评分', (a && a.avgRating != null) ? a.avgRating + ' 分' : '—', '已签收的单'], ['复购率', (a ? a.repurchase : 41) + '%', '差评多了会往下掉，单量跟着降']]) +
+    '<div class="cpNote" style="margin:8px 0">超时与差评会扣门店口碑与复购率，复购率降了以后外卖单量跟着降；出餐慢、骑手迟到、商品损坏都会反映在这里。</div>' +
+    '<h4 style="margin-top:12px">各店配送质量</h4><table class="pl"><tr><th>门店</th><th class="r">已签收</th><th class="r">准时率</th><th class="r">平均评分</th><th class="r">入账单数</th></tr>' + (rows || '<tr><td colspan="5">暂无门店</td></tr>') + '</table>';
+}
+/* ⑧ 服务商管理：协议、评价、账单核对。 */
+function dlvModProviders(body, el, B, d) {
+  var st = dlvCenterState();
+  var rows = ((st && st.providers) || []).filter(function (p) { return p.id !== 'self'; }).map(function (p) {
+    var bill = delivProviderBill(p.id);
+    var load = 0;
+    try { load = (typeof delivProviderLoad === 'function') ? delivProviderLoad(p.id) : 0; } catch (e) {}
+    var rec = bill && bill.reconciled;
+    return '<tr><td>' + p.name + '</td><td class="r">起步 ¥' + p.baseFee + ' + ¥' + p.feePerKm + '/公里</td><td>' + (DLV_PROVIDER_TERMS[p.id] || '月结 · 30 天') + '</td><td class="r">' + (p.rating || 0).toFixed(1) + ' 分</td><td class="r">' + load + ' / ' + p.cap + ' 单</td><td class="r">' + (bill ? bill.orders + ' 单 · 应付 ¥' + bill.payable : '—') + '</td><td>' + (rec ? '<span style="color:#7BC98F">已对账 · ¥' + rec.amount + '（' + rec.at + '）</span>' : '<button class="actBtn" data-rec="' + p.id + '">核对账单</button>') + '</td></tr>';
+  }).join('');
+  var unattributed = 0;
+  try { var b0 = delivProviderBill('sf'); unattributed = b0 ? b0.unattributed.count : 0; } catch (e) {}
+  body.innerHTML = '<h4>服务商管理</h4>' +
+    '<div class="cpNote" style="margin:8px 0">三家第三方按单收费：起步价 + 每公里价，忙时还有企业补贴。本月应付 = 台账里该家的第三方费 + 补贴之和，核对无误后点“核对账单”记下已对账。自营骑手不走第三方账单，人力已在工资里。</div>' +
+    '<span class="cnt" id="dlvProvMsg"></span>' +
+    '<table class="pl"><tr><th>服务商</th><th class="r">费率</th><th>协议账期</th><th class="r">评分</th><th class="r">在途 / 上限</th><th class="r">本月账单</th><th>对账</th></tr>' + (rows || '<tr><td colspan="7">暂无第三方服务商</td></tr>') + '</table>' +
+    (unattributed ? '<div style="font-size:12px;color:#F5C86B;font-weight:700;margin-top:8px">另有 ' + unattributed + ' 单旧账没记服务商，付的钱已进台账但分不到具体哪家。</div>' : '');
+  body.querySelectorAll('[data-rec]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var rec = delivMarkReconciled(b.dataset.rec);
+      var m = body.querySelector('#dlvProvMsg');
+      if (m) m.textContent = rec ? '✔ ' + b.dataset.rec + ' 账单已核对：应付 ¥' + rec.amount + '，共 ' + rec.orders + ' 单。' : '核对失败，请再试一次。';
+      if (rec) dlvCenterHome(el, B, d);
+    });
+  });
+}
+/* ⑨ 数据分析：门店配送表现排行、区域配送成本对比。 */
+function dlvModAnalysis(body, el, B, d) {
+  var st = dlvCenterState();
+  var stores = [];
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  var rank = stores.map(function (s) {
+    var sa = delivStoreAgg(s.id);
+    return { name: s.name, city: s.city || '广州', signed: sa.signed, onTimeRate: sa.onTimeRate, led: sa.ledger };
+  }).sort(function (x, y) { return y.led.profit - x.led.profit; });
+  var rrows = rank.map(function (r, i) {
+    return '<tr><td>' + (i + 1) + '</td><td>' + r.name + '</td><td class="r">' + r.signed + ' 单</td><td class="r">' + r.onTimeRate + '%</td><td class="r">¥' + r.led.amount + '</td><td class="r">¥' + r.led.fee + '</td><td class="r">¥' + r.led.costs + '</td><td class="r">' + (r.led.profit >= 0 ? '+' : '') + '¥' + r.led.profit + '</td></tr>';
+  }).join('');
+  var byCity = {};
+  rank.forEach(function (r) {
+    var c = byCity[r.city] || (byCity[r.city] = { orders: 0, amount: 0, fee: 0, costs: 0, profit: 0 });
+    c.orders += r.led.count; c.amount += r.led.amount; c.fee += r.led.fee; c.costs += r.led.costs; c.profit += r.led.profit;
+  });
+  var crows = Object.keys(byCity).map(function (city) {
+    var c = byCity[city];
+    return '<tr><td>' + city + '</td><td class="r">' + c.orders + ' 单</td><td class="r">¥' + c.amount + '</td><td class="r">¥' + c.costs + '</td><td class="r">' + (c.profit >= 0 ? '+' : '') + '¥' + c.profit + '</td><td class="r">¥' + (c.orders ? Math.round(c.costs / c.orders) : 0) + '</td></tr>';
+  }).join('');
+  body.innerHTML = '<h4>数据分析</h4>' +
+    '<h4 style="margin-top:4px">门店配送表现排行 · 按毛利排</h4><table class="pl"><tr><th>#</th><th>门店</th><th class="r">已签收</th><th class="r">准时率</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">成本</th><th class="r">毛利</th></tr>' + (rrows || '<tr><td colspan="8">还没有入账的配送单</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">区域配送成本对比</h4><table class="pl"><tr><th>城市</th><th class="r">单数</th><th class="r">菜品</th><th class="r">成本</th><th class="r">毛利</th><th class="r">单均成本</th></tr>' + (crows || '<tr><td colspan="6">还没有入账的配送单</td></tr>') + '</table>';
+}
+
+/* ================= 界面：门店配送工作台（单店详情底部） ================= */
+function delivStoreBench(host, s) {
+  if (!host || !s) return;
+  var st = dlvCenterState();
+  if (!st) { host.innerHTML = '<div class="miniCard glass"><h4>本店配送工作台</h4><div class="cpNote">配送数据还没就绪，稍后再看。</div></div>'; return; }
+  var sa = delivStoreAgg(s.id);
+  var orders = (st.orders || []).filter(function (o) { return o.storeId === s.id; });
+  var actives = orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; });
+  var done = orders.filter(function (o) { return o.state === 'signed' || o.state === 'cancelled' || o.state === 'lost'; }).slice(-6).reverse();
+  var riders = (st.riders || []).filter(function (r) { return r.storeId === s.id; });
+  var slow = orders.filter(function (o) { return (o.state === 'cooking' || o.state === 'accepted') && ((o._cookMin || 0) >= 15 || (o.anomaly && o.anomaly.type === 'cook_delay')); });
+  var complaints = orders.filter(function (o) { return !!o.anomaly || (typeof o.rating === 'number' && o.rating <= 2); }).slice(-8).reverse();
+  var led = sa.ledger;
+  var orows = actives.concat(done).slice(0, 10).map(function (o) {
+    var r = null;
+    riders.forEach(function (x) { if (x.id === o.riderId) r = x; });
+    if (!r) (st.riders || []).forEach(function (x) { if (x.id === o.riderId) r = x; });
+    return '<tr><td>' + o.id + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td>' + (r ? r.name : '待派单') + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + dlvAnomalyCn(o) + '</td></tr>';
+  }).join('');
+  var rrows = riders.map(function (r) {
+    return '<tr><td>' + r.name + '</td><td>' + (r.shift || '早班') + '</td><td>' + dlvRiderStatus(r) + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td><td class="r">' + (r.trips || 0) + ' 趟</td></tr>';
+  }).join('');
+  var srows = slow.map(function (o) {
+    return '<tr><td>' + o.id + '</td><td class="r">¥' + o.amount + '</td><td class="r">预计做 ' + (o._cookMin || 0) + ' 分钟</td><td>' + dlvAnomalyCn(o) + '</td><td class="r"><button class="actBtn" data-urge="' + o.id + '">催单</button></td></tr>';
+  }).join('');
+  var crows = complaints.map(function (o) {
+    return '<tr><td>' + o.id + '</td><td>' + dlvAnomalyCn(o) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td>' + (o._complaint || '未处理') + '</td><td class="r"><button class="actBtn" data-apo="' + o.id + '">道歉</button> <button class="actBtn" data-comp="' + o.id + '">赔偿 ¥20</button></td></tr>';
+  }).join('');
+  var zone = sa.zone;
+  host.innerHTML = '<div class="miniCard glass"><h4>本店配送工作台</h4>' +
+    dlvKpiRow([['本店在途', sa.active + ' 单', '正在做与正在送的单'], ['本店已签收', sa.signed + ' 单', '准时率 ' + sa.onTimeRate + '%'], ['本店配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '菜品 ¥' + led.amount + ' + 配送费 ¥' + led.fee + ' − 成本 ¥' + led.costs], ['配送范围', zone ? zone.radiusKm + ' 公里' : '—', zone ? (zone.districts || []).join('、') : '暂无记录']]) +
+    '<span class="cnt" id="sdDelivMsg"></span>' +
+    '<h4 style="margin-top:10px">本店配送订单</h4><table class="pl"><tr><th>单号</th><th>类型</th><th class="r">金额</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="7">本店现在没有配送单</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">骑手接单情况 · ' + riders.length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>班次</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th class="r">行程</th></tr>' + (rrows || '<tr><td colspan="6">本店暂无自营骑手</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">出餐延迟 · ' + slow.length + ' 单</h4><table class="pl"><tr><th>单号</th><th class="r">金额</th><th class="r">制作时间</th><th>异常</th><th class="r"></th></tr>' + (srows || '<tr><td colspan="5">现在没有出餐慢的单</td></tr>') + '</table>' +
+    '<div class="cpNote" style="margin:6px 0">点“催单”让厨房优先赶这批单，正在做的单各快 5 分钟；出餐慢会拖后取餐与签收，拖久了就超时。</div>' +
+    '<h4 style="margin-top:12px">顾客配送投诉 · 最近 ' + complaints.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>异常</th><th>评分</th><th>处理</th><th class="r"></th></tr>' + (crows || '<tr><td colspan="5">最近没有顾客配送投诉</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">本店配送成本</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th></tr>' +
+    '<tr><td>菜品收入</td><td class="r">¥' + led.amount + '</td></tr><tr><td>顾客配送费</td><td class="r">¥' + led.fee + '</td></tr><tr><td>第三方费用</td><td class="r">−¥' + led.providerFee + '</td></tr><tr><td>企业补贴</td><td class="r">−¥' + led.subsidy + '</td></tr><tr><td>异常赔偿</td><td class="r">−¥' + led.compensation + '</td></tr><tr><td><b>配送毛利</b></td><td class="r"><b>' + (led.profit >= 0 ? '+' : '') + '¥' + led.profit + '</b></td></tr></table>' +
+    '<div class="cpNote" style="margin:6px 0">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。</div>' +
+    '<h4 style="margin-top:12px">管理配送范围申请</h4><div class="formGrid"><div><label>服务半径（公里，1–8）</label><input id="sdZoneRadius" type="number" min="1" max="8" value="' + (zone ? zone.radiusKm : 3) + '"></div><div><label>覆盖商圈（用、隔开）</label><input id="sdZoneDist" value="' + (zone ? (zone.districts || []).join('、') : '') + '"></div></div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="actBtn" id="sdZoneGo">提交范围调整申请</button><span style="font-size:12px;color:var(--mut);font-weight:700">交总部配送管理中心审批，批准并执行后才生效。</span></div>' +
+    '</div>';
+  var msg = function (t) { var m = host.querySelector('#sdDelivMsg'); if (m) m.textContent = t; };
+  host.querySelectorAll('[data-urge]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var n = delivUrgeCooking(s.id);
+      msg(n ? '✔ 已催单：厨房正在优先赶这批单，' + n + ' 单各快 5 分钟。' : '没有正在做的单可催。');
+      delivStoreBench(host, s);
+    });
+  });
+  host.querySelectorAll('[data-apo]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = delivComplaint(b.dataset.apo, 'apologize');
+      msg(r && r.ok ? '✔ 已向顾客致歉，记录在该单上。' : '处理失败，请再试一次。');
+      delivStoreBench(host, s);
+    });
+  });
+  host.querySelectorAll('[data-comp]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = delivComplaint(b.dataset.comp, 'compensate', 20);
+      msg(r && r.ok ? '✔ 已赔偿顾客 ¥20，现金已扣，记进本店配送成本。' : (r && r.reason === 'cash' ? '现金不够，赔不了 ¥20，请先看看现金。' : '处理失败，请再试一次。'));
+      delivStoreBench(host, s);
+    });
+  });
+  var go = host.querySelector('#sdZoneGo');
+  if (go) go.addEventListener('click', function () {
+    var radius = +host.querySelector('#sdZoneRadius').value;
+    var dist = host.querySelector('#sdZoneDist').value.split(/[、，,]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var a = delivZoneRequest(s.id, radius, dist);
+    msg(a ? '✔ 范围调整申请 ' + a.no + ' 已交总部审批，批准并执行后才生效。' : '提交不了：半径要在 1–8 公里之间，且范围要有变化。');
+  });
+}
+
 function secHR(B, tab) {
   seedTalent();
   setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
@@ -2653,6 +3459,8 @@ SIM._advance = function (m) {
       if (h1 !== h0) SIM._onHourBoundary(h1 % 24);
     }
   }
+  /* 配送推进：个体订单的状态机在这里走（SIM.tick 暂停时不进这里）。 */
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { deliveryTick(m); } catch (err) { SIM.log('错误', '配送推进失败：' + (err && err.message)); } }
   SIM.runDue();
 };
 SIM._onDayBoundary = function (day) {
@@ -2661,6 +3469,8 @@ SIM._onDayBoundary = function (day) {
   const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
   SIM.lastSettle = { day: day - 1, rev: settled.reduce((n, x) => n + x.rev, 0), profit: settled.reduce((n, x) => n + x.profit, 0), orders: settled.reduce((n, x) => n + x.traffic, 0), perStore: settled };
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
+  // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
@@ -2817,7 +3627,7 @@ SIM.settleDay = function (store, day) {
   else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100; } // 未跑流量：按公式估算
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
   const laborC = staff * SIM.LABOR_PER_DAY * 100;
-  const foodC = Math.round(revC * 38 / 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点
+  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；另加当日配送菜品的食材成本（签收时已记累计，菜品收入在签收时已进现金，这里只扣食材，不重算收入）
   const profitC = revC - rentC - laborC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
@@ -2909,13 +3719,21 @@ SIM._flowStep = function (store, minutes, hour) {
   // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
   f.accServe += f.ready * (minutes / 1);
   m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
-  /* 配送分流 30%：用小数进位累加（accDelivFrac），不直接 floor(m*0.3)——
-   * 每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖，与设计 30% 不符 */
-  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d; f.delivering += d; f.served += (m - d);
-  // 配送完成结账：平均 20 分钟
-  f.accDeliver += f.delivering * (minutes / 20);
+  /* 配送分流：个体订单是唯一来源（delivery.js 在场时）。需求率 0.3 × 复购因子
+   * （复购降则以后外卖单量跟着降）；delivery.js 未加载（旧测试沙箱）时
+   * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
+   * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
+  var _delivF = (typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1;
+  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d;
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivFromFlow(store, d); f.served += (m - d); }
+  else { f.delivering += d; f.served += (m - d); }
+  // 配送完成结账：平均 20 分钟（只在 delivery.js 未加载时走聚合计数；
+  // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）
   let paidStep = 0, paidDeliv = 0;
-  m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
+  if (!(typeof DELIV_READY !== 'undefined' && DELIV_READY)) {
+    f.accDeliver += f.delivering * (minutes / 20);
+    m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
+  }
   // 堂食用餐后结账：平均 35 分钟
   f.accEat += f.served * (minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
@@ -2946,7 +3764,7 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
   for (let i = 0; i < n; i++) {
     if (cnt.queued >= qcap) { f.lost++; continue; }
     const c = SIM._custNew();
-    c.id = ++SIM.seq; c.delivery = rng() < 0.3;
+    c.id = ++SIM.seq; c.delivery = rng() < 0.3 * ((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1);
     f.customers.push(c);
     cnt.queued++;
     f.todayArrived++; f.arrived++; SIM.today.customers++;
@@ -2991,9 +3809,13 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
         const need = 1 - c.t;
         if (rem >= need) {
           rem -= need; move(c, 'left');
-          f.paid++; f.todayPaid++; f.todayRev += c.ticket;
-          if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
-          SIM.today.orders++; SIM.today.rev += c.ticket;
+          f.paid++;
+          if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
+          else {
+            f.todayPaid++; f.todayRev += c.ticket;
+            if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
+            SIM.today.orders++; SIM.today.rev += c.ticket;
+          }
           continue;
         }
         c.t += rem; rem = 0;
@@ -3156,6 +3978,792 @@ SIM._projRule = function () {
 };
 /* ---- 引擎接入：绑定门店与时钟，补跑今日开市至今的客流 ---- */
 SIM.bind();
+/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */
+/* 注意位置：必须在启动补跑 SIM.tick 之前执行完——补跑会调 _flowStep → delivDemandFactor；
+ * 若拼在补跑之后，var 初始化还没执行到，守卫（DELIV_READY）虽能挡住不抛错，
+ * 但补跑那段客流仍会走旧聚合计数，与个体订单双算。 */
+/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js） =================
+ * 第 ② 步：门店自提 + 即时配送的个体订单系统，接进 SIM，不另起一套模拟。
+ *
+ * 数据：只读 GAME 中央仓（sandbox/store.js）。状态在 GAME.state.delivery：
+ *   orders[] / riders[] / providers[] / zones[] / ledger[] / stats
+ * （字段名是与地图、UI 工人的契约，不改名；下划线开头的字段是模块内
+ *  部计时/随机数状态，不进契约）。
+ * 派生指标走 GAME.sel.delivery*（薄代理，见 store.js）；写操作走
+ * GAME.mut.delivery.*（委托到这里的 deliv* 函数）；现金进出全部走
+ * GAME.mut.money.spend / earn。
+ *
+ * 与 SIM 的关系（唯一来源，不双算）：
+ *   · 聚合门店的 30% 外卖分流不再直接结账：_flowStep 每步算出的外卖单
+ *     数经 delivFromFlow() 变成个体订单，订单走完流程签收后才计入
+ *     SIM.today.deliv / orders / rev；delivery.js 未加载时 SIM 走旧聚
+ *     合计数（旧测试沙箱行为不变）。
+ *   · 旗舰店逐客明细同理：外卖顾客到结账时经 delivSignFromFlow() 变成
+ *     一单已签收的个体订单再结算；未加载时走旧计数。
+ *   · deliveryTick(min) 由 SIM._advance 每步调用；SIM.tick 暂停时不推进。
+ *   · 日边界由 SIM._onDayBoundary 调 delivDayReset() 清今日计数。
+ *
+ * 订单 7 步：下单 → 接单 → 制作 → 调度 → 取餐 → 运输 → 签收。
+ * 自提单（type 'pickup'）跳过调度 / 运输两步：制作完成 → 顾客到店取走。
+ *
+ * 费用（一单独立记账，全部走 GAME 资金）：
+ *   顾客付配送费 fee（收入）＋菜品收入 amount（收入）
+ *   － 第三方服务费 providerFee（支出，自营骑手为 0，人力已在工资里）
+ *   － 企业补贴 subsidy（支出：高峰 / 天气差时给第三方骑手的单均激励）
+ *   － 异常赔偿 compensation（支出）
+ *   ＝ 毛利 profit。签收时现金变化精确等于
+ *   amount + fee − providerFee − subsidy − compensation（测试对账）。
+ *   菜品食材成本（38%）不在这里扣：签收时记进该店的当日食材累计，
+ *   日结算 settleDay 里随食材成本一次扣（delivTakeFoodCost），
+ *   既不重算菜品收入，也不漏食材成本。
+ *
+ * 时效：时效 = 距离 / 速度。速度由游戏里已有的系统调：
+ *   SIM 小时客流曲线（早晚高峰 11–12 / 17–19 时慢）、SIM 天气系数
+ *   （citystats.js 天气表：小雨外卖 +24%、暴雨 +45% 对应天气系数
+ *   < 0.92 时路况更慢）、节假日系数、SIM 待办事件里的施工 / 事故 /
+ *   封路（扫 SIM.queue 的事件标题）。
+ *
+ * 异常率有依据，不纯随机：骑手评分低 / 高峰 / 天气差时更高
+ * （见 delivAnomalyChance；每种异常的发生、处理与后果见 _delivAnomaly）。
+ *
+ * 因果链（出餐慢 → 骑手等待 → 超时 → 差评 → 复购率降 → 营收降）：
+ *   出餐时间由厨房产能算出（厨师并行数、排队单数），出餐慢真实拖后
+ *   取餐与签收；总耗时超预计送达即超时；超时 / 差评扣门店健康
+ *   （SIM 客流系数读健康，健康降则以后客流降）与复购率
+ *   （stats.repurchase，起点 41，即营销页「复购率 41%」的数值来源；
+ *   以前它只是写死的文案，没有数值状态）；复购率降则以后外卖
+ *   需求率（delivDemandFactor）降，单量与营收跟着降。
+ *   骑手运力不足时订单承接能力下降：排队 → 拒单 → 转第三方加价。
+ *
+ * 本文件不碰 DOM，可在浏览器与 node:vm 测试沙箱里直接加载。
+ * 确定性随机数：delivSetSeed(s) 后同一种子跑出相同的异常与距离；
+ * 默认种子下与 SIM 旧随机流互不干扰（各用各的种子状态）。
+ *
+ * 就绪旗：函数声明会提升、var 初始化不会——SIM 的守卫只认 DELIV_READY，
+ * 不认 typeof 函数名；否则启动补跑的 SIM.tick 可能在 delivery.js 的 var
+ * 还没执行到赋值时就调进来，守卫放行却读到 undefined（实测教训）。
+ */
+var DELIV_READY = false;
+function _delivRng(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function _delivClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _delivHash(s) { s = String(s == null ? '' : s); var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+
+var _drng = _delivRng(20261203);
+var _drngSeed = 20261203;
+function delivSetSeed(s) { _drngSeed = (s >>> 0) || 1; _drng = _delivRng(_drngSeed); return _drngSeed; }
+function _drand() { return _drng(); }
+
+/* ---- 常量：第三方运力（费用 / 时效 / 上限 / 评价分开算） ---- */
+var DELIV_PROVIDERS = [
+  { id: 'self', name: '自营骑手', feePerKm: 0, baseFee: 0, cap: 999, rating: 4.8 },
+  { id: 'sf', name: '顺丰同城', feePerKm: 2.2, baseFee: 6, cap: 20, rating: 4.7 },
+  { id: 'dada', name: '达达快送', feePerKm: 1.8, baseFee: 5, cap: 30, rating: 4.6 },
+  { id: 'ss', name: '闪送', feePerKm: 2.6, baseFee: 8, cap: 15, rating: 4.8 },
+];
+/* 堂食菜品价目（聚合客流生成外卖单时用；与门店菜单同价位，单均 ¥33 左右） */
+var DELIV_MENU = [
+  ['招牌白切鸡', 38], ['豉汁蒸排骨', 32], ['干炒牛河', 28], ['老火靓汤', 18],
+  ['白灼菜心', 16], ['蜜汁叉烧', 36], ['艇仔粥', 15], ['肠粉', 12],
+];
+var DELIV_RIDER_NAMES = ['陈志强', '李小龙', '王建军', '张伟杰', '刘洋帆', '赵子豪', '孙浩然', '周文斌', '郑天宇', '吴俊杰', '黄志远', '林家豪', '何伟明', '高翔宇', '罗俊峰', '梁国栋', '宋晓峰', '谢天成', '邓志豪', '冯嘉伟', '蔡文轩', '潘志强', '袁浩宇', '蒋天佑'];
+var DELIV_BASE_SPEED_KMH = 25;   // 市区骑手基准速度 25 公里/小时
+var DELIV_PEAK_HOURS = [11, 12, 17, 18, 19]; // 与 SIM 小时客流曲线的午市 / 晚市高峰一致
+var DELIV_FOOD_RATE = 0.38;      // 菜品食材成本率，与 SIM.FOOD_COST_RATE 同数
+var DELIV_STATE_LABEL = { placed: '已下单', accepted: '已接单', cooking: '制作中', ready: '待取餐', dispatched: '已派单', picked: '已取餐', delivering: '配送中', signed: '已签收', cancelled: '已取消', lost: '已丢失' };
+var DELIV_ANOMALY_LABEL = {
+  rider_cancel: '骑手接单后取消', rider_late: '骑手迟到', cook_delay: '门店出餐延迟',
+  address_wrong: '顾客地址错误', damaged: '商品损坏', refused: '顾客拒收',
+  timeout: '配送超时', lost: '订单丢失',
+  complaint: '顾客投诉',
+};
+var DELIV_ACTIVE_STATES = ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'];
+
+/* ---- 时间：读 SIM 时钟，没有 SIM 时读 GAME ---- */
+function delivNow() {
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.day === 'number') return { day: SIM.day, min: SIM.min }; } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return { day: GAME.state.time.day, min: GAME.state.time.min }; } catch (e) {}
+  return { day: 214, min: 630 };
+}
+function delivNowAbs() { var n = delivNow(); return n.day * 1440 + n.min; }
+function delivHour() { return Math.floor(delivNow().min / 60) % 24; }
+function delivIsPeak() { return DELIV_PEAK_HOURS.indexOf(delivHour()) >= 0; }
+
+/* ---- 状态：GAME.state.delivery 唯一来源，懒种子 ---- */
+function delivState() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.delivery : null; } catch (e) { st = null; }
+  if (!st) {
+    st = {
+      orders: [], riders: [], providers: JSON.parse(JSON.stringify(DELIV_PROVIDERS)),
+      zones: [], ledger: [],
+      stats: { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 },
+      seq: 0, _day: delivNow().day, _foodByStore: {},
+    };
+    try { GAME.state.delivery = st; } catch (e) {}
+  }
+  if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
+  if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = 41;
+  if (!st._foodByStore) st._foodByStore = {};
+  var storeCount = 0;
+  try { storeCount = (GAME.state.stores && GAME.state.stores.list) ? GAME.state.stores.list.length : 0; } catch (e) {}
+  if ((!st.riders || !st.riders.length || st._seedStoreCount !== storeCount) && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) delivSeed(st);
+  return st;
+}
+function delivSeed(st) {
+  st = st || delivState();
+  var stores = [];
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { stores = []; }
+  /* 增量种子：只给还没有配送范围的门店补骑手与范围，已有骑手的状态
+   * （行程、负载、评分）不动；第三方全市池只建一次。 */
+  var haveZone = {};
+  (st.zones || []).forEach(function (z) { haveZone[z.storeId] = true; });
+  var haveThird = (st.riders || []).some(function (r) { return r.provider !== 'self'; });
+  var n = (st.riders || []).length;
+  var riders = st.riders || [], zones = st.zones || [];
+  stores.forEach(function (s) {
+    if (haveZone[s.id]) return;
+    haveZone[s.id] = true;
+    var staff = (typeof s.staff === 'number') ? s.staff : 10;
+    var nSelf = Math.max(2, Math.round(staff * 0.2)); // 与 SIM 骑手池同口径：max(2, round(staff*0.2))
+    var lng = (typeof s.lng === 'number') ? s.lng : 113.30, lat = (typeof s.lat === 'number') ? s.lat : 23.13;
+    for (var i = 0; i < nSelf; i++) {
+      var idx = n % DELIV_RIDER_NAMES.length;
+      riders.push({
+        id: 'r' + (n + 1), name: DELIV_RIDER_NAMES[idx], city: s.city || '广州', storeId: s.id,
+        provider: 'self', lng: lng + ((n % 5) - 2) * 0.004, lat: lat + ((n % 3) - 1) * 0.004,
+        status: 'idle', load: 0, orders: [], rating: 4.5 + ((_delivHash(s.id + ':' + i) % 5) / 10), trips: 0, onTime: 0,
+      });
+      n++;
+    }
+    zones.push({ storeId: s.id, radiusKm: 3 + (_delivHash(s.id) % 3), districts: [s.zone || s.city || '广州'] });
+  });
+  /* 第三方运力是全市池，不挂门店：顺丰 3 人 / 达达 4 人 / 闪送 2 人 */
+  if (!haveThird) {
+    [['sf', 3], ['dada', 4], ['ss', 2]].forEach(function (pp) {
+      for (var j = 0; j < pp[1]; j++) {
+        riders.push({
+          id: 'r' + (n + 1), name: DELIV_RIDER_NAMES[n % DELIV_RIDER_NAMES.length] + '·' + pp[0], city: '广州', storeId: null,
+          provider: pp[0], lng: 113.30 + ((n % 7) - 3) * 0.01, lat: 23.13 + ((n % 5) - 2) * 0.01,
+          status: 'idle', load: 0, orders: [], rating: 4.5 + ((_delivHash(pp[0] + j) % 4) / 10), trips: 0, onTime: 0,
+        });
+        n++;
+      }
+    });
+  }
+  st.riders = riders;
+  st.zones = zones;
+  st._seedStoreCount = stores.length;
+  return st;
+}
+/* 存档恢复后调用：骑手实时位置不存，恢复后重建为待命；进行中的订单
+ * 重新挂回骑手身上（状态与负载一致），不丢单。 */
+function delivRestore() {
+  var st = delivState();
+  (st.riders || []).forEach(function (r) { r.status = (r.shift === '休息') ? 'off' : 'idle'; r.load = 0; r.orders = []; });
+  (st.orders || []).forEach(function (o) {
+    if (DELIV_ACTIVE_STATES.indexOf(o.state) < 0 || !o.riderId) return;
+    var r = delivRiderById(o.riderId);
+    if (!r) { o.riderId = null; o.provider = null; return; }
+    r.load++;
+    r.orders.push(o.id);
+    r.status = (o.state === 'picked' || o.state === 'delivering') ? 'toCustomer' : 'toStore';
+  });
+  return st;
+}
+function delivStoreById(id) {
+  var list = [];
+  try { list = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+  return null;
+}
+function delivOrderById(id) {
+  var st = delivState();
+  for (var i = 0; i < st.orders.length; i++) if (st.orders[i].id === id) return st.orders[i];
+  return null;
+}
+function delivRiderById(id) {
+  var st = delivState();
+  for (var i = 0; i < st.riders.length; i++) if (st.riders[i].id === id) return st.riders[i];
+  return null;
+}
+function delivProviderById(id) {
+  var st = delivState();
+  for (var i = 0; i < (st.providers || []).length; i++) if (st.providers[i].id === id) return st.providers[i];
+  for (var j = 0; j < DELIV_PROVIDERS.length; j++) if (DELIV_PROVIDERS[j].id === id) return DELIV_PROVIDERS[j];
+  return DELIV_PROVIDERS[0];
+}
+function delivOrdersByStore(storeId, activeOnly) {
+  var st = delivState(), out = [];
+  st.orders.forEach(function (o) {
+    if (o.storeId !== storeId) return;
+    if (activeOnly && DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return;
+    out.push(o);
+  });
+  return out;
+}
+/* 厨房产能：与 SIM._storeCfg 同口径（厨师数 = max(1, round(staff*0.3))，并行上限 = 厨师数 × 2） */
+function delivKitchenCap(store) {
+  var staff = (store && typeof store.staff === 'number') ? store.staff : 10;
+  return Math.max(1, Math.round(staff * 0.3)) * 2;
+}
+function delivCookingCount(storeId) {
+  var n = 0;
+  delivState().orders.forEach(function (o) {
+    if (o.storeId === storeId && (o.state === 'cooking' || o.state === 'accepted')) n++;
+  });
+  return n;
+}
+function delivProviderLoad(providerId) {
+  var n = 0;
+  delivState().orders.forEach(function (o) {
+    if (o.provider === providerId && DELIV_ACTIVE_STATES.indexOf(o.state) >= 0) n++;
+  });
+  return n;
+}
+
+/* ---- 费用 ---- */
+function delivFeeFor(distKm) { return _delivClamp(Math.round(5 + 1.5 * (distKm || 0)), 3, 15); }
+function delivProviderFeeFor(providerId, distKm) {
+  var p = delivProviderById(providerId);
+  if (!p || p.id === 'self') return 0;
+  return Math.round(p.baseFee + p.feePerKm * (distKm || 0));
+}
+/* 企业补贴：高峰或天气差（SIM 天气系数 < 0.92，即小雨及以上）时，
+ * 给第三方骑手的单均激励 ¥3；自营骑手不另补（人力已在工资里）。 */
+function delivSubsidyFor(providerId, day) {
+  if (providerId === 'self') return 0;
+  var badWx = false;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') badWx = SIM.weatherFactor(day == null ? delivNow().day : day) < 0.92; } catch (e) {}
+  return (delivIsPeak() || badWx) ? 3 : 0;
+}
+
+/* ---- 时效：距离 / 速度；速度由 SIM 已有系统调 ---- */
+function delivWeatherFactor(day) {
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') return SIM.weatherFactor(day); } catch (e) {}
+  return 1;
+}
+/* SIM 待办事件里的施工 / 事故 / 封路会拖慢路况（扫 SIM.queue 的事件标题；
+ * 没有这类事件时系数为 1，不凭空编系数）。 */
+function delivEventSlowdown() {
+  try {
+    if (typeof SIM === 'undefined' || !SIM || !SIM.queue) return 1;
+    for (var i = 0; i < SIM.queue.length; i++) {
+      var t = (SIM.queue[i].label || '') + (SIM.queue[i].kind || '');
+      if (t.indexOf('施工') >= 0 || t.indexOf('事故') >= 0 || t.indexOf('封路') >= 0 || t.indexOf('管制') >= 0) return 0.8;
+    }
+  } catch (e) {}
+  return 1;
+}
+function delivSpeedKmh(day, min) {
+  var h = (min == null) ? delivHour() : Math.floor(min / 60) % 24;
+  var v = DELIV_BASE_SPEED_KMH;
+  if (DELIV_PEAK_HOURS.indexOf(h) >= 0) v *= 0.75;                    // 早晚高峰慢
+  var wf = delivWeatherFactor(day == null ? delivNow().day : day);
+  if (wf < 0.8) v *= 0.7; else if (wf < 0.92) v *= 0.85;               // 暴雨 / 小雨路况慢
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.holidayFactor === 'function' && SIM.holidayFactor(day == null ? delivNow().day : day) > 1.1) v *= 0.85; // 节假日人流大
+  } catch (e) {}
+  v *= delivEventSlowdown();                                           // 施工 / 事故
+  return Math.max(8, v);
+}
+function delivTravelMin(distKm, day, min) {
+  return Math.max(3, Math.round((distKm || 0) / delivSpeedKmh(day, min) * 60));
+}
+/* 复购因子：复购率 41% 为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
+function delivDemandFactor() {
+  var st = delivState();
+  var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : 41;
+  return _delivClamp(rep / 41, 0.5, 1.2);
+}
+
+/* ---- 下单 ---- */
+function delivPlaceOrder(opts) {
+  opts = opts || {};
+  var st = delivState();
+  var store = delivStoreById(opts.storeId);
+  if (!store) return null;
+  var now = delivNow();
+  var type = (opts.type === 'pickup') ? 'pickup' : 'delivery';
+  var items = Array.isArray(opts.items) && opts.items.length ? opts.items : null;
+  if (!items) {
+    var nIt = 1 + Math.floor(_drand() * 2);
+    items = [];
+    for (var k = 0; k < nIt; k++) { var d = DELIV_MENU[Math.floor(_drand() * DELIV_MENU.length)]; items.push({ name: d[0], price: d[1], qty: 1 }); }
+  }
+  var amount = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : items.reduce(function (s, it) { return s + (it.price || 0) * (it.qty || 1); }, 0);
+  var distKm = (type === 'pickup') ? 0 : ((typeof opts.distKm === 'number') ? Math.max(0.5, +opts.distKm.toFixed(1)) : Math.round((1 + _drand() * 3.5) * 10) / 10);
+  var fee = (type === 'pickup') ? 0 : delivFeeFor(distKm);
+  var slng = (typeof store.lng === 'number') ? store.lng : 113.30, slat = (typeof store.lat === 'number') ? store.lat : 23.13;
+  var addr = opts.address || { lng: +(slng + (distKm * 0.008)).toFixed(4), lat: +(slat + (distKm * 0.005)).toFixed(4), district: (opts.district || store.zone || '天河区') };
+  var cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
+  var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
+  var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
+  st.seq++;
+  var o = {
+    id: 'D' + (st.seq), storeId: store.id, city: store.city || opts.city || '广州',
+    type: type, items: items, amount: amount, fee: fee,
+    address: addr, distKm: distKm, etaMin: etaMin,
+    state: 'placed', timeline: { placed: delivNowAbs(), accepted: null, cooked: null, dispatched: null, picked: null, delivering: null, signed: null },
+    riderId: null, provider: null,
+    cost: { fee: fee, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 },
+    rating: null, anomaly: null,
+    _t: 0, _cookMin: cookEst, _waitMin: 0, _riderWait: 0, _timeoutFlag: false, _escalated: 0,
+  };
+  st.orders.push(o);
+  if (st.orders.length > 400) { // 订单表只留最近 400 单（台账 ledger 另存，不丢账）
+    for (var i = 0; i < st.orders.length && st.orders.length > 400; i++) {
+      if (DELIV_ACTIVE_STATES.indexOf(st.orders[i].state) < 0) { st.orders.splice(i, 1); i--; }
+    }
+  }
+  return o;
+}
+/* 接单：查营业状态（7:00–22:00）、厨房产能、订单队列；忙时排队，排队超 15 分钟拒单。 */
+function delivAcceptOrder(id) {
+  var o = delivOrderById(id);
+  if (!o || o.state !== 'placed') return false;
+  var h = delivHour();
+  if (h < 7 || h >= 22) return false; // 未到营业时间，接不了
+  var store = delivStoreById(o.storeId);
+  if (!store) return false;
+  if (delivCookingCount(o.storeId) >= delivKitchenCap(store)) return false; // 厨房满了，继续排队
+  o.state = 'accepted';
+  o.timeline.accepted = delivNowAbs();
+  o._cookMin = 8 + Math.min(10, delivCookingCount(o.storeId) * 2);
+  o._t = o._cookMin;
+  o.state = 'cooking';
+  return true;
+}
+/* 智能派单：最近距离优先、预计送达优先、骑手当前负载优先、
+ * 同方向多单顺路合并（同区且负载 < 3 时优先拼一趟）、高峰期动态
+ * 调度（自营骑手全忙时加派第三方运力）。返回骑手或 null。 */
+function delivAssignRider(order, excludeRiderId) {
+  var st = delivState();
+  var cands = [];
+  st.riders.forEach(function (r) {
+    if (r.city !== order.city && r.city !== '广州') return;
+    if (r.id === excludeRiderId) return;
+    if (r.status !== 'idle' && !(r.load > 0 && r.load < 3)) return; // 满载（3 单）不派
+    if (r.provider === 'self' && r.storeId !== order.storeId && r.storeId !== null) return; // 自营骑手只跑本店
+    var p = delivProviderById(r.provider);
+    if (r.provider !== 'self' && delivProviderLoad(r.provider) >= p.cap) return; // 第三方运力到上限
+    var sameDir = r.orders.some(function (oid) { var oo = delivOrderById(oid); return oo && oo.address && oo.address.district === order.address.district; });
+    var dist = (r.storeId === order.storeId) ? 0.5 : (r.provider === 'self' ? 1.5 : 2.5); // 骑手到店距离：本店骑手最近，第三方次之
+    var score = dist * 2 + r.load * 5 + (r.provider !== 'self' ? 3 : 0) + (5 - (r.rating || 4.5)) * 2 - (sameDir ? 4 : 0); // 顺路合并减分（优先拼单）
+    cands.push({ r: r, score: score, sameDir: sameDir });
+  });
+  if (!cands.length) return null;
+  cands.sort(function (a, b) { return a.score - b.score; });
+  var pick = cands[0].r;
+  order.riderId = pick.id;
+  order.provider = pick.provider;
+  order.cost.providerFee = delivProviderFeeFor(pick.provider, order.distKm);
+  order.cost.subsidy = delivSubsidyFor(pick.provider, delivNow().day);
+  pick.load++;
+  pick.orders.push(order.id);
+  pick.status = 'toStore';
+  return pick;
+}
+/* 调度（手动入口）：给待取餐的订单派骑手。 */
+function delivDispatchOrder(id, riderId) {
+  var o = delivOrderById(id);
+  if (!o || o.state !== 'ready') return null;
+  var r = null;
+  if (riderId) {
+    r = delivRiderById(riderId);
+    if (!r || r.load >= 3) return null;
+    o.riderId = r.id; o.provider = r.provider;
+    o.cost.providerFee = delivProviderFeeFor(r.provider, o.distKm);
+    o.cost.subsidy = delivSubsidyFor(r.provider, delivNow().day);
+    r.load++; r.orders.push(o.id); r.status = 'toStore';
+  } else {
+    r = delivAssignRider(o);
+    if (!r) return null;
+  }
+  o.state = 'dispatched';
+  o.timeline.dispatched = delivNowAbs();
+  var now = delivNow();
+  o._t = delivTravelMin(o.distKm * 0.6, now.day, now.min); // 骑手到店路程
+  /* 骑手迟到：在派单时一次判定（评分低 / 高峰更容易）：迟到 6 分钟到店，
+   * 预计送达跟着延后 8 分钟；到店后不再重复判定。 */
+  if (!o.anomaly && _drand() < delivAnomalyChance(o, 'rider_late')) { _delivAnomaly(o, 'rider_late'); o._t += 6; }
+  return r;
+}
+/* 取餐：骑手到店核对后取走。 */
+function delivPickupOrder(id) {
+  var o = delivOrderById(id);
+  if (!o || o.state !== 'dispatched') return false;
+  o.state = 'picked';
+  o.timeline.picked = delivNowAbs();
+  var r = delivRiderById(o.riderId);
+  if (r) r.status = 'toCustomer';
+  var now = delivNow();
+  o._t = delivTravelMin(o.distKm, now.day, now.min); // 送到顾客手里
+  /* 取餐时 roll 商品损坏：评分低的骑手 / 高峰更容易出问题 */
+  if (_drand() < delivAnomalyChance(o, 'damaged')) _delivAnomaly(o, 'damaged');
+  return true;
+}
+/* 改派：释放原骑手，换一个（超时未取 / 骑手取消时自动调用，也可手动）。 */
+function delivReassignOrder(id) {
+  var o = delivOrderById(id);
+  if (!o || ['dispatched', 'picked'].indexOf(o.state) < 0) return null;
+  var oldId = o.riderId;
+  var old = delivRiderById(oldId);
+  if (old) { old.load = Math.max(0, old.load - 1); old.orders = old.orders.filter(function (x) { return x !== o.id; }); if (old.load === 0) old.status = 'idle'; }
+  o.riderId = null; o.provider = null;
+  o._escalated++;
+  var r = delivAssignRider(o, oldId);
+  if (!r) { o.riderId = oldId; o.provider = old ? old.provider : null; if (old) { old.load++; old.orders.push(o.id); old.status = 'toStore'; } return null; }
+  var now2 = delivNow();
+  o._t = delivTravelMin(o.distKm * 0.6, now2.day, now2.min); // 新骑手重新算到店路程
+  if (o.state === 'picked') { o.state = 'dispatched'; }
+  return r;
+}
+
+/* ---- 异常：发生、处理与后果 ---- */
+/* 异常率有依据：骑手评分低 / 高峰 / 天气差时更高；超时与出餐延迟
+ * 由实际耗时判定，不 roll。返回 0–0.5 的概率。 */
+function delivAnomalyChance(order, kind) {
+  var base = { rider_cancel: 0.03, rider_late: 0.05, cook_delay: 0.04, address_wrong: 0.02, damaged: 0.02, refused: 0.015, timeout: 0, lost: 0.005 }[kind] || 0;
+  var mult = 1;
+  var r = order && order.riderId ? delivRiderById(order.riderId) : null;
+  if (r && (r.rating || 5) < 4.5) mult *= 2;               // 评分低的骑手更容易出问题
+  if (delivIsPeak()) mult *= 1.5;                          // 高峰
+  if (delivWeatherFactor(delivNow().day) < 0.92) mult *= 1.5; // 天气差
+  if (order && order._cookMin >= 15) mult *= 1.5;          // 出餐慢连带
+  return Math.min(0.5, base * mult);
+}
+function _delivFeed(text) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') { SIM.say('运营管理中心', '配送调度', text, '经营'); return; }
+  } catch (e) {}
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.log === 'function') SIM.log('配送', text); } catch (e) {}
+}
+function _delivAnomaly(order, type, opts) {
+  opts = opts || {};
+  if (!order) return false;
+  /* 超时是后果（可叠加在其他异常之上）：只记一次，赔付与升级照常执行，
+   * 不覆盖已记的主异常类型；其他异常一单一记。 */
+  if (type === 'timeout') {
+    if (order._timeoutFlag) return false;
+    order._timeoutFlag = true;
+    var st0 = delivState();
+    st0.stats.todayTimeout++;
+    order.cost.compensation += 10; // 超时赔付 ¥10 券（签收时从现金扣）
+    if (!order.anomaly) { order.anomaly = { type: type, at: delivNowAbs(), handled: '配送超时，已升级处理' }; st0.stats.todayAnomaly++; }
+    else order.anomaly.handled += '；配送超时，已升级处理';
+    if (['placed', 'ready', 'dispatched'].indexOf(order.state) >= 0) delivReassignOrder(order.id); // 未取走的改派
+    _delivFeed(order.id + ' 配送超时，已升级处理并补偿顾客 ¥10');
+    return true;
+  }
+  if (order.anomaly) return false; // 一单只记一次主异常（后果不叠加）
+  order.anomaly = { type: type, at: delivNowAbs(), handled: '' };
+  var st = delivState();
+  st.stats.todayAnomaly++;
+  var r = order.riderId ? delivRiderById(order.riderId) : null;
+  if (type === 'rider_cancel') {
+    order.anomaly.handled = '已改派另一位骑手';
+    if (r) { r.rating = Math.max(1, (r.rating || 5) - 0.2); }
+    delivReassignOrder(order.id);
+    _delivFeed('骑手取消接单，' + order.id + ' 已改派另一位骑手');
+  } else if (type === 'rider_late') {
+    order.anomaly.handled = '骑手迟到，已延后预计送达';
+    order.etaMin += 8;
+    if (r) r.rating = Math.max(1, (r.rating || 5) - 0.1);
+    _delivFeed('骑手到店迟到，' + order.id + ' 预计送达延后 8 分钟');
+  } else if (type === 'cook_delay') {
+    order.anomaly.handled = '厨房正在赶做，已延后预计送达';
+    order.etaMin += 8;
+    _delivFeed(order.id + ' 出餐慢，厨房正在赶做，预计送达延后 8 分钟');
+  } else if (type === 'address_wrong') {
+    order.anomaly.handled = '地址有误，已联系顾客确认';
+    order.etaMin += 8;
+    if (opts.refund) { // 联系不上：整单取消，全额退款
+      order.anomaly.handled = '地址有误且联系不上顾客，已取消并全额退款';
+      delivCancelOrder(order.id, 'address');
+      return true;
+    }
+    _delivFeed(order.id + ' 顾客地址有误，骑手已电话确认，正在重新送');
+  } else if (type === 'damaged') {
+    order.anomaly.handled = '商品损坏，已重新制作并补偿 ¥5';
+    order.cost.compensation += 5;
+    order._t = 6; // 回厨房重做 6 分钟，再送
+    order.state = 'cooking';
+    order.timeline.cooked = null;
+    var rr = order.riderId ? delivRiderById(order.riderId) : null; // 同一位骑手在店里等重做
+    if (rr) rr.status = 'toStore';
+    _delivFeed(order.id + ' 商品损坏，已重新制作并补偿顾客 ¥5');
+  } else if (type === 'refused') {
+    order.anomaly.handled = '顾客拒收，已取消并全额退款';
+    delivCancelOrder(order.id, 'refused');
+    return true;
+  } else if (type === 'lost') {
+    order.anomaly.handled = '订单丢失，已全额退款';
+    delivCancelOrder(order.id, 'lost');
+    if (r) r.rating = Math.max(1, (r.rating || 5) - 0.5);
+    _delivFeed(order.id + ' 订单丢失，已全额退款并追查责任');
+    return true;
+  }
+  return true;
+}
+/* 手动处理异常入口（异常单也可在界面上点处理）。 */
+function delivAnomalyHandle(id, type, opts) {
+  var o = delivOrderById(id);
+  if (!o || DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return false;
+  if (type === 'timeout' && o._timeoutFlag) return false;
+  return _delivAnomaly(o, type, opts || {});
+}
+
+/* ---- 取消 ---- */
+function delivCancelOrder(id, reason) {
+  var o = delivOrderById(id);
+  if (!o || DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return false;
+  var st = delivState();
+  var comp = 0;
+  if (reason === 'refused' || reason === 'lost' || reason === 'address') comp = o.amount + o.fee; // 全额退款
+  else if (reason === 'timeout') comp = 10;
+  else if (reason === 'damaged') comp = Math.round(o.amount * 0.5);
+  /* 未送达：第三方服务没发生，不收费、不补——只剩退款/赔付进账；
+   * 否则台账 total 会比实际现金多一笔从未支出的费用。 */
+  o.cost.providerFee = 0;
+  o.cost.subsidy = 0;
+  o.cost.compensation = comp;
+  o.cost.total = o.cost.providerFee + o.cost.subsidy + comp;
+  o.cost.profit = 0 - o.cost.total; // 未签收：菜品与配送费收入为 0，只剩已发生的成本
+  if (comp > 0) {
+    try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && GAME.mut.money.spend) GAME.mut.money.spend(comp, '配送退款：' + o.id); } catch (e) {}
+  }
+  if (reason === 'lost') o.state = 'lost'; else o.state = 'cancelled';
+  o.timeline.cancelled = delivNowAbs();
+  o.cancelReason = reason || 'cancelled';
+  var r = o.riderId ? delivRiderById(o.riderId) : null;
+  if (r) { r.load = Math.max(0, r.load - 1); r.orders = r.orders.filter(function (x) { return x !== o.id; }); if (r.load === 0) r.status = 'idle'; }
+  st.ledger.push({ id: o.id, day: delivNow().day, storeId: o.storeId, type: o.type, provider: o.provider || null, amount: o.amount, fee: o.fee, providerFee: o.cost.providerFee, subsidy: o.cost.subsidy, compensation: comp, total: o.cost.total, profit: o.cost.profit, rating: null, anomaly: (o.anomaly && o.anomaly.type) || null, state: o.state });
+  if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
+  if (reason === 'refused' || reason === 'lost' || reason === 'address') st.stats.todayAnomaly++;
+  return true;
+}
+
+/* ---- 签收结算（唯一现金出口 / 入口） ---- */
+function _delivSettle(order, elapsedMin) {
+  var st = delivState();
+  var c = order.cost;
+  c.total = (c.providerFee || 0) + (c.subsidy || 0) + (c.compensation || 0);
+  c.profit = order.amount + order.fee - c.total;
+  /* 现金：收入菜品 + 配送费，支出第三方费 / 补贴 / 赔偿；现金变化精确等于
+   * amount + fee − providerFee − subsidy − compensation。 */
+  try {
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) {
+      GAME.mut.money.earn(order.amount + order.fee, '配送签收：' + order.id);
+      if (c.providerFee > 0) GAME.mut.money.spend(c.providerFee, '第三方配送费：' + order.id);
+      if (c.subsidy > 0) GAME.mut.money.spend(c.subsidy, '配送补贴：' + order.id);
+      if (c.compensation > 0) GAME.mut.money.spend(c.compensation, '配送赔偿：' + order.id);
+    }
+  } catch (e) {}
+  /* 评分：准时 5 分；迟到、异常各扣 1 分（最低 1 分）。 */
+  var late = elapsedMin > order.etaMin;
+  var penalties = (late ? 1 : 0) + (order.anomaly ? 1 : 0) + ((order._cookMin || 0) >= 15 ? 1 : 0);
+  order.rating = _delivClamp(5 - penalties, 1, 5);
+  /* 复购率与门店健康（因果链的后半段）：差评扣复购、扣健康；好评缓慢回升。 */
+  var rep = st.stats.repurchase;
+  if (order.rating <= 2) rep -= 0.5; else if (order.rating === 3) rep -= 0.2; else if (order.rating === 5) rep += 0.02; // 平衡：3 星是常见分（迟到/异常/慢出餐任一即 3 星，实测占比 ~14%），-0.5/单会让复购一忙日即触底；5 星 +0.02 让正常经营大体持平，忙日仍净跌
+  st.stats.repurchase = _delivClamp(Math.round(rep * 100) / 100, 15, 60);
+  if (order.rating <= 3) {
+    var store = delivStoreById(order.storeId);
+    if (store && typeof store.health === 'number') {
+      var nh = _delivClamp(store.health - 1, 45, 100); // 健康不因配送单次跌破 45，避免连锁崩盘
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.stores && GAME.mut.stores.setHealth) GAME.mut.stores.setHealth(store.id, nh);
+      else store.health = nh;
+    }
+  }
+  /* 今日统计与 SIM 计数（个体订单是唯一来源；自提单不计入配送单数）。 */
+  if (order.type === 'delivery') st.stats.todayDeliv++;
+  if (order.type === 'delivery' && !late) st.stats.todayOnTime++;
+  st.stats.todayProfit += c.profit;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && SIM.today) {
+      if (order.type === 'delivery') SIM.today.deliv = (SIM.today.deliv || 0) + 1;
+      SIM.today.orders = (SIM.today.orders || 0) + 1;
+      SIM.today.rev = (SIM.today.rev || 0) + order.amount;
+    }
+  } catch (e) {}
+  /* 菜品食材成本记进该店当日累计，日结算时一次扣（不重算菜品收入）。 */
+  st._foodByStore[order.storeId] = (st._foodByStore[order.storeId] || 0) + Math.round(order.amount * DELIV_FOOD_RATE);
+  /* 骑手：行程 +1，准时 +1，释放负载。 */
+  var r = order.riderId ? delivRiderById(order.riderId) : null;
+  if (r) {
+    r.trips++;
+    if (!late) r.onTime++;
+    r.load = Math.max(0, r.load - 1);
+    r.orders = r.orders.filter(function (x) { return x !== order.id; });
+    if (r.load === 0) r.status = 'idle';
+    else if (r.orders.length) r.status = 'toCustomer';
+  }
+  st.ledger.push({ id: order.id, day: delivNow().day, storeId: order.storeId, type: order.type, provider: order.provider || null, amount: order.amount, fee: order.fee, providerFee: c.providerFee, subsidy: c.subsidy, compensation: c.compensation, total: c.total, profit: c.profit, rating: order.rating, anomaly: (order.anomaly && order.anomaly.type) || null, state: 'signed' });
+  if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
+  return c.profit;
+}
+function delivSignOrder(id) {
+  var o = delivOrderById(id);
+  if (!o) return false;
+  if (o.type === 'pickup') { if (o.state !== 'ready') return false; }
+  else if (o.state !== 'delivering') return false;
+  var elapsed = delivNowAbs() - (o.timeline.placed || delivNowAbs());
+  o.state = 'signed';
+  o.timeline.signed = delivNowAbs();
+  _delivSettle(o, elapsed);
+  return true;
+}
+/* 日结算取走该店累计的配送食材成本（一次取清，不重复扣）。 */
+function delivTakeFoodCost(storeId) {
+  var st = delivState();
+  var v = st._foodByStore[storeId] || 0;
+  st._foodByStore[storeId] = 0;
+  return v;
+}
+function delivDayReset(day, force) {
+  var st = delivState();
+  if (!force && st._day === day) return st; // 天数没变不重复清；force 专供新鲜启动（SIM.reset 后同天也要清）
+  st._day = day;
+  st.stats.todayDeliv = 0; st.stats.todayOnTime = 0; st.stats.todayTimeout = 0;
+  st.stats.todayAnomaly = 0; st.stats.todayProfit = 0;
+  /* 只留今日与进行中的订单：昨天的已完结单只留台账，不占订单表。
+   * force（新鲜启动）：同一天内重跑，首轮补跑已完结的单也要清掉，
+   * 否则订单表比当日计数多一轮（实测 318 vs 268）；只留进行中的单。 */
+  st.orders = st.orders.filter(function (o) {
+    if (force) return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0;
+    return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0 || (o.timeline && o.timeline.placed && Math.floor(o.timeline.placed / 1440) >= day);
+  });
+  _drng = _delivRng((_drngSeed + day * 97) >>> 0); // 每天换随机流，同天同种子可复现
+  return st;
+}
+
+/* ---- SIM 钩子：个体订单生成（聚合分流的替代） ---- */
+function delivFromFlow(store, n) {
+  if (!store || !(n > 0)) return 0;
+  var made = 0;
+  for (var i = 0; i < n; i++) {
+    if (delivOrdersByStore(store.id, true).length > 40) break; // 单店在途超 40 单：接不住，需求自然流失
+    var o = delivPlaceOrder({ storeId: store.id, city: store.city, type: 'delivery' });
+    if (o) made++;
+  }
+  return made;
+}
+/* 旗舰店逐客：外卖顾客走完 20 分钟配送腿后，在这里变成一单已签收的
+ * 个体订单再结算（现金与 SIM.today 只在这里动一次）。 */
+function delivSignFromFlow(store, ticket) {
+  if (!store) return null;
+  var o = delivPlaceOrder({ storeId: store.id, city: store.city, type: 'delivery', amount: ticket || 33 });
+  if (!o) return null;
+  var now = delivNowAbs();
+  o.timeline.accepted = now - 25; o.timeline.cooked = now - 17; o.timeline.dispatched = now - 17;
+  o.timeline.picked = now - 15; o.timeline.delivering = now - 15; o.timeline.signed = now;
+  o.etaMin = 30; // 旗舰店逐客已在 SIM 里走完 20 分钟配送腿，按 30 分钟预计送达算准时
+  delivAssignRider(o);
+  o.state = 'signed';
+  _delivSettle(o, 25);
+  return o;
+}
+
+/* ---- 推进：deliveryTick(min)，由 SIM._advance 每步调用 ---- */
+function deliveryTick(min) {
+  if (!(min > 0)) return;
+  var st = delivState();
+  var now = delivNow();
+  if (st._day == null) st._day = now.day; // 首次推进：认领当前天，不当成换天清零
+  else if (st._day !== now.day) delivDayReset(now.day);
+  var left = min;
+  while (left > 0) {
+    var step = Math.min(5, left);
+    left -= step;
+    var actives = st.orders.filter(function (o) { return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0; });
+    for (var i = 0; i < actives.length; i++) _delivStep(actives[i], step);
+  }
+}
+function _delivStep(o, step) {
+  var nowAbs = delivNowAbs();
+  /* 超时判定（只记一次）：总耗时超预计 10 分钟即超时；未取走的自动改派，
+   * 已在路上的继续送、签收时赔 ¥10 并扣评分。 */
+  if (!o._timeoutFlag && o.timeline.placed != null && (nowAbs - o.timeline.placed) > (o.etaMin + 10) && ['placed', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0) {
+    _delivAnomaly(o, 'timeout'); // 内部置 _timeoutFlag 并只执行一次
+    if (DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return; // 超时处理可能已取消（如丢失）
+  }
+  if (o.state === 'placed') {
+    if (delivAcceptOrder(o.id)) return;
+    o._waitMin += step;
+    if (o._waitMin > 15) { // 厨房一直满 / 未营业：拒单
+      o.cancelReason = 'rejected';
+      delivCancelOrder(o.id, 'rejected');
+    }
+    return;
+  }
+  if (o.state === 'cooking' || o.state === 'accepted') {
+    o._t -= step;
+    if (o._t > 0) return;
+    o.state = 'ready';
+    o.timeline.cooked = nowAbs;
+    if ((o._cookMin || 0) >= 15) _delivAnomaly(o, 'cook_delay'); // 出餐慢：真实拖后，后续环节跟着晚
+    if (o.type === 'pickup') { o._t = 5; return; } // 自提：顾客 5 分钟后来取
+    if (o.riderId) { // 重做后同一位骑手还在店里等，直接取餐
+      o.state = 'dispatched';
+      o.timeline.dispatched = nowAbs;
+      o._t = 1;
+      return;
+    }
+    var r = delivDispatchOrder(o.id);
+    if (!r) { o._waitMin += step; /* 无骑手：等着，下一步重试 */ }
+    return;
+  }
+  if (o.state === 'ready') {
+    if (o.type === 'pickup') {
+      o._t -= step;
+      if (o._t <= 0) delivSignOrder(o.id);
+      return;
+    }
+    var r2 = delivDispatchOrder(o.id);
+    if (!r2) {
+      o._waitMin += step;
+      if (o._waitMin > 10 && o._escalated === 0) { // 等超 10 分钟：加派第三方
+        o._escalated++;
+        var st = delivState();
+        var tp = st.riders.find(function (x) { return x.provider !== 'self' && x.status === 'idle' && x.load < 3; });
+        if (tp) delivDispatchOrder(o.id, tp.id);
+      }
+    }
+    return;
+  }
+  if (o.state === 'dispatched') {
+    o._t -= step;
+    if (o._t > 0) return;
+    /* 骑手接单后取消：到店前 roll 一次（评分低 / 高峰更容易） */
+    if (!o.anomaly && _drand() < delivAnomalyChance(o, 'rider_cancel')) { _delivAnomaly(o, 'rider_cancel'); return; }
+    delivPickupOrder(o.id);
+    return;
+  }
+  if (o.state === 'picked') {
+    o.state = 'delivering';
+    o.timeline.delivering = nowAbs;
+    /* 订单丢失：极小概率，只在评分低的骑手 + 高峰 roll */
+    if (!o.anomaly && _drand() < delivAnomalyChance(o, 'lost')) { _delivAnomaly(o, 'lost'); return; }
+    return;
+  }
+  if (o.state === 'delivering') {
+    o._t -= step;
+    if (o._t > 0) return;
+    /* 送到门口：地址错误 roll 一次；错了就多等 5 分钟，联系不上则取消退款 */
+    if (!o.anomaly && _drand() < delivAnomalyChance(o, 'address_wrong')) {
+      _delivAnomaly(o, 'address_wrong', { refund: _drand() < 0.3 });
+      if (DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return;
+      o._t = 5; // 联系上：重新送，多 5 分钟
+      return;
+    }
+    /* 顾客拒收 roll 一次 */
+    if (!o.anomaly && _drand() < delivAnomalyChance(o, 'refused')) { _delivAnomaly(o, 'refused'); return; }
+    delivSignOrder(o.id);
+    return;
+  }
+}
+DELIV_READY = true; // 本文件全部执行完（常量与函数都已赋值），SIM 的守卫从此放行
+
 if (SIM.min > 420) { const _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nowMin - 420); } /* 7:00 开市 → 当前时间，今日数字从真实客流累计起 */
 if (typeof refreshBottom === 'function') refreshBottom();
 if (typeof refreshCityPanel === 'function') refreshCityPanel();
@@ -3766,7 +5374,7 @@ function crossTask(B) {
 }
 function crossPerf(B) {
   const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
-  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 14'], ['绩效奖金池', '¥38.6 万']]) +
     plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
@@ -3794,6 +5402,7 @@ const APPR_TYPES = [
   { type: '营销活动', dept: '品牌营销中心', exec: '活动上线', money: true },
   { type: '重大投资', dept: '财务管理中心', exec: '资金划拨', money: true },
   { type: '组织调整', dept: '人力资源中心', exec: '执行调整', money: false },
+  { type: '配送区域调整', dept: '配送管理中心', exec: '调整生效', money: false },
 ];
 let apprSeq = 0; /* APPR / BUDGET_HELD 已迁入 GAME.state.approvals（store.js 代理） */
 function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审批').length; }
@@ -3872,6 +5481,7 @@ function execAppr(id) {
     }
   }
   if (a.expand && typeof deptById === 'function') { const d = deptById(a.expand.deptId); const oc = d.cap || d.hc; d.hc += a.expand.n; d.cap = oc + a.expand.n; d._x = null; if (typeof logFlow === 'function') logFlow('扩编', d.name + '扩编 ' + a.expand.n + ' 人，编制 ' + (d.hc - a.expand.n) + ' → ' + d.hc); }
+  if (a.zoneChange && typeof delivApplyZoneChange === 'function') delivApplyZoneChange(a); // 配送区域调整：批准并执行后才改范围
   if (a.orgChange && typeof deptById === 'function') { const d = deptById(a.orgChange.deptId); if (a.orgChange.kind === 'shrink') { const oc = d.cap || d.hc; d.hc = Math.max((typeof deptStaffed === 'function' ? deptStaffed(d.id) : d.hc - 1), d.hc - a.orgChange.n); d.cap = Math.max(d.hc, oc - a.orgChange.n); d._x = null; if (typeof logFlow === 'function') logFlow('缩编', d.name + '缩编 ' + a.orgChange.n + ' 人，编制 → ' + d.hc); } }
   if (a.empId && a.raiseAmt && typeof EMP !== 'undefined' && EMP) { const em = EMP.find(x => x.id === a.empId); if (em) { em.salary += a.raiseAmt; em.risk = '低'; } }
   a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.amount) : '执行业务', opinion: a.execLabel + '已完成' });
@@ -3896,7 +5506,7 @@ function seedAppr() {
     ['重大投资', '财务管理中心', '刘芳', 1160000, '广州 10 家新店投资', '广州新建 10 家直营店，总投资 ¥116 万'],
   ];
   seeds.forEach(s => newAppr(s[0], s[1], s[2], s[3], s[4], s[5]));
-  const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请' };
+  const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请', dlv: '配送区域调整' };
   DEPTS.forEach(d => d.appr.forEach(a => {
     const sum = [...a[0]].reduce((n, ch) => n + ch.charCodeAt(0), 0);
     newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), 8000 + (sum * 137 % 180000), a[0], '来自 ' + a[1]);
@@ -5402,6 +7012,12 @@ function twinSaveRestorePayload(payload) {
     if (g.stores) _saveApplyScalar(GAME.state.stores, g.stores);
     if (g.inventory) _saveApplyScalar(GAME.state.inventory, g.inventory);
   }
+  /* ②b 配送域：game 克隆整体恢复（订单 / 台账 / 统计）；骑手实时位置
+   * 不存，恢复后由 delivRestore() 重建为待命，进行中的订单重新挂回骑手。
+   * 旧档没有 delivery 时保持懒种子值，不凭空造订单。 */
+  if (g && g.delivery) {
+    try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -5514,6 +7130,10 @@ function twinSaveBootFresh(storage, reason) {
   if (typeof SIM !== 'undefined' && SIM) {
     try { SIM.reset(); SIM.bind(); } catch (e) {}
   }
+  /* SIM.reset() 清零 SIM.today；配送当日统计也要同步清，否则启动补跑
+   * （twin.html 顶部那次）已记的单会留进 stats，与 SIM.today 对不上
+   * （实测 63 vs 113）。只清当日计数，复购率保留。 */
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(SIM.day, true); } catch (e) {} }
   try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
   var w = twinSaveNow(storage);
   return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };
@@ -5565,6 +7185,638 @@ if (!_boot.restored) { if (SIM.min > 420) { const _nowMin = SIM.min; SIM.min = 4
 if (typeof refreshBottom === 'function') refreshBottom();
 if (typeof renderClock === 'function') renderClock();
 
+/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */
+/* ================= 地图配送网络 · delivery-map.js =================
+ * 第 ③ 步（地图部分）：骑手标记、配送路线、配送区域、交通可视化、城市切换。
+ * 只读 GAME.state.delivery（第 ② 步 delivery.js 已落地的契约），不自己存业务副本；
+ * delivery.js 未加载时读不到数据就画空图层，不报错、不卡住。
+ * 契约（以 sandbox/delivery.js 落地文件为准）：
+ *   订单状态 placed/accepted/cooking/ready/dispatched/picked/delivering/
+ *   signed/cancelled/lost；超时不是状态，是 o._timeoutFlag 或 anomaly.type==='timeout'，
+ *   anomaly 是对象 {type, at, handled} 或 null；cost 是对象。
+ *   骑手状态只有 idle/toStore/toCustomer（去店/去顾客）；骑手位置 lng/lat
+ *   由 delivery.js 种子定在门店附近，deliveryTick 只推进订单计时、不推位置——
+ *   地图上的移动是本模块按订单进度沿道路路线插值画出来的（见 dmRiderDisplayPos），
+ *   不另存位置状态，不改 delivery.js 的计时。
+ *   配送区 zones[] 只有 {storeId, radiusKm, districts}，圆心就是门店坐标，没有 center/city 字段。
+ *   速度口径与 delivery.js 一致：市内基准 25 公里/小时（DELIV_BASE_SPEED_KMH）。
+ * 派生指标（本城订单数、在途骑手、准时率）现算，不缓存。
+ * 路线距离：优先用本文件底部烘焙的 OSRM 距离/时间表（DM_OSRM_TABLE）；
+ * 表里没有的起终点走回退值：直线距离 × 路网系数 1.3（回退值，见 dmRoadKm）。
+ * 运行时不依赖 OSRM 服务、不跑 SUMO、不建 Valhalla。
+ * 拼接注意：本文件顶部常量（DM_CITIES / DM_OSRM_TABLE / DM_ROAD_FACTOR 等）
+ * 必须连同函数一起拼进 twin.html，只拼函数会报 ReferenceError。
+ * 界面文案只写游戏世界里的事（发生了什么、谁在送、送到哪），不写系统怎么算的。
+ */
+
+/* ---------- 常量（拼进 twin.html 时必须一起带上） ---------- */
+/* 回退路网系数：直线距离换算成道路距离的乘数。回退值（OSRM 表里没有的起终点用它）。 */
+var DM_ROAD_FACTOR = 1.3;
+/* 市内骑手平均速度（公里/小时）：与 delivery.js 的 DELIV_BASE_SPEED_KMH 同数 25，
+ * 回退值算预计送达用，OSRM 烘焙值自带时间的不用它。 */
+var DM_AVG_SPEED_KMH = 25;
+/* 没有配送范围记录的门店，默认配送半径（公里）。 */
+var DM_DEFAULT_ZONE_KM = 3;
+
+/* 城市表（表驱动：接新城市只加一行，不改代码）。
+ * name 短名（游戏内城市名），full 地图用的全名，province 地图 open 入参，
+ * key PMTiles 文件名，center 地图中心 [lng, lat]，zoom 初始缩放。
+ * 6 城为扩张计划的 6 城；其余 29 城瓦片已在仓库，按同样格式加行即可。 */
+var DM_CITIES = [
+  { name: '广州', full: '广州市', province: '广东省', key: 'guangzhou', center: [113.3300, 23.1330], zoom: 13.6 },
+  { name: '深圳', full: '深圳市', province: '广东省', key: 'shenzhen', center: [113.9950, 22.5400], zoom: 13.4 },
+  { name: '上海', full: '上海市', province: '上海市', key: 'shanghai', center: [121.4720, 31.2300], zoom: 13.2 },
+  { name: '北京', full: '北京市', province: '北京市', key: 'beijing', center: [116.4070, 39.9040], zoom: 13.4 },
+  { name: '杭州', full: '杭州市', province: '浙江省', key: 'hangzhou', center: [120.1550, 30.2740], zoom: 13.4 },
+  { name: '成都', full: '成都市', province: '四川省', key: 'chengdu', center: [104.0660, 30.6600], zoom: 13.4 }
+];
+
+/* 广州 OSRM 节点：2 家明细店 + 5 个区中心（区中心坐标与 citystats.js 的 CITY_DISTRICTS 一致）。
+ * S1 广州1店 [113.319, 23.125]，S2 广州2店 [113.27, 22.989]；
+ * D1 天河区，D2 越秀区，D3 海珠区，D4 白云区，D5 番禺区。 */
+var DM_GZ_NODES = {
+  S1: [113.319, 23.125], S2: [113.270, 22.989],
+  D1: [113.325, 23.135], D2: [113.267, 23.128], D3: [113.317, 23.095],
+  D4: [113.273, 23.285], D5: [113.360, 22.950]
+};
+/* OSRM 烘焙表：键 'A>B'，值 [道路公里， 分钟]，由 OSRM 离线算出（见文件底部来源说明）。
+ * 空表 = OSRM 未烘焙成功，全部走回退值，不报错。 */
+var DM_OSRM_TABLE = {
+  'S1>S2': [22.6, 20],
+  'S1>D1': [2.6, 4],
+  'S1>D2': [6.5, 8],
+  'S1>D3': [5.2, 6],
+  'S1>D4': [25.5, 26],
+  'S1>D5': [23.4, 20],
+  'S2>D1': [22.8, 20],
+  'S2>D2': [20.2, 17],
+  'S2>D3': [17.3, 17],
+  'S2>D4': [42.6, 36],
+  'S2>D5': [11.5, 11],
+  'D1>D2': [8.2, 8],
+  'D1>D3': [6.6, 7],
+  'D1>D4': [28.3, 25],
+  'D1>D5': [23.2, 19],
+  'D2>D3': [9, 10],
+  'D2>D4': [23.9, 22],
+  'D2>D5': [29.3, 24],
+  'D3>D4': [29.1, 29],
+  'D3>D5': [20.2, 17],
+  'D4>D5': [49.4, 43]
+};
+
+/* 骑手状态颜色（地图标记用）：空闲绿、去店取餐橙、送往顾客蓝。
+ * delivery.js 的骑手状态只有 idle/toStore/toCustomer；超时是订单的属性，不是骑手状态。 */
+var DM_RIDER_COLORS = { idle: '#57A773', toStore: '#E8890C', toCustomer: '#2E6DA4' };
+/* 骑手状态的地图上文字（只写游戏世界里的事）。 */
+var DM_RIDER_LABELS = { idle: '空闲', toStore: '去店取餐', toCustomer: '配送中' };
+/* 进行中的订单状态（与 delivery.js 的 DELIV_ACTIVE_STATES 同表）。 */
+var DM_ACTIVE_ORDER_STATES = ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'];
+/* 订单是否超时：超时不是状态，是 _timeoutFlag 或 anomaly.type==='timeout'。 */
+function dmOrderLate(o) {
+  if (!o) return false;
+  if (o._timeoutFlag) return true;
+  return !!(o.anomaly && o.anomaly.type === 'timeout');
+}
+
+/* ---------- 纯函数：距离 / 时间 / 区域（无浏览器依赖，可单元测试） ---------- */
+function dmHavKm(a, b) {
+  var R = 6371, dLa = (b[1] - a[1]) * Math.PI / 180, dLo = (b[0] - a[0]) * Math.PI / 180;
+  var s = Math.sin(dLa / 2) * Math.sin(dLa / 2) +
+    Math.cos(a[1] * Math.PI / 180) * Math.cos(b[1] * Math.PI / 180) *
+    Math.sin(dLo / 2) * Math.sin(dLo / 2);
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+/* 节点键：离给定坐标最近的广州 OSRM 节点（200 米内才算命中，否则不命中）。 */
+function dmNearestNode(coord) {
+  var best = null, bd = 1e9;
+  for (var k in DM_GZ_NODES) {
+    var d = dmHavKm(coord, DM_GZ_NODES[k]);
+    if (d < bd) { bd = d; best = k; }
+  }
+  return bd <= 0.2 ? best : null;
+}
+/* 道路距离与时间：OSRM 烘焙值优先（src 'osrm'），没有则直线 × 1.3 回退（src 'fallback'）。
+ * 回退分钟按市内平均 28 公里/小时换算。恒返回正数。 */
+function dmRoadKm(a, b) {
+  var na = dmNearestNode(a), nb = dmNearestNode(b);
+  if (na && nb && na !== nb) {
+    var row = DM_OSRM_TABLE[na + '>' + nb] || DM_OSRM_TABLE[nb + '>' + na];
+    if (row) return { km: row[0], min: row[1], src: 'osrm' };
+  }
+  if (na && nb && na === nb) return { km: 0.2, min: 1, src: 'osrm' };
+  var straight = dmHavKm(a, b);
+  var km = Math.max(0.1, straight * DM_ROAD_FACTOR);
+  return { km: Math.round(km * 10) / 10, min: Math.max(1, Math.round(km / DM_AVG_SPEED_KMH * 60)), src: 'fallback' };
+}
+/* 预计送达（分钟）：道路时间 ×（1 + 拥堵系数），拥堵 0–1。 */
+function dmEtaMin(a, b, congestion) {
+  var r = dmRoadKm(a, b);
+  return { min: Math.max(1, Math.round(r.min * (1 + (congestion || 0)))), km: r.km, src: r.src };
+}
+/* 点是否在配送区内：zone {center:[lng,lat], radiusKm}，边界上算在内。 */
+function dmPointInZone(lngLat, zone) {
+  if (!zone || !zone.center || !(zone.radiusKm > 0)) return false;
+  return dmHavKm(lngLat, zone.center) <= zone.radiusKm;
+}
+/* 订单相对其门店配送区的判定：返回 {inside, distKm, zone}；没区记录时 zone 为 null。 */
+function dmZoneOfOrder(order, zones, storeCoord) {
+  var z = null;
+  if (zones) for (var i = 0; i < zones.length; i++) {
+    if (order.storeId != null && zones[i].storeId === order.storeId) { z = zones[i]; break; }
+  }
+  if (!z && storeCoord) z = { storeId: order.storeId, radiusKm: DM_DEFAULT_ZONE_KM };
+  if (!z || !order.address || !storeCoord) return { inside: true, distKm: 0, zone: z };
+  /* zones[] 没有 center 字段：圆心就是门店坐标 */
+  var d = dmHavKm([order.address.lng, order.address.lat], storeCoord);
+  return { inside: d <= z.radiusKm, distKm: Math.round(d * 10) / 10, zone: z };
+}
+/* 骑手标记样式：状态定颜色，超时标红；第三方骑手标记小一圈、金边以区分。 */
+function dmRiderStyle(rider) {
+  var st = (rider && rider.status) || 'idle'; /* idle/toStore/toCustomer；超时是订单的属性 */
+  var third = rider && rider.provider && rider.provider !== 'self';
+  return {
+    color: DM_RIDER_COLORS[st] || DM_RIDER_COLORS.idle,
+    radius: third ? 5 : 7,
+    stroke: third ? '#F3C26B' : '#FFFFFF',
+    label: DM_RIDER_LABELS[st] || '空闲',
+    provider: third ? (rider.provider || '') : '自营'
+  };
+}
+/* 拥堵系数 0–1：早高峰 7–9.5 点、晚高峰 16.5–19.5 点最高；雨雪雾再加；节假日加一点。 */
+function dmCongestion(hour, wxKey, holiday) {
+  var f = 0.15;
+  if (hour >= 7 && hour < 9.5) f = 0.75;
+  else if (hour >= 16.5 && hour < 19.5) f = 0.8;
+  else if (hour >= 11 && hour < 13.5) f = 0.45;
+  else if (hour >= 21 || hour < 5) f = 0.05;
+  if (wxKey === 'rain') f += 0.15;
+  else if (wxKey === 'storm') f += 0.3;
+  else if (wxKey === 'snow') f += 0.25;
+  else if (wxKey === 'fog') f += 0.1;
+  if (holiday) f += 0.1;
+  return Math.max(0, Math.min(1, Math.round(f * 100) / 100));
+}
+function dmCongestionColor(f) {
+  return f < 0.35 ? '#57A773' : f < 0.65 ? '#E8890C' : '#D64533';
+}
+/* 圆圈多边形（配送区用）：中心 [lng,lat]，半径公里。 */
+function dmCirclePoly(c, rKm, n) {
+  var pts = [], steps = n || 48;
+  var dLat = rKm / 111.32, dLng = rKm / (111.32 * Math.cos(c[1] * Math.PI / 180));
+  for (var i = 0; i <= steps; i++) {
+    var a = i / steps * Math.PI * 2;
+    pts.push([c[0] + Math.cos(a) * dLng, c[1] + Math.sin(a) * dLat]);
+  }
+  return pts;
+}
+/* 城市表查询：短名/全名都能查；查不到返回 null（不猜）。 */
+function dmCityInfo(name) {
+  if (!name) return null;
+  for (var i = 0; i < DM_CITIES.length; i++) {
+    if (DM_CITIES[i].name === name || DM_CITIES[i].full === name) return DM_CITIES[i];
+  }
+  return null;
+}
+function dmCityList() { return DM_CITIES.map(function (c) { return c.name; }); }
+
+/* ---------- 读 GAME.state.delivery（第 ② 步契约；未落地时返回空，不抛错） ---------- */
+function dmDeliveryState() {
+  var empty = { orders: [], riders: [], zones: [], providers: [], stats: null };
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state) return empty;
+    /* 只直读 GAME.state.delivery（delivery.js 的 GAME.sel.delivery* 只是同一份
+     * state 的薄代理；这里不走 sel，避免拼接加的 sel 代理反调回来造成递归）。 */
+    var d = GAME.state.delivery;
+    if (!d) return empty;
+    return {
+      orders: d.orders || [], riders: d.riders || [], zones: d.zones || [],
+      providers: d.providers || [], stats: d.stats || null
+    };
+  } catch (e) { return empty; }
+}
+/* 本城配送概况（只报已有数据：明细店数取门店表，订单/骑手按 city 过滤；没数据的城市报 0，不编）。 */
+function dmCitySummary(cityShort) {
+  var st = dmDeliveryState();
+  var stores = [];
+  try {
+    if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeByCity === 'function') stores = GAME.sel.storeByCity(cityShort) || [];
+    else if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && GAME.state.stores.list) stores = GAME.state.stores.list.filter(function (s) { return s.city === cityShort; });
+  } catch (e) { stores = []; }
+  var orders = st.orders.filter(function (o) { return o.city === cityShort; });
+  var riders = st.riders.filter(function (r) { return r.city === cityShort; });
+  var active = orders.filter(function (o) { return DM_ACTIVE_ORDER_STATES.indexOf(o.state) >= 0; }).length;
+  var done = orders.filter(function (o) { return o.state === 'signed'; });
+  var onTime = done.length ? Math.round(done.filter(function (o) { return !dmOrderLate(o); }).length / done.length * 100) : 100;
+  return { city: cityShort, detailStores: stores.length, orders: orders.length, activeOrders: active, riders: riders.length, onTimeRate: onTime };
+}
+
+/* ---------- 路线：沿真实道路走（有道路线段时），否则画直线 ---------- */
+/* 把地图瓦片里的真实道路读成线段（与 cityreal 的 collectRoads 同一做法：只取 highway / major_road）。 */
+function dmCollectRoads(map) {
+  if (!map) return [];
+  try {
+    var feats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]] });
+    var seen = {}, segs = [];
+    for (var i = 0; i < feats.length; i++) {
+      var g = feats[i].geometry;
+      if (!g) continue;
+      var lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      for (var j = 0; j < lines.length; j++) {
+        var line = lines[j];
+        if (line.length < 2) continue;
+        var key = line[0].join(',') + '|' + line[line.length - 1].join(',') + '|' + line.length;
+        if (seen[key]) continue; seen[key] = 1;
+        var L = 0, cum = [0];
+        for (var k = 1; k < line.length; k++) {
+          var dx = (line[k][0] - line[k - 1][0]) * 95500, dy = (line[k][1] - line[k - 1][1]) * 111320;
+          L += Math.hypot(dx, dy); cum.push(L);
+        }
+        if (L > 130) segs.push({ coords: line, cum: cum, L: L });
+      }
+    }
+    return segs;
+  } catch (e) { return []; }
+}
+/* 沿道路走的路线：从离起点最近的线段出发，沿路网向终点方向接线段（接不上就直连终点）。
+ * 没线段时返回直线 [from, to]，不报错。 */
+function dmRouteCoords(from, to, segments) {
+  if (!segments || !segments.length) return [from, to];
+  var key = function (c) { return c[0].toFixed(4) + ',' + c[1].toFixed(4); };
+  var graph = {};
+  segments.forEach(function (s, i) {
+    var a = key(s.coords[0]), b = key(s.coords[s.coords.length - 1]);
+    (graph[a] = graph[a] || []).push({ seg: i, end: 0 });
+    (graph[b] = graph[b] || []).push({ seg: i, end: 1 });
+  });
+  var best = -1, bd = 1e18;
+  segments.forEach(function (s, i) {
+    var c = s.coords[Math.floor(s.coords.length / 2)];
+    var d = (c[0] - from[0]) * (c[0] - from[0]) + (c[1] - from[1]) * (c[1] - from[1]);
+    if (d < bd) { bd = d; best = i; }
+  });
+  if (best < 0) return [from, to];
+  var first = segments[best];
+  var coords = [from].concat(first.coords);
+  var total = first.L, used = {};
+  used[best] = 1;
+  var head = coords[coords.length - 1], guard = 0;
+  var target = dmHavKm(from, to) * 1000 * 1.2;
+  while (total < target && guard++ < 12) {
+    var opts = (graph[key(head)] || []).filter(function (o) { return !used[o.seg]; });
+    if (!opts.length) break;
+    /* 选离终点最近的那条接线段（贪心向终点走，不绕路）。 */
+    opts.sort(function (p, q) {
+      var pc = segments[p.seg].coords[p.end === 0 ? segments[p.seg].coords.length - 1 : 0];
+      var qc = segments[q.seg].coords[q.end === 0 ? segments[q.seg].coords.length - 1 : 0];
+      return dmHavKm(pc, to) - dmHavKm(qc, to);
+    });
+    var o = opts[0], s = segments[o.seg];
+    used[o.seg] = 1;
+    var pts = o.end === 0 ? s.coords : s.coords.slice().reverse();
+    coords = coords.concat(pts.slice(1));
+    total += s.L; head = coords[coords.length - 1];
+    if (dmHavKm(head, to) < 0.3) break;
+  }
+  coords.push(to);
+  return coords;
+}
+
+/* 沿折线按路程比例取点（骑手插值用）：frac 0=起点，1=终点。 */
+function dmPointAlongCoords(coords, frac) {
+  if (!coords || !coords.length) return [0, 0];
+  if (coords.length < 2) return coords[0];
+  frac = Math.max(0, Math.min(1, frac || 0));
+  var total = 0, lens = [0];
+  for (var i = 1; i < coords.length; i++) { total += dmHavKm(coords[i - 1], coords[i]); lens.push(total); }
+  if (total <= 0) return coords[0];
+  var target = total * frac, i = 1;
+  while (i < lens.length - 1 && lens[i] < target) i++;
+  var f = (target - lens[i - 1]) / Math.max(1e-9, lens[i] - lens[i - 1]);
+  return [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * f, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * f];
+}
+/* 骑手地图显示位置：delivery.js 只推进订单计时、不推骑手坐标，
+ * 这里按骑手手上那单的进度，沿门店→顾客的道路路线插值：
+ *   接单/制作/待取餐 → 还在店里，画种子位置；已派单（去店取餐）→ 画在店里
+ *   （骑手正从别处赶来，方向未知，不沿出店路线外推）；已取餐 → 刚出门（0.15）；
+ *   配送中 → 按剩余 _t 占全程的比例从 0.15 走到 1。
+ * 纯函数，不存状态；delivery.js 的计时一推，标记就在地图上跟着走。 */
+function dmRiderDisplayPos(rider, orders, roadSegs, coordOf) {
+  var fallback = [rider.lng, rider.lat];
+  if (!orders || !coordOf) return fallback;
+  var o = null, i, j;
+  var ids = rider.orders || [];
+  for (i = 0; i < ids.length; i++) {
+    for (j = 0; j < orders.length; j++) {
+      if (orders[j].id === ids[i] && DM_ACTIVE_ORDER_STATES.indexOf(orders[j].state) >= 0) { o = orders[j]; break; }
+    }
+    if (o) break;
+  }
+  if (!o) {
+    for (j = 0; j < orders.length; j++) {
+      if (orders[j].riderId === rider.id && DM_ACTIVE_ORDER_STATES.indexOf(orders[j].state) >= 0) { o = orders[j]; break; }
+    }
+  }
+  if (!o || !o.address) return fallback;
+  var from = coordOf(o.storeId);
+  if (!from) return fallback;
+  var to = [o.address.lng, o.address.lat];
+  var route = dmRouteCoords(from, to, roadSegs);
+  var frac = 0;
+  if (o.state === 'dispatched') frac = 0; /* 去店取餐：在店里等，不沿出店路线外推 */
+  else if (o.state === 'picked') frac = 0.15;
+  else if (o.state === 'delivering') {
+    var total = dmRoadKm(from, to).min;
+    var remain = (typeof o._t === 'number') ? o._t : total;
+    frac = 0.15 + 0.85 * (1 - Math.max(0, Math.min(1, remain / Math.max(1, total))));
+  } else return fallback;
+  return dmPointAlongCoords(route, frac);
+}
+
+/* ---------- 地图适配器：DeliveryMap（浏览器里用；单元测试只测纯函数） ---------- */
+var DeliveryMap = (function () {
+  var map = null, attached = false, roadSegs = [], segTriedAt = 0;
+  var currentCity = '广州';
+  var show = { riders: true, routes: true, zones: true, congestion: true };
+  var bindTimer = null;
+  var SRC = { routes: 'dm-routes', riders: 'dm-riders', zones: 'dm-zones', congestion: 'dm-congestion' };
+
+  function getMap() {
+    try {
+      if (map) return map;
+      if (typeof CITYREAL !== 'undefined' && CITYREAL && typeof CITYREAL._map === 'function') return CITYREAL._map();
+    } catch (e) {}
+    return null;
+  }
+  function storeCoordOf(store) {
+    if (!store) return null;
+    if (isFinite(store.lng) && isFinite(store.lat)) return [store.lng, store.lat];
+    return null;
+  }
+  function storeCoordById(id) {
+    try {
+      var s = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeById === 'function') ? GAME.sel.storeById(id) : null;
+      if (s) return storeCoordOf(s);
+      var list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : [];
+      for (var i = 0; i < (list || []).length; i++) if (list[i].id === id) return storeCoordOf(list[i]);
+    } catch (e) {}
+    return null;
+  }
+  function ensureSources(m) {
+    var defs = [
+      [SRC.routes, 'line', { 'line-color': ['get', 'color'], 'line-width': 3, 'line-opacity': ['get', 'opacity'], 'line-dasharray': [1.8, 1.2] }],
+      [SRC.riders, 'circle', { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 1.8 }],
+      [SRC.zones, 'fill', { 'fill-color': '#E8890C', 'fill-opacity': 0.14 }],
+      [SRC.congestion, 'line', { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 }]
+    ];
+    for (var i = 0; i < defs.length; i++) {
+      var id = defs[i][0];
+      try {
+        if (!m.getSource(id)) m.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        if (!m.getLayer(id)) {
+          if (defs[i][1] === 'line') m.addLayer({ id: id, type: 'line', source: id, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: defs[i][2] }, 'labels-roads');
+          else if (defs[i][1] === 'circle') m.addLayer({ id: id, type: 'circle', source: id, paint: defs[i][2] });
+          else m.addLayer({ id: id, type: 'fill', source: id, paint: defs[i][2] });
+        }
+      } catch (e) { /* 图层已存在或底图未就绪：下次 refresh 再试 */ }
+    }
+    try {
+      if (!m.getLayer('dm-zones-line')) m.addLayer({ id: 'dm-zones-line', type: 'line', source: SRC.zones, paint: { 'line-color': '#E8890C', 'line-width': 2, 'line-dasharray': [3, 2], 'line-opacity': 0.8 } });
+      if (!m.getLayer('dm-riders-label')) m.addLayer({ id: 'dm-riders-label', type: 'symbol', source: SRC.riders, layout: { 'text-field': ['get', 'label'], 'text-size': 9, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, -1.3], 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#FFF3D6', 'text-halo-color': 'rgba(20,26,34,0.9)', 'text-halo-width': 1.6 } });
+    } catch (e) {}
+  }
+  function setData(m, id, features) {
+    try { var s = m.getSource(id); if (s) s.setData({ type: 'FeatureCollection', features: features }); } catch (e) {}
+  }
+  function applyVisibility(m) {
+    var vis = function (on) { return on ? 'visible' : 'none'; };
+    try {
+      m.setLayoutProperty(SRC.routes, 'visibility', vis(show.routes));
+      m.setLayoutProperty(SRC.riders, 'visibility', vis(show.riders));
+      m.setLayoutProperty('dm-riders-label', 'visibility', vis(show.riders));
+      m.setLayoutProperty(SRC.zones, 'visibility', vis(show.zones));
+      m.setLayoutProperty('dm-zones-line', 'visibility', vis(show.zones));
+      m.setLayoutProperty(SRC.congestion, 'visibility', vis(show.congestion));
+    } catch (e) {}
+  }
+
+  return {
+    layers: show,
+    city: function () { return currentCity; },
+    /* 接上当前地图（cityreal 重建地图后要重新接，bindCityreal 会自动做）。 */
+    attach: function (m) {
+      m = m || getMap();
+      if (!m) return false;
+      map = m; attached = true;
+      try {
+        /* 底图样式就绪即可建图层（loaded 还含瓦片，常为 false；等它会拖到 refresh 才建） */
+        var styleReady = (typeof m.isStyleLoaded === 'function') ? m.isStyleLoaded() : true;
+        if (!styleReady) { m.once('load', function () { ensureSources(m); DeliveryMap.refresh(); }); return true; }
+      } catch (e) {}
+      ensureSources(m);
+      applyVisibility(m);
+      this.refresh();
+      return true;
+    },
+    /* 地图重建看守：每 1.5 秒看 CITYREAL._map() 是否换了新地图，换了就重新接上。 */
+    bindCityreal: function () {
+      if (bindTimer) return;
+      if (typeof setInterval === 'undefined') return; /* 单元测试沙箱无定时器：跳过看守 */
+      var self = this;
+      bindTimer = setInterval(function () {
+        var m = getMap();
+        if (m && m !== map) { map = null; attached = false; self.attach(m); }
+      }, 1500);
+    },
+    /* 按 GAME.state.delivery 重画骑手、路线、区域、拥堵四层。 */
+    refresh: function () {
+      var m = getMap();
+      if (!m) return false;
+      if (m !== map || !attached) { if (!this.attach(m)) return false; }
+      ensureSources(m);
+      var st = dmDeliveryState();
+      var now = Date.now();
+      if (now - segTriedAt > 30000) { segTriedAt = now; roadSegs = dmCollectRoads(m); }
+      var hour = 10, wxKey = 'sun', holiday = false;
+      try {
+        if (typeof CITYREAL !== 'undefined' && CITYREAL.state) { var cs = CITYREAL.state(); hour = cs.hour; holiday = !!cs.holiday; wxKey = { '晴': 'sun', '多云': 'cloud', '小雨': 'rain', '暴雨': 'storm', '雪': 'snow', '雾': 'fog' }[cs.wx] || 'sun'; }
+        if (typeof GAME !== 'undefined' && GAME.sel) { hour = (GAME.sel.min() || 630) / 60; }
+      } catch (e) {}
+      var cong = dmCongestion(hour, wxKey, holiday);
+      /* 路线：进行中实线、已完成淡出、超时标红；超出配送区的订单路线标红并记一条。 */
+      var routeFeats = [];
+      for (var i = 0; i < st.orders.length; i++) {
+        var o = st.orders[i];
+        if (!o.address || !isFinite(o.address.lng) || !isFinite(o.address.lat)) continue;
+        if (o.city && o.city !== currentCity) continue;
+        var from = storeCoordById(o.storeId);
+        if (!from) continue;
+        var to = [o.address.lng, o.address.lat];
+        var chk = dmZoneOfOrder(o, st.zones, from);
+        var late = dmOrderLate(o);
+        var done = o.state === 'signed';
+        routeFeats.push({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: dmRouteCoords(from, to, roadSegs) },
+          properties: { color: (late || !chk.inside) ? '#D64533' : '#E8890C', opacity: done ? 0.2 : 0.7, late: late, out: !chk.inside }
+        });
+      }
+      setData(m, SRC.routes, routeFeats);
+      /* 骑手：地图上的移动标记，位置由 delivery.js 的 deliveryTick 推进，这里只画当前位置。 */
+      var riderFeats = [];
+      for (var j = 0; j < st.riders.length; j++) {
+        var r = st.riders[j];
+        if (!isFinite(r.lng) || !isFinite(r.lat)) continue;
+        if (r.city && r.city !== currentCity) continue;
+        var sty = dmRiderStyle(r);
+        riderFeats.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: dmRiderDisplayPos(r, st.orders, roadSegs, storeCoordById) },
+          properties: { color: sty.color, radius: sty.radius, stroke: sty.stroke, label: sty.label + (r.load ? ' · ' + r.load + '单' : '') }
+        });
+      }
+      setData(m, SRC.riders, riderFeats);
+      /* 配送区：每家门店一个圈（zones[].radiusKm），没记录的门店画默认 3 公里圈。 */
+      var zoneFeats = [];
+      var zoneByStore = {};
+      for (var k = 0; k < st.zones.length; k++) {
+        var z = st.zones[k];
+        if (!(z.radiusKm > 0)) continue;
+        var zc = storeCoordById(z.storeId);
+        if (!zc) continue;
+        zoneByStore[z.storeId] = 1;
+        zoneFeats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [dmCirclePoly(zc, z.radiusKm)] }, properties: {} });
+      }
+      try {
+        var list = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeByCity === 'function') ? GAME.sel.storeByCity(currentCity) : [];
+        for (var n = 0; n < list.length; n++) {
+          if (zoneByStore[list[n].id]) continue;
+          var c = storeCoordOf(list[n]);
+          if (c) zoneFeats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [dmCirclePoly(c, DM_DEFAULT_ZONE_KM)] }, properties: {} });
+        }
+      } catch (e) {}
+      setData(m, SRC.zones, zoneFeats);
+      /* 拥堵：市中心附近主干道按当前拥堵系数标色（绿/橙/红）。 */
+      var congFeats = [];
+      var col = dmCongestionColor(cong);
+      for (var q = 0; q < roadSegs.length; q++) {
+        congFeats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: roadSegs[q].coords }, properties: { color: col } });
+      }
+      setData(m, SRC.congestion, congFeats.slice(0, 110));
+      applyVisibility(m);
+      return true;
+    },
+    /* 图层开关：riders / routes / zones / congestion 任一可开可关。 */
+    setLayer: function (key, on) {
+      if (!(key in show)) return false;
+      show[key] = !!on;
+      var m = getMap();
+      if (m) applyVisibility(m);
+      return true;
+    },
+    /* 配送总开关：同时关掉 cityreal 自带的配送装饰骑手（点它那颗被隐藏的图层按钮）
+     * 与本模块的四层；cityreal 按钮不在时只关本模块的。 */
+    toggleDelivery: function (on) {
+      var target = (typeof on === 'boolean') ? on : !(show.riders && show.routes);
+      try {
+        var chip = (typeof document !== 'undefined') ? document.querySelector('.crchip[data-l="delivery"]') : null;
+        if (chip) {
+          var isOn = chip.classList.contains('on');
+          if (isOn !== target) chip.click();
+        }
+      } catch (e) {}
+      show.riders = target; show.routes = target; show.zones = target; show.congestion = target;
+      var m = getMap();
+      if (m) applyVisibility(m);
+      return target;
+    },
+    /* 切城：换 PMTiles 源（cityreal 重建地图）、flyTo 该城、该城门店与配送数据跟着换。
+     * 无明细店的城市只显示该城门店数与配送概况，不编明细店。 */
+    switchCity: function (name) {
+      var info = dmCityInfo(name);
+      if (!info) return false;
+      currentCity = info.name;
+      try {
+        var btn = (typeof document !== 'undefined') ? document.getElementById('dmCityBtn') : null;
+        if (btn) btn.textContent = info.name + ' ▾';
+      } catch (e) {}
+      /* 切城缺口补：外壳的「天河商圈」卡片是广州专属，切到别的城市后隐藏，
+       * 切回广州再恢复；城市总览面板标题本就是「广州市」，保留不动。 */
+      try {
+        var tc = (typeof document !== 'undefined') ? document.getElementById('tradeCard') : null;
+        if (tc) tc.style.display = (info.name === '广州') ? '' : 'none';
+      } catch (e) {}
+      try {
+        if (typeof CITYREAL === 'undefined' || !CITYREAL.open) return false;
+        var stores = [];
+        try {
+          if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeByCity === 'function') stores = GAME.sel.storeByCity(info.name) || [];
+          else if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) stores = GAME.state.stores.list.filter(function (s) { return s.city === info.name; });
+        } catch (e) { stores = []; }
+        CITYREAL.open({ province: info.province, city: info.full, status: 'in', stores: stores.map(function (s) { return s.name; }), rev: 0, score: 0 });
+        map = null; attached = false;
+        this.bindCityreal();
+        return true;
+      } catch (e) { return false; }
+    },
+    /* 外壳开关入口：在 twin 顶栏放一颗城市按钮 + 配送总开关（拼接时由 splice 挂进 header）。
+     * 不恢复 cityreal 自带的那条被隐藏的工具条。 */
+    mountControls: function (host) {
+      try {
+        if (typeof document === 'undefined' || !host) return null;
+        var box = document.createElement('div');
+        box.id = 'dmCtl';
+        box.innerHTML = '<button class="tbtn" id="dmCityBtn" title="切换城市">广州 ▾</button>' +
+          '<button class="tbtn" id="dmLayerBtn" title="配送图层开/关">配送</button>' +
+          '<div id="dmCityMenu" style="display:none"></div>';
+        host.appendChild(box);
+        var self = this;
+        var cityBtn = box.querySelector('#dmCityBtn');
+        var menu = box.querySelector('#dmCityMenu');
+        menu.innerHTML = dmCityList().map(function (c) {
+          var s = dmCitySummary(c);
+          return '<button data-city="' + c + '">' + c + ' · ' + s.detailStores + ' 家店 · 在途 ' + s.activeOrders + ' 单</button>';
+        }).join('');
+        cityBtn.addEventListener('click', function () {
+          menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+          menu.innerHTML = dmCityList().map(function (c) {
+            var s = dmCitySummary(c);
+            return '<button data-city="' + c + '">' + c + ' · ' + s.detailStores + ' 家店 · 在途 ' + s.activeOrders + ' 单</button>';
+          }).join('');
+        });
+        menu.addEventListener('click', function (ev) {
+          var b = ev.target.closest ? ev.target.closest('[data-city]') : null;
+          if (!b) return;
+          var c = b.getAttribute('data-city');
+          if (self.switchCity(c)) { cityBtn.textContent = c + ' ▾'; menu.style.display = 'none'; }
+        });
+        box.querySelector('#dmLayerBtn').addEventListener('click', function () {
+          var on = self.toggleDelivery();
+          this.classList.toggle('off', !on);
+        });
+        return box;
+      } catch (e) { return null; }
+    },
+    summary: dmCitySummary
+  };
+})();
+
+/* ---------- OSRM 烘焙表来源（离线算，运行时不依赖 OSRM 服务） ----------
+ * 做法：Geofabrik 广东省包 guangdong-latest.osm.pbf → osrm-extract（car.lua）
+ * → osrm-contract（CH）→ osrm-routed（本机 5000 端口）→ 对 7 个广州节点
+ * 两两查 route（21 对），取 distance（米→公里）与 duration（秒→分钟）填表。
+ * 表里没有的起终点（例如新开店、别的城市）走回退值：直线 × 1.3。
+ * 若 OSRM extract 不可用/跑不通，表留空，全部走回退链，不报错、不卡住。
+ * 烘焙实录（2026-12-03）：Geofabrik 广东省包 guangdong-latest.osm.pbf（176MB，
+ *   当日最新）→ osrm-extract car.lua（rc=0，4,131,087 条边）→ osrm-contract CH
+ *   （rc=0，收缩 1944 秒）→ osrm-routed 本机 5000 端口查 7 节点两两 21 对，全部命中，
+ *   无 MISS。校验：21 对道路距离均 ≥直线、≤直线×2.5，均速 ≤90 公里/小时；
+ *   三角不等式有 2 对（双向算 4 条）超 0.2–0.5 公里，属单行道正常绕行 + 0.1 公里
+ *   四舍五入，不是数据错（D1>D4 28.3 vs 经 S1 28.1；D4>D5 49.4 vs 经 S1 48.9）。
+ *   烘焙脚本 tools/osrm-gz/bake-table.mjs，校验脚本 validate-table.mjs。
+ *   抽查：S1 广州1店→D1 天河区中心 2.6 公里 / 4 分钟（OSRM 原值 2598 米 / 244.7 秒）。
+ */
+
 /* ---- map boot: the city IS the main interface ---- */
 function loadJs(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 (async function bootMap() {
@@ -5575,6 +7827,7 @@ function loadJs(src) { return new Promise((res, rej) => { const s = document.cre
     await loadJs('cityreal.js');
     CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: window.MOCK.stores.filter(s => s.city === '广州').map(s => s.name), rev: 253.7, score: 88 });
     CITYREAL.syncClock(gDay, gMin / 60);
+    if (typeof DeliveryMap !== 'undefined') { DeliveryMap.attach(); DeliveryMap.bindCityreal(); DeliveryMap.mountControls(document.getElementById('top')); }
     setTimeout(() => { if (window.CITYREAL) CITYREAL.flyTo(113.30, 23.175, 11.4, 52); }, 600);
     try { await import('./landmarks.js'); } catch (e) {}
   } catch (e) { console.warn('map boot failed', e); }

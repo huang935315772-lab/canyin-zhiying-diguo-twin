@@ -83,11 +83,11 @@ test('库存/订单单源：BIZ.inv/pos/cand 与 GAME.state.inventory 是同一�
   expect(ev(g, 'GAME.sel.pendingOrders().length')).toBe(1);
 });
 
-test('员工总数等于各部门在岗之和（188 人 = 13 部门在岗之和）', () => {
+test('员工总数等于各部门在岗之和（203 人 = 14 部门在岗之和）', () => {
   ev(g, 'seedTalent()');
-  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(188);
-  expect(ev(g, 'EMP.length')).toBe(188);
-  expect(ev(g, 'DEPTS.reduce((n, d) => n + GAME.sel.staffedByDept(d.id), 0)')).toBe(188);
+  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(203);
+  expect(ev(g, 'EMP.length')).toBe(203);
+  expect(ev(g, 'DEPTS.reduce((n, d) => n + GAME.sel.staffedByDept(d.id), 0)')).toBe(203);
   expect(ev(g, 'GAME.sel.totalStaff()')).toBe(ev(g, 'EMP.length'));
   // 月人力成本 selector 等于员工薪资之和
   expect(ev(g, 'GAME.sel.laborCost()')).toBe(ev(g, 'EMP.reduce((n, e) => n + e.salary, 0)'));
@@ -160,14 +160,14 @@ test('贷款 borrow：现金与贷款同增（按万取整）；还款 repay：�
 
 test('员工 hire/leave 走 GAME.mut，总数与部门在岗同步', () => {
   ev(g, 'seedTalent()');
-  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(188);
+  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(203);
   expect(ev(g, 'GAME.sel.staffedByDept("ops")')).toBe(43); // 运营中心编制 46，在岗 43（3 个空缺）
   const e = ev(g, `GAME.mut.employees.hire('ops', '门店运营专员', '测试员工', '测试')`);
   expect(e).not.toBeNull();
-  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(189);
+  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(204);
   expect(ev(g, 'GAME.sel.staffedByDept("ops")')).toBe(44);
   expect(ev(g, `GAME.mut.employees.leave(EMP.find(x => x.name === '测试员工'), '测试离职')`)).toBe(true);
-  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(188);
+  expect(ev(g, 'GAME.sel.totalStaff()')).toBe(203);
   expect(ev(g, 'GAME.sel.staffedByDept("ops")')).toBe(43);
 });
 
@@ -178,10 +178,10 @@ test('部门扩编/缩编走 GAME.mut，编制与上限同步，缩编不低于�
   ev(g, `GAME.mut.depts.expand('ops', 2)`);
   expect(ev(g, `deptById('ops').hc`)).toBe(hc0 + 2);
   expect(ev(g, `deptById('ops').cap`)).toBe(cap0 + 2);
-  expect(ev(g, `GAME.sel.hcTotal()`)).toBe(205);
+  expect(ev(g, `GAME.sel.hcTotal()`)).toBe(221);
   ev(g, `GAME.mut.depts.shrink('ops', 2)`);
   expect(ev(g, `deptById('ops').hc`)).toBe(hc0);
-  expect(ev(g, `GAME.sel.hcTotal()`)).toBe(203);
+  expect(ev(g, `GAME.sel.hcTotal()`)).toBe(219);
   // 缩编 100 人也不低于在岗 43 人
   ev(g, `GAME.mut.depts.shrink('ops', 100)`);
   expect(ev(g, `deptById('ops').hc`)).toBe(43);

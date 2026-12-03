@@ -1,4 +1,4 @@
-/* twin.html 端到端冒烟：真实浏览器加载 → 9 个导航逐一打开 → 企业生态 → 部门工作台。
+/* twin.html 端到端冒烟：真实浏览器加载 → 10 个导航逐一打开 → 企业生态 → 部门工作台。
  * 全程零 pageerror、零 console error 才算通过；失败时截图留证并以非零码退出。
  * 用法：node tests/e2e/twin-smoke.mjs（需 8896/8897 服务在跑，见 test-all.sh） */
 import { chromium } from 'playwright';
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 const URL = 'http://127.0.0.1:8896/twin.html';
 const NAV = [
   ['map', '城市地图'], ['stores', '门店管理'], ['analysis', '经营分析'], ['hq', '总部管理'],
-  ['supply', '供应链'], ['hr', '人才管理'], ['market', '营销活动'], ['develop', '城市发展'], ['settings', '系统设置'],
+  ['supply', '供应链'], ['delivery', '配送'], ['hr', '人才管理'], ['market', '营销活动'], ['develop', '城市发展'], ['settings', '系统设置'],
 ];
 // 总部页眉已按用户要求改为「行无疆总部」（2026-12-03），标题不再含导航标签「总部管理」
 const TITLE = { hq: '行无疆总部' };
@@ -46,7 +46,7 @@ try {
   await page.waitForTimeout(12000); // 地图启动（PMtiles + WebGL）
   check('页面加载完成，顶栏现金牌渲染', await page.evaluate(() => (document.querySelector('#stCash') || {}).textContent.includes('¥')));
 
-  // 9 个导航逐一打开
+  // 10 个导航逐一打开
   for (let i = 0; i < NAV.length; i++) {
     const [key, label] = NAV[i];
     await page.evaluate(idx => document.querySelectorAll('#rail button')[idx].click(), i);
@@ -66,8 +66,8 @@ try {
     if (!ok) await failShot('nav-' + key);
   }
 
-  // 人才管理 → 企业生态页签
-  await page.evaluate(() => document.querySelectorAll('#rail button')[5].click());
+  // 人才管理 → 企业生态页签（rail 索引 6：配送占了 5）
+  await page.evaluate(() => document.querySelectorAll('#rail button')[6].click());
   await page.waitForTimeout(1200);
   const ecoClicked = await page.evaluate(() => {
     const b = [...document.querySelectorAll('#sheetTabs button')].find(x => x.textContent.trim() === '企业生态');

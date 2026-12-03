@@ -43,6 +43,11 @@ async function clickRail(idx) {
   await page.evaluate(i => document.querySelectorAll('#rail button')[i].click(), idx);
   await page.waitForTimeout(1500);
 }
+// 按文字点左栏：不要用序号——第 ② 步插入「配送」后人才管理 5→6、城市发展 7→8、系统设置 8→9，序号已全错位。
+async function clickRailText(text) {
+  await page.evaluate(t => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes(t)); if (b) b.click(); }, text);
+  await page.waitForTimeout(1500);
+}
 async function shot(name) {
   const p = `${SHOTS}/${name}.png`;
   await page.screenshot({ path: p, timeout: 60000 });
@@ -133,7 +138,7 @@ try {
   check('结项无“第 ”+天（时长保留天数除外）', !/于第 |，第 \d+ 天验收/.test(t));
 
   // 6) 人才管理 → 人员变动 / 组织编制
-  await clickRail(5);
+  await clickRailText('人才管理');
   console.log('     点人才总览/人员变动：' + await clickTab('人才总览'));
   await page.waitForTimeout(1200);
   t = await dumpSheet('人才管理');
@@ -153,7 +158,7 @@ try {
   await shot('90-date-eco');
 
   // 8) 城市发展 → 开店管线：先立项一个 2 家店计划（现金够，不阻塞），再验计划卡日期
-  await clickRail(7);
+  await clickRailText('城市发展');
   console.log('     点开店管线：' + await clickTab('开店管线'));
   await page.waitForTimeout(1500);
   const planOk = await page.evaluate(() => {
@@ -168,7 +173,7 @@ try {
   await shot('90-date-expand');
 
   // 9) 系统设置 → 手动保存（toast + 保存信息）
-  await clickRail(8);
+  await clickRailText('系统设置');
   await page.waitForTimeout(1000);
   const saved = await page.evaluate(() => {
     const b = document.querySelector('#btnSaveSettings');

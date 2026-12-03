@@ -5,17 +5,17 @@ import { createGame, ev } from './harness.js';
 let g;
 beforeEach(() => { g = createGame(); ev(g, 'seedTalent()'); });
 
-test('seedTalent 生成 188 名员工，编制总数 203', () => {
-  expect(ev(g, 'EMP.length')).toBe(188);
-  expect(ev(g, 'DEPTS.reduce((n, d) => n + d.hc, 0)')).toBe(203);
+test('seedTalent 生成 203 名员工，编制总数 219', () => {
+  expect(ev(g, 'EMP.length')).toBe(203);
+  expect(ev(g, 'DEPTS.reduce((n, d) => n + d.hc, 0)')).toBe(219);
   expect(ev(g, 'EMP.every(e => e.ability >= 40 && e.ability <= 98 && e.salary > 0 && e.workload >= 45 && e.workload <= 140 && e.perf >= 45 && e.perf <= 99)')).toBe(true);
   // 总监 / 副总监取真实负责人姓名，不重名
-  expect(ev(g, 'new Set(EMP.map(e => e.name)).size')).toBe(188);
+  expect(ev(g, 'new Set(EMP.map(e => e.name)).size')).toBe(203);
 });
 
-test('deptEffLive：13 个部门效率恒在 [50,98]', () => {
+test('deptEffLive：14 个部门效率恒在 [50,98]', () => {
   const effs = ev(g, 'DEPTS.map(d => deptEffLive(d))');
-  expect(effs).toHaveLength(13);
+  expect(effs).toHaveLength(14);
   effs.forEach(e => { expect(e).toBeGreaterThanOrEqual(50); expect(e).toBeLessThanOrEqual(98); });
 });
 
@@ -40,7 +40,7 @@ test('deptEffLive：缺编会拉低效率（编制充足率进公式）', () => 
   expect(short).toBeLessThan(full);
 });
 
-test('deptAttrition：13 个部门月流失率恒在 [0.5,6.5]', () => {
+test('deptAttrition：14 个部门月流失率恒在 [0.5,6.5]', () => {
   const ats = ev(g, 'DEPTS.map(d => deptAttrition(d))');
   ats.forEach(a => { expect(a).toBeGreaterThanOrEqual(0.5); expect(a).toBeLessThanOrEqual(6.5); });
 });

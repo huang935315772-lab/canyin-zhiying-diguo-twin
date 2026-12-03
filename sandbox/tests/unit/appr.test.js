@@ -17,7 +17,7 @@ function approveAll(id) {
 
 test('apprLevels：每种类型、任意金额链条至少 1 级，且金额越大级别越多（单调不减）', () => {
   const types = ev(g, 'APPR_TYPES.map(t => t.type)');
-  expect(types).toHaveLength(13);
+  expect(types).toHaveLength(14); // 2026-12-03 新增「配送区域调整」
   for (const t of types) {
     let prev = 0;
     for (const amt of AMOUNTS) {
