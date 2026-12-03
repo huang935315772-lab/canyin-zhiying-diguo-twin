@@ -1,0 +1,174 @@
+/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================
+ * 数据唯一来源：sandbox/citystats.js（CITY_REAL 真实广州数据 + GAME/SIM 派生指标），
+ * 本文件只做格式化与渲染，不算数、不编数。文案只写游戏世界里的事。 */
+
+/* ---- 格式化（只格式化，不改数值） ---- */
+function cpWan(n) { return (n / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' 万'; }
+function cpYi(n, d) { return '¥' + (n / 100000000).toLocaleString('zh-CN', { minimumFractionDigits: (d == null ? 2 : d), maximumFractionDigits: (d == null ? 2 : d) }) + ' 亿'; }
+function cpMoney(n) { return n >= 100000000 ? cpYi(n, 2) : '¥' + Math.round(n / 10000).toLocaleString('zh-CN') + '万'; }
+function cpPct(x, d) { return (x * 100).toFixed(d == null ? 3 : d) + '%'; }
+function cpHHMM(h, m) { return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0'); }
+function cpSet(id, txt) { var el = document.getElementById(id); if (el) el.textContent = txt; }
+
+/* ---- 商圈热力图：真数据驱动；citystats 未加载时回退旧静态色块 ---- */
+function drawCityHeatPanel(v) {
+  var cv = document.getElementById('heatCv'); if (!cv) return;
+  var x = cv.getContext('2d');
+  if (typeof cityDrawHeat === 'function') { cityDrawHeat(x, cv.width, cv.height, (v && v.day) || (typeof gDay !== 'undefined' ? gDay : 214)); return; }
+  x.fillStyle = '#0A1A2C'; x.fillRect(0, 0, cv.width, cv.height);
+  x.strokeStyle = 'rgba(83,183,245,.25)'; x.lineWidth = 5; x.beginPath(); x.moveTo(0, cv.height * .62); x.bezierCurveTo(cv.width * .3, cv.height * .45, cv.width * .55, cv.height * .75, cv.width, cv.height * .5); x.stroke();
+  var blobs = [[.62, .38, 90, '#FF5A4D'], [.66, .42, 60, '#FFB03A'], [.30, .55, 55, '#FFB03A'], [.45, .68, 48, '#F5C86B'], [.82, .6, 42, '#F5C86B'], [.15, .3, 36, '#53B7F5'], [.88, .25, 30, '#53B7F5'], [.5, .2, 26, '#7BC98F']];
+  for (var i = 0; i < blobs.length; i++) {
+    var b = blobs[i], g = x.createRadialGradient(b[0] * cv.width, b[1] * cv.height, 2, b[0] * cv.width, b[1] * cv.height, b[2]);
+    g.addColorStop(0, b[3]); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.globalAlpha = .75; x.fillStyle = g; x.beginPath(); x.arc(b[0] * cv.width, b[1] * cv.height, b[2], 0, 6.29); x.fill();
+  }
+  x.globalAlpha = 1;
+}
+function drawCityCurvePanel(v) {
+  var cv = document.getElementById('cpCurveCv'); if (!cv) return;
+  var x = cv.getContext('2d');
+  if (typeof cityDrawCurve === 'function') { cityDrawCurve(x, cv.width, cv.height, v.day, (typeof gMin !== 'undefined' ? gMin : 630)); return; }
+}
+
+/* ---- 各区排行 / 竞争动态（面板本体小表） ---- */
+function cpDistrictRowsHTML(districts) {
+  return '<table class="cpTbl"><tr><th>商圈</th><th class="r">客流</th><th class="r">营收</th><th class="r">我方/竞品</th></tr>' +
+    districts.map(function (d) {
+      return '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">' + d.ourStores + ' / ' + d.comp + ' 家</td></tr>';
+    }).join('') + '</table>';
+}
+function cpRivalsHTML(r) {
+  if (!r) return '<div class="cpNote">暂无竞品数据。</div>';
+  var top = (r.rivals && r.rivals[0]) || null;
+  var h = '';
+  if (top) h += '<div class="cpNote"><b>' + top.name + '</b> · 广州 ' + top.stores + ' 家 · ' + top.dynamic + '<span class="pill ' + (top.threat === '高' ? 'warn' : top.threat === '中' ? 'mid' : '') + '">威胁' + top.threat + '</span></div>';
+  h += '<div class="cpNote">我们口碑 <b>' + r.ourRating.toFixed(1) + ' 分</b> · 好评率 <b>' + Math.round(r.ourPositiveRate * 100) + '%</b>（' + (r.reviewCount || 0) + ' 条评价）</div>';
+  if (r.events && r.events.length) h += '<div class="cpNote">今日：' + r.events[0].tx + '</div>';
+  else h += '<div class="cpNote">今日暂无竞品新动态。</div>';
+  return h;
+}
+
+/* ---- 面板刷新：2 秒间隔 + GAME time/stores 事件 + 启动时各调一次；
+ * 变化键（天/小时/营收百元档/天气/门店数/份额记录数）不变时跳过，避免无谓重绘 ---- */
+var _cpKey = '';
+function refreshCityPanel() {
+  var p = document.getElementById('cityPanel'); if (!p) return;
+  /* 份额历史滚动记录：午夜结算后把昨天记进 sidecar（每天 1 条，满 7 天后成图） */
+  try { if (typeof cityHistRecord === 'function') cityHistRecord(); } catch (e) {}
+  var v = null;
+  try { v = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityPanelValues) ? GAME.sel.cityPanelValues() : (typeof cityPanelValues === 'function' ? cityPanelValues(gDay, gMin) : null); } catch (e) { v = null; }
+  if (!v) return;
+  var key = [v.day, Math.floor(gMin / 60), Math.round(v.ourRev / 100), v.weather.name, v.gzStores, v.shareTrend.recorded].join('|');
+  if (key === _cpKey) return; _cpKey = key;
+  cpSet('cpPop', cpWan(v.pop));
+  cpSet('cpGdp', cpYi(v.gdp, 1));
+  cpSet('cpGdpPc', '¥' + Math.round(v.gdpPc).toLocaleString('zh-CN'));
+  cpSet('cpRetail', cpYi(v.retail, 1));
+  cpSet('cpReg', cpWan(v.entities) + '家');
+  cpSet('cpMktDay', cpMoney(v.mktDaySoFar));
+  cpSet('cpMktDaySub', '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天');
+  cpSet('cpStores', cpWan(v.stores) + '家');
+  cpSet('cpStoresSub', '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家');
+  cpSet('cpGzStores', v.gzStores + ' 家');
+  cpSet('cpOurRev', (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev));
+  cpSet('cpShare', cpPct(v.share, 3));
+  cpSet('cpCurveCap', '全市今日客流 ' + cpWan(v.curve.total) + '人 · 截至 ' + cpHHMM(v.curve.nowHour, v.curve.nowMin) + ' 已到 ' + cpWan(v.curve.soFar) + '人');
+  var dd = document.getElementById('cpDistricts'); if (dd) dd.innerHTML = cpDistrictRowsHTML(v.districts);
+  var rr = document.getElementById('cpRivals'); if (rr) rr.innerHTML = cpRivalsHTML(v.rivals);
+  drawCityHeatPanel(v);
+  drawCityCurvePanel(v);
+}
+
+/* ---- 「更多」展开：广州市场 sheet ---- */
+function cityShareRows(days) {
+  var t = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityShareTrend) ? GAME.sel.cityShareTrend(days) : (typeof cityShareTrend === 'function' ? cityShareTrend(days) : { rows: [], recorded: 0 });
+  return t;
+}
+function cityInitShareChart(days) {
+  var box = document.getElementById('chShare'); if (!box) return;
+  var t = cityShareRows(days);
+  var note = document.getElementById('chShareNote');
+  if (!t.rows || t.rows.length < 2) {
+    if (note) note.textContent = '份额走势收集中，已记录 ' + (t.recorded || 0) + ' 天（每天午夜结算后记 1 条，满 7 天后成图）。';
+    box.style.display = 'none';
+    return;
+  }
+  box.style.display = '';
+  if (note) note.textContent = '近 ' + t.rows.length + ' 天平均份额 ' + cpPct(t.avg, 3) + ' · 已记录 ' + t.recorded + ' 天';
+  if (typeof echarts === 'undefined') return;
+  if (window._chShare) { try { window._chShare.dispose(); } catch (e) {} }
+  var c = echarts.init(box);
+  c.setOption({
+    tooltip: { trigger: 'axis', formatter: function (ps) { var p = ps[0]; return p.name + '<br>份额 ' + (p.value * 100).toFixed(3) + '% · 当日营收 ¥' + Math.round(t.rows[p.dataIndex].ourRev).toLocaleString('zh-CN'); } },
+    grid: { left: 56, right: 20, top: 30, bottom: 34 },
+    xAxis: { type: 'category', data: t.rows.map(function (r) { return r.date; }), axisLabel: { color: '#8FA6BE' }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.22)' } } },
+    yAxis: { type: 'value', name: '份额 %', axisLabel: { color: '#8FA6BE', formatter: function (v) { return (v * 100).toFixed(3); } }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.22)' } }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.07)' } } },
+    series: [{ name: '占全市份额', type: 'line', smooth: true, symbol: 'circle', symbolSize: 6, data: t.rows.map(function (r) { return r.share; }), itemStyle: { color: '#F5C86B' }, lineStyle: { width: 2.4, color: '#F5C86B' }, areaStyle: { color: 'rgba(245,200,107,.12)' } }]
+  });
+  window._chShare = c;
+  if (typeof sheetCharts !== 'undefined') sheetCharts.push(c);
+}
+function cityMarketBlocksHTML() {
+  var v = null;
+  try { v = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityPanelValues) ? GAME.sel.cityPanelValues() : cityPanelValues(gDay, gMin); } catch (e) { v = null; }
+  if (!v) return '<div class="cpNote">市场数据尚未就绪。</div>';
+  var h = '<div class="kpiRow">' + [
+    ['今日全市餐饮消费', cpMoney(v.mktDaySoFar), '年均 ' + cpYi(v.mktAnnual / 365, 2) + '/天'],
+    ['全市餐饮门店', cpWan(v.stores) + '家', '今日净变化 ' + (v.compNet >= 0 ? '+' : '') + v.compNet + ' 家'],
+    ['行无疆在广州', v.gzStores + ' 家', '今日营收 ' + (typeof fmt === 'function' ? fmt(v.ourRev) : '¥' + v.ourRev)],
+    ['占全市份额', cpPct(v.share, 3), '近 7 天平均 ' + cpPct(v.shareTrend.avg, 3)]
+  ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
+  h += '<div class="miniCard glass"><h4>各区商圈排行 · 今日</h4><table class="pl"><tr><th>商圈</th><th class="r">今日客流</th><th class="r">今日营收</th><th class="r">人均消费</th><th class="r">我方门店</th><th class="r">竞品门店</th></tr>' +
+    v.districts.map(function (d) {
+      return '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">¥' + d.spend + '</td><td class="r">' + d.ourStores + ' 家</td><td class="r">' + d.comp + ' 家</td></tr>';
+    }).join('') + '</table>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">客流与营收按各商圈基数 × 今日系数（季节/天气/工作日/节假日）算；我方门店按门店坐标落点统计，全公司 68 家中只有 2 家在广州城区内，其余 6 家在上海/北京/深圳/杭州。</div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据口径：人口/GDP/人均GDP/社消/餐饮营业额为 2024 年广州市统计局统计公报；门店数 18.6 万家出自' + v.storeSource + '，非政府统计口径；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。</div></div>';
+  h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
+  return h;
+}
+function secCity(B, tab) {
+  setTabs(['广州市场', '天气与品类', '价格与事件'], tab);
+  $('#sheetSub').textContent = '广州 · 实时市场数据';
+  var v = null;
+  try { v = (typeof GAME !== 'undefined' && GAME.sel && GAME.sel.cityPanelValues) ? GAME.sel.cityPanelValues() : cityPanelValues(gDay, gMin); } catch (e) { v = null; }
+  if (!v) { B.innerHTML = '<div class="cpNote">市场数据尚未就绪。</div>'; return; }
+  if (tab === '天气与品类') {
+    var w = v.weather;
+    B.innerHTML = '<div class="miniCard glass"><h4>今日天气 · ' + w.name + ' ' + (w.temp != null ? w.temp + '°C' : '') + '</h4>' +
+      '<div class="cpNote">' + w.fx + '</div>' +
+      '<div class="cpNote" style="margin-top:8px">今日系数：工作日 ×' + v.factors.wk + ' · 天气 ×' + v.factors.weather + ' · 季节 ×' + v.factors.season + ' · 节假日 ×' + v.factors.holiday + ' → 合计 ×' + v.factors.all.toFixed(3) + '</div></div>' +
+      '<div class="miniCard glass"><h4>品类热度 · 今日单量排行</h4><table class="pl"><tr><th>品类</th><th class="r">今日单量</th><th class="r">今日营收</th><th class="r">客单价</th></tr>' +
+      v.categories.map(function (c) { return '<tr><td>' + c.kind + '</td><td class="r">' + c.orders.toLocaleString('zh-CN') + ' 单</td><td class="r">' + (typeof fmt === 'function' ? fmt(c.rev) : '¥' + c.rev) + '</td><td class="r">¥' + c.ticket.toFixed(0) + '</td></tr>'; }).join('') + '</table></div>' +
+      '<div class="miniCard glass"><h4>外卖 vs 堂食 · 今日</h4>' +
+      '<div class="cpNote">外卖 <b>' + v.delivery.deliv.toLocaleString('zh-CN') + ' 单</b>（' + (v.delivery.delivShare * 100).toFixed(1) + '%）· 堂食 <b>' + v.delivery.dineIn.toLocaleString('zh-CN') + ' 单</b></div>' +
+      '<div class="cpBar"><i style="width:' + (v.delivery.delivShare * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="cpNote">外卖单量按实际配送结账计数，不是按 30% 估算。</div></div>';
+    return;
+  }
+  if (tab === '价格与事件') {
+    var ev = v.events;
+    B.innerHTML = '<div class="miniCard glass"><h4>食材价格指数 · 今日</h4><table class="pl"><tr><th>食材</th><th class="r">今日价</th><th class="r">较昨日</th></tr>' +
+      v.prices.map(function (p) { return '<tr><td>' + p.name + '</td><td class="r">¥' + p.price.toFixed(2) + ' /斤</td><td class="r" style="color:' + (p.change > 0 ? '#FF9D9D' : '#7BC98F') + '">' + (p.change > 0 ? '+' : '') + p.change.toFixed(2) + '</td></tr>'; }).join('') + '</table>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">与供应链「价格行情」同一组价格曲线；蔬菜、海鲜暂无单独行情，只列现有四项。</div></div>' +
+      '<div class="miniCard glass"><h4>城市事件 · 今日</h4>' +
+      (ev.holiday ? '<div class="cpNote">🎉 ' + ev.holiday.name + ' · 客流 ×' + ev.holiday.boost + '</div>' : '') +
+      (ev.events.length ? ev.events.map(function (e) { return '<div class="cpNote">' + e.ic + ' ' + e.tx + '</div>'; }).join('') : '<div class="cpNote">今日暂无展会、演出或美食节活动。</div>') + '</div>';
+    return;
+  }
+  /* 默认：广州市场 */
+  B.innerHTML = cityMarketBlocksHTML() +
+    '<div style="margin-top:12px"><button class="actBtn blue" id="cpGoAnalysis">经营分析 · 城市市场 ›</button></div>';
+  var go = document.getElementById('cpGoAnalysis');
+  if (go) go.addEventListener('click', function () { openSheet('analysis', '经营分析'); renderSection('analysis', '城市市场'); });
+  cityInitShareChart(7);
+  B.querySelectorAll('[data-share]').forEach(function (b) { b.addEventListener('click', function () { cityInitShareChart(+b.dataset.share); }); });
+}
+/* ---- 经营分析 · 城市市场页签（与「更多」共用同一组区块） ---- */
+function cityMarketTab(B) {
+  $('#sheetSub').textContent = '广州餐饮市场 · ' + (typeof fmtDate === 'function' ? fmtDate(gDay) : '');
+  B.innerHTML = cityMarketBlocksHTML();
+  cityInitShareChart(7);
+  B.querySelectorAll('[data-share]').forEach(function (b) { b.addEventListener('click', function () { cityInitShareChart(+b.dataset.share); }); });
+}
