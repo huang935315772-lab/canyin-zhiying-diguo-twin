@@ -22,6 +22,17 @@
  * 台账在 GAME.state.money.loans（与并行存档工作流共享的位置），GAME_LOAN 仍为债务总额。
  * 新贷款只由 GAME.mut.money.borrowOp385 产生；旧 borrow 的语义不动。 */
 const OP385_RATE = 0.0385;
+/* ===== 游戏内日历（唯一锚点） =====
+ * 锚点：第 214 天 = 2026-12-03（周四），第 1 天 = 2026-05-04（周一）。
+ * 所有「第 X 天」显示都经这支日历换算；天数逻辑（tick / 发薪 / 流失 / 甘特）仍用数字天，
+ * 存档仍存数字天（format=1 不变）。sim.js 的 SIM.dateOf / weekdayOf 也走这里；
+ * sim.js 独立加载时（sim-demo / bench）见该文件内的守卫兜底。 */
+const GAME_ANCHOR_DAY = 214;
+const GAME_ANCHOR_DATE = new Date(2026, 11, 3);
+function gameDate(day) { return new Date(GAME_ANCHOR_DATE.getFullYear(), GAME_ANCHOR_DATE.getMonth(), GAME_ANCHOR_DATE.getDate() + (day - GAME_ANCHOR_DAY)); }
+function fmtDate(day) { var dt = gameDate(day); return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日'; }
+function fmtDateShort(day) { var dt = gameDate(day); return (dt.getMonth() + 1) + '/' + dt.getDate(); }
+function gameWeekday(day) { return gameDate(day).getDay(); } // 0=周日 … 6=周六
 const GAME = (function () {
   var handlers = {};
   var version = 0;
@@ -69,8 +80,8 @@ const GAME = (function () {
   var sel = {
     day: function () { return state.time.day; },
     min: function () { return state.time.min; },
-    dateStr: function () { var dt = new Date(2025, 0, 1 + (state.time.day - 1)); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); },
-    timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return '第 ' + state.time.day + ' 天 ' + hh + ':' + mm; },
+    dateStr: function () { var dt = gameDate(state.time.day); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); },
+    timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return fmtDate(state.time.day) + ' ' + hh + ':' + mm; },
     cash: function () { return state.money.cash; },
     loan: function () { return state.money.loan; },
     /* 经营贷 op385 台账派生：余额合计 / 台账明细 / 按当前余额算的每天利息 */
@@ -108,6 +119,23 @@ const GAME = (function () {
     pendingApprCount: function () { var l = state.approvals.list; if (l) return l.filter(function (a) { return a.status === '待审批'; }).length; if (typeof apprCount === 'function') return apprCount(); return 0; },
     activePlans: function () { return state.plans.filter(function (p) { return p.status === 'active'; }); },
     activeProjects: function () { var l = state.projects.list; if (!l) return []; return l.filter(function (p) { return p.st === '进行中'; }); },
+    /* 城市数据（广州）：派生指标在 sandbox/citystats.js 里算，这里只留薄代理；
+     * citystats.js 未加载时回退到 0/空值，不抛错 */
+    cityFacts: function () { return (typeof CITY_REAL !== 'undefined') ? CITY_REAL : null; },
+    cityMarketDay: function () { if (typeof cityMarketDay === 'function') return cityMarketDay(sel.day()); return 0; },
+    cityMarketDaySoFar: function () { if (typeof cityMarketDaySoFar === 'function') return cityMarketDaySoFar(sel.day(), sel.min()); return 0; },
+    cityStoreCount: function () { if (typeof cityStoreCount === 'function') return cityStoreCount(sel.day()); return 0; },
+    cityOurShare: function () { if (typeof cityOurShare === 'function') return cityOurShare(sel.day(), sel.min()); return 0; },
+    cityDistrictStats: function () { if (typeof cityDistrictStats === 'function') return cityDistrictStats(sel.day()); return []; },
+    cityFlowCurve: function () { if (typeof cityFlowCurve === 'function') return cityFlowCurve(sel.day(), sel.min()); return null; },
+    cityWeather: function () { if (typeof cityWeather === 'function') return cityWeather(sel.day()); return null; },
+    cityRivals: function () { if (typeof cityRivals === 'function') return cityRivals(); return null; },
+    cityCategoryHeat: function () { if (typeof cityCategoryHeat === 'function') return cityCategoryHeat(); return []; },
+    cityPrices: function () { if (typeof cityPrices === 'function') return cityPrices(sel.day()); return []; },
+    cityEventsToday: function () { if (typeof cityEventsToday === 'function') return cityEventsToday(sel.day()); return null; },
+    cityDelivery: function () { if (typeof cityDelivery === 'function') return cityDelivery(); return null; },
+    cityShareTrend: function (days) { if (typeof cityShareTrend === 'function') return cityShareTrend(days || 7); return { rows: [], avg: 0, recorded: 0 }; },
+    cityPanelValues: function () { if (typeof cityPanelValues === 'function') return cityPanelValues(sel.day(), sel.min()); return null; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */

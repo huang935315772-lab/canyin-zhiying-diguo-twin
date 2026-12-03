@@ -455,7 +455,7 @@
   <!-- top status bar -->
   <header id="top" class="glass">
     <div class="brand"><span class="crown" style="display:grid;place-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5C86B" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M15 9h4a2 2 0 0 1 2 2v10"/><path d="M3 21h18"/><path d="M7 8h2M7 12h2M7 16h2M11 8h0M11 12h0"/></svg></span><div><div class="bt">行无疆</div><div class="bm">餐饮管理有限公司</div><div class="bs">XING WU JIANG</div></div></div>
-    <div class="tchip"><span>第 <b id="ckDay">214</b> 天&nbsp; <span id="ckTime">10:30</span>&nbsp; <span id="ckWk">周六</span></span></div>
+    <div class="tchip"><span><b id="ckDay">2026年12月3日</b>&nbsp; <span id="ckTime">10:30</span>&nbsp; <span id="ckWk">周四</span></span></div>
     <div class="tchip"><span class="ic" id="ckWxIc">🌆</span><span id="ckWx">晴 26°C</span></div>
     <div class="sp"></div>
     <div class="tstat"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
@@ -614,6 +614,17 @@
  * 台账在 GAME.state.money.loans（与存档系统共享的位置），GAME_LOAN 仍为债务总额。
  * 新贷款只由 GAME.mut.money.borrowOp385 产生；旧 borrow 的语义不动。 */
 const OP385_RATE = 0.0385;
+/* ===== 游戏内日历（唯一锚点） =====
+ * 锚点：第 214 天 = 2026-12-03（周四），第 1 天 = 2026-05-04（周一）。
+ * 所有「第 X 天」显示都经这支日历换算；天数逻辑（tick / 发薪 / 流失 / 甘特）仍用数字天，
+ * 存档仍存数字天（format=1 不变）。sim.js 的 SIM.dateOf / weekdayOf 也走这里；
+ * sim.js 独立加载时（sim-demo / bench）见该文件内的守卫兜底。 */
+const GAME_ANCHOR_DAY = 214;
+const GAME_ANCHOR_DATE = new Date(2026, 11, 3);
+function gameDate(day) { return new Date(GAME_ANCHOR_DATE.getFullYear(), GAME_ANCHOR_DATE.getMonth(), GAME_ANCHOR_DATE.getDate() + (day - GAME_ANCHOR_DAY)); }
+function fmtDate(day) { var dt = gameDate(day); return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日'; }
+function fmtDateShort(day) { var dt = gameDate(day); return (dt.getMonth() + 1) + '/' + dt.getDate(); }
+function gameWeekday(day) { return gameDate(day).getDay(); } // 0=周日 … 6=周六
 const GAME = (function () {
   var handlers = {};
   var version = 0;
@@ -661,8 +672,8 @@ const GAME = (function () {
   var sel = {
     day: function () { return state.time.day; },
     min: function () { return state.time.min; },
-    dateStr: function () { var dt = new Date(2025, 0, 1 + (state.time.day - 1)); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); },
-    timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return '第 ' + state.time.day + ' 天 ' + hh + ':' + mm; },
+    dateStr: function () { var dt = gameDate(state.time.day); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); },
+    timeStr: function () { var hh = String(Math.floor(state.time.min / 60)).padStart(2, '0'), mm = String(Math.floor(state.time.min % 60)).padStart(2, '0'); return fmtDate(state.time.day) + ' ' + hh + ':' + mm; },
     cash: function () { return state.money.cash; },
     loan: function () { return state.money.loan; },
     /* 经营贷 op385 台账派生：余额合计 / 台账明细 / 按当前余额算的每天利息 */
@@ -951,8 +962,8 @@ const WK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'
 function phaseOf(h) { return h < 5 ? '深夜' : h < 8 ? '清晨' : h < 11.5 ? '上午' : h < 13.5 ? '午市' : h < 17 ? '下午' : h < 21 ? '傍晚' : '夜市'; }
 function renderClock() {
   const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0');
-  $('#ckDay').textContent = gDay; $('#ckTime').textContent = hh + ':' + mm;
-  $('#ckWk').textContent = WK[(3 + gDay - 1) % 7];
+  $('#ckDay').textContent = fmtDate(gDay); $('#ckTime').textContent = hh + ':' + mm;
+  $('#ckWk').textContent = WK[gameWeekday(gDay)];
   const ph = phaseOf(gMin / 60);
   $('#ckWxIc').textContent = ph === '傍晚' ? '🌆' : ph === '夜市' || ph === '深夜' ? '🌙' : '☀️';
   $('#ckWx').textContent = '晴 26°C · ' + ph;
@@ -1264,7 +1275,7 @@ function storeDetail(B, s) {
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {
   setTabs(['损益总览', '单店对比', '成本中心'], tab);
-  $('#sheetSub').textContent = '财务口径 · 本月（第 214 天）';
+  $('#sheetSub').textContent = '财务口径 · 本月（' + fmtDate(gDay) + '）';
   if (tab === '单店对比') {
     B.innerHTML = '<div class="miniCard glass"><h4>各门店月营收（柱）与利润率（线）</h4><div id="chCmp" style="height:400px"></div></div>';
     const ss = BIZ.storesX;
@@ -1818,7 +1829,7 @@ function secHR(B, tab) {
     B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 高负荷部门偏高'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
       plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [e.name, deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
-      plCard('人员变动记录', [{ t: '日期' }, { t: '类型' }, { t: '内容' }], XFLOWS.length ? XFLOWS.slice(0, 8).map(f => ['第 ' + f.day + ' 天', f.kind, f.text]) : [['—', '—', '暂无变动（每月 30 天结算一次流失）']]);
+      plCard('人员变动记录', [{ t: '日期' }, { t: '类型' }, { t: '内容' }], XFLOWS.length ? XFLOWS.slice(0, 8).map(f => [fmtDate(f.day), f.kind, f.text]) : [['—', '—', '暂无变动（每月 30 天结算一次流失）']]);
     B.querySelectorAll('[data-risk]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.risk); e.risk = '低'; e.workload = Math.max(80, e.workload - 25); logFlow('面谈', '与 ' + e.name + ' 面谈后调整工作负荷，离职风险解除'); renderSection('hr', '人才总览'); }));
     B.querySelectorAll('[data-raise]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.raise); const amt = Math.round(e.salary * 0.1); const ap = newAppr('薪资调整', deptById(e.dept).name, leadName(deptById(e.dept)), amt * 12, '薪资调整：' + e.name + ' 加薪 10%', '挽留核心员工，月薪 ¥' + e.salary.toLocaleString() + ' → ¥' + (e.salary + amt).toLocaleString()); ap.empId = e.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后 ' + e.name + ' 月薪上调 ¥' + amt.toLocaleString() + '。'); renderSection('hr', '人才总览'); }));
     return;
@@ -1876,7 +1887,7 @@ function secHR(B, tab) {
   }
   if (tab === '组织编制') {
     B.innerHTML = plCard('部门编制与上限', [{ t: '部门' }, { t: '总监' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '上限', r: 1 }, { t: '空缺', r: 1 }, { t: '效率', r: 1 }, { t: '流失率', r: 1 }, { t: '' }], DEPTS.map(d => { const st = deptStaffed(d.id); return [d.name, leadName(d), d.hc + ' 人', st + ' 人', (d.cap || d.hc) + ' 人', Math.max(0, d.hc - st) + ' 人', deptEffLive(d) + ' 分', deptAttrition(d) + '%', '<button class="actBtn" data-exp="' + d.id + '">扩编 +2</button><button class="actBtn red" data-cut="' + d.id + '" style="margin-left:5px">缩编 −1</button>']; })) +
-      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>第 ' + f.day + ' 天</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>';
+      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>' + fmtDate(f.day) + '</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>';
     B.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.exp);
       if (d.hc + 2 > (d.cap || d.hc)) { toastMsg('已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'); return; }
@@ -2161,7 +2172,7 @@ function renderEco(B) {
   const nextPay = 30 - ((gDay - 1) % 30);
   B.innerHTML =
     '<div class="kpiRow">' + [['自主行动进行中', active.length + '<small> 项</small>', '管理人员主动发现并处理问题'], ['今日休假', onLeave.length + '<small> 人</small>', '年假与调休 · 工作已交接'], ['今晚加班', overtime.length + '<small> 人</small>', '负荷 >115% · 压力与流失风险上升'], ['下次发薪', nextPay + '<small> 天后</small>', '每月 1 日发放 · 扣消费后入账'], ['离职意愿最高', intentTop[0] ? intentTop[0].e.name + ' ' + intentTop[0].intent + '<small> %</small>' : '—', '满意度低 + 压力高 + 薪酬偏低'], ['企业动态', LIFE.feed.length + '<small> 条</small>', '公司内部最新动向']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v" style="font-size:19px">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
-    '<div class="grid2" style="grid-template-columns:1.2fr 1fr"><div class="miniCard glass"><h4>企业实时动态</h4>' + (LIFE.feed.length ? LIFE.feed.slice(0, 12).map(f => '<div class="kvR" style="align-items:flex-start"><span style="white-space:nowrap">' + f.time + ' · 第 ' + f.day + ' 天<br><b style="color:#fff">' + f.dept + '</b></span><span style="text-align:left;flex:1"><b style="color:#fff">' + f.actor + '</b> ' + f.text + '</span><span class="pill">' + f.kind + '</span></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无动态。明天开始，这里会记录公司里每天发生的事。</div>') + '</div>' +
+    '<div class="grid2" style="grid-template-columns:1.2fr 1fr"><div class="miniCard glass"><h4>企业实时动态</h4>' + (LIFE.feed.length ? LIFE.feed.slice(0, 12).map(f => '<div class="kvR" style="align-items:flex-start"><span style="white-space:nowrap">' + f.time + ' · ' + fmtDate(f.day) + '<br><b style="color:#fff">' + f.dept + '</b></span><span style="text-align:left;flex:1"><b style="color:#fff">' + f.actor + '</b> ' + f.text + '</span><span class="pill">' + f.kind + '</span></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无动态。明天开始，这里会记录公司里每天发生的事。</div>') + '</div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>自主行动进行中</h4>' + (active.length ? active.slice(0, 4).map(p => { const o = EMP.find(e => e.id === p.owner); return '<div style="margin-bottom:10px"><div style="font-size:12.5px;font-weight:800;color:#EAF2FB">' + (p.title || ('处理 ' + p.store + ' 营收下滑')) + ' <span class="pill ' + (p.kind === 'A' ? '' : p.kind === 'B' ? 'mid' : 'warn') + '">' + (p.kind === 'A' ? '资深经理' : p.kind === 'B' ? '新晋经理' : '能力待提升') + '</span></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin:3px 0">负责人 ' + (o ? o.name : '—') + ' · ' + p.ix + '/' + p.steps.length + ' 步</div>' + p.steps.map((s, i) => '<div style="font-size:12px;color:' + (i < p.ix ? '#7BC98F' : '#EAF2FB') + ';font-weight:700">' + (i < p.ix ? '✔ ' : '○ ') + s + '</div>').join('') + '</div>'; }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无进行中的自主行动。门店出现连续下滑时，区域经理会自主启动处理。</div>') + '</div>' +
     '<div class="miniCard glass"><h4>今日生活</h4><div class="kvR"><span>休假中</span><b>' + (onLeave.map(e => e.name).join('、') || '无') + '</b></div><div class="kvR"><span>加班（负荷>115%）</span><b>' + overtime.length + ' 人</b></div><div class="kvR"><span>离职意愿前 3</span><b>' + intentTop.map(x => x.e.name + ' ' + x.intent + '%').join(' · ') + '</b></div><div class="kvR"><span>在训员工</span><b>' + EMP.filter(e => e.trainDue > 0).length + ' 人</b></div><div style="display:flex;gap:8px;margin-top:8px"><select id="trSel" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:7px;font:inherit;font-size:12.5px">' + EMP.filter(e => e.potential === '高' || e.potential === '中').slice(0, 30).map(e => '<option value="' + e.id + '">' + e.name + ' · ' + deptById(e.dept).name + '</option>').join('') + '</select><button class="actBtn" id="trBtn">安排培训（3 天）</button></div><div id="trMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div></div></div>' +
     '<div class="miniCard glass"><h4>关系网络 · 选一位员工，看看他和谁走得近、和谁有摩擦</h4><div style="display:flex;gap:8px;margin-bottom:10px"><select id="relSel" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px">' + EMP.filter(e => e.level === '总监' || e.level === '副总监' || e.level === '经理').slice(0, 40).map(e => '<option value="' + e.id + '">' + e.name + ' · ' + deptById(e.dept).name + ' ' + e.pos + '</option>').join('') + '</select></div><div id="relBox"></div>' +
@@ -2197,7 +2208,7 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>情绪 · 压力 · 精力 · 满意度</h4>' + meter('情绪', e.mood, 'green') + meter('工作满意度', e.satisfaction, 'blue') + meter('身体精力', e.energy, '') + meter('工作压力', e.stress, 'red') + meter('离职意愿', intent, 'red') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">长期加班会耗尽精力、推高压力；压力超过 75 会拉低满意度，离职意愿超过 75% 就可能真的提出离职。</div></div>' +
     '<div class="miniCard glass"><h4>家庭与生活状态</h4><div class="kvR"><span>家庭</span><b>' + e.family + '</b></div><div class="kvR"><span>工作负荷</span><b>' + e.workload + '%</b></div><div class="kvR"><span>职业声誉</span><b>' + e.reputation + ' 分</b></div><div class="kvR"><span>技能</span><b>' + e.skills.join('、') + '</b></div></div>' +
     '<div class="miniCard glass"><h4>人际关系</h4>' + (e.rels.length ? e.rels.map(r => { const o = EMP.find(x => x.id === r.id); return '<div class="kvR"><span>' + (o ? o.name : '—') + ' · ' + r.type + '</span><b style="color:' + (r.score >= 70 ? '#7BC98F' : r.score >= 50 ? '#F5C86B' : '#FF9D9D') + '">' + r.score + ' 分</b></div>'; }).join('') : '<div style="font-size:12.5px;color:var(--mut)">暂无关系记录。</div>') + '</div>' +
-    '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>第 ' + m.day + ' 天</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
+    '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>' + fmtDate(m.day) + '</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
     '</div></div>';
   $('#bkRoster').addEventListener('click', () => renderSection('hr', '员工档案'));
 }
@@ -2317,8 +2328,17 @@ SIM.log = function (kind, text) {
 SIM.say = function (dept, actor, text, kind) { SIM.data.feed(dept, actor, text, kind); };
 
 /* ================= 时间：日期/天气/季节/节假日系数 ================= */
-SIM.dateOf = function (day) { return new Date(2025, 0, 1 + (day - 1)); };
-SIM.weekdayOf = function (day) { return (3 + day - 1) % 7; }; // 0=周日 … 6=周六；第 1 天=2025-01-01 周三
+/* 游戏内日历兜底：sim.js 独立加载（sim-demo.html / bench-sim.mjs，未加载 store.js）时才生效。
+ * 正常加载（twin.html、测试 harness）时 store.js 已定义 gameDate，此处不重复定义。
+ * 锚点以 store.js 的 GAME_ANCHOR 为准；改锚点时同步此处数字（2026-12-03 = 第 214 天）。 */
+if (typeof gameDate !== 'function') {
+  var gameDate = function (day) { return new Date(2026, 11, 3 + (day - 214)); };
+  var fmtDate = function (day) { var dt = gameDate(day); return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日'; };
+  var fmtDateShort = function (day) { var dt = gameDate(day); return (dt.getMonth() + 1) + '/' + dt.getDate(); };
+  var gameWeekday = function (day) { return gameDate(day).getDay(); };
+}
+SIM.dateOf = function (day) { return gameDate(day); };
+SIM.weekdayOf = function (day) { return gameDate(day).getDay(); }; // 0=周日 … 6=周六；第 1 天=2026-05-04 周一
 SIM.weatherFactor = function (day) {
   if (SIM._weatherCache[day] !== undefined) return SIM._weatherCache[day];
   const r = _simRng(SIM.seed + day * 13 + 5)();
@@ -2532,7 +2552,7 @@ SIM.handlers = {
   },
   milestone(e) {
     const p = e.payload;
-    SIM.say(p.dept || '拓展建设中心', p.lead || '', '项目「' + p.name + '」里程碑临近（第 ' + p.due + ' 天到期，进度 ' + p.pr + '%），请确认交付', '经营');
+    SIM.say(p.dept || '拓展建设中心', p.lead || '', '项目「' + p.name + '」里程碑临近（' + fmtDate(p.due) + '到期，进度 ' + p.pr + '%），请确认交付', '经营');
     if (p.pr < 50) SIM.data.addTask({ name: '跟进项目「' + p.name + '」里程碑', dept: p.dept || '拓展建设中心', owner: p.lead || '', due: p.due, pr: p.pr });
   },
   inspection(e) {
@@ -2954,7 +2974,7 @@ function secSettings(B) {
     '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.0</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl').forEach(t => t.addEventListener('click', () => t.classList.toggle('on')));
   var _sb = document.getElementById('btnSaveSettings');
-  if (_sb) _sb.addEventListener('click', function () { var r = twinSaveManual(); var el = document.getElementById('saveInfo'); if (el && r.ok) el.textContent = '已保存：第 ' + r.day + ' 天 · ' + r.savedAt; });
+  if (_sb) _sb.addEventListener('click', function () { var r = twinSaveManual(); var el = document.getElementById('saveInfo'); if (el && r.ok) el.textContent = '已保存：' + fmtDate(r.day) + ' · ' + r.savedAt; });
 }
 
 /* ================= 扩张计划 · 跨部门协作流程（与经营系统真实联动） ================= */
@@ -2982,7 +3002,7 @@ function stageFactor(deptId) {
   return { f, eff, ratio };
 }
 function dispVal(v) { if (v !== 'LOAN') return v; var o = GAME.sel.op385Balance(); return o > 0 ? '贷款 ¥' + (GAME_LOAN / 10000).toFixed(0) + ' 万（含 3.85% 经营贷 ¥' + (o / 10000).toFixed(0) + ' 万）' : '贷款 ¥' + (GAME_LOAN / 10000).toFixed(0) + ' 万'; }
-function gameDateStr() { const dt = new Date(2025, 0, 1 + (gDay - 1)); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
+function gameDateStr() { const dt = gameDate(gDay); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
 function updateTopCounters() {
   $('#stCash').textContent = fmt(GAME_CASH);
   const sc = $('#stStoreCount'); if (sc) sc.textContent = GAME_STORES;
@@ -3104,7 +3124,7 @@ function renderPlanList() {
       act += '<button class="actBtn blue" data-act="ff1" data-p="' + p.id + '">快进 1 天</button><button class="actBtn blue" data-act="ff3" data-p="' + p.id + '">快进 3 天</button>';
     }
     if (opBal > 0) act += repayBtn;
-    return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div style="font-size:15px;font-weight:900;color:#FFF3D6">' + p.city + ' · ' + p.count + ' 家直营店</div><div style="font-size:12px;color:var(--mut);font-weight:700">总投资 ' + fmt(p.cost) + ' · 预计 ' + totalDays + ' 天 · 立项第 ' + p.createdDay + ' 天</div><div style="margin-left:auto">' + (done ? '<span class="pill">已营业 · 第 ' + p.doneDay + ' 天开业</span>' : cancelled ? '<span class="pill warn">已取消</span>' : '<span class="pill mid">进行中 · 当前：' + (cur ? cur.name : '') + '</span>') + '</div></div>' +
+    return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div style="font-size:15px;font-weight:900;color:#FFF3D6">' + p.city + ' · ' + p.count + ' 家直营店</div><div style="font-size:12px;color:var(--mut);font-weight:700">总投资 ' + fmt(p.cost) + ' · 预计 ' + totalDays + ' 天 · 立项 ' + fmtDate(p.createdDay) + '</div><div style="margin-left:auto">' + (done ? '<span class="pill">已营业 · ' + fmtDate(p.doneDay) + '开业</span>' : cancelled ? '<span class="pill warn">已取消</span>' : '<span class="pill mid">进行中 · 当前：' + (cur ? cur.name : '') + '</span>') + '</div></div>' +
       '<div class="pipeChain">' + p.stages.map((s, i) => planStageNode(s, i, p.cur)).join('<div class="pipeArr">→</div>') + '</div>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' + act + '</div>' +
       (p.status === 'active' ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">瓶颈分析（耗时最长的三个环节）: ' + bott.map(s => s.name + ' ' + s.effDays + ' 天（' + deptById(s.dept).name.replace('管理中心', '中心') + '效率 ' + s.factor.eff + ' · 在岗率 ' + Math.round(s.factor.ratio * 100) + '%）').join('；') + '</div>' : '') +
@@ -3191,10 +3211,10 @@ function seedCross() {
   ];
   XMEET = [
     { name: '经营周例会', when: '每周一 10:00', depts: '运营 + 财务 + 人力', host: '王建国', st: '已归档', res: 2 },
-    { name: '食品安全专项会', when: '第 ' + (gDay + 1) + ' 天 14:00', depts: '质量安全 + 运营', host: '孙丽', st: '待召开', res: 0 },
-    { name: '预算评审会', when: '第 ' + (gDay + 2) + ' 天 10:00', depts: '财务 + CEO 办公室', host: '刘芳', st: '待召开', res: 0 },
+    { name: '食品安全专项会', when: fmtDate(gDay + 1) + ' 14:00', depts: '质量安全 + 运营', host: '孙丽', st: '待召开', res: 0 },
+    { name: '预算评审会', when: fmtDate(gDay + 2) + ' 10:00', depts: '财务 + CEO 办公室', host: '刘芳', st: '待召开', res: 0 },
     { name: '跨部门协调会', when: '本周三 14:00', depts: '运营 + 供应链 + 客服', host: '王建国', st: '待召开', res: 0 },
-    { name: '扩张推进会', when: '第 ' + (gDay + 4) + ' 天 15:00', depts: '拓展 + 战略 + 财务', host: '郑强', st: '待召开', res: 0 },
+    { name: '扩张推进会', when: fmtDate(gDay + 4) + ' 15:00', depts: '拓展 + 战略 + 财务', host: '郑强', st: '待召开', res: 0 },
   ];
   XREG = [
     { name: '食品安全操作规范', ver: '3.2', dept: '质量安全中心', eff: '2026-10-01', sign: 96 },
@@ -3365,12 +3385,12 @@ function ganttHTML(p) {
   const pct = d => ((d - rs) / span * 100).toFixed(1);
   const todayPct = gDay >= rs && gDay <= re ? pct(gDay) : null;
   const ticks = [];
-  for (let d = rs; d <= re; d += 5) ticks.push('<span style="left:' + pct(d) + '%">第 ' + d + ' 天</span>');
-  return '<div class="gantt"><div class="gHead"><div class="gName">任务</div><div class="gBar" style="position:relative;height:18px">' + ticks.join('') + (todayPct !== null ? '<i class="gToday" style="left:' + todayPct + '%" title="今天 第 ' + gDay + ' 天"></i>' : '') + '</div></div>' +
+  for (let d = rs; d <= re; d += 5) ticks.push('<span style="left:' + pct(d) + '%">' + fmtDateShort(d) + '</span>');
+  return '<div class="gantt"><div class="gHead"><div class="gName">任务</div><div class="gBar" style="position:relative;height:18px">' + ticks.join('') + (todayPct !== null ? '<i class="gToday" style="left:' + todayPct + '%" title="今天 ' + fmtDate(gDay) + '"></i>' : '') + '</div></div>' +
     p.tasks.map(t => {
       const dc = DEPT_COLOR[(deptByName(t.dept) || {}).id] || '#53B7F5';
-      return '<div class="gRow"><div class="gName" title="' + t.dept + ' · ' + t.owner + '">' + t.name + '<small>' + t.dept.replace('管理中心', '中心') + ' · ' + t.owner + '</small></div><div class="gBar"><div class="gTask" style="left:' + pct(t.start) + '%;width:' + Math.max(2, pct(t.end) - pct(t.start)) + '%;background:' + dc + '33;border-color:' + dc + '"><i style="width:' + t.pr + '%;background:' + dc + '"></i><span>第 ' + t.start + '–' + t.end + ' 天 · ' + t.pr + '%</span></div>' + (todayPct !== null ? '<i class="gToday" style="left:' + todayPct + '%"></i>' : '') + '</div></div>';
-    }).join('') + '</div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">金色竖线为今天（第 ' + gDay + ' 天）· 颜色区分负责部门 · 条内填充为任务进度</div>';
+      return '<div class="gRow"><div class="gName" title="' + t.dept + ' · ' + t.owner + '">' + t.name + '<small>' + t.dept.replace('管理中心', '中心') + ' · ' + t.owner + '</small></div><div class="gBar"><div class="gTask" style="left:' + pct(t.start) + '%;width:' + Math.max(2, pct(t.end) - pct(t.start)) + '%;background:' + dc + '33;border-color:' + dc + '"><i style="width:' + t.pr + '%;background:' + dc + '"></i><span>' + fmtDateShort(t.start) + '–' + fmtDateShort(t.end) + ' · ' + t.pr + '%</span></div>' + (todayPct !== null ? '<i class="gToday" style="left:' + todayPct + '%"></i>' : '') + '</div></div>';
+    }).join('') + '</div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">金色竖线为今天（' + fmtDate(gDay) + '）· 颜色区分负责部门 · 条内填充为任务进度</div>';
 }
 function crossProj(B) {
   seedProj();
@@ -3380,7 +3400,7 @@ function crossProj(B) {
   B.innerHTML = '<div class="kpiRow">' + [['在管项目', rows.length + ' 个'], ['进行中', doing + ' 个'], ['已验收 / 已结项', doneN + ' 个'], ['项目总预算', fmt(totBud)], ['已花费用', fmt(totSpent)]].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>项目立项</h4><div class="formGrid"><div><label>项目类型</label><select id="npType">' + PROJ_TYPES.map(t => '<option>' + t.type + '</option>').join('') + '</select></div><div><label>项目名称</label><input id="npName" placeholder="如：深圳海岸城 2 店建设"></div><div><label>门店数（仅新开门店）</label><input id="npCnt" type="number" value="1" min="1" max="20"></div><div><label>负责部门 / 负责人 / 预算</label><input id="npInfo" value="" disabled></div></div>' +
     '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npAdd">立项</button><span style="font-size:12px;color:var(--mut);font-weight:700">立项即按类型自动生成任务拆分（跨部门成员自动关联）与时间计划，甘特图自动生成。</span></div></div>' +
-    plCard('项目列表', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '负责人' }, { t: '进度', r: 1 }, { t: '预算执行', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map(p => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, p.pm, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + projPr(p) + '%"></i></span></span> ' + projPr(p) + '%', fmt(projSpent(p)) + ' / ' + fmt(p.budget), p.status === '已结项' ? '<span class="pill">已结项</span>' : p.status === '已验收' ? '<span class="pill">已验收</span>' : '<span class="pill mid">进行中</span>', '第 ' + p.due + ' 天', '<button class="actBtn" data-open="' + p.id + '">进入项目</button>']));
+    plCard('项目列表', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '负责人' }, { t: '进度', r: 1 }, { t: '预算执行', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map(p => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, p.pm, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + projPr(p) + '%"></i></span></span> ' + projPr(p) + '%', fmt(projSpent(p)) + ' / ' + fmt(p.budget), p.status === '已结项' ? '<span class="pill">已结项</span>' : p.status === '已验收' ? '<span class="pill">已验收</span>' : '<span class="pill mid">进行中</span>', fmtDate(p.due), '<button class="actBtn" data-open="' + p.id + '">进入项目</button>']));
   const updInfo = () => { const t = PROJ_TYPES.find(x => x.type === $('#npType').value); const cnt = t.type === '新开门店' ? Math.max(1, +$('#npCnt').value || 1) : 1; $('#npInfo').value = t.dept + ' / ' + leadName(deptByName(t.dept)) + ' / ' + fmt(t.budget * cnt); };
   $('#npType').addEventListener('change', updInfo); $('#npCnt').addEventListener('input', updInfo); updInfo();
   $('#npAdd').addEventListener('click', () => {
@@ -3406,13 +3426,13 @@ function renderProjDetail(B) {
   let body = '';
   if (projTab === 0) {
     body = '<div class="miniCard glass" style="margin-bottom:12px"><h4>任务拆分 · ' + p.tasks.length + ' 个任务 · 整体进度 ' + pr + '%</h4><table class="pl"><tr><th>任务</th><th>负责部门</th><th>负责人</th><th class="r">计划</th><th class="r">进度</th><th>状态</th><th></th></tr>' +
-      p.tasks.map((t, i) => '<tr><td>' + t.name + '</td><td>' + t.dept + '</td><td>' + t.owner + '</td><td class="r">第 ' + t.start + '–' + t.end + ' 天</td><td class="r"><span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%</td><td>' + taskStatus(t) + '</td><td>' + (p.live ? '' : t.pr < 100 ? '<button class="actBtn" data-tp="' + i + '">推进 +25%</button><button class="actBtn" data-td="' + i + '" style="margin-left:5px">完成</button>' : '') + '</td></tr>').join('') + '</table></div>' +
-      '<div class="miniCard glass"><h4>甘特图 · 第 ' + p.start + ' 天 → 第 ' + p.due + ' 天</h4>' + ganttHTML(p) + '</div>';
+      p.tasks.map((t, i) => '<tr><td>' + t.name + '</td><td>' + t.dept + '</td><td>' + t.owner + '</td><td class="r">' + fmtDateShort(t.start) + '–' + fmtDateShort(t.end) + '</td><td class="r"><span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%</td><td>' + taskStatus(t) + '</td><td>' + (p.live ? '' : t.pr < 100 ? '<button class="actBtn" data-tp="' + i + '">推进 +25%</button><button class="actBtn" data-td="' + i + '" style="margin-left:5px">完成</button>' : '') + '</td></tr>').join('') + '</table></div>' +
+      '<div class="miniCard glass"><h4>甘特图 · ' + fmtDateShort(p.start) + ' → ' + fmtDateShort(p.due) + '</h4>' + ganttHTML(p) + '</div>';
   } else if (projTab === 1) {
     body = kvCard('费用总览', [['项目预算', fmt(p.budget)], ['已花费用', fmt(spent)], ['剩余预算', fmt(p.budget - spent)], ['预算执行率', Math.round(spent / p.budget * 100) + '%']]) +
       (spent > p.budget ? '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-bottom:10px">⚠ 已超预算 ' + fmt(spent - p.budget) + '，请发起变更申请追加预算。</div>' : '') +
       '<div class="miniCard glass" style="margin-bottom:12px"><h4>新增费用</h4><div class="formGrid"><div><label>费用事项</label><input id="exName" placeholder="如：首批原料采购"></div><div><label>金额（¥）</label><input id="exAmt" type="number" value="20000" min="0"></div><div><label>经办部门</label><select id="exDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>&nbsp;</label><button class="actBtn" id="exAdd">记账</button></div></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">≥¥50,000 的费用自动生成付款申请进入审批中心，审批通过并执行付款后才计入已花费用；小额费用直接记账并扣现金。</div></div>' +
-      plCard('费用明细', [{ t: '事项' }, { t: '经办部门' }, { t: '金额', r: 1 }, { t: '日期' }, { t: '状态' }], p.expenses.length ? p.expenses.map(e => [e.name, e.dept, fmt(e.amount), '第 ' + e.day + ' 天', e.status === '已付款' ? '<span style="color:#7BC98F">已付款</span>' : '<span class="pill mid">待审批付款</span>']) : [['—', '—', '—', '—', '暂无费用记录']]);
+      plCard('费用明细', [{ t: '事项' }, { t: '经办部门' }, { t: '金额', r: 1 }, { t: '日期' }, { t: '状态' }], p.expenses.length ? p.expenses.map(e => [e.name, e.dept, fmt(e.amount), fmtDate(e.day), e.status === '已付款' ? '<span style="color:#7BC98F">已付款</span>' : '<span class="pill mid">待审批付款</span>']) : [['—', '—', '—', '—', '暂无费用记录']]);
   } else if (projTab === 2) {
     body = '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起变更</h4><div class="formGrid"><div><label>变更内容</label><input id="chTitle" placeholder="如：追加装修预算"></div><div><label>变更类型</label><select id="chKind"><option>预算</option><option>时间</option><option>范围</option></select></div><div><label>追加金额（¥，仅预算）</label><input id="chAmt" type="number" value="50000" min="0"></div><div><label>延期天数（仅时间）</label><input id="chDays" type="number" value="5" min="0"></div><div><label>变更原因</label><input id="chWhy" placeholder="如：材料涨价"></div><div><label>&nbsp;</label><button class="actBtn" id="chAdd">提交变更</button></div></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">预算变更 ≥¥50,000 进入审批中心走预算申请流程，批准并执行后自动生效；小额变更由项目负责人直接审批。</div></div>' +
       plCard('变更记录', [{ t: '变更' }, { t: '类型' }, { t: '影响' }, { t: '原因' }, { t: '状态' }, { t: '' }], p.changes.length ? p.changes.map(c => [c.title, c.kind, c.kind === '预算' ? '+' + fmt(c.amount) : c.kind === '时间' ? '+' + c.days + ' 天' : '范围调整', c.reason, c.status === '已批准' ? '<span class="pill">已批准</span>' : c.status === '已驳回' ? '<span class="pill warn">已驳回</span>' : '<span class="pill mid">待审批</span>', c.status === '待审批' && !c.apprId ? '<button class="actBtn" data-chok="' + c.id + '">批准</button><button class="actBtn red" data-chno="' + c.id + '" style="margin-left:5px">驳回</button>' : c.apprId ? '<button class="actBtn" data-chgo="' + c.apprId + '">查看审批</button>' : '']) : [['—', '—', '—', '—', '暂无变更记录', '']]);
@@ -3422,7 +3442,7 @@ function renderProjDetail(B) {
     const over = Math.max(0, gDay - p.due);
     body = kvCard('验收条件', [['任务完成', done + ' / ' + p.tasks.length], ['预算执行率', Math.round(spent / p.budget * 100) + '%'], ['计划周期', (p.due - p.start) + ' 天'], ['实际用时', (gDay - p.start) + ' 天' + (over ? ' · 延期 ' + over + ' 天' : ' · 按期')]]) +
       (allDone && p.status === '进行中' ? '<button class="actBtn" id="accBtn" style="margin-bottom:12px">验收通过</button>' : p.status === '已验收' ? '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-bottom:10px">✔ 已验收通过 · 可生成结项报告并归档。</div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:800;margin-bottom:10px">任务全部完成后方可验收（当前 ' + done + '/' + p.tasks.length + '）。</div>') +
-      '<div class="miniCard glass"><h4>结项报告</h4>' + (p.status === '已验收' || p.status === '已结项' ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">项目「' + p.name + '」于第 ' + p.start + ' 天立项，第 ' + gDay + ' 天验收，实际用时 ' + (gDay - p.start) + ' 天（计划 ' + (p.due - p.start) + ' 天' + (over ? '，延期 ' + over + ' 天' : '，按期完成') + '）。预算 ' + fmt(p.budget) + '，实际花费 ' + fmt(spent) + '，执行率 ' + Math.round(spent / p.budget * 100) + '%。任务 ' + done + '/' + p.tasks.length + ' 全部完成，变更 ' + p.changes.length + ' 次。结论：项目目标达成，' + (spent > p.budget ? '费用超支需复盘' : '费用控制良好') + '。</div><textarea id="sumTx" placeholder="补充经验教训…" style="width:100%;min-height:56px;margin-top:8px">' + (p.summary || '') + '</textarea><div style="display:flex;gap:8px;margin-top:8px"><button class="actBtn" id="sumSave">保存总结</button>' + (p.status === '已验收' ? '<button class="actBtn" id="closeBtn">归档结项</button>' : '<span class="pill">已结项</span>') + '</div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">验收通过后自动生成结项报告。</div>') + '</div>';
+      '<div class="miniCard glass"><h4>结项报告</h4>' + (p.status === '已验收' || p.status === '已结项' ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">项目「' + p.name + '」于' + fmtDate(p.start) + '立项，' + fmtDate(gDay) + '验收，实际用时 ' + (gDay - p.start) + ' 天（计划 ' + (p.due - p.start) + ' 天' + (over ? '，延期 ' + over + ' 天' : '，按期完成') + '）。预算 ' + fmt(p.budget) + '，实际花费 ' + fmt(spent) + '，执行率 ' + Math.round(spent / p.budget * 100) + '%。任务 ' + done + '/' + p.tasks.length + ' 全部完成，变更 ' + p.changes.length + ' 次。结论：项目目标达成，' + (spent > p.budget ? '费用超支需复盘' : '费用控制良好') + '。</div><textarea id="sumTx" placeholder="补充经验教训…" style="width:100%;min-height:56px;margin-top:8px">' + (p.summary || '') + '</textarea><div style="display:flex;gap:8px;margin-top:8px"><button class="actBtn" id="sumSave">保存总结</button>' + (p.status === '已验收' ? '<button class="actBtn" id="closeBtn">归档结项</button>' : '<span class="pill">已结项</span>') + '</div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">验收通过后自动生成结项报告。</div>') + '</div>';
   }
   B.innerHTML = '<button class="actBtn blue" id="bkProj" style="margin-bottom:10px">← 返回项目列表</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div style="font-size:15.5px;font-weight:900;color:#FFF3D6">' + p.name + '</div><span class="pill' + (p.status === '进行中' ? ' mid' : '') + '">' + p.status + '</span><div style="font-size:12px;color:var(--mut);font-weight:700">' + p.type + ' · ' + p.dept + ' · 负责人 ' + p.pm + ' · 成员 ' + p.members.join('、') + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">预算 ' + fmt(p.budget) + ' · 已花 ' + fmt(spent) + ' · 进度 ' + pr + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + pr + '%"></i></div></div>' +
@@ -3475,7 +3495,7 @@ function renderProjDetail(B) {
 }
 function crossMeet(B) {
   B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
-    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：第 248 天 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：2027年1月6日 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
     plCard('会议列表', [{ t: '会议' }, { t: '时间' }, { t: '参会部门' }, { t: '主持人' }, { t: '纪要' }, { t: '决议任务', r: 1 }, { t: '' }], XMEET.map((m, i) => [m.name, m.when, m.depts, m.host, m.st === '已归档' ? '<span style="color:#7BC98F">已归档</span>' : '<span class="pill mid">待召开</span>', m.res + ' 项', m.st === '待召开' ? '<button class="actBtn" data-mn="' + i + '">写纪要</button>' : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   $('#mtAdd').addEventListener('click', () => { const nm = $('#mtName').value.trim(); if (!nm) { toastMsg('请填写会议名称。'); return; } XMEET.unshift({ name: nm, when: $('#mtWhen').value || '待定', depts: $('#mtDepts').value, host: '待定', st: '待召开', res: 0 }); toastMsg('✔ 会议「' + nm + '」已发起，邀请已发送。'); crossMeet(B); });
@@ -3501,14 +3521,14 @@ function crossTask(B) {
   const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
   const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
   B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
-    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, '第 ' + t.due + ' 天', '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
   B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
 }
 function crossPerf(B) {
   const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
-  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', '第 ' + (gDay + 5) + ' 天'], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
     plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
@@ -3539,7 +3559,7 @@ const APPR_TYPES = [
 ];
 let apprSeq = 0; /* APPR / BUDGET_HELD 已迁入 GAME.state.approvals（store.js 代理） */
 function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审批').length; }
-function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return '第 ' + gDay + ' 天 ' + hh + ':' + mm; }
+function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return fmtDate(gDay) + ' ' + hh + ':' + mm; }
 function deptByName(name) { return DEPTS.find(d => d.name === name) || DEPTS[0]; }
 function leadRole(d) { if (!d || !d.lead) return d ? d.name + '总监' : ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return d.name + '总监'; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[0] : parts[1]; }
 function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
@@ -4776,7 +4796,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：第 ' + r.day + ' 天 · v1.0');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.0');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

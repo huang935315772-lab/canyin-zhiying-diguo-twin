@@ -111,16 +111,16 @@ test('时间推进后各模块读到同一天', () => {
   ev(g, 'GAME.mut.time.advanceDays(3)');
   expect(ev(g, 'gDay')).toBe(217);
   expect(ev(g, 'GAME.state.time.day')).toBe(217);
-  expect(ev(g, 'gameDateStr()')).toBe('2025-08-05');
-  expect(ev(g, 'gameTimeStr()')).toBe('第 217 天 10:30');
+  expect(ev(g, 'gameDateStr()')).toBe('2026-12-06');
+  expect(ev(g, 'gameTimeStr()')).toBe('2026年12月6日 10:30');
   // 审批记录时间也用同一天
   ev(g, 'seedAppr()');
   ev(g, `const a = newAppr('采购申请', '供应链中心', '王磊', 1000, '测试', '测试'); globalThis.__a = a;`);
-  expect(ev(g, '__a.history[0].time')).toBe('第 217 天 10:30');
+  expect(ev(g, '__a.history[0].time')).toBe('2026年12月6日 10:30');
   // 直接写代理也同步
   ev(g, 'gDay = 220');
   expect(ev(g, 'GAME.sel.day()')).toBe(220);
-  expect(ev(g, 'gameTimeStr()')).toBe('第 220 天 10:30');
+  expect(ev(g, 'gameTimeStr()')).toBe('2026年12月9日 10:30');
 });
 
 test('事件订阅能收到资金变动通知（直接写代理也会触发）', () => {

@@ -22,10 +22,10 @@ function seedCross() {
   ];
   XMEET = [
     { name: '经营周例会', when: '每周一 10:00', depts: '运营 + 财务 + 人力', host: '王建国', st: '已归档', res: 2 },
-    { name: '食品安全专项会', when: '第 ' + (gDay + 1) + ' 天 14:00', depts: '质量安全 + 运营', host: '孙丽', st: '待召开', res: 0 },
-    { name: '预算评审会', when: '第 ' + (gDay + 2) + ' 天 10:00', depts: '财务 + CEO 办公室', host: '刘芳', st: '待召开', res: 0 },
+    { name: '食品安全专项会', when: fmtDate(gDay + 1) + ' 14:00', depts: '质量安全 + 运营', host: '孙丽', st: '待召开', res: 0 },
+    { name: '预算评审会', when: fmtDate(gDay + 2) + ' 10:00', depts: '财务 + CEO 办公室', host: '刘芳', st: '待召开', res: 0 },
     { name: '跨部门协调会', when: '本周三 14:00', depts: '运营 + 供应链 + 客服', host: '王建国', st: '待召开', res: 0 },
-    { name: '扩张推进会', when: '第 ' + (gDay + 4) + ' 天 15:00', depts: '拓展 + 战略 + 财务', host: '郑强', st: '待召开', res: 0 },
+    { name: '扩张推进会', when: fmtDate(gDay + 4) + ' 15:00', depts: '拓展 + 战略 + 财务', host: '郑强', st: '待召开', res: 0 },
   ];
   XREG = [
     { name: '食品安全操作规范', ver: '3.2', dept: '质量安全中心', eff: '2026-10-01', sign: 96 },
@@ -103,7 +103,7 @@ function crossProj(B) {
   const doing = rows.filter(p => p.st === '进行中').length, doneN = rows.filter(p => p.st === '已完成').length;
   B.innerHTML = crossBack(B) + kvCard('项目总览', [['在管项目', rows.length + ' 个'], ['进行中', doing + ' 个'], ['已完成', doneN + ' 个'], ['在建投资', '¥' + rows.filter(p => p.st !== '已完成').reduce((n, p) => n + p.bud, 0).toFixed(0) + ' 万']]) +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建项目</h4><div class="formGrid"><div><label>项目名称</label><input id="pjName" placeholder="如：深圳海岸城 2 店建设"></div><div><label>类型</label><select id="pjType"><option>新店建设</option><option>系统开发</option><option>品牌活动</option><option>组织改革</option></select></div><div><label>负责部门</label><select id="pjDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>&nbsp;</label><button class="actBtn" id="pjAdd">立项</button></div></div></div>' +
-    plCard('项目全生命周期', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map((p, i) => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + p.pr + '%"></i></span></span> ' + p.pr + '%', p.st === '已完成' ? '<span class="pill">已完成</span>' : p.st === '立项' ? '<span class="pill mid">立项</span>' : '<span class="pill mid">进行中</span>', '第 ' + p.due + ' 天', p.live ? '<button class="actBtn" data-gopipe="' + p.live + '">查看流程</button>' : p.st !== '已完成' ? '<button class="actBtn" data-pj2="' + i + '">推进 +5%</button>' : '']));
+    plCard('项目全生命周期', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map((p, i) => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + p.pr + '%"></i></span></span> ' + p.pr + '%', p.st === '已完成' ? '<span class="pill">已完成</span>' : p.st === '立项' ? '<span class="pill mid">立项</span>' : '<span class="pill mid">进行中</span>', fmtDate(p.due), p.live ? '<button class="actBtn" data-gopipe="' + p.live + '">查看流程</button>' : p.st !== '已完成' ? '<button class="actBtn" data-pj2="' + i + '">推进 +5%</button>' : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   $('#pjAdd').addEventListener('click', () => { const nm = $('#pjName').value.trim(); if (!nm) { toastMsg('请填写项目名称。'); return; } XPROJ.unshift({ name: nm, type: $('#pjType').value, dept: $('#pjDept').value, lead: '待定', pr: 0, st: '立项', due: gDay + 30, bud: 0 }); toastMsg('✔ 项目「' + nm + '」已立项。'); crossProj(B); });
   B.querySelectorAll('[data-pj2]').forEach(b => b.addEventListener('click', () => { const p = rows[+b.dataset.pj2]; if (p.live) return; p.pr = Math.min(100, p.pr + 5); if (p.pr >= 100) { p.st = '已完成'; toastMsg('✔ 「' + p.name + '」已验收完成。'); } crossProj(B); }));
@@ -111,7 +111,7 @@ function crossProj(B) {
 }
 function crossMeet(B) {
   B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
-    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：第 248 天 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：2027年1月6日 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
     plCard('会议列表', [{ t: '会议' }, { t: '时间' }, { t: '参会部门' }, { t: '主持人' }, { t: '纪要' }, { t: '决议任务', r: 1 }, { t: '' }], XMEET.map((m, i) => [m.name, m.when, m.depts, m.host, m.st === '已归档' ? '<span style="color:#7BC98F">已归档</span>' : '<span class="pill mid">待召开</span>', m.res + ' 项', m.st === '待召开' ? '<button class="actBtn" data-mn="' + i + '">写纪要</button>' : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   $('#mtAdd').addEventListener('click', () => { const nm = $('#mtName').value.trim(); if (!nm) { toastMsg('请填写会议名称。'); return; } XMEET.unshift({ name: nm, when: $('#mtWhen').value || '待定', depts: $('#mtDepts').value, host: '待定', st: '待召开', res: 0 }); toastMsg('✔ 会议「' + nm + '」已发起，邀请已发送。'); crossMeet(B); });
@@ -137,14 +137,14 @@ function crossTask(B) {
   const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
   const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
   B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
-    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, '第 ' + t.due + ' 天', '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
   B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
 }
 function crossPerf(B) {
   const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
-  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', '第 ' + (gDay + 5) + ' 天'], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 13'], ['绩效奖金池', '¥38.6 万']]) +
     plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));

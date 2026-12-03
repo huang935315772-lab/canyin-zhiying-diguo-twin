@@ -16,7 +16,7 @@ const APPR_TYPES = [
 ];
 let apprSeq = 0; /* APPR / BUDGET_HELD 已迁入 GAME.state.approvals（store.js 代理） */
 function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审批').length; }
-function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return '第 ' + gDay + ' 天 ' + hh + ':' + mm; }
+function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return fmtDate(gDay) + ' ' + hh + ':' + mm; }
 function deptByName(name) { return DEPTS.find(d => d.name === name) || DEPTS[0]; }
 function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
 function apprLevels(type, amount, deptName) {

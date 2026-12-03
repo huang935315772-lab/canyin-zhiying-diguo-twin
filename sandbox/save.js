@@ -548,7 +548,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：第 ' + r.day + ' 天 · v1.0');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.0');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

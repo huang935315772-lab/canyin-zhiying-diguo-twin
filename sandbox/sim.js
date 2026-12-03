@@ -30,7 +30,7 @@ const SIM = {
   speed: 1, running: true,
   day: 214, min: 630, lastHour: 10,
   queue: [], logArr: [], seq: 0,
-  today: { rev: 0, profit: 0, orders: 0, customers: 0 },
+  today: { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 },
   lastSettle: null,
   flags: {}, settled: {}, flows: {},
   flagshipId: null,
@@ -116,8 +116,17 @@ SIM.log = function (kind, text) {
 SIM.say = function (dept, actor, text, kind) { SIM.data.feed(dept, actor, text, kind); };
 
 /* ================= 时间：日期/天气/季节/节假日系数 ================= */
-SIM.dateOf = function (day) { return new Date(2025, 0, 1 + (day - 1)); };
-SIM.weekdayOf = function (day) { return (3 + day - 1) % 7; }; // 0=周日 … 6=周六；第 1 天=2025-01-01 周三
+/* 游戏内日历兜底：sim.js 独立加载（sim-demo.html / bench-sim.mjs，未加载 store.js）时才生效。
+ * 正常加载（twin.html、测试 harness）时 store.js 已定义 gameDate，此处不重复定义。
+ * 锚点以 store.js 的 GAME_ANCHOR 为准；改锚点时同步此处数字（2026-12-03 = 第 214 天）。 */
+if (typeof gameDate !== 'function') {
+  var gameDate = function (day) { return new Date(2026, 11, 3 + (day - 214)); };
+  var fmtDate = function (day) { var dt = gameDate(day); return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日'; };
+  var fmtDateShort = function (day) { var dt = gameDate(day); return (dt.getMonth() + 1) + '/' + dt.getDate(); };
+  var gameWeekday = function (day) { return gameDate(day).getDay(); };
+}
+SIM.dateOf = function (day) { return gameDate(day); };
+SIM.weekdayOf = function (day) { return gameDate(day).getDay(); }; // 0=周日 … 6=周六；第 1 天=2026-05-04 周一
 SIM.weatherFactor = function (day) {
   if (SIM._weatherCache[day] !== undefined) return SIM._weatherCache[day];
   const r = _simRng(SIM.seed + day * 13 + 5)();
@@ -207,7 +216,7 @@ SIM._onDayBoundary = function (day) {
   const stores = SIM.data.stores();
   const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
   SIM.lastSettle = { day: day - 1, rev: settled.reduce((n, x) => n + x.rev, 0), profit: settled.reduce((n, x) => n + x.profit, 0), orders: settled.reduce((n, x) => n + x.traffic, 0), perStore: settled };
-  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0 };
+  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
@@ -331,7 +340,7 @@ SIM.handlers = {
   },
   milestone(e) {
     const p = e.payload;
-    SIM.say(p.dept || '拓展建设中心', p.lead || '', '项目「' + p.name + '」里程碑临近（第 ' + p.due + ' 天到期，进度 ' + p.pr + '%），请确认交付', '经营');
+    SIM.say(p.dept || '拓展建设中心', p.lead || '', '项目「' + p.name + '」里程碑临近（' + fmtDate(p.due) + '到期，进度 ' + p.pr + '%），请确认交付', '经营');
     if (p.pr < 50) SIM.data.addTask({ name: '跟进项目「' + p.name + '」里程碑', dept: p.dept || '拓展建设中心', owner: p.lead || '', due: p.due, pr: p.pr });
   },
   inspection(e) {
@@ -373,7 +382,7 @@ SIM.settleDay = function (store, day) {
   store.revenue = rev; store.profit = profit; // 门店总览「今日营收」列与单店详情、经营排名读 revenue/profit：结算后即为真实值
   store.revTotal = (store.revTotal || 0) + rev; store.profitTotal = (store.profitTotal || 0) + profit;
   SIM.data.addCash(profit);
-  f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0;
+  f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0; f.todayDeliv = 0;
   return { store: store.name, rev, profit, traffic, rent, labor, food, revC, rentC, laborC, foodC, profitC };
 };
 
@@ -392,7 +401,7 @@ SIM.flowState = function (store) {
   if (!SIM.flows[store.id]) {
     // 所有字段在字面量里一次建好：后续只赋值不新增属性，各门店的 flow 对象共享同一隐藏类，
     // 避免运行时动态加属性导致字典模式（实测这是 5 分钟步进的隐性热点）。
-    SIM.flows[store.id] = { acc: 0, accOrder: 0, accCook: 0, accServe: 0, accDeliver: 0, accEat: 0, queue: 0, seated: 0, toCook: 0, cooking: 0, ready: 0, delivering: 0, served: 0, paying: 0, paid: 0, lost: 0, arrived: 0, todayArrived: 0, todayPaid: 0, todayRev: 0, customers: null, _rngDay: -1, _rng: null, _cfgSeats: -1, _cfgStaff: -1, _cfg: null, _expDay: -1, _expHealth: -1, _expSeats: -1, _expTraffic: 0, _jitterDay: -1, _jitter: 1, _staged: false };
+    SIM.flows[store.id] = { acc: 0, accOrder: 0, accCook: 0, accServe: 0, accDeliver: 0, accDelivFrac: 0, accEat: 0, queue: 0, seated: 0, toCook: 0, cooking: 0, ready: 0, delivering: 0, served: 0, paying: 0, paid: 0, lost: 0, arrived: 0, todayArrived: 0, todayPaid: 0, todayRev: 0, todayDeliv: 0, customers: null, _rngDay: -1, _rng: null, _cfgSeats: -1, _cfgStaff: -1, _cfg: null, _expDay: -1, _expHealth: -1, _expSeats: -1, _expTraffic: 0, _jitterDay: -1, _jitter: 1, _staged: false };
   }
   return SIM.flows[store.id];
 };
@@ -406,7 +415,7 @@ SIM.bind = function () {
 };
 SIM.reset = function () {
   SIM.queue = []; SIM.logArr = []; SIM.seq = 0;
-  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0 };
+  SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
   SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0 };
@@ -456,18 +465,20 @@ SIM._flowStep = function (store, minutes, hour) {
   // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
   f.accServe += f.ready * (minutes / 1);
   m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
-  const d = Math.floor(m * 0.3); f.delivering += d; f.served += (m - d);
+  /* 配送分流 30%：用小数进位累加（accDelivFrac），不直接 floor(m*0.3)——
+   * 每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖，与设计 30% 不符 */
+  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d; f.delivering += d; f.served += (m - d);
   // 配送完成结账：平均 20 分钟
   f.accDeliver += f.delivering * (minutes / 20);
-  let paidStep = 0;
-  m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m;
+  let paidStep = 0, paidDeliv = 0;
+  m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
   // 堂食用餐后结账：平均 35 分钟
   f.accEat += f.served * (minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
   if (paidStep > 0) {
     const rev = paidStep * SIM.AVG_TICKET;
-    f.todayPaid += paidStep; f.todayRev += rev;
-    SIM.today.orders += paidStep; SIM.today.rev += rev; // 利润在日结算时扣成本
+    f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
+    SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
   }
 };
 /* 旗舰店：逐客明细（与 live3d.js 的顾客状态机同构：排队→入座→点单→制作→出餐/配送→结账→离店） */
@@ -536,6 +547,7 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
         if (rem >= need) {
           rem -= need; move(c, 'left');
           f.paid++; f.todayPaid++; f.todayRev += c.ticket;
+          if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
           SIM.today.orders++; SIM.today.rev += c.ticket;
           continue;
         }
