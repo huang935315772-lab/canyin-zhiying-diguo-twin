@@ -1,7 +1,7 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-const root = process.argv[2], port = +(process.argv[3] || 8896);
+const root = path.resolve(process.argv[2]), port = +(process.argv[3] || 8896);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.pmtiles': 'application/octet-stream', '.mp4': 'video/mp4', '.glb': 'model/gltf-binary' };
 http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);

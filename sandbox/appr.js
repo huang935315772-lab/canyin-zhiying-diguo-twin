@@ -13,6 +13,7 @@ const APPR_TYPES = [
   { type: '营销活动', dept: '品牌营销中心', exec: '活动上线', money: true },
   { type: '重大投资', dept: '财务管理中心', exec: '资金划拨', money: true },
   { type: '组织调整', dept: '人力资源中心', exec: '执行调整', money: false },
+  { type: '配送区域调整', dept: '配送管理中心', exec: '调整生效', money: false },
 ];
 let apprSeq = 0; /* APPR / BUDGET_HELD 已迁入 GAME.state.approvals（store.js 代理） */
 function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审批').length; }
@@ -90,6 +91,7 @@ function execAppr(id) {
     }
   }
   if (a.expand && typeof deptById === 'function') { const d = deptById(a.expand.deptId); const oc = d.cap || d.hc; d.hc += a.expand.n; d.cap = oc + a.expand.n; d._x = null; if (typeof logFlow === 'function') logFlow('扩编', d.name + '扩编 ' + a.expand.n + ' 人，编制 ' + (d.hc - a.expand.n) + ' → ' + d.hc); }
+  if (a.zoneChange && typeof delivApplyZoneChange === 'function') delivApplyZoneChange(a); // 配送区域调整：批准并执行后才改范围
   if (a.orgChange && typeof deptById === 'function') { const d = deptById(a.orgChange.deptId); if (a.orgChange.kind === 'shrink') { const oc = d.cap || d.hc; d.hc = Math.max((typeof deptStaffed === 'function' ? deptStaffed(d.id) : d.hc - 1), d.hc - a.orgChange.n); d.cap = Math.max(d.hc, oc - a.orgChange.n); d._x = null; if (typeof logFlow === 'function') logFlow('缩编', d.name + '缩编 ' + a.orgChange.n + ' 人，编制 → ' + d.hc); } }
   if (a.empId && a.raiseAmt && typeof EMP !== 'undefined' && EMP) { const em = EMP.find(x => x.id === a.empId); if (em) { em.salary += a.raiseAmt; em.risk = '低'; } }
   a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.amount) : '执行业务', opinion: a.execLabel + '已完成' });
@@ -114,7 +116,7 @@ function seedAppr() {
     ['重大投资', '财务管理中心', '刘芳', 1160000, '广州 10 家新店投资', '广州新建 10 家直营店，总投资 ¥116 万'],
   ];
   seeds.forEach(s => newAppr(s[0], s[1], s[2], s[3], s[4], s[5]));
-  const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请' };
+  const typeByDept = { ceo: '预算申请', ops: '新店开业', scm: '采购申请', mkt: '营销活动', fin: '付款申请', hr: '招聘申请', it: '设备采购', exp: '门店装修', qa: '预算申请', law: '合同审批', aud: '预算申请', str: '重大投资', cs: '预算申请', dlv: '配送区域调整' };
   DEPTS.forEach(d => d.appr.forEach(a => {
     const sum = [...a[0]].reduce((n, ch) => n + ch.charCodeAt(0), 0);
     newAppr(typeByDept[d.id] || '预算申请', d.name, leadName(d), 8000 + (sum * 137 % 180000), a[0], '来自 ' + a[1]);

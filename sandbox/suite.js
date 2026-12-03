@@ -110,6 +110,9 @@ function storeDetail(B, s) {
   B.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => { $('#sdMsg').textContent = '✔ ' + b.dataset.a; }));
   const c = echarts.init($('#chStore')); c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 46, right: 12, top: 18, bottom: 22 }, xAxis: { type: 'category', data: days, ...AXD }, yAxis: { type: 'value', ...AXD }, series: [{ type: 'bar', data: sdata, itemStyle: { color: '#E8890C', borderRadius: [4, 4, 0, 0] } }] });
   sheetCharts = [c];
+  /* 本店配送工作台（sandbox/delivery-center.js）：订单、骑手、出餐延迟、投诉、成本、范围申请 */
+  B.insertAdjacentHTML('beforeend', '<div id="sdDeliv" style="margin-top:12px"></div>');
+  if (typeof delivStoreBench === 'function') delivStoreBench($('#sdDeliv'), s);
 }
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {

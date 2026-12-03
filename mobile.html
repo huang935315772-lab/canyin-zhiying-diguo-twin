@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>行无疆 · 手机端</title>
+<!--
+  mobile.html · twin v1.0 手机端入口（只做横屏）
+  核心逻辑不复制：直接 <script src="sandbox/xxx.js"> 加载同一批源文件，
+  sandbox/ 就是唯一事实来源。加载顺序见底部脚本区注释（与 tests/unit/harness.js
+  的 LOAD_ORDER 一致，再加 sim / delivery / citystats / twinsave / save /
+  delivery-map / delivery-center / delivery-ui）。
+  存档与电脑端共用同一键 twin_save_v1、同一格式（format=1）。
+  不碰 twin.html、game-repo、twin 仓库根目录 index.html。
+-->
+<style>
+:root{
+  --bg:#0B1522; --bg2:#0E1B2C; --panel:rgba(16,30,48,.92); --panel2:rgba(22,38,60,.92);
+  --line:rgba(243,194,107,.28); --line2:rgba(255,255,255,.09);
+  --gold:#F5C86B; --gold2:#E8890C; --ink:#F2F7FD; --mut:#8FA6BE; --mut2:#6B7F95;
+  --green:#7BC98F; --red:#FF9D9D; --blue:#53B7F5;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html,body{height:100%; margin:0; padding:0; overflow:hidden}
+body{
+  font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  background:var(--bg); color:var(--ink); font-size:14px;
+}
+button{font-family:inherit; touch-action:manipulation; cursor:pointer}
+#app{display:grid; height:100vh; height:100dvh;
+  grid-template-columns:64px minmax(0,1fr) 320px; grid-template-rows:minmax(0,1fr) 46px;
+  grid-template-areas:"rail main info" "bottom bottom bottom";}
+body.infoClosed #app{grid-template-columns:64px minmax(0,1fr) 48px}
+body.infoClosed #infoPanel .infoBody, body.infoClosed #infoPanel .infoHead span{display:none}
+/* ---- 左窄图标栏 ---- */
+#rail{grid-area:rail; background:linear-gradient(180deg,#0E2036,#0B1522); border-right:1px solid var(--line2);
+  display:flex; flex-direction:column; align-items:center; padding:8px 0; gap:4px; z-index:20}
+#rail .brand{width:48px; height:48px; border-radius:12px; display:grid; place-items:center;
+  background:linear-gradient(160deg,#F5A83D,#D97A06); color:#fff; font-weight:900; font-size:15px;
+  line-height:1.05; text-align:center; margin-bottom:6px; box-shadow:0 4px 14px rgba(217,122,6,.4)}
+#rail button{width:56px; min-height:52px; border:none; border-radius:12px; background:none; color:var(--mut);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:4px 0}
+#rail button .ic{font-size:21px; line-height:1}
+#rail button .lb{font-size:11px; font-weight:800}
+#rail button.on{background:rgba(245,200,107,.16); color:var(--gold); box-shadow:inset 0 0 0 1px var(--line)}
+#rail button .bdg{position:absolute; margin:-24px 0 0 34px; min-width:17px; height:17px; padding:0 4px;
+  border-radius:9px; background:#DE4B39; color:#fff; font-size:10.5px; font-weight:900;
+  display:grid; place-items:center}
+#rail button{position:relative}
+#rail .sp{flex:1}
+/* ---- 主区 ---- */
+#main{grid-area:main; position:relative; min-width:0; min-height:0; overflow:hidden; background:
+  radial-gradient(900px 500px at 70% -10%, rgba(47,127,224,.14), transparent 60%), var(--bg)}
+.screen{display:none; height:100%; overflow-y:auto; padding:14px 16px 18px; -webkit-overflow-scrolling:touch}
+.screen.on{display:block}
+.screen h2{margin:2px 0 2px; font-size:19px; letter-spacing:1px}
+.screen .sub{color:var(--mut); font-size:12.5px; font-weight:700; margin-bottom:12px}
+.kpis{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-bottom:12px}
+.kpi{background:var(--panel); border:1px solid var(--line2); border-radius:14px; padding:11px 12px; min-height:76px}
+.kpi .l{font-size:12px; color:var(--mut); font-weight:800}
+.kpi .v{font-size:17px; font-weight:900; color:#FFF3D6; margin-top:4px; font-variant-numeric:tabular-nums; white-space:nowrap}
+.kpi .v small{font-size:12px; color:var(--mut); font-weight:700}
+.kpi .d{font-size:11.5px; color:var(--mut2); font-weight:700; margin-top:2px}
+.kpi.warn .v{color:var(--red)}
+.secT{font-size:13px; font-weight:900; color:var(--gold); letter-spacing:1px; margin:14px 0 8px}
+.card{background:var(--panel); border:1px solid var(--line2); border-radius:14px; padding:12px 14px; margin-bottom:10px}
+.rowline{display:flex; align-items:center; gap:10px; min-height:48px; padding:8px 2px; border-bottom:1px solid var(--line2)}
+.rowline:last-child{border-bottom:none}
+.rowline .tx{flex:1; min-width:0}
+.rowline .t1{font-size:14px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.rowline .t2{font-size:12px; color:var(--mut); font-weight:700; margin-top:2px}
+.pill{flex:none; font-size:11.5px; font-weight:900; padding:4px 9px; border-radius:999px; border:1px solid var(--line); color:var(--gold)}
+.pill.red{color:var(--red); border-color:rgba(255,157,157,.4)}
+.pill.green{color:var(--green); border-color:rgba(123,201,143,.4)}
+.btn{min-height:44px; min-width:64px; padding:10px 16px; border-radius:11px; border:1px solid var(--line);
+  background:rgba(245,200,107,.14); color:var(--gold); font-size:14px; font-weight:900}
+.btn.pri{background:linear-gradient(160deg,#F5A83D,#D97A06); color:#fff; border:none}
+.btn.ghost{background:none; border-color:var(--line2); color:var(--ink)}
+.btn.danger{background:rgba(222,75,57,.16); border-color:rgba(255,157,157,.4); color:var(--red)}
+.btn:disabled{opacity:.45}
+.listBtn{display:block; width:100%; text-align:left; background:var(--panel); border:1px solid var(--line2);
+  border-radius:14px; padding:12px 14px; margin-bottom:10px; color:var(--ink); min-height:56px}
+.listBtn:active{background:var(--panel2)}
+.listBtn .t1{font-size:15px; font-weight:900}
+.listBtn .t2{font-size:12.5px; color:var(--mut); font-weight:700; margin-top:3px}
+.listBtn .nums{display:flex; gap:14px; margin-top:7px; font-size:12.5px; font-weight:800; color:#E8D9B0; flex-wrap:wrap}
+.listBtn .nums b{color:#FFF3D6}
+.chips{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px}
+.chip{min-height:44px; padding:9px 14px; border-radius:999px; border:1px solid var(--line2);
+  background:var(--panel); color:var(--ink); font-size:13px; font-weight:800}
+.chip.on{background:rgba(245,200,107,.18); border-color:var(--line); color:var(--gold)}
+.empty{color:var(--mut); font-size:13px; font-weight:700; padding:14px 4px; line-height:1.8}
+.muted{color:var(--mut); font-size:12.5px; font-weight:700}
+.gold{color:var(--gold)}
+/* ---- 地图屏 ---- */
+#scr-map{padding:0; display:none; flex-direction:column}
+#scr-map.on{display:flex}
+#mapChips{display:flex; gap:8px; padding:10px 12px 8px; overflow-x:auto; scrollbar-width:none; flex:none}
+#mapChips::-webkit-scrollbar{display:none}
+#mapChips .chip{flex:0 0 auto}
+#mapHost{position:relative; flex:1; min-height:0; overflow:hidden; background:#0E141B}
+#mapLoading{position:absolute; inset:0; display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center;
+  color:var(--mut); font-weight:800; font-size:13px; z-index:4; background:rgba(11,21,34,.88); text-align:center; padding:20px}
+#mapLoading .big{font-size:16px; color:var(--ink)}
+#mapCard{position:absolute; left:12px; right:12px; bottom:12px; z-index:6; background:rgba(16,22,30,.96);
+  border:1px solid var(--line); border-radius:14px; padding:12px 14px; display:none}
+#mapCard.on{display:block}
+#mapCard h3{margin:0 0 4px; font-size:15px}
+#mapCard .nums{display:flex; gap:14px; margin:8px 0; font-size:12.5px; font-weight:800; color:#E8D9B0; flex-wrap:wrap}
+/* cityreal 的全屏浮层收进地图屏里（只改 mobile 自己的样式，不动 cityreal.js） */
+#crFull{position:absolute !important; inset:0 !important; z-index:1 !important; width:100% !important; height:100% !important}
+#crFull #crExit{display:none !important}
+#crFull #crCitySw{display:none !important}
+#crFull #crBar{padding:6px 10px}
+#crFull #crLayers{padding:6px 10px}
+/* ---- 右侧信息面板 ---- */
+#infoPanel{grid-area:info; background:var(--panel); border-left:1px solid var(--line2);
+  display:flex; flex-direction:column; min-height:0; z-index:20}
+#infoPanel .infoHead{display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line2); flex:none}
+#infoPanel .infoHead span{flex:1; font-size:13.5px; font-weight:900; color:var(--gold); letter-spacing:1px}
+#infoToggle{width:44px; height:44px; flex:none; border-radius:10px; border:1px solid var(--line2); background:none; color:var(--gold); font-size:16px; font-weight:900}
+#infoBody{overflow-y:auto; padding:12px; -webkit-overflow-scrolling:touch}
+#infoBody .kpi{margin-bottom:8px}
+#infoBody .rowline{min-height:44px}
+/* ---- 底部数据条 ---- */
+#bottombar{grid-area:bottom; display:flex; align-items:center; gap:10px; padding:0 12px;
+  background:linear-gradient(180deg,#0E2036,#0B1522); border-top:1px solid var(--line2); z-index:20; overflow:hidden}
+#bottombar .cell{white-space:nowrap; font-size:13px; font-weight:800; color:#E8D9B0; font-variant-numeric:tabular-nums}
+#bottombar .cell b{color:#FFF3D6}
+#bottombar .cell .mut{color:var(--mut); font-weight:700}
+#bottombar .sp{flex:1}
+.spdbtn{min-width:44px; height:36px; padding:0 10px; border-radius:9px; border:1px solid var(--line2); background:none; color:var(--mut); font-weight:900; font-size:13px}
+.spdbtn.on{background:rgba(245,200,107,.18); border-color:var(--line); color:var(--gold)}
+/* ---- 右侧滑出弹层 ---- */
+#mSheetWrap{position:fixed; inset:0; z-index:600; pointer-events:none}
+#mSheetWrap.on{pointer-events:auto}
+#mSheetBg{position:absolute; inset:0; background:rgba(4,9,16,.5); opacity:0; transition:opacity .22s}
+#mSheetWrap.on #mSheetBg{opacity:1}
+#mSheet{position:absolute; top:0; right:0; bottom:0; width:min(430px,94vw); background:#0F1D30;
+  border-left:1px solid var(--line); box-shadow:-12px 0 40px rgba(0,0,0,.5);
+  transform:translateX(105%); transition:transform .25s ease; display:flex; flex-direction:column}
+#mSheetWrap.on #mSheet{transform:translateX(0)}
+#mSheetHead{flex:none; padding:14px 16px 10px; border-bottom:1px solid var(--line2); display:flex; align-items:flex-start; gap:10px}
+#mSheetHead .tt{flex:1; min-width:0}
+#mSheetTitle{font-size:17px; font-weight:900}
+#mSheetSub{font-size:12.5px; color:var(--mut); font-weight:700; margin-top:3px}
+#mSheetX{width:44px; height:44px; flex:none; border-radius:11px; border:1px solid var(--line2); background:none; color:var(--ink); font-size:17px}
+#mSheetBody{flex:1; overflow-y:auto; padding:14px 16px 20px; -webkit-overflow-scrolling:touch}
+.apprCard{background:var(--panel); border:1px solid var(--line2); border-radius:14px; padding:12px 14px; margin-bottom:10px;
+  transition:transform .12s ease, opacity .2s; will-change:transform}
+.apprCard .t1{font-size:14px; font-weight:900}
+.apprCard .t2{font-size:12.5px; color:var(--mut); font-weight:700; margin-top:3px; line-height:1.7}
+.apprCard .acts{display:flex; gap:8px; margin-top:10px}
+.apprCard .acts .btn{flex:1}
+.swipeHint{font-size:12px; color:var(--mut); font-weight:700; line-height:1.8; padding:2px 2px 10px}
+.swipeHint b{color:var(--gold)}
+/* ---- toast ---- */
+#toast{position:fixed; left:50%; bottom:60px; transform:translate(-50%,16px); z-index:900; max-width:min(560px,92vw);
+  background:rgba(16,22,30,.97); border:1px solid var(--line); border-radius:12px; padding:10px 16px;
+  display:flex; gap:10px; align-items:center; opacity:0; pointer-events:none; transition:opacity .2s, transform .2s}
+#toast.on{opacity:1; transform:translate(-50%,0)}
+#toastIc{font-size:17px}
+#toastTx{font-size:13.5px; font-weight:800}
+#toastSub{font-size:12px; color:var(--mut); font-weight:700}
+/* ---- 竖屏提示（只做提示，不做竖屏布局） ---- */
+#rotateHint{display:none}
+@media (max-width:700px) and (orientation:portrait){
+  #rotateHint{display:flex; position:fixed; inset:0; z-index:9999; flex-direction:column; align-items:center; justify-content:center;
+    gap:18px; background:rgba(6,14,26,.94); color:#F2F7FD; text-align:center; padding:24px}
+  #rotateHint.dismissed{display:none}
+  #rotateHint .rhIc{width:84px; height:84px; color:var(--gold)}
+  #rotateHint .rhTx{font-size:17px; font-weight:900; letter-spacing:1px}
+  #rotateHint .rhSub{font-size:13px; color:var(--mut); font-weight:700; line-height:1.8}
+  #rotateHint button{min-height:44px; padding:11px 26px; border-radius:10px; border:none;
+    background:linear-gradient(160deg,#F5A83D,#D97A06); color:#fff; font-weight:900; font-size:14px}
+}
+@media (max-width:700px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- 左窄图标栏 -->
+  <nav id="rail" aria-label="主导航">
+    <div class="brand">行<br>无<br>疆</div>
+    <button data-screen="home" class="on" aria-label="首页"><span class="ic">🏠</span><span class="lb">首页</span></button>
+    <button data-screen="map" aria-label="地图"><span class="ic">🗺️</span><span class="lb">地图</span></button>
+    <button data-screen="stores" aria-label="门店"><span class="ic">🏪</span><span class="lb">门店</span></button>
+    <button data-screen="hq" aria-label="总部"><span class="ic">🏢</span><span class="lb">总部</span><span class="bdg" id="railApprBdg" style="display:none">0</span></button>
+    <button data-screen="me" aria-label="我的"><span class="ic">👤</span><span class="lb">我的</span></button>
+    <div class="sp"></div>
+    <button id="railSave" aria-label="保存"><span class="ic">💾</span><span class="lb">保存</span></button>
+  </nav>
+
+  <!-- 主区：五个屏 -->
+  <main id="main">
+    <section class="screen on" id="scr-home">
+      <h2>今日经营</h2>
+      <div class="sub" id="homeDate">行无疆 · 餐饮管理有限公司</div>
+      <div class="kpis" id="homeKpis"></div>
+      <div class="secT">待办</div>
+      <div id="homeTodos"></div>
+      <div class="secT">今日大事</div>
+      <div id="homeFeed"></div>
+    </section>
+
+    <section class="screen" id="scr-map">
+      <div id="mapChips"></div>
+      <div id="mapHost">
+        <div id="mapLoading"><div class="big">地图加载中…</div><div>数字已就绪，地图随后就来。<br>弱网时请稍等，广州地图数据较大。</div>
+        <button class="btn ghost" id="mapRetry" style="display:none">重试加载地图</button></div>
+        <div id="mapCard"></div>
+      </div>
+    </section>
+
+    <section class="screen" id="scr-stores">
+      <h2>门店</h2>
+      <div class="sub" id="storesSub"></div>
+      <div id="storeList"></div>
+    </section>
+
+    <section class="screen" id="scr-hq">
+      <h2>行无疆总部</h2>
+      <div class="sub">14 大中心</div>
+      <div id="hqList"></div>
+    </section>
+
+    <section class="screen" id="scr-me">
+      <h2>我的</h2>
+      <div class="sub">创始人 · 存档与设置</div>
+      <div id="meBody"></div>
+    </section>
+  </main>
+
+  <!-- 右侧可收起信息面板 -->
+  <aside id="infoPanel" aria-label="信息面板">
+    <div class="infoHead"><span id="infoTitle">今日</span><button id="infoToggle" aria-label="收起或展开信息面板">‹</button></div>
+    <div class="infoBody" id="infoBody"></div>
+  </aside>
+
+  <!-- 底部数据条 -->
+  <footer id="bottombar">
+    <span class="cell" id="clockLine">—</span>
+    <span class="cell">现金 <b id="stCash">—</b></span>
+    <span class="cell"><b id="stStoreCount">—</b> 家门店 · <span id="stStoreSub" class="mut">本市 — 家</span></span>
+    <span class="sp"></span>
+    <button class="spdbtn" data-speed="0" aria-label="暂停">⏸</button>
+    <button class="spdbtn on" data-speed="1">1×</button>
+    <button class="spdbtn" data-speed="2">2×</button>
+    <button class="spdbtn" data-speed="4">4×</button>
+    <button class="btn" id="btnSave" style="min-height:36px">保存</button>
+  </footer>
+</div>
+
+<!-- 右侧滑出弹层 -->
+<div id="mSheetWrap" aria-hidden="true">
+  <div id="mSheetBg"></div>
+  <div id="mSheet" role="dialog" aria-modal="false">
+    <div id="mSheetHead"><div class="tt"><div id="mSheetTitle"></div><div id="mSheetSub"></div></div>
+    <button id="mSheetX" aria-label="关闭">✕</button></div>
+    <div id="mSheetBody"></div>
+  </div>
+</div>
+
+<!-- toast（id 与 twin 保持一致，供 expand.js 的 firePlanToast 直接用） -->
+<div id="toast"><span id="toastIc"></span><span id="toastTx"></span><span id="toastSub"></span></div>
+
+<!-- 竖屏只提示，不做竖屏布局 -->
+<div id="rotateHint">
+  <svg class="rhIc" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="22" y="28" width="52" height="32" rx="6"/><line x1="64" y1="40" x2="68" y2="40"/><path d="M28 70a24 24 0 0 1 68 70"/><path d="M60 67l8 3-3 8"/></svg>
+  <div class="rhTx">请横屏查看，体验更好</div>
+  <div class="rhSub">手机端只做横屏设计<br>把手机横过来，地图与经营一览无余</div>
+  <button id="rhGo">继续竖屏查看</button>
+</div>
+
+<script src="data.js"></script>
+<script>
+/* ============ 手机端最小垫片（只补核心模块在 PC 壳里用的全局量，不依赖 twin.html 内联代码） ============ */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const fmt = n => '¥' + Math.round(n).toLocaleString('zh-CN');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DICON = {};
+function ic() { return ''; } /* 手机端用 emoji / 文字图标，核心模块的 ic() 调用返回空串即可 */
+let toastTimer = null;
+function hideToast() { const t = $('#toast'); if (t) t.classList.remove('on'); }
+function toastMsg(msg) {
+  const tx = $('#toastTx'); if (!tx) return;
+  $('#toastIc').textContent = '📣'; tx.textContent = msg; $('#toastSub').textContent = '';
+  $('#toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 2600);
+}
+const MGR = ['王建国', '李秀英', '张伟', '陈小芳', '刘志强', '周敏', '吴海涛', '郑丽娟'];
+/* 右侧滑出弹层：核心模块偶尔调 openSheet/closeSheet 时不报错；手机端自己的弹层入口是 openMSheet */
+function openSheet(k, title) { openMSheet(title || k || '', '', ''); }
+function closeSheet() { closeMSheet(); }
+function renderSection() { /* PC 壳钩子：手机端按屏渲染，不走这里 */ }
+function renderClock() { if (typeof mRenderClock === 'function') mRenderClock(); }
+function setTabs() { /* PC 壳钩子：手机端无页签栏 */ }
+function openMSheet(title, sub, html) {
+  $('#mSheetTitle').textContent = title || '';
+  $('#mSheetSub').textContent = sub || '';
+  if (typeof html === 'string') $('#mSheetBody').innerHTML = html;
+  $('#mSheetWrap').classList.add('on');
+  $('#mSheetWrap').setAttribute('aria-hidden', 'false');
+}
+function closeMSheet() {
+  $('#mSheetWrap').classList.remove('on');
+  $('#mSheetWrap').setAttribute('aria-hidden', 'true');
+}
+</script>
+<!--
+  加载顺序（与 tests/unit/harness.js 的 LOAD_ORDER 一致，核心模块的依赖顺序）：
+  ① store.js（GAME 中央仓，最先）→ ② hq.js（DEPTS）→ ③ wb.js（岗位/工作台常量）
+  → ④ talent.js（员工）→ ⑤ expand.js（扩张）→ ⑥ appr.js（审批）→ ⑦ cross.js（跨部门）
+  → ⑧ proj.js（项目）→ ⑨ life.js（生态）→ ⑩ BIZ 接线 → ⑪ sim.js → ⑫ delivery.js
+  → ⑬ citystats.js（广州市场）→ ⑭ twinsave.js → ⑮ save.js → ⑯ save-cloud.js（云同步，
+  云存档工人 2026-12-03 并行交付，与 twin.html 新拼入段同源；只读 window.TwinCloud，
+  不写 Supabase 代码）→ ⑰ delivery-map.js
+  → ⑱ delivery-center.js → ⑲ delivery-ui.js → ⑳ 手机端启动脚本。
+  一致性核对（2026-12-03，见汇报）：store / delivery-ui / citystats / delivery-map
+  与 twin.html 拼入段基本一致（仅拼入头注释与 PC 启动片段不同）；life.js 完全一致；
+  sim.js 的 sandbox 版多一个 _simIdNum（字符串门店 id 保护，twin 门店 id 为数字，行为一致）；
+  citypanel-render / delivery-center 在 twin 里拼入段之后各附了一段 PC 界面代码（动态事件、
+  secHR），sandbox 源文件本身与拼入部分一致——手机端不加载 citypanel-render（自己渲染城市数字）。
+-->
+<script src="sandbox/store.js"></script>
+<script src="sandbox/hq.js"></script>
+<script src="sandbox/wb.js"></script>
+<script src="sandbox/talent.js"></script>
+<script src="sandbox/expand.js"></script>
+<script src="sandbox/appr.js"></script>
+<script src="sandbox/cross.js"></script>
+<script src="sandbox/proj.js"></script>
+<script src="sandbox/life.js"></script>
+<script>
+/* ============ BIZ 种子（与 twin.html 同值：门店档案/库存/采购单/候选人/评价/对手/选址） ============ */
+const BIZ = {
+  storesX: window.MOCK.stores.map((s, i) => ({ ...s, mgr: MGR[i % MGR.length], area: [120, 210, 130, 60, 300, 110, 190, 260][i], seats: 40 + (i * 13) % 50, open: '20' + (21 + i % 3) + '-0' + (1 + i % 9) + '-15', lease: i === 2 ? '2026-03 到期' : i === 5 ? '2026-06 到期' : '2028 年后', health: [92, 74, 88, 95, 81, 90, 86, 97][i], cert: i === 1 ? '健康证 3 人待续期' : i === 4 ? '消防年检临近' : '齐全' })),
+  menuTop: [['招牌麻辣烫（大份）', 1280, '¥32'], ['现炒回锅肉饭', 964, '¥28'], ['手工米线（酸辣）', 857, '¥24'], ['炭火烤鱼（小份）', 743, '¥68'], ['时令小炒拼盘', 512, '¥36']],
+  inv: [
+    ['五花肉（冷鲜）', '1,240 斤', '186 斤', 6.7, '正常'], ['鸡蛋', '3,860 枚', '920 枚', 4.2, '正常'], ['食用油（大豆）', '420 升', '96 升', 4.4, '正常'],
+    ['面粉（高筋）', '680 斤', '210 斤', 3.2, '偏低'], ['大米（东北）', '2,150 斤', '480 斤', 4.5, '正常'], ['青菜（时令）', '390 斤', '260 斤', 1.5, '告急'],
+    ['辣椒（干）', '96 斤', '18 斤', 5.3, '正常'], ['花椒', '42 斤', '6 斤', 7.0, '正常'], ['鸡精/调味包', '210 包', '55 包', 3.8, '偏低'], ['冻品虾仁', '160 斤', '34 斤', 4.7, '正常'],
+  ],
+  pos: [
+    ['PO-2026-0841', '白云肉联食品', '肉类', 28600, '待审批'], ['PO-2026-0840', '江南果菜批发', '蔬菜', 9200, '待审批'],
+    ['PO-2026-0839', '珠江水产', '水产', 15400, '已发货'], ['PO-2026-0838', '南方面粉集团', '粮油', 12800, '已入库'],
+    ['PO-2026-0837', '大旺冻品', '冻品', 7600, '已发货'],
+  ],
+  cand: { '投递': [['何俊杰 · 服务员', '28 岁 · 2 年经验'], ['邓小琳 · 收银', '24 岁 · 1 年经验']], '面试': [['罗志强 · 厨师', '粤菜 6 年 · 已试菜'], ['谢安琪 · 服务员', '形象佳 · 英语流利']], '录用': [['冯子豪 · 店长储备', '连锁经验 3 年']], '入职': [['唐雨桐 · 服务员', '明日到店报到']] },
+  reviews: [
+    ['行无疆·天河城店', 5, '出餐快，麻辣烫汤底绝了，服务员还主动加汤，会再来！', '大众点评 · 2 小时前', true],
+    ['行无疆·北京1店', 2, '等了 25 分钟才上菜，隔壁桌都吃完了，差评关键词：出餐慢。', '美团 · 5 小时前', false],
+    ['行无疆·广州2店', 4, '环境不错，烤鱼分量足，就是晚市太吵。', '大众点评 · 昨天', true],
+    ['行无疆·上海2店', 1, '收银排队很久，菜品口味也变淡了，希望改进。', '美团 · 昨天', false],
+    ['行无疆·广州1店', 5, '米线劲道，酸辣度刚好，公司楼下宝藏店。', '大众点评 · 2 天前', true],
+  ],
+  rivals: [
+    ['粤陈记', '广州 14 家', '珠江新城新开旗舰店 · 距我方 800 米', '高'], ['味先生', '广州 9 家', '工作日双人餐 6.8 折促销中', '中'],
+    ['老广记', '广州 22 家', '老字号品牌 · 推出平价快餐线', '中'], ['点都德式茶楼', '广州 6 家', '早茶时段排队王 · 客群重叠低', '低'],
+  ],
+  sites: [
+    ['行无疆·科学城·万达广场店', '科学城商圈', '260 ㎡', '¥86,000', '3.1 万', 28, 91, '14 个月'], ['行无疆·番禺·大学城北亭店', '大学城商圈', '190 ㎡', '¥42,000', '4.6 万', 41, 86, '11 个月'],
+    ['行无疆·白云·嘉禾望岗店', '交通枢纽', '210 ㎡', '¥55,000', '5.2 万', 36, 84, '13 个月'], ['行无疆·海珠·客村丽影店', '客村商圈', '175 ㎡', '¥61,000', '3.8 万', 52, 79, '17 个月'],
+    ['行无疆·荔湾·上下九步行街店', '老城商圈', '150 ㎡', '¥48,000', '6.1 万', 88, 72, '21 个月'],
+  ],
+  pipe: { '选址评估': [['行无疆·番禺大学城店', '评分 86 · 待立项会'], ['行无疆·客村丽影店', '评分 79 · 复核中']], '商务签约': [['行无疆·科学城万达店', '租金谈判 · 法务审约']], '装修施工': [['行无疆·杭州湖滨店', '进度 82% · 预计 6 天完工']], '招聘培训': [['深圳海岸城2店', '已招 14/18 人']], '筹备开业': [['行无疆·成都太古里店', '证照办理中 · 定档国庆']] },
+};
+GAME.wireBIZ(BIZ); /* 门店/库存/订单接进 GAME：MOCK.stores 与 BIZ.storesX 从此是同一张表 */
+</script>
+<script src="sandbox/sim.js"></script>
+<script src="sandbox/delivery.js"></script>
+<script src="sandbox/citystats.js"></script>
+<script src="sandbox/twinsave.js"></script>
+<script src="sandbox/save.js"></script>
+<script src="sandbox/save-cloud.js"></script>
+<script src="sandbox/delivery-map.js"></script>
+<script src="sandbox/delivery-center.js"></script>
+<script src="sandbox/delivery-ui.js"></script>
+<script>
+/* ================= 手机端启动与渲染（只读 GAME / SIM / 配送 / 城市数据，不自建业务副本） ================= */
+(function () {
+  'use strict';
+  var curScreen = 'home';
+  var mapBooted = false, mapBooting = false, mapFailed = false;
+  var curStoreId = null;
+
+  function loadJs(src) { return new Promise(function (res, rej) { var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+  function safe(fn, fallback) { try { var v = fn(); return (v === undefined || v === null) ? fallback : v; } catch (e) { return fallback; } }
+  function num(n) { return (typeof n === 'number' && isFinite(n)) ? n.toLocaleString('zh-CN') : '—'; }
+  function hhmm(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0'); }
+  function weekdayCN(day) { var w = ['日', '一', '二', '三', '四', '五', '六'][gameWeekday(day)]; return '周' + w; }
+
+  /* ---------- 顶栏/底栏：接管 expand.js 的 updateTopCounters 订阅（GAME.on/off 公共接口） ---------- */
+  function mRenderClock() {
+    var el = $('#clockLine'); if (!el) return;
+    el.textContent = '第 ' + GAME.sel.day() + ' 天 · ' + fmtDate(GAME.sel.day()) + ' ' + weekdayCN(GAME.sel.day()) + ' ' + hhmm(GAME.sel.min());
+    var hd = $('#homeDate'); if (hd) hd.textContent = '行无疆 · 餐饮管理有限公司 · ' + fmtDate(GAME.sel.day()) + ' ' + weekdayCN(GAME.sel.day());
+  }
+  function mUpdateTopCounters() {
+    var c = $('#stCash'); if (c) c.textContent = fmt(GAME.sel.cash());
+    var n = $('#stStoreCount'); if (n) n.textContent = GAME.sel.storeCount();
+    var s = $('#stStoreSub'); if (s) s.textContent = '本市 ' + GAME.sel.gzStoreCount() + ' 家';
+    mRenderClock();
+  }
+  try { GAME.off('money', updateTopCounters); GAME.off('stores', updateTopCounters); } catch (e) {}
+  GAME.on('money', mUpdateTopCounters); GAME.on('stores', mUpdateTopCounters);
+
+  /* ---------- 首页 ---------- */
+  function renderHome() {
+    var st = GAME.sel.delivStats();
+    var active = GAME.sel.delivActiveOrders();
+    var timeouts = safe(function () { return delivState().orders.filter(function (o) { return !!o._timeoutFlag; }).length; }, 0);
+    var kpis = [
+      ['现金', fmt(GAME.sel.cash()), '贷款 ' + fmt(GAME.sel.loan())],
+      ['今日营收', fmt(safe(function () { return SIM.today.rev; }, 0)), '今日订单 ' + num(safe(function () { return SIM.today.orders; }, 0)) + ' 单'],
+      ['今日订单', num(safe(function () { return SIM.today.orders; }, 0)) + ' 单', '到店 ' + num(safe(function () { return SIM.today.customers; }, 0)) + ' 人 · 外卖 ' + num(safe(function () { return SIM.today.deliv; }, 0)) + ' 单'],
+      ['在途配送', num(active) + ' 单', '今日已送 ' + num(st.todayDeliv) + ' 单 · 准时率 ' + num(GAME.sel.delivOnTimeRate()) + '%'],
+      ['超时预警', num((st.todayTimeout || 0) + timeouts) + ' 单', (st.todayTimeout || 0) + timeouts > 0 ? '有订单超时，点待办处理' : '目前没有超时订单'],
+    ];
+    $('#homeKpis').innerHTML = kpis.map(function (k, i) {
+      return '<div class="kpi' + (i === 4 && (st.todayTimeout || 0) + timeouts > 0 ? ' warn' : '') + '"><div class="l">' + k[0] + '</div><div class="v">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>';
+    }).join('');
+    var pend = GAME.sel.pendingApprCount();
+    var anom = st.todayAnomaly || 0;
+    var plans = GAME.sel.activePlans();
+    $('#homeTodos').innerHTML =
+      '<div class="rowline"><div class="tx"><div class="t1">待审批 ' + pend + ' 件</div><div class="t2">左滑批准 · 右滑驳回</div></div><button class="btn" data-go="appr">去处理</button></div>' +
+      '<div class="rowline"><div class="tx"><div class="t1">配送异常 ' + anom + ' 单' + (timeouts ? ' · 超时 ' + timeouts + ' 单' : '') + '</div><div class="t2">骑手取消 · 出餐延迟 · 顾客投诉都在这里</div></div><button class="btn" data-go="deliv">去处理</button></div>' +
+      '<div class="rowline"><div class="tx"><div class="t1">进行中扩张计划 ' + plans.length + ' 个</div><div class="t2">' + (plans.length ? esc(plans[0].city + ' ' + plans[0].count + ' 家 · 第 ' + (plans[0].cur + 1) + ' 站') : '暂无进行中的扩张计划') + '</div></div><button class="btn" data-go="plans">查看</button></div>';
+    var feed = safe(function () { return (LIFE.feed || []).slice(-5).reverse(); }, []);
+    var logs = safe(function () { return (SIM.logArr || []).slice(-5).reverse(); }, []);
+    var html = '';
+    feed.forEach(function (f) { html += '<div class="rowline"><div class="tx"><div class="t1">' + esc(f.text || '') + '</div><div class="t2">' + esc((f.dept || '') + (f.actor ? ' · ' + f.actor : '') + (f.time ? ' · ' + f.time : '')) + '</div></div></div>'; });
+    logs.forEach(function (l) { html += '<div class="rowline"><div class="tx"><div class="t1">' + esc(l.text || l.kind || '') + '</div><div class="t2">' + esc(l.kind || '') + '</div></div></div>'; });
+    if (!html) html = '<div class="empty">今天还没有新动态，时间推进后这里会更新。</div>';
+    $('#homeFeed').innerHTML = html;
+    var bdg = $('#railApprBdg');
+    if (bdg) { bdg.style.display = pend > 0 ? 'grid' : 'none'; bdg.textContent = pend > 99 ? '99+' : pend; }
+  }
+
+  /* ---------- 门店 ---------- */
+  function healthPill(s) { var h = s.health || 0; return h >= 90 ? '<span class="pill green">健康 ' + h + ' 分</span>' : h >= 75 ? '<span class="pill">健康 ' + h + ' 分</span>' : '<span class="pill red">健康 ' + h + ' 分</span>'; }
+  function renderStores() {
+    var list = GAME.sel.storeList();
+    $('#storesSub').textContent = '全公司 ' + GAME.sel.storeCount() + ' 家门店 · 本页为 ' + list.length + ' 家详细档案';
+    $('#storeList').innerHTML = list.map(function (s) {
+      var f = safe(function () { return SIM.flows[s.id]; }, null);
+      var todayRev = f ? (f.todayRev || 0) : 0;
+      return '<button class="listBtn" data-store="' + s.id + '"><div class="t1">' + esc(s.name) + ' ' + healthPill(s) + '</div>' +
+        '<div class="t2">' + esc((s.city || '') + ' · ' + (s.zone || '') + ' · ' + (s.kind || '')) + ' · 店长 ' + esc(s.mgr || '待定') + ' · ' + esc(s.status || '营业中') + '</div>' +
+        '<div class="nums"><span>今日营收 <b>' + fmt(todayRev) + '</b></span><span>日营收 <b>' + fmt(s.revenue || 0) + '</b></span><span>评分 <b>' + (s.rating != null ? s.rating.toFixed(1) : '—') + '</b></span><span>员工 <b>' + (s.staff || 0) + ' 人</b></span></div></button>';
+    }).join('') || '<div class="empty">暂无门店档案。</div>';
+  }
+
+  /* ---------- 门店详情（含配送工作台、出餐、投诉） ---------- */
+  function renderStoreDetail(id) {
+    var s = GAME.sel.storeById(id); if (!s) return;
+    curStoreId = id;
+    var f = safe(function () { return SIM.flows[s.id]; }, null);
+    var agg = safe(function () { return delivStoreAgg(s.id); }, null);
+    var orders = safe(function () { return delivState().orders.filter(function (o) { return o.storeId === s.id; }).slice(-6).reverse(); }, []);
+    var reviews = (BIZ.reviews || []).filter(function (r) { return r[0] === s.name; });
+    var bad = safe(function () { return delivState().orders.filter(function (o) { return o.storeId === s.id && typeof o.rating === 'number' && o.rating <= 2; }).slice(-3).reverse(); }, []);
+    var html = '<div class="card"><div class="t1" style="font-size:16px;font-weight:900">' + esc(s.name) + '</div>' +
+      '<div class="muted" style="margin-top:4px">' + esc((s.city || '') + ' · ' + (s.zone || '') + ' · ' + (s.kind || '')) + ' · ' + esc(s.area || '') + '㎡ · ' + esc(s.seats || '') + ' 座 · 店长 ' + esc(s.mgr || '待定') + '</div>' +
+      '<div class="nums" style="display:flex;gap:14px;margin-top:8px;font-size:13px;font-weight:800;flex-wrap:wrap"><span>健康 <b>' + (s.health || 0) + ' 分</b></span><span>评分 <b>' + (s.rating != null ? s.rating.toFixed(1) : '—') + '</b></span><span>状态 <b>' + esc(s.status || '') + '</b></span><span>租约 <b>' + esc(s.lease || '') + '</b></span></div></div>' +
+      '<div class="secT">今日实时</div><div class="card">' +
+      '<div class="rowline"><div class="tx"><div class="t1">到店 ' + num(f ? f.todayArrived : 0) + ' 人 · 结账 ' + num(f ? f.todayPaid : 0) + ' 单</div><div class="t2">今日营收 ' + fmt(f ? f.todayRev : 0) + ' · 外卖 ' + num(f ? f.todayDeliv : 0) + ' 单</div></div></div>' +
+      '<div class="rowline"><div class="tx"><div class="t1">排队 ' + num(f ? f.queue : 0) + ' · 用餐中 ' + num(f ? f.seated : 0) + ' · 制作中 ' + num(f ? f.cooking : 0) + '</div><div class="t2">出餐与上菜进度随时间实时变化</div></div></div></div>' +
+      '<div class="secT">配送工作台</div><div class="card">' +
+      (agg ? '<div class="rowline"><div class="tx"><div class="t1">今日 ' + agg.orders + ' 单 · 在途 ' + agg.active + ' 单 · 已签收 ' + agg.signed + ' 单</div><div class="t2">准时率 ' + agg.onTimeRate + '% · 评分 ' + (agg.avgRating != null ? agg.avgRating.toFixed(1) : '—') + ' · 配送毛利 ' + fmt((agg.ledger && agg.ledger.profit) || 0) + '</div></div>' +
+        '<div class="rowline"><div class="tx"><div class="t1">配送范围 ' + (agg.zone ? agg.zone.radiusKm + ' 公里' : '默认 3 公里') + ' · 骑手 ' + (agg.riders ? agg.riders.length : 0) + ' 人</div><div class="t2">超出范围的订单会标出来</div></div></div>'
+        : '<div class="empty">配送数据还没就绪。</div>') +
+      (orders.length ? orders.map(function (o) {
+        var lbl = safe(function () { return delivStateCn(o.state); }, o.state);
+        return '<div class="rowline"><div class="tx"><div class="t1">' + esc(o.id || '') + ' · ' + lbl + (o.anomaly ? ' · ' + esc((typeof DELIV_ANOMALY_LABEL !== 'undefined' ? DELIV_ANOMALY_LABEL[o.anomaly.type] : o.anomaly.type) || '') : '') + '</div><div class="t2">' + fmt(o.amount || 0) + ' · 预计 ' + (o.etaMin != null ? o.etaMin + ' 分钟' : '—') + '</div></div></div>';
+      }).join('') : '<div class="empty">今天这家店还没有配送订单。</div>') +
+      '<div style="margin-top:8px"><button class="btn" data-go="deliv">看全部配送订单</button></div></div>' +
+      '<div class="secT">顾客评价</div><div class="card">' +
+      (reviews.length ? reviews.map(function (r) { return '<div class="rowline"><div class="tx"><div class="t1">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</div><div class="t2">' + esc(r[2]) + '<br>' + esc(r[3]) + '</div></div></div>'; }).join('') : '<div class="empty">这家店暂无点评。</div>') +
+      (bad.length ? bad.map(function (o) { return '<div class="rowline"><div class="tx"><div class="t1">配送差评 ' + (o.rating || '') + ' 星 · ' + esc(o.id || '') + '</div><div class="t2">' + esc(o.anomaly ? '异常：' + (o.anomaly.type || '') : '顾客给了低分') + '</div></div></div>'; }).join('') : '') + '</div>';
+    openMSheet(s.name, (s.city || '') + ' · ' + (s.zone || '') + ' · ' + (s.kind || ''), html);
+  }
+
+  /* ---------- 总部 ---------- */
+  function deptPending(d) {
+    seedAppr();
+    return APPR.filter(function (a) { return a.status === '待审批' && a.dept === d.name; }).length;
+  }
+  function renderHQ() {
+    seedTalent();
+    $('#hqList').innerHTML = DEPTS.map(function (d) {
+      var staffed = GAME.sel.staffedByDept(d.id);
+      var eff = GAME.sel.deptEff(d);
+      var pend = deptPending(d);
+      return '<button class="listBtn" data-dept="' + d.id + '"><div class="t1">' + esc(d.name) + ' <span class="muted">· ' + esc(leadName(d)) + '</span></div>' +
+        '<div class="t2">在岗 ' + staffed + ' / 编制 ' + (d.hc || 0) + ' 人 · 效率 ' + eff + ' 分' + (pend ? ' · 待审批 ' + pend + ' 件' : '') + '</div></button>';
+    }).join('');
+  }
+  function renderHQBench(deptId) {
+    var d = GAME.sel.dept(deptId); if (!d) return;
+    seedAppr(); seedCross(); seedProj();
+    var staffed = GAME.sel.staffedByDept(d.id);
+    var eff = GAME.sel.deptEff(d);
+    var pend = APPR.filter(function (a) { return a.status === '待审批' && a.dept === d.name; });
+    var tasks = (XTASK || []).filter(function (t) { return t.dept === d.name && t.pr < 100; }).slice(0, 5);
+    var projs = (XPROJ2 || []).filter(function (p) { return p.dept === d.name && p.st === '进行中'; }).slice(0, 4);
+    var html = '<div class="card"><div class="t1" style="font-size:16px;font-weight:900">' + esc(d.name) + '</div>' +
+      '<div class="muted" style="margin-top:4px">' + esc(leadName(d)) + ' · 在岗 ' + staffed + ' / 编制 ' + (d.hc || 0) + ' 人 · 效率 ' + eff + ' 分 · 预算 ¥' + (d.budget || 0) + ' 万（已用 ' + (d.used || 0) + '%）</div>' +
+      '<div class="nums" style="display:flex;gap:14px;margin-top:8px;font-size:13px;font-weight:800;flex-wrap:wrap">' +
+      (d.kpis || []).slice(0, 4).map(function (k) { return '<span>' + esc(k[0]) + ' <b>' + esc(k[1]) + '</b></span>'; }).join('') + '</div></div>';
+    if (d.id === 'dlv') {
+      var agg = safe(function () { return delivCenterAgg(); }, null);
+      if (agg) html += '<div class="secT">配送今日</div><div class="card"><div class="rowline"><div class="tx"><div class="t1">在途 ' + agg.active + ' 单 · 已签收 ' + agg.signed + ' 单 · 超时 ' + agg.timeouts + ' 单</div><div class="t2">准时率 ' + agg.onTimeRate + '% · 评分 ' + (agg.avgRating != null ? agg.avgRating.toFixed(1) : '—') + ' · 今日毛利 ' + fmt(agg.ledSigned.profit || 0) + '</div></div>' +
+        '<div class="rowline"><div class="tx"><div class="t1">骑手 ' + (agg.riders || []).length + ' 人 · 在岗 ' + (agg.riders || []).filter(function (r) { return r.status !== 'idle'; }).length + ' 人在送</div><div class="t2">点首页待办可处理异常单</div></div></div></div>';
+    }
+    html += '<div class="secT">待审批 ' + pend.length + ' 件</div>';
+    html += pend.length ? pend.slice(0, 5).map(function (a) { return apprCardHTML(a); }).join('') + '<div class="swipeHint">左滑批准 · 右滑驳回，也可以点下面的按钮。</div>'
+      : '<div class="empty">这个中心没有待审批事项。</div>';
+    html += '<div class="secT">待办</div><div class="card">' +
+      (tasks.length ? tasks.map(function (t) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(t.name) + '</div><div class="t2">' + esc(t.owner || '') + ' · 进度 ' + (t.pr || 0) + '%</div></div></div>'; }).join('') : '<div class="empty">暂无待办任务。</div>') +
+      (projs.length ? projs.map(function (p) { return '<div class="rowline"><div class="tx"><div class="t1">项目：' + esc(p.name) + '</div><div class="t2">进度 ' + (p.pr || 0) + '% · ' + esc(p.st || '') + '</div></div></div>'; }).join('') : '') + '</div>';
+    openMSheet(d.name, esc(leadName(d)), html);
+  }
+
+  /* ---------- 审批（左滑批准 · 右滑驳回） ---------- */
+  function apprCardHTML(a) {
+    var cur = safe(function () { return curLevel(a); }, null);
+    return '<div class="apprCard" data-appr-id="' + a.id + '"><div class="t1">' + esc(a.no + ' · ' + a.type) + '</div>' +
+      '<div class="t2">' + esc(a.dept + ' · ' + a.applicant) + '<br>' + esc(a.title) + (a.amount ? '<br>金额 ' + fmt(a.amount) + ' · ' + esc(a.execLabel || '') : '') +
+      (cur ? '<br>当前：' + esc(cur.role + ' ' + cur.name) : '') + '</div>' +
+      '<div class="acts"><button class="btn pri" data-appr-ok="' + a.id + '">批准</button>' +
+      '<button class="btn danger" data-appr-no="' + a.id + '">驳回</button>' +
+      (a.status === '已批准' && !a.execDone ? '<button class="btn" data-appr-ex="' + a.id + '">执行' + esc(a.execLabel || '') + '</button>' : '') + '</div></div>';
+  }
+  function renderApprSheet() {
+    seedAppr();
+    var pend = APPR.filter(function (a) { return a.status === '待审批'; });
+    var done = APPR.filter(function (a) { return a.status === '已批准' && !a.execDone; });
+    var rej = APPR.filter(function (a) { return a.status === '已驳回'; }).length;
+    var html = '<div class="swipeHint">待审批 <b>' + pend.length + ' 件</b> · 已批准待执行 <b>' + done.length + ' 件</b> · 已驳回 <b>' + rej + ' 件</b><br>卡片<b>左滑批准</b>、<b>右滑驳回</b>；批准 ≠ 已付款，通过后要点「执行」才会付钱。</div>' +
+      pend.map(apprCardHTML).join('') +
+      (done.length ? '<div class="secT">已批准 · 待执行</div>' + done.map(apprCardHTML).join('') : '') +
+      (pend.length + done.length === 0 ? '<div class="empty">没有待处理的审批。</div>' : '');
+    openMSheet('审批', '左滑批准 · 右滑驳回', html);
+  }
+
+  /* ---------- 配送订单 ---------- */
+  function renderDelivSheet() {
+    var st = safe(function () { return delivState(); }, null);
+    var orders = st ? (st.orders || []).slice(-12).reverse() : [];
+    var stats = GAME.sel.delivStats();
+    var html = '<div class="swipeHint">今日 ' + (stats.todayDeliv || 0) + ' 单 · 准时率 ' + GAME.sel.delivOnTimeRate() + '% · 异常 ' + (stats.todayAnomaly || 0) + ' 单 · 毛利 ' + fmt(stats.todayProfit || 0) + '</div>';
+    html += orders.length ? orders.map(function (o) {
+      var lbl = safe(function () { return delivStateCn(o.state); }, o.state);
+      var an = o.anomaly ? (' · ' + esc((typeof DELIV_ANOMALY_LABEL !== 'undefined' ? DELIV_ANOMALY_LABEL[o.anomaly.type] : o.anomaly.type) || o.anomaly.type)) : '';
+      var store = GAME.sel.storeById(o.storeId);
+      return '<div class="card"><div class="t1" style="font-size:14px;font-weight:900">' + esc(o.id || '') + ' · ' + lbl + an + '</div>' +
+        '<div class="muted" style="margin-top:3px">' + esc(store ? store.name : '') + ' → ' + esc((o.address && (o.address.label || o.address.district)) || '') + ' · ' + fmt(o.amount || 0) + ' · 预计 ' + (o.etaMin != null ? o.etaMin + ' 分钟' : '—') + '</div>' +
+        (o.anomaly && !o.anomaly.handled ? '<div style="margin-top:8px;display:flex;gap:8px"><button class="btn" data-anom="' + o.id + '">标记已处理</button></div>' : '') + '</div>';
+    }).join('') : '<div class="empty">今天还没有配送订单。</div>';
+    openMSheet('配送订单', '今日实时', html);
+  }
+
+  /* ---------- 扩张计划（复用 expand.js 的 data-act 委托逻辑） ---------- */
+  function renderPlansSheet() {
+    var plans = GAME.sel.activePlans();
+    var done = (GAME.state.plans || []).filter(function (p) { return p.status !== 'active'; }).slice(0, 3);
+    var html = '';
+    if (!plans.length) html += '<div class="empty">暂无进行中的扩张计划。</div>';
+    plans.forEach(function (p) {
+      var cur = p.stages[p.cur] || {};
+      html += '<div class="card"><div class="t1" style="font-size:15px;font-weight:900">' + esc(p.city + ' ' + p.count + ' 家') + '</div>' +
+        '<div class="muted" style="margin-top:3px">总投资 ' + fmt(p.cost) + ' · 已付 ' + fmt(p.spent || 0) + ' · 第 ' + (p.cur + 1) + ' / ' + p.stages.length + ' 站：' + esc(cur.name || '') + '（' + esc(cur.status || '') + '）</div>' +
+        '<div class="muted" style="margin-top:3px">' + esc(cur.note || '') + '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+        (cur.status === 'gate' ? '<button class="btn pri" data-act="approve" data-p="' + p.id + '">通过本级审批</button>' : '') +
+        (cur.status === 'blocked' ? '<button class="btn pri" data-act="loan" data-p="' + p.id + '">贷款补足</button><button class="btn" data-act="reduce" data-p="' + p.id + '">缩减规模</button>' : '') +
+        '<button class="btn" data-act="overtime" data-p="' + p.id + '">加班赶工</button>' +
+        '<button class="btn ghost" data-act="ff1" data-p="' + p.id + '">快进 1 天</button>' +
+        '<button class="btn ghost" data-act="ff3" data-p="' + p.id + '">快进 3 天</button>' +
+        '<button class="btn danger" data-act="cancel" data-p="' + p.id + '">取消计划</button></div></div>';
+    });
+    if (done.length) html += '<div class="secT">已完成 / 已取消</div>' + done.map(function (p) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(p.city + ' ' + p.count + ' 家') + '</div><div class="t2">' + esc(p.status || '') + '</div></div></div>'; }).join('');
+    openMSheet('扩张计划', '8 站接力 · 现金不足时预算审核会拦住', html);
+  }
+
+  /* ---------- 我的 ---------- */
+  function renderMe() {
+    var info = safe(function () { return twinSaveLastInfo(); }, null);
+    var opBal = GAME.sel.op385Balance();
+    var cloud = null;
+    try { cloud = (window.TwinCloud && typeof window.TwinCloud.status === 'function') ? window.TwinCloud.status() : null; } catch (e) { cloud = null; }
+    var cloudTitle, cloudSub, cloudBtns = '';
+    if (!cloud) { cloudTitle = '云同步未接通'; cloudSub = '目前只保存在本机'; cloudBtns = '<button class="btn" disabled>未接通</button>'; }
+    else if (!cloud.loggedIn) { cloudTitle = '云同步 · 未登录'; cloudSub = '登录后才能同步到云端，换设备也能接着玩'; cloudBtns = '<button class="btn pri" id="meCloudLogin">发送登录链接</button>'; }
+    else {
+      cloudTitle = '云同步 · 已登录 ' + (cloud.email || '');
+      cloudSub = '自动同步' + (cloud.enabled ? '开' : '关') + (cloud.lastSyncAt ? ' · 上次同步 ' + new Date(cloud.lastSyncAt).toLocaleString('zh-CN') : ' · 还没同步过') + (cloud.pendingConflict ? ' · 云端有更新的版本待确认' : '');
+      cloudBtns = '<button class="btn" id="meCloud">立即同步</button>';
+    }
+    $('#meBody').innerHTML =
+      '<div class="card"><div class="t1" style="font-size:16px;font-weight:900">创始人</div>' +
+      '<div class="muted" style="margin-top:4px">' + esc(BRAND) + ' · ' + esc(COMPANY) + '<br>第 ' + GAME.sel.day() + ' 天 · 门店 ' + GAME.sel.storeCount() + ' 家 · 总部 ' + GAME.sel.totalStaff() + ' 人</div>' +
+      '<div class="nums" style="display:flex;gap:14px;margin-top:8px;font-size:13px;font-weight:800;flex-wrap:wrap"><span>现金 <b>' + fmt(GAME.sel.cash()) + '</b></span><span>贷款 <b>' + fmt(GAME.sel.loan()) + '</b></span><span>经营贷 <b>' + fmt(opBal) + '</b> · 日息 ' + fmt(GAME.sel.op385DailyInterest()) + '</span></div></div>' +
+      '<div class="secT">存档</div><div class="card">' +
+      '<div class="rowline"><div class="tx"><div class="t1">本地存档 · 与电脑端同一份</div><div class="t2">' + (info ? '上次保存：第 ' + info.savedDay + ' 天 · ' + esc(new Date(info.savedAt).toLocaleString('zh-CN')) + ' · ' + num(info.bytes) + ' 字节' : '还没有保存记录') + '</div></div><button class="btn pri" id="meSave">保存</button></div>' +
+      '<div style="border-top:1px solid var(--line2);padding-top:10px;margin-top:2px"><div class="t1" style="font-size:14px;font-weight:900">' + esc(cloudTitle) + '</div>' +
+      '<div class="muted" style="margin-top:3px">' + esc(cloudSub) + '</div>' +
+      (cloud && !cloud.loggedIn ? '<input id="meCloudEmail" type="email" inputmode="email" placeholder="邮箱，用于接收登录链接" style="width:100%;min-height:44px;margin-top:8px;border-radius:10px;border:1px solid var(--line2);background:rgba(255,255,255,.06);color:var(--ink);padding:0 12px;font:inherit;font-size:14px">' : '') +
+      (cloud && cloud.pendingConflict ? '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" id="meCloudKeepCloud">保留云端版本</button><button class="btn" id="meCloudKeepLocal">保留本机版本</button></div>' : '') +
+      '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' + cloudBtns +
+      (cloud && cloud.loggedIn ? '<button class="btn ghost" id="meCloudOut">退出登录</button>' : '') + '</div></div></div>' +
+      '<div class="secT">设置</div><div class="card">' +
+      '<div class="rowline"><div class="tx"><div class="t1">地图昼夜跟随游戏时间</div><div class="t2">白天 / 黄昏 / 夜市随游戏时钟自动切换</div></div><span class="pill green">已开启</span></div>' +
+      '<div class="rowline"><div class="tx"><div class="t1">横屏使用</div><div class="t2">手机端只做横屏；竖屏时只会提示横屏查看</div></div></div>' +
+      '<div class="rowline"><div class="tx"><div class="t1">版本 v1.0 · 存档格式 1</div><div class="t2">电脑端 twin.html 与手机端 mobile.html 共用同一份本地存档</div></div></div></div>';
+    var sb = $('#meSave'); if (sb) sb.addEventListener('click', function () { twinSaveManual(); renderMe(); });
+    function cloudDone(p, okMsg) {
+      try {
+        var r = (p && typeof p.then === 'function') ? p : Promise.resolve(p);
+        r.then(function (res) {
+          if (res && res.ok) { if (okMsg) toastMsg(okMsg); }
+          else if (res && res.reason) toastMsg(res.reason);
+          renderMe(); renderInfo();
+        }).catch(function (e) { toastMsg('同步失败：' + (e && e.message ? e.message : '未知原因')); });
+      } catch (e) { toastMsg('同步失败：' + (e && e.message ? e.message : '未知原因')); }
+    }
+    var lg = $('#meCloudLogin');
+    if (lg) lg.addEventListener('click', function () {
+      var em = ($('#meCloudEmail') || {}).value || '';
+      cloudDone(window.TwinCloud.sendLoginLink(em));
+    });
+    var cb = $('#meCloud');
+    if (cb) cb.addEventListener('click', function () { cloudDone(window.TwinCloud.syncNow(), '已同步'); });
+    var co = $('#meCloudOut');
+    if (co) co.addEventListener('click', function () { try { window.TwinCloud.signOut(); } catch (e) {} renderMe(); renderInfo(); });
+    var kc = $('#meCloudKeepCloud');
+    if (kc) kc.addEventListener('click', function () { cloudDone(window.TwinCloud.resolveConflict('cloud'), '已保留云端版本'); });
+    var kl = $('#meCloudKeepLocal');
+    if (kl) kl.addEventListener('click', function () { cloudDone(window.TwinCloud.resolveConflict('local'), '已保留本机版本'); });
+  }
+
+  /* ---------- 右侧信息面板 ---------- */
+  function renderInfo() {
+    var b = $('#infoBody'), t = $('#infoTitle');
+    if (curScreen === 'map') {
+      t.textContent = '广州市场';
+      var v = GAME.sel.cityPanelValues();
+      var cr = safe(function () { return CITY_REAL; }, null);
+      var districts = GAME.sel.cityDistrictStats();
+      b.innerHTML =
+        '<div class="kpi"><div class="l">全市人口（2024 年）</div><div class="v">' + (cr ? (cr.population / 10000).toFixed(1) + ' <small>万人</small>' : '—') + '</div><div class="d">GDP ¥' + (cr ? (cr.gdp / 1e8).toFixed(1) + ' 亿' : '—') + '</div></div>' +
+        '<div class="kpi"><div class="l">全市餐饮门店</div><div class="v">' + (cr ? (cr.cateringStores / 10000).toFixed(1) + ' <small>万家</small>' : '—') + '</div><div class="d">我方在广州 ' + GAME.sel.gzStoreCount() + ' 家 · 占比 ' + (GAME.sel.cityOurShare() * 100).toFixed(3) + '%</div></div>' +
+        '<div class="kpi"><div class="l">今日全市餐饮消费</div><div class="v">' + fmt(GAME.sel.cityMarketDaySoFar()) + '</div><div class="d">全天预计 ' + fmt(GAME.sel.cityMarketDay()) + '</div></div>' +
+        (v && v.ourRev != null ? '<div class="kpi"><div class="l">我方今日营收（广州）</div><div class="v">' + fmt(v.ourRev) + '</div><div class="d">天气：' + esc((GAME.sel.cityWeather() || {}).label || (GAME.sel.cityWeather() || {}).name || '—') + '</div></div>' : '') +
+        '<div class="secT">各区商圈</div>' +
+        (districts.length ? districts.slice(0, 4).map(function (d) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(d.name || d.trade || '') + '</div><div class="t2">客流 ' + num(d.flowToday) + ' 人/日 · 竞品 ' + num(d.comp) + ' 家</div></div></div>'; }).join('') : '<div class="empty">商圈数据还没就绪。</div>');
+      return;
+    }
+    if (curScreen === 'stores') {
+      t.textContent = '门店概况';
+      var list = GAME.sel.storeList();
+      var avgH = GAME.sel.avgHealth();
+      var open = list.filter(function (s) { return s.status === '营业中'; }).length;
+      b.innerHTML = '<div class="kpi"><div class="l">全公司门店</div><div class="v">' + GAME.sel.storeCount() + ' <small>家</small></div><div class="d">本页档案 ' + list.length + ' 家 · 营业中 ' + open + ' 家</div></div>' +
+        '<div class="kpi"><div class="l">档案店平均健康度</div><div class="v">' + avgH + ' <small>分</small></div><div class="d">日营收合计 ' + fmt(GAME.sel.storeRevenueTotal()) + '</div></div>' +
+        '<div class="secT">健康度最低的 3 家</div>' +
+        list.slice().sort(function (a, c) { return (a.health || 0) - (c.health || 0); }).slice(0, 3).map(function (s) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(s.name) + '</div><div class="t2">健康 ' + (s.health || 0) + ' 分 · 评分 ' + (s.rating != null ? s.rating.toFixed(1) : '—') + '</div></div></div>'; }).join('');
+      return;
+    }
+    if (curScreen === 'hq') {
+      t.textContent = '总部待办';
+      seedAppr(); seedProj();
+      var pend = APPR.filter(function (a) { return a.status === '待审批'; }).slice(0, 4);
+      var projs = GAME.sel.activeProjects().slice(0, 3);
+      b.innerHTML = '<div class="kpi"><div class="l">待审批</div><div class="v">' + GAME.sel.pendingApprCount() + ' <small>件</small></div><div class="d">点总部列表进中心处理</div></div>' +
+        pend.map(function (a) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(a.title) + '</div><div class="t2">' + esc(a.dept + ' · ' + (a.amount ? fmt(a.amount) : '无金额')) + '</div></div></div>'; }).join('') +
+        '<div class="secT">进行中项目</div>' +
+        (projs.length ? projs.map(function (p) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(p.name) + '</div><div class="t2">进度 ' + (p.pr || 0) + '%</div></div></div>'; }).join('') : '<div class="empty">暂无进行中项目。</div>');
+      return;
+    }
+    if (curScreen === 'me') {
+      t.textContent = '存档状态';
+      var info = safe(function () { return twinSaveLastInfo(); }, null);
+      var cloud = null;
+      try { cloud = (window.TwinCloud && typeof window.TwinCloud.status === 'function') ? window.TwinCloud.status() : null; } catch (e) { cloud = null; }
+      var cloudV = !cloud ? '未接通' : !cloud.loggedIn ? '未登录' : '已登录';
+      var cloudD = !cloud ? '未接通时只保存在本机' : !cloud.loggedIn ? '登录后才能同步到云端' : (cloud.email || '') + (cloud.lastSyncAt ? ' · 上次同步 ' + new Date(cloud.lastSyncAt).toLocaleString('zh-CN') : ' · 还没同步过');
+      b.innerHTML = '<div class="kpi"><div class="l">本地存档</div><div class="v" style="font-size:16px">' + (info ? '第 ' + info.savedDay + ' 天已保存' : '暂无记录') + '</div><div class="d">' + (info ? esc(new Date(info.savedAt).toLocaleString('zh-CN')) : '首次打开会自动保存一份') + '</div></div>' +
+        '<div class="kpi"><div class="l">云同步</div><div class="v" style="font-size:16px">' + cloudV + '</div><div class="d">' + esc(cloudD) + '</div></div>';
+      return;
+    }
+    t.textContent = '今日';
+    var feed = safe(function () { return (LIFE.feed || []).slice(-4).reverse(); }, []);
+    b.innerHTML = '<div class="kpi"><div class="l">现金</div><div class="v">' + fmt(GAME.sel.cash()) + '</div><div class="d">贷款 ' + fmt(GAME.sel.loan()) + '</div></div>' +
+      '<div class="kpi"><div class="l">今日营收</div><div class="v">' + fmt(safe(function () { return SIM.today.rev; }, 0)) + '</div><div class="d">订单 ' + num(safe(function () { return SIM.today.orders; }, 0)) + ' 单</div></div>' +
+      '<div class="secT">最新动态</div>' +
+      (feed.length ? feed.map(function (f) { return '<div class="rowline"><div class="tx"><div class="t1">' + esc(f.text || '') + '</div><div class="t2">' + esc(f.dept || '') + '</div></div></div>'; }).join('') : '<div class="empty">今天还没有新动态。</div>');
+  }
+
+  /* ---------- 地图 ---------- */
+  function renderMapChips() {
+    var gz = GAME.sel.storeByCity('广州');
+    var districts = GAME.sel.cityDistrictStats();
+    var html = gz.map(function (s) { return '<button class="chip" data-map-store="' + s.id + '">🏪 ' + esc(s.name) + '</button>'; }).join('') +
+      districts.slice(0, 4).map(function (d, i) { return '<button class="chip" data-map-dist="' + i + '">' + esc(d.trade || d.name) + '</button>'; }).join('');
+    $('#mapChips').innerHTML = html || '<span class="muted">广州门店数据加载中…</span>';
+  }
+  function showMapCard(title, sub, nums, storeId) {
+    var c = $('#mapCard');
+    c.innerHTML = '<h3>' + esc(title) + '</h3><div class="muted">' + esc(sub) + '</div>' +
+      '<div class="nums">' + nums.map(function (n) { return '<span>' + esc(n[0]) + ' <b>' + esc(n[1]) + '</b></span>'; }).join('') + '</div>' +
+      '<div style="display:flex;gap:8px">' + (storeId != null ? '<button class="btn pri" id="mapCardGo">看详情</button>' : '') + '<button class="btn ghost" id="mapCardX">收起</button></div>';
+    c.classList.add('on');
+    var x = $('#mapCardX'); if (x) x.addEventListener('click', function () { c.classList.remove('on'); });
+    var g = $('#mapCardGo'); if (g) g.addEventListener('click', function () { renderStoreDetail(storeId); });
+  }
+  function bootMap() {
+    if (mapBooted || mapBooting) return;
+    mapBooting = true;
+    var ld = $('#mapLoading');
+    (async function () {
+      try {
+        await loadJs('vendor/pmtiles.js');
+        await loadJs('vendor/maplibre-gl.js');
+        if (/\.github\.io$/.test(location.hostname)) window.__MAP_BASE__ = location.origin + location.pathname.replace(/[^/]*$/, '') + 'assets/';
+        await loadJs('cityreal.js');
+        /* cityreal 的浮层收进地图屏：只在地图屏里占位，不盖住导航与底栏 */
+        var full = document.getElementById('crFull');
+        if (full) document.getElementById('mapHost').appendChild(full);
+        var gzNames = GAME.sel.storeByCity('广州').map(function (s) { return s.name; });
+        CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: gzNames, rev: 253.7, score: 88 });
+        CITYREAL.syncClock(gDay, gMin / 60);
+        if (typeof DeliveryMap !== 'undefined') { DeliveryMap.attach(); DeliveryMap.bindCityreal(); }
+        setTimeout(function () { try { if (window.CITYREAL) CITYREAL.flyTo(113.30, 23.175, 11.4, 52); } catch (e) {} }, 600);
+        mapBooted = true; mapBooting = false;
+        if (ld) ld.style.display = 'none';
+      } catch (e) {
+        mapBooting = false; mapFailed = true;
+        if (ld) { ld.innerHTML = '<div class="big">地图暂时打不开</div><div>数字照常可用，稍后可以重试。<br>' + esc((e && e.message) || '') + '</div><button class="btn ghost" id="mapRetry2">重试加载地图</button>';
+          var r2 = $('#mapRetry2'); if (r2) r2.addEventListener('click', function () { mapFailed = false; bootMap(); });
+        }
+        console.warn('mobile map boot failed', e);
+      }
+    })();
+  }
+
+  /* ---------- 屏幕切换 ---------- */
+  function showScreen(name) {
+    curScreen = name;
+    $$('#rail button[data-screen]').forEach(function (b) { b.classList.toggle('on', b.dataset.screen === name); });
+    $$('.screen').forEach(function (s) { s.classList.toggle('on', s.id === 'scr-' + name); });
+    if (name === 'home') renderHome();
+    if (name === 'stores') renderStores();
+    if (name === 'hq') renderHQ();
+    if (name === 'me') renderMe();
+    if (name === 'map') { renderMapChips(); bootMap(); if (mapBooted) { try { var m = CITYREAL._map(); if (m) m.resize(); } catch (e) {} } }
+    renderInfo();
+  }
+
+  /* ---------- 审批滑动：左滑批准 · 右滑驳回 ---------- */
+  function bindSwipe() {
+    var body = $('#mSheetBody'), sx = 0, sy = 0, card = null, tracking = false, lastDx = 0;
+    body.addEventListener('touchstart', function (e) {
+      var c = e.target.closest ? e.target.closest('.apprCard') : null;
+      if (!c || e.target.closest('button')) return;
+      card = c; sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true; lastDx = 0;
+    }, { passive: true });
+    body.addEventListener('touchmove', function (e) {
+      if (!tracking || !card) return;
+      var dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+      if (Math.abs(dy) > 24) { tracking = false; card.style.transform = ''; return; }
+      lastDx = dx;
+      card.style.transform = 'translateX(' + Math.max(-90, Math.min(90, dx)) + 'px)';
+      card.style.opacity = Math.abs(dx) > 60 ? '0.75' : '1';
+    }, { passive: true });
+    body.addEventListener('touchend', function (e) {
+      if (!tracking || !card) return;
+      var dx = lastDx;
+      try { if (e.changedTouches && e.changedTouches[0]) dx = e.changedTouches[0].clientX - sx; } catch (err) {}
+      var id = +card.dataset.apprId;
+      card.style.transform = ''; card.style.opacity = '';
+      tracking = false; card = null;
+      if (dx < -60) { apprAct(id, 'approve', '同意'); renderApprSheet(); renderHome(); renderInfo(); }
+      else if (dx > 60) { apprAct(id, 'reject', '驳回'); renderApprSheet(); renderHome(); renderInfo(); }
+    }, { passive: true });
+  }
+
+  /* ---------- 全局点击委托 ---------- */
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var nav = t.closest ? t.closest('#rail button[data-screen]') : null;
+    if (nav) { showScreen(nav.dataset.screen); return; }
+    var go = t.closest ? t.closest('[data-go]') : null;
+    if (go) {
+      var k = go.dataset.go;
+      if (k === 'appr') renderApprSheet();
+      else if (k === 'deliv') renderDelivSheet();
+      else if (k === 'plans') renderPlansSheet();
+      return;
+    }
+    var sb = t.closest ? t.closest('[data-store]') : null;
+    if (sb) { renderStoreDetail(+sb.dataset.store); return; }
+    var dp = t.closest ? t.closest('[data-dept]') : null;
+    if (dp) { renderHQBench(dp.dataset.dept); return; }
+    var ok = t.closest ? t.closest('[data-appr-ok]') : null;
+    if (ok) { apprAct(+ok.dataset.apprOk, 'approve', '同意'); renderApprSheet(); renderHome(); renderInfo(); return; }
+    var no = t.closest ? t.closest('[data-appr-no]') : null;
+    if (no) { apprAct(+no.dataset.apprNo, 'reject', '驳回'); renderApprSheet(); renderHome(); renderInfo(); return; }
+    var ex = t.closest ? t.closest('[data-appr-ex]') : null;
+    if (ex) { execAppr(+ex.dataset.apprEx); renderApprSheet(); renderHome(); renderInfo(); return; }
+    var an = t.closest ? t.closest('[data-anom]') : null;
+    if (an) { try { GAME.mut.delivery.anomalyHandle(+an.dataset.anom, 'timeout', { handled: true }); } catch (err) {} renderDelivSheet(); renderHome(); return; }
+    var ms = t.closest ? t.closest('[data-map-store]') : null;
+    if (ms) {
+      var s = GAME.sel.storeById(+ms.dataset.mapStore);
+      if (s) {
+        showMapCard(s.name, (s.city || '') + ' · ' + (s.zone || '') + ' · ' + (s.kind || ''), [['健康', (s.health || 0) + ' 分'], ['评分', s.rating != null ? s.rating.toFixed(1) : '—'], ['日营收', fmt(s.revenue || 0)]], s.id);
+        try { if (window.CITYREAL && s.lng && s.lat) CITYREAL.flyTo(s.lng, s.lat, 13.2, 52); } catch (err) {}
+      }
+      return;
+    }
+    var md = t.closest ? t.closest('[data-map-dist]') : null;
+    if (md) {
+      var d = GAME.sel.cityDistrictStats()[+md.dataset.mapDist];
+      if (d) {
+        showMapCard(d.trade || d.name, d.name || '', [['客流', num(d.flowToday) + ' 人/日'], ['人均消费', '¥' + (d.spend || 0)], ['竞品', num(d.comp) + ' 家']], null);
+        try { var cd = (typeof CITY_DISTRICTS !== 'undefined' ? CITY_DISTRICTS : []).filter(function (x) { return x.id === d.id; })[0]; if (window.CITYREAL && cd && cd.center) CITYREAL.flyTo(cd.center[0], cd.center[1], 13.2, 52); } catch (err) {}
+      }
+      return;
+    }
+  });
+
+  /* ---------- 启动：读档（与电脑端同一键）→ 补跑到当前时间 → 开始计时 ---------- */
+  /* twin 的启动补跑（delivery.js 拼入段末尾）：7:00 开市 → 当前时间，今日数字从真实客流累计起 */
+  if (SIM.min > 420) { var _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nowMin - 420); }
+  var _boot = twinSaveBoot();
+  twinSaveInstallAuto();
+  /* 云同步与电脑端同模块（sandbox/save-cloud.js）：只调它暴露的 twinCloudBoot()，不写 Supabase 代码 */
+  if (typeof twinCloudBoot === 'function') { try { twinCloudBoot(); } catch (e) { console.warn('cloud boot failed', e); } }
+  if (!_boot.restored) { if (SIM.min > 420) { var _nm = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nm - 420); } twinSaveNow(); }
+
+  /* 时钟：与 twin 同步，每 500ms 推进 0.5×速度 分钟 */
+  setInterval(function () { if (typeof SIM !== 'undefined') { SIM.speed = speed; SIM.tick(0.5 * speed); } }, 500);
+  /* 2 秒刷新：底栏数字 + 当前屏 + 信息面板 + 配送地图 */
+  setInterval(function () {
+    if (speed <= 0) return;
+    mUpdateTopCounters();
+    if (curScreen === 'home') renderHome();
+    if (curScreen === 'stores') renderStores();
+    if (curScreen === 'hq') renderHQ();
+    renderInfo();
+    try { if (window.CITYREAL) CITYREAL.syncClock(gDay, gMin / 60); } catch (e) {}
+    try { if (typeof DeliveryMap !== 'undefined' && mapBooted) DeliveryMap.refresh(); } catch (e) {}
+  }, 2000);
+
+  /* ---------- 接线 ---------- */
+  $$('#rail button[data-screen]').forEach(function (b) { b.addEventListener('click', function () { showScreen(b.dataset.screen); }); });
+  $('#infoToggle').addEventListener('click', function () {
+    document.body.classList.toggle('infoClosed');
+    $('#infoToggle').textContent = document.body.classList.contains('infoClosed') ? '›' : '‹';
+  });
+  $$('.spdbtn[data-speed]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      speed = +b.dataset.speed;
+      $$('.spdbtn[data-speed]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+  });
+  function doSave() { var r = twinSaveManual(); if (r && r.ok) { mUpdateTopCounters(); renderMe(); renderInfo(); } }
+  $('#btnSave').addEventListener('click', doSave);
+  $('#railSave').addEventListener('click', doSave);
+  $('#mSheetX').addEventListener('click', closeMSheet);
+  $('#mSheetBg').addEventListener('click', closeMSheet);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMSheet(); });
+  var rhGo = $('#rhGo');
+  if (rhGo) rhGo.addEventListener('click', function () { $('#rotateHint').classList.add('dismissed'); });
+  var mr = $('#mapRetry');
+  if (mr) mr.addEventListener('click', function () { bootMap(); });
+  bindSwipe();
+
+  /* 首屏：数字先行（弱网也不等地图） */
+  mUpdateTopCounters();
+  renderHome();
+  renderInfo();
+  window.__mobileReady = true;
+})();
+</script>
+</body>
+</html>

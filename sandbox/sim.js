@@ -209,6 +209,8 @@ SIM._advance = function (m) {
       if (h1 !== h0) SIM._onHourBoundary(h1 % 24);
     }
   }
+  /* 配送推进：个体订单的状态机在这里走（SIM.tick 暂停时不进这里）。 */
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { deliveryTick(m); } catch (err) { SIM.log('错误', '配送推进失败：' + (err && err.message)); } }
   SIM.runDue();
 };
 SIM._onDayBoundary = function (day) {
@@ -217,6 +219,8 @@ SIM._onDayBoundary = function (day) {
   const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
   SIM.lastSettle = { day: day - 1, rev: settled.reduce((n, x) => n + x.rev, 0), profit: settled.reduce((n, x) => n + x.profit, 0), orders: settled.reduce((n, x) => n + x.traffic, 0), perStore: settled };
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
+  // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
@@ -373,7 +377,7 @@ SIM.settleDay = function (store, day) {
   else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100; } // 未跑流量：按公式估算
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
   const laborC = staff * SIM.LABOR_PER_DAY * 100;
-  const foodC = Math.round(revC * 38 / 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点
+  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；另加当日配送菜品的食材成本（签收时已记累计，菜品收入在签收时已进现金，这里只扣食材，不重算收入）
   const profitC = revC - rentC - laborC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
@@ -465,13 +469,21 @@ SIM._flowStep = function (store, minutes, hour) {
   // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
   f.accServe += f.ready * (minutes / 1);
   m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
-  /* 配送分流 30%：用小数进位累加（accDelivFrac），不直接 floor(m*0.3)——
-   * 每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖，与设计 30% 不符 */
-  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d; f.delivering += d; f.served += (m - d);
-  // 配送完成结账：平均 20 分钟
-  f.accDeliver += f.delivering * (minutes / 20);
+  /* 配送分流：个体订单是唯一来源（delivery.js 在场时）。需求率 0.3 × 复购因子
+   * （复购降则以后外卖单量跟着降）；delivery.js 未加载（旧测试沙箱）时
+   * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
+   * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
+  var _delivF = (typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1;
+  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d;
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivFromFlow(store, d); f.served += (m - d); }
+  else { f.delivering += d; f.served += (m - d); }
+  // 配送完成结账：平均 20 分钟（只在 delivery.js 未加载时走聚合计数；
+  // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）
   let paidStep = 0, paidDeliv = 0;
-  m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
+  if (!(typeof DELIV_READY !== 'undefined' && DELIV_READY)) {
+    f.accDeliver += f.delivering * (minutes / 20);
+    m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
+  }
   // 堂食用餐后结账：平均 35 分钟
   f.accEat += f.served * (minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
@@ -501,7 +513,7 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
   for (let i = 0; i < n; i++) {
     if (cnt.queued >= qcap) { f.lost++; continue; }
     const c = SIM._custNew();
-    c.id = ++SIM.seq; c.delivery = rng() < 0.3;
+    c.id = ++SIM.seq; c.delivery = rng() < 0.3 * ((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1);
     f.customers.push(c);
     cnt.queued++;
     f.todayArrived++; f.arrived++; SIM.today.customers++;
@@ -546,9 +558,13 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
         const need = 1 - c.t;
         if (rem >= need) {
           rem -= need; move(c, 'left');
-          f.paid++; f.todayPaid++; f.todayRev += c.ticket;
-          if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
-          SIM.today.orders++; SIM.today.rev += c.ticket;
+          f.paid++;
+          if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
+          else {
+            f.todayPaid++; f.todayRev += c.ticket;
+            if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
+            SIM.today.orders++; SIM.today.rev += c.ticket;
+          }
           continue;
         }
         c.t += rem; rem = 0;

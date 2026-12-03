@@ -65,18 +65,23 @@ const DEPTS = [
     mods: [{ t: '客诉工单队列', sp: 'tickets' }, { t: '服务质量', rows: [['门店服务评分', '4.5 / 5 · 行无疆·天河城店最高', ''], ['客户流失预警', '高价值会员 86 人待回访', 'mid'], ['退款赔偿（本月）', '¥8,420 · 审批合规', ''], ['服务知识库', '428 条 · 本周更新 12', '']] }],
     appr: [['重大客诉赔偿 ¥2,000', '客服部'], ['会员回访外包方案', '运营部']],
     proj: [['智能客服系统', 38], ['满意度调研体系', 70]] },
+  { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: 58, eff: 89,
+    kpis: [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['复购率', '—']],
+    mods: [{ t: '实时配送地图', sp: 'dlvmap' }, { t: '订单调度', sp: 'dlvorders' }, { t: '运力管理', sp: 'dlvcapacity' }, { t: '配送区域', sp: 'dlvzones' }, { t: '配送时效', sp: 'dlvtimeliness' }, { t: '配送费用', sp: 'dlvfees' }, { t: '配送质量', sp: 'dlvquality' }, { t: '服务商管理', sp: 'dlvproviders' }, { t: '数据分析', sp: 'dlvanalysis' }],
+    appr: [['顺丰同城季度账单核对', '财务部'], ['行无疆·天河城店配送范围扩大申请', '门店']],
+    proj: [['骑手排班优化', 42], ['配送范围全市覆盖', 63]] },
 ];
 let curDept = null;
 function deptById(id) { return DEPTS.find(d => d.id === id); }
 function apprCount() { return DEPTS.reduce((n, d) => n + d.appr.length, 0); }
 function secHQ(B, tab) {
-  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '13 大中心'; $('#sheetCrumb').textContent = '';
+  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '14 大中心'; $('#sheetCrumb').textContent = '';
   if (tab === '总部总览') curDept = null;
   if (tab === '组织架构') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心'], tab); return hqOrg(B); }
   if (tab === '审批中心') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心'], tab); return hqApprovals(B); }
   if (curDept) { setTabs(['总部总览', '组织架构', '审批中心'], ''); return deptWorkbench(B, curDept, 0); }
   setTabs(['总部总览', '组织架构', '审批中心'], '总部总览');
-  $('#sheetSub').textContent = '13 大中心';
+  $('#sheetSub').textContent = '14 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>🏛 行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">' + DEPTS.map(d => '<div class="dept glass" data-dept="' + d.id + '" style="cursor:pointer"><div class="dt2">' + d.icon + ' ' + d.name + '</div><div class="dm">' + d.lead.split(' · ')[0] + ' · ' + d.hc + ' 人 · 效率 ' + d.eff + '</div><div class="bar2 blue"><i style="width:' + d.eff + '%"></i></div><div style="display:flex;justify-content:space-between;font-size:10.8px;color:var(--mut);font-weight:700;margin-top:5px"><span>预算消耗 ' + d.used + '%</span><span>' + (d.appr.length ? '待审批 ' + d.appr.length + ' 件' : '无待审批') + '</span><span style="color:#F5C86B">进入工作台 →</span></div></div>').join('') + '</div>';

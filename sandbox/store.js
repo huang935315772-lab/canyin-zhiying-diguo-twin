@@ -56,6 +56,9 @@ const GAME = (function () {
     set plans(v) { fbPlans = v || []; },
     cross: { proj: null, meet: null, reg: null, arch: null, task: null, warn: null },
     eco: { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 },
+    /* 配送域：sandbox/delivery.js 懒种子（orders/riders/providers/zones/ledger/stats）；
+     * 存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②b。 */
+    delivery: null,
   };
 
   function bump() { version++; }
@@ -136,6 +139,15 @@ const GAME = (function () {
     cityDelivery: function () { if (typeof cityDelivery === 'function') return cityDelivery(); return null; },
     cityShareTrend: function (days) { if (typeof cityShareTrend === 'function') return cityShareTrend(days || 7); return { rows: [], avg: 0, recorded: 0 }; },
     cityPanelValues: function () { if (typeof cityPanelValues === 'function') return cityPanelValues(sel.day(), sel.min()); return null; },
+    /* 配送（sandbox/delivery.js）：派生指标只在这里算，delivery.js 未加载时回退 0/空值；
+     * 读之前先懒种子一次（delivState），否则 delivery 域还是 null。 */
+    delivToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayDeliv || 0) : 0; },
+    delivOnTimeRate: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.stats || !d.stats.todayDeliv) return 100; return Math.round(d.stats.todayOnTime / d.stats.todayDeliv * 100); },
+    delivProfitToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayProfit || 0) : 0; },
+    delivRiderAvailable: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.riders) return 0; return d.riders.filter(function (r) { return r.status === 'idle'; }).length; },
+    delivActiveOrders: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.orders) return 0; return d.orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; }).length; },
+    delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || 41) : 41; },
+    delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 }; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
@@ -326,6 +338,18 @@ const GAME = (function () {
         bump(); emit('inventory', { type: 'candidate', stage: stage });
         return item;
       },
+    },
+    /* 配送：实现在 sandbox/delivery.js（deliv*），这里只留薄委托；
+     * delivery.js 未加载时返回 null/false，不抛错。现金进出由实现走 money.spend/earn。 */
+    delivery: {
+      placeOrder: function (opts) { if (typeof delivPlaceOrder === 'function') { var o = delivPlaceOrder(opts); if (o) { bump(); emit('delivery', { type: 'place', order: o }); } return o; } return null; },
+      acceptOrder: function (id) { if (typeof delivAcceptOrder === 'function') { var ok = delivAcceptOrder(id); if (ok) { bump(); emit('delivery', { type: 'accept', id: id }); } return ok; } return false; },
+      dispatchOrder: function (id, riderId) { if (typeof delivDispatchOrder === 'function') { var r = delivDispatchOrder(id, riderId); if (r) { bump(); emit('delivery', { type: 'dispatch', id: id, rider: r.id }); } return r; } return null; },
+      pickupOrder: function (id) { if (typeof delivPickupOrder === 'function') { var ok = delivPickupOrder(id); if (ok) { bump(); emit('delivery', { type: 'pickup', id: id }); } return ok; } return false; },
+      signOrder: function (id) { if (typeof delivSignOrder === 'function') { var ok = delivSignOrder(id); if (ok) { bump(); emit('delivery', { type: 'sign', id: id }); } return ok; } return false; },
+      cancelOrder: function (id, reason) { if (typeof delivCancelOrder === 'function') { var ok = delivCancelOrder(id, reason); if (ok) { bump(); emit('delivery', { type: 'cancel', id: id, reason: reason }); } return ok; } return false; },
+      anomalyHandle: function (id, type, opts) { if (typeof delivAnomalyHandle === 'function') { var ok = delivAnomalyHandle(id, type, opts); if (ok) { bump(); emit('delivery', { type: 'anomaly', id: id, anomaly: type }); } return ok; } return false; },
+      reassignOrder: function (id) { if (typeof delivReassignOrder === 'function') { var r = delivReassignOrder(id); if (r) { bump(); emit('delivery', { type: 'reassign', id: id, rider: r.id }); } return r; } return null; },
     },
   };
 

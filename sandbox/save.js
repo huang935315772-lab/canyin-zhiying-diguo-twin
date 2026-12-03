@@ -398,6 +398,12 @@ function twinSaveRestorePayload(payload) {
     if (g.stores) _saveApplyScalar(GAME.state.stores, g.stores);
     if (g.inventory) _saveApplyScalar(GAME.state.inventory, g.inventory);
   }
+  /* ②b 配送域：game 克隆整体恢复（订单 / 台账 / 统计）；骑手实时位置
+   * 不存，恢复后由 delivRestore() 重建为待命，进行中的订单重新挂回骑手。
+   * 旧档没有 delivery 时保持懒种子值，不凭空造订单。 */
+  if (g && g.delivery) {
+    try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -510,6 +516,10 @@ function twinSaveBootFresh(storage, reason) {
   if (typeof SIM !== 'undefined' && SIM) {
     try { SIM.reset(); SIM.bind(); } catch (e) {}
   }
+  /* SIM.reset() 清零 SIM.today；配送当日统计也要同步清，否则启动补跑
+   * （twin.html 顶部那次）已记的单会留进 stats，与 SIM.today 对不上
+   * （实测 63 vs 113）。force=true：天数没变，delivDayReset 默认会 early-return。只清当日计数，复购率保留。 */
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(SIM.day, true); } catch (e) {} }
   try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
   var w = twinSaveNow(storage);
   return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };

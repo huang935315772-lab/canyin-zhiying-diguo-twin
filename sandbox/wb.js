@@ -3,7 +3,7 @@ function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split(
 /* ================= 部门工作台 · 内部组织管理（16 项导航） ================= */
 const WBNAV = ['部门工作台', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
 let wbNav = 0, wbMod = 0;
-const DEPT_VP = { ceo: '陈晓', ops: '李秀英', scm: '王磊', mkt: '赵思远', fin: '刘芳', hr: '张慧', it: '吴磊', exp: '郑强', qa: '孙丽', law: '周文', aud: '何静', str: '高翔', cs: '马丽' };
+const DEPT_VP = { ceo: '陈晓', ops: '李秀英', scm: '王磊', mkt: '赵思远', fin: '刘芳', hr: '张慧', it: '吴磊', exp: '郑强', qa: '孙丽', law: '周文', aud: '何静', str: '高翔', cs: '马丽', dlv: '陈晓峰' };
 const DEPT_POS = {
   ceo: [['董事会秘书', 1, 1, '¥18–24k'], ['战略分析师', 2, 2, '¥15–20k'], ['督办专员', 2, 1, '¥10–14k'], ['行政助理', 2, 2, '¥7–9k'], ['法务顾问', 1, 1, '¥16–22k']],
   ops: [['运营副总裁', 1, 1, '¥22–30k'], ['区域经理', 3, 3, '¥14–18k'], ['运营督导', 8, 7, '¥9–12k'], ['店长教练', 6, 6, '¥10–13k'], ['数据分析师', 4, 4, '¥11–15k'], ['培训讲师', 3, 2, '¥9–12k'], ['门店运营专员', 21, 20, '¥6–8k']],
@@ -18,8 +18,9 @@ const DEPT_POS = {
   aud: [['审计总监', 1, 1, '¥20–28k'], ['审计经理', 2, 2, '¥13–17k'], ['审计专员', 3, 3, '¥9–12k'], ['风控分析师', 1, 1, '¥11–14k']],
   str: [['数据总监', 1, 1, '¥22–30k'], ['战略分析师', 3, 3, '¥14–19k'], ['数据分析师', 4, 4, '¥12–16k'], ['商业分析师', 2, 1, '¥13–17k'], ['行业研究员', 2, 2, '¥11–15k']],
   cs: [['客服总监', 1, 1, '¥16–22k'], ['客服主管', 3, 3, '¥9–12k'], ['客服专员', 10, 9, '¥6–8k'], ['客诉处理专员', 3, 3, '¥7–9k'], ['质检专员', 1, 1, '¥8–10k']],
+  dlv: [['配送总监', 1, 1, '¥20–28k'], ['调度主管', 2, 2, '¥12–16k'], ['调度员', 4, 4, '¥8–11k'], ['骑手队长', 3, 3, '¥9–12k'], ['服务商经理', 2, 1, '¥12–16k'], ['配送数据分析师', 2, 2, '¥11–15k'], ['客服协调专员', 2, 2, '¥7–10k']],
 };
-const DEPT_AVG_SAL = { ceo: 15000, ops: 8500, scm: 8200, mkt: 9000, fin: 9500, hr: 8000, it: 12000, exp: 10000, qa: 8500, law: 11000, aud: 10000, str: 11000, cs: 6500 };
+const DEPT_AVG_SAL = { ceo: 15000, ops: 8500, scm: 8200, mkt: 9000, fin: 9500, hr: 8000, it: 12000, exp: 10000, qa: 8500, law: 11000, aud: 10000, str: 11000, cs: 6500, dlv: 8800 };
 const DEPT_ASSETS = {
   ceo: [['董事会会议室', '1 间 · 视频会议系统', '良好'], ['战略分析终端', '4 台', '良好']],
   ops: [['督导巡店终端', '8 台', '良好'], ['门店运营手册 V3', '68 册', '在用'], ['巡店车辆', '3 辆', '良好']],
@@ -34,8 +35,9 @@ const DEPT_ASSETS = {
   aud: [['审计工作底稿系统', '1 套', '在用'], ['风险监控看板', '1 套', '运行中']],
   str: [['数据仓库', '14 域', '运行中'], ['BI 分析终端', '6 台', '良好']],
   cs: [['客服坐席', '18 席', '良好'], ['智能客服系统', '1 套', '建设中']],
+  dlv: [['调度终端', '6 台', '良好'], ['骑手保温箱', '42 个', '在用'], ['配送范围图', '68 店', '在用']],
 };
-const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '以最低总成本保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全零事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。' };
+const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '以最低总成本保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全零事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
 function deptX(d) {
   if (d._x) return d._x;
   const pos = DEPT_POS[d.id] || [];
@@ -62,6 +64,7 @@ function deptWorkbench(B, d, navIx) {
   if (typeof navIx === 'number') wbNav = navIx; else wbNav = 0;
   wbMod = 0;
   const x = deptX(d);
+  if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
   $('#sheetSub').textContent = d.name;
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">总监 ' + leadName(d) + ' · 副总监 ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
@@ -91,6 +94,7 @@ function renderWb(el, B, d, x) {
   if (nav === '部门设置') return wbSettings(el, B, d, x);
 }
 function wbHome(el, B, d) {
+  if (d.id === 'dlv' && typeof dlvCenterHome === 'function') return dlvCenterHome(el, B, d);
   const mod = d.mods[wbMod] || d.mods[0];
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +

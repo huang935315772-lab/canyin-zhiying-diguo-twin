@@ -111,6 +111,35 @@
 会过期。`GAME.sel` 每次现算——188 人 / 13 部门 / 十几家店的量级下足够快。等写操作全部
 收敛到 `GAME.mut` 后，再给 selector 加版本缓存（`GAME.version()` 已提供变更信号）。
 
+### 新模块登记：城市数据（2026-12-03，城市总览面板）
+
+- **模块**：`sandbox/citystats.js`（CITY_REAL 真实广州数据 + 派生指标，一次算清），
+  渲染在 `sandbox/citypanel-render.js`（面板刷新/更多 sheet/经营分析页签），样式
+  `sandbox/citypanel.css`，面板 HTML `sandbox/citypanel-html.html`；三者拼入 twin.html，
+  拼接脚本 `sandbox/splice-city-panel.py`（断言计数，一次写盘）。
+- **派生指标进 `GAME.sel` 的是薄代理**：`sel.city*`（cityFacts/cityMarketDay/
+  cityMarketDaySoFar/cityStoreCount/cityOurShare/cityDistrictStats/cityFlowCurve/
+  cityWeather/cityRivals/cityCategoryHeat/cityPrices/cityEventsToday/cityDelivery/
+  cityShareTrend/cityPanelValues），每项 1 行 `typeof` 守卫委托，citystats 未加载时回退 0/空值。
+- **配送计数是 SIM 的实测仪表，不是估算**：`SIM.today.deliv` 与 `flowState.todayDeliv`
+  由 `_flowStep` 配送结账分支与旗舰店逐客结账分支累计；2026-12-03 顺带修了一个 SIM
+  bug——`Math.floor(m * 0.3)` 在每步只有 1–3 单时恒为 0，聚合门店永远 0 外卖，
+  改为小数进位累加（`accDelivFrac`），实测外卖占比回到约 30%。
+- **份额历史不进 `GAME.state`**：`twin_save_v1` 的恢复逻辑不会还原新顶层域，故份额
+  历史走独立 sidecar 键 `twin_city_hist_v1`（localStorage，最多 30 条 {day, ourRev, city}，
+  无 localStorage 时内存兜底），由 `refreshCityPanel` 在午夜结算后滚动记录；从安装日起算，
+  未满 7 天时图表区显示「收集中」空态。
+- **数据口径**（写在 citystats.js 的 CITY_REAL 注释里，面板与更多 sheet 有简写）：
+  人口/GDP/人均 GDP/社消/餐饮营业额为 2024 年广州市统计局统计公报；门店数 18.6 万家
+  出自《2024年广州国际美食餐饮产业大数据报告》（2024 年上半年在营门店数，
+  时代周报/格隆汇 2025-04-13 报道），非政府统计口径；登记主体 24.8 万家为
+  广州市商务局口径（截至 2024 年底餐饮商事登记市场主体），登记主体≠门店。
+- **已知缺口（不编数）**：全市平均口碑分无数据源（只展示我方评分与好评率，不展示对比）；
+  蔬菜/海鲜无单独价格行情（只列价格行情图已有的五花肉/鸡蛋/大豆油/高筋面粉四项）；
+  无展会/演唱会结构化日历（城市事件只列节假日 + 当日游戏事件）；门店按坐标落点时
+  全公司 68 家中只有 2 家在广州城区内（另 6 家在上海/北京/深圳/杭州），与 GAME.stores.gz=8
+  的口径不一致，面板已在更多 sheet 里写明，待用户定。
+
 ## 4. 已知剩余重复（未迁移，待办）
 
 - **审批执行里的部门/员工副作用仍直接写对象**：`execAppr` 的扩编/缩编（`d.hc += n`）、
