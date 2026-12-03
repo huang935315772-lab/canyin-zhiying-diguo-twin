@@ -293,6 +293,87 @@
   .heatH { font-size: 10.5px; font-weight: 800; color: var(--mut); text-align: center; padding: 4px 0; }
   .heatC { height: 30px; display: grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 5px; cursor: pointer; }
 
+  /* ===== UI polish v1.0 — visual layer only: layered glass, gold hierarchy,
+     card variety, typography rhythm, hover/transition micro-interactions.
+     No layout structure, no functionality, no palette change. ===== */
+  /* shell chrome: deeper glass + gold seam */
+  #top { background: linear-gradient(180deg, rgba(17,31,54,.97), rgba(9,18,34,.97)); border-bottom: 1px solid rgba(245,200,107,.30); }
+  #ticker { background: linear-gradient(0deg, rgba(17,31,54,.97), rgba(9,18,34,.97)); border-top: 1px solid rgba(125,195,255,.22); }
+  #rail { background: linear-gradient(160deg, rgba(14,26,46,.96), rgba(8,16,30,.96)); }
+  .tstat .v { font-size: 17.5px; }
+  .tstat:not(.blue) .v { color: #FFE9AD; text-shadow: 0 0 16px rgba(245,200,107,.38); }
+  /* floating panels: gold top edge + deeper shadow */
+  #tradeCard { border-top: 2px solid rgba(245,200,107,.55); box-shadow: 0 14px 30px rgba(1,4,10,.55); }
+  #toast { border-top: 2px solid rgba(245,200,107,.6); }
+  #evPanel { border-top: 2px solid rgba(245,200,107,.55); }
+  /* sheet: presence + depth + open animation */
+  #sheet { border-top: 2px solid rgba(245,200,107,.55); box-shadow: 0 24px 60px rgba(1,4,10,.6), 0 0 0 1px rgba(125,195,255,.14); }
+  #sheetWrap.on #sheet { animation: sheetIn .3s cubic-bezier(.2,.9,.3,1); }
+  @keyframes sheetIn { from { opacity: 0; transform: translateY(10px) scale(.995); } to { opacity: 1; transform: none; } }
+  #sheetBody { background: radial-gradient(1100px 480px at 18% -8%, rgba(43,127,212,.13), transparent 62%), radial-gradient(900px 420px at 95% 0%, rgba(240,154,31,.07), transparent 55%); }
+  #sheetBody::-webkit-scrollbar, #evPanel::-webkit-scrollbar { width: 9px; }
+  #sheetBody::-webkit-scrollbar-thumb, #evPanel::-webkit-scrollbar-thumb { background: rgba(125,195,255,.28); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+  #sheetBody::-webkit-scrollbar-thumb:hover, #evPanel::-webkit-scrollbar-thumb:hover { background: rgba(245,200,107,.55); border: 2px solid transparent; background-clip: content-box; }
+  #sheetBody::-webkit-scrollbar-track, #evPanel::-webkit-scrollbar-track { background: transparent; }
+  #sheet .sh { background: linear-gradient(180deg, rgba(20,38,64,.7), rgba(10,20,34,.35)); }
+  #sheet .sh .st { font-size: 17.5px; letter-spacing: .5px; }
+  /* section headers inside sheets: gold tick + stronger type */
+  .miniCard h4 { color: var(--gold2); font-size: 13px; letter-spacing: .06em; display: flex; align-items: center; gap: 7px; }
+  .miniCard h4::before { content: ""; width: 7px; height: 7px; background: var(--gold); border-radius: 2px; box-shadow: 0 0 8px rgba(245,200,107,.7); flex: none; }
+  /* content cards: lifted fill + hover */
+  .miniCard { background: linear-gradient(165deg, rgba(21,42,72,.6), rgba(11,21,38,.6)); border: 1px solid rgba(125,195,255,.22); transition: border-color .18s ease, box-shadow .18s ease; }
+  .miniCard:hover { border-color: rgba(125,195,255,.38); }
+  .miniCard > div > span b { font-size: 14px; }
+  .kpiS { position: relative; overflow: hidden; background: linear-gradient(165deg, rgba(22,46,78,.66), rgba(12,23,42,.66)); border: 1px solid rgba(125,195,255,.22); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+  .kpiS::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--gold), rgba(245,200,107,0)); }
+  .kpiS:nth-child(2)::before { background: linear-gradient(90deg, #53B7F5, rgba(83,183,245,0)); }
+  .kpiS:nth-child(3)::before { background: linear-gradient(90deg, #7BC98F, rgba(123,201,143,0)); }
+  .kpiS:nth-child(4)::before { background: linear-gradient(90deg, #F5A83D, rgba(245,168,61,0)); }
+  .kpiS:hover { transform: translateY(-2px); border-color: rgba(245,200,107,.45); box-shadow: 0 10px 22px rgba(1,4,10,.45); }
+  .kpiRow .kpiS:first-child .v { color: #FFF3D6; }
+  .dept { background: linear-gradient(165deg, rgba(21,42,72,.6), rgba(11,21,38,.6)); border: 1px solid rgba(125,195,255,.22); border-radius: 10px; transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+  .dept:hover { transform: translateY(-2px); border-color: rgba(245,200,107,.5); box-shadow: 0 12px 26px rgba(1,4,10,.5); }
+  .camp { background: linear-gradient(165deg, rgba(21,42,72,.6), rgba(11,21,38,.6)); border: 1px solid rgba(125,195,255,.22); position: relative; overflow: hidden; transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+  .camp::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--gold), rgba(245,200,107,0)); }
+  .camp:hover { transform: translateY(-2px); border-color: rgba(245,200,107,.5); box-shadow: 0 12px 26px rgba(1,4,10,.5); }
+  .kbCol { background: rgba(10,19,34,.55); border: 1px solid rgba(125,195,255,.18); }
+  .kbCard { transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease; }
+  .kbCard:hover { transform: translateY(-1px); border-color: rgba(245,200,107,.45); box-shadow: 0 6px 14px rgba(1,4,10,.4); }
+  .revCard { border-left: 3px solid rgba(245,200,107,.6); }
+  /* bottom strip: hero numbers + row hover */
+  .kpi3 { background: linear-gradient(165deg, rgba(22,46,78,.55), rgba(12,23,42,.55)); border: 1px solid rgba(125,195,255,.2); }
+  .kpi3 .v { color: #FFF3D6; font-size: 20px; }
+  .kpi3:first-child .v { color: var(--gold2); text-shadow: 0 0 14px rgba(245,200,107,.35); }
+  .bcard h3 { font-size: 14px; letter-spacing: .04em; }
+  .rankRow { transition: background .15s ease; border-radius: 6px; }
+  .rankRow:hover { background: rgba(232,137,12,.09); }
+  .rankRow:first-child .rn { color: #FFF3D6; }
+  .rankRow:first-child .rv2 { color: var(--gold2); }
+  .todoRow { transition: background .15s ease; border-radius: 6px; }
+  .todoRow:hover { background: rgba(83,183,245,.08); }
+  /* city panel: glowing rings + image depth */
+  .ring svg circle:nth-child(2) { filter: drop-shadow(0 0 5px rgba(245,168,61,.55)); }
+  .ring:nth-child(2) svg circle:nth-child(2) { filter: drop-shadow(0 0 5px rgba(83,183,245,.55)); }
+  .cityHead img { box-shadow: 0 4px 14px rgba(1,4,10,.5); }
+  #cityPanel h3 { font-size: 14px; letter-spacing: .04em; }
+  /* tables: header depth + row hover tick */
+  table.pl th { background: linear-gradient(180deg, rgba(16,32,56,.9), rgba(10,20,34,.9)); letter-spacing: .04em; }
+  table.pl tr { transition: background .15s ease; }
+  table.pl tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--gold); }
+  .tabulator .tabulator-row { transition: background .15s ease; }
+  /* progress bars + gantt: gloss + glow */
+  .bar2 i, .progWrap i { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 10px rgba(240,154,31,.3); }
+  .bar2.blue i { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 10px rgba(83,183,245,.3); }
+  .gTask { box-shadow: 0 1px 6px rgba(1,4,10,.4); }
+  .gTask i { box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+  /* buttons / tabs / chips: transitions + focus */
+  #rail button, #districts button, #sheetTabs button, .tbtn, .tkBtn, .spd button, .actBtn, .camp button, .mFab { transition: background .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease; }
+  .actBtn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(217,122,6,.3); }
+  .actBtn.blue:hover { box-shadow: 0 4px 12px rgba(43,127,212,.35); }
+  .actBtn.red:hover { box-shadow: 0 4px 12px rgba(229,72,77,.35); }
+  #districts button:hover { transform: translateY(-1px); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid rgba(245,200,107,.7); outline-offset: 1px; }
+  .toolbar select:focus, .toolbar input:focus, .formGrid select:focus, .formGrid input:focus, .toolRow input:focus, .toolRow select:focus { box-shadow: 0 0 0 3px rgba(240,154,31,.18); }
   /* ===== mobile: landscape adaptation + portrait hint (desktop unchanged) ===== */
   .mFab { display: none; }
   #rotateHint { display: none; }
