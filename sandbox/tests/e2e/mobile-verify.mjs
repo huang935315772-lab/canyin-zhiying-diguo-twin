@@ -1,15 +1,24 @@
-/* mobile.html 端到端验证：五屏全通、本地存档读写、PC 开店 → 同一浏览器手机端看到同一家店。
+/* mobile.html 端到端验证：照 PC 全搬版。
  * 移动端测试必须用真实触屏点按（page.touchscreen.tap；滑动用 CDP 真实触摸事件，
- * DOM.click 会绕过命中测试，故不用）。横屏 844×390 与 932×430，竖屏只测横屏提示。
- * 全程零 pageerror 才算通过；失败时截图留证并以非零码退出。
+ * DOM.click 会绕过命中测试，故不用；文本输入用 fill）。横屏 844×390 全程 +
+ * 932×430 复核；竖屏只测横屏提示。全程零 pageerror 才算通过；失败时截图留证
+ * 并以非零码退出。
+ * 覆盖：主界面（顶栏/10 项导航/地图/城市总览/底部条）→ 门店/经营分析/总部
+ * （总览密集表/组织架构/审批中心完整链/跨部门系统/部门工作台 16 项）→
+ * 供应链/配送三页签/配送管理中心 9 模块 → 人才 8 页签（协作矩阵/企业生态/
+ * 员工档案）→ 营销/城市发展（开店管线立项-取消）→ 城市市场三页签 →
+ * 系统设置（云同步 TwinCloud）→ 审批按钮+左滑批准+执行付款 → 本地存档与
+ * PC 跨端读写 → 触控目标 ≥44px 抽查。
  * 用法：cd ~/workspace/game-dev/sandbox && node tests/e2e/mobile-verify.mjs
+ * （需 8896/8897 服务在跑；测原型用 MOBILE_URL=http://127.0.0.1:8898/mobile.html，
+ * 此时电脑端地址自动取同源的 twin.html，保证跨端存档同一 localStorage）
  * （需 8896/8897 服务在跑，见 test-all.sh） */
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const URL = 'http://127.0.0.1:8896/mobile.html';
-const TWIN_URL = 'http://127.0.0.1:8896/twin.html';
+const URL = process.env.MOBILE_URL || 'http://127.0.0.1:8896/mobile.html';
+const TWIN_URL = URL.replace(/mobile\.html$/, 'twin.html');
 const SHOTS = path.resolve(process.cwd(), '../ui-framework/desktop-shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 const results = [];
@@ -40,16 +49,95 @@ async function failShot(tag) {
   await page.screenshot({ path: p, timeout: 60000 }).catch(() => {});
   console.log('     截图：' + p);
 }
-/* 真实触屏点按：取元素中心坐标，用 touchscreen.tap（不走 DOM.click） */
+/* toast（#toast 盖在弹层上方，.on 时只有「查看」按钮可点；等它消失再点，避免误触） */
+async function waitNoToast() {
+  await page.waitForFunction(() => {
+    const t = document.querySelector('#toast');
+    const s = document.querySelector('#sheetToast');
+    return (!t || !t.classList.contains('on')) && (!s || !s.classList.contains('on'));
+  }, null, { timeout: 9000 }).catch(() => {});
+}
+/* 真实触屏点按：先滚进视野，等 toast 消失，再取元素中心坐标 touchscreen.tap */
+/* 真实触屏点按：locator 命中测试 + touchscreen.tap（不用 DOM.click）。
+   scrollIntoViewIfNeeded 的「等元素稳定」在 ticker 轮播/地图动效时偶发误判，
+   失败时退回 boundingBox 坐标点按（touchscreen.tap 本身仍走命中测试）。 */
+async function stableBox(loc) {
+  /* 居中滚动 + 命中点校验。scrollIntoViewIfNeeded 只保证元素露个边：行的顶部贴在
+     视口底边时中心点已在屏外；模块按钮滚到吸顶弹层头（.sh）下面时中心点落在表头上，
+     两种都曾让点按落空。block:'center' 把元素放视口中央，避开上下吸顶区；
+     再用 elementFromPoint 确认中心点确实落在目标元素（或其子元素）上。 */
+  await loc.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {});
+  await page.waitForTimeout(350);
+  let box = await loc.boundingBox({ timeout: 10000 });
+  if (!box) throw new Error('no bounding box');
+  for (let i = 0; i < 2; i++) {
+    const ok = await loc.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !!hit && (hit === el || el.contains(hit));
+    }).catch(() => true);
+    if (ok) break;
+    await loc.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {});
+    await page.waitForTimeout(400);
+    const b2 = await loc.boundingBox({ timeout: 10000 }).catch(() => null);
+    if (b2) box = b2;
+  }
+  return box;
+}
 async function tap(selector, nth = 0) {
-  const box = await page.locator(selector).nth(nth).boundingBox({ timeout: 10000 });
-  if (!box) throw new Error('no bounding box for ' + selector);
+  const loc = page.locator(selector).nth(nth);
+  const box = await stableBox(loc);
+  await waitNoToast();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+/* 点表格行的第一格（门店名/部门名）：行的正中心常落在列宽边界上，那里是
+   Tabulator 的列宽拖拽柄（.tabulator-col-resize-handle），点按会被它吃掉、
+   到不了行的委托处理；第一格远离边界，是用户实际会点的位置。 */
+async function tapFirstCell(tableSel, rowNth = 0) {
+  const loc = page.locator(tableSel + ' .tabulator-row').nth(rowNth).locator('.tabulator-cell').first();
+  const box = await stableBox(loc);
+  await waitNoToast();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+async function tapText(selector, text) {
+  const loc = page.locator(selector).filter({ hasText: text });
+  const box = await stableBox(loc.first());
+  await waitNoToast();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+/* 卡片里的按钮：按钮本身文本是「进入」之类，按卡片标题定位再点卡片内按钮 */
+async function tapCardBtn(cardText, btnSel) {
+  const loc = page.locator('#sheetBody .miniCard', { hasText: cardText }).locator(btnSel).first();
+  const box = await stableBox(loc);
+  await waitNoToast();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+const sheetText = () => page.evaluate(() => (document.querySelector('#sheetBody') || {}).innerText || '');
+const sheetOpen = () => page.evaluate(() => document.querySelector('#sheetWrap').classList.contains('on'));
+async function waitSheet() {
+  await page.waitForFunction(() => document.querySelector('#sheetWrap').classList.contains('on') && ((document.querySelector('#sheetBody') || {}).innerText || '').length > 40, null, { timeout: 15000 });
+  await page.waitForTimeout(400);
+}
+/* 左导航：先点 ☰菜单 打开横条，再点对应项（点后导航条自动收起） */
+async function openNav(key) {
+  if (await sheetOpen()) { await tap('#sheetX'); await page.waitForTimeout(400); }
+  await tap('#btnMenu');
+  await page.waitForTimeout(400);
+  await tap(`#rail button[data-k="${key}"]`);
+  if (key !== 'map') await waitSheet();
+  else await page.waitForTimeout(600);
+}
+async function openTab(text) {
+  await tapText('#sheetTabs button', text);
+  await page.waitForTimeout(700);
+}
+async function closeSheet() {
+  if (await sheetOpen()) { await tap('#sheetX'); await page.waitForTimeout(400); }
 }
 /* 真实触摸滑动：CDP Input.dispatchTouchEvent（左滑为负向） */
 async function swipeCard(dx) {
   const cdp = await ctx.newCDPSession(page);
-  const box = await page.locator('.apprCard').first().boundingBox({ timeout: 10000 });
+  const box = await page.locator('#apprList .miniCard').first().boundingBox({ timeout: 10000 });
   const x0 = box.x + box.width * 0.75, y0 = box.y + box.height * 0.3;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
   const steps = 6;
@@ -87,30 +175,30 @@ try {
   await page.waitForTimeout(2500);
 
   // 暂停时间，避免 2 秒刷新在点按瞬间重绘列表
-  await tap('.spdbtn[data-speed="0"]');
+  await tap('.spd button[data-spd="0"]');
   await page.waitForTimeout(300);
 
-  // ---- 首页 ----
-  const home = await page.evaluate(() => ({
+  // ---- 主界面：顶栏 / 10 项导航 / 地图 / 底部条 ----
+  const main = await page.evaluate(() => ({
     cash: (document.querySelector('#stCash') || {}).textContent || '',
-    kpis: document.querySelectorAll('#homeKpis .kpi').length,
-    todos: document.querySelectorAll('#homeTodos .rowline').length,
-    feedLen: (document.querySelector('#homeFeed') || {}).innerText.length || 0,
+    day: (document.querySelector('#ckDay') || {}).textContent || '',
+    wx: (document.querySelector('#ckWx') || {}).textContent || '',
     stores: (document.querySelector('#stStoreCount') || {}).textContent || '',
-    day: (document.querySelector('#clockLine') || {}).textContent || '',
+    brand: (document.querySelector('.brand .bt') || {}).textContent || '',
+    rail: document.querySelectorAll('#rail button').length,
+    railKeys: [...document.querySelectorAll('#rail button')].map(b => b.dataset.k).join(','),
+    bkRev: (document.querySelector('#bkRev') || {}).textContent || '',
+    bkOrd: (document.querySelector('#bkOrd') || {}).textContent || '',
+    bkFlow: (document.querySelector('#bkFlow') || {}).textContent || '',
+    tick: (document.querySelector('#tickTxt') || {}).textContent || '',
+    evBadge: (document.querySelector('#evBadge') || {}).textContent || '',
   }));
-  check('首页：现金牌渲染（¥）', home.cash.includes('¥'), home.cash);
-  check('首页：5 项今日关键数', home.kpis === 5, 'kpis=' + home.kpis);
-  check('首页：3 行待办（审批/异常/扩张）', home.todos === 3, 'todos=' + home.todos);
-  check('首页：今日大事区有内容', home.feedLen > 0, 'feedLen=' + home.feedLen);
-  check('首页：门店 68 家 · 第 214 天', home.stores === '68' && home.day.includes('第 214 天'), home.stores + ' / ' + home.day);
-  await page.screenshot({ path: path.join(SHOTS, '94-mobile-home.png'), timeout: 60000 });
-
-  // ---- 地图 ----
-  await tap('#rail button[data-screen="map"]');
-  await page.waitForTimeout(1500);
-  const mapOn = await page.evaluate(() => document.querySelector('#scr-map').classList.contains('on'));
-  check('地图：切到地图屏', mapOn);
+  check('主界面：顶栏品牌 行无疆', main.brand === '行无疆', main.brand);
+  check('主界面：顶栏日期/天气/现金', main.day.includes('2026年12月3日') && main.wx.includes('晴') && main.cash.includes('¥'), main.day + ' / ' + main.wx + ' / ' + main.cash);
+  check('主界面：门店数 68（数值实时更新）', main.stores === '68', main.stores);
+  check('主界面：左导航 10 项（与 PC 一致）', main.rail === 10 && main.railKeys === 'map,stores,analysis,hq,supply,delivery,hr,market,develop,settings', main.railKeys);
+  check('主界面：底部条实时累计（今日营收/订单/客流）', main.bkRev.includes('¥') && main.bkOrd !== '' && main.bkFlow !== '', main.bkRev + ' / ' + main.bkOrd + ' / ' + main.bkFlow);
+  check('主界面：动态栏有文案，城市事件角标 ≥2（模拟推送会增长）', main.tick.length > 5 && +main.evBadge >= 2, main.tick.slice(0, 20) + ' / badge=' + main.evBadge);
   let mapCanvas = false;
   try {
     await page.waitForFunction(() => !!document.querySelector('#crMap canvas'), null, { timeout: 60000 });
@@ -118,83 +206,127 @@ try {
   } catch (e) { mapCanvas = false; }
   check('地图：真实地图画布加载（广州 PMTiles）', mapCanvas);
   if (!mapCanvas) await failShot('map');
-  const chips = await page.evaluate(() => document.querySelectorAll('#mapChips .chip').length);
-  check('地图：门店/商圈 chips 渲染', chips >= 2, 'chips=' + chips);
-  // 点一家广州店 → 底部弹卡片
-  await tap('#mapChips .chip');
+  // 商圈芯片 → 商圈卡片
+  await tap('#districts button', 1);
   await page.waitForTimeout(800);
-  const cardOn = await page.evaluate(() => document.querySelector('#mapCard').classList.contains('on'));
-  check('地图：点门店 chips 底部弹卡片', cardOn);
-  if (!cardOn) await failShot('mapcard');
-  await page.waitForTimeout(2500); // 等地图瓦片多画一点再截图
-  await page.screenshot({ path: path.join(SHOTS, '94-mobile-map.png'), timeout: 60000 });
-
-  // ---- 门店 ----
-  await tap('#rail button[data-screen="stores"]');
-  await page.waitForTimeout(800);
-  const storeCount = await page.evaluate(() => document.querySelectorAll('#storeList .listBtn').length);
-  check('门店：8 家档案店列表', storeCount === 8, 'count=' + storeCount);
-  await page.screenshot({ path: path.join(SHOTS, '94-mobile-stores.png'), timeout: 60000 });
-  await tap('#storeList .listBtn');
-  await page.waitForTimeout(800);
-  const detail = await page.evaluate(() => ({
-    on: document.querySelector('#mSheetWrap').classList.contains('on'),
-    body: (document.querySelector('#mSheetBody') || {}).innerText || '',
-  }));
-  check('门店详情：弹层打开，含配送工作台/出餐/评价', detail.on && detail.body.includes('配送工作台') && detail.body.includes('今日实时') && detail.body.includes('顾客评价'), 'len=' + detail.body.length);
-  if (!detail.on) await failShot('storedetail');
-  await tap('#mSheetX');
+  const trade = await page.evaluate(() => ({ on: getComputedStyle(document.querySelector('#tradeCard')).display !== 'none', name: (document.querySelector('#tcName') || {}).textContent || '' }));
+  check('地图：点商圈芯片弹出商圈卡片', trade.on && trade.name.length > 0, trade.name);
+  await tap('#tradeX');
+  // 城市切换：广州 → 深圳 → 广州（6 城菜单）
+  await tap('#dmCityBtn');
+  await page.waitForTimeout(600);
+  const cityMenu = await page.evaluate(() => [...document.querySelectorAll('#dmCityMenu button')].map(b => b.textContent.trim()));
+  check('地图：城市切换菜单 6 城', cityMenu.length === 6, cityMenu.join(' | ').slice(0, 80));
+  await tapText('#dmCityMenu button', '深圳');
+  await page.waitForFunction(() => { try { return window.DeliveryMap && DeliveryMap.city() === '深圳'; } catch (e) { return false; } }, null, { timeout: 30000 });
+  const cityBack = await page.evaluate(() => { try { return window.DeliveryMap.city(); } catch (e) { return '?'; } });
+  check('地图：切到深圳', cityBack === '深圳', cityBack);
+  await tap('#dmCityBtn');
   await page.waitForTimeout(500);
+  await tapText('#dmCityMenu button', '广州');
+  await page.waitForFunction(() => { try { return window.DeliveryMap && DeliveryMap.city() === '广州'; } catch (e) { return false; } }, null, { timeout: 30000 });
+  await page.waitForFunction(() => !!document.querySelector('#crMap canvas'), null, { timeout: 60000 });
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-main.png'), timeout: 60000 });
 
-  // ---- 总部 ----
-  await tap('#rail button[data-screen="hq"]');
-  await page.waitForTimeout(800);
-  const deptCount = await page.evaluate(() => document.querySelectorAll('#hqList .listBtn').length);
-  check('总部：14 大中心列表', deptCount === 14, 'count=' + deptCount);
-  await page.screenshot({ path: path.join(SHOTS, '94-mobile-hq.png'), timeout: 60000 });
-  await tap('#hqList .listBtn');
-  await page.waitForTimeout(800);
-  const bench = await page.evaluate(() => ({
-    on: document.querySelector('#mSheetWrap').classList.contains('on'),
-    body: (document.querySelector('#mSheetBody') || {}).innerText || '',
+  // ---- 右侧城市总览面板（☰城市总览 浮钮滑出） ----
+  await tap('#btnCity');
+  await page.waitForTimeout(700);
+  const city = await page.evaluate(() => ({
+    open: document.querySelector('#cityPanel').classList.contains('open'),
+    pop: (document.querySelector('#cpPop') || {}).textContent || '',
+    gdp: (document.querySelector('#cpGdp') || {}).textContent || '',
+    mkt: (document.querySelector('#cpMktDay') || {}).textContent || '',
+    stores: (document.querySelector('#cpStores') || {}).textContent || '',
+    gz: (document.querySelector('#cpGzStores') || {}).textContent || '',
+    share: (document.querySelector('#cpShare') || {}).textContent || '',
+    curve: !!document.querySelector('#cpCurveCv'),
+    distRows: document.querySelectorAll('#cpDistricts .cpTbl tr').length,
+    rivals: (document.querySelector('#cpRivals') || {}).innerText.length || 0,
   }));
-  check('总部工作台：弹层打开，含待审批/待办', bench.on && bench.body.includes('待审批') && bench.body.includes('待办'), 'len=' + bench.body.length);
-  if (!bench.on) await failShot('hqbench');
-  await tap('#mSheetX');
-  await page.waitForTimeout(500);
+  check('城市总览：面板滑出，人口/GDP/今日消费/门店数', city.open && city.pop.includes('1,897.8') && city.gdp.includes('31,032.5') && city.mkt.includes('¥') && city.stores.includes('万家'), city.pop + ' / ' + city.gdp + ' / ' + city.mkt + ' / ' + city.stores);
+  check('城市总览：我方广州 8 家 · 份额', city.gz.includes('8') && city.share.includes('%'), city.gz + ' / ' + city.share);
+  check('城市总览：客流曲线/各区排行/竞争动态', city.curve && city.distRows >= 3 && city.rivals > 0, 'distRows=' + city.distRows + ' rivalsLen=' + city.rivals);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-city.png'), timeout: 60000 });
+  // 城市市场三页签（面板「更多 ›」）
+  await tap('#cpMore');
+  await waitSheet();
+  let t = await sheetText();
+  check('城市市场：广州市场页签', t.includes('广州') && t.length > 200, 'len=' + t.length);
+  await openTab('天气与品类');
+  t = await sheetText();
+  check('城市市场：天气与品类页签（天气/品类热度/外卖堂食）', t.includes('今日天气') && t.includes('品类热度') && t.includes('外卖'), 'len=' + t.length);
+  await openTab('价格与事件');
+  t = await sheetText();
+  check('城市市场：价格与事件页签（食材价格指数/城市事件）', t.includes('食材价格指数') && t.includes('城市事件'), 'len=' + t.length);
+  await closeSheet();
+  await tap('#cpClose');
+  await page.waitForTimeout(400);
 
-  // ---- 我的 ----
-  await tap('#rail button[data-screen="me"]');
-  await page.waitForTimeout(800);
-  const me = await page.evaluate(() => {
-    const body = document.querySelector('#meBody') || {};
-    const btn = document.querySelector('#meCloudLogin');
-    const r = btn ? btn.getBoundingClientRect() : null;
-    return {
-      text: body.innerText || '', btnRight: r ? r.right : -1, vw: window.innerWidth,
-      cloudApi: (typeof window.TwinCloud !== 'undefined' && window.TwinCloud && typeof window.TwinCloud.status === 'function' && typeof window.TwinCloud.syncNow === 'function'),
-      cloudStatus: (() => { try { return window.TwinCloud.status(); } catch (e) { return null; } })(),
-      hasEmail: !!document.querySelector('#meCloudEmail'),
-    };
-  });
-  check('我的：创始人/存档/云同步状态', me.text.includes('创始人') && me.text.includes('本地存档') && me.text.includes('云同步'), 'len=' + me.text.length);
-  check('我的：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', me.cloudApi === true && me.cloudStatus && me.cloudStatus.loggedIn === false && me.hasEmail === true, JSON.stringify(me.cloudStatus));
-  check('我的：云同步登录按钮不溢出屏幕', me.btnRight > 0 && me.btnRight <= me.vw, 'btnRight=' + me.btnRight + ' vw=' + me.vw);
-  await page.screenshot({ path: path.join(SHOTS, '94-mobile-me.png'), timeout: 60000 });
+  // ---- 门店管理 ----
+  await openNav('stores');
+  t = await sheetText();
+  const storeRows = await page.evaluate(() => document.querySelectorAll('#storeTbl .tabulator-row').length);
+  check('门店管理：总览表 8 家档案店', storeRows === 8, 'rows=' + storeRows);
+  check('门店管理：预警条/月营收 KPI', t.includes('差评预警') && t.includes('本月总营收'), 'len=' + t.length);
+  await page.locator('#stQ').fill('广州');
+  await page.waitForTimeout(600);
+  const storeRowsF = await page.evaluate(() => document.querySelectorAll('#storeTbl .tabulator-row').length);
+  check('门店管理：搜索「广州」筛出 2 家', storeRowsF === 2, 'rows=' + storeRowsF);
+  await page.locator('#stQ').fill('');
+  await page.waitForTimeout(900);
+  await tapFirstCell('#storeTbl', 0);
+  await page.waitForTimeout(1000);
+  t = await sheetText();
+  check('单店详情：档案/近 14 天营收/菜单 TOP5/配送工作台', t.includes('店长') && t.includes('近 14 天营收') && t.includes('菜单 TOP5') && t.includes('配送工作台'), 'len=' + t.length);
+  if (!t.includes('配送工作台')) await failShot('storedetail');
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-stores.png'), timeout: 60000 });
 
-  // ---- 审批：按钮批准 + 左滑批准（审批是多级流转，批一级不一定让卡片消失，改以审批记录增长为准） ----
+  // ---- 经营分析 ----
+  await openNav('analysis');
+  t = await sheetText();
+  check('经营分析：损益总览（合并损益表/净利润）', t.includes('合并损益表') && t.includes('净利润'), 'len=' + t.length);
+  await openTab('单店对比');
+  t = await sheetText();
+  check('经营分析：单店对比（柱+线）', t.includes('各门店月营收'), 'len=' + t.length);
+  await openTab('成本中心');
+  t = await sheetText();
+  check('经营分析：成本中心（食材占比/营销推广）', t.includes('成本中心') && t.includes('食材成本') && t.includes('营销推广'), 'len=' + t.length);
+  await openTab('城市市场');
+  t = await sheetText();
+  check('经营分析：城市市场页签', t.includes('广州') && t.length > 200, 'len=' + t.length);
+
+  // ---- 总部管理：总览密集表 ----
+  await openNav('hq');
+  const deptRows = await page.evaluate(() => document.querySelectorAll('#deptTbl .tabulator-row').length);
+  t = await sheetText();
+  check('总部总览：14 大中心密集表', deptRows === 14, 'rows=' + deptRows);
+  check('总部总览：办公评分/效率/预算消耗/待审批列', t.includes('办公评分') && t.includes('待审批') && t.includes('工作台'), 'len=' + t.length);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-hq.png'), timeout: 60000 });
+  // 组织架构
+  await openTab('组织架构');
+  t = await sheetText();
+  check('总部：组织架构（创始人/CEO 办公室/各中心/华南大区）', t.includes('创始人') && t.includes('CEO 办公室') && t.includes('运营') && t.includes('华南大区'), 'len=' + t.length);
+
+  // ---- 审批中心：完整链 + 按钮批准 + 左滑批准 + 执行付款 ----
+  await openTab('审批中心');
+  t = await sheetText();
+  const apprChain = await page.evaluate((tt) => ({
+    cards: document.querySelectorAll('#apprList .miniCard').length,
+    chainLv: document.querySelectorAll('#apprList .apprChain .apprLv').length,
+    hasForm: !!document.querySelector('#naGo'),
+    kpi: tt.includes('待审批') && tt.includes('预算占用合计'),
+  }), t);
+  check('审批中心：待审批卡片列出', apprChain.cards > 0, 'cards=' + apprChain.cards);
+  check('审批中心：完整审批链（多级 .apprLv）', apprChain.chainLv >= 2, 'levels=' + apprChain.chainLv);
+  check('审批中心：发起审批表单 + 预算占用 KPI', apprChain.hasForm && apprChain.kpi, 'len=' + t.length);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-appr.png'), timeout: 60000 });
   const apprHist = () => page.evaluate(() => {
     const a = APPR.find(x => x.status === '待审批');
-    return a ? { id: a.id, hist: a.history.length, pend: APPR.filter(x => x.status === '待审批').length } : { id: -1, hist: -1, pend: 0 };
+    return a ? { id: a.id, hist: a.history.length, pend: APPR.filter(x => x.status === '待审批').length, status: a.status } : { id: -1, hist: -1, pend: 0, status: '' };
   });
-  await tap('#rail button[data-screen="home"]');
-  await page.waitForTimeout(600);
-  await tap('[data-go="appr"]');
-  await page.waitForTimeout(800);
-  const appr0 = await page.evaluate(() => document.querySelectorAll('.apprCard').length);
-  check('审批：待审批卡片列出', appr0 > 0, 'cards=' + appr0);
   const h0 = await apprHist();
-  await tap('[data-appr-ok]');
+  await tap('#apprList [data-ok]');
   await page.waitForTimeout(800);
   const h1 = await apprHist();
   check('审批：点「批准」后审批记录增长 1 条', h1.hist === h0.hist + 1 || h1.pend === h0.pend - 1, JSON.stringify(h0) + ' → ' + JSON.stringify(h1));
@@ -204,14 +336,252 @@ try {
   const h2 = await apprHist();
   check('审批：左滑批准后审批记录再增长 1 条', h2.hist === h1b.hist + 1 || h2.pend === h1b.pend - 1, JSON.stringify(h1b) + ' → ' + JSON.stringify(h2));
   if (!(h2.hist === h1b.hist + 1 || h2.pend === h1b.pend - 1)) await failShot('swipe');
-  await tap('#mSheetX');
+  // 同一单批到终点 → 切全部状态 → 执行付款（批准 ≠ 已付款）
+  let targetId = (await apprHist()).id;
+  for (let i = 0; i < 5 && targetId > 0; i++) {
+    const st = await page.evaluate(id => { const a = APPR.find(x => x.id === id); return a ? a.status : ''; }, targetId);
+    if (st !== '待审批') break;
+    await tap(`#apprList [data-ok="${targetId}"]`);
+    await page.waitForTimeout(700);
+  }
+  const targetStatus = await page.evaluate(id => { const a = APPR.find(x => x.id === id); return a ? { status: a.status, execDone: !!a.execDone } : null; }, targetId);
+  check('审批：多级批完进入已批准待执行', !!targetStatus && targetStatus.status === '已批准', JSON.stringify(targetStatus));
+  await page.selectOption('#afStatus', '');
+  await page.waitForTimeout(700);
+  t = await sheetText();
+  const hasExec = await page.evaluate(id => !!document.querySelector(`#apprList [data-ex="${id}"]`), targetId);
+  check('审批：已批准单现出执行按钮（批准 ≠ 已付款）', hasExec && t.includes('审批通过 ≠ 资金已支付'), 'hasExec=' + hasExec);
+  if (hasExec) {
+    await tap(`#apprList [data-ex="${targetId}"]`);
+    await page.waitForTimeout(800);
+    const afterExec = await page.evaluate(id => { const a = APPR.find(x => x.id === id); return a ? { status: a.status, execDone: !!a.execDone } : null; }, targetId);
+    check('审批：点执行后付款/执行完成', !!afterExec && (afterExec.status === '已付款' || afterExec.status === '已执行') && afterExec.execDone === true, JSON.stringify(afterExec));
+  } else {
+    check('审批：点执行后付款/执行完成', false, '无执行按钮');
+  }
+
+  // ---- 跨部门系统：8 系统 → 项目管理 → 甘特图 ----
+  await openTab('跨部门系统');
+  t = await sheetText();
+  const crossNames = ['企业审批中心', '企业项目管理中心', '企业会议管理中心', '企业制度管理中心', '企业档案中心', '企业任务督办中心', '企业绩效管理中心', '企业风险预警中心'];
+  check('跨部门系统：8 大系统齐全', crossNames.every(n => t.includes(n)), 'len=' + t.length);
+  await tapCardBtn('企业项目管理中心', '[data-sys]');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('跨部门：项目管理中心（项目列表）', t.includes('项目') && t.length > 200, 'len=' + t.length);
+  await tap('#sheetBody [data-open]');
+  await page.waitForTimeout(900);
+  t = await sheetText();
+  const gantt = await page.evaluate(() => ({ has: !!document.querySelector('#sheetBody .gantt'), tabs: [...document.querySelectorAll('#sheetBody .miniCard h4')].map(h => h.textContent).join('|') }));
+  check('项目详情：任务与甘特页签 + 甘特图', gantt.has && t.includes('甘特图'), JSON.stringify(gantt).slice(0, 160));
+  if (!gantt.has) await failShot('gantt');
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-gantt.png'), timeout: 60000 });
+
+  // ---- 部门工作台：16 项内部导航 ----
+  await openNav('hq');
+  await page.waitForTimeout(500);
+  await tapFirstCell('#deptTbl', 0);
+  await page.waitForTimeout(900);
+  t = await sheetText();
+  const wbNavCount = await page.evaluate(() => document.querySelectorAll('#sheetBody .wbNav button').length);
+  check('部门工作台：16 项内部导航', wbNavCount === 16, 'count=' + wbNavCount);
+  check('部门工作台：总监/编制/效率/预算', t.includes('总监') && t.includes('编制') && t.includes('效率') && t.includes('月预算'), 'len=' + t.length);
+  await tap('#sheetBody [data-wb="4"]');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('部门工作台：项目管理页签', t.includes('项目') && t.length > 200, 'len=' + t.length);
+  await tap('#sheetBody [data-wb="5"]');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('部门工作台：审批管理页签', t.includes('审批') && t.length > 100, 'len=' + t.length);
+  await tap('#bkHub');
+  await page.waitForTimeout(700);
+  t = await sheetText();
+  check('部门工作台：返回总部总览', t.includes('行无疆总部') && (await page.evaluate(() => document.querySelectorAll('#deptTbl .tabulator-row').length)) === 14, 'len=' + t.length);
+
+  // ---- 配送管理中心：9 模块 ----
+  await page.evaluate(() => { const h = document.querySelector('#deptTbl .tabulator-tableholder'); if (h) h.scrollTop = h.scrollHeight; });
+  await page.waitForTimeout(500);
+  const dlvRow = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#deptTbl .tabulator-row')];
+    const i = rows.findIndex(r => (r.innerText || '').includes('配送管理中心'));
+    return i;
+  });
+  check('总部总览：找到配送管理中心行', dlvRow >= 0, 'row=' + dlvRow);
+  await tapFirstCell('#deptTbl', dlvRow);
+  await page.waitForTimeout(900);
+  t = await sheetText();
+  const dlvMods = await page.evaluate(() => document.querySelectorAll('#sheetBody [data-dlvmod]').length);
+  check('配送管理中心：9 模块齐全', dlvMods === 9, 'mods=' + dlvMods);
+  check('配送管理中心：今日配送 KPI', t.includes('今日配送') || t.includes('在途'), 'len=' + t.length);
+  await tapText('#sheetBody [data-dlvmod]', '订单调度');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('配送管理中心：订单调度（在途订单表）', t.includes('在途') && t.length > 200, 'len=' + t.length);
+  await tapText('#sheetBody [data-dlvmod]', '配送费用');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('配送管理中心：配送费用（毛利台账）', t.includes('配送毛利') && t.includes('菜品收入'), 'len=' + t.length);
+  // 在城市地图上看：关弹层回地图（手机有意分歧，见 mobile-shell.js）
+  await tapText('#sheetBody [data-dlvmod]', '实时配送地图');
+  await page.waitForTimeout(800);
+  await tap('#dlvOpenMap');
+  await page.waitForTimeout(800);
+  const mapBack = await page.evaluate(() => !document.querySelector('#sheetWrap').classList.contains('on') && !!document.querySelector('#crMap canvas'));
+  check('配送管理中心：「在城市地图上看」关弹层回地图', mapBack);
+
+  // ---- 供应链 ----
+  await openNav('supply');
+  t = await sheetText();
+  check('供应链：库存监控（中央仓/青菜告急/一键补货）', t.includes('中央仓库存监控') && t.includes('青菜') && t.includes('一键补货'), 'len=' + t.length);
+  await openTab('采购订单');
+  t = await sheetText();
+  check('供应链：采购订单（PO-2026-0841/批准）', t.includes('PO-2026-0841') && t.includes('批准'), 'len=' + t.length);
+  await openTab('价格行情');
+  await page.waitForTimeout(600);
+  t = await sheetText();
+  check('供应链：价格行情（标题 + 价格曲线图）', t.includes('主要食材价格') && await page.evaluate(() => !!document.querySelector('#chPrice canvas')), 'len=' + t.length);
+  await openTab('供应商');
+  await page.waitForTimeout(600);
+  const supRows = await page.evaluate(() => document.querySelectorAll('#supTbl .tabulator-row').length);
+  check('供应链：供应商表', supRows >= 4, 'rows=' + supRows);
+
+  // ---- 配送三页签 ----
+  await openNav('delivery');
+  t = await sheetText();
+  check('配送：今日订单页签（今日配送 KPI/在途订单/来一单）', t.includes('今日配送') && t.includes('在途订单') && t.includes('来一单外卖'), 'len=' + t.length);
+  await openTab('骑手');
+  t = await sheetText();
+  check('配送：骑手页签（骑手 · N 人）', /骑手 · \d+ 人/.test(t), 'len=' + t.length);
+  await openTab('费用结算');
+  t = await sheetText();
+  check('配送：费用结算页签（菜品收入/配送毛利）', t.includes('菜品收入') && t.includes('配送毛利'), 'len=' + t.length);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-delivery.png'), timeout: 60000 });
+
+  // ---- 人才管理：8 页签 ----
+  await openNav('hr');
+  t = await sheetText();
+  check('人才管理：人才总览（总部在岗/人力健康/离职风险）', t.includes('总部在岗') && t.includes('部门人力健康') && t.includes('离职风险'), 'len=' + t.length);
+  await openTab('员工档案');
+  await page.waitForTimeout(700);
+  const empRows = await page.evaluate(() => document.querySelectorAll('#empTbl .tabulator-row').length);
+  check('人才管理：员工档案表（分页 15 行）', empRows === 15, 'rows=' + empRows);
+  await tap('#empTbl [data-prof]');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('人才管理：员工档案详情（性格五维/学历/人际关系）', t.includes('性格五维') && t.includes('学历与工作经历') && t.includes('人际关系'), 'len=' + t.length);
+  await tap('#bkRoster');
+  await page.waitForTimeout(700);
+  await openTab('薪酬与协作');
+  await page.waitForTimeout(700);
+  const heatCells = await page.evaluate(() => document.querySelectorAll('#sheetBody .heatC').length);
+  check('人才管理：协作矩阵 14×14（196 格）', heatCells === 196, 'cells=' + heatCells);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-matrix.png'), timeout: 60000 });
+  const heatMsg0 = await page.evaluate(() => (document.querySelector('#heatMsg') || {}).textContent || '');
+  const heatLoc = page.locator('#sheetBody .heatC').nth(1); // 第 1 行第 2 格（首个非对角格）
+  const heatBox = await stableBox(heatLoc);
+  await waitNoToast();
+  await page.touchscreen.tap(heatBox.x + heatBox.width / 2, heatBox.y + heatBox.height / 2);
+  await page.waitForTimeout(600);
+  const heatMsg1 = await page.evaluate(() => (document.querySelector('#heatMsg') || {}).textContent || '');
+  check('人才管理：点协作矩阵格子出两部门详情', heatMsg1 !== heatMsg0 && heatMsg1.includes('协作效率'), heatMsg1.slice(0, 60));
+  await openTab('企业生态');
+  await page.waitForTimeout(700);
+  t = await sheetText();
+  check('人才管理：企业生态页签（企业实时动态/自主行动/关系网络）', t.includes('企业实时动态') && t.includes('自主行动进行中') && t.includes('关系网络'), 'len=' + t.length);
+
+  // ---- 营销活动 ----
+  await openNav('market');
+  t = await sheetText();
+  check('营销活动：进行中活动（新建表单/抖音团购）', t.includes('新建营销活动') && t.includes('抖音团购'), 'len=' + t.length);
+  await openTab('会员 CRM');
+  t = await sheetText();
+  check('营销活动：会员 CRM（124,380 会员/复购率）', t.includes('会员总数') && t.includes('124,380') && t.includes('复购率'), 'len=' + t.length);
+  await openTab('口碑评价');
+  t = await sheetText();
+  check('营销活动：口碑评价（差评需处理）', t.includes('出餐快') && t.includes('差评'), 'len=' + t.length);
+  await openTab('竞品情报');
+  t = await sheetText();
+  check('营销活动：竞品情报（粤陈记/威胁等级）', t.includes('粤陈记') && t.includes('威胁等级'), 'len=' + t.length);
+
+  // ---- 城市发展：全国版图 / 选址 / 开店管线 ----
+  await openNav('develop');
+  t = await sheetText();
+  check('城市发展：全国版图（中国地图/城市布局）', t.includes('全国布局版图') && t.includes('广州') && await page.evaluate(() => !!document.querySelector('#cnMap')), 'len=' + t.length);
+  await openTab('选址评估');
+  t = await sheetText();
+  check('城市发展：选址评估（候选铺位/立项）', t.includes('候选铺位评估') && t.includes('立项'), 'len=' + t.length);
+  await openTab('开店管线');
+  t = await sheetText();
+  check('城市发展：开店管线（新建计划表单/在建看板）', t.includes('新建门店计划') && t.includes('在建项目'), 'len=' + t.length);
+  await page.screenshot({ path: path.join(SHOTS, '95-mobile-develop.png'), timeout: 60000 });
+  // 立项 1 家广州店再取消（走通 8 站接力的入口与取消）
+  await page.selectOption('#npCity', '广州');
+  await page.locator('#npCount').fill('1');
+  await page.waitForTimeout(300);
+  await tap('#npGo');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('城市发展：立项广州 1 家店进管线', t.includes('广州 · 1 家直营店') && t.includes('扩张计划审批'), 'len=' + t.length);
+  await tap('#planList [data-act="cancel"]');
+  await page.waitForTimeout(800);
+  t = await sheetText();
+  check('城市发展：取消计划进已取消', t.includes('已取消'), 'len=' + t.length);
+
+  // ---- 系统设置：云同步 ----
+  await openNav('settings');
+  t = await sheetText();
+  const cloud = await page.evaluate(() => ({
+    api: (typeof window.TwinCloud !== 'undefined' && window.TwinCloud && typeof window.TwinCloud.status === 'function' && typeof window.TwinCloud.syncNow === 'function'),
+    status: (() => { try { return window.TwinCloud.status(); } catch (e) { return null; } })(),
+    hasTgl: !!document.querySelector('#cloudTgl'),
+    hasBox: !!document.querySelector('#cloudBox'),
+  }));
+  check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
+  check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
+  check('系统设置：版本 v1.0 + 保存进度按钮', t.includes('v1.0') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  await tap('#btnSaveSettings');
+  await page.waitForTimeout(700);
+  const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');
+  check('系统设置：点保存进度写本地存档', saveInfo.includes('已保存'), saveInfo);
+
+  // ---- 触控目标抽查（≥44px） ----
+  await openNav('stores');
+  const touch = await page.evaluate(() => {
+    const bad = [];
+    const sample = [
+      ...[...document.querySelectorAll('#sheetTabs button')].slice(0, 2),
+      ...[...document.querySelectorAll('#top .tbtn')].slice(0, 4),
+      document.querySelector('#sheetX'),
+      ...[...document.querySelectorAll('#sheetBody .actBtn')].slice(0, 3),
+    ].filter(Boolean);
+    sample.forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.height < 44 || r.width < 44) bad.push((el.id || el.className || el.tagName) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+    });
+    return { n: sample.length, bad };
+  });
+  check('触控：抽查页签/顶栏/关闭/操作按钮 ≥44px', touch.bad.length === 0, 'n=' + touch.n + ' bad=' + touch.bad.join(','));
+  await closeSheet();
+  await tap('#btnMenu');
   await page.waitForTimeout(400);
+  const railTouch = await page.evaluate(() => {
+    const bad = [];
+    document.querySelectorAll('#rail button').forEach(b => {
+      const r = b.getBoundingClientRect();
+      if (r.height < 44) bad.push((b.dataset.k || '') + ':' + Math.round(r.height));
+    });
+    return bad;
+  });
+  check('触控：左导航 10 项高度 ≥44px', railTouch.length === 0, 'bad=' + railTouch.join(','));
+  await tap('#rail button[data-k="map"]');
+  await page.waitForTimeout(500);
 
   // ---- 本地存档：手机端写入格式 ----
   const save1 = await readSave();
   check('存档：手机端已写 twin_save_v1（format=1）', !!save1 && save1.format === 1 && save1.stores === 8, JSON.stringify(save1));
 
-  // ---- PC 开店 → 手机端看到同一家店（同一浏览器 localStorage） ----
+  // ---- PC 开店 → 手机端看到同一家店（同一浏览器 localStorage，同源） ----
   console.log('[mobile-verify] 切到电脑端 twin.html 开一家店');
   await gotoTwin();
   const pcAdded = await page.evaluate(() => {
@@ -229,17 +599,17 @@ try {
   await page.goto(URL, { waitUntil: 'load', timeout: 90000 });
   await page.waitForFunction(() => window.__mobileReady === true, null, { timeout: 60000 });
   await page.waitForTimeout(2000);
-  await tap('.spdbtn[data-speed="0"]');
-  await tap('#rail button[data-screen="stores"]');
-  await page.waitForTimeout(800);
+  await tap('.spd button[data-spd="0"]');
+  await openNav('stores');
   const mobileSees = await page.evaluate(() => ({
-    count: document.querySelectorAll('#storeList .listBtn').length,
-    text: (document.querySelector('#storeList') || {}).innerText || '',
+    count: document.querySelectorAll('#storeTbl .tabulator-row').length,
+    text: (document.querySelector('#sheetBody') || {}).innerText || '',
   }));
   check('手机端：看到电脑端开的同一家店', mobileSees.count === 9 && mobileSees.text.includes('行无疆·手机验证店'), 'count=' + mobileSees.count);
   if (mobileSees.count !== 9) await failShot('crosssave');
 
   // ---- 反向：手机端保存 → 电脑端读到 ----
+  await closeSheet();
   await tap('#btnSave');
   await page.waitForTimeout(800);
   await gotoTwin();
@@ -249,7 +619,7 @@ try {
   });
   check('电脑端：读到手机端保存的同一家店', pcSees.has === true && pcSees.list === 9, JSON.stringify(pcSees));
 
-  // ---- 横屏 932×430：五屏导航 ----
+  // ---- 横屏 932×430：10 项导航 ----
   console.log('[mobile-verify] 横屏 932×430 复核');
   const page2 = await ctx.newPage();
   page2.on('pageerror', e => pageErrors.push('932: ' + e.message.slice(0, 200)));
@@ -257,13 +627,34 @@ try {
   await page2.goto(URL, { waitUntil: 'load', timeout: 90000 });
   await page2.waitForFunction(() => window.__mobileReady === true, null, { timeout: 60000 });
   await page2.waitForTimeout(1500);
-  for (const scr of ['home', 'map', 'stores', 'hq', 'me']) {
-    const box = await page2.locator(`#rail button[data-screen="${scr}"]`).boundingBox();
+  const NAV_TITLES = { stores: '门店管理', analysis: '经营分析', hq: '行无疆总部', supply: '供应链', delivery: '配送', hr: '人才管理', market: '营销活动', develop: '城市发展', settings: '系统设置' };
+  const waitNoToast2 = () => page2.waitForFunction(() => {
+    const t = document.querySelector('#toast');
+    const st = document.querySelector('#sheetToast');
+    return (!t || !t.classList.contains('on')) && (!st || !st.classList.contains('on'));
+  }, null, { timeout: 9000 }).catch(() => {});
+  for (const [key, title] of Object.entries(NAV_TITLES)) {
+    await waitNoToast2();
+    const menuBox = await page2.locator('#btnMenu').boundingBox();
+    if (!menuBox) { check(`932×430：打开「${title}」`, false, '菜单按钮无包围盒'); continue; }
+    await page2.touchscreen.tap(menuBox.x + menuBox.width / 2, menuBox.y + menuBox.height / 2);
+    await page2.waitForTimeout(400);
+    await waitNoToast2();
+    // 导航栏是横向滚动条：最后一项「系统设置」初始有一半在视口外，须先横向滚进来再点
+    await page2.locator(`#rail button[data-k="${key}"]`).evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' })).catch(() => {});
+    await page2.waitForTimeout(300);
+    const box = await page2.locator(`#rail button[data-k="${key}"]`).boundingBox();
+    if (!box) { check(`932×430：打开「${title}」`, false, '导航按钮无包围盒'); continue; }
     await page2.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-    await page2.waitForTimeout(700);
-    const on = await page2.evaluate(s => document.querySelector('#scr-' + s).classList.contains('on'), scr);
-    check(`932×430：切到「${scr}」屏`, on);
-    if (!on) await failShot('nav932-' + scr);
+    await page2.waitForTimeout(900);
+    const got = await page2.evaluate(() => ({ on: document.querySelector('#sheetWrap').classList.contains('on'), title: (document.querySelector('#sheetTitle') || {}).textContent || '' }));
+    check(`932×430：打开「${title}」`, got.on && got.title === title, got.title + (got.on ? '' : '（弹层未开）'));
+    if (!got.on || got.title !== title) await failShot('nav932-' + key);
+    if (got.on) {
+      const xBox = await page2.locator('#sheetX').boundingBox();
+      if (xBox) await page2.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
+      await page2.waitForTimeout(400);
+    }
   }
   await page2.close();
 
@@ -281,13 +672,12 @@ try {
     return { display: cs.display, text: (el.innerText || '').slice(0, 40) };
   });
   check('竖屏：显示横屏提示', hint.display === 'flex' && hint.text.includes('横屏'), JSON.stringify(hint));
-  // 竖屏截图只是留证：无头 Chromium 偶发 captureScreenshot 协议失败，重试一次仍失败只记警告，不判产品失败
   try {
-    await page3.screenshot({ path: path.join(SHOTS, '94-mobile-portrait.png'), timeout: 60000 });
+    await page3.screenshot({ path: path.join(SHOTS, '95-mobile-portrait.png'), timeout: 60000 });
   } catch (e) {
     console.log('     竖屏截图重试…');
     await page3.waitForTimeout(1500);
-    await page3.screenshot({ path: path.join(SHOTS, '94-mobile-portrait.png'), timeout: 60000 }).catch(err => console.log('     竖屏截图失败（仅留证）：' + String(err && err.message ? err.message : err).slice(0, 120)));
+    await page3.screenshot({ path: path.join(SHOTS, '95-mobile-portrait.png'), timeout: 60000 }).catch(err => console.log('     竖屏截图失败（仅留证）：' + String(err && err.message ? err.message : err).slice(0, 120)));
   }
   await page3.close();
 } catch (e) {
