@@ -42,7 +42,16 @@ const GAME = (function () {
 
   var state = {
     time: { day: 214, min: 630, speed: 1 },
-    money: { cash: 265700, loan: 1800000, loans: [] }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
+    money: { cash: 265700, loan: 1800000, loans: [], journal: [], journalDaily: {}, openingC: 26570000, journalDroppedC: 0 }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
+    /* SIM V2 阶段 0（sandbox/ledger.js）：journal 资金总账（整数分，滚动 4000 条，
+     * 淘汰累计 journalDroppedC / journalDroppedDay）、journalDaily 日汇总、openingC 期初（分，
+     * 种子值 = 种子现金 265700 元 ×100；老存档接管由 ledger.js sim2Ensure 懒初始化）。 */
+    /* 事件日志 Tier A：关键事件结构化记录，随主存档保存，保留 30 天滚动（ledger.js EVLOG）；
+     * Tier B 逐客/批次全事件只进运行时缓冲 SIM2.tierB，不进 state（SIMV2-DESIGN §4.2）。 */
+    evlog: [],
+    /* SIM V2 引擎自有状态：seqNext 全局序号、snapMarks/snapshots 每 7 日轻快照（环 5）、
+     * aggSeeded 聚合层种子标记、ledgerSeeded 总账接管标记（ledger.js 维护）。 */
+    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false },
     stores: { total: 68, gz: 8, list: [] },
     employees: { list: null, flows: [] },
     depts: {
@@ -173,44 +182,74 @@ const GAME = (function () {
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
+  /* SIM V2 阶段 0：资金写操作优先经总账 LEDGER.post 落账（ledger.js 未加载时
+   * 返回 null，调用方回退旧路径直改现金，行为与 V1 完全一致）。
+   * LEDGER.post 已负责改现金 + bump，mut 只负责校验与按原 type 发一次 'money' 事件。 */
+  function ledgerPostOrNull(o) {
+    try { if (typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function') return LEDGER.post(o); } catch (e) {}
+    return null;
+  }
+  /* spend/earn 的 opts 归一：第二参 why 可为字符串（旧调用）或 opts 对象，
+   * 第三参 opts = {acct, bizRef, memo}；无 opts 时落 misc / {type:'legacy'}。 */
+  function moneyOpts(why, opts) {
+    var o = (why && typeof why === 'object') ? why : (opts || {});
+    return {
+      acct: o.acct || 'misc',
+      bizRef: (o.bizRef && typeof o.bizRef === 'object') ? o.bizRef : { type: 'legacy' },
+      memo: o.memo || (typeof why === 'string' ? why : '')
+    };
+  }
+
   var mut = {
     money: {
-      spend: function (amount, why) {
+      spend: function (amount, why, opts) {
         amount = Math.round(+amount || 0);
         if (amount <= 0) return false;
         if (state.money.cash < amount) return false;
-        state.money.cash -= amount;
-        bump(); emit('money', { type: 'spend', amount: amount, why: why || '', cash: state.money.cash, loan: state.money.loan });
+        var o = moneyOpts(why, opts);
+        var entry = ledgerPostOrNull({ acct: o.acct, amountC: -amount * 100, bizRef: o.bizRef, memo: o.memo });
+        if (!entry) { state.money.cash -= amount; bump(); }
+        emit('money', { type: 'spend', amount: amount, why: typeof why === 'string' ? why : '', entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
         return true;
       },
-      earn: function (amount, why) {
+      earn: function (amount, why, opts) {
         amount = Math.round(+amount || 0);
         if (amount <= 0) return false;
-        state.money.cash += amount;
-        bump(); emit('money', { type: 'earn', amount: amount, why: why || '', cash: state.money.cash, loan: state.money.loan });
+        var o = moneyOpts(why, opts);
+        var entry = ledgerPostOrNull({ acct: o.acct, amountC: amount * 100, bizRef: o.bizRef, memo: o.memo });
+        if (!entry) { state.money.cash += amount; bump(); }
+        emit('money', { type: 'earn', amount: amount, why: typeof why === 'string' ? why : '', entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
         return true;
       },
       borrow: function (amount) {
         amount = Math.ceil((+amount || 0) / 10000) * 10000;
         if (amount <= 0) return 0;
-        state.money.loan += amount; state.money.cash += amount;
-        bump(); emit('money', { type: 'borrow', amount: amount, cash: state.money.cash, loan: state.money.loan });
+        state.money.loan += amount;
+        /* 现金经总账落 loan_in（银行放款等走此入口，不落账会打穿总账恒等式；
+         * 按万取整等旧语义不变，ledger.js 未加载时回退直改现金） */
+        var entry = ledgerPostOrNull({ acct: 'loan_in', amountC: amount * 100, bizRef: { type: 'legacy' }, memo: '借款' });
+        if (!entry) { state.money.cash += amount; bump(); }
+        emit('money', { type: 'borrow', amount: amount, entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
         return amount;
       },
       repay: function (amount) {
         amount = Math.round(+amount || 0);
         var pay = Math.min(amount, state.money.cash, state.money.loan);
         if (pay <= 0) return 0;
-        /* 先还经营贷台账（最早借的先还），剩下的再抵其余贷款；现金与债务总额只动一次 */
-        var rest = pay, loans = state.money.loans || [];
+        /* 先还经营贷台账（最早借的先还），剩下的再抵其余贷款；现金与债务总额只动一次。
+         * 现金经总账落 loan_out 一笔（阶段 0 起 repay 内部走总账，签名不变）。 */
+        var rest = pay, loans = state.money.loans || [], firstLoanId = null;
         for (var i = 0; i < loans.length && rest > 0; i++) {
           var ln = loans[i];
           if (!ln || ln.kind !== 'op385' || !(ln.balance > 0)) continue;
+          if (!firstLoanId) firstLoanId = ln.id;
           var cut = Math.min(ln.balance, rest);
           ln.balance -= cut; rest -= cut;
         }
-        state.money.cash -= pay; state.money.loan -= pay;
-        bump(); emit('money', { type: 'repay', amount: pay, cash: state.money.cash, loan: state.money.loan });
+        var entry = ledgerPostOrNull({ acct: 'loan_out', amountC: -pay * 100, bizRef: { type: 'loan', id: firstLoanId }, memo: '偿还贷款' });
+        if (!entry) { state.money.cash -= pay; bump(); }
+        state.money.loan -= pay;
+        emit('money', { type: 'repay', amount: pay, entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
         return pay;
       },
       /* 公司经营贷 op385：唯一产生台账记录的入口。借多少到手多少，不扣手续费、不取整；
@@ -222,8 +261,11 @@ const GAME = (function () {
         var loans = state.money.loans || (state.money.loans = []);
         var ln = { id: 'op385-' + (loans.length + 1), kind: 'op385', principal: amount, balance: amount, rate: OP385_RATE, takenDay: state.time.day, lastInterestDay: state.time.day };
         loans.push(ln);
-        state.money.loan += amount; state.money.cash += amount;
-        bump(); emit('money', { type: 'borrowOp385', amount: amount, loanId: ln.id, cash: state.money.cash, loan: state.money.loan });
+        state.money.loan += amount;
+        /* 现金经总账落 loan_in 一笔（阶段 0 起借入走总账，签名与 3.85% 口径不变） */
+        var entry = ledgerPostOrNull({ acct: 'loan_in', amountC: amount * 100, bizRef: { type: 'loan', id: ln.id }, memo: '经营贷借入' });
+        if (!entry) { state.money.cash += amount; bump(); }
+        emit('money', { type: 'borrowOp385', amount: amount, loanId: ln.id, entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
         return amount;
       },
       /* 经营贷按日计息：对每笔余额 > 0 的 op385 贷款收利息 = 余额 × 3.85% / 365 × 自上次计息起的天数，
@@ -232,7 +274,7 @@ const GAME = (function () {
        * 债务总额同步增加，台账与总额始终一致。返回本次共收的利息（元，取整后）。 */
       accrueOp385Interest: function () {
         var loans = state.money.loans || (state.money.loans = []);
-        var day = state.time.day, total = 0, changed = false;
+        var day = state.time.day, total = 0, changed = false, postedAny = false;
         loans.forEach(function (ln) {
           if (!ln || ln.kind !== 'op385' || !(ln.balance > 0)) return;
           var last = (ln.lastInterestDay != null) ? ln.lastInterestDay : ln.takenDay;
@@ -242,11 +284,15 @@ const GAME = (function () {
           var interest = Math.round(ln.balance * (ln.rate || OP385_RATE) * days / 365);
           if (interest <= 0) return;
           var pay = Math.min(interest, state.money.cash);
-          state.money.cash -= pay;
+          /* 实付利息经总账逐笔落 interest（bizRef 指向该笔贷款）；利滚入本金的部分
+           * 不动现金、不落 journal（总账只记现金流），余额/债务总额照旧同步。 */
+          var entry = pay > 0 ? ledgerPostOrNull({ acct: 'interest', amountC: -pay * 100, bizRef: { type: 'loan', id: ln.id }, memo: '经营贷利息' }) : null;
+          if (pay > 0 && !entry) state.money.cash -= pay;
+          if (entry) postedAny = true;
           if (pay < interest) { var cap = interest - pay; ln.balance += cap; state.money.loan += cap; }
           total += interest; changed = true;
         });
-        if (changed) { bump(); emit('money', { type: 'interestOp385', amount: total, cash: state.money.cash, loan: state.money.loan }); }
+        if (changed) { if (!postedAny) bump(); emit('money', { type: 'interestOp385', amount: total, cash: state.money.cash, loan: state.money.loan }); }
         return total;
       },
     },
@@ -400,7 +446,7 @@ const GAME = (function () {
   pxGlobal('gDay', function () { return state.time.day; }, function (v) { v = Math.round(+v || 0); if (v !== state.time.day) { state.time.day = v; bump(); emit('time', { day: v, min: state.time.min }); } });
   pxGlobal('gMin', function () { return state.time.min; }, function (v) { v = +v || 0; if (v !== state.time.min) { state.time.min = v; bump(); emit('time', { day: state.time.day, min: v }); } });
   pxGlobal('speed', function () { return state.time.speed; }, function (v) { state.time.speed = +v || 0; });
-  pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { state.money.cash = Math.round(+v || 0); bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
+  pxGlobal('GAME_CASH', function () { return state.money.cash; }, function (v) { v = Math.round(+v || 0); var delta = v - state.money.cash; var entry = delta !== 0 ? ledgerPostOrNull({ acct: 'misc', amountC: delta * 100, bizRef: { type: 'legacy' }, memo: 'GAME_CASH 直写' }) : null; if (!entry) state.money.cash = v; if (!entry) bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
   pxGlobal('GAME_LOAN', function () { return state.money.loan; }, function (v) { state.money.loan = Math.round(+v || 0); bump(); emit('money', { cash: state.money.cash, loan: state.money.loan }); });
   pxGlobal('GAME_STORES', function () { return state.stores.total; }, function (v) { state.stores.total = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });
   pxGlobal('GAME_GZ_STORES', function () { return state.stores.gz; }, function (v) { state.stores.gz = Math.round(+v || 0); bump(); emit('stores', { total: state.stores.total, gz: state.stores.gz }); });

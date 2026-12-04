@@ -75,7 +75,20 @@ SIM.data = {
   setDay(d) { if (_hasGame() && GAME.time) GAME.time.day = d; else if (typeof gDay !== 'undefined') gDay = d; SIM.day = d; },
   setMin(m) { if (_hasGame() && GAME.time) GAME.time.min = m; else if (typeof gMin !== 'undefined') gMin = m; SIM.min = m; },
   cash() { const s = _gs(); if (s && s.money && typeof s.money.cash === 'number') return s.money.cash; if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') return GAME.money.cash; return (typeof GAME_CASH !== 'undefined' && typeof GAME_CASH === 'number') ? GAME_CASH : 0; },
-  addCash(n) { if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') GAME.money.cash += n; else if (typeof GAME_CASH !== 'undefined') GAME_CASH += n; },
+  /* 阶段1：addCash 保留函数名，新增 acct/bizRef 形参登记科目（S0 本体负责转发 LEDGER；
+   * 本文件的主链调用点一律带科目调用，不再裸调）。
+   * S0 转发实现：本体已转 LEDGER.post（直写清零，ledger.js 未加载时回退旧直写）。
+   * bridge.js 的包装在本函数之外叠加（保存 _bridgeAddCashOrig 后替换本函数）：
+   * v24 时包装层拦截不落账；非 v24 时最终仍落到这里进总账，现金只动一次。 */
+  addCash(n, acct, bizRef) {
+    const amt = +n || 0;
+    if (amt && typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function' && _hasGame() && GAME.state) {
+      const entry = LEDGER.post({ acct: acct || 'misc', amountC: Math.round(amt * 100), bizRef: bizRef || { type: 'legacy' }, memo: 'SIM.data.addCash' });
+      if (entry) { if (GAME.emit) GAME.emit('money', { type: 'ledger', entry: entry, cash: GAME.state.money.cash, loan: GAME.state.money.loan }); return amt; }
+    }
+    if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') GAME.money.cash += amt; else if (typeof GAME_CASH !== 'undefined') GAME_CASH += amt;
+    return amt;
+  },
   loan() { const s = _gs(); if (s && s.money && typeof s.money.loan === 'number') return s.money.loan; if (_hasGame() && GAME.money && typeof GAME.money.loan === 'number') return GAME.money.loan; return (typeof GAME_LOAN !== 'undefined' && typeof GAME_LOAN === 'number') ? GAME_LOAN : 0; },
   stores() { const s = _gs(); if (s && s.stores && Array.isArray(s.stores.list)) return s.stores.list; if (_hasGame() && Array.isArray(GAME.stores)) return GAME.stores; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {} return []; },
   depts() { const s = _gs(); if (s && s.depts && Array.isArray(s.depts.list)) return s.depts.list; if (_hasGame() && Array.isArray(GAME.depts)) return GAME.depts; try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {} return []; },
@@ -100,6 +113,137 @@ SIM.data = {
     SIM.log('任务', '下发任务未执行（任务中心未加载）：' + task.name);
     return false;
   },
+};
+
+/* ================= SIM V2 阶段1：事件结算 / 聚合批次 / 发薪单据 =================
+ * 契约（PROGRESS-v14 阶段0）：LEDGER.post({acct, amountC, bizRef, memo}) 是资金唯一入口；
+ * EVLOG.record(ev) 落 Tier A；GAME.state.sim2 是 V2 自有域（懒种子，存档 format=1 不变）。
+ * LEDGER/EVLOG 由 S0 的 ledger.js 提供；未加载时 _post 退回带科目的 addCash（S0 版 addCash
+ * 内部同样转发 LEDGER），_ev 只进运行时缓冲——最终口径以 S0 落地为准。 */
+SIM._post = function (acct, amountC, bizRef, memo) {
+  amountC = Math.round(amountC || 0);
+  if (!amountC) return null;
+  if (typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function') {
+    return LEDGER.post({ acct: acct, amountC: amountC, bizRef: bizRef || { type: 'legacy' }, memo: memo || '' });
+  }
+  SIM.data.addCash(amountC / 100, acct, bizRef);
+  return { acct: acct, amountC: amountC, bizRef: bizRef || { type: 'legacy' }, memo: memo || '', fallback: true };
+};
+SIM._ev = function (kind, storeId, payload, causeSeq) {
+  const ev = { seq: 0, day: SIM.day, min: SIM.min, kind: kind, actor: 'SIM', storeId: storeId == null ? null : storeId, payload: payload || {}, causeSeq: causeSeq || 0 };
+  if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') { try { EVLOG.record(ev); } catch (e) {} }
+  if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.push(ev); if (SIM2.tierB.length > 20000) SIM2.tierB.splice(0, SIM2.tierB.length - 20000); }
+  (SIM._tierB = SIM._tierB || []).push(ev);
+  if (SIM._tierB.length > 20000) SIM._tierB.splice(0, SIM._tierB.length - 20000);
+  return ev;
+};
+SIM._sim2 = function () {
+  const s = _gs();
+  if (s) {
+    if (!s.sim2 || typeof s.sim2 !== 'object') s.sim2 = { seqNext: 1, snapMarks: [], aggSeeded: false };
+    return s.sim2;
+  }
+  if (!SIM._sim2Local) SIM._sim2Local = { seqNext: 1, snapMarks: [], aggSeeded: false };
+  return SIM._sim2Local;
+};
+/* ---- 结账事件（store.pay）：详细店营收的唯一来源 ---- */
+SIM._payAgg = {};   // day -> storeId -> {n, amtC}
+SIM._payEvents = []; // 原始结账事件（保留近 3 天供对账/自检）
+SIM._emitPay = function (store, count, amountC, min) {
+  if (!(count > 0) || !amountC) return;
+  const day = SIM.day;
+  const byStore = SIM._payAgg[day] || (SIM._payAgg[day] = {});
+  const a = byStore[store.id] || (byStore[store.id] = { n: 0, amtC: 0 });
+  a.n += count; a.amtC += amountC;
+  const ev = { day: day, min: (min != null ? min : SIM.min), kind: 'store.pay', storeId: store.id, payload: { count: count, amountC: amountC } };
+  SIM._payEvents.push(ev);
+  SIM._ev('store.pay', store.id, ev.payload);
+};
+SIM.payEventsFor = function (day, storeId) { return SIM._payEvents.filter(e => e.day === day && e.storeId === storeId); };
+SIM.paySumC = function (day, storeId) { const a = (SIM._payAgg[day] || {})[storeId]; return a ? a.amtC : 0; };
+/* ---- 聚合店（L1 批次保真）----
+ * 名单来源：权威总数 GAME.state.stores.total（68，公司口径）− 详细店 GAME.state.stores.list；
+ * 差额即聚合店数（现行口径 60）。每家聚合记录的城市/商圈/业态按详细店名单循环取样
+ * （详细店本身即 6 城样本，见 suite.js/expand.js 的 PLAN_CITIES 与 STORE_KINDS 口径），
+ * 座位/员工/面积/健康以种子 RNG 在模板附近抖动，id 固定 agg_1…，同种子稳定重演。 */
+SIM._aggById = {};
+SIM.aggStores = function () {
+  const s2 = SIM._sim2();
+  if (s2.aggSeeded && Array.isArray(s2.aggStores) && s2.aggStores.length) { SIM._aggById = {}; s2.aggStores.forEach(a => { SIM._aggById[a.id] = a; }); return s2.aggStores; }
+  const detailed = SIM.data.stores();
+  const s = _gs();
+  const total = (s && s.stores && typeof s.stores.total === 'number') ? s.stores.total : Math.max(detailed.length, 68);
+  const n = Math.max(0, total - detailed.length);
+  const cities = ['广州', '上海', '北京', '深圳', '杭州', '成都'];
+  const kinds = (typeof STORE_KINDS !== 'undefined' && Array.isArray(STORE_KINDS)) ? STORE_KINDS : ['粉面', '快餐', '米线', '茶饮', '烧烤', '面馆', '烘焙', '酒馆'];
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const tpl = detailed.length ? detailed[i % detailed.length] : null;
+    const rng = _simRng((SIM.seed >>> 0) * 100003 + (i + 1) * 7919 + 17);
+    const city = tpl ? (tpl.city || cities[i % cities.length]) : cities[i % cities.length];
+    out.push({
+      id: 'agg_' + (i + 1), agg: true,
+      name: (typeof BRAND !== 'undefined' ? BRAND : '行无疆') + '·' + city + '聚合' + (i + 1) + '店',
+      city: city, zone: tpl ? (tpl.zone || '') : '', kind: tpl ? (tpl.kind || kinds[i % kinds.length]) : kinds[i % kinds.length],
+      seats: Math.max(20, Math.min(120, (tpl && tpl.seats || 50) + Math.floor(rng() * 21) - 10)),
+      staff: Math.max(5, (tpl && tpl.staff || 12) + Math.floor(rng() * 5) - 2),
+      area: Math.max(60, (tpl && tpl.area || 180) + Math.floor(rng() * 61) - 30),
+      health: Math.max(55, Math.min(98, (tpl && tpl.health || 85) + Math.floor(rng() * 11) - 5)),
+      rating: tpl && tpl.rating || 4.3, status: '营业中', mgr: tpl && tpl.mgr || '',
+    });
+  }
+  s2.aggStores = out; s2.aggSeeded = true;
+  SIM._aggById = {}; out.forEach(a => { SIM._aggById[a.id] = a; });
+  return out;
+};
+SIM._aggBatches = [];       // 批次事件（近 7 天）
+SIM._aggGenDays = {};       // day -> true，已生成去重
+SIM.AGG_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]; // 营业时段每小时 1 批（拍板定案）
+SIM._aggGenDay = function (day) {
+  if (SIM._aggGenDays[day]) return;
+  SIM._aggGenDays[day] = true;
+  const aggs = SIM.aggStores();
+  const pfOf = st => (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(st) : 1;
+  for (let i = 0; i < aggs.length; i++) {
+    const st = aggs[i];
+    if (st.status === '停业整顿' || st.status === '装修中') continue;
+    const expDay = SIM.expectedTraffic(st, day); // 系数快照走 expectedTraffic 现有口径（竞争/口碑/菜品同点）
+    const f = SIM.flowState(st);
+    const snap = { health: st.health, comp: (f && f._expCompV != null) ? f._expCompV : 1, repF: (f && f._expRepV != null) ? f._expRepV : 1, menuF: (f && f._expMenuFV != null) ? f._expMenuFV : 1, weather: SIM.weatherFactor(day) };
+    for (let h = 0; h < SIM.AGG_HOURS.length; h++) {
+      const hour = SIM.AGG_HOURS[h];
+      const rng = _simRng((SIM.seed >>> 0) * 31 + _simIdNum(st.id) * 131 + day * 1441 + hour * 17 + 7);
+      const expH = expDay * SIM._curveNorm[hour];
+      const orders = Math.max(0, Math.round(expH * (0.85 + rng() * 0.3)));
+      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st));
+      const lost = Math.round(orders * rng() * 0.08);
+      const bad = orders > 0 ? Math.round(orders * rng() * 0.03) : 0;
+      const ev = { day: day, min: hour * 60, kind: 'agg.batch', storeId: st.id, payload: { orders: orders, amountC: amountC, lost: lost, bad: bad, snap: snap } };
+      SIM._aggBatches.push(ev);
+      const idx = (SIM._aggDayIndex || (SIM._aggDayIndex = {}))[day] || ((SIM._aggDayIndex)[day] = {});
+      const ia = idx[st.id] || (idx[st.id] = { n: 0, amtC: 0 });
+      ia.n += orders; ia.amtC += amountC;
+      SIM._ev('agg.batch', st.id, ev.payload);
+    }
+  }
+  if (SIM._aggDayIndex) { const cut2 = day - 7; Object.keys(SIM._aggDayIndex).forEach(d => { if (+d <= cut2) delete SIM._aggDayIndex[d]; }); }
+  const cut = day - 7;
+  SIM._aggBatches = SIM._aggBatches.filter(e => e.day > cut);
+};
+SIM.aggBatchesFor = function (day, storeId) { return SIM._aggBatches.filter(e => e.day === day && e.storeId === storeId); };
+/* ---- 发薪单据（总部 + 门店统一）---- */
+SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 };
+SIM.payrollNetFor = function (empId) {
+  if (!SIM.payroll) return null;
+  const ym = (typeof SIM._taxYm === 'function') ? SIM._taxYm(SIM.day).ym : '';
+  for (let i = 0; i < SIM.payroll.slips.length; i++) {
+    const sl = SIM.payroll.slips[i];
+    if (sl.status !== '已发') continue;
+    if (ym && sl.ym !== ym) continue;
+    const en = (sl.entries || []).find(x => x.id === empId);
+    return en ? en.net : 0;
+  }
+  return 0; // 单据体系在场但本月无已发单据：实发为 0，不许无中生有
 };
 
 /* ================= 引擎日志（不依赖任何 UI） ================= */
@@ -268,6 +412,15 @@ SIM.emit = function (ev, data) {
     try { arr[i](data); } catch (e) {}
   }
 };
+/* v1.2.1 恢复：每日结算后刷新底栏与城市面板。v1.1 同款订阅在 Gemini 新包里被删
+   （时钟区注释称“已移走”，但订阅本身并不存在）；放此处（SIM.on 已定义）而非时钟区顶层，
+   避免在 const SIM 声明前同步访问 SIM 触发 TDZ 错误导致主脚本块中断。 */
+if (typeof SIM !== 'undefined' && typeof SIM.on === 'function') {
+  SIM.on('daySettle', () => {
+    if (typeof refreshBottom === 'function') refreshBottom();
+    if (typeof refreshCityPanel === 'function') refreshCityPanel();
+  });
+}
 SIM.stats = function () {
   const p = SIM._perf;
   return {
@@ -548,9 +701,9 @@ SIM.fileReturn = function (retId) {
   if (payAmt > 0 && cash < payAmt) return { ok: false, reason: '可用现金不足以缴纳税款', need: payAmt, cash };
   if (payAmt > 0) {
     if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-      GAME.mut.money.spend(payAmt, r.period + ' ' + r.title);
+      GAME.mut.money.spend(payAmt, r.period + ' ' + r.title, { acct: 'tax', bizRef: { type: 'tax', id: r.id }, memo: r.period + ' ' + r.title });
     } else {
-      SIM.data.addCash(-payAmt);
+      SIM.data.addCash(-payAmt, 'tax', { type: 'tax', id: r.id });
     }
   }
   tx.pendingReturns.splice(idx, 1);
@@ -623,60 +776,176 @@ SIM.calcPayrollSummary = function () {
   }
   return s;
 };
+/* 发薪单据统一（阶段1，堵违反点 4-3/4-4）：到发薪日由日界自动生成一张单据
+ * （总部工资+五险一金走 calcPayrollSummary 口径；门店工资走各店累计的岗位/批次
+ * 汇总 SIM.payroll.storeAccruedC，不再打包进门店利润公式），经 LEDGER.post 落账扣款。
+ * 财务页「核发」按钮 = 同一单据的提前核发（同函数、同月去重）。现金不足生成
+ * 欠薪记录 + 财务预警事件，不扣款、员工侧不入账（life.js 只读已发单据实发）。 */
 SIM.disbursePayroll = function () {
-  /* 月度防重：同一自然月只核发一次。lastDisburseDay 只在成功核发后写，
-   * 读它做防重（此前只写不读，同一月点两次会重复扣现金、重复加存款）。 */
+  /* 月度防重：同一自然月只核发一次。lastDisburseDay 只在成功核发后写。 */
   if (SIM.benefits.lastDisburseDay >= 0 && typeof SIM._taxYm === 'function') {
     const curYm = SIM._taxYm(SIM.day).ym, lastYm = SIM._taxYm(SIM.benefits.lastDisburseDay).ym;
     if (curYm === lastYm) {
       return { ok: false, already: true, reason: '本月薪酬及五险一金已核发（' + curYm + '），请下月再核发' };
     }
   }
-  const sum = SIM.calcPayrollSummary();
-  if (!sum.count) return { ok: false, reason: '暂无在职员工数据' };
-  const cash = SIM.data.cash();
-  if (cash < sum.totalCost) return { ok: false, reason: '可用现金不足以核发本月薪酬及五险一金', need: sum.totalCost, cash, sum };
-  if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-    GAME.mut.money.spend(sum.totalCost, '核发薪酬及五险一金');
-  } else {
-    SIM.data.addCash(-sum.totalCost);
+  const ym = (typeof SIM._taxYm === 'function') ? SIM._taxYm(SIM.day).ym : ('D' + SIM.day);
+  /* 欠薪防重：同月已有已发单据同样视为已核发；同月已有欠薪单据则复用该单——
+   * 后续触发（日界自动发薪 / payday 事件 / 财务页手动核发）不得再新建欠薪单、
+   * 不得重复记欠薪记录、不得重复发 fin.payroll.arrears 事件。补现金后同月再核发时，
+   * 把这张欠薪单原地转为已发（单据号不变），全月仍只有这一张单据。 */
+  const paidSlip = SIM.payroll.slips.find(s => s.ym === ym && s.status === '已发');
+  if (paidSlip) {
+    return { ok: false, already: true, reason: '本月薪酬及五险一金已核发（' + ym + '），请下月再核发', slip: paidSlip };
   }
+  const arrearsSlip = SIM.payroll.slips.find(s => s.ym === ym && s.status === '欠薪') || null;
+  const arrearsRec = arrearsSlip ? (SIM.payroll.arrears.find(a => a.slipId === arrearsSlip.id) || null) : null;
+  const sum = SIM.calcPayrollSummary();
+  if (!sum.count && !Object.keys(SIM.payroll.storeAccruedC).length) return { ok: false, reason: '暂无在职员工数据' };
   const emps = SIM.data.emps();
+  const entries = emps.map(e => { const b = SIM.calcEmpBenefits(e); return { id: e.id, name: e.name, gross: b.gross, net: b.netPay, deduct: b.empDeduct }; });
+  const storeParts = Object.keys(SIM.payroll.storeAccruedC).map(sid => ({ storeId: isNaN(+sid) ? sid : +sid, amountC: SIM.payroll.storeAccruedC[sid] })).filter(x => x.amountC > 0);
+  const storeTotalC = storeParts.reduce((n, x) => n + x.amountC, 0);
+  const totalCostC = sum.totalCost * 100 + storeTotalC;
+  const slip = {
+    id: 'PAY-' + ym, ym: ym, day: SIM.day, status: '待发',
+    hq: sum, entries: entries, stores: storeParts,
+    netPayC: sum.netPay * 100, totalCostC: totalCostC,
+  };
+  const cash = SIM.data.cash();
+  if (cash * 100 < totalCostC) {
+    if (arrearsSlip) {
+      /* 同月欠薪单已存在：直接返回既有欠薪结果，不新建单据/欠薪记录/事件。 */
+      const dueC = arrearsRec ? arrearsRec.dueC : arrearsSlip.totalCostC;
+      return { ok: false, arrears: true, already: true, reason: '可用现金不足以核发本月薪酬及五险一金', need: dueC / 100, cash, sum: arrearsSlip.hq || sum, slip: arrearsSlip };
+    }
+    slip.status = '欠薪';
+    SIM.payroll.slips.unshift(slip);
+    const arr = { id: 'ARR-' + ym, slipId: slip.id, day: SIM.day, dueC: totalCostC, paidC: 0 };
+    SIM.payroll.arrears.unshift(arr);
+    SIM._ev('fin.payroll.arrears', null, { slipId: slip.id, dueC: totalCostC });
+    SIM.say('财务管理中心', '财务总监', '本月发薪单据 ' + slip.id + ' 金额 ¥' + Math.round(totalCostC / 100).toLocaleString() + '，可用现金 ¥' + Math.round(cash).toLocaleString() + ' 不足，已生成欠薪记录，请先安排资金', '预警');
+    SIM.log('发薪', '发薪单据 ' + slip.id + ' 现金不足，已生成欠薪记录 ¥' + Math.round(totalCostC / 100).toLocaleString());
+    return { ok: false, arrears: true, reason: '可用现金不足以核发本月薪酬及五险一金', need: totalCostC / 100, cash, sum, slip };
+  }
+  SIM._post('labor', -totalCostC, { type: 'payroll', id: slip.id }, '发薪单据 ' + slip.id);
+  let paidSlipObj;
+  if (arrearsSlip) {
+    /* 补现金后同月核发：复用既有欠薪单原地转已发，并结清对应欠薪记录，不另生成单据。 */
+    arrearsSlip.status = '已发';
+    arrearsSlip.day = SIM.day;
+    arrearsSlip.hq = sum; arrearsSlip.entries = entries; arrearsSlip.stores = storeParts;
+    arrearsSlip.netPayC = slip.netPayC; arrearsSlip.totalCostC = totalCostC;
+    if (arrearsRec) { arrearsRec.dueC = totalCostC; arrearsRec.paidC = totalCostC; arrearsRec.paidDay = SIM.day; }
+    paidSlipObj = arrearsSlip;
+  } else {
+    slip.status = '已发';
+    SIM.payroll.slips.unshift(slip);
+    if (SIM.payroll.slips.length > 24) SIM.payroll.slips.length = 24;
+    paidSlipObj = slip;
+  }
+  SIM.payroll.storeAccruedC = {};
+  SIM.payroll.lastSlipDay = SIM.day;
   const bonusSat = (SIM.benefits.fundRate >= 0.1 ? 1 : 0) + (SIM.benefits.annuityCorpRate >= 0.02 ? 1 : 0);
   for (let i = 0; i < emps.length; i++) {
     const e = emps[i];
-    /* 员工存款只由 life.js 月循环记一次（发薪日：实发 netPay − 当月消费入账）。
-     * 此处不再给 e.deposit 加 netPay，否则同一月存款双算（核发一次 + 月循环一次）。
-     * 核发只负责企业侧现金支出（totalCost）与台账，员工侧到账走月循环。 */
+    /* 员工存款只由 life.js 月循环按本单据实发记一次；此处不直接加 deposit，防双算。 */
     if (bonusSat > 0 && typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + bonusSat);
   }
-  SIM.benefits.paidTotal += sum.totalCost;
+  SIM.benefits.paidTotal += totalCostC / 100;
   SIM.benefits.lastDisburseDay = SIM.day;
-  SIM.benefits.history.unshift({ day: SIM.day, ...sum });
+  SIM.benefits.history.unshift({ day: SIM.day, ...sum, totalCost: totalCostC / 100, slipId: paidSlipObj.id });
   if (SIM.benefits.history.length > 12) SIM.benefits.history.length = 12;
-  SIM.say('财务管理中心', '财务总监', '已核发本月薪酬及五险一金/年金：' + sum.count + ' 人，实发 ' + sum.netPay.toLocaleString() + ' 元，企业总支出 ' + sum.totalCost.toLocaleString() + ' 元', '财务');
-  SIM.log('发薪', '财务核发薪酬及五险一金 ¥' + sum.totalCost.toLocaleString() + '（个人代扣 ¥' + sum.empDeduct.toLocaleString() + ' · 企业五险一金年金 ¥' + sum.corpExtra.toLocaleString() + '）');
+  SIM._ev('fin.payroll', null, { slipId: paidSlipObj.id, totalCostC: totalCostC, netPayC: paidSlipObj.netPayC });
+  SIM.say('财务管理中心', '财务总监', '已核发本月薪酬及五险一金/年金：' + sum.count + ' 人，实发 ' + sum.netPay.toLocaleString() + ' 元，企业总支出 ' + Math.round(totalCostC / 100).toLocaleString() + ' 元（含门店工资）', '财务');
+  SIM.log('发薪', '发薪单据 ' + paidSlipObj.id + ' ¥' + Math.round(totalCostC / 100).toLocaleString() + '（总部 ¥' + sum.totalCost.toLocaleString() + ' · 门店 ¥' + Math.round(storeTotalC / 100).toLocaleString() + '）');
   /* 创始人月薪 ¥6 万：随发薪链同日发放，capital 域代扣个税并记 company/薪酬备忘（稿 §3.2 通道二）；内部按月去重，失败不动账，SIM 侧不另记人工成本。 */
   if (typeof capPayFounderSalary === 'function') { try { capPayFounderSalary({}); } catch (e) {} }
-  return { ok: true, sum };
+  return { ok: true, sum, slip: paidSlipObj };
 };
 
 
-SIM._consumeInventory = function (totOrders) {
+/* 库存按事件扣（阶段1，废除比例扣减）：库存是总部共享池（GAME.state.inventory.items，
+ * 10 种食材），扣料按菜品配方（dish 域 DISH_SEED_RECIPES / 在售菜单 recipe）从共享池扣，
+ * 事件记 storeId 归属。详细店优先读 dish 域当日归属的真实扣料（st.stockUse，即
+ * _dishBookStoreDay 按 recipe×销量 的现成口径，影子库存已在 dish 域同步扣过）；
+ * dish 域不在场或无归属时，按在售配方均值 × 结账单数扣。聚合店按批次订单数 × 配方均值扣，
+ * 并同步扣 dish 影子库存（聚合店不在 dish 归属范围内）。低库存状态由此重算，
+ * deptTick 的采购申请链路读同一池子，口径不变。 */
+SIM._avgRecipe = function () {
+  if (SIM._avgRecipeCache) return SIM._avgRecipeCache;
+  const acc = {}, cnt = {};
+  const addRecipe = rec => { (rec || []).forEach(r => { if (r && r.inv && r.qty > 0) { acc[r.inv] = (acc[r.inv] || 0) + r.qty; cnt[r.inv] = (cnt[r.inv] || 0) + 1; } }); };
+  let dishes = [];
+  try { if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') { const st = dishState(); dishes = (st.library || []).filter(d => (st.menu || []).indexOf(d.id) >= 0); } } catch (e) {}
+  if (dishes.length) dishes.forEach(d => addRecipe(d.recipe));
+  else if (typeof DISH_SEED_RECIPES !== 'undefined') Object.keys(DISH_SEED_RECIPES).forEach(k => addRecipe(DISH_SEED_RECIPES[k].recipe));
+  else {
+    /* dish 域未加载（独立沙箱/bench）：兜底配方与 DISH_SEED_RECIPES 同值同口径，
+     * dish 域在场时永远走上面两条现成口径，不用此表。 */
+    [{ inv: '五花肉（冷鲜）', qty: 0.25 }, { inv: '青菜（时令）', qty: 0.3 }, { inv: '辣椒（干）', qty: 0.03 }, { inv: '花椒', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 },
+     { inv: '五花肉（冷鲜）', qty: 0.3 }, { inv: '大米（东北）', qty: 0.35 }, { inv: '青菜（时令）', qty: 0.15 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '食用油（大豆）', qty: 0.05 },
+     { inv: '面粉（高筋）', qty: 0.3 }, { inv: '鸡蛋', qty: 1 }, { inv: '青菜（时令）', qty: 0.1 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 },
+     { inv: '辣椒（干）', qty: 0.05 }, { inv: '花椒', qty: 0.03 }, { inv: '食用油（大豆）', qty: 0.1 }, { inv: '青菜（时令）', qty: 0.2 }, { inv: '鸡精/调味包', qty: 1 },
+     { inv: '青菜（时令）', qty: 0.4 }, { inv: '鸡蛋', qty: 2 }, { inv: '五花肉（冷鲜）', qty: 0.15 }, { inv: '食用油（大豆）', qty: 0.05 }].forEach(r => { acc[r.inv] = (acc[r.inv] || 0) + r.qty; cnt[r.inv] = (cnt[r.inv] || 0) + 1; });
+  }
+  const out = {};
+  Object.keys(acc).forEach(k => { out[k] = acc[k] / cnt[k]; });
+  SIM._avgRecipeCache = out;
+  return out;
+};
+SIM._invEvents = []; // {day, storeId, inv, qty}
+SIM._deductInvQty = function (day, storeId, invName, qty, syncShadow) {
+  if (!(qty > 0)) return;
   const inv = SIM.data.inv();
-  if (!inv || !inv.length || !(totOrders > 0)) return;
-  const loadFactor = _clamp(totOrders / 12000, 0.4, 2.2);
-  for (let i = 0; i < inv.length; i++) {
-    const row = inv[i];
-    if (typeof row[3] !== 'number') continue;
-    // 若已在补货在途则不重复恶化为告急
-    const inTransit = row[4] === '补货在途';
-    row[3] = Math.max(0.2, +(row[3] - 0.18 * loadFactor).toFixed(1));
-    if (!inTransit) {
-      row[4] = row[3] < 2.0 ? '告急' : row[3] < 4.0 ? '偏低' : '正常';
+  const row = inv.find(r => r[0] === invName);
+  if (row) {
+    const qm = String(row[1]).match(/[\d,]+(?:\.\d+)?/);
+    const dm = String(row[2]).match(/[\d,]+(?:\.\d+)?/);
+    if (qm) {
+      const unit = String(row[1]).replace(/[\d,]+(?:\.\d+)?/, '');
+      const cur = +qm[0].replace(/,/g, '');
+      const next = Math.max(0, +(cur - qty).toFixed(1));
+      row[1] = (next % 1 ? next.toLocaleString() : Math.round(next).toLocaleString()) + unit;
+      const daily = dm ? +dm[0].replace(/,/g, '') : 0;
+      if (daily > 0 && typeof row[3] === 'number') {
+        row[3] = Math.max(0.1, +(next / daily).toFixed(1));
+        if (row[4] !== '补货在途') row[4] = row[3] < 2.0 ? '告急' : row[3] < 4.0 ? '偏低' : '正常';
+      }
     }
   }
+  if (syncShadow) {
+    try {
+      if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') {
+        const st = dishState();
+        if (st.stock && st.stock[invName]) st.stock[invName].qty = Math.max(0, +((st.stock[invName].qty - qty) * 100).toFixed(0) / 100);
+      }
+    } catch (e) {}
+  }
+  SIM._invEvents.push({ day: day, storeId: storeId, inv: invName, qty: +qty.toFixed(2) });
 };
+SIM._consumeByEvents = function (day, settled) {
+  const avg = SIM._avgRecipe();
+  let dishUse = null;
+  try { if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') { const su = dishState().stockUse; if (su && Object.keys(su).length) dishUse = su; } } catch (e) {}
+  for (let i = 0; i < settled.length; i++) {
+    const x = settled[i];
+    const orders = x.traffic || 0;
+    if (!(orders > 0)) continue;
+    if (x.agg) {
+      Object.keys(avg).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, orders * avg[invName], true));
+    } else if (dishUse) {
+      /* 详细店：dish 归属是全网口径，按该店结账占比分摊当日配方扣料到共享池（影子已扣，不重复） */
+      const totPaid = settled.filter(y => !y.agg).reduce((n, y) => n + (y.traffic || 0), 0) || 1;
+      Object.keys(dishUse).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, dishUse[invName] * orders / totPaid, false));
+    } else {
+      Object.keys(avg).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, orders * avg[invName], false));
+    }
+    SIM._ev('store.inv', x.storeId, { orders: orders, agg: !!x.agg });
+  }
+  if (SIM._invEvents.length > 8000) SIM._invEvents.splice(0, SIM._invEvents.length - 8000);
+};
+SIM._consumeInventory = SIM._consumeByEvents; // 旧名保留给外部调用点，语义已换成事件扣料
 SIM._evolveStoreQuality = function (stores) {
   for (let i = 0; i < stores.length; i++) {
     const s = stores[i];
@@ -698,13 +967,49 @@ SIM._evolveStoreQuality = function (stores) {
 };
 
 SIM._onDayBoundary = function (day) {
-  // 1) 结算刚结束的一天（用昨日流量实数；没跑过流量的门店走公式）
+  // 1) 结算刚结束的一天（只汇总昨日事件；聚合店先生成昨日批次事件）
   const stores = SIM.data.stores();
   const prevSettle = SIM.lastSettle;
+  /* 口碑流失信号交接（阶段1落实 CUSTOMER-SPLICE 预告接法）：flowState.lost 在
+   * _evolveStoreQuality 清零前转交 CUST.addImpulse(..., 'queue')，触发线与口碑域
+   * CUST_IMPACT_QUEUE_RATE 同口径（流失率 >12%）；口碑域自身日界扫描也会读同一
+   * 信号，先查其 pending 里今日同店 queue 冲击去重，避免双算。 */
+  for (let i = 0; i < stores.length; i++) {
+    const st0 = stores[i], f0 = SIM.flows[st0.id];
+    if (!f0 || !(f0.todayArrived > 0) || !((f0.lost || 0) / f0.todayArrived > 0.12)) continue;
+    if (!(typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY && typeof CUST.addImpulse === 'function')) continue;
+    let dup = false;
+    try {
+      if (typeof custState === 'function') {
+        const pend = custState().pending || [];
+        dup = pend.some(p => p.storeId === st0.id && p.kind === 'queue' && p.day === day);
+      }
+    } catch (e) {}
+    if (!dup) { try { CUST.addImpulse(st0.id, null, null, null, 'queue'); } catch (e) {} }
+  }
+  SIM._aggGenDay(day - 1);
+  /* 配送日汇总单据（阶段1）：签收时已逐单动现金，这里只生成日汇总单据进事件日志
+   * （bizRef type:'dlv'），不重复动现金；须在 delivDayReset 清零今日统计前取数。 */
+  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) {
+    try {
+      const ds = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.delivStats === 'function') ? GAME.sel.delivStats() : null;
+      if (ds && (ds.todayDeliv || ds.todayProfit)) {
+        const slip = { day: day - 1, orders: ds.todayDeliv || 0, netC: Math.round((ds.todayProfit || 0) * 100), bizRef: { type: 'dlv', id: 'DLV-' + (day - 1) } };
+        (SIM.dlvDailySlips = SIM.dlvDailySlips || []).unshift(slip);
+        if (SIM.dlvDailySlips.length > 60) SIM.dlvDailySlips.length = 60;
+        SIM._ev('dlv.summary', null, slip);
+      }
+    } catch (e) {}
+  }
   SIM._evolveStoreQuality(stores);
   const settled = [];
   for (let i = 0; i < stores.length; i++) {
     const r = SIM.settleDay(stores[i], day - 1);
+    if (r) settled.push(r);
+  }
+  const aggList = SIM.aggStores();
+  for (let i = 0; i < aggList.length; i++) {
+    const r = SIM.settleDay(aggList[i], day - 1);
     if (r) settled.push(r);
   }
   let totRev = 0, totProfit = 0, totOrders = 0, topStore = null, warnCount = 0;
@@ -723,11 +1028,13 @@ SIM._onDayBoundary = function (day) {
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
+  // 1c) 发薪日自动生成单据并扣款（阶段1：废除 payday 只播报；须在 lifeTick 读单据前）
+  if ((day % 30) === 1) { try { SIM.disbursePayroll(); } catch (e) { SIM.log('错误', '发薪单据生成失败：' + (e && e.message)); } }
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
-  // 3) 总部协同扫描
-  SIM._consumeInventory(totOrders);
+  // 3) 总部协同扫描 + 库存按事件扣（详细店配方归属 + 聚合店批次，共享池）
+  SIM._consumeByEvents(day - 1, settled);
   SIM.deptTick();
   // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
   if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
@@ -814,6 +1121,14 @@ SIM.peekQueue = function (n) {
 };
 SIM.schedule = function (ev) {
   const e = { id: ++SIM.seq, day: ev.day !== undefined ? ev.day : SIM.day, min: ev.min !== undefined ? ev.min : SIM.min, kind: ev.kind, payload: ev.payload || {}, label: ev.label || ev.kind };
+  /* SIM V2 阶段 0：事件对象补 seq（SIM2 分配，全局序号）与 causeSeq（引发它的
+   * 事件 seq，无来源时 0）；ledger.js 未加载时 seq 回退为队列 id、causeSeq 为 0。
+   * ev.evSeq 可由 S1 的事件生成方预先指定（SIM._ev 已分配的序号），优先沿用。 */
+  e.seq = (typeof ev.evSeq === 'number' && ev.evSeq > 0) ? ev.evSeq
+    : ((typeof SIM2 !== 'undefined' && SIM2 && typeof SIM2.nextSeq === 'function') ? SIM2.nextSeq() : e.id);
+  e.causeSeq = (typeof ev.causeSeq === 'number') ? ev.causeSeq : 0;
+  if (ev.actor !== undefined) e.actor = ev.actor;
+  if (ev.storeId !== undefined) e.storeId = ev.storeId;
   e.at = e.day * 1440 + e.min;
   SIM._heapPush(e);
   return e.id;
@@ -825,6 +1140,9 @@ SIM.runDue = function () {
     const e = SIM._heapPop();
     fired++;
     try { SIM.dispatch(e); } catch (err) { SIM.log('错误', '事件 ' + e.kind + ' 执行失败：' + (err && err.message)); }
+    /* SIM V2 阶段 0 落账钩子：dispatch 后统一调 EVLOG.record 写 Tier A
+     * （含执行失败/未知类型的事件——它们也真实发生过；落账失败不打断调度）。 */
+    if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') { try { EVLOG.record(e); } catch (err) {} }
   }
   return fired;
 };
@@ -841,15 +1159,10 @@ SIM.handlers = {
     SIM.log('结算', (e.payload.storeId ? done[0].store + ' ' : '全店 ') + '日结算完成 · 营收 ¥' + rev.toLocaleString());
   },
   payday(e) {
-    const emps = SIM.data.emps();
-    const payroll = emps.reduce((n, x) => n + (x.salary || 0), 0);
-    const cash = SIM.data.cash();
-    if (cash < payroll) {
-      SIM.say('财务管理中心', '财务总监', '本月薪资合计 ¥' + payroll.toLocaleString() + '，可用现金 ¥' + cash.toLocaleString() + ' 不足，请先安排资金', '预警');
-      SIM.log('发薪', '发薪日现金不足：需 ¥' + payroll.toLocaleString() + '，可用 ¥' + cash.toLocaleString());
-    } else {
-      SIM.log('发薪', '发薪日：总部 ' + emps.length + ' 人，薪资合计 ¥' + payroll.toLocaleString() + '，现金充足');
-    }
+    /* 阶段1：发薪事件只走单据——与日界自动发薪、财务页提前核发是同一函数、同一单据，
+     * 同月去重防重复扣款；现金不足时 disbursePayroll 内部生成欠薪记录与预警。 */
+    const r = SIM.disbursePayroll();
+    if (r && r.already) SIM.log('发薪', '发薪日：本月单据已核发，不重复扣款');
   },
   'training-done'(e) {
     const em = SIM.data.emps().find(x => x.id === e.payload.empId);
@@ -898,31 +1211,52 @@ SIM.handlers = {
  * 结算全程用整数分算（客单价 3300 分、租金/人工/食材均按分取整），再换算回元展示；
  * 旧版 rev * 0.38、area * 120 / 30 是二进制浮点，长期运行会漂移。
  * 对外字段仍为整数元（与旧版完全一致：food 按元取整，profit 由取整后的分项相减得出）。 */
+/* 结算只吃事件（阶段1）：详细店营收 = Σ当日 store.pay 结账事件；聚合店营收 = Σ当日
+ * agg.batch 批次事件。零事件就是零营收——旧版 expectedTraffic×¥33 公式兜底支路已删除。
+ * 门店人工不进利润公式：按 ¥150/天/人累计进发薪单据（SIM.payroll.storeAccruedC），
+ * 由发薪日统一经总账扣款；返回值的 labor/laborC 是当日人工累计额（供税务计提与报表
+ * 读数），不参与 profit 计算。现金按科目分笔入总账：rev_store / rent / food。 */
 SIM.settleDay = function (store, day) {
   day = day || SIM.day;
   if (SIM.settled[store.id] === day) return null; // 当天已结算，不重复
   SIM.settled[store.id] = day;
   const f = SIM.flowState(store);
-  const seats = store.seats || 40, staff = store.staff || 10, area = store.area || 200;
-  const health = (typeof store.health === 'number') ? store.health : 80;
-  let traffic, revC;
+  const staff = store.staff || 10, area = store.area || 200;
   const closed = store.status === '停业整顿' || store.status === '装修中';
-  if (closed) { traffic = 0; revC = 0; }
-  else if (f.todayArrived > 0) { traffic = f.todayPaid; revC = f.todayRev * 100; } // 有真实流量：按实际结账数算
-  else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100 * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1); } // 未跑流量：按公式估算
+  const isAgg = !!SIM._aggById[store.id];
+  let traffic = 0, revC = 0;
+  if (!closed) {
+    if (isAgg) {
+      SIM._aggGenDay(day);
+      const ia = ((SIM._aggDayIndex || {})[day] || {})[store.id]; // 批次事件的日索引，汇总仍只来自批次事件本身
+      if (ia) { traffic = ia.n; revC = ia.amtC; }
+    } else {
+      const a = (SIM._payAgg[day] || {})[store.id];
+      if (a) { traffic = a.n; revC = a.amtC; }
+    }
+  }
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
-  const laborC = staff * SIM.LABOR_PER_DAY * 100;
-  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；另加当日配送菜品的食材成本（签收时已记累计，菜品收入在签收时已进现金，这里只扣食材，不重算收入）
-  const profitC = revC - rentC - laborC - foodC;
+  const laborC = staff * SIM.LABOR_PER_DAY * 100; // 只累计进发薪单据，不进利润、不在结算扣现金
+  SIM.payroll.storeAccruedC[store.id] = (SIM.payroll.storeAccruedC[store.id] || 0) + laborC;
+  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
+  const profitC = revC - rentC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
-  const profit = rev - rent - labor - food;
+  const profit = rev - rent - food;
   store.todayRev = rev; store.todayProfit = profit; store.todayCust = traffic;
   store.revenue = rev; store.profit = profit; // 门店总览「今日营收」列与单店详情、经营排名读 revenue/profit：结算后即为真实值
   store.revTotal = (store.revTotal || 0) + rev; store.profitTotal = (store.profitTotal || 0) + profit;
-  SIM.data.addCash(profit);
-  f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0; f.todayDeliv = 0;
-  return { store: store.name, rev, profit, traffic, rent, labor, food, revC, rentC, laborC, foodC, profitC };
+  if (typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function') {
+    if (revC) SIM._post('rev_store', revC, { type: 'store', id: store.id }, '门店日结营收 ' + store.name);
+    if (rentC) SIM._post('rent', -rentC, { type: 'store', id: store.id }, '门店日租金 ' + store.name);
+    if (foodC) SIM._post('food', -foodC, { type: 'store', id: store.id }, '门店日食材 ' + store.name);
+  } else if (profit) {
+    /* LEDGER 未落地（S0 并行中）：单笔净额走带科目 addCash，金额口径与旧版逐元一致 */
+    SIM.data.addCash(profit, 'rev_store', { type: 'store', id: store.id });
+  }
+  SIM._ev('fin.daysettle', store.id, { revC: revC, profitC: profitC, orders: traffic });
+  if (!isAgg) { f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0; f.todayDeliv = 0; }
+  return { store: store.name, storeId: store.id, agg: isAgg, rev, profit, traffic, rent, labor, food, revC, rentC, laborC, foodC, profitC };
 };
 
 /* ================= 门店实时流程 ================= */
@@ -956,6 +1290,8 @@ SIM.reset = function () {
   SIM.queue = []; SIM.logArr = []; SIM.seq = 0;
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
+  SIM._payAgg = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = []; SIM._tierB = [];
+  SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 }; SIM.dlvDailySlips = [];
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
   SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 };
   SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
@@ -1038,6 +1374,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
     const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1);
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
     SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
+    SIM._emitPay(store, paidStep, Math.round(rev * 100)); // 结账点产出 store.pay 事件：日结营收只汇总它
   }
 };
 /* 旗舰店：逐客明细（与 live3d.js 的顾客状态机同构：排队→入座→点单→制作→出餐/配送→结账→离店） */
@@ -1111,6 +1448,7 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
             f.todayPaid++; f.todayRev += c.ticket;
             if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
             SIM.today.orders++; SIM.today.rev += c.ticket;
+            SIM._emitPay(store, 1, Math.round(c.ticket * 100)); // 逐客结账事件（外卖走 delivSignFromFlow 的不进这里，防双算）
           }
           continue;
         }
@@ -1294,3 +1632,5 @@ SIM._projRule = function () {
     SIM.schedule({ day: p.due, min: 9 * 60, kind: 'milestone', payload: { name: p.name, dept: p.dept, lead: p.lead, due: p.due, pr: p.pr || 0 }, label: '里程碑：' + p.name });
   }
 };
+/* ---- 引擎接入：绑定门店与时钟，补跑今日开市至今的客流 ---- */
+try { SIM.bind(); } catch (e) {}

@@ -1,13 +1,17 @@
 /* ---- professional management suite ---- */
 const MGR = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
+/* 店长-门店对应（定案口径，与店长册/头像清单一致）：按店名落点配 mgr，不靠数组顺序轮配，
+ * MOCK 门店顺序变化也不会错位；店名无落点标记时才回退轮配。 */
+const MGR_BY_STORE = [['上海1', '赵明轩'], ['北京1', '何丽娜'], ['广州1', '马俊杰'], ['深圳1', '朱晓燕'], ['杭州1', '胡文斌'], ['上海2', '郭雪梅'], ['北京2', '林志鹏'], ['广州2', '罗美玲']];
+function mgrForStore(s, i) { const nm = (s && s.name) || ''; for (let k = 0; k < MGR_BY_STORE.length; k++) { if (nm.indexOf(MGR_BY_STORE[k][0]) >= 0) return MGR_BY_STORE[k][1]; } return MGR[i % MGR.length]; }
 const BIZ = {
-  storesX: window.MOCK.stores.map((s, i) => ({ ...s, mgr: MGR[i % MGR.length], area: 180 + (i * 37) % 160, seats: 40 + (i * 13) % 50, open: '20' + (21 + i % 3) + '-0' + (1 + i % 9) + '-15', lease: i === 2 ? '2026-03 到期' : i === 5 ? '2026-06 到期' : '2028 年后', health: [92, 74, 88, 95, 81, 90, 86, 97][i], cert: i === 1 ? '健康证 3 人待续' : i === 4 ? '消防年检临近' : '齐全' })),
+  storesX: window.MOCK.stores.map((s, i) => ({ ...s, mgr: mgrForStore(s, i), area: 180 + (i * 37) % 160, seats: 40 + (i * 13) % 50, open: '20' + (21 + i % 3) + '-0' + (1 + i % 9) + '-15', lease: i === 2 ? '2026-03 到期' : i === 5 ? '2026-06 到期' : '2028 年后', health: [92, 74, 88, 95, 81, 90, 86, 97][i], cert: i === 1 ? '健康证 3 人待续' : i === 4 ? '消防年检临近' : '齐全' })),
   menuTop: [['招牌麻辣烫（大份）', 1280, '¥32'], ['现炒回锅肉饭', 964, '¥28'], ['手工米线（酸辣）', 857, '¥24'], ['炭火烤鱼（小份）', 743, '¥68'], ['时令小炒拼盘', 512, '¥36']],
   emps: [
-    ['赵明轩', '店长', '天河城店', 12000, 94, '3.2 年', '在职'], ['何丽娜', '店长', '珠江新城店', 11500, 91, '2.8 年', '在职'],
-    ['马俊杰', '厨师长', '天河城店', 9800, 92, '4.1 年', '在职'], ['朱晓燕', '服务员领班', '北京路店', 5600, 89, '1.6 年', '在职'],
-    ['胡文斌', '厨师', '白云店', 7200, 78, '0.9 年', '试用期'], ['郭雪梅', '收银主管', '江南西店', 6100, 93, '2.2 年', '在职'],
-    ['林志鹏', '店长储备', '深圳海岸城店', 8500, 87, '1.1 年', '培训中'], ['罗美玲', '厨师', '天河城店', 6900, 84, '1.9 年', '在职'],
+    ['赵明轩', '店长', '行无疆·上海1店', 12000, 94, '3.2 年', '在职'], ['何丽娜', '店长', '行无疆·北京1店', 11500, 91, '2.8 年', '在职'],
+    ['郑海峰', '厨师长', '天河城店', 9800, 92, '4.1 年', '在职'], ['徐春梅', '服务员领班', '北京路店', 5600, 89, '1.6 年', '在职'],
+    ['田国强', '厨师', '白云店', 7200, 78, '0.9 年', '试用期'], ['陈玉兰', '收银主管', '江南西店', 6100, 93, '2.2 年', '在职'],
+    ['杨志强', '店长储备', '深圳海岸城店', 8500, 87, '1.1 年', '培训中'], ['周美华', '厨师', '天河城店', 6900, 84, '1.9 年', '在职'],
     ['黄子健', '服务员', '科学城店（筹备）', 4800, 81, '0.3 年', '试用期'], ['林小梅', '人事专员', '总部', 7000, 90, '2.5 年', '在职'],
     ['赵天宇', '供应链专员', '总部', 7600, 88, '1.4 年', '在职'], ['孙悦', '市场专员', '总部', 7300, 86, '0.8 年', '在职'],
   ],
@@ -84,7 +88,7 @@ function secStores(B, tab, arg) {
   sheetTable = new Tabulator('#storeTbl', {
     data: BIZ.storesX, layout: 'fitColumns', height: 408,
     columns: [
-      { title: '门店', field: 'name', widthGrow: 1.9 }, { title: '店长', field: 'mgr', width: 76 },
+      { title: '门店', field: 'name', widthGrow: 1.9 }, { title: '店长', field: 'mgr', width: 110, formatter: c => portraitImg(c.getValue(), 24) + ' ' + c.getValue() },
       { title: '城市 · 商圈', formatter: c => c.getRow().getData().city + ' · ' + c.getRow().getData().zone, widthGrow: 1.1 },
       { title: '今日营收', field: 'revenue', hozAlign: 'right', formatter: c => '<b>' + fmt(c.getValue()) + '</b>' },
       { title: '净利润', field: 'profit', hozAlign: 'right', formatter: c => '<span style="color:' + (c.getValue() < 0 ? '#FF9D9D' : '#7BC98F') + '">' + fmt(c.getValue()) + '</span>' },
@@ -101,7 +105,7 @@ function storeDetail(B, s) {
   $('#sheetSub').textContent = s.name + ' · 单店经营档案';
   const days = Array.from({ length: 14 }, (_, i) => (i + 1) + '日');
   const sdata = days.map((_, i) => Math.round(s.revenue * (0.82 + ((i * 29 + s.id * 7) % 34) / 100)));
-  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap"><div><div style="font-size:17px;font-weight:900;color:#FFF3D6">' + s.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:3px">店长 ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + s.seats + ' 座 · 开业 ' + s.open + ' · 租约 ' + s.lease + '</div></div>' +
+  B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap"><div><div style="font-size:17px;font-weight:900;color:#FFF3D6">' + s.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:3px">店长 ' + portraitImg(s, 56) + ' ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + s.seats + ' 座 · 开业 ' + s.open + ' · 租约 ' + s.lease + '</div></div>' +
     '<div style="margin-left:auto;display:flex;gap:8px"><button class="actBtn blue" data-a="巡店任务已派发给运营督导">📋 派巡店</button><button class="actBtn" data-a="调价方案已生成：招牌菜 +¥2 · 午市套餐 -¥3，待店长确认">💲 调价</button><button class="actBtn" data-a="装修评估已立项，预算 ¥86,000 待审批">🔧 装修升级</button><button class="actBtn red" data-a="已生成经营诊断报告并发送店长">🩺 经营诊断</button></div></div>' +
     '<div id="sdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>' +
     '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:218px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div></div>' +

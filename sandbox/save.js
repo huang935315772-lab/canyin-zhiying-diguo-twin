@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.3';
+var TWIN_GAME_VERSION = 'v1.4';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -129,6 +129,8 @@ function _saveSimSnapshot() {
     if (!e || typeof e !== 'object' || typeof e.kind !== 'string') return;
     queue.push({
       id: e.id, day: e.day, min: e.min, kind: e.kind,
+      seq: (typeof e.seq === 'number') ? e.seq : null,
+      causeSeq: (typeof e.causeSeq === 'number') ? e.causeSeq : null,
       label: e.label || e.kind,
       at: Number.isFinite(e.at) ? e.at : (e.day * 1440 + e.min),
       payload: _saveClone(e.payload || {})
@@ -177,6 +179,8 @@ function _saveRestoreSim(snap) {
       if (!e || typeof e !== 'object' || typeof e.kind !== 'string') return;
       var ev2 = {
         id: e.id, day: e.day, min: e.min, kind: e.kind,
+        seq: (typeof e.seq === 'number') ? e.seq : undefined,
+        causeSeq: (typeof e.causeSeq === 'number') ? e.causeSeq : undefined,
         payload: _saveClone(e.payload || {}), label: e.label || e.kind
       };
       ev2.at = Number.isFinite(e.at) ? e.at : (ev2.day * 1440 + ev2.min);
@@ -291,6 +295,7 @@ function twinSaveNow(storage) {
     r = _saveWriteOne(st, json);
   }
   if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed', compacted: compacted };
+  try { twinEvlogSidecarWrite(st, payload.savedDay); } catch (e) {}
   _saveLast = { format: payload.format, gameVersion: payload.gameVersion, savedAt: payload.savedAt, savedDay: payload.savedDay, bytes: json.length };
   return { ok: true, bytes: json.length, savedAt: payload.savedAt, day: payload.savedDay, format: payload.format, gameVersion: payload.gameVersion, compacted: compacted };
 }
@@ -454,6 +459,14 @@ function twinSaveRestorePayload(payload) {
   if (g && g.valuation) {
     try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) {}
   }
+  /* ②j SIM V2 阶段 0：事件日志 Tier A 与 V2 引擎状态随 money 一并恢复
+   * （ledger.js 文件头规格 2）；旧档缺失时保持懒种子，sim2Ensure() 首次调用时接管。 */
+  if (g && Array.isArray(g.evlog)) {
+    try { GAME.state.evlog = _saveClone(g.evlog); } catch (e) {}
+  }
+  if (g && g.sim2 && typeof g.sim2 === 'object') {
+    try { GAME.state.sim2 = _saveClone(g.sim2); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -537,6 +550,40 @@ function twinSaveRestorePayload(payload) {
   };
 }
 
+
+/* ---------------- SIM V2 Tier B 事件 sidecar（键 twin_evlog_v1） ----------------
+ * 规格见 sandbox/ledger.js 文件头第 4 条：与主存档分开的独立 localStorage 键，
+ * 不进主存档、不上云；TWIN_SAVE_FORMAT 保持 1。写入失败绝不打断保存流程。 */
+var TWIN_EVLOG_KEY = 'twin_evlog_v1';
+function twinEvlogSidecarWrite(storage, savedDay) {
+  try {
+    if (!storage || typeof SIM2 === 'undefined' || !SIM2 || !Array.isArray(SIM2.tierB)) return;
+    var entries = SIM2.tierB.map(function (e) {
+      return [e.seq || 0, e.day || 0, e.min || 0, e.kind || '', e.actor || '', (e.storeId == null ? '' : e.storeId), e.causeSeq || 0];
+    });
+    var data = { format: 1, savedDay: savedDay, savedAt: Date.now(), entries: entries };
+    var json = JSON.stringify(data);
+    try { storage.setItem(TWIN_EVLOG_KEY, json); return; } catch (e1) {}
+    /* 配额不足：丢弃最旧一半重试一次，再失败则删键放弃本次落盘 */
+    data.entries = entries.slice(Math.floor(entries.length / 2));
+    try { storage.setItem(TWIN_EVLOG_KEY, JSON.stringify(data)); return; } catch (e2) {}
+    try { storage.removeItem(TWIN_EVLOG_KEY); } catch (e3) {}
+  } catch (e) {}
+}
+function twinEvlogSidecarRestore(storage) {
+  try {
+    if (!storage || typeof EVLOG === 'undefined' || !EVLOG || typeof EVLOG.restoreTierB !== 'function') return;
+    var raw = storage.getItem(TWIN_EVLOG_KEY);
+    if (!raw) return;
+    var data = JSON.parse(raw);
+    if (!data || !Array.isArray(data.entries)) return;
+    var objs = data.entries.map(function (t) {
+      return { seq: t[0], day: t[1], min: t[2], kind: t[3], actor: t[4], storeId: t[5] === '' ? null : t[5], causeSeq: t[6] };
+    });
+    EVLOG.restoreTierB(objs);
+  } catch (e) {}
+}
+
 /* ---------------- 启动 / 自动保存 / 手动保存 ---------------- */
 /* 启动：有档恢复，无档或档损坏则种子开新局并立即存一份。
  * 返回 { ok, restored, seeded, reason?, savedDay, format, gameVersion }。 */
@@ -545,6 +592,7 @@ function twinSaveBoot(storage) {
   if (loaded.ok) {
     var r = twinSaveRestorePayload(loaded.payload);
     if (r.ok) {
+      try { twinEvlogSidecarRestore(storage || twinSaveStorage()); } catch (e) {}
       _saveLast = {
         format: loaded.payload.format, gameVersion: loaded.payload.gameVersion,
         savedAt: loaded.payload.savedAt, savedDay: loaded.payload.savedDay, bytes: loaded.bytes || -1
@@ -608,7 +656,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.3');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.4');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

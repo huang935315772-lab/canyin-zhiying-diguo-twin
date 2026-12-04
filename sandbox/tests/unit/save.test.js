@@ -86,10 +86,10 @@ function quotaStorage() {
   };
 }
 
-test('常量与键名：存档格式 1、游戏 v1.3、键 twin_save_v1（不用手机游戏的 3）', () => {
+test('常量与键名：存档格式 1、游戏 v1.4、键 twin_save_v1（不用手机游戏的 3）', () => {
   const g = freshGame();
   expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.3');
+  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.4');
   expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
 });
 
@@ -102,7 +102,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, '__r.restored')).toBe(false);
   expect(ev(g, '__r.seeded')).toBe(true);
   expect(ev(g, '__r.format')).toBe(1);
-  expect(ev(g, '__r.gameVersion')).toBe('v1.3');
+  expect(ev(g, '__r.gameVersion')).toBe('v1.4');
   expect(ev(g, '__r.savedDay')).toBe(214);
   expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
@@ -117,7 +117,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(typeof raw).toBe('string');
   const p = JSON.parse(raw);
   expect(p.format).toBe(1);
-  expect(p.gameVersion).toBe('v1.3');
+  expect(p.gameVersion).toBe('v1.4');
   expect(p.savedDay).toBe(214);
   expect(typeof p.savedAt).toBe('string');
   expect(p.savedAt.length).toBeGreaterThan(0);
@@ -130,7 +130,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
     .forEach(k => expect(Object.prototype.hasOwnProperty.call(p.game, k)).toBe(true));
   // 最近一次保存信息可供设置页展示
-  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.3');
+  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.4');
   expect(ev(g, 'twinSaveLastInfo().savedDay')).toBe(214);
   expect(ev(g, 'twinSaveLastInfo().bytes')).toBeGreaterThan(100000);
 });
@@ -400,7 +400,7 @@ test('手动保存 twinSaveManual：返回 ok，含天数/字节/版本号', () 
   expect(ev(g, '__w.ok')).toBe(true);
   expect(ev(g, '__w.day')).toBe(214);
   expect(ev(g, '__w.format')).toBe(1);
-  expect(ev(g, '__w.gameVersion')).toBe('v1.3');
+  expect(ev(g, '__w.gameVersion')).toBe('v1.4');
   expect(ev(g, '__w.bytes')).toBeGreaterThan(100000);
 });
 

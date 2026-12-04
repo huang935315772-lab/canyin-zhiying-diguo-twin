@@ -90,8 +90,16 @@ const STORE_KINDS = ['粉面', '快餐', '米线', '茶饮', '烧烤', '面馆',
 const KIND_AREA_RANGE = { '粉面': [80, 150], '快餐': [150, 250], '米线': [80, 150], '茶饮': [40, 80], '烧烤': [200, 350], '面馆': [80, 150], '烘焙': [80, 200], '酒馆': [200, 350] };
 const KIND_AREA_BASE = { '粉面': 120, '快餐': 210, '米线': 130, '茶饮': 60, '烧烤': 300, '面馆': 110, '烘焙': 120, '酒馆': 260 };
 function kindArea(kind, idx) { const r = KIND_AREA_RANGE[kind]; const v = KIND_AREA_BASE[kind] + ((idx * 11) % 21) - 10; return Math.max(r[0], Math.min(r[1], v)); }
-/* 城市中心坐标：扩张新店按所在城市落点（地标点近似，±1km）；抖动 ±0.04°（约 4km），同城多家店不重叠；未知城市直接抛错，禁止悄悄回退广州 */
-const CITY_CENTER = { '广州': [23.129, 113.264], '深圳': [22.543, 114.057], '上海': [31.230, 121.474], '北京': [39.904, 116.407], '杭州': [30.274, 120.155], '成都': [30.572, 104.066] };
+/* 城市中心坐标：扩张新店按所在城市落点（地标点近似，±1km）；抖动 ±0.04°（约 4km），同城多家店不重叠；未知城市直接抛错，禁止悄悄回退广州。
+ * 中心点唯一事实源是 geobase.js 的 GEOBASE 校准表（本表为 [lat, lng]，经 cityCenterLatLng 派生）；
+ * GEOBASE 不在场时用与校准表逐字一致的 [lat, lng] 字面量兜底。
+ * 注意：存量已开店坐标不迁移，新口径只影响今后新开的店。 */
+const CITY_CENTER_FALLBACK = { '广州': [23.133, 113.330], '深圳': [22.543, 114.057], '上海': [31.230, 121.472], '北京': [39.904, 116.407], '杭州': [30.274, 120.155], '成都': [30.660, 104.066] };
+const CITY_CENTER = {};
+for (const _ccCity of Object.keys(CITY_CENTER_FALLBACK)) {
+  const _ccFromBase = (typeof GEOBASE !== 'undefined' && GEOBASE && typeof GEOBASE.cityCenterLatLng === 'function') ? GEOBASE.cityCenterLatLng(_ccCity) : null;
+  CITY_CENTER[_ccCity] = _ccFromBase || CITY_CENTER_FALLBACK[_ccCity];
+}
 function cityCoord(city, seed) { const c = CITY_CENTER[city]; if (!c) throw new Error('未知城市坐标：' + city); const jLa = (((seed * 37) % 81) - 40) / 1000, jLn = (((seed * 53) % 81) - 40) / 1000; return [+(c[0] + jLa).toFixed(4), +(c[1] + jLn).toFixed(4)]; }
 function completePlan(p) {
   p.status = 'done'; p.doneDay = gDay;

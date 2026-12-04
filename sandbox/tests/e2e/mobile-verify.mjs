@@ -136,6 +136,17 @@ async function closeSheet() {
 }
 /* 真实触摸滑动：CDP Input.dispatchTouchEvent（左滑为负向） */
 async function swipeCard(dx) {
+  /* boundingBox() 返回未裁剪盒：前一步 scrollIntoView 可能把首卡顶出
+     #sheetBody 可视区，起点会落在 #sheetTabs 上、手势到不了卡片。
+     派发前先把目标卡片滚入 #sheetBody 可视区，再重新取 boundingBox 算起点。 */
+  await page.locator('#apprList .miniCard').first().evaluate(el => {
+    const body = document.querySelector('#sheetBody');
+    if (!body) { el.scrollIntoView({ block: 'center', behavior: 'instant' }); return; }
+    const cardRect = el.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    body.scrollTop += cardRect.top - bodyRect.top - 8;
+  }).catch(() => {});
+  await page.waitForTimeout(400);
   const cdp = await ctx.newCDPSession(page);
   const box = await page.locator('#apprList .miniCard').first().boundingBox({ timeout: 10000 });
   const x0 = box.x + box.width * 0.75, y0 = box.y + box.height * 0.3;
@@ -196,7 +207,7 @@ try {
   check('主界面：顶栏品牌 行无疆', main.brand === '行无疆', main.brand);
   check('主界面：顶栏日期/天气/现金', main.day.includes('2026年12月3日') && main.wx.includes('晴') && main.cash.includes('¥'), main.day + ' / ' + main.wx + ' / ' + main.cash);
   check('主界面：门店数 68（数值实时更新）', main.stores === '68', main.stores);
-  check('主界面：左导航 10 项（与 PC 一致）', main.rail === 10 && main.railKeys === 'map,stores,analysis,hq,supply,delivery,hr,market,develop,settings', main.railKeys);
+  check('主界面：左导航 11 项（与 PC 一致，v1.3 新增资本市场）', main.rail === 11 && main.railKeys === 'map,stores,analysis,hq,supply,delivery,hr,market,develop,capital,settings', main.railKeys);
   check('主界面：底部条实时累计（今日营收/订单/客流）', main.bkRev.includes('¥') && main.bkOrd !== '' && main.bkFlow !== '', main.bkRev + ' / ' + main.bkOrd + ' / ' + main.bkFlow);
   check('主界面：动态栏有文案，城市事件角标 ≥2（模拟推送会增长）', main.tick.length > 5 && +main.evBadge >= 2, main.tick.slice(0, 20) + ' / badge=' + main.evBadge);
   let mapCanvas = false;
@@ -279,7 +290,7 @@ try {
   await tapFirstCell('#storeTbl', 0);
   await page.waitForTimeout(1000);
   t = await sheetText();
-  check('单店详情：档案/近 14 天营收/菜单 TOP5/配送工作台', t.includes('店长') && t.includes('近 14 天营收') && t.includes('菜单 TOP5') && t.includes('配送工作台'), 'len=' + t.length);
+  check('单店详情：档案/近 14 天营收/本店菜单·今日销量前五/配送工作台', t.includes('店长') && t.includes('近 14 天营收') && t.includes('本店菜单') && t.includes('今日销量前五') && t.includes('配送工作台'), 'len=' + t.length);
   if (!t.includes('配送工作台')) await failShot('storedetail');
   await page.screenshot({ path: path.join(SHOTS, '95-mobile-stores.png'), timeout: 60000 });
 
@@ -471,6 +482,11 @@ try {
   await page.waitForTimeout(800);
   t = await sheetText();
   check('人才管理：员工档案详情（性格五维/学历/人际关系）', t.includes('性格五维') && t.includes('学历与工作经历') && t.includes('人际关系'), 'len=' + t.length);
+  const portraitImgs = await page.evaluate(() => {
+    const imgs = [...document.querySelectorAll('#sheetBody img')].filter(i => (i.getAttribute('src') || '').includes('assets/portraits/'));
+    return { total: imgs.length, loaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length, src: imgs.length ? imgs[0].getAttribute('src') : '' };
+  });
+  check('人才管理：员工头像 <img> 真加载（assets/portraits/*.webp，naturalWidth>0）', portraitImgs.total >= 1 && portraitImgs.loaded >= 1, JSON.stringify(portraitImgs));
   await tap('#bkRoster');
   await page.waitForTimeout(700);
   await openTab('薪酬与协作');
@@ -540,7 +556,7 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.2.1 + 保存进度按钮', t.includes('v1.2.1') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  check('系统设置：版本 v1.4 + 保存进度按钮', t.includes('v1.4') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');
@@ -574,7 +590,7 @@ try {
     });
     return bad;
   });
-  check('触控：左导航 10 项高度 ≥44px', railTouch.length === 0, 'bad=' + railTouch.join(','));
+  check('触控：左导航 11 项高度 ≥44px', railTouch.length === 0, 'bad=' + railTouch.join(','));
   await tap('#rail button[data-k="map"]');
   await page.waitForTimeout(500);
 

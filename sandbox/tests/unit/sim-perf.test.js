@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SIM_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'sim.js'), 'utf8');
+const LEDGER_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'ledger.js'), 'utf8');
 
 function ev(ctx, code) { return runInContext(code, ctx); }
 
@@ -112,8 +113,21 @@ test('对象池复用：旗舰店跑一天，顾客对象被复用且列表内�
   expect(ev(g, '(() => { const c = SIM.flows[SIM.flagshipId].customers; return new Set(c).size === c.length; })()')).toBe(true);
 });
 
-test('结算整数分：分字段为整数且恒等式成立，现金变动等于利润（fast-check）', () => {
+test('结算整数分：分字段为整数且恒等式成立，总账恒等式成立（V2 契约）（fast-check）', () => {
+  /* V2 契约（SIMV2 定案）：同 sim.test.js——人工不进日结利润公式（发薪日凭单据出账），
+   * 不再断言「现金变动等于利润」；改断言总账恒等式：当日 Σjournal 净额 == 当日各科目
+   * 事件汇总净额（journalDaily 当日 inC−outC 增量），且任意时刻
+   * cash == openingC + journalDroppedC + Σjournal（逐分）。
+   * mkLean 无 GAME，本用例单独注入最小 GAME.state 桩并加载 ledger.js（其余用例不受影响）。 */
   const g = mkLean(8);
+  ev(g, `globalThis.GAME = { state: {
+    time: { day: 214, min: 630 },
+    money: { cash: GAME_CASH, loan: GAME_LOAN, journal: [], journalDaily: {}, openingC: 0, journalDroppedC: 0 },
+    stores: { list: BIZ.storesX }, depts: { list: [] }, employees: { list: [] },
+    inventory: { items: BIZ.inv, orders: BIZ.pos }, evlog: [], sim2: {}
+  }, _bump: function () {}, emit: function () {}, on: function () {}, sel: null };`);
+  runInContext(LEDGER_SRC, g, { filename: 'ledger.js' });
+  ev(g, 'LEDGER.ensure()');
   fc.assert(fc.property(
     fc.integer({ min: 20, max: 120 }), fc.integer({ min: 5, max: 40 }),
     fc.integer({ min: 120, max: 400 }), fc.integer({ min: 40, max: 100 }),
@@ -121,14 +135,20 @@ test('结算整数分：分字段为整数且恒等式成立，现金变动等�
     (seats, staff, area, health, id) => {
       ev(g, 'SIM.settled = {};');
       ev(g, `globalThis.__s = { id: ${1000 + id}, name: '测店${id}', seats: ${seats}, staff: ${staff}, area: ${area}, health: ${health} };`);
-      const cash0 = ev(g, 'GAME_CASH');
+      const jLen0 = ev(g, 'GAME.state.money.journal.length');
+      const jd0 = ev(g, 'GAME.state.money.journalDaily[214] ? GAME.state.money.journalDaily[214].inC - GAME.state.money.journalDaily[214].outC : 0');
       const r = ev(g, `SIM.settleDay(__s, 214)`);
-      const cash1 = ev(g, 'GAME_CASH');
+      if (!r) return false;
+      const jNet = ev(g, `GAME.state.money.journal.slice(${jLen0}).reduce((n, e) => n + e.amountC, 0)`);
+      const jdNet = ev(g, 'GAME.state.money.journalDaily[214] ? GAME.state.money.journalDaily[214].inC - GAME.state.money.journalDaily[214].outC : 0') - jd0;
+      const cashIdentity = ev(g, 'LEDGER.verify().ok') &&
+        ev(g, 'Math.round(GAME.state.money.cash * 100)') ===
+          ev(g, 'GAME.state.money.openingC + (GAME.state.money.journalDroppedC || 0) + GAME.state.money.journal.reduce((n, e) => n + e.amountC, 0)');
       return Number.isInteger(r.revC) && Number.isInteger(r.rentC) && Number.isInteger(r.laborC)
         && Number.isInteger(r.foodC) && Number.isInteger(r.profitC)
-        && r.profitC === r.revC - r.rentC - r.laborC - r.foodC
-        && r.rev * 100 === r.revC && r.profit === r.rev - r.rent - r.labor - r.food
-        && cash1 - cash0 === r.profit;
+        && r.profitC === r.revC - r.rentC - r.foodC
+        && r.rev * 100 === r.revC && r.profit === r.rev - r.rent - r.food
+        && jNet === jdNet && cashIdentity;
     }), { numRuns: 60 });
 });
 

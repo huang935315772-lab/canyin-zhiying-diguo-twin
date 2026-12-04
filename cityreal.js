@@ -30,6 +30,12 @@
   .cr-pin .lb{margin-top:3px;background:rgba(12,24,42,.92);color:#FFE9AD;border:1px solid rgba(245,200,107,.55);font-size:10px;font-weight:800;padding:1px 7px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.45)}
   .cr-pin.rival .lb{background:rgba(36,34,32,.9);color:#D6CEC4;border-color:rgba(255,255,255,.22)}.cr-pin.cand .lb{background:rgba(255,245,220,.95);color:#8A5A00;border-color:rgba(232,137,12,.5)}
   .cr-place{background:rgba(20,26,34,.55);color:#EDEAE0;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap;pointer-events:none}
+  .cr-nat{display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;filter:drop-shadow(0 1px 3px rgba(0,0,0,.4))}
+  .cr-nat .nd{width:11px;height:11px;border-radius:50%;background:#C9A227;border:2px solid #FFF3D6;flex:0 0 auto;box-sizing:border-box}
+  .cr-nat .nl{font-size:11px;font-weight:800;color:#FFF3D6;background:rgba(12,24,42,.85);padding:1px 6px;border-radius:6px;border:1px solid rgba(245,200,107,.5)}
+  .cr-nat .nb{font-size:10px;font-weight:800;color:#23180A;background:#F3C26B;padding:1px 6px;border-radius:999px}
+  .cr-nat.off .nd{width:7px;height:7px;background:#8A929C;border:1.5px solid rgba(255,255,255,.7)}
+  .cr-nat.off .nl{color:#C9D2DC;background:rgba(20,26,34,.6);border-color:rgba(255,255,255,.18);font-weight:700}
   .cr-poi{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.25)}
   .cr-poi.mall{background:#F6C26B;color:#5A3A00}
   .cr-poi.metro{background:#3E6FA8;color:#fff}
@@ -130,6 +136,25 @@
   for (const [name, g] of Object.entries(CITY_GEO)) {
     if (!CITIES[name]) CITIES[name] = { key: g[0], center: [g[1], g[2]], zoom: 13.4 };
   }
+  // 深圳中心与坐标校准表收敛（组长裁定）：[114.057, 22.543]
+  CITY_GEO['深圳市'] = ['shenzhen', 114.057, 22.543];
+  if (CITIES['深圳市']) CITIES['深圳市'].center = [114.057, 22.543];
+  // 若坐标组 GEOBASE 在场，城市中心优先读其校准表（cityCenter 可为函数或 {城市名:[lng,lat]} 映射）；不在场时用上面的字面量（须与校准值一致）
+  function applyGeoCenters() {
+    try {
+      const GB = window.GEOBASE;
+      if (!GB) return;
+      const cc = GB.cityCenter;
+      for (const name of Object.keys(CITIES)) {
+        let v = null;
+        if (typeof cc === 'function') { try { v = cc(name); } catch (e) {} }
+        else if (cc && typeof cc === 'object') v = cc[name] || cc[name.replace(/市$/, '')];
+        if (Array.isArray(v) && v.length >= 2 && isFinite(v[0]) && isFinite(v[1])) CITIES[name].center = [+v[0], +v[1]];
+        else if (v && isFinite(v.lng) && isFinite(v.lat)) CITIES[name].center = [+v.lng, +v.lat];
+      }
+    } catch (e) {}
+  }
+  applyGeoCenters();
   const PROV_CITIES = { '广东省': ['广州市', '深圳市'] };
   const DISTRICTS = { '广州市': [['天河区', 113.3350, 23.1310], ['越秀区', 113.2666, 23.1286], ['海珠区', 113.3173, 23.0838], ['荔湾区', 113.2389, 23.1259], ['白云区', 113.2660, 23.2060], ['黄埔区', 113.4597, 23.1059], ['番禺区', 113.3838, 22.9376], ['花都区', 113.2115, 23.4037], ['南沙区', 113.5244, 22.7947]] };
   const POI = { '天河': [113.3237, 23.1355], '外滩': [121.4905, 31.2397], '静安': [121.4409, 31.2243], '陆家嘴': [121.5055, 31.2395], '三里屯': [116.4551, 39.9335], '湖滨': [120.1619, 30.2568], '新街口': [118.7842, 32.0478], '海岸城': [113.9363, 22.5174] };
@@ -201,13 +226,25 @@
   const TILE_BASE = window.__TILE_BASE__ || 'http://127.0.0.1:8897';
   const MAP_BASE = window.__MAP_BASE__ || null; // hosted mode: absolute URL of map-assets folder
   const ASSET = MAP_BASE || 'assets/';
+  const ATTRIB = '© OpenStreetMap contributors · Protomaps';
+  const CHINA_MAXZOOM = 8; // 全国底图 china.pmtiles 的 maxzoom = 8（瓦片组 CHINA-TILE-INFO.md 定版：z9 成品超体积硬限降档至 z8）；写高了会请求档案外层级拿到空瓦片。nat- 图层 maxzoom 11.4 靠 z8 瓦片 overzoom 放大渲染
+  const NAT_MAXZOOM = 11.4; // nat- 图层统一上限：进城市档自动让位给城市源
   function makeStyle(key, P) {
-    const src = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/' + key + '.pmtiles', maxzoom: 15, attribution: '© OpenStreetMap contributors · Protomaps' } : { type: 'vector', tiles: [TILE_BASE + '/' + key + '/{z}/{x}/{y}.mvt'], maxzoom: 15, attribution: '© OpenStreetMap contributors · Protomaps' };
+    const src = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/' + key + '.pmtiles', maxzoom: 15, attribution: ATTRIB } : { type: 'vector', tiles: [TILE_BASE + '/' + key + '/{z}/{x}/{y}.mvt'], maxzoom: 15, attribution: ATTRIB };
+    const natSrc = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/china.pmtiles', maxzoom: CHINA_MAXZOOM, attribution: ATTRIB } : { type: 'vector', tiles: [TILE_BASE + '/china/{z}/{x}/{y}.mvt'], maxzoom: CHINA_MAXZOOM, attribution: ATTRIB };
     return {
       version: 8,
       glyphs: MAP_BASE ? MAP_BASE + 'fonts/{fontstack}/{range}.pbf' : location.origin + '/assets/fonts/{fontstack}/{range}.pbf',
-      sources: { basemap: src },
+      sources: { basemap: src, natmap: natSrc },
       layers: [
+        { id: 'nat-earth', type: 'fill', source: 'natmap', 'source-layer': 'earth', maxzoom: NAT_MAXZOOM, paint: { 'fill-color': P.earth } },
+        { id: 'nat-landcover', type: 'fill', source: 'natmap', 'source-layer': 'landcover', maxzoom: NAT_MAXZOOM, paint: { 'fill-color': P.landcover, 'fill-opacity': 0.55 } },
+        { id: 'nat-landuse', type: 'fill', source: 'natmap', 'source-layer': 'landuse', maxzoom: NAT_MAXZOOM, filter: ['in', ['get', 'kind'], ['literal', ['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow']]], paint: { 'fill-color': P.park, 'fill-opacity': 0.8 } },
+        { id: 'nat-water', type: 'fill', source: 'natmap', 'source-layer': 'water', maxzoom: NAT_MAXZOOM, paint: { 'fill-color': P.water } },
+        { id: 'nat-boundaries', type: 'line', source: 'natmap', 'source-layer': 'boundaries', maxzoom: NAT_MAXZOOM, filter: ['in', ['get', 'kind'], ['literal', ['country', 'region']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#9A8F76', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 3.6, 0.8, 7, 1.4, 11.4, 2.2] } },
+        { id: 'nat-roads-highway', type: 'line', source: 'natmap', 'source-layer': 'roads', maxzoom: NAT_MAXZOOM, filter: ['==', ['get', 'kind'], 'highway'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.highway, 'line-width': ['interpolate', ['linear'], ['zoom'], 3.6, 0.6, 7, 1.4, 11, 3] } },
+        { id: 'nat-roads-major', type: 'line', source: 'natmap', 'source-layer': 'roads', maxzoom: NAT_MAXZOOM, filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadMajor, 'line-width': ['interpolate', ['linear'], ['zoom'], 3.6, 0.4, 7, 1, 11, 2.2] } },
+        { id: 'nat-labels-places', type: 'symbol', source: 'natmap', 'source-layer': 'places', minzoom: 3.5, maxzoom: NAT_MAXZOOM, filter: ['in', ['get', 'kind'], ['literal', ['country', 'state', 'city', 'town']]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 4, 11, 7, 12.5, 10, 13.5] }, paint: { 'text-color': '#66583F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
         { id: 'earth', type: 'fill', source: 'basemap', 'source-layer': 'earth', paint: { 'fill-color': P.earth } },
         { id: 'landcover', type: 'fill', source: 'basemap', 'source-layer': 'landcover', paint: { 'fill-color': P.landcover, 'fill-opacity': 0.55 } },
         { id: 'landuse', type: 'fill', source: 'basemap', 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow']]], paint: { 'fill-color': P.park, 'fill-opacity': 0.8 } },
@@ -233,7 +270,7 @@
         { id: 'transit-subway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['==', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['in', '18号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '13号线', ['coalesce', ['get', 'name'], '']], '#808000', ['in', '14号线', ['coalesce', ['get', 'name'], '']], '#B8860B', ['in', '21号线', ['coalesce', ['get', 'name'], '']], '#7D55C7', ['in', '22号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '11号线', ['coalesce', ['get', 'name'], '']], '#E8B400', ['in', '10号线', ['coalesce', ['get', 'name'], '']], '#C3A6E0', ['in', '12号线', ['coalesce', ['get', 'name'], '']], '#7BA05B', ['in', '1号线', ['coalesce', ['get', 'name'], '']], '#F3D03E', ['in', '2号线', ['coalesce', ['get', 'name'], '']], '#00629B', ['in', '3号线', ['coalesce', ['get', 'name'], '']], '#ED8B16', ['in', '4号线', ['coalesce', ['get', 'name'], '']], '#008C4C', ['in', '5号线', ['coalesce', ['get', 'name'], '']], '#D2232A', ['in', '6号线', ['coalesce', ['get', 'name'], '']], '#80225F', ['in', '7号线', ['coalesce', ['get', 'name'], '']], '#97C941', ['in', '8号线', ['coalesce', ['get', 'name'], '']], '#009E96', ['in', '9号线', ['coalesce', ['get', 'name'], '']], '#7EC8E3', ['in', '广佛', ['coalesce', ['get', 'name'], '']], '#8CC63E', ['in', '旅客自动输送', ['coalesce', ['get', 'name'], '']], '#A8B8C8', '#3E6FA8'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 3.2] } },
         { id: 'transit-rail', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['!=', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#8A8F96', 'line-width': 1.6, 'line-dasharray': [3, 2] } },
         { id: 'labels-roads', type: 'symbol', source: 'basemap', 'source-layer': 'roads', minzoom: 11.5, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['highway', 'major_road', 'minor_road']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'symbol-placement': 'line', 'text-size': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'highway', 10.5, 'major_road', 9.5, 8], 15, ['match', ['get', 'kind'], 'highway', 13.5, 'major_road', 12, 9.5], 17, ['match', ['get', 'kind'], 'highway', 15, 'major_road', 13, 10.5]], 'text-max-angle': 30 }, paint: { 'text-color': '#8A7F63', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.3 } },
-        { id: 'labels-places', type: 'symbol', source: 'basemap', 'source-layer': 'places', filter: ['in', ['get', 'kind'], ['literal', ['city', 'town', 'suburb', 'neighbourhood', 'quarter', 'village', 'hamlet', 'locality']]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14, 14.5, 16, 16] }, paint: { 'text-color': '#66583F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
+        { id: 'labels-places', type: 'symbol', source: 'basemap', 'source-layer': 'places', minzoom: 9, filter: ['in', ['get', 'kind'], ['literal', ['city', 'town', 'suburb', 'neighbourhood', 'quarter', 'village', 'hamlet', 'locality']]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14, 14.5, 16, 16] }, paint: { 'text-color': '#66583F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
         { id: 'labels-pois', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.6, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['restaurant', 'cafe', 'fast_food', 'convenience', 'supermarket', 'bakery', 'bank', 'pharmacy', 'hotel', 'mall', 'company', 'office', 'residential', 'shop', 'store', 'bar', 'marketplace', 'fuel', 'parking', 'department_store']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 9.5, 'text-padding': 1 }, paint: { 'text-color': '#7A6A4F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
         { id: 'labels-civic', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'doctors', 'library', 'museum', 'theatre', 'cinema', 'sports_centre', 'stadium', 'park', 'police', 'fire_station', 'post_office', 'bus_station', 'station', 'subway_entrance', 'government', 'community_centre', 'place_of_worship', 'townhall']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 10, 'text-padding': 1 }, paint: { 'text-color': '#4E7A51', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } }
       ]
@@ -253,6 +290,11 @@
     const set = (id, prop, v) => { try { map.setPaintProperty(id, prop, v); } catch (e) {} };
     set('earth', 'fill-color', P.earth); set('landcover', 'fill-color', P.landcover);
     set('landuse', 'fill-color', P.park); set('water', 'fill-color', P.water);
+    // 全国底图基础层同步同一套昼夜调色
+    set('nat-earth', 'fill-color', P.earth); set('nat-landcover', 'fill-color', P.landcover);
+    set('nat-landuse', 'fill-color', P.park); set('nat-water', 'fill-color', P.water);
+    set('nat-roads-highway', 'line-color', P.highway); set('nat-roads-major', 'line-color', P.roadMajor);
+    set('nat-labels-places', 'text-color', P.lbPlace); set('nat-labels-places', 'text-halo-color', P.lbHalo);
     set('buildings', 'fill-color', P.building); set('buildings', 'fill-outline-color', P.buildingLine);
     set('roads-highway', 'line-color', P.highway);
     set('roads-major', 'line-color', P.roadMajor); set('roads-minor', 'line-color', P.roadMinor);
@@ -312,6 +354,91 @@
   let segments = [], cars = [], markers = [];
   let minorSegs = [], peds = [], poiList = [], poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
   const layers = { heat: true, traffic: true, rivals: true, cand: true, d3: true, poi: true, labels: true, routes: true, bus: false, delivery: true };
+  // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
+  let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
+  function tierOf(z) { return z < 6.5 ? 'nation' : z < 10.5 ? 'region' : 'city'; }
+  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
+  function applyTier() {
+    if (!map) return;
+    const t = tierOf(map.getZoom());
+    const nonCity = t !== 'city';
+    if (nonCity !== lastNatVis) {
+      lastNatVis = nonCity;
+      for (const nm of natMarkers) { try { nm.mk.getElement().style.display = nonCity ? '' : 'none'; } catch (e) {} }
+    }
+    if (t === curTier) return;
+    const wasCity = curTier === 'city';
+    curTier = t;
+    if (nonCity && wasCity) {
+      savedVis = {};
+      for (const id of GAMEPLAY_LAYER_IDS) { try { if (map.getLayer(id)) { savedVis[id] = map.getLayoutProperty(id, 'visibility') || 'visible'; map.setLayoutProperty(id, 'visibility', 'none'); } } catch (e) {} }
+      for (const m of markers) { try { m.getElement().style.display = 'none'; } catch (e) {} }
+      for (const sp of storePins) { try { sp.mk.getElement().style.display = 'none'; } catch (e) {} }
+      for (const m of poiMarkers) { try { m.getElement().style.display = 'none'; } catch (e) {} }
+      for (const m of stationMarkers) { try { m.getElement().style.display = 'none'; } catch (e) {} }
+    } else if (!nonCity && !wasCity) {
+      for (const id of GAMEPLAY_LAYER_IDS) {
+        try {
+          if (!map.getLayer(id)) continue;
+          let v = savedVis && savedVis[id] != null ? savedVis[id] : 'visible';
+          if (id === 'heat') v = layers.heat ? 'visible' : 'none'; // 热力以图层开关为准，不强行打开玩家关掉的
+          if ((id === 'delivery' || id === 'riders') && !layers.delivery) v = 'none';
+          map.setLayoutProperty(id, 'visibility', v);
+        } catch (e) {}
+      }
+      savedVis = null;
+      for (const m of markers) { try { const el = m.getElement(); const grp = el.dataset.grp; el.style.display = grp ? (layers[grp] ? '' : 'none') : ''; } catch (e) {} }
+      for (const sp of storePins) { try { sp.mk.getElement().style.display = ''; } catch (e) {} }
+      for (const m of poiMarkers) { try { m.getElement().style.display = ''; } catch (e) {} }
+      applyStationVis();
+    }
+  }
+  // ===== 全国玩法层：37 城标记（已进入金点+门店数，未进入灰点） =====
+  function _cityKey(n) { return String(n || '').replace(/(市|省)$/, ''); }
+  function natCityStats() {
+    let raw = null;
+    try { if (typeof window.__NAT_CITY_STATS__ === 'function') raw = window.__NAT_CITY_STATS__(); } catch (e) {}
+    const stats = {};
+    if (raw && typeof raw === 'object') { for (const k of Object.keys(raw)) { const v = +raw[k]; if (isFinite(v) && v > 0) stats[_cityKey(k)] = v; } return stats; }
+    let list = null;
+    if (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) list = window.GAME.state.stores.list;
+    else if (window.BIZ && Array.isArray(window.BIZ.storesX)) list = window.BIZ.storesX;
+    else if (window.MOCK && Array.isArray(window.MOCK.stores)) list = window.MOCK.stores;
+    if (Array.isArray(list)) for (const st of list) {
+      if (!st) continue;
+      let cn = st.city ? _cityKey(st.city) : '';
+      if (!cn && st.name) { for (const full of Object.keys(CITIES)) { if (String(st.name).includes(_cityKey(full))) { cn = _cityKey(full); break; } } }
+      if (cn) stats[cn] = (stats[cn] || 0) + 1;
+    }
+    return stats;
+  }
+  function countEnteredCities() { const stats = natCityStats(); return Object.keys(CITIES).filter(n => (stats[_cityKey(n)] || 0) > 0).length; }
+  function buildNatMarkers() {
+    natMarkers.forEach(n => { try { n.mk.remove(); } catch (e) {} });
+    natMarkers = [];
+    if (!map) return;
+    const stats = natCityStats();
+    const nonCity = tierOf(map.getZoom()) !== 'city';
+    for (const name of Object.keys(CITIES)) {
+      const c = CITIES[name];
+      const cnt = stats[_cityKey(name)] || 0;
+      const entered = cnt > 0;
+      const el = document.createElement('div');
+      el.className = 'cr-nat ' + (entered ? 'on' : 'off');
+      el.innerHTML = entered
+        ? `<span class="nd"></span><span class="nl">${_cityKey(name)}</span><span class="nb">${cnt} 家店</span>`
+        : `<span class="nd"></span><span class="nl">${_cityKey(name)}</span>`;
+      el.style.display = nonCity ? '' : 'none';
+      el.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (cfg && name === cfg.city) { if (map) map.flyTo({ center: c.center, zoom: 12.4, duration: 1500 }); }
+        else if (cfg) window.CITYREAL.open(Object.assign({}, cfg, { city: name }));
+      });
+      const mk = new maplibregl.Marker({ element: el }).setLngLat(c.center).addTo(map);
+      natMarkers.push({ name, mk });
+    }
+    lastNatVis = nonCity;
+  }
   let particles = [];
 
   function circlePoly(c, rMeters, n) {
@@ -320,9 +447,42 @@
     for (let i = 0; i <= (n || 48); i++) { const a = i / (n || 48) * Math.PI * 2; pts.push([c[0] + Math.cos(a) * dLng, c[1] + Math.sin(a) * dLat]); }
     return pts;
   }
+  function _storeLists() {
+    const lists = [];
+    if (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) lists.push(window.GAME.state.stores.list);
+    if (window.BIZ && Array.isArray(window.BIZ.storesX)) lists.push(window.BIZ.storesX);
+    if (window.MOCK && Array.isArray(window.MOCK.stores)) lists.push(window.MOCK.stores);
+    return lists;
+  }
+  // 查门店真实坐标：GEOBASE.STORE_COORDS（在场时）→ GAME/BIZ/MOCK 门店列表按名匹配 lng/lat；查不到返回 null
+  function storeLngLat(name) {
+    if (!name) return null;
+    const bare = String(name).replace(/^行无疆·/, '');
+    try {
+      const SC = window.GEOBASE && window.GEOBASE.STORE_COORDS;
+      if (SC) {
+        let hit = null;
+        if (typeof SC === 'function') { try { hit = SC(name) || SC(bare); } catch (e) {} }
+        else if (Array.isArray(SC)) { const st = SC.find(x => x && (x.name === name || x.name === bare)); if (st) hit = st; }
+        else if (typeof SC === 'object') hit = SC[name] || SC[bare];
+        if (Array.isArray(hit) && isFinite(hit[0]) && isFinite(hit[1])) return [+hit[0], +hit[1]];
+        if (hit && isFinite(hit.lng) && isFinite(hit.lat)) return [+hit.lng, +hit.lat];
+      }
+    } catch (e) {}
+    for (const list of _storeLists()) {
+      for (const pass of [name, bare]) {
+        const st = list.find(x => x && x.name === pass);
+        if (st && isFinite(st.lng) && isFinite(st.lat)) return [+st.lng, +st.lat];
+      }
+    }
+    return null;
+  }
   function storeCoord(name, idx, center) {
+    const real = storeLngLat(name);
+    if (real) return real;
     for (const k of Object.keys(POI)) if (name.includes(k)) return POI[k];
     center = center || (typeof cityCfg !== 'undefined' && cityCfg && cityCfg.center) || [113.33, 23.13]; // cfg.center 从未被赋值（open 只传 province/city/stores），无 POI 命中时回退到城市中心
+    // 兜底：只剩没有真实坐标的程序化门店才按序号在市中心周围合成落点
     const a = idx * 2.4 + 0.7;
     return [center[0] + Math.cos(a) * 0.018, center[1] + Math.sin(a) * 0.012];
   }
@@ -471,6 +631,7 @@
         const el = document.createElement('div');
         el.className = 'cr-poi ' + poi.cls;
         el.textContent = (poi.cls === 'mall' ? '商场 · ' : poi.cls === 'metro' ? '地铁 · ' : poi.cls === 'station' ? '车站 · ' : '') + poi.name;
+        if (curTier !== 'city') el.style.display = 'none'; // 非 city 档后建的标记也要服从档位隐藏
         poiMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(poi.coord).addTo(map));
       }
     } catch (e) {}
@@ -483,7 +644,7 @@
   }
   let stationMarkers = [], stationsDone = false;
   let lmAttached = false;
-  function applyStationVis() { stationMarkers.forEach(m => { m.getElement().style.display = layers.routes ? '' : 'none'; }); }
+  function applyStationVis() { stationMarkers.forEach(m => { m.getElement().style.display = (layers.routes && curTier === 'city') ? '' : 'none'; }); }
   function collectStations() {
     if (!map || stationsDone || metroData) return;
     try {
@@ -973,8 +1134,9 @@
   let protocolAdded = false;
   function openCity(c) {
     if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
-    cfg = c; cityCfg = CITIES[c.city];
+    cfg = c; applyGeoCenters(); cityCfg = CITIES[c.city];
     lmAttached = false; riders = []; roadGraph = null;
+    natMarkers = []; savedVis = null; lastNatVis = null;
     if (c.city === '广州市') { loadMetro(); if (layers.bus) loadBus(); }
     refreshCalendar(); wxIdx = pickWx(); wxTimer = 0;
     overlay.querySelector('#crTitle').textContent = '真实地图 · ' + c.city;
@@ -1006,10 +1168,11 @@
     const initZoom = typeof c.zoom === 'number' ? c.zoom : cityCfg.zoom;
     const initPitch = typeof c.pitch === 'number' ? c.pitch : 0;
     const initBearing = typeof c.bearing === 'number' ? c.bearing : 0;
+    curTier = tierOf(initZoom);
     map = new maplibregl.Map({
       container: 'crMap', style: makeStyle(cityCfg.key, DAY),
       center: initCenter, zoom: initZoom, pitch: initPitch, bearing: initBearing, attributionControl: { compact: true },
-      maxZoom: 16.5, minZoom: 11, antialias: true, fadeDuration: 0, maxTileCacheSize: 220, pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
+      maxZoom: 16.5, minZoom: 3.6, antialias: true, fadeDuration: 0, maxTileCacheSize: 220, pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), 'bottom-right');
     let setupDone = false;
@@ -1081,6 +1244,9 @@
       storePins = [];
       stores.forEach((n, i) => { const coord = storeCoord(n, i, cityCfg.center); const mk = addPin(coord, 'store', n, () => showInfo('store', n, coord)); storePins.push({ name: n, coord, mk }); });
       applyStoreStatus();
+      buildNatMarkers();
+      if (tierOf(map.getZoom()) !== 'city') curTier = 'city'; // 直接以全国/区域档打开时，让 applyTier 走一次完整的 city→非city 隐藏流程
+      applyTier();
       const ctr = cityCfg.center;
       const ring = (a, dLng, dLat) => [ctr[0] + Math.cos(a) * dLng, ctr[1] + Math.sin(a) * dLat];
       const rivals = cityCfg.rivals || { '老灶台': ring(0.6, 0.016, 0.011), '川香阁': ring(2.5, 0.019, 0.013), '巷子口': ring(4.4, 0.015, 0.012) };
@@ -1099,6 +1265,7 @@
             seen.add(nm);
             const el = document.createElement('div');
             el.className = 'cr-place'; el.textContent = nm;
+            if (curTier !== 'city') el.style.display = 'none';
             markers.push(new maplibregl.Marker({ element: el }).setLngLat(f.geometry.coordinates).addTo(map));
           }
         } catch (e) {}
@@ -1126,6 +1293,7 @@
     const syncZoomLod = () => { if (map) overlay.classList.toggle('cr-zoom-far', map.getZoom() < 12.6); };
     syncZoomLod();
     map.on('zoom', syncZoomLod);
+    map.on('zoom', applyTier); // 档位变化时才真正动作（applyTier 内部按 tier 比对）
     map.on('click', () => { sheet.classList.remove('on'); if (hiOn) clearHi(); });
   }
 
@@ -1275,7 +1443,7 @@
     setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
     setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poiList.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poiList.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })) }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

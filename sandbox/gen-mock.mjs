@@ -20,13 +20,11 @@ for (let i = 0; i < 8; i++) {
     lng: 121.42 + faker.number.float({ min: 0, max: 0.11, fractionDigits: 4 })
   });
 }
-const days = [], revSeries = [], profitSeries = [];
+const days = [];
 let base = 82000;
 for (let d = 1; d <= 30; d++) {
   days.push('3/' + d);
   base += faker.number.int({ min: -6000, max: 9000 });
-  revSeries.push(Math.max(40000, base));
-  profitSeries.push(Math.round(base * faker.number.float({ min: 0.04, max: 0.16, fractionDigits: 3 })));
 }
 const feed = [
   { icon: '🔥', text: '上海 1号店午市爆单，出餐时长升至 18 分钟，建议增派 1 名后厨', time: '12:20', level: 'warn' },
@@ -35,5 +33,5 @@ const feed = [
   { icon: '🧾', text: '2 月月报已生成：营收 ¥241.6万，净利率 9.4%', time: '昨天', level: 'info' }
 ];
 fs.writeFileSync('/home/hatch/workspace/game-dev/ui-framework/prototype/data.js',
-  'window.MOCK = ' + JSON.stringify({ stores, days, revSeries, profitSeries, feed }, null, 1) + ';\n');
+  'window.MOCK = ' + JSON.stringify({ stores, days, feed }, null, 1) + ';\n');
 console.log('mock data written:', stores.length, 'stores');

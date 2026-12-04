@@ -22,7 +22,7 @@ const DEPTS = [
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
     kpis: [['现金余额', '¥265,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
-    mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '资产负债率 38%', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
+    mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '—', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
   { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
@@ -107,9 +107,10 @@ function hqApprovals(B) {
 function deptWorkbench(B, d, modIx) {
   $('#sheetSub').textContent = d.name;
   const mod = d.mods[modIx] || d.mods[0];
+  const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6">' + d.icon + ' ' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">负责人 ' + d.lead + ' · 编制 ' + d.hc + ' 人 · 部门效率 ' + d.eff + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
-    '<div class="kpiRow">' + d.kpis.map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v" style="font-size:19px">' + x[1] + '</div></div>').join('') + '</div>' +
+    '<div class="kpiRow">' + kpis.map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v" style="font-size:19px">' + x[1] + '</div></div>').join('') + '</div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px">' + d.mods.map((m, i) => '<button class="actBtn' + (i === modIx ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>📥 本部门待审批（' + d.appr.length + '）</h4><div id="dAppr">' + (d.appr.length ? d.appr.map((a, i) => '<div class="kvR" id="daRow' + i + '"><span>' + a[0] + '<br><small style="color:var(--mut)">来自 ' + a[1] + '</small></span><button class="actBtn" data-dap="' + i + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div></div>' +
@@ -119,8 +120,213 @@ function deptWorkbench(B, d, modIx) {
   B.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.dap; d.appr.splice(i, 1); deptWorkbench(B, d, modIx); }));
   renderMod($('#modBody'), d, mod);
 }
+/* ================= 财务真实化（SIM V2 阶段 4）：报表只读真实账目 =================
+ * 数据源优先级（逐月）：finance 月度快照（source:'live'，已定格）> 总账
+ * journalDaily 逐日汇总拼月 > finance 拼凑快照（source:'stitched'，估算）>
+ * V1 cashHistory 日汇总回填（只有营收/净利，明细缺失，整月标估算）> 无账目。
+ * 金额一律整数分；净利口径：营收 − 食材 − 人力 − 房租 − 水电 − 其他运营 − 税费，
+ * 不含贷款本金进出与开店投入（那是筹资/投资，不是当月经营损益）。
+ * 拍板题 3 定案：v1.4 上线前的月份如实标「估算」，不洗白。 */
+function finYmOfDay(day) {
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM._taxYm === 'function') return SIM._taxYm(day).ym; } catch (e) {}
+  try { if (typeof _valYmOf === 'function') return _valYmOf(day); } catch (e) {}
+  try { if (typeof gameDate === 'function') { var dt = gameDate(day); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0'); } } catch (e) {}
+  var d2 = new Date(2026, 4, 4 + (day - 1)); return d2.getFullYear() + '-' + String(d2.getMonth() + 1).padStart(2, '0');
+}
+/* byAcct 科目净额归一：总账 journalDaily 的 byAcct[科目] 是 {inC,outC} 对象
+ * （ledger.js 落账形），早期/测试数据可能是有符号数；统一读成净额（分，入正出负）。 */
+function finAcctNet(v) {
+  if (typeof v === 'number') return v;
+  if (v && typeof v === 'object') return (v.inC || 0) - (v.outC || 0);
+  return 0;
+}
+function finMoneyState() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.money) return GAME.state.money; } catch (e) {}
+  return null;
+}
+/* journalDaily 某月汇总（分）：{days, byAcctIn, byAcctOut}；无账目返回 null */
+function finJournalMonth(ym) {
+  var ms = finMoneyState(); if (!ms || !ms.journalDaily) return null;
+  var days = 0, byAcct = {};
+  for (var dk in ms.journalDaily) {
+    if (finYmOfDay(+dk) !== ym) continue;
+    var rec = ms.journalDaily[dk]; if (!rec) continue;
+    days++;
+    var ba = rec.byAcct || {};
+    for (var a in ba) byAcct[a] = (byAcct[a] || 0) + finAcctNet(ba[a]);
+  }
+  if (!days) return null;
+  return { days: days, byAcct: byAcct };
+}
+/* 总账累计营收（分）：只计营收科目 rev_store + rev_dlv，可逐分复算 */
+function finTotalRevC() {
+  var ms = finMoneyState(); var tot = 0, seen = false;
+  if (ms && ms.journalDaily) {
+    for (var dk in ms.journalDaily) {
+      var ba = (ms.journalDaily[dk] || {}).byAcct || {};
+      if (ba.rev_store != null) { tot += finAcctNet(ba.rev_store); seen = true; }
+      if (ba.rev_dlv != null) { tot += finAcctNet(ba.rev_dlv); seen = true; }
+    }
+  }
+  if (seen) return tot;
+  if (ms && Array.isArray(ms.journal)) {
+    ms.journal.forEach(function (e) { if (e && (e.acct === 'rev_store' || e.acct === 'rev_dlv')) tot += (e.amountC || 0); });
+    return tot;
+  }
+  return 0;
+}
+/* 资产负债率（%）：读 finance 备考资产负债表（valBuildBS 只读现算）；读不到返回 null */
+function finDebtRatio() {
+  try {
+    if (typeof valBuildBS !== 'function') return null;
+    var bs = valBuildBS();
+    if (!bs || !(bs.assetsC > 0)) return null;
+    return { pct: +(bs.liabC / bs.assetsC * 100).toFixed(1), liabC: bs.liabC, assetsC: bs.assetsC, apC: bs.apApproxC };
+  } catch (e) { return null; }
+}
+function _finRowFromSnapshot(snap, isCur) {
+  var g = snap.group || {};
+  var revC = g.revC || 0, foodC = g.foodC || 0, laborC = (g.laborStoreC || 0) + (g.laborHqC || 0), rentC = g.rentC || 0, utilC = g.utilC || 0, otherC = g.delivCostC || 0, taxC = g.taxPaidC || 0;
+  var netC = revC - foodC - laborC - rentC - utilC - otherC - taxC;
+  var p = String(snap.ym).split('-');
+  return { ym: snap.ym, y: +p[0], m: +p[1], revC: revC, foodC: foodC, laborC: laborC, rentC: rentC, utilC: utilC, otherC: otherC, opsC: rentC + utilC + otherC, taxC: taxC, netC: netC, rate: revC > 0 ? +(netC / revC * 100).toFixed(1) : 0, source: snap.source === 'stitched' ? 'estimate' : 'snapshot', days: snap.days || 0, isCur: !!isCur };
+}
+function _finRowFromJournal(ym, jm, isCur) {
+  var ba = jm.byAcct || {};
+  var revC = Math.max(0, ba.rev_store || 0) + Math.max(0, ba.rev_dlv || 0);
+  var _oc = function (a) { return Math.abs(ba[a] || 0); };
+  var foodC = _oc('food'), laborC = _oc('labor'), rentC = _oc('rent'), utilC = _oc('util'), taxC = _oc('tax');
+  var otherC = _oc('misc') + _oc('interest') + _oc('refund');
+  var netC = revC - foodC - laborC - rentC - utilC - otherC - taxC;
+  var p = String(ym).split('-');
+  return { ym: ym, y: +p[0], m: +p[1], revC: revC, foodC: foodC, laborC: laborC, rentC: rentC, utilC: utilC, otherC: otherC, opsC: rentC + utilC + otherC, taxC: taxC, netC: netC, rate: revC > 0 ? +(netC / revC * 100).toFixed(1) : 0, source: 'journal', days: jm.days, isCur: !!isCur };
+}
+function _finRowFromCashHistory(ym, days) {
+  var revC = 0, netC = 0;
+  days.forEach(function (h) { revC += Math.round((h.rev || 0) * 100); netC += Math.round((h.profit || 0) * 100); });
+  var p = String(ym).split('-');
+  return { ym: ym, y: +p[0], m: +p[1], revC: revC, foodC: null, laborC: null, rentC: null, utilC: null, otherC: null, opsC: null, taxC: null, netC: netC, rate: revC > 0 ? +(netC / revC * 100).toFixed(1) : 0, source: 'estimate', days: days.length, isCur: false };
+}
+/* 某年 12 个月行：只返回有账目的月份 + 当月（当月无账目时 source:'empty'、金额 null） */
+function finLedgerMonths(year, curYmStr) {
+  var snaps = {}, stitched = {};
+  try {
+    var vs = (typeof vstate === 'function') ? vstate() : ((typeof GAME !== 'undefined' && GAME.state) ? GAME.state.valuation : null);
+    ((vs && vs.finHistory) || []).forEach(function (s) { if (!s || !s.ym) return; if (s.source === 'stitched') stitched[s.ym] = s; else snaps[s.ym] = s; });
+  } catch (e) {}
+  var histByYm = {};
+  try {
+    if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) SIM.cashHistory.forEach(function (h) { if (!h || typeof h.day !== 'number') return; var ym = finYmOfDay(h.day); (histByYm[ym] = histByYm[ym] || []).push(h); });
+  } catch (e) {}
+  var rows = [];
+  for (var m = 1; m <= 12; m++) {
+    var ym = year + '-' + String(m).padStart(2, '0');
+    var isCur = (ym === curYmStr);
+    var row = null;
+    if (snaps[ym]) row = _finRowFromSnapshot(snaps[ym], isCur);
+    else {
+      var jm = finJournalMonth(ym);
+      if (jm) row = _finRowFromJournal(ym, jm, isCur);
+      else if (stitched[ym]) { row = _finRowFromSnapshot(stitched[ym], isCur); row.source = 'estimate'; }
+      else if (histByYm[ym] && histByYm[ym].length) { row = _finRowFromCashHistory(ym, histByYm[ym]); row.isCur = isCur; }
+    }
+    if (row) rows.push(row);
+    else if (isCur) rows.push({ ym: ym, y: year, m: m, revC: null, foodC: null, laborC: null, rentC: null, utilC: null, otherC: null, opsC: null, taxC: null, netC: null, rate: 0, source: 'empty', days: 0, isCur: true });
+  }
+  return rows;
+}
+/* 日级序列（分）：优先 journalDaily（现金 = 期初 + 逐日进出累计），
+ * 缺的日子用 cashHistory 的真实日汇总补；两边都没有的日子不出现（不编数）。 */
+function finLedgerDailySeries(days) {
+  days = [7, 15, 30, 60, 90].indexOf(+days) >= 0 ? +days : 30;
+  var ms = finMoneyState();
+  var curDay = 214;
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.time) curDay = GAME.state.time.day; else if (typeof SIM !== 'undefined' && SIM) curDay = SIM.day; } catch (e) {}
+  var jd = (ms && ms.journalDaily) || null;
+  var cashByDay = {};
+  if (jd) {
+    var bal = (typeof ms.openingC === 'number') ? ms.openingC : 0;
+    var sorted = Object.keys(jd).map(Number).sort(function (a, b) { return a - b; });
+    sorted.forEach(function (d) { var r = jd[d] || {}; bal += (r.inC || 0) - (r.outC || 0); cashByDay[d] = bal; });
+  }
+  var histByDay = {};
+  try { if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) SIM.cashHistory.forEach(function (h) { if (h && typeof h.day === 'number') histByDay[h.day] = h; }); } catch (e) {}
+  var out = [];
+  for (var d = curDay - days; d <= curDay - 1; d++) {
+    var rec = jd ? jd[d] : null;
+    if (rec) {
+      var ba = rec.byAcct || {};
+      var revC = finAcctNet(ba.rev_store) + finAcctNet(ba.rev_dlv);
+      var costC = Math.abs(finAcctNet(ba.food)) + Math.abs(finAcctNet(ba.labor)) + Math.abs(finAcctNet(ba.rent)) + Math.abs(finAcctNet(ba.util)) + Math.abs(finAcctNet(ba.tax)) + Math.abs(finAcctNet(ba.misc)) + Math.abs(finAcctNet(ba.interest)) + Math.abs(finAcctNet(ba.refund));
+      out.push({ day: d, label: (typeof fmtDateShort === 'function') ? fmtDateShort(d) : (d + ''), revC: revC, profitC: revC - costC, cashC: (typeof cashByDay[d] === 'number') ? cashByDay[d] : null, source: 'journal' });
+    } else if (histByDay[d]) {
+      var h = histByDay[d];
+      out.push({ day: d, label: (typeof fmtDateShort === 'function') ? fmtDateShort(d) : (d + ''), revC: Math.round((h.rev || 0) * 100), profitC: Math.round((h.profit || 0) * 100), cashC: Math.round((h.cash || 0) * 100), source: 'history' });
+    }
+  }
+  return out;
+}
+/* 财务工作台 KPI（覆盖 DEPTS 静态写死值）：现金/贷款读资金现状，净利率读当月账目，
+ * 应付账款读备考资产负债表；读不到的显示「—」，不编数。 */
+function finKpiOverrides(d) {
+  var _f = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
+  var cash = null, loan = null;
+  try { if (typeof GAME_CASH !== 'undefined') cash = GAME_CASH; } catch (e) {}
+  try { if (typeof GAME_LOAN !== 'undefined') loan = GAME_LOAN; } catch (e) {}
+  var rateTxt = '—';
+  try {
+    var day = (typeof GAME !== 'undefined' && GAME.state && GAME.state.time) ? GAME.state.time.day : 214;
+    var ym = finYmOfDay(day);
+    var rows = finLedgerMonths(+ym.split('-')[0], ym);
+    var cur = null; rows.forEach(function (r) { if (r.isCur) cur = r; });
+    if (cur && cur.netC != null && cur.revC > 0) rateTxt = cur.rate + '%' + (cur.source === 'estimate' ? '（估算）' : '');
+  } catch (e) {}
+  var dr = (typeof finDebtRatio === 'function') ? finDebtRatio() : null;
+  return [
+    ['现金余额', cash == null ? '—' : _f(cash)],
+    ['本月净利润率', rateTxt],
+    ['应付账款', (dr && dr.apC != null) ? _f(dr.apC / 100) : '—'],
+    ['贷款余额', loan == null ? '—' : _f(loan)],
+  ];
+}
+/* 财务工作台静态行处置（renderMod 通用分支渲染前调用）：
+ * - 「资产负债表」行：改读备考报表算出的资产负债率；读不到删行。
+ * - 「银行贷款」行：改读当前贷款余额。
+ * - 「三级财务核算」的区域利润率行没有分区账目可读，删行；总部汇总行改读当月账目费用率，读不到删行。 */
+function finPatchStaticRows(mod) {
+  if (!mod || !Array.isArray(mod.rows)) return;
+  var _f = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
+  var out = [];
+  mod.rows.forEach(function (r) {
+    if (r[0] === '资产负债表') {
+      var dr = finDebtRatio();
+      if (dr) { r[1] = '资产负债率 ' + dr.pct + '%'; out.push(r); }
+      return;
+    }
+    if (r[0] === '银行贷款') {
+      try { if (typeof GAME_LOAN !== 'undefined') r[1] = '贷款余额 ' + _f(GAME_LOAN) + ' · 经营贷利率 3.85%'; } catch (e) {}
+      out.push(r); return;
+    }
+    if (r[0] === '华南大区' || r[0] === '华东大区') return; // 无分区账目，删行
+    if (r[0] === '总部汇总') {
+      var done = false;
+      try {
+        var day = (typeof GAME !== 'undefined' && GAME.state && GAME.state.time) ? GAME.state.time.day : 214;
+        var ym = finYmOfDay(day);
+        var rows = finLedgerMonths(+ym.split('-')[0], ym);
+        var cur = null; rows.forEach(function (x) { if (x.isCur) cur = x; });
+        if (cur && cur.revC > 0 && cur.netC != null) { r[1] = '本月费用率 ' + (100 - cur.rate).toFixed(1) + '% · 营收 ' + _f(cur.revC / 100); done = true; }
+      } catch (e) {}
+      if (done) out.push(r);
+      return;
+    }
+    out.push(r);
+  });
+  mod.rows = out;
+}
 function renderMod(el, d, mod) {
   if (!mod.sp) {
+    if (d.id === 'fin' && typeof finPatchStaticRows === 'function') finPatchStaticRows(mod);
     if (d.id === 'str') {
       mod.rows.forEach(function (r) {
         if (r[0] === '企业估值') {
@@ -152,14 +358,15 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'finreport') {
-    // v1.2.1 补：与原型 twin.html 的同名分支等效（月度 / 年度经营总表，沿用 v1.2 移植）。只补这一支，
-    // 不动其他分支；全局量全部 typeof 守卫，沙箱里缺失时用 fallback，不抛错。
+    // SIM V2 阶段 4（财务真实化）：总表只读 finance 月度快照 + 总账 journalDaily 拼月，
+    // 上线前月份按 cashHistory 日汇总回填并标「估算」；无账目的月份不编数、显示「—」。
+    // 全局量全部 typeof 守卫，沙箱里缺失时用 fallback，不抛错。
     const _fmt = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
     const _cash = (typeof GAME_CASH !== 'undefined') ? GAME_CASH : 0;
     const _loan = (typeof GAME_LOAN !== 'undefined') ? GAME_LOAN : 0;
     const _stores = (typeof BIZ !== 'undefined' && BIZ.storesX) ? BIZ.storesX : [];
-    const _gs = (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68);
     const curYm = (typeof SIM !== 'undefined' && SIM._taxYm) ? SIM._taxYm(SIM.day) : { y: 2026, m: 12, q: 4 };
+    const curYmStr = curYm.y + '-' + String(curYm.m).padStart(2, '0');
     let mode = el.dataset.frMode || 'month';
     let winDays = +(el.dataset.frDays || 30);
     el.innerHTML = '<div id="finRepWrap">' +
@@ -179,7 +386,7 @@ function renderMod(el, d, mod) {
       '</div>' +
       '<div id="frSummaryTbl" style="max-height:220px;overflow:auto;margin-bottom:10px"></div>' +
       '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:10px 12px">' +
-        '<div style="display:flex;align-items:center;margin-bottom:6px"><b style="font-size:12.5px;color:#FFD98A">单店实时损益表（随模拟实时刷新）</b><span style="margin-left:auto;font-size:11px;color:var(--mut)">点击门店可看详情</span></div>' +
+        '<div style="display:flex;align-items:center;margin-bottom:6px"><b style="font-size:12.5px;color:#FFD98A" id="frStoreTitle">单店损益表</b><span style="margin-left:auto;font-size:11px;color:var(--mut)">点击门店可看详情</span></div>' +
         '<div id="frStoreTbl" style="max-height:220px;overflow:auto"></div>' +
       '</div>' +
     '</div>';
@@ -191,109 +398,111 @@ function renderMod(el, d, mod) {
       $('#frBtnM').className = 'actBtn ' + (mode === 'month' ? '' : 'blue');
       $('#frBtnY').className = 'actBtn ' + (mode === 'year' ? '' : 'blue');
       $('#frDaysBtns').querySelectorAll('button').forEach(b => { b.className = 'actBtn ' + (+b.dataset.frd === winDays ? '' : 'blue'); });
-      $('#frTitle').textContent = curYm.y + '年' + (mode === 'month' ? '月度经营总表' : '年度经营总表（分季）') + ' · 实时联动';
+      $('#frTitle').textContent = curYm.y + '年' + (mode === 'month' ? '月度经营总表' : '年度经营总表（分季）');
 
-      const stores = _stores;
-      const scale = _gs / Math.max(1, stores.length);
+      const fmtWC = v => (v == null ? '—' : '¥' + (v / 1000000).toFixed(1) + '万'); // 分 → 万元展示
+      const months = (typeof finLedgerMonths === 'function') ? finLedgerMonths(curYm.y, curYmStr) : [];
+      const dataMonths = months.filter(r => r.source !== 'empty');
+      const curM = months.find(r => r.isCur) || null;
+      const tot = dataMonths.reduce((a, r) => ({ revC: a.revC + (r.revC || 0), netC: a.netC + (r.netC || 0) }), { revC: 0, netC: 0 });
+      const hasEst = dataMonths.some(r => r.source === 'estimate');
       const liveTodayRev = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
-      const dayRevSum = stores.reduce((n, s) => n + (s.revenue || 0), 0);
-      const dayProfSum = stores.reduce((n, s) => n + (s.profit || 0), 0);
-      const liveNetRate = dayRevSum > 0 ? +(dayProfSum / dayRevSum * 100).toFixed(1) : 0;
+      const lastSet = (typeof SIM !== 'undefined' && SIM.lastSettle) ? SIM.lastSettle : null;
 
-      const baseMRev = Math.max(100000, Math.round(dayRevSum * scale * 30));
-      const paySum = (typeof SIM !== 'undefined' && SIM.calcPayrollSummary) ? SIM.calcPayrollSummary() : null;
-      const hqLab = paySum ? paySum.totalCost : 687000;
-      const storeLab = stores.reduce((n, s) => n + ((s.staff || 10) * 150 * 30), 0) * scale;
-      const baseRent = stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
-
-      const mkMonth = (mIdx, isCur) => {
-        const season = [0.95, 0.96, 1.0, 1.02, 1.05, 1.06, 1.08, 1.06, 1.03, 1.0, 0.97, 0.95][mIdx];
-        const rev = Math.round(baseMRev * (isCur ? 1 : season)) + (isCur ? Math.round(liveTodayRev * scale) : 0);
-        const food = Math.round(rev * 0.38);
-        const labor = Math.round(hqLab * 0.35 + storeLab);
-        const util = Math.round(rev * 0.06);
-        const other = Math.round(rev * 0.125);
-        const opsCost = Math.round(baseRent + util + other);
-        const tx = (typeof SIM !== 'undefined' && SIM.calcTax) ? SIM.calcTax({ rev, food, rent: baseRent, labor, util, other }).totalTax : Math.round(rev * 0.024);
-        const net = rev - food - labor - opsCost - tx;
-        return { m: mIdx + 1, rev, food, labor, rent: baseRent, util, other, opsCost, tx, net, rate: rev > 0 ? +(net / rev * 100).toFixed(1) : 0, isCur };
-      };
-      const months = Array.from({ length: 12 }, (_, i) => mkMonth(i, i + 1 === curYm.m));
-      const curM = months[curYm.m - 1] || months[0];
-      const tot = months.reduce((a, r) => ({ rev: a.rev + r.rev, food: a.food + r.food, labor: a.labor + r.labor, opsCost: a.opsCost + r.opsCost, tx: a.tx + r.tx, net: a.net + r.net }), { rev: 0, food: 0, labor: 0, opsCost: 0, tx: 0, net: 0 });
-      const fmtW = v => '¥' + (v / 10000).toFixed(1) + '万';
-
-      // 1) Live KPIs
+      // 1) Live KPIs（营收累计读总账营收科目，逐分对齐）
+      const cumRevC = (typeof finTotalRevC === 'function') ? finTotalRevC() : 0;
       $('#frLiveKpis').innerHTML = [
-        ['门店今日实时营收', _fmt(liveTodayRev), '昨日 8 店实收 ' + _fmt(dayRevSum)],
-        ['本月实时净利（全公司）', fmtW(curM.net), '净利率 ' + curM.rate + '%'],
+        ['门店今日实时营收', _fmt(liveTodayRev), lastSet ? ('昨日全店实收 ' + _fmt(lastSet.rev)) : '今日尚未结算'],
+        ['本月净利（按账目）', curM && curM.netC != null ? fmtWC(curM.netC) : '—', curM && curM.netC != null ? ('净利率 ' + curM.rate + '%' + (curM.source === 'estimate' ? ' · 估算' : ' · 已记 ' + curM.days + ' 天')) : '本月账目还没产生'],
         ['可用现金余额', _fmt(_cash), '贷款余额 ' + _fmt(_loan)],
-        ['年度累计预估净利', fmtW(tot.net), '年营收 ' + fmtW(tot.rev)],
+        ['累计营收（开业至今）', cumRevC > 0 ? fmtWC(cumRevC) : '—', '年度已入账净利 ' + (dataMonths.length ? fmtWC(tot.netC) : '—') + (hasEst ? '（含估算月份）' : '')],
       ].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:16px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('');
 
-      // 2) 本月成本结构
-      const costItems = [
-        ['食材采购（38%）', curM.food, '#FF9D5C'],
-        ['人力与五险一金', curM.labor, '#53B7F5'],
-        ['房租物业', curM.rent, '#F5C86B'],
-        ['水电与平台营销', curM.util + curM.other, '#7BC98F'],
-        ['税费预估', curM.tx, '#C3A6E0'],
-      ];
-      $('#frCostBox').innerHTML = '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:8px 12px"><div style="font-size:12px;font-weight:900;color:#FFD98A;margin-bottom:5px">本月成本结构（占本月营收 ' + fmtW(curM.rev) + ' 比例）</div>' +
-        costItems.map(c => {
-          const pct = curM.rev > 0 ? +(c[1] / curM.rev * 100).toFixed(1) : 0;
-          return '<div class="staffBar" style="padding:2.5px 0"><span class="sn" style="width:120px">' + c[0] + '</span><span class="bar2"><i style="width:' + Math.min(100, pct * 2) + '%;background:' + c[2] + '"></i></span><span style="width:116px;text-align:right;color:#EAF2FB">' + fmtW(c[1]) + ' · ' + pct + '%</span></div>';
-        }).join('') + '</div>';
+      // 2) 本月成本结构（只用当月真实账目列；缺列不显示，不拿比例凑数）
+      if (curM && curM.revC != null && curM.foodC != null) {
+        const costItems = [
+          ['食材采购', curM.foodC, '#FF9D5C'],
+          ['人力与五险一金', curM.laborC, '#53B7F5'],
+          ['房租物业', curM.rentC, '#F5C86B'],
+          ['水电与配送等运营', (curM.utilC || 0) + (curM.otherC || 0), '#7BC98F'],
+          ['税费', curM.taxC, '#C3A6E0'],
+        ];
+        $('#frCostBox').innerHTML = '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:8px 12px"><div style="font-size:12px;font-weight:900;color:#FFD98A;margin-bottom:5px">本月成本结构（占本月营收 ' + fmtWC(curM.revC) + ' 比例）' + (curM.source === 'estimate' ? ' · 估算' : '') + '</div>' +
+          costItems.map(c => {
+            const pct = curM.revC > 0 ? +(c[1] / curM.revC * 100).toFixed(1) : 0;
+            return '<div class="staffBar" style="padding:2.5px 0"><span class="sn" style="width:120px">' + c[0] + '</span><span class="bar2"><i style="width:' + Math.min(100, pct * 2) + '%;background:' + c[2] + '"></i></span><span style="width:116px;text-align:right;color:#EAF2FB">' + fmtWC(c[1]) + ' · ' + pct + '%</span></div>';
+          }).join('') + '</div>';
+      } else {
+        $('#frCostBox').innerHTML = '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:8px 12px"><div style="font-size:12px;color:var(--mut);font-weight:700">本月成本明细还没入账，等当月账目产生后再看。</div></div>';
+      }
 
-      // 3) 现金流趋势图 + 区间统计（7/15/30/60/90天；估算段明确标注）
-      if (typeof SIM !== 'undefined' && typeof SIM.getRangeStats === 'function') {
-        const rs = SIM.getRangeStats(winDays);
-        $('#frRangeMetrics').innerHTML = '<span>区间日均营收 <b style="color:#FFF3D6">' + _fmt(rs.avgRev) + '</b></span><span>区间日均净利 <b style="color:#7BC98F">' + _fmt(rs.avgProfit) + '</b></span><span>单日净利峰值 <b style="color:#FFD98A">' + _fmt(rs.peakProfit) + '（' + rs.peakLabel + '）</b></span>' + (rs.estDays ? '<span style="color:#F5C86B">其中 ' + rs.estDays + ' 天为估算（无当日结算记录）</span>' : '');
+      // 3) 现金流趋势图 + 区间统计（只画有账目的日子，缺日不补）
+      const series = (typeof finLedgerDailySeries === 'function') ? finLedgerDailySeries(winDays) : [];
+      if (series.length) {
+        let sumRev = 0, sumProf = 0, peakProf = -Infinity, peakLabel = '—';
+        series.forEach(r => { sumRev += r.revC; sumProf += r.profitC; if (r.profitC > peakProf) { peakProf = r.profitC; peakLabel = r.label; } });
+        const n = series.length;
+        $('#frRangeMetrics').innerHTML = '<span>区间日均营收 <b style="color:#FFF3D6">' + _fmt(Math.round(sumRev / n / 100)) + '</b></span><span>区间日均净利 <b style="color:#7BC98F">' + _fmt(Math.round(sumProf / n / 100)) + '</b></span><span>单日净利峰值 <b style="color:#FFD98A">' + _fmt(Math.round(peakProf / 100)) + '（' + peakLabel + '）</b></span>' + (n < winDays ? '<span style="color:#F5C86B">账目共 ' + n + ' 天，更早的日子没有留下账目</span>' : '');
         const opt = {
-          tooltip: { trigger: 'axis', formatter: ps => { const r0 = (ps && ps[0]) ? rs.series[ps[0].dataIndex] : null; let s = (r0 ? r0.label : '') + ((r0 && r0.estimated) ? '（估算 · 当日无结算记录）' : ''); (ps || []).forEach(p => { s += '<br/>' + p.marker + p.seriesName + '：' + _fmt(p.value); }); return s; } },
+          tooltip: { trigger: 'axis', formatter: ps => { const r0 = (ps && ps[0]) ? series[ps[0].dataIndex] : null; let s = (r0 ? r0.label : ''); (ps || []).forEach(p => { s += '<br/>' + p.marker + p.seriesName + '：' + _fmt(Math.round(p.value / 100)); }); return s; } },
           legend: { textStyle: { color: '#A9BCD2', fontSize: 11 }, top: 0 },
           grid: { left: 52, right: 52, top: 28, bottom: 24 },
-          xAxis: { type: 'category', data: rs.series.map(x => x.label), axisLabel: { color: '#8FA6BE', fontSize: 10 }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.2)' } } },
+          xAxis: { type: 'category', data: series.map(x => x.label), axisLabel: { color: '#8FA6BE', fontSize: 10 }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.2)' } } },
           yAxis: [
-            { type: 'value', name: '现金', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 10000).toFixed(0) + '万' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.06)' } } },
-            { type: 'value', name: '日净利', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 10000).toFixed(1) + '万' }, splitLine: { show: false } }
+            { type: 'value', name: '现金', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 1000000).toFixed(0) + '万' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.06)' } } },
+            { type: 'value', name: '日净利', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 1000000).toFixed(1) + '万' }, splitLine: { show: false } }
           ],
           series: [
-            { name: '可用现金', type: 'line', smooth: true, showSymbol: false, data: rs.series.map(x => x.cash), itemStyle: { color: '#F5C86B' }, areaStyle: { color: 'rgba(245,200,107,.14)' } },
-            { name: '单日净利', type: 'bar', yAxisIndex: 1, data: rs.series.map(x => x.profit), itemStyle: { color: '#53B7F5', borderRadius: [3, 3, 0, 0] } }
+            { name: '可用现金', type: 'line', smooth: true, showSymbol: false, data: series.map(x => x.cashC), itemStyle: { color: '#F5C86B' }, areaStyle: { color: 'rgba(245,200,107,.14)' } },
+            { name: '单日净利', type: 'bar', yAxisIndex: 1, data: series.map(x => x.profitC), itemStyle: { color: '#53B7F5', borderRadius: [3, 3, 0, 0] } }
           ]
         };
         if (typeof mountChart === 'function') {
           if (_frChart && !_frChart.isDisposed()) { _frChart.setOption(opt, true); }
           else { mountChart('#frCashChart', opt, c => { _frChart = c; }); }
         }
+      } else {
+        $('#frRangeMetrics').innerHTML = '<span style="color:#F5C86B">还没有留下逐日账目，趋势图等有账目后再看。</span>';
       }
 
-      // 4) 月度 / 年度汇总表
-      const quarters = [0, 1, 2, 3].map(qi => {
-        const qs = months.slice(qi * 3, qi * 3 + 3);
-        const qSum = qs.reduce((a, r) => ({ rev: a.rev + r.rev, food: a.food + r.food, labor: a.labor + r.labor, opsCost: a.opsCost + r.opsCost, tx: a.tx + r.tx, net: a.net + r.net }), { rev: 0, food: 0, labor: 0, opsCost: 0, tx: 0, net: 0 });
-        return { label: curYm.y + '年 Q' + (qi + 1), ...qSum, rate: qSum.rev > 0 ? +(qSum.net / qSum.rev * 100).toFixed(1) : 0 };
-      });
-      const rowsHtml = mode === 'month'
-        ? months.map(r => '<tr' + (r.isCur ? ' style="background:rgba(240,154,31,.12)"' : '') + '><td>' + curYm.y + '年' + r.m + '月' + (r.isCur ? ' <span class="pill mid">当期</span>' : '') + '</td><td class="r">' + fmtW(r.rev) + '</td><td class="r">' + fmtW(r.food) + '</td><td class="r">' + fmtW(r.labor) + '</td><td class="r">' + fmtW(r.opsCost) + '</td><td class="r">' + fmtW(r.tx) + '</td><td class="r" style="color:' + (r.net >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + fmtW(r.net) + '</td><td class="r">' + r.rate + '%</td></tr>').join('')
-        : quarters.map(q => '<tr><td><b>' + q.label + '</b></td><td class="r">' + fmtW(q.rev) + '</td><td class="r">' + fmtW(q.food) + '</td><td class="r">' + fmtW(q.labor) + '</td><td class="r">' + fmtW(q.opsCost) + '</td><td class="r">' + fmtW(q.tx) + '</td><td class="r" style="color:' + (q.net >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + fmtW(q.net) + '</td><td class="r">' + q.rate + '%</td></tr>').join('');
-      const totRate = tot.rev > 0 ? (tot.net / tot.rev * 100).toFixed(1) : '0.0';
-      $('#frSummaryTbl').innerHTML = '<div class="cpNote" style="margin-bottom:4px">注：表中非当期月份为预估数据，当期月份为实时结算。</div><table class="pl"><tr><th>期间</th><th class="r">营业收入</th><th class="r">食材</th><th class="r">人力</th><th class="r">房租运营</th><th class="r">税费</th><th class="r">净利润</th><th class="r">净利率</th></tr>' + rowsHtml + '<tr class="tot"><td>年度合计</td><td class="r">' + fmtW(tot.rev) + '</td><td class="r">' + fmtW(tot.food) + '</td><td class="r">' + fmtW(tot.labor) + '</td><td class="r">' + fmtW(tot.opsCost) + '</td><td class="r">' + fmtW(tot.tx) + '</td><td class="r">' + fmtW(tot.net) + '</td><td class="r">' + totRate + '%</td></tr></table>';
+      // 4) 月度 / 年度汇总表（只列有账目的月份；估算月份逐行标注）
+      const srcPill = r => (r.isCur ? ' <span class="pill mid">当期</span>' : '') + (r.source === 'estimate' ? ' <span class="pill warn">估算</span>' : '');
+      const cell = v => '<td class="r">' + fmtWC(v) + '</td>';
+      const rowHtml = (label, r) => '<tr' + (r.isCur ? ' style="background:rgba(240,154,31,.12)"' : '') + '><td>' + label + srcPill(r) + '</td>' + cell(r.revC) + cell(r.foodC) + cell(r.laborC) + cell(r.opsC) + cell(r.taxC) + '<td class="r" style="color:' + (r.netC == null ? '' : (r.netC >= 0 ? '#7BC98F' : '#FF9D9D')) + ';font-weight:800">' + fmtWC(r.netC) + '</td><td class="r">' + (r.revC ? r.rate + '%' : '—') + '</td></tr>';
+      let rowsHtml = '', totRow = null;
+      if (mode === 'month') {
+        rowsHtml = dataMonths.map(r => rowHtml(curYm.y + '年' + r.m + '月', r)).join('');
+        if (curM && curM.source === 'empty') rowsHtml += '<tr style="background:rgba(240,154,31,.12)"><td>' + curYm.y + '年' + curM.m + '月 <span class="pill mid">当期</span></td><td class="r" colspan="7" style="text-align:left;color:var(--mut)">本月账目还没产生</td></tr>';
+      } else {
+        const quarters = [0, 1, 2, 3].map(qi => {
+          const qs = dataMonths.filter(r => Math.floor((r.m - 1) / 3) === qi);
+          if (!qs.length) return null;
+          const sum = f => qs.every(r => r[f] != null) ? qs.reduce((a, r) => a + r[f], 0) : null;
+          const q = { revC: sum('revC'), foodC: sum('foodC'), laborC: sum('laborC'), opsC: sum('opsC'), taxC: sum('taxC'), netC: sum('netC'), source: qs.some(r => r.source === 'estimate') ? 'estimate' : 'journal', isCur: qs.some(r => r.isCur) };
+          q.rate = q.revC > 0 ? +(q.netC / q.revC * 100).toFixed(1) : 0;
+          return { label: curYm.y + '年 Q' + (qi + 1), q };
+        }).filter(Boolean);
+        rowsHtml = quarters.map(x => rowHtml('<b>' + x.label + '</b>', x.q)).join('');
+      }
+      if (dataMonths.length) {
+        const sumY = f => dataMonths.every(r => r[f] != null) ? dataMonths.reduce((a, r) => a + r[f], 0) : null;
+        totRow = { revC: sumY('revC'), foodC: sumY('foodC'), laborC: sumY('laborC'), opsC: sumY('opsC'), taxC: sumY('taxC'), netC: sumY('netC') };
+      }
+      const note = '<div class="cpNote" style="margin-bottom:4px">' + (hasEst ? '带「估算」的月份是公司早年账目：当时只留下每日营收与盈亏，明细按月归拢，金额供参考；' : '') + '其余月份按当月账目逐笔归拢，只列已有账目的月份。</div>';
+      $('#frSummaryTbl').innerHTML = note + '<table class="pl"><tr><th>期间</th><th class="r">营业收入</th><th class="r">食材</th><th class="r">人力</th><th class="r">房租运营</th><th class="r">税费</th><th class="r">净利润</th><th class="r">净利率</th></tr>' + rowsHtml + (totRow ? '<tr class="tot"><td>已入账合计</td>' + cell(totRow.revC) + cell(totRow.foodC) + cell(totRow.laborC) + cell(totRow.opsC) + cell(totRow.taxC) + '<td class="r">' + fmtWC(totRow.netC) + '</td><td class="r">' + (totRow.revC > 0 ? (totRow.netC / totRow.revC * 100).toFixed(1) + '%' : '—') + '</td></tr>' : '') + '</table>';
 
-      // 5) 单店实时损益表（可点击进单店详情）
-      const stRows = stores.map(s => {
+      // 5) 单店损益表（读昨日结算的逐店实数；没有结算时只列今日营收，成本不编数）
+      const perStore = (lastSet && Array.isArray(lastSet.perStore)) ? lastSet.perStore : null;
+      $('#frStoreTitle').textContent = perStore ? '单店损益表（昨日结算）' : '单店损益表（今日进行中）';
+      const stRows = _stores.map(s => {
+        const ps = perStore ? perStore.find(x => x.store === s.name) : null;
         const fl = (typeof SIM !== 'undefined' && SIM.flowState) ? SIM.flowState(s) : null;
-        const liveR = fl ? (fl.todayRev || 0) : 0;
-        const revShow = liveR > 0 ? liveR : (s.revenue || 0);
-        const foodS = Math.round(revShow * 0.38);
-        const rentS = Math.round((s.area || 180) * 120 / 30);
-        const labS = Math.round((s.staff || 10) * 150);
-        const profS = revShow - foodS - rentS - labS;
-        const rateS = revShow > 0 ? +(profS / revShow * 100).toFixed(1) : 0;
-        return '<tr data-fr-sid="' + s.id + '" style="cursor:pointer"><td><b>' + s.name + '</b> <span style="font-size:10.5px;color:var(--mut)">' + (s.status || '营业中') + '</span></td><td class="r" style="color:#FFE9AD">' + _fmt(revShow) + '</td><td class="r">' + _fmt(foodS) + '</td><td class="r">' + _fmt(rentS + labS) + '</td><td class="r" style="color:' + (profS >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + _fmt(profS) + '</td><td class="r">' + rateS + '%</td><td class="r"><button class="actBtn" style="padding:2px 7px;font-size:11px">详情</button></td></tr>';
+        const revShow = ps ? ps.rev : (fl && fl.todayRev > 0 ? fl.todayRev : (s.revenue || 0));
+        const foodS = ps ? ps.food : null, rentLabS = ps ? (ps.rent + ps.labor) : null, profS = ps ? ps.profit : null;
+        const rateS = ps && revShow > 0 ? +(profS / revShow * 100).toFixed(1) : null;
+        return '<tr data-fr-sid="' + s.id + '" style="cursor:pointer"><td><b>' + s.name + '</b> <span style="font-size:10.5px;color:var(--mut)">' + (s.status || '营业中') + '</span></td><td class="r" style="color:#FFE9AD">' + _fmt(revShow) + '</td><td class="r">' + (foodS == null ? '—' : _fmt(foodS)) + '</td><td class="r">' + (rentLabS == null ? '—' : _fmt(rentLabS)) + '</td><td class="r" style="color:' + (profS == null ? '' : (profS >= 0 ? '#7BC98F' : '#FF9D9D')) + ';font-weight:800">' + (profS == null ? '—' : _fmt(profS)) + '</td><td class="r">' + (rateS == null ? '—' : rateS + '%') + '</td><td class="r"><button class="actBtn" style="padding:2px 7px;font-size:11px">详情</button></td></tr>';
       }).join('');
-      $('#frStoreTbl').innerHTML = '<table class="pl"><tr><th>门店</th><th class="r">实时/今日营收</th><th class="r">食材(38%)</th><th class="r">房租+人工</th><th class="r">实时净利</th><th class="r">净利率</th><th></th></tr>' + stRows + '</table>';
+      $('#frStoreTbl').innerHTML = '<table class="pl"><tr><th>门店</th><th class="r">' + (perStore ? '昨日营收' : '今日营收') + '</th><th class="r">食材</th><th class="r">房租+人工</th><th class="r">净利</th><th class="r">净利率</th><th></th></tr>' + stRows + '</table>';
       $('#frStoreTbl').querySelectorAll('[data-fr-sid]').forEach(tr => tr.addEventListener('click', () => {
         if (typeof window !== 'undefined' && typeof window.twinOpenStoreDetail === 'function') window.twinOpenStoreDetail(+tr.dataset.frSid);
       }));
@@ -407,7 +616,7 @@ function renderMod(el, d, mod) {
       '<div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:10px">' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">14 大中心执行力透视（点击进入）</b>' +
           '<table class="pl" style="margin-top:4px"><tr><th>中心 · 负责人</th><th class="r">效率</th><th class="r">在岗/编</th><th class="r">预算</th><th class="r">待批</th></tr>' +
-          deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + _lead(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + r.dp.used + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
+          deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + portraitImg(_lead(r.dp), 24) + ' ' + _lead(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + r.dp.used + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
         '</table></div>' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">高管经营简报与近期大事</b>' +
           (feeds.length ? feeds.map(f => '<div style="font-size:11.5px;color:var(--mut);padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07);line-height:1.5">' + f + '</div>').join('') : '<div class="cpNote" style="margin-top:4px">暂无新动态。</div>') +

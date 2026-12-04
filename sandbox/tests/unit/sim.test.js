@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createGame, ev } from './harness.js';
 
 const SIM_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'sim.js'), 'utf8');
+const LEDGER_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'ledger.js'), 'utf8');
 
 let g;
 beforeEach(() => {
@@ -36,7 +37,14 @@ test('事件链式：处理函数可以安排后续事件，后续事件按时�
   expect(ev(g, `SIM.logArr.some(x => x.kind === '发薪')`)).toBe(true);
 });
 
-test('结算营收恒 ≥0，利润为有限数，现金变动等于利润（fast-check）', () => {
+test('结算营收恒 ≥0，利润为有限数，总账恒等式成立（V2 契约）（fast-check）', () => {
+  /* V2 契约（SIMV2 定案）：营收在结账事件入账、工资发薪日凭单据出账，日结利润是事件汇总数；
+   * 人工只累计进发薪单据（storeAccruedC），不进日结利润公式、不在结算时扣现金。
+   * 故不再断言「现金变动等于利润」，改断言总账恒等式：
+   *   当日 Σjournal 净额 == 当日各科目事件汇总净额（journalDaily 当日 inC−outC 的增量）
+   *   且任意时刻 cash == openingC + journalDroppedC + Σjournal（逐分，LEDGER.verify）。 */
+  runInContext(LEDGER_SRC, g, { filename: 'ledger.js' });
+  ev(g, 'LEDGER.ensure()');
   fc.assert(fc.property(
     fc.integer({ min: 20, max: 120 }), fc.integer({ min: 5, max: 40 }),
     fc.integer({ min: 120, max: 400 }), fc.integer({ min: 40, max: 100 }),
@@ -44,11 +52,20 @@ test('结算营收恒 ≥0，利润为有限数，现金变动等于利润（fas
     (seats, staff, area, health, id) => {
       ev(g, 'SIM.settled = {};');
       ev(g, `globalThis.__s = { id: ${1000 + id}, name: '测店${id}', seats: ${seats}, staff: ${staff}, area: ${area}, health: ${health} };`);
-      const cash0 = ev(g, 'GAME_CASH');
+      const jLen0 = ev(g, 'GAME.state.money.journal.length');
+      const jd0 = ev(g, 'GAME.state.money.journalDaily[214] ? GAME.state.money.journalDaily[214].inC - GAME.state.money.journalDaily[214].outC : 0');
       const r = ev(g, `SIM.settleDay(__s, 214)`);
-      const cash1 = ev(g, 'GAME_CASH');
-      return r.rev >= 0 && Number.isFinite(r.profit) && cash1 - cash0 === r.profit
-        && r.rev - r.rent - r.labor - r.food === r.profit;
+      if (!r) return false;
+      const jNet = ev(g, `GAME.state.money.journal.slice(${jLen0}).reduce((n, e) => n + e.amountC, 0)`);
+      const jdNet = ev(g, 'GAME.state.money.journalDaily[214] ? GAME.state.money.journalDaily[214].inC - GAME.state.money.journalDaily[214].outC : 0') - jd0;
+      const cashIdentity = ev(g, 'LEDGER.verify().ok') &&
+        ev(g, 'Math.round(GAME.state.money.cash * 100)') ===
+          ev(g, 'GAME.state.money.openingC + (GAME.state.money.journalDroppedC || 0) + GAME.state.money.journal.reduce((n, e) => n + e.amountC, 0)');
+      return r.rev >= 0 && Number.isFinite(r.profit)
+        && Number.isInteger(r.revC) && Number.isInteger(r.rentC) && Number.isInteger(r.laborC) && Number.isInteger(r.foodC)
+        && r.profitC === r.revC - r.rentC - r.foodC
+        && r.rev - r.rent - r.food === r.profit
+        && jNet === jdNet && cashIdentity;
     }), { numRuns: 60 });
 });
 

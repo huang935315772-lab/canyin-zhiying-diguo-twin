@@ -14,6 +14,9 @@ const twinPath = path.join(root, 'twin.html');
 const checkOnly = process.argv.includes('--check');
 
 const BLOCKS = [
+  { file: 'sandbox/ledger.js', start: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */' },
+  { file: 'sandbox/sim.js', start: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */', end: '/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/portraits.js', start: '/* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-ui.js', start: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 本地存档 v1.0' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ---- map boot: the city IS the main interface ---- */' },
@@ -33,6 +36,7 @@ const BLOCKS = [
   { file: 'sandbox/finance/multiples.js', start: '/* ================= 七系统 · finance/multiples.js（sandbox/finance/multiples.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · finance/valuation.js（sandbox/finance/valuation.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/finance/valuation.js', start: '/* ================= 七系统 · finance/valuation.js（sandbox/finance/valuation.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · finance/valuation-report.js（sandbox/finance/valuation-report.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/finance/valuation-report.js', start: '/* ================= 七系统 · finance/valuation-report.js（sandbox/finance/valuation-report.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/geobase.js', start: '/* ================= 地理校准表（sandbox/geobase.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 扩张计划 · 跨部门协作流程（与经营系统真实联动） ================= */' },
 ];
 
 let html = fs.readFileSync(twinPath, 'utf8');
