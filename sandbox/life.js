@@ -13,6 +13,18 @@ const EDU_SCHOOL = ['中山大学', '华南理工大学', '暨南大学', '广�
 const EDU_MAJOR = ['工商管理', '市场营销', '财务管理', '人力资源', '物流管理', '食品科学与工程', '计算机科学与技术', '旅游管理', '会计学', '电子商务'];
 const GOALS = ['一年内晋升一级', '成为区域负责人', '月薪突破 ¥20,000', '考取高级职业证书', '带出一支金牌团队', '工作与生活平衡', '主导一个跨部门项目', '成为公司技术专家'];
 const FAMILY_ST = ['单身 · 租房', '单身 · 有房', '已婚 · 租房', '已婚 · 有房贷', '已婚有孩 · 房贷', '已婚有孩 · 二胎', '单亲 · 抚养一孩'];
+function empWorkload(e) {
+  var w = (e && typeof e.workload === 'number') ? e.workload : 0;
+  try {
+    if (e && typeof dishState === 'function' && typeof DISH_READY !== 'undefined' && DISH_READY) {
+      var st = dishState();
+      var inTeam = (st.team || []).some(function (t) { return t && (t.empId === e.id || t.id === e.id); });
+      if (!inTeam && (st.borrowLog || []).length) inTeam = st.borrowLog.some(function (b) { return b && (b.empId === e.id || b.id === e.id) && !b.endedDay; });
+      if (inTeam) w += 15;
+    }
+  } catch (err) {}
+  return w;
+}
 function _lr(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function enrichEMP() {
   seedTalent();
@@ -112,8 +124,8 @@ function _empChatReply(e) {
   const intent = computeIntent(e);
   const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
   if (e.stress >= 75) {
-    if (p.stable < 52) return '“说实话最近压力有点顶不住了（负荷 ' + e.workload + '%），晚上睡得不太踏实，很怕手头出纰漏。”';
-    return '“最近连轴转负荷 ' + e.workload + '%，节奏确实偏紧，抽空休整一天应该就能缓过来。”';
+    if (p.stable < 52) return '“说实话最近压力有点顶不住了（负荷 ' + empWorkload(e) + '%），晚上睡得不太踏实，很怕手头出纰漏。”';
+    return '“最近连轴转负荷 ' + empWorkload(e) + '%，节奏确实偏紧，抽空休整一天应该就能缓过来。”';
   }
   if (e.deposit < 2000 || (e.family && e.family.indexOf('房贷') >= 0 && e.salary < 12000)) {
     return '“家里' + e.family + '开销不小，每月供完生活费结余有限，就盼着把业绩和' + e.goal + '做出来。”';
@@ -219,13 +231,13 @@ function lifeDayTick() {
   // 1) 性格驱动的每日身心状态演化（五维人格底层持续作用）
   EMP.forEach(e => {
     const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
-    const over = e.workload > 115;
+    const over = empWorkload(e) > 115;
     const stableBonus = p.stable >= 78 ? -1.5 : p.stable < 52 ? 2.0 : 0;
     const conStress = (p.con >= 80 && over) ? 1.5 : 0;
-    e.energy = Math.max(15, Math.min(100, e.energy + 22 - (e.workload - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
-    e.stress = Math.max(5, Math.min(98, e.stress + (e.workload - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
+    e.energy = Math.max(15, Math.min(100, e.energy + 22 - (empWorkload(e) - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
+    e.stress = Math.max(5, Math.min(98, e.stress + (empWorkload(e) - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (e.workload > 115 ? -12 : e.workload < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
+    const target = 70 + (payOk ? 6 : -8) + (empWorkload(e) > 115 ? -12 : empWorkload(e) < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
     const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
     e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));
@@ -247,7 +259,7 @@ function lifeDayTick() {
   }
   // 3) 休假安排：每天 1–2 人休年假
   const onLeave = EMP.filter(e => e.state === '休假中').length;
-  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && e.workload < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'annual'), '生活'); } }
+  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && empWorkload(e) < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'annual'), '生活'); } }
   // 4) 性格驱动的社交与关系演化（O(1) 索引查表）
   const empById = {};
   for (let i = 0; i < EMP.length; i++) empById[EMP[i].id] = EMP[i];
@@ -348,7 +360,7 @@ function renderEco(B) {
   seedCross();
   const active = LIFE.plans.filter(p => p.status === '进行中' || p.status === '已升级');
   const onLeave = EMP.filter(e => e.state === '休假中' || e.state === '病假中');
-  const overtime = EMP.filter(e => e.workload > 115);
+  const overtime = EMP.filter(e => empWorkload(e) > 115);
   const intentTop = EMP.map(e => ({ e, intent: computeIntent(e) })).sort((a, b) => b.intent - a.intent).slice(0, 3);
   const nextPay = 30 - ((gDay - 1) % 30);
   B.innerHTML =

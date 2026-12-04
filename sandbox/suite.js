@@ -105,9 +105,16 @@ function storeDetail(B, s) {
     '<div style="margin-left:auto;display:flex;gap:8px"><button class="actBtn blue" data-a="巡店任务已派发给运营督导">📋 派巡店</button><button class="actBtn" data-a="调价方案已生成：招牌菜 +¥2 · 午市套餐 -¥3，待店长确认">💲 调价</button><button class="actBtn" data-a="装修评估已立项，预算 ¥86,000 待审批">🔧 装修升级</button><button class="actBtn red" data-a="已生成经营诊断报告并发送店长">🩺 经营诊断</button></div></div>' +
     '<div id="sdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>' +
     '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:218px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div></div>' +
-    '<div class="miniCard glass"><h4>菜单 TOP5（本店）</h4><table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>' +
+    '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
+    '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
     '<h4 style="margin-top:13px">最新评价</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map(r => '<div style="font-size:12.3px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</div>').join('') + '</div></div>';
   B.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => { $('#sdMsg').textContent = '✔ ' + b.dataset.a; }));
+  B.querySelectorAll('[data-pf]').forEach(function (b) { b.addEventListener('click', function () {
+    var v = +b.dataset.pf;
+    if (typeof rivalSetPriceFactor === 'function') rivalSetPriceFactor(s, v);
+    if (typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY && v !== 1.0) CUST.notePriceChange(s.id, v > 1.0 ? 'up' : 'down');
+    renderSection('stores', '单店详情', s);
+  }); });
   const c = echarts.init($('#chStore')); c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 46, right: 12, top: 18, bottom: 22 }, xAxis: { type: 'category', data: days, ...AXD }, yAxis: { type: 'value', ...AXD }, series: [{ type: 'bar', data: sdata, itemStyle: { color: '#E8890C', borderRadius: [4, 4, 0, 0] } }] });
   sheetCharts = [c];
   /* 本店配送工作台（sandbox/delivery-center.js）：订单、骑手、出餐延迟、投诉、成本、范围申请 */
@@ -117,7 +124,7 @@ function storeDetail(B, s) {
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {
   setTabs(['损益总览', '单店对比', '成本中心'], tab);
-  $('#sheetSub').textContent = '财务口径 · 本月（第 214 天）';
+  $('#sheetSub').textContent = '本月账目 · 第 214 天';
   if (tab === '单店对比') {
     B.innerHTML = '<div class="miniCard glass"><h4>各门店月营收（柱）与利润率（线）</h4><div id="chCmp" style="height:400px"></div></div>';
     const ss = BIZ.storesX;
@@ -160,7 +167,7 @@ function secHQ(B, tab) {
 /* ================= 供应链 ================= */
 function secSupply(B, tab) {
   setTabs(['库存监控', '采购订单', '价格行情', '供应商'], tab);
-  $('#sheetSub').textContent = '中央厨房 + 城市仓 · 实时库存口径';
+  $('#sheetSub').textContent = '中央厨房 + 城市仓';
   if (tab === '采购订单') {
     B.innerHTML = '<div class="miniCard glass"><h4>采购订单</h4><table class="pl"><tr><th>单号</th><th>供应商</th><th>品类</th><th class="r">金额</th><th>状态</th><th></th></tr>' +
       BIZ.pos.map((p, i) => '<tr><td>' + p[0] + '</td><td>' + p[1] + '</td><td>' + p[2] + '</td><td class="r">' + fmt(p[3]) + '</td><td><span class="pill' + (p[4] === '待审批' ? ' mid' : '') + '" id="poSt' + i + '">' + p[4] + '</span></td><td class="r">' + (p[4] === '待审批' ? '<button class="actBtn" data-po="' + i + '">批准</button>' : '') + '</td></tr>').join('') + '</table><div id="poMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';
@@ -184,9 +191,10 @@ function secSupply(B, tab) {
     return;
   }
   B.innerHTML = '<div class="alertStrip"><span class="alertChip">🔴 青菜可供 1.5 天 · 今晚必须补货</span><span class="alertChip warn">🟡 面粉 3.2 天 · 鸡精调味包 3.8 天</span><span class="alertChip info">🔵 冷链在途 7 车 · 准时率 98.2%</span></div>' +
-    '<div class="miniCard glass"><h4>中央仓库存监控</h4><table class="pl"><tr><th>品名</th><th class="r">库存</th><th class="r">日均耗用</th><th class="r">可供天数</th><th>状态</th><th></th></tr>' +
-    BIZ.inv.map((r, i) => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r" style="color:' + (r[3] < 2 ? '#FF9D9D' : r[3] < 4 ? '#F5C86B' : '#7BC98F') + ';font-weight:900">' + r[3].toFixed(1) + ' 天</td><td><span class="pill' + (r[4] === '告急' ? ' warn' : r[4] === '偏低' ? ' mid' : '') + '" id="invSt' + i + '">' + r[4] + '</span></td><td class="r">' + (r[4] !== '正常' ? '<button class="actBtn" data-inv="' + i + '">一键补货</button>' : '') + '</td></tr>').join('') + '</table><div id="invMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';
+    '<div class="miniCard glass"><h4>中央仓库存监控</h4><table class="pl"><tr><th>品名</th><th class="r">库存</th><th class="r">日均耗用</th><th class="r">可供天数</th><th>在售菜占用</th><th>状态</th><th></th></tr>' +
+    BIZ.inv.map((r, i) => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r" style="color:' + (r[3] < 2 ? '#FF9D9D' : r[3] < 4 ? '#F5C86B' : '#7BC98F') + ';font-weight:900">' + r[3].toFixed(1) + ' 天</td><td>' + (function () { var _u = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.dishStockUse === 'function') ? GAME.sel.dishStockUse(r[0]) : null; return _u ? (_u.dishes.map(function (x) { return x.name + '在用'; }).join('、') + ' · 还够 ' + (typeof _u.daysLeft === 'number' ? _u.daysLeft.toFixed(1) : _u.daysLeft) + ' 天') : '—'; })() + '</td><td><span class="pill' + (r[4] === '告急' ? ' warn' : r[4] === '偏低' ? ' mid' : '') + '" id="invSt' + i + '">' + r[4] + '</span></td><td class="r">' + (r[4] !== '正常' ? '<button class="actBtn" data-inv="' + i + '">一键补货</button>' : '') + (r[4] === '告急' ? ' <button class="actBtn red" data-urg="' + i + '">加急采购</button>' : '') + '</td></tr>').join('') + '</table><div id="invMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';
   B.querySelectorAll('[data-inv]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.inv; $('#invSt' + i).textContent = '已下单'; $('#invSt' + i).className = 'pill'; b.remove(); $('#invMsg').textContent = '✔ 已向供应商下单补货「' + BIZ.inv[i][0] + '」，预计明晨送达中央仓。'; }));
+  B.querySelectorAll('[data-urg]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.urg; if (typeof GAME !== 'undefined' && GAME.mut.dishes && typeof GAME.mut.dishes.urgentBuy === 'function') GAME.mut.dishes.urgentBuy(BIZ.inv[i][0], BIZ.inv[i][2]); $('#invMsg').textContent = '✔ 已加急采购「' + BIZ.inv[i][0] + '」，加急货今天就送到中央仓。'; }));
 }
 /* ================= 人才管理 ================= */
 function secHR(B, tab) {
@@ -220,11 +228,17 @@ function secMarket(B, tab) {
     return;
   }
   if (tab === '口碑评价') {
-    B.innerHTML = BIZ.reviews.map((r, i) => '<div class="revCard glass"><div class="rh"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span><span>' + r[0] + '</span><span style="color:var(--mut);font-weight:600">' + r[3] + '</span>' + (r[1] <= 2 ? '<span class="pill warn">差评 · 需处理</span>' : '') + '<span style="margin-left:auto">' + (r[4] ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已回复</span>' : '<button class="actBtn" data-rev="' + i + '">回复并跟进</button>') + '</span></div><div class="rc">' + r[2] + '</div></div>').join('') + '<div id="revMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
+    var _custOn = (typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY);
+    B.innerHTML = (_custOn ? CUST.matrixHTML() : '') +
+      BIZ.reviews.map((r, i) => '<div class="revCard glass"><div class="rh"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span><span>' + r[0] + '</span><span style="color:var(--mut);font-weight:600">' + r[3] + '</span>' + (r[1] <= 2 ? '<span class="pill warn">差评 · 需处理</span>' : '') + '<span style="margin-left:auto">' + (r[4] ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已回复</span>' : '<button class="actBtn" data-rev="' + i + '">回复并跟进</button>') + '</span></div><div class="rc">' + r[2] + '</div></div>').join('') +
+      (_custOn ? CUST.complaintsHTML() : '') +
+      '<div id="revMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
+    if (_custOn) CUST.bindComplaints(B);
     B.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.rev; BIZ.reviews[i][4] = true; renderSection('market', '口碑评价'); $('#revMsg').textContent = '✔ 已回复该评价并生成门店整改任务，客服将在 24 小时内回访顾客。'; }));
     return;
   }
   if (tab === '竞品情报') {
+    if (typeof rivalIntelHTML === 'function') { B.innerHTML = rivalIntelHTML(); return; }
     B.innerHTML = '<div class="campGrid">' + BIZ.rivals.map(r => '<div class="camp glass"><div class="ct2">🆚 ' + r[0] + '</div><div class="cm">' + r[1] + '<br>' + r[2] + '</div><div style="margin-top:8px"><span class="pill ' + (r[3] === '高' ? 'warn' : r[3] === '中' ? 'mid' : '') + '">威胁等级 · ' + r[3] + '</span></div></div>').join('') + '</div><div class="miniCard glass" style="margin-top:12px"><h4>应对建议（运营中心）</h4><div class="kvR"><span>粤陈记新店开业</span><b>天河城店推「老客回馈周」· 预算 ¥8,000</b></div><div class="kvR"><span>味先生价格战</span><b>不跟降价 · 强化出品与翻台效率</b></div><div class="kvR"><span>老广记快餐线</span><b>关注午市客群重叠 · 观察 2 周</b></div></div>';
     return;
   }

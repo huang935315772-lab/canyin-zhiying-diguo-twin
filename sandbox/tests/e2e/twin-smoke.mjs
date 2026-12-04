@@ -46,10 +46,15 @@ try {
   await page.waitForTimeout(12000); // 地图启动（PMtiles + WebGL）
   check('页面加载完成，顶栏现金牌渲染', await page.evaluate(() => (document.querySelector('#stCash') || {}).textContent.includes('¥')));
 
-  // 10 个导航逐一打开
+  // 10 个导航逐一打开：按 data-k 语义键定位（左栏新增「资本市场」后纯索引会顶偏，禁用索引）
   for (let i = 0; i < NAV.length; i++) {
     const [key, label] = NAV[i];
-    await page.evaluate(idx => document.querySelectorAll('#rail button')[idx].click(), i);
+    await page.evaluate(({ k, label }) => {
+      const b = document.querySelector(`#rail button[data-k="${k}"]`)
+        || [...document.querySelectorAll('#rail button')].find(x => x.textContent.includes(label));
+      if (!b) throw new Error('rail button not found: ' + k);
+      b.click();
+    }, { k: key, label });
     await page.waitForTimeout(1500);
     if (key === 'map') {
       const closed = await page.evaluate(() => !document.querySelector('#sheetWrap').classList.contains('on'));
@@ -66,8 +71,8 @@ try {
     if (!ok) await failShot('nav-' + key);
   }
 
-  // 人才管理 → 企业生态页签（rail 索引 6：配送占了 5）
-  await page.evaluate(() => document.querySelectorAll('#rail button')[6].click());
+  // 人才管理 → 企业生态页签（按 data-k 语义键定位）
+  await page.evaluate(() => document.querySelector('#rail button[data-k="hr"]').click());
   await page.waitForTimeout(1200);
   const ecoClicked = await page.evaluate(() => {
     const b = [...document.querySelectorAll('#sheetTabs button')].find(x => x.textContent.trim() === '企业生态');
@@ -79,7 +84,7 @@ try {
 
   // 总部管理 → 部门工作台（点总览表第一行）
   // 注意：无头 Chromium 下页面约 3fps，Tabulator 初始化慢，用 60s 上限等行出现
-  await page.evaluate(() => document.querySelectorAll('#rail button')[3].click());
+  await page.evaluate(() => document.querySelector('#rail button[data-k="hq"]').click());
   await page.waitForTimeout(3000);
   await page.waitForFunction(() => document.querySelectorAll('#deptTbl .tabulator-row').length > 0, null, { timeout: 60000 });
   // Tabulator 行用 Playwright 真实点击会卡在动作检查上（虚拟 DOM 重渲染），改用 DOM click 走 #deptTbl 的委托监听（项目既定做法）

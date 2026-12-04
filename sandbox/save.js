@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.2.1';
+var TWIN_GAME_VERSION = 'v1.3';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -414,6 +414,46 @@ function twinSaveRestorePayload(payload) {
   if (g && g.delivery) {
     try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) {}
   }
+  /* ②c 企业信用域：game 克隆整体恢复（事实流水 / 纳税等级 / 公共记录）；
+   * 恢复后 creditRestore() 对齐巡查基线并给 7 天读档宽限（CREDIT-SPLICE §2.2 确切代码）。
+   * 旧档没有 credit 时保持懒种子值，不编造历史。 */
+  if (g && g.credit) {
+    try { GAME.state.credit = _saveClone(g.credit); if (typeof creditRestore === 'function') creditRestore(); } catch (e) {}
+  }
+  /* ②d 银行域：game 克隆整体恢复（存款 / 银行贷款 / LPR / 基本户）；
+   * 无专用 restore 函数，bankStateData() 访问时逐字段补齐缺省（BANK-SPLICE §2.1 确切代码）。
+   * 旧档没有 bank 时保持懒种子值。 */
+  if (g && g.bank) { try { GAME.state.bank = _saveClone(g.bank); } catch (e) {} }
+  /* ②e 竞争域：game 克隆整体恢复（品牌 / 对手门店 / 压力缓存 / 大事记）；
+   * 恢复后 rivalSyncBIZ() 按品牌名把动态字段回写 BIZ.rivals（COMPETITION-SPLICE §C 确切代码）。
+   * 旧档没有 rivals 时保持懒种子值；压力缓存不调也会在下一次日推进时重算。 */
+  if (g && g.rivals) {
+    try { GAME.state.rivals = _saveClone(g.rivals); if (typeof rivalSyncBIZ === 'function') rivalSyncBIZ(); } catch (e) {}
+  }
+  /* ②f 顾客口碑域：game 克隆整体恢复（客层构成 / 口碑 / 投诉 / 会员）；
+   * 无 restore 回调，custState() 访问时按缺省补齐缺失字段（CUSTOMER-SPLICE §B 确切代码）。
+   * 旧档没有 customers 时保持懒种子值，绝不凭空造历史投诉。 */
+  if (g && g.customers) {
+    try { GAME.state.customers = _saveClone(g.customers); } catch (e) {}
+  }
+  /* ②g 菜品域：game 克隆整体恢复（菜品库 / 菜单 / 研发组 / 影子库存 / 台账）；
+   * 恢复后 dishRestore() 走 dishState() 补齐缺失字段（DISH-SPLICE §D 确切代码）。
+   * 旧档没有 dishes 时保持懒种子值。 */
+  if (g && g.dishes) {
+    try { GAME.state.dishes = _saveClone(g.dishes); if (typeof dishRestore === 'function') dishRestore(); } catch (e) {}
+  }
+  /* ②h 资本市场域：game 克隆整体恢复（双账户/持仓/订单/流水/股权结构）；
+   * 恢复后 capRestore() 清行情运行时缓存并按 T+1 口径重对齐可卖股数
+   * （CAPITAL-SPLICE §2.1 确切代码）。旧档没有 capital 时保持懒种子值，不凭空造账户流水。 */
+  if (g && g.capital) {
+    try { GAME.state.capital = _saveClone(g.capital); if (typeof capRestore === 'function') capRestore(); } catch (e) {}
+  }
+  /* ②i 估值域：game 克隆整体恢复（快照/调整/参数版本/报告/可比交易/期初表）；
+   * 恢复后 valRestore() 清掉日采集累加器与去重位，避免半月数据跨档接错
+   * （VALUATION-SPLICE ②-2 确切代码）。旧档没有 valuation 时保持懒种子值，不凭空造快照。 */
+  if (g && g.valuation) {
+    try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -568,7 +608,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.2.1');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.3');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

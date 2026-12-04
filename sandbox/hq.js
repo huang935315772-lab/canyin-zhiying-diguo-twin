@@ -5,9 +5,9 @@ const DEPTS = [
     mods: [{ t: 'CEO 经营指挥中枢', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
-  { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营副总裁', hc: 46, budget: 182, used: 64, eff: 92,
+  { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: 64, eff: 92,
     kpis: [['直营门店', '68 家'], ['门店平均健康度', '88.6 分'], ['本月巡店完成', '61 / 68 家'], ['异常门店', '3 家']],
-    mods: [{ t: '门店经营诊断系统', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '32 家 · 健康度 90.1', ''], ['华东大区（上海/杭州）', '21 家 · 健康度 87.4', ''], ['华北大区（北京）', '15 家 · 健康度 86.9', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }],
+    mods: [{ t: '门店经营诊断系统', sp: 'diag' }, { t: '区域运营', rows: [['华南大区（广州/深圳）', '32 家 · 健康度 90.1', ''], ['华东大区（上海/杭州）', '21 家 · 健康度 87.4', ''], ['华北大区（北京）', '15 家 · 健康度 86.9', ''], ['区域经理绩效（月）', '华南 A · 华东 B+ · 华北 B', '']] }, { t: '营业标准与评级', rows: [['门店评级 S 级', '9 家', ''], ['门店评级 A 级', '31 家', ''], ['门店评级 C 级（整改中）', '3 家', 'warn'], ['出餐标准时长', '≤ 12 分钟 · 达标率 94%', '']] }, { t: '菜品研发', sp: 'dishes' }],
     appr: [['行无疆·北京1店关停调整方案', '区域运营'], ['行无疆·天河城店营业时间延长申请', '门店']],
     proj: [['门店标准化手册 V3', 74], ['店长轮训计划', 48]] },
   { id: 'scm', icon: '🚚', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 28, budget: 264, used: 71, eff: 88,
@@ -22,7 +22,7 @@ const DEPTS = [
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
     kpis: [['现金余额', '¥265,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
-    mods: [{ t: '三级财务核算', rows: [['总部口径', '费用率 11.2% · 预算内', ''], ['区域口径（华南）', '利润率 11.4%', ''], ['区域口径（华东）', '利润率 9.6%', ''], ['门店口径', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '资产负债率 38%', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }],
+    mods: [{ t: '三级财务核算', rows: [['总部汇总', '费用率 11.2% · 预算内', ''], ['华南大区', '利润率 11.4%', ''], ['华东大区', '利润率 9.6%', ''], ['门店逐店', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '资产负债率 38%', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', '经营贷 ¥180 万 · 利率 3.85%', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }, { t: '银行与融资', sp: 'bankfin' }, { t: '企业信用', sp: 'credit' }, { t: '企业估值', sp: 'valuation' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
   { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
@@ -120,7 +120,37 @@ function deptWorkbench(B, d, modIx) {
   renderMod($('#modBody'), d, mod);
 }
 function renderMod(el, d, mod) {
-  if (!mod.sp) { el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + r[1] + '</b></div>').join(''); return; }
+  if (!mod.sp) {
+    if (d.id === 'str') {
+      mod.rows.forEach(function (r) {
+        if (r[0] === '企业估值') {
+          var vs = (typeof valLatestSummary === 'function') ? valLatestSummary() : null;
+          var _fmtV = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
+          r[1] = vs ? (_fmtV(vs.midC / 100) + ' · ' + (vs.dateLabel || '')) : '尚未估值';
+        }
+      });
+    }
+    el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + r[1] + '</b></div>').join(''); return; }
+  if (mod.sp === 'bankfin') {
+    if (typeof bankFinanceHome === 'function') { bankFinanceHome(el, null, d); return; }
+    el.innerHTML = '<h4>银行与融资</h4><div style="font-size:12px;color:var(--mut);font-weight:700">暂未加载。</div>';
+    return;
+  }
+  if (mod.sp === 'credit') {
+    if (typeof creditCenterHome === 'function') { creditCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>企业信用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">信用账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'valuation') {
+    if (typeof valRenderReportPage === 'function') { valRenderReportPage(el, d, mod); return; }
+    el.innerHTML = '<h4>企业估值</h4><div style="font-size:12px;color:var(--mut);font-weight:700">估值报告尚未就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'dishes') {
+    if (typeof dishPanelHTML === 'function') { el.innerHTML = dishPanelHTML(); return; }
+    el.innerHTML = '<h4>菜品研发</h4><div style="font-size:12px;color:var(--mut);font-weight:700">研发组还没组起来，稍后再看。</div>';
+    return;
+  }
   if (mod.sp === 'finreport') {
     // v1.2.1 补：与原型 twin.html 的同名分支等效（月度 / 年度经营总表，沿用 v1.2 移植）。只补这一支，
     // 不动其他分支；全局量全部 typeof 守卫，沙箱里缺失时用 fallback，不抛错。

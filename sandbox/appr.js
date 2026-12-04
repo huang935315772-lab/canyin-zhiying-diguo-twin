@@ -74,7 +74,7 @@ function resubmitAppr(id) {
 }
 function execAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '已批准' || a.execDone) return;
-  if (a.money && !GAME.mut.money.spend(a.amount, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(a.amount) + '。请先贷款或缩减。'); return; }
+  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(a.amount, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(a.amount) + '。请先贷款或缩减。'); return; }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);
@@ -97,6 +97,15 @@ function execAppr(id) {
   a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.amount) : '执行业务', opinion: a.execLabel + '已完成' });
   firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.amount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();
+  if (a.capitalChannelId && typeof capState === 'function' && typeof capTransfer === 'function') {
+    var cst = capState(); var crec = null;
+    (cst.pendingChannels || []).forEach(function (r) { if (r.id === a.capitalChannelId) crec = r; });
+    if (crec && crec.status !== '已执行') {
+      crec.status = '已批准';
+      var cr = capTransfer(crec.kind, crec.amountC, { channelId: crec.id, approved: true, profitC: (typeof a.capitalProfitC === 'number') ? a.capitalProfitC : undefined });
+      if (!cr.ok) { crec.status = '已批准 · 执行失败'; crec.failReason = cr.reason || ''; }
+    }
+  }
 }
 function seedAppr() {
   if (APPR) return;

@@ -165,14 +165,35 @@ SIM.trafficFactor = function (day, health) {
   return hf * SIM._dayFactor(day).all * mkt;
 };
 SIM.expectedTraffic = function (store, day, f) {
-  // 按店+天+健康缓存：一天内同店同健康只算一次（健康变化或换天时失效）。
+  // 按店+天+健康+三系数缓存：一天内同店同健康同系数只算一次。
   // 内部调用可把已取到的 flowState 传进来，避免重复查表。
   f = f || SIM.flowState(store);
   const health = (typeof store.health === 'number') ? store.health : 80;
   const seats = store.seats || 40;
-  if (f._expDay === day && f._expHealth === health && f._expSeats === seats) return f._expTraffic;
-  const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health)));
-  f._expDay = day; f._expHealth = health; f._expSeats = seats; f._expTraffic = v;
+  /* 三系数子缓存：系数只随天 / GAME 版本（mut 写操作）/ 菜单版本变化，
+   * 子缓存命中时不重复调用三家纯函数（系数口径与逐次调用完全一致）。 */
+  const _fver = (typeof GAME !== 'undefined' && GAME && typeof GAME.version === 'function') ? GAME.version() : 0;
+  const _menuVerNow = (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function')
+    ? dishState().menuVer : 0;
+  if (f._expFDay !== day || f._expFVer !== _fver || f._expFMenuVer !== _menuVerNow) {
+    /* 竞争系数：日内恒定（只在日推进时重算），纯函数调用 */
+    f._expCompV = (typeof RIVALS !== 'undefined' && typeof RIVALS_READY !== 'undefined' && RIVALS_READY)
+      ? RIVALS.trafficFactor(store, day) : 1;
+    /* 口碑系数：纯函数、无副作用；未加载 customers 时恒为 1 */
+    f._expRepV = (typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY)
+      ? CUST.repFactor(store) : 1;
+    /* 菜单系数（一期只有售罄损失，无售罄恒 1） */
+    f._expMenuFV = (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishMenuFactor === 'function')
+      ? dishMenuFactor(store, day) : 1;
+    f._expFDay = day; f._expFVer = _fver; f._expFMenuVer = _menuVerNow;
+  }
+  const comp = f._expCompV, repF = f._expRepV, menuF = f._expMenuFV, menuVer = _menuVerNow;
+  const repKey = Math.round(repF * 1000);
+  if (f._expDay === day && f._expHealth === health && f._expSeats === seats
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return f._expTraffic;
+  const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
+  f._expDay = day; f._expHealth = health; f._expSeats = seats;
+  f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
   return v;
 };
 
@@ -635,6 +656,8 @@ SIM.disbursePayroll = function () {
   if (SIM.benefits.history.length > 12) SIM.benefits.history.length = 12;
   SIM.say('财务管理中心', '财务总监', '已核发本月薪酬及五险一金/年金：' + sum.count + ' 人，实发 ' + sum.netPay.toLocaleString() + ' 元，企业总支出 ' + sum.totalCost.toLocaleString() + ' 元', '财务');
   SIM.log('发薪', '财务核发薪酬及五险一金 ¥' + sum.totalCost.toLocaleString() + '（个人代扣 ¥' + sum.empDeduct.toLocaleString() + ' · 企业五险一金年金 ¥' + sum.corpExtra.toLocaleString() + '）');
+  /* 创始人月薪 ¥6 万：随发薪链同日发放，capital 域代扣个税并记 company/薪酬备忘（稿 §3.2 通道二）；内部按月去重，失败不动账，SIM 侧不另记人工成本。 */
+  if (typeof capPayFounderSalary === 'function') { try { capPayFounderSalary({}); } catch (e) {} }
   return { ok: true, sum };
 };
 
@@ -849,7 +872,7 @@ SIM.handlers = {
     const KW = { '肉类': ['肉', '虾'], '蔬菜': ['菜'], '水产': ['虾', '鱼'], '粮油': ['油', '面', '米'], '冻品': ['冻品', '虾仁'], '调味': ['辣椒', '花椒', '鸡精'] };
     const kws = KW[cat] || [cat];
     const row = inv.find(r => kws.some(k => (r[0] || '').indexOf(k) >= 0));
-    if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常'; }
+    if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常'; if (typeof dishStockAdd === 'function') { try { dishStockAdd(row[0], 300); } catch (e) {} } }
     SIM.say('供应链中心', '采购经理', po[1] + ' 的 ' + cat + ' 已到货入库（' + po[0] + '），库存已更新', '经营');
   },
   milestone(e) {
@@ -886,10 +909,10 @@ SIM.settleDay = function (store, day) {
   const closed = store.status === '停业整顿' || store.status === '装修中';
   if (closed) { traffic = 0; revC = 0; }
   else if (f.todayArrived > 0) { traffic = f.todayPaid; revC = f.todayRev * 100; } // 有真实流量：按实际结账数算
-  else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100; } // 未跑流量：按公式估算
+  else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100 * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1); } // 未跑流量：按公式估算
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
   const laborC = staff * SIM.LABOR_PER_DAY * 100;
-  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；另加当日配送菜品的食材成本（签收时已记累计，菜品收入在签收时已进现金，这里只扣食材，不重算收入）
+  const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；另加当日配送菜品的食材成本（签收时已记累计，菜品收入在签收时已进现金，这里只扣食材，不重算收入）
   const profitC = revC - rentC - laborC - foodC;
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
@@ -1012,7 +1035,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   f.accEat += f.served * (d35 !== undefined ? d35 : minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
   if (paidStep > 0) {
-    const rev = paidStep * SIM.AVG_TICKET;
+    const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1);
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
     SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
   }

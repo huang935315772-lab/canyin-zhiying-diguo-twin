@@ -124,7 +124,7 @@ function cityMarketBlocksHTML() {
       return '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">¥' + d.spend + '</td><td class="r">' + d.ourStores + ' 家</td><td class="r">' + d.comp + ' 家</td></tr>';
     }).join('') + '</table>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">客流与营收按各商圈基数 × 今日系数（季节/天气/工作日/节假日）算；我方门店按门店坐标落点统计，全公司 68 家中只有 2 家在广州城区内，其余 6 家在上海/北京/深圳/杭州。</div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据口径：人口/GDP/人均GDP/社消/餐饮营业额为 2024 年广州市统计局统计公报；门店数 18.6 万家出自' + v.storeSource + '，非政府统计口径；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。</div></div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：人口/GDP/人均GDP/社消/餐饮营业额为 2024 年广州市统计局统计公报；门店数 18.6 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。</div></div>';
   h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
   return h;
 }

@@ -7,6 +7,7 @@ const PROJ_TYPES = [
   { type: '系统开发', dept: '信息技术中心', budget: 280000, unit: '' },
   { type: '品牌活动', dept: '品牌营销中心', budget: 86000, unit: '' },
   { type: '组织改革', dept: 'CEO 办公室', budget: 120000, unit: '' },
+  { type: '菜品研发', dept: '运营管理中心', budget: 31000, unit: '' },
 ];
 const PROJ_TEMPLATES = {
   '新开门店': [
@@ -33,6 +34,10 @@ const PROJ_TEMPLATES = {
   '组织改革': [
     ['改革方案制定', 'CEO 办公室', 10, 0], ['编制调整', '人力资源中心', 8, 8], ['预算测算', '财务管理中心', 4, 6],
     ['全员宣贯', '人力资源中心', 5, 16], ['落地执行', '运营管理中心', 15, 18],
+  ],
+  '菜品研发': [
+    ['配方调试', '运营管理中心', 4, 0], ['成本核算', '财务管理中心', 2, 3],
+    ['食安送审', '质量安全中心', 2, 5], ['试卖准备', '运营管理中心', 2, 7],
   ],
 };
 let projSeq = 0, curProjId = null, projTab = 0; /* XPROJ2 已迁入 GAME.state.projects（store.js 代理） */

@@ -1,0 +1,1453 @@
+/* ================= 资本市场中心 · 一期（sandbox/capital/capital.js） =================
+ * 依据：sandbox/CAPITAL-DESIGN.md 全文，选择题一律用稿中推荐值。
+ * 一期范围（稿 §16）：capital 域 + 双账户骨架 + §3 三条通道全通（分红/薪酬/注资，
+ * 含审批衔接与个税）+ 公司内部调拨 + A股全套规则（日历/T+1/涨跌停/费用分项）+
+ * 日线行情引擎与撮合清算（§6/§7）+ 场内 ETF + 行情总览与个股页（日线 K 线、
+ * 盘口展示、财报三表）+ 自选与提醒 + 银行与资产管理只读衔接（§12.1）。
+ * 二期起（港股/美股/场外基金）、三期（期货/期权/两融）、四期（IPO 等）不在一期，
+ * 界面按稿 §15 呈现为「尚无可交易合约/暂无发行安排」等世界内说法，见文末清单。
+ *
+ * 隔离（稿 §3.1）：GAME.mut.capital.* 是两套账户唯一写入口；不存在公司现金→
+ * 个人账户的直达函数，transfer 只认 §3.2 四种 kind。公司现金进出只走
+ * GAME.mut.money（元），资本域内部一律整数分（字段带 C 后缀，稿 §2.3）。
+ * 账务铁律见稿 §7.3 的 12 条不变量（11 条为三期，一期落 1–10 与 12）。
+ * 行情：日线是唯一价格真相（§5.2/§6）；分钟线由日线推演、只做展示。
+ * 所有可交易行情一律标注「模拟行情」；个股一律虚构名（稿 §13.1）。
+ * 本文件不改 SIM：日推进自订 GAME.on('time')，按 day 去重、逐日补齐（稿 §2.1
+ * 的日界挂接按共享契约译为 time 事件订阅，与 delivery/bank 同款）。
+ * 红线：3.85% 存量贷款（op385）与 ¥180 万旧贷一行不碰；不读不写 money.loans。
+ * 参数区位置：本文件头注释之后即 CAP_PARAMS 参数区，可调数值集中于此。
+ */
+var CAP_READY = false;
+
+/* ================= 参数区 CAP_PARAMS（稿：数值集中放置） ================= */
+var CAP_PARAMS = {
+  seedBase: 20261204,          // 引擎种子基数（稿 §6.2：由 SIM.seed 派生，见 capSeed）
+  startDay: 214,               // 开局锚点天（稿 §2.2 regime.sinceDay 示例 / store.js 锚点）
+  /* 创始人开局（稿 §17 拍板 2/3/4 推荐值） */
+  founderBankC: 150000000,     // 个人银行账户开局 ¥150 万（分）
+  founderSalaryMonthlyC: 6000000, // 创始人月薪 ¥6 万/月（分，通道二）
+  equity: { founderPct: 78, platformPct: 12, investorPct: 10 }, // 持股 78/12/10
+  regCapitalC: 1000000000,     // 注册资本 ¥1,000 万（分）：注资稀释按注册资本口径重算（稿 §3.2 通道三）
+  preferredBoard: 'SH',        // 上市首选 A股主板（稿 §17 拍板 5 推荐，四期用）
+  /* A股规则表（稿 §4.1）：撮合/清算/界面只读此表 */
+  rulesA: {
+    mkt: 'A', lot: 100, tPlusShares: 1, settleDays: 1, tickC: 1,
+    limitPct: 0.10, limitPctST: 0.05,
+    commissionRate: 0.00025, commissionMinC: 500,   // 佣金 0.025% 双边、最低 ¥5
+    stampRate: 0.0005,                              // 印花税 0.05% 仅卖出（稿 §4.1 / 任务书）
+    transferRate: 0.00001,                          // 过户费 0.001% 双边
+    sessions: [[570, 690], [780, 900]],             // 9:30–11:30、13:00–15:00（游戏分钟）
+  },
+  rulesETF: { // 场内 ETF（稿 §4.4）：同 A股时段/T+1/佣金，无印花税、无过户费
+    mkt: 'ETF', lot: 100, tPlusShares: 1, settleDays: 1, tickC: 1,
+    limitPct: 0.10, commissionRate: 0.00025, commissionMinC: 500,
+    stampRate: 0, transferRate: 0, premiumBand: 0.003, // 市价围绕净值 ±0.3%
+    sessions: [[570, 690], [780, 900]],
+  },
+  /* 薪酬个税简化月度预扣表（稿 §11.3）：[上限(分), 税率, 速算扣除(分)] */
+  salaryTaxBrackets: [[300000, 0.03, 0], [1200000, 0.10, 21000], [2500000, 0.20, 141000], [3500000, 0.25, 266000], [Infinity, 0.30, 441000]],
+  dividendTaxRatePreIPO: 0.20, // 未上市分红个税 20%（稿 §3.2 通道一）
+  /* 持股期差别化股息税（稿 §11.3，A股）：>1年免 / 1月–1年 10% / <1月 20% */
+  divTaxBands: [{ minDays: 365, rate: 0 }, { minDays: 30, rate: 0.10 }, { minDays: 0, rate: 0.20 }],
+  /* 市场状态机（稿 §8.1）：阈值与驻留 */
+  regime: {
+    bullRet60: 0.12, bullExitRet60: 0.03, bearRet60: -0.12, bearExitRet60: -0.03,
+    crisisDrawdown20: 0.15, crisisNeed: 2, crisisExitRatio: 0.60, crisisExitDays: 10,
+    minStayTradingDays: 20,                       // 最短驻留（稿 §8.1 迟滞）
+    drift: { '牛市': 0.0010, '熊市': -0.0010, '震荡': 0, '危机': -0.0020 }, // 日漂移中枢（稿 §8.1 区间中值）
+    volMult: { '牛市': 0.9, '熊市': 1.3, '震荡': 1.0, '危机': 2.2 },
+    volMultIndustry: { '繁荣': 1.0, '平稳': 1.0, '寒冬': 1.15 },
+  },
+  industryCycle: { hot: 0.02, cold: -0.02 },      // 餐饮周期判定：全市餐饮消费增速（稿 §8.1，读 citystats 守卫）
+  corpSecGuardPct: 50,         // 集团证券仓位护栏：>50% 总资金禁止（稿 §8.3 / 任务书契约 9）
+  corpSecApprPct: 30,          // 仓位 >30% 或单笔 >¥50 万，任一满足即需审批（稿 §8.3 / §3.2「或」口径，2026-12-04 定案；一期以 opts.approved 承接审批结果）
+  slippage: [[0.001, 0.0005], [0.01, 0.005], [0.05, 0.015]], // 市价滑点档（稿 §6.3：金额/日均成交额 → 滑点）
+  shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03] }, // 事件冲击幅度表（稿 §6.1）
+  ledgerCap: 2000, tradesCap: 2000,               // 流水/成交保留（稿 §14）
+  barsRing: 250, fxRing: 250,                     // 对手股日线/汇率环形缓冲（稿 §14）
+  finQuartersKeep: 8,                             // 财报快照保留季数（稿 §9.3/§14）
+  newsCap: 120,                                   // 市场新闻上限（稿 §2.2）
+  showRealPanel: false,                           // 真实数据只读面板默认不启用（稿 §13.1 / §17 拍板 1 推荐）
+  fxInit: { HKD: 92, USD: 718 },                  // 汇率初值：100 外币 = 人民币（分）（稿 §2.2）
+};
+/* 交易日历假日表（稿 §4.5）：2026–2028 中国法定节假日（月-日，近似交易所口径，
+ * 补班日不开市）；2029 年起由 capHolidayApprox 按固定公历假日近似生成。 */
+var CAP_HOLIDAYS_CN = {
+  2026: ['01-01', '02-16', '02-17', '02-18', '02-19', '02-20', '02-21', '02-22', '04-04', '04-05', '04-06', '05-01', '05-02', '05-03', '05-04', '05-05', '06-19', '06-20', '06-21', '09-25', '09-26', '09-27', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'],
+  2027: ['01-01', '02-05', '02-06', '02-07', '02-08', '02-09', '02-10', '02-11', '04-03', '04-04', '04-05', '05-01', '05-02', '05-03', '06-09', '06-10', '06-11', '09-15', '09-16', '09-17', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'],
+  2028: ['01-01', '01-26', '01-27', '01-28', '01-29', '01-30', '01-31', '02-01', '04-04', '04-05', '04-06', '05-01', '05-02', '05-03', '06-27', '06-28', '06-29', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'],
+};
+/* ================= 一期标的池（稿 §9.1：24 只 A股 + 4 指数 + 3 ETF） =================
+ * 字段：sym 代码 / name 虚构名 / ind 行业 / kind stock|index|etf / anchorC 初始锚(分)
+ * sharesOut 总股本(股) / growth 年增速参数 / vol 日波动 / quality 经营质量 0–100 /
+ * divRate 分红率区间中值 / peBand 行业估值带 / rival rivals 品牌 id（对手股）/ st */
+var CAP_POOL = [
+  /* 指数（不可直接交易，稿 §9.1） */
+  { sym: '000001.SH', name: '上证指数', ind: '指数', kind: 'index', anchorC: 384200, basePts: 3842 },
+  { sym: '399001.SZ', name: '深证成指', ind: '指数', kind: 'index', anchorC: 1398500, basePts: 13985 },
+  { sym: '399006.SZ', name: '创业板指', ind: '指数', kind: 'index', anchorC: 321600, basePts: 3216 },
+  { sym: '000300.SH', name: '沪深300', ind: '指数', kind: 'index', anchorC: 465800, basePts: 4658 },
+  /* ETF（稿 §4.4/§9.1） */
+  { sym: '510300.SH', name: '沪深300ETF', ind: 'ETF', kind: 'etf', track: '000300.SH', anchorC: 468, sharesOut: 8200000000, growth: 0.06, vol: 0.011, quality: 80, divRate: 0.012 },
+  { sym: '159915.SZ', name: '创业板ETF', ind: 'ETF', kind: 'etf', track: '399006.SZ', anchorC: 214, sharesOut: 5600000000, growth: 0.09, vol: 0.016, quality: 78, divRate: 0.002 },
+  { sym: '510880.SH', name: '红利ETF', ind: 'ETF', kind: 'etf', track: '000300.SH', anchorC: 312, sharesOut: 3900000000, growth: 0.04, vol: 0.009, quality: 82, divRate: 0.045 },
+  /* 餐饮同行（稿 §9.2：读 rivals 域，缺席降级自有参数） */
+  { sym: '603901.SH', name: '粤陈记', ind: '餐饮', kind: 'stock', rival: 'yuechen', anchorC: 2860, sharesOut: 420000000, growth: 0.10, vol: 0.020, quality: 88, divRate: 0.018, peBand: [18, 30] },
+  { sym: '002902.SZ', name: '味先生', ind: '餐饮', kind: 'stock', rival: 'weixiansheng', anchorC: 1240, sharesOut: 680000000, growth: 0.14, vol: 0.026, quality: 62, divRate: 0.004, peBand: [14, 24] },
+  { sym: '603902.SH', name: '老广记', ind: '餐饮', kind: 'stock', rival: 'laoguang', anchorC: 1980, sharesOut: 560000000, growth: 0.12, vol: 0.022, quality: 70, divRate: 0.010, peBand: [16, 26] },
+  { sym: '002903.SZ', name: '点都德式茶楼', ind: '餐饮', kind: 'stock', rival: 'diandou', anchorC: 1675, sharesOut: 380000000, growth: 0.08, vol: 0.019, quality: 78, divRate: 0.015, peBand: [17, 28] },
+  /* 白酒 */
+  { sym: '600101.SH', name: '江南春酒业', ind: '白酒', kind: 'stock', anchorC: 8640, sharesOut: 260000000, growth: 0.07, vol: 0.017, quality: 90, divRate: 0.028, peBand: [20, 32] },
+  { sym: '600102.SH', name: '岭南窖藏', ind: '白酒', kind: 'stock', anchorC: 4320, sharesOut: 310000000, growth: 0.05, vol: 0.018, quality: 84, divRate: 0.024, peBand: [18, 30] },
+  /* 银行（虚构名，稿 §9.1） */
+  { sym: '601101.SH', name: '江南银行', ind: '银行', kind: 'stock', anchorC: 685, sharesOut: 9800000000, growth: 0.04, vol: 0.010, quality: 86, divRate: 0.042, peBand: [5, 8] },
+  { sym: '601102.SH', name: '南粤银行', ind: '银行', kind: 'stock', anchorC: 542, sharesOut: 7200000000, growth: 0.05, vol: 0.011, quality: 80, divRate: 0.038, peBand: [5, 9] },
+  /* 医药 */
+  { sym: '600201.SH', name: '康和药业', ind: '医药', kind: 'stock', anchorC: 2340, sharesOut: 890000000, growth: 0.09, vol: 0.021, quality: 82, divRate: 0.011, peBand: [22, 36] },
+  { sym: '002201.SZ', name: '安济生物', ind: '医药', kind: 'stock', anchorC: 3180, sharesOut: 460000000, growth: 0.13, vol: 0.027, quality: 76, divRate: 0.003, peBand: [30, 50] },
+  /* 新能源 */
+  { sym: '300101.SZ', name: '晴川光伏', ind: '新能源', kind: 'stock', anchorC: 1890, sharesOut: 1250000000, growth: 0.16, vol: 0.030, quality: 72, divRate: 0.002, peBand: [16, 28] },
+  { sym: '300102.SZ', name: '澜江锂电', ind: '新能源', kind: 'stock', anchorC: 4260, sharesOut: 980000000, growth: 0.15, vol: 0.029, quality: 74, divRate: 0.004, peBand: [18, 30] },
+  { sym: '300103.SZ', name: '逐风新能源', ind: '新能源', kind: 'stock', anchorC: 1470, sharesOut: 760000000, growth: 0.11, vol: 0.026, quality: 68, divRate: 0.006, peBand: [15, 26] },
+  /* 科技 */
+  { sym: '002301.SZ', name: '星图半导体', ind: '科技', kind: 'stock', anchorC: 5820, sharesOut: 640000000, growth: 0.18, vol: 0.031, quality: 79, divRate: 0.001, peBand: [32, 55] },
+  { sym: '002302.SZ', name: '明衡软件', ind: '科技', kind: 'stock', anchorC: 3640, sharesOut: 520000000, growth: 0.14, vol: 0.027, quality: 81, divRate: 0.005, peBand: [28, 45] },
+  { sym: '300201.SZ', name: '澜芯科技', ind: '科技', kind: 'stock', anchorC: 2980, sharesOut: 710000000, growth: 0.17, vol: 0.030, quality: 75, divRate: 0.002, peBand: [30, 52] },
+  /* 地产 */
+  { sym: '600301.SH', name: '江湾置业', ind: '地产', kind: 'stock', anchorC: 860, sharesOut: 2100000000, growth: 0.01, vol: 0.020, quality: 58, divRate: 0.020, peBand: [6, 12] },
+  { sym: '000901.SZ', name: '南城地产', ind: '地产', kind: 'stock', anchorC: 645, sharesOut: 1800000000, growth: 0.00, vol: 0.021, quality: 55, divRate: 0.016, peBand: [6, 11] },
+  /* 消费 */
+  { sym: '603401.SH', name: '清源食品', ind: '消费', kind: 'stock', anchorC: 2760, sharesOut: 430000000, growth: 0.08, vol: 0.018, quality: 85, divRate: 0.019, peBand: [18, 28] },
+  { sym: '603402.SH', name: '美庭家居', ind: '消费', kind: 'stock', anchorC: 2130, sharesOut: 390000000, growth: 0.06, vol: 0.019, quality: 77, divRate: 0.013, peBand: [14, 24] },
+  { sym: '002401.SZ', name: '乐活零售', ind: '消费', kind: 'stock', anchorC: 1180, sharesOut: 860000000, growth: 0.07, vol: 0.020, quality: 73, divRate: 0.009, peBand: [15, 25] },
+  /* 物流 */
+  { sym: '603501.SH', name: '顺岭物流', ind: '物流', kind: 'stock', anchorC: 1540, sharesOut: 920000000, growth: 0.09, vol: 0.019, quality: 80, divRate: 0.012, peBand: [16, 26] },
+  { sym: '603502.SH', name: '粤通供应链', ind: '物流', kind: 'stock', anchorC: 1320, sharesOut: 680000000, growth: 0.10, vol: 0.020, quality: 78, divRate: 0.010, peBand: [15, 25] },
+  /* 农业（含 1 只 ST 风险股，稿 §4.1/§9.1） */
+  { sym: '600701.SH', name: '*ST丰禾', ind: '农业', kind: 'stock', st: true, anchorC: 385, sharesOut: 540000000, growth: -0.04, vol: 0.034, quality: 34, divRate: 0, peBand: [10, 20] },
+];
+var CAP_INDUSTRIES = ['餐饮', '白酒', '银行', '医药', '新能源', '科技', '地产', '消费', '物流', '农业'];
+
+/* ================= 小工具 ================= */
+function _capClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _capHash(s) { s = String(s == null ? '' : s); var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return Math.abs(h | 0); }
+function _capRng(seed) { var a = (seed >>> 0) || 1; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function capSeed() { // 稿 §6.2：随机流由 SIM.seed 派生；SIM 缺席时用参数基数
+  var s = CAP_PARAMS.seedBase;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.seed === 'number') s = (SIM.seed * 7919 + 104729) >>> 0; } catch (e) {}
+  return s || CAP_PARAMS.seedBase;
+}
+function capDay() { try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {} return CAP_PARAMS.startDay; }
+function capMin() { try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.min || 0; } catch (e) {} return 630; }
+function capDate(day) { try { if (typeof gameDate === 'function') return gameDate(day); } catch (e) {} return new Date(2026, 11, 3 + (day - 214)); }
+function capMoneyC(c) { return '¥' + ((c || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function capPriceC(c) { return ((c || 0) / 100).toFixed(2); }
+function capEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function capEmit(type) {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('capital', { type: type || 'update' }); } catch (e) {}
+}
+function capPoolOf(sym) { for (var i = 0; i < CAP_POOL.length; i++) if (CAP_POOL[i].sym === sym) return CAP_POOL[i]; return null; }
+function capRulesFor(inst) { return (inst && inst.kind === 'etf') ? CAP_PARAMS.rulesETF : CAP_PARAMS.rulesA; }
+
+/* ================= 状态：GAME.state.capital 懒种子（稿 §2.2，照 delivery.js delivState 写法） ================= */
+function capSeedState() {
+  var day = capDay();
+  var st = {
+    regime: { state: '震荡', sinceDay: day, minUntil: day + CAP_PARAMS.regime.minStayTradingDays, timeline: [{ fromDay: day, state: '震荡' }], stress: 0, stayDays: 0, crisisCalmDays: 0 },
+    industryCycle: '平稳',           // 餐饮行业周期：繁荣/平稳/寒冬（稿 §8.1）
+    fx: { HKD: CAP_PARAMS.fxInit.HKD, USD: CAP_PARAMS.fxInit.USD },
+    fxHist: [],                      // 汇率 250 日环形（稿 §14 实存例外）
+    inst: {},                        // 标的主数据+动态状态（稿 §2.2）
+    bars: {},                        // 仅对手股日线环形缓冲实存（稿 §14）；其余标的日线按种子重演（capBar）
+    accounts: {
+      founder: { bankC: CAP_PARAMS.founderBankC, sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, salaryMonthlyC: CAP_PARAMS.founderSalaryMonthlyC, divTaxHist: [], lastSalaryKey: '' },
+      corp: { sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, bonds: [], equity: [], subs: [], bondLiabC: 0 },
+    },
+    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    payablesC: 0,                    // 分红时其他股东应付份额（稿 §3.2 通道一：不进任何个人账户）
+    taxPayableC: 0,                  // 公司代扣个税待缴（分红/薪酬代扣，备忘）
+    orders: [], trades: [], ledger: [],
+    ledgerArchive: [], tradesArchive: [], // 超过保留条数的年度汇总（稿 §14）
+    corpActions: [], watch: [], alerts: [],
+    ipo: null,                       // 四期（稿 §10），一期恒 null
+    marketNews: [],
+    pendingChannels: [],             // 待审批执行的通道单（分红/注资的发起记录，稿 §12.2 衔接）
+    seq: 0, tradeSeq: 0, orderSeq: 0, ledgerSeq: 0,
+    seedDay: day, _day: day - 1, _min: -1, _genDay: day - 1,
+  };
+  CAP_POOL.forEach(function (p) {
+    st.inst[p.sym] = {
+      sym: p.sym, mkt: p.sym.slice(-2), name: p.name, ind: p.ind, kind: p.kind, lot: 100,
+      sharesOut: p.sharesOut || 0, anchorC: p.anchorC, lastCloseC: p.anchorC, prevCloseC: p.anchorC,
+      fin: { quarters: [] }, status: '上市', st: !!p.st, rival: p.rival || null, track: p.track || null,
+      openC: p.anchorC, highC: p.anchorC, lowC: p.anchorC, volShares: 0,
+    };
+  });
+  return st;
+}
+function capState() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.capital : null; } catch (e) { st = null; }
+  if (!st || typeof st !== 'object') {
+    st = capSeedState();
+    try { GAME.state.capital = st; } catch (e) {}
+    _capLedger(st, 'founderBank', '开局', CAP_PARAMS.founderBankC, '个人银行账户开局资产', 'seed');
+    capEnsureFinAll(st);
+    return st;
+  }
+  /* 旧档缺省补齐（稿 §14：旧档无此域保持 null 懒种子；有域缺字段逐项兜底） */
+  if (!st.regime) st.regime = capSeedState().regime;
+  if (!st.fx) st.fx = { HKD: CAP_PARAMS.fxInit.HKD, USD: CAP_PARAMS.fxInit.USD };
+  if (!st.fxHist) st.fxHist = [];
+  if (!st.inst) st.inst = {};
+  if (!st.bars) st.bars = {};
+  if (!st.accounts) st.accounts = capSeedState().accounts;
+  if (!st.accounts.founder.sec) st.accounts.founder.sec = { availC: 0, frozenC: 0, unsettledC: 0, lots: [] };
+  if (!st.accounts.corp.sec) st.accounts.corp.sec = { availC: 0, frozenC: 0, unsettledC: 0, lots: [] };
+  if (!st.accounts.founder.pos) st.accounts.founder.pos = {};
+  if (!st.accounts.corp.pos) st.accounts.corp.pos = {};
+  if (!st.equityStruct) st.equityStruct = capSeedState().equityStruct;
+  if (!Array.isArray(st.orders)) st.orders = [];
+  if (!Array.isArray(st.trades)) st.trades = [];
+  if (!Array.isArray(st.ledger)) st.ledger = [];
+  if (!Array.isArray(st.ledgerArchive)) st.ledgerArchive = [];
+  if (!Array.isArray(st.tradesArchive)) st.tradesArchive = [];
+  if (!Array.isArray(st.corpActions)) st.corpActions = [];
+  if (!Array.isArray(st.watch)) st.watch = [];
+  if (!Array.isArray(st.alerts)) st.alerts = [];
+  if (!Array.isArray(st.marketNews)) st.marketNews = [];
+  if (!Array.isArray(st.pendingChannels)) st.pendingChannels = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  if (typeof st.tradeSeq !== 'number') st.tradeSeq = st.trades.length;
+  if (typeof st.orderSeq !== 'number') st.orderSeq = 0;
+  if (typeof st.ledgerSeq !== 'number') st.ledgerSeq = st.ledger.length;
+  if (typeof st._day !== 'number') st._day = capDay() - 1;
+  if (typeof st._genDay !== 'number') st._genDay = st.seedDay ? st.seedDay - 1 : capDay() - 1;
+  CAP_POOL.forEach(function (p) { if (!st.inst[p.sym]) st.inst[p.sym] = capSeedState().inst[p.sym]; });
+  return st;
+}
+function capAcct(st, acct) { return acct === 'corp' ? st.accounts.corp : st.accounts.founder; }
+function capSec(st, acct) { return capAcct(st, acct).sec; }
+/* 流水只追加（不变量 8）：唯一写入口，条目写入后从不修改；超限按年归档汇总（稿 §14）。
+ * acct 取值：founderBank / founderSec / corpSec / company（公司现金侧备忘，金额为分换算）。
+ * deltaC = 该账户现金类合计（银行余额，或证券三桶之和）的变化；桶内挪动 deltaC=0 并以 bucket 记对子。 */
+function _capLedger(st, acct, kind, deltaC, note, ref, bucket) {
+  st.ledgerSeq++;
+  var bal = 0;
+  if (acct === 'founderBank') bal = st.accounts.founder.bankC;
+  else if (acct === 'founderSec' || acct === 'corpSec') { var s = capSec(st, acct === 'corpSec' ? 'corp' : 'founder'); bal = s.availC + s.frozenC + s.unsettledC; }
+  else if (acct === 'company') { try { bal = (GAME.state.money.cash || 0) * 100; } catch (e) { bal = 0; } }
+  var e = { lid: 'L' + st.ledgerSeq, day: capDay(), min: capMin(), acct: acct, kind: kind, deltaC: Math.round(deltaC || 0), balAfterC: bal, ref: ref || '', note: note || '', bucket: bucket || null };
+  st.ledger.push(e);
+  if (st.ledger.length > CAP_PARAMS.ledgerCap) _capArchiveOld(st, 'ledger');
+  return e;
+}
+function _capArchiveOld(st, which) {
+  var arr = which === 'ledger' ? st.ledger : st.trades;
+  var capN = which === 'ledger' ? CAP_PARAMS.ledgerCap : CAP_PARAMS.tradesCap;
+  if (arr.length <= capN) return;
+  var cut = arr.splice(0, arr.length - capN);
+  var byYear = {};
+  cut.forEach(function (x) {
+    var y = capDate(x.day || capDay()).getFullYear();
+    var a = byYear[y] || (byYear[y] = { year: y, count: 0, deltaSumC: 0, amtSumC: 0, feeSumC: 0 });
+    a.count++;
+    if (which === 'ledger') a.deltaSumC += x.deltaC || 0;
+    else { a.amtSumC += x.amtC || 0; a.feeSumC += x.fees ? (x.fees.totalC || 0) : 0; }
+  });
+  Object.keys(byYear).forEach(function (y) {
+    var ex = null;
+    (which === 'ledger' ? st.ledgerArchive : st.tradesArchive).forEach(function (a) { if (a.year === byYear[y].year) ex = a; });
+    if (ex) { ex.count += byYear[y].count; ex.deltaSumC += byYear[y].deltaSumC; ex.amtSumC += byYear[y].amtSumC; ex.feeSumC += byYear[y].feeSumC; }
+    else (which === 'ledger' ? st.ledgerArchive : st.tradesArchive).push(byYear[y]);
+  });
+}
+function capNews(st, text, sym) {
+  st.marketNews.unshift({ day: capDay(), text: text, sym: sym || '' });
+  if (st.marketNews.length > CAP_PARAMS.newsCap) st.marketNews.length = CAP_PARAMS.newsCap;
+}
+
+/* ================= 交易日历（稿 §4.5，A股） ================= */
+function capHolidaySet(year) {
+  if (CAP_HOLIDAYS_CN[year]) return CAP_HOLIDAYS_CN[year];
+  /* 2029 年起近似表（稿 §4.5）：固定公历假日 + 春节/中秋按年漂移的粗近似，代码注释标明近似口径 */
+  return ['01-01', '02-14', '02-15', '02-16', '02-17', '02-18', '02-19', '04-04', '04-05', '04-06', '05-01', '05-02', '05-03', '06-19', '06-20', '09-24', '09-25', '09-26', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'];
+}
+function capIsTradingDay(day) {
+  var dt = capDate(day);
+  var wd = dt.getDay();
+  if (wd === 0 || wd === 6) return false;
+  var key = String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  return capHolidaySet(dt.getFullYear()).indexOf(key) < 0;
+}
+function capNextTradingDay(day) { var d = day + 1, guard = 0; while (!capIsTradingDay(d) && guard++ < 15) d++; return d; }
+function capPrevTradingDay(day) { var d = day - 1, guard = 0; while (!capIsTradingDay(d) && guard++ < 15) d--; return d; }
+function capAddTradingDays(day, n) { var d = day; while (n > 0) { d = capNextTradingDay(d); n--; } while (n < 0) { d = capPrevTradingDay(d); n++; } return d; }
+function capIsMarketOpen(day, min) {
+  if (!capIsTradingDay(day)) return false;
+  var ss = CAP_PARAMS.rulesA.sessions;
+  for (var i = 0; i < ss.length; i++) if (min >= ss[i][0] && min < ss[i][1]) return true;
+  return false;
+}
+
+/* ================= 财报生成（稿 §9.2/§9.3） =================
+ * 非餐饮：轻量经营模型（行业周期 + 质量 + 种子噪声），按季生成三表关键行，发布后只追加。
+ * 餐饮同行：守卫读 rivals 域（品牌门店数/quality/priceIdx/cash）；rivals 缺席时降级
+ * 为本模块自有参数（CAP_POOL 的 growth/quality），并在 inst.fin.source 注明 '自有参数'。 */
+function capRivalBrand(rivalId) {
+  try {
+    var rv = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.rivals : null;
+    if (rv && Array.isArray(rv.brands)) for (var i = 0; i < rv.brands.length; i++) if (rv.brands[i].id === rivalId) return rv.brands[i];
+  } catch (e) {}
+  return null;
+}
+function capQuarterOf(day) { var dt = capDate(day); return { year: dt.getFullYear(), q: Math.floor(dt.getMonth() / 3) + 1 }; }
+function capFinQuarter(st, inst, year, q) {
+  var p = capPoolOf(inst.sym); if (!p) return null;
+  var label = year + 'Q' + q;
+  var rng = _capRng(capSeed() + _capHash(inst.sym + '|' + label));
+  var growth = (p.growth || 0.05) / 4, quality = p.quality || 70, source = '经营测算';
+  var stores = 0;
+  if (p.rival) {
+    var b = capRivalBrand(p.rival);
+    if (b) { // 稿 §9.2：营收代理 = 门店数 × 单店营收基数（quality 与 priceIdx 推）
+      stores = (b.storesGZ || 10) * 4; // 广州店数外推全国量级（代理口径，注释明示）
+      growth = ((b.quality || quality) - 70) / 400 + (p.growth || 0.08) / 4;
+      quality = b.quality || quality;
+      source = '同行经营';
+    } else source = '自有参数'; // rivals 缺席降级（任务书契约 6）
+  }
+  var baseRev = (p.sharesOut || 500000000) * (p.anchorC / 100) * 0.055; // 营收基数与市值量级挂钩（轻量模型）
+  if (stores) baseRev = stores * 920000 * (0.8 + quality / 250);
+  var season = 1 + (q === 4 ? 0.12 : q === 1 ? -0.06 : 0);
+  var rev = baseRev * season * (1 + growth * ((year - 2026) * 4 + q)) * (0.94 + rng() * 0.12);
+  var marginBand = inst.ind === '银行' ? [0.28, 0.38] : inst.ind === '白酒' ? [0.24, 0.34] : inst.ind === '地产' ? [0.02, 0.10] : inst.ind === '科技' || inst.ind === '新能源' ? [0.06, 0.16] : [0.05, 0.13];
+  var margin = marginBand[0] + (marginBand[1] - marginBand[0]) * (quality / 100) + (rng() - 0.5) * 0.03;
+  var badEvent = rng() < (100 - quality) / 900; // 治理风险：质量越低越易暴雷（稿 §9.1 经营质量参数）
+  var net = rev * margin;
+  if (badEvent) net = -rev * (0.02 + rng() * 0.05);
+  var equity = (p.sharesOut || 500000000) * (p.anchorC / 100) * (0.32 + quality / 500);
+  var assets = equity * (inst.ind === '银行' ? 9.5 : 1.9);
+  return {
+    label: label, year: year, q: q, source: source,
+    revC: Math.round(rev * 100), netC: Math.round(net * 100),
+    opCashC: Math.round(net * (0.85 + rng() * 0.5) * 100),
+    assetsC: Math.round(assets * 100), liabC: Math.round((assets - equity) * 100), equityC: Math.round(equity * 100),
+    epsC: Math.round(net * 100 / Math.max(1, p.sharesOut || 1) * 100) / 100,
+    bad: !!badEvent, publishDay: 0,
+  };
+}
+function capEnsureFinAll(st) {
+  Object.keys(st.inst).forEach(function (sym) {
+    var inst = st.inst[sym];
+    if (inst.kind === 'index') return;
+    if (!inst.fin.quarters.length) {
+      var cur = capQuarterOf(st.seedDay || capDay());
+      for (var back = 4; back >= 1; back--) {
+        var y = cur.year, q = cur.q - back;
+        while (q < 1) { q += 4; y--; }
+        var f = capFinQuarter(st, inst, y, q);
+        if (f) { f.publishDay = (st.seedDay || capDay()) - back * 20; inst.fin.quarters.push(f); }
+      }
+      _capRecomputeAnchor(st, inst);
+    }
+  });
+}
+/* 锚的财报口径（稿 §6.1）：锚以标的池初始锚为基准，由近四季盈利相对自身均值的
+ * 偏离驱动（最新季盈利走强则锚上移、转亏则下移），钳制在 ±35% 内防单季噪声把锚
+ * 带离市价量级；暴雷的跳变另走 finShock（稿 §8.2），不靠锚突变。 */
+function _capAnchorFromFin(p, qs) {
+  if (!qs.length) return p.anchorC;
+  var avg = qs.reduce(function (n, f) { return n + (f.netC || 0); }, 0) / qs.length;
+  var last = qs[qs.length - 1].netC || 0;
+  if (avg <= 0) return Math.round(p.anchorC * (last > 0 ? 1.05 : 0.78));
+  var ratio = last / avg;
+  return Math.max(30, Math.round(p.anchorC * _capClamp(1 + (ratio - 1) * 0.35, 0.7, 1.35)));
+}
+function _capRecomputeAnchor(st, inst) {
+  var p = capPoolOf(inst.sym); if (!p || inst.kind === 'index') return;
+  if (inst.kind === 'etf') { inst.anchorC = p.anchorC; return; } // ETF 锚跟指数，不走财报（稿 §4.4）
+  var qs = inst.fin.quarters.slice(-4);
+  if (!qs.length) return;
+  inst.anchorC = _capAnchorFromFin(p, qs);
+}
+function capFinPublishDue(st, day) {
+  /* 季后第 10 个交易日发布（稿 §9.3）：每季首个交易日后约 10 个交易日触发新季报 */
+  var dt = capDate(day);
+  var qStartMonth = Math.floor(dt.getMonth() / 3) * 3;
+  var qStart = new Date(dt.getFullYear(), qStartMonth, 1);
+  var startDay = day - Math.round((dt - qStart) / 86400000);
+  if (day !== capAddTradingDays(startDay, 10)) return;
+  Object.keys(st.inst).forEach(function (sym) {
+    var inst = st.inst[sym];
+    if (inst.kind === 'index') return;
+    var pq = capQuarterOf(capAddTradingDays(day, -1));
+    var y = pq.year, q = pq.q - 1; if (q < 1) { q = 4; y--; }
+    if (inst.fin.quarters.some(function (f) { return f.year === y && f.q === q; })) return;
+    var f = capFinQuarter(st, inst, y, q);
+    if (!f) return;
+    f.publishDay = day;
+    inst.fin.quarters.push(f);
+    if (inst.fin.quarters.length > CAP_PARAMS.finQuartersKeep) inst.fin.quarters.splice(0, inst.fin.quarters.length - CAP_PARAMS.finQuartersKeep);
+    _capRecomputeAnchor(st, inst);
+    if (f.bad) { // 财报暴雷（稿 §8.2）：发布在日界（当日日线已生成），冲击写入下一交易日
+      inst.finShock = { day: capNextTradingDay(day), ret: -(0.08 + _capRng(capSeed() + _capHash(sym + 'bad' + day))() * 0.07) };
+      capNews(st, inst.name + ' 季度业绩大幅下滑，净利润转亏', sym);
+    } else capNews(st, inst.name + ' 发布 ' + f.label + ' 财报，营收 ' + capMoneyC(f.revC), sym);
+  });
+}
+
+/* ================= 行情引擎（稿 §5/§6）：日线是唯一价格真相 =================
+ * 三层模型：市场层（状态漂移+当日市场因子）+ 行业层（行业/餐饮周期因子）+
+ * 个股层（锚回归 + 事件冲击 + 种子噪声）。按（种子，标的，交易日）分片取流：
+ * 同一存档同一天，无论逐日还是快进，生成的日线完全一致（稿 §6.2）。
+ * 非对手股日线不进存档、按此纯函数重演；对手股日线另存 250 日环形（稿 §14）。 */
+var _capBarCache = {};   // 运行时缓存（不进存档）
+var _capMktFactor = {};  // day -> 市场因子（种子现算）
+function capMarketFactor(day) {
+  if (_capMktFactor[day] == null) _capMktFactor[day] = (_capRng(capSeed() + _capHash('mkt|' + day))() - 0.5) * 0.006;
+  return _capMktFactor[day];
+}
+function capIndustryFactor(st, ind, day) {
+  var base = (_capRng(capSeed() + _capHash('ind|' + ind + '|' + Math.floor(day / 20)))() - 0.5) * 0.0012;
+  if (ind === '餐饮') { // 餐饮读行业周期（稿 §8.1：与 citystats 景气同向，日界评估写入 st.industryCycle）
+    if (st.industryCycle === '繁荣') base += 0.0009; else if (st.industryCycle === '寒冬') base -= 0.0009;
+  }
+  return base;
+}
+function capRegimeAt(st, day) {
+  var s = st.regime.timeline.length ? st.regime.timeline[0].state : '震荡', tl = st.regime.timeline;
+  for (var i = 0; i < tl.length; i++) { if (tl[i].fromDay <= day) s = tl[i].state; else break; }
+  return s;
+}
+/* 某日生效的内在价值锚：只用该日前已发布的财报算（稿 §6.1/§6.2）——
+ * 保证日线是（种子，标的，交易日，财报序列）的纯函数，重演不随当前状态漂移。 */
+function _capAnchorAt(st, inst, day) {
+  var p = capPoolOf(inst.sym); if (!p) return inst.anchorC || 0;
+  if (inst.kind !== 'stock') return p.anchorC;
+  var qs = inst.fin.quarters.filter(function (f) { return (f.publishDay || 0) <= day; }).slice(-4);
+  if (!qs.length) return p.anchorC;
+  return _capAnchorFromFin(p, qs);
+}
+function capDailyReturn(st, inst, day, prevCloseC) {
+  var p = capPoolOf(inst.sym); if (!p) return 0;
+  var regime = capRegimeAt(st, day);
+  var rng = _capRng(capSeed() + _capHash(inst.sym + '|' + day));
+  var drift = CAP_PARAMS.regime.drift[regime] || 0;
+  var mkt = drift + capMarketFactor(day);
+  var ind = capIndustryFactor(st, inst.ind, day);
+  var anchorEff = _capAnchorAt(st, inst, day);
+  var anchorPull = anchorEff > 0 ? _capClamp((anchorEff - prevCloseC) / prevCloseC, -0.3, 0.3) * 0.045 : 0; // 锚回归：偏离越大回归越强（稿 §6.1）
+  var vol = (p.vol || 0.02) * (CAP_PARAMS.regime.volMult[regime] || 1);
+  var noise = (rng() + rng() + rng() - 1.5) / 1.5 * vol;
+  var shock = 0;
+  if (inst.finShock && inst.finShock.day === day) shock = inst.finShock.ret;
+  return mkt + ind + anchorPull + noise + shock;
+}
+function capLimitPrice(prevCloseC, inst, up) {
+  var pct = inst.st ? CAP_PARAMS.rulesA.limitPctST : CAP_PARAMS.rulesA.limitPct;
+  return Math.max(1, Math.round(prevCloseC * (up ? (1 + pct) : (1 - pct))));
+}
+function _capGenStockBar(st, inst, day, prevCloseC) {
+  var ret = capDailyReturn(st, inst, day, prevCloseC);
+  var closeC = Math.max(1, Math.round(prevCloseC * (1 + ret)));
+  closeC = _capClamp(closeC, capLimitPrice(prevCloseC, inst, false), capLimitPrice(prevCloseC, inst, true)); // 涨跌停钳制（稿 §6.1）
+  var rng = _capRng(capSeed() + _capHash(inst.sym + '|hl|' + day));
+  var openC = Math.max(1, Math.round(prevCloseC * (1 + ret * (0.25 + rng() * 0.4))));
+  openC = _capClamp(openC, capLimitPrice(prevCloseC, inst, false), capLimitPrice(prevCloseC, inst, true));
+  var hi = Math.max(openC, closeC), lo = Math.min(openC, closeC);
+  var spread = Math.abs(ret) * 0.55 + (capPoolOf(inst.sym).vol || 0.02) * 0.35;
+  var highC = Math.min(capLimitPrice(prevCloseC, inst, true), Math.round(hi * (1 + rng() * spread)));
+  var lowC = Math.max(capLimitPrice(prevCloseC, inst, false), Math.round(lo * (1 - rng() * spread)));
+  var volShares = Math.round((inst.sharesOut || 100000000) * (0.004 + Math.abs(ret) * 0.55 + rng() * 0.004) * ((capRegimeAt(st, day) === '牛市') ? 1.4 : (capRegimeAt(st, day) === '熊市') ? 0.7 : 1));
+  return { d: day, o: openC, h: highC, l: lowC, c: closeC, v: volShares };
+}
+function _capIndexBar(st, inst, day, prevCloseC) {
+  /* 指数 = 成分股总市值加权（稿 §5.3：与个股永远同源，不另编线） */
+  var num = 0, den = 0;
+  CAP_POOL.forEach(function (p) {
+    if (p.kind !== 'stock') return;
+    var b = _capBarCache[p.sym + '|' + day], pb = _capBarCache[p.sym + '|' + capPrevTradingDay(day)];
+    if (!b) return;
+    var prev = pb ? pb.c : (st.inst[p.sym] ? st.inst[p.sym].anchorC : p.anchorC);
+    var w = (p.sharesOut || 1) * prev;
+    num += w * (b.c / prev - 1); den += w;
+  });
+  var ret = den > 0 ? num / den : capMarketFactor(day);
+  var closeC = Math.max(1, Math.round(prevCloseC * (1 + ret)));
+  var rng = _capRng(capSeed() + _capHash(inst.sym + '|hl|' + day));
+  var openC = Math.round(prevCloseC * (1 + ret * (0.3 + rng() * 0.3)));
+  return { d: day, o: openC, h: Math.max(openC, closeC), l: Math.min(openC, closeC), c: closeC, v: 0 };
+}
+function _capEtfBar(st, inst, day, prevCloseC) {
+  var trackBar = capBar(st, inst.track, day);
+  var trackPrev = capBar(st, inst.track, capPrevTradingDay(day));
+  var p = capPoolOf(inst.sym);
+  var navRet = (trackBar && trackPrev && trackPrev.c) ? (trackBar.c / trackPrev.c - 1) : 0;
+  var rng = _capRng(capSeed() + _capHash(inst.sym + '|prem|' + day));
+  var prem = (rng() - 0.5) * 2 * CAP_PARAMS.rulesETF.premiumBand; // ±0.3% 折溢价（稿 §4.4）
+  var closeC = Math.max(1, Math.round(prevCloseC * (1 + navRet) * (1 + prem)));
+  closeC = _capClamp(closeC, capLimitPrice(prevCloseC, inst, false), capLimitPrice(prevCloseC, inst, true));
+  var openC = Math.round(prevCloseC * (1 + navRet * 0.4));
+  return { d: day, o: openC, h: Math.max(openC, closeC), l: Math.min(openC, closeC), c: closeC, v: Math.round((inst.sharesOut || 1) * 0.01 * (0.5 + rng())) };
+}
+/* 取某标的某交易日日线：纯函数重演（从种子日逐日推到目标日，结果与实盘推进一致） */
+function capBar(st, sym, day) {
+  st = st || capState();
+  var inst = st.inst[sym]; if (!inst) return null;
+  if (!capIsTradingDay(day)) return null;
+  var key = sym + '|' + day;
+  if (_capBarCache[key]) return _capBarCache[key];
+  if (inst.rival && st.bars[sym]) { // 对手股优先读实存环形（稿 §14 例外）
+    for (var i = 0; i < st.bars[sym].length; i++) if (st.bars[sym][i].d === day) { _capBarCache[key] = st.bars[sym][i]; return st.bars[sym][i]; }
+  }
+  var seedDay = st.seedDay || CAP_PARAMS.startDay;
+  var first = capIsTradingDay(seedDay) ? seedDay : capNextTradingDay(seedDay);
+  if (day < first) return null;
+  /* 从种子日逐日重演到目标日（个股先行，指数随后，ETF 跟指数） */
+  var d = first, prevC = {};
+  CAP_POOL.forEach(function (p) { prevC[p.sym] = p.anchorC; });
+  while (d <= day) {
+    CAP_POOL.forEach(function (p) {
+      if (p.kind !== 'stock') return;
+      var k2 = p.sym + '|' + d;
+      if (!_capBarCache[k2]) _capBarCache[k2] = _capGenStockBar(st, st.inst[p.sym], d, prevC[p.sym]);
+      prevC[p.sym] = _capBarCache[k2].c;
+    });
+    CAP_POOL.forEach(function (p) {
+      if (p.kind !== 'index') return;
+      var k2 = p.sym + '|' + d;
+      if (!_capBarCache[k2]) _capBarCache[k2] = _capIndexBar(st, st.inst[p.sym], d, prevC[p.sym]);
+      prevC[p.sym] = _capBarCache[k2].c;
+    });
+    CAP_POOL.forEach(function (p) {
+      if (p.kind !== 'etf') return;
+      var k2 = p.sym + '|' + d;
+      if (!_capBarCache[k2]) _capBarCache[k2] = _capEtfBar(st, st.inst[p.sym], d, prevC[p.sym]);
+      prevC[p.sym] = _capBarCache[k2].c;
+    });
+    if (d === day) break;
+    d = capNextTradingDay(d);
+  }
+  return _capBarCache[key] || null;
+}
+function capBars(st, sym, n, endDay) {
+  st = st || capState();
+  var out = [], d = endDay || capDay();
+  if (!capIsTradingDay(d)) d = capPrevTradingDay(d);
+  var guard = 0;
+  while (out.length < (n || 60) && guard++ < 400) { var b = capBar(st, sym, d); if (b) out.unshift(b); d = capPrevTradingDay(d); if (d < (st.seedDay || CAP_PARAMS.startDay)) break; }
+  return out;
+}
+/* 分钟线：由当日日线 +（标的，交易日）种子推演，只做展示与盘中成交价背景（稿 §5.2）。
+ * 路径被钉在当日高低与收盘之间，收盘必合。界面须标注「盘中走势由当日行情推演」。 */
+function capMinutePrice(st, sym, day, min) {
+  var bar = capBar(st, sym, day); if (!bar) return null;
+  var tradeMin = _capClamp(min, 570, 900);
+  var t = (tradeMin - 570) / 330; // 0–1 全日进度（午休并入，展示口径）
+  var rng = _capRng(capSeed() + _capHash(sym + '|min|' + day));
+  var bridge = 0, steps = 24;
+  var k = Math.floor(t * steps);
+  var acc = 0;
+  for (var i = 1; i <= k; i++) acc += (rng() - 0.5);
+  bridge = acc / steps * (bar.h - bar.l) * 1.4;
+  var px = bar.o + (bar.c - bar.o) * t + bridge * (1 - t); // 终点桥归零，收盘必合
+  return Math.round(_capClamp(px, bar.l, bar.h));
+}
+function capMinuteBars(st, sym, day, interval) {
+  interval = interval || 5;
+  var out = [];
+  for (var m = 570; m <= 900; m += interval) {
+    if (m > 690 && m < 780) continue;
+    var px = capMinutePrice(st, sym, day, m); if (px == null) continue;
+    out.push({ min: m, c: px });
+  }
+  return out;
+}
+function capNowPriceC(st, sym) {
+  st = st || capState();
+  var inst = st.inst[sym]; if (!inst) return 0;
+  var day = capDay();
+  if (capIsTradingDay(day) && capIsMarketOpen(day, capMin())) { var px = capMinutePrice(st, sym, day, capMin()); if (px) return px; }
+  return inst.lastCloseC || inst.anchorC;
+}
+/* 五档盘口（展示级，稿 §5.1）：深度与当日成交量同源，买卖各五档 */
+function capOrderBook(st, sym) {
+  st = st || capState();
+  var inst = st.inst[sym]; if (!inst) return { bids: [], asks: [] };
+  var px = capNowPriceC(st, sym);
+  var bar = capBar(st, sym, capIsTradingDay(capDay()) ? capDay() : capPrevTradingDay(capDay()));
+  var depth = Math.max(100, Math.round(((bar ? bar.v : 100000) || 100000) * 0.002));
+  var rng = _capRng(capSeed() + _capHash(sym + '|book|' + capDay() + '|' + Math.floor(capMin() / 5)));
+  var bids = [], asks = [];
+  for (var i = 1; i <= 5; i++) {
+    bids.push({ priceC: px - i, qty: Math.round(depth * (0.6 + rng())) });
+    asks.push({ priceC: px + i, qty: Math.round(depth * (0.6 + rng())) });
+  }
+  return { bids: bids, asks: asks };
+}
+
+/* ================= 交易生命周期与账务（稿 §7） =================
+ * 六步：资金检查 → 提交委托（买入冻结/卖出冻结股数）→ 撮合（不动钱）→
+ * 成交结算（幂等，钱只在这里动）→ 持仓管理（移动加权成本）→ 公司行动（§7.4）。 */
+function capFeesFor(inst, side, amtC) {
+  var r = capRulesFor(inst);
+  var commissionC = Math.max(r.commissionMinC, Math.round(amtC * r.commissionRate));
+  var stampC = (side === 'sell' && r.stampRate) ? Math.round(amtC * r.stampRate) : 0; // 印花税仅卖出（稿 §4.1）
+  var transferC = r.transferRate ? Math.round(amtC * r.transferRate) : 0;
+  return { commissionC: commissionC, stampC: stampC, transferC: transferC, totalC: commissionC + stampC + transferC };
+}
+function capPosValueC(st, acct) {
+  var pos = capAcct(st, acct).pos, sum = 0;
+  Object.keys(pos).forEach(function (sym) { sum += (pos[sym].qty || 0) * capNowPriceC(st, sym); });
+  return sum;
+}
+function capSecCashC(sec) { return (sec.availC || 0) + (sec.frozenC || 0) + (sec.unsettledC || 0); }
+/* 可下单资金：可用 + 未交收可再买部分（稿 §7.1）；可转出只认 availC（不变量 4） */
+function capUsableC(sec) { return (sec.availC || 0) + (sec.unsettledC || 0); }
+function _capFreezeCash(st, acct, order, amtC) {
+  var sec = capSec(st, acct);
+  var fromUnsettled = Math.max(0, amtC - sec.availC);
+  var fromAvail = amtC - fromUnsettled;
+  sec.availC -= fromAvail;
+  if (fromUnsettled > 0) { // 优先扣最近到期 lot（稿 §7.1）
+    var rest = fromUnsettled;
+    var lots = sec.lots.slice().sort(function (a, b) { return a.day - b.day; });
+    lots.forEach(function (lot) { if (rest <= 0) return; var cut = Math.min(lot.amtC, rest); lot.amtC -= cut; rest -= cut; });
+    sec.lots = sec.lots.filter(function (l) { return l.amtC > 0; });
+    sec.unsettledC -= fromUnsettled;
+  }
+  sec.frozenC += amtC;
+  order.frozenFrom = { availC: fromAvail, unsettledC: fromUnsettled, totalC: amtC };
+  _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '冻结', 0, '买入委托冻结 ' + order.oid, order.oid, 'avail->frozen');
+}
+function _capUnfreezeCash(st, acct, order, amtC) {
+  var sec = capSec(st, acct);
+  amtC = Math.min(amtC, sec.frozenC);
+  if (amtC <= 0) return;
+  sec.frozenC -= amtC;
+  /* 冻结来源按比例还原（简化为先还 unsettled 来源、余还 avail，桶总额守恒） */
+  var ff = order.frozenFrom || { availC: amtC, unsettledC: 0 };
+  var ratio = order.frozenFrom && order.frozenFrom.totalC > 0 ? amtC / order.frozenFrom.totalC : 1;
+  var backU = Math.round((ff.unsettledC || 0) * ratio), backA = amtC - backU;
+  if (backU > 0) { sec.unsettledC += backU; sec.lots.push({ day: capAddTradingDays(capDay(), 1), amtC: backU }); }
+  sec.availC += backA;
+  _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '解冻', 0, '委托撤销/成交找平解冻 ' + order.oid, order.oid, 'frozen->avail');
+}
+/* 第 1–2 步：资金检查 + 提交委托。opts:{type:'market'|'limit', priceC, tif:'limit-rest'(市价余量转限价)} */
+function capPlaceOrder(acct, sym, side, qty, opts) {
+  opts = opts || {};
+  var st = capState();
+  var inst = st.inst[sym];
+  if (!inst) return { ok: false, reason: '没有这个标的' };
+  if (inst.kind === 'index') return { ok: false, reason: '指数不能直接买卖，可买对应的 ETF' };
+  if (inst.status !== '上市') return { ok: false, reason: '该股今日已停牌' };
+  var day = capDay(), min = capMin();
+  if (!capIsTradingDay(day)) return { ok: false, reason: '今日休市' };
+  if (!capIsMarketOpen(day, min) && opts.type !== 'preopen') return { ok: false, reason: '现在不在交易时间' };
+  qty = Math.floor(+qty || 0);
+  if (qty <= 0) return { ok: false, reason: '数量不对' };
+  var rules = capRulesFor(inst);
+  var sec = capSec(st, acct), pos = capAcct(st, acct).pos[sym];
+  var refPriceC = opts.type === 'limit' ? Math.round(+opts.priceC || 0) : capNowPriceC(st, sym);
+  if (refPriceC <= 0) return { ok: false, reason: '价格不对' };
+  if (side === 'buy' && qty % rules.lot !== 0) return { ok: false, reason: '买入要按 ' + rules.lot + ' 股一手来' };
+  st.orderSeq++;
+  var order = {
+    oid: 'O' + day + '-' + st.orderSeq, acct: acct, sym: sym, side: side, qty: qty, filledQty: 0,
+    type: opts.type === 'limit' ? 'limit' : 'market', limitC: opts.type === 'limit' ? refPriceC : 0,
+    tif: opts.tif || 'limit-rest', day: day, min: min, status: '已提交', frozenFrom: null, frozenQty: 0,
+  };
+  if (side === 'buy') {
+    var estAmt = refPriceC * qty;
+    var estFees = capFeesFor(inst, 'buy', estAmt);
+    var need = estAmt + estFees.totalC;
+    if (capUsableC(sec) < need) return { ok: false, reason: '资金不足' };
+    _capFreezeCash(st, acct, order, need);
+    order.frozenEstC = need;
+  } else {
+    if (!pos || (pos.availQty || 0) < qty) return { ok: false, reason: '可卖股数不足' };
+    if (qty < (pos.qty || 0) && qty % rules.lot !== 0 && qty !== pos.availQty) return { ok: false, reason: '不足一手的零股要一次卖完' };
+    pos.availQty -= qty; order.frozenQty = qty; // 卖出提交即冻结股数（稿 §7.2 第 2 步）
+  }
+  st.orders.push(order);
+  capEmit('order');
+  return { ok: true, order: order };
+}
+function capCancelOrder(oid) {
+  var st = capState();
+  for (var i = 0; i < st.orders.length; i++) {
+    var o = st.orders[i];
+    if (o.oid !== oid || o.status === '已成交' || o.status === '已撤销') continue;
+    if (o.side === 'buy') { var rest = (o.frozenEstC || 0) - _capOrderSettledFrozen(o); if (rest > 0) _capUnfreezeCash(st, o.acct, o, rest); }
+    else { var pos = capAcct(st, o.acct).pos[o.sym]; if (pos) pos.availQty += (o.frozenQty || 0); o.frozenQty = 0; }
+    o.status = '已撤销';
+    st.orders.splice(i, 1);
+    capEmit('order');
+    return { ok: true };
+  }
+  return { ok: false, reason: '委托不在了' };
+}
+function _capOrderSettledFrozen(order) { return order._settledFrozenC || 0; }
+function _capSlippageRate(st, inst, amtC) {
+  var bar = capBar(st, inst.sym, capPrevTradingDay(capDay()));
+  var avgAmt = bar ? bar.v * bar.c : 100000000;
+  var ratio = avgAmt > 0 ? amtC / avgAmt : 0;
+  var bands = CAP_PARAMS.slippage;
+  if (ratio < bands[0][0]) return bands[0][1];
+  if (ratio < bands[1][0]) return bands[1][1];
+  return bands[2][1];
+}
+/* 第 3 步：撮合（不动钱）。市价按盘中价±滑点；限价价格穿越才成交；涨跌停排队可零成交（稿 §6.3）。 */
+function capMatchOrder(order) {
+  var st = capState();
+  var inst = st.inst[order.sym]; if (!inst) return null;
+  var day = capDay();
+  var px = capMinutePrice(st, order.sym, day, capMin()) || inst.lastCloseC;
+  var prevBar = capBar(st, order.sym, capPrevTradingDay(day));
+  var prevClose = prevBar ? prevBar.c : inst.anchorC;
+  if (order.type === 'limit') {
+    if (order.side === 'buy' && px > order.limitC) return null;
+    if (order.side === 'sell' && px < order.limitC) return null;
+    px = order.side === 'buy' ? Math.min(px, order.limitC) : Math.max(px, order.limitC); // 价格优先：穿越后按更优的盘中价成交
+  } else {
+    var amtC = px * (order.qty - order.filledQty);
+    var slip = _capSlippageRate(st, inst, amtC);
+    px = Math.round(px * (order.side === 'buy' ? (1 + slip) : (1 - slip)));
+  }
+  px = _capClamp(px, capLimitPrice(prevClose, inst, false), capLimitPrice(prevClose, inst, true));
+  /* 触及涨停买不进 / 跌停卖不出（稿 §6.3 排队模型，一期以零成交表达） */
+  if (order.side === 'buy' && px >= capLimitPrice(prevClose, inst, true)) { order.status = '排队中'; return null; }
+  if (order.side === 'sell' && px <= capLimitPrice(prevClose, inst, false)) { order.status = '排队中'; return null; }
+  var fillQty = order.qty - order.filledQty;
+  /* 大单超过日均成交额 5%：部分成交，余量按 tif 处理（稿 §6.3） */
+  var bar = capBar(st, order.sym, day);
+  if (bar && fillQty > bar.v * 0.05) fillQty = Math.max(capRulesFor(inst).lot, Math.floor(bar.v * 0.05 / capRulesFor(inst).lot) * capRulesFor(inst).lot);
+  fillQty = Math.min(fillQty, order.qty - order.filledQty);
+  if (fillQty <= 0) return null;
+  st.tradeSeq++;
+  var trade = {
+    tid: 'T' + day + '-' + st.tradeSeq, oid: order.oid, day: day, min: capMin(), acct: order.acct, sym: order.sym,
+    side: order.side, qty: fillQty, priceC: px, amtC: px * fillQty,
+    fees: capFeesFor(inst, order.side, px * fillQty),
+    settleDay: capAddTradingDays(day, capRulesFor(inst).settleDays), settled: false, fx: { HKD: st.fx.HKD, USD: st.fx.USD },
+  };
+  st.trades.push(trade);
+  if (st.trades.length > CAP_PARAMS.tradesCap) _capArchiveOld(st, 'trades');
+  order.filledQty += fillQty;
+  if (order.filledQty >= order.qty) order.status = '已成交';
+  else order.status = '部分成交';
+  capSettleTrade(trade.tid); // 撮合后立即进入第 4 步清算（钱只在清算动）
+  if (order.filledQty >= order.qty) {
+    var idx = st.orders.indexOf(order); if (idx >= 0) st.orders.splice(idx, 1);
+  }
+  return trade;
+}
+function capProcessOrders() {
+  var st = capState(), made = [];
+  st.orders.slice().forEach(function (o) { var t = capMatchOrder(o); if (t) made.push(t); });
+  return made;
+}
+/* 第 4 步：成交结算（幂等：先查 settled 标记，不变量 2/3）。 */
+function capSettleTrade(tid) {
+  var st = capState();
+  var trade = null;
+  for (var i = 0; i < st.trades.length; i++) if (st.trades[i].tid === tid) { trade = st.trades[i]; break; }
+  if (!trade) return { ok: false, reason: '成交不在了' };
+  if (trade.settled) return { ok: true, already: true }; // 重复结算直接返回，状态不变
+  var acct = trade.acct, sec = capSec(st, acct), acctPos = capAcct(st, acct).pos;
+  var order = null;
+  for (var j = 0; j < st.orders.length; j++) if (st.orders[j].oid === trade.oid) order = st.orders[j];
+  var totalFeeC = trade.fees.totalC;
+  if (trade.side === 'buy') {
+    var need = trade.amtC + totalFeeC;
+    if (order) { // 冻结找平：预估冻结扣本次需要，差额随订单终结/后续成交处理
+      var consume = Math.min(need, (order.frozenEstC || 0) - _capOrderSettledFrozen(order));
+      sec.frozenC -= consume;
+      order._settledFrozenC = _capOrderSettledFrozen(order) + consume;
+      if (consume < need) { // 预估不足（价格滑点超预估）：差额从可用扣（多退少补，稿 §7.2）
+        var diff = need - consume;
+        if (sec.availC >= diff) sec.availC -= diff;
+        else { var du = Math.min(sec.unsettledC, diff - sec.availC); sec.availC = 0; sec.unsettledC -= du; _capConsumeLots(sec, du); }
+      }
+      if (order.filledQty >= order.qty) { var restF = (order.frozenEstC || 0) - _capOrderSettledFrozen(order); if (restF > 0) { order._settledFrozenC += restF; _capUnfreezeCash(st, acct, order, restF); } }
+    } else sec.frozenC = Math.max(0, sec.frozenC - need);
+    var pos = acctPos[trade.sym] || (acctPos[trade.sym] = { qty: 0, availQty: 0, costC: 0, realizedC: 0, buyDayLast: 0, lotsBuy: [] });
+    pos.qty += trade.qty;
+    pos.costC += need; // 成本含买入费用（稿 §7.2 第 5 步）
+    pos.buyDayLast = trade.day;
+    pos.lotsBuy = pos.lotsBuy || []; pos.lotsBuy.push({ day: trade.day, qty: trade.qty }); // 股息税持股期 FIFO（稿 §11.3）
+    _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '成交', -need, (trade.side === 'buy' ? '买入 ' : '卖出 ') + trade.sym + ' ' + trade.qty + ' 股', trade.tid);
+    _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '费用', 0, '佣金/印花/过户合计 ' + capMoneyC(totalFeeC) + '（已含在成交扣款内）', trade.tid);
+  } else {
+    var pos2 = acctPos[trade.sym];
+    if (!pos2 || pos2.qty < trade.qty) return { ok: false, reason: '持仓不足，结算中止' };
+    var unitCost = pos2.qty > 0 ? pos2.costC / pos2.qty : 0;
+    var costOut = Math.round(unitCost * trade.qty);
+    pos2.qty -= trade.qty; pos2.costC -= costOut;
+    pos2.realizedC = (pos2.realizedC || 0) + (trade.amtC - totalFeeC - costOut);
+    /* FIFO 消耗买入批次（股息税持股期用） */
+    var restQ = trade.qty; pos2.lotsBuy = pos2.lotsBuy || [];
+    while (restQ > 0 && pos2.lotsBuy.length) { var lot0 = pos2.lotsBuy[0]; var cut0 = Math.min(lot0.qty, restQ); lot0.qty -= cut0; restQ -= cut0; if (lot0.qty <= 0) pos2.lotsBuy.shift(); }
+    if (order) order.frozenQty = Math.max(0, (order.frozenQty || 0) - trade.qty);
+    var proceeds = trade.amtC - totalFeeC;
+    sec.unsettledC += proceeds; // 卖出所得先进待交收（稿 §7.1.1），可再买、不可转出
+    sec.lots.push({ day: trade.settleDay, amtC: proceeds });
+    _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '成交', proceeds, '卖出 ' + trade.sym + ' ' + trade.qty + ' 股，款项待交收', trade.tid, 'unsettled');
+    if (pos2.qty <= 0) { var realized = pos2.realizedC; delete acctPos[trade.sym]; if (realized) { /* 已实现盈亏随持仓清零后仍记在流水里 */ } }
+  }
+  trade.settled = true;
+  capEmit('trade');
+  return { ok: true, trade: trade };
+}
+function _capConsumeLots(sec, amtC) {
+  var rest = amtC;
+  sec.lots.slice().sort(function (a, b) { return a.day - b.day; }).forEach(function (lot) { if (rest <= 0) return; var cut = Math.min(lot.amtC, rest); lot.amtC -= cut; rest -= cut; });
+  sec.lots = sec.lots.filter(function (l) { return l.amtC > 0; });
+}
+/* 交收日挪桶（稿 §7.1.1）：lot 到期 unsettled -> avail，流水记 delta=0 的交收备忘 */
+function capSettleLots(st, day) {
+  ['founder', 'corp'].forEach(function (acct) {
+    var sec = capSec(st, acct), moved = 0;
+    sec.lots = sec.lots.filter(function (lot) {
+      if (lot.day <= day) { moved += lot.amtC; return false; }
+      return true;
+    });
+    if (moved > 0) {
+      sec.unsettledC = Math.max(0, sec.unsettledC - moved);
+      sec.availC += moved;
+      _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '交收', 0, '卖出款项交收可转出 ' + capMoneyC(moved), '', 'unsettled->avail');
+    }
+  });
+}
+/* T+1 解冻（稿 §4.1）：买入次一交易日起 availQty 与 qty 对齐（扣卖出冻结） */
+function capUnlockShares(st, day) {
+  ['founder', 'corp'].forEach(function (acct) {
+    var pos = capAcct(st, acct).pos;
+    Object.keys(pos).forEach(function (sym) {
+      var p = pos[sym];
+      var frozenSell = 0;
+      st.orders.forEach(function (o) { if (o.acct === acct && o.sym === sym && o.side === 'sell') frozenSell += o.frozenQty || 0; });
+      if (p.buyDayLast < day) p.availQty = Math.max(0, p.qty - frozenSell);
+    });
+  });
+}
+
+/* ================= 双账户隔离与合法通道（稿 §3） =================
+ * transfer 只接受四种 kind：dividend / salary / inject / internal，其余一律拒绝（不变量 7）。
+ * 个人银行↔个人证券是同一主体三方存管（稿 §3.2 末），用 capBankSecTransfer 单独走，
+ * 不是跨界通道；不存在个人证券↔集团证券、公司现金→个人证券等任何接口。 */
+var CAP_CHANNEL_KINDS = ['dividend', 'salary', 'inject', 'internal'];
+function capSalaryTaxC(grossC) {
+  var b = CAP_PARAMS.salaryTaxBrackets;
+  for (var i = 0; i < b.length; i++) if (grossC <= b[i][0]) return Math.max(0, Math.round(grossC * b[i][1] - b[i][2]));
+  return Math.round(grossC * 0.30 - 441000);
+}
+function capDividendTaxRate(holdDays, listed) {
+  if (!listed) return CAP_PARAMS.dividendTaxRatePreIPO;
+  var bands = CAP_PARAMS.divTaxBands;
+  for (var i = 0; i < bands.length; i++) if (holdDays >= bands[i].minDays) return bands[i].rate;
+  return 0.20;
+}
+function _capCompanySpendYuan(yuan, why) { // 公司现金只走 GAME.mut.money（元，稿 §2.3）
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) return GAME.mut.money.spend(yuan, why); } catch (e) {}
+  return false;
+}
+function _capCompanyEarnYuan(yuan, why) {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) return GAME.mut.money.earn(yuan, why); } catch (e) {}
+  return false;
+}
+function capCompanyCashYuan() { try { return GAME.state.money.cash || 0; } catch (e) { return 0; } }
+/* 可分配利润（稿 §3.2 通道一门槛）：优先读 SIM 近月结算/纳税口径（守卫），
+ * 调用方（财务中心执行分红时）可传 opts.profitC 明确给出经审计的可分配利润。 */
+function capDistributableProfitC(opts) {
+  if (opts && typeof opts.profitC === 'number') return opts.profitC;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle && typeof SIM.lastSettle.profit === 'number') return Math.round(SIM.lastSettle.profit * 100) * 12;
+  } catch (e) {}
+  return 0;
+}
+/* 通道发起（审批衔接，稿 §12.2）：有 appr 体系时走 newAppr（类型借「重大投资」，
+ * 标题注明资本事项）；appr 缺席时记 pendingChannels，由协调员在 SPLICE 的执行钩子接。
+ * 返回 pending 记录；真正动钱只在 capTransfer 的执行函数里。 */
+function capRequestChannel(kind, amountC, note) {
+  var st = capState();
+  var titles = { dividend: '公司分红', inject: '创始人注资', internal: '集团证券账户调拨' };
+  var rec = { id: 'CH' + (++st.seq), kind: kind, amountC: Math.round(amountC || 0), day: capDay(), status: '待审批', apprId: null, note: note || '' };
+  try {
+    if (typeof newAppr === 'function' && typeof APPR !== 'undefined') {
+      var a = newAppr('重大投资', '财务管理中心', '创始人', Math.round((amountC || 0) / 100), titles[kind] || kind, (note || '') + '（资本市场事项，批准后由资本账户执行）');
+      if (a) { rec.apprId = a.id; a.capitalChannelId = rec.id; }
+    }
+  } catch (e) {}
+  st.pendingChannels.push(rec);
+  return rec;
+}
+function capTransfer(kind, amountC, opts) {
+  opts = opts || {};
+  var st = capState();
+  if (CAP_CHANNEL_KINDS.indexOf(kind) < 0) return { ok: false, reason: '没有这条资金通道' }; // 不变量 7
+  amountC = Math.round(+amountC || 0);
+  if (kind !== 'salary' && amountC <= 0) return { ok: false, reason: '金额不对' }; // 薪酬金额由月薪参数定，不走入参
+  if (kind === 'dividend') return _capExecDividend(st, amountC, opts);
+  if (kind === 'salary') return _capExecSalary(st, opts);
+  if (kind === 'inject') return _capExecInject(st, amountC, opts);
+  return _capExecInternal(st, amountC, opts);
+}
+/* 通道一 · 分红：公司现金 → 创始人个人银行。需可分配利润 + 审批已通过（opts.approved
+ * 或 pendingChannels 里对应记录已批准）；按 founderPct 分，个税 20% 公司代扣，
+ * 其他股东份额进公司应付，不进任何个人账户（稿 §3.2）。金额以元划转（稿 §2.3）。 */
+function _capExecDividend(st, totalC, opts) {
+  if (!opts.approved && !opts.channelId) return { ok: false, reason: '分红要先走完审批' };
+  if (opts.channelId) { var rec = null; st.pendingChannels.forEach(function (r) { if (r.id === opts.channelId) rec = r; }); if (!rec || rec.status !== '已批准') return { ok: false, reason: '分红审批还没通过' }; }
+  var profitC = capDistributableProfitC(opts);
+  if (profitC <= 0) return { ok: false, reason: '近一年没有可分配的利润' };
+  if (totalC > profitC) return { ok: false, reason: '分红超过了可分配利润' };
+  var yuan = Math.floor(totalC / 100);
+  if (yuan <= 0 || capCompanyCashYuan() < yuan) return { ok: false, reason: '公司现金不足' };
+  if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
+  var totalPaidC = yuan * 100;
+  var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
+  var taxC = Math.round(founderGrossC * capDividendTaxRate(9999, !!st.ipo)); // 公司层面持股期按长期计，未上市 20%
+  if (!st.ipo) taxC = Math.round(founderGrossC * CAP_PARAMS.dividendTaxRatePreIPO);
+  var founderNetC = founderGrossC - taxC;
+  st.accounts.founder.bankC += founderNetC;
+  st.accounts.founder.divTaxHist.push({ day: capDay(), grossC: founderGrossC, taxC: taxC, kind: '公司分红' });
+  st.payablesC += (totalPaidC - founderGrossC); // 其他股东份额记公司应付
+  st.taxPayableC += taxC;
+  _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
+  _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
+  if (rec) rec.status = '已执行';
+  capEmit('channel');
+  return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC, othersPayableC: totalPaidC - founderGrossC };
+}
+/* 通道二 · 薪酬：每月发薪日随公司发薪链发放（挂接点见 SPLICE）；月度去重，
+ * 年度预算一次立规（opts 由发薪链/界面传入），个税月度预扣，公司代扣（稿 §3.2/§11.3）。 */
+function _capExecSalary(st, opts) {
+  var dt = capDate(capDay());
+  var key = dt.getFullYear() + '-' + (dt.getMonth() + 1);
+  var f = st.accounts.founder;
+  if (f.lastSalaryKey === key && !opts.force) return { ok: false, reason: '本月工资已经发过了' };
+  var grossC = f.salaryMonthlyC || CAP_PARAMS.founderSalaryMonthlyC;
+  var yuan = Math.floor(grossC / 100);
+  if (!_capCompanySpendYuan(yuan, '创始人薪酬')) return { ok: false, reason: '公司现金不足，工资发不出' };
+  var taxC = capSalaryTaxC(yuan * 100);
+  f.bankC += (yuan * 100 - taxC);
+  f.lastSalaryKey = key;
+  st.taxPayableC += taxC;
+  _capLedger(st, 'company', '薪酬', -yuan * 100, '创始人月薪（计入公司人工成本）', 'salary-' + key);
+  _capLedger(st, 'founderBank', '薪酬', yuan * 100 - taxC, '月薪到账（已预扣个税 ' + capMoneyC(taxC) + '）', 'salary-' + key);
+  capEmit('channel');
+  return { ok: true, grossC: yuan * 100, taxC: taxC, netC: yuan * 100 - taxC, monthKey: key };
+}
+function capPayFounderSalary(opts) { return capTransfer('salary', 0, opts || {}); } // 发薪链月度入账函数（SPLICE 挂接）
+/* 通道三 · 注资：个人银行 → 公司现金。不可逆（无反向接口），按注册资本口径
+ * 重算 founderPct 并在 equityStruct.history 留痕（稿 §3.2）。 */
+function _capExecInject(st, amountC, opts) {
+  var f = st.accounts.founder;
+  if (f.bankC < amountC) return { ok: false, reason: '个人账户余额不足' };
+  var yuan = Math.floor(amountC / 100);
+  if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  var paidC = yuan * 100;
+  var eq = st.equityStruct;
+  var founderCapitalC = Math.round(eq.regCapitalC * eq.founderPct / 100);
+  f.bankC -= paidC;
+  if (!_capCompanyEarnYuan(yuan, '创始人注资')) { f.bankC += paidC; return { ok: false, reason: '公司入账失败，已退回个人账户' }; }
+  eq.regCapitalC += paidC;
+  eq.founderPct = Math.round((founderCapitalC + paidC) / eq.regCapitalC * 10000) / 100;
+  eq.platformPct = Math.round((eq.regCapitalC - founderCapitalC - paidC) > 0 ? (100 - eq.founderPct) * (CAP_PARAMS.equity.platformPct / (CAP_PARAMS.equity.platformPct + CAP_PARAMS.equity.investorPct)) * 100 : 0) / 100;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.platformPct) * 100) / 100;
+  eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
+  _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
+  _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
+  capEmit('channel');
+  return { ok: true, paidC: paidC, founderPct: eq.founderPct };
+}
+/* 内部调拨（非跨界）：公司现金 ↔ 集团证券账户，opts.dir='in'|'out'，以元划转、
+ * 零头分留证券账户（稿 §2.3）；入券护栏：仓位 >50% 直接禁止；仓位 >30% 或单笔 >¥50 万
+ * 任一满足即需 opts.approved（稿 §8.3 / §3.2「或」口径，2026-12-04 定案）。 */
+function _capExecInternal(st, amountC, opts) {
+  var sec = st.accounts.corp.sec;
+  var yuan = Math.floor(amountC / 100);
+  if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  if (opts.dir === 'out') {
+    var outC = Math.min(yuan * 100, sec.availC); // 只认已交收可用（不变量 4）
+    if (outC < yuan * 100) return { ok: false, reason: '证券账户可转出的钱不够（未交收款不能转出）' };
+    sec.availC -= outC;
+    if (!_capCompanyEarnYuan(yuan, '集团证券账户划回')) { sec.availC += outC; return { ok: false, reason: '公司入账失败' }; }
+    _capLedger(st, 'corpSec', '划转', -outC, '划回公司现金', 'internal');
+    _capLedger(st, 'company', '划转', outC, '集团证券账户划回', 'internal');
+    capEmit('channel');
+    return { ok: true, movedC: outC };
+  }
+  /* in：护栏按划转后口径验 */
+  var totalFundsC = capCompanyCashYuan() * 100 + capSecCashC(sec) + capPosValueC(st, 'corp');
+  var afterSecC = capSecCashC(sec) + yuan * 100 + capPosValueC(st, 'corp');
+  var posPct = totalFundsC > 0 ? afterSecC / totalFundsC * 100 : 0;
+  if (posPct > CAP_PARAMS.corpSecGuardPct) return { ok: false, reason: '主业资金占用过高，董事会未通过' };
+  if (!opts.approved && (posPct > CAP_PARAMS.corpSecApprPct || yuan > 500000)) return { ok: false, reason: '调拨超过 ¥50 万或仓位超三成，要先走审批' };
+  if (!_capCompanySpendYuan(yuan, '划入集团证券账户')) return { ok: false, reason: '公司现金不足' };
+  sec.availC += yuan * 100;
+  _capLedger(st, 'company', '划转', -yuan * 100, '划入集团证券账户', 'internal');
+  _capLedger(st, 'corpSec', '划转', yuan * 100, '公司现金划入', 'internal');
+  capEmit('channel');
+  return { ok: true, movedC: yuan * 100 };
+}
+/* 个人银行 ↔ 个人证券（三方存管，同一主体，精确到分，稿 §3.2 末）：
+ * 转出到银行只认 availC 中已交收部分（不变量 4）。 */
+function capBankSecTransfer(dir, amountC) {
+  var st = capState();
+  var f = st.accounts.founder, sec = f.sec;
+  amountC = Math.round(+amountC || 0);
+  if (amountC <= 0) return { ok: false, reason: '金额不对' };
+  if (dir === 'in') {
+    if (f.bankC < amountC) return { ok: false, reason: '个人银行账户余额不足' };
+    f.bankC -= amountC; sec.availC += amountC;
+    _capLedger(st, 'founderBank', '划转', -amountC, '转入证券账户', 'banksec');
+    _capLedger(st, 'founderSec', '划转', amountC, '银行转入', 'banksec');
+  } else if (dir === 'out') {
+    if (sec.availC < amountC) return { ok: false, reason: '可转出的钱不够（未交收款不能转出）' };
+    sec.availC -= amountC; f.bankC += amountC;
+    _capLedger(st, 'founderSec', '划转', -amountC, '转出到银行', 'banksec');
+    _capLedger(st, 'founderBank', '划转', amountC, '证券账户转入', 'banksec');
+  } else return { ok: false, reason: '方向不对' };
+  capEmit('transfer');
+  return { ok: true };
+}
+/* 个人资产负债（稿 §11.1/§11.2）：来源封闭集合可复算 */
+function capFounderNetWorthC(st) {
+  st = st || capState();
+  var f = st.accounts.founder;
+  var secCash = capSecCashC(f.sec);
+  var posVal = capPosValueC(st, 'founder');
+  var groupValC = capGroupValuationC(st);
+  var equityValC = Math.round(groupValC * st.equityStruct.founderPct / 100);
+  return { bankC: f.bankC, secCashC: secCash, posValueC: posVal, equityValueC: equityValC, liabC: 0, netC: f.bankC + secCash + posVal + equityValC };
+}
+/* 集团估值区间（稿 §10.6：一期参考数）：最近利润 × 板块 PE 带；无利润数据时以净现金口径回落并注明 */
+function capGroupValuationC(st) {
+  st = st || capState();
+  var profitC = capDistributableProfitC({});
+  if (profitC > 0) return Math.round(profitC * 15); // 餐饮板块 PE 带中枢（参考数，非交易价）
+  return Math.max(0, capCompanyCashYuan() * 100 + capSecCashC(st.accounts.corp.sec) + capPosValueC(st, 'corp'));
+}
+
+/* ================= 公司行动（稿 §7.2 第 6 步 / §7.4） =================
+ * 现金分红：按持股数入对应账户 availC，创始人按持股期差别化扣税（稿 §11.3）；
+ * 送股/拆股：股数按比例增、单位成本摊薄、总成本不变。行动由财报分红率生成、
+ * 提前在 corpActions 里预告除权日，不当天突袭（稿 §7.2）。 */
+function capScheduleCorpActions(st, day) {
+  Object.keys(st.inst).forEach(function (sym) {
+    var inst = st.inst[sym], p = capPoolOf(sym);
+    if (!p || inst.kind === 'index' || !p.divRate) return;
+    /* 每 180 天一次分红安排：除权日 = 财报发布后，提前 10 个交易日预告 */
+    var cycle = Math.floor((day - (st.seedDay || CAP_PARAMS.startDay)) / 180);
+    if (cycle < 1) return;
+    var exDay = capAddTradingDays(st.seedDay || CAP_PARAMS.startDay, cycle * 120);
+    if (day !== capAddTradingDays(exDay, -10)) return;
+    if (st.corpActions.some(function (a) { return a.sym === sym && a.exDay === exDay; })) return;
+    var lastFin = inst.fin.quarters[inst.fin.quarters.length - 1];
+    if (!lastFin || lastFin.netC <= 0) return;
+    var dpsC = Math.max(1, Math.round((lastFin.netC / Math.max(1, inst.sharesOut || 1)) * p.divRate * 4));
+    st.corpActions.push({ sym: sym, kind: '分红', dpsC: dpsC, exDay: exDay, announcedDay: day, done: false });
+    capNews(st, inst.name + ' 拟每股分红 ' + capMoneyC(dpsC) + '，除息日 ' + (typeof fmtDate === 'function' ? fmtDate(exDay) : ('第' + exDay + '天')), sym);
+  });
+}
+function capExecuteCorpActions(st, day) {
+  st.corpActions.forEach(function (a) {
+    if (a.done || a.exDay !== day) return;
+    a.done = true;
+    if (a.kind === '分红') {
+      ['founder', 'corp'].forEach(function (acct) {
+        var pos = capAcct(st, acct).pos[a.sym];
+        if (!pos || !pos.qty) return;
+        var grossC = a.dpsC * pos.qty;
+        var taxC = 0;
+        if (acct === 'founder') {
+          var firstBuy = pos.lotsBuy && pos.lotsBuy.length ? pos.lotsBuy[0].day : day;
+          taxC = Math.round(grossC * capDividendTaxRate(day - firstBuy, true));
+          st.accounts.founder.divTaxHist.push({ day: day, grossC: grossC, taxC: taxC, kind: '股息', sym: a.sym });
+        }
+        capSec(st, acct).availC += (grossC - taxC);
+        _capLedger(st, acct === 'corp' ? 'corpSec' : 'founderSec', '分红', grossC - taxC, a.sym + ' 现金分红' + (taxC ? '（扣股息税 ' + capMoneyC(taxC) + '）' : ''), 'corpact');
+      });
+      capNews(st, (st.inst[a.sym] ? st.inst[a.sym].name : a.sym) + ' 分红到账，除息参考价相应下调', a.sym);
+    } else if (a.kind === '送股' || a.kind === '拆股') {
+      var ratio = a.ratio || 0;
+      if (ratio > 0) ['founder', 'corp'].forEach(function (acct) {
+        var pos = capAcct(st, acct).pos[a.sym];
+        if (!pos || !pos.qty) return;
+        var add = Math.floor(pos.qty * ratio);
+        pos.qty += add; pos.availQty += add; // 总成本不变，单位成本摊薄（稿 §7.4）
+        if (pos.lotsBuy && pos.lotsBuy.length) pos.lotsBuy[pos.lotsBuy.length - 1].qty += add;
+      });
+    }
+  });
+}
+/* 退市判定（稿 §8.2）：连续 6 季亏损且净资产为负 → ST 已有标记的走整理期；
+ * 一期只做判定与新闻/停牌标记，整理期结算在后续（见文末未做清单中的说明）。 */
+function capCheckDelist(st, day) {
+  Object.keys(st.inst).forEach(function (sym) {
+    var inst = st.inst[sym];
+    if (inst.kind !== 'stock' || inst.status === '退市') return;
+    var qs = inst.fin.quarters.slice(-6);
+    if (qs.length < 6) return;
+    var allLoss = qs.every(function (f) { return f.netC < 0; });
+    var negEquity = qs[qs.length - 1].equityC < 0;
+    if (allLoss && negEquity && inst.status === '上市') {
+      inst.status = '停牌';
+      capNews(st, inst.name + ' 因连续亏损且净资产为负停牌，后续将进入退市整理期', sym);
+    }
+  });
+}
+
+/* ================= 市场状态评估（稿 §8.1） ================= */
+function capIndexReturn(st, sym, days, endDay) {
+  var a = capBar(st, sym, endDay), b = null, d = endDay, n = days;
+  while (n > 0) { d = capPrevTradingDay(d); n--; }
+  b = capBar(st, sym, d);
+  if (!a || !b || !b.c) return 0;
+  return a.c / b.c - 1;
+}
+function capEvalIndustryCycle(st, day) {
+  /* 餐饮周期读全市餐饮消费（citystats 守卫，稿 §8.1）；缺席时按种子因子回落 */
+  var growth = null;
+  try {
+    if (typeof cityMarketDay === 'function') {
+      var now = cityMarketDay(day), before = cityMarketDay(day - 30);
+      if (before > 0) growth = now / before - 1;
+    }
+  } catch (e) {}
+  if (growth == null) growth = capMarketFactor(day) * 4;
+  st.industryCycle = growth > CAP_PARAMS.industryCycle.hot ? '繁荣' : growth < CAP_PARAMS.industryCycle.cold ? '寒冬' : '平稳';
+}
+function capEvalRegime(st, day) {
+  var r = st.regime;
+  r.stayDays++;
+  var ret60 = capIndexReturn(st, '000300.SH', 60, day);
+  var ret20 = capIndexReturn(st, '000300.SH', 20, day);
+  /* 危机复合压力（稿 §8.1：三项至少两项）：20 日回撤 / 银行收紧（bank 域守卫）/ 信用事件（credit 域守卫） */
+  var hits = 0;
+  if (ret20 < -CAP_PARAMS.regime.crisisDrawdown20) hits++;
+  try { var bk = GAME.state.bank; if (bk && bk.bankState) { var tight = 0, tot = 0; Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < -0.2) tight++; }); if (tot && tight / tot > 0.5) hits++; } } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.creditTier === 'function' && GAME.sel.creditTier() >= 2) hits++; } catch (e) {}
+  r.stress = hits;
+  var cur = r.state, next = cur;
+  if (hits >= CAP_PARAMS.regime.crisisNeed) next = '危机';
+  else if (cur === '危机') {
+    if (hits === 0) r.crisisCalmDays++; else r.crisisCalmDays = 0;
+    next = r.crisisCalmDays >= CAP_PARAMS.regime.crisisExitDays ? '熊市' : '危机'; // 危机退出先转熊市（稿 §8.1）
+  } else if (ret60 > CAP_PARAMS.regime.bullRet60) next = '牛市';
+  else if (ret60 < CAP_PARAMS.regime.bearRet60) next = '熊市';
+  else if (cur === '牛市' && ret60 < CAP_PARAMS.regime.bullExitRet60) next = '震荡';
+  else if (cur === '熊市' && ret60 > CAP_PARAMS.regime.bearExitRet60) next = '震荡';
+  else if (cur === '危机') next = '熊市';
+  if (next !== cur && day >= r.minUntil) { // 最短驻留防横跳（稿 §8.1）
+    r.state = next; r.sinceDay = day; r.stayDays = 0;
+    r.minUntil = day + CAP_PARAMS.regime.minStayTradingDays;
+    r.timeline.push({ fromDay: day, state: next });
+    capNews(st, '大盘转入' + next + '，沪深300 近 60 个交易日' + (ret60 >= 0 ? '涨' : '跌') + ' ' + Math.abs(ret60 * 100).toFixed(1) + '%', '000300.SH');
+  }
+}
+function capFxDaily(st, day) {
+  var rng = _capRng(capSeed() + _capHash('fx|' + day));
+  var crisis = st.regime.state === '危机';
+  var amp = crisis ? 0.008 : 0.0022;
+  st.fx.USD = Math.max(500, Math.round(st.fx.USD * (1 + (rng() - 0.5) * 2 * amp)));
+  st.fx.HKD = Math.max(60, Math.round(st.fx.HKD * (1 + (rng() - 0.5) * 2 * amp * 0.4))); // 港元联系汇率，波动小
+  st.fxHist.push({ day: day, HKD: st.fx.HKD, USD: st.fx.USD });
+  if (st.fxHist.length > CAP_PARAMS.fxRing) st.fxHist.splice(0, st.fxHist.length - CAP_PARAMS.fxRing);
+}
+function capCheckAlerts(st, day) {
+  st.alerts = st.alerts.filter(function (al) {
+    if (al.hit) return false;
+    var px = capNowPriceC(st, al.sym);
+    var hit = (al.cond === '涨破' && px >= al.priceC) || (al.cond === '跌破' && px <= al.priceC);
+    if (hit) { al.hit = true; capNews(st, (st.inst[al.sym] ? st.inst[al.sym].name : al.sym) + ' ' + al.cond + ' ' + capPriceC(al.priceC) + ' 元', al.sym); }
+    return !hit;
+  });
+}
+
+/* ================= 日推进（稿 §2.1/§12.4：自订 time 事件，按 day 去重逐日补齐） ================= */
+function capDailyDay(day) {
+  var st = capState();
+  if (!capIsTradingDay(day)) { // 休市日：只挪交收/解冻口径按交易日算，不生成 K 线（稿 §4.5）
+    st._day = day;
+    return st;
+  }
+  /* 顺序：先生成当日日线（读昨日已结算的经营与财报）→ 交收挪桶 → T+1 解冻 →
+   * 公司行动预告/执行 → 财报发布 → 行业周期与状态评估 → 汇率 → 提醒/退市 */
+  CAP_POOL.forEach(function (p) {
+    var b = capBar(st, p.sym, day);
+    var inst = st.inst[p.sym];
+    if (b && inst) { inst.prevCloseC = inst.lastCloseC; inst.lastCloseC = b.c; inst.openC = b.o; inst.highC = b.h; inst.lowC = b.l; inst.volShares = b.v; }
+    if (p.rival) { // 对手股日线实存环形（稿 §14）
+      var ring = st.bars[p.sym] || (st.bars[p.sym] = []);
+      if (b && !ring.some(function (x) { return x.d === day; })) { ring.push(b); if (ring.length > CAP_PARAMS.barsRing) ring.splice(0, ring.length - CAP_PARAMS.barsRing); }
+    }
+  });
+  capSettleLots(st, day);
+  capUnlockShares(st, day);
+  capScheduleCorpActions(st, day);
+  capExecuteCorpActions(st, day);
+  capFinPublishDue(st, day);
+  capEvalIndustryCycle(st, day);
+  capEvalRegime(st, day);
+  capFxDaily(st, day);
+  capCheckAlerts(st, day);
+  capCheckDelist(st, day);
+  /* 限价单当日有效：收盘未成交自动撤销并留痕（稿 §4.5）；市价单不跨日 */
+  st.orders.slice().forEach(function (o) {
+    if (o.day < day) {
+      if (o.side === 'buy') { var rest = (o.frozenEstC || 0) - _capOrderSettledFrozen(o); if (rest > 0) _capUnfreezeCash(st, o.acct, o, rest); }
+      else { var pos = capAcct(st, o.acct).pos[o.sym]; if (pos) pos.availQty += o.frozenQty || 0; }
+      st.orders.splice(st.orders.indexOf(o), 1);
+      _capLedger(st, o.acct === 'corp' ? 'corpSec' : 'founderSec', '解冻', 0, '委托到期自动撤销 ' + o.oid, o.oid);
+    }
+  });
+  st._day = day; st._genDay = day;
+  capEmit('daily');
+  return st;
+}
+function capTick() {
+  var st = capState();
+  var day = capDay();
+  if (st._day == null) st._day = day - 1;
+  var guard = 0;
+  while (st._day < day && guard++ < 370) capDailyDay(st._day + 1);
+  /* 盘中：交易时段内撮合未终结委托（引擎随游戏时间推进，稿 §2.1） */
+  if (capIsMarketOpen(day, capMin())) capProcessOrders();
+}
+/* 存档恢复后调用（SPLICE 的 save.js 恢复行）：清运行时缓存，持仓可卖数按 T+1 口径重对齐 */
+function capRestore() {
+  _capBarCache = {}; _capMktFactor = {};
+  var st = capState();
+  capUnlockShares(st, capDay());
+  return st;
+}
+
+/* ================= 派生读数与写入口注册（稿 §2.1：GAME.sel.cap* / GAME.mut.capital.*） ================= */
+function capAccountSummary(acct) {
+  var st = capState();
+  var a = capAcct(st, acct), sec = a.sec;
+  var posVal = capPosValueC(st, acct);
+  var cost = 0, realized = 0;
+  Object.keys(a.pos).forEach(function (sym) { cost += a.pos[sym].costC || 0; realized += a.pos[sym].realizedC || 0; });
+  var out = {
+    acct: acct, secCashC: capSecCashC(sec), availC: sec.availC, frozenC: sec.frozenC, unsettledC: sec.unsettledC,
+    posValueC: posVal, posCostC: cost, floatPnlC: posVal - cost, realizedC: realized,
+    netAssetC: capSecCashC(sec) + posVal,
+  };
+  if (acct === 'founder') { out.bankC = a.bankC; out.netWorth = capFounderNetWorthC(st); out.netAssetC += a.bankC; }
+  return out;
+}
+function capInstall() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME) return false;
+    if (GAME.sel && !GAME.sel.capSummary) {
+      GAME.sel.capSummary = capAccountSummary;
+      GAME.sel.capState = function () { return capState(); };
+      GAME.sel.capPrice = function (sym) { return capNowPriceC(capState(), sym); };
+      GAME.sel.capBars = function (sym, n) { return capBars(capState(), sym, n || 60, capDay()); };
+      GAME.sel.capRegime = function () { var st = capState(); return { state: st.regime.state, industryCycle: st.industryCycle, stress: st.regime.stress }; };
+      GAME.sel.capFounderNetWorth = function () { return capFounderNetWorthC(capState()); };
+    }
+    if (GAME.mut && !GAME.mut.capital) {
+      GAME.mut.capital = {
+        transfer: function (kind, amountC, opts) { return capTransfer(kind, amountC, opts); },
+        requestChannel: function (kind, amountC, note) { return capRequestChannel(kind, amountC, note); },
+        bankSecTransfer: function (dir, amountC) { return capBankSecTransfer(dir, amountC); },
+        payFounderSalary: function (opts) { return capPayFounderSalary(opts); },
+        placeOrder: function (acct, sym, side, qty, opts) { return capPlaceOrder(acct, sym, side, qty, opts); },
+        cancelOrder: function (oid) { return capCancelOrder(oid); },
+        processOrders: function () { return capProcessOrders(); },
+        settleTrade: function (tid) { return capSettleTrade(tid); },
+        addWatch: function (sym) { var st = capState(); if (st.watch.indexOf(sym) < 0) st.watch.push(sym); capEmit('watch'); return st.watch; },
+        addAlert: function (sym, cond, priceC) { var st = capState(); st.alerts.push({ sym: sym, cond: cond, priceC: Math.round(priceC || 0), hit: false }); capEmit('watch'); return st.alerts; },
+      };
+    }
+    return true;
+  } catch (e) { return false; }
+}
+capInstall();
+try {
+  if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
+    GAME.on('time', function () { try { capTick(); } catch (e) {} });
+    GAME.on('capital', function () {});
+  }
+} catch (e) {}
+
+/* ================= 界面（稿 §15）：资本市场页 =================
+ * 顶部集团/个人账户切换（防下错单）+ 市场状态条 + 页签：市场总览 / 股票市场 /
+ * 基金市场 / 期货市场 / 衍生品市场 / 一级市场 / 银行与资产管理。
+ * 一期开放：总览、股票（A股）、基金（场内 ETF）、银行与资产管理（只读衔接）。
+ * 期货/衍生品/一级市场一期没有可交易合约与发行安排，页面如实写市场现状。
+ * 行情区固定标注「模拟行情」；分钟线标注「盘中走势由当日行情推演」（稿 §15.2）。 */
+var capUiAcct = 'founder';
+var capUiTab = 'overview';
+var capUiSym = '603901.SH';
+var CAP_TABS = [['overview', '市场总览'], ['stocks', '股票市场'], ['funds', '基金市场'], ['futures', '期货市场'], ['derivatives', '衍生品市场'], ['primary', '一级市场'], ['bankassets', '银行与资产管理']];
+function capFmtPct(v) { return (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%'; }
+function capChangeOf(st, sym) {
+  var inst = st.inst[sym]; if (!inst || !inst.prevCloseC) return 0;
+  return inst.lastCloseC / inst.prevCloseC - 1;
+}
+function capKpiRow(cards) {
+  return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
+}
+function capDrawKline(el, sym) {
+  if (!el) return;
+  var st = capState();
+  var bars = capBars(st, sym, 60, capDay());
+  if (typeof echarts === 'undefined' || !echarts || typeof echarts.init !== 'function') {
+    el.innerHTML = '<table class="tbl"><tr><th>日期</th><th>开</th><th>高</th><th>低</th><th>收</th><th>成交量</th></tr>' +
+      bars.slice(-12).reverse().map(function (b) { return '<tr><td>' + (typeof fmtDate === 'function' ? fmtDate(b.d) : b.d) + '</td><td>' + capPriceC(b.o) + '</td><td>' + capPriceC(b.h) + '</td><td>' + capPriceC(b.l) + '</td><td>' + capPriceC(b.c) + '</td><td>' + (b.v || 0).toLocaleString() + '</td></tr>'; }).join('') + '</table>';
+    return;
+  }
+  var chart = echarts.init(el);
+  chart.setOption({
+    animation: false,
+    grid: [{ left: 48, right: 16, top: 18, height: '58%' }, { left: 48, right: 16, top: '76%', height: '16%' }],
+    xAxis: [{ type: 'category', data: bars.map(function (b) { return typeof fmtDateShort === 'function' ? fmtDateShort(b.d) : String(b.d); }), axisLabel: { color: '#8fa3bf' } }, { type: 'category', gridIndex: 1, data: bars.map(function (b) { return b.d; }), axisLabel: { show: false } }],
+    yAxis: [{ scale: true, axisLabel: { color: '#8fa3bf' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } } }, { scale: true, gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false } }],
+    series: [
+      { type: 'candlestick', data: bars.map(function (b) { return [b.o / 100, b.c / 100, b.l / 100, b.h / 100]; }), itemStyle: { color: '#e05252', color0: '#3fa66a', borderColor: '#e05252', borderColor0: '#3fa66a' } },
+      { type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: bars.map(function (b) { return b.v || 0; }), itemStyle: { color: 'rgba(140,160,190,.55)' } },
+    ],
+  });
+}
+function capStockTable(st, kindWanted) {
+  var rows = CAP_POOL.filter(function (p) { return p.kind === kindWanted; }).map(function (p) {
+    var inst = st.inst[p.sym];
+    var chg = capChangeOf(st, p.sym);
+    var pe = '—';
+    var qs = inst.fin.quarters.slice(-4);
+    if (qs.length) { var eps = qs.reduce(function (n, f) { return n + f.netC; }, 0) / Math.max(1, inst.sharesOut || 1); if (eps > 0) pe = (inst.lastCloseC / eps).toFixed(1); }
+    return '<tr data-capsym="' + p.sym + '" style="cursor:pointer"><td>' + capEsc(p.name) + '</td><td>' + p.sym + '</td><td>' + capPriceC(inst.lastCloseC) + '</td>' +
+      '<td style="color:' + (chg >= 0 ? '#e05252' : '#3fa66a') + '">' + capFmtPct(chg) + '</td><td>' + pe + '</td><td>' + capEsc(p.ind) + '</td></tr>';
+  }).join('');
+  return '<table class="tbl"><tr><th>名称</th><th>代码</th><th>最新价</th><th>涨跌幅</th><th>市盈率</th><th>行业</th></tr>' + rows + '</table>';
+}
+function capRenderStockDetail(el, st) {
+  var inst = st.inst[capUiSym]; if (!inst) { el.innerHTML = ''; return; }
+  var pos = capAcct(st, capUiAcct).pos[capUiSym];
+  var book = capOrderBook(st, capUiSym);
+  var fin = inst.fin.quarters[inst.fin.quarters.length - 1];
+  el.innerHTML =
+    '<h4>' + capEsc(inst.name) + ' ' + capUiSym + ' <span style="font-size:11px;color:var(--mut)">模拟行情</span></h4>' +
+    capKpiRow([
+      ['最新价', capPriceC(capNowPriceC(st, capUiSym)) + ' 元', '昨收 ' + capPriceC(inst.prevCloseC) + ' 元'],
+      ['我的持仓', pos ? (pos.qty + ' 股') : '没有持仓', pos ? ('可卖 ' + pos.availQty + ' 股 · 成本 ' + capPriceC(Math.round(pos.costC / Math.max(1, pos.qty))) + ' 元') : ''],
+      ['市值', capMoneyC(inst.lastCloseC * (inst.sharesOut || 0)), '总股本 ' + ((inst.sharesOut || 0) / 100000000).toFixed(2) + ' 亿股'],
+      ['最近一季净利润', fin ? capMoneyC(fin.netC) : '—', fin ? (fin.label + ' · 模拟公司财报') : ''],
+    ]) +
+    '<div id="capKline" style="height:300px;margin:8px 0"></div>' +
+    '<div style="font-size:11px;color:var(--mut)">盘中走势由当日行情推演 · 五档盘口：买 ' + book.bids.map(function (b) { return capPriceC(b.priceC) + '×' + b.qty; }).join(' / ') + '；卖 ' + book.asks.map(function (b) { return capPriceC(b.priceC) + '×' + b.qty; }).join(' / ') + '</div>' +
+    '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;align-items:center">' +
+    '<span style="font-size:12px">当前账户：<b>' + (capUiAcct === 'corp' ? '集团账户' : '创始人个人账户') + '</b></span>' +
+    '<input id="capQty" type="number" value="100" step="100" min="100" style="width:90px">' +
+    '<input id="capLimitPx" type="number" step="0.01" placeholder="限价(元)" style="width:90px">' +
+    '<button class="actBtn" data-capbuy="1">买入</button><button class="actBtn blue" data-capsell="1">卖出</button>' +
+    '<button class="actBtn blue" data-capwatch="1">' + (st.watch.indexOf(capUiSym) >= 0 ? '已在自选' : '加自选') + '</button></div>' +
+    (fin ? '<h4 style="margin-top:12px">' + fin.label + ' 财报（模拟公司财报）</h4><table class="tbl"><tr><th>营收</th><th>净利润</th><th>经营现金流</th><th>总资产</th><th>总负债</th><th>净资产</th></tr><tr><td>' + capMoneyC(fin.revC) + '</td><td>' + capMoneyC(fin.netC) + '</td><td>' + capMoneyC(fin.opCashC) + '</td><td>' + capMoneyC(fin.assetsC) + '</td><td>' + capMoneyC(fin.liabC) + '</td><td>' + capMoneyC(fin.equityC) + '</td></tr></table>' : '');
+  capDrawKline(el.querySelector('#capKline'), capUiSym);
+  var buyB = el.querySelector('[data-capbuy]'), sellB = el.querySelector('[data-capsell]'), watchB = el.querySelector('[data-capwatch]');
+  function doOrder(side) {
+    var qty = parseInt((el.querySelector('#capQty') || {}).value || '0', 10);
+    var lp = parseFloat((el.querySelector('#capLimitPx') || {}).value || '0');
+    var r = capPlaceOrder(capUiAcct, capUiSym, side, qty, lp > 0 ? { type: 'limit', priceC: Math.round(lp * 100) } : { type: 'market' });
+    if (typeof toastMsg === 'function') toastMsg(r.ok ? '委托已提交' : ('下单没成：' + r.reason));
+    if (r.ok) capProcessOrders();
+    capCapitalHome(el.parentNode || el);
+  }
+  if (buyB) buyB.addEventListener('click', function () { doOrder('buy'); });
+  if (sellB) sellB.addEventListener('click', function () { doOrder('sell'); });
+  if (watchB) watchB.addEventListener('click', function () { if (GAME.mut && GAME.mut.capital) GAME.mut.capital.addWatch(capUiSym); capCapitalHome(el.parentNode || el); });
+}
+function capRenderPositions(el, st) {
+  var a = capAcct(st, capUiAcct);
+  var syms = Object.keys(a.pos);
+  var html = '<h4>' + (capUiAcct === 'corp' ? '集团账户' : '创始人个人账户') + '持仓</h4>';
+  if (!syms.length) html += '<div style="font-size:12px;color:var(--mut)">还没有持仓。先在股票市场挑一只看看。</div>';
+  else html += '<table class="tbl"><tr><th>名称</th><th>股数</th><th>可卖</th><th>成本价</th><th>现价</th><th>浮动盈亏</th><th>已实现盈亏</th></tr>' + syms.map(function (sym) {
+    var p = a.pos[sym], px = capNowPriceC(st, sym);
+    var floatC = p.qty * px - p.costC;
+    return '<tr><td>' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + '</td><td>' + p.qty + '</td><td>' + p.availQty + '</td><td>' + capPriceC(Math.round(p.costC / Math.max(1, p.qty))) + '</td><td>' + capPriceC(px) + '</td><td style="color:' + (floatC >= 0 ? '#e05252' : '#3fa66a') + '">' + capMoneyC(floatC) + '</td><td>' + capMoneyC(p.realizedC || 0) + '</td></tr>';
+  }).join('') + '</table>';
+  var recent = st.ledger.slice(-10).reverse();
+  html += '<h4 style="margin-top:12px">最近流水</h4>' + (recent.length ? '<table class="tbl"><tr><th>日期</th><th>事项</th><th>金额</th><th>说明</th></tr>' + recent.map(function (e) { return '<tr><td>' + (typeof fmtDateShort === 'function' ? fmtDateShort(e.day) : e.day) + '</td><td>' + capEsc(e.kind) + '</td><td>' + capMoneyC(e.deltaC) + '</td><td>' + capEsc(e.note) + '</td></tr>'; }).join('') + '</table>' : '<div style="font-size:12px;color:var(--mut)">还没有流水。</div>');
+  el.innerHTML = html;
+}
+/* 银行与资产管理（稿 §12.1）：只读引用 bank 域与既有读口，一行不改 bank 状态；
+ * 现金管理建议只给对照表，建议不执行，办理回银行模块。 */
+function capRenderBankAssets(el, st) {
+  var bankHtml = '<div style="font-size:12px;color:var(--mut)">银行账户、存款与贷款请在财务管理中心的银行与融资里办理，这里只看汇总。</div>';
+  try {
+    if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.bankTotalDeposits === 'function') {
+      bankHtml = capKpiRow([
+        ['公司现金', capMoneyC(capCompanyCashYuan() * 100), '行无疆餐饮管理有限公司'],
+        ['银行存款', capMoneyC((GAME.sel.bankTotalDeposits() || 0) * 100), '财务管理中心 · 银行与融资'],
+        ['银行贷款余额', capMoneyC((typeof GAME.sel.bankLoanBalance === 'function' ? (GAME.sel.bankLoanBalance() || 0) : 0) * 100), '不含公司原有贷款'],
+        ['集团证券账户', capMoneyC(capSecCashC(st.accounts.corp.sec) + capPosValueC(st, 'corp')), '现金与持仓市值'],
+      ]);
+    }
+  } catch (e) {}
+  var idle = Math.max(0, capCompanyCashYuan());
+  el.innerHTML = '<h4>银行与资产管理</h4>' + bankHtml +
+    '<h4 style="margin-top:12px">闲置现金可以放哪儿</h4>' +
+    '<table class="tbl"><tr><th>去处</th><th>眼下情形</th><th>风险</th></tr>' +
+    '<tr><td>银行活期</td><td>公司现金 ' + capMoneyC(idle * 100) + ' 随时可用</td><td>低</td></tr>' +
+    '<tr><td>银行定期 / 通知存款</td><td>到财务管理中心 · 银行与融资查看今日牌价</td><td>低</td></tr>' +
+    '<tr><td>红利ETF（510880.SH）</td><td>最新价 ' + capPriceC(capNowPriceC(st, '510880.SH')) + ' 元 · 模拟行情</td><td>中</td></tr>' +
+    '<tr><td>沪深300ETF（510300.SH）</td><td>最新价 ' + capPriceC(capNowPriceC(st, '510300.SH')) + ' 元 · 模拟行情</td><td>中</td></tr></table>' +
+    '<div style="font-size:12px;color:var(--mut);margin-top:8px">集团证券账户的钱始终是公司的钱，盈亏记在公司账上，不进创始人个人账户。</div>';
+}
+function capCapitalHome(el, B, d) {
+  if (!el) return;
+  var st = capState();
+  var hs = st.inst['000300.SH'];
+  var open = capIsMarketOpen(capDay(), capMin());
+  var head =
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
+    '<button class="actBtn' + (capUiAcct === 'corp' ? '' : ' blue') + '" data-capacct="corp">集团账户</button>' +
+    '<button class="actBtn' + (capUiAcct === 'founder' ? '' : ' blue') + '" data-capacct="founder">创始人个人</button>' +
+    '<span style="font-size:12px;color:var(--mut)">' + (open ? '沪深两市交易中' : '沪深两市已收盘') + ' · 沪深300 ' + (hs ? (hs.lastCloseC / 100).toFixed(2) : '—') + ' 点 · 大盘' + st.regime.state + ' · 餐饮板块' + st.industryCycle + '</span></div>' +
+    '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' +
+    CAP_TABS.map(function (t) { return '<button class="actBtn' + (capUiTab === t[0] ? '' : ' blue') + '" data-captab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+    '<div id="capBody"></div>';
+  el.innerHTML = head;
+  el.querySelectorAll('[data-capacct]').forEach(function (b) { b.addEventListener('click', function () { capUiAcct = b.dataset.capacct; capCapitalHome(el, B, d); }); });
+  el.querySelectorAll('[data-captab]').forEach(function (b) { b.addEventListener('click', function () { capUiTab = b.dataset.captab; capCapitalHome(el, B, d); }); });
+  var body = el.querySelector('#capBody');
+  var sum = capAccountSummary(capUiAcct);
+  if (capUiTab === 'overview') {
+    body.innerHTML = capKpiRow([
+      [capUiAcct === 'corp' ? '集团证券账户资产' : '个人证券账户资产', capMoneyC(sum.netAssetC - (capUiAcct === 'founder' ? sum.bankC || 0 : 0)), '可用 ' + capMoneyC(sum.availC) + ' · 冻结 ' + capMoneyC(sum.frozenC) + ' · 待交收 ' + capMoneyC(sum.unsettledC)],
+      ['持仓市值', capMoneyC(sum.posValueC), '浮动盈亏 ' + capMoneyC(sum.floatPnlC)],
+      capUiAcct === 'founder' ? ['个人银行账户', capMoneyC(sum.bankC || 0), '个人净资产 ' + capMoneyC(sum.netWorth ? sum.netWorth.netC : 0)] : ['公司现金', capMoneyC(capCompanyCashYuan() * 100), '与证券账户之间只能走调拨'],
+      ['大盘', st.regime.state, '沪深300 ' + capFmtPct(capChangeOf(st, '000300.SH')) + ' · 模拟行情'],
+    ]) + '<div class="miniCard glass" id="capPos" style="margin-top:10px"></div>' +
+      '<h4 style="margin-top:12px">市场消息</h4>' + (st.marketNews.length ? st.marketNews.slice(0, 8).map(function (n) { return '<div style="font-size:12px;padding:3px 0">' + (typeof fmtDateShort === 'function' ? fmtDateShort(n.day) : n.day) + ' · ' + capEsc(n.text) + '</div>'; }).join('') : '<div style="font-size:12px;color:var(--mut)">今天还没有新消息。</div>') +
+      (st.watch.length ? '<h4 style="margin-top:12px">自选股</h4>' + st.watch.map(function (sym) { return '<div style="font-size:12px">' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + ' ' + capPriceC(capNowPriceC(st, sym)) + ' 元 ' + capFmtPct(capChangeOf(st, sym)) + '</div>'; }).join('') : '');
+    capRenderPositions(body.querySelector('#capPos'), st);
+  } else if (capUiTab === 'stocks') {
+    body.innerHTML = '<div style="font-size:11px;color:var(--mut);margin-bottom:6px">模拟行情</div>' + capStockTable(st, 'stock') + '<div class="miniCard glass" id="capDetail" style="margin-top:10px"></div>';
+    body.querySelectorAll('[data-capsym]').forEach(function (tr) { tr.addEventListener('click', function () { capUiSym = tr.dataset.capsym; capCapitalHome(el, B, d); }); });
+    capRenderStockDetail(body.querySelector('#capDetail'), st);
+  } else if (capUiTab === 'funds') {
+    body.innerHTML = '<div style="font-size:11px;color:var(--mut);margin-bottom:6px">模拟行情 · 场内基金按股票时段交易</div>' + capStockTable(st, 'etf') + '<div class="miniCard glass" id="capDetail" style="margin-top:10px"></div>';
+    body.querySelectorAll('[data-capsym]').forEach(function (tr) { tr.addEventListener('click', function () { capUiSym = tr.dataset.capsym; capCapitalHome(el, B, d); }); });
+    capRenderStockDetail(body.querySelector('#capDetail'), st);
+  } else if (capUiTab === 'futures') {
+    body.innerHTML = '<h4>期货市场</h4><div style="font-size:12px;color:var(--mut)">交易所尚未向公司与创始人个人开放股指及商品期货合约，暂无可交易合约。食材价格起伏，仍由采购合同与银行的产品来安排。</div>';
+  } else if (capUiTab === 'derivatives') {
+    body.innerHTML = '<h4>衍生品市场</h4><div style="font-size:12px;color:var(--mut)">沪深300ETF 期权尚未对公司与个人开放交易权限，暂无可交易合约。</div>';
+  } else if (capUiTab === 'primary') {
+    body.innerHTML = '<h4>一级市场</h4><div style="font-size:12px;color:var(--mut)">近期没有新股发行安排。行无疆餐饮管理有限公司尚未上市，公司股份不在市场上交易。</div>';
+  } else if (capUiTab === 'bankassets') {
+    capRenderBankAssets(body, st);
+  }
+}
+CAP_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫只认它（同 DELIV_READY 教训）

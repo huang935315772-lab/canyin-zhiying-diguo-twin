@@ -59,6 +59,28 @@ const GAME = (function () {
     /* 配送域：sandbox/delivery.js 懒种子（orders/riders/providers/zones/ledger/stats）；
      * 存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②b。 */
     delivery: null,
+    /* 企业信用域：sandbox/credit/credit.js 懒种子（ledger/loanNotes/taxGrade/public/
+     * inquiries/repairs/tier）；存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②c。 */
+    credit: null,
+    /* 银行域：sandbox/bank/bank.js 懒种子（存款/银行贷款/LPR/基本户）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②d。 */
+    bank: null,
+    /* 竞争域：sandbox/competition/rivals.js 懒种子（brands/stores/pressure/log）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②e。 */
+    rivals: null,
+    /* 顾客口碑域：sandbox/customer/customers.js 懒种子（mix/rep/complaints/members）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②f。 */
+    customers: null,
+    /* 菜品域：sandbox/dish/dishes.js 懒种子（library/menu/team/stock/ledger）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②g。 */
+    dishes: null,
+    /* 资本市场域：sandbox/capital/capital.js 懒种子（双账户/持仓/订单/流水/股权）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②h。 */
+    capital: null,
+    /* 估值域：sandbox/finance/accounting.js 懒种子（finHistory/adjustments/paramSets/
+     * reports/compTx/openingBS）；存档整体克隆 GAME.state 时自动进 twin_save_v1，
+     * 恢复见 save.js ②i。 */
+    valuation: null,
   };
 
   function bump() { version++; }

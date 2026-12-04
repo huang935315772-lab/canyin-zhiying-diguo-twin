@@ -280,6 +280,7 @@ function cityDistrictStats(day) {
 
 /* 4. 竞争动态：竞品榜（BIZ.rivals）+ 今日竞品事件（游戏事件流）+ 我们口碑 */
 function cityRivals() {
+  if (typeof rivalState === 'function') rivalState();
   var list = [];
   try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.rivals)) list = BIZ.rivals; } catch (e) {}
   var rivals = list.map(function (r) {

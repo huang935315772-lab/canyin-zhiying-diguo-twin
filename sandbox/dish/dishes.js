@@ -1,0 +1,1115 @@
+/* ================= 菜品研发系统 · 研发组与新菜管线（sandbox/dish/dishes.js） =================
+ * 依据：sandbox/DISH-DESIGN.md（v1.3 第二主线），本文件实现设计稿「第一期（最小可玩）」
+ * 范围 + 一期闭环；二期内容（爆款拉客流全量、被模仿、跟学、新品上市推广活动、
+ * 门店反馈选题来源）只留守卫接口，不产生效果（见文末 DISH 二期清单）。
+ *
+ * 落位（稿 §1，选择题 1 按推荐值）：不新增总部中心。菜品研发组挂在运营管理
+ * 中心（ops）名下：组长从 ops 的店长教练 / 区域经理里选能力最高者，组员从
+ * ops 抽 3–4 人；跨中心借调 qa 实验室检验员 1 人（食安评审）、str 数据分析
+ * 师 1 人（选题数据）、scm 采购专员 1 人（新食材询价与首批采购）。
+ * 研发组名单只存在 dishes 域里（team[] 存 EMP 的 id 引用），不动 DEPT_POS
+ * 编制、不动员工总数；借调的 workload +15 只在 dishes 域内记账
+ * （st.borrowLog），不直接改 EMP 对象——写回 life.js 的口径写在 DISH-SPLICE.md。
+ *
+ * 数据（稿 §2.1 契约）：唯一来源 GAME.state.dishes，懒种子照 delivery.js 的
+ * delivState() 写法；种子 = BIZ.menuTop 现有 5 道菜迁入（销量 / 售价用原值，
+ * 不改原数），配方只引用现有 10 种食材（BIZ.inv / GAME.state.inventory.items）。
+ * 存档由 save.js 整仓序列化自动带上（格式仍为 1），恢复见 DISH-SPLICE.md。
+ *
+ * 写操作走 GAME.mut.dishes.*（本文件末尾注册，委托到 dish* 函数）；
+ * 派生走 GAME.sel.dish*；现金进出只走 GAME.mut.money.spend / earn 并在
+ * st.ledger 留痕。跨模块（proj.js / SIM / 库存行 / EMP / citystats）全部
+ * typeof 守卫：缺谁都能降级跑，不白屏。
+ *
+ * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 DISH_READY
+ * （同 DELIV_READY 教训），本文件全部执行完才置 true。
+ * 参数区位置：本文件头注释之后即参数区（DISH_* 常量），可调数值集中于此。
+ */
+var DISH_READY = false;
+
+/* ================= 参数区（数值集中放这里，每项注设计稿出处） ================= */
+/* 菜单位与品类（稿 §4，选择题 2 按推荐值） */
+var DISH_MENU_SLOTS = 12;            // §4：全网在售上限 12 道（含种子 5 道，最多再上 7 道）
+var DISH_CAT_MAX = 4;                // §4：同品类在售 ≤ 4 道
+var DISH_CATS = ['招牌', '主食', '热菜', '小吃', '饮品', '甜品']; // §2.1 菜品 cat 枚举
+/* 研发周期与预算（稿 §3② / §7） */
+var DISH_CYCLE_MIN = 6;              // §7：研发周期 6–12 天
+var DISH_CYCLE_MAX = 12;
+var DISH_BUDGET_MIN = 18000;         // §7：预算 ¥18,000–¥45,000
+var DISH_BUDGET_MAX = 45000;
+var DISH_BUDGET_BASE = 24000;        // 难度 1 基准预算，难度每 +1 加 DISH_BUDGET_PER_DIFF
+var DISH_BUDGET_PER_DIFF = 7000;     // 难度 3 → ¥38,000，仍在区间内
+var DISH_BUDGET_TIERS = {            // §3② 预算档：省 / 标准 / 充足
+  frugal:   { label: '省着花', budgetMult: 0.75, qualityMod: -4, cycleMod: 1 },
+  standard: { label: '按标准', budgetMult: 1.0,  qualityMod: 0,  cycleMod: 0 },
+  ample:    { label: '给足预算', budgetMult: 1.3, qualityMod: 4, cycleMod: -2 }, // §7：充足档 +30% 预算、周期 −2 天、品质 +4
+};
+/* 成品品质公式（稿 §3②，写死可对账）：
+ * quality = 42 + 组长ability×0.35 + 组员平均ability×0.15 + 选题加成(0–8)
+ *           + 预算档修正(−4/0/+4) − 赶工惩罚(0–10)，钳制 25–96 */
+var DISH_Q_BASE = 42;
+var DISH_Q_LEADER_COEF = 0.35;
+var DISH_Q_MEMBER_COEF = 0.15;
+var DISH_Q_CLAMP_LO = 25, DISH_Q_CLAMP_HI = 96;
+var DISH_Q_PASS = 55;                // §3②：quality ≥ 55 且食安通过 → 进试卖
+var DISH_Q_UNSTABLE = 40;            // §3②：40–54 口味不稳（可带病试卖或回炉）；< 40 研发失败
+var DISH_TOPIC_BONUS_HEAT = 5;       // §3①：选题加成 0–8，其中热度顺风 +5
+var DISH_TOPIC_BONUS_COST = 3;       // §3①：成本窗口 +3（两项命中正好封顶 8）
+var DISH_RUSH_PENALTY_PER_DAY = 3;   // §3②：赶工惩罚——每提前 1 天 −3（上限 10）
+var DISH_RUSH_PENALTY_MAX = 10;
+/* 回炉再研（稿 §3② / §7） */
+var DISH_REWORK_DAYS = 3;            // +3 天
+var DISH_REWORK_COST_MIN = 6000, DISH_REWORK_COST_MAX = 10000; // ¥6,000–¥10,000（按难度取）
+var DISH_REWORK_Q_MIN = 4, DISH_REWORK_Q_MAX = 7;              // 品质 +4–7
+var DISH_REWORK_MAX = 2;             // 最多回炉 2 次
+/* 食安评审（稿 §3②）：高风险食材门槛更高；评审员能力低时问题菜可能混过去 */
+var DISH_QA_HIGH_RISK_INV = ['冻品虾仁', '青菜（时令）']; // 易腐食材（按库存行名匹配）
+var DISH_QA_BASE_NEED = 52;          // 评审严格度基准：评审员 ability 达到此值才查得出一般问题
+var DISH_QA_RISK_NEED = 12;          // 每味高风险食材额外需要的评审能力
+var DISH_QA_RECTIFY_DAYS = 2;        // 否决后整改重审 +2 天
+/* 试卖（稿 §3③ / §7） */
+var DISH_TRIAL_STORES_MAX = 3;       // 选 1–3 家店
+var DISH_TRIAL_DAYS_MIN = 3, DISH_TRIAL_DAYS_MAX = 5; // 3–5 天
+var DISH_TRIAL_PASS_SOLD_RATIO = 0.6;  // 判定线：日均销量 ≥ 同店在售菜平均销量的 60%
+var DISH_TRIAL_PASS_RATING = 4.0;      // 判定线：评分 ≥ 4.0
+var DISH_TRIAL_EXTEND_DAYS = 2;        // 只达一项时可降价再试 2 天
+/* 定价（稿 §3④） */
+var DISH_PRICE_ELASTICITY = -1.2;    // 价格弹性 −1.2，销量权重钳制 0.6–1.5
+var DISH_PRICE_EF_LO = 0.6, DISH_PRICE_EF_HI = 1.5;
+var DISH_COSTRATE_BAND_LO = 0.30, DISH_COSTRATE_BAND_HI = 0.42; // 建议毛利带：食材成本率 30%–42%
+var DISH_COSTRATE_THIN = 0.50;       // costRate > 50% 菜单卡标红「毛利过薄」
+var DISH_PRICE_CHANGES_FREE = 2;     // 7 天内改价 ≤ 2 次免费
+var DISH_PRICE_CHANGE_WINDOW = 7;
+var DISH_PRICE_CHANGE_PENALTY = 0.1; // 超出后每次改价评分 −0.1
+/* 生命周期（稿 §4） */
+var DISH_NEW_DAYS = 7;               // 新品期 7 天
+var DISH_NEW_BOOST = 1.15;           // 新品销量权重 ×1.15（新鲜感；客流拉动二期，见 DISH_PHASE2_TRAFFIC）
+var DISH_HOT_SOLD_MULT = 1.8;        // 爆款：全网日销量 ≥ 在售菜日均 1.8 倍
+var DISH_HOT_RATING = 4.5;           // 爆款：评分 ≥ 4.5
+var DISH_HOT_STREAK = 3;             // 爆款：连续 3 天
+var DISH_HOT_BOOST = 1.3;            // 爆款在销量归属里的权重（客流拉动二期）
+var DISH_DECLINE_RATIO = 0.55;       // 衰退：日销量连续 5 天 < 上架初期均值的 55%
+var DISH_DECLINE_STREAK = 5;
+var DISH_DECAY_PER_DAY = 0.03;       // 衰退后销量权重每日 −3%
+var DISH_DECAY_FLOOR = 0.40;         // 衰退权重下限 −40%
+var DISH_IMITATED_DECLINE_DAYS = 10; // §4/§6：被模仿满 10 天转衰退（imitatedDay 由二期竞争侧写）
+/* 爆款客流拉动（稿 §7，二期全量生效；一期只记录爆款不拉客流——稿 §10 一期范围） */
+var DISH_PHASE2_TRAFFIC = false;     // 二期开关：拼接方启用菜单系数全量时置 true
+var DISH_HOT_TRAFFIC_MAX = 0.12;     // 爆款拉动总上限 +12%
+var DISH_HOT_TRAFFIC_EACH = 0.01;    // 最强一道之外每道爆款 +1%
+var DISH_MENU_F_LO = 0.92, DISH_MENU_F_HI = 1.12; // §8：菜单系数钳制 0.92–1.12
+/* 缺货链（稿 §5） */
+var DISH_LIMIT_DAYS_LEFT = 1;        // 主料库存可用天数跌破 1 天 → 限量
+var DISH_SOLDOUT_LOSS_LO = 0.02, DISH_SOLDOUT_LOSS_HI = 0.05; // 售罄当日需求损失 −2%–−5%（按售罄菜销量占比缩放）
+var DISH_URGENT_MARKUP = 1.2;        // 加急采购价格 +20%
+/* 食材成本（稿 §7）：4 种有行情的读 CITY_PRICE_SERIES 当日价（经 cityPrices 守卫），
+ * 其余 6 种用标准成本常量（内部核算，不对外显示为行情价） */
+var DISH_MARKET_MAP = { '五花肉（冷鲜）': '五花肉', '鸡蛋': '鸡蛋', '食用油（大豆）': '大豆油', '面粉（高筋）': '高筋面粉' }; // 库存行名 → 行情序列名
+var DISH_MARKET_BASE = { '五花肉': 17.5, '鸡蛋': 5.05, '大豆油': 9.7, '高筋面粉': 3.4 }; // citystats 未加载时的兜底基数（与 CITY_PRICE_SERIES base 同数）
+var DISH_STD_COST = { '大米（东北）': 3.2, '青菜（时令）': 4.5, '辣椒（干）': 18, '花椒': 32, '鸡精/调味包': 1.1, '冻品虾仁': 26 }; // 元/库存单位，稿 §7 表
+/* 借调记账（稿 §1 代价②③） */
+var DISH_BORROW_WORKLOAD = 15;       // 抽调期间 workload +15（只在 dishes 域记账，不改 EMP）
+var DISH_TEAM_MEMBER_N = 4;          // 组员从 ops 抽 3–4 人（取 4）
+/* 跟学折扣（稿 §6/§7，二期启用；一期 followRival 只守卫返回 null） */
+var DISH_FOLLOW_BUDGET_MULT = 0.70, DISH_FOLLOW_CYCLE_MULT = 0.60, DISH_FOLLOW_Q_CAP = -8;
+/* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
+var DISH_SEED_RECIPES = {
+  '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25 }, { inv: '青菜（时令）', qty: 0.3 }, { inv: '辣椒（干）', qty: 0.03 }, { inv: '花椒', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 }] },
+  '现炒回锅肉饭': { cat: '主食', quality: 78, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.3 }, { inv: '大米（东北）', qty: 0.35 }, { inv: '青菜（时令）', qty: 0.15 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '食用油（大豆）', qty: 0.05 }] },
+  '手工米线（酸辣）': { cat: '主食', quality: 80, recipe: [{ inv: '面粉（高筋）', qty: 0.3 }, { inv: '鸡蛋', qty: 1 }, { inv: '青菜（时令）', qty: 0.1 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 }] },
+  '炭火烤鱼（小份）': { cat: '热菜', quality: 85, recipe: [{ inv: '辣椒（干）', qty: 0.05 }, { inv: '花椒', qty: 0.03 }, { inv: '食用油（大豆）', qty: 0.1 }, { inv: '青菜（时令）', qty: 0.2 }, { inv: '鸡精/调味包', qty: 1 }] },
+  '时令小炒拼盘': { cat: '热菜', quality: 72, recipe: [{ inv: '青菜（时令）', qty: 0.4 }, { inv: '鸡蛋', qty: 2 }, { inv: '五花肉（冷鲜）', qty: 0.15 }, { inv: '食用油（大豆）', qty: 0.05 }] },
+};
+var DISH_STAGE_LABEL = { '研发中': '在研', '试卖中': '试卖中', '新品': '刚上架', '爆款': '卖爆了', '稳定': '在售', '衰退': '卖不动了', '已下架': '已下架' }; // §9：界面只写店里的话
+
+/* ---- 小工具（与 delivery.js 同风格） ---- */
+function _dishClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _dishHash(s) { s = String(s == null ? '' : s); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function _dishRound2(v) { return Math.round(v * 100) / 100; }
+function dishNowDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _dishFeed(text) {
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') { SIM.say('运营管理中心', '菜品研发组', text, '经营'); return; } } catch (e) {}
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.log === 'function') SIM.log('菜品研发', text); } catch (e) {}
+}
+function _dishSpend(amount, why) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') return GAME.mut.money.spend(amount, why); } catch (e) {}
+  return false;
+}
+function _dishLedger(st, entry) {
+  entry.day = dishNowDay();
+  st.ledger.push(entry);
+  if (st.ledger.length > 400) st.ledger.splice(0, st.ledger.length - 400);
+}
+
+/* ================= 状态：GAME.state.dishes 唯一来源，懒种子（稿 §2） ================= */
+function dishState() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null; } catch (e) { st = null; }
+  if (!st) {
+    st = {
+      library: [], menu: [], team: [], trials: {}, rivalHits: [], stockUse: {},
+      seq: 0, _day: dishNowDay(),
+      /* 以下为实现字段（契约外，稿 §2.1 结构之上补齐一期闭环所需） */
+      menuVer: 0,            // §8：菜单版本号，menu 每次变更 +1，进 SIM 客流缓存键
+      stock: {},             // §5：数值影子库存 {食材名: {qty, unit, dailyBase}}
+      ledger: [],            // 本域现金留痕（研发/回炉/加急采购，金额与 GAME.mut.money 对应）
+      borrowLog: [],         // §1：借调记账 {empId, role, workload:15, sinceDay}（不改 EMP 本体）
+      topicsSeen: {},        // 选题日 str 数据支持占用记账 {empId: day}
+      _foodDelta: {},        // §8：storeId -> 待并账的配方成本差额（整数分，正=多花，负=省下）
+      _soldout: {},          // 当日售罄标记 {dishId: true}（每日重算）
+      log: [],               // 域内大事记（上架/爆款/售罄/失败，界面动态读）
+    };
+    try { GAME.state.dishes = st; } catch (e) {}
+    dishSeed(st);
+  }
+  /* 旧档 / 半成品域补齐缺失字段（save.js 恢复后 dishRestore 也走这里） */
+  if (!Array.isArray(st.library)) st.library = [];
+  if (!Array.isArray(st.menu)) st.menu = [];
+  if (!Array.isArray(st.team)) st.team = [];
+  if (!st.trials) st.trials = {};
+  if (!Array.isArray(st.rivalHits)) st.rivalHits = [];
+  if (!st.stockUse) st.stockUse = {};
+  if (!st.stock) st.stock = {};
+  if (!Array.isArray(st.ledger)) st.ledger = [];
+  if (!Array.isArray(st.borrowLog)) st.borrowLog = [];
+  if (!st.topicsSeen) st.topicsSeen = {};
+  if (!st._foodDelta) st._foodDelta = {};
+  if (!st._soldout) st._soldout = {};
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st.seq !== 'number') st.seq = st.library.length;
+  if (typeof st.menuVer !== 'number') st.menuVer = 0;
+  if (!Object.keys(st.stock).length) dishShadowInit(st);
+  if (!st.library.length) dishSeedLibrary(st);
+  if (!st.team.length) dishSeedTeam(st);
+  return st;
+}
+/* 种子一：BIZ.menuTop 5 道迁入菜品库（稿 §2.1：销量/售价用原值，stage 直接给「稳定」） */
+function dishSeedLibrary(st) {
+  var menuTop = null;
+  try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.menuTop)) menuTop = BIZ.menuTop; } catch (e) {}
+  if (!menuTop) menuTop = [['招牌麻辣烫（大份）', 1280, '¥32'], ['现炒回锅肉饭', 964, '¥28'], ['手工米线（酸辣）', 857, '¥24'], ['炭火烤鱼（小份）', 743, '¥68'], ['时令小炒拼盘', 512, '¥36']]; // BIZ 未就绪时的同值兜底（与 suite.js 原值一致）
+  var day = dishNowDay();
+  menuTop.forEach(function (m) {
+    var seed = DISH_SEED_RECIPES[m[0]] || { cat: '热菜', quality: 70, recipe: [] };
+    st.seq++;
+    var d = {
+      id: 'dish' + st.seq, name: m[0], cat: seed.cat,
+      price: parseFloat(String(m[2]).replace(/[¥,]/g, '')) || 0,
+      recipe: JSON.parse(JSON.stringify(seed.recipe)), costRate: 0,
+      stage: '稳定', quality: seed.quality,
+      rating: 0, ratingCnt: 0,
+      soldTotal: m[1] || 0, soldToday: m[1] || 0,
+      onDay: day - 30, hotDay: null,
+      projectId: null, source: '自研', imitatedDay: null, limited: false,
+      /* 初期均值基线 = 迁移时的原销量（定案 2026-12-04）：种子菜 onDay 在 30 天前、
+       * 不再走「上架初期 7 天」采样窗口；不给基线则 earlyAvg 恒为 0，
+       * 低销量衰退通道对种子菜永不触发。原销量即迁移前的日销量水平，作基线恰当。 */
+      hist: [], priceChanges: [], rd: null, _hotStreak: 0, _lowStreak: 0, _decayDays: 0, _earlySum: m[1] || 0, _earlyCnt: m[1] ? 1 : 0,
+    };
+    d.costRate = dishCostRate(d, day);
+    st.library.push(d);
+    if (st.menu.indexOf(d.id) < 0 && st.menu.length < DISH_MENU_SLOTS) st.menu.push(d.id);
+  });
+  return st;
+}
+/* 种子二：研发组落位（稿 §1）——从现有 EMP 按岗位+能力挑人，只存 id 引用 */
+function _dishEmps() {
+  var list = null;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.employees) list = GAME.state.employees.list; } catch (e) {}
+  if (!list) { try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) list = EMP; } catch (e) {} }
+  return list || [];
+}
+function _dishEmpById(id) {
+  var list = _dishEmps();
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+  return null;
+}
+function _dishPickEmp(deptId, slots) {
+  var list = _dishEmps(), best = null;
+  list.forEach(function (e) {
+    if (!e || e.dept !== deptId) return;
+    if (slots && slots.length && slots.indexOf(e.slot || e.pos) < 0) return;
+    if (!best || (e.ability || 0) > (best.ability || 0)) best = e;
+  });
+  return best;
+}
+function dishSeedTeam(st) {
+  var day = dishNowDay(), team = [], used = {};
+  function add(emp, role) {
+    if (!emp || used[emp.id]) return;
+    used[emp.id] = true;
+    team.push({ empId: emp.id, role: role, sinceDay: day });
+    st.borrowLog.push({ empId: emp.id, role: role, workload: DISH_BORROW_WORKLOAD, sinceDay: day }); // §1：借调代价在本域记账
+  }
+  add(_dishPickEmp('ops', ['店长教练', '区域经理']), '组长');                       // §1：组长由 ops 店长教练/区域经理里能力最高者担任
+  var ops = _dishEmps().filter(function (e) { return e && e.dept === 'ops' && !used[e.id]; })
+    .sort(function (a, b) { return (b.ability || 0) - (a.ability || 0); });
+  for (var i = 0; i < ops.length && team.filter(function (t) { return t.role === '组员'; }).length < DISH_TEAM_MEMBER_N; i++) add(ops[i], '组员'); // 组员从 ops 抽 3–4 人
+  add(_dishPickEmp('qa', ['实验室检验员']), '食安评审');                            // §1：qa 借调 1 人
+  add(_dishPickEmp('str', ['数据分析师', '商业分析师']), '数据支持');               // §1：str 借调 1 人
+  add(_dishPickEmp('scm', ['采购专员']), '采购支持');                               // §1：scm 借调 1 人
+  st.team = team;
+  return team;
+}
+function dishSeed(st) { dishShadowInit(st); dishSeedLibrary(st); dishSeedTeam(st); return st; }
+/* 存档恢复后调用（save.js restore 行见 SPLICE）：只补齐与重建影子库存，不凭空造数据 */
+function dishRestore() {
+  var st = dishState();
+  if (!Object.keys(st.stock).length) dishShadowInit(st);
+  return st;
+}
+
+/* ================= 库存影子账（稿 §5） =================
+ * 库存行是字符串展示值（「1,240 斤」）：dishes 域解析出数值影子库存维护增减，
+ * 展示层仍读原字段；本模块不直接改库存行（写回口径见 SPLICE）。 */
+function _dishParseQtyStr(s) {
+  var m = String(s == null ? '' : s).replace(/,/g, '').match(/([\d.]+)\s*(.*)$/);
+  return m ? { qty: parseFloat(m[1]) || 0, unit: m[2] || '' } : { qty: 0, unit: '' };
+}
+function dishInvRows() {
+  var rows = null;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.inventory) rows = GAME.state.inventory.items; } catch (e) {}
+  if (!rows) { try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.inv)) rows = BIZ.inv; } catch (e) {} }
+  return rows || [];
+}
+function dishShadowInit(st) {
+  st.stock = {};
+  dishInvRows().forEach(function (r) {
+    var q = _dishParseQtyStr(r[1]), d = _dishParseQtyStr(r[2]);
+    st.stock[r[0]] = { qty: q.qty, unit: q.unit || d.unit, dailyBase: d.qty };
+  });
+  return st.stock;
+}
+/* 影子库存增量入口（DISH-SPLICE.md ②I 方案②，域内实现）：既有补货动作到货后
+ * 调本函数把到货量加进影子库存，避免用 dishShadowInit 全量重播抹平当日已消耗。
+ * 守卫：qty 须为正数；该食材尚无影子库存条目时先按现行库存行重播一次再加
+ * （重播只发生在条目缺失时，不动已有条目的当日消耗）。返回加后的库存量，
+ * 食材名为空 / qty 非法时返回 null。拼接方（补货动作侧）只需在到货后调用
+ * dishStockAdd(食材名, 到货量)，接口形状即此签名，不需要改本域其他函数。 */
+function dishStockAdd(invName, qty) {
+  if (!invName || !(qty > 0) || !isFinite(qty)) return null;
+  var st = dishState();
+  if (!st.stock[invName]) dishShadowInit(st);
+  var s = st.stock[invName];
+  if (!s) return null;
+  s.qty = _dishRound2((s.qty + qty) * 100) / 100;
+  return s.qty;
+}
+/* 某食材当日单价：有行情的读 cityPrices（守卫），其余读标准成本常量（稿 §7） */
+function dishInvUnitPrice(invName, day) {
+  var seriesName = DISH_MARKET_MAP[invName];
+  if (seriesName) {
+    try {
+      if (typeof cityPrices === 'function') {
+        var rows = cityPrices(day == null ? dishNowDay() : day) || [];
+        for (var i = 0; i < rows.length; i++) if (rows[i].name === seriesName) return rows[i].price;
+      }
+    } catch (e) {}
+    return DISH_MARKET_BASE[seriesName] || 0;
+  }
+  return DISH_STD_COST[invName] || 0;
+}
+/* 单份食材成本（元）与成本率（稿 §3④ / §7） */
+function dishUnitCost(dish, day) {
+  if (!dish || !dish.recipe) return 0;
+  var sum = 0;
+  dish.recipe.forEach(function (r) { sum += (r.qty || 0) * dishInvUnitPrice(r.inv, day); });
+  return _dishRound2(sum);
+}
+function dishCostRate(dish, day) {
+  if (!dish || !(dish.price > 0)) return 0;
+  return _dishRound2(dishUnitCost(dish, day) / dish.price * 100) / 100;
+}
+/* 一道菜还能卖多少份（按影子库存最紧的那味料算） */
+function dishServingsLeft(st, dish) {
+  var left = Infinity;
+  (dish.recipe || []).forEach(function (r) {
+    if (!(r.qty > 0)) return;
+    var s = st.stock[r.inv];
+    var q = s ? s.qty : 0;
+    left = Math.min(left, Math.floor(q / r.qty));
+  });
+  return left === Infinity ? 999999 : Math.max(0, left);
+}
+/* 某食材被在售菜占用情况（供应链页「在售菜占用」列读这里，稿 §9） */
+function dishStockUseOf(st, invName) {
+  var dishes = [];
+  st.library.forEach(function (d) {
+    if (st.menu.indexOf(d.id) < 0) return;
+    (d.recipe || []).forEach(function (r) { if (r.inv === invName && r.qty > 0) dishes.push({ dishId: d.id, name: d.name, perDay: Math.round(r.qty * (d.soldToday || 0)) }); });
+  });
+  var s = st.stock[invName];
+  var perDay = dishes.reduce(function (n, x) { return n + x.perDay; }, 0) + (s ? s.dailyBase || 0 : 0);
+  return { dishes: dishes, daysLeft: (s && perDay > 0) ? _dishRound2(s.qty / perDay * 10) / 10 : null };
+}
+
+/* ================= 选题（稿 §3①，一期：品类热度 + 自由立项） ================= */
+function dishBuildTopics() {
+  var st = dishState(), day = dishNowDay(), topics = [];
+  /* 来源 1：品类热度——城市总览今日单量靠前的业态（守卫读 GAME.sel.cityCategoryHeat） */
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.cityCategoryHeat === 'function') {
+      var heat = GAME.sel.cityCategoryHeat() || [];
+      heat.slice(0, 3).forEach(function (h, i) {
+        topics.push({ id: 'heat' + day + '_' + i, kind: 'heat', label: (h.kind || h.name || '热门品类') + ' 这阵子卖得火', cat: _dishCatForKind(h.kind || h.name), mainInv: null, marks: ['热度顺风'], bonus: DISH_TOPIC_BONUS_HEAT, from: '品类热度' });
+      });
+    }
+  } catch (e) {}
+  /* 来源 3 的判定（成本窗口）在立项时按主料当日行情算（见 dishTopicBonus），不单独刷题；
+   * 来源 2 门店反馈、来源 4 对手爆款为二期（稿 §10），rivalHits 只留接口。 */
+  return topics;
+}
+function _dishCatForKind(kind) {
+  if (!kind) return '热菜';
+  if (/粉|面|米线/.test(kind)) return '主食';
+  if (/茶饮|饮/.test(kind)) return '饮品';
+  if (/烘焙|甜/.test(kind)) return '甜品';
+  if (/烧烤/.test(kind)) return '热菜';
+  return '热菜';
+}
+/* 选题加成（0–8，稿 §3①）：热度顺风 +5；主料处于行情低位（低于基数 3%）→ 成本窗口 +3 */
+function dishTopicBonus(opts, day) {
+  var bonus = 0;
+  if (opts.topic && opts.topic.marks && opts.topic.marks.indexOf('热度顺风') >= 0) bonus += DISH_TOPIC_BONUS_HEAT;
+  if (opts.mainInv && DISH_MARKET_MAP[opts.mainInv]) {
+    var p = dishInvUnitPrice(opts.mainInv, day), base = DISH_MARKET_BASE[DISH_MARKET_MAP[opts.mainInv]] || 0;
+    if (base > 0 && p < base * 0.97) bonus += DISH_TOPIC_BONUS_COST;
+  }
+  return Math.min(8, bonus);
+}
+
+/* ================= 研发管线（稿 §3②，项目制） ================= */
+function dishById(id) {
+  var st = dishState();
+  for (var i = 0; i < st.library.length; i++) if (st.library[i].id === id) return st.library[i];
+  return null;
+}
+function _dishTeamEmp(st, role) {
+  var m = st.team.filter(function (t) { return t.role === role; })[0];
+  return m ? _dishEmpById(m.empId) : null;
+}
+function _dishMemberAbilityAvg(st) {
+  var ms = st.team.filter(function (t) { return t.role === '组员'; });
+  if (!ms.length) return 60;
+  var sum = 0, n = 0;
+  ms.forEach(function (t) { var e = _dishEmpById(t.empId); if (e) { sum += e.ability || 0; n++; } });
+  return n ? sum / n : 60;
+}
+/* 品质公式（稿 §3② 写死口径，纯函数可对账） */
+function dishQualityFormula(leaderAbility, memberAvg, topicBonus, tierKey, rushDays) {
+  var tier = DISH_BUDGET_TIERS[tierKey] || DISH_BUDGET_TIERS.standard;
+  var rush = Math.min(DISH_RUSH_PENALTY_MAX, Math.max(0, rushDays || 0) * DISH_RUSH_PENALTY_PER_DAY);
+  var q = DISH_Q_BASE + (leaderAbility || 0) * DISH_Q_LEADER_COEF + (memberAvg || 0) * DISH_Q_MEMBER_COEF
+    + _dishClamp(topicBonus || 0, 0, 8) + tier.qualityMod - rush;
+  return Math.round(_dishClamp(q, DISH_Q_CLAMP_LO, DISH_Q_CLAMP_HI));
+}
+/* 项目制衔接（稿 §3②）：proj.js 暴露的是全局 XPROJ2 / mkTasks / PROJ_TEMPLATES。
+ * 一期所需的「菜品研发」类型与模板必须改 proj.js 注册——改法写在 DISH-SPLICE.md，
+ * 协调员统一动；在那之前走降级路径：管线状态在 dishes 域内推进（rd.localTasks），不阻塞。 */
+function dishTryProjCreate(st, dish) {
+  try {
+    if (typeof PROJ_TEMPLATES !== 'undefined' && PROJ_TEMPLATES && PROJ_TEMPLATES['菜品研发']
+      && typeof mkTasks === 'function' && typeof seedProj === 'function'
+      && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.projects) {
+      seedProj();
+      var list = GAME.state.projects.list;
+      if (Array.isArray(list)) {
+        var tasks = mkTasks('菜品研发', dishNowDay(), '运营管理中心');
+        var leader = _dishTeamEmp(st, '组长');
+        var p = {
+          id: (typeof projSeq === 'number' ? ++projSeq : list.length + 101), name: '新菜研发：' + dish.name,
+          type: '菜品研发', dept: '运营管理中心', pm: leader ? leader.name : '',
+          members: st.team.map(function (t) { var e = _dishEmpById(t.empId); return e ? e.name : ''; }).filter(Boolean),
+          budget: dish.rd.budget, start: dishNowDay(), due: dishNowDay() + dish.rd.cycleDays,
+          status: '进行中', tasks: tasks, expenses: [], changes: [], summary: '',
+        };
+        list.unshift(p);
+        return p.id;
+      }
+    }
+  } catch (e) {}
+  return null; // 降级：项目只在 dishes 域内记（rd.localTasks 四步与稿模板同名）
+}
+var DISH_LOCAL_TASKS = ['配方调试', '成本核算', '食安送审', '试卖准备']; // 稿 §3② 任务模板（降级路径用）
+/* ①+② 立项并开始研发：opts {name, cat, mainInv, recipe, priceBand/price, difficulty(1-3), budgetTier, leaderId, topic} */
+function dishStartResearch(opts) {
+  opts = opts || {};
+  var st = dishState(), day = dishNowDay();
+  if (!opts.name) return null;
+  var leader = opts.leaderId ? _dishEmpById(opts.leaderId) : _dishTeamEmp(st, '组长');
+  if (!leader) return null; // 研发组还没组起来（EMP 未就绪）时不立项
+  var tier = DISH_BUDGET_TIERS[opts.budgetTier] ? opts.budgetTier : 'standard';
+  var diff = _dishClamp(Math.round(opts.difficulty || 2), 1, 3);
+  var bonus = dishTopicBonus(opts, day);
+  /* 周期：难度与组长能力定（能力越高越短），钳制 6–12 天 */
+  var cycle = Math.round(13 - (leader.ability || 60) * 0.06 + (diff - 2) * 1.5) + DISH_BUDGET_TIERS[tier].cycleMod;
+  cycle = _dishClamp(cycle, DISH_CYCLE_MIN, DISH_CYCLE_MAX);
+  var budget = Math.round((DISH_BUDGET_BASE + (diff - 2) * DISH_BUDGET_PER_DIFF + DISH_BUDGET_PER_DIFF) * DISH_BUDGET_TIERS[tier].budgetMult / 100) * 100;
+  budget = _dishClamp(budget, DISH_BUDGET_MIN, DISH_BUDGET_MAX);
+  /* 配方：只许引用现有 10 种食材；主料缺省进配方第一位 */
+  var invNames = {}; dishInvRows().forEach(function (r) { invNames[r[0]] = true; });
+  var recipe = (Array.isArray(opts.recipe) ? opts.recipe : []).filter(function (r) { return r && invNames[r.inv] && r.qty > 0; });
+  if (opts.mainInv && invNames[opts.mainInv] && !recipe.some(function (r) { return r.inv === opts.mainInv; })) recipe.unshift({ inv: opts.mainInv, qty: 0.25 });
+  if (!recipe.length) return null;
+  st.seq++;
+  var dish = {
+    id: 'dish' + st.seq, name: opts.name, cat: DISH_CATS.indexOf(opts.cat) >= 0 ? opts.cat : '热菜',
+    price: Math.max(1, Math.round(opts.price || 32)), recipe: recipe, costRate: 0,
+    stage: '研发中', quality: 0, rating: 0, ratingCnt: 0, soldTotal: 0, soldToday: 0,
+    onDay: null, hotDay: null, projectId: null, source: opts.source === '跟学' ? '跟学' : '自研',
+    imitatedDay: null, limited: false, hist: [], priceChanges: [], _hotStreak: 0, _lowStreak: 0, _decayDays: 0, _earlySum: 0, _earlyCnt: 0,
+    rd: {
+      step: '研发', startDay: day, cycleDays: cycle, daysLeft: cycle, leaderId: leader.id,
+      budgetTier: tier, budget: budget, spent: 0, topicBonus: bonus, topicLabel: opts.topic ? (opts.topic.label || '') : '',
+      difficulty: diff, rushDays: 0, reworkCount: 0, qaVerdict: null, qaNote: '', result: '在研',
+      localTasks: DISH_LOCAL_TASKS.map(function (n, i) { return { name: n, pr: 0, start: day + Math.floor(cycle * i / 4), end: day + Math.floor(cycle * (i + 1) / 4) }; }),
+    },
+  };
+  dish.costRate = dishCostRate(dish, day);
+  dish.projectId = dishTryProjCreate(st, dish);
+  st.library.push(dish);
+  /* 选题日 str 数据支持占用 1 天（稿 §3①）：只记账，不改 EMP */
+  var analyst = _dishTeamEmp(st, '数据支持');
+  if (analyst) st.topicsSeen[analyst.id] = day;
+  _dishFeed('研发组立项做新菜「' + dish.name + '」，预计 ' + cycle + ' 天出成品，预算 ¥' + budget.toLocaleString() + '。');
+  return dish;
+}
+/* 食安评审（稿 §3②）：qa 借调检验员评审；能力不够时问题菜可能混过去（上架后靠低评分爆雷） */
+function dishQaReview(st, dish) {
+  var reviewer = _dishTeamEmp(st, '食安评审');
+  var rAbility = reviewer ? (reviewer.ability || 60) : 55;
+  var riskN = (dish.recipe || []).filter(function (r) { return DISH_QA_HIGH_RISK_INV.indexOf(r.inv) >= 0; }).length;
+  var need = DISH_QA_BASE_NEED + riskN * DISH_QA_RISK_NEED;
+  var verdict, note;
+  if (dish.quality < DISH_Q_UNSTABLE && rAbility >= need - 18) { verdict = '否决'; note = '试做批次检出问题，必须整改后重审'; }
+  else if (riskN > 0 && dish.quality < DISH_Q_PASS && rAbility >= need - 10) { verdict = '整改'; note = '易腐食材处理流程要改，改完重审'; }
+  else { verdict = '通过'; note = rAbility < need ? '这道菜的检验做得还不够细' : '检验合格'; }
+  return { verdict: verdict, note: note, reviewerId: reviewer ? reviewer.id : null, riskN: riskN };
+}
+/* 研发完成日：品质定格 + 过线判定（稿 §3②） */
+function dishFinishResearch(dish) {
+  var st = dishState(), day = dishNowDay(), rd = dish.rd;
+  if (!rd) return dish;
+  /* 幂等闸：已出结论的研发不得重复定格/重复结清（修复前直调 mut.finishResearch
+   * 可反复按预算 85% 扣款、反复落账，状态机回头且沉没成本重复入账）。 */
+  if (['可试卖', '口味不稳', '已上架', '试卖待裁决', '食安否决待整改', '研发失败'].indexOf(rd.result) >= 0) return dish;
+  var leader = _dishEmpById(rd.leaderId) || _dishTeamEmp(st, '组长');
+  dish.quality = dishQualityFormula(leader ? leader.ability : 60, _dishMemberAbilityAvg(st), rd.topicBonus, rd.budgetTier, rd.rushDays);
+  if (dish.source === '跟学') dish.quality = Math.min(dish.quality, DISH_Q_CLAMP_HI + DISH_FOLLOW_Q_CAP); // §6：跟学品质上限 −8（二期启用跟学后生效）
+  /* 研发实际花费在完成日一次结清（试制食材/评审/试卖补贴，走项目费用口径）：预算的 85% */
+  var spent = Math.round(rd.budget * 0.85);
+  rd.spent += spent;
+  var paid = _dishSpend(spent, '菜品研发：' + dish.name);
+  _dishLedger(st, { kind: 'research', dishId: dish.id, amount: spent, paid: paid, note: '研发完成结清' });
+  var qa = dishQaReview(st, dish);
+  rd.qaVerdict = qa.verdict; rd.qaNote = qa.note;
+  if (qa.verdict === '否决') {
+    rd.result = '食安否决待整改'; rd.step = '食安送审';
+    _dishFeed('「' + dish.name + '」没过食品安全评审，要先整改再重审。');
+    return dish;
+  }
+  if (dish.quality >= DISH_Q_PASS) { rd.result = '可试卖'; rd.step = '试卖准备'; _dishFeed('新菜「' + dish.name + '」研发完成，品质 ' + dish.quality + ' 分，可以安排试卖。'); }
+  else if (dish.quality >= DISH_Q_UNSTABLE) { rd.result = '口味不稳'; rd.step = '试卖准备'; _dishFeed('「' + dish.name + '」做出来了但口味不稳（品质 ' + dish.quality + ' 分），回炉还是带病试卖，等老板拍板。'); }
+  else {
+    rd.result = '研发失败'; dish.stage = '已下架';
+    _dishFeed('「' + dish.name + '」研发失败（品质 ' + dish.quality + ' 分），花掉的 ¥' + rd.spent.toLocaleString() + ' 沉没了。换个组长可以重新立项再试。');
+  }
+  return dish;
+}
+/* 否决后整改重审（稿 §3②：+2 天） */
+function dishRectify(id) {
+  var dish = dishById(id);
+  if (!dish || !dish.rd || dish.rd.qaVerdict !== '否决') return false;
+  dish.rd.daysLeft = DISH_QA_RECTIFY_DAYS; dish.rd.step = '食安送审'; dish.rd.result = '整改中';
+  return true;
+}
+/* 回炉再研（稿 §3②：+3 天 / ¥6,000–¥10,000 / 品质 +4–7 / 最多 2 次） */
+function dishRework(id) {
+  var dish = dishById(id), st = dishState();
+  if (!dish || !dish.rd || dish.stage !== '研发中') return false;
+  if (dish.rd.reworkCount >= DISH_REWORK_MAX) return false;
+  if (dish.rd.result !== '口味不稳' && dish.rd.result !== '食安否决待整改') return false;
+  var cost = DISH_REWORK_COST_MIN + (dish.rd.difficulty - 1) * Math.floor((DISH_REWORK_COST_MAX - DISH_REWORK_COST_MIN) / 2);
+  if (!_dishSpend(cost, '菜品回炉再研：' + dish.name)) return false;
+  dish.rd.spent += cost;
+  _dishLedger(st, { kind: 'rework', dishId: dish.id, amount: cost, paid: true, note: '第 ' + (dish.rd.reworkCount + 1) + ' 次回炉' });
+  dish.rd.reworkCount++;
+  dish.rd.reworkBoost = (dish.rd.reworkBoost || 0) + DISH_REWORK_Q_MIN + (_dishHash(dish.id + ':' + dish.rd.reworkCount) % (DISH_REWORK_Q_MAX - DISH_REWORK_Q_MIN + 1));
+  dish.rd.daysLeft = DISH_REWORK_DAYS; dish.rd.result = '回炉中'; dish.rd.step = '研发';
+  return true;
+}
+/* 回炉完成时品质上调（在 dishDayTick 里调用） */
+function _dishApplyReworkBoost(dish) {
+  if (dish.rd && dish.rd.reworkBoost) {
+    dish.quality = _dishClamp((dish.quality || 0) + dish.rd.reworkBoost, DISH_Q_CLAMP_LO, DISH_Q_CLAMP_HI);
+    dish.rd.reworkBoost = 0;
+  }
+}
+
+/* ================= 试卖（稿 §3③） ================= */
+function dishStartTrial(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dish = dishById(id);
+  if (!dish || !dish.rd) return null;
+  if (dish.stage !== '研发中' || (dish.rd.result !== '可试卖' && !(opts.acceptUnstable && dish.rd.result === '口味不稳'))) return null;
+  if (dish.rd.qaVerdict === '否决') return null; // 评审不过不能上架试卖（稿 §3②/§1）
+  var storeIds = (Array.isArray(opts.storeIds) ? opts.storeIds : []).slice(0, DISH_TRIAL_STORES_MAX);
+  storeIds = storeIds.filter(function (sid) {
+    try { return !!(typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.sel.storeById(sid)); } catch (e) { return false; }
+  });
+  if (!storeIds.length) return null;
+  var days = _dishClamp(Math.round(opts.days || 4), DISH_TRIAL_DAYS_MIN, DISH_TRIAL_DAYS_MAX);
+  var trialPrice = Math.max(1, Math.round(opts.trialPrice || dish.price));
+  dish.stage = '试卖中';
+  dish.rd.step = '试卖中';
+  st.trials[dish.id] = { storeIds: storeIds, startDay: dishNowDay(), daysPlanned: days, trialPrice: trialPrice, days: [], status: '进行中', verdict: '' };
+  _dishFeed('「' + dish.name + '」开始在 ' + storeIds.length + ' 家店试卖，试卖价 ¥' + trialPrice + '，卖 ' + days + ' 天看结果。');
+  return st.trials[dish.id];
+}
+/* 试卖报告（稿 §3③ 判定线）：纯读 trials + 菜品，界面与裁决共用 */
+function dishTrialReport(id) {
+  var st = dishState(), dish = dishById(id), tr = st.trials[id];
+  if (!dish || !tr) return null;
+  var n = tr.days.length || 1;
+  var soldSum = tr.days.reduce(function (s, d) { return s + d.sold; }, 0);
+  var revSum = tr.days.reduce(function (s, d) { return s + d.revenue; }, 0);
+  var ratingAvg = 0, rc = tr.days.reduce(function (s, d) { return s + d.ratingCnt; }, 0);
+  /* 一次舍入（与报告复算口径逐字一致）：原写法 _dishRound2(x×100)/100 是双重舍入，
+   * 归属权重一变就与单次舍入的复算差 1 ulp，报告数字必须可由原始记录逐字复算。 */
+  if (rc > 0) ratingAvg = Math.round(tr.days.reduce(function (s, d) { return s + d.ratingSum; }, 0) / rc * 10000) / 10000;
+  var avgSold = Math.round(soldSum / n * 1000) / 1000;
+  /* 基准：试卖店在售菜日均销量（用最近一天归属后的 menu 菜 soldToday 近似全网口径，见 SPLICE 口径注） */
+  var menuDishes = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean);
+  var baseAvg = menuDishes.length ? menuDishes.reduce(function (s, d) { return s + (d.soldToday || 0); }, 0) / menuDishes.length / Math.max(1, (typeof GAME !== 'undefined' && GAME.state.stores.list ? GAME.state.stores.list.length : 1)) * tr.storeIds.length : 0;
+  var soldOk = baseAvg > 0 ? (avgSold >= baseAvg * DISH_TRIAL_PASS_SOLD_RATIO) : soldSum > 0;
+  var ratingOk = ratingAvg >= DISH_TRIAL_PASS_RATING;
+  var verdict = (soldOk && ratingOk) ? '建议上架' : (!soldOk && !ratingOk) ? '建议放弃' : '只达一项，等老板裁决';
+  return { dishId: id, days: tr.days.length, avgSold: avgSold, ratingAvg: ratingAvg, revenue: revSum, baseAvg: _dishRound2(baseAvg * 10) / 10, soldOk: soldOk, ratingOk: ratingOk, verdict: verdict, status: tr.status };
+}
+/* 试卖裁决（稿 §3③）：launch 上架 / extend 降价再试 2 天 / drop 放弃（配方留库） */
+function dishTrialDecide(id, action, opts) {
+  opts = opts || {};
+  var st = dishState(), dish = dishById(id), tr = st.trials[id];
+  if (!dish || !tr || tr.status !== '待裁决') return false;
+  if (action === 'extend') {
+    tr.status = '进行中'; tr.daysPlanned += DISH_TRIAL_EXTEND_DAYS;
+    if (opts.trialPrice) tr.trialPrice = Math.max(1, Math.round(opts.trialPrice));
+    dish.stage = '试卖中';
+    return true;
+  }
+  if (action === 'drop') {
+    tr.status = '已放弃'; dish.stage = '已下架'; dish.rd.result = '试卖未通过';
+    _dishFeed('「' + dish.name + '」试卖没通过，配方留在菜品库里，以后改了配方还能重启。');
+    return true;
+  }
+  if (action === 'launch') {
+    tr.status = '已上架';
+    return !!dishLaunch(id, opts);
+  }
+  return false;
+}
+/* 试卖中途叫停（稿 §11 选择题 4 按推荐：默认允许；样本作废） */
+function dishStopTrial(id) {
+  var st = dishState(), dish = dishById(id), tr = st.trials[id];
+  if (!dish || !tr || tr.status !== '进行中') return false;
+  tr.status = '已叫停'; tr.days = []; dish.stage = '研发中'; dish.rd.result = '可试卖';
+  return true;
+}
+
+/* ================= 定价与上下架（稿 §3④ / §3⑤ / §4） ================= */
+function dishSetPrice(id, price) {
+  var st = dishState(), dish = dishById(id), day = dishNowDay();
+  if (!dish || !(price > 0)) return false;
+  dish.price = Math.round(price);
+  dish.priceChanges.push(day);
+  dish.priceChanges = dish.priceChanges.filter(function (d) { return day - d < DISH_PRICE_CHANGE_WINDOW; });
+  if (dish.priceChanges.length > DISH_PRICE_CHANGES_FREE && dish.ratingCnt > 0) {
+    dish.rating = _dishRound2(Math.max(1, (dish.rating || 0) - DISH_PRICE_CHANGE_PENALTY) * 100) / 100; // §3④：改价太勤伤评分
+  }
+  dish.costRate = dishCostRate(dish, day);
+  return true;
+}
+function dishCatOnMenuCount(st, cat) {
+  return st.menu.filter(function (mid) { var d = dishById(mid); return d && d.cat === cat; }).length;
+}
+function dishLaunch(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dish = dishById(id), day = dishNowDay();
+  if (!dish) return null;
+  if (dish.stage !== '研发中' && dish.stage !== '试卖中' && dish.stage !== '已下架') return null;
+  if (st.menu.indexOf(id) >= 0) return dish;
+  /* 上架闸（稿 §3②/§3⑤，管线不许跳步）：食安否决未清、研发失败的菜永不得上架；
+   * 其余菜必须走完试卖并到裁决（trials 状态 待裁决/已上架）才许上架；
+   * 已下架的菜只有此前真正上架过（onDay 有值）才许复卖——研发失败 / 试卖放弃
+   * 的菜 onDay 为空，进不来。修复前本函数无此闸：在研半成品（quality 未定格）
+   * 与被否决的菜都能直调 launch 跳过研发/食安/试卖直接上架。 */
+  if (dish.rd && dish.rd.qaVerdict === '否决') return null;
+  if (dish.rd && dish.rd.result === '研发失败') return null;
+  var _tr = st.trials[id];
+  var _trialPassed = !!(_tr && (_tr.status === '待裁决' || _tr.status === '已上架'));
+  var _wasLaunched = dish.stage === '已下架' && dish.onDay != null;
+  if (!_trialPassed && !_wasLaunched) return null;
+  if (st.menu.length >= DISH_MENU_SLOTS) return null;               // §4：菜位满必须先下架一道
+  if (dishCatOnMenuCount(st, dish.cat) >= DISH_CAT_MAX) return null; // §4：同品类 ≤ 4
+  if (opts.price) dishSetPrice(id, opts.price);
+  st.menu.push(id);
+  st.menuVer++;                                                      // §8：菜单变更 bump 版本号（进客流缓存键）
+  dish.onDay = day;
+  dish.stage = dish.source === '跟学' ? '稳定' : '新品';             // §6：跟学无新品期（二期）
+  dish._earlySum = 0; dish._earlyCnt = 0; dish._decayDays = 0; dish._lowStreak = 0;
+  if (dish.rd) dish.rd.result = '已上架';
+  st.log.push({ day: day, text: '新菜「' + dish.name + '」上架开卖，定价 ¥' + dish.price + '。' });
+  _dishFeed('新菜「' + dish.name + '」全网门店上架，定价 ¥' + dish.price + '。');
+  return dish;
+}
+function dishRetire(id) {
+  var st = dishState(), dish = dishById(id);
+  if (!dish) return false;
+  var i = st.menu.indexOf(id);
+  if (i >= 0) { st.menu.splice(i, 1); st.menuVer++; }
+  dish.stage = '已下架'; dish.limited = false;
+  st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
+  return true;
+}
+/* 跟学对手（稿 §6，二期）：一期只留守卫——rivalHits 有数据、竞争系统落地后才开放 */
+function dishFollowRival(hitId) {
+  var st = dishState();
+  var hit = st.rivalHits.filter(function (h) { return h && (h.id === hitId || h.dishName === hitId); })[0];
+  if (!hit) return null;
+  return null; // 二期开放：按 DISH_FOLLOW_* 折扣立项（预算 70% / 周期 60% / 品质上限 −8 / 无新品期）
+}
+
+/* ================= 销量归属与权重（稿 §8.2） ================= */
+/* 价格弹性因子：价高于同品类均价越多权重越低（稿 §3④） */
+function dishPriceFactor(st, dish) {
+  var peers = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.cat === dish.cat && d.id !== dish.id; });
+  var pool = peers.length ? peers : st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.id !== dish.id; });
+  if (!pool.length) return 1;
+  var avg = pool.reduce(function (s, d) { return s + d.price; }, 0) / pool.length;
+  if (!(avg > 0) || !(dish.price > 0)) return 1;
+  return _dishClamp(Math.pow(dish.price / avg, DISH_PRICE_ELASTICITY), DISH_PRICE_EF_LO, DISH_PRICE_EF_HI);
+}
+function dishStageFactor(st, dish) {
+  if (dish.stage === '新品') return DISH_NEW_BOOST;
+  if (dish.stage === '爆款') return DISH_HOT_BOOST;
+  if (dish.stage === '衰退') return Math.max(1 - DISH_DECAY_FLOOR, 1 - DISH_DECAY_PER_DAY * (dish._decayDays || 0));
+  return 1;
+}
+function dishWeight(st, dish, isTrial) {
+  if (st._soldout[dish.id]) return 0;
+  var q = dish.quality > 0 ? dish.quality : 70;
+  var w = (q / 70) * dishPriceFactor(st, dish) * dishStageFactor(st, dish);
+  if (isTrial) w *= 0.9; // 试卖菜刚上店，认知度略低
+  return Math.max(0.05, w);
+}
+/* 最大余数法分配：整数份数之和精确等于 total（未被限量封顶时，稿 §8.2） */
+function _dishLargestRemainder(items, total) {
+  var sumW = items.reduce(function (s, x) { return s + x.w; }, 0);
+  if (!(sumW > 0) || !(total > 0)) { items.forEach(function (x) { x.sold = 0; }); return items; }
+  var assigned = 0;
+  items.forEach(function (x) { var raw = total * x.w / sumW; x.sold = Math.floor(raw); x._frac = raw - x.sold; assigned += x.sold; });
+  var left = total - assigned;
+  var order = items.slice().sort(function (a, b) { return b._frac - a._frac; });
+  for (var i = 0; left > 0 && order.length; i = (i + 1) % order.length) { order[i].sold++; left--; }
+  items.forEach(function (x) { delete x._frac; });
+  return items;
+}
+/* 某店某日的真实结账数：优先 SIM 逐客 todayPaid，其次结算后 todayCust，最后按营收/客单价估（稿 §8.2 同口径） */
+function dishStorePaidToday(store) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') {
+      var f = SIM.flowState(store);
+      if (f && f.todayPaid > 0) return Math.round(f.todayPaid);
+    }
+  } catch (e) {}
+  if (typeof store.todayCust === 'number' && store.todayCust > 0) return Math.round(store.todayCust);
+  if (typeof store.todayRev === 'number' && store.todayRev > 0) return Math.round(store.todayRev / 33); // 33 = SIM.AVG_TICKET
+  return 0;
+}
+/* 评分映射（稿 §3③）：quality 80 ≈ 4.3–4.6，叠加门店健康；确定性抖动（按天+菜+店哈希，不掷随机流） */
+function _dishRatingFor(dish, store, day) {
+  var base = 3.55 + (dish.quality || 70) / 100 * 1.05;
+  var healthAdj = (((store && store.health) || 80) - 80) * 0.005;
+  var jitter = ((_dishHash(dish.id + ':' + day + ':' + (store ? store.id : '')) % 21) - 10) / 100;
+  return _dishClamp(_dishRound2((base + healthAdj + jitter) * 100) / 100, 1, 5);
+}
+/* 一家店一天的归属：返回 {dishId: sold}；限量封顶后多余份数在未封顶菜之间再分配 */
+function dishAttributeStoreDay(st, store, paid, day) {
+  var items = [];
+  st.menu.forEach(function (mid) { var d = dishById(mid); if (d) items.push({ dish: d, w: dishWeight(st, d, false), trial: false }); });
+  Object.keys(st.trials).forEach(function (did) {
+    var tr = st.trials[did];
+    if (tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0) {
+      var d = dishById(did);
+      if (d) items.push({ dish: d, w: dishWeight(st, d, true), trial: true });
+    }
+  });
+  if (!items.length || !(paid > 0)) return {};
+  _dishLargestRemainder(items, paid);
+  /* 限量封顶（稿 §5）：在售菜的可供份数不够分时封顶，余量转给其他菜；全封顶则余量即流失 */
+  var capped = true, guard = 0;
+  while (capped && guard++ < 4) {
+    capped = false;
+    var overflow = 0;
+    items.forEach(function (x) {
+      if (x.trial) return;
+      var cap = dishServingsLeft(st, x.dish);
+      if (x.sold > cap) { overflow += x.sold - cap; x.sold = cap; x._capped = true; capped = true; }
+    });
+    if (overflow > 0) {
+      var open = items.filter(function (x) { return !x._capped; });
+      if (open.length) { _dishLargestRemainder(open.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; }), overflow).forEach(function (y) { y.ref.sold += y.sold; }); }
+    }
+  }
+  var out = {};
+  items.forEach(function (x) { out[x.dish.id] = x.sold; delete x._capped; });
+  return out;
+}
+/* 归属结果落账：销量、评分、试卖记录、库存消耗、配方成本差额（稿 §5 / §8.2 / §8.3） */
+function _dishBookStoreDay(st, store, alloc, day) {
+  Object.keys(alloc).forEach(function (did) {
+    var dish = dishById(did), sold = alloc[did];
+    if (!dish || !(sold > 0)) return;
+    var tr = st.trials[did];
+    var isTrialSale = tr && tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0 && dish.stage === '试卖中';
+    var price = isTrialSale ? tr.trialPrice : dish.price;
+    dish.soldToday += sold;
+    dish.soldTotal += sold;
+    /* 评分样本：按当日评分映射记账（样本数 = 份数的一成抽样，避免样本爆炸） */
+    var r = _dishRatingFor(dish, store, day);
+    var cnt = Math.max(1, Math.round(sold * 0.1));
+    dish.rating = dish.ratingCnt > 0 ? _dishRound2(((dish.rating * dish.ratingCnt + r * cnt) / (dish.ratingCnt + cnt)) * 100) / 100 : r;
+    dish.ratingCnt += cnt;
+    if (isTrialSale) {
+      var rec = tr.days.filter(function (d) { return d.day === day; })[0];
+      if (!rec) { rec = { day: day, sold: 0, ratingSum: 0, ratingCnt: 0, revenue: 0 }; tr.days.push(rec); }
+      rec.sold += sold; rec.ratingSum += r * cnt; rec.ratingCnt += cnt; rec.revenue += sold * price;
+    }
+    /* 库存消耗（稿 §5）：销量 × 用量扣影子库存，stockUse 记当日数值 */
+    (dish.recipe || []).forEach(function (rp) {
+      var use = _dishRound2(sold * rp.qty * 100) / 100;
+      st.stockUse[rp.inv] = _dishRound2(((st.stockUse[rp.inv] || 0) + use) * 100) / 100;
+      if (st.stock[rp.inv]) st.stock[rp.inv].qty = Math.max(0, _dishRound2((st.stock[rp.inv].qty - use) * 100) / 100);
+    });
+    /* 配方成本差额（稿 §8.3，整数分）：实际配方成本 − 这部分销量按 38% 计提，只在结算时并一次 */
+    var revC = Math.round(sold * price * 100);
+    var actualC = Math.round(sold * dishUnitCost(dish, day) * 100);
+    var baseC = Math.round(revC * 38 / 100);
+    st._foodDelta[store.id] = (st._foodDelta[store.id] || 0) + (actualC - baseC);
+  });
+}
+/* 结算侧取走差额（稿 §8.3，与 delivTakeFoodCost 同款：一次取清，返回整数分） */
+function dishTakeFoodDeltaC(storeId) {
+  var st = dishState();
+  var v = st._foodDelta[storeId] || 0;
+  st._foodDelta[storeId] = 0;
+  return v;
+}
+
+/* ================= 菜单系数（稿 §8.1，纯函数，拼接方乘入 trafficFactor） =================
+ * menuF = 1 + 爆款拉动 + 新品新鲜感 − 售罄损失，钳制 0.92–1.12。
+ * 一期（稿 §10）：爆款只记录不拉客流、新品新鲜感只作用于归属权重——本函数
+ * 一期只含售罄损失一项；置 DISH_PHASE2_TRAFFIC=true 后全量生效。
+ * 缓存键口径：拼接方须把 dishState().menuVer 加进 expectedTraffic 的缓存键
+ * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。 */
+function dishMenuFactor(store, day) {
+  var st = dishState();
+  var loss = 0;
+  var soldoutIds = Object.keys(st._soldout || {});
+  if (soldoutIds.length) {
+    var totalSold = st.menu.reduce(function (s, mid) { var d = dishById(mid); return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var outSold = soldoutIds.reduce(function (s, did) { var d = dishById(did); return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var share = totalSold > 0 ? outSold / totalSold : 0.1;
+    loss = _dishClamp(share * 0.1, DISH_SOLDOUT_LOSS_LO, DISH_SOLDOUT_LOSS_HI); // 占比越大损失越接近 5%
+  }
+  var f = 1 - loss;
+  if (DISH_PHASE2_TRAFFIC) {
+    var hots = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.stage === '爆款'; });
+    if (hots.length && store) {
+      var storePaid = dishStorePaidToday(store) || 1;
+      var best = 0;
+      hots.forEach(function (d) { best = Math.max(best, (d.soldToday || 0) / Math.max(1, st.menu.length) / storePaid); });
+      f += Math.min(DISH_HOT_TRAFFIC_MAX, _dishClamp(best, 0.04, 0.10) + (hots.length - 1) * DISH_HOT_TRAFFIC_EACH);
+    }
+    var hasNew = st.menu.some(function (mid) { var d = dishById(mid); return d && d.stage === '新品'; });
+    if (hasNew) f += 0.01;
+  }
+  return _dishClamp(_dishRound2(f * 1000) / 1000, DISH_MENU_F_LO, DISH_MENU_F_HI);
+}
+
+/* ================= 缺货链与加急采购（稿 §5） ================= */
+/* 每日开局重算限量 / 售罄：主料可用天数 < 1 天 → 限量；可供份数为 0 → 售罄 */
+function _dishRefreshLimits(st, day) {
+  var _prevSoldout = Object.keys(st._soldout || {}).sort().join(',');
+  st._soldout = {};
+  st.menu.forEach(function (mid) {
+    var d = dishById(mid);
+    if (!d) return;
+    d.limited = false;
+    var left = dishServingsLeft(st, d);
+    if (left <= 0) { st._soldout[d.id] = true; return; }
+    /* 主料（配方第一位）可用天数：影子库存 ÷（基础日耗 + 本菜日均消耗） */
+    var main = (d.recipe || [])[0];
+    if (main && st.stock[main.inv]) {
+      var perDay = (st.stock[main.inv].dailyBase || 0) + main.qty * Math.max(1, Math.round((d.soldToday || d.soldTotal / 30 || 0)));
+      if (perDay > 0 && st.stock[main.inv].qty / perDay < DISH_LIMIT_DAYS_LEFT) d.limited = true;
+    }
+  });
+  /* 售罄集合变了 = 菜单状态变化（稿 §8.1）：bump 菜单版本号，让客流缓存失效，
+   * 不许靠改健康值绕（修复前售罄进出不 bump，缓存里的旧客流会一直用到别的变更为止）。 */
+  if (Object.keys(st._soldout).sort().join(',') !== _prevSoldout) st.menuVer++;
+}
+/* 加急采购（稿 §5 应对）：价格 +20%，走 GAME.mut.money 并留痕，到货直接进影子库存 */
+function dishUrgentBuy(invName, qty) {
+  var st = dishState();
+  if (!st.stock[invName] || !(qty > 0)) return false;
+  var cost = Math.round(dishInvUnitPrice(invName, dishNowDay()) * DISH_URGENT_MARKUP * qty);
+  if (!_dishSpend(cost, '加急采购：' + invName)) return false;
+  st.stock[invName].qty = _dishRound2((st.stock[invName].qty + qty) * 100) / 100;
+  _dishLedger(st, { kind: 'urgentBuy', inv: invName, qty: qty, amount: cost, paid: true, note: '加急单（贵两成）' });
+  _dishFeed(invName + ' 加急采购到货 ' + qty + ' ' + (st.stock[invName].unit || '') + '，花了 ¥' + cost.toLocaleString() + '（比平时贵两成）。');
+  return true;
+}
+
+/* ================= 生命周期（稿 §4，每日判定） ================= */
+function _dishLifecycleTick(st, dish, day) {
+  if (st.menu.indexOf(dish.id) < 0) return;
+  dish.hist.push({ day: day, sold: dish.soldToday, rating: dish.rating });
+  if (dish.hist.length > 40) dish.hist.splice(0, dish.hist.length - 40);
+  /* 上架初期均值（前 7 天） */
+  if (dish.onDay && day - dish.onDay < DISH_NEW_DAYS) { dish._earlySum += dish.soldToday; dish._earlyCnt++; }
+  var menuDishes = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean);
+  var avg = menuDishes.length ? menuDishes.reduce(function (s, d) { return s + (d.soldToday || 0); }, 0) / menuDishes.length : 0;
+  /* 爆款判定：日销量 ≥ 均值 1.8 倍且评分 ≥ 4.5，连续 3 天 */
+  if (dish.stage === '新品' || dish.stage === '稳定') {
+    if (avg > 0 && dish.soldToday >= avg * DISH_HOT_SOLD_MULT - 1e-9 && (dish.rating || 0) >= DISH_HOT_RATING) dish._hotStreak++;
+    else dish._hotStreak = 0;
+    if (dish._hotStreak >= DISH_HOT_STREAK) {
+      dish.stage = '爆款'; dish.hotDay = day; st.menuVer++;
+      st.log.push({ day: day, text: '「' + dish.name + '」卖爆了，连着 ' + DISH_HOT_STREAK + ' 天供不应求。' });
+      _dishFeed('「' + dish.name + '」卖爆了！这几天点它的人特别多。');
+    } else if (dish.stage === '新品' && dish.onDay && day - dish.onDay >= DISH_NEW_DAYS) {
+      dish.stage = '稳定';
+    }
+  }
+  /* 衰退判定：连续 5 天低于初期均值 55%，或被模仿满 10 天（二期写 imitatedDay） */
+  var earlyAvg = dish._earlyCnt > 0 ? dish._earlySum / dish._earlyCnt : 0;
+  if (dish.stage === '爆款' || dish.stage === '稳定') {
+    /* 边界 epsilon：100×0.55 在浮点下 = 55.00000000000001，恰在 55% 线上的销量
+     * 不应被误判为「低于」（稿 §4 口径是严格低于）；epsilon 只吸收表示误差。 */
+    if (earlyAvg > 0 && dish.soldToday < earlyAvg * DISH_DECLINE_RATIO - 1e-9) dish._lowStreak++;
+    else dish._lowStreak = 0;
+    var imitatedLong = dish.imitatedDay && (day - dish.imitatedDay >= DISH_IMITATED_DECLINE_DAYS);
+    if (dish._lowStreak >= DISH_DECLINE_STREAK || imitatedLong) {
+      dish.stage = '衰退'; dish._decayDays = 0;
+      st.log.push({ day: day, text: '「' + dish.name + '」这阵子卖不动了。' });
+      _dishFeed('「' + dish.name + '」最近卖不动了，督导建议看看要不要改价或者下架。');
+    }
+  } else if (dish.stage === '衰退') {
+    dish._decayDays++;
+  }
+}
+
+/* ================= 日推进（稿 §8.4）：GAME.on('time') 按 day 去重 =================
+ * 结算顺序：先用「刚结束那天」的门店真实结账数做归属（销量/试卖/库存/差额），
+ * 再推进研发与试卖判定，最后生命周期。快进多天时由 time 事件逐日触发，
+ * 与单步推进同结果（内部全部按 day 幂等）。 */
+function dishDayTick(day) {
+  var st = dishState();
+  if (typeof day !== 'number') day = dishNowDay();
+  if (typeof st._day !== 'number') st._day = day;
+  if (day <= st._day) return st;
+  var from = st._day;
+  for (var d = from + 1; d <= day; d++) _dishDayStep(d);
+  return st;
+}
+function _dishDayStep(day) {
+  var st = dishState();
+  if (st._day === day) return st;         // 同一天只跑一次
+  var endDay = st._day;                    // 刚结束的那一天（归属与试卖记录记这一天）
+  /* 1) 当日限量/售罄按开局库存算（用结束日的库存状态近似开局，口径见 SPLICE） */
+  _dishRefreshLimits(st, endDay);
+  /* 2) 销量归属：逐店读真实结账数分配给在售菜与试卖菜。
+   * stockUse 在这里（新一天归属开始前）清零：它是「刚结束那天」的当日消耗口径，
+   * 归属落账后必须留到下一次归属前，供应链侧与存档往返才能读到/比对到
+   * （修复前在 tick 末尾清零，落账即清空，域外永远读到空对象）。 */
+  st.stockUse = {};
+  st.library.forEach(function (d) { d.soldToday = 0; });
+  var stores = [];
+  try { stores = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { stores = []; }
+  stores.forEach(function (store) {
+    if (!store || store.status === '停业整顿' || store.status === '装修中') return;
+    var paid = dishStorePaidToday(store);
+    if (!(paid > 0)) return;
+    var alloc = dishAttributeStoreDay(st, store, paid, endDay);
+    _dishBookStoreDay(st, store, alloc, endDay);
+  });
+  /* 种子菜首日 soldToday 被归属覆盖前先保底：没有真实流量的店不归属，种子销量不回退（见 SPLICE 口径） */
+  /* 3) 研发推进：项目日进度只在本域推（稿 §8.4 二选一，定死此处；proj 任务进度由拼接方同步显示） */
+  st.library.forEach(function (dish) {
+    var rd = dish.rd;
+    if (!rd || dish.stage !== '研发中' || ['可试卖', '口味不稳', '已上架', '试卖待裁决', '食安否决待整改', '研发失败'].indexOf(rd.result) >= 0) return;
+    if (rd.daysLeft > 0) {
+      rd.daysLeft--;
+      if (rd.localTasks) {
+        var doneFrac = 1 - rd.daysLeft / Math.max(1, rd.cycleDays);
+        rd.localTasks.forEach(function (t, i) { t.pr = _dishClamp(Math.round((doneFrac * 4 - i) * 100), 0, 100); });
+      }
+    }
+    if (rd.daysLeft <= 0) {
+      if (rd.result === '回炉中') { _dishApplyReworkBoost(dish); rd.result = dish.quality >= DISH_Q_PASS ? '可试卖' : (dish.quality >= DISH_Q_UNSTABLE ? '口味不稳' : '研发失败'); if (rd.result === '研发失败') dish.stage = '已下架'; rd.step = '试卖准备'; }
+      else if (rd.result === '整改中') { var qa2 = dishQaReview(st, dish); rd.qaVerdict = qa2.verdict; rd.qaNote = qa2.note; rd.result = qa2.verdict === '否决' ? '食安否决待整改' : (dish.quality >= DISH_Q_PASS ? '可试卖' : '口味不稳'); rd.step = '试卖准备'; }
+      else dishFinishResearch(dish);
+    }
+  });
+  /* 4) 试卖判定：天数到 → 出报告待裁决 */
+  Object.keys(st.trials).forEach(function (did) {
+    var tr = st.trials[did];
+    if (tr.status !== '进行中') return;
+    if (tr.days.length >= tr.daysPlanned) {
+      tr.status = '待裁决';
+      var dish = dishById(did);
+      if (dish) { dish.stage = '研发中'; if (dish.rd) dish.rd.result = '试卖待裁决'; }
+      var rep = dishTrialReport(did);
+      _dishFeed('「' + (dish ? dish.name : did) + '」试卖结束：日均卖 ' + (rep ? rep.avgSold : 0) + ' 份，评分 ' + (rep ? rep.ratingAvg : 0) + '，' + (rep ? rep.verdict : '') + '。');
+    }
+  });
+  /* 5) 生命周期（读归属后的 soldToday） */
+  st.library.forEach(function (dish) { _dishLifecycleTick(st, dish, endDay); });
+  /* 6) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
+  st._day = day;
+  try { if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') GAME.emit('dishes', { type: 'day', day: day }); } catch (e) {}
+  return st;
+}
+
+/* ================= 界面渲染（稿 §9，运营中心工作台「菜品研发」模块） =================
+ * 只返回 HTML 字符串（照现有 miniCard / pl / pill 形状），拼接方把返回值塞进
+ * 运营工作台模块容器即可；文案只写店里的话，无系统词，副标题不写清单。 */
+function _dishEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function dishTeamHTML() {
+  var st = dishState();
+  if (!st.team.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组还没组起来，等总部人员名单就绪。</div>';
+  return '<table class="pl"><tr><th>姓名</th><th>在组里管</th><th class="r">能力</th><th>原岗位</th></tr>' + st.team.map(function (t) {
+    var e = _dishEmpById(t.empId);
+    return '<tr><td>' + _dishEsc(e ? e.name : '（已离职）') + '</td><td>' + t.role + '</td><td class="r">' + (e ? (e.ability || 0) + ' 分' : '—') + '</td><td>' + _dishEsc(e ? (e.pos || e.slot || '') : '') + '</td></tr>';
+  }).join('') + '</table><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">组里的人都是从各中心借调来的，手头原来的活儿会慢一些。</div>';
+}
+function dishTopicsHTML() {
+  var topics = dishBuildTopics();
+  if (!topics.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这阵子没有特别火的品类，可以自己定个方向立项。</div>';
+  return topics.map(function (t) {
+    return '<div class="kvR"><span>' + _dishEsc(t.label) + '</span><b>' + t.marks.join(' · ') + '</b></div>';
+  }).join('');
+}
+function dishPipelineHTML() {
+  var st = dishState();
+  var doing = st.library.filter(function (d) { return d.stage === '研发中' || d.stage === '试卖中'; });
+  if (!doing.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组手头没有在研的菜，去选题池挑一道。</div>';
+  return '<table class="pl"><tr><th>菜品</th><th>进展</th><th class="r">预算</th><th class="r">已花</th><th>现在到哪一步</th></tr>' + doing.map(function (d) {
+    var rd = d.rd || {};
+    var pr = rd.cycleDays ? Math.round((1 - (rd.daysLeft || 0) / rd.cycleDays) * 100) : 100;
+    if (d.stage === '试卖中') pr = 100;
+    return '<tr><td>' + _dishEsc(d.name) + '</td><td><span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + pr + '%"></i></span></span> ' + pr + '%</td><td class="r">¥' + (rd.budget || 0).toLocaleString() + '</td><td class="r">¥' + (rd.spent || 0).toLocaleString() + '</td><td>' + _dishEsc(d.stage === '试卖中' ? '正在店里试卖' : (rd.result || '在研')) + (rd.qaVerdict === '否决' ? ' · 食品安全没过审' : '') + '</td></tr>';
+  }).join('') + '</table>';
+}
+function dishTrialReportHTML(id) {
+  var rep = dishTrialReport(id), dish = dishById(id);
+  if (!rep || !dish) return '';
+  var rows = (dishState().trials[id].days || []).map(function (d) {
+    return '<tr><td>第 ' + d.day + ' 天</td><td class="r">' + d.sold + ' 份</td><td class="r">' + (d.ratingCnt ? (Math.round(d.ratingSum / d.ratingCnt * 100) / 100) + ' 分' : '—') + '</td><td class="r">¥' + d.revenue.toLocaleString() + '</td></tr>';
+  }).join('');
+  return '<div class="miniCard glass"><h4>试卖小结 · ' + _dishEsc(dish.name) + '</h4>' +
+    '<table class="pl"><tr><th>日子</th><th class="r">卖出</th><th class="r">顾客打分</th><th class="r">进账</th></tr>' + rows + '</table>' +
+    '<div style="font-size:12.5px;font-weight:800;margin-top:8px">日均卖 ' + rep.avgSold + ' 份 · 平均打分 ' + rep.ratingAvg + ' 分 · ' + rep.verdict + '</div></div>';
+}
+function dishLibraryHTML() {
+  var st = dishState();
+  if (!st.library.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜品库是空的。</div>';
+  return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
+    var thin = d.costRate > DISH_COSTRATE_THIN;
+    return '<tr><td>' + _dishEsc(d.name) + (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td>' + d.cat + '</td><td class="r">¥' + d.price + '</td><td class="r">' + (d.soldToday || 0) + ' 份</td><td class="r">' + (d.ratingCnt ? d.rating + ' 分' : '—') + '</td><td class="r"' + (thin ? ' style="color:#FF9D9D;font-weight:900"' : '') + '>¥' + dishUnitCost(d, dishNowDay()) + (thin ? ' · 毛利过薄' : '') + '</td><td><span class="pill' + (d.stage === '爆款' ? '' : d.stage === '衰退' ? ' warn' : d.stage === '新品' || d.stage === '试卖中' ? ' mid' : '') + '">' + (DISH_STAGE_LABEL[d.stage] || d.stage) + '</span></td></tr>';
+  }).join('') + '</table><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">全网菜单一共 ' + DISH_MENU_SLOTS + ' 个位子，现在占了 ' + st.menu.length + ' 个。</div>';
+}
+function dishPanelHTML() {
+  return '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品研发组</h4>' + dishTeamHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + dishTopicsHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + dishPipelineHTML() + '</div>' +
+    '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div>';
+}
+/* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
+function dishStoreMenuHTML(store) {
+  var st = dishState();
+  if (!store) return '';
+  var paid = dishStorePaidToday(store);
+  var alloc = paid > 0 ? dishAttributeStoreDay(st, store, paid, dishNowDay()) : {};
+  var rows = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean)
+    .map(function (d) { return { d: d, sold: alloc[d.id] || 0 }; })
+    .sort(function (a, b) { return b.sold - a.sold; }).slice(0, 5);
+  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>';
+  return '<table class="pl"><tr><th>菜品</th><th class="r">今日卖出</th><th class="r">售价</th></tr>' + rows.map(function (r) {
+    return '<tr><td>' + _dishEsc(r.d.name) + (r.d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[r.d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td class="r">' + r.sold + ' 份</td><td class="r">¥' + r.d.price + '</td></tr>';
+  }).join('') + '</table>';
+}
+
+/* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
+var DISHES = {
+  PARAM: { MENU_SLOTS: DISH_MENU_SLOTS, CAT_MAX: DISH_CAT_MAX, CYCLE: [DISH_CYCLE_MIN, DISH_CYCLE_MAX], BUDGET: [DISH_BUDGET_MIN, DISH_BUDGET_MAX] },
+  state: dishState, restore: dishRestore, byId: dishById,
+  team: function () { return dishState().team; },
+  topics: dishBuildTopics, topicBonus: dishTopicBonus,
+  qualityFormula: dishQualityFormula, qaReview: function (id) { var d = dishById(id); return d ? dishQaReview(dishState(), d) : null; },
+  startResearch: dishStartResearch, finishResearch: dishFinishResearch, rework: dishRework, rectify: dishRectify,
+  startTrial: dishStartTrial, stopTrial: dishStopTrial, trialReport: dishTrialReport, trialDecide: dishTrialDecide,
+  setPrice: dishSetPrice, launch: dishLaunch, retire: dishRetire, followRival: dishFollowRival,
+  unitCost: dishUnitCost, costRate: dishCostRate, servingsLeft: function (id) { var d = dishById(id); return d ? dishServingsLeft(dishState(), d) : 0; },
+  stockUseOf: function (inv) { return dishStockUseOf(dishState(), inv); },
+  stockAdd: dishStockAdd,
+  urgentBuy: dishUrgentBuy,
+  menuFactor: dishMenuFactor, takeFoodDeltaC: dishTakeFoodDeltaC,
+  attributeStoreDay: function (store, paid, day) { return dishAttributeStoreDay(dishState(), store, paid, day == null ? dishNowDay() : day); },
+  dayTick: dishDayTick,
+  panelHTML: dishPanelHTML, teamHTML: dishTeamHTML, topicsHTML: dishTopicsHTML,
+  pipelineHTML: dishPipelineHTML, libraryHTML: dishLibraryHTML,
+  trialReportHTML: dishTrialReportHTML, storeMenuHTML: dishStoreMenuHTML,
+};
+try {
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
+    GAME.sel.dishById = function (id) { return dishById(id); };
+    GAME.sel.dishMenuList = function () { var st = dishState(); return st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean); };
+    GAME.sel.dishMenuFactor = function (store, day) { return dishMenuFactor(store, day == null ? dishNowDay() : day); };
+    GAME.sel.dishMenuVer = function () { return dishState().menuVer; };
+    GAME.sel.dishHotList = function () { return dishState().library.filter(function (d) { return d.stage === '爆款'; }); };
+    GAME.sel.dishTrialReport = function (id) { return dishTrialReport(id); };
+    GAME.sel.dishUnitCost = function (id) { var d = dishById(id); return d ? dishUnitCost(d, dishNowDay()) : 0; };
+    GAME.sel.dishStockUse = function (inv) { return dishStockUseOf(dishState(), inv); };
+    GAME.mut.dishes = {
+      startResearch: function (opts) { var d = dishStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'startResearch', id: d.id }); } catch (e) {} } return d; },
+      finishResearch: function (id) { var d = dishById(id); return d ? dishFinishResearch(d) : null; },
+      startTrial: function (id, opts) { var t = dishStartTrial(id, opts); if (t) { try { GAME._bump(); GAME.emit('dishes', { type: 'startTrial', id: id }); } catch (e) {} } return t; },
+      stopTrial: function (id) { return dishStopTrial(id); },
+      trialDecide: function (id, action, opts) { return dishTrialDecide(id, action, opts); },
+      rework: function (id) { return dishRework(id); },
+      rectify: function (id) { return dishRectify(id); },
+      setPrice: function (id, price) { return dishSetPrice(id, price); },
+      launch: function (id, opts) { var d = dishLaunch(id, opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'launch', id: id }); } catch (e) {} } return d; },
+      retire: function (id) { return dishRetire(id); },
+      urgentBuy: function (inv, qty) { return dishUrgentBuy(inv, qty); },
+      stockAdd: function (inv, qty) { return dishStockAdd(inv, qty); }, // ②I 增量入口：既有补货到货后由拼接方调用
+      followRival: function (hitId) { return dishFollowRival(hitId); }, // 二期守卫：一期恒 null
+    };
+  }
+} catch (e) {}
+/* 日推进订阅：GAME 的 time 事件在 advanceDays / advanceMinutes / gDay 赋值时都会发，
+ * dishDayTick 内部按 st._day 去重，同一天只跑一次（稿 §8.4，挂 SIM 日界同层）。 */
+try {
+  if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
+    GAME.on('time', function (p) { try { dishDayTick(p && typeof p.day === 'number' ? p.day : dishNowDay()); } catch (e) {} });
+  }
+} catch (e) {}
+DISH_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
