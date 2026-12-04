@@ -386,7 +386,7 @@ try {
   t = await sheetText();
   const wbNavCount = await page.evaluate(() => document.querySelectorAll('#sheetBody .wbNav button').length);
   check('部门工作台：16 项内部导航', wbNavCount === 16, 'count=' + wbNavCount);
-  check('部门工作台：总监/编制/效率/预算', t.includes('总监') && t.includes('编制') && t.includes('效率') && t.includes('月预算'), 'len=' + t.length);
+  check('部门工作台：负责人/编制/效率/预算', (t.includes('总监') || t.includes('办公室副主任')) && t.includes('编制') && t.includes('效率') && t.includes('月预算'), 'len=' + t.length);
   await tap('#sheetBody [data-wb="4"]');
   await page.waitForTimeout(800);
   t = await sheetText();

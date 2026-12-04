@@ -96,7 +96,7 @@ function cityCoord(city, seed) { const c = CITY_CENTER[city]; if (!c) throw new 
 function completePlan(p) {
   p.status = 'done'; p.doneDay = gDay;
   const areas = PLAN_CITIES[p.city] || PLAN_CITIES['广州'];
-  const mgrPool = ['王建国', '李秀英', '张伟', '陈小芳', '刘志强', '周敏', '吴海涛', '郑丽娟'];
+  const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
   for (let i = 0; i < p.count; i++) {
     const area = areas[(p.id * 3 + i) % areas.length];

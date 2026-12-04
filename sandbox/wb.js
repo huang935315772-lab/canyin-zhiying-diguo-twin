@@ -3,6 +3,8 @@ function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split(
 /* ================= 部门工作台 · 内部组织管理（16 项导航） ================= */
 const WBNAV = ['部门工作台', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
 let wbNav = 0, wbMod = 0;
+const DEPT_VP_TITLE = { ceo: '办公室副主任' }; /* 副职头衔例外：CEO 办公室二把手不称副总监 */
+function vpTitle(d) { return (d && DEPT_VP_TITLE[d.id]) || '副总监'; }
 const DEPT_VP = { ceo: '陈晓', ops: '李秀英', scm: '王磊', mkt: '赵思远', fin: '刘芳', hr: '张慧', it: '吴磊', exp: '郑强', qa: '孙丽', law: '周文', aud: '何静', str: '高翔', cs: '马丽', dlv: '陈晓峰' };
 const DEPT_POS = {
   ceo: [['董事会秘书', 1, 1, '¥18–24k'], ['战略分析师', 2, 2, '¥15–20k'], ['督办专员', 2, 1, '¥10–14k'], ['行政助理', 2, 2, '¥7–9k'], ['法务顾问', 1, 1, '¥16–22k']],
@@ -67,7 +69,7 @@ function deptWorkbench(B, d, navIx) {
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
   $('#sheetSub').textContent = d.name;
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">总监 ' + leadName(d) + ' · 副总监 ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + leadRole(d) + ' ' + leadName(d) + ' · ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
     '<div class="kpiRow">' + d.kpis.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button data-wb="' + i + '"' + (i === wbNav ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
   $('#bkHub').addEventListener('click', () => { curDept = null; renderSection('hq', '总部总览'); });
@@ -108,8 +110,8 @@ function wbOrg(el, d, x) {
   const groups = {};
   x.pos.forEach(p => { const g = p[0].replace(/总监|经理|主管|专员|工程师|师|员|顾问|助理|教练|分析师|研究员|律师/g, ''); groups[g] = groups[g] || []; groups[g].push(p); });
   el.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + d.name + '</h4><div class="orgTree">' +
-    '<div class="orgNode gold">部门总监 · ' + leadName(d) + '<small>' + d.lead.split(' · ')[1] + '</small></div><div class="orgLink"></div>' +
-    '<div class="orgNode">副总监 · ' + x.vp + '<small>分管业务与日常管理</small></div><div class="orgLink"></div>' +
+    '<div class="orgNode gold">' + leadRole(d) + ' · ' + leadName(d) + '<small>' + d.name + '负责人</small></div><div class="orgLink"></div>' +
+    '<div class="orgNode">' + vpTitle(d) + ' · ' + x.vp + '<small>分管业务与日常管理</small></div><div class="orgLink"></div>' +
     '<div class="orgRow">' + x.pos.slice(1).map(p => '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + p[0] + '<small>编制 ' + p[1] + ' · 在岗 ' + p[2] + '</small></div>').join('') + '</div></div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">编制 ' + d.hc + ' 人 · 实际在岗 ' + x.staffed + ' 人 · 缺编 ' + (d.hc - x.staffed) + ' 人</div></div>' +
     plCard('岗位清单', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '缺口', r: 1 }, { t: '薪资带宽', r: 1 }], x.pos.map(p => [p[0], p[1] + ' 人', p[2] + ' 人', p[1] - p[2] ? '<b style="color:#F5C86B">' + (p[1] - p[2]) + ' 人</b>' : '—', p[3]]));
@@ -139,7 +141,7 @@ function wbTrain(el, d) {
     kvCard('培训概况', [['年度培训预算', '¥' + (d.budget * .12).toFixed(1) + ' 万'], ['人均培训时长', '18 小时/年'], ['认证通过率', '91%']]);
 }
 function wbProfile(el, d, x) {
-  el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任总监', d.lead], ['副总监', x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
+  el.innerHTML = kvCard('部门档案', [['成立时间', x.founded + ' 年'], ['部门使命', x.mission], ['现任负责人', d.lead], [vpTitle(d), x.vp], ['编制 / 在岗', d.hc + ' 人 / ' + x.staffed + ' 人']]) +
     plCard('办公设备与资产', [{ t: '资产' }, { t: '数量 / 规格' }, { t: '状态' }], x.assets.map(a => [a[0], a[1], '<span style="color:#7BC98F">' + a[2] + '</span>'])) +
     plCard('制度文件', [{ t: '文件' }, { t: '版本' }, { t: '更新' }], [[d.name + '工作手册', 'V3.2', '2026-10'], [d.name + '审批权限表', 'V2.0', '2026-09'], [d.name + '绩效考核办法', 'V1.8', '2026-08']]);
 }

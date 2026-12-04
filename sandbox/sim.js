@@ -1220,7 +1220,7 @@ SIM._opsRule = function () {
     if (!SIM._flag('ops:' + s.id, 7)) continue;
     const hasTask = (typeof XTASK !== 'undefined' && XTASK) ? XTASK.some(t => t.pr < 100 && (t.name || '').indexOf(s.name) >= 0) : false;
     if (hasTask) continue;
-    SIM.data.addTask({ name: '门店经营诊断：' + s.name + '（健康 ' + (s.health || 0) + ' 分）', dept: '运营管理中心', owner: s.mgr || '王建国', due: SIM.day + 3, pr: 0 });
+    SIM.data.addTask({ name: '门店经营诊断：' + s.name + '（健康 ' + (s.health || 0) + ' 分）', dept: '运营管理中心', owner: s.mgr || '赵明轩', due: SIM.day + 3, pr: 0 });
     SIM.say('运营管理中心', '运营总监', s.name + ' 健康 ' + (s.health || 0) + ' 分，已自动建立经营诊断任务', '经营');
   }
 };

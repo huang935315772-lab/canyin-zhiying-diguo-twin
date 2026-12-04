@@ -35,10 +35,10 @@ function seedTalent() {
         else { do { name = _SURN[Math.floor(r() * _SURN.length)] + _GIVEN[Math.floor(r() * _GIVEN.length)]; } while (used.has(name)); }
         used.add(name);
         const isVP = pi === 1 && k === 0 && DEPT_VP[d.id];
-        const lvl = isLeadPos && k === 0 ? '总监' : isVP ? '副总监' : /总监|总裁/.test(p[0]) ? '总监' : /经理/.test(p[0]) ? '经理' : /主管/.test(p[0]) ? '主管' : (r() < .18 ? '资深' : r() < .5 ? '高级' : r() < .82 ? '中级' : '初级');
-        const abBase = { '总监': 84, '副总监': 80, '经理': 74, '主管': 68, '资深': 72, '高级': 64, '中级': 57, '初级': 48 }[lvl] || 60;
+        const lvl = isLeadPos && k === 0 ? '总监' : isVP ? vpTitle(d) : /总监|总裁/.test(p[0]) ? '总监' : /经理/.test(p[0]) ? '经理' : /主管/.test(p[0]) ? '主管' : (r() < .18 ? '资深' : r() < .5 ? '高级' : r() < .82 ? '中级' : '初级');
+        const abBase = { '总监': 84, '副总监': 80, '办公室副主任': 80, '经理': 74, '主管': 68, '资深': 72, '高级': 64, '中级': 57, '初级': 48 }[lvl] || 60;
         const ability = Math.max(40, Math.min(98, Math.round(abBase + (r() * 12 - 6))));
-        const yrs = lvl === '总监' ? 8 + Math.floor(r() * 10) : lvl === '副总监' ? 6 + Math.floor(r() * 8) : lvl === '经理' ? 4 + Math.floor(r() * 7) : lvl === '主管' ? 3 + Math.floor(r() * 5) : lvl === '资深' ? 5 + Math.floor(r() * 5) : lvl === '高级' ? 2 + Math.floor(r() * 4) : lvl === '中级' ? 1 + Math.floor(r() * 3) : Math.floor(r() * 2);
+        const yrs = lvl === '总监' ? 8 + Math.floor(r() * 10) : (lvl === '副总监' || lvl === '办公室副主任') ? 6 + Math.floor(r() * 8) : lvl === '经理' ? 4 + Math.floor(r() * 7) : lvl === '主管' ? 3 + Math.floor(r() * 5) : lvl === '资深' ? 5 + Math.floor(r() * 5) : lvl === '高级' ? 2 + Math.floor(r() * 4) : lvl === '中级' ? 1 + Math.floor(r() * 3) : Math.floor(r() * 2);
         const salary = Math.round((lo + (hi - lo) * (0.35 + ability / 220)) / 100) * 100;
         const workload = Math.max(45, Math.min(140, Math.round(78 + r() * 42 + (ratio0 < 0.9 ? 12 : 0))));
         const perf = Math.max(45, Math.min(99, Math.round(ability * 0.68 + r() * 24 + 6)));
@@ -46,7 +46,7 @@ function seedTalent() {
         const riskPts = Math.max(0, (workload - 100) / 10) + (perf < 60 ? (60 - perf) / 10 : 0) + (salary < lo * 1.05 ? 1.5 : 0);
         const risk = riskPts >= 2.5 ? '高' : riskPts >= 1.2 ? '中' : '低';
         const potential = ability >= 80 && perf >= 85 ? '高' : ability >= 65 ? '中' : '一般';
-        EMP.push({ id: ++empSeq, name, dept: d.id, pos: isVP ? '副总监' : p[0], slot: p[0], level: lvl, ability, yrs, salary, workload, perf, skills, risk, potential, joinDay: gDay - Math.floor(30 + r() * 870), status: yrs < 1 && r() < .4 ? '试用期' : '在职', succ: '' });
+        EMP.push({ id: ++empSeq, name, dept: d.id, pos: isVP ? vpTitle(d) : p[0], slot: p[0], level: lvl, ability, yrs, salary, workload, perf, skills, risk, potential, joinDay: gDay - Math.floor(30 + r() * 870), status: yrs < 1 && r() < .4 ? '试用期' : '在职', succ: '' });
       }
     });
   });
@@ -82,7 +82,7 @@ function collabScore(a, b) {
 }
 function deptCollabIdx(d) { const others = DEPTS.filter(x => x.id !== d.id); return Math.round(others.reduce((n, x) => n + collabScore(d.id, x.id), 0) / others.length); }
 function succession(d) {
-  const es = deptEmps(d.id).filter(e => e.level !== '总监' && e.level !== '副总监').sort((a, b) => (b.ability * 0.5 + b.yrs * 2 + b.perf * 0.3) - (a.ability * 0.5 + a.yrs * 2 + a.perf * 0.3));
+  const es = deptEmps(d.id).filter(e => e.level !== '总监' && e.level !== '副总监' && e.level !== vpTitle(d)).sort((a, b) => (b.ability * 0.5 + b.yrs * 2 + b.perf * 0.3) - (a.ability * 0.5 + a.yrs * 2 + a.perf * 0.3));
   const top = es[0];
   if (!top) return null;
   return { name: top.name, pos: top.pos, readiness: Math.max(40, Math.min(98, Math.round(top.ability * 0.5 + top.yrs * 2 + top.perf * 0.3))) };
@@ -210,8 +210,8 @@ function secHR(B, tab) {
     const mgrs = [];
     DEPTS.forEach(d => {
       const lead = deptEmps(d.id).find(e => e.level === '总监') || { name: leadName(d), ability: 85, yrs: 10, perf: 88 };
-      const vp = deptEmps(d.id).find(e => e.level === '副总监') || { name: deptX(d).vp, ability: 80, yrs: 8, perf: 85 };
-      [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : '副总监', succ: sc, ready: sc ? sc.readiness : 0 }); });
+      const vp = deptEmps(d.id).find(e => e.level === '副总监' || e.level === vpTitle(d)) || { name: deptX(d).vp, ability: 80, yrs: 8, perf: 85 };
+      [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : vpTitle(d), succ: sc, ready: sc ? sc.readiness : 0 }); });
     });
     B.innerHTML = plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? g.succ.name + '（' + g.succ.pos + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
       '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算；低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
@@ -230,7 +230,7 @@ function secHR(B, tab) {
       const d = deptById(b.dataset.sc); const sc = succession(d);
       if (!sc) return;
       const e = EMP.find(x => x.name === sc.name && x.dept === d.id); if (e) e.succ = '已指定';
-      logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + '副总监继任者（准备度 ' + sc.readiness + '%）');
+      logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + vpTitle(d) + '继任者（准备度 ' + sc.readiness + '%）');
       toastMsg('✔ 已指定 ' + sc.name + ' 为 ' + d.name + ' 继任者，纳入管理培训计划。'); renderSection('hr', '管理层与继任');
     }));
     return;
