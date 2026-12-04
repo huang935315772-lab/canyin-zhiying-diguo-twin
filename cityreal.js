@@ -24,7 +24,7 @@
   #crFog{position:absolute;inset:0;background:#E8ECEE;opacity:0;pointer-events:none;z-index:4;transition:opacity 1.2s}
   #crFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
   .cr-pin{display:flex;flex-direction:column;align-items:center;cursor:pointer;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
-  .cr-pin .dot{width:26px;height:26px;border-radius:50%;background:#E8890C;border:2.5px solid #fff;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .cr-pin .dot{width:26px;height:26px;border-radius:50%;background:#E8890C;border:2.5px solid #fff;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(245,200,107,.35),0 3px 10px rgba(0,0,0,.55)}
   .cr-pin.rival .dot{background:#4A4238;width:21px;height:21px;font-size:11px}
   .cr-pin.cand .dot{background:#FFF3D6;border:2px dashed #E8890C;color:#B96A00;width:23px;height:23px;font-size:11px;border-radius:7px}
   .cr-pin .lb{margin-top:2px;background:rgba(255,248,234,.94);color:#7A4A00;font-size:10px;font-weight:800;padding:1px 6px;border-radius:6px;white-space:nowrap}
@@ -51,6 +51,8 @@
   .cr-station{display:flex;align-items:center;gap:4px;cursor:pointer;pointer-events:auto}
   .cr-station .m{background:#00629B;color:#fff;font-weight:900;font-size:10px;width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
   .cr-station .nm{background:rgba(255,255,255,.94);color:#1B2A3A;font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+  #crFull.cr-zoom-far .cr-station .nm{display:none}
+  #crFull.cr-zoom-far .cr-station .m{width:13px;height:13px;font-size:8px;opacity:.82}
   .cr-pin .bdg{position:absolute;top:-3px;right:6px;width:10px;height:10px;border-radius:50%;border:2px solid #fff;background:#57A773}
   .cr-pin .bdg.queue{background:#E8890C;animation:c2pulse 1.6s infinite}
   .cr-pin .bdg.closed{background:#8A929C}
@@ -904,7 +906,7 @@
     if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
     cfg = c; cityCfg = CITIES[c.city];
     lmAttached = false; riders = []; roadGraph = null;
-    if (c.city === '广州市') { loadMetro(); loadBus(); }
+    if (c.city === '广州市') { loadMetro(); if (layers.bus) loadBus(); }
     refreshCalendar(); wxIdx = pickWx(); wxTimer = 0;
     overlay.querySelector('#crTitle').textContent = '真实地图 · ' + c.city;
     const sw = overlay.querySelector('#crCitySw');
@@ -931,16 +933,19 @@
     } else dsw.style.display = 'none';
     if (map) { map.remove(); map = null; }
     markers = []; segments = []; cars = [];
+    const initCenter = Array.isArray(c.center) ? c.center : cityCfg.center;
+    const initZoom = typeof c.zoom === 'number' ? c.zoom : cityCfg.zoom;
+    const initPitch = typeof c.pitch === 'number' ? c.pitch : 0;
+    const initBearing = typeof c.bearing === 'number' ? c.bearing : 0;
     map = new maplibregl.Map({
       container: 'crMap', style: makeStyle(cityCfg.key, DAY),
-      center: cityCfg.center, zoom: cityCfg.zoom, attributionControl: { compact: true },
+      center: initCenter, zoom: initZoom, pitch: initPitch, bearing: initBearing, attributionControl: { compact: true },
       maxZoom: 16.5, minZoom: 11, antialias: true, fadeDuration: 0, maxTileCacheSize: 220, pixelRatio: Math.min(window.devicePixelRatio || 1, window.innerWidth <= 820 ? 1.5 : 2)
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true }), 'bottom-right');
     let setupDone = false;
     const setup = () => { if (setupDone) return; setupDone = true; setupGameLayers(); };
-    map.on('load', setup);
-    map.on('sourcedata', e => { if (e.sourceId === 'basemap' && e.isSourceLoaded) setup(); });
+    map.once('load', setup);
     setTimeout(setup, 5000);
     function setupGameLayers() {
       const stores = cityStores(cfg);
@@ -1030,15 +1035,28 @@
         } catch (e) {}
         collectRoads();
       }, 600);
-      map.on('sourcedata', e => { if (e.sourceId === 'basemap' && e.isSourceLoaded) { if (!segments.length) collectRoads(); else if (!poiList.length) { collectPOIs(); collectLights(); } else if (lastCollectCtr && map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); if (!stationsDone) collectStations(); } });
-      let lastCollectCtr = null, lastCollectZoom = -1;
+      let lastCollectCtr = null, lastCollectZoom = -1, sdT = 0;
       const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); };
+      map.on('sourcedata', e => {
+        if (e.sourceId !== 'basemap' || !e.isSourceLoaded) return;
+        clearTimeout(sdT);
+        sdT = setTimeout(() => {
+          if (!map) return;
+          if (!segments.length) collectRoads();
+          else if (!poiList.length) { collectPOIs(); collectLights(); }
+          else if (lastCollectCtr && map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll();
+          if (!stationsDone) collectStations();
+        }, 300);
+      });
       map.on('idle', () => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); });
       let mvT = 0;
       map.on('moveend', () => { clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
       setTimeout(() => { if (layers.d3) apply3D(); }, 700);
       applyLabelVis();
     }
+    const syncZoomLod = () => { if (map) overlay.classList.toggle('cr-zoom-far', map.getZoom() < 12.6); };
+    syncZoomLod();
+    map.on('zoom', syncZoomLod);
     map.on('click', () => { sheet.classList.remove('on'); if (hiOn) clearHi(); });
   }
 
@@ -1046,15 +1064,21 @@
     const r = wxCanvas.parentElement.getBoundingClientRect();
     wxCanvas.width = r.width; wxCanvas.height = r.height;
   }
+  let wxDirty = true, lastFogOp = -1, lastFlashOp = -1, lastClockStr = '', lastWxStr = '', trainsCleared = false, busCleared = false;
   function seedParticles(kind) {
-    particles = [];
+    particles = []; wxDirty = true;
     const n = kind === 'rain' || kind === 'storm' ? 130 : kind === 'snow' ? 90 : 0;
     for (let i = 0; i < n; i++) particles.push({ x: Math.random() * wxCanvas.width, y: Math.random() * wxCanvas.height, s: 0.5 + Math.random() * 0.9, o: Math.random() * 6.28 });
   }
   let lastT = 0, frame = 0;
   let extClock = false, vehT = 0;
-  function loop(t) {
+  document.addEventListener('visibilitychange', () => {
     if (!isOpen) return;
+    if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
+    else { lastT = 0; if (!raf) raf = requestAnimationFrame(loop); }
+  });
+  function loop(t) {
+    if (!isOpen || document.hidden) { raf = 0; return; }
     raf = requestAnimationFrame(loop);
     const dt = Math.min((t - lastT) / 1000 || 0.016, 0.05); lastT = t; frame++;
     vehT += dt; const vehStep = vehT >= 0.085; const vdt = vehStep ? vehT : 0; if (vehStep) vehT = 0;
@@ -1077,18 +1101,28 @@
       const src = map.getSource('cars');
       if (src) src.setData(carsGeoJSON());
     }
-    // trains + moving buses
+    // trains + moving buses (skip GeoJSON serialization when layer is off)
     if (map && vehStep && (trains.length || busVehicles.length)) {
-      for (const v of trains) { v.d += v.speed * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
-      const ts = map.getSource('trains');
-      if (ts) ts.setData({ type: 'FeatureCollection', features: layers.routes ? trains.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlongRaw(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) : [] });
-      for (const v of busVehicles) { v.d += v.speed * spdF * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
-      const bs = map.getSource('busmove');
-      if (bs) bs.setData({ type: 'FeatureCollection', features: layers.bus ? busVehicles.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) : [] });
+      if (layers.routes && trains.length) {
+        trainsCleared = false;
+        for (const v of trains) { v.d += v.speed * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
+        const ts = map.getSource('trains');
+        if (ts) ts.setData({ type: 'FeatureCollection', features: trains.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlongRaw(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) });
+      } else if (!layers.routes && !trainsCleared) {
+        trainsCleared = true; const ts = map.getSource('trains'); if (ts) ts.setData({ type: 'FeatureCollection', features: [] });
+      }
+      if (layers.bus && busVehicles.length) {
+        busCleared = false;
+        for (const v of busVehicles) { v.d += v.speed * spdF * v.dir * vdt * 2; if (v.d > v.seg.L) { v.d = v.seg.L; v.dir = -1; } if (v.d < 0) { v.d = 0; v.dir = 1; } }
+        const bs = map.getSource('busmove');
+        if (bs) bs.setData({ type: 'FeatureCollection', features: busVehicles.map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(v.seg, v.d) }, properties: { color: v.color, label: v.label } })) });
+      } else if (!layers.bus && !busCleared) {
+        busCleared = true; const bs = map.getSource('busmove'); if (bs) bs.setData({ type: 'FeatureCollection', features: [] });
+      }
     }
-    // pedestrians
-    if (map && peds.length && vehStep) {
-      for (const pd of peds) { pd.d += pd.speed * pd.dir * vdt * 3; if (pd.d > pd.seg.L) { pd.d = pd.seg.L; pd.dir = -1; } if (pd.d < 0) { pd.d = 0; pd.dir = 1; } }
+    // pedestrians (update every 2nd vehStep ~170ms)
+    if (map && peds.length && vehStep && (frame & 1) === 0) {
+      for (const pd of peds) { pd.d += pd.speed * pd.dir * vdt * 6; if (pd.d > pd.seg.L) { pd.d = pd.seg.L; pd.dir = -1; } if (pd.d < 0) { pd.d = 0; pd.dir = 1; } }
       const ph = phaseOf(hour);
       const dens = ph === '午市' || ph === '晚市' ? 1 : ph === '早市' ? 0.75 : ph === '下午茶' ? 0.55 : ph === '夜宵' ? 0.3 : 0.06;
       const src = map.getSource('peds');
@@ -1100,34 +1134,41 @@
     const phNow = phaseOf(hour);
     if (phNow !== lastPhase) { lastPhase = phNow; if (map) { applyStoreStatus(); updateCongestion(); } }
     if (map && frame % 1500 === 0) updateCongestion();
-    // weather canvas
-    const ctx = wxCanvas.getContext('2d');
-    ctx.clearRect(0, 0, wxCanvas.width, wxCanvas.height);
-    if (wx.k === 'rain' || wx.k === 'storm') {
-      ctx.strokeStyle = 'rgba(174,194,214,0.65)'; ctx.lineWidth = 1.1; ctx.beginPath();
-      for (const p of particles) {
-        p.y += (560 + p.s * 300) * dt; p.x -= 130 * dt;
-        if (p.y > wxCanvas.height) { p.y = -14; p.x = Math.random() * (wxCanvas.width + 60); }
-        ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 3, p.y + 11);
-      }
-      ctx.stroke();
-    } else if (wx.k === 'snow') {
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      for (const p of particles) {
-        p.y += (36 + p.s * 42) * dt; p.x += Math.sin(t / 800 + p.o) * 14 * dt;
-        if (p.y > wxCanvas.height) { p.y = -4; p.x = Math.random() * wxCanvas.width; }
-        ctx.beginPath(); ctx.arc(p.x, p.y, 1 + p.s * 1.3, 0, 6.29); ctx.fill();
+    // weather canvas (skip clearRect when idle clear weather)
+    if (particles.length || wxDirty) {
+      const ctx = wxCanvas.getContext('2d');
+      ctx.clearRect(0, 0, wxCanvas.width, wxCanvas.height);
+      wxDirty = particles.length > 0;
+      if (wx.k === 'rain' || wx.k === 'storm') {
+        ctx.strokeStyle = 'rgba(174,194,214,0.65)'; ctx.lineWidth = 1.1; ctx.beginPath();
+        for (const p of particles) {
+          p.y += (560 + p.s * 300) * dt; p.x -= 130 * dt;
+          if (p.y > wxCanvas.height) { p.y = -14; p.x = Math.random() * (wxCanvas.width + 60); }
+          ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 3, p.y + 11);
+        }
+        ctx.stroke();
+      } else if (wx.k === 'snow') {
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        for (const p of particles) {
+          p.y += (36 + p.s * 42) * dt; p.x += Math.sin(t / 800 + p.o) * 14 * dt;
+          if (p.y > wxCanvas.height) { p.y = -4; p.x = Math.random() * wxCanvas.width; }
+          ctx.beginPath(); ctx.arc(p.x, p.y, 1 + p.s * 1.3, 0, 6.29); ctx.fill();
+        }
       }
     }
-    fogEl.style.opacity = wx.k === 'fog' ? 0.45 : 0;
+    const fogOp = wx.k === 'fog' ? 0.45 : 0;
+    if (fogOp !== lastFogOp) { lastFogOp = fogOp; fogEl.style.opacity = fogOp; }
     flashT = Math.max(0, flashT - dt);
     if (wx.k === 'storm') { lightningAt -= dt; if (lightningAt <= 0) { flashT = 0.12; lightningAt = 5 + Math.random() * 9; } }
-    flashEl.style.opacity = flashT > 0 ? 0.5 : 0;
+    const flashOp = flashT > 0 ? 0.5 : 0;
+    if (flashOp !== lastFlashOp) { lastFlashOp = flashOp; flashEl.style.opacity = flashOp; }
     const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
     const phase = hour < 5 ? '打烊' : hour < 10 ? '早市' : hour < 14 ? '午市' : hour < 17 ? '下午茶' : hour < 21 ? '晚市' : '夜宵';
-    clockEl.textContent = `第 ${day} 天 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}${curHoliday ? ' · ' + curHoliday.name : ''}`;
+    const clockStr = `第 ${day} 天 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}${curHoliday ? ' · ' + curHoliday.name : ''}`;
+    if (clockStr !== lastClockStr) { lastClockStr = clockStr; clockEl.textContent = clockStr; }
     const tOff = { sun: 2, cloud: 0, rain: -3, storm: -4, snow: -11, fog: -2 }[wx.k];
-    wxEl.textContent = `${wx.icon} ${wx.name} ${Math.round(tempBase + tOff + (dayF - 0.5) * 3)}°`;
+    const wxStr = `${wx.icon} ${wx.name} ${Math.round(tempBase + tOff + (dayF - 0.5) * 3)}°`;
+    if (wxStr !== lastWxStr) { lastWxStr = wxStr; wxEl.textContent = wxStr; }
   }
 
   overlay.querySelectorAll('.crchip').forEach(ch => ch.addEventListener('click', () => {
@@ -1169,6 +1210,12 @@
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
-    clearHi() { clearHi(); }
+    clearHi() { clearHi(); },
+    layers() { return Object.assign({}, layers); },
+    toggleLayer(l) {
+      const ch = overlay.querySelector('.crchip[data-l="' + l + '"]');
+      if (ch) ch.click();
+      return !!layers[l];
+    }
   };
 })();

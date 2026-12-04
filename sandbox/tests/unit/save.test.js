@@ -86,10 +86,10 @@ function quotaStorage() {
   };
 }
 
-test('常量与键名：存档格式 1、游戏 v1.0、键 twin_save_v1（不用手机游戏的 3）', () => {
+test('常量与键名：存档格式 1、游戏 v1.1、键 twin_save_v1（不用手机游戏的 3）', () => {
   const g = freshGame();
   expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.0');
+  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.1');
   expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
 });
 
@@ -102,7 +102,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, '__r.restored')).toBe(false);
   expect(ev(g, '__r.seeded')).toBe(true);
   expect(ev(g, '__r.format')).toBe(1);
-  expect(ev(g, '__r.gameVersion')).toBe('v1.0');
+  expect(ev(g, '__r.gameVersion')).toBe('v1.1');
   expect(ev(g, '__r.savedDay')).toBe(214);
   expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
@@ -117,7 +117,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(typeof raw).toBe('string');
   const p = JSON.parse(raw);
   expect(p.format).toBe(1);
-  expect(p.gameVersion).toBe('v1.0');
+  expect(p.gameVersion).toBe('v1.1');
   expect(p.savedDay).toBe(214);
   expect(typeof p.savedAt).toBe('string');
   expect(p.savedAt.length).toBeGreaterThan(0);
@@ -130,7 +130,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
     .forEach(k => expect(Object.prototype.hasOwnProperty.call(p.game, k)).toBe(true));
   // 最近一次保存信息可供设置页展示
-  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.0');
+  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.1');
   expect(ev(g, 'twinSaveLastInfo().savedDay')).toBe(214);
   expect(ev(g, 'twinSaveLastInfo().bytes')).toBeGreaterThan(100000);
 });
@@ -400,7 +400,7 @@ test('手动保存 twinSaveManual：返回 ok，含天数/字节/版本号', () 
   expect(ev(g, '__w.ok')).toBe(true);
   expect(ev(g, '__w.day')).toBe(214);
   expect(ev(g, '__w.format')).toBe(1);
-  expect(ev(g, '__w.gameVersion')).toBe('v1.0');
+  expect(ev(g, '__w.gameVersion')).toBe('v1.1');
   expect(ev(g, '__w.bytes')).toBeGreaterThan(100000);
 });
 
@@ -508,4 +508,64 @@ test('属性测试：任意天数/现金/贷款数组保存→恢复一致', () 
         ev(b, 'JSON.stringify(GAME.state.money.loans)') === JSON.stringify(loans) &&
         ev(b, 'EMP.length') === 203 && ev(b, 'APPR.length') === 40;
     }), { numRuns: 8 });
+});
+
+/* ---- v1.1 回归：核发防重 / 存款不双算 / 税务与五险一金进存档 ---- */
+test('核发防重：同一自然月第二次核发被拒绝且现金不动', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st); GAME.mut.money.earn(10000000, '测试注资');`);
+  const cash0 = ev(g, 'GAME.state.money.cash');
+  expect(ev(g, 'SIM.disbursePayroll().ok')).toBe(true);
+  const cash1 = ev(g, 'GAME.state.money.cash');
+  expect(cash1).toBeLessThan(cash0);
+  const r2 = ev(g, 'SIM.disbursePayroll()');
+  expect(r2.ok).toBe(false);
+  expect(r2.already).toBe(true);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(cash1);
+});
+
+test('核发不重复记员工存款：核发前后员工存款总额不变（存款只由 life 月循环记）', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st); GAME.mut.money.earn(10000000, '测试注资');`);
+  const dep0 = ev(g, 'SIM.data.emps().reduce((n, e) => n + (e.deposit || 0), 0)');
+  expect(ev(g, 'SIM.disbursePayroll().ok')).toBe(true);
+  const dep1 = ev(g, 'SIM.data.emps().reduce((n, e) => n + (e.deposit || 0), 0)');
+  expect(dep1).toBe(dep0);
+});
+
+test('税务与五险一金进存档：保存→恢复后税单与核发标记不丢；老存档缺失时给默认值', () => {
+  const g = freshGame();
+  const st = memStorage();
+  put(g, '__st', st);
+  ev(g, `twinSaveBoot(__st);
+    SIM.tax.pendingReturns.push({ id: 'VAT-2026-11', kind: 'vat', freq: '月报', title: '增值税及附加', period: '2026年11月', dueDay: 229, taxDue: 123456, vatDue: 110000, surtaxTotal: 13456, detail: '测', status: '待申报', base: { rev: 1000000, food: 100000, rent: 50000, labor: 80000, util: 60000, days: 30 } });
+    SIM.tax.accruedMonth = { rev: 111, food: 22, rent: 33, labor: 44, util: 55, days: 3 };
+    SIM.tax.carryoverCredit = 777;
+    SIM.benefits.lastDisburseDay = 214; SIM.benefits.paidTotal = 999999;
+    globalThis.__p = twinSaveBuildPayload();`);
+  const p = JSON.parse(ev(g, 'JSON.stringify(__p)'));
+  expect(p.format).toBe(1);
+  expect(p.sim.tax.pendingReturns.length).toBe(1);
+  expect(p.sim.tax.pendingReturns[0].id).toBe('VAT-2026-11');
+  expect(p.sim.tax.carryoverCredit).toBe(777);
+  expect(p.sim.benefits.lastDisburseDay).toBe(214);
+  // 跨上下文恢复
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__p2 = JSON.parse(__raw); twinSaveBoot(__st); twinSaveRestorePayload(__p2);`);
+  expect(ev(b, 'SIM.tax.pendingReturns.length')).toBe(1);
+  expect(ev(b, 'SIM.tax.pendingReturns[0].taxDue')).toBe(123456);
+  expect(ev(b, 'SIM.tax.accruedMonth.rev')).toBe(111);
+  expect(ev(b, 'SIM.tax.carryoverCredit')).toBe(777);
+  expect(ev(b, 'SIM.benefits.lastDisburseDay')).toBe(214);
+  expect(ev(b, 'SIM.benefits.paidTotal')).toBe(999999);
+  // 老存档（v1.0，无 sim.tax / sim.benefits）：恢复不抛错，保留默认值
+  delete p.sim.tax; delete p.sim.benefits;
+  const c = freshGameWithRaw(JSON.stringify(p));
+  ev(c, `globalThis.__p3 = JSON.parse(__raw); twinSaveBoot(__st); twinSaveRestorePayload(__p3);`);
+  expect(ev(c, 'SIM.tax.pendingReturns.length')).toBe(0);
+  expect(ev(c, 'SIM.benefits.lastDisburseDay')).toBe(-1);
 });

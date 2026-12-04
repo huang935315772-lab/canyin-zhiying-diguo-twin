@@ -268,7 +268,8 @@ try {
   t = await sheetText();
   const storeRows = await page.evaluate(() => document.querySelectorAll('#storeTbl .tabulator-row').length);
   check('门店管理：总览表 8 家档案店', storeRows === 8, 'rows=' + storeRows);
-  check('门店管理：预警条/月营收 KPI', t.includes('差评预警') && t.includes('本月总营收'), 'len=' + t.length);
+  const lowRated = await page.evaluate(() => (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX) ? BIZ.storesX.some(s => (s.rating || 5) < 4) : false));
+  check('门店管理：日均总营收 KPI + 差评预警仅在有评分<4 的店时出现', t.includes('日均总营收') && (!lowRated || t.includes('差评预警')), 'len=' + t.length + ' lowRated=' + lowRated);
   await page.locator('#stQ').fill('广州');
   await page.waitForTimeout(600);
   const storeRowsF = await page.evaluate(() => document.querySelectorAll('#storeTbl .tabulator-row').length);
@@ -539,7 +540,7 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.0 + 保存进度按钮', t.includes('v1.0') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  check('系统设置：版本 v1.1 + 保存进度按钮', t.includes('v1.1') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');

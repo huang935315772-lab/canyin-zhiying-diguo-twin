@@ -173,8 +173,13 @@ function lifeDayTick() {
   // 2) 发薪日（每月第 1 天）：薪资到账、扣消费
   if ((gDay - 1) % 30 === 0 && LIFE.lastPayDay !== gDay) {
     LIFE.lastPayDay = gDay;
-    EMP.forEach(e => { const spend = e.spend.rent + e.spend.living + e.spend.transport + e.spend.other; e.deposit += e.salary - spend; if (e.deposit < 0) { e.stress = Math.min(98, e.stress + 8); e.satisfaction = Math.max(15, e.satisfaction - 4); } });
-    feedAdd('财务管理中心', '财务总监', '本月薪资已发放：总部 ' + EMP.length + ' 人，合计 ' + fmt(EMP.reduce((n, e) => n + e.salary, 0)), '财务');
+    EMP.forEach(e => { const spend = e.spend.rent + e.spend.living + e.spend.transport + e.spend.other; const net = (typeof SIM !== 'undefined' && typeof SIM.calcEmpBenefits === 'function') ? SIM.calcEmpBenefits(e).netPay : e.salary; e.deposit += net - spend; if (e.deposit < 0) { e.stress = Math.min(98, e.stress + 8); e.satisfaction = Math.max(15, e.satisfaction - 4); } });
+    if (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') {
+      const ps = SIM.calcPayrollSummary();
+      feedAdd('财务管理中心', '财务总监', '本月薪酬及五险一金已核算：实发 ' + fmt(ps.netPay) + '（代扣 ' + fmt(ps.empDeduct) + ' · 企业承担 ' + fmt(ps.corpExtra) + '）', '财务');
+    } else {
+      feedAdd('财务管理中心', '财务总监', '本月薪资已发放：总部 ' + EMP.length + ' 人，合计 ' + fmt(EMP.reduce((n, e) => n + e.salary, 0)), '财务');
+    }
   }
   // 3) 休假安排：每天 1–2 人休年假
   const onLeave = EMP.filter(e => e.state === '休假中').length;

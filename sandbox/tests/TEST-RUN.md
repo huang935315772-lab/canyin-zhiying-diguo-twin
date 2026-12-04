@@ -1,6 +1,26 @@
 # 测试运行记录
 
-## 2026-12-03（手机端 mobile.html 新建，twin v1.0 横屏入口）
+## 2026-12-04（v1.1 PC 端全套验收，工人 E）
+
+- 原型 twin.html 722,769 → 724,457 字节（md5 8daf273b5f24c96ffe6ba433ed703509）；`sandbox/sim.js`、`save.js` 与 twin.html 内副本同步改。
+- `./test-all.sh`：Vitest **217/218** + 冒烟 **15/15**。唯一失败是 sim-perf 墙钟预算（68 店快进 1 天中位数 195–267ms > 100ms）：同机同脚本 A/B 对照证明不是 v1.1 回归——v1.0 sim.js 同测 194–371ms，v1.1 为 194–324ms（68 店两轮：279 vs 299、324 vs 371，v1.1 持平或更快）；Dec-2 优化值 94ms 是空闲机测的，当前共享 VM 常年负载 4–6（另一工人的 Chromium swiftshader GPU 进程持续占 73% CPU），墙钟数整体膨胀约 3 倍。未放宽预算，机器空闲时重跑 `./test-all.sh` 即可复核。
+- sim-twin：功能项 **23/23 全过**（午夜结算现金分毫不差、30 天发薪 1 次、流失 1 次、perf 90 提名/87 不提名、青菜采购申请等），两次重跑均卡在截图/表格等待超时（`page.screenshot` 60s、`waitForFunction` 30s），属高负载下 Playwright 超时；门店总览表单独复核 8 行真实数据、零 pageerror。任务清单称 26 项，脚本实际注册 24 项检查（含异常项），23 项功能检查 + 3 项收尾检查（表格/零 pageerror/零 console error）未及跑完。
+- v1-verify：**27/27 通过**（借 ¥890,000、日息 ¥94、利息对账精确；老存档格式 1 可读）。初跑 25/27：两处现金检查是测试竞态（时钟 1× 实时跑，取 A 与点保存之间签收一单配送即漂移 +141；刷新后 12s 等待再漂 +72），存档本身分毫不差——停表复核保存与读档现金 3 次全等（270390 → 270390），刷新后漂移系启动窗口签收单。修法：测试在取 A 前停表，读档校验改用存档现金 + 启动窗口配送台账净额对账（`tests/e2e/v1-verify.mjs`）；另把 5 处 v1.0 版本断言更新为 v1.1（存档格式仍为 1）。
+- city-panel：**31/31**；delivery-map：**26/26**；delivery-verify：功能 **10/10**（仅末尾截图 60s 超时）；delivery-center：功能 **7/7**（仅末尾截图 30s 超时）。
+- sim 重点验收（5 断言点，Node 沙箱 + 浏览器）：(a) 30 天现金对账分毫不差（Δ=62,103 = 结算利润 −22,410 + 配送台账 84,513，逐日 30 天全对）；(b) 核发防重通过（第二次拒绝、现金不动）；(c) 税务单跨月 1 张 VAT、跨季 1 张 CIT、金额 = calcTax 重算、滞纳金公式非零验证 500/100500、盈利月手算核对 53831/3230/3747 全中、刷新后税单不丢失（浏览器真刷新亦验证）；(d) sim-twin 旧规则回归见上；(e) 三种快进 1 天快照完全一致（现金 285,215、订单 3007、营收 99,231）。
+- 性能对照（bench-sim.mjs，同机 A/B）：8/68/200/500 店快进 1 天 v1.1 为 194/279/451/1494ms，v1.0 为 195/299/901/2128ms——v1.1 不慢于 v1.0；Dec-2 优化值 99/94/234/544ms 是空闲机测的，勿当通过线。首屏：v1.1 首瓦片 5.7s、地图 canvas 0.89s、12s 内瓦片请求 14；v1.0 为 9.6s、3.7s、25（68MB 广州地图同一份数据，负载波动大，仅供参考）。
+- PC 回归对照：主界面/总部总览/配送面板与 fea5929 截图逐对看过，结构一致（14 大中心同部门/编制/预算、配送三页签同 KPI 卡），差异仅实时数据（现金、今日营收/单量）与瞬时 toast/弹窗。截图在 `~/workspace/workerE-logs/shots/`（v11/v10-fea5929 各 3 张）。
+
+## 本轮修掉的问题
+
+1. **核发无月度防重（sim.js `disbursePayroll`）**：`lastDisburseDay` 只写不读，同一月点两次重复扣现金。改法：读 `lastDisburseDay`，与当日同自然月（`SIM._taxYm().ym`）即拒绝 `{ ok:false, already:true }`；按钮提示遇无 `need` 时不再拼 `¥NaN`（twin.html 渲染处）。
+2. **员工存款双算（life.js 月循环 + `disbursePayroll`）**：月循环发薪日记 `netPay − 消费`、核发又加 `netPay`，同一月存款多记一份。改法：以 life.js 月循环为准，核发不再动 `e.deposit`，只负责企业侧现金支出（totalCost）与台账；已补单测。
+3. **税务/五险一金状态不进存档（save.js `_saveSimSnapshot`/`_saveRestoreSim`）**：刷新后 `pendingReturns`、累计额、`lastDisburseDay` 全丢。改法：快照加 `tax`/`benefits` 整体克隆，恢复时有则写回、无则保留默认值（老存档 v1.0 无此字段）；`TWIN_SAVE_FORMAT` 仍为 1；已补单测（含老存档恢复）。
+4. **`SIM.reset()` 丢 `_perf` 计时字段致 `SIM.stats()` 抛错（sim.js:796）**：reset 把 `_perf` 写回 `{ deptScanned, deptSkipped }`，`ticks/totalMs/maxTickMs/lastTickMs` 变 undefined，`fastForwardAsync` 完成时调 `stats()` 抛 `TypeError`（Node 实测复现）。改法：reset 恢复完整 `_perf` 结构；twin.html 同步。
+5. **快进步长不无关（sim.js `_advance`/`_flowAll`）**：60 分钟 chunk 先把 `SIM.min` 跳到 chunk 末尾再跑 12 个 5 分钟切片，12 片全用末尾小时的客流曲线，`tick(1440)` 与 288×`tick(5)` 跑同一天营收差 6.25%（现金 281,558 vs 284,585）。改法：每个切片用起始分钟所在小时（`SIM.min − _flowAcc` 推导，不引新状态），`_flowAll` 接受可选 `sliceHour` 参数。修后三种快进（tick(1440)/288×tick(5)/fastForwardAsync）快照完全一致。另把过期的 v1.0 版本断言更新为 v1.1（`save.test.js` 5 处 + `v1-verify.mjs` 2 处）；`v1-verify.mjs` 的两处现金竞态见上。新增回归单测 3 项（`save.test.js` 末尾）。
+- 未动：game-repo（V23 封存）、twin-repo、mobile.html / mobile-sections.js / mobile-shell.js、twin 仓库根目录 index.html；待定问题一律不动（晨间开场重复代码、费用口径、复购率、P&L 损益不平、晋升门槛 ≥88、cityreal.js:876 星火残留、标题「指挥中心」残留）。
+- 验收脚本与日志：`~/workspace/workerE-logs/`（sim-accept-node 各分项、test-all-2、v1b、retry-*、regress.json、shots/）；沙箱内临时脚本已清理。
+
 
 - 新增：`ui-framework/prototype/mobile.html`（只做横屏：左窄图标栏 + 地图主界面 + 右侧可收起信息面板 + 底部数据条；弹层从右侧滑出）+ `sandbox/tests/e2e/mobile-verify.mjs`（五屏全通、本地存档读写、PC 开店→同一浏览器手机端看到同一家店；全部用 `page.touchscreen.tap` 真实触屏点按，滑动用 CDP 真实触摸事件）；`prototype/sandbox` 为指向 `../../sandbox` 的开发用符号链接（仅原型目录有，twin 仓库根目录自带真实 sandbox/，mobile.html 用同样的 `sandbox/xxx.js` 相对路径）。
 - mobile-verify：**30/30 通过**，零 pageerror、零 console error（cityreal 图层噪音按整类过滤，见脚本注释）；横屏 844×390 与 932×430、竖屏只测横屏提示。截图：`ui-framework/desktop-shots/94-mobile-{home,map,stores,hq,me,portrait}.png`。

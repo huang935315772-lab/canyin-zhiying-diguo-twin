@@ -61,37 +61,46 @@
   #districts { position: absolute; top: 12px; left: 16px; display: flex; gap: 7px; pointer-events: auto; }
   #districts button { padding: 7px 16px; border-radius: 9px; border: 1px solid var(--line); background: rgba(18,40,68,.72); color: #C7D9EC; font-family: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; backdrop-filter: blur(8px); }
   #districts button.on { background: linear-gradient(160deg, #2B7FD4, #1B5296); color: #fff; border-color: rgba(140,210,255,.6); box-shadow: 0 0 14px rgba(43,127,212,.45); }
-  #tradeCard { position: absolute; left: 300px; top: 168px; width: 218px; padding: 12px 14px; pointer-events: auto; }
+  #tradeCard { position: absolute; left: 300px; top: 168px; width: 218px; padding: 12px 14px; pointer-events: auto; display: none; }
   #tradeCard .tn { font-size: 15px; font-weight: 900; color: #FFF3D6; display: flex; align-items: center; gap: 7px; }
   #tradeCard .tn .pin { color: var(--gold); }
   #tradeCard .tr { display: flex; justify-content: space-between; font-size: 12px; color: var(--mut); margin-top: 7px; font-weight: 700; }
   #tradeCard .tr b { color: #EAF2FB; font-size: 13px; }
   #tradeCard .tr b.hot { color: #FF9D5C; }
   #tradeCard .x { position: absolute; top: 7px; right: 10px; color: var(--mut); cursor: pointer; font-size: 13px; }
+  #mapTools { position: absolute; left: 16px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 5px; padding: 5px 8px; pointer-events: auto; border-radius: 10px; max-width: calc(100% - 32px); }
+  #mapTools button { border: 1px solid rgba(125,195,255,.28); background: rgba(15,31,52,.72); color: #B8CEE4; border-radius: 7px; padding: 4px 10px; font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer; transition: all .15s; }
+  #mapTools button:hover { border-color: rgba(245,200,107,.55); color: #FFF3D6; }
+  #mapTools button.on { background: rgba(240,154,31,.22); border-color: rgba(245,200,107,.7); color: #FFD98A; }
+  .tstat.clickable { cursor: pointer; transition: border-color .15s, background .15s; }
+  .tstat.clickable:hover { border-color: rgba(245,200,107,.65); background: rgba(24,46,74,.9); }
+  .rankRow.clickable, .todoRow.clickable { cursor: pointer; border-radius: 6px; padding-left: 4px; padding-right: 4px; transition: background .15s; }
+  .rankRow.clickable:hover, .todoRow.clickable:hover { background: rgba(245,200,107,.10); }
+  @media (max-width: 960px) { #mapTools { display: none; } }
   /* ===== right city panel ===== */
   #cityPanel { grid-area: city; margin: 12px 10px 8px 0; padding: 13px 14px; overflow: hidden; }
   #cityPanel h3, .bcard h3 { font-size: 13.5px; font-weight: 900; color: #FFF3D6; display: flex; align-items: center; gap: 7px; letter-spacing: .5px; }
   #cityPanel h3::before, .bcard h3::before { content: ""; width: 7px; height: 7px; background: var(--gold); border-radius: 2px; box-shadow: 0 0 8px rgba(245,200,107,.7); }
   #cityPanel h3 .more, .bcard h3 .more { margin-left: auto; font-size: 11px; color: var(--mut); font-weight: 700; cursor: pointer; }
-  .cityHead { display: flex; gap: 11px; margin-top: 11px; }
-  .cityHead img { width: 96px; height: 74px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
-  .cityHead .cn { font-size: 19px; font-weight: 900; color: #fff; }
-  .cityHead .ct { font-size: 11px; color: var(--cyan); font-weight: 800; margin: 2px 0 7px; }
-  .cityHead .cs { font-size: 12px; color: var(--mut); font-weight: 700; display: flex; justify-content: space-between; gap: 14px; }
-  .cityHead .cs b { color: #EAF2FB; font-size: 13.5px; }
-  .rings { display: flex; gap: 10px; margin-top: 13px; }
+  .cityHead { display: flex; gap: 10px; margin-top: 8px; }
+  .cityHead img { width: 78px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex-shrink: 0; }
+  .cityHead .cn { font-size: 18px; font-weight: 900; color: #fff; }
+  .cityHead .ct { font-size: 11px; color: var(--cyan); font-weight: 800; margin: 1px 0 5px; }
+  .cityHead .cs { font-size: 11.5px; color: var(--mut); font-weight: 700; display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+  .cityHead .cs b { color: #EAF2FB; font-size: 13px; }
+  .rings { display: flex; gap: 10px; margin-top: 8px; }
   .ring { flex: 1; text-align: center; }
-  .ring svg { width: 86px; height: 86px; }
-  .ring .rv { font-size: 14.5px; font-weight: 900; color: #fff; margin-top: -58px; }
-  .ring .rl { font-size: 10.5px; color: var(--mut); font-weight: 700; margin-top: 24px; }
+  .ring svg { width: 82px; height: 82px; }
+  .ring .rv { font-size: 14px; font-weight: 900; color: #fff; margin-top: -55px; }
+  .ring .rl { font-size: 10.5px; color: var(--mut); font-weight: 700; margin-top: 32px; }
   .ring .rd { font-size: 10px; color: #7BC98F; font-weight: 800; }
   #heatCv { width: 100%; height: 104px; border-radius: 8px; border: 1px solid var(--line); margin-top: 8px; display: block; }
   .heatLg { display: flex; gap: 14px; font-size: 10.5px; color: var(--mut); font-weight: 700; margin-top: 6px; align-items: center; }
   .heatLg i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
-/* ===== 城市总览面板 · 动态样式（v1.0 城市数据版） ===== */
+/* ===== 城市总览面板 · 动态样式（v1.1 城市数据版） ===== */
   #cityPanel { overflow-y: auto; scrollbar-width: thin; }
   .cityHead .cpSrc { font-size: 10px; color: var(--mut); font-weight: 700; margin-top: 5px; }
-  .cpSec { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .cpSec { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
   .cpT { font-size: 12.5px; font-weight: 900; color: #FFF3D6; display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
   .cpT::before { content: ""; width: 7px; height: 7px; background: var(--gold); border-radius: 2px; box-shadow: 0 0 8px rgba(245,200,107,.7); }
   .cpRow { display: flex; justify-content: space-between; font-size: 12px; color: var(--mut); font-weight: 700; padding: 2.5px 0; }
@@ -314,7 +323,7 @@
   .heatH { font-size: 10.5px; font-weight: 800; color: var(--mut); text-align: center; padding: 4px 0; }
   .heatC { height: 30px; display: grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 5px; cursor: pointer; }
 
-  /* ===== UI polish v1.0 — visual layer only: layered glass, gold hierarchy,
+  /* ===== UI polish v1.1 — visual layer only: layered glass, gold hierarchy,
      card variety, typography rhythm, hover/transition micro-interactions.
      No layout structure, no functionality, no palette change. ===== */
   /* shell chrome: deeper glass + gold seam */
@@ -540,9 +549,9 @@
     <div class="tchip"><span><b id="ckDay">2026年12月3日</b>&nbsp; <span id="ckTime">10:30</span>&nbsp; <span id="ckWk">周四</span></span></div>
     <div class="tchip"><span class="ic" id="ckWxIc">🌆</span><span id="ckWx">晴 26°C</span></div>
     <div class="sp"></div>
-    <div class="tstat"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
-    <div class="tstat blue"><div><div class="v">¥1,286 万</div><div class="l">总营收 <b>+14.6%</b></div></div></div>
-    <div class="tstat blue"><div><div class="v" id="stStoreCount">68</div><div class="l" id="stStoreSub">门店数 · 本市 8 家</div></div></div>
+    <div class="tstat clickable" id="stCashCard" title="点击查看损益总览"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
+    <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v">¥1,286 万</div><div class="l">总营收 <b>+14.6%</b></div></div></div>
+    <div class="tstat blue clickable" id="stStoreCard" title="点击进入门店管理"><div><div class="v" id="stStoreCount">68</div><div class="l" id="stStoreSub">门店数 · 本市 8 家</div></div></div>
     <button class="tbtn" id="btnPause" title="暂停/继续">⏸</button>
     <button class="tbtn" id="btnStep" title="快进一天">⏭</button>
     <button class="tbtn" id="btnSave" title="保存进度">💾</button>
@@ -561,6 +570,16 @@
       <div class="tr"><span>消费力</span><b id="tcSpend">¥128/人</b></div>
       <div class="tr"><span>商圈等级</span><b id="tcGrade">S 级</b></div>
       <div class="tr"><span>竞争</span><b class="hot" id="tcComp">激烈 · 214 家餐饮</b></div>
+    </div>
+    <div id="mapTools" class="glass">
+      <button class="on" data-ml="d3">立体建筑</button>
+      <button class="on" data-ml="heat">商圈热力</button>
+      <button class="on" data-ml="traffic">交通流量</button>
+      <button class="on" data-ml="delivery">外卖配送</button>
+      <button class="on" data-ml="rivals">竞品</button>
+      <button class="on" data-ml="cand">候选铺位</button>
+      <button data-ml="bus">公交</button>
+      <button data-ml="reset" title="回到全市俯瞰视角">视角复位</button>
     </div>
   </div>
   <!-- right city panel -->
@@ -609,14 +628,14 @@
       <div class="cpT">竞争动态</div>
       <div id="cpRivals"></div>
     </div>
-    <h3 style="margin-top:14px">商圈热力图<span class="more">图层 ›</span></h3>
+    <h3 style="margin-top:14px">商圈热力图<span class="more" id="cpHeatLayer">图层 ›</span></h3>
     <canvas id="heatCv" width="520" height="208"></canvas>
     <div class="heatLg"><span><i style="background:#FF5A4D"></i>高</span><span><i style="background:#F5C86B"></i>中</span><span><i style="background:#53B7F5"></i>低</span><span style="margin-left:auto">数据 · 今日客流</span></div>
   </aside>
   <!-- bottom strip -->
   <section id="bottom">
     <div class="bcard glass">
-      <h3>经营数据总览<span class="more">更多 ›</span></h3>
+      <h3>经营数据总览<span class="more" id="bkOverviewMore">更多 ›</span></h3>
       <div class="kpis3">
         <div class="kpi3"><div class="l">🪙 今日营收</div><div class="v" id="bkRev">¥97,186</div><div class="d">▲ +8.2%</div><canvas class="spark" data-seed="3"></canvas></div>
         <div class="kpi3"><div class="l">📊 今日订单</div><div class="v"><span id="bkOrd">8.1</span><small> 万单</small></div><div class="d">▲ +6.1%</div><canvas class="spark" data-seed="7"></canvas></div>
@@ -624,16 +643,12 @@
       </div>
     </div>
     <div class="bcard glass">
-      <h3>门店经营排名<span class="more">更多 ›</span></h3>
+      <h3>门店经营排名<span class="more" id="bkRankMore">更多 ›</span></h3>
       <div id="rankList" style="margin-top:4px"></div>
     </div>
     <div class="bcard glass">
-      <h3>待办事项<span class="badge">3</span><span class="more">更多 ›</span></h3>
-      <div style="margin-top:4px">
-        <div class="todoRow"><span>🔧</span><span>行无疆·天河城店设备需要维护</span><span class="tg">今日</span></div>
-        <div class="todoRow"><span>📉</span><span>行无疆·白云店客流下降，待诊断</span><span class="tg">今日</span></div>
-        <div class="todoRow"><span>🏗️</span><span>新商圈开发推介会</span><span class="tg">明日</span></div>
-      </div>
+      <h3>待办事项<span class="badge" id="bkTodoBadge">0</span><span class="more" id="bkTodoMore">更多 ›</span></h3>
+      <div id="todoList" style="margin-top:4px"></div>
     </div>
     <div id="oppCard" class="glass">
       <img src="assets/skyline.jpg" alt="">

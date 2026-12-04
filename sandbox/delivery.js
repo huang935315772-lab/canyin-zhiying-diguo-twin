@@ -657,10 +657,11 @@ function delivDayReset(day, force) {
 function delivFromFlow(store, n) {
   if (!store || !(n > 0)) return 0;
   var made = 0;
+  var inFlight = n > 0 ? delivOrdersByStore(store.id, true).length : 0;
   for (var i = 0; i < n; i++) {
-    if (delivOrdersByStore(store.id, true).length > 40) break; // 单店在途超 40 单：接不住，需求自然流失
+    if (inFlight > 40) break; // 单店在途超 40 单：接不住，需求自然流失
     var o = delivPlaceOrder({ storeId: store.id, city: store.city, type: 'delivery' });
-    if (o) made++;
+    if (o) { made++; inFlight++; }
   }
   return made;
 }
@@ -688,11 +689,14 @@ function deliveryTick(min) {
   if (st._day == null) st._day = now.day; // 首次推进：认领当前天，不当成换天清零
   else if (st._day !== now.day) delivDayReset(now.day);
   var left = min;
-  while (left > 0) {
+  var actives = st.orders.filter(function (o) { return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0; });
+  while (left > 0 && actives.length > 0) {
     var step = Math.min(5, left);
     left -= step;
-    var actives = st.orders.filter(function (o) { return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0; });
-    for (var i = 0; i < actives.length; i++) _delivStep(actives[i], step);
+    for (var i = 0; i < actives.length; i++) {
+      var ord = actives[i];
+      if (DELIV_ACTIVE_STATES.indexOf(ord.state) >= 0) _delivStep(ord, step);
+    }
   }
 }
 function _delivStep(o, step) {

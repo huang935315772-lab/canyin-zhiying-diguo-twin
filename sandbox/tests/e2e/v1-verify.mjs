@@ -38,7 +38,16 @@ try {
   check('顶栏现金牌渲染', (await page.evaluate(() => (document.querySelector('#stCash') || {}).textContent || '')).includes('¥'));
 
   // ---- 存档：保存 -> 刷新 -> 读档一致 ----
+  // 时钟先停表：游戏以 1× 实时跑，读 A 与点保存之间签收一单配送就会让现金漂移
+  // （实测 +141），存档本身是准的，漂移来自取数窗口。停表后 A 与存档内现金必须分毫不差。
+  await page.evaluate(() => { if (typeof setSpeed === 'function') setSpeed(0); else if (typeof SIM !== 'undefined') SIM.speed = 0; });
   const A = await state();
+  // 记下保存时刻的配送台账 id：刷新后启动窗口（停表抢在第一拍之前仍有约 1 单可能签收，
+  // 实测偶发 +52）内新签的单会让现金再漂，读档校验用台账对账，不把启动漂移算成恢复错误。
+  const savedLedgerIds = await page.evaluate(() => {
+    const led = (GAME.state.delivery && GAME.state.delivery.ledger) || [];
+    return led.map(e => e.id);
+  });
   console.log('[v1] 存档前状态', JSON.stringify(A));
   await page.evaluate(() => document.querySelector('#btnSave').click());
   await page.waitForTimeout(800);
@@ -49,13 +58,19 @@ try {
     return { format: j.format, gameVersion: j.gameVersion, day: j.savedDay, cash: j.game.money.cash, stores: j.game.stores.list.length, emps: j.game.employees.list.length, loan: j.game.money.loan };
   });
   check('手动保存写入 localStorage twin_save_v1', !!saved, saved ? JSON.stringify(saved) : '无');
-  check('存档格式版本 format=1 且 gameVersion=v1.0', saved && saved.format === 1 && saved.gameVersion === 'v1.0');
+  check('存档格式版本 format=1 且 gameVersion=v1.1', saved && saved.format === 1 && saved.gameVersion === 'v1.1');
   check('存档内现金/天数与当前一致', saved && saved.cash === A.cash && saved.day === A.day);
   await page.reload({ waitUntil: 'load', timeout: 90000 });
+  await page.evaluate(() => { if (typeof setSpeed === 'function') setSpeed(0); else if (typeof SIM !== 'undefined') SIM.speed = 0; }); // 刷新后立即停表，再等地图加载
   await page.waitForTimeout(12000);
   const B = await state();
-  console.log('[v1] 读档后状态', JSON.stringify(B));
-  check('刷新读档：现金一致', B.cash === A.cash, `存档前 ${A.cash} / 读档后 ${B.cash}`);
+  // 读档现金 = 存档现金 + 刷新启动窗口内新签配送单的台账净额（启动漂移，见上）。
+  const bootDelivCash = await page.evaluate((ids) => {
+    const led = (GAME.state.delivery && GAME.state.delivery.ledger) || [];
+    return led.filter(e => ids.indexOf(e.id) < 0).reduce((n, e) => n + (e.profit || 0), 0);
+  }, savedLedgerIds);
+  console.log('[v1] 读档后状态', JSON.stringify(B), '启动窗口配送净现金', bootDelivCash);
+  check('刷新读档：现金一致', B.cash === saved.cash + bootDelivCash, `存档 ${saved.cash} / 读档后 ${B.cash}（启动窗口配送 +${bootDelivCash}）`);
   check('刷新读档：天数一致', B.day === A.day, `${A.day} -> ${B.day}`);
   check('刷新读档：门店数一致', B.stores === A.stores, `${A.stores} -> ${B.stores}`);
   check('刷新读档：员工数一致', B.emps === A.emps, `${A.emps} -> ${B.emps}`);
@@ -65,7 +80,7 @@ try {
   await page.evaluate(() => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes('系统设置')); if (b) b.click(); });
   await page.waitForTimeout(1500);
   const settingsText = await page.evaluate(() => document.querySelector('#sheetBody').innerText);
-  check('设置页显示 v1.0', settingsText.includes('v1.0'));
+  check('设置页显示 v1.1', settingsText.includes('v1.1'));
   check('设置页有保存进度入口', settingsText.includes('保存进度'));
   check('设置页文案无禁令命中', !BANNED.test(settingsText));
   await page.screenshot({ path: '../ui-framework/desktop-shots/87-twin-save.png', timeout: 60000 });

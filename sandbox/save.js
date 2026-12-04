@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.0；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.1；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v1.0',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v1.1',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.0';
+var TWIN_GAME_VERSION = 'v1.1';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -141,6 +141,11 @@ function _saveSimSnapshot() {
     logArr: _saveClone(SIM.logArr || []),
     flags: _saveClone(SIM.flags || {}),
     settled: _saveClone(SIM.settled || {}),
+    /* 税务与五险一金状态必须进存档（此前缺失：刷新后 pendingReturns/累计额/
+     * lastDisburseDay 全丢，税单消失、核发防重失效）。老存档（v1.0）无此二字段，
+     * 恢复时缺失即保留默认值，TWIN_SAVE_FORMAT 仍为 1。 */
+    tax: (SIM.tax && typeof SIM.tax === 'object') ? _saveClone(SIM.tax) : null,
+    benefits: (SIM.benefits && typeof SIM.benefits === 'object') ? _saveClone(SIM.benefits) : null,
     queue: queue
   };
 }
@@ -161,6 +166,11 @@ function _saveRestoreSim(snap) {
   if (Array.isArray(snap.logArr)) SIM.logArr = _saveClone(snap.logArr);
   if (_saveIsObj(snap.flags)) SIM.flags = _saveClone(snap.flags);
   if (_saveIsObj(snap.settled)) SIM.settled = _saveClone(snap.settled);
+  /* 税务/五险一金：有快照就整体恢复（pendingReturns、累计额、防重标记都在内）；
+   * 老存档无此字段时保留脚本默认值，不覆盖。SIM.reset() 不碰 tax/benefits，
+   * 所以恢复必须显式写回，不能只依赖 reset。 */
+  if (_saveIsObj(snap.tax)) SIM.tax = _saveClone(snap.tax);
+  if (_saveIsObj(snap.benefits)) SIM.benefits = _saveClone(snap.benefits);
   SIM.queue = [];
   if (Array.isArray(snap.queue)) {
     snap.queue.forEach(function (e) {
@@ -558,7 +568,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.0');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.1');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

@@ -37,7 +37,7 @@ const SIM = {
   // 性能：可播种主随机数（默认 0 时行为与旧版完全一致）、固定步累加器、对象池、脏标记、计数器
   seed: 0, _rng: null, _flowAcc: 0,
   _custPool: [], _poolStats: { created: 0, reused: 0 },
-  _sig: {}, _perf: { deptScanned: 0, deptSkipped: 0 },
+  _sig: {}, _listeners: {}, _perf: { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 },
   _logPool: [],
   _curveSum: 0, _curveNorm: null, _dayFactorCache: {},
   AVG_TICKET: 33, RENT_PER_SQM: 120, LABOR_PER_DAY: 150, FOOD_COST_RATE: 0.38,
@@ -177,14 +177,69 @@ SIM.expectedTraffic = function (store, day, f) {
 /* ================= 连续时间推进 ================= */
 SIM.nowAbs = function () { return SIM.day * 1440 + SIM.min; };
 SIM.setSpeed = function (s) { SIM.speed = [0, 1, 2, 4].includes(s) ? s : 1; return SIM.speed; };
+SIM.on = function (ev, fn) {
+  if (typeof fn !== 'function') return fn;
+  (SIM._listeners[ev] = SIM._listeners[ev] || []).push(fn);
+  return fn;
+};
+SIM.off = function (ev, fn) {
+  const arr = SIM._listeners[ev];
+  if (!arr) return;
+  const i = arr.indexOf(fn);
+  if (i >= 0) arr.splice(i, 1);
+};
+SIM.emit = function (ev, data) {
+  const arr = SIM._listeners[ev];
+  if (!arr || !arr.length) return;
+  for (let i = 0; i < arr.length; i++) {
+    try { arr[i](data); } catch (e) {}
+  }
+};
+SIM.stats = function () {
+  const p = SIM._perf;
+  return {
+    day: SIM.day, min: SIM.min, speed: SIM.speed,
+    ticks: p.ticks, lastTickMs: +p.lastTickMs.toFixed(2), maxTickMs: +p.maxTickMs.toFixed(2),
+    avgTickMs: p.ticks ? +(p.totalMs / p.ticks).toFixed(2) : 0,
+    queueLen: SIM.queue.length, poolReused: SIM._poolStats.reused, poolCreated: SIM._poolStats.created,
+    deptScanned: p.deptScanned, deptSkipped: p.deptSkipped
+  };
+};
 SIM.tick = function (dtMin) {
   if (!SIM.running || SIM.speed === 0 || !(dtMin > 0)) return;
+  const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   let rem = dtMin;
   while (rem > 0) {
     const step = Math.min(rem, 60);
     SIM._advance(step);
     rem -= step;
   }
+  const elapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
+  SIM._perf.ticks++; SIM._perf.totalMs += elapsed; SIM._perf.lastTickMs = elapsed;
+  if (elapsed > SIM._perf.maxTickMs) SIM._perf.maxTickMs = elapsed;
+};
+SIM.fastForwardAsync = function (totalMin, opts) {
+  opts = opts || {};
+  const chunkMin = Math.max(5, opts.chunkMin || 240);
+  let left = Math.max(0, totalMin || 0);
+  return new Promise(resolve => {
+    const run = () => {
+      if (left <= 0 || !SIM.running) {
+        if (opts.onDone) opts.onDone(SIM.stats());
+        resolve(SIM.stats());
+        return;
+      }
+      const step = Math.min(left, chunkMin);
+      const prevSpeed = SIM.speed;
+      if (SIM.speed === 0) SIM.speed = 1;
+      SIM.tick(step);
+      SIM.speed = prevSpeed;
+      left -= step;
+      if (opts.onProgress) opts.onProgress(1 - left / (totalMin || 1), SIM.day, SIM.min);
+      setTimeout(run, 0);
+    };
+    run();
+  });
 };
 SIM._advance = function (m) {
   // 固定时间步累加器：客流只按 5 分钟固定切片推进，与调用步长（1/5/60 分钟）解耦；
@@ -196,10 +251,14 @@ SIM._advance = function (m) {
     const prevMin = SIM.min;
     SIM.min += chunk;
     SIM._flowAcc += chunk;
-    while (SIM._flowAcc >= 5) { SIM._flowAll(5); SIM._flowAcc -= 5; }
+    /* 每个 5 分钟切片用该切片起始分钟所在的小时，而不是 SIM.min（chunk 末尾）：
+     * 切片起始 = SIM.min − _flowAcc（未结算的最早 5 分钟）。否则 tick(1440) 的
+     * 60 分钟 chunk 里 12 个切片全用 chunk 末尾小时的曲线，与 tick(5) 跑同一天
+     * 结果差 6%（实测）。该推导不依赖额外状态，跨午夜的尾巴在切天前补完。 */
+    while (SIM._flowAcc >= 5) { SIM._flowAll(5, Math.floor(((SIM.min - SIM._flowAcc) % 1440) / 60) % 24); SIM._flowAcc -= 5; }
     rem -= chunk;
     if (SIM.min >= 1440) {
-      if (SIM._flowAcc > 0) { SIM._flowAll(SIM._flowAcc); SIM._flowAcc = 0; }
+      if (SIM._flowAcc > 0) { SIM._flowAll(SIM._flowAcc, Math.floor(((SIM.min - SIM._flowAcc) % 1440) / 60) % 24); SIM._flowAcc = 0; }
       SIM.min -= 1440; SIM.day++;
       SIM.data.setDay(SIM.day); SIM.data.setMin(SIM.min);
       SIM._onDayBoundary(SIM.day);
@@ -213,11 +272,308 @@ SIM._advance = function (m) {
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { deliveryTick(m); } catch (err) { SIM.log('错误', '配送推进失败：' + (err && err.message)); } }
   SIM.runDue();
 };
+
+/* ================= 餐饮行业标准纳税体系（真实按月/按季申报） =================
+ * 现实征期规则：
+ *   1. 一般纳税人：增值税及附加税费【按月申报】（每月1–15日申报上月）；企业所得税【按季预缴】（1/4/7/10月1–15日预缴上季）。
+ *   2. 小规模纳税人：增值税及附加税费【按季申报】（季含税 ≤ ¥30万免征）；企业所得税【按季预缴】。
+ *   3. 逾期规则：超过征期15日未申报标记逾期，按日加收万分之五（0.05%）滞纳金。
+ */
+SIM.TAX_RATES = {
+  vatGeneral: 0.06,
+  vatSmall: 0.01,
+  smallExemptMonthly: 100000,
+  smallExemptQuarterly: 300000,
+  inputFoodRate: 0.09,
+  inputRentRate: 0.09,
+  inputUtilRate: 0.13,
+  surtaxUrban: 0.07,
+  surtaxEdu: 0.03,
+  surtaxLocalEdu: 0.02,
+  citSmallMicro: 0.05,
+  citStandard: 0.25,
+  lateFeeRatePerDay: 0.0005,
+};
+SIM.tax = {
+  taxpayerType: 'general', // 'general' 一般纳税人 | 'small' 小规模纳税人
+  invoiceRatio: 0.80,
+  smallMicroCit: true,
+  surtaxHalf: true,
+  carryoverCredit: 0,
+  lastCalKey: '',          // 'YYYY-MM'
+  accruedMonth: { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 },
+  accruedQuarter: { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 },
+  pendingReturns: [],      // [{ id, kind:'vat'|'cit', freq:'月报'|'季报', period:'2026年11月', dueDay, taxDue, detail, status:'待申报'|'逾期', base }]
+  paidTotal: 0,
+  history: [],
+};
+SIM._taxYm = function (day) {
+  const dt = SIM.dateOf(day);
+  const y = dt.getFullYear(), m = dt.getMonth() + 1, d = dt.getDate();
+  const q = Math.ceil(m / 3);
+  return { y, m, d, q, ym: y + '-' + String(m).padStart(2, '0'), yq: y + '年Q' + q };
+};
+SIM.calcTax = function (opts) {
+  opts = opts || {};
+  const R = SIM.TAX_RATES;
+  const revGross = Math.max(0, Number(opts.rev) || 0);
+  const foodCost = Math.max(0, Number(opts.food) || 0);
+  const rentCost = Math.max(0, Number(opts.rent) || 0);
+  const laborCost = Math.max(0, Number(opts.labor) || 0);
+  const utilCost = Math.max(0, Number(opts.util != null ? opts.util : revGross * 0.06) || 0);
+  const otherCost = Math.max(0, Number(opts.other) || 0);
+  const tp = opts.taxpayerType || SIM.tax.taxpayerType || 'general';
+  const periodType = opts.periodType || (tp === 'small' ? 'quarter' : 'month');
+  const invRatio = _clamp(opts.invoiceRatio != null ? opts.invoiceRatio : SIM.tax.invoiceRatio, 0, 1);
+  const carryIn = Math.max(0, Number(opts.carryoverCredit != null ? opts.carryoverCredit : 0) || 0);
+  const smallMicro = opts.smallMicroCit != null ? !!opts.smallMicroCit : !!SIM.tax.smallMicroCit;
+  const surtaxHalf = opts.surtaxHalf != null ? !!opts.surtaxHalf : !!SIM.tax.surtaxHalf;
+
+  let revExTax = revGross, outputVat = 0, inputVat = 0, vatDue = 0, nextCarry = 0, exempt = false;
+  if (tp === 'small') {
+    const exemptCap = periodType === 'quarter' ? R.smallExemptQuarterly : R.smallExemptMonthly;
+    if (revGross <= exemptCap) {
+      exempt = true; revExTax = revGross; vatDue = 0;
+    } else {
+      revExTax = revGross / (1 + R.vatSmall);
+      outputVat = revExTax * R.vatSmall;
+      vatDue = outputVat;
+    }
+  } else {
+    revExTax = revGross / (1 + R.vatGeneral);
+    outputVat = revExTax * R.vatGeneral;
+    const foodInput = (foodCost / (1 + R.inputFoodRate)) * R.inputFoodRate * invRatio;
+    const rentInput = (rentCost / (1 + R.inputRentRate)) * R.inputRentRate * (invRatio * 0.9);
+    const utilInput = (utilCost / (1 + R.inputUtilRate)) * R.inputUtilRate * invRatio;
+    inputVat = foodInput + rentInput + utilInput;
+    const netVat = outputVat - inputVat - carryIn;
+    if (netVat > 0) { vatDue = netVat; nextCarry = 0; }
+    else { vatDue = 0; nextCarry = Math.abs(netVat); }
+  }
+
+  const surtaxMul = (tp === 'small' || surtaxHalf) ? 0.5 : 1;
+  const urbanTax = vatDue * R.surtaxUrban * surtaxMul;
+  const eduTax = vatDue * R.surtaxEdu * surtaxMul;
+  const localEduTax = vatDue * R.surtaxLocalEdu * surtaxMul;
+  const surtaxTotal = urbanTax + eduTax + localEduTax;
+
+  const preTaxProfit = revExTax - (foodCost - (tp === 'general' ? (foodCost / (1 + R.inputFoodRate)) * R.inputFoodRate * invRatio : 0))
+    - (rentCost - (tp === 'general' ? (rentCost / (1 + R.inputRentRate)) * R.inputRentRate * (invRatio * 0.9) : 0))
+    - (utilCost - (tp === 'general' ? (utilCost / (1 + R.inputUtilRate)) * R.inputUtilRate * invRatio : 0))
+    - laborCost - otherCost - surtaxTotal;
+  const citRate = smallMicro ? R.citSmallMicro : R.citStandard;
+  const citDue = preTaxProfit > 0 ? preTaxProfit * citRate : 0;
+
+  const totalTax = vatDue + surtaxTotal + citDue;
+  const burdenRate = revGross > 0 ? totalTax / revGross : 0;
+  return {
+    taxpayerType: tp, periodType, exempt,
+    revGross: Math.round(revGross), revExTax: Math.round(revExTax),
+    outputVat: Math.round(outputVat), inputVat: Math.round(inputVat),
+    vatDue: Math.round(vatDue), nextCarry: Math.round(nextCarry),
+    urbanTax: Math.round(urbanTax), eduTax: Math.round(eduTax), localEduTax: Math.round(localEduTax),
+    surtaxTotal: Math.round(surtaxTotal),
+    preTaxProfit: Math.round(preTaxProfit), citRate, citDue: Math.round(citDue),
+    totalTax: Math.round(totalTax), burdenRate
+  };
+};
+SIM._taxRollPeriod = function (prevDay, curDay) {
+  const tx = SIM.tax;
+  const p0 = SIM._taxYm(prevDay), p1 = SIM._taxYm(curDay);
+  if (p0.ym === p1.ym) {
+    // 检查征期（每月15日后逾期）
+    for (let i = 0; i < tx.pendingReturns.length; i++) {
+      const r = tx.pendingReturns[i];
+      if (r.status === '待申报' && curDay > r.dueDay) {
+        r.status = '逾期';
+        SIM.say('财务管理中心', '财务总监', r.period + ' ' + r.title + ' 已过 15 日征期，产生滞纳金风险，请尽快申报', '预警');
+      }
+    }
+    return;
+  }
+  const dueDay = curDay + (15 - p1.d); // 当月15日对应的游戏日
+  // 1) 一般纳税人：月度增值税及附加
+  if (tx.taxpayerType === 'general' && tx.accruedMonth.days > 0) {
+    const res = SIM.calcTax({ ...tx.accruedMonth, periodType: 'month', carryoverCredit: tx.carryoverCredit });
+    tx.carryoverCredit = res.nextCarry;
+    tx.pendingReturns.push({
+      id: 'VAT-' + p0.ym, kind: 'vat', freq: '月报', title: '增值税及附加',
+      period: p0.y + '年' + p0.m + '月', dueDay,
+      taxDue: res.vatDue + res.surtaxTotal, vatDue: res.vatDue, surtaxTotal: res.surtaxTotal,
+      detail: '销项 ' + res.outputVat.toLocaleString() + ' − 进项 ' + res.inputVat.toLocaleString() + ' + 附加 ' + res.surtaxTotal.toLocaleString(),
+      status: '待申报', base: { ...tx.accruedMonth }
+    });
+    SIM.say('财务管理中心', '财务总监', p0.y + '年' + p0.m + '月增值税及附加账单已生成（¥' + (res.vatDue + res.surtaxTotal).toLocaleString() + '），请在15日前申报', '财务');
+  }
+  if (tx.taxpayerType === 'general') {
+    tx.accruedMonth = { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 };
+  }
+  // 2) 跨季度（1/4/7/10 月初）：小规模增值税季报 + 全部企业所得税季预缴
+  if (p0.q !== p1.q && tx.accruedQuarter.days > 0) {
+    if (tx.taxpayerType === 'small') {
+      const qVat = SIM.calcTax({ ...tx.accruedQuarter, taxpayerType: 'small', periodType: 'quarter' });
+      tx.pendingReturns.push({
+        id: 'VAT-' + p0.yq, kind: 'vat', freq: '季报', title: '增值税及附加',
+        period: p0.yq, dueDay,
+        taxDue: qVat.vatDue + qVat.surtaxTotal, vatDue: qVat.vatDue, surtaxTotal: qVat.surtaxTotal,
+        detail: qVat.exempt ? '季度含税 ≤ ¥30 万免征' : ('1% 减按增值税 ' + qVat.vatDue.toLocaleString() + ' + 附加 ' + qVat.surtaxTotal.toLocaleString()),
+        status: '待申报', base: { ...tx.accruedQuarter }
+      });
+    }
+    const qCit = SIM.calcTax({ ...tx.accruedQuarter, periodType: 'quarter', carryoverCredit: 0 });
+    tx.pendingReturns.push({
+      id: 'CIT-' + p0.yq, kind: 'cit', freq: '季报', title: '企业所得税预缴',
+      period: p0.yq, dueDay,
+      taxDue: qCit.citDue, vatDue: 0, surtaxTotal: 0,
+      detail: qCit.preTaxProfit > 0 ? ('应纳税所得额 ¥' + qCit.preTaxProfit.toLocaleString() + ' × ' + Math.round(qCit.citRate * 100) + '%') : '季度亏损，零申报',
+      status: '待申报', base: { ...tx.accruedQuarter }
+    });
+    SIM.say('财务管理中心', '财务总监', p0.yq + ' 季度企业所得税预缴申报表已生成（¥' + qCit.citDue.toLocaleString() + '），请在15日前申报', '财务');
+    tx.accruedQuarter = { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 };
+    if (tx.taxpayerType === 'small') tx.accruedMonth = { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 };
+  }
+};
+SIM.fileReturn = function (retId) {
+  const tx = SIM.tax;
+  const idx = retId ? tx.pendingReturns.findIndex(r => r.id === retId) : 0;
+  if (idx < 0 || !tx.pendingReturns.length) return { ok: false, reason: '当前没有待申报期次' };
+  const r = tx.pendingReturns[idx];
+  const lateDays = SIM.day > r.dueDay ? (SIM.day - r.dueDay) : 0;
+  const lateFee = lateDays > 0 ? Math.round(r.taxDue * SIM.TAX_RATES.lateFeeRatePerDay * lateDays) : 0;
+  const payAmt = r.taxDue + lateFee;
+  const cash = SIM.data.cash();
+  if (payAmt > 0 && cash < payAmt) return { ok: false, reason: '可用现金不足以缴纳税款', need: payAmt, cash };
+  if (payAmt > 0) {
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      GAME.mut.money.spend(payAmt, r.period + ' ' + r.title);
+    } else {
+      SIM.data.addCash(-payAmt);
+    }
+  }
+  tx.pendingReturns.splice(idx, 1);
+  tx.paidTotal += payAmt;
+  tx.history.unshift({ day: SIM.day, period: r.period, freq: r.freq, title: r.title, taxDue: r.taxDue, lateFee, totalPaid: payAmt });
+  if (tx.history.length > 24) tx.history.length = 24;
+  SIM.say('财务管理中心', '财务总监', '已完成 ' + r.period + '「' + r.title + '（' + r.freq + '）」申报，实缴 ¥' + payAmt.toLocaleString() + (lateFee ? '（含滞纳金 ¥' + lateFee.toLocaleString() + '）' : ''), '财务');
+  SIM.log('税务', r.period + ' ' + r.title + ' 申报 ¥' + payAmt.toLocaleString());
+  return { ok: true, paid: payAmt, lateFee, item: r };
+};
+
+
+/* ================= 员工五险一金与企业年金体系 =================
+ * 法定五险（以广州餐饮服务行业标准为基准，基数上下限 5,500 ~ 28,000）：
+ *   养老：企业 15% / 个人 8%
+ *   医疗（含生育合并）：企业 6.85% / 个人 2%
+ *   失业：企业 0.8% / 个人 0.2%
+ *   工伤：企业 0.2% / 个人 0%
+ * 自定义项（HR 在人力资源中心配置，财务管理中心统一核算发放）：
+ *   住房公积金：5% ~ 12%（双边等比，默认 8%）
+ *   企业年金：企业 0% ~ 8%（默认 2%），个人 0% ~ 4%（默认 1%）
+ */
+SIM.BENEFIT_RATES = {
+  baseMin: 5500,
+  baseMax: 28000,
+  pensionCorp: 0.15, pensionEmp: 0.08,
+  medicalCorp: 0.0685, medicalEmp: 0.02,
+  unempCorp: 0.008, unempEmp: 0.002,
+  injuryCorp: 0.002, injuryEmp: 0,
+};
+SIM.benefits = {
+  fundRate: 0.08,        // 公积金比例（0.05 ~ 0.12）
+  annuityCorpRate: 0.02, // 企业年金·企业比例（0 ~ 0.08）
+  annuityEmpRate: 0.01,  // 企业年金·个人比例（0 ~ 0.04）
+  paidTotal: 0,
+  lastDisburseDay: -1,
+  history: [],
+};
+SIM.calcEmpBenefits = function (emp) {
+  const B = SIM.BENEFIT_RATES, cfg = SIM.benefits;
+  const gross = Math.max(0, Number(emp && emp.salary) || 0);
+  const base = _clamp(gross, B.baseMin, B.baseMax);
+  const fundR = _clamp(cfg.fundRate != null ? cfg.fundRate : 0.08, 0.05, 0.12);
+  const annCorpR = _clamp(cfg.annuityCorpRate != null ? cfg.annuityCorpRate : 0, 0, 0.08);
+  const annEmpR = _clamp(cfg.annuityEmpRate != null ? cfg.annuityEmpRate : 0, 0, 0.04);
+
+  const insCorp = Math.round(base * (B.pensionCorp + B.medicalCorp + B.unempCorp + B.injuryCorp));
+  const insEmp = Math.round(base * (B.pensionEmp + B.medicalEmp + B.unempEmp + B.injuryEmp));
+  const fundCorp = Math.round(base * fundR);
+  const fundEmp = Math.round(base * fundR);
+  const annCorp = Math.round(base * annCorpR);
+  const annEmp = Math.round(base * annEmpR);
+
+  const empDeduct = insEmp + fundEmp + annEmp;
+  const netPay = Math.max(0, gross - empDeduct);
+  const corpExtra = insCorp + fundCorp + annCorp;
+  const totalCost = gross + corpExtra;
+  return { gross, base, insCorp, insEmp, fundCorp, fundEmp, annCorp, annEmp, empDeduct, netPay, corpExtra, totalCost };
+};
+SIM.calcPayrollSummary = function () {
+  const emps = SIM.data.emps();
+  const s = { count: emps.length, gross: 0, insCorp: 0, insEmp: 0, fundCorp: 0, fundEmp: 0, annCorp: 0, annEmp: 0, empDeduct: 0, netPay: 0, corpExtra: 0, totalCost: 0 };
+  for (let i = 0; i < emps.length; i++) {
+    const b = SIM.calcEmpBenefits(emps[i]);
+    s.gross += b.gross; s.insCorp += b.insCorp; s.insEmp += b.insEmp;
+    s.fundCorp += b.fundCorp; s.fundEmp += b.fundEmp;
+    s.annCorp += b.annCorp; s.annEmp += b.annEmp;
+    s.empDeduct += b.empDeduct; s.netPay += b.netPay;
+    s.corpExtra += b.corpExtra; s.totalCost += b.totalCost;
+  }
+  return s;
+};
+SIM.disbursePayroll = function () {
+  /* 月度防重：同一自然月只核发一次。lastDisburseDay 只在成功核发后写，
+   * 读它做防重（此前只写不读，同一月点两次会重复扣现金、重复加存款）。 */
+  if (SIM.benefits.lastDisburseDay >= 0 && typeof SIM._taxYm === 'function') {
+    const curYm = SIM._taxYm(SIM.day).ym, lastYm = SIM._taxYm(SIM.benefits.lastDisburseDay).ym;
+    if (curYm === lastYm) {
+      return { ok: false, already: true, reason: '本月薪酬及五险一金已核发（' + curYm + '），请下月再核发' };
+    }
+  }
+  const sum = SIM.calcPayrollSummary();
+  if (!sum.count) return { ok: false, reason: '暂无在职员工数据' };
+  const cash = SIM.data.cash();
+  if (cash < sum.totalCost) return { ok: false, reason: '可用现金不足以核发本月薪酬及五险一金', need: sum.totalCost, cash, sum };
+  if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+    GAME.mut.money.spend(sum.totalCost, '核发薪酬及五险一金');
+  } else {
+    SIM.data.addCash(-sum.totalCost);
+  }
+  const emps = SIM.data.emps();
+  const bonusSat = (SIM.benefits.fundRate >= 0.1 ? 1 : 0) + (SIM.benefits.annuityCorpRate >= 0.02 ? 1 : 0);
+  for (let i = 0; i < emps.length; i++) {
+    const e = emps[i];
+    /* 员工存款只由 life.js 月循环记一次（发薪日：实发 netPay − 当月消费入账）。
+     * 此处不再给 e.deposit 加 netPay，否则同一月存款双算（核发一次 + 月循环一次）。
+     * 核发只负责企业侧现金支出（totalCost）与台账，员工侧到账走月循环。 */
+    if (bonusSat > 0 && typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + bonusSat);
+  }
+  SIM.benefits.paidTotal += sum.totalCost;
+  SIM.benefits.lastDisburseDay = SIM.day;
+  SIM.benefits.history.unshift({ day: SIM.day, ...sum });
+  if (SIM.benefits.history.length > 12) SIM.benefits.history.length = 12;
+  SIM.say('财务管理中心', '财务总监', '已核发本月薪酬及五险一金/年金：' + sum.count + ' 人，实发 ' + sum.netPay.toLocaleString() + ' 元，企业总支出 ' + sum.totalCost.toLocaleString() + ' 元', '财务');
+  SIM.log('发薪', '财务核发薪酬及五险一金 ¥' + sum.totalCost.toLocaleString() + '（个人代扣 ¥' + sum.empDeduct.toLocaleString() + ' · 企业五险一金年金 ¥' + sum.corpExtra.toLocaleString() + '）');
+  return { ok: true, sum };
+};
+
 SIM._onDayBoundary = function (day) {
   // 1) 结算刚结束的一天（用昨日流量实数；没跑过流量的门店走公式）
   const stores = SIM.data.stores();
+  const prevSettle = SIM.lastSettle;
   const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
-  SIM.lastSettle = { day: day - 1, rev: settled.reduce((n, x) => n + x.rev, 0), profit: settled.reduce((n, x) => n + x.profit, 0), orders: settled.reduce((n, x) => n + x.traffic, 0), perStore: settled };
+  let totRev = 0, totProfit = 0, totOrders = 0, topStore = null, warnCount = 0;
+  for (let i = 0; i < settled.length; i++) {
+    const x = settled[i];
+    totRev += x.rev; totProfit += x.profit; totOrders += x.traffic;
+    if (!topStore || x.rev > topStore.rev) topStore = x;
+    if (x.profit < 0) warnCount++;
+  }
+  SIM.lastSettle = {
+    day: day - 1, rev: totRev, profit: totProfit, orders: totOrders, perStore: settled,
+    prevRev: prevSettle ? prevSettle.rev : totRev,
+    prevProfit: prevSettle ? prevSettle.profit : totProfit,
+    topStore: topStore ? topStore.name : '', warnCount
+  };
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
@@ -229,20 +585,39 @@ SIM._onDayBoundary = function (day) {
   // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
   if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
   if (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) {
-    LIFE.plans.filter(p => p.status === '已完成' && !p._revisit && (p.kind === 'A' || p.kind === 'B')).forEach(p => {
-      p._revisit = true;
-      SIM.schedule({ day: day + 3, min: 10 * 60, kind: 'visit', payload: { store: p.store, health: SIM._storeHealth(p.store) }, label: '巡店回访：' + p.store });
-    });
+    const hMap = {};
+    for (let i = 0; i < stores.length; i++) hMap[stores[i].name] = stores[i].health || 80;
+    for (let i = 0; i < LIFE.plans.length; i++) {
+      const p = LIFE.plans[i];
+      if (p.status === '已完成' && !p._revisit && (p.kind === 'A' || p.kind === 'B')) {
+        p._revisit = true;
+        SIM.schedule({ day: day + 3, min: 10 * 60, kind: 'visit', payload: { store: p.store, health: hMap[p.store] != null ? hMap[p.store] : 80 }, label: '巡店回访：' + p.store });
+      }
+    }
   }
   // 5) 去重标记过期清理（保留 30 天）
   Object.keys(SIM.flags).forEach(k => { if (SIM.flags[k] < day - 30) delete SIM.flags[k]; });
   // 6) 经营贷 op385 按日计息：余额 × 3.85% / 365，利息从现金扣、余额不变；
   //    每笔按 lastInterestDay 去重，快进多日按跨度一次计，不重复。
   if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.accrueOp385Interest === 'function') GAME.mut.money.accrueOp385Interest();
+  if (SIM.tax && settled.length) {
+    let dr = 0, df = 0, drn = 0, dl = 0, du = 0;
+    for (let i = 0; i < settled.length; i++) {
+      const st = settled[i];
+      dr += st.rev || 0; df += st.food || 0; drn += st.rent || 0; dl += st.labor || 0;
+      du += Math.round((st.rev || 0) * 0.06);
+    }
+    const am = SIM.tax.accruedMonth, aq = SIM.tax.accruedQuarter;
+    am.rev += dr; am.food += df; am.rent += drn; am.labor += dl; am.util += du; am.days += 1;
+    aq.rev += dr; aq.food += df; aq.rent += drn; aq.labor += dl; aq.util += du; aq.days += 1;
+    SIM._taxRollPeriod(day - 1, day);
+  }
+  SIM.emit('daySettle', SIM.lastSettle);
 };
 SIM._onHourBoundary = function (hour) {
   SIM.empTick(hour);
   SIM.lastHour = hour;
+  SIM.emit('hour', { day: SIM.day, hour });
 };
 SIM._storeHealth = function (name) { const s = SIM.data.stores().find(x => x.name === name); return s ? (s.health || 80) : 80; };
 
@@ -422,17 +797,19 @@ SIM.reset = function () {
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
-  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0 };
+  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 };
   SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
 };
-SIM._flowAll = function (minutes) {
+SIM._flowAll = function (minutes, sliceHour) {
   if (minutes <= 0) return;
   const stores = SIM.data.stores();
-  // 同一 _flowAll 内所有门店共享同一小时（_advance 已在午夜处分段），小时只算一次；
-  // 固定步（≤5 分钟）直接调 _flowStep，省掉 flowTick 的切分循环与一次函数调用。
-  const hour = Math.floor(SIM.min / 60) % 24;
-  if (minutes <= 5) { for (const s of stores) SIM._flowStep(s, minutes, hour); return; }
-  for (const s of stores) SIM.flowTick(s, minutes);
+  /* 切片小时：默认取当前 SIM.min 所在小时；_advance 传切片起始小时（见 _flowCursor），
+   * 这样 5 分钟流量切片的客流曲线只取决于绝对游戏时间，与 tick 步长无关。 */
+  const hour = (sliceHour !== undefined) ? sliceHour : Math.floor(SIM.min / 60) % 24;
+  const hasDeliv = (typeof DELIV_READY !== 'undefined' && DELIV_READY);
+  const delivF = hasDeliv ? delivDemandFactor() : 1;
+  if (minutes <= 5) { for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF); return; }
+  for (let i = 0; i < stores.length; i++) SIM.flowTick(stores[i], minutes);
 };
 /* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
    大步长会让厨房等环节的吞吐被步长卡住（每步最多只出 capCook 道菜）。包装层切小步，单步逻辑不变。 */
@@ -441,7 +818,7 @@ SIM.flowTick = function (store, minutes) {
   let left = minutes;
   while (left > 0) { const step = Math.min(5, left); SIM._flowStep(store, step); left -= step; }
 };
-SIM._flowStep = function (store, minutes, hour) {
+SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF) {
   const f = SIM.flowState(store);
   if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
   const cfg = SIM._storeCfg(store, f);
@@ -473,14 +850,15 @@ SIM._flowStep = function (store, minutes, hour) {
    * （复购降则以后外卖单量跟着降）；delivery.js 未加载（旧测试沙箱）时
    * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
    * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
-  var _delivF = (typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1;
+  var _hasDeliv = hasDeliv !== undefined ? hasDeliv : (typeof DELIV_READY !== 'undefined' && DELIV_READY);
+  var _delivF = delivF !== undefined ? delivF : (_hasDeliv ? delivDemandFactor() : 1);
   f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d;
-  if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivFromFlow(store, d); f.served += (m - d); }
+  if (_hasDeliv) { delivFromFlow(store, d); f.served += (m - d); }
   else { f.delivering += d; f.served += (m - d); }
   // 配送完成结账：平均 20 分钟（只在 delivery.js 未加载时走聚合计数；
   // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）
   let paidStep = 0, paidDeliv = 0;
-  if (!(typeof DELIV_READY !== 'undefined' && DELIV_READY)) {
+  if (!_hasDeliv) {
     f.accDeliver += f.delivering * (minutes / 20);
     m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
   }
@@ -611,7 +989,13 @@ SIM.empTick = function (hour) {
   let emps = SIM.data.emps();
   if (!emps.length && typeof seedTalent === 'function') { seedTalent(); emps = SIM.data.emps(); }
   if (!emps.length && typeof enrichEMP === 'function') { enrichEMP(); emps = SIM.data.emps(); }
-  const plans = (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) ? LIFE.plans.filter(p => p.status === '进行中') : [];
+  const planByOwner = {};
+  if (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) {
+    for (let i = 0; i < LIFE.plans.length; i++) {
+      const p = LIFE.plans[i];
+      if (p.status === '进行中' && p.owner != null && !planByOwner[p.owner]) planByOwner[p.owner] = p;
+    }
+  }
   emps.forEach(e => {
     if (e.state === '休假中' || e.state === '病假中') return;
     const wl = e.workload || 100;
@@ -621,7 +1005,7 @@ SIM.empTick = function (hour) {
     // 状态机：培训 / 休假 / 巡店处理 / 加班 / 工作
     if (e.trainDue && e.trainDue > SIM.day) { e.state = '培训中'; return; }
     if (e.leaveDays > 0) { e.state = '休假中'; return; }
-    const plan = plans.find(p => p.owner === e.id);
+    const plan = planByOwner[e.id];
     if (plan) {
       const step = plan.steps[plan.ix] || '';
       e.state = step.indexOf('巡店') >= 0 ? '巡店中' : '处理问题';

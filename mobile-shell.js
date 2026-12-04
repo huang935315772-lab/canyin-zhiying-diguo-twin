@@ -88,11 +88,10 @@
     var ld = document.getElementById('mapLoading');
     (async function () {
       try {
-        await loadJs('vendor/pmtiles.js');
-        await loadJs('vendor/maplibre-gl.js');
+        await Promise.all([loadJs('vendor/pmtiles.js'), loadJs('vendor/maplibre-gl.js')]);
         if (/\.github\.io$/.test(location.hostname)) window.__MAP_BASE__ = location.origin + location.pathname.replace(/[^/]*$/, '') + 'assets/';
         await loadJs('cityreal.js');
-        CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', stores: window.MOCK.stores.filter(function (s) { return s.city === '广州'; }).map(function (s) { return s.name; }), rev: 253.7, score: 88 });
+        CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', center: [113.30, 23.175], zoom: 11.4, pitch: 52, bearing: -16, stores: window.MOCK.stores.filter(function (s) { return s.city === '广州'; }).map(function (s) { return s.name; }), rev: 253.7, score: 88 });
         CITYREAL.syncClock(gDay, gMin / 60);
         if (typeof DeliveryMap !== 'undefined') { DeliveryMap.attach(); DeliveryMap.bindCityreal(); DeliveryMap.mountControls(document.getElementById('top'));
           /* 城市菜单移到 body 下：它挂在 #top 里时会被 #top 的 overflow-x:auto 裁掉
@@ -101,7 +100,6 @@
            * 都绑在元素自身上，不受影响。 */ 
           var dmMenu = document.getElementById('dmCityMenu');
           if (dmMenu) document.body.appendChild(dmMenu); }
-        setTimeout(function () { try { if (window.CITYREAL) CITYREAL.flyTo(113.30, 23.175, 11.4, 52); } catch (e) {} }, 600);
         try { await import('./landmarks.js'); } catch (e) {}
         mapBooted = true; mapBooting = false;
         if (ld) ld.style.display = 'none';
@@ -134,6 +132,16 @@
   updateTopCounters();
   refreshBottom();
   try { if (typeof refreshCityPanel === 'function') refreshCityPanel(); } catch (e) {}
+  /* v1.1：每日结算后刷新底栏与城市面板。twin 把这段订阅放在 sim 拼入段
+   * （SIM.emit 定义之后），sandbox/sim.js 里没有这段订阅；手机端 sandbox
+   * 先加载、SIM 已初始化，此处直接订阅即可（时钟区提取段已按 twin 新版
+   * 去掉顶层订阅，顶层访问在 twin 拼入顺序下会触发 TDZ 错误）。 */
+  if (typeof SIM !== 'undefined' && typeof SIM.on === 'function') {
+    SIM.on('daySettle', function () {
+      if (typeof refreshBottom === 'function') refreshBottom();
+      if (typeof refreshCityPanel === 'function') refreshCityPanel();
+    });
+  }
   bootMap();
   window.__mobileReady = true;
 })();
