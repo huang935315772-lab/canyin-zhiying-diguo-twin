@@ -540,7 +540,7 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.1 + 保存进度按钮', t.includes('v1.1') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  check('系统设置：版本 v1.2.1 + 保存进度按钮', t.includes('v1.2.1') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');
@@ -634,9 +634,28 @@ try {
     const st = document.querySelector('#sheetToast');
     return (!t || !t.classList.contains('on')) && (!st || !st.classList.contains('on'));
   }, null, { timeout: 9000 }).catch(() => {});
+  /* page2 与 page（844 主页面）双 WebGL 地图同跑时，boundingBox 的「等元素稳定」
+     依赖的 rAF 被饿死，元素明明静止可见也会 30s 超时（2026-12-04 实测复现）。
+     box2 先走 boundingBox，超时则退回 evaluate 取真实 rect 并用 elementFromPoint
+     校验命中点（与 stableBox 同口径）；后续仍是 touchscreen.tap 真实点按。 */
+  const box2 = async (loc) => {
+    const b = await loc.boundingBox({ timeout: 8000 }).catch(() => null);
+    if (b) return b;
+    for (let i = 0; i < 2; i++) {
+      const r = await loc.evaluate(el => {
+        const rc = el.getBoundingClientRect();
+        if (!rc.width || !rc.height) return null;
+        const hit = document.elementFromPoint(rc.x + rc.width / 2, rc.y + rc.height / 2);
+        return (hit && (hit === el || el.contains(hit))) ? { x: rc.x, y: rc.y, width: rc.width, height: rc.height } : null;
+      }).catch(() => null);
+      if (r) return r;
+      await page2.waitForTimeout(600);
+    }
+    return null;
+  };
   for (const [key, title] of Object.entries(NAV_TITLES)) {
     await waitNoToast2();
-    const menuBox = await page2.locator('#btnMenu').boundingBox();
+    const menuBox = await box2(page2.locator('#btnMenu'));
     if (!menuBox) { check(`932×430：打开「${title}」`, false, '菜单按钮无包围盒'); continue; }
     await page2.touchscreen.tap(menuBox.x + menuBox.width / 2, menuBox.y + menuBox.height / 2);
     await page2.waitForTimeout(400);
@@ -644,7 +663,7 @@ try {
     // 导航栏是横向滚动条：最后一项「系统设置」初始有一半在视口外，须先横向滚进来再点
     await page2.locator(`#rail button[data-k="${key}"]`).evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' })).catch(() => {});
     await page2.waitForTimeout(300);
-    const box = await page2.locator(`#rail button[data-k="${key}"]`).boundingBox();
+    const box = await box2(page2.locator(`#rail button[data-k="${key}"]`));
     if (!box) { check(`932×430：打开「${title}」`, false, '导航按钮无包围盒'); continue; }
     await page2.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await page2.waitForTimeout(900);
@@ -652,7 +671,7 @@ try {
     check(`932×430：打开「${title}」`, got.on && got.title === title, got.title + (got.on ? '' : '（弹层未开）'));
     if (!got.on || got.title !== title) await failShot('nav932-' + key);
     if (got.on) {
-      const xBox = await page2.locator('#sheetX').boundingBox();
+      const xBox = await box2(page2.locator('#sheetX'));
       if (xBox) await page2.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
       await page2.waitForTimeout(400);
     }

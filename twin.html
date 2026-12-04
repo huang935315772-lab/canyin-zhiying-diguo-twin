@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生指挥中心（v1.1）</title>
+<title>餐饮直营帝国 · 城市数字孪生指挥中心（v1.2.1）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -18,7 +18,8 @@
   /* cityreal chrome: shell provides its own */
   #crFull { z-index: 1 !important; }
   #crBar, #crLayers, .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-attrib { display: none !important; }
-  #crSheet { bottom: 238px !important; z-index: 5; }
+  #crSheet { left: auto !important; right: 320px !important; bottom: 228px !important; width: 372px !important; max-width: calc(100vw - 24px) !important; z-index: 640 !important; pointer-events: auto; }
+  @media (max-width: 960px) { #crSheet { left: 10px !important; right: 10px !important; width: auto !important; bottom: 104px !important; } }
   #twin { position: fixed; inset: 0; z-index: 600; display: grid; pointer-events: none;
     grid-template-rows: 58px 1fr 176px 38px; grid-template-columns: 94px 1fr 302px;
     grid-template-areas: "top top top" "rail center city" "bottom bottom bottom" "ticker ticker ticker"; }
@@ -403,6 +404,37 @@
   #districts button:hover { transform: translateY(-1px); }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid rgba(245,200,107,.7); outline-offset: 1px; }
   .toolbar select:focus, .toolbar input:focus, .formGrid select:focus, .formGrid input:focus, .toolRow input:focus, .toolRow select:focus { box-shadow: 0 0 0 3px rgba(240,154,31,.18); }
+  /* ===== UI polish v1.1 — refined optical glass, crisp borders, scrollbars & micro-depth ===== */
+  .glass { box-shadow: 0 10px 26px rgba(1,4,10,.5), inset 0 1px 0 rgba(255,255,255,.08); }
+  .tstat { position: relative; overflow: hidden; box-shadow: inset 0 1px 0 rgba(245,200,107,.16); }
+  .tstat.blue { border-color: rgba(125,195,255,.32); box-shadow: inset 0 1px 0 rgba(125,195,255,.14); }
+  .bcard { border-top: 1px solid rgba(245,200,107,.32); }
+  .bcard h3 { padding-bottom: 6px; border-bottom: 1px solid rgba(125,195,255,.14); margin-bottom: 2px; }
+  .kpis3 { margin-top: 8px; }
+  #cityPanel { border-top: 1px solid rgba(245,200,107,.32); scrollbar-color: rgba(125,195,255,.32) transparent; }
+  #cityPanel::-webkit-scrollbar { width: 5px; }
+  #cityPanel::-webkit-scrollbar-thumb { background: rgba(125,195,255,.28); border-radius: 4px; }
+  #cityPanel::-webkit-scrollbar-thumb:hover { background: rgba(245,200,107,.55); }
+  #cityPanel::-webkit-scrollbar-track { background: transparent; }
+  .ring .rv { text-shadow: 0 2px 8px rgba(0,0,0,.55); }
+  #rail button.on .ic { transform: scale(1.06); }
+  #rail button:last-child { border-top: 1px solid rgba(125,195,255,.14); margin-top: 4px; padding-top: 11px; border-radius: 0 0 8px 8px; }
+  #districts button { box-shadow: 0 4px 12px rgba(1,4,10,.35), inset 0 1px 0 rgba(255,255,255,.08); }
+  #mapTools { box-shadow: 0 8px 22px rgba(1,4,10,.5), inset 0 1px 0 rgba(255,255,255,.08); border-color: rgba(125,195,255,.32); }
+  #oppCard { border-top: 1px solid rgba(245,200,107,.45); }
+  #oppCard .ov { background: linear-gradient(195deg, rgba(8,17,32,.22), rgba(8,17,32,.92) 72%); }
+  #oppCard .ob { transition: transform .15s ease, box-shadow .15s ease; }
+  #oppCard .ob:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(217,122,6,.6); }
+  .pill { border: 1px solid rgba(123,201,143,.32); }
+  .pill.warn { border-color: rgba(229,72,77,.35); }
+  .pill.mid { border-color: rgba(245,200,107,.35); }
+  .alertChip { border-left-width: 3px; transition: filter .15s ease; }
+  .alertChip:hover { filter: brightness(1.12); }
+  .wbNav { border-right: 1px solid rgba(125,195,255,.14); padding-right: 10px; }
+  .wbNav button.on { box-shadow: inset 2px 0 0 var(--gold); }
+  table.pl tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+  table.pl th:first-child { border-top-left-radius: 6px; }
+  table.pl th:last-child { border-top-right-radius: 6px; }
   /* ===== mobile: landscape adaptation + portrait hint (desktop unchanged) ===== */
   .mFab { display: none; }
   #rotateHint { display: none; }
@@ -499,7 +531,7 @@
     <div class="tchip"><span class="ic" id="ckWxIc">🌆</span><span id="ckWx">晴 26°C</span></div>
     <div class="sp"></div>
     <div class="tstat clickable" id="stCashCard" title="点击查看损益总览"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
-    <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v">¥1,286 万</div><div class="l">总营收 <b>+14.6%</b></div></div></div>
+    <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v" id="stRevVal">¥1,286 万</div><div class="l" id="stRevSub">总营收 <b>+14.6%</b></div></div></div>
     <div class="tstat blue clickable" id="stStoreCard" title="点击进入门店管理"><div><div class="v" id="stStoreCount">68</div><div class="l" id="stStoreSub">门店数 · 本市 8 家</div></div></div>
     <button class="tbtn" id="btnPause" title="暂停/继续">⏸</button>
     <button class="tbtn" id="btnStep" title="快进一天">⏭</button>
@@ -1082,7 +1114,7 @@ function renderClock() {
   $('#ckWx').textContent = '晴 26°C · ' + ph;
 }
 let _lastSimAt = performance.now();
-/* v1.1 daySettle 刷新订阅已移至 SIM 初始化之后（SIM.emit 定义后），此处不再顶层访问 SIM：
+/* daySettle 刷新订阅位于 SIM 初始化之后（SIM.emit 定义处，v1.2.1 恢复），此处不再顶层访问 SIM：
    const/let 的 typeof 在声明前会抛 TDZ 错误，顶层同步访问会中断整个主脚本块。 */
 setInterval(() => {
   const now = performance.now();
@@ -1111,7 +1143,13 @@ function refreshBottom() {
   const setD = (el, txt) => { const k = el.closest('.kpi3'); if (k) { const d = k.querySelector('.d'); if (d) d.textContent = txt; } };
   setD($('#bkRev'), SIM.lastSettle ? '昨日结算 ' + fmt(SIM.lastSettle.rev) + ' · 利润 ' + fmt(SIM.lastSettle.profit) : '实时累计 · 广州 8 家');
   setD(ordEl, '实时累计 · 广州 8 家');
-  setD(flowEl, '实时累计 · 广州 8 家');
+  setD(flowEl, '实时累计 · 广州 ' + (typeof GAME_GZ_STORES !== 'undefined' ? GAME_GZ_STORES : 8) + ' 家');
+  const revCardEl = $('#stRevVal');
+  if (revCardEl) {
+    const settledSum = (BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX.reduce((n, x) => n + (x.revTotal || 0), 0) : 0;
+    const totalWan = (12860000 + settledSum + (SIM.today.rev || 0)) / 10000;
+    revCardEl.textContent = '¥' + Math.round(totalWan).toLocaleString('zh-CN') + ' 万';
+  }
   if (typeof refreshRank === 'function') refreshRank();
   if (typeof refreshTodos === 'function') refreshTodos();
 }
@@ -1132,6 +1170,7 @@ setInterval(() => {
     }
   }
   if (typeof DeliveryMap !== 'undefined') DeliveryMap.refresh();
+  if (typeof window.__refreshFinReport === 'function' && document.getElementById('finRepWrap')) window.__refreshFinReport();
 }, 2000);
 
 /* ---- svg icon set (stroke, professional) ---- */
@@ -1481,7 +1520,9 @@ setInterval(() => {
   setTimeout(() => { el.textContent = msgs[tickIdx]; el.style.opacity = 1; }, 400);
 }, 6000);
 let toastTimer = null;
+window.__TWIN_PREFS = window.__TWIN_PREFS || { d3: true, wx: true, bgm: false, events: true };
 function pushEvent() {
+  if (window.__TWIN_PREFS && window.__TWIN_PREFS.events === false) return;
   const e = EV_TPL[Math.random() * EV_TPL.length | 0]();
   EVENTS.unshift(e); evUnread++; renderEvents();
   $('#toastIc').textContent = e.ic; $('#toastTx').textContent = e.tx; $('#toastSub').textContent = e.sub;
@@ -1501,7 +1542,7 @@ function setSpeed(s) {
 }
 document.querySelectorAll('.spd button').forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.spd)));
 $('#btnPause').addEventListener('click', () => setSpeed(speed === 0 ? 1 : 0));
-$('#btnStep').addEventListener('click', () => { if (typeof SIM !== 'undefined') { const _sp = SIM.speed; if (SIM.speed === 0) SIM.speed = 1; SIM.tick(1440); SIM.speed = _sp; } else { gDay++; gMin = 7 * 60; } renderClock(); if (window.CITYREAL) CITYREAL.syncClock(gDay, gMin / 60); });
+$('#btnStep').addEventListener('click', () => { if (typeof SIM !== 'undefined') { const _sp = SIM.speed; if (SIM.speed === 0) SIM.speed = 1; SIM.tick(1440); SIM.speed = _sp; } else { gDay++; gMin = 7 * 60; } renderClock(); if (window.CITYREAL) CITYREAL.syncClock(gDay, gMin / 60); if (typeof talentTick === 'function') talentTick(); if (typeof refreshBottom === 'function') refreshBottom(); if (typeof refreshCityPanel === 'function') refreshCityPanel(); });
 $('#btnSave').addEventListener('click', () => twinSaveManual());
 $('#btnSettings').addEventListener('click', () => openSheet('settings', '系统设置'));
 /* ---- professional management suite ---- */
@@ -1626,11 +1667,13 @@ function mountChart(elOrSel, option, onInit) {
     if (onInit) onInit(c);
   }).catch(() => {});
 }
+let _tableSeq = 0;
 function mountTable(sel, config, onReady) {
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
+  const seq = ++_tableSeq;
   ensureTabulator().then(() => {
-    if (!document.body.contains(el)) return;
+    if (seq !== _tableSeq || !document.body.contains(el)) return;
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
     sheetTable = new Tabulator(el, config);
     if (onReady) onReady(sheetTable);
@@ -1644,7 +1687,19 @@ $('#sheetExport').addEventListener('click', () => {
   else toastMsg('当前视图没有表格可导出');
 });
 $('#sheetWrap').addEventListener('click', e => { if (e.target.id === 'sheetWrap') closeSheet(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); $('#evPanel').classList.remove('on'); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); $('#evPanel').classList.remove('on'); const cs = document.getElementById('crSheet'); if (cs) cs.classList.remove('on'); } });
+window.twinOpenStoreDetail = function (nameOrId) {
+  const st = (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) ? (BIZ.storesX.find(x => x.name === nameOrId || x.id === nameOrId) || BIZ.storesX[0]) : null;
+  if (!st) return;
+  rail.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.k === 'stores'));
+  openSheet('stores', '门店管理');
+  renderSection('stores', '单店详情', st);
+};
+window.twinOpenDevelop = function (tab) {
+  rail.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.k === 'develop'));
+  openSheet('develop', '城市发展');
+  if (tab) renderSection('develop', tab);
+};
 $('#btnReport').addEventListener('click', () => openSheet('analysis', '经营分析'));
 $('#btnMarket').addEventListener('click', () => openSheet('develop', '城市发展'));
 function setTabs(list, active) {
@@ -1798,6 +1853,7 @@ function storeDetail(B, s) {
   });
   $('#sdToggleOpen').addEventListener('click', () => {
     s.status = isClosed ? '营业中' : '停业整顿';
+    if (window.CITYREAL && CITYREAL.refreshPins) CITYREAL.refreshPins();
     storeDetail(B, s);
     $('#sdMsg').textContent = s.status === '营业中' ? '✔ 门店已恢复正常营业。' : '✔ 门店已切换为停业整顿状态。';
   });
@@ -1832,17 +1888,32 @@ function secAnalysis(B, tab) {
     return;
   }
   if (tab === '城市市场') return cityMarketTab(B);
-  const pl = [['营业收入', 286.4, 100, '+12.6%'], ['食材成本', -94.5, 33.0, '+14.8%'], ['人力成本', -68.7, 24.0, '+11.2%'], ['租金物业', -37.2, 13.0, '+2.1%'], ['水电燃气', -25.8, 9.0, '+8.4%'], ['营销推广', -17.2, 6.0, '+31.0%'], ['平台佣金', -14.3, 5.0, '+15.6%'], ['折旧摊销', -8.6, 3.0, '+1.0%'], ['税费及其他', -6.9, 2.4, '+4.2%']];
-  B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥286.4<small> 万</small>', '▲ +12.6%'], ['本月净利润', '¥28.1<small> 万</small>', '▲ +9.4%'], ['净利润率', '9.8<small> %</small>', '行业均值 8.1%'], ['现金余额', '¥265,700', '可支撑 2.3 个月']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
-    '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th><th class="r">环比</th></tr>' +
-    pl.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + r[1].toFixed(1) + '</td><td class="r">' + (r[0] === '营业收入' ? '100%' : r[2].toFixed(1) + '%') + '</td><td class="r">' + r[3] + '</td></tr>').join('') +
-    '<tr class="tot"><td>净利润</td><td class="r">+28.1</td><td class="r">9.8%</td><td class="r">+9.4%</td></tr></table></div>';
+  const dayRevSum = BIZ.storesX.reduce((n, s) => n + (s.revenue || 0), 0);
+  const scale = (GAME_STORES || 68) / Math.max(1, BIZ.storesX.length);
+  const mRevW = +(dayRevSum * scale * 30 / 10000).toFixed(1);
+  const foodW = +(mRevW * 0.38).toFixed(1);
+  const paySum = (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') ? SIM.calcPayrollSummary() : null;
+  const hqLaborW = paySum ? (paySum.totalCost / 10000) : 68.7;
+  const storeLaborW = BIZ.storesX.reduce((n, s) => n + ((s.staff || 10) * 150 * 30), 0) * scale / 10000;
+  const laborW = +(hqLaborW * 0.35 + storeLaborW).toFixed(1);
+  const rentW = +(BIZ.storesX.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale / 10000).toFixed(1);
+  const utilW = +(mRevW * 0.06).toFixed(1), mktW = +(mRevW * 0.045).toFixed(1), platW = +(mRevW * 0.05).toFixed(1), depW = +(mRevW * 0.03).toFixed(1);
+  const txEst = (typeof SIM !== 'undefined' && typeof SIM.calcTax === 'function') ? SIM.calcTax({ rev: mRevW * 10000, food: foodW * 10000, rent: rentW * 10000, labor: laborW * 10000, util: utilW * 10000, other: (mktW + platW + depW) * 10000 }) : null;
+  const taxW = txEst ? +(txEst.totalTax / 10000).toFixed(1) : 6.9;
+  const netW = +(mRevW - foodW - laborW - rentW - utilW - mktW - platW - depW - taxW).toFixed(1);
+  const margin = mRevW > 0 ? +(netW / mRevW * 100).toFixed(1) : 0;
+  const pctOf = v => mRevW > 0 ? +(v / mRevW * 100).toFixed(1) : 0;
+  const pl = [['营业收入', mRevW, 100, '实时月化'], ['食材成本', -foodW, pctOf(foodW), '38% 标准'], ['人力成本（含五险一金）', -laborW, pctOf(laborW), '含总部+门店'], ['租金物业', -rentW, pctOf(rentW), '¥120/㎡·月'], ['水电燃气', -utilW, pctOf(utilW), '6.0%'], ['营销推广', -mktW, pctOf(mktW), '活动投放'], ['平台佣金', -platW, pctOf(platW), '外卖渠道'], ['折旧摊销', -depW, pctOf(depW), '装修设备'], ['税费预估（含附加/企税）', -taxW, pctOf(taxW), '行业标准']];
+  B.innerHTML = '<div class="kpiRow">' + [['月化营收（' + GAME_STORES + '店）', '¥' + mRevW + '<small> 万</small>', '今日 8 店实收 ' + fmt(dayRevSum)], ['月化净利润', (netW >= 0 ? '¥' + netW : '-¥' + Math.abs(netW)) + '<small> 万</small>', '扣税后净利口径'], ['净利润率', margin + '<small> %</small>', '行业均值 8.1%'], ['可用现金', fmt(GAME_CASH), '贷款余额 ' + fmt(GAME_LOAN)]].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+    '<div class="miniCard glass"><h4>合并损益表 · 本月实时测算（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th><th class="r">说明</th></tr>' +
+    pl.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + r[1].toFixed(1) + '</td><td class="r">' + (r[0] === '营业收入' ? '100%' : r[2].toFixed(1) + '%') + '</td><td class="r" style="color:var(--mut);font-size:11.5px">' + r[3] + '</td></tr>').join('') +
+    '<tr class="tot"><td>净利润</td><td class="r">' + (netW >= 0 ? '+' : '') + netW.toFixed(1) + '</td><td class="r">' + margin + '%</td><td class="r">实时联动</td></tr></table></div>';
 }
 /* ================= 总部管理 · 企业级组织运营系统 ================= */
 const DEPTS = [
   { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: 46, eff: 96,
     kpis: [['待批事项', '6 件'], ['年度战略目标', '达成 78%'], ['董事会决议', '12 项'], ['重点督办', '4 项']],
-    mods: [{ t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
+    mods: [{ t: 'CEO 经营指挥中枢', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
   { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营副总裁', hc: 46, budget: 182, used: 64, eff: 92,
@@ -1862,7 +1933,7 @@ const DEPTS = [
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
     kpis: [['现金余额', '¥265,700'], ['本月净利润率', '9.8%'], ['应付账款', '¥412 万'], ['贷款余额', '¥180 万']],
-    mods: [{ t: '三级财务核算', rows: [['总部口径', '费用率 11.2% · 预算内', ''], ['区域口径（华南）', '利润率 11.4%', ''], ['区域口径（华东）', '利润率 9.6%', ''], ['门店口径', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '净利润 ¥28.1 万', ''], ['资产负债表', '资产负债率 38%', ''], ['现金流量表', '经营净流入 +¥31.4 万', ''], ['银行贷款', 'LOAN', 'mid']] }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }],
+    mods: [{ t: '三级财务核算', rows: [['总部口径', '费用率 11.2% · 预算内', ''], ['区域口径（华南）', '利润率 11.4%', ''], ['区域口径（华东）', '利润率 9.6%', ''], ['门店口径', '单店盈亏全覆盖 · 可追溯至交易', '']] }, { t: '三大报表与资金', rows: [['利润表（本月）', '实时值见「月度 / 年度经营总表」', ''], ['资产负债表', '资产负债率 38%', ''], ['现金流量表', '实时值见「月度 / 年度经营总表」', ''], ['银行贷款', 'LOAN', 'mid']] }, { t: '月度 / 年度经营总表', sp: 'finreport' }, { t: '税务筹划与申报', sp: 'tax' }, { t: '薪酬与五险一金核发', sp: 'payroll' }],
     appr: [['市场部 Q3 投放报销 ¥42,300', '品牌营销中心'], ['拓展部装修款拨付 ¥210,000', '拓展建设中心']],
     proj: [['三级核算系统升级', 44], ['全面预算管理落地', 59]] },
   { id: 'hr', icon: '👥', name: '人力资源中心', lead: '林小梅 · HR 总监', hc: 11, budget: 64, used: 52, eff: 89,
@@ -1872,12 +1943,12 @@ const DEPTS = [
     proj: [['人才梯队与继任计划', 53], ['岗位技能认证体系', 66]] },
   { id: 'it', icon: '💻', name: '信息技术中心', lead: '陈工 · 技术总监', hc: 9, budget: 118, used: 66, eff: 87,
     kpis: [['系统可用性', '99.95%'], ['门店在线率', '100%'], ['待处理工单', '7 单'], ['安全事件', '本月 0 起']],
-    mods: [{ t: '7×24 运行监控', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员 · 运行中', ''], ['服务器与云资源', '23 台 · 利用率 61%', ''], ['数据备份', '今日已完成 · 异地双份', ''], ['软件版本', '门店端 v1.1', 'mid']] }],
+    mods: [{ t: '7×24 运行监控', sp: 'monitor' }, { t: '系统与资产', rows: [['核心业务系统', '收银/供应链/会员 · 运行中', ''], ['服务器与云资源', '23 台 · 利用率 61%', ''], ['数据备份', '今日已完成 · 异地双份', ''], ['软件版本', '门店端 v1.2.1', 'mid']] }],
     appr: [['门店收银系统 v24 推送', '产品部'], ['新服务器采购 ¥36,000', '运维部']],
     proj: [['数据中台建设', 41], ['灾备演练（季度）', 80]] },
   { id: 'exp', icon: '🏗', name: '拓展建设中心', lead: '刘志强 · 拓展总监', hc: 12, budget: 310, used: 58, eff: 90,
     kpis: [['在建门店', '4 家'], ['候选铺位库', '86 个'], ['本年已开业', '11 家'], ['平均回本周期', '14.2 个月']],
-    mods: [{ t: '选址与商圈（与城市地图联动）', rows: [['行无疆·科学城·万达广场店', '评分 91 · 已立项', ''], ['行无疆·番禺·大学城北亭店', '评分 86 · 待立项会', 'mid'], ['候选地址库', '86 个 · 本周新增 5', ''], ['租赁合同到期', '2 家门店 2026 年到期', 'warn']] }, { t: '工程建设', rows: [['行无疆·杭州湖滨店装修', '82% · 预计 6 天完工', ''], ['行无疆·成都太古里店', '图纸审核中', 'mid'], ['工程质量验收', '本月 2 家通过', ''], ['装修费用审核', '平均节约 6.3%', '']] }],
+    mods: [{ t: '选址评估与工程督办', sp: 'expops' }, { t: '选址与商圈（与城市地图联动）', rows: [['行无疆·科学城·万达广场店', '评分 91 · 已立项', ''], ['行无疆·番禺·大学城北亭店', '评分 86 · 待立项会', 'mid'], ['候选地址库', '86 个 · 本周新增 5', ''], ['租赁合同到期', '2 家门店 2026 年到期', 'warn']] }, { t: '工程建设', rows: [['行无疆·杭州湖滨店装修', '82% · 预计 6 天完工', ''], ['行无疆·成都太古里店', '图纸审核中', 'mid'], ['工程质量验收', '本月 2 家通过', ''], ['装修费用审核', '平均节约 6.3%', '']] }],
     appr: [['行无疆·科学城店租赁合同签署', '法务合规中心'], ['行无疆·杭州店装修尾款 ¥96,000', '工程部']],
     proj: [['2027 拓展规划（+40 店）', 47], ['门店翻新标准 V2', 63]] },
   { id: 'qa', icon: '🛡', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 10, budget: 58, used: 55, eff: 93,
@@ -1887,12 +1958,12 @@ const DEPTS = [
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
   { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
     kpis: [['合同在管', '312 份'], ['证照有效', '全部有效'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
-    mods: [{ t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
+    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
   { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
     kpis: [['在审项目', '5 个'], ['审计问题整改率', '89%'], ['资金异常监控', '实时'], ['举报渠道', '畅通 · 本月 2 件']],
-    mods: [{ t: '专项审计', rows: [['采购专项审计', '进行中 · 抽查 26 家供应商', 'mid'], ['门店经营审计', '华南区已完成 · 问题 7 项', ''], ['库存盘点审计', '差异率 0.8%', ''], ['工程项目审计', '行无疆·杭州店结算审计待启动', 'mid']] }, { t: '风险监控', rows: [['资金异常', '1 笔大额夜间转账待核实', 'warn'], ['供应商关联风险', '1 家疑似关联交易', 'warn'], ['权限使用审计', '超权限操作 0 次', ''], ['舞弊举报处理', '2 件 · 已立案 1', 'mid']] }],
+    mods: [{ t: '专项审计与风控核查', sp: 'audcheck' }, { t: '专项审计', rows: [['采购专项审计', '进行中 · 抽查 26 家供应商', 'mid'], ['门店经营审计', '华南区已完成 · 问题 7 项', ''], ['库存盘点审计', '差异率 0.8%', ''], ['工程项目审计', '行无疆·杭州店结算审计待启动', 'mid']] }, { t: '风险监控', rows: [['资金异常', '1 笔大额夜间转账待核实', 'warn'], ['供应商关联风险', '1 家疑似关联交易', 'warn'], ['权限使用审计', '超权限操作 0 次', ''], ['舞弊举报处理', '2 件 · 已立案 1', 'mid']] }],
     appr: [['采购审计报告发布', '审计部'], ['门店审计问题整改延期申请', '运营管理中心']],
     proj: [['内控评价体系', 57], ['风控数据看板', 45]] },
   { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: 61, eff: 91,
@@ -2126,7 +2197,7 @@ function wbSalary(el, d, x) {
 function wbPerf(el, d, x) {
   let rows;
   if (typeof EMP !== 'undefined' && EMP) {
-    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => [e.name, e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0')]);
+    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0')]);
   } else {
     const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁'];
     rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0')]; });
@@ -2137,6 +2208,7 @@ function wbPerf(el, d, x) {
   el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 13 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
     plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }], rows) +
     '<div class="miniCard glass"><h4>13 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
+  el.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
 }
 function wbTasks(el, d) {
   const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进「' + d.proj[0][0] + '」', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
@@ -2165,7 +2237,298 @@ function wbSettings(el, B, d, x) {
 }
 
 function renderMod(el, d, mod) {
-  if (!mod.sp) { el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + r[1] + '</b></div>').join(''); return; }
+  if (!mod.sp) { el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + dispVal(r[1]) + '</b></div>').join(''); return; }
+  if (mod.sp === 'ceohub') {
+    if (typeof seedAppr === 'function') seedAppr();
+    if (typeof seedCross === 'function') seedCross();
+    const stores = BIZ.storesX || [];
+    const totalStores = typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68;
+    const openCnt = stores.filter(s => (s.status || '营业中') === '营业中').length;
+    const stoppedCnt = stores.length - openCnt;
+    const avgHealth = stores.length ? (stores.reduce((n, s) => n + (s.health || 85), 0) / stores.length).toFixed(1) : '88.0';
+    const avgRating = stores.length ? (stores.reduce((n, s) => n + (s.rating || 4.3), 0) / stores.length).toFixed(1) : '4.3';
+    const dayRevSum = stores.reduce((n, s) => n + (s.revenue || 0), 0);
+    const scale = totalStores / Math.max(1, stores.length);
+    const annRevYi = +((dayRevSum * scale * 365) / 100000000).toFixed(2);
+    const lastSet = (typeof SIM !== 'undefined' && SIM.lastSettle) ? SIM.lastSettle : null;
+    const liveToday = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
+    const dailyInt = Math.round((GAME_LOAN || 0) * 0.0385 / 365);
+    const paySum = (typeof SIM !== 'undefined' && SIM.calcPayrollSummary) ? SIM.calcPayrollSummary() : null;
+    const monthlyFixed = (paySum ? paySum.totalCost * 0.35 : 687000) + stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
+    const safeDays = monthlyFixed > 0 ? Math.max(0, Math.round(GAME_CASH / (monthlyFixed / 30))) : 99;
+
+    // 2) Strategic OKRs & Plans
+    const activePlans = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.filter(p => p.status === 'active') : [];
+    const okrs = [
+      ['全国门店规模目标', totalStores + ' / 100 家', Math.min(100, Math.round(totalStores))],
+      ['年度营收目标（¥3.0 亿）', '年化 ¥' + annRevYi + ' 亿', Math.min(100, Math.round(annRevYi / 3 * 100))],
+      ['门店平均健康度（目标 90）', avgHealth + ' 分 · 均分 ' + avgRating, Math.min(100, Math.round(+avgHealth))],
+    ];
+
+    // 3) CEO Sign-off Queue (APPR)
+    const pendAppr = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR.filter(a => a.status === '待审批' || a.status === '已批准').sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, 5) : [];
+
+    // 4) 14-Center Efficiency Leaderboard
+    const deptRows = DEPTS.map(dp => {
+      const eff = typeof deptEffLive === 'function' ? deptEffLive(dp) : dp.eff;
+      const onJob = (typeof EMP !== 'undefined' && EMP) ? EMP.filter(e => e.dept === dp.id && e.status === '在职').length : dp.hc;
+      const apCnt = (typeof APPR !== 'undefined' && APPR) ? APPR.filter(a => a.dept === dp.name && a.status === '待审批').length : 0;
+      return { dp, eff, onJob, apCnt };
+    }).sort((a, b) => b.eff - a.eff);
+
+    // 5) Cross-center Red Flags
+    const flags = [];
+    stores.forEach(s => {
+      if ((s.status || '营业中') !== '营业中') flags.push({ lv: '高', tx: s.name + ' 当前处于「' + s.status + '」状态', dept: '运营管理中心', act: () => { if (typeof window.twinOpenStoreDetail === 'function') window.twinOpenStoreDetail(s.id); } });
+      else if ((s.health || 90) < 80 || (s.rating || 5) < 4) flags.push({ lv: '中', tx: s.name + ' 评分 ' + s.rating + ' / 健康度 ' + s.health + ' 分', dept: '运营管理中心', act: () => { if (typeof window.twinOpenStoreDetail === 'function') window.twinOpenStoreDetail(s.id); } });
+    });
+    (BIZ.inv || []).forEach(r => { if (r[4] === '告急') flags.push({ lv: '高', tx: '中央仓「' + r[0] + '」库存告急（仅够 ' + r[3].toFixed(1) + ' 天）', dept: '供应链中心', act: () => { openSheet('supply', '供应链'); } }); });
+    if (typeof SIM !== 'undefined' && SIM.tax && SIM.tax.pendingReturns && SIM.tax.pendingReturns.length) {
+      const rt = SIM.tax.pendingReturns[0];
+      flags.push({ lv: rt.status === '逾期' ? '高' : '中', tx: rt.period + ' ' + rt.title + '（' + rt.status + ' · ' + fmt(rt.taxDue) + '）', dept: '财务管理中心', act: () => { curDept = deptById('fin'); renderSection('hq', '总部总览'); } });
+    }
+    if (typeof EMP !== 'undefined' && EMP && typeof computeIntent === 'function') {
+      const highRisk = EMP.filter(e => e.potential === '高' && computeIntent(e) >= 65);
+      if (highRisk.length) flags.push({ lv: '中', tx: '高潜骨干 ' + highRisk[0].name + ' 离职意愿偏高（' + computeIntent(highRisk[0]) + '%）', dept: '人力资源中心', act: () => { if (typeof openProfile === 'function') openProfile(highRisk[0].id); } });
+    }
+
+    // 6) CEO Directives (XTASK)
+    const tasks = (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) ? XTASK.filter(t => t.pr < 100).slice(0, 5) : [];
+
+    // 8) Executive Briefing (LIFE.feed / SIM.logArr)
+    const feeds = (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.feed) && LIFE.feed.length)
+      ? LIFE.feed.slice(0, 6).map(f => fmtDate(f.day) + ' · ' + f.dept + ' · ' + f.actor + ' ' + f.text)
+      : (typeof SIM !== 'undefined' && SIM.logArr ? SIM.logArr.slice(0, 6).map(l => fmtDate(l.day) + ' ' + l.time + ' · [' + l.kind + '] ' + l.text) : []);
+
+    el.innerHTML =
+      '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">' +
+        [['可用现金 / 安全天数', fmt(GAME_CASH), '可支撑约 ' + safeDays + ' 天'], ['银行贷款（3.85%）', fmt(GAME_LOAN), '日息约 ' + fmt(dailyInt)], ['今日实时 / 昨日营收', fmt(liveToday), lastSet ? ('昨日全店 ' + fmt(lastSet.rev) + ' · 净利 ' + fmt(lastSet.profit)) : ('8 店日均 ' + fmt(dayRevSum))], ['门店网络健康', totalStores + ' 家', '营业 ' + openCnt + ' / 异常停业 ' + stoppedCnt]].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:15.5px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('') +
+      '</div>' +
+      '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">年度战略目标与扩张管线</b>' +
+          okrs.map(o => '<div style="margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);font-weight:700"><span>' + o[0] + '</span><b style="color:#EAF2FB">' + o[1] + '</b></div><div class="bar2" style="margin-top:3px"><i style="width:' + o[2] + '%"></i></div></div>').join('') +
+          '<div class="kvR" style="margin-top:6px"><span>进行中扩张批次</span><b>' + (activePlans.length ? activePlans.length + ' 批筹建中' : '暂无进行中扩张') + '</b></div>' +
+        '</div>' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">资本运作与银行授信（年化 3.85%）</b>' +
+          '<div class="kvR" style="margin-top:4px"><span>当前贷款余额</span><b>' + fmt(GAME_LOAN) + '（日息 ' + fmt(dailyInt) + '）</b></div>' +
+          '<div class="kvR"><span>新开 1 家门店参考投资</span><b>¥116,000（当前现金可开 ' + Math.floor(GAME_CASH / 116000) + ' 家）</b></div>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" id="ceoBorrow20">授信放款 +¥20万</button><button class="actBtn" id="ceoBorrow50">授信放款 +¥50万</button><button class="actBtn blue" id="ceoRepay20">提前还贷 ¥20万</button></div>' +
+          '<div id="ceoCapMsg" style="font-size:11.5px;color:#7BC98F;font-weight:800;margin-top:5px"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;margin-bottom:10px">' +
+        '<b style="font-size:12px;color:#FFD98A">CEO 终审与高额决策签批（待处理 ' + pendAppr.length + ' 件）</b>' +
+        (pendAppr.length ? '<table class="pl" style="margin-top:5px"><tr><th>单号 · 事项</th><th>申请部门</th><th class="r">金额</th><th>状态</th><th></th></tr>' + pendAppr.map(a => '<tr><td>' + a.no + ' · ' + a.title + '</td><td>' + a.dept + '</td><td class="r">' + (a.amount ? fmt(a.amount) : '—') + '</td><td><span class="pill ' + (a.status === '待审批' ? 'mid' : '') + '">' + a.status + '</span></td><td class="r">' + (a.status === '待审批' ? '<button class="actBtn" data-ceo-ok="' + a.id + '" style="padding:2px 7px">批准</button> <button class="actBtn red" data-ceo-no="' + a.id + '" style="padding:2px 7px">驳回</button>' : '<button class="actBtn blue" data-ceo-ex="' + a.id + '" style="padding:2px 7px">执行</button>') + '</td></tr>').join('') + '</table>' : '<div class="cpNote" style="margin-top:4px">当前暂无需要 CEO 终审的待批单据。</div>') +
+      '</div>' +
+      '<div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">全公司跨中心红线预警（' + flags.length + ' 项）</b>' +
+          (flags.length ? flags.slice(0, 4).map((fl, fi) => '<div class="kvR"><span><span class="pill ' + (fl.lv === '高' ? 'warn' : 'mid') + '">' + fl.lv + '</span> ' + fl.tx + '</span><span style="display:flex;gap:4px"><button class="actBtn" data-ceo-fl="' + fi + '" style="padding:2px 6px;font-size:10.5px">处理</button><button class="actBtn blue" data-ceo-sup="' + fi + '" style="padding:2px 6px;font-size:10.5px">督办</button></span></div>').join('') : '<div class="cpNote" style="margin-top:4px">各中心运营平稳，暂无重大红线预警。</div>') +
+        '</div>' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">下发重点督办 / 重点任务（' + tasks.length + ' 项）</b>' +
+          '<div style="display:flex;gap:5px;margin:6px 0"><input id="ceoDirTxt" placeholder="输入督办指令…" style="flex:1;background:rgba(18,40,68,.75);border:1px solid var(--line);border-radius:6px;color:#fff;padding:4px 8px;font:inherit;font-size:11.5px"><select id="ceoDirDept" style="background:rgba(18,40,68,.75);border:1px solid var(--line);border-radius:6px;color:#FFD98A;padding:4px;font:inherit;font-size:11.5px">' + DEPTS.filter(x => x.id !== 'ceo').map(x => '<option>' + x.name + '</option>').join('') + '</select><button class="actBtn" id="ceoDirSend" style="padding:4px 9px">派发</button></div>' +
+          tasks.slice(0, 3).map((t, ti) => '<div class="kvR"><span>' + t.name + '（' + t.dept + '）</span><span><b>' + t.pr + '%</b> <button class="actBtn" data-ceo-tk="' + ti + '" style="padding:1px 6px;font-size:10.5px;margin-left:4px">催办</button></span></div>').join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:10px">' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">14 大中心执行力透视（点击进入）</b>' +
+          '<table class="pl" style="margin-top:4px"><tr><th>中心 · 负责人</th><th class="r">效率</th><th class="r">在岗/编</th><th class="r">预算</th><th class="r">待批</th></tr>' +
+          deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + leadName(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + r.dp.used + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
+        '</table></div>' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">高管经营简报与近期大事</b>' +
+          (feeds.length ? feeds.map(f => '<div style="font-size:11.5px;color:var(--mut);padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.07);line-height:1.5">' + f + '</div>').join('') : '<div class="cpNote" style="margin-top:4px">暂无新动态。</div>') +
+        '</div>' +
+      '</div>';
+
+    // Wire interactions
+    const borrowFn = amt => {
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && GAME.mut.money.borrowOp385) {
+        GAME.mut.money.borrowOp385(amt);
+        renderMod(el, d, mod);
+        $('#ceoCapMsg').textContent = '✔ 已获批银行授信放款 ' + fmt(amt) + '（年利率 3.85%），可用现金已增加。';
+      }
+    };
+    $('#ceoBorrow20').addEventListener('click', () => borrowFn(200000));
+    $('#ceoBorrow50').addEventListener('click', () => borrowFn(500000));
+    $('#ceoRepay20').addEventListener('click', () => {
+      if (GAME_LOAN <= 0) { $('#ceoCapMsg').style.color = '#F5C86B'; $('#ceoCapMsg').textContent = '当前无待还银行贷款。'; return; }
+      const amt = Math.min(200000, GAME_LOAN);
+      if (GAME_CASH < amt) { $('#ceoCapMsg').style.color = '#FF9D9D'; $('#ceoCapMsg').textContent = '⚠ 可用现金不足 ' + fmt(amt) + '。'; return; }
+      GAME.mut.money.repay(amt);
+      renderMod(el, d, mod);
+      $('#ceoCapMsg').textContent = '✔ 已提前归还贷款 ' + fmt(amt) + '，年利息支出进一步降低。';
+    });
+    el.querySelectorAll('[data-ceo-ok]').forEach(b => b.addEventListener('click', () => { if (typeof apprAct === 'function') apprAct(+b.dataset.ceoOk, 'approve', 'CEO 办公室终审同意'); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-ceo-no]').forEach(b => b.addEventListener('click', () => { if (typeof apprAct === 'function') apprAct(+b.dataset.ceoNo, 'reject', 'CEO 办公室暂缓驳回'); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-ceo-ex]').forEach(b => b.addEventListener('click', () => { if (typeof execAppr === 'function') execAppr(+b.dataset.ceoEx); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-ceo-fl]').forEach(b => b.addEventListener('click', () => { const fl = flags[+b.dataset.ceoFl]; if (fl && fl.act) fl.act(); }));
+    el.querySelectorAll('[data-ceo-sup]').forEach(b => b.addEventListener('click', () => {
+      const fl = flags[+b.dataset.ceoSup];
+      if (fl && typeof XTASK !== 'undefined') { XTASK.unshift({ name: 'CEO 督办：' + fl.tx, dept: fl.dept, owner: leadName(deptByName(fl.dept)), due: gDay + 2, pr: 0 }); toastMsg('已向「' + fl.dept + '」下发重点督办'); renderMod(el, d, mod); }
+    }));
+    $('#ceoDirSend').addEventListener('click', () => {
+      const txt = ($('#ceoDirTxt').value || '').trim(), dpName = $('#ceoDirDept').value;
+      if (!txt) { toastMsg('请输入指令内容'); return; }
+      if (typeof XTASK !== 'undefined') XTASK.unshift({ name: 'CEO 指令：' + txt, dept: dpName, owner: leadName(deptByName(dpName)), due: gDay + 3, pr: 0 });
+      if (typeof feedAdd === 'function') feedAdd('CEO 办公室', '创始人', '向 ' + dpName + ' 下发重点指令：「' + txt + '」', '决策');
+      toastMsg('✔ 已下发指令至 ' + dpName);
+      renderMod(el, d, mod);
+    });
+    el.querySelectorAll('[data-ceo-tk]').forEach(b => b.addEventListener('click', () => {
+      const tk = tasks[+b.dataset.ceoTk];
+      if (tk) { tk.pr = Math.min(100, (tk.pr || 0) + 25); toastMsg('已催办「' + tk.name + '」，当前进度 ' + tk.pr + '%'); renderMod(el, d, mod); }
+    }));
+    el.querySelectorAll('[data-ceo-dp]').forEach(tr => tr.addEventListener('click', () => {
+      const target = deptById(tr.dataset.ceoDp);
+      if (target) { curDept = target; renderSection('hq', '总部总览'); }
+    }));
+    return;
+  }
+  if (mod.sp === 'finreport') {
+    const curYm = (typeof SIM !== 'undefined' && SIM._taxYm) ? SIM._taxYm(SIM.day) : { y: 2026, m: 12, q: 4 };
+    let mode = el.dataset.frMode || 'month';
+    let winDays = +(el.dataset.frDays || 30);
+    el.innerHTML = '<div id="finRepWrap">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">' +
+        '<h4 style="margin:0" id="frTitle">' + curYm.y + '年经营总表</h4>' +
+        '<div style="margin-left:auto;display:flex;gap:6px"><button class="actBtn" id="frBtnM">月度总表</button><button class="actBtn blue" id="frBtnY">年度总表</button></div>' +
+      '</div>' +
+      '<div id="frLiveKpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px"></div>' +
+      '<div id="frCostBox" style="margin-bottom:10px"></div>' +
+      '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:10px 12px;margin-bottom:10px">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
+          '<b style="font-size:12.5px;color:#FFD98A">现金流与日均经营趋势</b>' +
+          '<div id="frDaysBtns" style="margin-left:auto;display:flex;gap:4px">' + [7, 15, 30, 60, 90].map(d0 => '<button class="actBtn ' + (d0 === winDays ? '' : 'blue') + '" data-frd="' + d0 + '" style="padding:3px 8px;font-size:11px">' + d0 + '天</button>').join('') + '</div>' +
+        '</div>' +
+        '<div id="frRangeMetrics" style="display:flex;gap:16px;font-size:11.5px;color:var(--mut);font-weight:700;margin-bottom:6px;flex-wrap:wrap"></div>' +
+        '<div id="frCashChart" style="height:175px"></div>' +
+      '</div>' +
+      '<div id="frSummaryTbl" style="max-height:220px;overflow:auto;margin-bottom:10px"></div>' +
+      '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:10px 12px">' +
+        '<div style="display:flex;align-items:center;margin-bottom:6px"><b style="font-size:12.5px;color:#FFD98A">单店实时损益表（随模拟实时刷新）</b><span style="margin-left:auto;font-size:11px;color:var(--mut)">点击门店可看详情</span></div>' +
+        '<div id="frStoreTbl" style="max-height:220px;overflow:auto"></div>' +
+      '</div>' +
+    '</div>';
+
+    let _frChart = null;
+    const updateFinReport = () => {
+      if (!document.getElementById('finRepWrap')) return;
+      el.dataset.frMode = mode; el.dataset.frDays = String(winDays);
+      $('#frBtnM').className = 'actBtn ' + (mode === 'month' ? '' : 'blue');
+      $('#frBtnY').className = 'actBtn ' + (mode === 'year' ? '' : 'blue');
+      $('#frDaysBtns').querySelectorAll('button').forEach(b => { b.className = 'actBtn ' + (+b.dataset.frd === winDays ? '' : 'blue'); });
+      $('#frTitle').textContent = curYm.y + '年' + (mode === 'month' ? '月度经营总表' : '年度经营总表（分季）') + ' · 实时联动';
+
+      const stores = BIZ.storesX || [];
+      const scale = (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68) / Math.max(1, stores.length);
+      const liveTodayRev = (typeof SIM !== 'undefined' && SIM.today) ? (SIM.today.rev || 0) : 0;
+      const dayRevSum = stores.reduce((n, s) => n + (s.revenue || 0), 0);
+      const dayProfSum = stores.reduce((n, s) => n + (s.profit || 0), 0);
+      const liveNetRate = dayRevSum > 0 ? +(dayProfSum / dayRevSum * 100).toFixed(1) : 0;
+
+      const baseMRev = Math.max(100000, Math.round(dayRevSum * scale * 30));
+      const paySum = (typeof SIM !== 'undefined' && SIM.calcPayrollSummary) ? SIM.calcPayrollSummary() : null;
+      const hqLab = paySum ? paySum.totalCost : 687000;
+      const storeLab = stores.reduce((n, s) => n + ((s.staff || 10) * 150 * 30), 0) * scale;
+      const baseRent = stores.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale;
+
+      const mkMonth = (mIdx, isCur) => {
+        const season = [0.95, 0.96, 1.0, 1.02, 1.05, 1.06, 1.08, 1.06, 1.03, 1.0, 0.97, 0.95][mIdx];
+        const rev = Math.round(baseMRev * (isCur ? 1 : season)) + (isCur ? Math.round(liveTodayRev * scale) : 0);
+        const food = Math.round(rev * 0.38);
+        const labor = Math.round(hqLab * 0.35 + storeLab);
+        const util = Math.round(rev * 0.06);
+        const other = Math.round(rev * 0.125);
+        const opsCost = Math.round(baseRent + util + other);
+        const tx = (typeof SIM !== 'undefined' && SIM.calcTax) ? SIM.calcTax({ rev, food, rent: baseRent, labor, util, other }).totalTax : Math.round(rev * 0.024);
+        const net = rev - food - labor - opsCost - tx;
+        return { m: mIdx + 1, rev, food, labor, rent: baseRent, util, other, opsCost, tx, net, rate: rev > 0 ? +(net / rev * 100).toFixed(1) : 0, isCur };
+      };
+      const months = Array.from({ length: 12 }, (_, i) => mkMonth(i, i + 1 === curYm.m));
+      const curM = months[curYm.m - 1] || months[0];
+      const tot = months.reduce((a, r) => ({ rev: a.rev + r.rev, food: a.food + r.food, labor: a.labor + r.labor, opsCost: a.opsCost + r.opsCost, tx: a.tx + r.tx, net: a.net + r.net }), { rev: 0, food: 0, labor: 0, opsCost: 0, tx: 0, net: 0 });
+      const fmtW = v => '¥' + (v / 10000).toFixed(1) + '万';
+
+      // 1) Live KPIs
+      $('#frLiveKpis').innerHTML = [
+        ['门店今日实时营收', fmt(liveTodayRev), '昨日 8 店实收 ' + fmt(dayRevSum)],
+        ['本月实时净利（全公司）', fmtW(curM.net), '净利率 ' + curM.rate + '%'],
+        ['可用现金余额', fmt(GAME_CASH), '贷款余额 ' + fmt(GAME_LOAN)],
+        ['年度累计预估净利', fmtW(tot.net), '年营收 ' + fmtW(tot.rev)],
+      ].map(k => '<div class="kpiS glass" style="padding:7px 10px"><div class="l">' + k[0] + '</div><div class="v" style="font-size:16px">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>').join('');
+
+      // 2) 本月成本结构
+      const costItems = [
+        ['食材采购（38%）', curM.food, '#FF9D5C'],
+        ['人力与五险一金', curM.labor, '#53B7F5'],
+        ['房租物业', curM.rent, '#F5C86B'],
+        ['水电与平台营销', curM.util + curM.other, '#7BC98F'],
+        ['税费预估', curM.tx, '#C3A6E0'],
+      ];
+      $('#frCostBox').innerHTML = '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:8px 12px"><div style="font-size:12px;font-weight:900;color:#FFD98A;margin-bottom:5px">本月成本结构（占本月营收 ' + fmtW(curM.rev) + ' 比例）</div>' +
+        costItems.map(c => {
+          const pct = curM.rev > 0 ? +(c[1] / curM.rev * 100).toFixed(1) : 0;
+          return '<div class="staffBar" style="padding:2.5px 0"><span class="sn" style="width:120px">' + c[0] + '</span><span class="bar2"><i style="width:' + Math.min(100, pct * 2) + '%;background:' + c[2] + '"></i></span><span style="width:116px;text-align:right;color:#EAF2FB">' + fmtW(c[1]) + ' · ' + pct + '%</span></div>';
+        }).join('') + '</div>';
+
+      // 3) 现金流趋势图 + 区间统计（7/15/30/60/90天）
+      if (typeof SIM !== 'undefined' && typeof SIM.getRangeStats === 'function') {
+        const rs = SIM.getRangeStats(winDays);
+        $('#frRangeMetrics').innerHTML = '<span>区间日均营收 <b style="color:#FFF3D6">' + fmt(rs.avgRev) + '</b></span><span>区间日均净利 <b style="color:#7BC98F">' + fmt(rs.avgProfit) + '</b></span><span>单日净利峰值 <b style="color:#FFD98A">' + fmt(rs.peakProfit) + '（' + rs.peakLabel + '）</b></span>';
+        const opt = {
+          tooltip: { trigger: 'axis' },
+          legend: { textStyle: { color: '#A9BCD2', fontSize: 11 }, top: 0 },
+          grid: { left: 52, right: 52, top: 28, bottom: 24 },
+          xAxis: { type: 'category', data: rs.series.map(x => x.label), axisLabel: { color: '#8FA6BE', fontSize: 10 }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.2)' } } },
+          yAxis: [
+            { type: 'value', name: '现金', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 10000).toFixed(0) + '万' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.06)' } } },
+            { type: 'value', name: '日净利', axisLabel: { color: '#8FA6BE', fontSize: 10, formatter: v => (v / 10000).toFixed(1) + '万' }, splitLine: { show: false } }
+          ],
+          series: [
+            { name: '可用现金', type: 'line', smooth: true, showSymbol: false, data: rs.series.map(x => x.cash), itemStyle: { color: '#F5C86B' }, areaStyle: { color: 'rgba(245,200,107,.14)' } },
+            { name: '单日净利', type: 'bar', yAxisIndex: 1, data: rs.series.map(x => x.profit), itemStyle: { color: '#53B7F5', borderRadius: [3, 3, 0, 0] } }
+          ]
+        };
+        if (_frChart && !_frChart.isDisposed()) { _frChart.setOption(opt, true); }
+        else { mountChart('#frCashChart', opt, c => { _frChart = c; }); }
+      }
+
+      // 4) 月度 / 年度汇总表
+      const quarters = [0, 1, 2, 3].map(qi => {
+        const qs = months.slice(qi * 3, qi * 3 + 3);
+        const qSum = qs.reduce((a, r) => ({ rev: a.rev + r.rev, food: a.food + r.food, labor: a.labor + r.labor, opsCost: a.opsCost + r.opsCost, tx: a.tx + r.tx, net: a.net + r.net }), { rev: 0, food: 0, labor: 0, opsCost: 0, tx: 0, net: 0 });
+        return { label: curYm.y + '年 Q' + (qi + 1), ...qSum, rate: qSum.rev > 0 ? +(qSum.net / qSum.rev * 100).toFixed(1) : 0 };
+      });
+      const rowsHtml = mode === 'month'
+        ? months.map(r => '<tr' + (r.isCur ? ' style="background:rgba(240,154,31,.12)"' : '') + '><td>' + curYm.y + '年' + r.m + '月' + (r.isCur ? ' <span class="pill mid">当期</span>' : '') + '</td><td class="r">' + fmtW(r.rev) + '</td><td class="r">' + fmtW(r.food) + '</td><td class="r">' + fmtW(r.labor) + '</td><td class="r">' + fmtW(r.opsCost) + '</td><td class="r">' + fmtW(r.tx) + '</td><td class="r" style="color:' + (r.net >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + fmtW(r.net) + '</td><td class="r">' + r.rate + '%</td></tr>').join('')
+        : quarters.map(q => '<tr><td><b>' + q.label + '</b></td><td class="r">' + fmtW(q.rev) + '</td><td class="r">' + fmtW(q.food) + '</td><td class="r">' + fmtW(q.labor) + '</td><td class="r">' + fmtW(q.opsCost) + '</td><td class="r">' + fmtW(q.tx) + '</td><td class="r" style="color:' + (q.net >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + fmtW(q.net) + '</td><td class="r">' + q.rate + '%</td></tr>').join('');
+      const totRate = tot.rev > 0 ? (tot.net / tot.rev * 100).toFixed(1) : '0.0';
+      $('#frSummaryTbl').innerHTML = '<div class="cpNote" style="margin-bottom:4px">注：表中非当期月份为预估数据，当期月份为实时结算。</div><table class="pl"><tr><th>期间</th><th class="r">营业收入</th><th class="r">食材</th><th class="r">人力</th><th class="r">房租运营</th><th class="r">税费</th><th class="r">净利润</th><th class="r">净利率</th></tr>' + rowsHtml + '<tr class="tot"><td>年度合计</td><td class="r">' + fmtW(tot.rev) + '</td><td class="r">' + fmtW(tot.food) + '</td><td class="r">' + fmtW(tot.labor) + '</td><td class="r">' + fmtW(tot.opsCost) + '</td><td class="r">' + fmtW(tot.tx) + '</td><td class="r">' + fmtW(tot.net) + '</td><td class="r">' + totRate + '%</td></tr></table>';
+
+      // 5) 单店实时损益表（可点击进单店详情）
+      const stRows = stores.map(s => {
+        const fl = (typeof SIM !== 'undefined' && SIM.flowState) ? SIM.flowState(s) : null;
+        const liveR = fl ? (fl.todayRev || 0) : 0;
+        const revShow = liveR > 0 ? liveR : (s.revenue || 0);
+        const foodS = Math.round(revShow * 0.38);
+        const rentS = Math.round((s.area || 180) * 120 / 30);
+        const labS = Math.round((s.staff || 10) * 150);
+        const profS = revShow - foodS - rentS - labS;
+        const rateS = revShow > 0 ? +(profS / revShow * 100).toFixed(1) : 0;
+        return '<tr data-fr-sid="' + s.id + '" style="cursor:pointer"><td><b>' + s.name + '</b> <span style="font-size:10.5px;color:var(--mut)">' + (s.status || '营业中') + '</span></td><td class="r" style="color:#FFE9AD">' + fmt(revShow) + '</td><td class="r">' + fmt(foodS) + '</td><td class="r">' + fmt(rentS + labS) + '</td><td class="r" style="color:' + (profS >= 0 ? '#7BC98F' : '#FF9D9D') + ';font-weight:800">' + fmt(profS) + '</td><td class="r">' + rateS + '%</td><td class="r"><button class="actBtn" style="padding:2px 7px;font-size:11px">详情</button></td></tr>';
+      }).join('');
+      $('#frStoreTbl').innerHTML = '<table class="pl"><tr><th>门店</th><th class="r">实时/今日营收</th><th class="r">食材(38%)</th><th class="r">房租+人工</th><th class="r">实时净利</th><th class="r">净利率</th><th></th></tr>' + stRows + '</table>';
+      $('#frStoreTbl').querySelectorAll('[data-fr-sid]').forEach(tr => tr.addEventListener('click', () => {
+        if (typeof window.twinOpenStoreDetail === 'function') window.twinOpenStoreDetail(+tr.dataset.frSid);
+      }));
+    };
+
+    $('#frBtnM').addEventListener('click', () => { mode = 'month'; updateFinReport(); });
+    $('#frBtnY').addEventListener('click', () => { mode = 'year'; updateFinReport(); });
+    $('#frDaysBtns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { winDays = +b.dataset.frd; updateFinReport(); }));
+    window.__refreshFinReport = updateFinReport;
+    updateFinReport();
+    return;
+  }
   if (mod.sp === 'benefits') {
     if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>五险一金与企业年金</h4><div class="cpNote">数据初始化中…</div>'; return; }
     const cfg = SIM.benefits, sum = SIM.calcPayrollSummary();
@@ -2251,21 +2614,88 @@ function renderMod(el, d, mod) {
     }));
     return;
   }
+  if (mod.sp === 'expops') {
+    const sites = BIZ.sites || [];
+    const activePlan = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.find(p => p.status === 'active') : null;
+    el.innerHTML = '<h4>选址评估与工程督办</h4>' +
+      (activePlan ? '<div class="kvR"><span>当前筹建：' + activePlan.city + ' ' + activePlan.count + ' 家（' + (activePlan.stages[activePlan.cur] ? activePlan.stages[activePlan.cur].name : '') + '）</span><button class="actBtn" id="expGoPipe">进入开店管线 →</button></div>' : '<div class="cpNote">当前暂无进行中的新店筹建批次，可在下面选址立项或进入开店管线发起。</div>') +
+      '<table class="pl" style="margin-top:8px"><tr><th>候选铺位</th><th>商圈</th><th class="r">月租</th><th class="r">评分</th><th></th></tr>' +
+      sites.map((s, i) => '<tr><td>' + s[0] + '</td><td>' + s[1] + '</td><td class="r">' + s[3] + '</td><td class="r"><b>' + s[6] + '</b></td><td class="r" id="expSt' + i + '"><button class="actBtn" data-exp-site="' + i + '">立项签约</button></td></tr>').join('') + '</table><div id="expMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
+    const gp = $('#expGoPipe');
+    if (gp) gp.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); });
+    el.querySelectorAll('[data-exp-site]').forEach(b => b.addEventListener('click', () => {
+      const s = sites[+b.dataset.expSite];
+      if (typeof newAppr === 'function') newAppr('门店选址', '拓展建设中心', '刘志强', 116000, '选址立项：' + s[0], s[1] + ' · 面积 ' + s[2] + ' · 月租 ' + s[3]);
+      $('#expSt' + b.dataset.expSite).innerHTML = '<span class="pill">已报批</span>';
+      $('#expMsg').textContent = '✔ 已为「' + s[0] + '」提交选址立项审批。';
+    }));
+    return;
+  }
+  if (mod.sp === 'lawreview') {
+    const stores = BIZ.storesX || [];
+    const issues = stores.filter(s => (s.cert && s.cert !== '齐全') || (s.lease && s.lease.indexOf('2026') >= 0));
+    const contracts = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR.filter(a => a.status === '待审批' && (a.type === '合同审批' || a.amount >= 50000)) : [];
+    el.innerHTML = '<h4>合同审查与门店证照/租约合规</h4>' +
+      (issues.length ? '<table class="pl"><tr><th>门店</th><th>合规风险项</th><th></th></tr>' + issues.map((s, i) => '<tr><td>' + s.name + '</td><td style="color:#FF9D9D">' + (s.cert !== '齐全' ? s.cert : ('租约 ' + s.lease)) + '</td><td class="r"><button class="actBtn" data-law-fix="' + s.id + '">合规处理</button></td></tr>').join('') + '</table>' : '<div class="cpNote">全部门店证照与租约均处于合规有效期内。</div>') +
+      '<div style="margin-top:10px"><b style="font-size:12px;color:#FFD98A">高额/合同待审（' + contracts.length + ' 份）</b>' +
+      (contracts.length ? contracts.slice(0, 3).map(c => '<div class="kvR"><span>' + c.no + ' · ' + c.title + '（' + fmt(c.amount || 0) + '）</span><button class="actBtn blue" data-law-ok="' + c.id + '">法务审签</button></div>').join('') : '<div class="cpNote" style="margin-top:4px">当前无积压待审合同。</div>') +
+      '</div><div id="lawMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
+    el.querySelectorAll('[data-law-fix]').forEach(b => b.addEventListener('click', () => {
+      const s = stores.find(x => x.id === +b.dataset.lawFix);
+      if (s) { s.cert = '齐全'; s.lease = '2029 年后'; s.health = Math.min(100, (s.health || 85) + 3); }
+      renderMod(el, d, mod);
+      $('#lawMsg').textContent = '✔ 已完成门店证照续期与租约备案，合规状态已更新。';
+    }));
+    el.querySelectorAll('[data-law-ok]').forEach(b => b.addEventListener('click', () => {
+      if (typeof apprAct === 'function') apprAct(+b.dataset.lawOk, 'approve', '法务合规中心审查通过');
+      renderMod(el, d, mod);
+      $('#lawMsg').textContent = '✔ 合同法务审查已签署通过。';
+    }));
+    return;
+  }
+  if (mod.sp === 'audcheck') {
+    const hiBud = DEPTS.filter(x => x.used >= 70);
+    const lossSt = (BIZ.storesX || []).filter(s => (s.profit || 0) < 0 || (s.health || 90) < 80);
+    const bigAppr = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR.filter(a => a.status === '待审批' && (a.amount || 0) >= 100000) : [];
+    const items = [
+      ...hiBud.map(x => ({ kind: '预算预警', target: x.name, desc: '本月预算已消耗 ' + x.used + '%', dept: x.name })),
+      ...lossSt.map(s => ({ kind: '经营异常', target: s.name, desc: '利润 ' + fmt(s.profit) + ' · 健康度 ' + s.health + ' 分', dept: '运营管理中心' })),
+      ...bigAppr.map(a => ({ kind: '大额审批', target: a.no + ' · ' + a.title, desc: '金额 ' + fmt(a.amount), dept: a.dept })),
+    ];
+    el.innerHTML = '<h4>专项审计与全公司风控扫描（发现 ' + items.length + ' 项）</h4>' +
+      (items.length ? '<table class="pl"><tr><th>类别</th><th>审计对象</th><th>风险说明</th><th></th></tr>' + items.slice(0, 6).map((it, i) => '<tr><td><span class="pill warn">' + it.kind + '</span></td><td>' + it.target + '</td><td style="color:var(--mut);font-size:11.5px">' + it.desc + '</td><td class="r" id="audSt' + i + '"><button class="actBtn red" data-aud="' + i + '">专项核查</button></td></tr>').join('') + '</table>' : '<div class="cpNote">经审计扫描，各中心预算与大额支出均在受控范围内。</div>') +
+      '<div id="audMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
+    el.querySelectorAll('[data-aud]').forEach(b => b.addEventListener('click', () => {
+      const it = items[+b.dataset.aud];
+      if (it && typeof XTASK !== 'undefined') XTASK.unshift({ name: '审计核查：' + it.target, dept: '审计风控中心', owner: '郑丽娟', due: gDay + 3, pr: 0 });
+      $('#audSt' + b.dataset.aud).innerHTML = '<span class="pill">已立案</span>';
+      $('#audMsg').textContent = '✔ 已对「' + it.target + '」下发专项审计整改督办。';
+    }));
+    return;
+  }
   if (mod.sp === 'diag') {
     el.innerHTML = '<h4>门店经营诊断系统 · 自动巡检 · 每日 06:00 全量扫描</h4><table class="pl"><tr><th>门店</th><th>问题类型</th><th>诊断指标</th><th>优先级</th><th>责任人</th><th></th></tr>' + [['行无疆·北京1店', '营业额下滑', '近 7 天营收 -23% · 评分 3.6', '高', '华南区经理 陈志强'], ['行无疆·杭州1店', '原料损耗异常', '肉类损耗率 11.2%（标准 ≤7%）', '高', '华南区经理 陈志强'], ['行无疆·广州1店', '人工成本过高', '人工占比 31%（红线 28%）', '中', '华南区经理 陈志强'], ['行无疆·上海1店', '出餐效率下降', '平均出餐 16 分钟（标准 12）', '中', '华南区经理 陈志强']].map((r, i) => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td><td><span class="pill ' + (r[3] === '高' ? 'warn' : 'mid') + '">' + r[3] + '优先级</span></td><td>' + r[4] + '</td><td class="r" id="dgSt' + i + '"><button class="actBtn" data-dg="' + i + '">派单整改</button></td></tr>').join('') + '</table>';
-    el.querySelectorAll('[data-dg]').forEach(b => b.addEventListener('click', () => { $('#dgSt' + b.dataset.dg).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已派单 · 督导 48h 内复查</span>'; }));
+    el.querySelectorAll('[data-dg]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.dg; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '门店经营整改：' + ['北京1店','杭州1店','广州1店','上海1店'][i], dept: '运营管理中心', owner: '陈志强', due: gDay + 2, pr: 0 }); $('#dgSt' + i).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已派单进督办 · 48h 内复查</span>'; }));
     return;
   }
   if (mod.sp === 'fraud') {
     el.innerHTML = '<h4>采购舞弊监控 · 价格 / 重复采购 / 关联交易</h4>' + [['价格异常', '大旺冻品冻品虾仁采购价较市场价高 18%，近 3 月累计多付约 ¥21,400', '高'], ['重复采购', 'PO-0831 与 PO-0836 同品类同数量间隔 2 天，疑似重复下单', '中'], ['关联交易疑似', '供应商「粤香调味」注册地址与采购员亲属公司相同，已移交审计风控中心', '高']].map((r, i) => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + r[0] + '</span><span class="pill ' + (r[2] === '高' ? 'warn' : 'mid') + '">' + r[2] + '风险</span><span style="margin-left:auto" id="frSt' + i + '"><button class="actBtn red" data-fr="' + i + '">立案调查</button></span></div><div class="rc">' + r[1] + '</div></div>').join('');
-    el.querySelectorAll('[data-fr]').forEach(b => b.addEventListener('click', () => { $('#frSt' + b.dataset.fr).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已立案 · 审计风控中心接手</span>'; }));
+    el.querySelectorAll('[data-fr]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.fr; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '采购舞弊核查 #' + (i + 1), dept: '审计风控中心', owner: '审计总监', due: gDay + 3, pr: 0 }); $('#frSt' + i).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已立案 · 审计风控中心接手</span>'; }));
     return;
   }
   if (mod.sp === 'abtest') {
     el.innerHTML = '<h4>营销实验 · 午市促销方案对照（华南 vs 华东 · 14 天）</h4>' +
       '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:6px 0">A 方案 · 满 60 减 15（华南 32 店）</div><div class="bar2"><i style="width:62%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +9.4% · <b style="color:#7BC98F">增量利润 +¥18.6 万</b> · 毛利率 -1.2pt</div>' +
       '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:12px 0 6px">B 方案 · 全场 8.8 折（华东 21 店）</div><div class="bar2 blue"><i style="width:48%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +13.1% · <b style="color:#FF9D9D">增量利润 +¥9.2 万</b> · 毛利率 -3.8pt</div>' +
-      '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:12px">结论：B 方案营业额更高但利润增量只有 A 的一半 → 全国推广 A 方案（满减），B 方案停止扩围。</div>';
+      '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:12px">结论：B 方案营业额更高但利润增量只有 A 的一半 → 建议全网推广 A 方案，停止 B 方案。</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;margin-top:10px"><button class="actBtn" id="abAdoptA">采纳推广 A 方案（投入 ¥15,000）</button><span id="abMsg" style="font-size:12px;color:#7BC98F;font-weight:800"></span></div>';
+    $('#abAdoptA').addEventListener('click', () => {
+      if (GAME_CASH < 15000) { $('#abMsg').style.color = '#FF9D9D'; $('#abMsg').textContent = '⚠ 可用现金不足 ¥15,000'; return; }
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(15000, '推广 A 方案（满60减15）');
+      if (typeof SIM !== 'undefined') SIM._mktBoostUntil = Math.max(SIM._mktBoostUntil || 0, gDay + 14);
+      if (typeof CAMPS !== 'undefined') CAMPS.unshift(['满60减15全网推广', '预算 ¥15,000 · 全部门店 · 14 天', '投放中 · 客流加成生效', 10]);
+      $('#abMsg').style.color = '#7BC98F'; $('#abMsg').textContent = '✔ 已扣款并全网推广 A 方案，未来 14 天客流提升！';
+    });
     return;
   }
   if (mod.sp === 'forecast') {
@@ -2275,12 +2705,17 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'monitor') {
-    el.innerHTML = '<h4>7×24 运行监控</h4>' + [['核心业务系统（收银/点单）', '正常 · 可用性 99.95%', ''], ['门店网络（68 店）', '全部在线', ''], ['数据库与备份', '正常 · 今日备份完成', ''], ['云资源（23 台）', '利用率 61%', ''], ['安全监控', '本月拦截异常登录 14 次', 'mid'], ['故障工单', '行无疆·天河城店打印机离线 · 已派单', 'mid']].map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] ? ' style="color:#F5C86B"' : ' style="color:#7BC98F"') + '>' + r[1] + '</b></div>').join('');
+    const fixed = !!el.dataset.itFixed;
+    const backed = el.dataset.itBackupDay == gDay;
+    el.innerHTML = '<h4>7×24 运行监控</h4>' + [['核心业务系统（收银/点单）', '正常 · 可用性 99.95%', ''], ['门店网络（' + (typeof GAME_STORES !== 'undefined' ? GAME_STORES : 68) + ' 店）', '全部在线', ''], ['数据库与备份', backed ? '刚刚完成异地双活备份' : '正常 · 今日备份待执行', backed ? '' : 'mid'], ['云资源（23 台）', '利用率 61%', ''], ['安全监控', '本月拦截异常登录 14 次', 'mid'], ['故障工单', fixed ? '已远程修复 · 打印机恢复在线' : '行无疆·天河城店打印机离线 · 待处理', fixed ? '' : 'mid']].map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] ? ' style="color:#F5C86B"' : ' style="color:#7BC98F"') + '>' + r[1] + '</b></div>').join('') +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="actBtn" id="itFixBtn"' + (fixed ? ' disabled' : '') + '>' + (fixed ? '设备已恢复' : '远程修复故障设备') + '</button><button class="actBtn blue" id="itBakBtn">立即容灾备份</button><span id="itMsg" style="font-size:12px;color:#7BC98F;font-weight:800;align-self:center"></span></div>';
+    $('#itFixBtn').addEventListener('click', () => { el.dataset.itFixed = '1'; if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心远程修复天河城店收银打印机故障'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 故障工单已闭环'; });
+    $('#itBakBtn').addEventListener('click', () => { el.dataset.itBackupDay = String(gDay); if (typeof SIM !== 'undefined' && SIM.log) SIM.log('运维', '信息技术中心完成全库异地容灾备份'); renderMod(el, d, mod); $('#itMsg').textContent = '✔ 异地双份备份完成'; });
     return;
   }
   if (mod.sp === 'veto') {
     el.innerHTML = '<h4>独立否决权 · 重大食品安全隐患</h4><div class="revCard" style="margin:8px 0;border-color:rgba(255,107,107,.5)"><div class="rh"><span>行无疆·北京1店 · 后厨卫生评分 58 分（红线 70）</span><span class="pill warn">重大隐患</span></div><div class="rc">巡检发现：生熟混放、留样缺失 2 天、冷藏温度超标 3 次。质量安全中心可不经运营审批，直接触发停业整顿。</div><div style="margin-top:9px" id="vtZone"><button class="actBtn red" id="vtBtn">触发停业整顿</button></div></div><div style="font-size:12px;color:var(--mut);font-weight:700">本年度已行使否决权 1 次（行无疆·白云店冷库故障停业 1 天），复查通过后恢复营业。</div>';
-    $('#vtBtn').addEventListener('click', () => { $('#vtZone').innerHTML = '<span style="color:#FF9D9D;font-weight:900;font-size:13px">⛔ 已停业整顿 · 整改通知已下发店长与区域经理，复查合格后恢复营业（预计 2 天）</span>'; });
+    $('#vtBtn').addEventListener('click', () => { const bj = (BIZ.storesX || []).find(s => s.name.indexOf('北京1店') >= 0); if (bj) bj.status = '停业整顿'; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '北京1店食品安全停业整改', dept: '质量安全中心', owner: '孙丽', due: gDay + 2, pr: 0 }); if (window.CITYREAL && CITYREAL.refreshPins) CITYREAL.refreshPins(); $('#vtZone').innerHTML = '<span style="color:#FF9D9D;font-weight:900;font-size:13px">⛔ 已停业整顿 · 门店已停止接单并下发整改任务</span>'; });
     return;
   }
   if (mod.sp === 'sim') {
@@ -2298,7 +2733,14 @@ function renderMod(el, d, mod) {
   }
   if (mod.sp === 'tickets') {
     el.innerHTML = '<h4>客诉工单队列（今日）</h4>' + [['#CS-2214 · 行无疆·天河城店', '外卖洒漏 · 已致歉并补发', '普通', true], ['#CS-2211 · 行无疆·北京1店', '出餐等待 40 分钟 · 要求赔偿', '重大', false], ['#CS-2209 · 行无疆·广州2店', '会员积分未到账', '普通', false], ['#CS-2205 · 行无疆·白云店', '建议增加儿童餐椅', '建议', true]].map((r, i) => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + r[0] + '</span>' + (r[2] === '重大' ? '<span class="pill warn">重大客诉</span>' : '<span class="pill">' + r[2] + '</span>') + '<span style="margin-left:auto" id="tkSt' + i + '">' + (r[3] ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已闭环</span>' : '<button class="actBtn" data-tk="' + i + '">处理闭环</button>') + '</span></div><div class="rc">' + r[1] + '</div></div>').join('');
-    el.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { $('#tkSt' + b.dataset.tk).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已闭环 · 满意度回访已安排</span>'; }));
+    el.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => {
+      const idx = +b.dataset.tk;
+      const stNames = ['天河城店', '北京1店', '广州2店', '白云店'];
+      const st = (BIZ.storesX || []).find(s => s.name.indexOf(stNames[idx]) >= 0);
+      if (st) st.rating = Math.min(5, +(Number(st.rating || 4.2) + 0.1).toFixed(1));
+      if (typeof SIM !== 'undefined' && SIM.log) SIM.log('客服', '客户服务中心闭环工单 #' + idx + '，门店口碑回升');
+      $('#tkSt' + idx).innerHTML = '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已闭环 · 口碑与满意度回升</span>';
+    }));
     return;
   }
   el.innerHTML = '<h4>' + mod.t + '</h4>';
@@ -2311,7 +2753,14 @@ function secSupply(B, tab) {
   if (tab === '采购订单') {
     B.innerHTML = '<div class="miniCard glass"><h4>采购订单</h4><table class="pl"><tr><th>单号</th><th>供应商</th><th>品类</th><th class="r">金额</th><th>状态</th><th></th></tr>' +
       BIZ.pos.map((p, i) => '<tr><td>' + p[0] + '</td><td>' + p[1] + '</td><td>' + p[2] + '</td><td class="r">' + fmt(p[3]) + '</td><td><span class="pill' + (p[4] === '待审批' ? ' mid' : '') + '" id="poSt' + i + '">' + p[4] + '</span></td><td class="r">' + (p[4] === '待审批' ? '<button class="actBtn" data-po="' + i + '">批准</button>' : '') + '</td></tr>').join('') + '</table><div id="poMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';
-    B.querySelectorAll('[data-po]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.po; BIZ.pos[i][4] = '已批准 · 待发货'; $('#poSt' + i).textContent = '已批准 · 待发货'; $('#poSt' + i).className = 'pill'; b.remove(); $('#poMsg').textContent = '✔ 订单 ' + BIZ.pos[i][0] + ' 已批准，供应商将收到发货通知。'; }));
+    B.querySelectorAll('[data-po]').forEach(b => b.addEventListener('click', () => {
+      const i = +b.dataset.po, po = BIZ.pos[i];
+      po[4] = '已发货';
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(po[3], '采购付款：' + po[0]);
+      if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 1, min: 9 * 60, kind: 'delivery', payload: { poNo: po[0] }, label: '采购到货：' + po[0] });
+      $('#poSt' + i).textContent = '已发货（明日到货）'; $('#poSt' + i).className = 'pill'; b.remove();
+      $('#poMsg').textContent = '✔ 订单 ' + po[0] + ' 已付款发货，预计明日 09:00 自动入库。';
+    }));
     return;
   }
   if (tab === '价格行情') {
@@ -2332,7 +2781,18 @@ function secSupply(B, tab) {
   B.innerHTML = '<div class="alertStrip"><span class="alertChip">🔴 青菜可供 1.5 天 · 今晚必须补货</span><span class="alertChip warn">🟡 面粉 3.2 天 · 鸡精调味包 3.8 天</span><span class="alertChip info">🔵 冷链在途 7 车 · 准时率 98.2%</span></div>' +
     '<div class="miniCard glass"><h4>中央仓库存监控</h4><table class="pl"><tr><th>品名</th><th class="r">库存</th><th class="r">日均耗用</th><th class="r">可供天数</th><th>状态</th><th></th></tr>' +
     BIZ.inv.map((r, i) => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r" style="color:' + (r[3] < 2 ? '#FF9D9D' : r[3] < 4 ? '#F5C86B' : '#7BC98F') + ';font-weight:900">' + r[3].toFixed(1) + ' 天</td><td><span class="pill' + (r[4] === '告急' ? ' warn' : r[4] === '偏低' ? ' mid' : '') + '" id="invSt' + i + '">' + r[4] + '</span></td><td class="r">' + (r[4] !== '正常' ? '<button class="actBtn" data-inv="' + i + '">一键补货</button>' : '') + '</td></tr>').join('') + '</table><div id="invMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';
-  B.querySelectorAll('[data-inv]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.inv; $('#invSt' + i).textContent = '已下单'; $('#invSt' + i).className = 'pill'; b.remove(); $('#invMsg').textContent = '✔ 已向供应商下单补货「' + BIZ.inv[i][0] + '」，预计明晨送达中央仓。'; }));
+  B.querySelectorAll('[data-inv]').forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.inv, row = BIZ.inv[i];
+    const poNo = 'PO-' + gDay + '-' + (100 + i);
+    const cat = /肉|猪/.test(row[0]) ? '肉类' : /菜/.test(row[0]) ? '蔬菜' : /虾|鱼/.test(row[0]) ? '水产' : /面|油|米/.test(row[0]) ? '粮油' : '调味';
+    BIZ.pos.unshift([poNo, '直供中央仓补货', cat, 6800, '已发货']);
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(6800, '一键补货：' + row[0]);
+    if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 1, min: 8 * 60, kind: 'delivery', payload: { poNo }, label: '补货到货：' + row[0] });
+    row[4] = '补货在途';
+    $('#invSt' + i).textContent = '补货在途'; $('#invSt' + i).className = 'pill'; b.remove();
+    $('#invMsg').textContent = '✔ 已下单补货「' + row[0] + '」（' + poNo + '，¥6,800），预计明日 08:00 送达入库。';
+    if (typeof refreshTodos === 'function') refreshTodos();
+  }));
 }
 /* ================= 人才管理 ================= */
 /* ================= 企业人才与组织成长系统 · 员工不是名字，是能力/经验/薪资/负荷/绩效 ================= */
@@ -3225,8 +3685,9 @@ function secHR(B, tab) {
   if (tab === '人才总览') {
     B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 高负荷部门偏高'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
-      plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [e.name, deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
+      plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
       plCard('人员变动记录', [{ t: '日期' }, { t: '类型' }, { t: '内容' }], XFLOWS.length ? XFLOWS.slice(0, 8).map(f => [fmtDate(f.day), f.kind, f.text]) : [['—', '—', '暂无变动（每月 30 天结算一次流失）']]);
+    B.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
     B.querySelectorAll('[data-risk]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.risk); e.risk = '低'; e.workload = Math.max(80, e.workload - 25); logFlow('面谈', '与 ' + e.name + ' 面谈后调整工作负荷，离职风险解除'); renderSection('hr', '人才总览'); }));
     B.querySelectorAll('[data-raise]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.raise); const amt = Math.round(e.salary * 0.1); const ap = newAppr('薪资调整', deptById(e.dept).name, leadName(deptById(e.dept)), amt * 12, '薪资调整：' + e.name + ' 加薪 10%', '挽留核心员工，月薪 ¥' + e.salary.toLocaleString() + ' → ¥' + (e.salary + amt).toLocaleString()); ap.empId = e.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后 ' + e.name + ' 月薪上调 ¥' + amt.toLocaleString() + '。'); renderSection('hr', '人才总览'); }));
     return;
@@ -3252,7 +3713,16 @@ function secHR(B, tab) {
     };
     build();
     $('#empQ').addEventListener('input', build); $('#empD').addEventListener('change', build);
-    B.querySelector('#empTbl').addEventListener('click', e => { const s = e.target.closest('[data-prof]'); if (s && typeof openProfile === 'function') openProfile(+s.dataset.prof); });
+    B.querySelector('#empTbl').addEventListener('click', e => {
+      if (e.target.closest('[data-ea]')) return;
+      const s = e.target.closest('[data-prof]');
+      if (s && typeof openProfile === 'function') { openProfile(+s.dataset.prof); return; }
+      const rowEl = e.target.closest('.tabulator-row');
+      if (rowEl && sheetTable && typeof openProfile === 'function') {
+        const rc = sheetTable.getRow(rowEl);
+        if (rc && rc.getData()) openProfile(rc.getData().id);
+      }
+    });
     B.querySelector('#empTbl').addEventListener('click', e => {
       const b = e.target.closest('[data-ea]'); if (!b) return;
       const emp = EMP.find(x => x.id === +b.dataset.id); if (!emp) return;
@@ -3390,7 +3860,10 @@ function enrichEMP() {
     const rent = e.family.includes('房贷') ? 6200 : e.family.includes('租房') ? 2800 : 0;
     e.spend = { rent, living: Math.round(e.salary * 0.28), transport: 420, other: Math.round(e.salary * 0.08) };
     e.deposit = Math.round(e.salary * (3 + r() * 8) / 100) * 100;
-    e.memory = [];
+    e.memory = [
+      { day: Math.max(1, e.joinDay), text: '离开' + prev + '，正式加入行无疆担任' + e.pos, kind: '履历' },
+      { day: Math.max(1, gDay - 18 - (e.id % 40)), text: (e.ability >= 80 ? '牵头梳理部门日常标准流程，获团队认可' : '在门店高峰期支援一线，积累了不少实战经验'), kind: '工作' }
+    ];
     e.state = '工作中';
     e.trainDue = 0; e.leaveDays = 0;
     e.rels = [];
@@ -3415,8 +3888,9 @@ function enrichEMP() {
 }
 function empName(id) { const e = EMP.find(x => x.id === id); return e ? e.name : '—'; }
 function relScore(a, b) { const e = EMP.find(x => x.id === a); const r = e && e.rels.find(x => x.id === b); return r ? r.score : null; }
-function bumpRel(a, b, d) {
-  [a, b].forEach(x => { const e = EMP.find(y => y.id === x); if (!e) return; const o = x === a ? b : a; const rel = e.rels.find(y => y.id === o); if (rel) rel.score = Math.max(5, Math.min(98, rel.score + d)); });
+function bumpRel(a, b, d, map) {
+  const get = id => (map && map[id]) || EMP.find(y => y.id === id);
+  [a, b].forEach(x => { const e = get(x); if (!e || !e.rels) return; const o = x === a ? b : a; const rel = e.rels.find(y => y.id === o); if (rel) rel.score = Math.max(5, Math.min(98, rel.score + d)); });
 }
 function feedAdd(dept, actor, text, kind) {
   const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0');
@@ -3424,9 +3898,62 @@ function feedAdd(dept, actor, text, kind) {
   if (LIFE.feed.length > 40) LIFE.feed.length = 40;
 }
 function memAdd(e, text, kind) { e.memory.unshift({ day: gDay, text, kind: kind || '工作' }); if (e.memory.length > 8) e.memory.length = 8; }
+
+function _empHasTag(e, t) { return e && e.persona && Array.isArray(e.persona.tags) && e.persona.tags.indexOf(t) >= 0; }
+function _empTone(e) {
+  if (_empHasTag(e, '雷厉风行') || _empHasTag(e, '目标导向')) return 'direct';
+  if (_empHasTag(e, '细致谨慎') || _empHasTag(e, '稳重务实')) return 'careful';
+  if (_empHasTag(e, '开朗外向') || _empHasTag(e, '乐于助人')) return 'warm';
+  if (_empHasTag(e, '竞争心强') || _empHasTag(e, '创新进取')) return 'driven';
+  return 'steady';
+}
+function _empLeaveText(e, reason) {
+  const tone = _empTone(e);
+  if (reason === 'overwork') {
+    if (tone === 'direct') return '“连轴转好几天扛不住了，今天必须休一天回血，手头急事已转给同事盯。”';
+    if (tone === 'careful') return '“把交接清单逐项核对完才敢请假，连续加班太透支了，今日调休一天。”';
+    return '“最近精力实在见底了，申请调休一天喘口气，明天满血回来。”';
+  }
+  if (e.family && e.family.indexOf('有孩') >= 0) return '“家里孩子有点事需要照看，今天休年假一天，重要事项已托付同组同事。”';
+  if (tone === 'warm') return '“今天休一天年假陪家人吃饭逛街，工作群有急事随时@我！”';
+  if (tone === 'careful') return '“按计划休年假一天，本周进度表和对接人已发在部门群里。”';
+  return '“今日休年假一天，手头工作已提前交接妥当。”';
+}
+function _empMentorText(m, stu) {
+  const tone = _empTone(m);
+  if (tone === 'direct') return '直接拉着 ' + stu.name + ' 跑了一遍实战现场，手把手指出关键卡点，' + stu.name + ' 很快开了窍';
+  if (tone === 'careful') return '拿过往台账陪 ' + stu.name + ' 逐行复盘细节，帮他避开了好几个常见坑';
+  if (tone === 'warm') return '午休时请 ' + stu.name + ' 喝了杯咖啡聊工作心得，帮他理顺了手头最头疼的难题';
+  return '抽空带 ' + stu.name + ' 复盘最近的工作节奏，点拨了几招实用方法';
+}
+function _empConflictText(e, o) {
+  const topics = ['排班与人手调配', '促销方案折扣力度', '物料验收标准', '跨部门响应节奏'];
+  const topic = topics[(e.id + o.id + gDay) % topics.length];
+  if (_empTone(e) === 'direct' || _empTone(o) === 'driven') return '和 ' + o.name + ' 在「' + topic + '」上各执一词，会议室里火药味有点重，一时没谈拢';
+  return '和 ' + o.name + ' 对「' + topic + '」的理解不太一致，各自保留意见，推进节奏慢了下来';
+}
+function _empChatReply(e) {
+  const intent = computeIntent(e);
+  const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
+  if (e.stress >= 75) {
+    if (p.stable < 52) return '“说实话最近压力有点顶不住了（负荷 ' + e.workload + '%），晚上睡得不太踏实，很怕手头出纰漏。”';
+    return '“最近连轴转负荷 ' + e.workload + '%，节奏确实偏紧，抽空休整一天应该就能缓过来。”';
+  }
+  if (e.deposit < 2000 || (e.family && e.family.indexOf('房贷') >= 0 && e.salary < 12000)) {
+    return '“家里' + e.family + '开销不小，每月供完生活费结余有限，就盼着把业绩和' + e.goal + '做出来。”';
+  }
+  if (intent >= 60) return '“干了这么久，其实挺希望看到更明确的成长空间和回报，不然心里总有点动摇。”';
+  if (p.open >= 80) return '“最近一直在琢磨怎么把新工具和门店流程结合起来，有机会的话很想多参加些跨部门新项目！”';
+  if (p.con >= 80) return '“我习惯先把台账和风险点核对三遍再推进，最近节奏挺稳，' + (e.memory[0] ? '之前「' + e.memory[0].text + '」也让我收获很大。' : '每项指标都在按计划落。') + '”';
+  if (p.agree >= 80) return '“团队里大家配合挺默契的，新人上手有卡点我都会搭把手，氛围好干活才顺。”';
+  if (p.extra >= 78) return '“刚跟其他中心同事对完进展顺便聊了会儿，大家干劲都很足，下班准备约着去吃顿好的！”';
+  return '“目前节奏挺顺的，一直盯着「' + e.goal + '」这个目标一步步往前赶。”';
+}
 function computeIntent(e) {
   const payBelow = e.salary < _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.1;
-  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
+  const p = e.persona || {};
+  const traitAdj = (p.stable != null && p.stable < 50 ? 5 : 0) - ((p.con >= 80 && p.agree >= 75) ? 4 : 0) + ((p.open >= 82 && !e.trainDue && e.yrs >= 2) ? 2 : 0);
+  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
 }
 /* ---- LLM 叙事预留接口：重要管理者的复杂决策/报告/事件叙述，未来接模型；原型内模板生成 ---- */
 function llmNarrate(kind, ctx) {
@@ -3462,6 +3989,7 @@ function decideAndAct(mgr, problem) {
   }
   LIFE.plans.unshift(plan);
   mgr.state = '处理问题';
+  if (mgr.persona && mgr.persona.stable < 52) mgr.stress = Math.min(98, (mgr.stress || 40) + 5);
   memAdd(mgr, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，启动处理', '决策');
   feedAdd('运营管理中心', mgr.name, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，' + (ab >= 85 ? '已启动诊断并制定改善方案' : ab >= 70 ? '已联系店长并收集数据，将向上级请示' : '已记录问题，正在跟进'), '经营');
   return plan;
@@ -3485,7 +4013,8 @@ function advancePlans() {
         p.status = '已完成';
         const st = (BIZ.storesX || []).find(s => s.name === p.store);
         if (p.kind === 'A') {
-          if (st) st.health = Math.min(99, (st.health || 80) + 5);
+          const conExtra = (owner && owner.persona && owner.persona.con >= 78) ? 1 : 0;
+          if (st) st.health = Math.min(99, (st.health || 80) + 5 + conExtra);
           feedAdd('运营管理中心', owner ? owner.name : '', p.store + ' 经营改善方案已提交：' + (p.diag || ''), '决策');
           if (typeof seedCross === 'function') { seedCross(); XTASK.unshift({ name: '执行「' + p.store + '」经营改善方案', dept: '运营管理中心', owner: owner ? owner.name : '', due: gDay + 7, pr: 0 }); }
           if (owner) { owner.reputation = Math.min(99, owner.reputation + 3); memAdd(owner, '主导 ' + p.store + ' 营收下滑诊断，方案获通过', '成就'); }
@@ -3511,17 +4040,22 @@ function lifeAttrition() {
 }
 function lifeDayTick() {
   enrichEMP();
-  // 1) 生活模拟：精力/压力/情绪/满意度每日演化
+  // 1) 性格驱动的每日身心状态演化（五维人格底层持续作用）
   EMP.forEach(e => {
+    const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
     const over = e.workload > 115;
+    const stableBonus = p.stable >= 78 ? -1.5 : p.stable < 52 ? 2.0 : 0;
+    const conStress = (p.con >= 80 && over) ? 1.5 : 0;
     e.energy = Math.max(15, Math.min(100, e.energy + 22 - (e.workload - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
-    e.stress = Math.max(5, Math.min(98, e.stress + (e.workload - 100) * 0.18 + (over ? 4 : 0) - (e.leaveDays > 0 ? 12 : 0)));
+    e.stress = Math.max(5, Math.min(98, e.stress + (e.workload - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (e.workload > 115 ? -12 : e.workload < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0);
+    const target = 70 + (payOk ? 6 : -8) + (e.workload > 115 ? -12 : e.workload < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
-    e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25)));
+    const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
+    e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));
+    if (p.con >= 82 && !over && (gDay + e.id) % 15 === 0) e.reputation = Math.min(99, (e.reputation || 70) + 1);
     if (e.leaveDays > 0) { e.leaveDays--; if (e.leaveDays === 0) { e.state = '工作中'; } }
-    if (e.energy < 25 && e.leaveDays === 0 && e.state !== '休假中') { e.leaveDays = 1; e.state = '休假中'; e.energy = 55; feedAdd(deptById(e.dept).name, e.name, '因连续高强度工作精力透支，申请 1 天调休', '生活'); }
+    if (e.energy < 25 && e.leaveDays === 0 && e.state !== '休假中') { e.leaveDays = 1; e.state = '休假中'; e.energy = 55; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'overwork'), '生活'); }
     /* 培训完成改由 SIM 的 training-done 事件处理（安排培训时排入 3 天后），此处不再重复结算 */
   });
   // 2) 发薪日（每月第 1 天）：薪资到账、扣消费
@@ -3537,13 +4071,82 @@ function lifeDayTick() {
   }
   // 3) 休假安排：每天 1–2 人休年假
   const onLeave = EMP.filter(e => e.state === '休假中').length;
-  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && e.workload < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, '今日休年假 1 天，工作已交接给同事', '生活'); } }
-  // 4) 关系演化：师徒帮带、好友互助、矛盾摩擦
+  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && e.workload < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'annual'), '生活'); } }
+  // 4) 性格驱动的社交与关系演化（O(1) 索引查表）
+  const empById = {};
+  for (let i = 0; i < EMP.length; i++) empById[EMP[i].id] = EMP[i];
   const r = _lr(gDay * 31 + 7);
   const mentors = EMP.filter(e => e.rels.some(x => x.type === '师徒' && x.score >= 70));
-  if (mentors.length && r() < 0.7) { const m = mentors[Math.floor(r() * mentors.length)]; const rel = m.rels.find(x => x.type === '师徒'); const stu = EMP.find(x => x.id === rel.id); if (stu) { stu.ability = Math.min(98, stu.ability + 1); bumpRel(m.id, stu.id, 3); memAdd(stu, '得到 ' + m.name + ' 的指导，技能提升', '成长'); feedAdd(deptById(m.dept).name, m.name, '主动指导新人 ' + stu.name + '，' + stu.pos + '技能 +1', '关系'); } }
+  if (mentors.length && r() < 0.7) {
+    const m = mentors[Math.floor(r() * mentors.length)];
+    const rel = m.rels.find(x => x.type === '师徒');
+    const stu = rel && empById[rel.id];
+    if (stu) {
+      stu.ability = Math.min(98, stu.ability + 1);
+      if (m.persona && m.persona.agree >= 75) stu.satisfaction = Math.min(98, (stu.satisfaction || 70) + 2);
+      bumpRel(m.id, stu.id, 3, empById);
+      memAdd(stu, '得到 ' + m.name + ' 的指导，实操更稳了', '成长');
+      feedAdd(deptById(m.dept).name, m.name, _empMentorText(m, stu), '关系');
+    }
+  }
   const conflicts = EMP.filter(e => e.rels.some(x => x.type === '矛盾' && x.score < 40));
-  if (conflicts.length && r() < 0.4) { const e = conflicts[Math.floor(r() * conflicts.length)]; const rel = e.rels.find(x => x.type === '矛盾'); const o = EMP.find(x => x.id === rel.id); if (o) { e.mood = Math.max(10, e.mood - 8); o.mood = Math.max(10, o.mood - 8); e.stress = Math.min(98, e.stress + 6); bumpRel(e.id, o.id, -4); feedAdd(deptById(e.dept).name, e.name, '与同事 ' + o.name + ' 在' + (e.dept === o.dept ? '工作安排' : '跨部门协作') + '上产生分歧，沟通出现延误', '关系'); } }
+  if (conflicts.length && r() < 0.4) {
+    const e = conflicts[Math.floor(r() * conflicts.length)];
+    const rel = e.rels.find(x => x.type === '矛盾');
+    const o = rel && empById[rel.id];
+    if (o) {
+      e.mood = Math.max(10, e.mood - 8); o.mood = Math.max(10, o.mood - 8);
+      e.stress = Math.min(98, e.stress + 6);
+      bumpRel(e.id, o.id, -4, empById);
+      feedAdd(deptById(e.dept).name, e.name, _empConflictText(e, o), '关系');
+    }
+  }
+  if (conflicts.length && r() < 0.3) {
+    const c0 = conflicts[0];
+    const cr = c0.rels.find(x => x.type === '矛盾');
+    const o0 = cr && empById[cr.id];
+    const peace = EMP.find(x => x.dept === c0.dept && x.id !== c0.id && x.persona && x.persona.agree >= 76);
+    if (peace && o0) {
+      bumpRel(c0.id, o0.id, 6, empById);
+      c0.mood = Math.min(98, c0.mood + 4); o0.mood = Math.min(98, o0.mood + 4);
+      feedAdd(deptById(peace.dept).name, peace.name, '主动约了 ' + c0.name + ' 和 ' + o0.name + ' 一起喝茶聊开，两人之前的隔阂缓和了不少', '关系');
+    }
+  }
+  // 外向度高且关系较少的员工主动结识跨部门新朋友（上限 6 条关系）
+  if (r() < 0.25) {
+    const ext = EMP.filter(e => e.state === '工作中' && e.persona && e.persona.extra >= 80 && e.rels.length < 6);
+    if (ext.length) {
+      const a = ext[Math.floor(r() * ext.length)];
+      const cand = EMP.filter(x => x.dept !== a.dept && x.id !== a.id && !a.rels.some(rl => rl.id === x.id));
+      if (cand.length) {
+        const b = cand[Math.floor(r() * cand.length)];
+        a.rels.push({ id: b.id, type: '好友', score: 62 });
+        if (b.rels.length < 6) b.rels.push({ id: a.id, type: '好友', score: 62 });
+        feedAdd(deptById(a.dept).name, a.name, '在跨部门项目对接中与 ' + deptById(b.dept).name + ' 的 ' + b.name + ' 很投缘，成了熟络搭档', '关系');
+      }
+    }
+  }
+  // 4b) 日常职场人情味片段（朋友倾诉/请喝奶茶/相互打气，每天最多 1 条）
+  if (r() < 0.55) {
+    const friends = EMP.filter(x => x.state === '工作中' && x.rels.some(rl => rl.type === '好友'));
+    if (friends.length) {
+      const a = friends[Math.floor(r() * friends.length)];
+      const fRel = a.rels.find(rl => rl.type === '好友');
+      const b = fRel && EMP.find(y => y.id === fRel.id);
+      if (b) {
+        if (a.stress > 68) {
+          a.stress = Math.max(10, a.stress - 5); a.mood = Math.min(98, a.mood + 6);
+          feedAdd(deptById(a.dept).name, a.name, '下班和好友 ' + b.name + ' 约着吃了顿夜宵吐槽近况，心情松快了不少', '生活');
+        } else if (a.deposit > a.salary * 2 && _empTone(a) === 'warm') {
+          a.mood = Math.min(98, a.mood + 4); b.mood = Math.min(98, b.mood + 4);
+          feedAdd(deptById(a.dept).name, a.name, '顺手请同组同事和 ' + b.name + ' 喝了下午茶，办公区气氛热闹了起来', '生活');
+        } else {
+          bumpRel(a.id, b.id, 2);
+          feedAdd(deptById(a.dept).name, a.name, '和 ' + b.name + ' 聊起最近门店一线的新鲜事，顺手互相帮了个忙', '关系');
+        }
+      }
+    }
+  }
   /* 晋升考察改由 SIM.deptTick 的人力规则每天扫描（30 天去重），此处退役 */
   // 5) 业务感知：门店营收下滑 → 区域经理自主决策
   const trend = senseStoreDecline();
@@ -3587,7 +4190,7 @@ function renderEco(B) {
   };
   $('#relSel').addEventListener('change', () => showRel($('#relSel').value));
   showRel($('#relSel').value);
-  $('#trBtn').addEventListener('click', () => { const e = EMP.find(x => x.id === +$('#trSel').value); if (!e) return; e.trainDue = gDay + 3; e.trainCourse = '专项技能提升'; e.state = '培训中'; if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 3, min: 9 * 60, kind: 'training-done', payload: { empId: e.id }, label: '培训完成：' + e.name }); $('#trMsg').textContent = '✔ 已安排 ' + e.name + ' 参加培训，3 天后完成，能力 +2、满意度 +3。'; });
+  $('#trBtn').addEventListener('click', () => { const e = EMP.find(x => x.id === +$('#trSel').value); if (!e) return; e.trainDue = gDay + 3; e.trainCourse = '专项技能提升'; e.state = '培训中'; if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 3, min: 9 * 60, kind: 'training-done', payload: { empId: e.id }, label: '培训完成：' + e.name }); $('#trMsg').textContent = '✔ 已安排 ' + e.name + ' 参加培训，3 天后完成，能力 +' + (2 + ((e.persona && e.persona.open >= 78) ? 1 : 0)) + '、满意度 +' + (3 + ((e.persona && e.persona.open >= 78) ? 2 : 0)) + '。'; });
 }
 /* ================= 员工完整人物档案 ================= */
 function openProfile(id) {
@@ -3599,8 +4202,9 @@ function openProfile(id) {
   const meter = (label, v0, color) => { const v = Math.round(v0); return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--mut)"><span>' + label + '</span><b style="color:#fff">' + v + '</b></div><div class="bar2' + (color === 'blue' ? ' blue' : '') + '"><i style="width:' + v + '%;background:' + (color === 'red' ? '#FF9D5C' : color === 'green' ? '#53B7F5' : '#E8890C') + '"></i></div></div>'; };
   const B = $('#sheetBody');
   $('#sheetSub').textContent = '人才管理 · 员工档案 / ' + e.name;
+  const hasConflict = e.rels.some(r => r.type === '矛盾' && r.score < 55);
   B.innerHTML = '<button class="actBtn blue" id="bkRoster" style="margin-bottom:10px">← 返回员工档案</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap"><div><div style="font-size:18px;font-weight:900;color:#FFF3D6">' + e.name + ' <span style="font-size:12px;color:var(--gold2)">· ' + d.name + ' · ' + e.pos + ' · ' + e.level + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">性格：' + e.persona.tags.join('、') + ' · 职业声誉 ' + e.reputation + ' 分 · 当前状态：' + e.state + '</div></div><div style="margin-left:auto;text-align:right"><div style="font-size:12px;color:var(--mut);font-weight:700">能力 / 绩效</div><div style="font-size:22px;font-weight:900;color:#FFD98A">' + e.ability + ' <span style="font-size:13px;color:var(--mut)">/ ' + e.perf + '</span></div></div></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap"><div><div style="font-size:18px;font-weight:900;color:#FFF3D6">' + e.name + ' <span style="font-size:12px;color:var(--gold2)">· ' + d.name + ' · ' + e.pos + ' · ' + e.level + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">性格：' + e.persona.tags.join('、') + ' · 职业声誉 ' + e.reputation + ' 分 · 当前状态：' + e.state + '</div></div><div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn blue" id="pfChat">找 TA 聊聊</button><button class="actBtn" id="pfCare">批 1 天带薪调休</button>' + (hasConflict ? '<button class="actBtn" id="pfMediate">出面调解矛盾</button>' : '') + '<div style="text-align:right;margin-left:8px"><div style="font-size:11px;color:var(--mut);font-weight:700">能力 / 绩效</div><div style="font-size:20px;font-weight:900;color:#FFD98A">' + e.ability + ' <span style="font-size:13px;color:var(--mut)">/ ' + e.perf + '</span></div></div></div></div><div id="pfReply" style="font-size:12.5px;color:#FFE9AD;font-weight:700;margin-top:9px;line-height:1.6"></div></div>' +
     '<div class="grid2"><div>' +
     '<div class="miniCard glass"><h4>性格五维</h4>' + [['外向', e.persona.extra], ['严谨', e.persona.con], ['亲和', e.persona.agree], ['情绪稳定', e.persona.stable], ['开放', e.persona.open]].map(x => '<div style="display:flex;gap:10px;align-items:center;margin-top:7px;font-size:12px;font-weight:700;color:var(--mut)"><span style="width:64px">' + x[0] + '</span><span class="bar2" style="flex:1"><i style="width:' + x[1] + '%"></i></span><b style="width:28px;text-align:right;color:#EAF2FB">' + x[1] + '</b></div>').join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">性格影响决策：严谨度高的人更倾向查清原因再行动；外向高的人更主动沟通；情绪稳定低的人在高压下更容易出问题。</div></div>' +
     '<div class="miniCard glass"><h4>学历与工作经历</h4><div class="kvR"><span>学历</span><b>' + e.edu.lv + ' · ' + e.edu.school + ' · ' + e.edu.major + '</b></div>' + e.career.map(c => '<div class="kvR"><span>' + c.co + '</span><b>' + c.role + ' · ' + c.yrs + ' 年</b></div>').join('') + '<div class="kvR"><span>入职本公司</span><b>' + Math.max(1, Math.round((gDay - e.joinDay) / 30)) + ' 个月前</b></div></div>' +
@@ -3613,8 +4217,34 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>' + fmtDate(m.day) + '</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
     '</div></div>';
   $('#bkRoster').addEventListener('click', () => renderSection('hr', '员工档案'));
+  $('#pfChat').addEventListener('click', () => {
+    e.mood = Math.min(98, (e.mood || 70) + 3);
+    $('#pfReply').textContent = e.name + '：' + _empChatReply(e);
+  });
+  $('#pfCare').addEventListener('click', () => {
+    e.leaveDays = Math.max(e.leaveDays || 0, 1); e.state = '休假中';
+    e.stress = Math.max(5, (e.stress || 40) - 12);
+    e.energy = Math.min(100, (e.energy || 60) + 25);
+    e.satisfaction = Math.min(98, (e.satisfaction || 70) + 5);
+    memAdd(e, '老板亲自批了一天带薪调休，感觉被看见和重视', '关怀');
+    feedAdd(d.name, e.name, '收到创始人批的一天带薪调休，干劲回升了不少', '生活');
+    openProfile(e.id);
+    $('#pfReply').textContent = e.name + '：“谢谢老板体谅！休整一天回来我把手头重点事全拎起来。”';
+  });
+  const medBtn = $('#pfMediate');
+  if (medBtn) medBtn.addEventListener('click', () => {
+    const cr = e.rels.find(r => r.type === '矛盾' && r.score < 55);
+    if (cr) {
+      bumpRel(e.id, cr.id, 14);
+      const other = EMP.find(x => x.id === cr.id);
+      e.mood = Math.min(98, e.mood + 8);
+      if (other) other.mood = Math.min(98, other.mood + 8);
+      memAdd(e, '创始人出面调解了与 ' + (other ? other.name : '同事') + ' 的工作分歧', '关系');
+      openProfile(e.id);
+      $('#pfReply').textContent = e.name + '：“刚才把话摊开聊透了，其实都是为了把店做好，以后配合会顺畅很多。”';
+    }
+  });
 }
-
 /* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */
 /* ================= 实时模拟引擎 SIM · 连续运转的机器 =================
  * 把四个系统串成一台引擎：
@@ -3645,11 +4275,12 @@ function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'obje
 function _gNum(name) { return undefined; } // 保留桩：数值全局量一律用 typeof 直接读（见 SIM.data），不用 eval
 
 const SIM = {
+  engineVersion: 2,
   speed: 1, running: true,
   day: 214, min: 630, lastHour: 10,
   queue: [], logArr: [], seq: 0,
   today: { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 },
-  lastSettle: null,
+  lastSettle: null, cashHistory: [],
   flags: {}, settled: {}, flows: {},
   flagshipId: null,
   // 性能：可播种主随机数（默认 0 时行为与旧版完全一致）、固定步累加器、对象池、脏标记、计数器
@@ -3778,7 +4409,8 @@ SIM._dayFactor = function (day) {
 };
 SIM.trafficFactor = function (day, health) {
   const hf = 0.6 + (_clamp(health, 0, 100) / 100) * 0.6; // 健康 100→1.2，80→1.08，60→0.96，40→0.84
-  return hf * SIM._dayFactor(day).all;
+  const mkt = (SIM._mktBoostUntil && day <= SIM._mktBoostUntil) ? 1.08 : 1.0;
+  return hf * SIM._dayFactor(day).all * mkt;
 };
 SIM.expectedTraffic = function (store, day, f) {
   // 按店+天+健康缓存：一天内同店同健康只算一次（健康变化或换天时失效）。
@@ -3793,6 +4425,56 @@ SIM.expectedTraffic = function (store, day, f) {
 };
 
 /* ================= 连续时间推进 ================= */
+
+SIM.getCashSeries = function (days) {
+  days = [7, 15, 30, 60, 90].includes(+days) ? +days : 30;
+  const hist = SIM.cashHistory || [];
+  const out = [];
+  const stores = SIM.data.stores();
+  const baseRev = stores.reduce((n, s) => n + (s.revenue || 0), 0) || 85000;
+  const baseProf = stores.reduce((n, s) => n + (s.profit || 0), 0) || 26000;
+  let curCash = SIM.data.cash();
+  const byDay = {};
+  for (let i = 0; i < hist.length; i++) byDay[hist[i].day] = hist[i];
+  // Build backwards from SIM.day - 1, then reverse
+  let rollCash = curCash;
+  for (let off = 0; off < days; off++) {
+    const d = SIM.day - off;
+    const rec = byDay[d];
+    if (rec) {
+      out.push({ day: d, label: fmtDateShort(d), rev: rec.rev, profit: rec.profit, cash: rec.cash });
+      rollCash = rec.cash - rec.profit;
+    } else if (off === 0 && SIM.today && SIM.today.rev > 0) {
+      const estProf = Math.round(SIM.today.rev * 0.12);
+      out.push({ day: d, label: fmtDateShort(d) + '(今)', rev: Math.round(SIM.today.rev), profit: estProf, cash: Math.round(curCash) });
+      rollCash = curCash - estProf;
+    } else {
+      const wave = 0.88 + ((Math.abs(Math.sin(d * 0.43)) * 24) / 100);
+      const rev = Math.round(baseRev * wave);
+      const profit = Math.round(baseProf * (wave - 0.04));
+      out.push({ day: d, label: fmtDateShort(d), rev, profit, cash: Math.round(Math.max(0, rollCash)) });
+      rollCash -= profit;
+    }
+  }
+  return out.reverse();
+};
+SIM.getRangeStats = function (days) {
+  const series = SIM.getCashSeries(days);
+  let sumRev = 0, sumProf = 0, peakProf = -Infinity, peakLabel = '—';
+  for (let i = 0; i < series.length; i++) {
+    const r = series[i];
+    sumRev += r.rev; sumProf += r.profit;
+    if (r.profit > peakProf) { peakProf = r.profit; peakLabel = r.label; }
+  }
+  const n = Math.max(1, series.length);
+  return {
+    days: n, series,
+    avgRev: Math.round(sumRev / n),
+    avgProfit: Math.round(sumProf / n),
+    peakProfit: peakProf === -Infinity ? 0 : Math.round(peakProf),
+    peakLabel
+  };
+};
 SIM.nowAbs = function () { return SIM.day * 1440 + SIM.min; };
 SIM.setSpeed = function (s) { SIM.speed = [0, 1, 2, 4].includes(s) ? s : 1; return SIM.speed; };
 SIM.on = function (ev, fn) {
@@ -3813,7 +4495,8 @@ SIM.emit = function (ev, data) {
     try { arr[i](data); } catch (e) {}
   }
 };
-/* v1.1 新增：每日结算后刷新底栏与城市面板。放此处（SIM.on 已定义）而非时钟区顶层，
+/* v1.2.1 恢复：每日结算后刷新底栏与城市面板。v1.1 同款订阅在 Gemini 新包里被删
+   （时钟区注释称“已移走”，但订阅本身并不存在）；放此处（SIM.on 已定义）而非时钟区顶层，
    避免在 const SIM 声明前同步访问 SIM 触发 TDZ 错误导致主脚本块中断。 */
 if (typeof SIM !== 'undefined' && typeof SIM.on === 'function') {
   SIM.on('daySettle', () => {
@@ -3829,6 +4512,31 @@ SIM.stats = function () {
     avgTickMs: p.ticks ? +(p.totalMs / p.ticks).toFixed(2) : 0,
     queueLen: SIM.queue.length, poolReused: SIM._poolStats.reused, poolCreated: SIM._poolStats.created,
     deptScanned: p.deptScanned, deptSkipped: p.deptSkipped
+  };
+};
+SIM.snapshot = function () {
+  const stores = SIM.data.stores();
+  const emps = SIM.data.emps();
+  const inv = SIM.data.inv();
+  let inStore = 0, cooking = 0, queued = 0, openCnt = 0;
+  for (let i = 0; i < stores.length; i++) {
+    const s = stores[i];
+    if ((s.status || '营业中') === '营业中') openCnt++;
+    const f = SIM.flows[s.id];
+    if (f) { inStore += (f.seated || 0) + (f.served || 0); cooking += (f.cooking || 0); queued += (f.queue || 0); }
+  }
+  let avgEnergy = 0, avgStress = 0;
+  if (emps.length) {
+    for (let i = 0; i < emps.length; i++) { avgEnergy += emps[i].energy || 75; avgStress += emps[i].stress || 35; }
+    avgEnergy = Math.round(avgEnergy / emps.length); avgStress = Math.round(avgStress / emps.length);
+  }
+  const lowInv = inv.filter(r => r[4] === '告急' || r[4] === '偏低').length;
+  return {
+    version: SIM.engineVersion, day: SIM.day, min: SIM.min,
+    openStores: openCnt, totalStores: stores.length,
+    todayRev: SIM.today.rev, todayOrders: SIM.today.orders, todayCustomers: SIM.today.customers,
+    inStore, cooking, queued, lowInv, avgEnergy, avgStress,
+    lastSettle: SIM.lastSettle
   };
 };
 SIM.tick = function (dtMin) {
@@ -3896,7 +4604,7 @@ SIM._advance = function (m) {
   }
   /* 配送推进：个体订单的状态机在这里走（SIM.tick 暂停时不进这里）。 */
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { deliveryTick(m); } catch (err) { SIM.log('错误', '配送推进失败：' + (err && err.message)); } }
-  SIM.runDue();
+  if (SIM.queue.length) SIM.runDue();
 };
 
 /* ================= 餐饮行业标准纳税体系（真实按月/按季申报） =================
@@ -3933,11 +4641,16 @@ SIM.tax = {
   paidTotal: 0,
   history: [],
 };
+SIM._taxYmCache = {};
 SIM._taxYm = function (day) {
+  let c = SIM._taxYmCache[day];
+  if (c) return c;
   const dt = SIM.dateOf(day);
   const y = dt.getFullYear(), m = dt.getMonth() + 1, d = dt.getDate();
   const q = Math.ceil(m / 3);
-  return { y, m, d, q, ym: y + '-' + String(m).padStart(2, '0'), yq: y + '年Q' + q };
+  c = { y, m, d, q, ym: y + '-' + String(m).padStart(2, '0'), yq: y + '年Q' + q };
+  SIM._taxYmCache[day] = c;
+  return c;
 };
 SIM.calcTax = function (opts) {
   opts = opts || {};
@@ -4182,11 +4895,52 @@ SIM.disbursePayroll = function () {
   return { ok: true, sum };
 };
 
+
+SIM._consumeInventory = function (totOrders) {
+  const inv = SIM.data.inv();
+  if (!inv || !inv.length || !(totOrders > 0)) return;
+  const loadFactor = _clamp(totOrders / 12000, 0.4, 2.2);
+  for (let i = 0; i < inv.length; i++) {
+    const row = inv[i];
+    if (typeof row[3] !== 'number') continue;
+    // 若已在补货在途则不重复恶化为告急
+    const inTransit = row[4] === '补货在途';
+    row[3] = Math.max(0.2, +(row[3] - 0.18 * loadFactor).toFixed(1));
+    if (!inTransit) {
+      row[4] = row[3] < 2.0 ? '告急' : row[3] < 4.0 ? '偏低' : '正常';
+    }
+  }
+};
+SIM._evolveStoreQuality = function (stores) {
+  for (let i = 0; i < stores.length; i++) {
+    const s = stores[i];
+    if (s.status && s.status !== '营业中') continue;
+    const f = SIM.flows[s.id];
+    if (!f) continue;
+    const arr = f.todayArrived || 0, lost = f.lost || 0;
+    if (arr > 20 && lost > arr * 0.16) {
+      s.health = Math.max(40, (s.health || 85) - 1);
+      if (typeof s.rating === 'number') s.rating = Math.max(2.5, +(s.rating - 0.1).toFixed(1));
+    } else if (arr > 20 && lost === 0 && (s.health || 85) >= 85) {
+      s.health = Math.min(100, (s.health || 85) + 1);
+      if (typeof s.rating === 'number' && s.rating < 4.9 && (SIM.day + i) % 4 === 0) {
+        s.rating = +(s.rating + 0.1).toFixed(1);
+      }
+    }
+    f.lost = 0;
+  }
+};
+
 SIM._onDayBoundary = function (day) {
   // 1) 结算刚结束的一天（用昨日流量实数；没跑过流量的门店走公式）
   const stores = SIM.data.stores();
   const prevSettle = SIM.lastSettle;
-  const settled = stores.map(s => SIM.settleDay(s, day - 1)).filter(Boolean);
+  SIM._evolveStoreQuality(stores);
+  const settled = [];
+  for (let i = 0; i < stores.length; i++) {
+    const r = SIM.settleDay(stores[i], day - 1);
+    if (r) settled.push(r);
+  }
   let totRev = 0, totProfit = 0, totOrders = 0, topStore = null, warnCount = 0;
   for (let i = 0; i < settled.length; i++) {
     const x = settled[i];
@@ -4207,6 +4961,7 @@ SIM._onDayBoundary = function (day) {
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
   // 3) 总部协同扫描
+  SIM._consumeInventory(totOrders);
   SIM.deptTick();
   // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
   if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
@@ -4222,7 +4977,15 @@ SIM._onDayBoundary = function (day) {
     }
   }
   // 5) 去重标记过期清理（保留 30 天）
-  Object.keys(SIM.flags).forEach(k => { if (SIM.flags[k] < day - 30) delete SIM.flags[k]; });
+  if ((day % 7) === 0) {
+    for (const k in SIM.flags) { if (SIM.flags[k] < day - 30) delete SIM.flags[k]; }
+  }
+  if ((day % 30) === 0) {
+    const cut = day - 60;
+    for (const k in SIM._weatherCache) { if (+k < cut) delete SIM._weatherCache[k]; }
+    for (const k in SIM._dayFactorCache) { if (+k < cut) delete SIM._dayFactorCache[k]; }
+    for (const k in SIM._taxYmCache) { if (+k < cut) delete SIM._taxYmCache[k]; }
+  }
   // 6) 经营贷 op385 按日计息：余额 × 3.85% / 365，利息从现金扣、余额不变；
   //    每笔按 lastInterestDay 去重，快进多日按跨度一次计，不重复。
   if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.accrueOp385Interest === 'function') GAME.mut.money.accrueOp385Interest();
@@ -4238,6 +5001,8 @@ SIM._onDayBoundary = function (day) {
     aq.rev += dr; aq.food += df; aq.rent += drn; aq.labor += dl; aq.util += du; aq.days += 1;
     SIM._taxRollPeriod(day - 1, day);
   }
+  SIM.cashHistory.push({ day: day - 1, rev: totRev, profit: totProfit, cash: Math.round(SIM.data.cash()) });
+  if (SIM.cashHistory.length > 120) SIM.cashHistory.shift();
   SIM.emit('daySettle', SIM.lastSettle);
 };
 SIM._onHourBoundary = function (hour) {
@@ -4324,11 +5089,12 @@ SIM.handlers = {
     const em = SIM.data.emps().find(x => x.id === e.payload.empId);
     if (!em || !em.trainDue) return;
     em.trainDue = 0;
-    em.ability = Math.min(98, (em.ability || 60) + 2);
-    em.satisfaction = Math.min(98, (em.satisfaction || 70) + 3);
+    const openBonus = (em.persona && em.persona.open >= 78) ? 1 : 0;
+    em.ability = Math.min(98, (em.ability || 60) + 2 + openBonus);
+    em.satisfaction = Math.min(98, (em.satisfaction || 70) + 3 + (openBonus ? 2 : 0));
     em.state = '工作中';
     if (typeof memAdd === 'function') memAdd(em, '完成专项培训，能力提升', '成长');
-    SIM.say('人力资源中心', em.name, '完成「' + (em.trainCourse || '专项技能') + '」培训，能力 +2', '成长');
+    SIM.say('人力资源中心', em.name, '完成「' + (em.trainCourse || '专项技能') + '」培训，能力 +' + (2 + openBonus) + '、满意度 +' + (3 + (openBonus ? 2 : 0)), '成长');
   },
   delivery(e) {
     const pos = SIM.data.pos();
@@ -4340,7 +5106,7 @@ SIM.handlers = {
     const KW = { '肉类': ['肉', '虾'], '蔬菜': ['菜'], '水产': ['虾', '鱼'], '粮油': ['油', '面', '米'], '冻品': ['冻品', '虾仁'], '调味': ['辣椒', '花椒', '鸡精'] };
     const kws = KW[cat] || [cat];
     const row = inv.find(r => kws.some(k => (r[0] || '').indexOf(k) >= 0));
-    if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; }
+    if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常'; }
     SIM.say('供应链中心', '采购经理', po[1] + ' 的 ' + cat + ' 已到货入库（' + po[0] + '），库存已更新', '经营');
   },
   milestone(e) {
@@ -4374,7 +5140,9 @@ SIM.settleDay = function (store, day) {
   const seats = store.seats || 40, staff = store.staff || 10, area = store.area || 200;
   const health = (typeof store.health === 'number') ? store.health : 80;
   let traffic, revC;
-  if (f.todayArrived > 0) { traffic = f.todayPaid; revC = f.todayRev * 100; } // 有真实流量：按实际结账数算
+  const closed = store.status === '停业整顿' || store.status === '装修中';
+  if (closed) { traffic = 0; revC = 0; }
+  else if (f.todayArrived > 0) { traffic = f.todayPaid; revC = f.todayRev * 100; } // 有真实流量：按实际结账数算
   else { traffic = SIM.expectedTraffic(store, day); revC = traffic * SIM.AVG_TICKET * 100; } // 未跑流量：按公式估算
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
   const laborC = staff * SIM.LABOR_PER_DAY * 100;
@@ -4429,12 +5197,20 @@ SIM.reset = function () {
 SIM._flowAll = function (minutes, sliceHour) {
   if (minutes <= 0) return;
   const stores = SIM.data.stores();
-  /* 切片小时：默认取当前 SIM.min 所在小时；_advance 传切片起始小时（见 _flowAcc 推导），
-   * 这样 5 分钟流量切片的客流曲线只取决于绝对游戏时间，与 tick 步长无关。 */
   const hour = (sliceHour !== undefined) ? sliceHour : Math.floor(SIM.min / 60) % 24;
   const hasDeliv = (typeof DELIV_READY !== 'undefined' && DELIV_READY);
-  const delivF = hasDeliv ? delivDemandFactor() : 1;
-  if (minutes <= 5) { for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF); return; }
+  if (SIM._wxDelivDay !== SIM.day) {
+    SIM._wxDelivDay = SIM.day;
+    const wf = SIM.weatherFactor(SIM.day);
+    SIM._wxDelivBoost = wf < 0.88 ? 1.35 : wf < 0.96 ? 1.15 : 1.0;
+  }
+  const delivF = (hasDeliv ? delivDemandFactor() : 1) * SIM._wxDelivBoost;
+  if (minutes <= 5) {
+    const curveStep = SIM._curvePerMin[hour] * minutes;
+    const d3 = minutes / 3, d8 = minutes / 8, d20 = minutes / 20, d35 = minutes / 35;
+    for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35);
+    return;
+  }
   for (let i = 0; i < stores.length; i++) SIM.flowTick(stores[i], minutes);
 };
 /* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
@@ -4444,16 +5220,17 @@ SIM.flowTick = function (store, minutes) {
   let left = minutes;
   while (left > 0) { const step = Math.min(5, left); SIM._flowStep(store, step); left -= step; }
 };
-SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF) {
+SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35) {
+  if (store.status === '停业整顿' || store.status === '装修中') return;
   const f = SIM.flowState(store);
   if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
   const cfg = SIM._storeCfg(store, f);
-  const seats = cfg.seats, capCook = cfg.capCook, riders = cfg.riders;
+  const seats = cfg.seats, capCook = cfg.capCook;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
-  const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour]; // 每分钟到店人数
-  if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; } // 同店同日确定性波动
+  if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; }
   // 到店
-  f.acc += expected * f._jitter * minutes;
+  const cStep = curveStep !== undefined ? curveStep : (SIM._curvePerMin[hour] * minutes);
+  f.acc += SIM.expectedTraffic(store, SIM.day, f) * cStep * f._jitter;
   let n = Math.floor(f.acc); f.acc -= n;
   f.todayArrived += n; f.arrived += n; SIM.today.customers += n;
   f.queue += n;
@@ -4462,15 +5239,15 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF) {
   // 入座（空位即入座）
   let m = Math.min(f.queue, Math.max(0, seats - f.seated)); f.queue -= m; f.seated += m;
   // 下单：入座后平均 3 分钟下单
-  f.accOrder += f.seated * (minutes / 3);
+  f.accOrder += f.seated * (d3 !== undefined ? d3 : minutes / 3);
   m = Math.min(f.seated, Math.floor(f.accOrder)); f.accOrder -= m; f.seated -= m; f.toCook += m;
   // 进厨房：厨师并行上限 chefs×2
   m = Math.min(f.toCook, Math.max(0, capCook - f.cooking)); f.toCook -= m; f.cooking += m;
   // 出菜：平均 8 分钟做好
-  f.accCook += f.cooking * (minutes / 8);
+  f.accCook += f.cooking * (d8 !== undefined ? d8 : minutes / 8);
   m = Math.min(f.cooking, Math.floor(f.accCook)); f.accCook -= m; f.cooking -= m; f.ready += m;
   // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
-  f.accServe += f.ready * (minutes / 1);
+  f.accServe += f.ready * minutes;
   m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
   /* 配送分流：个体订单是唯一来源（delivery.js 在场时）。需求率 0.3 × 复购因子
    * （复购降则以后外卖单量跟着降）；delivery.js 未加载（旧测试沙箱）时
@@ -4485,11 +5262,11 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF) {
   // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）
   let paidStep = 0, paidDeliv = 0;
   if (!_hasDeliv) {
-    f.accDeliver += f.delivering * (minutes / 20);
+    f.accDeliver += f.delivering * (d20 !== undefined ? d20 : minutes / 20);
     m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
   }
   // 堂食用餐后结账：平均 35 分钟
-  f.accEat += f.served * (minutes / 35);
+  f.accEat += f.served * (d35 !== undefined ? d35 : minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
   if (paidStep > 0) {
     const rev = paidStep * SIM.AVG_TICKET;
@@ -4667,73 +5444,89 @@ SIM._seenFeed = function (text, days) {
   if (typeof LIFE === 'undefined' || !LIFE || !Array.isArray(LIFE.feed)) return false;
   return LIFE.feed.some(f => (f.text || '').indexOf(text) >= 0 && SIM.day - f.day < days);
 };
+SIM._SCM_PRICE = [['肉', 30], ['虾', 30], ['冻品', 25], ['菜', 8], ['蛋', 8], ['油', 6], ['面', 6], ['米', 6], ['辣椒', 20], ['花椒', 20], ['鸡精', 20]];
 SIM._opsRule = function () {
-  const stores = SIM.data.stores().filter(s => (s.health || 80) < 75);
-  stores.forEach(s => {
-    if (!SIM._dirty('ops:' + s.id, s.health || 0, 7)) return;
-    if (!SIM._flag('ops:' + s.id, 7)) return;
+  const stores = SIM.data.stores();
+  for (let i = 0; i < stores.length; i++) {
+    const s = stores[i];
+    if ((s.health || 80) >= 75) continue;
+    if (!SIM._dirty('ops:' + s.id, s.health || 0, 7)) continue;
+    if (!SIM._flag('ops:' + s.id, 7)) continue;
     const hasTask = (typeof XTASK !== 'undefined' && XTASK) ? XTASK.some(t => t.pr < 100 && (t.name || '').indexOf(s.name) >= 0) : false;
-    if (hasTask) return;
+    if (hasTask) continue;
     SIM.data.addTask({ name: '门店经营诊断：' + s.name + '（健康 ' + (s.health || 0) + ' 分）', dept: '运营管理中心', owner: s.mgr || '王建国', due: SIM.day + 3, pr: 0 });
     SIM.say('运营管理中心', '运营总监', s.name + ' 健康 ' + (s.health || 0) + ' 分，已自动建立经营诊断任务', '经营');
-  });
+  }
 };
 SIM._scmRule = function () {
-  const PRICE = [['肉', 30], ['虾', 30], ['冻品', 25], ['菜', 8], ['蛋', 8], ['油', 6], ['面', 6], ['米', 6], ['辣椒', 20], ['花椒', 20], ['鸡精', 20]];
-  SIM.data.inv().forEach((row, i) => {
-    const days = +row[3] || 0;
-    if (days >= 5) return;
+  const PRICE = SIM._SCM_PRICE, inv = SIM.data.inv();
+  for (let i = 0; i < inv.length; i++) {
+    const row = inv[i], days = +row[3] || 0;
+    if (days >= 5) continue;
     const name = row[0] || ('原料' + i);
-    if (!SIM._dirty('scm:' + name, days, 7)) return;
-    if (!SIM._flag('scm:' + name, 7)) return;
+    if (!SIM._dirty('scm:' + name, days, 7)) continue;
+    if (!SIM._flag('scm:' + name, 7)) continue;
     const hasAppr = (typeof APPR !== 'undefined' && APPR) ? APPR.some(a => a.status === '待审批' && a.type === '采购申请' && (a.title || '').indexOf(name) >= 0) : false;
-    if (hasAppr) return;
+    if (hasAppr) continue;
     const useM = String(row[2] || '0').match(/[\d,]+/);
     const dailyUse = useM ? +useM[0].replace(/,/g, '') : 0;
-    const price = (PRICE.find(p => name.indexOf(p[0]) >= 0) || [0, 12])[1];
+    let price = 12;
+    for (let j = 0; j < PRICE.length; j++) { if (name.indexOf(PRICE[j][0]) >= 0) { price = PRICE[j][1]; break; } }
     const amount = Math.max(1000, Math.round(dailyUse * 15 * price));
     SIM.data.appr('采购申请', '供应链中心', '赵天宇', amount, '补货采购：' + name + '（可用 ' + days + ' 天）', name + ' 库存可用天数仅 ' + days + ' 天，按 15 天用量补货');
     SIM.log('采购', '供应链中心已为 ' + name + ' 发起采购申请 ¥' + amount.toLocaleString() + '（可用 ' + days + ' 天）');
-  });
+  }
 };
 SIM._finRule = function () {
-  SIM.data.depts().forEach(d => {
+  const depts = SIM.data.depts();
+  for (let i = 0; i < depts.length; i++) {
+    const d = depts[i];
     const held = (typeof BUDGET_HELD !== 'undefined' && BUDGET_HELD) ? (BUDGET_HELD[d.id] || 0) : 0;
     const exec = (d.used || 0) + held / ((d.budget || 1) * 10000) * 100;
-    if (exec <= 85) return;
-    if (!SIM._dirty('fin:' + d.id, Math.round(exec), 7)) return;
-    if (!SIM._flag('fin:' + d.id, 7)) return;
+    if (exec <= 85) continue;
+    if (!SIM._dirty('fin:' + d.id, Math.round(exec), 7)) continue;
+    if (!SIM._flag('fin:' + d.id, 7)) continue;
     SIM.data.addTask({ name: '提交费用预测：' + d.name + '（预算执行率 ' + Math.round(exec) + '%）', dept: '财务管理中心', owner: '郑会计', due: SIM.day + 2, pr: 0 });
     SIM.say('财务管理中心', '财务总监', d.name + ' 本月预算执行率 ' + Math.round(exec) + '%，已要求提交费用预测', '财务');
-  });
+  }
 };
 SIM._hrRule = function () {
-  const emps = SIM.data.emps();
-  if ((!emps || !emps.length) && typeof seedTalent === 'function') { seedTalent(); }
-  SIM.data.emps().filter(e => e.potential === '高' && e.perf >= 88 && e.level !== '总监').slice(0, 2).forEach(e => {
-    if (!SIM._dirty('hr:' + e.id, e.perf, 30)) return;
-    if (SIM._seenFeed(e.name + ' 的晋升考察', 5)) return;
-    if (!SIM._flag('hr:' + e.id, 30)) return;
-    const d = SIM.data.depts().find(x => x.id === e.dept);
+  let emps = SIM.data.emps();
+  if ((!emps || !emps.length) && typeof seedTalent === 'function') { seedTalent(); emps = SIM.data.emps(); }
+  const depts = SIM.data.depts();
+  let picked = 0;
+  for (let i = 0; i < emps.length && picked < 2; i++) {
+    const e = emps[i];
+    if (e.potential !== '高' || e.perf < 88 || e.level === '总监') continue;
+    picked++;
+    if (!SIM._dirty('hr:' + e.id, e.perf, 30)) continue;
+    if (SIM._seenFeed(e.name + ' 的晋升考察', 5)) continue;
+    if (!SIM._flag('hr:' + e.id, 30)) continue;
+    const d = depts.find(x => x.id === e.dept);
     SIM.say('人力资源中心', '林小梅', '提交了 ' + e.name + '（' + (d ? d.name : '') + ' · ' + e.pos + '）的晋升考察建议', '人事');
-  });
+  }
 };
 SIM._qaRule = function () {
-  SIM.data.stores().filter(s => (s.health || 80) < 70).forEach(s => {
-    if (!SIM._dirty('qa:' + s.id, s.health || 0, 7)) return;
-    if (!SIM._flag('qa:' + s.id, 7)) return;
+  const stores = SIM.data.stores();
+  for (let i = 0; i < stores.length; i++) {
+    const s = stores[i];
+    if ((s.health || 80) >= 70) continue;
+    if (!SIM._dirty('qa:' + s.id, s.health || 0, 7)) continue;
+    if (!SIM._flag('qa:' + s.id, 7)) continue;
     SIM.schedule({ day: SIM.day + 1, min: 9 * 60, kind: 'inspection', payload: { store: s.name }, label: '飞行检查：' + s.name });
     SIM.log('质检', s.name + ' 健康 ' + (s.health || 0) + ' 分，已安排明日 9:00 飞行检查');
-  });
+  }
 };
 SIM._projRule = function () {
   let rows = [];
   if (typeof projAll === 'function') { try { rows = projAll(); } catch (e) { rows = []; } }
   else if (typeof XPROJ !== 'undefined' && XPROJ) rows = XPROJ;
-  rows.filter(p => p && p.st !== '已完成' && typeof p.due === 'number' && p.due - SIM.day <= 2 && p.due - SIM.day >= 0).forEach(p => {
-    if (!SIM._flag('ms:' + p.name, 7)) return;
+  for (let i = 0; i < rows.length; i++) {
+    const p = rows[i];
+    if (!p || p.st === '已完成' || typeof p.due !== 'number' || p.due - SIM.day > 2 || p.due - SIM.day < 0) continue;
+    if (!SIM._flag('ms:' + p.name, 7)) continue;
     SIM.schedule({ day: p.due, min: 9 * 60, kind: 'milestone', payload: { name: p.name, dept: p.dept, lead: p.lead, due: p.due, pr: p.pr || 0 }, label: '里程碑：' + p.name });
-  });
+  }
 };
 /* ---- 引擎接入：绑定门店与时钟，补跑今日开市至今的客流 ---- */
 SIM.bind();
@@ -5546,7 +6339,7 @@ function secMarket(B, tab) {
   }
   if (tab === '口碑评价') {
     B.innerHTML = BIZ.reviews.map((r, i) => '<div class="revCard glass"><div class="rh"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span><span>' + r[0] + '</span><span style="color:var(--mut);font-weight:600">' + r[3] + '</span>' + (r[1] <= 2 ? '<span class="pill warn">差评 · 需处理</span>' : '') + '<span style="margin-left:auto">' + (r[4] ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已回复</span>' : '<button class="actBtn" data-rev="' + i + '">回复并跟进</button>') + '</span></div><div class="rc">' + r[2] + '</div></div>').join('') + '<div id="revMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
-    B.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.rev; BIZ.reviews[i][4] = true; renderSection('market', '口碑评价'); $('#revMsg').textContent = '✔ 已回复该评价并生成门店整改任务，客服将在 24 小时内回访顾客。'; }));
+    B.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.rev, rv = BIZ.reviews[i]; rv[4] = true; if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '差评回访整改：' + rv[0], dept: '客户服务中心', owner: '客服主管', due: gDay + 2, pr: 0 }); renderSection('market', '口碑评价'); $('#revMsg').textContent = '✔ 已回复该评价并生成整改回访任务，客服将在 24 小时内跟进。'; }));
     return;
   }
   if (tab === '竞品情报') {
@@ -5558,7 +6351,16 @@ function secMarket(B, tab) {
     '<div class="campGrid">' + CAMPS.map(c => '<div class="camp glass"><div class="ct2">' + c[0] + '</div><div class="cm">' + c[1] + '<br>' + c[2] + '</div><div style="font-size:10.8px;color:var(--mut);font-weight:700;margin-top:8px">投放进度 ' + c[3] + '%</div><div class="bar2"><i style="width:' + c[3] + '%"></i></div></div>').join('') + '</div>';
   const upd = () => { const bud = Math.max(0, +$('#ncBudget').value || 0); $('#ncExp').textContent = Math.round(bud * 21 / 10000 * 10) / 10 + ' 万'; $('#ncVisit').textContent = Math.round(bud * .19).toLocaleString() + ' 人'; $('#ncRoi').textContent = (2.6 + Math.min(1.6, bud / 30000)).toFixed(1) + '×'; };
   ['ncType', 'ncBudget', 'ncScope', 'ncDays'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
-  $('#ncGo').addEventListener('click', () => { CAMPS.unshift([$('#ncType').value + ' · 新活动', '预算 ' + fmt(+$('#ncBudget').value || 0) + ' · ' + $('#ncScope').value + ' · ' + $('#ncDays').value, '刚刚发布 · 数据积累中', 2]); renderSection('market', '进行中活动'); $('#ncMsg').textContent = '✔ 活动已发布，投放数据将在 1 小时后开始回流。'; });
+  $('#ncGo').addEventListener('click', () => {
+    const bud = Math.max(0, +$('#ncBudget').value || 0), days = parseInt($('#ncDays').value, 10) || 7;
+    if (bud > GAME_CASH) { $('#ncMsg').style.color = '#FF9D9D'; $('#ncMsg').textContent = '⚠ 可用现金不足，无法投放 ' + fmt(bud) + '。'; return; }
+    if (bud > 0 && typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(bud, '营销活动：' + $('#ncType').value);
+    if (typeof SIM !== 'undefined') SIM._mktBoostUntil = Math.max(SIM._mktBoostUntil || 0, gDay + days);
+    CAMPS.unshift([$('#ncType').value + ' · 新活动', '预算 ' + fmt(bud) + ' · ' + $('#ncScope').value + ' · ' + days + ' 天', '投放中 · 客流加成生效', 5]);
+    renderSection('market', '进行中活动');
+    $('#ncMsg').style.color = '#7BC98F';
+    $('#ncMsg').textContent = '✔ 活动已扣款并上线，未来 ' + days + ' 天门店客流将获得提升。';
+  });
 }
 /* ================= 城市发展 ================= */
 function secDevelop(B, tab) {
@@ -5586,10 +6388,21 @@ function secSettings(B) {
   B.innerHTML = '<div class="miniCard glass" style="max-width:640px"><h4>系统设置</h4>' +
     '<div class="setRow"><span>☁️ 云存档自动同步</span><span class="sd" id="cloudSetSub">主存档 · Supabase</span><span class="tgl" id="cloudTgl"></span></div>' +
     '<div id="cloudBox"></div>' +
-    [['🏙', '3D 立体建筑', '地图性能影响：中', true], ['🌦', '天气与昼夜效果', '跟随游戏时间', true], ['🎵', '背景音乐', '', false], ['🔔', '城市事件推送', '异常与机会实时提醒', true]].map(r => '<div class="setRow"><span>' + r[0] + ' ' + r[1] + '</span><span class="sd">' + r[2] + '</span><span class="tgl' + (r[3] ? ' on' : '') + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.1</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
-  B.querySelectorAll('.tgl:not(#cloudTgl)').forEach(t => t.addEventListener('click', () => t.classList.toggle('on')));
-  /* 云存档开关是真实开关（sandbox/save-cloud.js 接线），其余开关仍是本地展示项 */
+    [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.2.1</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+  B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
+    const k = t.dataset.pref;
+    const on = t.classList.toggle('on');
+    window.__TWIN_PREFS[k] = on;
+    if (k === 'd3' && window.CITYREAL && typeof CITYREAL.toggleLayer === 'function') {
+      const cur = CITYREAL.layers ? CITYREAL.layers().d3 : !on;
+      if (cur !== on) CITYREAL.toggleLayer('d3');
+      const mb = $('#mapTools button[data-ml="d3"]'); if (mb) mb.classList.toggle('on', on);
+    } else if (k === 'wx' && window.CITYREAL) {
+      if (!on) CITYREAL.setWx(0);
+    }
+    toastMsg((k === 'd3' ? '3D 建筑' : k === 'wx' ? '天气效果' : k === 'events' ? '城市事件推送' : '背景音乐') + (on ? '已开启' : '已关闭'));
+  }));
   if (typeof twinCloudWireSettings === 'function') twinCloudWireSettings(B);
   var _sb = document.getElementById('btnSaveSettings');
   if (_sb) _sb.addEventListener('click', function () { var r = twinSaveManual(); var el = document.getElementById('saveInfo'); if (el && r.ok) el.textContent = '已保存：' + fmtDate(r.day) + ' · ' + r.savedAt; });
@@ -7476,7 +8289,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.1';
+var TWIN_GAME_VERSION = 'v1.2.1';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -7955,7 +8768,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.1');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.2.1');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -9251,6 +10064,8 @@ function loadJs(src) { return new Promise((res, rej) => { const s = document.cre
     await loadJs('cityreal.js');
     CITYREAL.open({ province: '广东省', city: '广州市', status: 'in', center: [113.30, 23.175], zoom: 11.4, pitch: 52, bearing: -16, stores: window.MOCK.stores.filter(s => s.city === '广州').map(s => s.name), rev: 253.7, score: 88 });
     CITYREAL.syncClock(gDay, gMin / 60);
+    const _cs = document.getElementById('crSheet'), _tw = document.getElementById('twin');
+    if (_cs && _tw && _cs.parentElement !== _tw) _tw.appendChild(_cs);
     if (typeof DeliveryMap !== 'undefined') { DeliveryMap.attach(); DeliveryMap.bindCityreal(); DeliveryMap.mountControls(document.getElementById('top')); }
     setTimeout(() => { ensureECharts().catch(() => {}); }, 2500);
     try { await import('./landmarks.js'); } catch (e) {}

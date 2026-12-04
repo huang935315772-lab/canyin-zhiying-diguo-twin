@@ -27,8 +27,8 @@
   .cr-pin .dot{width:26px;height:26px;border-radius:50%;background:#E8890C;border:2.5px solid #fff;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(245,200,107,.35),0 3px 10px rgba(0,0,0,.55)}
   .cr-pin.rival .dot{background:#4A4238;width:21px;height:21px;font-size:11px}
   .cr-pin.cand .dot{background:#FFF3D6;border:2px dashed #E8890C;color:#B96A00;width:23px;height:23px;font-size:11px;border-radius:7px}
-  .cr-pin .lb{margin-top:2px;background:rgba(255,248,234,.94);color:#7A4A00;font-size:10px;font-weight:800;padding:1px 6px;border-radius:6px;white-space:nowrap}
-  .cr-pin.rival .lb{color:#4A4238}.cr-pin.cand .lb{color:#8A5A00}
+  .cr-pin .lb{margin-top:3px;background:rgba(12,24,42,.92);color:#FFE9AD;border:1px solid rgba(245,200,107,.55);font-size:10px;font-weight:800;padding:1px 7px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+  .cr-pin.rival .lb{background:rgba(36,34,32,.9);color:#D6CEC4;border-color:rgba(255,255,255,.22)}.cr-pin.cand .lb{background:rgba(255,245,220,.95);color:#8A5A00;border-color:rgba(232,137,12,.5)}
   .cr-place{background:rgba(20,26,34,.55);color:#EDEAE0;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap;pointer-events:none}
   .cr-poi{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.25)}
   .cr-poi.mall{background:#F6C26B;color:#5A3A00}
@@ -58,11 +58,24 @@
   .cr-pin .bdg.closed{background:#8A929C}
   .cr-pin{position:relative}
   .cr-pin.closed{opacity:.55;filter:grayscale(.6)}
-  #crSheet{position:absolute;left:10px;right:10px;bottom:12px;background:rgba(16,22,30,.94);color:#EDEAE0;border:1px solid rgba(243,194,107,.35);border-radius:14px;padding:12px 14px;display:none;z-index:6}
+  #crSheet{position:absolute;left:10px;right:10px;bottom:12px;background:linear-gradient(160deg,rgba(15,28,48,.96),rgba(8,16,30,.96));color:#F2F7FD;border:1px solid rgba(125,195,255,.38);border-top:2px solid rgba(245,200,107,.65);border-radius:12px;padding:13px 15px;display:none;z-index:6;backdrop-filter:blur(10px);box-shadow:0 16px 36px rgba(1,4,10,.62);font-variant-numeric:tabular-nums}
   #crSheet.on{display:block}
-  #crSheet h4{margin:0 0 4px;font-size:15px}
-  #crSheet p{margin:2px 0;font-size:12px;color:#B9C0C9;line-height:1.7}
-  #crSheet .x{position:absolute;right:10px;top:8px;background:none;border:none;color:#9AA3AD;font-size:16px}
+  #crSheet h4{margin:0 0 6px;font-size:14.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:7px;padding-right:22px}
+  #crSheet p{margin:3px 0;font-size:12px;color:#ACC7E2;line-height:1.65}
+  #crSheet .cr-meta{font-size:11px;color:#93B2D0;margin-bottom:6px;font-weight:700}
+  #crSheet .cr-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:7px 0}
+  #crSheet .cr-box{background:rgba(18,40,68,.58);border:1px solid rgba(125,195,255,.2);border-radius:8px;padding:6px 8px}
+  #crSheet .cr-box .l{font-size:10px;color:#93B2D0;font-weight:700}
+  #crSheet .cr-box .v{font-size:13.5px;color:#FFF3D6;font-weight:900;margin-top:1px}
+  #crSheet .cr-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  #crSheet .cr-btn{background:rgba(232,137,12,.18);border:1px solid rgba(245,200,107,.5);color:#FFD98A;border-radius:7px;padding:5px 10px;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit}
+  #crSheet .cr-btn:hover{background:rgba(232,137,12,.32)}
+  #crSheet .cr-btn.blue{background:rgba(43,127,212,.18);border-color:rgba(83,183,245,.5);color:#9ADCFB}
+  #crSheet .cr-btn.red{background:rgba(229,72,77,.16);border-color:rgba(229,72,77,.48);color:#FF9D9D}
+  #crSheet .cr-pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10.5px;font-weight:800;background:rgba(123,201,143,.18);color:#7BC98F;border:1px solid rgba(123,201,143,.35)}
+  #crSheet .cr-pill.warn{background:rgba(229,72,77,.18);color:#FF9D9D;border-color:rgba(229,72,77,.38)}
+  #crSheet .cr-pill.mid{background:rgba(245,200,107,.16);color:#FFD98A;border-color:rgba(245,200,107,.38)}
+  #crSheet .x{position:absolute;right:10px;top:9px;background:none;border:none;color:#9AA3AD;font-size:15px;cursor:pointer}
   .maplibregl-ctrl-attrib{font-size:9px!important}
   `;
   document.head.appendChild(style);
@@ -841,12 +854,15 @@
   function applyStoreStatus() {
     const st = storeStatus();
     for (const sp of storePins) {
+      const sNow = _findRealStore(sp.name);
+      const isStopped = sNow && sNow.status && sNow.status !== '营业中';
+      const k = isStopped ? 'closed' : st.k;
       const el = sp.mk.getElement();
-      el.classList.toggle('closed', st.k === 'closed');
+      el.classList.toggle('closed', k === 'closed');
       const bdg = el.querySelector('.bdg');
-      if (bdg) bdg.className = 'bdg ' + st.k;
+      if (bdg) bdg.className = 'bdg ' + k;
       const lb = el.querySelector('.lb');
-      if (lb) lb.textContent = sp.name + (st.k === 'queue' ? ' · ' + st.label : st.k === 'closed' ? ' · 打烊' : '');
+      if (lb) lb.textContent = sp.name + (isStopped ? ' · ' + sNow.status : k === 'queue' ? ' · ' + st.label : k === 'closed' ? ' · 打烊' : '');
     }
   }
   function apply3D() {
@@ -868,25 +884,76 @@
     markers.push(mk);
     return mk;
   }
+  function _findRealStore(label) {
+    const list = (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list))
+      ? window.GAME.state.stores.list
+      : (window.BIZ && Array.isArray(window.BIZ.storesX) ? window.BIZ.storesX : []);
+    return list.find(x => x.name === label) || null;
+  }
   function showInfo(kind, label, coord) {
     clearInterval(sheetTimer); sheetTimer = 0;
+    if (map && coord) { try { map.easeTo({ center: coord, duration: 550 }); } catch (e) {} }
     let html = '';
     if (kind === 'store') {
-      const perRev = cfg.rev && cfg.stores.length ? (cfg.rev / cfg.stores.length).toFixed(1) : '—';
+      const real = _findRealStore(label);
       const st = storeStatus();
-      html = `月营收 <b>¥${perRev}万</b> · 评分 ${(4.5 + (hashN(label, 's') % 5) / 10).toFixed(1)}<br>员工 ${9 + hashN(label, 'e') % 8} 人 · 翻台率 ${(2.6 + (hashN(label, 'f') % 12) / 10).toFixed(1)} · <b>${st.label}</b><br><span id="crLive"></span><br>当前天气（${WXS[wxIdx].name}）：${WXS[wxIdx].fx}${holidayInfoStr()}${coord ? envLine(coord) : ''}${transitInfo(coord)}${actInfo(coord)}`;
-      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${label} · 星火餐厅</h4><p>${html}</p>`;
-      const tick = () => {
-        const el = document.getElementById('crLive'); if (!el) return;
-        const ph = phaseOf(hour);
-        const base = ph === '午市' || ph === '晚市' ? 46 : ph === '夜宵' ? 22 : ph === '下午茶' ? 18 : ph === '早市' ? 26 : 0;
-        const wob = Math.round(Math.sin(Date.now() / 7000 + hashN(label, 'w')) * 5);
-        const guests = st.k === 'closed' ? 0 : Math.max(2, base + wob + (hashN(label, 'g') % 9));
-        const queue = st.k === 'queue' && WXS[wxIdx].k !== 'storm' && WXS[wxIdx].k !== 'rain' ? Math.max(1, Math.round(base / 7) + (hashN(label, 'q') % 4)) : 0;
-        const delivery = WXS[wxIdx].k === 'storm' || WXS[wxIdx].k === 'rain' ? 14 + (hashN(label, 'd') % 10) : 4 + (hashN(label, 'd') % 5);
-        el.textContent = st.k === 'closed' ? '实时：已打烊，明日 09:00 开门' : `实时：在店 ${guests} 人${queue ? ' · 排队 ' + queue + ' 桌' : ''} · 外卖 ${delivery} 单/时 · 配送中 ${riders.filter(r => r.store === label).length} 单`;
+      const fmtY = n => '¥' + Math.round(n || 0).toLocaleString('zh-CN');
+      const renderStoreCard = () => {
+        const sNow = _findRealStore(label) || real;
+        const closed = sNow ? (sNow.status && sNow.status !== '营业中') : (st.k === 'closed');
+        const statusText = sNow ? (sNow.status || '营业中') : st.label;
+        const statusCls = closed ? 'warn' : (st.k === 'queue' ? 'mid' : '');
+        const rev = sNow ? fmtY(sNow.revenue) : ('¥' + (cfg.rev && cfg.stores.length ? (cfg.rev / cfg.stores.length).toFixed(1) : '—') + '万');
+        const prof = sNow ? fmtY(sNow.profit) : '—';
+        const rating = sNow && sNow.rating != null ? sNow.rating : (4.5 + (hashN(label, 's') % 5) / 10).toFixed(1);
+        const health = sNow && sNow.health != null ? sNow.health : 88;
+        const staff = sNow && sNow.staff != null ? sNow.staff : (9 + hashN(label, 'e') % 8);
+        const seats = sNow && sNow.seats != null ? sNow.seats : 40;
+        const flow = (sNow && window.SIM && typeof window.SIM.flowState === 'function') ? window.SIM.flowState(sNow) : null;
+        const deliv = (window.GAME && window.GAME.state && window.GAME.state.delivery && Array.isArray(window.GAME.state.delivery.orders) && sNow)
+          ? window.GAME.state.delivery.orders.filter(o => o.storeId === sNow.id && ['placed','accepted','cooking','ready','dispatched','picked','delivering'].includes(o.state)).length
+          : riders.filter(r => r.store === label).length;
+        const liveLine = closed
+          ? '已停业 / 闭店时段'
+          : (flow ? `排队 ${flow.queue} · 在座 ${flow.seated} · 做菜 ${flow.cooking} 人 · 外卖在途 ${deliv} 单` : `在店客流平稳 · 外卖在途 ${deliv} 单`);
+        const meta = sNow
+          ? `店长 ${sNow.mgr || '—'} · ${sNow.area || 150}㎡ / ${seats}座 · 在店 ${staff}人 · 证照 ${sNow.cert || '齐全'}`
+          : `员工 ${staff} 人 · ${st.label}`;
+        sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button>` +
+          `<h4>${label} <span class="cr-pill ${statusCls}">${statusText}</span></h4>` +
+          `<div class="cr-meta">${meta}</div>` +
+          `<div class="cr-grid">` +
+            `<div class="cr-box"><div class="l">今日营收 / 净利润</div><div class="v">${rev} <small style="font-size:11px;color:${sNow && sNow.profit < 0 ? '#FF9D9D' : '#7BC98F'}">(${prof})</small></div></div>` +
+            `<div class="cr-box"><div class="l">评分 / 健康度</div><div class="v">${rating} 分 <small style="font-size:11px;color:${health < 80 ? '#FF9D9D' : '#7BC98F'}">· ${health} 分</small></div></div>` +
+          `</div>` +
+          `<p><b style="color:#FFE9AD">实时：</b>${liveLine}<br>天气（${WXS[wxIdx].name}）：${WXS[wxIdx].fx}${holidayInfoStr()}${coord ? envLine(coord) : ''}${transitInfo(coord)}${actInfo(coord)}</p>` +
+          `<div class="cr-acts">` +
+            `<button class="cr-btn" id="crGoDetail">单店详情 →</button>` +
+            `<button class="cr-btn blue" id="crInspect">派巡店</button>` +
+            `<button class="cr-btn ${closed ? '' : 'red'}" id="crToggle">${closed ? '恢复营业' : '停业整顿'}</button>` +
+          `</div>` +
+          `<div id="crActMsg" style="font-size:11.5px;color:#7BC98F;font-weight:800;margin-top:6px"></div>`;
+        const b1 = sheet.querySelector('#crGoDetail');
+        if (b1) b1.addEventListener('click', () => {
+          sheet.classList.remove('on');
+          if (typeof window.twinOpenStoreDetail === 'function') window.twinOpenStoreDetail(label);
+        });
+        const b2 = sheet.querySelector('#crInspect');
+        if (b2) b2.addEventListener('click', () => {
+          if (sNow) { sNow.health = Math.min(100, (sNow.health || 80) + 3); }
+          renderStoreCard();
+          const m = sheet.querySelector('#crActMsg'); if (m) m.textContent = '✔ 已派督导巡店，健康度提升至 ' + (sNow ? sNow.health : 90) + ' 分';
+        });
+        const b3 = sheet.querySelector('#crToggle');
+        if (b3) b3.addEventListener('click', () => {
+          if (sNow) sNow.status = closed ? '营业中' : '停业整顿';
+          applyStoreStatus();
+          renderStoreCard();
+          const m = sheet.querySelector('#crActMsg'); if (m) m.textContent = sNow && sNow.status === '营业中' ? '✔ 门店已恢复营业' : '✔ 门店已切换为停业整顿';
+        });
       };
-      tick(); sheetTimer = setInterval(tick, 2000);
+      renderStoreCard();
+      sheetTimer = setInterval(renderStoreCard, 2500);
     } else if (kind === 'rival') {
       html = `同类直营品牌 · 人均 ¥${52 + hashN(label, 'p') % 30}<br>评分 ${(4.1 + (hashN(label, 's') % 7) / 10).toFixed(1)} · 晚市排队约 ${5 + hashN(label, 'q') % 12} 桌`;
       sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>竞品 · ${label}</h4><p>${html}</p>`;
@@ -896,7 +963,9 @@
       const flow = 1.8 + (hashN(cfg.city, 'flow' + i) % 30) / 10;
       const sc = Math.max(45, Math.min(94, Math.round(cfg.score + 6 - i * 9)));
       html = `月租金 <b>¥${rent.toFixed(1)}万</b> · 日人流约 ${flow.toFixed(1)} 万<br>选址评分 <b>${sc} 分</b> · 面积 180㎡${coord ? envLine(coord) : ''}${transitInfo(coord)}${actInfo(coord)}`;
-      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${label}</h4><p>${html}</p>`;
+      sheet.innerHTML = `<button class="x" onclick="document.getElementById('crSheet').classList.remove('on')">✕</button><h4>${label}</h4><p>${html}</p><div class="cr-acts"><button class="cr-btn" id="crGoSite">去选址立项 →</button></div>`;
+      const bs = sheet.querySelector('#crGoSite');
+      if (bs) bs.addEventListener('click', () => { sheet.classList.remove('on'); if (typeof window.twinOpenDevelop === 'function') window.twinOpenDevelop('选址评估'); });
     }
     sheet.classList.add('on');
   }
@@ -1210,7 +1279,7 @@
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
-    clearHi() { clearHi(); },
+    clearHi() { clearHi(); }, refreshPins() { applyStoreStatus(); },
     layers() { return Object.assign({}, layers); },
     toggleLayer(l) {
       const ch = overlay.querySelector('.crchip[data-l="' + l + '"]');

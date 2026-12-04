@@ -36,7 +36,10 @@ function enrichEMP() {
     const rent = e.family.includes('房贷') ? 6200 : e.family.includes('租房') ? 2800 : 0;
     e.spend = { rent, living: Math.round(e.salary * 0.28), transport: 420, other: Math.round(e.salary * 0.08) };
     e.deposit = Math.round(e.salary * (3 + r() * 8) / 100) * 100;
-    e.memory = [];
+    e.memory = [
+      { day: Math.max(1, e.joinDay), text: '离开' + prev + '，正式加入行无疆担任' + e.pos, kind: '履历' },
+      { day: Math.max(1, gDay - 18 - (e.id % 40)), text: (e.ability >= 80 ? '牵头梳理部门日常标准流程，获团队认可' : '在门店高峰期支援一线，积累了不少实战经验'), kind: '工作' }
+    ];
     e.state = '工作中';
     e.trainDue = 0; e.leaveDays = 0;
     e.rels = [];
@@ -61,8 +64,9 @@ function enrichEMP() {
 }
 function empName(id) { const e = EMP.find(x => x.id === id); return e ? e.name : '—'; }
 function relScore(a, b) { const e = EMP.find(x => x.id === a); const r = e && e.rels.find(x => x.id === b); return r ? r.score : null; }
-function bumpRel(a, b, d) {
-  [a, b].forEach(x => { const e = EMP.find(y => y.id === x); if (!e) return; const o = x === a ? b : a; const rel = e.rels.find(y => y.id === o); if (rel) rel.score = Math.max(5, Math.min(98, rel.score + d)); });
+function bumpRel(a, b, d, map) {
+  const get = id => (map && map[id]) || EMP.find(y => y.id === id);
+  [a, b].forEach(x => { const e = get(x); if (!e || !e.rels) return; const o = x === a ? b : a; const rel = e.rels.find(y => y.id === o); if (rel) rel.score = Math.max(5, Math.min(98, rel.score + d)); });
 }
 function feedAdd(dept, actor, text, kind) {
   const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0');
@@ -70,9 +74,62 @@ function feedAdd(dept, actor, text, kind) {
   if (LIFE.feed.length > 40) LIFE.feed.length = 40;
 }
 function memAdd(e, text, kind) { e.memory.unshift({ day: gDay, text, kind: kind || '工作' }); if (e.memory.length > 8) e.memory.length = 8; }
+
+function _empHasTag(e, t) { return e && e.persona && Array.isArray(e.persona.tags) && e.persona.tags.indexOf(t) >= 0; }
+function _empTone(e) {
+  if (_empHasTag(e, '雷厉风行') || _empHasTag(e, '目标导向')) return 'direct';
+  if (_empHasTag(e, '细致谨慎') || _empHasTag(e, '稳重务实')) return 'careful';
+  if (_empHasTag(e, '开朗外向') || _empHasTag(e, '乐于助人')) return 'warm';
+  if (_empHasTag(e, '竞争心强') || _empHasTag(e, '创新进取')) return 'driven';
+  return 'steady';
+}
+function _empLeaveText(e, reason) {
+  const tone = _empTone(e);
+  if (reason === 'overwork') {
+    if (tone === 'direct') return '“连轴转好几天扛不住了，今天必须休一天回血，手头急事已转给同事盯。”';
+    if (tone === 'careful') return '“把交接清单逐项核对完才敢请假，连续加班太透支了，今日调休一天。”';
+    return '“最近精力实在见底了，申请调休一天喘口气，明天满血回来。”';
+  }
+  if (e.family && e.family.indexOf('有孩') >= 0) return '“家里孩子有点事需要照看，今天休年假一天，重要事项已托付同组同事。”';
+  if (tone === 'warm') return '“今天休一天年假陪家人吃饭逛街，工作群有急事随时@我！”';
+  if (tone === 'careful') return '“按计划休年假一天，本周进度表和对接人已发在部门群里。”';
+  return '“今日休年假一天，手头工作已提前交接妥当。”';
+}
+function _empMentorText(m, stu) {
+  const tone = _empTone(m);
+  if (tone === 'direct') return '直接拉着 ' + stu.name + ' 跑了一遍实战现场，手把手指出关键卡点，' + stu.name + ' 很快开了窍';
+  if (tone === 'careful') return '拿过往台账陪 ' + stu.name + ' 逐行复盘细节，帮他避开了好几个常见坑';
+  if (tone === 'warm') return '午休时请 ' + stu.name + ' 喝了杯咖啡聊工作心得，帮他理顺了手头最头疼的难题';
+  return '抽空带 ' + stu.name + ' 复盘最近的工作节奏，点拨了几招实用方法';
+}
+function _empConflictText(e, o) {
+  const topics = ['排班与人手调配', '促销方案折扣力度', '物料验收标准', '跨部门响应节奏'];
+  const topic = topics[(e.id + o.id + gDay) % topics.length];
+  if (_empTone(e) === 'direct' || _empTone(o) === 'driven') return '和 ' + o.name + ' 在「' + topic + '」上各执一词，会议室里火药味有点重，一时没谈拢';
+  return '和 ' + o.name + ' 对「' + topic + '」的理解不太一致，各自保留意见，推进节奏慢了下来';
+}
+function _empChatReply(e) {
+  const intent = computeIntent(e);
+  const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
+  if (e.stress >= 75) {
+    if (p.stable < 52) return '“说实话最近压力有点顶不住了（负荷 ' + e.workload + '%），晚上睡得不太踏实，很怕手头出纰漏。”';
+    return '“最近连轴转负荷 ' + e.workload + '%，节奏确实偏紧，抽空休整一天应该就能缓过来。”';
+  }
+  if (e.deposit < 2000 || (e.family && e.family.indexOf('房贷') >= 0 && e.salary < 12000)) {
+    return '“家里' + e.family + '开销不小，每月供完生活费结余有限，就盼着把业绩和' + e.goal + '做出来。”';
+  }
+  if (intent >= 60) return '“干了这么久，其实挺希望看到更明确的成长空间和回报，不然心里总有点动摇。”';
+  if (p.open >= 80) return '“最近一直在琢磨怎么把新工具和门店流程结合起来，有机会的话很想多参加些跨部门新项目！”';
+  if (p.con >= 80) return '“我习惯先把台账和风险点核对三遍再推进，最近节奏挺稳，' + (e.memory[0] ? '之前「' + e.memory[0].text + '」也让我收获很大。' : '每项指标都在按计划落。') + '”';
+  if (p.agree >= 80) return '“团队里大家配合挺默契的，新人上手有卡点我都会搭把手，氛围好干活才顺。”';
+  if (p.extra >= 78) return '“刚跟其他中心同事对完进展顺便聊了会儿，大家干劲都很足，下班准备约着去吃顿好的！”';
+  return '“目前节奏挺顺的，一直盯着「' + e.goal + '」这个目标一步步往前赶。”';
+}
 function computeIntent(e) {
   const payBelow = e.salary < _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.1;
-  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
+  const p = e.persona || {};
+  const traitAdj = (p.stable != null && p.stable < 50 ? 5 : 0) - ((p.con >= 80 && p.agree >= 75) ? 4 : 0) + ((p.open >= 82 && !e.trainDue && e.yrs >= 2) ? 2 : 0);
+  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
 }
 /* ---- LLM 叙事预留接口：重要管理者的复杂决策/报告/事件叙述，未来接模型；原型内模板生成 ---- */
 function llmNarrate(kind, ctx) {
@@ -108,6 +165,7 @@ function decideAndAct(mgr, problem) {
   }
   LIFE.plans.unshift(plan);
   mgr.state = '处理问题';
+  if (mgr.persona && mgr.persona.stable < 52) mgr.stress = Math.min(98, (mgr.stress || 40) + 5);
   memAdd(mgr, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，启动处理', '决策');
   feedAdd('运营管理中心', mgr.name, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，' + (ab >= 85 ? '已启动诊断并制定改善方案' : ab >= 70 ? '已联系店长并收集数据，将向上级请示' : '已记录问题，正在跟进'), '经营');
   return plan;
@@ -131,7 +189,8 @@ function advancePlans() {
         p.status = '已完成';
         const st = (BIZ.storesX || []).find(s => s.name === p.store);
         if (p.kind === 'A') {
-          if (st) st.health = Math.min(99, (st.health || 80) + 5);
+          const conExtra = (owner && owner.persona && owner.persona.con >= 78) ? 1 : 0;
+          if (st) st.health = Math.min(99, (st.health || 80) + 5 + conExtra);
           feedAdd('运营管理中心', owner ? owner.name : '', p.store + ' 经营改善方案已提交：' + (p.diag || ''), '决策');
           if (typeof seedCross === 'function') { seedCross(); XTASK.unshift({ name: '执行「' + p.store + '」经营改善方案', dept: '运营管理中心', owner: owner ? owner.name : '', due: gDay + 7, pr: 0 }); }
           if (owner) { owner.reputation = Math.min(99, owner.reputation + 3); memAdd(owner, '主导 ' + p.store + ' 营收下滑诊断，方案获通过', '成就'); }
@@ -157,17 +216,22 @@ function lifeAttrition() {
 }
 function lifeDayTick() {
   enrichEMP();
-  // 1) 生活模拟：精力/压力/情绪/满意度每日演化
+  // 1) 性格驱动的每日身心状态演化（五维人格底层持续作用）
   EMP.forEach(e => {
+    const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
     const over = e.workload > 115;
+    const stableBonus = p.stable >= 78 ? -1.5 : p.stable < 52 ? 2.0 : 0;
+    const conStress = (p.con >= 80 && over) ? 1.5 : 0;
     e.energy = Math.max(15, Math.min(100, e.energy + 22 - (e.workload - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
-    e.stress = Math.max(5, Math.min(98, e.stress + (e.workload - 100) * 0.18 + (over ? 4 : 0) - (e.leaveDays > 0 ? 12 : 0)));
+    e.stress = Math.max(5, Math.min(98, e.stress + (e.workload - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (e.workload > 115 ? -12 : e.workload < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0);
+    const target = 70 + (payOk ? 6 : -8) + (e.workload > 115 ? -12 : e.workload < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
-    e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25)));
+    const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
+    e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));
+    if (p.con >= 82 && !over && (gDay + e.id) % 15 === 0) e.reputation = Math.min(99, (e.reputation || 70) + 1);
     if (e.leaveDays > 0) { e.leaveDays--; if (e.leaveDays === 0) { e.state = '工作中'; } }
-    if (e.energy < 25 && e.leaveDays === 0 && e.state !== '休假中') { e.leaveDays = 1; e.state = '休假中'; e.energy = 55; feedAdd(deptById(e.dept).name, e.name, '因连续高强度工作精力透支，申请 1 天调休', '生活'); }
+    if (e.energy < 25 && e.leaveDays === 0 && e.state !== '休假中') { e.leaveDays = 1; e.state = '休假中'; e.energy = 55; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'overwork'), '生活'); }
     /* 培训完成改由 SIM 的 training-done 事件处理（安排培训时排入 3 天后），此处不再重复结算 */
   });
   // 2) 发薪日（每月第 1 天）：薪资到账、扣消费
@@ -183,13 +247,82 @@ function lifeDayTick() {
   }
   // 3) 休假安排：每天 1–2 人休年假
   const onLeave = EMP.filter(e => e.state === '休假中').length;
-  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && e.workload < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, '今日休年假 1 天，工作已交接给同事', '生活'); } }
-  // 4) 关系演化：师徒帮带、好友互助、矛盾摩擦
+  if (onLeave < 3) { const c = EMP.filter(e => e.leaveDays === 0 && e.state === '工作中' && e.workload < 105); if (c.length) { const e = c[(gDay * 13) % c.length]; e.leaveDays = 1; e.state = '休假中'; feedAdd(deptById(e.dept).name, e.name, _empLeaveText(e, 'annual'), '生活'); } }
+  // 4) 性格驱动的社交与关系演化（O(1) 索引查表）
+  const empById = {};
+  for (let i = 0; i < EMP.length; i++) empById[EMP[i].id] = EMP[i];
   const r = _lr(gDay * 31 + 7);
   const mentors = EMP.filter(e => e.rels.some(x => x.type === '师徒' && x.score >= 70));
-  if (mentors.length && r() < 0.7) { const m = mentors[Math.floor(r() * mentors.length)]; const rel = m.rels.find(x => x.type === '师徒'); const stu = EMP.find(x => x.id === rel.id); if (stu) { stu.ability = Math.min(98, stu.ability + 1); bumpRel(m.id, stu.id, 3); memAdd(stu, '得到 ' + m.name + ' 的指导，技能提升', '成长'); feedAdd(deptById(m.dept).name, m.name, '主动指导新人 ' + stu.name + '，' + stu.pos + '技能 +1', '关系'); } }
+  if (mentors.length && r() < 0.7) {
+    const m = mentors[Math.floor(r() * mentors.length)];
+    const rel = m.rels.find(x => x.type === '师徒');
+    const stu = rel && empById[rel.id];
+    if (stu) {
+      stu.ability = Math.min(98, stu.ability + 1);
+      if (m.persona && m.persona.agree >= 75) stu.satisfaction = Math.min(98, (stu.satisfaction || 70) + 2);
+      bumpRel(m.id, stu.id, 3, empById);
+      memAdd(stu, '得到 ' + m.name + ' 的指导，实操更稳了', '成长');
+      feedAdd(deptById(m.dept).name, m.name, _empMentorText(m, stu), '关系');
+    }
+  }
   const conflicts = EMP.filter(e => e.rels.some(x => x.type === '矛盾' && x.score < 40));
-  if (conflicts.length && r() < 0.4) { const e = conflicts[Math.floor(r() * conflicts.length)]; const rel = e.rels.find(x => x.type === '矛盾'); const o = EMP.find(x => x.id === rel.id); if (o) { e.mood = Math.max(10, e.mood - 8); o.mood = Math.max(10, o.mood - 8); e.stress = Math.min(98, e.stress + 6); bumpRel(e.id, o.id, -4); feedAdd(deptById(e.dept).name, e.name, '与同事 ' + o.name + ' 在' + (e.dept === o.dept ? '工作安排' : '跨部门协作') + '上产生分歧，沟通出现延误', '关系'); } }
+  if (conflicts.length && r() < 0.4) {
+    const e = conflicts[Math.floor(r() * conflicts.length)];
+    const rel = e.rels.find(x => x.type === '矛盾');
+    const o = rel && empById[rel.id];
+    if (o) {
+      e.mood = Math.max(10, e.mood - 8); o.mood = Math.max(10, o.mood - 8);
+      e.stress = Math.min(98, e.stress + 6);
+      bumpRel(e.id, o.id, -4, empById);
+      feedAdd(deptById(e.dept).name, e.name, _empConflictText(e, o), '关系');
+    }
+  }
+  if (conflicts.length && r() < 0.3) {
+    const c0 = conflicts[0];
+    const cr = c0.rels.find(x => x.type === '矛盾');
+    const o0 = cr && empById[cr.id];
+    const peace = EMP.find(x => x.dept === c0.dept && x.id !== c0.id && x.persona && x.persona.agree >= 76);
+    if (peace && o0) {
+      bumpRel(c0.id, o0.id, 6, empById);
+      c0.mood = Math.min(98, c0.mood + 4); o0.mood = Math.min(98, o0.mood + 4);
+      feedAdd(deptById(peace.dept).name, peace.name, '主动约了 ' + c0.name + ' 和 ' + o0.name + ' 一起喝茶聊开，两人之前的隔阂缓和了不少', '关系');
+    }
+  }
+  // 外向度高且关系较少的员工主动结识跨部门新朋友（上限 6 条关系）
+  if (r() < 0.25) {
+    const ext = EMP.filter(e => e.state === '工作中' && e.persona && e.persona.extra >= 80 && e.rels.length < 6);
+    if (ext.length) {
+      const a = ext[Math.floor(r() * ext.length)];
+      const cand = EMP.filter(x => x.dept !== a.dept && x.id !== a.id && !a.rels.some(rl => rl.id === x.id));
+      if (cand.length) {
+        const b = cand[Math.floor(r() * cand.length)];
+        a.rels.push({ id: b.id, type: '好友', score: 62 });
+        if (b.rels.length < 6) b.rels.push({ id: a.id, type: '好友', score: 62 });
+        feedAdd(deptById(a.dept).name, a.name, '在跨部门项目对接中与 ' + deptById(b.dept).name + ' 的 ' + b.name + ' 很投缘，成了熟络搭档', '关系');
+      }
+    }
+  }
+  // 4b) 日常职场人情味片段（朋友倾诉/请喝奶茶/相互打气，每天最多 1 条）
+  if (r() < 0.55) {
+    const friends = EMP.filter(x => x.state === '工作中' && x.rels.some(rl => rl.type === '好友'));
+    if (friends.length) {
+      const a = friends[Math.floor(r() * friends.length)];
+      const fRel = a.rels.find(rl => rl.type === '好友');
+      const b = fRel && EMP.find(y => y.id === fRel.id);
+      if (b) {
+        if (a.stress > 68) {
+          a.stress = Math.max(10, a.stress - 5); a.mood = Math.min(98, a.mood + 6);
+          feedAdd(deptById(a.dept).name, a.name, '下班和好友 ' + b.name + ' 约着吃了顿夜宵吐槽近况，心情松快了不少', '生活');
+        } else if (a.deposit > a.salary * 2 && _empTone(a) === 'warm') {
+          a.mood = Math.min(98, a.mood + 4); b.mood = Math.min(98, b.mood + 4);
+          feedAdd(deptById(a.dept).name, a.name, '顺手请同组同事和 ' + b.name + ' 喝了下午茶，办公区气氛热闹了起来', '生活');
+        } else {
+          bumpRel(a.id, b.id, 2);
+          feedAdd(deptById(a.dept).name, a.name, '和 ' + b.name + ' 聊起最近门店一线的新鲜事，顺手互相帮了个忙', '关系');
+        }
+      }
+    }
+  }
   /* 晋升考察改由 SIM.deptTick 的人力规则每天扫描（30 天去重），此处退役 */
   // 5) 业务感知：门店营收下滑 → 区域经理自主决策
   const trend = senseStoreDecline();
@@ -233,7 +366,7 @@ function renderEco(B) {
   };
   $('#relSel').addEventListener('change', () => showRel($('#relSel').value));
   showRel($('#relSel').value);
-  $('#trBtn').addEventListener('click', () => { const e = EMP.find(x => x.id === +$('#trSel').value); if (!e) return; e.trainDue = gDay + 3; e.trainCourse = '专项技能提升'; e.state = '培训中'; if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 3, min: 9 * 60, kind: 'training-done', payload: { empId: e.id }, label: '培训完成：' + e.name }); $('#trMsg').textContent = '✔ 已安排 ' + e.name + ' 参加培训，3 天后完成，能力 +2、满意度 +3。'; });
+  $('#trBtn').addEventListener('click', () => { const e = EMP.find(x => x.id === +$('#trSel').value); if (!e) return; e.trainDue = gDay + 3; e.trainCourse = '专项技能提升'; e.state = '培训中'; if (typeof SIM !== 'undefined' && SIM.schedule) SIM.schedule({ day: gDay + 3, min: 9 * 60, kind: 'training-done', payload: { empId: e.id }, label: '培训完成：' + e.name }); $('#trMsg').textContent = '✔ 已安排 ' + e.name + ' 参加培训，3 天后完成，能力 +' + (2 + ((e.persona && e.persona.open >= 78) ? 1 : 0)) + '、满意度 +' + (3 + ((e.persona && e.persona.open >= 78) ? 2 : 0)) + '。'; });
 }
 /* ================= 员工完整人物档案 ================= */
 function openProfile(id) {
@@ -245,8 +378,9 @@ function openProfile(id) {
   const meter = (label, v0, color) => { const v = Math.round(v0); return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--mut)"><span>' + label + '</span><b style="color:#fff">' + v + '</b></div><div class="bar2' + (color === 'blue' ? ' blue' : '') + '"><i style="width:' + v + '%;background:' + (color === 'red' ? '#FF9D5C' : color === 'green' ? '#53B7F5' : '#E8890C') + '"></i></div></div>'; };
   const B = $('#sheetBody');
   $('#sheetSub').textContent = '人才管理 · 员工档案 / ' + e.name;
+  const hasConflict = e.rels.some(r => r.type === '矛盾' && r.score < 55);
   B.innerHTML = '<button class="actBtn blue" id="bkRoster" style="margin-bottom:10px">← 返回员工档案</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap"><div><div style="font-size:18px;font-weight:900;color:#FFF3D6">' + e.name + ' <span style="font-size:12px;color:var(--gold2)">· ' + d.name + ' · ' + e.pos + ' · ' + e.level + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">性格：' + e.persona.tags.join('、') + ' · 职业声誉 ' + e.reputation + ' 分 · 当前状态：' + e.state + '</div></div><div style="margin-left:auto;text-align:right"><div style="font-size:12px;color:var(--mut);font-weight:700">能力 / 绩效</div><div style="font-size:22px;font-weight:900;color:#FFD98A">' + e.ability + ' <span style="font-size:13px;color:var(--mut)">/ ' + e.perf + '</span></div></div></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap"><div><div style="font-size:18px;font-weight:900;color:#FFF3D6">' + e.name + ' <span style="font-size:12px;color:var(--gold2)">· ' + d.name + ' · ' + e.pos + ' · ' + e.level + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">性格：' + e.persona.tags.join('、') + ' · 职业声誉 ' + e.reputation + ' 分 · 当前状态：' + e.state + '</div></div><div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn blue" id="pfChat">找 TA 聊聊</button><button class="actBtn" id="pfCare">批 1 天带薪调休</button>' + (hasConflict ? '<button class="actBtn" id="pfMediate">出面调解矛盾</button>' : '') + '<div style="text-align:right;margin-left:8px"><div style="font-size:11px;color:var(--mut);font-weight:700">能力 / 绩效</div><div style="font-size:20px;font-weight:900;color:#FFD98A">' + e.ability + ' <span style="font-size:13px;color:var(--mut)">/ ' + e.perf + '</span></div></div></div></div><div id="pfReply" style="font-size:12.5px;color:#FFE9AD;font-weight:700;margin-top:9px;line-height:1.6"></div></div>' +
     '<div class="grid2"><div>' +
     '<div class="miniCard glass"><h4>性格五维</h4>' + [['外向', e.persona.extra], ['严谨', e.persona.con], ['亲和', e.persona.agree], ['情绪稳定', e.persona.stable], ['开放', e.persona.open]].map(x => '<div style="display:flex;gap:10px;align-items:center;margin-top:7px;font-size:12px;font-weight:700;color:var(--mut)"><span style="width:64px">' + x[0] + '</span><span class="bar2" style="flex:1"><i style="width:' + x[1] + '%"></i></span><b style="width:28px;text-align:right;color:#EAF2FB">' + x[1] + '</b></div>').join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">性格影响决策：严谨度高的人更倾向查清原因再行动；外向高的人更主动沟通；情绪稳定低的人在高压下更容易出问题。</div></div>' +
     '<div class="miniCard glass"><h4>学历与工作经历</h4><div class="kvR"><span>学历</span><b>' + e.edu.lv + ' · ' + e.edu.school + ' · ' + e.edu.major + '</b></div>' + e.career.map(c => '<div class="kvR"><span>' + c.co + '</span><b>' + c.role + ' · ' + c.yrs + ' 年</b></div>').join('') + '<div class="kvR"><span>入职本公司</span><b>' + Math.max(1, Math.round((gDay - e.joinDay) / 30)) + ' 个月前</b></div></div>' +
@@ -259,4 +393,31 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>' + fmtDate(m.day) + '</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
     '</div></div>';
   $('#bkRoster').addEventListener('click', () => renderSection('hr', '员工档案'));
+  $('#pfChat').addEventListener('click', () => {
+    e.mood = Math.min(98, (e.mood || 70) + 3);
+    $('#pfReply').textContent = e.name + '：' + _empChatReply(e);
+  });
+  $('#pfCare').addEventListener('click', () => {
+    e.leaveDays = Math.max(e.leaveDays || 0, 1); e.state = '休假中';
+    e.stress = Math.max(5, (e.stress || 40) - 12);
+    e.energy = Math.min(100, (e.energy || 60) + 25);
+    e.satisfaction = Math.min(98, (e.satisfaction || 70) + 5);
+    memAdd(e, '老板亲自批了一天带薪调休，感觉被看见和重视', '关怀');
+    feedAdd(d.name, e.name, '收到创始人批的一天带薪调休，干劲回升了不少', '生活');
+    openProfile(e.id);
+    $('#pfReply').textContent = e.name + '：“谢谢老板体谅！休整一天回来我把手头重点事全拎起来。”';
+  });
+  const medBtn = $('#pfMediate');
+  if (medBtn) medBtn.addEventListener('click', () => {
+    const cr = e.rels.find(r => r.type === '矛盾' && r.score < 55);
+    if (cr) {
+      bumpRel(e.id, cr.id, 14);
+      const other = EMP.find(x => x.id === cr.id);
+      e.mood = Math.min(98, e.mood + 8);
+      if (other) other.mood = Math.min(98, other.mood + 8);
+      memAdd(e, '创始人出面调解了与 ' + (other ? other.name : '同事') + ' 的工作分歧', '关系');
+      openProfile(e.id);
+      $('#pfReply').textContent = e.name + '：“刚才把话摊开聊透了，其实都是为了把店做好，以后配合会顺畅很多。”';
+    }
+  });
 }

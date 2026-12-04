@@ -58,7 +58,7 @@ try {
     return { format: j.format, gameVersion: j.gameVersion, day: j.savedDay, cash: j.game.money.cash, stores: j.game.stores.list.length, emps: j.game.employees.list.length, loan: j.game.money.loan };
   });
   check('手动保存写入 localStorage twin_save_v1', !!saved, saved ? JSON.stringify(saved) : '无');
-  check('存档格式版本 format=1 且 gameVersion=v1.1', saved && saved.format === 1 && saved.gameVersion === 'v1.1');
+  check('存档格式版本 format=1 且 gameVersion=v1.2.1', saved && saved.format === 1 && saved.gameVersion === 'v1.2.1');
   check('存档内现金/天数与当前一致', saved && saved.cash === A.cash && saved.day === A.day);
   await page.reload({ waitUntil: 'load', timeout: 90000 });
   await page.evaluate(() => { if (typeof setSpeed === 'function') setSpeed(0); else if (typeof SIM !== 'undefined') SIM.speed = 0; }); // 刷新后立即停表，再等地图加载
@@ -80,7 +80,7 @@ try {
   await page.evaluate(() => { const b = [...document.querySelectorAll('#rail button')].find(x => (x.textContent || '').includes('系统设置')); if (b) b.click(); });
   await page.waitForTimeout(1500);
   const settingsText = await page.evaluate(() => document.querySelector('#sheetBody').innerText);
-  check('设置页显示 v1.1', settingsText.includes('v1.1'));
+  check('设置页显示 v1.2.1', settingsText.includes('v1.2.1'));
   check('设置页有保存进度入口', settingsText.includes('保存进度'));
   check('设置页文案无禁令命中', !BANNED.test(settingsText));
   await page.screenshot({ path: '../ui-framework/desktop-shots/87-twin-save.png', timeout: 60000 });

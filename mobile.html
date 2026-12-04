@@ -19,7 +19,8 @@
   /* cityreal chrome: shell provides its own */
   #crFull { z-index: 1 !important; }
   #crBar, #crLayers, .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-attrib { display: none !important; }
-  #crSheet { bottom: 238px !important; z-index: 5; }
+  #crSheet { left: auto !important; right: 320px !important; bottom: 228px !important; width: 372px !important; max-width: calc(100vw - 24px) !important; z-index: 640 !important; pointer-events: auto; }
+  @media (max-width: 960px) { #crSheet { left: 10px !important; right: 10px !important; width: auto !important; bottom: 104px !important; } }
   #twin { position: fixed; inset: 0; z-index: 600; display: grid; pointer-events: none;
     grid-template-rows: 58px 1fr 176px 38px; grid-template-columns: 94px 1fr 302px;
     grid-template-areas: "top top top" "rail center city" "bottom bottom bottom" "ticker ticker ticker"; }
@@ -97,7 +98,7 @@
   #heatCv { width: 100%; height: 104px; border-radius: 8px; border: 1px solid var(--line); margin-top: 8px; display: block; }
   .heatLg { display: flex; gap: 14px; font-size: 10.5px; color: var(--mut); font-weight: 700; margin-top: 6px; align-items: center; }
   .heatLg i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
-/* ===== 城市总览面板 · 动态样式（v1.1 城市数据版） ===== */
+/* ===== 城市总览面板 · 动态样式（v1.0 城市数据版） ===== */
   #cityPanel { overflow-y: auto; scrollbar-width: thin; }
   .cityHead .cpSrc { font-size: 10px; color: var(--mut); font-weight: 700; margin-top: 5px; }
   .cpSec { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -323,7 +324,7 @@
   .heatH { font-size: 10.5px; font-weight: 800; color: var(--mut); text-align: center; padding: 4px 0; }
   .heatC { height: 30px; display: grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 5px; cursor: pointer; }
 
-  /* ===== UI polish v1.1 — visual layer only: layered glass, gold hierarchy,
+  /* ===== UI polish v1.0 — visual layer only: layered glass, gold hierarchy,
      card variety, typography rhythm, hover/transition micro-interactions.
      No layout structure, no functionality, no palette change. ===== */
   /* shell chrome: deeper glass + gold seam */
@@ -404,6 +405,37 @@
   #districts button:hover { transform: translateY(-1px); }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid rgba(245,200,107,.7); outline-offset: 1px; }
   .toolbar select:focus, .toolbar input:focus, .formGrid select:focus, .formGrid input:focus, .toolRow input:focus, .toolRow select:focus { box-shadow: 0 0 0 3px rgba(240,154,31,.18); }
+  /* ===== UI polish v1.1 — refined optical glass, crisp borders, scrollbars & micro-depth ===== */
+  .glass { box-shadow: 0 10px 26px rgba(1,4,10,.5), inset 0 1px 0 rgba(255,255,255,.08); }
+  .tstat { position: relative; overflow: hidden; box-shadow: inset 0 1px 0 rgba(245,200,107,.16); }
+  .tstat.blue { border-color: rgba(125,195,255,.32); box-shadow: inset 0 1px 0 rgba(125,195,255,.14); }
+  .bcard { border-top: 1px solid rgba(245,200,107,.32); }
+  .bcard h3 { padding-bottom: 6px; border-bottom: 1px solid rgba(125,195,255,.14); margin-bottom: 2px; }
+  .kpis3 { margin-top: 8px; }
+  #cityPanel { border-top: 1px solid rgba(245,200,107,.32); scrollbar-color: rgba(125,195,255,.32) transparent; }
+  #cityPanel::-webkit-scrollbar { width: 5px; }
+  #cityPanel::-webkit-scrollbar-thumb { background: rgba(125,195,255,.28); border-radius: 4px; }
+  #cityPanel::-webkit-scrollbar-thumb:hover { background: rgba(245,200,107,.55); }
+  #cityPanel::-webkit-scrollbar-track { background: transparent; }
+  .ring .rv { text-shadow: 0 2px 8px rgba(0,0,0,.55); }
+  #rail button.on .ic { transform: scale(1.06); }
+  #rail button:last-child { border-top: 1px solid rgba(125,195,255,.14); margin-top: 4px; padding-top: 11px; border-radius: 0 0 8px 8px; }
+  #districts button { box-shadow: 0 4px 12px rgba(1,4,10,.35), inset 0 1px 0 rgba(255,255,255,.08); }
+  #mapTools { box-shadow: 0 8px 22px rgba(1,4,10,.5), inset 0 1px 0 rgba(255,255,255,.08); border-color: rgba(125,195,255,.32); }
+  #oppCard { border-top: 1px solid rgba(245,200,107,.45); }
+  #oppCard .ov { background: linear-gradient(195deg, rgba(8,17,32,.22), rgba(8,17,32,.92) 72%); }
+  #oppCard .ob { transition: transform .15s ease, box-shadow .15s ease; }
+  #oppCard .ob:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(217,122,6,.6); }
+  .pill { border: 1px solid rgba(123,201,143,.32); }
+  .pill.warn { border-color: rgba(229,72,77,.35); }
+  .pill.mid { border-color: rgba(245,200,107,.35); }
+  .alertChip { border-left-width: 3px; transition: filter .15s ease; }
+  .alertChip:hover { filter: brightness(1.12); }
+  .wbNav { border-right: 1px solid rgba(125,195,255,.14); padding-right: 10px; }
+  .wbNav button.on { box-shadow: inset 2px 0 0 var(--gold); }
+  table.pl tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+  table.pl th:first-child { border-top-left-radius: 6px; }
+  table.pl th:last-child { border-top-right-radius: 6px; }
   /* ===== mobile: landscape adaptation + portrait hint (desktop unchanged) ===== */
   .mFab { display: none; }
   #rotateHint { display: none; }
@@ -550,7 +582,7 @@
     <div class="tchip"><span class="ic" id="ckWxIc">🌆</span><span id="ckWx">晴 26°C</span></div>
     <div class="sp"></div>
     <div class="tstat clickable" id="stCashCard" title="点击查看损益总览"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
-    <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v">¥1,286 万</div><div class="l">总营收 <b>+14.6%</b></div></div></div>
+    <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v" id="stRevVal">¥1,286 万</div><div class="l" id="stRevSub">总营收 <b>+14.6%</b></div></div></div>
     <div class="tstat blue clickable" id="stStoreCard" title="点击进入门店管理"><div><div class="v" id="stStoreCount">68</div><div class="l" id="stStoreSub">门店数 · 本市 8 家</div></div></div>
     <button class="tbtn" id="btnPause" title="暂停/继续">⏸</button>
     <button class="tbtn" id="btnStep" title="快进一天">⏭</button>
