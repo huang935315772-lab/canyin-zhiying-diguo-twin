@@ -228,17 +228,33 @@ const GAME = (function () {
         amount = Math.round(+amount || 0);
         if (amount <= 0) return false;
         if (state.money.cash < amount) return false;
-        /* 储值存管冻结拦截（MEMBER 稿 §5.3）：现金不得被经营支出花到
-         * 储值存管冻结额以下；会员退卡退款（储值本身的出账）与带
-         * escrowExempt 的合规出账放行。member.js 未加载时 frozen = 0，
-         * 行为与现行一致。动用尝试被拦即视为挪用信号，记一条 feed。 */
-        var frozen = 0;
-        try { if (sel && typeof sel.storedEscrowFrozen === 'function') frozen = sel.storedEscrowFrozen() || 0; } catch (e) { frozen = 0; }
-        var exempt = (typeof why === 'string' && why.indexOf('会员退卡退款') >= 0) || !!(opts && opts.escrowExempt);
-        if (frozen > 0 && !exempt && state.money.cash - amount < frozen) {
-          try { if (typeof feedAdd === 'function') feedAdd('会员储值', '有一笔支出要用会员储值的存管钱，已拦下'); } catch (e) {}
-          try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('公共', '预付资金风险', 'member', { level: '提示', note: '经营支出试图动用储值存管冻结额，已拦截' }); } catch (e) {}
-          return false;
+        /* 储值存管备付约束（MEMBER 稿 §5.3/§5.5，v1.5.1 修复落点）：
+         * 冻结是会员储值池自身的备付约束，不是公司现金的支出闸门——
+         * 普通经营 spend 只受上面的现金充足性约束，任何情况下不得因
+         * 冻结额被判死（种子储值 ¥386 万的冻结额远大于开局现金，旧实现
+         * 把全游戏支出锁死，已废除）。
+         * 只有从储值池出账才受约束：调用方须显式传 opts.fromStoredPool
+         * === true（opts 也可作第二参传入）。池出账单笔不得超过
+         * 「储值余额 − 存管冻结额」（即可动用部分，余额的 70%）；超限
+         * 视为动用存管备付，记 credit「预付资金风险」信号 + feed 提示
+         * 并 return false。member.js 未加载（无 storedEscrowFrozen /
+         * storedLiability）时池余额按 0 处理，池出账直接 false。
+         * opts.escrowExempt 保留兼容：旧调用带它不再有任何拦截差异。 */
+        var rawOpts = (why && typeof why === 'object') ? why : (opts || {});
+        if (rawOpts.fromStoredPool === true) {
+          var poolBal = null, poolFrozen = 0;
+          try {
+            if (sel && typeof sel.storedEscrowFrozen === 'function' && typeof sel.storedLiability === 'function') {
+              poolBal = +sel.storedLiability() || 0;
+              poolFrozen = +sel.storedEscrowFrozen() || 0;
+            }
+          } catch (e) { poolBal = null; }
+          var poolUsable = (poolBal === null) ? 0 : Math.max(0, poolBal - poolFrozen);
+          if (amount > poolUsable) {
+            try { if (typeof feedAdd === 'function') feedAdd('会员储值', '有一笔会员储值的钱要动到存管备付，已拦下'); } catch (e) {}
+            try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('公共', '预付资金风险', 'member', { level: '提示', note: '储值池出账试图动用存管冻结额，已拦截' }); } catch (e) {}
+            return false;
+          }
         }
         var o = moneyOpts(why, opts);
         var entry = ledgerPostOrNull({ acct: o.acct, amountC: -amount * 100, bizRef: o.bizRef, memo: o.memo });

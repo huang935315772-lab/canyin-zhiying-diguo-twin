@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生指挥中心（v1.5）</title>
+<title>餐饮直营帝国 · 城市数字孪生指挥中心（v1.5.1）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -711,7 +711,7 @@
  * 注意：本文件只定义数据与规则，不含界面文案；架构术语只出现在注释里，不进界面。
  */
 /* 公司经营贷 op385：固定年利率 3.85%，与宏观利率脱钩；借多少到手多少，不扣手续费。
- * 台账在 GAME.state.money.loans（与存档系统共享的位置），GAME_LOAN 仍为债务总额。
+ * 台账在 GAME.state.money.loans（与并行存档工作流共享的位置），GAME_LOAN 仍为债务总额。
  * 新贷款只由 GAME.mut.money.borrowOp385 产生；旧 borrow 的语义不动。 */
 const OP385_RATE = 0.0385;
 /* ===== 游戏内日历（唯一锚点） =====
@@ -913,17 +913,33 @@ const GAME = (function () {
         amount = Math.round(+amount || 0);
         if (amount <= 0) return false;
         if (state.money.cash < amount) return false;
-        /* 储值存管冻结拦截（MEMBER 稿 §5.3）：现金不得被经营支出花到
-         * 储值存管冻结额以下；会员退卡退款（储值本身的出账）与带
-         * escrowExempt 的合规出账放行。member.js 未加载时 frozen = 0，
-         * 行为与现行一致。动用尝试被拦即视为挪用信号，记一条 feed。 */
-        var frozen = 0;
-        try { if (sel && typeof sel.storedEscrowFrozen === 'function') frozen = sel.storedEscrowFrozen() || 0; } catch (e) { frozen = 0; }
-        var exempt = (typeof why === 'string' && why.indexOf('会员退卡退款') >= 0) || !!(opts && opts.escrowExempt);
-        if (frozen > 0 && !exempt && state.money.cash - amount < frozen) {
-          try { if (typeof feedAdd === 'function') feedAdd('会员储值', '有一笔支出要用会员储值的存管钱，已拦下'); } catch (e) {}
-          try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('公共', '预付资金风险', 'member', { level: '提示', note: '经营支出试图动用储值存管冻结额，已拦截' }); } catch (e) {}
-          return false;
+        /* 储值存管备付约束（MEMBER 稿 §5.3/§5.5，v1.5.1 修复落点）：
+         * 冻结是会员储值池自身的备付约束，不是公司现金的支出闸门——
+         * 普通经营 spend 只受上面的现金充足性约束，任何情况下不得因
+         * 冻结额被判死（种子储值 ¥386 万的冻结额远大于开局现金，旧实现
+         * 把全游戏支出锁死，已废除）。
+         * 只有从储值池出账才受约束：调用方须显式传 opts.fromStoredPool
+         * === true（opts 也可作第二参传入）。池出账单笔不得超过
+         * 「储值余额 − 存管冻结额」（即可动用部分，余额的 70%）；超限
+         * 视为动用存管备付，记 credit「预付资金风险」信号 + feed 提示
+         * 并 return false。member.js 未加载（无 storedEscrowFrozen /
+         * storedLiability）时池余额按 0 处理，池出账直接 false。
+         * opts.escrowExempt 保留兼容：旧调用带它不再有任何拦截差异。 */
+        var rawOpts = (why && typeof why === 'object') ? why : (opts || {});
+        if (rawOpts.fromStoredPool === true) {
+          var poolBal = null, poolFrozen = 0;
+          try {
+            if (sel && typeof sel.storedEscrowFrozen === 'function' && typeof sel.storedLiability === 'function') {
+              poolBal = +sel.storedLiability() || 0;
+              poolFrozen = +sel.storedEscrowFrozen() || 0;
+            }
+          } catch (e) { poolBal = null; }
+          var poolUsable = (poolBal === null) ? 0 : Math.max(0, poolBal - poolFrozen);
+          if (amount > poolUsable) {
+            try { if (typeof feedAdd === 'function') feedAdd('会员储值', '有一笔会员储值的钱要动到存管备付，已拦下'); } catch (e) {}
+            try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('公共', '预付资金风险', 'member', { level: '提示', note: '储值池出账试图动用存管冻结额，已拦截' }); } catch (e) {}
+            return false;
+          }
         }
         var o = moneyOpts(why, opts);
         var entry = ledgerPostOrNull({ acct: o.acct, amountC: -amount * 100, bizRef: o.bizRef, memo: o.memo });
@@ -7579,7 +7595,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5.1</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -9502,7 +9518,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.1；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.5.1；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -9518,7 +9534,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v1.1',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v1.5.1',     // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -9590,7 +9606,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.5';
+var TWIN_GAME_VERSION = 'v1.5.1';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
@@ -10251,7 +10267,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.5');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.5.1');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -15000,8 +15016,9 @@ CUST_READY = true;
  *     24 个月滚动过期；负债台账 liabilityYuan 恒等（未用积分 ÷ 100）。
  *   · 储值三段账：充值（现金只进本金、负债 += 本金 + 赠额）/ 消费（按本金
  *     占比转收入、赠额核销单列）/ 退款（本金退、赠额废、5 日到账）；
- *     单卡限额 ¥5,000；存管冻结 30%（sel.storedEscrowFrozen 供 money 口
- *     拦截，补丁规格见 SPLICE）；§5.5 三条红线硬拦。
+ *     单卡限额 ¥5,000；存管备付 30%（sel.storedEscrowFrozen 只约束储值池
+ *     自身出账——退款走 spend 的 fromStoredPool 标记，不拦普通经营支出，
+ *     v1.5.1 修复）；§5.5 三条红线硬拦。
  *   · 会员让利日结：memberDayTick 订阅 GAME 'time' 按天幂等自跑，按渗透率
  *     45% 种子口径推导会员消费，汇总各级让利（收入抵减口径，只记台账，
  *     不动 SIM 已结算营收）；接管后 30 天宽限期只演化不惩罚（不触发降级
@@ -15253,7 +15270,7 @@ function membFreqGap() {
 }
 function membStoredLiability() { return membR2(memberState().stored.balance); }
 function membPointsLiability() { var st = memberState(); return membR2(st.points.liabilityYuan); }
-function membStoredEscrowFrozen() { /* 存管冻结：储值余额 × 30%，money 口拦截读此数（SPLICE） */
+function membStoredEscrowFrozen() { /* 存管冻结（备付）：储值余额 × 30%，只约束储值池出账（spend 带 fromStoredPool 标记时读此数），不拦普通经营支出 */
   return membR2(memberState().stored.balance * MEMB_PARAMS.storedEscrowRate);
 }
 function membStoredCoverage() { /* 覆盖倍数 = 现金 ÷ 储值余额 */
@@ -15590,7 +15607,7 @@ function membProcessRefunds(st, day) {
     if (r.dueDay <= day) {
       try {
         if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-          GAME.mut.money.spend(r.principal, '会员退卡退款');
+          GAME.mut.money.spend(r.principal, '会员退卡退款', { fromStoredPool: true });
         }
       } catch (e) {}
       n++;
@@ -15754,7 +15771,6 @@ function memberCenterHome(el, B, d) {
   var bal = st.stored.balance;
   var frozen = membStoredEscrowFrozen();
   var cash = membCash();
-  var freeCash = Math.max(0, membR2(cash - frozen));
   var cover = membStoredCoverage();
   var coverTxt = bal > 0 ? (Math.round(cover * 100) / 100) + ' 倍' : '—';
   var coverWarn = bal > 0 && cover < 1;
@@ -15779,8 +15795,8 @@ function memberCenterHome(el, B, d) {
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员储值</span>' + (coverWarn ? '<span class="pill warn">现金盖不住储值</span>' : '<span class="pill">还稳当</span>') + '</div>' +
     '<div style="font-size:12px;line-height:1.9">' +
     '会员卡里还没花的钱：<b>' + membMoney(bal) + '</b>' + (st.stored.historyEstimated && st.stored.seedEstimated > 0 ? '（其中 ' + membMoney(st.stored.seedEstimated) + ' 是早先攒下的，账记得早，只能算个估数）' : '') + '<br>' +
-    '这笔钱里有一部分是存管的，动不了：<b>' + membMoney(frozen) + '</b><br>' +
-    '手头能自由用的现金：' + membMoney(freeCash) + ' · 现金盖储值的倍数：' + coverTxt + '<br>' +
+    '这笔钱里有一部分要留作备付，专门留着给会员退卡和花卡用：<b>' + membMoney(frozen) + '</b><br>' +
+    '公司手头的现金：<b>' + membMoney(cash) + '</b> · 现金盖储值的倍数：' + coverTxt + '<br>' +
     '单张记名卡最多存 ¥5,000。会员退卡时，本金全退，送的部分作废，5 天内到账。' +
     (cover < MEMB_PARAMS.storedCoverMin ? '<br><span style="color:#E8A33D">现金盖不住八成储值，新充值先停了，等会员慢慢花掉或现金回上来再说。</span>' : '') +
     '</div></div>' +

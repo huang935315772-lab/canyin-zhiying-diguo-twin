@@ -10,8 +10,9 @@
  *     24 个月滚动过期；负债台账 liabilityYuan 恒等（未用积分 ÷ 100）。
  *   · 储值三段账：充值（现金只进本金、负债 += 本金 + 赠额）/ 消费（按本金
  *     占比转收入、赠额核销单列）/ 退款（本金退、赠额废、5 日到账）；
- *     单卡限额 ¥5,000；存管冻结 30%（sel.storedEscrowFrozen 供 money 口
- *     拦截，补丁规格见 SPLICE）；§5.5 三条红线硬拦。
+ *     单卡限额 ¥5,000；存管备付 30%（sel.storedEscrowFrozen 只约束储值池
+ *     自身出账——退款走 spend 的 fromStoredPool 标记，不拦普通经营支出，
+ *     v1.5.1 修复）；§5.5 三条红线硬拦。
  *   · 会员让利日结：memberDayTick 订阅 GAME 'time' 按天幂等自跑，按渗透率
  *     45% 种子口径推导会员消费，汇总各级让利（收入抵减口径，只记台账，
  *     不动 SIM 已结算营收）；接管后 30 天宽限期只演化不惩罚（不触发降级
@@ -263,7 +264,7 @@ function membFreqGap() {
 }
 function membStoredLiability() { return membR2(memberState().stored.balance); }
 function membPointsLiability() { var st = memberState(); return membR2(st.points.liabilityYuan); }
-function membStoredEscrowFrozen() { /* 存管冻结：储值余额 × 30%，money 口拦截读此数（SPLICE） */
+function membStoredEscrowFrozen() { /* 存管冻结（备付）：储值余额 × 30%，只约束储值池出账（spend 带 fromStoredPool 标记时读此数），不拦普通经营支出 */
   return membR2(memberState().stored.balance * MEMB_PARAMS.storedEscrowRate);
 }
 function membStoredCoverage() { /* 覆盖倍数 = 现金 ÷ 储值余额 */
@@ -600,7 +601,7 @@ function membProcessRefunds(st, day) {
     if (r.dueDay <= day) {
       try {
         if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-          GAME.mut.money.spend(r.principal, '会员退卡退款');
+          GAME.mut.money.spend(r.principal, '会员退卡退款', { fromStoredPool: true });
         }
       } catch (e) {}
       n++;
@@ -764,7 +765,6 @@ function memberCenterHome(el, B, d) {
   var bal = st.stored.balance;
   var frozen = membStoredEscrowFrozen();
   var cash = membCash();
-  var freeCash = Math.max(0, membR2(cash - frozen));
   var cover = membStoredCoverage();
   var coverTxt = bal > 0 ? (Math.round(cover * 100) / 100) + ' 倍' : '—';
   var coverWarn = bal > 0 && cover < 1;
@@ -789,8 +789,8 @@ function memberCenterHome(el, B, d) {
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员储值</span>' + (coverWarn ? '<span class="pill warn">现金盖不住储值</span>' : '<span class="pill">还稳当</span>') + '</div>' +
     '<div style="font-size:12px;line-height:1.9">' +
     '会员卡里还没花的钱：<b>' + membMoney(bal) + '</b>' + (st.stored.historyEstimated && st.stored.seedEstimated > 0 ? '（其中 ' + membMoney(st.stored.seedEstimated) + ' 是早先攒下的，账记得早，只能算个估数）' : '') + '<br>' +
-    '这笔钱里有一部分是存管的，动不了：<b>' + membMoney(frozen) + '</b><br>' +
-    '手头能自由用的现金：' + membMoney(freeCash) + ' · 现金盖储值的倍数：' + coverTxt + '<br>' +
+    '这笔钱里有一部分要留作备付，专门留着给会员退卡和花卡用：<b>' + membMoney(frozen) + '</b><br>' +
+    '公司手头的现金：<b>' + membMoney(cash) + '</b> · 现金盖储值的倍数：' + coverTxt + '<br>' +
     '单张记名卡最多存 ¥5,000。会员退卡时，本金全退，送的部分作废，5 天内到账。' +
     (cover < MEMB_PARAMS.storedCoverMin ? '<br><span style="color:#E8A33D">现金盖不住八成储值，新充值先停了，等会员慢慢花掉或现金回上来再说。</span>' : '') +
     '</div></div>' +
