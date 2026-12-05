@@ -103,6 +103,10 @@ const GAME = (function () {
     /* 危机域：sandbox/crisis/crisis.js 懒种子（active/omens/log/counters）；
      * 存档整体克隆时自动进档，恢复见 save.js ②k。 */
     crisis: null,
+    /* 沉浸感域：sandbox/immersion.js 懒种子（queue/current/doneLog/prestige/
+     * supplier/talkLog/...）；存档整体克隆时自动进 twin_save_v1，恢复见
+     * save.js ②k（immRestore），format 仍为 1。v1.6 */
+    immersion: null,
     /* 收购并购域：sandbox/acquire/acquire.js 懒种子（market/deals/bids/holdings/
      * inbound/watch）；存档整体克隆时自动进档，恢复见 save.js ②k。 */
     acquire: null,

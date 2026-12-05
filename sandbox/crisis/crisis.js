@@ -386,6 +386,8 @@ function crisisRaiseOmen(kind, opts) {
   crisisLog(st, day, '苗头：' + entry.name, omen.id);
   crisisFeed(entry.name + '，请在 ' + CRISIS_PARAMS.omenWindowDays + ' 天内处理。', '预警');
   crisisBumpEmit('omen', { id: omen.id, kind: kind, storeId: storeId });
+  // v1.6 沉浸感 #6：苗头出现时危机总监当面递急报（只入队，不改危机逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immCrisisAlert === 'function') immCrisisAlert(omen.id); } catch (e) {}
   return omen;
 }
 function crisisResolveOmen(omen, day, how) {
@@ -490,6 +492,8 @@ function crisisOpenCase(omenId) {
   crisisLog(st, day, '成案：' + (c.sub || c.kind) + ' 开始传开', c.id);
   crisisFeed('🚨 ' + ((crisisStoreById(c.storeId) || {}).name || '门店') + ' 的「' + (c.sub || c.kind) + '」开始传开了。', '预警');
   crisisBumpEmit('open', { id: c.id, kind: c.kind, storeId: c.storeId });
+  // v1.6 沉浸感 #6：成案时危机总监当面递急报（只入队，不改危机逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immCrisisAlert === 'function') immCrisisAlert(c.id); } catch (e) {}
   return c;
 }
 /* mut.crisis.escalate：升级（只许日推进在窗口到期时调；宿主直调同样受闸门约束） */

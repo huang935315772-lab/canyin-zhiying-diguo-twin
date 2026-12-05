@@ -286,6 +286,8 @@ function rivalPressureParts(store, day) {
         var gap = myPrice - (brand.priceIdx || 1);
         var pf = RIVAL_PROMO_CAP - RIVAL_PROMO_SLOPE * Math.max(0, gap - RIVAL_PROMO_PARITY);
         pf = _rivalClamp(pf, RIVAL_PROMO_BASE, RIVAL_PROMO_CAP);
+        // v1.6 沉浸感 #5：玩家选了「不跟降，做促销」且促销在烧钱时，客流系数回到 0.96
+        try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPromoActiveFor === 'function' && immPromoActiveFor(store.id, day)) pf = RIVAL_PROMO_CAP; } catch (e) {}
         parts.push({ brandId: rs.brandId, kind: 'promo', factor: pf, note: rs.name + '正在做「' + (rs.promoKind || '限时活动') + '」' });
       }
     }
@@ -442,6 +444,8 @@ function rivalOpenStore(brandId, opts) {
   brand.nextActDay = day + RIVAL_OPEN_GAP_DAYS;
   _rivalSpend(st, brand, cost, 'open-announce', brand.name + '要在' + zoneName + '开新店，离' + anchor.name + '约 ' + Math.round(distKm * 1000) + ' 米', day);
   rivalEvent(brand.name + '将在' + zoneName + '开新店，离' + anchor.name + '约 ' + Math.round(distKm * 1000) + ' 米，预计 ' + prep + ' 天后开业', '竞品动态 · ' + zoneName);
+  // v1.6 沉浸感 #5：对手开店时品牌总监当面递新闻（只入队，不改对手逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalFlash === 'function') immRivalFlash({ kind: 'open', brandId: brandId, brandName: brand.name, storeId: rs.id, storeName: rs.name, anchorStoreId: anchor.id, anchorStoreName: anchor.name, zone: zoneName }); } catch (e) {}
   return rs;
 }
 /* ② 促销 / 价格战（堂食侧，稿 §3.2）：opts {brandId, storeId, days, kind, channel} 可强制指定。
@@ -468,6 +472,14 @@ function rivalStartPromo(brandId, opts) {
   brand.nextActDay = day + days + RIVAL_PROMO_GAP_DAYS;
   rivalLog(st, brandId, 'promo-start', rs.name + '开始做「' + rs.promoKind + '」，一连 ' + days + ' 天', day);
   rivalEvent(rs.name + '推出「' + rs.promoKind + '」，附近门店这几天会分走一些客人', '竞品动态 · ' + (rs.zone || '广州'));
+  // v1.6 沉浸感 #5：对手降价/促销时品牌总监当面递新闻（只入队，不改对手逻辑；附离对手店最近的我方门店，供「跟降一档」落点）
+  try {
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalFlash === 'function') {
+      var _immAnchor = null, _immBest = 1e9;
+      try { _rivalPlayerStores().forEach(function (ps) { var dd = _rivalStoreDist(rs, ps); if (dd < _immBest) { _immBest = dd; _immAnchor = ps; } }); } catch (e2) {}
+      immRivalFlash({ kind: 'promo', brandId: brandId, brandName: brand.name, storeId: rs.id, storeName: rs.name, anchorStoreId: _immAnchor ? _immAnchor.id : null, anchorStoreName: _immAnchor ? _immAnchor.name : '' });
+    }
+  } catch (e) {}
   return rs;
 }
 function rivalEndPromo(storeId, day, early) {
@@ -556,7 +568,10 @@ function _rivalDayTickOne(st, day) {
   if (day >= st.unlock.promo) {
     /* 促销：味先生主力（稿 §3.2）；其他品牌只在自己新店开业首周跟一次开业促销 */
     var wei = rivalBrand('weixiansheng');
-    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < RIVAL_PROMO_CHANCE) rivalStartPromo('weixiansheng');
+    // v1.6 沉浸感 #14：回信缓和后该品牌促销概率 ×0.8（好感每天回落 1 点，不是永久的）
+    var _immPromoChance = RIVAL_PROMO_CHANCE;
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalPromoChanceFactor === 'function') _immPromoChance = RIVAL_PROMO_CHANCE * immRivalPromoChanceFactor('weixiansheng'); } catch (e) {}
+    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _immPromoChance) rivalStartPromo('weixiansheng');
     st.brands.forEach(function (b) {
       if (b.id === 'weixiansheng' || b.id === 'diandou') return; // 点都德外卖促销二期
       var fresh = st.stores.some(function (s2) { return s2.brandId === b.id && s2.state === '营业中' && day - (s2.openDay || day) <= 7 && !s2._openPromoDone; });

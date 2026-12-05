@@ -1044,7 +1044,8 @@ SIM._onDayBoundary = function (day) {
   // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
   // 1c) 发薪日自动生成单据并扣款（阶段1：废除 payday 只播报；须在 lifeTick 读单据前）
-  if ((day % 30) === 1) { try { SIM.disbursePayroll(); } catch (e) { SIM.log('错误', '发薪单据生成失败：' + (e && e.message)); } }
+  // v1.6 沉浸感 #13：发薪日仪式开启时只生成单据、不扣款，入队请董事长签字（immPayrollHold 返回 true 即已拦截）
+  if ((day % 30) === 1) { try { if (!(typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollHold === 'function' && immPayrollHold(day))) SIM.disbursePayroll(); } catch (e) { SIM.log('错误', '发薪单据生成失败：' + (e && e.message)); } }
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
@@ -1053,6 +1054,8 @@ SIM._onDayBoundary = function (day) {
   SIM.deptTick();
   // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
   if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
+  // v1.6 沉浸感 #15：周一 9:00 周例会、周四 9:00 加开（有重大事项时），只做入队
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immWeeklyMeetingDue === 'function' && immWeeklyMeetingDue(day)) SIM.schedule({ day, min: 9 * 60, kind: 'immersion-meeting', label: '周例会' }); } catch (e) {}
   if (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) {
     const hMap = {};
     for (let i = 0; i < stores.length; i++) hMap[stores[i].name] = stores[i].health || 80;
@@ -1091,11 +1094,18 @@ SIM._onDayBoundary = function (day) {
   }
   SIM.cashHistory.push({ day: day - 1, rev: totRev, profit: totProfit, cash: Math.round(SIM.data.cash()) });
   if (SIM.cashHistory.length > 120) SIM.cashHistory.shift();
+  // v1.6 沉浸感：日界总入口（晨报/请示/找老板/供应商/媒体扫描、过期结算、促销烧钱、声望重算）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDayBoundary === 'function') immDayBoundary(day); } catch (e) {}
   SIM.emit('daySettle', SIM.lastSettle);
 };
 SIM._onHourBoundary = function (hour) {
   SIM.empTick(hour);
   SIM.lastHour = hour;
+  // v1.6 沉浸感 #12/#13：每日 17:00 请款汇总（攒单制）+ 发薪单据未签提醒一次
+  if (hour === 17) {
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayRequest === 'function') immPayRequest(); } catch (e) {}
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollRemind === 'function') immPayrollRemind(); } catch (e) {}
+  }
   SIM.emit('hour', { day: SIM.day, hour });
 };
 SIM._storeHealth = function (name) { const s = SIM.data.stores().find(x => x.name === name); return s ? (s.health || 80) : 80; };
@@ -1176,8 +1186,14 @@ SIM.handlers = {
   payday(e) {
     /* 阶段1：发薪事件只走单据——与日界自动发薪、财务页提前核发是同一函数、同一单据，
      * 同月去重防重复扣款；现金不足时 disbursePayroll 内部生成欠薪记录与预警。 */
+    /* v1.6 沉浸感 #13：仪式开启时 9:00 只递单据请签字，不直接扣款（与日界守卫同一口径，二者去重） */
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollHold === 'function') { try { if (immPayrollHold(SIM.day)) { SIM.log('发薪', '发薪单据已递请董事长签字，暂不自动扣款'); return; } } catch (err) {} }
     const r = SIM.disbursePayroll();
     if (r && r.already) SIM.log('发薪', '发薪日：本月单据已核发，不重复扣款');
+  },
+  'immersion-meeting'(e) {
+    /* v1.6 沉浸感 #15：周例会事件只做入队（议程取自队列），不新开调度管线 */
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immWeeklyMeeting === 'function') immWeeklyMeeting(); } catch (err) {}
   },
   'training-done'(e) {
     const em = SIM.data.emps().find(x => x.id === e.payload.empId);
@@ -1201,6 +1217,8 @@ SIM.handlers = {
     const kws = KW[cat] || [cat];
     const row = inv.find(r => kws.some(k => (r[0] || '').indexOf(k) >= 0));
     if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常'; if (typeof dishStockAdd === 'function') { try { dishStockAdd(row[0], 300); } catch (e) {} } }
+    // v1.6 沉浸感 #10：到货记一笔供应商准时率（准时率 <85% 时供应商会找上门谈价）
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSupplierRecordDelivery === 'function') immSupplierRecordDelivery(cat, true); } catch (e) {}
     SIM.say('供应链中心', '采购经理', po[1] + ' 的 ' + cat + ' 已到货入库（' + po[0] + '），库存已更新', '经营');
   },
   milestone(e) {
@@ -1572,7 +1590,10 @@ SIM._opsRule = function () {
   const stores = SIM.data.stores();
   for (let i = 0; i < stores.length; i++) {
     const s = stores[i];
-    if ((s.health || 80) >= 75) continue;
+    // v1.6 沉浸感 #4：被老板训过的店 7 天内诊断派单线从健康 75 放宽到 80（盯得更紧）
+    let _immHealthLine = 75;
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immStoreScolded === 'function') { try { if (immStoreScolded(s.id, SIM.day)) _immHealthLine = 80; } catch (e) {} }
+    if ((s.health || 80) >= _immHealthLine) continue;
     if (!SIM._dirty('ops:' + s.id, s.health || 0, 7)) continue;
     if (!SIM._flag('ops:' + s.id, 7)) continue;
     const hasTask = (typeof XTASK !== 'undefined' && XTASK) ? XTASK.some(t => t.pr < 100 && (t.name || '').indexOf(s.name) >= 0) : false;
@@ -1604,6 +1625,8 @@ SIM._finRule = function () {
   const depts = SIM.data.depts();
   for (let i = 0; i < depts.length; i++) {
     const d = depts[i];
+    // v1.6 沉浸感 #2：玩家选了「先收一收」的部门，接下来一周不再新发费用申请
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immBudgetHoldActive === 'function') { try { if (immBudgetHoldActive(d.id, SIM.day)) continue; } catch (e) {} }
     const held = (typeof BUDGET_HELD !== 'undefined' && BUDGET_HELD) ? (BUDGET_HELD[d.id] || 0) : 0;
     const exec = (d.used || 0) + held / ((d.budget || 1) * 10000) * 100;
     if (exec <= 85) continue;

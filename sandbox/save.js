@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.5.2';
+var TWIN_GAME_VERSION = 'v1.6';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
@@ -503,6 +503,11 @@ function twinSaveRestorePayload(payload) {
   if (g && g.brands) {
     try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
   }
+  /* ②k-2 v1.6 沉浸感域：game 克隆整体恢复；旧档缺失时保持懒种子值，
+   * 读档调 immRestore()（进行中事项改回排队、过期结算一次），format 仍为 1。 */
+  if (g && g.immersion) {
+    try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -752,7 +757,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.5.2');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.6');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

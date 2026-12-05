@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生指挥中心（v1.5.2）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v1.6）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -529,6 +529,174 @@
   #dmCityMenu button:hover { background: rgba(243,194,107,.14); }
   @media (max-width: 960px) { #dmCityMenu { position: fixed; top: 52px; right: 10px; } }
   }
+/* ================= 沉浸感 15 项 · 界面样式 v1.6（sandbox/immersion-ui.css） =================
+ * 拼入位置（集成组）：把本文件全部内容拼入 twin.html <style> 末尾，
+ *   放在 #sheetToast 样式之后。不得改动现有样式，只追加。
+ * 配色：复用 twin.html 现有变量 --gold / --gold2 / --ink / --mut / --glass / --line，
+ *   不另起一套配色；深蓝底 + 鎏金边，与顶栏一致。
+ * 层级（v1.5.2 教训）：#toast z-index 700、#sheetToast z-index 900；
+ *   .imm-overlay z-index 1000、.imm-dialog z-index 1010，递事弹窗永远在最上。
+ *   弹窗打开期间 toast 不直接渲染（immToastGuard 缓冲，关闭后按序吐出）。
+ * 手机端：同一套 UI；横屏 844x390 下弹层居中、最大宽 560px、可滚动；
+ *   触控按钮最小 44px；竖屏只提示横屏查看，不做竖屏布局（竖屏提示由现有外壳负责）。
+ */
+.imm-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(2, 6, 14, .72);
+  display: flex; align-items: center; justify-content: center; padding: 18px; }
+.imm-dialog { position: relative; z-index: 1010; width: 560px; max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 40px); overflow-y: auto; background: var(--glass);
+  border: 1px solid rgba(245, 200, 107, .55); border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .6); padding: 18px 20px 16px; color: var(--ink); }
+.imm-dialog.imm-wide { width: 680px; }
+.imm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.imm-speaker { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.imm-speaker img { border-radius: 50%; object-fit: cover; border: 1.5px solid #C9A227; background: #fff; flex: none; }
+.imm-sp-name { font-size: 15px; font-weight: 900; color: #FFF3D6; }
+.imm-sp-role { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 2px; }
+.imm-disc { display: inline-grid; place-items: center; width: 64px; height: 64px; border-radius: 50%;
+  background: #122E4D; color: #C9A227; border: 1.5px solid #C9A227; font-size: 26px; font-weight: 900; flex: none; }
+.imm-kind { flex: none; font-size: 11px; font-weight: 900; color: var(--gold2);
+  border: 1px solid rgba(245, 200, 107, .5); border-radius: 20px; padding: 4px 10px; }
+.imm-title { font-size: 18px; font-weight: 900; color: #FFF3D6; margin: 14px 0 6px; }
+.imm-body-p { font-size: 13.5px; line-height: 1.75; color: #EAF2FB; font-weight: 700; margin: 6px 0; }
+.imm-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin: 12px 0 4px;
+  border-top: 1px solid var(--line); padding-top: 10px; }
+.imm-fact { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; }
+.imm-fk { color: var(--mut); }
+.imm-fv { color: #FFD98A; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.imm-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.imm-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  min-height: 44px; padding: 9px 14px; border-radius: 9px; cursor: pointer; font-family: inherit;
+  font-size: 13.5px; font-weight: 900; color: var(--gold2);
+  background: rgba(232, 137, 12, .15); border: 1px solid rgba(245, 200, 107, .45); }
+.imm-opt:hover { background: rgba(232, 137, 12, .3); }
+.imm-opt-gold { background: var(--gold); border-color: var(--gold); color: #fff; }
+.imm-opt-gold:hover { background: #E8890C; }
+.imm-opt:disabled { opacity: .45; cursor: not-allowed; }
+.imm-opt-hint { font-size: 11.5px; font-weight: 700; color: var(--mut); }
+.imm-opt-gold .imm-opt-hint { color: rgba(255, 255, 255, .85); }
+.imm-foot { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.imm-snooze { background: none; border: none; color: var(--mut); font-family: inherit;
+  font-size: 12.5px; font-weight: 800; cursor: pointer; padding: 10px 4px; min-height: 44px; }
+.imm-snooze:hover { color: var(--gold2); }
+.imm-foot-note { font-size: 11.5px; color: var(--mut); font-weight: 700; }
+.imm-expired { margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 800;
+  color: #FF9D9D; background: rgba(255, 80, 80, .12); border: 1px solid rgba(255, 120, 120, .4); }
+.imm-empty { font-size: 12.5px; color: var(--mut); font-weight: 700; padding: 12px 4px; line-height: 1.7; }
+
+/* 信纸式弹层（#11 投诉信、#14 来信） */
+.imm-letter { margin-top: 10px; padding: 16px 18px; border-radius: 8px;
+  background: linear-gradient(160deg, #FBF3DF, #F3E7C8); color: #3A2E14;
+  border: 1px solid #D9C08A; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
+.imm-letter-body p { font-size: 13.5px; line-height: 1.9; font-weight: 700; margin: 6px 0; }
+.imm-letter-want { margin-top: 10px; font-size: 13px; font-weight: 900; color: #8A6D1B; }
+.imm-letter-from { margin-top: 12px; text-align: right; font-size: 12.5px; font-weight: 800; color: #6B5A2E; }
+.imm-signoff { margin-top: 8px; text-align: right; font-size: 12.5px; font-weight: 800; color: #6B5A2E; }
+.imm-coupon { display: flex; align-items: center; gap: 8px; margin-top: 12px;
+  font-size: 12.5px; color: var(--mut); font-weight: 800; }
+.imm-coupon select { font-family: inherit; font-size: 13px; font-weight: 900; color: #FFD98A;
+  background: rgba(18, 40, 68, .8); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; min-height: 44px; }
+
+/* #1 晨报 */
+.imm-morning { margin-top: 8px; }
+.imm-msec { font-size: 12px; font-weight: 900; color: var(--gold2); margin: 12px 0 4px; }
+.imm-mrow { display: flex; align-items: baseline; gap: 10px; padding: 9px 4px;
+  border-bottom: 1px solid rgba(125, 195, 255, .16); font-size: 13px; font-weight: 700;
+  color: #EAF2FB; line-height: 1.6; cursor: pointer; }
+.imm-mrow:last-child { border-bottom: none; }
+.imm-mk { flex: none; color: var(--mut); font-size: 12px; }
+.imm-mnum { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-grid;
+  place-items: center; background: rgba(245, 200, 107, .2); color: var(--gold2); font-size: 11.5px; font-weight: 900; }
+.imm-mgo { margin-left: auto; flex: none; color: var(--gold2); font-size: 12px; font-weight: 900; }
+
+/* #3 签字仪式 */
+.imm-chain { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.imm-chain-lv { padding: 7px 2px; border-bottom: 1px solid rgba(125, 195, 255, .14);
+  font-size: 12.5px; color: #EAF2FB; font-weight: 700; line-height: 1.7; }
+.imm-chain-lv.current { background: rgba(245, 200, 107, .1); border-radius: 6px; padding-left: 8px; padding-right: 8px; }
+.imm-opinion { color: #7BC98F; margin-top: 2px; }
+.imm-lv-time { color: var(--mut); font-size: 11.5px; }
+.imm-reason { margin-top: 12px; }
+.imm-reason label { display: block; font-size: 12px; color: var(--mut); font-weight: 800; margin-bottom: 5px; }
+.imm-reason input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 13px;
+  font-weight: 700; color: #EAF2FB; background: rgba(8, 16, 30, .8); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; min-height: 44px; }
+.imm-reason-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 6px; line-height: 1.6; }
+.imm-seal { position: absolute; right: 26px; top: 118px; width: 74px; height: 74px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 15px; font-weight: 900; color: #D43D2A;
+  border: 3px solid #D43D2A; background: rgba(212, 61, 42, .08); transform: rotate(-12deg); pointer-events: none; }
+.imm-seal-drop { animation: immSealDrop .3s ease-out; }
+@keyframes immSealDrop { from { transform: scale(2.2) rotate(-12deg); opacity: 0; } to { transform: scale(1) rotate(-12deg); opacity: 1; } }
+.imm-fly { animation: immFly .4s ease-in forwards; }
+@keyframes immFly { to { transform: translateY(26px) scale(.94); opacity: 0; } }
+
+/* #4 进店视察轻版（单店详情顶部） */
+.imm-visit { margin-bottom: 12px; padding: 14px 16px; }
+.imm-visit-head { display: flex; gap: 12px; align-items: center; }
+.imm-visit-title { font-size: 14px; font-weight: 900; color: #FFF3D6; }
+.imm-visit-line { font-size: 13px; color: #FFE9AD; font-weight: 700; margin-top: 4px; line-height: 1.7; }
+.imm-visit-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px;
+  font-size: 12.5px; color: var(--mut); font-weight: 700; }
+.imm-visit-facts b { color: #FFD98A; font-variant-numeric: tabular-nums; }
+.imm-visit-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.imm-visit-btns .actBtn { min-height: 44px; padding: 10px 16px; }
+.imm-visit-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 8px; }
+
+/* #7 声望顶栏 */
+.imm-prestige { display: inline-flex; align-items: baseline; gap: 10px; font-weight: 800; white-space: nowrap; }
+.imm-prestige-title { font-size: 12.5px; color: #FFF3D6; }
+.imm-prestige-val { font-size: 12.5px; color: var(--gold2); font-variant-numeric: tabular-nums; }
+.imm-prestige-press { font-size: 11.5px; color: var(--mut); max-width: 320px;
+  overflow: hidden; text-overflow: ellipsis; }
+
+/* 待办队列清单 */
+.imm-queue { padding: 14px 16px; }
+.imm-queue h4 { margin: 0 0 8px; font-size: 14px; color: #FFF3D6; }
+.imm-qrow { display: flex; align-items: center; gap: 10px; padding: 9px 2px;
+  border-bottom: 1px solid rgba(125, 195, 255, .16); }
+.imm-qrow:last-child { border-bottom: none; }
+.imm-q-main { flex: 1; min-width: 0; }
+.imm-q-title { font-size: 13px; font-weight: 900; color: #EAF2FB; }
+.imm-q-sub { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 2px; }
+.imm-q-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 8px; }
+#immQueueHost { position: fixed; right: 16px; top: 64px; z-index: 1000; width: 380px; max-width: calc(100vw - 24px); }
+#immQueueHost .imm-queue { box-shadow: 0 18px 48px rgba(0, 0, 0, .6); }
+
+/* #12 请款清单 */
+.imm-pay-list { margin-top: 10px; }
+.imm-pay-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px;
+  border-bottom: 1px solid rgba(125, 195, 255, .16); }
+.imm-pay-row:last-child { border-bottom: none; }
+.imm-pay-main { flex: 1; min-width: 0; }
+.imm-pay-title { font-size: 13px; font-weight: 900; color: #EAF2FB; }
+.imm-pay-sub { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 2px; }
+.imm-pay-amt { font-size: 13.5px; font-weight: 900; color: #FFD98A; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.imm-pay-total { margin-top: 10px; font-size: 12.5px; color: var(--mut); font-weight: 800; }
+.imm-payroll-note { margin-top: 10px; font-size: 12.5px; color: var(--mut); font-weight: 700; line-height: 1.7; }
+
+/* #15 周例会 */
+.imm-meeting { margin-top: 8px; }
+.imm-agenda { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px;
+  background: rgba(18, 40, 68, .5); }
+.imm-agenda-head { display: flex; gap: 12px; align-items: center; }
+.imm-agenda-who { font-size: 13px; font-weight: 900; color: #FFF3D6; }
+.imm-agenda-line { font-size: 13px; color: #FFE9AD; font-weight: 700; margin-top: 3px; line-height: 1.7; }
+.imm-agenda-no { margin-left: auto; flex: none; font-size: 11px; color: var(--mut); font-weight: 800; }
+.imm-agenda-detail { margin-top: 10px; font-size: 12.5px; color: var(--mut); font-weight: 700; line-height: 1.7; }
+.imm-agenda-btns { display: flex; gap: 8px; margin-top: 10px; }
+.imm-agenda-btns .actBtn { min-height: 44px; padding: 10px 16px; }
+
+/* 横屏手机端：同一套 UI，弹层全屏化、触控 ≥44px、密集区横滑 */
+@media (max-width: 900px), (max-height: 500px) {
+  .imm-overlay { padding: 0; }
+  .imm-dialog, .imm-dialog.imm-wide { width: 100%; max-width: 100%; max-height: 100vh;
+    height: 100%; border-radius: 0; border-left: none; border-right: none; }
+  .imm-facts { grid-template-columns: 1fr; }
+  .imm-prestige-press { display: none; }
+  .imm-visit-facts { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .imm-visit-facts span { white-space: nowrap; }
+  #immQueueHost { right: 0; left: 0; top: 0; width: 100%; max-width: 100%; }
+}
 </style>
 </head>
 <body>
@@ -542,6 +710,8 @@
     <div class="tstat clickable" id="stCashCard" title="点击查看损益总览"><span class="ic">¥</span><div><div class="v" id="stCash">¥265,700</div><div class="l">可用现金 · 现金流 <b>+12.8%</b></div></div></div>
     <div class="tstat blue clickable" id="stRevCard" title="点击查看单店对比"><div><div class="v" id="stRevVal">¥1,286 万</div><div class="l" id="stRevSub">总营收 <b>+14.6%</b></div></div></div>
     <div class="tstat blue clickable" id="stStoreCard" title="点击进入门店管理"><div><div class="v" id="stStoreCount">68</div><div class="l" id="stStoreSub">门店数 · 本市 8 家</div></div></div>
+    <span id="immPrestige" style="display:inline-flex;align-items:center"></span>
+    <button class="tbtn" id="immBell" title="待办" onclick="immOpenQueue()">🔔</button>
     <button class="tbtn" id="btnPause" title="暂停/继续">⏸</button>
     <button class="tbtn" id="btnStep" title="快进一天">⏭</button>
     <button class="tbtn" id="btnSave" title="保存进度">💾</button>
@@ -787,6 +957,10 @@ const GAME = (function () {
     /* 资本市场域：sandbox/capital/capital.js 懒种子（双账户/持仓/订单/流水/股权）；
      * 存档整体克隆时自动进档，恢复见 save.js ②h。 */
     capital: null,
+    /* 沉浸感域：sandbox/immersion.js 懒种子（queue/current/doneLog/prestige/
+     * supplier/talkLog/...）；存档整体克隆时自动进 twin_save_v1，恢复见
+     * save.js ②k（immRestore），format 仍为 1。v1.6 */
+    immersion: null,
     /* 估值域：sandbox/finance/accounting.js 懒种子（finHistory/adjustments/paramSets/
      * reports/compTx/openingBS）；存档整体克隆 GAME.state 时自动进 twin_save_v1，
      * 恢复见 save.js ②i。 */
@@ -1323,7 +1497,7 @@ const IC = {
 function ic(name, size) { return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (IC[name] || IC.chart) + '</svg>'; }
 const DICON = { ceo: 'briefcase', ops: 'target', scm: 'truck', mkt: 'mega', fin: 'coin', hr: 'users', it: 'cpu', exp: 'building', qa: 'shield', law: 'scale', aud: 'search', str: 'chart', cs: 'headset', dlv: 'truck' };
 let toastT = null;
-function toastMsg(msg) { let el = $('#sheetToast'); if (!el) { el = document.createElement('div'); el.id = 'sheetToast'; document.body.appendChild(el); } el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
+function toastMsg(msg) { if (typeof immToastGuard === 'function' && immToastGuard(msg)) return; let el = $('#sheetToast'); if (!el) { el = document.createElement('div'); el.id = 'sheetToast'; document.body.appendChild(el); } el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 
 /* ---- left rail ---- */
 const NAV = [
@@ -1942,6 +2116,25 @@ function storeDetail(B, s) {
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
     '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
     '<h4 style="margin-top:13px">最新评价（可一键回复）</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
+  if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immStoreVisit === 'function' && typeof immStoreVisitUI === 'function') {
+    try {
+      var _iv = immStoreVisit(s.id);
+      if (_iv) {
+        var _ivHtml = immStoreVisitUI({ name: s.name, mgr: _iv.mgrName, health: _iv.health }, { line: _iv.line, orders: null, cookNote: _iv.cookLabel, cookMin: (typeof _iv.cookAvg === 'number' && _iv.cookAvg >= 0 ? Math.round(_iv.cookAvg) : null), praiseCooldown: !_iv.canPraise, mgrSatisfaction: _iv.mgrSatisfaction, mgrMood: _iv.mgrMood, mgrStress: _iv.mgrStress }, null);
+        var _ivd = document.createElement('div'); _ivd.innerHTML = _ivHtml; B.insertBefore(_ivd, B.firstChild);
+        immWireStoreVisit(_ivd, { onAction: function (act) {
+          var r = null;
+          try {
+            if (act === 'praise' && typeof immVisitPraise === 'function') r = immVisitPraise(s.id);
+            else if (act === 'scold' && typeof immVisitScold === 'function') r = immVisitScold(s.id);
+            else if (act === 'rectify' && typeof immVisitRectify === 'function') r = immVisitRectify(s.id);
+          } catch (e) {}
+          if (r && r.ok === false && typeof toastMsg === 'function') toastMsg(r.reason || '这次没办成');
+          storeDetail(B, s);
+        } });
+      }
+    } catch (e) {}
+  }
   if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY && typeof CRISIS.storeBarHTML === 'function') {
     try { var _cbHtml = CRISIS.storeBarHTML(s.id); if (_cbHtml) { var _cd = document.createElement('div'); _cd.innerHTML = _cbHtml; B.insertBefore(_cd, B.children[1] || null); } } catch (e) {}
   }
@@ -3405,6 +3598,3115 @@ function portraitImg(person, px) {
   var ch = (name || '?').charAt(0);
   return '<span style="display:inline-grid;place-items:center;width:' + px + 'px;height:' + px + 'px;border-radius:50%;background:#122E4D;color:#C9A227;border:1.5px solid #C9A227;font-size:' + Math.round(px * 0.45) + 'px;font-weight:900;vertical-align:middle">' + ch + '</span>';
 }
+/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */
+/* ================= 沉浸感 15 项 · 逻辑层（twin v1.6） =================
+ * 设计稿：sandbox/IMMERSION-DESIGN.md（§0–§6 为准）。
+ * 范围：只做沉浸感 15 项（晨报、员工请示、审批签字仪式、进店视察轻版、
+ * 对手出招新闻、危机急报、老板声望、员工找老板、配送异常、供应商谈价、
+ * 顾客投诉信、执行付款仪式、发薪日仪式、对手与媒体来信、周例会）。
+ * 15 项除常驻显示（声望）与玩家主动触发（视察、周例会入口）外，全部走
+ * 同一「当面递事」队列（immEnqueue 唯一入口）。
+ * 存档：format 恒为 1；新增域 GAME.state.immersion 随 buildSavePayload()
+ * 整体克隆进 twin_save_v1，旧档缺域时 immEnsure() 懒种子补齐，不造历史。
+ * 资金口径：所有扣钱只走 GAME.mut.money.spend；口碑只走 CUST.addImpulse；
+ * 发薪只走 SIM.disbursePayroll；经营贷只走 GAME.mut.money.borrowOp385；
+ * 审批只走 apprAct/execAppr；危机只走 crisisAct；配送只走
+ * delivAnomalyHandle/delivReassignOrder；投诉补券只走 custHandleComplaint。
+ * UI 渲染（弹框/晨报面板/签字页/视察页/周例会页）由界面组在 immersion-ui.js
+ * 实现；本文件只给逻辑 + 调用入口（IMMERSION API，见文件末尾清单）。
+ * 界面文案红线：本文件里所有进界面的字符串只写游戏世界里的事，不写
+ * 系统实现解说；头像只用 portraits.js 的 211 张（存档只落 pid）。
+ * 本文件不依赖 DOM，可在 node:vm 测试沙箱里直接加载；所有外部函数
+ * 调用前都做 typeof 守卫，未加载的模块只降级、不抛错。 */
+var IMMERSION_READY = false;
+
+/* ---------- 常量 ---------- */
+var IMM_PRIORITY = {
+  crisisUrgent: 100, payroll: 90, delivery: 80, talkLeave: 75, crisis: 70,
+  meeting: 65, rival: 60, supplier: 55, complaint: 50, pay: 48,
+  askCash: 45, ask: 40, letter: 30, morning: 10,
+};
+var IMM_PRESTIGE_WEIGHTS = { rep: 0.35, val: 0.30, stores: 0.20, cash: 0.15 };
+var IMM_PRESTIGE_TITLES = [
+  [90, '传奇董事长'], [80, '餐饮大亨'], [60, '城中名号'], [40, '稳健经营者'], [0, '新锐掌舵人'],
+];
+var IMM_SUPPLIER_CATS = ['肉类', '蔬菜', '水产', '粮油', '冻品', '调味'];
+var IMM_SUPPLIER_SEED = { '肉类': 100, '蔬菜': 100, '水产': 100, '粮油': 100, '冻品': 100, '调味': 100 };
+var IMM_SUPPLIER_NAMES = {
+  '肉类': '白云肉联', '蔬菜': '江南果菜', '水产': '南沙水产', '粮油': '穗粮油脂', '冻品': '粤冷冻品', '调味': '老广调味',
+};
+var IMM_PROMO_BURN_PER_DAY = 4500;   /* 促销烧钱中值 ¥/日（RIVAL_PROMO_BURN 中值） */
+var IMM_PROMO_BURN_DAYS = 10;        /* 促销时长（取中值） */
+var IMM_TALK_BONUS = 2000;           /* 邀功奖金 */
+var IMM_COUPON_DEFAULT = 20;         /* 投诉信补券默认 ¥20 */
+var IMM_REFUND_FALLBACK = 33;        /* 无订单引用时的退款额（客单价） */
+var IMM_DIRECTORS = {                /* 周例会总监 pid 表（DEPTS 总监，按设计稿 §3 #15） */
+  ops: 8, scm: 51, mkt: 78, fin: 98, hr: 111, exp: 129, qa: 140, dlv: 189,
+};
+/* 台词模板（IMM_LINES）：15 项全部台词集中于此，界面组校对文案红线的唯一位置。
+ * 只写游戏世界里的话；不写数字公式、不写系统怎么算的。 */
+var IMM_LINES = {
+  morning: {
+    greet: '早安，董事长。',
+    noSettle: '昨日还没有结算数字。',
+    noUrgent: '今日暂无急事。',
+    noRival: '对手今天没新动作。',
+    cashOk: '够用到月底。', cashTight: '勉强够用，要留神。', cashShort: '不够，先想办法。',
+  },
+  ask: {
+    badReview: '董事长，{store}这道菜这两天差评压不住了，食客都在说等太久，要不要先把它下架冷静几天？',
+    leaveRisk: '{name}最近心思不在活上了，我怕她真走，您看要不要我先去谈一次？',
+    lowStock: '{supplier}那批货明早到不了，后厨周五的菜单要缺一道主菜，是换备选还是先限量？',
+    cash: '账上现金只够撑一周，下周发薪和几笔待付款撞在一起，您看先缓哪一笔？',
+    budget: '{dept}这个月预算已经用了九成，剩下半个月的巡店和培训，您看是追加还是先收一收？',
+  },
+  talk: {
+    leave: '董事长，我最近一直在想，是不是该换个地方看看了。',
+    top: '这个月我带的组业绩全公司第一，您看能不能给我个说法？',
+    transfer: '干了五年了，我想换个岗位试试，一直待在一个地方有点熬不动了。',
+  },
+  crisis: {
+    omen: '刚收到风声，{store}那边有点苗头，趁还没闹大，先去看一眼稳妥些。',
+    case: '{store}的「{name}」开始传开了，还剩 {days} 天，再拖就不好收场了。',
+  },
+  rival: {
+    open: '{brand}杀入{zone}，离我们{store}不到一公里。',
+    promo: '{brand}全场打折，午市已经开始排队了。',
+    mimic: '{brand}上了跟我们招牌菜很像的新菜，定价还低两块。',
+  },
+  delivery: '老板，{order}这单骑手到店迟到了，顾客已经等了 {mins} 分钟，餐还在路上。',
+  supplier: {
+    up: '最近{cat}价涨得厉害，这批货我得提价，不然真供不起了。',
+    late: '上个月有两批货迟到了，您看这价能不能再让一让？',
+  },
+  complaint: {
+    slow: '老板亲启：等了 {mins} 分钟才上菜，想要一个说法和一张券。',
+    hygiene: '老板亲启：菜里吃出了不干净的东西，想要退款和整改。',
+    attitude: '老板亲启：店里那位服务员说话冲，想要一句道歉。',
+  },
+  letter: {
+    rival: '听说你们{store}最近生意不错，我们在{zone}的新店下个月开业，到时候见。',
+    press: '想约您聊聊行无疆这半年的打法，读者很关心你们怎么看待现在的竞争。',
+  },
+  pay: '老板，这笔 {amount} 可以付了。',
+  payroll: '本月发薪单据递上来了，请您过目签字。',
+  meeting: '周例会开始，议程上的几件事请董事长拍板。',
+  visit: {
+    good: '今天午市翻台不错，后厨配合也顺，客人都挺满意的。',
+    slow: '今天午市翻台不错，就是后厨两个人请假，出餐慢了些。',
+    bad: '今天店里差评多了两条，出餐也比平时慢，老板您看要不要重点盯一下。',
+  },
+  pressLine: {
+    lowRep: '食客议论：最近几家店的出品不太稳。',
+    newStore: '新店开业，街坊排队尝鲜。',
+    high: '本地餐饮头条：行无疆越做越大，同行都在看它下一步。',
+    mid: '本地餐饮头条：行无疆稳扎稳打，广州同行都在看它下一步。',
+    low: '本地餐饮头条：行无疆还在起步，街坊们都在观望。',
+  },
+};
+
+/* ---------- 小工具（全部内部，无副作用承诺外的写操作） ---------- */
+function _immClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _immHash(s) { s = String(s == null ? '' : s); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function _immRng(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function _immDay() { try { return (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.day : (typeof gDay !== 'undefined' ? gDay : 214); } catch (e) { return 214; } }
+function _immMin() { try { return (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.min : (typeof gMin !== 'undefined' ? gMin : 630); } catch (e) { return 630; } }
+function _immAbs() { return _immDay() * 1440 + _immMin(); }
+function _immWeekday(day) { try { if (typeof SIM !== 'undefined' && typeof SIM.weekdayOf === 'function') return SIM.weekdayOf(day); if (typeof gameWeekday === 'function') return gameWeekday(day); } catch (e) {} return 0; }
+function _immWeekNo(day) { return Math.floor((day - 1) / 7); }
+function _immSpend(amount, why) {
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') return GAME.mut.money.spend(amount, why); } catch (e) {}
+  return false;
+}
+function _immFeed(dept, actor, text, kind) {
+  try { if (typeof feedAdd === 'function') { feedAdd(dept, actor, text, kind || '经营'); return; } } catch (e) {}
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') SIM.say(dept, actor, text, kind || '经营'); } catch (e) {}
+}
+function _immLog(kind, text, ref) {
+  try { if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') EVLOG.record({ kind: 'immersion.' + kind, day: _immDay(), text: text || '', ref: ref || '' }); } catch (e) {}
+}
+function _immEmps() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && Array.isArray(GAME.state.employees.list)) return GAME.state.employees.list; } catch (e) {}
+  try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) return EMP; } catch (e) {}
+  return [];
+}
+function _immEmpById(id) { var l = _immEmps(); for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === id) return l[i]; return null; }
+function _immEmpByName(name) { var l = _immEmps(); for (var i = 0; i < l.length; i++) if (l[i] && l[i].name === name) return l[i]; return null; }
+function _immStores() {
+  try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || []; } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.state) return GAME.state.stores.list || []; } catch (e) {}
+  return [];
+}
+function _immStoreById(id) { var l = _immStores(); for (var i = 0; i < l.length; i++) if (l[i] && String(l[i].id) === String(id)) return l[i]; return null; }
+function _immDepts() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && Array.isArray(GAME.state.depts.list)) return GAME.state.depts.list; } catch (e) {}
+  try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {}
+  return [];
+}
+function _immDeptById(id) { var l = _immDepts(); for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === id) return l[i]; return null; }
+function _immDeptLeadName(d) {
+  if (!d || !d.lead) return '';
+  try { if (typeof leadName === 'function') return leadName(d); } catch (e) {}
+  var parts = String(d.lead).split('·').map(function (s) { return s.trim(); });
+  return parts.length > 1 ? parts[1] : parts[0];
+}
+function _immPidOf(person) {
+  try { if (typeof portraitPid === 'function') return portraitPid(person) || 0; } catch (e) {}
+  return 0;
+}
+function _immBandOf(emp) {
+  /* 薪档 [下限, 上限]（月薪，元）；DEPT_POS 未加载时回退 ¥7–9k */
+  try {
+    if (typeof DEPT_POS !== 'undefined' && DEPT_POS && emp) {
+      var pos = (DEPT_POS[emp.dept] || []).find(function (p) { return p[0] === emp.slot; }) || (DEPT_POS[emp.dept] || [])[0];
+      if (pos && pos[3]) {
+        var m = String(pos[3]).replace(/¥|k/g, '').split('–');
+        return [+(m[0] || 7) * 1000, +(m[1] || 9) * 1000];
+      }
+    }
+  } catch (e) {}
+  return [7000, 9000];
+}
+function _immCash() { try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.cash === 'function') return GAME.sel.cash(); } catch (e) {} try { if (typeof GAME_CASH === 'number') return GAME_CASH; } catch (e) {} return 0; }
+function _immPayrollTotal() {
+  try { if (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') return SIM.calcPayrollSummary().totalCost || 0; } catch (e) {}
+  var n = 0, l = _immEmps(); for (var i = 0; i < l.length; i++) n += (l[i].salary || 0);
+  return n;
+}
+function _immOp385Daily() { try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.op385DailyInterest === 'function') return GAME.sel.op385DailyInterest(); } catch (e) {} return 0; }
+function _immApprovedPendingSum() {
+  var n = 0;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+    if (Array.isArray(list)) for (var i = 0; i < list.length; i++) if (list[i] && list[i].status === '已批准' && !list[i].execDone) n += (list[i].amount || 0);
+  } catch (e) {}
+  return n;
+}
+function _immMemAdd(e, text, kind) { try { if (typeof memAdd === 'function') { memAdd(e, text, kind || '工作'); return; } } catch (e) {} if (e && Array.isArray(e.memory)) { e.memory.unshift({ day: _immDay(), text: text, kind: kind || '工作' }); if (e.memory.length > 8) e.memory.length = 8; } }
+function _immImpulse(storeId, seg, delta, lagDays, kind) {
+  try {
+    if (typeof CUST !== 'undefined' && CUST && typeof CUST.addImpulse === 'function') return CUST.addImpulse(storeId, seg, delta, lagDays, kind);
+    if (typeof custAddImpulse === 'function') return custAddImpulse(storeId, seg, delta, lagDays, kind);
+  } catch (e) {}
+  return 0;
+}
+function _immAddTask(task) {
+  try { if (typeof SIM !== 'undefined' && SIM.data && typeof SIM.data.addTask === 'function') return SIM.data.addTask(task); } catch (e) {}
+  try { if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { XTASK.unshift(task); return true; } } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && Array.isArray(GAME.state.cross.task)) { GAME.state.cross.task.unshift(task); return true; } } catch (e) {}
+  return false;
+}
+
+/* ---------- 状态：懒种子（旧档缺域补齐，不造历史） ---------- */
+function immState() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.immersion : null; } catch (e) { st = null; }
+  if (!st) {
+    st = {
+      queue: [], current: null, doneLog: [], lastMorningDay: -1,
+      prestige: { value: 60, title: '稳健经营者', pressLine: '', day: -1 },
+      supplier: {
+        index: {}, hist: {}, lock: {}, strain: {}, alt: {}, noTalkUntil: {},
+        onTime: { total: 100, on: 92 }, day: -1,
+      },
+      talkLog: {}, topPerfLog: {}, praiseOnlyLog: {}, praiseLog: {}, scoldLog: {},
+      rectifyLog: {}, budgetHold: {}, rivalRapport: {}, pressDeclined: 0,
+      pressCooldownUntil: 0, pressLastDay: -999, repHistory: [], complaintLetterDay: {},
+      payrollCeremony: true, payrollSignedDay: -1, payrollSlipPreview: null,
+      promoBurn: {}, promoActive: {}, meetingLog: { lastWeek: -1, lastDay: -1, queuedWeek: -1, extraWeek: -1 },
+      toastBuffer: [], seq: 0, delisted: {}, mgrs: {},
+    };
+    for (var c = 0; c < IMM_SUPPLIER_CATS.length; c++) { st.supplier.index[IMM_SUPPLIER_CATS[c]] = IMM_SUPPLIER_SEED[IMM_SUPPLIER_CATS[c]]; st.supplier.hist[IMM_SUPPLIER_CATS[c]] = []; }
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.state) GAME.state.immersion = st; } catch (e) {}
+  }
+  /* 旧档缺字段逐项补齐（只补形状，不补历史数字） */
+  if (!Array.isArray(st.queue)) st.queue = [];
+  if (!Array.isArray(st.doneLog)) st.doneLog = [];
+  if (typeof st.lastMorningDay !== 'number') st.lastMorningDay = -1;
+  if (!st.prestige) st.prestige = { value: 60, title: '稳健经营者', pressLine: '', day: -1 };
+  if (!st.supplier) st.supplier = { index: {}, hist: {}, lock: {}, strain: {}, alt: {}, noTalkUntil: {}, onTime: { total: 100, on: 92 }, day: -1 };
+  if (!st.supplier.index) st.supplier.index = {};
+  if (!st.supplier.hist) st.supplier.hist = {};
+  if (!st.supplier.lock) st.supplier.lock = {};
+  if (!st.supplier.strain) st.supplier.strain = {};
+  if (!st.supplier.alt) st.supplier.alt = {};
+  if (!st.supplier.noTalkUntil) st.supplier.noTalkUntil = {};
+  if (!st.supplier.onTime) st.supplier.onTime = { total: 100, on: 92 };
+  if (typeof st.supplier.day !== 'number') st.supplier.day = -1;
+  for (var k = 0; k < IMM_SUPPLIER_CATS.length; k++) {
+    if (typeof st.supplier.index[IMM_SUPPLIER_CATS[k]] !== 'number') st.supplier.index[IMM_SUPPLIER_CATS[k]] = IMM_SUPPLIER_SEED[IMM_SUPPLIER_CATS[k]];
+    if (!Array.isArray(st.supplier.hist[IMM_SUPPLIER_CATS[k]])) st.supplier.hist[IMM_SUPPLIER_CATS[k]] = [];
+  }
+  var maps = ['talkLog', 'topPerfLog', 'praiseOnlyLog', 'praiseLog', 'scoldLog', 'rectifyLog', 'budgetHold', 'rivalRapport', 'complaintLetterDay', 'promoBurn', 'promoActive', 'delisted', 'mgrs'];
+  for (var m = 0; m < maps.length; m++) if (!st[maps[m]] || typeof st[maps[m]] !== 'object') st[maps[m]] = {};
+  if (!st.meetingLog) st.meetingLog = { lastWeek: -1, lastDay: -1, queuedWeek: -1, extraWeek: -1 };
+  if (!Array.isArray(st.toastBuffer)) st.toastBuffer = [];
+  if (!Array.isArray(st.repHistory)) st.repHistory = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  if (typeof st.payrollCeremony !== 'boolean') st.payrollCeremony = true;
+  if (typeof st.payrollSignedDay !== 'number') st.payrollSignedDay = -1;
+  if (typeof st.pressDeclined !== 'number') st.pressDeclined = 0;
+  if (typeof st.pressCooldownUntil !== 'number') st.pressCooldownUntil = 0;
+  if (typeof st.pressLastDay !== 'number') st.pressLastDay = -999;
+  return st;
+}
+function immEnsure() { return immState(); }
+
+/* ---------- 队列核心 ---------- */
+function _immPriorityOf(item) {
+  if (item.kind === 'crisis') {
+    var left = (typeof item.dueDay === 'number') ? item.dueDay - _immDay() : 99;
+    return left <= 1 ? IMM_PRIORITY.crisisUrgent : IMM_PRIORITY.crisis;
+  }
+  if (item.kind === 'talk' && item.payload && item.payload.sub === 'leave') return IMM_PRIORITY.talkLeave;
+  if (item.kind === 'ask' && item.payload && item.payload.sub === 'cash') return IMM_PRIORITY.askCash;
+  return IMM_PRIORITY[item.kind] || 40;
+}
+function _immValidate(item) {
+  /* 校验 payload 引用的源对象仍存在（危机已结案、投诉已处理、订单已签收则丢弃） */
+  try {
+    var p = item.payload || {};
+    if (item.kind === 'crisis') {
+      if (typeof crisisState === 'function') {
+        var cs = crisisState();
+        var ok = false;
+        if (p.caseId && Array.isArray(cs.active)) ok = cs.active.some(function (x) { return x.id === p.caseId && x.state === '进行中'; });
+        if (!ok && p.omenId && Array.isArray(cs.omens)) ok = cs.omens.some(function (x) { return x.id === p.omenId && !x.resolved; });
+        return ok;
+      }
+      return true;
+    }
+    if (item.kind === 'complaint') {
+      if (typeof custState === 'function') {
+        var c = custState().complaints.filter(function (x) { return x.id === p.complaintId; })[0];
+        return !!c && !c.handled;
+      }
+      return true;
+    }
+    if (item.kind === 'delivery') {
+      if (typeof delivState === 'function') {
+        var o = delivState().orders.filter(function (x) { return x.id === p.orderId; })[0];
+        return !!o && !!o.anomaly && ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0;
+      }
+      return true;
+    }
+    if (item.kind === 'pay') {
+      if (Array.isArray(p.apprIds)) {
+        var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+        if (Array.isArray(list)) return p.apprIds.some(function (id) { var a = list.filter(function (x) { return x.id === id; })[0]; return a && a.status === '已批准' && !a.execDone; });
+      }
+      return true;
+    }
+    if (item.kind === 'rival') {
+      if (typeof rivalState === 'function') {
+        var rs = rivalState();
+        if (p.rivalStoreId && Array.isArray(rs.stores)) return rs.stores.some(function (x) { return x.id === p.rivalStoreId; });
+      }
+      return true;
+    }
+    if (item.kind === 'talk' || (item.kind === 'ask' && item.payload && item.payload.sub === 'leave')) {
+      if (p.empId) return !!_immEmpById(p.empId);
+      return true;
+    }
+  } catch (e) { return true; }
+  return true;
+}
+function immEnqueue(item) {
+  if (!item || typeof item !== 'object' || !item.kind) return null;
+  var st = immState();
+  var day = _immDay();
+  item.payload = item.payload || {};
+  item.sourceKey = item.sourceKey || (item.kind + '|' + day + '|' + (st.seq + 1));
+  /* ① 同源去重：同 sourceKey 未处理事项已存在则不重复入队，只更新 payload */
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.sourceKey === item.sourceKey && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) {
+      q.payload = item.payload;
+      if (item.body) q.body = item.body;
+      return q;
+    }
+  }
+  /* ② 校验源对象仍存在 */
+  if (!_immValidate(item)) return null;
+  st.seq++;
+  var it = {
+    id: 'IMM-' + day + '-' + st.seq, kind: item.kind,
+    title: item.title || '', speaker: item.speaker || { name: '', pid: 0, role: '', from: '' },
+    body: item.body || '', options: item.options || [], payload: item.payload,
+    priority: _immPriorityOf(item), createdDay: day, dueDay: (typeof item.dueDay === 'number') ? item.dueDay : null,
+    snoozedUntil: 0, status: 'queued', sourceKey: item.sourceKey,
+    canSnooze: (typeof item.canSnooze === 'boolean') ? item.canSnooze : ['crisis', 'payroll'].indexOf(item.kind) < 0,
+  };
+  st.queue.push(it);
+  _immLog('enqueue', it.kind + ' 入队：' + it.title, it.id);
+  return it;
+}
+function _immRequeueSnoozed(st) {
+  var now = _immAbs();
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.status === 'snoozed' && q.snoozedUntil <= now) { q.status = 'queued'; q.snoozedUntil = 0; }
+  }
+}
+/* #9：源对象已不在的事项直接结案丢弃（不返回 ok:false 晾住玩家）。
+ * 配送单已签收/清理记 expired，其余（危机已结案、投诉已处理等）记 resolved。 */
+function _immDiscardStale(item) {
+  var st = immState();
+  var result = item.kind === 'delivery' ? 'expired' : 'resolved';
+  item.status = 'done';
+  if (st.current === item.id) st.current = null;
+  st.doneLog.unshift({ id: item.id, kind: item.kind, title: item.title, day: _immDay(), result: result, sourceKey: item.sourceKey });
+  if (st.doneLog.length > 100) st.doneLog.length = 100;
+  _immLog('stale', item.kind + ' 源对象已不在，自动结案：' + item.title + '（' + result + '）', item.id);
+}
+function immShowNext() {
+  var st = immState();
+  immExpireSweep(_immDay()); /* 每次出队前先跑一遍过期结算，当天即自愈 */
+  _immRequeueSnoozed(st);
+  for (;;) {
+    var cur = null;
+    for (var i = 0; i < st.queue.length; i++) if (st.queue[i].status === 'showing') cur = st.queue[i];
+    if (cur) {
+      if (_immValidate(cur)) return cur;
+      _immDiscardStale(cur);
+      continue;
+    }
+    var best = null;
+    for (var j = 0; j < st.queue.length; j++) {
+      var q = st.queue[j];
+      if (q.status !== 'queued') continue;
+      if (!best || q.priority > best.priority || (q.priority === best.priority && (q.createdDay < best.createdDay || (q.createdDay === best.createdDay && q.id < best.id)))) best = q;
+    }
+    if (!best) return null;
+    if (!_immValidate(best)) { _immDiscardStale(best); continue; }
+    best.status = 'showing';
+    st.current = best.id;
+    return best;
+  }
+}
+function immDequeue() { return immShowNext(); }
+function immGetCurrent() {
+  var st = immState();
+  if (!st.current) return null;
+  for (var i = 0; i < st.queue.length; i++) if (st.queue[i].id === st.current && st.queue[i].status === 'showing') return st.queue[i];
+  return null;
+}
+function immQueueList() {
+  var st = immState();
+  _immRequeueSnoozed(st);
+  var out = st.queue.filter(function (q) { return ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0; });
+  out.sort(function (a, b) { return (b.priority - a.priority) || (a.createdDay - b.createdDay) || (a.id < b.id ? -1 : 1); });
+  return out;
+}
+function immCloseCurrent(result) {
+  var st = immState();
+  var cur = immGetCurrent();
+  if (!cur) return immShowNext();
+  cur.status = 'done';
+  st.doneLog.unshift({ id: cur.id, kind: cur.kind, title: cur.title, day: _immDay(), result: result || 'done', sourceKey: cur.sourceKey });
+  if (st.doneLog.length > 100) st.doneLog.length = 100;
+  st.current = null;
+  _immLog('close', cur.kind + ' 已处理：' + cur.title + '（' + (result || 'done') + '）', cur.id);
+  return immShowNext();
+}
+function immSnooze(id) {
+  var st = immState();
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.id !== id) continue;
+    if (!q.canSnooze) return { ok: false, reason: '这件事不能稍后，得现在定' };
+    if (q.status !== 'showing' && q.status !== 'queued') return { ok: false, reason: '这件事已经处理过了' };
+    q.status = 'snoozed';
+    q.snoozedUntil = _immAbs() + 240; /* 当天游戏内 4 小时后或下次日界重新排队 */
+    if (st.current === id) st.current = null;
+    if (q.kind === 'morning') st.lastMorningDay = _immDay(); /* 晨报稍后后当天不再弹 */
+    _immLog('snooze', q.kind + ' 稍后再说：' + q.title, q.id);
+    return { ok: true };
+  }
+  return { ok: false, reason: '找不到这件事' };
+}
+function immExpireSweep(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var expired = [];
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (['queued', 'snoozed', 'showing'].indexOf(q.status) < 0) continue;
+    var due = (typeof q.dueDay === 'number') ? q.dueDay : q.createdDay + 7;
+    if (q.kind === 'morning') due = q.createdDay; /* 晨报只当天有效 */
+    if (day <= due) continue;
+    q.status = 'expired';
+    if (st.current === q.id) st.current = null;
+    /* 按各条写明的过期后果结算（危机/投诉按原系统自然升级，此处只记账；员工找老板按 §3 #8 扣满意度） */
+    var note = '过期未处理';
+    if (q.kind === 'talk' && q.payload) {
+      var e = q.payload.empId ? _immEmpById(q.payload.empId) : null;
+      if (e) {
+        var pen = q.payload.sub === 'leave' ? -5 : -3;
+        e.satisfaction = _immClamp((e.satisfaction || 70) + pen, 15, 98);
+        note = '三天没回应，' + e.name + '的满意度降了 ' + (-pen) + ' 分';
+        _immFeed('人力资源中心', e.name, '等了三天没等到老板一句话，心里凉了半截', '人事');
+      }
+    }
+    if (q.kind === 'payroll') {
+      /* 次日仍未发：撤下待发单据，走 disbursePayroll 现有欠薪逻辑 */
+      _immPayrollDropPreview();
+      try { if (typeof SIM !== 'undefined' && typeof SIM.disbursePayroll === 'function') SIM.disbursePayroll(); } catch (err) {}
+      note = '发薪单据过期未签，已按欠薪流程走';
+    }
+    st.doneLog.unshift({ id: q.id, kind: q.kind, title: q.title, day: day, result: 'expired', sourceKey: q.sourceKey });
+    if (st.doneLog.length > 100) st.doneLog.length = 100;
+    _immFeed('CEO 办公室', '林静姝', '「' + q.title + '」过期了：' + note, '经营');
+    _immLog('expire', q.kind + ' 过期：' + q.title + '（' + note + '）', q.id);
+    expired.push(q.id);
+  }
+  return expired;
+}
+function immRestore() {
+  var st = immState();
+  var fixed = 0;
+  for (var i = 0; i < st.queue.length; i++) if (st.queue[i].status === 'showing') { st.queue[i].status = 'queued'; fixed++; }
+  st.current = null;
+  var expired = immExpireSweep(_immDay());
+  immPrestige(true);
+  _immLog('restore', '读档恢复：' + fixed + ' 件进行中事项改回排队，' + expired.length + ' 件过期结算', '');
+  return { fixed: fixed, expired: expired.length };
+}
+
+/* ---------- toast 缓冲（§1.2：弹窗期间 toast 不盖弹窗） ---------- */
+function immToastGuard() { return !!immGetCurrent(); }
+function immToastBuffer(text) {
+  var st = immState();
+  st.toastBuffer.push(String(text || ''));
+  if (st.toastBuffer.length > 5) {
+    var dropped = st.toastBuffer.length - 5;
+    st.toastBuffer.splice(0, dropped);
+    st.toastBuffer.push('另有 ' + dropped + ' 条消息');
+  }
+  return st.toastBuffer.length;
+}
+function immFlushToastBuffer() {
+  var st = immState();
+  var out = st.toastBuffer.slice();
+  st.toastBuffer = [];
+  for (var i = 0; i < out.length; i++) {
+    try { if (typeof toastMsg === 'function') toastMsg(out[i]); } catch (e) {}
+  }
+  return out.length;
+}
+
+/* ---------- #7 / §2 老板声望与头衔 ---------- */
+function immPrestige(force) {
+  var st = immState();
+  var day = _immDay();
+  if (!force && st.prestige && st.prestige.day === day) return st.prestige;
+  /* 品牌口碑：8 家详细店加权口碑均值（无数据取 60） */
+  var rep = 60, n = 0, sum = 0;
+  try {
+    var stores = _immStores();
+    for (var i = 0; i < stores.length; i++) {
+      if (typeof custWeightedRep === 'function') { sum += custWeightedRep(stores[i]); n++; }
+    }
+    if (n > 0) rep = _immClamp(Math.round(sum / n), 0, 100);
+  } catch (e) {}
+  /* 估值档：只读 valLatestSummary 中值 midC（分）；无报告 40，不自造 */
+  var valTier = 40;
+  try {
+    if (typeof valLatestSummary === 'function') {
+      var s = valLatestSummary();
+      if (s && typeof s.midC === 'number') {
+        if (s.midC < 5000000000) valTier = 30;
+        else if (s.midC < 200000000000) valTier = 55;
+        else if (s.midC < 1000000000000) valTier = 75;
+        else valTier = 90;
+      }
+    }
+  } catch (e) {}
+  /* 门店档 */
+  var storeCount = 0;
+  try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.storeCount === 'function') storeCount = GAME.sel.storeCount(); } catch (e) {}
+  var storeTier = storeCount < 20 ? 30 : storeCount < 70 ? 55 : storeCount < 150 ? 75 : 90;
+  /* 现金健康档：现金对比下月刚性支出（发薪 + 经营贷日息×30） */
+  var rigid = _immPayrollTotal() + _immOp385Daily() * 30;
+  var cash = _immCash();
+  var cashTier = rigid <= 0 ? 90 : cash < rigid ? 20 : cash < rigid * 3 ? 60 : 90;
+  var value = _immClamp(Math.round(
+    IMM_PRESTIGE_WEIGHTS.rep * rep + IMM_PRESTIGE_WEIGHTS.val * valTier +
+    IMM_PRESTIGE_WEIGHTS.stores * storeTier + IMM_PRESTIGE_WEIGHTS.cash * cashTier), 0, 100);
+  var title = '新锐掌舵人';
+  for (var t = 0; t < IMM_PRESTIGE_TITLES.length; t++) if (value >= IMM_PRESTIGE_TITLES[t][0]) { title = IMM_PRESTIGE_TITLES[t][1]; break; }
+  /* 媒体评价一句：口碑 <45 优先差评向；7 天内有新店开业优先开业句；否则按声望档 */
+  var pressLine = '';
+  var newStore = false;
+  try {
+    var sl = _immStores();
+    for (var j = 0; j < sl.length; j++) { var od = sl[j].openDay || sl[j]._openDay || sl[j].openedDay; if (typeof od === 'number' && day - od >= 0 && day - od <= 7) { newStore = true; break; } }
+  } catch (e) {}
+  if (rep < 45) pressLine = IMM_LINES.pressLine.lowRep;
+  else if (newStore) pressLine = IMM_LINES.pressLine.newStore;
+  else if (value >= 80) pressLine = IMM_LINES.pressLine.high;
+  else if (value >= 60) pressLine = IMM_LINES.pressLine.mid;
+  else pressLine = IMM_LINES.pressLine.low;
+  st.prestige = { value: value, title: title, pressLine: pressLine, day: day, rep: rep, valTier: valTier, storeTier: storeTier, cashTier: cashTier };
+  return st.prestige;
+}
+
+/* ---------- #1 秘书晨报 ---------- */
+function immMorningBrief(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  if (st.lastMorningDay === day) return null;
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.kind === 'morning' && q.createdDay === day && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) return q;
+  }
+  var lines = { greet: IMM_LINES.morning.greet };
+  /* ① 昨日营收 */
+  try {
+    if (typeof SIM !== 'undefined' && SIM.lastSettle) {
+      var ls = SIM.lastSettle;
+      lines.settle = { rev: ls.rev || 0, profit: ls.profit || 0, topStore: ls.topStore || '', warnCount: ls.warnCount || 0 };
+    } else lines.settle = null;
+  } catch (e) { lines.settle = null; }
+  /* ② 今日最急 3 件（取自队列最高优先级） */
+  var urg = immQueueList().filter(function (x) { return x.kind !== 'morning'; }).slice(0, 3).map(function (x) { return x.title; });
+  lines.urgent = urg;
+  /* ③ 天气与竞品 */
+  var wf = 1.0;
+  try { if (typeof SIM !== 'undefined' && typeof SIM.weatherFactor === 'function') wf = SIM.weatherFactor(day); } catch (e) {}
+  lines.weather = wf >= 1 ? '晴' : wf >= 0.92 ? '多云' : wf >= 0.85 ? '有雨' : '大雨';
+  lines.weatherFactor = wf;
+  lines.rivalText = IMM_LINES.morning.noRival;
+  try {
+    if (typeof rivalActiveActions === 'function') {
+      var acts = rivalActiveActions();
+      if (acts && acts.length) lines.rivalText = acts[0].text || (acts[0].brandName + '有新动作');
+    }
+  } catch (e) {}
+  /* ④ 待审批 */
+  var apprCount = 0, apprMax = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.pendingApprCount === 'function') apprCount = GAME.sel.pendingApprCount();
+    var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+    if (Array.isArray(list)) list.forEach(function (a) { if (a && a.status === '待审批' && (!apprMax || (a.amount || 0) > (apprMax.amount || 0))) apprMax = { title: a.title, amount: a.amount || 0, id: a.id }; });
+  } catch (e) {}
+  lines.apprCount = apprCount; lines.apprMax = apprMax;
+  /* ⑤ 现金够不够（对比本月剩余刚性支出） */
+  var dayInMonth = ((day - 1) % 30) + 1;
+  var restDays = Math.max(1, 30 - dayInMonth + 1);
+  var rigidLeft = _immPayrollTotal() * (restDays / 30) + _immOp385Daily() * restDays;
+  var cash = _immCash();
+  lines.cash = cash; lines.rigidLeft = Math.round(rigidLeft);
+  lines.cashVerdict = cash >= rigidLeft ? IMM_LINES.morning.cashOk : cash >= rigidLeft * 0.6 ? IMM_LINES.morning.cashTight : IMM_LINES.morning.cashShort;
+  var pr = immPrestige(true);
+  lines.prestige = { value: pr.value, title: pr.title, pressLine: pr.pressLine };
+  return immEnqueue({
+    kind: 'morning', title: '早安，董事长', sourceKey: 'morning-' + day,
+    speaker: { name: '林静姝', pid: 1, role: '董事会秘书', from: 'CEO 办公室' },
+    body: IMM_LINES.morning.greet, payload: { lines: lines },
+    options: [
+      { id: 'ok', label: '知道了', hint: '晨报只汇报，不花钱' },
+      { id: 'urgent', label: '去处理最急的一件', hint: '直接打开队首事项' },
+    ],
+  });
+}
+
+/* ---------- #2 员工主动请示弹窗 ---------- */
+function _immAskBadReviewItems(day) {
+  var out = [];
+  try {
+    if (typeof custState !== 'function') return out;
+    var cs = custState();
+    var byStore = {};
+    for (var i = 0; i < cs.complaints.length; i++) {
+      var c = cs.complaints[i];
+      if (c.handled || (day - (c.day || 0)) > 3) continue;
+      byStore[c.storeId] = (byStore[c.storeId] || 0) + 1;
+    }
+    for (var sid in byStore) {
+      if (byStore[sid] >= 3) out.push({ storeId: isNaN(+sid) ? sid : +sid, count: byStore[sid] });
+    }
+  } catch (e) {}
+  return out;
+}
+function _immStoreMgrPid(storeId) {
+  var list = _immStores();
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(storeId)) return 204 + i;
+  return 204;
+}
+/* #4 店长记录：8 名店长不在 203 人总部花名册里，只在 portraits.js
+ *（pid 204–211，第四列即门店名）与门店 mgr 字段里。店→店长按店名落点
+ * 配（与 suite.js mgrForStore 同口径，不靠数组顺序轮配）；满意度/心情/
+ * 压力落点在 immersion 状态的 mgrs[storeId] 里，随存档走（format 仍为 1）。 */
+function _immMgrPidForStore(s) {
+  if (!s) return 0;
+  try {
+    if (typeof PORTRAIT_DATA !== 'undefined' && Array.isArray(PORTRAIT_DATA)) {
+      for (var i = 0; i < PORTRAIT_DATA.length; i++) {
+        var r = PORTRAIT_DATA[i];
+        if (r && r[2] === '店长' && r[3] === s.name) return r[0];
+      }
+    }
+  } catch (e) {}
+  var pid = _immStoreMgrPid(s.id);
+  try { if (typeof PORTRAIT_BY_PID !== 'undefined' && PORTRAIT_BY_PID[pid]) return pid; } catch (e) {}
+  return 0; /* 序号超出店长册 pid 204–211：没有对应的店长 */
+}
+function _immMgrNameForStore(s) {
+  if (s && s.mgr) return s.mgr;
+  var pid = _immMgrPidForStore(s);
+  try { if (pid && typeof portraitName === 'function') { var n = portraitName(pid); if (n) return n; } } catch (e) {}
+  return '';
+}
+function _immMgrRecord(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return null;
+  var st = immState();
+  var key = String(storeId);
+  var rec = st.mgrs[key];
+  var pid = _immMgrPidForStore(s);
+  var name = _immMgrNameForStore(s);
+  if (!rec) {
+    if (!name && !pid) return null;
+    rec = { pid: pid || 0, name: name, storeId: s.id, storeName: s.name, satisfaction: 70, mood: 70, stress: 40 };
+    st.mgrs[key] = rec;
+  } else {
+    if (pid && !rec.pid) rec.pid = pid;
+    if (name && rec.name !== name) rec.name = name;
+    if (s.name && rec.storeName !== s.name) rec.storeName = s.name;
+    if (typeof rec.satisfaction !== 'number') rec.satisfaction = 70;
+    if (typeof rec.mood !== 'number') rec.mood = 70;
+    if (typeof rec.stress !== 'number') rec.stress = 40;
+  }
+  return rec;
+}
+function immMgrRecord(storeId) { return _immMgrRecord(storeId); }
+function _immPoInTransitFor(rowName) {
+  try {
+    var orders = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.orders === 'function') ? GAME.sel.orders() : [];
+    for (var i = 0; i < orders.length; i++) {
+      var o = orders[i];
+      if (!o || (o[4] !== '已发货' && o[4] !== '待审批')) continue;
+      var hay = String(o[1] || '') + String(o[2] || '');
+      if (hay && rowName && (hay.indexOf(rowName.slice(0, 2)) >= 0 || rowName.indexOf((o[2] || '').slice(0, 2)) >= 0)) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function _immBudgetExecRate(d) {
+  var held = 0;
+  try { held = (typeof GAME !== 'undefined' && GAME.state && GAME.state.approvals.held) ? (GAME.state.approvals.held[d.id] || 0) : 0; } catch (e) {}
+  return (d.used || 0) + held / ((d.budget || 1) * 10000) * 100;
+}
+function immAskScan(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var made = [];
+  /* ① 差评发酵：同一门店 3 日内未处理投诉 ≥3 条 → 店长请示 */
+  var bads = _immAskBadReviewItems(day);
+  for (var b = 0; b < bads.length; b++) {
+    var s = _immStoreById(bads[b].storeId);
+    var sname = s ? s.name : '门店';
+    var dishId = null, dishName = '';
+    try {
+      if (typeof dishState === 'function') {
+        var ds = dishState();
+        if (ds && Array.isArray(ds.menu) && ds.menu.length) {
+          dishId = ds.menu[0];
+          if (typeof dishById === 'function') { var dd = dishById(dishId); dishName = dd ? dd.name : ''; }
+        }
+      }
+    } catch (e) {}
+    var it1 = immEnqueue({
+      kind: 'ask', title: sname + '差评压不住了', sourceKey: 'ask-badreview-' + bads[b].storeId + '-' + day,
+      speaker: { name: '', pid: _immStoreMgrPid(bads[b].storeId), role: '店长', from: sname },
+      body: IMM_LINES.ask.badReview.replace('{store}', sname),
+      payload: { sub: 'badreview', storeId: bads[b].storeId, storeName: sname, count: bads[b].count, dishId: dishId, dishName: dishName },
+      options: [
+        { id: 'takedown', label: '先下架这道菜', hint: dishName ? '「' + dishName + '」从菜单下架' : '把出事的菜先下架' },
+        { id: 'watch', label: '先不管，盯着', hint: '两天后仍未处理会继续升级' },
+      ],
+    });
+    if (it1) made.push(it1.id);
+  }
+  /* ② 离职风险：computeIntent ≥ 75 → HR 总监请示 */
+  try {
+    if (typeof computeIntent === 'function') {
+      var emps = _immEmps();
+      for (var e = 0; e < emps.length; e++) {
+        var emp = emps[e];
+        if (!emp) continue;
+        var intent = computeIntent(emp);
+        if (intent < 75) continue;
+        var key = 'ask-leave-' + emp.id;
+        var talked = st.talkLog['leave-talk-' + emp.id] || 0;
+        if (talked >= 2) continue; /* 谈心后 7 天内若仍 ≥75 只再入队一次（本轮最多谈两次） */
+        var it2 = immEnqueue({
+          kind: 'ask', title: emp.name + '可能要走', sourceKey: key + '-' + day,
+          speaker: { name: '林小梅', pid: 111, role: 'HR 总监', from: '人力资源中心' },
+          body: IMM_LINES.ask.leaveRisk.replace('{name}', emp.name),
+          payload: { sub: 'leave', empId: emp.id, empName: emp.name, intent: intent },
+          options: [
+            { id: 'talk', label: '你先去谈，留人要紧', hint: '满意度 +6，压力 -5' },
+            { id: 'wait', label: '先放一放', hint: '仍可能按正常流程离职' },
+          ],
+        });
+        if (it2) made.push(it2.id);
+      }
+    }
+  } catch (e) {}
+  /* ③ 供应商断供：库存任一食材可用 <2 天且当日无在途采购单 → 采购经理请示 */
+  try {
+    var strain = st.supplier.strain || {};
+    var low = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.lowStock === 'function') ? GAME.sel.lowStock() : [];
+    for (var l = 0; l < low.length; l++) {
+      var row = low[l];
+      var rname = row[0] || '';
+      /* 压价失败后的 7 天：断供阈值从 <2 收紧为 <3（更容易触发） */
+      var strained = false;
+      for (var cat in strain) if (strain[cat] && strain[cat].untilDay >= day && (rname.indexOf(cat.slice(0, 1)) >= 0 || String(row[2] || '').indexOf(cat) >= 0)) strained = true;
+      if (_immPoInTransitFor(rname)) continue;
+      var it3 = immEnqueue({
+        kind: 'ask', title: rname + '快断供了', sourceKey: 'ask-supply-' + rname + '-' + day,
+        speaker: { name: '贾春梅', pid: 53, role: '采购经理', from: '供应链中心' },
+        body: IMM_LINES.ask.lowStock.replace('{supplier}', '白云肉联'),
+        payload: { sub: 'supply', itemName: rname, daysLeft: row[3] || 0, strained: strained },
+        options: [
+          { id: 'alt', label: '换备选供应商，先保住菜单', hint: '发起一笔备选采购审批' },
+          { id: 'limit', label: '先限量供应', hint: '该店健康 -1' },
+        ],
+      });
+      if (it3) made.push(it3.id);
+    }
+  } catch (e) {}
+  /* ④ 现金告急：现金 < 下 7 天刚性支出 → 财务总监请示 */
+  try {
+    var rigid7 = _immPayrollTotal() / 30 * 7 + _immOp385Daily() * 7 + _immApprovedPendingSum();
+    if (_immCash() < rigid7) {
+      var it4 = immEnqueue({
+        kind: 'ask', title: '账上现金只够撑一周', sourceKey: 'ask-cash-' + day,
+        speaker: { name: '郑会计', pid: 98, role: '财务总监', from: '财务管理中心' },
+        body: IMM_LINES.ask.cash,
+        payload: { sub: 'cash', cash: _immCash(), rigid7: Math.round(rigid7) },
+        options: [
+          { id: 'loan', label: '去谈一笔经营贷', hint: '去银行贷款页，年利率 3.85%' },
+          { id: 'delay', label: '先缓一缓待付款', hint: '打开待执行审批清单自选缓付' },
+        ],
+      });
+      if (it4) made.push(it4.id);
+    }
+  } catch (e) {}
+  /* ⑤ 预算超 90%：任一部门预算执行率 ≥90% → 该部门总监请示 */
+  try {
+    var depts = _immDepts();
+    for (var d = 0; d < depts.length; d++) {
+      var dep = depts[d];
+      var rate = _immBudgetExecRate(dep);
+      if (rate < 90) continue;
+      var lead = _immDeptLeadName(dep);
+      var it5 = immEnqueue({
+        kind: 'ask', title: dep.name + '预算用了九成', sourceKey: 'ask-budget-' + dep.id + '-' + day,
+        speaker: { name: lead, pid: _immPidOf(lead), role: '部门总监', from: dep.name },
+        body: IMM_LINES.ask.budget.replace('{dept}', dep.name),
+        payload: { sub: 'budget', deptId: dep.id, deptName: dep.name, rate: Math.round(rate), budget: dep.budget || 0 },
+        options: [
+          { id: 'add', label: '追加 10% 预算', hint: '发起一笔预算调整审批，不直接改数' },
+          { id: 'hold', label: '先收一收', hint: '该部门接下来一周不再新发费用申请' },
+        ],
+      });
+      if (it5) made.push(it5.id);
+    }
+  } catch (e) {}
+  return made;
+}
+
+/* ---------- #3 审批签字仪式 ---------- */
+function immSignData(id) {
+  var a = null;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+    if (Array.isArray(list)) a = list.filter(function (x) { return x.id === id; })[0] || null;
+  } catch (e) {}
+  if (!a) return null;
+  var cur = null;
+  try { if (typeof curLevel === 'function') cur = curLevel(a); } catch (e) {}
+  return {
+    id: a.id, no: a.no, type: a.type, dept: a.dept, applicant: a.applicant,
+    applicantPid: _immPidOf(a.applicant), amount: a.amount, title: a.title, detail: a.detail,
+    status: a.status, levels: a.levels || [], current: cur, execLabel: a.execLabel || '', money: !!a.money,
+  };
+}
+function immSignAct(id, action, opinion) {
+  /* action: approve | reject | return；驳回/退回理由必填（与 renderAppr 校验一致） */
+  if (action === 'reject' || action === 'return') {
+    if (!opinion || !String(opinion).trim()) return { ok: false, reason: '驳回要写一句话理由' };
+  }
+  if (typeof apprAct !== 'function') return { ok: false, reason: '审批引擎未加载' };
+  var before = null;
+  try { var d0 = immSignData(id); before = d0 ? d0.status : null; } catch (e) {}
+  apprAct(id, action, opinion || (action === 'approve' ? '同意' : ''));
+  var after = null;
+  try { var d1 = immSignData(id); after = d1 ? d1.status : null; } catch (e) {}
+  _immLog('sign', '签字' + (action === 'approve' ? '批准' : action === 'reject' ? '驳回' : '退回修改') + '：' + id + '（' + before + ' → ' + after + '）', String(id));
+  return { ok: true, action: action, before: before, after: after };
+}
+function immSignAppr(id, action, opinion) {
+  /* 审批卡片按钮入口（appr.js renderAppr 改走这里）：
+   * 界面组注册了 immRenderSign 时打开签字仪式弹窗；未注册时直接执行，
+   * 行为与旧按钮完全一致（批/驳/退回 + 驳回空理由拦下）。 */
+  var data = immSignData(id);
+  if (!data) return { ok: false, reason: '找不到这张单子' };
+  var st = immState();
+  st.pendingSign = { id: id, action: action || 'approve', opinion: opinion || '', day: _immDay() };
+  try {
+    if (typeof immRenderSign === 'function') { immRenderSign(data, action || 'approve'); return { ok: true, opened: true, data: data }; }
+  } catch (e) {}
+  return immSignAct(id, action || 'approve', opinion || '');
+}
+
+/* ---------- #4 进店视察（轻版） ---------- */
+function immStoreVisit(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return null;
+  var st = immState();
+  var day = _immDay();
+  var mgrPid = _immMgrPidForStore(s);
+  var mgrName = _immMgrNameForStore(s);
+  var mgrRec = _immMgrRecord(storeId); /* 店长满意度/心情/压力以这份记录为准 */
+  var cookAvg = null;
+  try { if (typeof _custCookAvgMin === 'function') cookAvg = _custCookAvgMin(storeId, day); } catch (e) {}
+  var health = s.health || 80;
+  var badToday = 0;
+  try {
+    if (typeof custState === 'function') {
+      var cs = custState();
+      for (var i = 0; i < cs.complaints.length; i++) if (cs.complaints[i].storeId === storeId && cs.complaints[i].day === day) badToday++;
+    }
+  } catch (e) {}
+  var line = IMM_LINES.visit.good;
+  if (health < 70 || badToday >= 2) line = IMM_LINES.visit.bad;
+  else if (cookAvg != null && cookAvg >= 16) line = IMM_LINES.visit.slow;
+  var cookLabel = cookAvg == null ? '暂无数据' : cookAvg < 16 ? '顺畅' : cookAvg <= 25 ? '偏慢' : '告急';
+  var praise = st.praiseLog[storeId];
+  var canPraise = !(praise && day - praise.day < 7);
+  return {
+    storeId: storeId, storeName: s.name, health: health, mgrName: mgrName, mgrPid: mgrPid,
+    mgrSatisfaction: mgrRec ? mgrRec.satisfaction : null, mgrMood: mgrRec ? mgrRec.mood : null, mgrStress: mgrRec ? mgrRec.stress : null,
+    line: line, cookAvg: cookAvg, cookLabel: cookLabel, badToday: badToday,
+    canPraise: canPraise, praiseCooldownDays: canPraise ? 0 : 7 - (day - praise.day),
+  };
+}
+function immVisitPraise(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return { ok: false, reason: '找不到这家店' };
+  var st = immState();
+  var day = _immDay();
+  var praise = st.praiseLog[storeId];
+  if (praise && day - praise.day < 7) return { ok: false, reason: '这家店 7 天内已经表扬过一次了' };
+  /* #4：店长不在 203 人花名册，满意度/心情落点在 immersion.mgrs 记录里；
+   * 既无店长记录、总部花名册里也找不到同名员工时，不再静默返回 ok:true。 */
+  var rec = _immMgrRecord(storeId);
+  var mgr = _immEmpByName(s.mgr || (rec ? rec.name : ''));
+  if (!rec && !mgr) return { ok: false, reason: '找不到这家店的店长' };
+  if (rec) {
+    rec.satisfaction = _immClamp((rec.satisfaction || 70) + 5, 15, 98);
+    rec.mood = _immClamp((rec.mood || 70) + 5, 10, 98);
+  }
+  if (mgr) {
+    mgr.satisfaction = _immClamp((mgr.satisfaction || 70) + 5, 15, 98);
+    mgr.mood = _immClamp((mgr.mood || 70) + 5, 10, 98);
+    _immMemAdd(mgr, '老板来店里表扬了大家', '表扬');
+  }
+  var mgrName = rec ? rec.name : mgr.name;
+  s.health = _immClamp((s.health || 80) + 1, 0, 100);
+  st.praiseLog[storeId] = { day: day };
+  _immFeed('运营管理中心', mgrName, '老板来店里转了一圈，当面表扬了大家，店里士气高了不少', '经营');
+  _immLog('visit-praise', s.name + ' 表扬店长：健康 +1，店长满意度 +5、心情 +5', String(storeId));
+  return { ok: true, health: s.health, satisfaction: rec ? rec.satisfaction : mgr.satisfaction, mood: rec ? rec.mood : mgr.mood };
+}
+function immVisitScold(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return { ok: false, reason: '找不到这家店' };
+  var st = immState();
+  var day = _immDay();
+  /* #4：同表扬，落点在 immersion.mgrs 记录里；找不到店长时返回 ok:false */
+  var rec = _immMgrRecord(storeId);
+  var mgr = _immEmpByName(s.mgr || (rec ? rec.name : ''));
+  if (!rec && !mgr) return { ok: false, reason: '找不到这家店的店长' };
+  if (rec) {
+    rec.satisfaction = _immClamp((rec.satisfaction || 70) - 4, 15, 98);
+    rec.stress = _immClamp((rec.stress || 40) + 6, 5, 98);
+  }
+  if (mgr) {
+    mgr.satisfaction = _immClamp((mgr.satisfaction || 70) - 4, 15, 98);
+    mgr.stress = _immClamp((mgr.stress || 40) + 6, 5, 98);
+    _immMemAdd(mgr, '老板来店里训了一顿话', '批评');
+  }
+  var mgrName = rec ? rec.name : mgr.name;
+  var log = st.scoldLog[storeId] || { day: day, count: 0, month: -1 };
+  var monthKey = Math.floor((day - 1) / 30);
+  if (log.month !== monthKey) { log.month = monthKey; log.count = 0; }
+  log.day = day; log.count++;
+  st.scoldLog[storeId] = log;
+  _immFeed('运营管理中心', mgrName, '老板来店里训话了，接下来一周这家店的经营诊断会盯得更紧', '经营');
+  _immLog('visit-scold', s.name + ' 训话：店长满意度 -4、压力 +6（本月第 ' + log.count + ' 次）', String(storeId));
+  return { ok: true, monthCount: log.count, satisfaction: rec ? rec.satisfaction : mgr.satisfaction, stress: rec ? rec.stress : mgr.stress };
+}
+function immStoreScolded(storeId, day) {
+  /* _opsRule 守卫读它：被训过的店 7 天内诊断派单线从健康 75 放宽到 80 */
+  var st = immState();
+  var log = st.scoldLog[storeId];
+  if (!log) return false;
+  if (typeof day !== 'number') day = _immDay();
+  return day - log.day <= 7;
+}
+function immVisitRectify(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return { ok: false, reason: '找不到这家店' };
+  var st = immState();
+  var day = _immDay();
+  var name = '进店视察整改：' + s.name;
+  var ok = _immAddTask({ name: name, dept: '质量安全中心', owner: '孙丽', due: day + 3, pr: 0 });
+  s.health = _immClamp((s.health || 80) - 1, 0, 100);
+  st.rectifyLog[storeId] = { day: day, taskName: name, settled: false };
+  _immFeed('质量安全中心', '孙丽', '老板下令整改 ' + s.name + '，整改任务已下发，三天后验收', '经营');
+  _immLog('visit-rectify', s.name + ' 下令整改：当日健康 -1，任务完成后 +3', String(storeId));
+  return { ok: ok, health: s.health };
+}
+function immRectifySettle(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var tasks = [];
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && Array.isArray(GAME.state.cross.task)) tasks = GAME.state.cross.task; } catch (e) {}
+  try { if (!tasks.length && typeof XTASK !== 'undefined' && Array.isArray(XTASK)) tasks = XTASK; } catch (e) {}
+  var settled = 0;
+  for (var sid in st.rectifyLog) {
+    var r = st.rectifyLog[sid];
+    if (!r || r.settled) continue;
+    var done = tasks.some(function (t) { return t && t.name === r.taskName && (t.pr || 0) >= 100; });
+    if (!done) continue;
+    var s = _immStoreById(sid);
+    if (s) s.health = _immClamp((s.health || 80) + 3, 0, 100);
+    r.settled = true;
+    settled++;
+    _immFeed('质量安全中心', '孙丽', (s ? s.name : '门店') + '整改验收通过，健康 +3', '经营');
+    _immLog('visit-rectify-done', (s ? s.name : sid) + ' 整改完成：健康 +3', String(sid));
+  }
+  return settled;
+}
+
+/* ---------- #5 对手出招新闻推送 ---------- */
+function immRivalFlash(ev) {
+  if (!ev || !ev.brandId) return null;
+  var kind = ev.kind === 'promo' ? 'promo' : 'open';
+  var st = immState();
+  var day = _immDay();
+  var body = kind === 'promo'
+    ? IMM_LINES.rival.promo.replace('{brand}', ev.brandName || '对手')
+    : IMM_LINES.rival.open.replace('{brand}', ev.brandName || '对手').replace('{zone}', ev.zone || '珠江新城').replace('{store}', ev.anchorStoreName || '广州 1 店');
+  var options;
+  if (kind === 'promo') {
+    options = [
+      { id: 'follow', label: '跟降一档', hint: '客流稳住大半，但毛利会薄一些' },
+      { id: 'promo', label: '不跟降，做促销', hint: '每天烧 ¥4,500，连烧 10 天' },
+      { id: 'ignore', label: '不理会', hint: '客流会掉一些' },
+    ];
+  } else {
+    options = [
+      { id: 'see', label: '去看看怎么应对', hint: '打开竞争页' },
+      { id: 'ignore', label: '先不管', hint: '对手按自己的节奏推进' },
+    ];
+  }
+  return immEnqueue({
+    kind: 'rival', title: '本地餐饮头条：' + (ev.brandName || '对手') + (kind === 'promo' ? '降价了' : '要开新店'),
+    sourceKey: 'rival-' + ev.brandId + '-' + (ev.storeId || ev.anchorStoreId || '') + '-' + kind + '-' + day,
+    speaker: { name: '孙悦', pid: 78, role: '品牌总监', from: '品牌营销中心' },
+    body: body,
+    payload: { kind: kind, brandId: ev.brandId, brandName: ev.brandName || '', rivalStoreId: ev.storeId || null, storeId: ev.anchorStoreId || null, anchorStoreName: ev.anchorStoreName || '' },
+    options: options,
+  });
+}
+function _immPriceTiers() {
+  try { if (typeof RIVAL_PRICE_TIERS !== 'undefined' && Array.isArray(RIVAL_PRICE_TIERS)) return RIVAL_PRICE_TIERS; } catch (e) {}
+  return [0.85, 0.9, 1.0, 1.1];
+}
+function immPromoActiveFor(storeId, day) {
+  var st = immState();
+  if (typeof day !== 'number') day = _immDay();
+  var p = st.promoActive[storeId];
+  return !!(p && day <= p.untilDay);
+}
+function _immRivalFollowPrice(storeId) {
+  var s = _immStoreById(storeId);
+  if (!s) return { ok: false, reason: '找不到这家店' };
+  if (typeof rivalSetPriceFactor !== 'function' || typeof rivalGetPriceFactor !== 'function') return { ok: false, reason: '竞争系统未加载' };
+  var cur = rivalGetPriceFactor(s);
+  var tiers = _immPriceTiers().slice().sort(function (a, b) { return a - b; });
+  var target = null;
+  for (var i = 0; i < tiers.length; i++) if (tiers[i] <= cur * 0.95 + 0.001) target = tiers[i];
+  if (target == null || target >= cur) return { ok: false, reason: '已经是最低一档了' };
+  var ok = rivalSetPriceFactor(s, target);
+  if (!ok) return { ok: false, reason: '调价失败' };
+  _immFeed('品牌营销中心', '孙悦', s.name + '跟降一档，客流稳住了大半，毛利会薄一些', '经营');
+  _immLog('rival-follow', s.name + ' 跟降一档：价档 ' + cur + ' → ' + target, String(storeId));
+  return { ok: true, from: cur, to: target };
+}
+function _immRivalPromoBurn(storeId) {
+  var st = immState();
+  var day = _immDay();
+  if (!_immSpend(IMM_PROMO_BURN_PER_DAY, '应对促销：首日烧钱')) return { ok: false, reason: '现金不够，先想办法' };
+  st.promoBurn[storeId] = { untilDay: day + IMM_PROMO_BURN_DAYS - 1, perDay: IMM_PROMO_BURN_PER_DAY, lastBurnDay: day };
+  st.promoActive[storeId] = { untilDay: day + IMM_PROMO_BURN_DAYS - 1 };
+  _immFeed('品牌营销中心', '孙悦', '促销已经顶上去烧钱了，每天 ¥4,500，连烧 10 天', '经营');
+  _immLog('rival-promo', '促销烧钱启动：' + storeId + '，¥4,500/日 ×10 天', String(storeId));
+  return { ok: true };
+}
+function immPromoBurnTick(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var spent = 0, stopped = 0;
+  for (var sid in st.promoBurn) {
+    var b = st.promoBurn[sid];
+    if (!b) continue;
+    if (day > b.untilDay) { delete st.promoBurn[sid]; delete st.promoActive[sid]; continue; }
+    if (day <= b.lastBurnDay) continue;
+    if (_immSpend(b.perDay, '应对促销：每日烧钱')) { b.lastBurnDay = day; spent += b.perDay; }
+    else {
+      delete st.promoBurn[sid]; delete st.promoActive[sid]; stopped++;
+      _immFeed('品牌营销中心', '孙悦', '现金不够，促销先停了', '经营');
+      _immLog('rival-promo-stop', '促销烧钱现金不足停促：' + sid, String(sid));
+    }
+  }
+  return { spent: spent, stopped: stopped };
+}
+
+/* ---------- #6 危机总监急报 ---------- */
+function immCrisisAlert(refId) {
+  var c = null, omen = null;
+  try {
+    if (typeof crisisState === 'function') {
+      var cs = crisisState();
+      if (Array.isArray(cs.active)) c = cs.active.filter(function (x) { return x.id === refId; })[0] || null;
+      if (!c && Array.isArray(cs.omens)) omen = cs.omens.filter(function (x) { return x.id === refId; })[0] || null;
+    }
+  } catch (e) {}
+  if (!c && !omen) return null;
+  var day = _immDay();
+  var target = c || omen;
+  var store = _immStoreById(target.storeId);
+  var sname = store ? store.name : '门店';
+  var speaker;
+  if (target.kind === '食安' || target.kind === '卫生') speaker = { name: '周敏', pid: 140, role: '品控总监', from: '质量安全中心' };
+  else if (target.kind === '劳资') speaker = { name: '林小梅', pid: 111, role: 'HR 总监', from: '人力资源中心' };
+  else if (target.kind === '投诉发酵' || target.kind === '舆情') speaker = { name: '何晓彤', pid: 172, role: '客服总监', from: '客户服务中心' };
+  else speaker = { name: '孙悦', pid: 78, role: '品牌总监', from: '品牌营销中心' };
+  var options, body, dueDay;
+  if (omen) {
+    dueDay = omen.deadlineDay;
+    body = IMM_LINES.crisis.omen.replace('{store}', sname);
+    options = [
+      { id: 'prevent', label: '先去店里查一遍', hint: '派人到店核查，把苗头按下去' },
+      { id: 'clear', label: '先把积压的投诉清了', hint: '把这家店没回的投诉先处理掉' },
+      { id: 'watch', label: '先盯着', hint: '苗头还在，过期会自己升级' },
+    ];
+  } else {
+    dueDay = c.deadlineDay;
+    var left = Math.max(0, dueDay - day);
+    body = IMM_LINES.crisis.case.replace('{store}', sname).replace('{name}', c.sub || c.kind).replace('{days}', String(left));
+    options = [
+      { id: 'settle', label: '先赔付安抚，再发声明', hint: '安抚 ¥1,000/人，最多 5 人，声明不花钱' },
+      { id: 'statement', label: '只发声明，先看看', hint: '不花钱，但还差赔付，压不回去' },
+      { id: 'investigate', label: '先内部查清楚', hint: '内部调查 ¥20,000，查完还得再处置' },
+    ];
+  }
+  return immEnqueue({
+    kind: 'crisis', title: (omen ? '苗头：' : '急报：') + sname + '的「' + (target.sub || target.kind) + '」',
+    sourceKey: 'crisis-' + target.id, speaker: speaker, body: body,
+    payload: { caseId: c ? c.id : null, omenId: omen ? omen.id : null, kind: target.kind, storeId: target.storeId, storeName: sname },
+    dueDay: dueDay, canSnooze: (dueDay - day) > 1, options: options,
+  });
+}
+
+/* ---------- #8 员工主动找老板 ---------- */
+function immTalkScan(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var made = [];
+  var emps = _immEmps();
+  /* ① 离职风险求谈：computeIntent ≥ 70（比离职线 75 早 5 分） */
+  try {
+    if (typeof computeIntent === 'function') {
+      for (var i = 0; i < emps.length; i++) {
+        var e = emps[i];
+        if (!e) continue;
+        var intent = computeIntent(e);
+        if (intent < 70) continue;
+        var key = 'talk-' + e.id;
+        var last = st.talkLog[key] || -999;
+        if (day - last < 30) continue; /* 每人每 30 天最多找一次 */
+        var it1 = immEnqueue({
+          kind: 'talk', title: e.name + '想跟您聊聊', sourceKey: 'talk-leave-' + e.id + '-' + day,
+          speaker: { name: e.name, pid: _immPidOf(e), role: e.slot || e.pos || '', from: (function () { var d = _immDeptById(e.dept); return d ? d.name : ''; })() },
+          body: IMM_LINES.talk.leave,
+          payload: { sub: 'leave', empId: e.id, empName: e.name, intent: intent },
+          dueDay: day + 3, canSnooze: false,
+          options: [
+            { id: 'raise', label: '留下来，我给你加薪', hint: '按薪档上浮一档，进下月发薪口径' },
+            { id: 'letgo', label: '好聚好散', hint: '不挽留，按正常流程走' },
+          ],
+        });
+        if (it1) { st.talkLog[key] = day; made.push(it1.id); }
+      }
+    }
+  } catch (e) {}
+  /* ② 优秀员工邀功：perf 全公司第一且 ≥85，连续 2 天 */
+  try {
+    var sorted = emps.filter(function (x) { return x && typeof x.perf === 'number'; }).sort(function (a, b) { return b.perf - a.perf; });
+    if (sorted.length && sorted[0].perf >= 85) {
+      var top = sorted[0];
+      var log = st.topPerfLog[top.id] || { days: 0, lastDay: -999 };
+      if (log.lastDay === day - 1) log.days++;
+      else if (log.lastDay !== day) log.days = 1;
+      log.lastDay = day;
+      st.topPerfLog[top.id] = log;
+      if (log.days >= 2) {
+        var key2 = 'talk-top-' + top.id;
+        var last2 = st.talkLog[key2] || -999;
+        if (day - last2 >= 30) {
+          var it2 = immEnqueue({
+            kind: 'talk', title: top.name + '想跟您聊聊', sourceKey: 'talk-top-' + top.id + '-' + day,
+            speaker: { name: top.name, pid: _immPidOf(top), role: top.slot || top.pos || '', from: (function () { var d = _immDeptById(top.dept); return d ? d.name : ''; })() },
+            body: IMM_LINES.talk.top,
+            payload: { sub: 'top', empId: top.id, empName: top.name, perf: top.perf },
+            dueDay: day + 3, canSnooze: true,
+            options: [
+              { id: 'bonus', label: '发一笔奖金', hint: '奖金 ¥2,000' },
+              { id: 'praise', label: '口头表扬', hint: '不花钱；光口头表扬多了会让人寒心' },
+            ],
+          });
+          if (it2) { st.talkLog[key2] = day; made.push(it2.id); }
+        }
+      }
+    }
+  } catch (e) {}
+  /* ③ 老员工求调岗：司龄 ≥5 年且满意度 <55 */
+  try {
+    for (var j = 0; j < emps.length; j++) {
+      var e2 = emps[j];
+      if (!e2 || (e2.yrs || 0) < 5 || (e2.satisfaction || 70) >= 55) continue;
+      var key3 = 'talk-transfer-' + e2.id;
+      var last3 = st.talkLog[key3] || -999;
+      if (day - last3 < 30) continue;
+      var it3 = immEnqueue({
+        kind: 'talk', title: e2.name + '想换个岗位', sourceKey: 'talk-transfer-' + e2.id + '-' + day,
+        speaker: { name: e2.name, pid: _immPidOf(e2), role: e2.slot || e2.pos || '', from: (function () { var d = _immDeptById(e2.dept); return d ? d.name : ''; })() },
+        body: IMM_LINES.talk.transfer,
+        payload: { sub: 'transfer', empId: e2.id, empName: e2.name, yrs: e2.yrs },
+        dueDay: day + 3, canSnooze: true,
+        options: [
+          { id: 'transfer', label: '同意，换个岗位', hint: '调到有空缺的部门' },
+          { id: 'wait', label: '先缓一缓', hint: '满意度 -3，30 天后可再来一次' },
+        ],
+      });
+      if (it3) { st.talkLog[key3] = day; made.push(it3.id); }
+    }
+  } catch (e) {}
+  return made;
+}
+
+/* ---------- #9 配送异常「人」递到面前 ---------- */
+function immDeliveryAlert(orderId) {
+  var o = null;
+  try {
+    if (typeof delivState === 'function') o = delivState().orders.filter(function (x) { return x.id === orderId; })[0] || null;
+  } catch (e) {}
+  if (!o || !o.anomaly) return null;
+  var type = o.anomaly.type;
+  if (['rider_late', 'cook_delay', 'timeout'].indexOf(type) < 0) return null;
+  if (o.anomaly.immNotified) return null;
+  var s = _immStoreById(o.storeId);
+  var waitMin = (typeof o.waitMin === 'number') ? o.waitMin : 25;
+  o.anomaly.immNotified = true; /* 一单只推一次 */
+  return immEnqueue({
+    kind: 'delivery', title: '配送出状况了：' + o.id, sourceKey: 'delivery-' + o.id,
+    speaker: { name: '杨阳', pid: 191, role: '调度主管', from: '配送管理中心' },
+    body: IMM_LINES.delivery.replace('{order}', o.id).replace('{mins}', String(waitMin)),
+    payload: { orderId: o.id, type: type, storeId: o.storeId, storeName: s ? s.name : '', amount: o.amount || 0, waitMin: waitMin },
+    dueDay: _immDay(), /* #9：配送异常当天过期，当天即结算，不等次日 */
+    options: [
+      { id: 'reassign', label: '改派另一位骑手', hint: '旧骑手减负，新骑手重算路程' },
+      { id: 'compensate', label: '先补偿顾客 ¥10 券', hint: '签收时从现金扣 ¥10' },
+      { id: 'wait', label: '先晾着，等等看', hint: '异常按原有流程自然发展' },
+    ],
+  });
+}
+
+/* ---------- #10 供应商亲自来谈价 ---------- */
+function immPriceFor(cat) {
+  var st = immState();
+  var day = _immDay();
+  var lock = st.supplier.lock[cat];
+  if (lock && day <= lock.untilDay) return lock.idx / 100;
+  var idx = st.supplier.index[cat];
+  return (typeof idx === 'number') ? idx / 100 : 1;
+}
+function immSupplierIndex(cat) {
+  var st = immState();
+  return st.supplier.index[cat];
+}
+function immSupplierRecordDelivery(cat, onTime) {
+  var st = immState();
+  var ot = st.supplier.onTime;
+  ot.total++;
+  if (onTime) ot.on++;
+  var rate = ot.total ? ot.on / ot.total * 100 : 100;
+  if (rate < 85) immSupplierTalk(cat || '肉类');
+  return Math.round(rate * 10) / 10;
+}
+function immSupplierTalk(cat) {
+  if (!cat || IMM_SUPPLIER_CATS.indexOf(cat) < 0) return null;
+  var st = immState();
+  var day = _immDay();
+  if (st.supplier.noTalkUntil[cat] && day <= st.supplier.noTalkUntil[cat]) return null;
+  if (st.supplier.strain[cat] && day <= st.supplier.strain[cat].untilDay) return null; /* 压价失败后 7 天内无谈价入口 */
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.kind === 'supplier' && q.payload && q.payload.cat === cat && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) return q;
+  }
+  var name = IMM_SUPPLIER_NAMES[cat];
+  var ot = st.supplier.onTime;
+  var rate = ot.total ? ot.on / ot.total * 100 : 92;
+  var body = rate < 85
+    ? IMM_LINES.supplier.late
+    : IMM_LINES.supplier.up.replace('{cat}', cat);
+  return immEnqueue({
+    kind: 'supplier', title: name + '的李老板亲自来了', sourceKey: 'supplier-' + cat + '-' + day,
+    speaker: { name: name + '的李老板', pid: 0, role: '供应商', from: name },
+    body: body,
+    payload: { cat: cat, supplierName: name, idx: st.supplier.index[cat], onTimeRate: Math.round(rate) },
+    options: [
+      { id: 'accept', label: '接受新价', hint: '按这个指数锁定 30 天' },
+      { id: 'press', label: '再压 3%', hint: '谈成降 3% 锁 30 天；谈崩 7 天没得谈，断供也更敏感' },
+      { id: 'alt', label: '走人，换备选', hint: '贵 2%，但准时率回到 95%，30 天内不再谈价' },
+    ],
+  });
+}
+function _immSupplierMaybeTalk(cat, day) {
+  var st = immState();
+  var hist = st.supplier.hist[cat] || [];
+  if (hist.length < 2) return null;
+  var today = hist[hist.length - 1];
+  var prev = hist[hist.length - 2];
+  var idx = today.idx, prevIdx = prev.idx || 100;
+  var dayMove = Math.abs(idx - prevIdx) / prevIdx;
+  var weekMove = 0;
+  for (var i = hist.length - 1; i >= 0; i--) {
+    if (today.day - hist[i].day >= 7) { weekMove = Math.abs(idx - hist[i].idx) / (hist[i].idx || 100); break; }
+  }
+  if (dayMove >= 0.08 || weekMove >= 0.15) return immSupplierTalk(cat);
+  return null;
+}
+function immSupplierScan(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  if (st.supplier.day === day) return [];
+  st.supplier.day = day;
+  var talked = [];
+  for (var i = 0; i < IMM_SUPPLIER_CATS.length; i++) {
+    var cat = IMM_SUPPLIER_CATS[i];
+    var rng = _immRng(day * 131 + _immHash(cat));
+    var r1 = rng(), r2 = rng();
+    var delta;
+    if (r2 < 0.06) delta = (r2 < 0.03 ? -1 : 1) * (6 + Math.floor(rng() * 4)); /* 偶发大幅波动（±6–9%），否则触发源永远不响 */
+    else delta = Math.round((r1 - 0.5) * 4); /* 日常游走 ±2% */
+    var prev = st.supplier.index[cat];
+    var next = _immClamp(prev + delta, 85, 115);
+    st.supplier.index[cat] = next;
+    st.supplier.hist[cat].push({ day: day, idx: next });
+    if (st.supplier.hist[cat].length > 30) st.supplier.hist[cat].shift();
+    var t = _immSupplierMaybeTalk(cat, day);
+    if (t) talked.push(cat);
+  }
+  return talked;
+}
+
+/* ---------- #11 顾客投诉信 ---------- */
+function _immComplaintIsMajor(c) {
+  if (!c) return false;
+  var k = String(c.kind || '');
+  if (k.indexOf('1星') >= 0 || k.indexOf('卫生') >= 0 || k.indexOf('食安') >= 0 || k.indexOf('异物') >= 0 || k.indexOf('重大') >= 0) return true;
+  try {
+    if (typeof _custCookAvgMin === 'function') {
+      var avg = _custCookAvgMin(c.storeId, c.day);
+      if (avg != null && avg >= 25) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function immComplaintLetter(complaintId) {
+  var c = null;
+  try {
+    if (typeof custState === 'function') c = custState().complaints.filter(function (x) { return x.id === complaintId; })[0] || null;
+  } catch (e) {}
+  if (!c || c.handled) return null;
+  if (!_immComplaintIsMajor(c)) return null; /* 普通差评只进投诉列表，不弹信 */
+  var st = immState();
+  var day = _immDay();
+  if (st.complaintLetterDay[c.storeId] === day) return null; /* 每店每天最多 1 封 */
+  var s = _immStoreById(c.storeId);
+  var sname = s ? s.name : '门店';
+  var cookAvg = null;
+  try { if (typeof _custCookAvgMin === 'function') cookAvg = _custCookAvgMin(c.storeId, c.day); } catch (e) {}
+  var k = String(c.kind || '');
+  var body = IMM_LINES.complaint.slow.replace('{mins}', String(cookAvg != null ? Math.round(cookAvg) : 25));
+  if (k.indexOf('卫生') >= 0 || k.indexOf('食安') >= 0 || k.indexOf('异物') >= 0) body = IMM_LINES.complaint.hygiene;
+  else if (k.indexOf('态度') >= 0) body = IMM_LINES.complaint.attitude;
+  var orderAmount = null;
+  try {
+    if (typeof delivState === 'function' && c.ref) {
+      var o = delivState().orders.filter(function (x) { return x.id === c.ref; })[0];
+      if (o) orderAmount = o.amount || null;
+    }
+  } catch (e) {}
+  var deliverer = (day % 2 === 0) ? { name: '宋洋', pid: 185 } : { name: '黄慧敏', pid: 186 };
+  st.complaintLetterDay[c.storeId] = day;
+  return immEnqueue({
+    kind: 'complaint', title: '顾客来信：' + sname, sourceKey: 'complaint-' + c.id,
+    speaker: { name: deliverer.name, pid: deliverer.pid, role: '客诉处理专员', from: '客户服务中心' },
+    body: body + '（一位等了 ' + (cookAvg != null ? Math.round(cookAvg) : 25) + ' 分钟的客人）',
+    payload: { complaintId: c.id, storeId: c.storeId, storeName: sname, seg: c.seg, kind: c.kind, orderAmount: orderAmount, cookAvg: cookAvg },
+    dueDay: day + 3,
+    options: [
+      { id: 'coupon', label: '致歉补券 ¥20', hint: '扣 ¥20，可在信里改 ¥15/¥20/¥30' },
+      { id: 'refund', label: '退款', hint: '退该单实额' + (orderAmount ? ' ¥' + orderAmount : '（无订单按 ¥33）') },
+      { id: 'wait', label: '先晾着', hint: '3 天未处理会继续升级' },
+    ],
+  });
+}
+
+/* ---------- #12 执行付款仪式 ---------- */
+function immPayRequest() {
+  var approved = [];
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+    if (Array.isArray(list)) approved = list.filter(function (a) { return a && a.status === '已批准' && !a.execDone; });
+  } catch (e) {}
+  if (!approved.length) return null;
+  var total = approved.reduce(function (n, a) { return n + (a.amount || 0); }, 0);
+  return immEnqueue({
+    kind: 'pay', title: '有 ' + approved.length + ' 笔款等着付（共 ¥' + total.toLocaleString() + '）',
+    sourceKey: 'pay-' + _immDay(),
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', from: '财务管理中心' },
+    body: IMM_LINES.pay.replace('{amount}', '¥' + total.toLocaleString()),
+    payload: { apprIds: approved.map(function (a) { return a.id; }), total: total },
+    options: [
+      { id: 'payAll', label: '全部付款', hint: '逐笔付款，现金不够就停在当笔' },
+      { id: 'later', label: '先不付', hint: '单子留在待执行清单，晚点再付' },
+    ],
+  });
+}
+function immPayEnqueueIfBig(a) {
+  /* ¥50,000 以上大单即时请款（apprAct 批准后调） */
+  if (!a || a.status !== '已批准' || (a.amount || 0) < 50000) return null;
+  return immEnqueue({
+    kind: 'pay', title: '大额请款：' + (a.title || a.no),
+    sourceKey: 'pay-big-' + a.id,
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', from: '财务管理中心' },
+    body: IMM_LINES.pay.replace('{amount}', '¥' + (a.amount || 0).toLocaleString()),
+    payload: { apprIds: [a.id], total: a.amount || 0 },
+    options: [
+      { id: 'payAll', label: '付款', hint: '付 ¥' + (a.amount || 0).toLocaleString() },
+      { id: 'later', label: '先不付', hint: '单子留在待执行清单' },
+    ],
+  });
+}
+function immPayOne(apprId) {
+  if (typeof execAppr !== 'function') return { ok: false, reason: '审批引擎未加载' };
+  var before = _immCash();
+  execAppr(apprId);
+  var a = null;
+  try { var list = GAME.state.approvals.list; a = list.filter(function (x) { return x.id === apprId; })[0] || null; } catch (e) {}
+  if (a && (a.status === '已付款' || a.status === '已执行') && a.execDone) {
+    _immLog('pay-one', '执行付款：' + (a.title || apprId) + ' ¥' + (a.amount || 0), String(apprId));
+    return { ok: true, paid: a.amount || 0, cashBefore: before, cashAfter: _immCash() };
+  }
+  return { ok: false, reason: '现金不够，剩下的先留着' };
+}
+function immPayAll() {
+  var approved = [];
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+    if (Array.isArray(list)) approved = list.filter(function (a) { return a && a.status === '已批准' && !a.execDone; });
+  } catch (e) {}
+  var paid = [], stopped = null;
+  for (var i = 0; i < approved.length; i++) {
+    var r = immPayOne(approved[i].id);
+    if (r.ok) paid.push(approved[i].id);
+    else { stopped = approved[i].id; break; }
+  }
+  return { ok: true, paid: paid, stopped: stopped };
+}
+
+/* ---------- #13 发薪日仪式 ---------- */
+function _immPayrollYm(day) {
+  try { if (typeof SIM !== 'undefined' && typeof SIM._taxYm === 'function') return SIM._taxYm(day).ym; } catch (e) {}
+  return 'D' + day;
+}
+function _immPayrollDropPreview() {
+  var st = immState();
+  var prev = st.payrollSlipPreview;
+  st.payrollSlipPreview = null;
+  if (!prev) return false;
+  try {
+    if (typeof SIM !== 'undefined' && SIM.payroll && Array.isArray(SIM.payroll.slips)) {
+      var idx = -1;
+      for (var i = 0; i < SIM.payroll.slips.length; i++) if (SIM.payroll.slips[i].ym === prev.ym && SIM.payroll.slips[i].status === '待发') { idx = i; break; }
+      if (idx >= 0) { SIM.payroll.slips.splice(idx, 1); return true; }
+    }
+  } catch (e) {}
+  return false;
+}
+function immPayrollHold(day) {
+  /* 日界/9:00 发薪事件守卫：仪式开启时只生成单据、不扣款，入队请签字；
+   * 返回 true 表示已拦截（调用方不要再调 disbursePayroll），false 表示放行旧流程。 */
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  if (!st.payrollCeremony) return false;
+  if (st.payrollSignedDay === day) return false;
+  var ym = _immPayrollYm(day);
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.kind === 'payroll' && q.payload && q.payload.ym === ym && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) return true;
+  }
+  var sum = null, storeTotalC = 0;
+  try { if (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') sum = SIM.calcPayrollSummary(); } catch (e) {}
+  if (!sum) sum = { count: _immEmps().length, gross: 0, netPay: 0, corpExtra: 0, totalCost: _immPayrollTotal() };
+  try {
+    if (typeof SIM !== 'undefined' && SIM.payroll && SIM.payroll.storeAccruedC) {
+      for (var k in SIM.payroll.storeAccruedC) storeTotalC += SIM.payroll.storeAccruedC[k] || 0;
+    }
+  } catch (e) {}
+  var totalCostC = sum.totalCost * 100 + storeTotalC;
+  /* 生成单据（status='待发'，不扣款）：签字时撤下本单再调 disbursePayroll，避免一月两单 */
+  try {
+    if (typeof SIM !== 'undefined' && SIM.payroll && Array.isArray(SIM.payroll.slips)) {
+      var exists = SIM.payroll.slips.some(function (s) { return s.ym === ym; });
+      if (!exists) SIM.payroll.slips.unshift({ id: 'PAY-' + ym, ym: ym, day: day, status: '待发', hq: sum, entries: [], stores: [], netPayC: sum.netPay * 100, totalCostC: totalCostC });
+    }
+  } catch (e) {}
+  st.payrollSlipPreview = { ym: ym, day: day, totalCost: Math.round(totalCostC / 100), netPay: sum.netPay || 0, count: sum.count || 0 };
+  var cash = _immCash();
+  immEnqueue({
+    kind: 'payroll', title: '本月发薪单据请签字', sourceKey: 'payroll-' + ym,
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', from: '财务管理中心' },
+    body: IMM_LINES.payroll,
+    payload: { ym: ym, totalCost: Math.round(totalCostC / 100), netPay: sum.netPay || 0, count: sum.count || 0, cash: cash, enough: cash * 100 >= totalCostC },
+    dueDay: day + 1, canSnooze: false,
+    options: [
+      { id: 'sign', label: '签字确认，发放', hint: '发 ¥' + Math.round(totalCostC / 100).toLocaleString() + '，创始人月薪另走资本账户' },
+      { id: 'later', label: '先不发', hint: '单据留在待发，今天 17:00 再提醒一次' },
+    ],
+  });
+  _immLog('payroll-hold', '发薪日仪式：单据 PAY-' + ym + ' 已生成待签字，未扣款', ym);
+  return true;
+}
+function immPayrollCeremony() {
+  var st = immState();
+  if (st.payrollSlipPreview) return st.payrollSlipPreview;
+  var day = _immDay();
+  var sum = null;
+  try { if (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') sum = SIM.calcPayrollSummary(); } catch (e) {}
+  if (!sum) return null;
+  return { ym: _immPayrollYm(day), day: day, totalCost: sum.totalCost || 0, netPay: sum.netPay || 0, count: sum.count || 0, cash: _immCash(), enough: _immCash() >= (sum.totalCost || 0) };
+}
+function immPayrollSign() {
+  var st = immState();
+  _immPayrollDropPreview();
+  if (typeof SIM === 'undefined' || typeof SIM.disbursePayroll !== 'function') return { ok: false, reason: '发薪引擎未加载' };
+  var r = SIM.disbursePayroll();
+  if (r && r.ok) st.payrollSignedDay = _immDay();
+  _immLog('payroll-sign', '发薪签字：' + (r && r.ok ? '已发放' : '未发（' + ((r && r.reason) || '') + '）'), '');
+  return r || { ok: false, reason: '发薪失败' };
+}
+function immPayrollRemind() {
+  var st = immState();
+  for (var i = 0; i < st.queue.length; i++) {
+    var q = st.queue[i];
+    if (q.kind === 'payroll' && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) {
+      _immFeed('财务管理中心', '郑会计', '发薪单据还在等您签字，签了字才能发下去', '财务');
+      return true;
+    }
+  }
+  return false;
+}
+
+/* ---------- #14 对手与媒体来信 ---------- */
+function immRivalPromoChanceFactor(brandId) {
+  /* 回信缓和：该品牌好感 ≥10 时，下次促销概率 ×0.8（好感每天自然回落 1 点） */
+  var st = immState();
+  var r = st.rivalRapport[brandId] || 0;
+  return r >= 10 ? 0.8 : 1;
+}
+function immLetter(kind, refId) {
+  var st = immState();
+  var day = _immDay();
+  if (kind === 'rival') {
+    var brandId = refId;
+    if (!brandId) return null;
+    /* 同一对手动作 7 天内快讯与来信不双弹：快讯还在队里、或 3 天内未处理，不升级为信 */
+    for (var i = 0; i < st.queue.length; i++) {
+      var q = st.queue[i];
+      if (q.kind === 'rival' && q.payload && q.payload.brandId === brandId && ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0) return null;
+    }
+    for (var j = 0; j < st.doneLog.length; j++) {
+      var d = st.doneLog[j];
+      if (d.kind === 'rival' && d.sourceKey && d.sourceKey.indexOf('rival-' + brandId) === 0) {
+        if (d.result === 'done' && day - d.day < 7) return null;
+        if (d.result === 'expired' && day - d.day < 3) return null;
+      }
+      if (d.kind === 'letter' && d.sourceKey === 'letter-rival-' + brandId && day - d.day < 7) return null;
+    }
+    var brandName = brandId;
+    try {
+      if (typeof rivalBrand === 'function') { var b = rivalBrand(brandId); if (b) brandName = b.name; }
+    } catch (e) {}
+    return immEnqueue({
+      kind: 'letter', title: brandName + '来信了', sourceKey: 'letter-rival-' + brandId + '-' + day,
+      speaker: { name: brandName, pid: 0, role: '对手品牌负责人', from: brandName },
+      body: IMM_LINES.letter.rival.replace('{store}', '广州 1 店').replace('{zone}', '珠江新城'),
+      payload: { sub: 'rival', brandId: brandId, brandName: brandName },
+      options: [
+        { id: 'reply', label: '回信，约个饭', hint: '关系 +10，对方下次促销的可能小一些' },
+        { id: 'ignore', label: '不回', hint: '什么都不发生' },
+      ],
+    });
+  }
+  if (kind === 'press') {
+    if (day < st.pressCooldownUntil) return null;
+    if (day - st.pressLastDay < 7) return null;
+    st.pressLastDay = day;
+    return immEnqueue({
+      kind: 'letter', title: '本地餐饮头条想约采访', sourceKey: 'press-' + Math.floor(day / 7),
+      speaker: { name: '本地餐饮头条记者', pid: 0, role: '媒体记者', from: '本地餐饮头条' },
+      body: IMM_LINES.letter.press,
+      payload: { sub: 'press' },
+      options: [
+        { id: 'accept', label: '接受采访', hint: '口碑回补一些，声望也会涨一点' },
+        { id: 'decline', label: '拒绝采访', hint: '口碑不变；连拒 3 次后 30 天不再来约' },
+      ],
+    });
+  }
+  return null;
+}
+function immPressScan(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var rep = 60;
+  try {
+    if (typeof custBrandRep === 'function' && typeof CUST_SEGS !== 'undefined') {
+      var sum = 0;
+      for (var i = 0; i < CUST_SEGS.length; i++) sum += custBrandRep(CUST_SEGS[i]);
+      rep = Math.round(sum / CUST_SEGS.length * 10) / 10;
+    }
+  } catch (e) {}
+  var last = st.repHistory.length ? st.repHistory[st.repHistory.length - 1] : null;
+  if (!last || last.day !== day) {
+    st.repHistory.push({ day: day, rep: rep });
+    if (st.repHistory.length > 30) st.repHistory.shift();
+  }
+  var old = null;
+  for (var j = st.repHistory.length - 1; j >= 0; j--) if (day - st.repHistory[j].day >= 7) { old = st.repHistory[j]; break; }
+  if (old && Math.abs(rep - old.rep) >= 8) return immLetter('press');
+  /* 新店开业 7 天内，媒体也会来约 */
+  try {
+    var sl = _immStores();
+    for (var k = 0; k < sl.length; k++) {
+      var od = sl[k].openDay || sl[k]._openDay || sl[k].openedDay;
+      if (typeof od === 'number' && day - od >= 0 && day - od <= 7) return immLetter('press');
+    }
+  } catch (e) {}
+  return null;
+}
+
+/* ---------- #15 周例会 ---------- */
+function immWeeklyMeetingDue(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  var weekNo = _immWeekNo(day);
+  var wd = _immWeekday(day);
+  if (wd === 1 && st.meetingLog.queuedWeek !== weekNo && st.meetingLog.lastWeek !== weekNo) return 'weekly';
+  if (wd === 4 && st.meetingLog.extraWeek !== weekNo) {
+    var extra = false;
+    try {
+      if (typeof crisisState === 'function') {
+        var cs = crisisState();
+        if (Array.isArray(cs.active) && cs.active.some(function (x) { return x.state === '进行中'; })) extra = true;
+      }
+    } catch (e) {}
+    if (!extra) {
+      var rigid7 = _immPayrollTotal() / 30 * 7 + _immOp385Daily() * 7 + _immApprovedPendingSum();
+      if (_immCash() < rigid7) extra = true;
+    }
+    if (!extra) {
+      try {
+        var sl = _immStores();
+        for (var i = 0; i < sl.length; i++) { var od = sl[i].openDay || sl[i]._openDay || sl[i].openedDay; if (typeof od === 'number' && day - od >= 0 && day - od <= 7) { extra = true; break; } }
+      } catch (e) {}
+    }
+    if (extra) return 'extra';
+  }
+  return null;
+}
+function _immDefaultOption(item) {
+  if (!item) return null;
+  var p = item.payload || {};
+  switch (item.kind) {
+    case 'crisis': return 'settle';
+    case 'complaint': return 'coupon';
+    case 'delivery': return 'reassign';
+    case 'supplier': return 'accept';
+    case 'pay': return 'payAll';
+    case 'payroll': return 'sign';
+    case 'talk': return p.sub === 'leave' ? 'raise' : p.sub === 'top' ? 'bonus' : 'transfer';
+    case 'ask': return item.options && item.options.length ? item.options[0].id : null;
+    case 'rival': return p.kind === 'promo' ? 'follow' : 'see';
+    case 'letter': return p.sub === 'rival' ? 'reply' : 'accept';
+    default: return null;
+  }
+}
+function immWeeklyMeeting() {
+  var st = immState();
+  var day = _immDay();
+  var weekNo = _immWeekNo(day);
+  var due = immWeeklyMeetingDue(day);
+  if (!due && st.meetingLog.queuedWeek === weekNo) {
+    for (var i = 0; i < st.queue.length; i++) if (st.queue[i].kind === 'meeting' && ['queued', 'showing', 'snoozed'].indexOf(st.queue[i].status) >= 0) return st.queue[i];
+    return null;
+  }
+  if (!due) return null;
+  var agenda = immQueueList()
+    .filter(function (x) { return x.kind !== 'morning' && x.kind !== 'meeting'; })
+    .slice(0, 5)
+    .map(function (x) {
+      var dept = '';
+      if (x.payload) dept = x.payload.deptName || x.payload.dept || '';
+      if (!dept && x.speaker) dept = x.speaker.from || '';
+      return {
+        itemId: x.id, kind: x.kind, title: x.title, dept: dept,
+        speakerName: x.speaker ? x.speaker.name : '', speakerPid: x.speaker ? (x.speaker.pid || 0) : 0,
+        defaultOption: _immDefaultOption(x), decided: false, result: null,
+      };
+    });
+  var item = immEnqueue({
+    kind: 'meeting', title: '周例会 · 第 ' + (weekNo + 1) + ' 周' + (due === 'extra' ? '（加开）' : ''),
+    sourceKey: 'meeting-' + due + '-' + weekNo,
+    speaker: { name: '林静姝', pid: 1, role: '董事会秘书', from: 'CEO 办公室' },
+    body: IMM_LINES.meeting,
+    payload: { weekNo: weekNo, extra: due === 'extra', agenda: agenda, directors: IMM_DIRECTORS },
+    options: [
+      { id: 'close-minutes', label: '散会，纪要进任务督办', hint: '每项拍板结果写成一条督办任务' },
+      { id: 'close-no-minutes', label: '今天先散会，纪要不记', hint: '不生成任务、不记会议' },
+    ],
+  });
+  if (item) {
+    if (due === 'extra') st.meetingLog.extraWeek = weekNo;
+    else st.meetingLog.queuedWeek = weekNo;
+  }
+  return item;
+}
+function immMeetingDecide(meetingId, agendaIdx) {
+  var st = immState();
+  var meet = null;
+  for (var i = 0; i < st.queue.length; i++) if (st.queue[i].id === meetingId && st.queue[i].kind === 'meeting') meet = st.queue[i];
+  if (!meet || !meet.payload || !Array.isArray(meet.payload.agenda)) return { ok: false, reason: '找不到这场例会' };
+  var ag = meet.payload.agenda[agendaIdx];
+  if (!ag || ag.decided) return { ok: false, reason: '这项议程已经拍过板了' };
+  var target = null;
+  for (var j = 0; j < st.queue.length; j++) if (st.queue[j].id === ag.itemId) target = st.queue[j];
+  if (!target) { ag.decided = true; ag.result = { ok: false, reason: '原事项已经不在队列里了' }; return ag.result; }
+  var opt = ag.defaultOption;
+  if (!opt) return { ok: false, reason: '这项议程没有默认拍板选项' };
+  var r = _immExecute(target, opt, {});
+  ag.decided = true;
+  ag.result = r;
+  if (r && r.ok) {
+    target.status = 'done';
+    st.doneLog.unshift({ id: target.id, kind: target.kind, title: target.title, day: _immDay(), result: 'meeting', sourceKey: target.sourceKey });
+    if (st.doneLog.length > 100) st.doneLog.length = 100;
+    if (st.current === target.id) st.current = null;
+  }
+  _immLog('meeting-decide', '周例会议程拍板：' + ag.title + '（' + opt + '）', meet.id);
+  return r || { ok: false, reason: '拍板失败' };
+}
+function immMeetingClose(meetingId, withMinutes) {
+  var st = immState();
+  var meet = null;
+  for (var i = 0; i < st.queue.length; i++) if (st.queue[i].id === meetingId && st.queue[i].kind === 'meeting') meet = st.queue[i];
+  if (!meet) return { ok: false, reason: '找不到这场例会' };
+  var day = _immDay();
+  var weekNo = (meet.payload && typeof meet.payload.weekNo === 'number') ? meet.payload.weekNo : _immWeekNo(day);
+  var decided = (meet.payload && Array.isArray(meet.payload.agenda)) ? meet.payload.agenda.filter(function (a) { return a.decided && a.result && a.result.ok; }) : [];
+  if (withMinutes) {
+    for (var i = 0; i < decided.length; i++) {
+      var ag = decided[i];
+      _immAddTask({ name: '周例会纪要：' + ag.title, dept: ag.dept || '运营管理中心', owner: ag.speakerName || '', due: day + 3, pr: 0 });
+    }
+    try {
+      var rec = { name: '周例会 · 第 ' + (weekNo + 1) + ' 周', when: (typeof fmtDate === 'function' ? fmtDate(day) : '第 ' + day + ' 天'), depts: decided.map(function (a) { return a.dept; }).filter(Boolean).join(' + ') || '总部', host: '董事长', st: '已归档', res: decided.length };
+      if (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && Array.isArray(GAME.state.cross.meet)) GAME.state.cross.meet.unshift(rec);
+      else if (typeof XMEET !== 'undefined' && Array.isArray(XMEET)) XMEET.unshift(rec);
+    } catch (e) {}
+  }
+  st.meetingLog.lastWeek = weekNo;
+  st.meetingLog.lastDay = day;
+  meet.status = 'showing';
+  st.current = meet.id;
+  var next = immCloseCurrent(withMinutes ? 'minutes' : 'no-minutes');
+  _immLog('meeting-close', '周例会散会：' + (withMinutes ? decided.length + ' 项纪要进督办' : '纪要不记'), meet.id);
+  return { ok: true, minutes: !!withMinutes, decided: decided.length, next: next ? next.id : null };
+}
+
+/* ---------- 选项执行（每个选项必须有真实数值后果） ---------- */
+function immDelistDish(storeId, dishId) {
+  var st = immState();
+  var s = _immStoreById(storeId);
+  var sname = s ? s.name : '门店';
+  var dishName = '';
+  var retired = false;
+  try {
+    if (dishId && typeof dishById === 'function') { var d = dishById(dishId); dishName = d ? d.name : ''; }
+    if (dishId && typeof dishRetire === 'function') retired = dishRetire(dishId);
+  } catch (e) {}
+  if (retired) {
+    if (!st.delisted[storeId]) st.delisted[storeId] = [];
+    st.delisted[storeId].push(dishId);
+    if (s) { if (!Array.isArray(s._immDelisted)) s._immDelisted = []; s._immDelisted.push(dishId); }
+    _immFeed('运营管理中心', sname, '「' + (dishName || '出事的菜') + '」已从' + sname + '菜单下架，先冷静几天', '经营');
+    _immLog('ask-takedown', sname + ' 下架「' + dishName + '」（菜单数据层摘牌）', String(storeId));
+    return { ok: true, dishId: dishId, dishName: dishName };
+  }
+  /* 菜品域未加载时的备选：降价行口碑冲击（仍是真实数值后果，不只写文案） */
+  _immImpulse(storeId, null, null, null, 'priceDown');
+  _immFeed('运营管理中心', sname, '「' + (dishName || '出事的菜') + '」先降价稳住客人，等菜品组回来再下架', '经营');
+  _immLog('ask-takedown-fallback', sname + ' 菜品域未在场，下架改走降价口碑行', String(storeId));
+  return { ok: true, fallback: true, dishName: dishName };
+}
+function _immExecute(item, optionId, opts) {
+  opts = opts || {};
+  var p = item.payload || {};
+  var day = _immDay();
+  var st = immState();
+  switch (item.kind) {
+    case 'morning': {
+      st.lastMorningDay = day;
+      return { ok: true, note: optionId === 'urgent' ? '去处理最急的一件' : '晨报已看完' };
+    }
+    case 'ask': {
+      if (p.sub === 'badreview') {
+        if (optionId === 'takedown') return immDelistDish(p.storeId, p.dishId);
+        return { ok: true, note: '先盯着，两天后仍未处理会继续升级' };
+      }
+      if (p.sub === 'leave') {
+        if (optionId === 'talk') {
+          var e = _immEmpById(p.empId);
+          if (!e) return { ok: false, reason: '找不到这位员工' };
+          e.satisfaction = _immClamp((e.satisfaction || 70) + 6, 15, 98);
+          e.stress = _immClamp((e.stress || 40) - 5, 5, 98);
+          _immMemAdd(e, '老板安排 HR 谈心', '关怀');
+          st.talkLog['leave-talk-' + e.id] = (st.talkLog['leave-talk-' + e.id] || 0) + 1;
+          _immFeed('人力资源中心', '林小梅', '已经跟 ' + e.name + ' 谈过了，她说再想想', '人事');
+          _immLog('ask-talk', e.name + ' 留人谈心：满意度 +6、压力 -5', String(e.id));
+          return { ok: true };
+        }
+        return { ok: true, note: '先放一放' };
+      }
+      if (p.sub === 'supply') {
+        if (optionId === 'alt') {
+          var amount = 5000;
+          try {
+            var inv = (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.invItems === 'function') ? GAME.sel.invItems() : [];
+            var row = null;
+            for (var ri = 0; ri < inv.length; ri++) if (inv[ri] && inv[ri][0] === p.itemName) row = inv[ri];
+            var dailyUse = 0;
+            if (row) { var m = String(row[2] || '0').match(/[\d,]+/); dailyUse = m ? +m[0].replace(/,/g, '') : 0; }
+            var price = 12;
+            try { if (typeof SIM !== 'undefined' && SIM._SCM_PRICE) { for (var pi = 0; pi < SIM._SCM_PRICE.length; pi++) if (p.itemName.indexOf(SIM._SCM_PRICE[pi][0]) >= 0) { price = SIM._SCM_PRICE[pi][1]; break; } } } catch (e2) {}
+            amount = Math.max(1000, Math.round(dailyUse * 15 * price));
+          } catch (e3) {}
+          var appr = null;
+          try {
+            if (typeof newAppr === 'function') appr = newAppr('采购申请', '供应链中心', '贾春梅', amount, '备选采购：' + p.itemName + '（断供保供）', p.itemName + ' 库存告急，备选供应商下单保供');
+            else if (typeof SIM !== 'undefined' && SIM.data && typeof SIM.data.appr === 'function') appr = SIM.data.appr('采购申请', '供应链中心', '贾春梅', amount, '备选采购：' + p.itemName + '（断供保供）', p.itemName + ' 库存告急，备选供应商下单保供');
+          } catch (e4) {}
+          if (!appr) return { ok: false, reason: '采购申请发不出去' };
+          _immLog('ask-supply-alt', '备选采购审批已发起：' + p.itemName + ' ¥' + amount, String(appr.id));
+          return { ok: true, apprId: appr.id, amount: amount };
+        }
+        var s0 = _immStores()[0];
+        if (s0) s0.health = _immClamp((s0.health || 80) - 1, 0, 100);
+        _immFeed('供应链中心', '贾春梅', p.itemName + '先限量供应，' + (s0 ? s0.name : '门店') + '健康 -1', '经营');
+        _immLog('ask-supply-limit', p.itemName + ' 限量供应', '');
+        return { ok: true };
+      }
+      if (p.sub === 'cash') {
+        if (optionId === 'loan') return { ok: true, goto: 'bank-loan', note: '去银行贷款页，经营贷年利率 3.85%' };
+        return { ok: true, goto: 'appr-exec', note: '打开待执行审批清单，自选缓付' };
+      }
+      if (p.sub === 'budget') {
+        if (optionId === 'add') {
+          var amt = Math.round((p.budget || 0) * 10000 * 0.1);
+          var ba = null;
+          try {
+            if (typeof newAppr === 'function') ba = newAppr('预算申请', p.deptName, _immDeptLeadName(_immDeptById(p.deptId)) || '财务总监', amt, '预算追加：' + p.deptName + '（+10%）', p.deptName + '本月预算执行率 ' + (p.rate || 90) + '%，追加 10%');
+          } catch (e5) {}
+          if (!ba) return { ok: false, reason: '预算调整单发不出去' };
+          _immLog('ask-budget-add', '预算追加审批已发起：' + p.deptName + ' ¥' + amt, String(ba.id));
+          return { ok: true, apprId: ba.id, amount: amt };
+        }
+        st.budgetHold[p.deptId] = { untilDay: day + 7 };
+        _immFeed('财务管理中心', '郑会计', p.deptName + '接下来一周先收一收，不再新发费用申请', '财务');
+        _immLog('ask-budget-hold', p.deptName + ' 预算收紧 7 天', p.deptId);
+        return { ok: true };
+      }
+      return { ok: false, reason: '没有这个选项' };
+    }
+    case 'talk': {
+      var te = _immEmpById(p.empId);
+      if (!te) return { ok: false, reason: '找不到这位员工' };
+      if (p.sub === 'leave') {
+        if (optionId === 'raise') {
+          var band = _immBandOf(te);
+          var target = Math.ceil(Math.min(Math.max(te.salary * 1.1, te.salary + 500), Math.max(band[1] * 1.1, te.salary + 100)) / 100) * 100;
+          var oldSal = te.salary || 0;
+          te.salary = target;
+          te.satisfaction = _immClamp((te.satisfaction || 70) + 10, 15, 98);
+          te.stress = _immClamp((te.stress || 40) - 8, 5, 98);
+          _immMemAdd(te, '老板亲自谈心并加薪留人', '关怀');
+          _immFeed('人力资源中心', '林小梅', te.name + '留下来了，月薪调到 ¥' + target.toLocaleString() + '，下月发薪按新标准算', '人事');
+          _immLog('talk-raise', te.name + ' 加薪留人：¥' + oldSal + ' → ¥' + target, String(te.id));
+          return { ok: true, oldSalary: oldSal, salary: target };
+        }
+        return { ok: true, note: '好聚好散' };
+      }
+      if (p.sub === 'top') {
+        if (optionId === 'bonus') {
+          if (!_immSpend(IMM_TALK_BONUS, '优秀员工奖金：' + te.name)) return { ok: false, reason: '现金不够，先想办法' };
+          te.satisfaction = _immClamp((te.satisfaction || 70) + 8, 15, 98);
+          te.mood = _immClamp((te.mood || 70) + 6, 10, 98);
+          _immMemAdd(te, '老板当面发奖金', '表扬');
+          _immLog('talk-bonus', te.name + ' 邀功奖金 ¥2,000', String(te.id));
+          return { ok: true };
+        }
+        var cnt = (st.praiseOnlyLog[te.id] || 0) + 1;
+        st.praiseOnlyLog[te.id] = cnt;
+        if (cnt >= 3) {
+          te.satisfaction = _immClamp((te.satisfaction || 70) - 5, 15, 98);
+          _immFeed('人力资源中心', '林小梅', te.name + '听了三次口头表扬，一句奖金没有，嘴上不说，心里凉了', '人事');
+          _immLog('talk-praise-only', te.name + ' 第三次只口头表扬：满意度 -5', String(te.id));
+          return { ok: true, note: '光口头表扬，满意度 -5' };
+        }
+        te.satisfaction = _immClamp((te.satisfaction || 70) + 3, 15, 98);
+        te.mood = _immClamp((te.mood || 70) + 4, 10, 98);
+        return { ok: true };
+      }
+      if (p.sub === 'transfer') {
+        if (optionId === 'transfer') {
+          var depts = _immDepts();
+          var dest = null;
+          for (var di = 0; di < depts.length; di++) {
+            var d = depts[di];
+            if (!d || d.id === te.dept) continue;
+            var staffed = 0;
+            try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.staffedByDept === 'function') staffed = GAME.sel.staffedByDept(d.id); else staffed = _immEmps().filter(function (x) { return x.dept === d.id; }).length; } catch (e6) {}
+            if (staffed < (d.hc || 0)) { dest = d; break; }
+          }
+          if (!dest) return { ok: false, reason: '暂无空缺部门' };
+          var oldDept = te.dept;
+          var moved = false;
+          try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.employees && typeof GAME.mut.employees.transfer === 'function') moved = GAME.mut.employees.transfer(te, dest.id); } catch (e7) {}
+          if (!moved) { te.dept = dest.id; moved = true; }
+          _immMemAdd(te, '老板同意调岗到' + dest.name, '调动');
+          _immFeed('人力资源中心', '林小梅', te.name + '已调到' + dest.name, '人事');
+          _immLog('talk-transfer', te.name + ' 调岗：' + oldDept + ' → ' + dest.id, String(te.id));
+          return { ok: true, dept: dest.id, deptName: dest.name };
+        }
+        te.satisfaction = _immClamp((te.satisfaction || 70) - 3, 15, 98);
+        return { ok: true, note: '先缓一缓，满意度 -3' };
+      }
+      return { ok: false, reason: '没有这个选项' };
+    }
+    case 'crisis': {
+      if (typeof crisisAct !== 'function') return { ok: false, reason: '危机系统未加载' };
+      var target = p.caseId || p.omenId;
+      if (!target) return { ok: false, reason: '找不到这条危机' };
+      if (optionId === 'watch') return { ok: true, note: '先盯着，过期会自己升级' };
+      if (optionId === 'prevent') {
+        var rp = crisisAct(target, 'qaInspect');
+        return rp && rp.ok ? { ok: true, cost: rp.cost || 0 } : { ok: false, reason: (rp && rp.reason) || '处置失败' };
+      }
+      if (optionId === 'clear') {
+        var rc = crisisAct(target, 'backlogClear');
+        return rc && rc.ok ? { ok: true, cost: rc.cost || 0 } : { ok: false, reason: (rc && rc.reason) || '处置失败' };
+      }
+      if (optionId === 'settle') {
+        var r1 = crisisAct(target, 'compensate');
+        if (!r1 || !r1.ok) return { ok: false, reason: (r1 && r1.reason) || '赔付失败' };
+        var r2 = crisisAct(target, 'statement');
+        if (!r2 || !r2.ok) return { ok: true, cost: r1.cost || 0, note: '赔付已做，声明没发出去' };
+        return { ok: true, cost: (r1.cost || 0) + (r2.cost || 0) };
+      }
+      if (optionId === 'statement') {
+        var rs = crisisAct(target, 'statement');
+        return rs && rs.ok ? { ok: true, cost: rs.cost || 0, note: '声明已发，但还差赔付，压不回去' } : { ok: false, reason: (rs && rs.reason) || '声明失败' };
+      }
+      if (optionId === 'investigate') {
+        var ri = crisisAct(target, 'investigation');
+        if (ri && ri.ok) return { ok: true, cost: ri.cost || 0, note: '查清楚了，还得再选赔付或声明' };
+        var rv = crisisAct(target, 'verify');
+        return rv && rv.ok ? { ok: true, cost: rv.cost || 0, note: '核查了一遍，还得再选赔付或声明' } : { ok: false, reason: ((ri && ri.reason) || (rv && rv.reason) || '调查失败') };
+      }
+      return { ok: false, reason: '没有这个选项' };
+    }
+    case 'rival': {
+      if (optionId === 'follow') return _immRivalFollowPrice(p.storeId);
+      if (optionId === 'promo') return _immRivalPromoBurn(p.storeId);
+      if (optionId === 'see') return { ok: true, goto: 'rivalry' };
+      return { ok: true, note: '先不管' };
+    }
+    case 'delivery': {
+      var o = null;
+      try { if (typeof delivState === 'function') o = delivState().orders.filter(function (x) { return x.id === p.orderId; })[0] || null; } catch (e) {}
+      if (!o) return { ok: true, stale: true, note: '这单已经送完了，不用再处理' };
+      if (optionId === 'reassign') {
+        if (typeof delivReassignOrder !== 'function') return { ok: false, reason: '配送系统未加载' };
+        var r = delivReassignOrder(p.orderId);
+        if (!r) return { ok: false, reason: '现在没有空闲骑手' };
+        _immFeed('配送管理中心', '杨阳', p.orderId + ' 已改派另一位骑手', '经营');
+        _immLog('delivery-reassign', p.orderId + ' 改派骑手', p.orderId);
+        return { ok: true, rider: r.id };
+      }
+      if (optionId === 'compensate') {
+        o.cost = o.cost || {};
+        o.cost.compensation = (o.cost.compensation || 0) + 10;
+        if (o.anomaly) o.anomaly.handled = '已补偿顾客 ¥10';
+        _immFeed('配送管理中心', '杨阳', p.orderId + ' 已补偿顾客 ¥10 券，签收时结算', '经营');
+        _immLog('delivery-compensate', p.orderId + ' 补偿 ¥10', p.orderId);
+        return { ok: true };
+      }
+      return { ok: true, note: '先晾着，等等看' };
+    }
+    case 'supplier': {
+      var cat = p.cat;
+      var idx = st.supplier.index[cat];
+      if (optionId === 'accept') {
+        st.supplier.lock[cat] = { idx: idx, untilDay: day + 30 };
+        _immFeed('供应链中心', '贾春梅', cat + '按新价锁定 30 天，往后采购单都按这个价结算', '经营');
+        _immLog('supplier-accept', cat + ' 接受新价，指数 ' + idx + ' 锁 30 天', cat);
+        return { ok: true, idx: idx };
+      }
+      if (optionId === 'press') {
+        var win = ((day * 7 + _immHash(cat)) % 10) < 6; /* 成功率 60%，确定性随机 */
+        if (win) {
+          var ni = Math.max(85, idx - 3);
+          st.supplier.index[cat] = ni;
+          st.supplier.lock[cat] = { idx: ni, untilDay: day + 30 };
+          _immFeed('供应链中心', '贾春梅', cat + '压下来 3%，指数 ' + ni + '，锁定 30 天', '经营');
+          _immLog('supplier-press-win', cat + ' 压价成功：' + idx + ' → ' + ni, cat);
+          return { ok: true, idx: ni };
+        }
+        st.supplier.strain[cat] = { untilDay: day + 7 };
+        _immFeed('供应链中心', '贾春梅', cat + '那家谈崩了，对方拂袖而去，7 天内没得谈，断供也更敏感了', '经营');
+        _immLog('supplier-press-fail', cat + ' 压价失败：7 天无谈价入口，断供阈值收紧', cat);
+        return { ok: true, failed: true };
+      }
+      if (optionId === 'alt') {
+        st.supplier.alt[cat] = true;
+        st.supplier.index[cat] = Math.min(115, idx + 2);
+        st.supplier.onTime = { total: 100, on: 95 };
+        st.supplier.noTalkUntil[cat] = day + 30;
+        _immFeed('供应链中心', '贾春梅', cat + '换了备选供应商，贵 2%，但准时率回到 95%', '经营');
+        _immLog('supplier-alt', cat + ' 换备选：指数 +2%，准时率重置 95%', cat);
+        return { ok: true, idx: st.supplier.index[cat] };
+      }
+      return { ok: false, reason: '没有这个选项' };
+    }
+    case 'complaint': {
+      if (optionId === 'coupon') {
+        if (typeof custHandleComplaint !== 'function') return { ok: false, reason: '客诉系统未加载' };
+        var amt = _immClamp(Math.round(opts.amt || IMM_COUPON_DEFAULT), 15, 30);
+        var okc = custHandleComplaint(p.complaintId, 'coupon', amt);
+        if (!okc) return { ok: false, reason: '现金不够，先想办法' };
+        _immLog('complaint-coupon', '投诉信补券 ¥' + amt + '：' + p.complaintId, p.complaintId);
+        return { ok: true, amount: amt };
+      }
+      if (optionId === 'refund') {
+        var refund = p.orderAmount || IMM_REFUND_FALLBACK;
+        if (!_immSpend(refund, '客诉退款：' + (p.storeName || ''))) return { ok: false, reason: '现金不够，先想办法' };
+        if (typeof custHandleComplaint === 'function') custHandleComplaint(p.complaintId, 'reply');
+        _immLog('complaint-refund', '投诉信退款 ¥' + refund + '：' + p.complaintId, p.complaintId);
+        return { ok: true, amount: refund };
+      }
+      return { ok: true, note: '先晾着，3 天后会继续升级' };
+    }
+    case 'pay': {
+      if (optionId === 'payAll') return immPayAll();
+      return { ok: true, note: '先不付' };
+    }
+    case 'payroll': {
+      if (optionId === 'sign') return immPayrollSign();
+      return { ok: true, note: '先不发' };
+    }
+    case 'letter': {
+      if (p.sub === 'rival') {
+        if (optionId === 'reply') {
+          st.rivalRapport[p.brandId] = Math.min(100, (st.rivalRapport[p.brandId] || 0) + 10);
+          _immFeed('品牌营销中心', '孙悦', '给' + (p.brandName || '对手') + '回了信，约了个饭，对方态度缓和了不少', '经营');
+          _immLog('letter-reply', '回信对手 ' + p.brandName + '：关系 +10', p.brandId);
+          return { ok: true };
+        }
+        return { ok: true, note: '不回' };
+      }
+      if (optionId === 'accept') {
+        var n = 0;
+        try {
+          var replied = (typeof CUST_IMPACT !== 'undefined' && CUST_IMPACT.replied) ? CUST_IMPACT.replied : null;
+          var lags = (typeof CUST_SEG_LAG !== 'undefined') ? CUST_SEG_LAG : { office: 2, student: 1, family: 3, tourist: 2 };
+          var stores = _immStores();
+          var segs = (typeof CUST_SEGS !== 'undefined') ? CUST_SEGS : ['office', 'student', 'family', 'tourist'];
+          for (var si = 0; si < stores.length; si++) {
+            for (var gi = 0; gi < segs.length; gi++) {
+              var sg = segs[gi];
+              var dv = replied ? replied[sg] * 0.5 : 0.5;
+              n += _immImpulse(stores[si].id, sg, dv, lags[sg], 'replied');
+            }
+          }
+        } catch (e) {}
+        _immFeed('品牌营销中心', '孙悦', '接受了本地餐饮头条的采访，聊了行无疆这半年的打法', '经营');
+        _immLog('letter-press-accept', '接受媒体采访：口碑回补 ' + n + ' 条（replied 行一半）', '');
+        return { ok: true, impulses: n };
+      }
+      st.pressDeclined++;
+      if (st.pressDeclined >= 3) { st.pressCooldownUntil = day + 30; st.pressDeclined = 0; }
+      return { ok: true, note: '拒绝采访' };
+    }
+    default:
+      return { ok: false, reason: '没有这个选项' };
+  }
+}
+function immChoose(id, optionId, opts) {
+  var st = immState();
+  var item = null;
+  for (var i = 0; i < st.queue.length; i++) if (st.queue[i].id === id) item = st.queue[i];
+  if (!item) return { ok: false, reason: '找不到这件事' };
+  if (['done', 'expired'].indexOf(item.status) >= 0) return { ok: false, reason: '这件事已经处理过了' };
+  if (item.status === 'snoozed') { item.status = 'showing'; st.current = item.id; }
+  /* 从待办清单直接点的事项：先置为当前，执行后才能正确结案进 doneLog */
+  if (item.status === 'queued') { item.status = 'showing'; st.current = item.id; }
+  /* #9：展示与选择时按入队同口径复核源对象；已不在则直接结案丢弃，
+   * 返回 ok:true（带 stale 标记）让弹窗关掉，不要拿 ok:false 晾住玩家。 */
+  if (!_immValidate(item)) {
+    _immDiscardStale(item);
+    var nx = immShowNext();
+    return { ok: true, stale: true, discarded: true, next: nx ? { id: nx.id, kind: nx.kind, title: nx.title } : null };
+  }
+  if (item.kind === 'meeting') {
+    if (optionId === 'close-minutes') return immMeetingClose(id, true);
+    if (optionId === 'close-no-minutes') return immMeetingClose(id, false);
+    return { ok: false, reason: '周例会先逐项拍板，再散会' };
+  }
+  /* 发薪「先不发」：不结案，单据留在待发，今天 17:00 再提醒一次 */
+  if (item.kind === 'payroll' && optionId === 'later') {
+    item.status = 'snoozed';
+    item.snoozedUntil = _immDay() * 1440 + 1020;
+    if (st.current === item.id) st.current = null;
+    _immLog('payroll-later', '发薪单据先不发，17:00 再提醒', item.id);
+    return { ok: true, deferred: true };
+  }
+  var opt = null;
+  for (var j = 0; j < item.options.length; j++) if (item.options[j].id === optionId) opt = item.options[j];
+  if (!opt) return { ok: false, reason: '没有这个选项' };
+  var r = _immExecute(item, optionId, opts || {});
+  if (r && r.stale) { /* 执行瞬间源对象刚消失：同样直接结案丢弃，不报失败 */
+    _immDiscardStale(item);
+    var nx2 = immShowNext();
+    r.next = nx2 ? { id: nx2.id, kind: nx2.kind, title: nx2.title } : null;
+    return r;
+  }
+  if (!r || !r.ok) return r || { ok: false, reason: '执行失败' };
+  var next = immCloseCurrent(optionId);
+  r.next = next ? { id: next.id, kind: next.kind, title: next.title } : null;
+  return r;
+}
+
+/* ---------- 日界总入口（sim.js _onDayBoundary 调） ---------- */
+function immDayBoundary(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var st = immState();
+  immExpireSweep(day);
+  immSupplierScan(day);
+  immAskScan(day);
+  immTalkScan(day);
+  immPressScan(day);
+  immMorningBrief(day);
+  immPromoBurnTick(day);
+  immRectifySettle(day);
+  immPrestige(true);
+  /* 对手好感每天自然回落 1 点（回信缓和一阵子，不是永久的） */
+  for (var b in st.rivalRapport) if (st.rivalRapport[b] > 0) st.rivalRapport[b]--;
+  immWeeklyMeeting();
+  return immQueueList().length;
+}
+function immTick(day, min) {
+  var st = immState();
+  _immRequeueSnoozed(st);
+  return immShowNext();
+}
+function immBudgetHoldActive(deptId, day) {
+  var st = immState();
+  var h = st.budgetHold[deptId];
+  if (!h) return false;
+  if (typeof day !== 'number') day = _immDay();
+  return day <= h.untilDay;
+}
+
+/* ================= IMMERSION API（给界面组 immersion-ui.js 的调用入口） =================
+ * immGetCurrent()            当前正弹的事项（无则 null）
+ * immQueueList()             待办清单（按优先级排好）
+ * immChoose(id, optionId, opts) 选一个选项并执行真实后果，返回 {ok, next}
+ * immSnooze(id)              稍后再说（4 小时后重新排队）
+ * immShowNext() / immDequeue() 弹下一件
+ * immPrestige()              声望 {value, title, pressLine}
+ * immMorningBrief(day)       晨报入队（返回事项；payload.lines 是五行读数）
+ * immSignData(id) / immSignAct(id, action, opinion) / immSignAppr(id, action, opinion)
+ * immStoreVisit(storeId)     视察汇报数据；immVisitPraise/Scold/Rectify(storeId) 三拍板
+ * immMgrRecord(storeId)      店长记录（GAME.state.immersion.mgrs[storeId]，满意度/心情/压力）
+ * immPayrollCeremony()       发薪单据预览；immPayrollSign() 签字发放
+ * immPayRequest()            请款汇总入队；immPayOne(id) / immPayAll() 逐笔/全部付款
+ * immWeeklyMeeting()         周例会入队；immMeetingDecide(id, idx) 逐项拍板；immMeetingClose(id, withMinutes) 散会
+ * immPriceFor(cat)           供应商品类结算价系数（采购单创建处读它）
+ * immToastGuard() / immToastBuffer(text) / immFlushToastBuffer()  弹窗期间 toast 缓冲
+ * immRestore()               读档恢复；immDayBoundary(day) 日界总入口
+ */
+IMMERSION_READY = true;
+/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */
+/* ================= 沉浸感 15 项 · 界面层 v1.6（sandbox/immersion-ui.js） =================
+ * 界面组交付 · 只写界面，不碰 twin.html，不改任何逻辑代码。
+ * 逻辑层：sandbox/immersion.js（代码开发组并行实现）。
+ * 拼入位置（集成组注意，见文件末尾 IMMERSION_UI_SPLICE）：
+ *   1) 本文件拼在 portraits.js 之后、immersion.js 之后（渲染要用到 portraitImg，
+ *      选项回调要调逻辑层 IMMERSION API）。
+ *   2) immersion-ui.css 拼入 twin.html <style> 末尾（z-index 1000/1010，见 CSS 文件头）。
+ *   3) 顶栏声望三段 + 铃铛入口：集成组在 twin.html 顶栏加两处挂点
+ *      <span id="immPrestige"></span> 与 <button id="immBell">，本文件只负责渲染内容。
+ *   4) toast 守卫：toastMsg 入口加一行 `if (typeof immToastGuard === 'function' && immToastGuard(msg)) return;`
+ *     （#toast z-index 700、#sheetToast z-index 900；本弹层 z-index 1000/1010，
+ *      递事弹窗打开期间 toast 一律进缓冲，关闭后 1 秒内按序吐出）。
+ * 适配层：ImmUI.api 优先调逻辑层 window.IMMERSION（immGetCurrent / immChoose /
+ *   immSnooze / immQueueList），其次调 immersion.js 的全局 imm* 函数；
+ *   逻辑层尚未就绪时，渲染函数仍可凭传入的事项数据独立工作（演示/冒烟用），
+ *   选项点击走传入的 onPick 回调，不伪造任何数值后果。
+ * 头像：只经 portraitImg / portraitPid 现查，存档只落 pid；供应商、对手、媒体
+ *   无头像，用首字圆牌，绝不盗用员工头像冒充。
+ * 文案红线：界面只写游戏世界里的事；架构术语与功能清单式副标题一律不进界面。
+ *   交付前已按 game_ui_copy_audit 逐条自查（见回执）。
+ */
+var IMMERSION_UI_READY = true;
+
+/* ---------- 小工具 ---------- */
+function immUIEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function immUIFmt(n) {
+  if (n == null || isNaN(+n)) return '—';
+  return '¥' + Math.round(+n).toLocaleString('en-US');
+}
+function immUIFmtWan(n) { /* 万元口径：发薪单等大额用 */
+  if (n == null || isNaN(+n)) return '—';
+  return '¥' + (Math.round(+n) / 10000).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' 万';
+}
+function immUIAvatar(person, px) {
+  /* person 可为姓名 / pid / EMP 对象 / 门店对象；未命中时 portraitImg 已回落首字圆牌 */
+  if (typeof portraitImg === 'function') return portraitImg(person, px || 64);
+  var ch = immUIEsc((person && person.name) || person || '?').charAt(0);
+  return '<span class="imm-disc">' + ch + '</span>';
+}
+function immUIDisc(text, px) {
+  /* 无头像的来信人（供应商 / 对手品牌 / 媒体记者）：首字圆牌 + 身份字，不用员工头像 */
+  return '<span class="imm-disc" style="width:' + (px || 64) + 'px;height:' + (px || 64) + 'px;font-size:' + Math.round((px || 64) * 0.4) + 'px">' + immUIEsc(String(text || '?').charAt(0)) + '</span>';
+}
+
+/* ---------- 薄适配层：只调逻辑层 IMMERSION API ---------- */
+var ImmUI = {
+  api: null,
+  _toastBuf: [],
+  _open: false,
+  _currentId: null,
+  resolveApi: function () {
+    if (this.api) return this.api;
+    if (typeof window !== 'undefined' && window.IMMERSION) { this.api = window.IMMERSION; return this.api; }
+    /* immersion.js 全局函数形态（设计稿 §6.1；函数名以代码开发组回执为准：
+     * immGetCurrent / immChoose / immSnooze / immQueueList / immShowNext /
+     * immOpenItem 由集成桥接提供，immPayOne / immPayAll / immMeetingDecide） */
+    if (typeof immShowNext === 'function' || typeof immEnqueue === 'function') {
+      this.api = {
+        getCurrent: function () { return (typeof immGetCurrent === 'function') ? immGetCurrent() : null; },
+        choose: function (id, optId, extra) {
+          if (typeof immChoose === 'function') {
+            var o = extra;
+            if (typeof extra === 'string' && /^\d+$/.test(extra)) o = { amt: +extra }; /* 投诉信补券档位 ¥15/20/30 */
+            return immChoose(id, optId, o);
+          }
+          if (typeof immCloseCurrent === 'function') return immCloseCurrent({ id: id, option: optId, extra: extra });
+          return false;
+        },
+        snooze: function (id) { if (typeof immSnooze === 'function') return immSnooze(id); return false; },
+        queueList: function () { if (typeof immQueueList === 'function') return immQueueList(); return []; },
+        jump: function (target) { if (typeof immJumpTo === 'function') return immJumpTo(target); return false; },
+        showNext: function () {
+          if (typeof immShowNext === 'function') { var it = immShowNext(); return it ? immRenderItem(it) : null; }
+          return null;
+        },
+        openItem: function (id) { if (typeof immOpenItem === 'function') return immOpenItem(id); return null; },
+        visitAction: function (action, storeId) {
+          if (action === 'praise' && typeof immVisitPraise === 'function') return immVisitPraise(storeId);
+          if (action === 'scold' && typeof immVisitScold === 'function') return immVisitScold(storeId);
+          if (action === 'rectify' && typeof immVisitRectify === 'function') return immVisitRectify(storeId);
+          return null;
+        },
+        payOne: function (id) { if (typeof immPayOne === 'function') return immPayOne(id); return null; },
+        payAll: function () { if (typeof immPayAll === 'function') return immPayAll(); return null; },
+        decideAgenda: function (meetingId, idx) { if (typeof immMeetingDecide === 'function') return immMeetingDecide(meetingId, idx); return null; }
+      };
+      return this.api;
+    }
+    this.api = null;
+    return null;
+  },
+  /* 选项点击：队列里的真事项走逻辑层 immChoose（执行真实后果）；
+   * 签字/请款等非队列弹窗（id 不在队列里）直接走渲染时传入的 onPick；
+   * onPick 返回 false 表示它自己管关闭（如签字盖章动效 450ms 后再关）。
+   * 执行失败（ok:false，如现金不够）不关弹窗，让玩家换个选项。 */
+  pick: function (itemId, optId, extra, onPick) {
+    var api = this.resolveApi();
+    var inQueue = false;
+    if (api && typeof api.queueList === 'function') {
+      try { inQueue = api.queueList().some(function (q) { return q.id === itemId; }); } catch (e) {}
+    }
+    if (inQueue && api && typeof api.choose === 'function') {
+      var r = api.choose(itemId, optId, extra);
+      if (r && r.ok) {
+        if (r.goto) {
+          ImmUI._suppressUntil = Date.now() + 5000;
+          ImmUI.close();
+          if (typeof immJumpTo === 'function') immJumpTo(r.goto);
+          return;
+        }
+        ImmUI.close();
+        return;
+      }
+      if (r && r.ok === false) {
+        if (typeof toastMsg === 'function') toastMsg(r.reason || '这件事现在办不了');
+        return;
+      }
+    }
+    if (typeof onPick === 'function') { var keep = onPick(optId, extra); if (keep === false) return; ImmUI.close(); return; }
+    ImmUI.close();
+  },
+  snooze: function (itemId, onSnooze) {
+    var api = this.resolveApi();
+    if (api && typeof api.snooze === 'function') api.snooze(itemId);
+    if (typeof onSnooze === 'function') onSnooze();
+    ImmUI.close();
+  },
+  /* toast 守卫：弹层打开期间 toast 不直接渲染，进缓冲（上限 5 条，超限只留最新 5 条） */
+  toastGuard: function (msg) {
+    if (!this._open) return false;
+    this._toastBuf.push(msg);
+    if (this._toastBuf.length > 5) this._toastBuf = this._toastBuf.slice(-5);
+    return true;
+  },
+  flushToastBuffer: function () {
+    var buf = this._toastBuf.slice(); this._toastBuf = [];
+    if (!buf.length || typeof toastMsg !== 'function') return;
+    buf.forEach(function (m, i) { setTimeout(function () { toastMsg(m); }, 1000 + i * 300); });
+  }
+};
+function immToastGuard(msg) { return ImmUI.toastGuard(msg); }
+function immFlushToastBuffer() { ImmUI.flushToastBuffer(); }
+
+/* ---------- 弹窗通用壳（设计稿 §1.3，所有 12 项共用） ---------- */
+/* opts: { item, kindLabel, speaker:{name,pid,role,place}|{disc,role,place},
+ *   title, body:[句...], facts:[{k,v}...], options:[{id,label,hint,primary,disabled,disabledReason}],
+ *   snoozable, expired, expiredNote, onPick, onSnooze, wide, extraHtml, footerNote } */
+function immShell(opts) {
+  var it = opts.item || {};
+  var sp = opts.speaker || (it.speaker || {});
+  var avatar = sp.disc ? immUIDisc(sp.disc, 64)
+    : immUIAvatar(sp.pid != null ? sp.pid : sp.name, 64);
+  var facts = (opts.facts || []).map(function (f) {
+    return '<div class="imm-fact"><span class="imm-fk">' + immUIEsc(f.k) + '</span><span class="imm-fv">' + f.v + '</span></div>';
+  }).join('');
+  var body = (opts.body || []).map(function (p) {
+    return '<p class="imm-body-p">' + p + '</p>';
+  }).join('');
+  var optBtns = (opts.options || []).map(function (o) {
+    var dis = o.disabled ? ' disabled' : '';
+    var hint = o.hint ? '<span class="imm-opt-hint">' + immUIEsc(o.hint) + '</span>' : '';
+    var why = (o.disabled && o.disabledReason) ? '<span class="imm-opt-hint">' + immUIEsc(o.disabledReason) + '</span>' : '';
+    return '<button class="imm-opt' + (o.primary ? ' imm-opt-gold' : '') + '"' + dis +
+      ' data-imm-opt="' + immUIEsc(o.id) + '">' + immUIEsc(o.label) + hint + why + '</button>';
+  }).join('');
+  var snoozeBtn = opts.snoozable
+    ? '<button class="imm-snooze" data-imm-snooze="1">稍后再说</button>' : '';
+  var expired = opts.expired
+    ? '<div class="imm-expired">这件事已经过了处理时间：' + immUIEsc(opts.expiredNote || '按原来的规矩办了') + '</div>' : '';
+  var html =
+    '<div class="imm-overlay" id="immOverlay">' +
+      '<div class="imm-dialog' + (opts.wide ? ' imm-wide' : '') + '" role="dialog" aria-label="' + immUIEsc(opts.title || '') + '">' +
+        '<div class="imm-head">' +
+          '<div class="imm-speaker">' + avatar +
+            '<div><div class="imm-sp-name">' + immUIEsc(sp.name || sp.disc || '') + '</div>' +
+            '<div class="imm-sp-role">' + immUIEsc([sp.role, sp.place].filter(Boolean).join(' · ')) + '</div></div>' +
+          '</div>' +
+          (opts.kindLabel ? '<span class="imm-kind">' + immUIEsc(opts.kindLabel) + '</span>' : '') +
+        '</div>' +
+        '<h3 class="imm-title">' + immUIEsc(opts.title || '') + '</h3>' +
+        body + (opts.extraHtml || '') +
+        (facts ? '<div class="imm-facts">' + facts + '</div>' : '') +
+        expired +
+        '<div class="imm-opts">' + optBtns + '</div>' +
+        '<div class="imm-foot">' + snoozeBtn +
+          (opts.footerNote ? '<span class="imm-foot-note">' + immUIEsc(opts.footerNote) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  ImmUI._open = true; ImmUI._currentId = it.id || null;
+  var host = document.getElementById('immHost');
+  if (!host) { host = document.createElement('div'); host.id = 'immHost'; document.body.appendChild(host); }
+  host.innerHTML = html;
+  host.querySelectorAll('[data-imm-opt]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      var extra = null;
+      var sel = host.querySelector('[data-imm-extra]');
+      if (sel) extra = sel.value;
+      ImmUI.pick(it.id, b.dataset.immOpt, extra, opts.onPick);
+    });
+  });
+  var sn = host.querySelector('[data-imm-snooze]');
+  if (sn) sn.addEventListener('click', function () { ImmUI.snooze(it.id, opts.onSnooze); });
+  var ov = host.querySelector('#immOverlay');
+  if (ov) ov.addEventListener('click', function (e) { if (e.target === ov && opts.dismissable !== false) ImmUI.close(); });
+  return host;
+}
+function immClose() { ImmUI.close(); }
+ImmUI.close = function () {
+  var host = document.getElementById('immHost');
+  if (host) host.innerHTML = '';
+  ImmUI._open = false; ImmUI._currentId = null;
+  setTimeout(function () { ImmUI.flushToastBuffer(); }, 1000);
+  if (ImmUI._suppressUntil && Date.now() < ImmUI._suppressUntil) return; /* 跳转后 5 秒内不自动弹下一件 */
+  var api = ImmUI.resolveApi();
+  if (api && typeof api.showNext === 'function') api.showNext();
+  else if (typeof immShowNext === 'function') immShowNext();
+};
+
+/* 信纸式弹层（#11 投诉信、#14 来信共用）：米色信纸 + 署名行 */
+function immLetterShell(opts) {
+  var o = Object.assign({}, opts, { extraHtml:
+    '<div class="imm-letter">' + (opts.letterHtml || '') +
+    (opts.signoff ? '<div class="imm-signoff">' + opts.signoff + '</div>' : '') + '</div>' +
+    (opts.extraHtml || '') });
+  return immShell(o);
+}
+
+/* ---------- #7 老板声望顶栏常驻（§2） ---------- */
+/* prestige: { value, title, pressLine }；集成组把返回值拼进顶栏 #immPrestige */
+function immPrestigeBar(prestige) {
+  var p = prestige || {};
+  var v = (p.value == null ? '—' : p.value);
+  return '<span class="imm-prestige" title="' + immUIEsc(p.pressLine || '') + '">' +
+    '<span class="imm-prestige-title">董事长 · ' + immUIEsc(p.title || '新锐掌舵人') + '</span>' +
+    '<span class="imm-prestige-val">声望 ' + v + '</span>' +
+    (p.pressLine ? '<span class="imm-prestige-press">' + immUIEsc(p.pressLine) + '</span>' : '') +
+    '</span>';
+}
+function immRenderPrestige(prestige) {
+  var el = document.getElementById('immPrestige');
+  if (el) el.innerHTML = immPrestigeBar(prestige);
+}
+
+/* ---------- 顶栏铃铛 / 待办入口：队列清单（§1.1） ---------- */
+function immQueueListUI(items) {
+  var list = items || [];
+  if (!list.length) {
+    return '<div class="imm-queue glass"><h4>待办</h4>' +
+      '<div class="imm-empty">眼下没有等着你拿主意的事，有新情况会有人来找你。</div></div>';
+  }
+  var rows = list.map(function (it) {
+    var sp = it.speaker || {};
+    return '<div class="imm-qrow" data-imm-q="' + immUIEsc(it.id) + '">' +
+      immUIAvatar(sp.pid != null ? sp.pid : sp.name, 36) +
+      '<div class="imm-q-main"><div class="imm-q-title">' + immUIEsc(it.title || '') + '</div>' +
+      '<div class="imm-q-sub">' + immUIEsc((sp.name || '') + (sp.role ? ' · ' + sp.role : '')) +
+      (it.dueDay != null ? ' · 剩 ' + Math.max(0, it.dueDay - (typeof gDay !== 'undefined' ? gDay : 0)) + ' 天' : '') + '</div></div>' +
+      '<button class="actBtn" data-imm-qgo="' + immUIEsc(it.id) + '">处理</button></div>';
+  }).join('');
+  return '<div class="imm-queue glass"><h4>待办 · ' + list.length + ' 件</h4>' +
+    '<div class="imm-q-list">' + rows + '</div>' +
+    '<div class="imm-q-note">一件一件来，急的排在前面。</div></div>';
+}
+function immOpenQueue() {
+  var api = ImmUI.resolveApi();
+  var items = (api && typeof api.queueList === 'function') ? api.queueList() : [];
+  var host = document.getElementById('immQueueHost');
+  if (!host) { host = document.createElement('div'); host.id = 'immQueueHost'; document.body.appendChild(host); }
+  host.innerHTML = immQueueListUI(items);
+  host.querySelectorAll('[data-imm-qgo]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      host.innerHTML = '';
+      if (api && typeof api.openItem === 'function') api.openItem(b.dataset.immQgo);
+      else if (typeof immOpenItem === 'function') immOpenItem(b.dataset.immQgo);
+    });
+  });
+}
+
+/* ---------- #1 秘书晨报（全屏 / 大弹层） ---------- */
+/* data: { secretary:{name:'林静姝',pid:1,role:'董事会秘书',place:'CEO 办公室'},
+ *   settle:{rev,profit,topStore,warnCount}|null, urgent:[{title}...3],
+ *   weather, rivalLine, apprCount, apprTop:{title,amount}|null,
+ *   cashNote:'够用到月底'|'勉强够用，要留神'|'不够，先想办法', cash, dayLabel } */
+function immMorningBriefUI(data, cbs) {
+  cbs = cbs || {};
+  var d = data || {};
+  var sec = d.secretary || { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' };
+  var settle = d.settle
+    ? '昨日营收 ' + immUIFmt(d.settle.rev) + '，赚了 ' + immUIFmt(d.settle.profit) +
+      (d.settle.topStore ? '，卖得最好的是' + d.settle.topStore : '') +
+      (d.settle.warnCount ? '，有 ' + d.settle.warnCount + ' 家店亏了钱' : '，没有店亏钱')
+    : '昨日还没有结算数字';
+  var urgent = (d.urgent || []).slice(0, 3).map(function (u, i) {
+    return '<div class="imm-mrow" data-imm-jump="urgent:' + i + '"><span class="imm-mnum">' + (i + 1) + '</span><span>' + immUIEsc(u.title || '') + '</span><span class="imm-mgo">去看看 ›</span></div>';
+  }).join('') || '<div class="imm-mrow"><span>今日暂无急事</span></div>';
+  var rows =
+    '<div class="imm-mrow" data-imm-jump="finance"><span class="imm-mk">昨日营收</span><span>' + immUIEsc(settle) + '</span><span class="imm-mgo">去看看 ›</span></div>' +
+    '<div class="imm-msec">今日最急的 3 件事</div>' + urgent +
+    '<div class="imm-mrow"><span class="imm-mk">天气与对手</span><span>' + immUIEsc((d.weather || '') + (d.rivalLine ? '；' + d.rivalLine : '；对手今天没新动作')) + '</span>' +
+      (d.rivalLine ? '<span class="imm-mgo" data-imm-jump="rival">去看看 ›</span>' : '') + '</div>' +
+    '<div class="imm-mrow" data-imm-jump="appr"><span class="imm-mk">等你批的单子</span><span>' + (d.apprCount || 0) + ' 件' +
+      (d.apprTop ? '，最大的一笔是「' + immUIEsc(d.apprTop.title) + '」' + immUIFmt(d.apprTop.amount) : '') + '</span><span class="imm-mgo">去看看 ›</span></div>' +
+    '<div class="imm-mrow"><span class="imm-mk">账上的钱</span><span>' + immUIEsc(d.cashNote || '') +
+      (d.cash != null ? '（现在账上有 ' + immUIFmt(d.cash) + '）' : '') + '</span></div>';
+  return immShell({
+    item: { id: (d._itemId || 'IMM-morning'), kind: 'morning' },
+    speaker: sec, kindLabel: '晨报', title: '早安，董事长',
+    body: ['今天是' + (d.dayLabel || '') + '，先把昨天的账和今天要紧的事跟您过一遍。'],
+    extraHtml: '<div class="imm-morning">' + rows + '</div>',
+    options: [
+      { id: 'ok', label: '知道了', hint: '今天不再提醒', primary: true },
+      { id: 'urgent', label: '去处理最急的一件', hint: '直接打开排在最前面的事' }
+    ],
+    snoozable: true,
+    wide: true,
+    onPick: function (optId) {
+      if (optId === 'urgent' && typeof cbs.onUrgent === 'function') cbs.onUrgent();
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId);
+    },
+    onSnooze: cbs.onSnooze
+  });
+}
+/* 晨报行内跳转：集成组把 data-imm-jump 交给现有页面跳转（只打开现有页面，不新做页面） */
+document.addEventListener('click', function (e) {
+  var t = e.target.closest ? e.target.closest('[data-imm-jump]') : null;
+  if (!t) return;
+  var api = ImmUI.resolveApi();
+  if (api && typeof api.jump === 'function') api.jump(t.dataset.immJump);
+});
+
+/* ---------- #2 员工主动请示 ---------- */
+function immAskUI(item, cbs) {
+  return immShell({
+    item: item,
+    speaker: item.speaker, kindLabel: '请示', title: item.title || '有人找你拿主意',
+    body: item.body ? [item.body] : [],
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #3 审批签字仪式 ---------- */
+/* appr: { id, no, type, title, applicant, dept, detail, amount, levels:[{role,name,status,opinion,time}], execLabel } */
+function immSignApprUI(appr, cbs) {
+  cbs = cbs || {};
+  var chain = (appr.levels || []).map(function (l) {
+    var mark = l.status === 'done' ? '✓ ' : l.status === 'current' ? '▶ ' : '○ ';
+    return '<div class="imm-chain-lv ' + immUIEsc(l.status || '') + '"><div><b>' + mark + immUIEsc(l.role) + '</b> ' +
+      (l.name === '创始人' ? '' : immUIAvatar(l.name, 24) + ' ') + immUIEsc(l.name) +
+      (l.limit ? ' · 权限 ' + immUIEsc(l.limit) : '') + '</div>' +
+      (l.opinion ? '<div class="imm-opinion">「' + immUIEsc(l.opinion) + '」</div>' : '') +
+      (l.time ? '<div class="imm-lv-time">' + immUIEsc(l.time) + '</div>' : '') + '</div>';
+  }).join('');
+  var host = immShell({
+    item: { id: 'IMM-sign-' + appr.id, kind: 'sign' },
+    speaker: { name: appr.applicant, role: '申请人', place: appr.dept },
+    kindLabel: '签字', title: appr.title || '审批单',
+    body: [immUIEsc(appr.detail || '')],
+    facts: [
+      { k: '单号', v: immUIEsc(appr.no || '') },
+      { k: '类型', v: immUIEsc(appr.type || '') },
+      { k: '金额', v: appr.amount ? immUIFmt(appr.amount) : '无金额' },
+      { k: '执行说明', v: immUIEsc(appr.execLabel || '批准后进待执行') }
+    ],
+    extraHtml: '<div class="imm-chain">' + chain + '</div>' +
+      '<div class="imm-reason"><label for="immReason">驳回 / 退回请写一句话理由</label>' +
+      '<input id="immReason" maxlength="120" placeholder="比如：这笔钱先缓一缓，等下个月再说">' +
+      '<div class="imm-reason-note">批了只是同意花这笔钱，钱要另外再付；驳回会把占着的预算放出来。</div></div>' +
+      '<div class="imm-seal" id="immSeal" hidden>行无疆</div>',
+    options: [
+      { id: 'approve', label: '签名批准', hint: '落款董事长，盖章后进已办', primary: true },
+      { id: 'reject', label: '驳回', hint: '要写一句话理由' },
+      { id: 'return', label: '退回修改', hint: '要写一句话理由' }
+    ],
+    snoozable: true,
+    footerNote: '先不签，单子留在待审批',
+    onPick: function (optId) {
+      var reason = ((document.getElementById('immReason') || {}).value || '').trim();
+      if ((optId === 'reject' || optId === 'return') && !reason) return; /* 按钮层已置灰，此处再守一次 */
+      if (optId === 'approve') {
+        var seal = document.getElementById('immSeal');
+        if (seal) { seal.hidden = false; seal.classList.add('imm-seal-drop'); }
+        var dlg = document.querySelector('.imm-dialog');
+        if (dlg) dlg.classList.add('imm-fly');
+        setTimeout(function () { if (typeof cbs.onPick === 'function') cbs.onPick(optId, reason); ImmUI.close(); }, 450);
+        return false; /* 盖章动效 450ms 后再关，ImmUI.pick 见到 false 不抢关 */
+      }
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId, reason);
+    }
+  });
+  /* 驳回 / 退回：理由为空时按钮置灰（与现有审批卡片校验一致） */
+  var reasonEl = host.querySelector('#immReason');
+  var sync = function () {
+    var has = (reasonEl.value || '').trim().length > 0;
+    host.querySelectorAll('[data-imm-opt="reject"],[data-imm-opt="return"]').forEach(function (b) { b.disabled = !has; });
+  };
+  if (reasonEl) { reasonEl.addEventListener('input', sync); sync(); }
+  return host;
+}
+
+/* ---------- #4 进店视察 · 轻版（单店详情顶部汇报区，非弹窗） ---------- */
+/* store: { name, mgr, health }；report: { line, orders, cookNote, cookMin, praiseCooldown } */
+function immStoreVisitUI(store, report, cbs) {
+  cbs = cbs || {};
+  var r = report || {};
+  var praiseDis = r.praiseCooldown ? ' disabled' : '';
+  var praiseWhy = r.praiseCooldown ? '（这家店 7 天内已经表扬过一次了）' : '';
+  return '<div class="imm-visit glass">' +
+    '<div class="imm-visit-head">' + immUIAvatar(store.mgr, 48) +
+      '<div><div class="imm-visit-title">店长汇报 · ' + immUIEsc(store.name || '') + '</div>' +
+      '<div class="imm-visit-line">「' + immUIEsc(r.line || '今天店里一切正常。') + '」</div></div></div>' +
+    '<div class="imm-visit-facts">' +
+      '<span>今日客流 <b>' + (r.orders != null ? r.orders + ' 单' : '—') + '</b></span>' +
+      '<span>出餐 <b>' + immUIEsc(r.cookNote || '—') + '</b>' + (r.cookMin != null ? '（平均 ' + r.cookMin + ' 分钟）' : '') + '</span>' +
+      '<span>健康分 <b>' + (store.health != null ? store.health : '—') + '</b></span>' +
+      (r.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + r.mgrSatisfaction + ' · 心情 ' + (r.mgrMood != null ? r.mgrMood : '—') + ' · 压力 ' + (r.mgrStress != null ? r.mgrStress : '—') + '</b></span>' : '') + '</div>' +
+    '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-visit="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
+      '<button class="actBtn" data-imm-visit="scold">训话</button>' +
+      '<button class="actBtn" data-imm-visit="rectify">下令整改</button></div>' +
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div></div>';
+}
+function immWireStoreVisit(container, cbs) {
+  if (!container) return;
+  container.querySelectorAll('[data-imm-visit]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit);
+      if (cbs && typeof cbs.onAction === 'function') cbs.onAction(b.dataset.immVisit);
+    });
+  });
+}
+
+/* ---------- #5 对手出招新闻 ---------- */
+function immRivalFlashUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker || { name: '孙悦', pid: 78, role: '品牌总监', place: '品牌营销中心' },
+    kindLabel: '本地餐饮头条', title: item.title || '对手有新动作',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #6 危机总监急报 ---------- */
+function immCrisisAlertUI(item, cbs) {
+  var daysLeft = item.daysLeft;
+  if (daysLeft == null && item.dueDay != null) {
+    var _d = (typeof gDay !== 'undefined' ? gDay : 0);
+    daysLeft = Math.max(0, item.dueDay - _d);
+  }
+  return immShell({
+    item: item, speaker: item.speaker, kindLabel: '急报',
+    title: item.title || '出事了，得马上拿主意',
+    body: (item.body ? [item.body] : []).concat(daysLeft != null
+      ? ['还剩 ' + daysLeft + ' 天，再拖下去事情会更大。'] : []),
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: false,
+    footerNote: '急事不能一直拖着，先选一个办法',
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #8 员工主动找老板 ---------- */
+function immTalkUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker, kindLabel: '当面谈',
+    title: item.title || '有人想跟你聊聊',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    footerNote: '放着不回，对方心里会有数',
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #9 配送异常 ---------- */
+function immDeliveryAlertUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker || { name: '杨阳', pid: 191, role: '调度主管', place: '配送管理中心' },
+    kindLabel: '配送异常', title: item.title || '有单子出问题了',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #10 供应商亲自来谈价 ---------- */
+function immSupplierTalkUI(item, cbs) {
+  return immShell({
+    item: item,
+    speaker: { disc: (item.supplierName || '白').charAt(0), name: item.supplierName || '供应商', role: '供应商', place: item.category || '' },
+    kindLabel: '谈价', title: item.title || '供应商亲自来了',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #11 顾客投诉信（信纸式） ---------- */
+function immComplaintLetterUI(item, cbs) {
+  var amt = (item.couponOptions || [15, 20, 30]);
+  var couponSel = '<label class="imm-coupon">补几张券：<select data-imm-extra>' +
+    amt.map(function (a) { return '<option value="' + a + '"' + (a === 20 ? ' selected' : '') + '>¥' + a + '</option>'; }).join('') +
+    '</select></label>';
+  return immLetterShell({
+    item: item,
+    speaker: item.speaker || { name: '宋洋', pid: 185, role: '客诉处理专员', place: '客户服务中心' },
+    kindLabel: '顾客来信', title: '老板亲启',
+    letterHtml: '<div class="imm-letter-body">' + (item.body ? [item.body].map(function (p) { return '<p>' + p + '</p>'; }).join('') : '') + '</div>' +
+      '<div class="imm-letter-want">客人想要：' + immUIEsc(item.want || '一个说法') + '</div>' +
+      '<div class="imm-letter-from">—— 一位在店里等了很久的客人（由客服专员代递）</div>',
+    facts: item.facts || [],
+    extraHtml: couponSel,
+    options: [
+      { id: 'coupon', label: '致歉补券', hint: '按上面选的金额补一张券', primary: true },
+      { id: 'refund', label: '退款', hint: item.refundHint || '退这一单的钱' },
+      { id: 'wait', label: '先晾着', hint: '三天没回，客人会再闹大' }
+    ],
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #12 执行付款仪式（攒单制：每日 17:00 汇总；≥¥50,000 大单即时请款） ---------- */
+function immPayRequestUI(payItems, cbs, itemId) {
+  cbs = cbs || {};
+  var items = payItems || [];
+  var total = items.reduce(function (s, a) { return s + (+a.amount || 0); }, 0);
+  var rows = items.map(function (a) {
+    return '<div class="imm-pay-row"><div class="imm-pay-main"><div class="imm-pay-title">' + immUIEsc(a.title || '') + '</div>' +
+      '<div class="imm-pay-sub">' + immUIEsc(a.no || '') + ' · ' + immUIEsc(a.execLabel || '执行付款') + '</div></div>' +
+      '<span class="imm-pay-amt">' + immUIFmt(a.amount) + '</span>' +
+      '<button class="actBtn" data-imm-pay="' + a.id + '">付款</button></div>';
+  }).join('');
+  var host = immShell({
+    item: { id: (itemId || 'IMM-pay-' + (typeof gDay !== 'undefined' ? gDay : 'today')), kind: 'pay' },
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', place: '财务管理中心' },
+    kindLabel: '请款', title: items.length > 1 ? '今天这几笔可以付了' : '这笔可以付了',
+    body: ['批过的单子都在这里，一笔一笔付，付完就清账。'],
+    extraHtml: '<div class="imm-pay-list">' + (rows || '<div class="imm-empty">没有等着付款的单子。</div>') + '</div>' +
+      '<div class="imm-pay-total">一共 ' + immUIFmt(total) + ' · 现金不够的那笔会停下来，剩下的先留着</div>',
+    options: [
+      { id: 'payAll', label: '全部付款', hint: '一笔一笔付，现金不够就停', primary: true, disabled: !items.length },
+      { id: 'later', label: '先不付', hint: '单子留在待执行里，晚点再付' }
+    ],
+    snoozable: false,
+    onPick: function (optId) {
+      if (optId === 'payAll' && typeof cbs.onPayAll === 'function') cbs.onPayAll();
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId);
+    }
+  });
+  host.querySelectorAll('[data-imm-pay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.payOne === 'function') api.payOne(+b.dataset.immPay);
+      if (typeof cbs.onPayOne === 'function') cbs.onPayOne(+b.dataset.immPay);
+      b.textContent = '已付'; b.disabled = true;
+    });
+  });
+  return host;
+}
+
+/* ---------- #13 发薪日仪式 ---------- */
+/* summary: { count, gross, netPay, corpExtra, totalCost, storeAccrued, cash, founderNote } */
+function immPayrollCeremonyUI(summary, cbs, itemId) {
+  cbs = cbs || {};
+  var s = summary || {};
+  var enough = (s.cash != null && s.totalCost != null) ? s.cash >= s.totalCost : true;
+  return immShell({
+    item: { id: (itemId || 'IMM-payroll-' + (typeof gDay !== 'undefined' ? gDay : 'today')), kind: 'payroll' },
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', place: '财务管理中心' },
+    kindLabel: '发薪', title: '本月发薪单，请您签字',
+    body: ['单子已经算好了，您签个字，钱就发到每个人账上。'],
+    facts: [
+      { k: '本月发薪', v: immUIFmtWan(s.totalCost) },
+      { k: '人数', v: (s.count != null ? s.count + ' 人' : '—') },
+      { k: '人均', v: (s.count && s.totalCost) ? immUIFmt(s.totalCost / s.count) : '—' },
+      { k: '五险一金', v: immUIFmtWan(s.corpExtra) },
+      { k: '门店工资', v: immUIFmtWan(s.storeAccrued) },
+      { k: '账上现金', v: immUIFmt(s.cash) }
+    ],
+    extraHtml: '<div class="imm-payroll-note">创始人月薪另走资本账户，不混在这张单子里。' +
+      (enough ? '' : '现金不够发全月，先去筹钱再来签字。') + '</div>',
+    options: [
+      { id: 'sign', label: '签字确认，发放', hint: '签完字马上发到每个人账上', primary: true, disabled: !enough, disabledReason: !enough ? '现金不够发全月，先去筹钱' : '' },
+      { id: 'later', label: '先不发', hint: '今天 17:00 再提醒一次，明天还没发会记一笔欠薪' }
+    ],
+    snoozable: false,
+    onPick: function (optId) { if (typeof cbs.onPick === 'function') cbs.onPick(optId); }
+  });
+}
+
+/* ---------- #14 对手与媒体来信（信纸式；只影响口碑与声望，不影响股价） ---------- */
+function immLetterUI(item, cbs) {
+  var isPress = item.letterKind === 'press';
+  return immLetterShell({
+    item: item,
+    speaker: { disc: (item.fromName || (isPress ? '记' : '粤')).charAt(0), name: item.fromName || '', role: isPress ? '媒体记者' : '对手品牌', place: '' },
+    kindLabel: isPress ? '媒体来信' : '对手来信',
+    title: item.title || '来信',
+    letterHtml: '<div class="imm-letter-body">' + (item.body ? [item.body].map(function (p) { return '<p>' + p + '</p>'; }).join('') : '') + '</div>',
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #15 周例会 ---------- */
+/* meeting: { weekNo, title, agenda:[{id,title,speaker:{name,pid,role,place},line,detail,decisionLabel}],
+ *   hasUrgent }；拍板 = 执行该事项在队列里的主选项，不另写新后果 */
+function immWeeklyMeetingUI(meeting, cbs) {
+  cbs = cbs || {};
+  var m = meeting || {};
+  var agenda = (m.agenda || []).map(function (a, i) {
+    return '<div class="imm-agenda" data-imm-agenda="' + i + '">' +
+      '<div class="imm-agenda-head">' + immUIAvatar(a.speaker.pid != null ? a.speaker.pid : a.speaker.name, 48) +
+        '<div><div class="imm-agenda-who">' + immUIEsc(a.speaker.name) + ' · ' + immUIEsc(a.speaker.role || '') + '</div>' +
+        '<div class="imm-agenda-line">「' + immUIEsc(a.line || '') + '」</div></div>' +
+        '<span class="imm-agenda-no">第 ' + (i + 1) + ' 项</span></div>' +
+      '<div class="imm-agenda-detail" hidden>' + immUIEsc(a.detail || a.line || '') + '</div>' +
+      '<div class="imm-agenda-btns">' +
+        '<button class="actBtn" data-imm-ask="' + i + '">追问</button>' +
+        '<button class="actBtn" data-imm-decide="' + i + '">' + immUIEsc(a.decisionLabel || '就按这个办') + '</button>' +
+      '</div></div>';
+  }).join('');
+  var host = immShell({
+    item: { id: (m._itemId || 'IMM-meeting-' + (m.weekNo || '')), kind: 'meeting' },
+    speaker: { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' },
+    kindLabel: '周例会', title: '周例会 · 第 ' + (m.weekNo || '—') + ' 周',
+    body: [m.hasUrgent ? '这周有几件急事，先过一遍再散会。' : '这周的事不多，一项一项过。'],
+    extraHtml: '<div class="imm-meeting">' + (agenda || '<div class="imm-empty">这周没有需要上会的事。</div>') + '</div>',
+    options: [
+      { id: 'close-minutes', label: '散会，纪要进任务督办', hint: '每项拍板都变成一条督办任务', primary: true },
+      { id: 'close-no-minutes', label: '今天先散会，纪要不记', hint: '不生成任务，也不记会议' }
+    ],
+    snoozable: false, wide: true,
+    onPick: function (optId) { if (typeof cbs.onPick === 'function') cbs.onPick(optId); }
+  });
+  host.querySelectorAll('[data-imm-ask]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var row = host.querySelector('[data-imm-agenda="' + b.dataset.immAsk + '"] .imm-agenda-detail');
+      if (row) row.hidden = !row.hidden;
+      b.disabled = true; b.textContent = '已追问';
+      if (typeof cbs.onAsk === 'function') cbs.onAsk(b.dataset.immAsk);
+    });
+  });
+  host.querySelectorAll('[data-imm-decide]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.decideAgenda === 'function') api.decideAgenda(m._itemId, +b.dataset.immDecide);
+      if (typeof cbs.onDecide === 'function') cbs.onDecide(b.dataset.immDecide);
+      b.textContent = '已拍板'; b.disabled = true;
+    });
+  });
+  return host;
+}
+
+/* ---------- 分发：按事项 kind 选渲染 ---------- */
+/* 集成桥接（v1.6）：逻辑层 immEnqueue 只保留 title/speaker/body/options/payload，
+ * 其余渲染字段（晨报五行、请款清单、发薪单、例会议程、事实行）一律由 payload 现拼，
+ * 不改 immersion.js，不伪造数值。 */
+var IMM_UI_RENDER = {
+  morning: function (item, cbs) {
+    var p = (item.payload && item.payload.lines) || {};
+    var data = {
+      _itemId: item.id,
+      secretary: { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' },
+      settle: p.settle || null,
+      urgent: (p.urgent || []).map(function (t) { return { title: t }; }),
+      weather: p.weather || '',
+      rivalLine: p.rivalText || '',
+      apprCount: p.apprCount || 0,
+      apprTop: p.apprMax || null,
+      cashNote: p.cashVerdict || '',
+      cash: (typeof p.cash === 'number' ? p.cash : null),
+      dayLabel: (typeof fmtDate === 'function' ? fmtDate(item.createdDay) : '第 ' + item.createdDay + ' 天')
+    };
+    return immMorningBriefUI(data, cbs);
+  },
+  ask: immAskUI,
+  sign: function (item, cbs) { return immSignApprUI(item.data || item.payload || {}, cbs); },
+  rival: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '对手', v: p.brandName || '' }, { k: '相关门店', v: p.anchorStoreName || '—' }];
+    return immRivalFlashUI(item, cbs);
+  },
+  crisis: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '门店', v: p.storeName || '' }, { k: '类型', v: p.kind || '' }];
+    return immCrisisAlertUI(item, cbs);
+  },
+  talk: immTalkUI,
+  delivery: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '单号', v: p.orderId || '' }, { k: '门店', v: p.storeName || '' },
+      { k: '已等', v: (p.waitMin != null ? p.waitMin + ' 分钟' : '—') },
+      { k: '订单金额', v: '¥' + (p.amount || 0) }];
+    return immDeliveryAlertUI(item, cbs);
+  },
+  supplier: function (item, cbs) {
+    var p = item.payload || {};
+    item.supplierName = p.supplierName || '供应商';
+    item.category = p.cat || '';
+    item.facts = [{ k: '价格指数', v: (p.idx != null ? String(p.idx) : '—') },
+      { k: '准时率', v: (p.onTimeRate != null ? p.onTimeRate + '%' : '—') }];
+    return immSupplierTalkUI(item, cbs);
+  },
+  complaint: function (item, cbs) {
+    var p = item.payload || {};
+    var k = String(p.kind || '');
+    item.want = (k.indexOf('卫生') >= 0 || k.indexOf('食安') >= 0 || k.indexOf('异物') >= 0) ? '退款和整改'
+      : (k.indexOf('态度') >= 0 ? '一句道歉' : '一个说法和一张券');
+    item.facts = [{ k: '门店', v: p.storeName || '' },
+      { k: '等了', v: (p.cookAvg != null ? Math.round(p.cookAvg) + ' 分钟' : '—') },
+      { k: '订单金额', v: (p.orderAmount ? '¥' + p.orderAmount : '¥33') }];
+    item.refundHint = '退这一单的钱' + (p.orderAmount ? ' ¥' + p.orderAmount : '（无订单按 ¥33）');
+    return immComplaintLetterUI(item, cbs);
+  },
+  pay: function (item, cbs) {
+    var p = item.payload || {};
+    var items = [];
+    try {
+      var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+      if (Array.isArray(list)) {
+        items = (p.apprIds || []).map(function (id) {
+          return list.filter(function (a) { return a.id === id; })[0];
+        }).filter(Boolean);
+      }
+    } catch (e) {}
+    return immPayRequestUI(items, cbs, item.id);
+  },
+  payroll: function (item, cbs) {
+    var p = item.payload || {};
+    return immPayrollCeremonyUI({ count: p.count, totalCost: p.totalCost, netPay: p.netPay, cash: p.cash }, cbs, item.id);
+  },
+  letter: function (item, cbs) {
+    var p = item.payload || {};
+    item.letterKind = (p.sub === 'press') ? 'press' : 'rival';
+    item.fromName = p.brandName || (p.sub === 'press' ? '本地餐饮头条记者' : '');
+    return immLetterUI(item, cbs);
+  },
+  meeting: function (item, cbs) {
+    var p = item.payload || {};
+    var agenda = (p.agenda || []).map(function (a) {
+      return {
+        title: a.title,
+        speaker: { name: a.speakerName, pid: a.speakerPid, role: a.dept || '', place: '' },
+        line: a.title, detail: a.title, decisionLabel: '就按这个办'
+      };
+    });
+    return immWeeklyMeetingUI({
+      _itemId: item.id,
+      weekNo: (typeof p.weekNo === 'number' ? p.weekNo + 1 : '—'),
+      agenda: agenda, hasUrgent: agenda.length > 0
+    }, cbs);
+  }
+};
+function immRenderItem(item, cbs) {
+  if (!item) return null;
+  var fn = IMM_UI_RENDER[item.kind];
+  if (typeof fn === 'function') return fn(item, cbs);
+  /* 未知 kind：退回通用壳，不白屏 */
+  return immShell({
+    item: item, speaker: item.speaker || {}, kindLabel: '待办',
+    title: item.title || '有件事等你拿主意',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || [{ id: 'ok', label: '知道了', primary: true }]).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+function immOpenCurrent() {
+  var api = ImmUI.resolveApi();
+  if (!api || typeof api.getCurrent !== 'function') return null;
+  return immRenderItem(api.getCurrent());
+}
+
+/* ---------- 拼入点（集成组照此执行，不改本文件） ----------
+ * IMMERSION_UI_SPLICE = {
+ *   js: 'sandbox/immersion-ui.js 拼在 portraits.js 与 immersion.js 之后（build-twin.mjs 清单追加）',
+ *   css: 'sandbox/immersion-ui.css 内容拼入 twin.html <style> 末尾；.imm-overlay z-index 1000、.imm-dialog z-index 1010，高于 #toast(700) 与 #sheetToast(900)',
+ *   topbar: '顶栏加 <span id="immPrestige"></span>（声望三段，immRenderPrestige 填内容）与铃铛按钮 <button id="immBell" onclick="immOpenQueue()">待办</button>',
+ *   toast: 'toastMsg 入口首行加 immToastGuard(msg) 守卫；弹层关闭回调已调 immFlushToastBuffer()',
+ *   appr: 'renderAppr 的 data-ok/data-no/data-rt 改为打开 immSignApprUI(appr)，onPick 里调 apprAct；列表与 apprAct 不动',
+ *   storeDetail: '单店详情顶部插入 immStoreVisitUI(store, report)，按钮用 immWireStoreVisit 接线',
+ *   morning: '日界/读档后调 immMorningBriefUI(immMorningBrief 数据)；行内跳转走现有页面',
+ *   meeting: '周一 9:00 调 immWeeklyMeetingUI；纪要按钮 onPick 里调现有 addTask 与会议记录写入'
+ * };
+ */
+
+/* ---------- 集成桥接（v1.6 集成组追加；逻辑层 ↔ 界面层接线，只做接线，不改数值） ----------
+ * 逻辑层 immersion.js 只管入队/执行（immEnqueue/immChoose/immShowNext…），
+ * 从不直接碰 DOM；本段把“取队首并弹出”“签字仪式入口”“行内跳转”“待办直达”
+ * 四件事接起来。twin.html 与 mobile.html 都加载本文件，所以桥接只写一份。
+ * 浏览器外（node:vm 单元测试）不启动轮询、不碰 window/document。 */
+var _immPumpMorningDay = -1;
+var _immPumpPrestigeDay = -1;
+function immSuppressPump(ms) {
+  try { ImmUI._suppressUntil = Date.now() + (ms || 5000); } catch (e) {}
+}
+/* 待办直达：把指定事项置为当前并弹出（铃铛清单「处理」按钮走这里） */
+function immOpenItem(id) {
+  try {
+    if (typeof immQueueList !== 'function') return null;
+    var list = immQueueList();
+    var it = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) it = list[i];
+    if (!it) return null;
+    var st = (typeof immState === 'function') ? immState() : null;
+    if (st && Array.isArray(st.queue)) {
+      for (var j = 0; j < st.queue.length; j++) {
+        if (st.queue[j].id === id) st.queue[j].status = 'showing';
+        else if (st.queue[j].status === 'showing') st.queue[j].status = 'queued';
+      }
+      st.current = id;
+    }
+    return immRenderItem(it);
+  } catch (e) { return null; }
+}
+/* 审批签字仪式入口（immersion.js immSignAppr 调这里；未注册时它直接执行，与旧按钮一致） */
+function immRenderSign(data, action) {
+  if (typeof immSignApprUI !== 'function') return false;
+  immSignApprUI(data, {
+    onPick: function (act, reason) {
+      var r = null;
+      try { if (typeof immSignAct === 'function') r = immSignAct(data.id, act, reason); } catch (e) {}
+      if (r && r.ok && typeof refreshApprUI === 'function') { try { refreshApprUI(); } catch (e) {} }
+      if (r && !r.ok && typeof toastMsg === 'function') toastMsg(r.reason || '签不上去');
+      return r;
+    }
+  });
+  return true;
+}
+/* 行内跳转：只打开现有页面，不新做页面。target: 'urgent:N' | 'finance' | 'appr' |
+ * 'rival' | 'bank-loan' | 'appr-exec' | 'rivalry' */
+function immJumpTo(target) {
+  try {
+    if (typeof target !== 'string' || !target) return false;
+    immSuppressPump(5000);
+    var cur = null;
+    try { cur = (typeof immGetCurrent === 'function') ? immGetCurrent() : null; } catch (e) {}
+    /* 从晨报里跳走 = 这份晨报已看完，结案，免得 5 秒后又弹回来 */
+    if (cur && cur.kind === 'morning' && typeof immChoose === 'function') {
+      try { immChoose(cur.id, 'ok'); } catch (e) {}
+    }
+    try { var host = document.getElementById('immHost'); if (host) host.innerHTML = ''; } catch (e) {}
+    try { ImmUI._open = false; ImmUI._currentId = null; } catch (e) {}
+    var open = function (k, title, tab, deptId) {
+      try {
+        if (typeof openSheet === 'function') openSheet(k, title);
+        if (deptId && typeof deptById === 'function') { try { curDept = deptById(deptId); } catch (e) {} }
+        if (tab && typeof renderSection === 'function') renderSection(k, tab);
+      } catch (e) {}
+    };
+    if (target.indexOf('urgent:') === 0) {
+      var idx = +target.slice(7) || 0;
+      var list = (typeof immQueueList === 'function') ? immQueueList() : [];
+      var rest = list.filter(function (q) { return q.kind !== 'morning'; });
+      var it = rest[idx] || list[idx] || null;
+      if (it) return !!immOpenItem(it.id);
+      return true;
+    }
+    if (target === 'finance' || target === 'bank-loan') { open('hq', '总部管理', '总部总览', 'fin'); return true; }
+    if (target === 'appr' || target === 'appr-exec') { open('hq', '总部管理', '审批中心'); return true; }
+    if (target === 'rival' || target === 'rivalry') { open('analysis', '经营分析', '城市市场'); return true; }
+    return false;
+  } catch (e) { return false; }
+}
+/* 轮询泵：没有弹层时取队首弹出；每天换天时补一次晨报、刷新一次声望顶栏。
+ * 只在浏览器里启动；渲染抛错时把该事项结案，避免同一事项反复弹。 */
+function immPump() {
+  try {
+    if (typeof IMMERSION_READY === 'undefined' || !IMMERSION_READY) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (ImmUI._suppressUntil && Date.now() < ImmUI._suppressUntil) return;
+    if (typeof document !== 'undefined' && document.querySelector && document.querySelector('.imm-overlay')) return;
+    var day = null;
+    try { day = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.day : null; } catch (e) {}
+    if (day == null) return;
+    if (day !== _immPumpMorningDay) {
+      _immPumpMorningDay = day;
+      try { if (typeof immMorningBrief === 'function') immMorningBrief(day); } catch (e) {}
+    }
+    if (day !== _immPumpPrestigeDay) {
+      _immPumpPrestigeDay = day;
+      try { if (typeof immPrestige === 'function') immRenderPrestige(immPrestige()); } catch (e) {}
+    }
+    var cur = null;
+    try { cur = (typeof immGetCurrent === 'function') ? immGetCurrent() : null; } catch (e) {}
+    if (!cur) { try { cur = (typeof immShowNext === 'function') ? immShowNext() : null; } catch (e) {} }
+    if (cur) {
+      try { immRenderItem(cur); } catch (e) {
+        try { if (typeof immCloseCurrent === 'function') immCloseCurrent('render-error'); } catch (e2) {}
+      }
+    }
+  } catch (e) {}
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  try { if (typeof setInterval === 'function') setInterval(immPump, 1500); } catch (e) {}
+  try {
+    var _immApi = ImmUI.resolveApi();
+    if (_immApi) window.IMMERSION = _immApi;
+  } catch (e) {}
+}
 /* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */
 /* ================= 配送界面 · 今日订单 / 骑手 / 费用结算 =================
  * 只读 GAME.state.delivery 与 GAME.sel.delivery*，不自己算钱；
@@ -4656,6 +7958,8 @@ function lifeDayTick() {
   }
   advancePlans();
   // 6) 部门关系影响经营：供应链与运营协作差 → 供应确认变慢（作用于扩张计划，见 stageFactor）
+  // v1.6 沉浸感 #8/#2：日界扫描后读扫描结果入队（员工找老板三类、离职风险请示；去重在 immEnqueue，不改 life.js 扫描逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY) { if (typeof immTalkScan === 'function') immTalkScan(gDay); if (typeof immAskScan === 'function') immAskScan(gDay); } } catch (e) {}
 }
 function lifeTick() {
   if (gDay === LIFE.lastDay) return;
@@ -6087,7 +9391,8 @@ SIM._onDayBoundary = function (day) {
   // 1b) 配送今日计数清零（delivery.js 在场时；订单表按天裁剪，复购率保留）
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(day); } catch (e) {} }
   // 1c) 发薪日自动生成单据并扣款（阶段1：废除 payday 只播报；须在 lifeTick 读单据前）
-  if ((day % 30) === 1) { try { SIM.disbursePayroll(); } catch (e) { SIM.log('错误', '发薪单据生成失败：' + (e && e.message)); } }
+  // v1.6 沉浸感 #13：发薪日仪式开启时只生成单据、不扣款，入队请董事长签字（immPayrollHold 返回 true 即已拦截）
+  if ((day % 30) === 1) { try { if (!(typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollHold === 'function' && immPayrollHold(day))) SIM.disbursePayroll(); } catch (e) { SIM.log('错误', '发薪单据生成失败：' + (e && e.message)); } }
   // 2) 员工生活与自主行为（lifeTick 自带日去重；没有 life.js 时直接调 lifeDayTick）
   if (typeof lifeTick === 'function') lifeTick();
   else if (typeof lifeDayTick === 'function') lifeDayTick();
@@ -6096,6 +9401,8 @@ SIM._onDayBoundary = function (day) {
   SIM.deptTick();
   // 4) 安排次日例行事件：发薪日（每 30 天第 1 天）与已完成计划的巡店回访
   if ((day % 30) === 1) SIM.schedule({ day, min: 9 * 60, kind: 'payday', label: '发薪日' });
+  // v1.6 沉浸感 #15：周一 9:00 周例会、周四 9:00 加开（有重大事项时），只做入队
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immWeeklyMeetingDue === 'function' && immWeeklyMeetingDue(day)) SIM.schedule({ day, min: 9 * 60, kind: 'immersion-meeting', label: '周例会' }); } catch (e) {}
   if (typeof LIFE !== 'undefined' && LIFE && Array.isArray(LIFE.plans)) {
     const hMap = {};
     for (let i = 0; i < stores.length; i++) hMap[stores[i].name] = stores[i].health || 80;
@@ -6134,11 +9441,18 @@ SIM._onDayBoundary = function (day) {
   }
   SIM.cashHistory.push({ day: day - 1, rev: totRev, profit: totProfit, cash: Math.round(SIM.data.cash()) });
   if (SIM.cashHistory.length > 120) SIM.cashHistory.shift();
+  // v1.6 沉浸感：日界总入口（晨报/请示/找老板/供应商/媒体扫描、过期结算、促销烧钱、声望重算）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDayBoundary === 'function') immDayBoundary(day); } catch (e) {}
   SIM.emit('daySettle', SIM.lastSettle);
 };
 SIM._onHourBoundary = function (hour) {
   SIM.empTick(hour);
   SIM.lastHour = hour;
+  // v1.6 沉浸感 #12/#13：每日 17:00 请款汇总（攒单制）+ 发薪单据未签提醒一次
+  if (hour === 17) {
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayRequest === 'function') immPayRequest(); } catch (e) {}
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollRemind === 'function') immPayrollRemind(); } catch (e) {}
+  }
   SIM.emit('hour', { day: SIM.day, hour });
 };
 SIM._storeHealth = function (name) { const s = SIM.data.stores().find(x => x.name === name); return s ? (s.health || 80) : 80; };
@@ -6219,8 +9533,14 @@ SIM.handlers = {
   payday(e) {
     /* 阶段1：发薪事件只走单据——与日界自动发薪、财务页提前核发是同一函数、同一单据，
      * 同月去重防重复扣款；现金不足时 disbursePayroll 内部生成欠薪记录与预警。 */
+    /* v1.6 沉浸感 #13：仪式开启时 9:00 只递单据请签字，不直接扣款（与日界守卫同一口径，二者去重） */
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayrollHold === 'function') { try { if (immPayrollHold(SIM.day)) { SIM.log('发薪', '发薪单据已递请董事长签字，暂不自动扣款'); return; } } catch (err) {} }
     const r = SIM.disbursePayroll();
     if (r && r.already) SIM.log('发薪', '发薪日：本月单据已核发，不重复扣款');
+  },
+  'immersion-meeting'(e) {
+    /* v1.6 沉浸感 #15：周例会事件只做入队（议程取自队列），不新开调度管线 */
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immWeeklyMeeting === 'function') immWeeklyMeeting(); } catch (err) {}
   },
   'training-done'(e) {
     const em = SIM.data.emps().find(x => x.id === e.payload.empId);
@@ -6244,6 +9564,8 @@ SIM.handlers = {
     const kws = KW[cat] || [cat];
     const row = inv.find(r => kws.some(k => (r[0] || '').indexOf(k) >= 0));
     if (row) { const m = String(row[1]).match(/[\d,]+/); if (m) row[1] = (+m[0].replace(/,/g, '') + 300).toLocaleString() + String(row[1]).replace(/[\d,]+/, ''); row[3] = +(row[3] || 0) + 3; row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常'; if (typeof dishStockAdd === 'function') { try { dishStockAdd(row[0], 300); } catch (e) {} } }
+    // v1.6 沉浸感 #10：到货记一笔供应商准时率（准时率 <85% 时供应商会找上门谈价）
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSupplierRecordDelivery === 'function') immSupplierRecordDelivery(cat, true); } catch (e) {}
     SIM.say('供应链中心', '采购经理', po[1] + ' 的 ' + cat + ' 已到货入库（' + po[0] + '），库存已更新', '经营');
   },
   milestone(e) {
@@ -6615,7 +9937,10 @@ SIM._opsRule = function () {
   const stores = SIM.data.stores();
   for (let i = 0; i < stores.length; i++) {
     const s = stores[i];
-    if ((s.health || 80) >= 75) continue;
+    // v1.6 沉浸感 #4：被老板训过的店 7 天内诊断派单线从健康 75 放宽到 80（盯得更紧）
+    let _immHealthLine = 75;
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immStoreScolded === 'function') { try { if (immStoreScolded(s.id, SIM.day)) _immHealthLine = 80; } catch (e) {} }
+    if ((s.health || 80) >= _immHealthLine) continue;
     if (!SIM._dirty('ops:' + s.id, s.health || 0, 7)) continue;
     if (!SIM._flag('ops:' + s.id, 7)) continue;
     const hasTask = (typeof XTASK !== 'undefined' && XTASK) ? XTASK.some(t => t.pr < 100 && (t.name || '').indexOf(s.name) >= 0) : false;
@@ -6647,6 +9972,8 @@ SIM._finRule = function () {
   const depts = SIM.data.depts();
   for (let i = 0; i < depts.length; i++) {
     const d = depts[i];
+    // v1.6 沉浸感 #2：玩家选了「先收一收」的部门，接下来一周不再新发费用申请
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immBudgetHoldActive === 'function') { try { if (immBudgetHoldActive(d.id, SIM.day)) continue; } catch (e) {} }
     const held = (typeof BUDGET_HELD !== 'undefined' && BUDGET_HELD) ? (BUDGET_HELD[d.id] || 0) : 0;
     const exec = (d.used || 0) + held / ((d.budget || 1) * 10000) * 100;
     if (exec <= 85) continue;
@@ -7195,6 +10522,8 @@ function _delivAnomaly(order, type, opts) {
     else order.anomaly.handled += '；配送超时，已升级处理';
     if (['placed', 'ready', 'dispatched'].indexOf(order.state) >= 0) delivReassignOrder(order.id); // 未取走的改派
     _delivFeed(order.id + ' 配送超时，已升级处理并补偿顾客 ¥10');
+    // v1.6 沉浸感 #9：超时单调度主管当面递到面前（只入队，不改异常逻辑）
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDeliveryAlert === 'function') immDeliveryAlert(order.id); } catch (e) {}
     return true;
   }
   if (order.anomaly) return false; // 一单只记一次主异常（后果不叠加）
@@ -7245,6 +10574,8 @@ function _delivAnomaly(order, type, opts) {
     _delivFeed(order.id + ' 订单丢失，已全额退款并追查责任');
     return true;
   }
+  // v1.6 沉浸感 #9：迟到/出餐延迟两类异常，调度主管当面递到面前（只入队，不改异常逻辑；其余异常已有自动处置，不重复推）
+  try { if ((type === 'rider_late' || type === 'cook_delay') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDeliveryAlert === 'function') immDeliveryAlert(order.id); } catch (e) {}
   return true;
 }
 /* 手动处理异常入口（异常单也可在界面上点处理）。 */
@@ -7607,7 +10938,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5.2</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.6</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -8373,6 +11704,8 @@ function apprAct(id, action, opinion) {
     a.history.push({ time: t, who: cur.role + ' ' + cur.name, action: '退回修改', opinion: opinion || '请补充材料后重新提交' });
     toastMsg('已退回修改 · 预算占用保留，待申请人重新提交。');
   }
+  // v1.6 沉浸感 #12：¥50,000 以上大单批准后即时请款（小额攒到 17:00 汇总）
+  if (action === 'approve' && a.status === '已批准') { try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayEnqueueIfBig === 'function') immPayEnqueueIfBig(a); } catch (e) {} }
   refreshApprUI();
 }
 function resubmitAppr(id) {
@@ -8385,11 +11718,15 @@ function resubmitAppr(id) {
 }
 function execAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '已批准' || a.execDone) return;
-  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(a.amount, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(a.amount) + '。请先贷款或缩减。'); return; }
+  // v1.6 沉浸感 #10（组长拍板 1）：采购单按供应商价格指数结算——采购单价读 immPriceFor(cat) 乘基准价；
+  // 指数未偏离 100 时系数为 1，结算额与原口径完全一致
+  let _immAmt = a.amount;
+  try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
+  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return; }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);
-  if (a.type === '采购申请' || a.type === '设备采购') BIZ.pos.unshift(['PO-2026-' + String(842 + apprSeq), a.type === '采购申请' ? '白云肉联食品' : '粤西厨具设备', a.type === '采购申请' ? '肉类' : '设备', a.amount, '已下单']);
+  if (a.type === '采购申请' || a.type === '设备采购') BIZ.pos.unshift(['PO-2026-' + String(842 + apprSeq), a.type === '采购申请' ? '白云肉联食品' : '粤西厨具设备', a.type === '采购申请' ? '肉类' : '设备', _immAmt, '已下单']);
   if (a.type === '招聘申请') { const n = parseInt((a.detail.match(/(\d+)人/) || [0, 3])[1]); for (let i = 0; i < Math.min(n, 3); i++) BIZ.cand['投递'].unshift(['新候选人 · ' + a.title.slice(0, 6), '待筛选']); }
   if (a.type === '薪资调整') { const d = deptByName(a.dept), x = deptX(d); x.avg = Math.round(x.avg * 1.05); x.monthlySal = +(d.hc * x.avg / 10000).toFixed(1); }
   if (a.type === '预算申请') { const d = deptByName(a.dept); d.budget = +(d.budget + a.amount / 10000).toFixed(1); }
@@ -8443,7 +11780,9 @@ function seedAppr() {
   }));
   DEPTS.forEach(d => d.appr = []);
 }
-let apprFilter = { type: '', status: '待审批', dept: '' };
+/* 默认视图「待办」= 待审批 + 已批准未执行：批准后卡片不消失，执行付款按钮一直在默认视图里；
+ * 已执行/已付款的单子状态已变，不在待办里，按原规则归档（切「全部状态」可见）。 */
+let apprFilter = { type: '', status: '待办', dept: '' };
 function refreshApprUI() { if (document.getElementById('apprList')) { const B = $('#sheetBody'); if (B) renderAppr(B); } }
 function apprStatusPill(s) { return s === '待审批' ? '<span class="pill mid">待审批</span>' : s === '已批准' ? '<span class="pill">已批准 · 待执行</span>' : s === '已驳回' ? '<span class="pill warn">已驳回</span>' : s === '退回修改' ? '<span class="pill warn">退回修改</span>' : s === '已付款' ? '<span class="pill">已付款</span>' : '<span class="pill">已执行</span>'; }
 function renderAppr(B) {
@@ -8453,11 +11792,12 @@ function renderAppr(B) {
   const rej = APPR.filter(a => a.status === '已驳回').length;
   const held = Object.values(BUDGET_HELD).reduce((n, v) => n + v, 0);
   const heldRows = Object.entries(BUDGET_HELD).filter(([k, v]) => v > 0).map(([k, v]) => { const d = DEPTS.find(x => x.id === k); return [d.name, fmt(v), '月预算 ¥' + d.budget + ' 万']; });
-  const list = APPR.filter(a => (!apprFilter.type || a.type === apprFilter.type) && (!apprFilter.status || a.status === apprFilter.status) && (!apprFilter.dept || a.dept === apprFilter.dept));
+  const _apprStatusHit = s => !apprFilter.status ? true : apprFilter.status === '待办' ? (s === '待审批' || s === '已批准') : s === apprFilter.status;
+  const list = APPR.filter(a => (!apprFilter.type || a.type === apprFilter.type) && _apprStatusHit(a.status) && (!apprFilter.dept || a.dept === apprFilter.dept));
   B.innerHTML = '<div class="kpiRow">' + [['待审批', pend + ' 件'], ['已批准 / 已执行', done + ' 件'], ['已驳回', rej + ' 件'], ['预算占用合计', fmt(held)]].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     (heldRows.length ? kvCard('预算占用（审批提交即冻结，驳回/执行后释放）', heldRows) : '<div class="miniCard glass" style="margin-bottom:12px"><h4>预算占用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">暂无预算占用 · 提交审批即冻结对应金额，驳回或执行付款后释放。</div></div>') +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起审批</h4><div class="formGrid"><div><label>审批类型</label><select id="naType">' + APPR_TYPES.map(t => '<option>' + t.type + '</option>').join('') + '</select></div><div><label>申请部门</label><select id="naDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>申请人</label><input id="naWho" placeholder="如：王磊"></div><div><label>申请金额（¥，无金额填 0）</label><input id="naAmt" type="number" value="10000" min="0"></div><div><label>具体事项</label><input id="naTitle" placeholder="如：11 月蔬菜批量采购"></div><div><label>详情说明</label><input id="naDetail" placeholder="如：向江南果菜采购蔬菜 1.8 吨"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="naGo">提交审批</button><span style="font-size:12px;color:var(--mut);font-weight:700">提交后按金额自动定级：≤¥5 万两级，¥5–50 万三级，>¥50 万或重大投资加董事会；申请人回避本级。</span></div></div>' +
-    '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
+    '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option><option value="待办"' + (apprFilter.status === '待办' ? ' selected' : '') + '>待办事项</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
     '<div id="apprList">' + list.map(a => {
       const cur = curLevel(a);
       return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.amount) : '无金额') + '</div></div>' +
@@ -8480,9 +11820,10 @@ function renderAppr(B) {
   $('#afType').addEventListener('change', e => { apprFilter.type = e.target.value; renderAppr(B); });
   $('#afStatus').addEventListener('change', e => { apprFilter.status = e.target.value; renderAppr(B); });
   $('#afDept').addEventListener('change', e => { apprFilter.dept = e.target.value; renderAppr(B); });
-  B.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => apprAct(+b.dataset.ok, 'approve', ($('#op' + b.dataset.ok) || {}).value || '同意')));
-  B.querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.no) || {}).value.trim(); if (!op) { toastMsg('驳回需要填写审批意见。'); return; } apprAct(+b.dataset.no, 'reject', op); }));
-  B.querySelectorAll('[data-rt]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.rt) || {}).value.trim(); if (!op) { toastMsg('退回修改需要填写审批意见。'); return; } apprAct(+b.dataset.rt, 'return', op); }));
+  // v1.6 沉浸感 #3：批/驳/退回走签字仪式入口 immSignAppr（界面组未注册渲染器时直接执行，与旧按钮结果一致）
+  B.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.ok) || {}).value || '同意'; if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.ok, 'approve', op); else apprAct(+b.dataset.ok, 'approve', op); }));
+  B.querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.no) || {}).value.trim(); if (!op) { toastMsg('驳回需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.no, 'reject', op); else apprAct(+b.dataset.no, 'reject', op); }));
+  B.querySelectorAll('[data-rt]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.rt) || {}).value.trim(); if (!op) { toastMsg('退回修改需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.rt, 'return', op); else apprAct(+b.dataset.rt, 'return', op); }));
   B.querySelectorAll('[data-rs]').forEach(b => b.addEventListener('click', () => resubmitAppr(+b.dataset.rs)));
   B.querySelectorAll('[data-ex]').forEach(b => b.addEventListener('click', () => execAppr(+b.dataset.ex)));
 }
@@ -9545,7 +12886,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.5.2；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.6；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -9561,7 +12902,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v1.5.2',     // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v1.6',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -9633,7 +12974,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.5.2';
+var TWIN_GAME_VERSION = 'v1.6';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
@@ -10046,6 +13387,11 @@ function twinSaveRestorePayload(payload) {
   if (g && g.brands) {
     try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
   }
+  /* ②k-2 v1.6 沉浸感域：game 克隆整体恢复；旧档缺失时保持懒种子值，
+   * 读档调 immRestore()（进行中事项改回排队、过期结算一次），format 仍为 1。 */
+  if (g && g.immersion) {
+    try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) {}
+  }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -10294,7 +13640,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.5.2');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.6');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -13936,6 +17282,8 @@ function rivalPressureParts(store, day) {
         var gap = myPrice - (brand.priceIdx || 1);
         var pf = RIVAL_PROMO_CAP - RIVAL_PROMO_SLOPE * Math.max(0, gap - RIVAL_PROMO_PARITY);
         pf = _rivalClamp(pf, RIVAL_PROMO_BASE, RIVAL_PROMO_CAP);
+        // v1.6 沉浸感 #5：玩家选了「不跟降，做促销」且促销在烧钱时，客流系数回到 0.96
+        try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPromoActiveFor === 'function' && immPromoActiveFor(store.id, day)) pf = RIVAL_PROMO_CAP; } catch (e) {}
         parts.push({ brandId: rs.brandId, kind: 'promo', factor: pf, note: rs.name + '正在做「' + (rs.promoKind || '限时活动') + '」' });
       }
     }
@@ -14092,6 +17440,8 @@ function rivalOpenStore(brandId, opts) {
   brand.nextActDay = day + RIVAL_OPEN_GAP_DAYS;
   _rivalSpend(st, brand, cost, 'open-announce', brand.name + '要在' + zoneName + '开新店，离' + anchor.name + '约 ' + Math.round(distKm * 1000) + ' 米', day);
   rivalEvent(brand.name + '将在' + zoneName + '开新店，离' + anchor.name + '约 ' + Math.round(distKm * 1000) + ' 米，预计 ' + prep + ' 天后开业', '竞品动态 · ' + zoneName);
+  // v1.6 沉浸感 #5：对手开店时品牌总监当面递新闻（只入队，不改对手逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalFlash === 'function') immRivalFlash({ kind: 'open', brandId: brandId, brandName: brand.name, storeId: rs.id, storeName: rs.name, anchorStoreId: anchor.id, anchorStoreName: anchor.name, zone: zoneName }); } catch (e) {}
   return rs;
 }
 /* ② 促销 / 价格战（堂食侧，稿 §3.2）：opts {brandId, storeId, days, kind, channel} 可强制指定。
@@ -14118,6 +17468,14 @@ function rivalStartPromo(brandId, opts) {
   brand.nextActDay = day + days + RIVAL_PROMO_GAP_DAYS;
   rivalLog(st, brandId, 'promo-start', rs.name + '开始做「' + rs.promoKind + '」，一连 ' + days + ' 天', day);
   rivalEvent(rs.name + '推出「' + rs.promoKind + '」，附近门店这几天会分走一些客人', '竞品动态 · ' + (rs.zone || '广州'));
+  // v1.6 沉浸感 #5：对手降价/促销时品牌总监当面递新闻（只入队，不改对手逻辑；附离对手店最近的我方门店，供「跟降一档」落点）
+  try {
+    if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalFlash === 'function') {
+      var _immAnchor = null, _immBest = 1e9;
+      try { _rivalPlayerStores().forEach(function (ps) { var dd = _rivalStoreDist(rs, ps); if (dd < _immBest) { _immBest = dd; _immAnchor = ps; } }); } catch (e2) {}
+      immRivalFlash({ kind: 'promo', brandId: brandId, brandName: brand.name, storeId: rs.id, storeName: rs.name, anchorStoreId: _immAnchor ? _immAnchor.id : null, anchorStoreName: _immAnchor ? _immAnchor.name : '' });
+    }
+  } catch (e) {}
   return rs;
 }
 function rivalEndPromo(storeId, day, early) {
@@ -14206,7 +17564,10 @@ function _rivalDayTickOne(st, day) {
   if (day >= st.unlock.promo) {
     /* 促销：味先生主力（稿 §3.2）；其他品牌只在自己新店开业首周跟一次开业促销 */
     var wei = rivalBrand('weixiansheng');
-    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < RIVAL_PROMO_CHANCE) rivalStartPromo('weixiansheng');
+    // v1.6 沉浸感 #14：回信缓和后该品牌促销概率 ×0.8（好感每天回落 1 点，不是永久的）
+    var _immPromoChance = RIVAL_PROMO_CHANCE;
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalPromoChanceFactor === 'function') _immPromoChance = RIVAL_PROMO_CHANCE * immRivalPromoChanceFactor('weixiansheng'); } catch (e) {}
+    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _immPromoChance) rivalStartPromo('weixiansheng');
     st.brands.forEach(function (b) {
       if (b.id === 'weixiansheng' || b.id === 'diandou') return; // 点都德外卖促销二期
       var fresh = st.stores.some(function (s2) { return s2.brandId === b.id && s2.state === '营业中' && day - (s2.openDay || day) <= 7 && !s2._openPromoDone; });
@@ -14693,6 +18054,8 @@ function custAddComplaint(storeId, seg, kind, day, refId) {
   var c = { id: 'C' + st.seq, day: (typeof day === 'number') ? day : custNowDay(), storeId: storeId, seg: seg, kind: kind || '差评', handled: false, handledDay: 0, escalated: false, ref: refId || '' };
   st.complaints.unshift(c);
   if (st.complaints.length > CUST_COMPLAINT_CAP) st.complaints.length = CUST_COMPLAINT_CAP;
+  // v1.6 沉浸感 #11：重大客诉（1 星/卫生/食安/出餐 ≥25 分钟）才弹信，普通差评只进列表（immComplaintLetter 内判重大 + 每店每天 1 封）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immComplaintLetter === 'function') immComplaintLetter(c.id); } catch (e) {}
   return c;
 }
 /* 差评处理（稿 §6.4）：action 'reply' 免费止跌标记；'coupon' 致歉补券（¥15–30，
@@ -14858,6 +18221,8 @@ function custDayTick(day) {
   var from = st._day;
   st._day = day;
   for (var d = from + 1; d <= day; d++) _custDayStep(st, d - 1, d);
+  // v1.6 沉浸感 #2：投诉升级后扫一遍差评发酵请示（同店 3 日内未处理 ≥3 条才入队，去重在 immEnqueue）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immAskScan === 'function') immAskScan(day); } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME.emit) GAME.emit('customers', { type: 'day', day: day }); } catch (e) {}
 }
 /* 结算 endedDay、进入 newDay 的一步：信号 → 事件冲击 → pending 摊开 → 目标靠拢 → 评价 → 统计 */
@@ -22317,6 +25682,8 @@ function crisisRaiseOmen(kind, opts) {
   crisisLog(st, day, '苗头：' + entry.name, omen.id);
   crisisFeed(entry.name + '，请在 ' + CRISIS_PARAMS.omenWindowDays + ' 天内处理。', '预警');
   crisisBumpEmit('omen', { id: omen.id, kind: kind, storeId: storeId });
+  // v1.6 沉浸感 #6：苗头出现时危机总监当面递急报（只入队，不改危机逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immCrisisAlert === 'function') immCrisisAlert(omen.id); } catch (e) {}
   return omen;
 }
 function crisisResolveOmen(omen, day, how) {
@@ -22421,6 +25788,8 @@ function crisisOpenCase(omenId) {
   crisisLog(st, day, '成案：' + (c.sub || c.kind) + ' 开始传开', c.id);
   crisisFeed('🚨 ' + ((crisisStoreById(c.storeId) || {}).name || '门店') + ' 的「' + (c.sub || c.kind) + '」开始传开了。', '预警');
   crisisBumpEmit('open', { id: c.id, kind: c.kind, storeId: c.storeId });
+  // v1.6 沉浸感 #6：成案时危机总监当面递急报（只入队，不改危机逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immCrisisAlert === 'function') immCrisisAlert(c.id); } catch (e) {}
   return c;
 }
 /* mut.crisis.escalate：升级（只许日推进在窗口到期时调；宿主直调同样受闸门约束） */

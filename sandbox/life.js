@@ -351,6 +351,8 @@ function lifeDayTick() {
   }
   advancePlans();
   // 6) 部门关系影响经营：供应链与运营协作差 → 供应确认变慢（作用于扩张计划，见 stageFactor）
+  // v1.6 沉浸感 #8/#2：日界扫描后读扫描结果入队（员工找老板三类、离职风险请示；去重在 immEnqueue，不改 life.js 扫描逻辑）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY) { if (typeof immTalkScan === 'function') immTalkScan(gDay); if (typeof immAskScan === 'function') immAskScan(gDay); } } catch (e) {}
 }
 function lifeTick() {
   if (gDay === LIFE.lastDay) return;

@@ -52,7 +52,7 @@ const IC = {
 function ic(name, size) { return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (IC[name] || IC.chart) + '</svg>'; }
 const DICON = { ceo: 'briefcase', ops: 'target', scm: 'truck', mkt: 'mega', fin: 'coin', hr: 'users', it: 'cpu', exp: 'building', qa: 'shield', law: 'scale', aud: 'search', str: 'chart', cs: 'headset', dlv: 'truck' };
 let toastT = null;
-function toastMsg(msg) { let el = $('#sheetToast'); if (!el) { el = document.createElement('div'); el.id = 'sheetToast'; document.body.appendChild(el); } el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
+function toastMsg(msg) { if (typeof immToastGuard === 'function' && immToastGuard(msg)) return; let el = $('#sheetToast'); if (!el) { el = document.createElement('div'); el.id = 'sheetToast'; document.body.appendChild(el); } el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 
 /* ---- clock + bottom live numbers（twin） ---- */
 /* ---- clock state ---- */
@@ -597,6 +597,25 @@ function storeDetail(B, s) {
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
     '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
     '<h4 style="margin-top:13px">最新评价（可一键回复）</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
+  if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immStoreVisit === 'function' && typeof immStoreVisitUI === 'function') {
+    try {
+      var _iv = immStoreVisit(s.id);
+      if (_iv) {
+        var _ivHtml = immStoreVisitUI({ name: s.name, mgr: _iv.mgrName, health: _iv.health }, { line: _iv.line, orders: null, cookNote: _iv.cookLabel, cookMin: (typeof _iv.cookAvg === 'number' && _iv.cookAvg >= 0 ? Math.round(_iv.cookAvg) : null), praiseCooldown: !_iv.canPraise, mgrSatisfaction: _iv.mgrSatisfaction, mgrMood: _iv.mgrMood, mgrStress: _iv.mgrStress }, null);
+        var _ivd = document.createElement('div'); _ivd.innerHTML = _ivHtml; B.insertBefore(_ivd, B.firstChild);
+        immWireStoreVisit(_ivd, { onAction: function (act) {
+          var r = null;
+          try {
+            if (act === 'praise' && typeof immVisitPraise === 'function') r = immVisitPraise(s.id);
+            else if (act === 'scold' && typeof immVisitScold === 'function') r = immVisitScold(s.id);
+            else if (act === 'rectify' && typeof immVisitRectify === 'function') r = immVisitRectify(s.id);
+          } catch (e) {}
+          if (r && r.ok === false && typeof toastMsg === 'function') toastMsg(r.reason || '这次没办成');
+          storeDetail(B, s);
+        } });
+      }
+    } catch (e) {}
+  }
   if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY && typeof CRISIS.storeBarHTML === 'function') {
     try { var _cbHtml = CRISIS.storeBarHTML(s.id); if (_cbHtml) { var _cd = document.createElement('div'); _cd.innerHTML = _cbHtml; B.insertBefore(_cd, B.children[1] || null); } } catch (e) {}
   }
@@ -1452,7 +1471,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5.2</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.6</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');

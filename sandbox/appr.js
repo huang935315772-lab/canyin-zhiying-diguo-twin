@@ -62,6 +62,8 @@ function apprAct(id, action, opinion) {
     a.history.push({ time: t, who: cur.role + ' ' + cur.name, action: '退回修改', opinion: opinion || '请补充材料后重新提交' });
     toastMsg('已退回修改 · 预算占用保留，待申请人重新提交。');
   }
+  // v1.6 沉浸感 #12：¥50,000 以上大单批准后即时请款（小额攒到 17:00 汇总）
+  if (action === 'approve' && a.status === '已批准') { try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayEnqueueIfBig === 'function') immPayEnqueueIfBig(a); } catch (e) {} }
   refreshApprUI();
 }
 function resubmitAppr(id) {
@@ -74,11 +76,15 @@ function resubmitAppr(id) {
 }
 function execAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '已批准' || a.execDone) return;
-  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(a.amount, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(a.amount) + '。请先贷款或缩减。'); return; }
+  // v1.6 沉浸感 #10（组长拍板 1）：采购单按供应商价格指数结算——采购单价读 immPriceFor(cat) 乘基准价；
+  // 指数未偏离 100 时系数为 1，结算额与原口径完全一致
+  let _immAmt = a.amount;
+  try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
+  if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return; }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);
-  if (a.type === '采购申请' || a.type === '设备采购') BIZ.pos.unshift(['PO-2026-' + String(842 + apprSeq), a.type === '采购申请' ? '白云肉联食品' : '粤西厨具设备', a.type === '采购申请' ? '肉类' : '设备', a.amount, '已下单']);
+  if (a.type === '采购申请' || a.type === '设备采购') BIZ.pos.unshift(['PO-2026-' + String(842 + apprSeq), a.type === '采购申请' ? '白云肉联食品' : '粤西厨具设备', a.type === '采购申请' ? '肉类' : '设备', _immAmt, '已下单']);
   if (a.type === '招聘申请') { const n = parseInt((a.detail.match(/(\d+)人/) || [0, 3])[1]); for (let i = 0; i < Math.min(n, 3); i++) BIZ.cand['投递'].unshift(['新候选人 · ' + a.title.slice(0, 6), '待筛选']); }
   if (a.type === '薪资调整') { const d = deptByName(a.dept), x = deptX(d); x.avg = Math.round(x.avg * 1.05); x.monthlySal = +(d.hc * x.avg / 10000).toFixed(1); }
   if (a.type === '预算申请') { const d = deptByName(a.dept); d.budget = +(d.budget + a.amount / 10000).toFixed(1); }
@@ -94,8 +100,8 @@ function execAppr(id) {
   if (a.zoneChange && typeof delivApplyZoneChange === 'function') delivApplyZoneChange(a); // 配送区域调整：批准并执行后才改范围
   if (a.orgChange && typeof deptById === 'function') { const d = deptById(a.orgChange.deptId); if (a.orgChange.kind === 'shrink') { const oc = d.cap || d.hc; d.hc = Math.max((typeof deptStaffed === 'function' ? deptStaffed(d.id) : d.hc - 1), d.hc - a.orgChange.n); d.cap = Math.max(d.hc, oc - a.orgChange.n); d._x = null; if (typeof logFlow === 'function') logFlow('缩编', d.name + '缩编 ' + a.orgChange.n + ' 人，编制 → ' + d.hc); } }
   if (a.empId && a.raiseAmt && typeof EMP !== 'undefined' && EMP) { const em = EMP.find(x => x.id === a.empId); if (em) { em.salary += a.raiseAmt; em.risk = '低'; } }
-  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.amount) : '执行业务', opinion: a.execLabel + '已完成' });
-  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.amount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
+  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(_immAmt) : '执行业务', opinion: a.execLabel + '已完成' });
+  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(_immAmt) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();
   if (a.capitalChannelId && typeof capState === 'function' && typeof capTransfer === 'function') {
     var cst = capState(); var crec = null;
@@ -132,7 +138,9 @@ function seedAppr() {
   }));
   DEPTS.forEach(d => d.appr = []);
 }
-let apprFilter = { type: '', status: '待审批', dept: '' };
+/* 默认视图「待办」= 待审批 + 已批准未执行：批准后卡片不消失，执行付款按钮一直在默认视图里；
+ * 已执行/已付款的单子状态已变，不在待办里，按原规则归档（切「全部状态」可见）。 */
+let apprFilter = { type: '', status: '待办', dept: '' };
 function refreshApprUI() { if (document.getElementById('apprList')) { const B = $('#sheetBody'); if (B) renderAppr(B); } }
 function apprStatusPill(s) { return s === '待审批' ? '<span class="pill mid">待审批</span>' : s === '已批准' ? '<span class="pill">已批准 · 待执行</span>' : s === '已驳回' ? '<span class="pill warn">已驳回</span>' : s === '退回修改' ? '<span class="pill warn">退回修改</span>' : s === '已付款' ? '<span class="pill">已付款</span>' : '<span class="pill">已执行</span>'; }
 function renderAppr(B) {
@@ -142,11 +150,12 @@ function renderAppr(B) {
   const rej = APPR.filter(a => a.status === '已驳回').length;
   const held = Object.values(BUDGET_HELD).reduce((n, v) => n + v, 0);
   const heldRows = Object.entries(BUDGET_HELD).filter(([k, v]) => v > 0).map(([k, v]) => { const d = DEPTS.find(x => x.id === k); return [d.name, fmt(v), '月预算 ¥' + d.budget + ' 万']; });
-  const list = APPR.filter(a => (!apprFilter.type || a.type === apprFilter.type) && (!apprFilter.status || a.status === apprFilter.status) && (!apprFilter.dept || a.dept === apprFilter.dept));
+  const _apprStatusHit = s => !apprFilter.status ? true : apprFilter.status === '待办' ? (s === '待审批' || s === '已批准') : s === apprFilter.status;
+  const list = APPR.filter(a => (!apprFilter.type || a.type === apprFilter.type) && _apprStatusHit(a.status) && (!apprFilter.dept || a.dept === apprFilter.dept));
   B.innerHTML = '<div class="kpiRow">' + [['待审批', pend + ' 件'], ['已批准 / 已执行', done + ' 件'], ['已驳回', rej + ' 件'], ['预算占用合计', fmt(held)]].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     (heldRows.length ? kvCard('预算占用（审批提交即冻结，驳回/执行后释放）', heldRows) : '<div class="miniCard glass" style="margin-bottom:12px"><h4>预算占用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">暂无预算占用 · 提交审批即冻结对应金额，驳回或执行付款后释放。</div></div>') +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起审批</h4><div class="formGrid"><div><label>审批类型</label><select id="naType">' + APPR_TYPES.map(t => '<option>' + t.type + '</option>').join('') + '</select></div><div><label>申请部门</label><select id="naDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>申请人</label><input id="naWho" placeholder="如：王磊"></div><div><label>申请金额（¥，无金额填 0）</label><input id="naAmt" type="number" value="10000" min="0"></div><div><label>具体事项</label><input id="naTitle" placeholder="如：11 月蔬菜批量采购"></div><div><label>详情说明</label><input id="naDetail" placeholder="如：向江南果菜采购蔬菜 1.8 吨"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="naGo">提交审批</button><span style="font-size:12px;color:var(--mut);font-weight:700">提交后按金额自动定级：≤¥5 万两级，¥5–50 万三级，>¥50 万或重大投资加董事会；申请人回避本级。</span></div></div>' +
-    '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
+    '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option><option value="待办"' + (apprFilter.status === '待办' ? ' selected' : '') + '>待办事项</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
     '<div id="apprList">' + list.map(a => {
       const cur = curLevel(a);
       return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.amount) : '无金额') + '</div></div>' +
@@ -169,9 +178,10 @@ function renderAppr(B) {
   $('#afType').addEventListener('change', e => { apprFilter.type = e.target.value; renderAppr(B); });
   $('#afStatus').addEventListener('change', e => { apprFilter.status = e.target.value; renderAppr(B); });
   $('#afDept').addEventListener('change', e => { apprFilter.dept = e.target.value; renderAppr(B); });
-  B.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => apprAct(+b.dataset.ok, 'approve', ($('#op' + b.dataset.ok) || {}).value || '同意')));
-  B.querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.no) || {}).value.trim(); if (!op) { toastMsg('驳回需要填写审批意见。'); return; } apprAct(+b.dataset.no, 'reject', op); }));
-  B.querySelectorAll('[data-rt]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.rt) || {}).value.trim(); if (!op) { toastMsg('退回修改需要填写审批意见。'); return; } apprAct(+b.dataset.rt, 'return', op); }));
+  // v1.6 沉浸感 #3：批/驳/退回走签字仪式入口 immSignAppr（界面组未注册渲染器时直接执行，与旧按钮结果一致）
+  B.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.ok) || {}).value || '同意'; if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.ok, 'approve', op); else apprAct(+b.dataset.ok, 'approve', op); }));
+  B.querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.no) || {}).value.trim(); if (!op) { toastMsg('驳回需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.no, 'reject', op); else apprAct(+b.dataset.no, 'reject', op); }));
+  B.querySelectorAll('[data-rt]').forEach(b => b.addEventListener('click', () => { const op = ($('#op' + b.dataset.rt) || {}).value.trim(); if (!op) { toastMsg('退回修改需要填写审批意见。'); return; } if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immSignAppr === 'function') immSignAppr(+b.dataset.rt, 'return', op); else apprAct(+b.dataset.rt, 'return', op); }));
   B.querySelectorAll('[data-rs]').forEach(b => b.addEventListener('click', () => resubmitAppr(+b.dataset.rs)));
   B.querySelectorAll('[data-ex]').forEach(b => b.addEventListener('click', () => execAppr(+b.dataset.ex)));
 }

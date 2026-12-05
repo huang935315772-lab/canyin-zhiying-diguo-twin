@@ -16,7 +16,9 @@ const checkOnly = process.argv.includes('--check');
 const BLOCKS = [
   { file: 'sandbox/ledger.js', start: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */' },
   { file: 'sandbox/sim.js', start: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */', end: '/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */' },
-  { file: 'sandbox/portraits.js', start: '/* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/portraits.js', start: '/* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/immersion.js', start: '/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/immersion-ui.js', start: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-ui.js', start: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 本地存档 v1.0' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },

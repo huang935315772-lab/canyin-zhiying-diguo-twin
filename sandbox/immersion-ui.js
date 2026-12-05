@@ -1,0 +1,918 @@
+/* ================= 沉浸感 15 项 · 界面层 v1.6（sandbox/immersion-ui.js） =================
+ * 界面组交付 · 只写界面，不碰 twin.html，不改任何逻辑代码。
+ * 逻辑层：sandbox/immersion.js（代码开发组并行实现）。
+ * 拼入位置（集成组注意，见文件末尾 IMMERSION_UI_SPLICE）：
+ *   1) 本文件拼在 portraits.js 之后、immersion.js 之后（渲染要用到 portraitImg，
+ *      选项回调要调逻辑层 IMMERSION API）。
+ *   2) immersion-ui.css 拼入 twin.html <style> 末尾（z-index 1000/1010，见 CSS 文件头）。
+ *   3) 顶栏声望三段 + 铃铛入口：集成组在 twin.html 顶栏加两处挂点
+ *      <span id="immPrestige"></span> 与 <button id="immBell">，本文件只负责渲染内容。
+ *   4) toast 守卫：toastMsg 入口加一行 `if (typeof immToastGuard === 'function' && immToastGuard(msg)) return;`
+ *     （#toast z-index 700、#sheetToast z-index 900；本弹层 z-index 1000/1010，
+ *      递事弹窗打开期间 toast 一律进缓冲，关闭后 1 秒内按序吐出）。
+ * 适配层：ImmUI.api 优先调逻辑层 window.IMMERSION（immGetCurrent / immChoose /
+ *   immSnooze / immQueueList），其次调 immersion.js 的全局 imm* 函数；
+ *   逻辑层尚未就绪时，渲染函数仍可凭传入的事项数据独立工作（演示/冒烟用），
+ *   选项点击走传入的 onPick 回调，不伪造任何数值后果。
+ * 头像：只经 portraitImg / portraitPid 现查，存档只落 pid；供应商、对手、媒体
+ *   无头像，用首字圆牌，绝不盗用员工头像冒充。
+ * 文案红线：界面只写游戏世界里的事；架构术语与功能清单式副标题一律不进界面。
+ *   交付前已按 game_ui_copy_audit 逐条自查（见回执）。
+ */
+var IMMERSION_UI_READY = true;
+
+/* ---------- 小工具 ---------- */
+function immUIEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function immUIFmt(n) {
+  if (n == null || isNaN(+n)) return '—';
+  return '¥' + Math.round(+n).toLocaleString('en-US');
+}
+function immUIFmtWan(n) { /* 万元口径：发薪单等大额用 */
+  if (n == null || isNaN(+n)) return '—';
+  return '¥' + (Math.round(+n) / 10000).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' 万';
+}
+function immUIAvatar(person, px) {
+  /* person 可为姓名 / pid / EMP 对象 / 门店对象；未命中时 portraitImg 已回落首字圆牌 */
+  if (typeof portraitImg === 'function') return portraitImg(person, px || 64);
+  var ch = immUIEsc((person && person.name) || person || '?').charAt(0);
+  return '<span class="imm-disc">' + ch + '</span>';
+}
+function immUIDisc(text, px) {
+  /* 无头像的来信人（供应商 / 对手品牌 / 媒体记者）：首字圆牌 + 身份字，不用员工头像 */
+  return '<span class="imm-disc" style="width:' + (px || 64) + 'px;height:' + (px || 64) + 'px;font-size:' + Math.round((px || 64) * 0.4) + 'px">' + immUIEsc(String(text || '?').charAt(0)) + '</span>';
+}
+
+/* ---------- 薄适配层：只调逻辑层 IMMERSION API ---------- */
+var ImmUI = {
+  api: null,
+  _toastBuf: [],
+  _open: false,
+  _currentId: null,
+  resolveApi: function () {
+    if (this.api) return this.api;
+    if (typeof window !== 'undefined' && window.IMMERSION) { this.api = window.IMMERSION; return this.api; }
+    /* immersion.js 全局函数形态（设计稿 §6.1；函数名以代码开发组回执为准：
+     * immGetCurrent / immChoose / immSnooze / immQueueList / immShowNext /
+     * immOpenItem 由集成桥接提供，immPayOne / immPayAll / immMeetingDecide） */
+    if (typeof immShowNext === 'function' || typeof immEnqueue === 'function') {
+      this.api = {
+        getCurrent: function () { return (typeof immGetCurrent === 'function') ? immGetCurrent() : null; },
+        choose: function (id, optId, extra) {
+          if (typeof immChoose === 'function') {
+            var o = extra;
+            if (typeof extra === 'string' && /^\d+$/.test(extra)) o = { amt: +extra }; /* 投诉信补券档位 ¥15/20/30 */
+            return immChoose(id, optId, o);
+          }
+          if (typeof immCloseCurrent === 'function') return immCloseCurrent({ id: id, option: optId, extra: extra });
+          return false;
+        },
+        snooze: function (id) { if (typeof immSnooze === 'function') return immSnooze(id); return false; },
+        queueList: function () { if (typeof immQueueList === 'function') return immQueueList(); return []; },
+        jump: function (target) { if (typeof immJumpTo === 'function') return immJumpTo(target); return false; },
+        showNext: function () {
+          if (typeof immShowNext === 'function') { var it = immShowNext(); return it ? immRenderItem(it) : null; }
+          return null;
+        },
+        openItem: function (id) { if (typeof immOpenItem === 'function') return immOpenItem(id); return null; },
+        visitAction: function (action, storeId) {
+          if (action === 'praise' && typeof immVisitPraise === 'function') return immVisitPraise(storeId);
+          if (action === 'scold' && typeof immVisitScold === 'function') return immVisitScold(storeId);
+          if (action === 'rectify' && typeof immVisitRectify === 'function') return immVisitRectify(storeId);
+          return null;
+        },
+        payOne: function (id) { if (typeof immPayOne === 'function') return immPayOne(id); return null; },
+        payAll: function () { if (typeof immPayAll === 'function') return immPayAll(); return null; },
+        decideAgenda: function (meetingId, idx) { if (typeof immMeetingDecide === 'function') return immMeetingDecide(meetingId, idx); return null; }
+      };
+      return this.api;
+    }
+    this.api = null;
+    return null;
+  },
+  /* 选项点击：队列里的真事项走逻辑层 immChoose（执行真实后果）；
+   * 签字/请款等非队列弹窗（id 不在队列里）直接走渲染时传入的 onPick；
+   * onPick 返回 false 表示它自己管关闭（如签字盖章动效 450ms 后再关）。
+   * 执行失败（ok:false，如现金不够）不关弹窗，让玩家换个选项。 */
+  pick: function (itemId, optId, extra, onPick) {
+    var api = this.resolveApi();
+    var inQueue = false;
+    if (api && typeof api.queueList === 'function') {
+      try { inQueue = api.queueList().some(function (q) { return q.id === itemId; }); } catch (e) {}
+    }
+    if (inQueue && api && typeof api.choose === 'function') {
+      var r = api.choose(itemId, optId, extra);
+      if (r && r.ok) {
+        if (r.goto) {
+          ImmUI._suppressUntil = Date.now() + 5000;
+          ImmUI.close();
+          if (typeof immJumpTo === 'function') immJumpTo(r.goto);
+          return;
+        }
+        ImmUI.close();
+        return;
+      }
+      if (r && r.ok === false) {
+        if (typeof toastMsg === 'function') toastMsg(r.reason || '这件事现在办不了');
+        return;
+      }
+    }
+    if (typeof onPick === 'function') { var keep = onPick(optId, extra); if (keep === false) return; ImmUI.close(); return; }
+    ImmUI.close();
+  },
+  snooze: function (itemId, onSnooze) {
+    var api = this.resolveApi();
+    if (api && typeof api.snooze === 'function') api.snooze(itemId);
+    if (typeof onSnooze === 'function') onSnooze();
+    ImmUI.close();
+  },
+  /* toast 守卫：弹层打开期间 toast 不直接渲染，进缓冲（上限 5 条，超限只留最新 5 条） */
+  toastGuard: function (msg) {
+    if (!this._open) return false;
+    this._toastBuf.push(msg);
+    if (this._toastBuf.length > 5) this._toastBuf = this._toastBuf.slice(-5);
+    return true;
+  },
+  flushToastBuffer: function () {
+    var buf = this._toastBuf.slice(); this._toastBuf = [];
+    if (!buf.length || typeof toastMsg !== 'function') return;
+    buf.forEach(function (m, i) { setTimeout(function () { toastMsg(m); }, 1000 + i * 300); });
+  }
+};
+function immToastGuard(msg) { return ImmUI.toastGuard(msg); }
+function immFlushToastBuffer() { ImmUI.flushToastBuffer(); }
+
+/* ---------- 弹窗通用壳（设计稿 §1.3，所有 12 项共用） ---------- */
+/* opts: { item, kindLabel, speaker:{name,pid,role,place}|{disc,role,place},
+ *   title, body:[句...], facts:[{k,v}...], options:[{id,label,hint,primary,disabled,disabledReason}],
+ *   snoozable, expired, expiredNote, onPick, onSnooze, wide, extraHtml, footerNote } */
+function immShell(opts) {
+  var it = opts.item || {};
+  var sp = opts.speaker || (it.speaker || {});
+  var avatar = sp.disc ? immUIDisc(sp.disc, 64)
+    : immUIAvatar(sp.pid != null ? sp.pid : sp.name, 64);
+  var facts = (opts.facts || []).map(function (f) {
+    return '<div class="imm-fact"><span class="imm-fk">' + immUIEsc(f.k) + '</span><span class="imm-fv">' + f.v + '</span></div>';
+  }).join('');
+  var body = (opts.body || []).map(function (p) {
+    return '<p class="imm-body-p">' + p + '</p>';
+  }).join('');
+  var optBtns = (opts.options || []).map(function (o) {
+    var dis = o.disabled ? ' disabled' : '';
+    var hint = o.hint ? '<span class="imm-opt-hint">' + immUIEsc(o.hint) + '</span>' : '';
+    var why = (o.disabled && o.disabledReason) ? '<span class="imm-opt-hint">' + immUIEsc(o.disabledReason) + '</span>' : '';
+    return '<button class="imm-opt' + (o.primary ? ' imm-opt-gold' : '') + '"' + dis +
+      ' data-imm-opt="' + immUIEsc(o.id) + '">' + immUIEsc(o.label) + hint + why + '</button>';
+  }).join('');
+  var snoozeBtn = opts.snoozable
+    ? '<button class="imm-snooze" data-imm-snooze="1">稍后再说</button>' : '';
+  var expired = opts.expired
+    ? '<div class="imm-expired">这件事已经过了处理时间：' + immUIEsc(opts.expiredNote || '按原来的规矩办了') + '</div>' : '';
+  var html =
+    '<div class="imm-overlay" id="immOverlay">' +
+      '<div class="imm-dialog' + (opts.wide ? ' imm-wide' : '') + '" role="dialog" aria-label="' + immUIEsc(opts.title || '') + '">' +
+        '<div class="imm-head">' +
+          '<div class="imm-speaker">' + avatar +
+            '<div><div class="imm-sp-name">' + immUIEsc(sp.name || sp.disc || '') + '</div>' +
+            '<div class="imm-sp-role">' + immUIEsc([sp.role, sp.place].filter(Boolean).join(' · ')) + '</div></div>' +
+          '</div>' +
+          (opts.kindLabel ? '<span class="imm-kind">' + immUIEsc(opts.kindLabel) + '</span>' : '') +
+        '</div>' +
+        '<h3 class="imm-title">' + immUIEsc(opts.title || '') + '</h3>' +
+        body + (opts.extraHtml || '') +
+        (facts ? '<div class="imm-facts">' + facts + '</div>' : '') +
+        expired +
+        '<div class="imm-opts">' + optBtns + '</div>' +
+        '<div class="imm-foot">' + snoozeBtn +
+          (opts.footerNote ? '<span class="imm-foot-note">' + immUIEsc(opts.footerNote) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  ImmUI._open = true; ImmUI._currentId = it.id || null;
+  var host = document.getElementById('immHost');
+  if (!host) { host = document.createElement('div'); host.id = 'immHost'; document.body.appendChild(host); }
+  host.innerHTML = html;
+  host.querySelectorAll('[data-imm-opt]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      var extra = null;
+      var sel = host.querySelector('[data-imm-extra]');
+      if (sel) extra = sel.value;
+      ImmUI.pick(it.id, b.dataset.immOpt, extra, opts.onPick);
+    });
+  });
+  var sn = host.querySelector('[data-imm-snooze]');
+  if (sn) sn.addEventListener('click', function () { ImmUI.snooze(it.id, opts.onSnooze); });
+  var ov = host.querySelector('#immOverlay');
+  if (ov) ov.addEventListener('click', function (e) { if (e.target === ov && opts.dismissable !== false) ImmUI.close(); });
+  return host;
+}
+function immClose() { ImmUI.close(); }
+ImmUI.close = function () {
+  var host = document.getElementById('immHost');
+  if (host) host.innerHTML = '';
+  ImmUI._open = false; ImmUI._currentId = null;
+  setTimeout(function () { ImmUI.flushToastBuffer(); }, 1000);
+  if (ImmUI._suppressUntil && Date.now() < ImmUI._suppressUntil) return; /* 跳转后 5 秒内不自动弹下一件 */
+  var api = ImmUI.resolveApi();
+  if (api && typeof api.showNext === 'function') api.showNext();
+  else if (typeof immShowNext === 'function') immShowNext();
+};
+
+/* 信纸式弹层（#11 投诉信、#14 来信共用）：米色信纸 + 署名行 */
+function immLetterShell(opts) {
+  var o = Object.assign({}, opts, { extraHtml:
+    '<div class="imm-letter">' + (opts.letterHtml || '') +
+    (opts.signoff ? '<div class="imm-signoff">' + opts.signoff + '</div>' : '') + '</div>' +
+    (opts.extraHtml || '') });
+  return immShell(o);
+}
+
+/* ---------- #7 老板声望顶栏常驻（§2） ---------- */
+/* prestige: { value, title, pressLine }；集成组把返回值拼进顶栏 #immPrestige */
+function immPrestigeBar(prestige) {
+  var p = prestige || {};
+  var v = (p.value == null ? '—' : p.value);
+  return '<span class="imm-prestige" title="' + immUIEsc(p.pressLine || '') + '">' +
+    '<span class="imm-prestige-title">董事长 · ' + immUIEsc(p.title || '新锐掌舵人') + '</span>' +
+    '<span class="imm-prestige-val">声望 ' + v + '</span>' +
+    (p.pressLine ? '<span class="imm-prestige-press">' + immUIEsc(p.pressLine) + '</span>' : '') +
+    '</span>';
+}
+function immRenderPrestige(prestige) {
+  var el = document.getElementById('immPrestige');
+  if (el) el.innerHTML = immPrestigeBar(prestige);
+}
+
+/* ---------- 顶栏铃铛 / 待办入口：队列清单（§1.1） ---------- */
+function immQueueListUI(items) {
+  var list = items || [];
+  if (!list.length) {
+    return '<div class="imm-queue glass"><h4>待办</h4>' +
+      '<div class="imm-empty">眼下没有等着你拿主意的事，有新情况会有人来找你。</div></div>';
+  }
+  var rows = list.map(function (it) {
+    var sp = it.speaker || {};
+    return '<div class="imm-qrow" data-imm-q="' + immUIEsc(it.id) + '">' +
+      immUIAvatar(sp.pid != null ? sp.pid : sp.name, 36) +
+      '<div class="imm-q-main"><div class="imm-q-title">' + immUIEsc(it.title || '') + '</div>' +
+      '<div class="imm-q-sub">' + immUIEsc((sp.name || '') + (sp.role ? ' · ' + sp.role : '')) +
+      (it.dueDay != null ? ' · 剩 ' + Math.max(0, it.dueDay - (typeof gDay !== 'undefined' ? gDay : 0)) + ' 天' : '') + '</div></div>' +
+      '<button class="actBtn" data-imm-qgo="' + immUIEsc(it.id) + '">处理</button></div>';
+  }).join('');
+  return '<div class="imm-queue glass"><h4>待办 · ' + list.length + ' 件</h4>' +
+    '<div class="imm-q-list">' + rows + '</div>' +
+    '<div class="imm-q-note">一件一件来，急的排在前面。</div></div>';
+}
+function immOpenQueue() {
+  var api = ImmUI.resolveApi();
+  var items = (api && typeof api.queueList === 'function') ? api.queueList() : [];
+  var host = document.getElementById('immQueueHost');
+  if (!host) { host = document.createElement('div'); host.id = 'immQueueHost'; document.body.appendChild(host); }
+  host.innerHTML = immQueueListUI(items);
+  host.querySelectorAll('[data-imm-qgo]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      host.innerHTML = '';
+      if (api && typeof api.openItem === 'function') api.openItem(b.dataset.immQgo);
+      else if (typeof immOpenItem === 'function') immOpenItem(b.dataset.immQgo);
+    });
+  });
+}
+
+/* ---------- #1 秘书晨报（全屏 / 大弹层） ---------- */
+/* data: { secretary:{name:'林静姝',pid:1,role:'董事会秘书',place:'CEO 办公室'},
+ *   settle:{rev,profit,topStore,warnCount}|null, urgent:[{title}...3],
+ *   weather, rivalLine, apprCount, apprTop:{title,amount}|null,
+ *   cashNote:'够用到月底'|'勉强够用，要留神'|'不够，先想办法', cash, dayLabel } */
+function immMorningBriefUI(data, cbs) {
+  cbs = cbs || {};
+  var d = data || {};
+  var sec = d.secretary || { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' };
+  var settle = d.settle
+    ? '昨日营收 ' + immUIFmt(d.settle.rev) + '，赚了 ' + immUIFmt(d.settle.profit) +
+      (d.settle.topStore ? '，卖得最好的是' + d.settle.topStore : '') +
+      (d.settle.warnCount ? '，有 ' + d.settle.warnCount + ' 家店亏了钱' : '，没有店亏钱')
+    : '昨日还没有结算数字';
+  var urgent = (d.urgent || []).slice(0, 3).map(function (u, i) {
+    return '<div class="imm-mrow" data-imm-jump="urgent:' + i + '"><span class="imm-mnum">' + (i + 1) + '</span><span>' + immUIEsc(u.title || '') + '</span><span class="imm-mgo">去看看 ›</span></div>';
+  }).join('') || '<div class="imm-mrow"><span>今日暂无急事</span></div>';
+  var rows =
+    '<div class="imm-mrow" data-imm-jump="finance"><span class="imm-mk">昨日营收</span><span>' + immUIEsc(settle) + '</span><span class="imm-mgo">去看看 ›</span></div>' +
+    '<div class="imm-msec">今日最急的 3 件事</div>' + urgent +
+    '<div class="imm-mrow"><span class="imm-mk">天气与对手</span><span>' + immUIEsc((d.weather || '') + (d.rivalLine ? '；' + d.rivalLine : '；对手今天没新动作')) + '</span>' +
+      (d.rivalLine ? '<span class="imm-mgo" data-imm-jump="rival">去看看 ›</span>' : '') + '</div>' +
+    '<div class="imm-mrow" data-imm-jump="appr"><span class="imm-mk">等你批的单子</span><span>' + (d.apprCount || 0) + ' 件' +
+      (d.apprTop ? '，最大的一笔是「' + immUIEsc(d.apprTop.title) + '」' + immUIFmt(d.apprTop.amount) : '') + '</span><span class="imm-mgo">去看看 ›</span></div>' +
+    '<div class="imm-mrow"><span class="imm-mk">账上的钱</span><span>' + immUIEsc(d.cashNote || '') +
+      (d.cash != null ? '（现在账上有 ' + immUIFmt(d.cash) + '）' : '') + '</span></div>';
+  return immShell({
+    item: { id: (d._itemId || 'IMM-morning'), kind: 'morning' },
+    speaker: sec, kindLabel: '晨报', title: '早安，董事长',
+    body: ['今天是' + (d.dayLabel || '') + '，先把昨天的账和今天要紧的事跟您过一遍。'],
+    extraHtml: '<div class="imm-morning">' + rows + '</div>',
+    options: [
+      { id: 'ok', label: '知道了', hint: '今天不再提醒', primary: true },
+      { id: 'urgent', label: '去处理最急的一件', hint: '直接打开排在最前面的事' }
+    ],
+    snoozable: true,
+    wide: true,
+    onPick: function (optId) {
+      if (optId === 'urgent' && typeof cbs.onUrgent === 'function') cbs.onUrgent();
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId);
+    },
+    onSnooze: cbs.onSnooze
+  });
+}
+/* 晨报行内跳转：集成组把 data-imm-jump 交给现有页面跳转（只打开现有页面，不新做页面） */
+document.addEventListener('click', function (e) {
+  var t = e.target.closest ? e.target.closest('[data-imm-jump]') : null;
+  if (!t) return;
+  var api = ImmUI.resolveApi();
+  if (api && typeof api.jump === 'function') api.jump(t.dataset.immJump);
+});
+
+/* ---------- #2 员工主动请示 ---------- */
+function immAskUI(item, cbs) {
+  return immShell({
+    item: item,
+    speaker: item.speaker, kindLabel: '请示', title: item.title || '有人找你拿主意',
+    body: item.body ? [item.body] : [],
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #3 审批签字仪式 ---------- */
+/* appr: { id, no, type, title, applicant, dept, detail, amount, levels:[{role,name,status,opinion,time}], execLabel } */
+function immSignApprUI(appr, cbs) {
+  cbs = cbs || {};
+  var chain = (appr.levels || []).map(function (l) {
+    var mark = l.status === 'done' ? '✓ ' : l.status === 'current' ? '▶ ' : '○ ';
+    return '<div class="imm-chain-lv ' + immUIEsc(l.status || '') + '"><div><b>' + mark + immUIEsc(l.role) + '</b> ' +
+      (l.name === '创始人' ? '' : immUIAvatar(l.name, 24) + ' ') + immUIEsc(l.name) +
+      (l.limit ? ' · 权限 ' + immUIEsc(l.limit) : '') + '</div>' +
+      (l.opinion ? '<div class="imm-opinion">「' + immUIEsc(l.opinion) + '」</div>' : '') +
+      (l.time ? '<div class="imm-lv-time">' + immUIEsc(l.time) + '</div>' : '') + '</div>';
+  }).join('');
+  var host = immShell({
+    item: { id: 'IMM-sign-' + appr.id, kind: 'sign' },
+    speaker: { name: appr.applicant, role: '申请人', place: appr.dept },
+    kindLabel: '签字', title: appr.title || '审批单',
+    body: [immUIEsc(appr.detail || '')],
+    facts: [
+      { k: '单号', v: immUIEsc(appr.no || '') },
+      { k: '类型', v: immUIEsc(appr.type || '') },
+      { k: '金额', v: appr.amount ? immUIFmt(appr.amount) : '无金额' },
+      { k: '执行说明', v: immUIEsc(appr.execLabel || '批准后进待执行') }
+    ],
+    extraHtml: '<div class="imm-chain">' + chain + '</div>' +
+      '<div class="imm-reason"><label for="immReason">驳回 / 退回请写一句话理由</label>' +
+      '<input id="immReason" maxlength="120" placeholder="比如：这笔钱先缓一缓，等下个月再说">' +
+      '<div class="imm-reason-note">批了只是同意花这笔钱，钱要另外再付；驳回会把占着的预算放出来。</div></div>' +
+      '<div class="imm-seal" id="immSeal" hidden>行无疆</div>',
+    options: [
+      { id: 'approve', label: '签名批准', hint: '落款董事长，盖章后进已办', primary: true },
+      { id: 'reject', label: '驳回', hint: '要写一句话理由' },
+      { id: 'return', label: '退回修改', hint: '要写一句话理由' }
+    ],
+    snoozable: true,
+    footerNote: '先不签，单子留在待审批',
+    onPick: function (optId) {
+      var reason = ((document.getElementById('immReason') || {}).value || '').trim();
+      if ((optId === 'reject' || optId === 'return') && !reason) return; /* 按钮层已置灰，此处再守一次 */
+      if (optId === 'approve') {
+        var seal = document.getElementById('immSeal');
+        if (seal) { seal.hidden = false; seal.classList.add('imm-seal-drop'); }
+        var dlg = document.querySelector('.imm-dialog');
+        if (dlg) dlg.classList.add('imm-fly');
+        setTimeout(function () { if (typeof cbs.onPick === 'function') cbs.onPick(optId, reason); ImmUI.close(); }, 450);
+        return false; /* 盖章动效 450ms 后再关，ImmUI.pick 见到 false 不抢关 */
+      }
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId, reason);
+    }
+  });
+  /* 驳回 / 退回：理由为空时按钮置灰（与现有审批卡片校验一致） */
+  var reasonEl = host.querySelector('#immReason');
+  var sync = function () {
+    var has = (reasonEl.value || '').trim().length > 0;
+    host.querySelectorAll('[data-imm-opt="reject"],[data-imm-opt="return"]').forEach(function (b) { b.disabled = !has; });
+  };
+  if (reasonEl) { reasonEl.addEventListener('input', sync); sync(); }
+  return host;
+}
+
+/* ---------- #4 进店视察 · 轻版（单店详情顶部汇报区，非弹窗） ---------- */
+/* store: { name, mgr, health }；report: { line, orders, cookNote, cookMin, praiseCooldown } */
+function immStoreVisitUI(store, report, cbs) {
+  cbs = cbs || {};
+  var r = report || {};
+  var praiseDis = r.praiseCooldown ? ' disabled' : '';
+  var praiseWhy = r.praiseCooldown ? '（这家店 7 天内已经表扬过一次了）' : '';
+  return '<div class="imm-visit glass">' +
+    '<div class="imm-visit-head">' + immUIAvatar(store.mgr, 48) +
+      '<div><div class="imm-visit-title">店长汇报 · ' + immUIEsc(store.name || '') + '</div>' +
+      '<div class="imm-visit-line">「' + immUIEsc(r.line || '今天店里一切正常。') + '」</div></div></div>' +
+    '<div class="imm-visit-facts">' +
+      '<span>今日客流 <b>' + (r.orders != null ? r.orders + ' 单' : '—') + '</b></span>' +
+      '<span>出餐 <b>' + immUIEsc(r.cookNote || '—') + '</b>' + (r.cookMin != null ? '（平均 ' + r.cookMin + ' 分钟）' : '') + '</span>' +
+      '<span>健康分 <b>' + (store.health != null ? store.health : '—') + '</b></span>' +
+      (r.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + r.mgrSatisfaction + ' · 心情 ' + (r.mgrMood != null ? r.mgrMood : '—') + ' · 压力 ' + (r.mgrStress != null ? r.mgrStress : '—') + '</b></span>' : '') + '</div>' +
+    '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-visit="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
+      '<button class="actBtn" data-imm-visit="scold">训话</button>' +
+      '<button class="actBtn" data-imm-visit="rectify">下令整改</button></div>' +
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div></div>';
+}
+function immWireStoreVisit(container, cbs) {
+  if (!container) return;
+  container.querySelectorAll('[data-imm-visit]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit);
+      if (cbs && typeof cbs.onAction === 'function') cbs.onAction(b.dataset.immVisit);
+    });
+  });
+}
+
+/* ---------- #5 对手出招新闻 ---------- */
+function immRivalFlashUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker || { name: '孙悦', pid: 78, role: '品牌总监', place: '品牌营销中心' },
+    kindLabel: '本地餐饮头条', title: item.title || '对手有新动作',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #6 危机总监急报 ---------- */
+function immCrisisAlertUI(item, cbs) {
+  var daysLeft = item.daysLeft;
+  if (daysLeft == null && item.dueDay != null) {
+    var _d = (typeof gDay !== 'undefined' ? gDay : 0);
+    daysLeft = Math.max(0, item.dueDay - _d);
+  }
+  return immShell({
+    item: item, speaker: item.speaker, kindLabel: '急报',
+    title: item.title || '出事了，得马上拿主意',
+    body: (item.body ? [item.body] : []).concat(daysLeft != null
+      ? ['还剩 ' + daysLeft + ' 天，再拖下去事情会更大。'] : []),
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: false,
+    footerNote: '急事不能一直拖着，先选一个办法',
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #8 员工主动找老板 ---------- */
+function immTalkUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker, kindLabel: '当面谈',
+    title: item.title || '有人想跟你聊聊',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    footerNote: '放着不回，对方心里会有数',
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #9 配送异常 ---------- */
+function immDeliveryAlertUI(item, cbs) {
+  return immShell({
+    item: item, speaker: item.speaker || { name: '杨阳', pid: 191, role: '调度主管', place: '配送管理中心' },
+    kindLabel: '配送异常', title: item.title || '有单子出问题了',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: item.snoozable !== false,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #10 供应商亲自来谈价 ---------- */
+function immSupplierTalkUI(item, cbs) {
+  return immShell({
+    item: item,
+    speaker: { disc: (item.supplierName || '白').charAt(0), name: item.supplierName || '供应商', role: '供应商', place: item.category || '' },
+    kindLabel: '谈价', title: item.title || '供应商亲自来了',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #11 顾客投诉信（信纸式） ---------- */
+function immComplaintLetterUI(item, cbs) {
+  var amt = (item.couponOptions || [15, 20, 30]);
+  var couponSel = '<label class="imm-coupon">补几张券：<select data-imm-extra>' +
+    amt.map(function (a) { return '<option value="' + a + '"' + (a === 20 ? ' selected' : '') + '>¥' + a + '</option>'; }).join('') +
+    '</select></label>';
+  return immLetterShell({
+    item: item,
+    speaker: item.speaker || { name: '宋洋', pid: 185, role: '客诉处理专员', place: '客户服务中心' },
+    kindLabel: '顾客来信', title: '老板亲启',
+    letterHtml: '<div class="imm-letter-body">' + (item.body ? [item.body].map(function (p) { return '<p>' + p + '</p>'; }).join('') : '') + '</div>' +
+      '<div class="imm-letter-want">客人想要：' + immUIEsc(item.want || '一个说法') + '</div>' +
+      '<div class="imm-letter-from">—— 一位在店里等了很久的客人（由客服专员代递）</div>',
+    facts: item.facts || [],
+    extraHtml: couponSel,
+    options: [
+      { id: 'coupon', label: '致歉补券', hint: '按上面选的金额补一张券', primary: true },
+      { id: 'refund', label: '退款', hint: item.refundHint || '退这一单的钱' },
+      { id: 'wait', label: '先晾着', hint: '三天没回，客人会再闹大' }
+    ],
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #12 执行付款仪式（攒单制：每日 17:00 汇总；≥¥50,000 大单即时请款） ---------- */
+function immPayRequestUI(payItems, cbs, itemId) {
+  cbs = cbs || {};
+  var items = payItems || [];
+  var total = items.reduce(function (s, a) { return s + (+a.amount || 0); }, 0);
+  var rows = items.map(function (a) {
+    return '<div class="imm-pay-row"><div class="imm-pay-main"><div class="imm-pay-title">' + immUIEsc(a.title || '') + '</div>' +
+      '<div class="imm-pay-sub">' + immUIEsc(a.no || '') + ' · ' + immUIEsc(a.execLabel || '执行付款') + '</div></div>' +
+      '<span class="imm-pay-amt">' + immUIFmt(a.amount) + '</span>' +
+      '<button class="actBtn" data-imm-pay="' + a.id + '">付款</button></div>';
+  }).join('');
+  var host = immShell({
+    item: { id: (itemId || 'IMM-pay-' + (typeof gDay !== 'undefined' ? gDay : 'today')), kind: 'pay' },
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', place: '财务管理中心' },
+    kindLabel: '请款', title: items.length > 1 ? '今天这几笔可以付了' : '这笔可以付了',
+    body: ['批过的单子都在这里，一笔一笔付，付完就清账。'],
+    extraHtml: '<div class="imm-pay-list">' + (rows || '<div class="imm-empty">没有等着付款的单子。</div>') + '</div>' +
+      '<div class="imm-pay-total">一共 ' + immUIFmt(total) + ' · 现金不够的那笔会停下来，剩下的先留着</div>',
+    options: [
+      { id: 'payAll', label: '全部付款', hint: '一笔一笔付，现金不够就停', primary: true, disabled: !items.length },
+      { id: 'later', label: '先不付', hint: '单子留在待执行里，晚点再付' }
+    ],
+    snoozable: false,
+    onPick: function (optId) {
+      if (optId === 'payAll' && typeof cbs.onPayAll === 'function') cbs.onPayAll();
+      if (typeof cbs.onPick === 'function') cbs.onPick(optId);
+    }
+  });
+  host.querySelectorAll('[data-imm-pay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.payOne === 'function') api.payOne(+b.dataset.immPay);
+      if (typeof cbs.onPayOne === 'function') cbs.onPayOne(+b.dataset.immPay);
+      b.textContent = '已付'; b.disabled = true;
+    });
+  });
+  return host;
+}
+
+/* ---------- #13 发薪日仪式 ---------- */
+/* summary: { count, gross, netPay, corpExtra, totalCost, storeAccrued, cash, founderNote } */
+function immPayrollCeremonyUI(summary, cbs, itemId) {
+  cbs = cbs || {};
+  var s = summary || {};
+  var enough = (s.cash != null && s.totalCost != null) ? s.cash >= s.totalCost : true;
+  return immShell({
+    item: { id: (itemId || 'IMM-payroll-' + (typeof gDay !== 'undefined' ? gDay : 'today')), kind: 'payroll' },
+    speaker: { name: '郑会计', pid: 98, role: '财务总监', place: '财务管理中心' },
+    kindLabel: '发薪', title: '本月发薪单，请您签字',
+    body: ['单子已经算好了，您签个字，钱就发到每个人账上。'],
+    facts: [
+      { k: '本月发薪', v: immUIFmtWan(s.totalCost) },
+      { k: '人数', v: (s.count != null ? s.count + ' 人' : '—') },
+      { k: '人均', v: (s.count && s.totalCost) ? immUIFmt(s.totalCost / s.count) : '—' },
+      { k: '五险一金', v: immUIFmtWan(s.corpExtra) },
+      { k: '门店工资', v: immUIFmtWan(s.storeAccrued) },
+      { k: '账上现金', v: immUIFmt(s.cash) }
+    ],
+    extraHtml: '<div class="imm-payroll-note">创始人月薪另走资本账户，不混在这张单子里。' +
+      (enough ? '' : '现金不够发全月，先去筹钱再来签字。') + '</div>',
+    options: [
+      { id: 'sign', label: '签字确认，发放', hint: '签完字马上发到每个人账上', primary: true, disabled: !enough, disabledReason: !enough ? '现金不够发全月，先去筹钱' : '' },
+      { id: 'later', label: '先不发', hint: '今天 17:00 再提醒一次，明天还没发会记一笔欠薪' }
+    ],
+    snoozable: false,
+    onPick: function (optId) { if (typeof cbs.onPick === 'function') cbs.onPick(optId); }
+  });
+}
+
+/* ---------- #14 对手与媒体来信（信纸式；只影响口碑与声望，不影响股价） ---------- */
+function immLetterUI(item, cbs) {
+  var isPress = item.letterKind === 'press';
+  return immLetterShell({
+    item: item,
+    speaker: { disc: (item.fromName || (isPress ? '记' : '粤')).charAt(0), name: item.fromName || '', role: isPress ? '媒体记者' : '对手品牌', place: '' },
+    kindLabel: isPress ? '媒体来信' : '对手来信',
+    title: item.title || '来信',
+    letterHtml: '<div class="imm-letter-body">' + (item.body ? [item.body].map(function (p) { return '<p>' + p + '</p>'; }).join('') : '') + '</div>',
+    facts: item.facts || [],
+    options: (item.options || []).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary, disabled: o.disabled, disabledReason: o.disabledReason }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+
+/* ---------- #15 周例会 ---------- */
+/* meeting: { weekNo, title, agenda:[{id,title,speaker:{name,pid,role,place},line,detail,decisionLabel}],
+ *   hasUrgent }；拍板 = 执行该事项在队列里的主选项，不另写新后果 */
+function immWeeklyMeetingUI(meeting, cbs) {
+  cbs = cbs || {};
+  var m = meeting || {};
+  var agenda = (m.agenda || []).map(function (a, i) {
+    return '<div class="imm-agenda" data-imm-agenda="' + i + '">' +
+      '<div class="imm-agenda-head">' + immUIAvatar(a.speaker.pid != null ? a.speaker.pid : a.speaker.name, 48) +
+        '<div><div class="imm-agenda-who">' + immUIEsc(a.speaker.name) + ' · ' + immUIEsc(a.speaker.role || '') + '</div>' +
+        '<div class="imm-agenda-line">「' + immUIEsc(a.line || '') + '」</div></div>' +
+        '<span class="imm-agenda-no">第 ' + (i + 1) + ' 项</span></div>' +
+      '<div class="imm-agenda-detail" hidden>' + immUIEsc(a.detail || a.line || '') + '</div>' +
+      '<div class="imm-agenda-btns">' +
+        '<button class="actBtn" data-imm-ask="' + i + '">追问</button>' +
+        '<button class="actBtn" data-imm-decide="' + i + '">' + immUIEsc(a.decisionLabel || '就按这个办') + '</button>' +
+      '</div></div>';
+  }).join('');
+  var host = immShell({
+    item: { id: (m._itemId || 'IMM-meeting-' + (m.weekNo || '')), kind: 'meeting' },
+    speaker: { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' },
+    kindLabel: '周例会', title: '周例会 · 第 ' + (m.weekNo || '—') + ' 周',
+    body: [m.hasUrgent ? '这周有几件急事，先过一遍再散会。' : '这周的事不多，一项一项过。'],
+    extraHtml: '<div class="imm-meeting">' + (agenda || '<div class="imm-empty">这周没有需要上会的事。</div>') + '</div>',
+    options: [
+      { id: 'close-minutes', label: '散会，纪要进任务督办', hint: '每项拍板都变成一条督办任务', primary: true },
+      { id: 'close-no-minutes', label: '今天先散会，纪要不记', hint: '不生成任务，也不记会议' }
+    ],
+    snoozable: false, wide: true,
+    onPick: function (optId) { if (typeof cbs.onPick === 'function') cbs.onPick(optId); }
+  });
+  host.querySelectorAll('[data-imm-ask]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var row = host.querySelector('[data-imm-agenda="' + b.dataset.immAsk + '"] .imm-agenda-detail');
+      if (row) row.hidden = !row.hidden;
+      b.disabled = true; b.textContent = '已追问';
+      if (typeof cbs.onAsk === 'function') cbs.onAsk(b.dataset.immAsk);
+    });
+  });
+  host.querySelectorAll('[data-imm-decide]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var api = ImmUI.resolveApi();
+      if (api && typeof api.decideAgenda === 'function') api.decideAgenda(m._itemId, +b.dataset.immDecide);
+      if (typeof cbs.onDecide === 'function') cbs.onDecide(b.dataset.immDecide);
+      b.textContent = '已拍板'; b.disabled = true;
+    });
+  });
+  return host;
+}
+
+/* ---------- 分发：按事项 kind 选渲染 ---------- */
+/* 集成桥接（v1.6）：逻辑层 immEnqueue 只保留 title/speaker/body/options/payload，
+ * 其余渲染字段（晨报五行、请款清单、发薪单、例会议程、事实行）一律由 payload 现拼，
+ * 不改 immersion.js，不伪造数值。 */
+var IMM_UI_RENDER = {
+  morning: function (item, cbs) {
+    var p = (item.payload && item.payload.lines) || {};
+    var data = {
+      _itemId: item.id,
+      secretary: { name: '林静姝', pid: 1, role: '董事会秘书', place: 'CEO 办公室' },
+      settle: p.settle || null,
+      urgent: (p.urgent || []).map(function (t) { return { title: t }; }),
+      weather: p.weather || '',
+      rivalLine: p.rivalText || '',
+      apprCount: p.apprCount || 0,
+      apprTop: p.apprMax || null,
+      cashNote: p.cashVerdict || '',
+      cash: (typeof p.cash === 'number' ? p.cash : null),
+      dayLabel: (typeof fmtDate === 'function' ? fmtDate(item.createdDay) : '第 ' + item.createdDay + ' 天')
+    };
+    return immMorningBriefUI(data, cbs);
+  },
+  ask: immAskUI,
+  sign: function (item, cbs) { return immSignApprUI(item.data || item.payload || {}, cbs); },
+  rival: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '对手', v: p.brandName || '' }, { k: '相关门店', v: p.anchorStoreName || '—' }];
+    return immRivalFlashUI(item, cbs);
+  },
+  crisis: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '门店', v: p.storeName || '' }, { k: '类型', v: p.kind || '' }];
+    return immCrisisAlertUI(item, cbs);
+  },
+  talk: immTalkUI,
+  delivery: function (item, cbs) {
+    var p = item.payload || {};
+    item.facts = [{ k: '单号', v: p.orderId || '' }, { k: '门店', v: p.storeName || '' },
+      { k: '已等', v: (p.waitMin != null ? p.waitMin + ' 分钟' : '—') },
+      { k: '订单金额', v: '¥' + (p.amount || 0) }];
+    return immDeliveryAlertUI(item, cbs);
+  },
+  supplier: function (item, cbs) {
+    var p = item.payload || {};
+    item.supplierName = p.supplierName || '供应商';
+    item.category = p.cat || '';
+    item.facts = [{ k: '价格指数', v: (p.idx != null ? String(p.idx) : '—') },
+      { k: '准时率', v: (p.onTimeRate != null ? p.onTimeRate + '%' : '—') }];
+    return immSupplierTalkUI(item, cbs);
+  },
+  complaint: function (item, cbs) {
+    var p = item.payload || {};
+    var k = String(p.kind || '');
+    item.want = (k.indexOf('卫生') >= 0 || k.indexOf('食安') >= 0 || k.indexOf('异物') >= 0) ? '退款和整改'
+      : (k.indexOf('态度') >= 0 ? '一句道歉' : '一个说法和一张券');
+    item.facts = [{ k: '门店', v: p.storeName || '' },
+      { k: '等了', v: (p.cookAvg != null ? Math.round(p.cookAvg) + ' 分钟' : '—') },
+      { k: '订单金额', v: (p.orderAmount ? '¥' + p.orderAmount : '¥33') }];
+    item.refundHint = '退这一单的钱' + (p.orderAmount ? ' ¥' + p.orderAmount : '（无订单按 ¥33）');
+    return immComplaintLetterUI(item, cbs);
+  },
+  pay: function (item, cbs) {
+    var p = item.payload || {};
+    var items = [];
+    try {
+      var list = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.approvals.list : null;
+      if (Array.isArray(list)) {
+        items = (p.apprIds || []).map(function (id) {
+          return list.filter(function (a) { return a.id === id; })[0];
+        }).filter(Boolean);
+      }
+    } catch (e) {}
+    return immPayRequestUI(items, cbs, item.id);
+  },
+  payroll: function (item, cbs) {
+    var p = item.payload || {};
+    return immPayrollCeremonyUI({ count: p.count, totalCost: p.totalCost, netPay: p.netPay, cash: p.cash }, cbs, item.id);
+  },
+  letter: function (item, cbs) {
+    var p = item.payload || {};
+    item.letterKind = (p.sub === 'press') ? 'press' : 'rival';
+    item.fromName = p.brandName || (p.sub === 'press' ? '本地餐饮头条记者' : '');
+    return immLetterUI(item, cbs);
+  },
+  meeting: function (item, cbs) {
+    var p = item.payload || {};
+    var agenda = (p.agenda || []).map(function (a) {
+      return {
+        title: a.title,
+        speaker: { name: a.speakerName, pid: a.speakerPid, role: a.dept || '', place: '' },
+        line: a.title, detail: a.title, decisionLabel: '就按这个办'
+      };
+    });
+    return immWeeklyMeetingUI({
+      _itemId: item.id,
+      weekNo: (typeof p.weekNo === 'number' ? p.weekNo + 1 : '—'),
+      agenda: agenda, hasUrgent: agenda.length > 0
+    }, cbs);
+  }
+};
+function immRenderItem(item, cbs) {
+  if (!item) return null;
+  var fn = IMM_UI_RENDER[item.kind];
+  if (typeof fn === 'function') return fn(item, cbs);
+  /* 未知 kind：退回通用壳，不白屏 */
+  return immShell({
+    item: item, speaker: item.speaker || {}, kindLabel: '待办',
+    title: item.title || '有件事等你拿主意',
+    body: item.body ? [item.body] : [], facts: item.facts || [],
+    options: (item.options || [{ id: 'ok', label: '知道了', primary: true }]).map(function (o) { return { id: o.id, label: o.label, hint: o.hint, primary: o.primary }; }),
+    snoozable: true,
+    onPick: function (optId, extra) { if (cbs && typeof cbs.onPick === 'function') cbs.onPick(optId, extra); }
+  });
+}
+function immOpenCurrent() {
+  var api = ImmUI.resolveApi();
+  if (!api || typeof api.getCurrent !== 'function') return null;
+  return immRenderItem(api.getCurrent());
+}
+
+/* ---------- 拼入点（集成组照此执行，不改本文件） ----------
+ * IMMERSION_UI_SPLICE = {
+ *   js: 'sandbox/immersion-ui.js 拼在 portraits.js 与 immersion.js 之后（build-twin.mjs 清单追加）',
+ *   css: 'sandbox/immersion-ui.css 内容拼入 twin.html <style> 末尾；.imm-overlay z-index 1000、.imm-dialog z-index 1010，高于 #toast(700) 与 #sheetToast(900)',
+ *   topbar: '顶栏加 <span id="immPrestige"></span>（声望三段，immRenderPrestige 填内容）与铃铛按钮 <button id="immBell" onclick="immOpenQueue()">待办</button>',
+ *   toast: 'toastMsg 入口首行加 immToastGuard(msg) 守卫；弹层关闭回调已调 immFlushToastBuffer()',
+ *   appr: 'renderAppr 的 data-ok/data-no/data-rt 改为打开 immSignApprUI(appr)，onPick 里调 apprAct；列表与 apprAct 不动',
+ *   storeDetail: '单店详情顶部插入 immStoreVisitUI(store, report)，按钮用 immWireStoreVisit 接线',
+ *   morning: '日界/读档后调 immMorningBriefUI(immMorningBrief 数据)；行内跳转走现有页面',
+ *   meeting: '周一 9:00 调 immWeeklyMeetingUI；纪要按钮 onPick 里调现有 addTask 与会议记录写入'
+ * };
+ */
+
+/* ---------- 集成桥接（v1.6 集成组追加；逻辑层 ↔ 界面层接线，只做接线，不改数值） ----------
+ * 逻辑层 immersion.js 只管入队/执行（immEnqueue/immChoose/immShowNext…），
+ * 从不直接碰 DOM；本段把“取队首并弹出”“签字仪式入口”“行内跳转”“待办直达”
+ * 四件事接起来。twin.html 与 mobile.html 都加载本文件，所以桥接只写一份。
+ * 浏览器外（node:vm 单元测试）不启动轮询、不碰 window/document。 */
+var _immPumpMorningDay = -1;
+var _immPumpPrestigeDay = -1;
+function immSuppressPump(ms) {
+  try { ImmUI._suppressUntil = Date.now() + (ms || 5000); } catch (e) {}
+}
+/* 待办直达：把指定事项置为当前并弹出（铃铛清单「处理」按钮走这里） */
+function immOpenItem(id) {
+  try {
+    if (typeof immQueueList !== 'function') return null;
+    var list = immQueueList();
+    var it = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) it = list[i];
+    if (!it) return null;
+    var st = (typeof immState === 'function') ? immState() : null;
+    if (st && Array.isArray(st.queue)) {
+      for (var j = 0; j < st.queue.length; j++) {
+        if (st.queue[j].id === id) st.queue[j].status = 'showing';
+        else if (st.queue[j].status === 'showing') st.queue[j].status = 'queued';
+      }
+      st.current = id;
+    }
+    return immRenderItem(it);
+  } catch (e) { return null; }
+}
+/* 审批签字仪式入口（immersion.js immSignAppr 调这里；未注册时它直接执行，与旧按钮一致） */
+function immRenderSign(data, action) {
+  if (typeof immSignApprUI !== 'function') return false;
+  immSignApprUI(data, {
+    onPick: function (act, reason) {
+      var r = null;
+      try { if (typeof immSignAct === 'function') r = immSignAct(data.id, act, reason); } catch (e) {}
+      if (r && r.ok && typeof refreshApprUI === 'function') { try { refreshApprUI(); } catch (e) {} }
+      if (r && !r.ok && typeof toastMsg === 'function') toastMsg(r.reason || '签不上去');
+      return r;
+    }
+  });
+  return true;
+}
+/* 行内跳转：只打开现有页面，不新做页面。target: 'urgent:N' | 'finance' | 'appr' |
+ * 'rival' | 'bank-loan' | 'appr-exec' | 'rivalry' */
+function immJumpTo(target) {
+  try {
+    if (typeof target !== 'string' || !target) return false;
+    immSuppressPump(5000);
+    var cur = null;
+    try { cur = (typeof immGetCurrent === 'function') ? immGetCurrent() : null; } catch (e) {}
+    /* 从晨报里跳走 = 这份晨报已看完，结案，免得 5 秒后又弹回来 */
+    if (cur && cur.kind === 'morning' && typeof immChoose === 'function') {
+      try { immChoose(cur.id, 'ok'); } catch (e) {}
+    }
+    try { var host = document.getElementById('immHost'); if (host) host.innerHTML = ''; } catch (e) {}
+    try { ImmUI._open = false; ImmUI._currentId = null; } catch (e) {}
+    var open = function (k, title, tab, deptId) {
+      try {
+        if (typeof openSheet === 'function') openSheet(k, title);
+        if (deptId && typeof deptById === 'function') { try { curDept = deptById(deptId); } catch (e) {} }
+        if (tab && typeof renderSection === 'function') renderSection(k, tab);
+      } catch (e) {}
+    };
+    if (target.indexOf('urgent:') === 0) {
+      var idx = +target.slice(7) || 0;
+      var list = (typeof immQueueList === 'function') ? immQueueList() : [];
+      var rest = list.filter(function (q) { return q.kind !== 'morning'; });
+      var it = rest[idx] || list[idx] || null;
+      if (it) return !!immOpenItem(it.id);
+      return true;
+    }
+    if (target === 'finance' || target === 'bank-loan') { open('hq', '总部管理', '总部总览', 'fin'); return true; }
+    if (target === 'appr' || target === 'appr-exec') { open('hq', '总部管理', '审批中心'); return true; }
+    if (target === 'rival' || target === 'rivalry') { open('analysis', '经营分析', '城市市场'); return true; }
+    return false;
+  } catch (e) { return false; }
+}
+/* 轮询泵：没有弹层时取队首弹出；每天换天时补一次晨报、刷新一次声望顶栏。
+ * 只在浏览器里启动；渲染抛错时把该事项结案，避免同一事项反复弹。 */
+function immPump() {
+  try {
+    if (typeof IMMERSION_READY === 'undefined' || !IMMERSION_READY) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (ImmUI._suppressUntil && Date.now() < ImmUI._suppressUntil) return;
+    if (typeof document !== 'undefined' && document.querySelector && document.querySelector('.imm-overlay')) return;
+    var day = null;
+    try { day = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.day : null; } catch (e) {}
+    if (day == null) return;
+    if (day !== _immPumpMorningDay) {
+      _immPumpMorningDay = day;
+      try { if (typeof immMorningBrief === 'function') immMorningBrief(day); } catch (e) {}
+    }
+    if (day !== _immPumpPrestigeDay) {
+      _immPumpPrestigeDay = day;
+      try { if (typeof immPrestige === 'function') immRenderPrestige(immPrestige()); } catch (e) {}
+    }
+    var cur = null;
+    try { cur = (typeof immGetCurrent === 'function') ? immGetCurrent() : null; } catch (e) {}
+    if (!cur) { try { cur = (typeof immShowNext === 'function') ? immShowNext() : null; } catch (e) {} }
+    if (cur) {
+      try { immRenderItem(cur); } catch (e) {
+        try { if (typeof immCloseCurrent === 'function') immCloseCurrent('render-error'); } catch (e2) {}
+      }
+    }
+  } catch (e) {}
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  try { if (typeof setInterval === 'function') setInterval(immPump, 1500); } catch (e) {}
+  try {
+    var _immApi = ImmUI.resolveApi();
+    if (_immApi) window.IMMERSION = _immApi;
+  } catch (e) {}
+}

@@ -360,6 +360,8 @@ function custAddComplaint(storeId, seg, kind, day, refId) {
   var c = { id: 'C' + st.seq, day: (typeof day === 'number') ? day : custNowDay(), storeId: storeId, seg: seg, kind: kind || '差评', handled: false, handledDay: 0, escalated: false, ref: refId || '' };
   st.complaints.unshift(c);
   if (st.complaints.length > CUST_COMPLAINT_CAP) st.complaints.length = CUST_COMPLAINT_CAP;
+  // v1.6 沉浸感 #11：重大客诉（1 星/卫生/食安/出餐 ≥25 分钟）才弹信，普通差评只进列表（immComplaintLetter 内判重大 + 每店每天 1 封）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immComplaintLetter === 'function') immComplaintLetter(c.id); } catch (e) {}
   return c;
 }
 /* 差评处理（稿 §6.4）：action 'reply' 免费止跌标记；'coupon' 致歉补券（¥15–30，
@@ -525,6 +527,8 @@ function custDayTick(day) {
   var from = st._day;
   st._day = day;
   for (var d = from + 1; d <= day; d++) _custDayStep(st, d - 1, d);
+  // v1.6 沉浸感 #2：投诉升级后扫一遍差评发酵请示（同店 3 日内未处理 ≥3 条才入队，去重在 immEnqueue）
+  try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immAskScan === 'function') immAskScan(day); } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME.emit) GAME.emit('customers', { type: 'day', day: day }); } catch (e) {}
 }
 /* 结算 endedDay、进入 newDay 的一步：信号 → 事件冲击 → pending 摊开 → 目标靠拢 → 评价 → 统计 */

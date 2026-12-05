@@ -112,6 +112,41 @@ async function tapCardBtn(cardText, btnSel) {
   await waitNoToast();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
 }
+/* 开局沉浸感弹层（晨报/投诉信/配送异常等）：.imm-overlay 盖住全屏时会吃掉
+   后续点按（上轮两轮均在商圈芯片处中断）。先逐个处理掉再点暂停、再点芯片。
+   有「稍后再说」就点它，否则点第一个选项；与 v16-retest-mobile.mjs 同款。
+   只记日志不另加 check，保持全脚本 93 项不变。 */
+const overlayInfo = () => page.evaluate(() => {
+  const ov = document.querySelector('.imm-overlay');
+  if (!ov) return null;
+  return {
+    title: (document.querySelector('.imm-title') || {}).textContent || '',
+    hasSnooze: !!document.querySelector('[data-imm-snooze]'),
+    opts: [...document.querySelectorAll('.imm-opt')].map(b => b.dataset.immOpt + ':' + b.textContent.trim().slice(0, 12)),
+  };
+});
+async function dismissOverlays(maxRounds = 25) {
+  const done = [];
+  for (let outer = 0; outer < 3; outer++) {
+    for (let i = 0; i < maxRounds; i++) {
+      const info = await overlayInfo();
+      if (!info) break;
+      done.push(info.title);
+      if (info.hasSnooze) {
+        await tap('[data-imm-snooze]');
+      } else {
+        const box = await stableBox(page.locator('.imm-opt').first());
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      }
+      await page.waitForTimeout(1200);
+    }
+    /* 静默窗口：轮询泵 1.5s 一次，等一轮确认没有新弹层再弹回（上轮教训：
+       处理完 0 个、1.5s 后配送异常 D132 才弹出来，盖住了商圈芯片点按） */
+    await page.waitForTimeout(1600);
+    if (!(await overlayInfo())) break;
+  }
+  return done;
+}
 const sheetText = () => page.evaluate(() => (document.querySelector('#sheetBody') || {}).innerText || '');
 const sheetOpen = () => page.evaluate(() => document.querySelector('#sheetWrap').classList.contains('on'));
 async function waitSheet() {
@@ -135,11 +170,13 @@ async function closeSheet() {
   if (await sheetOpen()) { await tap('#sheetX'); await page.waitForTimeout(400); }
 }
 /* 真实触摸滑动：CDP Input.dispatchTouchEvent（左滑为负向） */
-async function swipeCard(dx) {
+async function swipeCard(dx, cardSel = '#apprList .miniCard') {
   /* boundingBox() 返回未裁剪盒：前一步 scrollIntoView 可能把首卡顶出
      #sheetBody 可视区，起点会落在 #sheetTabs 上、手势到不了卡片。
-     派发前先把目标卡片滚入 #sheetBody 可视区，再重新取 boundingBox 算起点。 */
-  await page.locator('#apprList .miniCard').first().evaluate(el => {
+     派发前先把目标卡片滚入 #sheetBody 可视区，再重新取 boundingBox 算起点。
+     默认第一张卡可能是已批准卡（无 [data-ok]，左滑无动作）；审批测试传
+     '#apprList .miniCard:has([data-ok])'，滑第一张待审批卡。 */
+  await page.locator(cardSel).first().evaluate(el => {
     const body = document.querySelector('#sheetBody');
     if (!body) { el.scrollIntoView({ block: 'center', behavior: 'instant' }); return; }
     const cardRect = el.getBoundingClientRect();
@@ -148,7 +185,7 @@ async function swipeCard(dx) {
   }).catch(() => {});
   await page.waitForTimeout(400);
   const cdp = await ctx.newCDPSession(page);
-  const box = await page.locator('#apprList .miniCard').first().boundingBox({ timeout: 10000 });
+  const box = await page.locator(cardSel).first().boundingBox({ timeout: 10000 });
   const x0 = box.x + box.width * 0.75, y0 = box.y + box.height * 0.3;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
   const steps = 6;
@@ -185,8 +222,20 @@ try {
   await page.waitForFunction(() => window.__mobileReady === true, null, { timeout: 60000 });
   await page.waitForTimeout(2500);
 
-  // 暂停时间，避免 2 秒刷新在点按瞬间重绘列表
-  await tap('.spd button[data-spd="0"]');
+  // 开局：先用 DOM 点按暂停时间（弹层盖住时触屏点按会被吃掉，暂停就没生效），
+  // 再逐个处理开局弹层（晨报/投诉/配送异常），静默窗口确认无新弹层再往下走
+  await page.evaluate(() => document.querySelector('.spd button[data-spd="0"]').click());
+  await page.waitForTimeout(300);
+  const paused = await page.evaluate(async () => {
+    const m0 = GAME.state.time.min;
+    await new Promise(r => setTimeout(r, 2000));
+    return { m0, m1: GAME.state.time.min };
+  });
+  console.log('     暂停验证：' + JSON.stringify(paused));
+  const dismissed = await dismissOverlays(25);
+  console.log('     开局弹层已处理 ' + dismissed.length + ' 个：' + dismissed.join(' | ').slice(0, 200));
+  const backAgain = await overlayInfo();
+  if (backAgain) console.log('     注意：处理后仍有弹层：' + backAgain.title);
   await page.waitForTimeout(300);
 
   // ---- 主界面：顶栏 / 10 项导航 / 地图 / 底部条 ----
@@ -217,7 +266,8 @@ try {
   } catch (e) { mapCanvas = false; }
   check('地图：真实地图画布加载（广州 PMTiles）', mapCanvas);
   if (!mapCanvas) await failShot('map');
-  // 商圈芯片 → 商圈卡片
+  // 商圈芯片 → 商圈卡片（点前再清一次弹层：地图画布等待期间可能有新异常弹出）
+  await dismissOverlays(10);
   await tap('#districts button', 1);
   await page.waitForTimeout(800);
   const trade = await page.evaluate(() => ({ on: getComputedStyle(document.querySelector('#tradeCard')).display !== 'none', name: (document.querySelector('#tcName') || {}).textContent || '' }));
@@ -339,11 +389,15 @@ try {
   });
   const h0 = await apprHist();
   await tap('#apprList [data-ok]');
-  await page.waitForTimeout(800);
+  /* v1.6：点「批准」开签字仪式，须在仪式里点「签名批准」记录才增长（探针已证游戏流正常） */
+  await page.waitForFunction(() => !!document.querySelector('.imm-overlay'), null, { timeout: 10000 }).catch(() => {});
+  await tap('.imm-opt[data-imm-opt="approve"]');
+  await page.waitForFunction(() => !document.querySelector('.imm-overlay'), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(700);
   const h1 = await apprHist();
   check('审批：点「批准」后审批记录增长 1 条', h1.hist === h0.hist + 1 || h1.pend === h0.pend - 1, JSON.stringify(h0) + ' → ' + JSON.stringify(h1));
   const h1b = await apprHist();
-  await swipeCard(-150);
+  await swipeCard(-150, '#apprList .miniCard:has([data-ok])'); /* 左滑直接 apprAct，不走仪式；须等仪式关掉再滑，否则手势落在弹层上；滑第一张待审批卡 */
   await page.waitForTimeout(800);
   const h2 = await apprHist();
   check('审批：左滑批准后审批记录再增长 1 条', h2.hist === h1b.hist + 1 || h2.pend === h1b.pend - 1, JSON.stringify(h1b) + ' → ' + JSON.stringify(h2));
@@ -354,6 +408,9 @@ try {
     const st = await page.evaluate(id => { const a = APPR.find(x => x.id === id); return a ? a.status : ''; }, targetId);
     if (st !== '待审批') break;
     await tap(`#apprList [data-ok="${targetId}"]`);
+    await page.waitForFunction(() => !!document.querySelector('.imm-overlay'), null, { timeout: 10000 }).catch(() => {});
+    await tap('.imm-opt[data-imm-opt="approve"]'); /* 每级都要签一次 */
+    await page.waitForFunction(() => !document.querySelector('.imm-overlay'), null, { timeout: 10000 }).catch(() => {});
     await page.waitForTimeout(700);
   }
   const targetStatus = await page.evaluate(id => { const a = APPR.find(x => x.id === id); return a ? { status: a.status, execDone: !!a.execDone } : null; }, targetId);
@@ -556,7 +613,7 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.5 + 保存进度按钮', t.includes('v1.5') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  check('系统设置：版本 v1.6 + 保存进度按钮', t.includes('v1.6') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');
@@ -616,7 +673,10 @@ try {
   await page.goto(URL, { waitUntil: 'load', timeout: 90000 });
   await page.waitForFunction(() => window.__mobileReady === true, null, { timeout: 60000 });
   await page.waitForTimeout(2000);
-  await tap('.spd button[data-spd="0"]');
+  await page.evaluate(() => document.querySelector('.spd button[data-spd="0"]').click()); /* 先 DOM 暂停，再处理重载后开局弹层 */
+  await page.waitForTimeout(300);
+  const dismissed2 = await dismissOverlays(25); /* 重载后开局弹层可能再弹，先处理再点暂停 */
+  if (dismissed2.length) console.log('     重载后开局弹层已处理 ' + dismissed2.length + ' 个：' + dismissed2.join(' | ').slice(0, 200));
   await openNav('stores');
   const mobileSees = await page.evaluate(() => ({
     count: document.querySelectorAll('#storeTbl .tabulator-row').length,

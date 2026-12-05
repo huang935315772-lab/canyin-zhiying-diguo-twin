@@ -88,3 +88,28 @@ test('业务用例：加薪审批执行后，员工月薪 +10%、风险解除', 
   expect(ev(g, '__e.risk')).toBe('低');
   expect(ev(g, 'GAME_CASH')).toBe(cash0); // 薪资调整不走现金扣款
 });
+
+/* ================= v1.6 复测返修 Bug4：审批中心默认视图 =================
+ * 默认筛选曾是 status:'待审批'，批准后卡片从默认列表消失、执行付款按钮够不着，
+ * 批准 → 执行链路在默认视图中断。现默认视图为「待办」= 待审批 + 已批准未执行。 */
+test('审批中心默认视图：已批准未执行可见且带执行按钮；执行付款后归档出默认视图', () => {
+  ev(g, 'portraitImg = () => ""'); /* harness 未加载 portraits.js，渲染用桩 */
+  ev(g, `globalThis.__B = { innerHTML: '', querySelectorAll: () => [] };`);
+  expect(ev(g, 'apprFilter.status')).toBe('待办');
+  ev(g, 'GAME_CASH = 20000000');
+  ev(g, `globalThis.__a = newAppr('采购申请', '供应链中心', '测试人', 10000, '默认视图测试采购', '测试');`);
+  expect(approveAll(ev(g, '__a.id'))).toBe('已批准');
+  ev(g, 'renderAppr(globalThis.__B)');
+  const html1 = ev(g, 'globalThis.__B.innerHTML');
+  expect(html1).toContain('默认视图测试采购');
+  expect(html1).toContain('data-ex="' + ev(g, '__a.id') + '"');
+  ev(g, 'execAppr(__a.id)');
+  expect(ev(g, '__a.status')).toBe('已付款');
+  ev(g, 'renderAppr(globalThis.__B)');
+  const html2 = ev(g, 'globalThis.__B.innerHTML');
+  expect(html2).not.toContain('默认视图测试采购');
+  expect(html2).not.toContain('data-ex="' + ev(g, '__a.id') + '"');
+  /* 切到「全部状态」仍可见：归档不是删除 */
+  ev(g, `apprFilter.status = ''; renderAppr(globalThis.__B);`);
+  expect(ev(g, 'globalThis.__B.innerHTML')).toContain('默认视图测试采购');
+});

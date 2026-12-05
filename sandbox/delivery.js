@@ -481,6 +481,8 @@ function _delivAnomaly(order, type, opts) {
     else order.anomaly.handled += '；配送超时，已升级处理';
     if (['placed', 'ready', 'dispatched'].indexOf(order.state) >= 0) delivReassignOrder(order.id); // 未取走的改派
     _delivFeed(order.id + ' 配送超时，已升级处理并补偿顾客 ¥10');
+    // v1.6 沉浸感 #9：超时单调度主管当面递到面前（只入队，不改异常逻辑）
+    try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDeliveryAlert === 'function') immDeliveryAlert(order.id); } catch (e) {}
     return true;
   }
   if (order.anomaly) return false; // 一单只记一次主异常（后果不叠加）
@@ -531,6 +533,8 @@ function _delivAnomaly(order, type, opts) {
     _delivFeed(order.id + ' 订单丢失，已全额退款并追查责任');
     return true;
   }
+  // v1.6 沉浸感 #9：迟到/出餐延迟两类异常，调度主管当面递到面前（只入队，不改异常逻辑；其余异常已有自动处置，不重复推）
+  try { if ((type === 'rider_late' || type === 'cook_delay') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDeliveryAlert === 'function') immDeliveryAlert(order.id); } catch (e) {}
   return true;
 }
 /* 手动处理异常入口（异常单也可在界面上点处理）。 */
