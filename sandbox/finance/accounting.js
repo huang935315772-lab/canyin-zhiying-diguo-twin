@@ -466,12 +466,22 @@ function valFinalizeMonth() {
     cohorts: _valBuildCohorts(perStore, ebitdaC, acc.revC),
     bs: null, // 定格时点备考行在下方补（valBuildBS 只读现算）
     citLossCarryC: acc.citLossCarryC || 0,
+    /* 会员三行（MEMBER 稿 §5.4，只读 member 台账期末数）：
+     * 储值负债 / 积分负债 / 当月会员让利，另附接管前估算余额剩余一行。
+     * memberConcessionMonth 在定格时点读到的是刚结束月份的让利累计
+     * （跨月后首笔让利记账时才清零），与 snap.ym 同月。 */
+    storedLiabC: (function () { try { return (GAME.sel && typeof GAME.sel.storedLiability === 'function') ? Math.round(GAME.sel.storedLiability() * 100) : null; } catch (e) { return null; } })(),
+    pointsLiabC: (function () { try { return (GAME.sel && typeof GAME.sel.pointsLiability === 'function') ? Math.round(GAME.sel.pointsLiability() * 100) : null; } catch (e) { return null; } })(),
+    memberConcessionC: (function () { try { return (GAME.sel && typeof GAME.sel.memberConcessionMonth === 'function') ? Math.round(GAME.sel.memberConcessionMonth() * 100) : null; } catch (e) { return null; } })(),
+    storedSeedEstimatedC: (function () { try { var m = (GAME.sel && typeof GAME.sel.memberState === 'function') ? GAME.sel.memberState() : null; return (m && m.stored) ? Math.round((m.stored.seedEstimated || 0) * 100) : null; } catch (e) { return null; } })(),
     laborHqState: fin.payroll ? '估算' : '缺失',
     delivState: acc.delivMissing ? '缺失' : '实账',
     totalsNote: acc.totalsNote || '',
   };
   try { var bs = valBuildBS(_valNowDay()); snap.bs = { cashC: bs.cashC, debtC: bs.debtC, op385C: bs.op385C, invC: bs.invC, apApproxC: bs.apApproxC }; } catch (e) { snap.bs = null; }
   st.finHistory.push(snap);
+  /* 会员红线②分母回填（MEMBER 稿 §5.5）：快照定格后把近 12 个月营收（元）喂 member 域 */
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.member && typeof GAME.mut.member.setRev12m === 'function') { var _r12 = 0; for (var _ri = Math.max(0, st.finHistory.length - 12); _ri < st.finHistory.length; _ri++) _r12 += (st.finHistory[_ri].group ? st.finHistory[_ri].group.revC : 0) || 0; GAME.mut.member.setRev12m(Math.round(_r12 / 100)); } } catch (e) {}
   /* 环形保留（稿 §2.2）：只留最近 snapshotKeepMonths 个月 */
   var keep = (valEnsureParamSet().values || VAL_PARAMS).snapshotKeepMonths || 120;
   while (st.finHistory.length > keep) st.finHistory.shift();

@@ -1,0 +1,131 @@
+/* v1.5 MEMBER 深测（测试组）：三本账恒等（储值/积分/成长）属性化 /
+ * 存管冻结拦截与 escrowExempt 放行 / FIFO 过期 / 抵现上限属性 / 人数守恒 /
+ * 宽容垫与 customers 一致性 / 老档懒种子不造历史。
+ * 加载方式同 v15-member.selfcheck.mjs。 */
+import { test, expect } from 'vitest';
+import fc from 'fast-check';
+import { runInContext } from 'node:vm';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createGame, ev } from './harness.js';
+
+const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const CUST_SRC = fs.readFileSync(path.join(SB, 'customer', 'customers.js'), 'utf8');
+const MEMB_SRC = fs.readFileSync(path.join(SB, 'member', 'member.js'), 'utf8');
+function newGame(withMember = true) {
+  const g = createGame();
+  runInContext(CUST_SRC, g, { filename: 'customers.js' });
+  ev(g, 'custState()');
+  if (withMember) runInContext(MEMB_SRC, g, { filename: 'member.js' });
+  return g;
+}
+function richGame() { const g = newGame(true); ev(g, 'memberState()'); ev(g, 'GAME.mut.money.earn(10000000, "深测注资")'); return g; }
+
+test('储值三本账恒等（属性）：任意合法充值/消费序列后 balance == seedEstimated+principal+gift 且 reconcile 全过', () => {
+  fc.assert(fc.property(fc.array(fc.record({ charge: fc.integer({ min: 100, max: 900 }), giftPct: fc.integer({ min: 0, max: 15 }), consume: fc.integer({ min: 0, max: 400 }) }), { minLength: 1, maxLength: 6 }), (ops) => {
+    const g = richGame();
+    for (const op of ops) {
+      const gift = Math.floor(op.charge * op.giftPct / 100);
+      const r = ev(g, `GAME.mut.member.storedCharge(${op.charge}, ${gift})`);
+      if (!r.ok) continue;
+      if (op.consume > 0) ev(g, `GAME.mut.member.storedConsume(${op.consume})`);
+      const st = ev(g, 'memberState()');
+      if (Math.round(st.stored.balance * 100) !== Math.round((st.stored.seedEstimated + st.stored.principal + st.stored.gift) * 100)) return false;
+      if (!ev(g, 'membReconcile().ok')) return false;
+    }
+    return true;
+  }));
+});
+
+test('存管冻结：普通 spend 抽走冻结部分被拦且现金未动；escrowExempt 放行（补丁5 口径）', () => {
+  const g = richGame();
+  const frozen = ev(g, 'GAME.sel.storedEscrowFrozen()');
+  expect(frozen).toBe(Math.round(3860000 * 0.3 * 100) / 100);
+  const cash0 = ev(g, 'GAME.sel.cash()');
+  const r = ev(g, `GAME.mut.money.spend(${cash0}, "深测抽资")`); // 抽干必然触碰冻结额
+  expect(r === false || (r && r.ok === false) || ev(g, 'GAME.sel.cash()') >= frozen).toBe(true);
+  expect(ev(g, 'GAME.sel.cash()')).toBeGreaterThanOrEqual(frozen); // 冻结额仍在账上
+  const cash1 = ev(g, 'GAME.sel.cash()');
+  ev(g, `GAME.mut.money.spend(1000, "深测合规出账", { escrowExempt: true })`);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cash1 - 1000);
+});
+
+test('积分 FIFO：多批次发放后抵现先扣最早批次；过期只冲已到期批次', () => {
+  const g = richGame();
+  ev(g, 'GAME.mut.member.pointsIssue(1000)');
+  ev(g, 'GAME.mut.time.advanceDays(10)');
+  ev(g, 'GAME.mut.member.pointsIssue(2000)');
+  const rd = ev(g, 'GAME.mut.member.pointsRedeem(1500, { billYuan: 10000 })');
+  expect(rd.ok).toBe(true);
+  const lots = ev(g, 'memberState().pointsLots');
+  expect(lots[0].left).toBe(0);            // 最早批次先扣完
+  expect(lots[1].left).toBe(1500);         // 第二批扣掉 500
+  ev(g, 'memberState().pointsLots[1].day -= 731'); // 仅第二批推过期
+  const ex = ev(g, 'GAME.mut.member.pointsExpire()');
+  expect(ex).toBe(1500);
+  const st = ev(g, 'memberState()');
+  expect(st.points.issued - st.points.redeemed - st.points.expired).toBe(0);
+  expect(st.points.liabilityYuan).toBe(0);
+  expect(ev(g, 'membReconcile().ok')).toBe(true);
+});
+
+test('积分抵现上限属性：抵现额恒 ≤ 应付 20%，恰在界内放行、界外拦（fast-check）', () => {
+  const g = richGame();
+  ev(g, 'GAME.mut.member.pointsIssue(1000000)');
+  fc.assert(fc.property(fc.integer({ min: 1, max: 5000 }), fc.integer({ min: 10, max: 1000 }), (pts, bill) => {
+    const r = ev(g, `GAME.mut.member.pointsRedeem(${pts}, { billYuan: ${bill} })`);
+    return pts / 100 <= bill * 0.2 ? r.ok === true : r.ok === false;
+  }), { numRuns: 30 });
+});
+
+test('人数守恒属性：任意 tierMove 后四级合计恒 = 124380（fast-check）', () => {
+  const g = richGame();
+  fc.assert(fc.property(fc.constantFrom('normal', 'silver', 'gold'), fc.constantFrom('silver', 'gold', 'black'), fc.integer({ min: 1, max: 50 }), (from, to, n) => {
+    if (from === to) return true;
+    ev(g, `GAME.mut.member.tierMove("family", "${from}", "${to}", ${n})`);
+    const bt = ev(g, 'GAME.sel.memberByTier()');
+    return bt.normal + bt.silver + bt.gold + bt.black === 124380;
+  }), { numRuns: 20 });
+});
+
+test('宽容垫一致性：member 接管后 _custPad 与接管前逐层逐值一致（四层 × 多冲击值）', () => {
+  const before = newGame(false);
+  const after = richGame();
+  for (const seg of ['office', 'student', 'family', 'tourist']) {
+    for (const imp of [-12, -10, -5, -1, 0, 3]) {
+      expect(ev(after, `_custPad(custState(), "${seg}", ${imp})`)).toBe(ev(before, `_custPad(custState(), "${seg}", ${imp})`));
+    }
+    expect(ev(after, `GAME.sel.memberShare(null, "${seg}")`)).toBe(ev(before, `custState().members.bySeg["${seg}"]`));
+  }
+});
+
+test('成长口径属性：实付 = 总额 − 赠额 − 抵现，成长增量恒 == 实付（fast-check）', () => {
+  fc.assert(fc.property(fc.integer({ min: 100, max: 5000 }), fc.integer({ min: 0, max: 400 }), fc.integer({ min: 0, max: 100 }), (total, gift, pts) => {
+    if (gift + pts >= total) return true;
+    const g = richGame();
+    const c0 = ev(g, 'memberState().cells["family|gold"].growth12');
+    const s = ev(g, `GAME.mut.member.settleSpend("family", "gold", ${total}, { giftYuan: ${gift}, pointsYuan: ${pts} })`);
+    const c1 = ev(g, 'memberState().cells["family|gold"].growth12');
+    return s.realPaid === total - gift - pts && c1 - c0 === s.realPaid;
+  }), { numRuns: 15 });
+});
+
+test('老档懒种子：customers 无 members 字段时接管不造历史（stored 全额标估算、points 零流水）', () => {
+  const g = newGame(true);
+  const st = ev(g, 'memberState()');
+  expect(st.stored.historyEstimated).toBe(true);
+  expect(st.stored.principal).toBe(0); expect(st.stored.gift).toBe(0);
+  expect(st.points.issued).toBe(0); expect(st.points.redeemed).toBe(0); expect(st.points.expired).toBe(0);
+  expect(ev(g, 'membReconcile().ok')).toBe(true);
+});
+
+test('快进幂等：同一天重复触发日结不重复记让利/不重复过期', () => {
+  const g = richGame();
+  ev(g, 'GAME.mut.member.pointsIssue(5000)');
+  ev(g, 'GAME.mut.time.advanceDays(3)');
+  const snap1 = ev(g, 'JSON.stringify(memberState().points) + "|" + memberState().stored.balance');
+  ev(g, 'GAME.mut.time.advanceDays(0)');
+  const snap2 = ev(g, 'JSON.stringify(memberState().points) + "|" + memberState().stored.balance');
+  expect(snap2).toBe(snap1);
+});

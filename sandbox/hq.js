@@ -12,12 +12,12 @@ const DEPTS = [
     proj: [['门店标准化手册 V3', 74], ['店长轮训计划', 48]] },
   { id: 'scm', icon: '🚚', name: '供应链中心', lead: '赵天宇 · 供应链总监', hc: 28, budget: 264, used: 71, eff: 88,
     kpis: [['合作供应商', '26 家'], ['采购成本指数', '101.2'], ['冷链准时率', '98.2%'], ['库存周转', '9.6 天']],
-    mods: [{ t: '采购舞弊监控', sp: 'fraud' }, { t: '供应商管理', rows: [['主力供应商', '9 家 · 准时率 98%+', ''], ['本月准入审核', '3 家待审', 'mid'], ['评级淘汰预警', '1 家（大旺冻品）', 'warn'], ['平均账期', '38 天', '']] }, { t: '仓储与冷链', rows: [['中央仓库存健康', '青菜告急 · 已自动补货', 'mid'], ['冷链在途', '7 车 · 温度异常 0', ''], ['配送路线优化', '本周节省 412 公里', '']] }],
+    mods: [{ t: '中央厨房', sp: 'kitchen' }, { t: '采购舞弊监控', sp: 'fraud' }, { t: '供应商管理', rows: [['主力供应商', '9 家 · 准时率 98%+', ''], ['本月准入审核', '3 家待审', 'mid'], ['评级淘汰预警', '1 家（大旺冻品）', 'warn'], ['平均账期', '38 天', '']] }, { t: '仓储与冷链', rows: [['中央仓库存健康', '青菜告急 · 已自动补货', 'mid'], ['冷链在途', '7 车 · 温度异常 0', ''], ['配送路线优化', '本周节省 412 公里', '']] }],
     appr: [['PO-2026-0841 肉类采购 ¥28,600', '采购部'], ['新供应商「粤西禽业」准入', '品控部']],
     proj: [['华东区域仓选址', 35], ['批次追溯系统上线', 67]] },
   { id: 'mkt', icon: '📣', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 22, budget: 220, used: 83, eff: 90,
     kpis: [['会员总数', '124,380'], ['本月营销 ROI', '3.8×'], ['品牌舆情', '正面 87%'], ['活动进行中', '6 个']],
-    mods: [{ t: '营销实验系统（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
+    mods: [{ t: '营销实验系统（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
     appr: [['国庆全国活动预算 ¥86,000', '市场部'], ['新品上市推广方案', '产品部']],
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
@@ -42,12 +42,12 @@ const DEPTS = [
     proj: [['2027 拓展规划（+40 店）', 47], ['门店翻新标准 V2', 63]] },
   { id: 'qa', icon: '🛡', name: '质量安全中心', lead: '周敏 · 品控总监', hc: 10, budget: 58, used: 55, eff: 93,
     kpis: [['门店质量均分', '91.2 分'], ['本月巡检', '64 / 68 家'], ['食品安全事件', '0 起'], ['整改关闭率', '96%']],
-    mods: [{ t: '独立否决权 · 重大隐患处置', sp: 'veto' }, { t: '质量巡检与追溯', rows: [['食品留样合规率', '99.2%', ''], ['冷藏温度监控', '68 店在线 · 异常 1 次已处理', ''], ['批次追溯覆盖', '100%（供应商→门店）', ''], ['员工健康证', '3 人待续期', 'warn']] }, { t: '投诉与抽检', rows: [['食品投诉（本月）', '5 起 · 已闭环 4', 'mid'], ['产品质量抽检', '合格率 98.6%', '']] }],
+    mods: [{ t: '独立否决权 · 重大隐患处置', sp: 'veto' }, { t: '加盟店巡店', sp: 'franchiseInspect' }, { t: '质量巡检与追溯', rows: [['食品留样合规率', '99.2%', ''], ['冷藏温度监控', '68 店在线 · 异常 1 次已处理', ''], ['批次追溯覆盖', '100%（供应商→门店）', ''], ['员工健康证', '3 人待续期', 'warn']] }, { t: '投诉与抽检', rows: [['食品投诉（本月）', '5 起 · 已闭环 4', 'mid'], ['产品质量抽检', '合格率 98.6%', '']] }],
     appr: [['行无疆·北京1店整改复查结论', '巡检组'], ['新供应商准入品控意见', '供应链中心']],
     proj: [['食安追溯二期', 72], ['明厨亮灶全覆盖', 55]] },
   { id: 'law', icon: '⚖️', name: '法务合规中心', lead: '吴律师 · 法务总监', hc: 6, budget: 48, used: 43, eff: 94,
     kpis: [['合同在管', '312 份'], ['证照有效', '全部有效'], ['诉讼仲裁', '2 起进行中'], ['到期提醒', '5 份 / 30 天']],
-    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
+    mods: [{ t: '合同审查与证照合规', sp: 'lawreview' }, { t: '特许合同与备案', sp: 'franchiseLegal' }, { t: '合同与证照', rows: [['食品经营许可证', '68 店全部有效', ''], ['租赁合同到期（30 天内）', '行无疆·天河城店等 2 份', 'warn'], ['商标续展', '「行无疆」商标 2027 年到期', 'mid'], ['供应商合同审核', '本月 9 份', '']] }, { t: '法律事务', rows: [['劳动争议', '1 起调解中', 'mid'], ['诉讼仲裁', '租赁纠纷 1 · 商标异议 1', 'mid'], ['监管政策跟踪', '新《食品安全法》细则解读中', '']] }],
     appr: [['行无疆·科学城店租赁合同终稿', '拓展建设中心'], ['外包保洁服务协议', '行政部']],
     proj: [['合同电子化归档', 69], ['合规培训全员覆盖', 51]] },
   { id: 'aud', icon: '🔍', name: '审计风控中心', lead: '郑丽娟 · 审计总监（独立汇报董事会）', hc: 7, budget: 52, used: 39, eff: 95,
@@ -57,7 +57,7 @@ const DEPTS = [
     proj: [['内控评价体系', 57], ['风控数据看板', 45]] },
   { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: 61, eff: 91,
     kpis: [['年度目标达成', '78%'], ['市场份额（广州）', '6.8%'], ['数据仓库', '覆盖 14 域'], ['决策报告', '本月 9 份']],
-    mods: [{ t: '经营情景模拟', sp: 'sim' }, { t: '市场与预测', rows: [['全国餐饮市场', '规模 +5.4% · 快餐品类 +7.1%', ''], ['扩张预测', '按当前速度 2027 年达 96 家', ''], ['企业估值', '¥4.2 亿 · +18%', ''], ['竞品份额变化', '粤陈记 +0.4pt 需关注', 'mid']] }],
+    mods: [{ t: '经营情景模拟', sp: 'sim' }, { t: '并购与转让市场', sp: 'acquire' }, { t: '加盟事业', sp: 'franchise' }, { t: '品牌矩阵', sp: 'brands' }, { t: '市场与预测', rows: [['全国餐饮市场', '规模 +5.4% · 快餐品类 +7.1%', ''], ['扩张预测', '按当前速度 2027 年达 96 家', ''], ['企业估值', '¥4.2 亿 · +18%', ''], ['竞品份额变化', '粤陈记 +0.4pt 需关注', 'mid']] }],
     appr: [['Q4 经营决策报告发布', '数据部'], ['新城市进入评估（武汉）', '战略部']],
     proj: [['经营数据仓库二期', 64], ['管理驾驶舱升级', 77]] },
   { id: 'cs', icon: '🎧', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 18, budget: 72, used: 57, eff: 88,
@@ -67,7 +67,7 @@ const DEPTS = [
     proj: [['智能客服系统', 38], ['满意度调研体系', 70]] },
   { id: 'dlv', icon: '🚚', name: '配送管理中心', lead: '周建军 · 配送总监', hc: 16, budget: 96, used: 58, eff: 89,
     kpis: [['今日配送', '—'], ['准时率', '—'], ['在途订单', '—'], ['复购率', '—']],
-    mods: [{ t: '实时配送地图', sp: 'dlvmap' }, { t: '订单调度', sp: 'dlvorders' }, { t: '运力管理', sp: 'dlvcapacity' }, { t: '配送区域', sp: 'dlvzones' }, { t: '配送时效', sp: 'dlvtimeliness' }, { t: '配送费用', sp: 'dlvfees' }, { t: '配送质量', sp: 'dlvquality' }, { t: '服务商管理', sp: 'dlvproviders' }, { t: '数据分析', sp: 'dlvanalysis' }],
+    mods: [{ t: '实时配送地图', sp: 'dlvmap' }, { t: '订单调度', sp: 'dlvorders' }, { t: '运力管理', sp: 'dlvcapacity' }, { t: '配送区域', sp: 'dlvzones' }, { t: '配送时效', sp: 'dlvtimeliness' }, { t: '配送费用', sp: 'dlvfees' }, { t: '配送质量', sp: 'dlvquality' }, { t: '服务商管理', sp: 'dlvproviders' }, { t: '数据分析', sp: 'dlvanalysis' }, { t: '平台运营', sp: 'dlvplatform' }],
     appr: [['顺丰同城季度账单核对', '财务部'], ['行无疆·天河城店配送范围扩大申请', '门店']],
     proj: [['骑手排班优化', 42], ['配送范围全市覆盖', 63]] },
 ];
@@ -108,6 +108,10 @@ function deptWorkbench(B, d, modIx) {
   $('#sheetSub').textContent = d.name;
   const mod = d.mods[modIx] || d.mods[0];
   const kpis = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
+  if (d.id === 'mkt') { try { /* 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条，与 twin.html 本体同款） */
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
+  } catch (e) {} }
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6">' + d.icon + ' ' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">负责人 ' + d.lead + ' · 编制 ' + d.hc + ' 人 · 部门效率 ' + d.eff + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '%</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
     '<div class="kpiRow">' + kpis.map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v" style="font-size:19px">' + x[1] + '</div></div>').join('') + '</div>' +
@@ -345,6 +349,50 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'credit') {
     if (typeof creditCenterHome === 'function') { creditCenterHome(el, null, d); return; }
     el.innerHTML = '<h4>企业信用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">信用账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'kitchen') {
+    if (typeof kitchenCenterHome === 'function') { kitchenCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>中央厨房</h4><div style="font-size:12px;color:var(--mut);font-weight:700">厂里的事还没理顺，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'member') {
+    if (typeof memberCenterHome === 'function') { memberCenterHome(el, d, mod); return; }
+    el.innerHTML = '<h4>会员运营</h4><div style="font-size:12px;color:var(--mut);font-weight:700">会员账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'acquire') {
+    if (typeof acqMarketHome === 'function') { acqMarketHome(el, null, d); return; }
+    el.innerHTML = '<h4>并购与转让市场</h4><div style="font-size:12px;color:var(--mut);font-weight:700">近期没有合适的转让标的，过些日子再来看看。</div>';
+    return;
+  }
+  if (mod.sp === 'franchise') {
+    if (typeof franchiseCenterHome === 'function') { franchiseCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>加盟事业</h4><div style="font-size:12px;color:var(--mut);font-weight:700">加盟这摊事还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'franchiseInspect') {
+    var _fst = (typeof franchiseState === 'function') ? franchiseState() : null;
+    var _fstores = (_fst && _fst.stores) || [];
+    el.innerHTML = '<h4>加盟店巡店</h4>' + (_fstores.length ? '<table class="pl"><tr><th>加盟店</th><th>加盟商</th><th class="r">巡店均分</th><th>状态</th><th class="r"></th></tr>' + _fstores.map(function (s) { return '<tr><td>' + s.name + '</td><td>' + (s.partnerName || '') + '</td><td class="r">' + (s.inspectCount ? s.inspectAvg : '还没巡过店') + '</td><td>' + (s.state || '') + '</td><td class="r"><button class="actBtn" data-fr-inspect="' + s.id + '">巡店</button></td></tr>'; }).join('') + '</table>' : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有加盟店开业，巡店等第一家店开起来再开始。</div>');
+    el.querySelectorAll('[data-fr-inspect]').forEach(function (b) { b.addEventListener('click', function () { try { GAME.mut.franchise.inspect(b.getAttribute('data-fr-inspect')); } catch (e) {} renderMod(el, d, mod); }); });
+    return;
+  }
+  if (mod.sp === 'franchiseLegal') {
+    var _lst = (typeof franchiseState === 'function') ? franchiseState() : null;
+    if (!_lst) { el.innerHTML = '<h4>特许合同与备案</h4><div style="font-size:12px;color:var(--mut);font-weight:700">加盟这摊事还没就绪，稍后再看。</div>'; return; }
+    var _dep = 0; var _deps = _lst.deposits || {}; Object.keys(_deps).forEach(function (k) { _dep += (typeof _deps[k] === 'number' ? _deps[k] : ((_deps[k] && _deps[k].balance) || 0)); });
+    var _candName = function (p) { var c = (_lst.candidates || []).find(function (x) { return x.id === p.candId; }); return c ? c.name : (p.partnerName || ''); };
+    el.innerHTML = '<h4>特许合同与备案</h4>' +
+      '<div class="kvR"><span>特许经营备案</span><b>' + (_lst.filed ? '已备案 · ' + fmtDate(_lst.filedDay) : '还没备案') + '</b></div>' +
+      '<div class="kvR"><span>保证金专户余额</span><b>' + fmt(_dep) + '</b></div>' +
+      '<h4 style="margin-top:12px">合同台账</h4>' + ((_lst.partners || []).length ? '<table class="pl"><tr><th>合同号</th><th>加盟商</th><th class="r">签约日</th><th class="r">合同期</th></tr>' + _lst.partners.map(function (p) { return '<tr><td>' + (p.contractId || p.id) + '</td><td>' + _candName(p) + '</td><td class="r">' + (p.signedDay ? fmtDate(p.signedDay) : '—') + '</td><td class="r">' + (p.termYears ? p.termYears + ' 年' : '—') + '</td></tr>'; }).join('') + '</table>' : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有签约的加盟商。</div>') +
+      '<h4 style="margin-top:12px">加盟纠纷</h4>' + ((_lst.disputes || []).length ? _lst.disputes.map(function (x) { return '<div class="kvR"><span>' + (x.title || x.name || '纠纷') + '</span><b>' + (x.state || '') + '</b></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有加盟纠纷。</div>');
+    return;
+  }
+  if (mod.sp === 'brands') {
+    if (typeof brandsCenterHome === 'function') { brandsCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>品牌矩阵</h4><div style="font-size:12px;color:var(--mut);font-weight:700">品牌矩阵还没就绪，稍后再看。</div>';
     return;
   }
   if (mod.sp === 'valuation') {

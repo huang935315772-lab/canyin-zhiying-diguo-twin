@@ -68,6 +68,9 @@ const GAME = (function () {
     /* 配送域：sandbox/delivery.js 懒种子（orders/riders/providers/zones/ledger/stats）；
      * 存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②b。 */
     delivery: null,
+    /* 外卖平台域：sandbox/platform/platforms.js 懒种子（channels/contracts/storefronts/
+     * orders/settlements/events）；存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②k。 */
+    platforms: null,
     /* 企业信用域：sandbox/credit/credit.js 懒种子（ledger/loanNotes/taxGrade/public/
      * inquiries/repairs/tier）；存档整体克隆 GAME.state 时自动进 twin_save_v1，恢复见 save.js ②c。 */
     credit: null,
@@ -80,6 +83,10 @@ const GAME = (function () {
     /* 顾客口碑域：sandbox/customer/customers.js 懒种子（mix/rep/complaints/members）；
      * 存档整体克隆时自动进档，恢复见 save.js ②f。 */
     customers: null,
+    /* 会员与私域域：sandbox/member/member.js 懒种子（cells/points/stored/tiers/
+     * concession/log）；接管 customers.members 为唯一来源，存档整体克隆时自动
+     * 进 twin_save_v1，恢复见 save.js ②k。 */
+    member: null,
     /* 菜品域：sandbox/dish/dishes.js 懒种子（library/menu/team/stock/ledger）；
      * 存档整体克隆时自动进档，恢复见 save.js ②g。 */
     dishes: null,
@@ -90,6 +97,21 @@ const GAME = (function () {
      * reports/compTx/openingBS）；存档整体克隆 GAME.state 时自动进 twin_save_v1，
      * 恢复见 save.js ②i。 */
     valuation: null,
+    /* 中央厨房域：sandbox/kitchen/kitchen.js 懒种子（kitchens/parks/semis/fleet/
+     * routes/ledger/usage）；存档整体克隆时自动进档，恢复见 save.js ②k。 */
+    kitchen: null,
+    /* 危机域：sandbox/crisis/crisis.js 懒种子（active/omens/log/counters）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②k。 */
+    crisis: null,
+    /* 收购并购域：sandbox/acquire/acquire.js 懒种子（market/deals/bids/holdings/
+     * inbound/watch）；存档整体克隆时自动进档，恢复见 save.js ②k。 */
+    acquire: null,
+    /* 加盟域：sandbox/franchise/franchise.js 懒种子（quota/candidates/partners/
+     * stores/ledger/disputes/deposits）；存档整体克隆时自动进档，恢复见 save.js ②k。 */
+    franchise: null,
+    /* 多品牌域：sandbox/brands/brands.js 懒种子（list/seq/_day）；
+     * 存档整体克隆时自动进档，恢复见 save.js ②k。 */
+    brands: null,
   };
 
   function bump() { version++; }
@@ -206,6 +228,18 @@ const GAME = (function () {
         amount = Math.round(+amount || 0);
         if (amount <= 0) return false;
         if (state.money.cash < amount) return false;
+        /* 储值存管冻结拦截（MEMBER 稿 §5.3）：现金不得被经营支出花到
+         * 储值存管冻结额以下；会员退卡退款（储值本身的出账）与带
+         * escrowExempt 的合规出账放行。member.js 未加载时 frozen = 0，
+         * 行为与现行一致。动用尝试被拦即视为挪用信号，记一条 feed。 */
+        var frozen = 0;
+        try { if (sel && typeof sel.storedEscrowFrozen === 'function') frozen = sel.storedEscrowFrozen() || 0; } catch (e) { frozen = 0; }
+        var exempt = (typeof why === 'string' && why.indexOf('会员退卡退款') >= 0) || !!(opts && opts.escrowExempt);
+        if (frozen > 0 && !exempt && state.money.cash - amount < frozen) {
+          try { if (typeof feedAdd === 'function') feedAdd('会员储值', '有一笔支出要用会员储值的存管钱，已拦下'); } catch (e) {}
+          try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('公共', '预付资金风险', 'member', { level: '提示', note: '经营支出试图动用储值存管冻结额，已拦截' }); } catch (e) {}
+          return false;
+        }
         var o = moneyOpts(why, opts);
         var entry = ledgerPostOrNull({ acct: o.acct, amountC: -amount * 100, bizRef: o.bizRef, memo: o.memo });
         if (!entry) { state.money.cash -= amount; bump(); }

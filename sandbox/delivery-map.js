@@ -351,7 +351,7 @@ var DeliveryMap = (function () {
   var currentCity = '广州';
   var show = { riders: true, routes: true, zones: true, congestion: true };
   var bindTimer = null;
-  var SRC = { routes: 'dm-routes', riders: 'dm-riders', zones: 'dm-zones', congestion: 'dm-congestion' };
+  var SRC = { routes: 'dm-routes', riders: 'dm-riders', zones: 'dm-zones', congestion: 'dm-congestion', franchise: 'dm-franchise' };
 
   function getMap() {
     try {
@@ -379,7 +379,8 @@ var DeliveryMap = (function () {
       [SRC.routes, 'line', { 'line-color': ['get', 'color'], 'line-width': 3, 'line-opacity': ['get', 'opacity'], 'line-dasharray': [1.8, 1.2] }],
       [SRC.riders, 'circle', { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 1.8 }],
       [SRC.zones, 'fill', { 'fill-color': '#E8890C', 'fill-opacity': 0.14 }],
-      [SRC.congestion, 'line', { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 }]
+      [SRC.congestion, 'line', { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 }],
+      [SRC.franchise, 'circle', { 'circle-radius': 8, 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 2.2 }]
     ];
     for (var i = 0; i < defs.length; i++) {
       var id = defs[i][0];
@@ -515,6 +516,23 @@ var DeliveryMap = (function () {
         congFeats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: roadSegs[q].coords }, properties: { color: col } });
       }
       setData(m, SRC.congestion, congFeats.slice(0, 110));
+      /* 加盟店第三标记（FRANCHISE §14）：金边蓝心圆点（停业整顿中置灰）；
+       * 坐标优先同城同商圈直营店锚点，无锚点时落城市中心（geobase 校准表）。 */
+      try {
+        var frFeats = [];
+        if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.franchiseMapMarkers === 'function') {
+          var frList = (typeof GAME.sel.storeByCity === 'function') ? (GAME.sel.storeByCity(currentCity) || []) : [];
+          GAME.sel.franchiseMapMarkers().forEach(function (mk) {
+            if (mk.city !== currentCity) return;
+            var coord = null;
+            for (var fi = 0; fi < frList.length; fi++) { if (frList[fi].zone === mk.zone) { coord = storeCoordOf(frList[fi]); if (coord) break; } }
+            if (!coord && typeof cityCenterLatLng === 'function') { var cc = cityCenterLatLng(mk.city); if (cc) coord = [cc[1], cc[0]]; }
+            if (!coord) return;
+            frFeats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: coord }, properties: { color: mk.state !== '营业中' ? '#666666' : (mk.fill || '#2E6FB7'), stroke: mk.stroke || '#C9A227', name: mk.name, partnerName: mk.partnerName || '', openDay: mk.openDay || 0, lastScore: (mk.lastScore == null ? '' : mk.lastScore), state: mk.state || '' } });
+          });
+        }
+        setData(m, SRC.franchise, frFeats);
+      } catch (e) {}
       applyVisibility(m);
       return true;
     },

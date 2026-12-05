@@ -594,6 +594,9 @@ function storeDetail(B, s) {
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
     '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
     '<h4 style="margin-top:13px">最新评价（可一键回复）</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
+  if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY && typeof CRISIS.storeBarHTML === 'function') {
+    try { var _cbHtml = CRISIS.storeBarHTML(s.id); if (_cbHtml) { var _cd = document.createElement('div'); _cd.innerHTML = _cbHtml; B.insertBefore(_cd, B.children[1] || null); } } catch (e) {}
+  }
   $('#sdPick').addEventListener('change', e => {
     const next = BIZ.storesX.find(x => x.id === +e.target.value);
     if (next) storeDetail(B, next);
@@ -899,6 +902,50 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'credit') {
     if (typeof creditCenterHome === 'function') { creditCenterHome(el, null, d); return; }
     el.innerHTML = '<h4>企业信用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">信用账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'kitchen') {
+    if (typeof kitchenCenterHome === 'function') { kitchenCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>中央厨房</h4><div style="font-size:12px;color:var(--mut);font-weight:700">厂里的事还没理顺，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'member') {
+    if (typeof memberCenterHome === 'function') { memberCenterHome(el, d, mod); return; }
+    el.innerHTML = '<h4>会员运营</h4><div style="font-size:12px;color:var(--mut);font-weight:700">会员账本还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'acquire') {
+    if (typeof acqMarketHome === 'function') { acqMarketHome(el, null, d); return; }
+    el.innerHTML = '<h4>并购与转让市场</h4><div style="font-size:12px;color:var(--mut);font-weight:700">近期没有合适的转让标的，过些日子再来看看。</div>';
+    return;
+  }
+  if (mod.sp === 'franchise') {
+    if (typeof franchiseCenterHome === 'function') { franchiseCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>加盟事业</h4><div style="font-size:12px;color:var(--mut);font-weight:700">加盟这摊事还没就绪，稍后再看。</div>';
+    return;
+  }
+  if (mod.sp === 'franchiseInspect') {
+    var _fst = (typeof franchiseState === 'function') ? franchiseState() : null;
+    var _fstores = (_fst && _fst.stores) || [];
+    el.innerHTML = '<h4>加盟店巡店</h4>' + (_fstores.length ? '<table class="pl"><tr><th>加盟店</th><th>加盟商</th><th class="r">巡店均分</th><th>状态</th><th class="r"></th></tr>' + _fstores.map(function (s) { return '<tr><td>' + s.name + '</td><td>' + (s.partnerName || '') + '</td><td class="r">' + (s.inspectCount ? s.inspectAvg : '还没巡过店') + '</td><td>' + (s.state || '') + '</td><td class="r"><button class="actBtn" data-fr-inspect="' + s.id + '">巡店</button></td></tr>'; }).join('') + '</table>' : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有加盟店开业，巡店等第一家店开起来再开始。</div>');
+    el.querySelectorAll('[data-fr-inspect]').forEach(function (b) { b.addEventListener('click', function () { try { GAME.mut.franchise.inspect(b.getAttribute('data-fr-inspect')); } catch (e) {} renderMod(el, d, mod); }); });
+    return;
+  }
+  if (mod.sp === 'franchiseLegal') {
+    var _lst = (typeof franchiseState === 'function') ? franchiseState() : null;
+    if (!_lst) { el.innerHTML = '<h4>特许合同与备案</h4><div style="font-size:12px;color:var(--mut);font-weight:700">加盟这摊事还没就绪，稍后再看。</div>'; return; }
+    var _dep = 0; var _deps = _lst.deposits || {}; Object.keys(_deps).forEach(function (k) { _dep += (typeof _deps[k] === 'number' ? _deps[k] : ((_deps[k] && _deps[k].balance) || 0)); });
+    var _candName = function (p) { var c = (_lst.candidates || []).find(function (x) { return x.id === p.candId; }); return c ? c.name : (p.partnerName || ''); };
+    el.innerHTML = '<h4>特许合同与备案</h4>' +
+      '<div class="kvR"><span>特许经营备案</span><b>' + (_lst.filed ? '已备案 · ' + fmtDate(_lst.filedDay) : '还没备案') + '</b></div>' +
+      '<div class="kvR"><span>保证金专户余额</span><b>' + fmt(_dep) + '</b></div>' +
+      '<h4 style="margin-top:12px">合同台账</h4>' + ((_lst.partners || []).length ? '<table class="pl"><tr><th>合同号</th><th>加盟商</th><th class="r">签约日</th><th class="r">合同期</th></tr>' + _lst.partners.map(function (p) { return '<tr><td>' + (p.contractId || p.id) + '</td><td>' + _candName(p) + '</td><td class="r">' + (p.signedDay ? fmtDate(p.signedDay) : '—') + '</td><td class="r">' + (p.termYears ? p.termYears + ' 年' : '—') + '</td></tr>'; }).join('') + '</table>' : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有签约的加盟商。</div>') +
+      '<h4 style="margin-top:12px">加盟纠纷</h4>' + ((_lst.disputes || []).length ? _lst.disputes.map(function (x) { return '<div class="kvR"><span>' + (x.title || x.name || '纠纷') + '</span><b>' + (x.state || '') + '</b></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有加盟纠纷。</div>');
+    return;
+  }
+  if (mod.sp === 'brands') {
+    if (typeof brandsCenterHome === 'function') { brandsCenterHome(el, null, d); return; }
+    el.innerHTML = '<h4>品牌矩阵</h4><div style="font-size:12px;color:var(--mut);font-weight:700">品牌矩阵还没就绪，稍后再看。</div>';
     return;
   }
   if (mod.sp === 'valuation') {
@@ -1398,10 +1445,11 @@ function secSettings(B) {
   setTabs([], '');
   $('#sheetSub').textContent = '';
   B.innerHTML = '<div class="miniCard glass" style="max-width:640px"><h4>系统设置</h4>' +
-    '<div class="setRow"><span>☁️ 云存档自动同步</span><span class="sd" id="cloudSetSub">主存档 · Supabase</span><span class="tgl" id="cloudTgl"></span></div>' +
+    '<div class="setRow"><span>☁️ 云存档自动同步</span><span class="sd" id="cloudSetSub">换台设备也能接着经营</span><span class="tgl" id="cloudTgl"></span></div>' +
     '<div id="cloudBox"></div>' +
+    '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.4</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -1416,6 +1464,7 @@ function secSettings(B) {
     toastMsg((k === 'd3' ? '3D 建筑' : k === 'wx' ? '天气效果' : k === 'events' ? '城市事件推送' : '背景音乐') + (on ? '已开启' : '已关闭'));
   }));
   if (typeof twinCloudWireSettings === 'function') twinCloudWireSettings(B);
+  if (typeof renderSlotBox === 'function') renderSlotBox();
   var _sb = document.getElementById('btnSaveSettings');
   if (_sb) _sb.addEventListener('click', function () { var r = twinSaveManual(); var el = document.getElementById('saveInfo'); if (el && r.ok) el.textContent = '已保存：' + fmtDate(r.day) + ' · ' + r.savedAt; });
 }

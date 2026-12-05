@@ -67,9 +67,13 @@ function deptWorkbench(B, d, navIx) {
   wbMod = 0;
   const x = deptX(d);
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
+  if (d.id === 'mkt') { try { // 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条）
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
+  } catch (e) {} }
   $('#sheetSub').textContent = d.name;
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
-    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + leadRole(d) + ' ' + leadName(d) + ' · ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
     '<div class="kpiRow">' + d.kpis.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button data-wb="' + i + '"' + (i === wbNav ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
   $('#bkHub').addEventListener('click', () => { curDept = null; renderSection('hq', '总部总览'); });
@@ -104,14 +108,23 @@ function wbHome(el, B, d) {
     '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.dap; d.appr.splice(i, 1); deptWorkbench(B, d, 0); }));
+  var _crisisCenterByDept = { mkt: 'brand', law: 'legal', cs: 'service', aud: 'audit', qa: 'qa', ops: 'ops', hr: 'hr' };
+  if (_crisisCenterByDept[d.id] && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
+    var _cc = document.createElement('div');
+    _cc.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>待处置</h4><div id="crisisBench"></div></div>';
+    el.insertBefore(_cc, el.firstChild);
+    var _bench = _cc.querySelector('#crisisBench');
+    var _drawBench = function () { _bench.innerHTML = CRISIS.workbenchHTML(_crisisCenterByDept[d.id]); CRISIS.bindWorkbench(_bench, _drawBench); };
+    _drawBench();
+  }
   renderMod($('#modBody'), d, mod);
 }
 function wbOrg(el, d, x) {
   const groups = {};
   x.pos.forEach(p => { const g = p[0].replace(/总监|经理|主管|专员|工程师|师|员|顾问|助理|教练|分析师|研究员|律师/g, ''); groups[g] = groups[g] || []; groups[g].push(p); });
   el.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + d.name + '</h4><div class="orgTree">' +
-    '<div class="orgNode gold">' + leadRole(d) + ' · ' + leadName(d) + '<small>' + d.name + '负责人</small></div><div class="orgLink"></div>' +
-    '<div class="orgNode">' + vpTitle(d) + ' · ' + x.vp + '<small>分管业务与日常管理</small></div><div class="orgLink"></div>' +
+    '<div class="orgNode gold">' + portraitImg(leadName(d), 40) + ' ' + leadRole(d) + ' · ' + leadName(d) + '<small>' + d.name + '负责人</small></div><div class="orgLink"></div>' +
+    '<div class="orgNode">' + portraitImg(x.vp, 40) + ' ' + vpTitle(d) + ' · ' + x.vp + '<small>分管业务与日常管理</small></div><div class="orgLink"></div>' +
     '<div class="orgRow">' + x.pos.slice(1).map(p => '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + p[0] + '<small>编制 ' + p[1] + ' · 在岗 ' + p[2] + '</small></div>').join('') + '</div></div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">编制 ' + d.hc + ' 人 · 实际在岗 ' + x.staffed + ' 人 · 缺编 ' + (d.hc - x.staffed) + ' 人</div></div>' +
     plCard('岗位清单', [{ t: '岗位' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '缺口', r: 1 }, { t: '薪资带宽', r: 1 }], x.pos.map(p => [p[0], p[1] + ' 人', p[2] + ' 人', p[1] - p[2] ? '<b style="color:#F5C86B">' + (p[1] - p[2]) + ' 人</b>' : '—', p[3]]));

@@ -35,7 +35,7 @@ function firePlanToast(icn, tx, sub) {
   $('#toastIc').textContent = icn; $('#toastTx').textContent = tx; $('#toastSub').textContent = sub;
   $('#toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 7000);
 }
-function createPlan(city, count) {
+function createPlan(city, count, brandId) {
   count = Math.max(1, Math.min(20, +count || 1));
   const cost = count * PER_STORE;
   const stages = EXP_STAGES.map(s => {
@@ -43,7 +43,7 @@ function createPlan(city, count) {
     const fc = stageFactor(s.dept);
     return { ...s, base, effDays: Math.max(0.5, +(base * fc.f).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
   });
-  const p = { id: ++planSeq, city, count, cost, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0 };
+  const p = { id: ++planSeq, city, count, cost, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
   enterStage(p, 0);
   firePlanToast('📋', '扩张计划已立项：' + city + ' ' + count + ' 家直营店', '总投资 ' + fmt(cost) + ' · 预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天 · 首站 CEO 办公室审批');
@@ -110,7 +110,8 @@ function completePlan(p) {
     const area = areas[(p.id * 3 + i) % areas.length];
     const kind = STORE_KINDS[(p.id * 3 + i) % STORE_KINDS.length];
     const coord = cityCoord(p.city, p.id * 3 + i);
-    const base = { id: 1000 + p.id * 20 + i, name: (typeof BRAND !== 'undefined' ? BRAND : '行无疆') + '·' + area + '店', city: p.city, zone: area, kind: kind, revenue: 5200 + ((p.id * 7 + i * 13) % 2600), profit: 520 + ((i * 37) % 420), rating: 4.3, staff: 12, status: '营业中', lat: coord[0], lng: coord[1] };
+    const _pb = (p.brandId && p.brandId !== 'main' && typeof GAME !== 'undefined' && GAME.sel && GAME.sel.brandById) ? GAME.sel.brandById(p.brandId) : null;
+    const base = { id: 1000 + p.id * 20 + i, name: (_pb ? _pb.name : (typeof BRAND !== 'undefined' ? BRAND : '行无疆')) + '·' + area + '店', city: p.city, zone: area, kind: kind, brandId: p.brandId || 'main', revenue: 5200 + ((p.id * 7 + i * 13) % 2600), profit: 520 + ((i * 37) % 420), rating: 4.3, staff: 12, status: '营业中', lat: coord[0], lng: coord[1] };
     newStores.push({ ...base, mgr: mgrPool[i % mgrPool.length], area: kindArea(kind, p.id * 3 + i), seats: 40 + (i * 13) % 50, open: gameDateStr(), lease: '2030 年后', health: 88, cert: '齐全' });
   }
   GAME.mut.stores.addMany(newStores); /* 单张门店表：MOCK.stores 与 BIZ.storesX 同为 GAME.state.stores.list，只写一次 */

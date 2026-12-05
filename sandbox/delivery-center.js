@@ -16,6 +16,7 @@ var DLV_CENTER_MODS = [
   ['map', '实时配送地图'], ['orders', '订单调度'], ['capacity', '运力管理'],
   ['zones', '配送区域'], ['timeliness', '配送时效'], ['fees', '配送费用'],
   ['quality', '配送质量'], ['providers', '服务商管理'], ['analysis', '数据分析'],
+  ['platform', '平台运营'],
 ];
 var DLV_SHIFTS = ['早班', '午班', '晚班', '休息'];
 var DLV_PROVIDER_TERMS = { sf: '月结 · 30 天', dada: '月结 · 30 天', ss: '周结 · 7 天' };
@@ -319,6 +320,11 @@ function dlvModRender(body, el, B, d, mod) {
   if (key === 'quality') return dlvModQuality(body, el, B, d);
   if (key === 'providers') return dlvModProviders(body, el, B, d);
   if (key === 'analysis') return dlvModAnalysis(body, el, B, d);
+  if (key === 'platform') {
+    if (typeof platCenterHome === 'function') { platCenterHome(body, B, d); return; }
+    body.innerHTML = '<h4>平台运营</h4><div style="font-size:12px;color:var(--mut);font-weight:700">尚未入驻任何平台，可先从谈判桌看看条件。</div>';
+    return;
+  }
   body.innerHTML = '<h4>' + (mod ? mod.t : '配送管理') + '</h4>';
 }
 /* ① 实时配送地图：调地图工人的 DeliveryMap 图层；未拼入时用守卫 + 实时列表兜底。 */
@@ -638,6 +644,7 @@ function delivStoreBench(host, s) {
     '<h4 style="margin-top:12px">管理配送范围申请</h4><div class="formGrid"><div><label>服务半径（公里，1–8）</label><input id="sdZoneRadius" type="number" min="1" max="8" value="' + (zone ? zone.radiusKm : 3) + '"></div><div><label>覆盖商圈（用、隔开）</label><input id="sdZoneDist" value="' + (zone ? (zone.districts || []).join('、') : '') + '"></div></div>' +
     '<div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="actBtn" id="sdZoneGo">提交范围调整申请</button><span style="font-size:12px;color:var(--mut);font-weight:700">交总部配送管理中心审批，批准并执行后才生效。</span></div>' +
     '</div>';
+  try { if (typeof platStorefrontHTML === 'function') host.insertAdjacentHTML('beforeend', '<div class="miniCard glass" style="margin-top:10px"><h4>本店的线上店</h4>' + platStorefrontHTML(s.id) + '</div>'); } catch (e) {}
   var msg = function (t) { var m = host.querySelector('#sdDelivMsg'); if (m) m.textContent = t; };
   host.querySelectorAll('[data-urge]').forEach(function (b) {
     b.addEventListener('click', function () {

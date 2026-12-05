@@ -286,10 +286,20 @@ function delivTravelMin(distKm, day, min) {
   return Math.max(3, Math.round((distKm || 0) / delivSpeedKmh(day, min) * 60));
 }
 /* 复购因子：复购率 41% 为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
+var DELIV_FACTOR_PARTS = { repurchase: 1, platExposure: 1, rivalPlatPromo: 1 };
 function delivDemandFactor() {
   var st = delivState();
   var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : 41;
-  return _delivClamp(rep / 41, 0.5, 1.2);
+  var base = _delivClamp(rep / 41, 0.5, 1.2);
+  var plat = 1, rival = 1;
+  try {
+    if (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof GAME !== 'undefined' && GAME.sel) {
+      if (typeof GAME.sel.platExposureFactor === 'function') plat = GAME.sel.platExposureFactor();
+      if (typeof GAME.sel.platRivalPromoFactor === 'function') rival = GAME.sel.platRivalPromoFactor();
+    }
+  } catch (e) { plat = 1; rival = 1; }
+  DELIV_FACTOR_PARTS = { repurchase: base, platExposure: plat, rivalPlatPromo: rival };
+  return base * plat * rival;
 }
 
 /* ---- 下单 ---- */
@@ -312,6 +322,7 @@ function delivPlaceOrder(opts) {
   var slng = (typeof store.lng === 'number') ? store.lng : 113.30, slat = (typeof store.lat === 'number') ? store.lat : 23.13;
   var addr = opts.address || { lng: +(slng + (distKm * 0.008)).toFixed(4), lat: +(slat + (distKm * 0.005)).toFixed(4), district: (opts.district || store.zone || '天河区') };
   var cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { cookEst = Math.max(1, Math.round(cookEst * GAME.sel.kitchenPrepFactor(store.id))); } catch (e) {} }
   var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
   var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
   st.seq++;
@@ -345,6 +356,7 @@ function delivAcceptOrder(id) {
   o.state = 'accepted';
   o.timeline.accepted = delivNowAbs();
   o._cookMin = 8 + Math.min(10, delivCookingCount(o.storeId) * 2);
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { o._cookMin = Math.max(1, Math.round(o._cookMin * GAME.sel.kitchenPrepFactor(o.storeId))); } catch (e) {} }
   o._t = o._cookMin;
   o.state = 'cooking';
   return true;
@@ -569,7 +581,8 @@ function _delivSettle(order, elapsedMin) {
    * amount + fee − providerFee − subsidy − compensation。 */
   try {
     if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) {
-      GAME.mut.money.earn(order.amount + order.fee, '配送签收：' + order.id);
+      if (order.channel === 'platform') { /* 平台单：现金走平台结算批次，这里不结 */ }
+      else GAME.mut.money.earn(order.amount + order.fee, '配送签收：' + order.id);
       if (c.providerFee > 0) GAME.mut.money.spend(c.providerFee, '第三方配送费：' + order.id);
       if (c.subsidy > 0) GAME.mut.money.spend(c.subsidy, '配送补贴：' + order.id);
       if (c.compensation > 0) GAME.mut.money.spend(c.compensation, '配送赔偿：' + order.id);

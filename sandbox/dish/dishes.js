@@ -114,11 +114,11 @@ var DISH_TEAM_MEMBER_N = 4;          // 组员从 ops 抽 3–4 人（取 4）
 var DISH_FOLLOW_BUDGET_MULT = 0.70, DISH_FOLLOW_CYCLE_MULT = 0.60, DISH_FOLLOW_Q_CAP = -8;
 /* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
 var DISH_SEED_RECIPES = {
-  '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25 }, { inv: '青菜（时令）', qty: 0.3 }, { inv: '辣椒（干）', qty: 0.03 }, { inv: '花椒', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 }] },
-  '现炒回锅肉饭': { cat: '主食', quality: 78, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.3 }, { inv: '大米（东北）', qty: 0.35 }, { inv: '青菜（时令）', qty: 0.15 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '食用油（大豆）', qty: 0.05 }] },
-  '手工米线（酸辣）': { cat: '主食', quality: 80, recipe: [{ inv: '面粉（高筋）', qty: 0.3 }, { inv: '鸡蛋', qty: 1 }, { inv: '青菜（时令）', qty: 0.1 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 }] },
-  '炭火烤鱼（小份）': { cat: '热菜', quality: 85, recipe: [{ inv: '辣椒（干）', qty: 0.05 }, { inv: '花椒', qty: 0.03 }, { inv: '食用油（大豆）', qty: 0.1 }, { inv: '青菜（时令）', qty: 0.2 }, { inv: '鸡精/调味包', qty: 1 }] },
-  '时令小炒拼盘': { cat: '热菜', quality: 72, recipe: [{ inv: '青菜（时令）', qty: 0.4 }, { inv: '鸡蛋', qty: 2 }, { inv: '五花肉（冷鲜）', qty: 0.15 }, { inv: '食用油（大豆）', qty: 0.05 }] },
+  '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25, pre: 'semi-mala' }, { inv: '青菜（时令）', qty: 0.3, pre: 'semi-mala' }, { inv: '辣椒（干）', qty: 0.03, pre: 'semi-mala' }, { inv: '花椒', qty: 0.02, pre: 'semi-mala' }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-mala' }] },
+  '现炒回锅肉饭': { cat: '主食', quality: 78, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.3, pre: 'semi-huiguo' }, { inv: '大米（东北）', qty: 0.35 }, { inv: '青菜（时令）', qty: 0.15 }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '食用油（大豆）', qty: 0.05 }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-huiguo' }] },
+  '手工米线（酸辣）': { cat: '主食', quality: 80, recipe: [{ inv: '面粉（高筋）', qty: 0.3 }, { inv: '鸡蛋', qty: 1 }, { inv: '青菜（时令）', qty: 0.1, pre: 'semi-veg' }, { inv: '辣椒（干）', qty: 0.02 }, { inv: '鸡精/调味包', qty: 1 }] },
+  '炭火烤鱼（小份）': { cat: '热菜', quality: 85, recipe: [{ inv: '辣椒（干）', qty: 0.05, pre: 'semi-sauce' }, { inv: '花椒', qty: 0.03, pre: 'semi-sauce' }, { inv: '食用油（大豆）', qty: 0.1, pre: 'semi-sauce' }, { inv: '青菜（时令）', qty: 0.2 }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-sauce' }] },
+  '时令小炒拼盘': { cat: '热菜', quality: 72, recipe: [{ inv: '青菜（时令）', qty: 0.4, pre: 'semi-veg' }, { inv: '鸡蛋', qty: 2 }, { inv: '五花肉（冷鲜）', qty: 0.15, pre: 'semi-pork' }, { inv: '食用油（大豆）', qty: 0.05 }] },
 };
 var DISH_STAGE_LABEL = { '研发中': '在研', '试卖中': '试卖中', '新品': '刚上架', '爆款': '卖爆了', '稳定': '在售', '衰退': '卖不动了', '已下架': '已下架' }; // §9：界面只写店里的话
 
@@ -163,6 +163,7 @@ function dishState() {
       topicsSeen: {},        // 选题日 str 数据支持占用记账 {empId: day}
       _foodDelta: {},        // §8：storeId -> 待并账的配方成本差额（整数分，正=多花，负=省下）
       _soldout: {},          // 当日售罄标记 {dishId: true}（每日重算）
+      _soldoutCause: {},       // 售罄成因 {dishId: '库存不足'|'厨房产能不足'|'批次封存'}（KITCHEN §8.2，三路分开记）
       log: [],               // 域内大事记（上架/爆款/售罄/失败，界面动态读）
     };
     try { GAME.state.dishes = st; } catch (e) {}
@@ -181,6 +182,7 @@ function dishState() {
   if (!st.topicsSeen) st.topicsSeen = {};
   if (!st._foodDelta) st._foodDelta = {};
   if (!st._soldout) st._soldout = {};
+  if (!st._soldoutCause) st._soldoutCause = {};
   if (!Array.isArray(st.log)) st.log = [];
   if (typeof st.seq !== 'number') st.seq = st.library.length;
   if (typeof st.menuVer !== 'number') st.menuVer = 0;
@@ -206,7 +208,7 @@ function dishSeedLibrary(st) {
       rating: 0, ratingCnt: 0,
       soldTotal: m[1] || 0, soldToday: m[1] || 0,
       onDay: day - 30, hotDay: null,
-      projectId: null, source: '自研', imitatedDay: null, limited: false,
+      projectId: null, source: '自研', imitatedDay: null, limited: false, brandId: 'main',
       /* 初期均值基线 = 迁移时的原销量（定案 2026-12-04）：种子菜 onDay 在 30 天前、
        * 不再走「上架初期 7 天」采样窗口；不给基线则 earlyAvg 恒为 0，
        * 低销量衰退通道对种子菜永不触发。原销量即迁移前的日销量水平，作基线恰当。 */
@@ -462,7 +464,7 @@ function dishStartResearch(opts) {
     id: 'dish' + st.seq, name: opts.name, cat: DISH_CATS.indexOf(opts.cat) >= 0 ? opts.cat : '热菜',
     price: Math.max(1, Math.round(opts.price || 32)), recipe: recipe, costRate: 0,
     stage: '研发中', quality: 0, rating: 0, ratingCnt: 0, soldTotal: 0, soldToday: 0,
-    onDay: null, hotDay: null, projectId: null, source: opts.source === '跟学' ? '跟学' : '自研',
+    onDay: null, hotDay: null, projectId: null, brandId: opts.brandId || 'main', source: opts.source === '跟学' ? '跟学' : '自研',
     imitatedDay: null, limited: false, hist: [], priceChanges: [], _hotStreak: 0, _lowStreak: 0, _decayDays: 0, _earlySum: 0, _earlyCnt: 0,
     rd: {
       step: '研发', startDay: day, cycleDays: cycle, daysLeft: cycle, leaderId: leader.id,
@@ -853,7 +855,7 @@ function _dishRefreshLimits(st, day) {
     if (!d) return;
     d.limited = false;
     var left = dishServingsLeft(st, d);
-    if (left <= 0) { st._soldout[d.id] = true; return; }
+    if (left <= 0) { st._soldout[d.id] = true; st._soldoutCause[d.id] = '库存不足'; return; }
     /* 主料（配方第一位）可用天数：影子库存 ÷（基础日耗 + 本菜日均消耗） */
     var main = (d.recipe || [])[0];
     if (main && st.stock[main.inv]) {

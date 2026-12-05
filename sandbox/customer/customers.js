@@ -321,7 +321,12 @@ function custBrandRep(seg, st) {
 /* 会员宽容垫（稿 §6.5）：负向冲击按该层会员占比打折，正向不打折 */
 function _custPad(st, seg, delta) {
   if (delta >= 0) return delta;
-  var share = (st.members && st.members.bySeg && typeof st.members.bySeg[seg] === 'number') ? st.members.bySeg[seg] : 0;
+  /* 会员占比数据源已由 member 域接管（MEMBER 稿 §2.1 / §8.1）：优先读
+   * GAME.sel.memberShare；member.js 未加载时回退接管前的 members.bySeg，
+   * 开局种子同值，宽容垫数值接管前后不变。公式一字不改。 */
+  var share = null;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberShare === 'function') share = GAME.sel.memberShare(null, seg); } catch (e) { share = null; }
+  if (typeof share !== 'number') share = (st.members && st.members.bySeg && typeof st.members.bySeg[seg] === 'number') ? st.members.bySeg[seg] : 0;
   return delta * (1 - share * CUST_MEMBER_PAD_K);
 }
 /* 影响入口：冲击不直改 rep，进 pending 按客层时滞摊开（稿 §4.2 / §4.4）。

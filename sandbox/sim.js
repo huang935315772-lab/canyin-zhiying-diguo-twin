@@ -312,6 +312,9 @@ SIM.expectedTraffic = function (store, day, f) {
   // 按店+天+健康+三系数缓存：一天内同店同健康同系数只算一次。
   // 内部调用可把已取到的 flowState 传进来，避免重复查表。
   f = f || SIM.flowState(store);
+  /* 停业整顿/封店期间客流为零（门店既有停业口径）：crisisClosedUntil 由
+   * sandbox/crisis/crisis.js 的停业整顿/封店动作写，未加载危机模块时字段不存在、恒不触发 */
+  if (store && typeof store.crisisClosedUntil === 'number' && day <= store.crisisClosedUntil) return 0;
   const health = (typeof store.health === 'number') ? store.health : 80;
   const seats = store.seats || 40;
   /* 三系数子缓存：系数只随天 / GAME 版本（mut 写操作）/ 菜单版本变化，
@@ -321,8 +324,20 @@ SIM.expectedTraffic = function (store, day, f) {
     ? dishState().menuVer : 0;
   if (f._expFDay !== day || f._expFVer !== _fver || f._expFMenuVer !== _menuVerNow) {
     /* 竞争系数：日内恒定（只在日推进时重算），纯函数调用 */
-    f._expCompV = (typeof RIVALS !== 'undefined' && typeof RIVALS_READY !== 'undefined' && RIVALS_READY)
-      ? RIVALS.trafficFactor(store, day) : 1;
+    /* 竞争压力（未钳制连乘积）：由 rivalPressureParts 逐来源现算，
+     * 与加盟分流 franchisePressure 连乘后共享下限 0.72（FRANCHISE §10），
+     * 不再各享一个下限叠到 0.52。RIVALS 未就绪时 raw=1、行为与旧版一致。 */
+    var _rivalRaw = 1;
+    if (typeof RIVALS !== 'undefined' && typeof RIVALS_READY !== 'undefined' && RIVALS_READY
+        && typeof rivalPressureParts === 'function') {
+      var _parts = rivalPressureParts(store, day);
+      for (var _pi = 0; _pi < _parts.length; _pi++) _rivalRaw *= _parts[_pi].factor;
+    }
+    var _priceF = (typeof RIVALS !== 'undefined' && typeof RIVALS_READY !== 'undefined' && RIVALS_READY)
+      ? RIVALS.priceTrafficFactor(store) : 1;
+    f._expCompV = (typeof FRANCHISE !== 'undefined' && typeof FRANCHISE_READY !== 'undefined' && FRANCHISE_READY)
+      ? franchiseCombinedFactor(store, _rivalRaw) * _priceF
+      : Math.max(0.72, _rivalRaw) * _priceF;
     /* 口碑系数：纯函数、无副作用；未加载 customers 时恒为 1 */
     f._expRepV = (typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY)
       ? CUST.repFactor(store) : 1;
@@ -1358,7 +1373,11 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   var _hasDeliv = hasDeliv !== undefined ? hasDeliv : (typeof DELIV_READY !== 'undefined' && DELIV_READY);
   var _delivF = delivF !== undefined ? delivF : (_hasDeliv ? delivDemandFactor() : 1);
   f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d;
-  if (_hasDeliv) { delivFromFlow(store, d); f.served += (m - d); }
+  if (_hasDeliv) {
+    if (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof platFromFlow === 'function') platFromFlow(store, d);
+    else delivFromFlow(store, d);
+    f.served += (m - d);
+  }
   else { f.delivering += d; f.served += (m - d); }
   // 配送完成结账：平均 20 分钟（只在 delivery.js 未加载时走聚合计数；
   // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）

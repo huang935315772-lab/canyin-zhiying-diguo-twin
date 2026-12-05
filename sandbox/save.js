@@ -89,8 +89,9 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.4';
+var TWIN_GAME_VERSION = 'v1.5';
 var TWIN_SAVE_KEY = 'twin_save_v1';
+var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
 var _saveAutoDay = null;   // 自动保存上次存过的游戏天数
@@ -273,6 +274,17 @@ function _saveWriteOne(storage, json) {
     return { ok: false, quota: false, reason: 'write failed: ' + msg };
   }
 }
+function _saveWriteKey(storage, key, json) {
+  try { storage.setItem(key, json); return { ok: true }; }
+  catch (e) {
+    var name = (e && e.name) || ''; var msg = (e && e.message) || '';
+    if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        e === 22 || e.code === 22 || msg.indexOf('quota') !== -1 || msg.indexOf('Quota') !== -1) {
+      return { ok: false, quota: true, reason: 'quota' };
+    }
+    return { ok: false, quota: false, reason: 'write failed: ' + msg };
+  }
+}
 
 function twinSaveNow(storage) {
   var payload = twinSaveBuildPayload();
@@ -296,6 +308,7 @@ function twinSaveNow(storage) {
   }
   if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed', compacted: compacted };
   try { twinEvlogSidecarWrite(st, payload.savedDay); } catch (e) {}
+  try { if (typeof twinCloudNoteLocalSaved === 'function') twinCloudNoteLocalSaved('twin-main', st); } catch (e) {}
   _saveLast = { format: payload.format, gameVersion: payload.gameVersion, savedAt: payload.savedAt, savedDay: payload.savedDay, bytes: json.length };
   return { ok: true, bytes: json.length, savedAt: payload.savedAt, day: payload.savedDay, format: payload.format, gameVersion: payload.gameVersion, compacted: compacted };
 }
@@ -466,6 +479,29 @@ function twinSaveRestorePayload(payload) {
   }
   if (g && g.sim2 && typeof g.sim2 === 'object') {
     try { GAME.state.sim2 = _saveClone(g.sim2); } catch (e) {}
+  }
+  /* ②k v1.5 七系统 + 会员域：game 克隆整体恢复；各域恢复函数只补齐缺失字段并
+   * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时保持懒种子值，不凭空造历史。 */
+  if (g && g.kitchen) {
+    try { GAME.state.kitchen = _saveClone(g.kitchen); if (typeof kitchenRestore === 'function') kitchenRestore(); } catch (e) {}
+  }
+  if (g && g.crisis) {
+    try { GAME.state.crisis = _saveClone(g.crisis); if (typeof crisisRestore === 'function') crisisRestore(); } catch (e) {}
+  }
+  if (g && g.acquire) {
+    try { GAME.state.acquire = _saveClone(g.acquire); if (typeof acqRestore === 'function') acqRestore(); } catch (e) {}
+  }
+  if (g && g.franchise) {
+    try { GAME.state.franchise = _saveClone(g.franchise); if (typeof franchiseRestore === 'function') franchiseRestore(); } catch (e) {}
+  }
+  if (g && g.platforms) {
+    try { GAME.state.platforms = _saveClone(g.platforms); if (typeof platformRestore === 'function') platformRestore(); } catch (e) {}
+  }
+  if (g && g.member) {
+    try { GAME.state.member = _saveClone(g.member); if (typeof memberRestore === 'function') memberRestore(); } catch (e) {}
+  }
+  if (g && g.brands) {
+    try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
   }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
@@ -651,12 +687,72 @@ function twinSaveInstallAuto(storage) {
   return { ok: true, installed: _saveAutoInstalled };
 }
 
+/* ---------------- 手动存档槽（v1.5 新增，键 twin_slot_<n>_v1） ----------------
+ * 保存 = 把当前进度原文写进槽；读取 = 读槽原文走 twinSaveRestorePayload 恢复。
+ * 与自动/手动保存共用同一构建与恢复函数，槽内 format 仍为 1。 */
+function twinSaveSlotKey(n) {
+  return (n >= 1 && n <= 3) ? TWIN_SLOT_KEYS[n - 1] : null;
+}
+function twinSaveSlotSave(n, storage) {
+  var key = twinSaveSlotKey(n);
+  if (!key) return { ok: false, reason: 'bad slot' };
+  var payload = twinSaveBuildPayload();
+  if (!payload) return { ok: false, reason: 'build failed' };
+  var st = storage || twinSaveStorage();
+  if (!st) return { ok: false, reason: 'no storage' };
+  var json = null;
+  try { json = JSON.stringify(payload); } catch (e) { return { ok: false, reason: 'stringify failed' }; }
+  var r = _saveWriteKey(st, key, json);
+  if (!r.ok && r.quota) {
+    twinSaveCompactPayload(payload, false);
+    try { json = JSON.stringify(payload); } catch (e) { return { ok: false, quota: true, reason: 'stringify failed' }; }
+    r = _saveWriteKey(st, key, json);
+  }
+  if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed' };
+  try {
+    if (typeof twinCloudNoteLocalSaved === 'function') twinCloudNoteLocalSaved('twin-slot-' + n, st);
+  } catch (e) {}
+  if (typeof toastMsg === 'function') {
+    try { toastMsg('✔ 已保存到存档槽 ' + n + '：' + fmtDate(payload.savedDay)); } catch (e) {}
+  }
+  return { ok: true, slot: n, bytes: json.length, savedAt: payload.savedAt, day: payload.savedDay };
+}
+function twinSaveSlotInfo(n, storage) {
+  var key = twinSaveSlotKey(n);
+  if (!key) return null;
+  var st = storage || twinSaveStorage();
+  if (!st) return null;
+  var raw = null;
+  try { raw = st.getItem(key); } catch (e) { return null; }
+  if (!raw) return null;
+  var pr = twinSaveParse(raw);
+  if (!pr.ok) return null;
+  return { slot: n, savedAt: pr.payload.savedAt || '', savedDay: pr.payload.savedDay, bytes: raw.length };
+}
+function twinSaveSlotLoad(n, storage) {
+  var key = twinSaveSlotKey(n);
+  if (!key) return { ok: false, reason: 'bad slot' };
+  var st = storage || twinSaveStorage();
+  if (!st) return { ok: false, reason: 'no storage' };
+  var raw = null;
+  try { raw = st.getItem(key); } catch (e) { return { ok: false, reason: 'read failed' }; }
+  if (!raw) return { ok: false, reason: '这个存档槽还是空的' };
+  var pr = twinSaveParse(raw);
+  if (!pr.ok) return pr;
+  var r = twinSaveRestorePayload(pr.payload);
+  if (r.ok) {
+    try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
+    if (typeof toastMsg === 'function') { try { toastMsg('✔ 已读取存档槽 ' + n); } catch (e) {} }
+  }
+  return r;
+}
+
 /* 手动保存：保存 + toast 提示（无 toastMsg 时静默成功）。 */
 function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.4');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.5');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }

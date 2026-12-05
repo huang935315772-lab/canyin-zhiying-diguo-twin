@@ -45,13 +45,13 @@ function runOrders(n, opts) {
   return ids;
 }
 
-test('总部 13 → 14 大中心：DEPTS 有 dlv，9 个模块，常量补齐', () => {
+test('总部 13 → 14 大中心：DEPTS 有 dlv，10 个模块（v1.5 平台运营入口并入），常量补齐', () => {
   expect(ev(g, 'DEPTS.length')).toBe(14);
   const d = ev(g, `DEPTS.find(x => x.id === 'dlv')`);
   expect(d.name).toBe('配送管理中心');
   expect(d.lead).toContain('配送总监');
   expect(d.hc).toBe(16);
-  expect(d.mods.map(m => m.t)).toEqual(['实时配送地图', '订单调度', '运力管理', '配送区域', '配送时效', '配送费用', '配送质量', '服务商管理', '数据分析']);
+  expect(d.mods.map(m => m.t)).toEqual(['实时配送地图', '订单调度', '运力管理', '配送区域', '配送时效', '配送费用', '配送质量', '服务商管理', '数据分析', '平台运营']);
   expect(ev(g, `DEPT_POS['dlv'].reduce((n, p) => n + p[1], 0)`)).toBe(16); // 岗位编制之和 = 部门编制
   expect(ev(g, `DEPT_POS['dlv'].length`)).toBe(7);
   expect(ev(g, `DEPT_VP['dlv']`)).toBeTruthy();
@@ -59,7 +59,7 @@ test('总部 13 → 14 大中心：DEPTS 有 dlv，9 个模块，常量补齐', 
   expect(ev(g, `DEPT_ASSETS['dlv'].length`)).toBeGreaterThan(0);
   expect(ev(g, `DEPT_MISSION['dlv']`)).toContain('准时');
   expect(ev(g, `deptX(DEPTS.find(x => x.id === 'dlv')).staffed`)).toBeGreaterThan(0); // 工作台不报 ReferenceError
-  expect(ev(g, `DEPTS.find(x => x.id === 'dlv').mods.map(m => m.sp)`)).toEqual(['dlvmap', 'dlvorders', 'dlvcapacity', 'dlvzones', 'dlvtimeliness', 'dlvfees', 'dlvquality', 'dlvproviders', 'dlvanalysis']); // 模块 sp 与渲染分发一致
+  expect(ev(g, `DEPTS.find(x => x.id === 'dlv').mods.map(m => m.sp)`)).toEqual(['dlvmap', 'dlvorders', 'dlvcapacity', 'dlvzones', 'dlvtimeliness', 'dlvfees', 'dlvquality', 'dlvproviders', 'dlvanalysis', 'dlvplatform']); // 模块 sp 与渲染分发一致
 });
 
 test('中心聚合指标：今日单量/准时率/台账分列求和现算正确', () => {

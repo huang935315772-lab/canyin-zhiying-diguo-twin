@@ -411,7 +411,7 @@ try {
   t = await sheetText();
   check('部门工作台：返回总部总览', t.includes('行无疆总部') && (await page.evaluate(() => document.querySelectorAll('#deptTbl .tabulator-row').length)) === 14, 'len=' + t.length);
 
-  // ---- 配送管理中心：9 模块 ----
+  // ---- 配送管理中心：10 模块（v1.5 平台运营并入，DLV_CENTER_MODS 共 10 项） ----
   await page.evaluate(() => { const h = document.querySelector('#deptTbl .tabulator-tableholder'); if (h) h.scrollTop = h.scrollHeight; });
   await page.waitForTimeout(500);
   const dlvRow = await page.evaluate(() => {
@@ -424,7 +424,7 @@ try {
   await page.waitForTimeout(900);
   t = await sheetText();
   const dlvMods = await page.evaluate(() => document.querySelectorAll('#sheetBody [data-dlvmod]').length);
-  check('配送管理中心：9 模块齐全', dlvMods === 9, 'mods=' + dlvMods);
+  check('配送管理中心：10 模块齐全（含平台运营）', dlvMods === 10, 'mods=' + dlvMods);
   check('配送管理中心：今日配送 KPI', t.includes('今日配送') || t.includes('在途'), 'len=' + t.length);
   await tapText('#sheetBody [data-dlvmod]', '订单调度');
   await page.waitForTimeout(800);
@@ -556,7 +556,7 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.4 + 保存进度按钮', t.includes('v1.4') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  check('系统设置：版本 v1.5 + 保存进度按钮', t.includes('v1.5') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');
