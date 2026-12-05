@@ -292,6 +292,9 @@ function pushEvent() {
   if (window.__TWIN_PREFS && window.__TWIN_PREFS.events === false) return;
   const e = EV_TPL[Math.random() * EV_TPL.length | 0]();
   EVENTS.unshift(e); evUnread++; renderEvents();
+  // v1.5.2：弹层开着时当次推送跳过不弹（事件已记入列表，下一轮再判断）
+  var _sw = document.querySelector('#sheetWrap');
+  if (_sw && _sw.classList.contains('on')) return;
   $('#toastIc').textContent = e.ic; $('#toastTx').textContent = e.tx; $('#toastSub').textContent = e.sub;
   $('#toastBtn').onclick = () => { if (e.fly && window.CITYREAL) CITYREAL.flyTo(e.fly[0], e.fly[1], e.fly[2], 52); hideToast(); };
   $('#toast').classList.add('on');
@@ -1449,7 +1452,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5.1</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.5.2</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');

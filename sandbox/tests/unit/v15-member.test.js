@@ -1,5 +1,6 @@
 /* v1.5 MEMBER 深测（测试组）：三本账恒等（储值/积分/成长）属性化 /
- * 存管冻结拦截与 escrowExempt 放行 / FIFO 过期 / 抵现上限属性 / 人数守恒 /
+ * 存管备付新口径（v1.5.1：普通 spend 不拦、池出账 fromStoredPool 超限拦、
+ * 退款畅通、老存档回归） / FIFO 过期 / 抵现上限属性 / 人数守恒 /
  * 宽容垫与 customers 一致性 / 老档懒种子不造历史。
  * 加载方式同 v15-member.selfcheck.mjs。 */
 import { test, expect } from 'vitest';
@@ -8,7 +9,7 @@ import { runInContext } from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGame, ev } from './harness.js';
+import { createGame, ev, put } from './harness.js';
 
 const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CUST_SRC = fs.readFileSync(path.join(SB, 'customer', 'customers.js'), 'utf8');
@@ -38,17 +39,58 @@ test('储值三本账恒等（属性）：任意合法充值/消费序列后 bal
   }));
 });
 
-test('存管冻结：普通 spend 抽走冻结部分被拦且现金未动；escrowExempt 放行（补丁5 口径）', () => {
-  const g = richGame();
+test('存管备付新口径①：种子态冻结 ¥1,158,000 > 现金 ¥265,700 时普通经营 spend(1000) 成功且现金正确减少（v1.5.1 修复）', () => {
+  const g = newGame(true); // 不注资：种子态现金远低于冻结额，旧口径下全游戏支出被锁死
+  ev(g, 'memberState()');
   const frozen = ev(g, 'GAME.sel.storedEscrowFrozen()');
-  expect(frozen).toBe(Math.round(3860000 * 0.3 * 100) / 100);
+  expect(frozen).toBe(Math.round(3860000 * 0.3 * 100) / 100); // 冻结定义未变：余额 × 30%
   const cash0 = ev(g, 'GAME.sel.cash()');
-  const r = ev(g, `GAME.mut.money.spend(${cash0}, "深测抽资")`); // 抽干必然触碰冻结额
-  expect(r === false || (r && r.ok === false) || ev(g, 'GAME.sel.cash()') >= frozen).toBe(true);
-  expect(ev(g, 'GAME.sel.cash()')).toBeGreaterThanOrEqual(frozen); // 冻结额仍在账上
-  const cash1 = ev(g, 'GAME.sel.cash()');
-  ev(g, `GAME.mut.money.spend(1000, "深测合规出账", { escrowExempt: true })`);
-  expect(ev(g, 'GAME.sel.cash()')).toBe(cash1 - 1000);
+  expect(cash0).toBeLessThan(frozen);
+  expect(ev(g, 'GAME.mut.money.spend(1000, "种子态经营支出")')).toBe(true);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cash0 - 1000);
+  // escrowExempt 保留兼容：带它同样畅通，不报错、无拦截差异
+  expect(ev(g, 'GAME.mut.money.spend(1000, "兼容出账", { escrowExempt: true })')).toBe(true);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cash0 - 2000);
+});
+
+test('存管备付新口径②：池出账（fromStoredPool）超「余额−冻结」被拦且现金未动；界内放行', () => {
+  const g = richGame(); // 注资后现金充足，确保拦下的是池约束而不是现金不足
+  const bal = ev(g, 'GAME.sel.storedLiability()');
+  const frozen = ev(g, 'GAME.sel.storedEscrowFrozen()');
+  const usable = bal - frozen; // 3,860,000 − 1,158,000 = 2,702,000
+  const cash0 = ev(g, 'GAME.sel.cash()');
+  expect(ev(g, `GAME.mut.money.spend(${usable + 1}, "池出账超限", { fromStoredPool: true })`)).toBe(false);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cash0); // 现金未动
+  expect(ev(g, `GAME.mut.money.spend(${usable}, "池出账界内", { fromStoredPool: true })`)).toBe(true);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cash0 - usable);
+});
+
+test('存管备付新口径③：正常会员退款走既有退款路径畅通（充值→退款→5 日到账，现金 −本金）', () => {
+  const g = richGame();
+  ev(g, 'GAME.mut.member.storedCharge(500, 60)');
+  const cashB = ev(g, 'GAME.sel.cash()');
+  const rf = ev(g, 'GAME.mut.member.storedRefund(200)');
+  expect(rf.ok).toBe(true); expect(rf.principal).toBe(200);
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cashB); // 5 日才到账
+  ev(g, 'GAME.mut.time.advanceDays(5)'); // 到期出账走池标记（fromStoredPool），单卡本金远低于可动用额
+  expect(ev(g, 'GAME.sel.cash()')).toBe(cashB - 200);
+});
+
+test('老存档回归：带会员种子的存档（format 1）JSON 往返载入后普通 spend 正常（v1.5.1）', () => {
+  // 存档/读档按域 serialize/restore 既有模式（同 bank-invariants 的域往返写法）：
+  // 源局物化会员种子 → 序列化 {format, cash, member} → 新局载入 → spend 应畅通。
+  const a = newGame(true);
+  ev(a, 'memberState()');
+  const raw = ev(a, 'JSON.stringify({ format: 1, cash: GAME.state.money.cash, member: GAME.state.member })');
+  const b = newGame(true);
+  put(b, '__raw', raw);
+  ev(b, 'var __p = JSON.parse(__raw); GAME.state.member = __p.member; GAME.state.money.cash = __p.cash;');
+  expect(ev(b, 'JSON.parse(__raw).format')).toBe(1); // 存档 format 不变
+  expect(ev(b, 'GAME.sel.storedEscrowFrozen()')).toBe(1158000); // 会员种子随档载入
+  const cash0 = ev(b, 'GAME.sel.cash()');
+  expect(cash0).toBeLessThan(1158000); // 仍是冻结 > 现金的种子量级
+  expect(ev(b, 'GAME.mut.money.spend(1000, "读档后经营支出")')).toBe(true);
+  expect(ev(b, 'GAME.sel.cash()')).toBe(cash0 - 1000);
 });
 
 test('积分 FIFO：多批次发放后抵现先扣最早批次；过期只冲已到期批次', () => {

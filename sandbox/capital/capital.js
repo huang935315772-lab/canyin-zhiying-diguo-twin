@@ -1288,34 +1288,181 @@ try {
 var capUiAcct = 'founder';
 var capUiTab = 'overview';
 var capUiSym = '603901.SH';
+/* v1.5.2 股票市场重做（只动股票页签）：排序/搜索/K 线周期三组界面状态，只在渲染层用 */
+var capUiSortKey = 'chg';    // 默认按涨跌幅降序（拍板 3）
+var capUiSortDir = -1;       // -1 降序 / 1 升序；点同一表头切换方向
+var capUiSearch = '';        // 搜索框内容（名称/代码；不支持拼音首字母，拍板 7）
+var capUiKPeriod = 'daily';  // K 线周期：daily 日K / min5 5分钟 / intraday 分时（拍板 8：仅三档）
 var CAP_TABS = [['overview', '市场总览'], ['stocks', '股票市场'], ['funds', '基金市场'], ['futures', '期货市场'], ['derivatives', '衍生品市场'], ['primary', '一级市场'], ['bankassets', '银行与资产管理']];
 function capFmtPct(v) { return (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%'; }
 function capChangeOf(st, sym) {
   var inst = st.inst[sym]; if (!inst || !inst.prevCloseC) return 0;
   return inst.lastCloseC / inst.prevCloseC - 1;
 }
+/* ---- v1.5.2 股票市场：涨跌色 / 当日行情快照 / 排序 / 搜索（只在渲染层算，不改池与存储） ---- */
+function capChgColor(chg) { return chg > 0 ? '#e05252' : chg < 0 ? '#3fa66a' : '#8a97a8'; } // 涨红跌绿，平盘中性灰（拍板 5）
+function capFmtChgC(chgC) { return (chgC >= 0 ? '+' : '') + (chgC / 100).toFixed(2); }
+function capFmtVol(v) { // 成交量以手展示（A股一手 100 股，CAP_PARAMS.rulesA.lot）
+  var hands = (v || 0) / 100;
+  if (hands >= 10000) return (hands / 10000).toFixed(2) + '万手';
+  return Math.round(hands).toLocaleString('zh-CN') + '手';
+}
+function capFmtAmtC(amtC) { // 成交额：量 × 收盘价（拍板 1），分转元后按万/亿展示
+  var y = (amtC || 0) / 100;
+  if (y >= 100000000) return (y / 100000000).toFixed(2) + '亿';
+  if (y >= 10000) return (y / 10000).toFixed(2) + '万';
+  return capMoneyC(amtC);
+}
+/* 当日行情快照：最新价取盘中推演价（已收盘时即收盘价）；涨跌额 = 最新价 − 昨收；
+ * 成交额 = 成交量 × 收盘价；指数行成交量为 0，展示为 —（不编数）。 */
+function capNowQuote(st, sym) {
+  var inst = st.inst[sym]; if (!inst) return null;
+  var day = capIsTradingDay(capDay()) ? capDay() : capPrevTradingDay(capDay());
+  var bar = capBar(st, sym, day);
+  var prevC = inst.prevCloseC || inst.anchorC;
+  var nowC = capNowPriceC(st, sym);
+  var closeC = (bar && bar.c) || inst.lastCloseC;
+  var vol = (bar && bar.v) || inst.volShares || 0;
+  var pe = null;
+  var qs = inst.fin.quarters.slice(-4);
+  if (qs.length) { var eps = qs.reduce(function (n, f) { return n + f.netC; }, 0) / Math.max(1, inst.sharesOut || 1); if (eps > 0) pe = closeC / eps; }
+  return { sym: sym, inst: inst, prevC: prevC, nowC: nowC, closeC: closeC, chgC: nowC - prevC, chg: prevC ? nowC / prevC - 1 : 0, vol: vol, amtC: vol * closeC, mktCapC: closeC * (inst.sharesOut || 0), pe: pe };
+}
+function capStockMatches(p, q) { // 按名称/代码搜；代码支持 603901 与 603901.SH 两种写法
+  if (!q) return true;
+  var s = String(q).trim(); if (!s) return true;
+  if (p.name.indexOf(s) >= 0) return true;
+  var qu = s.toUpperCase();
+  if (p.sym.toUpperCase().indexOf(qu) >= 0) return true;
+  var qDigits = qu.replace(/\.SH$/, '').replace(/\.SZ$/, '');
+  if (!qDigits || !/^[0-9]+$/.test(qDigits)) return false;
+  var symDigits = p.sym.split('.')[0];
+  return symDigits === qDigits || symDigits.indexOf(qDigits) === 0;
+}
+function capSortStocks(rows, key, dir) { // 只排渲染用的副本，不动 CAP_POOL 与 inst 顺序
+  var arr = rows.slice();
+  function val(r, k) {
+    if (k === 'price') return r.nowC;
+    if (k === 'chg') return r.chg;
+    if (k === 'chgAmt') return r.chgC;
+    if (k === 'vol') return r.vol;
+    if (k === 'amt') return r.amtC;
+    if (k === 'pe') return r.pe;
+    if (k === 'mktCap') return r.mktCapC;
+    return 0;
+  }
+  arr.sort(function (a, b) {
+    var va = val(a, key), vb = val(b, key);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;   // 市盈率算不出的（每股收益 ≤0）永远排最后
+    if (vb == null) return -1;
+    return (va - vb) * dir;
+  });
+  return arr;
+}
+function capMinLabel(m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+function capMaSeries(closes, n) { // 简单均线（收盘价序列，元）；不足 n 根处为空
+  var out = [];
+  for (var i = 0; i < closes.length; i++) {
+    if (i < n - 1) { out.push(null); continue; }
+    var s = 0;
+    for (var j = i - n + 1; j <= i; j++) s += closes[j];
+    out.push(Math.round(s / n * 100) / 100);
+  }
+  return out;
+}
+function capMinuteKlineBars(st, sym, day) { // 1 分钟点列按 5 分钟成组拼 OHLC（复用 capMinuteBars，不另起生成器）
+  var pts = capMinuteBars(st, sym, day, 1);
+  var buckets = {}, order = [];
+  pts.forEach(function (p) {
+    var k = Math.floor(p.min / 5);
+    if (!buckets[k]) { buckets[k] = []; order.push(k); }
+    buckets[k].push(p.c);
+  });
+  return order.map(function (k) {
+    var cs = buckets[k];
+    return { min: k * 5, o: cs[0], h: Math.max.apply(null, cs), l: Math.min.apply(null, cs), c: cs[cs.length - 1] };
+  });
+}
 function capKpiRow(cards) {
   return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
 }
-function capDrawKline(el, sym) {
+function capDrawKline(el, sym) { capDrawKlinePeriod(el, sym, 'daily', false); } // 旧调用口径：日线、无均线（基金页签沿用，不动）
+/* K 线区（v1.5.2）：日 K（最近 60 根，股票加 MA5/MA10，量柱按涨跌着色）/
+ * 5 分钟（1 分钟点列成组拼 OHLC，分钟量不另造、不画量柱）/ 分时（5 分钟点列连线）。
+ * 分时与 5 分钟复用 capMinuteBars / 布朗桥推演，旁标「盘中走势由当日行情推演」。 */
+function capDrawKlinePeriod(el, sym, period, withMA) {
   if (!el) return;
   var st = capState();
+  var day = capIsTradingDay(capDay()) ? capDay() : capPrevTradingDay(capDay());
+  var noEcharts = (typeof echarts === 'undefined' || !echarts || typeof echarts.init !== 'function');
+  if (period === 'intraday' || period === 'min5') {
+    if (period === 'intraday') {
+      var pts = capMinuteBars(st, sym, day, 5);
+      if (!pts.length) { el.innerHTML = '<div style="font-size:12px;color:var(--mut);padding:20px 0">今天休市，盘中没有走势。</div>'; return; }
+      if (noEcharts) {
+        el.innerHTML = '<table class="tbl"><tr><th>时间</th><th>价格</th></tr>' + pts.map(function (p) { return '<tr><td>' + capMinLabel(p.min) + '</td><td>' + capPriceC(p.c) + '</td></tr>'; }).join('') + '</table>';
+        return;
+      }
+      var bar0 = capBar(st, sym, day);
+      var prevC = st.inst[sym] ? (st.inst[sym].prevCloseC || 0) : 0;
+      var chart0 = echarts.init(el);
+      chart0.setOption({
+        animation: false, tooltip: { trigger: 'axis' },
+        grid: [{ left: 48, right: 16, top: 18, bottom: 24 }],
+        xAxis: [{ type: 'category', data: pts.map(function (p) { return capMinLabel(p.min); }), axisLabel: { color: '#8fa3bf' } }],
+        yAxis: [{ scale: true, axisLabel: { color: '#8fa3bf' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } } }],
+        series: [{ type: 'line', data: pts.map(function (p) { return p.c / 100; }), symbol: 'none', lineStyle: { width: 2, color: (bar0 && bar0.c >= bar0.o) ? '#e05252' : '#3fa66a' },
+          markLine: { silent: true, symbol: 'none', lineStyle: { color: '#8a97a8', type: 'dashed' }, label: { color: '#8a97a8', formatter: '昨收 ' + capPriceC(prevC) }, data: [{ yAxis: prevC / 100 }] } }],
+      });
+      return;
+    }
+    var bars5 = capMinuteKlineBars(st, sym, day);
+    if (!bars5.length) { el.innerHTML = '<div style="font-size:12px;color:var(--mut);padding:20px 0">今天休市，盘中没有走势。</div>'; return; }
+    if (noEcharts) {
+      el.innerHTML = '<table class="tbl"><tr><th>时间</th><th>开</th><th>高</th><th>低</th><th>收</th></tr>' +
+        bars5.slice(-12).reverse().map(function (b) { return '<tr><td>' + capMinLabel(b.min) + '</td><td>' + capPriceC(b.o) + '</td><td>' + capPriceC(b.h) + '</td><td>' + capPriceC(b.l) + '</td><td>' + capPriceC(b.c) + '</td></tr>'; }).join('') + '</table>';
+      return;
+    }
+    var closes5 = bars5.map(function (b) { return b.c / 100; });
+    var series5 = [{ type: 'candlestick', data: bars5.map(function (b) { return [b.o / 100, b.c / 100, b.l / 100, b.h / 100]; }), itemStyle: { color: '#e05252', color0: '#3fa66a', borderColor: '#e05252', borderColor0: '#3fa66a' } }];
+    if (withMA) {
+      series5.push({ name: 'MA5', type: 'line', data: capMaSeries(closes5, 5), smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#c9a227' } });
+      series5.push({ name: 'MA10', type: 'line', data: capMaSeries(closes5, 10), smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#7fb3d5' } });
+    }
+    var chart5 = echarts.init(el);
+    chart5.setOption({
+      animation: false, tooltip: { trigger: 'axis' },
+      legend: withMA ? { data: ['MA5', 'MA10'], textStyle: { color: '#8fa3bf' }, top: 0 } : undefined,
+      grid: [{ left: 48, right: 16, top: withMA ? 32 : 18, bottom: 24 }],
+      xAxis: [{ type: 'category', data: bars5.map(function (b) { return capMinLabel(b.min); }), axisLabel: { color: '#8fa3bf' } }],
+      yAxis: [{ scale: true, axisLabel: { color: '#8fa3bf' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } } }],
+      series: series5,
+    });
+    return;
+  }
   var bars = capBars(st, sym, 60, capDay());
-  if (typeof echarts === 'undefined' || !echarts || typeof echarts.init !== 'function') {
+  if (noEcharts) {
     el.innerHTML = '<table class="tbl"><tr><th>日期</th><th>开</th><th>高</th><th>低</th><th>收</th><th>成交量</th></tr>' +
       bars.slice(-12).reverse().map(function (b) { return '<tr><td>' + (typeof fmtDate === 'function' ? fmtDate(b.d) : b.d) + '</td><td>' + capPriceC(b.o) + '</td><td>' + capPriceC(b.h) + '</td><td>' + capPriceC(b.l) + '</td><td>' + capPriceC(b.c) + '</td><td>' + (b.v || 0).toLocaleString() + '</td></tr>'; }).join('') + '</table>';
     return;
   }
+  var closes = bars.map(function (b) { return b.c / 100; });
+  var series = [{ name: '日 K', type: 'candlestick', data: bars.map(function (b) { return [b.o / 100, b.c / 100, b.l / 100, b.h / 100]; }), itemStyle: { color: '#e05252', color0: '#3fa66a', borderColor: '#e05252', borderColor0: '#3fa66a' } }];
+  if (withMA) {
+    series.push({ name: 'MA5', type: 'line', data: capMaSeries(closes, 5), smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#c9a227' } });
+    series.push({ name: 'MA10', type: 'line', data: capMaSeries(closes, 10), smooth: true, symbol: 'none', lineStyle: { width: 1, color: '#7fb3d5' } });
+  }
+  series.push({ name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: bars.map(function (b) { return b.v || 0; }),
+    itemStyle: withMA ? { color: function (p) { var b = bars[p.dataIndex]; return b.c >= b.o ? '#e05252' : '#3fa66a'; } } : { color: 'rgba(140,160,190,.55)' } });
   var chart = echarts.init(el);
   chart.setOption({
-    animation: false,
-    grid: [{ left: 48, right: 16, top: 18, height: '58%' }, { left: 48, right: 16, top: '76%', height: '16%' }],
+    animation: false, tooltip: { trigger: 'axis' },
+    legend: withMA ? { data: ['MA5', 'MA10'], textStyle: { color: '#8fa3bf' }, top: 0 } : undefined,
+    grid: [{ left: 48, right: 16, top: withMA ? 32 : 18, height: '58%' }, { left: 48, right: 16, top: '76%', height: '16%' }],
     xAxis: [{ type: 'category', data: bars.map(function (b) { return typeof fmtDateShort === 'function' ? fmtDateShort(b.d) : String(b.d); }), axisLabel: { color: '#8fa3bf' } }, { type: 'category', gridIndex: 1, data: bars.map(function (b) { return b.d; }), axisLabel: { show: false } }],
     yAxis: [{ scale: true, axisLabel: { color: '#8fa3bf' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } } }, { scale: true, gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false } }],
-    series: [
-      { type: 'candlestick', data: bars.map(function (b) { return [b.o / 100, b.c / 100, b.l / 100, b.h / 100]; }), itemStyle: { color: '#e05252', color0: '#3fa66a', borderColor: '#e05252', borderColor0: '#3fa66a' } },
-      { type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: bars.map(function (b) { return b.v || 0; }), itemStyle: { color: 'rgba(140,160,190,.55)' } },
-    ],
+    series: series,
   });
 }
 function capStockTable(st, kindWanted) {
@@ -1330,11 +1477,80 @@ function capStockTable(st, kindWanted) {
   }).join('');
   return '<table class="tbl"><tr><th>名称</th><th>代码</th><th>最新价</th><th>涨跌幅</th><th>市盈率</th><th>行业</th></tr>' + rows + '</table>';
 }
+/* ---- v1.5.2 股票市场：指数条 / 九列表 / 搜索接线（只用于股票页签；基金页签仍走上面旧表） ---- */
+function capIndexBarHtml(st) { // 上证 / 深证 / 创业板三只模拟指数：成分加权口径不变（_capIndexBar），只展示点位与涨跌幅
+  var cards = ['000001.SH', '399001.SZ', '399006.SZ'].map(function (sym) {
+    var q = capNowQuote(st, sym);
+    if (!q) return '';
+    return '<div class="kpiS glass"><div class="l">' + capEsc(q.inst.name) + '</div><div class="v">' + (q.nowC / 100).toFixed(2) + ' 点</div><div class="d" style="color:' + capChgColor(q.chg) + '">' + capFmtPct(q.chg) + '</div></div>';
+  }).join('');
+  return '<div style="font-size:11px;color:var(--mut);margin-bottom:6px">模拟行情 · 游戏内模拟指数</div><div class="kpiRow">' + cards + '</div>';
+}
+function capStocksTableHtml(st) { // 九列：名称/代码/最新价/涨跌幅/涨跌额/成交量/成交额/市盈率/行业；横滑容器防裁切
+  var rows = capSortStocks(CAP_POOL.filter(function (p) { return p.kind === 'stock' && capStockMatches(p, capUiSearch); }).map(function (p) { return capNowQuote(st, p.sym); }).filter(function (q) { return !!q; }), capUiSortKey, capUiSortDir);
+  var keys = [['name', '名称'], ['sym', '代码'], ['price', '最新价'], ['chg', '涨跌幅'], ['chgAmt', '涨跌额'], ['vol', '成交量'], ['amt', '成交额'], ['pe', '市盈率'], ['ind', '行业']];
+  var head = '<tr>' + keys.map(function (k) {
+    var sortable = ['price', 'chg', 'chgAmt', 'vol', 'amt', 'pe'].indexOf(k[0]) >= 0;
+    var arrow = (capUiSortKey === k[0]) ? (capUiSortDir < 0 ? ' ▼' : ' ▲') : '';
+    return '<th' + (sortable ? ' data-capsort="' + k[0] + '" style="cursor:pointer"' : '') + '>' + k[1] + arrow + '</th>';
+  }).join('') + '</tr>';
+  var body = rows.map(function (q) {
+    return '<tr data-capsym="' + q.sym + '" style="cursor:pointer"><td>' + capEsc(q.inst.name) + '</td><td>' + q.sym + '</td><td>' + capPriceC(q.nowC) + '</td>' +
+      '<td style="color:' + capChgColor(q.chg) + '">' + capFmtPct(q.chg) + '</td>' +
+      '<td style="color:' + capChgColor(q.chg) + '">' + capFmtChgC(q.chgC) + '</td>' +
+      '<td>' + capFmtVol(q.vol) + '</td><td>' + capFmtAmtC(q.amtC) + '</td>' +
+      '<td>' + (q.pe == null ? '—' : q.pe.toFixed(1)) + '</td><td>' + capEsc(q.inst.ind) + '</td></tr>';
+  }).join('');
+  if (!rows.length) body = '<tr><td colspan="9">没有找到「' + capEsc(capUiSearch) + '」，换个名称或代码试试。</td></tr>';
+  return '<div class="cap-table-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="tbl cap-stocks" style="min-width:760px">' + head + body + '</table></div>';
+}
+function capWireStocksTable(body, st, el, B, d) {
+  body.querySelectorAll('[data-capsort]').forEach(function (th) {
+    th.addEventListener('click', function () {
+      var k = th.dataset.capsort;
+      if (capUiSortKey === k) capUiSortDir = -capUiSortDir;
+      else { capUiSortKey = k; capUiSortDir = -1; }
+      capCapitalHome(el, B, d);
+    });
+  });
+  body.querySelectorAll('[data-capsym]').forEach(function (tr) { tr.addEventListener('click', function () { capUiSym = tr.dataset.capsym; capCapitalHome(el, B, d); }); });
+}
+function capRenderStocksTab(body, st, el, B, d) {
+  var open = capIsMarketOpen(capDay(), capMin());
+  body.innerHTML = capIndexBarHtml(st) +
+    '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;align-items:center">' +
+    '<style>#capSearch::placeholder{color:var(--mut)}</style><input id="capSearch" type="search" placeholder="搜名称或代码，如 粤陈记 / 603901" value="' + capEsc(capUiSearch) + '" style="flex:1;min-width:180px;min-height:44px;padding:0 12px;background:rgba(255,255,255,.08);color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px;outline:none">' +
+    '<span style="font-size:12px;color:var(--mut)">' + (open ? '交易中，最新价为盘中价' : '已收盘，最新价为收盘价') + ' · 模拟行情</span></div>' +
+    '<div id="capStockWrap">' + capStocksTableHtml(st) + '</div>' +
+    '<div class="miniCard glass" id="capDetail" style="margin-top:10px"></div>';
+  var inp = body.querySelector('#capSearch');
+  if (inp && inp.addEventListener) inp.addEventListener('input', function () { // 只重绘表，不整页重绘，输入不丢焦点
+    capUiSearch = inp.value || '';
+    var w = body.querySelector('#capStockWrap');
+    if (w) { w.innerHTML = capStocksTableHtml(st); capWireStocksTable(body, st, el, B, d); }
+  });
+  capWireStocksTable(body, st, el, B, d);
+  capRenderStockDetail(body.querySelector('#capDetail'), st);
+}
+/* 供集成组复用：弹层是否正开着（#sheetWrap.on）。pushEvent / firePlanToast 的暂停判断优先用它。 */
+function capSheetOpen() {
+  try {
+    var w = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#sheetWrap') : null;
+    return !!(w && w.classList && w.classList.contains('on'));
+  } catch (e) { return false; }
+}
 function capRenderStockDetail(el, st) {
   var inst = st.inst[capUiSym]; if (!inst) { el.innerHTML = ''; return; }
   var pos = capAcct(st, capUiAcct).pos[capUiSym];
   var book = capOrderBook(st, capUiSym);
   var fin = inst.fin.quarters[inst.fin.quarters.length - 1];
+  /* K 线周期切换只给股票（基金沿用旧日线图，不动）；按钮 ≥44px */
+  var klineCtl = '';
+  if (inst.kind === 'stock') {
+    klineCtl = '<div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center">' +
+      [['daily', '日 K'], ['min5', '5 分钟'], ['intraday', '分时']].map(function (pr) { return '<button class="actBtn' + (capUiKPeriod === pr[0] ? '' : ' blue') + '" data-capkperiod="' + pr[0] + '" style="min-height:44px">' + pr[1] + '</button>'; }).join('') +
+      '<span style="font-size:11px;color:var(--mut)">' + (capUiKPeriod === 'daily' ? '最近 60 根日线 · 含 MA5 / MA10' : '盘中走势由当日行情推演') + '</span></div>';
+  }
   el.innerHTML =
     '<h4>' + capEsc(inst.name) + ' ' + capUiSym + ' <span style="font-size:11px;color:var(--mut)">模拟行情</span></h4>' +
     capKpiRow([
@@ -1343,7 +1559,7 @@ function capRenderStockDetail(el, st) {
       ['市值', capMoneyC(inst.lastCloseC * (inst.sharesOut || 0)), '总股本 ' + ((inst.sharesOut || 0) / 100000000).toFixed(2) + ' 亿股'],
       ['最近一季净利润', fin ? capMoneyC(fin.netC) : '—', fin ? (fin.label + ' · 模拟公司财报') : ''],
     ]) +
-    '<div id="capKline" style="height:300px;margin:8px 0"></div>' +
+    '<div id="capKline" style="height:300px;margin:8px 0"></div>' + klineCtl +
     '<div style="font-size:11px;color:var(--mut)">盘中走势由当日行情推演 · 五档盘口：买 ' + book.bids.map(function (b) { return capPriceC(b.priceC) + '×' + b.qty; }).join(' / ') + '；卖 ' + book.asks.map(function (b) { return capPriceC(b.priceC) + '×' + b.qty; }).join(' / ') + '</div>' +
     '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;align-items:center">' +
     '<span style="font-size:12px">当前账户：<b>' + (capUiAcct === 'corp' ? '集团账户' : '创始人个人账户') + '</b></span>' +
@@ -1352,7 +1568,11 @@ function capRenderStockDetail(el, st) {
     '<button class="actBtn" data-capbuy="1">买入</button><button class="actBtn blue" data-capsell="1">卖出</button>' +
     '<button class="actBtn blue" data-capwatch="1">' + (st.watch.indexOf(capUiSym) >= 0 ? '已在自选' : '加自选') + '</button></div>' +
     (fin ? '<h4 style="margin-top:12px">' + fin.label + ' 财报（模拟公司财报）</h4><table class="tbl"><tr><th>营收</th><th>净利润</th><th>经营现金流</th><th>总资产</th><th>总负债</th><th>净资产</th></tr><tr><td>' + capMoneyC(fin.revC) + '</td><td>' + capMoneyC(fin.netC) + '</td><td>' + capMoneyC(fin.opCashC) + '</td><td>' + capMoneyC(fin.assetsC) + '</td><td>' + capMoneyC(fin.liabC) + '</td><td>' + capMoneyC(fin.equityC) + '</td></tr></table>' : '');
-  capDrawKline(el.querySelector('#capKline'), capUiSym);
+  /* 个股详情在 #capBody 里的 #capDetail 中：重绘要回到最外层容器（#capBody 的父级），
+   * 不是只重绘 #capBody，否则页头会嵌套进 #capBody 里。 */
+  function capHomeRoot() { try { var b = el && el.parentNode; var r = b && b.parentNode; return (r && r.querySelector) ? r : (b || el); } catch (e) { return el; } }
+  capDrawKlinePeriod(el.querySelector('#capKline'), capUiSym, inst.kind === 'stock' ? capUiKPeriod : 'daily', inst.kind === 'stock');
+  el.querySelectorAll('[data-capkperiod]').forEach(function (b) { b.addEventListener('click', function () { capUiKPeriod = b.dataset.capkperiod; capCapitalHome(capHomeRoot()); }); });
   var buyB = el.querySelector('[data-capbuy]'), sellB = el.querySelector('[data-capsell]'), watchB = el.querySelector('[data-capwatch]');
   function doOrder(side) {
     var qty = parseInt((el.querySelector('#capQty') || {}).value || '0', 10);
@@ -1360,11 +1580,11 @@ function capRenderStockDetail(el, st) {
     var r = capPlaceOrder(capUiAcct, capUiSym, side, qty, lp > 0 ? { type: 'limit', priceC: Math.round(lp * 100) } : { type: 'market' });
     if (typeof toastMsg === 'function') toastMsg(r.ok ? '委托已提交' : ('下单没成：' + r.reason));
     if (r.ok) capProcessOrders();
-    capCapitalHome(el.parentNode || el);
+    capCapitalHome(capHomeRoot());
   }
   if (buyB) buyB.addEventListener('click', function () { doOrder('buy'); });
   if (sellB) sellB.addEventListener('click', function () { doOrder('sell'); });
-  if (watchB) watchB.addEventListener('click', function () { if (GAME.mut && GAME.mut.capital) GAME.mut.capital.addWatch(capUiSym); capCapitalHome(el.parentNode || el); });
+  if (watchB) watchB.addEventListener('click', function () { if (GAME.mut && GAME.mut.capital) GAME.mut.capital.addWatch(capUiSym); capCapitalHome(capHomeRoot()); });
 }
 function capRenderPositions(el, st) {
   var a = capAcct(st, capUiAcct);
@@ -1407,6 +1627,9 @@ function capRenderBankAssets(el, st) {
 function capCapitalHome(el, B, d) {
   if (!el) return;
   var st = capState();
+  /* 资本面板打开时，正在显示的事件推送先收起来（#toast 在 twin.html 里，z-index 高于弹层；
+   * 推送本身的暂停逻辑见 team-prep/v152/splice-notes.md，由集成组在 pushEvent / firePlanToast 里加）。 */
+  try { var _tst = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#toast') : null; if (_tst && _tst.classList) _tst.classList.remove('on'); } catch (e) {}
   var hs = st.inst['000300.SH'];
   var open = capIsMarketOpen(capDay(), capMin());
   var head =
@@ -1433,9 +1656,7 @@ function capCapitalHome(el, B, d) {
       (st.watch.length ? '<h4 style="margin-top:12px">自选股</h4>' + st.watch.map(function (sym) { return '<div style="font-size:12px">' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + ' ' + capPriceC(capNowPriceC(st, sym)) + ' 元 ' + capFmtPct(capChangeOf(st, sym)) + '</div>'; }).join('') : '');
     capRenderPositions(body.querySelector('#capPos'), st);
   } else if (capUiTab === 'stocks') {
-    body.innerHTML = '<div style="font-size:11px;color:var(--mut);margin-bottom:6px">模拟行情</div>' + capStockTable(st, 'stock') + '<div class="miniCard glass" id="capDetail" style="margin-top:10px"></div>';
-    body.querySelectorAll('[data-capsym]').forEach(function (tr) { tr.addEventListener('click', function () { capUiSym = tr.dataset.capsym; capCapitalHome(el, B, d); }); });
-    capRenderStockDetail(body.querySelector('#capDetail'), st);
+    capRenderStocksTab(body, st, el, B, d);
   } else if (capUiTab === 'funds') {
     body.innerHTML = '<div style="font-size:11px;color:var(--mut);margin-bottom:6px">模拟行情 · 场内基金按股票时段交易</div>' + capStockTable(st, 'etf') + '<div class="miniCard glass" id="capDetail" style="margin-top:10px"></div>';
     body.querySelectorAll('[data-capsym]').forEach(function (tr) { tr.addEventListener('click', function () { capUiSym = tr.dataset.capsym; capCapitalHome(el, B, d); }); });

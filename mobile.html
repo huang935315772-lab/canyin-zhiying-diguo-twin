@@ -162,6 +162,15 @@
   #toast .tt { font-size: 13px; font-weight: 800; color: #fff; line-height: 1.45; }
   #toast .ts { font-size: 11px; color: var(--mut); font-weight: 700; }
   #toast button { margin-left: auto; background: var(--gold); border: none; color: #fff; font-family: inherit; font-weight: 900; font-size: 12px; padding: 7px 13px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  /* v1.5.2：表格基础规则（此前 table.tbl 全仓无规则，撞上全局复位导致单元格零间距、
+   * 表头居中而数据左对齐）。只定留白与左对齐，不改动任何布局结构。 */
+  table.tbl { width: 100%; border-collapse: collapse; }
+  table.tbl th, table.tbl td { padding: 8px 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid rgba(255,255,255,.07); }
+  table.tbl th { font-weight: 700; color: var(--mut); font-size: 12px; }
+  table.tbl td { font-size: 13px; }
+  /* 股票表：列不换行（代码与价格不断开）、排序表头触控目标 ≥44px（由上下留白撑起） */
+  #capBody .cap-stocks th, #capBody .cap-stocks td { white-space: nowrap; }
+  #capBody .cap-stocks th { padding-top: 12px; padding-bottom: 12px; }
   #evPanel { position: fixed; right: 312px; bottom: 226px; z-index: 700; width: 380px; max-height: 430px; overflow: auto; padding: 13px 15px; display: none; }
   #evPanel.on { display: block; }
   #evPanel .ev { padding: 9px 2px; border-bottom: 1px dashed rgba(255,255,255,.09); font-size: 12.5px; }

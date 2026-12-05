@@ -31,7 +31,22 @@ function updateTopCounters() {
 }
 /* 顶栏计数器订阅 GAME 事件：资金/门店变动后自动刷新，各模块不再手动调 updateTopCounters */
 if (typeof GAME !== 'undefined' && GAME.on) { GAME.on('money', updateTopCounters); GAME.on('stores', updateTopCounters); }
+/* 弹层（#sheetWrap.on）开着时，事件推送先不盖面板：顺延 15 秒再弹，最多顺延 4 次，
+ * 弹层一直开着就跳过本次（不丢事件本身，只是不盖住正在看的面板；v1.5.2）。
+ * twin.html 里的同名函数是本函数的拼接副本，随构建脚本同步；pushEvent 无 sandbox
+ * 源码，见 team-prep/v152/splice-notes.md，由集成组在 twin.html / mobile-sections.js 里加同款判断。 */
+var __toastDeferTimer = null, __toastDeferCount = 0;
 function firePlanToast(icn, tx, sub) {
+  try {
+    if (typeof document !== 'undefined' && document.querySelector) {
+      var _sw = document.querySelector('#sheetWrap');
+      if (_sw && _sw.classList && _sw.classList.contains('on')) {
+        if (__toastDeferCount < 4) { __toastDeferCount++; var _a = [icn, tx, sub]; clearTimeout(__toastDeferTimer); __toastDeferTimer = setTimeout(function () { firePlanToast(_a[0], _a[1], _a[2]); }, 15000); return; }
+        __toastDeferCount = 0; return;
+      }
+      __toastDeferCount = 0;
+    }
+  } catch (e) {}
   $('#toastIc').textContent = icn; $('#toastTx').textContent = tx; $('#toastSub').textContent = sub;
   $('#toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 7000);
 }
