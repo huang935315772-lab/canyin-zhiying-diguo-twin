@@ -111,6 +111,18 @@
 .imm-visit-btns .actBtn { min-height: 44px; padding: 10px 16px; }
 .imm-visit-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 8px; }
 
+/* #4 进店视察重版（v1.8）：推门进店全景 */
+.imm-scene-head { display: flex; gap: 12px; align-items: center; }
+.imm-scene-sub { font-size: 12px; color: var(--mut); font-weight: 700; margin-top: 3px; }
+.imm-scene-x { margin-left: auto; flex: none; background: none; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--mut); font-size: 14px; font-weight: 900;
+  width: 36px; height: 36px; min-height: 36px; cursor: pointer; }
+.imm-scene-x:hover { color: #FFF3D6; border-color: rgba(245, 200, 107, .5); }
+.imm-scene-tabs { display: flex; gap: 8px; margin: 14px 0 4px; }
+.imm-scene-tabs .actBtn { min-height: 44px; padding: 8px 18px; }
+.imm-scene-note { font-size: 13px; color: #FFE9AD; font-weight: 700; line-height: 1.7; margin: 8px 0 2px; }
+.imm-scene-msg { font-size: 12.5px; color: #FF9D9D; font-weight: 800; min-height: 18px; margin-top: 8px; }
+
 /* #7 声望顶栏 */
 .imm-prestige { display: inline-flex; align-items: baseline; gap: 10px; font-weight: 800; white-space: nowrap; }
 .imm-prestige-title { font-size: 12.5px; color: #FFF3D6; }

@@ -38,7 +38,7 @@ function valReportHTML(rep) {
   h += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:10px">估值基准日 ' + _valEsc(rep.dateLabel) + ' · ' + _valEsc(rep.periodLabel) + '</div>';
   h += valKpiRow([
     ['企业价值（中枢）', s.midC != null ? _valMoneyC(s.midC) : '—', s.lowC != null ? ('区间 ' + _valMoneyC(s.lowC) + ' – ' + _valMoneyC(s.highC)) : '本期不出值'],
-    ['股权价值', br ? _valMoneyC(br.equityC) : '—', br && br.splitNote ? br.splitNote : '按股权结构拆分见报告正文'],
+    ['股权价值', br ? _valMoneyC(br.equityC) : '—', br ? (br.splitNote || '按股权结构拆分见报告正文') : (rep.negativeNetAssets ? '账面净资产为负，见下方资产基础法补充提示' : '按股权结构拆分见报告正文')],
     ['净债务', br ? _valMoneyC(br.netDebtC) : '—', '有息债务减现金'],
     ['加权平均资本成本', w.waccBp != null ? _valPctBp(w.waccBp) : '—', '无风险利率 ' + _valPctBp(w.rfBp) + ' · 债务成本 ' + (w.kdBp != null ? _valPctBp(w.kdBp) : '—')],
   ]);
@@ -55,6 +55,11 @@ function valReportHTML(rep) {
     ['市场法（可比交易）', ctx.ok ? '已统计倍数' : '不出值', _valEsc(ctx.note || '')],
   ]);
   if (rep.negEbitda) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin:6px 0">本期经营利润为负，可比公司倍数不适用于本企业，收益法结果请结合现金流情况审慎看待。</div>';
+  /* 资产基础法补充提示（稿 §13 负净资产场景）：收益法不出值时，报告
+   * 仍以备考净资产给一个账面口径的提示，并把局限性摆在显眼处。 */
+  if (rep.negativeNetAssets && rep.assetBase) {
+    h += '<div style="background:rgba(245,200,107,.12);border:1px solid rgba(245,200,107,.55);border-radius:9px;padding:10px 12px;margin:8px 0"><div style="font-size:13px;font-weight:900;color:#FFD98A">资产基础法补充提示 · 备考净资产 ' + _valMoneyC(rep.assetBase.netAssetsC) + '</div><div style="font-size:12.5px;line-height:1.7;color:#EAF2FB;font-weight:700;margin-top:4px">' + _valEsc(rep.assetBase.note) + '。这只是按账面净资产算的提示，不是交易价；收益法本期不出值，是因为净资产为负、资本结构权重不成立。</div></div>';
+  }
   if (comp.evFromRevC != null) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">营收倍数交叉参考：' + _valMoneyC(comp.evFromRevC) + '</div>';
   /* 三情景 */
   h += '<h4 style="margin-top:14px">三种经营情景</h4>';

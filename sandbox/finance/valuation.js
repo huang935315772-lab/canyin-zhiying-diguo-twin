@@ -143,6 +143,16 @@ function valRunValuation(opts) {
     }
   }
   var negEbitda = ebitdaAnnC <= 0;
+  /* 资产基础法补充提示（稿 §13 负净资产场景）：按备考净资产给一个账面
+   * 口径的股权价值提示——净资产为负时提示不高于零。它只是补充提示，
+   * 不是合成中枢、不进三法加权；收益法不出值时报告仍有这一行数可看。 */
+  var assetBase = {
+    netAssetsC: bs.netAssetsC,
+    valueC: bs.netAssetsC,
+    note: bs.netAssetsC < 0
+      ? '账面净资产为负，负债已超过资产：按账面算，公司的股权价值不高于零'
+      : '按账面净资产算的股权价值提示，仅作补充参考',
+  };
   var report = {
     id: 'VAL-' + (++st._repSeq),
     day: dayNow, dateLabel: (function () { try { return typeof fmtDate === 'function' ? fmtDate(dayNow) : String(dayNow); } catch (e) { return String(dayNow); } })(),
@@ -154,7 +164,7 @@ function valRunValuation(opts) {
     bs: bs, openingNote: opening ? opening.splitNote : '', rollCheck: roll,
     wacc: wacc, scenarios: scenResults, dcfBase: baseDcf,
     comps: comps, compTx: compTx, bridge: bridge, synth: synth, sens: sens,
-    ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda,
+    ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda, assetBase: assetBase,
     adjustments: norm.adjustments, adjNetC: norm.adjNetC, bookEbitdaC: norm.bookC,
     negativeNetAssets: bs.netAssetsC < 0,
     assumptions: [
@@ -223,7 +233,7 @@ function valLimitations(bs, base, histStats, comps, compTx) {
   if (_valStoreCounts().total > _valStoreCounts().detailed) out.push('没有逐店账目的那些门店，其营收与利润按详细门店的平均水平估算，是本报告最大的估计来源');
   if (!comps.ok) out.push('市场法本期不出值：' + (comps.note || comps.reason || '可比样本不足'));
   if (!compTx.ok) out.push('交易法本期不出值：' + (compTx.note || '暂无可比交易'));
-  if (bs.netAssetsC <= 0) out.push('备考净资产为零或为负，资本结构权重不成立，本期收益法（折现现金流）不出值；请结合现金流情况审慎看待，本期未做资产基础法补充测算');
+  if (bs.netAssetsC <= 0) out.push('备考净资产为零或为负（' + _valMoneyC(bs.netAssetsC) + '），负债已超过资产，资本结构权重不成立，本期收益法（折现现金流）不出值；本期以资产基础法作补充提示：按账面净资产算，股权价值不高于零，请结合现金流与后续经营改善审慎看待');
   out.push('估值是基准日的时点结论，经营、利率与市场变化都会使结论变化，不构成对未来交易价格的保证');
   return out;
 }

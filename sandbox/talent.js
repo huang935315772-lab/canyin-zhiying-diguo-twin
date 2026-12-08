@@ -50,6 +50,12 @@ function seedTalent() {
       }
     });
   });
+  // RUN-8 种子校准：提名门槛已降到绩效 ≥85，但真实花名册上潜力“高”的唯一一人是总监林静姝（总监不提名），
+  // 非总监最高分只有 84，提名一次都跑不起来。把离门槛最近的张慧（人力资源中心副总监，能力 80、绩效 84）
+  // 校准为 85，使提名在真实花名册上大约每月触发一次；其余 202 人不动。
+  // （能力 80 ∧ 绩效 85 正好满足 talent.js:48 的潜力“高”口径，故同步改 potential；薪资/技能/风险只与能力/负荷有关，不受影响。）
+  const _cal = EMP.find(e => e.name === '张慧' && e.dept === 'hr');
+  if (_cal) { _cal.perf = 85; _cal.potential = '高'; }
   DEPTS.forEach(d => d._x = null);
 }
 function deptEmps(id) { seedTalent(); return EMP.filter(e => e.dept === id); }
@@ -236,7 +242,6 @@ function secHR(B, tab) {
     return;
   }
   if (tab === '薪酬与协作') {
-    const totRev = 2864000;
     B.innerHTML = plCard('薪酬与人力成本（月）', [{ t: '部门' }, { t: '人数', r: 1 }, { t: '月人力成本', r: 1 }, { t: '人均月薪', r: 1 }, { t: '占人力成本', r: 1 }, { t: '薪资带宽' }], DEPTS.map(d => { const es = deptEmps(d.id), cost = deptLaborCost(d); return [d.name, es.length + ' 人', fmt(cost), fmt(Math.round(cost / Math.max(1, es.length))), (cost / totCost * 100).toFixed(1) + '%', ((DEPT_POS[d.id] || [])[0] || [0, 0, 0, '—'])[3]]; }).concat([['<b>合计</b>', '<b>' + totStaff + ' 人</b>', '<b>' + fmt(totCost) + '</b>', '<b>' + fmt(Math.round(totCost / totStaff)) + '</b>', '<b>100%</b>', '']])) +
       '<div class="miniCard glass"><h4>部门协作效率矩阵 · 共享项目越多协作越顺畅</h4><div style="overflow-x:auto"><div class="heatGrid">' + [''].concat(DEPTS.map(d => d.name.slice(0, 2))).map(h => '<div class="heatH">' + h + '</div>').join('') + DEPTS.map(d => '<div class="heatH">' + d.name.slice(0, 2) + '</div>' + DEPTS.map(o => { const s = collabScore(d.id, o.id); return '<div class="heatC" data-a="' + d.id + '" data-b="' + o.id + '" style="background:rgba(232,137,12,' + (d.id === o.id ? .06 : (.08 + (s - 70) / 30 * .8)).toFixed(2) + ');color:' + (s >= 88 ? '#FFD98A' : '#EAF2FB') + '">' + (d.id === o.id ? '—' : s) + '</div>'; }).join('')).join('') + '</div></div><div id="heatMsg" style="font-size:12.5px;color:var(--mut);font-weight:800;margin-top:8px">点击任意格子查看两部门协作详情。</div>' +
       plCard('协作指数排名', [{ t: '排名' }, { t: '部门' }, { t: '协作指数', r: 1 }, { t: '主要协作方' }], DEPTS.map(d => [d.name, deptCollabIdx(d)]).sort((a, b) => b[1] - a[1]).slice(0, 6).map((r, i) => { const d = deptById(DEPTS.find(x => x.name === r[0]).id); const top = DEPTS.filter(x => x.id !== d.id).map(x => [x.name, collabScore(d.id, x.id)]).sort((a, b) => b[1] - a[1])[0]; return [i + 1, r[0], '<b>' + r[1] + ' 分</b>', top[0] + '（' + top[1] + ' 分）']; })) + '</div>';

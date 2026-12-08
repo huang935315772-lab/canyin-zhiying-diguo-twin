@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v1.7）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v1.8）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -642,6 +642,19 @@
 .imm-visit-btns .actBtn { min-height: 44px; padding: 10px 16px; }
 .imm-visit-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 8px; }
 
+/* #4 进店视察重版（v1.8）：推门进店全景 */
+.imm-scene-head { display: flex; gap: 12px; align-items: center; }
+.imm-scene-sub { font-size: 12px; color: var(--mut); font-weight: 700; margin-top: 3px; }
+.imm-scene-x { margin-left: auto; flex: none; background: none; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--mut); font-size: 14px; font-weight: 900;
+  width: 36px; height: 36px; min-height: 36px; cursor: pointer; }
+.imm-scene-x:hover { color: #FFF3D6; border-color: rgba(245, 200, 107, .5); }
+.imm-scene-tabs { display: flex; gap: 8px; margin: 14px 0 4px; }
+.imm-scene-tabs .actBtn { min-height: 44px; padding: 8px 18px; }
+.imm-scene-note { font-size: 13px; color: #FFE9AD; font-weight: 700; line-height: 1.7; margin: 8px 0 2px; }
+.imm-scene-msg { font-size: 12.5px; color: #FF9D9D; font-weight: 800; min-height: 18px; margin-top: 8px; }
+
+
 /* #7 声望顶栏 */
 .imm-prestige { display: inline-flex; align-items: baseline; gap: 10px; font-weight: 800; white-space: nowrap; }
 .imm-prestige-title { font-size: 12.5px; color: #FFF3D6; }
@@ -1067,8 +1080,8 @@ const GAME = (function () {
     delivProfitToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayProfit || 0) : 0; },
     delivRiderAvailable: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.riders) return 0; return d.riders.filter(function (r) { return r.status === 'idle'; }).length; },
     delivActiveOrders: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.orders) return 0; return d.orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; }).length; },
-    delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || 41) : 41; },
-    delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 }; },
+    delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41); },
+    delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41) }; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
@@ -2120,7 +2133,7 @@ function storeDetail(B, s) {
     try {
       var _iv = immStoreVisit(s.id);
       if (_iv) {
-        var _ivHtml = immStoreVisitUI({ name: s.name, mgr: _iv.mgrName, health: _iv.health }, { line: _iv.line, orders: null, cookNote: _iv.cookLabel, cookMin: (typeof _iv.cookAvg === 'number' && _iv.cookAvg >= 0 ? Math.round(_iv.cookAvg) : null), praiseCooldown: !_iv.canPraise, mgrSatisfaction: _iv.mgrSatisfaction, mgrMood: _iv.mgrMood, mgrStress: _iv.mgrStress }, null);
+        var _ivHtml = immStoreVisitUI({ id: s.id, name: s.name, mgr: _iv.mgrName, health: _iv.health }, { line: _iv.line, orders: _iv.todayOrders, cookNote: _iv.cookLabel, cookMin: (typeof _iv.cookAvg === 'number' && _iv.cookAvg >= 0 ? Math.round(_iv.cookAvg) : null), praiseCooldown: !_iv.canPraise, mgrSatisfaction: _iv.mgrSatisfaction, mgrMood: _iv.mgrMood, mgrStress: _iv.mgrStress }, null);
         var _ivd = document.createElement('div'); _ivd.innerHTML = _ivHtml; B.insertBefore(_ivd, B.firstChild);
         immWireStoreVisit(_ivd, { onAction: function (act) {
           var r = null;
@@ -2202,6 +2215,29 @@ function storeDetail(B, s) {
   if (typeof delivStoreBench === 'function') delivStoreBench($('#sdDeliv'), s);
 }
 /* ================= 经营分析 ================= */
+/* 当月损益唯一口径（RUN-5，sandbox/suite.js suiteMonthPL/suitePLDisplay 同口径移植）：
+ * 读总账拼月（hq.js finMonthPL），无账目返回 null，不编数；partial 月只列汇总。 */
+function secMonthPL() {
+  try {
+    if (typeof finMonthPL !== 'function') return null;
+    var ym = null, y = 2026;
+    if (typeof gameDate === 'function') { var dt = gameDate(gDay); y = dt.getFullYear(); ym = y + '-' + String(dt.getMonth() + 1).padStart(2, '0'); }
+    else if (typeof SIM !== 'undefined' && SIM && typeof SIM._taxYm === 'function') { var t = SIM._taxYm(gDay); y = t.y; ym = t.ym; }
+    if (!ym) return null;
+    return finMonthPL(y, ym);
+  } catch (e) { return null; }
+}
+function secPLDisplay(pl) {
+  if (!pl) return null;
+  try { if (typeof finPLDisplay === 'function') return finPLDisplay(pl); } catch (e) {}
+  var u = function (c) { return Math.round((c || 0) / 100000); };
+  var revU = u(pl.revC);
+  if (pl.partial) return { ym: pl.ym, source: pl.source, days: pl.days, partial: true, revU: revU, rows: [], costU: null, netU: u(pl.netC), rate: pl.rate };
+  var rows = pl.rows.map(function (r) { return { key: r.key, label: r.label, wanU: u(r.amtC), pct: revU > 0 ? +(u(r.amtC) / revU * 100).toFixed(1) : 0 }; });
+  var costU = 0; rows.forEach(function (r) { costU += r.wanU; });
+  return { ym: pl.ym, source: pl.source, days: pl.days, partial: false, revU: revU, rows: rows, costU: costU, netU: revU - costU, rate: revU > 0 ? +((revU - costU) / revU * 100).toFixed(1) : 0 };
+}
+function secWan(u) { return (u / 10).toFixed(1); } // 0.1 万元单位 → 万元显示
 function secAnalysis(B, tab) {
   setTabs(['损益总览', '单店对比', '成本中心', '城市市场'], tab);
   $('#sheetSub').textContent = '本月账目 · ' + fmtDate(gDay);
@@ -2210,33 +2246,40 @@ function secAnalysis(B, tab) {
     const ss = BIZ.storesX;
     mountChart('#chCmp', { tooltip: { trigger: 'axis' }, legend: { textStyle: { color: '#A9BCD2' } }, grid: { left: 56, right: 52, top: 34, bottom: 54 }, xAxis: { type: 'category', data: ss.map(s => s.name.replace(/（.*?）/, '').slice(0, 8)), axisLabel: { color: '#8FA6BE', rotate: 24 }, axisLine: AXD.axisLine }, yAxis: [{ type: 'value', name: '营收', ...AXD }, { type: 'value', name: '利润率%', ...AXD, splitLine: { show: false } }], series: [{ name: '月营收', type: 'bar', data: ss.map(s => s.revenue * 30), itemStyle: { color: '#E8890C', borderRadius: [5, 5, 0, 0] } }, { name: '利润率', type: 'line', yAxisIndex: 1, data: ss.map(s => +(s.profit / s.revenue * 100).toFixed(1)), itemStyle: { color: '#53B7F5' }, lineStyle: { width: 2.4 } }] }); return;
   }
+  var _pl = secMonthPL();
+  var _dp = secPLDisplay(_pl);
   if (tab === '成本中心') {
-    const costs = [['食材成本', 94.5, 33.0, '+1.8%', 'mid'], ['人力成本', 68.7, 24.0, '+0.9%', ''], ['租金物业', 37.2, 13.0, '持平', ''], ['水电燃气', 25.8, 9.0, '-1.2%', ''], ['营销推广', 17.2, 6.0, '+12.4%', 'warn'], ['平台佣金', 14.3, 5.0, '+3.1%', 'mid'], ['折旧摊销', 8.6, 3.0, '持平', ''], ['税费其他', 6.9, 2.4, '+0.4%', '']];
-    B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比与同比</h4>' + costs.map(c => '<div class="staffBar"><span class="sn" style="width:96px">' + c[0] + '</span><span class="bar2"><i style="width:' + (c[2] * 2.6) + '%"></i></span><span style="width:118px;text-align:right;color:#EAF2FB">¥' + c[1] + ' 万 · ' + c[2].toFixed(1) + '%</span><span style="width:64px;text-align:right" class="' + (c[3].startsWith('+') && c[4] ? 'up' : '') + '">' + c[3] + '</span><span style="width:74px;text-align:right"><span class="pill ' + c[4] + '">' + (c[4] === 'warn' ? '需关注' : c[4] === 'mid' ? '观察' : '健康') + '</span></span></div>').join('') +
-      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">营销推广同比 +12.4% 主要来自抖音团购投放，ROI 3.8× 仍在健康区间；食材占比 33% 接近 34% 红线，猪肉涨价是主因。</div></div>';
+    if (!_dp) {
+      B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月账目还没产生，等今天打烊结算后再看。</div></div>';
+      return;
+    }
+    if (_dp.partial) {
+      B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出成本构成；明细见「月度 / 年度经营总表」。</div></div>';
+      return;
+    }
+    B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4>' + _dp.rows.map(c => '<div class="staffBar"><span class="sn" style="width:96px">' + c.label + '</span><span class="bar2"><i style="width:' + Math.min(100, c.pct * 2.6) + '%"></i></span><span style="width:118px;text-align:right;color:#EAF2FB">¥' + secWan(c.wanU) + ' 万 · ' + c.pct.toFixed(1) + '%</span></div>').join('') +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">以上各行均取自本月账目；成本合计 ¥' + secWan(_dp.costU) + ' 万。</div></div>';
     return;
   }
   if (tab === '城市市场') return cityMarketTab(B);
-  const dayRevSum = BIZ.storesX.reduce((n, s) => n + (s.revenue || 0), 0);
-  const scale = (GAME_STORES || 68) / Math.max(1, BIZ.storesX.length);
-  const mRevW = +(dayRevSum * scale * 30 / 10000).toFixed(1);
-  const foodW = +(mRevW * 0.38).toFixed(1);
-  const paySum = (typeof SIM !== 'undefined' && typeof SIM.calcPayrollSummary === 'function') ? SIM.calcPayrollSummary() : null;
-  const hqLaborW = paySum ? (paySum.totalCost / 10000) : 68.7;
-  const storeLaborW = BIZ.storesX.reduce((n, s) => n + ((s.staff || 10) * 150 * 30), 0) * scale / 10000;
-  const laborW = +(hqLaborW * 0.35 + storeLaborW).toFixed(1);
-  const rentW = +(BIZ.storesX.reduce((n, s) => n + ((s.area || 180) * 120), 0) * scale / 10000).toFixed(1);
-  const utilW = +(mRevW * 0.06).toFixed(1), mktW = +(mRevW * 0.045).toFixed(1), platW = +(mRevW * 0.05).toFixed(1), depW = +(mRevW * 0.03).toFixed(1);
-  const txEst = (typeof SIM !== 'undefined' && typeof SIM.calcTax === 'function') ? SIM.calcTax({ rev: mRevW * 10000, food: foodW * 10000, rent: rentW * 10000, labor: laborW * 10000, util: utilW * 10000, other: (mktW + platW + depW) * 10000 }) : null;
-  const taxW = txEst ? +(txEst.totalTax / 10000).toFixed(1) : 6.9;
-  const netW = +(mRevW - foodW - laborW - rentW - utilW - mktW - platW - depW - taxW).toFixed(1);
-  const margin = mRevW > 0 ? +(netW / mRevW * 100).toFixed(1) : 0;
-  const pctOf = v => mRevW > 0 ? +(v / mRevW * 100).toFixed(1) : 0;
-  const pl = [['营业收入', mRevW, 100, '实时月化'], ['食材成本', -foodW, pctOf(foodW), '38% 标准'], ['人力成本（含五险一金）', -laborW, pctOf(laborW), '含总部+门店'], ['租金物业', -rentW, pctOf(rentW), '¥120/㎡·月'], ['水电燃气', -utilW, pctOf(utilW), '6.0%'], ['营销推广', -mktW, pctOf(mktW), '活动投放'], ['平台佣金', -platW, pctOf(platW), '外卖渠道'], ['折旧摊销', -depW, pctOf(depW), '装修设备'], ['税费预估（含附加/企税）', -taxW, pctOf(taxW), '行业标准']];
-  B.innerHTML = '<div class="kpiRow">' + [['月化营收（' + GAME_STORES + '店）', '¥' + mRevW + '<small> 万</small>', '今日 8 店实收 ' + fmt(dayRevSum)], ['月化净利润', (netW >= 0 ? '¥' + netW : '-¥' + Math.abs(netW)) + '<small> 万</small>', '扣税后净利'], ['净利润率', margin + '<small> %</small>', '行业均值 8.1%'], ['可用现金', fmt(GAME_CASH), '贷款余额 ' + fmt(GAME_LOAN)]].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
-    '<div class="miniCard glass"><h4>合并损益表 · 本月实时测算（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th><th class="r">说明</th></tr>' +
-    pl.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + r[1].toFixed(1) + '</td><td class="r">' + (r[0] === '营业收入' ? '100%' : r[2].toFixed(1) + '%') + '</td><td class="r" style="color:var(--mut);font-size:11.5px">' + r[3] + '</td></tr>').join('') +
-    '<tr class="tot"><td>净利润</td><td class="r">' + (netW >= 0 ? '+' : '') + netW.toFixed(1) + '</td><td class="r">' + margin + '%</td><td class="r">实时联动</td></tr></table></div>';
+  /* 损益总览：营收、成本、净利润全部取自当月账目同一口径，净利润 = 营收 − 成本（分毫不差）；无账目时不编数。 */
+  if (!_dp) {
+    B.innerHTML = '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月账目还没产生，等今天打烊结算后再看。</div></div>';
+    return;
+  }
+  var _cashTxt = '—';
+  try { if (typeof GAME_CASH !== 'undefined' && GAME_CASH != null) _cashTxt = fmt(GAME_CASH); } catch (e) {}
+  var _srcNote = _dp.source === 'estimate' ? ' · 估算' : '';
+  if (_dp.partial) {
+    B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + secWan(_dp.revU) + '<small> 万</small>', '本月账目 · 估算'], ['本月净利润', '¥' + secWan(_dp.netU) + '<small> 万</small>', '本月账目 · 估算'], ['净利润率', _dp.rate + '<small> %</small>', '本月账目 · 估算'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+      '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出完整损益表；明细见「月度 / 年度经营总表」。</div></div>';
+    return;
+  }
+  var _plRows = [['营业收入', _dp.revU, 100]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
+  B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + secWan(_dp.revU) + '<small> 万</small>', '本月账目' + _srcNote], ['本月净利润', '¥' + secWan(_dp.netU) + '<small> 万</small>', '营收 − 成本'], ['净利润率', _dp.rate + '<small> %</small>', '行业均值 8.1%'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+    '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th></tr>' +
+    _plRows.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + secWan(r[1]) + '</td><td class="r">' + r[2].toFixed(1) + '%</td></tr>').join('') +
+    '<tr class="tot"><td>净利润</td><td class="r">+' + secWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
 }
 /* ================= 总部管理 · 企业级组织运营系统 ================= */
 const DEPTS = [
@@ -2360,6 +2403,10 @@ function hqOrg(B) {
 function hqApprovals(B) {
   renderAppr(B);
 }
+/* ================= 部门工作台（sandbox/wb.js 拼入，务必与源文件同步改） ================= */
+function leadRole(d) { if (!d || !d.lead) return d ? d.name + '总监' : ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return d.name + '总监'; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[0] : parts[1]; }
+function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
+/* ================= 部门工作台 · 内部组织管理（16 项导航） ================= */
 const WBNAV = ['部门工作台', '组织架构', '招聘配置', '部门预算', '项目管理', '审批管理', '培训管理', '部门档案', '人员编制', '岗位管理', '工资预算', '绩效考核', '任务管理', '会议管理', '工作报告', '部门设置'];
 let wbNav = 0, wbMod = 0;
 const DEPT_VP_TITLE = { ceo: '办公室副主任' }; /* 副职头衔例外：CEO 办公室二把手不称副总监 */
@@ -2431,7 +2478,11 @@ function deptWorkbench(B, d, navIx) {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
   } catch (e) {} }
-  $('#sheetSub').textContent = d.name;
+  /* RUN-6（v1.8）：工作台页眉显示本部门名，不再沿用总部总览标题；
+   * 面包屑同步为「行无疆总部 › 部门名」；副标题用部门使命（一句游戏世界里的话）。 */
+  $('#sheetTitle').textContent = d.name;
+  $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
+  $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
     '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
@@ -2550,9 +2601,9 @@ function wbPerf(el, d, x) {
   const rank = DEPTS.map(dd => [dd.name, (typeof deptEffLive === 'function') ? deptEffLive(dd) : dd.eff]).sort((a, b) => b[1] - a[1]);
   const myRank = rank.findIndex(r => r[0] === d.name) + 1;
   const myEff = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff;
-  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 13 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
+  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
     plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }], rows) +
-    '<div class="miniCard glass"><h4>13 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
+    '<div class="miniCard glass"><h4>14 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
 }
 function wbTasks(el, d) {
@@ -2580,7 +2631,6 @@ function wbSettings(el, B, d, x) {
     kvCard('部门设置', [['通知偏好', '审批 / 预警实时推送'], ['数据权限', '本部门全量 · 跨部门只读'], ['界面配色', '深色（默认）']]);
   $('#leadBtn').addEventListener('click', () => { const v = $('#leadSel').value; const role = leadRole(d); d.lead = v + ' · ' + role; $('#leadMsg').textContent = '✔ 负责人已变更为 ' + v + '，任免文件已归档。'; setTimeout(() => deptWorkbench(B, d, 15), 900); });
 }
-
 /* ================= 财务真实化（SIM V2 阶段 4）：报表只读真实账目 =================
  * 数据源优先级（逐月）：finance 月度快照（source:'live'，已定格）> 总账
  * journalDaily 逐日汇总拼月 > finance 拼凑快照（source:'stitched'，估算）>
@@ -2727,6 +2777,42 @@ function finLedgerDailySeries(days) {
   }
   return out;
 }
+/* 损益总览 / 成本中心共用唯一口径（RUN-5）：当月损益只读总账拼月行
+ * （finLedgerMonths），整数分内营收 − 各项成本 = 净利润，逐分成立；
+ * 拼月行自带的净利与这里重算的净利逐分核对，不一致返回 null（宁可空表，
+ * 不可错表）。上线前估算月只有营收/净利汇总、无成本拆分时返回 partial，
+ * 渲染层只列汇总数、不编成本行。 */
+function finMonthPL(year, curYmStr) {
+  var rows = (typeof finLedgerMonths === 'function') ? finLedgerMonths(year, curYmStr) : [];
+  var cur = null;
+  rows.forEach(function (r) { if (r.isCur) cur = r; });
+  if (!cur || cur.revC == null || cur.netC == null) return null;
+  if (cur.foodC == null) return { ym: cur.ym, y: cur.y, m: cur.m, source: cur.source, days: cur.days, partial: true, revC: cur.revC, netC: cur.netC, rate: cur.rate };
+  var costRows = [
+    { key: 'food', label: '食材成本', amtC: cur.foodC },
+    { key: 'labor', label: '人力成本', amtC: cur.laborC },
+    { key: 'rent', label: '租金物业', amtC: cur.rentC },
+    { key: 'util', label: '水电燃气', amtC: cur.utilC },
+    { key: 'other', label: '其他运营', amtC: cur.otherC },
+    { key: 'tax', label: '税费', amtC: cur.taxC },
+  ];
+  var costC = 0; costRows.forEach(function (r) { costC += r.amtC || 0; });
+  var netC = cur.revC - costC;
+  if (netC !== cur.netC) return null;
+  return { ym: cur.ym, y: cur.y, m: cur.m, source: cur.source, days: cur.days, partial: false, revC: cur.revC, rows: costRows, costC: costC, netC: netC, rate: cur.rate };
+}
+/* 展示用：分 → 0.1 万元（千元）取整；净利由取整后的各行相减得出，
+ * 展示精度上营收 − 成本 = 净利润同样精确成立。 */
+function finPLDisplay(pl) {
+  if (!pl) return null;
+  var u = function (c) { return Math.round((c || 0) / 100000); }; // 0.1 万元单位
+  var revU = u(pl.revC);
+  var netU = u(pl.netC);
+  if (pl.partial) return { ym: pl.ym, source: pl.source, days: pl.days, partial: true, revU: revU, rows: [], costU: null, netU: netU, rate: pl.rate };
+  var rows = pl.rows.map(function (r) { return { key: r.key, label: r.label, wanU: u(r.amtC), pct: revU > 0 ? +(u(r.amtC) / revU * 100).toFixed(1) : 0 }; });
+  var costU = 0; rows.forEach(function (r) { costU += r.wanU; });
+  return { ym: pl.ym, source: pl.source, days: pl.days, partial: false, revU: revU, rows: rows, costU: costU, netU: revU - costU, rate: revU > 0 ? +((revU - costU) / revU * 100).toFixed(1) : 0 };
+}
 /* 财务工作台 KPI（覆盖 DEPTS 静态写死值）：现金/贷款读资金现状，净利率读当月账目，
  * 应付账款读备考资产负债表；读不到的显示「—」，不编数。 */
 function finKpiOverrides(d) {
@@ -2794,6 +2880,18 @@ function renderMod(el, d, mod) {
           var vs = (typeof valLatestSummary === 'function') ? valLatestSummary() : null;
           var _fmtV = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
           r[1] = vs ? (_fmtV(vs.midC / 100) + ' · ' + (vs.dateLabel || '')) : '尚未估值';
+        }
+      });
+    }
+    /* 会员运营行的复购率读实时值（RUN-7：锚点 41% 只是起点，跑起来后以
+     * 配送 stats 的实时复购率为准；配送系统不在场时才留 41% 初值）。 */
+    if (mod.t === '会员运营') {
+      mod.rows.forEach(function (r) {
+        if (r[0] === '复购率（30 天）') {
+          try {
+            var _rep = (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.delivRepurchase === 'function') ? GAME.sel.delivRepurchase() : null;
+            if (typeof _rep === 'number') r[1] = _rep + '%';
+          } catch (e) {}
         }
       });
     }
@@ -3220,8 +3318,12 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'tax') {
     if (typeof SIM === 'undefined' || typeof SIM.calcTax !== 'function') { el.innerHTML = '<h4>税务筹划与申报</h4><div class="cpNote">税务数据初始化中…</div>'; return; }
     const tx = SIM.tax, am = tx.accruedMonth, aq = tx.accruedQuarter;
-    const mBase = am.days > 0 ? am : { rev: 2864000, food: 945000, rent: 372000, labor: 687000, util: 258000, other: 470000 };
-    const qBase = aq.days > 0 ? aq : { rev: 2864000 * 3, food: 945000 * 3, rent: 372000 * 3, labor: 687000 * 3, util: 258000 * 3, other: 470000 * 3 };
+    /* 无累计账目时不再用写死旧数回退：读当月账目（finMonthPL）现算；当月无账目或只有汇总时计 0，不编数。 */
+    var _taxPL = null;
+    try { if (typeof finMonthPL === 'function') { var _tym = SIM._taxYm(SIM.day); _taxPL = finMonthPL(_tym.y, _tym.ym); } } catch (e) {}
+    var _taxRow = function (k) { if (!_taxPL || _taxPL.partial || !_taxPL.rows) return 0; for (var _i = 0; _i < _taxPL.rows.length; _i++) if (_taxPL.rows[_i].key === k) return _taxPL.rows[_i].amtC / 100; return 0; };
+    const mBase = am.days > 0 ? am : { rev: _taxPL ? _taxPL.revC / 100 : 0, food: _taxRow('food'), rent: _taxRow('rent'), labor: _taxRow('labor'), util: _taxRow('util'), other: _taxRow('other') };
+    const qBase = aq.days > 0 ? aq : { rev: mBase.rev * 3, food: mBase.food * 3, rent: mBase.rent * 3, labor: mBase.labor * 3, util: mBase.util * 3, other: mBase.other * 3 };
     const mRes = SIM.calcTax({ ...mBase, periodType: tx.taxpayerType === 'small' ? 'quarter' : 'month', carryoverCredit: tx.carryoverCredit });
     const qRes = SIM.calcTax({ ...qBase, periodType: 'quarter', carryoverCredit: 0 });
     const curYm = SIM._taxYm(SIM.day);
@@ -3235,7 +3337,7 @@ function renderMod(el, d, mod) {
     const histHtml = tx.history.length
       ? '<div style="margin-top:8px;font-size:11.5px;color:var(--mut)"><b>最近申报：</b>' + tx.history.slice(0, 3).map(h => h.period + ' ' + h.title + '（' + fmt(h.totalPaid) + '）').join(' · ') + '</div>'
       : '';
-    el.innerHTML = '<h4>税务筹划与按期申报 · ' + curYm.y + '年' + curYm.m + '月（' + (tx.taxpayerType === 'general' ? '增值税月报 + 所得税季报' : '增值税季报 + 所得税季报') + '）</h4>' +
+    el.innerHTML = '<h4>税务筹划与按期申报 · ' + curYm.y + '年' + curYm.m + '月（' + (tx.taxpayerType === 'general' ? '增值税月报 + 所得税季报' : '增值税季报 + 所得税季报') + '）' + (am.days > 0 || _taxPL ? '' : ' · 本月账目未产生，测算为 0') + '</h4>' +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0">' +
       '<select id="finTxType" style="background:rgba(18,40,68,.85);border:1px solid var(--line);border-radius:6px;color:#FFF3D6;padding:4px 8px;font:inherit;font-size:12px"><option value="general"' + (tx.taxpayerType === 'general' ? ' selected' : '') + '>一般纳税人（月报 6%）</option><option value="small"' + (tx.taxpayerType === 'small' ? ' selected' : '') + '>小规模纳税人（季报 1%）</option></select>' +
       '<select id="finTxInv" style="background:rgba(18,40,68,.85);border:1px solid var(--line);border-radius:6px;color:#FFF3D6;padding:4px 8px;font:inherit;font-size:12px"><option value="0.6"' + (tx.invoiceRatio === 0.6 ? ' selected' : '') + '>专票 60%</option><option value="0.8"' + (tx.invoiceRatio === 0.8 ? ' selected' : '') + '>专票 80%</option><option value="1"' + (tx.invoiceRatio === 1 ? ' selected' : '') + '>专票 100%</option></select>' +
@@ -3371,7 +3473,7 @@ function renderMod(el, d, mod) {
     const calc = () => {
       const o = +$('#simOpen').value, rent = +$('#simRent').value / 100, lab = +$('#simLabor').value / 100, mat = +$('#simMat').value / 100;
       ['simOpen', 'simRent', 'simLabor', 'simMat'].forEach((id, i) => { $('#' + id + 'V').textContent = $('#' + id).value + [' 家', '%', '%', '%'][i]; });
-      const yrs = [1, 3, 5].map(y => { const stores = 68 + o * y; const revPer = 286.4 * 12 / 68 * Math.pow(1 - rent * .35 - lab * .3 - mat * .3, y); const profit = stores * revPer * .098 * Math.pow(1 - (rent + lab + mat) * .12, y); return [y, stores, Math.round(profit)]; });
+      const yrs = [1, 3, 5].map(y => { const stores = 68 + o * y; const revPer = 286.4 * 12 / 68 * Math.pow(1 - rent * .35 - lab * .3 - mat * .3, y); const profit = stores * revPer * (13.2 / 286.4) * Math.pow(1 - (rent + lab + mat) * .12, y); /* 新利润率（RUN-5 定案）：净利润 13.2 / 营收 286.4（万元），约 4.6%，不再用旧 9.8% */ return [y, stores, Math.round(profit)]; });
       $('#simOut').innerHTML = yrs.map(r => '<div class="kvR"><span>' + r[0] + ' 年后 · 门店 ' + r[1] + ' 家</span><span style="flex:1;margin:0 14px"><span class="bar2" style="display:block"><i style="width:' + Math.min(100, r[2] / 30) + '%"></i></span></span><b>年利润 ¥' + r[2].toLocaleString() + ' 万</b></div>').join('') + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按当前趋势推算的结果，仅供参考。</div>';
     };
     ['simOpen', 'simRent', 'simLabor', 'simMat'].forEach(id => $('#' + id).addEventListener('input', calc)); calc();
@@ -3494,6 +3596,12 @@ function seedTalent() {
       }
     });
   });
+  // RUN-8 种子校准：提名门槛已降到绩效 ≥85，但真实花名册上潜力“高”的唯一一人是总监林静姝（总监不提名），
+  // 非总监最高分只有 84，提名一次都跑不起来。把离门槛最近的张慧（人力资源中心副总监，能力 80、绩效 84）
+  // 校准为 85，使提名在真实花名册上大约每月触发一次；其余 202 人不动。
+  // （能力 80 ∧ 绩效 85 正好满足 talent.js:48 的潜力“高”口径，故同步改 potential；薪资/技能/风险只与能力/负荷有关，不受影响。）
+  const _cal = EMP.find(e => e.name === '张慧' && e.dept === 'hr');
+  if (_cal) { _cal.perf = 85; _cal.potential = '高'; }
   DEPTS.forEach(d => d._x = null);
 }
 function deptEmps(id) { seedTalent(); return EMP.filter(e => e.dept === id); }
@@ -4499,11 +4607,66 @@ function immStoreVisit(storeId) {
   var cookLabel = cookAvg == null ? '暂无数据' : cookAvg < 16 ? '顺畅' : cookAvg <= 25 ? '偏慢' : '告急';
   var praise = st.praiseLog[storeId];
   var canPraise = !(praise && day - praise.day < 7);
+  /* v1.8 重版：今日客流按店拆分读 SIM.flowState（todayPaid/todayRev/todayArrived），
+   * 无 flowState 时为 null，界面显示「—」，不编数。 */
+  var flow = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
   return {
     storeId: storeId, storeName: s.name, health: health, mgrName: mgrName, mgrPid: mgrPid,
     mgrSatisfaction: mgrRec ? mgrRec.satisfaction : null, mgrMood: mgrRec ? mgrRec.mood : null, mgrStress: mgrRec ? mgrRec.stress : null,
     line: line, cookAvg: cookAvg, cookLabel: cookLabel, badToday: badToday,
+    todayOrders: flow ? (flow.todayPaid || 0) : null, todayRev: flow ? (flow.todayRev || 0) : null,
+    todayArrived: flow ? (flow.todayArrived || 0) : null,
     canPraise: canPraise, praiseCooldownDays: canPraise ? 0 : 7 - (day - praise.day),
+  };
+}
+
+/* ---------- #4 进店视察 · 重版（v1.8）：推门进店全景 + 后厨状态模拟 ---------- *
+ * 在轻版之上补，不拆轻版：汇报句、三按钮后果、7 天表扬冷却、整改结算全部复用
+ * 轻版函数。场景里所有数字都读真实数（flowState / _custCookAvgMin / 门店字段），
+ * 没有对应真实数的项不显示、不编数。 */
+function immStoreScene(storeId) {
+  var base = immStoreVisit(storeId);
+  if (!base) return null;
+  var s = _immStoreById(storeId);
+  var flow = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
+  var f = flow || {};
+  var toCook = f.toCook || 0, cooking = f.cooking || 0, ready = f.ready || 0;
+  var queue = f.queue || 0, seated = f.seated || 0, lost = f.lost || 0;
+  var kitchenNote, hallNote;
+  if (!flow) kitchenNote = '后厨这会儿看不到实时动静';
+  else if (toCook > cooking && toCook > 0) kitchenNote = '等着下锅的单比灶上做的还多，后厨正在赶';
+  else if (cooking > 0 && toCook === 0) kitchenNote = '灶上正做着，单子跟得上';
+  else if (cooking === 0 && toCook === 0 && (f.todayPaid || 0) > 0) kitchenNote = '这会儿后厨刚喘口气，单子都出了';
+  else kitchenNote = '后厨还没开火';
+  if (!flow) hallNote = '前厅这会儿看不到实时动静';
+  else if (queue >= 5) hallNote = '门口排起了队，得想办法翻台快一点';
+  else if (lost > 0) hallNote = '今天已经有 ' + lost + ' 位客人等不及先走了';
+  else if (seated > 0) hallNote = '前厅坐得满满当当，气氛不错';
+  else hallNote = '前厅这会儿没什么人';
+  var covName = null, covKm = null;
+  try {
+    if (typeof kitchenCoverage === 'function') {
+      var cov = kitchenCoverage(storeId);
+      if (cov && cov.kitchen) {
+        covName = cov.kitchen.name || null;
+        covKm = (typeof cov.distKm === 'number') ? Math.round(cov.distKm * 10) / 10 : null;
+      }
+    }
+  } catch (e) {}
+  return {
+    storeId: storeId, storeName: s.name, city: s.city || '', zone: s.zone || '',
+    status: s.status || '营业中', cert: s.cert || '', seats: s.seats || 40, staff: s.staff || 12,
+    rating: (typeof s.rating === 'number') ? s.rating : null,
+    health: base.health, mgrName: base.mgrName, mgrPid: base.mgrPid,
+    mgrSatisfaction: base.mgrSatisfaction, mgrMood: base.mgrMood, mgrStress: base.mgrStress,
+    line: base.line, cookAvg: base.cookAvg, cookLabel: base.cookLabel, badToday: base.badToday,
+    canPraise: base.canPraise, praiseCooldownDays: base.praiseCooldownDays,
+    todayOrders: base.todayOrders, todayRev: base.todayRev, todayArrived: base.todayArrived,
+    todayDeliv: f.todayDeliv || 0,
+    hall: { queue: queue, seated: seated, served: f.served || 0, paying: f.paying || 0, lost: lost, arrived: f.todayArrived || 0, note: hallNote },
+    kitchen: { toCook: toCook, cooking: cooking, ready: ready, note: kitchenNote, covName: covName, covKm: covKm },
   };
 }
 function immVisitPraise(storeId) {
@@ -5819,6 +5982,11 @@ IMMERSION_READY = true;
  *   无头像，用首字圆牌，绝不盗用员工头像冒充。
  * 文案红线：界面只写游戏世界里的事；架构术语与功能清单式副标题一律不进界面。
  *   交付前已按 game_ui_copy_audit 逐条自查（见回执）。
+ * v1.8 #4 重版（推门进店全景 + 后厨状态模拟）：场景数据 immStoreScene（immersion.js）、
+ *   场景界面 immStoreSceneUI / ImmUI.openStoreScene（本文件）、样式 .imm-scene-*（CSS）。
+ *   集成组注意：单店详情处给 immStoreVisitUI 的 store 补一个 id（`{ id: s.id, ... }`），
+ *   汇报区根节点即带 data-imm-store，点「推门进店」直接开场景，不用再改 twin.html 的
+ *   onAction；轻版三按钮的回调与重绘逻辑一字不动。
  */
 var IMMERSION_UI_READY = true;
 
@@ -5882,6 +6050,10 @@ var ImmUI = {
           if (action === 'praise' && typeof immVisitPraise === 'function') return immVisitPraise(storeId);
           if (action === 'scold' && typeof immVisitScold === 'function') return immVisitScold(storeId);
           if (action === 'rectify' && typeof immVisitRectify === 'function') return immVisitRectify(storeId);
+          return null;
+        },
+        sceneData: function (storeId) {
+          if (typeof immStoreScene === 'function') return immStoreScene(storeId);
           return null;
         },
         payOne: function (id) { if (typeof immPayOne === 'function') return immPayOne(id); return null; },
@@ -6213,7 +6385,8 @@ function immStoreVisitUI(store, report, cbs) {
   var r = report || {};
   var praiseDis = r.praiseCooldown ? ' disabled' : '';
   var praiseWhy = r.praiseCooldown ? '（这家店 7 天内已经表扬过一次了）' : '';
-  return '<div class="imm-visit glass">' +
+  var storeId = (store && (store.id != null ? store.id : store.storeId)) || r.storeId || '';
+  return '<div class="imm-visit glass"' + (storeId !== '' ? ' data-imm-store="' + storeId + '"' : '') + '>' +
     '<div class="imm-visit-head">' + immUIAvatar(store.mgr, 48) +
       '<div><div class="imm-visit-title">店长汇报 · ' + immUIEsc(store.name || '') + '</div>' +
       '<div class="imm-visit-line">「' + immUIEsc(r.line || '今天店里一切正常。') + '」</div></div></div>' +
@@ -6223,22 +6396,192 @@ function immStoreVisitUI(store, report, cbs) {
       '<span>健康分 <b>' + (store.health != null ? store.health : '—') + '</b></span>' +
       (r.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + r.mgrSatisfaction + ' · 心情 ' + (r.mgrMood != null ? r.mgrMood : '—') + ' · 压力 ' + (r.mgrStress != null ? r.mgrStress : '—') + '</b></span>' : '') + '</div>' +
     '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-visit="scene">🚪 推门进店</button>' +
       '<button class="actBtn" data-imm-visit="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
       '<button class="actBtn" data-imm-visit="scold">训话</button>' +
       '<button class="actBtn" data-imm-visit="rectify">下令整改</button></div>' +
-    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div></div>';
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。推门进店可以看看前厅、后厨和收银台的实时动静。</div></div>';
 }
 function immWireStoreVisit(container, cbs) {
   if (!container) return;
   container.querySelectorAll('[data-imm-visit]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (b.disabled) return;
-      var api = ImmUI.resolveApi();
-      if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit);
+      var act = b.dataset.immVisit;
+      if (act === 'scene') {
+        /* v1.8 重版：推门进店——店号从汇报区根节点 data-imm-store 取；取不到时走原回调
+         * （集成组在单店详情处给 immStoreVisitUI 的 store 补 id 即可，见文件头）。 */
+        var sid = null;
+        try {
+          if (container.dataset && container.dataset.immStore) sid = container.dataset.immStore;
+          else if (container.querySelector) { var r0 = container.querySelector('[data-imm-store]'); if (r0) sid = r0.dataset.immStore; }
+          if ((sid == null || sid === '') && b.closest) { var b2 = b.closest('[data-imm-store]'); if (b2) sid = b2.dataset.immStore; }
+        } catch (e) {}
+        if (sid != null && sid !== '' && typeof ImmUI.openStoreScene === 'function') {
+          ImmUI._sceneOnAction = (cbs && typeof cbs.onAction === 'function') ? cbs.onAction : null;
+          ImmUI.openStoreScene(sid);
+          return;
+        }
+      }
+      /* 单次分发（v1.8 修）：只走一路。详情页的 onAction 已执行一次并重绘详情页，
+       * 就只调它；没有 onAction 时才走 api.visitAction。两路都调会让训话/整改
+       * 各执行两次（满意度 -8、两个同名整改任务）。 */
       if (cbs && typeof cbs.onAction === 'function') cbs.onAction(b.dataset.immVisit);
+      else { var api = ImmUI.resolveApi(); if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit); }
     });
   });
 }
+
+/* ---------- #4 进店视察 · 重版（v1.8）：推门进店全景 + 后厨状态模拟 ---------- */
+/* 场景弹层挂在 #immSceneHost（与队列弹层 #immHost 分开，互不抢占）；关闭时只清
+ * 自己的 host，不触队列（不调 ImmUI.close / showNext）。场景里三个拍板按钮与
+ * 轻版同一批后果，但只走一路分发：单店详情的 onAction 执行一次并重绘背后详情页
+ * （无 onAction 时才走 api.visitAction），再用最新数重绘场景本身；成功后在场景
+ * 消息处留一句话，失败只在消息处留原因。两路都调会让训话/整改各执行两次。 */
+/* 场景内成功反馈：只写游戏世界里的事。 */
+var IMM_SCENE_OK_MSG = {
+  praise: '店长笑呵呵地应下了，说一定好好干。',
+  scold: '店长点头记下了，说这就去盯着改。',
+  rectify: '整改的话已经传下去了，三天后回来验收。',
+};
+var IMM_SCENE_ZONES = [
+  { id: 'hall', label: '前厅', hint: '排队、在座、上桌的客人' },
+  { id: 'kitchen', label: '后厨', hint: '灶上、等着做、做好等上的单' },
+  { id: 'till', label: '收银台', hint: '今天结了多少账' },
+];
+function immStoreSceneBodyHTML(scene, zone) {
+  var s = scene || {};
+  var z = zone || 'hall';
+  var tabs = '<div class="imm-scene-tabs">' + IMM_SCENE_ZONES.map(function (t) {
+    return '<button class="actBtn' + (t.id === z ? '' : ' blue') + '" data-imm-zone="' + t.id + '" title="' + immUIEsc(t.hint) + '">' + t.label + '</button>';
+  }).join('') + '</div>';
+  var num = function (v, unit) { return (v == null ? '—' : v + (unit || '')); };
+  var body = '';
+  if (z === 'hall') {
+    var h = s.hall || {};
+    body = '<div class="imm-scene-note">' + immUIEsc(h.note || '') + '</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(h.arrived, ' 位') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">门口排队</span><span class="imm-fv">' + num(h.queue, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">在座用餐</span><span class="imm-fv">' + num(h.seated, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">已上桌</span><span class="imm-fv">' + num(h.served, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">正在结账</span><span class="imm-fv">' + num(h.paying, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">等不及走了</span><span class="imm-fv">' + num(h.lost, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">座位占用</span><span class="imm-fv">' + num(h.seated) + ' / ' + num(s.seats, ' 位') + '</span></div>' +
+      '</div>';
+  } else if (z === 'kitchen') {
+    var k = s.kitchen || {};
+    body = '<div class="imm-scene-note">' + immUIEsc(k.note || '') + '</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">等着下锅</span><span class="imm-fv">' + num(k.toCook, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">灶上正做</span><span class="imm-fv">' + num(k.cooking, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">做好等上</span><span class="imm-fv">' + num(k.ready, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">出餐平均</span><span class="imm-fv">' + (s.cookAvg != null ? Math.round(s.cookAvg) + ' 分钟 · ' + immUIEsc(s.cookLabel || '') : '暂无数据') + '</span></div>' +
+      (k.covName ? '<div class="imm-fact"><span class="imm-fk">半成品供货</span><span class="imm-fv">' + immUIEsc(k.covName) + (k.covKm != null ? ' · ' + k.covKm + ' 公里' : '') + '</span></div>' : '') +
+      '<div class="imm-fact"><span class="imm-fk">在店员工</span><span class="imm-fv">' + num(s.staff, ' 人') + '</span></div>' +
+      '</div>';
+  } else {
+    body = '<div class="imm-scene-note">收银台这边账算得清清楚楚。</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">今日已结账</span><span class="imm-fv">' + num(s.todayOrders, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日营收</span><span class="imm-fv">' + immUIFmt(s.todayRev) + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日外卖</span><span class="imm-fv">' + num(s.todayDeliv, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(s.todayArrived, ' 位') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">本店评分</span><span class="imm-fv">' + (s.rating != null ? s.rating + ' 分' : '—') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">健康分</span><span class="imm-fv">' + num(s.health, ' 分') + '</span></div>' +
+      '</div>';
+  }
+  return tabs + body;
+}
+function immStoreSceneUI(scene, zone) {
+  var s = scene || {};
+  var z = zone || 'hall';
+  var praiseDis = s.canPraise ? '' : ' disabled';
+  var praiseWhy = s.canPraise ? '' : '（这家店 7 天内已经表扬过一次了）';
+  return '<div class="imm-scene">' +
+    '<div class="imm-scene-head">' + immUIAvatar(s.mgrName || (s.mgrPid ? s.mgrPid : '店长'), 48) +
+      '<div><div class="imm-visit-title">推门进店 · ' + immUIEsc(s.storeName || '') + '</div>' +
+      '<div class="imm-visit-line">「' + immUIEsc(s.line || '今天店里一切正常。') + '」</div>' +
+      '<div class="imm-scene-sub">' + immUIEsc([s.city, s.zone].filter(Boolean).join(' · ')) + (s.status ? ' · ' + immUIEsc(s.status) : '') + ' · 店长 ' + immUIEsc(s.mgrName || '') + '</div></div>' +
+      '<button class="imm-scene-x" data-imm-scene-close="1" aria-label="离开这家店">✕</button></div>' +
+    immStoreSceneBodyHTML(s, z) +
+    '<div class="imm-visit-facts"><span>健康分 <b>' + (s.health != null ? s.health : '—') + '</b></span>' +
+      (s.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + s.mgrSatisfaction + ' · 心情 ' + (s.mgrMood != null ? s.mgrMood : '—') + ' · 压力 ' + (s.mgrStress != null ? s.mgrStress : '—') + '</b></span>' : '') + '</div>' +
+    '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-scene-act="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
+      '<button class="actBtn" data-imm-scene-act="scold">训话</button>' +
+      '<button class="actBtn" data-imm-scene-act="rectify">下令整改</button></div>' +
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div>' +
+    '<div class="imm-scene-msg" data-imm-scene-msg></div></div>';
+}
+ImmUI.openStoreScene = function (storeId, zone) {
+  var api = ImmUI.resolveApi();
+  var scene = null;
+  try { scene = (api && typeof api.sceneData === 'function') ? api.sceneData(storeId) : (typeof immStoreScene === 'function' ? immStoreScene(storeId) : null); } catch (e) {}
+  if (!scene) { if (typeof toastMsg === 'function') toastMsg('这家店现在进不去'); return false; }
+  ImmUI._sceneStoreId = storeId;
+  ImmUI._sceneZone = zone || 'hall';
+  ImmUI._open = true; /* 弹层打开期间 toast 进缓冲 */
+  var host = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null;
+  if (!host && typeof document !== 'undefined' && document.createElement) {
+    host = document.createElement('div'); host.id = 'immSceneHost';
+    if (document.body && document.body.appendChild) document.body.appendChild(host);
+  }
+  if (!host) return false;
+  ImmUI._renderScene(host);
+  return true;
+};
+ImmUI._renderScene = function (host) {
+  host = host || ((typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null);
+  if (!host) return;
+  var api = ImmUI.resolveApi();
+  var scene = null;
+  try { scene = (api && typeof api.sceneData === 'function') ? api.sceneData(ImmUI._sceneStoreId) : (typeof immStoreScene === 'function' ? immStoreScene(ImmUI._sceneStoreId) : null); } catch (e) {}
+  if (!scene) { ImmUI.closeStoreScene(); return; }
+  host.innerHTML = '<div class="imm-overlay" id="immSceneOverlay"><div class="imm-dialog imm-wide" role="dialog" aria-label="进店视察">' + immStoreSceneUI(scene, ImmUI._sceneZone) + '</div></div>';
+  var ov = host.querySelector ? host.querySelector('#immSceneOverlay') : null;
+  if (ov && ov.addEventListener) ov.addEventListener('click', function (e) { if (e.target === ov) ImmUI.closeStoreScene(); });
+  if (host.querySelectorAll) {
+    host.querySelectorAll('[data-imm-zone]').forEach(function (b) {
+      b.addEventListener('click', function () { ImmUI._sceneZone = b.dataset.immZone; ImmUI._renderScene(host); });
+    });
+    host.querySelectorAll('[data-imm-scene-close]').forEach(function (b) {
+      b.addEventListener('click', function () { ImmUI.closeStoreScene(); });
+    });
+    host.querySelectorAll('[data-imm-scene-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.disabled) return;
+        var act = b.dataset.immSceneAct;
+        /* 单次分发（v1.8 修）：只走一路。存下的 _sceneOnAction 就是单店详情的
+         * onAction，它执行一次并重绘背后详情页；没有它时才走 api.visitAction。
+         * 两路都调会让训话/整改各执行两次（满意度 -8、两个同名整改任务）。 */
+        var r = null;
+        var ran = false;
+        if (ImmUI._sceneOnAction) {
+          try { ImmUI._sceneOnAction(act); ran = true; } catch (e) {}
+        } else {
+          try { var api2 = ImmUI.resolveApi(); if (api2 && typeof api2.visitAction === 'function') r = api2.visitAction(act, ImmUI._sceneStoreId); } catch (e) {}
+          if (r && r.ok === false) {
+            var msg0 = host.querySelector ? host.querySelector('[data-imm-scene-msg]') : null;
+            if (msg0) msg0.textContent = r.reason || '这次没办成';
+            if (typeof toastMsg === 'function') toastMsg(r.reason || '这次没办成');
+            return;
+          }
+          if (r) ran = true;
+        }
+        ImmUI._renderScene(host);
+        var msg = host.querySelector ? host.querySelector('[data-imm-scene-msg]') : null;
+        if (msg && ran) msg.textContent = IMM_SCENE_OK_MSG[act] || '';
+      });
+    });
+  }
+};
+ImmUI.closeStoreScene = function () {
+  var host = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null;
+  if (host) host.innerHTML = '';
+  ImmUI._open = false; ImmUI._sceneStoreId = null; ImmUI._sceneOnAction = null;
+  setTimeout(function () { ImmUI.flushToastBuffer(); }, 1000);
+};
 
 /* ---------- #5 对手出招新闻 ---------- */
 function immRivalFlashUI(item, cbs) {
@@ -6608,7 +6951,6 @@ function immOpenCurrent() {
  * 从不直接碰 DOM；本段把“取队首并弹出”“签字仪式入口”“行内跳转”“待办直达”
  * 四件事接起来。twin.html 与 mobile.html 都加载本文件，所以桥接只写一份。
  * 浏览器外（node:vm 单元测试）不启动轮询、不碰 window/document。 */
-var _immPumpMorningDay = -1;
 var _immPumpPrestigeDay = -1;
 function immSuppressPump(ms) {
   try { ImmUI._suppressUntil = Date.now() + (ms || 5000); } catch (e) {}
@@ -6681,8 +7023,10 @@ function immJumpTo(target) {
     return false;
   } catch (e) { return false; }
 }
-/* 轮询泵：没有弹层时取队首弹出；每天换天时补一次晨报、刷新一次声望顶栏。
- * 只在浏览器里启动；渲染抛错时把该事项结案，避免同一事项反复弹。 */
+/* 轮询泵：没有弹层时取队首弹出；每天换天时刷新一次声望顶栏。
+ * 晨报只由日界总入口 immDayBoundary 递一次（RUN-10：泵里重复的晨报触发已删，
+ * 免得同一天递两份、EVLOG 记两笔）。只在浏览器里启动；
+ * 渲染抛错时把该事项结案，避免同一事项反复弹。 */
 function immPump() {
   try {
     if (typeof IMMERSION_READY === 'undefined' || !IMMERSION_READY) return;
@@ -6692,10 +7036,6 @@ function immPump() {
     var day = null;
     try { day = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.day : null; } catch (e) {}
     if (day == null) return;
-    if (day !== _immPumpMorningDay) {
-      _immPumpMorningDay = day;
-      try { if (typeof immMorningBrief === 'function') immMorningBrief(day); } catch (e) {}
-    }
     if (day !== _immPumpPrestigeDay) {
       _immPumpPrestigeDay = day;
       try { if (typeof immPrestige === 'function') immRenderPrestige(immPrestige()); } catch (e) {}
@@ -6755,7 +7095,7 @@ function secDelivery(B, tab) {
   var d = null;
   try { d = (typeof delivState === 'function') ? delivState() : GAME.state.delivery; } catch (e) { d = GAME.state.delivery; }
   if (!d) { B.innerHTML = '<div class="miniCard glass"><h4>今天还没有配送单</h4><div class="cpNote">外卖单会在门店出餐后自动进来，也可以在下面下一单试试。</div></div>'; return; }
-  var st = d.stats || { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
+  var st = d.stats || { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41) };
   var rate = st.todayDeliv ? Math.round(st.todayOnTime / st.todayDeliv * 100) : 100;
   if (tab === '骑手') {
     var rows = (d.riders || []).map(function (r) {
@@ -6766,12 +7106,11 @@ function secDelivery(B, tab) {
   }
   if (tab === '费用结算') {
     var led = (d.ledger || []).slice(-30).reverse();
-    var tot = { amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, profit: 0 };
-    (d.ledger || []).forEach(function (l) { tot.amount += l.amount || 0; tot.fee += l.fee || 0; tot.providerFee += l.providerFee || 0; tot.subsidy += l.subsidy || 0; tot.compensation += l.compensation || 0; tot.profit += l.profit || 0; });
+    var tot = (typeof delivLedgerSum === 'function') ? delivLedgerSum(d.ledger || []) : { amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, profit: 0, income: 0, costs: 0 };
     var lrows = led.map(function (l) {
       return '<tr><td>' + l.id + '</td><td>' + delivStoreName(l.storeId) + '</td><td class="r">¥' + (l.amount || 0) + '</td><td class="r">¥' + (l.fee || 0) + '</td><td class="r">¥' + (l.providerFee || 0) + '</td><td class="r">¥' + (l.subsidy || 0) + '</td><td class="r">¥' + (l.compensation || 0) + '</td><td class="r">' + (l.profit >= 0 ? '+' : '') + '¥' + (l.profit || 0) + '</td><td>' + (l.rating ? l.rating + ' 分' : '—') + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && l.anomaly && DELIV_ANOMALY_LABEL[l.anomaly]) ? DELIV_ANOMALY_LABEL[l.anomaly] : (l.anomaly || '—')) + '</td></tr>';
     }).join('');
-    B.innerHTML = '<div class="kpiRow">' + [['菜品收入', '¥' + tot.amount.toLocaleString(), '已签收与已退款的单合计'], ['顾客配送费', '¥' + tot.fee.toLocaleString(), '先扣第三方费用与补贴'], ['第三方费用', '¥' + tot.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + tot.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + tot.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (tot.profit >= 0 ? '+' : '') + '¥' + tot.profit.toLocaleString(), '扣完费用与赔偿后剩下']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+    B.innerHTML = '<div class="kpiRow">' + [['菜品收入', '¥' + tot.amount.toLocaleString(), '只计已签收的单；取消的单没收到钱'], ['顾客配送费', '¥' + tot.fee.toLocaleString(), '先扣第三方费用与补贴'], ['第三方费用', '¥' + tot.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + tot.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + tot.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (tot.profit >= 0 ? '+' : '') + '¥' + tot.profit.toLocaleString(), '扣完费用与赔偿后剩下']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
       '<div class="miniCard glass"><h4>每单一笔账 · 最近 30 单</h4><div class="cpNote">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div><table class="pl"><tr><th>单号</th><th>门店</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th><th>评分</th><th>异常</th></tr>' + (lrows || '<tr><td colspan="10">今天还没有结清的配送单</td></tr>') + '</table></div>';
     return;
   }
@@ -6784,7 +7123,7 @@ function secDelivery(B, tab) {
   var drows = done.map(function (o) {
     return '<tr><td>' + o.id + '</td><td>' + delivStoreName(o.storeId) + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td class="r">¥' + o.fee + '</td><td>' + delivStateCn(o.state) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td class="r">' + (o.cost.profit >= 0 ? '+' : '') + '¥' + o.cost.profit + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && o.anomaly && DELIV_ANOMALY_LABEL[o.anomaly.type]) ? DELIV_ANOMALY_LABEL[o.anomaly.type] : '—') + '</td></tr>';
   }).join('');
-  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || 41) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
     '<div class="toolRow"><button class="actBtn" id="dvNew">来一单外卖</button><button class="actBtn" id="dvNewPick">来一单自提</button><span class="cnt" id="dvMsg"></span></div>' +
     '<div class="miniCard glass"><h4>在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="9">现在没有在途的单</td></tr>') + '</table></div>' +
     '<div class="miniCard glass"><h4>最近完结 · ' + done.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>评分</th><th class="r">毛利</th><th>异常</th></tr>' + (drows || '<tr><td colspan="9">今天还没有完结的单</td></tr>') + '</table></div>';
@@ -6803,7 +7142,6 @@ function secDelivery(B, tab) {
   var b1 = $('#dvNew'); if (b1) b1.addEventListener('click', mk('delivery'));
   var b2 = $('#dvNewPick'); if (b2) b2.addEventListener('click', mk('pickup'));
 }
-
 /* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入，务必与源文件同步改） ================= */
 /* ================= 总部配送管理中心 · 第 ④ 步（sandbox/delivery-center.js） =================
  * 只读 GAME.state.delivery（sandbox/delivery.js 的契约字段，不改名、不自己存副本）；
@@ -6845,23 +7183,9 @@ function dlvStoreName(id) {
   } catch (e) {}
   return '门店';
 }
-/* 台账求和（分列）：收入 = 已签收单的菜品 + 顾客配送费（取消 / 丢失的单
- * 没收到钱，收入为 0，只剩已发生的成本）；成本 = 第三方费 + 补贴 + 赔偿；
- * 恒等式：收入 − 成本 = 毛利（每条台账都满足，求和后也满足；见属性测试）。 */
-function delivLedgerSum(list) {
-  var t = { count: 0, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 };
-  (list || []).forEach(function (l) {
-    t.count++;
-    var received = (l.state !== 'cancelled' && l.state !== 'lost');
-    if (received) { t.amount += l.amount || 0; t.fee += l.fee || 0; }
-    t.providerFee += l.providerFee || 0; t.subsidy += l.subsidy || 0; t.compensation += l.compensation || 0;
-    t.total += l.total || 0; t.profit += l.profit || 0;
-  });
-  t.income = t.amount + t.fee;
-  t.costs = t.providerFee + t.subsidy + t.compensation;
-  t.balanced = (t.income - t.costs === t.profit);
-  return t;
-}
+/* 台账求和 delivLedgerSum 已收归 delivery.js（核心模块唯一来源）：
+ * 收入只计已签收单、取消/丢失单收入为 0、收入 − 成本 = 毛利；
+ * 本文件与 delivery-ui.js 的费用结算均直接调它，不许各算一套。 */
 /* 准时判定与结算口径一致：签收耗时（签收 − 下单）≤ 预计送达即准时。 */
 function delivOrderElapsed(o) {
   if (!o || !o.timeline || o.timeline.placed == null) return null;
@@ -6897,7 +7221,7 @@ function delivCenterAgg() {
     todayTimeout: stats.todayTimeout || 0,
     todayAnomaly: stats.todayAnomaly || 0,
     todayProfit: stats.todayProfit || 0,
-    repurchase: (typeof stats.repurchase === 'number') ? stats.repurchase : 41,
+    repurchase: (typeof stats.repurchase === 'number') ? stats.repurchase : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41),
     onTimeRate: (stats.todayDeliv || 0) ? Math.round((stats.todayOnTime || 0) / stats.todayDeliv * 100) : 100,
     active: active.length,
     orders: orders.length,
@@ -7333,7 +7657,7 @@ function dlvModFees(body, el, B, d) {
     return '<tr><td>' + dlvStoreName(+p[0]) + '</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + (s.providerFee + s.subsidy + s.compensation) + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>配送费用</h4>' +
-    dlvKpiRow([['菜品收入', '¥' + led.amount.toLocaleString(), '已结清的单合计'], ['顾客配送费', '¥' + led.fee.toLocaleString(), '先扣费用与补贴，不直接算利润'], ['第三方费用', '¥' + led.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + led.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + led.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '收入 ¥' + led.income.toLocaleString() + ' − 成本 ¥' + led.costs.toLocaleString()]]) +
+    dlvKpiRow([['菜品收入', '¥' + led.amount.toLocaleString(), '只计已签收的单；取消的单没收到钱'], ['顾客配送费', '¥' + led.fee.toLocaleString(), '先扣费用与补贴，不直接算利润'], ['第三方费用', '¥' + led.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + led.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + led.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '收入 ¥' + led.income.toLocaleString() + ' − 成本 ¥' + led.costs.toLocaleString()]]) +
     '<div class="cpNote" style="margin:8px 0">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div>' +
     '<div class="toolRow"><button class="actBtn blue" id="dlvGoFee">去费用结算看每单一笔账</button></div>' +
     '<h4 style="margin-top:12px">按日汇总 · 最近 ' + days.length + ' 天</h4><table class="pl"><tr><th>日期</th><th class="r">单数</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th></tr>' + (drows || '<tr><td colspan="8">还没有结清的配送单</td></tr>') + '</table>' +
@@ -7352,7 +7676,7 @@ function dlvModQuality(body, el, B, d) {
     return '<tr><td>' + s.name + '</td><td class="r">' + sa.signed + ' 单</td><td class="r">' + sa.onTimeRate + '%</td><td class="r">' + (sa.avgRating == null ? '—' : sa.avgRating + ' 分') + '</td><td class="r">' + sa.ledger.count + ' 单入账</td></tr>';
   }).join('');
   body.innerHTML = '<h4>配送质量</h4>' +
-    dlvKpiRow([['准时率（今日）', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比'], ['投诉率', (a ? a.badRate : 0) + '%', (a ? a.badCount : 0) + ' 单评了 2 分及以下'], ['取消率', (a ? a.cancelRate : 0) + '%', (a ? a.cancelCount : 0) + ' 单取消或丢失（按台账）'], ['损坏率', (a ? a.damageRate : 0) + '%', (a ? a.damageCount : 0) + ' 单商品损坏（按台账）'], ['平均评分', (a && a.avgRating != null) ? a.avgRating + ' 分' : '—', '已签收的单'], ['复购率', (a ? a.repurchase : 41) + '%', '差评多了会往下掉，单量跟着降']]) +
+    dlvKpiRow([['准时率（今日）', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比'], ['投诉率', (a ? a.badRate : 0) + '%', (a ? a.badCount : 0) + ' 单评了 2 分及以下'], ['取消率', (a ? a.cancelRate : 0) + '%', (a ? a.cancelCount : 0) + ' 单取消或丢失（按台账）'], ['损坏率', (a ? a.damageRate : 0) + '%', (a ? a.damageCount : 0) + ' 单商品损坏（按台账）'], ['平均评分', (a && a.avgRating != null) ? a.avgRating + ' 分' : '—', '已签收的单'], ['复购率', (a ? a.repurchase : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉，单量跟着降']]) +
     '<div class="cpNote" style="margin:8px 0">超时与差评会扣门店口碑与复购率，复购率降了以后外卖单量跟着降；出餐慢、骑手迟到、商品损坏都会反映在这里。</div>' +
     '<h4 style="margin-top:12px">各店配送质量</h4><table class="pl"><tr><th>门店</th><th class="r">已签收</th><th class="r">准时率</th><th class="r">平均评分</th><th class="r">入账单数</th></tr>' + (rows || '<tr><td colspan="5">暂无门店</td></tr>') + '</table>';
 }
@@ -7482,7 +7806,6 @@ function delivStoreBench(host, s) {
     msg(a ? '✔ 范围调整申请 ' + a.no + ' 已交总部审批，批准并执行后才生效。' : '提交不了：半径要在 1–8 公里之间，且范围要有变化。');
   });
 }
-
 function secHR(B, tab) {
   seedTalent();
   setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
@@ -7610,7 +7933,6 @@ function secHR(B, tab) {
     return;
   }
   if (tab === '薪酬与协作') {
-    const totRev = 2864000;
     B.innerHTML = plCard('薪酬与人力成本（月）', [{ t: '部门' }, { t: '人数', r: 1 }, { t: '月人力成本', r: 1 }, { t: '人均月薪', r: 1 }, { t: '占人力成本', r: 1 }, { t: '薪资带宽' }], DEPTS.map(d => { const es = deptEmps(d.id), cost = deptLaborCost(d); return [d.name, es.length + ' 人', fmt(cost), fmt(Math.round(cost / Math.max(1, es.length))), (cost / totCost * 100).toFixed(1) + '%', ((DEPT_POS[d.id] || [])[0] || [0, 0, 0, '—'])[3]]; }).concat([['<b>合计</b>', '<b>' + totStaff + ' 人</b>', '<b>' + fmt(totCost) + '</b>', '<b>' + fmt(Math.round(totCost / totStaff)) + '</b>', '<b>100%</b>', '']])) +
       '<div class="miniCard glass"><h4>部门协作效率矩阵 · 共享项目越多协作越顺畅</h4><div style="overflow-x:auto"><div class="heatGrid">' + [''].concat(DEPTS.map(d => d.name.slice(0, 2))).map(h => '<div class="heatH">' + h + '</div>').join('') + DEPTS.map(d => '<div class="heatH">' + d.name.slice(0, 2) + '</div>' + DEPTS.map(o => { const s = collabScore(d.id, o.id); return '<div class="heatC" data-a="' + d.id + '" data-b="' + o.id + '" style="background:rgba(232,137,12,' + (d.id === o.id ? .06 : (.08 + (s - 70) / 30 * .8)).toFixed(2) + ');color:' + (s >= 88 ? '#FFD98A' : '#EAF2FB') + '">' + (d.id === o.id ? '—' : s) + '</div>'; }).join('')).join('') + '</div></div><div id="heatMsg" style="font-size:12.5px;color:var(--mut);font-weight:800;margin-top:8px">点击任意格子查看两部门协作详情。</div>' +
       plCard('协作指数排名', [{ t: '排名' }, { t: '部门' }, { t: '协作指数', r: 1 }, { t: '主要协作方' }], DEPTS.map(d => [d.name, deptCollabIdx(d)]).sort((a, b) => b[1] - a[1]).slice(0, 6).map((r, i) => { const d = deptById(DEPTS.find(x => x.name === r[0]).id); const top = DEPTS.filter(x => x.id !== d.id).map(x => [x.name, collabScore(d.id, x.id)]).sort((a, b) => b[1] - a[1])[0]; return [i + 1, r[0], '<b>' + r[1] + ' 分</b>', top[0] + '（' + top[1] + ' 分）']; })) + '</div>';
@@ -10000,7 +10322,7 @@ SIM._hrRule = function () {
   let picked = 0;
   for (let i = 0; i < emps.length && picked < 2; i++) {
     const e = emps[i];
-    if (e.potential !== '高' || e.perf < 88 || e.level === '总监') continue;
+    if (e.potential !== '高' || e.perf < 85 || e.level === '总监') continue; /* RUN-8：提名门槛 88→85（花名册最高分 87，88 从不触发） */
     picked++;
     if (!SIM._dirty('hr:' + e.id, e.perf, 30)) continue;
     if (SIM._seenFeed(e.name + ' 的晋升考察', 5)) continue;
@@ -10136,6 +10458,11 @@ var DELIV_RIDER_NAMES = ['陈志强', '李小龙', '王建军', '张伟杰', '�
 var DELIV_BASE_SPEED_KMH = 25;   // 市区骑手基准速度 25 公里/小时
 var DELIV_PEAK_HOURS = [11, 12, 17, 18, 19]; // 与 SIM 小时客流曲线的午市 / 晚市高峰一致
 var DELIV_FOOD_RATE = 0.38;      // 菜品食材成本率，与 SIM.FOOD_COST_RATE 同数
+/* 复购率锚点（RUN-7 定案，v1.8）：41%。
+ * 起点 = 需求因子基准（41% 时因子恰为 1）= 各处展示初值，三者同一值，
+ * 全表只认这一个锚点。顺畅经营时复购率会缓慢上行、忙乱时差评把它拉下来，
+ * 41% 是起点与基准，不是吸收集点——不加人为回归，免得掩盖经营好坏的信号。 */
+var DELIV_REPURCHASE_BASE = 41;
 var DELIV_STATE_LABEL = { placed: '已下单', accepted: '已接单', cooking: '制作中', ready: '待取餐', dispatched: '已派单', picked: '已取餐', delivering: '配送中', signed: '已签收', cancelled: '已取消', lost: '已丢失' };
 var DELIV_ANOMALY_LABEL = {
   rider_cancel: '骑手接单后取消', rider_late: '骑手迟到', cook_delay: '门店出餐延迟',
@@ -10163,13 +10490,13 @@ function delivState() {
     st = {
       orders: [], riders: [], providers: JSON.parse(JSON.stringify(DELIV_PROVIDERS)),
       zones: [], ledger: [],
-      stats: { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 },
+      stats: { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: DELIV_REPURCHASE_BASE },
       seq: 0, _day: delivNow().day, _foodByStore: {},
     };
     try { GAME.state.delivery = st; } catch (e) {}
   }
-  if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
-  if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = 41;
+  if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: DELIV_REPURCHASE_BASE };
+  if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = DELIV_REPURCHASE_BASE;
   if (!st._foodByStore) st._foodByStore = {};
   var storeCount = 0;
   try { storeCount = (GAME.state.stores && GAME.state.stores.list) ? GAME.state.stores.list.length : 0; } catch (e) {}
@@ -10336,12 +10663,12 @@ function delivSpeedKmh(day, min) {
 function delivTravelMin(distKm, day, min) {
   return Math.max(3, Math.round((distKm || 0) / delivSpeedKmh(day, min) * 60));
 }
-/* 复购因子：复购率 41% 为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
+/* 复购因子：复购率 DELIV_REPURCHASE_BASE（41%）为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
 var DELIV_FACTOR_PARTS = { repurchase: 1, platExposure: 1, rivalPlatPromo: 1 };
 function delivDemandFactor() {
   var st = delivState();
-  var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : 41;
-  var base = _delivClamp(rep / 41, 0.5, 1.2);
+  var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : DELIV_REPURCHASE_BASE;
+  var base = _delivClamp(rep / DELIV_REPURCHASE_BASE, 0.5, 1.2);
   var plat = 1, rival = 1;
   try {
     if (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof GAME !== 'undefined' && GAME.sel) {
@@ -10352,7 +10679,26 @@ function delivDemandFactor() {
   DELIV_FACTOR_PARTS = { repurchase: base, platExposure: plat, rivalPlatPromo: rival };
   return base * plat * rival;
 }
-
+ 
+/* 台账求和（分列，RUN-7 定案口径）：收入 = 已签收单的菜品 + 顾客配送费
+ * （取消 / 丢失的单没收到钱，收入为 0，只剩已发生的成本）；成本 = 第三方
+ * 费 + 补贴 + 赔偿；恒等式：收入 − 成本 = 毛利（每条台账都满足，求和后
+ * 也满足；见属性测试）。三处求和（本文件、delivery-ui 费用结算、
+ * delivery-center 费用结算 / 按日 / 按店汇总）共用本函数，不许各算一套。 */
+function delivLedgerSum(list) {
+  var t = { count: 0, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 };
+  (list || []).forEach(function (l) {
+    t.count++;
+    var received = (l.state !== 'cancelled' && l.state !== 'lost');
+    if (received) { t.amount += l.amount || 0; t.fee += l.fee || 0; }
+    t.providerFee += l.providerFee || 0; t.subsidy += l.subsidy || 0; t.compensation += l.compensation || 0;
+    t.total += l.total || 0; t.profit += l.profit || 0;
+  });
+  t.income = t.amount + t.fee;
+  t.costs = t.providerFee + t.subsidy + t.compensation;
+  t.balanced = (t.income - t.costs === t.profit);
+  return t;
+}
 /* ---- 下单 ---- */
 function delivPlaceOrder(opts) {
   opts = opts || {};
@@ -10948,7 +11294,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.7</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.8</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -11752,8 +12098,12 @@ function execAppr(id) {
   if (a.zoneChange && typeof delivApplyZoneChange === 'function') delivApplyZoneChange(a); // 配送区域调整：批准并执行后才改范围
   if (a.orgChange && typeof deptById === 'function') { const d = deptById(a.orgChange.deptId); if (a.orgChange.kind === 'shrink') { const oc = d.cap || d.hc; d.hc = Math.max((typeof deptStaffed === 'function' ? deptStaffed(d.id) : d.hc - 1), d.hc - a.orgChange.n); d.cap = Math.max(d.hc, oc - a.orgChange.n); d._x = null; if (typeof logFlow === 'function') logFlow('缩编', d.name + '缩编 ' + a.orgChange.n + ' 人，编制 → ' + d.hc); } }
   if (a.empId && a.raiseAmt && typeof EMP !== 'undefined' && EMP) { const em = EMP.find(x => x.id === a.empId); if (em) { em.salary += a.raiseAmt; em.risk = '低'; } }
-  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.amount) : '执行业务', opinion: a.execLabel + '已完成' });
-  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.amount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
+  /* 实付金额落单（RUN-5/任务 3）：沉浸式调价后实付 _immAmt 与审批金额
+   * a.amount 可能不同；把实付额记在单上，卡片头与历史记录都读它，
+   * 读档/重绘后仍与实际扣款一致。未调价时实付额等于审批金额。 */
+  a.execAmount = _immAmt;
+  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.execAmount) : '执行业务', opinion: a.execLabel + '已完成' });
+  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.execAmount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();
   if (a.capitalChannelId && typeof capState === 'function' && typeof capTransfer === 'function') {
     var cst = capState(); var crec = null;
@@ -11813,7 +12163,7 @@ function renderAppr(B) {
     '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option><option value="待办"' + (apprFilter.status === '待办' ? ' selected' : '') + '>待办事项</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
     '<div id="apprList">' + list.map(a => {
       const cur = curLevel(a);
-      return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.amount) : '无金额') + '</div></div>' +
+      return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.execDone && typeof a.execAmount === 'number' ? a.execAmount : a.amount) : '无金额') + (a.execDone && typeof a.execAmount === 'number' && a.execAmount !== a.amount ? ' <span style="font-size:11px;color:var(--mut)">（审批 ' + fmt(a.amount) + '）</span>' : '') + '</div></div>' +
         '<div style="font-size:13.5px;font-weight:800;color:#EAF2FB;margin-top:6px">' + a.title + '</div>' +
         '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:3px">申请人 ' + portraitImg(a.applicant, 24) + ' ' + a.applicant + ' · ' + a.dept + ' · ' + a.detail + '</div>' +
         '<div class="apprChain">' + a.levels.map(l => '<div class="apprLv ' + l.status + '"><div style="font-weight:800;color:#EAF2FB">' + (l.status === 'done' ? '✓ ' : l.status === 'current' ? '▶ ' : '○ ') + l.role + '</div><div>' + (l.name === '创始人' ? '' : portraitImg(l.name, 28) + ' ') + l.name + ' · 权限 ' + l.limit + '</div>' + (l.opinion ? '<div style="color:#7BC98F">「' + l.opinion + '」</div>' : '') + (l.time ? '<div style="color:var(--mut)">' + l.time + '</div>' : '') + '</div>').join('') + '</div>' +
@@ -12907,7 +13257,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.7；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.8；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -12923,7 +13273,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v1.7',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v1.8',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -12995,7 +13345,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.7';
+var TWIN_GAME_VERSION = 'v1.8';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
@@ -13661,7 +14011,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.7');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.8');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -25044,6 +25394,16 @@ function valRunValuation(opts) {
     }
   }
   var negEbitda = ebitdaAnnC <= 0;
+  /* 资产基础法补充提示（稿 §13 负净资产场景）：按备考净资产给一个账面
+   * 口径的股权价值提示——净资产为负时提示不高于零。它只是补充提示，
+   * 不是合成中枢、不进三法加权；收益法不出值时报告仍有这一行数可看。 */
+  var assetBase = {
+    netAssetsC: bs.netAssetsC,
+    valueC: bs.netAssetsC,
+    note: bs.netAssetsC < 0
+      ? '账面净资产为负，负债已超过资产：按账面算，公司的股权价值不高于零'
+      : '按账面净资产算的股权价值提示，仅作补充参考',
+  };
   var report = {
     id: 'VAL-' + (++st._repSeq),
     day: dayNow, dateLabel: (function () { try { return typeof fmtDate === 'function' ? fmtDate(dayNow) : String(dayNow); } catch (e) { return String(dayNow); } })(),
@@ -25055,7 +25415,7 @@ function valRunValuation(opts) {
     bs: bs, openingNote: opening ? opening.splitNote : '', rollCheck: roll,
     wacc: wacc, scenarios: scenResults, dcfBase: baseDcf,
     comps: comps, compTx: compTx, bridge: bridge, synth: synth, sens: sens,
-    ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda,
+    ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda, assetBase: assetBase,
     adjustments: norm.adjustments, adjNetC: norm.adjNetC, bookEbitdaC: norm.bookC,
     negativeNetAssets: bs.netAssetsC < 0,
     assumptions: [
@@ -25124,7 +25484,7 @@ function valLimitations(bs, base, histStats, comps, compTx) {
   if (_valStoreCounts().total > _valStoreCounts().detailed) out.push('没有逐店账目的那些门店，其营收与利润按详细门店的平均水平估算，是本报告最大的估计来源');
   if (!comps.ok) out.push('市场法本期不出值：' + (comps.note || comps.reason || '可比样本不足'));
   if (!compTx.ok) out.push('交易法本期不出值：' + (compTx.note || '暂无可比交易'));
-  if (bs.netAssetsC <= 0) out.push('备考净资产为零或为负，资本结构权重不成立，本期收益法（折现现金流）不出值；请结合现金流情况审慎看待，本期未做资产基础法补充测算');
+  if (bs.netAssetsC <= 0) out.push('备考净资产为零或为负（' + _valMoneyC(bs.netAssetsC) + '），负债已超过资产，资本结构权重不成立，本期收益法（折现现金流）不出值；本期以资产基础法作补充提示：按账面净资产算，股权价值不高于零，请结合现金流与后续经营改善审慎看待');
   out.push('估值是基准日的时点结论，经营、利率与市场变化都会使结论变化，不构成对未来交易价格的保证');
   return out;
 }
@@ -25214,7 +25574,7 @@ function valReportHTML(rep) {
   h += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:10px">估值基准日 ' + _valEsc(rep.dateLabel) + ' · ' + _valEsc(rep.periodLabel) + '</div>';
   h += valKpiRow([
     ['企业价值（中枢）', s.midC != null ? _valMoneyC(s.midC) : '—', s.lowC != null ? ('区间 ' + _valMoneyC(s.lowC) + ' – ' + _valMoneyC(s.highC)) : '本期不出值'],
-    ['股权价值', br ? _valMoneyC(br.equityC) : '—', br && br.splitNote ? br.splitNote : '按股权结构拆分见报告正文'],
+    ['股权价值', br ? _valMoneyC(br.equityC) : '—', br ? (br.splitNote || '按股权结构拆分见报告正文') : (rep.negativeNetAssets ? '账面净资产为负，见下方资产基础法补充提示' : '按股权结构拆分见报告正文')],
     ['净债务', br ? _valMoneyC(br.netDebtC) : '—', '有息债务减现金'],
     ['加权平均资本成本', w.waccBp != null ? _valPctBp(w.waccBp) : '—', '无风险利率 ' + _valPctBp(w.rfBp) + ' · 债务成本 ' + (w.kdBp != null ? _valPctBp(w.kdBp) : '—')],
   ]);
@@ -25231,6 +25591,11 @@ function valReportHTML(rep) {
     ['市场法（可比交易）', ctx.ok ? '已统计倍数' : '不出值', _valEsc(ctx.note || '')],
   ]);
   if (rep.negEbitda) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin:6px 0">本期经营利润为负，可比公司倍数不适用于本企业，收益法结果请结合现金流情况审慎看待。</div>';
+  /* 资产基础法补充提示（稿 §13 负净资产场景）：收益法不出值时，报告
+   * 仍以备考净资产给一个账面口径的提示，并把局限性摆在显眼处。 */
+  if (rep.negativeNetAssets && rep.assetBase) {
+    h += '<div style="background:rgba(245,200,107,.12);border:1px solid rgba(245,200,107,.55);border-radius:9px;padding:10px 12px;margin:8px 0"><div style="font-size:13px;font-weight:900;color:#FFD98A">资产基础法补充提示 · 备考净资产 ' + _valMoneyC(rep.assetBase.netAssetsC) + '</div><div style="font-size:12.5px;line-height:1.7;color:#EAF2FB;font-weight:700;margin-top:4px">' + _valEsc(rep.assetBase.note) + '。这只是按账面净资产算的提示，不是交易价；收益法本期不出值，是因为净资产为负、资本结构权重不成立。</div></div>';
+  }
   if (comp.evFromRevC != null) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">营收倍数交叉参考：' + _valMoneyC(comp.evFromRevC) + '</div>';
   /* 三情景 */
   h += '<h4 style="margin-top:14px">三种经营情景</h4>';

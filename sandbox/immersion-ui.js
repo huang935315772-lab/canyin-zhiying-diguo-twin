@@ -18,6 +18,11 @@
  *   无头像，用首字圆牌，绝不盗用员工头像冒充。
  * 文案红线：界面只写游戏世界里的事；架构术语与功能清单式副标题一律不进界面。
  *   交付前已按 game_ui_copy_audit 逐条自查（见回执）。
+ * v1.8 #4 重版（推门进店全景 + 后厨状态模拟）：场景数据 immStoreScene（immersion.js）、
+ *   场景界面 immStoreSceneUI / ImmUI.openStoreScene（本文件）、样式 .imm-scene-*（CSS）。
+ *   集成组注意：单店详情处给 immStoreVisitUI 的 store 补一个 id（`{ id: s.id, ... }`），
+ *   汇报区根节点即带 data-imm-store，点「推门进店」直接开场景，不用再改 twin.html 的
+ *   onAction；轻版三按钮的回调与重绘逻辑一字不动。
  */
 var IMMERSION_UI_READY = true;
 
@@ -81,6 +86,10 @@ var ImmUI = {
           if (action === 'praise' && typeof immVisitPraise === 'function') return immVisitPraise(storeId);
           if (action === 'scold' && typeof immVisitScold === 'function') return immVisitScold(storeId);
           if (action === 'rectify' && typeof immVisitRectify === 'function') return immVisitRectify(storeId);
+          return null;
+        },
+        sceneData: function (storeId) {
+          if (typeof immStoreScene === 'function') return immStoreScene(storeId);
           return null;
         },
         payOne: function (id) { if (typeof immPayOne === 'function') return immPayOne(id); return null; },
@@ -412,7 +421,8 @@ function immStoreVisitUI(store, report, cbs) {
   var r = report || {};
   var praiseDis = r.praiseCooldown ? ' disabled' : '';
   var praiseWhy = r.praiseCooldown ? '（这家店 7 天内已经表扬过一次了）' : '';
-  return '<div class="imm-visit glass">' +
+  var storeId = (store && (store.id != null ? store.id : store.storeId)) || r.storeId || '';
+  return '<div class="imm-visit glass"' + (storeId !== '' ? ' data-imm-store="' + storeId + '"' : '') + '>' +
     '<div class="imm-visit-head">' + immUIAvatar(store.mgr, 48) +
       '<div><div class="imm-visit-title">店长汇报 · ' + immUIEsc(store.name || '') + '</div>' +
       '<div class="imm-visit-line">「' + immUIEsc(r.line || '今天店里一切正常。') + '」</div></div></div>' +
@@ -422,22 +432,192 @@ function immStoreVisitUI(store, report, cbs) {
       '<span>健康分 <b>' + (store.health != null ? store.health : '—') + '</b></span>' +
       (r.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + r.mgrSatisfaction + ' · 心情 ' + (r.mgrMood != null ? r.mgrMood : '—') + ' · 压力 ' + (r.mgrStress != null ? r.mgrStress : '—') + '</b></span>' : '') + '</div>' +
     '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-visit="scene">🚪 推门进店</button>' +
       '<button class="actBtn" data-imm-visit="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
       '<button class="actBtn" data-imm-visit="scold">训话</button>' +
       '<button class="actBtn" data-imm-visit="rectify">下令整改</button></div>' +
-    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div></div>';
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。推门进店可以看看前厅、后厨和收银台的实时动静。</div></div>';
 }
 function immWireStoreVisit(container, cbs) {
   if (!container) return;
   container.querySelectorAll('[data-imm-visit]').forEach(function (b) {
     b.addEventListener('click', function () {
       if (b.disabled) return;
-      var api = ImmUI.resolveApi();
-      if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit);
+      var act = b.dataset.immVisit;
+      if (act === 'scene') {
+        /* v1.8 重版：推门进店——店号从汇报区根节点 data-imm-store 取；取不到时走原回调
+         * （集成组在单店详情处给 immStoreVisitUI 的 store 补 id 即可，见文件头）。 */
+        var sid = null;
+        try {
+          if (container.dataset && container.dataset.immStore) sid = container.dataset.immStore;
+          else if (container.querySelector) { var r0 = container.querySelector('[data-imm-store]'); if (r0) sid = r0.dataset.immStore; }
+          if ((sid == null || sid === '') && b.closest) { var b2 = b.closest('[data-imm-store]'); if (b2) sid = b2.dataset.immStore; }
+        } catch (e) {}
+        if (sid != null && sid !== '' && typeof ImmUI.openStoreScene === 'function') {
+          ImmUI._sceneOnAction = (cbs && typeof cbs.onAction === 'function') ? cbs.onAction : null;
+          ImmUI.openStoreScene(sid);
+          return;
+        }
+      }
+      /* 单次分发（v1.8 修）：只走一路。详情页的 onAction 已执行一次并重绘详情页，
+       * 就只调它；没有 onAction 时才走 api.visitAction。两路都调会让训话/整改
+       * 各执行两次（满意度 -8、两个同名整改任务）。 */
       if (cbs && typeof cbs.onAction === 'function') cbs.onAction(b.dataset.immVisit);
+      else { var api = ImmUI.resolveApi(); if (api && typeof api.visitAction === 'function') api.visitAction(b.dataset.immVisit); }
     });
   });
 }
+
+/* ---------- #4 进店视察 · 重版（v1.8）：推门进店全景 + 后厨状态模拟 ---------- */
+/* 场景弹层挂在 #immSceneHost（与队列弹层 #immHost 分开，互不抢占）；关闭时只清
+ * 自己的 host，不触队列（不调 ImmUI.close / showNext）。场景里三个拍板按钮与
+ * 轻版同一批后果，但只走一路分发：单店详情的 onAction 执行一次并重绘背后详情页
+ * （无 onAction 时才走 api.visitAction），再用最新数重绘场景本身；成功后在场景
+ * 消息处留一句话，失败只在消息处留原因。两路都调会让训话/整改各执行两次。 */
+/* 场景内成功反馈：只写游戏世界里的事。 */
+var IMM_SCENE_OK_MSG = {
+  praise: '店长笑呵呵地应下了，说一定好好干。',
+  scold: '店长点头记下了，说这就去盯着改。',
+  rectify: '整改的话已经传下去了，三天后回来验收。',
+};
+var IMM_SCENE_ZONES = [
+  { id: 'hall', label: '前厅', hint: '排队、在座、上桌的客人' },
+  { id: 'kitchen', label: '后厨', hint: '灶上、等着做、做好等上的单' },
+  { id: 'till', label: '收银台', hint: '今天结了多少账' },
+];
+function immStoreSceneBodyHTML(scene, zone) {
+  var s = scene || {};
+  var z = zone || 'hall';
+  var tabs = '<div class="imm-scene-tabs">' + IMM_SCENE_ZONES.map(function (t) {
+    return '<button class="actBtn' + (t.id === z ? '' : ' blue') + '" data-imm-zone="' + t.id + '" title="' + immUIEsc(t.hint) + '">' + t.label + '</button>';
+  }).join('') + '</div>';
+  var num = function (v, unit) { return (v == null ? '—' : v + (unit || '')); };
+  var body = '';
+  if (z === 'hall') {
+    var h = s.hall || {};
+    body = '<div class="imm-scene-note">' + immUIEsc(h.note || '') + '</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(h.arrived, ' 位') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">门口排队</span><span class="imm-fv">' + num(h.queue, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">在座用餐</span><span class="imm-fv">' + num(h.seated, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">已上桌</span><span class="imm-fv">' + num(h.served, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">正在结账</span><span class="imm-fv">' + num(h.paying, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">等不及走了</span><span class="imm-fv">' + num(h.lost, ' 人') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">座位占用</span><span class="imm-fv">' + num(h.seated) + ' / ' + num(s.seats, ' 位') + '</span></div>' +
+      '</div>';
+  } else if (z === 'kitchen') {
+    var k = s.kitchen || {};
+    body = '<div class="imm-scene-note">' + immUIEsc(k.note || '') + '</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">等着下锅</span><span class="imm-fv">' + num(k.toCook, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">灶上正做</span><span class="imm-fv">' + num(k.cooking, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">做好等上</span><span class="imm-fv">' + num(k.ready, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">出餐平均</span><span class="imm-fv">' + (s.cookAvg != null ? Math.round(s.cookAvg) + ' 分钟 · ' + immUIEsc(s.cookLabel || '') : '暂无数据') + '</span></div>' +
+      (k.covName ? '<div class="imm-fact"><span class="imm-fk">半成品供货</span><span class="imm-fv">' + immUIEsc(k.covName) + (k.covKm != null ? ' · ' + k.covKm + ' 公里' : '') + '</span></div>' : '') +
+      '<div class="imm-fact"><span class="imm-fk">在店员工</span><span class="imm-fv">' + num(s.staff, ' 人') + '</span></div>' +
+      '</div>';
+  } else {
+    body = '<div class="imm-scene-note">收银台这边账算得清清楚楚。</div>' +
+      '<div class="imm-facts">' +
+      '<div class="imm-fact"><span class="imm-fk">今日已结账</span><span class="imm-fv">' + num(s.todayOrders, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日营收</span><span class="imm-fv">' + immUIFmt(s.todayRev) + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日外卖</span><span class="imm-fv">' + num(s.todayDeliv, ' 单') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(s.todayArrived, ' 位') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">本店评分</span><span class="imm-fv">' + (s.rating != null ? s.rating + ' 分' : '—') + '</span></div>' +
+      '<div class="imm-fact"><span class="imm-fk">健康分</span><span class="imm-fv">' + num(s.health, ' 分') + '</span></div>' +
+      '</div>';
+  }
+  return tabs + body;
+}
+function immStoreSceneUI(scene, zone) {
+  var s = scene || {};
+  var z = zone || 'hall';
+  var praiseDis = s.canPraise ? '' : ' disabled';
+  var praiseWhy = s.canPraise ? '' : '（这家店 7 天内已经表扬过一次了）';
+  return '<div class="imm-scene">' +
+    '<div class="imm-scene-head">' + immUIAvatar(s.mgrName || (s.mgrPid ? s.mgrPid : '店长'), 48) +
+      '<div><div class="imm-visit-title">推门进店 · ' + immUIEsc(s.storeName || '') + '</div>' +
+      '<div class="imm-visit-line">「' + immUIEsc(s.line || '今天店里一切正常。') + '」</div>' +
+      '<div class="imm-scene-sub">' + immUIEsc([s.city, s.zone].filter(Boolean).join(' · ')) + (s.status ? ' · ' + immUIEsc(s.status) : '') + ' · 店长 ' + immUIEsc(s.mgrName || '') + '</div></div>' +
+      '<button class="imm-scene-x" data-imm-scene-close="1" aria-label="离开这家店">✕</button></div>' +
+    immStoreSceneBodyHTML(s, z) +
+    '<div class="imm-visit-facts"><span>健康分 <b>' + (s.health != null ? s.health : '—') + '</b></span>' +
+      (s.mgrSatisfaction != null ? '<span>店长状态 <b>满意度 ' + s.mgrSatisfaction + ' · 心情 ' + (s.mgrMood != null ? s.mgrMood : '—') + ' · 压力 ' + (s.mgrStress != null ? s.mgrStress : '—') + '</b></span>' : '') + '</div>' +
+    '<div class="imm-visit-btns">' +
+      '<button class="actBtn" data-imm-scene-act="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
+      '<button class="actBtn" data-imm-scene-act="scold">训话</button>' +
+      '<button class="actBtn" data-imm-scene-act="rectify">下令整改</button></div>' +
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div>' +
+    '<div class="imm-scene-msg" data-imm-scene-msg></div></div>';
+}
+ImmUI.openStoreScene = function (storeId, zone) {
+  var api = ImmUI.resolveApi();
+  var scene = null;
+  try { scene = (api && typeof api.sceneData === 'function') ? api.sceneData(storeId) : (typeof immStoreScene === 'function' ? immStoreScene(storeId) : null); } catch (e) {}
+  if (!scene) { if (typeof toastMsg === 'function') toastMsg('这家店现在进不去'); return false; }
+  ImmUI._sceneStoreId = storeId;
+  ImmUI._sceneZone = zone || 'hall';
+  ImmUI._open = true; /* 弹层打开期间 toast 进缓冲 */
+  var host = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null;
+  if (!host && typeof document !== 'undefined' && document.createElement) {
+    host = document.createElement('div'); host.id = 'immSceneHost';
+    if (document.body && document.body.appendChild) document.body.appendChild(host);
+  }
+  if (!host) return false;
+  ImmUI._renderScene(host);
+  return true;
+};
+ImmUI._renderScene = function (host) {
+  host = host || ((typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null);
+  if (!host) return;
+  var api = ImmUI.resolveApi();
+  var scene = null;
+  try { scene = (api && typeof api.sceneData === 'function') ? api.sceneData(ImmUI._sceneStoreId) : (typeof immStoreScene === 'function' ? immStoreScene(ImmUI._sceneStoreId) : null); } catch (e) {}
+  if (!scene) { ImmUI.closeStoreScene(); return; }
+  host.innerHTML = '<div class="imm-overlay" id="immSceneOverlay"><div class="imm-dialog imm-wide" role="dialog" aria-label="进店视察">' + immStoreSceneUI(scene, ImmUI._sceneZone) + '</div></div>';
+  var ov = host.querySelector ? host.querySelector('#immSceneOverlay') : null;
+  if (ov && ov.addEventListener) ov.addEventListener('click', function (e) { if (e.target === ov) ImmUI.closeStoreScene(); });
+  if (host.querySelectorAll) {
+    host.querySelectorAll('[data-imm-zone]').forEach(function (b) {
+      b.addEventListener('click', function () { ImmUI._sceneZone = b.dataset.immZone; ImmUI._renderScene(host); });
+    });
+    host.querySelectorAll('[data-imm-scene-close]').forEach(function (b) {
+      b.addEventListener('click', function () { ImmUI.closeStoreScene(); });
+    });
+    host.querySelectorAll('[data-imm-scene-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.disabled) return;
+        var act = b.dataset.immSceneAct;
+        /* 单次分发（v1.8 修）：只走一路。存下的 _sceneOnAction 就是单店详情的
+         * onAction，它执行一次并重绘背后详情页；没有它时才走 api.visitAction。
+         * 两路都调会让训话/整改各执行两次（满意度 -8、两个同名整改任务）。 */
+        var r = null;
+        var ran = false;
+        if (ImmUI._sceneOnAction) {
+          try { ImmUI._sceneOnAction(act); ran = true; } catch (e) {}
+        } else {
+          try { var api2 = ImmUI.resolveApi(); if (api2 && typeof api2.visitAction === 'function') r = api2.visitAction(act, ImmUI._sceneStoreId); } catch (e) {}
+          if (r && r.ok === false) {
+            var msg0 = host.querySelector ? host.querySelector('[data-imm-scene-msg]') : null;
+            if (msg0) msg0.textContent = r.reason || '这次没办成';
+            if (typeof toastMsg === 'function') toastMsg(r.reason || '这次没办成');
+            return;
+          }
+          if (r) ran = true;
+        }
+        ImmUI._renderScene(host);
+        var msg = host.querySelector ? host.querySelector('[data-imm-scene-msg]') : null;
+        if (msg && ran) msg.textContent = IMM_SCENE_OK_MSG[act] || '';
+      });
+    });
+  }
+};
+ImmUI.closeStoreScene = function () {
+  var host = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('immSceneHost') : null;
+  if (host) host.innerHTML = '';
+  ImmUI._open = false; ImmUI._sceneStoreId = null; ImmUI._sceneOnAction = null;
+  setTimeout(function () { ImmUI.flushToastBuffer(); }, 1000);
+};
 
 /* ---------- #5 对手出招新闻 ---------- */
 function immRivalFlashUI(item, cbs) {
@@ -807,7 +987,6 @@ function immOpenCurrent() {
  * 从不直接碰 DOM；本段把“取队首并弹出”“签字仪式入口”“行内跳转”“待办直达”
  * 四件事接起来。twin.html 与 mobile.html 都加载本文件，所以桥接只写一份。
  * 浏览器外（node:vm 单元测试）不启动轮询、不碰 window/document。 */
-var _immPumpMorningDay = -1;
 var _immPumpPrestigeDay = -1;
 function immSuppressPump(ms) {
   try { ImmUI._suppressUntil = Date.now() + (ms || 5000); } catch (e) {}
@@ -880,8 +1059,10 @@ function immJumpTo(target) {
     return false;
   } catch (e) { return false; }
 }
-/* 轮询泵：没有弹层时取队首弹出；每天换天时补一次晨报、刷新一次声望顶栏。
- * 只在浏览器里启动；渲染抛错时把该事项结案，避免同一事项反复弹。 */
+/* 轮询泵：没有弹层时取队首弹出；每天换天时刷新一次声望顶栏。
+ * 晨报只由日界总入口 immDayBoundary 递一次（RUN-10：泵里重复的晨报触发已删，
+ * 免得同一天递两份、EVLOG 记两笔）。只在浏览器里启动；
+ * 渲染抛错时把该事项结案，避免同一事项反复弹。 */
 function immPump() {
   try {
     if (typeof IMMERSION_READY === 'undefined' || !IMMERSION_READY) return;
@@ -891,10 +1072,6 @@ function immPump() {
     var day = null;
     try { day = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.time.day : null; } catch (e) {}
     if (day == null) return;
-    if (day !== _immPumpMorningDay) {
-      _immPumpMorningDay = day;
-      try { if (typeof immMorningBrief === 'function') immMorningBrief(day); } catch (e) {}
-    }
     if (day !== _immPumpPrestigeDay) {
       _immPumpPrestigeDay = day;
       try { if (typeof immPrestige === 'function') immRenderPrestige(immPrestige()); } catch (e) {}

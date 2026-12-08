@@ -178,3 +178,44 @@ test('培训完成事件：能力 +2、满意度 +3、状态回工作中（同�
   expect(ev(g, '__e.satisfaction')).toBe(73);
   expect(ev(g, '__e.state')).toBe('工作中');
 });
+
+/* ================= RUN-8：晋升提名门槛 88→85 =================
+ * 根因：种子花名册最高分 87（林静姝），旧门槛 88 从不触发。
+ * 用构造花名册测门槛本身：其余人一律压到不触发（perf 70 / 潜力“中”），
+ * 只留 EMP[0] 作候选。提名落点是 LIFE.feed 的“的晋升考察”一条。 */
+function _hrRoster(perf0, potential0, level0) {
+  ev(g, `EMP.forEach(e => { e.perf = 70; e.potential = '中'; e.level = '经理'; });`);
+  ev(g, `EMP[0].perf = ${perf0}; EMP[0].potential = '${potential0}'; EMP[0].level = '${level0}';`);
+  ev(g, 'LIFE.feed.length = 0; SIM.flags = {}; SIM._sig = {};');
+}
+function _hrNominated() {
+  return ev(g, `LIFE.feed.some(f => (f.text || '').indexOf('的晋升考察') >= 0)`);
+}
+function _hrNominee() {
+  return ev(g, `LIFE.feed.find(f => (f.text || '').indexOf('的晋升考察') >= 0)`);
+}
+
+test('RUN-8：最高分 87 构造花名册——提名现在能触发（旧门槛 88 下永不触发）', () => {
+  _hrRoster(87, '高', '经理');
+  ev(g, 'SIM._hrRule()');
+  expect(_hrNominated()).toBe(true);
+  expect(_hrNominee().text).toContain(ev(g, 'EMP[0].name'));
+});
+
+test('RUN-8：perf 84 仍不触发', () => {
+  _hrRoster(84, '高', '经理');
+  ev(g, 'SIM._hrRule()');
+  expect(_hrNominated()).toBe(false);
+});
+
+test('RUN-8：边界 85 触发', () => {
+  _hrRoster(85, '高', '经理');
+  ev(g, 'SIM._hrRule()');
+  expect(_hrNominated()).toBe(true);
+});
+
+test('RUN-8：总监不提名（门槛之外的另一 conjunct 不动）', () => {
+  _hrRoster(87, '高', '总监');
+  ev(g, 'SIM._hrRule()');
+  expect(_hrNominated()).toBe(false);
+});

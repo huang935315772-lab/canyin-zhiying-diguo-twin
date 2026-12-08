@@ -85,6 +85,11 @@ var DELIV_RIDER_NAMES = ['陈志强', '李小龙', '王建军', '张伟杰', '�
 var DELIV_BASE_SPEED_KMH = 25;   // 市区骑手基准速度 25 公里/小时
 var DELIV_PEAK_HOURS = [11, 12, 17, 18, 19]; // 与 SIM 小时客流曲线的午市 / 晚市高峰一致
 var DELIV_FOOD_RATE = 0.38;      // 菜品食材成本率，与 SIM.FOOD_COST_RATE 同数
+/* 复购率锚点（RUN-7 定案，v1.8）：41%。
+ * 起点 = 需求因子基准（41% 时因子恰为 1）= 各处展示初值，三者同一值，
+ * 全表只认这一个锚点。顺畅经营时复购率会缓慢上行、忙乱时差评把它拉下来，
+ * 41% 是起点与基准，不是吸收集点——不加人为回归，免得掩盖经营好坏的信号。 */
+var DELIV_REPURCHASE_BASE = 41;
 var DELIV_STATE_LABEL = { placed: '已下单', accepted: '已接单', cooking: '制作中', ready: '待取餐', dispatched: '已派单', picked: '已取餐', delivering: '配送中', signed: '已签收', cancelled: '已取消', lost: '已丢失' };
 var DELIV_ANOMALY_LABEL = {
   rider_cancel: '骑手接单后取消', rider_late: '骑手迟到', cook_delay: '门店出餐延迟',
@@ -112,13 +117,13 @@ function delivState() {
     st = {
       orders: [], riders: [], providers: JSON.parse(JSON.stringify(DELIV_PROVIDERS)),
       zones: [], ledger: [],
-      stats: { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 },
+      stats: { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: DELIV_REPURCHASE_BASE },
       seq: 0, _day: delivNow().day, _foodByStore: {},
     };
     try { GAME.state.delivery = st; } catch (e) {}
   }
-  if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
-  if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = 41;
+  if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: DELIV_REPURCHASE_BASE };
+  if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = DELIV_REPURCHASE_BASE;
   if (!st._foodByStore) st._foodByStore = {};
   var storeCount = 0;
   try { storeCount = (GAME.state.stores && GAME.state.stores.list) ? GAME.state.stores.list.length : 0; } catch (e) {}
@@ -285,12 +290,12 @@ function delivSpeedKmh(day, min) {
 function delivTravelMin(distKm, day, min) {
   return Math.max(3, Math.round((distKm || 0) / delivSpeedKmh(day, min) * 60));
 }
-/* 复购因子：复购率 41% 为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
+/* 复购因子：复购率 DELIV_REPURCHASE_BASE（41%）为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
 var DELIV_FACTOR_PARTS = { repurchase: 1, platExposure: 1, rivalPlatPromo: 1 };
 function delivDemandFactor() {
   var st = delivState();
-  var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : 41;
-  var base = _delivClamp(rep / 41, 0.5, 1.2);
+  var rep = (st.stats && typeof st.stats.repurchase === 'number') ? st.stats.repurchase : DELIV_REPURCHASE_BASE;
+  var base = _delivClamp(rep / DELIV_REPURCHASE_BASE, 0.5, 1.2);
   var plat = 1, rival = 1;
   try {
     if (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof GAME !== 'undefined' && GAME.sel) {
@@ -302,6 +307,25 @@ function delivDemandFactor() {
   return base * plat * rival;
 }
 
+/* 台账求和（分列，RUN-7 定案口径）：收入 = 已签收单的菜品 + 顾客配送费
+ * （取消 / 丢失的单没收到钱，收入为 0，只剩已发生的成本）；成本 = 第三方
+ * 费 + 补贴 + 赔偿；恒等式：收入 − 成本 = 毛利（每条台账都满足，求和后
+ * 也满足；见属性测试）。三处求和（本文件、delivery-ui 费用结算、
+ * delivery-center 费用结算 / 按日 / 按店汇总）共用本函数，不许各算一套。 */
+function delivLedgerSum(list) {
+  var t = { count: 0, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 };
+  (list || []).forEach(function (l) {
+    t.count++;
+    var received = (l.state !== 'cancelled' && l.state !== 'lost');
+    if (received) { t.amount += l.amount || 0; t.fee += l.fee || 0; }
+    t.providerFee += l.providerFee || 0; t.subsidy += l.subsidy || 0; t.compensation += l.compensation || 0;
+    t.total += l.total || 0; t.profit += l.profit || 0;
+  });
+  t.income = t.amount + t.fee;
+  t.costs = t.providerFee + t.subsidy + t.compensation;
+  t.balanced = (t.income - t.costs === t.profit);
+  return t;
+}
 /* ---- 下单 ---- */
 function delivPlaceOrder(opts) {
   opts = opts || {};

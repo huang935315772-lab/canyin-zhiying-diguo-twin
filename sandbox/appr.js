@@ -20,6 +20,7 @@ function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审�
 function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return fmtDate(gDay) + ' ' + hh + ':' + mm; }
 function deptByName(name) { return DEPTS.find(d => d.name === name) || DEPTS[0]; }
 function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
+function leadRole(d) { if (!d || !d.lead) return d ? d.name + '总监' : ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return d.name + '总监'; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[0] : parts[1]; }
 function apprLevels(type, amount, deptName) {
   const d = deptByName(deptName);
   let chain;
@@ -100,8 +101,12 @@ function execAppr(id) {
   if (a.zoneChange && typeof delivApplyZoneChange === 'function') delivApplyZoneChange(a); // 配送区域调整：批准并执行后才改范围
   if (a.orgChange && typeof deptById === 'function') { const d = deptById(a.orgChange.deptId); if (a.orgChange.kind === 'shrink') { const oc = d.cap || d.hc; d.hc = Math.max((typeof deptStaffed === 'function' ? deptStaffed(d.id) : d.hc - 1), d.hc - a.orgChange.n); d.cap = Math.max(d.hc, oc - a.orgChange.n); d._x = null; if (typeof logFlow === 'function') logFlow('缩编', d.name + '缩编 ' + a.orgChange.n + ' 人，编制 → ' + d.hc); } }
   if (a.empId && a.raiseAmt && typeof EMP !== 'undefined' && EMP) { const em = EMP.find(x => x.id === a.empId); if (em) { em.salary += a.raiseAmt; em.risk = '低'; } }
-  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(_immAmt) : '执行业务', opinion: a.execLabel + '已完成' });
-  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(_immAmt) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
+  /* 实付金额落单（RUN-5/任务 3）：沉浸式调价后实付 _immAmt 与审批金额
+   * a.amount 可能不同；把实付额记在单上，卡片头与历史记录都读它，
+   * 读档/重绘后仍与实际扣款一致。未调价时实付额等于审批金额。 */
+  a.execAmount = _immAmt;
+  a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.execAmount) : '执行业务', opinion: a.execLabel + '已完成' });
+  firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.execAmount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();
   if (a.capitalChannelId && typeof capState === 'function' && typeof capTransfer === 'function') {
     var cst = capState(); var crec = null;
@@ -161,7 +166,7 @@ function renderAppr(B) {
     '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option><option value="待办"' + (apprFilter.status === '待办' ? ' selected' : '') + '>待办事项</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
     '<div id="apprList">' + list.map(a => {
       const cur = curLevel(a);
-      return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.amount) : '无金额') + '</div></div>' +
+      return '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + a.no + ' · ' + a.type + '</div>' + apprStatusPill(a.status) + '<div style="margin-left:auto;font-size:15px;font-weight:900;color:#FFF3D6">' + (a.amount ? fmt(a.execDone && typeof a.execAmount === 'number' ? a.execAmount : a.amount) : '无金额') + (a.execDone && typeof a.execAmount === 'number' && a.execAmount !== a.amount ? ' <span style="font-size:11px;color:var(--mut)">（审批 ' + fmt(a.amount) + '）</span>' : '') + '</div></div>' +
         '<div style="font-size:13.5px;font-weight:800;color:#EAF2FB;margin-top:6px">' + a.title + '</div>' +
         '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:3px">申请人 ' + portraitImg(a.applicant, 24) + ' ' + a.applicant + ' · ' + a.dept + ' · ' + a.detail + '</div>' +
         '<div class="apprChain">' + a.levels.map(l => '<div class="apprLv ' + l.status + '"><div style="font-weight:800;color:#EAF2FB">' + (l.status === 'done' ? '✓ ' : l.status === 'current' ? '▶ ' : '○ ') + l.role + '</div><div>' + (l.name === '创始人' ? '' : portraitImg(l.name, 28) + ' ') + l.name + ' · 权限 ' + l.limit + '</div>' + (l.opinion ? '<div style="color:#7BC98F">「' + l.opinion + '」</div>' : '') + (l.time ? '<div style="color:var(--mut)">' + l.time + '</div>' : '') + '</div>').join('') + '</div>' +

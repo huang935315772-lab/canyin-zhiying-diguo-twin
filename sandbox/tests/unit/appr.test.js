@@ -113,3 +113,47 @@ test('审批中心默认视图：已批准未执行可见且带执行按钮；�
   ev(g, `apprFilter.status = ''; renderAppr(globalThis.__B);`);
   expect(ev(g, 'globalThis.__B.innerHTML')).toContain('默认视图测试采购');
 });
+
+/* ================= v1.8 任务 3：调价单实付金额落单 =================
+ * 沉浸式调价（immPriceFor ≠ 1）时，现金扣的是调价后金额 _immAmt；
+ * 过去卡片头与历史记录仍显示审批金额 a.amount（twin.html 11755 行
+ * 的历史行至今仍是 fmt(a.amount)，属拼版漂移，集成组移植本修法）。
+ * 现：execAppr 把实付额记在 a.execAmount 上，卡片头与历史都读它。 */
+test('调价单：实付额 = 审批额 × 调价系数，现金/采购单/历史/卡片头四处一致', () => {
+  ev(g, 'GAME_CASH = 20000000');
+  ev(g, `IMMERSION_READY = true; immPriceFor = function (cat) { return cat === '肉类' ? 1.1 : 1; };`);
+  const cash0 = ev(g, 'GAME_CASH');
+  ev(g, `globalThis.__a = newAppr('采购申请', '供应链中心', '测试人', 28600, '调价测试采购', '测试');`);
+  expect(approveAll(ev(g, '__a.id'))).toBe('已批准');
+  ev(g, 'execAppr(__a.id)');
+  expect(ev(g, '__a.status')).toBe('已付款');
+  expect(ev(g, '__a.execAmount')).toBe(31460); // 28600 × 1.1
+  expect(ev(g, 'GAME_CASH')).toBe(cash0 - 31460); // 现金按调价后扣
+  expect(ev(g, `BIZ.pos[0][3]`)).toBe(31460); // 采购单按调价后记
+  const hist = ev(g, `__a.history[__a.history.length - 1].action`);
+  expect(hist).toContain('¥31,460'); // 历史记录是调价后金额
+  expect(hist).not.toContain('¥28,600');
+  // 卡片头显示实付额，并注明审批额
+  ev(g, 'portraitImg = () => ""');
+  ev(g, `globalThis.__B = { innerHTML: '', querySelectorAll: () => [] };`);
+  ev(g, `apprFilter.status = ''; renderAppr(globalThis.__B);`);
+  const html = ev(g, 'globalThis.__B.innerHTML');
+  expect(html).toContain('¥31,460');
+  expect(html).toContain('审批 ¥28,600');
+  expect(html).toContain('执行付款 ¥31,460');
+});
+
+test('未调价时实付额等于审批额，卡片头不画蛇添足', () => {
+  ev(g, 'GAME_CASH = 20000000');
+  ev(g, `IMMERSION_READY = true; immPriceFor = function () { return 1; };`);
+  ev(g, `globalThis.__a = newAppr('采购申请', '供应链中心', '测试人', 28600, '平价测试采购', '测试');`);
+  expect(approveAll(ev(g, '__a.id'))).toBe('已批准');
+  ev(g, 'execAppr(__a.id)');
+  expect(ev(g, '__a.execAmount')).toBe(28600);
+  ev(g, 'portraitImg = () => ""');
+  ev(g, `globalThis.__B = { innerHTML: '', querySelectorAll: () => [] };`);
+  ev(g, `apprFilter.status = ''; renderAppr(globalThis.__B);`);
+  const html = ev(g, 'globalThis.__B.innerHTML');
+  expect(html).toContain('¥28,600');
+  expect(html).not.toContain('审批 ¥28,600');
+});

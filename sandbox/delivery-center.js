@@ -38,23 +38,9 @@ function dlvStoreName(id) {
   } catch (e) {}
   return '门店';
 }
-/* 台账求和（分列）：收入 = 已签收单的菜品 + 顾客配送费（取消 / 丢失的单
- * 没收到钱，收入为 0，只剩已发生的成本）；成本 = 第三方费 + 补贴 + 赔偿；
- * 恒等式：收入 − 成本 = 毛利（每条台账都满足，求和后也满足；见属性测试）。 */
-function delivLedgerSum(list) {
-  var t = { count: 0, amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 };
-  (list || []).forEach(function (l) {
-    t.count++;
-    var received = (l.state !== 'cancelled' && l.state !== 'lost');
-    if (received) { t.amount += l.amount || 0; t.fee += l.fee || 0; }
-    t.providerFee += l.providerFee || 0; t.subsidy += l.subsidy || 0; t.compensation += l.compensation || 0;
-    t.total += l.total || 0; t.profit += l.profit || 0;
-  });
-  t.income = t.amount + t.fee;
-  t.costs = t.providerFee + t.subsidy + t.compensation;
-  t.balanced = (t.income - t.costs === t.profit);
-  return t;
-}
+/* 台账求和 delivLedgerSum 已收归 delivery.js（核心模块唯一来源）：
+ * 收入只计已签收单、取消/丢失单收入为 0、收入 − 成本 = 毛利；
+ * 本文件与 delivery-ui.js 的费用结算均直接调它，不许各算一套。 */
 /* 准时判定与结算口径一致：签收耗时（签收 − 下单）≤ 预计送达即准时。 */
 function delivOrderElapsed(o) {
   if (!o || !o.timeline || o.timeline.placed == null) return null;
@@ -90,7 +76,7 @@ function delivCenterAgg() {
     todayTimeout: stats.todayTimeout || 0,
     todayAnomaly: stats.todayAnomaly || 0,
     todayProfit: stats.todayProfit || 0,
-    repurchase: (typeof stats.repurchase === 'number') ? stats.repurchase : 41,
+    repurchase: (typeof stats.repurchase === 'number') ? stats.repurchase : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41),
     onTimeRate: (stats.todayDeliv || 0) ? Math.round((stats.todayOnTime || 0) / stats.todayDeliv * 100) : 100,
     active: active.length,
     orders: orders.length,
@@ -526,7 +512,7 @@ function dlvModFees(body, el, B, d) {
     return '<tr><td>' + dlvStoreName(+p[0]) + '</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + (s.providerFee + s.subsidy + s.compensation) + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>配送费用</h4>' +
-    dlvKpiRow([['菜品收入', '¥' + led.amount.toLocaleString(), '已结清的单合计'], ['顾客配送费', '¥' + led.fee.toLocaleString(), '先扣费用与补贴，不直接算利润'], ['第三方费用', '¥' + led.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + led.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + led.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '收入 ¥' + led.income.toLocaleString() + ' − 成本 ¥' + led.costs.toLocaleString()]]) +
+    dlvKpiRow([['菜品收入', '¥' + led.amount.toLocaleString(), '只计已签收的单；取消的单没收到钱'], ['顾客配送费', '¥' + led.fee.toLocaleString(), '先扣费用与补贴，不直接算利润'], ['第三方费用', '¥' + led.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + led.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + led.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (led.profit >= 0 ? '+' : '') + '¥' + led.profit.toLocaleString(), '收入 ¥' + led.income.toLocaleString() + ' − 成本 ¥' + led.costs.toLocaleString()]]) +
     '<div class="cpNote" style="margin:8px 0">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div>' +
     '<div class="toolRow"><button class="actBtn blue" id="dlvGoFee">去费用结算看每单一笔账</button></div>' +
     '<h4 style="margin-top:12px">按日汇总 · 最近 ' + days.length + ' 天</h4><table class="pl"><tr><th>日期</th><th class="r">单数</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th></tr>' + (drows || '<tr><td colspan="8">还没有结清的配送单</td></tr>') + '</table>' +
@@ -545,7 +531,7 @@ function dlvModQuality(body, el, B, d) {
     return '<tr><td>' + s.name + '</td><td class="r">' + sa.signed + ' 单</td><td class="r">' + sa.onTimeRate + '%</td><td class="r">' + (sa.avgRating == null ? '—' : sa.avgRating + ' 分') + '</td><td class="r">' + sa.ledger.count + ' 单入账</td></tr>';
   }).join('');
   body.innerHTML = '<h4>配送质量</h4>' +
-    dlvKpiRow([['准时率（今日）', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比'], ['投诉率', (a ? a.badRate : 0) + '%', (a ? a.badCount : 0) + ' 单评了 2 分及以下'], ['取消率', (a ? a.cancelRate : 0) + '%', (a ? a.cancelCount : 0) + ' 单取消或丢失（按台账）'], ['损坏率', (a ? a.damageRate : 0) + '%', (a ? a.damageCount : 0) + ' 单商品损坏（按台账）'], ['平均评分', (a && a.avgRating != null) ? a.avgRating + ' 分' : '—', '已签收的单'], ['复购率', (a ? a.repurchase : 41) + '%', '差评多了会往下掉，单量跟着降']]) +
+    dlvKpiRow([['准时率（今日）', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比'], ['投诉率', (a ? a.badRate : 0) + '%', (a ? a.badCount : 0) + ' 单评了 2 分及以下'], ['取消率', (a ? a.cancelRate : 0) + '%', (a ? a.cancelCount : 0) + ' 单取消或丢失（按台账）'], ['损坏率', (a ? a.damageRate : 0) + '%', (a ? a.damageCount : 0) + ' 单商品损坏（按台账）'], ['平均评分', (a && a.avgRating != null) ? a.avgRating + ' 分' : '—', '已签收的单'], ['复购率', (a ? a.repurchase : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉，单量跟着降']]) +
     '<div class="cpNote" style="margin:8px 0">超时与差评会扣门店口碑与复购率，复购率降了以后外卖单量跟着降；出餐慢、骑手迟到、商品损坏都会反映在这里。</div>' +
     '<h4 style="margin-top:12px">各店配送质量</h4><table class="pl"><tr><th>门店</th><th class="r">已签收</th><th class="r">准时率</th><th class="r">平均评分</th><th class="r">入账单数</th></tr>' + (rows || '<tr><td colspan="5">暂无门店</td></tr>') + '</table>';
 }

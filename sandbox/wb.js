@@ -57,7 +57,7 @@ function deptX(d) {
   return d._x;
 }
 function kvCard(title, rows) {
-  return '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4>' + rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + r[1] + '</b></div>').join('') + '</div>';
+  return '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4>' + rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + dispVal(r[1]) + '</b></div>').join('') + '</div>';
 }
 function plCard(title, head, rows) {
   return '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4><table class="pl"><tr>' + head.map(h => '<th' + (h.r ? ' class="r"' : '') + '>' + h.t + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map((c, i) => '<td' + (head[i] && head[i].r ? ' class="r"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
@@ -66,15 +66,20 @@ function deptWorkbench(B, d, navIx) {
   if (typeof navIx === 'number') wbNav = navIx; else wbNav = 0;
   wbMod = 0;
   const x = deptX(d);
+  const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
   if (d.id === 'mkt') { try { // 会员总数与储值余额读 member 台账现算（MEMBER-SPLICE 第 6 条）
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberTotal === 'function') d.kpis.forEach(function (k) { if (k[0] === '会员总数') k[1] = GAME.sel.memberTotal().toLocaleString('zh-CN'); });
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storedLiability === 'function') (d.mods || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r[0] === '储值余额') r[1] = '¥' + Math.round(GAME.sel.storedLiability()).toLocaleString('zh-CN'); }); });
   } catch (e) {} }
-  $('#sheetSub').textContent = d.name;
+  /* RUN-6（v1.8）：工作台页眉显示本部门名，不再沿用总部总览标题；
+   * 面包屑同步为「行无疆总部 › 部门名」；副标题用部门使命（一句游戏世界里的话）。 */
+  $('#sheetTitle').textContent = d.name;
+  $('#sheetCrumb').textContent = '行无疆总部 › ' + d.name;
+  $('#sheetSub').textContent = (DEPT_MISSION[d.id] || (d.lead + ' · 编制 ' + d.hc + ' 人'));
   B.innerHTML = '<button class="actBtn blue" id="bkHub" style="margin-bottom:10px">← 返回总部总览</button>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap"><div style="font-size:16.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:8px"><span style="color:var(--gold2);display:grid;place-items:center">' + ic(DICON[d.id] || 'building', 20) + '</span>' + d.name + '</div><div style="font-size:12px;color:var(--mut);font-weight:700">' + portraitImg(leadName(d), 44) + ' ' + leadRole(d) + ' ' + leadName(d) + ' · ' + portraitImg(x.vp, 32) + ' ' + vpTitle(d) + ' ' + x.vp + ' · 编制 ' + d.hc + ' 人（在岗 ' + x.staffed + '）· 效率 ' + ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) + '</div><div style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:700">月预算 ¥' + d.budget + ' 万 · 已消耗 ' + d.used + '% · 月薪资总额 ¥' + x.monthlySal + ' 万</div></div><div class="bar2" style="margin-top:8px"><i style="width:' + d.used + '%"></i></div></div>' +
-    '<div class="kpiRow">' + d.kpis.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
+    '<div class="kpiRow">' + kpisShow.map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     '<div class="wbWrap"><div class="wbNav">' + WBNAV.map((n, i) => '<button data-wb="' + i + '"' + (i === wbNav ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div><div class="wbBody" id="wbBody"></div></div>';
   $('#bkHub').addEventListener('click', () => { curDept = null; renderSection('hq', '总部总览'); });
   B.querySelectorAll('[data-wb]').forEach(b => b.addEventListener('click', () => { wbNav = +b.dataset.wb; deptWorkbench(B, d, wbNav); }));
@@ -102,12 +107,13 @@ function renderWb(el, B, d, x) {
 function wbHome(el, B, d) {
   if (d.id === 'dlv' && typeof dlvCenterHome === 'function') return dlvCenterHome(el, B, d);
   const mod = d.mods[wbMod] || d.mods[0];
+  seedAppr(); const myAppr = APPR.filter(a => a.dept === d.name && a.status === '待审批');
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
-    '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + d.appr.length + '）</h4><div id="dAppr">' + (d.appr.length ? d.appr.map((a, i) => '<div class="kvR" id="daRow' + i + '"><span>' + a[0] + '<br><small style="color:var(--mut)">来自 ' + a[1] + '</small></span><button class="actBtn" data-dap="' + i + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div></div>' +
+    '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
     '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
-  el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.dap; d.appr.splice(i, 1); deptWorkbench(B, d, 0); }));
+  el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
   var _crisisCenterByDept = { mkt: 'brand', law: 'legal', cs: 'service', aud: 'audit', qa: 'qa', ops: 'ops', hr: 'hr' };
   if (_crisisCenterByDept[d.id] && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
     var _cc = document.createElement('div');
@@ -141,14 +147,19 @@ function wbBudget(el, d, x) {
     plCard('预算科目（本月）', [{ t: '科目' }, { t: '预算', r: 1 }, { t: '已用', r: 1 }, { t: '执行率', r: 1 }], lines.map(l => { const bud = (d.budget * l[1]).toFixed(1); const used = (bud * d.used / 100).toFixed(1); return [l[0], '¥' + bud + ' 万', '¥' + used + ' 万', d.used + '%']; }));
 }
 function wbProjects(el, B, d) {
-  el.innerHTML = plCard('项目管理', [{ t: '项目' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], d.proj.map((p, i) => [p[0], p[1] + '%', '<span class="pill' + (p[1] < 50 ? ' mid' : '') + '">' + (p[1] < 50 ? '推进中' : '进行中') + '</span>', '<button class="actBtn" data-pj="' + i + '">更新进度</button>'])) + '<div id="pjMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
+  const activePlan = PLANS.find(pp => pp.status === 'active');
+  const planCard = activePlan ? '<div class="miniCard glass" style="margin-bottom:12px"><h4>扩张计划 · 跨部门协作（进行中）</h4><div class="kvR"><span>' + activePlan.city + ' ' + activePlan.count + ' 家直营店</span><b>当前：' + (activePlan.stages[activePlan.cur] ? activePlan.stages[activePlan.cur].name : '') + '</b></div><button class="actBtn" id="goPlan">查看协作流程 →</button></div>' : '';
+  el.innerHTML = planCard + plCard('项目管理', [{ t: '项目' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], d.proj.map((p, i) => [p[0], p[1] + '%', '<span class="pill' + (p[1] < 50 ? ' mid' : '') + '">' + (p[1] < 50 ? '推进中' : '进行中') + '</span>', '<button class="actBtn" data-pj="' + i + '">更新进度</button>'])) + '<div id="pjMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800"></div>';
   el.querySelectorAll('[data-pj]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.pj; d.proj[i][1] = Math.min(100, d.proj[i][1] + 5); toastMsg('✔ 「' + d.proj[i][0] + '」进度已更新至 ' + d.proj[i][1] + '%'); deptWorkbench(B, d, 4); }));
+  const gp = $('#goPlan'); if (gp) gp.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); });
 }
 function wbApprovals(el, B, d) {
-  el.innerHTML = kvCard('审批管理', [['待审批', d.appr.length + ' 件'], ['本月已批准', '14 件'], ['本月已驳回', '2 件'], ['平均审批耗时', '1.6 天']]) +
-    '<div class="miniCard glass"><h4>待审批事项</h4>' + (d.appr.length ? d.appr.map((a, i) => '<div class="kvR"><span>' + a[0] + '<br><small style="color:var(--mut)">来自 ' + a[1] + '</small></span><button class="actBtn" data-ap2="' + i + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div>';
-  el.querySelectorAll('[data-ap2]').forEach(b => b.addEventListener('click', () => { d.appr.splice(+b.dataset.ap2, 1); deptWorkbench(B, d, 5); }));
+  seedAppr(); const myA = APPR.filter(a => a.dept === d.name);
+  el.innerHTML = kvCard('审批管理', [['待审批', myA.filter(a => a.status === '待审批').length + ' 件'], ['已批准', myA.filter(a => ['已批准', '已执行', '已付款'].includes(a.status)).length + ' 件'], ['已驳回', myA.filter(a => a.status === '已驳回').length + ' 件'], ['预算占用', fmt(BUDGET_HELD[d.id] || 0)]]) +
+    '<div class="miniCard glass"><h4>待审批事项</h4>' + (myA.filter(a => a.status === '待审批').length ? myA.filter(a => a.status === '待审批').map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + '</small></span><button class="actBtn" data-ap2="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div>';
+  el.querySelectorAll('[data-ap2]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.ap2, 'approve', '同意'); deptWorkbench(B, d, 5); }));
 }
+
 function wbTrain(el, d) {
   el.innerHTML = plCard('培训管理', [{ t: '课程' }, { t: '对象' }, { t: '完成率', r: 1 }, { t: '下期', r: 1 }], [['新员工入职培训', '全体新员工', '96%', '每月 1 日'], ['岗位技能认证', '一线岗位', '88%', '本月 20 日'], ['管理能力提升', '主管及以上', '72%', '下月 8 日'], [d.name + '专业技能课', '部门全员', '81%', '本周五']]) +
     kvCard('培训概况', [['年度培训预算', '¥' + (d.budget * .12).toFixed(1) + ' 万'], ['人均培训时长', '18 小时/年'], ['认证通过率', '91%']]);
@@ -176,7 +187,7 @@ function wbSalary(el, d, x) {
 function wbPerf(el, d, x) {
   let rows;
   if (typeof EMP !== 'undefined' && EMP) {
-    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => [e.name, e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0')]);
+    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0')]);
   } else {
     const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁'];
     rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0')]; });
@@ -184,9 +195,10 @@ function wbPerf(el, d, x) {
   const rank = DEPTS.map(dd => [dd.name, (typeof deptEffLive === 'function') ? deptEffLive(dd) : dd.eff]).sort((a, b) => b[1] - a[1]);
   const myRank = rank.findIndex(r => r[0] === d.name) + 1;
   const myEff = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff;
-  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 13 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
+  el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
     plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }], rows) +
-    '<div class="miniCard glass"><h4>13 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
+    '<div class="miniCard glass"><h4>14 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
+  el.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
 }
 function wbTasks(el, d) {
   const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进「' + d.proj[0][0] + '」', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];

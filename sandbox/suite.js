@@ -84,7 +84,7 @@ function secStores(B, tab, arg) {
   if (tab === '单店详情') return storeDetail(B, arg || curStore || BIZ.storesX[0]);
   curStore = null;
   B.innerHTML = '<div class="alertStrip"><span class="alertChip">🔴 巷子口2号店评分 3.6 · 差评预警</span><span class="alertChip warn">🟡 禾谷香3号店健康证 3 人待续期</span><span class="alertChip warn">🟡 炭火里5号店消防年检临近</span><span class="alertChip info">🔵 杭州湖滨店装修 82% · 预计 6 天后试营业</span></div>' +
-    '<div class="kpiRow">' + [['营业门店', '7<small> / 8 家</small>', '1 家装修中'], ['平均评分', '4.3<small> 分</small>', '▲ +0.1'], ['平均健康度', '88.6<small> 分</small>', '2 家低于 85'], ['本月总营收', '¥286.4<small> 万</small>', '▲ +12.6%']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div><div id="storeTbl"></div>';
+    '<div class="kpiRow">' + [['营业门店', '7<small> / 8 家</small>', '1 家装修中'], ['平均评分', '4.3<small> 分</small>', '▲ +0.1'], ['平均健康度', '88.6<small> 分</small>', '2 家低于 85'], ['本月总营收', (function () { var _p = suiteMonthPL(); return _p ? ('¥' + suiteWan(suitePLDisplay(_p).revU) + '<small> 万</small>') : '—<small> · 本月尚无账目</small>'; })(), '按本月账目']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div><div id="storeTbl"></div>';
   sheetTable = new Tabulator('#storeTbl', {
     data: BIZ.storesX, layout: 'fitColumns', height: 408,
     columns: [
@@ -125,27 +125,75 @@ function storeDetail(B, s) {
   B.insertAdjacentHTML('beforeend', '<div id="sdDeliv" style="margin-top:12px"></div>');
   if (typeof delivStoreBench === 'function') delivStoreBench($('#sdDeliv'), s);
 }
+/* 当月损益唯一口径（RUN-5）：读总账拼月（hq.js finMonthPL），无账目或
+ * 无成本拆分时返回 null，不编数。suite.js 是归档快照，本函数只做口径
+ * 归一；线上 twin.html 的同名页签由集成组按同一口径移植（见汇报）。 */
+function suiteMonthPL() {
+  try {
+    if (typeof finMonthPL !== 'function') return null;
+    var ym = null, y = 2026;
+    if (typeof gameDate === 'function') { var dt = gameDate(gDay); y = dt.getFullYear(); ym = y + '-' + String(dt.getMonth() + 1).padStart(2, '0'); }
+    else if (typeof SIM !== 'undefined' && SIM && typeof SIM._taxYm === 'function') { var t = SIM._taxYm(gDay); y = t.y; ym = t.ym; }
+    if (!ym) return null;
+    return finMonthPL(y, ym);
+  } catch (e) { return null; }
+}
+/* 0.1 万元展示换算（分 → 千元取整）：净利由取整后的行相减，展示精度上
+ * 营收 − 成本 = 净利润精确成立；finPLDisplay 在场时优先用它。 */
+function suitePLDisplay(pl) {
+  if (!pl) return null;
+  try { if (typeof finPLDisplay === 'function') return finPLDisplay(pl); } catch (e) {}
+  var u = function (c) { return Math.round((c || 0) / 100000); };
+  var revU = u(pl.revC);
+  if (pl.partial) return { ym: pl.ym, source: pl.source, days: pl.days, partial: true, revU: revU, rows: [], costU: null, netU: u(pl.netC), rate: pl.rate };
+  var rows = pl.rows.map(function (r) { return { key: r.key, label: r.label, wanU: u(r.amtC), pct: revU > 0 ? +(u(r.amtC) / revU * 100).toFixed(1) : 0 }; });
+  var costU = 0; rows.forEach(function (r) { costU += r.wanU; });
+  return { ym: pl.ym, source: pl.source, days: pl.days, partial: false, revU: revU, rows: rows, costU: costU, netU: revU - costU, rate: revU > 0 ? +((revU - costU) / revU * 100).toFixed(1) : 0 };
+}
+function suiteWan(u) { return (u / 10).toFixed(1); } // 0.1 万元单位 → 万元显示
 /* ================= 经营分析 ================= */
 function secAnalysis(B, tab) {
   setTabs(['损益总览', '单店对比', '成本中心'], tab);
-  $('#sheetSub').textContent = '本月账目 · 第 214 天';
+  $('#sheetSub').textContent = '本月账目 · ' + fmtDate(gDay);
   if (tab === '单店对比') {
     B.innerHTML = '<div class="miniCard glass"><h4>各门店月营收（柱）与利润率（线）</h4><div id="chCmp" style="height:400px"></div></div>';
     const ss = BIZ.storesX;
     const c = echarts.init($('#chCmp')); c.setOption({ tooltip: { trigger: 'axis' }, legend: { textStyle: { color: '#A9BCD2' } }, grid: { left: 56, right: 52, top: 34, bottom: 54 }, xAxis: { type: 'category', data: ss.map(s => s.name.replace(/（.*?）/, '').slice(0, 8)), axisLabel: { color: '#8FA6BE', rotate: 24 }, axisLine: AXD.axisLine }, yAxis: [{ type: 'value', name: '营收', ...AXD }, { type: 'value', name: '利润率%', ...AXD, splitLine: { show: false } }], series: [{ name: '月营收', type: 'bar', data: ss.map(s => s.revenue * 30), itemStyle: { color: '#E8890C', borderRadius: [5, 5, 0, 0] } }, { name: '利润率', type: 'line', yAxisIndex: 1, data: ss.map(s => +(s.profit / s.revenue * 100).toFixed(1)), itemStyle: { color: '#53B7F5' }, lineStyle: { width: 2.4 } }] });
     sheetCharts = [c]; return;
   }
+  var _pl = suiteMonthPL();
+  var _dp = suitePLDisplay(_pl);
   if (tab === '成本中心') {
-    const costs = [['食材成本', 94.5, 33.0, '+1.8%', 'mid'], ['人力成本', 68.7, 24.0, '+0.9%', ''], ['租金物业', 37.2, 13.0, '持平', ''], ['水电燃气', 25.8, 9.0, '-1.2%', ''], ['营销推广', 17.2, 6.0, '+12.4%', 'warn'], ['平台佣金', 14.3, 5.0, '+3.1%', 'mid'], ['折旧摊销', 8.6, 3.0, '持平', ''], ['税费其他', 20.0, 7.0, '+0.4%', '']];
-    B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比与同比</h4>' + costs.map(c => '<div class="staffBar"><span class="sn" style="width:96px">' + c[0] + '</span><span class="bar2"><i style="width:' + (c[2] * 2.6) + '%"></i></span><span style="width:118px;text-align:right;color:#EAF2FB">¥' + c[1] + ' 万 · ' + c[2].toFixed(1) + '%</span><span style="width:64px;text-align:right" class="' + (c[3].startsWith('+') && c[4] ? 'up' : '') + '">' + c[3] + '</span><span style="width:74px;text-align:right"><span class="pill ' + c[4] + '">' + (c[4] === 'warn' ? '需关注' : c[4] === 'mid' ? '观察' : '健康') + '</span></span></div>').join('') +
-      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">营销推广同比 +12.4% 主要来自抖音团购投放，ROI 3.8× 仍在健康区间；食材占比 33% 接近 34% 红线，猪肉涨价是主因。</div></div>';
+    if (!_dp) {
+      B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月账目还没产生，等今天打烊结算后再看。</div></div>';
+      return;
+    }
+    if (_dp.partial) {
+      B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出成本构成；明细见「月度 / 年度经营总表」。</div></div>';
+      return;
+    }
+    B.innerHTML = '<div class="miniCard glass"><h4>成本中心 · 占营收比</h4>' + _dp.rows.map(c => '<div class="staffBar"><span class="sn" style="width:96px">' + c.label + '</span><span class="bar2"><i style="width:' + Math.min(100, c.pct * 2.6) + '%"></i></span><span style="width:118px;text-align:right;color:#EAF2FB">¥' + suiteWan(c.wanU) + ' 万 · ' + c.pct.toFixed(1) + '%</span></div>').join('') +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">以上各行均取自本月账目；成本合计 ¥' + suiteWan(_dp.costU) + ' 万。</div></div>';
     return;
   }
-  const pl = [['营业收入', 286.4, 100, '+12.6%'], ['食材成本', -94.5, 33.0, '+14.8%'], ['人力成本', -68.7, 24.0, '+11.2%'], ['租金物业', -37.2, 13.0, '+2.1%'], ['水电燃气', -25.8, 9.0, '+8.4%'], ['营销推广', -17.2, 6.0, '+31.0%'], ['平台佣金', -14.3, 5.0, '+15.6%'], ['折旧摊销', -8.6, 3.0, '+1.0%'], ['税费及其他', -6.9, 2.4, '+4.2%']];
-  B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥286.4<small> 万</small>', '▲ +12.6%'], ['本月净利润', '¥28.1<small> 万</small>', '▲ +9.4%'], ['净利润率', '9.8<small> %</small>', '行业均值 8.1%'], ['现金余额', '¥265,700', '可支撑 2.3 个月']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
-    '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th><th class="r">环比</th></tr>' +
-    pl.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + r[1].toFixed(1) + '</td><td class="r">' + (r[0] === '营业收入' ? '100%' : r[2].toFixed(1) + '%') + '</td><td class="r">' + r[3] + '</td></tr>').join('') +
-    '<tr class="tot"><td>净利润</td><td class="r">+28.1</td><td class="r">9.8%</td><td class="r">+9.4%</td></tr></table></div>';
+  /* 损益总览：营收、成本、净利润全部取自当月账目同一口径，净利润 = 营收 − 成本（分毫不差）；无账目时不编数。 */
+  if (!_dp) {
+    B.innerHTML = '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月账目还没产生，等今天打烊结算后再看。</div></div>';
+    return;
+  }
+  var _cashTxt = '—';
+  try { if (typeof GAME_CASH !== 'undefined' && GAME_CASH != null) _cashTxt = fmt(GAME_CASH); } catch (e) {}
+  var _srcNote = _dp.source === 'estimate' ? ' · 估算' : '';
+  if (_dp.partial) {
+    B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + suiteWan(_dp.revU) + '<small> 万</small>', '本月账目 · 估算'], ['本月净利润', '¥' + suiteWan(_dp.netU) + '<small> 万</small>', '本月账目 · 估算'], ['净利润率', _dp.rate + '<small> %</small>', '本月账目 · 估算'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+      '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><div style="font-size:12px;color:var(--mut);font-weight:700">本月只有营收与盈亏汇总，没有成本明细，列不出完整损益表；明细见「月度 / 年度经营总表」。</div></div>';
+    return;
+  }
+  var _plRows = [['营业收入', _dp.revU, 100]].concat(_dp.rows.map(r => [r.label, -r.wanU, r.pct]));
+  B.innerHTML = '<div class="kpiRow">' + [['本月营收', '¥' + suiteWan(_dp.revU) + '<small> 万</small>', '本月账目' + _srcNote], ['本月净利润', '¥' + suiteWan(_dp.netU) + '<small> 万</small>', '营收 − 成本'], ['净利润率', _dp.rate + '<small> %</small>', '行业均值 8.1%'], ['现金余额', _cashTxt, '']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+    '<div class="miniCard glass"><h4>合并损益表 · 本月（万元）</h4><table class="pl"><tr><th>项目</th><th class="r">金额</th><th class="r">占营收</th></tr>' +
+    _plRows.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + suiteWan(r[1]) + '</td><td class="r">' + r[2].toFixed(1) + '%</td></tr>').join('') +
+    '<tr class="tot"><td>净利润</td><td class="r">+' + suiteWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
 }
 /* ================= 总部管理 ================= */
 function secHQ(B, tab) {
@@ -227,7 +275,9 @@ function secMarket(B, tab) {
   setTabs(['进行中活动', '会员 CRM', '口碑评价', '竞品情报'], tab);
   $('#sheetSub').textContent = '品牌与增长 · 本月营销预算 ¥60,000';
   if (tab === '会员 CRM') {
-    B.innerHTML = '<div class="kpiRow">' + [['会员总数', '124,380<small> 人</small>', '▲ 本月 +3,214'], ['储值余额', '¥386<small> 万</small>', '锁定未来消费'], ['复购率（30 天）', '41<small> %</small>', '▲ +2.3pt'], ['会员客单价', '¥86', '非会员 ¥61']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+    var _rep = 41;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.delivRepurchase === 'function') { var _rv = GAME.sel.delivRepurchase(); if (typeof _rv === 'number') _rep = _rv; } } catch (e) {}
+    B.innerHTML = '<div class="kpiRow">' + [['会员总数', '124,380<small> 人</small>', '▲ 本月 +3,214'], ['储值余额', '¥386<small> 万</small>', '锁定未来消费'], ['复购率（30 天）', _rep + '<small> %</small>', '▲ +2.3pt'], ['会员客单价', '¥86', '非会员 ¥61']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       '<div class="miniCard glass"><h4>会员等级体系</h4><table class="pl"><tr><th>等级</th><th class="r">人数</th><th class="r">占比</th><th class="r">客单价</th><th>核心权益</th></tr>' + [['普通会员', '86,240', '69.3%', '¥64', '积分兑换 · 生日券'], ['银卡会员', '24,860', '20.0%', '¥82', '9.5 折 · 免排队通道'], ['金卡会员', '10,420', '8.4%', '¥108', '9 折 · 新品优先尝'], ['黑金会员', '2,860', '2.3%', '¥156', '8.8 折 · 专属客服 · 包间预留']].map(r => '<tr><td>' + r[0] + '</td><td class="r">' + r[1] + '</td><td class="r">' + r[2] + '</td><td class="r">' + r[3] + '</td><td>' + r[4] + '</td></tr>').join('') + '</table></div>';
     return;
   }

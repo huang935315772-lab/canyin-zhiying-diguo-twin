@@ -888,11 +888,66 @@ function immStoreVisit(storeId) {
   var cookLabel = cookAvg == null ? '暂无数据' : cookAvg < 16 ? '顺畅' : cookAvg <= 25 ? '偏慢' : '告急';
   var praise = st.praiseLog[storeId];
   var canPraise = !(praise && day - praise.day < 7);
+  /* v1.8 重版：今日客流按店拆分读 SIM.flowState（todayPaid/todayRev/todayArrived），
+   * 无 flowState 时为 null，界面显示「—」，不编数。 */
+  var flow = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
   return {
     storeId: storeId, storeName: s.name, health: health, mgrName: mgrName, mgrPid: mgrPid,
     mgrSatisfaction: mgrRec ? mgrRec.satisfaction : null, mgrMood: mgrRec ? mgrRec.mood : null, mgrStress: mgrRec ? mgrRec.stress : null,
     line: line, cookAvg: cookAvg, cookLabel: cookLabel, badToday: badToday,
+    todayOrders: flow ? (flow.todayPaid || 0) : null, todayRev: flow ? (flow.todayRev || 0) : null,
+    todayArrived: flow ? (flow.todayArrived || 0) : null,
     canPraise: canPraise, praiseCooldownDays: canPraise ? 0 : 7 - (day - praise.day),
+  };
+}
+
+/* ---------- #4 进店视察 · 重版（v1.8）：推门进店全景 + 后厨状态模拟 ---------- *
+ * 在轻版之上补，不拆轻版：汇报句、三按钮后果、7 天表扬冷却、整改结算全部复用
+ * 轻版函数。场景里所有数字都读真实数（flowState / _custCookAvgMin / 门店字段），
+ * 没有对应真实数的项不显示、不编数。 */
+function immStoreScene(storeId) {
+  var base = immStoreVisit(storeId);
+  if (!base) return null;
+  var s = _immStoreById(storeId);
+  var flow = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
+  var f = flow || {};
+  var toCook = f.toCook || 0, cooking = f.cooking || 0, ready = f.ready || 0;
+  var queue = f.queue || 0, seated = f.seated || 0, lost = f.lost || 0;
+  var kitchenNote, hallNote;
+  if (!flow) kitchenNote = '后厨这会儿看不到实时动静';
+  else if (toCook > cooking && toCook > 0) kitchenNote = '等着下锅的单比灶上做的还多，后厨正在赶';
+  else if (cooking > 0 && toCook === 0) kitchenNote = '灶上正做着，单子跟得上';
+  else if (cooking === 0 && toCook === 0 && (f.todayPaid || 0) > 0) kitchenNote = '这会儿后厨刚喘口气，单子都出了';
+  else kitchenNote = '后厨还没开火';
+  if (!flow) hallNote = '前厅这会儿看不到实时动静';
+  else if (queue >= 5) hallNote = '门口排起了队，得想办法翻台快一点';
+  else if (lost > 0) hallNote = '今天已经有 ' + lost + ' 位客人等不及先走了';
+  else if (seated > 0) hallNote = '前厅坐得满满当当，气氛不错';
+  else hallNote = '前厅这会儿没什么人';
+  var covName = null, covKm = null;
+  try {
+    if (typeof kitchenCoverage === 'function') {
+      var cov = kitchenCoverage(storeId);
+      if (cov && cov.kitchen) {
+        covName = cov.kitchen.name || null;
+        covKm = (typeof cov.distKm === 'number') ? Math.round(cov.distKm * 10) / 10 : null;
+      }
+    }
+  } catch (e) {}
+  return {
+    storeId: storeId, storeName: s.name, city: s.city || '', zone: s.zone || '',
+    status: s.status || '营业中', cert: s.cert || '', seats: s.seats || 40, staff: s.staff || 12,
+    rating: (typeof s.rating === 'number') ? s.rating : null,
+    health: base.health, mgrName: base.mgrName, mgrPid: base.mgrPid,
+    mgrSatisfaction: base.mgrSatisfaction, mgrMood: base.mgrMood, mgrStress: base.mgrStress,
+    line: base.line, cookAvg: base.cookAvg, cookLabel: base.cookLabel, badToday: base.badToday,
+    canPraise: base.canPraise, praiseCooldownDays: base.praiseCooldownDays,
+    todayOrders: base.todayOrders, todayRev: base.todayRev, todayArrived: base.todayArrived,
+    todayDeliv: f.todayDeliv || 0,
+    hall: { queue: queue, seated: seated, served: f.served || 0, paying: f.paying || 0, lost: lost, arrived: f.todayArrived || 0, note: hallNote },
+    kitchen: { toCook: toCook, cooking: cooking, ready: ready, note: kitchenNote, covName: covName, covKm: covKm },
   };
 }
 function immVisitPraise(storeId) {

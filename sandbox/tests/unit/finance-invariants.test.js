@@ -239,16 +239,29 @@ describe('C4 股权桥恒等式', () => {
     expect(bs.leaseCaliber).toContain('费用化');
     expect(bs.caliberVer).toBe('VAL-CALIBER-1');
   });
-  test('C8 负净资产：报告显著披露且收益法不出值（2026-12-04 定案，桥随 DCF 无值而缺省）', () => {
+  test('C8 负净资产：报告出资产基础法补充提示 + 局限性显著披露，收益法不出值，桥随 DCF 无值而缺省（v1.8 任务 4，按稿 §13）', () => {
     const g = fresh(); healthy(g);
     ev(g, 'GAME.state.money.cash = -5000000'); // 现金深负 → 备考净资产为负
-    const r = ev(g, `(function(){ var rep = valRunValuation({ _noArch: true }); return { neg: rep.negativeNetAssets, lim: rep.limitations.join(' '), bridge: rep.bridge, dcfOk: rep.dcfBase.ok, waccBp: rep.wacc.waccBp }; })()`);
+    const r = ev(g, `(function(){ var rep = valRunValuation({ _noArch: true }); return { neg: rep.negativeNetAssets, lim: rep.limitations.join(' '), bridge: rep.bridge, dcfOk: rep.dcfBase.ok, waccBp: rep.wacc.waccBp, assetBase: rep.assetBase, bsNet: rep.bs.netAssetsC, html: valReportHTML(rep) }; })()`);
     expect(r.neg).toBe(true);
+    expect(r.bsNet).toBeLessThan(0);
+    expect(r.assetBase).toBeTruthy();
+    expect(r.assetBase.valueC).toBe(r.bsNet); // 资产基础法提示 = 备考净资产
+    expect(r.assetBase.valueC).toBeLessThan(0);
     expect(r.lim).toContain('净资产为零或为负');
+    expect(r.lim).toContain('资产基础法');
     expect(r.lim).toContain('不出值');
+    expect(r.html).toContain('资产基础法补充提示'); // 报告页显著披露，不只在局限清单里
+    expect(r.html).toContain('不高于零');
     expect(r.waccBp).toBe(null);      // 权重不成立 → 无 WACC
     expect(r.dcfOk).toBe(false);      // 收益法不出值
     expect(r.bridge).toBe(null);      // 无 EV 则无桥（桥恒等式本身由 C4 在有值时锁定）
+  });
+  test('资产基础法补充提示恒有：净资产为正时 valueC 仍等于备考净资产', () => {
+    const g = fresh(); healthy(g); simStub(g);
+    const r = ev(g, `(function(){ var rep = valRunValuation({ _noArch: true }); return { neg: rep.negativeNetAssets, assetBase: rep.assetBase, bsNet: rep.bs.netAssetsC }; })()`);
+    expect(r.assetBase).toBeTruthy();
+    expect(r.assetBase.valueC).toBe(r.bsNet);
   });
 });
 describe('备考资产负债表', () => {

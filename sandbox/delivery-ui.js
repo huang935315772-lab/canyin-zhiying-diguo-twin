@@ -35,7 +35,7 @@ function secDelivery(B, tab) {
   var d = null;
   try { d = (typeof delivState === 'function') ? delivState() : GAME.state.delivery; } catch (e) { d = GAME.state.delivery; }
   if (!d) { B.innerHTML = '<div class="miniCard glass"><h4>今天还没有配送单</h4><div class="cpNote">外卖单会在门店出餐后自动进来，也可以在下面下一单试试。</div></div>'; return; }
-  var st = d.stats || { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: 41 };
+  var st = d.stats || { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41) };
   var rate = st.todayDeliv ? Math.round(st.todayOnTime / st.todayDeliv * 100) : 100;
   if (tab === '骑手') {
     var rows = (d.riders || []).map(function (r) {
@@ -46,12 +46,11 @@ function secDelivery(B, tab) {
   }
   if (tab === '费用结算') {
     var led = (d.ledger || []).slice(-30).reverse();
-    var tot = { amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, profit: 0 };
-    (d.ledger || []).forEach(function (l) { tot.amount += l.amount || 0; tot.fee += l.fee || 0; tot.providerFee += l.providerFee || 0; tot.subsidy += l.subsidy || 0; tot.compensation += l.compensation || 0; tot.profit += l.profit || 0; });
+    var tot = (typeof delivLedgerSum === 'function') ? delivLedgerSum(d.ledger || []) : { amount: 0, fee: 0, providerFee: 0, subsidy: 0, compensation: 0, profit: 0, income: 0, costs: 0 };
     var lrows = led.map(function (l) {
       return '<tr><td>' + l.id + '</td><td>' + delivStoreName(l.storeId) + '</td><td class="r">¥' + (l.amount || 0) + '</td><td class="r">¥' + (l.fee || 0) + '</td><td class="r">¥' + (l.providerFee || 0) + '</td><td class="r">¥' + (l.subsidy || 0) + '</td><td class="r">¥' + (l.compensation || 0) + '</td><td class="r">' + (l.profit >= 0 ? '+' : '') + '¥' + (l.profit || 0) + '</td><td>' + (l.rating ? l.rating + ' 分' : '—') + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && l.anomaly && DELIV_ANOMALY_LABEL[l.anomaly]) ? DELIV_ANOMALY_LABEL[l.anomaly] : (l.anomaly || '—')) + '</td></tr>';
     }).join('');
-    B.innerHTML = '<div class="kpiRow">' + [['菜品收入', '¥' + tot.amount.toLocaleString(), '已签收与已退款的单合计'], ['顾客配送费', '¥' + tot.fee.toLocaleString(), '先扣第三方费用与补贴'], ['第三方费用', '¥' + tot.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + tot.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + tot.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (tot.profit >= 0 ? '+' : '') + '¥' + tot.profit.toLocaleString(), '扣完费用与赔偿后剩下']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+    B.innerHTML = '<div class="kpiRow">' + [['菜品收入', '¥' + tot.amount.toLocaleString(), '只计已签收的单；取消的单没收到钱'], ['顾客配送费', '¥' + tot.fee.toLocaleString(), '先扣第三方费用与补贴'], ['第三方费用', '¥' + tot.providerFee.toLocaleString(), '顺丰同城 · 达达 · 闪送'], ['企业补贴', '¥' + tot.subsidy.toLocaleString(), '高峰与雨天给骑手的激励'], ['异常赔偿', '¥' + tot.compensation.toLocaleString(), '超时与损坏的赔付'], ['配送毛利', (tot.profit >= 0 ? '+' : '') + '¥' + tot.profit.toLocaleString(), '扣完费用与赔偿后剩下']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
       '<div class="miniCard glass"><h4>每单一笔账 · 最近 30 单</h4><div class="cpNote">配送费不是全算利润：第三方费用、补贴与赔偿先扣掉，剩下的才是毛利。菜品食材成本在每天打烊结算时一次扣。</div><table class="pl"><tr><th>单号</th><th>门店</th><th class="r">菜品</th><th class="r">配送费</th><th class="r">第三方费</th><th class="r">补贴</th><th class="r">赔偿</th><th class="r">毛利</th><th>评分</th><th>异常</th></tr>' + (lrows || '<tr><td colspan="10">今天还没有结清的配送单</td></tr>') + '</table></div>';
     return;
   }
@@ -64,7 +63,7 @@ function secDelivery(B, tab) {
   var drows = done.map(function (o) {
     return '<tr><td>' + o.id + '</td><td>' + delivStoreName(o.storeId) + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td class="r">¥' + o.fee + '</td><td>' + delivStateCn(o.state) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td class="r">' + (o.cost.profit >= 0 ? '+' : '') + '¥' + o.cost.profit + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && o.anomaly && DELIV_ANOMALY_LABEL[o.anomaly.type]) ? DELIV_ANOMALY_LABEL[o.anomaly.type] : '—') + '</td></tr>';
   }).join('');
-  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || 41) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
     '<div class="toolRow"><button class="actBtn" id="dvNew">来一单外卖</button><button class="actBtn" id="dvNewPick">来一单自提</button><span class="cnt" id="dvMsg"></span></div>' +
     '<div class="miniCard glass"><h4>在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="9">现在没有在途的单</td></tr>') + '</table></div>' +
     '<div class="miniCard glass"><h4>最近完结 · ' + done.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>评分</th><th class="r">毛利</th><th>异常</th></tr>' + (drows || '<tr><td colspan="9">今天还没有完结的单</td></tr>') + '</table></div>';

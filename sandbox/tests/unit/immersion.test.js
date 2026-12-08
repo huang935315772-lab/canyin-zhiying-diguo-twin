@@ -798,3 +798,67 @@ test('#12 付款：immPayEnqueueIfBig 只对 ≥¥50,000 已批准单即时请�
   expect(it.kind).toBe('pay');
   expect(ev(g, `immQueueList().find(q => q.payload && q.payload.apprIds && q.payload.apprIds[0] === __b.id)`)).toBeTruthy();
 });
+
+/* ================= RUN-10：晨间重复代码——晨报只由日界递一次 =================
+ * 重复段定位：两处 immMorningBrief(day) 触发——
+ * ① immersion.js:2149 immDayBoundary(day)（sim.js _onDayBoundary 调，日界总入口）；
+ * ② immersion-ui.js:894 immPump()（1.5 秒轮询，换天时补调）。
+ * 留 ①（结构更完整：结算后才有昨日营收读数，且是 sim 日界十步之一；被 sim.js 引用）、
+ * 删 ②。删 ② 的直接风险是旧代码下这条回归路径：晨报经渲染抛错结案
+ * （immCloseCurrent('render-error')，不走 _immExecute，lastMorningDay 不置位）
+ * 后读档重载，泵的 _immPumpMorningDay 已重置，会再递一份晨报、EVLOG 再记一笔。
+ * 以下三例分别断言：日界+泵轮询只递一份且不碰钱/账；旁路结案+界面重载后泵不补递；
+ * 跨天日界各递一份、不叠加。 */
+function _run10ActiveMornings() {
+  return ev(g, `immQueueList().filter(q => q.kind === 'morning').length`);
+}
+function _run10MorningIds() {
+  return ev(g, `immQueueList().filter(q => q.kind === 'morning').map(q => q.id)`);
+}
+function _run10EvlogLen() { return ev(g, 'GAME.state.evlog.length'); }
+function _run10Cash() { return ev(g, 'GAME_CASH'); }
+
+test('RUN-10：日界递晨报后泵轮询两次——仍恰好一份晨报，现金与 EVLOG 不动', () => {
+  loadImmUI(g);
+  ev(g, 'immDayBoundary(214)');
+  expect(_run10ActiveMornings()).toBe(1);
+  const ids0 = _run10MorningIds();
+  const cash0 = _run10Cash();
+  const evlog0 = _run10EvlogLen();
+  ev(g, 'immPump()'); ev(g, 'immPump()');
+  expect(_run10ActiveMornings()).toBe(1);
+  expect(_run10MorningIds()).toEqual(ids0); /* 同一份，没被替换或追加 */
+  expect(_run10Cash()).toBe(cash0);
+  expect(_run10EvlogLen()).toBe(evlog0); /* 无第二笔 immersion.enqueue 记账 */
+});
+
+test('RUN-10：晨报旁路结案（渲染抛错，不置 lastMorningDay）+ 界面层重载后——泵不补递第二份', () => {
+  loadImmUI(g);
+  ev(g, 'immDayBoundary(214)');
+  expect(_run10ActiveMornings()).toBe(1);
+  /* 把晨报置为当前项后走渲染抛错结案：绕过 _immExecute，lastMorningDay 保持 -1 */
+  ev(g, `globalThis.__m = immQueueList().find(q => q.kind === 'morning'); __m.status = 'showing'; GAME.state.immersion.current = __m.id;`);
+  ev(g, `immCloseCurrent('render-error')`);
+  expect(ev(g, `GAME.state.immersion.queue.find(q => q.id === __m.id).status`)).toBe('done');
+  expect(ev(g, 'GAME.state.immersion.lastMorningDay')).toBe(-1);
+  expect(_run10ActiveMornings()).toBe(0);
+  const cash0 = _run10Cash();
+  const evlog0 = _run10EvlogLen();
+  loadImmUI(g); /* 模拟读档重载：界面层重跑，泵状态重置 */
+  ev(g, 'immPump()'); ev(g, 'immPump()');
+  expect(_run10ActiveMornings()).toBe(0); /* 旧代码此处会再递一份 */
+  expect(_run10Cash()).toBe(cash0);
+  expect(_run10EvlogLen()).toBe(evlog0);
+});
+
+test('RUN-10：跨天日界各递一份——214 的过期、215 的恰好一份', () => {
+  loadImmUI(g);
+  ev(g, 'immDayBoundary(214)');
+  expect(_run10ActiveMornings()).toBe(1);
+  ev(g, 'GAME.mut.time.advanceDays(1)'); /* →215 */
+  ev(g, 'SIM.day = 215;');
+  ev(g, 'immDayBoundary(215)');
+  expect(_run10ActiveMornings()).toBe(1);
+  expect(ev(g, `immQueueList().find(q => q.kind === 'morning').createdDay`)).toBe(215);
+  expect(ev(g, `GAME.state.immersion.queue.filter(q => q.kind === 'morning' && q.status === 'expired').length`)).toBe(1);
+});

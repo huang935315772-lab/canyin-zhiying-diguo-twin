@@ -1643,7 +1643,7 @@ SIM._hrRule = function () {
   let picked = 0;
   for (let i = 0; i < emps.length && picked < 2; i++) {
     const e = emps[i];
-    if (e.potential !== '高' || e.perf < 88 || e.level === '总监') continue;
+    if (e.potential !== '高' || e.perf < 85 || e.level === '总监') continue; /* RUN-8：提名门槛 88→85（花名册最高分 87，88 从不触发） */
     picked++;
     if (!SIM._dirty('hr:' + e.id, e.perf, 30)) continue;
     if (SIM._seenFeed(e.name + ' 的晋升考察', 5)) continue;
