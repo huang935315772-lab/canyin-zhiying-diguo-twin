@@ -1646,15 +1646,38 @@ function capCapitalHome(el, B, d) {
   var body = el.querySelector('#capBody');
   var sum = capAccountSummary(capUiAcct);
   if (capUiTab === 'overview') {
+    var _bsCard = '';
+    if (capUiAcct === 'founder') {
+      _bsCard = '<div class="miniCard glass" style="margin-top:10px"><h4>银行与证券账户之间转钱</h4>' +
+        '<div style="font-size:12px;color:var(--mut);font-weight:700">个人银行账户 ' + capMoneyC(sum.bankC || 0) + ' · 证券账户可用 ' + capMoneyC(sum.availC) + '。转出只认已经交收的钱，当天卖出股票的钱要下一个交易日才能转出。</div>' +
+        '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><input id="capBankSecAmt" type="number" min="0" step="0.01" placeholder="金额（¥）" style="width:140px"><button class="actBtn" id="capBankSecIn">转入证券账户</button><button class="actBtn blue" id="capBankSecOut">转回银行账户</button><span id="capBankSecMsg" style="font-size:12px;font-weight:800"></span></div></div>';
+    }
     body.innerHTML = capKpiRow([
       [capUiAcct === 'corp' ? '集团证券账户资产' : '个人证券账户资产', capMoneyC(sum.netAssetC - (capUiAcct === 'founder' ? sum.bankC || 0 : 0)), '可用 ' + capMoneyC(sum.availC) + ' · 冻结 ' + capMoneyC(sum.frozenC) + ' · 待交收 ' + capMoneyC(sum.unsettledC)],
       ['持仓市值', capMoneyC(sum.posValueC), '浮动盈亏 ' + capMoneyC(sum.floatPnlC)],
       capUiAcct === 'founder' ? ['个人银行账户', capMoneyC(sum.bankC || 0), '个人净资产 ' + capMoneyC(sum.netWorth ? sum.netWorth.netC : 0)] : ['公司现金', capMoneyC(capCompanyCashYuan() * 100), '与证券账户之间只能走调拨'],
       ['大盘', st.regime.state, '沪深300 ' + capFmtPct(capChangeOf(st, '000300.SH')) + ' · 模拟行情'],
-    ]) + '<div class="miniCard glass" id="capPos" style="margin-top:10px"></div>' +
+    ]) + _bsCard + '<div class="miniCard glass" id="capPos" style="margin-top:10px"></div>' +
       '<h4 style="margin-top:12px">市场消息</h4>' + (st.marketNews.length ? st.marketNews.slice(0, 8).map(function (n) { return '<div style="font-size:12px;padding:3px 0">' + (typeof fmtDateShort === 'function' ? fmtDateShort(n.day) : n.day) + ' · ' + capEsc(n.text) + '</div>'; }).join('') : '<div style="font-size:12px;color:var(--mut)">今天还没有新消息。</div>') +
       (st.watch.length ? '<h4 style="margin-top:12px">自选股</h4>' + st.watch.map(function (sym) { return '<div style="font-size:12px">' + capEsc(st.inst[sym] ? st.inst[sym].name : sym) + ' ' + capPriceC(capNowPriceC(st, sym)) + ' 元 ' + capFmtPct(capChangeOf(st, sym)) + '</div>'; }).join('') : '');
     capRenderPositions(body.querySelector('#capPos'), st);
+    if (capUiAcct === 'founder') {
+      /* 银证转账入口（稿 §3.2 末）：只调 GAME.mut.capital.bankSecTransfer（唯一写入口），
+       * 金额按元输、分算；成功重绘刷新余额并留确认，失败原样显示函数返回的 reason。 */
+      var _bsDo = function (dir) {
+        var _amtEl = body.querySelector('#capBankSecAmt'), _msgEl = body.querySelector('#capBankSecMsg');
+        var _yuan = parseFloat((_amtEl && _amtEl.value) || '0');
+        var _c = Math.round(_yuan * 100);
+        var _r = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.capital && typeof GAME.mut.capital.bankSecTransfer === 'function') ? GAME.mut.capital.bankSecTransfer(dir, _c) : capBankSecTransfer(dir, _c);
+        if (!_r.ok) { if (_msgEl) { _msgEl.textContent = '转不出去：' + (_r.reason || ''); _msgEl.style.color = '#FF9D9D'; } return; }
+        var _okMsg = dir === 'in' ? '✔ 已转入证券账户 ' + capMoneyC(_c) : '✔ 已转回银行账户 ' + capMoneyC(_c);
+        capCapitalHome(el, B, d);
+        var _m2 = el.querySelector('#capBankSecMsg'); if (_m2) { _m2.textContent = _okMsg; _m2.style.color = '#7BC98F'; }
+      };
+      var _bsIn = body.querySelector('#capBankSecIn'), _bsOut = body.querySelector('#capBankSecOut');
+      if (_bsIn) _bsIn.addEventListener('click', function () { _bsDo('in'); });
+      if (_bsOut) _bsOut.addEventListener('click', function () { _bsDo('out'); });
+    }
   } else if (capUiTab === 'stocks') {
     capRenderStocksTab(body, st, el, B, d);
   } else if (capUiTab === 'funds') {

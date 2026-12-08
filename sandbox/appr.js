@@ -141,6 +141,9 @@ function seedAppr() {
 /* 默认视图「待办」= 待审批 + 已批准未执行：批准后卡片不消失，执行付款按钮一直在默认视图里；
  * 已执行/已付款的单子状态已变，不在待办里，按原规则归档（切「全部状态」可见）。 */
 let apprFilter = { type: '', status: '待办', dept: '' };
+/* v1.7：发起审批的常驻提示位（#naMsg）。空表单点「提交审批」只弹瞬时 toast 会被当成死按钮，
+ * 所以把提示写进常驻 span；renderAppr 重绘时从这里恢复文案。 */
+var _naMsgState = { text: '', color: '#7BC98F' };
 function refreshApprUI() { if (document.getElementById('apprList')) { const B = $('#sheetBody'); if (B) renderAppr(B); } }
 function apprStatusPill(s) { return s === '待审批' ? '<span class="pill mid">待审批</span>' : s === '已批准' ? '<span class="pill">已批准 · 待执行</span>' : s === '已驳回' ? '<span class="pill warn">已驳回</span>' : s === '退回修改' ? '<span class="pill warn">退回修改</span>' : s === '已付款' ? '<span class="pill">已付款</span>' : '<span class="pill">已执行</span>'; }
 function renderAppr(B) {
@@ -154,7 +157,7 @@ function renderAppr(B) {
   const list = APPR.filter(a => (!apprFilter.type || a.type === apprFilter.type) && _apprStatusHit(a.status) && (!apprFilter.dept || a.dept === apprFilter.dept));
   B.innerHTML = '<div class="kpiRow">' + [['待审批', pend + ' 件'], ['已批准 / 已执行', done + ' 件'], ['已驳回', rej + ' 件'], ['预算占用合计', fmt(held)]].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
     (heldRows.length ? kvCard('预算占用（审批提交即冻结，驳回/执行后释放）', heldRows) : '<div class="miniCard glass" style="margin-bottom:12px"><h4>预算占用</h4><div style="font-size:12px;color:var(--mut);font-weight:700">暂无预算占用 · 提交审批即冻结对应金额，驳回或执行付款后释放。</div></div>') +
-    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起审批</h4><div class="formGrid"><div><label>审批类型</label><select id="naType">' + APPR_TYPES.map(t => '<option>' + t.type + '</option>').join('') + '</select></div><div><label>申请部门</label><select id="naDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>申请人</label><input id="naWho" placeholder="如：王磊"></div><div><label>申请金额（¥，无金额填 0）</label><input id="naAmt" type="number" value="10000" min="0"></div><div><label>具体事项</label><input id="naTitle" placeholder="如：11 月蔬菜批量采购"></div><div><label>详情说明</label><input id="naDetail" placeholder="如：向江南果菜采购蔬菜 1.8 吨"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="naGo">提交审批</button><span style="font-size:12px;color:var(--mut);font-weight:700">提交后按金额自动定级：≤¥5 万两级，¥5–50 万三级，>¥50 万或重大投资加董事会；申请人回避本级。</span></div></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起审批</h4><div class="formGrid"><div><label>审批类型</label><select id="naType">' + APPR_TYPES.map(t => '<option>' + t.type + '</option>').join('') + '</select></div><div><label>申请部门</label><select id="naDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>申请人</label><input id="naWho" placeholder="如：王磊"></div><div><label>申请金额（¥，无金额填 0）</label><input id="naAmt" type="number" value="10000" min="0"></div><div><label>具体事项</label><input id="naTitle" placeholder="如：11 月蔬菜批量采购"></div><div><label>详情说明</label><input id="naDetail" placeholder="如：向江南果菜采购蔬菜 1.8 吨"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="naGo">提交审批</button><span id="naMsg" style="font-size:12px;font-weight:800;color:' + _naMsgState.color + '">' + _naMsgState.text + '</span><span style="font-size:12px;color:var(--mut);font-weight:700">提交后按金额自动定级：≤¥5 万两级，¥5–50 万三级，>¥50 万或重大投资加董事会；申请人回避本级。</span></div></div>' +
     '<div class="toolRow" style="margin-bottom:10px"><select id="afType"><option value="">全部类型</option>' + APPR_TYPES.map(t => '<option' + (apprFilter.type === t.type ? ' selected' : '') + '>' + t.type + '</option>').join('') + '</select><select id="afStatus"><option value="">全部状态</option><option value="待办"' + (apprFilter.status === '待办' ? ' selected' : '') + '>待办事项</option>' + ['待审批', '已批准', '已驳回', '退回修改', '已执行', '已付款'].map(s => '<option' + (apprFilter.status === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select><select id="afDept"><option value="">全部部门</option>' + DEPTS.map(d => '<option' + (apprFilter.dept === d.name ? ' selected' : '') + '>' + d.name + '</option>').join('') + '</select><span style="font-size:12px;color:var(--mut);font-weight:700" id="afCount">共 ' + list.length + ' 条</span></div>' +
     '<div id="apprList">' + list.map(a => {
       const cur = curLevel(a);
@@ -170,10 +173,18 @@ function renderAppr(B) {
   $('#naType').addEventListener('change', e => { const t = APPR_TYPES.find(x => x.type === e.target.value); $('#naDept').value = t.dept === '各业务部门' ? '运营管理中心' : t.dept; });
   $('#naGo').addEventListener('click', () => {
     const type = $('#naType').value, dept = $('#naDept').value, who = $('#naWho').value.trim(), amt = +$('#naAmt').value || 0, title = $('#naTitle').value.trim();
-    if (!who || !title) { toastMsg('请填写申请人与具体事项。'); return; }
+    if (!who || !title) {
+      _naMsgState = { text: '请先填申请人与具体事项。', color: '#FF9D9D' };
+      const m0 = $('#naMsg'); if (m0) { m0.textContent = _naMsgState.text; m0.style.color = _naMsgState.color; }
+      toastMsg('请填写申请人与具体事项。');
+      renderAppr(B);
+      return;
+    }
     const a = newAppr(type, dept, who, amt, title, $('#naDetail').value.trim() || title);
     toastMsg('✔ 审批已提交：' + a.no + ' · ' + a.levels.length + ' 级审批 · ' + (a.money && amt ? '预算已占用 ' + fmt(amt) : '无金额') + '。');
     renderAppr(B);
+    _naMsgState = { text: '✔ 已提交 ' + a.no + ' · 待审批 ' + APPR.filter(x => x.status === '待审批').length + ' 件', color: '#7BC98F' };
+    const m1 = $('#naMsg'); if (m1) { m1.textContent = _naMsgState.text; m1.style.color = _naMsgState.color; }
   });
   $('#afType').addEventListener('change', e => { apprFilter.type = e.target.value; renderAppr(B); });
   $('#afStatus').addEventListener('change', e => { apprFilter.status = e.target.value; renderAppr(B); });

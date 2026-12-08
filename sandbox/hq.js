@@ -510,7 +510,17 @@ function renderMod(el, d, mod) {
           else { mountChart('#frCashChart', opt, c => { _frChart = c; }); }
         }
       } else {
-        $('#frRangeMetrics').innerHTML = '<span style="color:#F5C86B">还没有留下逐日账目，趋势图等有账目后再看。</span>';
+        // 空区间也要随窗口变化：写明是哪个区间、账本里一共留了多少天账目；
+        // 若此前画过图，先清掉旧图，避免旧图配新文案误导。
+        if (_frChart && !_frChart.isDisposed() && typeof _frChart.clear === 'function') { try { _frChart.clear(); } catch (e) {} }
+        var _daySet = {};
+        try {
+          var _ms0 = (typeof finMoneyState === 'function') ? finMoneyState() : null;
+          if (_ms0 && _ms0.journalDaily) Object.keys(_ms0.journalDaily).forEach(function (k) { _daySet[+k] = 1; });
+          if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) SIM.cashHistory.forEach(function (h) { if (h && typeof h.day === 'number') _daySet[h.day] = 1; });
+        } catch (e) {}
+        var _totDays = Object.keys(_daySet).length;
+        $('#frRangeMetrics').innerHTML = '<span style="color:#F5C86B">近 ' + winDays + ' 天暂无逐日账目' + (_totDays > 0 ? '（账本里共有 ' + _totDays + ' 天账目，换更大的区间试试）' : '') + '，趋势图等有账目后再看。</span>';
       }
 
       // 4) 月度 / 年度汇总表（只列有账目的月份；估算月份逐行标注）
