@@ -36,7 +36,7 @@ var DM_DEFAULT_ZONE_KM = 3;
  * 6 城为扩张计划的 6 城；其余 29 城瓦片已在仓库，按同样格式加行即可。 */
 var DM_CITIES = [
   { name: '广州', full: '广州市', province: '广东省', key: 'guangzhou', center: [113.3300, 23.1330], zoom: 13.6 },
-  { name: '深圳', full: '深圳市', province: '广东省', key: 'shenzhen', center: [113.9950, 22.5400], zoom: 13.4 },
+  { name: '深圳', full: '深圳市', province: '广东省', key: 'shenzhen', center: [114.0570, 22.5430], zoom: 13.4 },
   { name: '上海', full: '上海市', province: '上海市', key: 'shanghai', center: [121.4720, 31.2300], zoom: 13.2 },
   { name: '北京', full: '北京市', province: '北京市', key: 'beijing', center: [116.4070, 39.9040], zoom: 13.4 },
   { name: '杭州', full: '杭州市', province: '浙江省', key: 'hangzhou', center: [120.1550, 30.2740], zoom: 13.4 },

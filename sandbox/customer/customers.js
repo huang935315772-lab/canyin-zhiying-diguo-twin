@@ -517,6 +517,23 @@ function _custGenReviews(st, store, sig, day) {
     if (BIZ.reviews.length > CUST_REVIEW_CAP) BIZ.reviews.length = CUST_REVIEW_CAP;
   } catch (e) {}
 }
+/* 阶段 2 日统计优先（SIMV2-STAGE2-SPEC §3.4）：有逐客日统计时读它的流失率，
+ * 无日统计时回退现有 _custLostRate 估算（流失率口径一致：当日流失 / 当日到店）。 */
+function _custDayStatsLostRate(storeId, day) {
+  try {
+    var c2 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2) ? GAME.state.sim2.cust : null;
+    var ds = c2 && c2.dayStats && c2.dayStats[day] && c2.dayStats[day][storeId];
+    if (ds) {
+      var arr = 0, lost = 0, k;
+      if (typeof ds.arrived === 'number') arr = ds.arrived;
+      else if (ds.arrivedBySeg) { for (k in ds.arrivedBySeg) arr += ds.arrivedBySeg[k] || 0; }
+      if (typeof ds.lost === 'number') lost = ds.lost;
+      else if (ds.lostBySeg) { for (k in ds.lostBySeg) lost += ds.lostBySeg[k] || 0; }
+      if (arr > 0) return lost / arr;
+    }
+  } catch (e) {}
+  return null;
+}
 
 /* ================= 日推进（稿 §4.2 / §5.3）：GAME.on('time') 按 day 去重 ================= */
 function custDayTick(day) {
@@ -564,14 +581,22 @@ function _custDayStep(st, endedDay, newDay) {
   for (i = 0; i < list.length; i++) {
     s = list[i];
     if (!s || s.id == null || !st.rep[s.id]) continue;
-    var sig = { cookAvg: _custCookAvgMin(s.id, endedDay), lostRate: _custLostRate(s), hygieneToday: false };
+    var dsLost = _custDayStatsLostRate(s.id, endedDay);
+    var sig = { cookAvg: _custCookAvgMin(s.id, endedDay), lostRate: (dsLost != null ? dsLost : _custLostRate(s)), hygieneToday: false };
     for (var h = 0; h < st.complaints.length; h++) {
       var hc = st.complaints[h];
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }
     }
     sigByStore[s.id] = sig;
     if (sig.cookAvg != null && sig.cookAvg >= CUST_IMPACT_SLOW_COOK_MIN) custAddImpulse(s.id, null, null, null, 'slowCook');
-    if (sig.lostRate != null && sig.lostRate > CUST_IMPACT_QUEUE_RATE) custAddImpulse(s.id, null, null, null, 'queue');
+    if (sig.lostRate != null && sig.lostRate > CUST_IMPACT_QUEUE_RATE) {
+      /* 阶段 2 去重（§3.4）：日界交接（sim.js _onDayBoundary 开头）与本处扫描是
+       * 同一信号的两处读数；任一处发了，另一处须查 pending 去重
+       * （同一店同一日 queue 冲击最多一条）。 */
+      var _qDup = false;
+      for (var _qi = 0; _qi < st.pending.length; _qi++) { var _qp = st.pending[_qi]; if (_qp.storeId === s.id && _qp.kind === 'queue' && _qp.day === newDay) { _qDup = true; break; } }
+      if (!_qDup) custAddImpulse(s.id, null, null, null, 'queue');
+    }
     if (sig.hygieneToday) custAddImpulse(s.id, null, null, null, 'hygiene');
   }
   /* pending 摊开：每条按剩余天数均摊，单店单层单日合计钳制 −8…+5（稿 §4.4） */
@@ -635,15 +660,26 @@ function custMatrixHTML() {
       var v = Math.round(st.rep[s.id][seg]);
       cells += '<td style="text-align:right"><b>' + v + '</b> <span style="color:var(--mut);font-size:11px">' + custSegWord(v) + ' · 常客占 ' + Math.round((mx[seg] || 0) * 100) + '%</span></td>';
     }
-    rows += '<tr><td><b>' + s.name + '</b></td>' + cells + '<td style="text-align:right"><b>' + Math.round(custWeightedRep(s, st)) + '</b></td></tr>';
+    rows += '<tr><td><b>' + s.name + '</b>' + (function () {
+      /* v1.9：当日流失超 12% 的店，行下多一句「今天不少客人等太久走了」
+       * （SIMV2-STAGE2-SPEC §5.2）；无 CUST2UI 时不显示，行文与旧版一致。 */
+      try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeQueueNote === 'function') { var _qn = CUST2UI.storeQueueNote(s) || ''; if (_qn) return '<div style="font-size:11px;color:#F5C86B;font-weight:700">' + _qn + '</div>'; } } catch (e) {}
+      return '';
+    })() + '</td>' + cells + '<td style="text-align:right"><b>' + Math.round(custWeightedRep(s, st)) + '</b></td></tr>';
   }
   var brand = '';
   for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; brand += '<span style="margin-right:14px">' + CUST_SEG_LABEL[bs] + ' <b>' + Math.round(custBrandRep(bs, st)) + '</b></span>'; }
   var un = 0;
   for (var u = 0; u < st.complaints.length; u++) if (!st.complaints[u].handled) un++;
+  /* v1.9 顾客到店（SIM V2 阶段 2）：矩阵下方加一行「今天谁来了」（全店今日到店
+   * 的四类客人构成），流失超 12% 的店行下加一句提醒；都走 CUST2UI 适配层
+   * （typeof 守卫），cust2-ui.js 未拼入或日统计未到时与旧版一字不差。 */
+  var repToday = '';
+  try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.repTodayHTML === 'function') repToday = CUST2UI.repTodayHTML() || ''; } catch (e) { repToday = ''; }
   return '<div class="glass" style="padding:12px 14px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:6px">行无疆在各类客人心里的印象</div>' +
     '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' +
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
+    repToday +
     '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>';
 }
 function custComplaintsHTML() {

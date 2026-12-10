@@ -495,6 +495,31 @@ function immStoreSceneBodyHTML(scene, zone) {
   var body = '';
   if (z === 'hall') {
     var h = s.hall || {};
+    /* v1.9 顾客到店（SIM V2 阶段 2）：前厅补四类客人构成、流失原因拆分与平均等候。
+     * 只读 CUST2UI 适配层（typeof 守卫）；cust2-ui.js 未拼入或日统计未到时，
+     * 只展示原有行，不估、不编。文案只写店里的事。 */
+    var c2hall = '';
+    try {
+      if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function' && s.storeId != null) {
+        var _t = CUST2UI.storeToday({ id: s.storeId });
+        if (_t && _t.bySeg && _t.arrived > 0) {
+          var _segTxt = ['office', 'student', 'family', 'tourist'].map(function (sg) {
+            var _lb = { office: '上班族', student: '学生', family: '家庭客', tourist: '游客' }[sg];
+            return _lb + ' ' + (_t.bySeg[sg] || 0) + ' 人';
+          }).join(' · ');
+          c2hall += '<div class="imm-fact"><span class="imm-fk">今天谁来了</span><span class="imm-fv">' + _segTxt + '</span></div>';
+        }
+        if (_t && (_t.lostWait != null || _t.lostFull != null) && _t.lost > 0) {
+          var _lostParts = [];
+          if (_t.lostWait != null && _t.lostWait > 0) _lostParts.push('等太久走了 ' + _t.lostWait + ' 人');
+          if (_t.lostFull != null && _t.lostFull > 0) _lostParts.push('排满了没进来 ' + _t.lostFull + ' 人');
+          if (_lostParts.length) c2hall += '<div class="imm-fact"><span class="imm-fk">走了的客人</span><span class="imm-fv">' + _lostParts.join(' · ') + '</span></div>';
+        }
+        if (_t && _t.waitAvgMin != null) {
+          c2hall += '<div class="imm-fact"><span class="imm-fk">客人平均等了</span><span class="imm-fv">' + (Math.round(_t.waitAvgMin * 10) / 10) + ' 分钟</span></div>';
+        }
+      }
+    } catch (e) {}
     body = '<div class="imm-scene-note">' + immUIEsc(h.note || '') + '</div>' +
       '<div class="imm-facts">' +
       '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(h.arrived, ' 位') + '</span></div>' +
@@ -504,6 +529,7 @@ function immStoreSceneBodyHTML(scene, zone) {
       '<div class="imm-fact"><span class="imm-fk">正在结账</span><span class="imm-fv">' + num(h.paying, ' 人') + '</span></div>' +
       '<div class="imm-fact"><span class="imm-fk">等不及走了</span><span class="imm-fv">' + num(h.lost, ' 人') + '</span></div>' +
       '<div class="imm-fact"><span class="imm-fk">座位占用</span><span class="imm-fv">' + num(h.seated) + ' / ' + num(s.seats, ' 位') + '</span></div>' +
+      c2hall +
       '</div>';
   } else if (z === 'kitchen') {
     var k = s.kitchen || {};

@@ -245,7 +245,14 @@ const EVLOG = {
     var buf = SIM2.tierB;
     buf.push(entry);
     var cutoff = (typeof entry.day === 'number') ? entry.day - (EVLOG_TIERB_DAYS - 1) : null;
-    if (cutoff !== null) { while (buf.length && typeof buf[0].day === 'number' && buf[0].day < cutoff) buf.shift(); }
+    if (cutoff !== null) {
+      /* 阶段 2 性能：逐客事件每天上万条进缓冲，日界过期清理若逐条 shift() 是 O(n²)
+       * （实测 8 店世界日界一次要数百毫秒）；先数出过期前缀再一次 splice，
+       * 丢弃的条目集合与逐条 shift 完全一致。 */
+      var drop = 0;
+      while (drop < buf.length && typeof buf[drop].day === 'number' && buf[drop].day < cutoff) drop++;
+      if (drop > 0) buf.splice(0, drop);
+    }
     if (buf.length > EVLOG_TIERB_MAX) buf.splice(0, buf.length - EVLOG_TIERB_MAX);
     return entry;
   },

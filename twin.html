@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v1.8）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v1.9）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -928,7 +928,7 @@ const GAME = (function () {
     time: { day: 214, min: 630, speed: 1 },
     money: { cash: 265700, loan: 1800000, loans: [], journal: [], journalDaily: {}, openingC: 26570000, journalDroppedC: 0 }, // loans：经营贷 op385 台账，元素 {id, kind:'op385', principal, balance, rate, takenDay, lastInterestDay}；loan 仍为债务总额（含开局 ¥180 万旧贷，旧贷不在台账里、不按 3.85% 计息）
     evlog: [],
-    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false },
+    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false }, // cust 子域（sim2.cust：seeded/zones/demandAcc/dayStats/rivalCaptured/daySummaryDone/_day/firstDemandSeq）由 cust2.js 的 cust2Ensure() 懒种子，不写进字面量，老档读入不丢档
     stores: { total: 68, gz: 8, list: [] },
     employees: { list: null, flows: [] },
     depts: {
@@ -1082,6 +1082,11 @@ const GAME = (function () {
     delivActiveOrders: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.orders) return 0; return d.orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; }).length; },
     delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41); },
     delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41) }; },
+    /* 顾客 Agent（sandbox/customer/cust2.js，SIM V2 阶段 2）：只读薄代理，cust2.js 未加载时回退 0/空值 */
+    cust2Today: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.todayArrived === 'function') return CUST2.todayArrived(store && store.id); return 0; },
+    cust2SegMix: function () { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.segMixToday === 'function') return CUST2.segMixToday(); return { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 }; },
+    cust2Queue: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.queue === 'function') return CUST2.queue(store && store.id); return 0; },
+    cust2LostToday: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.lostToday === 'function') return CUST2.lostToday(store && store.id); return 0; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
@@ -1670,7 +1675,14 @@ function drawCityCurvePanel(v) {
 function cpDistrictRowsHTML(districts) {
   return '<table class="cpTbl"><tr><th>商圈</th><th class="r">客流</th><th class="r">营收</th><th class="r">我方/竞品</th></tr>' +
     districts.map(function (d) {
-      return '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">' + d.ourStores + ' / ' + d.comp + ' 家</td></tr>';
+      /* v1.9 顾客到店（SIM V2 阶段 2）：每行商圈下方加一行「今天这个商圈来了多少人、
+       * 去了谁家」（我们店来了多少人、去了附近对手店多少人，商圈合计、不分品牌）；
+       * 只读 CUST2UI 适配层（typeof 守卫），无日统计时不加行，不现编对手数。 */
+      var line = '';
+      try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.zoneLineHTML === 'function') line = CUST2UI.zoneLineHTML(d) || ''; } catch (e) { line = ''; }
+      var row = '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">' + d.ourStores + ' / ' + d.comp + ' 家</td></tr>';
+      if (line) row += '<tr><td colspan="4" style="font-size:11.5px;color:var(--mut);font-weight:700;padding:2px 8px 8px">' + line + '</td></tr>';
+      return row;
     }).join('') + '</table>';
 }
 function cpRivalsHTML(r) {
@@ -1752,7 +1764,14 @@ function cityMarketBlocksHTML() {
   ].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
   h += '<div class="miniCard glass"><h4>各区商圈排行 · 今日</h4><table class="pl"><tr><th>商圈</th><th class="r">今日客流</th><th class="r">今日营收</th><th class="r">人均消费</th><th class="r">我方门店</th><th class="r">竞品门店</th></tr>' +
     v.districts.map(function (d) {
-      return '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">¥' + d.spend + '</td><td class="r">' + d.ourStores + ' 家</td><td class="r">' + d.comp + ' 家</td></tr>';
+      /* v1.9 顾客到店（SIM V2 阶段 2）：每行商圈下方加一行「今天这个商圈来了多少人、
+       * 去了谁家」（我们店来了多少人、去了附近对手店多少人，商圈合计、不分品牌）；
+       * 只读 CUST2UI 适配层（typeof 守卫），无日统计时不加行，不现编对手数。 */
+      var line = '';
+      try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.zoneLineHTML === 'function') line = CUST2UI.zoneLineHTML(d) || ''; } catch (e) { line = ''; }
+      var row = '<tr><td>' + d.name + '</td><td class="r">' + cpWan(d.flowToday) + '人</td><td class="r">' + cpMoney(d.revToday) + '</td><td class="r">¥' + d.spend + '</td><td class="r">' + d.ourStores + ' 家</td><td class="r">' + d.comp + ' 家</td></tr>';
+      if (line) row += '<tr><td colspan="6" style="font-size:11.5px;color:var(--mut);font-weight:700;padding:2px 8px 8px">' + line + '</td></tr>';
+      return row;
     }).join('') + '</table>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">客流与营收按各商圈基数 × 今日系数（季节/天气/工作日/节假日）算；我方门店按门店坐标落点统计，全公司 68 家中只有 2 家在广州城区内，其余 6 家在上海/北京/深圳/杭州。</div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：人口/GDP/人均GDP/社消/餐饮营业额为 2024 年广州市统计局统计公报；门店数 18.6 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。</div></div>';
@@ -2151,6 +2170,11 @@ function storeDetail(B, s) {
   if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY && typeof CRISIS.storeBarHTML === 'function') {
     try { var _cbHtml = CRISIS.storeBarHTML(s.id); if (_cbHtml) { var _cd = document.createElement('div'); _cd.innerHTML = _cbHtml; B.insertBefore(_cd, B.children[1] || null); } } catch (e) {}
   }
+  if (typeof CUST2UI !== 'undefined' && CUST2UI.storeFlowHTML) { try {
+    var _c2Html = CUST2UI.storeFlowHTML(s);
+    if (_c2Html) { var _c2d = document.createElement('div'); _c2d.innerHTML = _c2Html;
+      var _g2 = B.querySelector('.grid2');
+      if (_g2) B.insertBefore(_c2d, _g2); else B.appendChild(_c2d); } } catch (e) {} }
   $('#sdPick').addEventListener('change', e => {
     const next = BIZ.storesX.find(x => x.id === +e.target.value);
     if (next) storeDetail(B, next);
@@ -6459,6 +6483,31 @@ function immStoreSceneBodyHTML(scene, zone) {
   var body = '';
   if (z === 'hall') {
     var h = s.hall || {};
+    /* v1.9 顾客到店（SIM V2 阶段 2）：前厅补四类客人构成、流失原因拆分与平均等候。
+     * 只读 CUST2UI 适配层（typeof 守卫）；cust2-ui.js 未拼入或日统计未到时，
+     * 只展示原有行，不估、不编。文案只写店里的事。 */
+    var c2hall = '';
+    try {
+      if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function' && s.storeId != null) {
+        var _t = CUST2UI.storeToday({ id: s.storeId });
+        if (_t && _t.bySeg && _t.arrived > 0) {
+          var _segTxt = ['office', 'student', 'family', 'tourist'].map(function (sg) {
+            var _lb = { office: '上班族', student: '学生', family: '家庭客', tourist: '游客' }[sg];
+            return _lb + ' ' + (_t.bySeg[sg] || 0) + ' 人';
+          }).join(' · ');
+          c2hall += '<div class="imm-fact"><span class="imm-fk">今天谁来了</span><span class="imm-fv">' + _segTxt + '</span></div>';
+        }
+        if (_t && (_t.lostWait != null || _t.lostFull != null) && _t.lost > 0) {
+          var _lostParts = [];
+          if (_t.lostWait != null && _t.lostWait > 0) _lostParts.push('等太久走了 ' + _t.lostWait + ' 人');
+          if (_t.lostFull != null && _t.lostFull > 0) _lostParts.push('排满了没进来 ' + _t.lostFull + ' 人');
+          if (_lostParts.length) c2hall += '<div class="imm-fact"><span class="imm-fk">走了的客人</span><span class="imm-fv">' + _lostParts.join(' · ') + '</span></div>';
+        }
+        if (_t && _t.waitAvgMin != null) {
+          c2hall += '<div class="imm-fact"><span class="imm-fk">客人平均等了</span><span class="imm-fv">' + (Math.round(_t.waitAvgMin * 10) / 10) + ' 分钟</span></div>';
+        }
+      }
+    } catch (e) {}
     body = '<div class="imm-scene-note">' + immUIEsc(h.note || '') + '</div>' +
       '<div class="imm-facts">' +
       '<div class="imm-fact"><span class="imm-fk">今日到店</span><span class="imm-fv">' + num(h.arrived, ' 位') + '</span></div>' +
@@ -6468,6 +6517,7 @@ function immStoreSceneBodyHTML(scene, zone) {
       '<div class="imm-fact"><span class="imm-fk">正在结账</span><span class="imm-fv">' + num(h.paying, ' 人') + '</span></div>' +
       '<div class="imm-fact"><span class="imm-fk">等不及走了</span><span class="imm-fv">' + num(h.lost, ' 人') + '</span></div>' +
       '<div class="imm-fact"><span class="imm-fk">座位占用</span><span class="imm-fv">' + num(h.seated) + ' / ' + num(s.seats, ' 位') + '</span></div>' +
+      c2hall +
       '</div>';
   } else if (z === 'kitchen') {
     var k = s.kitchen || {};
@@ -8625,7 +8675,14 @@ const EVLOG = {
     var buf = SIM2.tierB;
     buf.push(entry);
     var cutoff = (typeof entry.day === 'number') ? entry.day - (EVLOG_TIERB_DAYS - 1) : null;
-    if (cutoff !== null) { while (buf.length && typeof buf[0].day === 'number' && buf[0].day < cutoff) buf.shift(); }
+    if (cutoff !== null) {
+      /* 阶段 2 性能：逐客事件每天上万条进缓冲，日界过期清理若逐条 shift() 是 O(n²)
+       * （实测 8 店世界日界一次要数百毫秒）；先数出过期前缀再一次 splice，
+       * 丢弃的条目集合与逐条 shift 完全一致。 */
+      var drop = 0;
+      while (drop < buf.length && typeof buf[drop].day === 'number' && buf[drop].day < cutoff) drop++;
+      if (drop > 0) buf.splice(0, drop);
+    }
     if (buf.length > EVLOG_TIERB_MAX) buf.splice(0, buf.length - EVLOG_TIERB_MAX);
     return entry;
   },
@@ -8736,14 +8793,24 @@ SIM.setSeed = function (seed) {
   SIM._rng = _simRng(SIM.seed);
   SIM._weatherCache = {}; SIM._dayFactorCache = {};
   Object.keys(SIM.flows).forEach(k => { delete SIM.flows[k]._expDay; delete SIM.flows[k]._jitterDay; });
+  /* 阶段 2：顾客专用流按切片重取种子，重置即清切片缓存（cust2ResetRng） */
+  if (typeof cust2ResetRng === 'function') { try { cust2ResetRng(); } catch (e) {} }
   return SIM.seed;
 };
-/* 顾客对象池：旗舰店逐客明细的顾客对象复用，消灭每 tick 的大量分配与 GC 抖动 */
+/* 顾客对象池：逐客明细的顾客对象复用，消灭每 tick 的大量分配与 GC 抖动。
+ * 阶段 2：池对象字段在字面量一次建齐（seg/channel/storeId/rivalId/patienceMin/
+ * waitMin/arriveMin/causeSeq/cookMin/dishId/seq），运行时不加属性；_custNew 复用时逐字段重置。 */
 SIM._custNew = function () {
   const c = SIM._custPool.pop();
-  if (c) { SIM._poolStats.reused++; c.state = 'queued'; c.t = 0; c.delivery = false; c.ticket = SIM.AVG_TICKET; return c; }
+  if (c) {
+    SIM._poolStats.reused++;
+    c.state = 'queued'; c.t = 0; c.delivery = false; c.ticket = SIM.AVG_TICKET;
+    c.seg = 'office'; c.channel = 'dine'; c.storeId = null; c.rivalId = null;
+    c.patienceMin = 10; c.waitMin = 0; c.arriveMin = 0; c.causeSeq = 0; c.cookMin = 8; c.dishId = null; c.seq = 0;
+    return c;
+  }
   SIM._poolStats.created++;
-  return { id: 0, state: 'queued', t: 0, delivery: false, ticket: SIM.AVG_TICKET };
+  return { id: 0, state: 'queued', t: 0, delivery: false, ticket: SIM.AVG_TICKET, seg: 'office', channel: 'dine', storeId: null, rivalId: null, patienceMin: 10, waitMin: 0, arriveMin: 0, causeSeq: 0, cookMin: 8, dishId: null, seq: 0 };
 };
 SIM._custFree = function (c) { if (SIM._custPool.length < 500) SIM._custPool.push(c); };
 
@@ -8811,9 +8878,25 @@ SIM._post = function (acct, amountC, bizRef, memo) {
 SIM._ev = function (kind, storeId, payload, causeSeq) {
   const ev = { seq: 0, day: SIM.day, min: SIM.min, kind: kind, actor: 'SIM', storeId: storeId == null ? null : storeId, payload: payload || {}, causeSeq: causeSeq || 0 };
   if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') { try { EVLOG.record(ev); } catch (e) {} }
-  if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.push(ev); if (SIM2.tierB.length > 20000) SIM2.tierB.splice(0, SIM2.tierB.length - 20000); }
-  (SIM._tierB = SIM._tierB || []).push(ev);
-  if (SIM._tierB.length > 20000) SIM._tierB.splice(0, SIM._tierB.length - 20000);
+  /* 阶段 2：Tier B 只留一份缓冲（SIM2.tierB；SIM._tierB 是它的引用，不另建第三份）。
+   * _ev 的 Tier B 侧与 _evB 一样只经 EVLOG.recordTierB 写一份（7 天 / 120,000 条上限，
+   * 旧的 20,000 条双推即收敛于此）；EVLOG 未加载时回退直推（bench/sim-demo 世界）：
+   * 上限执行须分批——在 cap 处每推一条就 splice(0,1) 是 O(n)/条，实测 68 店世界
+   * 第 3 天起每天多出约 4 秒；改为超 cap 1,000 条才一次批量裁到 20,000，摊还 O(1)/条。 */
+  if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.recordTierB === 'function') { try { EVLOG.recordTierB(ev); } catch (e) {} }
+  else if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.push(ev); if (SIM2.tierB.length > 21000) SIM2.tierB.splice(0, SIM2.tierB.length - 20000); }
+  else { (SIM._tierB = SIM._tierB || []).push(ev); if (SIM._tierB.length > 21000) SIM._tierB.splice(0, SIM._tierB.length - 20000); }
+  return ev;
+};
+/* 阶段 2：逐客事件 Tier B 专写通道（SIMV2-STAGE2-SPEC §2.5/§4.2）。只经
+ * EVLOG.recordTierB 写一份缓冲，绝不进 Tier A、绝不进主存档；返回带 seq 的事件对象
+ * （seq 由 SIM2.nextSeq 分配，供 causeSeq 链路用）。 */
+SIM._evB = function (kind, storeId, payload, causeSeq) {
+  const ev = { seq: 0, day: SIM.day, min: SIM.min, kind: kind, actor: 'SIM', storeId: storeId == null ? null : storeId, payload: payload || {}, causeSeq: causeSeq || 0 };
+  if (typeof SIM2 !== 'undefined' && SIM2 && typeof SIM2.nextSeq === 'function') { try { ev.seq = SIM2.nextSeq(); } catch (e) {} }
+  if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.recordTierB === 'function') { try { EVLOG.recordTierB(ev); } catch (e) {} }
+  else if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.push(ev); if (SIM2.tierB.length > 21000) SIM2.tierB.splice(0, SIM2.tierB.length - 20000); }
+  else { (SIM._tierB = SIM._tierB || []).push(ev); if (SIM._tierB.length > 21000) SIM._tierB.splice(0, SIM._tierB.length - 20000); }
   return ev;
 };
 SIM._sim2 = function () {
@@ -8827,6 +8910,16 @@ SIM._sim2 = function () {
 };
 /* ---- 结账事件（store.pay）：详细店营收的唯一来源 ---- */
 SIM._payAgg = {};   // day -> storeId -> {n, amtC}
+/* 已签收外卖菜品金额（day -> storeId -> delivC，分）：与 _payAgg 同源、同天累计。
+ * 用途（2026-12-10 口径裁决 A3/A4）：外卖单签收时 _delivSettle 已把菜品金额
+ * （order.amount，另加配送费）经 money.earn 记入现金/总账（misc 科目）；而
+ * _payAgg 全量含外卖签收金额，settleDay 若按全量 revC 再发 rev_store，同一笔
+ * 菜品收入就进现金两次。settleDay 发 rev_store 时扣减这里的 delivC（只发堂食/
+ * 自提部分入总账现金）；_payAgg 与 lastSettle.rev 仍为全量（报表口径不变）。
+ * 只在 _custTick（CUST2 就绪路径）的切片末 _emitPay 处累计——旧 _flowStep
+ * 路径的外卖单不进 _payAgg，本来就不双算。 */
+SIM._delivSettledC = {}; // day -> storeId -> delivC（分）
+SIM.delivSettledC = function (day, storeId) { const d = SIM._delivSettledC[day] || {}; return d[storeId] || 0; };
 SIM._payEvents = []; // 原始结账事件（保留近 3 天供对账/自检）
 SIM._emitPay = function (store, count, amountC, min) {
   if (!(count > 0) || !amountC) return;
@@ -9775,11 +9868,37 @@ SIM._onDayBoundary = function (day) {
   if (SIM.cashHistory.length > 120) SIM.cashHistory.shift();
   // v1.6 沉浸感：日界总入口（晨报/请示/找老板/供应商/媒体扫描、过期结算、促销烧钱、声望重算）
   try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDayBoundary === 'function') immDayBoundary(day); } catch (e) {}
+  /* 阶段 2：顾客日汇总（每店每天 1 条 cust.daySummary 进 Tier A），放在日界末尾、
+   * daySettle 事件之前：汇总读 dayStats[day-1]，此时当日全部流量已跑完。 */
+  if (typeof CUST2_READY !== 'undefined' && CUST2_READY && typeof cust2DayClose === 'function') { try { cust2DayClose(day - 1); } catch (e) {} }
+  /* _payEvents 按注释口径裁剪到近 3 天（原注释“保留近 3 天”无裁剪代码，bench 世界
+   * +10,339 条/天无界增长）：结算日 day-1 仍在，day-3 及更早的丢弃；一次 splice，
+   * 日界只做一次。 */
+  if (SIM._payEvents.length) {
+    var _peCut = day - 3;
+    var _peDrop = 0;
+    while (_peDrop < SIM._payEvents.length && SIM._payEvents[_peDrop].day < _peCut) _peDrop++;
+    if (_peDrop > 0) SIM._payEvents.splice(0, _peDrop);
+  }
   SIM.emit('daySettle', SIM.lastSettle);
 };
 SIM._onHourBoundary = function (hour) {
   SIM.empTick(hour);
   SIM.lastHour = hour;
+  // v1.9 顾客到店 · 午市动态挂接（CUST2-UI-SPLICE.md §3 指定点：午市结束 13:00）：
+  // lunchFeedCheck 只读当日 ds.lunchLost，某店午市流失超 20 人才返回文案，返回 []
+  // 时不发；走本文件已有的 SIM.data.feed 通道（内部调 feedAdd），不另起新通道。
+  if (hour === 13) {
+    try {
+      if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.lunchFeedCheck === 'function') {
+        var _lunchItems = CUST2UI.lunchFeedCheck(SIM.day) || [];
+        for (var _li = 0; _li < _lunchItems.length; _li++) {
+          var _it = _lunchItems[_li];
+          if (_it && _it.text) SIM.data.feed('运营管理中心', _it.storeName || '', _it.text, '经营');
+        }
+      }
+    } catch (e) {}
+  }
   // v1.6 沉浸感 #12/#13：每日 17:00 请款汇总（攒单制）+ 发薪单据未签提醒一次
   if (hour === 17) {
     try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPayRequest === 'function') immPayRequest(); } catch (e) {}
@@ -9955,16 +10074,25 @@ SIM.settleDay = function (store, day) {
   const rev = revC / 100, rent = rentC / 100, labor = laborC / 100;
   const food = Math.round(foodC / 100);
   const profit = rev - rent - food;
+  /* 总账入账口径（2026-12-10 口径裁决 A3/A4）：revC 是全量汇总口径（含已签收
+   * 外卖菜品金额，_payAgg / lastSettle.rev / 报表都按全量）；但外卖菜品金额已
+   * 在签收时经 _delivSettle（money.earn，misc 科目）入过一次现金/总账，故
+   * rev_store 只发堂食/自提部分 revC − delivC，同一笔菜品收入只进现金一次。
+   * 配送费（order.fee）不在 revC 里，只走签收那一笔，不扣。 */
+  const delivC = (SIM._delivSettledC && SIM._delivSettledC[day] && SIM._delivSettledC[day][store.id]) || 0;
+  const revStoreC = Math.max(0, revC - delivC);
+  for (const _dd in (SIM._delivSettledC || {})) { if (+_dd < day - 7) delete SIM._delivSettledC[_dd]; }
   store.todayRev = rev; store.todayProfit = profit; store.todayCust = traffic;
   store.revenue = rev; store.profit = profit; // 门店总览「今日营收」列与单店详情、经营排名读 revenue/profit：结算后即为真实值
   store.revTotal = (store.revTotal || 0) + rev; store.profitTotal = (store.profitTotal || 0) + profit;
   if (typeof LEDGER !== 'undefined' && LEDGER && typeof LEDGER.post === 'function') {
-    if (revC) SIM._post('rev_store', revC, { type: 'store', id: store.id }, '门店日结营收 ' + store.name);
+    if (revStoreC) SIM._post('rev_store', revStoreC, { type: 'store', id: store.id }, '门店日结营收 ' + store.name + (delivC ? '（已扣签收外卖菜品 ¥' + (delivC / 100).toFixed(2) + '，签收时已入账）' : ''));
     if (rentC) SIM._post('rent', -rentC, { type: 'store', id: store.id }, '门店日租金 ' + store.name);
     if (foodC) SIM._post('food', -foodC, { type: 'store', id: store.id }, '门店日食材 ' + store.name);
   } else if (profit) {
-    /* LEDGER 未落地（S0 并行中）：单笔净额走带科目 addCash，金额口径与旧版逐元一致 */
-    SIM.data.addCash(profit, 'rev_store', { type: 'store', id: store.id });
+    /* LEDGER 未落地（S0 并行中）：单笔净额走带科目 addCash，金额口径与旧版逐元一致；
+     * 外卖菜品部分签收时已入现金，这里同样扣减（与 rev_store 口径一致）。 */
+    SIM.data.addCash(profit - delivC / 100, 'rev_store', { type: 'store', id: store.id });
   }
   SIM._ev('fin.daysettle', store.id, { revC: revC, profitC: profitC, orders: traffic });
   if (!isAgg) { f.todayArrived = 0; f.todayPaid = 0; f.todayRev = 0; f.todayDeliv = 0; }
@@ -10002,13 +10130,17 @@ SIM.reset = function () {
   SIM.queue = []; SIM.logArr = []; SIM.seq = 0;
   SIM.today = { rev: 0, profit: 0, orders: 0, customers: 0, deliv: 0 };
   SIM.lastSettle = null; SIM.flags = {}; SIM.settled = {}; SIM.flows = {}; SIM._weatherCache = {}; SIM._dayFactorCache = {};
-  SIM._payAgg = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = []; SIM._tierB = [];
+  SIM._payAgg = {}; SIM._delivSettledC = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = [];
   SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 }; SIM.dlvDailySlips = [];
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
   SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 };
   SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
+  /* 阶段 2：Tier B 单份缓冲——SIM._tierB 即 SIM2.tierB（同一数组），reset 时长度置 0
+   * 不重新赋值，保证引用方不丢；顾客运行时缓冲一并清（cust2ResetRuntime）。 */
+  if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.length = 0; SIM._tierB = SIM2.tierB; } else { SIM._tierB = []; }
+  if (typeof cust2ResetRuntime === 'function') { try { cust2ResetRuntime(); } catch (e) {} }
 };
-SIM._flowAll = function (minutes, sliceHour) {
+SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
   if (minutes <= 0) return;
   const stores = SIM.data.stores();
   const hour = (sliceHour !== undefined) ? sliceHour : Math.floor(SIM.min / 60) % 24;
@@ -10022,10 +10154,23 @@ SIM._flowAll = function (minutes, sliceHour) {
   if (minutes <= 5) {
     const curveStep = SIM._curvePerMin[hour] * minutes;
     const d3 = minutes / 3, d8 = minutes / 8, d20 = minutes / 20, d35 = minutes / 35;
+    /* 阶段 2：先按商圈生成本切片需求（幂等，_custTick 内另有兜底），再逐店推进。 */
+    if (typeof CUST2_READY !== 'undefined' && CUST2_READY && typeof cust2DemandSlice === 'function') {
+      try { cust2DemandSlice((sliceAbs !== undefined) ? sliceAbs : undefined, minutes); } catch (e) {}
+    }
     for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35);
     return;
   }
-  for (let i = 0; i < stores.length; i++) SIM.flowTick(stores[i], minutes);
+  /* 大步长：拆成 5 分钟切片逐片推进（需求/选店按切片走，与 _advance 同口径）；
+   * 旧的逐店 flowTick 路径会绕过切片需求生成，故不再用。 */
+  let left = minutes, off = 0;
+  const baseAbs = (sliceAbs !== undefined) ? sliceAbs : (SIM.day * 1440 + SIM.min);
+  while (left > 0) {
+    const step = Math.min(5, left);
+    const h = Math.floor(((SIM.min + off) % 1440) / 60) % 24;
+    SIM._flowAll(step, h, baseAbs + off);
+    left -= step; off += step;
+  }
 };
 /* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
    大步长会让厨房等环节的吞吐被步长卡住（每步最多只出 capCook 道菜）。包装层切小步，单步逻辑不变。 */
@@ -10037,6 +10182,9 @@ SIM.flowTick = function (store, minutes) {
 SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35) {
   if (store.status === '停业整顿' || store.status === '装修中') return;
   const f = SIM.flowState(store);
+  /* 阶段 2 就绪守卫：详细店只跑逐客到店（_custTick），不再同时跑聚合计数
+   * （到店算两遍是第 3 号坑）；未就绪时走旧路（旗舰店逐客、其余店聚合）。 */
+  if (typeof CUST2_READY !== 'undefined' && CUST2_READY) return SIM._custTick(store, minutes, f, hour);
   if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
   const cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, capCook = cfg.capCook;
@@ -10093,43 +10241,119 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
     SIM._emitPay(store, paidStep, Math.round(rev * 100)); // 结账点产出 store.pay 事件：日结营收只汇总它
   }
 };
-/* 旗舰店：逐客明细（与 live3d.js 的顾客状态机同构：排队→入座→点单→制作→出餐/配送→结账→离店） */
-SIM._flagshipTick = function (store, minutes, f, hour) {
+/* 逐客明细（与 live3d.js 的顾客状态机同构：排队→入座→点单→制作→出餐/配送→结账→离店）。
+ * 阶段 2：_flagshipTick 推广为 _custTick，8 家详细店共用；flagshipId 只保留为展示锚点。
+ * - CUST2 就绪时：到店来自 cust2.js 的切片需求（待入店队列），排队/耐心/渠道/评价/
+ *   日统计全走 cust2 域；结账按 5 分钟切片汇总一次调 _emitPay（外卖走 delivSignFromFlow）。
+ * - CUST2 未就绪时：旧旗舰店回退（旧客流到店 + 逐人结账），行为与旧 _flagshipTick 一致。 */
+SIM._custTick = function (store, minutes, f, hour) {
   const cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, riders = cfg.riders, capCook = cfg.capCook;
   if (!f.customers) f.customers = [];
-  if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + _simIdNum(store.id) * 7919 + SIM.day); f._rngDay = SIM.day; }
-  const rng = f._rng;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
-  const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];
-  // 阶段计数增量维护（过站只改两个数字，不全量 filter）
-  const cnt = { queued: 0, seated: 0, ordered: 0, cooking: 0, ready: 0, delivering: 0, eating: 0, paying: 0, left: 0 };
-  for (const c of f.customers) cnt[c.state] = (cnt[c.state] || 0) + 1;
-  const occupied = () => cnt.seated + cnt.ordered + cnt.cooking + cnt.ready + cnt.eating;
-  const move = (c, to) => { cnt[c.state]--; cnt[to] = (cnt[to] || 0) + 1; c.state = to; c.t = 0; };
-  f.acc += expected * minutes;
-  let n = Math.floor(f.acc); f.acc -= n;
+  const day = SIM.day;
+  const ready = (typeof CUST2_READY !== 'undefined' && CUST2_READY);
+  const priceF = (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1;
+  const ticket = SIM.AVG_TICKET * priceF;
+  const ticketC = Math.round(ticket * 100);
   const qcap = cfg.qcap;
-  for (let i = 0; i < n; i++) {
-    if (cnt.queued >= qcap) { f.lost++; continue; }
-    const c = SIM._custNew();
-    c.id = ++SIM.seq; c.delivery = rng() < 0.3 * ((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1);
-    f.customers.push(c);
-    cnt.queued++;
-    f.todayArrived++; f.arrived++; SIM.today.customers++;
+  // 阶段计数增量维护（过站只改两个数字，不全量 filter）；occ 仅堂食在座位态时占座
+  const cnt = { queued: 0, seated: 0, ordered: 0, cooking: 0, ready: 0, delivering: 0, eating: 0, takeaway: 0, paying: 0, left: 0, occ: 0 };
+  const seatStates = { seated: 1, ordered: 1, cooking: 1, ready: 1, eating: 1 };
+  for (const c of f.customers) { cnt[c.state] = (cnt[c.state] || 0) + 1; if (c.channel === 'dine' && seatStates[c.state]) cnt.occ++; }
+  const move = (c, to) => {
+    cnt[c.state]--;
+    if (c.channel === 'dine' && seatStates[c.state]) cnt.occ--;
+    c.state = to; c.t = 0;
+    if (c.channel === 'dine' && seatStates[to]) cnt.occ++;
+    cnt[to] = (cnt[to] || 0) + 1;
+  };
+  const lose = (c, reason) => {
+    if (typeof _cust2NoteLost === 'function') { try { _cust2NoteLost(day, store.id, c.seg, reason, hour); } catch (e) {} }
+    f.lost++;
+    if (typeof SIM._evB === 'function') { try { SIM._evB('cust.leave', store.id, { seg: c.seg, reason: reason, waitMin: Math.round(c.waitMin * 10) / 10, channel: c.channel }, c.seq || 0); } catch (e) {} }
+    move(c, 'left');
+  };
+  // ---- 到店 ----
+  if (ready) {
+    /* 需求切片兜底：直接调 _flowStep（flowTick 路径）时也先生成本切片需求（幂等）。 */
+    if (typeof cust2DemandSlice === 'function') { try { cust2DemandSlice(); } catch (e) {} }
+    let pend = null;
+    if (typeof _cust2TakePending === 'function') { try { pend = _cust2TakePending(store.id); } catch (e) {} }
+    if (pend && pend.length) {
+      for (let i = 0; i < pend.length; i++) {
+        const d = pend[i];
+        if (d.channel === 'dine' && cnt.queued >= qcap) {
+          /* 队满：当场走，不建个体（流失原因 queue_full） */
+          f.lost++;
+          if (typeof _cust2NoteLost === 'function') { try { _cust2NoteLost(day, store.id, d.seg, 'queue_full', hour); } catch (e) {} }
+          if (typeof SIM._evB === 'function') { try { SIM._evB('cust.leave', store.id, { seg: d.seg, reason: 'queue_full', waitMin: 0, channel: 'dine' }, d.causeSeq || 0); } catch (e) {} }
+          continue;
+        }
+        const c = SIM._custNew();
+        c.id = ++SIM.seq; c.seg = d.seg; c.channel = d.channel; c.delivery = (d.channel === 'deliv');
+        c.ticket = ticket; c.storeId = store.id; c.rivalId = null;
+        c.patienceMin = d.patienceMin; c.waitMin = 0;
+        c.arriveMin = (typeof d.arriveAbs === 'number') ? d.arriveAbs : (day * 1440 + SIM.min);
+        c.causeSeq = d.causeSeq || 0; c.cookMin = 8; c.dishId = d.dishId || null;
+        c.seq = d.causeSeq || 0;
+        if (d.channel === 'dine') {
+          c.state = 'queued'; c.t = 0;
+          f.customers.push(c); cnt.queued++;
+          if (typeof SIM._evB === 'function') { try { const qev = SIM._evB('cust.queue', store.id, { seg: c.seg, channel: 'dine' }, c.causeSeq); if (qev) c.seq = qev.seq; } catch (e) {} }
+        } else {
+          /* 外卖/自提不占座、不排队，直接点单；自提也不经过用餐 */
+          c.state = 'ordered'; c.t = 0;
+          f.customers.push(c); cnt.ordered++;
+          if (typeof SIM._evB === 'function') { try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.causeSeq); if (oev) c.seq = oev.seq; } catch (e) {} }
+        }
+        f.todayArrived++; f.arrived++; SIM.today.customers++;
+        if (typeof _cust2NoteArrived === 'function') { try { _cust2NoteArrived(day, store.id, d.seg, hour); } catch (e) {} }
+      }
+    }
+  } else {
+    /* 旧旗舰店回退：旧客流到店（legacy 顾客一律走堂食座位链，channel='dine'，
+     * delivery 只决定结算路径，与旧行为一致）。 */
+    if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + _simIdNum(store.id) * 7919 + SIM.day); f._rngDay = SIM.day; }
+    const rng = f._rng;
+    const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];
+    f.acc += expected * minutes;
+    let n = Math.floor(f.acc); f.acc -= n;
+    for (let i = 0; i < n; i++) {
+      if (cnt.queued >= qcap) { f.lost++; continue; }
+      const c = SIM._custNew();
+      c.id = ++SIM.seq; c.delivery = rng() < 0.3 * ((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivDemandFactor() : 1);
+      c.channel = 'dine'; c.seg = 'office'; c.ticket = SIM.AVG_TICKET;
+      c.storeId = store.id; c.patienceMin = 10; c.waitMin = 0;
+      c.arriveMin = day * 1440 + SIM.min; c.causeSeq = 0; c.cookMin = 8; c.dishId = null; c.seq = 0;
+      f.customers.push(c);
+      cnt.queued++;
+      f.todayArrived++; f.arrived++; SIM.today.customers++;
+    }
   }
-  // 逐客推进：每人在本 tick 内按剩余分钟连续过站（点单 3 / 制作 8 / 上菜 1 / 用餐 35 / 配送 20 / 结账 1 分钟）；
+  // ---- 逐客推进：每人在本 tick 内按剩余分钟连续过站（点单 3 / 制作 8 / 上菜 1 / 用餐 35 / 配送 20 / 结账 1 分钟）；
   // 容量关口（空位、厨师并行、骑手）关着时原地等待，不跳站
+  let payN = 0, payC = 0, delivN = 0, delivC = 0;
   for (const c of f.customers) {
     if (c.state === 'left') continue;
     let rem = minutes, guard = 0;
     while (rem > 0 && c.state !== 'left' && guard++ < 12) {
       if (c.state === 'queued') {
-        if (occupied() < seats) { move(c, 'seated'); continue; }
-        c.t += rem; rem = 0;
+        if (cnt.occ < seats) {
+          move(c, 'seated');
+          if (ready && typeof _cust2NoteWait === 'function') { try { _cust2NoteWait(day, store.id, c.waitMin); } catch (e) {} }
+          continue;
+        }
+        c.waitMin += rem; c.t += rem;
+        if (ready && c.waitMin > c.patienceMin) { lose(c, 'wait_timeout'); break; }
+        rem = 0;
       } else if (c.state === 'seated') {
         const need = 3 - c.t;
-        if (rem >= need) { rem -= need; move(c, 'ordered'); continue; }
+        if (rem >= need) {
+          rem -= need; move(c, 'ordered');
+          if (ready && typeof SIM._evB === 'function') { try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.seq); if (oev) c.seq = oev.seq; } catch (e) {} }
+          continue;
+        }
         c.t += rem; rem = 0;
       } else if (c.state === 'ordered') {
         if (cnt.cooking < capCook) { move(c, 'cooking'); continue; }
@@ -10143,8 +10367,13 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
         if (rem >= need) {
           rem -= need;
           if (c.delivery) { if (cnt.delivering < riders) { move(c, 'delivering'); continue; } c.t = 1; rem = 0; }
+          else if (c.channel === 'takeaway') { move(c, 'takeaway'); continue; }
           else { move(c, 'eating'); continue; }
         }
+        c.t += rem; rem = 0;
+      } else if (c.state === 'takeaway') {
+        const need = 1 - c.t;
+        if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
         c.t += rem; rem = 0;
       } else if (c.state === 'delivering') {
         const need = 20 - c.t;
@@ -10157,19 +10386,55 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
       } else if (c.state === 'paying') {
         const need = 1 - c.t;
         if (rem >= need) {
-          rem -= need; move(c, 'left');
+          rem -= need;
+          move(c, 'left');
           f.paid++;
-          if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
-          else {
-            f.todayPaid++; f.todayRev += c.ticket;
-            if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
-            SIM.today.orders++; SIM.today.rev += c.ticket;
-            SIM._emitPay(store, 1, Math.round(c.ticket * 100)); // 逐客结账事件（外卖走 delivSignFromFlow 的不进这里，防双算）
+          if (ready) {
+            let paySeq = 0;
+            if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) {
+              /* 外卖（2026-12-10 口径裁决）：现金只走 delivSignFromFlow 单点入账
+               * （_delivSettle 内 earn，不另调 _emitPay）；但 cust.pay 包含外卖单，
+               * store.pay/_payAgg 汇总堂食 + 外卖签收金额——外卖单计入 cust.pay 事件
+               * 与切片 _emitPay 汇总数（切片末一次汇总），一单一记一笔，防双算。 */
+              try { delivSignFromFlow(store, c.ticket); } catch (e) {}
+              delivN++; delivC += ticketC;
+              if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; } } catch (e) {} }
+            } else {
+              f.todayPaid++; f.todayRev += c.ticket;
+              if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
+              SIM.today.orders++; SIM.today.rev += c.ticket;
+              payN++; payC += ticketC;
+              if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; } } catch (e) {} }
+            }
+            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC); } catch (e) {} }
+            /* 每位结账顾客 1 条评价（外卖也有；causeSeq 指向上环结账/点单事件） */
+            let stars = 4;
+            if (typeof _cust2ReviewStarsFor === 'function') { try { stars = _cust2ReviewStarsFor(c.id, c.waitMin, priceF, c.seg); } catch (e) {} }
+            if (typeof _cust2NoteReview === 'function') { try { _cust2NoteReview(day, store.id, stars); } catch (e) {} }
+            if (typeof SIM._evB === 'function') { try { SIM._evB('cust.review', store.id, { seg: c.seg, stars: stars, waitMin: Math.round(c.waitMin * 10) / 10, priceFactor: priceF }, paySeq || c.seq); } catch (e) {} }
+          } else {
+            if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
+            else {
+              f.todayPaid++; f.todayRev += c.ticket;
+              if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
+              SIM.today.orders++; SIM.today.rev += c.ticket;
+              SIM._emitPay(store, 1, Math.round(c.ticket * 100)); // 逐客结账事件（外卖走 delivSignFromFlow 的不进这里，防双算）
+            }
           }
           continue;
         }
         c.t += rem; rem = 0;
-      }
+      } else { rem = 0; }
+    }
+  }
+  /* 切片末结账汇总：一次 _emitPay（逐人调会把 Tier A 打爆；金额与 cust.pay 明细逐分相等，
+   * 含外卖签收金额——2026-12-10 口径裁决，P == S）；外卖菜品部分另记
+   * _delivSettledC，供 settleDay 发 rev_store 时扣减（现金已在签收时入过一次账，防双算）。 */
+  if (ready && (payN + delivN) > 0) {
+    SIM._emitPay(store, payN + delivN, payC + delivC);
+    if (delivC > 0) {
+      const _dd = SIM._delivSettledC[day] || (SIM._delivSettledC[day] = {});
+      _dd[store.id] = (_dd[store.id] || 0) + delivC;
     }
   }
   // 离店顾客移出列表（保留最近 20 条用于展示）：只在离店数超限时做一次单遍压缩，
@@ -10194,6 +10459,8 @@ SIM._flagshipTick = function (store, minutes, f, hour) {
   f.paying = cnt.paying;
   f._staged = true;
 };
+/* 旧名别名：_flagshipTick 即 _custTick（同函数引用，不跑两套）；flagshipId 只作展示锚点。 */
+SIM._flagshipTick = SIM._custTick;
 SIM.flagshipStages = function () {
   if (SIM.flagshipId === null) return null;
   const f = SIM.flows[SIM.flagshipId];
@@ -11294,7 +11561,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.8</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v1.9</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -13257,7 +13524,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.8；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v1.9；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -13273,7 +13540,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v1.8',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v1.9',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -13345,7 +13612,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v1.8';
+var TWIN_GAME_VERSION = 'v1.9';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
@@ -14011,7 +14278,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.8');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v1.9');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -18062,6 +18329,419 @@ try {
   }
 } catch (e) {}
 RIVALS_READY = true;
+/* ================= 顾客到店 · 界面层（sandbox/customer/cust2-ui.js 拼入，务必与源文件同步改） ================= */
+/* ================= 顾客到店 · 界面层（sandbox/customer/cust2-ui.js，v1.9 界面组） =================
+ * 依据：sandbox/SIMV2-STAGE2-SPEC.md §5（玩家可见面清单）、CUSTOMER-DESIGN.md §2/§9。
+ * 只做界面：读数、格式化、拼 HTML 字符串，不算经营数、不写任何状态、不碰模拟。
+ * 数据来源（按优先顺序，只读）：
+ *   ① GAME.state.sim2.cust.dayStats[day][storeId]（阶段 2 日统计，唯一真实的分层数：
+ *      arrivedBySeg / lostReason{queue_full, wait_timeout} / rivalBySeg /
+ *      waitSumMin+waitN / reviewSum+reviewN；只有它在，才展示客层构成、流失原因
+ *      拆分、今日平均分、平均等候）；
+ *   ② SIM.flowState(store)（实时：门口排队 / 在座 / 今日到店 / 今日流失，阶段 1
+ *      已有，cust2 未就绪时也真实可用）；
+ *   ③ SIM._storeCfg(store, f)（只为「大概等多久」的展示换算读 capCook，不另算）。
+ * 诚实口径（不许现编）：
+ *   - 日统计没到之前，客层构成、流失原因拆分、今日平均分、平均等候一律不展示，
+ *     只展示 flowState 已有的总数与实时排队；绝不用构成表 × 总数去估一个假分层。
+ *   - 午市 / 晚市到店只有日统计里记了时段才展示（读 ds.lunch / ds.dinner 或
+ *     ds.arrivedBySlot.lunch/dinner），没有就不展示——规格 §5.1 引用的
+ *     dayStats.arrivedBySeg 本身没有时段维度，时段计数须由模拟组补进日统计（见
+ *     CUST2-UI-SPLICE.md 遗留①）。
+ *   - 「去了附近对手店」按商圈合计展示，不写品牌名、不写品牌级人数（规格 §5.4）；
+ *     商圈对手合计取各店日统计 rivalBySeg 之和——这要求 rivalBySeg 在日统计里
+ *     按需求只记一次（锚点店归属），若模拟组把它记成别的意思，本行数字须复核
+ *     （见 CUST2-UI-SPLICE.md 遗留②）。
+ *   - 午市动态（某店午市走了超过 20 人）只在日统计记了午市流失（ds.lunchLost /
+ *     ds.lostLunch / ds.lostBySlot.lunch）时才触发；没有该字段就不发，不拿全天
+ *     流失冒充午市（见 CUST2-UI-SPLICE.md 遗留③）。
+ *   - 「大概等多久」是展示换算（排队人数 × 做一道菜约 8 分钟 ÷ 厨师并行数），
+ *     只展示、不另算（规格 §5.1）；算不出（无 _storeCfg）时不展示，不瞎编分钟数。
+ * 文案红线：界面只写游戏世界里的事（今天来了多少客人、谁来了、等了多久、走了
+ *   多少人、去了哪）；「客层」「Agent」「效用」「Tier」「事件」「模拟」「系数」
+ *   一律不进界面，客层只写四类客人的名字（上班族 / 学生 / 家庭客 / 游客）。
+ * 样式：复用 twin 现有卡片（miniCard glass / kvR / pill），深蓝 + 金配色随整站走，
+ *   不新增 CSS；本模块不新增任何按钮（只读卡片），不涉及 44px 按钮口径。
+ * 拼入方式见文件末尾 CUST2_UI_SPLICE（集成组执行，本文件不改 twin.html）。
+ * 代码风格：var + 全局函数声明，跨模块一律 typeof 守卫（与 customers.js 同款）。
+ */
+
+var CUST2_UI_READY = false; /* 就绪旗：var 不提升，守卫只认它 */
+
+/* 四类客人（CUSTOMER-DESIGN.md §2）：顺序即一切遍历 / 展示的固定顺序 */
+var CUST2UI_SEGS = ['office', 'student', 'family', 'tourist'];
+var CUST2UI_SEG_LABEL = { office: '上班族', student: '学生', family: '家庭客', tourist: '游客' };
+/* 展示换算：做一道菜约 8 分钟（与后厨节奏一致，SIMV2-STAGE2-SPEC §2.4） */
+var CUST2UI_COOK_MIN = 8;
+/* 口碑页提醒线：当日流失超过 12% 才在该店行下提醒一句（CUSTOMER §4.4 触发线） */
+var CUST2UI_QUEUE_RATE = 0.12;
+/* 动态线：午市走了超过 20 人才发一条（SIMV2-STAGE2-SPEC §5.2） */
+var CUST2UI_FEED_LUNCH_LOST = 20;
+
+/* ================= 小工具 ================= */
+function _c2uEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _c2uNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _c2uDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _c2uStoreList() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || []; } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) return GAME.state.stores.list || []; } catch (e) {}
+  try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {}
+  return [];
+}
+function _c2uStoreById(id) {
+  var l = _c2uStoreList();
+  for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === id) return l[i];
+  return null;
+}
+/* 日统计（阶段 2）：GAME.state.sim2.cust.dayStats[day][storeId]，没有返回 null */
+function _c2uDayStats(day) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.sim2 || !GAME.state.sim2.cust) return null;
+    var ds = GAME.state.sim2.cust.dayStats;
+    if (!ds) return null;
+    if (ds[day]) return ds[day];
+    if (ds[String(day)]) return ds[String(day)];
+    return null;
+  } catch (e) { return null; }
+}
+function _c2uStoreDay(storeId, day) {
+  var ds = _c2uDayStats(day == null ? _c2uDay() : day);
+  if (!ds) return null;
+  var row = ds[storeId];
+  if (row) return row;
+  if (ds[String(storeId)]) return ds[String(storeId)];
+  return null;
+}
+function _c2uFlow(store) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') return SIM.flowState(store) || null;
+  } catch (e) {}
+  return null;
+}
+/* 四类求和：obj 缺失返回 null（不是 0——缺失与 0 要分清，缺失不展示） */
+function _c2uSumSeg(obj) {
+  if (!obj) return null;
+  var sum = 0, any = false;
+  for (var i = 0; i < CUST2UI_SEGS.length; i++) {
+    var v = _c2uNum(obj[CUST2UI_SEGS[i]]);
+    if (v != null) { sum += v; any = true; }
+  }
+  return any ? sum : null;
+}
+function _c2uSegCounts(obj) {
+  if (!obj) return null;
+  var out = {}, any = false;
+  for (var i = 0; i < CUST2UI_SEGS.length; i++) {
+    var v = _c2uNum(obj[CUST2UI_SEGS[i]]);
+    out[CUST2UI_SEGS[i]] = v == null ? 0 : v;
+    if (v != null) any = true;
+  }
+  return any ? out : null;
+}
+/* 门店 → 商圈区 id：复用 citystats 的 cityStoreDistrict（有则用），没有则不映射 */
+function _c2uStoreDistrict(store) {
+  try { if (typeof cityStoreDistrict === 'function') return cityStoreDistrict(store); } catch (e) {}
+  return null;
+}
+
+/* ================= 适配层：读数（只读，不写状态） ================= */
+/* 单店今日全貌：分层数只认日统计；总数优先日统计、回退 flowState 实时计数 */
+function cust2StoreToday(store) {
+  var day = _c2uDay();
+  var ds = store ? _c2uStoreDay(store.id, day) : null;
+  var f = store ? _c2uFlow(store) : null;
+  var out = {
+    day: day, hasDayStats: !!ds,
+    arrived: 0, paid: 0, lost: 0,
+    bySeg: null, lostWait: null, lostFull: null, lostRival: null,
+    waitAvgMin: null, reviewAvg: null, reviewN: 0,
+    lunch: null, dinner: null, lunchLost: null,
+    queue: 0, seated: 0, capCook: null,
+  };
+  if (ds) {
+    var a = _c2uSumSeg(ds.arrivedBySeg);
+    if (a != null) out.arrived = a;
+    else if (f) out.arrived = f.todayArrived || 0;
+    var p = _c2uSumSeg(ds.paidBySeg);
+    if (p != null) out.paid = p;
+    else if (f) out.paid = f.todayPaid || 0;
+    var l = _c2uSumSeg(ds.lostBySeg);
+    if (l != null) out.lost = l;
+    else if (f) out.lost = f.lost || 0;
+    out.bySeg = _c2uSegCounts(ds.arrivedBySeg);
+    if (ds.lostReason) {
+      out.lostWait = _c2uNum(ds.lostReason.wait_timeout);
+      out.lostFull = _c2uNum(ds.lostReason.queue_full);
+    }
+    var r = _c2uSumSeg(ds.rivalBySeg);
+    if (r != null) out.lostRival = r;
+    if (typeof ds.waitSumMin === 'number' && ds.waitN > 0) out.waitAvgMin = ds.waitSumMin / ds.waitN;
+    if (typeof ds.reviewSum === 'number' && ds.reviewN > 0) { out.reviewAvg = ds.reviewSum / ds.reviewN; out.reviewN = ds.reviewN; }
+    /* 午市 / 晚市到店：只有日统计里记了时段才有，没有就不展示 */
+    if (typeof ds.lunch === 'number') out.lunch = ds.lunch;
+    else if (ds.arrivedBySlot && typeof ds.arrivedBySlot.lunch === 'number') out.lunch = ds.arrivedBySlot.lunch;
+    if (typeof ds.dinner === 'number') out.dinner = ds.dinner;
+    else if (ds.arrivedBySlot && typeof ds.arrivedBySlot.dinner === 'number') out.dinner = ds.arrivedBySlot.dinner;
+    /* 午市流失：只有日统计里记了午市流失才有，没有就不发动态 */
+    if (typeof ds.lunchLost === 'number') out.lunchLost = ds.lunchLost;
+    else if (typeof ds.lostLunch === 'number') out.lunchLost = ds.lostLunch;
+    else if (ds.lostBySlot && typeof ds.lostBySlot.lunch === 'number') out.lunchLost = ds.lostBySlot.lunch;
+  } else if (f) {
+    out.arrived = f.todayArrived || 0;
+    out.paid = f.todayPaid || 0;
+    out.lost = f.lost || 0;
+  }
+  if (f) {
+    out.queue = f.queue || 0;
+    out.seated = f.seated || 0;
+    /* 厨师并行数：只为「大概等多久」的展示换算读，不另算 */
+    try {
+      if (typeof SIM !== 'undefined' && SIM && typeof SIM._storeCfg === 'function') {
+        var cfg = SIM._storeCfg(store, f);
+        if (cfg && typeof cfg.capCook === 'number') out.capCook = cfg.capCook;
+      }
+    } catch (e) {}
+  }
+  return out;
+}
+/* 门口排队大概等多久（展示换算，只展示、不另算）：排队人数 × 做一道菜约 8 分钟 ÷
+ * 厨师并行数；算不出返回 null（不瞎编分钟数） */
+function cust2WaitEstimate(store, t) {
+  t = t || cust2StoreToday(store);
+  if (!t || !(t.queue > 0)) return null;
+  if (typeof t.capCook === 'number' && t.capCook > 0) {
+    return Math.max(1, Math.round(t.queue * CUST2UI_COOK_MIN / t.capCook));
+  }
+  return null;
+}
+/* 全店今日谁来了：各店日统计 arrivedBySeg 之和；无日统计返回 null（不估） */
+function cust2RepTodayAll() {
+  var day = _c2uDay();
+  var ds = _c2uDayStats(day);
+  if (!ds) return null;
+  var bySeg = { office: 0, student: 0, family: 0, tourist: 0 };
+  var total = 0, any = false;
+  for (var id in ds) {
+    var row = ds[id];
+    if (!row) continue;
+    var c = _c2uSegCounts(row.arrivedBySeg);
+    if (!c) continue;
+    any = true;
+    for (var i = 0; i < CUST2UI_SEGS.length; i++) { bySeg[CUST2UI_SEGS[i]] += c[CUST2UI_SEGS[i]]; total += c[CUST2UI_SEGS[i]]; }
+  }
+  if (!any) return null;
+  return { day: day, bySeg: bySeg, total: total };
+}
+/* 商圈今日：我们店来了多少人（商圈卡自带的 ourCust，flowState 实数）与去了附近
+ * 对手店多少人（各店日统计 rivalBySeg 之和，商圈合计、不分品牌）；对手数没有
+ * 日统计时返回 null（不现编、不拿全市数冒充本商圈） */
+function cust2ZoneToday(d) {
+  if (!d) return null;
+  var day = _c2uDay();
+  var our = _c2uNum(d.ourCust);
+  var rival = null;
+  var ds = _c2uDayStats(day);
+  if (ds) {
+    var list = _c2uStoreList();
+    var sum = 0, any = false;
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      if (!s || s.id == null) continue;
+      if (_c2uStoreDistrict(s) !== d.id) continue;
+      var row = _c2uStoreDay(s.id, day);
+      if (!row) continue;
+      var r = _c2uSumSeg(row.rivalBySeg);
+      if (r != null) { sum += r; any = true; }
+    }
+    if (any) rival = sum;
+    /* our 回退：商圈卡没给 ourCust 时用各店日统计到店之和 */
+    if (our == null) {
+      var aSum = 0, aAny = false;
+      for (var j = 0; j < list.length; j++) {
+        var s2 = list[j];
+        if (!s2 || s2.id == null) continue;
+        if (_c2uStoreDistrict(s2) !== d.id) continue;
+        var row2 = _c2uStoreDay(s2.id, day);
+        if (!row2) continue;
+        var a = _c2uSumSeg(row2.arrivedBySeg);
+        if (a != null) { aSum += a; aAny = true; }
+      }
+      if (aAny) our = aSum;
+    }
+  }
+  if (our == null) return null;
+  return { day: day, our: our, rival: rival, total: (rival == null ? null : our + rival) };
+}
+/* 口碑页提醒：当日流失超过 12% 的店，行下多一句提醒（CUSTOMER §4.4 触发线） */
+function cust2StoreQueueNote(store) {
+  var t = cust2StoreToday(store);
+  if (t.arrived > 0 && t.lost / t.arrived > CUST2UI_QUEUE_RATE) return '今天不少客人等太久走了';
+  return '';
+}
+/* 午市动态检查（供模拟组在午市后调用，见 CUST2-UI-SPLICE.md）：返回
+ * [{storeId, storeName, lostLunch, text}]；没有午市流失字段时返回 []（不拿全天流失冒充午市） */
+function cust2LunchFeedCheck(day) {
+  day = (typeof day === 'number') ? day : _c2uDay();
+  var ds = _c2uDayStats(day);
+  var out = [];
+  if (!ds) return out;
+  for (var id in ds) {
+    var row = ds[id];
+    if (!row) continue;
+    var lunchLost = null;
+    if (typeof row.lunchLost === 'number') lunchLost = row.lunchLost;
+    else if (typeof row.lostLunch === 'number') lunchLost = row.lostLunch;
+    else if (row.lostBySlot && typeof row.lostBySlot.lunch === 'number') lunchLost = row.lostBySlot.lunch;
+    if (lunchLost == null || lunchLost <= CUST2UI_FEED_LUNCH_LOST) continue;
+    var s = _c2uStoreById(isNaN(+id) ? id : +id);
+    var name = (s && s.name) || ('门店' + id);
+    out.push({ storeId: id, storeName: name, lostLunch: lunchLost, text: name + '午市门口排起了长队，不少客人等不及走了' });
+  }
+  return out;
+}
+
+/* ================= 渲染：门店详情页 · 今日客流卡（规格 §5.1） =================
+ * 集成组在 twin.html storeDetail 里插入（见文末 CUST2_UI_SPLICE）；
+ * 没开业 / 停业整顿的店不展示客流数，只写「这家店今天没开门」。 */
+function cust2StoreFlowHTML(store) {
+  if (!store) return '';
+  var closed = (store.status || '营业中') !== '营业中';
+  var head = '<div class="miniCard glass" style="margin-bottom:12px"><h4>今天店里的客人</h4>';
+  if (closed) {
+    return head + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这家店今天没开门。</div></div>';
+  }
+  var t = cust2StoreToday(store);
+  var day = t.day;
+  var od = store.openDay || store._openDay || store.openedDay;
+  var firstDay = (typeof od === 'number' && od === day);
+  var h = head;
+  /* 今日到店 + 四类客人各多少、占几成（只有日统计在才展示构成） */
+  var segLine = '';
+  if (t.bySeg && t.arrived > 0) {
+    segLine = CUST2UI_SEGS.map(function (seg) {
+      var n = t.bySeg[seg] || 0;
+      return CUST2UI_SEG_LABEL[seg] + ' ' + n + ' 人（' + Math.round(n / t.arrived * 100) + '%）';
+    }).join(' · ');
+  }
+  h += '<div class="kvR"><span>今日到店</span><b>' + t.arrived + ' 位客人</b></div>';
+  if (segLine) h += '<div style="font-size:12.5px;color:#DCE9F7;font-weight:700;padding:2px 0 6px">' + segLine + '</div>';
+  else if (firstDay) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:2px 0 6px">开业第一天，客人还在慢慢来。</div>';
+  /* 午市 / 晚市（只有日统计记了时段才展示） */
+  if (t.lunch != null || t.dinner != null) {
+    var slots = [];
+    if (t.lunch != null) slots.push('午市来了 ' + t.lunch + ' 人');
+    if (t.dinner != null) slots.push('晚市来了 ' + t.dinner + ' 人');
+    h += '<div class="kvR"><span>午市 · 晚市</span><b>' + slots.join(' · ') + '</b></div>';
+  }
+  /* 排队：现在门口排了多少人、大概要等多久、今天客人平均等了多久 */
+  var est = cust2WaitEstimate(store, t);
+  var qLine = t.queue > 0 ? ('门口排着 ' + t.queue + ' 人' + (est != null ? '，新来的客人大概要等 ' + est + ' 分钟' : '')) : '门口现在没人排队';
+  h += '<div class="kvR"><span>门口排队</span><b>' + qLine + '</b></div>';
+  if (t.waitAvgMin != null) h += '<div class="kvR"><span>今天客人平均等了</span><b>' + (Math.round(t.waitAvgMin * 10) / 10) + ' 分钟</b></div>';
+  /* 流失原因：等太久走了 / 排满了没进来 / 去了附近对手店（只有拆分数据在才分开写） */
+  if (t.lost > 0) {
+    var lostLine;
+    if (t.lostWait != null || t.lostFull != null) {
+      var parts = [];
+      if (t.lostWait != null && t.lostWait > 0) parts.push('等太久走了 ' + t.lostWait + ' 人');
+      if (t.lostFull != null && t.lostFull > 0) parts.push('排满了没进来 ' + t.lostFull + ' 人');
+      if (t.lostRival != null && t.lostRival > 0) parts.push('去了附近对手店的 ' + t.lostRival + ' 人');
+      lostLine = parts.length ? ('今天走了的客人里，' + parts.join('、')) : ('今天有 ' + t.lost + ' 位客人等不及先走了');
+    } else {
+      lostLine = '今天有 ' + t.lost + ' 位客人等不及先走了';
+    }
+    h += '<div class="kvR"><span>走了的客人</span><b>' + lostLine + '</b></div>';
+  }
+  /* 评价：今天客人平均打了多少分（只有日统计在才展示平均分） */
+  if (t.reviewN > 0 && t.reviewAvg != null) {
+    h += '<div class="kvR"><span>今天客人打分</span><b>平均 ' + (Math.round(t.reviewAvg * 10) / 10) + ' 分</b></div>';
+  } else if (t.hasDayStats) {
+    h += '<div class="kvR"><span>今天客人打分</span><b>今天还没有客人打分</b></div>';
+  }
+  return h + '</div>';
+}
+
+/* ================= 渲染：口碑评价页签 · 今天谁来了（规格 §5.2） =================
+ * 由 customers.js 的 custMatrixHTML() 在口碑矩阵下方插入；无日统计返回 ''（不估）。 */
+function cust2RepTodayHTML() {
+  var all = cust2RepTodayAll();
+  if (!all || !all.total) return '';
+  var body = CUST2UI_SEGS.map(function (seg) {
+    var n = all.bySeg[seg] || 0;
+    return CUST2UI_SEG_LABEL[seg] + ' ' + n + ' 人（' + Math.round(n / all.total * 100) + '%）';
+  }).join(' · ');
+  return '<div class="glass" style="padding:12px 14px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:6px">今天谁来了</div>' +
+    '<div style="font-size:12.5px;color:#DCE9F7">' + body + '</div>' +
+    '<div style="font-size:12px;color:var(--mut);margin-top:4px">今天一共来了 ' + all.total + ' 位客人。</div></div>';
+}
+
+/* ================= 渲染：城市总览商圈卡 · 今天去了谁家（规格 §5.3） =================
+ * 由 citypanel-render.js 的商圈表在每行下方插入；对手数没有日统计时只写我们店
+ * 的人数，不现编对手数、不拿全市数冒充本商圈。返回纯文本行（调用方包样式）。 */
+function cust2ZoneLineHTML(d) {
+  var z = cust2ZoneToday(d);
+  if (!z) return '';
+  if (z.rival == null) return '今天这个商圈我们店来了 ' + z.our + ' 人';
+  return '今天这个商圈来了 ' + z.total + ' 人 · 我们店 ' + z.our + ' 人 · 去了附近对手店 ' + z.rival + ' 人';
+}
+
+/* ================= 对外对象 ================= */
+var CUST2UI = {
+  storeToday: cust2StoreToday, zoneToday: cust2ZoneToday, repTodayAll: cust2RepTodayAll,
+  storeQueueNote: cust2StoreQueueNote, lunchFeedCheck: cust2LunchFeedCheck,
+  waitEstimate: cust2WaitEstimate,
+  storeFlowHTML: cust2StoreFlowHTML, repTodayHTML: cust2RepTodayHTML, zoneLineHTML: cust2ZoneLineHTML,
+};
+CUST2_UI_READY = true;
+
+/* ================= 拼入点（集成组照此执行，不改本文件） =================
+ * CUST2_UI_SPLICE = {
+ *   js: 'sandbox/customer/cust2-ui.js 拼在 customer/customers.js 之前（本文件只读
+ *     dayStats / flowState，不依赖 CUST2 本体；customers.js 的矩阵插入与
+ *     immersion-ui.js 的场景前厅行用 typeof CUST2UI 守卫，未拼入时行为与旧版一致）。
+ *     build-twin.mjs 加一条：{ file: "sandbox/customer/cust2-ui.js",
+ *     start: "/* ================= 顾客到店 · 界面层（sandbox/customer/cust2-ui.js 拼入，务必与源文件同步改） ================= *\/",
+ *     end: "/* ================= 七系统 · customer/customers.js（sandbox/customer/customers.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *     拼入位置在 twin.html 里 customers.js 区块之前。',
+ *   storeDetail: 'twin.html storeDetail() 里，在 CRISIS.storeBarHTML 插入块之后加：
+ *     if (typeof CUST2UI !== "undefined" && CUST2UI.storeFlowHTML) { try {
+ *       var _c2Html = CUST2UI.storeFlowHTML(s);
+ *       if (_c2Html) { var _c2d = document.createElement("div"); _c2d.innerHTML = _c2Html;
+ *         var _g2 = B.querySelector(".grid2");
+ *         if (_g2) B.insertBefore(_c2d, _g2); else B.appendChild(_c2d); } } catch (e) {} }
+ *     卡片落在店头信息区与「近 14 天营收 / 菜单」两栏之间；店里已有「最新评价」
+ *     两条原话，本卡只补今日平均分，不重复贴评价。',
+ *   repTab: '不用改 twin.html：customers.js 的 custMatrixHTML() 已在口碑矩阵下方插入
+ *     CUST2UI.repTodayHTML()（typeof 守卫），并在流失超 12% 的店行下加一句提醒；
+ *     cust2-ui.js 未拼入时矩阵与旧版一字不差。',
+ *   cityPanel: 'sandbox/citypanel-render.js 的 cpDistrictRowsHTML 与
+ *     cityMarketBlocksHTML 已在每行商圈下方插入 CUST2UI.zoneLineHTML(d)（typeof
+ *     守卫）；注意 twin.html 里的 citypanel 区块是手工同步的（不在 build-twin.mjs
+ *     清单里，且 twin 版用了 mountChart、多了 EVENTS 段），集成组移植时只搬
+ *     zoneLineHTML 调用那几行，不要整文件覆盖。',
+ *   feed: '午市动态不在界面层发：模拟组在午市结束（13:00）或日界处调
+ *     CUST2UI.lunchFeedCheck(day)，对返回的每家店用现有 feedAdd 发一条
+ *     item.text（已是完整文案「XX店午市门口排起了长队，不少客人等不及走了」）；
+ *     返回 [] 时不发。注意：触发须日统计记午市流失字段（见下「遗留」③）。',
+ * };
+ * 遗留（界面组已按规格写死、须模拟组 / 集成组确认）：
+ *   ① 午市 / 晚市到店：规格 §5.1 要展示，§2.1 的 dayStats 形状里没有时段字段；
+ *      本模块只读 ds.lunch/ds.dinner（或 ds.arrivedBySlot.lunch/dinner），没有就
+ *      不展示。模拟组若在日统计里补时段计数（_custTick 里两行累加），本行自动亮起。
+ *   ② 商圈对手合计：本模块取各店日统计 rivalBySeg 之和，前提是 rivalBySeg 在日
+ *      统计里按需求只记一次（锚点店归属）；若模拟组把它记成别的口径（例如每店都
+ *      记一份），本行会多算，须复核。品牌级人数本批不展示（规格 §5.4）。
+ *   ③ 午市动态：触发须日统计记午市流失（ds.lunchLost / ds.lostLunch /
+ *      ds.lostBySlot.lunch）；字段未落地前 lunchFeedCheck 恒返回 []，动态不发、
+ *      也不拿全天流失冒充。
+ */
 /* ================= 七系统 · customer/customers.js（sandbox/customer/customers.js 拼入，务必与源文件同步改） ================= */
 /* ================= 顾客口碑与分层系统 · customers.js（v1.3 一期） =================
  * 依据：sandbox/CUSTOMER-DESIGN.md（下称「稿」）。本文件实现一期范围：
@@ -18582,6 +19262,23 @@ function _custGenReviews(st, store, sig, day) {
     if (BIZ.reviews.length > CUST_REVIEW_CAP) BIZ.reviews.length = CUST_REVIEW_CAP;
   } catch (e) {}
 }
+/* 阶段 2 日统计优先（SIMV2-STAGE2-SPEC §3.4）：有逐客日统计时读它的流失率，
+ * 无日统计时回退现有 _custLostRate 估算（流失率口径一致：当日流失 / 当日到店）。 */
+function _custDayStatsLostRate(storeId, day) {
+  try {
+    var c2 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2) ? GAME.state.sim2.cust : null;
+    var ds = c2 && c2.dayStats && c2.dayStats[day] && c2.dayStats[day][storeId];
+    if (ds) {
+      var arr = 0, lost = 0, k;
+      if (typeof ds.arrived === 'number') arr = ds.arrived;
+      else if (ds.arrivedBySeg) { for (k in ds.arrivedBySeg) arr += ds.arrivedBySeg[k] || 0; }
+      if (typeof ds.lost === 'number') lost = ds.lost;
+      else if (ds.lostBySeg) { for (k in ds.lostBySeg) lost += ds.lostBySeg[k] || 0; }
+      if (arr > 0) return lost / arr;
+    }
+  } catch (e) {}
+  return null;
+}
 
 /* ================= 日推进（稿 §4.2 / §5.3）：GAME.on('time') 按 day 去重 ================= */
 function custDayTick(day) {
@@ -18629,14 +19326,22 @@ function _custDayStep(st, endedDay, newDay) {
   for (i = 0; i < list.length; i++) {
     s = list[i];
     if (!s || s.id == null || !st.rep[s.id]) continue;
-    var sig = { cookAvg: _custCookAvgMin(s.id, endedDay), lostRate: _custLostRate(s), hygieneToday: false };
+    var dsLost = _custDayStatsLostRate(s.id, endedDay);
+    var sig = { cookAvg: _custCookAvgMin(s.id, endedDay), lostRate: (dsLost != null ? dsLost : _custLostRate(s)), hygieneToday: false };
     for (var h = 0; h < st.complaints.length; h++) {
       var hc = st.complaints[h];
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }
     }
     sigByStore[s.id] = sig;
     if (sig.cookAvg != null && sig.cookAvg >= CUST_IMPACT_SLOW_COOK_MIN) custAddImpulse(s.id, null, null, null, 'slowCook');
-    if (sig.lostRate != null && sig.lostRate > CUST_IMPACT_QUEUE_RATE) custAddImpulse(s.id, null, null, null, 'queue');
+    if (sig.lostRate != null && sig.lostRate > CUST_IMPACT_QUEUE_RATE) {
+      /* 阶段 2 去重（§3.4）：日界交接（sim.js _onDayBoundary 开头）与本处扫描是
+       * 同一信号的两处读数；任一处发了，另一处须查 pending 去重
+       * （同一店同一日 queue 冲击最多一条）。 */
+      var _qDup = false;
+      for (var _qi = 0; _qi < st.pending.length; _qi++) { var _qp = st.pending[_qi]; if (_qp.storeId === s.id && _qp.kind === 'queue' && _qp.day === newDay) { _qDup = true; break; } }
+      if (!_qDup) custAddImpulse(s.id, null, null, null, 'queue');
+    }
     if (sig.hygieneToday) custAddImpulse(s.id, null, null, null, 'hygiene');
   }
   /* pending 摊开：每条按剩余天数均摊，单店单层单日合计钳制 −8…+5（稿 §4.4） */
@@ -18700,15 +19405,26 @@ function custMatrixHTML() {
       var v = Math.round(st.rep[s.id][seg]);
       cells += '<td style="text-align:right"><b>' + v + '</b> <span style="color:var(--mut);font-size:11px">' + custSegWord(v) + ' · 常客占 ' + Math.round((mx[seg] || 0) * 100) + '%</span></td>';
     }
-    rows += '<tr><td><b>' + s.name + '</b></td>' + cells + '<td style="text-align:right"><b>' + Math.round(custWeightedRep(s, st)) + '</b></td></tr>';
+    rows += '<tr><td><b>' + s.name + '</b>' + (function () {
+      /* v1.9：当日流失超 12% 的店，行下多一句「今天不少客人等太久走了」
+       * （SIMV2-STAGE2-SPEC §5.2）；无 CUST2UI 时不显示，行文与旧版一致。 */
+      try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeQueueNote === 'function') { var _qn = CUST2UI.storeQueueNote(s) || ''; if (_qn) return '<div style="font-size:11px;color:#F5C86B;font-weight:700">' + _qn + '</div>'; } } catch (e) {}
+      return '';
+    })() + '</td>' + cells + '<td style="text-align:right"><b>' + Math.round(custWeightedRep(s, st)) + '</b></td></tr>';
   }
   var brand = '';
   for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; brand += '<span style="margin-right:14px">' + CUST_SEG_LABEL[bs] + ' <b>' + Math.round(custBrandRep(bs, st)) + '</b></span>'; }
   var un = 0;
   for (var u = 0; u < st.complaints.length; u++) if (!st.complaints[u].handled) un++;
+  /* v1.9 顾客到店（SIM V2 阶段 2）：矩阵下方加一行「今天谁来了」（全店今日到店
+   * 的四类客人构成），流失超 12% 的店行下加一句提醒；都走 CUST2UI 适配层
+   * （typeof 守卫），cust2-ui.js 未拼入或日统计未到时与旧版一字不差。 */
+  var repToday = '';
+  try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.repTodayHTML === 'function') repToday = CUST2UI.repTodayHTML() || ''; } catch (e) { repToday = ''; }
   return '<div class="glass" style="padding:12px 14px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:6px">行无疆在各类客人心里的印象</div>' +
     '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' +
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
+    repToday +
     '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>';
 }
 function custComplaintsHTML() {
@@ -20700,6 +21416,896 @@ try {
   }
 } catch (e) {}
 DISH_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
+/* ================= SIM V2 阶段 2 · 顾客 Agent（sandbox/customer/cust2.js 拼入，务必与源文件同步改） ================= */
+/* ================= SIM V2 阶段 2 · 顾客 Agent（cust2.js） =================
+ * 规格：sandbox/SIMV2-STAGE2-SPEC.md（§0–§10）。本文件是阶段 2 唯一新业务模块。
+ * 拼接顺序（sandbox/customer/CUST2-SPLICE.md）：store.js → ledger.js →
+ * customers.js → rivals.js → dishes.js → cust2.js → sim.js → delivery.js。
+ * 拼接方必须连同本文件顶部常量区一起拼（常量是函数的一部分，漏拼即 ReferenceError）。
+ *
+ * 口径总纲（规格 §2）：
+ * - 需求基数 custDemandBase = seats×4.5×trafficFactor(day, health)×menuF，
+ *   不含竞争、不含价格弹性、不含口碑；不直接复用旧客流公式当需求人数。
+ * - 选店效用 logit（TAU=0.30）：距离 −0.8/km；价格 −2.0×客层敏感×(price−1)；
+ *   口碑 +0.03×(rep[店][层]−65)（中心化，中位 65 时为 0，对手店本项为 0）；品牌 ±0.3 钳制；排队 −1.8×(queue/qcap)，对手店排队先验 0.3；
+ *   试卖店加成学生/游客 +0.40、上班族 +0.15、家庭 +0.25；对手客层亲和按品牌定表；
+ *   候选集 = 同商圈本店 + 2km 内营业中对手店；不设「不去」选项。
+ * - 耐心（分钟）：上班族 10、学生 15、家庭 18、游客 25，各 ×(0.8+0.4×rng)；
+ *   流失原因只记 queue_full / wait_timeout。
+ * - 渠道：上班族堂食.45/外卖.45/自提.10；学生.55/.30/.15；家庭.80/.15/.05；
+ *   游客.90/.05/.05；外卖再乘 delivDemandFactor() 与雨天加成，缩掉的改堂食（总量守恒）。
+ * - 时段客层权重只改构成不改总量（工作日午市上班族 1.6；晚市家庭 1.4；
+ *   周末上班族 0.4、家庭 1.5；节假日游客 ×1.5）。
+ * - 状态机时长沿用旗舰店：点单 3 / 制作 8 / 上菜 1 / 用餐 35 / 配送 20 / 结账 1 分钟；
+ *   自提不占座、不经过用餐；制作时长本批恒 8 分钟。
+ * - 事件分级：逐客事件只走 SIM._evB() 进 Tier B；进 Tier A 的只有每店每天 1 条
+ *   cust.daySummary（由 cust2DayClose 在日界末尾直接写 EVLOG.record，不走 SIM._ev，
+ *   因日界时 SIM.day 已是新日，须显式写结算日）。
+ * - RNG：顾客专用流，种子 hash(SIM.seed, day, zoneKey, sliceKey)，同款 mulberry32；
+ *   本文件禁 Math.random / Date.now。
+ * - 口碑冲击：日级冲击一天一店一次，查 pending 去重；逐客流失事件不得直接调 CUST.addImpulse。
+ * - 存档 format 仍为 1；老存档读入由 cust2Ensure() 懒种子补齐，不得丢档。
+ *
+ * 日统计 dayStats[day][storeId] 字段（规格 §5.1 + 界面组三项补齐）：
+ * arrivedBySeg/paidBySeg/lostBySeg/lostReason{queue_full, wait_timeout}/
+ * rivalBySeg（一次需求只记一次，归属锚点店）/noVisitBySeg（本批恒 0）/
+ * waitSumMin/waitN/reviewSum/reviewN/revC；另有 arrived/paid/lost 合计；
+ * lunch/dinner（午市 11:00–13:00、晚市 17:00–20:00 到店数，arrivedBySlot 同值镜像）；
+ * lunchLost（午市时段内流失数，lostBySlot.lunch 同值镜像）。
+ * ============================================================================ */
+
+/* ---- §2 参数表（集中放此处一处改数） ---- */
+var CUST2_TAU = 0.30;            // logit 温度
+var CUST2_W_DIST = 0.8;          // 距离权重 /km
+var CUST2_W_PRICE = 2.0;         // 价格权重
+var CUST2_W_REP = 0.03;          // 口碑权重 /分
+var CUST2_W_QUEUE = 1.8;         // 排队权重
+var CUST2_SEGS = ['office', 'student', 'family', 'tourist'];
+var CUST2_SEG_PRICE_SENS = { office: 1.0, student: 1.8, family: 0.7, tourist: 0.4 };
+var CUST2_PATIENCE_MIN = { office: 10, student: 15, family: 18, tourist: 25 };
+var CUST2_CHANNEL = {
+  office:  { dine: 0.45, deliv: 0.45, takeaway: 0.10 },
+  student: { dine: 0.55, deliv: 0.30, takeaway: 0.15 },
+  family:  { dine: 0.80, deliv: 0.15, takeaway: 0.05 },
+  tourist: { dine: 0.90, deliv: 0.05, takeaway: 0.05 },
+};
+var CUST2_SEG_HOUR_W = {   // 时段客层权重（只改构成，不改总量）
+  lunchWd: { office: 1.6, student: 1.0, family: 1.0, tourist: 1.0 },
+  dinner:  { office: 1.0, student: 1.0, family: 1.4, tourist: 1.0 },
+  weekend: { office: 0.4, student: 1.0, family: 1.5, tourist: 1.2 },
+  night:   { office: 1.0, student: 1.2, family: 0.6, tourist: 1.0 },
+  other:   { office: 1.0, student: 1.0, family: 1.0, tourist: 1.0 },
+};
+var CUST2_RIVAL_AFFIN = {  // 对手客层亲和（按品牌定表）
+  'yuechen':  { office: 0.10, student: 0.00, family: 0.15, tourist: 0.25 },
+  'wei':      { office: 0.00, student: 0.30, family: 0.00, tourist: 0.00 },
+  'laoguang': { office: 0.05, student: 0.00, family: 0.20, tourist: 0.10 },
+  'diandou':  { office: 0.15, student: 0.10, family: 0.10, tourist: 0.20 },
+};
+var CUST2_DISH_TRIAL_BONUS = { office: 0.15, student: 0.40, family: 0.25, tourist: 0.40 };
+var CUST2_CITY_AVG_MIX = { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 };
+var CUST2_ZONE_CENTERS = {  // 商圈中心兜底（citystats 未加载时用；有 citystats 时优先读它）
+  '天河': [113.325, 23.135], '北京路': [113.267, 23.128], '江南西': [113.317, 23.095],
+  '白云': [113.273, 23.285], '大学城': [113.360, 22.950],
+};
+var CUST2_READY = false;
+
+/* ---- 运行时缓冲（模块级，不进存档；字段一次建齐，运行时不加属性） ---- */
+var _cust2Rt = {
+  sliceKey: -1, signalKey: {}, signalSeq: {}, pend: {}, curDelivF: 1, curDay: -1,
+  zoneSig: '', stateObj: null,
+};
+
+/* ---- RNG：同款 mulberry32 + 字符串 hash ---- */
+function _cust2Hash(s) {
+  var h = 2166136261 >>> 0;
+  s = String(s);
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function _cust2Rng(seed) {
+  var a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function _cust2Hash01(a, b, c) { return _cust2Rng(_cust2Hash(String(a) + '|' + String(b) + '|' + String(c)))(); }
+function _cust2Gumbel(rng) {
+  var u = rng();
+  if (u < 1e-9) u = 1e-9;
+  if (u > 1 - 1e-9) u = 1 - 1e-9;
+  return -CUST2_TAU * Math.log(-Math.log(u));
+}
+function _cust2Clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* ---- 状态访问：sim2.cust 懒种子（只填缺失字段，不覆盖已有值） ---- */
+function _cust2Sim2() {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM._sim2 === 'function') return SIM._sim2();
+  } catch (e) {}
+  return null;
+}
+function _cust2Blank() {
+  return {
+    seeded: false, rngState: 0, zones: {}, demandAcc: {}, dayStats: {},
+    rivalCaptured: {}, daySummaryDone: -1, _day: -1, firstDemandSeq: {},
+  };
+}
+function cust2State() {
+  var s2 = _cust2Sim2();
+  if (!s2) return null;
+  if (!s2.cust || typeof s2.cust !== 'object') s2.cust = _cust2Blank();
+  else {
+    if (!s2.cust.zones || typeof s2.cust.zones !== 'object') s2.cust.zones = {};
+    if (!s2.cust.demandAcc || typeof s2.cust.demandAcc !== 'object') s2.cust.demandAcc = {};
+    if (!s2.cust.dayStats || typeof s2.cust.dayStats !== 'object') s2.cust.dayStats = {};
+    if (!s2.cust.rivalCaptured || typeof s2.cust.rivalCaptured !== 'object') s2.cust.rivalCaptured = {};
+    if (typeof s2.cust.daySummaryDone !== 'number') s2.cust.daySummaryDone = -1;
+    if (typeof s2.cust._day !== 'number') s2.cust._day = -1;
+    if (!s2.cust.firstDemandSeq || typeof s2.cust.firstDemandSeq !== 'object') s2.cust.firstDemandSeq = {};
+    if (typeof s2.cust.seeded !== 'boolean') s2.cust.seeded = false;
+    if (typeof s2.cust.rngState !== 'number') s2.cust.rngState = 0;
+  }
+  return s2.cust;
+}
+
+/* ---- 商圈：门店 zone 字符串归一化（去「商圈」后缀、去空白）；无 zone 按 city 分组 ---- */
+function _cust2ZoneKey(store) {
+  var z = (store && typeof store.zone === 'string') ? store.zone : '';
+  z = z.replace(/商圈/g, '').replace(/\s+/g, '');
+  if (z) return z;
+  return (store && store.city) ? String(store.city) : '未知';
+}
+function _cust2DistKm(lng1, lat1, lng2, lat2) {
+  if (typeof lng1 !== 'number' || typeof lat1 !== 'number' || typeof lng2 !== 'number' || typeof lat2 !== 'number') return null;
+  var dLat = (lat1 - lat2) * 111.32;
+  var dLng = (lng1 - lng2) * 111.32 * Math.cos(lat1 * Math.PI / 180);
+  return Math.sqrt(dLat * dLat + dLng * dLng);
+}
+function _cust2StoreDistKm(store, center) {
+  if (store && typeof store.lng === 'number' && typeof store.lat === 'number' && center && center.length >= 2) {
+    var d = _cust2DistKm(store.lng, store.lat, center[0], center[1]);
+    if (d != null) return d;
+  }
+  return 0.5;
+}
+function _cust2ZoneCenter(zoneKey, stores) {
+  try {
+    if (typeof CITY_DISTRICTS !== 'undefined' && Array.isArray(CITY_DISTRICTS)) {
+      var i, d;
+      if (typeof CITY_TRADE_DISTRICT !== 'undefined' && CITY_TRADE_DISTRICT) {
+        for (var k in CITY_TRADE_DISTRICT) {
+          if (zoneKey.indexOf(k) >= 0 || k.indexOf(zoneKey) >= 0) {
+            var id = CITY_TRADE_DISTRICT[k];
+            for (i = 0; i < CITY_DISTRICTS.length; i++) {
+              d = CITY_DISTRICTS[i];
+              if (d.id === id && d.center) return [d.center[0], d.center[1]];
+            }
+          }
+        }
+      }
+      for (i = 0; i < CITY_DISTRICTS.length; i++) {
+        d = CITY_DISTRICTS[i];
+        var tr = (d.trade || '').replace(/商圈/g, '');
+        if (tr && (tr.indexOf(zoneKey) >= 0 || zoneKey.indexOf(tr) >= 0) && d.center) return [d.center[0], d.center[1]];
+      }
+    }
+  } catch (e) {}
+  for (var k2 in CUST2_ZONE_CENTERS) {
+    if (zoneKey.indexOf(k2) >= 0 || k2.indexOf(zoneKey) >= 0) return CUST2_ZONE_CENTERS[k2].slice();
+  }
+  var sx = 0, sy = 0, n = 0;
+  for (var j = 0; j < stores.length; j++) {
+    var s = stores[j];
+    if (s && typeof s.lng === 'number' && typeof s.lat === 'number') { sx += s.lng; sy += s.lat; n++; }
+  }
+  if (n) return [sx / n, sy / n];
+  return [0, 0];
+}
+function _cust2ZoneFlow(zoneKey) {
+  try {
+    if (typeof CITY_DISTRICTS !== 'undefined' && Array.isArray(CITY_DISTRICTS)) {
+      for (var i = 0; i < CITY_DISTRICTS.length; i++) {
+        var d = CITY_DISTRICTS[i];
+        var tr = (d.trade || '').replace(/商圈/g, '');
+        if (tr && (tr.indexOf(zoneKey) >= 0 || zoneKey.indexOf(tr) >= 0) && typeof d.flow === 'number') return d.flow;
+      }
+    }
+    if (typeof CITY_TRADE_EXTRA !== 'undefined' && CITY_TRADE_EXTRA) {
+      var f = CITY_TRADE_EXTRA[zoneKey + '商圈'] || CITY_TRADE_EXTRA[zoneKey];
+      if (typeof f === 'number') return f;
+    }
+  } catch (e) {}
+  return 0;
+}
+
+/* ---- cust2Ensure：建/重建商圈分组（门店名单或存档恢复后须重建） ---- */
+function cust2Ensure() {
+  var c2 = cust2State();
+  if (!c2) return null;
+  var stores = [];
+  try {
+    if (typeof SIM !== 'undefined' && SIM && SIM.data && typeof SIM.data.stores === 'function') stores = SIM.data.stores() || [];
+  } catch (e) { stores = []; }
+  var sig = '';
+  for (var i = 0; i < stores.length; i++) sig += (stores[i] ? String(stores[i].id) : '?') + ',';
+  var s2 = _cust2Sim2();
+  if (c2.seeded && _cust2Rt.stateObj === s2 && _cust2Rt.zoneSig === sig && c2.zones) return c2;
+  var zones = {};
+  for (var j = 0; j < stores.length; j++) {
+    var st = stores[j];
+    if (!st || st.id == null) continue;
+    var zk = _cust2ZoneKey(st);
+    if (!zones[zk]) zones[zk] = { stores: [], center: null, flowBase: 0 };
+    zones[zk].stores.push(st.id);
+  }
+  for (var zk2 in zones) {
+    var zstores = [];
+    for (var k = 0; k < zones[zk2].stores.length; k++) {
+      for (var m = 0; m < stores.length; m++) if (stores[m] && stores[m].id === zones[zk2].stores[k]) { zstores.push(stores[m]); break; }
+    }
+    zones[zk2].center = _cust2ZoneCenter(zk2, zstores);
+    zones[zk2].flowBase = _cust2ZoneFlow(zk2);
+  }
+  c2.zones = zones;
+  _cust2Rt.zoneSig = sig;
+  _cust2Rt.stateObj = s2;
+  c2.seeded = true;
+  /* 口碑域暖机：custRepOf/custMixOf 是纯读，但 E3 等读 GAME.state.customers.rep 的
+   * 方在首个日界前就需要已种子好的口碑域；这里顺手暖一次，不改任何口径。 */
+  try { if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custState === 'function') custState(); } catch (e) {}
+  return c2;
+}
+
+/* ---- RNG 重置：SIM.setSeed() 后调用（顾客流按切片重取种子，重置即清切片缓存） ---- */
+function cust2ResetRng() {
+  _cust2Rt.sliceKey = -1;
+  _cust2Rt.signalKey = {};
+  _cust2Rt.signalSeq = {};
+  _cust2Rt.curDelivF = 1;
+}
+function cust2ResetRuntime() {
+  cust2ResetRng();
+  _cust2Rt.pend = {};
+  _cust2Rt.zoneSig = '';
+  _cust2Rt.stateObj = null;
+  var c2 = null;
+  try { c2 = cust2State(); } catch (e) {}
+  if (c2) {
+    c2.seeded = false; c2.zones = {}; c2.demandAcc = {}; c2.dayStats = {};
+    c2.rivalCaptured = {}; c2.daySummaryDone = -1; c2._day = -1; c2.firstDemandSeq = {};
+    if (typeof c2.rngState === 'number') c2.rngState = 0;
+  }
+}
+
+/* ---- §2.1 需求基数：seats×4.5×trafficFactor(day, health)×menuF（不含竞争/价格/口碑） ---- */
+function custDemandBase(store, day) {
+  if (!store) return 0;
+  if (store.status === '停业整顿' || store.status === '装修中') return 0;
+  if (typeof store.crisisClosedUntil === 'number' && day <= store.crisisClosedUntil) return 0;
+  var seats = (typeof store.seats === 'number' && store.seats > 0) ? store.seats : 40;
+  var health = (typeof store.health === 'number') ? store.health : 80;
+  var tf = 1;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.trafficFactor === 'function') tf = SIM.trafficFactor(day, health);
+  } catch (e) {}
+  var menuF = 1;
+  try {
+    if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishMenuFactor === 'function') menuF = dishMenuFactor(store, day);
+  } catch (e) {}
+  if (typeof tf !== 'number' || !isFinite(tf) || tf < 0) tf = 1;
+  if (typeof menuF !== 'number' || !isFinite(menuF) || menuF < 0) menuF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF);
+}
+
+/* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
+function _cust2ZoneMix(zstores, day) {
+  var mix = { office: 0, student: 0, family: 0, tourist: 0 };
+  var total = 0;
+  for (var i = 0; i < zstores.length; i++) {
+    var st = zstores[i];
+    var b = custDemandBase(st, day);
+    if (!(b > 0)) continue;
+    total += b;
+    var m = null;
+    try {
+      if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOf === 'function') m = custMixOf(st);
+    } catch (e) { m = null; }
+    if (!m) m = CUST2_CITY_AVG_MIX;
+    for (var k = 0; k < CUST2_SEGS.length; k++) mix[CUST2_SEGS[k]] += b * (m[CUST2_SEGS[k]] || 0);
+  }
+  if (total > 0) {
+    for (var j = 0; j < CUST2_SEGS.length; j++) mix[CUST2_SEGS[j]] /= total;
+  } else {
+    mix = { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 };
+  }
+  return { mix: mix, total: total };
+}
+
+/* ---- 时段：工作日午市 11–13 / 晚市 17–20 / 夜市 20–23 / 周末 ---- */
+function _cust2Slot(day, hour) {
+  var wd = -1;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.weekdayOf === 'function') wd = SIM.weekdayOf(day);
+  } catch (e) {}
+  if (wd === 0 || wd === 6) return 'weekend';
+  if (hour >= 11 && hour < 14) return 'lunchWd';
+  if (hour >= 17 && hour < 20) return 'dinner';
+  if (hour >= 20 && hour <= 23) return 'night';
+  return 'other';
+}
+function _cust2SlotOfHour(hour) {
+  if (hour >= 11 && hour < 13) return 'lunch';
+  if (hour >= 17 && hour < 20) return 'dinner';
+  return '';
+}
+
+/* ---- §2.3 选店效用 logit（与 cust2-spec-ref.js 的 refUtility 同式） ---- */
+function cust2Utility(cand, seg) {
+  var dist = -CUST2_W_DIST * (typeof cand.distKm === 'number' ? cand.distKm : 0);
+  var price = -CUST2_W_PRICE * (CUST2_SEG_PRICE_SENS[seg] || 1) * ((typeof cand.price === 'number' ? cand.price : 1) - 1);
+  var rep = 0;
+  /* 口碑项中心化（2026-12-10 口径裁决）：U_REP = 0.03×(rep−65)，rep=65（中位）时为 0，
+   * rep=45 时为 −0.6；对手店无 rep，本项仍为 0（中位先验），不再让本店口碑项单边压过价格/试卖项。 */
+  if (cand.rep && typeof cand.rep[seg] === 'number') rep = CUST2_W_REP * (cand.rep[seg] - 65);
+  else if (typeof cand.rep === 'number') rep = CUST2_W_REP * (cand.rep - 65);
+  var brand = 0;
+  if (cand.brandAdj && typeof cand.brandAdj[seg] === 'number') brand = cand.brandAdj[seg];
+  else if (typeof cand.brandAdj === 'number') brand = cand.brandAdj;
+  var queue = -CUST2_W_QUEUE * (typeof cand.queueRatio === 'number' ? cand.queueRatio : 0);
+  var dish = cand.dishTrial ? (CUST2_DISH_TRIAL_BONUS[seg] || 0) : 0;
+  var aff = 0;
+  if (typeof cand.affin === 'number') aff = cand.affin;
+  else if (cand.affin && typeof cand.affin[seg] === 'number') aff = cand.affin[seg];
+  return dist + price + rep + brand + queue + dish + aff;
+}
+function cust2ChooseProbs(cands, seg) {
+  var us = [], m = -Infinity, i, j;
+  for (i = 0; i < cands.length; i++) { var u = cust2Utility(cands[i], seg) / CUST2_TAU; us.push(u); if (u > m) m = u; }
+  var es = [], s = 0;
+  for (j = 0; j < us.length; j++) { var e = Math.exp(us[j] - m); es.push(e); s += e; }
+  var out = [];
+  for (var k = 0; k < es.length; k++) out.push(es[k] / s);
+  return out;
+}
+function cust2ChooseProb(cands, seg, idx) {
+  var ps = cust2ChooseProbs(cands, seg);
+  return (idx >= 0 && idx < ps.length) ? ps[idx] : 0;
+}
+
+/* ---- 对手店到商圈的距离：优先对手域的店距，其次坐标到商圈中心，其次 distKm ---- */
+function _cust2RivalDistToZone(rs, ownStores, zone) {
+  try {
+    if (typeof _rivalStoreDist === 'function') {
+      var best = null;
+      for (var i = 0; i < ownStores.length; i++) {
+        var d = _rivalStoreDist(rs, ownStores[i]);
+        if (typeof d === 'number' && isFinite(d) && d < 99 && (best == null || d < best)) best = d;
+      }
+      if (best != null) return best;
+    }
+  } catch (e) {}
+  if (zone && zone.center && rs && typeof rs.lng === 'number' && typeof rs.lat === 'number') {
+    var d2 = _cust2DistKm(rs.lng, rs.lat, zone.center[0], zone.center[1]);
+    if (d2 != null) return d2;
+  }
+  if (rs && typeof rs.distKm === 'number') return rs.distKm;
+  return null;
+}
+function _cust2RivalAnchorStore(rs, zstores) {
+  if (!zstores.length) return null;
+  if (rs && rs.anchorStoreId != null) {
+    for (var i = 0; i < zstores.length; i++) if (zstores[i].id === rs.anchorStoreId) return zstores[i];
+  }
+  var best = null, bestD = Infinity;
+  try {
+    if (typeof _rivalStoreDist === 'function') {
+      for (var j = 0; j < zstores.length; j++) {
+        var d = _rivalStoreDist(rs, zstores[j]);
+        if (typeof d === 'number' && isFinite(d) && d < 99 && d < bestD) { bestD = d; best = zstores[j]; }
+      }
+    }
+  } catch (e) {}
+  return best || zstores[0];
+}
+function _cust2HasTrial(store, day) {
+  try {
+    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return false;
+    var st = dishState();
+    if (!st || !st.trials) return false;
+    var ids = Object.keys(st.trials);
+    for (var i = 0; i < ids.length; i++) {
+      var tr = st.trials[ids[i]];
+      if (!tr || !Array.isArray(tr.storeIds)) continue;
+      if (tr.storeIds.indexOf(store.id) < 0) continue;
+      if (tr.status != null && tr.status !== '进行中') continue;
+      if (typeof tr.startDay === 'number' && typeof tr.daysPlanned === 'number') {
+        if (day < tr.startDay || day >= tr.startDay + tr.daysPlanned) continue;
+      }
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+/* ---- 候选集：每商圈每切片建一次（静态读数一次，逐人只算算术） ---- */
+function _cust2BuildZoneCands(zoneKey, day) {
+  var c2 = cust2Ensure();
+  var zone = c2.zones[zoneKey];
+  var stores = [];
+  try { stores = SIM.data.stores() || []; } catch (e) {}
+  var byId = {};
+  for (var i = 0; i < stores.length; i++) byId[stores[i].id] = stores[i];
+  var own = [];
+  for (var j = 0; j < zone.stores.length; j++) {
+    var st = byId[zone.stores[j]];
+    if (!st) continue;
+    if (st.status === '停业整顿' || st.status === '装修中') continue;
+    if (typeof st.crisisClosedUntil === 'number' && day <= st.crisisClosedUntil) continue;
+    own.push(st);
+  }
+  var brandAdjBySeg = {};
+  for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
+    var sg = CUST2_SEGS[sgi], v = 65;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') v = GAME.sel.brandRep(sg);
+    } catch (e) {}
+    if (typeof v !== 'number' || !isFinite(v)) v = 65;
+    brandAdjBySeg[sg] = _cust2Clamp(0.02 * (v - 65), -0.3, 0.3);
+  }
+  var out = [];
+  for (var k = 0; k < own.length; k++) {
+    var st2 = own[k];
+    var rep = {};
+    for (var sgi2 = 0; sgi2 < CUST2_SEGS.length; sgi2++) {
+      var sg2 = CUST2_SEGS[sgi2], rv = 65;
+      try {
+        if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custRepOf === 'function') rv = custRepOf(st2, sg2);
+      } catch (e) {}
+      if (typeof rv !== 'number' || !isFinite(rv)) rv = 65;
+      rep[sg2] = rv;
+    }
+    var price = 1;
+    try {
+      if (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') price = rivalGetPriceFactor(st2);
+    } catch (e) {}
+    var q = 0;
+    try {
+      var f = SIM.flowState(st2);
+      var cfg = (typeof SIM._storeCfg === 'function') ? SIM._storeCfg(st2, f) : null;
+      var qcap = cfg ? cfg.qcap : Math.max(4, Math.round((st2.seats || 40) * 0.5));
+      q = (f.queue || 0) / qcap;
+    } catch (e) {}
+    out.push({ kind: 'own', store: st2, distKm: _cust2StoreDistKm(st2, zone.center), price: price, rep: rep, brandAdj: brandAdjBySeg, queueRatio: q, dishTrial: _cust2HasTrial(st2, day), affin: null });
+  }
+  var rst = null;
+  try {
+    if (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalState === 'function') rst = rivalState();
+  } catch (e) {}
+  if (rst && Array.isArray(rst.stores)) {
+    var brands = {};
+    (rst.brands || []).forEach(function (b) { brands[b.id] = b; });
+    for (var r = 0; r < rst.stores.length; r++) {
+      var rs = rst.stores[r];
+      if (!rs || rs.state !== '营业中') continue;
+      if (typeof rs.openDay === 'number' && rs.openDay > day) continue;
+      var d = _cust2RivalDistToZone(rs, own, zone);
+      if (d == null || d > 2) continue;
+      var br = brands[rs.brandId] || null;
+      var priceIdx = br && typeof br.priceIdx === 'number' ? br.priceIdx : 1;
+      var quality = br && typeof br.quality === 'number' ? br.quality : 70;
+      var bAdj = {};
+      for (var sgi3 = 0; sgi3 < CUST2_SEGS.length; sgi3++) bAdj[CUST2_SEGS[sgi3]] = _cust2Clamp(0.02 * (quality - 70), -0.3, 0.3);
+      var aff = CUST2_RIVAL_AFFIN[rs.brandId] || { office: 0, student: 0, family: 0, tourist: 0 };
+      out.push({ kind: 'rival', rival: rs, brandId: rs.brandId, distKm: d, price: priceIdx, rep: null, brandAdj: bAdj, queueRatio: 0.3, dishTrial: false, affin: aff });
+    }
+  }
+  return out;
+}
+
+/* ---- 渠道：抽签后外卖再按 delivF 缩放，缩掉的改堂食（总量守恒） ---- */
+function _cust2DelivF() {
+  var f = 1;
+  try {
+    if (typeof DELIV_READY !== 'undefined' && DELIV_READY && typeof delivDemandFactor === 'function') f = delivDemandFactor();
+  } catch (e) {}
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM._wxDelivBoost === 'number') f *= SIM._wxDelivBoost;
+  } catch (e) {}
+  if (typeof f !== 'number' || !isFinite(f) || f < 0) f = 1;
+  return f;
+}
+function _cust2ChannelFor(seg, rng, delivF) {
+  var ch = CUST2_CHANNEL[seg] || CUST2_CHANNEL.office;
+  var r = rng();
+  var channel;
+  if (r < ch.dine) channel = 'dine';
+  else if (r < ch.dine + ch.deliv) channel = 'deliv';
+  else channel = 'takeaway';
+  if (channel === 'deliv') {
+    var keep = delivF;
+    if (!(keep > 0)) keep = 0;
+    if (keep > 1) keep = 1;
+    if (rng() >= keep) channel = 'dine';
+  }
+  return channel;
+}
+function _cust2PickDish(rng) {
+  try {
+    if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') {
+      var st = dishState();
+      var menu = (st && Array.isArray(st.menu)) ? st.menu : [];
+      if (menu.length) return menu[Math.floor(rng() * menu.length) % menu.length];
+    }
+  } catch (e) {}
+  return null;
+}
+
+/* ---- Tier B 写事件：经 SIM._evB（sim.js 提供）；未就绪时只返回 null ---- */
+function _cust2EvB(kind, storeId, payload, causeSeq) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM._evB === 'function') return SIM._evB(kind, storeId, payload, causeSeq);
+  } catch (e) {}
+  return null;
+}
+function _cust2Weather(day) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.weatherFactor === 'function') return SIM.weatherFactor(day);
+  } catch (e) {}
+  return 1;
+}
+function _cust2DayFactor(day) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM._dayFactor === 'function') {
+      var df = SIM._dayFactor(day);
+      return df ? df.all : 1;
+    }
+  } catch (e) {}
+  return 1;
+}
+function _cust2SliceAbs() {
+  var acc = 0;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM._flowAcc === 'number') acc = SIM._flowAcc;
+  } catch (e) {}
+  var m = SIM.min - acc, d = SIM.day;
+  while (m < 0) { m += 1440; d -= 1; }
+  while (m >= 1440) { m -= 1440; d += 1; }
+  return d * 1440 + m;
+}
+
+/* ---- 待入店队列（同一切片内生成、同一切片内由各店 _custTick 取走） ---- */
+function _cust2PendPush(storeId, d) {
+  if (!_cust2Rt.pend[storeId]) _cust2Rt.pend[storeId] = [];
+  _cust2Rt.pend[storeId].push(d);
+}
+function _cust2TakePending(storeId) {
+  var a = _cust2Rt.pend[storeId];
+  if (!a) return null;
+  delete _cust2Rt.pend[storeId];
+  return a;
+}
+
+/* ---- §2.2 需求生成：每商圈每 5 分钟 1 个 cust.demand 事件（Tier B），小数进位 ---- */
+function cust2DemandSlice(abs, minutes) {
+  if (typeof SIM === 'undefined' || !SIM) return;
+  var c2 = cust2Ensure();
+  if (!c2 || !c2.seeded) return;
+  if (typeof abs !== 'number' || !isFinite(abs)) abs = _cust2SliceAbs();
+  if (!(minutes > 0)) minutes = 5;
+  var sliceKey = Math.floor(abs / 5);
+  if (_cust2Rt.sliceKey === sliceKey) return; // 幂等：同一切片只生成一次（_flowAll 与 _custTick 双调也不重复）
+  _cust2Rt.sliceKey = sliceKey;
+  var day = Math.floor(abs / 1440);
+  var minOfDay = abs - day * 1440;
+  var hour = Math.floor(minOfDay / 60) % 24;
+  _cust2Rt.curDelivF = _cust2DelivF();
+  _cust2Rt.curDay = day;
+  var zoneKeys = Object.keys(c2.zones);
+  var sigKey = day * 24 + hour;
+  var holidayBoost = 1;
+  try {
+    if (typeof SIM.holidayFactor === 'function' && SIM.holidayFactor(day) > 1) holidayBoost = 1.5;
+  } catch (e) {}
+  for (var zi = 0; zi < zoneKeys.length; zi++) {
+    var zk = zoneKeys[zi];
+    var zone = c2.zones[zk];
+    if (_cust2Rt.signalKey[zk] !== sigKey) {
+      _cust2Rt.signalKey[zk] = sigKey;
+      var sEv = _cust2EvB('city.signal', null, {
+        zone: zk, flowBase: zone.flowBase || 0, weather: _cust2Weather(day),
+        dayFactor: _cust2DayFactor(day), curveH: (SIM._curveNorm && typeof SIM._curveNorm[hour] === 'number') ? SIM._curveNorm[hour] : 0,
+      }, 0);
+      _cust2Rt.signalSeq[zk] = sEv ? sEv.seq : 0;
+    }
+    var stores = [];
+    try { stores = SIM.data.stores() || []; } catch (e) {}
+    var byId = {};
+    for (var bi = 0; bi < stores.length; bi++) byId[stores[bi].id] = stores[bi];
+    var zstores = [];
+    for (var si = 0; si < zone.stores.length; si++) { var s0 = byId[zone.stores[si]]; if (s0) zstores.push(s0); }
+    var zm = _cust2ZoneMix(zstores, day);
+    var base = zm.total;
+    var curvePerMin = 1 / 1440;
+    try {
+      if (SIM._curvePerMin && typeof SIM._curvePerMin[hour] === 'number') curvePerMin = SIM._curvePerMin[hour];
+    } catch (e) {}
+    var acc = (c2.demandAcc[zk] || 0) + base * curvePerMin * minutes;
+    var n = Math.floor(acc);
+    c2.demandAcc[zk] = acc - n;
+    if (n <= 0) continue;
+    var slot = _cust2Slot(day, hour);
+    var w = {}, wSum = 0;
+    for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
+      var sg = CUST2_SEGS[sgi];
+      var sw = (zm.mix[sg] || 0) * (CUST2_SEG_HOUR_W[slot] ? (CUST2_SEG_HOUR_W[slot][sg] || 1) : 1);
+      if (sg === 'tourist') sw *= holidayBoost;
+      w[sg] = sw; wSum += sw;
+    }
+    if (!(wSum > 0)) continue;
+    var rng = _cust2Rng(_cust2Hash(SIM.seed + '|' + day + '|' + zk + '|' + sliceKey));
+    var segs = [], segCounts = { office: 0, student: 0, family: 0, tourist: 0 };
+    for (var pi = 0; pi < n; pi++) {
+      var r = rng(), accW = 0, picked = 'office';
+      for (var sgi2 = 0; sgi2 < CUST2_SEGS.length; sgi2++) {
+        var sg2 = CUST2_SEGS[sgi2];
+        accW += (w[sg2] || 0) / wSum;
+        if (r < accW) { picked = sg2; break; }
+      }
+      segs.push(picked); segCounts[picked]++;
+    }
+    var dEv = _cust2EvB('cust.demand', null, { zone: zk, segCounts: segCounts, total: n, base: Math.round(base * 100) / 100 }, _cust2Rt.signalSeq[zk] || 0);
+    var dSeq = dEv ? dEv.seq : 0;
+    if (!(c2.firstDemandSeq[day] > 0)) c2.firstDemandSeq[day] = dSeq;
+    var cands = _cust2BuildZoneCands(zk, day);
+    if (!cands.length) continue;
+    var utils = new Array(cands.length);
+    for (var pj = 0; pj < n; pj++) {
+      var seg = segs[pj];
+      var bi = 0, top1 = -Infinity, top2 = -Infinity, bestV = -Infinity;
+      for (var ci = 0; ci < cands.length; ci++) {
+        var u = cust2Utility(cands[ci], seg);
+        utils[ci] = u;
+        if (u > top1) { top2 = top1; top1 = u; } else if (u > top2) { top2 = u; }
+      }
+      for (var cj = 0; cj < cands.length; cj++) {
+        var v = utils[cj] + _cust2Gumbel(rng);
+        if (v > bestV) { bestV = v; bi = cj; }
+      }
+      var pc = cands[bi];
+      var uTop2 = [Math.round(top1 * 100) / 100, (top2 === -Infinity ? null : Math.round(top2 * 100) / 100)];
+      if (pc.kind === 'own') {
+        var chEv = _cust2EvB('cust.choose', pc.store.id, { seg: seg, storeId: pc.store.id, uTop2: uTop2 }, dSeq);
+        var patience = CUST2_PATIENCE_MIN[seg] * (0.8 + 0.4 * rng());
+        var channel = _cust2ChannelFor(seg, rng, _cust2Rt.curDelivF);
+        var dishId = _cust2PickDish(rng);
+        _cust2PendPush(pc.store.id, { seg: seg, channel: channel, patienceMin: patience, causeSeq: chEv ? chEv.seq : 0, dishId: dishId, arriveAbs: abs });
+      } else {
+        _cust2EvB('cust.choose', null, { seg: seg, rivalId: pc.rival.id, brandId: pc.brandId, uTop2: uTop2 }, dSeq);
+        var rc = c2.rivalCaptured[day] || (c2.rivalCaptured[day] = {});
+        var rb = rc[pc.brandId] || (rc[pc.brandId] = { office: 0, student: 0, family: 0, tourist: 0, total: 0 });
+        rb[seg]++; rb.total++;
+        /* 商圈对手合计：一次需求只记一次，归属锚点店（对手店的 anchorStoreId 在
+         * 该商圈内的本店，否则商圈内距对手最近的本店）；界面取各店 rivalBySeg 之和。 */
+        var anchor = _cust2RivalAnchorStore(pc.rival, zstores);
+        if (anchor) {
+          var ds = _cust2DayStat(day, anchor.id);
+          if (ds) ds.rivalBySeg[seg] = (ds.rivalBySeg[seg] || 0) + 1;
+        }
+      }
+    }
+  }
+}
+
+/* ---- §5.1 日统计：单店单日条目（不存在即建零值；老档条目缺新字段时补齐） ---- */
+function _cust2DayStat(day, storeId) {
+  var c2 = cust2State();
+  if (!c2) return null;
+  if (!c2.dayStats[day]) c2.dayStats[day] = {};
+  var ds = c2.dayStats[day][storeId];
+  if (!ds) {
+    ds = c2.dayStats[day][storeId] = {
+      arrivedBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      paidBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      lostBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      lostReason: { queue_full: 0, wait_timeout: 0 },
+      rivalBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      noVisitBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      waitSumMin: 0, waitN: 0, reviewSum: 0, reviewN: 0, revC: 0,
+      arrived: 0, paid: 0, lost: 0,
+      lunch: 0, dinner: 0, lunchLost: 0,
+      arrivedBySlot: { lunch: 0, dinner: 0 },
+      lostBySlot: { lunch: 0, dinner: 0 },
+    };
+  }
+  if (typeof ds.lunch !== 'number') ds.lunch = 0;
+  if (typeof ds.dinner !== 'number') ds.dinner = 0;
+  if (typeof ds.lunchLost !== 'number') ds.lunchLost = 0;
+  if (!ds.arrivedBySlot || typeof ds.arrivedBySlot !== 'object') ds.arrivedBySlot = { lunch: ds.lunch || 0, dinner: ds.dinner || 0 };
+  if (!ds.lostBySlot || typeof ds.lostBySlot !== 'object') ds.lostBySlot = { lunch: ds.lunchLost || 0, dinner: 0 };
+  if (typeof ds.arrived !== 'number') ds.arrived = 0;
+  if (typeof ds.paid !== 'number') ds.paid = 0;
+  if (typeof ds.lost !== 'number') ds.lost = 0;
+  if (typeof ds.revC !== 'number') ds.revC = 0;
+  return ds;
+}
+function _cust2NoteArrived(day, storeId, seg, hour) {
+  var ds = _cust2DayStat(day, storeId);
+  if (!ds) return;
+  ds.arrivedBySeg[seg] = (ds.arrivedBySeg[seg] || 0) + 1;
+  ds.arrived++;
+  var slot = _cust2SlotOfHour(hour);
+  if (slot === 'lunch') { ds.lunch++; ds.arrivedBySlot.lunch++; }
+  else if (slot === 'dinner') { ds.dinner++; ds.arrivedBySlot.dinner++; }
+}
+function _cust2NoteLost(day, storeId, seg, reason, hour) {
+  var ds = _cust2DayStat(day, storeId);
+  if (!ds) return;
+  ds.lostBySeg[seg] = (ds.lostBySeg[seg] || 0) + 1;
+  ds.lost++;
+  if (ds.lostReason && ds.lostReason[reason] != null) ds.lostReason[reason]++;
+  var slot = _cust2SlotOfHour(hour);
+  if (slot === 'lunch') { ds.lunchLost++; ds.lostBySlot.lunch++; }
+}
+function _cust2NotePaid(day, storeId, seg, amountC) {
+  var ds = _cust2DayStat(day, storeId);
+  if (!ds) return;
+  ds.paidBySeg[seg] = (ds.paidBySeg[seg] || 0) + 1;
+  ds.paid++;
+  if (amountC) ds.revC += amountC;
+}
+function _cust2NoteWait(day, storeId, waitMin) {
+  var ds = _cust2DayStat(day, storeId);
+  if (!ds) return;
+  ds.waitSumMin += waitMin;
+  ds.waitN++;
+}
+function _cust2NoteReview(day, storeId, stars) {
+  var ds = _cust2DayStat(day, storeId);
+  if (!ds) return;
+  ds.reviewSum += stars;
+  ds.reviewN++;
+}
+
+/* ---- §2.4 评价：stars = clamp(round((4.2 − waitPenalty − pricePenalty + segBias + noise)×2)/2, 1, 5) ---- */
+function _cust2ReviewStars(waitMin, priceFactor, seg, noise) {
+  var waitPenalty = Math.max(0, waitMin - 10) * 0.04;
+  var pricePenalty = Math.max(0, priceFactor - 1) * 1.0;
+  var segBias = (seg === 'student') ? 0.1 : (seg === 'tourist' ? -0.1 : 0);
+  var raw = 4.2 - waitPenalty - pricePenalty + segBias + noise;
+  var stars = Math.round(raw * 2) / 2;
+  return _cust2Clamp(stars, 1, 5);
+}
+function _cust2ReviewStarsFor(custId, waitMin, priceFactor, seg) {
+  var noise = (_cust2Hash01('review', SIM.day, custId) - 0.5) * 0.6;
+  return _cust2ReviewStars(waitMin, priceFactor, seg, noise);
+}
+
+/* ---- §5.1 日汇总：日界末尾每店每天 1 条 cust.daySummary 进 Tier A ---- */
+function cust2DayClose(day) {
+  if (typeof SIM === 'undefined' || !SIM) return;
+  var c2 = cust2State();
+  if (!c2 || !c2.seeded) return;
+  if (typeof day !== 'number') day = SIM.day - 1;
+  if (c2.daySummaryDone >= day) return; // 幂等：同日只汇总一次
+  c2.daySummaryDone = day;
+  var firstSeq = (c2.firstDemandSeq && c2.firstDemandSeq[day]) || 0;
+  var stores = [];
+  try { stores = SIM.data.stores() || []; } catch (e) {}
+  for (var i = 0; i < stores.length; i++) {
+    var st = stores[i];
+    if (!st || st.id == null) continue;
+    var ds = _cust2DayStat(day, st.id);
+    var payload = null;
+    try { payload = JSON.parse(JSON.stringify(ds)); } catch (e) { payload = ds; }
+    /* Tier A 唯一顾客事件：不用 SIM._ev（它按当前 SIM.day 盖章，日界时已是新日），
+     * 直接写 EVLOG.record，day 显式取结算日。 */
+    if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') {
+      try {
+        EVLOG.record({ seq: 0, day: day, min: 0, kind: 'cust.daySummary', actor: 'SIM', storeId: st.id, payload: payload, causeSeq: firstSeq });
+      } catch (e) {}
+    }
+  }
+  /* 滚动清理：dayStats 只留近 7 天（口碑域读 day-1，不清它）；同理 rivalCaptured / firstDemandSeq */
+  var cut = day - 7;
+  for (var d in c2.dayStats) { if (+d <= cut) delete c2.dayStats[d]; }
+  if (c2.rivalCaptured) { for (var d2 in c2.rivalCaptured) { if (+d2 <= cut) delete c2.rivalCaptured[d2]; } }
+  if (c2.firstDemandSeq) { for (var d3 in c2.firstDemandSeq) { if (+d3 <= cut) delete c2.firstDemandSeq[d3]; } }
+  c2._day = day;
+}
+
+/* ---- 只读查询（供 sel 薄代理与界面） ---- */
+function cust2TodayArrived(storeId) {
+  var c2 = cust2State();
+  var day = (typeof SIM !== 'undefined' && SIM) ? SIM.day : -1;
+  if (c2 && c2.dayStats && c2.dayStats[day]) {
+    if (storeId != null) {
+      var ds = c2.dayStats[day][storeId];
+      return ds ? (ds.arrived || 0) : 0;
+    }
+    var n = 0;
+    for (var k in c2.dayStats[day]) n += (c2.dayStats[day][k].arrived || 0);
+    return n;
+  }
+  return 0;
+}
+function cust2SegMixToday() {
+  var c2 = cust2State();
+  var day = (typeof SIM !== 'undefined' && SIM) ? SIM.day : -1;
+  var mix = { office: 0, student: 0, family: 0, tourist: 0 }, total = 0;
+  if (c2 && c2.dayStats && c2.dayStats[day]) {
+    for (var k in c2.dayStats[day]) {
+      var ds = c2.dayStats[day][k];
+      if (!ds || !ds.arrivedBySeg) continue;
+      for (var s = 0; s < CUST2_SEGS.length; s++) {
+        var v = ds.arrivedBySeg[CUST2_SEGS[s]] || 0;
+        mix[CUST2_SEGS[s]] += v; total += v;
+      }
+    }
+  }
+  if (total > 0) {
+    for (var j = 0; j < CUST2_SEGS.length; j++) mix[CUST2_SEGS[j]] /= total;
+    return mix;
+  }
+  return { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 };
+}
+function cust2Queue(storeId) {
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') {
+      var stores = SIM.data.stores() || [];
+      for (var i = 0; i < stores.length; i++) {
+        if (stores[i].id === storeId) {
+          var f = SIM.flowState(stores[i]);
+          return f ? (f.queue || 0) : 0;
+        }
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+function cust2LostToday(storeId) {
+  var c2 = cust2State();
+  var day = (typeof SIM !== 'undefined' && SIM) ? SIM.day : -1;
+  if (c2 && c2.dayStats && c2.dayStats[day]) {
+    if (storeId != null) {
+      var ds = c2.dayStats[day][storeId];
+      return ds ? (ds.lost || 0) : 0;
+    }
+    var n = 0;
+    for (var k in c2.dayStats[day]) n += (c2.dayStats[day][k].lost || 0);
+    return n;
+  }
+  return 0;
+}
+function cust2RivalCaptured(day, brandId) {
+  var c2 = cust2State();
+  if (!c2 || !c2.rivalCaptured) return {};
+  if (typeof day === 'number') {
+    var rc = c2.rivalCaptured[day] || {};
+    if (brandId) return rc[brandId] || { office: 0, student: 0, family: 0, tourist: 0, total: 0 };
+    return rc;
+  }
+  return c2.rivalCaptured;
+}
+function cust2DayStat(day, storeId) {
+  var c2 = cust2State();
+  if (!c2 || !c2.dayStats || !c2.dayStats[day]) return null;
+  return (storeId != null) ? (c2.dayStats[day][storeId] || null) : c2.dayStats[day];
+}
+
+/* ---- 对外对象 ---- */
+var CUST2 = {
+  state: cust2State, ensure: cust2Ensure, demandBase: custDemandBase, custDemandBase: custDemandBase,
+  utility: cust2Utility, chooseProbs: cust2ChooseProbs, chooseProb: cust2ChooseProb,
+  demandSlice: cust2DemandSlice, dayClose: cust2DayClose, resetRng: cust2ResetRng, resetRuntime: cust2ResetRuntime,
+  todayArrived: cust2TodayArrived, segMixToday: cust2SegMixToday, queue: cust2Queue,
+  lostToday: cust2LostToday, rivalCaptured: cust2RivalCaptured, dayStat: cust2DayStat,
+};
+
+CUST2_READY = true;
 /* ================= 七系统 · acquire/acquire.js（sandbox/acquire/acquire.js 拼入，务必与源文件同步改） ================= */
 /* ================= 收购并购 · acquire.js（v1.5 一期框架） =================
  * 依据 ACQUIRE-DESIGN.md §16 一期范围实现：
@@ -27384,7 +28990,7 @@ var DM_DEFAULT_ZONE_KM = 3;
  * 6 城为扩张计划的 6 城；其余 29 城瓦片已在仓库，按同样格式加行即可。 */
 var DM_CITIES = [
   { name: '广州', full: '广州市', province: '广东省', key: 'guangzhou', center: [113.3300, 23.1330], zoom: 13.6 },
-  { name: '深圳', full: '深圳市', province: '广东省', key: 'shenzhen', center: [113.9950, 22.5400], zoom: 13.4 },
+  { name: '深圳', full: '深圳市', province: '广东省', key: 'shenzhen', center: [114.0570, 22.5430], zoom: 13.4 },
   { name: '上海', full: '上海市', province: '上海市', key: 'shanghai', center: [121.4720, 31.2300], zoom: 13.2 },
   { name: '北京', full: '北京市', province: '北京市', key: 'beijing', center: [116.4070, 39.9040], zoom: 13.4 },
   { name: '杭州', full: '杭州市', province: '浙江省', key: 'hangzhou', center: [120.1550, 30.2740], zoom: 13.4 },

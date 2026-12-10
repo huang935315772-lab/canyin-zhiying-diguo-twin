@@ -51,7 +51,7 @@ const GAME = (function () {
     evlog: [],
     /* SIM V2 引擎自有状态：seqNext 全局序号、snapMarks/snapshots 每 7 日轻快照（环 5）、
      * aggSeeded 聚合层种子标记、ledgerSeeded 总账接管标记（ledger.js 维护）。 */
-    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false },
+    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false }, // cust 子域（sim2.cust：seeded/zones/demandAcc/dayStats/rivalCaptured/daySummaryDone/_day/firstDemandSeq）由 cust2.js 的 cust2Ensure() 懒种子，不写进字面量，老档读入不丢档
     stores: { total: 68, gz: 8, list: [] },
     employees: { list: null, flows: [] },
     depts: {
@@ -205,6 +205,11 @@ const GAME = (function () {
     delivActiveOrders: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; if (!d || !d.orders) return 0; return d.orders.filter(function (o) { return ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0; }).length; },
     delivRepurchase: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) : (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41); },
     delivStats: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? d.stats : { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41) }; },
+    /* 顾客 Agent（sandbox/customer/cust2.js，SIM V2 阶段 2）：只读薄代理，cust2.js 未加载时回退 0/空值 */
+    cust2Today: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.todayArrived === 'function') return CUST2.todayArrived(store && store.id); return 0; },
+    cust2SegMix: function () { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.segMixToday === 'function') return CUST2.segMixToday(); return { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 }; },
+    cust2Queue: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.queue === 'function') return CUST2.queue(store && store.id); return 0; },
+    cust2LostToday: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.lostToday === 'function') return CUST2.lostToday(store && store.id); return 0; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
