@@ -156,10 +156,16 @@ function _saveSimSnapshot() {
 function _saveRestoreSim(snap) {
   if (typeof SIM === 'undefined' || !SIM) return { ok: false, reason: 'no SIM' };
   if (!snap || typeof snap !== 'object') {
-    try { SIM.reset(); SIM.bind(); } catch (e) {}
+    /* 无 sim 快照的旧档：仍走读档路径——sim2 已在上游恢复，reset 不洗
+     * emp3 当日统计（v2.0 问题 ①），随后清掉无在途单的僵尸厨师。 */
+    try { SIM.reset({ keepEmp3DayStats: true }); SIM.bind(); } catch (e) {}
+    try { if (typeof emp3ClearOrphanedOrders === 'function') emp3ClearOrphanedOrders(); } catch (e) {}
     return { ok: false, reason: 'no sim snapshot' };
   }
-  try { SIM.reset(); } catch (e) {}
+  /* 读档路径：sim2（含 emp3 当日统计）已在上游恢复，SIM.reset() 不得洗它
+   * （v2.0 问题 ①：旧实现 reset → emp3ResetRuntime 全清 dayStats/revHist，
+   * 读档后即刻 cookN=0）；其余运行时状态（队列/流程/今日累计）仍全清。 */
+  try { SIM.reset({ keepEmp3DayStats: true }); } catch (e) {}
   if (Number.isFinite(snap.day)) SIM.day = snap.day;
   if (Number.isFinite(snap.min)) SIM.min = snap.min;
   if (snap.speed === 0 || snap.speed === 1 || snap.speed === 2 || snap.speed === 4) SIM.speed = snap.speed;
@@ -193,6 +199,11 @@ function _saveRestoreSim(snap) {
    * 仍以快照为准再写一次，防止两者漂移。 */
   if (Number.isFinite(snap.day)) SIM.day = snap.day;
   if (Number.isFinite(snap.min)) SIM.min = snap.min;
+  /* 僵尸厨师清理（v2.0 问题 ①）：在途订单是纯运行时对象（SIM.flows 从不进
+   * 存档），读档后无人完成存档时进行中的单——厨师 state='cooking'、
+   * activeOrders>0 永久占位。flows 已被 reset 清空，反查后全部清零回 idle；
+   * 若将来有在途单随档恢复，真正在途的厨师会被反查保留。 */
+  try { if (typeof emp3ClearOrphanedOrders === 'function') emp3ClearOrphanedOrders(); } catch (e) {}
   return { ok: true, events: Array.isArray(snap.queue) ? snap.queue.length : 0 };
 }
 
@@ -644,6 +655,24 @@ function twinSaveBoot(storage) {
     return twinSaveBootFresh(storage, 'restore failed: ' + (r.reason || ''));
   }
   return twinSaveBootFresh(storage, loaded.reason || 'no save');
+}
+
+/* 启动补跑（新鲜开局）：7:00 开市 → 当前时间，今日数字从真实客流累计起。
+ * 须在 cust2 + emp3 就绪后调用——twinsave 块的启动代码在 cust2/emp3 加载前
+ * 执行，那时 CUST2_READY/EMP3_READY 尚为 undefined，SIM.tick 会走旧聚合/
+ * 旗舰回退，7:00 至今全按旧口径算（v2.0 问题 ② 另记）；故启动代码只记
+ * pending（window.__twinCatchUpPending），emp3.js 末尾（两者皆已就绪）调
+ * 本函数同步补跑；脚本顺序变动导致启动时两者已就绪的，直接调本函数。
+ * 幂等：pending 标志清掉后不再重跑；读档启动不跑。 */
+function twinRunBootCatchUp() {
+  try { if (typeof window !== 'undefined') window.__twinCatchUpPending = false; } catch (e) {}
+  if (typeof SIM === 'undefined' || !SIM) return;
+  try {
+    if (SIM.min > 420) { var _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nowMin - 420); }
+  } catch (e) {}
+  try { twinSaveNow(); } catch (e) {}
+  try { if (typeof refreshBottom === 'function') refreshBottom(); } catch (e) {}
+  try { if (typeof renderClock === 'function') renderClock(); } catch (e) {}
 }
 
 function twinSaveBootFresh(storage, reason) {

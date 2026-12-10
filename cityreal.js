@@ -379,7 +379,7 @@
   }
   let hour = 10, day = 214, wxIdx = 0, wxTimer = 0, wxHold = 0, tempBase = 24, isNight = false, flashT = 0, lightningAt = 6;
   let segments = [], cars = [], markers = [];
-  let minorSegs = [], peds = [], poiList = [], poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
+  let minorSegs = [], peds = [], poiList = [], poisInView = 0, poisRendered = 0, poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
   const layers = { heat: true, traffic: true, rivals: true, cand: true, d3: true, poi: true, labels: true, routes: true, bus: false, delivery: true };
   // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
   let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
@@ -651,7 +651,13 @@
         const list = [...byKey.values()].filter(x => x.cls === cls).sort((a, b) => a.d - b.d).slice(0, QUOTA[cls]);
         picked.push(...list);
       }
+      // POI 只画每类配额内、总数 240/420 上限的点（渲染上限，防图层过重），但 poisInView 记
+      // 视野内全部去重点数（2026-12-11 v2.0 修正：此前先 slice(0, 240/420) 再取 length，
+      // 视野内 POI 一超上限就恒报上限，与真实视野不符；poisRendered 另记实际画出的点数，
+      // 供验收区分两者；与 busStops 同款修法）。
+      poisInView = byKey.size;
       poiList = picked.sort((a, b) => a.d - b.d).slice(0, (MAP_BASE || window.innerWidth <= 820) ? 240 : 420);
+      poisRendered = poiList.length;
     refreshHeat();
       poiMarkers.forEach(m => m.remove()); poiMarkers = [];
       if (layers.poi) for (const poi of poiList) {
@@ -761,7 +767,7 @@
     }
     applyStationVis();
   }
-  let busData = null, busLoading = false, busDataFile = null, busNoData = false, busInView = 0, busStopsInView = 0;
+  let busData = null, busLoading = false, busDataFile = null, busNoData = false, busInView = 0, busStopsInView = 0, busStopsRendered = 0;
   // 公交数据按城市取文件：bus-gz.json 是广东全省 OSM 公交数据（广州/深圳/佛山等都在其中，buildBus 按当前视野过滤），
   // bus-cd.json 是成都 OSM 公交数据（2026-12-10 从四川包同法提取：30 条线路 / 1605 站，OSM 成都公交覆盖本身较薄，取不到时图层留空、不编数据）。
   const BUS_FILE_BY_CITY = { '广州市': 'bus-gz.json', '深圳市': 'bus-gz.json', '成都市': 'bus-cd.json' };
@@ -810,8 +816,14 @@
         for (let i = 0; i + 1 < ln.length; i += 2) coords.push([ln[i], ln[i + 1]]);
         if (coords.length > 1) feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { ref: r.ref, name: r.name, from: r.from, to: r.to, color: busColor(r.ref || r.name) } });
       }
-      const stopFeats = busData.stops.filter(s => inB(s[0], s[1])).map(s => ({ s, d: distM([s[0], s[1]], ctr) })).sort((a, b2) => a.d - b2.d).slice(0, 420).map(({ s }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s[0], s[1]] }, properties: { name: s[2], refs: s[3] } }));
-      busStopsInView = stopFeats.length;
+      // 站点只画离中心最近的 420 个（渲染上限，防图层过重），但 busStopsInView 记
+      // 视野内全部站点数（2026-12-10 v2.0 修正：此前先 slice(0, 420) 再取 length，
+      // 视野内站点一超 420 就恒报 420，广州/深圳/成都三城读数全撞在上限上，与
+      // 真实视野不符；busStopsRendered 另记实际画出的站数，供验收区分两者）。
+      const stopsInView = busData.stops.filter(s => inB(s[0], s[1]));
+      busStopsInView = stopsInView.length;
+      const stopFeats = stopsInView.map(s => ({ s, d: distM([s[0], s[1]], ctr) })).sort((a, b2) => a.d - b2.d).slice(0, 420).map(({ s }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s[0], s[1]] }, properties: { name: s[2], refs: s[3] } }));
+      busStopsRendered = stopFeats.length;
       const gj = { type: 'FeatureCollection', features: feats }, sg = { type: 'FeatureCollection', features: stopFeats };
       if (map.getSource('bus')) { map.getSource('bus').setData(gj); map.getSource('busstops').setData(sg); }
       else {
@@ -1188,7 +1200,7 @@
     lmAttached = false; riders = []; roadGraph = null;
     natMarkers = []; savedVis = null; lastNatVis = null;
     // 切城重置本城暂存：广州的地铁站/地铁车/公交车不能带到下座城市（旧站标记数组不清空会挡住外地瓦片站点回退）
-    stationsDone = false; stationMarkers = []; trains = []; trainsBuilt = false; busVehicles = []; busCleared = false; trainsCleared = false; busInView = 0; busStopsInView = 0;
+    stationsDone = false; stationMarkers = []; trains = []; trainsBuilt = false; busVehicles = []; busCleared = false; trainsCleared = false; busInView = 0; busStopsInView = 0; busStopsRendered = 0; poisInView = 0; poisRendered = 0;
     if (c.city === '广州市') loadMetro();
     loadBus(); // 公交数据按城市取文件：广州/深圳取 bus-gz.json，成都是 bus-cd.json
     refreshCalendar(); wxIdx = pickWx(); wxTimer = 0;
@@ -1524,7 +1536,7 @@
     setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
     setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poiList.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busNoData: busNoData, loadTiles: loadTiles }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

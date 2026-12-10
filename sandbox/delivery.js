@@ -345,8 +345,26 @@ function delivPlaceOrder(opts) {
   var fee = (type === 'pickup') ? 0 : delivFeeFor(distKm);
   var slng = (typeof store.lng === 'number') ? store.lng : 113.30, slat = (typeof store.lat === 'number') ? store.lat : 23.13;
   var addr = opts.address || { lng: +(slng + (distKm * 0.008)).toFixed(4), lat: +(slat + (distKm * 0.005)).toFixed(4), district: (opts.district || store.zone || '天河区') };
-  var cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
-  if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { cookEst = Math.max(1, Math.round(cookEst * GAME.sel.kitchenPrepFactor(store.id))); } catch (e) {} }
+  /* 制作预估（SPEC §7.2 B）：有 emp3 时按当班厨师平均 cookMin 估（kitchenPrepFactor
+   * 已含在内，不再重乘）；无 emp3 时回退旧公式 8 + min(10, 在制×2) 再乘因子。 */
+  var cookEst, _emp3Est = false;
+  if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3State === 'function' && typeof emp3CookMinFor === 'function' && typeof emp3KitchenPrepF === 'function') {
+    try {
+      var _e3s = emp3State();
+      var _chefs = (_e3s && _e3s.staff) ? _e3s.staff[store.id] : null;
+      if (_chefs && _chefs.length) {
+        var _cs = 0, _cn = 0;
+        for (var _ci = 0; _ci < _chefs.length; _ci++) {
+          if (_chefs[_ci].role === 'chef' && _chefs[_ci].state !== 'resting') { _cs += emp3CookMinFor(_chefs[_ci], emp3KitchenPrepF(store.id)); _cn++; }
+        }
+        if (_cn > 0) { cookEst = Math.round(_cs / _cn * 10) / 10; _emp3Est = true; }
+      }
+    } catch (e) {}
+  }
+  if (!_emp3Est) {
+    cookEst = 8 + Math.min(10, delivCookingCount(store.id) * 2); // 制作预估：8 分钟起，排队越长越久
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { cookEst = Math.max(1, Math.round(cookEst * GAME.sel.kitchenPrepFactor(store.id))); } catch (e) {} }
+  }
   var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
   var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
   st.seq++;
@@ -359,6 +377,7 @@ function delivPlaceOrder(opts) {
     cost: { fee: fee, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 },
     rating: null, anomaly: null,
     _t: 0, _cookMin: cookEst, _waitMin: 0, _riderWait: 0, _timeoutFlag: false, _escalated: 0,
+    _emp3Cook: false, _emp3OrderAbs: null, _emp3ChefId: null, _emp3CookMin: null, _emp3AssignAbs: null, _emp3QueueWaitMin: 0, _emp3Reassigned: false,
   };
   st.orders.push(o);
   if (st.orders.length > 400) { // 订单表只留最近 400 单（台账 ledger 另存，不丢账）
@@ -377,10 +396,20 @@ function delivAcceptOrder(id) {
   var store = delivStoreById(o.storeId);
   if (!store) return false;
   if (delivCookingCount(o.storeId) >= delivKitchenCap(store)) return false; // 厨房满了，继续排队
+  /* 阶段 3：先派厨师（厨师池与堂食共用；无厨师可用时继续排队，不改订单状态）。
+   * 派单成功则 o._cookMin 已由厨师公式算定（含 kitchenPrepFactor 一次），跳过本地重算。 */
+  if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3AssignDelivCook === 'function') {
+    if (typeof o._emp3OrderAbs !== 'number') o._emp3OrderAbs = o.timeline.placed;
+    var _emp3a = null;
+    try { _emp3a = emp3AssignDelivCook(o); } catch (e) { _emp3a = null; }
+    if (!_emp3a) return false;
+  }
   o.state = 'accepted';
   o.timeline.accepted = delivNowAbs();
-  o._cookMin = 8 + Math.min(10, delivCookingCount(o.storeId) * 2);
-  if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { o._cookMin = Math.max(1, Math.round(o._cookMin * GAME.sel.kitchenPrepFactor(o.storeId))); } catch (e) {} }
+  if (!o._emp3Cook) {
+    o._cookMin = 8 + Math.min(10, delivCookingCount(o.storeId) * 2);
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenPrepFactor === 'function') { try { o._cookMin = Math.max(1, Math.round(o._cookMin * GAME.sel.kitchenPrepFactor(o.storeId))); } catch (e) {} }
+  }
   o._t = o._cookMin;
   o.state = 'cooking';
   return true;
@@ -762,6 +791,8 @@ function _delivStep(o, step) {
     if (o._t > 0) return;
     o.state = 'ready';
     o.timeline.cooked = nowAbs;
+    /* 阶段 3：厨师归队 / 疲劳结算（emp3 派过单的才调；fulfilMin 以配送时间线 cooked−placed 为准） */
+    if (typeof EMP3_READY !== 'undefined' && EMP3_READY && o._emp3Cook === true && typeof emp3DelivCookDone === 'function') { try { emp3DelivCookDone(o); } catch (e) {} }
     if ((o._cookMin || 0) >= 15) _delivAnomaly(o, 'cook_delay'); // 出餐慢：真实拖后，后续环节跟着晚
     if (o.type === 'pickup') { o._t = 5; return; } // 自提：顾客 5 分钟后来取
     if (o.riderId) { // 重做后同一位骑手还在店里等，直接取餐

@@ -10,7 +10,13 @@
  * - 选店效用 logit（TAU=0.30）：距离 −0.8/km；价格 −2.0×客层敏感×(price−1)；
  *   口碑 +0.03×(rep[店][层]−65)（中心化，中位 65 时为 0，对手店本项为 0）；品牌 ±0.3 钳制；排队 −1.8×(queue/qcap)，对手店排队先验 0.3；
  *   试卖店加成学生/游客 +0.40、上班族 +0.15、家庭 +0.25；对手客层亲和按品牌定表；
- *   候选集 = 同商圈本店 + 2km 内营业中对手店；不设「不去」选项。
+ *   候选集 = 同城同商圈本店 + 2km 内营业中对手店；不设「不去」选项。
+ *   商圈按城市本地化（v2.0 问题 ②）：商圈键 = 城市|类型（如 上海|交通枢纽），
+ *   跨城市同类型店不再同组；商圈中心只对广州店查 CITY_DISTRICTS /
+ *   CUST2_ZONE_CENTERS（皆为广州数据），外地商圈取本组门店坐标均值——
+ *   否则自家店距固定广州中心 400–1900km，距离项 −0.8/km 达 −300～−1500，
+ *   Gumbel 噪声（量级 1）无法翻盘，5 家店全天接不到分流顾客、营收只剩
+ *   开局旧路径的早市零头。数值口径（TAU/权重/耐心/口碑/试卖/抢客）不动。
  * - 耐心（分钟）：上班族 10、学生 15、家庭 18、游客 25，各 ×(0.8+0.4×rng)；
  *   流失原因只记 queue_full / wait_timeout。
  * - 渠道：上班族堂食.45/外卖.45/自提.10；学生.55/.30/.15；家庭.80/.15/.05；
@@ -133,12 +139,17 @@ function cust2State() {
   return s2.cust;
 }
 
-/* ---- 商圈：门店 zone 字符串归一化（去「商圈」后缀、去空白）；无 zone 按 city 分组 ---- */
+/* ---- 商圈：门店 zone 字符串归一化（去「商圈」后缀、去空白）；无 zone 按 city 分组 ----
+ * 商圈键 = 城市|类型（v2.0 问题 ②：跨城市同类型店不得同组，否则商圈中心
+ * 固定在广州，自家店距中心 400–1900km，距离项直接判死刑）。无 city 的
+ * 老数据回退裸类型键（旧行为不变）。 */
 function _cust2ZoneKey(store) {
   var z = (store && typeof store.zone === 'string') ? store.zone : '';
   z = z.replace(/商圈/g, '').replace(/\s+/g, '');
-  if (z) return z;
-  return (store && store.city) ? String(store.city) : '未知';
+  if (!z) z = (store && store.city) ? String(store.city) : '未知';
+  var city = (store && store.city) ? String(store.city) : '';
+  if (!city) return z;
+  return city + '|' + z;
 }
 function _cust2DistKm(lng1, lat1, lng2, lat2) {
   if (typeof lng1 !== 'number' || typeof lat1 !== 'number' || typeof lng2 !== 'number' || typeof lat2 !== 'number') return null;
@@ -153,30 +164,42 @@ function _cust2StoreDistKm(store, center) {
   }
   return 0.5;
 }
+/* 商圈中心：CITY_DISTRICTS / CUST2_ZONE_CENTERS 皆为广州数据，只对广州商圈
+ * 查表；外地商圈取本组门店坐标均值（v2.0 问题 ②：旧实现不分城市，北京
+ * 大学城店查到广州大学城中心，距 1900km）。无 city 的老数据按旧行为查表。
+ * zoneKey 形如 城市|类型，查表只用类型段。 */
 function _cust2ZoneCenter(zoneKey, stores) {
-  try {
-    if (typeof CITY_DISTRICTS !== 'undefined' && Array.isArray(CITY_DISTRICTS)) {
-      var i, d;
-      if (typeof CITY_TRADE_DISTRICT !== 'undefined' && CITY_TRADE_DISTRICT) {
-        for (var k in CITY_TRADE_DISTRICT) {
-          if (zoneKey.indexOf(k) >= 0 || k.indexOf(zoneKey) >= 0) {
-            var id = CITY_TRADE_DISTRICT[k];
-            for (i = 0; i < CITY_DISTRICTS.length; i++) {
-              d = CITY_DISTRICTS[i];
-              if (d.id === id && d.center) return [d.center[0], d.center[1]];
+  var typeKey = String(zoneKey || '');
+  var bar = typeKey.indexOf('|');
+  if (bar >= 0) typeKey = typeKey.slice(bar + 1);
+  var city = '';
+  if (stores && stores.length && stores[0] && stores[0].city) city = String(stores[0].city);
+  var isGz = (!city || city === '广州');
+  if (isGz) {
+    try {
+      if (typeof CITY_DISTRICTS !== 'undefined' && Array.isArray(CITY_DISTRICTS)) {
+        var i, d;
+        if (typeof CITY_TRADE_DISTRICT !== 'undefined' && CITY_TRADE_DISTRICT) {
+          for (var k in CITY_TRADE_DISTRICT) {
+            if (typeKey.indexOf(k) >= 0 || k.indexOf(typeKey) >= 0) {
+              var id = CITY_TRADE_DISTRICT[k];
+              for (i = 0; i < CITY_DISTRICTS.length; i++) {
+                d = CITY_DISTRICTS[i];
+                if (d.id === id && d.center) return [d.center[0], d.center[1]];
+              }
             }
           }
         }
+        for (i = 0; i < CITY_DISTRICTS.length; i++) {
+          d = CITY_DISTRICTS[i];
+          var tr = (d.trade || '').replace(/商圈/g, '');
+          if (tr && (tr.indexOf(typeKey) >= 0 || typeKey.indexOf(tr) >= 0) && d.center) return [d.center[0], d.center[1]];
+        }
       }
-      for (i = 0; i < CITY_DISTRICTS.length; i++) {
-        d = CITY_DISTRICTS[i];
-        var tr = (d.trade || '').replace(/商圈/g, '');
-        if (tr && (tr.indexOf(zoneKey) >= 0 || zoneKey.indexOf(tr) >= 0) && d.center) return [d.center[0], d.center[1]];
-      }
+    } catch (e) {}
+    for (var k2 in CUST2_ZONE_CENTERS) {
+      if (typeKey.indexOf(k2) >= 0 || k2.indexOf(typeKey) >= 0) return CUST2_ZONE_CENTERS[k2].slice();
     }
-  } catch (e) {}
-  for (var k2 in CUST2_ZONE_CENTERS) {
-    if (zoneKey.indexOf(k2) >= 0 || k2.indexOf(zoneKey) >= 0) return CUST2_ZONE_CENTERS[k2].slice();
   }
   var sx = 0, sy = 0, n = 0;
   for (var j = 0; j < stores.length; j++) {
@@ -186,17 +209,24 @@ function _cust2ZoneCenter(zoneKey, stores) {
   if (n) return [sx / n, sy / n];
   return [0, 0];
 }
-function _cust2ZoneFlow(zoneKey) {
+/* 商圈客流基数（仅 city.signal 事件载荷用，不参与需求量）：同中心规则，
+ * 只对广州商圈查 CITY_DISTRICTS / CITY_TRADE_EXTRA，外地为 0。 */
+function _cust2ZoneFlow(zoneKey, city) {
+  var typeKey = String(zoneKey || '');
+  var bar = typeKey.indexOf('|');
+  if (bar >= 0) typeKey = typeKey.slice(bar + 1);
+  var isGz = (!city || city === '广州');
+  if (!isGz) return 0;
   try {
     if (typeof CITY_DISTRICTS !== 'undefined' && Array.isArray(CITY_DISTRICTS)) {
       for (var i = 0; i < CITY_DISTRICTS.length; i++) {
         var d = CITY_DISTRICTS[i];
         var tr = (d.trade || '').replace(/商圈/g, '');
-        if (tr && (tr.indexOf(zoneKey) >= 0 || zoneKey.indexOf(tr) >= 0) && typeof d.flow === 'number') return d.flow;
+        if (tr && (tr.indexOf(typeKey) >= 0 || typeKey.indexOf(tr) >= 0) && typeof d.flow === 'number') return d.flow;
       }
     }
     if (typeof CITY_TRADE_EXTRA !== 'undefined' && CITY_TRADE_EXTRA) {
-      var f = CITY_TRADE_EXTRA[zoneKey + '商圈'] || CITY_TRADE_EXTRA[zoneKey];
+      var f = CITY_TRADE_EXTRA[typeKey + '商圈'] || CITY_TRADE_EXTRA[typeKey];
       if (typeof f === 'number') return f;
     }
   } catch (e) {}
@@ -220,7 +250,7 @@ function cust2Ensure() {
     var st = stores[j];
     if (!st || st.id == null) continue;
     var zk = _cust2ZoneKey(st);
-    if (!zones[zk]) zones[zk] = { stores: [], center: null, flowBase: 0 };
+    if (!zones[zk]) zones[zk] = { stores: [], center: null, flowBase: 0, city: (st.city ? String(st.city) : '') };
     zones[zk].stores.push(st.id);
   }
   for (var zk2 in zones) {
@@ -229,7 +259,7 @@ function cust2Ensure() {
       for (var m = 0; m < stores.length; m++) if (stores[m] && stores[m].id === zones[zk2].stores[k]) { zstores.push(stores[m]); break; }
     }
     zones[zk2].center = _cust2ZoneCenter(zk2, zstores);
-    zones[zk2].flowBase = _cust2ZoneFlow(zk2);
+    zones[zk2].flowBase = _cust2ZoneFlow(zk2, zones[zk2].city);
   }
   c2.zones = zones;
   _cust2Rt.zoneSig = sig;
@@ -573,12 +603,19 @@ function _cust2TakePending(storeId) {
 /* ---- §2.2 需求生成：每商圈每 5 分钟 1 个 cust.demand 事件（Tier B），小数进位 ---- */
 function cust2DemandSlice(abs, minutes) {
   if (typeof SIM === 'undefined' || !SIM) return;
-  var c2 = cust2Ensure();
-  if (!c2 || !c2.seeded) return;
   if (typeof abs !== 'number' || !isFinite(abs)) abs = _cust2SliceAbs();
   if (!(minutes > 0)) minutes = 5;
   var sliceKey = Math.floor(abs / 5);
+  /* 性能（v2.0 D3 专项）：幂等键只依赖 abs，与商圈种子无关，先查后取——_custTick
+   * 每店每切片都调一次本函数（68 店 × 288 切片 ≈ 2 万次/天），旧顺序每次都先跑
+   * cust2Ensure（逐店拼 sig 串 + cust2State 链），同一切片重复生成 0 次但白付
+   * 2 万次 Ensure（实测占 cust2 路径约 12%）。换序后重复调用在首行即返回；
+   * 等价性：sliceKey 只在 Ensure 已种子后才写，未种子时不写、种子就绪后同一切片
+   * 仍正常生成一次；门店增减触发的 Ensure 重建只顺延到下一切片（本切片已生成完，
+   * 其间无生成动作），输出不变。 */
   if (_cust2Rt.sliceKey === sliceKey) return; // 幂等：同一切片只生成一次（_flowAll 与 _custTick 双调也不重复）
+  var c2 = cust2Ensure();
+  if (!c2 || !c2.seeded) return;
   _cust2Rt.sliceKey = sliceKey;
   var day = Math.floor(abs / 1440);
   var minOfDay = abs - day * 1440;
@@ -643,15 +680,27 @@ function cust2DemandSlice(abs, minutes) {
     if (!(c2.firstDemandSeq[day] > 0)) c2.firstDemandSeq[day] = dSeq;
     var cands = _cust2BuildZoneCands(zk, day);
     if (!cands.length) continue;
-    var utils = new Array(cands.length);
+    /* 性能（v2.0 D3 专项）：效用只依赖（候选，客层），同一切片内候选集固定，同一客层
+     * 的所有人共用同一组效用与 top1/top2；每层只算一次（4 层 × 候选数），不再每人
+     * 重算（68 候选时每人 68 次 cust2Utility，实测占 cust2 路径约 20%）。
+     * 等价性：Gumbel 噪声循环原样保留——每人每候选仍抽一次 rng()，随机流与旧版
+     * 逐位一致，选店结果与 uTop2 事件载荷逐位相同。 */
+    var utilsBySeg = {};
     for (var pj = 0; pj < n; pj++) {
       var seg = segs[pj];
-      var bi = 0, top1 = -Infinity, top2 = -Infinity, bestV = -Infinity;
-      for (var ci = 0; ci < cands.length; ci++) {
-        var u = cust2Utility(cands[ci], seg);
-        utils[ci] = u;
-        if (u > top1) { top2 = top1; top1 = u; } else if (u > top2) { top2 = u; }
+      var bi = 0, bestV = -Infinity;
+      var cached = utilsBySeg[seg];
+      if (!cached) {
+        var top1 = -Infinity, top2 = -Infinity;
+        var us = new Array(cands.length);
+        for (var ci = 0; ci < cands.length; ci++) {
+          var u = cust2Utility(cands[ci], seg);
+          us[ci] = u;
+          if (u > top1) { top2 = top1; top1 = u; } else if (u > top2) { top2 = u; }
+        }
+        cached = utilsBySeg[seg] = { us: us, top1: top1, top2: top2 };
       }
+      var utils = cached.us, top1 = cached.top1, top2 = cached.top2;
       for (var cj = 0; cj < cands.length; cj++) {
         var v = utils[cj] + _cust2Gumbel(rng);
         if (v > bestV) { bestV = v; bi = cj; }

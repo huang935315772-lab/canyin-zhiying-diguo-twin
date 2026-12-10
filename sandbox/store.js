@@ -51,7 +51,7 @@ const GAME = (function () {
     evlog: [],
     /* SIM V2 引擎自有状态：seqNext 全局序号、snapMarks/snapshots 每 7 日轻快照（环 5）、
      * aggSeeded 聚合层种子标记、ledgerSeeded 总账接管标记（ledger.js 维护）。 */
-    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false }, // cust 子域（sim2.cust：seeded/zones/demandAcc/dayStats/rivalCaptured/daySummaryDone/_day/firstDemandSeq）由 cust2.js 的 cust2Ensure() 懒种子，不写进字面量，老档读入不丢档
+    sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false }, // cust 子域（sim2.cust：seeded/zones/demandAcc/dayStats/rivalCaptured/daySummaryDone/_day/firstDemandSeq）由 cust2.js 的 cust2Ensure() 懒种子，不写进字面量，老档读入不丢档；emp3 子域（sim2.emp3：seeded/staff/plans/escalations/dayStats/revHist/daySummaryDone/agg/_day/planSeq/reassignLeft/escStreak/escCool/healthLines/_mgrKeys）由 employee/emp3.js 的 emp3Ensure() 懒种子，同款手法
     stores: { total: 68, gz: 8, list: [] },
     employees: { list: null, flows: [] },
     depts: {
@@ -210,6 +210,11 @@ const GAME = (function () {
     cust2SegMix: function () { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.segMixToday === 'function') return CUST2.segMixToday(); return { office: 0.32, student: 0.18, family: 0.32, tourist: 0.18 }; },
     cust2Queue: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.queue === 'function') return CUST2.queue(store && store.id); return 0; },
     cust2LostToday: function (store) { if (typeof CUST2 !== 'undefined' && CUST2 && typeof CUST2.lostToday === 'function') return CUST2.lostToday(store && store.id); return 0; },
+    /* 员工 Agent（sandbox/employee/emp3.js，SIM V2 阶段 3）：只读薄代理，emp3.js 未加载时回退 0 */
+    emp3Count: function (store) { if (typeof EMP3 !== 'undefined' && EMP3 && typeof EMP3.count === 'function') return EMP3.count(store && store.id); return 0; },
+    emp3AvgFatigue: function (store) { if (typeof EMP3 !== 'undefined' && EMP3 && typeof EMP3.avgFatigue === 'function') return EMP3.avgFatigue(store && store.id); return 0; },
+    emp3CookAvgMin: function (store) { if (typeof EMP3 !== 'undefined' && EMP3 && typeof EMP3.cookAvgMinToday === 'function') return EMP3.cookAvgMinToday(store && store.id); return 0; },
+    emp3QueueWait: function (store) { if (typeof EMP3 !== 'undefined' && EMP3 && typeof EMP3.queueWaitToday === 'function') return EMP3.queueWaitToday(store && store.id); return 0; },
   };
 
   /* ---------------- mutations：写操作走这里（校验 + 版本 + 事件） ---------------- */
@@ -392,8 +397,12 @@ const GAME = (function () {
       setHealth: function (id, h) {
         var s = sel.storeById(id);
         if (!s) return false;
+        var oldH = (typeof s.health === 'number') ? s.health : 80;
         s.health = h;
         bump(); emit('stores', { type: 'health', id: id, health: h });
+        /* SIM V2 阶段 3 穿越事件（SIMV2-STAGE3-SPEC §4.1）：健康写入的 choke 点；
+         * emp3 未加载时静默跳过；直接改 store.health 的调用点须逐个改调本方法。 */
+        try { if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3NoteHealth === 'function') emp3NoteHealth(id, oldH, h); } catch (e) {}
         return true;
       },
     },

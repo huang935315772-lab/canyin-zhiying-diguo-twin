@@ -165,7 +165,7 @@ function regionalMgrFor(store) {
 }
 function decideAndAct(mgr, problem) {
   const ab = mgr.ability;
-  const plan = { id: ++LIFE.planSeq, owner: mgr.id, store: problem.store.name, pct: problem.pct, steps: [], ix: 0, status: '进行中', kind: ab >= 85 ? 'A' : ab >= 70 ? 'B' : 'C', created: gDay };
+  const plan = { id: ++LIFE.planSeq, owner: mgr.id, store: problem.store.name, storeId: (problem.store && problem.store.id != null) ? problem.store.id : null, pct: problem.pct, goalKind: problem.goalKind || null, goalScore: (typeof problem.score === 'number') ? problem.score : null, steps: [], ix: 0, status: '进行中', kind: ab >= 85 ? 'A' : ab >= 70 ? 'B' : 'C', created: gDay, _lastSeq: 0 };
   if (ab >= 85) {
     plan.steps = ['查看门店经营数据', '分析下滑原因（客流/竞品/排班）', '联系门店店长核对现场', '安排区域巡店', '提交经营改善方案', '向上级汇报'];
     plan.diag = llmNarrate('diag', { store: problem.store.name, pct: problem.pct, gap: 2 });
@@ -176,41 +176,63 @@ function decideAndAct(mgr, problem) {
     plan.delay = 2;
   }
   LIFE.plans.unshift(plan);
+  /* SIM V2 阶段 3：建计划发 emp.plan.created（Tier A，causeSeq 链起点）；emp3 未加载时跳过 */
+  if (typeof emp3EmitPlanCreated === 'function') { try { emp3EmitPlanCreated(plan); } catch (e) {} }
   mgr.state = '处理问题';
   if (mgr.persona && mgr.persona.stable < 52) mgr.stress = Math.min(98, (mgr.stress || 40) + 5);
   memAdd(mgr, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，启动处理', '决策');
   feedAdd('运营管理中心', mgr.name, '发现 ' + problem.store.name + ' 营收连续 3 天下滑 ' + problem.pct + '%，' + (ab >= 85 ? '已启动诊断并制定改善方案' : ab >= 70 ? '已联系店长并收集数据，将向上级请示' : '已记录问题，正在跟进'), '经营');
   return plan;
 }
+/* 健康写入收敛口径（SIM V2 阶段 3 §4.1）：优先走 GAME.mut.stores.setHealth
+ *（发 store.health.drop 穿越事件），不可用时回退直接写（不改数值口径）。 */
+function _lifeSetHealth(st, h) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.setHealth === 'function' && st && st.id != null) {
+      if (GAME.mut.stores.setHealth(st.id, h)) return;
+    }
+  } catch (e) {}
+  if (st) st.health = h;
+}
 function advancePlans() {
   LIFE.plans.filter(p => p.status === '进行中').forEach(p => {
     const owner = EMP.find(e => e.id === p.owner);
+    /* 阶段 3：每执行一步发一个 emp.act（Tier A，causeSeq 链）；emp3 未加载时跳过 */
+    const _emitStep = () => {
+      if (typeof emp3EmitPlanStep === 'function') { try { emp3EmitPlanStep(p, p.steps[p.ix - 1]); } catch (e) {} }
+    };
     if (p.kind === 'C') {
-      if (p.ix < p.steps.length) { p.ix++; return; }
+      if (p.ix < p.steps.length) { p.ix++; _emitStep(); return; }
       if (gDay - p.created < (p.delay || 2)) return;
       p.status = '已升级';
+      if (typeof emp3EmitPlanEscalated === 'function') { try { emp3EmitPlanEscalated(p); } catch (e) {} }
       const lead = EMP.find(e => e.dept === 'ops' && e.level === '总监');
       feedAdd('运营管理中心', owner ? owner.name : '区域经理', p.store + ' 营收下滑未及时查明原因，已升级至 ' + (lead ? lead.name : '运营总监') + ' 接手', '预警');
-      if (lead) { const np = decideAndAct(lead, { store: { name: p.store }, pct: p.pct }); np.title = '接手处理 ' + p.store + ' 营收下滑'; }
-      const st = (BIZ.storesX || []).find(s => s.name === p.store); if (st) st.health = Math.max(40, (st.health || 80) - 3);
+      if (lead) { const np = decideAndAct(lead, { store: { name: p.store, id: (p.storeId != null ? p.storeId : undefined) }, pct: p.pct }); np.title = '接手处理 ' + p.store + ' 营收下滑'; }
+      const st = (BIZ.storesX || []).find(s => s.name === p.store); if (st) _lifeSetHealth(st, Math.max(40, (st.health || 80) - 3));
       return;
     }
     if (p.ix < p.steps.length) {
       p.ix++;
+      _emitStep();
       if (p.ix >= p.steps.length) {
         p.status = '已完成';
         const st = (BIZ.storesX || []).find(s => s.name === p.store);
+        let _healthDelta = 0;
         if (p.kind === 'A') {
           const conExtra = (owner && owner.persona && owner.persona.con >= 78) ? 1 : 0;
-          if (st) st.health = Math.min(99, (st.health || 80) + 5 + conExtra);
+          _healthDelta = 5 + conExtra;
+          if (st) _lifeSetHealth(st, Math.min(99, (st.health || 80) + _healthDelta));
           feedAdd('运营管理中心', owner ? owner.name : '', p.store + ' 经营改善方案已提交：' + (p.diag || ''), '决策');
           if (typeof seedCross === 'function') { seedCross(); XTASK.unshift({ name: '执行「' + p.store + '」经营改善方案', dept: '运营管理中心', owner: owner ? owner.name : '', due: gDay + 7, pr: 0 }); }
           if (owner) { owner.reputation = Math.min(99, owner.reputation + 3); memAdd(owner, '主导 ' + p.store + ' 营收下滑诊断，方案获通过', '成就'); }
         } else if (p.kind === 'B') {
-          if (st) st.health = Math.min(99, (st.health || 80) + 2);
+          _healthDelta = 2;
+          if (st) _lifeSetHealth(st, Math.min(99, (st.health || 80) + _healthDelta));
           feedAdd('运营管理中心', owner ? owner.name : '', p.store + ' 已按上级指导完成改善，营收开始企稳', '经营');
           if (owner) { owner.reputation = Math.min(99, owner.reputation + 1); memAdd(owner, '在上级指导下完成 ' + p.store + ' 改善', '成长'); }
         }
+        if (typeof emp3EmitPlanCompleted === 'function') { try { emp3EmitPlanCompleted(p, _healthDelta); } catch (e) {} }
         if (owner) owner.state = '工作中';
         LIFE.trend = null;
       }
@@ -340,13 +362,50 @@ function lifeDayTick() {
   }
   /* 晋升考察改由 SIM.deptTick 的人力规则每天扫描（30 天去重），此处退役 */
   // 5) 业务感知：门店营收下滑 → 区域经理自主决策
-  const trend = senseStoreDecline();
-  if (trend && !trend.handled) {
-    trend.days++;
-    if (trend.days >= 3) {
-      trend.handled = true;
-      const mgr = regionalMgrFor(trend.store);
-      if (mgr) decideAndAct(mgr, trend);
+  if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3TakeEscalation === 'function') {
+    /* SIM V2 阶段 3：升级队列优先，其次真信号打分；senseStoreDecline 只留作
+     * emp3 未加载时的回退（轮值挑店与 pct = 15 + (gDay%7) 不再是主路径）。 */
+    var _esc = null;
+    try { _esc = emp3PeekEscalation(); } catch (e) { _esc = null; }
+    var _inFlight = {};
+    try {
+      for (var _pi = 0; _pi < LIFE.plans.length; _pi++) {
+        var _pp = LIFE.plans[_pi];
+        if (_pp.status === '进行中') { if (_pp.storeId != null) _inFlight[_pp.storeId] = true; _inFlight['name:' + _pp.store] = true; }
+      }
+    } catch (e) {}
+    var _acted = false;
+    if (_esc) {
+      var _es = null;
+      try {
+        var _stores = (typeof SIM !== 'undefined' && SIM && SIM.data && typeof SIM.data.stores === 'function') ? SIM.data.stores() : (BIZ.storesX || []);
+        for (var _si = 0; _si < _stores.length; _si++) { if (_stores[_si] && _stores[_si].id === _esc.storeId) { _es = _stores[_si]; break; } }
+      } catch (e) {}
+      if (_es && !_inFlight[_es.id] && !_inFlight['name:' + _es.name]) {
+        try { emp3TakeEscalation(); } catch (e) {}
+        var _mgr = regionalMgrFor(_es);
+        var _pct = 0;
+        try { if (typeof emp3RevPct === 'function') { var _p = emp3RevPct(_es.id); if (typeof _p === 'number') _pct = _p; } } catch (e) {}
+        if (_mgr) { decideAndAct(_mgr, { store: _es, pct: _pct, goalKind: _esc.goalKind, score: _esc.score }); _acted = true; }
+      }
+    }
+    if (!_acted) {
+      var _tgt = null;
+      try { if (typeof emp3PickRegionalTarget === 'function') _tgt = emp3PickRegionalTarget(_inFlight); } catch (e) {}
+      if (_tgt && _tgt.store) {
+        var _mgr2 = regionalMgrFor(_tgt.store);
+        if (_mgr2) decideAndAct(_mgr2, { store: _tgt.store, pct: (_tgt.pct != null ? _tgt.pct : 0), goalKind: null, score: _tgt.score });
+      }
+    }
+  } else {
+    const trend = senseStoreDecline();
+    if (trend && !trend.handled) {
+      trend.days++;
+      if (trend.days >= 3) {
+        trend.handled = true;
+        const mgr = regionalMgrFor(trend.store);
+        if (mgr) decideAndAct(mgr, trend);
+      }
     }
   }
   advancePlans();

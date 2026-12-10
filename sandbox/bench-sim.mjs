@@ -1,7 +1,12 @@
 /* 实时模拟引擎基准测试：用 performance.now() 测 SIM.tick 各规模/步长/速度下的耗时，
  * 并分项打印 flow / settle / deptTick / empTick / 事件队列的耗时。
  * 用法：node bench-sim.mjs [输出 json 路径，默认 bench-baseline.json]
- * 注意：本机为共享 1.5 核 VM，绝对数值会随负载波动；优化前后对比以同一台机器、同一脚本为准。 */
+ *   CUST2=1 node bench-sim.mjs [输出路径，默认 bench-cust2.json] —— 加载
+ *   customer/cust2.js，测 v1.9 顾客 Agent 路径（默认只测 sim.js 传统路径）。
+ * 注意：本机为共享 1.5 核 VM，绝对数值会随负载波动；优化前后对比以同一台机器、同一脚本为准。
+ * 快进 1 天另取 7 次预热后中位数（fastforward_1day_median_ms）：单次冷启动含 JIT 预热
+ * （首日约 +30ms）且受邻进程抢占影响大，中位数才是可比口径；fastforward_1day_ms
+ * 保留单次冷启动值以便与旧基线对照。 */
 import { createContext, runInContext } from 'node:vm';
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
@@ -10,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const SIM_SRC = fs.readFileSync(path.join(DIR, 'sim.js'), 'utf8');
+const WITH_CUST2 = process.env.CUST2 === '1';
+const CUST2_SRC = WITH_CUST2 ? fs.readFileSync(path.join(DIR, 'customer', 'cust2.js'), 'utf8') : null;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -57,6 +64,7 @@ function mkWorld(storeCount) {
   };
   createContext(ctx);
   runInContext(SIM_SRC, ctx, { filename: 'sim.js' });
+  if (WITH_CUST2) runInContext(CUST2_SRC, ctx, { filename: 'cust2.js' });
   return ctx;
 }
 
@@ -89,6 +97,19 @@ function benchStoreCount(n) {
   ev(g1, 'SIM.tick(1440)');
   out.fastforward_1day_ms = +(performance.now() - t0).toFixed(2);
   out.fastforward_1day_day = ev(g1, 'SIM.day');
+  // B2) 快进 1 天中位数：7 个新鲜世界，各预热 1 天后测第 2 天（去 JIT 预热与单次抖动）
+  const runs1d = [];
+  for (let i = 0; i < 7; i++) {
+    const gw = mkWorld(n);
+    ev(gw, 'SIM.reset(); SIM.bind();');
+    ev(gw, 'SIM.tick(1440)'); // 预热
+    const tw = performance.now();
+    ev(gw, 'SIM.tick(1440)');
+    runs1d.push(+(performance.now() - tw).toFixed(2));
+  }
+  runs1d.sort((a, b) => a - b);
+  out.fastforward_1day_runs_ms = runs1d;
+  out.fastforward_1day_median_ms = runs1d[3];
   const g7 = mkWorld(n);
   ev(g7, 'SIM.reset(); SIM.bind();');
   t0 = performance.now();
@@ -115,7 +136,8 @@ function benchStoreCount(n) {
 }
 
 const results = {};
-for (const n of [8, 68, 200, 500]) {
+const STORE_COUNTS = (process.env.STORE_COUNTS || '8,68,200,500').split(',').map(x => +x).filter(x => x > 0);
+for (const n of STORE_COUNTS) {
   console.log(`[bench] 正在测 ${n} 家门店…`);
   results[n] = benchStoreCount(n);
 }
@@ -126,6 +148,6 @@ const keys = Object.keys(rows[0]).filter(k => k !== 'stores');
 console.log(['门店数', ...keys].join(' | '));
 for (const r of rows) console.log([r.stores, ...keys.map(k => r[k])].join(' | '));
 
-const outPath = process.argv[2] || path.join(DIR, 'bench-baseline.json');
-fs.writeFileSync(outPath, JSON.stringify({ date: new Date().toISOString(), note: '共享 1.5 核 VM，绝对值随负载波动；优化前后同机同脚本对比', results }, null, 2));
+const outPath = process.argv[2] || path.join(DIR, WITH_CUST2 ? 'bench-cust2.json' : 'bench-baseline.json');
+fs.writeFileSync(outPath, JSON.stringify({ date: new Date().toISOString(), note: '共享 1.5 核 VM，绝对值随负载波动；优化前后同机同脚本对比', cust2: WITH_CUST2, results }, null, 2));
 console.log('\n[bench] 已写入 ' + outPath);

@@ -582,7 +582,12 @@ function _custDayStep(st, endedDay, newDay) {
     s = list[i];
     if (!s || s.id == null || !st.rep[s.id]) continue;
     var dsLost = _custDayStatsLostRate(s.id, endedDay);
-    var sig = { cookAvg: _custCookAvgMin(s.id, endedDay), lostRate: (dsLost != null ? dsLost : _custLostRate(s)), hygieneToday: false };
+    /* SIM V2 阶段 3（§3.4）：出餐信号优先读员工域日统计 cookAvgMin（全渠道
+     * fulfilMin 均值）；无员工日统计时回退现行 _custCookAvgMin（配送订单时间线，
+     * 仅外卖单）。阈值 / 冲击矩阵 / 去重铁律一字不动。 */
+    var _emp3CookAvg = null;
+    try { if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3CookAvgMin === 'function') _emp3CookAvg = emp3CookAvgMin(s.id, endedDay); } catch (e) {}
+    var sig = { cookAvg: (_emp3CookAvg != null ? _emp3CookAvg : _custCookAvgMin(s.id, endedDay)), lostRate: (dsLost != null ? dsLost : _custLostRate(s)), hygieneToday: false };
     for (var h = 0; h < st.complaints.length; h++) {
       var hc = st.complaints[h];
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }

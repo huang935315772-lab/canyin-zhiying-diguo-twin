@@ -250,3 +250,134 @@ test('E2 v1.2.1 旧档 fixture：删七域键读入不报错、七域懒种子�
   expect(after.storesTotal).toBe(before.storesTotal);
   expect(after.day).toBe(before.day);
 });
+
+/* ================= F. 读档-续推：读档不洗 emp3 当日统计、不留僵尸厨师（v2.0 问题 ① 回归） ================
+ * 根因：twinSaveRestorePayload 先把 game.sim2 写回，随后 _saveRestoreSim 调
+ * SIM.reset() → emp3ResetRuntime() 全清 dayStats/revHist（读档后即刻 cookN=0）；
+ * 另厨师 state='cooking'/activeOrders=2 随档恢复，但在途订单是纯运行时对象
+ * （SIM.flows 从不进存档），读档后无人完成这些单，厨师永久占位、疲劳冻结。
+ * 修法：_saveRestoreSim 走 SIM.reset({ keepEmp3DayStats: true })；恢复后调
+ * emp3ClearOrphanedOrders() 按 flows 反查清掉无在途单的 activeOrders 并置 idle。 */
+
+const EMP3_SRC = fs.readFileSync(path.join(SB, 'employee', 'emp3.js'), 'utf8');
+
+function gameWithSaveAndEmp3() {
+  const g = gameWithSave();
+  runInContext(EMP3_SRC, g, { filename: 'employee/emp3.js' });
+  return g;
+}
+/* 伪造上午战绩：1 号店当日统计 + 营收历史 + 一名卡在 cooking/activeOrders=2 的厨师。 */
+function fabricateMorning(g) {
+  ev(g, `(function(){
+    SIM.reset(); SIM.bind();
+    GAME.state.time.day = 214; GAME.state.time.min = 660; SIM.day = 214; SIM.min = 660;
+    emp3Ensure();
+    var e3 = GAME.state.sim2.emp3;
+    var ds = { cookSumMin: 96, cookN: 12, fulfilSumMin: 240, fulfilN: 12,
+      slowOrders: 1, restShifts: 0, avgFatigue: 0, lostByWait: 0,
+      cookAvgMin: null, cookMinAvg: null, fulfilAvgMin: null,
+      queueWaitSumMin: 60, queueWaitN: 12 };
+    if (!e3.dayStats[214]) e3.dayStats[214] = {};
+    e3.dayStats[214][1] = ds;
+    e3.revHist[1] = [1000, 1100];
+    var list = e3.staff[1];
+    var chef = null;
+    for (var i = 0; i < list.length; i++) if (list[i].role === 'chef') { chef = list[i]; break; }
+    chef.state = 'cooking'; chef.activeOrders = 2; chef.dishesDone = 5; chef.fatigue = 33;
+  })()`);
+}
+function morningDigest(g) {
+  return ev(g, `(function(){
+    var e3 = GAME.state.sim2.emp3;
+    var ds = (e3.dayStats[214] || {})[1] || null;
+    var chef = null;
+    var list = e3.staff[1] || [];
+    for (var i = 0; i < list.length; i++) if (list[i].role === 'chef') { chef = list[i]; break; }
+    return { ds: ds, revHist: e3.revHist[1] || null,
+      chef: chef ? { state: chef.state, activeOrders: chef.activeOrders, dishesDone: chef.dishesDone, fatigue: chef.fatigue } : null };
+  })()`);
+}
+
+test('F1 读档保留 emp3 当日统计与营收历史，僵尸厨师清零回 idle、其余字段不动', () => {
+  const g = gameWithSaveAndEmp3();
+  fabricateMorning(g);
+  const before = morningDigest(g);
+  expect(before.ds.cookN).toBe(12);
+  expect(before.chef.state).toBe('cooking');
+  expect(before.chef.activeOrders).toBe(2);
+  const payload = ev(g, 'twinSaveBuildPayload()');
+  expect(payload.format).toBe(1);
+  const raw = JSON.stringify(payload);
+
+  const g2 = gameWithSaveAndEmp3();
+  put(g2, '__raw', raw);
+  const r = ev(g2, 'twinSaveRestorePayload(JSON.parse(__raw))');
+  expect(r.ok).toBe(true);
+  const after = morningDigest(g2);
+  expect(after.ds).toEqual(before.ds);            // 当日统计不洗
+  expect(after.revHist).toEqual([1000, 1100]);    // 营收历史不洗
+  expect(after.chef.state).toBe('idle');           // 僵尸厨师回 idle
+  expect(after.chef.activeOrders).toBe(0);
+  expect(after.chef.dishesDone).toBe(5);           // 其余字段不动
+  expect(after.chef.fatigue).toBe(33);
+});
+
+test('F2 emp3ClearOrphanedOrders 只清无在途单的员工，真正在途的保留', () => {
+  const g = gameWithSaveAndEmp3();
+  const r = ev(g, `(function(){
+    SIM.reset(); SIM.bind(); emp3Ensure();
+    var e3 = GAME.state.sim2.emp3;
+    var list = e3.staff[1];
+    var chefs = list.filter(function (e) { return e.role === 'chef'; });
+    var servers = list.filter(function (e) { return e.role === 'server'; });
+    var busy = chefs[0], idle2 = chefs[1], srv = servers[0];
+    busy.state = 'cooking'; busy.activeOrders = 2;
+    idle2.state = 'cooking'; idle2.activeOrders = 2;
+    srv.state = 'serving'; srv.activeOrders = 1;
+    // 伪造在途顾客：只引用 busy 厨师与服务员
+    var f = SIM.flowState(SIM.data.stores()[0]);
+    f.customers = [
+      { state: 'cooking', _emp3ChefId: busy.id, _emp3ServerId: null },
+      { state: 'ready', _emp3ChefId: null, _emp3ServerId: srv.id },
+    ];
+    var cleared = emp3ClearOrphanedOrders();
+    return { cleared: cleared,
+      busy: { state: busy.state, activeOrders: busy.activeOrders },
+      idle2: { state: idle2.state, activeOrders: idle2.activeOrders },
+      srv: { state: srv.state, activeOrders: srv.activeOrders } };
+  })()`);
+  expect(r.cleared).toBe(1);                       // 只清 idle2
+  expect(r.busy).toEqual({ state: 'cooking', activeOrders: 2 });
+  expect(r.idle2).toEqual({ state: 'idle', activeOrders: 0 });
+  expect(r.srv).toEqual({ state: 'serving', activeOrders: 1 });
+});
+
+test('F3 SIM.reset() 无参仍全清 emp3 当日统计（新开局行为不变）', () => {
+  const g = gameWithSaveAndEmp3();
+  fabricateMorning(g);
+  expect(morningDigest(g).ds.cookN).toBe(12);
+  ev(g, 'SIM.reset()');
+  const after = ev(g, `(function(){
+    var e3 = GAME.state.sim2.emp3;
+    return { ds: (e3.dayStats[214] || {})[1] || null, revHist: e3.revHist[1] || null };
+  })()`);
+  expect(after.ds).toBeNull();
+  expect(after.revHist).toBeNull();
+});
+
+test('F4 无 sim 快照的旧档读入：emp3 当日统计同样保留', () => {
+  const g = gameWithSaveAndEmp3();
+  fabricateMorning(g);
+  const payload = ev(g, 'twinSaveBuildPayload()');
+  delete payload.sim; // 构造无 sim 快照的旧档
+  const raw = JSON.stringify(payload);
+
+  const g2 = gameWithSaveAndEmp3();
+  put(g2, '__raw', raw);
+  const r = ev(g2, 'twinSaveRestorePayload(JSON.parse(__raw))');
+  expect(r.ok).toBe(true);
+  const after = morningDigest(g2);
+  expect(after.ds && after.ds.cookN).toBe(12);
+  expect(after.chef.state).toBe('idle');
+  expect(after.chef.activeOrders).toBe(0);
+});

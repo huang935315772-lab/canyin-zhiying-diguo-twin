@@ -1,0 +1,385 @@
+/* ================= 员工到店 · 界面层（sandbox/employee/emp3-ui.js，v2.0 界面组） =================
+ * 依据：sandbox/SIMV2-STAGE3-SPEC.md §5（玩家可见面清单）、§2.1/§2.4/§2.5（数据模型）。
+ * 只做界面：读数、格式化、拼 HTML 字符串，不算经营数、不写任何状态、不碰模拟。
+ * 数据来源（按优先顺序，只读）：
+ *   ① GAME.state.sim2.emp3.staff[storeId]（岗位个体：id / role / name（岗位牌号）/
+ *      skill / fatigue / state / activeOrders / dishesDone / seq；§2.1 形状）；
+ *   ② GAME.state.sim2.emp3.dayStats[day][storeId]（当日累计：cookSumMin/cookN、
+ *      fulfilSumMin/fulfilN、slowOrders、restShifts、avgFatigue、lostByWait；§2.1 形状，
+ *      另兼容 cookAvgMin / fulfilAvgMin 两个直接均值字段——见 EMP3-UI-SPLICE.md 遗留①）；
+ *   ③ GAME.state.sim2.emp3.plans（店长计划：进行中计划的当前步骤文字；§2.4 形状）；
+ *   ④ GAME.state.sim2.emp3.escalations（店长升级队列，供总部动态检查用；§2.1 形状）；
+ *   ⑤ GAME.state.sim2.emp3.agg[storeId]（聚合店班次汇总，只有班次人数与平均疲劳，
+ *      没有逐人状态；§2.7）。
+ * 诚实口径（不许现编）：
+ *   - 岗位个体没到之前（emp3 未就绪、某店无 staff 行），后厨卡整块不展示，门店
+ *     详情页与旧版一字不差；绝不拿 store.staff 一个数字去估「几位厨师在做菜」。
+ *   - 日统计没到之前，平均做菜时长、平均等出餐时长、超过 16 分钟的单数一律不展示，
+ *     只展示 staff 里的实时状态（谁在做菜、谁在休息）。
+ *   - 平均值只认日统计里的累计和（cookSumMin/cookN、fulfilSumMin/fulfilN）或直接
+ *     均值字段；两个来源都没有就不展示，不拿别处数字冒充。
+ *   - 「平均一道菜做多久」与「客人平均等了多久」是两个量：前者是动手做一道菜的
+ *     时长（cookMin 均值），后者是从下单到能上菜的总时长（fulfilMin 均值，含等
+ *     厨师空闲）。若日统计只给了一个均值字段（cookAvgMin，按 §3.4 它就是
+ *     fulfilMin 均值），只展示「从下单到上菜平均多久」这一行，不把同一个数
+ *     拆成两行冒充两个量。
+ *   - 聚合店只有班次汇总：只写「今天班次共几人」一句汇总话，不许写「某位厨师」。
+ *   - 店长在忙什么只写进行中计划的当前步骤文字；没有进行中计划时写当天刚忙完
+ *     的上一步，再没有就写一句空态话（见下）。目标名、效用值一律不写。
+ * 文案红线：界面只写游戏世界里的事（后厨几个人在做菜、谁在休息、今天一道菜
+ *   平均做多久、店长现在在忙什么）；「技能分」「疲劳值」「派单分数」「效用」
+ *   「阈值」「目标名」「Agent」「Tier」「事件」「模拟」「系数」一律不进界面。
+ *   岗位只写岗位牌号（厨师 03 / 服务员 02 / 收银 01 / 店长），不编个人姓名；
+ *   累了只写一句「手有点慢了」，不写疲劳数值；手快慢只写状态，不写技能分数。
+ * 样式：复用 twin 现有卡片（miniCard glass / kvR），深蓝 + 金配色随整站走，
+ *   不新增 CSS；本模块不新增任何按钮（只读卡片），不涉及 44px 按钮口径。
+ * 拼入方式见文件末尾 EMP3_UI_SPLICE（集成组执行，本文件不改 twin.html）。
+ * 代码风格：var + 全局函数声明，跨模块一律 typeof 守卫（与 cust2-ui.js 同款）。
+ */
+
+var EMP3_UI_READY = false; /* 就绪旗：var 不提升，守卫只认它 */
+
+/* 岗位顺序：店长先行，其次厨师、服务员、收银（与 §2.2 生成配比的展示顺序一致） */
+var EMP3UI_ROLE_ORDER = ['manager', 'chef', 'server', 'cashier'];
+var EMP3UI_ROLE_LABEL = { manager: '店长', chef: '厨师', server: '服务员', cashier: '收银' };
+/* 状态词（只写状态，不写数值）：state 取值见 §2.1（idle / cooking / serving /
+ * cashiering / resting） */
+var EMP3UI_STATE_LABEL = { idle: '在等单', cooking: '在做菜', serving: '在上菜', cashiering: '在收银', resting: '在休息' };
+/* 出餐慢线：超过 16 分钟的单才计数（与 CUST_IMPACT_SLOW_COOK_MIN 同值，展示用） */
+var EMP3UI_SLOW_MIN = 16;
+/* 「手有点慢了」的措辞线：只用于挑一句措辞，不展示数值；与 emp3.js 的
+ * EMP3_REST_AT（70）同值——模拟组改轮休阈值时本处须同步核对（见 EMP3-UI-SPLICE.md 遗留②） */
+var EMP3UI_TIRED_FATIGUE = 70;
+
+/* ================= 小工具 ================= */
+function _e3uEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _e3uNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _e3uDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _e3uStoreList() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || []; } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) return GAME.state.stores.list || []; } catch (e) {}
+  try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {}
+  return [];
+}
+function _e3uStoreById(id) {
+  var l = _e3uStoreList();
+  for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === id) return l[i];
+  return null;
+}
+/* 员工域（阶段 3）：GAME.state.sim2.emp3，没有返回 null */
+function _e3uEmp3() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.sim2) return null;
+    return GAME.state.sim2.emp3 || null;
+  } catch (e) { return null; }
+}
+function _e3uRowById(obj, id) {
+  if (!obj || id == null) return null;
+  if (obj[id]) return obj[id];
+  if (obj[String(id)]) return obj[String(id)];
+  return null;
+}
+/* 某店岗位个体：sim2.emp3.staff[storeId]，没有返回 null（不是 []——缺失与空店要分清） */
+function _e3uStaff(storeId) {
+  var e3 = _e3uEmp3();
+  if (!e3 || !e3.staff) return null;
+  var row = _e3uRowById(e3.staff, storeId);
+  return (Array.isArray(row) && row.length) ? row : null;
+}
+/* 某店当日统计：sim2.emp3.dayStats[day][storeId]，没有返回 null */
+function _e3uStoreDay(storeId, day) {
+  var e3 = _e3uEmp3();
+  if (!e3 || !e3.dayStats) return null;
+  var ds = e3.dayStats[day == null ? _e3uDay() : day];
+  if (!ds) ds = e3.dayStats[String(day == null ? _e3uDay() : day)];
+  if (!ds) return null;
+  return _e3uRowById(ds, storeId);
+}
+/* 店长计划：sim2.emp3.plans，没有返回 [] */
+function _e3uPlans() {
+  var e3 = _e3uEmp3();
+  if (!e3 || !Array.isArray(e3.plans)) return [];
+  return e3.plans;
+}
+/* 升级队列：sim2.emp3.escalations，没有返回 [] */
+function _e3uEscalations() {
+  var e3 = _e3uEmp3();
+  if (!e3 || !Array.isArray(e3.escalations)) return [];
+  return e3.escalations;
+}
+/* 聚合店班次汇总：sim2.emp3.agg[storeId]，没有返回 null */
+function _e3uAgg(storeId) {
+  var e3 = _e3uEmp3();
+  if (!e3 || !e3.agg) return null;
+  return _e3uRowById(e3.agg, storeId);
+}
+/* 步骤文字：steps 条目可能是字符串，也可能是 {text}/{stepText}/{step} 对象 */
+function _e3uStepText(step) {
+  if (step == null) return '';
+  if (typeof step === 'string') return step;
+  if (typeof step === 'object') return step.text || step.stepText || step.step || '';
+  return '';
+}
+/* 岗位牌号：只用数据里的 name（「厨师 03」「店长」）；没有 name 时用岗位 + 序号拼一个
+ * 牌号，不编人名 */
+function _e3uBadge(e) {
+  if (!e) return '';
+  if (e.name) return String(e.name);
+  var label = EMP3UI_ROLE_LABEL[e.role] || '店员';
+  return label + ' ' + String(e.seq == null ? '' : ('0' + (e.seq + 1)).slice(-2));
+}
+/* 一位员工的状态词：只写状态，不写技能分与疲劳值 */
+function _e3uStateWord(e) {
+  if (!e) return '';
+  if (e.role === 'manager' && e.state === 'idle') return '在店里';
+  return EMP3UI_STATE_LABEL[e.state] || '在店里';
+}
+/* 平均值（1 位小数）：优先累计和相除，其次直接均值字段；都缺返回 null（不瞎编） */
+function _e3uAvg(ds, sumKey, nKey, avgKey) {
+  if (!ds) return null;
+  var sum = _e3uNum(ds[sumKey]), n = _e3uNum(ds[nKey]);
+  if (sum != null && n != null && n > 0) return Math.round(sum / n * 10) / 10;
+  var avg = _e3uNum(ds[avgKey]);
+  return avg != null ? Math.round(avg * 10) / 10 : null;
+}
+
+/* ================= 适配层：读数（只读，不写状态） ================= */
+/* 单店今日后厨全貌：实时状态只认 staff；平均数只认日统计；缺失的项保持 null */
+function emp3StoreKitchen(store) {
+  var day = _e3uDay();
+  var staff = store ? _e3uStaff(store.id) : null;
+  var ds = store ? _e3uStoreDay(store.id, day) : null;
+  var agg = (!staff && store) ? _e3uAgg(store.id) : null;
+  var out = {
+    day: day, hasStaff: !!staff, hasDayStats: !!ds, isAgg: !!agg,
+    chefsCooking: 0, chefsResting: 0, chefsTotal: 0, serversTotal: 0, cashiersTotal: 0,
+    people: [], cookAvgMin: null, fulfilAvgMin: null, slowOrders: null, restShifts: null,
+    mgrPlan: null, mgrStep: '', mgrPrevStep: '',
+  };
+  if (agg && !staff) {
+    out.aggStaff = _e3uNum(agg.staff);
+    out.aggAvgFatigue = _e3uNum(agg.avgFatigue);
+    return out;
+  }
+  if (!staff) return out;
+  /* 岗位个体按店长、厨师、服务员、收银排，组内按 seq */
+  var sorted = staff.slice().sort(function (a, b) {
+    var ra = EMP3UI_ROLE_ORDER.indexOf(a.role); if (ra < 0) ra = 99;
+    var rb = EMP3UI_ROLE_ORDER.indexOf(b.role); if (rb < 0) rb = 99;
+    if (ra !== rb) return ra - rb;
+    return (a.seq || 0) - (b.seq || 0);
+  });
+  for (var i = 0; i < sorted.length; i++) {
+    var e = sorted[i];
+    if (!e) continue;
+    if (e.role === 'chef') {
+      out.chefsTotal++;
+      if (e.state === 'cooking') out.chefsCooking++;
+      if (e.state === 'resting') out.chefsResting++;
+    } else if (e.role === 'server') out.serversTotal++;
+    else if (e.role === 'cashier') out.cashiersTotal++;
+    out.people.push(e);
+  }
+  if (ds) {
+    /* 做菜均值与等出餐均值是两个量，分开读；cookAvgMin 按 §3.4 本身就是 fulfilMin
+     * 均值，只把它当等出餐均值用，不把它同时当做菜均值 */
+    out.cookAvgMin = _e3uAvg(ds, 'cookSumMin', 'cookN', null);
+    out.fulfilAvgMin = _e3uAvg(ds, 'fulfilSumMin', 'fulfilN', 'fulfilAvgMin');
+    if (out.fulfilAvgMin == null) out.fulfilAvgMin = _e3uAvg(ds, null, null, 'cookAvgMin');
+    out.slowOrders = _e3uNum(ds.slowOrders);
+    out.restShifts = _e3uNum(ds.restShifts);
+  }
+  /* 店长在忙什么：本店进行中计划的当前步骤；没有进行中计划时看今天刚忙完的上一步 */
+  var plans = _e3uPlans();
+  var active = null, doneToday = null;
+  for (var j = 0; j < plans.length; j++) {
+    var p = plans[j];
+    if (!p || p.storeId !== store.id) continue;
+    if (p.status === '进行中') { active = p; break; }
+    if (p.status === '已完成' && p.created === day) doneToday = p;
+  }
+  if (active) {
+    out.mgrPlan = active;
+    out.mgrStep = _e3uStepText(active.steps ? active.steps[active.ix || 0] : '');
+    if ((active.ix || 0) > 0) out.mgrPrevStep = _e3uStepText(active.steps[active.ix - 1]);
+  } else if (doneToday) {
+    var steps = doneToday.steps || [];
+    out.mgrPlan = doneToday;
+    out.mgrPrevStep = _e3uStepText(steps[steps.length - 1]);
+  }
+  return out;
+}
+/* 一位员工的行话：牌号 + 状态词 + 今天做了几单；做菜做到累了多一句「手有点慢了」
+ *（只写措辞，不写疲劳数值与技能分数） */
+function emp3PersonLine(e) {
+  if (!e) return '';
+  var line = _e3uEsc(_e3uBadge(e)) + ' · ' + _e3uStateWord(e);
+  var done = _e3uNum(e.dishesDone);
+  if (done != null && done > 0) line += ' · 今天做了 ' + done + ' 单';
+  var fatigue = _e3uNum(e.fatigue);
+  if (e.role === 'chef' && e.state === 'cooking' && fatigue != null && fatigue >= EMP3UI_TIRED_FATIGUE) {
+    line += '，手有点慢了';
+  }
+  if (e.role === 'chef' && e.state === 'resting' && done != null && done > 0) {
+    line += '，歇一会儿再上';
+  }
+  return line;
+}
+/* 一条 emp.act 步骤的游戏世界措辞（纯函数，只取步骤文字）：供门店详情店长行用；
+ * 按规格 §5.2，步骤本身不进总部动态（防刷屏），本函数不发动态 */
+function emp3ActText(plan, ix) {
+  if (!plan || !plan.steps) return '';
+  var i = (typeof ix === 'number') ? ix : (plan.ix || 0);
+  return _e3uStepText(plan.steps[i]);
+}
+/* 店长升级的一句话（纯函数）：「XX 店店长请区域经理来店里看看」（规格 §5.2 原句） */
+function emp3EscalateText(storeName) {
+  return (storeName || '这家店') + '店长请区域经理来店里看看';
+}
+
+/* 总部动态检查（供模拟组在整点处调用，见 EMP3-UI-SPLICE.md §3）：扫描当日
+ * sim2.emp3.escalations，返回 [{storeId, storeName, dept, actor, text, kind}]；
+ * 同一家店同一天只返回一次（模块内 seen 去重，不写游戏状态）；没有升级返回 [] */
+var _e3uSeenEscalate = {};
+function emp3EscalationFeedCheck(day) {
+  day = (typeof day === 'number') ? day : _e3uDay();
+  var out = [];
+  var list = _e3uEscalations();
+  for (var k in _e3uSeenEscalate) {
+    var kd = parseInt(String(k).split(':')[0], 10);
+    if (!isNaN(kd) && kd < day - 7) delete _e3uSeenEscalate[k];
+  }
+  for (var i = 0; i < list.length; i++) {
+    var esc = list[i];
+    if (!esc || esc.day !== day) continue;
+    var key = day + ':' + esc.storeId;
+    if (_e3uSeenEscalate[key]) continue;
+    _e3uSeenEscalate[key] = 1;
+    var s = _e3uStoreById(esc.storeId);
+    var name = (s && s.name) || ('门店' + esc.storeId);
+    out.push({ storeId: esc.storeId, storeName: name, dept: '运营管理中心', actor: name, text: '店长请区域经理来店里看看', kind: '经营' });
+  }
+  return out;
+}
+
+/* ================= 渲染：门店详情页 · 今天后厨卡（规格 §5.1） =================
+ * 集成组在 twin.html storeDetail 里插入（见文末 EMP3_UI_SPLICE）；
+ * emp3 未就绪、某店无岗位个体时返回 ''（卡片不出，页面与旧版一字不差）；
+ * 没开业 / 停业整顿的店不展示后厨行，只写「这家店今天没开门」。 */
+function emp3StoreKitchenHTML(store) {
+  if (!store) return '';
+  var closed = (store.status || '营业中') !== '营业中';
+  var head = '<div class="miniCard glass" style="margin-bottom:12px"><h4>今天后厨</h4>';
+  if (closed) {
+    return head + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这家店今天没开门。</div></div>';
+  }
+  var t = emp3StoreKitchen(store);
+  if (!t.hasStaff && !t.isAgg) return '';
+  var h = head;
+  var od = store.openDay || store._openDay || store.openedDay;
+  var firstDay = (typeof od === 'number' && od === t.day);
+  if (firstDay) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:2px 0 6px">开业第一天，后厨还在磨合。</div>';
+  /* 聚合店：只有班次汇总，没有逐人状态，只写一句汇总话 */
+  if (t.isAgg) {
+    var aggLine = '今天班次正常';
+    if (t.aggStaff != null) aggLine = '今天班次共 ' + t.aggStaff + ' 人';
+    if (t.aggAvgFatigue != null && t.aggAvgFatigue >= EMP3UI_TIRED_FATIGUE) aggLine += '，大家今天都挺累的';
+    h += '<div class="kvR"><span>班次</span><b>' + aggLine + '</b></div>';
+    return h + '</div>';
+  }
+  /* 后厨现在：几位厨师在做菜、几位在休息 */
+  var kitchenLine = t.chefsCooking + ' 位厨师在做菜';
+  if (t.chefsResting > 0) kitchenLine += '，' + t.chefsResting + ' 位在休息';
+  else if (t.chefsTotal > t.chefsCooking) kitchenLine += '，其余的在等单';
+  h += '<div class="kvR"><span>后厨现在</span><b>' + kitchenLine + '</b></div>';
+  /* 今天平均：做一道菜多久、从下单到上菜多久（只有日统计在才展示） */
+  if (t.cookAvgMin != null) h += '<div class="kvR"><span>今天一道菜平均做多久</span><b>' + t.cookAvgMin + ' 分钟</b></div>';
+  if (t.fulfilAvgMin != null && t.fulfilAvgMin !== t.cookAvgMin) h += '<div class="kvR"><span>从下单到上菜平均多久</span><b>' + t.fulfilAvgMin + ' 分钟</b></div>';
+  else if (t.fulfilAvgMin != null && t.cookAvgMin == null) h += '<div class="kvR"><span>从下单到上菜平均多久</span><b>' + t.fulfilAvgMin + ' 分钟</b></div>';
+  /* 超过 16 分钟的单有几单（只有日统计在才展示） */
+  if (t.slowOrders != null) {
+    h += '<div class="kvR"><span>出餐超过 16 分钟的单</span><b>' + (t.slowOrders > 0 ? ('今天有 ' + t.slowOrders + ' 单') : '今天一单都没有') + '</b></div>';
+  }
+  /* 岗位行：每位厨师 / 服务员 / 收银的牌号与当前状态（不展示技能分、疲劳值） */
+  if (t.people.length) {
+    var rows = t.people.map(function (e) { return emp3PersonLine(e); }).filter(function (x) { return !!x; });
+    if (rows.length) {
+      h += '<div style="font-size:12.5px;color:#DCE9F7;font-weight:700;line-height:1.9;padding-top:4px">' + rows.join('<br>') + '</div>';
+    }
+  }
+  /* 店长行：店长现在在忙什么（只写当前步骤文字，不写目标名、效用值） */
+  var mgrLine = '';
+  if (t.mgrStep) {
+    mgrLine = '店长现在在忙：' + _e3uEsc(t.mgrStep);
+    if (t.mgrPrevStep) mgrLine += '；刚才忙完：' + _e3uEsc(t.mgrPrevStep);
+  } else if (t.mgrPrevStep) {
+    mgrLine = '店长今天刚忙完：' + _e3uEsc(t.mgrPrevStep);
+  } else {
+    mgrLine = '店长在店里转着，看哪儿需要搭把手。';
+  }
+  h += '<div class="kvR" style="margin-top:6px"><span>店长在忙什么</span><b>' + mgrLine + '</b></div>';
+  return h + '</div>';
+}
+
+/* ================= 对外对象 ================= */
+var EMP3UI = {
+  storeKitchen: emp3StoreKitchen, personLine: emp3PersonLine, actText: emp3ActText,
+  escalateText: emp3EscalateText, escalationFeedCheck: emp3EscalationFeedCheck,
+  storeKitchenHTML: emp3StoreKitchenHTML,
+};
+EMP3_UI_READY = true;
+
+/* ================= 拼入点（集成组照此执行，不改本文件） =================
+ * EMP3_UI_SPLICE = {
+ *   js: 'sandbox/employee/emp3-ui.js 拼在 employee/emp3.js 之后、sim.js 之前
+ *     （本文件只读 sim2.emp3，不依赖 EMP3 本体的函数，只读它的状态形状；
+ *     但为防 emp3.js 未拼入时卡片恒为空，拼入顺序仍定在 emp3.js 之后）。
+ *     build-twin.mjs 加一条（注意 AGENTS.md 2026-12-10 教训：前一区块的 end
+ *     标记就是后一区块的 start 标记，改 end 时须同步改前一区块）：
+ *     { file: "sandbox/employee/emp3-ui.js",
+ *       start: "/* ================= 员工到店 · 界面层（sandbox/employee/emp3-ui.js 拼入，务必与源文件同步改） ================= *\/",
+ *       end: "/* ================= SIM V2 阶段 3 · 员工 Agent（sandbox/employee/emp3.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *     具体落在哪两个区块之间，由集成组按 EMP3-SPLICE.md 的拼入顺序定（emp3-ui.js
+ *     紧跟 emp3.js 之后）；若 emp3.js 区块尚未建，先把本文件拼在 cust2.js 区块
+ *     之后，emp3.js 落地后再挪到它后面——顺序只影响卡片亮起时机，不影响页面。
+ *     拼入时连同文件顶部常量块一起带上（AGENTS.md 拼接规矩）。',
+ *   storeDetail: 'twin.html storeDetail() 里，在 CUST2UI.storeFlowHTML 插入块之后加：
+ *     if (typeof EMP3UI !== "undefined" && EMP3UI.storeKitchenHTML) { try {
+ *       var _e3Html = EMP3UI.storeKitchenHTML(s);
+ *       if (_e3Html) { var _e3d = document.createElement("div"); _e3d.innerHTML = _e3Html;
+ *         var _g2 = B.querySelector(".grid2");
+ *         if (_g2) B.insertBefore(_e3d, _g2); else B.appendChild(_e3d); } } catch (e) {} }
+ *     卡片落在「今天店里的客人」卡之后、「近 14 天营收 / 菜单」两栏之前；
+ *     emp3 未就绪时 storeKitchenHTML 返回 ""，页面与旧版一字不差。',
+ *   feed: '总部动态不在界面层发：模拟组在整点处（建议 18:00，见 EMP3-UI-SPLICE.md
+ *     §3）调 EMP3UI.escalationFeedCheck(SIM.day)，对返回的每家店用现有
+ *     SIM.data.feed 通道发一条（dept "运营管理中心"、actor 店名、
+ *     text "店长请区域经理来店里看看"、kind "经营"）；返回 [] 时不发。
+ *     区域经理计划完成沿用 life.js advancePlans 现有的两条 feedAdd，不另发；
+ *     店长每小时的步骤、厨师轮休、慢单都不发动态（规格 §5.2）。',
+ * };
+ * 遗留（界面组已按规格写死、须模拟组 / 集成组确认）：
+ *   ① 日统计均值字段：规格 §2.1 的 dayStats 形状只列了 cookSumMin/cookN 与
+ *      fulfilSumMin/fulfilN，本模块优先用累计和相除；同时兼容 cookAvgMin /
+ *      fulfilAvgMin 两个直接均值字段（按 §3.4，cookAvgMin 本身就是 fulfilMin
+ *      均值，只当等出餐均值用）。若模拟组只给累计和、只给直接均值、或两个都给，
+ *      本卡都能正确展示；两个都没有就不展示平均数。
+ *   ② 「手有点慢了」的措辞线 70 与 emp3.js 的 EMP3_REST_AT 同值：本模块只用它
+ *      挑一句措辞，不展示数值；模拟组改轮休阈值时须同步核对本处。
+ *   ③ 「今天店里最忙的时候是哪一步」：日统计里没有忙时标记，本卡用「店长现在
+ *      在忙的步骤 + 刚才忙完的上一步」呈现；模拟组若在 dayStats 里补忙时步骤
+ *      字段，本卡可直接读来展示。
+ *   ④ GAME.sel.emp3* 四个薄代理（规格 §1.2，store.js：emp3Count / emp3AvgFatigue /
+ *      emp3CookAvgMin / emp3QueueWait）：本模块直接读 sim2.emp3 状态（与代理同源），
+ *      未依赖这四个代理；代理落地后数值一致，无须改界面。
+ *   ⑤ 店长计划的存放：店长计划在 sim2.emp3.plans、区域经理计划在 LIFE.plans，
+ *      本卡只读前者；区域经理计划的步骤不进门店详情页（规格 §5.3：事件链本身
+ *      不上界面，只展示完成时的结论——结论已由 life.js 的 feedAdd 发总部动态）。
+ */
