@@ -17,6 +17,9 @@ const BRIDGE_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(impor
 function freshGame() {
   const g = createGame();
   runInContext(SIM_SRC, g, { filename: 'sim.js' });
+  /* legacy 世界（不加载 cust2.js）：阶段 5 整切后 V1 到店路径只在 SIM_V1_FALLBACK
+   * 开时可跑（SPEC §7.1 S4：无 cust2 的测试夹具同款置位）；不置位客流全 0。 */
+  ev(g, 'SIM_V1_FALLBACK = true;');
   runInContext(BRIDGE_SRC, g, { filename: 'bridge.js' });
   ev(g, 'seedTalent()');
   ev(g, 'enrichEMP()');

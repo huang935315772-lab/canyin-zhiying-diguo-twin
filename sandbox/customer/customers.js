@@ -293,9 +293,41 @@ function custRepFactor(store) {
  * 聚合店权重公式【暂定、待拍板】：正稿 §4.3 只定了原则未给权重公式，补稿
  * （CUSTOMER-DESIGN-补稿.md §13）亦未定稿，现行「明细店加权均值、聚合店权重 =
  * 明细店平均客流 × 聚合店数」为模块内暂定口径，用户拍板后只改 custBrandRep 本函数。 */
+/* 性能（v2.2 性能专项）：品牌口碑按（客层，日）缓存。
+ * 本函数在需求切片路径上每商圈每切片每客层都被调（全栈日约 4400 次），每次循环
+ * 全部门店调 expectedTraffic + custRepOf。等价性：口碑值 st.rep 只在日界
+ * _custDayStep 里改写（种子/新店补值与公式现算数值一致），对手促销/开店也在日界
+ * rivalDayTick 里发生；日内唯一能变的输入是玩家动作（调价/上下架/开关店），缓存键
+ * 覆盖它们：客层 + 当日 + 菜单版本（菜单系数进客流权重）+ 总店数 + 明细店数 +
+ * 各店口碑与调价指纹（便宜的属性读，不调 expectedTraffic）。注意 GAME.version()
+ * 不能进键——LEDGER.post 每笔现金都 bump 它（每切片多次），会让缓存永不命中。
+ * 传入的 st 若不是实时状态对象则不读写缓存（只读快照路径不受影响）。 */
+var _custBrandRepCache = {}; /* 全键（含客层与各店指纹）→ 值；键变即新条目，超 64 条清表（每天不过数条） */
 function custBrandRep(seg, st) {
   st = st || _custPeek();
+  var _live = _custPeek();
+  var _useCache = (st === _live);
+  var _key = null;
   var list = custStoreList();
+  if (_useCache) {
+    var _day = custNowDay();
+    var _menuVer = 0;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes && typeof GAME.state.dishes.menuVer === 'number') _menuVer = GAME.state.dishes.menuVer; } catch (e) {}
+    var _total = list.length;
+    try { _total = (GAME.sel && typeof GAME.sel.storeCount === 'function') ? GAME.sel.storeCount() : list.length; } catch (e) { _total = list.length; }
+    /* 各店输入指纹：口碑（0.1 取整）+ 调价档位 + 座位数 + 健康度，任一玩家动作
+     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。 */
+    var _fp = '';
+    for (var _fi = 0; _fi < list.length; _fi++) {
+      var _fs = list[_fi];
+      var _fr = custRepOf(_fs, seg, st);
+      _fp += (_fs ? (_fs.seats || 0) : 0) + '/' + (_fs ? (_fs.health || 0) : 0) + '/'
+        + (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1) + '/'
+        + (typeof _fr === 'number' ? Math.round(_fr * 10) : 0) + ';';
+    }
+    _key = seg + '|' + _day + '|' + _menuVer + '|' + _total + '|' + list.length + '|' + _fp;
+    if (typeof _custBrandRepCache[_key] === 'number') return _custBrandRepCache[_key];
+  }
   var wSum = 0, rSum = 0, detW = 0, detR = 0;
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -313,8 +345,14 @@ function custBrandRep(seg, st) {
     var aggW = detW / Math.max(1, list.length) * aggN;
     wSum += aggW; rSum += aggW * netAvg;            // 聚合店构成用 CUST_CITY_AVG_MIX，口碑同全网均值
   }
-  if (!(wSum > 0)) return custInitRepOf(list[0] || { rating: 4.0 })[seg];
-  return Math.round((rSum / wSum) * 10) / 10;
+  var out;
+  if (!(wSum > 0)) out = custInitRepOf(list[0] || { rating: 4.0 })[seg];
+  else out = Math.round((rSum / wSum) * 10) / 10;
+  if (_useCache) {
+    _custBrandRepCache[_key] = out;
+    if (Object.keys(_custBrandRepCache).length > 64) _custBrandRepCache = {};
+  }
+  return out;
 }
 
 /* ================= 写操作（稿 §3.2） ================= */

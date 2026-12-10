@@ -369,8 +369,16 @@ SIM.expectedTraffic = function (store, day, f) {
   /* 三系数子缓存：系数只随天 / GAME 版本（mut 写操作）/ 菜单版本变化，
    * 子缓存命中时不重复调用三家纯函数（系数口径与逐次调用完全一致）。 */
   const _fver = (typeof GAME !== 'undefined' && GAME && typeof GAME.version === 'function') ? GAME.version() : 0;
-  const _menuVerNow = (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function')
-    ? dishState().menuVer : 0;
+  /* 性能（v2.2 性能专项）：menuVer 只读 GAME.state.dishes 的数字字段，不走 dishState()。
+   * dishState() 每次做十余项字段补齐 + Object.keys(stock)，且库存影子为空时重跑
+   * dishShadowInit；本函数在 brandRep 路径上每切片每店都被调（实测 68 店全栈日
+   * 约 3.5 万次，dishState 调用占当天 24.8%）。等价性：dishState() 种子后 menuVer
+   * 即为该字段值（初值 0）；未种子/旧档缺字段时读不到回落 0，与 dishState() 补齐后
+   * 的 0 一致；种子副作用仍由缓存未命中时调的 dishMenuFactor（内部调 dishState）承担。 */
+  const _menuVerNow = (typeof DISH_READY !== 'undefined' && DISH_READY
+    && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes
+    && typeof GAME.state.dishes.menuVer === 'number')
+    ? GAME.state.dishes.menuVer : 0;
   if (f._expFDay !== day || f._expFVer !== _fver || f._expFMenuVer !== _menuVerNow) {
     /* 竞争系数：日内恒定（只在日推进时重算），纯函数调用 */
     /* 竞争压力（未钳制连乘积）：由 rivalPressureParts 逐来源现算，

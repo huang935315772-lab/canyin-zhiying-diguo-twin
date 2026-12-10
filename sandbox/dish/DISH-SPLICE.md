@@ -185,9 +185,88 @@ dishPanelHTML().length                        // > 500；打开运营中心工�
 ## 二期未做清单（稿 §10，只留守卫，拼接时不要接）
 
 - 爆款客流拉动全量：`DISH_PHASE2_TRAFFIC = false` 时 `dishMenuFactor` 不含爆款/新鲜感项；
-- 被模仿：`imitatedDay` 字段已留，竞争系统写值后衰退通道自动生效（满 10 天转衰退）；
-- 跟学对手：`GAME.mut.dishes.followRival` / `dishFollowRival` 恒返回 null，
-  折扣参数已在 dishes.js 参数区（`DISH_FOLLOW_*`）；`rivalHits` 域字段已留，
-  由竞争系统写入、菜品侧只读；
+- 【v2.2 已落地】被模仿：`dishImitationScan` 在 `_dishDayStep` 第 6 步跑，爆款满 12 天
+  记 `rivalHits` + `imitatedDay`，满 10 天转衰退的通道自动生效；写入点目前在菜品域，
+  竞争系统日后接管时只须把本函数的写入段搬走，字段形状不变（`rivalHits` 条目含
+  `dishId` 去重键与 `rivalId`）；
+- 【v2.2 已落地】跟学对手：`dishFollowRival` 已实现（预算 70% / 周期 60% / 品质上限 −8 /
+  无新品期 / 情报滞后 2 天 / 一道对手菜只学一次），折扣参数在 dishes.js 参数区
+  （`DISH_FOLLOW_*`、`DISH_FOLLOW_INTEL_LAG_DAYS`）；
 - 新品上市推广活动（营销中心立项）、门店反馈选题来源（life.js 区域经理链）未接；
 - 三期：季节限定菜、按城市地方菜单、研发组扩编培训、招牌菜认证，均未做。
+
+## v2.2 操作入口（2026-12-11，代码开发组交付）
+
+> 范围：菜品研发全流程在游戏里能动手走完（立项 → 试菜 → 试卖反馈 → 定价 → 上架/下架），
+> 外加「对手在卖」跟学入口；被模仿与跟学按稿 §6 接线；顾客 Agent 试卖加成（v1.9 已有）
+> 只接线、不另造。共享文件（store.js / hq.js / appr.js / wb.js / 导航 / 总装）一律未动，
+> 集成组按本节顺序执行。
+
+### J. 新文件 dish/dish-ui.js（操作入口界面层，只读 dishes 域 + 调 mut）
+- `dishWorkbenchHTML()`：整板 HTML（想个新菜 / 选题池 / 对手在卖 / 在研与试卖 / 菜品库 / 研发组六块）；
+- `dishWorkbenchHome(el, d, mod)`：hq.js 工作台模块入口（与 `bankFinanceHome` 同款签名），
+  写 innerHTML + 绑定；
+- `dishWorkbenchBind(el, d, mod)`：事件委托（`[data-dish-act]`），动作成功后调 `renderMod(el, d, mod)`
+  重渲染（`renderMod` 不在场时回退到 innerHTML 重写 + 重新绑定）；
+- `dishUIAction(action, p)`：纯逻辑分发（立项/试卖/裁决/回炉/整改/改价/上架/下架/跟学），
+  先校验输入再调 `GAME.mut.dishes.*`，失败返回 `{ok:false, reason}`（写给玩家看的一句话）；
+- `dishUIGoWorkbench()`：门店菜单卡「去研发新菜」按钮的目标，
+  `openSheet('hq','总部管理') + curDept=deptById('ops') + renderSection('hq','总部总览')`，
+  全部 typeof 守卫。
+- 文案已自查：不含「状态机/权重/系数/归属/管线/模型口径/指挥中心/工作台皮肤/Agent/模拟/效用/客层/系统」。
+
+### K. dishes.js v2.2 改动点（菜品域内，均有测试覆盖）
+1. **跟学** `dishFollowRival(hitId)` 由守卫改成实现：rivalHits 记录 → 按同品类种子配方
+   `dishStartResearch({source:'跟学'})` → 预算 ×70%、周期 ×60%（下限 6 天）、`topicBonus` 清零、
+   `followHitId` 记在 `rd` 上、`copiedByUs=true`、真项目预算同步改折扣后；品质上限 −8 与
+   上架即「稳定」沿用既有分流（`dishFinishResearch` / `dishLaunch` 按 `source` 判断）。
+   情报滞后 2 天（`DISH_FOLLOW_INTEL_LAG_DAYS`）：`day - sinceDay < 2` 时返回 null。
+2. **被模仿** `dishImitationScan(st, day)` + `_dishDayStep` 第 6 步调用：stage 爆款、
+   `hotDay` 满 12 天（`DISH_IMITATE_DAYS`）、`imitatedDay` 为空 → 对手名取竞争域品牌
+   （`rivalState().brands`，无竞争域时按菜名哈希取四家之一）→ `rivalHits` 记一条
+   （含 `dishId` 去重键与 `rivalId`）+ `imitatedDay=day` + 域内 log 与 feed。
+   注意 `_dishDayStep` 按「刚结束的那一天」（endDay）跑：tick 到第 227 天时第 226 天结束，
+   `226−214=12` 满线，`imitatedDay` 记 226（测试已按此口径写）。
+3. **整改收紧** `dishRectify`：已在「整改中」时重复点返回 false（此前会把 2 天倒计时重拨）。
+4. **门店菜单卡** `dishStoreMenuHTML` 末尾加「去研发新菜」按钮
+   （`onclick="if(typeof dishUIGoWorkbench==='function')dishUIGoWorkbench()"`，
+   dish-ui.js 未拼入时不做任何事）。twin.html 2190 行已调 `dishStoreMenuHTML(s)`，
+   同步 dishes.js 后按钮自动出现，不用改 twin.html。
+5. 参数区新增 `DISH_IMITATE_DAYS = 12`、`DISH_FOLLOW_INTEL_LAG_DAYS = 2`；
+   `DISHES` 命名空间新增 `imitationScan`。
+
+### L. 集成组执行顺序（同一文件不可并行编辑，顺序执行）
+1. **build-twin.mjs**：模块清单里，在 `dish/dishes.js` 那条之后加一条：
+   `{ file: 'sandbox/dish/dish-ui.js', start: '/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= SIM V2 阶段 2 · 顾客 Agent（sandbox/customer/cust2.js 拼入，务必与源文件同步改） ================= */' }`
+   ⚠️ 必须同步把 `dishes.js` 那条的 `end` 改成上面 dish-ui.js 的 `start`
+   （AGENTS.md 教训：前一区块的 end 就是后一区块的 start，不改会被 build 抹掉）。
+2. **twin.html 约 3177 行**（运营中心工作台 `mod.sp === 'dishes'` 分支），整段换成：
+   ```js
+   if (mod.sp === 'dishes') {
+     if (typeof dishWorkbenchHome === 'function') { dishWorkbenchHome(el, d, mod); return; }
+     if (typeof dishPanelHTML === 'function') { el.innerHTML = dishPanelHTML(); return; }
+     el.innerHTML = '<h4>菜品研发</h4><div style="font-size:12px;color:var(--mut);font-weight:700">研发组还没组起来，稍后再看。</div>';
+     return;
+   }
+   ```
+   （第二行保留作回退：dish-ui.js 未拼入时仍显示旧版只读面板。）
+3. **不用改 twin.html 的地方**：门店详情菜单卡（已调 `dishStoreMenuHTML`，按钮在 dishes.js 里）、
+   主界面左栏「总部管理」→ 总部总览 → 运营管理中心工作台 → 菜品研发模块（既有路径）。
+4. 冒烟（拼版后在游戏控制台逐条跑，DISH-SPLICE §3 原清单照旧，另加）：
+   ```js
+   dishWorkbenchHome(document.querySelector('#sheetBody'), null, null) // 应渲染六块、无报错（d/mod 为空时走 innerHTML 回退重渲染）
+   dishUIAction('start-research', { name: '酸汤鱼片', cat: '热菜', mainInv: '冻品虾仁', recipe: [{ inv: '冻品虾仁', qty: 0.3 }], price: 48 }) // 返回 {ok:true, id}
+   // 打开运营中心工作台「菜品研发」：应看到立项表单与「立项做这道菜」按钮；点开门店详情菜单卡应看到「去研发新菜」按钮，点后跳到运营中心工作台
+   ```
+
+### M. 测试（tests/unit/dish-entry.test.js，新文件，16 项）
+- 跟学：预算 70% / 周期 60% / 只学一次 / 项目预算同步 / 情报滞后 2 天 / 品质上限 88 / 上架即稳定；
+- 被模仿：12 天线（11 天不记）、重复扫描不重复记、日推进全链（被仿 → 满 10 天转衰退）；
+- `dishUIAction`：立项校验、全流程走通、回炉/整改/提前结束状态闸；
+- 面板 HTML：六块与表单字段、裁决三按钮、跟学按钮滞后门、文案禁令、门店卡按钮、
+  `dishWorkbenchHome`（含老存档懒种子）、假 DOM 点击立项落库；
+- 顾客 Agent 活线：入口开的试卖 → `_cust2HasTrial` 为真、学生/游客效用 +0.40、上班族 +0.15、
+  选店概率学生/游客 > 0.5 且学生 > 上班族（`createCustWorld` 活世界）；
+- 存档往返：跟学菜 + 被模仿记录 JSON 往返等价，恢复后跟学菜仍能试卖（format 仍为 1）。
+- 回归：`dish-invariants.test.js` 44 项、`competition-invariants` / `save` / `twinsave` 81 项、
+  `sim2-stage2` / `sim2-stage3`（顾客 Agent 与员工 Agent 套件）全过（见交付汇报）。

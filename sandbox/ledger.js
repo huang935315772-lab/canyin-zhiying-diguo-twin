@@ -238,7 +238,18 @@ const EVLOG = {
       causeSeq: (typeof ev.causeSeq === 'number') ? ev.causeSeq : 0
     };
     st.evlog.push(entry);
-    EVLOG.prune();
+    /* 性能（v2.2 性能专项）：prune() 全量倒序扫描 evlog，旧版每次 record 都跑一次
+     *（全栈日约 1100 次 × 约 2300 条扫描，实测约 39ms/天）。清理条件只随当日变化
+     *（cutoff = 当日 − 29），日内追加的条目日都 ≥ 当日 − 1，不可能新产生过期条目；
+     * 因此同日内只在下列情况重扫：当日变化、入账条目本身已过期（后补旧日事件，
+     * 如 B2 用例的跨日补记）、或自上次清理后新增超 2000 条（兜底）。显式调用
+     * EVLOG.prune() 不受影响（它同时刷新下方的 _lastPruneDay/_lastPruneLen）。 */
+    var _cutoff = st.time.day - (EVLOG_TIERA_DAYS - 1);
+    if (EVLOG._lastPruneDay !== st.time.day
+      || (typeof entry.day === 'number' && entry.day < _cutoff)
+      || (st.evlog.length - (EVLOG._lastPruneLen || 0) > 2000)) {
+      EVLOG.prune();
+    }
     return entry;
   },
 
@@ -284,6 +295,10 @@ const EVLOG = {
     for (var i = st.evlog.length - 1; i >= 0; i--) {
       if (typeof st.evlog[i].day === 'number' && st.evlog[i].day < cutoff) { st.evlog.splice(i, 1); removed++; }
     }
+    /* 性能（v2.2）：刷新 record 的节流标记（显式/日界清理同样算数，避免 record 在
+     * 当日重复全扫）。 */
+    EVLOG._lastPruneDay = st.time.day;
+    EVLOG._lastPruneLen = st.evlog.length;
     return removed;
   }
 };

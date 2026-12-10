@@ -363,11 +363,11 @@ describe.skipIf(!emp3Available)('P3 店长目标切换：clearBacklog 换派', (
   });
 });
 
-describe.skipIf(!emp3Available)('P4a 升级冷却：同一目标 24 小时内只升 1 次', () => {
+describe.skipIf(!emp3Available)('P4a 升级冷却：同一目标 24 小时内只升 1 次（阶段 5：分目标阈值 EMP3_ESCALATE_U = 0.50）', () => {
   test('cutLost U=1.5，11/12 时升级 1 次，13/14 时冷却内不再升级，次日 11 时冷却过后再升 1 次', () => {
     const g = createEmp3World(42);
     // _emp3LostRateToday 读 sim2.cust.dayStats[day][storeId].lost/arrived（非 emp3.dayStats）；
-    // lost 15 / arrived 100 → lostRate 0.15 → U(cutLost) = 1.2 × 1.25 = 1.5
+    // lost 15 / arrived 100 → lostRate 0.15 → U(cutLost) = 1.2 × 1.25 = 1.5（≥ 0.50 阈值）
     const seedLost = day => ev(g, `(() => {
       var c2 = GAME.state.sim2.cust;
       if (!c2.dayStats[${day}]) c2.dayStats[${day}] = {};
@@ -392,11 +392,32 @@ describe.skipIf(!emp3Available)('P4a 升级冷却：同一目标 24 小时内只
     ev(g, 'emp3MgrTick(SIM.data.stores()[0], 13)');
     ev(g, 'emp3MgrTick(SIM.data.stores()[0], 14)');
     expect(J(g, 'GAME.state.sim2.emp3.escalations.length')).toBe(after2h);
-    // 冷却 24 小时：拨到次日 11 时（同日信号重种），再次连续 2 小时 ≥1.0 即可再升
+    // 冷却 24 小时：拨到次日 11 时（同日信号重种），再次连续 2 小时 ≥0.50 即可再升
     setClock(g, 215, 660);
     seedLost(215);
     ev(g, 'emp3MgrTick(SIM.data.stores()[0], 11)');
     expect(J(g, 'GAME.state.sim2.emp3.escalations.length')).toBe(after2h + 1);
+  });
+
+  test('cutLost 边界两侧：lostRate 6%（U=0.60）升、5%（U=0.50，恰在阈值上）升、4%（U=0.40）不升', () => {
+    const runCase = (lost, shouldFire) => {
+      const g = createEmp3World(42);
+      ev(g, `(() => {
+        var c2 = GAME.state.sim2.cust;
+        if (!c2.dayStats[214]) c2.dayStats[214] = {};
+        c2.dayStats[214][1] = { arrived: 100, lost: ${lost} };
+      })()`);
+      const util = ev(g, 'emp3GoalUtilities(SIM.data.stores()[0])');
+      const q0 = J(g, 'GAME.state.sim2.emp3.escalations.length');
+      ev(g, 'emp3MgrTick(SIM.data.stores()[0], 11)');
+      expect(J(g, 'GAME.state.sim2.emp3.escalations.length')).toBe(q0); // 未满 2 小时不升
+      ev(g, 'emp3MgrTick(SIM.data.stores()[0], 12)');
+      expect(J(g, 'GAME.state.sim2.emp3.escalations.length')).toBe(q0 + (shouldFire ? 1 : 0));
+      return util.utilities.cutLost;
+    };
+    expect(runCase(6, true)).toBeCloseTo(0.60, 2);
+    expect(runCase(5, true)).toBeCloseTo(0.50, 2); // 恰在阈值上，浮点 1.2*(0.05/0.12)===0.5
+    expect(runCase(4, false)).toBeCloseTo(0.40, 2);
   });
 });
 
@@ -416,7 +437,7 @@ describe.skipIf(!emp3Available)('P4b 升级消费：次日 lifeDayTick 建区域
     expect(plan.goalScore).toBe(1.5);
     expect(J(g, 'GAME.state.sim2.emp3.escalations.length')).toBe(0);
     // 注意：本用例直接注入升级队列，未经过 emp3MgrTick，故不发 emp.escalate 事件；
-    // emp.escalate 事件的发射由 P4a 覆盖（店长节拍连续 2 小时 ≥1.0 时发）。
+    // emp.escalate 事件的发射由 P4a 覆盖（店长节拍连续 2 小时 ≥0.50 时发）。
   });
 });
 

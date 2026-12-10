@@ -114,6 +114,16 @@ function wbHome(el, B, d) {
     '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
+  /* v2.2 P11 平时入口：审计风控中心常驻「最近的风险与处置记录」总览
+   * （进行中 / 苗头 / 最近结案；无事时给最近大事记与风险店提示，不留白） */
+  if (d.id === 'aud' && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
+    var _co = document.createElement('div');
+    _co.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>最近的风险与处置记录</h4><div id="crisisOverview"></div></div>';
+    el.insertBefore(_co, el.firstChild);
+    var _ov = _co.querySelector('#crisisOverview');
+    var _drawOv = function () { _ov.innerHTML = CRISIS.overviewHTML(); CRISIS.bindDetail(_ov, _drawOv); };
+    _drawOv();
+  }
   var _crisisCenterByDept = { mkt: 'brand', law: 'legal', cs: 'service', aud: 'audit', qa: 'qa', ops: 'ops', hr: 'hr' };
   if (_crisisCenterByDept[d.id] && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
     var _cc = document.createElement('div');

@@ -6,7 +6,11 @@
  * 注意：本机为共享 1.5 核 VM，绝对数值会随负载波动；优化前后对比以同一台机器、同一脚本为准。
  * 快进 1 天另取 7 次预热后中位数（fastforward_1day_median_ms）：单次冷启动含 JIT 预热
  * （首日约 +30ms）且受邻进程抢占影响大，中位数才是可比口径；fastforward_1day_ms
- * 保留单次冷启动值以便与旧基线对照。 */
+ * 保留单次冷启动值以便与旧基线对照。
+ * 2026-12-11（v2.2 性能专项）修正：阶段 5 整切后，无 cust2 又无 SIM_V1_FALLBACK 的
+ * 世界里 _custTick 到店恒为 0（_flowStep 只在开关开时跑聚合分支），旧版 bench 世界
+ * 测的是零客流空转（68 店订单 0、营收 ¥0，中位数约 52ms，具有误导性）；现默认
+ * 置 SIM_V1_FALLBACK = true（CUST2=1 时不置，走真顾客 Agent 路径）。 */
 import { createContext, runInContext } from 'node:vm';
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
@@ -65,6 +69,8 @@ function mkWorld(storeCount) {
   createContext(ctx);
   runInContext(SIM_SRC, ctx, { filename: 'sim.js' });
   if (WITH_CUST2) runInContext(CUST2_SRC, ctx, { filename: 'cust2.js' });
+  /* v2.2 修正：无 cust2 时置回退开关，否则 _custTick 到店为 0、测的是空转（见文件头）。 */
+  if (!WITH_CUST2) ev(ctx, 'SIM_V1_FALLBACK = true;');
   return ctx;
 }
 

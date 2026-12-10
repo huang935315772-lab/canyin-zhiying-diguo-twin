@@ -23,6 +23,15 @@
  *   批次污染（sourceRef 只留批次 id 引用口，不自造批次）、对手抹黑全线与
  *   counterClaim 反制索赔（桩，恒 false）、已上市股价冲击。
  * 三期预留：舆情全量、转机正向传播、危机复盘页（log 已全程留痕可读）。
+ * v2.2 入口线（本轮）：① 追责线落地——内部调查 2 天出结论（结论种子预定，
+ *   与 testResult 同机制），结论出后解锁「追究责任」，追责后该店同类信号
+ *   30 天权重减半（防复发）；② 统一处置详情入口——crisisDetailHTML 一条
+ *   危机全貌（出了什么事、还剩几天、已做了什么、还差什么、已花多少钱、
+ *   结案小结），工作台「待处置」条、门店状态条、风险预警条目、顶栏横条
+ *   均可一点直达；③ 平时入口——crisisOverviewHTML（审计风控工作台常驻：
+ *   进行中/苗头/最近结案/大事记/风险店提示，无事也不留白）；④ 结案小结
+ *   crisisOutcome（罚款 + 处置花费 + 分客层口碑冲击汇总）。
+ *   本轮只改本文件，不碰任何共享文件；宿主挂点见 CRISIS-SPLICE.md P8–P11。
  * 界面文案红线：渲染函数只写店里出了什么事、还剩几天、要花多少钱；
  *   不出现热度数值、权重、系数、质量分等实现表述（稿 §12）。
  * 就绪旗 CRISIS_READY：函数声明会提升、var 不会，守卫只认它。
@@ -97,8 +106,22 @@ var CRISIS_PARAMS = {
   qualityLine: { 2: 30, 3: 60, 4: 50 },
   compensatePerPerson: 1000,    // 安抚赔偿单价（稿 §6.3 ¥200–2,000/人，取中值；人数按涉事未处理投诉数，1–5 人）
   compensateMaxPeople: 5,
+  /* v2.2 追责线（稿 §6.4「结论决定责任认定与后续动作解锁」）：调查 2 天出
+   * 结论（稿 §6.4 调查 2–3 天取 2）；结论种子预定，与 testResult 同机制 */
+  investigationDays: 2,         // 内部调查立项后出结论的天数
+  accountabilityQuality: 25,    // 追究责任的质量分（内部，不进界面）
+  accountabilityHeat: -10,      // 追究责任的热度变化（内部，不进界面）
+  accountabilityPreventDays: 30, // 追责后该店同类信号权重减半的天数（防复发）
+  accountabilityWeightMult: 0.5, // 追责后防复发期的信号权重倍率
+  /* 调查结论池（按 kind；种子预定，生成时定性、调查只是揭晓） */
+  findings: {
+    '食安': ['后厨操作失误', '店长巡检失职', '供应商批次有问题', '流程有漏洞'],
+    '投诉发酵': ['客服跟进不到位', '门店服务流程有漏洞'],
+    '劳资': ['排班与加班安排不合理', '薪酬发放拖延'],
+  },
 };
 var CRISIS_SEGS = ['office', 'student', 'family', 'tourist'];
+var CRISIS_SEG_NAME = { office: '上班族', student: '学生', family: '家庭', tourist: '游客' };
 var CRISIS_KINDS_V1 = ['食安', '投诉发酵', '劳资'];
 var CRISIS_LEVEL_LABEL = { 1: '苗头', 2: '正在传开', 3: '已经传开', 4: '主管部门处理中' };
 var CRISIS_XRISK_CAT = { '食安': '食品安全', '投诉发酵': '经营', '劳资': '经营' }; // 苗头挂 XRISK 的类别（稿 §2 苗头挂载：食安→食安、劳资→经营）
@@ -131,6 +154,7 @@ var CRISIS_ACTIONS = {
   /* —— 审计风控中心 + 质量安全否决（稿 §6.4） —— */
   investigation:  { label: '内部调查立项', center: 'audit', cost: 20000, quality: 30, heat: -5, note: '稿价 ¥1–3 万取 ¥2 万；3 级达标必要项' },
   thirdTest:      { label: '第三方检测', center: 'audit', cost: 35000, quality: 25, heat: -30, note: '稿价 ¥2–5 万/批次取 ¥3.5 万；检出与否按危机 id 种子预定（case.testResult）' },
+  holdAccountable: { label: '追究责任', center: 'audit', cost: 0, quality: 25, heat: -10, note: 'v2.2 追责线：须内部调查出结论后可用；按结论定具体做法（见 crisisAccountabilityLabel）；追责后该店同类信号 30 天权重减半' },
   closureSuggest: { label: '门店停业整顿', center: 'audit', cost: 0, quality: 35, heat: -20, note: '停业天数 opts.days（默认 5）；不足 3 天效果减半（稿 §6.4）' },
   qaVeto:         { label: '质量安全封店整顿', center: 'qa', cost: 0, quality: 40, heat: -25, note: '现行否决权，即时生效，至少停满 3 天（稿 §6.4）' },
   rectify:        { label: '按整改单逐项整改', center: 'audit', cost: 0, quality: 30, heat: -5, note: '4 级达标必要项（督办跟踪）' },
@@ -200,7 +224,35 @@ function crisisState() {
   if (!Array.isArray(st.openedDays)) st.openedDays = [];
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   if (typeof st.lastTurnDay !== 'number') st.lastTurnDay = -999;
+  /* v2.2 追责线字段补齐（v2.1 老档的 case 没有这些字段，读入时按缺省补，
+   * 结论按 id 种子现算、与新档同值，不凭空造历史）： */
+  st.active.forEach(function (c) {
+    if (!c || typeof c !== 'object') return;
+    if (typeof c.finding !== 'string') c.finding = crisisFindingFor(c.kind, c.id);
+    if (typeof c.findingReady !== 'boolean') c.findingReady = false;
+    if (typeof c.investigationDay !== 'number') c.investigationDay = -1;
+    if (c.actions && c.actions.some(function (x) { return x && x.actId === 'investigation'; }) && c.investigationDay < 0) c.investigationDay = (typeof c.levelDay === 'number' ? c.levelDay : crisisDay()); // v2.1 老档：调查已立项但无立项日，按进入当级那天补，结论 2 天后出
+    if (typeof c.accountabilityDone !== 'boolean') c.accountabilityDone = false;
+    if (typeof c.maxLevel !== 'number') c.maxLevel = c.level || 2;
+    if (!c.outcome && c.state !== '进行中') c.outcome = crisisOutcome(c);
+  });
   return st;
+}
+/* 调查结论种子预定（v2.2 追责线）：生成时按危机 id 定性，调查只是揭晓，
+ * 存档读回结论一致（与 testResult 同机制，稿 §8.1 定性方式）。 */
+function crisisFindingFor(kind, caseId) {
+  var pool = (CRISIS_PARAMS.findings && CRISIS_PARAMS.findings[kind]) || CRISIS_PARAMS.findings['投诉发酵'];
+  return pool[Math.floor(crisisSeedRand(0, 'finding|' + caseId) * pool.length) % pool.length];
+}
+/* 追责动作的具体做法文案（按结论定，游戏世界语言）： */
+function crisisAccountabilityLabel(c) {
+  var f = (c && c.finding) || '';
+  if (f.indexOf('店长') >= 0) return '撤换涉事店长';
+  if (f.indexOf('供应商') >= 0) return '追责供应商并索赔';
+  if (f.indexOf('客服') >= 0) return '追究客服跟进责任';
+  if (f.indexOf('薪酬') >= 0) return '补发并追究拖延责任';
+  if (f.indexOf('排班') >= 0) return '调整排班并追究安排责任';
+  return '追究责任并整改流程';
 }
 function crisisLog(st, day, text, ref) {
   st.log.unshift({ day: day, text: text, ref: ref || '' });
@@ -280,10 +332,16 @@ function crisisLaborRatio() {
   return { ratio: high / list.length, total: list.length, high: high, arrears: arrears };
 }
 /* 单店三类信号现算（权重只决定苗头亮不亮，稿 §4.1） */
+function crisisPreventActive(store, kind, day) {
+  /* v2.2 追责防复发：该店被追过责且在 30 天内，同类信号权重减半。
+   * 只压概率权重，不掩盖红线事实（health<50 必亮、投诉攒够必亮仍在下文生效）。 */
+  return !!(store && store.crisisPreventKind === kind && typeof store.crisisPreventUntil === 'number' && day < store.crisisPreventUntil);
+}
 function crisisSignalWeights(store, day) {
   var P = CRISIS_PARAMS;
   var health = (store && typeof store.health === 'number') ? store.health : 80;
   var food = P.baseWeight['食安'] * crisisHealthMult(health);
+  if (crisisPreventActive(store, '食安', day)) food *= P.accountabilityWeightMult;
   if (health < 50) food = 1; // 卫生已到红线：苗头必亮（稿 §3.1「health <65 持续」的最重一档，玩家先看到才谈处置）
   if (crisisQaFailed(store.id)) food *= P.qaFailMult;
   if (crisisKitchenExpired(store.id) > 0) food *= P.expiredBatchMult;
@@ -295,6 +353,7 @@ function crisisSignalWeights(store, day) {
   var labor = 0;
   if (lab.ratio >= P.laborRatioOpen) {
     labor = lab.ratio >= P.laborRatioSure ? 1 : P.baseWeight['劳资'] * (lab.arrears ? P.laborArrearsMult : 1) * 2;
+    if (labor < 1 && crisisPreventActive(store, '劳资', day)) labor *= P.accountabilityWeightMult;
   }
   return {
     '食安': _crisisClamp(food, 0, 1), '投诉发酵': complaint, '劳资': _crisisClamp(labor, 0, 1),
@@ -439,11 +498,24 @@ function crisisApplyImpulse(c, rowKey) {
     var eff = total - already;
     if (!eff) return;
     c.impulseBy[key] = total;
+    /* v2.2：记一笔宽容垫后的实际落账值（customers 域在 addImpulse 内按该层
+     * 会员占比打折，结案小结按实际值展示，与 pending 逐条对得上；customers
+     * 未加载时无此字段，小结回退读 impulseBy 矩阵原值）。 */
+    var pendBefore = -1;
+    try { pendBefore = ((GAME.state.customers && GAME.state.customers.pending) || []).length; } catch (e) {}
     try {
       if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers && typeof GAME.mut.customers.addImpulse === 'function') {
         GAME.mut.customers.addImpulse(storeId, seg, eff, P.segLag[seg], 'crisis');
       }
     } catch (e) {}
+    if (pendBefore >= 0) {
+      try {
+        var _pend = (GAME.state.customers && GAME.state.customers.pending) || [];
+        var got = 0;
+        for (var i = pendBefore; i < _pend.length; i++) { if (_pend[i] && _pend[i].storeId === storeId && _pend[i].seg === seg) got += _pend[i].delta; }
+        if (got) { if (!c.impulseActualBy) c.impulseActualBy = {}; c.impulseActualBy[key] = Math.round(((c.impulseActualBy[key] || 0) + got) * 100) / 100; }
+      } catch (e) {}
+    }
   }
   for (var i = 0; i < CRISIS_SEGS.length; i++) push(c.storeId, CRISIS_SEGS[i], row[CRISIS_SEGS[i]], P.capPerStoreSeg);
   /* 同城连带（食安爆发）：同城其他详细店各层连带，单独钳制 −3/层 */
@@ -478,9 +550,12 @@ function crisisOpenCase(omenId) {
   st.seq++;
   var c = {
     id: 'CX' + st.seq, kind: omen.kind, sub: omen.sub, storeId: omen.storeId,
-    level: 2, startDay: day, levelDay: day, deadlineDay: crisisWindowFor(2, null, day),
+    level: 2, maxLevel: 2, startDay: day, levelDay: day, deadlineDay: crisisWindowFor(2, null, day),
     heat: 45, sourceRef: omen.sourceRef || '', actions: [], quality: 0,
     state: '进行中', impulseBy: {}, testResult: null, fineAmount: 0, finePaid: false,
+    /* v2.2 追责线：结论种子预定（生成时定性），调查 2 天后揭晓 */
+    finding: crisisFindingFor(omen.kind, 'CX' + st.seq), findingReady: false,
+    investigationDay: -1, accountabilityDone: false, outcome: null,
   };
   c.deadlineDay = crisisWindowFor(2, c.id, day);
   /* 第三方检测结论种子预定（稿 §8.1 同理：生成时定性，查证/检测只是揭晓） */
@@ -507,6 +582,7 @@ function crisisEscalate(caseId) {
   if (crisisProtectionCap(day) < next) return null;
   if (next === 3 && (day - (st.counters.lastMajorDay || -999)) < CRISIS_PARAMS.majorGapDays) return null; // 重大 60 天 ≤1（只拦新升到 3 级，不拦同一危机 3→4 的官方推进）
   c.level = next;
+  c.maxLevel = Math.max(c.maxLevel || c.level, next);
   c.levelDay = day;
   c.deadlineDay = crisisWindowFor(next, c.id, day);
   c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + (next === 3 ? 25 : 15));
@@ -537,6 +613,7 @@ function crisisClose(caseId, how) {
   c.state = (how === '已结案' || c.level >= 4) ? '已结案' : '已平息';
   c.closedDay = day;
   c.closedHow = how || c.state;
+  c.outcome = crisisOutcome(c); // v2.2 结案小结：罚款 + 处置花费 + 分客层口碑冲击
   crisisLog(st, day, c.state + '：' + (c.sub || c.kind), c.id);
   crisisBumpEmit('close', { id: c.id, state: c.state });
   return c;
@@ -605,6 +682,11 @@ function crisisAct(targetId, actId, opts) {
   if (!c || c.state !== '进行中') return { ok: false, reason: '没有进行中的这条危机' };
   if (actId === 'revisit' && c.level >= 3) return { ok: false, reason: '事态未平息前不能请达人复访' };
   if (actId === 'mediaMeeting' && !crisisHasAct(c, 'statement')) return { ok: false, reason: '先发公开声明再开沟通会' };
+  /* v2.2 追责线前置：须内部调查已立项且结论已出；只追一次 */
+  if (actId === 'holdAccountable') {
+    if (!crisisHasAct(c, 'investigation') || !c.findingReady) return { ok: false, reason: '先立项调查，等查清楚了再追究责任' };
+    if (c.accountabilityDone) return { ok: false, reason: '已经追究过责任了' };
+  }
   var cost = crisisActCost(actId, c, opts);
   if (cost > 0) {
     var paid = false;
@@ -620,6 +702,17 @@ function crisisAct(targetId, actId, opts) {
     crisisMarkStoreClosure(c, days, day);
   }
   if (actId === 'qaVeto') { c.closureDays = Math.max(3, c.closureDays || 0); crisisMarkStoreClosure(c, c.closureDays, day); }
+  if (actId === 'investigation' && (typeof c.investigationDay !== 'number' || c.investigationDay < 0)) {
+    c.investigationDay = day; // v2.2：调查立项日，2 天后出结论（日推进产出）
+  }
+  if (actId === 'holdAccountable') {
+    /* v2.2 追责后果：该店同类信号 30 天权重减半（防复发），log 与动态留痕 */
+    c.accountabilityDone = true;
+    var _as = crisisStoreById(c.storeId);
+    if (_as) { _as.crisisPreventKind = c.kind; _as.crisisPreventUntil = day + CRISIS_PARAMS.accountabilityPreventDays; }
+    crisisLog(st, day, '追究责任：' + crisisAccountabilityLabel(c) + '（' + (c.finding || '') + '）· ' + (c.sub || c.kind), c.id);
+    crisisFeed(((crisisStoreById(c.storeId) || {}).name || '门店') + '已' + crisisAccountabilityLabel(c) + '，接下来会盯紧这家店。', '经营');
+  }
   if (actId === 'thirdTest') {
     if (c.testResult === '未检出') heatDelta = -30; else heatDelta = 5; // 检出须公开、先圈范围（稿 §6.4），止升靠封存/停业跟进
     c.testDone = true;
@@ -672,6 +765,13 @@ function crisisDayStep(st, day) {
   /* ② 进行中：观察期满结案；窗口到期未达标升级（闸门拦住顺延一天，不跳窗不硬升） */
   st.active.slice().forEach(function (c) {
     if (c.state !== '进行中') return;
+    /* v2.2 追责线：调查立项满 2 天出结论（结论种子已预定，这里只是揭晓） */
+    if (!c.findingReady && typeof c.investigationDay === 'number' && c.investigationDay >= 0 && day >= c.investigationDay + CRISIS_PARAMS.investigationDays) {
+      c.findingReady = true;
+      crisisLog(st, day, '查清楚了：' + (c.finding || '') + ' · ' + (c.sub || c.kind), c.id);
+      crisisFeed('调查有了结论：' + ((crisisStoreById(c.storeId) || {}).name || '门店') + '的「' + (c.sub || c.kind) + '」是' + (c.finding || '') + '，可以追究责任了。', '经营');
+      crisisBumpEmit('finding', { id: c.id, finding: c.finding });
+    }
     if (c.observing && c.level === 1) {
       if (day >= c.deadlineDay) crisisClose(c.id, '已平息');
       return;
@@ -766,7 +866,7 @@ function crisisWorkbenchHTML(center) {
     return '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + it.levelLabel + '</span><span>' + it.title + '</span>' +
       '<span style="color:var(--mut);font-weight:600">还剩 ' + it.daysLeft + ' 天</span>' +
       (it.closedUntil ? '<span class="pill">整顿中</span>' : '') +
-      '<span style="margin-left:auto">' + it.actions.map(function (a) {
+      '<span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + (it.caseId || it.omenId) + '">看看详情</button>' + it.actions.map(function (a) {
         return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + (it.caseId || it.omenId) + '" style="margin-left:6px">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
       }).join('') + '</span></div></div>';
   }).join('');
@@ -778,6 +878,14 @@ function crisisBindWorkbench(el, rerender) {
       var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
       try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
       if (typeof rerender === 'function') rerender();
+    });
+  });
+  /* v2.2：详情按钮在同一容器内切到处置详情，返回回到工作台条目 */
+  el.querySelectorAll('[data-crisis-detail]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.crisisDetail;
+      var draw = function () { el.innerHTML = crisisDetailHTML(id); crisisBindDetail(el, draw, rerender); };
+      draw();
     });
   });
 }
@@ -797,7 +905,231 @@ function crisisStoreBar(storeId) {
 function crisisStoreBarHTML(storeId) {
   var bar = crisisStoreBar(storeId);
   if (!bar.text) return '';
-  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (bar.active ? CRISIS_LEVEL_LABEL[crisisLevel(bar.caseId)] : bar.omen ? '苗头' : '留意') + '</span> ' + bar.text + (bar.closedUntil ? ' · 正在停业整顿' : '') + '</div>';
+  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (bar.active ? CRISIS_LEVEL_LABEL[crisisLevel(bar.caseId)] : bar.omen ? '苗头' : '留意') + '</span> ' + bar.text + (bar.closedUntil ? ' · 正在停业整顿' : '') + ((bar.caseId || bar.omenId) ? ' <button class="actBtn" data-crisis-detail="' + (bar.caseId || bar.omenId) + '" style="margin-left:8px">去处理</button>' : '') + '</div>';
+}
+
+/* ================= v2.2 处置详情入口（统一入口：一条危机全貌 + 平时总览 + 顶栏提示） =================
+ * 文案红线同稿 §12：只写店里出了什么事、还剩几天、要花多少钱、谁在处理；
+ * 不出现热度数值、权重、系数、质量分等实现表述。 */
+
+/* 还差什么才能把事态压回去（按级最低动作组合，稿 §6.4）：返回游戏语言的缺口清单 */
+function crisisMissingActs(c) {
+  var missing = [];
+  if (!c || c.state !== '进行中') return missing;
+  if (c.level === 2) {
+    if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
+    if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'verify')) missing.push('发一份公开声明，或先把差评核查一遍');
+  } else if (c.level === 3) {
+    if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+    if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
+    if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
+  } else if (c.level === 4) {
+    if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+    if (!crisisHasAct(c, 'rectify')) missing.push('按整改单逐项整改');
+    if (c.hasSuit && !crisisHasAct(c, 'lawsuitSettle')) missing.push('应诉或和解');
+  }
+  if (!missing.length && !crisisQualityMet(c)) missing.push('还得多做几件实事，光说不够');
+  return missing;
+}
+/* 这条危机到现在一共花了多少钱（处置花费 + 已缴罚款） */
+function crisisSpent(c) {
+  if (!c) return 0;
+  var s = 0;
+  (c.actions || []).forEach(function (x) { s += (x && x.cost) || 0; });
+  if (c.finePaid) s += c.fineAmount || 0;
+  return s;
+}
+/* 结案小结数据（v2.2 有后果·看得见）：罚款 + 处置花费 + 分客层口碑冲击汇总。
+ * 冲击取宽容垫后的实际落账值 impulseActualBy（与 customers pending 逐条对得上）；
+ * 老档无此字段时回退读 impulseBy 矩阵原值。 */
+function crisisOutcome(c) {
+  if (!c) return null;
+  if (c.outcome) return c.outcome;
+  var imp = { office: 0, student: 0, family: 0, tourist: 0 };
+  var linked = false;
+  var by = (c.impulseActualBy && Object.keys(c.impulseActualBy).length) ? c.impulseActualBy : (c.impulseBy || {});
+  Object.keys(by).forEach(function (k) {
+    var parts = k.split('|');
+    if (parts.length !== 2) return;
+    if (+parts[0] === c.storeId) { if (imp[parts[1]] != null) imp[parts[1]] += by[k]; }
+    else linked = true;
+  });
+  var worstSeg = 'office', worst = 0;
+  CRISIS_SEGS.forEach(function (sg) { if (imp[sg] < worst) { worst = imp[sg]; worstSeg = sg; } });
+  return {
+    state: c.state, fine: c.fineAmount || 0, spent: crisisSpent(c),
+    days: ((typeof c.closedDay === 'number' ? c.closedDay : crisisDay()) - (c.startDay || 0)),
+    maxLevel: c.maxLevel || c.level || 2, impulse: imp, worstSeg: worstSeg, worstVal: Math.round(worst * 100) / 100, linked: linked,
+  };
+}
+function crisisOutcomeHTML(caseId) {
+  var c = crisisFindCase(caseId);
+  if (!c) return '';
+  var oc = crisisOutcome(c);
+  var h = '<div style="font-size:12.5px;margin-top:6px">' + c.state + '，用了 ' + oc.days + ' 天，一共花了 ' + crisisMoney(oc.spent) + (oc.fine ? '（其中罚款 ' + crisisMoney(oc.fine) + '）' : '') + '。</div>';
+  var segs = CRISIS_SEGS.filter(function (sg) { return oc.impulse[sg] !== 0; }).sort(function (a, b) { return oc.impulse[a] - oc.impulse[b]; });
+  if (segs.length) {
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { return CRISIS_SEG_NAME[sg] + ' ' + (oc.impulse[sg] > 0 ? '+' : '') + oc.impulse[sg] + ' 分'; }).join('、') + '；' + CRISIS_SEG_NAME[oc.worstSeg] + '最受伤。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
+  } else {
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边没留下什么坏印象。</div>';
+  }
+  return h;
+}
+/* 详情页可做的动作（全中心，不分工作台）：排除苗头期预防动作与平息后复访 */
+var CRISIS_DETAIL_EXCLUDE = ['qaInspect', 'diagnosis', 'batchDispose', 'staffTalk', 'revisit'];
+function crisisDetailActs(c) {
+  return Object.keys(CRISIS_ACTIONS).filter(function (id) {
+    if (CRISIS_DETAIL_EXCLUDE.indexOf(id) >= 0) return false;
+    if (crisisHasAct(c, id) && id !== 'compensate' && id !== 'rectify') return false; // 做过的隐藏（赔偿与整改可重复）
+    return true;
+  }).map(function (id) {
+    var a = CRISIS_ACTIONS[id];
+    if (id === 'holdAccountable' && !c.findingReady) return null; // 结论未出时不给按钮，调查行另作提示
+    var label = id === 'holdAccountable' ? crisisAccountabilityLabel(c) : a.label;
+    var disabled = '', hint = '';
+    if (id === 'mediaMeeting' && !crisisHasAct(c, 'statement')) { disabled = ' disabled'; hint = '（先发公开声明）'; }
+    return { actId: id, label: label, cost: crisisActCost(id, c, {}), disabled: disabled, hint: hint };
+  }).filter(Boolean);
+}
+/* 一条危机/苗头的全貌（统一处置详情入口）：出了什么事、还剩几天、已做了什么、
+ * 还差什么、已花多少钱；已结案的给结案小结。宿主挂点见 SPLICE P8–P11。 */
+function crisisDetailHTML(targetId) {
+  var day = crisisDay();
+  var omen = crisisFindOmen(targetId);
+  var c = omen ? null : crisisFindCase(targetId);
+  if (!omen && !c) return '<div style="font-size:12.5px;color:var(--mut);padding:8px 0">这条已经处理完了，看看最近的记录吧。</div>';
+  var h = '';
+  if (omen) {
+    var s = crisisStoreById(omen.storeId);
+    if (omen.resolved) return '<div class="revCard glass" style="margin-bottom:8px"><div style="font-size:12.5px">这条苗头已经处理完了（' + (omen.resolvedHow || '') + '）。</div><div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">苗头</span><span>' + ((s && s.name) || '门店') + ' · ' + (omen.sub || omen.kind) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(omen, day) + ' 天</span></div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">苗头还在店里，没传开。现在处理，花小钱就能按下去；拖过这几天，就会传开。</div>';
+    h += '<div style="margin-top:8px">' + CRISIS_PREVENT_ACTS.map(function (id) {
+      var a = CRISIS_ACTIONS[id];
+      return '<button class="actBtn" data-crisis-act="' + id + '" data-crisis-target="' + omen.id + '" style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
+    }).join('') + '</div>';
+    h += '<div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+    return h;
+  }
+  var s2 = crisisStoreById(c.storeId);
+  var closed = c.state !== '进行中';
+  h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + CRISIS_LEVEL_LABEL[c.level] + '</span><span>' + crisisCaseTitle(c) + '</span>' +
+    (closed ? '<span style="color:var(--mut);font-weight:600">' + c.state + '</span>' : '<span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(c, day) + ' 天</span>') +
+    (c.closureUntil ? '<span class="pill">整顿中</span>' : '') + '</div>';
+  if (!closed) {
+    if (c.actions.length) {
+      h += '<div style="font-size:12.5px;margin-top:6px">已经做了：' + c.actions.map(function (x) {
+        var a = CRISIS_ACTIONS[x.actId];
+        var label = x.actId === 'holdAccountable' ? crisisAccountabilityLabel(c) : (a ? a.label : x.actId);
+        return label + (x.cost ? ' ' + crisisMoney(x.cost) : '');
+      }).join('、') + '。</div>';
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">还没动手，越拖越难收拾。</div>';
+    }
+    if (crisisHasAct(c, 'investigation')) {
+      if (c.findingReady) h += '<div style="font-size:12.5px;margin-top:6px">查清楚了：' + (c.finding || '') + '。</div>';
+      else h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">内部调查进行中，' + Math.max(0, (c.investigationDay + CRISIS_PARAMS.investigationDays) - day) + ' 天后出结论，出了结论才能追究责任。</div>';
+    }
+    var missing = crisisMissingActs(c);
+    h += '<div style="font-size:12.5px;margin-top:6px">' + (missing.length ? '要把事态压回去，还差：' + missing.join('、') + '。' : '该做的都做了，等事态平息。') + '</div>';
+    var acts = crisisDetailActs(c);
+    h += '<div style="margin-top:8px">' + acts.map(function (a) {
+      return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + c.id + '"' + a.disabled + ' style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + a.hint + '</button>';
+    }).join('') + '</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">到现在一共花了 ' + crisisMoney(crisisSpent(c)) + '。</div>';
+  } else {
+    h += crisisOutcomeHTML(c.id);
+  }
+  h += '<div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+  return h;
+}
+/* 平时入口（审计风控工作台常驻总览）：进行中 / 苗头 / 最近结案；无事时给最近
+ * 大事记与风险店提示，不留白。宿主挂点见 SPLICE P11。 */
+function crisisOverviewHTML() {
+  var day = crisisDay();
+  var st = crisisState();
+  var h = '';
+  var act = crisisActive();
+  act.slice().sort(function (a, b) { return (b.level - a.level) || (crisisDaysLeft(a, day) - crisisDaysLeft(b, day)); }).forEach(function (c) {
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + CRISIS_LEVEL_LABEL[c.level] + '</span><span>' + crisisCaseTitle(c) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(c, day) + ' 天</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + c.id + '">去处理</button></span></div></div>';
+  });
+  var hasOmen = false;
+  st.omens.forEach(function (o) {
+    if (o.resolved) return;
+    hasOmen = true;
+    var s = crisisStoreById(o.storeId);
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">苗头</span><span>' + ((s && s.name) || '门店') + ' · ' + (o.sub || o.kind) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(o, day) + ' 天</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + o.id + '">去处理</button></span></div></div>';
+  });
+  var closed = st.active.filter(function (x) { return x.state !== '进行中'; }).slice(0, 3);
+  closed.forEach(function (c) {
+    var oc = crisisOutcome(c);
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill">' + c.state + '</span><span>' + crisisCaseTitle(c) + '</span><span style="color:var(--mut);font-weight:600">一共花了 ' + crisisMoney(oc.spent) + '</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + c.id + '">看看结果</button></span></div></div>';
+  });
+  if (!act.length && !hasOmen && !closed.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);padding:4px 0">最近店里一切平稳。</div>';
+    var risky = [];
+    crisisStoreList().forEach(function (s) {
+      var r = crisisStoreRisk(s.id);
+      if (r.level !== '低') risky.push({ s: s, r: r });
+    });
+    risky.slice(0, 3).forEach(function (x) {
+      h += '<div style="font-size:12.5px;margin-top:6px">' + x.s.name + '要多留意：' + x.r.facts.join('；') + '。</div>';
+    });
+  } else if (!act.length && !hasOmen) {
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">最近处理过的事：</div>';
+    st.log.slice(0, 5).forEach(function (l) {
+      h += '<div style="font-size:12.5px;color:var(--mut)">第 ' + l.day + ' 天 · ' + l.text + '</div>';
+    });
+  }
+  return h;
+}
+/* 顶栏醒目提示数据口（v2.2）：最紧急的一条（级别高优先、剩天少优先）；
+ * 无进行中时退到最紧急的苗头；都没有返回 null。宿主挂点见 SPLICE P9。 */
+function crisisTopAlert() {
+  var day = crisisDay();
+  var act = crisisActive();
+  if (act.length) {
+    var sorted = act.slice().sort(function (a, b) { return (b.level - a.level) || (crisisDaysLeft(a, day) - crisisDaysLeft(b, day)); });
+    var c = sorted[0];
+    var left = crisisDaysLeft(c, day);
+    return { kind: 'case', targetId: c.id, caseId: c.id, title: crisisCaseTitle(c), levelLabel: CRISIS_LEVEL_LABEL[c.level], daysLeft: left, urgent: c.level >= 3 || left <= 1 };
+  }
+  var st = crisisState();
+  var omens = st.omens.filter(function (o) { return !o.resolved; });
+  if (omens.length) {
+    omens.sort(function (a, b) { return crisisDaysLeft(a, day) - crisisDaysLeft(b, day); });
+    var o = omens[0];
+    var s = crisisStoreById(o.storeId);
+    return { kind: 'omen', targetId: o.id, omenId: o.id, title: ((s && s.name) || '门店') + ' · ' + (o.sub || o.kind), levelLabel: '苗头', daysLeft: crisisDaysLeft(o, day), urgent: false };
+  }
+  return null;
+}
+function crisisTopAlertHTML() {
+  var a = crisisTopAlert();
+  if (!a) return '';
+  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (a.urgent ? '急 · ' : '') + a.levelLabel + '</span> ' + a.title + ' · 还剩 ' + a.daysLeft + ' 天 <button class="actBtn" data-crisis-detail="' + a.targetId + '" style="margin-left:8px">去处理</button></div>';
+}
+/* 详情绑定：动作按钮走 crisisAct（扣款/达标/止升全在模块内结算），返回按钮回
+ * 上一级；详情按钮在同一容器内切到另一条的详情（总览/工作台/顶栏横条共用）。 */
+function crisisBindDetail(el, rerender, onBack) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  el.querySelectorAll('[data-crisis-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
+      try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
+      if (typeof rerender === 'function') rerender();
+    });
+  });
+  el.querySelectorAll('[data-crisis-back]').forEach(function (b) {
+    b.addEventListener('click', function () { var f = onBack || rerender; if (typeof f === 'function') f(); });
+  });
+  el.querySelectorAll('[data-crisis-detail]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.crisisDetail;
+      var draw = function () { el.innerHTML = crisisDetailHTML(id); crisisBindDetail(el, draw, onBack || rerender); };
+      draw();
+    });
+  });
 }
 
 /* ================= 注册 GAME.sel / GAME.mut + 日推进订阅 ================= */
@@ -810,6 +1142,8 @@ try {
     GAME.sel.crisisXriskEntries = crisisXriskEntries;
     GAME.sel.crisisCenterItems = crisisCenterItems;
     GAME.sel.crisisStoreBar = crisisStoreBar;
+    GAME.sel.crisisTopAlert = crisisTopAlert;
+    GAME.sel.crisisOutcome = function (caseId) { var c = crisisFindCase(caseId); return c ? crisisOutcome(c) : null; };
     GAME.mut.crisis = {
       raiseOmen: function (kind, opts) { return crisisRaiseOmen(kind, opts); },
       openCase: function (omenId) { return crisisOpenCase(omenId); },
@@ -833,5 +1167,11 @@ var CRISIS = {
   centerItems: crisisCenterItems, workbenchHTML: crisisWorkbenchHTML, bindWorkbench: crisisBindWorkbench,
   storeBar: crisisStoreBar, storeBarHTML: crisisStoreBarHTML,
   actions: CRISIS_ACTIONS, signalWeights: crisisSignalWeights,
+  /* v2.2 处置详情入口 */
+  detailHTML: crisisDetailHTML, overviewHTML: crisisOverviewHTML, bindDetail: crisisBindDetail,
+  topAlert: crisisTopAlert, topAlertHTML: crisisTopAlertHTML,
+  outcome: crisisOutcome, outcomeHTML: crisisOutcomeHTML,
+  missingActs: crisisMissingActs, spent: crisisSpent,
+  accountabilityLabel: crisisAccountabilityLabel, findingFor: crisisFindingFor,
 };
 CRISIS_READY = true;

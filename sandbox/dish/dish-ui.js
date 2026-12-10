@@ -1,0 +1,504 @@
+/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js，v2.2 界面组） =================
+ * 依据：sandbox/DISH-DESIGN.md §3 管线五步 / §9 界面落点；dish/DISH-SPLICE.md §F。
+ * 只做界面 + 动作分发：读 dishes 域、拼 HTML、把按钮动作转给 GAME.mut.dishes.*；
+ * 不算经营数、不直接写 dishes 域（写操作只走 mut）。跨模块一律 typeof 守卫，
+ * dishes.js 未拼入时本文件静默无动作、不报错。
+ *
+ * 入口落点（v2.2 三处，见 DISH-SPLICE.md v2.2 节）：
+ *   ① 运营管理中心工作台「菜品研发」模块：hq.js 分支调 dishWorkbenchHome(el, d, mod)
+ *      （原 dishPanelHTML 只展示，本文件让它能动手）；
+ *   ② 门店详情「本店菜单」卡：dishes.js 的 dishStoreMenuHTML 里已加「去研发新菜」
+ *      按钮，点一下经 dishUIGoWorkbench() 直达运营中心工作台；
+ *   ③ 主界面左栏「总部管理」→ 总部总览 → 运营管理中心工作台 → 菜品研发模块（既有路径）。
+ * 全流程（立项 → 试菜 → 试卖反馈 → 定价 → 上架/下架）都在本面板走完，另加
+ * 「对手在卖」（跟学）与「研发组」两块。
+ *
+ * 文案红线：只写店里的话（在研 / 试卖中 / 刚上架 / 卖爆了 / 卖不动了 / 今日售罄），
+ * 「状态机 / 权重 / 系数 / 归属 / 管线 / 模型口径 / 指挥中心 / 工作台皮肤」等
+ * 系统词一律不进界面；副标题不写功能清单；空态写世界内的事。
+ * 样式：复用 twin 现有卡片（miniCard glass / kvR / pill / actBtn / bar2），不新增 CSS。
+ * 拼入方式见文件末尾 DISHUI_SPLICE（集成组执行，本文件不改 twin.html）。
+ *
+ * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 DISHUI_READY
+ * （同 DELIV_READY / DISH_READY 教训），本文件全部执行完才置 true。
+ */
+var DISHUI_READY = false;
+
+/* ---- 模块内状态（只记界面层自己的事，不进存档） ---- */
+var _duiTopic = null; // 选题池里被选中的方向 {label, marks, bonus, cat, mainInv}，立项时带进 topicBonus
+
+/* ================= 小工具 ================= */
+function _duiEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _duiDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _duiStores() {
+  var list = [];
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) list = GAME.state.stores.list || []; } catch (e) {}
+  if (!list.length) { try { if (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) list = BIZ.storesX; } catch (e) {} }
+  return list.filter(function (s) { return s && (s.status == null || s.status === '营业中'); });
+}
+function _duiInvNames() {
+  var names = [];
+  try { if (typeof dishInvRows === 'function') dishInvRows().forEach(function (r) { if (r && r[0]) names.push(r[0]); }); } catch (e) {}
+  if (!names.length) names = ['五花肉（冷鲜）', '鸡蛋', '食用油（大豆）', '面粉（高筋）', '大米（东北）', '青菜（时令）', '辣椒（干）', '花椒', '鸡精/调味包', '冻品虾仁'];
+  return names;
+}
+function _duiTeamMembers() {
+  var out = [];
+  try {
+    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return out;
+    var st = dishState();
+    (st.team || []).forEach(function (t) {
+      if (t.role !== '组长' && t.role !== '组员') return;
+      var e = null;
+      try { if (typeof _dishEmpById === 'function') e = _dishEmpById(t.empId); } catch (e2) {}
+      out.push({ empId: t.empId, role: t.role, name: e ? e.name : '（已离职）', ability: e ? (e.ability || 0) : 0 });
+    });
+  } catch (e) {}
+  return out;
+}
+function _duiLeaderAbility(st, leaderId) {
+  var leader = null, sum = 0, n = 0;
+  try {
+    (st.team || []).forEach(function (t) {
+      var e = null;
+      try { if (typeof _dishEmpById === 'function') e = _dishEmpById(t.empId); } catch (e2) {}
+      if (!e) return;
+      if (String(t.empId) === String(leaderId)) leader = e; // v2.2 回归：select 回传的字符串 id 与数字 empId 须同口径比
+      if (t.role === '组员') { sum += e.ability || 0; n++; }
+    });
+  } catch (e) {}
+  return { leaderAbility: leader ? (leader.ability || 0) : 60, memberAvg: n ? sum / n : 60 };
+}
+/* 立项预览文案（只读推算，不写状态）：按当前表单值估品质分与每份食材钱 */
+function _duiPreviewText(form) {
+  form = form || {};
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var leaderId = form.leaderId || (function () { var m = _duiTeamMembers(); return m.length ? m[0].empId : null; })();
+  var ab = _duiLeaderAbility(st, leaderId);
+  var bonus = (_duiTopic && typeof _duiTopic.bonus === 'number') ? _duiTopic.bonus : 0;
+  var q = 0;
+  try { if (typeof dishQualityFormula === 'function') q = dishQualityFormula(ab.leaderAbility, ab.memberAvg, bonus, form.budgetTier || 'standard', 0); } catch (e) {}
+  var recipe = [];
+  if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
+  if (form.auxInv) recipe.push({ inv: form.auxInv, qty: 0.15 });
+  var cost = 0;
+  try { if (typeof dishUnitCost === 'function' && recipe.length) cost = dishUnitCost({ recipe: recipe }, _duiDay()); } catch (e) {}
+  var price = Math.round(+form.price || 0);
+  var parts = [];
+  if (q > 0) parts.push('按现在这几个人手，估摸着能做到约 ' + q + ' 分（55 分以上才能拿去店里试卖）');
+  if (recipe.length && price > 0) parts.push('每份食材钱约 ¥' + cost + '，目标售价 ¥' + price + '，食材占售价约 ' + Math.round(cost / price * 100) + '%');
+  if (_duiTopic) parts.push('方向：「' + _duiTopic.label + '」');
+  return parts.join(' · ');
+}
+
+/* ================= 动作分发（纯逻辑，无 DOM，可单测） =================
+ * 每个动作先校验玩家输入，再调 GAME.mut.dishes.*；失败返回 {ok:false, reason}
+ * （reason 是写给玩家看的一句话），成功返回 {ok:true, ...}。 */
+function dishUIAction(action, p) {
+  p = p || {};
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.dishes) return { ok: false, reason: '研发组还没就绪，稍后再试' };
+    var m = GAME.mut.dishes;
+    if (action === 'start-research') {
+      var name = String(p.name || '').trim();
+      if (!name) return { ok: false, reason: '先给新菜起个名字' };
+      if (name.length > 12) return { ok: false, reason: '菜名别超过 12 个字' };
+      var price = Math.round(+p.price || 0);
+      if (!(price > 0)) return { ok: false, reason: '先定个目标售价' };
+      var recipe = (Array.isArray(p.recipe) && p.recipe.length) ? p.recipe : (p.mainInv ? [{ inv: p.mainInv, qty: 0.25 }] : null);
+      if (!recipe) return { ok: false, reason: '先选一道主料' };
+      var d = m.startResearch({ name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null });
+      return d ? { ok: true, id: d.id } : { ok: false, reason: '立项没成功，研发组可能还没组起来' };
+    }
+    if (action === 'start-trial') {
+      var ids = (Array.isArray(p.storeIds) ? p.storeIds : []).slice(0, 3);
+      if (!ids.length) return { ok: false, reason: '先挑一家店试卖' };
+      var t = m.startTrial(p.id, { storeIds: ids, days: p.days, trialPrice: p.trialPrice, acceptUnstable: !!p.acceptUnstable });
+      return t ? { ok: true } : { ok: false, reason: '这道菜现在还不能试卖' };
+    }
+    if (action === 'stop-trial') return { ok: !!m.stopTrial(p.id), reason: '' };
+    if (action === 'trial-decide') {
+      var ok = m.trialDecide(p.id, p.decision, { trialPrice: p.trialPrice });
+      return ok ? { ok: true } : { ok: false, reason: '这一步现在做不了' };
+    }
+    if (action === 'rework') return { ok: !!m.rework(p.id), reason: '' };
+    if (action === 'rectify') return { ok: !!m.rectify(p.id), reason: '' };
+    if (action === 'set-price') {
+      var pr = Math.round(+p.price || 0);
+      if (!(pr > 0)) return { ok: false, reason: '售价得是个正数' };
+      return { ok: !!m.setPrice(p.id, pr), reason: '' };
+    }
+    if (action === 'launch') {
+      var d2 = m.launch(p.id, { price: p.price });
+      return d2 ? { ok: true } : { ok: false, reason: '菜单位子满了或者这个品类满了，先下架一道' };
+    }
+    if (action === 'retire') return { ok: !!m.retire(p.id), reason: '' };
+    if (action === 'follow-rival') {
+      var d3 = m.followRival(p.hitId);
+      return d3 ? { ok: true, id: d3.id } : { ok: false, reason: '这道菜现在还学不了（可能刚听说，还没打听清楚）' };
+    }
+    return { ok: false, reason: '不认识的操作' };
+  } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
+}
+
+/* ================= 渲染：立项表单 ================= */
+function _duiResearchFormHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组还没组起来，稍后再看。</div>';
+  var invs = _duiInvNames();
+  var members = _duiTeamMembers();
+  var cats = (typeof DISH_CATS !== 'undefined' && DISH_CATS.length) ? DISH_CATS : ['招牌', '主食', '热菜', '小吃', '饮品', '甜品'];
+  var tiers = (typeof DISH_BUDGET_TIERS !== 'undefined') ? DISH_BUDGET_TIERS : { frugal: { label: '省着花' }, standard: { label: '按标准' }, ample: { label: '给足预算' } };
+  var budgetMin = (typeof DISH_BUDGET_MIN === 'number') ? DISH_BUDGET_MIN : 18000;
+  var budgetMax = (typeof DISH_BUDGET_MAX === 'number') ? DISH_BUDGET_MAX : 45000;
+  var cycleMin = (typeof DISH_CYCLE_MIN === 'number') ? DISH_CYCLE_MIN : 6;
+  var cycleMax = (typeof DISH_CYCLE_MAX === 'number') ? DISH_CYCLE_MAX : 12;
+  var leaderOpts = members.map(function (mm) {
+    return '<option value="' + mm.empId + '"' + (mm.role === '组长' ? ' selected' : '') + '>' + _duiEsc(mm.name) + '（' + mm.role + ' · 能力 ' + mm.ability + ' 分）</option>';
+  }).join('');
+  var preview = _duiPreviewText({ leaderId: members.length ? members[0].empId : null, budgetTier: 'standard', mainInv: invs[0], price: 32 });
+  return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<input data-dui-field="name" placeholder="新菜名字，比如：酸汤鱼片" style="flex:1;min-width:160px;padding:7px 9px;font-size:13px" maxlength="12">' +
+    '<select data-dui-field="cat" style="padding:7px 6px;font-size:13px">' + cats.map(function (c) { return '<option value="' + c + '"' + (c === '热菜' ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="mainInv" style="padding:7px 6px;font-size:13px">' + invs.map(function (n, i) { return '<option value="' + _duiEsc(n) + '"' + (i === 0 ? ' selected' : '') + '>' + _duiEsc(n) + '（主料）</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="auxInv" style="padding:7px 6px;font-size:13px"><option value="">不加辅料</option>' + invs.map(function (n) { return '<option value="' + _duiEsc(n) + '">' + _duiEsc(n) + '（辅料）</option>'; }).join('') + '</select>' +
+    '<label style="font-size:12.5px;font-weight:700">目标售价 ¥<input data-dui-field="price" type="number" value="32" min="1" style="width:64px;padding:7px 6px;font-size:13px"></label>' +
+    '<select data-dui-field="difficulty" style="padding:7px 6px;font-size:13px"><option value="1">好做</option><option value="2" selected>一般难度</option><option value="3">难做</option></select>' +
+    '<select data-dui-field="budgetTier" style="padding:7px 6px;font-size:13px">' + Object.keys(tiers).map(function (k) { return '<option value="' + k + '"' + (k === 'standard' ? ' selected' : '') + '>' + tiers[k].label + '</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="leaderId" style="padding:7px 6px;font-size:13px">' + leaderOpts + '</select>' +
+    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button></div>' +
+    '<div id="duiPreview" style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' + _duiEsc(preview) + '</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">做一道新菜要花 ¥' + budgetMin.toLocaleString() + '–¥' + budgetMax.toLocaleString() + '，' + cycleMin + '–' + cycleMax + ' 天出成品；花掉的钱走项目账，口味做砸了就沉没了。</div>';
+}
+
+/* ================= 渲染：选题池 ================= */
+function _duiTopicsHTML() {
+  var topics = [];
+  try { if (typeof dishBuildTopics === 'function') topics = dishBuildTopics() || []; } catch (e) {}
+  if (!topics.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这阵子没有特别火的品类，可以自己定个方向立项。</div>';
+  return topics.map(function (t, i) {
+    return '<div class="kvR"><span>' + _duiEsc(t.label) + '</span><b>' + (t.marks || []).join(' · ') + ' <button class="actBtn" data-dish-act="use-topic" data-topic-idx="' + i + '">按这个方向做</button></b></div>';
+  }).join('');
+}
+
+/* ================= 渲染：对手在卖（跟学入口） ================= */
+function _duiRivalHitsHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var day = _duiDay();
+  var hits = (st.rivalHits || []).slice().reverse();
+  if (!hits.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">最近没听说对手上了什么新菜。</div>';
+  var lag = (typeof DISH_FOLLOW_INTEL_LAG_DAYS === 'number') ? DISH_FOLLOW_INTEL_LAG_DAYS : 2;
+  return hits.map(function (h) {
+    var ago = (typeof h.sinceDay === 'number') ? Math.max(0, day - h.sinceDay) : 0;
+    var hot = (h.heat || 0) >= 8 ? '对方卖得挺火' : '对方也在卖';
+    var btn;
+    if (h.copiedByUs) btn = '<span style="font-size:12px;color:var(--mut);font-weight:700">已经学过了</span>';
+    else if (ago < lag) btn = '<span style="font-size:12px;color:var(--mut);font-weight:700">刚听说，还没打听清楚，过两天再看</span>';
+    else btn = '<button class="actBtn" data-dish-act="follow-rival" data-hit-id="' + _duiEsc(h.id || h.dishName) + '">学这道菜</button>';
+    return '<div class="kvR"><span>「' + _duiEsc(h.rivalName || '对手') + '」的「' + _duiEsc(h.dishName) + '」（' + _duiEsc(h.cat || '') + '）· 上了 ' + ago + ' 天 · ' + hot + '</span><b>' + btn + '</b></div>';
+  }).join('') +
+  '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">学来的菜省了选题的功夫，花的钱和时间都比自研少，但做出来的味道上限低一截，上架也没有刚上架那阵的新鲜劲。</div>';
+}
+
+/* ================= 渲染：在研与试卖 ================= */
+function _duiTrialFormHTML(dish) {
+  var stores = _duiStores();
+  if (!stores.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有能试卖的店。</div>';
+  var boxes = stores.slice(0, 8).map(function (s, i) {
+    return '<label style="font-size:12.5px;font-weight:700;margin-right:10px;white-space:nowrap"><input type="checkbox" data-dui-trial-store value="' + s.id + '"' + (i === 0 ? ' checked' : '') + '> ' + _duiEsc(s.name) + '</label>';
+  }).join('');
+  var accept = (dish.rd && dish.rd.result === '口味不稳') ? ' data-accept-unstable="1"' : '';
+  return '<div style="margin-top:8px;padding:8px;background:rgba(10,20,36,.35);border-radius:8px">' +
+    '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">挑 1–3 家店试卖' + (accept ? '（这道菜口味还不稳，试卖的分数可能会难看）' : '') + '</div>' +
+    '<div style="margin-bottom:6px">' + boxes + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<label style="font-size:12.5px;font-weight:700">卖几天 <select data-dui-trial-days style="padding:6px;font-size:13px"><option value="3">3 天</option><option value="4" selected>4 天</option><option value="5">5 天</option></select></label>' +
+    '<label style="font-size:12.5px;font-weight:700">试卖价 ¥<input data-dui-trial-price type="number" value="' + dish.price + '" min="1" style="width:64px;padding:6px;font-size:13px"></label>' +
+    '<button class="actBtn" data-dish-act="start-trial" data-dish-id="' + dish.id + '"' + accept + '>开始试卖</button></div></div>';
+}
+function _duiPipelineHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var day = _duiDay();
+  var doing = st.library.filter(function (d) {
+    return d.stage === '研发中' || d.stage === '试卖中' || (d.rd && d.rd.result === '试卖待裁决');
+  });
+  if (!doing.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组手头没有在研的菜，去选题池挑一道。</div>';
+  return doing.map(function (d) {
+    var rd = d.rd || {};
+    var pr = rd.cycleDays ? Math.round((1 - (rd.daysLeft || 0) / rd.cycleDays) * 100) : 100;
+    if (d.stage === '试卖中') pr = 100;
+    var head = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + _duiEsc(d.name) + '</b>' +
+      '<span class="pill' + (d.stage === '试卖中' ? ' mid' : '') + '">' + _duiEsc(d.stage === '研发中' ? (rd.result || '在研') : d.stage) + '</span>' +
+      (d.quality > 0 ? '<span style="font-size:12px;font-weight:700">做到 ' + d.quality + ' 分</span>' : '') +
+      '<span style="font-size:12px;color:var(--mut);font-weight:700;margin-left:auto">预算 ¥' + (rd.budget || 0).toLocaleString() + ' · 已花 ¥' + (rd.spent || 0).toLocaleString() + '</span></div>';
+    var bar = '<div style="margin:6px 0"><span style="display:inline-block;width:120px"><span class="bar2"><i style="width:' + pr + '%"></i></span></span> ' + pr + '%</div>';
+    var body = '';
+    if (d.stage === '研发中' && rd.result === '口味不稳') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">做出来了但口味不稳，可以回炉再做 3 天，也可以带病拿去店里试卖。</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="actBtn" data-dish-act="rework" data-dish-id="' + d.id + '">回炉再研</button></div>' +
+        _duiTrialFormHTML(d);
+    } else if (d.stage === '研发中' && rd.result === '可试卖') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">成品出来了，挑几家店试卖几天，看客人买不买账。</div>' + _duiTrialFormHTML(d);
+    } else if (d.stage === '研发中' && rd.qaVerdict === '否决') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">食品安全没过审：' + _duiEsc(rd.qaNote || '') + '整改完才能重审。</div>' +
+        '<button class="actBtn" data-dish-act="rectify" data-dish-id="' + d.id + '">整改后重审</button>';
+    } else if (d.stage === '研发中' && rd.result === '试卖待裁决') {
+      var rep = null;
+      try { if (typeof dishTrialReport === 'function') rep = dishTrialReport(d.id); } catch (e) {}
+      var repHtml = '';
+      try { if (typeof dishTrialReportHTML === 'function') repHtml = dishTrialReportHTML(d.id); } catch (e) {}
+      body = repHtml ||
+        '<div style="font-size:12.5px;font-weight:700;margin:4px 0">试卖结束：日均卖 ' + (rep ? rep.avgSold : 0) + ' 份 · 平均打分 ' + (rep ? rep.ratingAvg : 0) + ' 分 · ' + (rep ? rep.verdict : '') + '</div>';
+      body += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="launch" data-dish-id="' + d.id + '">上架开卖</button>' +
+        '<label style="font-size:12.5px;font-weight:700">降到 ¥<input data-dui-extend-price type="number" value="' + Math.max(1, d.price - 4) + '" min="1" style="width:56px;padding:6px;font-size:13px"></label>' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="extend" data-dish-id="' + d.id + '">降价再试 2 天</button>' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="drop" data-dish-id="' + d.id + '">放弃</button></div>';
+    } else if (d.stage === '试卖中') {
+      var tr = st.trials[d.id];
+      var elapsed = tr ? (tr.days || []).length : 0;
+      var sold = tr ? (tr.days || []).reduce(function (s, x) { return s + (x.sold || 0); }, 0) : 0;
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">正在 ' + (tr ? tr.storeIds.length : 0) + ' 家店试卖，卖了 ' + elapsed + ' 天（共 ' + (tr ? tr.daysPlanned : 0) + ' 天），已卖 ' + sold + ' 份。</div>' +
+        '<button class="actBtn" data-dish-act="stop-trial" data-dish-id="' + d.id + '">提前结束试卖</button>';
+    } else if (d.stage === '研发中') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">还剩 ' + (rd.daysLeft || 0) + ' 天出成品。</div>';
+    }
+    return '<div data-dui-dish="' + d.id + '" style="padding:10px 0;border-top:1px solid rgba(125,195,255,.14)">' + head + bar + body + '</div>';
+  }).join('');
+}
+
+/* ================= 渲染：菜品库（可动手：改价 / 下架 / 重新上架） ================= */
+function _duiLibraryHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st || !st.library.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜品库是空的。</div>';
+  var slots = (typeof DISH_MENU_SLOTS === 'number') ? DISH_MENU_SLOTS : 12;
+  var thin = (typeof DISH_COSTRATE_THIN === 'number') ? DISH_COSTRATE_THIN : 0.50;
+  var stageLabel = (typeof DISH_STAGE_LABEL !== 'undefined') ? DISH_STAGE_LABEL : {};
+  var rows = st.library.map(function (d) {
+    var onMenu = st.menu.indexOf(d.id) >= 0;
+    var cost = 0;
+    try { if (typeof dishUnitCost === 'function') cost = dishUnitCost(d, _duiDay()); } catch (e) {}
+    var act = '';
+    if (onMenu) act = '<button class="actBtn" data-dish-act="retire" data-dish-id="' + d.id + '">下架</button>';
+    else if (d.stage === '已下架' && d.onDay != null) act = '<button class="actBtn" data-dish-act="launch" data-dish-id="' + d.id + '">重新上架</button>';
+    else act = '<span style="font-size:12px;color:var(--mut);font-weight:700">—</span>';
+    return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
+      (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
+      '<td>' + d.cat + '</td>' +
+      '<td class="r"><input data-dui-price type="number" value="' + d.price + '" min="1" style="width:56px;padding:4px 6px;font-size:12.5px"> <button class="actBtn" data-dish-act="set-price" data-dish-id="' + d.id + '">改价</button></td>' +
+      '<td class="r">' + (d.soldToday || 0) + ' 份</td>' +
+      '<td class="r">' + (d.ratingCnt ? d.rating + ' 分' : '—') + '</td>' +
+      '<td class="r"' + (d.costRate > thin ? ' style="color:#FF9D9D;font-weight:900"' : '') + '>¥' + cost + (d.costRate > thin ? ' · 毛利过薄' : '') + '</td>' +
+      '<td><span class="pill' + (d.stage === '爆款' ? '' : d.stage === '衰退' ? ' warn' : d.stage === '新品' || d.stage === '试卖中' ? ' mid' : '') + '">' + (stageLabel[d.stage] || d.stage) + '</span></td>' +
+      '<td class="r">' + act + '</td></tr>';
+  }).join('');
+  return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th><th class="r"></th></tr>' + rows + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">全网菜单一共 ' + slots + ' 个位子，现在占了 ' + st.menu.length + ' 个；7 天内改价超过 2 次，客人会觉得价格不稳，打分会往下掉一点。</div>';
+}
+
+/* ================= 渲染：工作台整板 ================= */
+function dishWorkbenchHTML() {
+  var teamHtml = '';
+  try { if (typeof dishTeamHTML === 'function') teamHtml = dishTeamHTML(); } catch (e) {}
+  return '<div id="duiMsg" style="font-size:12.5px;font-weight:800;color:#F5C86B;margin-bottom:8px"></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>想个新菜</h4>' + _duiResearchFormHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + _duiTopicsHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>对手在卖</h4>' + _duiRivalHitsHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + _duiPipelineHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
+    '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
+}
+
+/* ================= 绑定：按钮动作 + 表单联动 ================= */
+function _duiRefreshPreview(el) {
+  try {
+    var pv = el.querySelector ? el.querySelector('#duiPreview') : null;
+    if (!pv) return;
+    var form = _duiReadForm(el);
+    pv.textContent = _duiPreviewText(form);
+  } catch (e) {}
+}
+function _duiReadForm(el) {
+  var out = {};
+  try {
+    var get = function (sel) { var n = el.querySelector ? el.querySelector(sel) : null; return n ? n.value : ''; };
+    out.name = get('[data-dui-field="name"]');
+    out.cat = get('[data-dui-field="cat"]');
+    out.mainInv = get('[data-dui-field="mainInv"]');
+    out.auxInv = get('[data-dui-field="auxInv"]');
+    out.price = +get('[data-dui-field="price"]') || 0;
+    out.difficulty = +get('[data-dui-field="difficulty"]') || 2;
+    out.budgetTier = get('[data-dui-field="budgetTier"]') || 'standard';
+    out.leaderId = get('[data-dui-field="leaderId"]') || null;
+  } catch (e) {}
+  return out;
+}
+function _duiSetField(el, field, value) {
+  try {
+    var n = el.querySelector ? el.querySelector('[data-dui-field="' + field + '"]') : null;
+    if (n) n.value = value;
+  } catch (e) {}
+}
+function dishWorkbenchBind(el, d, mod) {
+  if (!el || typeof el.addEventListener !== 'function') return false;
+  function rerender() {
+    try {
+      if (typeof renderMod === 'function' && d && mod) { renderMod(el, d, mod); return; }
+    } catch (e) {}
+    try { el.innerHTML = dishWorkbenchHTML(); dishWorkbenchBind(el, d, mod); } catch (e2) {}
+  }
+  function msg(text) {
+    try {
+      var m = el.querySelector ? el.querySelector('#duiMsg') : null;
+      if (m) m.textContent = text || '';
+    } catch (e) {}
+  }
+  el.addEventListener('click', function (ev) {
+    var t = null;
+    try { t = (ev && ev.target && typeof ev.target.closest === 'function') ? ev.target.closest('[data-dish-act]') : null; } catch (e) {}
+    if (!t) return;
+    var act = t.getAttribute('data-dish-act');
+    var id = t.getAttribute('data-dish-id');
+    var res = null;
+    try {
+      if (act === 'use-topic') {
+        var topics = [];
+        try { if (typeof dishBuildTopics === 'function') topics = dishBuildTopics() || []; } catch (e) {}
+        var topic = topics[+t.getAttribute('data-topic-idx')] || null;
+        if (topic) {
+          _duiTopic = { label: topic.label, marks: topic.marks || [], bonus: topic.bonus || 0, cat: topic.cat, mainInv: topic.mainInv || null };
+          if (topic.cat) _duiSetField(el, 'cat', topic.cat);
+          if (topic.mainInv) _duiSetField(el, 'mainInv', topic.mainInv);
+          _duiRefreshPreview(el);
+          msg('已按「' + topic.label + '」这个方向填好，起个菜名就能立项。');
+          try { var nm = el.querySelector ? el.querySelector('[data-dui-field="name"]') : null; if (nm && nm.focus) nm.focus(); } catch (e) {}
+        }
+        return;
+      }
+      if (act === 'start-research') {
+        var form = _duiReadForm(el);
+        var recipe = [];
+        if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
+        if (form.auxInv) recipe.push({ inv: form.auxInv, qty: 0.15 });
+        res = dishUIAction('start-research', {
+          name: form.name, cat: form.cat, mainInv: form.mainInv, recipe: recipe,
+          price: form.price, difficulty: form.difficulty, budgetTier: form.budgetTier,
+          leaderId: form.leaderId, topic: _duiTopic,
+        });
+        if (res.ok) _duiTopic = null;
+      } else if (act === 'start-trial') {
+        var box = (typeof t.closest === 'function') ? t.closest('[data-dui-dish]') : null;
+        var storeIds = [];
+        try {
+          var cbs = box && box.querySelectorAll ? box.querySelectorAll('[data-dui-trial-store]') : [];
+          for (var i = 0; i < cbs.length; i++) if (cbs[i].checked) storeIds.push(isNaN(+cbs[i].value) ? cbs[i].value : +cbs[i].value);
+        } catch (e) {}
+        var days = 4, tp = 0;
+        try { var ds = box && box.querySelector ? box.querySelector('[data-dui-trial-days]') : null; if (ds) days = +ds.value || 4; } catch (e) {}
+        try { var tpEl = box && box.querySelector ? box.querySelector('[data-dui-trial-price]') : null; if (tpEl) tp = +tpEl.value || 0; } catch (e) {}
+        res = dishUIAction('start-trial', { id: id, storeIds: storeIds, days: days, trialPrice: tp, acceptUnstable: t.getAttribute('data-accept-unstable') === '1' });
+      } else if (act === 'stop-trial') {
+        res = dishUIAction('stop-trial', { id: id });
+      } else if (act === 'trial-decide') {
+        var dec = t.getAttribute('data-decision');
+        var ep = 0;
+        if (dec === 'extend') {
+          try { var epEl = (t.parentNode && t.parentNode.querySelector) ? t.parentNode.querySelector('[data-dui-extend-price]') : null; if (epEl) ep = +epEl.value || 0; } catch (e) {}
+        }
+        res = dishUIAction('trial-decide', { id: id, decision: dec, trialPrice: ep });
+      } else if (act === 'rework') {
+        res = dishUIAction('rework', { id: id });
+      } else if (act === 'rectify') {
+        res = dishUIAction('rectify', { id: id });
+      } else if (act === 'set-price') {
+        var row = (typeof t.closest === 'function') ? t.closest('tr') : null;
+        var pv = 0;
+        try { var pEl = row && row.querySelector ? row.querySelector('[data-dui-price]') : null; if (pEl) pv = +pEl.value || 0; } catch (e) {}
+        res = dishUIAction('set-price', { id: id, price: pv });
+      } else if (act === 'launch') {
+        res = dishUIAction('launch', { id: id });
+      } else if (act === 'retire') {
+        res = dishUIAction('retire', { id: id });
+      } else if (act === 'follow-rival') {
+        res = dishUIAction('follow-rival', { hitId: t.getAttribute('data-hit-id') });
+      } else {
+        return;
+      }
+    } catch (e) { res = { ok: false, reason: '出了点问题，稍后再试' }; }
+    if (!res) return;
+    if (res.ok) rerender();
+    else if (res.reason) msg(res.reason);
+  });
+  /* 表单联动：改主料 / 售价 / 预算档 / 组长时刷新预估文案 */
+  el.addEventListener('change', function () { _duiRefreshPreview(el); });
+  return true;
+}
+/* hq.js 工作台模块入口（与 bankFinanceHome / creditCenterHome 同款签名） */
+function dishWorkbenchHome(el, d, mod) {
+  if (!el) return false;
+  try { el.innerHTML = dishWorkbenchHTML(); } catch (e) { return false; }
+  dishWorkbenchBind(el, d, mod);
+  return true;
+}
+
+/* ================= 导航：从门店菜单卡直达运营中心菜品研发 =================
+ * 路径与 twin.html 现有跳转同款：openSheet('hq','总部管理') + curDept=ops +
+ * renderSection('hq','总部总览')。全部 typeof 守卫，拼入前点按钮不做任何事。 */
+function dishUIGoWorkbench() {
+  try {
+    if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+    if (typeof deptById === 'function') { try { curDept = deptById('ops'); } catch (e) {} }
+    if (typeof renderSection === 'function') renderSection('hq', '总部总览');
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ================= 全局命名空间 ================= */
+var DISHUI = {
+  action: dishUIAction,
+  workbenchHTML: dishWorkbenchHTML,
+  workbenchHome: dishWorkbenchHome,
+  workbenchBind: dishWorkbenchBind,
+  goWorkbench: dishUIGoWorkbench,
+  previewText: _duiPreviewText,
+  researchFormHTML: _duiResearchFormHTML,
+  topicsHTML: _duiTopicsHTML,
+  rivalHitsHTML: _duiRivalHitsHTML,
+  pipelineHTML: _duiPipelineHTML,
+  libraryHTML: _duiLibraryHTML,
+};
+DISHUI_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
+
+/* ================= 拼入点（集成组照此执行，不改本文件） =================
+ * DISHUI_SPLICE = {
+ *   build: 'build-twin.mjs 模块清单里，在 dish/dishes.js 那条之后加一条：
+ *     { file: "sandbox/dish/dish-ui.js",
+ *       start: "/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js 拼入，务必与源文件同步改） ================= *\/",
+ *       end: "/* ================= SIM V2 阶段 2 · 顾客 Agent（sandbox/customer/cust2.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *     注意 AGENTS.md 教训：前一区块（dishes.js）的 end 标记就是后一区块的 start
+ *     标记——加新区块时必须把 dishes.js 那条的 end 改成 dish-ui.js 的 start，
+ *     否则 build 会把新标记当旧块内容抹掉。dishes.js 区块的 start 保持不变。',
+ *   hq: 'twin.html 里运营中心工作台 mod.sp === "dishes" 的分支（现约 3177 行）：
+ *     if (typeof dishWorkbenchHome === "function") { dishWorkbenchHome(el, d, mod); return; }
+ *     if (typeof dishPanelHTML === "function") { el.innerHTML = dishPanelHTML(); return; }
+ *     （后一行保留作回退：dish-ui.js 未拼入时仍显示旧版只读面板。）',
+ *   storeCard: '不用改 twin.html：门店详情「本店菜单」卡已在 sandbox 侧调
+ *     dishStoreMenuHTML(s)（twin.html 约 2190 行），dishes.js v2.2 已在该函数
+ *     末尾加了「去研发新菜」按钮（onclick 调 dishUIGoWorkbench，typeof 守卫）；
+ *     同步 sandbox/dish/dishes.js 到 twin 仓库镜像后按钮自动出现。',
+ *   nav: '主界面左栏「总部管理」→ 总部总览 → 运营管理中心工作台 → 菜品研发模块
+ *     是既有路径，不用新加导航项；门店菜单卡的按钮是第二条直达路。',
+ * };
+ */

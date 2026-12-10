@@ -1,5 +1,25 @@
 # 测试运行记录
 
+## 2026-12-11（twin v2.2 性能预算专项，性能工人）
+
+- 任务：v2.1 已知问题「68 店快进约 0.36 秒，0.15 秒目标未达」——拿数据裁决，不是凭感觉。只在 `sandbox/` 工作，未碰 twin.html / twin 仓库。
+- 测量脚本 `bench-v22-perf.mjs`（三档口径，68 店总量、种子 42、预热 1 天后测第 2 天、每档 11 个新鲜世界取中位数/分布，另记订单/营收等稳定操作计数）：lean（sim.js 单文件 + 空 EMP/DEPT + V1 回退）、bench（sim.js + 188 员工/13 部门 + V1 回退，bench-sim.mjs 同构）、full（GAME 全栈：8 家详细店 + 60 家聚合店，cust2 + emp3 + delivery + ledger 全加载，新夹具 `tests/unit/sim2-shadow.js` 的 `createFull68World()`）。机器：共享 VM（1.5 核份额，Node v24.22.1，AMD EPYC），绝对毫秒只在同机同脚本内可比。
+- 实测（安静窗口，loadavg ~1.0）：lean 68 店中位数 **130.6ms**（127–160）、benchFB 68 店 **135.2ms**（133–180）、**全栈 68 店优化前 984.2ms（827–1122）、优化后 630.6–688.9ms（A/B 三跑：956→689→631，中位数 −30%）**。0.36 秒在任何一档都复现不了（最接近的是 3 详细店夹具世界优化后 232ms）；0.15 秒目标只对 lean/bench 世界成立，全栈永远达不到，已废止，见 `PERF-BUDGET-V22.md`。
+- 顺带发现：`bench-sim.mjs` 在阶段 5 整切后测的是零客流空转（无 cust2 又无回退开关时 `_custTick` 到店恒为 0，68 店订单 0、营收 ¥0，中位数约 52ms）；已修（无 cust2 时置 `SIM_V1_FALLBACK=true`），`bench-baseline.json` / `bench-cust2.json` 已重生成（68 店：sim-only 146.7ms；cust2 版 68 家全详细店 2256ms——成本随详细店数走，不随总店数走）。
+- 热点（全栈 1 天，函数计时包装 + CPU 采样双向验证）：`cust2DemandSlice` 占 61.5%（每切片每商圈重建候选集 + 逐人选店 Gumbel 循环 + 逐人 Tier B 事件），`_custTick` 占 30.7%（逐客状态机 + emp3 派单/出餐约 6%），日界 5.3%、结算 0.6%。其下三处重复计算：`dishState()` 每天 83,260 次、`expectedTraffic()` 35,620 次、`EVLOG.prune()` 全表扫描 1,162 次。
+- 四项优化（只动性能热点，不改玩法逻辑与数值口径；优化前后订单 14306、营收 ¥472,098 逐位一致）：① `sim.js` expectedTraffic 的 menuVer 直读字段，不走 `dishState()`；② `dish/dishes.js` dishMenuFactor 本地一次建表，不再每菜调 `dishById`（后者每次调 `dishState()`）；③ `customer/customers.js` custBrandRep 按（客层，日，菜单版本，总店数，明细店数，各店口碑/调价/座位/健康指纹）缓存——GAME.version() 不能进键（LEDGER.post 每笔现金都 bump，初版因此零命中，已修）；④ `ledger.js` EVLOG.record 的 prune 节流（当日变化 / 入账条目已过期 / 新增超 2000 条时才全扫，显式 prune 不受影响）。优化后调用次数：dishState 83,260→7,384、expectedTraffic 35,620→100、prune 1,162→1。
+- 回归进常驻套件：`tests/unit/sim-perf.test.js` 新增全栈预算用例（世界形态锚点 8 详细 + 60 聚合、第 215 天订单 14306 / 营收 ¥472,098，墙钟 ≤1200ms，预热后 5 次中位数、失败重测 1 次取较小者）；lean 预算 150/550ms 不变，文件头注释已按三档口径重写。`npx vitest run tests/unit/sim-perf.test.js`：**11/11 通过**（lean 68 店 136.4ms、200 店 398.8ms、全栈 591.0ms）。
+- 全量 `npx vitest run`：**956 通过 / 0 失败 / 1 预期失败（58 个文件，耗时约 293s）**。另注：本轮测量期间另一工人的全量曾因本脚本占 CPU 而出现 sim-perf 200 店预算失败（TEST-RUN 上条），属共享 VM 抢占抖动，非回归；抖动幅度实测 lean 131→380ms（2.9×）、全栈 631→979ms（1.55×），故全栈阈值取 1200ms（典型值 1.8×、极端值 1.2×）+ 重测去抖。
+- 遗留：全栈剩余成本主要是顾客 Agent 模型本身（逐人选店、逐客推进、逐人事件），再往下压须改模型（如降事件量、降选店粒度），超出本次专项范围；夹具每店 staff=10（80 名岗位个体），实机 138 人，emp3 侧实测值略乐观，影响约数十毫秒，不改裁决。
+
+## 2026-12-11（twin v2.2 危机事件操作入口，代码开发组）
+
+- 只改 `sandbox/crisis/crisis.js`（+ 新测试 `tests/unit/v22-crisis-entry.test.js` + `sandbox/crisis/CRISIS-SPLICE.md` P8–P11）；未碰任何共享文件（store.js / save.js / cross.js / wb.js / sim.js 等）。
+- 新测试 `npx vitest run tests/unit/v22-crisis-entry.test.js`：**10/10 通过**（追责线结论 2 天产出与只追一次、防复发权重减半与红线仍必亮、详情缺口与追责按钮、顶栏 3 级优先/苗头回退/无事 null、结案小结分层对账家庭层最重、总览与工作台详情按钮、v2.1 老档补齐、format 仍为 1）。
+- 回归：`v15-crisis.test.js` **8/8**，`v15-crisis.selfcheck.mjs` **34/34**（含 A 剧本两次重跑逐字段一致；学生层 −4.68 为浮点取整结果，与期望公式同值）。
+- 全量 `npx vitest run`：**954 通过 / 1 失败 / 1 预期失败（58 个文件，耗时约 593s）**。唯一失败是 `sim-perf.test.js` 200 店快进 1 天墙钟预算（<550ms）：该文件只加载 sim.js + ledger.js，从不加载 crisis.js，与本轮改动无关；且本次全量运行时另一工人的 `bench-v22-perf.mjs` 正占 80% CPU（共享 1.5 核 VM 抢占会让中位数膨胀 2 倍以上，见该文件头注释），属已知 v2.1 遗留性能预算口径问题（下一版专项重定预算口径），未放宽预算。
+- 文案自查：新渲染文案逐条读过，只写店里事/还剩几天/多少钱/谁在处理；「权重」「系数」「质量分」「热度」只出现在代码注释与参数说明里，未进界面字符串。
+
 ## 2026-12-10/11（twin v2.0 发布前全量回归 + 浏览器实测，测试组）
 
 - 版本号仍 v1.9（发布组稍后改）；拼版已含 emp3、emp3-ui、18:00 总部动态钩子；`build-twin.mjs --check` 报 `[ok] twin.html is in sync`；工作区 sandbox 与 twin 仓库镜像逐文件 diff 无差异。

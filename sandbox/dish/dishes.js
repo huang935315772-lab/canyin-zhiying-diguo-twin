@@ -1,7 +1,8 @@
 /* ================= 菜品研发系统 · 研发组与新菜管线（sandbox/dish/dishes.js） =================
  * 依据：sandbox/DISH-DESIGN.md（v1.3 第二主线），本文件实现设计稿「第一期（最小可玩）」
- * 范围 + 一期闭环；二期内容（爆款拉客流全量、被模仿、跟学、新品上市推广活动、
- * 门店反馈选题来源）只留守卫接口，不产生效果（见文末 DISH 二期清单）。
+ * 范围 + 一期闭环；二期内容里「被模仿」「跟学」已于 v2.2 落地
+ * （dishFollowRival / dishImitationScan），其余（爆款拉客流全量、新品上市推广
+ * 活动、门店反馈选题来源）只留守卫接口，不产生效果（见文末 DISH 二期清单）。
  *
  * 落位（稿 §1，选择题 1 按推荐值）：不新增总部中心。菜品研发组挂在运营管理
  * 中心（ops）名下：组长从 ops 的店长教练 / 区域经理里选能力最高者，组员从
@@ -110,8 +111,11 @@ var DISH_STD_COST = { '大米（东北）': 3.2, '青菜（时令）': 4.5, '辣
 /* 借调记账（稿 §1 代价②③） */
 var DISH_BORROW_WORKLOAD = 15;       // 抽调期间 workload +15（只在 dishes 域记账，不改 EMP）
 var DISH_TEAM_MEMBER_N = 4;          // 组员从 ops 抽 3–4 人（取 4）
-/* 跟学折扣（稿 §6/§7，二期启用；一期 followRival 只守卫返回 null） */
+/* 跟学折扣（稿 §6/§7，二期 v2.2 落地：followRival 已实现，见 dishFollowRival） */
 var DISH_FOLLOW_BUDGET_MULT = 0.70, DISH_FOLLOW_CYCLE_MULT = 0.60, DISH_FOLLOW_Q_CAP = -8;
+var DISH_FOLLOW_INTEL_LAG_DAYS = 2;  // §6：情报滞后 2 天——对手刚上的菜头 2 天学不了
+/* 被模仿（稿 §6，二期 v2.2 落地：dishImitationScan 在日推进里跑，见 _dishDayStep 第 6 步） */
+var DISH_IMITATE_DAYS = 12;          // §6：爆款满 12 天，对手上同品类仿品
 /* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
 var DISH_SEED_RECIPES = {
   '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25, pre: 'semi-mala' }, { inv: '青菜（时令）', qty: 0.3, pre: 'semi-mala' }, { inv: '辣椒（干）', qty: 0.03, pre: 'semi-mala' }, { inv: '花椒', qty: 0.02, pre: 'semi-mala' }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-mala' }] },
@@ -229,7 +233,9 @@ function _dishEmps() {
 }
 function _dishEmpById(id) {
   var list = _dishEmps();
-  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+  /* v2.2 回归：表单 select 的 .value 回来永远是字符串，而真机 EMP id 是数字；
+   * 严格 === 会让组长查不到人、立项直接失败（浏览器实测）。两侧统一转字符串再比。 */
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
   return null;
 }
 function _dishPickEmp(deptId, slots) {
@@ -528,6 +534,7 @@ function dishFinishResearch(dish) {
 function dishRectify(id) {
   var dish = dishById(id);
   if (!dish || !dish.rd || dish.rd.qaVerdict !== '否决') return false;
+  if (dish.rd.result !== '食安否决待整改') return false; // 已在整改中：重复点不许把 2 天倒计时重拨（v2.2 收紧）
   dish.rd.daysLeft = DISH_QA_RECTIFY_DAYS; dish.rd.step = '食安送审'; dish.rd.result = '整改中';
   return true;
 }
@@ -679,12 +686,51 @@ function dishRetire(id) {
   st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
   return true;
 }
-/* 跟学对手（稿 §6，二期）：一期只留守卫——rivalHits 有数据、竞争系统落地后才开放 */
-function dishFollowRival(hitId) {
+/* 跟学对手（稿 §6，二期 v2.2 落地）：rivalHits 里对手已验证的爆款可跟学——
+ * 预算 70% / 周期 60% / 品质上限 −8（定格时 dishFinishResearch 已按 source 跟学扣帽）、
+ * 上架即「稳定」无新品期（dishLaunch 已按 source 分流）。情报滞后 2 天：
+ * 对手刚上的菜头 2 天看不见、学不了。一道对手菜只学一次。配方按同品类
+ * 种子菜的配方照抄（只引用现有食材）。 */
+function _dishFollowRecipe(cat) {
+  var names = Object.keys(DISH_SEED_RECIPES);
+  for (var i = 0; i < names.length; i++) if (DISH_SEED_RECIPES[names[i]].cat === cat) return JSON.parse(JSON.stringify(DISH_SEED_RECIPES[names[i]].recipe));
+  return [{ inv: '大米（东北）', qty: 0.3 }];
+}
+function _dishFollowSeedPrice(cat) {
   var st = dishState();
-  var hit = st.rivalHits.filter(function (h) { return h && (h.id === hitId || h.dishName === hitId); })[0];
+  for (var i = 0; i < st.library.length; i++) if (st.library[i].cat === cat) return st.library[i].price;
+  return 32;
+}
+function dishFollowRival(hitId) {
+  var st = dishState(), day = dishNowDay();
+  var hit = null;
+  for (var i = 0; i < st.rivalHits.length; i++) { var h = st.rivalHits[i]; if (h && (h.id === hitId || h.dishName === hitId)) { hit = h; break; } }
   if (!hit) return null;
-  return null; // 二期开放：按 DISH_FOLLOW_* 折扣立项（预算 70% / 周期 60% / 品质上限 −8 / 无新品期）
+  if (hit.copiedByUs) return null; // 一道对手菜只学一次
+  if (typeof hit.sinceDay === 'number' && day - hit.sinceDay < DISH_FOLLOW_INTEL_LAG_DAYS) return null; // 情报滞后 2 天
+  var recipe = _dishFollowRecipe(hit.cat);
+  var dish = dishStartResearch({
+    name: hit.dishName, cat: DISH_CATS.indexOf(hit.cat) >= 0 ? hit.cat : '热菜',
+    mainInv: recipe.length ? recipe[0].inv : null, recipe: recipe,
+    price: _dishFollowSeedPrice(hit.cat), difficulty: 2, budgetTier: 'standard', source: '跟学',
+  });
+  if (!dish) return null;
+  /* 折扣落数（稿 §6 写死）：预算 ×70%、周期 ×60%（周期下限 6 天保底） */
+  dish.rd.budget = Math.round(dish.rd.budget * DISH_FOLLOW_BUDGET_MULT / 100) * 100;
+  dish.rd.cycleDays = _dishClamp(Math.round(dish.rd.cycleDays * DISH_FOLLOW_CYCLE_MULT), DISH_CYCLE_MIN, DISH_CYCLE_MAX);
+  dish.rd.daysLeft = dish.rd.cycleDays;
+  dish.rd.followHitId = hit.id || hit.dishName;
+  dish.rd.topicBonus = 0; // 跟学没有选题加成（方向与配方都是现成的）
+  hit.copiedByUs = true;
+  /* 真项目已按折扣前预算建好：把项目预算同步改成折扣后（拼接 A 后才有 projectId） */
+  if (dish.projectId) {
+    try {
+      var list = GAME.state.projects.list || [];
+      for (var j = 0; j < list.length; j++) if (list[j].id === dish.projectId) { list[j].budget = dish.rd.budget; break; }
+    } catch (e) {}
+  }
+  _dishFeed('研发组决定学着「' + (hit.rivalName || '对手') + '」的「' + hit.dishName + '」做一道同款，省了选题的功夫，预算与时间都比自研少。');
+  return dish;
 }
 
 /* ================= 销量归属与权重（稿 §8.2） ================= */
@@ -822,24 +868,31 @@ function dishTakeFoodDeltaC(storeId) {
  * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。 */
 function dishMenuFactor(store, day) {
   var st = dishState();
+  /* 性能（v2.2 性能专项）：本函数在需求切片路径上每店每切片都被调（全栈日约 3900 次），
+   * 旧版每次售罄非空时经 dishById 查菜——dishById 每次都调 dishState()（十余项补齐 +
+   * Object.keys(stock)），每天约 3.9 万次多余调用。改成本地一次建表查同一份 st.library，
+   * 返回值与 dishById 逐位一致（dishById 即按 id 线性找 st.library；查不到时本地表
+   * 得 undefined，与 dishById 的 null 同为 falsy，各处 d ? / d && 守卫行为不变）。 */
+  var _libById = {};
+  for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
   var loss = 0;
   var soldoutIds = Object.keys(st._soldout || {});
   if (soldoutIds.length) {
-    var totalSold = st.menu.reduce(function (s, mid) { var d = dishById(mid); return s + (d ? d.soldToday || 0 : 0); }, 0);
-    var outSold = soldoutIds.reduce(function (s, did) { var d = dishById(did); return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var totalSold = st.menu.reduce(function (s, mid) { var d = _libById[mid]; return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var outSold = soldoutIds.reduce(function (s, did) { var d = _libById[did]; return s + (d ? d.soldToday || 0 : 0); }, 0);
     var share = totalSold > 0 ? outSold / totalSold : 0.1;
     loss = _dishClamp(share * 0.1, DISH_SOLDOUT_LOSS_LO, DISH_SOLDOUT_LOSS_HI); // 占比越大损失越接近 5%
   }
   var f = 1 - loss;
   if (DISH_PHASE2_TRAFFIC) {
-    var hots = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.stage === '爆款'; });
+    var hots = st.menu.map(function (mid) { return _libById[mid]; }).filter(function (d) { return d && d.stage === '爆款'; });
     if (hots.length && store) {
       var storePaid = dishStorePaidToday(store) || 1;
       var best = 0;
       hots.forEach(function (d) { best = Math.max(best, (d.soldToday || 0) / Math.max(1, st.menu.length) / storePaid); });
       f += Math.min(DISH_HOT_TRAFFIC_MAX, _dishClamp(best, 0.04, 0.10) + (hots.length - 1) * DISH_HOT_TRAFFIC_EACH);
     }
-    var hasNew = st.menu.some(function (mid) { var d = dishById(mid); return d && d.stage === '新品'; });
+    var hasNew = st.menu.some(function (mid) { var d = _libById[mid]; return d && d.stage === '新品'; });
     if (hasNew) f += 0.01;
   }
   return _dishClamp(_dishRound2(f * 1000) / 1000, DISH_MENU_F_LO, DISH_MENU_F_HI);
@@ -918,6 +971,45 @@ function _dishLifecycleTick(st, dish, day) {
   }
 }
 
+/* ================= 被模仿（稿 §6，二期 v2.2 落地） =================
+ * 一道菜卖爆满 12 天 → 对手上同品类仿品：rivalHits 记一条（对手名取竞争域品牌，
+ * 无竞争域时按菜名哈希取四家之一），菜上记 imitatedDay；此后衰退通道自动生效
+ * （满 10 天转衰退，见 _dishLifecycleTick）。写操作只动 dishes 域；对手门店侧
+ * 的表现（仿品上架、促销）归竞争系统，竞争侧日后可接管本函数的写入点。 */
+var DISH_RIVAL_FALLBACK = [
+  { id: 'yuechen', name: '粤陈记' }, { id: 'weixiansheng', name: '味先生' },
+  { id: 'laoguang', name: '老广记' }, { id: 'diandou', name: '点都德式茶楼' },
+];
+function _dishImitatorFor(dish) {
+  var brands = null;
+  try { if (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalState === 'function') brands = rivalState().brands; } catch (e) {}
+  if (!brands || !brands.length) brands = DISH_RIVAL_FALLBACK;
+  return brands[_dishHash(dish.id + ':' + dish.name) % brands.length];
+}
+function dishImitationScan(st, day) {
+  st = st || dishState();
+  if (typeof day !== 'number') day = dishNowDay();
+  var made = [];
+  st.library.forEach(function (dish) {
+    if (dish.stage !== '爆款' || dish.hotDay == null || dish.imitatedDay != null) return;
+    if (day - dish.hotDay < DISH_IMITATE_DAYS) return;
+    var already = st.rivalHits.some(function (h) { return h && h.dishId === dish.id; });
+    if (already) { dish.imitatedDay = day; return; } // 旧档已有记录时只补 imitatedDay，不重复记
+    var brand = _dishImitatorFor(dish);
+    var hit = {
+      id: 'hit' + day + '_' + dish.id, dishId: dish.id, dishName: dish.name,
+      rivalName: brand.name, rivalId: brand.id, cat: dish.cat,
+      sinceDay: day, heat: Math.round((dish.rating || 4) * 2), copiedByUs: false,
+    };
+    st.rivalHits.push(hit);
+    dish.imitatedDay = day;
+    made.push(hit);
+    st.log.push({ day: day, text: '「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜的风头要被分走了。' });
+    _dishFeed('「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜再卖一阵子就要走下坡了。');
+  });
+  return made;
+}
+
 /* ================= 日推进（稿 §8.4）：GAME.on('time') 按 day 去重 =================
  * 结算顺序：先用「刚结束那天」的门店真实结账数做归属（销量/试卖/库存/差额），
  * 再推进研发与试卖判定，最后生命周期。快进多天时由 time 事件逐日触发，
@@ -984,7 +1076,9 @@ function _dishDayStep(day) {
   });
   /* 5) 生命周期（读归属后的 soldToday） */
   st.library.forEach(function (dish) { _dishLifecycleTick(st, dish, endDay); });
-  /* 6) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
+  /* 6) 被模仿计时（稿 §6，二期 v2.2）：爆款满 12 天对手上仿品，记 rivalHits + imitatedDay */
+  dishImitationScan(st, endDay);
+  /* 7) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
   st._day = day;
   try { if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') GAME.emit('dishes', { type: 'day', day: day }); } catch (e) {}
   return st;
@@ -1047,16 +1141,19 @@ function dishPanelHTML() {
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
 function dishStoreMenuHTML(store) {
   var st = dishState();
+  /* v2.2 操作入口：从门店菜单卡直达运营中心菜品研发（dish-ui.js 的 dishUIGoWorkbench，
+   * 未拼入时按钮不做任何事，不报错）。 */
+  var goBtn = '<div style="margin-top:8px"><button class="actBtn" onclick="if(typeof dishUIGoWorkbench===\'function\')dishUIGoWorkbench()">去研发新菜</button></div>';
   if (!store) return '';
   var paid = dishStorePaidToday(store);
   var alloc = paid > 0 ? dishAttributeStoreDay(st, store, paid, dishNowDay()) : {};
   var rows = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean)
     .map(function (d) { return { d: d, sold: alloc[d.id] || 0 }; })
     .sort(function (a, b) { return b.sold - a.sold; }).slice(0, 5);
-  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>';
+  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn;
   return '<table class="pl"><tr><th>菜品</th><th class="r">今日卖出</th><th class="r">售价</th></tr>' + rows.map(function (r) {
     return '<tr><td>' + _dishEsc(r.d.name) + (r.d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[r.d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td class="r">' + r.sold + ' 份</td><td class="r">¥' + r.d.price + '</td></tr>';
-  }).join('') + '</table>';
+  }).join('') + '</table>' + goBtn;
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
@@ -1069,6 +1166,7 @@ var DISHES = {
   startResearch: dishStartResearch, finishResearch: dishFinishResearch, rework: dishRework, rectify: dishRectify,
   startTrial: dishStartTrial, stopTrial: dishStopTrial, trialReport: dishTrialReport, trialDecide: dishTrialDecide,
   setPrice: dishSetPrice, launch: dishLaunch, retire: dishRetire, followRival: dishFollowRival,
+  imitationScan: dishImitationScan,
   unitCost: dishUnitCost, costRate: dishCostRate, servingsLeft: function (id) { var d = dishById(id); return d ? dishServingsLeft(dishState(), d) : 0; },
   stockUseOf: function (inv) { return dishStockUseOf(dishState(), inv); },
   stockAdd: dishStockAdd,

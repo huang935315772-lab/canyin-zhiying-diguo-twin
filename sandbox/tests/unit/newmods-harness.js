@@ -44,6 +44,7 @@ export const NEWMOD_LOAD_ORDER = [
   'competition/rivals.js',
   'customer/customers.js',
   'dish/dishes.js',
+  'dish/dish-ui.js', // v2.2 操作入口（dishWorkbenchHome / dishUIAction），只读 dishes 域 + 调 mut
   'capital/capital.js',
   'finance/accounting.js',
   'finance/ledger.js',

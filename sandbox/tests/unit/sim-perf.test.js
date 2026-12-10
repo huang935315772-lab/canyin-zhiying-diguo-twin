@@ -1,14 +1,21 @@
 /* 模拟引擎性能回归测试：步长无关性、确定性、堆正确性、对象池复用、结算整数分、性能预算。
  * 用精简世界（只加载 sim.js，与 bench-sim.mjs 同构的确定性门店生成），避免生活模拟 /
  * 人才系统的随机性干扰确定性断言；性能预算的基准数字见 bench-baseline.json 与 bench-optimized.json。
- * 性能预算口径（v2.0 D3 专项，2026-12-10）：
- * - 68 店 ≤150ms、200 店 ≤550ms：预热 1 天后测 5 次新鲜世界第 2 天，取中位数。
- *   68 店实测中位数约 125ms（精简世界；bench 世界约 140ms），200 店约 360ms，
- *   预算各留约 1.2×/1.5× 余量，只防数量级回归。
+ * 性能预算口径（v2.0 D3 专项，2026-12-10；v2.2 性能专项 2026-12-11 重定，见 PERF-BUDGET-V22.md）：
+ * - lean（精简世界，mkLean）：68 店 ≤150ms、200 店 ≤550ms：预热 1 天后测 5 次新鲜世界第 2 天，取中位数。
+ *   68 店实测中位数约 131ms，200 店约 360ms，预算各留约 1.2×/1.5× 余量，只防数量级回归。
+ * - bench（sim.js 单文件 + 188 员工/13 部门 + SIM_V1_FALLBACK，bench-sim.mjs 同构）：
+ *   68 店实测中位数约 135–147ms，与 lean 同量级；bench-sim.mjs 在 v2.2 前漏置回退开关，
+ *   测的是零客流空转（订单 0、营收 ¥0，中位数约 52ms），已修正，旧数作废。
+ * - full（全栈真机形态，createFull68World：8 家详细店 + 60 家聚合店，cust2 + emp3 +
+ *   delivery + ledger 全加载）：68 店 ≤1200ms（预热后 5 次中位数，失败重测 1 次取较小者）。
+ *   优化前中位数约 956ms，v2.2 四项优化后约 631–689ms；1200ms ≈ 典型值 1.8×、极端负载
+ *   下实测中位数 979ms 的 1.2×。0.15 秒目标只对 lean/bench 世界成立，全栈永远达不到
+ *   （顾客 Agent 逐人选店 + 逐客事件是模型本身，不是可优化掉的浪费），已废止。
  * - 去抖：断言失败时重测 1 次（再取 5 次中位数），两次都超才判失败。共享 1.5 核 VM 上
- *   邻进程抢占会让单次中位数膨胀 2 倍以上（实测同进程交替测量 140ms→300ms），重测是
- *   去噪不是放水；两次独立中位数都超预算说明真回归。两次结果都会打印，便于事后区分
- *   抖动与回归。若它偶发失败，先跑 `node bench-sim.mjs` 看参考数，不要直接放宽预算。
+ *   邻进程抢占会让单次中位数膨胀 2–3 倍（实测 lean 同进程 131ms→380ms、全栈
+ *   631ms→979ms），重测是去噪不是放水；两次独立中位数都超预算说明真回归。两次结果都会打印，便于事后区分
+ *   抖动与回归。若它偶发失败，先跑 `node bench-v22-perf.mjs` 看参考数，不要直接放宽预算。
  * - 发薪队列 burst 与顾客 Agent 确定性见本文件末尾新增用例。 */
 import { test, expect } from 'vitest';
 import fc from 'fast-check';
@@ -17,6 +24,7 @@ import { createContext, runInContext } from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createFull68World } from './sim2-shadow.js';
 
 const SIM_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'sim.js'), 'utf8');
 const LEDGER_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'ledger.js'), 'utf8');
@@ -44,6 +52,9 @@ function mkLean(n) {
   };
   createContext(ctx);
   runInContext(SIM_SRC, ctx, { filename: 'sim.js' });
+  /* legacy 世界（不加载 cust2.js）：阶段 5 整切后 V1 到店路径只在 SIM_V1_FALLBACK
+   * 开时可跑（SPEC §7.1 S4：无 cust2 的测试夹具同款置位）；不置位客流全 0。 */
+  ev(ctx, 'SIM_V1_FALLBACK = true;');
   ev(ctx, 'SIM.reset(); SIM.bind();');
   return ctx;
 }
@@ -192,6 +203,46 @@ test('性能预算：68 家店快进 1 天 ≤150ms、200 家店 ≤550ms（预�
   expect(medianDayMsWithRetry(200, 550, '200 店')).toBeLessThan(550);
 }, 120000);
 
+/* ===== v2.2 性能预算专项：全栈 68 店快进回归 =====
+ * 世界形态锚点（防退化为空转世界）：8 家详细店 + 60 家聚合店，种子 42，第 215 天
+ * 订单 14306、营收 ¥472,098（优化前后逐位一致）。数值锚点是刻意的——工作量变了
+ * 预算就失去可比性；若模拟规则改了这些数，须同步重定预算（见 PERF-BUDGET-V22.md），
+ * 不要只改断言。墙钟阈值 1200ms 的依据同文件头：优化后典型中位数 631–689ms，
+ * 极端负载下实测中位数 979ms，1200ms ≈ 典型值 1.8×、极端值 1.2×；中位数 + 失败
+ * 重测取较小者，去抖规则与 lean 预算同款。 */
+function medianFullDayMs() {
+  const g = createFull68World(42);
+  ev(g, 'SIM.tick(1440)'); // 预热
+  const wall = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    ev(g, 'SIM.tick(1440)');
+    wall.push(performance.now() - t0);
+  }
+  wall.sort((a, b) => a - b);
+  console.log(`[perf] 全栈 68 店快进 1 天：墙钟中位数 ${wall[2].toFixed(1)}ms（五次 ${wall.map(x => x.toFixed(0)).join('/')}）`);
+  return wall[2];
+}
+
+test('性能预算（全栈）：68 店（8 详细 + 60 聚合）快进 1 天 ≤1200ms（预热后 5 次中位数，失败重测 1 次）', () => {
+  const g0 = createFull68World(42);
+  expect(ev(g0, 'GAME.state.stores.list.length')).toBe(8);
+  expect(ev(g0, 'SIM.aggStores().length')).toBe(60);
+  ev(g0, 'SIM.tick(1440)'); // 预热（第 214 天）
+  const ls0 = ev(g0, 'SIM.lastSettle');
+  expect(ls0.orders).toBeGreaterThan(10000);
+  ev(g0, 'SIM.tick(1440)'); // 第 215 天：工作量锚点
+  const ls = ev(g0, 'SIM.lastSettle');
+  expect(ls.orders).toBe(14306);
+  expect(Math.round(ls.rev)).toBe(472098);
+  const first = medianFullDayMs();
+  if (first < 1200) { expect(first).toBeLessThan(1200); return; }
+  console.log(`[perf] 全栈 68 店首测 ${first.toFixed(1)}ms 超预算 1200ms，重测一次去抖…`);
+  const second = medianFullDayMs();
+  console.log(`[perf] 全栈 68 店重测 ${second.toFixed(1)}ms`);
+  expect(Math.min(first, second)).toBeLessThan(1200);
+}, 120000);
+
 /* ===== v2.0 D3 专项：发薪队列 burst 与顾客 Agent 确定性 ===== */
 const CUST2_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'customer', 'cust2.js'), 'utf8');
 
@@ -230,6 +281,10 @@ function mkFull(n, withCust2) {
   createContext(ctx);
   runInContext(SIM_SRC, ctx, { filename: 'sim.js' });
   if (withCust2) runInContext(CUST2_SRC, ctx, { filename: 'cust2.js' });
+  /* legacy 世界（withCust2 为假，不加载 cust2.js）：阶段 5 整切后 V1 到店路径只在
+   * SIM_V1_FALLBACK 开时可跑（SPEC §7.1 S4：无 cust2 的测试夹具同款置位）；
+   * withCust2 为真时走 V2，不置位。 */
+  if (!withCust2) ev(ctx, 'SIM_V1_FALLBACK = true;');
   ev(ctx, 'SIM.reset(); SIM.bind();');
   return ctx;
 }

@@ -27,6 +27,9 @@
   .glass { background: var(--glass); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 8px 22px rgba(1,4,10,.45); }
   /* ===== top status bar ===== */
   #top { grid-area: top; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-radius: 0; border-left: none; border-right: none; border-top: none; }
+  /* 危机醒目横条（v2.2 P9）：fixed 悬于顶栏下方，不参与 grid 布局；无危机时内容为空串、不占地方 */
+  #crisisTopAlertSlot { position: fixed; top: 58px; left: 0; right: 0; z-index: 650; pointer-events: none; padding: 0 12px; }
+  #crisisTopAlertSlot > * { pointer-events: auto; }
   .brand { display: flex; align-items: center; gap: 10px; padding-right: 14px; border-right: 1px solid rgba(96,165,250,.22); }
   .brand .crown { font-size: 26px; color: var(--gold2); text-shadow: 0 0 14px rgba(245,200,107,.55); }
   .brand .bt { font-size: 19px; font-weight: 900; letter-spacing: 2px; color: #FFF3D6; line-height: 1.05; }
@@ -730,6 +733,7 @@
     <button class="tbtn" id="btnSave" title="保存进度">💾</button>
     <button class="tbtn" id="btnSettings" title="设置">⚙</button>
   </header>
+  <div id="crisisTopAlertSlot"></div>
   <!-- left rail -->
   <nav id="rail" class="glass"></nav>
   <!-- center -->
@@ -2209,8 +2213,11 @@ function storeDetail(B, s) {
       }
     } catch (e) {}
   }
-  if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY && typeof CRISIS.storeBarHTML === 'function') {
-    try { var _cbHtml = CRISIS.storeBarHTML(s.id); if (_cbHtml) { var _cd = document.createElement('div'); _cd.innerHTML = _cbHtml; B.insertBefore(_cd, B.children[1] || null); } } catch (e) {}
+  if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
+    /* 危机状态条：涉事中 / 有苗头 / 需留意三态，无事时返回空串；条内「去处理」直达详情 */
+    var _bar = CRISIS.storeBarHTML(s.id);
+    if (_bar) { var _g = B.querySelector('.grid2'); if (_g) _g.insertAdjacentHTML('beforebegin', _bar); else B.insertAdjacentHTML('beforeend', _bar); }
+    CRISIS.bindDetail(B, function () { renderSection('stores', '单店详情', s); });
   }
   if (typeof CUST2UI !== 'undefined' && CUST2UI.storeFlowHTML) { try {
     var _c2Html = CUST2UI.storeFlowHTML(s);
@@ -2593,6 +2600,16 @@ function wbHome(el, B, d) {
     '<div class="miniCard glass"><h4>本部门项目</h4>' + d.proj.map(p => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>').join('') + '</div></div></div>';
   el.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => { wbMod = +b.dataset.mod; renderWb(el, B, d, deptX(d)); }));
   el.querySelectorAll('[data-dap]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }));
+  /* v2.2 P11 平时入口：审计风控中心常驻「最近的风险与处置记录」总览
+   * （进行中 / 苗头 / 最近结案；无事时给最近大事记与风险店提示，不留白） */
+  if (d.id === 'aud' && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
+    var _co = document.createElement('div');
+    _co.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>最近的风险与处置记录</h4><div id="crisisOverview"></div></div>';
+    el.insertBefore(_co, el.firstChild);
+    var _ov = _co.querySelector('#crisisOverview');
+    var _drawOv = function () { _ov.innerHTML = CRISIS.overviewHTML(); CRISIS.bindDetail(_ov, _drawOv); };
+    _drawOv();
+  }
   var _crisisCenterByDept = { mkt: 'brand', law: 'legal', cs: 'service', aud: 'audit', qa: 'qa', ops: 'ops', hr: 'hr' };
   if (_crisisCenterByDept[d.id] && typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
     var _cc = document.createElement('div');
@@ -3174,6 +3191,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'dishes') {
+    if (typeof dishWorkbenchHome === 'function') { dishWorkbenchHome(el, d, mod); return; }
     if (typeof dishPanelHTML === 'function') { el.innerHTML = dishPanelHTML(); return; }
     el.innerHTML = '<h4>菜品研发</h4><div style="font-size:12px;color:var(--mut);font-weight:700">研发组还没组起来，稍后再看。</div>';
     return;
@@ -8801,7 +8819,18 @@ const EVLOG = {
       causeSeq: (typeof ev.causeSeq === 'number') ? ev.causeSeq : 0
     };
     st.evlog.push(entry);
-    EVLOG.prune();
+    /* 性能（v2.2 性能专项）：prune() 全量倒序扫描 evlog，旧版每次 record 都跑一次
+     *（全栈日约 1100 次 × 约 2300 条扫描，实测约 39ms/天）。清理条件只随当日变化
+     *（cutoff = 当日 − 29），日内追加的条目日都 ≥ 当日 − 1，不可能新产生过期条目；
+     * 因此同日内只在下列情况重扫：当日变化、入账条目本身已过期（后补旧日事件，
+     * 如 B2 用例的跨日补记）、或自上次清理后新增超 2000 条（兜底）。显式调用
+     * EVLOG.prune() 不受影响（它同时刷新下方的 _lastPruneDay/_lastPruneLen）。 */
+    var _cutoff = st.time.day - (EVLOG_TIERA_DAYS - 1);
+    if (EVLOG._lastPruneDay !== st.time.day
+      || (typeof entry.day === 'number' && entry.day < _cutoff)
+      || (st.evlog.length - (EVLOG._lastPruneLen || 0) > 2000)) {
+      EVLOG.prune();
+    }
     return entry;
   },
 
@@ -8847,6 +8876,10 @@ const EVLOG = {
     for (var i = st.evlog.length - 1; i >= 0; i--) {
       if (typeof st.evlog[i].day === 'number' && st.evlog[i].day < cutoff) { st.evlog.splice(i, 1); removed++; }
     }
+    /* 性能（v2.2）：刷新 record 的节流标记（显式/日界清理同样算数，避免 record 在
+     * 当日重复全扫）。 */
+    EVLOG._lastPruneDay = st.time.day;
+    EVLOG._lastPruneLen = st.evlog.length;
     return removed;
   }
 };
@@ -9241,8 +9274,16 @@ SIM.expectedTraffic = function (store, day, f) {
   /* 三系数子缓存：系数只随天 / GAME 版本（mut 写操作）/ 菜单版本变化，
    * 子缓存命中时不重复调用三家纯函数（系数口径与逐次调用完全一致）。 */
   const _fver = (typeof GAME !== 'undefined' && GAME && typeof GAME.version === 'function') ? GAME.version() : 0;
-  const _menuVerNow = (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function')
-    ? dishState().menuVer : 0;
+  /* 性能（v2.2 性能专项）：menuVer 只读 GAME.state.dishes 的数字字段，不走 dishState()。
+   * dishState() 每次做十余项字段补齐 + Object.keys(stock)，且库存影子为空时重跑
+   * dishShadowInit；本函数在 brandRep 路径上每切片每店都被调（实测 68 店全栈日
+   * 约 3.5 万次，dishState 调用占当天 24.8%）。等价性：dishState() 种子后 menuVer
+   * 即为该字段值（初值 0）；未种子/旧档缺字段时读不到回落 0，与 dishState() 补齐后
+   * 的 0 一致；种子副作用仍由缓存未命中时调的 dishMenuFactor（内部调 dishState）承担。 */
+  const _menuVerNow = (typeof DISH_READY !== 'undefined' && DISH_READY
+    && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes
+    && typeof GAME.state.dishes.menuVer === 'number')
+    ? GAME.state.dishes.menuVer : 0;
   if (f._expFDay !== day || f._expFVer !== _fver || f._expFMenuVer !== _menuVerNow) {
     /* 竞争系数：日内恒定（只在日推进时重算），纯函数调用 */
     /* 竞争压力（未钳制连乘积）：由 rivalPressureParts 逐来源现算，
@@ -13507,7 +13548,7 @@ function crossRisk(B) {
   B.innerHTML = crossBack(B) + '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px">' + risks.map(r => '<div class="miniCard glass" style="margin:0"><h4>' + r.cat + '风险 ' + lvPill(r.lv) + '</h4><div style="font-size:12px;color:var(--mut);font-weight:700">' + r.ind + '</div></div>').join('') + '</div>' +
     plCard('在控风险预警', [{ t: '预警' }, { t: '类别' }, { t: '级别' }, { t: '触发部门' }, { t: '发现' }, { t: '' }], XWARN.map((w, i) => [w.name, w.cat, lvPill(w.lv), w.dept, w.when, '<button class="actBtn" data-wx="' + i + '">处理</button>']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { toastMsg('这条要在相关中心的工作台里处理：品牌营销 / 法务合规 / 客户服务 / 审计风控，或在门店详情里跟进。'); return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
+  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条要在相关中心的工作台里处理：品牌营销 / 法务合规 / 客户服务 / 审计风控，或在门店详情里跟进。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
 }
 
 /* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */
@@ -14788,7 +14829,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.1',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.2',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -14860,7 +14901,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.1';
+var TWIN_GAME_VERSION = 'v2.2';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -20374,9 +20415,41 @@ function custRepFactor(store) {
  * 聚合店权重公式【暂定、待拍板】：正稿 §4.3 只定了原则未给权重公式，补稿
  * （CUSTOMER-DESIGN-补稿.md §13）亦未定稿，现行「明细店加权均值、聚合店权重 =
  * 明细店平均客流 × 聚合店数」为模块内暂定口径，用户拍板后只改 custBrandRep 本函数。 */
+/* 性能（v2.2 性能专项）：品牌口碑按（客层，日）缓存。
+ * 本函数在需求切片路径上每商圈每切片每客层都被调（全栈日约 4400 次），每次循环
+ * 全部门店调 expectedTraffic + custRepOf。等价性：口碑值 st.rep 只在日界
+ * _custDayStep 里改写（种子/新店补值与公式现算数值一致），对手促销/开店也在日界
+ * rivalDayTick 里发生；日内唯一能变的输入是玩家动作（调价/上下架/开关店），缓存键
+ * 覆盖它们：客层 + 当日 + 菜单版本（菜单系数进客流权重）+ 总店数 + 明细店数 +
+ * 各店口碑与调价指纹（便宜的属性读，不调 expectedTraffic）。注意 GAME.version()
+ * 不能进键——LEDGER.post 每笔现金都 bump 它（每切片多次），会让缓存永不命中。
+ * 传入的 st 若不是实时状态对象则不读写缓存（只读快照路径不受影响）。 */
+var _custBrandRepCache = {}; /* 全键（含客层与各店指纹）→ 值；键变即新条目，超 64 条清表（每天不过数条） */
 function custBrandRep(seg, st) {
   st = st || _custPeek();
+  var _live = _custPeek();
+  var _useCache = (st === _live);
+  var _key = null;
   var list = custStoreList();
+  if (_useCache) {
+    var _day = custNowDay();
+    var _menuVer = 0;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes && typeof GAME.state.dishes.menuVer === 'number') _menuVer = GAME.state.dishes.menuVer; } catch (e) {}
+    var _total = list.length;
+    try { _total = (GAME.sel && typeof GAME.sel.storeCount === 'function') ? GAME.sel.storeCount() : list.length; } catch (e) { _total = list.length; }
+    /* 各店输入指纹：口碑（0.1 取整）+ 调价档位 + 座位数 + 健康度，任一玩家动作
+     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。 */
+    var _fp = '';
+    for (var _fi = 0; _fi < list.length; _fi++) {
+      var _fs = list[_fi];
+      var _fr = custRepOf(_fs, seg, st);
+      _fp += (_fs ? (_fs.seats || 0) : 0) + '/' + (_fs ? (_fs.health || 0) : 0) + '/'
+        + (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1) + '/'
+        + (typeof _fr === 'number' ? Math.round(_fr * 10) : 0) + ';';
+    }
+    _key = seg + '|' + _day + '|' + _menuVer + '|' + _total + '|' + list.length + '|' + _fp;
+    if (typeof _custBrandRepCache[_key] === 'number') return _custBrandRepCache[_key];
+  }
   var wSum = 0, rSum = 0, detW = 0, detR = 0;
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -20394,8 +20467,14 @@ function custBrandRep(seg, st) {
     var aggW = detW / Math.max(1, list.length) * aggN;
     wSum += aggW; rSum += aggW * netAvg;            // 聚合店构成用 CUST_CITY_AVG_MIX，口碑同全网均值
   }
-  if (!(wSum > 0)) return custInitRepOf(list[0] || { rating: 4.0 })[seg];
-  return Math.round((rSum / wSum) * 10) / 10;
+  var out;
+  if (!(wSum > 0)) out = custInitRepOf(list[0] || { rating: 4.0 })[seg];
+  else out = Math.round((rSum / wSum) * 10) / 10;
+  if (_useCache) {
+    _custBrandRepCache[_key] = out;
+    if (Object.keys(_custBrandRepCache).length > 64) _custBrandRepCache = {};
+  }
+  return out;
 }
 
 /* ================= 写操作（稿 §3.2） ================= */
@@ -21642,8 +21721,9 @@ MEMBER_READY = true; // 本文件全部执行完，常量与函数都已就位
 /* ================= 七系统 · dish/dishes.js（sandbox/dish/dishes.js 拼入，务必与源文件同步改） ================= */
 /* ================= 菜品研发系统 · 研发组与新菜管线（sandbox/dish/dishes.js） =================
  * 依据：sandbox/DISH-DESIGN.md（v1.3 第二主线），本文件实现设计稿「第一期（最小可玩）」
- * 范围 + 一期闭环；二期内容（爆款拉客流全量、被模仿、跟学、新品上市推广活动、
- * 门店反馈选题来源）只留守卫接口，不产生效果（见文末 DISH 二期清单）。
+ * 范围 + 一期闭环；二期内容里「被模仿」「跟学」已于 v2.2 落地
+ * （dishFollowRival / dishImitationScan），其余（爆款拉客流全量、新品上市推广
+ * 活动、门店反馈选题来源）只留守卫接口，不产生效果（见文末 DISH 二期清单）。
  *
  * 落位（稿 §1，选择题 1 按推荐值）：不新增总部中心。菜品研发组挂在运营管理
  * 中心（ops）名下：组长从 ops 的店长教练 / 区域经理里选能力最高者，组员从
@@ -21752,8 +21832,11 @@ var DISH_STD_COST = { '大米（东北）': 3.2, '青菜（时令）': 4.5, '辣
 /* 借调记账（稿 §1 代价②③） */
 var DISH_BORROW_WORKLOAD = 15;       // 抽调期间 workload +15（只在 dishes 域记账，不改 EMP）
 var DISH_TEAM_MEMBER_N = 4;          // 组员从 ops 抽 3–4 人（取 4）
-/* 跟学折扣（稿 §6/§7，二期启用；一期 followRival 只守卫返回 null） */
+/* 跟学折扣（稿 §6/§7，二期 v2.2 落地：followRival 已实现，见 dishFollowRival） */
 var DISH_FOLLOW_BUDGET_MULT = 0.70, DISH_FOLLOW_CYCLE_MULT = 0.60, DISH_FOLLOW_Q_CAP = -8;
+var DISH_FOLLOW_INTEL_LAG_DAYS = 2;  // §6：情报滞后 2 天——对手刚上的菜头 2 天学不了
+/* 被模仿（稿 §6，二期 v2.2 落地：dishImitationScan 在日推进里跑，见 _dishDayStep 第 6 步） */
+var DISH_IMITATE_DAYS = 12;          // §6：爆款满 12 天，对手上同品类仿品
 /* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
 var DISH_SEED_RECIPES = {
   '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25, pre: 'semi-mala' }, { inv: '青菜（时令）', qty: 0.3, pre: 'semi-mala' }, { inv: '辣椒（干）', qty: 0.03, pre: 'semi-mala' }, { inv: '花椒', qty: 0.02, pre: 'semi-mala' }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-mala' }] },
@@ -21871,7 +21954,9 @@ function _dishEmps() {
 }
 function _dishEmpById(id) {
   var list = _dishEmps();
-  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+  /* v2.2 回归：表单 select 的 .value 回来永远是字符串，而真机 EMP id 是数字；
+   * 严格 === 会让组长查不到人、立项直接失败（浏览器实测）。两侧统一转字符串再比。 */
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
   return null;
 }
 function _dishPickEmp(deptId, slots) {
@@ -22170,6 +22255,7 @@ function dishFinishResearch(dish) {
 function dishRectify(id) {
   var dish = dishById(id);
   if (!dish || !dish.rd || dish.rd.qaVerdict !== '否决') return false;
+  if (dish.rd.result !== '食安否决待整改') return false; // 已在整改中：重复点不许把 2 天倒计时重拨（v2.2 收紧）
   dish.rd.daysLeft = DISH_QA_RECTIFY_DAYS; dish.rd.step = '食安送审'; dish.rd.result = '整改中';
   return true;
 }
@@ -22321,12 +22407,51 @@ function dishRetire(id) {
   st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
   return true;
 }
-/* 跟学对手（稿 §6，二期）：一期只留守卫——rivalHits 有数据、竞争系统落地后才开放 */
-function dishFollowRival(hitId) {
+/* 跟学对手（稿 §6，二期 v2.2 落地）：rivalHits 里对手已验证的爆款可跟学——
+ * 预算 70% / 周期 60% / 品质上限 −8（定格时 dishFinishResearch 已按 source 跟学扣帽）、
+ * 上架即「稳定」无新品期（dishLaunch 已按 source 分流）。情报滞后 2 天：
+ * 对手刚上的菜头 2 天看不见、学不了。一道对手菜只学一次。配方按同品类
+ * 种子菜的配方照抄（只引用现有食材）。 */
+function _dishFollowRecipe(cat) {
+  var names = Object.keys(DISH_SEED_RECIPES);
+  for (var i = 0; i < names.length; i++) if (DISH_SEED_RECIPES[names[i]].cat === cat) return JSON.parse(JSON.stringify(DISH_SEED_RECIPES[names[i]].recipe));
+  return [{ inv: '大米（东北）', qty: 0.3 }];
+}
+function _dishFollowSeedPrice(cat) {
   var st = dishState();
-  var hit = st.rivalHits.filter(function (h) { return h && (h.id === hitId || h.dishName === hitId); })[0];
+  for (var i = 0; i < st.library.length; i++) if (st.library[i].cat === cat) return st.library[i].price;
+  return 32;
+}
+function dishFollowRival(hitId) {
+  var st = dishState(), day = dishNowDay();
+  var hit = null;
+  for (var i = 0; i < st.rivalHits.length; i++) { var h = st.rivalHits[i]; if (h && (h.id === hitId || h.dishName === hitId)) { hit = h; break; } }
   if (!hit) return null;
-  return null; // 二期开放：按 DISH_FOLLOW_* 折扣立项（预算 70% / 周期 60% / 品质上限 −8 / 无新品期）
+  if (hit.copiedByUs) return null; // 一道对手菜只学一次
+  if (typeof hit.sinceDay === 'number' && day - hit.sinceDay < DISH_FOLLOW_INTEL_LAG_DAYS) return null; // 情报滞后 2 天
+  var recipe = _dishFollowRecipe(hit.cat);
+  var dish = dishStartResearch({
+    name: hit.dishName, cat: DISH_CATS.indexOf(hit.cat) >= 0 ? hit.cat : '热菜',
+    mainInv: recipe.length ? recipe[0].inv : null, recipe: recipe,
+    price: _dishFollowSeedPrice(hit.cat), difficulty: 2, budgetTier: 'standard', source: '跟学',
+  });
+  if (!dish) return null;
+  /* 折扣落数（稿 §6 写死）：预算 ×70%、周期 ×60%（周期下限 6 天保底） */
+  dish.rd.budget = Math.round(dish.rd.budget * DISH_FOLLOW_BUDGET_MULT / 100) * 100;
+  dish.rd.cycleDays = _dishClamp(Math.round(dish.rd.cycleDays * DISH_FOLLOW_CYCLE_MULT), DISH_CYCLE_MIN, DISH_CYCLE_MAX);
+  dish.rd.daysLeft = dish.rd.cycleDays;
+  dish.rd.followHitId = hit.id || hit.dishName;
+  dish.rd.topicBonus = 0; // 跟学没有选题加成（方向与配方都是现成的）
+  hit.copiedByUs = true;
+  /* 真项目已按折扣前预算建好：把项目预算同步改成折扣后（拼接 A 后才有 projectId） */
+  if (dish.projectId) {
+    try {
+      var list = GAME.state.projects.list || [];
+      for (var j = 0; j < list.length; j++) if (list[j].id === dish.projectId) { list[j].budget = dish.rd.budget; break; }
+    } catch (e) {}
+  }
+  _dishFeed('研发组决定学着「' + (hit.rivalName || '对手') + '」的「' + hit.dishName + '」做一道同款，省了选题的功夫，预算与时间都比自研少。');
+  return dish;
 }
 
 /* ================= 销量归属与权重（稿 §8.2） ================= */
@@ -22464,24 +22589,31 @@ function dishTakeFoodDeltaC(storeId) {
  * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。 */
 function dishMenuFactor(store, day) {
   var st = dishState();
+  /* 性能（v2.2 性能专项）：本函数在需求切片路径上每店每切片都被调（全栈日约 3900 次），
+   * 旧版每次售罄非空时经 dishById 查菜——dishById 每次都调 dishState()（十余项补齐 +
+   * Object.keys(stock)），每天约 3.9 万次多余调用。改成本地一次建表查同一份 st.library，
+   * 返回值与 dishById 逐位一致（dishById 即按 id 线性找 st.library；查不到时本地表
+   * 得 undefined，与 dishById 的 null 同为 falsy，各处 d ? / d && 守卫行为不变）。 */
+  var _libById = {};
+  for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
   var loss = 0;
   var soldoutIds = Object.keys(st._soldout || {});
   if (soldoutIds.length) {
-    var totalSold = st.menu.reduce(function (s, mid) { var d = dishById(mid); return s + (d ? d.soldToday || 0 : 0); }, 0);
-    var outSold = soldoutIds.reduce(function (s, did) { var d = dishById(did); return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var totalSold = st.menu.reduce(function (s, mid) { var d = _libById[mid]; return s + (d ? d.soldToday || 0 : 0); }, 0);
+    var outSold = soldoutIds.reduce(function (s, did) { var d = _libById[did]; return s + (d ? d.soldToday || 0 : 0); }, 0);
     var share = totalSold > 0 ? outSold / totalSold : 0.1;
     loss = _dishClamp(share * 0.1, DISH_SOLDOUT_LOSS_LO, DISH_SOLDOUT_LOSS_HI); // 占比越大损失越接近 5%
   }
   var f = 1 - loss;
   if (DISH_PHASE2_TRAFFIC) {
-    var hots = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.stage === '爆款'; });
+    var hots = st.menu.map(function (mid) { return _libById[mid]; }).filter(function (d) { return d && d.stage === '爆款'; });
     if (hots.length && store) {
       var storePaid = dishStorePaidToday(store) || 1;
       var best = 0;
       hots.forEach(function (d) { best = Math.max(best, (d.soldToday || 0) / Math.max(1, st.menu.length) / storePaid); });
       f += Math.min(DISH_HOT_TRAFFIC_MAX, _dishClamp(best, 0.04, 0.10) + (hots.length - 1) * DISH_HOT_TRAFFIC_EACH);
     }
-    var hasNew = st.menu.some(function (mid) { var d = dishById(mid); return d && d.stage === '新品'; });
+    var hasNew = st.menu.some(function (mid) { var d = _libById[mid]; return d && d.stage === '新品'; });
     if (hasNew) f += 0.01;
   }
   return _dishClamp(_dishRound2(f * 1000) / 1000, DISH_MENU_F_LO, DISH_MENU_F_HI);
@@ -22560,6 +22692,45 @@ function _dishLifecycleTick(st, dish, day) {
   }
 }
 
+/* ================= 被模仿（稿 §6，二期 v2.2 落地） =================
+ * 一道菜卖爆满 12 天 → 对手上同品类仿品：rivalHits 记一条（对手名取竞争域品牌，
+ * 无竞争域时按菜名哈希取四家之一），菜上记 imitatedDay；此后衰退通道自动生效
+ * （满 10 天转衰退，见 _dishLifecycleTick）。写操作只动 dishes 域；对手门店侧
+ * 的表现（仿品上架、促销）归竞争系统，竞争侧日后可接管本函数的写入点。 */
+var DISH_RIVAL_FALLBACK = [
+  { id: 'yuechen', name: '粤陈记' }, { id: 'weixiansheng', name: '味先生' },
+  { id: 'laoguang', name: '老广记' }, { id: 'diandou', name: '点都德式茶楼' },
+];
+function _dishImitatorFor(dish) {
+  var brands = null;
+  try { if (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalState === 'function') brands = rivalState().brands; } catch (e) {}
+  if (!brands || !brands.length) brands = DISH_RIVAL_FALLBACK;
+  return brands[_dishHash(dish.id + ':' + dish.name) % brands.length];
+}
+function dishImitationScan(st, day) {
+  st = st || dishState();
+  if (typeof day !== 'number') day = dishNowDay();
+  var made = [];
+  st.library.forEach(function (dish) {
+    if (dish.stage !== '爆款' || dish.hotDay == null || dish.imitatedDay != null) return;
+    if (day - dish.hotDay < DISH_IMITATE_DAYS) return;
+    var already = st.rivalHits.some(function (h) { return h && h.dishId === dish.id; });
+    if (already) { dish.imitatedDay = day; return; } // 旧档已有记录时只补 imitatedDay，不重复记
+    var brand = _dishImitatorFor(dish);
+    var hit = {
+      id: 'hit' + day + '_' + dish.id, dishId: dish.id, dishName: dish.name,
+      rivalName: brand.name, rivalId: brand.id, cat: dish.cat,
+      sinceDay: day, heat: Math.round((dish.rating || 4) * 2), copiedByUs: false,
+    };
+    st.rivalHits.push(hit);
+    dish.imitatedDay = day;
+    made.push(hit);
+    st.log.push({ day: day, text: '「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜的风头要被分走了。' });
+    _dishFeed('「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜再卖一阵子就要走下坡了。');
+  });
+  return made;
+}
+
 /* ================= 日推进（稿 §8.4）：GAME.on('time') 按 day 去重 =================
  * 结算顺序：先用「刚结束那天」的门店真实结账数做归属（销量/试卖/库存/差额），
  * 再推进研发与试卖判定，最后生命周期。快进多天时由 time 事件逐日触发，
@@ -22626,7 +22797,9 @@ function _dishDayStep(day) {
   });
   /* 5) 生命周期（读归属后的 soldToday） */
   st.library.forEach(function (dish) { _dishLifecycleTick(st, dish, endDay); });
-  /* 6) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
+  /* 6) 被模仿计时（稿 §6，二期 v2.2）：爆款满 12 天对手上仿品，记 rivalHits + imitatedDay */
+  dishImitationScan(st, endDay);
+  /* 7) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
   st._day = day;
   try { if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') GAME.emit('dishes', { type: 'day', day: day }); } catch (e) {}
   return st;
@@ -22689,16 +22862,19 @@ function dishPanelHTML() {
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
 function dishStoreMenuHTML(store) {
   var st = dishState();
+  /* v2.2 操作入口：从门店菜单卡直达运营中心菜品研发（dish-ui.js 的 dishUIGoWorkbench，
+   * 未拼入时按钮不做任何事，不报错）。 */
+  var goBtn = '<div style="margin-top:8px"><button class="actBtn" onclick="if(typeof dishUIGoWorkbench===\'function\')dishUIGoWorkbench()">去研发新菜</button></div>';
   if (!store) return '';
   var paid = dishStorePaidToday(store);
   var alloc = paid > 0 ? dishAttributeStoreDay(st, store, paid, dishNowDay()) : {};
   var rows = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean)
     .map(function (d) { return { d: d, sold: alloc[d.id] || 0 }; })
     .sort(function (a, b) { return b.sold - a.sold; }).slice(0, 5);
-  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>';
+  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn;
   return '<table class="pl"><tr><th>菜品</th><th class="r">今日卖出</th><th class="r">售价</th></tr>' + rows.map(function (r) {
     return '<tr><td>' + _dishEsc(r.d.name) + (r.d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[r.d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td class="r">' + r.sold + ' 份</td><td class="r">¥' + r.d.price + '</td></tr>';
-  }).join('') + '</table>';
+  }).join('') + '</table>' + goBtn;
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
@@ -22711,6 +22887,7 @@ var DISHES = {
   startResearch: dishStartResearch, finishResearch: dishFinishResearch, rework: dishRework, rectify: dishRectify,
   startTrial: dishStartTrial, stopTrial: dishStopTrial, trialReport: dishTrialReport, trialDecide: dishTrialDecide,
   setPrice: dishSetPrice, launch: dishLaunch, retire: dishRetire, followRival: dishFollowRival,
+  imitationScan: dishImitationScan,
   unitCost: dishUnitCost, costRate: dishCostRate, servingsLeft: function (id) { var d = dishById(id); return d ? dishServingsLeft(dishState(), d) : 0; },
   stockUseOf: function (inv) { return dishStockUseOf(dishState(), inv); },
   stockAdd: dishStockAdd,
@@ -22757,6 +22934,511 @@ try {
   }
 } catch (e) {}
 DISH_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
+/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js 拼入，务必与源文件同步改） ================= */
+/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js，v2.2 界面组） =================
+ * 依据：sandbox/DISH-DESIGN.md §3 管线五步 / §9 界面落点；dish/DISH-SPLICE.md §F。
+ * 只做界面 + 动作分发：读 dishes 域、拼 HTML、把按钮动作转给 GAME.mut.dishes.*；
+ * 不算经营数、不直接写 dishes 域（写操作只走 mut）。跨模块一律 typeof 守卫，
+ * dishes.js 未拼入时本文件静默无动作、不报错。
+ *
+ * 入口落点（v2.2 三处，见 DISH-SPLICE.md v2.2 节）：
+ *   ① 运营管理中心工作台「菜品研发」模块：hq.js 分支调 dishWorkbenchHome(el, d, mod)
+ *      （原 dishPanelHTML 只展示，本文件让它能动手）；
+ *   ② 门店详情「本店菜单」卡：dishes.js 的 dishStoreMenuHTML 里已加「去研发新菜」
+ *      按钮，点一下经 dishUIGoWorkbench() 直达运营中心工作台；
+ *   ③ 主界面左栏「总部管理」→ 总部总览 → 运营管理中心工作台 → 菜品研发模块（既有路径）。
+ * 全流程（立项 → 试菜 → 试卖反馈 → 定价 → 上架/下架）都在本面板走完，另加
+ * 「对手在卖」（跟学）与「研发组」两块。
+ *
+ * 文案红线：只写店里的话（在研 / 试卖中 / 刚上架 / 卖爆了 / 卖不动了 / 今日售罄），
+ * 「状态机 / 权重 / 系数 / 归属 / 管线 / 模型口径 / 指挥中心 / 工作台皮肤」等
+ * 系统词一律不进界面；副标题不写功能清单；空态写世界内的事。
+ * 样式：复用 twin 现有卡片（miniCard glass / kvR / pill / actBtn / bar2），不新增 CSS。
+ * 拼入方式见文件末尾 DISHUI_SPLICE（集成组执行，本文件不改 twin.html）。
+ *
+ * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 DISHUI_READY
+ * （同 DELIV_READY / DISH_READY 教训），本文件全部执行完才置 true。
+ */
+var DISHUI_READY = false;
+
+/* ---- 模块内状态（只记界面层自己的事，不进存档） ---- */
+var _duiTopic = null; // 选题池里被选中的方向 {label, marks, bonus, cat, mainInv}，立项时带进 topicBonus
+
+/* ================= 小工具 ================= */
+function _duiEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _duiDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _duiStores() {
+  var list = [];
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) list = GAME.state.stores.list || []; } catch (e) {}
+  if (!list.length) { try { if (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) list = BIZ.storesX; } catch (e) {} }
+  return list.filter(function (s) { return s && (s.status == null || s.status === '营业中'); });
+}
+function _duiInvNames() {
+  var names = [];
+  try { if (typeof dishInvRows === 'function') dishInvRows().forEach(function (r) { if (r && r[0]) names.push(r[0]); }); } catch (e) {}
+  if (!names.length) names = ['五花肉（冷鲜）', '鸡蛋', '食用油（大豆）', '面粉（高筋）', '大米（东北）', '青菜（时令）', '辣椒（干）', '花椒', '鸡精/调味包', '冻品虾仁'];
+  return names;
+}
+function _duiTeamMembers() {
+  var out = [];
+  try {
+    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return out;
+    var st = dishState();
+    (st.team || []).forEach(function (t) {
+      if (t.role !== '组长' && t.role !== '组员') return;
+      var e = null;
+      try { if (typeof _dishEmpById === 'function') e = _dishEmpById(t.empId); } catch (e2) {}
+      out.push({ empId: t.empId, role: t.role, name: e ? e.name : '（已离职）', ability: e ? (e.ability || 0) : 0 });
+    });
+  } catch (e) {}
+  return out;
+}
+function _duiLeaderAbility(st, leaderId) {
+  var leader = null, sum = 0, n = 0;
+  try {
+    (st.team || []).forEach(function (t) {
+      var e = null;
+      try { if (typeof _dishEmpById === 'function') e = _dishEmpById(t.empId); } catch (e2) {}
+      if (!e) return;
+      if (String(t.empId) === String(leaderId)) leader = e; // v2.2 回归：select 回传的字符串 id 与数字 empId 须同口径比
+      if (t.role === '组员') { sum += e.ability || 0; n++; }
+    });
+  } catch (e) {}
+  return { leaderAbility: leader ? (leader.ability || 0) : 60, memberAvg: n ? sum / n : 60 };
+}
+/* 立项预览文案（只读推算，不写状态）：按当前表单值估品质分与每份食材钱 */
+function _duiPreviewText(form) {
+  form = form || {};
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var leaderId = form.leaderId || (function () { var m = _duiTeamMembers(); return m.length ? m[0].empId : null; })();
+  var ab = _duiLeaderAbility(st, leaderId);
+  var bonus = (_duiTopic && typeof _duiTopic.bonus === 'number') ? _duiTopic.bonus : 0;
+  var q = 0;
+  try { if (typeof dishQualityFormula === 'function') q = dishQualityFormula(ab.leaderAbility, ab.memberAvg, bonus, form.budgetTier || 'standard', 0); } catch (e) {}
+  var recipe = [];
+  if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
+  if (form.auxInv) recipe.push({ inv: form.auxInv, qty: 0.15 });
+  var cost = 0;
+  try { if (typeof dishUnitCost === 'function' && recipe.length) cost = dishUnitCost({ recipe: recipe }, _duiDay()); } catch (e) {}
+  var price = Math.round(+form.price || 0);
+  var parts = [];
+  if (q > 0) parts.push('按现在这几个人手，估摸着能做到约 ' + q + ' 分（55 分以上才能拿去店里试卖）');
+  if (recipe.length && price > 0) parts.push('每份食材钱约 ¥' + cost + '，目标售价 ¥' + price + '，食材占售价约 ' + Math.round(cost / price * 100) + '%');
+  if (_duiTopic) parts.push('方向：「' + _duiTopic.label + '」');
+  return parts.join(' · ');
+}
+
+/* ================= 动作分发（纯逻辑，无 DOM，可单测） =================
+ * 每个动作先校验玩家输入，再调 GAME.mut.dishes.*；失败返回 {ok:false, reason}
+ * （reason 是写给玩家看的一句话），成功返回 {ok:true, ...}。 */
+function dishUIAction(action, p) {
+  p = p || {};
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.dishes) return { ok: false, reason: '研发组还没就绪，稍后再试' };
+    var m = GAME.mut.dishes;
+    if (action === 'start-research') {
+      var name = String(p.name || '').trim();
+      if (!name) return { ok: false, reason: '先给新菜起个名字' };
+      if (name.length > 12) return { ok: false, reason: '菜名别超过 12 个字' };
+      var price = Math.round(+p.price || 0);
+      if (!(price > 0)) return { ok: false, reason: '先定个目标售价' };
+      var recipe = (Array.isArray(p.recipe) && p.recipe.length) ? p.recipe : (p.mainInv ? [{ inv: p.mainInv, qty: 0.25 }] : null);
+      if (!recipe) return { ok: false, reason: '先选一道主料' };
+      var d = m.startResearch({ name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null });
+      return d ? { ok: true, id: d.id } : { ok: false, reason: '立项没成功，研发组可能还没组起来' };
+    }
+    if (action === 'start-trial') {
+      var ids = (Array.isArray(p.storeIds) ? p.storeIds : []).slice(0, 3);
+      if (!ids.length) return { ok: false, reason: '先挑一家店试卖' };
+      var t = m.startTrial(p.id, { storeIds: ids, days: p.days, trialPrice: p.trialPrice, acceptUnstable: !!p.acceptUnstable });
+      return t ? { ok: true } : { ok: false, reason: '这道菜现在还不能试卖' };
+    }
+    if (action === 'stop-trial') return { ok: !!m.stopTrial(p.id), reason: '' };
+    if (action === 'trial-decide') {
+      var ok = m.trialDecide(p.id, p.decision, { trialPrice: p.trialPrice });
+      return ok ? { ok: true } : { ok: false, reason: '这一步现在做不了' };
+    }
+    if (action === 'rework') return { ok: !!m.rework(p.id), reason: '' };
+    if (action === 'rectify') return { ok: !!m.rectify(p.id), reason: '' };
+    if (action === 'set-price') {
+      var pr = Math.round(+p.price || 0);
+      if (!(pr > 0)) return { ok: false, reason: '售价得是个正数' };
+      return { ok: !!m.setPrice(p.id, pr), reason: '' };
+    }
+    if (action === 'launch') {
+      var d2 = m.launch(p.id, { price: p.price });
+      return d2 ? { ok: true } : { ok: false, reason: '菜单位子满了或者这个品类满了，先下架一道' };
+    }
+    if (action === 'retire') return { ok: !!m.retire(p.id), reason: '' };
+    if (action === 'follow-rival') {
+      var d3 = m.followRival(p.hitId);
+      return d3 ? { ok: true, id: d3.id } : { ok: false, reason: '这道菜现在还学不了（可能刚听说，还没打听清楚）' };
+    }
+    return { ok: false, reason: '不认识的操作' };
+  } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
+}
+
+/* ================= 渲染：立项表单 ================= */
+function _duiResearchFormHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组还没组起来，稍后再看。</div>';
+  var invs = _duiInvNames();
+  var members = _duiTeamMembers();
+  var cats = (typeof DISH_CATS !== 'undefined' && DISH_CATS.length) ? DISH_CATS : ['招牌', '主食', '热菜', '小吃', '饮品', '甜品'];
+  var tiers = (typeof DISH_BUDGET_TIERS !== 'undefined') ? DISH_BUDGET_TIERS : { frugal: { label: '省着花' }, standard: { label: '按标准' }, ample: { label: '给足预算' } };
+  var budgetMin = (typeof DISH_BUDGET_MIN === 'number') ? DISH_BUDGET_MIN : 18000;
+  var budgetMax = (typeof DISH_BUDGET_MAX === 'number') ? DISH_BUDGET_MAX : 45000;
+  var cycleMin = (typeof DISH_CYCLE_MIN === 'number') ? DISH_CYCLE_MIN : 6;
+  var cycleMax = (typeof DISH_CYCLE_MAX === 'number') ? DISH_CYCLE_MAX : 12;
+  var leaderOpts = members.map(function (mm) {
+    return '<option value="' + mm.empId + '"' + (mm.role === '组长' ? ' selected' : '') + '>' + _duiEsc(mm.name) + '（' + mm.role + ' · 能力 ' + mm.ability + ' 分）</option>';
+  }).join('');
+  var preview = _duiPreviewText({ leaderId: members.length ? members[0].empId : null, budgetTier: 'standard', mainInv: invs[0], price: 32 });
+  return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<input data-dui-field="name" placeholder="新菜名字，比如：酸汤鱼片" style="flex:1;min-width:160px;padding:7px 9px;font-size:13px" maxlength="12">' +
+    '<select data-dui-field="cat" style="padding:7px 6px;font-size:13px">' + cats.map(function (c) { return '<option value="' + c + '"' + (c === '热菜' ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="mainInv" style="padding:7px 6px;font-size:13px">' + invs.map(function (n, i) { return '<option value="' + _duiEsc(n) + '"' + (i === 0 ? ' selected' : '') + '>' + _duiEsc(n) + '（主料）</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="auxInv" style="padding:7px 6px;font-size:13px"><option value="">不加辅料</option>' + invs.map(function (n) { return '<option value="' + _duiEsc(n) + '">' + _duiEsc(n) + '（辅料）</option>'; }).join('') + '</select>' +
+    '<label style="font-size:12.5px;font-weight:700">目标售价 ¥<input data-dui-field="price" type="number" value="32" min="1" style="width:64px;padding:7px 6px;font-size:13px"></label>' +
+    '<select data-dui-field="difficulty" style="padding:7px 6px;font-size:13px"><option value="1">好做</option><option value="2" selected>一般难度</option><option value="3">难做</option></select>' +
+    '<select data-dui-field="budgetTier" style="padding:7px 6px;font-size:13px">' + Object.keys(tiers).map(function (k) { return '<option value="' + k + '"' + (k === 'standard' ? ' selected' : '') + '>' + tiers[k].label + '</option>'; }).join('') + '</select>' +
+    '<select data-dui-field="leaderId" style="padding:7px 6px;font-size:13px">' + leaderOpts + '</select>' +
+    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button></div>' +
+    '<div id="duiPreview" style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' + _duiEsc(preview) + '</div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">做一道新菜要花 ¥' + budgetMin.toLocaleString() + '–¥' + budgetMax.toLocaleString() + '，' + cycleMin + '–' + cycleMax + ' 天出成品；花掉的钱走项目账，口味做砸了就沉没了。</div>';
+}
+
+/* ================= 渲染：选题池 ================= */
+function _duiTopicsHTML() {
+  var topics = [];
+  try { if (typeof dishBuildTopics === 'function') topics = dishBuildTopics() || []; } catch (e) {}
+  if (!topics.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这阵子没有特别火的品类，可以自己定个方向立项。</div>';
+  return topics.map(function (t, i) {
+    return '<div class="kvR"><span>' + _duiEsc(t.label) + '</span><b>' + (t.marks || []).join(' · ') + ' <button class="actBtn" data-dish-act="use-topic" data-topic-idx="' + i + '">按这个方向做</button></b></div>';
+  }).join('');
+}
+
+/* ================= 渲染：对手在卖（跟学入口） ================= */
+function _duiRivalHitsHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var day = _duiDay();
+  var hits = (st.rivalHits || []).slice().reverse();
+  if (!hits.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">最近没听说对手上了什么新菜。</div>';
+  var lag = (typeof DISH_FOLLOW_INTEL_LAG_DAYS === 'number') ? DISH_FOLLOW_INTEL_LAG_DAYS : 2;
+  return hits.map(function (h) {
+    var ago = (typeof h.sinceDay === 'number') ? Math.max(0, day - h.sinceDay) : 0;
+    var hot = (h.heat || 0) >= 8 ? '对方卖得挺火' : '对方也在卖';
+    var btn;
+    if (h.copiedByUs) btn = '<span style="font-size:12px;color:var(--mut);font-weight:700">已经学过了</span>';
+    else if (ago < lag) btn = '<span style="font-size:12px;color:var(--mut);font-weight:700">刚听说，还没打听清楚，过两天再看</span>';
+    else btn = '<button class="actBtn" data-dish-act="follow-rival" data-hit-id="' + _duiEsc(h.id || h.dishName) + '">学这道菜</button>';
+    return '<div class="kvR"><span>「' + _duiEsc(h.rivalName || '对手') + '」的「' + _duiEsc(h.dishName) + '」（' + _duiEsc(h.cat || '') + '）· 上了 ' + ago + ' 天 · ' + hot + '</span><b>' + btn + '</b></div>';
+  }).join('') +
+  '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">学来的菜省了选题的功夫，花的钱和时间都比自研少，但做出来的味道上限低一截，上架也没有刚上架那阵的新鲜劲。</div>';
+}
+
+/* ================= 渲染：在研与试卖 ================= */
+function _duiTrialFormHTML(dish) {
+  var stores = _duiStores();
+  if (!stores.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有能试卖的店。</div>';
+  var boxes = stores.slice(0, 8).map(function (s, i) {
+    return '<label style="font-size:12.5px;font-weight:700;margin-right:10px;white-space:nowrap"><input type="checkbox" data-dui-trial-store value="' + s.id + '"' + (i === 0 ? ' checked' : '') + '> ' + _duiEsc(s.name) + '</label>';
+  }).join('');
+  var accept = (dish.rd && dish.rd.result === '口味不稳') ? ' data-accept-unstable="1"' : '';
+  return '<div style="margin-top:8px;padding:8px;background:rgba(10,20,36,.35);border-radius:8px">' +
+    '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">挑 1–3 家店试卖' + (accept ? '（这道菜口味还不稳，试卖的分数可能会难看）' : '') + '</div>' +
+    '<div style="margin-bottom:6px">' + boxes + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<label style="font-size:12.5px;font-weight:700">卖几天 <select data-dui-trial-days style="padding:6px;font-size:13px"><option value="3">3 天</option><option value="4" selected>4 天</option><option value="5">5 天</option></select></label>' +
+    '<label style="font-size:12.5px;font-weight:700">试卖价 ¥<input data-dui-trial-price type="number" value="' + dish.price + '" min="1" style="width:64px;padding:6px;font-size:13px"></label>' +
+    '<button class="actBtn" data-dish-act="start-trial" data-dish-id="' + dish.id + '"' + accept + '>开始试卖</button></div></div>';
+}
+function _duiPipelineHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st) return '';
+  var day = _duiDay();
+  var doing = st.library.filter(function (d) {
+    return d.stage === '研发中' || d.stage === '试卖中' || (d.rd && d.rd.result === '试卖待裁决');
+  });
+  if (!doing.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组手头没有在研的菜，去选题池挑一道。</div>';
+  return doing.map(function (d) {
+    var rd = d.rd || {};
+    var pr = rd.cycleDays ? Math.round((1 - (rd.daysLeft || 0) / rd.cycleDays) * 100) : 100;
+    if (d.stage === '试卖中') pr = 100;
+    var head = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + _duiEsc(d.name) + '</b>' +
+      '<span class="pill' + (d.stage === '试卖中' ? ' mid' : '') + '">' + _duiEsc(d.stage === '研发中' ? (rd.result || '在研') : d.stage) + '</span>' +
+      (d.quality > 0 ? '<span style="font-size:12px;font-weight:700">做到 ' + d.quality + ' 分</span>' : '') +
+      '<span style="font-size:12px;color:var(--mut);font-weight:700;margin-left:auto">预算 ¥' + (rd.budget || 0).toLocaleString() + ' · 已花 ¥' + (rd.spent || 0).toLocaleString() + '</span></div>';
+    var bar = '<div style="margin:6px 0"><span style="display:inline-block;width:120px"><span class="bar2"><i style="width:' + pr + '%"></i></span></span> ' + pr + '%</div>';
+    var body = '';
+    if (d.stage === '研发中' && rd.result === '口味不稳') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">做出来了但口味不稳，可以回炉再做 3 天，也可以带病拿去店里试卖。</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="actBtn" data-dish-act="rework" data-dish-id="' + d.id + '">回炉再研</button></div>' +
+        _duiTrialFormHTML(d);
+    } else if (d.stage === '研发中' && rd.result === '可试卖') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">成品出来了，挑几家店试卖几天，看客人买不买账。</div>' + _duiTrialFormHTML(d);
+    } else if (d.stage === '研发中' && rd.qaVerdict === '否决') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">食品安全没过审：' + _duiEsc(rd.qaNote || '') + '整改完才能重审。</div>' +
+        '<button class="actBtn" data-dish-act="rectify" data-dish-id="' + d.id + '">整改后重审</button>';
+    } else if (d.stage === '研发中' && rd.result === '试卖待裁决') {
+      var rep = null;
+      try { if (typeof dishTrialReport === 'function') rep = dishTrialReport(d.id); } catch (e) {}
+      var repHtml = '';
+      try { if (typeof dishTrialReportHTML === 'function') repHtml = dishTrialReportHTML(d.id); } catch (e) {}
+      body = repHtml ||
+        '<div style="font-size:12.5px;font-weight:700;margin:4px 0">试卖结束：日均卖 ' + (rep ? rep.avgSold : 0) + ' 份 · 平均打分 ' + (rep ? rep.ratingAvg : 0) + ' 分 · ' + (rep ? rep.verdict : '') + '</div>';
+      body += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="launch" data-dish-id="' + d.id + '">上架开卖</button>' +
+        '<label style="font-size:12.5px;font-weight:700">降到 ¥<input data-dui-extend-price type="number" value="' + Math.max(1, d.price - 4) + '" min="1" style="width:56px;padding:6px;font-size:13px"></label>' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="extend" data-dish-id="' + d.id + '">降价再试 2 天</button>' +
+        '<button class="actBtn" data-dish-act="trial-decide" data-decision="drop" data-dish-id="' + d.id + '">放弃</button></div>';
+    } else if (d.stage === '试卖中') {
+      var tr = st.trials[d.id];
+      var elapsed = tr ? (tr.days || []).length : 0;
+      var sold = tr ? (tr.days || []).reduce(function (s, x) { return s + (x.sold || 0); }, 0) : 0;
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">正在 ' + (tr ? tr.storeIds.length : 0) + ' 家店试卖，卖了 ' + elapsed + ' 天（共 ' + (tr ? tr.daysPlanned : 0) + ' 天），已卖 ' + sold + ' 份。</div>' +
+        '<button class="actBtn" data-dish-act="stop-trial" data-dish-id="' + d.id + '">提前结束试卖</button>';
+    } else if (d.stage === '研发中') {
+      body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">还剩 ' + (rd.daysLeft || 0) + ' 天出成品。</div>';
+    }
+    return '<div data-dui-dish="' + d.id + '" style="padding:10px 0;border-top:1px solid rgba(125,195,255,.14)">' + head + bar + body + '</div>';
+  }).join('');
+}
+
+/* ================= 渲染：菜品库（可动手：改价 / 下架 / 重新上架） ================= */
+function _duiLibraryHTML() {
+  var st = null;
+  try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
+  if (!st || !st.library.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜品库是空的。</div>';
+  var slots = (typeof DISH_MENU_SLOTS === 'number') ? DISH_MENU_SLOTS : 12;
+  var thin = (typeof DISH_COSTRATE_THIN === 'number') ? DISH_COSTRATE_THIN : 0.50;
+  var stageLabel = (typeof DISH_STAGE_LABEL !== 'undefined') ? DISH_STAGE_LABEL : {};
+  var rows = st.library.map(function (d) {
+    var onMenu = st.menu.indexOf(d.id) >= 0;
+    var cost = 0;
+    try { if (typeof dishUnitCost === 'function') cost = dishUnitCost(d, _duiDay()); } catch (e) {}
+    var act = '';
+    if (onMenu) act = '<button class="actBtn" data-dish-act="retire" data-dish-id="' + d.id + '">下架</button>';
+    else if (d.stage === '已下架' && d.onDay != null) act = '<button class="actBtn" data-dish-act="launch" data-dish-id="' + d.id + '">重新上架</button>';
+    else act = '<span style="font-size:12px;color:var(--mut);font-weight:700">—</span>';
+    return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
+      (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
+      '<td>' + d.cat + '</td>' +
+      '<td class="r"><input data-dui-price type="number" value="' + d.price + '" min="1" style="width:56px;padding:4px 6px;font-size:12.5px"> <button class="actBtn" data-dish-act="set-price" data-dish-id="' + d.id + '">改价</button></td>' +
+      '<td class="r">' + (d.soldToday || 0) + ' 份</td>' +
+      '<td class="r">' + (d.ratingCnt ? d.rating + ' 分' : '—') + '</td>' +
+      '<td class="r"' + (d.costRate > thin ? ' style="color:#FF9D9D;font-weight:900"' : '') + '>¥' + cost + (d.costRate > thin ? ' · 毛利过薄' : '') + '</td>' +
+      '<td><span class="pill' + (d.stage === '爆款' ? '' : d.stage === '衰退' ? ' warn' : d.stage === '新品' || d.stage === '试卖中' ? ' mid' : '') + '">' + (stageLabel[d.stage] || d.stage) + '</span></td>' +
+      '<td class="r">' + act + '</td></tr>';
+  }).join('');
+  return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th><th class="r"></th></tr>' + rows + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">全网菜单一共 ' + slots + ' 个位子，现在占了 ' + st.menu.length + ' 个；7 天内改价超过 2 次，客人会觉得价格不稳，打分会往下掉一点。</div>';
+}
+
+/* ================= 渲染：工作台整板 ================= */
+function dishWorkbenchHTML() {
+  var teamHtml = '';
+  try { if (typeof dishTeamHTML === 'function') teamHtml = dishTeamHTML(); } catch (e) {}
+  return '<div id="duiMsg" style="font-size:12.5px;font-weight:800;color:#F5C86B;margin-bottom:8px"></div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>想个新菜</h4>' + _duiResearchFormHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + _duiTopicsHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>对手在卖</h4>' + _duiRivalHitsHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + _duiPipelineHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
+    '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
+}
+
+/* ================= 绑定：按钮动作 + 表单联动 ================= */
+function _duiRefreshPreview(el) {
+  try {
+    var pv = el.querySelector ? el.querySelector('#duiPreview') : null;
+    if (!pv) return;
+    var form = _duiReadForm(el);
+    pv.textContent = _duiPreviewText(form);
+  } catch (e) {}
+}
+function _duiReadForm(el) {
+  var out = {};
+  try {
+    var get = function (sel) { var n = el.querySelector ? el.querySelector(sel) : null; return n ? n.value : ''; };
+    out.name = get('[data-dui-field="name"]');
+    out.cat = get('[data-dui-field="cat"]');
+    out.mainInv = get('[data-dui-field="mainInv"]');
+    out.auxInv = get('[data-dui-field="auxInv"]');
+    out.price = +get('[data-dui-field="price"]') || 0;
+    out.difficulty = +get('[data-dui-field="difficulty"]') || 2;
+    out.budgetTier = get('[data-dui-field="budgetTier"]') || 'standard';
+    out.leaderId = get('[data-dui-field="leaderId"]') || null;
+  } catch (e) {}
+  return out;
+}
+function _duiSetField(el, field, value) {
+  try {
+    var n = el.querySelector ? el.querySelector('[data-dui-field="' + field + '"]') : null;
+    if (n) n.value = value;
+  } catch (e) {}
+}
+function dishWorkbenchBind(el, d, mod) {
+  if (!el || typeof el.addEventListener !== 'function') return false;
+  function rerender() {
+    try {
+      if (typeof renderMod === 'function' && d && mod) { renderMod(el, d, mod); return; }
+    } catch (e) {}
+    try { el.innerHTML = dishWorkbenchHTML(); dishWorkbenchBind(el, d, mod); } catch (e2) {}
+  }
+  function msg(text) {
+    try {
+      var m = el.querySelector ? el.querySelector('#duiMsg') : null;
+      if (m) m.textContent = text || '';
+    } catch (e) {}
+  }
+  el.addEventListener('click', function (ev) {
+    var t = null;
+    try { t = (ev && ev.target && typeof ev.target.closest === 'function') ? ev.target.closest('[data-dish-act]') : null; } catch (e) {}
+    if (!t) return;
+    var act = t.getAttribute('data-dish-act');
+    var id = t.getAttribute('data-dish-id');
+    var res = null;
+    try {
+      if (act === 'use-topic') {
+        var topics = [];
+        try { if (typeof dishBuildTopics === 'function') topics = dishBuildTopics() || []; } catch (e) {}
+        var topic = topics[+t.getAttribute('data-topic-idx')] || null;
+        if (topic) {
+          _duiTopic = { label: topic.label, marks: topic.marks || [], bonus: topic.bonus || 0, cat: topic.cat, mainInv: topic.mainInv || null };
+          if (topic.cat) _duiSetField(el, 'cat', topic.cat);
+          if (topic.mainInv) _duiSetField(el, 'mainInv', topic.mainInv);
+          _duiRefreshPreview(el);
+          msg('已按「' + topic.label + '」这个方向填好，起个菜名就能立项。');
+          try { var nm = el.querySelector ? el.querySelector('[data-dui-field="name"]') : null; if (nm && nm.focus) nm.focus(); } catch (e) {}
+        }
+        return;
+      }
+      if (act === 'start-research') {
+        var form = _duiReadForm(el);
+        var recipe = [];
+        if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
+        if (form.auxInv) recipe.push({ inv: form.auxInv, qty: 0.15 });
+        res = dishUIAction('start-research', {
+          name: form.name, cat: form.cat, mainInv: form.mainInv, recipe: recipe,
+          price: form.price, difficulty: form.difficulty, budgetTier: form.budgetTier,
+          leaderId: form.leaderId, topic: _duiTopic,
+        });
+        if (res.ok) _duiTopic = null;
+      } else if (act === 'start-trial') {
+        var box = (typeof t.closest === 'function') ? t.closest('[data-dui-dish]') : null;
+        var storeIds = [];
+        try {
+          var cbs = box && box.querySelectorAll ? box.querySelectorAll('[data-dui-trial-store]') : [];
+          for (var i = 0; i < cbs.length; i++) if (cbs[i].checked) storeIds.push(isNaN(+cbs[i].value) ? cbs[i].value : +cbs[i].value);
+        } catch (e) {}
+        var days = 4, tp = 0;
+        try { var ds = box && box.querySelector ? box.querySelector('[data-dui-trial-days]') : null; if (ds) days = +ds.value || 4; } catch (e) {}
+        try { var tpEl = box && box.querySelector ? box.querySelector('[data-dui-trial-price]') : null; if (tpEl) tp = +tpEl.value || 0; } catch (e) {}
+        res = dishUIAction('start-trial', { id: id, storeIds: storeIds, days: days, trialPrice: tp, acceptUnstable: t.getAttribute('data-accept-unstable') === '1' });
+      } else if (act === 'stop-trial') {
+        res = dishUIAction('stop-trial', { id: id });
+      } else if (act === 'trial-decide') {
+        var dec = t.getAttribute('data-decision');
+        var ep = 0;
+        if (dec === 'extend') {
+          try { var epEl = (t.parentNode && t.parentNode.querySelector) ? t.parentNode.querySelector('[data-dui-extend-price]') : null; if (epEl) ep = +epEl.value || 0; } catch (e) {}
+        }
+        res = dishUIAction('trial-decide', { id: id, decision: dec, trialPrice: ep });
+      } else if (act === 'rework') {
+        res = dishUIAction('rework', { id: id });
+      } else if (act === 'rectify') {
+        res = dishUIAction('rectify', { id: id });
+      } else if (act === 'set-price') {
+        var row = (typeof t.closest === 'function') ? t.closest('tr') : null;
+        var pv = 0;
+        try { var pEl = row && row.querySelector ? row.querySelector('[data-dui-price]') : null; if (pEl) pv = +pEl.value || 0; } catch (e) {}
+        res = dishUIAction('set-price', { id: id, price: pv });
+      } else if (act === 'launch') {
+        res = dishUIAction('launch', { id: id });
+      } else if (act === 'retire') {
+        res = dishUIAction('retire', { id: id });
+      } else if (act === 'follow-rival') {
+        res = dishUIAction('follow-rival', { hitId: t.getAttribute('data-hit-id') });
+      } else {
+        return;
+      }
+    } catch (e) { res = { ok: false, reason: '出了点问题，稍后再试' }; }
+    if (!res) return;
+    if (res.ok) rerender();
+    else if (res.reason) msg(res.reason);
+  });
+  /* 表单联动：改主料 / 售价 / 预算档 / 组长时刷新预估文案 */
+  el.addEventListener('change', function () { _duiRefreshPreview(el); });
+  return true;
+}
+/* hq.js 工作台模块入口（与 bankFinanceHome / creditCenterHome 同款签名） */
+function dishWorkbenchHome(el, d, mod) {
+  if (!el) return false;
+  try { el.innerHTML = dishWorkbenchHTML(); } catch (e) { return false; }
+  dishWorkbenchBind(el, d, mod);
+  return true;
+}
+
+/* ================= 导航：从门店菜单卡直达运营中心菜品研发 =================
+ * 路径与 twin.html 现有跳转同款：openSheet('hq','总部管理') + curDept=ops +
+ * renderSection('hq','总部总览')。全部 typeof 守卫，拼入前点按钮不做任何事。 */
+function dishUIGoWorkbench() {
+  try {
+    if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+    if (typeof deptById === 'function') { try { curDept = deptById('ops'); } catch (e) {} }
+    if (typeof renderSection === 'function') renderSection('hq', '总部总览');
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ================= 全局命名空间 ================= */
+var DISHUI = {
+  action: dishUIAction,
+  workbenchHTML: dishWorkbenchHTML,
+  workbenchHome: dishWorkbenchHome,
+  workbenchBind: dishWorkbenchBind,
+  goWorkbench: dishUIGoWorkbench,
+  previewText: _duiPreviewText,
+  researchFormHTML: _duiResearchFormHTML,
+  topicsHTML: _duiTopicsHTML,
+  rivalHitsHTML: _duiRivalHitsHTML,
+  pipelineHTML: _duiPipelineHTML,
+  libraryHTML: _duiLibraryHTML,
+};
+DISHUI_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行
+
+/* ================= 拼入点（集成组照此执行，不改本文件） =================
+ * DISHUI_SPLICE = {
+ *   build: 'build-twin.mjs 模块清单里，在 dish/dishes.js 那条之后加一条：
+ *     { file: "sandbox/dish/dish-ui.js",
+ *       start: "/* ================= 菜品研发 · 操作入口（sandbox/dish/dish-ui.js 拼入，务必与源文件同步改） ================= *\/",
+ *       end: "/* ================= SIM V2 阶段 2 · 顾客 Agent（sandbox/customer/cust2.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *     注意 AGENTS.md 教训：前一区块（dishes.js）的 end 标记就是后一区块的 start
+ *     标记——加新区块时必须把 dishes.js 那条的 end 改成 dish-ui.js 的 start，
+ *     否则 build 会把新标记当旧块内容抹掉。dishes.js 区块的 start 保持不变。',
+ *   hq: 'twin.html 里运营中心工作台 mod.sp === "dishes" 的分支（现约 3177 行）：
+ *     if (typeof dishWorkbenchHome === "function") { dishWorkbenchHome(el, d, mod); return; }
+ *     if (typeof dishPanelHTML === "function") { el.innerHTML = dishPanelHTML(); return; }
+ *     （后一行保留作回退：dish-ui.js 未拼入时仍显示旧版只读面板。）',
+ *   storeCard: '不用改 twin.html：门店详情「本店菜单」卡已在 sandbox 侧调
+ *     dishStoreMenuHTML(s)（twin.html 约 2190 行），dishes.js v2.2 已在该函数
+ *     末尾加了「去研发新菜」按钮（onclick 调 dishUIGoWorkbench，typeof 守卫）；
+ *     同步 sandbox/dish/dishes.js 到 twin 仓库镜像后按钮自动出现。',
+ *   nav: '主界面左栏「总部管理」→ 总部总览 → 运营管理中心工作台 → 菜品研发模块
+ *     是既有路径，不用新加导航项；门店菜单卡的按钮是第二条直达路。',
+ * };
+ */
 /* ================= SIM V2 阶段 2 · 顾客 Agent（sandbox/customer/cust2.js 拼入，务必与源文件同步改） ================= */
 /* ================= SIM V2 阶段 2 · 顾客 Agent（cust2.js） =================
  * 规格：sandbox/SIMV2-STAGE2-SPEC.md（§0–§10）。本文件是阶段 2 唯一新业务模块。
@@ -30438,6 +31120,15 @@ function valRenderReportPage(el, d, mod) {
  *   批次污染（sourceRef 只留批次 id 引用口，不自造批次）、对手抹黑全线与
  *   counterClaim 反制索赔（桩，恒 false）、已上市股价冲击。
  * 三期预留：舆情全量、转机正向传播、危机复盘页（log 已全程留痕可读）。
+ * v2.2 入口线（本轮）：① 追责线落地——内部调查 2 天出结论（结论种子预定，
+ *   与 testResult 同机制），结论出后解锁「追究责任」，追责后该店同类信号
+ *   30 天权重减半（防复发）；② 统一处置详情入口——crisisDetailHTML 一条
+ *   危机全貌（出了什么事、还剩几天、已做了什么、还差什么、已花多少钱、
+ *   结案小结），工作台「待处置」条、门店状态条、风险预警条目、顶栏横条
+ *   均可一点直达；③ 平时入口——crisisOverviewHTML（审计风控工作台常驻：
+ *   进行中/苗头/最近结案/大事记/风险店提示，无事也不留白）；④ 结案小结
+ *   crisisOutcome（罚款 + 处置花费 + 分客层口碑冲击汇总）。
+ *   本轮只改本文件，不碰任何共享文件；宿主挂点见 CRISIS-SPLICE.md P8–P11。
  * 界面文案红线：渲染函数只写店里出了什么事、还剩几天、要花多少钱；
  *   不出现热度数值、权重、系数、质量分等实现表述（稿 §12）。
  * 就绪旗 CRISIS_READY：函数声明会提升、var 不会，守卫只认它。
@@ -30512,8 +31203,22 @@ var CRISIS_PARAMS = {
   qualityLine: { 2: 30, 3: 60, 4: 50 },
   compensatePerPerson: 1000,    // 安抚赔偿单价（稿 §6.3 ¥200–2,000/人，取中值；人数按涉事未处理投诉数，1–5 人）
   compensateMaxPeople: 5,
+  /* v2.2 追责线（稿 §6.4「结论决定责任认定与后续动作解锁」）：调查 2 天出
+   * 结论（稿 §6.4 调查 2–3 天取 2）；结论种子预定，与 testResult 同机制 */
+  investigationDays: 2,         // 内部调查立项后出结论的天数
+  accountabilityQuality: 25,    // 追究责任的质量分（内部，不进界面）
+  accountabilityHeat: -10,      // 追究责任的热度变化（内部，不进界面）
+  accountabilityPreventDays: 30, // 追责后该店同类信号权重减半的天数（防复发）
+  accountabilityWeightMult: 0.5, // 追责后防复发期的信号权重倍率
+  /* 调查结论池（按 kind；种子预定，生成时定性、调查只是揭晓） */
+  findings: {
+    '食安': ['后厨操作失误', '店长巡检失职', '供应商批次有问题', '流程有漏洞'],
+    '投诉发酵': ['客服跟进不到位', '门店服务流程有漏洞'],
+    '劳资': ['排班与加班安排不合理', '薪酬发放拖延'],
+  },
 };
 var CRISIS_SEGS = ['office', 'student', 'family', 'tourist'];
+var CRISIS_SEG_NAME = { office: '上班族', student: '学生', family: '家庭', tourist: '游客' };
 var CRISIS_KINDS_V1 = ['食安', '投诉发酵', '劳资'];
 var CRISIS_LEVEL_LABEL = { 1: '苗头', 2: '正在传开', 3: '已经传开', 4: '主管部门处理中' };
 var CRISIS_XRISK_CAT = { '食安': '食品安全', '投诉发酵': '经营', '劳资': '经营' }; // 苗头挂 XRISK 的类别（稿 §2 苗头挂载：食安→食安、劳资→经营）
@@ -30546,6 +31251,7 @@ var CRISIS_ACTIONS = {
   /* —— 审计风控中心 + 质量安全否决（稿 §6.4） —— */
   investigation:  { label: '内部调查立项', center: 'audit', cost: 20000, quality: 30, heat: -5, note: '稿价 ¥1–3 万取 ¥2 万；3 级达标必要项' },
   thirdTest:      { label: '第三方检测', center: 'audit', cost: 35000, quality: 25, heat: -30, note: '稿价 ¥2–5 万/批次取 ¥3.5 万；检出与否按危机 id 种子预定（case.testResult）' },
+  holdAccountable: { label: '追究责任', center: 'audit', cost: 0, quality: 25, heat: -10, note: 'v2.2 追责线：须内部调查出结论后可用；按结论定具体做法（见 crisisAccountabilityLabel）；追责后该店同类信号 30 天权重减半' },
   closureSuggest: { label: '门店停业整顿', center: 'audit', cost: 0, quality: 35, heat: -20, note: '停业天数 opts.days（默认 5）；不足 3 天效果减半（稿 §6.4）' },
   qaVeto:         { label: '质量安全封店整顿', center: 'qa', cost: 0, quality: 40, heat: -25, note: '现行否决权，即时生效，至少停满 3 天（稿 §6.4）' },
   rectify:        { label: '按整改单逐项整改', center: 'audit', cost: 0, quality: 30, heat: -5, note: '4 级达标必要项（督办跟踪）' },
@@ -30615,7 +31321,35 @@ function crisisState() {
   if (!Array.isArray(st.openedDays)) st.openedDays = [];
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   if (typeof st.lastTurnDay !== 'number') st.lastTurnDay = -999;
+  /* v2.2 追责线字段补齐（v2.1 老档的 case 没有这些字段，读入时按缺省补，
+   * 结论按 id 种子现算、与新档同值，不凭空造历史）： */
+  st.active.forEach(function (c) {
+    if (!c || typeof c !== 'object') return;
+    if (typeof c.finding !== 'string') c.finding = crisisFindingFor(c.kind, c.id);
+    if (typeof c.findingReady !== 'boolean') c.findingReady = false;
+    if (typeof c.investigationDay !== 'number') c.investigationDay = -1;
+    if (c.actions && c.actions.some(function (x) { return x && x.actId === 'investigation'; }) && c.investigationDay < 0) c.investigationDay = (typeof c.levelDay === 'number' ? c.levelDay : crisisDay()); // v2.1 老档：调查已立项但无立项日，按进入当级那天补，结论 2 天后出
+    if (typeof c.accountabilityDone !== 'boolean') c.accountabilityDone = false;
+    if (typeof c.maxLevel !== 'number') c.maxLevel = c.level || 2;
+    if (!c.outcome && c.state !== '进行中') c.outcome = crisisOutcome(c);
+  });
   return st;
+}
+/* 调查结论种子预定（v2.2 追责线）：生成时按危机 id 定性，调查只是揭晓，
+ * 存档读回结论一致（与 testResult 同机制，稿 §8.1 定性方式）。 */
+function crisisFindingFor(kind, caseId) {
+  var pool = (CRISIS_PARAMS.findings && CRISIS_PARAMS.findings[kind]) || CRISIS_PARAMS.findings['投诉发酵'];
+  return pool[Math.floor(crisisSeedRand(0, 'finding|' + caseId) * pool.length) % pool.length];
+}
+/* 追责动作的具体做法文案（按结论定，游戏世界语言）： */
+function crisisAccountabilityLabel(c) {
+  var f = (c && c.finding) || '';
+  if (f.indexOf('店长') >= 0) return '撤换涉事店长';
+  if (f.indexOf('供应商') >= 0) return '追责供应商并索赔';
+  if (f.indexOf('客服') >= 0) return '追究客服跟进责任';
+  if (f.indexOf('薪酬') >= 0) return '补发并追究拖延责任';
+  if (f.indexOf('排班') >= 0) return '调整排班并追究安排责任';
+  return '追究责任并整改流程';
 }
 function crisisLog(st, day, text, ref) {
   st.log.unshift({ day: day, text: text, ref: ref || '' });
@@ -30695,10 +31429,16 @@ function crisisLaborRatio() {
   return { ratio: high / list.length, total: list.length, high: high, arrears: arrears };
 }
 /* 单店三类信号现算（权重只决定苗头亮不亮，稿 §4.1） */
+function crisisPreventActive(store, kind, day) {
+  /* v2.2 追责防复发：该店被追过责且在 30 天内，同类信号权重减半。
+   * 只压概率权重，不掩盖红线事实（health<50 必亮、投诉攒够必亮仍在下文生效）。 */
+  return !!(store && store.crisisPreventKind === kind && typeof store.crisisPreventUntil === 'number' && day < store.crisisPreventUntil);
+}
 function crisisSignalWeights(store, day) {
   var P = CRISIS_PARAMS;
   var health = (store && typeof store.health === 'number') ? store.health : 80;
   var food = P.baseWeight['食安'] * crisisHealthMult(health);
+  if (crisisPreventActive(store, '食安', day)) food *= P.accountabilityWeightMult;
   if (health < 50) food = 1; // 卫生已到红线：苗头必亮（稿 §3.1「health <65 持续」的最重一档，玩家先看到才谈处置）
   if (crisisQaFailed(store.id)) food *= P.qaFailMult;
   if (crisisKitchenExpired(store.id) > 0) food *= P.expiredBatchMult;
@@ -30710,6 +31450,7 @@ function crisisSignalWeights(store, day) {
   var labor = 0;
   if (lab.ratio >= P.laborRatioOpen) {
     labor = lab.ratio >= P.laborRatioSure ? 1 : P.baseWeight['劳资'] * (lab.arrears ? P.laborArrearsMult : 1) * 2;
+    if (labor < 1 && crisisPreventActive(store, '劳资', day)) labor *= P.accountabilityWeightMult;
   }
   return {
     '食安': _crisisClamp(food, 0, 1), '投诉发酵': complaint, '劳资': _crisisClamp(labor, 0, 1),
@@ -30854,11 +31595,24 @@ function crisisApplyImpulse(c, rowKey) {
     var eff = total - already;
     if (!eff) return;
     c.impulseBy[key] = total;
+    /* v2.2：记一笔宽容垫后的实际落账值（customers 域在 addImpulse 内按该层
+     * 会员占比打折，结案小结按实际值展示，与 pending 逐条对得上；customers
+     * 未加载时无此字段，小结回退读 impulseBy 矩阵原值）。 */
+    var pendBefore = -1;
+    try { pendBefore = ((GAME.state.customers && GAME.state.customers.pending) || []).length; } catch (e) {}
     try {
       if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers && typeof GAME.mut.customers.addImpulse === 'function') {
         GAME.mut.customers.addImpulse(storeId, seg, eff, P.segLag[seg], 'crisis');
       }
     } catch (e) {}
+    if (pendBefore >= 0) {
+      try {
+        var _pend = (GAME.state.customers && GAME.state.customers.pending) || [];
+        var got = 0;
+        for (var i = pendBefore; i < _pend.length; i++) { if (_pend[i] && _pend[i].storeId === storeId && _pend[i].seg === seg) got += _pend[i].delta; }
+        if (got) { if (!c.impulseActualBy) c.impulseActualBy = {}; c.impulseActualBy[key] = Math.round(((c.impulseActualBy[key] || 0) + got) * 100) / 100; }
+      } catch (e) {}
+    }
   }
   for (var i = 0; i < CRISIS_SEGS.length; i++) push(c.storeId, CRISIS_SEGS[i], row[CRISIS_SEGS[i]], P.capPerStoreSeg);
   /* 同城连带（食安爆发）：同城其他详细店各层连带，单独钳制 −3/层 */
@@ -30893,9 +31647,12 @@ function crisisOpenCase(omenId) {
   st.seq++;
   var c = {
     id: 'CX' + st.seq, kind: omen.kind, sub: omen.sub, storeId: omen.storeId,
-    level: 2, startDay: day, levelDay: day, deadlineDay: crisisWindowFor(2, null, day),
+    level: 2, maxLevel: 2, startDay: day, levelDay: day, deadlineDay: crisisWindowFor(2, null, day),
     heat: 45, sourceRef: omen.sourceRef || '', actions: [], quality: 0,
     state: '进行中', impulseBy: {}, testResult: null, fineAmount: 0, finePaid: false,
+    /* v2.2 追责线：结论种子预定（生成时定性），调查 2 天后揭晓 */
+    finding: crisisFindingFor(omen.kind, 'CX' + st.seq), findingReady: false,
+    investigationDay: -1, accountabilityDone: false, outcome: null,
   };
   c.deadlineDay = crisisWindowFor(2, c.id, day);
   /* 第三方检测结论种子预定（稿 §8.1 同理：生成时定性，查证/检测只是揭晓） */
@@ -30922,6 +31679,7 @@ function crisisEscalate(caseId) {
   if (crisisProtectionCap(day) < next) return null;
   if (next === 3 && (day - (st.counters.lastMajorDay || -999)) < CRISIS_PARAMS.majorGapDays) return null; // 重大 60 天 ≤1（只拦新升到 3 级，不拦同一危机 3→4 的官方推进）
   c.level = next;
+  c.maxLevel = Math.max(c.maxLevel || c.level, next);
   c.levelDay = day;
   c.deadlineDay = crisisWindowFor(next, c.id, day);
   c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + (next === 3 ? 25 : 15));
@@ -30952,6 +31710,7 @@ function crisisClose(caseId, how) {
   c.state = (how === '已结案' || c.level >= 4) ? '已结案' : '已平息';
   c.closedDay = day;
   c.closedHow = how || c.state;
+  c.outcome = crisisOutcome(c); // v2.2 结案小结：罚款 + 处置花费 + 分客层口碑冲击
   crisisLog(st, day, c.state + '：' + (c.sub || c.kind), c.id);
   crisisBumpEmit('close', { id: c.id, state: c.state });
   return c;
@@ -31020,6 +31779,11 @@ function crisisAct(targetId, actId, opts) {
   if (!c || c.state !== '进行中') return { ok: false, reason: '没有进行中的这条危机' };
   if (actId === 'revisit' && c.level >= 3) return { ok: false, reason: '事态未平息前不能请达人复访' };
   if (actId === 'mediaMeeting' && !crisisHasAct(c, 'statement')) return { ok: false, reason: '先发公开声明再开沟通会' };
+  /* v2.2 追责线前置：须内部调查已立项且结论已出；只追一次 */
+  if (actId === 'holdAccountable') {
+    if (!crisisHasAct(c, 'investigation') || !c.findingReady) return { ok: false, reason: '先立项调查，等查清楚了再追究责任' };
+    if (c.accountabilityDone) return { ok: false, reason: '已经追究过责任了' };
+  }
   var cost = crisisActCost(actId, c, opts);
   if (cost > 0) {
     var paid = false;
@@ -31035,6 +31799,17 @@ function crisisAct(targetId, actId, opts) {
     crisisMarkStoreClosure(c, days, day);
   }
   if (actId === 'qaVeto') { c.closureDays = Math.max(3, c.closureDays || 0); crisisMarkStoreClosure(c, c.closureDays, day); }
+  if (actId === 'investigation' && (typeof c.investigationDay !== 'number' || c.investigationDay < 0)) {
+    c.investigationDay = day; // v2.2：调查立项日，2 天后出结论（日推进产出）
+  }
+  if (actId === 'holdAccountable') {
+    /* v2.2 追责后果：该店同类信号 30 天权重减半（防复发），log 与动态留痕 */
+    c.accountabilityDone = true;
+    var _as = crisisStoreById(c.storeId);
+    if (_as) { _as.crisisPreventKind = c.kind; _as.crisisPreventUntil = day + CRISIS_PARAMS.accountabilityPreventDays; }
+    crisisLog(st, day, '追究责任：' + crisisAccountabilityLabel(c) + '（' + (c.finding || '') + '）· ' + (c.sub || c.kind), c.id);
+    crisisFeed(((crisisStoreById(c.storeId) || {}).name || '门店') + '已' + crisisAccountabilityLabel(c) + '，接下来会盯紧这家店。', '经营');
+  }
   if (actId === 'thirdTest') {
     if (c.testResult === '未检出') heatDelta = -30; else heatDelta = 5; // 检出须公开、先圈范围（稿 §6.4），止升靠封存/停业跟进
     c.testDone = true;
@@ -31087,6 +31862,13 @@ function crisisDayStep(st, day) {
   /* ② 进行中：观察期满结案；窗口到期未达标升级（闸门拦住顺延一天，不跳窗不硬升） */
   st.active.slice().forEach(function (c) {
     if (c.state !== '进行中') return;
+    /* v2.2 追责线：调查立项满 2 天出结论（结论种子已预定，这里只是揭晓） */
+    if (!c.findingReady && typeof c.investigationDay === 'number' && c.investigationDay >= 0 && day >= c.investigationDay + CRISIS_PARAMS.investigationDays) {
+      c.findingReady = true;
+      crisisLog(st, day, '查清楚了：' + (c.finding || '') + ' · ' + (c.sub || c.kind), c.id);
+      crisisFeed('调查有了结论：' + ((crisisStoreById(c.storeId) || {}).name || '门店') + '的「' + (c.sub || c.kind) + '」是' + (c.finding || '') + '，可以追究责任了。', '经营');
+      crisisBumpEmit('finding', { id: c.id, finding: c.finding });
+    }
     if (c.observing && c.level === 1) {
       if (day >= c.deadlineDay) crisisClose(c.id, '已平息');
       return;
@@ -31181,7 +31963,7 @@ function crisisWorkbenchHTML(center) {
     return '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + it.levelLabel + '</span><span>' + it.title + '</span>' +
       '<span style="color:var(--mut);font-weight:600">还剩 ' + it.daysLeft + ' 天</span>' +
       (it.closedUntil ? '<span class="pill">整顿中</span>' : '') +
-      '<span style="margin-left:auto">' + it.actions.map(function (a) {
+      '<span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + (it.caseId || it.omenId) + '">看看详情</button>' + it.actions.map(function (a) {
         return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + (it.caseId || it.omenId) + '" style="margin-left:6px">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
       }).join('') + '</span></div></div>';
   }).join('');
@@ -31193,6 +31975,14 @@ function crisisBindWorkbench(el, rerender) {
       var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
       try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
       if (typeof rerender === 'function') rerender();
+    });
+  });
+  /* v2.2：详情按钮在同一容器内切到处置详情，返回回到工作台条目 */
+  el.querySelectorAll('[data-crisis-detail]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.crisisDetail;
+      var draw = function () { el.innerHTML = crisisDetailHTML(id); crisisBindDetail(el, draw, rerender); };
+      draw();
     });
   });
 }
@@ -31212,7 +32002,231 @@ function crisisStoreBar(storeId) {
 function crisisStoreBarHTML(storeId) {
   var bar = crisisStoreBar(storeId);
   if (!bar.text) return '';
-  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (bar.active ? CRISIS_LEVEL_LABEL[crisisLevel(bar.caseId)] : bar.omen ? '苗头' : '留意') + '</span> ' + bar.text + (bar.closedUntil ? ' · 正在停业整顿' : '') + '</div>';
+  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (bar.active ? CRISIS_LEVEL_LABEL[crisisLevel(bar.caseId)] : bar.omen ? '苗头' : '留意') + '</span> ' + bar.text + (bar.closedUntil ? ' · 正在停业整顿' : '') + ((bar.caseId || bar.omenId) ? ' <button class="actBtn" data-crisis-detail="' + (bar.caseId || bar.omenId) + '" style="margin-left:8px">去处理</button>' : '') + '</div>';
+}
+
+/* ================= v2.2 处置详情入口（统一入口：一条危机全貌 + 平时总览 + 顶栏提示） =================
+ * 文案红线同稿 §12：只写店里出了什么事、还剩几天、要花多少钱、谁在处理；
+ * 不出现热度数值、权重、系数、质量分等实现表述。 */
+
+/* 还差什么才能把事态压回去（按级最低动作组合，稿 §6.4）：返回游戏语言的缺口清单 */
+function crisisMissingActs(c) {
+  var missing = [];
+  if (!c || c.state !== '进行中') return missing;
+  if (c.level === 2) {
+    if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
+    if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'verify')) missing.push('发一份公开声明，或先把差评核查一遍');
+  } else if (c.level === 3) {
+    if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+    if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
+    if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
+  } else if (c.level === 4) {
+    if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+    if (!crisisHasAct(c, 'rectify')) missing.push('按整改单逐项整改');
+    if (c.hasSuit && !crisisHasAct(c, 'lawsuitSettle')) missing.push('应诉或和解');
+  }
+  if (!missing.length && !crisisQualityMet(c)) missing.push('还得多做几件实事，光说不够');
+  return missing;
+}
+/* 这条危机到现在一共花了多少钱（处置花费 + 已缴罚款） */
+function crisisSpent(c) {
+  if (!c) return 0;
+  var s = 0;
+  (c.actions || []).forEach(function (x) { s += (x && x.cost) || 0; });
+  if (c.finePaid) s += c.fineAmount || 0;
+  return s;
+}
+/* 结案小结数据（v2.2 有后果·看得见）：罚款 + 处置花费 + 分客层口碑冲击汇总。
+ * 冲击取宽容垫后的实际落账值 impulseActualBy（与 customers pending 逐条对得上）；
+ * 老档无此字段时回退读 impulseBy 矩阵原值。 */
+function crisisOutcome(c) {
+  if (!c) return null;
+  if (c.outcome) return c.outcome;
+  var imp = { office: 0, student: 0, family: 0, tourist: 0 };
+  var linked = false;
+  var by = (c.impulseActualBy && Object.keys(c.impulseActualBy).length) ? c.impulseActualBy : (c.impulseBy || {});
+  Object.keys(by).forEach(function (k) {
+    var parts = k.split('|');
+    if (parts.length !== 2) return;
+    if (+parts[0] === c.storeId) { if (imp[parts[1]] != null) imp[parts[1]] += by[k]; }
+    else linked = true;
+  });
+  var worstSeg = 'office', worst = 0;
+  CRISIS_SEGS.forEach(function (sg) { if (imp[sg] < worst) { worst = imp[sg]; worstSeg = sg; } });
+  return {
+    state: c.state, fine: c.fineAmount || 0, spent: crisisSpent(c),
+    days: ((typeof c.closedDay === 'number' ? c.closedDay : crisisDay()) - (c.startDay || 0)),
+    maxLevel: c.maxLevel || c.level || 2, impulse: imp, worstSeg: worstSeg, worstVal: Math.round(worst * 100) / 100, linked: linked,
+  };
+}
+function crisisOutcomeHTML(caseId) {
+  var c = crisisFindCase(caseId);
+  if (!c) return '';
+  var oc = crisisOutcome(c);
+  var h = '<div style="font-size:12.5px;margin-top:6px">' + c.state + '，用了 ' + oc.days + ' 天，一共花了 ' + crisisMoney(oc.spent) + (oc.fine ? '（其中罚款 ' + crisisMoney(oc.fine) + '）' : '') + '。</div>';
+  var segs = CRISIS_SEGS.filter(function (sg) { return oc.impulse[sg] !== 0; }).sort(function (a, b) { return oc.impulse[a] - oc.impulse[b]; });
+  if (segs.length) {
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { return CRISIS_SEG_NAME[sg] + ' ' + (oc.impulse[sg] > 0 ? '+' : '') + oc.impulse[sg] + ' 分'; }).join('、') + '；' + CRISIS_SEG_NAME[oc.worstSeg] + '最受伤。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
+  } else {
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边没留下什么坏印象。</div>';
+  }
+  return h;
+}
+/* 详情页可做的动作（全中心，不分工作台）：排除苗头期预防动作与平息后复访 */
+var CRISIS_DETAIL_EXCLUDE = ['qaInspect', 'diagnosis', 'batchDispose', 'staffTalk', 'revisit'];
+function crisisDetailActs(c) {
+  return Object.keys(CRISIS_ACTIONS).filter(function (id) {
+    if (CRISIS_DETAIL_EXCLUDE.indexOf(id) >= 0) return false;
+    if (crisisHasAct(c, id) && id !== 'compensate' && id !== 'rectify') return false; // 做过的隐藏（赔偿与整改可重复）
+    return true;
+  }).map(function (id) {
+    var a = CRISIS_ACTIONS[id];
+    if (id === 'holdAccountable' && !c.findingReady) return null; // 结论未出时不给按钮，调查行另作提示
+    var label = id === 'holdAccountable' ? crisisAccountabilityLabel(c) : a.label;
+    var disabled = '', hint = '';
+    if (id === 'mediaMeeting' && !crisisHasAct(c, 'statement')) { disabled = ' disabled'; hint = '（先发公开声明）'; }
+    return { actId: id, label: label, cost: crisisActCost(id, c, {}), disabled: disabled, hint: hint };
+  }).filter(Boolean);
+}
+/* 一条危机/苗头的全貌（统一处置详情入口）：出了什么事、还剩几天、已做了什么、
+ * 还差什么、已花多少钱；已结案的给结案小结。宿主挂点见 SPLICE P8–P11。 */
+function crisisDetailHTML(targetId) {
+  var day = crisisDay();
+  var omen = crisisFindOmen(targetId);
+  var c = omen ? null : crisisFindCase(targetId);
+  if (!omen && !c) return '<div style="font-size:12.5px;color:var(--mut);padding:8px 0">这条已经处理完了，看看最近的记录吧。</div>';
+  var h = '';
+  if (omen) {
+    var s = crisisStoreById(omen.storeId);
+    if (omen.resolved) return '<div class="revCard glass" style="margin-bottom:8px"><div style="font-size:12.5px">这条苗头已经处理完了（' + (omen.resolvedHow || '') + '）。</div><div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">苗头</span><span>' + ((s && s.name) || '门店') + ' · ' + (omen.sub || omen.kind) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(omen, day) + ' 天</span></div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">苗头还在店里，没传开。现在处理，花小钱就能按下去；拖过这几天，就会传开。</div>';
+    h += '<div style="margin-top:8px">' + CRISIS_PREVENT_ACTS.map(function (id) {
+      var a = CRISIS_ACTIONS[id];
+      return '<button class="actBtn" data-crisis-act="' + id + '" data-crisis-target="' + omen.id + '" style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
+    }).join('') + '</div>';
+    h += '<div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+    return h;
+  }
+  var s2 = crisisStoreById(c.storeId);
+  var closed = c.state !== '进行中';
+  h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + CRISIS_LEVEL_LABEL[c.level] + '</span><span>' + crisisCaseTitle(c) + '</span>' +
+    (closed ? '<span style="color:var(--mut);font-weight:600">' + c.state + '</span>' : '<span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(c, day) + ' 天</span>') +
+    (c.closureUntil ? '<span class="pill">整顿中</span>' : '') + '</div>';
+  if (!closed) {
+    if (c.actions.length) {
+      h += '<div style="font-size:12.5px;margin-top:6px">已经做了：' + c.actions.map(function (x) {
+        var a = CRISIS_ACTIONS[x.actId];
+        var label = x.actId === 'holdAccountable' ? crisisAccountabilityLabel(c) : (a ? a.label : x.actId);
+        return label + (x.cost ? ' ' + crisisMoney(x.cost) : '');
+      }).join('、') + '。</div>';
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">还没动手，越拖越难收拾。</div>';
+    }
+    if (crisisHasAct(c, 'investigation')) {
+      if (c.findingReady) h += '<div style="font-size:12.5px;margin-top:6px">查清楚了：' + (c.finding || '') + '。</div>';
+      else h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">内部调查进行中，' + Math.max(0, (c.investigationDay + CRISIS_PARAMS.investigationDays) - day) + ' 天后出结论，出了结论才能追究责任。</div>';
+    }
+    var missing = crisisMissingActs(c);
+    h += '<div style="font-size:12.5px;margin-top:6px">' + (missing.length ? '要把事态压回去，还差：' + missing.join('、') + '。' : '该做的都做了，等事态平息。') + '</div>';
+    var acts = crisisDetailActs(c);
+    h += '<div style="margin-top:8px">' + acts.map(function (a) {
+      return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + c.id + '"' + a.disabled + ' style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + a.hint + '</button>';
+    }).join('') + '</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">到现在一共花了 ' + crisisMoney(crisisSpent(c)) + '。</div>';
+  } else {
+    h += crisisOutcomeHTML(c.id);
+  }
+  h += '<div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
+  return h;
+}
+/* 平时入口（审计风控工作台常驻总览）：进行中 / 苗头 / 最近结案；无事时给最近
+ * 大事记与风险店提示，不留白。宿主挂点见 SPLICE P11。 */
+function crisisOverviewHTML() {
+  var day = crisisDay();
+  var st = crisisState();
+  var h = '';
+  var act = crisisActive();
+  act.slice().sort(function (a, b) { return (b.level - a.level) || (crisisDaysLeft(a, day) - crisisDaysLeft(b, day)); }).forEach(function (c) {
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + CRISIS_LEVEL_LABEL[c.level] + '</span><span>' + crisisCaseTitle(c) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(c, day) + ' 天</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + c.id + '">去处理</button></span></div></div>';
+  });
+  var hasOmen = false;
+  st.omens.forEach(function (o) {
+    if (o.resolved) return;
+    hasOmen = true;
+    var s = crisisStoreById(o.storeId);
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">苗头</span><span>' + ((s && s.name) || '门店') + ' · ' + (o.sub || o.kind) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(o, day) + ' 天</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + o.id + '">去处理</button></span></div></div>';
+  });
+  var closed = st.active.filter(function (x) { return x.state !== '进行中'; }).slice(0, 3);
+  closed.forEach(function (c) {
+    var oc = crisisOutcome(c);
+    h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill">' + c.state + '</span><span>' + crisisCaseTitle(c) + '</span><span style="color:var(--mut);font-weight:600">一共花了 ' + crisisMoney(oc.spent) + '</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + c.id + '">看看结果</button></span></div></div>';
+  });
+  if (!act.length && !hasOmen && !closed.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);padding:4px 0">最近店里一切平稳。</div>';
+    var risky = [];
+    crisisStoreList().forEach(function (s) {
+      var r = crisisStoreRisk(s.id);
+      if (r.level !== '低') risky.push({ s: s, r: r });
+    });
+    risky.slice(0, 3).forEach(function (x) {
+      h += '<div style="font-size:12.5px;margin-top:6px">' + x.s.name + '要多留意：' + x.r.facts.join('；') + '。</div>';
+    });
+  } else if (!act.length && !hasOmen) {
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">最近处理过的事：</div>';
+    st.log.slice(0, 5).forEach(function (l) {
+      h += '<div style="font-size:12.5px;color:var(--mut)">第 ' + l.day + ' 天 · ' + l.text + '</div>';
+    });
+  }
+  return h;
+}
+/* 顶栏醒目提示数据口（v2.2）：最紧急的一条（级别高优先、剩天少优先）；
+ * 无进行中时退到最紧急的苗头；都没有返回 null。宿主挂点见 SPLICE P9。 */
+function crisisTopAlert() {
+  var day = crisisDay();
+  var act = crisisActive();
+  if (act.length) {
+    var sorted = act.slice().sort(function (a, b) { return (b.level - a.level) || (crisisDaysLeft(a, day) - crisisDaysLeft(b, day)); });
+    var c = sorted[0];
+    var left = crisisDaysLeft(c, day);
+    return { kind: 'case', targetId: c.id, caseId: c.id, title: crisisCaseTitle(c), levelLabel: CRISIS_LEVEL_LABEL[c.level], daysLeft: left, urgent: c.level >= 3 || left <= 1 };
+  }
+  var st = crisisState();
+  var omens = st.omens.filter(function (o) { return !o.resolved; });
+  if (omens.length) {
+    omens.sort(function (a, b) { return crisisDaysLeft(a, day) - crisisDaysLeft(b, day); });
+    var o = omens[0];
+    var s = crisisStoreById(o.storeId);
+    return { kind: 'omen', targetId: o.id, omenId: o.id, title: ((s && s.name) || '门店') + ' · ' + (o.sub || o.kind), levelLabel: '苗头', daysLeft: crisisDaysLeft(o, day), urgent: false };
+  }
+  return null;
+}
+function crisisTopAlertHTML() {
+  var a = crisisTopAlert();
+  if (!a) return '';
+  return '<div class="glass" style="padding:8px 12px;margin:8px 0;font-size:12.5px"><span class="pill warn">' + (a.urgent ? '急 · ' : '') + a.levelLabel + '</span> ' + a.title + ' · 还剩 ' + a.daysLeft + ' 天 <button class="actBtn" data-crisis-detail="' + a.targetId + '" style="margin-left:8px">去处理</button></div>';
+}
+/* 详情绑定：动作按钮走 crisisAct（扣款/达标/止升全在模块内结算），返回按钮回
+ * 上一级；详情按钮在同一容器内切到另一条的详情（总览/工作台/顶栏横条共用）。 */
+function crisisBindDetail(el, rerender, onBack) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  el.querySelectorAll('[data-crisis-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
+      try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
+      if (typeof rerender === 'function') rerender();
+    });
+  });
+  el.querySelectorAll('[data-crisis-back]').forEach(function (b) {
+    b.addEventListener('click', function () { var f = onBack || rerender; if (typeof f === 'function') f(); });
+  });
+  el.querySelectorAll('[data-crisis-detail]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.crisisDetail;
+      var draw = function () { el.innerHTML = crisisDetailHTML(id); crisisBindDetail(el, draw, onBack || rerender); };
+      draw();
+    });
+  });
 }
 
 /* ================= 注册 GAME.sel / GAME.mut + 日推进订阅 ================= */
@@ -31225,6 +32239,8 @@ try {
     GAME.sel.crisisXriskEntries = crisisXriskEntries;
     GAME.sel.crisisCenterItems = crisisCenterItems;
     GAME.sel.crisisStoreBar = crisisStoreBar;
+    GAME.sel.crisisTopAlert = crisisTopAlert;
+    GAME.sel.crisisOutcome = function (caseId) { var c = crisisFindCase(caseId); return c ? crisisOutcome(c) : null; };
     GAME.mut.crisis = {
       raiseOmen: function (kind, opts) { return crisisRaiseOmen(kind, opts); },
       openCase: function (omenId) { return crisisOpenCase(omenId); },
@@ -31248,6 +32264,12 @@ var CRISIS = {
   centerItems: crisisCenterItems, workbenchHTML: crisisWorkbenchHTML, bindWorkbench: crisisBindWorkbench,
   storeBar: crisisStoreBar, storeBarHTML: crisisStoreBarHTML,
   actions: CRISIS_ACTIONS, signalWeights: crisisSignalWeights,
+  /* v2.2 处置详情入口 */
+  detailHTML: crisisDetailHTML, overviewHTML: crisisOverviewHTML, bindDetail: crisisBindDetail,
+  topAlert: crisisTopAlert, topAlertHTML: crisisTopAlertHTML,
+  outcome: crisisOutcome, outcomeHTML: crisisOutcomeHTML,
+  missingActs: crisisMissingActs, spent: crisisSpent,
+  accountabilityLabel: crisisAccountabilityLabel, findingFor: crisisFindingFor,
 };
 CRISIS_READY = true;
 /* ================= 七系统 · kitchen/kitchen.js（sandbox/kitchen/kitchen.js 拼入，务必与源文件同步改） ================= */
@@ -34042,6 +35064,19 @@ function loadJs(src) { return new Promise((res, rej) => { const s = document.cre
     try { await import('./landmarks.js'); } catch (e) {}
   } catch (e) { console.warn('map boot failed', e); }
 })();
+/* 危机醒目横条（v2.2 P9）：最紧急的一条危机/苗头 +「去处理」直达详情。
+ * 随日界（GAME 'time'）刷新；点击「去处理」后横条位置切为详情，
+ * 返回按钮回到横条（bindDetail 的 onBack 缺省即 rerender）。 */
+if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
+  var _ca = document.createElement('div');
+  _ca.id = 'crisisTopAlert';
+  var _drawAlert = function () { _ca.innerHTML = CRISIS.topAlertHTML(); CRISIS.bindDetail(_ca, _drawAlert); };
+  _drawAlert();
+  /* 挂到顶栏下方横条位：#crisisTopAlertSlot 为 header 后的 fixed 容器，无危机时为空串、不占地方 */
+  var _slot = document.querySelector('#crisisTopAlertSlot');
+  if (_slot) _slot.appendChild(_ca);
+  if (typeof GAME !== 'undefined' && GAME.on) GAME.on('time', _drawAlert);
+}
 </script>
 </body>
 </html>
