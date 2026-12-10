@@ -76,6 +76,9 @@ function sim2Ensure() {
   var s2 = st.sim2;
   if (!s2 || typeof s2 !== 'object' || Array.isArray(s2)) s2 = st.sim2 = {};
   if (typeof s2.seqNext !== 'number' || !isFinite(s2.seqNext) || s2.seqNext < 1) s2.seqNext = 1;
+  /* 阶段 5 整切标记：v2.1 首次启动时由 save.js 写 { v: '2.1', day }；
+   * 老档无此字段时补 null，不丢档。 */
+  if (s2.cutover === undefined) s2.cutover = null;
   if (!Array.isArray(s2.snapMarks)) s2.snapMarks = [];
   if (!Array.isArray(s2.snapshots)) s2.snapshots = [];
   if (typeof s2.aggSeeded !== 'boolean') s2.aggSeeded = false;

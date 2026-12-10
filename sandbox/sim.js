@@ -26,6 +26,11 @@ function _hasGame() { return typeof GAME !== 'undefined' && GAME && typeof GAME 
 function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'object') ? GAME.state : null; }
 function _gNum(name) { return undefined; } // 保留桩：数值全局量一律用 typeof 直接读（见 SIM.data），不用 eval
 
+/* SIM V2 阶段 5 整切：V1 固定规则回退开关（模块级 var，不被 SIM.reset() 清）。
+ * 生产恒 false；只许测试夹具（无 cust2 的阶段 1 世界）与回退流程置 true。
+ * 守卫：SIM_V1_FALLBACK === true && (typeof CUST2_READY === 'undefined' || !CUST2_READY)。 */
+var SIM_V1_FALLBACK = false;
+
 const SIM = {
   engineVersion: 2,
   speed: 1, running: true,
@@ -38,7 +43,7 @@ const SIM = {
   // 性能：可播种主随机数（默认 0 时行为与旧版完全一致）、固定步累加器、对象池、脏标记、计数器
   seed: 0, _rng: null, _flowAcc: 0,
   _custPool: [], _poolStats: { created: 0, reused: 0 },
-  _sig: {}, _listeners: {}, _perf: { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 },
+  _sig: {}, _listeners: {}, _perf: { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0, v1FallbackConflict: 0 },
   _logPool: [],
   _curveSum: 0, _curveNorm: null, _dayFactorCache: {},
   AVG_TICKET: 33, RENT_PER_SQM: 120, LABOR_PER_DAY: 150, FOOD_COST_RATE: 0.38,
@@ -264,7 +269,10 @@ SIM._aggGenDay = function (day) {
       const idx = (SIM._aggDayIndex || (SIM._aggDayIndex = {}))[day] || ((SIM._aggDayIndex)[day] = {});
       const ia = idx[st.id] || (idx[st.id] = { n: 0, amtC: 0 });
       ia.n += orders; ia.amtC += amountC;
-      SIM._ev('agg.batch', st.id, ev.payload);
+      /* 阶段 5：批次事件只进 Tier B（_evB），不再进 Tier A——60 家聚合店每小时 1 批、
+       * 每天约 840 条 × 30 天会把主存档撑爆（ledger.js 设计稿：批次事件只进 Tier B）；
+       * 对账仍走 SIM._aggBatches（aggBatchesFor），不受影响。 */
+      SIM._evB('agg.batch', st.id, ev.payload);
     }
   }
   if (SIM._aggDayIndex) { const cut2 = day - 7; Object.keys(SIM._aggDayIndex).forEach(d => { if (+d <= cut2) delete SIM._aggDayIndex[d]; }); }
@@ -1455,12 +1463,14 @@ SIM.reset = function (opts) {
   SIM._payAgg = {}; SIM._delivSettledC = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = [];
   SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 }; SIM.dlvDailySlips = [];
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
-  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 };
+  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0, v1FallbackConflict: 0 };
   SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
   /* 阶段 2：Tier B 单份缓冲——SIM._tierB 即 SIM2.tierB（同一数组），reset 时长度置 0
-   * 不重新赋值，保证引用方不丢；顾客运行时缓冲一并清（cust2ResetRuntime）。 */
+   * 不重新赋值，保证引用方不丢；顾客运行时缓冲一并清（cust2ResetRuntime）。
+   * 阶段 5 整切：读档路径（opts.keepCust2DayStats）不洗当日统计（与员工侧
+   * keepEmp3DayStats 同款）；新开局 / 种子重建仍走全清。 */
   if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.length = 0; SIM._tierB = SIM2.tierB; } else { SIM._tierB = []; }
-  if (typeof cust2ResetRuntime === 'function') { try { cust2ResetRuntime(); } catch (e) {} }
+  if (typeof cust2ResetRuntime === 'function') { try { cust2ResetRuntime(opts && opts.keepCust2DayStats ? { keepDayStats: true } : undefined); } catch (e) {} }
   /* 阶段 3：清 sim2.emp3 进行中计划与升级队列（引用不重新赋值，SPEC §7.2 A）；
    * 读档路径（opts.keepEmp3DayStats）不洗当日统计与营收历史——sim2 已在
    * twinSaveRestorePayload 里恢复，reset 后 _saveRestoreSim 不再重写 emp3
@@ -1510,9 +1520,16 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (store.status === '停业整顿' || store.status === '装修中') return;
   const f = SIM.flowState(store);
   /* 阶段 2 就绪守卫：详细店只跑逐客到店（_custTick），不再同时跑聚合计数
-   * （到店算两遍是第 3 号坑）；未就绪时走旧路（旗舰店逐客、其余店聚合）。 */
-  if (typeof CUST2_READY !== 'undefined' && CUST2_READY) return SIM._custTick(store, minutes, f, hour);
+   * （到店算两遍是第 3 号坑）；未就绪时走旧路（旗舰店逐客、其余店聚合）。
+   * 阶段 5 整切：互斥守卫——CUST2 就绪且回退开关同时开时只走 V2 并计数
+   * （SIM._perf.v1FallbackConflict），绝不双跑；聚合分支（R1）只在开关开且
+   * CUST2 未就绪时可跑，否则开头即进 _custTick。 */
+  const _c2ready = (typeof CUST2_READY !== 'undefined' && CUST2_READY);
+  const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
+  if (_c2ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
+  if (_c2ready) return SIM._custTick(store, minutes, f, hour);
   if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
+  if (!_v1fb) return SIM._custTick(store, minutes, f, hour); // R1 已退役：开关关时聚合分支不跑
   const cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, capCook = cfg.capCook;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
@@ -1580,6 +1597,10 @@ SIM._custTick = function (store, minutes, f, hour) {
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
   const day = SIM.day;
   const ready = (typeof CUST2_READY !== 'undefined' && CUST2_READY);
+  /* 阶段 5 整切：互斥守卫（与 _flowStep 入口同款）——就绪且回退开关同时开时
+   * 只走 V2 并计数，不双跑；R2/R3 旧回退只在开关开且未就绪时可跑。 */
+  const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
+  if (ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
   const priceF = (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1;
   const ticket = SIM.AVG_TICKET * priceF;
   const ticketC = Math.round(ticket * 100);
@@ -1643,9 +1664,9 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (typeof _cust2NoteArrived === 'function') { try { _cust2NoteArrived(day, store.id, d.seg, hour); } catch (e) {} }
       }
     }
-  } else {
-    /* 旧旗舰店回退：旧客流到店（legacy 顾客一律走堂食座位链，channel='dine'，
-     * delivery 只决定结算路径，与旧行为一致）。 */
+  } else if (_v1fb) {
+    /* 旧旗舰店回退（R2，已退役）：旧客流到店（legacy 顾客一律走堂食座位链，channel='dine'，
+     * delivery 只决定结算路径，与旧行为一致）。仅回退开关开时可跑。 */
     if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + _simIdNum(store.id) * 7919 + SIM.day); f._rngDay = SIM.day; }
     const rng = f._rng;
     const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];
@@ -1780,13 +1801,15 @@ SIM._custTick = function (store, minutes, f, hour) {
               payN++; payC += ticketC;
               if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {} }
             }
-            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC); } catch (e) {} }
+            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC, c.channel); } catch (e) {} }
             /* 每位结账顾客 1 条评价（外卖也有；causeSeq 指向上环结账/点单事件） */
             let stars = 4;
             if (typeof _cust2ReviewStarsFor === 'function') { try { stars = _cust2ReviewStarsFor(c.id, c.waitMin, priceF, c.seg); } catch (e) {} }
             if (typeof _cust2NoteReview === 'function') { try { _cust2NoteReview(day, store.id, stars); } catch (e) {} }
             if (typeof SIM._evB === 'function') { try { SIM._evB('cust.review', store.id, { seg: c.seg, stars: stars, waitMin: Math.round(c.waitMin * 10) / 10, priceFactor: priceF }, paySeq || c.seq); } catch (e) {} }
-          } else {
+          } else if (_v1fb) {
+            /* R3 已退役的逐客结账分支：与 R2 同一回退的结算一半，只许成对出现；
+             * 仅回退开关开时可跑；ready 为真时只走切片末一次 _emitPay。 */
             if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
             else {
               f.todayPaid++; f.todayRev += c.ticket;

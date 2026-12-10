@@ -91,6 +91,10 @@
 var TWIN_SAVE_FORMAT = 1;
 var TWIN_GAME_VERSION = 'v1.8';
 var TWIN_SAVE_KEY = 'twin_save_v1';
+/* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
+ * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
+ * 不进云同步（与 Tier B sidecar 同款：只同步主档）。 */
+var TWIN_SAVE_BAK_KEY = 'twin_save_v1_bak';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -157,15 +161,15 @@ function _saveRestoreSim(snap) {
   if (typeof SIM === 'undefined' || !SIM) return { ok: false, reason: 'no SIM' };
   if (!snap || typeof snap !== 'object') {
     /* 无 sim 快照的旧档：仍走读档路径——sim2 已在上游恢复，reset 不洗
-     * emp3 当日统计（v2.0 问题 ①），随后清掉无在途单的僵尸厨师。 */
-    try { SIM.reset({ keepEmp3DayStats: true }); SIM.bind(); } catch (e) {}
+     * emp3 当日统计（v2.0 问题 ①）与 cust2 当日统计（v2.1 同款修复），随后清掉无在途单的僵尸厨师。 */
+    try { SIM.reset({ keepEmp3DayStats: true, keepCust2DayStats: true }); SIM.bind(); } catch (e) {}
     try { if (typeof emp3ClearOrphanedOrders === 'function') emp3ClearOrphanedOrders(); } catch (e) {}
     return { ok: false, reason: 'no sim snapshot' };
   }
-  /* 读档路径：sim2（含 emp3 当日统计）已在上游恢复，SIM.reset() 不得洗它
+  /* 读档路径：sim2（含 emp3 / cust2 当日统计）已在上游恢复，SIM.reset() 不得洗它
    * （v2.0 问题 ①：旧实现 reset → emp3ResetRuntime 全清 dayStats/revHist，
-   * 读档后即刻 cookN=0）；其余运行时状态（队列/流程/今日累计）仍全清。 */
-  try { SIM.reset({ keepEmp3DayStats: true }); } catch (e) {}
+   * 读档后即刻 cookN=0；v2.1 同款：cust2 当日统计亦保留）；其余运行时状态（队列/流程/今日累计）仍全清。 */
+  try { SIM.reset({ keepEmp3DayStats: true, keepCust2DayStats: true }); } catch (e) {}
   if (Number.isFinite(snap.day)) SIM.day = snap.day;
   if (Number.isFinite(snap.min)) SIM.min = snap.min;
   if (snap.speed === 0 || snap.speed === 1 || snap.speed === 2 || snap.speed === 4) SIM.speed = snap.speed;
@@ -637,20 +641,45 @@ function twinEvlogSidecarRestore(storage) {
 }
 
 /* ---------------- 启动 / 自动保存 / 手动保存 ---------------- */
+/* 阶段 5：写整切标记（只写一次）。首次 v2.1 启动时，若 sim2.cutover 为空，
+ * 写 { v: '2.1', day }——「这份档已过整切」的标记，不随每次保存改写。 */
+function _saveMarkCutover() {
+  try {
+    if (typeof sim2Ensure === 'function') sim2Ensure();
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state) return false;
+    var s2 = GAME.state.sim2;
+    if (!s2 || typeof s2 !== 'object') return false;
+    if (!s2.cutover) { s2.cutover = { v: '2.1', day: GAME.state.time.day }; return true; }
+  } catch (e) {}
+  return false;
+}
+
 /* 启动：有档恢复，无档或档损坏则种子开新局并立即存一份。
  * 返回 { ok, restored, seeded, reason?, savedDay, format, gameVersion }。 */
 function twinSaveBoot(storage) {
   var loaded = twinSaveLoad(storage);
   if (loaded.ok) {
+    /* 阶段 5 迁移：待迁移旧档（cutover 为空）先把 payload 原文抄进备份键，
+     * 再恢复、再写 cutover 标记；备份写入失败不阻塞启动，但返回里记 backup: false。 */
+    var st = storage || twinSaveStorage();
+    var needsMig = !(loaded.payload.game && loaded.payload.game.sim2 && loaded.payload.game.sim2.cutover);
+    var backup = undefined;
+    if (needsMig && st) {
+      try {
+        var raw0 = st.getItem(TWIN_SAVE_KEY);
+        if (raw0) { var br = _saveWriteKey(st, TWIN_SAVE_BAK_KEY, raw0); backup = !!br.ok; }
+      } catch (e) { backup = false; }
+    }
     var r = twinSaveRestorePayload(loaded.payload);
     if (r.ok) {
       try { twinEvlogSidecarRestore(storage || twinSaveStorage()); } catch (e) {}
+      _saveMarkCutover();
       _saveLast = {
         format: loaded.payload.format, gameVersion: loaded.payload.gameVersion,
         savedAt: loaded.payload.savedAt, savedDay: loaded.payload.savedDay, bytes: loaded.bytes || -1
       };
       try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
-      return { ok: true, restored: true, seeded: !!r.seeded, partial: !!r.partial, savedDay: r.savedDay, format: r.format, gameVersion: r.gameVersion, sim: r.sim };
+      return { ok: true, restored: true, seeded: !!r.seeded, partial: !!r.partial, savedDay: r.savedDay, format: r.format, gameVersion: r.gameVersion, sim: r.sim, backup: backup };
     }
     return twinSaveBootFresh(storage, 'restore failed: ' + (r.reason || ''));
   }
@@ -688,6 +717,8 @@ function twinSaveBootFresh(storage, reason) {
    * （twin.html 顶部那次）已记的单会留进 stats，与 SIM.today 对不上
    * （实测 63 vs 113）。force=true：天数没变，delivDayReset 默认会 early-return。只清当日计数，复购率保留。 */
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(SIM.day, true); } catch (e) {} }
+  /* 阶段 5：新开局同样写整切标记（这份档生来就是 v2.1 之后的档）。 */
+  try { _saveMarkCutover(); } catch (e) {}
   try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
   var w = twinSaveNow(storage);
   return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };

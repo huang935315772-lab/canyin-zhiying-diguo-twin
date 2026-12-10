@@ -345,7 +345,7 @@ EMP3_UI_READY = true;
  *     标记就是后一区块的 start 标记，改 end 时须同步改前一区块）：
  *     { file: "sandbox/employee/emp3-ui.js",
  *       start: "/* ================= 员工到店 · 界面层（sandbox/employee/emp3-ui.js 拼入，务必与源文件同步改） ================= *\/",
- *       end: "/* ================= SIM V2 阶段 3 · 员工 Agent（sandbox/employee/emp3.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *       end: "/* ================= 七系统 · acquire/acquire.js（sandbox/acquire/acquire.js 拼入，务必与源文件同步改） ================= *\/" }，
  *     具体落在哪两个区块之间，由集成组按 EMP3-SPLICE.md 的拼入顺序定（emp3-ui.js
  *     紧跟 emp3.js 之后）；若 emp3.js 区块尚未建，先把本文件拼在 cust2.js 区块
  *     之后，emp3.js 落地后再挪到它后面——顺序只影响卡片亮起时机，不影响页面。

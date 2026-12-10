@@ -888,16 +888,21 @@ function immStoreVisit(storeId) {
   var cookLabel = cookAvg == null ? '暂无数据' : cookAvg < 16 ? '顺畅' : cookAvg <= 25 ? '偏慢' : '告急';
   var praise = st.praiseLog[storeId];
   var canPraise = !(praise && day - praise.day < 7);
-  /* v1.8 重版：今日客流按店拆分读 SIM.flowState（todayPaid/todayRev/todayArrived），
-   * 无 flowState 时为 null，界面显示「—」，不编数。 */
+  /* 阶段 5：今日客流按店拆分读顾客日统计适配层 CUST2UI.storeToday（结算真相，
+   * 含外卖）；CUST2 未就绪 / 无日统计时回退 SIM.flowState（堂食 + 自提口径，
+   * 不含外卖）。无 flowState 时为 null，界面显示「—」，不编数。 */
   var flow = null;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
+  var _ct = null;
+  try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function') _ct = CUST2UI.storeToday(s); } catch (e) {}
+  var _useCt = !!(_ct && _ct.hasDayStats);
   return {
     storeId: storeId, storeName: s.name, health: health, mgrName: mgrName, mgrPid: mgrPid,
     mgrSatisfaction: mgrRec ? mgrRec.satisfaction : null, mgrMood: mgrRec ? mgrRec.mood : null, mgrStress: mgrRec ? mgrRec.stress : null,
     line: line, cookAvg: cookAvg, cookLabel: cookLabel, badToday: badToday,
-    todayOrders: flow ? (flow.todayPaid || 0) : null, todayRev: flow ? (flow.todayRev || 0) : null,
-    todayArrived: flow ? (flow.todayArrived || 0) : null,
+    todayOrders: _useCt ? _ct.paid : (flow ? (flow.todayPaid || 0) : null),
+    todayRev: _useCt ? _ct.rev : (flow ? (flow.todayRev || 0) : null),
+    todayArrived: _useCt ? _ct.arrived : (flow ? (flow.todayArrived || 0) : null),
     canPraise: canPraise, praiseCooldownDays: canPraise ? 0 : 7 - (day - praise.day),
   };
 }
@@ -945,7 +950,9 @@ function immStoreScene(storeId) {
     line: base.line, cookAvg: base.cookAvg, cookLabel: base.cookLabel, badToday: base.badToday,
     canPraise: base.canPraise, praiseCooldownDays: base.praiseCooldownDays,
     todayOrders: base.todayOrders, todayRev: base.todayRev, todayArrived: base.todayArrived,
-    todayDeliv: f.todayDeliv || 0,
+    /* 阶段 5：今日外卖单读渠道拆分 byChannel.deliv（结算真相）；无拆分时为 null，
+     * 界面写「—」不编数（immersion-ui.js 的 num() 遇 null 即写「—」）。 */
+    todayDeliv: (function () { try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function') { var _t = CUST2UI.storeToday(s); if (_t && _t.byChannel) return _t.byChannel.deliv; } } catch (e) {} return null; })(),
     hall: { queue: queue, seated: seated, served: f.served || 0, paying: f.paying || 0, lost: lost, arrived: f.todayArrived || 0, note: hallNote },
     kitchen: { toCook: toCook, cooking: cooking, ready: ready, note: kitchenNote, covName: covName, covKm: covKm },
   };

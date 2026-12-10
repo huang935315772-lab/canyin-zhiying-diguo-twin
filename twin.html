@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.0）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.1）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -2035,6 +2035,32 @@ $('#sheetExport').addEventListener('click', () => {
 });
 $('#sheetWrap').addEventListener('click', e => { if (e.target.id === 'sheetWrap') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); $('#evPanel').classList.remove('on'); const cs = document.getElementById('crSheet'); if (cs) cs.classList.remove('on'); } });
+/* v2.1 回看入口接线（REPLAY-SPLICE.md §3）：data-replay-* 统一委托；打开即快照、只读、不写存档，关闭即回 live 界面。 */
+document.addEventListener('click', function (e) {
+  var t = (e.target && e.target.closest) ? e.target.closest('[data-replay-day],[data-replay-open],[data-replay-tab],[data-replay-cat],[data-replay-chain]') : null;
+  if (!t) return;
+  if (typeof REPLAYUI === 'undefined' || typeof REPLAY_UI_READY === 'undefined' || !REPLAY_UI_READY) return;
+  var B = document.getElementById('sheetBody'); if (!B) return;
+  var _day = t.getAttribute('data-replay-day');
+  var _store = t.getAttribute('data-replay-store');
+  var d = (_day != null && _day !== '') ? +_day : null;
+  var sId = (_store != null && _store !== '') ? +_store : null;
+  var html = null;
+  try {
+    if (t.getAttribute('data-replay-open') === 'daylist') html = REPLAYUI.dayListHTML();
+    else if (t.hasAttribute('data-replay-chain')) { var ch = (typeof REPLAY !== 'undefined' && REPLAY.chain) ? REPLAY.chain(+t.getAttribute('data-replay-chain')) : null; html = REPLAYUI.chainHTML(ch); }
+    else if (t.getAttribute('data-replay-tab') === 'events') html = REPLAYUI.openEvents(d, sId);
+    else if (t.hasAttribute('data-replay-cat')) html = REPLAYUI.openEvents(d, sId, t.getAttribute('data-replay-cat'));
+    else if (t.hasAttribute('data-replay-day')) html = REPLAYUI.openDay(d, sId);
+  } catch (err) { return; }
+  if (!html) return;
+  document.getElementById('sheetWrap').classList.add('on');
+  var _st = document.getElementById('sheetTitle'); if (_st) _st.textContent = '回看';
+  var _ss = document.getElementById('sheetSub'); if (_ss) _ss.textContent = '只能看，不能改——那天的账已经结了。';
+  var _tabs = document.getElementById('sheetTabs'); if (_tabs) _tabs.innerHTML = '';
+  B.innerHTML = html;
+  B.scrollTop = 0;
+});
 window.twinOpenStoreDetail = function (nameOrId) {
   const st = (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) ? (BIZ.storesX.find(x => x.name === nameOrId || x.id === nameOrId) || BIZ.storesX[0]) : null;
   if (!st) return;
@@ -2189,6 +2215,8 @@ function storeDetail(B, s) {
   if (typeof CUST2UI !== 'undefined' && CUST2UI.storeFlowHTML) { try {
     var _c2Html = CUST2UI.storeFlowHTML(s);
     if (_c2Html) { var _c2d = document.createElement('div'); _c2d.innerHTML = _c2Html;
+      /* v2.1 回看深链（REPLAY-SPLICE.md §3.2）：「今天店里的客人」卡底部「看看这家店前几天」。 */
+      if (typeof REPLAYUI !== 'undefined' && REPLAYUI.storeLinkHTML) { try { _c2d.innerHTML += REPLAYUI.storeLinkHTML(s.id); } catch (e) {} }
       var _g2 = B.querySelector('.grid2');
       if (_g2) B.insertBefore(_c2d, _g2); else B.appendChild(_c2d); } } catch (e) {} }
   if (typeof EMP3UI !== 'undefined' && EMP3UI.storeKitchenHTML) { try {
@@ -3183,6 +3211,9 @@ function renderMod(el, d, mod) {
         '<div id="frStoreTbl" style="max-height:220px;overflow:auto"></div>' +
       '</div>' +
     '</div>';
+
+    /* v2.1 回看主入口（REPLAY-SPLICE.md §3.1 退化形态：总表是按月行、无按日行表，故放单个入口按钮 + 日期列表）。 */
+    if (typeof REPLAYUI !== 'undefined' && REPLAYUI.dayListButtonHTML) { try { var _frBtnM = document.getElementById('frBtnM'); if (_frBtnM) { _frBtnM.insertAdjacentHTML('beforebegin', REPLAYUI.dayListButtonHTML()); var _frRb = _frBtnM.previousElementSibling; if (_frRb) _frRb.className = 'actBtn blue'; } } catch (e) {} }
 
     let _frChart = null;
     const updateFinReport = () => {
@@ -4652,16 +4683,21 @@ function immStoreVisit(storeId) {
   var cookLabel = cookAvg == null ? '暂无数据' : cookAvg < 16 ? '顺畅' : cookAvg <= 25 ? '偏慢' : '告急';
   var praise = st.praiseLog[storeId];
   var canPraise = !(praise && day - praise.day < 7);
-  /* v1.8 重版：今日客流按店拆分读 SIM.flowState（todayPaid/todayRev/todayArrived），
-   * 无 flowState 时为 null，界面显示「—」，不编数。 */
+  /* 阶段 5：今日客流按店拆分读顾客日统计适配层 CUST2UI.storeToday（结算真相，
+   * 含外卖）；CUST2 未就绪 / 无日统计时回退 SIM.flowState（堂食 + 自提口径，
+   * 不含外卖）。无 flowState 时为 null，界面显示「—」，不编数。 */
   var flow = null;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') flow = SIM.flowState(s); } catch (e) {}
+  var _ct = null;
+  try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function') _ct = CUST2UI.storeToday(s); } catch (e) {}
+  var _useCt = !!(_ct && _ct.hasDayStats);
   return {
     storeId: storeId, storeName: s.name, health: health, mgrName: mgrName, mgrPid: mgrPid,
     mgrSatisfaction: mgrRec ? mgrRec.satisfaction : null, mgrMood: mgrRec ? mgrRec.mood : null, mgrStress: mgrRec ? mgrRec.stress : null,
     line: line, cookAvg: cookAvg, cookLabel: cookLabel, badToday: badToday,
-    todayOrders: flow ? (flow.todayPaid || 0) : null, todayRev: flow ? (flow.todayRev || 0) : null,
-    todayArrived: flow ? (flow.todayArrived || 0) : null,
+    todayOrders: _useCt ? _ct.paid : (flow ? (flow.todayPaid || 0) : null),
+    todayRev: _useCt ? _ct.rev : (flow ? (flow.todayRev || 0) : null),
+    todayArrived: _useCt ? _ct.arrived : (flow ? (flow.todayArrived || 0) : null),
     canPraise: canPraise, praiseCooldownDays: canPraise ? 0 : 7 - (day - praise.day),
   };
 }
@@ -4709,7 +4745,9 @@ function immStoreScene(storeId) {
     line: base.line, cookAvg: base.cookAvg, cookLabel: base.cookLabel, badToday: base.badToday,
     canPraise: base.canPraise, praiseCooldownDays: base.praiseCooldownDays,
     todayOrders: base.todayOrders, todayRev: base.todayRev, todayArrived: base.todayArrived,
-    todayDeliv: f.todayDeliv || 0,
+    /* 阶段 5：今日外卖单读渠道拆分 byChannel.deliv（结算真相）；无拆分时为 null，
+     * 界面写「—」不编数（immersion-ui.js 的 num() 遇 null 即写「—」）。 */
+    todayDeliv: (function () { try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.storeToday === 'function') { var _t = CUST2UI.storeToday(s); if (_t && _t.byChannel) return _t.byChannel.deliv; } } catch (e) {} return null; })(),
     hall: { queue: queue, seated: seated, served: f.served || 0, paying: f.paying || 0, lost: lost, arrived: f.todayArrived || 0, note: hallNote },
     kitchen: { toCook: toCook, cooking: cooking, ready: ready, note: kitchenNote, covName: covName, covKm: covKm },
   };
@@ -8601,6 +8639,9 @@ function sim2Ensure() {
   var s2 = st.sim2;
   if (!s2 || typeof s2 !== 'object' || Array.isArray(s2)) s2 = st.sim2 = {};
   if (typeof s2.seqNext !== 'number' || !isFinite(s2.seqNext) || s2.seqNext < 1) s2.seqNext = 1;
+  /* 阶段 5 整切标记：v2.1 首次启动时由 save.js 写 { v: '2.1', day }；
+   * 老档无此字段时补 null，不丢档。 */
+  if (s2.cutover === undefined) s2.cutover = null;
   if (!Array.isArray(s2.snapMarks)) s2.snapMarks = [];
   if (!Array.isArray(s2.snapshots)) s2.snapshots = [];
   if (typeof s2.aggSeeded !== 'boolean') s2.aggSeeded = false;
@@ -8857,6 +8898,11 @@ function _hasGame() { return typeof GAME !== 'undefined' && GAME && typeof GAME 
 function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'object') ? GAME.state : null; }
 function _gNum(name) { return undefined; } // 保留桩：数值全局量一律用 typeof 直接读（见 SIM.data），不用 eval
 
+/* SIM V2 阶段 5 整切：V1 固定规则回退开关（模块级 var，不被 SIM.reset() 清）。
+ * 生产恒 false；只许测试夹具（无 cust2 的阶段 1 世界）与回退流程置 true。
+ * 守卫：SIM_V1_FALLBACK === true && (typeof CUST2_READY === 'undefined' || !CUST2_READY)。 */
+var SIM_V1_FALLBACK = false;
+
 const SIM = {
   engineVersion: 2,
   speed: 1, running: true,
@@ -8869,7 +8915,7 @@ const SIM = {
   // 性能：可播种主随机数（默认 0 时行为与旧版完全一致）、固定步累加器、对象池、脏标记、计数器
   seed: 0, _rng: null, _flowAcc: 0,
   _custPool: [], _poolStats: { created: 0, reused: 0 },
-  _sig: {}, _listeners: {}, _perf: { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 },
+  _sig: {}, _listeners: {}, _perf: { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0, v1FallbackConflict: 0 },
   _logPool: [],
   _curveSum: 0, _curveNorm: null, _dayFactorCache: {},
   AVG_TICKET: 33, RENT_PER_SQM: 120, LABOR_PER_DAY: 150, FOOD_COST_RATE: 0.38,
@@ -9095,7 +9141,10 @@ SIM._aggGenDay = function (day) {
       const idx = (SIM._aggDayIndex || (SIM._aggDayIndex = {}))[day] || ((SIM._aggDayIndex)[day] = {});
       const ia = idx[st.id] || (idx[st.id] = { n: 0, amtC: 0 });
       ia.n += orders; ia.amtC += amountC;
-      SIM._ev('agg.batch', st.id, ev.payload);
+      /* 阶段 5：批次事件只进 Tier B（_evB），不再进 Tier A——60 家聚合店每小时 1 批、
+       * 每天约 840 条 × 30 天会把主存档撑爆（ledger.js 设计稿：批次事件只进 Tier B）；
+       * 对账仍走 SIM._aggBatches（aggBatchesFor），不受影响。 */
+      SIM._evB('agg.batch', st.id, ev.payload);
     }
   }
   if (SIM._aggDayIndex) { const cut2 = day - 7; Object.keys(SIM._aggDayIndex).forEach(d => { if (+d <= cut2) delete SIM._aggDayIndex[d]; }); }
@@ -10286,12 +10335,14 @@ SIM.reset = function (opts) {
   SIM._payAgg = {}; SIM._delivSettledC = {}; SIM._payEvents = []; SIM._aggBatches = []; SIM._aggGenDays = {}; SIM._aggDayIndex = {}; SIM._invEvents = [];
   SIM.payroll = { slips: [], arrears: [], storeAccruedC: {}, lastSlipDay: -1 }; SIM.dlvDailySlips = [];
   SIM.flagshipId = null; SIM.speed = 1; SIM.running = true;
-  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0 };
+  SIM._flowAcc = 0; SIM._sig = {}; SIM._perf = { deptScanned: 0, deptSkipped: 0, ticks: 0, totalMs: 0, maxTickMs: 0, lastTickMs: 0, v1FallbackConflict: 0 };
   SIM.day = SIM.data.day(); SIM.min = SIM.data.min(); SIM.lastHour = Math.floor(SIM.min / 60);
   /* 阶段 2：Tier B 单份缓冲——SIM._tierB 即 SIM2.tierB（同一数组），reset 时长度置 0
-   * 不重新赋值，保证引用方不丢；顾客运行时缓冲一并清（cust2ResetRuntime）。 */
+   * 不重新赋值，保证引用方不丢；顾客运行时缓冲一并清（cust2ResetRuntime）。
+   * 阶段 5 整切：读档路径（opts.keepCust2DayStats）不洗当日统计（与员工侧
+   * keepEmp3DayStats 同款）；新开局 / 种子重建仍走全清。 */
   if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) { SIM2.tierB.length = 0; SIM._tierB = SIM2.tierB; } else { SIM._tierB = []; }
-  if (typeof cust2ResetRuntime === 'function') { try { cust2ResetRuntime(); } catch (e) {} }
+  if (typeof cust2ResetRuntime === 'function') { try { cust2ResetRuntime(opts && opts.keepCust2DayStats ? { keepDayStats: true } : undefined); } catch (e) {} }
   /* 阶段 3：清 sim2.emp3 进行中计划与升级队列（引用不重新赋值，SPEC §7.2 A）；
    * 读档路径（opts.keepEmp3DayStats）不洗当日统计与营收历史——sim2 已在
    * twinSaveRestorePayload 里恢复，reset 后 _saveRestoreSim 不再重写 emp3
@@ -10341,9 +10392,16 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (store.status === '停业整顿' || store.status === '装修中') return;
   const f = SIM.flowState(store);
   /* 阶段 2 就绪守卫：详细店只跑逐客到店（_custTick），不再同时跑聚合计数
-   * （到店算两遍是第 3 号坑）；未就绪时走旧路（旗舰店逐客、其余店聚合）。 */
-  if (typeof CUST2_READY !== 'undefined' && CUST2_READY) return SIM._custTick(store, minutes, f, hour);
+   * （到店算两遍是第 3 号坑）；未就绪时走旧路（旗舰店逐客、其余店聚合）。
+   * 阶段 5 整切：互斥守卫——CUST2 就绪且回退开关同时开时只走 V2 并计数
+   * （SIM._perf.v1FallbackConflict），绝不双跑；聚合分支（R1）只在开关开且
+   * CUST2 未就绪时可跑，否则开头即进 _custTick。 */
+  const _c2ready = (typeof CUST2_READY !== 'undefined' && CUST2_READY);
+  const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
+  if (_c2ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
+  if (_c2ready) return SIM._custTick(store, minutes, f, hour);
   if (SIM.flagshipId === store.id) return SIM._flagshipTick(store, minutes, f, hour);
+  if (!_v1fb) return SIM._custTick(store, minutes, f, hour); // R1 已退役：开关关时聚合分支不跑
   const cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, capCook = cfg.capCook;
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
@@ -10411,6 +10469,10 @@ SIM._custTick = function (store, minutes, f, hour) {
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
   const day = SIM.day;
   const ready = (typeof CUST2_READY !== 'undefined' && CUST2_READY);
+  /* 阶段 5 整切：互斥守卫（与 _flowStep 入口同款）——就绪且回退开关同时开时
+   * 只走 V2 并计数，不双跑；R2/R3 旧回退只在开关开且未就绪时可跑。 */
+  const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
+  if (ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
   const priceF = (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1;
   const ticket = SIM.AVG_TICKET * priceF;
   const ticketC = Math.round(ticket * 100);
@@ -10474,9 +10536,9 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (typeof _cust2NoteArrived === 'function') { try { _cust2NoteArrived(day, store.id, d.seg, hour); } catch (e) {} }
       }
     }
-  } else {
-    /* 旧旗舰店回退：旧客流到店（legacy 顾客一律走堂食座位链，channel='dine'，
-     * delivery 只决定结算路径，与旧行为一致）。 */
+  } else if (_v1fb) {
+    /* 旧旗舰店回退（R2，已退役）：旧客流到店（legacy 顾客一律走堂食座位链，channel='dine'，
+     * delivery 只决定结算路径，与旧行为一致）。仅回退开关开时可跑。 */
     if (f._rngDay !== SIM.day) { f._rng = _simRng(SIM.seed * 31 + _simIdNum(store.id) * 7919 + SIM.day); f._rngDay = SIM.day; }
     const rng = f._rng;
     const expected = SIM.expectedTraffic(store, SIM.day, f) * SIM._curvePerMin[hour];
@@ -10611,13 +10673,15 @@ SIM._custTick = function (store, minutes, f, hour) {
               payN++; payC += ticketC;
               if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {} }
             }
-            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC); } catch (e) {} }
+            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC, c.channel); } catch (e) {} }
             /* 每位结账顾客 1 条评价（外卖也有；causeSeq 指向上环结账/点单事件） */
             let stars = 4;
             if (typeof _cust2ReviewStarsFor === 'function') { try { stars = _cust2ReviewStarsFor(c.id, c.waitMin, priceF, c.seg); } catch (e) {} }
             if (typeof _cust2NoteReview === 'function') { try { _cust2NoteReview(day, store.id, stars); } catch (e) {} }
             if (typeof SIM._evB === 'function') { try { SIM._evB('cust.review', store.id, { seg: c.seg, stars: stars, waitMin: Math.round(c.waitMin * 10) / 10, priceFactor: priceF }, paySeq || c.seq); } catch (e) {} }
-          } else {
+          } else if (_v1fb) {
+            /* R3 已退役的逐客结账分支：与 R2 同一回退的结算一半，只许成对出现；
+             * 仅回退开关开时可跑；ready 为真时只走切片末一次 _emitPay。 */
             if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
             else {
               f.todayPaid++; f.todayRev += c.ticket;
@@ -10949,6 +11013,844 @@ SIM._projRule = function (ev) {
 };
 /* ---- 引擎接入：绑定门店与时钟，补跑今日开市至今的客流 ---- */
 try { SIM.bind(); } catch (e) {}
+/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */
+/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） =================
+ * 依据：sandbox/SIMV2-STAGE5-SPEC.md §3（回放 UI，只读模式）与
+ * sandbox/REPLAY-UI-DRAFT.md（界面组草案）。
+ *
+ * 只读铁律（SPEC §3.4）：本文件只读以下六样——GAME.state.evlog、
+ * SIM2.tierB、GAME.state.sim2.snapshots/snapMarks、GAME.state.money.journalDaily、
+ * SIM2.balanceAt()、SIM.cashHistory（第六样，§3.1 日现金口径主取，2026-12-11
+ * 补裁决加；只读：只查条目，不许 push / shift / 改写——cashHistory 是运行期
+ * 数组，写一次即污染当日记录）。不调 GAME.mut、LEDGER.post、SIM.tick、SIM.schedule、
+ * SIM._ev / SIM._evB，不写任何状态、不碰模拟、不产生事件。
+ * 投影在打开那一刻一次算好（纯对象，与 live 状态断开引用——只取原始值字段，
+ * 不留 dayStats 等 live 对象的引用）；打开后 live 时钟继续推进，投影内容不变。
+ *
+ * 能给什么、不能给什么（SPEC §3.1，先定边界再写界面）：
+ *   给得出：每店当日营收（Tier A store.pay 汇总）与单数；当日客流与评价
+ *     （Tier A cust.daySummary 载荷）；当日后厨（Tier A emp.daySummary 载荷）；
+ *     日终现金（早上 = endCash(day−1)、晚上 = endCash(day)，真实日终现金：
+ *     主取 SIM.cashHistory 当日现金，当日未结算取当前现金，cashHistory 缺失时
+ *     用 balanceAt(day) + journalDaily[day+1] 三科净额重建，取不到为 null 不编数）；
+ *     当日分科汇总（money.journalDaily 的结算三科）；
+ *     当日大事流（Tier A 事件，按 seq 排序）；
+ *     7 天内逐条经过（Tier B + Tier A 合并，按 seq 排序）。
+ *   给不出的一律不展示、不编数：某店当日健康分、库存水位、某位厨师当时状态、
+ *     某位客人的个体轨迹、对手店当日逐店明细（只有商圈合计）、任何「估算」数。
+ *     无载荷的店只写「那天的记录里没有这一项」，不拿别处数字冒充。
+ *   上线前历史（V2 迁移日前）的日子：只给 cashHistory 级总数并标注「估算」，
+ *     不许把估算包装成重演结果（拍板题 3）。
+ *
+ * 快照只作锚点与下界（SPEC §9 裁决 2）：目标日 D 取 sim2.snapMarks 里 ≤ D 的
+ * 最大一日；快照本身只提供锚点（日终现金、贷款、journalSeq、evlogSeq、seqNext）
+ * 与「重演起点」。快照缺失（如新局未满 7 天）时下界取存档起始日，不拒绝回看。
+ * 本批不扩展 SIM2.snapshot() 的轻快照内容（7 个锚点字段，体积预算不变）。
+ *
+ * 窗口（SPEC §3.6）：按日浏览 30 天内（dayUntil = 当前日 − 29）；逐条浏览
+ * 7 天内（eventUntil = 当前日 − 6）；超出即降级，不编数。
+ * causeSeq 链：上溯最多 8 环，断链处停下（调用方在末尾写「更早的记录已经归档」）。
+ *
+ * 拼入顺序（见 REPLAY-SPLICE.md）：ledger.js → sim.js → replay.js → replay-ui.js。
+ * 拼入时连同文件顶部常量块一起带上（AGENTS.md 拼接规矩）。
+ */
+
+var REPLAY_READY = false; /* 就绪旗：var，仿 CUST2_READY 教训 */
+
+/* ---- 集中参数（数值参数集中放置） ---- */
+var REPLAY_DAY_WINDOW = 30;    // 按日浏览：近 30 天
+var REPLAY_EVENT_WINDOW = 7;   // 逐条浏览：近 7 天
+var REPLAY_CHAIN_MAX = 8;      // causeSeq 链上溯最多 8 环
+var REPLAY_CASH_HISTORY_DAYS = 120; // cashHistory 日汇总跨度（只给总数时用）
+
+/* ---- 只读小工具 ---- */
+function _replayState() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state) return GAME.state; } catch (e) {}
+  return null;
+}
+function _replayToday() {
+  var st = _replayState();
+  if (st && st.time && typeof st.time.day === 'number') return st.time.day;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.day === 'number') return SIM.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _replayEvlog() {
+  var st = _replayState();
+  if (!st || !Array.isArray(st.evlog)) return [];
+  return st.evlog;
+}
+function _replayTierB() {
+  try { if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) return SIM2.tierB; } catch (e) {}
+  return [];
+}
+function _replayStoreList() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') {
+      var l = GAME.sel.storeList();
+      if (Array.isArray(l) && l.length) return l;
+    }
+  } catch (e) {}
+  var st = _replayState();
+  if (st && st.stores && Array.isArray(st.stores.list)) return st.stores.list;
+  return [];
+}
+function _replayStoreName(storeId) {
+  var list = _replayStoreList();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].id === storeId) return list[i].name || null;
+  }
+  return null;
+}
+function _replayClone(v) {
+  if (v === undefined || v === null) return v;
+  try { return JSON.parse(JSON.stringify(v)); } catch (e) { return undefined; }
+}
+function _replayNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+
+/* ---- 窗口 ---- */
+function replayWindows() {
+  var today = _replayToday();
+  return { today: today, dayUntil: today - (REPLAY_DAY_WINDOW - 1), eventUntil: today - (REPLAY_EVENT_WINDOW - 1) };
+}
+
+/* ---- 最近快照锚点：目标日 D 取 snapMarks 里 ≤ D 的最大一日；缺失时取存档起始日 ---- */
+function replayAnchorDay(day) {
+  var st = _replayState();
+  var marks = (st && st.sim2 && Array.isArray(st.sim2.snapMarks)) ? st.sim2.snapMarks : [];
+  var best = null;
+  for (var i = 0; i < marks.length; i++) {
+    if (typeof marks[i] === 'number' && marks[i] <= day && (best === null || marks[i] > best)) best = marks[i];
+  }
+  if (best !== null) return best;
+  /* 无快照：下界取存档起始日（最早的 cashHistory / evlog 之日，取不到时取当日） */
+  var start = null;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory) && SIM.cashHistory.length) {
+      for (var j = 0; j < SIM.cashHistory.length; j++) {
+        var d = SIM.cashHistory[j] && SIM.cashHistory[j].day;
+        if (typeof d === 'number' && (start === null || d < start)) start = d;
+      }
+    }
+  } catch (e) {}
+  if (start === null) {
+    var evl = _replayEvlog();
+    for (var k = 0; k < evl.length; k++) {
+      if (typeof evl[k].day === 'number' && (start === null || evl[k].day < start)) start = evl[k].day;
+    }
+  }
+  return (start === null) ? day : start;
+}
+
+/* ---- 日现金：endCash(D)，真实日终现金（SPEC §3.1「日现金口径」，2026-12-11
+ * 补裁决，取代旧 balanceAt 口径；§7.4 R6/R6b/R6c；§9 裁决 9）
+ * morning(D) = endCash(D−1)、evening(D) = endCash(D)，同一函数、同一优先级，
+ * 故 morning(D) ≡ evening(D−1) 链式一致；不许早上、晚上各取不同源。
+ * 三级取数（按顺序）：
+ *   1. 主取 SIM.cashHistory：取 day == D 的条目，Math.round(h.cash × 100)。
+ *      cashHistory 由 _onDayBoundary(D+1) 在 settleDay(D) 之后一次推入
+ *      （sim.js:1175），此后冻结（只满 120 条时移出最旧一条），已结算日的
+ *      投影因此不漂移（R7/R7b 仍成立）。cashHistory.cash 是整元，主取为元精度。
+ *   2. 当日未结算（D == today）：evening = SIM2.balanceAt(D)，即当前现金
+ *      （LEDGER.verify 恒等式下 balanceAt(today) == 当前现金）。这天还没过完，
+ *      「晚上账上」就是此刻账上；当天数字随 live 走是正确的，R7/R7b 的冻结
+ *      断言只覆盖已结算日（D < today）。
+ *   3. 重建（cashHistory 缺失时）：evening = balanceAt(D) + settleNet(D)，
+ *      settleNet(D) = journalDaily[D+1].byAcct 三科净额
+ *      rev_store.inC − rent.outC − food.outC（与分科行同一行、同一三科；
+ *      缺科按 0；misc 不进）。前提是 balanceAt(D) 非 null 且
+ *      journalDaily[D+1] 存在，否则为 null。cashHistory 是运行期数组、不进
+ *      存档（sim.js:40，save.js 不存它），读档后、或超出 120 天时主取失效，
+ *      重建是唯一能还原真实日终现金的口径；journalDaily 在 GAME.state.money
+ *      里，随 money 状态整体进出存档（save.js ②步整体覆盖），且从不裁剪，
+ *      故重建在读档后仍可用。
+ * fromHistory（新定义）：(D < today) && cashHistory[D] 缺失时为真（即走了
+ * 重建或取不到）；D == today 时恒为假（当天不是归档）。UI 归档句不变。
+ * 旧口径为什么废止：balanceAt(D) 是结算前现金——settleDay 的 rev_store /
+ * rent / food 分录由 LEDGER.post 按当前日记账，落账日是 day+1
+ * （sim.js:1387–1417），balanceAt(D) 不含 D 日结算。探针：214 日 balanceAt =
+ * ¥270,141，真实日终现金 ¥653,519，相差当日结算 ¥383,378；243 日相差
+ * ¥263,459。按旧口径，「晚上账上」每天少报当日结算额，数字名不副实。
+ * 残差说明（已知、不阻塞）：cashHistory[D] 是在 _onDayBoundary(D+1) 里结算、
+ * 发薪、利息之后推入的；同一调用里发生在推入前的现金动账——发薪日当天的
+ * disbursePayroll（day % 30 == 1 时）、经营贷按日利息 accrueOp385Interest——
+ * 已含在 cashHistory[D] 里，重建口径不含这两项。故在 D+1 为发薪日时重建值
+ * 比 cashHistory 值大约一笔当月发薪（另加当日贷款利息），其余日子两者只差
+ * 当日贷款利息（小额）；另有 cashHistory 的整元舍入（≤¥1）。balanceAt 本身
+ * 的定义不变（仍是 journal 复算的当前现金；S2/S2b 的总账恒等式断言不受影响）。
+ * 分科取法不动（只取结算三科 rev_store/rent/food）。 ---- */
+function _replayEndCash(day) {
+  /* 1. 主取 cashHistory 当日现金（元→分） */
+  try {
+    if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) {
+      for (var i = 0; i < SIM.cashHistory.length; i++) {
+        var h = SIM.cashHistory[i];
+        if (h && h.day === day && typeof h.cash === 'number') return Math.round(h.cash * 100);
+      }
+    }
+  } catch (e) {}
+  var today = _replayToday();
+  /* 2. 当日未结算：晚上账上就是此刻账上 */
+  if (day === today) {
+    try {
+      if (typeof SIM2 !== 'undefined' && SIM2 && typeof SIM2.balanceAt === 'function') return SIM2.balanceAt(day);
+    } catch (e2) {}
+    return null;
+  }
+  /* 3. 重建：balanceAt(day) + 当日结算三科净额（journalDaily[day+1]） */
+  var bal = null;
+  try {
+    if (typeof SIM2 !== 'undefined' && SIM2 && typeof SIM2.balanceAt === 'function') bal = SIM2.balanceAt(day);
+  } catch (e3) {}
+  if (bal === null) return null;
+  var jd = null;
+  try {
+    var st = _replayState();
+    if (st && st.money && st.money.journalDaily) jd = st.money.journalDaily[day + 1] || null;
+  } catch (e4) {}
+  if (!jd) return null;
+  var ba = jd.byAcct || {};
+  var net = 0;
+  if (ba.rev_store) net += (ba.rev_store.inC || 0);
+  if (ba.rent) net -= (ba.rent.outC || 0);
+  if (ba.food) net -= (ba.food.outC || 0);
+  return bal + net;
+}
+function _replayCash(day) {
+  var morning = _replayEndCash(day - 1);
+  var evening = _replayEndCash(day);
+  var fromHistory = false;
+  if (day < _replayToday()) {
+    var has = false;
+    try {
+      if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) {
+        for (var i = 0; i < SIM.cashHistory.length; i++) {
+          var h = SIM.cashHistory[i];
+          if (h && h.day === day) { has = true; break; }
+        }
+      }
+    } catch (e) {}
+    fromHistory = !has;
+  }
+  return { morningC: morning, eveningC: evening, fromHistory: fromHistory };
+}
+
+/* ---- 当日大事流（Tier A，30 天）：按 seq 排序的原始条目（深拷） ---- */
+function replayDayEvents(day) {
+  var out = [];
+  var evl = _replayEvlog();
+  for (var i = 0; i < evl.length; i++) {
+    var e = evl[i];
+    if (e && e.day === day) out.push(_replayClone(e));
+  }
+  out.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+  return out;
+}
+
+/* ---- 逐条经过（7 天内）：Tier B + Tier A 合并，按 seq 排序 ---- */
+function replayDayDetailEvents(day) {
+  var out = [];
+  var evl = _replayEvlog();
+  for (var i = 0; i < evl.length; i++) {
+    var e = evl[i];
+    if (e && e.day === day) out.push({ src: 'A', seq: e.seq || 0, day: e.day, min: e.min || 0, kind: e.kind || '', storeId: (e.storeId == null ? null : e.storeId), causeSeq: e.causeSeq || 0, payload: _replayClone(e.payload || null) });
+  }
+  var tb = _replayTierB();
+  for (var j = 0; j < tb.length; j++) {
+    var t = tb[j];
+    if (t && t.day === day) out.push({ src: 'B', seq: t.seq || 0, day: t.day, min: t.min || 0, kind: t.kind || '', storeId: (t.storeId == null ? null : t.storeId), causeSeq: t.causeSeq || 0, payload: (t.payload ? _replayClone(t.payload) : null) });
+  }
+  out.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+  return out;
+}
+
+/* ---- 日投影：四行现成数据的投影，不重建世界（SPEC §3.1） ---- */
+function replayDayProjection(day) {
+  var w = replayWindows();
+  var inDay = (day >= w.dayUntil && day <= w.today);
+  var inEvent = (day >= w.eventUntil && day <= w.today);
+  var isFuture = day > w.today;
+  var list = _replayStoreList();
+  var evl = _replayEvlog();
+  var tb = _replayTierB();
+  /* 按店汇总 Tier A store.pay（营收唯一来源）与两类日汇总载荷 */
+  var byStore = {};
+  var i, e;
+  for (i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s || s.id == null) continue;
+    byStore[s.id] = {
+      storeId: s.id, name: s.name || null, openDay: (typeof s.openDay === 'number') ? s.openDay : ((typeof s._openDay === 'number') ? s._openDay : null),
+      revC: 0, orders: 0, arrived: null, paid: null, lost: null,
+      waitAvgMin: null, reviewAvg: null, reviewN: 0, badReviews: null,
+      cookAvgMin: null, slowOrders: null, restShifts: null,
+      hasCust: false, hasEmp: false, hasPay: false,
+    };
+  }
+  function _row(storeId) {
+    if (byStore[storeId] == null) {
+      byStore[storeId] = {
+        storeId: storeId, name: _replayStoreName(storeId), openDay: null,
+        revC: 0, orders: 0, arrived: null, paid: null, lost: null,
+        waitAvgMin: null, reviewAvg: null, reviewN: 0, badReviews: null,
+        cookAvgMin: null, slowOrders: null, restShifts: null,
+        hasCust: false, hasEmp: false, hasPay: false,
+      };
+    }
+    return byStore[storeId];
+  }
+  for (i = 0; i < evl.length; i++) {
+    e = evl[i];
+    if (!e || e.day !== day) continue;
+    if (e.kind === 'store.pay' && e.storeId != null && e.payload) {
+      var row = _row(e.storeId);
+      row.revC += (typeof e.payload.amountC === 'number') ? e.payload.amountC : 0;
+      row.orders += (typeof e.payload.count === 'number') ? e.payload.count : 0;
+      row.hasPay = true;
+    } else if (e.kind === 'cust.daySummary' && e.storeId != null && e.payload) {
+      var c = _row(e.storeId);
+      var p = e.payload;
+      c.arrived = _replayNum(p.arrived);
+      c.paid = _replayNum(p.paid);
+      c.lost = _replayNum(p.lost);
+      if (typeof p.waitSumMin === 'number' && typeof p.waitN === 'number' && p.waitN > 0) c.waitAvgMin = p.waitSumMin / p.waitN;
+      if (typeof p.reviewSum === 'number' && typeof p.reviewN === 'number' && p.reviewN > 0) { c.reviewAvg = p.reviewSum / p.reviewN; c.reviewN = p.reviewN; }
+      c.hasCust = true;
+    } else if (e.kind === 'emp.daySummary' && e.storeId != null && e.payload) {
+      var m = _row(e.storeId);
+      var q = e.payload;
+      var ca = _replayNum(q.fulfilAvgMin);
+      if (ca === null) ca = _replayNum(q.cookAvgMin);
+      m.cookAvgMin = ca;
+      m.slowOrders = _replayNum(q.slowOrders);
+      m.restShifts = _replayNum(q.restShifts);
+      m.hasEmp = true;
+    }
+  }
+  /* 差评数：只有 7 天内逐条经过在内存里时才能数（cust.review stars ≤ 2）；
+   * 超出 7 天不写数（null），不拿别处数字冒充。 */
+  var badByStore = {};
+  if (inEvent) {
+    for (i = 0; i < tb.length; i++) {
+      var t = tb[i];
+      if (t && t.day === day && t.kind === 'cust.review' && t.payload && typeof t.payload.stars === 'number' && t.payload.stars <= 2 && t.storeId != null) {
+        badByStore[t.storeId] = (badByStore[t.storeId] || 0) + 1;
+      }
+    }
+    for (var k in byStore) {
+      if (byStore[k].hasCust) byStore[k].badReviews = badByStore[k] || 0;
+    }
+  }
+  /* 当日总数：营收 / 订单 / 流失客人之和；早上账上 / 晚上账上；分科汇总 */
+  var tot = { revC: 0, orders: 0, arrived: 0, lost: 0, badReviews: null };
+  var anyArrived = false, anyLost = false, badSum = 0, badKnown = false;
+  var stores = [];
+  for (var sid in byStore) {
+    var r = byStore[sid];
+    tot.revC += r.revC;
+    tot.orders += r.orders;
+    if (r.arrived != null) { tot.arrived += r.arrived; anyArrived = true; }
+    if (r.lost != null) { tot.lost += r.lost; anyLost = true; }
+    if (r.badReviews != null) { badSum += r.badReviews; badKnown = true; }
+    stores.push(r);
+  }
+  if (!anyArrived) tot.arrived = null;
+  if (!anyLost) tot.lost = null;
+  if (badKnown) tot.badReviews = badSum;
+  stores.sort(function (a, b) { return b.revC - a.revC; });
+  var cash = _replayCash(day);
+  /* 分科汇总：只取结算科目 rev_store / rent / food（当日结算分科，inC/outC 按三科重算）。
+   * 这三个科目只在日界结算时入账（sim.js settleDay），日界后即冻结；
+   * journalDaily[day+1] 整条还含次日进行中的入账（如 misc 外卖签收），每次重读
+   * 会漂移（R7b：60 分钟 misc.inC +¥261），故不整条取。其它科目（发薪、利息、
+   * 税费等）不是当日结算分科，不进本行（S2 只对 rev_store/rent/food 三科）。 */
+  var jd = null;
+  try {
+    var st = _replayState();
+    if (st && st.money && st.money.journalDaily) {
+      var _raw = st.money.journalDaily[day + 1] || null;
+      if (_raw && _raw.byAcct) {
+        var _ba = {};
+        var _in = 0, _out = 0;
+        var _accts = ['rev_store', 'rent', 'food'];
+        for (var _ai = 0; _ai < _accts.length; _ai++) {
+          var _a = _raw.byAcct[_accts[_ai]];
+          if (_a) {
+            _ba[_accts[_ai]] = { inC: _a.inC || 0, outC: _a.outC || 0 };
+            _in += _a.inC || 0;
+            _out += _a.outC || 0;
+          }
+        }
+        jd = { inC: _in, outC: _out, byAcct: _ba };
+      }
+    }
+  } catch (err) {}
+  /* 迁移日前（cutover 之前）的日子只给总数并标注「估算」：取 cutover.day 为界 */
+  var cutDay = null;
+  try {
+    var s2 = _replayState();
+    if (s2 && s2.sim2 && s2.sim2.cutover && typeof s2.sim2.cutover.day === 'number') cutDay = s2.sim2.cutover.day;
+  } catch (err2) {}
+  var estimated = (cutDay !== null && day < cutDay);
+  return {
+    day: day, today: w.today, inDayWindow: inDay, inEventWindow: inEvent, isFuture: isFuture,
+    anchorDay: replayAnchorDay(day), estimated: estimated,
+    totals: tot, cashMorningC: cash.morningC, cashEveningC: cash.eveningC, cashFromHistory: cash.fromHistory,
+    journalDaily: jd, stores: stores, events: replayDayEvents(day),
+  };
+}
+
+/* ---- causeSeq 链：从 seq 出发逐环上溯，最多 8 环；断链即停 ----
+ * 返回 { event, before: [环...], after: [环...], truncated: bool }。
+ * 环的形状：{ seq, day, min, kind, storeId }。causeSeq 为 0 的事件不展开链。
+ * before 按时间倒序（离起点最近的在前）；after 按 seq 顺序（跟着发生的在前）。 */
+function replayChain(seq) {
+  function _find(s) {
+    var evl = _replayEvlog();
+    for (var i = 0; i < evl.length; i++) if (evl[i] && evl[i].seq === s) return { seq: evl[i].seq, day: evl[i].day, min: evl[i].min || 0, kind: evl[i].kind || '', storeId: (evl[i].storeId == null ? null : evl[i].storeId), causeSeq: evl[i].causeSeq || 0, payload: evl[i].payload || null };
+    var tb = _replayTierB();
+    for (var j = 0; j < tb.length; j++) if (tb[j] && tb[j].seq === s) return { seq: tb[j].seq, day: tb[j].day, min: tb[j].min || 0, kind: tb[j].kind || '', storeId: (tb[j].storeId == null ? null : tb[j].storeId), causeSeq: tb[j].causeSeq || 0, payload: tb[j].payload || null };
+    return null;
+  }
+  var start = _find(seq);
+  if (!start) return { event: null, before: [], after: [], truncated: false };
+  var before = [];
+  var truncated = false;
+  var cur = start;
+  var guard = 0;
+  while (cur && cur.causeSeq && guard < REPLAY_CHAIN_MAX) {
+    guard++;
+    var up = _find(cur.causeSeq);
+    if (!up) { truncated = true; break; }
+    before.push({ seq: up.seq, day: up.day, min: up.min, kind: up.kind, storeId: up.storeId });
+    cur = up;
+  }
+  /* 之后：跟着发生的——causeSeq 指向本环的条目，顺着往下找，最多 8 条 */
+  var after = [];
+  var frontier = [seq];
+  var seen = {};
+  seen[seq] = true;
+  guard = 0;
+  while (frontier.length && guard < REPLAY_CHAIN_MAX) {
+    var next = [];
+    var evl2 = _replayEvlog();
+    var tb2 = _replayTierB();
+    for (var f = 0; f < frontier.length; f++) {
+      var cs = frontier[f];
+      var cands = [];
+      for (var a = 0; a < evl2.length; a++) if (evl2[a] && evl2[a].causeSeq === cs) cands.push(evl2[a]);
+      for (var b = 0; b < tb2.length; b++) if (tb2[b] && tb2[b].causeSeq === cs) cands.push(tb2[b]);
+      cands.sort(function (x, y) { return (x.seq || 0) - (y.seq || 0); });
+      for (var c = 0; c < cands.length && guard < REPLAY_CHAIN_MAX; c++) {
+        var cd = cands[c];
+        if (seen[cd.seq]) continue;
+        seen[cd.seq] = true;
+        guard++;
+        after.push({ seq: cd.seq, day: cd.day, min: cd.min || 0, kind: cd.kind || '', storeId: (cd.storeId == null ? null : cd.storeId) });
+        next.push(cd.seq);
+      }
+    }
+    frontier = next;
+  }
+  after.sort(function (x, y) { return (x.seq || 0) - (y.seq || 0); });
+  return { event: { seq: start.seq, day: start.day, min: start.min, kind: start.kind, storeId: start.storeId }, before: before, after: after, truncated: truncated };
+}
+
+/* ---- 对外对象 ---- */
+var REPLAY = {
+  dayProjection: replayDayProjection,
+  dayEvents: replayDayEvents,
+  dayDetailEvents: replayDayDetailEvents,
+  chain: replayChain,
+  windows: replayWindows,
+  anchorDay: replayAnchorDay,
+};
+REPLAY_READY = true;
+/* ================= 回看 · 界面层（sandbox/replay/replay-ui.js 拼入，务必与源文件同步改） ================= */
+/* ================= 回看 · 界面层（sandbox/replay/replay-ui.js 拼入，务必与源文件同步改） =================
+ * 依据：sandbox/SIMV2-STAGE5-SPEC.md §3.5（界面文案）与
+ * sandbox/REPLAY-UI-DRAFT.md（界面组草案，文案巡检零违规）。
+ *
+ * 只做界面：读 REPLAY 投影、拼 HTML 字符串，不算经营数、不写任何状态、不碰模拟。
+ * 样式复用现有卡片（miniCard glass / kvR），不新增 CSS、不新增面板与页签；
+ * 呈现容器复用现有弹层（从右侧滑出，与门店详情弹层一致）。
+ *
+ * 界面文案铁律（草案 §0 + SPEC §3.5）：只写游戏世界里的事（发生了什么、谁做的、
+ * 有什么影响）。以下词一律不得出现在界面文案里：回放、重演、快照、事件、日志、
+ * 状态机、序号、Tier、因果链、模拟、系数、模型、影子双跑、Agent、技能分、疲劳值、
+ * 阈值、目标名、效用、派单分数。「回放」是功能内部名，界面上一律写「回看」；
+ * 「事件」一律写「事」/「大事」。下文所有引号内的句子都是界面文案原文。
+ *
+ * 入口（SPEC §3.2）：主入口是财务中心日汇总表每行（点行进当日）+ 表头
+ * 「翻看前几天」按钮；次入口是门店详情卡底部「看看这家店前几天」。
+ * 入口接线函数：REPLAYUI.openDay(day, storeId)、REPLAYUI.dayListButtonHTML()、
+ * REPLAYUI.storeLinkHTML(storeId, day)——集成组在财务页与门店详情页调用，
+ * 本文件不改 twin.html。
+ *
+ * 拼入顺序（见 REPLAY-SPLICE.md）：ledger.js → sim.js → replay.js → replay-ui.js。
+ * 拼入时连同文件顶部常量块（种 → 文案映射表）一起带上（AGENTS.md 拼接规矩）。
+ */
+
+var REPLAY_UI_READY = false; /* 就绪旗：var，仿 CUST2_READY 教训 */
+
+/* ---- 种 → 文案映射表（SPEC §3.5，顶部集中写，不许散进函数体） ---- */
+var REPLAYUI_KIND_TEXT = {
+  'cust.pay': '结了账',
+  'cust.leave': '等太久走了',
+  'cust.queue': '门口排起了队',
+  'cust.order': '点了单',
+  'cust.review': '客人打了分',
+  'emp.escalate': '店长请区域经理来店里看看',
+  'emp.plan.completed': '区域经理的改善方案做完了',
+  'store.kitchen.slow': '后厨有一单做得慢了',
+  'store.pay': '今天的账结清了',
+  'cust.daySummary': '今天的汇总',
+  'emp.daySummary': '今天的汇总',
+};
+/* 其余种一律写「店里有动静」（不许把种名原文贴上界面） */
+var REPLAYUI_KIND_FALLBACK_TEXT = '店里有动静';
+
+/* ---- 种 → 筛选分类（草案 §4.1：全部 / 买卖 / 人事 / 对手 / 岔子 / 总部） ----
+ * 买卖：结账、退款、发工资、交货款、贷款到账、还贷款；
+ * 人事：有人入职、有人离职、有人请假、店长请区域经理来店里看看；
+ * 对手：对手降价、对手新开店、对手抢走了客人；
+ * 岔子：客人给了差评、客人投诉、断货、设备坏了、食安检查；
+ * 总部：批了预算、否了申请、新店立项。
+ * 未列出的种只在「全部」里出现（不硬归类）。 */
+var REPLAYUI_KIND_CAT = {
+  'cust.pay': '买卖', 'cust.order': '买卖', 'store.pay': '买卖',
+  'fin.payroll': '买卖', 'fin.loan': '买卖', 'fin.refund': '买卖',
+  'emp.escalate': '人事', 'emp.plan.completed': '人事', 'emp.plan.escalated': '人事',
+  'emp.act': '人事', 'emp.hired': '人事', 'emp.left': '人事',
+  'rival.price': '对手', 'rival.open': '对手', 'rival.capture': '对手',
+  'cust.leave': '岔子', 'store.kitchen.slow': '岔子', 'store.inv': '岔子',
+  'store.health.drop': '岔子', 'crisis.event': '岔子',
+  'appr.approved': '总部', 'appr.rejected': '总部', 'expand.start': '总部',
+};
+var REPLAYUI_CATS = ['全部', '买卖', '人事', '对手', '岔子', '总部'];
+
+/* ---- 日期口径：游戏内日期沿用现有锚点（第 1 天 = 2026-05-04，第 214 天 = 2026-12-03 周四） ---- */
+var REPLAYUI_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+function _replayUIDate(day) {
+  try {
+    if (typeof gameDate === 'function') return gameDate(day);
+  } catch (e) {}
+  return new Date(2026, 4, 4 + (day - 1));
+}
+function _replayUIDateLabel(day) {
+  var d = _replayUIDate(day);
+  var wd = REPLAYUI_WEEKDAYS[d.getDay()];
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + ' ' + wd + '（第 ' + day + ' 天）';
+}
+function _replayUIShortDate(day) {
+  var d = _replayUIDate(day);
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+}
+function _replayUITime(min) {
+  var m = (typeof min === 'number' && isFinite(min)) ? min : 0;
+  var h = Math.floor(m / 60) % 24;
+  var mm = Math.floor(m) % 60;
+  return (h < 10 ? '0' + h : '' + h) + ':' + (mm < 10 ? '0' + mm : '' + mm);
+}
+function _replayUIMoney(cents) {
+  if (cents == null) return '—';
+  return '¥' + Math.round(cents / 100).toLocaleString('en-US');
+}
+function _replayUINum(v) {
+  if (v == null) return '—';
+  return '' + v;
+}
+function _replayUIEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _replayUIStoreName(storeId) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) {
+      var l = GAME.state.stores.list;
+      for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === storeId) return l[i].name || '';
+    }
+  } catch (e) {}
+  return '';
+}
+function replayUIKindText(kind, payload) {
+  var t = REPLAYUI_KIND_TEXT[kind];
+  return t || REPLAYUI_KIND_FALLBACK_TEXT;
+}
+function replayUIKindCat(kind, payload) {
+  if (kind === 'cust.review') return (payload && typeof payload.stars === 'number' && payload.stars <= 2) ? '岔子' : null;
+  if (kind === 'fin.payroll' || (kind && kind.indexOf('fin.') === 0)) return '买卖';
+  if (kind && kind.indexOf('emp.') === 0) return '人事';
+  if (kind && (kind.indexOf('rival.') === 0 || kind.indexOf('competition.') === 0)) return '对手';
+  if (kind && (kind.indexOf('appr.') === 0 || kind.indexOf('expand.') === 0)) return '总部';
+  return REPLAYUI_KIND_CAT[kind] || null;
+}
+/* 影响：只写当日统计里真有的数（多少钱、多少人、多少单）；没有的数不写 */
+function _replayUIImpact(ev) {
+  var p = (ev && ev.payload) || null;
+  if (!p) return '';
+  if (typeof p.amountC === 'number') return _replayUIMoney(p.amountC);
+  if (typeof p.stars === 'number') return '打了 ' + p.stars + ' 分';
+  if (typeof p.waitMin === 'number') return '等了 ' + p.waitMin + ' 分钟';
+  if (typeof p.count === 'number') return p.count + ' 单';
+  if (typeof p.orders === 'number') return p.orders + ' 单';
+  return '';
+}
+
+/* ---- 入口接线（SPEC §3.2）：财务日汇总表头按钮 / 门店详情卡链接 ---- */
+function replayUIDayListButtonHTML() {
+  return '<button data-replay-open="daylist">翻看前几天</button>';
+}
+function replayUIStoreLinkHTML(storeId, day) {
+  var d = (typeof day === 'number') ? day : ((typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows().today : 214);
+  return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:6px 0"><a href="javascript:void(0)" data-replay-store="' + _replayUIEsc(storeId) + '" data-replay-day="' + d + '">看看这家店前几天</a></div>';
+}
+function replayUIDayLinkHTML(day) {
+  return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:6px 0"><a href="javascript:void(0)" data-replay-day="' + day + '">回看这一天</a></div>';
+}
+function replayUIStoreDayLinkHTML(storeId, day) {
+  return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;padding:6px 0"><a href="javascript:void(0)" data-replay-store="' + _replayUIEsc(storeId) + '" data-replay-day="' + day + '">回看这家店这一天</a></div>';
+}
+
+/* ---- 挑日子条（两页签共用） ---- */
+function _replayUINavBar(day, storeId) {
+  var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: day, dayUntil: day - 29, eventUntil: day - 6 };
+  var prevDis = (day <= w.dayUntil) ? ' disabled' : '';
+  var nextDis = (day >= w.today) ? ' disabled' : '';
+  var h = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">';
+  h += '<button data-replay-day="' + (day - 1) + '"' + prevDis + '>← 前一天</button>';
+  h += '<b>' + _replayUIEsc(_replayUIDateLabel(day)) + '</b>';
+  h += '<button data-replay-day="' + (day + 1) + '"' + nextDis + '>后一天 →</button>';
+  h += '<button data-replay-open="daylist" style="margin-left:auto">挑日子</button></div>';
+  h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">这页只能看，不能改——那天的账已经结了。</div>';
+  return h;
+}
+function _replayUITabs(day, storeId, tab) {
+  var q = storeId != null ? (' data-replay-store="' + _replayUIEsc(storeId) + '"') : '';
+  var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: day, dayUntil: day - 29, eventUntil: day - 6 };
+  /* SPEC §3.6 / R9：逐条经过只留 7 天——超出 7 天的日子，「一件一件看」按钮置灰，
+   * 并写明那天的逐条记录已经归档（按日浏览仍可用）。 */
+  var evOld = (day < w.eventUntil);
+  var h = '<div style="display:flex;gap:8px;margin-bottom:12px">';
+  h += '<button data-replay-tab="day" data-replay-day="' + day + '"' + q + (tab === 'day' ? ' disabled' : '') + '>按天看</button>';
+  h += '<button data-replay-tab="events" data-replay-day="' + day + '"' + q + ((tab === 'events' || evOld) ? ' disabled' : '') + '>一件一件看</button></div>';
+  if (evOld) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">那天的逐条记录已经归档，只剩当天的总数。</div>';
+  return h;
+}
+
+/* ---- 按天看：日视图（草案 §3） ---- */
+function replayUIDayHTML(proj, storeId) {
+  if (!proj) return '';
+  var day = proj.day;
+  var storeName = (storeId != null) ? _replayUIStoreName(storeId) : '';
+  var h = '<div class="miniCard glass">';
+  h += _replayUINavBar(day, storeId);
+  h += _replayUITabs(day, storeId, 'day');
+  h += '<h4>' + _replayUIEsc(_replayUIShortDate(day)) + '那天' + (storeName ? ' · ' + _replayUIEsc(storeName) : '') + '</h4>';
+  if (proj.isFuture) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div></div>';
+    return h;
+  }
+  /* 当天总数卡（一行六个数） */
+  var t = proj.totals;
+  var rows = (storeId != null) ? proj.stores.filter(function (s) { return s.storeId === storeId; }) : proj.stores;
+  var showTotals = (storeId == null);
+  var st = rows.length ? rows[0] : null;
+  var totRev = showTotals ? t.revC : (st ? st.revC : 0);
+  var totOrders = showTotals ? t.orders : (st ? st.orders : 0);
+  var totLost = showTotals ? t.lost : (st ? st.lost : null);
+  var totBad = showTotals ? t.badReviews : (st ? st.badReviews : null);
+  var totArrived = showTotals ? t.arrived : (st ? st.arrived : null);
+  h += '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">';
+  h += '<div><div style="font-size:12px;color:var(--mut)">营收</div><b>' + _replayUIMoney(totRev) + '</b></div>';
+  h += '<div><div style="font-size:12px;color:var(--mut)">订单</div><b>' + _replayUINum(totOrders) + '</b></div>';
+  h += '<div><div style="font-size:12px;color:var(--mut)">流失客人</div><b>' + _replayUINum(totLost) + '</b></div>';
+  h += '<div><div style="font-size:12px;color:var(--mut)">差评</div><b>' + _replayUINum(totBad) + '</b></div>';
+  h += '<div><div style="font-size:12px;color:var(--mut)">早上账上</div><b>' + _replayUIMoney(proj.cashMorningC) + '</b></div>';
+  h += '<div><div style="font-size:12px;color:var(--mut)">晚上账上</div><b>' + _replayUIMoney(proj.cashEveningC) + '</b></div>';
+  h += '</div>';
+  if (proj.estimated) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">这天的数是以前留下来的总数，估算的。</div>';
+  if (proj.cashFromHistory) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">那天的记录已经归档，只剩当天的总数。</div>';
+  /* 四行（SPEC §3.5）：只写有数的行，没有的数不写 */
+  var lines = [];
+  if (showTotals || st) {
+    lines.push('那天结了 ' + totOrders + ' 单，收了 ' + _replayUIMoney(totRev));
+    if (totArrived != null) lines.push('来了 ' + totArrived + ' 位客人' + (totLost != null ? '，等太久走了 ' + totLost + ' 位' : ''));
+    var wAvg = null, rAvg = null;
+    /* 平均等候 / 平均分只在单店行里写准数；全部门店不拼平均（各店样本不同，不冒充） */
+    if (st) { wAvg = st.waitAvgMin; rAvg = st.reviewAvg; }
+    if (wAvg != null) lines.push('客人平均等了 ' + (Math.round(wAvg * 10) / 10) + ' 分钟' + (rAvg != null ? '，打了 ' + (Math.round(rAvg * 10) / 10) + ' 分' : ''));
+    else if (rAvg != null) lines.push('客人打了 ' + (Math.round(rAvg * 10) / 10) + ' 分');
+    var cookLine = null;
+    if (st && st.cookAvgMin != null) {
+      cookLine = '后厨平均一道菜做 ' + (Math.round(st.cookAvgMin * 10) / 10) + ' 分钟' + ((st.slowOrders != null) ? '，超过 16 分钟的单有 ' + st.slowOrders + ' 单' : '');
+    }
+    if (cookLine) lines.push(cookLine);
+    if (proj.cashEveningC != null) lines.push('那天结束时账上剩 ' + _replayUIMoney(proj.cashEveningC));
+  }
+  for (var li = 0; li < lines.length; li++) h += '<div class="kvR"><span>' + _replayUIEsc(lines[li]) + '</span></div>';
+  /* 各店当天表（一行一家店，按营收从高到低；筛店时只留那家店） */
+  if (showTotals) {
+    h += '<div style="margin:12px 0 6px;font-weight:800">各店当天</div>';
+    var anyStore = false;
+    for (var si = 0; si < proj.stores.length; si++) {
+      var srow = proj.stores[si];
+      if (!srow.hasPay && !srow.hasCust && !srow.hasEmp) continue;
+      anyStore = true;
+      h += '<div class="kvR"><span>' + _replayUIEsc(srow.name || '一家店') + '</span><b>' + _replayUIMoney(srow.revC) + ' · ' + srow.orders + ' 单' + (srow.lost != null ? ' · 走了 ' + srow.lost + ' 位' : '') + (srow.badReviews != null ? ' · 差评 ' + srow.badReviews : '') + '</b></div>';
+    }
+    if (!anyStore) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这家店那天没开门。</div>';
+  } else if (st) {
+    if (!st.hasPay && !st.hasCust && !st.hasEmp) {
+      if (st.openDay != null && day < st.openDay) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这家店那天还没开张。</div>';
+      else h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这家店那天没开门。</div>';
+    }
+  }
+  /* 当天大事（Tier A 事件流，按 seq 排序；两类日汇总已是上面四行的来源，不再重复贴） */
+  if (proj.inDayWindow) {
+    var big = (proj.events || []).filter(function (ev) { return ev.kind !== 'cust.daySummary' && ev.kind !== 'emp.daySummary'; });
+    if (storeId != null) big = big.filter(function (ev) { return ev.storeId === storeId; });
+    h += '<div style="margin:12px 0 6px;font-weight:800">当天大事</div>';
+    if (!big.length) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + ((storeId != null) ? '这家店这一天没什么可记的事。' : '这一天风平浪静，没什么大事发生。') + '</div>';
+    } else {
+      for (var bi = 0; bi < big.length; bi++) {
+        var bev = big[bi];
+        var bName = _replayUIStoreName(bev.storeId) || '';
+        var bImp = _replayUIImpact(bev);
+        h += '<div class="kvR"><span>' + _replayUITime(bev.min) + (bName ? ' ' + _replayUIEsc(bName) : '') + '</span><b>' + _replayUIEsc(replayUIKindText(bev.kind, bev.payload)) + (bImp ? ' · ' + _replayUIEsc(bImp) : '') + '</b></div>';
+      }
+    }
+  } else {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:12px">这天过去太久了，只留了当天的总数，一件一件的经过没有了。</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---- 近 30 天日期列表 ---- */
+function replayUIDayListHTML() {
+  var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: 214, dayUntil: 185, eventUntil: 208 };
+  /* 列表下界就是 30 天窗口下界（dayUntil = 当日 − 29）：近 30 天的日子全在列表里。
+   * 快照锚点（anchorDay）只决定单日投影的估算口径，不截断列表——此前误用
+   * Math.max(dayUntil, anchor)，世界跑满 30 天后列表只剩最近一个快照的几天，
+   * 第 30 天进不了列表（SPEC §3.6 / R9）。 */
+  var from = w.dayUntil;
+  var h = '<div class="miniCard glass"><h4>挑日子</h4>';
+  h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">挑一天，看看那天店里发生了什么。</div>';
+  for (var day = w.today; day >= from; day--) {
+    var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(day) : null;
+    var rev = proj ? proj.totals.revC : 0;
+    var arr = (proj && proj.totals.arrived != null) ? proj.totals.arrived : 0;
+    h += '<div class="kvR"><span>' + _replayUIEsc(_replayUIShortDate(day)) + '</span><b><a href="javascript:void(0)" data-replay-day="' + day + '">营收 ' + _replayUIMoney(rev) + ' · 来了 ' + arr + ' 位客人</a></b></div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---- 一件一件看：逐条经过（草案 §4） ---- */
+function replayUIEventsHTML(day, storeId, cat) {
+  var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: day, dayUntil: day - 29, eventUntil: day - 6 };
+  var h = '<div class="miniCard glass">';
+  h += _replayUINavBar(day, storeId);
+  h += _replayUITabs(day, storeId, 'events');
+  h += '<h4>那天店里发生的事</h4>';
+  if (day > w.today) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div></div>';
+    return h;
+  }
+  if (day < w.eventUntil) {
+    /* 超出 7 天自动回到「按天看」，不留空白页 */
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">一件一件的经过只留最近 7 天，这天只能看每天的总数。</div>';
+    h += '</div>';
+    var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(day) : null;
+    return h + replayUIDayHTML(proj, storeId);
+  }
+  /* 只看哪一类（一排筛选按钮，点一个只显示那一类，再点一下回到全部） */
+  var cur = cat || '全部';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">';
+  for (var ci = 0; ci < REPLAYUI_CATS.length; ci++) {
+    var c = REPLAYUI_CATS[ci];
+    h += '<button data-replay-cat="' + _replayUIEsc(c) + '" data-replay-day="' + day + '"' + ((storeId != null) ? ' data-replay-store="' + _replayUIEsc(storeId) + '"' : '') + (c === cur ? ' disabled' : '') + '>' + _replayUIEsc(c) + '</button>';
+  }
+  h += '</div>';
+  var list = (typeof REPLAY !== 'undefined' && REPLAY.dayDetailEvents) ? REPLAY.dayDetailEvents(day) : [];
+  if (storeId != null) list = list.filter(function (ev) { return ev.storeId === storeId; });
+  if (cur !== '全部') list = list.filter(function (ev) { return replayUIKindCat(ev.kind, ev.payload) === cur; });
+  if (!list.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + (cur !== '全部' ? '这一类今天没有发生什么事。' : ((storeId != null) ? '这家店这一天没什么可记的事。' : '这一天风平浪静，没什么大事发生。')) + '</div>';
+    h += '</div>';
+    return h;
+  }
+  for (var i = 0; i < list.length; i++) {
+    var ev = list[i];
+    var name = _replayUIStoreName(ev.storeId) || '';
+    var imp = _replayUIImpact(ev);
+    h += '<div class="kvR"><span>' + _replayUITime(ev.min) + (name ? ' ' + _replayUIEsc(name) : '') + '</span><b><a href="javascript:void(0)" data-replay-chain="' + ev.seq + '">' + _replayUIEsc(replayUIKindText(ev.kind, ev.payload)) + '</a>' + (imp ? ' · ' + _replayUIEsc(imp) : '') + '</b></div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---- 点开一条事：之前发生了什么 / 之后怎么样了（草案 §4.1） ---- */
+function replayUIChainHTML(chain) {
+  if (!chain || !chain.event) return '';
+  var h = '<div class="miniCard glass"><h4>因为……</h4>';
+  h += '<div style="margin:6px 0;font-weight:800">之前发生了什么</div>';
+  if (!chain.before.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">往前没什么跟这件事有关的了。</div>';
+  } else {
+    for (var i = 0; i < chain.before.length; i++) {
+      var b = chain.before[i];
+      var bName = _replayUIStoreName(b.storeId) || '';
+      h += '<div class="kvR"><span>' + _replayUITime(b.min) + (bName ? ' ' + _replayUIEsc(bName) : '') + '</span><b>' + _replayUIEsc(replayUIKindText(b.kind)) + '</b></div>';
+    }
+    if (chain.truncated) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">更早的记录已经归档。</div>';
+  }
+  h += '<div style="margin:12px 0 6px;font-weight:800">之后怎么样了</div>';
+  if (!chain.after.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这件事之后还没发生什么。</div>';
+  } else {
+    for (var j = 0; j < chain.after.length; j++) {
+      var a = chain.after[j];
+      var aName = _replayUIStoreName(a.storeId) || '';
+      h += '<div class="kvR"><span>' + _replayUITime(a.min) + (aName ? ' ' + _replayUIEsc(aName) : '') + '</span><b>' + _replayUIEsc(replayUIKindText(a.kind)) + '</b></div>';
+    }
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---- 打开入口（只读投影在打开那一刻一次算好，之后不再刷新） ---- */
+function replayUIOpenDay(day, storeId) {
+  var d = (typeof day === 'number') ? day : ((typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows().today : 214);
+  var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(d) : null;
+  REPLAYUI._view = { day: d, storeId: (storeId == null ? null : storeId), tab: 'day', cat: '全部' };
+  return replayUIDayHTML(proj, REPLAYUI._view.storeId);
+}
+function replayUIOpenEvents(day, storeId, cat) {
+  var d = (typeof day === 'number') ? day : ((typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows().today : 214);
+  REPLAYUI._view = { day: d, storeId: (storeId == null ? null : storeId), tab: 'events', cat: cat || '全部' };
+  return replayUIEventsHTML(d, REPLAYUI._view.storeId, REPLAYUI._view.cat);
+}
+
+/* ---- 对外对象 ---- */
+var REPLAYUI = {
+  openDay: replayUIOpenDay,
+  openEvents: replayUIOpenEvents,
+  dayHTML: replayUIDayHTML,
+  dayListHTML: replayUIDayListHTML,
+  eventsHTML: replayUIEventsHTML,
+  chainHTML: replayUIChainHTML,
+  kindText: replayUIKindText,
+  kindCategory: replayUIKindCat,
+  dayListButtonHTML: replayUIDayListButtonHTML,
+  storeLinkHTML: replayUIStoreLinkHTML,
+  dayLinkHTML: replayUIDayLinkHTML,
+  storeDayLinkHTML: replayUIStoreDayLinkHTML,
+  _view: null,
+};
+REPLAY_UI_READY = true;
 /* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */
 /* 注意位置：必须在启动补跑 SIM.tick 之前执行完——补跑会调 _flowStep → delivDemandFactor；
  * 若拼在补跑之后，var 初始化还没执行到，守卫（DELIV_READY）虽能挡住不抛错，
@@ -11907,7 +12809,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.0</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.1</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -13870,7 +14772,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.0；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.1；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -13886,7 +14788,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.0',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.1',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -13958,8 +14860,12 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.0';
+var TWIN_GAME_VERSION = 'v2.1';
 var TWIN_SAVE_KEY = 'twin_save_v1';
+/* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
+ * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
+ * 不进云同步（与 Tier B sidecar 同款：只同步主档）。 */
+var TWIN_SAVE_BAK_KEY = 'twin_save_v1_bak';
 var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
@@ -14026,15 +14932,15 @@ function _saveRestoreSim(snap) {
   if (typeof SIM === 'undefined' || !SIM) return { ok: false, reason: 'no SIM' };
   if (!snap || typeof snap !== 'object') {
     /* 无 sim 快照的旧档：仍走读档路径——sim2 已在上游恢复，reset 不洗
-     * emp3 当日统计（v2.0 问题 ①），随后清掉无在途单的僵尸厨师。 */
-    try { SIM.reset({ keepEmp3DayStats: true }); SIM.bind(); } catch (e) {}
+     * emp3 当日统计（v2.0 问题 ①）与 cust2 当日统计（v2.1 同款修复），随后清掉无在途单的僵尸厨师。 */
+    try { SIM.reset({ keepEmp3DayStats: true, keepCust2DayStats: true }); SIM.bind(); } catch (e) {}
     try { if (typeof emp3ClearOrphanedOrders === 'function') emp3ClearOrphanedOrders(); } catch (e) {}
     return { ok: false, reason: 'no sim snapshot' };
   }
-  /* 读档路径：sim2（含 emp3 当日统计）已在上游恢复，SIM.reset() 不得洗它
+  /* 读档路径：sim2（含 emp3 / cust2 当日统计）已在上游恢复，SIM.reset() 不得洗它
    * （v2.0 问题 ①：旧实现 reset → emp3ResetRuntime 全清 dayStats/revHist，
-   * 读档后即刻 cookN=0）；其余运行时状态（队列/流程/今日累计）仍全清。 */
-  try { SIM.reset({ keepEmp3DayStats: true }); } catch (e) {}
+   * 读档后即刻 cookN=0；v2.1 同款：cust2 当日统计亦保留）；其余运行时状态（队列/流程/今日累计）仍全清。 */
+  try { SIM.reset({ keepEmp3DayStats: true, keepCust2DayStats: true }); } catch (e) {}
   if (Number.isFinite(snap.day)) SIM.day = snap.day;
   if (Number.isFinite(snap.min)) SIM.min = snap.min;
   if (snap.speed === 0 || snap.speed === 1 || snap.speed === 2 || snap.speed === 4) SIM.speed = snap.speed;
@@ -14506,20 +15412,45 @@ function twinEvlogSidecarRestore(storage) {
 }
 
 /* ---------------- 启动 / 自动保存 / 手动保存 ---------------- */
+/* 阶段 5：写整切标记（只写一次）。首次 v2.1 启动时，若 sim2.cutover 为空，
+ * 写 { v: '2.1', day }——「这份档已过整切」的标记，不随每次保存改写。 */
+function _saveMarkCutover() {
+  try {
+    if (typeof sim2Ensure === 'function') sim2Ensure();
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state) return false;
+    var s2 = GAME.state.sim2;
+    if (!s2 || typeof s2 !== 'object') return false;
+    if (!s2.cutover) { s2.cutover = { v: '2.1', day: GAME.state.time.day }; return true; }
+  } catch (e) {}
+  return false;
+}
+
 /* 启动：有档恢复，无档或档损坏则种子开新局并立即存一份。
  * 返回 { ok, restored, seeded, reason?, savedDay, format, gameVersion }。 */
 function twinSaveBoot(storage) {
   var loaded = twinSaveLoad(storage);
   if (loaded.ok) {
+    /* 阶段 5 迁移：待迁移旧档（cutover 为空）先把 payload 原文抄进备份键，
+     * 再恢复、再写 cutover 标记；备份写入失败不阻塞启动，但返回里记 backup: false。 */
+    var st = storage || twinSaveStorage();
+    var needsMig = !(loaded.payload.game && loaded.payload.game.sim2 && loaded.payload.game.sim2.cutover);
+    var backup = undefined;
+    if (needsMig && st) {
+      try {
+        var raw0 = st.getItem(TWIN_SAVE_KEY);
+        if (raw0) { var br = _saveWriteKey(st, TWIN_SAVE_BAK_KEY, raw0); backup = !!br.ok; }
+      } catch (e) { backup = false; }
+    }
     var r = twinSaveRestorePayload(loaded.payload);
     if (r.ok) {
       try { twinEvlogSidecarRestore(storage || twinSaveStorage()); } catch (e) {}
+      _saveMarkCutover();
       _saveLast = {
         format: loaded.payload.format, gameVersion: loaded.payload.gameVersion,
         savedAt: loaded.payload.savedAt, savedDay: loaded.payload.savedDay, bytes: loaded.bytes || -1
       };
       try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
-      return { ok: true, restored: true, seeded: !!r.seeded, partial: !!r.partial, savedDay: r.savedDay, format: r.format, gameVersion: r.gameVersion, sim: r.sim };
+      return { ok: true, restored: true, seeded: !!r.seeded, partial: !!r.partial, savedDay: r.savedDay, format: r.format, gameVersion: r.gameVersion, sim: r.sim, backup: backup };
     }
     return twinSaveBootFresh(storage, 'restore failed: ' + (r.reason || ''));
   }
@@ -14557,6 +15488,8 @@ function twinSaveBootFresh(storage, reason) {
    * （twin.html 顶部那次）已记的单会留进 stats，与 SIM.today 对不上
    * （实测 63 vs 113）。force=true：天数没变，delivDayReset 默认会 early-return。只清当日计数，复购率保留。 */
   if (typeof DELIV_READY !== 'undefined' && DELIV_READY) { try { delivDayReset(SIM.day, true); } catch (e) {} }
+  /* 阶段 5：新开局同样写整切标记（这份档生来就是 v2.1 之后的档）。 */
+  try { _saveMarkCutover(); } catch (e) {}
   try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
   var w = twinSaveNow(storage);
   return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };
@@ -14655,7 +15588,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.0');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.1');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -18845,6 +19778,11 @@ function cust2StoreToday(store) {
     waitAvgMin: null, reviewAvg: null, reviewN: 0,
     lunch: null, dinner: null, lunchLost: null,
     queue: 0, seated: 0, capCook: null,
+    /* 阶段 5：当日营收（分）与结账渠道拆分。rev 有日统计时读 ds.revC（结算真相，
+     * 含外卖），无日统计时回退 f.todayRev（堂食 + 自提口径，不含外卖）；
+     * byChannel 有日统计且任一渠道 > 0 时为 paidByChannel 副本，否则为 null
+     * （老档条目全 0 = 拆分未知，界面不展示拆分行，不写「外卖 0 单」）。 */
+    rev: null, byChannel: null,
   };
   if (ds) {
     var a = _c2uSumSeg(ds.arrivedBySeg);
@@ -18852,7 +19790,16 @@ function cust2StoreToday(store) {
     else if (f) out.arrived = f.todayArrived || 0;
     var p = _c2uSumSeg(ds.paidBySeg);
     if (p != null) out.paid = p;
-    else if (f) out.paid = f.todayPaid || 0;
+    else if (f) out.paid = f.todayPaid || 0; // 回退口径是堂食 + 自提，不含外卖（见 out.rev 注释）
+    if (typeof ds.revC === 'number') out.rev = ds.revC;
+    else if (f) out.rev = f.todayRev || 0;
+    if (ds.paidByChannel && typeof ds.paidByChannel === 'object') {
+      var _bc = ds.paidByChannel;
+      var _bd = (typeof _bc.dine === 'number') ? _bc.dine : 0;
+      var _bv = (typeof _bc.deliv === 'number') ? _bc.deliv : 0;
+      var _bt = (typeof _bc.takeaway === 'number') ? _bc.takeaway : 0;
+      if (_bd > 0 || _bv > 0 || _bt > 0) out.byChannel = { dine: _bd, deliv: _bv, takeaway: _bt };
+    }
     var l = _c2uSumSeg(ds.lostBySeg);
     if (l != null) out.lost = l;
     else if (f) out.lost = f.lost || 0;
@@ -18876,8 +19823,9 @@ function cust2StoreToday(store) {
     else if (ds.lostBySlot && typeof ds.lostBySlot.lunch === 'number') out.lunchLost = ds.lostBySlot.lunch;
   } else if (f) {
     out.arrived = f.todayArrived || 0;
-    out.paid = f.todayPaid || 0;
+    out.paid = f.todayPaid || 0; // 回退口径是堂食 + 自提，不含外卖（见 out.rev 注释）
     out.lost = f.lost || 0;
+    out.rev = f.todayRev || 0;
   }
   if (f) {
     out.queue = f.queue || 0;
@@ -19020,6 +19968,13 @@ function cust2StoreFlowHTML(store) {
     if (t.lunch != null) slots.push('午市来了 ' + t.lunch + ' 人');
     if (t.dinner != null) slots.push('晚市来了 ' + t.dinner + ' 人');
     h += '<div class="kvR"><span>午市 · 晚市</span><b>' + slots.join(' · ') + '</b></div>';
+  }
+  /* 今日结账：单数与营收读顾客日统计（结算真相，含外卖）；渠道拆分只有
+   * byChannel 非空时才展示一行，三项之和恒等于结账总数（阶段 5）。 */
+  if (t.paid > 0 || t.rev != null) {
+    var payLine = '结了 ' + t.paid + ' 单' + (t.rev != null ? '，收了 ¥' + Math.round(t.rev / 100) : '');
+    h += '<div class="kvR"><span>今日结账</span><b>' + payLine + '</b></div>';
+    if (t.byChannel) h += '<div style="font-size:12.5px;color:#DCE9F7;font-weight:700;padding:2px 0 6px">堂食 ' + t.byChannel.dine + ' 单 · 外卖 ' + t.byChannel.deliv + ' 单 · 自提 ' + t.byChannel.takeaway + ' 单</div>';
   }
   /* 排队：现在门口排了多少人、大概要等多久、今天客人平均等了多久 */
   var est = cust2WaitEstimate(store, t);
@@ -22083,7 +23038,7 @@ function cust2ResetRng() {
   _cust2Rt.signalSeq = {};
   _cust2Rt.curDelivF = 1;
 }
-function cust2ResetRuntime() {
+function cust2ResetRuntime(opts) {
   cust2ResetRng();
   _cust2Rt.pend = {};
   _cust2Rt.zoneSig = '';
@@ -22091,6 +23046,12 @@ function cust2ResetRuntime() {
   var c2 = null;
   try { c2 = cust2State(); } catch (e) {}
   if (c2) {
+    /* 读档路径（opts.keepDayStats）不洗当日历史四件套：dayStats / rivalCaptured /
+     * daySummaryDone / firstDemandSeq——它们是当日已发生的历史，清掉即无法重建
+     * （与员工侧 emp3ResetRuntime 的 keepDayStats 同款，v2.1 修复）；
+     * zones / demandAcc / seeded / rngState 在 keep 路径下保留原值不重建（刚从
+     * 存档恢复，重建会与当日已推进的切片状态错位）。无 opts 时行为与现行一致，全清。 */
+    if (opts && opts.keepDayStats) return;
     c2.seeded = false; c2.zones = {}; c2.demandAcc = {}; c2.dayStats = {};
     c2.rivalCaptured = {}; c2.daySummaryDone = -1; c2._day = -1; c2.firstDemandSeq = {};
     if (typeof c2.rngState === 'number') c2.rngState = 0;
@@ -22554,8 +23515,16 @@ function _cust2DayStat(day, storeId) {
       lunch: 0, dinner: 0, lunchLost: 0,
       arrivedBySlot: { lunch: 0, dinner: 0 },
       lostBySlot: { lunch: 0, dinner: 0 },
+      /* 阶段 5：结账渠道拆分（堂食/外卖/自提）。老档条目读到即补齐（全 0 = 拆分未知，
+       * 不是「外卖 0 单」，界面不展示拆分行）。 */
+      paidByChannel: { dine: 0, deliv: 0, takeaway: 0 },
     };
   }
+  /* 老档条目缺 paidByChannel 时补齐（与 lunch/dinner 等缺省补齐同款写法） */
+  if (!ds.paidByChannel || typeof ds.paidByChannel !== 'object') ds.paidByChannel = { dine: 0, deliv: 0, takeaway: 0 };
+  if (typeof ds.paidByChannel.dine !== 'number') ds.paidByChannel.dine = 0;
+  if (typeof ds.paidByChannel.deliv !== 'number') ds.paidByChannel.deliv = 0;
+  if (typeof ds.paidByChannel.takeaway !== 'number') ds.paidByChannel.takeaway = 0;
   if (typeof ds.lunch !== 'number') ds.lunch = 0;
   if (typeof ds.dinner !== 'number') ds.dinner = 0;
   if (typeof ds.lunchLost !== 'number') ds.lunchLost = 0;
@@ -22585,12 +23554,17 @@ function _cust2NoteLost(day, storeId, seg, reason, hour) {
   var slot = _cust2SlotOfHour(hour);
   if (slot === 'lunch') { ds.lunchLost++; ds.lostBySlot.lunch++; }
 }
-function _cust2NotePaid(day, storeId, seg, amountC) {
+function _cust2NotePaid(day, storeId, seg, amountC, channel) {
   var ds = _cust2DayStat(day, storeId);
   if (!ds) return;
   ds.paidBySeg[seg] = (ds.paidBySeg[seg] || 0) + 1;
   ds.paid++;
   if (amountC) ds.revC += amountC;
+  /* 阶段 5：渠道拆分（与 paidBySeg 同源，每位结账顾客恰记一次）；
+   * channel 非法值时记 dine，不抛错。 */
+  var ch = (channel === 'deliv' || channel === 'takeaway' || channel === 'dine') ? channel : 'dine';
+  if (!ds.paidByChannel || typeof ds.paidByChannel !== 'object') ds.paidByChannel = { dine: 0, deliv: 0, takeaway: 0 };
+  ds.paidByChannel[ch] = (ds.paidByChannel[ch] || 0) + 1;
 }
 function _cust2NoteWait(day, storeId, waitMin) {
   var ds = _cust2DayStat(day, storeId);
@@ -22763,8 +23737,9 @@ CUST2_READY = true;
  *   （回滞区间），召回 +5；当前单做完且有别的厨师可顶时才转 resting。
  * - 店长目标规划：三目标（keepCook/cutLost/clearBacklog）按效用选，每小时一步，
  *   步骤逐个成 emp.act（Tier B）；步骤的真实效果就是步骤文字写的动作
- *   （轮休 / 召回 / 改派单），不直接改 health；同一目标效用连续 2 小时 ≥1.0 即
- *   升级（emp.escalate，Tier A），24 小时内同一目标不重复升级。
+ *   （轮休 / 召回 / 改派单），不直接改 health；同一目标效用连续 2 小时达本目标
+ *   阈值即升级（emp.escalate，Tier A；EMP3_ESCALATE_U 分目标 0.50），24 小时内
+ *   同一目标不重复升级。
  * - 区域经理：升级队列优先，其次真信号打分
  *   score = 0.5×max(0,75−health) + 30×max(0,lostRate−0.12) + (有升级?10:0)；
  *   pct 由 revHist 近 3 日 / 前 3 日均营收算真值；A/B/C 步骤表与效果数与 life.js
@@ -22780,8 +23755,9 @@ CUST2_READY = true;
  *
  * §2.1 形状之外的机制补充字段（均可序列化，随主存档走；老档缺失时 emp3State() 补齐）：
  *   reassignLeft（店 → 剩余改派单数，clearBacklog 第 2 步置 3）、escStreak
- *   （店:目标 → 效用连续 ≥1.0 的小时数）、escCool（店:目标 → 下次可升级的绝对分钟）、
- *   healthLines（店 → {below75, below70} 穿越回滞状态）、_mgrKeys
+ *   （店:目标 → 效用连续达本目标阈值（EMP3_ESCALATE_U）的小时数）、escCool
+ *   （店:目标 → 下次可升级的绝对分钟）、healthLines
+ *   （店 → {below75, below70} 穿越回滞状态）、_mgrKeys
  *   （店 → 已跑过的店长节拍键 day*24+hour，防一小时内重复跑）、planSeq（计划序号）。
  * ============================================================================ */
 
@@ -22820,7 +23796,16 @@ var EMP3_GOAL_STEPS = {             // 店长目标 → 步骤（每目标 3 步
   clearBacklog: ['清点积压订单', '把后三单派给手最快的厨师', '核对出餐'],
 };
 var EMP3_ABANDON_RATIO = 0.3;        // 在途计划目标效用 < 最优 × 0.3 即放弃切换
-var EMP3_ESCALATE_HOURS = 2;         // 同一目标效用连续 2 小时 ≥1.0 即升级
+var EMP3_ESCALATE_HOURS = 2;         // 同一目标效用连续 2 小时达线即升级
+/* 阶段 5 分目标升级阈值（三个数碰巧都是 0.50，但锚点与量纲各不相同，必须分目标写，
+ * 不许写成一个共用常数——以后调其中一个不许牵连另外两个）：
+ *   keepCook 0.50 = 出餐均值 8.0 分钟（= 基础制作时长；分布校准：40 档世界日 max p50 0.517，
+ *     阈值 0.50 时模拟升级 30 次 / 9 店 / 14 天 = 1.67 次 / 店 / 7 天）；
+ *   cutLost 0.50 = 流失率 5%（每 20 位客人走 1 位；语义锚点，低于口碑流失扣分线 12%）；
+ *   clearBacklog 0.50 = 等着下锅的单 / 厨师并行数 0.625（语义锚点，低于建计划线 1.5）。
+ * cutLost / clearBacklog 自然经营输入恒为 0，不触发是正确的（真实拥堵时的报警器，
+ * 不是日常线）——禁止为让它们「也触发」而继续下调阈值或改效用公式。 */
+var EMP3_ESCALATE_U = { keepCook: 0.50, cutLost: 0.50, clearBacklog: 0.50 };
 var EMP3_ESCALATE_COOLDOWN_MIN = 1440; // 升级后同一目标 24 小时内不重复升级
 var EMP3_REASSIGN_COUNT = 3;          // clearBacklog 第 2 步：接下来 3 单改派
 var EMP3_PLAN_KEEP_DAYS = 30;         // 店长计划滚动保留天数
@@ -23568,12 +24553,12 @@ function emp3MgrTick(store, hourAbs) {
     e3._mgrKeys[store.id] = key;
     var calc = emp3GoalUtilities(store);
     var best = _emp3BestGoal(calc.utilities);
-    /* 升级检查：三个目标各自连续 EMP3_ESCALATE_HOURS 小时效用 ≥1.0 即升级 */
+    /* 升级检查：三个目标各自连续 EMP3_ESCALATE_HOURS 小时效用达本目标阈值即升级 */
     var goals = ['keepCook', 'cutLost', 'clearBacklog'];
     for (var gi = 0; gi < goals.length; gi++) {
       var gk = goals[gi];
       var skey = store.id + ':' + gk;
-      if (calc.utilities[gk] >= 1.0) e3.escStreak[skey] = (e3.escStreak[skey] || 0) + 1;
+      if (calc.utilities[gk] >= EMP3_ESCALATE_U[gk]) e3.escStreak[skey] = (e3.escStreak[skey] || 0) + 1;
       else e3.escStreak[skey] = 0;
       if ((e3.escStreak[skey] || 0) >= EMP3_ESCALATE_HOURS) {
         var nowAbs = _emp3AbsMin();
@@ -24387,7 +25372,7 @@ EMP3_UI_READY = true;
  *     标记就是后一区块的 start 标记，改 end 时须同步改前一区块）：
  *     { file: "sandbox/employee/emp3-ui.js",
  *       start: "/* ================= 员工到店 · 界面层（sandbox/employee/emp3-ui.js 拼入，务必与源文件同步改） ================= *\/",
- *       end: "/* ================= SIM V2 阶段 3 · 员工 Agent（sandbox/employee/emp3.js 拼入，务必与源文件同步改） ================= *\/" }，
+ *       end: "/* ================= 七系统 · acquire/acquire.js（sandbox/acquire/acquire.js 拼入，务必与源文件同步改） ================= *\/" }，
  *     具体落在哪两个区块之间，由集成组按 EMP3-SPLICE.md 的拼入顺序定（emp3-ui.js
  *     紧跟 emp3.js 之后）；若 emp3.js 区块尚未建，先把本文件拼在 cust2.js 区块
  *     之后，emp3.js 落地后再挪到它后面——顺序只影响卡片亮起时机，不影响页面。

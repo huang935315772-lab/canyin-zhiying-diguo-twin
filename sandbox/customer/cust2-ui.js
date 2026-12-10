@@ -136,6 +136,11 @@ function cust2StoreToday(store) {
     waitAvgMin: null, reviewAvg: null, reviewN: 0,
     lunch: null, dinner: null, lunchLost: null,
     queue: 0, seated: 0, capCook: null,
+    /* 阶段 5：当日营收（分）与结账渠道拆分。rev 有日统计时读 ds.revC（结算真相，
+     * 含外卖），无日统计时回退 f.todayRev（堂食 + 自提口径，不含外卖）；
+     * byChannel 有日统计且任一渠道 > 0 时为 paidByChannel 副本，否则为 null
+     * （老档条目全 0 = 拆分未知，界面不展示拆分行，不写「外卖 0 单」）。 */
+    rev: null, byChannel: null,
   };
   if (ds) {
     var a = _c2uSumSeg(ds.arrivedBySeg);
@@ -143,7 +148,16 @@ function cust2StoreToday(store) {
     else if (f) out.arrived = f.todayArrived || 0;
     var p = _c2uSumSeg(ds.paidBySeg);
     if (p != null) out.paid = p;
-    else if (f) out.paid = f.todayPaid || 0;
+    else if (f) out.paid = f.todayPaid || 0; // 回退口径是堂食 + 自提，不含外卖（见 out.rev 注释）
+    if (typeof ds.revC === 'number') out.rev = ds.revC;
+    else if (f) out.rev = f.todayRev || 0;
+    if (ds.paidByChannel && typeof ds.paidByChannel === 'object') {
+      var _bc = ds.paidByChannel;
+      var _bd = (typeof _bc.dine === 'number') ? _bc.dine : 0;
+      var _bv = (typeof _bc.deliv === 'number') ? _bc.deliv : 0;
+      var _bt = (typeof _bc.takeaway === 'number') ? _bc.takeaway : 0;
+      if (_bd > 0 || _bv > 0 || _bt > 0) out.byChannel = { dine: _bd, deliv: _bv, takeaway: _bt };
+    }
     var l = _c2uSumSeg(ds.lostBySeg);
     if (l != null) out.lost = l;
     else if (f) out.lost = f.lost || 0;
@@ -167,8 +181,9 @@ function cust2StoreToday(store) {
     else if (ds.lostBySlot && typeof ds.lostBySlot.lunch === 'number') out.lunchLost = ds.lostBySlot.lunch;
   } else if (f) {
     out.arrived = f.todayArrived || 0;
-    out.paid = f.todayPaid || 0;
+    out.paid = f.todayPaid || 0; // 回退口径是堂食 + 自提，不含外卖（见 out.rev 注释）
     out.lost = f.lost || 0;
+    out.rev = f.todayRev || 0;
   }
   if (f) {
     out.queue = f.queue || 0;
@@ -311,6 +326,13 @@ function cust2StoreFlowHTML(store) {
     if (t.lunch != null) slots.push('午市来了 ' + t.lunch + ' 人');
     if (t.dinner != null) slots.push('晚市来了 ' + t.dinner + ' 人');
     h += '<div class="kvR"><span>午市 · 晚市</span><b>' + slots.join(' · ') + '</b></div>';
+  }
+  /* 今日结账：单数与营收读顾客日统计（结算真相，含外卖）；渠道拆分只有
+   * byChannel 非空时才展示一行，三项之和恒等于结账总数（阶段 5）。 */
+  if (t.paid > 0 || t.rev != null) {
+    var payLine = '结了 ' + t.paid + ' 单' + (t.rev != null ? '，收了 ¥' + Math.round(t.rev / 100) : '');
+    h += '<div class="kvR"><span>今日结账</span><b>' + payLine + '</b></div>';
+    if (t.byChannel) h += '<div style="font-size:12.5px;color:#DCE9F7;font-weight:700;padding:2px 0 6px">堂食 ' + t.byChannel.dine + ' 单 · 外卖 ' + t.byChannel.deliv + ' 单 · 自提 ' + t.byChannel.takeaway + ' 单</div>';
   }
   /* 排队：现在门口排了多少人、大概要等多久、今天客人平均等了多久 */
   var est = cust2WaitEstimate(store, t);

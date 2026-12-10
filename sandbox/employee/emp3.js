@@ -19,8 +19,9 @@
  *   （回滞区间），召回 +5；当前单做完且有别的厨师可顶时才转 resting。
  * - 店长目标规划：三目标（keepCook/cutLost/clearBacklog）按效用选，每小时一步，
  *   步骤逐个成 emp.act（Tier B）；步骤的真实效果就是步骤文字写的动作
- *   （轮休 / 召回 / 改派单），不直接改 health；同一目标效用连续 2 小时 ≥1.0 即
- *   升级（emp.escalate，Tier A），24 小时内同一目标不重复升级。
+ *   （轮休 / 召回 / 改派单），不直接改 health；同一目标效用连续 2 小时达本目标
+ *   阈值即升级（emp.escalate，Tier A；EMP3_ESCALATE_U 分目标 0.50），24 小时内
+ *   同一目标不重复升级。
  * - 区域经理：升级队列优先，其次真信号打分
  *   score = 0.5×max(0,75−health) + 30×max(0,lostRate−0.12) + (有升级?10:0)；
  *   pct 由 revHist 近 3 日 / 前 3 日均营收算真值；A/B/C 步骤表与效果数与 life.js
@@ -36,8 +37,9 @@
  *
  * §2.1 形状之外的机制补充字段（均可序列化，随主存档走；老档缺失时 emp3State() 补齐）：
  *   reassignLeft（店 → 剩余改派单数，clearBacklog 第 2 步置 3）、escStreak
- *   （店:目标 → 效用连续 ≥1.0 的小时数）、escCool（店:目标 → 下次可升级的绝对分钟）、
- *   healthLines（店 → {below75, below70} 穿越回滞状态）、_mgrKeys
+ *   （店:目标 → 效用连续达本目标阈值（EMP3_ESCALATE_U）的小时数）、escCool
+ *   （店:目标 → 下次可升级的绝对分钟）、healthLines
+ *   （店 → {below75, below70} 穿越回滞状态）、_mgrKeys
  *   （店 → 已跑过的店长节拍键 day*24+hour，防一小时内重复跑）、planSeq（计划序号）。
  * ============================================================================ */
 
@@ -76,7 +78,16 @@ var EMP3_GOAL_STEPS = {             // 店长目标 → 步骤（每目标 3 步
   clearBacklog: ['清点积压订单', '把后三单派给手最快的厨师', '核对出餐'],
 };
 var EMP3_ABANDON_RATIO = 0.3;        // 在途计划目标效用 < 最优 × 0.3 即放弃切换
-var EMP3_ESCALATE_HOURS = 2;         // 同一目标效用连续 2 小时 ≥1.0 即升级
+var EMP3_ESCALATE_HOURS = 2;         // 同一目标效用连续 2 小时达线即升级
+/* 阶段 5 分目标升级阈值（三个数碰巧都是 0.50，但锚点与量纲各不相同，必须分目标写，
+ * 不许写成一个共用常数——以后调其中一个不许牵连另外两个）：
+ *   keepCook 0.50 = 出餐均值 8.0 分钟（= 基础制作时长；分布校准：40 档世界日 max p50 0.517，
+ *     阈值 0.50 时模拟升级 30 次 / 9 店 / 14 天 = 1.67 次 / 店 / 7 天）；
+ *   cutLost 0.50 = 流失率 5%（每 20 位客人走 1 位；语义锚点，低于口碑流失扣分线 12%）；
+ *   clearBacklog 0.50 = 等着下锅的单 / 厨师并行数 0.625（语义锚点，低于建计划线 1.5）。
+ * cutLost / clearBacklog 自然经营输入恒为 0，不触发是正确的（真实拥堵时的报警器，
+ * 不是日常线）——禁止为让它们「也触发」而继续下调阈值或改效用公式。 */
+var EMP3_ESCALATE_U = { keepCook: 0.50, cutLost: 0.50, clearBacklog: 0.50 };
 var EMP3_ESCALATE_COOLDOWN_MIN = 1440; // 升级后同一目标 24 小时内不重复升级
 var EMP3_REASSIGN_COUNT = 3;          // clearBacklog 第 2 步：接下来 3 单改派
 var EMP3_PLAN_KEEP_DAYS = 30;         // 店长计划滚动保留天数
@@ -824,12 +835,12 @@ function emp3MgrTick(store, hourAbs) {
     e3._mgrKeys[store.id] = key;
     var calc = emp3GoalUtilities(store);
     var best = _emp3BestGoal(calc.utilities);
-    /* 升级检查：三个目标各自连续 EMP3_ESCALATE_HOURS 小时效用 ≥1.0 即升级 */
+    /* 升级检查：三个目标各自连续 EMP3_ESCALATE_HOURS 小时效用达本目标阈值即升级 */
     var goals = ['keepCook', 'cutLost', 'clearBacklog'];
     for (var gi = 0; gi < goals.length; gi++) {
       var gk = goals[gi];
       var skey = store.id + ':' + gk;
-      if (calc.utilities[gk] >= 1.0) e3.escStreak[skey] = (e3.escStreak[skey] || 0) + 1;
+      if (calc.utilities[gk] >= EMP3_ESCALATE_U[gk]) e3.escStreak[skey] = (e3.escStreak[skey] || 0) + 1;
       else e3.escStreak[skey] = 0;
       if ((e3.escStreak[skey] || 0) >= EMP3_ESCALATE_HOURS) {
         var nowAbs = _emp3AbsMin();

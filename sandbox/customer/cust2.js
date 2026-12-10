@@ -278,7 +278,7 @@ function cust2ResetRng() {
   _cust2Rt.signalSeq = {};
   _cust2Rt.curDelivF = 1;
 }
-function cust2ResetRuntime() {
+function cust2ResetRuntime(opts) {
   cust2ResetRng();
   _cust2Rt.pend = {};
   _cust2Rt.zoneSig = '';
@@ -286,6 +286,12 @@ function cust2ResetRuntime() {
   var c2 = null;
   try { c2 = cust2State(); } catch (e) {}
   if (c2) {
+    /* 读档路径（opts.keepDayStats）不洗当日历史四件套：dayStats / rivalCaptured /
+     * daySummaryDone / firstDemandSeq——它们是当日已发生的历史，清掉即无法重建
+     * （与员工侧 emp3ResetRuntime 的 keepDayStats 同款，v2.1 修复）；
+     * zones / demandAcc / seeded / rngState 在 keep 路径下保留原值不重建（刚从
+     * 存档恢复，重建会与当日已推进的切片状态错位）。无 opts 时行为与现行一致，全清。 */
+    if (opts && opts.keepDayStats) return;
     c2.seeded = false; c2.zones = {}; c2.demandAcc = {}; c2.dayStats = {};
     c2.rivalCaptured = {}; c2.daySummaryDone = -1; c2._day = -1; c2.firstDemandSeq = {};
     if (typeof c2.rngState === 'number') c2.rngState = 0;
@@ -749,8 +755,16 @@ function _cust2DayStat(day, storeId) {
       lunch: 0, dinner: 0, lunchLost: 0,
       arrivedBySlot: { lunch: 0, dinner: 0 },
       lostBySlot: { lunch: 0, dinner: 0 },
+      /* 阶段 5：结账渠道拆分（堂食/外卖/自提）。老档条目读到即补齐（全 0 = 拆分未知，
+       * 不是「外卖 0 单」，界面不展示拆分行）。 */
+      paidByChannel: { dine: 0, deliv: 0, takeaway: 0 },
     };
   }
+  /* 老档条目缺 paidByChannel 时补齐（与 lunch/dinner 等缺省补齐同款写法） */
+  if (!ds.paidByChannel || typeof ds.paidByChannel !== 'object') ds.paidByChannel = { dine: 0, deliv: 0, takeaway: 0 };
+  if (typeof ds.paidByChannel.dine !== 'number') ds.paidByChannel.dine = 0;
+  if (typeof ds.paidByChannel.deliv !== 'number') ds.paidByChannel.deliv = 0;
+  if (typeof ds.paidByChannel.takeaway !== 'number') ds.paidByChannel.takeaway = 0;
   if (typeof ds.lunch !== 'number') ds.lunch = 0;
   if (typeof ds.dinner !== 'number') ds.dinner = 0;
   if (typeof ds.lunchLost !== 'number') ds.lunchLost = 0;
@@ -780,12 +794,17 @@ function _cust2NoteLost(day, storeId, seg, reason, hour) {
   var slot = _cust2SlotOfHour(hour);
   if (slot === 'lunch') { ds.lunchLost++; ds.lostBySlot.lunch++; }
 }
-function _cust2NotePaid(day, storeId, seg, amountC) {
+function _cust2NotePaid(day, storeId, seg, amountC, channel) {
   var ds = _cust2DayStat(day, storeId);
   if (!ds) return;
   ds.paidBySeg[seg] = (ds.paidBySeg[seg] || 0) + 1;
   ds.paid++;
   if (amountC) ds.revC += amountC;
+  /* 阶段 5：渠道拆分（与 paidBySeg 同源，每位结账顾客恰记一次）；
+   * channel 非法值时记 dine，不抛错。 */
+  var ch = (channel === 'deliv' || channel === 'takeaway' || channel === 'dine') ? channel : 'dine';
+  if (!ds.paidByChannel || typeof ds.paidByChannel !== 'object') ds.paidByChannel = { dine: 0, deliv: 0, takeaway: 0 };
+  ds.paidByChannel[ch] = (ds.paidByChannel[ch] || 0) + 1;
 }
 function _cust2NoteWait(day, storeId, waitMin) {
   var ds = _cust2DayStat(day, storeId);

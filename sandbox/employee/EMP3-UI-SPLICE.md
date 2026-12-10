@@ -23,7 +23,7 @@
    ```js
    { file: 'sandbox/employee/emp3-ui.js',
      start: '/* ================= 员工到店 · 界面层（sandbox/employee/emp3-ui.js 拼入，务必与源文件同步改） ================= */',
-     end: '/* ================= SIM V2 阶段 3 · 员工 Agent（sandbox/employee/emp3.js 拼入，务必与源文件同步改） ================= */' },
+     end: '/* ================= 七系统 · acquire/acquire.js（sandbox/acquire/acquire.js 拼入，务必与源文件同步改） ================= */' },
    ```
    注意 AGENTS.md 2026-12-10 教训：前一区块的 end 标记就是后一区块的 start 标记，
    加新区块须同步改前一区块的 end，不可只插标记；同文件编辑不可并行。
