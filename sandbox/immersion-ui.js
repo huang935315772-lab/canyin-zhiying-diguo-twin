@@ -1079,7 +1079,18 @@ function immJumpTo(target) {
       if (it) return !!immOpenItem(it.id);
       return true;
     }
-    if (target === 'finance' || target === 'bank-loan') { open('hq', '总部管理', '总部总览', 'fin'); return true; }
+    if (target === 'finance' || target === 'bank-loan') {
+      try {
+        var _fd = (typeof deptById === 'function') ? deptById('fin') : null;
+        if (_fd) {
+          curDept = _fd;
+          if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+          var _fB = (typeof $ === 'function') ? $('#sheetBody') : null;
+          if (_fB && typeof deptWorkbench === 'function') deptWorkbench(_fB, _fd, 0);
+        }
+      } catch (e) {}
+      return true;
+    }
     if (target === 'appr' || target === 'appr-exec') { open('hq', '总部管理', '审批中心'); return true; }
     if (target === 'rival' || target === 'rivalry') { open('analysis', '经营分析', '城市市场'); return true; }
     return false;

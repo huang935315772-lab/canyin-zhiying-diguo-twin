@@ -454,10 +454,12 @@ function dishWorkbenchHome(el, d, mod) {
 }
 
 /* ================= 导航：从门店菜单卡直达运营中心菜品研发 =================
- * 路径与 twin.html 现有跳转同款：openSheet('hq','总部管理') + curDept=ops +
- * renderSection('hq','总部总览')。全部 typeof 守卫，拼入前点按钮不做任何事。 */
+ * v2.14：经 openWorkbenchMod('ops','dishes') 直达（v2.13 深链）；旧路径
+ * openSheet + curDept=ops + renderSection('hq','总部总览') 会被 secHQ:131 清零，
+ * 只在 openWorkbenchMod 不存在或调用抛错时作回落。全部 typeof 守卫。 */
 function dishUIGoWorkbench() {
   try {
+    if (typeof openWorkbenchMod === 'function') { try { return openWorkbenchMod('ops', 'dishes'); } catch (e) {} }
     if (typeof openSheet === 'function') openSheet('hq', '总部管理');
     if (typeof deptById === 'function') { try { curDept = deptById('ops'); } catch (e) {} }
     if (typeof renderSection === 'function') renderSection('hq', '总部总览');

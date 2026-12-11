@@ -133,12 +133,12 @@ describe('v2.13 工作台深链（wb.js targetSp / hq.js openWorkbenchMod）', (
     expect(ev(g, 'wbNav')).toBe(0);
   });
 
-  it('7. 版本字串：TWIN_GAME_VERSION 为 v2.13，存档格式仍为 1', () => {
+  it('7. 版本字串：TWIN_GAME_VERSION 为 v2.14，存档格式仍为 1', () => {
     const g = createGame();
     runInContext(SIM_SRC, g, { filename: 'sim.js' });
     runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
     runInContext(SAVE_LIB_SRC, g, { filename: 'save.js' });
-    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v2.13');
+    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v2.14');
     expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
   });
 });

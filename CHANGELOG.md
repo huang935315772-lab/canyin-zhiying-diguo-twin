@@ -1,3 +1,16 @@
+## v2.14 - 2026-12-11
+
+- 修复：**ceohub 深链 6 处落点修复**——v2.13 遗留：6 处调用点先 `curDept = 目标部门` 再 `renderSection('hq','总部总览')`，被 secHQ 的「总部总览」页签清零（`curDept = null`）wipe 回总部总览。本版按有无目标模块分两路修：有 sp 的 4 处走 v2.13 的 `openWorkbenchMod`——S2 ceohub 红线预警税务行「处理」→ `openWorkbenchMod('fin','tax')`（wbMod=3 税务筹划与申报）、S3 人力中心「去财务核发 →」→ `openWorkbenchMod('fin','payroll')`（wbMod=4 薪酬与五险一金核发）、S4 门店菜单卡「去研发新菜」`dishUIGoWorkbench()` → `openWorkbenchMod('ops','dishes')`（wbMod=3 菜品研发，保留无 openWorkbenchMod 时回落旧路径）、S6 壳待办「报税」→ `openWorkbenchMod('fin','tax')`（twin 壳内手工改，无 sandbox 事实源）；无 sp 的 2 处直调 `deptWorkbench(B, d, 0)`——S1 ceohub「14 大中心执行力透视」部门行、S5 沉浸 `immJumpTo('finance'/'bank-loan')`（变量 `renderSection(k, tab)`，v2.13 字面量 grep 漏网）。S5/S6 是本版新发现的漏网点，不是 v2.13 已修。`secHQ:131` 清零行不动（顶部页签「总部总览」复位依赖它，删了会永远回不了总览）；6 处修复后 `curDept` 仍指向目标部门，复位语义不变。
+- 清理：**legacyDeptApprCount 死函数删除**——0 调用的死函数整行删除（sandbox hq.js:77 + twin.html 1 行，删后 hq.js 行号 −1）；`check-hq-talent.mjs` 按规格同步改满 9 行（跳过区 78–128→77–127，拼接 1–77+129–187→1–76+128–186，compare 标签同步），跳过区仍 51 行。
+- 存档：事实源版本字串 v2.13→v2.14，格式仍为 1，旧档可读；twin.html 内 v2.14 字样 5 处（4 处版本字串：save.js 头注释 / gameVersion 注释 / TWIN_GAME_VERSION 常量 / 设置页 + 1 处新代码注释 dish-ui.js「v2.14：经 openWorkbenchMod 直达」）、v2.13 字样 3 处（均为历史版本注释：openWorkbenchMod 行注、wb.js 深链注释、dish-ui 新注释内「v2.13 深链」，按规格保留，删了会与 sandbox 脱节）。
+- 测试：Vitest 1091 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails）；冒烟 15/15（零 pageerror、零 console error）；新增 workbench-deeplink-v214.test.js 9 用例（S1–S5 落点 + 复位回归 + 非法输入零回归 + 旧调用点零回归），v213 用例 7 版本戳跟进；check-hq-talent 7 段全绿；build-twin.mjs --check 同步（3 块：dish-ui.js / immersion-ui.js / save.js）。浏览器实测（§6.5 B1–B12，twin-repo/twin.html）由测试组另做。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**public 记录无自动到期流转，须经修复线流转**——留待后续版本。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+- 已知问题：**#deptTbl 加载前点击静默丢弃**——总部总览部门总表 Tabulator 异步建表完成前的点击窗口内，行点击无响应（已知局限，本批不动，浏览器实测须补一次正向验证）。
+- 已知问题：**mobile-sections.js 逐字副本待父级定**——该文件是 twin 提取段，内有 S2/S3/S6 三处旧代码的逐字副本，随 twin 修复后已过期；是否随 twin 重新提取/同步须由父级定，本批未擅自改。
+- 本版关闭的 v2.13 已知问题：「CEO 指挥中枢部门行点击落点为总部总览」（S1 已修）、「legacyDeptApprCount 是死函数」（已清理）。
+
 ## v2.13 - 2026-12-11
 
 - 修复：**工作台深链 openWorkbenchMod**——v2.12 遗留：竞品情报页「去看菜品」算出的序号 3 被当成「部门预算」，根因 hq.js 版 deptWorkbench 被 wb.js 版同名覆盖，深链参数落点错位。本版 wb.js 的 deptWorkbench 加第 4 可选参数 targetSp，深链直达时按 targetSp 定位模块，不再用序号换算：竞品情报页「去看菜品」落菜品研发（wbNav=0 / wbMod=3）、「去看选址」落选址评估；ceohub 部门行点击落点问题属另一类深链，未修，见已知问题。

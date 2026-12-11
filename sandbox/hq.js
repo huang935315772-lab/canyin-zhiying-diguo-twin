@@ -74,7 +74,6 @@ const DEPTS = [
 DEPTS.forEach(d => d.icon = d.id);
 let curDept = null;
 function deptById(id) { return DEPTS.find(d => d.id === id); }
-function legacyDeptApprCount() { return DEPTS.reduce((n, d) => n + d.appr.length, 0); }
 /* 弹层基础设施（twin.html 共享 helper 块回写，twin 1948–1993 行；
  * sheetTable/sheetCharts 状态仍在 suite.js:47，twin 1946 行；cleanupBody/closeSheet/setTabs/openSheet 也在 suite.js） */
 /* dispVal 兜底：expand.js 的真实定义在完整加载时覆盖此处；只加载 hq.js 的单文件测试走恒等回落。 */
@@ -528,7 +527,7 @@ function renderMod(el, d, mod) {
     ((typeof BIZ !== 'undefined' && BIZ.inv) ? BIZ.inv : []).forEach(r => { if (r[4] === '告急') flags.push({ lv: '高', tx: '中央仓「' + r[0] + '」库存告急（仅够 ' + r[3].toFixed(1) + ' 天）', dept: '供应链中心', act: () => { if (typeof openSheet === 'function') openSheet('supply', '供应链'); } }); });
     if (typeof SIM !== 'undefined' && SIM.tax && SIM.tax.pendingReturns && SIM.tax.pendingReturns.length) {
       const rt = SIM.tax.pendingReturns[0];
-      flags.push({ lv: rt.status === '逾期' ? '高' : '中', tx: rt.period + ' ' + rt.title + '（' + rt.status + ' · ' + _fmtC(rt.taxDue) + '）', dept: '财务管理中心', act: () => { curDept = deptById('fin'); if (typeof renderSection === 'function') renderSection('hq', '总部总览'); } });
+      flags.push({ lv: rt.status === '逾期' ? '高' : '中', tx: rt.period + ' ' + rt.title + '（' + rt.status + ' · ' + _fmtC(rt.taxDue) + '）', dept: '财务管理中心', act: () => { if (typeof openWorkbenchMod === 'function') openWorkbenchMod('fin', 'tax'); } });
     }
     if (typeof EMP !== 'undefined' && EMP && typeof computeIntent === 'function') {
       const highRisk = EMP.filter(e => e.potential === '高' && computeIntent(e) >= 65);
@@ -624,7 +623,11 @@ function renderMod(el, d, mod) {
     }));
     el.querySelectorAll('[data-ceo-dp]').forEach(tr => tr.addEventListener('click', () => {
       const target = deptById(tr.dataset.ceoDp);
-      if (target) { curDept = target; if (typeof renderSection === 'function') renderSection('hq', '总部总览'); }
+      if (target) {
+        curDept = target;
+        var _B = (typeof $ === 'function') ? $('#sheetBody') : null;
+        if (_B && typeof deptWorkbench === 'function') deptWorkbench(_B, target, 0);
+      }
     }));
     return;
   }
@@ -884,7 +887,7 @@ function renderMod(el, d, mod) {
     $('#hrFundRate').addEventListener('change', e => { cfg.fundRate = +e.target.value; renderMod(el, d, mod); });
     $('#hrAnnCorp').addEventListener('change', e => { cfg.annuityCorpRate = +e.target.value; renderMod(el, d, mod); });
     $('#hrAnnEmp').addEventListener('change', e => { cfg.annuityEmpRate = +e.target.value; renderMod(el, d, mod); });
-    $('#hrGoFin').addEventListener('click', () => { curDept = deptById('fin'); renderSection('hq', '总部总览'); });
+    $('#hrGoFin').addEventListener('click', () => { if (typeof openWorkbenchMod === 'function') openWorkbenchMod('fin', 'payroll'); });
     return;
   }
   if (mod.sp === 'payroll') {
