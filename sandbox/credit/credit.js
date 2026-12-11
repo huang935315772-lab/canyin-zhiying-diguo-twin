@@ -361,16 +361,32 @@ function creditAddPublic(kind, title, opts) {
   };
   if (opts.storeId != null) rec.storeId = opts.storeId;
   if (typeof opts.amount === 'number') rec.amount = Math.round(opts.amount);
+  /* v2.5 修复 · 履行标记：调用方在义务已履行时传 fulfilled（危机结案扣款口），
+   * 只记一个标记，不改状态——记录公示期内仍为「公示中」（梯度与公示可见性
+   * 不变），公示期满后凭此标记可走修复线。无此标记的记录（老记录、税务处罚）
+   * 仍按原口径（status === '已履行'）进修复线。 */
+  if (opts.fulfilled) rec.fulfilled = true;
   st.public.push(rec);
-  creditRecord('公共', kind, rec.id, { day: day, amount: opts.amount, level: level === '严重' ? '严重' : '不良', note: title });
+  /* v2.5 裁决 1(b)：内调 creditRecord 的宽限标记透传到 public 记录上——
+   * 保护期内产生的事实只记提示级、保护期满后生效（_tierFrom），纯读档宽限内
+   * 产生的事实永不进梯度（_neverTier）；梯度计数时由 creditPublicCounts 过滤。
+   * 不改任何梯度公式、公示期表、修复流程。 */
+  var le = creditRecord('公共', kind, rec.id, { day: day, amount: opts.amount, level: level === '严重' ? '严重' : '不良', note: title });
+  if (le) {
+    if (le._noTier) rec._noTier = true;
+    if (le._neverTier) rec._neverTier = true;
+    if (typeof le._tierFrom === 'number') rec._tierFrom = le._tierFrom;
+  }
   return rec;
 }
-/* 修复申请（§8 公共记录线）：义务已履行 + 最短公示期已满才能申请。 */
+/* 修复申请（§8 公共记录线）：义务已履行 + 最短公示期已满才能申请。
+ * 义务已履行认两处：status === '已履行'（老口径），或 fulfilled 标记
+ * （v2.5 修复：危机结案扣款时由落账方记，见 creditAddPublic）。 */
 function creditApplyRepair(publicId) {
   var st = creditState();
   var rec = null;
   st.public.forEach(function (p) { if (p.id === publicId) rec = p; });
-  if (!rec || rec.status !== '已履行') return null;
+  if (!rec || (rec.status !== '已履行' && !rec.fulfilled)) return null;
   if (creditDay() < rec.publicUntil) return null;
   for (var i = 0; i < st.repairs.length; i++) if (st.repairs[i].publicId === publicId && st.repairs[i].status === '审核中') return null;
   st.seq++;
@@ -414,6 +430,15 @@ function creditTierCounts(e, day) {
   if (e._tierFrom && day < e._tierFrom) return false;
   return true;
 }
+/* v2.5 裁决 1(b)：public 记录的梯度计数与 ledger 事实同口径——无标记恒计入；
+ * 保护期事实自 _tierFrom 起计入；纯读档宽限事实（_neverTier）永不计入。
+ * 只在 creditComputeTier 内过滤；creditPublicActive（公示可见性）不过滤。 */
+function creditPublicCounts(p, day) {
+  if (!p._noTier) return true;
+  if (p._neverTier) return false;
+  if (p._tierFrom && day < p._tierFrom) return false;
+  return true;
+}
 function creditComputeTier(st, day) {
   st = st || creditState();
   day = day || creditDay();
@@ -454,7 +479,7 @@ function creditComputeTier(st, day) {
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税发生' && creditTierCounts(e, day)) arrearsCounted++; });
   var arrearsCleared = 0;
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税缴清' && creditTierCounts(e, day)) arrearsCleared++; });
-  var pubActive = st.public.filter(function (p) { return p.status === '公示中' || p.status === '修复审核中'; });
+  var pubActive = st.public.filter(function (p) { return (p.status === '公示中' || p.status === '修复审核中') && creditPublicCounts(p, day); });
   var lawsuit = st.public.some(function (p) { return p.kind === '司法诉讼' && p.status !== '已修复'; });
   var taxPenalty = st.ledger.some(function (e) { return e.cat === '纳税' && e.kind === '税务处罚' && creditTierCounts(e, day); });
   var tier = 0;
@@ -778,7 +803,10 @@ function creditDaily(day) {
   creditDailyLoans(st, day);
   creditDailyTax(st, day);
   creditProcessRepairs(st, day);
-  /* 公示期满流转：公示中且义务已履行的记录由履行动作改状态；到期未履行保持公示中直至履行 */
+  /* 公示期满流转：无自动到期流转（已知问题，留待后续版本）——记录过了 publicUntil
+   * 仍为「公示中」，梯度不自动回落；唯一出口是修复线：义务已履行（结案扣款时
+   * 记 fulfilled 标记，或 status 为「已履行」）且公示期满后申请修复，审核通过
+   * 转「已修复」后按观察期回落。到期未履行保持公示中直至履行。 */
   /* 查询记录滚动清理（§3.5） */
   var cut = day - CREDIT_PARAMS.inquiryKeepDays;
   if (st.inquiries.some(function (q) { return q.day <= cut; })) st.inquiries = st.inquiries.filter(function (q) { return q.day > cut; });
@@ -814,6 +842,9 @@ function creditInstall() {
     if (GAME.mut && !GAME.mut.credit) {
       GAME.mut.credit = {
         record: function (cat, kind, ref, opts) { return creditRecord(cat, kind, ref, opts); },
+        /* v2.5：暴露 addPublic（双写 public + ledger），危机处罚落账改调此口，
+         * 否则 ledger 里的公共条目不进梯度（v2.3 缺口）。不改梯度公式与公示期表。 */
+        addPublic: function (kind, title, opts) { return creditAddPublic(kind, title, opts); },
         applyRepair: function (publicId) { return creditApplyRepair(publicId); },
         applyTaxReeval: function () { return creditApplyTaxReeval(); },
         noteInquiry: function (by, reason, hard) { return creditNoteInquiry(by, reason, hard); },
@@ -947,7 +978,7 @@ function creditTabCalendar(body, el, B, d) {
 function creditTabRepairs(body, el, B, d) {
   var st = creditState();
   var day = creditDay();
-  var fixable = st.public.filter(function (p) { return p.status === '已履行' && day >= p.publicUntil; });
+  var fixable = st.public.filter(function (p) { return (p.status === '已履行' || p.fulfilled) && day >= p.publicUntil; });
   var pending = st.repairs.filter(function (r) { return r.status === '审核中'; });
   var arrears = creditTaxOpenArrears(st);
   var canReeval = !arrears.length && st._droppedFrom && !pending.some(function (r) { return !!r.taxRef; });

@@ -1160,6 +1160,9 @@ function immCrisisAlert(refId) {
   if (target.kind === '食安' || target.kind === '卫生') speaker = { name: '周敏', pid: 140, role: '品控总监', from: '质量安全中心' };
   else if (target.kind === '劳资') speaker = { name: '林小梅', pid: 111, role: 'HR 总监', from: '人力资源中心' };
   else if (target.kind === '投诉发酵' || target.kind === '舆情') speaker = { name: '何晓彤', pid: 172, role: '客服总监', from: '客户服务中心' };
+  /* v2.5 修复 · 监管案发言人改走法务合规中心（吴律师，法务总监，pid 149），
+   * 不再默认落到品牌总监孙悦。 */
+  else if (target.kind === '监管') speaker = { name: '吴律师', pid: 149, role: '法务总监', from: '法务合规中心' };
   else speaker = { name: '孙悦', pid: 78, role: '品牌总监', from: '品牌营销中心' };
   var options, body, dueDay;
   if (omen) {
@@ -1174,16 +1177,33 @@ function immCrisisAlert(refId) {
     dueDay = c.deadlineDay;
     var left = Math.max(0, dueDay - day);
     body = IMM_LINES.crisis.case.replace('{store}', sname).replace('{name}', c.sub || c.kind).replace('{days}', String(left));
-    options = [
-      { id: 'settle', label: '先赔付安抚，再发声明', hint: '安抚 ¥1,000/人，最多 5 人，声明不花钱' },
-      { id: 'statement', label: '只发声明，先看看', hint: '不花钱，但还差赔付，压不回去' },
-      { id: 'investigate', label: '先内部查清楚', hint: '内部调查 ¥20,000，查完还得再处置' },
-    ];
+    /* v2.5 修复 · 按案子类型分流选项：监管案与批次污染案没有「涉事顾客」，
+     * 赔付不在达标线里，旧的「先赔付安抚」处方是错的。其余类型一字不动。
+     * 监管 L2 =（声明/律师函/私了/应诉）+ 监管沟通；批次 L2 = 封存，或声明 + 第三方检测。 */
+    if (c.kind === '监管') {
+      options = [
+        { id: 'regulatorComm', label: '跟主管部门沟通并报备整改', hint: '跟主管部门沟通，报备整改，不花钱' },
+        { id: 'statement', label: '只发声明，先看看', hint: '不花钱，但还得跟主管部门沟通并报备整改' },
+        { id: 'investigate', label: '先内部查清楚', hint: '内部调查 ¥20,000，查完还得再处置' },
+      ];
+    } else if (c.kind === '食安' && c.sub === '批次污染') {
+      options = [
+        { id: 'batchSeal', label: '把有问题的那批货封存起来', hint: '封存涉事批次，相关菜品先停售，不花钱' },
+        { id: 'statement', label: '只发声明，先看看', hint: '不花钱，但还得把那批货封存起来，或做个第三方检测' },
+        { id: 'investigate', label: '先内部查清楚', hint: '内部调查 ¥20,000，查完还得再处置' },
+      ];
+    } else {
+      options = [
+        { id: 'settle', label: '先赔付安抚，再发声明', hint: '安抚 ¥1,000/人，最多 5 人，声明不花钱' },
+        { id: 'statement', label: '只发声明，先看看', hint: '不花钱，但还差赔付，压不回去' },
+        { id: 'investigate', label: '先内部查清楚', hint: '内部调查 ¥20,000，查完还得再处置' },
+      ];
+    }
   }
   return immEnqueue({
     kind: 'crisis', title: (omen ? '苗头：' : '急报：') + sname + '的「' + (target.sub || target.kind) + '」',
     sourceKey: 'crisis-' + target.id, speaker: speaker, body: body,
-    payload: { caseId: c ? c.id : null, omenId: omen ? omen.id : null, kind: target.kind, storeId: target.storeId, storeName: sname },
+    payload: { caseId: c ? c.id : null, omenId: omen ? omen.id : null, kind: target.kind, sub: target.sub || null, storeId: target.storeId, storeName: sname },
     dueDay: dueDay, canSnooze: (dueDay - day) > 1, options: options,
   });
 }
@@ -1722,7 +1742,13 @@ function _immDefaultOption(item) {
   if (!item) return null;
   var p = item.payload || {};
   switch (item.kind) {
-    case 'crisis': return 'settle';
+    /* v2.5 修复 · 危机默认拍板选项跟事项实际选项走：监管/批次案没有 settle，
+     * 默认取首选项（跟主管部门沟通 / 封存批次），不再对无 settle 的事项拍板失败。 */
+    case 'crisis': {
+      var _ids = (item.options || []).map(function (o) { return o && o.id; });
+      if (_ids.indexOf('settle') >= 0) return 'settle';
+      return _ids[0] || null;
+    }
     case 'complaint': return 'coupon';
     case 'delivery': return 'reassign';
     case 'supplier': return 'accept';
@@ -2016,13 +2042,31 @@ function _immExecute(item, optionId, opts) {
         if (!r2 || !r2.ok) return { ok: true, cost: r1.cost || 0, note: '赔付已做，声明没发出去' };
         return { ok: true, cost: (r1.cost || 0) + (r2.cost || 0) };
       }
+      /* v2.5 修复 · 监管/批次新选项的执行口：直接调危机处置动作。 */
+      if (optionId === 'regulatorComm') {
+        var rr = crisisAct(target, 'regulatorComm');
+        return rr && rr.ok ? { ok: true, cost: rr.cost || 0, note: '跟主管部门沟通过了，还得再发个声明才压得住' } : { ok: false, reason: (rr && rr.reason) || '沟通失败' };
+      }
+      if (optionId === 'batchSeal') {
+        var rb = crisisAct(target, 'batchSeal');
+        return rb && rb.ok ? { ok: true, cost: rb.cost || 0, note: '那批货已经封存了，再发个声明就压得住了' } : { ok: false, reason: (rb && rb.reason) || '封存失败' };
+      }
       if (optionId === 'statement') {
         var rs = crisisAct(target, 'statement');
-        return rs && rs.ok ? { ok: true, cost: rs.cost || 0, note: '声明已发，但还差赔付，压不回去' } : { ok: false, reason: (rs && rs.reason) || '声明失败' };
+        if (!rs || !rs.ok) return { ok: false, reason: (rs && rs.reason) || '声明失败' };
+        /* v2.5 修复 · 声明后的提示按案子类型走达标口径，不再对监管/批次案提赔付。 */
+        var _sn = '声明已发，但还差赔付，压不回去';
+        if (p.kind === '监管') _sn = '声明已发，还得跟主管部门沟通并报备整改';
+        else if (p.kind === '食安' && p.sub === '批次污染') _sn = '声明已发，还得把那批货封存起来，或做个第三方检测';
+        return { ok: true, cost: rs.cost || 0, note: _sn };
       }
       if (optionId === 'investigate') {
         var ri = crisisAct(target, 'investigation');
-        if (ri && ri.ok) return { ok: true, cost: ri.cost || 0, note: '查清楚了，还得再选赔付或声明' };
+        /* v2.5 修复 · 调查后的提示同上：监管/批次案不提赔付。 */
+        var _in = '查清楚了，还得再选赔付或声明';
+        if (p.kind === '监管') _in = '查清楚了，还得再发声明、跟主管部门沟通';
+        else if (p.kind === '食安' && p.sub === '批次污染') _in = '查清楚了，还得把那批货封存起来，再发个声明';
+        if (ri && ri.ok) return { ok: true, cost: ri.cost || 0, note: _in };
         var rv = crisisAct(target, 'verify');
         return rv && rv.ok ? { ok: true, cost: rv.cost || 0, note: '核查了一遍，还得再选赔付或声明' } : { ok: false, reason: ((ri && ri.reason) || (rv && rv.reason) || '调查失败') };
       }

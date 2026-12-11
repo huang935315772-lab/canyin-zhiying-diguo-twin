@@ -25,7 +25,7 @@
  * v2.3 二期（本轮）：① 声明反噬——调查结论出时，若此前已发声明且结论证实
  *   自家真有问题，热度 +20、该事件客层信任冲击加倍（封顶 −12 不变）；② 行政
  *   处罚结案调 GAME.mut.credit.record('公共', …) 落一笔公共记录（kind 按信用稿
- *   §5.1 表，公示期与梯度归信用稿）；③ 股价冲击——已上市时升 3 级 −4%、升 4 级
+ *   §5.1 表，公示期与梯度归信用稿；v2.5 改调 addPublic 双写，见 crisisFileCreditRecord）；③ 股价冲击——已上市时升 3 级 −4%、升 4 级
  *   再追加 −9%（每级一次，平息不回补），资本域无市场事件口时先占位；未上市改
  *   两处只读咬合：估值报告「风险提示」列进行中/近 180 天重大危机、银行新增借款
  *   报价在重大危机进行中加点；④ 抹黑反制全线——对手花钱发起（aggr ≥60 且账上
@@ -35,6 +35,17 @@
  *   本批不做监管类全量与批次污染（留待以后版本）。本轮只改本文件 + 竞争域
  *   写口（rivals.js）+ 银行报价加点（bank.js）+ 估值风险提示（valuation-report.js），
  *   不碰 twin.html、不碰 store.js / citystats.js / citypanel-render.js。
+ * v2.5（本轮，规格见 sandbox/v25-scope.md）：① 监管类全量（市监突击检查 /
+ *   消防检查 / 环保油烟 / 职业打假）：kind='监管'，四 sub，权重读信用公示 /
+ *   纳税等级 / 食安 3 级联动 / 投诉阈值 / 消防验收临近；处置走法务合规中心
+ *   （监管沟通 / 律师函 / 打假私了 / 打假应诉）与既有四中心动作；处罚落账
+ *   改调 credit.addPublic（双写 public + ledger），kind 名按 CREDIT §5.1 统一；
+ *   ② 批次污染（kind='食安'、sub='批次污染'）：只读 kitchen 台账
+ *   （kitchenBadBatch / kitchenBatchTrace），封存与召回走 kitchen 写口；
+ *   ③ 打假私了/应诉启用（去「二期启用」标注）。本轮只改本文件 + kitchen.js +
+ *   credit.js（一行注册 + _noTier 透传）+ customers.js（两类投诉产生条件），
+ *   不碰 twin.html、不碰 save.js / build-twin.mjs（准备组已完成）、不碰 store.js /
+ *   capital/* / finance/* / bank/* / SIM / 手机游戏仓库。
  * 三期预留：舆情全量、转机正向传播、危机复盘页（log 已全程留痕可读）。
  * v2.2 入口线（本轮）：① 追责线落地——内部调查 2 天出结论（结论种子预定，
  *   与 testResult 同机制），结论出后解锁「追究责任」，追责后该店同类信号
@@ -72,7 +83,28 @@ var CRISIS_PARAMS = {
   heatHotline: 85,              // 媒体跟进线（内部，二期舆情用）
   logCap: 200,                  // 大事记上限（稿 §2.1）
   /* 信号源（稿 §4.1） */
-  baseWeight: { '食安': 0.03, '投诉发酵': 0.20, '劳资': 0.20 }, // 单店单类日基线（食安基线低：健康 65–84 时约每月一苗头；<50 时见 crisisSignalWeights 的必亮规则）
+  baseWeight: { '食安': 0.03, '投诉发酵': 0.20, '劳资': 0.20, '监管': 0.01 }, // v2.5：市监日常抽查低频基线（单店单日）
+  /* v2.5 监管类新增参数（规格 §3.2：只改参数不动函数） */
+  regPublicMult: 3,             // 有公示中食安记录 → 市监权重 ×3（CRISIS §4.1）
+  regTaxDMult: 2,               // 纳税 D 级 → 市监权重 ×2
+  regFoodL3Mult: 3,             // 食安类危机升到 3 级后 30 天内 → 市监权重 ×3（CRISIS §3.3）
+  regComplaintThreshold: 3,     // 环保 / 打假投诉 7 天内未处理攒够 3 起 → 权重打开为 1（必亮）
+  regComplaintWindowDays: 7,
+  regFakeSettleYearLimit: 3,    // 一年内私了 ≥3 次，打假人权重 ×2（CRISIS §6.2）
+  regFakeSettleWeightMult: 2,
+  fakeLetterDropRate: 0.5,      // 律师函 50% 概率打假人撤索赔（种子判定，CRISIS §6.2）
+  fakeLitigateWinRate: 0.5,     // 打假应诉胜率（种子判定，按 case id 定，与律师函同口径）
+  fineRangeReg: {               // 监管类按 sub 分表（CRISIS §13；打假不走罚款，走 fakeClaimRange）
+    '市监突击检查': [20000, 100000],
+    '消防检查': [5000, 30000],
+    '环保油烟': [5000, 30000],
+  },
+  fakeClaimRange: [10000, 30000], // 职业打假索赔定额 ¥1–3 万/轮（种子定额，CRISIS §13）
+  /* 处罚落账公示等级（CREDIT §5.2：严重 180 天 / 一般 90 天；梯度只数条数） */
+  creditPublicLevel: {
+    '食品安全处罚': '严重', '用工处罚': '一般', '消防/安全处罚': '一般',
+    '环保处罚': '一般', '广告处罚': '一般', '经营异常': '一般',
+  },
   healthMult: [                 // health 分段倍率（稿 §4.1/§13）：[下限, 倍率]
     [85, 0.2], [65, 1], [50, 3], [0, 6],
   ],
@@ -117,6 +149,13 @@ var CRISIS_PARAMS = {
       l3: { office: -2, student: -6, family: -3, tourist: -2 },
       linked: 0,
     },
+    /* v2.5 · 监管行（规格 §1.6 定案值：监管不是吃出问题，不伤家庭层如食安；
+     * 市监/打假主要伤信任，取食安发酵行与劳资行之间的量级；连带 0，单店事） */
+    '监管': {
+      l2: { office: -1, student: -2, family: -3, tourist: -2 },
+      l3: { office: -2, student: -3, family: -5, tourist: -3 },
+      linked: 0,
+    },
   },
   segLag: { office: 2, student: 1, family: 3, tourist: 2 }, // 与 customers 域时滞同值（稿 §7.1）
   capPerStoreSeg: -12,          // 单事件对单店单层总冲击封顶（稿 §10）
@@ -140,6 +179,8 @@ var CRISIS_PARAMS = {
     '劳资': ['排班与加班安排不合理', '薪酬发放拖延'],
     '抹黑': ['水军账号集中刷差评', '谣言贴系对手投放', '差评与对手促销时间重合'],
     '抹黑真差评': ['门店服务流程有漏洞', '客服跟进不到位'],
+    /* v2.5 · 监管行（规格 §1.3：种子预定，调查 2 天后揭晓，复用 v2.2 追责线机制） */
+    '监管': ['证照过期未续', '后厨整改不到位', '消防通道被占用', '油烟净化设备故障', '广告文案用了极限词'],
   },
   /* 二期 · 声明反噬（稿 §6.1：声明与审计调查结论矛盾） */
   backlashHeat: 20,             // 声明与查明事实矛盾：热度 +20（内部，不进界面）
@@ -164,13 +205,21 @@ var CRISIS_PARAMS = {
 var CRISIS_SEGS = ['office', 'student', 'family', 'tourist'];
 var CRISIS_SEG_NAME = { office: '上班族', student: '学生', family: '家庭', tourist: '游客' };
 var CRISIS_KINDS_V1 = ['食安', '投诉发酵', '劳资'];
-var CRISIS_KINDS_ALL = ['食安', '投诉发酵', '劳资', '抹黑']; // 二期开抹黑
+var CRISIS_KINDS_ALL = ['食安', '投诉发酵', '劳资', '抹黑', '监管']; // v2.5 开监管
 var CRISIS_LEVEL_LABEL = { 1: '苗头', 2: '正在传开', 3: '已经传开', 4: '主管部门处理中' };
-var CRISIS_XRISK_CAT = { '食安': '食品安全', '投诉发酵': '经营', '劳资': '经营', '抹黑': '经营' }; // 苗头挂 XRISK 的类别（稿 §2 苗头挂载：食安→食安、劳资→经营）
-var CRISIS_DEPT = { '食安': '质量安全中心', '投诉发酵': '客户服务中心', '劳资': '人力资源中心', '抹黑': '客户服务中心' };
-/* 抹黑案由的信用落账口径（CREDIT 稿 §5.1 公共记录 kind 表）：食安罚单记食安处罚、
+var CRISIS_XRISK_CAT = { '食安': '食品安全', '投诉发酵': '经营', '劳资': '经营', '抹黑': '经营', '监管': '法律' }; // 苗头挂 XRISK 的类别（稿 §2 苗头挂载：食安→食安、劳资→经营、监管→法律）
+var CRISIS_DEPT = { '食安': '质量安全中心', '投诉发酵': '客户服务中心', '劳资': '人力资源中心', '抹黑': '客户服务中心', '监管': '法务合规中心' };
+/* 抹黑案由的信用落账口径（CREDIT 稿 §5.1 公共记录 kind 表）：食安罚单记食品安全处罚、
  * 劳资记用工处罚，其余行政处罚记经营异常；公示期与梯度后果归信用稿 */
-var CRISIS_CREDIT_KIND = { '食安': '食安处罚', '劳资': '用工处罚' };
+var CRISIS_CREDIT_KIND = { '食安': '食品安全处罚', '劳资': '用工处罚' }; // v2.5：'食安处罚' 改名统一为 CREDIT §5.1 表述
+/* v2.5 · 监管四 sub 的信用落账 kind（规格 §1.5 表；梯度只数公示中的条数，不认 kind） */
+var CRISIS_CREDIT_KIND_REG = { '市监突击检查': '食品安全处罚', '消防检查': '消防/安全处罚', '环保油烟': '环保处罚', '职业打假': '广告处罚' };
+/* 落账 kind 取法：监管类按 sub 查表，其余按 kind 查表，缺省经营异常 */
+function crisisCreditKindFor(c) {
+  if (!c) return '经营异常';
+  if (c.kind === '监管') return CRISIS_CREDIT_KIND_REG[c.sub] || '经营异常';
+  return CRISIS_CREDIT_KIND[c.kind] || '经营异常';
+}
 
 /* ================= 处置动作表（稿 §6 全量；价目与效果照稿，范围取定值见注） =================
  * cost 为定值（稿给区间者取中值/整值，标注原区间）；quality/heat 为内部结算，
@@ -194,8 +243,8 @@ var CRISIS_ACTIONS = {
   counterClaim:   { label: '向对手索赔', center: 'legal', cost: 0, quality: 20, heat: 0, note: '稿 §8.1 反制链最后一步：按对手本轮花费 1.5–2 倍索赔' },
   regulatorComm:  { label: '监管沟通与整改报备', center: 'legal', cost: 0, quality: 30, heat: -5, note: '4 级降档/结案前置' },
   lawsuitSettle:  { label: '应诉或和解', center: 'legal', cost: 30000, quality: 20, heat: -5, note: '和解金按标的，opts.amount 可覆盖；走审批口径见 SPLICE' },
-  fakeSettle:     { label: '打假人私了', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥1–3 万取 ¥2 万（二期打假线启用，一期先落表）' },
-  fakeLitigate:   { label: '打假人应诉', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥2 万+7 天（二期打假线启用，一期先落表）' },
+  fakeSettle:     { label: '打假人私了', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥1–3 万取 ¥2 万（v2.5 启用：快速了结，L2 达标；留「被打假成功」事实，信用不落账）' },
+  fakeLitigate:   { label: '打假人应诉', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥2 万+7 天（v2.5 启用：应诉后 7 天见分晓，胜诉免索赔，败诉按索赔定额扣款落账）' },
   /* —— 客户服务中心（稿 §6.3） —— */
   compensate:     { label: '涉事顾客安抚赔偿', center: 'service', cost: 0, quality: 30, heat: -10, note: '成本按人数现算：CRISIS_PARAMS.compensatePerPerson × 人数' },
   backlogClear:   { label: '投诉积压清零专项', center: 'service', cost: 5000, quality: 20, heat: -10, note: '稿价加班费 ¥3–8 千取 ¥5 千；苗头期即 §4.2 的处理积压投诉' },
@@ -207,6 +256,9 @@ var CRISIS_ACTIONS = {
   closureSuggest: { label: '门店停业整顿', center: 'audit', cost: 0, quality: 35, heat: -20, note: '停业天数 opts.days（默认 5）；不足 3 天效果减半（稿 §6.4）' },
   qaVeto:         { label: '质量安全封店整顿', center: 'qa', cost: 0, quality: 40, heat: -25, note: '现行否决权，即时生效，至少停满 3 天（稿 §6.4）' },
   rectify:        { label: '按整改单逐项整改', center: 'audit', cost: 0, quality: 30, heat: -5, note: '4 级达标必要项（督办跟踪）' },
+  /* —— v2.5 · 批次污染处置（质量安全中心；只对 kind='食安'、sub='批次污染' 的案子出现） —— */
+  batchSeal:      { label: '封存批次', center: 'qa', cost: 0, quality: 25, heat: -15, note: 'v2.5：调 kitchen.sealBatch 封存涉事 LOT/PROC，相关菜品按缺料口径停售' },
+  batchRecall:    { label: '发起召回', center: 'qa', cost: 0, quality: 30, heat: -10, note: 'v2.5：调 kitchen.recallBatch 精确召回，损失 = 报废批值 + 逆向物流费（批值 × 8%），现算扣款' },
 };
 /* 每级最低动作组合（稿 §6.4 达标线）：omen 任一预防动作；其余见 crisisComboMet。 */
 var CRISIS_PREVENT_ACTS = ['qaInspect', 'diagnosis', 'batchDispose', 'staffTalk', 'backlogClear'];
@@ -268,6 +320,10 @@ function crisisState() {
   if (!Array.isArray(st.omens)) st.omens = [];
   if (!Array.isArray(st.log)) st.log = [];
   if (!st.counters) st.counters = { total: 0, major: 0, lastMajorDay: -999 };
+  if (!Array.isArray(st.counters.fakeSettleDays)) st.counters.fakeSettleDays = []; // v2.5：每次 fakeSettle 成功记当日 day（一年内私了 ≥3 次，打假人权重 ×2）
+  if (typeof st.counters.total !== 'number') st.counters.total = 0;
+  if (typeof st.counters.major !== 'number') st.counters.major = 0;
+  if (typeof st.counters.lastMajorDay !== 'number') st.counters.lastMajorDay = -999;
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st._day !== 'number') st._day = crisisDay();
   if (!Array.isArray(st.openedDays)) st.openedDays = [];
@@ -294,6 +350,17 @@ function crisisState() {
     if (typeof c.creditFiled !== 'boolean') c.creditFiled = false;
     if (!c.shareShock || typeof c.shareShock !== 'object') c.shareShock = {};
     if (!c.outcome && c.state !== '进行中') c.outcome = crisisOutcome(c);
+    /* v2.5 标记位补齐（老档缺字段补缺省） */
+    if (typeof c.batchSealed !== 'boolean') c.batchSealed = false;   // 批次污染案：涉事批次已封存
+    if (typeof c.recallDone !== 'boolean') c.recallDone = false;     // 批次污染案：召回已完成
+    if (typeof c.litigateUntil !== 'number') c.litigateUntil = 0;     // 打假应诉等待期满日（0 = 未应诉）
+    if (typeof c.fakeSettled !== 'boolean') c.fakeSettled = false;    // 打假人私了成功
+    if (typeof c.litigateWon !== 'boolean') c.litigateWon = false;    // 打假应诉胜诉
+    if (typeof c.litigateLost !== 'boolean') c.litigateLost = false;  // 打假应诉败诉
+    if (typeof c.fakeDropped !== 'boolean') c.fakeDropped = false;   // 律师函吓退打假人（撤索赔）
+    if (typeof c.litigateResolved !== 'boolean') c.litigateResolved = false; // 应诉期满已结算胜负
+    if (typeof c.concealEscalated !== 'boolean') c.concealEscalated = false; // 检出隐瞒已升 4 级（只触发一次）
+    if (typeof c.testDay !== 'number') c.testDay = -1;                // 第三方检测当日（批次检出隐瞒规则用）
   });
   return st;
 }
@@ -406,6 +473,96 @@ function crisisLaborRatio() {
   } catch (e) {}
   return { ratio: high / list.length, total: list.length, high: high, arrears: arrears };
 }
+/* v2.5 · 监管信号读口（只读现有域，全部守卫）
+ * 消防「验收临近」读口（总协调员定案：退化方案可接受，先核对现有验收字段）：
+ *   ① proj.js 项目任务：任务名含「验收」（开业筹备与验收 / 验收交付 / 食安许可验收等），
+ *      用任务 end 日（绝对游戏日），未完成（pr < 100）且 7 天内到期；
+ *   ② expand.js 扩张计划：末站「开业准备与验收」，验收日 = createdDay + 累计 effDays
+ *      （各站 effDays 之和，无单独验收日字段，故按累计工期推算），计划进行中且 7 天内；
+ *   ③ kitchen.js 在建厨房：buildEndDay（投产即验收完成）7 天内。
+ *   三处皆无可读验收日时退化为纯基线 + 食安 3 级后联动，不另造项目状态。 */
+function crisisCreditPublicKinds() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.creditPublicActive === 'function') {
+      var list = GAME.sel.creditPublicActive() || [];
+      return list.map(function (p) { return p && p.kind; }).filter(Boolean);
+    }
+  } catch (e) {}
+  return [];
+}
+function crisisTaxGradeNow() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.creditTaxGrade === 'function') return GAME.sel.creditTaxGrade();
+  } catch (e) {}
+  return null;
+}
+/* 任一食安类危机升到 3 级后 30 天内（CRISIS §3.3 市监/消防联动检查） */
+function crisisFoodL3Recent(day) {
+  var st = crisisState();
+  for (var i = 0; i < st.active.length; i++) {
+    var c = st.active[i];
+    if (!c || c.kind !== '食安' || (c.maxLevel || c.level || 0) < 3) continue;
+    var refDay = (c.state !== '进行中' && typeof c.closedDay === 'number') ? c.closedDay
+      : (typeof c.l3Day === 'number' ? c.l3Day : (typeof c.levelDay === 'number' ? c.levelDay : c.startDay));
+    if (typeof refDay === 'number' && (day - refDay) <= 30 && (day - refDay) >= 0) return true;
+  }
+  return false;
+}
+function crisisFireAcceptanceNear(day) {
+  var horizon = 7;
+  try {
+    var plist = null;
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.projects && Array.isArray(GAME.state.projects.list)) plist = GAME.state.projects.list;
+    else if (typeof XPROJ2 !== 'undefined' && Array.isArray(XPROJ2)) plist = XPROJ2;
+    if (plist) {
+      for (var i = 0; i < plist.length; i++) {
+        var p = plist[i];
+        if (!p || p.status === '已验收' || p.status === '已结项' || !Array.isArray(p.tasks)) continue;
+        for (var j = 0; j < p.tasks.length; j++) {
+          var t = p.tasks[j];
+          if (!t || typeof t.name !== 'string' || t.name.indexOf('验收') < 0) continue;
+          if ((t.pr || 0) >= 100) continue;
+          if (typeof t.end === 'number' && t.end >= day && (t.end - day) <= horizon) return true;
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    var plans = null;
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.plans) plans = GAME.state.plans;
+    else if (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) plans = PLANS;
+    if (Array.isArray(plans)) {
+      for (var k = 0; k < plans.length; k++) {
+        var pl = plans[k];
+        if (!pl || pl.status !== 'active' || !Array.isArray(pl.stages)) continue;
+        var acc = pl.createdDay || 0;
+        for (var m = 0; m < pl.stages.length; m++) {
+          var s = pl.stages[m];
+          acc += (s && typeof s.effDays === 'number') ? s.effDays : 0;
+          if (s && typeof s.name === 'string' && s.name.indexOf('验收') >= 0 && s.status !== 'done' && acc >= day && (acc - day) <= horizon) return true;
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.kitchen && Array.isArray(GAME.state.kitchen.kitchens)) {
+      var ks = GAME.state.kitchen.kitchens;
+      for (var n = 0; n < ks.length; n++) {
+        var kk = ks[n];
+        if (kk && kk.state === '建设中' && typeof kk.buildEndDay === 'number' && kk.buildEndDay >= day && (kk.buildEndDay - day) <= horizon) return true;
+      }
+    }
+  } catch (e) {}
+  return false;
+}
+/* 监管四 sub 中权重最高者为本次苗头的 sub（并列时按 市监 > 消防 > 环保 > 打假 的固定顺序取首个） */
+function crisisPickRegSub(reg) {
+  if (!reg) return null;
+  var order = [['市监突击检查', reg.market], ['消防检查', reg.fire], ['环保油烟', reg.env], ['职业打假', reg.fake]];
+  var best = null, bestW = 0;
+  for (var i = 0; i < order.length; i++) if (order[i][1] > bestW) { bestW = order[i][1]; best = order[i][0]; }
+  return best;
+}
 /* 单店三类信号现算（权重只决定苗头亮不亮，稿 §4.1） */
 function crisisPreventActive(store, kind, day) {
   /* v2.2 追责防复发：该店被追过责且在 30 天内，同类信号权重减半。
@@ -430,9 +587,38 @@ function crisisSignalWeights(store, day) {
     labor = lab.ratio >= P.laborRatioSure ? 1 : P.baseWeight['劳资'] * (lab.arrears ? P.laborArrearsMult : 1) * 2;
     if (labor < 1 && crisisPreventActive(store, '劳资', day)) labor *= P.accountabilityWeightMult;
   }
+  /* v2.5 · 监管一路（规格 §1.2）：四 sub 各算各的权重，kind 权重取最大者；
+   * 苗头 sub 由 crisisPickRegSub 按最高权重定。 */
+  var pubKinds = crisisCreditPublicKinds();
+  var hasFoodPub = pubKinds.indexOf('食品安全处罚') >= 0 || pubKinds.indexOf('食安处罚') >= 0; // 后者为老档既有 kind 名
+  var foodL3 = crisisFoodL3Recent(day);
+  var taxD = crisisTaxGradeNow() === 'D';
+  var market = P.baseWeight['监管'];
+  if (hasFoodPub) market *= P.regPublicMult;
+  if (foodL3) market *= P.regFoodL3Mult;
+  if (taxD) market *= P.regTaxDMult;
+  if (health < 65) market *= 2;
+  var fire = P.baseWeight['监管'];
+  var fireNear = crisisFireAcceptanceNear(day);
+  if (fireNear) fire *= 3;
+  if (foodL3) fire *= 2;
+  var envN = crisisUnhandledComplaints(store.id, P.regComplaintWindowDays, day, function (k) { return k.indexOf('油烟') >= 0 || k.indexOf('噪音') >= 0; }).length;
+  var env = envN >= P.regComplaintThreshold ? 1 : 0; // 未攒够为 0；攒够权重打开为 1（必亮）
+  var fakeN = crisisUnhandledComplaints(store.id, P.regComplaintWindowDays, day, function (k) { return k.indexOf('宣传') >= 0 || k.indexOf('广告') >= 0 || k.indexOf('不符') >= 0; }).length;
+  var fake = fakeN >= P.regComplaintThreshold ? 1 : 0;
+  var fakeSettleCount = 0;
+  try {
+    var _cs = crisisState();
+    var _fd = (_cs.counters && _cs.counters.fakeSettleDays) || [];
+    for (var _fi = 0; _fi < _fd.length; _fi++) if (typeof _fd[_fi] === 'number' && (day - _fd[_fi]) < 365 && (day - _fd[_fi]) >= 0) fakeSettleCount++;
+  } catch (e) {}
+  if (fake > 0 && fakeSettleCount >= P.regFakeSettleYearLimit) fake = Math.min(1, fake * P.regFakeSettleWeightMult); // 一年内私了 ≥3 次 ×2（阈值权重已为 1，钳制后仍必亮，见实现笔记）
+  var regDetail = { market: _crisisClamp(market, 0, 1), fire: _crisisClamp(fire, 0, 1), env: env, fake: fake, envN: envN, fakeN: fakeN, hasFoodPub: hasFoodPub, foodL3: foodL3, taxD: taxD, fireNear: fireNear, fakeSettleCount: fakeSettleCount };
+  var reg = Math.max(regDetail.market, regDetail.fire, regDetail.env, regDetail.fake);
   return {
     '食安': _crisisClamp(food, 0, 1), '投诉发酵': complaint, '劳资': _crisisClamp(labor, 0, 1),
-    _detail: { health: health, hygieneN: hygieneN, complaintN: complaintN, laborRatio: lab.ratio, laborArrears: lab.arrears },
+    '监管': _crisisClamp(reg, 0, 1),
+    _detail: { health: health, hygieneN: hygieneN, complaintN: complaintN, laborRatio: lab.ratio, laborArrears: lab.arrears, reg: regDetail },
   };
 }
 /* 单店危机风险评级（稿 §2.2 sel，供门店详情与 QA 巡检排序读）：只给档位与事实，不给数值条 */
@@ -445,7 +631,8 @@ function crisisStoreRisk(storeId) {
   if (w._detail.health < 65) facts.push('卫生状况不太好');
   if (w._detail.complaintN > 0) facts.push('有 ' + w._detail.complaintN + ' 条投诉还没跟进');
   if (w._detail.laborRatio >= CRISIS_PARAMS.laborRatioOpen) facts.push('不少员工去意已决');
-  var worst = Math.max(w['食安'], w['投诉发酵'], w['劳资']);
+  if (w._detail.reg && (w._detail.reg.hasFoodPub || w._detail.reg.taxD)) facts.push('信用记录里还有公示中的处罚');
+  var worst = Math.max(w['食安'], w['投诉发酵'], w['劳资'], w['监管'] || 0);
   var st = crisisState();
   var inCase = st.active.some(function (c) { return c.storeId === storeId && c.state === '进行中'; });
   var level = inCase ? '高' : worst >= 0.6 ? '高' : worst >= 0.25 ? '中' : '低';
@@ -621,8 +808,16 @@ function crisisApplyImpulse(c, rowKey, mult) {
 }
 /* 罚款定额（稿 §13 区间内按危机 id 种子定，结案时走 money） */
 function crisisFineAmount(c) {
-  var range = CRISIS_PARAMS.fineRange[c.kind] || [5000, 30000];
-  return Math.round(range[0] + crisisSeedRand(0, 'fine|' + c.id) * (range[1] - range[0]));
+  if (c.kind === '监管') {
+    if (c.sub === '职业打假') { // 打假不走罚款，走索赔定额 ¥1–3 万/轮（种子定额）
+      var fr = CRISIS_PARAMS.fakeClaimRange;
+      return Math.round(fr[0] + crisisSeedRand(0, 'fine|' + c.id) * (fr[1] - fr[0]));
+    }
+    var range = (CRISIS_PARAMS.fineRangeReg && CRISIS_PARAMS.fineRangeReg[c.sub]) || [5000, 30000];
+    return Math.round(range[0] + crisisSeedRand(0, 'fine|' + c.id) * (range[1] - range[0]));
+  }
+  var range0 = CRISIS_PARAMS.fineRange[c.kind] || [5000, 30000];
+  return Math.round(range0[0] + crisisSeedRand(0, 'fine|' + c.id) * (range0[1] - range0[0]));
 }
 /* mut.crisis.openCase：苗头发酵成案（进 2 级）。闸门不过返回 null，苗头保留。 */
 function crisisOpenCase(omenId) {
@@ -645,6 +840,10 @@ function crisisOpenCase(omenId) {
     investigationDay: -1, accountabilityDone: false, outcome: null,
     /* 二期字段：反噬 / 信用落账 / 股价冲击占位 */
     backlash: false, creditFiled: false, shareShock: {},
+    /* v2.5 标记位：批次封存 / 召回 / 打假应诉等待期 */
+    batchSealed: false, recallDone: false, litigateUntil: 0,
+    fakeSettled: false, litigateWon: false, litigateLost: false, fakeDropped: false,
+    testDay: -1,
   };
   /* 二期 · 抹黑案接苗头的定性（对手品牌、本轮花费、真伪、特征一次带过） */
   if (omen.kind === '抹黑') {
@@ -681,6 +880,7 @@ function crisisEscalate(caseId) {
   c.level = next;
   c.maxLevel = Math.max(c.maxLevel || c.level, next);
   c.levelDay = day;
+  if (next === 3) c.l3Day = day; // v2.5：食安升 3 级之日（监管市监/消防 30 天联动窗口用）
   c.deadlineDay = crisisWindowFor(next, c.id, day);
   c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + (next === 3 ? 25 : 15));
   if (next >= 3 && !c.countedMajor) {
@@ -701,7 +901,9 @@ function crisisClose(caseId, how) {
   var c = crisisFindCase(caseId);
   if (!c || c.state !== '进行中') return null;
   var day = crisisDay();
-  if (c.level >= 4 && !c.finePaid) {
+  /* v2.5：打假私了成功或应诉胜诉，结案不再重复扣索赔、不落账（索赔已免除） */
+  var fakeCleared = (c.kind === '监管' && c.sub === '职业打假' && (c.fakeSettled || c.litigateWon));
+  if (c.level >= 4 && !c.finePaid && !fakeCleared) {
     c.fineAmount = crisisFineAmount(c);
     var paid = false;
     try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) paid = GAME.mut.money.spend(c.fineAmount, '危机处理罚款：' + (c.sub || c.kind)); } catch (e) {}
@@ -710,7 +912,7 @@ function crisisClose(caseId, how) {
   }
   /* 二期 · 行政处罚结案落信用账（稿 §7.2）：只调 credit.record 落一笔公共
    * 记录，公示期与失信梯度后果全归信用稿，本系统不重算梯度、不另设信用分 */
-  if (c.level >= 4) crisisFileCreditRecord(c, day);
+  if (c.level >= 4 && !fakeCleared) crisisFileCreditRecord(c, day);
   c.state = (how === '已结案' || c.level >= 4) ? '已结案' : '已平息';
   c.closedDay = day;
   c.closedHow = how || c.state;
@@ -753,19 +955,34 @@ function crisisApplyShareShock(c, level, day) {
   crisisBumpEmit('shareShock', { id: c.id, level: level, pct: pct, applied: applied });
   return applied;
 }
-/* 行政处罚结案落信用账（稿 §7.2）：只调 GAME.mut.credit.record 落一笔公共记录；
- * kind 按 CREDIT 稿 §5.1 公共记录表（食安处罚/用工处罚/经营异常），公示期与
- * 梯度后果全归信用稿。信用域未加载时静默跳过，不阻塞结案。 */
+/* 行政处罚结案落信用账（稿 §7.2）：v2.5 改调 GAME.mut.credit.addPublic 落一笔
+ * 公共记录（双写 public + ledger），公示期与梯度后果全归信用稿。
+ * v2.3 的 ledger-only 实现与稿子字面不符：梯度只读 st.public，ledger 里的公共
+ * 条目不进梯度。现有三类（食安/劳资/投诉发酵）一并切到 addPublic；老档 ledger
+ * 里已有的公共条目不追溯补 public 记录（不造历史）。
+ * kind 按 CREDIT 稿 §5.1 表（食安处罚→食品安全处罚；监管四 sub 查表）；
+ * 公示等级查 CRISIS_PARAMS.creditPublicLevel（食安类严重 180 天，其余一般 90 天）。
+ * 信用域未加载或无 addPublic 时回退 record（老拼接兼容），不阻塞结案。 */
 function crisisFileCreditRecord(c, day) {
   if (!c || c.creditFiled) return null;
+  var kind = crisisCreditKindFor(c);
+  var level = (CRISIS_PARAMS.creditPublicLevel && CRISIS_PARAMS.creditPublicLevel[kind]) || '一般';
+  var title = (c.sub || c.kind) + '结案，罚款 ' + crisisMoney(c.fineAmount || 0) + (c.finePaid ? '已缴纳' : '待缴纳');
   var rec = null;
   try {
-    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') {
-      rec = GAME.mut.credit.record('公共', CRISIS_CREDIT_KIND[c.kind] || '经营异常', c.id, {
-        amount: c.fineAmount || 0,
-        level: '不良',
-        note: (c.sub || c.kind) + '结案，罚款 ' + crisisMoney(c.fineAmount || 0) + (c.finePaid ? '已缴纳' : '待缴纳'),
-      });
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.credit) {
+      if (typeof GAME.mut.credit.addPublic === 'function') {
+        /* v2.5 修复 · 履行标记：罚款已缴（c.finePaid）时记 fulfilled，公示期满后
+         * 凭此标记可走修复线；记录公示期内仍为「公示中」，梯度与公示可见性不变。
+         * 罚款待缴时不记，修复线仍不可达，直至缴清。 */
+        rec = GAME.mut.credit.addPublic(kind, title, { level: level, amount: c.fineAmount || 0, storeId: c.storeId, fulfilled: !!c.finePaid });
+      } else if (typeof GAME.mut.credit.record === 'function') {
+        rec = GAME.mut.credit.record('公共', kind, c.id, {
+          amount: c.fineAmount || 0,
+          level: level === '严重' ? '严重' : '不良',
+          note: title,
+        });
+      }
     }
   } catch (e) { rec = null; }
   if (rec) {
@@ -912,6 +1129,9 @@ function crisisCounterClaim(c, day) {
 /* 反制链动作在界面上的可见性（与 crisisAct 内的顺序守卫同口径）：未核查出水军前
  * 不给链上动作；链上顺序固定证据 → 律师函 → 平台下架 → 索赔。 */
 function crisisActAvailable(c, actId) {
+  /* v2.5 · 动作适用范围：封存/召回只对批次污染案；私了/应诉只对职业打假案 */
+  if (c && (actId === 'batchSeal' || actId === 'batchRecall') && !(c.kind === '食安' && c.sub === '批次污染')) return false;
+  if (c && (actId === 'fakeSettle' || actId === 'fakeLitigate') && !(c.kind === '监管' && c.sub === '职业打假')) return false;
   if (!c || c.kind !== '抹黑') return true;
   if ((actId === 'notarize' || actId === 'takedown' || actId === 'counterClaim') && !c.verifiedSmear) return false;
   if (actId === 'lawyerLetter' && !c.notarized) return false;
@@ -919,6 +1139,42 @@ function crisisActAvailable(c, actId) {
   if (actId === 'counterClaim' && !c.takedownDone) return false;
   if (actId === 'verify' && c.verifyDone) return false;
   return true;
+}
+/* v2.5 · 厨房封存写口（守卫）：调 GAME.mut.kitchen.sealBatch（qa 口径）；
+ * 厨房域未加载时返回失败，动作不记账。 */
+function crisisKitchenSeal(batchId) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.sealBatch === 'function') {
+      return GAME.mut.kitchen.sealBatch(batchId, { by: 'qa' });
+    }
+  } catch (e) {}
+  return { ok: false, reason: '这批货找不到了，没法封存' };
+}
+/* v2.5 · 打假应诉期满结算（稿 §6.2）：胜率 fakeLitigateWinRate（种子判定，按 case id 定）。
+ * 胜 → 公示澄清（feedAdd + log），索赔免除，案件收尾（结案时不重复扣索赔、不落账）；
+ * 败 → 按索赔定额扣款并落账（kind 广告处罚，一般，90 天），案件继续走达标线。 */
+function crisisLitigateSettle(c, day) {
+  var st = crisisState();
+  var win = crisisSeedRand(0, 'fakeLitigate|' + c.id) < CRISIS_PARAMS.fakeLitigateWinRate;
+  c.litigateResolved = true;
+  if (win) {
+    c.litigateWon = true;
+    crisisLog(st, day, '打假的官司打赢了，对方索赔作废：' + (c.sub || c.kind), c.id);
+    crisisFeed('打假的官司打赢了：对方的索赔站不住脚，已经澄清了。', '经营');
+    crisisBumpEmit('litigateWin', { id: c.id });
+    crisisClose(c.id, c.level >= 4 ? '已结案' : '已平息');
+    return { win: true };
+  }
+  c.litigateLost = true;
+  var claim = crisisFineAmount(c);
+  var paid = false;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) paid = GAME.mut.money.spend(claim, '职业打假索赔：' + (c.sub || c.kind)); } catch (e) {}
+  c.fineAmount = claim;
+  c.finePaid = !!paid;
+  crisisFileCreditRecord(c, day);
+  crisisLog(st, day, '打假的官司打输了，赔了 ' + crisisMoney(claim) + (paid ? '' : '（现金不足待缴）') + '：' + (c.sub || c.kind), c.id);
+  crisisBumpEmit('litigateLose', { id: c.id, claim: claim });
+  return { win: false, claim: claim };
 }
 
 /* ================= 处置动作（稿 §6）：mut.crisis.act ================= */
@@ -935,12 +1191,31 @@ function crisisActCost(actId, c, opts) {
 function crisisHasAct(c, actId) { return c.actions.some(function (x) { return x.actId === actId; }); }
 /* 每级最低动作组合（稿 §6.4） */
 function crisisComboMet(c) {
+  /* v2.5 · 监管分支（规格 §1.7）：监管类无「涉事顾客」，安抚赔偿不适用。
+   * L2：(声明或律师函或私了或应诉) 且监管沟通；私了成功即视为 L2 达标。 */
+  if (c.kind === '监管') {
+    if (c.level === 2) return !!c.fakeSettled || ((crisisHasAct(c, 'statement') || crisisHasAct(c, 'lawyerLetter') || crisisHasAct(c, 'fakeSettle') || crisisHasAct(c, 'fakeLitigate')) && crisisHasAct(c, 'regulatorComm'));
+    if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'regulatorComm');
+    if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle'));
+    return false;
+  }
+  /* v2.5 · 批次污染 sub 分支（规格 §2.5，kind='食安'、sub='批次污染'） */
+  if (c.kind === '食安' && c.sub === '批次污染') {
+    if (c.level === 2) return !!c.batchSealed || (crisisHasAct(c, 'statement') && crisisHasAct(c, 'thirdTest'));
+    if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && !!c.batchSealed && !!c.recallDone;
+    if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle')) && !!c.recallDone;
+    return false;
+  }
   if (c.level === 2) return crisisHasAct(c, 'compensate') && (crisisHasAct(c, 'statement') || crisisHasAct(c, 'verify'));
   if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'compensate');
   if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle'));
   return false;
 }
-function crisisQualityMet(c) { return c.quality >= (CRISIS_PARAMS.qualityLine[c.level] || 0); }
+function crisisQualityMet(c) {
+  /* v2.5：打假私了成功即视为 L2 达标（快速了结路径），质量线不再拦 */
+  if (c.kind === '监管' && c.sub === '职业打假' && c.fakeSettled && c.level === 2) return true;
+  return c.quality >= (CRISIS_PARAMS.qualityLine[c.level] || 0);
+}
 /* 达标结算：组合 + 质量线都过才止升（稿 §5.1 硬承诺） */
 function crisisTryResolve(c, day) {
   if (!crisisComboMet(c) || !crisisQualityMet(c)) return false;
@@ -968,6 +1243,13 @@ function crisisAct(targetId, actId, opts) {
   /* —— 苗头期：预防动作 —— */
   var omen = crisisFindOmen(targetId);
   if (omen && !omen.resolved) {
+    /* v2.5 · 批次污染苗头期封存即消解（KITCHEN §7.2 / 规格 §2.4） */
+    if (actId === 'batchSeal' && omen.kind === '食安' && omen.sub === '批次污染') {
+      var _oseal = crisisKitchenSeal(omen.sourceRef);
+      if (!_oseal || !_oseal.ok) return { ok: false, reason: '这批货找不到了，没法封存' };
+      crisisResolveOmen(omen, day, '封存批次');
+      return { ok: true, resolved: 'omen', cost: 0 };
+    }
     if (CRISIS_PREVENT_ACTS.indexOf(actId) < 0) return { ok: false, reason: '苗头阶段先做预防处置' };
     /* 二期 · 抹黑苗头：水军不是店里的问题，常规预防压不住；只有清投诉这一件
      * 能试——是真差评就压下去了，是水军则差评照涨、苗头留着等成案后核查反制 */
@@ -989,6 +1271,13 @@ function crisisAct(targetId, actId, opts) {
   /* —— 进行中危机 —— */
   var c = crisisFindCase(targetId);
   if (!c || c.state !== '进行中') return { ok: false, reason: '没有进行中的这条危机' };
+  /* v2.5 · 动作适用范围：打假私了/应诉只对职业打假管用；封存/召回只对批次污染案管用 */
+  if ((actId === 'fakeSettle' || actId === 'fakeLitigate') && !(c.kind === '监管' && c.sub === '职业打假')) return { ok: false, reason: '这招只对职业打假管用' };
+  if ((actId === 'batchSeal' || actId === 'batchRecall') && !(c.kind === '食安' && c.sub === '批次污染')) return { ok: false, reason: '这批货不在这起事件里' };
+  if (actId === 'fakeSettle' && c.fakeSettled) return { ok: false, reason: '已经私了过了' };
+  if (actId === 'fakeLitigate' && c.litigateUntil) return { ok: false, reason: '已经应诉了，等 7 天后的结果' };
+  if (actId === 'batchSeal' && c.batchSealed) return { ok: false, reason: '这批货已经封存了' };
+  if (actId === 'batchRecall' && c.recallDone) return { ok: false, reason: '已经召回过了' };
   if (actId === 'revisit' && c.level >= 3) return { ok: false, reason: '事态未平息前不能请达人复访' };
   if (actId === 'mediaMeeting' && !crisisHasAct(c, 'statement')) return { ok: false, reason: '先发公开声明再开沟通会' };
   /* v2.2 追责线前置：须内部调查已立项且结论已出；只追一次 */
@@ -1036,6 +1325,58 @@ function crisisAct(targetId, actId, opts) {
   if (actId === 'thirdTest') {
     if (c.testResult === '未检出') heatDelta = -30; else heatDelta = 5; // 检出须公开、先圈范围（稿 §6.4），止升靠封存/停业跟进
     c.testDone = true;
+    c.testDay = day; // v2.5：检出后未在当日发声明或封存，次日日界直接升 4 级（隐瞒被查，稿 §6.4）
+    /* v2.5 · 批次污染案未检出：该批次 qa 结论回写 '合格'（解封仍由 qa 点，不自动解） */
+    if (c.kind === '食安' && c.sub === '批次污染' && c.testResult === '未检出') {
+      try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.setBatchQa === 'function') GAME.mut.kitchen.setBatchQa(c.sourceRef, '合格'); } catch (e) {}
+    }
+  }
+  /* v2.5 · 打假人私了（稿 §6.2）：快速了结，案件止升（计入 L2 达标）；
+   * 留「被打假成功」事实（log 留痕 + counters.fakeSettleDays 记 1 次）；信用不落账。 */
+  if (actId === 'fakeSettle' && c.kind === '监管' && c.sub === '职业打假') {
+    c.fakeSettled = true;
+    try {
+      var _cs2 = crisisState();
+      if (!_cs2.counters) _cs2.counters = { total: 0, major: 0, lastMajorDay: -999 };
+      if (!Array.isArray(_cs2.counters.fakeSettleDays)) _cs2.counters.fakeSettleDays = [];
+      _cs2.counters.fakeSettleDays.push(day);
+    } catch (e) {}
+    crisisLog(st, day, '跟打假人私了，花了 ' + crisisMoney(cost) + '，这次被打假成功了：' + (c.sub || c.kind), c.id);
+  }
+  /* v2.5 · 打假人应诉（稿 §6.2）：设 litigateUntil = day + 7；等待期内案件不升级
+   * （日推进顺延窗口），期满按种子判定胜负（见 crisisDayStep）。 */
+  if (actId === 'fakeLitigate' && c.kind === '监管' && c.sub === '职业打假') {
+    c.litigateUntil = day + 7;
+    c.litigateFiled = true;
+    if (typeof c.deadlineDay === 'number' && c.deadlineDay < c.litigateUntil) c.deadlineDay = c.litigateUntil;
+    crisisLog(st, day, '已经应诉，7 天后见分晓：' + (c.sub || c.kind), c.id);
+  }
+  /* v2.5 · 律师函吓退打假人（稿 §6.2）：50% 概率撤索赔（种子判定，按 case id 定）；
+   * 撤索赔后案件按 L2 达标路径止升收尾（组合见 crisisComboMet）。 */
+  if (actId === 'lawyerLetter' && c.kind === '监管' && c.sub === '职业打假' && !c.fakeDropped) {
+    if (crisisSeedRand(0, 'fakeLetter|' + c.id) < CRISIS_PARAMS.fakeLetterDropRate) {
+      c.fakeDropped = true;
+      crisisLog(st, day, '律师函过去后，打假人撤回了索赔：' + (c.sub || c.kind), c.id);
+      crisisFeed('打假人收到律师函，撤回了索赔，这事可以收尾了。', '经营');
+    }
+  }
+  /* v2.5 · 批次封存（调 kitchen.sealBatch，qa 口径；封存失败动作不记账） */
+  if (actId === 'batchSeal' && c.kind === '食安' && c.sub === '批次污染') {
+    var _seal = crisisKitchenSeal(c.sourceRef);
+    if (!_seal || !_seal.ok) return { ok: false, reason: '这批货找不到了，没法封存' };
+    c.batchSealed = true;
+    crisisLog(st, day, '已把有问题的那批货封存起来，相关菜品先停售：' + (c.sub || c.kind), c.id);
+  }
+  /* v2.5 · 发起召回（调 kitchen.recallBatch 精确召回，损失在厨房侧现算扣款；
+   * 召回失败动作不记账、不重复扣款）。 */
+  if (actId === 'batchRecall' && c.kind === '食安' && c.sub === '批次污染') {
+    var _rc = null;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.recallBatch === 'function') _rc = GAME.mut.kitchen.recallBatch(c.sourceRef); } catch (e) { _rc = null; }
+    if (!_rc || !_rc.ok) return { ok: false, reason: (_rc && _rc.reason) || '这批货找不到了，没法召回' };
+    c.recallDone = true;
+    c.recallLoss = _rc.loss;
+    cost = _rc.loss; // 召回损失已在厨房侧走 money 总账；记入本案处置花费，不重复扣款
+    crisisLog(st, day, '已发起召回，报废与运回一共花了 ' + crisisMoney(_rc.loss) + '：' + (c.sub || c.kind), c.id);
   }
   if (actId === 'backlogClear') crisisMarkComplaintsHandled(c.storeId);
   if (actId === 'compensate') crisisMarkComplaintsHandled(c.storeId);
@@ -1089,12 +1430,37 @@ function crisisMarkStoreClosure(c, days, day) {
 
 /* ================= 日推进（稿 §9）：权重判定 → 苗头；窗口到期 → 升级 ================= */
 function crisisSignalAlive(omen, day) {
+  /* v2.5 修复 · 批次分支：批次污染苗头的信号存续只看台账——该 sourceRef 批次
+   * 仍在 kitchenBadBatch() 里（检验不合格且未处置），信号就在，窗口到期即成案，
+   * 不因无通用食安信号而自消；批次已封存 / qa 回写合格 / 已销毁用完，信号消，
+   * 苗头按苗头期封存即消解的口径自行消解。放通用食安分支之前，且不依赖门店。 */
+  if (omen.kind === '食安' && omen.sub === '批次污染' && omen.sourceRef) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenBadBatch === 'function') {
+        var _bad = GAME.sel.kitchenBadBatch() || [];
+        return _bad.some(function (b) { return b && b.id === omen.sourceRef; });
+      }
+    } catch (e) {}
+    return false;
+  }
   var store = crisisStoreById(omen.storeId);
   if (!store) return false;
   var w = crisisSignalWeights(store, day);
   if (omen.kind === '食安') return w['食安'] >= 0.2 || w._detail.hygieneN >= CRISIS_PARAMS.hygieneComplaintCount;
   if (omen.kind === '投诉发酵') return w._detail.complaintN >= CRISIS_PARAMS.complaintOpenCount;
   if (omen.kind === '劳资') return w._detail.laborRatio >= CRISIS_PARAMS.laborRatioOpen;
+  /* v2.5 · 监管分支：信号存续只看该 sub 的触发源是否还在（基线 0.01 不算信号，
+   * 否则苗头永不自消）：环保/打假看未处理投诉是否仍 ≥ 阈值；市监看公示/纳税
+   * 信号是否仍在；消防看验收是否仍临近或食安 3 级联动是否仍在。 */
+  if (omen.kind === '监管') {
+    var reg = (w._detail && w._detail.reg) || null;
+    if (!reg) return false;
+    if (omen.sub === '环保油烟') return reg.envN >= CRISIS_PARAMS.regComplaintThreshold;
+    if (omen.sub === '职业打假') return reg.fakeN >= CRISIS_PARAMS.regComplaintThreshold;
+    if (omen.sub === '市监突击检查') return !!(reg.hasFoodPub || reg.foodL3 || reg.taxD);
+    if (omen.sub === '消防检查') return !!(reg.fireNear || reg.foodL3);
+    return reg.market > CRISIS_PARAMS.baseWeight['监管'] || reg.fire > CRISIS_PARAMS.baseWeight['监管'];
+  }
   if (omen.kind === '抹黑') return true; // 二期 · 水军不是店里的问题，不会自己好转；到期未处理即成案
   return false;
 }
@@ -1123,6 +1489,26 @@ function crisisDayStep(st, day) {
       if (day >= c.deadlineDay) crisisClose(c.id, '已平息');
       return;
     }
+    /* v2.5 · 打假应诉等待期：期内案件不升级（窗口顺延到 litigateUntil）；期满按种子判定胜负 */
+    if (c.kind === '监管' && c.sub === '职业打假' && c.litigateUntil && !c.litigateResolved) {
+      if (day >= c.litigateUntil) {
+        if (c.level >= 2 && !c.observing) crisisLitigateSettle(c, day);
+        if (c.state !== '进行中') return;
+      } else {
+        if (typeof c.deadlineDay === 'number' && c.deadlineDay < c.litigateUntil) c.deadlineDay = c.litigateUntil;
+      }
+    }
+    /* v2.5 · 批次检出隐瞒规则（稿 §6.4）：检出后未在当日发声明或封存，次日日界直接升 4 级 */
+    if (c.kind === '食安' && c.sub === '批次污染' && c.testDone && c.testResult === '检出' && !c.batchSealed && !c.concealEscalated && typeof c.testDay === 'number' && day > c.testDay) {
+      var _stated = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && typeof x.day === 'number' && x.day <= c.testDay; });
+      if (!_stated) {
+        c.concealEscalated = true;
+        while (c.level < 4 && c.state === '进行中') { var _up2 = crisisEscalate(c.id); if (!_up2) break; }
+        if (c.level >= 4) crisisLog(st, day, '检出结果没及时公开，主管部门直接介入了：' + (c.sub || c.kind), c.id);
+        else if (c.state === '进行中') c.deadlineDay = day + 1; // 保护期/频率闸门拦住：留在本级，明日再判
+        if (c.state !== '进行中') return;
+      }
+    }
     var actedToday = c.actions.some(function (x) { return x.day === day; });
     if (!actedToday) c.heat = Math.min(P.heatMax, c.heat + P.heatDailyRise);
     if (day >= c.deadlineDay) {
@@ -1144,6 +1530,11 @@ function crisisDayStep(st, day) {
     if (w['投诉发酵'] > 0 && crisisSeedRand(day, '投诉发酵|' + s.id) < w['投诉发酵']) {
       crisisRaiseOmen('投诉发酵', { storeId: s.id, sub: '投诉攒积发酵' });
     }
+    /* v2.5 · 监管苗头分支：sub 按当日最高权重定（市监/消防/环保/打假，见 crisisPickRegSub） */
+    if (w['监管'] > 0 && crisisSeedRand(day, '监管|' + s.id) < w['监管']) {
+      var regSub = crisisPickRegSub(w._detail.reg);
+      if (regSub) crisisRaiseOmen('监管', { storeId: s.id, sub: regSub });
+    }
   });
   /* 劳资是全员信号：只锚风险最高的一家店亮一条，不逐店刷屏 */
   if (laborTarget && laborWorst > 0 && crisisSeedRand(day, '劳资|' + laborTarget.id) < laborWorst) {
@@ -1151,6 +1542,28 @@ function crisisDayStep(st, day) {
   }
   /* ④ 二期 · 对手抹黑触发（稿 §3.4，见 crisisSmearStep） */
   crisisSmearStep(st, day);
+  /* ⑤ v2.5 · 批次污染触发（CRISIS §3.1）：kitchenBadBatch() 非空 → 按「日 + 批次 id」
+   * 种子判定亮苗头（kind='食安'，sub='批次污染'，sourceRef=批次 id，苗头挂 XRISK 食安类）。
+   * 同一 LOT 只成案一次：已有同 sourceRef 进行中案、未消解苗头，或 30 天内已结案
+   * 同批次案，不再触发。亮苗头概率取 1（确定性触发）：规格未给定批次污染亮苗头
+   * 概率，种子判定只用于去重与确定性，不另掷概率（见实现笔记）。 */
+  var badBatches = [];
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenBadBatch === 'function') badBatches = GAME.sel.kitchenBadBatch() || [];
+  } catch (e) { badBatches = []; }
+  badBatches.forEach(function (b) {
+    var bid = b && (b.id || b.batchId);
+    if (!bid) return;
+    if (st.active.some(function (x) { return x.sourceRef === bid && x.state === '进行中'; })) return;
+    if (st.omens.some(function (o) { return !o.resolved && o.sourceRef === bid; })) return;
+    if (st.active.some(function (x) { return x.sourceRef === bid && x.state !== '进行中' && typeof x.closedDay === 'number' && (day - x.closedDay) <= 30; })) return;
+    var trace = null;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenBatchTrace === 'function') trace = GAME.sel.kitchenBatchTrace(bid);
+    } catch (e) { trace = null; }
+    var storeId = (trace && trace.stores && trace.stores[0]) ? trace.stores[0].storeId : (b.storeId || null);
+    crisisRaiseOmen('食安', { storeId: storeId, sub: '批次污染', sourceRef: bid });
+  });
 }
 function crisisDayTick(day) {
   if (typeof day !== 'number') day = crisisDay();
@@ -1206,6 +1619,8 @@ function crisisCenterItems(center) {
       return CRISIS_ACTIONS[id].center === center || (center === 'service' && id === 'backlogClear');
     })
       .map(function (id) { return { actId: id, label: CRISIS_ACTIONS[id].label, cost: CRISIS_ACTIONS[id].cost || 0 }; });
+    /* v2.5：批次污染苗头在质量安全中心给「封存批次」入口（苗头期封存即消解） */
+    if (o.kind === '食安' && o.sub === '批次污染' && center === 'qa') acts.push({ actId: 'batchSeal', label: CRISIS_ACTIONS.batchSeal.label, cost: 0 });
     if (!acts.length) return;
     var s = crisisStoreById(o.storeId);
     items.push({ omenId: o.id, title: ((s && s.name) || '门店') + ' · ' + (o.sub || o.kind) + ' 有苗头', levelLabel: '苗头', daysLeft: crisisDaysLeft(o, day), actions: acts, closedUntil: 0 });
@@ -1269,6 +1684,42 @@ function crisisStoreBarHTML(storeId) {
 function crisisMissingActs(c) {
   var missing = [];
   if (!c || c.state !== '进行中') return missing;
+  /* v2.5 · 监管 / 批次污染缺口（游戏语言：还差哪几件实事） */
+  if (c.kind === '监管') {
+    if (c.level === 2) {
+      if (!c.fakeSettled) {
+        if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'lawyerLetter') && !crisisHasAct(c, 'fakeSettle') && !crisisHasAct(c, 'fakeLitigate')) missing.push('发一份公开声明，或发律师函，或跟打假人了结');
+        if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+      }
+    } else if (c.level === 3) {
+      if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+      if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
+      if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+    } else if (c.level === 4) {
+      if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+      if (!crisisHasAct(c, 'rectify')) missing.push('按整改单逐项整改');
+      if (c.hasSuit && !crisisHasAct(c, 'lawsuitSettle')) missing.push('应诉或和解');
+    }
+    if (!missing.length && !crisisQualityMet(c)) missing.push('还得多做几件实事，光说不够');
+    return missing;
+  }
+  if (c.kind === '食安' && c.sub === '批次污染') {
+    if (c.level === 2) {
+      if (!c.batchSealed && !(crisisHasAct(c, 'statement') && crisisHasAct(c, 'thirdTest'))) missing.push('把有问题的那批货封存起来，或先发声明并做第三方检测');
+    } else if (c.level === 3) {
+      if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+      if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
+      if (!c.batchSealed) missing.push('把有问题的那批货封存起来');
+      if (!c.recallDone) missing.push('发起召回，把涉事的货都收回来');
+    } else if (c.level === 4) {
+      if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
+      if (!crisisHasAct(c, 'rectify')) missing.push('按整改单逐项整改');
+      if (c.hasSuit && !crisisHasAct(c, 'lawsuitSettle')) missing.push('应诉或和解');
+      if (!c.recallDone) missing.push('发起召回，把涉事的货都收回来');
+    }
+    if (!missing.length && !crisisQualityMet(c)) missing.push('还得多做几件实事，光说不够');
+    return missing;
+  }
   if (c.level === 2) {
     if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
     if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'verify')) missing.push('发一份公开声明，或先把差评核查一遍');
@@ -1365,7 +1816,7 @@ function crisisDetailHTML(targetId) {
       h += '<div style="margin-top:8px">' + CRISIS_PREVENT_ACTS.map(function (id) {
         var a = CRISIS_ACTIONS[id];
         return '<button class="actBtn" data-crisis-act="' + id + '" data-crisis-target="' + omen.id + '" style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
-      }).join('') + '</div>';
+      }).join('') + (omen.sub === '批次污染' ? '<button class="actBtn" data-crisis-act="batchSeal" data-crisis-target="' + omen.id + '" style="margin:0 6px 6px 0">封存批次</button>' : '') + '</div>';
     }
     h += '<div style="margin-top:8px"><button class="actBtn" data-crisis-back>返回</button></div></div>';
     return h;

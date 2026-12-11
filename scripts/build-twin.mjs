@@ -29,6 +29,7 @@ const BLOCKS = [
   { file: 'sandbox/map-tabs.js', start: '/* ================= 地图顶部区县 tabs · 按当前城市渲染（sandbox/map-tabs.js 拼入） =================', end: '/* ---- ranking + dynamic todos + shell quick actions ---- */' },
   { file: 'sandbox/citypanel-render.js', start: '/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================', end: '/* ---- dynamic events ---- */' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 本地存档 v1.0' },
+  { file: 'sandbox/save.js', start: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================', end: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/brands/brands.js', start: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/platform/platforms.js', start: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */', end: '/* ---- map boot: the city IS the main interface ---- */' },

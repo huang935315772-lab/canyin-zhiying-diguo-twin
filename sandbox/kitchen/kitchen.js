@@ -23,6 +23,9 @@
  * 二期（行情 / 谈判 / 合同 / 评级）、三期（批次台账 / 召回 / 量产闸门）
  * 本轮不做；状态字段 batches / deals / suppliers / market / incidents
  * 已按 §2.1 契约预留，franchiseReservePct 与 franchiseHeadroom 只留口（§8.4）。
+ * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
+ *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
+ *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
  * 红线：钱只走 GAME.mut.money（带业务原因）；不新造库存数（半成品消耗口径
  * 与 dishes stockUse 同源，见 SPLICE）；3.85% 存量经营贷一字不动；
  * 日推进订阅 GAME 'time' 事件按 _day 幂等自跑、快进按天循环，不改 SIM。
@@ -66,6 +69,8 @@ var KITCHEN_PARAMS = {
   franchiseReserveCap: 0.30,       // 加盟预留产能上限（§8.4，只留口）
   incidentCap: 200,                // incidents 上限（§2.1 契约）
   ledgerCap: 800,                  // 本域业务流水上限（滚动）
+  batchRecallReverseRate: 0.08,    // v2.5：召回逆向物流费 = 报废批值 × 8%（KITCHEN §7.2，只定此处）
+  batchCap: 500,                   // v2.5：批次台账上限（超限丢最旧已用完批次，封存/在途批次永不滚动掉）
   usageKeepDays: 120,              // 产能对账日记录保留天数
   idleUseWarn: 0.5, idleDaysWarn: 30, // 闲置提示：占用 <50%（连续天数判定三期细化，一期按当日）
   approvalDept: '供应链中心',      // 立项发起部门
@@ -170,6 +175,8 @@ function kitchenState() {
       incidents: [],     // 冷链 / 食安事件（三期，字段预留，上限 incidentCap）
       ledger: [],        // 本域业务流水：建设款 / 签约款 / 月租 / 趟次成本（与 GAME.mut.money 同额对应）
       usage: [],         // 产能对账日记录：{day, kitchenId, demand, output, waste, capacity}
+      recalls: [],       // v2.5 召回流水：{day, batchId, kind, stores, dishes, scrappedValue, reverseFee}
+      sealedDishes: {},  // v2.5 封存牵连菜品：{dishId: {batchId, day}}（封存留痕，供日推进重贴缺料标记）
       log: [],           // 域内大事记（界面动态读）
       franchiseCommitted: {}, // 加盟已承诺量（份/日，§8.4 只留口）
       seq: 0, _day: -1,  // _day = 上次日推进的游戏日，日推进幂等
@@ -191,6 +198,8 @@ function kitchenState() {
   if (!Array.isArray(st.incidents)) st.incidents = [];
   if (!Array.isArray(st.ledger)) st.ledger = [];
   if (!Array.isArray(st.usage)) st.usage = [];
+  if (!Array.isArray(st.recalls)) st.recalls = []; // v2.5 召回流水（老档补空数组，不造历史）
+  if (!st.sealedDishes || typeof st.sealedDishes !== 'object') st.sealedDishes = {}; // v2.5 封存牵连菜品留痕
   if (!Array.isArray(st.log)) st.log = [];
   if (!st.franchiseCommitted || typeof st.franchiseCommitted !== 'object') st.franchiseCommitted = {};
   if (typeof st.seq !== 'number') st.seq = st.kitchens.length;
@@ -218,6 +227,376 @@ function kitchenParkById(id) {
   var st = kitchenState();
   for (var i = 0; i < st.parks.length; i++) if (st.parks[i].id === id) return st.parks[i];
   return null;
+}
+
+/* ================= 批次台账 · 最小可用集（v2.5，KITCHEN §7.1/§7.2 子集） =================
+ * 口径：全游戏唯一批次口径 LOT（原料到货）+ PROC（加工）两级，编号格式照稿定死。
+ * 写入只挂既有流程：① 配送结算点（kitchenAdvanceOneDay §3）：当日有配送的厨房，
+ *   按 SKU 生成 PROC，原料从在库 LOT 先进先出扣减；② 门店直采简易 LOT（无厨房
+ *   覆盖的店）：无自采结算可读，懒补记 kitchenEnsureDirectLot（见下）。
+ * 不做厨房三期全量：采购合同、行情、供应商评级、产能占用联动、逐单 FIFO、加盟供货。
+ * 落点说明（开发组核对现状后定）：
+ *   · 领用 LOT 不存在时按需补记：采购流入是二期才有的流程，本批没有 LOT 的
+ *     入库点；为使「LOT 量 = 已加工量 + 在库量 + 报废量」对得上，领用时按短缺量
+ *     补记一笔 LOT（qty = 当日领用量，qa '合格'），不追溯历史、不编供应商流水。
+ *   · PROC 的 leftQty 即「尚未用完」的部分：消耗只记到配送到店量一级（稿 §2.3④），
+ *     已售出量不逐单追踪；召回报废批值只计 leftQty， 已售出部分只进涉事门店清单。
+ *   · 报废批值计价：LOT 按原料当日行情价（dishInvUnitPrice），PROC 按半成品到店价
+ *     （行情价 ÷ 出成率 + 加工费 + 冷链分摊，与 kitchenSemiCostRate 同口径）；
+ *     读不到价时批值为 0，不编价。 */
+function kitchenDateStr(day) {
+  var dt = new Date(2026, 4, 4); dt.setDate(dt.getDate() + (day - 1));
+  function p(n) { return (n < 10 ? '0' : '') + n; }
+  return dt.getFullYear() + p(dt.getMonth() + 1) + p(dt.getDate());
+}
+function kitchenBatchById(id) {
+  var st = kitchenState();
+  for (var i = 0; i < st.batches.length; i++) if (st.batches[i] && st.batches[i].id === id) return st.batches[i];
+  return null;
+}
+function kitchenEnforceBatchCap(st) {
+  while (st.batches.length > KITCHEN_PARAMS.batchCap) {
+    var idx = -1;
+    for (var i = 0; i < st.batches.length; i++) { if (st.batches[i] && st.batches[i].status === '用完') { idx = i; break; } }
+    if (idx < 0) break; // 封存/在途/正常批次永不滚动掉；无可丢时允许暂超上限
+    st.batches.splice(idx, 1);
+  }
+}
+/* 供应商码（编号用短码，照稿例 LOT-日期-供应商码-序号） */
+function kitchenSupplierCode(supplier) {
+  if (supplier === '顺德食材供应') return '顺德01';
+  if (supplier === '中央厨房采购') return '央厨01';
+  if (supplier === '门店直采') return '直采01';
+  return '供01';
+}
+/* 门店直采简易 LOT（KITCHEN §7.1 末句）：无厨房覆盖的店按「门店 + 到货日」生成，
+ * 入同一台账，不留账外食材。无自采结算可读时只懒补记：该店已有在库简易 LOT
+ * 则不再补；生成时即定性（qa '待检'，不追溯历史）。 */
+function kitchenEnsureDirectLot(storeId, day) {
+  var st = kitchenState();
+  if (typeof day !== 'number') day = kitchenDay();
+  for (var i = 0; i < st.batches.length; i++) {
+    var b0 = st.batches[i];
+    if (b0 && b0.kind === 'LOT' && b0.storeId === storeId && b0.status === '正常' && (b0.leftQty || 0) > 0) return b0;
+  }
+  st.seq++;
+  var lot = {
+    id: 'LOT-' + kitchenDateStr(day) + '-直采01-' + String(st.seq).padStart(3, '0'),
+    kind: 'LOT', ingredient: '五花肉（冷鲜）', supplier: '门店直采',
+    qty: 50, leftQty: 50, day: day, qa: '待检', expiresDay: day + 7, status: '正常', storeId: storeId,
+  };
+  st.batches.push(lot);
+  kitchenEnforceBatchCap(st);
+  return lot;
+}
+/* 双向追溯（KITCHEN §7.1 batchTrace）：LOT → 含该 LOT 的全部 PROC → 配送门店 → 菜；
+ * PROC → 反查其 LOT 集合 → 同上。菜品映射读 dishes 菜单配方 pre 段，缺失时回退
+ * 半成品目录 dishLinks，再缺失则圈定到门店级，菜品栏写「该批半成品涉及菜品」。 */
+function kitchenTraceDishesForSku(sku) {
+  var names = [], ids = [];
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    var lib = dst && Array.isArray(dst.library) ? dst.library : [];
+    lib.forEach(function (d) {
+      if (!d || !Array.isArray(d.recipe)) return;
+      var hit = d.recipe.some(function (r) { return r && r.pre === sku; });
+      if (hit) { names.push(d.name || d.id); ids.push(d.id); }
+    });
+  } catch (e) {}
+  if (!names.length) {
+    var semi = kitchenSemiById(sku);
+    if (semi && Array.isArray(semi.dishLinks)) names = semi.dishLinks.slice();
+  }
+  return { names: names, ids: ids };
+}
+function kitchenBatchTrace(batchId) {
+  var st = kitchenState();
+  var b = kitchenBatchById(batchId);
+  if (!b) return { lots: [], procs: [], stores: [], dishes: [] };
+  var lots = [], procs = [], storeMap = {}, dishNames = [], dishIds = [];
+  function addStores(dels) {
+    (dels || []).forEach(function (d) { if (d && d.storeId != null) storeMap[d.storeId] = (storeMap[d.storeId] || 0) + (d.qty || 0); });
+  }
+  function addDishes(sku) {
+    var t = kitchenTraceDishesForSku(sku);
+    t.names.forEach(function (n) { if (dishNames.indexOf(n) < 0) dishNames.push(n); });
+    t.ids.forEach(function (id) { if (dishIds.indexOf(id) < 0) dishIds.push(id); });
+  }
+  if (b.kind === 'PROC') {
+    procs = [b.id];
+    (b.lots || []).forEach(function (lid) { if (lots.indexOf(lid) < 0) lots.push(lid); });
+    addStores(b.deliveries);
+    addDishes(b.sku);
+  } else {
+    lots = [b.id];
+    st.batches.forEach(function (p) {
+      if (p && p.kind === 'PROC' && Array.isArray(p.lots) && p.lots.indexOf(b.id) >= 0) {
+        procs.push(p.id); addStores(p.deliveries); addDishes(p.sku);
+      }
+    });
+    if (b.storeId != null && !storeMap[b.storeId]) storeMap[b.storeId] = b.leftQty || 0; // 直采 LOT 未加工：锚店即涉事店
+  }
+  var stores = Object.keys(storeMap).map(function (k) { return { storeId: isNaN(+k) ? k : +k, qty: storeMap[k] }; });
+  if (!dishNames.length && procs.length) dishNames = ['该批半成品涉及菜品'];
+  return { lots: lots, procs: procs, stores: stores, dishes: dishNames, dishIds: dishIds };
+}
+/* 该店临期 / 过期未处置批次数（接通 crisisKitchenExpired 的食安 ×3 倍率）：
+ * 状态正常、保质期至在 2 天内（含已过期）的 LOT（锚店）或 PROC（配送到该店）各计 1。 */
+function kitchenExpiredCount(storeId) {
+  var st = kitchenState();
+  var day = kitchenDay();
+  var n = 0;
+  st.batches.forEach(function (b) {
+    if (!b || b.status !== '正常') return;
+    if (typeof b.expiresDay !== 'number' || b.expiresDay > day + 2) return;
+    if (b.kind === 'LOT') { if (b.storeId === storeId) n++; }
+    else if (b.kind === 'PROC') { if ((b.deliveries || []).some(function (d) { return d && d.storeId === storeId; })) n++; }
+  });
+  return n;
+}
+/* 检验不合格未处置的 LOT / PROC（供危机触发源读；无则返回 []）。
+ * 已封存的批次不再重复触发（已在处置中）。 */
+function kitchenBadBatch() {
+  var st = kitchenState();
+  return st.batches.filter(function (b) {
+    return b && b.qa === '不合格' && b.status === '正常' && (b.leftQty == null || b.leftQty > 0);
+  }).map(function (b) { return { id: b.id, kind: b.kind || 'LOT', qa: b.qa, storeId: b.storeId || null }; });
+}
+/* 批次单价（报废批值计价）：LOT 按原料当日行情价；PROC 按半成品到店价
+ * （行情价 ÷ 出成率 + 加工费 + 冷链分摊）；读不到价返回 0，不编价。 */
+function kitchenBatchUnitPrice(b, day) {
+  try {
+    if (typeof dishInvUnitPrice === 'function') {
+      if (b.kind === 'PROC') {
+        var semi = kitchenSemiById(b.sku);
+        if (semi) return (dishInvUnitPrice(semi.inv, day) || 0) / (semi.yieldRate || 1) + KITCHEN_PARAMS.processFeePerPortion + KITCHEN_PARAMS.coldSharePerPortion;
+        return 0;
+      }
+      return dishInvUnitPrice(b.ingredient, day) || 0;
+    }
+  } catch (e) {}
+  return 0;
+}
+/* 封存牵连菜品按缺料口径处理（cause:'批次封存'，KITCHEN §8.2 三路成因之一）：
+ * 写 dishes 域 _soldout / _soldoutCause（该域已预留 '批次封存' 成因值），并在
+ * 本域 sealedDishes 留痕，供日推进重贴（dishes 每日重算限量会覆盖当日标记）。 */
+function kitchenMarkDishSealed(dishId, batchId) {
+  var st = kitchenState();
+  if (!dishId) return;
+  st.sealedDishes[dishId] = { batchId: batchId, day: kitchenDay() };
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst) {
+      if (!dst._soldout) dst._soldout = {};
+      if (!dst._soldoutCause) dst._soldoutCause = {};
+      dst._soldout[dishId] = true;
+      dst._soldoutCause[dishId] = '批次封存';
+    }
+  } catch (e) {}
+}
+function kitchenClearDishSealed(dishId, batchId) {
+  var st = kitchenState();
+  if (!dishId) return;
+  var rec = st.sealedDishes[dishId];
+  if (rec && batchId && rec.batchId !== batchId) return; // 另一批封存的菜，不动
+  delete st.sealedDishes[dishId];
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst && dst._soldoutCause && dst._soldoutCause[dishId] === '批次封存') {
+      delete dst._soldout[dishId];
+      delete dst._soldoutCause[dishId];
+    }
+  } catch (e) {}
+}
+/* 日推进重贴封存菜品标记（dishes 每日重算后仍保持封存菜停售，直到解封/销毁）。 */
+function kitchenReapplySealedDishes(st) {
+  st = st || kitchenState();
+  Object.keys(st.sealedDishes || {}).forEach(function (dishId) {
+    var rec = st.sealedDishes[dishId];
+    if (!rec) return;
+    try {
+      var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+      if (dst) {
+        if (!dst._soldout) dst._soldout = {};
+        if (!dst._soldoutCause) dst._soldoutCause = {};
+        dst._soldout[dishId] = true;
+        dst._soldoutCause[dishId] = '批次封存';
+      }
+    } catch (e) {}
+  });
+}
+/* qa 一键封存（KITCHEN §7.3）：该批次立即停配、门店停用；在店库存冻结、
+ * 相关菜品按缺料口径处理。供应链无权解封——解封/销毁只认 qa（见下）。 */
+function kitchenSealBatch(batchId, opts) {
+  var st = kitchenState();
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '找不到这批货' };
+  if (b.status === '封存') return { ok: true, already: true, batchId: b.id };
+  if (b.status === '销毁' || b.status === '用完') return { ok: false, reason: '这批货已经处理过了' };
+  b.status = '封存';
+  var trace = kitchenBatchTrace(batchId);
+  /* v2.5 修复 · 级联封存：封存 LOT 时一并封存含该 LOT 的全部 PROC（规格 R5 ②）；
+   * 封存 PROC 时只封该 PROC。已销毁 / 已用完的批次不碰；召回后变「销毁」的行为不动。
+   * 菜品标记走 LOT 的 trace.dishIds（已汇总全部关联 PROC 的菜品），无需重复贴。 */
+  var cascaded = [];
+  if (b.kind !== 'PROC') {
+    (trace.procs || []).forEach(function (pid) {
+      var p = kitchenBatchById(pid);
+      if (p && p.status === '正常') {
+        p.status = '封存';
+        cascaded.push(pid);
+        kitchenLedger(st, { kind: '封存', batchId: p.id, amount: 0, note: '随 LOT 封存级联封存 ' + p.id });
+      }
+    });
+  }
+  (trace.dishIds || []).forEach(function (did) { kitchenMarkDishSealed(did, batchId); });
+  kitchenLedger(st, { kind: '封存', batchId: b.id, amount: 0, note: '质量安全中心封存 ' + b.id });
+  kitchenFeed('质量安全中心把 ' + b.id + ' 封存了，这批货先别用，等复检结果。');
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('kitchen', { type: 'seal', batchId: b.id }); } catch (e) {}
+  return { ok: true, batchId: b.id, stores: trace.stores, dishes: trace.dishes, cascaded: cascaded };
+}
+/* qa 复检后解封（供应链无权解封：opts.by 不是 'qa' 时返回失败）。 */
+function kitchenUnsealBatch(batchId, opts) {
+  opts = opts || {};
+  if (opts.by !== 'qa') return { ok: false, reason: '只有质量安全中心能解封，供应链解不了' };
+  var st = kitchenState();
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '找不到这批货' };
+  if (b.status !== '封存') return { ok: false, reason: '这批货没在封存状态' };
+  b.status = '正常';
+  var trace = kitchenBatchTrace(batchId);
+  (trace.dishIds || []).forEach(function (did) { kitchenClearDishSealed(did, batchId); });
+  kitchenLedger(st, { kind: '解封', batchId: b.id, amount: 0, note: '质量安全中心复检后解封 ' + b.id });
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  return { ok: true, batchId: b.id };
+}
+/* qa 复检后销毁（同样只认 qa）。 */
+function kitchenDestroyBatch(batchId, opts) {
+  opts = opts || {};
+  if (opts.by !== 'qa') return { ok: false, reason: '只有质量安全中心能销毁，供应链销不了' };
+  var st = kitchenState();
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '找不到这批货' };
+  if (b.status === '销毁') return { ok: true, already: true, batchId: b.id };
+  b.status = '销毁';
+  b.leftQty = 0;
+  var trace = kitchenBatchTrace(batchId);
+  (trace.dishIds || []).forEach(function (did) { kitchenClearDishSealed(did, batchId); });
+  kitchenLedger(st, { kind: '销毁', batchId: b.id, amount: 0, note: '质量安全中心销毁 ' + b.id });
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  return { ok: true, batchId: b.id };
+}
+/* 第三方检测未检出：该批次 qa 结论回写 '合格'（解封仍由 qa 点，不自动解）。 */
+function kitchenSetBatchQa(batchId, qa) {
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '找不到这批货' };
+  b.qa = qa;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  return { ok: true, batchId: b.id, qa: qa };
+}
+/* 精确召回（KITCHEN §7.2）：范围 = 涉事 LOT 本身 + 含该 LOT 的全部 PROC 中尚未
+ * 用完的部分（leftQty）；已售出部分不计入报废批值，只进涉事门店清单。
+ * 召回损失 = 报废批值 + 逆向物流费（批值 × 8%），走 money 总账，台账记 recall 流水。
+ * 供应商责任索赔只记意向，不自动到账（本批不做，由危机侧 log 留痕）。 */
+function kitchenRecallBatch(batchId) {
+  var st = kitchenState();
+  var day = kitchenDay();
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '找不到这批货' };
+  var trace = kitchenBatchTrace(batchId);
+  var value = 0;
+  var affected = [];
+  function scrapOne(x) {
+    if (!x || x.status === '销毁') return;
+    var left = Math.max(0, x.leftQty || 0);
+    if (left <= 0) return;
+    value += Math.round(left * kitchenBatchUnitPrice(x, day));
+    affected.push(x.id);
+  }
+  if (b.kind === 'PROC') scrapOne(b);
+  else {
+    scrapOne(b);
+    trace.procs.forEach(function (pid) { scrapOne(kitchenBatchById(pid)); });
+  }
+  var reverseFee = Math.round(value * KITCHEN_PARAMS.batchRecallReverseRate);
+  var loss = value + reverseFee;
+  if (loss > 0 && !kitchenSpend(loss, '批次召回损失·' + batchId + '（报废 ' + value + ' + 运回 ' + reverseFee + '）', batchId)) {
+    return { ok: false, reason: '现金不足，没法召回' };
+  }
+  affected.forEach(function (id) {
+    var x = kitchenBatchById(id);
+    if (x) { x.leftQty = 0; x.status = '销毁'; }
+  });
+  (trace.dishIds || []).forEach(function (did) { kitchenMarkDishSealed(did, batchId); });
+  st.recalls.push({ day: day, batchId: batchId, kind: b.kind || 'LOT', stores: trace.stores, dishes: trace.dishes, scrappedValue: value, reverseFee: reverseFee });
+  kitchenLedger(st, { kind: '召回', batchId: batchId, amount: loss, note: '报废批值 ' + value + ' + 逆向物流 ' + reverseFee, day: day });
+  kitchenFeed('有问题的那批货已经召回了，' + trace.stores.length + ' 家店受影响，报废与运回一共花了 ' + kitchenMoney(loss) + '。');
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('kitchen', { type: 'recall', batchId: batchId, loss: loss }); } catch (e) {}
+  return { ok: true, batchId: batchId, loss: loss, scrappedValue: value, reverseFee: reverseFee, stores: trace.stores, dishes: trace.dishes };
+}
+/* 配送结算点写入（v2.5 §2.3①）：当日有配送的厨房，按 SKU 生成 PROC；
+ * 原料从在库 LOT 先进先出扣减 leftQty（只记量，不逐单）；PROC 的 deliveries
+ * 按当日实际配送记 {storeId, qty, day}。当日无配送不生成。 */
+function kitchenRecordBatches(st, k, day, coveredStores, totalDemand) {
+  if (!k || totalDemand <= 0 || !coveredStores || !coveredStores.length) return;
+  /* 当日在菜单上的半成品 SKU（配方 pre 段命中）；读不到菜单时用全部 SKU。 */
+  var menuNames = [];
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst && Array.isArray(dst.library) && Array.isArray(dst.menu)) {
+      dst.library.forEach(function (d) { if (d && dst.menu.indexOf(d.id) >= 0) menuNames.push(d.name); });
+    }
+  } catch (e) {}
+  var skus = st.semis.filter(function (s) {
+    if (!s) return false;
+    if (!menuNames.length) return true;
+    return (s.dishLinks || []).some(function (n) { return menuNames.indexOf(n) >= 0; });
+  });
+  if (!skus.length) skus = st.semis.slice();
+  if (!skus.length) return;
+  var perSku = Math.max(1, Math.round(totalDemand / skus.length));
+  var storeDemands = coveredStores.map(function (s) { return { store: s, qty: Math.max(0, kitchenStoreDemand(s)) }; });
+  var storeTotal = storeDemands.reduce(function (n, x) { return n + x.qty; }, 0) || totalDemand;
+  skus.forEach(function (semi) {
+    /* 原料领用：按出成率折算毛料量，从在库 LOT 先进先出扣减；不够的按短缺量补记 LOT。 */
+    var lotsUsed = [];
+    (semi.invs || [semi.inv]).forEach(function (inv) {
+      if (!inv) return;
+      var need = Math.ceil(perSku / (semi.yieldRate || 1));
+      var remain = need;
+      var cands = st.batches.filter(function (x) {
+        return x && x.kind === 'LOT' && x.ingredient === inv && x.status === '正常' && (x.leftQty || 0) > 0;
+      }).sort(function (a, b) { return (a.day - b.day) || (a.id < b.id ? -1 : 1); });
+      for (var i = 0; i < cands.length && remain > 0; i++) {
+        var take = Math.min(remain, cands[i].leftQty);
+        cands[i].leftQty -= take;
+        if (cands[i].leftQty <= 0) cands[i].status = '用完';
+        remain -= take;
+        if (lotsUsed.indexOf(cands[i].id) < 0) lotsUsed.push(cands[i].id);
+      }
+      if (remain > 0) {
+        st.seq++;
+        var lot = {
+          id: 'LOT-' + kitchenDateStr(day) + '-' + kitchenSupplierCode('中央厨房采购') + '-' + String(st.seq).padStart(3, '0'),
+          kind: 'LOT', ingredient: inv, supplier: '中央厨房采购',
+          qty: remain, leftQty: 0, day: day, qa: '合格', expiresDay: day + 30, status: '用完',
+        };
+        st.batches.push(lot);
+        lotsUsed.push(lot.id);
+      }
+    });
+    st.seq++;
+    var proc = {
+      id: 'PROC-' + kitchenDateStr(day) + '-' + k.id + '-' + String(st.seq).padStart(3, '0'),
+      kind: 'PROC', lots: lotsUsed, sku: semi.id, qty: perSku, leftQty: perSku,
+      day: day, expiresDay: day + (semi.shelfDays || 7), status: '正常',
+      deliveries: storeDemands.map(function (x) {
+        return { storeId: x.store.id, qty: Math.max(0, Math.round(perSku * x.qty / Math.max(1, storeTotal))), day: day };
+      }).filter(function (d) { return d.qty > 0; }),
+    };
+    st.batches.push(proc);
+  });
+  kitchenEnforceBatchCap(st);
 }
 
 /* ================= 门店与距离 ================= */
@@ -654,6 +1033,10 @@ function kitchenAdvanceOneDay(st, day) {
     });
     var cap = kitchenEffectiveCapacity(k);
     st.usage.push({ day: day, kitchenId: k.id, demand: demand, output: demand, waste: 0, capacity: cap });
+    /* v2.5 最小批次台账（§2.3①）：当日有配送即按 SKU 生成 PROC，原料从在库 LOT
+     * 先进先出扣减；当日无配送（demand 为 0）不生成。 */
+    var _covered = stores.filter(function (s) { var c = kitchenCoverage(s.id); return c && c.kitchenId === k.id; });
+    kitchenRecordBatches(st, k, day, _covered, demand);
     if (tripCostTotal > 0) {
       var paid = kitchenSpend(tripCostTotal, '中央厨房冷链配送·' + k.name + ' ' + kitchenFmtDate(day) + ' ' + trips + ' 趟', k.id);
       kitchenLedger(st, { kind: '趟次成本', kitchenId: k.id, amount: tripCostTotal, trips: trips, mode: mode, paid: paid, note: '覆盖 ' + stores.filter(function (s) { var c = kitchenCoverage(s.id); return c && c.kitchenId === k.id; }).length + ' 家店', day: day });
@@ -666,6 +1049,8 @@ function kitchenAdvanceOneDay(st, day) {
   /* usage 滚动保留 */
   var cut = day - KITCHEN_PARAMS.usageKeepDays;
   if (st.usage.some(function (u) { return u.day <= cut; })) st.usage = st.usage.filter(function (u) { return u.day > cut; });
+  /* v2.5：重贴封存菜品标记（dishes 每日重算限量会覆盖当日标记，封存菜须持续停售到解封/销毁） */
+  kitchenReapplySealedDishes(st);
 }
 
 /* ================= 注册 GAME.sel / GAME.mut ================= */
@@ -683,6 +1068,10 @@ function kitchenInstall() {
       GAME.sel.kitchenReconcile = kitchenReconcile;
       GAME.sel.kitchenSemis = kitchenSemis;
       GAME.sel.kitchenState = kitchenState;
+      /* v2.5 最小批次台账读口（危机侧只读台账，不自造批次） */
+      GAME.sel.kitchenBatchTrace = kitchenBatchTrace;
+      GAME.sel.kitchenExpiredCount = kitchenExpiredCount;
+      GAME.sel.kitchenBadBatch = kitchenBadBatch;
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -691,6 +1080,13 @@ function kitchenInstall() {
         expandShift: function (kitchenId) { return kitchenExpandShift(kitchenId); },
         setFleetMode: function (mode, kitchenId) { return kitchenSetFleetMode(mode, kitchenId); },
         reserveFranchise: function (kitchenId, pct) { return kitchenReserveFranchise(kitchenId, pct); },
+        /* v2.5 批次写口：封存 / 解封 / 销毁只认 qa（供应链无权解封，见各函数） */
+        sealBatch: function (batchId, opts) { return kitchenSealBatch(batchId, opts); },
+        unsealBatch: function (batchId, opts) { return kitchenUnsealBatch(batchId, opts); },
+        destroyBatch: function (batchId, opts) { return kitchenDestroyBatch(batchId, opts); },
+        recallBatch: function (batchId) { return kitchenRecallBatch(batchId); },
+        setBatchQa: function (batchId, qa) { return kitchenSetBatchQa(batchId, qa); },
+        ensureDirectLot: function (storeId, day) { return kitchenEnsureDirectLot(storeId, day); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };

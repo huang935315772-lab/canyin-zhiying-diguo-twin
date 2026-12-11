@@ -375,6 +375,72 @@ test('#6 危机：成案赔付 + 声明压回 1 级观察（质量 60 ≥ 30，�
   expect(ev(g, `crisisState().active.find(c => c.id === '${item.payload.caseId}').level`)).toBe(1);
 });
 
+/* v2.5 修复 · 监管案急报：发言人走法务合规中心（吴律师），选项无赔付，
+ * 首选「跟主管部门沟通并报备整改」，声明 hint 为监管达标口径；周例会默认
+ * 拍板选项跟事项实际选项走，不再默认 settle。 */
+test('#6 危机：监管案急报——发言人法务总监，选项无赔付，沟通动作真实执行', () => {
+  ev(g, 'GAME.mut.time.advanceDays(36)'); /* day 250：保护期外 */
+  ev(g, `GAME.state.crisis = null; var _cs = crisisState(); _cs.graceUntil = 0; _cs._day = GAME.state.time.day;`);
+  ev(g, `globalThis.__om = crisisRaiseOmen('监管', { storeId: 1, sub: '市监突击检查' });`);
+  ev(g, `globalThis.__c = crisisOpenCase(__om.id);`);
+  expect(ev(g, '__c')).not.toBeNull();
+  const item = findItem('crisis', q => q.payload.caseId);
+  expect(item).toBeTruthy();
+  expect(item.speaker.name).toBe('吴律师');
+  expect(item.speaker.from).toBe('法务合规中心');
+  expect(item.options.map(o => o.id)).toEqual(['regulatorComm', 'statement', 'investigate']);
+  expect(item.options.map(o => o.label).join('|')).not.toContain('赔付');
+  expect(item.options[1].hint).toBe('不花钱，但还得跟主管部门沟通并报备整改');
+  expect(ev(g, `_immDefaultOption({ kind: 'crisis', payload: { kind: '监管' }, options: [{ id: 'regulatorComm' }, { id: 'statement' }] })`)).toBe('regulatorComm');
+  expect(ev(g, `_immDefaultOption({ kind: 'crisis', payload: { kind: '投诉发酵' }, options: [{ id: 'settle' }, { id: 'statement' }] })`)).toBe('settle');
+  const r = ev(g, `immChoose('${item.id}', 'regulatorComm')`);
+  expect(r.ok).toBe(true);
+  expect(ev(g, `crisisState().active.find(c => c.id === '${item.payload.caseId}').actions.some(a => a.actId === 'regulatorComm')`)).toBe(true);
+});
+
+test('#6 危机：监管案急报——只发声明后不再提赔付', () => {
+  ev(g, 'GAME.mut.time.advanceDays(36)'); /* day 250：保护期外 */
+  ev(g, `GAME.state.crisis = null; var _cs = crisisState(); _cs.graceUntil = 0; _cs._day = GAME.state.time.day;`);
+  ev(g, `globalThis.__om = crisisRaiseOmen('监管', { storeId: 1, sub: '消防检查' });`);
+  ev(g, `globalThis.__c = crisisOpenCase(__om.id);`);
+  expect(ev(g, '__c')).not.toBeNull();
+  const item = findItem('crisis', q => q.payload.caseId);
+  expect(item).toBeTruthy();
+  const r = ev(g, `immChoose('${item.id}', 'statement')`);
+  expect(r.ok).toBe(true);
+  expect(r.note).toBe('声明已发，还得跟主管部门沟通并报备整改');
+  expect(r.note).not.toContain('赔付');
+});
+
+/* v2.5 修复 · 批次污染案急报：选项无赔付，首选「把有问题的那批货封存起来」，
+ * 声明 hint 为封存口径；发言人仍为品控总监周敏（食安案）；封存动作走厨房
+ * 写口，LOT-A 与 PROC-P 级联封存。 */
+test('#6 危机：批次污染案急报——选项无赔付，封存动作真实执行且级联', () => {
+  runInContext(fs.readFileSync(path.join(SB, 'geobase.js'), 'utf8'), g, { filename: 'geobase.js' });
+  runInContext(fs.readFileSync(path.join(SB, 'kitchen/kitchen.js'), 'utf8'), g, { filename: 'kitchen/kitchen.js' });
+  ev(g, 'GAME.mut.time.advanceDays(36)'); /* day 250：保护期外 */
+  ev(g, `GAME.state.crisis = null; var _cs = crisisState(); _cs.graceUntil = 0; _cs._day = GAME.state.time.day;`);
+  ev(g, `kitchenState().batches.push(
+    { id: 'LOT-20261203-顺德01-001', kind: 'LOT', ingredient: '五花肉（冷鲜）', supplier: '顺德食材供应', qty: 100, leftQty: 100, day: 250, qa: '不合格', expiresDay: 280, status: '正常', storeId: null },
+    { id: 'PROC-20261203-K1-001', kind: 'PROC', lots: ['LOT-20261203-顺德01-001'], sku: 'semi-pork', qty: 50, leftQty: 50, day: 250, expiresDay: 253, status: '正常', deliveries: [{ storeId: 1, qty: 20, day: 250 }, { storeId: 2, qty: 15, day: 250 }] }
+  );`);
+  ev(g, `globalThis.__om = crisisRaiseOmen('食安', { storeId: 1, sub: '批次污染', sourceRef: 'LOT-20261203-顺德01-001' });`);
+  ev(g, `globalThis.__c = crisisOpenCase(__om.id);`);
+  expect(ev(g, '__c')).not.toBeNull();
+  const item = findItem('crisis', q => q.payload.caseId);
+  expect(item).toBeTruthy();
+  expect(item.speaker.name).toBe('周敏');
+  expect(item.speaker.from).toBe('质量安全中心');
+  expect(item.options.map(o => o.id)).toEqual(['batchSeal', 'statement', 'investigate']);
+  expect(item.options.map(o => o.label).join('|')).not.toContain('赔付');
+  expect(item.options[1].hint).toBe('不花钱，但还得把那批货封存起来，或做个第三方检测');
+  const r = ev(g, `immChoose('${item.id}', 'batchSeal')`);
+  expect(r.ok).toBe(true);
+  expect(ev(g, `kitchenBatchById('LOT-20261203-顺德01-001').status`)).toBe('封存');
+  expect(ev(g, `kitchenBatchById('PROC-20261203-K1-001').status`)).toBe('封存');
+  expect(ev(g, `crisisState().active.find(c => c.id === '${item.payload.caseId}').batchSealed`)).toBe(true);
+});
+
 /* ================= #8 员工找老板 ================= */
 test('#8 找老板：求谈加薪进薪档，满意度 +10', () => {
   ev(g, `globalThis.__e = EMP[10]; __e.satisfaction = 40; __e.stress = 60;`);

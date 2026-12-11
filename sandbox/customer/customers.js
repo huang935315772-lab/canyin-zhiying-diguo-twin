@@ -139,6 +139,12 @@ var CUST_DELIV_BAD_VAL = -2;
 var CUST_ESCALATE_DAYS = 2;
 var CUST_ESCALATE_VAL = -1;
 var CUST_COMPLAINT_CAP = 300;                          // 投诉流水上限（稿 §3.1）
+/* v2.5 监管触发源最小前置（只补产生条件，不改投诉生成器其他逻辑）：
+ * 居民区门店卫生差时，邻里会投诉油烟 / 噪音；新菜宣传期内，菜品与宣传
+ * 不符的投诉开始出现。两类 kind 供危机侧环保 / 打假苗头读阈值用。 */
+var CUST_SMOKE_HEALTH_LINE = 65;                      // 居民区门店 health 低于此线才可能出现油烟/噪音投诉
+var CUST_SMOKE_DAILY_CHANCE = 0.08;                   // 单店单日（种子判定，每店每日每类至多 1 条）
+var CUST_AD_CLAIM_DAILY_CHANCE = 0.05;                // 新菜宣传期内，宣传不符投诉单店单日概率（种子判定）
 
 /* 会员（稿 §1 / §3.1 种子与 CRM 展示同源；§6.5 宽容垫） */
 var CUST_MEMBER_TOTAL = 124380, CUST_MEMBER_STORED = 3860000;
@@ -631,6 +637,24 @@ function _custDayStep(st, endedDay, newDay) {
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }
     }
     sigByStore[s.id] = sig;
+    /* v2.5 监管触发源最小前置：居民区门店油烟 / 噪音投诉、新菜宣传期宣传不符投诉。
+     * 只补产生条件：每店每日每类至多 1 条，种子判定，快进与逐日一致。 */
+    if (custZoneCat(s.zone) === '居民区' && typeof s.health === 'number' && s.health < CUST_SMOKE_HEALTH_LINE) {
+      var _smkR = _custRng(_custHash(s.id + ':' + endedDay + ':smoke'))();
+      if (_smkR < CUST_SMOKE_DAILY_CHANCE) {
+        var _smkDup = false;
+        for (var _si = 0; _si < st.complaints.length; _si++) { var _sc = st.complaints[_si]; if (_sc && _sc.storeId === s.id && _sc.day === endedDay && (_sc.kind === '油烟投诉' || _sc.kind === '噪音投诉')) { _smkDup = true; break; } }
+        if (!_smkDup) custAddComplaint(s.id, 'family', _smkR < CUST_SMOKE_DAILY_CHANCE / 2 ? '油烟投诉' : '噪音投诉', endedDay);
+      }
+    }
+    var _ff = st.freshFx[s.id];
+    if (_ff && endedDay <= _ff.until) {
+      if (_custRng(_custHash(s.id + ':' + endedDay + ':ad'))() < CUST_AD_CLAIM_DAILY_CHANCE) {
+        var _adDup = false;
+        for (var _ai = 0; _ai < st.complaints.length; _ai++) { var _ac = st.complaints[_ai]; if (_ac && _ac.storeId === s.id && _ac.day === endedDay && _ac.kind === '宣传不符投诉') { _adDup = true; break; } }
+        if (!_adDup) custAddComplaint(s.id, 'office', '宣传不符投诉', endedDay);
+      }
+    }
     if (sig.cookAvg != null && sig.cookAvg >= CUST_IMPACT_SLOW_COOK_MIN) custAddImpulse(s.id, null, null, null, 'slowCook');
     if (sig.lostRate != null && sig.lostRate > CUST_IMPACT_QUEUE_RATE) {
       /* 阶段 2 去重（§3.4）：日界交接（sim.js _onDayBoundary 开头）与本处扫描是
