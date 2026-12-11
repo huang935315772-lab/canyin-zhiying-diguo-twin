@@ -492,6 +492,23 @@ function _bankRawQuote(st, prof, day, credit) {
   return q;
 }
 var _BANK_RATE_FIELDS = ['depDemand', 'depNotice', 'depTerm1y', 'wealth', 'loanCredit', 'loanOp', 'loanMortgage'];
+/* 二期 · 危机加点（CRISIS-DESIGN §7.3，未上市咬合）：重大危机（3 级及以上）
+ * 进行中时，新增借款报价加点；只读危机状态（GAME.sel.crisisActive 的重大标记），
+ * 不改银行公式；加点不走日变动钳制，危机平息即解除。危机域未加载时为 0。 */
+function bankCrisisSurchargeBp() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.crisisActive === 'function') {
+      var list = GAME.sel.crisisActive() || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].level >= 3) {
+          if (typeof GAME.sel.crisisBankSurchargeBp === 'function') return GAME.sel.crisisBankSurchargeBp();
+          return 50;
+        }
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
 /* 每日行情重算（§6.3）：同日同值；对昨日快照做 ±8bp 钳制并算涨跌方向；只写 market，不碰合同 */
 function bankRefreshQuotes(day, force) {
   var st = bankStateData();
@@ -519,6 +536,15 @@ function bankRefreshQuotes(day, force) {
       if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((v - pq[f]) * 10000); // bp，较昨日
       raw[f] = Math.round(v * 10000) / 10000;
     });
+    /* 危机进行中：新增借款（信用贷 / 经营贷）报价加点，不走日变动钳制，危机平息即解除 */
+    var _crisisBp = bankCrisisSurchargeBp();
+    if (_crisisBp > 0) {
+      ['loanCredit', 'loanOp'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + _crisisBp / 10000) * 10000) / 10000;
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+      raw.crisisBp = _crisisBp;
+    }
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};

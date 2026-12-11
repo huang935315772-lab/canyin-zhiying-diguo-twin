@@ -227,7 +227,7 @@ CRISIS 未加载时回退到 P3(b) 的 toast。
   if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) {
     var _ca = document.createElement('div');
     _ca.id = 'crisisTopAlert';
-    var _drawAlert = function () { _ca.innerHTML = CRISIS.topAlertHTML(); CRISIS.bindDetail(_ca, _drawAlert); };
+    var _drawAlert = function () { if (_ca.querySelector('[data-crisis-back]')) return; _ca.innerHTML = CRISIS.topAlertHTML(); CRISIS.bindDetail(_ca, _drawAlert); };
     _drawAlert();
     /* 挂到顶栏提醒区：把 _ca append 到顶栏内容器（锚点由集成组按 twin.html 现状定） */
     document.querySelector('#topAlertSlot').appendChild(_ca);
@@ -237,6 +237,10 @@ CRISIS 未加载时回退到 P3(b) 的 toast。
 注意：`#topAlertSlot` 是占位写法，twin.html 里没有这个 id——集成组按
 顶栏实际结构改成真正的挂载点（顶栏内容器或其提醒区），只改最后一行，
 其余不动。
+
+注意（v2.3 修复）：`GAME 'time'` 每游戏分钟都触发，`_drawAlert` 若无条件重绘，
+会在 1 秒内把点开的详情冲回横条——`[data-crisis-back]` 守卫让详情打开期间跳过
+定时重绘，点「返回」时 onBack 调 `_drawAlert` 恢复横条。
 
 ## P10 · 门店详情危机状态条加「去处理」按钮（v2.2 入口线）
 

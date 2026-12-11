@@ -1,5 +1,6 @@
-/* ================= 城市数据 · 广州真实数据 + 游戏动态联动 =================
- * 右侧「城市总览」面板的数据层（先只做广州）。
+/* ================= 城市数据 · 三城真实数据 + 游戏动态联动 =================
+ * 右侧「城市总览」面板的数据层（广州 / 深圳 / 成都，当前城市由 delivery-map
+ * 的城市状态定，见 _cityCurrent；无参调用默认广州，老调用兼容）。
  * 规则：
  *  - 真实城市数据只用已核实的官方/公开数（2024 年广州市统计公报等），
  *    门店数 18.6 万家另见《2024年广州国际美食餐饮产业大数据报告》
@@ -44,6 +45,102 @@ var CITY_REAL = {
   /* 广州全市餐饮客流 186 万/日（游戏内商圈卡「广州全市」） */
   cityFlowDay: 1860000,
 };
+/* ---- 深圳真实数据（2024 年，来源见 source；草稿 citystats-sz-cd-draft.js 并入） ---- */
+var CITY_REAL_SHENZHEN = {
+  name: '深圳市', year: 2024,
+  source: '深圳市统计局《2024年深圳经济运行情况》（2025-01-26）；人口数另见深圳市人民政府门户网站 2025-02-19',
+  /* 2024 年末常住人口 1,798.95 万，比上年末 +19.94 万（+1.12%）。
+   * 来源：深圳市人民政府门户网站 2025-02-19《去年末我市常住人口 1798.95 万人
+   * 同比增长 1.12%》（经广东省统计局核定反馈） */
+  population: 17989500, populationDelta: 199400, populationGrowth: 0.0112,
+  /* 2024 年 GDP 36,801.87 亿，同比 +5.8%（按不变价格）；人均 GDP ¥205,714
+   * （按年平均人口 1,788.98 万算，与年末人口直接相除略有出入，故人均单列，
+   * 不由年末人口重算——与广州 CITY_REAL 的做法一致）。
+   * 来源：深圳市统计局《2024年深圳经济运行情况》；人均另见 CEIC 引深圳市统计局
+   * （1979–2024 年系列，2024 年 205,714 元）、大湾区数据集（引《广东统计年鉴 2025》）同数 */
+  gdp: 3680187000000, gdpGrowth: 0.058, gdpPerCapita: 205714,
+  /* 2024 年社会消费品零售总额 10,637.70 亿，同比 +1.1%，连续两年破万亿。
+   * 来源：深圳市统计局《2024年深圳经济运行情况》 */
+  retailSales: 1063770000000,
+  /* 暂无：无可信来源 —— 2024 年全年餐饮收入绝对值未见官方公布，只知增速 +1.5%
+   * （同上统计局文）。注意：CEIC 引深圳市统计局的「住宿和餐饮业增加值 501.56 亿」
+   * 是 GDP 增加值口径（第三产业增加值分项），不是营业额/零售额，绝不可代用 */
+  cateringTurnover: null,
+  cateringRetail: null,
+  /* 暂无：无可信来源 —— 餐饮门店数（深圳市监局 2024 年 9 月通报的「A 级餐饮服务
+   * 单位 4,439 家」是食品安全量化分级 A 级单位数，不是门店总数，不可冒充） */
+  cateringStores: null,
+  /* 暂无：无可信来源 —— 餐饮商事登记主体数 */
+  cateringEntities: null,
+  /* 暂无：无可信来源 —— 人均年餐饮消费 */
+  cateringPerCapita: null,
+  /* 暂无：无可信来源 —— 全市餐饮客流（万/日） */
+  cityFlowDay: null,
+};
+/* ---- 成都真实数据（2024 年，来源见 source；草稿 citystats-sz-cd-draft.js 并入） ---- */
+var CITY_REAL_CHENGDU = {
+  name: '成都市', year: 2024,
+  source: '2024年成都市国民经济和社会发展统计公报；GDP 另见财联社 2025-01-22（四川市州统一核算）',
+  /* 2024 年末常住人口 2,147.4 万，比上年末 +7.1 万（2023 年末 2,140.3 万）；
+   * 增速 +0.33% 为推算值（7.1 / 2,140.3），官方引文未直接给出增速。
+   * 来源：2024 年成都市国民经济和社会发展统计公报（Edgepedia 引公报；成都年鉴 2025 同数） */
+  population: 21474000, populationDelta: 71000, populationGrowth: 0.0033,
+  /* 2024 年 GDP 23,511.3 亿，按可比价格同比 +5.7%；人均 GDP ¥109,669（同比 +5.1%）。
+   * 来源：财联社 2025-01-22（四川市州地区生产总值统一核算结果）；公报同数 */
+  gdp: 2351130000000, gdpGrowth: 0.057, gdpPerCapita: 109669,
+  /* 2024 年社会消费品零售总额 10,835.3 亿，同比 +3.3%（市统计公报口径）。
+   * 注意口径分歧：四川省口径同一指标为 10,327.1 亿（统计范围不同），本稿用市公报口径。
+   * 来源：2024 年成都市国民经济和社会发展统计公报（Edgepedia 引公报） */
+  retailSales: 1083530000000,
+  /* 暂无：无可信来源 —— 全年餐饮收入绝对值未见官方公布，不由 1–9 月数外推。
+   * 已知：2024 年 1–9 月全市餐饮收入约 1,442 亿，同比 +6.3%（第一太平戴维斯
+   * Savills《Chengdu Retail 2H 2024》引市统计）；全年餐饮增速 +6.2%（公报） */
+  cateringTurnover: null,
+  cateringRetail: null,
+  /* 暂无：无可信来源 —— 餐饮门店数（国新办 2024-07-10 四川专场发布会称「成都各类
+   * 餐馆约 30 万家（含茶馆 1 万+、火锅 2 万+）」为发言口径，非统计口径，不可当作门店数） */
+  cateringStores: null,
+  /* 暂无：无可信来源 —— 餐饮商事登记主体数（成都市税务局称 2024 年底「涉税经营主体
+   * 218.76 万户」是全行业总数，不是餐饮主体数，不可代用） */
+  cateringEntities: null,
+  /* 暂无：无可信来源 —— 人均年餐饮消费 */
+  cateringPerCapita: null,
+  /* 暂无：无可信来源 —— 全市餐饮客流（万/日） */
+  cityFlowDay: null,
+};
+/* ---- 多城索引：键为游戏内短名；广州 CITY_REAL 一字不动、口径不变 ---- */
+var CITY_REAL_BY_CITY = { '广州': CITY_REAL, '深圳': CITY_REAL_SHENZHEN, '成都': CITY_REAL_CHENGDU };
+/* 面板头文案（非统计数）：城市名片副标题与出处短句；成都「新一线」见第一财经·
+ * 新一线城市研究所 2024 榜单（成都连续多年新一线第一），深圳与广州同为一线城市 */
+var CITY_META = {
+  '广州': { tag: '一线城市 · 华南中心', sourceShort: '2024年数据 · 统计公报；登记主体：市商务局' },
+  '深圳': { tag: '一线城市 · 华南中心', sourceShort: '2024年数据 · 深圳市统计局《2024年深圳经济运行情况》' },
+  '成都': { tag: '新一线城市 · 西南中心', sourceShort: '2024年数据 · 成都市统计公报（市口径）' },
+};
+/* 城市名归一：短名/全名都认；查不到的城市返回 null（不猜，调用方回退广州） */
+function _cityKey(city) {
+  if (city == null) return null;
+  var n = String(city);
+  if (CITY_REAL_BY_CITY[n]) return n;
+  if (/市$/.test(n)) { var b = n.slice(0, -1); if (CITY_REAL_BY_CITY[b]) return b; }
+  return null;
+}
+/* 当前城市：优先读 delivery-map 的城市状态（DeliveryMap.city()），读不到默认广州 */
+function _cityCurrent() {
+  try {
+    if (typeof DeliveryMap !== 'undefined' && DeliveryMap && typeof DeliveryMap.city === 'function') {
+      var c = _cityKey(DeliveryMap.city());
+      if (c) return c;
+    }
+  } catch (e) {}
+  return '广州';
+}
+/* 取某城真实数据：city 省略/未知时默认广州（老调用兼容；capital.js 等只读广州的
+ * 调用方不受切城影响） */
+function cityReal(city) {
+  var k = _cityKey(city);
+  return CITY_REAL_BY_CITY[k || '广州'];
+}
 /* 游戏开局锚点日（与 store.js 的 GAME_ANCHOR_DAY 一致）：竞品净变化从这天起算 */
 var CITY_ANCHOR_DAY = 214;
 /* 份额历史 sidecar（不在主存档 twin_save_v1 里，另存一个小键，避免改存档格式） */
@@ -64,6 +161,35 @@ var CITY_DISTRICTS = [
    * 人均消费无本区数，用全市均值 ¥92/人（TRADES 广州全市） */
   { id: 'panyu', name: '番禺区', trade: '大学城商圈', center: [113.360, 22.950], flow: 46000, spend: 92, comp: 41 },
 ];
+/* ---- 深圳五区（草稿并入）：客流/人均消费/竞品数全部无真实来源，留 null，
+ * 面板上显示「暂无」；区中心坐标只有福田有核实值（geobase.js 裁定值），其余 null，
+ * 不编坐标。商圈名出自游戏内 expand.js PLAN_CITIES（游戏内数据，非真实来源） ---- */
+var CITY_DISTRICTS_SHENZHEN = [
+  { id: 'futian', name: '福田区', trade: '福田中心商圈', center: [114.057, 22.543], flow: null, spend: null, comp: null },
+  { id: 'nanshan', name: '南山区', trade: '海岸城商圈', center: null, flow: null, spend: null, comp: null },
+  { id: 'luohu', name: '罗湖区', trade: '东门商圈', center: null, flow: null, spend: null, comp: null },
+  { id: 'baoan', name: '宝安区', trade: '宝安中心商圈', center: null, flow: null, spend: null, comp: null },
+  { id: 'longgang', name: '龙岗区', trade: '大运商圈', center: null, flow: null, spend: null, comp: null },
+];
+/* ---- 成都五区（草稿并入）：客流/人均消费/竞品数/区中心坐标全部无真实来源，留 null；
+ * 商圈名出自游戏内 expand.js PLAN_CITIES（武侯/青羊/成华在游戏内无对应商圈名，trade 为 null） ---- */
+var CITY_DISTRICTS_CHENGDU = [
+  { id: 'jinjiang', name: '锦江区', trade: '春熙路商圈', center: null, flow: null, spend: null, comp: null },
+  { id: 'wuhou', name: '武侯区', trade: null, center: null, flow: null, spend: null, comp: null },
+  { id: 'qingyang', name: '青羊区', trade: null, center: null, flow: null, spend: null, comp: null },
+  { id: 'chenghua', name: '成华区', trade: null, center: null, flow: null, spend: null, comp: null },
+  { id: 'gaoxin', name: '成都高新区', trade: '高新商圈', center: null, flow: null, spend: null, comp: null },
+];
+var CITY_DISTRICTS_BY_CITY = { '广州': CITY_DISTRICTS, '深圳': CITY_DISTRICTS_SHENZHEN, '成都': CITY_DISTRICTS_CHENGDU };
+/* 深圳/成都商圈关键词 → 区（游戏内 expand.js PLAN_CITIES 的商圈名；成都「金牛」
+ * 不在五区表里，故不映射，落点为 null，不硬塞进别区） */
+var CITY_TRADE_DISTRICT_SHENZHEN = {
+  '福田中心': 'futian', '海岸城': 'nanshan', '南山科技园': 'nanshan',
+  '宝安中心': 'baoan', '龙岗大运': 'longgang', '罗湖东门': 'luohu',
+};
+var CITY_TRADE_DISTRICT_CHENGDU = {
+  '春熙路': 'jinjiang', '太古里': 'jinjiang', '高新': 'gaoxin',
+};
 /* 商圈名 → 区（用于扩张新店 zone 落点；荔湾/黄埔/增城不在五区表里，记 other） */
 var CITY_TRADE_DISTRICT = {
   '天河': 'tianhe', '员村': 'tianhe', '珠江新城': 'tianhe', '天河城': 'tianhe',
@@ -144,6 +270,14 @@ function _cityGzStores() {
   try { if (typeof GAME_GZ_STORES !== 'undefined') return GAME_GZ_STORES; } catch (e) {}
   return 8;
 }
+function _cityTotalStores() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeCount === 'function') return GAME.sel.storeCount();
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && typeof GAME.state.stores.total === 'number') return GAME.state.stores.total;
+  } catch (e) {}
+  try { if (typeof GAME_STORES !== 'undefined') return GAME_STORES; } catch (e) {}
+  return null; /* 无来源时返回 null，不编数；60 家聚合店不在门店表里，不能用 list.length 现数 */
+}
 function _cityStores() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || [];
@@ -152,6 +286,17 @@ function _cityStores() {
   try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {}
   try { if (typeof window !== 'undefined' && window.MOCK && Array.isArray(window.MOCK.stores)) return window.MOCK.stores; } catch (e) {}
   return [];
+}
+/* 我们在某城的门店数（游戏内真实数据）：广州走 state.stores.gz（与旧口径一致），
+ * 其余城市按门店表 city 字段现数 */
+function _cityOurStores(city) {
+  var k = _cityKey(city) || '广州';
+  if (k === '广州') return _cityGzStores();
+  var n = 0, list = _cityStores();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && (list[i].city === k || list[i].city === k + '市')) n++;
+  }
+  return n;
 }
 function _cityToday() {
   try { if (typeof SIM !== 'undefined' && SIM && SIM.today) return SIM.today; } catch (e) {}
@@ -171,39 +316,47 @@ function _cityStoreToday(s) {
 }
 
 /* ---- 核心派生：市场规模 / 门店数 / 份额 ---- */
-/* 年推算（真实增速）：人口 +0.8%/年、GDP +2.1%/年；人均 GDP 按 GDP/人口增速比推算 */
-function cityProjectedPopulation(year) { return Math.round(CITY_REAL.population * Math.pow(1 + CITY_REAL.populationGrowth, year - CITY_REAL.year)); }
-function cityProjectedGdp(year) { return CITY_REAL.gdp * Math.pow(1 + CITY_REAL.gdpGrowth, year - CITY_REAL.year); }
-function cityProjectedGdpPerCapita(year) { return Math.round(CITY_REAL.gdpPerCapita * Math.pow((1 + CITY_REAL.gdpGrowth) / (1 + CITY_REAL.populationGrowth), year - CITY_REAL.year)); }
-/* 年餐饮营业额基数（按 GDP 增速往后推算）与今日市场 */
-function cityMarketAnnual(year) { return CITY_REAL.cateringTurnover * Math.pow(1 + CITY_REAL.gdpGrowth, year - CITY_REAL.year); }
-function cityMarketDay(day) { return cityMarketAnnual(cityGameYear(day)) / 365 * cityDayFactor(day).all; }
-function cityMarketDaySoFar(day, min) { return cityMarketDay(day) * cityCurveFraction(day, min); }
-/* 竞品开闭店净变化：自锚点日起每天 -2..+2 家（确定性种子），累计钳制 ±600 家 */
+/* 年推算（真实增速）：按当前城市各自的基数与增速走；city 省略默认广州 */
+function cityProjectedPopulation(year, city) { var R = cityReal(city); return Math.round(R.population * Math.pow(1 + R.populationGrowth, year - R.year)); }
+function cityProjectedGdp(year, city) { var R = cityReal(city); return R.gdp * Math.pow(1 + R.gdpGrowth, year - R.year); }
+function cityProjectedGdpPerCapita(year, city) { var R = cityReal(city); return Math.round(R.gdpPerCapita * Math.pow((1 + R.gdpGrowth) / (1 + R.populationGrowth), year - R.year)); }
+/* 年餐饮营业额基数（按 GDP 增速往后推算）与今日市场；
+ * 餐饮营业额无官方公布数的城市（深圳/成都）返回 null，不拿别人口径代用 */
+function cityMarketAnnual(year, city) { var R = cityReal(city); if (!(R.cateringTurnover > 0)) return null; return R.cateringTurnover * Math.pow(1 + R.gdpGrowth, year - R.year); }
+function cityMarketDay(day, city) { var a = cityMarketAnnual(cityGameYear(day), city); if (!(a > 0)) return null; return a / 365 * cityDayFactor(day).all; }
+function cityMarketDaySoFar(day, min, city) { var m = cityMarketDay(day, city); if (!(m > 0)) return null; return m * cityCurveFraction(day, min); }
+/* 竞品开闭店净变化：自锚点日起每天 -2..+2 家（确定性种子），累计钳制 ±600 家（广州口径） */
 function cityCompetitorNet(day) {
   var net = 0;
   for (var d = CITY_ANCHOR_DAY; d < day; d++) net += Math.floor(_cityHash(d) * 5) - 2;
   return _cityClamp(net, -600, 600);
 }
-/* 全市餐饮门店数 = 2024 基数（按人口增速推算）+ 我们新开的广州店 + 竞品净变化 */
-function cityStoreBase(year) { return Math.round(CITY_REAL.cateringStores * Math.pow(1 + CITY_REAL.populationGrowth, year - CITY_REAL.year)); }
-function cityStoreCount(day) {
+/* 全市餐饮门店数 = 2024 基数（按人口增速推算）+ 我们新开的广州店 + 竞品净变化；
+ * 门店数无官方公布数的城市（深圳/成都）返回 null */
+function cityStoreBase(year, city) { var R = cityReal(city); if (!(R.cateringStores > 0)) return null; return Math.round(R.cateringStores * Math.pow(1 + R.populationGrowth, year - R.year)); }
+function cityStoreCount(day, city) {
+  if (_cityKey(city) && _cityKey(city) !== '广州') return null;
   return Math.max(0, cityStoreBase(cityGameYear(day)) + Math.max(0, _cityGzStores() - 8) + cityCompetitorNet(day));
 }
-/* 我们今日营收（SIM 实时累计，8 家详细店）与占全市份额（按同一时段累计口径） */
+/* 我们今日营收（SIM 实时累计，8 家详细店）与占全市份额（按同一时段累计口径）；
+ * 无全市餐饮市场基数的城市返回 null（不编份额） */
 function cityOurRevenue() { return _cityToday().rev || 0; }
-function cityOurShare(day, min) {
-  var soFar = cityMarketDaySoFar(day, min);
-  if (!(soFar > 0)) return 0;
+function cityOurShare(day, min, city) {
+  var soFar = cityMarketDaySoFar(day, min, city);
+  if (!(soFar > 0)) return null;
   return cityOurRevenue() / soFar;
 }
 
 /* ---- 9 项动态信息 ---- */
 
-/* 1. 今日客流曲线：全市餐饮客流按小时（SIM 小时曲线 × 今日系数），标当前时刻 */
-function cityFlowCurve(day, min) {
+/* 1. 今日客流曲线：全市餐饮客流按小时（SIM 小时曲线 × 今日系数），标当前时刻；
+ * 全市客流无可信来源的城市（深圳/成都）返回 total/soFar/hours 均为 null，不编曲线 */
+function cityFlowCurve(day, min, city) {
+  var R = cityReal(city);
   var f = cityDayFactor(day).all;
-  var total = CITY_REAL.cityFlowDay * f;
+  var nowHour = Math.floor((min || 0) / 60) % 24, nowMin = Math.floor((min || 0) % 60);
+  if (!(R.cityFlowDay > 0)) return { hours: null, total: null, soFar: null, nowHour: nowHour, nowMin: nowMin, factor: f };
+  var total = R.cityFlowDay * f;
   var hours = [];
   try {
     if (typeof SIM !== 'undefined' && SIM && SIM._curveNorm) {
@@ -234,8 +387,30 @@ function cityWeather(day) {
 }
 
 /* 3. 各区商圈排行：今日客流/营收（商圈基数 × 今日系数）、我们门店数、竞争店数 */
-function cityStoreDistrict(s) {
+/* 门店落到哪个区：city 省略默认广州（老调用兼容）；深圳/成都走本城商圈关键词
+ * 映射 + 唯一核实过的区中心（福田）就近匹配，其余区中心无核实坐标，不编 */
+function cityStoreDistrict(s, city) {
   if (!s) return null;
+  var k = _cityKey(city);
+  if (k && k !== '广州') {
+    if (s.city && s.city !== k && s.city !== k + '市') return null;
+    var key2 = (s.zone || '') + ' ' + (s.name || '');
+    var map2 = k === '深圳' ? CITY_TRADE_DISTRICT_SHENZHEN : CITY_TRADE_DISTRICT_CHENGDU;
+    for (var k2 in map2) { if (key2.indexOf(k2) >= 0) return map2[k2]; }
+    /* 就近：只比 center 非 null 的区（深圳只有福田），0.12 度外不认，不硬凑 */
+    var lat2 = +s.lat, lng2 = +s.lng;
+    if (isFinite(lat2) && isFinite(lng2)) {
+      var list2 = CITY_DISTRICTS_BY_CITY[k], best2 = null, bd2 = 0.12;
+      for (var i2 = 0; i2 < list2.length; i2++) {
+        var c2 = list2[i2].center;
+        if (!c2) continue;
+        var d2 = Math.hypot(lng2 - c2[0], lat2 - c2[1]);
+        if (d2 < bd2) { bd2 = d2; best2 = list2[i2].id; }
+      }
+      if (best2) return best2;
+    }
+    return null;
+  }
   /* city 字段在先：外地城市的门店（如杭州1店 zone='大学城'）绝不能因商圈
    * 关键词重名落进广州某区；无 city 字段的老数据才走后面的经纬度/关键词 */
   if (s.city && s.city !== '广州' && s.city !== '广州市') return null;
@@ -255,26 +430,42 @@ function cityStoreDistrict(s) {
   for (var k in CITY_TRADE_DISTRICT) { if (key.indexOf(k) >= 0) return CITY_TRADE_DISTRICT[k]; }
   return null;
 }
-function cityDistrictStats(day) {
+function cityDistrictStats(day, city) {
+  var k = _cityKey(city) || '广州';
   var f = cityDayFactor(day).all;
   var stores = _cityStores();
-  var rows = CITY_DISTRICTS.map(function (d) {
+  var dists = CITY_DISTRICTS_BY_CITY[k];
+  var rows = dists.map(function (d, idx) {
     var ourStores = 0, ourRev = 0, ourCust = 0;
     for (var i = 0; i < stores.length; i++) {
-      if (cityStoreDistrict(stores[i]) !== d.id) continue;
+      if (cityStoreDistrict(stores[i], k) !== d.id) continue;
       ourStores++;
       var t = _cityStoreToday(stores[i]);
       ourRev += t.rev; ourCust += t.cust;
+    }
+    /* 客流/人均消费/竞品数无真实来源的区（深圳/成都全部）：只展示游戏内真实的
+     * 我们门店数/我们营收，其余字段留 null，面板显示「暂无」 */
+    if (!(d.flow > 0)) {
+      return {
+        id: d.id, name: d.name, trade: d.trade, flowToday: null,
+        revToday: null, spend: null, ourStores: ourStores,
+        ourRev: Math.round(ourRev), ourCust: ourCust, comp: null, share: null, _idx: idx,
+      };
     }
     var flowToday = Math.round(d.flow * f);
     return {
       id: d.id, name: d.name, trade: d.trade, flowToday: flowToday,
       revToday: Math.round(flowToday * d.spend), spend: d.spend, ourStores: ourStores,
       ourRev: Math.round(ourRev), ourCust: ourCust, comp: d.comp,
-      share: flowToday * d.spend > 0 ? ourRev / (flowToday * d.spend) : 0,
+      share: flowToday * d.spend > 0 ? ourRev / (flowToday * d.spend) : 0, _idx: idx,
     };
   });
-  rows.sort(function (a, b) { return b.flowToday - a.flowToday; });
+  /* 广州按客流倒序（旧口径）；深圳/成都无客流基数，按我们门店数倒序、其余保持草稿顺序 */
+  rows.sort(function (a, b) {
+    if (a.flowToday != null && b.flowToday != null) return b.flowToday - a.flowToday;
+    return (b.ourStores - a.ourStores) || (a._idx - b._idx);
+  });
+  rows.forEach(function (r) { delete r._idx; });
   return rows;
 }
 
@@ -390,21 +581,29 @@ function cityHistSave(hist) {
   if (st) { try { st.setItem(CITY_HIST_KEY, JSON.stringify(hist)); } catch (e) {} return; }
   _cityHistMem = hist;
 }
-function cityHistRecord() {
+/* 份额历史按城市分开记：city 省略时记当前城市（delivery-map 城市状态），
+ * 无全市餐饮市场基数的城市不记（算不出份额）；条目里的 city 字段仍是当日的
+ * 全市市场值（旧口径不动），城市名另存 cityName（老条目无此字段，视作广州） */
+function cityHistRecord(city) {
+  var k = _cityKey(city) || _cityCurrent();
   var last = null;
   try { if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle) last = SIM.lastSettle; } catch (e) {}
   if (!last || typeof last.day !== 'number') return cityHistLoad();
   var hist = cityHistLoad();
-  var lastDay = hist.length ? hist[hist.length - 1].day : -1;
-  if (last.day <= lastDay) return hist;
   var day = last.day;
-  hist.push({ day: day, ourRev: Math.round(last.rev || 0), city: Math.round(cityMarketDay(day)) });
+  for (var i = 0; i < hist.length; i++) {
+    if (hist[i].day === day && (hist[i].cityName || '广州') === k) return hist;
+  }
+  var mkt = cityMarketDay(day, k);
+  if (!(mkt > 0)) return hist;
+  hist.push({ day: day, cityName: k, ourRev: Math.round(last.rev || 0), city: Math.round(mkt) });
   while (hist.length > 30) hist.shift();
   cityHistSave(hist);
   return hist;
 }
-function cityShareTrend(days) {
-  var hist = cityHistLoad();
+function cityShareTrend(days, city) {
+  var k = _cityKey(city) || '广州';
+  var hist = cityHistLoad().filter(function (r) { return (r.cityName || '广州') === k; });
   var n = days || 7;
   var rows = hist.slice(-n).map(function (r) {
     return { day: r.day, date: (typeof fmtDateShort === 'function') ? fmtDateShort(r.day) : ('第' + r.day + '天'), share: r.city > 0 ? r.ourRev / r.city : 0, ourRev: r.ourRev, city: r.city };
@@ -421,39 +620,51 @@ function cityDelivery() {
   return { deliv: deliv, dineIn: total - deliv, total: total, delivShare: total > 0 ? deliv / total : 0 };
 }
 
-/* ---- 面板聚合值（渲染函数只读这里） ---- */
-function cityPanelValues(day, min) {
+/* ---- 面板聚合值（渲染函数只读这里） ----
+ * city 省略时取当前城市（delivery-map 城市状态，读不到默认广州）；
+ * 缺失的真实数保持 null，渲染层显示「暂无」，不编数、不代用 */
+function cityPanelValues(day, min, city) {
+  var k = _cityKey(city) || _cityCurrent();
+  var R = CITY_REAL_BY_CITY[k];
+  var meta = CITY_META[k] || CITY_META['广州'];
   var f = cityDayFactor(day);
-  var curve = cityFlowCurve(day, min);
-  var districts = cityDistrictStats(day);
+  var curve = cityFlowCurve(day, min, k);
+  var districts = cityDistrictStats(day, k);
   var rv = cityRivals();
   var wx = cityWeather(day);
+  var mktDay = cityMarketDay(day, k), mktDaySoFar = cityMarketDaySoFar(day, min, k);
+  var mktAnnual = cityMarketAnnual(cityGameYear(day), k);
+  var share = cityOurShare(day, min, k);
   return {
     day: day, min: min, year: cityGameYear(day),
-    pop: CITY_REAL.population, popDelta: CITY_REAL.populationDelta,
-    gdp: CITY_REAL.gdp, gdpPc: CITY_REAL.gdpPerCapita, gdpPerCapita: CITY_REAL.gdpPerCapita, retail: CITY_REAL.retailSales,
-    mktDay: cityMarketDay(day), mktDaySoFar: cityMarketDaySoFar(day, min), mktDayDelta: f.all - 1,
-    mktAnnual: cityMarketAnnual(cityGameYear(day)),
-    stores: cityStoreCount(day), compNet: cityCompetitorNet(day),
-    entities: CITY_REAL.cateringEntities,
-    storeSource: CITY_REAL.storeSource, entitiesSource: CITY_REAL.entitiesSource,
-    perCapita: CITY_REAL.cateringPerCapita,
-    gzStores: _cityGzStores(), ourStores: _cityGzStores(), ourRev: cityOurRevenue(),
-    share: cityOurShare(day, min), ourShare: cityOurShare(day, min), factors: f,
+    city: k, cityName: R.name, tag: meta.tag, source: R.source, sourceShort: meta.sourceShort,
+    pop: R.population, popDelta: R.populationDelta,
+    gdp: R.gdp, gdpPc: R.gdpPerCapita, gdpPerCapita: R.gdpPerCapita, retail: R.retailSales,
+    mktDay: mktDay, mktDaySoFar: mktDaySoFar, mktDayDelta: f.all - 1,
+    mktAnnual: mktAnnual,
+    stores: cityStoreCount(day, k), compNet: k === '广州' ? cityCompetitorNet(day) : null,
+    entities: R.cateringEntities == null ? null : R.cateringEntities,
+    storeSource: R.storeSource || null, entitiesSource: R.entitiesSource || null,
+    perCapita: R.cateringPerCapita == null ? null : R.cateringPerCapita,
+    gzStores: _cityGzStores(), totalStores: _cityTotalStores(), cityStores: _cityOurStores(k), ourStores: _cityOurStores(k), ourRev: cityOurRevenue(),
+    share: share, ourShare: share, factors: f,
     curve: curve, districts: districts, rivals: rv, weather: wx,
     delivery: cityDelivery(), prices: cityPrices(day), events: cityEventsToday(day),
-    categories: cityCategoryHeat(), shareTrend: cityShareTrend(7),
+    categories: cityCategoryHeat(), shareTrend: cityShareTrend(7, k),
   };
 }
 
 /* ---- 画布绘制（调用方传 ctx；纯函数，可用假 ctx 测试） ---- */
-function cityDrawHeat(ctx, W, H, day) {
+function cityDrawHeat(ctx, W, H, day, city) {
   if (!ctx) return;
+  var k = _cityKey(city) || _cityCurrent();
   var f = cityDayFactor(day).all;
   ctx.fillStyle = '#0A1A2C'; ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = 'rgba(83,183,245,.25)'; ctx.lineWidth = 5; ctx.beginPath();
   ctx.moveTo(0, H * .62); ctx.bezierCurveTo(W * .3, H * .45, W * .55, H * .75, W, H * .5); ctx.stroke();
-  var dists = cityDistrictStats(day);
+  /* 无区客流基数的城市（深圳/成都）：热力无据可画，只留底图，不编色块 */
+  var dists = cityDistrictStats(day, k);
+  if (!dists.some(function (d) { return d.flowToday != null; })) { ctx.globalAlpha = 1; return; }
   var byTrade = {};
   dists.forEach(function (d) { byTrade[d.trade] = d; });
   var tradeBase = function (trade) {
@@ -480,12 +691,14 @@ function cityDrawHeat(ctx, W, H, day) {
   });
   ctx.globalAlpha = 1;
 }
-function cityDrawCurve(ctx, W, H, day, min) {
+function cityDrawCurve(ctx, W, H, day, min, city) {
   if (!ctx) return;
-  var c = cityFlowCurve(day, min);
+  var c = cityFlowCurve(day, min, city);
   ctx.fillStyle = '#0A1A2C'; ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = 'rgba(83,183,245,.18)'; ctx.lineWidth = 1;
   for (var gy = 1; gy <= 3; gy++) { ctx.beginPath(); ctx.moveTo(0, H * gy / 4); ctx.lineTo(W, H * gy / 4); ctx.stroke(); }
+  /* 无全市客流基数的城市（深圳/成都）：只画网格，不编曲线 */
+  if (!c.hours) return;
   var max = 0; c.hours.forEach(function (v) { if (v > max) max = v; });
   if (!(max > 0)) max = 1;
   var px = function (h) { return h / 23 * (W - 8) + 4; };
@@ -502,7 +715,12 @@ function cityDrawCurve(ctx, W, H, day, min) {
 }
 
 var CITYSTATS = {
-  REAL: CITY_REAL, DISTRICTS: CITY_DISTRICTS, HIST_KEY: CITY_HIST_KEY,
+  REAL: CITY_REAL, REAL_SHENZHEN: CITY_REAL_SHENZHEN, REAL_CHENGDU: CITY_REAL_CHENGDU,
+  REAL_BY_CITY: CITY_REAL_BY_CITY, META: CITY_META,
+  DISTRICTS: CITY_DISTRICTS, DISTRICTS_SHENZHEN: CITY_DISTRICTS_SHENZHEN,
+  DISTRICTS_CHENGDU: CITY_DISTRICTS_CHENGDU, DISTRICTS_BY_CITY: CITY_DISTRICTS_BY_CITY,
+  HIST_KEY: CITY_HIST_KEY,
+  real: cityReal, currentCity: _cityCurrent,
   gameYear: cityGameYear, dayFactor: cityDayFactor, curveFraction: cityCurveFraction,
   marketAnnual: cityMarketAnnual, marketDay: cityMarketDay, marketDaySoFar: cityMarketDaySoFar,
   competitorNet: cityCompetitorNet, storeBase: cityStoreBase, storeCount: cityStoreCount,

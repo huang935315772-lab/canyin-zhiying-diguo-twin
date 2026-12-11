@@ -132,6 +132,13 @@ function valReportHTML(rep) {
   h += '<h4 style="margin-top:14px">数据完整性</h4>';
   h += _valTable(['项目', '状态', '说明'], (rep.integrity || []).map(function (r) { return [_valEsc(r[0]), _valEsc(r[1]), _valEsc(r[2])]; }));
   h += '<h4 style="margin-top:14px">估值局限</h4><div style="font-size:12.5px;line-height:1.7">' + (rep.limitations || []).map(function (a) { return '· ' + _valEsc(a); }).join('<br>') + '</div>';
+  /* 风险提示（CRISIS-DESIGN §7.3，未上市咬合）：进行中与近 180 天重大危机清单；
+   * 只读危机状态（GAME.sel.crisisMajorRecent），不改估值计算；危机域未加载时不出此段。 */
+  var _valCrisisRisks = null;
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.crisisMajorRecent === 'function') _valCrisisRisks = GAME.sel.crisisMajorRecent(180); } catch (e) { _valCrisisRisks = null; }
+  if (_valCrisisRisks && _valCrisisRisks.length) {
+    h += '<h4 style="margin-top:14px">风险提示</h4><div style="font-size:12.5px;line-height:1.7">' + _valCrisisRisks.map(function (r) { return '· ' + _valEsc(r.text); }).join('<br>') + '</div>';
+  }
   h += '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:12px">报告编号 ' + _valEsc(rep.id) + ' · 本报告依据公司账目与同行公开数据编制</div>';
   return h;
 }

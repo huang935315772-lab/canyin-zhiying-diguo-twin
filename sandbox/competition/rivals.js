@@ -209,6 +209,7 @@ function rivalSeed(seedDay) {
       priceIdx: b.priceIdx, quality: b.quality, delivFocus: b.delivFocus,
       storesGZ: b.storesGZ, kind: b.kind, color: RIVAL_BRAND_COLORS[b.id] || '#999999',
       nextActDay: seedDay + 3 + i * 2, stance: '进攻', dynamic: b.dynamic,
+      backlashUntil: 0, backlashMult: 0.5, // 二期 · 抹黑反噬窗口（CRISIS-DESIGN §8.1）
     });
   });
   RIVAL_STORE_SEED.forEach(function (sd) {
@@ -276,7 +277,7 @@ function rivalPressureParts(store, day) {
     var sameKind = _rivalKindMatch(rs, store);
     var df = _rivalDistTier(dist);
     if (df < 1) {
-      parts.push({ brandId: rs.brandId, kind: 'distance', factor: _rivalApplyKind(df, sameKind), note: rs.name + '就在附近（约 ' + (Math.round(dist * 10) / 10) + ' 公里）' });
+      parts.push({ brandId: rs.brandId, kind: 'distance', factor: _rivalReliefFactor(brand, _rivalApplyKind(df, sameKind), day), note: rs.name + '就在附近（约 ' + (Math.round(dist * 10) / 10) + ' 公里）' });
     }
     /* 促销：2 km 内、同品类（或同商圈）才压堂食；外卖渠道促销不走这里（稿 §6.1 / §6.2） */
     if (rs.promoUntil && day >= (rs.promoStartDay || 0) && day <= rs.promoUntil && rs.promoChannel !== 'deliv') {
@@ -288,7 +289,7 @@ function rivalPressureParts(store, day) {
         pf = _rivalClamp(pf, RIVAL_PROMO_BASE, RIVAL_PROMO_CAP);
         // v1.6 沉浸感 #5：玩家选了「不跟降，做促销」且促销在烧钱时，客流系数回到 0.96
         try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPromoActiveFor === 'function' && immPromoActiveFor(store.id, day)) pf = RIVAL_PROMO_CAP; } catch (e) {}
-        parts.push({ brandId: rs.brandId, kind: 'promo', factor: pf, note: rs.name + '正在做「' + (rs.promoKind || '限时活动') + '」' });
+        parts.push({ brandId: rs.brandId, kind: 'promo', factor: _rivalReliefFactor(brand, pf, day), note: rs.name + '正在做「' + (rs.promoKind || '限时活动') + '」' });
       }
     }
   });
@@ -299,6 +300,14 @@ function rivalPressureFactor(store, day) {
   var parts = rivalPressureParts(store, day), f = 1;
   for (var i = 0; i < parts.length; i++) f *= parts[i].factor;
   return Math.max(RIVAL_FACTOR_FLOOR, f);
+}
+/* 二期 · 抹黑反噬（CRISIS-DESIGN §8.1）：该品牌被揭穿抹黑后窗口期内，其贴身
+ * 门店施加的竞争压力减半——压力效果减半（系数向 1 靠拢一半），走既有压力重算，
+ * 不新造系数；窗口按品牌 backlashUntil 计，过期自动恢复。 */
+function _rivalReliefFactor(brand, factor, day) {
+  if (!brand || typeof brand.backlashUntil !== 'number' || day > brand.backlashUntil) return factor;
+  var m = (typeof brand.backlashMult === 'number') ? brand.backlashMult : 0.5;
+  return 1 - (1 - factor) * m;
 }
 /* 外卖侧系数（稿 §6.2）：点都德外卖促销期间 0.92，否则 1；拼接方乘进 delivDemandFactor 结果 */
 function rivalDelivFactor(day) {
@@ -400,6 +409,45 @@ function _rivalSpend(st, brand, amount, kind, text, day) {
   brand.cash -= amount;
   rivalLog(st, brand.id, kind, text + '（花了 ¥' + amount.toLocaleString() + '）', day);
   return brand.cash >= 0;
+}
+/* 二期 · 外部支出/扣款写口（CRISIS-DESIGN §17）：危机域经此二口动对手 cash，
+ * 危机模块绝不直改 rivals 状态。externalSpend：对手花钱（如雇水军），账上不够
+ * 不执行；externalDebit：反制索赔扣款，按实扣（账上不够扣多少是多少），返回实扣额。 */
+function rivalExternalSpend(brandId, amount, kind, text) {
+  var st = rivalState(), day = _rivalNowDay();
+  var brand = rivalBrand(brandId);
+  if (!brand) return false;
+  amount = Math.round(amount || 0);
+  if (amount <= 0) return true;
+  if (brand.cash < amount) return false;
+  _rivalSpend(st, brand, amount, kind || 'spend', text || (brand.name + '对外支出'), day);
+  rivalSyncBIZ();
+  return true;
+}
+function rivalExternalDebit(brandId, amount, kind, text) {
+  var st = rivalState(), day = _rivalNowDay();
+  var brand = rivalBrand(brandId);
+  if (!brand) return 0;
+  amount = Math.round(amount || 0);
+  if (amount <= 0) return 0;
+  var actual = Math.min(amount, Math.max(0, brand.cash));
+  if (actual <= 0) return 0;
+  _rivalSpend(st, brand, actual, kind || 'debit', text || (brand.name + '被扣款'), day);
+  rivalSyncBIZ();
+  return actual;
+}
+/* 二期 · 对手反噬（CRISIS-DESIGN §8.1）：抹黑被揭穿后，该品牌贴身门店的竞争
+ * 压力在 untilDay 前减半（mult 缺省 0.5）；只写品牌字段，压力由重算生效。 */
+function rivalApplyBacklash(brandId, untilDay, mult) {
+  var st = rivalState(), day = _rivalNowDay();
+  var brand = rivalBrand(brandId);
+  if (!brand) return false;
+  brand.backlashUntil = Math.max(brand.backlashUntil || 0, untilDay);
+  brand.backlashMult = (typeof mult === 'number') ? mult : 0.5;
+  rivalLog(st, brandId, 'backlash', brand.name + '抹黑被揭穿，贴身门店的压力减轻（至第 ' + untilDay + ' 天）', day);
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return true;
 }
 /* ① 贴身开店：公示 → 筹备（地图虚线圈，二期呈现）→ 开业后产生距离压力（稿 §3.1）。
  * opts 可由测试 / 协调员强制指定 {brandId, anchorStoreId}；日常由日推进按三道闸门调用。 */
@@ -667,6 +715,8 @@ var RIVALS = {
   activeActions: rivalActiveActions,
   intelData: rivalIntelData, intelHTML: rivalIntelHTML, cityData: rivalCityData, cityHTML: rivalCityHTML,
   openStore: rivalOpenStore, startPromo: rivalStartPromo, endPromo: rivalEndPromo,
+  /* 二期 · 危机域外部写口（CRISIS-DESIGN §17） */
+  externalSpend: rivalExternalSpend, externalDebit: rivalExternalDebit, applyBacklash: rivalApplyBacklash,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
@@ -684,6 +734,10 @@ try {
       endPromo: function (storeId) { return rivalEndPromo(storeId, _rivalNowDay(), false); },
       poachStart: rivalPoachStart, poachResolve: rivalPoachResolve,       // 二期守卫
       watchSite: rivalWatchSite, takeSite: rivalTakeSite, lockSite: rivalLockSite, // 三期守卫
+      /* 二期 · 危机域外部写口（CRISIS-DESIGN §17）：对手支出 / 索赔扣款 / 抹黑反噬 */
+      externalSpend: function (brandId, amount, kind, text) { return rivalExternalSpend(brandId, amount, kind, text); },
+      externalDebit: function (brandId, amount, kind, text) { return rivalExternalDebit(brandId, amount, kind, text); },
+      applyBacklash: function (brandId, untilDay, mult) { return rivalApplyBacklash(brandId, untilDay, mult); },
     };
   }
 } catch (e) {}
