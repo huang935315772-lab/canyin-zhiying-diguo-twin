@@ -2,7 +2,7 @@
 const DEPTS = [
   { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: 46, eff: 96,
     kpis: [['待批事项', '6 件'], ['年度战略目标', '达成 78%'], ['董事会决议', '12 项'], ['重点督办', '4 项']],
-    mods: [{ t: 'CEO 经营指挥中枢', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
+    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
   { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: 64, eff: 92,
@@ -180,6 +180,7 @@ function openWorkbenchMod(deptId, sp) {
   if (ix < 0) return false;
   curDept = d;
   if (typeof openSheet === 'function') openSheet('hq', d.name);
+  curDept = d; // v2.15：twin 的 DEF['hq']='总部总览'，openSheet 经 secHQ 清零 curDept，须在此补置一次；sandbox DEF 为'部门总览'时此行无害
   var B = (typeof $ === 'function') ? $('#sheetBody') : null;
   if (B) deptWorkbench(B, d, 0, sp); // v2.13：第 3 参恒为 0（部门工作台导航），目标模块走第 4 参 sp
   return true;
@@ -474,7 +475,7 @@ function renderMod(el, d, mod) {
     }
     el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + dispVal(r[1]) + '</b></div>').join(''); return; }
   if (mod.sp === 'ceohub') {
-    // v1.2.1 补：与原型 twin.html 的同名分支等效（CEO 经营指挥中枢）。全局量全部 typeof 守卫，
+    // v1.2.1 补：与原型 twin.html 的同名分支等效（CEO 经营总览）。全局量全部 typeof 守卫，
     // 沙箱里缺失时用 fallback，不抛错；不动总部总览 secHQ。
     const _fmtC = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
     const _fdC = (typeof fmtDate === 'function') ? fmtDate : function (d0) { return '第' + d0 + ' 天'; };

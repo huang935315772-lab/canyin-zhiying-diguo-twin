@@ -2634,7 +2634,7 @@ function secAnalysis(B, tab) {
 const DEPTS = [
   { id: 'ceo', icon: '👑', name: 'CEO 办公室', lead: '林静姝 · 董事会秘书', hc: 8, budget: 42, used: 46, eff: 96,
     kpis: [['待批事项', '6 件'], ['年度战略目标', '达成 78%'], ['董事会决议', '12 项'], ['重点督办', '4 项']],
-    mods: [{ t: 'CEO 经营指挥中枢', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
+    mods: [{ t: 'CEO 经营总览', sp: 'ceohub' }, { t: '战略目标追踪', rows: [['全国门店 100 家', '68 家 · 68%', 'mid'], ['年营收 ¥3 亿', '¥1.93 亿 · 64%', 'mid'], ['新一线城市全覆盖', '11 / 15 城', ''], ['数字化覆盖率', '92%', '']] }, { t: '决议与督办', rows: [['新总部大楼购置', '法务审核中', 'mid'], ['华东大区组织调整', '已通过 · 执行中', ''], ['年度预算 V2 修订', '待董事会表决', 'mid']] }],
     appr: [['华东大区 Q3 预算追加 ¥120 万', '财务管理中心'], ['新总部大楼购置合同终稿', '法务合规中心']],
     proj: [['集团五年战略规划', 62], ['组织架构升级（13 中心）', 85]] },
   { id: 'ops', icon: '🎯', name: '运营管理中心', lead: '王建国 · 运营总监', hc: 46, budget: 182, used: 64, eff: 92,
@@ -2761,6 +2761,7 @@ function openWorkbenchMod(deptId, sp) {
   if (ix < 0) return false;
   curDept = d;
   if (typeof openSheet === 'function') openSheet('hq', d.name);
+  curDept = d; // v2.15：twin 的 DEF['hq']='总部总览'，openSheet 经 secHQ 清零 curDept，须在此补置一次；sandbox DEF 为'部门总览'时此行无害
   var B = (typeof $ === 'function') ? $('#sheetBody') : null;
   if (B) deptWorkbench(B, d, 0, sp); // v2.13：第 3 参恒为 0（部门工作台导航），目标模块走第 4 参 sp
   return true;
@@ -3276,7 +3277,7 @@ function renderMod(el, d, mod) {
     }
     el.innerHTML = '<h4>' + mod.t + '</h4>' + mod.rows.map(r => '<div class="kvR"><span>' + r[0] + '</span><b' + (r[2] === 'warn' ? ' style="color:#FF9D9D"' : r[2] === 'mid' ? ' style="color:#F5C86B"' : '') + '>' + dispVal(r[1]) + '</b></div>').join(''); return; }
   if (mod.sp === 'ceohub') {
-    // v1.2.1 补：与原型 twin.html 的同名分支等效（CEO 经营指挥中枢）。全局量全部 typeof 守卫，
+    // v1.2.1 补：与原型 twin.html 的同名分支等效（CEO 经营总览）。全局量全部 typeof 守卫，
     // 沙箱里缺失时用 fallback，不抛错；不动总部总览 secHQ。
     const _fmtC = (typeof fmt === 'function') ? fmt : function (n) { return '¥' + Math.round(n || 0).toLocaleString('zh-CN'); };
     const _fdC = (typeof fmtDate === 'function') ? fmtDate : function (d0) { return '第' + d0 + ' 天'; };
@@ -4970,7 +4971,7 @@ function immAskScan(day) {
         body: IMM_LINES.ask.cash,
         payload: { sub: 'cash', cash: _immCash(), rigid7: Math.round(rigid7) },
         options: [
-          { id: 'loan', label: '去谈一笔经营贷', hint: '去银行贷款页，年利率 3.85%' },
+          { id: 'loan', label: '去谈一笔经营贷', hint: '去财务管理中心，银行贷款在「银行与融资」里谈，年利率 3.85%' },
           { id: 'delay', label: '先缓一缓待付款', hint: '打开待执行审批清单自选缓付' },
         ],
       });
@@ -6118,7 +6119,7 @@ function _immExecute(item, optionId, opts) {
         return { ok: true };
       }
       if (p.sub === 'cash') {
-        if (optionId === 'loan') return { ok: true, goto: 'bank-loan', note: '去银行贷款页，经营贷年利率 3.85%' };
+        if (optionId === 'loan') return { ok: true, goto: 'bank-loan', note: '去财务管理中心，银行贷款在「银行与融资」里谈，经营贷年利率 3.85%' };
         return { ok: true, goto: 'appr-exec', note: '打开待执行审批清单，自选缓付' };
       }
       if (p.sub === 'budget') {
@@ -7563,6 +7564,7 @@ function immJumpTo(target) {
         if (_fd) {
           curDept = _fd;
           if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+          curDept = _fd; // v2.15：twin 的 DEF['hq']='总部总览'，openSheet 经 secHQ 清零 curDept，须在此补置一次；sandbox DEF 为'部门总览'时此行无害
           var _fB = (typeof $ === 'function') ? $('#sheetBody') : null;
           if (_fB && typeof deptWorkbench === 'function') deptWorkbench(_fB, _fd, 0);
         }
@@ -13330,7 +13332,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.14</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.15</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15530,7 +15532,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.14；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.15；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15546,7 +15548,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.14',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.15',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15618,7 +15620,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.14';
+var TWIN_GAME_VERSION = 'v2.15';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -24848,14 +24850,15 @@ function dishWorkbenchHome(el, d, mod) {
 
 /* ================= 导航：从门店菜单卡直达运营中心菜品研发 =================
  * v2.14：经 openWorkbenchMod('ops','dishes') 直达（v2.13 深链）；旧路径
- * openSheet + curDept=ops + renderSection('hq','总部总览') 会被 secHQ:131 清零，
+ * openSheet + curDept=ops + renderSection('hq','总部总览') 会被 secHQ:130 清零，
+ * v2.15：回落改直调 deptWorkbench(…, 0, 'dishes')，不再经 renderSection，
  * 只在 openWorkbenchMod 不存在或调用抛错时作回落。全部 typeof 守卫。 */
 function dishUIGoWorkbench() {
   try {
     if (typeof openWorkbenchMod === 'function') { try { return openWorkbenchMod('ops', 'dishes'); } catch (e) {} }
     if (typeof openSheet === 'function') openSheet('hq', '总部管理');
     if (typeof deptById === 'function') { try { curDept = deptById('ops'); } catch (e) {} }
-    if (typeof renderSection === 'function') renderSection('hq', '总部总览');
+    if (typeof deptById === 'function' && typeof deptWorkbench === 'function' && typeof $ === 'function') { try { var _dB = deptById('ops'); if (_dB) { curDept = _dB; deptWorkbench($('#sheetBody'), _dB, 0, 'dishes'); } } catch (e) {} }
     return true;
   } catch (e) { return false; }
 }

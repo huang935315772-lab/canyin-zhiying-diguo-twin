@@ -39,7 +39,12 @@
     $$('#bottom .bcard').forEach(function (c) {
       var h = (c.querySelector('h3') || {}).textContent || '';
       c.style.cursor = 'pointer';
-      c.addEventListener('click', function () {
+      c.addEventListener('click', function (e) {
+        /* v2.15：点待办行（#todoList .todoRow 自有处理器，走 act 深链）时不触发卡片导航；
+         * 否则点击冒泡到这里会再跑 openSheet + 审批中心，把深链落点盖掉（S6 在手机端
+         * 落不到税务模块即因此；PC 端底栏卡片不可点，无此冲突）。「更多 ›」不在
+         * #todoList 内，仍走卡片导航去审批中心。 */
+        if (e.target && e.target.closest && e.target.closest('#todoList')) return;
         if (h.indexOf('经营数据') >= 0) openSheet('analysis', '经营分析');
         else if (h.indexOf('排名') >= 0) openSheet('stores', '门店管理');
         else if (h.indexOf('待办') >= 0) { openSheet('hq', '总部管理'); renderSection('hq', '审批中心'); }

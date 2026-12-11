@@ -788,7 +788,7 @@ function immAskScan(day) {
         body: IMM_LINES.ask.cash,
         payload: { sub: 'cash', cash: _immCash(), rigid7: Math.round(rigid7) },
         options: [
-          { id: 'loan', label: '去谈一笔经营贷', hint: '去银行贷款页，年利率 3.85%' },
+          { id: 'loan', label: '去谈一笔经营贷', hint: '去财务管理中心，银行贷款在「银行与融资」里谈，年利率 3.85%' },
           { id: 'delay', label: '先缓一缓待付款', hint: '打开待执行审批清单自选缓付' },
         ],
       });
@@ -1936,7 +1936,7 @@ function _immExecute(item, optionId, opts) {
         return { ok: true };
       }
       if (p.sub === 'cash') {
-        if (optionId === 'loan') return { ok: true, goto: 'bank-loan', note: '去银行贷款页，经营贷年利率 3.85%' };
+        if (optionId === 'loan') return { ok: true, goto: 'bank-loan', note: '去财务管理中心，银行贷款在「银行与融资」里谈，经营贷年利率 3.85%' };
         return { ok: true, goto: 'appr-exec', note: '打开待执行审批清单，自选缓付' };
       }
       if (p.sub === 'budget') {

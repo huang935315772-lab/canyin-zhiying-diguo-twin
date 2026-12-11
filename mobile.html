@@ -28,6 +28,9 @@
   .glass { background: var(--glass); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 8px 22px rgba(1,4,10,.45); }
   /* ===== top status bar ===== */
   #top { grid-area: top; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-radius: 0; border-left: none; border-right: none; border-top: none; }
+  /* 危机醒目横条（v2.2 P9）：fixed 悬于顶栏下方，不参与 grid 布局；无危机时内容为空串、不占地方 */
+  #crisisTopAlertSlot { position: fixed; top: 58px; left: 0; right: 0; z-index: 650; pointer-events: none; padding: 0 12px; }
+  #crisisTopAlertSlot > * { pointer-events: auto; }
   .brand { display: flex; align-items: center; gap: 10px; padding-right: 14px; border-right: 1px solid rgba(96,165,250,.22); }
   .brand .crown { font-size: 26px; color: var(--gold2); text-shadow: 0 0 14px rgba(245,200,107,.55); }
   .brand .bt { font-size: 19px; font-weight: 900; letter-spacing: 2px; color: #FFF3D6; line-height: 1.05; }
@@ -643,6 +646,19 @@
 .imm-visit-btns .actBtn { min-height: 44px; padding: 10px 16px; }
 .imm-visit-note { font-size: 11.5px; color: var(--mut); font-weight: 700; margin-top: 8px; }
 
+/* #4 进店视察重版（v1.8）：推门进店全景 */
+.imm-scene-head { display: flex; gap: 12px; align-items: center; }
+.imm-scene-sub { font-size: 12px; color: var(--mut); font-weight: 700; margin-top: 3px; }
+.imm-scene-x { margin-left: auto; flex: none; background: none; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--mut); font-size: 14px; font-weight: 900;
+  width: 36px; height: 36px; min-height: 36px; cursor: pointer; }
+.imm-scene-x:hover { color: #FFF3D6; border-color: rgba(245, 200, 107, .5); }
+.imm-scene-tabs { display: flex; gap: 8px; margin: 14px 0 4px; }
+.imm-scene-tabs .actBtn { min-height: 44px; padding: 8px 18px; }
+.imm-scene-note { font-size: 13px; color: #FFE9AD; font-weight: 700; line-height: 1.7; margin: 8px 0 2px; }
+.imm-scene-msg { font-size: 12.5px; color: #FF9D9D; font-weight: 800; min-height: 18px; margin-top: 8px; }
+
+
 /* #7 声望顶栏 */
 .imm-prestige { display: inline-flex; align-items: baseline; gap: 10px; font-weight: 800; white-space: nowrap; }
 .imm-prestige-title { font-size: 12.5px; color: #FFF3D6; }
@@ -768,6 +784,7 @@
     <button class="tbtn" id="btnSave" title="保存进度">💾</button>
     <button class="tbtn" id="btnSettings" title="设置">⚙</button>
   </header>
+  <div id="crisisTopAlertSlot"></div>
   <!-- left rail -->
   <nav id="rail" class="glass"></nav>
   <!-- center -->

@@ -1085,6 +1085,7 @@ function immJumpTo(target) {
         if (_fd) {
           curDept = _fd;
           if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+          curDept = _fd; // v2.15：twin 的 DEF['hq']='总部总览'，openSheet 经 secHQ 清零 curDept，须在此补置一次；sandbox DEF 为'部门总览'时此行无害
           var _fB = (typeof $ === 'function') ? $('#sheetBody') : null;
           if (_fB && typeof deptWorkbench === 'function') deptWorkbench(_fB, _fd, 0);
         }
