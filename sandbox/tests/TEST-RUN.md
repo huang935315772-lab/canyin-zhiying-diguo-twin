@@ -1,5 +1,23 @@
 # 测试运行记录
 
+## 2026-12-11（twin v2.3 全量测试，测试组）
+
+- 任务：v2.3 本批完整测试（城市总览多城真实数据 + 危机二期）。未改业务代码，未碰 twin.html，未碰封存手游仓库。
+- `./test-all.sh`（退出码 0，耗时约 437s）：Vitest **986 通过 / 0 失败 / 1 预期失败（60 个文件）**；fast-check 属性测试随 Vitest 全部通过（bank/dish/credit/competition/customer/citystats/twinsave 等各文件内含 fc.property）；Playwright 冒烟 **15/15**，全程零 pageerror、零 console error。注：冒烟跑的是 `ui-framework/prototype/twin.html`（可能滞后数个版本），twin-repo/twin.html 的浏览器实测待集成组拼版后另做。
+- 本批新增测试（任务书指定 5 个文件，共 67 项，全部通过）：`citystats-multicity.test.js` **14/14**、`citystats.test.js` **20/20**、`v23-crisis-phase2.test.js` **15/15**、`v22-crisis-entry.test.js` **10/10**、`v15-crisis.test.js` **8/8**。
+- 关键行为独立复核（`/tmp/v23-verify.mjs`，不走 Vitest，沙箱直调）：**35/35 通过**——切深圳/成都后 `cityPanelValues` 返回对应城市数据、缺失项（mktDay/stores/share 等）为 null，切回广州恢复（pop 18978000、stores 188988、区县 tianhe,yuexiu,haizhu,baiyun,panyu）；声明反噬（声明在先 + 结论证实有问题 → backlash=true、热度 +20、已落冲击 −3.24→−6.48 加倍；无声明不反噬）；credit 落账（4 级结案落一笔公共记录 kind=食安处罚、level=不良、amount=罚款，只落一次）；股价冲击（公司未上市走不到，无 shareShock；已上市但资本口未接时占位记档 l3=−4%、shareShockPending=true、applied=false）；抹黑反制（索赔金额在 spend×1.5–×2 区间，对手 cash 实扣、玩家实收、只索赔一次）；查证种子确定性（同号苗头同结论，读档后不变）。
+- 发现的问题：无。本批回归 0；既有抖动 0（本次全量 sim-perf 墙钟预算通过，未出现 v2.2 记录的共享 VM 抢占抖动）；测试本身问题 0，无需修测试。
+- 结论：达到可拼版标准。待集成组：同步 twin 仓库内 `sandbox/` 镜像后拼版；浏览器实测（切城后面板换数、危机二期入口）在 twin-repo/twin.html 上另做。
+
+## 2026-12-11（twin v2.3 城市总览多城真实数据，代码开发组）
+
+- 只改 `sandbox/`：`citystats.js`（并入深圳/成都真实数据、全部派生函数按城市参数化）、`citypanel-render.js`（缺失项显示「暂无」、面板标题与出处随城市切换）、`store.js`（`GAME.sel` 加 `currentCity()` 读口与各城市代理的可选 city 参数）；未碰 `twin.html`、未碰 `crisis/`、未碰封存手游仓库。
+- 草稿 `citystats-sz-cd-draft.js` 已并入后删除（每项来源注释保留在 citystats.js 内）；草稿末尾附录的「危机二期接口核对结果」与城市数据无关，原样移出到 `sandbox/crisis-interface-check-2026-12-11.md`，供危机二期组参考。
+- 新测试 `npx vitest run tests/unit/citystats-multicity.test.js tests/unit/citystats.test.js`：**34/34 通过**（新文件 14、旧文件 20）。新测试覆盖：深/成各字段与草稿来源数一致、6 项缺失全部 null、广州值与改前一致、派生指标按各城基数与增速、区县条 5 区全 null 只列我们门店、落点关键词映射与福田就近（0.12 度外不认）、切城换数/切回恢复、份额历史按城分开记、渲染层「暂无」与广州出处文案只在广州出现、画布无基数不画编造的热力/曲线。
+- 全量 `npx vitest run`：**971 通过 / 0 失败 / 1 预期失败（59 个文件，耗时约 317s）**。
+- 待集成组：同步 twin 仓库内 `sandbox/` 镜像后拼版（本任务不碰 twin.html）；浏览器实测（切城后面板换数）待拼版后由测试组/集成组在 twin-repo/twin.html 上验证。
+- 文案自查：新增界面文案只写游戏世界里的事（「暂无」「暂无可信来源」「暂无全年餐饮收入数据」等）；「一线城市/新一线城市」城市名片副标题为公开榜单称谓（成都见第一财经·新一线城市研究所 2024 榜单），无架构术语进界面。
+
 ## 2026-12-11（twin v2.2 性能预算专项，性能工人）
 
 - 任务：v2.1 已知问题「68 店快进约 0.36 秒，0.15 秒目标未达」——拿数据裁决，不是凭感觉。只在 `sandbox/` 工作，未碰 twin.html / twin 仓库。

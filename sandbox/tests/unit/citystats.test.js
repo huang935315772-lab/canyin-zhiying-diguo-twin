@@ -225,6 +225,7 @@ test('面板聚合值：真实数进、旧数出，GAME.sel 薄代理一致', ()
   expect(v.mktDaySoFar).toBeCloseTo(v.mktDay * 0.2025, 0);
   expect(v.compNet).toBe(0);
   expect(v.gzStores).toBe(8);
+  expect(v.totalStores).toBe(68);
   expect(v.share).toBe(v.ourShare);
   expect(v.factors.all).toBeCloseTo(0.684, 10);
   expect(v.factors.weather).toBe(0.72);

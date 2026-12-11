@@ -1023,6 +1023,13 @@ function dishImitationScan(st, day) {
     };
     st.rivalHits.push(hit);
     dish.imitatedDay = day;
+    /* v2.11 · 模仿桥接：同一天向 rivals st.log 写一条 dish-imitate，否则资本市场
+     * 永远看不到模仿事件（只补 log，不改触发、计时与 rivalHits 写入本身；rivals
+     * 域缺席时守卫吞掉，模仿本身不受影响；仿品不另加门店压力，不得双算）。 */
+    try { if (typeof rivalState === 'function' && typeof rivalLog === 'function') {
+      var _rst = rivalState();
+      rivalLog(_rst, brand.id, 'dish-imitate', '「' + brand.name + '」也上了同款的「' + dish.name + '」，这道菜的风头要被分走了。', day);
+    } } catch (e) {}
     made.push(hit);
     st.log.push({ day: day, text: '「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜的风头要被分走了。' });
     _dishFeed('「' + (brand.name || '对手') + '」也上了同款的「' + dish.name + '」，这道菜再卖一阵子就要走下坡了。');

@@ -171,6 +171,20 @@ function hqOrg(B) {
 function hqApprovals(B) {
   renderAppr(B);
 }
+/* 打开某部门工作台的指定模块（供竞品情报「去看菜品」「去看选址」等直达按钮用；
+ * openSheet 只认总览页签，工作台内模块须经 deptWorkbench 按 sp 定位）。 */
+function openWorkbenchMod(deptId, sp) {
+  var d = (typeof deptById === 'function') ? deptById(deptId) : null;
+  if (!d || !Array.isArray(d.mods)) return false;
+  var ix = -1;
+  for (var i = 0; i < d.mods.length; i++) if (d.mods[i].sp === sp) { ix = i; break; }
+  if (ix < 0) return false;
+  curDept = d;
+  if (typeof openSheet === 'function') openSheet('hq', d.name);
+  var B = (typeof $ === 'function') ? $('#sheetBody') : null;
+  if (B) deptWorkbench(B, d, ix);
+  return true;
+}
 function deptWorkbench(B, d, modIx) {
   /* RUN-6（v1.8）：工作台页眉显示本部门名，不再沿用总部总览标题；
    * 面包屑同步为「行无疆总部 › 部门名」；副标题用部门使命（一句游戏世界里的话）。 */
@@ -939,17 +953,53 @@ function renderMod(el, d, mod) {
     // v1.2.1 补：与原型 twin.html 的同名分支等效（选址评估与工程督办）。全局量 typeof 守卫。
     const sites = (typeof BIZ !== 'undefined' && BIZ.sites) ? BIZ.sites : [];
     const activePlan = (typeof PLANS !== 'undefined' && Array.isArray(PLANS)) ? PLANS.find(p => p.status === 'active') : null;
+    // v2.11：盯梢中的铺位在评分旁加标记、附「付定金锁点」按钮（只读 rivals 域，不改选址流程）。
+    let _rvSt = null; try { if (typeof rivalState === 'function') _rvSt = rivalState(); } catch (e) {}
+    const _rvDay = (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : 0;
+    const _watchOf = (i) => {
+      if (!_rvSt || !_rvSt.siteWatch) return null;
+      const w = _rvSt.siteWatch[i];
+      return (w && w.state === '盯梢中') ? w : null;
+    };
+    const _watchBrand = (w) => {
+      try { if (typeof rivalBrand === 'function') { const b = rivalBrand(w.brandId); if (b) return b.name; } } catch (e) {}
+      return '对手';
+    };
     el.innerHTML = '<h4>选址评估与工程督办</h4>' +
       (activePlan ? '<div class="kvR"><span>当前筹建：' + activePlan.city + ' ' + activePlan.count + ' 家（' + (activePlan.stages[activePlan.cur] ? activePlan.stages[activePlan.cur].name : '') + '）</span><button class="actBtn" id="expGoPipe">进入开店管线 →</button></div>' : '<div class="cpNote">当前暂无进行中的新店筹建批次，可在下面选址立项或进入开店管线发起。</div>') +
       '<table class="pl" style="margin-top:8px"><tr><th>候选铺位</th><th>商圈</th><th class="r">月租</th><th class="r">评分</th><th></th></tr>' +
-      sites.map((s, i) => '<tr><td>' + s[0] + '</td><td>' + s[1] + '</td><td class="r">' + s[3] + '</td><td class="r"><b>' + s[6] + '</b></td><td class="r" id="expSt' + i + '"><button class="actBtn" data-exp-site="' + i + '">立项签约</button></td></tr>').join('') + '</table><div id="expMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
+      sites.map((s, i) => {
+        const w = _watchOf(i);
+        const mark = w ? ' <span class="pill warn" id="expWatch' + i + '">「' + _watchBrand(w) + '已在接触 · 还剩 ' + Math.max(0, w.deadlineDay - _rvDay) + ' 天」</span>' : '';
+        const lockBtn = (w && !(w.lockedUntil > 0)) ? ' <button class="actBtn" data-exp-lock="' + i + '">付定金锁点</button>' : '';
+        return '<tr><td>' + s[0] + '</td><td>' + s[1] + '</td><td class="r">' + s[3] + '</td><td class="r"><b>' + s[6] + '</b>' + mark + '</td><td class="r" id="expSt' + i + '"><button class="actBtn" data-exp-site="' + i + '">立项签约</button>' + lockBtn + '</td></tr>';
+      }).join('') + '</table><div id="expMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
     const gp = (typeof $ === 'function') ? $('#expGoPipe') : null;
     if (gp) gp.addEventListener('click', () => { if (typeof closeSheet === 'function') closeSheet(); if (typeof openSheet === 'function') openSheet('develop', '城市发展'); if (typeof renderSection === 'function') renderSection('develop', '开店管线'); });
     el.querySelectorAll('[data-exp-site]').forEach(b => b.addEventListener('click', () => {
       const s = sites[+b.dataset.expSite];
       if (typeof newAppr === 'function') newAppr('门店选址', '拓展建设中心', '刘志强', 116000, '选址立项：' + s[0], s[1] + ' · 面积 ' + s[2] + ' · 月租 ' + s[3]);
+      // v2.11：盯梢中的铺位，立项当场保住（对手退出，标记随之消失；审批创建即保住，不等审批执行）
+      try { if (typeof rivalKeepSite === 'function') rivalKeepSite(+b.dataset.expSite); } catch (e) {}
+      const wEl = (typeof $ === 'function') ? $('#expWatch' + b.dataset.expSite) : null; if (wEl && wEl.remove) wEl.remove();
       const stEl = (typeof $ === 'function') ? $('#expSt' + b.dataset.expSite) : null; if (stEl) stEl.innerHTML = '<span class="pill">已报批</span>';
       const mEl = (typeof $ === 'function') ? $('#expMsg') : null; if (mEl) mEl.textContent = '✔ 已为「' + s[0] + '」提交选址立项审批。';
+    }));
+    el.querySelectorAll('[data-exp-lock]').forEach(b => b.addEventListener('click', () => {
+      const i = +b.dataset.expLock;
+      let ok = false;
+      try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.rivals && typeof GAME.mut.rivals.lockSite === 'function') ok = GAME.mut.rivals.lockSite(i); } catch (e) { ok = false; }
+      if (ok) {
+        if (b.remove) b.remove();
+        // 倒计时已延长 30 天，刷新行内标记
+        let left = null;
+        try { const w2 = rivalState().siteWatch[i]; if (w2) left = Math.max(0, w2.deadlineDay - ((typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : 0)); } catch (e) {}
+        const wEl = (typeof $ === 'function') ? $('#expWatch' + i) : null;
+        if (wEl && left != null) { const bn = (() => { try { const w3 = rivalState().siteWatch[i]; return w3 ? _watchBrand(w3) : '对手'; } catch (e) { return '对手'; } })(); wEl.textContent = '「' + bn + '已在接触 · 还剩 ' + left + ' 天」'; }
+        const mEl = (typeof $ === 'function') ? $('#expMsg') : null; if (mEl) mEl.textContent = '✔ 已为「' + sites[i][0] + '」付定金锁点，30 天内不会签给别人。';
+      } else {
+        if (typeof toastMsg === 'function') toastMsg('可用现金不足，付不了这笔定金。');
+      }
     }));
     return;
   }

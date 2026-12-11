@@ -340,9 +340,9 @@ test('渠道不串口：点都德外卖促销不压堂食（parts 无 promo 项�
 
 /* ================= 观察期分段解锁（§7） ================= */
 
-test('观察期排期精确：新档 unlock = { promo: 244, open: 251, site: 251, poach: 258 }', () => {
-  expect(J(g, 'rivalState().unlock')).toEqual({ promo: 244, open: 251, site: 251, poach: 258 });
-  expect(J(g, 'rivalUnlockFor(214)')).toEqual({ promo: 244, open: 251, site: 251, poach: 258 });
+test('观察期排期精确：新档 unlock = { promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 }', () => {
+  expect(J(g, 'rivalState().unlock')).toEqual({ promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 });
+  expect(J(g, 'rivalUnlockFor(214)')).toEqual({ promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 });
 });
 
 test('观察期内只观察不出招：215→243 无 promo-start / open-announce 日志、无筹备中门店（种子促销到期结束除外）', () => {
@@ -361,11 +361,11 @@ test('解锁后动作不早于排期：244→300 首条自动促销 ≥244、首
   expect(firstOpen).toBeTruthy(); expect(firstOpen.day).toBeGreaterThanOrEqual(251);
 });
 
-test('老存档 7 天宽限：第 300 天才种子 → unlock = { promo: 307, open: 314, site: 314, poach: 321 }', () => {
+test('老存档 7 天宽限：第 300 天才种子 → unlock = { promo: 307, open: 314, site: 314, poach: 321, finance: 314, dish: 307 }', () => {
   const gg = createGameWithNewMods(); setup(gg);
   ev(gg, 'GAME.state.time.day = 300');
-  expect(J(gg, 'rivalState().unlock')).toEqual({ promo: 307, open: 314, site: 314, poach: 321 });
-  expect(J(gg, 'rivalUnlockFor(300)')).toEqual({ promo: 307, open: 314, site: 314, poach: 321 });
+  expect(J(gg, 'rivalState().unlock')).toEqual({ promo: 307, open: 314, site: 314, poach: 321, finance: 314, dish: 307 });
+  expect(J(gg, 'rivalUnlockFor(300)')).toEqual({ promo: 307, open: 314, site: 314, poach: 321, finance: 314, dish: 307 });
 });
 
 /* ================= BIZ.rivals 回写（§2.4） ================= */
@@ -483,7 +483,7 @@ test('老存档补齐：restore 后缺字段（pressure/poach/siteWatch/settleLo
   expect(typeof st.pressure).toBe('object');
   expect(st.poach).toEqual([]); expect(st.siteWatch).toEqual({});
   expect(Array.isArray(st.settleLog)).toBe(true);
-  expect(st.unlock).toEqual({ promo: 244, open: 251, site: 251, poach: 258 });
+  expect(st.unlock).toEqual({ promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 });
   expect(typeof st.rngSeed).toBe('number');
 });
 
@@ -495,13 +495,40 @@ test('无 rivals 域的老存档：首次访问懒种子新建，不抛错', () 
 
 /* ================= 二/三期守卫与杂项 ================= */
 
-test('二/三期守卫未启用：挖角/抢点接口恒返回 null/false，推进 60 天 poach 恒空、siteWatch 恒空', () => {
-  expect(J(g, '[rivalPoachStart(), rivalPoachResolve(), rivalWatchSite(), rivalTakeSite(), rivalLockSite()]'))
-    .toEqual([null, false, null, false, false]);
-  expect(J(g, '[GAME.mut.rivals.poachStart(), GAME.mut.rivals.watchSite()]')).toEqual([null, null]);
-  tickRange(g, 215, 274);
-  expect(J(g, 'rivalState().poach')).toEqual([]);
-  expect(J(g, 'rivalState().siteWatch')).toEqual({});
+/* ================= v2.11：二/三期守卫已实现 ================= */
+
+test('v2.11 挖角已实现：强制 rivalRand 命中且目标池非空时 poachStart 返回进行中条目，推进 60 天不再恒空', () => {
+  ev(g, `(function(){
+    seedTalent();
+    var e = EMP[0];
+    e.status = '在职'; e.ability = 85; e.perf = 90; e.salary = 9000;
+    e.satisfaction = 30; e.stress = 90; e.reputation = 50; e.potential = '中';
+    e.persona = { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
+  })()`);
+  ev(g, `GAME.state.time.day = 260; rivalRand = function(){ return 0; };`);
+  const p = J(g, `GAME.mut.rivals.poachStart('yuechen')`);
+  expect(p).not.toBe(null);
+  expect(p.state).toBe('进行中');
+  expect(p.deadlineDay).toBe(p.startDay + 3);
+  expect(p.offerPct).toBeGreaterThanOrEqual(1.2);
+  expect(p.offerPct).toBeLessThanOrEqual(1.4);
+  tickRange(g, 261, 274);
+  expect(J(g, 'rivalState().poach.length')).toBeGreaterThan(0);
+});
+
+test('v2.11 抢点已实现：91 分点位静置 15 天后 watchSite 成功，推进后 siteWatch 不再恒空', () => {
+  g.BIZ.sites = [
+    ['科学城·万达广场店', '科学城商圈', '260 ㎡', '¥86,000', '3.1 万', 28, 91, '14 个月'],
+    ['番禺·大学城北亭店', '大学城商圈', '190 ㎡', '¥42,000', '4.6 万', 41, 86, '11 个月'],
+    ['白云·嘉禾望岗店', '交通枢纽', '210 ㎡', '¥55,000', '5.2 万', 36, 84, '13 个月'],
+    ['海珠·客村丽影店', '客村商圈', '175 ㎡', '¥61,000', '3.8 万', 52, 79, '17 个月'],
+    ['荔湾·上下九步行街店', '老城商圈', '150 ㎡', '¥48,000', '6.1 万', 88, 72, '21 个月'],
+  ];
+  ev(g, `GAME.state.time.day = 260; rivalState(); rivalRand = function(){ return 0; };`);
+  const w = J(g, `GAME.mut.rivals.watchSite(0, 'laoguang')`);
+  expect(w).not.toBe(null);
+  expect(w.state).toBe('盯梢中');
+  expect(w.deadlineDay).toBe(w.sinceDay + 10);
 });
 
 test('大事记上限 120 条：写入 130 条后只留最新 120 条；settleLog 上限 400', () => {

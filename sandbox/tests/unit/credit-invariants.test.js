@@ -191,9 +191,9 @@ test('账户索引不存金额副本：改原台账余额，报告/账户视图�
 });
 
 /* ================= 账本只追加（§10.1） ================= */
-test('落账唯一入口形状：mut.credit 只有 record/applyRepair/applyTaxReeval/noteInquiry', () => {
+test('落账唯一入口形状：mut.credit 只有 record/addPublic/applyRepair/applyTaxReeval/noteInquiry', () => {
   const g = fresh();
-  expect(ev(g, 'Object.keys(GAME.mut.credit).sort()')).toEqual(['applyRepair', 'applyTaxReeval', 'noteInquiry', 'record']);
+  expect(ev(g, 'Object.keys(GAME.mut.credit).sort()')).toEqual(['addPublic', 'applyRepair', 'applyTaxReeval', 'noteInquiry', 'record']);
 });
 
 test('账本滚动：超 800 条只丢最旧良好级，不良/严重永不滚出', () => {

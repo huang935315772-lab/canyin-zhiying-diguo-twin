@@ -63,7 +63,7 @@ var CAP_PARAMS = {
   corpSecGuardPct: 50,         // 集团证券仓位护栏：>50% 总资金禁止（稿 §8.3 / 任务书契约 9）
   corpSecApprPct: 30,          // 仓位 >30% 或单笔 >¥50 万，任一满足即需审批（稿 §8.3 / §3.2「或」口径，2026-12-04 定案；一期以 opts.approved 承接审批结果）
   slippage: [[0.001, 0.0005], [0.01, 0.005], [0.05, 0.015]], // 市价滑点档（稿 §6.3：金额/日均成交额 → 滑点）
-  shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03], rivalOpen: [0.02, 0.05], rivalOpenDone: [0.01, 0.03], rivalPromo: [-0.06, -0.03], rivalStance: [-0.05, -0.02] }, // 事件冲击幅度表（稿 §6.1；rival* 为 v2.10 对手大动作）
+  shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03], rivalOpen: [0.02, 0.05], rivalOpenDone: [0.01, 0.03], rivalPromo: [-0.06, -0.03], rivalStance: [-0.05, -0.02], rivalPoach: [0.01, 0.03], rivalSite: [0.02, 0.04], rivalFinance: [0.03, 0.06], rivalDish: [0.01, 0.04] }, // 事件冲击幅度表（稿 §6.1；rival* 为 v2.10 对手大动作；rivalPoach/rivalSite/rivalFinance/rivalDish 为 v2.11 新增）
   event: { // 事件口参数（v2.9，稿 §6.1/§8.1/§8.2）：幅度走 shockBands，触发阈值与冷却集中于此
     finGoodYoY: 0.50,          // 财报利好阈值：净利润同比 > +50% 或由亏转盈（暴雷 −50% 对称，§10 业绩预告 ±50%）
     industryCooldownDays: 10,  // 行业动向事件冷却（交易日，防周期档位横跳刷屏）
@@ -1266,7 +1266,7 @@ function capEventDaily(st, day) {
       capNews(st, '沪深300 单日大跌 ' + (Math.abs(ret1) * 100).toFixed(1) + '%，市场避险情绪升温', '000300.SH');
     }
   }
-  /* ④ 对手大动作（v2.10）：消费 rivals 域大事记 st.log（稿 §6.1/§8.2）。
+  /* ④ 对手大动作（v2.10；v2.11 扩展映射）：消费 rivals 域大事记 st.log（稿 §6.1/§8.2）。
    * 口径：只读已持久化进存档的条目（day 已盖戳的事实）；每轮只消费 day 在
    * (水位, 当日) 区间内的条目——滞后一日，不依赖 rivals 与 capital 的订阅顺序；
    * 消费后水位 st._evtRivalDay 前移（随 capital 域存档走），不重不漏。
@@ -1275,7 +1275,11 @@ function capEventDaily(st, day) {
    * 新闻直接转发 log.text 原文（已是游戏世界内表述），传对手股代码；promo-end
    * 只发新闻、不给冲击；冷却只拦冲击（按品牌 + kind，5 个交易日），新闻每条
    * 仍转发一次；stance 只有 text 含「手头紧」（转守势）才给冲击；backlash 等
-   * 其余 kind 资本市场不消费。 */
+   * 其余 kind 资本市场不消费。
+   * v2.11 新增：poach-done → rivalPoach、site-taken → rivalSite、finance → rivalFinance、
+   * dish-launch / dish-imitate → rivalDish（共用同一带，kind 不同、冷却分开算）；
+   * poach-start / poach-fail / poach-giveup / site-watch / site-lost 只发新闻、不给冲击；
+   * site-locked 是玩家动作，不消费（既无冲击也无新闻）。 */
   var rlog = null;
   try {
     var rv = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.rivals : null;
@@ -1290,13 +1294,18 @@ function capEventDaily(st, day) {
       if (!le || typeof le.day !== 'number') continue;
       if (le.day <= st._evtRivalDay || le.day >= day) continue; // 只消费 (水位, 当日)
       if (le.day > maxDay) maxDay = le.day;
-      var rband = null, isPromoEnd = false;
+      var rband = null, isPromoEnd = false, newsOnly = false;
       if (le.kind === 'open-announce') rband = CAP_PARAMS.shockBands.rivalOpen;
       else if (le.kind === 'open') rband = CAP_PARAMS.shockBands.rivalOpenDone;
       else if (le.kind === 'promo-start') rband = CAP_PARAMS.shockBands.rivalPromo;
       else if (le.kind === 'stance' && String(le.text || '').indexOf('手头紧') >= 0) rband = CAP_PARAMS.shockBands.rivalStance;
+      else if (le.kind === 'poach-done') rband = CAP_PARAMS.shockBands.rivalPoach; // v2.11：对手得了人，利好其股价
+      else if (le.kind === 'site-taken') rband = CAP_PARAMS.shockBands.rivalSite; // v2.11：对手拿下好点位，利好其股价
+      else if (le.kind === 'finance') rband = CAP_PARAMS.shockBands.rivalFinance; // v2.11：融到钱，利好其股价
+      else if (le.kind === 'dish-launch' || le.kind === 'dish-imitate') rband = CAP_PARAMS.shockBands.rivalDish; // v2.11：新菜上市 / 仿品上市，利好其股价
       else if (le.kind === 'promo-end') isPromoEnd = true;
-      else continue; // backlash / 其它 kind：资本市场不消费
+      else if (le.kind === 'poach-start' || le.kind === 'poach-fail' || le.kind === 'poach-giveup' || le.kind === 'site-watch' || le.kind === 'site-lost') newsOnly = true; // v2.11：只发新闻，不给冲击
+      else continue; // site-locked（玩家动作）/ backlash / 其它 kind：资本市场不消费
       var rsym = null;
       for (var pi = 0; pi < CAP_POOL.length; pi++) if (CAP_POOL[pi].rival === le.brandId) { rsym = CAP_POOL[pi].sym; break; }
       if (!rsym) continue;
@@ -1311,7 +1320,7 @@ function capEventDaily(st, day) {
           _capAddShock(rinst, nextDay, rband[0] + rrng() * (rband[1] - rband[0]));
         }
       }
-      if (rband || isPromoEnd) capNews(st, le.text, rsym);
+      if (rband || isPromoEnd || newsOnly) capNews(st, le.text, rsym);
     }
     st._evtRivalDay = maxDay;
   }

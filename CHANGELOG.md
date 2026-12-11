@@ -1,3 +1,16 @@
+## v2.11 - 2026-12-11
+
+- 新增：**对手四类动作补齐**——v2.10 遗留的挖角 / 抢点 / 融资 / 新品四类对手动作全部接通（`rivals.js` 末段五个守卫换成真实现，不另起入口名）：①挖角 `rivalPoachStart / rivalPoachResolve`：五道门全满足才发起，3 天决策期（`RIVAL_POACH_DECISION_DAYS = 3`），到期先算放弃（年薪要求 > 对手现金 8% 则放弃，对手付 ¥5,000 接触成本）再算去留（意愿 ≥50 则挖走）；②抢点位：盯梢 `siteWatch`（状态「盯梢中」+ 倒计时），选址评估行显示「{品牌}已在接触 · 还剩 N 天」标记；③融资 `_rivalFinanceStep`：瞬时事件，对手融到钱、现金与大事记同步变；④新品：自主上新 `dish-launch` + 模仿桥接 `dish-imitate`（`dishes.js` 一处桥接调用，同一天向 rivals 大事记补一条 log，不改模仿触发与计时）。观察期新增 `finance / dish` 两档：新档 unlock = { promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 }。
+- 新增：**玩家应对入口**——全部接现有框架，不新增孤立面板：抢点应对在总部管理 → 拓展建设中心 → 选址评估行（`hq.js expops`）：盯梢中的铺位可点「立项签约」当场保住（对手退出、标记消失）或「付定金锁点」（点位月租 20%，倒计时延长 30 天，现金不足 toast 提示）；挖角应对在人才总览离职风险卡与员工档案：被接触员工姓名后挂「有同行接触 · 还剩 N 天」标记；竞品情报页「对手动作动态列表与应对建议」（`rivalSuggestions()`）按动作给建议，「去看选址」「去看菜品」直达按钮经新增 `openWorkbenchMod(deptId, sp)` 跳进对应工作台模块。
+- 调整：**面谈挽留返修**——`talentTalkRetain` 由只降负荷改为真实动作：风险降为低、负荷减 25（下限 80）、压力直降 `TALENT_TALK_STRESS_DROP = 25`（下限 5）；压力是 `computeIntent` 可读的量（权重 0.5），意愿 67 的员工面谈后意愿约 55，再经 3 天决策期漂移到约 46，结算翻转为「未挖动」，只降负荷时留不住人。
+- 调整：**资本映射扩展**——`capEventDaily` 第④段（v2.10 框架不动）：`poach-done → rivalPoach [0.01, 0.03]`、`site-taken → rivalSite [0.02, 0.04]`、`finance → rivalFinance [0.03, 0.06]`、`dish-launch / dish-imitate → rivalDish [0.01, 0.04]`；`poach-start / poach-fail / poach-giveup / site-watch / site-lost` 只发新闻、不给冲击；`site-locked`（玩家动作）不消费。冷却仍按品牌 + kind，5 个交易日，只拦冲击。
+- 文档：`v211-scope.md` 两处纯文档交叉引用笔误修正（§0.2「见 §5.2」→「见 §7.3」梯次开放；§1.4「见 §5.4」→「见 §7.4」日推进接线），只改文档，不动代码。
+- 存档：版本字串 v2.10→v2.11，格式仍为 1，旧档可读；save 与 v25-reg-batch 版本断言已同步改 v2.11。
+- 测试：Vitest 1075 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails）；冒烟 15/15；新增 competition-v211.test.js。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**public 记录无自动到期流转，须经修复线流转**——留待后续版本。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+
 ## v2.10 - 2026-12-11
 
 - 新增：**对手大动作事件**——capEventDaily 接入 rivals 大事记，4 类带冲击：①开店预告（open-announce，对手股 +2% ~ +5%）；②开店落地（open，+1% ~ +3%）；③促销开始（promo-start，−6% ~ −3%）；④转守势（stance，text 含「手头紧」才给冲击，−5% ~ −2%）。促销结束（promo-end）只发新闻、不给冲击；其余 kind（如 backlash）资本市场不消费。口径：只读已持久化进存档的 rivals 大事记条目，每轮只消费 day 在（水位， 当日）区间内的条目，滞后一日、不依赖 rivals 与 capital 的订阅顺序，消费后水位 _evtRivalDay 前移（随 capital 域存档走），不重不漏；冲击只写该品牌自己的对手股（CAP_POOL p.rival === brandId），写次一交易日、经 _capAddShock 累加，随机数与行业事件同款分片流（sym + '|evt-rival|' + day）；新闻直接转发 log.text 原文；冷却只拦冲击（按品牌 + kind，5 个交易日），新闻每条仍转发一次。
