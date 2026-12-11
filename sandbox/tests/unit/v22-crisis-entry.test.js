@@ -195,7 +195,10 @@ test('结案小结：4 级结案后花费 = 处置 + 罚款，四层冲击与 pe
   const oh = ev(g, `CRISIS.outcomeHTML('${id}')`);
   expect(oh).toContain('一共花了');
   expect(oh).toContain('家庭');
-  expect(oh).toContain('最受伤');
+  expect(oh).toContain('家庭明显少了'); // v2.6：结案小结只叙事不贴分，冲击最大的客层排最前
+  expect(oh).toContain('上班族少了一些');
+  expect(oh).not.toContain('最受伤');
+  expect(oh).not.toContain(' 分');
 });
 
 test('平时总览：无事显示平稳与风险提示；有进行中列出并带去处理按钮', () => {

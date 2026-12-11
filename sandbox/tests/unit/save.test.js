@@ -15,11 +15,16 @@ const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'
 const SIM_SRC = fs.readFileSync(path.join(SB, 'sim.js'), 'utf8');
 const TWIN_SRC = fs.readFileSync(path.join(SB, 'twinsave.js'), 'utf8');
 const SAVE_SRC = fs.readFileSync(path.join(SB, 'save.js'), 'utf8');
+/* v2.5：save.js 末尾的启动尾行是页面引导代码（由 twin.html 移入），在 vm 里加载
+ * 即自启并以默认 storage（vm 里为 null）占住自动保存订阅，导致测试注入的
+ * storage 再也绑不上（savedDay 停在 214，见下「自动保存」用例）。测试只加载
+ * 库部分（与 v2.4 的加载语义一致），引导行为由浏览器实测覆盖。 */
+const SAVE_LIB_SRC = SAVE_SRC.split('/* v2.5：以下启动尾行')[0];
 
 function loadAll(g) {
   runInContext(SIM_SRC, g, { filename: 'sim.js' });
   runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
-  runInContext(SAVE_SRC, g, { filename: 'save.js' });
+  runInContext(SAVE_LIB_SRC, g, { filename: 'save.js' });
 }
 
 function freshGame() {
@@ -86,10 +91,10 @@ function quotaStorage() {
   };
 }
 
-test('常量与键名：存档格式 1、游戏 v1.8、键 twin_save_v1（不用手机游戏的 3）', () => {
+test('常量与键名：存档格式 1、游戏 v2.6、键 twin_save_v1（不用手机游戏的 3）', () => {
   const g = freshGame();
   expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v1.8');
+  expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v2.6');
   expect(ev(g, 'TWIN_SAVE_KEY')).toBe('twin_save_v1');
 });
 
@@ -102,7 +107,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(ev(g, '__r.restored')).toBe(false);
   expect(ev(g, '__r.seeded')).toBe(true);
   expect(ev(g, '__r.format')).toBe(1);
-  expect(ev(g, '__r.gameVersion')).toBe('v1.8');
+  expect(ev(g, '__r.gameVersion')).toBe('v2.6');
   expect(ev(g, '__r.savedDay')).toBe(214);
   expect(ev(g, 'GAME.state.money.cash')).toBe(265700);
   expect(ev(g, 'GAME.state.time.day')).toBe(214);
@@ -117,7 +122,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   expect(typeof raw).toBe('string');
   const p = JSON.parse(raw);
   expect(p.format).toBe(1);
-  expect(p.gameVersion).toBe('v1.8');
+  expect(p.gameVersion).toBe('v2.6');
   expect(p.savedDay).toBe(214);
   expect(typeof p.savedAt).toBe('string');
   expect(p.savedAt.length).toBeGreaterThan(0);
@@ -130,7 +135,7 @@ test('boot 无档：种子开新局，现金/天数/门店/员工/审批/项目�
   ['time', 'money', 'stores', 'employees', 'depts', 'inventory', 'approvals', 'projects', 'cross', 'eco', 'plans']
     .forEach(k => expect(Object.prototype.hasOwnProperty.call(p.game, k)).toBe(true));
   // 最近一次保存信息可供设置页展示
-  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v1.8');
+  expect(ev(g, 'twinSaveLastInfo().gameVersion')).toBe('v2.6');
   expect(ev(g, 'twinSaveLastInfo().savedDay')).toBe(214);
   expect(ev(g, 'twinSaveLastInfo().bytes')).toBeGreaterThan(100000);
 });
@@ -207,6 +212,29 @@ test('缺字段旧档：删 twin/sim/cross/eco/employees 后读入，缺失域�
   expect(ev(b, 'XPROJ2.length')).toBe(6);
   expect(ev(b, 'LIFE.feed.length')).toBe(0); // 种子生态
   expect(ev(b, 'SIM.day')).toBe(216); // 无 SIM 快照时按 GAME 时钟重建
+});
+
+test('老档无 byCity：读档时按门店表重建补齐，门店/总数/gz 不丢（v2.4 读档层）', () => {
+  // 先写一份真实新档，再删 byCity 模拟 format 1 老档（store 层用例见 store.test.js）
+  const a = freshGame();
+  const st = memStorage();
+  put(a, '__st', st);
+  ev(a, `twinSaveBoot(__st);`);
+  const p = JSON.parse(st._map['twin_save_v1']);
+  expect(p.game.stores.byCity).toBeDefined(); // 新档自带 byCity
+  delete p.game.stores.byCity;
+  const b = freshGameWithRaw(JSON.stringify(p));
+  ev(b, `globalThis.__r = twinSaveBoot(__st);`);
+  expect(ev(b, '__r.ok')).toBe(true);
+  expect(ev(b, '__r.restored')).toBe(true);
+  // 门店表是唯一事实源：沙箱桩只有 1 家广州店，各城快照全 0
+  expect(ev(b, `GAME.state.stores.byCity`)).toEqual({ '深圳': 0, '成都': 0, '上海': 0, '北京': 0, '杭州': 0 });
+  expect(ev(b, 'GAME.state.stores.total')).toBe(68);
+  expect(ev(b, 'GAME.state.stores.gz')).toBe(8);
+  expect(ev(b, 'GAME.state.stores.list.length')).toBe(1);
+  expect(ev(b, `GAME.state.stores.list[0].city`)).toBe('广州');
+  expect(ev(b, `GAME.sel.ourStoreCountByCity('广州')`)).toBe(8); // 广州仍走 gz
+  expect(ev(b, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(0);
 });
 
 test('版本号不符：format=99 仍尽力恢复已知域并标 partial', () => {
@@ -400,7 +428,7 @@ test('手动保存 twinSaveManual：返回 ok，含天数/字节/版本号', () 
   expect(ev(g, '__w.ok')).toBe(true);
   expect(ev(g, '__w.day')).toBe(214);
   expect(ev(g, '__w.format')).toBe(1);
-  expect(ev(g, '__w.gameVersion')).toBe('v1.8');
+  expect(ev(g, '__w.gameVersion')).toBe('v2.6');
   expect(ev(g, '__w.bytes')).toBeGreaterThan(100000);
 });
 

@@ -78,9 +78,9 @@ var KITCHEN_PARAMS = {
   /* 候选园区（§3.1 / §14）：租金 / 车程锚点 / 可租面积上限三项真变量，不给推荐指数。
    * 坐标为园区锚点固定值（不用随机数）；area = 本次立项租用面积（㎡）。 */
   parks: [
-    { id: 'panyu', name: '广州番禺食品产业园', city: '广州', rentPerM2: 28, area: 4000, maxArea: 9000, lat: 22.940, lng: 113.360, note: '离广州各店最近，车程短' },
+    { id: 'panyu', name: '广州番禺食品产业园', city: '广州', rentPerM2: 28, area: 4000, maxArea: 9000, lat: 22.940, lng: 113.360, note: '离广州各店近，车程短' },
     { id: 'shunde', name: '佛山顺德食材产业园', city: '佛山', rentPerM2: 22, area: 4500, maxArea: 12000, lat: 22.800, lng: 113.290, note: '挨着食材产地，租金低，到广州店多半小时车程' },
-    { id: 'mayong', name: '东莞麻涌仓储食品园', city: '东莞', rentPerM2: 19, area: 5000, maxArea: 15000, lat: 23.050, lng: 113.570, note: '仓储租金最低，往深圳方向送货更顺' },
+    { id: 'mayong', name: '东莞麻涌仓储食品园', city: '东莞', rentPerM2: 19, area: 5000, maxArea: 15000, lat: 23.050, lng: 113.570, note: '仓储租金低，往深圳方向送货更顺' },
   ],
   /* 节日备货弹性（四项对齐定案④；源出 MEMBER §7.1 定性口径，组长折算为弹性系数）。
    * daysBefore = 提前备货天数；seg = 客层弹性（+35% 记 0.35）；'*' = 全层。 */

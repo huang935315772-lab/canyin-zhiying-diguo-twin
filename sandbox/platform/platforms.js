@@ -69,7 +69,7 @@ var PLAT_PARAMS = {
 var PLAT_EXCLUSIVE_PRICE_NOTE = '独家价格条款只约束自有渠道公开促销（自有满减、公开活动价）；会员折扣价与会员专享价属会员权益价，不算公开促销，不受独家条款锁定。';
 var PLAT_PROFILES = {
   meituan: { id: 'meituan', name: '美团外卖', settleDays: 7, segMix: { office: 0.45, family: 0.30, student: 0.10, tourist: 0.15 }, note: '晚高峰强，客单价中位偏高；规则细，评分要求严' },
-  eleme: { id: 'eleme', name: '饿了么', settleDays: 3, segMix: { office: 0.25, family: 0.20, student: 0.40, tourist: 0.15 }, note: '午市与夜宵强，满减敏感度高；到账最快，总流量小一截' },
+  eleme: { id: 'eleme', name: '饿了么', settleDays: 3, segMix: { office: 0.25, family: 0.20, student: 0.40, tourist: 0.15 }, note: '午市与夜宵强，满减敏感度高；到账快，总流量小一截' },
 };
 var PLAT_IDS = ['meituan', 'eleme'];
 

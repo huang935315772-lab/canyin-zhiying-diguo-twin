@@ -2794,7 +2794,7 @@ const DEPT_ASSETS = {
   cs: [['客服坐席', '18 席', '良好'], ['智能客服系统', '1 套', '建设中']],
   dlv: [['调度终端', '6 台', '良好'], ['骑手保温箱', '42 个', '在用'], ['配送范围图', '68 店', '在用']],
 };
-const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '以最低总成本保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全零事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
+const DEPT_MISSION = { ceo: '统筹集团战略、董事会事务与跨部门督办。', ops: '让每一家直营门店都稳定盈利、高效运转。', scm: '把总成本压下来，保障门店供应不断档、质量不打折。', mkt: '让品牌被记住，让会员愿意回来。', fin: '守住现金流底线，让每一分钱都有账可查。', hr: '把对的人放在对的岗位上，并让他们成长。', it: '系统不宕机、数据不丢失、权限不越界。', exp: '用数据选址、用标准建设，让新店开一家成一家。', qa: '食品安全不出事故是底线，不是目标。', law: '让公司在规则内跑得更快。', aud: '独立、客观、不留情面地发现问题。', str: '用数据替老板看清未来三年。', cs: '让每一次投诉都变成一次挽回。', dlv: '让每一单都准时、完好地送到顾客手里。' };
 function deptX(d) {
   if (d._x) return d._x;
   const pos = DEPT_POS[d.id] || [];
@@ -13524,7 +13524,7 @@ const CROSS = [
   { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '合同 · 证照 · 财务凭证 · 员工档案 · 项目文件', stat: () => '已归档 1,786 份' },
   { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '跨部门任务分配 · 责任人 · 截止日期 · 逾期提醒', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
   { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '部门 KPI · 员工绩效 · 目标完成率 · 奖金与考核周期', stat: () => '本月考核进行中' },
-  { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '资金 · 食品安全 · 经营 · 供应链 · 法律 · 信息安全', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
+  { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '哪家店不对劲、哪件事快出问题，提前给老板提个醒', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
 ];
 /* XPROJ / XMEET / XREG / XARCH / XTASK / XWARN 已迁入 GAME.state.cross（store.js 代理） */
 function seedCross() {
@@ -13876,7 +13876,7 @@ function crossRisk(B) {
   B.innerHTML = crossBack(B) + '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px">' + risks.map(r => '<div class="miniCard glass" style="margin:0"><h4>' + r.cat + '风险 ' + lvPill(r.lv) + '</h4><div style="font-size:12px;color:var(--mut);font-weight:700">' + r.ind + '</div></div>').join('') + '</div>' +
     plCard('在控风险预警', [{ t: '预警' }, { t: '类别' }, { t: '级别' }, { t: '触发部门' }, { t: '发现' }, { t: '' }], XWARN.map((w, i) => [w.name, w.cat, lvPill(w.lv), w.dept, w.when, '<button class="actBtn" data-wx="' + i + '">处理</button>']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条要在相关中心的工作台里处理：品牌营销 / 法务合规 / 客户服务 / 审计风控，或在门店详情里跟进。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
+  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条预警先记下了，去出事的那家门店里看看情况再动手。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
 }
 
 /* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */
@@ -15363,7 +15363,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.5；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.6；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15379,7 +15379,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.5',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.6',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15451,7 +15451,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.5';
+var TWIN_GAME_VERSION = 'v2.6';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -16185,7 +16185,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.5');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.6');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -18509,21 +18509,21 @@ var BANK_PARAMS = {
    * term1yBaseBp/wealthBaseBp=该行 1 年定期与理财预期年化的风格基准（相对引擎基准的偏移）。
    * penaltyMult=逾期罚息倍数（§5.3：一般 ×1.5，平安 ×1.8）。minCredit=信用贷门槛（§3/§4.3）。 */
   banks: [
-    { id: 'icbc',  name: '工商银行',     cap: 20000000, approveDays: 4, loanAdjBp: 20,  depAdjBp: 0,   hungerSens: 0.15, quotaSens: 0.6, noticeSpreadBp: 40, term1yAdjBp: 0,   wealthAdjBp: -10, demandBaseBp: 15, penaltyMult: 1.5, minCredit: 60, trait: '额度最高，价格稳，审批偏慢' },
-    { id: 'ccb',   name: '建设银行',     cap: 15000000, approveDays: 4, loanAdjBp: 10,  depAdjBp: 0,   hungerSens: 0.3,  quotaSens: 0.7, noticeSpreadBp: 42, term1yAdjBp: 0,   wealthAdjBp: -5,  demandBaseBp: 15, penaltyMult: 1.5, minCredit: 65, mortgageAdjBp: -25, trait: '抵押类最便宜，信用类门槛高' },
-    { id: 'boc',   name: '中国银行',     cap: 12000000, approveDays: 3, loanAdjBp: 5,   depAdjBp: 0,   hungerSens: 0.2,  quotaSens: 0.5, noticeSpreadBp: 40, term1yAdjBp: 0,   wealthAdjBp: 0,   demandBaseBp: 14, penaltyMult: 1.5, minCredit: 60, trait: '价格最稳，进口结汇费率低' },
+    { id: 'icbc',  name: '工商银行',     cap: 20000000, approveDays: 4, loanAdjBp: 20,  depAdjBp: 0,   hungerSens: 0.15, quotaSens: 0.6, noticeSpreadBp: 40, term1yAdjBp: 0,   wealthAdjBp: -10, demandBaseBp: 15, penaltyMult: 1.5, minCredit: 60, trait: '额度大，价格稳，审批偏慢' },
+    { id: 'ccb',   name: '建设银行',     cap: 15000000, approveDays: 4, loanAdjBp: 10,  depAdjBp: 0,   hungerSens: 0.3,  quotaSens: 0.7, noticeSpreadBp: 42, term1yAdjBp: 0,   wealthAdjBp: -5,  demandBaseBp: 15, penaltyMult: 1.5, minCredit: 65, mortgageAdjBp: -25, trait: '抵押类便宜，信用类门槛高' },
+    { id: 'boc',   name: '中国银行',     cap: 12000000, approveDays: 3, loanAdjBp: 5,   depAdjBp: 0,   hungerSens: 0.2,  quotaSens: 0.5, noticeSpreadBp: 40, term1yAdjBp: 0,   wealthAdjBp: 0,   demandBaseBp: 14, penaltyMult: 1.5, minCredit: 60, trait: '价格稳，进口结汇费率低' },
     { id: 'abc',   name: '农业银行',     cap: 10000000, approveDays: 3, loanAdjBp: 5,   depAdjBp: 2,   hungerSens: 0.5,  quotaSens: 0.7, noticeSpreadBp: 45, term1yAdjBp: 2,   wealthAdjBp: -10, demandBaseBp: 15, penaltyMult: 1.5, minCredit: 58, trait: '食材供应链往来更积极' },
     { id: 'cmb',   name: '招商银行',     cap: 9000000,  approveDays: 2, loanAdjBp: 35,  depAdjBp: 12,  hungerSens: 0.7,  quotaSens: 0.9, noticeSpreadBp: 55, term1yAdjBp: 10,  wealthAdjBp: 25,  demandBaseBp: 18, penaltyMult: 1.5, minCredit: 70, trait: '存款与理财给价大方，贷款贵且挑客户' },
     { id: 'bcom',  name: '交通银行',     cap: 10000000, approveDays: 2, loanAdjBp: 10,  depAdjBp: 2,   hungerSens: 0.5,  quotaSens: 0.7, noticeSpreadBp: 45, term1yAdjBp: 2,   wealthAdjBp: 0,   demandBaseBp: 15, penaltyMult: 1.5, minCredit: 60, trait: '各项居中，没有明显短板' },
-    { id: 'cib',   name: '兴业银行',     cap: 9000000,  approveDays: 2, loanAdjBp: 15,  depAdjBp: 10,  hungerSens: 0.9,  quotaSens: 0.8, noticeSpreadBp: 55, term1yAdjBp: 12,  wealthAdjBp: 30,  demandBaseBp: 17, penaltyMult: 1.5, minCredit: 60, trait: '理财给价最积极，季末揽储明显' },
+    { id: 'cib',   name: '兴业银行',     cap: 9000000,  approveDays: 2, loanAdjBp: 15,  depAdjBp: 10,  hungerSens: 0.9,  quotaSens: 0.8, noticeSpreadBp: 55, term1yAdjBp: 12,  wealthAdjBp: 30,  demandBaseBp: 17, penaltyMult: 1.5, minCredit: 60, trait: '理财给价积极，季末揽储明显' },
     { id: 'spdb',  name: '浦发银行',     cap: 9000000,  approveDays: 2, loanAdjBp: 18,  depAdjBp: 4,   hungerSens: 0.6,  quotaSens: 0.7, noticeSpreadBp: 48, term1yAdjBp: 4,   wealthAdjBp: 5,   demandBaseBp: 16, penaltyMult: 1.5, minCredit: 58, trait: '对成长型企业友好，给量不压价' },
     { id: 'citic', name: '中信银行',     cap: 10000000, approveDays: 2, loanAdjBp: 22,  depAdjBp: 2,   hungerSens: 0.35, quotaSens: 0.6, noticeSpreadBp: 44, term1yAdjBp: 2,   wealthAdjBp: 0,   demandBaseBp: 15, penaltyMult: 1.5, minCredit: 60, trait: '大额流贷可靠，不随短期行情改口' },
-    { id: 'cmbc',  name: '民生银行',     cap: 8000000,  approveDays: 1, loanAdjBp: 45,  depAdjBp: 6,   hungerSens: 0.8,  quotaSens: 1.0, noticeSpreadBp: 52, term1yAdjBp: 6,   wealthAdjBp: 10,  demandBaseBp: 16, penaltyMult: 1.5, minCredit: 55, trait: '门槛全场最低，批得快，价格贵' },
-    { id: 'pab',   name: '平安银行',     cap: 8000000,  approveDays: 1, loanAdjBp: 70,  depAdjBp: 4,   hungerSens: 1.0,  quotaSens: 1.2, noticeSpreadBp: 50, term1yAdjBp: 4,   wealthAdjBp: 8,   demandBaseBp: 16, penaltyMult: 1.8, minCredit: 55, trait: '放款最快，价格全场最高' },
+    { id: 'cmbc',  name: '民生银行',     cap: 8000000,  approveDays: 1, loanAdjBp: 45,  depAdjBp: 6,   hungerSens: 0.8,  quotaSens: 1.0, noticeSpreadBp: 52, term1yAdjBp: 6,   wealthAdjBp: 10,  demandBaseBp: 16, penaltyMult: 1.5, minCredit: 55, trait: '门槛低，批得快，价格贵' },
+    { id: 'pab',   name: '平安银行',     cap: 8000000,  approveDays: 1, loanAdjBp: 70,  depAdjBp: 4,   hungerSens: 1.0,  quotaSens: 1.2, noticeSpreadBp: 50, term1yAdjBp: 4,   wealthAdjBp: 8,   demandBaseBp: 16, penaltyMult: 1.8, minCredit: 55, trait: '放款快，价格偏高' },
     { id: 'ceb',   name: '光大银行',     cap: 8000000,  approveDays: 2, loanAdjBp: 15,  depAdjBp: 6,   hungerSens: 0.4,  quotaSens: 0.6, noticeSpreadBp: 50, term1yAdjBp: 8,   wealthAdjBp: 15,  demandBaseBp: 16, penaltyMult: 1.5, minCredit: 60, trait: '理财稳健，贷款产品线较薄' },
     { id: 'psbc',  name: '邮储银行',     cap: 5000000,  approveDays: 2, loanAdjBp: -10, depAdjBp: 0,   hungerSens: 0.25, quotaSens: 0.5, noticeSpreadBp: 38, term1yAdjBp: -2,  wealthAdjBp: -8,  demandBaseBp: 13, penaltyMult: 1.5, minCredit: 55, singleCap: 2000000, trait: '普惠小微价格低，单笔上限 ¥200 万' },
     { id: 'gzcb',  name: '广州银行',     cap: 6000000,  approveDays: 1, loanAdjBp: -12, depAdjBp: 6,   hungerSens: 0.7,  quotaSens: 0.8, noticeSpreadBp: 52, term1yAdjBp: 6,   wealthAdjBp: 5,   demandBaseBp: 17, penaltyMult: 1.5, minCredit: 55, trait: '本地餐饮专项价格低，批得快' },
-    { id: 'gzrcb', name: '广州农商行',   cap: 3000000,  approveDays: 1, loanAdjBp: -8,  depAdjBp: 16,  hungerSens: 1.2,  quotaSens: 1.0, noticeSpreadBp: 65, term1yAdjBp: 18,  wealthAdjBp: 12,  demandBaseBp: 20, penaltyMult: 1.5, minCredit: 50, trait: '存款给价全场最高，额度上限小' },
+    { id: 'gzrcb', name: '广州农商行',   cap: 3000000,  approveDays: 1, loanAdjBp: -8,  depAdjBp: 16,  hungerSens: 1.2,  quotaSens: 1.0, noticeSpreadBp: 65, term1yAdjBp: 18,  wealthAdjBp: 12,  demandBaseBp: 20, penaltyMult: 1.5, minCredit: 50, trait: '存款给价高，额度上限小' },
   ],
 
   /* 贷款产品（BANK 稿 §4.3）：baseSpreadBp=产品基准（相对 1 年期 LPR）；
@@ -32474,21 +32474,41 @@ function crisisPushWarn(entry) {
   return entry;
 }
 /* mut.crisis.raiseOmen：苗头登记（日推进与各信号源调用；也可由宿主动作直调）。
- * 同店同类未消解苗头不重复登记。返回 omen 或 null。 */
+ * 同店同类未消解苗头不重复登记。返回 omen 或 null。
+ * v2.6 · 批次污染苗头按批次去重（CRISIS §3.1 同一 LOT 只成案一次；KITCHEN §7.2
+ * 批次有独立台账与封存/召回处置）：同 sourceRef 只亮一条，但不被同店通用食安
+ * 苗头挡住——通用食安苗头按（kind, storeId）去重时跳过批次苗头，两条并行亮起；
+ * 进行中案的拦截也只看同 sourceRef（反向同理：批次案在办不挡通用食安苗头）。
+ * 5 天苗头窗口与 L3 止升口径不动。 */
 function crisisRaiseOmen(kind, opts) {
   opts = opts || {};
   if (CRISIS_KINDS_ALL.indexOf(kind) < 0 && !opts.force) return null; // 二期开抹黑；其他 kind 仍须 force 由拼接方放行
   var st = crisisState();
   var day = crisisDay();
   var storeId = (opts.storeId != null) ? opts.storeId : null;
+  var isBatch = (kind === '食安' && opts.sub === '批次污染');
   for (var i = 0; i < st.omens.length; i++) {
     var o = st.omens[i];
-    if (!o.resolved && o.kind === kind && o.storeId === storeId) return o;
+    if (o.resolved) continue;
+    if (isBatch) {
+      if (opts.sourceRef) { if (o.sourceRef === opts.sourceRef) return o; }
+      else if (o.kind === kind && o.sub === opts.sub && o.storeId === storeId) return o;
+    } else if (o.kind === kind && o.storeId === storeId) {
+      if (o.kind === '食安' && o.sub === '批次污染' && o.sourceRef) continue; // 批次苗头不挡通用食安苗头
+      return o;
+    }
   }
-  /* 已有同店同类进行中危机时不再叠苗头 */
+  /* 已有同店同类进行中危机时不再叠苗头（批次污染除外：只看同 sourceRef 的案子，
+   * 通用食安案在办不影响涉事批次亮苗头；同一 LOT 的进行中案仍挡；
+   * v2.6 反向同理：批次案在办不挡通用食安苗头，两轨双向并行） */
   for (var j = 0; j < st.active.length; j++) {
     var c = st.active[j];
-    if (c.state === '进行中' && c.kind === kind && c.storeId === storeId) return null;
+    if (c.state !== '进行中' || c.storeId !== storeId) continue;
+    if (isBatch) { if (opts.sourceRef ? (c.sourceRef === opts.sourceRef) : (c.kind === kind)) return null; }
+    else if (c.kind === kind) {
+      if (c.sub === '批次污染' && c.sourceRef) continue; // v2.6：批次案不挡通用食安苗头
+      return null;
+    }
   }
   st.seq++;
   var omen = {
@@ -33569,7 +33589,8 @@ function crisisOutcomeHTML(caseId) {
   var h = '<div style="font-size:12.5px;margin-top:6px">' + c.state + '，用了 ' + oc.days + ' 天，一共花了 ' + crisisMoney(oc.spent) + (oc.fine ? '（其中罚款 ' + crisisMoney(oc.fine) + '）' : '') + '。</div>';
   var segs = CRISIS_SEGS.filter(function (sg) { return oc.impulse[sg] !== 0; }).sort(function (a, b) { return oc.impulse[a] - oc.impulse[b]; });
   if (segs.length) {
-    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { return CRISIS_SEG_NAME[sg] + ' ' + (oc.impulse[sg] > 0 ? '+' : '') + oc.impulse[sg] + ' 分'; }).join('、') + '；' + CRISIS_SEG_NAME[oc.worstSeg] + '最受伤。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
+    /* v2.6 · 口碑冲击只叙事不贴分：≤-5 明显少了、<0 少了一些、>0 反而多了（矩阵单级 -1…-10，累计封顶 -12）；segs 已按冲击从重到轻排，受影响最大的客层列在最前。 */
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { var v = oc.impulse[sg]; return CRISIS_SEG_NAME[sg] + (v <= -5 ? '明显少了' : v < 0 ? '少了一些' : '反而多了'); }).join('、') + '。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
   } else {
     h += '<div style="font-size:12.5px;margin-top:4px">客人那边没留下什么坏印象。</div>';
   }
@@ -33645,7 +33666,7 @@ function crisisDetailHTML(targetId) {
           if (crisisHasAct(c, 'lawyerLetter')) _prog.push('律师函已发');
           if (c.takedownDone) _prog.push('平台已下架');
           if (c.claimDone) _prog.push('已向对手索赔 ' + crisisMoney(c.claimAmount || 0));
-          h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些差评是对手雇的水军。' + (_prog.length ? _prog.join('、') + '。' : '接下来：固定证据 → 发律师函 → 投诉平台下架 → 向对手索赔。') + '</div>';
+          h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些差评是对手雇的水军。' + (_prog.length ? _prog.join('、') + '。' : '接下来：先把证据固定下来，再让律师出面，随后请平台把差评撤下来，最后向对手要个说法。') + '</div>';
         } else {
           h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些是真实顾客的差评，不是水军。反制这条路走不通，按常规办法处理。</div>';
         }
@@ -33888,9 +33909,9 @@ var KITCHEN_PARAMS = {
   /* 候选园区（§3.1 / §14）：租金 / 车程锚点 / 可租面积上限三项真变量，不给推荐指数。
    * 坐标为园区锚点固定值（不用随机数）；area = 本次立项租用面积（㎡）。 */
   parks: [
-    { id: 'panyu', name: '广州番禺食品产业园', city: '广州', rentPerM2: 28, area: 4000, maxArea: 9000, lat: 22.940, lng: 113.360, note: '离广州各店最近，车程短' },
+    { id: 'panyu', name: '广州番禺食品产业园', city: '广州', rentPerM2: 28, area: 4000, maxArea: 9000, lat: 22.940, lng: 113.360, note: '离广州各店近，车程短' },
     { id: 'shunde', name: '佛山顺德食材产业园', city: '佛山', rentPerM2: 22, area: 4500, maxArea: 12000, lat: 22.800, lng: 113.290, note: '挨着食材产地，租金低，到广州店多半小时车程' },
-    { id: 'mayong', name: '东莞麻涌仓储食品园', city: '东莞', rentPerM2: 19, area: 5000, maxArea: 15000, lat: 23.050, lng: 113.570, note: '仓储租金最低，往深圳方向送货更顺' },
+    { id: 'mayong', name: '东莞麻涌仓储食品园', city: '东莞', rentPerM2: 19, area: 5000, maxArea: 15000, lat: 23.050, lng: 113.570, note: '仓储租金低，往深圳方向送货更顺' },
   ],
   /* 节日备货弹性（四项对齐定案④；源出 MEMBER §7.1 定性口径，组长折算为弹性系数）。
    * daysBefore = 提前备货天数；seg = 客层弹性（+35% 记 0.35）；'*' = 全层。 */
@@ -35706,11 +35727,11 @@ var BRAND_PARAMS = {
 /* 业态候选池一期四行（§3.1）：客层修正叠加 zone 基准、客单带（元）、食材成本率带（%） */
 var BRAND_KIND_POOL = [
   { kind: '茶饮', segMod: { '学生': 10, '上班族': 5 }, ticket: [15, 25], cost: [30, 35],
-    synergy: '店中店最易落地，下午茶时段与正餐错峰，还能共用门店客流', conflict: '抢同一批学生的下午消费，出杯动线与出餐动线争人手' },
+    synergy: '店中店容易落地，下午茶时段与正餐错峰，还能共用门店客流', conflict: '抢同一批学生的下午消费，出杯动线与出餐动线争人手' },
   { kind: '烘焙', segMod: { '家庭': 10 }, ticket: [25, 45], cost: [32, 38],
     synergy: '早餐时段补上主品牌的空档，中央厨房的半成品正对口', conflict: '保质期短、报损率高，拖累库存周转' },
   { kind: '粉面小馆', segMod: { '上班族': 8, '学生': 5 }, ticket: [18, 30], cost: [30, 36],
-    synergy: '出餐快、模型轻，复制速度最快，与主品牌粉面工艺相通', conflict: '与主品牌同业态门店在同一个商圈会直接分流' },
+    synergy: '出餐快、模型轻，复制速度快，与主品牌粉面工艺相通', conflict: '与主品牌同业态门店在同一个商圈会直接分流' },
   { kind: '预制菜零售', segMod: { '家庭': 12, '上班族': 3 }, ticket: [40, 80], cost: [45, 55],
     synergy: '中央厨房产能的天然出口，门店档口就能卖，不必独立开店', conflict: '不吃堂食吃渠道，口碑传播慢；冷链断链就是食安风险' },
 ];
@@ -36432,7 +36453,7 @@ var PLAT_PARAMS = {
 var PLAT_EXCLUSIVE_PRICE_NOTE = '独家价格条款只约束自有渠道公开促销（自有满减、公开活动价）；会员折扣价与会员专享价属会员权益价，不算公开促销，不受独家条款锁定。';
 var PLAT_PROFILES = {
   meituan: { id: 'meituan', name: '美团外卖', settleDays: 7, segMix: { office: 0.45, family: 0.30, student: 0.10, tourist: 0.15 }, note: '晚高峰强，客单价中位偏高；规则细，评分要求严' },
-  eleme: { id: 'eleme', name: '饿了么', settleDays: 3, segMix: { office: 0.25, family: 0.20, student: 0.40, tourist: 0.15 }, note: '午市与夜宵强，满减敏感度高；到账最快，总流量小一截' },
+  eleme: { id: 'eleme', name: '饿了么', settleDays: 3, segMix: { office: 0.25, family: 0.20, student: 0.40, tourist: 0.15 }, note: '午市与夜宵强，满减敏感度高；到账快，总流量小一截' },
 };
 var PLAT_IDS = ['meituan', 'eleme'];
 

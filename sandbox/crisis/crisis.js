@@ -678,21 +678,41 @@ function crisisPushWarn(entry) {
   return entry;
 }
 /* mut.crisis.raiseOmen：苗头登记（日推进与各信号源调用；也可由宿主动作直调）。
- * 同店同类未消解苗头不重复登记。返回 omen 或 null。 */
+ * 同店同类未消解苗头不重复登记。返回 omen 或 null。
+ * v2.6 · 批次污染苗头按批次去重（CRISIS §3.1 同一 LOT 只成案一次；KITCHEN §7.2
+ * 批次有独立台账与封存/召回处置）：同 sourceRef 只亮一条，但不被同店通用食安
+ * 苗头挡住——通用食安苗头按（kind, storeId）去重时跳过批次苗头，两条并行亮起；
+ * 进行中案的拦截也只看同 sourceRef（反向同理：批次案在办不挡通用食安苗头）。
+ * 5 天苗头窗口与 L3 止升口径不动。 */
 function crisisRaiseOmen(kind, opts) {
   opts = opts || {};
   if (CRISIS_KINDS_ALL.indexOf(kind) < 0 && !opts.force) return null; // 二期开抹黑；其他 kind 仍须 force 由拼接方放行
   var st = crisisState();
   var day = crisisDay();
   var storeId = (opts.storeId != null) ? opts.storeId : null;
+  var isBatch = (kind === '食安' && opts.sub === '批次污染');
   for (var i = 0; i < st.omens.length; i++) {
     var o = st.omens[i];
-    if (!o.resolved && o.kind === kind && o.storeId === storeId) return o;
+    if (o.resolved) continue;
+    if (isBatch) {
+      if (opts.sourceRef) { if (o.sourceRef === opts.sourceRef) return o; }
+      else if (o.kind === kind && o.sub === opts.sub && o.storeId === storeId) return o;
+    } else if (o.kind === kind && o.storeId === storeId) {
+      if (o.kind === '食安' && o.sub === '批次污染' && o.sourceRef) continue; // 批次苗头不挡通用食安苗头
+      return o;
+    }
   }
-  /* 已有同店同类进行中危机时不再叠苗头 */
+  /* 已有同店同类进行中危机时不再叠苗头（批次污染除外：只看同 sourceRef 的案子，
+   * 通用食安案在办不影响涉事批次亮苗头；同一 LOT 的进行中案仍挡；
+   * v2.6 反向同理：批次案在办不挡通用食安苗头，两轨双向并行） */
   for (var j = 0; j < st.active.length; j++) {
     var c = st.active[j];
-    if (c.state === '进行中' && c.kind === kind && c.storeId === storeId) return null;
+    if (c.state !== '进行中' || c.storeId !== storeId) continue;
+    if (isBatch) { if (opts.sourceRef ? (c.sourceRef === opts.sourceRef) : (c.kind === kind)) return null; }
+    else if (c.kind === kind) {
+      if (c.sub === '批次污染' && c.sourceRef) continue; // v2.6：批次案不挡通用食安苗头
+      return null;
+    }
   }
   st.seq++;
   var omen = {
@@ -1773,7 +1793,8 @@ function crisisOutcomeHTML(caseId) {
   var h = '<div style="font-size:12.5px;margin-top:6px">' + c.state + '，用了 ' + oc.days + ' 天，一共花了 ' + crisisMoney(oc.spent) + (oc.fine ? '（其中罚款 ' + crisisMoney(oc.fine) + '）' : '') + '。</div>';
   var segs = CRISIS_SEGS.filter(function (sg) { return oc.impulse[sg] !== 0; }).sort(function (a, b) { return oc.impulse[a] - oc.impulse[b]; });
   if (segs.length) {
-    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { return CRISIS_SEG_NAME[sg] + ' ' + (oc.impulse[sg] > 0 ? '+' : '') + oc.impulse[sg] + ' 分'; }).join('、') + '；' + CRISIS_SEG_NAME[oc.worstSeg] + '最受伤。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
+    /* v2.6 · 口碑冲击只叙事不贴分：≤-5 明显少了、<0 少了一些、>0 反而多了（矩阵单级 -1…-10，累计封顶 -12）；segs 已按冲击从重到轻排，受影响最大的客层列在最前。 */
+    h += '<div style="font-size:12.5px;margin-top:4px">客人那边的反响：' + segs.map(function (sg) { var v = oc.impulse[sg]; return CRISIS_SEG_NAME[sg] + (v <= -5 ? '明显少了' : v < 0 ? '少了一些' : '反而多了'); }).join('、') + '。' + (oc.linked ? '同城其他店也受了些影响。' : '') + '</div>';
   } else {
     h += '<div style="font-size:12.5px;margin-top:4px">客人那边没留下什么坏印象。</div>';
   }
@@ -1849,7 +1870,7 @@ function crisisDetailHTML(targetId) {
           if (crisisHasAct(c, 'lawyerLetter')) _prog.push('律师函已发');
           if (c.takedownDone) _prog.push('平台已下架');
           if (c.claimDone) _prog.push('已向对手索赔 ' + crisisMoney(c.claimAmount || 0));
-          h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些差评是对手雇的水军。' + (_prog.length ? _prog.join('、') + '。' : '接下来：固定证据 → 发律师函 → 投诉平台下架 → 向对手索赔。') + '</div>';
+          h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些差评是对手雇的水军。' + (_prog.length ? _prog.join('、') + '。' : '接下来：先把证据固定下来，再让律师出面，随后请平台把差评撤下来，最后向对手要个说法。') + '</div>';
         } else {
           h += '<div style="font-size:12.5px;margin-top:6px">核查确认：这些是真实顾客的差评，不是水军。反制这条路走不通，按常规办法处理。</div>';
         }
