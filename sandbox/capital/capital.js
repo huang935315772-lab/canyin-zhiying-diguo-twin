@@ -64,6 +64,13 @@ var CAP_PARAMS = {
   corpSecApprPct: 30,          // 仓位 >30% 或单笔 >¥50 万，任一满足即需审批（稿 §8.3 / §3.2「或」口径，2026-12-04 定案；一期以 opts.approved 承接审批结果）
   slippage: [[0.001, 0.0005], [0.01, 0.005], [0.05, 0.015]], // 市价滑点档（稿 §6.3：金额/日均成交额 → 滑点）
   shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03] }, // 事件冲击幅度表（稿 §6.1）
+  event: { // 事件口参数（v2.9，稿 §6.1/§8.1/§8.2）：幅度走 shockBands，触发阈值与冷却集中于此
+    finGoodYoY: 0.50,          // 财报利好阈值：净利润同比 > +50% 或由亏转盈（暴雷 −50% 对称，§10 业绩预告 ±50%）
+    industryCooldownDays: 10,  // 行业动向事件冷却（交易日，防周期档位横跳刷屏）
+    creditCooldownDays: 10,    // 信贷松紧事件冷却（交易日）
+    indexDropPct: 0.05,        // 大盘单日暴跌阈值：沪深300 单日跌幅 >5%（稿 §8.2）
+    indexDropCooldownDays: 5,  // 大盘暴跌新闻冷却（交易日）
+  },
   ledgerCap: 2000, tradesCap: 2000,               // 流水/成交保留（稿 §14）
   barsRing: 250, fxRing: 250,                     // 对手股日线/汇率环形缓冲（稿 §14）
   finQuartersKeep: 8,                             // 财报快照保留季数（稿 §9.3/§14）
@@ -201,6 +208,9 @@ function capState() {
   if (!st.regime) st.regime = capSeedState().regime;
   if (!st.fx) st.fx = { HKD: CAP_PARAMS.fxInit.HKD, USD: CAP_PARAMS.fxInit.USD };
   if (!st.fxHist) st.fxHist = [];
+  if (typeof st._evtPrevCycle !== 'string') st._evtPrevCycle = st.industryCycle || '平稳'; // v2.9 事件口：上一日餐饮周期档位
+  if (typeof st._evtPrevCreditTight !== 'boolean') st._evtPrevCreditTight = null;          // v2.9 事件口：上一日信贷是否收紧
+  if (!st._evtLast || typeof st._evtLast !== 'object') st._evtLast = {};                    // v2.9 事件口：各类事件上次触发日
   if (!st.inst) st.inst = {};
   if (!st.bars) st.bars = {};
   if (!st.accounts) st.accounts = capSeedState().accounts;
@@ -373,6 +383,25 @@ function _capRecomputeAnchor(st, inst) {
   if (!qs.length) return;
   inst.anchorC = _capAnchorFromFin(p, qs);
 }
+/* 事件冲击统一通道（v2.9）：同标的同日多源冲击取和（先定叠加规则再写代码）。
+ * finShock 单字段只能存一个冲击——同一目标日多次写入改为累加，目标日不同则
+ * 替换（旧日冲击已过期）；写入后仍由 capDailyReturn 相加、受涨跌停钳制。 */
+function _capAddShock(inst, day, ret) {
+  if (!inst) return;
+  if (inst.finShock && inst.finShock.day === day) inst.finShock.ret = (inst.finShock.ret || 0) + ret;
+  else inst.finShock = { day: day, ret: ret };
+}
+/* 上年同期净利（财报利好判定用）：优先读已发布序列（存档事实），缺失时按种子
+ * 重算（纯函数，稿 §6.2；餐饮同行重算读 rivals 当前态，只在发布日当场判定一次）。 */
+function _capFinYoYNetC(st, inst, y, q) {
+  var py = y - 1;
+  for (var i = 0; i < inst.fin.quarters.length; i++) {
+    var f = inst.fin.quarters[i];
+    if (f.year === py && f.q === q) return f.netC;
+  }
+  var pf = capFinQuarter(st, inst, py, q);
+  return pf ? pf.netC : null;
+}
 function capFinPublishDue(st, day) {
   /* 季后第 10 个交易日发布（稿 §9.3）：每季首个交易日后约 10 个交易日触发新季报 */
   var dt = capDate(day);
@@ -393,9 +422,23 @@ function capFinPublishDue(st, day) {
     if (inst.fin.quarters.length > CAP_PARAMS.finQuartersKeep) inst.fin.quarters.splice(0, inst.fin.quarters.length - CAP_PARAMS.finQuartersKeep);
     _capRecomputeAnchor(st, inst);
     if (f.bad) { // 财报暴雷（稿 §8.2）：发布在日界（当日日线已生成），冲击写入下一交易日
-      inst.finShock = { day: capNextTradingDay(day), ret: -(0.08 + _capRng(capSeed() + _capHash(sym + 'bad' + day))() * 0.07) };
+      var bandBad = CAP_PARAMS.shockBands.finBad; // 数值与旧字面量一致，只做参数集中化
+      _capAddShock(inst, capNextTradingDay(day), bandBad[0] + _capRng(capSeed() + _capHash(sym + 'bad' + day))() * (bandBad[1] - bandBad[0]));
       capNews(st, inst.name + ' 季度业绩大幅下滑，净利润转亏', sym);
-    } else capNews(st, inst.name + ' 发布 ' + f.label + ' 财报，营收 ' + capMoneyC(f.revC), sym);
+    } else {
+      /* 财报利好（v2.9，暴雷对称侧）：净利润同比 > +50% 或由亏转盈（阈值按稿 §8.2
+       * 暴雷 −50% 与 §10 业绩预告 ±50% 反推），冲击走同一通道、同一目标日。 */
+      var prevNet = _capFinYoYNetC(st, inst, y, q), good = false, why = '';
+      if (prevNet != null) {
+        if (prevNet <= 0 && f.netC > 0) { good = true; why = '扭亏为盈'; }
+        else if (prevNet > 0 && f.netC > prevNet * (1 + CAP_PARAMS.event.finGoodYoY)) { good = true; why = '同比大幅增长'; }
+      }
+      if (good) {
+        var bandGood = CAP_PARAMS.shockBands.finGood;
+        _capAddShock(inst, capNextTradingDay(day), bandGood[0] + _capRng(capSeed() + _capHash(sym + 'good' + day))() * (bandGood[1] - bandGood[0]));
+        capNews(st, inst.name + ' 发布 ' + f.label + ' 财报，净利润' + why + '，营收 ' + capMoneyC(f.revC), sym);
+      } else capNews(st, inst.name + ' 发布 ' + f.label + ' 财报，营收 ' + capMoneyC(f.revC), sym);
+    }
   });
 }
 
@@ -1148,7 +1191,74 @@ function capEvalRegime(st, day) {
     r.state = next; r.sinceDay = day; r.stayDays = 0;
     r.minUntil = day + CAP_PARAMS.regime.minStayTradingDays;
     r.timeline.push({ fromDay: day, state: next });
+    /* 状态切换新闻（稿 §8.2：转入「危机」即市场暴跌触发之一；只留痕，漂移/
+     * 波动/滑点沿用既有 regime 口径，不另加公式；单日跌幅 >5% 的新闻见 capEventDaily） */
     capNews(st, '大盘转入' + next + '，沪深300 近 60 个交易日' + (ret60 >= 0 ? '涨' : '跌') + ' ' + Math.abs(ret60 * 100).toFixed(1) + '%', '000300.SH');
+  }
+}
+/* ================= 事件口（v2.9，稿 §6.1/§8.1/§8.2） =================
+ * 挂接位置：capDailyDay 顺序链「财报发布之后、状态评估之前」。
+ * 财报利好在 capFinPublishDue 内与暴雷对称处理（写同一冲击通道）；本函数只
+ * 处理三类日界事件：行业周期档位切换、信贷松紧信号翻转、大盘单日暴跌。
+ * 冲击一律写次一交易日、经 _capAddShock 累加（同标的同日多源取和），再受涨跌停钳制。
+ * 判定只用种子分片流或当日已结算状态；切换类事件以前一日已存状态为基准
+ * （st._evtPrevCycle / st._evtPrevCreditTight，随存档走），快进与逐日同一天
+ * 结果一致；bank/credit 只做「状态切换已发生」的新闻，不做逐日触发判据；
+ * 不用 rivals 当前态做历史重演输入（对手事件只走财报季）。 */
+function capEventDaily(st, day) {
+  var evp = CAP_PARAMS.event, nextDay = capNextTradingDay(day);
+  if (!st._evtLast || typeof st._evtLast !== 'object') st._evtLast = {};
+  /* ① 行业/板块动向：餐饮周期档位切换（capEvalIndustryCycle 当日已评估） */
+  var cyc = st.industryCycle;
+  if (st._evtPrevCycle == null) st._evtPrevCycle = cyc;
+  else if (cyc !== st._evtPrevCycle) {
+    st._evtPrevCycle = cyc;
+    if (day - (st._evtLast.industry || 0) >= evp.industryCooldownDays) {
+      st._evtLast.industry = day;
+      if (cyc === '繁荣' || cyc === '寒冬') {
+        var band = CAP_PARAMS.shockBands.news, dir = cyc === '繁荣' ? 1 : -1;
+        CAP_POOL.forEach(function (p) {
+          if (p.ind !== '餐饮' || p.kind !== 'stock') return;
+          var inst = st.inst[p.sym]; if (!inst) return;
+          var rng = _capRng(capSeed() + _capHash(p.sym + '|evt-ind|' + day));
+          _capAddShock(inst, nextDay, dir > 0 ? rng() * band[1] : band[0] + rng() * (0 - band[0]));
+        });
+        capNews(st, cyc === '繁荣' ? '全市餐饮消费转暖，同行门店客流回升' : '全市餐饮消费转冷，同行门店客流承压', '');
+      } else {
+        capNews(st, '全市餐饮消费回归平稳', '');
+      }
+    }
+  }
+  /* ② 信贷松紧事件：银行额度松紧信号翻转（与 capEvalRegime 危机判据同源同阈值：
+   * quota < −0.2 的银行占比跨过 50%）。只做新闻，不直接改个股价格——状态机
+   * 已体现危机漂移 −0.20% / 波动 ×2.2，不另加冲击系数，避免双重计价。 */
+  var tightNow = null;
+  try {
+    var bk = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;
+    if (bk && bk.bankState) {
+      var tight = 0, tot = 0;
+      Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < -0.2) tight++; });
+      if (tot) tightNow = tight / tot > 0.5;
+    }
+  } catch (e) {}
+  if (tightNow != null) {
+    if (st._evtPrevCreditTight == null) st._evtPrevCreditTight = tightNow;
+    else if (tightNow !== st._evtPrevCreditTight) {
+      st._evtPrevCreditTight = tightNow;
+      if (day - (st._evtLast.credit || 0) >= evp.creditCooldownDays) {
+        st._evtLast.credit = day;
+        capNews(st, tightNow ? '多家银行收紧信贷额度，企业融资环境趋紧' : '银行信贷额度有所松动，企业融资环境回暖', '');
+      }
+    }
+  }
+  /* ③ 大盘暴跌：单日指数跌幅 >5%（稿 §8.2 市场暴跌触发之一）；只对齐新闻，
+   * 不新增公式（危机漂移/波动/滑点仍走 capEvalRegime 的既有口径）。 */
+  if (day - (st._evtLast.indexDrop || 0) >= evp.indexDropCooldownDays) {
+    var ret1 = capIndexReturn(st, '000300.SH', 1, day);
+    if (ret1 < -evp.indexDropPct) {
+      st._evtLast.indexDrop = day;
+      capNews(st, '沪深300 单日大跌 ' + (Math.abs(ret1) * 100).toFixed(1) + '%，市场避险情绪升温', '000300.SH');
+    }
   }
 }
 function capFxDaily(st, day) {
@@ -1178,7 +1288,8 @@ function capDailyDay(day) {
     return st;
   }
   /* 顺序：先生成当日日线（读昨日已结算的经营与财报）→ 交收挪桶 → T+1 解冻 →
-   * 公司行动预告/执行 → 财报发布 → 行业周期与状态评估 → 汇率 → 提醒/退市 */
+   * 公司行动预告/执行 → 财报发布 → 行业周期评估 → 事件口（capEventDaily）→
+   * 状态评估 → 汇率 → 提醒/退市 */
   CAP_POOL.forEach(function (p) {
     var b = capBar(st, p.sym, day);
     var inst = st.inst[p.sym];
@@ -1194,6 +1305,7 @@ function capDailyDay(day) {
   capExecuteCorpActions(st, day);
   capFinPublishDue(st, day);
   capEvalIndustryCycle(st, day);
+  capEventDaily(st, day);
   capEvalRegime(st, day);
   capFxDaily(st, day);
   capCheckAlerts(st, day);
