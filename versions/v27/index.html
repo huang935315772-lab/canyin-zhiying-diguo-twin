@@ -8424,6 +8424,12 @@ function empWorkload(e) {
   return w;
 }
 function _lr(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+/* 性能（v2.7 O6a）：关系图谱已处理标记——按对象身份的 WeakSet + 建图时花名册
+ * 总数。同一批活对象且总数不变时跳过重建；新入职（新对象）、离职/入职致总数
+ * 变化、读档后对象换新时都重新建图。标记不写进员工对象、不进存档。等价性：
+ * 建图用每人固定种子 RNG + add() 去重，重建结果与首次逐位一致。 */
+var _lifeRelsDone = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+var _lifeRelsBuiltN = -1;
 function enrichEMP() {
   seedTalent();
   const r = _lr(4242);
@@ -8458,6 +8464,8 @@ function enrichEMP() {
   const byId = {};
   EMP.forEach(e => byId[e.id] = e);
   EMP.forEach(e => {
+    /* v2.7 O6a：已建图且花名册总数未变时跳过（重建与首次逐位一致，见文件头注释） */
+    if (_lifeRelsDone && _lifeRelsDone.has(e) && _lifeRelsBuiltN === EMP.length) return;
     const r = _lr(e.id * 97 + 11);
     const add = (oid, type, score) => { if (oid === e.id) return; if (e.rels.some(x => x.id === oid && x.type === type)) return; e.rels.push({ id: oid, type, score }); };
     const lead = EMP.find(x => x.dept === e.dept && x.level === '总监');
@@ -8469,7 +8477,9 @@ function enrichEMP() {
     if (e.level === '初级' || e.level === '中级') { const senior = mates.filter(m => ['高级', '资深', '主管', '经理'].includes(m.level)).sort((a, b) => b.ability - a.ability)[0]; if (senior) add(senior.id, '师徒', 65 + Math.floor(r() * 30)); }
     if (['主管', '经理', '高级', '资深'].includes(e.level)) { const peer = mates.filter(m => m.level === e.level && m.id !== e.id)[0]; if (peer) add(peer.id, '竞争', 45 + Math.floor(r() * 30)); }
     if (r() < 0.06) { const c = mates[Math.floor(r() * mates.length)]; if (c) add(c.id, '矛盾', 22 + Math.floor(r() * 18)); }
+    if (_lifeRelsDone) _lifeRelsDone.add(e);
   });
+  _lifeRelsBuiltN = EMP.length;
   DEPTS.forEach(d => d._x = null);
 }
 function empName(id) { const e = EMP.find(x => x.id === id); return e ? e.name : '—'; }
@@ -8651,13 +8661,16 @@ function lifeDayTick() {
   // 1) 性格驱动的每日身心状态演化（五维人格底层持续作用）
   EMP.forEach(e => {
     const p = e.persona || { extra: 60, con: 60, agree: 60, stable: 60, open: 60 };
-    const over = empWorkload(e) > 115;
+    /* v2.7 O6b：负荷每人每循环只算一次存局部变量复用（旧版同一循环内调 5 次，
+     * 每次都走 dishState + 团队扫描；循环体内不改 workload 与研发组构成，结果逐位一致） */
+    const wl = empWorkload(e);
+    const over = wl > 115;
     const stableBonus = p.stable >= 78 ? -1.5 : p.stable < 52 ? 2.0 : 0;
     const conStress = (p.con >= 80 && over) ? 1.5 : 0;
-    e.energy = Math.max(15, Math.min(100, e.energy + 22 - (empWorkload(e) - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
-    e.stress = Math.max(5, Math.min(98, e.stress + (empWorkload(e) - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
+    e.energy = Math.max(15, Math.min(100, e.energy + 22 - (wl - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
+    e.stress = Math.max(5, Math.min(98, e.stress + (wl - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (empWorkload(e) > 115 ? -12 : empWorkload(e) < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
+    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
     const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
     e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));

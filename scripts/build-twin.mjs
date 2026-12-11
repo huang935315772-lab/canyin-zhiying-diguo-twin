@@ -15,6 +15,7 @@ const checkOnly = process.argv.includes('--check');
 
 const BLOCKS = [
   { file: 'sandbox/store.js', start: '/* ================= 中央数据仓 GAME · 统一数据架构 =================', end: '/* ================= /中央数据仓 GAME ================= */' },
+  { file: 'sandbox/life.js', start: '/* ================= 员工自主生活与企业生态 · 三层架构 =================', end: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/ledger.js', start: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */' },
   { file: 'sandbox/sim.js', start: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */', end: '/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/replay/replay.js', start: '/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 回看 · 界面层（sandbox/replay/replay-ui.js 拼入，务必与源文件同步改） ================= */' },
