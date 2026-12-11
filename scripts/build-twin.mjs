@@ -99,3 +99,11 @@ if (changed) {
 } else {
   console.log('[ok] twin.html already up to date');
 }
+
+// 发布流程补充（v2.12 路线 B）：hq.js / talent.js 不在上方 BLOCKS 内、无自动同步，
+// 本脚本管不到它们；拼版/发版前须另跑防漂移校验（只读比对，失败 exit 1）：
+//   node scripts/check-hq-talent.mjs
+// 故意不把该调用硬塞进本脚本：本脚本的 --check 已有自己的退出码语义（out-of-sync 即 1），
+// 两道门混在一起会让“构建不同步”和“hq/talent 漂移”两种失败无法区分；且校验脚本
+// 读 ~/workspace/game-dev/sandbox 事实源，并非所有检出环境都有该路径。
+// test-all.sh（game-dev/sandbox）已在 Vitest 之后接跑一次该脚本作为独立步骤。

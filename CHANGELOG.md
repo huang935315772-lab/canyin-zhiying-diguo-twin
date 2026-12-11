@@ -1,3 +1,16 @@
+## v2.12 - 2026-12-11
+
+- 新增：**hq.js / talent.js 收编进 twin（路线 B）**——此前打散在 twin.html 里的总部与人才两段现以 sandbox 事实源为准合拢：B1 talent.js 回写 S1–S4、B2 hq.js 回写 F2/F3、B3 四处替换 F1 ceohub（CEO 经营指挥中枢，守卫版，+9 行）、F4 expops（选址评估，+1 行）、F5 lawreview（合同审查，+2 行）、F6 audcheck（专项审计，+3 行），合计 +15 行；twin.html 38,028→38,043 行。
+- 新增：**防漂移校验**——scripts/check-hq-talent.mjs（7 段只读比对：helpers、hq-part1、hq-fin、talent-core、secHR、否定检查、镜像 md5），任一失败 exit 1；test-all.sh 新增 3/4 步骤接跑该校验。hq.js / talent.js 不在 build-twin.mjs BLOCKS 内，仍靠此校验防漂移；校验脚本不放宽比对、不改 twin 的分支顺序。
+- 调整：**ceohub 分支顺序统一**——sandbox hq.js 的 ceohub 整支（154 行）移至 bankfin 之前（第 1 分支），与已上线的 twin 顺序一致；移动前后排序比对内容逐字不变，分支内容一字未动；顺序差本身不影响行为（各分支 sp 互不重叠）。
+- 调整：**设置页版本字串补修**——设置页「游戏版本」在 twin.html 里硬编码 v2.11（不在任何 sandbox 源码里，v2.11 同款陷阱），集成组已改为 v2.12；其余 v2.11 字样均为历史版本注释，不动。
+- 存档：版本字串 v2.11→v2.12，格式仍为 1，旧档可读；save 与 v25-reg-batch 版本断言已同步改 v2.12。
+- 测试：Vitest 1075 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails）；冒烟 15/15；check-hq-talent 全绿；浏览器实测 twin-repo/twin.html：版本 v2.12、地图加载、零 pageerror、零 console error，CEO 指挥中枢六项（授信放款 ¥20万/¥50万、提前还贷、终审批准、督办下发、指令派发、部门行点击）与手动保存 toast「· v2.12」均走通。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**public 记录无自动到期流转，须经修复线流转**——留待后续版本。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+- 已知问题：**CEO 指挥中枢部门行点击落点为总部总览**——行处理是 curDept = target 后 renderSection('hq','总部总览')，而 secHQ 对「总部总览」页签会 curDept = null，故点击后回到总部总览而非该部门工作台；与 v2.11 归档逐字一致的行为，非本版回归，点击本身无报错、无白屏；根治属深链类问题，留待后续版本。
+
 ## v2.11 - 2026-12-11
 
 - 新增：**对手四类动作补齐**——v2.10 遗留的挖角 / 抢点 / 融资 / 新品四类对手动作全部接通（`rivals.js` 末段五个守卫换成真实现，不另起入口名）：①挖角 `rivalPoachStart / rivalPoachResolve`：五道门全满足才发起，3 天决策期（`RIVAL_POACH_DECISION_DAYS = 3`），到期先算放弃（年薪要求 > 对手现金 8% 则放弃，对手付 ¥5,000 接触成本）再算去留（意愿 ≥50 则挖走）；②抢点位：盯梢 `siteWatch`（状态「盯梢中」+ 倒计时），选址评估行显示「{品牌}已在接触 · 还剩 N 天」标记；③融资 `_rivalFinanceStep`：瞬时事件，对手融到钱、现金与大事记同步变；④新品：自主上新 `dish-launch` + 模仿桥接 `dish-imitate`（`dishes.js` 一处桥接调用，同一天向 rivals 大事记补一条 log，不改模仿触发与计时）。观察期新增 `finance / dish` 两档：新档 unlock = { promo: 244, open: 251, site: 251, poach: 258, finance: 251, dish: 244 }。
