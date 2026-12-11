@@ -105,7 +105,7 @@ function mountChart(elOrSel, option, onInit) {
   const el = typeof elOrSel === 'string' ? $(elOrSel) : elOrSel;
   if (!el) return;
   ensureECharts().then(() => {
-    if (!document.body.contains(el)) return;
+    if (!(document.body && document.body.contains(el))) return;
     const c = echarts.init(el);
     c.setOption(option);
     sheetCharts.push(c);
@@ -130,7 +130,7 @@ function mountTable(sel, config, onReady, onFail) {
   var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
   ensureTabulator().then(() => {
     if (_done) return;
-    if (seq !== _tableSeq || !document.body.contains(el)) return;
+    if (seq !== _tableSeq || !(document.body && document.body.contains(el))) return;
     _done = true; clearTimeout(_timer);
     el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }

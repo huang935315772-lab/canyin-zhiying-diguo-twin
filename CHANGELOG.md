@@ -1,3 +1,17 @@
+## v2.17 - 2026-12-12
+
+- 修复：**手机端门店管理总览表 0 行**——根因是手机端启动时 `twinSaveBoot()` 跑了两次：`save.js` 尾行在 `wireBIZ` 之前先跑，新鲜开局把 `stores.list=[]` 写进档；`mobile-shell.js:142` 二次启动又把它恢复回来，盖掉已接线的 8 家店。两路修：① `mobile-shell.js` 的二次启动改为有条件跑——仅当首启已恢复存档（`window._boot.restored`）且档里有门店表时才重跑（电脑端开的新店靠这次重跑写回，跨端存档不断链）；新鲜开局或毒档（`list=[]`）不跑，避免把毒档恢复回来；下行 `if (!_boot.restored)` 读 `save.js` 尾行留下的全局 `window._boot`；② `save.js` 的 `twinSaveBootFresh` 写档前加守卫，`list` 为空而 `window.MOCK.stores` 尚在时先接上种子再存，新鲜开局不再写出毒档。PC 单次启动、顺序正确，此分支恒为 no-op。已中毒的旧档无需迁移：加载后经接线 live 为 8，下次自动保存即写回 8，自愈。原型 `mobile-shell.js:137` 同法处理。存档格式仍为 1，旧档可读。
+- 调整：**`.then` 守卫统一**——`hq.js` 的 `mountTable` 成功分支与 `mountChart` 各改 1 行，与 `_fail` 同款写法（`!(document.body && document.body.contains(el))`），行为不变。
+- 新增：**员工档案姓名列真实渲染覆盖**——新增 `tests/unit/v217-empfmt.test.js`（3 用例，直接调 `talent.js:176` 的真实 formatter：输出含 `data-prof` 与姓名、有同行接触的行含 pill、无接触的行不含、从输出提出 id 走委托点击落到 `openProfile`）；新增 `tests/e2e/v217-verify.mjs`（桌面 `twin.html`：版本四要素 + 人才管理员工档案 15 行 + 点姓名开档案详情）。
+- 调整：**人才 KPI 文案**——平均月流失率卡片副文案「行业均值 3.4% · 高负荷部门偏高」改为「行业均值 3.4% · 留意负荷高的部门」（种子实测平均流失率 1.1% 远低于行业均值，14 个部门平均负荷最高 114%，没有一个部门超过 115%，原句与卡片数字自相矛盾）。
+- 存档：事实源版本字串 v2.16→v2.17，格式仍为 1，旧档可读；twin.html 内活版本字串 4 处全为 v2.17（save.js 头注释 / gameVersion 注释 / TWIN_GAME_VERSION 常量 / 设置页），v2.16 仅剩 3 处历史注释（credit.js「v2.16：…」功能引入注释），按规格保留。
+- 测试：Vitest 1127 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails；新增 v217-empfmt 3 用例）；test-all.sh 全绿（冒烟 15/15，零 pageerror、零 console error）；check-hq-talent 7 段全绿；build-twin.mjs --check 同步（save.js）；tests/e2e/v217-verify.mjs 桌面 10/10（版本四要素 + 人才管理员工档案 15 行 + 点姓名开档案详情，零 pageerror）；tests/e2e/mobile-verify.mjs 在 twin-repo 上 90/93——手机端门店表 8 行、跨端存档双向 9 家、932×430 复核与竖屏提示全过，零 console error；4 项未过：经营分析 3 项（损益总览/成本中心/城市市场）系 v2.16 已有缺口（`secMonthPL`/`secPLDisplay` 自 v1.8 起在 twin.html，v2.16 重提 mobile-sections.js 时未带入，手机端调到即报 `secMonthPL is not defined`，共 4 条 pageerror，留 v2.18/集成组补提）与设置页版本 1 项（mobile-sections.js:1804 硬编码 v2.16 未跟升，已改 v2.17 并单点验证通过）。
+- 已知问题：**门店表 8 行时「共 0 家门店」**——`#stCount` 在 `applyStoreFilter`（`onReady`）执行瞬间读 `getDataCount('active')` 为 0（Tabulator 行异步渲染，建表时行尚未 active），随后无人再更新文案；行数本身正确。留 v2.18 修（改点在 `secStores` 的 `applyStoreFilter`，须同步 twin.html 与两仓库的 mobile-sections.js）。
+- 已知问题：**桌面端首次进页签偶有 5 秒超时占位**——Tabulator 懒加载约 2.8–5.4 秒，与 `mountTable` 的 5 秒超时贴身竞跑，超时先到则表建不出来，重进页签即恢复（v2.16 既有，桌面端；手机端直引 vendor 不受影响）。留 v2.18（调超时或首挂失败自动重试）。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+- 本版关闭的 v2.16 已知问题：「手机端门店管理总览表 0 行」（本版已修）。
+
 ## v2.16 - 2026-12-12
 
 - 修复：**总部总览部门名单加载中有反馈了**——以前点进总部总览，部门表没建好之前是一片空白，点也没反应，分不清是还没出来还是坏了。本版三件套：① 表没建好前先显示「正在打开部门名单…」，看得见它在加载；② 加载中点一下，当场提示「稍等一下，正在打开」，不再静默丢掉；③ 表格组件 5 秒没加载出来就认失败，显示「名单暂时打不开，稍后再进来看」，下次重进能重试，失败时再点提示「部门名单打不开，稍后再试」。点缓冲重放没做（占位只有约 50px 高，重放会把点击落到表头和第一行，等于随便一点就打开 CEO 办公室，误开比没反馈更坏）。人才总览的员工名单也加了同款「正在打开员工名单…」占位，底部说明改成「负荷过高的员工更容易离职，请多留意高负荷的员工。」

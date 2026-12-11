@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.16；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.17；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.16',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.17',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.16';
+var TWIN_GAME_VERSION = 'v2.17';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -730,6 +730,17 @@ function twinSaveBootFresh(storage, reason) {
   /* 阶段 5：新开局同样写整切标记（这份档生来就是 v2.1 之后的档）。 */
   try { _saveMarkCutover(); } catch (e) {}
   try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
+  /* v2.17：手机端 save.js 尾行启动早于 mobile-sections.js 的 wireBIZ，
+   * 此时 GAME.state.stores.list 仍是 store.js 初始值 []，新鲜开局会把
+   * list=[] 写进档（毒档）；mobile-shell 二次启动再把它恢复回来，盖掉
+   * 已接线的 8 家店。写档前若 list 为空而种子尚在，先把种子接上再存；
+   * PC 上接线已完成、list 已是 8，此分支恒为 no-op。 */
+  try {
+    var _sl = GAME.state.stores && GAME.state.stores.list;
+    if ((!_sl || !_sl.length) && typeof window !== 'undefined' && window.MOCK && window.MOCK.stores && window.MOCK.stores.length) {
+      GAME.state.stores.list = window.MOCK.stores.slice();
+    }
+  } catch (e) {}
   var w = twinSaveNow(storage);
   return { ok: true, restored: false, seeded: true, reason: reason, savedDay: day, format: TWIN_SAVE_FORMAT, gameVersion: TWIN_GAME_VERSION, saved: w };
 }

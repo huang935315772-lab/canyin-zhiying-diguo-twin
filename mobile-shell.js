@@ -125,7 +125,21 @@
   /* ① 启动：与 twin 同顺序（补跑 → 读档 → 云同步 → 首屏数字 → 地图随后） */
   /* twin 的启动补跑：7:00 开市 → 当前时间，今日数字从真实客流累计起 */
   if (SIM.min > 420) { var _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nowMin - 420); }
-  var _boot = twinSaveBoot();
+  /* 存档里有没有门店表（毒档 list=[] 时无）：二次启动的放行条件。 */
+  function _saveHasStores() {
+    try {
+      var raw = localStorage.getItem('twin_save_v1');
+      if (!raw) return false;
+      var p = JSON.parse(raw);
+      return !!(p && p.game && p.game.stores && p.game.stores.list && p.game.stores.list.length);
+    } catch (e) { return false; }
+  }
+  /* v2.17：二次启动只在存档有门店时跑——save.js 尾行首启在 wireBIZ 之前，
+   * 恢复的门店表会被 wireBIZ 的 8 家种子盖掉（电脑端开的新店会丢，跨端
+   * 存档断链）；新鲜开局（restored=false）或毒档（list=[]）不跑，避免把
+   * 毒档恢复回来盖掉已接线的 8 家店。下行 if (!_boot.restored) 读的仍是
+   * 首启留下的全局 window._boot。 */
+  if (window._boot && window._boot.restored && _saveHasStores()) { twinSaveBoot(); }
   twinSaveInstallAuto();
   /* 云同步与电脑端同模块（sandbox/save-cloud.js）：只调它暴露的 twinCloudBoot()，不写 Supabase 代码 */
   if (typeof twinCloudBoot === 'function') { try { twinCloudBoot(); } catch (e) { console.warn('cloud boot failed', e); } }
