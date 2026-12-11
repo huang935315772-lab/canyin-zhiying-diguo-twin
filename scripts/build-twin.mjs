@@ -23,6 +23,7 @@ const BLOCKS = [
   { file: 'sandbox/immersion-ui.js', start: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-ui.js', start: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入' },
   { file: 'sandbox/wb.js', start: '/* ================= 部门工作台（sandbox/wb.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 财务真实化（SIM V2 阶段 4）：报表只读真实账目 =================' },
+  { file: 'sandbox/citypanel-render.js', start: '/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================', end: '/* ---- dynamic events ---- */' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 本地存档 v1.0' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/brands/brands.js', start: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */' },
@@ -66,9 +67,12 @@ for (const b of BLOCKS) {
     console.warn(`[skip] marker not found for ${b.file}`);
     continue;
   }
-  const src = fs.readFileSync(path.join(root, b.file), 'utf8').trim();
+  const srcRaw = fs.readFileSync(path.join(root, b.file), 'utf8').trim();
+  // 若源文件首行就是 start 标记本身（citypanel-render.js），比对/回写时去掉该标记行，
+  // 只去掉行后一个换行、保留正文首行缩进，避免在 twin.html 里重复插入标记行。
+  const src = srcRaw.startsWith(b.start) ? srcRaw.slice(b.start.length).replace(/^\r?\n/, '') : srcRaw;
   const prev = html.slice(i0 + b.start.length, i1).trim();
-  if (prev !== src) {
+  if (prev !== src.trim()) {
     changed++;
     if (!checkOnly) {
       html = html.slice(0, i0 + b.start.length) + '\n' + src + '\n' + html.slice(i1);
