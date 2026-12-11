@@ -63,13 +63,16 @@ var CAP_PARAMS = {
   corpSecGuardPct: 50,         // 集团证券仓位护栏：>50% 总资金禁止（稿 §8.3 / 任务书契约 9）
   corpSecApprPct: 30,          // 仓位 >30% 或单笔 >¥50 万，任一满足即需审批（稿 §8.3 / §3.2「或」口径，2026-12-04 定案；一期以 opts.approved 承接审批结果）
   slippage: [[0.001, 0.0005], [0.01, 0.005], [0.05, 0.015]], // 市价滑点档（稿 §6.3：金额/日均成交额 → 滑点）
-  shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03] }, // 事件冲击幅度表（稿 §6.1）
+  shockBands: { finBad: [-0.15, -0.08], finGood: [0.05, 0.10], news: [-0.03, 0.03], rivalOpen: [0.02, 0.05], rivalOpenDone: [0.01, 0.03], rivalPromo: [-0.06, -0.03], rivalStance: [-0.05, -0.02] }, // 事件冲击幅度表（稿 §6.1；rival* 为 v2.10 对手大动作）
   event: { // 事件口参数（v2.9，稿 §6.1/§8.1/§8.2）：幅度走 shockBands，触发阈值与冷却集中于此
     finGoodYoY: 0.50,          // 财报利好阈值：净利润同比 > +50% 或由亏转盈（暴雷 −50% 对称，§10 业绩预告 ±50%）
     industryCooldownDays: 10,  // 行业动向事件冷却（交易日，防周期档位横跳刷屏）
     creditCooldownDays: 10,    // 信贷松紧事件冷却（交易日）
     indexDropPct: 0.05,        // 大盘单日暴跌阈值：沪深300 单日跌幅 >5%（稿 §8.2）
     indexDropCooldownDays: 5,  // 大盘暴跌新闻冷却（交易日）
+    rivalCooldownDays: 5,      // 对手大动作冷却（交易日，按品牌 + kind 计，v2.10）
+    creditQuotaTight: -0.2,    // 信贷收紧阈值：银行 quota < −0.2 计收紧（capEvalRegime 与事件口 ② 共用，v2.10）
+    creditTightShare: 0.5,     // 信贷收紧占比阈值：收紧银行占比 > 50% 计收紧（同上，v2.10）
   },
   ledgerCap: 2000, tradesCap: 2000,               // 流水/成交保留（稿 §14）
   barsRing: 250, fxRing: 250,                     // 对手股日线/汇率环形缓冲（稿 §14）
@@ -182,7 +185,7 @@ function capSeedState() {
     marketNews: [],
     pendingChannels: [],             // 待审批执行的通道单（分红/注资的发起记录，稿 §12.2 衔接）
     seq: 0, tradeSeq: 0, orderSeq: 0, ledgerSeq: 0,
-    seedDay: day, _day: day - 1, _min: -1, _genDay: day - 1,
+    seedDay: day, _day: day - 1, _min: -1, _genDay: day - 1, _evtRivalDay: day - 1, // v2.10：对手大动作消费水位（只消费 day < 当日的 rivals 大事记条目）
   };
   CAP_POOL.forEach(function (p) {
     st.inst[p.sym] = {
@@ -211,6 +214,7 @@ function capState() {
   if (typeof st._evtPrevCycle !== 'string') st._evtPrevCycle = st.industryCycle || '平稳'; // v2.9 事件口：上一日餐饮周期档位
   if (typeof st._evtPrevCreditTight !== 'boolean') st._evtPrevCreditTight = null;          // v2.9 事件口：上一日信贷是否收紧
   if (!st._evtLast || typeof st._evtLast !== 'object') st._evtLast = {};                    // v2.9 事件口：各类事件上次触发日
+  if (typeof st._evtRivalDay !== 'number') st._evtRivalDay = capDay() - 1;                 // v2.10：对手大动作消费水位，老档只消费此后新条目、不回放历史大事记
   if (!st.inst) st.inst = {};
   if (!st.bars) st.bars = {};
   if (!st.accounts) st.accounts = capSeedState().accounts;
@@ -1174,7 +1178,7 @@ function capEvalRegime(st, day) {
   /* 危机复合压力（稿 §8.1：三项至少两项）：20 日回撤 / 银行收紧（bank 域守卫）/ 信用事件（credit 域守卫） */
   var hits = 0;
   if (ret20 < -CAP_PARAMS.regime.crisisDrawdown20) hits++;
-  try { var bk = GAME.state.bank; if (bk && bk.bankState) { var tight = 0, tot = 0; Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < -0.2) tight++; }); if (tot && tight / tot > 0.5) hits++; } } catch (e) {}
+  try { var bk = GAME.state.bank; if (bk && bk.bankState) { var tight = 0, tot = 0; Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < CAP_PARAMS.event.creditQuotaTight) tight++; }); if (tot && tight / tot > CAP_PARAMS.event.creditTightShare) hits++; } } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.creditTier === 'function' && GAME.sel.creditTier() >= 2) hits++; } catch (e) {}
   r.stress = hits;
   var cur = r.state, next = cur;
@@ -1199,12 +1203,14 @@ function capEvalRegime(st, day) {
 /* ================= 事件口（v2.9，稿 §6.1/§8.1/§8.2） =================
  * 挂接位置：capDailyDay 顺序链「财报发布之后、状态评估之前」。
  * 财报利好在 capFinPublishDue 内与暴雷对称处理（写同一冲击通道）；本函数只
- * 处理三类日界事件：行业周期档位切换、信贷松紧信号翻转、大盘单日暴跌。
+ * 处理四类日界事件：行业周期档位切换、信贷松紧信号翻转、大盘单日暴跌、
+ * 对手大动作（④，读 rivals 大事记）。
  * 冲击一律写次一交易日、经 _capAddShock 累加（同标的同日多源取和），再受涨跌停钳制。
  * 判定只用种子分片流或当日已结算状态；切换类事件以前一日已存状态为基准
  * （st._evtPrevCycle / st._evtPrevCreditTight，随存档走），快进与逐日同一天
  * 结果一致；bank/credit 只做「状态切换已发生」的新闻，不做逐日触发判据；
- * 不用 rivals 当前态做历史重演输入（对手事件只走财报季）。 */
+ * 对手大动作只读已持久化进存档的 rivals 大事记 st.log（day 已盖戳的事实），
+ * 不用 rivals 当前态做历史重演输入。 */
 function capEventDaily(st, day) {
   var evp = CAP_PARAMS.event, nextDay = capNextTradingDay(day);
   if (!st._evtLast || typeof st._evtLast !== 'object') st._evtLast = {};
@@ -1229,16 +1235,16 @@ function capEventDaily(st, day) {
       }
     }
   }
-  /* ② 信贷松紧事件：银行额度松紧信号翻转（与 capEvalRegime 危机判据同源同阈值：
-   * quota < −0.2 的银行占比跨过 50%）。只做新闻，不直接改个股价格——状态机
+  /* ② 信贷松紧事件：银行额度松紧信号翻转（与 capEvalRegime 危机判据同源同阈值，
+   * 读 CAP_PARAMS.event.creditQuotaTight / creditTightShare）。只做新闻，不直接改个股价格——状态机
    * 已体现危机漂移 −0.20% / 波动 ×2.2，不另加冲击系数，避免双重计价。 */
   var tightNow = null;
   try {
     var bk = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;
     if (bk && bk.bankState) {
       var tight = 0, tot = 0;
-      Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < -0.2) tight++; });
-      if (tot) tightNow = tight / tot > 0.5;
+      Object.keys(bk.bankState).forEach(function (k) { tot++; if ((bk.bankState[k].quota || 0) < evp.creditQuotaTight) tight++; });
+      if (tot) tightNow = tight / tot > evp.creditTightShare;
     }
   } catch (e) {}
   if (tightNow != null) {
@@ -1259,6 +1265,55 @@ function capEventDaily(st, day) {
       st._evtLast.indexDrop = day;
       capNews(st, '沪深300 单日大跌 ' + (Math.abs(ret1) * 100).toFixed(1) + '%，市场避险情绪升温', '000300.SH');
     }
+  }
+  /* ④ 对手大动作（v2.10）：消费 rivals 域大事记 st.log（稿 §6.1/§8.2）。
+   * 口径：只读已持久化进存档的条目（day 已盖戳的事实）；每轮只消费 day 在
+   * (水位, 当日) 区间内的条目——滞后一日，不依赖 rivals 与 capital 的订阅顺序；
+   * 消费后水位 st._evtRivalDay 前移（随 capital 域存档走），不重不漏。
+   * 冲击只写该品牌自己的对手股（CAP_POOL p.rival === brandId），写次一交易日、
+   * 经 _capAddShock 累加；随机数与行业事件同款分片流（sym + '|evt-rival|' + day）。
+   * 新闻直接转发 log.text 原文（已是游戏世界内表述），传对手股代码；promo-end
+   * 只发新闻、不给冲击；冷却只拦冲击（按品牌 + kind，5 个交易日），新闻每条
+   * 仍转发一次；stance 只有 text 含「手头紧」（转守势）才给冲击；backlash 等
+   * 其余 kind 资本市场不消费。 */
+  var rlog = null;
+  try {
+    var rv = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.rivals : null;
+    if (rv && Array.isArray(rv.log)) rlog = rv.log;
+  } catch (e) {}
+  if (rlog) {
+    if (typeof st._evtRivalDay !== 'number') st._evtRivalDay = day - 1;
+    if (!st._evtLast.rival || typeof st._evtLast.rival !== 'object') st._evtLast.rival = {};
+    var maxDay = st._evtRivalDay;
+    for (var li = 0; li < rlog.length; li++) {
+      var le = rlog[li];
+      if (!le || typeof le.day !== 'number') continue;
+      if (le.day <= st._evtRivalDay || le.day >= day) continue; // 只消费 (水位, 当日)
+      if (le.day > maxDay) maxDay = le.day;
+      var rband = null, isPromoEnd = false;
+      if (le.kind === 'open-announce') rband = CAP_PARAMS.shockBands.rivalOpen;
+      else if (le.kind === 'open') rband = CAP_PARAMS.shockBands.rivalOpenDone;
+      else if (le.kind === 'promo-start') rband = CAP_PARAMS.shockBands.rivalPromo;
+      else if (le.kind === 'stance' && String(le.text || '').indexOf('手头紧') >= 0) rband = CAP_PARAMS.shockBands.rivalStance;
+      else if (le.kind === 'promo-end') isPromoEnd = true;
+      else continue; // backlash / 其它 kind：资本市场不消费
+      var rsym = null;
+      for (var pi = 0; pi < CAP_POOL.length; pi++) if (CAP_POOL[pi].rival === le.brandId) { rsym = CAP_POOL[pi].sym; break; }
+      if (!rsym) continue;
+      var rinst = st.inst[rsym];
+      if (!rinst) continue;
+      if (rband) { // 冲击受冷却；新闻不受冷却，每条原文转发一次
+        var rcd = (st._evtLast.rival[le.brandId] && st._evtLast.rival[le.brandId][le.kind]) || 0;
+        if (le.day - rcd >= evp.rivalCooldownDays) {
+          if (!st._evtLast.rival[le.brandId]) st._evtLast.rival[le.brandId] = {};
+          st._evtLast.rival[le.brandId][le.kind] = le.day;
+          var rrng = _capRng(capSeed() + _capHash(rsym + '|evt-rival|' + day));
+          _capAddShock(rinst, nextDay, rband[0] + rrng() * (rband[1] - rband[0]));
+        }
+      }
+      if (rband || isPromoEnd) capNews(st, le.text, rsym);
+    }
+    st._evtRivalDay = maxDay;
   }
 }
 function capFxDaily(st, day) {
