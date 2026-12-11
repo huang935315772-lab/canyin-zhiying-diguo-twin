@@ -1819,8 +1819,10 @@ var MAPTABS = (function () {
   };
 })();
 /* ---- ranking + dynamic todos + shell quick actions ---- */
-/* v2.4：区县 tabs 首渲染 + 旧 districts 块保留的两个绑定（tradeX 关商圈卡、oppBtn 看科学城），放管理区之外，下次拼版不抹掉 */
-MAPTABS.render('广州');
+/* v2.4 返修：区县 tabs 首渲染已移至顶层脚本末尾（script 块结束前）——MAPTABS.render 读
+ * citystats 块的 CITY_DISTRICTS_BY_CITY（约 :14223），放此处会在该变量赋值前执行、
+ * _districts() 回退 []，首屏只剩「全市」「更多 ▾」两颗 tab。此处只留旧 districts 块
+ * 保留的两个绑定（tradeX 关商圈卡、oppBtn 看科学城），放管理区之外，下次拼版不抹掉 */
 $('#tradeX').addEventListener('click', () => $('#tradeCard').style.display = 'none');
 $('#oppBtn').addEventListener('click', e => { e.stopPropagation(); if (window.CITYREAL) CITYREAL.flyTo(113.443, 23.172, 13.4, 52); MAPTABS.setTrade('科学城商圈'); });
 const crowns = [['♛', '#F5C86B'], ['♛', '#C9D4E0'], ['♛', '#D89A6A']];
@@ -36061,6 +36063,11 @@ if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRIS
   if (_slot) _slot.appendChild(_ca);
   if (typeof GAME !== 'undefined' && GAME.on) GAME.on('time', _drawAlert);
 }
+/* v2.4 返修：区县 tabs 首渲染——必须放在顶层脚本末尾：CITY_DISTRICTS_BY_CITY 在 citystats
+ * 块（约 :14223）才赋值，旧 :1823 处调用时该变量还是 undefined，首屏只剩「全市」「更多 ▾」
+ * 两颗 tab。此处全部 BLOCKS 已执行完毕，MAPTABS.tabsFor('广州') 为 7 颗
+ *（全市 + 天河/越秀/海珠/白云/番禺 + 更多 ▾）。放管理区之外，下次拼版不抹掉。 */
+MAPTABS.render('广州');
 </script>
 </body>
 </html>
