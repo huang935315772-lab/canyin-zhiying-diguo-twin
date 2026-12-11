@@ -600,6 +600,26 @@ function _custDayStatsLostRate(storeId, day) {
   return null;
 }
 
+/* 新店补种（稿 §4.3：品牌该层口碑 ×0.9，钳 30–92）——日界与开业共用同一口径。
+ * v2.8：此前只在日界 _custDayStep 里补种，新店开业首日 rep 缺条目、首日口碑按
+ * 公式现算（custRepOf 回退初值），与次日界补种值不一致；现开业当天即补种
+ * （expand.js completePlan 在 addMany 后调用），首日即按真实值算。
+ * 只补缺条目的店，已有条目原样不动；返回补种店数。 */
+function custSeedNewStores(st) {
+  st = st || custState();
+  var list = custStoreList();
+  var n = 0;
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s || s.id == null || st.rep[s.id]) continue;
+    st.mix[s.id] = custMixOf(s);
+    var br = {};
+    for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; br[bs] = _custClamp(Math.round(custBrandRep(bs, st) * CUST_NEW_STORE_BRAND_W), CUST_INIT_MIN, CUST_INIT_MAX); }
+    st.rep[s.id] = br;
+    n++;
+  }
+  return n;
+}
 /* ================= 日推进（稿 §4.2 / §5.3）：GAME.on('time') 按 day 去重 ================= */
 function custDayTick(day) {
   if (typeof day !== 'number') day = custNowDay();
@@ -617,15 +637,8 @@ function custDayTick(day) {
 function _custDayStep(st, endedDay, newDay) {
   var list = custStoreList();
   var i, s;
-  /* 新出现的店补种子（稿 §4.3：品牌该层口碑 ×0.9） */
-  for (i = 0; i < list.length; i++) {
-    s = list[i];
-    if (!s || s.id == null || st.rep[s.id]) continue;
-    st.mix[s.id] = custMixOf(s);
-    var br = {};
-    for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; br[bs] = _custClamp(Math.round(custBrandRep(bs, st) * CUST_NEW_STORE_BRAND_W), CUST_INIT_MIN, CUST_INIT_MAX); }
-    st.rep[s.id] = br;
-  }
+  /* 新出现的店补种子（稿 §4.3，口径见 custSeedNewStores；开业当天已补种的此处跳过） */
+  custSeedNewStores(st);
   _custScanDelivery(st, endedDay);
   /* 投诉超 48 小时未处理：追加 −1 + 客服待办（稿 §5.3，XTASK 形状 {name,dept,owner,due,pr}） */
   for (i = 0; i < st.complaints.length; i++) {
@@ -801,7 +814,7 @@ var CUST = {
   addImpulse: custAddImpulse, addComplaint: custAddComplaint, handleComplaint: custHandleComplaint,
   notePriceChange: custNotePriceChange, noteNewDish: custNoteNewDish,
   applyCampaign: custApplyCampaign, segCurve: custSegCurve,   // 二期守卫
-  dayTick: custDayTick, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
+  dayTick: custDayTick, seedNewStores: custSeedNewStores, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {

@@ -10787,9 +10787,12 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; }
   // 到店
   const cStep = curveStep !== undefined ? curveStep : (SIM._curvePerMin[hour] * minutes);
-  /* 性能（v2.7 O10）：expectedTraffic 已缓存时直接取值，不调函数。守卫条件与
-   * expectedTraffic 内两级缓存键逐字一致（先校验系数子缓存 _expF*，再校验客流
-   * 缓存 _exp*），另含停业封店早退（函数内同一早退，返回 0）。限定 V1 分支：
+  /* 性能（v2.7 O10，v2.8 P2 收紧）：expectedTraffic 已缓存时直接取值，不调函数。
+   * 守卫校验两级缓存键（先系数子缓存 _expF*，再客流缓存 _expDay/_expHealth/
+   * _expSeats）；_expComp/_expRep/_expMenuF/_expMenuVer 四项不再比对——它们恒等于
+   * _expCompV/_expRepV/_expMenuFV/_expFMenuVer（expectedTraffic 同一次调用内两边
+   * 同值设定或早退时已相等；全仓 grep 无其他写点），旧守卫里是死比较。
+   * _expDay 保留：setSeed 删 _expDay 作失效触发器（天气重算）。限定 V1 分支：
    * lean 世界无 GAME、未加载 DISH，日内键稳定；全栈世界该分支不走。 */
   let _et;
   const _day10 = SIM.day;
@@ -10803,8 +10806,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
       && typeof GAME.state.dishes.menuVer === 'number')
       ? GAME.state.dishes.menuVer : 0;
     if (f._expFDay === _day10 && f._expFVer === _fver10 && f._expFMenuVer === _menuVer10
-      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10
-      && f._expComp === f._expCompV && f._expRep === Math.round(f._expRepV * 1000) && f._expMenuF === f._expMenuFV && f._expMenuVer === _menuVer10) {
+      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10) {
       _et = f._expTraffic;
     } else {
       _et = SIM.expectedTraffic(store, _day10, f);
@@ -10816,6 +10818,13 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   f.queue += n;
   const qcap = cfg.qcap;
   if (f.queue > qcap) { f.lost += f.queue - qcap; f.queue = qcap; }
+  /* 性能（v2.8 P1）：空转切片早退——本切片无新到店（n=0）且管道全空（排队/入座/
+   * 待做/制作中/待上菜/配送中/已上菜全为 0）时，后续环节数学上恒为无操作：
+   * 各累积器只随在店量变化（在店量为 0 时不变）；accDelivFrac 恒 <1 故分流 d=0；
+   * paidStep=0 故无结账事件。直接返回，状态逐位不变（实测 68 店世界每夜
+   * 0–5 时约 1,600 切片/天命中，约占 V1 调用 8%）。配送在场时不早退
+   * （delivFromFlow(store, 0) 的调用须保留）。 */
+  if (n === 0 && f.queue === 0 && f.seated === 0 && f.toCook === 0 && f.cooking === 0 && f.ready === 0 && f.delivering === 0 && f.served === 0 && !(typeof DELIV_READY !== 'undefined' && DELIV_READY)) return;
   // 入座（空位即入座）
   let m = Math.min(f.queue, Math.max(0, seats - f.seated)); f.queue -= m; f.seated += m;
   // 下单：入座后平均 3 分钟下单
@@ -13456,6 +13465,10 @@ function completePlan(p) {
     newStores.push({ ...base, mgr: mgrPool[i % mgrPool.length], area: kindArea(kind, p.id * 3 + i), seats: 40 + (i * 13) % 50, open: gameDateStr(), lease: '2030 年后', health: 88, cert: '齐全' });
   }
   GAME.mut.stores.addMany(newStores); /* 单张门店表：MOCK.stores 与 BIZ.storesX 同为 GAME.state.stores.list，只写一次 */
+  /* v2.8：开业当天即补种新店口碑（稿 §4.3 同口径，见 customer/customers.js
+   * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
+   * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
+  try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
   firePlanToast('🏪', p.city + ' ' + p.count + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家');
   refreshPlansUI();
 }
@@ -15406,7 +15419,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.7；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.8；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15422,7 +15435,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.7',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.8',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15494,7 +15507,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.7';
+var TWIN_GAME_VERSION = 'v2.8';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -16232,7 +16245,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.7');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.8');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -21437,6 +21450,26 @@ function _custDayStatsLostRate(storeId, day) {
   return null;
 }
 
+/* 新店补种（稿 §4.3：品牌该层口碑 ×0.9，钳 30–92）——日界与开业共用同一口径。
+ * v2.8：此前只在日界 _custDayStep 里补种，新店开业首日 rep 缺条目、首日口碑按
+ * 公式现算（custRepOf 回退初值），与次日界补种值不一致；现开业当天即补种
+ * （expand.js completePlan 在 addMany 后调用），首日即按真实值算。
+ * 只补缺条目的店，已有条目原样不动；返回补种店数。 */
+function custSeedNewStores(st) {
+  st = st || custState();
+  var list = custStoreList();
+  var n = 0;
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s || s.id == null || st.rep[s.id]) continue;
+    st.mix[s.id] = custMixOf(s);
+    var br = {};
+    for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; br[bs] = _custClamp(Math.round(custBrandRep(bs, st) * CUST_NEW_STORE_BRAND_W), CUST_INIT_MIN, CUST_INIT_MAX); }
+    st.rep[s.id] = br;
+    n++;
+  }
+  return n;
+}
 /* ================= 日推进（稿 §4.2 / §5.3）：GAME.on('time') 按 day 去重 ================= */
 function custDayTick(day) {
   if (typeof day !== 'number') day = custNowDay();
@@ -21454,15 +21487,8 @@ function custDayTick(day) {
 function _custDayStep(st, endedDay, newDay) {
   var list = custStoreList();
   var i, s;
-  /* 新出现的店补种子（稿 §4.3：品牌该层口碑 ×0.9） */
-  for (i = 0; i < list.length; i++) {
-    s = list[i];
-    if (!s || s.id == null || st.rep[s.id]) continue;
-    st.mix[s.id] = custMixOf(s);
-    var br = {};
-    for (var b = 0; b < CUST_SEGS.length; b++) { var bs = CUST_SEGS[b]; br[bs] = _custClamp(Math.round(custBrandRep(bs, st) * CUST_NEW_STORE_BRAND_W), CUST_INIT_MIN, CUST_INIT_MAX); }
-    st.rep[s.id] = br;
-  }
+  /* 新出现的店补种子（稿 §4.3，口径见 custSeedNewStores；开业当天已补种的此处跳过） */
+  custSeedNewStores(st);
   _custScanDelivery(st, endedDay);
   /* 投诉超 48 小时未处理：追加 −1 + 客服待办（稿 §5.3，XTASK 形状 {name,dept,owner,due,pr}） */
   for (i = 0; i < st.complaints.length; i++) {
@@ -21638,7 +21664,7 @@ var CUST = {
   addImpulse: custAddImpulse, addComplaint: custAddComplaint, handleComplaint: custHandleComplaint,
   notePriceChange: custNotePriceChange, noteNewDish: custNoteNewDish,
   applyCampaign: custApplyCampaign, segCurve: custSegCurve,   // 二期守卫
-  dayTick: custDayTick, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
+  dayTick: custDayTick, seedNewStores: custSeedNewStores, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {

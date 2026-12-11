@@ -241,6 +241,36 @@ test('brandRep 只派生：状态无 brandRep 字段；改一店口碑后品牌�
   expect(b1).toBeGreaterThan(b0);
 });
 
+test('v2.8 新店开业当天即补种口碑：completePlan 开业当日 rep 条目已存在，值与次日界补种口径一致', () => {
+  const g = fresh();
+  ev(g, 'GAME_CASH = 2000000');
+  ev(g, `const p = createPlan('广州', 1); globalThis.__p = p;`);
+  ev(g, 'approvePlanStage(__p)');
+  ev(g, 'advancePlan(__p, 100)');
+  ev(g, 'approvePlanStage(__p)');
+  ev(g, 'advancePlan(__p, 100)');
+  expect(ev(g, '__p.status')).toBe('done');
+  const newId = ev(g, `BIZ.storesX.filter(s => s.id >= 1000)[0].id`);
+  // 开业当天、未推进任何一日：rep 条目已存在（旧行为：缺条目，直至次日界才补种）
+  const repNow = snap(g).rep[newId];
+  expect(repNow).toBeTruthy();
+  for (const s of SEGS) { expect(typeof repNow[s]).toBe('number'); expect(repNow[s]).toBeGreaterThanOrEqual(30); expect(repNow[s]).toBeLessThanOrEqual(92); }
+  expect(snap(g).mix[newId]).toBeTruthy();
+  // 对照世界：同夹具、同店（id/商圈/业态/rating/health/seats 与开业新店一致：
+  // 计划 id 1、1 家店 → id 1020、海珠客村、茶饮、rating 4.3、health 88、seats 40），
+  // 不走开业路径，只算次日界补种口径 = 品牌口碑 ×0.9（钳 30–92）
+  const g2 = fresh();
+  ev(g2, `GAME.state.stores.list.push({ id: ${newId}, name: '行无疆·海珠客村店', city: '广州', zone: '海珠客村', kind: '茶饮', rating: 4.3, health: 88, seats: 40 }); GAME.state.stores.total = 69;`);
+  expect(ev(g2, `GAME.state.customers.rep[${newId}]`)).toBeUndefined(); // 对照：未补种前缺条目
+  const seeded = {};
+  for (const s of SEGS) seeded[s] = ev(g2, `Math.max(30, Math.min(92, Math.round(custBrandRep('${s}') * 0.9)))`);
+  expect(repNow).toEqual(seeded);
+  // 次日界不再重复补种：推进一日后，新店 rep 只按目标值漂移一日（health 88 → 目标 58.25，涨慢 k=0.03）
+  tick(g, 215);
+  const after = snap(g).rep[newId];
+  for (const s of SEGS) expect(after[s]).toBeCloseTo(seeded[s] + (58.25 - seeded[s]) * 0.03, 3);
+});
+
 test('新店继承品牌口碑 ×0.9：日推进补种子时按当时品牌各层口碑 ×0.9（钳 30–92）', () => {
   const g = fresh();
   ev(g, `GAME.state.stores.list.push({ id: 5, name: '行无疆·新店', city: '广州', zone: '珠江新城', kind: '快餐', rating: 4.2, health: 80, seats: 40 }); GAME.state.stores.total = 69;`);

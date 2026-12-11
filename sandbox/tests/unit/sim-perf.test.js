@@ -12,6 +12,11 @@
  *   优化前中位数约 956ms，v2.2 四项优化后约 631–689ms；1200ms ≈ 典型值 1.8×、极端负载
  *   下实测中位数 979ms 的 1.2×。0.15 秒目标只对 lean/bench 世界成立，全栈永远达不到
  *   （顾客 Agent 逐人选店 + 逐客事件是模型本身，不是可优化掉的浪费），已废止。
+ * - fresh（新鲜世界，v2.8 report-only，只报数、不设门禁）：11 个全新 mkLean(68)
+ *   世界，种子 42+i，不预热、直接计时首个 SIM.tick(1440)（第 214 天，含 JIT 冷启动）；
+ *   报中位数/均值，不做预算断言——新鲜世界 lean 中位数 156.6ms 已超 150ms 预算，
+ *   现有验收口径（预热后同世界 5 次中位数）会低估首日耗时。预算与验收口径不变，
+ *   详见 PERF-BUDGET-V22.md §7。
  * - 去抖：断言失败时重测 1 次（再取 5 次中位数），两次都超才判失败。共享 1.5 核 VM 上
  *   邻进程抢占会让单次中位数膨胀 2–3 倍（实测 lean 同进程 131ms→380ms、全栈
  *   631ms→979ms），重测是去噪不是放水；两次独立中位数都超预算说明真回归。两次结果都会打印，便于事后区分
@@ -198,9 +203,47 @@ function medianDayMsWithRetry(n, budgetMs, label) {
   return Math.min(first, second);
 }
 
-test('性能预算：68 家店快进 1 天 ≤150ms、200 家店 ≤550ms（预热后 5 次中位数，失败重测 1 次）', () => {
+/* v2.8：68 店与 200 店预算断言拆为独立用例——此前同处一个用例，68 店先失败时
+ * 200 店断言从未执行。预算数字与重试规则一字不动（68 店 ≤150ms、200 店 ≤550ms，
+ * 预热后 5 次中位数，失败重测 1 次取较小者）。 */
+test('性能预算：68 家店快进 1 天 ≤150ms（预热后 5 次中位数，失败重测 1 次）', () => {
   expect(medianDayMsWithRetry(68, 150, '68 店')).toBeLessThan(150);
+}, 120000);
+
+test('性能预算：200 家店快进 1 天 ≤550ms（预热后 5 次中位数，失败重测 1 次）', () => {
   expect(medianDayMsWithRetry(200, 550, '200 店')).toBeLessThan(550);
+}, 120000);
+
+/* ===== v2.8：新鲜世界口径（report-only，只报数、不设门禁） =====
+ * 背景：lean 现有验收口径是「同一世界预热 1 天后连续测 5 次取中位数」，JIT 已热；
+ * 真实首日（新开存档第 1 天）是全新世界 + JIT 冷启动，首日快进耗时更高——
+ * 新鲜世界 lean 中位数 156.6ms，已超 150ms 预算（见 PERF-BUDGET-V22.md §7）。
+ * 本用例只报数：11 个全新 mkLean(68) 世界，种子 42+i，每个世界不预热、直接
+ * 计时首个 SIM.tick(1440)（第 214 天）；世界构造（vm 上下文 + sim.js 载入）
+ * 不计入耗时，只计 tick 本身（含 JIT 冷启动）。报中位数/均值/11 次分布。
+ * 刻意无预算断言（唯一的两个断言只是测量有效性：11 次都有数、中位数为正有限数，
+ * 防止静默测到空转）；lean 150ms / 200 店 550ms / 全栈 1200ms 预算与验收测试一字不动。 */
+function freshWorldDayMs(n, count) {
+  const wall = [];
+  for (let i = 0; i < count; i++) {
+    const g = mkLean(n);
+    ev(g, `SIM.setSeed(${42 + i});`);
+    const t0 = performance.now();
+    ev(g, 'SIM.tick(1440)');
+    wall.push(performance.now() - t0);
+  }
+  wall.sort((a, b) => a - b);
+  const mean = wall.reduce((a, b) => a + b, 0) / wall.length;
+  const median = wall[Math.floor(wall.length / 2)];
+  console.log(`[perf] 新鲜世界 ${n} 家店首日快进（无预热、JIT 冷启动）：中位数 ${median.toFixed(1)}ms、均值 ${mean.toFixed(1)}ms（${count} 个新鲜世界 ${wall.map(x => x.toFixed(0)).join('/')}）`);
+  return { median, mean, runs: wall };
+}
+
+test('性能口径（新鲜世界，report-only）：68 店首日快进耗时只报数、不设门禁', () => {
+  const r = freshWorldDayMs(68, 11);
+  expect(r.runs).toHaveLength(11);
+  expect(Number.isFinite(r.median)).toBe(true);
+  expect(r.median).toBeGreaterThan(0);
 }, 120000);
 
 /* ===== v2.2 性能预算专项：全栈 68 店快进回归 =====

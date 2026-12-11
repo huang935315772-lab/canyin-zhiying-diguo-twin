@@ -1544,9 +1544,12 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; }
   // 到店
   const cStep = curveStep !== undefined ? curveStep : (SIM._curvePerMin[hour] * minutes);
-  /* 性能（v2.7 O10）：expectedTraffic 已缓存时直接取值，不调函数。守卫条件与
-   * expectedTraffic 内两级缓存键逐字一致（先校验系数子缓存 _expF*，再校验客流
-   * 缓存 _exp*），另含停业封店早退（函数内同一早退，返回 0）。限定 V1 分支：
+  /* 性能（v2.7 O10，v2.8 P2 收紧）：expectedTraffic 已缓存时直接取值，不调函数。
+   * 守卫校验两级缓存键（先系数子缓存 _expF*，再客流缓存 _expDay/_expHealth/
+   * _expSeats）；_expComp/_expRep/_expMenuF/_expMenuVer 四项不再比对——它们恒等于
+   * _expCompV/_expRepV/_expMenuFV/_expFMenuVer（expectedTraffic 同一次调用内两边
+   * 同值设定或早退时已相等；全仓 grep 无其他写点），旧守卫里是死比较。
+   * _expDay 保留：setSeed 删 _expDay 作失效触发器（天气重算）。限定 V1 分支：
    * lean 世界无 GAME、未加载 DISH，日内键稳定；全栈世界该分支不走。 */
   let _et;
   const _day10 = SIM.day;
@@ -1560,8 +1563,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
       && typeof GAME.state.dishes.menuVer === 'number')
       ? GAME.state.dishes.menuVer : 0;
     if (f._expFDay === _day10 && f._expFVer === _fver10 && f._expFMenuVer === _menuVer10
-      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10
-      && f._expComp === f._expCompV && f._expRep === Math.round(f._expRepV * 1000) && f._expMenuF === f._expMenuFV && f._expMenuVer === _menuVer10) {
+      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10) {
       _et = f._expTraffic;
     } else {
       _et = SIM.expectedTraffic(store, _day10, f);
@@ -1573,6 +1575,13 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   f.queue += n;
   const qcap = cfg.qcap;
   if (f.queue > qcap) { f.lost += f.queue - qcap; f.queue = qcap; }
+  /* 性能（v2.8 P1）：空转切片早退——本切片无新到店（n=0）且管道全空（排队/入座/
+   * 待做/制作中/待上菜/配送中/已上菜全为 0）时，后续环节数学上恒为无操作：
+   * 各累积器只随在店量变化（在店量为 0 时不变）；accDelivFrac 恒 <1 故分流 d=0；
+   * paidStep=0 故无结账事件。直接返回，状态逐位不变（实测 68 店世界每夜
+   * 0–5 时约 1,600 切片/天命中，约占 V1 调用 8%）。配送在场时不早退
+   * （delivFromFlow(store, 0) 的调用须保留）。 */
+  if (n === 0 && f.queue === 0 && f.seated === 0 && f.toCook === 0 && f.cooking === 0 && f.ready === 0 && f.delivering === 0 && f.served === 0 && !(typeof DELIV_READY !== 'undefined' && DELIV_READY)) return;
   // 入座（空位即入座）
   let m = Math.min(f.queue, Math.max(0, seats - f.seated)); f.queue -= m; f.seated += m;
   // 下单：入座后平均 3 分钟下单

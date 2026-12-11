@@ -134,6 +134,10 @@ function completePlan(p) {
     newStores.push({ ...base, mgr: mgrPool[i % mgrPool.length], area: kindArea(kind, p.id * 3 + i), seats: 40 + (i * 13) % 50, open: gameDateStr(), lease: '2030 年后', health: 88, cert: '齐全' });
   }
   GAME.mut.stores.addMany(newStores); /* 单张门店表：MOCK.stores 与 BIZ.storesX 同为 GAME.state.stores.list，只写一次 */
+  /* v2.8：开业当天即补种新店口碑（稿 §4.3 同口径，见 customer/customers.js
+   * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
+   * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
+  try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
   firePlanToast('🏪', p.city + ' ' + p.count + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家');
   refreshPlansUI();
 }
