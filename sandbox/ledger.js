@@ -67,6 +67,13 @@ function _sim2State() {
 function sim2Ensure() {
   var st = _sim2State();
   if (!st) return null;
+  /* 性能（v2.7 O2）：快路径——完整初始化后在 st.sim2 上置 _ensured 标志，
+   * 入口先查标志命中直接返回，跳过十余项字段补齐检查。等价性：标志只在本次
+   * 完整初始化末尾置位；sim2 对象被整体替换（save.js 恢复、SIM._sim2 懒建）
+   * 时新对象无标志，走完整初始化；save.js 恢复入口另行清标志（旧档 money
+   * 被原地覆盖时不跳过修复）。 */
+  var _s2fast = st.sim2;
+  if (_s2fast && _s2fast._ensured === true) return st;
   var m = st.money;
   if (!m || typeof m !== 'object') return null;
   if (!Array.isArray(m.journal)) m.journal = [];
@@ -100,6 +107,7 @@ function sim2Ensure() {
   }
   if (typeof m.openingC !== 'number' || !isFinite(m.openingC)) m.openingC = Math.round((+m.cash || 0) * 100);
   s2.aggSeeded = true; /* journalDaily 聚合层已就绪（阶段 1 的日结单在此之上长） */
+  s2._ensured = true; /* v2.7 O2：完整初始化完成，快路径标志（见函数头注释） */
   return st;
 }
 

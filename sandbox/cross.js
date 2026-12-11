@@ -1,7 +1,9 @@
 /* ================= 总部 · 8 大跨部门管理系统 ================= */
+/* v2.4：城市面板订阅（原在扩张计划块内，expand.js 纳入 BLOCKS 前移到块外，行为不变） */
+if (typeof GAME !== 'undefined' && GAME.on && typeof refreshCityPanel === 'function') { GAME.on('stores', refreshCityPanel); GAME.on('time', refreshCityPanel); }
 const CROSS = [
   { id: 'appr', name: '企业审批中心', ic: 'scale', desc: '采购 · 付款 · 招聘 · 预算 · 合同 · 投资 · 门店建设', stat: () => '待审批 ' + apprCount() + ' 件' },
-  { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '新店建设 · 系统开发 · 品牌活动 · 组织改革', stat: () => '进行中 ' + XPROJ.filter(p => p.st === '进行中').length + ' 个' },
+  { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '新店建设 · 系统开发 · 品牌活动 · 组织改革', stat: () => '进行中 ' + projAll().filter(p => p.status === '进行中').length + ' 个' },
   { id: 'meet', name: '企业会议管理中心', ic: 'users', desc: '会议安排 · 议题 · 纪要 · 决议与任务追踪', stat: () => '待召开 ' + XMEET.filter(m => m.st === '待召开').length + ' 场' },
   { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '制度发布 · 修订 · 版本管理 · 员工签收 · 执行检查', stat: () => '制度 42 项 · 签收率 91%' },
   { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '合同 · 证照 · 财务凭证 · 员工档案 · 项目文件', stat: () => '已归档 1,786 份' },
@@ -96,18 +98,6 @@ function crossSys(B, id) {
   if (id === 'task') return crossTask(B);
   if (id === 'perf') return crossPerf(B);
   if (id === 'risk') return crossRisk(B);
-}
-function crossProj(B) {
-  const live = PLANS.filter(p => p.status !== 'cancelled').map(p => ({ name: p.city + ' ' + p.count + ' 家新店建设', type: '新店建设', dept: '拓展建设中心', lead: '郑强', pr: Math.round(p.stages.filter(s => s.status === 'done').length / p.stages.length * 100), st: p.status === 'done' ? '已完成' : '进行中', due: p.createdDay + 23, bud: p.cost / 10000, live: p.id }));
-  const rows = [...live, ...XPROJ];
-  const doing = rows.filter(p => p.st === '进行中').length, doneN = rows.filter(p => p.st === '已完成').length;
-  B.innerHTML = crossBack(B) + kvCard('项目总览', [['在管项目', rows.length + ' 个'], ['进行中', doing + ' 个'], ['已完成', doneN + ' 个'], ['在建投资', '¥' + rows.filter(p => p.st !== '已完成').reduce((n, p) => n + p.bud, 0).toFixed(0) + ' 万']]) +
-    '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建项目</h4><div class="formGrid"><div><label>项目名称</label><input id="pjName" placeholder="如：深圳海岸城 2 店建设"></div><div><label>类型</label><select id="pjType"><option>新店建设</option><option>系统开发</option><option>品牌活动</option><option>组织改革</option></select></div><div><label>负责部门</label><select id="pjDept">' + DEPTS.map(d => '<option>' + d.name + '</option>').join('') + '</select></div><div><label>&nbsp;</label><button class="actBtn" id="pjAdd">立项</button></div></div></div>' +
-    plCard('项目全生命周期', [{ t: '项目' }, { t: '类型' }, { t: '负责部门' }, { t: '进度', r: 1 }, { t: '状态' }, { t: '截止', r: 1 }, { t: '' }], rows.map((p, i) => [p.name + (p.live ? ' <span class="pill" style="margin-left:4px">扩张计划</span>' : ''), p.type, p.dept, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + p.pr + '%"></i></span></span> ' + p.pr + '%', p.st === '已完成' ? '<span class="pill">已完成</span>' : p.st === '立项' ? '<span class="pill mid">立项</span>' : '<span class="pill mid">进行中</span>', fmtDate(p.due), p.live ? '<button class="actBtn" data-gopipe="' + p.live + '">查看流程</button>' : p.st !== '已完成' ? '<button class="actBtn" data-pj2="' + i + '">推进 +5%</button>' : '']));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  $('#pjAdd').addEventListener('click', () => { const nm = $('#pjName').value.trim(); if (!nm) { toastMsg('请填写项目名称。'); return; } XPROJ.unshift({ name: nm, type: $('#pjType').value, dept: $('#pjDept').value, lead: '待定', pr: 0, st: '立项', due: gDay + 30, bud: 0 }); toastMsg('✔ 项目「' + nm + '」已立项。'); crossProj(B); });
-  B.querySelectorAll('[data-pj2]').forEach(b => b.addEventListener('click', () => { const p = rows[+b.dataset.pj2]; if (p.live) return; p.pr = Math.min(100, p.pr + 5); if (p.pr >= 100) { p.st = '已完成'; toastMsg('✔ 「' + p.name + '」已验收完成。'); } crossProj(B); }));
-  B.querySelectorAll('[data-gopipe]').forEach(b => b.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); }));
 }
 function crossMeet(B) {
   B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +

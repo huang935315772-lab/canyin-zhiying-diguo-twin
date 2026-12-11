@@ -152,9 +152,17 @@ function _dishLedger(st, entry) {
 }
 
 /* ================= 状态：GAME.state.dishes 唯一来源，懒种子（稿 §2） ================= */
+/* 性能（v2.7 O5）：对象身份快路径——GAME.state.dishes 与上次返回是同一对象时
+ * 直接返回，跳过约 18 项补齐检查 + Object.keys(stock)；对象换了（新档/读档）
+ * 则走完整检查。等价性：补齐只针对新档/旧档缺字段；运行中无代码删改本域字段
+ * 后靠反复调 dishState() 修复（GAME.state.dishes 只在 dishState 新建与
+ * save.js 恢复时整体赋值，且恢复后 dishRestore() 走完整检查），同一对象
+ * 的字段只由域内函数按契约改写，快路径不跳过任何一次应有的修复。 */
+var _dishStateLastObj = null, _dishStateLastSt = null;
 function dishState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null; } catch (e) { st = null; }
+  if (st && st === _dishStateLastObj) return _dishStateLastSt;
   if (!st) {
     st = {
       library: [], menu: [], team: [], trials: {}, rivalHits: [], stockUse: {},
@@ -193,6 +201,7 @@ function dishState() {
   if (!Object.keys(st.stock).length) dishShadowInit(st);
   if (!st.library.length) dishSeedLibrary(st);
   if (!st.team.length) dishSeedTeam(st);
+  _dishStateLastObj = st; _dishStateLastSt = st; /* v2.7 O5：记下本次返回的对象身份 */
   return st;
 }
 /* 种子一：BIZ.menuTop 5 道迁入菜品库（稿 §2.1：销量/售价用原值，stage 直接给「稳定」） */
@@ -865,7 +874,12 @@ function dishTakeFoodDeltaC(storeId) {
  * 一期（稿 §10）：爆款只记录不拉客流、新品新鲜感只作用于归属权重——本函数
  * 一期只含售罄损失一项；置 DISH_PHASE2_TRAFFIC=true 后全量生效。
  * 缓存键口径：拼接方须把 dishState().menuVer 加进 expectedTraffic 的缓存键
- * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。 */
+ * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。
+ * 性能（v2.7 O4b）：_libById 建表缓存在模块级（不进存档），键为（菜品域对象，
+ * st.seq，library 长度）；library 只增不减、新增必 bump seq，失效即重建。
+ * 只缓存建表过程，不缓存返回值——soldToday 在日内随订单累积，菜单系数日内
+ * 是漂移的，记值会改数值。 */
+var _dishLibByIdCache = { st: null, seq: -1, len: -1, table: null };
 function dishMenuFactor(store, day) {
   var st = dishState();
   /* 性能（v2.2 性能专项）：本函数在需求切片路径上每店每切片都被调（全栈日约 3900 次），
@@ -873,8 +887,14 @@ function dishMenuFactor(store, day) {
    * Object.keys(stock)），每天约 3.9 万次多余调用。改成本地一次建表查同一份 st.library，
    * 返回值与 dishById 逐位一致（dishById 即按 id 线性找 st.library；查不到时本地表
    * 得 undefined，与 dishById 的 null 同为 falsy，各处 d ? / d && 守卫行为不变）。 */
-  var _libById = {};
-  for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
+  var _libById;
+  if (_dishLibByIdCache.st === st && _dishLibByIdCache.seq === st.seq && _dishLibByIdCache.len === st.library.length) {
+    _libById = _dishLibByIdCache.table;
+  } else {
+    _libById = {};
+    for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
+    _dishLibByIdCache = { st: st, seq: st.seq, len: st.library.length, table: _libById };
+  }
   var loss = 0;
   var soldoutIds = Object.keys(st._soldout || {});
   if (soldoutIds.length) {

@@ -8965,6 +8965,13 @@ function _sim2State() {
 function sim2Ensure() {
   var st = _sim2State();
   if (!st) return null;
+  /* 性能（v2.7 O2）：快路径——完整初始化后在 st.sim2 上置 _ensured 标志，
+   * 入口先查标志命中直接返回，跳过十余项字段补齐检查。等价性：标志只在本次
+   * 完整初始化末尾置位；sim2 对象被整体替换（save.js 恢复、SIM._sim2 懒建）
+   * 时新对象无标志，走完整初始化；save.js 恢复入口另行清标志（旧档 money
+   * 被原地覆盖时不跳过修复）。 */
+  var _s2fast = st.sim2;
+  if (_s2fast && _s2fast._ensured === true) return st;
   var m = st.money;
   if (!m || typeof m !== 'object') return null;
   if (!Array.isArray(m.journal)) m.journal = [];
@@ -8998,6 +9005,7 @@ function sim2Ensure() {
   }
   if (typeof m.openingC !== 'number' || !isFinite(m.openingC)) m.openingC = Math.round((+m.cash || 0) * 100);
   s2.aggSeeded = true; /* journalDaily 聚合层已就绪（阶段 1 的日结单在此之上长） */
+  s2._ensured = true; /* v2.7 O2：完整初始化完成，快路径标志（见函数头注释） */
   return st;
 }
 
@@ -10766,7 +10774,30 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; }
   // 到店
   const cStep = curveStep !== undefined ? curveStep : (SIM._curvePerMin[hour] * minutes);
-  f.acc += SIM.expectedTraffic(store, SIM.day, f) * cStep * f._jitter;
+  /* 性能（v2.7 O10）：expectedTraffic 已缓存时直接取值，不调函数。守卫条件与
+   * expectedTraffic 内两级缓存键逐字一致（先校验系数子缓存 _expF*，再校验客流
+   * 缓存 _exp*），另含停业封店早退（函数内同一早退，返回 0）。限定 V1 分支：
+   * lean 世界无 GAME、未加载 DISH，日内键稳定；全栈世界该分支不走。 */
+  let _et;
+  const _day10 = SIM.day;
+  if (store && typeof store.crisisClosedUntil === 'number' && _day10 <= store.crisisClosedUntil) _et = 0;
+  else {
+    const _health10 = (typeof store.health === 'number') ? store.health : 80;
+    const _seats10 = store.seats || 40;
+    const _fver10 = (typeof GAME !== 'undefined' && GAME && typeof GAME.version === 'function') ? GAME.version() : 0;
+    const _menuVer10 = (typeof DISH_READY !== 'undefined' && DISH_READY
+      && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes
+      && typeof GAME.state.dishes.menuVer === 'number')
+      ? GAME.state.dishes.menuVer : 0;
+    if (f._expFDay === _day10 && f._expFVer === _fver10 && f._expFMenuVer === _menuVer10
+      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10
+      && f._expComp === f._expCompV && f._expRep === Math.round(f._expRepV * 1000) && f._expMenuF === f._expMenuFV && f._expMenuVer === _menuVer10) {
+      _et = f._expTraffic;
+    } else {
+      _et = SIM.expectedTraffic(store, _day10, f);
+    }
+  }
+  f.acc += _et * cStep * f._jitter;
   let n = Math.floor(f.acc); f.acc -= n;
   f.todayArrived += n; f.arrived += n; SIM.today.customers += n;
   f.queue += n;
@@ -13614,6 +13645,53 @@ function crossSys(B, id) {
   if (id === 'perf') return crossPerf(B);
   if (id === 'risk') return crossRisk(B);
 }
+function crossMeet(B) {
+  B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：2027年1月6日 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
+    plCard('会议列表', [{ t: '会议' }, { t: '时间' }, { t: '参会部门' }, { t: '主持人' }, { t: '纪要' }, { t: '决议任务', r: 1 }, { t: '' }], XMEET.map((m, i) => [m.name, m.when, m.depts, m.host, m.st === '已归档' ? '<span style="color:#7BC98F">已归档</span>' : '<span class="pill mid">待召开</span>', m.res + ' 项', m.st === '待召开' ? '<button class="actBtn" data-mn="' + i + '">写纪要</button>' : '']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  $('#mtAdd').addEventListener('click', () => { const nm = $('#mtName').value.trim(); if (!nm) { toastMsg('请填写会议名称。'); return; } XMEET.unshift({ name: nm, when: $('#mtWhen').value || '待定', depts: $('#mtDepts').value, host: '待定', st: '待召开', res: 0 }); toastMsg('✔ 会议「' + nm + '」已发起，邀请已发送。'); crossMeet(B); });
+  B.querySelectorAll('[data-mn]').forEach(b => b.addEventListener('click', () => { const m = XMEET[+b.dataset.mn]; m.st = '已归档'; m.res = 2; XTASK.unshift({ name: '执行「' + m.name + '」决议', dept: m.depts.split(' + ')[0] + '中心', owner: m.host, due: gDay + 3, pr: 0 }); toastMsg('✔ 「' + m.name + '」纪要已归档 · 2 项决议任务已下发至任务督办中心。'); crossMeet(B); }));
+}
+function crossReg(B) {
+  B.innerHTML = crossBack(B) + kvCard('制度总览', [['现行制度', '42 项'], ['平均签收率', '91%'], ['本月修订', '3 项'], ['最近执行检查', '本月 12 日 · 合格率 94% · 整改 2 项']]) +
+    plCard('制度清单', [{ t: '制度' }, { t: '版本' }, { t: '发布部门' }, { t: '生效日期' }, { t: '签收率', r: 1 }, { t: '' }], XREG.map((r, i) => [r.name, 'V' + r.ver, r.dept, r.eff, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + r.sign + '%"></i></span></span> ' + r.sign + '%', '<button class="actBtn" data-rv="' + i + '">修订</button>']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', () => { const r = XREG[+b.dataset.rv]; r.ver = (+r.ver + 0.1).toFixed(1); r.sign = 62; toastMsg('✔ 「' + r.name + '」已发布 V' + r.ver + '，待全员重新签收。'); crossReg(B); }));
+}
+function crossArch(B) {
+  B.innerHTML = crossBack(B) + '<div class="kpiRow">' + [['合同', '486 份'], ['证照', '128 份'], ['财务凭证', '342 份'], ['员工档案', '515 份'], ['项目文件', '315 份']].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
+    '<div class="toolRow" style="margin-bottom:10px"><input id="arQ" placeholder="搜索档案名称 / 类别 / 部门…" style="flex:1"></div>' +
+    '<div id="arTbl">' + plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], XARCH.map((a, i) => [a[0], a[1], a[2], a[3], a[4], '<button class="actBtn" data-bw="' + i + '">借阅</button>'])) + '</div>';
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  const draw = q => { const list = XARCH.map((a, i) => ({ a, i })).filter(x => !q || (x.a[0] + x.a[1] + x.a[2]).includes(q)); $('#arTbl').innerHTML = plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], list.map(x => [x.a[0], x.a[1], x.a[2], x.a[3], x.a[4], '<button class="actBtn" data-bw="' + x.i + '">借阅</button>'])); wireBw(); };
+  const wireBw = () => B.querySelectorAll('[data-bw]').forEach(b => b.addEventListener('click', () => { b.textContent = '已借出'; b.disabled = true; toastMsg('✔ 「' + XARCH[+b.dataset.bw][0] + '」已借出，归还期限 7 天。'); }));
+  wireBw();
+  $('#arQ').addEventListener('input', e => draw(e.target.value.trim()));
+}
+function crossTask(B) {
+  const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
+  const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
+  B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
+  B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
+}
+function crossPerf(B) {
+  const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
+  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 14'], ['绩效奖金池', '¥38.6 万']]) +
+    plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
+}
+function crossRisk(B) {
+  const risks = XRISK();
+  B.innerHTML = crossBack(B) + '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px">' + risks.map(r => '<div class="miniCard glass" style="margin:0"><h4>' + r.cat + '风险 ' + lvPill(r.lv) + '</h4><div style="font-size:12px;color:var(--mut);font-weight:700">' + r.ind + '</div></div>').join('') + '</div>' +
+    plCard('在控风险预警', [{ t: '预警' }, { t: '类别' }, { t: '级别' }, { t: '触发部门' }, { t: '发现' }, { t: '' }], XWARN.map((w, i) => [w.name, w.cat, lvPill(w.lv), w.dept, w.when, '<button class="actBtn" data-wx="' + i + '">处理</button>']));
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条预警先记下了，去出事的那家门店里看看情况再动手。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
+}
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -13831,54 +13909,6 @@ function renderProjDetail(B) {
     const cb = $('#closeBtn'); if (cb) cb.addEventListener('click', () => { p.status = '已结项'; toastMsg('✔ 项目「' + p.name + '」已归档结项。'); renderProjDetail(B); });
   }
 }
-function crossMeet(B) {
-  B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
-    '<div class="miniCard glass" style="margin-bottom:12px"><h4>发起会议</h4><div class="formGrid"><div><label>会议名称</label><input id="mtName" placeholder="如：Q4 经营目标研讨会"></div><div><label>时间</label><input id="mtWhen" placeholder="如：2027年1月6日 10:00"></div><div><label>参会部门</label><select id="mtDepts"><option>运营 + 财务 + 人力</option><option>拓展 + 战略 + 财务</option><option>质量安全 + 运营</option><option>全体部门</option></select></div><div><label>&nbsp;</label><button class="actBtn" id="mtAdd">发起</button></div></div></div>' +
-    plCard('会议列表', [{ t: '会议' }, { t: '时间' }, { t: '参会部门' }, { t: '主持人' }, { t: '纪要' }, { t: '决议任务', r: 1 }, { t: '' }], XMEET.map((m, i) => [m.name, m.when, m.depts, m.host, m.st === '已归档' ? '<span style="color:#7BC98F">已归档</span>' : '<span class="pill mid">待召开</span>', m.res + ' 项', m.st === '待召开' ? '<button class="actBtn" data-mn="' + i + '">写纪要</button>' : '']));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  $('#mtAdd').addEventListener('click', () => { const nm = $('#mtName').value.trim(); if (!nm) { toastMsg('请填写会议名称。'); return; } XMEET.unshift({ name: nm, when: $('#mtWhen').value || '待定', depts: $('#mtDepts').value, host: '待定', st: '待召开', res: 0 }); toastMsg('✔ 会议「' + nm + '」已发起，邀请已发送。'); crossMeet(B); });
-  B.querySelectorAll('[data-mn]').forEach(b => b.addEventListener('click', () => { const m = XMEET[+b.dataset.mn]; m.st = '已归档'; m.res = 2; XTASK.unshift({ name: '执行「' + m.name + '」决议', dept: m.depts.split(' + ')[0] + '中心', owner: m.host, due: gDay + 3, pr: 0 }); toastMsg('✔ 「' + m.name + '」纪要已归档 · 2 项决议任务已下发至任务督办中心。'); crossMeet(B); }));
-}
-function crossReg(B) {
-  B.innerHTML = crossBack(B) + kvCard('制度总览', [['现行制度', '42 项'], ['平均签收率', '91%'], ['本月修订', '3 项'], ['最近执行检查', '本月 12 日 · 合格率 94% · 整改 2 项']]) +
-    plCard('制度清单', [{ t: '制度' }, { t: '版本' }, { t: '发布部门' }, { t: '生效日期' }, { t: '签收率', r: 1 }, { t: '' }], XREG.map((r, i) => [r.name, 'V' + r.ver, r.dept, r.eff, '<span style="display:inline-block;width:70px"><span class="bar2"><i style="width:' + r.sign + '%"></i></span></span> ' + r.sign + '%', '<button class="actBtn" data-rv="' + i + '">修订</button>']));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', () => { const r = XREG[+b.dataset.rv]; r.ver = (+r.ver + 0.1).toFixed(1); r.sign = 62; toastMsg('✔ 「' + r.name + '」已发布 V' + r.ver + '，待全员重新签收。'); crossReg(B); }));
-}
-function crossArch(B) {
-  B.innerHTML = crossBack(B) + '<div class="kpiRow">' + [['合同', '486 份'], ['证照', '128 份'], ['财务凭证', '342 份'], ['员工档案', '515 份'], ['项目文件', '315 份']].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:19px">' + k[1] + '</div></div>').join('') + '</div>' +
-    '<div class="toolRow" style="margin-bottom:10px"><input id="arQ" placeholder="搜索档案名称 / 类别 / 部门…" style="flex:1"></div>' +
-    '<div id="arTbl">' + plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], XARCH.map((a, i) => [a[0], a[1], a[2], a[3], a[4], '<button class="actBtn" data-bw="' + i + '">借阅</button>'])) + '</div>';
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  const draw = q => { const list = XARCH.map((a, i) => ({ a, i })).filter(x => !q || (x.a[0] + x.a[1] + x.a[2]).includes(q)); $('#arTbl').innerHTML = plCard('档案目录', [{ t: '档案名称' }, { t: '类别' }, { t: '归档部门' }, { t: '归档日期' }, { t: '密级' }, { t: '' }], list.map(x => [x.a[0], x.a[1], x.a[2], x.a[3], x.a[4], '<button class="actBtn" data-bw="' + x.i + '">借阅</button>'])); wireBw(); };
-  const wireBw = () => B.querySelectorAll('[data-bw]').forEach(b => b.addEventListener('click', () => { b.textContent = '已借出'; b.disabled = true; toastMsg('✔ 「' + XARCH[+b.dataset.bw][0] + '」已借出，归还期限 7 天。'); }));
-  wireBw();
-  $('#arQ').addEventListener('input', e => draw(e.target.value.trim()));
-}
-function crossTask(B) {
-  const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
-  const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
-  B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
-    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
-  B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
-}
-function crossPerf(B) {
-  const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
-  B.innerHTML = crossBack(B) + kvCard('考核周期', [['本月考核', '进行中'], ['截止', fmtDate(gDay + 5)], ['已提交部门', '9 / 14'], ['绩效奖金池', '¥38.6 万']]) +
-    plCard('部门绩效排名', [{ t: '排名' }, { t: '部门' }, { t: 'KPI 评分', r: 1 }, { t: '目标完成率', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '' }], rank.map((d, i) => { const ef = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff; const comp = Math.min(99, 82 + (ef - 85)); const lv = ef >= 93 ? '<span class="pill">S</span>' : ef >= 90 ? '<span class="pill">A</span>' : '<span class="pill mid">B</span>'; const cf = ef >= 93 ? '×1.5' : ef >= 90 ? '×1.2' : '×1.0'; return [i + 1, d.name, ef + ' 分', comp + '%', lv, cf, '<button class="actBtn" data-mt="' + i + '">绩效面谈</button>']; }));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-mt]').forEach(b => b.addEventListener('click', () => { toastMsg('✔ 已安排与 ' + rank[+b.dataset.mt].name + '总监的绩效面谈，本周四 15:00。'); }));
-}
-function crossRisk(B) {
-  const risks = XRISK();
-  B.innerHTML = crossBack(B) + '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px">' + risks.map(r => '<div class="miniCard glass" style="margin:0"><h4>' + r.cat + '风险 ' + lvPill(r.lv) + '</h4><div style="font-size:12px;color:var(--mut);font-weight:700">' + r.ind + '</div></div>').join('') + '</div>' +
-    plCard('在控风险预警', [{ t: '预警' }, { t: '类别' }, { t: '级别' }, { t: '触发部门' }, { t: '发现' }, { t: '' }], XWARN.map((w, i) => [w.name, w.cat, lvPill(w.lv), w.dept, w.when, '<button class="actBtn" data-wx="' + i + '">处理</button>']));
-  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条预警先记下了，去出事的那家门店里看看情况再动手。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
-}
-
 /* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */
 const APPR_TYPES = [
   { type: '采购申请', dept: '供应链中心', exec: '执行采购', money: true },
@@ -15363,7 +15393,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.6；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.7；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15379,7 +15409,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.6',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.7',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15451,7 +15481,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.6';
+var TWIN_GAME_VERSION = 'v2.7';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -15862,6 +15892,10 @@ function twinSaveRestorePayload(payload) {
   }
   if (g && g.sim2 && typeof g.sim2 === 'object') {
     try { GAME.state.sim2 = _saveClone(g.sim2); } catch (e) {}
+    /* v2.7 O2：恢复入口清 sim2Ensure 快路径标志——存档可能来自旧版（无 sim2
+     * 时活状态的 money 已被上文原地覆盖），下次 sim2Ensure 走完整初始化补齐，
+     * 不跳过修复。 */
+    try { if (GAME.state.sim2) GAME.state.sim2._ensured = false; } catch (e) {}
   }
   /* ②k v1.5 七系统 + 会员域：game 克隆整体恢复；各域恢复函数只补齐缺失字段并
    * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时保持懒种子值，不凭空造历史。 */
@@ -16185,7 +16219,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.6');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.7');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
@@ -21099,6 +21133,7 @@ function custRepFactor(store) {
  * 不能进键——LEDGER.post 每笔现金都 bump 它（每切片多次），会让缓存永不命中。
  * 传入的 st 若不是实时状态对象则不读写缓存（只读快照路径不受影响）。 */
 var _custBrandRepCache = {}; /* 全键（含客层与各店指纹）→ 值；键变即新条目，超 64 条清表（每天不过数条） */
+var _custBrandFpCache = { base: null, segs: {} }; /* v2.7 O3(a)：指纹串本身缓存——外层键（日，菜单版本，总店数，明细店数）+ 每店片段；每店片段只当该店（座位/健康/调价/口碑）变化时重算，片段只编码这四项输入，与原串逐位一致；门店增减改外层键即整表失效。 */
 function custBrandRep(seg, st) {
   st = st || _custPeek();
   var _live = _custPeek();
@@ -21112,14 +21147,34 @@ function custBrandRep(seg, st) {
     var _total = list.length;
     try { _total = (GAME.sel && typeof GAME.sel.storeCount === 'function') ? GAME.sel.storeCount() : list.length; } catch (e) { _total = list.length; }
     /* 各店输入指纹：口碑（0.1 取整）+ 调价档位 + 座位数 + 健康度，任一玩家动作
-     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。 */
-    var _fp = '';
+     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。
+     * v2.7 O3(a)：指纹串按（外层键，客层）缓存，每店片段只当四项输入变化时重算，
+     * 未变时直接复用已拼好的串——与逐店现拼逐位一致。 */
+    var _fpBase = _day + '|' + _menuVer + '|' + _total + '|' + list.length;
+    if (_custBrandFpCache.base !== _fpBase) _custBrandFpCache = { base: _fpBase, segs: {} };
+    var _fpSeg = _custBrandFpCache.segs[seg];
+    if (!_fpSeg || _fpSeg.n !== list.length) _fpSeg = _custBrandFpCache.segs[seg] = { n: list.length, frags: [], str: '' };
+    var _fpDirty = false;
     for (var _fi = 0; _fi < list.length; _fi++) {
       var _fs = list[_fi];
       var _fr = custRepOf(_fs, seg, st);
-      _fp += (_fs ? (_fs.seats || 0) : 0) + '/' + (_fs ? (_fs.health || 0) : 0) + '/'
-        + (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1) + '/'
-        + (typeof _fr === 'number' ? Math.round(_fr * 10) : 0) + ';';
+      var _fSeats = _fs ? (_fs.seats || 0) : 0;
+      var _fHealth = _fs ? (_fs.health || 0) : 0;
+      var _fPrice = (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1);
+      var _fRep = (typeof _fr === 'number' ? Math.round(_fr * 10) : 0);
+      var _fOld = _fpSeg.frags[_fi];
+      if (!_fOld || _fOld[0] !== _fSeats || _fOld[1] !== _fHealth || _fOld[2] !== _fPrice || _fOld[3] !== _fRep) {
+        _fpSeg.frags[_fi] = [_fSeats, _fHealth, _fPrice, _fRep, _fSeats + '/' + _fHealth + '/' + _fPrice + '/' + _fRep + ';'];
+        _fpDirty = true;
+      }
+    }
+    var _fp;
+    if (_fpDirty) {
+      _fp = '';
+      for (var _fj = 0; _fj < list.length; _fj++) _fp += _fpSeg.frags[_fj][4];
+      _fpSeg.str = _fp;
+    } else {
+      _fp = _fpSeg.str;
     }
     _key = seg + '|' + _day + '|' + _menuVer + '|' + _total + '|' + list.length + '|' + _fp;
     if (typeof _custBrandRepCache[_key] === 'number') return _custBrandRepCache[_key];
@@ -22565,9 +22620,17 @@ function _dishLedger(st, entry) {
 }
 
 /* ================= 状态：GAME.state.dishes 唯一来源，懒种子（稿 §2） ================= */
+/* 性能（v2.7 O5）：对象身份快路径——GAME.state.dishes 与上次返回是同一对象时
+ * 直接返回，跳过约 18 项补齐检查 + Object.keys(stock)；对象换了（新档/读档）
+ * 则走完整检查。等价性：补齐只针对新档/旧档缺字段；运行中无代码删改本域字段
+ * 后靠反复调 dishState() 修复（GAME.state.dishes 只在 dishState 新建与
+ * save.js 恢复时整体赋值，且恢复后 dishRestore() 走完整检查），同一对象
+ * 的字段只由域内函数按契约改写，快路径不跳过任何一次应有的修复。 */
+var _dishStateLastObj = null, _dishStateLastSt = null;
 function dishState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null; } catch (e) { st = null; }
+  if (st && st === _dishStateLastObj) return _dishStateLastSt;
   if (!st) {
     st = {
       library: [], menu: [], team: [], trials: {}, rivalHits: [], stockUse: {},
@@ -22606,6 +22669,7 @@ function dishState() {
   if (!Object.keys(st.stock).length) dishShadowInit(st);
   if (!st.library.length) dishSeedLibrary(st);
   if (!st.team.length) dishSeedTeam(st);
+  _dishStateLastObj = st; _dishStateLastSt = st; /* v2.7 O5：记下本次返回的对象身份 */
   return st;
 }
 /* 种子一：BIZ.menuTop 5 道迁入菜品库（稿 §2.1：销量/售价用原值，stage 直接给「稳定」） */
@@ -23278,7 +23342,12 @@ function dishTakeFoodDeltaC(storeId) {
  * 一期（稿 §10）：爆款只记录不拉客流、新品新鲜感只作用于归属权重——本函数
  * 一期只含售罄损失一项；置 DISH_PHASE2_TRAFFIC=true 后全量生效。
  * 缓存键口径：拼接方须把 dishState().menuVer 加进 expectedTraffic 的缓存键
- * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。 */
+ * （上架 / 下架 / 爆款 / 售罄任一变化都会 bump 或按日重算，见 SPLICE）。
+ * 性能（v2.7 O4b）：_libById 建表缓存在模块级（不进存档），键为（菜品域对象，
+ * st.seq，library 长度）；library 只增不减、新增必 bump seq，失效即重建。
+ * 只缓存建表过程，不缓存返回值——soldToday 在日内随订单累积，菜单系数日内
+ * 是漂移的，记值会改数值。 */
+var _dishLibByIdCache = { st: null, seq: -1, len: -1, table: null };
 function dishMenuFactor(store, day) {
   var st = dishState();
   /* 性能（v2.2 性能专项）：本函数在需求切片路径上每店每切片都被调（全栈日约 3900 次），
@@ -23286,8 +23355,14 @@ function dishMenuFactor(store, day) {
    * Object.keys(stock)），每天约 3.9 万次多余调用。改成本地一次建表查同一份 st.library，
    * 返回值与 dishById 逐位一致（dishById 即按 id 线性找 st.library；查不到时本地表
    * 得 undefined，与 dishById 的 null 同为 falsy，各处 d ? / d && 守卫行为不变）。 */
-  var _libById = {};
-  for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
+  var _libById;
+  if (_dishLibByIdCache.st === st && _dishLibByIdCache.seq === st.seq && _dishLibByIdCache.len === st.library.length) {
+    _libById = _dishLibByIdCache.table;
+  } else {
+    _libById = {};
+    for (var _li = 0; _li < st.library.length; _li++) _libById[st.library[_li].id] = st.library[_li];
+    _dishLibByIdCache = { st: st, seq: st.seq, len: st.library.length, table: _libById };
+  }
   var loss = 0;
   var soldoutIds = Object.keys(st._soldout || {});
   if (soldoutIds.length) {
@@ -24215,6 +24290,9 @@ var CUST2_READY = false;
 var _cust2Rt = {
   sliceKey: -1, signalKey: {}, signalSeq: {}, pend: {}, curDelivF: 1, curDay: -1,
   zoneSig: '', stateObj: null,
+  rivalDistDay: -1, rivalDistCache: {}, /* v2.7 O7b：对手店到商圈距离按日缓存 */
+  trialDay: -1, trialSig: null, trialSet: null, /* v2.7 O8：试吃中门店集合按日缓存 */
+  menuCacheSt: null, menuCacheVer: -1, menuCacheMenu: null, /* v2.7 O9：菜单数组按 menuVer 缓存 */
 };
 
 /* ---- RNG：同款 mulberry32 + 字符串 hash ---- */
@@ -24463,7 +24541,11 @@ function _cust2ZoneMix(zstores, day) {
     total += b;
     var m = null;
     try {
-      if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOf === 'function') m = custMixOf(st);
+      /* 性能（v2.7 O4a）：读种子好的 custState().mix，不再每店每切片重算 zone 基准 +
+       * kind 修正 + 归一化；未种子（新店）时 custMixOfStore 内部回退 custMixOf，
+       * 数值逐位一致。 */
+      if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOfStore === 'function') m = custMixOfStore(st);
+      else if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOf === 'function') m = custMixOf(st);
     } catch (e) { m = null; }
     if (!m) m = CUST2_CITY_AVG_MIX;
     for (var k = 0; k < CUST2_SEGS.length; k++) mix[CUST2_SEGS[k]] += b * (m[CUST2_SEGS[k]] || 0);
@@ -24527,8 +24609,22 @@ function cust2ChooseProb(cands, seg, idx) {
   return (idx >= 0 && idx < ps.length) ? ps[idx] : 0;
 }
 
-/* ---- 对手店到商圈的距离：优先对手域的店距，其次坐标到商圈中心，其次 distKm ---- */
-function _cust2RivalDistToZone(rs, ownStores, zone) {
+/* ---- 对手店到商圈的距离：优先对手域的店距，其次坐标到商圈中心，其次 distKm ----
+ * 性能（v2.7 O7b）：按（对手店，商圈）按日缓存——对手位置日内不变；键含对手
+ * 营业状态与开业日（两者只在日界变）及本商圈自家店 id 串（门店开关致候选集
+ * 变化时失效）。未传 day 时不缓存（旧行为）。 */
+function _cust2RivalDistToZone(rs, ownStores, zone, day, zoneKey) {
+  var useCache = (typeof day === 'number');
+  var _rk = null;
+  if (useCache) {
+    if (_cust2Rt.rivalDistDay !== day) { _cust2Rt.rivalDistDay = day; _cust2Rt.rivalDistCache = {}; }
+    var _ownIds = '';
+    for (var _oi = 0; _oi < (ownStores || []).length; _oi++) _ownIds += (ownStores[_oi] ? ownStores[_oi].id : '?') + ',';
+    _rk = day + '|' + (rs ? rs.id : '?') + '|' + (zoneKey || '') + '|' + (rs ? rs.state : '') + '|' + (rs && typeof rs.openDay === 'number' ? rs.openDay : '') + '|' + _ownIds;
+    var _hit = _cust2Rt.rivalDistCache[_rk];
+    if (typeof _hit === 'number' || _hit === null) return _hit;
+  }
+  var out = null;
   try {
     if (typeof _rivalStoreDist === 'function') {
       var best = null;
@@ -24536,15 +24632,16 @@ function _cust2RivalDistToZone(rs, ownStores, zone) {
         var d = _rivalStoreDist(rs, ownStores[i]);
         if (typeof d === 'number' && isFinite(d) && d < 99 && (best == null || d < best)) best = d;
       }
-      if (best != null) return best;
+      if (best != null) out = best;
     }
   } catch (e) {}
-  if (zone && zone.center && rs && typeof rs.lng === 'number' && typeof rs.lat === 'number') {
+  if (out == null && zone && zone.center && rs && typeof rs.lng === 'number' && typeof rs.lat === 'number') {
     var d2 = _cust2DistKm(rs.lng, rs.lat, zone.center[0], zone.center[1]);
-    if (d2 != null) return d2;
+    if (d2 != null) out = d2;
   }
-  if (rs && typeof rs.distKm === 'number') return rs.distKm;
-  return null;
+  if (out == null && rs && typeof rs.distKm === 'number') out = rs.distKm;
+  if (useCache) _cust2Rt.rivalDistCache[_rk] = out;
+  return out;
 }
 function _cust2RivalAnchorStore(rs, zstores) {
   if (!zstores.length) return null;
@@ -24562,34 +24659,59 @@ function _cust2RivalAnchorStore(rs, zstores) {
   } catch (e) {}
   return best || zstores[0];
 }
-function _cust2HasTrial(store, day) {
+/* 性能（v2.7 O8）：试吃中门店集合按日缓存——每天首次调用时由一次 dishState()
+ * 生成，日内复用。失效信号 = 试吃签名：任一试吃的（状态，开始日，计划天数，
+ * 门店串）变化即重建；新开试吃 / 叫停 / 裁决 / 延期 / 到期改判都改签名，当天即
+ * 生效。签名只编码 _cust2HasTrial 的全部输入，签名相同 ⇒ 集合相同。
+ * 门店 id 类型一致（dishStartTrial 经 storeById 严格过滤，存入的 id 与门店
+ * id 同类型），集合键用对象键与 indexOf 严格比较结果一致。 */
+function _cust2TrialSetFor(day) {
+  var set = null;
   try {
-    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return false;
+    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return null;
     var st = dishState();
-    if (!st || !st.trials) return false;
+    if (!st || !st.trials) return null;
     var ids = Object.keys(st.trials);
+    var sig = '';
     for (var i = 0; i < ids.length; i++) {
       var tr = st.trials[ids[i]];
-      if (!tr || !Array.isArray(tr.storeIds)) continue;
-      if (tr.storeIds.indexOf(store.id) < 0) continue;
-      if (tr.status != null && tr.status !== '进行中') continue;
-      if (typeof tr.startDay === 'number' && typeof tr.daysPlanned === 'number') {
-        if (day < tr.startDay || day >= tr.startDay + tr.daysPlanned) continue;
-      }
-      return true;
+      if (!tr) continue;
+      sig += ids[i] + ':' + (tr.status || '') + ':' + (tr.startDay || 0) + ':' + (tr.daysPlanned || 0) + ':' + ((tr.storeIds || []).join(',')) + ';';
     }
-  } catch (e) {}
-  return false;
+    if (_cust2Rt.trialDay === day && _cust2Rt.trialSig === sig && _cust2Rt.trialSet) return _cust2Rt.trialSet;
+    set = {};
+    for (var j = 0; j < ids.length; j++) {
+      var tr2 = st.trials[ids[j]];
+      if (!tr2 || !Array.isArray(tr2.storeIds)) continue;
+      if (tr2.status != null && tr2.status !== '进行中') continue;
+      if (typeof tr2.startDay === 'number' && typeof tr2.daysPlanned === 'number') {
+        if (day < tr2.startDay || day >= tr2.startDay + tr2.daysPlanned) continue;
+      }
+      for (var k = 0; k < tr2.storeIds.length; k++) set[tr2.storeIds[k]] = true;
+    }
+    _cust2Rt.trialDay = day; _cust2Rt.trialSig = sig; _cust2Rt.trialSet = set;
+  } catch (e) { return null; }
+  return set;
+}
+function _cust2HasTrial(store, day) {
+  var set = _cust2TrialSetFor(day);
+  if (!set) return false;
+  return !!set[store.id];
 }
 
 /* ---- 候选集：每商圈每切片建一次（静态读数一次，逐人只算算术） ---- */
-function _cust2BuildZoneCands(zoneKey, day) {
+function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
   var c2 = cust2Ensure();
   var zone = c2.zones[zoneKey];
-  var stores = [];
-  try { stores = SIM.data.stores() || []; } catch (e) {}
-  var byId = {};
-  for (var i = 0; i < stores.length; i++) byId[stores[i].id] = stores[i];
+  /* 性能（v2.7 O7a）：门店表 + byId 由调用方每切片建一次传入；未传入时本地现建（旧行为）。 */
+  if (!stores) {
+    stores = [];
+    try { stores = SIM.data.stores() || []; } catch (e) {}
+  }
+  if (!byId) {
+    byId = {};
+    for (var i = 0; i < stores.length; i++) byId[stores[i].id] = stores[i];
+  }
   var own = [];
   for (var j = 0; j < zone.stores.length; j++) {
     var st = byId[zone.stores[j]];
@@ -24598,14 +24720,18 @@ function _cust2BuildZoneCands(zoneKey, day) {
     if (typeof st.crisisClosedUntil === 'number' && day <= st.crisisClosedUntil) continue;
     own.push(st);
   }
-  var brandAdjBySeg = {};
-  for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
-    var sg = CUST2_SEGS[sgi], v = 65;
-    try {
-      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') v = GAME.sel.brandRep(sg);
-    } catch (e) {}
-    if (typeof v !== 'number' || !isFinite(v)) v = 65;
-    brandAdjBySeg[sg] = _cust2Clamp(0.02 * (v - 65), -0.3, 0.3);
+  /* 性能（v2.7 O1）：brandAdjBySeg 只依赖客层/日/菜单版本/总店数/各店指纹，
+   * 与商圈无关——调用方每切片算一次传入；未传入时本地现算（旧行为）。 */
+  if (!brandAdjBySeg) {
+    brandAdjBySeg = {};
+    for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
+      var sg = CUST2_SEGS[sgi], v = 65;
+      try {
+        if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') v = GAME.sel.brandRep(sg);
+      } catch (e) {}
+      if (typeof v !== 'number' || !isFinite(v)) v = 65;
+      brandAdjBySeg[sg] = _cust2Clamp(0.02 * (v - 65), -0.3, 0.3);
+    }
   }
   var out = [];
   for (var k = 0; k < own.length; k++) {
@@ -24643,7 +24769,7 @@ function _cust2BuildZoneCands(zoneKey, day) {
       var rs = rst.stores[r];
       if (!rs || rs.state !== '营业中') continue;
       if (typeof rs.openDay === 'number' && rs.openDay > day) continue;
-      var d = _cust2RivalDistToZone(rs, own, zone);
+      var d = _cust2RivalDistToZone(rs, own, zone, day, zoneKey);
       if (d == null || d > 2) continue;
       var br = brands[rs.brandId] || null;
       var priceIdx = br && typeof br.priceIdx === 'number' ? br.priceIdx : 1;
@@ -24688,8 +24814,18 @@ function _cust2PickDish(rng) {
   try {
     if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') {
       var st = dishState();
-      var menu = (st && Array.isArray(st.menu)) ? st.menu : [];
-      if (menu.length) return menu[Math.floor(rng() * menu.length) % menu.length];
+      /* 性能（v2.7 O9）：菜单数组按 menuVer 缓存——上架/下架/售罄变化都 bump
+       * menuVer，键含菜品域对象身份与 menuVer；同一版本内数组引用不变，
+       * 逐人抽菜只读不写，返回值逐位一致。 */
+      var menu = null;
+      if (st) {
+        if (_cust2Rt.menuCacheSt === st && _cust2Rt.menuCacheVer === st.menuVer && Array.isArray(_cust2Rt.menuCacheMenu)) menu = _cust2Rt.menuCacheMenu;
+        else {
+          menu = (st && Array.isArray(st.menu)) ? st.menu : [];
+          _cust2Rt.menuCacheSt = st; _cust2Rt.menuCacheVer = st.menuVer; _cust2Rt.menuCacheMenu = menu;
+        }
+      }
+      if (menu && menu.length) return menu[Math.floor(rng() * menu.length) % menu.length];
     }
   } catch (e) {}
   return null;
@@ -24762,6 +24898,25 @@ function cust2DemandSlice(abs, minutes) {
   var hour = Math.floor(minOfDay / 60) % 24;
   _cust2Rt.curDelivF = _cust2DelivF();
   _cust2Rt.curDay = day;
+  /* 性能（v2.7 O1）：brandAdjBySeg 只依赖客层/日/菜单版本/总店数/各店指纹，
+   * 与商圈无关——每切片算一次，各商圈共用；旧版每商圈每切片各算一次。
+   * 等价性：同一 tick 单线程，切片内输入不可能变，数值逐位一致。 */
+  var brandAdjBySeg = {};
+  for (var bai = 0; bai < CUST2_SEGS.length; bai++) {
+    var bas = CUST2_SEGS[bai], bav = 65;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') bav = GAME.sel.brandRep(bas);
+    } catch (e) {}
+    if (typeof bav !== 'number' || !isFinite(bav)) bav = 65;
+    brandAdjBySeg[bas] = _cust2Clamp(0.02 * (bav - 65), -0.3, 0.3);
+  }
+  /* 性能（v2.7 O7a）：门店表 + byId 映射每切片建一次，各商圈共用；旧版每商圈
+   * 每切片各建一次（另 _cust2BuildZoneCands 内又各建一次）。同一 tick 单线程，
+   * 切片内门店表不变。 */
+  var sliceStores = [];
+  try { sliceStores = SIM.data.stores() || []; } catch (e) {}
+  var sliceById = {};
+  for (var sbi = 0; sbi < sliceStores.length; sbi++) sliceById[sliceStores[sbi].id] = sliceStores[sbi];
   var zoneKeys = Object.keys(c2.zones);
   var sigKey = day * 24 + hour;
   var holidayBoost = 1;
@@ -24779,12 +24934,8 @@ function cust2DemandSlice(abs, minutes) {
       }, 0);
       _cust2Rt.signalSeq[zk] = sEv ? sEv.seq : 0;
     }
-    var stores = [];
-    try { stores = SIM.data.stores() || []; } catch (e) {}
-    var byId = {};
-    for (var bi = 0; bi < stores.length; bi++) byId[stores[bi].id] = stores[bi];
     var zstores = [];
-    for (var si = 0; si < zone.stores.length; si++) { var s0 = byId[zone.stores[si]]; if (s0) zstores.push(s0); }
+    for (var si = 0; si < zone.stores.length; si++) { var s0 = sliceById[zone.stores[si]]; if (s0) zstores.push(s0); }
     var zm = _cust2ZoneMix(zstores, day);
     var base = zm.total;
     var curvePerMin = 1 / 1440;
@@ -24818,7 +24969,7 @@ function cust2DemandSlice(abs, minutes) {
     var dEv = _cust2EvB('cust.demand', null, { zone: zk, segCounts: segCounts, total: n, base: Math.round(base * 100) / 100 }, _cust2Rt.signalSeq[zk] || 0);
     var dSeq = dEv ? dEv.seq : 0;
     if (!(c2.firstDemandSeq[day] > 0)) c2.firstDemandSeq[day] = dSeq;
-    var cands = _cust2BuildZoneCands(zk, day);
+    var cands = _cust2BuildZoneCands(zk, day, brandAdjBySeg, sliceStores, sliceById);
     if (!cands.length) continue;
     /* 性能（v2.0 D3 专项）：效用只依赖（候选，客层），同一切片内候选集固定，同一客层
      * 的所有人共用同一组效用与 top1/top2；每层只算一次（4 层 × 候选数），不再每人

@@ -142,6 +142,7 @@ function renderProjDetail(B) {
   const p = findProj(curProjId);
   if (!p) { crossProj(B); return; }
   seedProj();
+  if (typeof APPR !== 'undefined' && APPR) p.changes.forEach(c => { if (c.apprId) { const ap = APPR.find(x => x.id === c.apprId); if (ap) { if (ap.status === '已驳回') c.status = '已驳回'; else if (['已付款', '已执行'].includes(ap.status)) c.status = '已批准'; } } });
   const pr = projPr(p), spent = projSpent(p);
   const tabs = ['任务与甘特', '费用管理', '变更管理', '验收与结项'];
   let body = '';

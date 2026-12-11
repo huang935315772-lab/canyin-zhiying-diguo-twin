@@ -1544,7 +1544,30 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   if (f._jitterDay !== SIM.day) { f._jitter = 1 + 0.2 * Math.sin(_simIdNum(store.id) * 2.7 + SIM.day); f._jitterDay = SIM.day; }
   // 到店
   const cStep = curveStep !== undefined ? curveStep : (SIM._curvePerMin[hour] * minutes);
-  f.acc += SIM.expectedTraffic(store, SIM.day, f) * cStep * f._jitter;
+  /* 性能（v2.7 O10）：expectedTraffic 已缓存时直接取值，不调函数。守卫条件与
+   * expectedTraffic 内两级缓存键逐字一致（先校验系数子缓存 _expF*，再校验客流
+   * 缓存 _exp*），另含停业封店早退（函数内同一早退，返回 0）。限定 V1 分支：
+   * lean 世界无 GAME、未加载 DISH，日内键稳定；全栈世界该分支不走。 */
+  let _et;
+  const _day10 = SIM.day;
+  if (store && typeof store.crisisClosedUntil === 'number' && _day10 <= store.crisisClosedUntil) _et = 0;
+  else {
+    const _health10 = (typeof store.health === 'number') ? store.health : 80;
+    const _seats10 = store.seats || 40;
+    const _fver10 = (typeof GAME !== 'undefined' && GAME && typeof GAME.version === 'function') ? GAME.version() : 0;
+    const _menuVer10 = (typeof DISH_READY !== 'undefined' && DISH_READY
+      && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.dishes
+      && typeof GAME.state.dishes.menuVer === 'number')
+      ? GAME.state.dishes.menuVer : 0;
+    if (f._expFDay === _day10 && f._expFVer === _fver10 && f._expFMenuVer === _menuVer10
+      && f._expDay === _day10 && f._expHealth === _health10 && f._expSeats === _seats10
+      && f._expComp === f._expCompV && f._expRep === Math.round(f._expRepV * 1000) && f._expMenuF === f._expMenuFV && f._expMenuVer === _menuVer10) {
+      _et = f._expTraffic;
+    } else {
+      _et = SIM.expectedTraffic(store, _day10, f);
+    }
+  }
+  f.acc += _et * cStep * f._jitter;
   let n = Math.floor(f.acc); f.acc -= n;
   f.todayArrived += n; f.arrived += n; SIM.today.customers += n;
   f.queue += n;

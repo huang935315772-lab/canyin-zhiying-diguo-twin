@@ -309,6 +309,7 @@ function custRepFactor(store) {
  * 不能进键——LEDGER.post 每笔现金都 bump 它（每切片多次），会让缓存永不命中。
  * 传入的 st 若不是实时状态对象则不读写缓存（只读快照路径不受影响）。 */
 var _custBrandRepCache = {}; /* 全键（含客层与各店指纹）→ 值；键变即新条目，超 64 条清表（每天不过数条） */
+var _custBrandFpCache = { base: null, segs: {} }; /* v2.7 O3(a)：指纹串本身缓存——外层键（日，菜单版本，总店数，明细店数）+ 每店片段；每店片段只当该店（座位/健康/调价/口碑）变化时重算，片段只编码这四项输入，与原串逐位一致；门店增减改外层键即整表失效。 */
 function custBrandRep(seg, st) {
   st = st || _custPeek();
   var _live = _custPeek();
@@ -322,14 +323,34 @@ function custBrandRep(seg, st) {
     var _total = list.length;
     try { _total = (GAME.sel && typeof GAME.sel.storeCount === 'function') ? GAME.sel.storeCount() : list.length; } catch (e) { _total = list.length; }
     /* 各店输入指纹：口碑（0.1 取整）+ 调价档位 + 座位数 + 健康度，任一玩家动作
-     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。 */
-    var _fp = '';
+     * 改了权重或口碑都会使键变化；对手侧输入只在日界变，已由当日覆盖。
+     * v2.7 O3(a)：指纹串按（外层键，客层）缓存，每店片段只当四项输入变化时重算，
+     * 未变时直接复用已拼好的串——与逐店现拼逐位一致。 */
+    var _fpBase = _day + '|' + _menuVer + '|' + _total + '|' + list.length;
+    if (_custBrandFpCache.base !== _fpBase) _custBrandFpCache = { base: _fpBase, segs: {} };
+    var _fpSeg = _custBrandFpCache.segs[seg];
+    if (!_fpSeg || _fpSeg.n !== list.length) _fpSeg = _custBrandFpCache.segs[seg] = { n: list.length, frags: [], str: '' };
+    var _fpDirty = false;
     for (var _fi = 0; _fi < list.length; _fi++) {
       var _fs = list[_fi];
       var _fr = custRepOf(_fs, seg, st);
-      _fp += (_fs ? (_fs.seats || 0) : 0) + '/' + (_fs ? (_fs.health || 0) : 0) + '/'
-        + (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1) + '/'
-        + (typeof _fr === 'number' ? Math.round(_fr * 10) : 0) + ';';
+      var _fSeats = _fs ? (_fs.seats || 0) : 0;
+      var _fHealth = _fs ? (_fs.health || 0) : 0;
+      var _fPrice = (_fs && typeof _fs.priceFactor === 'number' ? _fs.priceFactor : 1);
+      var _fRep = (typeof _fr === 'number' ? Math.round(_fr * 10) : 0);
+      var _fOld = _fpSeg.frags[_fi];
+      if (!_fOld || _fOld[0] !== _fSeats || _fOld[1] !== _fHealth || _fOld[2] !== _fPrice || _fOld[3] !== _fRep) {
+        _fpSeg.frags[_fi] = [_fSeats, _fHealth, _fPrice, _fRep, _fSeats + '/' + _fHealth + '/' + _fPrice + '/' + _fRep + ';'];
+        _fpDirty = true;
+      }
+    }
+    var _fp;
+    if (_fpDirty) {
+      _fp = '';
+      for (var _fj = 0; _fj < list.length; _fj++) _fp += _fpSeg.frags[_fj][4];
+      _fpSeg.str = _fp;
+    } else {
+      _fp = _fpSeg.str;
     }
     _key = seg + '|' + _day + '|' + _menuVer + '|' + _total + '|' + list.length + '|' + _fp;
     if (typeof _custBrandRepCache[_key] === 'number') return _custBrandRepCache[_key];

@@ -81,6 +81,9 @@ var CUST2_READY = false;
 var _cust2Rt = {
   sliceKey: -1, signalKey: {}, signalSeq: {}, pend: {}, curDelivF: 1, curDay: -1,
   zoneSig: '', stateObj: null,
+  rivalDistDay: -1, rivalDistCache: {}, /* v2.7 O7b：对手店到商圈距离按日缓存 */
+  trialDay: -1, trialSig: null, trialSet: null, /* v2.7 O8：试吃中门店集合按日缓存 */
+  menuCacheSt: null, menuCacheVer: -1, menuCacheMenu: null, /* v2.7 O9：菜单数组按 menuVer 缓存 */
 };
 
 /* ---- RNG：同款 mulberry32 + 字符串 hash ---- */
@@ -329,7 +332,11 @@ function _cust2ZoneMix(zstores, day) {
     total += b;
     var m = null;
     try {
-      if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOf === 'function') m = custMixOf(st);
+      /* 性能（v2.7 O4a）：读种子好的 custState().mix，不再每店每切片重算 zone 基准 +
+       * kind 修正 + 归一化；未种子（新店）时 custMixOfStore 内部回退 custMixOf，
+       * 数值逐位一致。 */
+      if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOfStore === 'function') m = custMixOfStore(st);
+      else if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custMixOf === 'function') m = custMixOf(st);
     } catch (e) { m = null; }
     if (!m) m = CUST2_CITY_AVG_MIX;
     for (var k = 0; k < CUST2_SEGS.length; k++) mix[CUST2_SEGS[k]] += b * (m[CUST2_SEGS[k]] || 0);
@@ -393,8 +400,22 @@ function cust2ChooseProb(cands, seg, idx) {
   return (idx >= 0 && idx < ps.length) ? ps[idx] : 0;
 }
 
-/* ---- 对手店到商圈的距离：优先对手域的店距，其次坐标到商圈中心，其次 distKm ---- */
-function _cust2RivalDistToZone(rs, ownStores, zone) {
+/* ---- 对手店到商圈的距离：优先对手域的店距，其次坐标到商圈中心，其次 distKm ----
+ * 性能（v2.7 O7b）：按（对手店，商圈）按日缓存——对手位置日内不变；键含对手
+ * 营业状态与开业日（两者只在日界变）及本商圈自家店 id 串（门店开关致候选集
+ * 变化时失效）。未传 day 时不缓存（旧行为）。 */
+function _cust2RivalDistToZone(rs, ownStores, zone, day, zoneKey) {
+  var useCache = (typeof day === 'number');
+  var _rk = null;
+  if (useCache) {
+    if (_cust2Rt.rivalDistDay !== day) { _cust2Rt.rivalDistDay = day; _cust2Rt.rivalDistCache = {}; }
+    var _ownIds = '';
+    for (var _oi = 0; _oi < (ownStores || []).length; _oi++) _ownIds += (ownStores[_oi] ? ownStores[_oi].id : '?') + ',';
+    _rk = day + '|' + (rs ? rs.id : '?') + '|' + (zoneKey || '') + '|' + (rs ? rs.state : '') + '|' + (rs && typeof rs.openDay === 'number' ? rs.openDay : '') + '|' + _ownIds;
+    var _hit = _cust2Rt.rivalDistCache[_rk];
+    if (typeof _hit === 'number' || _hit === null) return _hit;
+  }
+  var out = null;
   try {
     if (typeof _rivalStoreDist === 'function') {
       var best = null;
@@ -402,15 +423,16 @@ function _cust2RivalDistToZone(rs, ownStores, zone) {
         var d = _rivalStoreDist(rs, ownStores[i]);
         if (typeof d === 'number' && isFinite(d) && d < 99 && (best == null || d < best)) best = d;
       }
-      if (best != null) return best;
+      if (best != null) out = best;
     }
   } catch (e) {}
-  if (zone && zone.center && rs && typeof rs.lng === 'number' && typeof rs.lat === 'number') {
+  if (out == null && zone && zone.center && rs && typeof rs.lng === 'number' && typeof rs.lat === 'number') {
     var d2 = _cust2DistKm(rs.lng, rs.lat, zone.center[0], zone.center[1]);
-    if (d2 != null) return d2;
+    if (d2 != null) out = d2;
   }
-  if (rs && typeof rs.distKm === 'number') return rs.distKm;
-  return null;
+  if (out == null && rs && typeof rs.distKm === 'number') out = rs.distKm;
+  if (useCache) _cust2Rt.rivalDistCache[_rk] = out;
+  return out;
 }
 function _cust2RivalAnchorStore(rs, zstores) {
   if (!zstores.length) return null;
@@ -428,34 +450,59 @@ function _cust2RivalAnchorStore(rs, zstores) {
   } catch (e) {}
   return best || zstores[0];
 }
-function _cust2HasTrial(store, day) {
+/* 性能（v2.7 O8）：试吃中门店集合按日缓存——每天首次调用时由一次 dishState()
+ * 生成，日内复用。失效信号 = 试吃签名：任一试吃的（状态，开始日，计划天数，
+ * 门店串）变化即重建；新开试吃 / 叫停 / 裁决 / 延期 / 到期改判都改签名，当天即
+ * 生效。签名只编码 _cust2HasTrial 的全部输入，签名相同 ⇒ 集合相同。
+ * 门店 id 类型一致（dishStartTrial 经 storeById 严格过滤，存入的 id 与门店
+ * id 同类型），集合键用对象键与 indexOf 严格比较结果一致。 */
+function _cust2TrialSetFor(day) {
+  var set = null;
   try {
-    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return false;
+    if (typeof DISH_READY === 'undefined' || !DISH_READY || typeof dishState !== 'function') return null;
     var st = dishState();
-    if (!st || !st.trials) return false;
+    if (!st || !st.trials) return null;
     var ids = Object.keys(st.trials);
+    var sig = '';
     for (var i = 0; i < ids.length; i++) {
       var tr = st.trials[ids[i]];
-      if (!tr || !Array.isArray(tr.storeIds)) continue;
-      if (tr.storeIds.indexOf(store.id) < 0) continue;
-      if (tr.status != null && tr.status !== '进行中') continue;
-      if (typeof tr.startDay === 'number' && typeof tr.daysPlanned === 'number') {
-        if (day < tr.startDay || day >= tr.startDay + tr.daysPlanned) continue;
-      }
-      return true;
+      if (!tr) continue;
+      sig += ids[i] + ':' + (tr.status || '') + ':' + (tr.startDay || 0) + ':' + (tr.daysPlanned || 0) + ':' + ((tr.storeIds || []).join(',')) + ';';
     }
-  } catch (e) {}
-  return false;
+    if (_cust2Rt.trialDay === day && _cust2Rt.trialSig === sig && _cust2Rt.trialSet) return _cust2Rt.trialSet;
+    set = {};
+    for (var j = 0; j < ids.length; j++) {
+      var tr2 = st.trials[ids[j]];
+      if (!tr2 || !Array.isArray(tr2.storeIds)) continue;
+      if (tr2.status != null && tr2.status !== '进行中') continue;
+      if (typeof tr2.startDay === 'number' && typeof tr2.daysPlanned === 'number') {
+        if (day < tr2.startDay || day >= tr2.startDay + tr2.daysPlanned) continue;
+      }
+      for (var k = 0; k < tr2.storeIds.length; k++) set[tr2.storeIds[k]] = true;
+    }
+    _cust2Rt.trialDay = day; _cust2Rt.trialSig = sig; _cust2Rt.trialSet = set;
+  } catch (e) { return null; }
+  return set;
+}
+function _cust2HasTrial(store, day) {
+  var set = _cust2TrialSetFor(day);
+  if (!set) return false;
+  return !!set[store.id];
 }
 
 /* ---- 候选集：每商圈每切片建一次（静态读数一次，逐人只算算术） ---- */
-function _cust2BuildZoneCands(zoneKey, day) {
+function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
   var c2 = cust2Ensure();
   var zone = c2.zones[zoneKey];
-  var stores = [];
-  try { stores = SIM.data.stores() || []; } catch (e) {}
-  var byId = {};
-  for (var i = 0; i < stores.length; i++) byId[stores[i].id] = stores[i];
+  /* 性能（v2.7 O7a）：门店表 + byId 由调用方每切片建一次传入；未传入时本地现建（旧行为）。 */
+  if (!stores) {
+    stores = [];
+    try { stores = SIM.data.stores() || []; } catch (e) {}
+  }
+  if (!byId) {
+    byId = {};
+    for (var i = 0; i < stores.length; i++) byId[stores[i].id] = stores[i];
+  }
   var own = [];
   for (var j = 0; j < zone.stores.length; j++) {
     var st = byId[zone.stores[j]];
@@ -464,14 +511,18 @@ function _cust2BuildZoneCands(zoneKey, day) {
     if (typeof st.crisisClosedUntil === 'number' && day <= st.crisisClosedUntil) continue;
     own.push(st);
   }
-  var brandAdjBySeg = {};
-  for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
-    var sg = CUST2_SEGS[sgi], v = 65;
-    try {
-      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') v = GAME.sel.brandRep(sg);
-    } catch (e) {}
-    if (typeof v !== 'number' || !isFinite(v)) v = 65;
-    brandAdjBySeg[sg] = _cust2Clamp(0.02 * (v - 65), -0.3, 0.3);
+  /* 性能（v2.7 O1）：brandAdjBySeg 只依赖客层/日/菜单版本/总店数/各店指纹，
+   * 与商圈无关——调用方每切片算一次传入；未传入时本地现算（旧行为）。 */
+  if (!brandAdjBySeg) {
+    brandAdjBySeg = {};
+    for (var sgi = 0; sgi < CUST2_SEGS.length; sgi++) {
+      var sg = CUST2_SEGS[sgi], v = 65;
+      try {
+        if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') v = GAME.sel.brandRep(sg);
+      } catch (e) {}
+      if (typeof v !== 'number' || !isFinite(v)) v = 65;
+      brandAdjBySeg[sg] = _cust2Clamp(0.02 * (v - 65), -0.3, 0.3);
+    }
   }
   var out = [];
   for (var k = 0; k < own.length; k++) {
@@ -509,7 +560,7 @@ function _cust2BuildZoneCands(zoneKey, day) {
       var rs = rst.stores[r];
       if (!rs || rs.state !== '营业中') continue;
       if (typeof rs.openDay === 'number' && rs.openDay > day) continue;
-      var d = _cust2RivalDistToZone(rs, own, zone);
+      var d = _cust2RivalDistToZone(rs, own, zone, day, zoneKey);
       if (d == null || d > 2) continue;
       var br = brands[rs.brandId] || null;
       var priceIdx = br && typeof br.priceIdx === 'number' ? br.priceIdx : 1;
@@ -554,8 +605,18 @@ function _cust2PickDish(rng) {
   try {
     if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') {
       var st = dishState();
-      var menu = (st && Array.isArray(st.menu)) ? st.menu : [];
-      if (menu.length) return menu[Math.floor(rng() * menu.length) % menu.length];
+      /* 性能（v2.7 O9）：菜单数组按 menuVer 缓存——上架/下架/售罄变化都 bump
+       * menuVer，键含菜品域对象身份与 menuVer；同一版本内数组引用不变，
+       * 逐人抽菜只读不写，返回值逐位一致。 */
+      var menu = null;
+      if (st) {
+        if (_cust2Rt.menuCacheSt === st && _cust2Rt.menuCacheVer === st.menuVer && Array.isArray(_cust2Rt.menuCacheMenu)) menu = _cust2Rt.menuCacheMenu;
+        else {
+          menu = (st && Array.isArray(st.menu)) ? st.menu : [];
+          _cust2Rt.menuCacheSt = st; _cust2Rt.menuCacheVer = st.menuVer; _cust2Rt.menuCacheMenu = menu;
+        }
+      }
+      if (menu && menu.length) return menu[Math.floor(rng() * menu.length) % menu.length];
     }
   } catch (e) {}
   return null;
@@ -628,6 +689,25 @@ function cust2DemandSlice(abs, minutes) {
   var hour = Math.floor(minOfDay / 60) % 24;
   _cust2Rt.curDelivF = _cust2DelivF();
   _cust2Rt.curDay = day;
+  /* 性能（v2.7 O1）：brandAdjBySeg 只依赖客层/日/菜单版本/总店数/各店指纹，
+   * 与商圈无关——每切片算一次，各商圈共用；旧版每商圈每切片各算一次。
+   * 等价性：同一 tick 单线程，切片内输入不可能变，数值逐位一致。 */
+  var brandAdjBySeg = {};
+  for (var bai = 0; bai < CUST2_SEGS.length; bai++) {
+    var bas = CUST2_SEGS[bai], bav = 65;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.brandRep === 'function') bav = GAME.sel.brandRep(bas);
+    } catch (e) {}
+    if (typeof bav !== 'number' || !isFinite(bav)) bav = 65;
+    brandAdjBySeg[bas] = _cust2Clamp(0.02 * (bav - 65), -0.3, 0.3);
+  }
+  /* 性能（v2.7 O7a）：门店表 + byId 映射每切片建一次，各商圈共用；旧版每商圈
+   * 每切片各建一次（另 _cust2BuildZoneCands 内又各建一次）。同一 tick 单线程，
+   * 切片内门店表不变。 */
+  var sliceStores = [];
+  try { sliceStores = SIM.data.stores() || []; } catch (e) {}
+  var sliceById = {};
+  for (var sbi = 0; sbi < sliceStores.length; sbi++) sliceById[sliceStores[sbi].id] = sliceStores[sbi];
   var zoneKeys = Object.keys(c2.zones);
   var sigKey = day * 24 + hour;
   var holidayBoost = 1;
@@ -645,12 +725,8 @@ function cust2DemandSlice(abs, minutes) {
       }, 0);
       _cust2Rt.signalSeq[zk] = sEv ? sEv.seq : 0;
     }
-    var stores = [];
-    try { stores = SIM.data.stores() || []; } catch (e) {}
-    var byId = {};
-    for (var bi = 0; bi < stores.length; bi++) byId[stores[bi].id] = stores[bi];
     var zstores = [];
-    for (var si = 0; si < zone.stores.length; si++) { var s0 = byId[zone.stores[si]]; if (s0) zstores.push(s0); }
+    for (var si = 0; si < zone.stores.length; si++) { var s0 = sliceById[zone.stores[si]]; if (s0) zstores.push(s0); }
     var zm = _cust2ZoneMix(zstores, day);
     var base = zm.total;
     var curvePerMin = 1 / 1440;
@@ -684,7 +760,7 @@ function cust2DemandSlice(abs, minutes) {
     var dEv = _cust2EvB('cust.demand', null, { zone: zk, segCounts: segCounts, total: n, base: Math.round(base * 100) / 100 }, _cust2Rt.signalSeq[zk] || 0);
     var dSeq = dEv ? dEv.seq : 0;
     if (!(c2.firstDemandSeq[day] > 0)) c2.firstDemandSeq[day] = dSeq;
-    var cands = _cust2BuildZoneCands(zk, day);
+    var cands = _cust2BuildZoneCands(zk, day, brandAdjBySeg, sliceStores, sliceById);
     if (!cands.length) continue;
     /* 性能（v2.0 D3 专项）：效用只依赖（候选，客层），同一切片内候选集固定，同一客层
      * 的所有人共用同一组效用与 top1/top2；每层只算一次（4 层 × 候选数），不再每人

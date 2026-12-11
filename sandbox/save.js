@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.6；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.7；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.6',       // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.7',       // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.6';
+var TWIN_GAME_VERSION = 'v2.7';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -500,6 +500,10 @@ function twinSaveRestorePayload(payload) {
   }
   if (g && g.sim2 && typeof g.sim2 === 'object') {
     try { GAME.state.sim2 = _saveClone(g.sim2); } catch (e) {}
+    /* v2.7 O2：恢复入口清 sim2Ensure 快路径标志——存档可能来自旧版（无 sim2
+     * 时活状态的 money 已被上文原地覆盖），下次 sim2Ensure 走完整初始化补齐，
+     * 不跳过修复。 */
+    try { if (GAME.state.sim2) GAME.state.sim2._ensured = false; } catch (e) {}
   }
   /* ②k v1.5 七系统 + 会员域：game 克隆整体恢复；各域恢复函数只补齐缺失字段并
    * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时保持懒种子值，不凭空造历史。 */
@@ -823,7 +827,7 @@ function twinSaveManual(storage) {
   var r = twinSaveNow(storage);
   if (typeof toastMsg === 'function') {
     try {
-      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.6');
+      if (r.ok) toastMsg('✔ 进度已保存：' + fmtDate(r.day) + ' · v2.7');
       else toastMsg('保存失败：' + (r.reason || '未知原因'));
     } catch (e) {}
   }
