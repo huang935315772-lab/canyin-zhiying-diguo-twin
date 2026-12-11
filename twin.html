@@ -2763,7 +2763,7 @@ function openWorkbenchMod(deptId, sp) {
   curDept = d;
   if (typeof openSheet === 'function') openSheet('hq', d.name);
   var B = (typeof $ === 'function') ? $('#sheetBody') : null;
-  if (B) deptWorkbench(B, d, ix);
+  if (B) deptWorkbench(B, d, 0, sp); // v2.13：第 3 参恒为 0（部门工作台导航），目标模块走第 4 参 sp
   return true;
 }
 /* ================= 部门工作台（sandbox/wb.js 拼入，务必与源文件同步改） ================= */
@@ -2831,9 +2831,16 @@ function kvCard(title, rows) {
 function plCard(title, head, rows) {
   return '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4><table class="pl"><tr>' + head.map(h => '<th' + (h.r ? ' class="r"' : '') + '>' + h.t + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map((c, i) => '<td' + (head[i] && head[i].r ? ' class="r"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
 }
-function deptWorkbench(B, d, navIx) {
+function deptWorkbench(B, d, navIx, targetSp) {
   if (typeof navIx === 'number') wbNav = navIx; else wbNav = 0;
   wbMod = 0;
+  /* v2.13 深链：targetSp 是 d.mods 里某项的 sp（如 'dishes'），只在本次调用里
+   * 把 wbMod 指过去；不是导航序号，不走 WBNAV。非法/缺失时保持 0（首模块），不抛错。 */
+  if (typeof targetSp === 'string' && targetSp && Array.isArray(d.mods)) {
+    for (var _ti = 0; _ti < d.mods.length; _ti++) {
+      if (d.mods[_ti].sp === targetSp) { wbMod = _ti; break; }
+    }
+  }
   const x = deptX(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据
@@ -13309,7 +13316,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.12</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.13</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15509,7 +15516,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.12；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.13；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15525,7 +15532,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.12',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.13',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15597,7 +15604,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.12';
+var TWIN_GAME_VERSION = 'v2.13';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

@@ -1,3 +1,15 @@
+## v2.13 - 2026-12-11
+
+- 修复：**工作台深链 openWorkbenchMod**——v2.12 遗留：竞品情报页「去看菜品」算出的序号 3 被当成「部门预算」，根因 hq.js 版 deptWorkbench 被 wb.js 版同名覆盖，深链参数落点错位。本版 wb.js 的 deptWorkbench 加第 4 可选参数 targetSp，深链直达时按 targetSp 定位模块，不再用序号换算：竞品情报页「去看菜品」落菜品研发（wbNav=0 / wbMod=3）、「去看选址」落选址评估；ceohub 部门行点击落点问题属另一类深链，未修，见已知问题。
+- 新增：**workbench-deeplink-v213.test.js**——7 个用例，覆盖「去看菜品」「去看选址」深链落点与 targetSp 参数行为。
+- 存档：事实源版本字串 v2.12→v2.13，格式仍为 1，旧档可读；twin.html 内 v2.13 字样 6 处（4 处版本字串 + 2 处规格强制的代码注释，删注释会与 sandbox 脱节使 --check 报不同步，故保留）、v2.12 字样 0 处。
+- 测试：Vitest 1082 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails）；冒烟 15/15；tests/e2e/v213-verify.mjs 在 twin-repo/twin.html 上 25/25，零 pageerror、零 console error，版本三要素（TWIN_GAME_VERSION v2.13、设置页 v2.13、保存 toast · v2.13）齐全；check-hq-talent 7 段全绿；build-twin.mjs --check 同步。
+- 已知问题：**CEO 指挥中枢部门行点击落点为总部总览**——行处理是 curDept = target 后 renderSection('hq','总部总览')，而 secHQ 对「总部总览」页签会 curDept = null，故点击后回到总部总览而非该部门工作台；与 v2.11 归档逐字一致的行为，非本版回归，点击本身无报错、无白屏；根治属深链类问题，留待后续版本。
+- 已知问题：**legacyDeptApprCount 是死函数**——可日后清理。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**public 记录无自动到期流转，须经修复线流转**——留待后续版本。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+
 ## v2.12 - 2026-12-11
 
 - 新增：**hq.js / talent.js 收编进 twin（路线 B）**——此前打散在 twin.html 里的总部与人才两段现以 sandbox 事实源为准合拢：B1 talent.js 回写 S1–S4、B2 hq.js 回写 F2/F3、B3 四处替换 F1 ceohub（CEO 经营指挥中枢，守卫版，+9 行）、F4 expops（选址评估，+1 行）、F5 lawreview（合同审查，+2 行）、F6 audcheck（专项审计，+3 行），合计 +15 行；twin.html 38,028→38,043 行。

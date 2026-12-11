@@ -62,9 +62,16 @@ function kvCard(title, rows) {
 function plCard(title, head, rows) {
   return '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4><table class="pl"><tr>' + head.map(h => '<th' + (h.r ? ' class="r"' : '') + '>' + h.t + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map((c, i) => '<td' + (head[i] && head[i].r ? ' class="r"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
 }
-function deptWorkbench(B, d, navIx) {
+function deptWorkbench(B, d, navIx, targetSp) {
   if (typeof navIx === 'number') wbNav = navIx; else wbNav = 0;
   wbMod = 0;
+  /* v2.13 深链：targetSp 是 d.mods 里某项的 sp（如 'dishes'），只在本次调用里
+   * 把 wbMod 指过去；不是导航序号，不走 WBNAV。非法/缺失时保持 0（首模块），不抛错。 */
+  if (typeof targetSp === 'string' && targetSp && Array.isArray(d.mods)) {
+    for (var _ti = 0; _ti < d.mods.length; _ti++) {
+      if (d.mods[_ti].sp === targetSp) { wbMod = _ti; break; }
+    }
+  }
   const x = deptX(d);
   const kpisShow = (d.id === 'fin' && typeof finKpiOverrides === 'function') ? finKpiOverrides(d) : d.kpis;
   if (d.id === 'dlv' && typeof dlvKpis === 'function') { try { d.kpis = dlvKpis(); } catch (e) {} } // 配送中心页眉指标读真实配送数据

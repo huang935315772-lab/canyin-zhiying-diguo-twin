@@ -182,7 +182,7 @@ function openWorkbenchMod(deptId, sp) {
   curDept = d;
   if (typeof openSheet === 'function') openSheet('hq', d.name);
   var B = (typeof $ === 'function') ? $('#sheetBody') : null;
-  if (B) deptWorkbench(B, d, ix);
+  if (B) deptWorkbench(B, d, 0, sp); // v2.13：第 3 参恒为 0（部门工作台导航），目标模块走第 4 参 sp
   return true;
 }
 function deptWorkbench(B, d, modIx) {
