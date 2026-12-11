@@ -200,6 +200,7 @@ function creditRestore() {
       }
     });
   } catch (e) {}
+  creditExpirePublic(st, day);
   creditRecomputeTier(st, day);
   return st;
 }
@@ -479,7 +480,7 @@ function creditComputeTier(st, day) {
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税发生' && creditTierCounts(e, day)) arrearsCounted++; });
   var arrearsCleared = 0;
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税缴清' && creditTierCounts(e, day)) arrearsCleared++; });
-  var pubActive = st.public.filter(function (p) { return (p.status === '公示中' || p.status === '修复审核中') && creditPublicCounts(p, day); });
+  var pubActive = st.public.filter(function (p) { return (p.status === '修复审核中' || (p.status === '公示中' && p.publicUntil > day)) && creditPublicCounts(p, day); });
   var lawsuit = st.public.some(function (p) { return p.kind === '司法诉讼' && p.status !== '已修复'; });
   var taxPenalty = st.ledger.some(function (e) { return e.cat === '纳税' && e.kind === '税务处罚' && creditTierCounts(e, day); });
   var tier = 0;
@@ -519,7 +520,8 @@ function creditTier() { var st = creditState(); return st.tier || 0; }
 function creditTaxGrade() { var st = creditState(); return st.taxGrade ? st.taxGrade.grade : CREDIT_PARAMS.initialTaxGrade; }
 function creditPublicActive() {
   var st = creditState();
-  return st.public.filter(function (p) { return p.status === '公示中' || p.status === '修复审核中'; });
+  var day = creditDay();
+  return st.public.filter(function (p) { if (p.status === '修复审核中') return true; return p.status === '公示中' && (typeof p.publicUntil !== 'number' || p.publicUntil > day); });
 }
 function creditLoanView(loanRef) {
   var st = creditState();
@@ -793,8 +795,39 @@ function creditDailyTax(st, day) {
     });
     if (openArr) {
       creditRecord('纳税', '欠税缴清', openArr.ref, { day: h.day || day, amount: h.taxDue || 0, level: '良好', note: h.period + ' 欠税已缴清' });
+      /* v2.16：税务处罚缴清联动——同期间的税务处罚公共记录置 fulfilled，
+       * status 翻转由同日稍后的 creditExpirePublic 按 day >= publicUntil 执行。 */
+      if (h.period) {
+        st.public.forEach(function (p) {
+          if (p && p.kind === '税务处罚' && p.status === '公示中' && !p.fulfilled && (p.title || '').indexOf(h.period) >= 0) p.fulfilled = true;
+        });
+      }
     }
   });
+}
+/* 公示期满流转（v2.16）：到期日当天（day >= publicUntil）执行。
+ * 已履行 → status 置「已履行」（撤下公示，写 1 笔公示期满流水）；
+ * 未履行 → status 保持「公示中」（不写假状态），但梯度与公示读数到期剔除
+ * （读数层见 creditPublicActive / creditComputeTier）。修复审核中的记录
+ * 不动（由 creditProcessRepairs 全权负责）。遍历式：快进多日时中间日不补跑，
+ * 落点日一次判定全部到期记录，与 advanceDays 单次 emit 同口径。 */
+function creditExpirePublic(st, day) {
+  st = st || creditState();
+  day = day || creditDay();
+  var flipped = 0, pending = 0;
+  st.public.forEach(function (p) {
+    if (!p || p.status !== '公示中') return;
+    if (typeof p.publicUntil !== 'number') return;
+    if (day < p.publicUntil) return;
+    if (p.fulfilled) {
+      p.status = '已履行';
+      flipped++;
+      creditRecord('公共', '公示期满', p.id, { day: day, level: '良好', note: '公示期满，撤下公示' });
+    } else {
+      pending++;
+    }
+  });
+  return { flipped: flipped, pending: pending };
 }
 function creditDaily(day) {
   var st = creditState();
@@ -803,10 +836,8 @@ function creditDaily(day) {
   creditDailyLoans(st, day);
   creditDailyTax(st, day);
   creditProcessRepairs(st, day);
-  /* 公示期满流转：无自动到期流转（已知问题，留待后续版本）——记录过了 publicUntil
-   * 仍为「公示中」，梯度不自动回落；唯一出口是修复线：义务已履行（结案扣款时
-   * 记 fulfilled 标记，或 status 为「已履行」）且公示期满后申请修复，审核通过
-   * 转「已修复」后按观察期回落。到期未履行保持公示中直至履行。 */
+  /* 公示期满流转（v2.16）：到期日当天执行，见 creditExpirePublic；已履行 → 已履行（撤下公示），未履行 → 保持公示中但梯度与公示读数到期剔除。 */
+  creditExpirePublic(st, day);
   /* 查询记录滚动清理（§3.5） */
   var cut = day - CREDIT_PARAMS.inquiryKeepDays;
   if (st.inquiries.some(function (q) { return q.day <= cut; })) st.inquiries = st.inquiries.filter(function (q) { return q.day > cut; });
@@ -956,13 +987,18 @@ function creditTabPublic(body, el, B, d) {
   var done = st.public.filter(function (p) { return p.status === '已修复' || p.status === '已履行'; });
   var day = creditDay();
   var arows = act.map(function (p) {
-    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">还剩 ' + Math.max(0, p.publicUntil - day) + ' 天</td></tr>';
+    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">' + (p.status === '修复审核中' ? '审核中' : (day >= p.publicUntil ? '已到期' : '还剩 ' + (p.publicUntil - day) + ' 天')) + '</td></tr>';
+  }).join('');
+  var expired = st.public.filter(function (p) { return p.status === '公示中' && !p.fulfilled && day >= p.publicUntil; });
+  var erows = expired.map(function (p) {
+    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">已到期</td></tr>';
   }).join('');
   var drows = done.map(function (p) {
     return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.status + '</td><td class="r">' + (p.repairDay ? creditFmtDate(p.repairDay) : '—') + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>公共记录</h4>' +
     '<table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>程度</th><th>状态</th><th class="r">公示剩余</th></tr>' + (arows || '<tr><td colspan="6">没有公示中的记录</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">公示期满 · 待履行</h4><table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>程度</th><th>状态</th><th class="r">公示状态</th></tr>' + (erows || '<tr><td colspan="6">没有公示期满未履行的记录</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">已履行与已修复</h4><table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>状态</th><th class="r">修复日</th></tr>' + (drows || '<tr><td colspan="5">暂无已处理完的记录</td></tr>') + '</table>';
 }
 function creditTabCalendar(body, el, B, d) {

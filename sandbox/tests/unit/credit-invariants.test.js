@@ -79,7 +79,7 @@ function recomputeFeed(s, day) {
     repay: { rollovers, overdueCount, maxOverdueDays, clearedCount, openOverdue, openOverdueDays },
     tax: { grade: s.taxGrade.grade, overduePeriods365: taxOverdue365, arrearsOpen: Object.keys(arr).length, arrearsAmount, paid365 },
     inquiries30d: hard30,
-    publicActive: s.public.filter(function (p) { return p.status === '公示中' || p.status === '修复审核中'; }).length,
+    publicActive: s.public.filter(function (p) { return p.status === '修复审核中' || (p.status === '公示中' && p.publicUntil > day); }).length,
   };
 }
 function recomputeTier(s, day) {
@@ -108,7 +108,7 @@ function recomputeTier(s, day) {
     if (e.kind === '欠税缴清') delete arr[e.ref];
   });
   var arrEver = s.ledger.some(function (e) { return e.cat === '纳税' && e.kind === '欠税发生' && tierCountsE(e, day); });
-  var pub = s.public.filter(function (p) { return p.status === '公示中' || p.status === '修复审核中'; });
+  var pub = s.public.filter(function (p) { return p.status === '修复审核中' || (p.status === '公示中' && p.publicUntil > day); });
   var lawsuit = s.public.some(function (p) { return p.kind === '司法诉讼' && p.status !== '已修复'; });
   var penalty = s.ledger.some(function (e) { return e.cat === '纳税' && e.kind === '税务处罚' && tierCountsE(e, day); });
   var t = 0;

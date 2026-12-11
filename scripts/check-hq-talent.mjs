@@ -7,8 +7,8 @@
  * 即函数体的闭合行——块内闭合一律带缩进，不会误判。
  * 归一化：比对前去掉段尾空行（容忍单行文末空白差，见 B3 附注：twin 3909 空行 vs sandbox 文末无空行）。
  *
- * 段 2 跳过 hq.js:77–127：77–78 是弹层基础设施注释、79–80 是 dispVal 守卫（仅 sandbox 单文件测试用，twin 里不存在），
- * 81–127 是 helpers 块（已由段 1 单独比对；其中 127 行为空行），故 hq-part1 取 1–76 + 128–186 拼接。
+ * 段 2 跳过 hq.js:77–141：77–78 是弹层基础设施注释、79–80 是 dispVal 守卫（仅 sandbox 单文件测试用，twin 里不存在），
+ * 81–141 是 helpers 块（已由段 1 单独比对；其中 141 行为空行），故 hq-part1 取 1–76 + 142–206 拼接。
  * 段 4：twin 侧段首另有 `/* ================= 人才管理 ================= *\/` 一行（twin 3960），
  * sandbox talent.js 没有该行；脚本断言它存在于段首上一行，段本体从下一行（企业人才注释）起比。
  */
@@ -78,10 +78,10 @@ console.log(`[check-hq-talent] twin=${twinPath}（${twin.length} 行） factDir=
 {
   const name = '段1 helpers';
   const t0 = findLine(twin, 'const _assetPromises = {};', name);
-  const tFn = t0 >= 0 ? findLine(twin, 'function mountTable(sel, config, onReady) {', name, t0) : -1;
+  const tFn = t0 >= 0 ? findLine(twin, 'function mountTable(sel, config, onReady, onFail) {', name, t0) : -1;
   const t1 = tFn >= 0 ? fnClose(twin, tFn, name) : -1;
   const s0 = findLine(sbHq, 'const _assetPromises = {};', name);
-  const sFn = s0 >= 0 ? findLine(sbHq, 'function mountTable(sel, config, onReady) {', name, s0) : -1;
+  const sFn = s0 >= 0 ? findLine(sbHq, 'function mountTable(sel, config, onReady, onFail) {', name, s0) : -1;
   const s1 = sFn >= 0 ? fnClose(sbHq, sFn, name) : -1;
   if (t0 >= 0 && t1 >= 0 && s0 >= 0 && s1 >= 0) {
     compare(name, twin.slice(t0, t1 + 1), sbHq.slice(s0, s1 + 1), `twin ${ln(t0)}–${ln(t1)}`, `hq.js ${ln(s0)}–${ln(s1)}`);
@@ -99,12 +99,12 @@ console.log(`[check-hq-talent] twin=${twinPath}（${twin.length} 行） factDir=
   const sFn = s0 >= 0 ? findLine(sbHq, 'function openWorkbenchMod(deptId, sp) {', name, s0) : -1;
   const s1 = sFn >= 0 ? fnClose(sbHq, sFn, name) : -1;
   if (t0 >= 0 && t1 >= 0 && s0 >= 0 && s1 >= 0) {
-    // 跳过区 = hq.js 77–127 行（下标 76–126）：77–78 弹层基础设施注释 + 79–80 dispVal 守卫 + 81–127 helpers 块（段 1 已比）。
-    const skipped = sbHq.slice(76, 127);
+    // 跳过区 = hq.js 77–141 行（下标 76–140）：77–78 弹层基础设施注释 + 79–80 dispVal 守卫 + 81–141 helpers 块（段 1 已比）。
+    const skipped = sbHq.slice(76, 141);
     if (!skipped[0].includes('弹层基础设施') || !skipped.join('\n').includes('dispVal')) fail(name, '跳过区内容与预期不符（hq.js:77 预期为弹层基础设施注释、79–80 为 dispVal 守卫），首行实际：' + skipped[0].slice(0, 120));
-    else pass(name + ' 跳过区', 'hq.js:77–78 弹层基础设施注释 + 79–80 dispVal 守卫（仅 sandbox 单文件测试用，twin 无此行）+ 81–127 helpers（段 1 已比），共跳过 51 行');
-    const sbSeg = [...sbHq.slice(s0, 76), ...sbHq.slice(127, s1 + 1)];
-    compare(name, twin.slice(t0, t1 + 1), sbSeg, `twin ${ln(t0)}–${ln(t1)}`, `hq.js ${ln(s0)}–76 + 128–${ln(s1)}`);
+    else pass(name + ' 跳过区', 'hq.js:77–78 弹层基础设施注释 + 79–80 dispVal 守卫（仅 sandbox 单文件测试用，twin 无此行）+ 81–141 helpers（段 1 已比），共跳过 65 行');
+    const sbSeg = [...sbHq.slice(s0, 76), ...sbHq.slice(141, s1 + 1)];
+    compare(name, twin.slice(t0, t1 + 1), sbSeg, `twin ${ln(t0)}–${ln(t1)}`, `hq.js ${ln(s0)}–76 + 142–${ln(s1)}`);
   }
 }
 

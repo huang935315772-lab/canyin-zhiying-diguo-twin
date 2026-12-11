@@ -2288,16 +2288,30 @@ function mountChart(elOrSel, option, onInit) {
   }).catch(() => {});
 }
 let _tableSeq = 0;
-function mountTable(sel, config, onReady) {
+function mountTable(sel, config, onReady, onFail) {
+  var _LOAD_TIMEOUT_MS = 5000;
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
+  var _done = false;
+  var _fail = function () {
+    if (_done || seq !== _tableSeq || !(document.body && document.body.contains(el))) return;
+    _done = true; clearTimeout(_timer);
+    try { delete _assetPromises['vendor/tabulator.min.js']; } catch (e) {}
+    delete _assetPromises['vendor/tabulator.min.css'];
+    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">名单暂时打不开，稍后再进来看</div>';
+    if (onFail) onFail(el, seq);
+  };
+  var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
   ensureTabulator().then(() => {
+    if (_done) return;
     if (seq !== _tableSeq || !document.body.contains(el)) return;
+    _done = true; clearTimeout(_timer);
+    el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
     sheetTable = new Tabulator(el, config);
-    if (onReady) onReady(sheetTable);
-  }).catch(() => {});
+    if (onReady) onReady(sheetTable, seq);
+  }).catch(() => { _fail(); });
 }
 function cleanupBody() { if (sheetTable) { sheetTable.destroy(); sheetTable = null; } sheetCharts.forEach(c => c.dispose()); sheetCharts = []; }
 function closeSheet() { $('#sheetWrap').classList.remove('on'); cleanupBody(); }
@@ -2714,10 +2728,11 @@ function secHQ(B, tab) {
   if (tab === '跨部门系统') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return renderCrossHub(B); }
   if (curDept) { setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], ''); return deptWorkbench(B, curDept, 0); }
   setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], '总部总览');
+  var _deptTblFailed = false;
   $('#sheetSub').textContent = '14 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
-    '<div id="deptTbl"></div>';
+    '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
     data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
@@ -2731,10 +2746,14 @@ function secHQ(B, tab) {
       { title: '状态', width: 76, hozAlign: 'center', formatter: c => { const d = c.getRow().getData(); const warn = d.used > 75 || ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) < 80; return '<span class="pill' + (warn ? ' mid' : '') + '">' + (warn ? '关注' : '正常') + '</span>'; } },
       { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">工作台 →</button>' },
     ],
-  });
+  }, null, function (el, seq) { _deptTblFailed = true; });
   B.querySelector('#deptTbl').addEventListener('click', e => {
+    if (!sheetTable) {
+      if (typeof toastMsg === 'function') toastMsg(_deptTblFailed ? '部门名单打不开，稍后再试' : '稍等一下，正在打开');
+      return;
+    }
     const rowEl = e.target.closest('.tabulator-row');
-    if (!rowEl || !sheetTable) return;
+    if (!rowEl) return;
     const rc = sheetTable.getRow(rowEl);
     if (rc) { curDept = rc.getData(); deptWorkbench(B, curDept, 0); }
   });
@@ -8381,7 +8400,7 @@ function secHR(B, tab) {
     return;
   }
   if (tab === '员工档案') {
-    B.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px"><input id="empQ" placeholder="搜索姓名 / 岗位…" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px"><select id="empD" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px"><option value="">全部部门</option>' + DEPTS.map(d => '<option value="' + d.id + '">' + d.name + '</option>').join('') + '</select></div><div id="empTbl"></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每名员工都有能力、经验、薪资、工作负荷与绩效数据；能力与负荷直接影响部门效率，负荷过高会推高流失率。</div>';
+    B.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px"><input id="empQ" placeholder="搜索姓名 / 岗位…" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px"><select id="empD" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px"><option value="">全部部门</option>' + DEPTS.map(d => '<option value="' + d.id + '">' + d.name + '</option>').join('') + '</select></div><div id="empTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开员工名单…</div></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每名员工都有能力、经验、薪资、工作负荷与绩效数据；负荷过高的员工更容易离职，请多留意高负荷的员工。</div>';
     const build = () => {
       const q = ($('#empQ').value || '').trim(), dd = $('#empD').value;
       const data = EMP.filter(e => (!dd || e.dept === dd) && (!q || e.name.includes(q) || e.pos.includes(q))).map(e => ({ id: e.id, n: e.name, dept: deptById(e.dept).name, pos: e.pos, lv: e.level, ab: e.ability, yrs: e.yrs, sal: e.salary, wl: e.workload, pf: e.perf, pot: e.potential, st: e.status, risk: e.risk, sk: e.skills.join(' '), pm: e.poachMark ? Math.max(0, e.poachMark.deadlineDay - gDay) : null }));
@@ -13332,7 +13351,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.15</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.16</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15532,7 +15551,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.15；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.16；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15548,7 +15567,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.15',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.16',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15620,7 +15639,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.15';
+var TWIN_GAME_VERSION = 'v2.16';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -17813,6 +17832,7 @@ function creditRestore() {
       }
     });
   } catch (e) {}
+  creditExpirePublic(st, day);
   creditRecomputeTier(st, day);
   return st;
 }
@@ -18092,7 +18112,7 @@ function creditComputeTier(st, day) {
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税发生' && creditTierCounts(e, day)) arrearsCounted++; });
   var arrearsCleared = 0;
   st.ledger.forEach(function (e) { if (e.cat === '纳税' && e.kind === '欠税缴清' && creditTierCounts(e, day)) arrearsCleared++; });
-  var pubActive = st.public.filter(function (p) { return (p.status === '公示中' || p.status === '修复审核中') && creditPublicCounts(p, day); });
+  var pubActive = st.public.filter(function (p) { return (p.status === '修复审核中' || (p.status === '公示中' && p.publicUntil > day)) && creditPublicCounts(p, day); });
   var lawsuit = st.public.some(function (p) { return p.kind === '司法诉讼' && p.status !== '已修复'; });
   var taxPenalty = st.ledger.some(function (e) { return e.cat === '纳税' && e.kind === '税务处罚' && creditTierCounts(e, day); });
   var tier = 0;
@@ -18132,7 +18152,8 @@ function creditTier() { var st = creditState(); return st.tier || 0; }
 function creditTaxGrade() { var st = creditState(); return st.taxGrade ? st.taxGrade.grade : CREDIT_PARAMS.initialTaxGrade; }
 function creditPublicActive() {
   var st = creditState();
-  return st.public.filter(function (p) { return p.status === '公示中' || p.status === '修复审核中'; });
+  var day = creditDay();
+  return st.public.filter(function (p) { if (p.status === '修复审核中') return true; return p.status === '公示中' && (typeof p.publicUntil !== 'number' || p.publicUntil > day); });
 }
 function creditLoanView(loanRef) {
   var st = creditState();
@@ -18406,8 +18427,39 @@ function creditDailyTax(st, day) {
     });
     if (openArr) {
       creditRecord('纳税', '欠税缴清', openArr.ref, { day: h.day || day, amount: h.taxDue || 0, level: '良好', note: h.period + ' 欠税已缴清' });
+      /* v2.16：税务处罚缴清联动——同期间的税务处罚公共记录置 fulfilled，
+       * status 翻转由同日稍后的 creditExpirePublic 按 day >= publicUntil 执行。 */
+      if (h.period) {
+        st.public.forEach(function (p) {
+          if (p && p.kind === '税务处罚' && p.status === '公示中' && !p.fulfilled && (p.title || '').indexOf(h.period) >= 0) p.fulfilled = true;
+        });
+      }
     }
   });
+}
+/* 公示期满流转（v2.16）：到期日当天（day >= publicUntil）执行。
+ * 已履行 → status 置「已履行」（撤下公示，写 1 笔公示期满流水）；
+ * 未履行 → status 保持「公示中」（不写假状态），但梯度与公示读数到期剔除
+ * （读数层见 creditPublicActive / creditComputeTier）。修复审核中的记录
+ * 不动（由 creditProcessRepairs 全权负责）。遍历式：快进多日时中间日不补跑，
+ * 落点日一次判定全部到期记录，与 advanceDays 单次 emit 同口径。 */
+function creditExpirePublic(st, day) {
+  st = st || creditState();
+  day = day || creditDay();
+  var flipped = 0, pending = 0;
+  st.public.forEach(function (p) {
+    if (!p || p.status !== '公示中') return;
+    if (typeof p.publicUntil !== 'number') return;
+    if (day < p.publicUntil) return;
+    if (p.fulfilled) {
+      p.status = '已履行';
+      flipped++;
+      creditRecord('公共', '公示期满', p.id, { day: day, level: '良好', note: '公示期满，撤下公示' });
+    } else {
+      pending++;
+    }
+  });
+  return { flipped: flipped, pending: pending };
 }
 function creditDaily(day) {
   var st = creditState();
@@ -18416,10 +18468,8 @@ function creditDaily(day) {
   creditDailyLoans(st, day);
   creditDailyTax(st, day);
   creditProcessRepairs(st, day);
-  /* 公示期满流转：无自动到期流转（已知问题，留待后续版本）——记录过了 publicUntil
-   * 仍为「公示中」，梯度不自动回落；唯一出口是修复线：义务已履行（结案扣款时
-   * 记 fulfilled 标记，或 status 为「已履行」）且公示期满后申请修复，审核通过
-   * 转「已修复」后按观察期回落。到期未履行保持公示中直至履行。 */
+  /* 公示期满流转（v2.16）：到期日当天执行，见 creditExpirePublic；已履行 → 已履行（撤下公示），未履行 → 保持公示中但梯度与公示读数到期剔除。 */
+  creditExpirePublic(st, day);
   /* 查询记录滚动清理（§3.5） */
   var cut = day - CREDIT_PARAMS.inquiryKeepDays;
   if (st.inquiries.some(function (q) { return q.day <= cut; })) st.inquiries = st.inquiries.filter(function (q) { return q.day > cut; });
@@ -18569,13 +18619,18 @@ function creditTabPublic(body, el, B, d) {
   var done = st.public.filter(function (p) { return p.status === '已修复' || p.status === '已履行'; });
   var day = creditDay();
   var arows = act.map(function (p) {
-    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">还剩 ' + Math.max(0, p.publicUntil - day) + ' 天</td></tr>';
+    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">' + (p.status === '修复审核中' ? '审核中' : (day >= p.publicUntil ? '已到期' : '还剩 ' + (p.publicUntil - day) + ' 天')) + '</td></tr>';
+  }).join('');
+  var expired = st.public.filter(function (p) { return p.status === '公示中' && !p.fulfilled && day >= p.publicUntil; });
+  var erows = expired.map(function (p) {
+    return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.level + '</td><td>' + p.status + '</td><td class="r">已到期</td></tr>';
   }).join('');
   var drows = done.map(function (p) {
     return '<tr><td>' + creditFmtDate(p.day) + '</td><td>' + p.kind + '</td><td>' + p.title + '</td><td>' + p.status + '</td><td class="r">' + (p.repairDay ? creditFmtDate(p.repairDay) : '—') + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>公共记录</h4>' +
     '<table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>程度</th><th>状态</th><th class="r">公示剩余</th></tr>' + (arows || '<tr><td colspan="6">没有公示中的记录</td></tr>') + '</table>' +
+    '<h4 style="margin-top:12px">公示期满 · 待履行</h4><table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>程度</th><th>状态</th><th class="r">公示状态</th></tr>' + (erows || '<tr><td colspan="6">没有公示期满未履行的记录</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">已履行与已修复</h4><table class="pl"><tr><th>日期</th><th>类别</th><th>事项</th><th>状态</th><th class="r">修复日</th></tr>' + (drows || '<tr><td colspan="5">暂无已处理完的记录</td></tr>') + '</table>';
 }
 function creditTabCalendar(body, el, B, d) {

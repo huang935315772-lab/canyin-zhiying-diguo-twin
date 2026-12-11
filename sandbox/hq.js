@@ -113,16 +113,30 @@ function mountChart(elOrSel, option, onInit) {
   }).catch(() => {});
 }
 let _tableSeq = 0;
-function mountTable(sel, config, onReady) {
+function mountTable(sel, config, onReady, onFail) {
+  var _LOAD_TIMEOUT_MS = 5000;
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
+  var _done = false;
+  var _fail = function () {
+    if (_done || seq !== _tableSeq || !(document.body && document.body.contains(el))) return;
+    _done = true; clearTimeout(_timer);
+    try { delete _assetPromises['vendor/tabulator.min.js']; } catch (e) {}
+    delete _assetPromises['vendor/tabulator.min.css'];
+    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">名单暂时打不开，稍后再进来看</div>';
+    if (onFail) onFail(el, seq);
+  };
+  var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
   ensureTabulator().then(() => {
+    if (_done) return;
     if (seq !== _tableSeq || !document.body.contains(el)) return;
+    _done = true; clearTimeout(_timer);
+    el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
     sheetTable = new Tabulator(el, config);
-    if (onReady) onReady(sheetTable);
-  }).catch(() => {});
+    if (onReady) onReady(sheetTable, seq);
+  }).catch(() => { _fail(); });
 }
 
 function secHQ(B, tab) {
@@ -133,10 +147,11 @@ function secHQ(B, tab) {
   if (tab === '跨部门系统') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return renderCrossHub(B); }
   if (curDept) { setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], ''); return deptWorkbench(B, curDept, 0); }
   setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], '总部总览');
+  var _deptTblFailed = false;
   $('#sheetSub').textContent = '14 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
-    '<div id="deptTbl"></div>';
+    '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
     data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
@@ -150,10 +165,14 @@ function secHQ(B, tab) {
       { title: '状态', width: 76, hozAlign: 'center', formatter: c => { const d = c.getRow().getData(); const warn = d.used > 75 || ((typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff) < 80; return '<span class="pill' + (warn ? ' mid' : '') + '">' + (warn ? '关注' : '正常') + '</span>'; } },
       { title: '操作', width: 92, hozAlign: 'center', formatter: () => '<button class="actBtn">工作台 →</button>' },
     ],
-  });
+  }, null, function (el, seq) { _deptTblFailed = true; });
   B.querySelector('#deptTbl').addEventListener('click', e => {
+    if (!sheetTable) {
+      if (typeof toastMsg === 'function') toastMsg(_deptTblFailed ? '部门名单打不开，稍后再试' : '稍等一下，正在打开');
+      return;
+    }
     const rowEl = e.target.closest('.tabulator-row');
-    if (!rowEl || !sheetTable) return;
+    if (!rowEl) return;
     const rc = sheetTable.getRow(rowEl);
     if (rc) { curDept = rc.getData(); deptWorkbench(B, curDept, 0); }
   });

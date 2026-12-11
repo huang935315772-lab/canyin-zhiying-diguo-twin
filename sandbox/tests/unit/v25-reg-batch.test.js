@@ -467,21 +467,21 @@ test('R7 梯度：90 天内两条监管处罚 → 2 档；修复后观察期回�
   adv(g, 1);
   expect(pubActive(g)).toHaveLength(2);
   expect(tierOf(g)).toBe(2);
-  // 公示期满不自动流转：两条都过了 publicUntil，状态仍是「公示中」，梯度仍 2 档
-  // （credit.js 无到期流转；回落只能走修复线，见下）
+  // 公示期满自动流转（v2.16）：两条均已履行（fulfilled），到期日翻转撤下公示
   adv(g, 90); // 363：两条均已过 publicUntil（349 / 362）
-  expect(pubActive(g)).toHaveLength(2);
-  expect(tierOf(g)).toBe(2);
+  expect(pubActive(g)).toHaveLength(0);
+  expect(tierOf(g)).toBe(1); // 原 2 档 → 30 天观察期，_observeUntil === 393
+  expect(j(g, 'GAME.state.credit._observeUntil')).toBe(393);
   // 修复线：v2.5 修复 · 真实路径——结案扣款时 public 记录已记 fulfilled 标记
   // （罚款已缴），不再状态直写；公示期满后申请修复 → 审核 10 天 → 已修复
   expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fireClosed.creditRef}')`).fulfilled).toBe(true);
   expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fc.creditRef}')`).fulfilled).toBe(true);
-  expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fireClosed.creditRef}')`).status).toBe('公示中');
+  expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fireClosed.creditRef}')`).status).toBe('已履行');
   const r1 = ev(g, `GAME.mut.credit.applyRepair('${fireClosed.creditRef}')`);
   const r2 = ev(g, `GAME.mut.credit.applyRepair('${fc.creditRef}')`);
   expect(r1).toBeTruthy();
   expect(r2).toBeTruthy();
-  expect(tierOf(g)).toBe(2); // 修复审核中仍计入梯度
+  expect(tierOf(g)).toBe(1); // 缓存仍为 363 日界的观察期 1 档；修复审核中要到下一日界重算才计入梯度（见 v216 C5）
   adv(g, 10); // 373：审核通过
   expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fireClosed.creditRef}')`).status).toBe('已修复');
   expect(j(g, `GAME.state.credit.public.find(p => p.id === '${fc.creditRef}')`).status).toBe('已修复');
@@ -523,7 +523,7 @@ test('裁决 1(b)：宽限期内结案的处罚期满后不进梯度（公示仍
 
 /* ================= R8 · save.js 与老档 ================= */
 
-test('R8 save.js 老档恢复：v2.4 导出档读入 v2.15，进行中危机按剩余天数恢复、无 byCity 重建、版本 v2.15、格式仍 1', () => {
+test('R8 save.js 老档恢复：v2.4 导出档读入 v2.16，进行中危机按剩余天数恢复、无 byCity 重建、版本 v2.16、格式仍 1', () => {
   // —— 上下文 A：造一份 v2.4 口径的导出档（进行中 L3 危机 + 空台账）——
   const a = newGame(251);
   loadSaveLib(a);
@@ -557,7 +557,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.15，进行中危机按�
   expect(ev(a, '__w.ok')).toBe(true);
   const raw = JSON.parse(stA._map['twin_save_v1']);
   expect(raw.format).toBe(1);
-  expect(raw.gameVersion).toBe('v2.15');
+  expect(raw.gameVersion).toBe('v2.16');
   expect(raw.savedDay).toBe(258);
   // 降级为 v2.4 导出档：版本号改回 v2.4，删掉 v2.4 才有的 byCity（老档口径）
   raw.gameVersion = 'v2.4';
@@ -579,7 +579,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.15，进行中危机按�
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.format')).toBe(1);
   expect(ev(b, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v2.15');
+  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v2.16');
   // ① 进行中危机窗口按剩余天数恢复，不立即判到期
   const caseAfter = caseById(b, m.id);
   expect(caseAfter).toBeTruthy();
@@ -600,13 +600,13 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.15，进行中危机按�
     crisis: crisisState().active.map(c => ({ id: c.id, kind: c.kind, sub: c.sub, level: c.level, state: c.state, deadlineDay: c.deadlineDay }))
   })`));
   expect(snapAfter).toEqual(snapBefore);
-  // ③ 版本显示 v2.15、手动保存 toast 为「· v2.15」；④ 格式仍为 1
+  // ③ 版本显示 v2.16、手动保存 toast 为「· v2.16」；④ 格式仍为 1
   ev(b, `globalThis.__w2 = twinSaveManual(__st);`);
   expect(ev(b, '__w2.ok')).toBe(true);
-  expect(ev(b, '__w2.gameVersion')).toBe('v2.15');
+  expect(ev(b, '__w2.gameVersion')).toBe('v2.16');
   expect(ev(b, '__w2.format')).toBe(1);
   const savedNow = JSON.parse(ev(b, '__raw'));
-  expect(savedNow.gameVersion).toBe('v2.15');
+  expect(savedNow.gameVersion).toBe('v2.16');
   expect(savedNow.format).toBe(1);
   expect(savedNow.savedDay).toBe(258);
   expect(ev(b, `globalThis.__toasts.some(t => t.indexOf('· ' + TWIN_GAME_VERSION) >= 0)`)).toBe(true); // toast 读 TWIN_GAME_VERSION，断言跟常量走、不写死版本号

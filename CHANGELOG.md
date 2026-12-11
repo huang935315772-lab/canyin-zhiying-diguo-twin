@@ -1,3 +1,16 @@
+## v2.16 - 2026-12-12
+
+- 修复：**总部总览部门名单加载中有反馈了**——以前点进总部总览，部门表没建好之前是一片空白，点也没反应，分不清是还没出来还是坏了。本版三件套：① 表没建好前先显示「正在打开部门名单…」，看得见它在加载；② 加载中点一下，当场提示「稍等一下，正在打开」，不再静默丢掉；③ 表格组件 5 秒没加载出来就认失败，显示「名单暂时打不开，稍后再进来看」，下次重进能重试，失败时再点提示「部门名单打不开，稍后再试」。点缓冲重放没做（占位只有约 50px 高，重放会把点击落到表头和第一行，等于随便一点就打开 CEO 办公室，误开比没反馈更坏）。人才总览的员工名单也加了同款「正在打开员工名单…」占位，底部说明改成「负荷过高的员工更容易离职，请多留意高负荷的员工。」
+- 新增：**公共记录公示期满自动流转**——以前公示期到了，记录还挂在公示区不动，要走修复线才下来。本版到期当天自动处理：已经履行完的（钱还清了、义务做完了），撤下公示、记一笔「公示期满」流水；还没履行完的，公示区里继续留着（不能直接申请修复、洗白），但信用档位和银行看到的公示数不再算它，公共记录页另开「公示期满 · 待履行」区展示（状态列标「已到期」）；税务处罚缴清后联动置履行，下一日界自动翻转；修复审核中的记录不动，等审核走完。
+- 注意（有意行为）：**官司的钱一天没还清，信用档位就一天不回落，哪怕公示期到了**——诉讼记录过期后不计入公示读数，但档位判定仍按 2 档算。公示期满不等于判决已履行，欠着的司法义务不能靠等日子洗掉；履行并修复后，档位经观察期回落。
+- 新增：**mobile-sections.js 重提**——临时脚本改源为 twin-repo/twin.html 再提（`build-mobile.py` 硬编码读 v1.6 的 prototype/twin.html，直接跑会倒退，禁止；原脚本不动，prototype 不动）。diff 共 3 处 hunk，全部认领（mountTable 新签名与超时、secHQ 占位与 toast、设置页 v2.16）；secHQ / renderMod / openSheet / mountTable 与 twin 逐字一致；去重 `const _assetPromises` / `let _tableSeq` 两行（与 sandbox/hq.js 重复声明致手机端解析失败）；段末补 `MAPTABS.render('广州')`，区县 tabs 首屏 7 颗。
+- 存档：事实源版本字串 v2.15→v2.16，格式仍为 1，旧档可读；twin.html 内活版本字串 4 处全为 v2.16（save.js 头注释 / gameVersion 注释 / TWIN_GAME_VERSION 常量 / 设置页），v2.15 仅剩 3 处历史注释，按规格保留。
+- 测试：Vitest 1124 通过 / 0 失败 / 1 预期失败（既有 bank-invariants.test.js:330 的 test.fails）；冒烟 15/15（零 pageerror、零 console error）；check-hq-talent 7 段全绿（校验脚本段 2 跳过区按本版改 77–141、共 65 行，mountTable 锚点跟进 4 参签名）；build-twin.mjs --check 同步（2 块：save.js / credit/credit.js；hq.js / talent.js 不在 BLOCKS 内，段手工同步 + 镜像 md5 一致）；新增 tests/unit/v216-credit-expiry.test.js（12 用例）与 tests/unit/v216-depttbl.test.js（12 用例），文案返修后相关 4 文件 74/74 全绿；变异 M1–M3 全红；sim-perf lean68 中位数 123.42ms（预算 150ms 内）；tests/e2e/v216-verify.mjs 在 twin-repo/twin.html 上 24/24，零 pageerror、零 console error（版本四要素、加载占位与 toast、14 行部门表、复位重建、公示期满区与两路流转、竞品深链回归）；手机端基线 13/13（S1/S2/S3/S6 + 复位 + 区县 7 颗 + 版本 v2.16），零 pageerror、零 console error。
+- 已知问题：**成都的公交线在地图上比较稀**——目前只有 30 条线，是 OSM 数据现状，本批不动。
+- 已知问题：**68 店快进墙钟负载窗口仍有抖动风险**——共享 VM 抢占下墙钟膨胀可顶破 lean 150ms 预算，属环境问题，预算不放宽。
+- 已知问题：**手机端门店管理总览表 0 行（v2.15 已有，非本版回归）**——twin-repo/mobile.html 上 `MOCK.stores` / `BIZ.storesX` / `GAME.state.stores.list` 均为 0（门店总数 68 正常），门店管理页只剩表头；换回 v2.15 的 mobile-sections.js 复现相同，PC 端 twin.html 同操作 8 行正常。根因待查（疑似手机端脚本加载顺序下存档/种子把 list 清空），留待后续版本。
+- 本版关闭的 v2.15 已知问题：「#deptTbl 加载前点击静默丢弃」（本版已修）、「public 记录无自动到期流转，须经修复线流转」（本版已修）。
+
 ## v2.15 - 2026-12-12
 
 - 修复：**深链落地后 `curDept` 为 null**——v2.13/v2.14 遗留：`openWorkbenchMod` 内 `curDept = d` 后调 `openSheet('hq', …)`，twin 的 `DEF['hq']='总部总览'` 经 `secHQ` 无条件清零，落点正确但状态为 null，此后任何经 `secHQ` 重渲染都会把用户踢回总部总览。本版三处按同款 pattern 补置：`hq.js:183`（`openWorkbenchMod` 内 `openSheet` 之后再置一次 `curDept = d`，6 处生产调用点一次全修）、`immersion-ui.js:1088`（S5 沉浸跳 `curDept = _fd`）、`dish/dish-ui.js:466`（`dishUIGoWorkbench()` 回落分支改直调 `deptWorkbench(…, 0, 'dishes')`，不再经 `renderSection`）。`secHQ` 清零行、两处 DEF、`openSheet` 语义、页签复位（R1–R3）全部不动；浏览器实测工作台内重入刷新仍留在工作台（`curDept=fin`、回首模块）。
