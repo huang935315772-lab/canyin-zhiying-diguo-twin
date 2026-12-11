@@ -2,7 +2,7 @@
 /**
  * 将与 twin.html 区块边界完全一致的 sandbox/*.js 源码自动同步拼入 twin.html。
  * 用法：node scripts/build-twin.mjs [--check]
- * （store.js / delivery.js / save-cloud.js 因首尾注释行与 twin.html 略有差异，可对齐边界后取消注释纳入自动同步）
+ * （save-cloud.js 因首尾注释行与 twin.html 略有差异，可对齐边界后纳入自动同步；store.js / delivery.js / expand.js / map-tabs.js 已于 v2.4 纳入）
  */
 import fs from 'fs';
 import path from 'path';
@@ -14,15 +14,19 @@ const twinPath = path.join(root, 'twin.html');
 const checkOnly = process.argv.includes('--check');
 
 const BLOCKS = [
+  { file: 'sandbox/store.js', start: '/* ================= 中央数据仓 GAME · 统一数据架构 =================', end: '/* ================= /中央数据仓 GAME ================= */' },
   { file: 'sandbox/ledger.js', start: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */' },
   { file: 'sandbox/sim.js', start: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */', end: '/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/replay/replay.js', start: '/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 回看 · 界面层（sandbox/replay/replay-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/replay/replay-ui.js', start: '/* ================= 回看 · 界面层（sandbox/replay/replay-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */' },
+  // delivery.js 的 end 是其后开市补跑行（其后的 v1.1 注释与营销活动段不在块内，须保留）
+  { file: 'sandbox/delivery.js', start: '/* ================= 配送核心系统 · 个体订单（sandbox/delivery.js） =================', end: 'if (SIM.min > 420) { const _nowMin = SIM.min; SIM.min = 420; SIM.data.setMin(420); SIM.tick(_nowMin - 420); } /* 7:00 开市 → 当前时间，今日数字从真实客流累计起 */' },
   { file: 'sandbox/portraits.js', start: '/* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/immersion.js', start: '/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/immersion-ui.js', start: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-ui.js', start: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入' },
   { file: 'sandbox/wb.js', start: '/* ================= 部门工作台（sandbox/wb.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 财务真实化（SIM V2 阶段 4）：报表只读真实账目 =================' },
+  { file: 'sandbox/map-tabs.js', start: '/* ================= 地图顶部区县 tabs · 按当前城市渲染（sandbox/map-tabs.js 拼入） =================', end: '/* ---- ranking + dynamic todos + shell quick actions ---- */' },
   { file: 'sandbox/citypanel-render.js', start: '/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================', end: '/* ---- dynamic events ---- */' },
   { file: 'sandbox/citystats.js', start: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= twin 本地存档 v1.0' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
@@ -55,6 +59,7 @@ const BLOCKS = [
   { file: 'sandbox/crisis/crisis.js', start: '/* ================= 七系统 · crisis/crisis.js（sandbox/crisis/crisis.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · kitchen/kitchen.js（sandbox/kitchen/kitchen.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/kitchen/kitchen.js', start: '/* ================= 七系统 · kitchen/kitchen.js（sandbox/kitchen/kitchen.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/geobase.js', start: '/* ================= 地理校准表（sandbox/geobase.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 扩张计划 · 跨部门协作流程（与经营系统真实联动） ================= */' },
+  { file: 'sandbox/expand.js', start: '/* ================= 扩张计划 · 跨部门协作流程（与经营系统真实联动） ================= */', end: '/* ================= 总部 · 8 大跨部门管理系统 ================= */' },
 ];
 
 let html = fs.readFileSync(twinPath, 'utf8');

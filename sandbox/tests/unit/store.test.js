@@ -67,11 +67,35 @@ test('门店：MOCK.stores 与 BIZ.storesX 是同一张表；新增门店时总�
   expect(ev(g, 'GAME.sel.storeList().length')).toBe(3);
   expect(ev(g, 'BIZ.storesX.length')).toBe(3);
   expect(ev(g, 'window.MOCK.stores.length')).toBe(3);
-  // 非广州店只加总数，不加广州数
+  // 非广州店只加总数，不加广州数；按城分店数同步（v2.4）
   ev(g, `GAME.mut.stores.add({ id: 9003, name: '测试店3', city: '深圳', revenue: 100, health: 88 })`);
   expect(ev(g, 'GAME.sel.storeCount()')).toBe(71);
   expect(ev(g, 'GAME.sel.gzStoreCount()')).toBe(10);
   expect(ev(g, 'GAME.sel.storeList().length')).toBe(4);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('广州')`)).toBe(10); // 广州走 gz
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(1); // 深圳现数门店表
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(0); // 成都暂无店
+  expect(ev(g, `GAME.state.stores.byCity['深圳']`)).toBe(1); // 快照与现数一致
+  expect(ev(g, `GAME.sel.ourStoreCounts()`)).toEqual({ '广州': 10, '深圳': 1, '成都': 0, '上海': 0, '北京': 0, '杭州': 0 });
+});
+
+test('按城市计店数：老存档缺 byCity 时读数仍对，重建补齐（format 不变）', () => {
+  // 沙箱桩只有 1 家广州店：各城快照全 0；先开 2 家深圳店 + 1 家成都店
+  ev(g, `GAME.mut.stores.addMany([{ id: 9001, name: '深圳1', city: '深圳', revenue: 1, health: 90 }, { id: 9002, name: '深圳2', city: '深圳', revenue: 1, health: 90 }, { id: 9003, name: '成都1', city: '成都', revenue: 1, health: 90 }])`);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(2);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(1);
+  // 模拟老存档：整个 byCity 字段缺失（format 仍为 1 的旧档读入即如此）
+  ev(g, `delete GAME.state.stores.byCity`);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(2); // 读数现数门店表，不依赖快照
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(1);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('广州')`)).toBe(8); // 广州走 gz，不受影响
+  ev(g, `GAME.mut.stores.rebuildByCity()`);
+  expect(ev(g, `GAME.state.stores.byCity`)).toEqual({ '深圳': 2, '成都': 1, '上海': 0, '北京': 0, '杭州': 0 });
+  // 接线换表也重建：list 整体换成 8 家老店口径后快照回到生产值
+  ev(g, `BIZ.storesX = [{ id: 1, name: '行无疆·上海1店', city: '上海' }, { id: 2, name: '行无疆·北京1店', city: '北京' }, { id: 3, name: '行无疆·广州1店', city: '广州' }, { id: 4, name: '行无疆·深圳1店', city: '深圳' }, { id: 5, name: '行无疆·杭州1店', city: '杭州' }, { id: 6, name: '行无疆·上海2店', city: '上海' }, { id: 7, name: '行无疆·北京2店', city: '北京' }, { id: 8, name: '行无疆·广州2店', city: '广州' }]`);
+  expect(ev(g, `GAME.state.stores.byCity`)).toEqual({ '深圳': 1, '成都': 0, '上海': 2, '北京': 2, '杭州': 1 });
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(1);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(0);
 });
 
 test('库存/订单单源：BIZ.inv/pos/cand 与 GAME.state.inventory 是同一对象', () => {

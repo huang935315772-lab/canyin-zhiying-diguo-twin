@@ -27,7 +27,10 @@ function gameDateStr() { const dt = gameDate(gDay); return dt.getFullYear() + '-
 function updateTopCounters() {
   $('#stCash').textContent = fmt(GAME_CASH);
   const sc = $('#stStoreCount'); if (sc) sc.textContent = GAME_STORES;
-  const ss = $('#stStoreSub'); if (ss) ss.textContent = '门店数 · 本市 ' + GAME_GZ_STORES + ' 家';
+  /* v2.4 本市店数跟随当前城市：按城市从门店登记取真实店数（广州 8 家是旧口径
+   * 2 家详细 + 6 家聚合；深圳 1 / 上海 2 / 北京 2 / 杭州 1 为详细档案现数；
+   * 成都 0 家）；GAME.sel 未就绪时回退广州口径，不抛错。 */
+  const ss = $('#stStoreSub'); if (ss) ss.textContent = '门店数 · 本市 ' + ((typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.ourStoreCountByCity === 'function') ? GAME.sel.ourStoreCountByCity() : GAME_GZ_STORES) + ' 家';
 }
 /* 顶栏计数器订阅 GAME 事件：资金/门店变动后自动刷新，各模块不再手动调 updateTopCounters */
 if (typeof GAME !== 'undefined' && GAME.on) { GAME.on('money', updateTopCounters); GAME.on('stores', updateTopCounters); }
@@ -118,7 +121,8 @@ for (const _ccCity of Object.keys(CITY_CENTER_FALLBACK)) {
 function cityCoord(city, seed) { const c = CITY_CENTER[city]; if (!c) throw new Error('未知城市坐标：' + city); const jLa = (((seed * 37) % 81) - 40) / 1000, jLn = (((seed * 53) % 81) - 40) / 1000; return [+(c[0] + jLa).toFixed(4), +(c[1] + jLn).toFixed(4)]; }
 function completePlan(p) {
   p.status = 'done'; p.doneDay = gDay;
-  const areas = PLAN_CITIES[p.city] || PLAN_CITIES['广州'];
+  const areas = PLAN_CITIES[p.city];
+  if (!areas) throw new Error('未知城市商圈：' + p.city); /* 未知城市直接抛错，禁止悄悄回退广州（与 cityCoord 同口径） */
   const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
   for (let i = 0; i < p.count; i++) {

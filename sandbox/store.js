@@ -9,6 +9,12 @@
  * 注意 68 与 8 的区别（原型固有设定，不改数值）：GAME.stores.total = 68 是
  * 全公司门店数，GAME.stores.list 是 8 家详细档案（广州样本 + 新开店），
  * GAME.stores.gz = 8 是广州门店数；三者由 GAME.mut.stores 统一维护。
+ * v2.4 按城市分店数：广州仍走 gz（2 家详细 + 6 家聚合，旧口径不动），其余
+ * 城市走 state.stores.byCity（深圳 1 / 上海 2 / 北京 2 / 杭州 1 / 成都 0，
+ * 均为详细档案现数，无聚合店可分）；读数走 GAME.sel.ourStoreCountByCity(city)，
+ * 它按当前城市取数——广州读 gz，其余城市现数门店登记表 list（唯一事实源），
+ * byCity 是随存档持久化的快照（写路径 mut / wireBIZ / 读档重建负责同步），
+ * 读路径不依赖快照，避免快照过期撒谎。老存档无 byCity 时重建即补齐，不得丢档。
  * 派生指标只在 GAME.sel 里算（单一定：义，每次现算——旧模块会原地改对象字段
  * 如薪资/负荷/编制，跨调用缓存会过期，故意不用；188 人 / 13 部门 / 十几家店
  * 的量级下现算足够快，等写操作全部收敛到 GAME.mut 后再上缓存）。
@@ -29,6 +35,9 @@ const OP385_RATE = 0.0385;
  * sim.js 独立加载时（sim-demo / bench）见该文件内的守卫兜底。 */
 const GAME_ANCHOR_DAY = 214;
 const GAME_ANCHOR_DATE = new Date(2026, 11, 3);
+/* 按城市分店数的城市表（v2.4）：与 expand.js PLAN_CITIES、delivery-map.js
+ * DM_CITIES 同款六城；广州的数在 state.stores.gz，其余城市在 byCity。 */
+var STORE_CITIES = ['广州', '深圳', '成都', '上海', '北京', '杭州'];
 function gameDate(day) { return new Date(GAME_ANCHOR_DATE.getFullYear(), GAME_ANCHOR_DATE.getMonth(), GAME_ANCHOR_DATE.getDate() + (day - GAME_ANCHOR_DAY)); }
 function fmtDate(day) { var dt = gameDate(day); return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日'; }
 function fmtDateShort(day) { var dt = gameDate(day); return (dt.getMonth() + 1) + '/' + dt.getDate(); }
@@ -52,7 +61,7 @@ const GAME = (function () {
     /* SIM V2 引擎自有状态：seqNext 全局序号、snapMarks/snapshots 每 7 日轻快照（环 5）、
      * aggSeeded 聚合层种子标记、ledgerSeeded 总账接管标记（ledger.js 维护）。 */
     sim2: { seqNext: 1, snapMarks: [], aggSeeded: false, snapshots: [], ledgerSeeded: false }, // cust 子域（sim2.cust：seeded/zones/demandAcc/dayStats/rivalCaptured/daySummaryDone/_day/firstDemandSeq）由 cust2.js 的 cust2Ensure() 懒种子，不写进字面量，老档读入不丢档；emp3 子域（sim2.emp3：seeded/staff/plans/escalations/dayStats/revHist/daySummaryDone/agg/_day/planSeq/reassignLeft/escStreak/escCool/healthLines/_mgrKeys）由 employee/emp3.js 的 emp3Ensure() 懒种子，同款手法
-    stores: { total: 68, gz: 8, list: [] },
+    stores: { total: 68, gz: 8, list: [], byCity: { '深圳': 1, '成都': 0, '上海': 2, '北京': 2, '杭州': 1 } },
     employees: { list: null, flows: [] },
     depts: {
       get list() { try { return (typeof DEPTS !== 'undefined' && DEPTS) ? DEPTS : fbDepts; } catch (e) { return fbDepts; } },
@@ -152,6 +161,27 @@ const GAME = (function () {
     heldByDept: function (id) { return state.approvals.held[id] || 0; },
     storeCount: function () { return state.stores.total; },
     gzStoreCount: function () { return state.stores.gz; },
+    /* 按城市计我们门店数（v2.4，顶栏「本市 N 家」与各城面板共用）：
+     * 广州读 gz（2 家详细 + 6 家聚合，旧口径不动）；其余城市现数门店登记表
+     * list（唯一事实源：8 家详细档案 + 之后新开/并购的店）；city 省略时取当前城市。
+     * 未知城市也现数（0 家起），不回退广州、不编数。 */
+    ourStoreCountByCity: function (city) {
+      var k = city || sel.currentCity();
+      if (k === '广州' || k === '广州市') return state.stores.gz;
+      return sel.storeByCity(k).length;
+    },
+    /* 各城我们门店数一览（广州 gz + 其余城市 byCity 快照；快照由写路径同步，
+     * 与现数口径一致，见 mut.stores.rebuildByCity）。 */
+    ourStoreCounts: function () {
+      var out = { '广州': state.stores.gz };
+      var bc = state.stores.byCity || {};
+      for (var i = 0; i < STORE_CITIES.length; i++) {
+        var c = STORE_CITIES[i];
+        if (c === '广州') continue;
+        out[c] = (typeof bc[c] === 'number') ? bc[c] : sel.storeByCity(c).length;
+      }
+      return out;
+    },
     storeList: function () { return state.stores.list; },
     storeById: function (id) { var l = state.stores.list; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; },
     storeByCity: function (city) { return state.stores.list.filter(function (s) { return s.city === city; }); },
@@ -179,23 +209,25 @@ const GAME = (function () {
     pendingApprCount: function () { var l = state.approvals.list; if (l) return l.filter(function (a) { return a.status === '待审批'; }).length; if (typeof apprCount === 'function') return apprCount(); return 0; },
     activePlans: function () { return state.plans.filter(function (p) { return p.status === 'active'; }); },
     activeProjects: function () { var l = state.projects.list; if (!l) return []; return l.filter(function (p) { return p.st === '进行中'; }); },
-    /* 城市数据（广州）：派生指标在 sandbox/citystats.js 里算，这里只留薄代理；
-     * citystats.js 未加载时回退到 0/空值，不抛错 */
-    cityFacts: function () { return (typeof CITY_REAL !== 'undefined') ? CITY_REAL : null; },
-    cityMarketDay: function () { if (typeof cityMarketDay === 'function') return cityMarketDay(sel.day()); return 0; },
-    cityMarketDaySoFar: function () { if (typeof cityMarketDaySoFar === 'function') return cityMarketDaySoFar(sel.day(), sel.min()); return 0; },
-    cityStoreCount: function () { if (typeof cityStoreCount === 'function') return cityStoreCount(sel.day()); return 0; },
-    cityOurShare: function () { if (typeof cityOurShare === 'function') return cityOurShare(sel.day(), sel.min()); return 0; },
-    cityDistrictStats: function () { if (typeof cityDistrictStats === 'function') return cityDistrictStats(sel.day()); return []; },
-    cityFlowCurve: function () { if (typeof cityFlowCurve === 'function') return cityFlowCurve(sel.day(), sel.min()); return null; },
+    /* 城市数据（广州 / 深圳 / 成都）：派生指标在 sandbox/citystats.js 里算，这里只留薄代理；
+     * citystats.js 未加载时回退到 0/空值，不抛错；city 省略时取当前城市（delivery-map 状态），
+     * 地图未加载时当前城市回总部所在城市广州 */
+    currentCity: function () { try { if (typeof DeliveryMap !== 'undefined' && DeliveryMap && typeof DeliveryMap.city === 'function') { var c = DeliveryMap.city(); if (c) return c; } } catch (e) {} return '广州'; },
+    cityFacts: function (city) { if (typeof cityReal === 'function') return cityReal(city || sel.currentCity()); return (typeof CITY_REAL !== 'undefined') ? CITY_REAL : null; },
+    cityMarketDay: function (city) { if (typeof cityMarketDay === 'function') return cityMarketDay(sel.day(), city || sel.currentCity()); return 0; },
+    cityMarketDaySoFar: function (city) { if (typeof cityMarketDaySoFar === 'function') return cityMarketDaySoFar(sel.day(), sel.min(), city || sel.currentCity()); return 0; },
+    cityStoreCount: function (city) { if (typeof cityStoreCount === 'function') return cityStoreCount(sel.day(), city || sel.currentCity()); return 0; },
+    cityOurShare: function (city) { if (typeof cityOurShare === 'function') return cityOurShare(sel.day(), sel.min(), city || sel.currentCity()); return 0; },
+    cityDistrictStats: function (city) { if (typeof cityDistrictStats === 'function') return cityDistrictStats(sel.day(), city || sel.currentCity()); return []; },
+    cityFlowCurve: function (city) { if (typeof cityFlowCurve === 'function') return cityFlowCurve(sel.day(), sel.min(), city || sel.currentCity()); return null; },
     cityWeather: function () { if (typeof cityWeather === 'function') return cityWeather(sel.day()); return null; },
     cityRivals: function () { if (typeof cityRivals === 'function') return cityRivals(); return null; },
     cityCategoryHeat: function () { if (typeof cityCategoryHeat === 'function') return cityCategoryHeat(); return []; },
     cityPrices: function () { if (typeof cityPrices === 'function') return cityPrices(sel.day()); return []; },
     cityEventsToday: function () { if (typeof cityEventsToday === 'function') return cityEventsToday(sel.day()); return null; },
     cityDelivery: function () { if (typeof cityDelivery === 'function') return cityDelivery(); return null; },
-    cityShareTrend: function (days) { if (typeof cityShareTrend === 'function') return cityShareTrend(days || 7); return { rows: [], avg: 0, recorded: 0 }; },
-    cityPanelValues: function () { if (typeof cityPanelValues === 'function') return cityPanelValues(sel.day(), sel.min()); return null; },
+    cityShareTrend: function (days, city) { if (typeof cityShareTrend === 'function') return cityShareTrend(days || 7, city || sel.currentCity()); return { rows: [], avg: 0, recorded: 0 }; },
+    cityPanelValues: function (city) { if (typeof cityPanelValues === 'function') return cityPanelValues(sel.day(), sel.min(), city || sel.currentCity()); return null; },
     /* 配送（sandbox/delivery.js）：派生指标只在这里算，delivery.js 未加载时回退 0/空值；
      * 读之前先懒种子一次（delivState），否则 delivery 域还是 null。 */
     delivToday: function () { if (!state.delivery && typeof delivState === 'function') { try { delivState(); } catch (e) {} } var d = state.delivery; return (d && d.stats) ? (d.stats.todayDeliv || 0) : 0; },
@@ -234,6 +266,29 @@ const GAME = (function () {
       bizRef: (o.bizRef && typeof o.bizRef === 'object') ? o.bizRef : { type: 'legacy' },
       memo: o.memo || (typeof why === 'string' ? why : '')
     };
+  }
+
+  /* 按城市分店数快照维护（v2.4）：非广州城市的 byCity 计数；广州走 gz。
+   * rebuildByCity 按门店登记表 list 现数（唯一事实源），供 wireBIZ（接线时
+   * list 整体换掉）、读档恢复（老档无 byCity 时补齐）调用；add/addMany
+   * 只做增量 +1。读数不走快照（见 sel.ourStoreCountByCity），快照只随存档
+   * 持久化、供巡检直读。 */
+  function bumpByCity(city) {
+    if (!city || city === '广州' || city === '广州市') return;
+    if (!state.stores.byCity) state.stores.byCity = {};
+    state.stores.byCity[city] = (state.stores.byCity[city] || 0) + 1;
+  }
+  function rebuildByCity() {
+    var bc = {};
+    for (var i = 0; i < STORE_CITIES.length; i++) { var c = STORE_CITIES[i]; if (c !== '广州') bc[c] = 0; }
+    var list = state.stores.list || [];
+    for (var j = 0; j < list.length; j++) {
+      var s = list[j];
+      if (!s || !s.city || s.city === '广州' || s.city === '广州市') continue;
+      bc[s.city] = (bc[s.city] || 0) + 1;
+    }
+    state.stores.byCity = bc;
+    return bc;
   }
 
   var mut = {
@@ -378,18 +433,20 @@ const GAME = (function () {
       },
     },
     stores: {
+      rebuildByCity: rebuildByCity,
       add: function (store) {
         if (!state.stores.list) state.stores.list = [];
         state.stores.list.push(store);
         state.stores.total++;
         if (store && store.city === '广州') state.stores.gz++;
+        bumpByCity(store && store.city);
         bump(); emit('stores', { type: 'add', store: store, total: state.stores.total, gz: state.stores.gz });
         return store;
       },
       addMany: function (list) {
         if (!state.stores.list) state.stores.list = [];
         var n = 0, gz = 0;
-        (list || []).forEach(function (s) { state.stores.list.push(s); n++; if (s && s.city === '广州') gz++; });
+        (list || []).forEach(function (s) { state.stores.list.push(s); n++; if (s && s.city === '广州') gz++; else bumpByCity(s && s.city); });
         state.stores.total += n; state.stores.gz += gz;
         bump(); emit('stores', { type: 'addMany', count: n, total: state.stores.total, gz: state.stores.gz });
         return n;
@@ -493,19 +550,19 @@ const GAME = (function () {
   function wireBIZ(biz) {
     if (!biz || wiredBIZ) return false;
     wiredBIZ = true;
-    if (Array.isArray(biz.storesX)) state.stores.list = biz.storesX;
+    if (Array.isArray(biz.storesX)) { state.stores.list = biz.storesX; rebuildByCity(); /* 接线时 list 整体换掉，按新表重建按城分店数 */ }
     if (Array.isArray(biz.inv)) state.inventory.items = biz.inv;
     else if (!state.inventory.items) state.inventory.items = [];
     if (Array.isArray(biz.pos)) state.inventory.orders = biz.pos;
     else if (!state.inventory.orders) state.inventory.orders = [];
     if (biz.cand) state.inventory.candidates = biz.cand;
     else if (!state.inventory.candidates) state.inventory.candidates = {};
-    pxObj(biz, 'storesX', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
+    pxObj(biz, 'storesX', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; rebuildByCity(); bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
     pxObj(biz, 'inv', function () { return state.inventory.items; }, function (v) { state.inventory.items = v || []; bump(); emit('inventory', { type: 'replace' }); });
     pxObj(biz, 'pos', function () { return state.inventory.orders; }, function (v) { state.inventory.orders = v || []; bump(); emit('orders', { type: 'replace' }); });
     pxObj(biz, 'cand', function () { return state.inventory.candidates; }, function (v) { state.inventory.candidates = v || {}; bump(); emit('inventory', { type: 'replace' }); });
     if (typeof window !== 'undefined' && window.MOCK) {
-      pxObj(window.MOCK, 'stores', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
+      pxObj(window.MOCK, 'stores', function () { return state.stores.list; }, function (v) { state.stores.list = v || []; rebuildByCity(); bump(); emit('stores', { type: 'replace', total: state.stores.total, gz: state.stores.gz }); });
     }
     return true;
   }

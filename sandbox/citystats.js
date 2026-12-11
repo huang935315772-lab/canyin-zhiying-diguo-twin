@@ -125,7 +125,7 @@ function _cityKey(city) {
   if (/市$/.test(n)) { var b = n.slice(0, -1); if (CITY_REAL_BY_CITY[b]) return b; }
   return null;
 }
-/* 当前城市：优先读 delivery-map 的城市状态（DeliveryMap.city()），读不到默认广州 */
+/* 当前城市：优先读 delivery-map 的城市状态（DeliveryMap.city()），读不到默认总部所在城市广州（开局 / 地图未加载时） */
 function _cityCurrent() {
   try {
     if (typeof DeliveryMap !== 'undefined' && DeliveryMap && typeof DeliveryMap.city === 'function') {
@@ -287,10 +287,14 @@ function _cityStores() {
   try { if (typeof window !== 'undefined' && window.MOCK && Array.isArray(window.MOCK.stores)) return window.MOCK.stores; } catch (e) {}
   return [];
 }
-/* 我们在某城的门店数（游戏内真实数据）：广州走 state.stores.gz（与旧口径一致），
- * 其余城市按门店表 city 字段现数 */
+/* 我们在某城的门店数（游戏内真实数据）：走 GAME.sel.ourStoreCountByCity
+ *（v2.4 单一口径：广州读 state.stores.gz 旧口径，其余城市现数门店登记表）；
+ * GAME 未就绪时按门店表 city 字段现数，不编数 */
 function _cityOurStores(city) {
   var k = _cityKey(city) || '广州';
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.ourStoreCountByCity === 'function') return GAME.sel.ourStoreCountByCity(k);
+  } catch (e) {}
   if (k === '广州') return _cityGzStores();
   var n = 0, list = _cityStores();
   for (var i = 0; i < list.length; i++) {
@@ -724,7 +728,7 @@ var CITYSTATS = {
   gameYear: cityGameYear, dayFactor: cityDayFactor, curveFraction: cityCurveFraction,
   marketAnnual: cityMarketAnnual, marketDay: cityMarketDay, marketDaySoFar: cityMarketDaySoFar,
   competitorNet: cityCompetitorNet, storeBase: cityStoreBase, storeCount: cityStoreCount,
-  ourRevenue: cityOurRevenue, ourShare: cityOurShare,
+  ourRevenue: cityOurRevenue, ourShare: cityOurShare, ourStores: _cityOurStores,
   projectedPopulation: cityProjectedPopulation, projectedGdp: cityProjectedGdp, projectedGdpPerCapita: cityProjectedGdpPerCapita,
   flowCurve: cityFlowCurve, weather: cityWeather, districtStats: cityDistrictStats,
   storeDistrict: cityStoreDistrict, rivals: cityRivals, categoryHeat: cityCategoryHeat,

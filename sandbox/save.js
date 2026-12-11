@@ -441,6 +441,12 @@ function twinSaveRestorePayload(payload) {
     if (g.stores) _saveApplyScalar(GAME.state.stores, g.stores);
     if (g.inventory) _saveApplyScalar(GAME.state.inventory, g.inventory);
   }
+  /* ②a 按城市分店数（v2.4，存档 format 仍为 1）：老档没有 byCity 时按门店表
+   * 重建补齐；新档自带 byCity 时也按门店表重建一次——list 是唯一事实源，
+   * 快照不得过期。广州数仍走 gz，不动。 */
+  if (g && g.stores) {
+    try { if (GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.rebuildByCity === 'function') GAME.mut.stores.rebuildByCity(); } catch (e) {}
+  }
   /* ②b 配送域：game 克隆整体恢复（订单 / 台账 / 统计）；骑手实时位置
    * 不存，恢复后由 delivRestore() 重建为待命，进行中的订单重新挂回骑手。
    * 旧档没有 delivery 时保持懒种子值，不凭空造订单。 */

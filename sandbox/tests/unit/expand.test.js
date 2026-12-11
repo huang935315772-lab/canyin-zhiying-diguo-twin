@@ -51,6 +51,9 @@ test('扩张全流程：立项 → 审批 → 推进 → 预算审核扣款 → 
   expect(ev(g, '__p.status')).toBe('done');
   expect(ev(g, 'GAME_STORES')).toBe(69);
   expect(ev(g, 'GAME_GZ_STORES')).toBe(9);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('广州')`)).toBe(9); // v2.4：顶栏本市数走新口径，广州与 gz 一致
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(0); // 深圳未开店
+  expect(ev(g, `GAME.state.stores.byCity['深圳']`)).toBe(0);
   expect(ev(g, 'BIZ.storesX.length')).toBe(2); // 桩里 1 家 + 新开 1 家
   expect(ev(g, 'window.MOCK.stores.length')).toBe(2); // 单张门店表：MOCK.stores 与 BIZ.storesX 同一数组，只写一次
   expect(ev(g, 'window.MOCK.stores === BIZ.storesX')).toBe(true);
@@ -112,6 +115,8 @@ test('扩张开店：新店坐标按所在城市落点（CITY_CENTER + 确定性
   expect(ev(g, `Object.keys(PLAN_CITIES).every(k => CITY_CENTER[k] !== undefined)`)).toBe(true);
   // 未知城市直接抛错，不回退广州
   expect(ev(g, `(() => { try { cityCoord('东京', 0); return 'no-throw'; } catch (e) { return e.message; } })()`)).toMatch(/未知城市/);
+  // completePlan 未知城市同样抛错，不悄悄用广州商圈起名（手写计划对象，不消耗 planSeq，免得扰动后文确定性断言）
+  expect(ev(g, `(() => { try { completePlan({ id: 999, city: '东京', count: 1, status: 'active', cur: 0, stages: [], createdDay: 214 }); return 'no-throw'; } catch (e) { return e.message; } })()`)).toMatch(/未知城市/);
   ev(g, 'GAME_CASH = 2000000');
   const runPlans = (gg) => {
     ev(gg, `const p1 = createPlan('广州', 4); globalThis.__p1 = p1;`);
@@ -128,6 +133,11 @@ test('扩张开店：新店坐标按所在城市落点（CITY_CENTER + 确定性
   runPlans(g);
   expect(ev(g, '__p1.status')).toBe('done');
   expect(ev(g, '__p2.status')).toBe('done');
+  // v2.4：两城各开 4 家后按城计数同步（广州 8+4，成都有 4 家）
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('广州')`)).toBe(12);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('成都')`)).toBe(4);
+  expect(ev(g, `GAME.state.stores.byCity['成都']`)).toBe(4);
+  expect(ev(g, `GAME.sel.ourStoreCountByCity('深圳')`)).toBe(0);
   const news = ev(g, `BIZ.storesX.filter(s => s.id >= 1000)`);
   expect(news).toHaveLength(8);
   const seen = new Set();

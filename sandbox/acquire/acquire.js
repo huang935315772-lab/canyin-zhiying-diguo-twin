@@ -619,7 +619,7 @@ function acqCloseRebrand(deal, t) {
     };
     var added = null;
     try { if (GAME.mut && GAME.mut.stores && GAME.mut.stores.add) added = GAME.mut.stores.add(store); } catch (e) {}
-    if (!added) { try { GAME.state.stores.list.push(store); GAME.state.stores.total++; if (s.city === '广州') GAME.state.stores.gz++; } catch (e) {} }
+    if (!added) { try { GAME.state.stores.list.push(store); GAME.state.stores.total++; if (s.city === '广州') GAME.state.stores.gz++; else if (GAME.state.stores.byCity) GAME.state.stores.byCity[s.city] = (GAME.state.stores.byCity[s.city] || 0) + 1; } catch (e) {} } /* v2.4 兜底路径也同步按城分店数 */
     newIds.push(store.id);
     /* rep/mix 初值映射（§8.2）：rep = 原店推估口碑 × 客层因子（钳制 0.70–0.92，
      * 亲和越接近掉得越少）；mix = 原构成向我方同商圈构成靠拢 50%。

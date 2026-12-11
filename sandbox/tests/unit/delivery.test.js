@@ -88,6 +88,24 @@ test('派单：本店自营骑手优先于第三方；自营全满时加派第�
   expect(bRider).toBe(busyRider); // 同区顺路拼一趟，而不是另派空闲第三方
 });
 
+test('派单：骑手只跑本城——广州第三方骑手不接深圳单；无商圈名的店收货区按所在城市记', () => {
+  // 加一家深圳店（海岸城商圈）与一家无商圈名的深圳店，触发增量种子补自营骑手
+  ev(g, `GAME.mut.stores.add({ id: 900, name: '行无疆·深圳1店', city: '深圳', zone: '海岸城', revenue: 100, health: 88, staff: 10, lat: 22.518, lng: 113.937 })`);
+  ev(g, `GAME.mut.stores.add({ id: 901, name: '行无疆·深圳2店', city: '深圳', revenue: 100, health: 88, staff: 10, lat: 22.54, lng: 114.05 })`);
+  ev(g, 'delivState()'); // _seedStoreCount 变化，增量种子给新店补自营骑手
+  expect(ev(g, `GAME.state.delivery.riders.filter(r => r.city === '深圳' && r.provider === 'self').length`)).toBeGreaterThan(0);
+  // 深圳单只派深圳骑手（广州第三方池不再跨城）：走接单→制作→派单全流程
+  const a = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 900, type: 'delivery', amount: 40, distKm: 2 })`);
+  ev(g, 'deliveryTick(30)');
+  const oa = ev(g, `GAME.state.delivery.orders.find(x => x.id === '${a.id}')`);
+  expect(oa.riderId).not.toBeNull();
+  expect(ev(g, `GAME.state.delivery.riders.find(r => r.id === '${oa.riderId}').city`)).toBe('深圳');
+  expect(ev(g, `GAME.state.delivery.riders.find(r => r.id === '${oa.riderId}').provider`)).toBe('self');
+  // 无商圈名的店：收货区兜底按所在城市记，不再写死「天河区」
+  const b = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 901, type: 'delivery', amount: 40, distKm: 2 })`);
+  expect(b.address.district).toBe('深圳');
+});
+
 test('费用核算：一单全流程现金对账精确（自营单：收入菜品+配送费，无第三方费）', () => {
   const cash0 = ev(g, 'GAME_CASH');
   const id = runOne(`GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 })`);

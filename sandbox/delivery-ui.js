@@ -71,7 +71,11 @@ function secDelivery(B, tab) {
     return function () {
       var stores = [];
       try { stores = GAME.state.stores.list || []; } catch (e) {}
-      var s = stores.find(function (x) { return x.city === '广州'; }) || stores[0];
+      /* v2.4 来一单默认取当前城市的店（切到深圳/成都后不再默认下广州的单）；
+       * 本城无店时回退广州店、再回退任意一家，不空手而回。 */
+      var cur = '广州';
+      try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.currentCity === 'function') cur = GAME.sel.currentCity() || '广州'; } catch (e) {}
+      var s = stores.find(function (x) { return x.city === cur; }) || stores.find(function (x) { return x.city === '广州'; }) || stores[0];
       if (!s) return;
       var o = GAME.mut.delivery.placeOrder({ storeId: s.id, type: type });
       var m = $('#dvMsg');

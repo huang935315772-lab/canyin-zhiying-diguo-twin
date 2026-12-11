@@ -348,6 +348,7 @@ function dmRiderDisplayPos(rider, orders, roadSegs, coordOf) {
 /* ---------- 地图适配器：DeliveryMap（浏览器里用；单元测试只测纯函数） ---------- */
 var DeliveryMap = (function () {
   var map = null, attached = false, roadSegs = [], segTriedAt = 0;
+  /* 开局城市 = 总部所在城市广州；切城后由 switchCity 改写（DM_CITIES 六城都可切，不是写死） */
   var currentCity = '广州';
   var show = { riders: true, routes: true, zones: true, congestion: true };
   var bindTimer = null;
@@ -576,6 +577,10 @@ var DeliveryMap = (function () {
         var tc = (typeof document !== 'undefined') ? document.getElementById('tradeCard') : null;
         if (tc) tc.style.display = (info.name === '广州') ? '' : 'none';
       } catch (e) {}
+      /* v2.4 切城联动：顶栏「本市 N 家」与顶部区县 tabs 跟着换（MAPTABS 未拼入时
+       * typeof 守卫跳过；放 CITYREAL 检查之前，没地图也能刷新顶栏与 tabs）。 */
+      try { if (typeof updateTopCounters === 'function') updateTopCounters(); } catch (e) {}
+      try { if (typeof MAPTABS !== 'undefined' && MAPTABS && typeof MAPTABS.onCity === 'function') MAPTABS.onCity(info.name); } catch (e) {}
       try {
         if (typeof CITYREAL === 'undefined' || !CITYREAL.open) return false;
         var stores = [];
@@ -596,7 +601,7 @@ var DeliveryMap = (function () {
         if (typeof document === 'undefined' || !host) return null;
         var box = document.createElement('div');
         box.id = 'dmCtl';
-        box.innerHTML = '<button class="tbtn" id="dmCityBtn" title="切换城市">广州 ▾</button>' +
+        box.innerHTML = '<button class="tbtn" id="dmCityBtn" title="切换城市">' + currentCity + ' ▾</button>' + /* 初始文案跟随当前城市状态（开局为广州），切城后 switchCity 改写，不写死 */
           '<button class="tbtn" id="dmLayerBtn" title="配送图层开/关">配送</button>' +
           '<div id="dmCityMenu" style="display:none"></div>';
         host.appendChild(box);

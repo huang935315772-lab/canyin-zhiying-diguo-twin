@@ -344,7 +344,7 @@ function delivPlaceOrder(opts) {
   var distKm = (type === 'pickup') ? 0 : ((typeof opts.distKm === 'number') ? Math.max(0.5, +opts.distKm.toFixed(1)) : Math.round((1 + _drand() * 3.5) * 10) / 10);
   var fee = (type === 'pickup') ? 0 : delivFeeFor(distKm);
   var slng = (typeof store.lng === 'number') ? store.lng : 113.30, slat = (typeof store.lat === 'number') ? store.lat : 23.13;
-  var addr = opts.address || { lng: +(slng + (distKm * 0.008)).toFixed(4), lat: +(slat + (distKm * 0.005)).toFixed(4), district: (opts.district || store.zone || '天河区') };
+  var addr = opts.address || { lng: +(slng + (distKm * 0.008)).toFixed(4), lat: +(slat + (distKm * 0.005)).toFixed(4), district: (opts.district || store.zone || store.city || '广州') }; /* 兜底不再写死「天河区」：无商圈名的店按所在城市记，跨城订单不再错标广州某区 */
   /* 制作预估（SPEC §7.2 B）：有 emp3 时按当班厨师平均 cookMin 估（kitchenPrepFactor
    * 已含在内，不再重乘）；无 emp3 时回退旧公式 8 + min(10, 在制×2) 再乘因子。 */
   var cookEst, _emp3Est = false;
@@ -421,7 +421,7 @@ function delivAssignRider(order, excludeRiderId) {
   var st = delivState();
   var cands = [];
   st.riders.forEach(function (r) {
-    if (r.city !== order.city && r.city !== '广州') return;
+    if (r.city !== order.city) return; /* v2.4：骑手只跑本城——广州第三方池不再跨城接单（旧规则把广州骑手当万能，深圳/成都的单会被广州骑手接走）；外地城市靠各店自营骑手 */
     if (r.id === excludeRiderId) return;
     if (r.status !== 'idle' && !(r.load > 0 && r.load < 3)) return; // 满载（3 单）不派
     if (r.provider === 'self' && r.storeId !== order.storeId && r.storeId !== null) return; // 自营骑手只跑本店
