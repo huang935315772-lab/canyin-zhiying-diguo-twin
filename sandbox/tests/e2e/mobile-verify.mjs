@@ -68,7 +68,19 @@ async function stableBox(loc) {
      再用 elementFromPoint 确认中心点确实落在目标元素（或其子元素）上。 */
   await loc.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {});
   await page.waitForTimeout(350);
-  let box = await loc.boundingBox({ timeout: 10000 });
+  /* v2.18：boundingBox 的「等元素稳定」依赖 rAF，WebGL 地图 + 共享 VM 抢占下
+     rAF 会被饿死、元素明明静止可见也会 10s 超时（与 page2 的 box2 同病，本批
+     三轮 mobile-verify 在 #dmCityBtn / [data-ok] / #btnMenu 三处各断一次）；
+     超时则退回 evaluate 取真实 rect 并用 elementFromPoint 校验命中点（与 box2
+     同口径）；点按仍走 touchscreen.tap 真实点按，不改断言。 */
+  const evalBox = async () => loc.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return (hit && (hit === el || el.contains(hit))) ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+  }).catch(() => null);
+  let box = await loc.boundingBox({ timeout: 10000 }).catch(() => null);
+  if (!box) box = await evalBox();
   if (!box) throw new Error('no bounding box');
   for (let i = 0; i < 2; i++) {
     const ok = await loc.evaluate(el => {
@@ -81,6 +93,7 @@ async function stableBox(loc) {
     await page.waitForTimeout(400);
     const b2 = await loc.boundingBox({ timeout: 10000 }).catch(() => null);
     if (b2) box = b2;
+    else { const eb = await evalBox(); if (eb) box = eb; }
   }
   return box;
 }
@@ -353,7 +366,14 @@ try {
   check('经营分析：单店对比（柱+线）', t.includes('各门店月营收'), 'len=' + t.length);
   await openTab('成本中心');
   t = await sheetText();
-  check('经营分析：成本中心（食材占比/营销推广）', t.includes('成本中心') && t.includes('食材成本') && t.includes('营销推广'), 'len=' + t.length);
+  // 成本中心两种合法状态（v2.18 总协调员裁定选 (a)，与 v218-mobile-verify
+  // A2 同口径）：finMonthPL 成本行是写死的 6 个口径（食材成本/人力成本/租金/
+  // 水电/其他运营/税费 + 成本合计），生产源码中不存在「营销推广」行——旧断言
+  // 要求该行是按想象的渲染写的，任何账目状态都过不了；新鲜开局实测即 6 行
+  // 完整成本明细（len=148，桌面手机一致），产品渲染是对的。partial 分支
+  // （旧账只有营收与盈亏汇总、无成本明细时显示「没有成本明细，列不出成本
+  // 构成」）保留给旧账口径，同样是合法产品状态，不是渲染失败。
+  check('经营分析：成本中心（食材成本/人力成本/成本合计，或旧账 partial 空态）', t.includes('成本中心') && ((t.includes('食材成本') && t.includes('人力成本') && t.includes('成本合计')) || t.includes('没有成本明细，列不出成本构成')), 'len=' + t.length);
   await openTab('城市市场');
   t = await sheetText();
   check('经营分析：城市市场页签', t.includes('广州') && t.length > 200, 'len=' + t.length);
@@ -613,7 +633,8 @@ try {
   }));
   check('系统设置：云同步开关 + 云同步盒子', cloud.hasTgl && cloud.hasBox, 'len=' + t.length);
   check('系统设置：云同步模块已接（TwinCloud.status/syncNow 存在，未登录）', cloud.api === true && cloud.status && cloud.status.loggedIn === false, JSON.stringify(cloud.status));
-  check('系统设置：版本 v1.6 + 保存进度按钮', t.includes('v1.6') && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
+  const ver = await page.evaluate(() => (typeof TWIN_GAME_VERSION !== 'undefined' ? TWIN_GAME_VERSION : 'v1.6'));
+  check('系统设置：版本 ' + ver + ' + 保存进度按钮', t.includes(ver) && await page.evaluate(() => !!document.querySelector('#btnSaveSettings')), 'len=' + t.length);
   await tap('#btnSaveSettings');
   await page.waitForTimeout(700);
   const saveInfo = await page.evaluate(() => (document.querySelector('#saveInfo') || {}).textContent || '');

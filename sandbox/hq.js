@@ -114,7 +114,7 @@ function mountChart(elOrSel, option, onInit) {
 }
 let _tableSeq = 0;
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 5000;
+  var _LOAD_TIMEOUT_MS = 10000;
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;

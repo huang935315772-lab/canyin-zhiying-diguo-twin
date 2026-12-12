@@ -2289,7 +2289,7 @@ function mountChart(elOrSel, option, onInit) {
 }
 let _tableSeq = 0;
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 5000;
+  var _LOAD_TIMEOUT_MS = 10000;
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
@@ -2392,7 +2392,7 @@ function renderSection(k, tab, arg) {
 /* ================= 门店管理 ================= */
 function secStores(B, tab, arg) {
   setTabs(['门店总览', '单店详情'], tab);
-  $('#sheetSub').textContent = '直营门店全生命周期管理';
+  $('#sheetSub').textContent = '';
   if (tab === '单店详情') return storeDetail(B, arg || curStore || BIZ.storesX[0]);
   curStore = null;
   const list = BIZ.storesX;
@@ -2431,11 +2431,23 @@ function secStores(B, tab, arg) {
     toastMsg(cnt ? '已为 ' + cnt + ' 家门店办理证照续期与年检' : '全部门店证照已齐全');
     secStores(B, '门店总览');
   });
+  // 只刷新计数，不调 setFilter：dataFiltered 回调里再调 setFilter 会同步再触发
+  // dataFiltered，回调里再调 applyStoreFilter 即无限递归（实测 Maximum call stack
+  // size exceeded，设计稿 §2.4「重设同条件不形成递归触发」在实测中不成立）。
+  const updateStoreCount = () => {
+    if (!sheetTable) return;
+    const q = $('#stQ').value.trim(), city = $('#stCity').value, st = $('#stStatus').value;
+    var _n = sheetTable.getDataCount('active');
+    // 表还没建好时计数为 0：无过滤条件不覆写（保留 list.length 的初始值），等 dataFiltered 来纠正；
+    // 有过滤条件时 0 是真实空结果，照写。
+    if (_n === 0 && !q && !city && !st) return;
+    $('#stCount').textContent = '共 ' + _n + ' 家门店';
+  };
   const applyStoreFilter = () => {
     if (!sheetTable) return;
     const q = $('#stQ').value.trim(), city = $('#stCity').value, st = $('#stStatus').value;
     sheetTable.setFilter(d => (!q || d.name.includes(q) || (d.mgr && d.mgr.includes(q))) && (!city || d.city === city) && (!st || (d.status || '营业中') === st));
-    $('#stCount').textContent = '共 ' + sheetTable.getDataCount('active') + ' 家门店';
+    updateStoreCount();
   };
   ['stQ', 'stCity', 'stStatus'].forEach(id => $('#' + id).addEventListener('input', applyStoreFilter));
   $('#stCount').textContent = '共 ' + list.length + ' 家门店';
@@ -2453,7 +2465,7 @@ function secStores(B, tab, arg) {
       { title: '证照', field: 'cert', widthGrow: 1.4, formatter: c => c.getValue() === '齐全' ? '<span style="color:#7BC98F">齐全</span>' : '<span style="color:#FF9D9D">' + c.getValue() + '</span>' },
       { title: '操作', width: 84, hozAlign: 'center', formatter: () => '<button class="actBtn">详情 →</button>' },
     ],
-  }, applyStoreFilter);
+  }, function (t) { t.on('dataFiltered', updateStoreCount); applyStoreFilter(); });
   B.querySelector('#storeTbl').addEventListener('click', e => {
     const rowEl = e.target.closest('.tabulator-row');
     if (!rowEl || !sheetTable) return;
@@ -13351,7 +13363,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.17</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.18</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15551,7 +15563,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.17；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.18；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15567,7 +15579,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.17',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.18',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15639,7 +15651,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.17';
+var TWIN_GAME_VERSION = 'v2.18';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。

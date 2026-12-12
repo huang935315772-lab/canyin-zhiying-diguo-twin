@@ -2,7 +2,7 @@
  * 桩法（按 workbench-deeplink-v215.test.js 模式）：createGame() 已加载 hq.js /
  * talent.js；$ / setTabs / deptWorkbench / apprCount / toastMsg 用 put() 桩；
  * ensureTabulator 用可控 deferred（手动 resolve / reject / 永不决议）；
- * setTimeout / clearTimeout 用可控 fake timer（精确到 1ms 断言 5000ms 边界）；
+ * setTimeout / clearTimeout 用可控 fake timer（精确到 1ms 断言 10000ms 边界）；
  * Tabulator 用可控桩——构造时按 config.data 生成 .tabulator-row 子元素并支持 getRow；
  * 姓名 span（[data-prof]）挂在行元素下，行点击兜底路径可走。
  * 跑法：cd sandbox && npx vitest run tests/unit/v216-depttbl.test.js */
@@ -221,7 +221,7 @@ describe('v2.16 #deptTbl 加载中点击有反馈 + #empTbl 加载占位', () =>
   it('T5 超时兜底', () => {
     const fx = freshDept();
     const el = openOverview(fx, deferred()); // 永不决议
-    fx.ft.advance(5000);
+    fx.ft.advance(10000);
     expect(el.innerHTML).toContain('名单暂时打不开，稍后再进来看');
     el.click(el.children[0] || el);
     expect(fx.toasts).toEqual(['部门名单打不开，稍后再试']);
@@ -235,7 +235,7 @@ describe('v2.16 #deptTbl 加载中点击有反馈 + #empTbl 加载占位', () =>
     ev(fx.g, 'secHQ(__B, "总部总览")'); // 先建 #deptTbl 元素（seq=1 挂载在途）
     fx.ensureQueue.push(deferred());
     ev(fx.g, `mountTable('#deptTbl', { data: DEPTS }, null, __onFail)`); // seq=2
-    fx.ft.advance(5000); // seq=1 与 seq=2 的 timer 都到期；只有 seq=2 的失败体能跑
+    fx.ft.advance(10000); // seq=1 与 seq=2 的 timer 都到期；只有 seq=2 的失败体能跑
     expect(fx.onFailCalls).toHaveLength(1);
     expect(fx.onFailCalls[0][1]).toBe(2);
   });
@@ -259,7 +259,7 @@ describe('v2.16 #deptTbl 加载中点击有反馈 + #empTbl 加载占位', () =>
     const fx = freshDept();
     const d1 = deferred();
     const el = openOverview(fx, d1); // seq=1 永不决议
-    fx.ft.advance(5000); // seq=1 超时失败
+    fx.ft.advance(10000); // seq=1 超时失败
     expect(el.innerHTML).toContain('名单暂时打不开，稍后再进来看');
     const d2 = deferred();
     fx.ensureQueue.push(d2);
@@ -298,10 +298,10 @@ describe('v2.16 #deptTbl 加载中点击有反馈 + #empTbl 加载占位', () =>
     expect(ev(freshDept().g, 'mountTable.length')).toBe(4);
     const fx = freshDept();
     const el = openOverview(fx, deferred()); // 永不决议
-    fx.ft.advance(4999);
+    fx.ft.advance(9999);
     expect(el.innerHTML).toContain('正在打开部门名单…');
     expect(el.innerHTML).not.toContain('名单暂时打不开，稍后再进来看');
-    fx.ft.advance(1); // 满 5000ms
+    fx.ft.advance(1); // 满 10000ms
     expect(el.innerHTML).toContain('名单暂时打不开，稍后再进来看');
   });
 

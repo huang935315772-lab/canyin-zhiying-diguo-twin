@@ -1,6 +1,6 @@
 /* ============================================================================
  * mobile-sections.js · 手机端复用的 twin 页签与壳逻辑（机械提取，勿手改）
- * 来源：ui-framework/prototype/twin.html（同一目录），由 build-mobile.py 生成。
+ * 来源：twin-repo/twin.html，由 /tmp/build-mobile-twinrepo.py 生成（v2.18 临时脚本）。
  * twin.html 改动后重跑 python3 build-mobile.py 即可同步；手改这里会在下次
  * 生成时被覆盖。提取时逐字原样，不改写业务逻辑。
  *
@@ -615,7 +615,7 @@ function mountChart(elOrSel, option, onInit) {
   const el = typeof elOrSel === 'string' ? $(elOrSel) : elOrSel;
   if (!el) return;
   ensureECharts().then(() => {
-    if (!document.body.contains(el)) return;
+    if (!(document.body && document.body.contains(el))) return;
     const c = echarts.init(el);
     c.setOption(option);
     sheetCharts.push(c);
@@ -623,7 +623,7 @@ function mountChart(elOrSel, option, onInit) {
   }).catch(() => {});
 }
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 5000;
+  var _LOAD_TIMEOUT_MS = 10000;
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
@@ -639,7 +639,7 @@ function mountTable(sel, config, onReady, onFail) {
   var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
   ensureTabulator().then(() => {
     if (_done) return;
-    if (seq !== _tableSeq || !document.body.contains(el)) return;
+    if (seq !== _tableSeq || !(document.body && document.body.contains(el))) return;
     _done = true; clearTimeout(_timer);
     el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
@@ -729,7 +729,7 @@ let CAMPS = [['抖音团购 · 双人餐', '投放 ¥18,000 · 核销 3,214 单'
 
 function secStores(B, tab, arg) {
   setTabs(['门店总览', '单店详情'], tab);
-  $('#sheetSub').textContent = '直营门店全生命周期管理';
+  $('#sheetSub').textContent = '';
   if (tab === '单店详情') return storeDetail(B, arg || curStore || BIZ.storesX[0]);
   curStore = null;
   const list = BIZ.storesX;
@@ -768,11 +768,23 @@ function secStores(B, tab, arg) {
     toastMsg(cnt ? '已为 ' + cnt + ' 家门店办理证照续期与年检' : '全部门店证照已齐全');
     secStores(B, '门店总览');
   });
+  // 只刷新计数，不调 setFilter：dataFiltered 回调里再调 setFilter 会同步再触发
+  // dataFiltered，回调里再调 applyStoreFilter 即无限递归（实测 Maximum call stack
+  // size exceeded，设计稿 §2.4「重设同条件不形成递归触发」在实测中不成立）。
+  const updateStoreCount = () => {
+    if (!sheetTable) return;
+    const q = $('#stQ').value.trim(), city = $('#stCity').value, st = $('#stStatus').value;
+    var _n = sheetTable.getDataCount('active');
+    // 表还没建好时计数为 0：无过滤条件不覆写（保留 list.length 的初始值），等 dataFiltered 来纠正；
+    // 有过滤条件时 0 是真实空结果，照写。
+    if (_n === 0 && !q && !city && !st) return;
+    $('#stCount').textContent = '共 ' + _n + ' 家门店';
+  };
   const applyStoreFilter = () => {
     if (!sheetTable) return;
     const q = $('#stQ').value.trim(), city = $('#stCity').value, st = $('#stStatus').value;
     sheetTable.setFilter(d => (!q || d.name.includes(q) || (d.mgr && d.mgr.includes(q))) && (!city || d.city === city) && (!st || (d.status || '营业中') === st));
-    $('#stCount').textContent = '共 ' + sheetTable.getDataCount('active') + ' 家门店';
+    updateStoreCount();
   };
   ['stQ', 'stCity', 'stStatus'].forEach(id => $('#' + id).addEventListener('input', applyStoreFilter));
   $('#stCount').textContent = '共 ' + list.length + ' 家门店';
@@ -790,7 +802,7 @@ function secStores(B, tab, arg) {
       { title: '证照', field: 'cert', widthGrow: 1.4, formatter: c => c.getValue() === '齐全' ? '<span style="color:#7BC98F">齐全</span>' : '<span style="color:#FF9D9D">' + c.getValue() + '</span>' },
       { title: '操作', width: 84, hozAlign: 'center', formatter: () => '<button class="actBtn">详情 →</button>' },
     ],
-  }, applyStoreFilter);
+  }, function (t) { t.on('dataFiltered', updateStoreCount); applyStoreFilter(); });
   B.querySelector('#storeTbl').addEventListener('click', e => {
     const rowEl = e.target.closest('.tabulator-row');
     if (!rowEl || !sheetTable) return;
@@ -959,6 +971,30 @@ function secAnalysis(B, tab) {
     _plRows.map(r => '<tr><td>' + r[0] + '</td><td class="r" style="color:' + (r[1] < 0 ? '#FF9D9D' : '#7BC98F') + '">' + (r[1] > 0 ? '+' : '') + secWan(r[1]) + '</td><td class="r">' + r[2].toFixed(1) + '%</td></tr>').join('') +
     '<tr class="tot"><td>净利润</td><td class="r">+' + secWan(_dp.netU) + '</td><td class="r">' + _dp.rate + '%</td></tr></table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">按本月账目逐笔归拢；净利润 = 营业收入 − 各项成本' + _srcNote + '。</div></div>';
 }
+
+function secMonthPL() {
+  try {
+    if (typeof finMonthPL !== 'function') return null;
+    var ym = null, y = 2026;
+    if (typeof gameDate === 'function') { var dt = gameDate(gDay); y = dt.getFullYear(); ym = y + '-' + String(dt.getMonth() + 1).padStart(2, '0'); }
+    else if (typeof SIM !== 'undefined' && SIM && typeof SIM._taxYm === 'function') { var t = SIM._taxYm(gDay); y = t.y; ym = t.ym; }
+    if (!ym) return null;
+    return finMonthPL(y, ym);
+  } catch (e) { return null; }
+}
+
+function secPLDisplay(pl) {
+  if (!pl) return null;
+  try { if (typeof finPLDisplay === 'function') return finPLDisplay(pl); } catch (e) {}
+  var u = function (c) { return Math.round((c || 0) / 100000); };
+  var revU = u(pl.revC);
+  if (pl.partial) return { ym: pl.ym, source: pl.source, days: pl.days, partial: true, revU: revU, rows: [], costU: null, netU: u(pl.netC), rate: pl.rate };
+  var rows = pl.rows.map(function (r) { return { key: r.key, label: r.label, wanU: u(r.amtC), pct: revU > 0 ? +(u(r.amtC) / revU * 100).toFixed(1) : 0 }; });
+  var costU = 0; rows.forEach(function (r) { costU += r.wanU; });
+  return { ym: pl.ym, source: pl.source, days: pl.days, partial: false, revU: revU, rows: rows, costU: costU, netU: revU - costU, rate: revU > 0 ? +((revU - costU) / revU * 100).toFixed(1) : 0 };
+}
+
+function secWan(u) { return (u / 10).toFixed(1); }
 
 function secHQ(B, tab) {
   $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '14 大中心'; $('#sheetCrumb').textContent = '';
@@ -1801,7 +1837,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.17</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.18</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
