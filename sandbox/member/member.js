@@ -30,7 +30,10 @@
  * 接龙订餐三件事真花钱、真进各店账，口碑只走 addImpulse campaign 口。
  * v2.24 流失预警工单 + 节日日历做实：30–89 天没来的银卡以上会员进
  *   预警池、生成回访工单（90 天以上归沉睡召回、180 天以上先不打扰，
- *   边界不重叠）；节日按真实日期提前排期活动、到期结算。专享位仍未做。
+ *   边界不重叠）；节日按真实日期提前排期活动、到期结算。
+ * v2.25 会员专享位做实：按店在午晚高峰给银卡以上会员留座（金卡黑金
+ *   优先），会员多回来花钱进真账，散客等位走掉的少收也进真账，
+ *   两边口碑每周按客层落一笔；留多少由玩家按店定，留太多净账为负。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -119,7 +122,49 @@ var MEMB_PARAMS = {
     groupPrice: { name: '群专享价', costPerStore: 5000, cooldownDays: 14, enrollPerStore: 15, spendPerStore: 9000, concessionPerStore: 900, activityGain: 12, impulse: [{ seg: 'family', delta: 1.5, lag: 3 }], spendSeg: 'family' },
     chain:      { name: '接龙订餐', costPerStore: 1500, cooldownDays: 3,  enrollPerStore: 8,  spendPerStore: 3200, concessionPerStore: 0,   activityGain: 8,  impulse: [{ seg: 'office', delta: 1.0, lag: 1 }], spendSeg: 'office' },
   },
-  exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS（二期）
+  exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS：会员专属菜位（稿 §8.4，与下面留座不是一回事）
+  /* v2.25 会员专享位（高峰留座）定案数值（依据写在此处，函数内不散写）：
+   * 按店不定全网——各店座位数与客流差得多，全网一刀切会把小店的
+   *   散客挤没、大店又留不够；玩家逐店选留几桌，账也逐店算。
+   * 只在午市 11:30–13:30、晚市 17:30–20:30 留位，非高峰座位全
+   *   放给所有客人；高峰约占全天生意的 55%（餐饮午晚两市的常态
+   *   占比），银卡以上能订、金卡黑金优先（稿 §3.4 优先留位权益）。
+   * 三档留座占全店座位约 8% / 15% / 22%，封顶四分之一：会员生意
+   *   约占全店 45%（salesShareSeed），留座超过两成时空等会员的桌
+   *   子明显多于真坐满的，散客在门口看着空桌等位最伤人气。
+   * 会员多花的钱：高峰会员生意最多多出 14%，留座越少、每桌越
+   *   抢手（饱和曲线 1−e^(−留座占比/0.10)），留到 22% 也只多
+   *   约 12.4%，边际递减；散客少收：被留走的座位里约 45% 的散客
+   *   等不及走掉（其余愿意等或错峰），按非会员高峰生意同比例扣。
+   *   以 60 座、日营收约 ¥8,900 的店算：留 8% 每日净约 +¥30、
+   *   留 15% 约 +¥19、留 22% 约 −¥16（已扣食材三成二、散客少收
+   *   的毛利与每日 ¥20 迎宾留位人力）——留几桌划算、留一大片
+   *   亏钱，玩家自己权衡。日营收读门店昨日结算数（store.revenue），
+   *   没结算数时按座位×4.5 翻台×客单 ¥33 估（与客流既有口径同源）。
+   * 开办 ¥1,200/店（留位牌、桌卡、订位本与迎宾培训），改档
+   *   ¥600/店，取消不花钱；同店两次改动至少隔 14 天（取消随时
+   *   可办，取消后 14 天内不能重开，防朝令夕改耍会员与散客）。
+   * 口碑每周落一笔：会员满意随留座饱和上升、散客不满随留座占比
+   *   线性上升，按客层性子加权（家庭客最吃留位、上班族与游客等
+   *   位最没耐心、学生来得少影响小），只走 addImpulse 既有口。 */
+  seatLevels: {
+    off:  { name: '不留位', share: 0,    minSeats: 0 },
+    few:  { name: '留几桌', share: 0.08, minSeats: 2 },
+    some: { name: '留一排', share: 0.15, minSeats: 4 },
+    many: { name: '留一大片', share: 0.22, minSeats: 6 },
+  },
+  seatShareCap: 0.25,               // 留座最多占全店四分之一
+  seatMinStoreSeats: 12,            // 全店不足 12 座不留位，留了散客没地方坐
+  seatPeakShare: 0.55,              // 午晚高峰约占全天生意 55%
+  seatUpliftMax: 0.14,              // 高峰会员生意最多多出 14%
+  seatSatK: 0.10,                   // 留座饱和尺度：占比 10% 时吃到约六成好处
+  seatWalkinLeaveRate: 0.45,        // 被留走座位的散客约 45% 等不及走掉
+  seatSetupCost: 1200, seatAdjustCost: 600, seatOpsCostPerDay: 20,
+  seatChangeCooldownDays: 14,
+  seatTicketFallback: 33,           // 无结算数时客单估算（行无疆客单下限口径）
+  seatRepGainMax: 2.6, seatRepPainK: 10, // 每周口碑：会员满意上限 / 散客不满斜率
+  seatRepGainSeg: { office: 1.1, student: 0.6, family: 1.2, tourist: 0.5 },
+  seatRepPainSeg: { office: 1.2, student: 0.8, family: 0.9, tourist: 1.3 },
   birthdayCoupon: { normal: 10, silver: 20, gold: 30, black: 50 }, // MEMB_BIRTHDAY_COUPON
   /* v2.19 会员运营台四动词定案数值（依据写在此处，函数内不散写）：
    * 入会活动 ¥30,000/期——8 家店门口地推 + 首单礼约 ¥3,750/店，占开局现金
@@ -320,6 +365,7 @@ function memberState() {
       churnWatch: [],                      // 二期预留：流失预警批次
       calendar: [],                        // 二期预留：节日节点排期
       ops: membOpsSeed(),                  // v2.19 运营台：四动词上次办理日与办理次数（冷却与存档）
+      exclusive: membSeatSeed(),           // v2.25 高峰留座：按店档位与累计账（随存档走）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -355,6 +401,7 @@ function memberState() {
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   membPhase2Ensure(st); // v2.23：沉睡池 / 召回 / 店群字段懒补齐（旧档可读）
   membChurnCalEnsure(st); // v2.24：预警池 / 工单 / 节日排期懒补齐（旧档可读）
+  membSeatEnsure(st); // v2.25：高峰留座字段懒补齐（旧档可读）
   return st;
 }
 /* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
@@ -850,6 +897,7 @@ function memberDayTick(day) {
     membEvalTiers(st, d);
     membSleepDayTick(st, d);   // v2.23：沉睡池逐日演化 + 召回窗口到期结算 + 店群凉热
     membChurnCalDayTick(st, d); // v2.24：预警池演化/建单/工单到期 + 节日活动结算
+    membSeatDayTick(st, d);    // v2.25：高峰留座逐日结账（只算留了位的店）
     st._day = d;
   }
   membSyncCustomers(st);
@@ -1358,10 +1406,10 @@ function membCommunityConfirmText(storeIdOrCity, kind) {
   txt += '。\n办完要歇 ' + plan.cooldownDays + ' 天才能在' + plan.city + '再办' + plan.name + '。';
   return txt;
 }
-function membImpulse(storeId, seg, delta, lag) {
+function membImpulse(storeId, seg, delta, lag, kind) {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers && typeof GAME.mut.customers.addImpulse === 'function') {
-      GAME.mut.customers.addImpulse(storeId, seg, Math.round(delta * 100) / 100, lag, 'campaign');
+      GAME.mut.customers.addImpulse(storeId, seg, Math.round(delta * 100) / 100, lag, kind || 'campaign');
     }
   } catch (e) {}
 }
@@ -1977,6 +2025,269 @@ function membChurnCalDayTick(st, day) {
   return st;
 }
 
+/* ================= v2.25 会员专享位：高峰留座 =================
+ * 按店留座、只在午晚高峰、银卡以上能订（金卡黑金优先）。会员因
+ * 不用等位多回来花的钱真进现金、真扣食材、真攒成长积分；散客
+ * 因座位被留走等不及走掉的少收，按毛利真扣现金（门店结算已按
+ * 全座位收过钱，这笔是把没做成的生意退回去）；迎宾留位人力
+ * 每日真扣。口碑每周按客层落一笔 addImpulse，经口碑进客流的
+ * 既有路传导，不新造来客路子。人数金额确定性推导、不掷骰子。 */
+function membSeatSeed() {
+  return {
+    byStore: {}, runs: 0, unpaidYuan: 0,
+    benefitTotal: 0, lostTotal: 0, opsTotal: 0, netTotal: 0,
+  };
+}
+function membSeatEnsure(st) {
+  if (!st.exclusive || typeof st.exclusive !== 'object') st.exclusive = membSeatSeed();
+  var ex = st.exclusive;
+  if (!ex.byStore || typeof ex.byStore !== 'object') ex.byStore = {};
+  ['runs', 'unpaidYuan', 'benefitTotal', 'lostTotal', 'opsTotal', 'netTotal'].forEach(function (k) {
+    if (typeof ex[k] !== 'number') ex[k] = 0;
+  });
+  Object.keys(ex.byStore).forEach(function (sid) {
+    var r = ex.byStore[sid];
+    if (!r || typeof r !== 'object' || !MEMB_PARAMS.seatLevels[r.level]) { delete ex.byStore[sid]; return; }
+    ['seats', 'sinceDay', 'lastChangeDay', 'days', 'benefitYuan', 'lostYuan', 'opsYuan', 'netYuan'].forEach(function (k) {
+      if (typeof r[k] !== 'number') r[k] = (k === 'lastChangeDay' || k === 'sinceDay') ? -10000 : 0;
+    });
+  });
+  return st;
+}
+function membSeatStore(storeId) {
+  var list = membStores();
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(storeId)) return list[i];
+  return null;
+}
+function membSeatCount(store, level) {
+  var def = MEMB_PARAMS.seatLevels[level];
+  var total = Math.max(0, Math.floor((store && store.seats) || 40));
+  if (!def || level === 'off' || total <= 0) return 0;
+  var cap = Math.floor(total * MEMB_PARAMS.seatShareCap);
+  return Math.max(0, Math.min(cap, Math.max(def.minSeats, Math.round(total * def.share))));
+}
+/* 单店单日账目估算（计划与日结共用同一份数）：营收基数读门店
+ * 昨日结算数，没数时按座位×4.5 翻台×客单估。 */
+function membSeatDaily(store, level) {
+  var P = MEMB_PARAMS;
+  var total = Math.max(0, Math.floor((store && store.seats) || 40));
+  var seats = membSeatCount(store, level);
+  var share = total > 0 ? seats / total : 0;
+  var revBase = (store && typeof store.revenue === 'number' && store.revenue > 0)
+    ? store.revenue : total * 4.5 * P.seatTicketFallback;
+  var sat = share > 0 ? (1 - Math.exp(-share / P.seatSatK)) : 0;
+  var benefit = Math.round(revBase * P.salesShareSeed * P.seatPeakShare * P.seatUpliftMax * sat);
+  var lost = Math.round(revBase * (1 - P.salesShareSeed) * P.seatPeakShare * share * P.seatWalkinLeaveRate);
+  var food = Math.round(benefit * P.foodCostRate);
+  var lostMargin = Math.round(lost * (1 - P.foodCostRate));
+  var ops = seats > 0 ? P.seatOpsCostPerDay : 0;
+  return {
+    seatsTotal: total, seats: seats, share: Math.round(share * 10000) / 10000,
+    revBase: Math.round(revBase), benefit: benefit, lost: lost,
+    food: food, lostMargin: lostMargin, ops: ops,
+    net: benefit - food - lostMargin - ops,
+  };
+}
+/* 每周口碑一笔的各客层数值（正负同店同周一起落，净值进 pending） */
+function membSeatRepWeekly(store, level) {
+  var P = MEMB_PARAMS;
+  var d = membSeatDaily(store, level);
+  var sat = d.share > 0 ? (1 - Math.exp(-d.share / P.seatSatK)) : 0;
+  var out = {};
+  MEMB_SEGS.forEach(function (sg) {
+    var gain = P.seatRepGainMax * sat * P.salesShareSeed * (P.seatRepGainSeg[sg] || 1);
+    var pain = P.seatRepPainK * d.share * (1 - P.salesShareSeed) * (P.seatRepPainSeg[sg] || 1);
+    out[sg] = Math.round((gain - pain) * 100) / 100;
+  });
+  return out;
+}
+function membSeatPlan(storeId, level) {
+  var def = MEMB_PARAMS.seatLevels[level];
+  if (!def) return null;
+  var store = membSeatStore(storeId);
+  if (!store) return null;
+  var st = memberState();
+  var rec = st.exclusive.byStore[String(store.id)] || null;
+  var curLevel = rec ? rec.level : 'off';
+  var daily = membSeatDaily(store, level);
+  var cost = level === 'off' ? 0
+    : (curLevel === 'off' ? MEMB_PARAMS.seatSetupCost : MEMB_PARAMS.seatAdjustCost);
+  var lastChange = rec ? rec.lastChangeDay : -10000;
+  return {
+    storeId: store.id, storeName: store.name || ('门店' + store.id),
+    city: store.city || '', level: level, levelName: def.name,
+    currentLevel: curLevel,
+    currentLevelName: MEMB_PARAMS.seatLevels[curLevel].name,
+    currentSeats: membSeatCount(store, curLevel),
+    seats: daily.seats, seatsTotal: daily.seatsTotal, share: daily.share,
+    cost: cost, daily: daily,
+    cooldownLeft: Math.max(0, MEMB_PARAMS.seatChangeCooldownDays - (membDay() - lastChange)),
+    closed: (typeof store.crisisClosedUntil === 'number' && membDay() <= store.crisisClosedUntil),
+  };
+}
+/* 只读预检：同档 / 冷却 / 现金 / 店太小 / 停业，拒绝零副作用 */
+function membSeatPreview(storeId, level) {
+  if (!MEMB_PARAMS.seatLevels[level]) return { ok: false, reason: '没这个留法' };
+  var plan = membSeatPlan(storeId, level);
+  if (!plan) return { ok: false, reason: '找不到这家店，先看看门店名单' };
+  if (plan.level === plan.currentLevel) {
+    return { ok: false, plan: plan, reason: plan.storeName + '现在就是「' + plan.levelName + '」，不用再改' };
+  }
+  if (level !== 'off' && (plan.seats <= 0 || plan.seatsTotal < MEMB_PARAMS.seatMinStoreSeats)) {
+    return { ok: false, plan: plan, reason: plan.storeName + '只有 ' + plan.seatsTotal + ' 个座位，太小了，留位会把散客挤没，先不留' };
+  }
+  if (level !== 'off' && plan.closed) {
+    return { ok: false, plan: plan, reason: plan.storeName + '眼下停业，等重新开门再谈留位' };
+  }
+  if (level !== 'off' && plan.cooldownLeft > 0) {
+    return { ok: false, plan: plan, cooldownLeft: plan.cooldownLeft, reason: plan.storeName + '的留位刚改过，歇 ' + plan.cooldownLeft + ' 天再改，免得会员和散客都摸不着头脑（取消留位随时可以）' };
+  }
+  if (plan.cost > 0 && membCash() < plan.cost) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，给' + plan.storeName + '办留位要 ' + membMoney(plan.cost) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membSeatConfirmText(storeId, level) {
+  var plan = membSeatPlan(storeId, level);
+  if (!plan) return '';
+  if (level === 'off') {
+    return '取消' + plan.storeName + '的会员留位？\n' +
+      '现在高峰时段留着 ' + plan.currentSeats + ' 个座位给银卡以上会员，取消后所有座位都先到先得，会员高峰来也要跟散客一起等位。\n' +
+      '取消不花钱，但取消后 ' + MEMB_PARAMS.seatChangeCooldownDays + ' 天内不能重新留位。';
+  }
+  var d = plan.daily;
+  return '给' + plan.storeName + '「' + plan.levelName + '」？\n' +
+    '午市 11:30–13:30、晚市 17:30–20:30 留 ' + plan.seats + ' 个座位（全店 ' + plan.seatsTotal + ' 个）给银卡以上会员，金卡黑金优先；非高峰座位全放开。' +
+    (plan.currentLevel !== 'off' ? '现在是「' + plan.currentLevelName + '」留 ' + plan.currentSeats + ' 个。' : '') + '\n' +
+    '开办要花 ' + membMoney(plan.cost) + ' 现金，之后迎宾留位每天约 ' + membMoney(d.ops) + '。\n' +
+    '按这家店眼下的生意估：会员不用等位、回来更勤，每天多花约 ' + membMoney(d.benefit) + '；散客看着留座等位、走掉一些，每天少收约 ' + membMoney(d.lost) + '；扣掉食材和少收的毛利，每天净约 ' +
+    (d.net >= 0 ? '多赚 ' + membMoney(d.net) : '亏 ' + membMoney(-d.net)) + '。' +
+    (d.net < 0 ? '留得太多了，这档多半不划算。' : '') + '\n' +
+    '改完要歇 ' + MEMB_PARAMS.seatChangeCooldownDays + ' 天才能再改档（取消随时可以）。';
+}
+function membSeatSet(storeId, level) {
+  var pre = membSeatPreview(storeId, level);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  if (plan.cost > 0) {
+    var paid = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+        paid = GAME.mut.money.spend(plan.cost, plan.storeName + '会员留位开办');
+      }
+    } catch (e) { paid = false; }
+    if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，留位先不办了' };
+  }
+  var day = membDay();
+  var key = String(plan.storeId);
+  var rec = st.exclusive.byStore[key] || {
+    level: 'off', seats: 0, sinceDay: -10000, lastChangeDay: -10000,
+    days: 0, benefitYuan: 0, lostYuan: 0, opsYuan: 0, netYuan: 0,
+  };
+  if (level !== 'off' && rec.level === 'off') rec.sinceDay = day;
+  rec.level = level;
+  rec.seats = plan.seats;
+  rec.lastChangeDay = day;
+  st.exclusive.byStore[key] = rec;
+  st.exclusive.runs += 1;
+  if (level === 'off') {
+    membLog(st, '会员留位', plan.storeName + '取消了高峰会员留位，座位全放开先到先得');
+    return { ok: true, plan: plan, note: plan.storeName + '的留位取消了，座位全放开' };
+  }
+  membLog(st, '会员留位', plan.storeName + '高峰时段给银卡以上会员留 ' + plan.seats + ' 个座位（' + plan.levelName + '），花了 ' + membMoney(plan.cost));
+  return {
+    ok: true, plan: plan,
+    note: plan.storeName + '高峰留 ' + plan.seats + ' 个座位给会员，预计每天净约 ' +
+      (plan.daily.net >= 0 ? '多赚 ' + membMoney(plan.daily.net) : '亏 ' + membMoney(-plan.daily.net)),
+  };
+}
+/* 各店留位一览（界面与派生共用，只读） */
+function membSeatList() {
+  var st = memberState();
+  return membStores().map(function (store) {
+    var rec = st.exclusive.byStore[String(store.id)] || null;
+    var level = rec ? rec.level : 'off';
+    return {
+      storeId: store.id, storeName: store.name || ('门店' + store.id),
+      city: store.city || '', seatsTotal: Math.max(0, Math.floor(store.seats || 40)),
+      level: level, levelName: MEMB_PARAMS.seatLevels[level].name,
+      seats: membSeatCount(store, level),
+      sinceDay: rec ? rec.sinceDay : -10000,
+      days: rec ? rec.days : 0,
+      benefitYuan: rec ? rec.benefitYuan : 0, lostYuan: rec ? rec.lostYuan : 0,
+      netYuan: rec ? rec.netYuan : 0,
+      daily: membSeatDaily(store, level),
+    };
+  });
+}
+/* 日结：只算留了位的店，全网汇总成一进一出两笔账；现金不够扣时
+ * 没扣掉的记进 unpaidYuan 次日再扣，不让账悄悄消失。会员多花
+ * 的钱按客层构成 × 银卡以上等级构成拆记成长积分与让利。 */
+function membSeatDayTick(st, day) {
+  membSeatEnsure(st);
+  var ex = st.exclusive;
+  var keys = Object.keys(ex.byStore);
+  if (!keys.length) return st;
+  var benefit = 0, lost = 0, food = 0, lostMargin = 0, ops = 0, active = 0;
+  keys.forEach(function (key) {
+    var rec = ex.byStore[key];
+    if (!rec || rec.level === 'off') return;
+    var store = membSeatStore(key);
+    if (!store) return; // 店不在名单里了，留位账停在这里
+    if (typeof store.crisisClosedUntil === 'number' && day <= store.crisisClosedUntil) return; // 停业不留位、不花钱
+    var d = membSeatDaily(store, rec.level);
+    if (d.seats <= 0) return;
+    rec.seats = d.seats; // 店面座位变了，留座跟着档位占比走
+    rec.days += 1;
+    rec.benefitYuan += d.benefit; rec.lostYuan += d.lost;
+    rec.opsYuan += d.ops; rec.netYuan += d.net;
+    rec.lastDay = day; rec.lastBenefit = d.benefit; rec.lastLost = d.lost; rec.lastNet = d.net;
+    benefit += d.benefit; lost += d.lost; food += d.food;
+    lostMargin += d.lostMargin; ops += d.ops; active += 1;
+    /* 口碑每周一笔：留满整周的那天落，客层性子不同、涨跌不同 */
+    if (rec.sinceDay > 0 && day > rec.sinceDay && (day - rec.sinceDay) % 7 === 0) {
+      var rep = membSeatRepWeekly(store, rec.level);
+      MEMB_SEGS.forEach(function (sg, i) {
+        if (rep[sg]) membImpulse(store.id, sg, rep[sg], [2, 1, 3, 2][i], 'memberSeat');
+      });
+    }
+  });
+  if (!active) {
+    /* 全取消了也要把欠下的账还清，现金够了就扣 */
+    if (ex.unpaidYuan > 0) {
+      try {
+        if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
+            GAME.mut.money.spend(ex.unpaidYuan, '会员留位食材、迎宾与散客少收')) ex.unpaidYuan = 0;
+      } catch (e) {}
+    }
+    return st;
+  }
+  ex.benefitTotal += benefit; ex.lostTotal += lost; ex.opsTotal += ops;
+  ex.netTotal += benefit - food - lostMargin - ops;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
+      if (benefit > 0) GAME.mut.money.earn(benefit, '会员留位多回来的消费');
+      var due = food + lostMargin + ops + (ex.unpaidYuan || 0);
+      if (due > 0) {
+        var paidOut = GAME.mut.money.spend(due, '会员留位食材、迎宾与散客少收');
+        ex.unpaidYuan = paidOut ? 0 : due;
+      }
+    }
+  } catch (e) {}
+  if (benefit > 0) {
+    var silverUp = (st.byTier.silver || 0) + (st.byTier.gold || 0) + (st.byTier.black || 0);
+    MEMB_SEGS.forEach(function (sg) {
+      ['silver', 'gold', 'black'].forEach(function (t) {
+        var share = silverUp > 0
+          ? Math.round(benefit * (st.bySeg[sg] || 0) * ((st.byTier[t] || 0) / silverUp)) : 0;
+        if (share > 0) membSettleSpend(sg, t, share, {});
+      });
+    });
+  }
+  return st;
+}
+
 /* ================= 注册 GAME.sel / GAME.mut（不改 store.js） ================= */
 function memberInstall() {
   try {
@@ -1999,6 +2310,8 @@ function memberInstall() {
       GAME.sel.memberStoreGroups = membStoreGroups;
       GAME.sel.memberChurnTickets = membChurnTickets;
       GAME.sel.memberFestNodes = membFestNodes;
+      GAME.sel.memberSeats = membSeatList;
+      GAME.sel.memberSeatPlan = membSeatPlan;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -2026,6 +2339,8 @@ function memberInstall() {
         calendarPlan: function (nodeId, tierOrBudget) { return membCalendarPlan(nodeId, tierOrBudget); },
         calendarPreview: function (nodeId, tierOrBudget) { return membFestPreview(nodeId, tierOrBudget); },
         calendarCancel: function (idOrNodeId) { return membCalendarCancel(idOrNodeId); },
+        seatPreview: function (storeId, level) { return membSeatPreview(storeId, level); },
+        seatSet: function (storeId, level) { return membSeatSet(storeId, level); },
       };
     }
     return true;
@@ -2044,6 +2359,7 @@ try {
  * 文案只写店里世界的事；储值提示写人话，不写条文号。 */
 var memberTab = 'home';
 var membGroupCity = ''; // 店群卡当前选中的城市（重画时不丢）
+var membSeatStoreId = ''; // 留位卡当前选中的门店（重画时不丢）
 function memberCenterHome(el, B, d) {
   if (!el) return;
   var st = memberState();
@@ -2205,10 +2521,62 @@ function memberCenterHome(el, B, d) {
   }
   var festCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>接下来几个节日</span></div>' +
     festNodes.map(festRow).join('') + '</div>';
+  /* v2.25 高峰留位：选一家店，四档留法摆出来，每档留几桌、开办
+   * 花多少、每天净赚净亏多少都写在按钮旁；留太多会亏，写明。 */
+  var seatList = membSeatList();
+  var curSeat = seatList.filter(function (x) { return String(x.storeId) === String(membSeatStoreId); })[0] || seatList[0] || null;
+  var seatCard;
+  if (!curSeat) {
+    seatCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>高峰给会员留位</span></div>' +
+      '<div style="font-size:12px;color:var(--mut);line-height:1.7">还没有门店，等店开起来，高峰时段能给老会员留几桌。</div></div>';
+  } else {
+    membSeatStoreId = String(curSeat.storeId);
+    var seatOpts = seatList.map(function (x) {
+      return '<option value="' + x.storeId + '"' + (String(x.storeId) === String(curSeat.storeId) ? ' selected' : '') + '>' +
+        x.storeName + '（' + x.seatsTotal + ' 个座位' + (x.level !== 'off' ? ' · 已留 ' + x.seats + ' 个' : '') + '）</option>';
+    }).join('');
+    function seatRow(level, desc) {
+      var plan = membSeatPlan(curSeat.storeId, level);
+      var isCur = plan && plan.currentLevel === level;
+      var extra = '';
+      if (plan && level !== 'off') {
+        extra = '留 ' + plan.seats + ' 个座位，开办 ' + membMoney(plan.cost) + '，预计每天净约 ' +
+          (plan.daily.net >= 0 ? '多赚 ' + membMoney(plan.daily.net) : '亏 ' + membMoney(-plan.daily.net)) + '。';
+        if (plan.cooldownLeft > 0 && !isCur) extra += '刚改过，歇 ' + plan.cooldownLeft + ' 天再改。';
+      }
+      var btn = isCur
+        ? '<button class="actBtn" disabled style="' + btnStyle + ';opacity:.55">现在就是这样</button>'
+        : '<button class="actBtn" style="' + btnStyle + '" data-memb-seat="' + level + '">' +
+          (level === 'off' ? '取消留位' : MEMB_PARAMS.seatLevels[level].name) + '</button>';
+      return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+        '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">' + MEMB_PARAMS.seatLevels[level].name + '</b><br>' +
+        '<span style="color:var(--mut)">' + desc + extra + '</span></div><div>' + btn + '</div></div>';
+    }
+    var seatTotals = st.exclusive;
+    seatCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>高峰给会员留位</span></div>' +
+      '<div style="display:flex;align-items:center;gap:12px;padding:4px 0 8px;flex-wrap:wrap">' +
+      '<label style="font-size:12px">选一家店</label>' +
+      '<select data-memb-seat-store style="min-height:44px;padding:8px 10px;font-size:13px;max-width:100%">' + seatOpts + '</select></div>' +
+      '<div style="font-size:12px;line-height:1.7;color:var(--mut)">午市 11:30–13:30、晚市 17:30–20:30 给银卡以上会员留座，金卡黑金优先，非高峰全放开。' +
+      '会员不用等位会回来更勤，散客看着留座等位会走掉一些，留几桌划算、留一大片多半亏。' +
+      (curSeat.level !== 'off'
+        ? curSeat.storeName + '现在' + curSeat.levelName + '，高峰留 ' + curSeat.seats + ' 个座位，已留 ' + curSeat.days + ' 天，会员多花约 ' +
+          membMoney(curSeat.benefitYuan) + '、散客少收约 ' + membMoney(curSeat.lostYuan) + '，净约 ' +
+          (curSeat.netYuan >= 0 ? '多赚 ' + membMoney(curSeat.netYuan) : '亏 ' + membMoney(-curSeat.netYuan)) + '。'
+        : curSeat.storeName + '现在不留位，高峰会员和散客一起等。') +
+      (seatTotals.benefitTotal > 0
+        ? '全网留位至今会员多花约 ' + membMoney(seatTotals.benefitTotal) + '、散客少收约 ' + membMoney(seatTotals.lostTotal) + '。'
+        : '') + '</div>' +
+      seatRow('few', '高峰留一小片，老会员基本不用等，散客也不太挤。') +
+      seatRow('some', '高峰留一排，会员更稳当，散客等位开始变长。') +
+      seatRow('many', '高峰留一大片，会员随到随坐，散客看着空桌等位最伤人气。') +
+      (curSeat.level !== 'off' ? seatRow('off', '座位全放开先到先得，会员高峰也要一起等。') : '') +
+      '</div>';
+  }
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard + churnCard + festCard + recallCard + groupCard +
+    opsCard + seatCard + churnCard + festCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -2310,6 +2678,25 @@ function memberCenterHome(el, B, d) {
         if (!pre.ok) { say2(pre.reason); return; }
         if (!confirmed(membFestConfirmText(nodeId, tier))) return;
         var r = membCalendarPlan(nodeId, tier);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.25 留位选店与改档按钮：同范式——预检说清原因、确认写清
+     * 座位数金额与每天净账、取消确认零副作用、办完重画本页。 */
+    el.querySelectorAll('[data-memb-seat-store]').forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        membSeatStoreId = sel.value;
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-seat]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var level = b.dataset.membSeat;
+        var pre = membSeatPreview(membSeatStoreId, level);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membSeatConfirmText(membSeatStoreId, level))) return;
+        var r = membSeatSet(membSeatStoreId, level);
         say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });

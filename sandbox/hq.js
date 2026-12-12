@@ -689,6 +689,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'franchiseLegal') {
+    if (typeof franchiseLegalHome === 'function') { franchiseLegalHome(el, null, d); return; }
     var _lst = (typeof franchiseState === 'function') ? franchiseState() : null;
     if (!_lst) { el.innerHTML = '<h4>特许合同与备案</h4><div style="font-size:12px;color:var(--mut);font-weight:700">加盟这摊事还没就绪，稍后再看。</div>'; return; }
     var _dep = 0; var _deps = _lst.deposits || {}; Object.keys(_deps).forEach(function (k) { _dep += (typeof _deps[k] === 'number' ? _deps[k] : ((_deps[k] && _deps[k].balance) || 0)); });

@@ -310,6 +310,58 @@ function brandNormalize(b, day) {
   if (b.ipoRef === undefined) b.ipoRef = null;
   return b;
 }
+/* 同名牌子去重（v2.25）：同一块招牌只留一个牌子。收购同名标的再
+ * 留牌时合并进已有牌子（门店并集、账目相加），不再出两个同名牌子；
+ * 旧档里已经存在的同名牌子在加载时按同一口径合并，门店归属改指
+ * 留下的那个。主品牌行无疆不参与合并。 */
+function brandNormName(n) { return String(n || '').trim().replace(/\s+/g, '').replace(/（\d+\s*家店）$/, ''); }
+function brandMergeInto(keep, dup) {
+  (dup.storeIds || []).forEach(function (sid) {
+    if (!keep.storeIds.some(function (x) { return String(x) === String(sid); })) keep.storeIds.push(sid);
+  });
+  try {
+    ((GAME.state.stores && GAME.state.stores.list) || []).forEach(function (x) {
+      if (x && x.brandId === dup.id) x.brandId = keep.id;
+    });
+  } catch (e) {}
+  if (dup.budget) {
+    keep.budget.approved = (keep.budget.approved || 0) + (dup.budget.approved || 0);
+    keep.budget.funded = (keep.budget.funded || 0) + (dup.budget.funded || 0);
+    keep.budget.spent = (keep.budget.spent || 0) + (dup.budget.spent || 0);
+    keep.budget.ledger = (keep.budget.ledger || []).concat(dup.budget.ledger || []);
+  }
+  keep.copyStores = (keep.copyStores || []).concat(dup.copyStores || []);
+  keep.closedStores = (keep.closedStores || []).concat(dup.closedStores || []);
+  keep.headHistory = (keep.headHistory || []).concat(dup.headHistory || []);
+  if (!keep.headEmpId && dup.headEmpId) { keep.headEmpId = dup.headEmpId; keep.headSinceDay = dup.headSinceDay; }
+  if (typeof dup.bornDay === 'number' && (typeof keep.bornDay !== 'number' || dup.bornDay < keep.bornDay)) keep.bornDay = dup.bornDay;
+  var dead = function (b) { return b.stage === 'closed' || b.stage === 'shelved'; };
+  if (dead(keep) && !dead(dup)) { keep.stage = dup.stage; }
+  if (dup.handover) {
+    if (!keep.handover) keep.handover = dup.handover;
+    else {
+      keep.handover.storeCount = (keep.handover.storeCount || 0) + (dup.handover.storeCount || 0);
+      (dup.handover.keyPeople || []).forEach(function (k) {
+        keep.handover.keyPeople = keep.handover.keyPeople || [];
+        if (keep.handover.keyPeople.indexOf(k) < 0) keep.handover.keyPeople.push(k);
+      });
+      if (dup.handover.reviewNote) keep.handover.reviewNote = keep.handover.reviewNote ? keep.handover.reviewNote + '；' + dup.handover.reviewNote : dup.handover.reviewNote;
+      keep.handover.storeIds = keep.storeIds.slice();
+    }
+  }
+  return keep;
+}
+function brandDedupList(st) {
+  var seen = {}, out = [], merged = 0;
+  st.list.forEach(function (b) {
+    if (!b || b.id === 'main') { if (b) out.push(b); return; }
+    var key = brandNormName(b.name);
+    if (key && seen[key]) { brandMergeInto(seen[key], b); merged++; }
+    else { if (key) seen[key] = b; out.push(b); }
+  });
+  if (merged) st.list = out;
+  return merged;
+}
 function brandState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.brands : null; } catch (e) { st = null; }
@@ -325,6 +377,7 @@ function brandState() {
   var hasMain = false;
   st.list.forEach(function (b) { brandNormalize(b, day); if (b.id === 'main') hasMain = true; });
   if (!hasMain) st.list.unshift(brandMainSeed(day));
+  brandDedupList(st); /* 旧档同名牌子加载即合并（v2.25），之后不再新增同名 */
   return st;
 }
 /* 存档恢复后调用（save.js 恢复行，规格见 BRANDS-SPLICE）：补齐字段、日推进基线对齐今天 */
@@ -1903,9 +1956,36 @@ function brandPLPositive(v) {
  * segAffinity, storeIds, storeCount, recentPL, keyPeople, menuKeep, reviewNote, earnoutRef} */
 function brandAcceptHandover(h) {
   if (!h || !h.name || !h.kind) return { ok: false, reason: '交接材料不全：品牌名和原业态缺一不可。' };
+  if (brandNormName(h.name) === brandNormName(brandMainName())) return { ok: false, reason: '这个招牌跟自家行无疆重名，接进来会把账和店都搅乱，换牌或关店处置吧。' };
   var st = brandState();
-  if (brandActiveCount() >= BRAND_PARAMS.maxBrands) return { ok: false, reason: '集团同时在管的牌子已经满 ' + BRAND_PARAMS.maxBrands + ' 个了，这个牌子先接不进来。' };
   var day = brandDay();
+  /* 同名牌子已经在集团手里：新买的店合并进已有牌子，不再立第二个
+   * 同名牌子，也不占新的牌子名额（满员时照样能合并）。停牌/收着的
+   * 同名牌子借这次接手重新开张，接手观察期从今天算。 */
+  var existing = null;
+  st.list.forEach(function (b) { if (b && b.id !== 'main' && brandNormName(b.name) === brandNormName(h.name)) existing = b; });
+  if (existing) {
+    var addCount = (typeof h.storeCount === 'number') ? h.storeCount : (Array.isArray(h.storeIds) ? h.storeIds.length : 0);
+    (Array.isArray(h.storeIds) ? h.storeIds : []).forEach(function (sid) {
+      if (!existing.storeIds.some(function (x) { return String(x) === String(sid); })) existing.storeIds.push(sid);
+      var s0 = brandStoreById(sid);
+      if (s0 && !s0.brandId) s0.brandId = existing.id;
+    });
+    if (!existing.handover) existing.handover = { storeCount: 0, keyPeople: [], reviewNote: null, storeIds: [] };
+    existing.handover.storeCount = (existing.handover.storeCount || 0) + addCount;
+    existing.handover.storeIds = existing.storeIds.slice();
+    (Array.isArray(h.keyPeople) ? h.keyPeople : []).forEach(function (k) {
+      existing.handover.keyPeople = existing.handover.keyPeople || [];
+      if (existing.handover.keyPeople.indexOf(k) < 0) existing.handover.keyPeople.push(k);
+    });
+    if (h.reviewNote) existing.handover.reviewNote = existing.handover.reviewNote ? existing.handover.reviewNote + '；' + h.reviewNote : h.reviewNote;
+    if (existing.stage === 'closed' || existing.stage === 'shelved') { existing.stage = 'replicate'; existing.bornDay = day; }
+    else if (existing.stage === 'replicate' && existing.storeIds.length + addCount >= 5 && brandPLPositive(h.recentPL)) existing.stage = 'scale';
+    brandBump();
+    brandFeed('又买下「' + existing.name + '」的 ' + addCount + ' 家店，并进原有牌子一起管，名下共 ' + Math.max(existing.storeIds.length, existing.handover.storeCount) + ' 家。');
+    return { ok: true, brand: existing, merged: true };
+  }
+  if (brandActiveCount() >= BRAND_PARAMS.maxBrands) return { ok: false, reason: '集团同时在管的牌子已经满 ' + BRAND_PARAMS.maxBrands + ' 个了，这个牌子先接不进来。' };
   var id = (typeof h.brandId === 'string' && h.brandId && !brandById(h.brandId)) ? h.brandId : null;
   if (!id) { st.seq++; id = 'b' + st.seq; }
   var storeCount = (typeof h.storeCount === 'number') ? h.storeCount : (Array.isArray(h.storeIds) ? h.storeIds.length : 0);

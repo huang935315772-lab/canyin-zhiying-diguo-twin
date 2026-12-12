@@ -7,7 +7,10 @@
  *     保证金专户记账（depositHeld）、不算收入；
  *   · 候选生成（种子确定性、四维可见 + 隐藏属性、基础背调 ¥2,000 给结论、
  *     如实披露一档；乐观/模糊档字段预留不开放）；
- *   · 深度背调（第三方细查 ¥12,000、5 天出报告，结论挂钩签约条件与开店后表现）；
+ *   · 深度背调（第三方细查 ¥12,000、5 天出报告，结论挂钩签约条件与开店后表现；
+ *     v2.25 接法务审批链：下单先送法务合规中心审批、法务核材料 1 天后老板批/驳，
+ *     批下来才扣费下单，驳回零扣费；报告到了再经法务复核 1 天、老板批过结论才生效，
+ *     复核驳回则报告不采纳；审批/查证/复核期间可面谈披露、不可签约）；
  *   · 五站开店管线：签约 → 选址审核（≥70 通过）→ 装修验收 → 培训考核 → 开业（广州先行）；
  *   · 聚合月结 franchiseSettleMonth：权利金按 §7.1 估算营业额公式 + 供货款
  *     （一期供货款按聚合口径估算，ledger 索引标明口径；批次级汇总待 KITCHEN 三期）；
@@ -48,6 +51,8 @@ var FR_PARAMS = {
   checkBasic: 2000,             // FR_CHECK_BASIC 基础背调费
   checkDeep: 12000,             // FR_CHECK_DEEP 深度背调费（§5.2，第三方细查）
   checkDeepDays: 5,             // 第三方细查耗时（天）：期间可面谈/披露，不可签约
+  deepApprDays: 1,              // 法务核材料耗时（天）：送审次日老板才能批/驳，批下来才扣费下单
+  deepReviewDays: 1,            // 法务复核报告耗时（天）：报告到后次日批复核，批过结论才生效
   deepDepositExtra: { '谨慎': 0.25, '高风险': 0.50 }, // 深调结论对应的保证金加收比例（按基础保证金）
   deepFeeDiscount: 0.10,        // 深调「优质」结论的加盟费优惠比例
   deepAbilityK: { '优质': 1.05, '稳健': 1.00, '谨慎': 0.97, '高风险': 0.90 }, // 结论对开店后经营表现的乘数
@@ -134,11 +139,19 @@ function franchiseState() {
     if (typeof c.checked !== 'number') c.checked = 0;
     if (typeof c.interviewGrade !== 'string') c.interviewGrade = '';
     if (!c.disclose) c.disclose = '如实';
-    /* 深度背调字段旧档懒补齐：没查过就是空，不影响原有候选人 */
-    if (typeof c.deepState !== 'string') c.deepState = ''; // '' | '查证中' | '已出报告'
+    /* 深度背调字段旧档懒补齐：没查过就是空，不影响原有候选人。
+     * v2.23 旧档 deepState='已出报告' 的结论视为已生效，不补走复核；
+     * '查证中' 的报告到了按新规走法务复核。 */
+    if (typeof c.deepState !== 'string') c.deepState = ''; // '' | '法务审批中' | '查证中' | '待法务复核' | '已出报告'
     if (typeof c.deepStartDay !== 'number') c.deepStartDay = 0;
     if (typeof c.deepDueDay !== 'number') c.deepDueDay = 0;
     if (!c.deepReport || typeof c.deepReport !== 'object') c.deepReport = null;
+    if (typeof c.deepApprId !== 'number') c.deepApprId = null;
+    if (typeof c.deepApprDay !== 'number') c.deepApprDay = 0;
+    if (typeof c.deepApprReadyDay !== 'number') c.deepApprReadyDay = 0;
+    if (typeof c.deepReviewApprId !== 'number') c.deepReviewApprId = null;
+    if (typeof c.deepReviewReadyDay !== 'number') c.deepReviewReadyDay = 0;
+    if (typeof c.deepNote !== 'string') c.deepNote = '';
   });
   st.partners.forEach(function (p) {
     if (typeof p.terminatedDay !== 'number') p.terminatedDay = 0;
@@ -310,6 +323,8 @@ function franchiseOpenQuota(city, slots) {
       hidden: { riskAppetite: Math.round(rnd() * 100), honesty: Math.round(20 + rnd() * 80) }, // 玩家不可见（§5.1）
       checked: 0, checkNote: '', interviewGrade: '', disclose: '如实', discloseOptionsReserved: ['乐观', '模糊'], // 后两档二期开放（§5.3）
       deepState: '', deepStartDay: 0, deepDueDay: 0, deepReport: null,
+      deepApprId: null, deepApprDay: 0, deepApprReadyDay: 0,
+      deepReviewApprId: null, deepReviewReadyDay: 0, deepNote: '',
       state: '待面谈', siteScore: Math.round(55 + rnd() * 45), siteAttempts: 0,
     };
     st.candidates.push(c); made.push(c);
@@ -323,7 +338,16 @@ function frPartner(id) { var st = franchiseState(); for (var i = 0; i < st.partn
 function frStore(id) { var st = franchiseState(); for (var i = 0; i < st.stores.length; i++) if (st.stores[i].id === id) return st.stores[i]; return null; }
 /* ================= 深度背调（§5.2）：第三方细查，只露区间不露真值 =================
  * 定案：基础背调之后才能发起；¥12,000 真扣、5 天出报告；查证期间可面谈/披露，
- * 不可签约（等报告落地再决定）。报告由候选人既有隐藏属性与可见四维推导，
+ * 不可签约（等报告落地再决定）。v2.25 法务审批链（设计稿「法务发起走审批」落地）：
+ * ① 下单先送法务合规中心审批（appr 现行「合同审批」链，法务发起、老板终批），
+ *    法务核材料 1 天，次日起老板在法务工作台（或审批中心）批/驳；批下来才扣
+ *    ¥12,000 下单，驳回不下单、零扣费，可重新申请或不查直接签约（有意保留的绕开路）。
+ * ② 报告到了先送法务复核（复核单同走合同审批链），法务看 1 天，次日起老板批/驳；
+ *    批过结论才生效（checked=2、签约条件按结论走），复核驳回则报告不采纳、
+ *    细查费已付第三方退不回来，候选人回到未深调状态。
+ * ③ 审批/查证/复核期间一律不可签约（防在结论落地前抢签绕开），可面谈/披露；
+ *    老板迟迟不批就一直等（与全公司审批同口径），驳回即可解开。
+ * 报告由候选人既有隐藏属性与可见四维推导，
  * 资金核实比例另以候选人 id 为种子定格——同一人查多少次结论一致，不随机编造。
  * 结论四档真实挂钩签约与开店后表现：优质加盟费九折；谨慎保证金加收 25%；
  * 高风险保证金加收 50%；核实后的真实可投资金决定能否签约；开店后经营表现、
@@ -377,15 +401,187 @@ function frDeepReportFor(c) {
     text: '第三方细查结论「' + verdict + '」：' + fundsNote + '；' + honestyBand + '；' + riskBand + '；' + pastNote + '；' + disputeNote + '。' + advice + '。',
   };
 }
+/* ---- 法务审批链小件：审批单走 appr 现行「合同审批」链（法务总监 → CEO，
+ * ¥12,000 ≤ ¥5 万自动两级）；申请人为法务负责人（法务发起），本级回避自动通过，
+ * 当前审批人即老板，在法务工作台或审批中心批/驳。appr 不在场时审批单为空，
+ * 流程照走、法务工作台按钮直接批/驳（沙箱兜底，真实宿主不走此路）。 ---- */
+function frLawLeadName() {
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS) && typeof leadName === 'function') {
+      var d = DEPTS.find(function (x) { return x.id === 'law'; });
+      if (d) return leadName(d);
+    }
+  } catch (e) {}
+  return '吴律师';
+}
+function frApprById(id) {
+  if (id == null) return null;
+  try {
+    if (typeof APPR !== 'undefined' && Array.isArray(APPR)) {
+      for (var i = 0; i < APPR.length; i++) if (APPR[i].id === id) return APPR[i];
+    }
+  } catch (e) {}
+  return null;
+}
+function frDeepApprCreate(c, kind) {
+  try {
+    if (typeof seedAppr === 'function') seedAppr();
+    if (typeof newAppr !== 'function') return null;
+    var a = (kind === '报告复核')
+      ? newAppr('合同审批', '法务合规中心', frLawLeadName(), 0,
+        c.name + '的细查报告复核',
+        '第三方细查结论「' + (c.deepReport ? c.deepReport.verdict : '') + '」。' + (c.deepReport ? c.deepReport.advice : '') + '。法务复核批过，结论才算数；驳回则报告不采纳。')
+      : newAppr('合同审批', '法务合规中心', frLawLeadName(), FR_PARAMS.checkDeep,
+        '请第三方细查' + c.name + '的底细',
+        '加盟候选人' + c.name + '（' + c.city + c.zone + '）基础核验已做，申请请第三方细查资金真实性、过往经营与纠纷记录，细查费 ' + frMoney(FR_PARAMS.checkDeep) + '，批下来才下单扣费，' + FR_PARAMS.checkDeepDays + ' 天出报告，报告还要法务复核才算数。');
+    if (a) { a.franchiseCandId = c.id; a.franchiseDeepKind = kind; return a.id; }
+  } catch (e) {}
+  return null;
+}
+function frCash() {
+  try { if (GAME && GAME.sel && typeof GAME.sel.cash === 'function') return GAME.sel.cash(); } catch (e) {}
+  try { if (typeof GAME_CASH === 'number') return GAME_CASH; } catch (e) {}
+  return null;
+}
+/* 法务批下来才真正下单：此刻才扣 ¥12,000。现金不够则留在审批中待补付，零扣费。 */
+function frPlaceDeepOrder(st, c, day) {
+  day = (typeof day === 'number') ? day : frDay();
+  if (c.state === '已签约' || c.state === '已淘汰') {
+    c.deepState = ''; c.deepApprId = null;
+    c.deepNote = '这位候选人已经不在洽谈中，细查单作废，没扣钱';
+    return false;
+  }
+  try { if (!GAME.mut.money.spend(FR_PARAMS.checkDeep, '加盟商第三方细查')) throw new Error('cash'); }
+  catch (e) {
+    c.deepNote = '法务已经批了，但现金不够付细查费 ' + frMoney(FR_PARAMS.checkDeep) + '，还没下单、没扣钱；现金凑齐后到法务合规中心点下单';
+    return false;
+  }
+  frLedger(st, '深度背调费', -FR_PARAMS.checkDeep, null, null, c.id);
+  c.deepState = '查证中';
+  c.deepStartDay = day;
+  c.deepDueDay = day + FR_PARAMS.checkDeepDays;
+  c.deepNote = '';
+  frFeed('法务批了，已请第三方细查' + c.name + '的底细', '预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到后还要法务复核，复核过之前先不签约');
+  frBump(); frEmit('deepCheckStart', { candId: c.id, dueDay: c.deepDueDay });
+  return true;
+}
+function frDeepReviewPassed(c) {
+  c.deepState = '已出报告';
+  c.checked = 2;
+  c.deepNote = '';
+  frFeed(c.name + '的细查报告法务复核通过：结论「' + c.deepReport.verdict + '」', c.deepReport.advice);
+  frBump(); frEmit('deepCheckDone', { candId: c.id, verdict: c.deepReport.verdict });
+}
+function frDeepReviewRejected(c) {
+  var verdict = c.deepReport ? c.deepReport.verdict : '';
+  c.deepReport = null;
+  c.deepState = '';
+  c.deepReviewApprId = null;
+  c.deepNote = '法务复核没过' + (verdict ? '（报告结论「' + verdict + '」不采纳）' : '') + '，细查费已付第三方退不回来；可以重新申请细查，也可以不查直接谈签约';
+  frFeed(c.name + '的细查报告法务复核没过，报告不采纳', '可以重新申请细查，也可以不查直接谈');
+  frBump(); frEmit('deepReviewRejected', { candId: c.id });
+}
+function frDeepApprRejected(c) {
+  c.deepState = '';
+  c.deepApprId = null;
+  c.deepNote = '法务把细查申请驳回了，没下单、没扣钱；可以重新申请，也可以不查直接谈签约';
+  frFeed('请第三方细查' + c.name + '的申请被法务驳回了', '没扣钱，可以重新申请，也可以不查直接谈');
+  frBump(); frEmit('deepApprRejected', { candId: c.id });
+}
+/* 同步审批单状态到候选人（老板在审批中心批/驳时靠这里落地；
+ * 日推进、签约/发起/界面渲染前都先跑一遍，幂等）。 */
+function frPollDeep(c, day) {
+  if (!c) return c;
+  day = (typeof day === 'number') ? day : frDay();
+  var st = franchiseState();
+  if (c.deepState === '法务审批中') {
+    var a = frApprById(c.deepApprId);
+    if (a) {
+      if (a.status === '已驳回') frDeepApprRejected(c);
+      else if (a.status === '退回修改') c.deepNote = '法务把细查申请退回来了，补好材料后在审批中心重新提交；还没扣钱';
+      else if ((a.status === '已批准' || a.status === '已执行' || a.status === '已付款') && day >= c.deepApprReadyDay) frPlaceDeepOrder(st, c, day);
+    }
+  } else if (c.deepState === '待法务复核') {
+    var r = frApprById(c.deepReviewApprId);
+    if (r) {
+      if (r.status === '已驳回') frDeepReviewRejected(c);
+      else if (r.status === '退回修改') c.deepNote = '法务把复核单退回来了，补好材料后在审批中心重新提交；结论还没生效';
+      else if ((r.status === '已批准' || r.status === '已执行' || r.status === '已付款') && day >= c.deepReviewReadyDay) frDeepReviewPassed(c);
+    }
+  }
+  return c;
+}
 function frCompleteDeepIfDue(c, day) {
   if (!c || c.deepState !== '查证中') return false;
   if ((typeof day === 'number' ? day : frDay()) < c.deepDueDay) return false;
   c.deepReport = frDeepReportFor(c);
-  c.deepState = '已出报告';
-  c.checked = 2;
-  frFeed(c.name + '的第三方细查报告到了：结论「' + c.deepReport.verdict + '」', c.deepReport.advice);
-  frBump(); frEmit('deepCheckDone', { candId: c.id, verdict: c.deepReport.verdict });
+  c.deepReport.day = c.deepDueDay;
+  c.deepState = '待法务复核';
+  c.deepReviewReadyDay = c.deepDueDay + FR_PARAMS.deepReviewDays;
+  c.deepReviewApprId = frDeepApprCreate(c, '报告复核');
+  c.deepNote = '';
+  frFeed(c.name + '的第三方细查报告到了，已送法务复核', '法务看 ' + FR_PARAMS.deepReviewDays + ' 天，预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 起能在法务合规中心批复核，复核过之前先不签约');
+  frBump(); frEmit('deepReportArrived', { candId: c.id, verdict: c.deepReport.verdict });
   return true;
+}
+/* 老板在法务工作台批：审批中→下单扣费；待复核→结论生效。核材料/复核没到日子批不了。 */
+function franchiseDeepApprove(id) {
+  var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
+  var prevState = c.deepState;
+  frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
+  /* 单子早已批过、只是等日子/等现金的，这次同步落地也算批成（如补齐现金再点下单） */
+  if (prevState === '法务审批中' && c.deepState === '查证中') return { ok: true, cand: c, stage: '查证中', dueDay: c.deepDueDay, note: '批了，细查费 ' + frMoney(FR_PARAMS.checkDeep) + ' 已付，第三方预计 ' + frFmtDate(c.deepDueDay) + ' 出报告' };
+  if (prevState === '待法务复核' && c.deepState === '已出报告') return { ok: true, cand: c, stage: '已出报告', report: c.deepReport, note: '复核批了，结论「' + c.deepReport.verdict + '」生效：' + c.deepReport.advice };
+  if (c.deepState === '法务审批中') {
+    if (frDay() < c.deepApprReadyDay) return { ok: false, reason: '法务还在核' + c.name + '的材料，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 能批，先等一天' };
+    var a = frApprById(c.deepApprId);
+    if (a && a.status === '待审批' && typeof apprAct === 'function') apprAct(a.id, 'approve', '法务核过材料，同意请第三方细查');
+    if (!a) frPlaceDeepOrder(franchiseState(), c, frDay()); // appr 不在场兜底
+    else frPollDeep(c);
+    if (c.deepState === '查证中') return { ok: true, cand: c, stage: '查证中', dueDay: c.deepDueDay, note: '批了，细查费 ' + frMoney(FR_PARAMS.checkDeep) + ' 已付，第三方预计 ' + frFmtDate(c.deepDueDay) + ' 出报告' };
+    return { ok: false, cand: c, reason: c.deepNote || '这单还没批完，去审批中心看看卡在哪一级' };
+  }
+  if (c.deepState === '待法务复核') {
+    if (frDay() < c.deepReviewReadyDay) return { ok: false, reason: '法务正在复核' + c.name + '的细查报告，预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 能批，先等一天' };
+    var r = frApprById(c.deepReviewApprId);
+    if (r && r.status === '待审批' && typeof apprAct === 'function') apprAct(r.id, 'approve', '法务复核通过，细查结论可以采纳');
+    if (!r) frDeepReviewPassed(c);
+    else frPollDeep(c);
+    if (c.deepState === '已出报告') return { ok: true, cand: c, stage: '已出报告', report: c.deepReport, note: '复核批了，结论「' + c.deepReport.verdict + '」生效：' + c.deepReport.advice };
+    return { ok: false, cand: c, reason: c.deepNote || '复核单还没批完，去审批中心看看卡在哪一级' };
+  }
+  return { ok: false, reason: c.name + '眼下没有等着批的细查单' };
+}
+/* 老板驳：审批中驳回零扣费；复核驳回报告不采纳、细查费不退。随时可驳，解开签约。 */
+function franchiseDeepReject(id, opinion) {
+  var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
+  frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
+  if (c.deepState === '法务审批中') {
+    var a = frApprById(c.deepApprId);
+    if (a && a.status === '待审批' && typeof apprAct === 'function') apprAct(a.id, 'reject', opinion || '先不查了，省下这笔细查费');
+    frPollDeep(c);
+    if (c.deepState === '法务审批中') frDeepApprRejected(c); // appr 不在场/单已不在待审批的兜底
+    return { ok: true, cand: c, note: '细查申请驳回了，没下单、没扣钱' };
+  }
+  if (c.deepState === '待法务复核') {
+    var r = frApprById(c.deepReviewApprId);
+    if (r && r.status === '待审批' && typeof apprAct === 'function') apprAct(r.id, 'reject', opinion || '这份报告先不采纳');
+    frPollDeep(c);
+    if (c.deepState === '待法务复核') frDeepReviewRejected(c);
+    return { ok: true, cand: c, note: '复核驳回了，报告不采纳，细查费已付第三方退不回来' };
+  }
+  return { ok: false, reason: c.name + '眼下没有等着批的细查单' };
+}
+/* 法务工作台待审清单（下单审批 + 报告复核），界面与只读口共用。 */
+function franchiseDeepPending() {
+  var st = franchiseState();
+  var out = [];
+  st.candidates.forEach(function (c) {
+    frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
+    if (c.deepState === '法务审批中') out.push({ candId: c.id, name: c.name, city: c.city, zone: c.zone, kind: '下单审批', readyDay: c.deepApprReadyDay, approvalId: c.deepApprId, amount: FR_PARAMS.checkDeep, note: c.deepNote });
+    else if (c.deepState === '待法务复核') out.push({ candId: c.id, name: c.name, city: c.city, zone: c.zone, kind: '报告复核', readyDay: c.deepReviewReadyDay, approvalId: c.deepReviewApprId, amount: 0, verdict: c.deepReport ? c.deepReport.verdict : '', advice: c.deepReport ? c.deepReport.advice : '', note: c.deepNote });
+  });
+  return out;
 }
 function franchiseCheckCandidate(id, level) {
   var st = franchiseState();
@@ -393,18 +589,22 @@ function franchiseCheckCandidate(id, level) {
   level = level || 1;
   if (level >= 2) {
     if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人已经不在洽谈中了，不用再查' };
-    frCompleteDeepIfDue(c);
+    frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
     if (c.deepState === '已出报告' && c.deepReport) return { ok: false, reason: '他的第三方细查报告已经出了：结论「' + c.deepReport.verdict + '」，不用重复花钱', cand: c, report: c.deepReport };
+    if (c.deepState === '待法务复核') return { ok: false, reason: '细查报告已经到了，法务正在复核，预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 起能在法务合规中心批复核，先等结论生效', cand: c, readyDay: c.deepReviewReadyDay };
     if (c.deepState === '查证中') return { ok: false, reason: '第三方正在细查，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，先等结果', cand: c, dueDay: c.deepDueDay };
+    if (c.deepState === '法务审批中') return { ok: false, reason: '细查申请已经送法务合规中心审批了，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 起能批，还没扣钱；到法务合规中心批下来才下单', cand: c, readyDay: c.deepApprReadyDay, approvalId: c.deepApprId };
     if (c.checked < 1) return { ok: false, reason: '先花 ' + frMoney(FR_PARAMS.checkBasic) + ' 做基础核验，有了底再请第三方细查' };
-    try { if (!GAME.mut.money.spend(FR_PARAMS.checkDeep, '加盟商第三方细查')) return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; } catch (e) { return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; }
-    frLedger(st, '深度背调费', -FR_PARAMS.checkDeep, null, null, c.id);
-    c.deepState = '查证中';
-    c.deepStartDay = frDay();
-    c.deepDueDay = frDay() + FR_PARAMS.checkDeepDays;
-    frFeed('已请第三方细查' + c.name + '的底细', '预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约');
-    frBump(); frEmit('deepCheckStart', { candId: id, dueDay: c.deepDueDay });
-    return { ok: true, cand: c, dueDay: c.deepDueDay, note: '第三方已经接单，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告；这期间可以面谈、谈披露，合同等报告到了再签' };
+    var cash = frCash();
+    if (cash != null && cash < FR_PARAMS.checkDeep) return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出，先不送审' };
+    c.deepState = '法务审批中';
+    c.deepApprDay = frDay();
+    c.deepApprReadyDay = frDay() + FR_PARAMS.deepApprDays;
+    c.deepNote = '';
+    c.deepApprId = frDeepApprCreate(c, '下单审批');
+    frFeed('请第三方细查' + c.name + '的申请已送法务合规中心审批', '法务核材料 ' + FR_PARAMS.deepApprDays + ' 天，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 起能批，批下来才扣 ' + frMoney(FR_PARAMS.checkDeep) + ' 下单');
+    frBump(); frEmit('deepCheckSubmit', { candId: id, approvalId: c.deepApprId, readyDay: c.deepApprReadyDay });
+    return { ok: true, cand: c, stage: '法务审批中', approvalId: c.deepApprId, readyDay: c.deepApprReadyDay, note: '已送法务合规中心审批，法务核材料 ' + FR_PARAMS.deepApprDays + ' 天，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 起能在法务合规中心批/驳；批下来才扣 ' + frMoney(FR_PARAMS.checkDeep) + ' 请第三方，' + FR_PARAMS.checkDeepDays + ' 天出报告，报告还要法务复核 ' + FR_PARAMS.deepReviewDays + ' 天才算数。这期间可以面谈、谈披露，合同先不签' };
   }
   if (c.checked >= 1) return { ok: true, cand: c, note: c.checkNote };
   try { if (!GAME.mut.money.spend(FR_PARAMS.checkBasic, '加盟商背景核验')) return { ok: false, reason: '现金不足，背调费付不出' }; } catch (e) { return { ok: false, reason: '现金不足，背调费付不出' }; }
@@ -420,9 +620,12 @@ function franchiseCheckCandidate(id, level) {
 function franchiseRejectCandidate(id) {
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
   if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
+  frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
+  if (c.deepState === '法务审批中') return { ok: false, reason: '细查申请还在法务合规中心等批，先到那边驳回了再婉拒也不迟' };
   if (c.deepState === '查证中') return { ok: false, reason: '第三方细查还没出报告，等结果到了再决定也不迟' };
+  if (c.deepState === '待法务复核') return { ok: false, reason: '细查报告还在法务复核，等结论生效了再决定也不迟' };
   c.state = '已淘汰';
-  frFeed('婉拒了' + c.name + '的加盟意向', c.deepReport ? '细查结论「' + c.deepReport.verdict + '」，这个风险不接' : '谈不拢，先放一放');
+  frFeed('婉拒了' + c.name + '的加盟意向', (c.deepState === '已出报告' && c.deepReport) ? '细查结论「' + c.deepReport.verdict + '」，这个风险不接' : '谈不拢，先放一放');
   frBump(); frEmit('rejectCandidate', { candId: id });
   return { ok: true, cand: c };
 }
@@ -450,24 +653,27 @@ function franchiseSignContract(candId, opts) {
   if (!st.filed) return { ok: false, reason: '特许经营备案还没办完，可以先谈，合同要等备案完成才能签' };
   if (st.paused) return { ok: false, reason: st.pauseNote || '招商已暂停' };
   if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
-  frCompleteDeepIfDue(c);
+  frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c);
+  if (c.deepState === '法务审批中') return { ok: false, reason: '细查申请还在法务合规中心等批，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 起能批；批了等报告、驳了再签，不想查了先去法务合规中心驳回' };
   if (c.deepState === '查证中') return { ok: false, reason: '第三方细查报告还没到，预计 ' + frFmtDate(c.deepDueDay) + ' 出，报告到了再决定签不签' };
+  if (c.deepState === '待法务复核') return { ok: false, reason: '细查报告到了但法务还没复核完，结论还不算数；预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 起能在法务合规中心批复核，批过再签' };
   if (!frKitchenCovered(c.city)) return { ok: false, reason: c.city + '的中央厨房供货断了，这份合同先签不了' };
   var tier = frTierOf(c.city);
   var invest = FR_PARAMS.invest[tier];
-  /* 查过细查的，按核实后的真实可投资金判合格线，不按他自报的数 */
-  var realFunds = (c.deepReport && typeof c.deepReport.verifiedFunds === 'number') ? c.deepReport.verifiedFunds : c.funds;
-  if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: c.deepReport ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
+  /* 只有法务复核批过的细查结论才生效；没查过/复核被驳的按自报数判（有意保留的绕开路） */
+  var rep = (c.deepState === '已出报告' && c.deepReport) ? c.deepReport : null;
+  var realFunds = (rep && typeof rep.verifiedFunds === 'number') ? rep.verifiedFunds : c.funds;
+  if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: rep ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
   if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '一期只按如实披露签约' };
-  var fee = FR_PARAMS.fee[tier] - (c.deepReport ? (c.deepReport.feeDiscount || 0) : 0);
-  var dep = FR_PARAMS.deposit[tier] + (c.deepReport ? (c.deepReport.depositExtra || 0) : 0);
+  var fee = FR_PARAMS.fee[tier] - (rep ? (rep.feeDiscount || 0) : 0);
+  var dep = FR_PARAMS.deposit[tier] + (rep ? (rep.depositExtra || 0) : 0);
   st.seq++;
   var p = {
     id: 'FRP' + st.seq, candId: c.id, contractId: 'FR-HT-' + st.seq, signedDay: frDay(), termYears: FR_PARAMS.termYears,
     city: c.city, zone: c.zone, tier: tier, fee: fee, deposit: dep, disclose: '如实',
     stage: '选址审核', siteScore: null, siteAttempts: 0, fitoutEndDay: 0, fitoutFails: 0, trainFails: 0,
     state: '履约中', storeId: null, abilityK: null, terminatedDay: 0,
-    deepVerdict: c.deepReport ? c.deepReport.verdict : '',
+    deepVerdict: rep ? rep.verdict : '',
   };
   var deepK = FR_PARAMS.deepAbilityK[p.deepVerdict] || 1;
   p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, (0.75 + ((c.exp + c.discipline) / 200) * 0.5) * deepK)) * 100) / 100;
@@ -481,8 +687,8 @@ function franchiseSignContract(candId, opts) {
   c.state = '已签约';
   try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '特许经营签约', p.contractId, { amount: fee + dep, level: '良好', note: c.name + ' · ' + c.city + c.zone + ' · 如实披露' }); } catch (e) {}
   frFeed(c.name + '签下' + c.city + c.zone + '的加盟合同', '加盟费 ' + frMoney(fee) + ' 已到账，保证金 ' + frMoney(dep) + ' 进专户' +
-    (c.deepReport && c.deepReport.depositExtra ? '（含细查后加收的 ' + frMoney(c.deepReport.depositExtra) + '）' : '') +
-    (c.deepReport && c.deepReport.feeDiscount ? '（细查结论优质，加盟费已优惠 ' + frMoney(c.deepReport.feeDiscount) + '）' : ''));
+    (rep && rep.depositExtra ? '（含细查后加收的 ' + frMoney(rep.depositExtra) + '）' : '') +
+    (rep && rep.feeDiscount ? '（细查结论优质，加盟费已优惠 ' + frMoney(rep.feeDiscount) + '）' : ''));
   frBump(); frEmit('sign', { partner: p });
   return { ok: true, partner: p };
 }
@@ -821,7 +1027,7 @@ function franchiseMapMarkers() { // 地图第三标记数据口（渲染补丁�
 function franchiseDayTick(day) {
   var st = franchiseState();
   if (typeof day !== 'number') day = frDay();
-  if (st._day < 0) { frPollApproval(st); st._day = day; st._monthKey = frMonthKey(day); return st; }
+  if (st._day < 0) { frPollApproval(st); st.candidates.forEach(function (c) { frPollDeep(c, day); frCompleteDeepIfDue(c, day); frPollDeep(c, day); }); st._day = day; st._monthKey = frMonthKey(day); return st; }
   if (day <= st._day) return st;
   var cursor = st._day;
   while (cursor < day) {
@@ -831,7 +1037,8 @@ function franchiseDayTick(day) {
       st.filed = true; st.filedDay = cursor;
       frFeed('特许经营备案办完了', '从今天起可以正式签加盟合同了');
     }
-    st.candidates.forEach(function (c) { frCompleteDeepIfDue(c, cursor); }); // 第三方细查到期出报告
+    /* 法务审批链推进：批下来的单到日子下单扣费、驳回落地、报告到期送复核、复核批过生效 */
+    st.candidates.forEach(function (c) { frPollDeep(c, cursor); frCompleteDeepIfDue(c, cursor); frPollDeep(c, cursor); });
     st.stores.forEach(function (s) { // 停业整顿期满自动复业（v2.19）
       if (s.state === '停业整顿' && s.suspendUntil > 0 && cursor >= s.suspendUntil) {
         s.state = '营业中'; s.disposition = ''; s.suspendUntil = 0;
@@ -863,11 +1070,13 @@ function franchiseInstall() {
       GAME.sel.franchiseCombinedFactor = franchiseCombinedFactor;
       GAME.sel.franchiseGates = frGates;
       GAME.sel.franchiseMapMarkers = franchiseMapMarkers;
+      GAME.sel.franchiseDeepPending = franchiseDeepPending;
     }
     if (GAME.mut && !GAME.mut.franchise) {
       GAME.mut.franchise = {
         openFranchise: franchiseOpen, fileRecord: function () { var st = franchiseState(); if (st.enabled && frDay() >= st.openDay + FR_PARAMS.fileDays) { st.filed = true; st.filedDay = frDay(); } return st.filed; },
         openQuota: franchiseOpenQuota, checkCandidate: franchiseCheckCandidate, rejectCandidate: franchiseRejectCandidate, interview: franchiseInterview,
+        deepApprove: franchiseDeepApprove, deepReject: franchiseDeepReject,
         setDisclosure: franchiseSetDisclosure, signContract: franchiseSignContract, approveSite: franchiseApproveSite,
         acceptFitout: franchiseAcceptFitout, completeTraining: franchiseCompleteTraining, openStore: franchiseOpenStore,
         inspect: franchiseInspect, penalize: franchisePenalize,
@@ -902,22 +1111,34 @@ function frBtn(act, id, label) {
 }
 function frCandRowHTML(c, st) {
   var tier = frTierOf(c.city);
-  var rep = c.deepReport;
+  /* 只有法务复核批过的结论才展示、才挂钩签约条件；复核中的报告先不露结论 */
+  var rep = (c.deepState === '已出报告' && c.deepReport) ? c.deepReport : null;
   var fee = FR_PARAMS.fee[tier] - (rep ? (rep.feeDiscount || 0) : 0);
   var dep = FR_PARAMS.deposit[tier] + (rep ? (rep.depositExtra || 0) : 0);
+  var deepText = c.deepState === '法务审批中'
+    ? ' · 细查申请在法务合规中心等批，预计 ' + frFmtDate(c.deepApprReadyDay) + ' 起能批，批下来才扣 ' + frMoney(FR_PARAMS.checkDeep) + ' 下单' + (c.deepNote ? '（' + c.deepNote + '）' : '')
+    : c.deepState === '查证中'
+      ? ' · 第三方细查中，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到后还要法务复核，复核过之前先不签约'
+      : c.deepState === '待法务复核'
+        ? ' · 细查报告到了，法务正在复核，预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 起能在法务合规中心批复核，复核过之前结论不算数、先不签约'
+        : (c.deepNote ? ' · ' + c.deepNote : '');
   var h = '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + ' · ' + c.state + '</span><b>能投 ' + frMoney(c.funds) +
     ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' +
     (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') +
-    (c.deepState === '查证中' ? ' · 第三方细查中，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约' : '') +
+    deepText +
     (rep ? ' · ' + rep.text : '') +
     (c.interviewGrade ? ' · 面谈评级 ' + c.interviewGrade : ' · 还没面谈') +
     ' · ' + (c.disclose === '如实' ? '按如实披露谈' : c.disclose + '披露') + '</b></div><div>';
   if (!c.checked) h += frBtn('check', c.id, '花 ' + frMoney(FR_PARAMS.checkBasic) + ' 查他的底细');
-  if (c.checked >= 1 && !c.deepState) h += frBtn('deepCheck', c.id, '请第三方细查：花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天出报告，查他的钱是不是真的、以前开店怎么样、有没有纠纷');
+  if (c.checked >= 1 && !c.deepState) h += frBtn('deepCheck', c.id, '请第三方细查：先送法务审批，批下来花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天出报告，查他的钱是不是真的、以前开店怎么样、有没有纠纷');
   h += frBtn('interview', c.id, c.interviewGrade ? '再约他面谈一次' : '约他面谈，评个级');
   h += frBtn('disclose', c.id, '按如实披露谈：投资和回本照实说');
-  if (c.deepState === '查证中') {
+  if (c.deepState === '法务审批中') {
+    h += frBtn('sign', c.id, '签加盟合同（细查还在法务等批，先不签）');
+  } else if (c.deepState === '查证中') {
     h += frBtn('sign', c.id, '签加盟合同（等细查报告到了再签）');
+  } else if (c.deepState === '待法务复核') {
+    h += frBtn('sign', c.id, '签加盟合同（等法务复核批过再签）');
   } else {
     h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(fee) + ' + 保证金 ' + frMoney(dep) +
       (rep && rep.depositExtra ? '（含加收的 ' + frMoney(rep.depositExtra) + '）' : '') +
@@ -968,7 +1189,7 @@ function frHandleAct(act, id) {
   else if (act === 'deepCheck') {
     var dc = frCand(id);
     var goDeep = true;
-    try { if (typeof confirm === 'function') goDeep = confirm('请第三方细查' + (dc ? dc.name : '这位候选人') + '的底细，要花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天后出报告。能查到：他报的可投资金是不是真的、说话水分大不大、以前开店开得怎么样、有没有纠纷和被执行记录。报告到之前先不签约。确定请吗？'); } catch (e) { goDeep = true; }
+    try { if (typeof confirm === 'function') goDeep = confirm('请第三方细查' + (dc ? dc.name : '这位候选人') + '的底细，先送法务合规中心审批：法务核材料 ' + FR_PARAMS.deepApprDays + ' 天，批下来才花 ' + frMoney(FR_PARAMS.checkDeep) + ' 下单，' + FR_PARAMS.checkDeepDays + ' 天后出报告，报告还要法务复核 ' + FR_PARAMS.deepReviewDays + ' 天才算数。能查到：他报的可投资金是不是真的、说话水分大不大、以前开店开得怎么样、有没有纠纷和被执行记录。结论生效之前先不签约。确定送审吗？'); } catch (e) { goDeep = true; }
     if (!goDeep) return;
     r = franchiseCheckCandidate(id, 2); okMsg = r.ok ? r.note : '';
   }
@@ -1005,6 +1226,7 @@ function frHandleAct(act, id) {
 function franchiseCenterHome(el, B, d) {
   if (!el) return;
   var st = franchiseState();
+  st.candidates.forEach(function (c) { frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c); });
   var html = '<h3 style="margin:0 0 8px">加盟事业</h3>';
   if (!st.enabled) {
     html += '<div class="miniCard glass"><h4>开放加盟要先过四道门槛</h4>' + franchiseGateHTML() +
@@ -1034,4 +1256,56 @@ function franchiseCenterHome(el, B, d) {
     });
   } catch (e) {}
 }
+/* ================= 界面：法务合规中心「特许合同与备案」 =================
+ * 待审深调单（下单审批 / 报告复核）在这里批/驳，备案、保证金、合同台账、
+ * 纠纷清单与原法务页同口径。hq.js 的 franchiseLegal 分支委托到这里。 */
+function franchiseLegalHome(el, B, d) {
+  if (!el) return;
+  var st = franchiseState();
+  st.candidates.forEach(function (c) { frPollDeep(c); frCompleteDeepIfDue(c); frPollDeep(c); });
+  var pend = franchiseDeepPending();
+  var checking = st.candidates.filter(function (c) { return c.deepState === '查证中'; });
+  var dep = 0;
+  Object.keys(st.deposits || {}).forEach(function (k) { dep += (typeof st.deposits[k] === 'number' ? st.deposits[k] : ((st.deposits[k] && st.deposits[k].balance) || 0)); });
+  var candName = function (p) { var c = st.candidates.find(function (x) { return x.id === p.candId; }); return c ? c.name : (p.partnerName || ''); };
+  var html = '<h4>特许合同与备案</h4>';
+  html += '<h4 style="margin-top:12px">等着批的加盟细查单</h4>';
+  if (pend.length) {
+    html += pend.map(function (x) {
+      var ready = frDay() >= x.readyDay;
+      var line = x.kind === '下单审批'
+        ? x.name + '（' + x.city + x.zone + '）· 请第三方细查，细查费 ' + frMoney(x.amount) + '，批下来才下单扣费，' + FR_PARAMS.checkDeepDays + ' 天出报告'
+        : x.name + '（' + x.city + x.zone + '）· 细查报告复核，结论「' + x.verdict + '」，' + x.advice + '；批过结论才算数，驳回报告不采纳';
+      var when = ready ? '法务已经看完，可以批了' : '法务正在看，预计 ' + frFmtDate(x.readyDay) + ' 起能批';
+      return '<div class="kvR"><span>' + line + '</span><b>' + when + (x.note ? ' · ' + x.note : '') + '</b></div><div>' +
+        '<button class="actBtn" data-fr-deep-ok="' + x.candId + '" style="margin:4px 6px 0 0;min-height:44px">' + (x.kind === '下单审批' ? '批了，请第三方细查' : '复核通过，结论生效') + '</button>' +
+        '<button class="actBtn red" data-fr-deep-no="' + x.candId + '" style="margin:4px 6px 0 0;min-height:44px">' + (x.kind === '下单审批' ? '驳回，不查了（不扣钱）' : '复核驳回，报告不采纳') + '</button></div>';
+    }).join('');
+  } else {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有等着批的加盟细查单。</div>';
+  }
+  if (checking.length) {
+    html += checking.map(function (c) {
+      return '<div class="kvR"><span>' + c.name + '（' + c.city + c.zone + '）· 第三方细查中</span><b>预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到后还要法务复核</b></div>';
+    }).join('');
+  }
+  html += '<div class="kvR" style="margin-top:12px"><span>特许经营备案</span><b>' + (st.filed ? '已备案 · ' + frFmtDate(st.filedDay) : '还没备案') + '</b></div>' +
+    '<div class="kvR"><span>保证金专户余额</span><b>' + frMoney(dep) + '</b></div>' +
+    '<h4 style="margin-top:12px">合同台账</h4>' + (st.partners.length
+      ? '<table class="pl"><tr><th>合同号</th><th>加盟商</th><th class="r">签约日</th><th class="r">合同期</th></tr>' + st.partners.map(function (p) { return '<tr><td>' + (p.contractId || p.id) + '</td><td>' + candName(p) + '</td><td class="r">' + (p.signedDay ? frFmtDate(p.signedDay) : '—') + '</td><td class="r">' + (p.termYears ? p.termYears + ' 年' : '—') + '</td></tr>'; }).join('') + '</table>'
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没有签约的加盟商。</div>') +
+    '<h4 style="margin-top:12px">加盟纠纷</h4>' + (st.disputes.length
+      ? st.disputes.map(function (x) { return '<div class="kvR"><span>' + (x.title || x.name || '纠纷') + '</span><b>' + (x.state || '') + '</b></div>'; }).join('')
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有加盟纠纷。</div>');
+  el.innerHTML = html;
+  try {
+    el.querySelectorAll('[data-fr-deep-ok]').forEach(function (b) {
+      b.addEventListener('click', function () { var r = franchiseDeepApprove(b.getAttribute('data-fr-deep-ok')); frToast(r.ok ? r.note : (r.reason || '这单还没批成')); franchiseLegalHome(el, B, d); });
+    });
+    el.querySelectorAll('[data-fr-deep-no]').forEach(function (b) {
+      b.addEventListener('click', function () { var r = franchiseDeepReject(b.getAttribute('data-fr-deep-no')); frToast(r.ok ? r.note : (r.reason || '这单还没驳成')); franchiseLegalHome(el, B, d); });
+    });
+  } catch (e) {}
+}
 FRANCHISE.centerHome = franchiseCenterHome;
+FRANCHISE.legalHome = franchiseLegalHome;
