@@ -114,7 +114,7 @@ function mountChart(elOrSel, option, onInit) {
 }
 let _tableSeq = 0;
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 10000;
+  var _LOAD_TIMEOUT_MS = 10000; /* v2.19：config.listName 是这张名单的名字（如「部门名单」），失败占位按名显示；不传保持原句。签名行与行数不动（校验锚点/跳过区写死），listName 也不进 Tabulator 配置。 */
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
@@ -124,7 +124,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     try { delete _assetPromises['vendor/tabulator.min.js']; } catch (e) {}
     delete _assetPromises['vendor/tabulator.min.css'];
-    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">名单暂时打不开，稍后再进来看</div>';
+    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">' + ((config && typeof config.listName === 'string' && config.listName) ? config.listName + '暂时打不开，稍后再进来看' : '名单暂时打不开，稍后再进来看') + '</div>';
     if (onFail) onFail(el, seq);
   };
   var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
@@ -134,7 +134,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
-    sheetTable = new Tabulator(el, config);
+    var _tabCfg = Object.assign({}, config); delete _tabCfg.listName; sheetTable = new Tabulator(el, _tabCfg);
     if (onReady) onReady(sheetTable, seq);
   }).catch(() => { _fail(); });
 }
@@ -153,7 +153,7 @@ function secHQ(B, tab) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
-    data: DEPTS, layout: 'fitColumns', height: 428,
+    listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
       { title: '部门', field: 'name', widthGrow: 1.5, formatter: c => '<span style="color:var(--gold2);vertical-align:-3px;margin-right:6px">' + ic(DICON[c.getRow().getData().id] || 'building', 15) + '</span><b style="color:#EAF2FB">' + c.getValue() + '</b>' },
       { title: '负责人', formatter: c => leadName(c.getRow().getData()), width: 86 },

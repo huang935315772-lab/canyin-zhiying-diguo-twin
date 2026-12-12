@@ -623,7 +623,7 @@ function mountChart(elOrSel, option, onInit) {
   }).catch(() => {});
 }
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 10000;
+  var _LOAD_TIMEOUT_MS = 10000; /* v2.19：config.listName 是这张名单的名字（如「部门名单」），失败占位按名显示；不传保持原句。签名行与行数不动（校验锚点/跳过区写死），listName 也不进 Tabulator 配置。 */
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
@@ -633,7 +633,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     try { delete _assetPromises['vendor/tabulator.min.js']; } catch (e) {}
     delete _assetPromises['vendor/tabulator.min.css'];
-    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">名单暂时打不开，稍后再进来看</div>';
+    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">' + ((config && typeof config.listName === 'string' && config.listName) ? config.listName + '暂时打不开，稍后再进来看' : '名单暂时打不开，稍后再进来看') + '</div>';
     if (onFail) onFail(el, seq);
   };
   var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
@@ -643,7 +643,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
-    sheetTable = new Tabulator(el, config);
+    var _tabCfg = Object.assign({}, config); delete _tabCfg.listName; sheetTable = new Tabulator(el, _tabCfg);
     if (onReady) onReady(sheetTable, seq);
   }).catch(() => { _fail(); });
 }
@@ -789,7 +789,7 @@ function secStores(B, tab, arg) {
   ['stQ', 'stCity', 'stStatus'].forEach(id => $('#' + id).addEventListener('input', applyStoreFilter));
   $('#stCount').textContent = '共 ' + list.length + ' 家门店';
   mountTable('#storeTbl', {
-    data: list, layout: 'fitColumns', height: 408,
+    listName: '门店名单', data: list, layout: 'fitColumns', height: 408,
     columns: [
       { title: '门店', field: 'name', widthGrow: 1.3 }, { title: '店长', field: 'mgr', width: 110, formatter: c => portraitImg(c.getValue(), 24) + ' ' + c.getValue() },
       { title: '城市 · 商圈', formatter: c => c.getRow().getData().city + ' · ' + c.getRow().getData().zone, widthGrow: 1.4 },
@@ -1010,7 +1010,7 @@ function secHQ(B, tab) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
-    data: DEPTS, layout: 'fitColumns', height: 428,
+    listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
       { title: '部门', field: 'name', widthGrow: 1.5, formatter: c => '<span style="color:var(--gold2);vertical-align:-3px;margin-right:6px">' + ic(DICON[c.getRow().getData().id] || 'building', 15) + '</span><b style="color:#EAF2FB">' + c.getValue() + '</b>' },
       { title: '负责人', formatter: c => leadName(c.getRow().getData()), width: 86 },
@@ -1746,7 +1746,7 @@ function secSupply(B, tab) {
   if (tab === '供应商') {
     B.innerHTML = '<div class="miniCard glass"><h4>合作供应商（26 家 · 节选）</h4><div id="supTbl"></div></div>';
     mountTable('#supTbl', {
-      data: [{ n: '白云肉联食品', c: '肉类', p: 102, t: '99%', s: '主力' }, { n: '江南果菜批发', c: '蔬菜', p: 98, t: '97%', s: '主力' }, { n: '珠江水产', c: '水产', p: 105, t: '96%', s: '合作' }, { n: '南方面粉集团', c: '粮油', p: 100, t: '99%', s: '主力' }, { n: '粤香调味', c: '调味', p: 97, t: '98%', s: '合作' }, { n: '大旺冻品', c: '冻品', p: 101, t: '95%', s: '备选' }],
+      listName: '供应商名单', data: [{ n: '白云肉联食品', c: '肉类', p: 102, t: '99%', s: '主力' }, { n: '江南果菜批发', c: '蔬菜', p: 98, t: '97%', s: '主力' }, { n: '珠江水产', c: '水产', p: 105, t: '96%', s: '合作' }, { n: '南方面粉集团', c: '粮油', p: 100, t: '99%', s: '主力' }, { n: '粤香调味', c: '调味', p: 97, t: '98%', s: '合作' }, { n: '大旺冻品', c: '冻品', p: 101, t: '95%', s: '备选' }],
       layout: 'fitColumns', height: 300,
       columns: [{ title: '供应商', field: 'n', widthGrow: 1.6 }, { title: '品类', field: 'c' }, { title: '价格指数', field: 'p', hozAlign: 'center', formatter: c => '<span style="color:' + (c.getValue() > 103 ? '#FF9D9D' : '#EAF2FB') + '">' + c.getValue() + '</span>' }, { title: '准时率', field: 't', hozAlign: 'center' }, { title: '状态', field: 's', hozAlign: 'center', formatter: c => '<span class="pill' + (c.getValue() === '备选' ? ' mid' : '') + '">' + c.getValue() + '</span>' }],
     });
@@ -1837,7 +1837,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.18</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.19</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');

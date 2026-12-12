@@ -2289,7 +2289,7 @@ function mountChart(elOrSel, option, onInit) {
 }
 let _tableSeq = 0;
 function mountTable(sel, config, onReady, onFail) {
-  var _LOAD_TIMEOUT_MS = 10000;
+  var _LOAD_TIMEOUT_MS = 10000; /* v2.19：config.listName 是这张名单的名字（如「部门名单」），失败占位按名显示；不传保持原句。签名行与行数不动（校验锚点/跳过区写死），listName 也不进 Tabulator 配置。 */
   const el = typeof sel === 'string' ? $(sel) : sel;
   if (!el) return;
   const seq = ++_tableSeq;
@@ -2299,7 +2299,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     try { delete _assetPromises['vendor/tabulator.min.js']; } catch (e) {}
     delete _assetPromises['vendor/tabulator.min.css'];
-    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">名单暂时打不开，稍后再进来看</div>';
+    el.innerHTML = '<div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">' + ((config && typeof config.listName === 'string' && config.listName) ? config.listName + '暂时打不开，稍后再进来看' : '名单暂时打不开，稍后再进来看') + '</div>';
     if (onFail) onFail(el, seq);
   };
   var _timer = setTimeout(_fail, _LOAD_TIMEOUT_MS);
@@ -2309,7 +2309,7 @@ function mountTable(sel, config, onReady, onFail) {
     _done = true; clearTimeout(_timer);
     el.innerHTML = '';
     if (sheetTable) { try { sheetTable.destroy(); } catch (e) {} sheetTable = null; }
-    sheetTable = new Tabulator(el, config);
+    var _tabCfg = Object.assign({}, config); delete _tabCfg.listName; sheetTable = new Tabulator(el, _tabCfg);
     if (onReady) onReady(sheetTable, seq);
   }).catch(() => { _fail(); });
 }
@@ -2452,7 +2452,7 @@ function secStores(B, tab, arg) {
   ['stQ', 'stCity', 'stStatus'].forEach(id => $('#' + id).addEventListener('input', applyStoreFilter));
   $('#stCount').textContent = '共 ' + list.length + ' 家门店';
   mountTable('#storeTbl', {
-    data: list, layout: 'fitColumns', height: 408,
+    listName: '门店名单', data: list, layout: 'fitColumns', height: 408,
     columns: [
       { title: '门店', field: 'name', widthGrow: 1.3 }, { title: '店长', field: 'mgr', width: 110, formatter: c => portraitImg(c.getValue(), 24) + ' ' + c.getValue() },
       { title: '城市 · 商圈', formatter: c => c.getRow().getData().city + ' · ' + c.getRow().getData().zone, widthGrow: 1.4 },
@@ -2746,7 +2746,7 @@ function secHQ(B, tab) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
   mountTable('#deptTbl', {
-    data: DEPTS, layout: 'fitColumns', height: 428,
+    listName: '部门名单', data: DEPTS, layout: 'fitColumns', height: 428,
     columns: [
       { title: '部门', field: 'name', widthGrow: 1.5, formatter: c => '<span style="color:var(--gold2);vertical-align:-3px;margin-right:6px">' + ic(DICON[c.getRow().getData().id] || 'building', 15) + '</span><b style="color:#EAF2FB">' + c.getValue() + '</b>' },
       { title: '负责人', formatter: c => leadName(c.getRow().getData()), width: 86 },
@@ -3990,7 +3990,7 @@ function secSupply(B, tab) {
   if (tab === '供应商') {
     B.innerHTML = '<div class="miniCard glass"><h4>合作供应商（26 家 · 节选）</h4><div id="supTbl"></div></div>';
     mountTable('#supTbl', {
-      data: [{ n: '白云肉联食品', c: '肉类', p: 102, t: '99%', s: '主力' }, { n: '江南果菜批发', c: '蔬菜', p: 98, t: '97%', s: '主力' }, { n: '珠江水产', c: '水产', p: 105, t: '96%', s: '合作' }, { n: '南方面粉集团', c: '粮油', p: 100, t: '99%', s: '主力' }, { n: '粤香调味', c: '调味', p: 97, t: '98%', s: '合作' }, { n: '大旺冻品', c: '冻品', p: 101, t: '95%', s: '备选' }],
+      listName: '供应商名单', data: [{ n: '白云肉联食品', c: '肉类', p: 102, t: '99%', s: '主力' }, { n: '江南果菜批发', c: '蔬菜', p: 98, t: '97%', s: '主力' }, { n: '珠江水产', c: '水产', p: 105, t: '96%', s: '合作' }, { n: '南方面粉集团', c: '粮油', p: 100, t: '99%', s: '主力' }, { n: '粤香调味', c: '调味', p: 97, t: '98%', s: '合作' }, { n: '大旺冻品', c: '冻品', p: 101, t: '95%', s: '备选' }],
       layout: 'fitColumns', height: 300,
       columns: [{ title: '供应商', field: 'n', widthGrow: 1.6 }, { title: '品类', field: 'c' }, { title: '价格指数', field: 'p', hozAlign: 'center', formatter: c => '<span style="color:' + (c.getValue() > 103 ? '#FF9D9D' : '#EAF2FB') + '">' + c.getValue() + '</span>' }, { title: '准时率', field: 't', hozAlign: 'center' }, { title: '状态', field: 's', hozAlign: 'center', formatter: c => '<span class="pill' + (c.getValue() === '备选' ? ' mid' : '') + '">' + c.getValue() + '</span>' }],
     });
@@ -8416,7 +8416,7 @@ function secHR(B, tab) {
     const build = () => {
       const q = ($('#empQ').value || '').trim(), dd = $('#empD').value;
       const data = EMP.filter(e => (!dd || e.dept === dd) && (!q || e.name.includes(q) || e.pos.includes(q))).map(e => ({ id: e.id, n: e.name, dept: deptById(e.dept).name, pos: e.pos, lv: e.level, ab: e.ability, yrs: e.yrs, sal: e.salary, wl: e.workload, pf: e.perf, pot: e.potential, st: e.status, risk: e.risk, sk: e.skills.join(' '), pm: e.poachMark ? Math.max(0, e.poachMark.deadlineDay - gDay) : null }));
-      mountTable('#empTbl', { data, layout: 'fitColumns', height: 400, pagination: true, paginationSize: 15, columns: [
+      mountTable('#empTbl', { listName: '员工名单', data, layout: 'fitColumns', height: 400, pagination: true, paginationSize: 15, columns: [
         { title: '姓名', field: 'n', width: 150, formatter: c => { const d = c.getRow().getData(); return portraitImg(c.getValue(), 28) + ' <span data-prof="' + d.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + c.getValue() + '</span>' + (d.pm != null ? ' <span class="pill warn">有同行接触 · 还剩 ' + d.pm + ' 天</span>' : ''); } }, { title: '部门', field: 'dept', width: 106 }, { title: '岗位', field: 'pos', widthGrow: 0.7 },
         { title: '职级', field: 'lv', width: 60, hozAlign: 'center' },
         { title: '能力', field: 'ab', width: 60, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() >= 80 ? '#7BC98F' : c.getValue() >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + c.getValue() + '</b>' },
@@ -13363,7 +13363,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.18</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.19</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15563,7 +15563,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.18；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.19；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -15579,7 +15579,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.18',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.19',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -15651,7 +15651,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.18';
+var TWIN_GAME_VERSION = 'v2.19';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -22445,6 +22445,9 @@ CUST_READY = true;
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
  * 客层 × 等级聚合批次记账。
+ * v2.19 会员运营台：入会活动 / 储值充值日 / 积分兑换周 / 处理退卡退款
+ * 四个入口进会员运营页（membOpPlan / membOpPreview / membOpRun），
+ * 人数金额确定性推导、带冷却，账全走上面既有真函数；二期桩不动。
  * 就绪旗 MEMBER_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 MEMB_PARAMS 参数区，可调数值集中于此。
  */
@@ -22485,6 +22488,22 @@ var MEMB_PARAMS = {
   groupDead: 30,                    // MEMB_GROUP_DEAD（二期）
   exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS（二期）
   birthdayCoupon: { normal: 10, silver: 20, gold: 30, black: 50 }, // MEMB_BIRTHDAY_COUPON
+  /* v2.19 会员运营台四动词定案数值（依据写在此处，函数内不散写）：
+   * 入会活动 ¥30,000/期——8 家店门口地推 + 首单礼约 ¥3,750/店，占开局现金
+   *   ¥265,700 约一成，是一笔要想一想的营销费；预计新入会 1,200 人，
+   *   获客成本约 ¥25/人，人数按现有客层构成拆分；14 天冷却防连点刷人。
+   * 储值充值日——沿用既有充值档「充 500 送 60」（赠送率 12%，在两成红线内），
+   *   预计现有会员的 0.2% 来充（种子态约 248 人、收现金约 ¥12.4 万、储值
+   *   负债多 ¥13.9 万），人数随会员总数走、确定性口径；30 天冷却，
+   *   防把会员的钱当提款机月月抽。覆盖倍数等红线仍由既有校验硬拦。
+   * 积分兑换周——预计会员用掉未用积分的 25%，让利按 100 分 = ¥1 记让利账、
+   *   积分负债同额减少；未用积分不足 10,000 分（¥100）时不值得办；14 天冷却。
+   * 退卡退款——把一期退卡申请汇总办掉，退本金 = 本金池的 0.5%，
+   *   下限 ¥5,000、上限 ¥50,000；7 天一期，退款仍走既有 5 日到账与备付口径。 */
+  opsEnrollCost: 30000, opsEnrollMembers: 1200, opsEnrollCooldownDays: 14,
+  opsStoredPay: 500, opsStoredGift: 60, opsStoredJoinRate: 0.002, opsStoredCooldownDays: 30,
+  opsPointsRedeemRate: 0.25, opsPointsMinOutstanding: 10000, opsPointsCooldownDays: 14,
+  opsRefundRate: 0.005, opsRefundMin: 5000, opsRefundMax: 50000, opsRefundCooldownDays: 7,
   graceDays: 30,                    // 稿 §11：接管 / 读档后 30 天只演化不惩罚
   storedPayShareSeed: 0.25,         // 日结推导口径：会员消费中经储值支付的种子占比（推导用，集中于此）
   logCap: 120,                      // 会员大事记上限（稿 §2.1）
@@ -22607,6 +22626,7 @@ function memberState() {
       sleep: [],                           // 二期预留：沉睡批次
       churnWatch: [],                      // 二期预留：流失预警批次
       calendar: [],                        // 二期预留：节日节点排期
+      ops: membOpsSeed(),                  // v2.19 运营台：四动词上次办理日与办理次数（冷却与存档）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -22631,6 +22651,13 @@ function memberState() {
   if (!Array.isArray(st.churnWatch)) st.churnWatch = [];
   if (!Array.isArray(st.calendar)) st.calendar = [];
   if (!Array.isArray(st.log)) st.log = [];
+  /* v2.19 运营台字段：旧档没有 ops 时补齐默认值，不覆盖已有台账；
+   * lastDay 用远古哨兵表示「从没办过」，免得开局头几天被冷却误拦。 */
+  if (!st.ops || typeof st.ops !== 'object') st.ops = membOpsSeed();
+  ['enroll', 'stored', 'points', 'refund'].forEach(function (k) {
+    if (typeof st.ops[k + 'LastDay'] !== 'number') st.ops[k + 'LastDay'] = -10000;
+    if (typeof st.ops[k + 'Runs'] !== 'number') st.ops[k + 'Runs'] = 0;
+  });
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   return st;
@@ -22911,13 +22938,18 @@ function membStoredCampaignCheck(giftRate, opts) {
   return { ok: true };
 }
 /* 充值：现金只进本金（走 money.earn），负债 += 本金 + 赠额（稿 §5.4）。
- * 单卡限额：本次充值视为一张记名卡入账，卡面 = 本金 + 赠额 > ¥5,000 拦。 */
+ * 单卡限额：本次充值视为一张记名卡入账，卡面 = 本金 + 赠额 > ¥5,000 拦。
+ * v2.19 批量口径：opts.batchCards = 本次汇总的卡张数（充值日活动多人
+ * 同档充值汇总一笔入账），限额按每张卡面算、发卡数按张数记；不传时
+ * 与旧行为完全一致（一笔一张）。 */
 function membStoredCharge(yuan, giftYuan, opts) {
   opts = opts || {};
   yuan = membR2(yuan); giftYuan = membR2(giftYuan || 0);
   if (!(yuan > 0) || giftYuan < 0) return { ok: false, reason: '充值金额不对' };
   var st = memberState();
-  if (yuan + giftYuan > MEMB_PARAMS.cardLimit) {
+  var batchCards = Math.max(1, Math.floor(+opts.batchCards || 1));
+  var perCard = (yuan + giftYuan) / batchCards;
+  if (perCard > MEMB_PARAMS.cardLimit) {
     membCreditSignal('单张记名卡超过 ¥5,000 上限，已拦下');
     return { ok: false, code: 'cardLimit', reason: '单张记名卡最多存 ¥5,000' };
   }
@@ -22932,8 +22964,8 @@ function membStoredCharge(yuan, giftYuan, opts) {
   st.stored.principal = membR2(st.stored.principal + yuan);
   st.stored.gift = membR2(st.stored.gift + giftYuan);
   st.stored.balance = membR2(st.stored.balance + yuan + giftYuan);
-  st.stored.cards += 1;
-  st.stored.maxCard = Math.max(st.stored.maxCard, yuan + giftYuan);
+  st.stored.cards += batchCards;
+  st.stored.maxCard = Math.max(st.stored.maxCard, membR2(perCard));
   var f = membFlowTouch(st, membDay());
   f.chargedPrincipal = membR2(f.chargedPrincipal + yuan);
   f.chargedGift = membR2(f.chargedGift + giftYuan);
@@ -23107,6 +23139,171 @@ function membReconcile() {
   return out;
 }
 
+/* ================= v2.19 会员运营台：四个可办的动词 =================
+ * 入会活动 / 储值充值日 / 积分兑换周 / 处理退卡退款。此前这四件事只有
+ * 账、没有入口；现在老板能在会员运营页亲手办，账仍走既有真函数：
+ * 现金只走 GAME.mut.money，入会走 membEnroll，充值走
+ * membStoredCampaignCheck + membStoredCharge，积分走 membPointsRedeem，
+ * 退卡走 membStoredRefund（5 日到账与备付口径不绕过）。
+ * 人数与金额一律确定性口径：挂现有会员总数 / 客层构成 / 积分未用 /
+ * 本金池推导，不掷骰子；同状态同结果，确认框里写的就是办成的。
+ * membOpPlan 只读算账（渲染与确认共用一份数）；membOpPreview 只读
+ * 预检（不调用会记风险信号的校验，免得看一眼就留痕）；membOpRun
+ * 才真办，冷却与办理次数记进 st.ops 随存档走。 */
+var MEMB_OPS = {
+  enroll: { name: '入会活动', btn: '办一期入会活动', cooldown: function () { return MEMB_PARAMS.opsEnrollCooldownDays; } },
+  stored: { name: '储值充值日', btn: '办储值充值日', cooldown: function () { return MEMB_PARAMS.opsStoredCooldownDays; } },
+  points: { name: '积分兑换周', btn: '办积分兑换周', cooldown: function () { return MEMB_PARAMS.opsPointsCooldownDays; } },
+  refund: { name: '退卡退款', btn: '处理退卡退款', cooldown: function () { return MEMB_PARAMS.opsRefundCooldownDays; } },
+};
+function membOpsSeed() {
+  return {
+    enrollLastDay: -10000, enrollRuns: 0,
+    storedLastDay: -10000, storedRuns: 0,
+    pointsLastDay: -10000, pointsRuns: 0,
+    refundLastDay: -10000, refundRuns: 0,
+  };
+}
+function membOpCooldownLeft(kind) {
+  var st = memberState();
+  var cd = MEMB_OPS[kind].cooldown();
+  var left = cd - (membDay() - st.ops[kind + 'LastDay']);
+  return left > 0 ? left : 0;
+}
+function membOpPlan(kind) {
+  var st = memberState();
+  var P = MEMB_PARAMS;
+  if (kind === 'enroll') {
+    /* 新会员按现有客层构成拆，余数归上班族（与种子拆分同口径） */
+    var bySeg = {}, assigned = 0;
+    MEMB_SEGS.forEach(function (sg) { bySeg[sg] = Math.round(P.opsEnrollMembers * (st.bySeg[sg] || 0)); assigned += bySeg[sg]; });
+    bySeg.office += (P.opsEnrollMembers - assigned);
+    return { kind: kind, cost: P.opsEnrollCost, members: P.opsEnrollMembers, bySeg: bySeg };
+  }
+  if (kind === 'stored') {
+    var people = Math.max(1, Math.floor(st.total * P.opsStoredJoinRate));
+    return {
+      kind: kind, people: people, payEach: P.opsStoredPay, giftEach: P.opsStoredGift,
+      principal: people * P.opsStoredPay, gift: people * P.opsStoredGift,
+      giftRate: P.opsStoredGift / P.opsStoredPay,
+    };
+  }
+  if (kind === 'points') {
+    var outstanding = membPointsOutstanding(st);
+    var redeem = Math.floor(outstanding * P.opsPointsRedeemRate);
+    return { kind: kind, outstanding: outstanding, redeem: redeem, valueYuan: membR2(redeem / P.pointsPerYuanValue) };
+  }
+  if (kind === 'refund') {
+    var pool = membR2(st.stored.principal + st.stored.seedEstimated);
+    var amount = Math.round(pool * P.opsRefundRate);
+    amount = Math.max(P.opsRefundMin, Math.min(P.opsRefundMax, amount));
+    amount = Math.min(amount, Math.floor(pool));
+    return { kind: kind, pool: pool, amount: amount };
+  }
+  return null;
+}
+/* 只读预检：冷却 / 现金 / 红线镜像。红线三条与 membStoredCampaignCheck
+ * 同口径只读复述，真正办时仍由既有校验把关并留痕。 */
+function membOpPreview(kind) {
+  if (!MEMB_OPS[kind]) return { ok: false, reason: '没这件事' };
+  var st = memberState();
+  var plan = membOpPlan(kind);
+  var left = membOpCooldownLeft(kind);
+  if (left > 0) {
+    return { ok: false, plan: plan, cooldownLeft: left, reason: '上一期' + MEMB_OPS[kind].name + '刚办过，歇 ' + left + ' 天再办，免得会员看腻了' };
+  }
+  if (kind === 'enroll' && membCash() < plan.cost) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，办一期入会活动要 ' + membMoney(plan.cost) + '，先等现金回上来' };
+  }
+  if (kind === 'stored') {
+    if (plan.giftRate > MEMB_PARAMS.storedGiftCap + 1e-9) return { ok: false, plan: plan, reason: '赠得太多，充返送礼最多送到两成' };
+    if (membStoredCoverage() < MEMB_PARAMS.storedCoverMin) {
+      return { ok: false, plan: plan, reason: '手里的现金盖不住会员储值，先停一停新充值，等会员慢慢花掉或现金回上来再办' };
+    }
+    if (typeof st.rev12mYuan === 'number' && st.rev12mYuan > 0 && st.stored.balance / st.rev12mYuan > MEMB_PARAMS.storedRevenueCap) {
+      return { ok: false, plan: plan, reason: '会员储值已经攒得太多，暂时不能再办充返' };
+    }
+  }
+  if (kind === 'points' && plan.outstanding < MEMB_PARAMS.opsPointsMinOutstanding) {
+    return { ok: false, plan: plan, reason: '会员攒着的积分还太少（' + plan.outstanding.toLocaleString() + ' 分），等大家多攒一阵再办兑换周' };
+  }
+  if (kind === 'refund' && !(plan.amount > 0)) {
+    return { ok: false, plan: plan, reason: '卡里已经没有能退的本金了' };
+  }
+  return { ok: true, plan: plan };
+}
+function membOpDone(st, kind) {
+  st.ops[kind + 'LastDay'] = membDay();
+  st.ops[kind + 'Runs'] += 1;
+}
+function membOpRun(kind) {
+  var pre = membOpPreview(kind);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  if (kind === 'enroll') {
+    var paid = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+        paid = GAME.mut.money.spend(plan.cost, '会员入会活动');
+      }
+    } catch (e) { paid = false; }
+    if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，活动先不办了' };
+    MEMB_SEGS.forEach(function (sg) { if (plan.bySeg[sg] > 0) membEnroll(plan.bySeg[sg], sg, 'normal'); });
+    membOpDone(st, kind);
+    var segTxt = MEMB_SEGS.filter(function (sg) { return plan.bySeg[sg] > 0; })
+      .map(function (sg) { return MEMB_SEG_NAMES[sg] + ' ' + plan.bySeg[sg].toLocaleString() + ' 人'; }).join('、');
+    membLog(st, '入会活动', '办了一期入会活动，花了 ' + membMoney(plan.cost) + '，新来 ' + plan.members.toLocaleString() + ' 位注册会员（' + segTxt + '）');
+    return { ok: true, plan: plan, note: '新来 ' + plan.members.toLocaleString() + ' 位注册会员，会员总数到了 ' + st.total.toLocaleString() + ' 人' };
+  }
+  if (kind === 'stored') {
+    var chk = membStoredCampaignCheck(plan.giftRate, {});
+    if (!chk.ok) return { ok: false, plan: plan, reason: chk.reason };
+    var ch = membStoredCharge(plan.principal, plan.gift, { batchCards: plan.people });
+    if (!ch.ok) return { ok: false, plan: plan, reason: ch.reason };
+    membOpDone(st, kind);
+    membLog(st, '储值充值日', '办了储值充值日，充 ' + membMoney(plan.payEach) + ' 送 ' + membMoney(plan.giftEach) + '，' + plan.people.toLocaleString() + ' 位会员来充，公司收进现金 ' + membMoney(plan.principal) + '，卡里多欠会员 ' + membMoney(plan.principal + plan.gift));
+    return { ok: true, plan: plan, note: plan.people.toLocaleString() + ' 位会员充了卡，收进现金 ' + membMoney(plan.principal) + '，会员卡里还没花的钱到了 ' + membMoney(st.stored.balance) };
+  }
+  if (kind === 'points') {
+    var rd = membPointsRedeem(plan.redeem, { kind: 'dish' }); // 换菜换券，不受一单抵两成的限
+    if (!rd.ok) return { ok: false, plan: plan, reason: rd.reason };
+    /* 让利成本记既有让利账（收入抵减口径）：本月 / 累计 / 按等级人口拆，
+     * 分位余数归注册会员，保证各级之和 = 本次让利（对账恒等不破）。 */
+    var mk = membMonthKey(membDay());
+    if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
+    st.concession.monthYuan = membR2(st.concession.monthYuan + rd.valueYuan);
+    st.concession.totalYuan = membR2(st.concession.totalYuan + rd.valueYuan);
+    var splitLeft = rd.valueYuan;
+    MEMB_TIERS.slice(1).forEach(function (t) {
+      var share = st.total > 0 ? membR2(rd.valueYuan * ((st.byTier[t] || 0) / st.total)) : 0;
+      st.concession.byTier[t] = membR2((st.concession.byTier[t] || 0) + share);
+      splitLeft = membR2(splitLeft - share);
+    });
+    st.concession.byTier.normal = membR2((st.concession.byTier.normal || 0) + splitLeft);
+    membOpDone(st, kind);
+    membLog(st, '积分兑换周', '办了积分兑换周，会员用掉 ' + plan.redeem.toLocaleString() + ' 积分换菜换券，让利 ' + membMoney(rd.valueYuan) + '，还欠会员的积分账少了这么多');
+    return { ok: true, plan: plan, note: '会员用掉 ' + plan.redeem.toLocaleString() + ' 积分，让利 ' + membMoney(rd.valueYuan) + '，还欠着会员 ' + membMoney(st.points.liabilityYuan) + ' 的积分' };
+  }
+  if (kind === 'refund') {
+    var rf = membStoredRefund(plan.amount); // 本金退、赠额废、5 日到账、备付口径全走既有路
+    if (!rf.ok) return { ok: false, plan: plan, reason: rf.reason };
+    membOpDone(st, kind);
+    return { ok: true, plan: plan, note: '退卡办好了，本金 ' + membMoney(rf.principal) + ' 将在 5 天内到账' + (rf.giftVoid > 0 ? '，送的 ' + membMoney(rf.giftVoid) + ' 一并作废' : '') };
+  }
+  return { ok: false, reason: '没这件事' };
+}
+/* 确认框文案：金额与后果写清，数与 membOpPlan 同一份 */
+function membOpConfirmText(kind) {
+  var plan = membOpPlan(kind);
+  if (!plan) return '';
+  if (kind === 'enroll') return '办一期入会活动？\n各店门口和商圈里招新，要花 ' + membMoney(plan.cost) + ' 现金，预计新来约 ' + plan.members.toLocaleString() + ' 位注册会员。\n办完要歇 ' + MEMB_PARAMS.opsEnrollCooldownDays + ' 天才能再办下一期。';
+  if (kind === 'stored') return '办储值充值日？\n充 ' + membMoney(plan.payEach) + ' 送 ' + membMoney(plan.giftEach) + '，预计约 ' + plan.people.toLocaleString() + ' 位会员来充。\n公司先收进现金 ' + membMoney(plan.principal) + '，但会员卡里会多欠 ' + membMoney(plan.principal + plan.gift) + '，以后他们来吃饭花掉、或退卡时都要认。\n办完要歇 ' + MEMB_PARAMS.opsStoredCooldownDays + ' 天才能再办。';
+  if (kind === 'points') return '办积分兑换周？\n让会员拿攒着的积分换菜换券，预计用掉 ' + plan.redeem.toLocaleString() + ' 分，等于让利 ' + membMoney(plan.valueYuan) + '。\n还欠会员的积分账会同额减少。办完要歇 ' + MEMB_PARAMS.opsPointsCooldownDays + ' 天才能再办。';
+  if (kind === 'refund') return '处理退卡退款？\n把这阵子申请退卡的会员办了：退本金 ' + membMoney(plan.amount) + '，当初送的部分一并作废。\n钱在 5 天内从公司现金里出账到会员手里。';
+  return '';
+}
+
 /* ================= 二期预留 mut（只登记，不产生效果） ================= */
 function membCommunityAction(storeId, kind) { return { ok: false, phase: 2, reason: '店群运营二期开放' }; }
 function membRecallStart(batchId, couponYuan) { return { ok: false, phase: 2, reason: '沉睡召回二期开放' }; }
@@ -23150,6 +23347,8 @@ function memberInstall() {
         storedConsume: function (yuan) { return membStoredConsume(yuan); },
         storedRefund: function (yuan) { return membStoredRefund(yuan); },
         storedCampaignCheck: function (giftRate, opts) { return membStoredCampaignCheck(giftRate, opts); },
+        opsPreview: function (kind) { return membOpPreview(kind); },
+        opsRun: function (kind) { return membOpRun(kind); },
         setRev12m: function (yuan) { return membSetRev12m(yuan); },
         communityAction: function (storeId, kind) { return membCommunityAction(storeId, kind); },
         recallStart: function (batchId, couponYuan) { return membRecallStart(batchId, couponYuan); },
@@ -23193,9 +23392,30 @@ function memberCenterHome(el, B, d) {
   var recentLog = st.log.slice(-6).reverse().map(function (l) {
     return '<div style="font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line,#2a3444)">' + membFmtDate(l.day) + ' · ' + l.note + '</div>';
   }).join('');
+  /* v2.19 运营台：四件事的说明与按钮，数与确认框、真账同一份 plan */
+  var pEnroll = membOpPlan('enroll'), pStored = membOpPlan('stored'), pPoints = membOpPlan('points'), pRefund = membOpPlan('refund');
+  function opRow(kind, title, desc) {
+    var left = membOpCooldownLeft(kind);
+    var btn = left > 0
+      ? '<button class="actBtn" disabled style="opacity:.55">歇一歇 · ' + left + ' 天后再办</button>'
+      : '<button class="actBtn" data-memb-act="' + kind + '">' + MEMB_OPS[kind].btn + '</button>';
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">' + title + '</b><br><span style="color:var(--mut)">' + desc + '</span></div>' +
+      '<div>' + btn + '</div></div>';
+  }
+  var opsCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>这阵子办点什么</span></div>' +
+    opRow('enroll', '入会活动', '在各店门口和商圈里招新，花 ' + membMoney(pEnroll.cost) + ' 现金，预计新来约 ' + pEnroll.members.toLocaleString() + ' 位注册会员。') +
+    opRow('stored', '储值充值日', '充 ' + membMoney(pStored.payEach) + ' 送 ' + membMoney(pStored.giftEach) + '，预计约 ' + pStored.people.toLocaleString() + ' 位会员来充，先收进现金 ' + membMoney(pStored.principal) + '，卡里多欠会员 ' + membMoney(pStored.principal + pStored.gift) + '。' +
+      (membStoredCoverage() < MEMB_PARAMS.storedCoverMin ? '眼下现金盖不住会员储值，这件事先办不了。' : '')) +
+    opRow('points', '积分兑换周', pPoints.outstanding > 0
+      ? '让会员拿攒着的积分换菜换券，预计用掉 ' + pPoints.redeem.toLocaleString() + ' 分，等于让利 ' + membMoney(pPoints.valueYuan) + '，欠会员的积分账同额减少。'
+      : '会员还没攒下多少积分，等大家多来吃几顿、积分攒起来了再办。') +
+    opRow('refund', '退卡退款', '把这阵子申请退卡的会员办了，退本金约 ' + membMoney(pRefund.amount) + '，送的部分作废，5 天内到账。') +
+    '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
+    opsCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -23224,6 +23444,24 @@ function memberCenterHome(el, B, d) {
     '</div>' +
     '<div style="margin-top:12px"><div style="font-size:13px;font-weight:700;margin-bottom:4px">最近的会员大事</div>' +
     (recentLog || '<div style="font-size:12px;color:var(--mut)">最近没什么动静，会员照常来、照常花。</div>') + '</div>';
+  /* 运营台按钮：先预检（办不了直接说清原因），再确认金额与后果，
+   * 办成或办不成都有回话，办完重画本页看新账。 */
+  if (typeof el.querySelectorAll === 'function') {
+    el.querySelectorAll('[data-memb-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.dataset.membAct;
+        function say(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+        var pre = membOpPreview(kind);
+        if (!pre.ok) { say(pre.reason); return; }
+        var sure = true;
+        try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = window.confirm(membOpConfirmText(kind)); } catch (e) { sure = true; }
+        if (!sure) return;
+        var r = membOpRun(kind);
+        say(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+  }
 }
 
 MEMBER_READY = true; // 本文件全部执行完，常量与函数都已就位
@@ -28665,10 +28903,11 @@ ACQUIRE_READY = true;
  *     每笔走 money 总账，franchise.ledger 只存索引；
  *   · sel.franchisePressure（同商圈单家 0.94、督导期 0.92）与合并口径
  *     franchiseCombinedFactor（与 rivalPressure 连乘后共享下限 0.72，SIM 注入口见 SPLICE）；
- *   · 巡店评分（100 分表）+ 整改 / 罚款两档处置（停业整顿 / 解约属二期，梯度框架预留）；
+ *   · 巡店评分（100 分表）+ 整改 / 罚款处置；v2.19 补齐管线入口与三项处置：
+ *     停业整顿（7 天，期满自动复业）/ 解约摘牌（保证金先抵欠款、再扣摘牌处置费、
+ *     余款退还）/ 欠款催收（罚款与逾期未改的月结记欠款，催收回款走总账）；
  *   · 地图第三标记数据口 franchiseMapMarkers()（渲染补丁规格见 SPLICE）。
- * 二期（深度背调/换料查处/欠款梯度/停业整顿/金牌店）、三期（跑路/抱团/续约/外埠）
- * 本轮不做，相关字段与守卫函数按契约预留。
+ * 深度背调/换料查处/金牌店、跑路/抱团/续约/外埠仍未做，相关字段按契约预留。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -28709,6 +28948,8 @@ var FR_PARAMS = {
   fineRectify: 20000,           // 巡店 50–59 档罚款（元）
   fineSwitch: 50000,            // FR_FINE_SWITCH 换料罚款（二期用，一期参数先行）
   rectifyDays: 15,              // 整改限期（天，§9）
+  suspendDays: 7,               // 停业整顿期（天，期满自动复业，v2.19）
+  terminateCost: 30000,         // 解约摘牌处置费（元，从保证金扣，v2.19）
   ledgerCap: 600,               // ledger 索引上限（§2.1）
   phase1Cities: ['广州'],       // 一期先行城市（§19 外埠三期）
 };
@@ -28718,7 +28959,7 @@ var FR_SEGS = ['office', 'student', 'family', 'tourist'];
 var FR_SEG_LABEL = { office: '上班族', student: '学生', family: '家庭客', tourist: '游客' };
 var FR_ZONES_GZ = ['天河', '海珠', '越秀', '番禺', '白云', '黄埔'];
 var FR_NAMES = ['陈国强', '刘建军', '张秀英', '王志明', '李春花', '黄伟杰', '吴美玲', '郑文斌', '林淑芬', '何俊豪', '罗建国', '梁玉珍', '谢志远', '唐丽华', '冯国栋', '于海燕', '董建平', '萧淑珍', '程文涛', '曹丽娟'];
-var FR_DISPOSITIONS = ['优秀', '合格', '整改', '罚款整改', '停业整顿', '解约']; // 后两档二期启用，梯度框架预留
+var FR_DISPOSITIONS = ['优秀', '合格', '整改', '罚款整改', '停业整顿', '解约']; // 后两档 v2.19 已启用
 
 /* ================= 工具 ================= */
 function frDay() {
@@ -28770,6 +29011,25 @@ function franchiseState() {
   if (!st.deposits) st.deposits = {};
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st._day !== 'number') st._day = -1;
+  /* v2.19 新增字段旧档容忍：欠款/停业/解约字段缺失时补默认值，不丢存量店 */
+  st.candidates.forEach(function (c) {
+    if (typeof c.checked !== 'number') c.checked = 0;
+    if (typeof c.interviewGrade !== 'string') c.interviewGrade = '';
+    if (!c.disclose) c.disclose = '如实';
+  });
+  st.partners.forEach(function (p) {
+    if (typeof p.terminatedDay !== 'number') p.terminatedDay = 0;
+    if (typeof p.fitoutFails !== 'number') p.fitoutFails = 0;
+    if (typeof p.trainFails !== 'number') p.trainFails = 0;
+  });
+  st.stores.forEach(function (s) {
+    if (typeof s.arrears !== 'number') s.arrears = 0;
+    if (typeof s.arrearsSinceDay !== 'number') s.arrearsSinceDay = 0;
+    if (typeof s.suspendUntil !== 'number') s.suspendUntil = 0;
+    if (typeof s.suspendCount !== 'number') s.suspendCount = 0;
+    if (typeof s.terminatedDay !== 'number') s.terminatedDay = 0;
+    if (!s.state) s.state = '营业中';
+  });
   return st;
 }
 /* 存档恢复（save.js 恢复行调用，规格见 SPLICE）：缺字段补齐 + 门槛复核——
@@ -28986,7 +29246,7 @@ function franchiseSignContract(candId, opts) {
     id: 'FRP' + st.seq, candId: c.id, contractId: 'FR-HT-' + st.seq, signedDay: frDay(), termYears: FR_PARAMS.termYears,
     city: c.city, zone: c.zone, tier: tier, fee: fee, deposit: dep, disclose: '如实',
     stage: '选址审核', siteScore: null, siteAttempts: 0, fitoutEndDay: 0, fitoutFails: 0, trainFails: 0,
-    state: '履约中', storeId: null, abilityK: null,
+    state: '履约中', storeId: null, abilityK: null, terminatedDay: 0,
   };
   p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, 0.75 + ((c.exp + c.discipline) / 200) * 0.5)) * 100) / 100;
   /* 现金：加盟费确认收入；保证金同走总账进账，但记专户 depositHeld、不算收入（§4.2） */
@@ -29069,6 +29329,7 @@ function franchiseOpenStore(partnerId) {
     estRev: 0, lastRev: 0, lastInspectDay: 0, inspectAvg: 0, inspectCount: 0,
     superviseUntil: frDay() + FR_PARAMS.superviseDays, rectifyDue: 0, disposition: '',
     partnerName: c ? c.name : '', tier: p.tier,
+    arrears: 0, arrearsSinceDay: 0, suspendUntil: 0, suspendCount: 0, terminatedDay: 0,
   };
   s.estRev = frEstRevFor(p); s.lastRev = s.estRev;
   st.stores.push(s);
@@ -29077,10 +29338,106 @@ function franchiseOpenStore(partnerId) {
   frBump(); frEmit('openStore', { store: s });
   return { ok: true, store: s };
 }
-/* 二期守卫（§9 梯度后两档 / §8 欠款梯度）：一期只留口，不执行 */
-function franchiseSuspendStore() { return { ok: false, reason: '停业整顿由质量安全中心下令，这一项随后开放' }; }
-function franchiseTerminate() { return { ok: false, reason: '解约摘牌随后开放' }; }
-function franchiseCollectArrears() { return { ok: false, reason: '欠款催收随后开放' }; }
+/* ================= 停业整顿 / 解约摘牌 / 欠款催收（v2.19 做实） =================
+ * 定案规则：
+ * · 停业整顿：营业中加盟店可下令停业 7 天，期间不月结、不分流直营生意，
+ *   期满在日推进里自动复业；已停业/已摘牌的店不能重复下令。
+ * · 欠款来源：① 罚款记欠款待缴（franchisePenalize）；② 整改逾期未改的店
+ *   月结权利金+供货款记欠款（franchiseSettleMonth）。欠款登记只进台账索引
+ *   （金额记 0、明细写 ref），不进现金；催收回款才走 money 总账。
+ * · 解约摘牌：保证金先抵欠款、再扣摘牌处置费 ¥30,000，余款退还加盟商
+ *   （现金不足时记应退未退、专户余额保留）；欠款超过保证金的余款留作追偿，
+ *   解约后仍可催收。入参兼容加盟店 id 与合同（合伙人）id。 */
+function frResolveStorePartner(id) {
+  var s = id ? frStore(id) : null;
+  var p = s ? frPartner(s.partnerId) : (id ? frPartner(id) : null);
+  if (!s && p && p.storeId) s = frStore(p.storeId);
+  return { store: s, partner: p };
+}
+function frAddArrears(st, s, amount, title) {
+  amount = Math.round(amount || 0);
+  if (!s || amount <= 0) return 0;
+  if (!s.arrears) s.arrearsSinceDay = frDay();
+  s.arrears = (s.arrears || 0) + amount;
+  st.seq++;
+  st.disputes.push({ id: 'FRD' + st.seq, day: frDay(), storeId: s.id, partnerId: s.partnerId, title: title, amount: amount, state: '催收中' });
+  return s.arrears;
+}
+function frCloseDisputes(st, storeId) {
+  st.disputes.forEach(function (x) { if (x.storeId === storeId && x.state === '催收中') x.state = '已结清'; });
+}
+function franchiseSuspendStore(storeId, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var r = frResolveStorePartner(storeId);
+  var s = r.store, p = r.partner;
+  if (!s) return { ok: false, reason: '加盟店不存在' };
+  if (s.state === '停业整顿') return { ok: false, reason: s.name + '已经在停业整顿了，' + frFmtDate(s.suspendUntil) + '复业' };
+  if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，不能再下停业整顿' };
+  var days = (typeof opts.days === 'number' && opts.days > 0) ? Math.round(opts.days) : FR_PARAMS.suspendDays;
+  s.state = '停业整顿';
+  s.disposition = '停业整顿';
+  s.suspendUntil = frDay() + days;
+  s.suspendCount = (s.suspendCount || 0) + 1;
+  if (p) p.state = '停业整顿';
+  frFeed(s.name + '被下令停业整顿 ' + days + ' 天', '整顿期间不营业，' + frFmtDate(s.suspendUntil) + '复业');
+  frBump(); frEmit('suspend', { storeId: s.id, until: s.suspendUntil });
+  return { ok: true, store: s, suspendUntil: s.suspendUntil, days: days };
+}
+function franchiseTerminate(id, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var r = frResolveStorePartner(id);
+  var s = r.store, p = r.partner;
+  if (!p) return { ok: false, reason: '合同不存在' };
+  if (p.state === '已解约' || p.stage === '已终止') return { ok: false, reason: '这份合同已经解除了' };
+  var dep = (typeof st.deposits[p.id] === 'number') ? st.deposits[p.id] : 0;
+  var arrears = s ? (s.arrears || 0) : 0;
+  var offset = Math.min(dep, arrears);              // ① 保证金先抵欠款（现金已在专户，不另走账）
+  var afterOffset = dep - offset;
+  var cost = Math.min(afterOffset, FR_PARAMS.terminateCost); // ② 再扣摘牌处置费
+  var refund = afterOffset - cost;                  // ③ 余款退还
+  var arrearsLeft = arrears - offset;
+  if (s) {
+    s.arrears = arrearsLeft;
+    if (!arrearsLeft) { s.arrearsSinceDay = 0; frCloseDisputes(st, s.id); }
+    s.state = '已摘牌'; s.disposition = '解约'; s.suspendUntil = 0; s.terminatedDay = frDay();
+  }
+  p.state = '已解约'; p.stage = '已终止'; p.terminatedDay = frDay();
+  if (offset > 0) frLedger(st, '保证金抵偿', 0, p.id, s ? s.id : null, '抵欠款' + frMoney(offset) + '·' + p.contractId);
+  if (cost > 0) frLedger(st, '摘牌处置费', 0, p.id, s ? s.id : null, '从保证金扣' + frMoney(cost) + '·' + p.contractId);
+  var refundPaid = 0, refundPending = 0;
+  if (refund > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(refund, '加盟保证金退还') !== false; } catch (e) { paid = false; }
+    if (paid) { refundPaid = refund; frLedger(st, '保证金退还', -refund, p.id, s ? s.id : null, p.contractId); }
+    else { refundPending = refund; frLedger(st, '保证金应退', 0, p.id, s ? s.id : null, '应退未退' + frMoney(refund) + '·' + p.contractId); }
+  }
+  st.deposits[p.id] = refundPending; // 已抵偿/已扣/已退清零，应退未退保留专户余额
+  if (arrearsLeft > 0) {
+    try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '加盟解约欠款追偿', p.contractId, { amount: arrearsLeft, level: '提示', note: (s ? s.name : p.city + p.zone) + '解约后仍欠' + frMoney(arrearsLeft) }); } catch (e) {}
+  }
+  frFeed((s ? s.name : p.city + p.zone + '的加盟合同') + '解约摘牌', '保证金抵欠款 ' + frMoney(offset) + '、扣摘牌处置费 ' + frMoney(cost) + '、退还 ' + frMoney(refundPaid) + (arrearsLeft > 0 ? '，还欠 ' + frMoney(arrearsLeft) + ' 继续追偿' : ''));
+  frBump(); frEmit('terminate', { partnerId: p.id, storeId: s ? s.id : null, offset: offset, cost: cost, refund: refundPaid, arrearsLeft: arrearsLeft });
+  return { ok: true, partner: p, store: s, deposit: dep, offset: offset, cost: cost, refund: refundPaid, refundPending: refundPending, arrearsLeft: arrearsLeft };
+}
+function franchiseCollectArrears(id, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var r = frResolveStorePartner(id);
+  var s = r.store, p = r.partner;
+  if (!s) return { ok: false, reason: '加盟店不存在' };
+  var owed = s.arrears || 0;
+  if (owed <= 0) return { ok: false, reason: s.name + '没有欠款，不用催' };
+  var amount = (typeof opts.amount === 'number' && opts.amount > 0) ? Math.min(owed, Math.round(opts.amount)) : owed;
+  try { GAME.mut.money.earn(amount, '加盟欠款催收回款'); } catch (e) {}
+  frLedger(st, '欠款催收', amount, s.partnerId, s.id, '催回欠款' + frMoney(amount));
+  s.arrears = owed - amount;
+  if (!s.arrears) { s.arrearsSinceDay = 0; frCloseDisputes(st, s.id); }
+  frFeed(s.name + '的欠款催回 ' + frMoney(amount), s.arrears > 0 ? '还欠 ' + frMoney(s.arrears) : '欠款已经结清');
+  frBump(); frEmit('collectArrears', { storeId: s.id, amount: amount, arrearsLeft: s.arrears });
+  return { ok: true, store: s, partner: p, amount: amount, arrearsLeft: s.arrears };
+}
 
 /* ================= 月结（§7.2）：权利金 + 供货款，逐笔走总账 ================= */
 function franchiseSettleMonth(monthKey) {
@@ -29095,11 +29452,20 @@ function franchiseSettleMonth(monthKey) {
     s.estRev = frEstRevFor(p); s.lastRev = s.estRev;
     var royalty = Math.round(s.estRev * FR_PARAMS.royalty[s.tier]);
     var supply = Math.round(s.estRev * FR_PARAMS.supplyRatio);
+    /* 整改逾期未改的店本月先记欠款、不进现金，催收后才回款（v2.19） */
+    var rectifyOverdue = s.rectifyDue > 0 && s.rectifyDue < frDay() && (s.disposition === '整改' || s.disposition === '罚款整改');
+    if (rectifyOverdue) {
+      var owed = royalty + supply;
+      frAddArrears(st, s, owed, s.name + '月结欠缴');
+      frLedger(st, '月结欠缴', 0, p.id, s.id, '月结' + monthKey + '权利金' + frMoney(royalty) + '+供货款' + frMoney(supply) + '未缴，整改逾期记欠款');
+      rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: 0, arrears: owed });
+      return;
+    }
     try { GAME.mut.money.earn(royalty, '特许权使用费收入'); } catch (e) {}
     frLedger(st, '权利金', royalty, p.id, s.id, '月结' + monthKey);
     try { GAME.mut.money.earn(supply, '供货收入'); } catch (e) {}
     frLedger(st, '供货款', supply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
-    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply });
+    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: royalty + supply, arrears: 0 });
     total += royalty + supply;
   });
   st.settlements[monthKey] = { day: frDay(), total: total, rows: rows };
@@ -29113,6 +29479,8 @@ function franchiseInspect(storeId, opts) {
   opts = opts || {};
   var st = franchiseState();
   var s = frStore(storeId); if (!s) return { ok: false, reason: '加盟店不存在' };
+  if (s.state === '停业整顿') return { ok: false, reason: s.name + '停业整顿中，' + frFmtDate(s.suspendUntil) + '复业后再巡' };
+  if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，不用再巡了' };
   var score;
   if (typeof opts.score === 'number') score = Math.max(0, Math.min(100, Math.round(opts.score)));
   else { var rnd = frRand('insp|' + frDay() + '|' + storeId); score = Math.round(52 + rnd() * 46); }
@@ -29129,7 +29497,7 @@ function franchiseInspect(storeId, opts) {
     try { GAME.mut.money.earn(fine, '加盟店巡店罚款'); } catch (e) {}
     frLedger(st, '罚款', fine, s.partnerId, s.id, '巡店' + score + '分');
     var p = frPartner(s.partnerId); if (p) p.state = '整改中';
-  } else { disp = '整改'; s.rectifyDue = frDay() + FR_PARAMS.rectifyDays; } // <50 的停业整顿属二期，一期先按整改从严（梯度框架预留）
+  } else { disp = '整改'; s.rectifyDue = frDay() + FR_PARAMS.rectifyDays; } // <50 先按整改从严，要停业整顿由老板在加盟中心下令
   s.disposition = disp;
   frBump(); frEmit('inspect', { storeId: storeId, score: score, disposition: disp, fine: fine });
   return { ok: true, store: s, score: score, parts: parts, disposition: disp, fine: fine };
@@ -29137,11 +29505,15 @@ function franchiseInspect(storeId, opts) {
 function franchisePenalize(storeId, amount, reason) {
   var st = franchiseState();
   var s = frStore(storeId); if (!s) return { ok: false, reason: '加盟店不存在' };
+  if (s.state === '停业整顿') return { ok: false, reason: s.name + '停业整顿中，先整顿完再说罚款' };
+  if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，罚不了了' };
   amount = Math.round(amount || 0); if (amount <= 0) return { ok: false, reason: '罚款金额不对' };
-  try { GAME.mut.money.earn(amount, '加盟店罚款'); } catch (e) {}
-  frLedger(st, '罚款', amount, s.partnerId, s.id, reason || '违规处置');
-  frBump();
-  return { ok: true, amount: amount };
+  /* v2.19：罚款先记欠款待缴，催收回款时才进现金（巡店当场罚款口径不变） */
+  frAddArrears(st, s, amount, s.name + '罚款待缴');
+  frLedger(st, '罚款欠缴', 0, s.partnerId, s.id, (reason || '违规处置') + '·罚款' + frMoney(amount) + '记欠款待缴');
+  frFeed(s.name + '被罚款 ' + frMoney(amount), '先记欠款，催收后到账');
+  frBump(); frEmit('penalize', { storeId: s.id, amount: amount, arrears: s.arrears });
+  return { ok: true, amount: amount, arrears: s.arrears, store: s };
 }
 
 /* ================= 派生读数（GAME.sel.franchise*） ================= */
@@ -29160,7 +29532,7 @@ function franchiseMonthlyIncome() {
   var keys = Object.keys(st.settlements).sort();
   if (!keys.length) return 0;
   var last = st.settlements[keys[keys.length - 1]];
-  return last.rows.reduce(function (n, r) { return n + r.royalty + r.supply; }, 0);
+  return last.rows.reduce(function (n, r) { return n + (typeof r.paid === 'number' ? r.paid : r.royalty + r.supply); }, 0);
 }
 function franchiseBrandExposure() {
   var st = franchiseState();
@@ -29217,6 +29589,13 @@ function franchiseDayTick(day) {
       st.filed = true; st.filedDay = cursor;
       frFeed('特许经营备案办完了', '从今天起可以正式签加盟合同了');
     }
+    st.stores.forEach(function (s) { // 停业整顿期满自动复业（v2.19）
+      if (s.state === '停业整顿' && s.suspendUntil > 0 && cursor >= s.suspendUntil) {
+        s.state = '营业中'; s.disposition = ''; s.suspendUntil = 0;
+        var p = frPartner(s.partnerId); if (p && p.state === '停业整顿') p.state = '履约中';
+        frFeed(s.name + '整顿期满，重新开门营业', '复业后督导会多盯一阵');
+      }
+    });
     var mk = frMonthKey(cursor);
     if (st._monthKey && mk !== st._monthKey && st.enabled && st.stores.some(function (s) { return s.state === '营业中'; })) {
       franchiseSettleMonth(st._monthKey); // 结算刚结束的那个月
@@ -29274,6 +29653,85 @@ function franchiseGateHTML() {
     return '<div class="kvR"><span>' + (g.ok ? '🟢' : '⚪') + ' ' + g.label + '</span><b>' + g.detail + '</b></div>';
   }).join('');
 }
+function frToast(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+function frBtn(act, id, label) {
+  return '<button class="actBtn" data-fr-act="' + act + '" data-fr-id="' + id + '" style="margin:4px 6px 0 0">' + label + '</button>';
+}
+function frCandRowHTML(c, st) {
+  var tier = frTierOf(c.city);
+  var h = '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + ' · ' + c.state + '</span><b>能投 ' + frMoney(c.funds) +
+    ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' +
+    (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') +
+    (c.interviewGrade ? ' · 面谈评级 ' + c.interviewGrade : ' · 还没面谈') +
+    ' · ' + (c.disclose === '如实' ? '按如实披露谈' : c.disclose + '披露') + '</b></div><div>';
+  if (!c.checked) h += frBtn('check', c.id, '花 ' + frMoney(FR_PARAMS.checkBasic) + ' 查他的底细');
+  h += frBtn('interview', c.id, c.interviewGrade ? '再约他面谈一次' : '约他面谈，评个级');
+  h += frBtn('disclose', c.id, '按如实披露谈：投资和回本照实说');
+  h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(FR_PARAMS.fee[tier]) + ' + 保证金 ' + frMoney(FR_PARAMS.deposit[tier]));
+  return h + '</div>';
+}
+function frPartnerRowHTML(p) {
+  var c = frCand(p.candId);
+  var stageText = { '选址审核': '等着审选址点位', '装修验收': '装修中，等验收', '培训考核': '培训中，等考核', '待开业': '培训过了，等开业' }[p.stage] || p.stage;
+  var h = '<div class="kvR"><span>' + (c ? c.name : '加盟商') + ' · ' + p.city + p.zone + ' · ' + stageText + '</span><b>合同 ' + p.contractId +
+    (p.siteScore != null ? ' · 选址 ' + p.siteScore + ' 分' : '') +
+    (p.stage === '装修验收' && p.fitoutEndDay ? ' · 预计 ' + frFmtDate(p.fitoutEndDay) + ' 装修完' : '') +
+    (p.fitoutFails ? ' · 装修验收没过 ' + p.fitoutFails + ' 次' : '') +
+    (p.trainFails ? ' · 培训考核没过 ' + p.trainFails + ' 次' : '') + '</b></div><div>';
+  if (p.stage === '选址审核') h += frBtn('site', p.id, '审他的选址点位（' + FR_PARAMS.sitePass + ' 分过线）');
+  if (p.stage === '装修验收') {
+    h += frBtn('fitoutPass', p.id, '装修验收通过，送去培训');
+    h += frBtn('fitoutFail', p.id, '验收不通过，退回整改');
+  }
+  if (p.stage === '培训考核') {
+    h += frBtn('trainPass', p.id, '培训考核通过，准备开业');
+    h += frBtn('trainFail', p.id, '考核不通过，再练一次');
+  }
+  if (p.stage === '待开业') h += frBtn('openStore', p.id, '正式开业，挂牌营业');
+  return h + '</div>';
+}
+function frStoreRowHTML(s) {
+  var stateText = s.state === '停业整顿' ? '停业整顿中，' + frFmtDate(s.suspendUntil) + '复业'
+    : s.state === '已摘牌' ? '已解约摘牌' : '营业中';
+  var h = '<div class="kvR"><span>' + s.name + '（' + s.partnerName + '）· ' + stateText + '</span><b>加盟店月报数 ' + frMoney(s.lastRev) +
+    (s.inspectCount ? ' · 最近巡店均分 ' + s.inspectAvg : ' · 还没巡过店') +
+    (s.disposition && s.state === '营业中' ? ' · 上次处置：' + s.disposition : '') +
+    (s.arrears > 0 ? ' · 欠款 ' + frMoney(s.arrears) + '（自 ' + frFmtDate(s.arrearsSinceDay) + ' 起）' : '') + '</b></div><div>';
+  if (s.state === '营业中') {
+    h += frBtn('inspect', s.id, '派人巡店打分');
+    h += frBtn('penalize', s.id, '罚款 ' + frMoney(FR_PARAMS.fineRectify) + '（记欠款待缴）');
+    h += frBtn('suspend', s.id, '下令停业整顿 ' + FR_PARAMS.suspendDays + ' 天');
+  }
+  if (s.arrears > 0) h += frBtn('collect', s.id, '催收欠款 ' + frMoney(s.arrears));
+  if (s.state !== '已摘牌') h += frBtn('terminate', s.id, '解约摘牌，保证金抵欠款后退还余款');
+  return h + '</div>';
+}
+function frHandleAct(act, id) {
+  var r = null, okMsg = '';
+  if (act === 'check') { r = franchiseCheckCandidate(id, 1); okMsg = r.ok ? '查完了：' + r.note : ''; }
+  else if (act === 'interview') { r = franchiseInterview(id); okMsg = r.ok ? '面谈完了，评级 ' + r.grade : ''; }
+  else if (act === 'disclose') { r = franchiseSetDisclosure(id, '如实'); okMsg = '谈好了：单店投资和回本周期都照实说清'; }
+  else if (act === 'sign') { r = franchiseSignContract(id, {}); okMsg = r.ok ? '合同签了，加盟费到账，保证金进专户，接下来审选址' : ''; }
+  else if (act === 'site') { r = franchiseApproveSite(id); okMsg = r.ok ? '选址 ' + r.score + ' 分，' + r.verdict + '，开始装修' : ''; }
+  else if (act === 'fitoutPass') { r = franchiseAcceptFitout(id, true); okMsg = '装修验收通过，人送去培训了'; }
+  else if (act === 'fitoutFail') { r = franchiseAcceptFitout(id, false); }
+  else if (act === 'trainPass') { r = franchiseCompleteTraining(id, true); okMsg = '培训考核通过，就等开业了'; }
+  else if (act === 'trainFail') { r = franchiseCompleteTraining(id, false); }
+  else if (act === 'openStore') { r = franchiseOpenStore(id); okMsg = r.ok ? r.store.name + '开业了' : ''; }
+  else if (act === 'inspect') { r = franchiseInspect(id); okMsg = r.ok ? '巡店 ' + r.score + ' 分，处置：' + r.disposition + (r.fine ? '，罚款 ' + frMoney(r.fine) : '') : ''; }
+  else if (act === 'penalize') { r = franchisePenalize(id, FR_PARAMS.fineRectify, '违规罚款'); okMsg = r.ok ? '已罚款 ' + frMoney(r.amount) + '，记欠款待缴，催收后到账' : ''; }
+  else if (act === 'suspend') { r = franchiseSuspendStore(id); okMsg = r.ok ? '已下令停业整顿，' + frFmtDate(r.suspendUntil) + '复业' : ''; }
+  else if (act === 'collect') { r = franchiseCollectArrears(id); okMsg = r.ok ? '欠款催回 ' + frMoney(r.amount) + (r.arrearsLeft > 0 ? '，还欠 ' + frMoney(r.arrearsLeft) : '，已经结清') : ''; }
+  else if (act === 'terminate') {
+    var s = frStore(id);
+    var go = true;
+    try { if (typeof confirm === 'function') go = confirm('确定要跟' + (s ? s.name : '这家加盟店') + '解约摘牌吗？保证金先抵欠款、再扣摘牌处置费，余款退还。'); } catch (e) { go = true; }
+    if (!go) return;
+    r = franchiseTerminate(id);
+    okMsg = r.ok ? '已解约摘牌：保证金抵欠款 ' + frMoney(r.offset) + '、扣处置费 ' + frMoney(r.cost) + '、退还 ' + frMoney(r.refund) + (r.arrearsLeft > 0 ? '，还欠 ' + frMoney(r.arrearsLeft) + ' 继续追偿' : '') : '';
+  }
+  if (r) frToast(r.ok ? okMsg : (r.reason || '这一步没办成'));
+}
 function franchiseCenterHome(el, B, d) {
   if (!el) return;
   var st = franchiseState();
@@ -29285,20 +29743,25 @@ function franchiseCenterHome(el, B, d) {
   } else {
     html += '<div class="miniCard glass"><h4>' + (st.filed ? '备案已完成，可以签约' : '备案办理中，还剩 ' + Math.max(0, st.openDay + FR_PARAMS.fileDays - frDay()) + ' 天，期间可以先谈不能签') + '</h4>' + franchiseGateHTML() + '</div>';
     var cands = st.candidates.filter(function (c) { return c.state !== '已签约' && c.state !== '已淘汰'; });
-    html += '<div class="miniCard glass" style="margin-top:10px"><h4>有意向的加盟商</h4>' + (cands.length ? cands.map(function (c) {
-      return '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + '</span><b>能投 ' + frMoney(c.funds) + ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' + (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') + '</b></div>';
-    }).join('') : '<p>这一期还没有人登记，先开一期招商看看。</p>') + '<button class="actBtn" id="frQuotaBtn">开一期招商（广州）</button></div>';
+    html += '<div class="miniCard glass" style="margin-top:10px"><h4>有意向的加盟商</h4>' + (cands.length ? cands.map(function (c) { return frCandRowHTML(c, st); }).join('') : '<p>这一期还没有人登记，先开一期招商看看。</p>') + '<button class="actBtn" id="frQuotaBtn" style="margin-top:6px">开一期招商（广州）</button></div>';
+    var partners = st.partners.filter(function (p) { return p.stage !== '已开业' && p.stage !== '已终止'; });
+    if (partners.length) {
+      html += '<div class="miniCard glass" style="margin-top:10px"><h4>签了合同、还没开业的</h4>' + partners.map(frPartnerRowHTML).join('') + '</div>';
+    }
     var income = franchiseMonthlyIncome();
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>加盟台账</h4>' +
       '<div class="kvR"><span>在营加盟店</span><b>' + franchiseStoreCount() + ' 家</b></div>' +
-      st.stores.map(function (s) { return '<div class="kvR"><span>' + s.name + '（' + s.partnerName + '）</span><b>加盟店月报数 ' + frMoney(s.lastRev) + (s.inspectCount ? ' · 最近巡店均分 ' + s.inspectAvg : ' · 还没巡过店') + '</b></div>'; }).join('') +
+      (st.stores.length ? st.stores.map(frStoreRowHTML).join('') : '<p>还没有加盟店开业。</p>') +
       '<div class="kvR"><span>上月权利金与供货款实收</span><b>' + frMoney(income) + '</b></div>' +
       '<div class="kvR"><span>同商圈直营被分走的生意（估算）</span><b>' + frMoney(franchiseDiversionLoss()) + ' / 月</b></div></div>';
   }
   el.innerHTML = html;
   try {
-    var ob = el.querySelector('#frOpenBtn'); if (ob) ob.addEventListener('click', function () { var r = franchiseOpen({}); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); franchiseCenterHome(el, B, d); });
-    var qb = el.querySelector('#frQuotaBtn'); if (qb) qb.addEventListener('click', function () { var r = franchiseOpenQuota('广州', 3); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); franchiseCenterHome(el, B, d); });
+    var ob = el.querySelector('#frOpenBtn'); if (ob) ob.addEventListener('click', function () { var r = franchiseOpen({}); frToast(r.ok ? (r.note || '立项已提交') : r.reason); franchiseCenterHome(el, B, d); });
+    var qb = el.querySelector('#frQuotaBtn'); if (qb) qb.addEventListener('click', function () { var r = franchiseOpenQuota('广州', 3); frToast(r.ok ? '新一期招商开了，来了 ' + r.candidates.length + ' 位有意向的加盟商' : r.reason); franchiseCenterHome(el, B, d); });
+    el.querySelectorAll('[data-fr-act]').forEach(function (b) {
+      b.addEventListener('click', function () { frHandleAct(b.getAttribute('data-fr-act'), b.getAttribute('data-fr-id')); franchiseCenterHome(el, B, d); });
+    });
   } catch (e) {}
 }
 FRANCHISE.centerHome = franchiseCenterHome;
@@ -37505,8 +37968,9 @@ BRANDS_READY = true;
  *   · platformDayTick 订阅 GAME 'time' 按 _day 幂等：履约分 / 曝光重算、合同到期、
  *     结算批次生成与到期检查、自有骑手单签收同步。
  *   · 关域回归口：未签约时曝光分项恒 1、渠道份额 0，与现行行为一致（自检已验）。
- * 二期（满减 / 竞价 / 双价 / 套餐 / 惩罚梯度）与三期（独家 / 重谈解约 / 事件池 /
- * 信用压档）本轮不做，相关字段与写操作入口按契约预留（返回 null，不落账）。
+ * v2.19 已做实四动作：发活动（满减 / 免配送费）/ 竞价排名 / 双价 /
+ * 提前解约 + 谈抽成下调（见四动作段定案注释）。套餐 / 惩罚梯度 / 独家 /
+ * 事件池 / 信用压档仍未做。
  * 独家价格条款注记（四项对齐定案③）：独家合同的「自有渠道价格条款」约束对象 =
  * 自有渠道公开促销（自有满减、公开活动价）；会员折扣价 / 会员专享价属会员权益价，
  * 不算公开促销、不受独家条款锁定（见 PLAT_EXCLUSIVE_PRICE_NOTE）。一期不实现独家。
@@ -37546,6 +38010,20 @@ var PLAT_PARAMS = {
   baseTicket: 33,                // 无指定金额时的单均（与 SIM.AVG_TICKET 同数，确定性序列内浮动）
   riskShareHint: 0.45, riskShareStrong: 0.60, // 渠道占比风险阈值（§13，一期只读数）
   depositByTier: 20000,          // 保证金（三期信用压档用，一期只留参数）
+  /* v2.19 四动作定案（活动 / 竞价 / 双价 / 解约谈判，依据见各函数头注释）：
+   * 活动预算按营业中线上店数 × 每店每天预算 × 天数预付（补贴包口径，逐单不再
+   * 二次扣满减额）；竞价 ¥6,000 档曝光 +12.5%、3 天逐日衰减；双价 +5%/+10%
+   * 对应曝光 ×0.94/×0.88（价高单少、每单应收同比例抬高）；提前解约违约金
+   * = 剩余整月数 × 营业中线上店数 × ¥400/店/月；谈抽成商务费用 ¥3,000/次、
+   * 谈成降 0.4 个百分点、30 天内只谈一次。 */
+  campaigns: {
+    manjian: { kind: 'manjian', label: '满30减6', days: 7, boost: 1.18, costPerStoreDay: 300 },
+    freedeliv: { kind: 'freedeliv', label: '免配送费', days: 5, boost: 1.12, costPerStoreDay: 200 },
+  },
+  bidDays: 3, bidBoostPerYuan: 1 / 48000, bidBoostMax: 0.25, bidMin: 1000, bidMax: 30000,
+  dualPriceSteps: [0, 5, 10], dualPriceExposure: { 0: 1, 5: 0.94, 10: 0.88 },
+  terminatePerStoreMonth: 400,
+  renegFee: 3000, renegStepPp: 0.4, renegCooldownDays: 30, renegVol30Min: 200,
 };
 /* 独家价格条款常量注记（对齐定案③，一期不实现独家）：约束自有渠道公开促销，
  * 会员权益价除外。MEMBER 侧模块注释有同一口径的对应注记。 */
@@ -37595,6 +38073,13 @@ function platformState() {
   if (!st.events) st.events = [];
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st._day !== 'number') st._day = -1;
+  /* v2.19 新增字段旧档容忍：渠道双价档位、线上店双价标记缺失时补 0 / false。 */
+  st.channels.forEach(function (ch) { if (typeof ch.dualPricePct !== 'number') ch.dualPricePct = 0; });
+  st.storefronts.forEach(function (f) {
+    if (typeof f.dualPricePct !== 'number') f.dualPricePct = 0;
+    f.dualPrice = f.dualPricePct > 0;
+    if (!Array.isArray(f._hist)) f._hist = [];
+  });
   return st;
 }
 function platformStateSeedChannels() {
@@ -37617,6 +38102,7 @@ function platStorefront(storeId, platformId) {
 function platformRestore() {
   var st = platformState();
   st._day = platDay();
+  platExpireCampaignsBids(st, platDay()); // 读档时已过期的活动 / 竞价直接收尾，不靠日推进补
   platRecomputeAll(st, platDay());
   return st;
 }
@@ -37695,13 +38181,15 @@ function platSignContract(platformId, opts) {
   if (ch) { ch.state = '已入驻'; ch.contractId = c.id; }
   /* 每店一家线上店（详细门店清单）；履约方式默认平台骑手，可逐店改自有骑手。 */
   platStoreList().forEach(function (s) {
-    if (platStorefront(s.id, platformId)) return;
+    var old = platStorefront(s.id, platformId);
+    if (old) { old.status = '营业中'; return; } // 解约 / 到期后重新入驻：旧线上店重新开门
     st.storefronts.push({
       storeId: s.id, platformId: platformId, score: PLAT_PARAMS.neutralScore, fulfill: PLAT_PARAMS.neutralScore,
-      rating: PLAT_PARAMS.neutralRating, exposure: 1, promoSlot: null, dualPrice: false,
+      rating: PLAT_PARAMS.neutralRating, exposure: 1, promoSlot: null, dualPrice: false, dualPricePct: 0,
       fulfillMode: 'platform', overflow: '转平台骑手', status: '营业中', _hist: [],
     });
   });
+  platRecomputeAll(st, day);
   platEvent(st, '签约', PLAT_PROFILES[platformId].name + ' 已入驻，' + c.tier + ' 档，技术服务费 ' + c.commission + '%，' + term + ' 个月');
   try { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('platforms', { type: 'sign', contract: c }); } catch (e) {}
   return c;
@@ -37712,14 +38200,237 @@ function platSetFulfillMode(storeId, platformId, mode) {
   f.fulfillMode = mode;
   return true;
 }
-/* 三期预留：一期调用一律返回 null、不落账（字段已在合同上预留）。 */
-function platRenegotiate(platformId) { return null; }
-function platTerminate(platformId) { return null; }
-/* 二期预留：一期不落活动 / 竞价 / 双价。 */
-function platSetCampaign() { return null; }
-function platEndCampaign() { return null; }
-function platPlaceBid() { return null; }
-function platSetDualPrice() { return null; }
+/* ================= v2.19 四动作：发活动 / 竞价排名 / 双价 / 解约谈判 =================
+ * 共同规矩：只对已签约（合同生效）平台可用；花钱一律走 GAME.mut.money.spend
+ * （现金不足整笔拒绝、不落半账）；同一平台同时只挂一期活动、一个竞价（防连点
+ * 叠加刷曝光）；拒绝返回 {ok:false, reason}，成功返回带 ok:true 的结果对象，
+ * 界面据此 toast 并重渲染。状态都在 GAME.state.platforms（campaigns / bids /
+ * channels.dualPricePct / contracts 字段），随存档走，旧档缺字段由
+ * platformState 补齐。 */
+function platFail(reason) { return { ok: false, reason: reason }; }
+function platOnlineCount(platformId) {
+  return platformState().storefronts.filter(function (f) { return f.platformId === platformId && f.status === '营业中'; }).length;
+}
+function platSpend(amount, why, bizType, id) {
+  try {
+    if (GAME.mut && GAME.mut.money && GAME.mut.money.spend) {
+      return !!GAME.mut.money.spend(amount, why, { acct: 'misc', bizRef: { type: bizType, id: id }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+function platBumpEmit(type, payload) {
+  try { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('platforms', Object.assign({ type: type }, payload || {})); } catch (e) {}
+}
+
+/* ---- 活动：满减 / 免配送费，预算预付，期内曝光真实抬高，到期自动结束 ---- */
+function platActiveCampaign(platformId, day) {
+  var st = platformState();
+  if (typeof day !== 'number') day = platDay();
+  for (var i = 0; i < st.campaigns.length; i++) {
+    var c = st.campaigns[i];
+    if (c.platformId === platformId && c.status === '进行中' && day >= c.startDay && day <= c.endDay) return c;
+  }
+  return null;
+}
+function platCampaignCost(platformId, kind) {
+  var def = PLAT_PARAMS.campaigns[kind];
+  if (!def) return 0;
+  return Math.max(1, platOnlineCount(platformId)) * def.costPerStoreDay * def.days;
+}
+function platCampaignFactor(platformId, day) {
+  var c = platActiveCampaign(platformId, day);
+  return c ? c.boost : 1;
+}
+function platSetCampaign(platformId, kind) {
+  var def = PLAT_PARAMS.campaigns[kind];
+  if (!PLAT_PROFILES[platformId] || !def) return platFail('这期活动发不了，换一期试试。');
+  if (!platActiveContract(platformId)) return platFail('还没入驻' + PLAT_PROFILES[platformId].name + '，先谈入驻再发活动。');
+  if (platActiveCampaign(platformId)) return platFail(PLAT_PROFILES[platformId].name + '已经有一期活动在跑，等它结束再发下一期。');
+  var st = platformState(), day = platDay();
+  var cost = platCampaignCost(platformId, kind);
+  st.seq++;
+  var id = 'PCAM' + st.seq;
+  if (!platSpend(cost, PLAT_PROFILES[platformId].name + '活动预算：' + def.label + ' ' + def.days + ' 天', 'platformCampaign', id)) {
+    return platFail('现金不足，发这期活动要 ' + platMoney(cost) + '，先等门店回款。');
+  }
+  var c = {
+    id: id, platformId: platformId, kind: kind, label: def.label,
+    startDay: day, endDay: day + def.days - 1, days: def.days,
+    cost: cost, boost: def.boost, status: '进行中', endedDay: null,
+  };
+  st.campaigns.push(c);
+  platRecomputeAll(st, day);
+  platEvent(st, '发活动', PLAT_PROFILES[platformId].name + '「' + def.label + '」已上线，' + def.days + ' 天，预算 ' + platMoney(cost));
+  platBumpEmit('campaign', { campaign: c });
+  return { ok: true, campaign: c, cost: cost };
+}
+function platEndCampaign(platformId) {
+  var c = platActiveCampaign(platformId);
+  if (!c) return platFail('现在没有在跑的活动。');
+  var st = platformState(), day = platDay();
+  c.status = '已结束'; c.endedDay = day;
+  platRecomputeAll(st, day);
+  platEvent(st, '活动结束', PLAT_PROFILES[platformId].name + '「' + c.label + '」提前结束，已投预算不退');
+  platBumpEmit('campaignEnd', { campaign: c });
+  return { ok: true, campaign: c };
+}
+
+/* ---- 竞价排名：出价买靠前位置，3 天逐日衰减（全效 → 2/3 → 1/3） ---- */
+function platActiveBid(platformId, day) {
+  var st = platformState();
+  if (typeof day !== 'number') day = platDay();
+  for (var i = 0; i < st.bids.length; i++) {
+    var b = st.bids[i];
+    if (b.platformId === platformId && b.status === '进行中' && day >= b.startDay && day <= b.endDay) return b;
+  }
+  return null;
+}
+function platBidFactor(platformId, day) {
+  var b = platActiveBid(platformId, day);
+  if (!b) return 1;
+  var age = Math.max(0, day - b.startDay);
+  return 1 + b.boostExtra * Math.max(0, 1 - age / PLAT_PARAMS.bidDays);
+}
+function platPlaceBid(platformId, amount) {
+  if (!PLAT_PROFILES[platformId]) return platFail('这个平台竞不了价。');
+  if (!platActiveContract(platformId)) return platFail('还没入驻' + PLAT_PROFILES[platformId].name + '，先谈入驻再竞价。');
+  amount = Math.round(+amount || 0);
+  if (amount < PLAT_PARAMS.bidMin || amount > PLAT_PARAMS.bidMax) {
+    return platFail('出价要在 ' + platMoney(PLAT_PARAMS.bidMin) + ' 到 ' + platMoney(PLAT_PARAMS.bidMax) + ' 之间。');
+  }
+  if (platActiveBid(platformId)) return platFail(PLAT_PROFILES[platformId].name + '的排名还在生效，等这轮结束再出价。');
+  var st = platformState(), day = platDay();
+  st.seq++;
+  var id = 'PBID' + st.seq;
+  if (!platSpend(amount, PLAT_PROFILES[platformId].name + '竞价排名 ' + PLAT_PARAMS.bidDays + ' 天', 'platformBid', id)) {
+    return platFail('现金不足，这轮竞价要 ' + platMoney(amount) + '，先等门店回款。');
+  }
+  var b = {
+    id: id, platformId: platformId, amount: amount,
+    startDay: day, endDay: day + PLAT_PARAMS.bidDays - 1,
+    boostExtra: Math.min(PLAT_PARAMS.bidBoostMax, amount * PLAT_PARAMS.bidBoostPerYuan),
+    status: '进行中', endedDay: null,
+  };
+  st.bids.push(b);
+  platRecomputeAll(st, day);
+  platEvent(st, '竞价排名', PLAT_PROFILES[platformId].name + '出价 ' + platMoney(amount) + '，排名靠前 ' + PLAT_PARAMS.bidDays + ' 天，逐日变弱');
+  platBumpEmit('bid', { bid: b });
+  return { ok: true, bid: b, cost: amount };
+}
+
+/* ---- 双价：外卖价比堂食价高 0% / 5% / 10%。
+ * 权衡是真的：档位越高，每单应收同比例抬高（platRecordOrder 按档位加价，
+ * 食材成本仍按堂食价算），但曝光按 ×1 / ×0.94 / ×0.88 打折，分到这家平台
+ * 的单量随之变少。改档不花钱，同一档位重复点直接拒绝。 ---- */
+function platDualPricePct(platformId) {
+  var ch = platChannel(platformId);
+  return ch && typeof ch.dualPricePct === 'number' ? ch.dualPricePct : 0;
+}
+function platDualPriceFactor(platformId) {
+  var f = PLAT_PARAMS.dualPriceExposure[platDualPricePct(platformId)];
+  return typeof f === 'number' ? f : 1;
+}
+function platSetDualPrice(platformId, pct) {
+  if (!PLAT_PROFILES[platformId]) return platFail('这个平台设不了价。');
+  if (!platActiveContract(platformId)) return platFail('还没入驻' + PLAT_PROFILES[platformId].name + '，先谈入驻再定外卖价。');
+  pct = Math.round(+pct || 0);
+  if (PLAT_PARAMS.dualPriceSteps.indexOf(pct) < 0) return platFail('外卖价只能选与堂食同价、高 5% 或高 10%。');
+  if (platDualPricePct(platformId) === pct) return platFail('外卖价已经是这一档了。');
+  var st = platformState(), day = platDay();
+  var ch = platChannel(platformId);
+  if (ch) ch.dualPricePct = pct;
+  st.storefronts.forEach(function (f) {
+    if (f.platformId !== platformId) return;
+    f.dualPricePct = pct; f.dualPrice = pct > 0;
+  });
+  platRecomputeAll(st, day);
+  platEvent(st, '外卖定价', PLAT_PROFILES[platformId].name + '外卖价改为' + (pct ? '比堂食高 ' + pct + '%' : '与堂食同价'));
+  platBumpEmit('dualPrice', { platformId: platformId, pct: pct });
+  return { ok: true, pct: pct };
+}
+
+/* ---- 提前解约：违约金 = 剩余整月数 × 营业中线上店数 × ¥400/店/月。
+ * 付清才解约：合同终止、线上店下线、活动与竞价一并停（已投预算不退），
+ * 未结款项仍按原账期到账；现金不够付违约金则合同照旧。 ---- */
+function platTerminatePenalty(platformId) {
+  var c = platActiveContract(platformId);
+  if (!c) return 0;
+  var remainMonths = Math.max(1, Math.ceil((c.expireDay - platDay()) / 30));
+  return remainMonths * Math.max(1, platOnlineCount(platformId)) * PLAT_PARAMS.terminatePerStoreMonth;
+}
+function platTerminate(platformId) {
+  if (!PLAT_PROFILES[platformId]) return platFail('这个平台解不了约。');
+  var c = platActiveContract(platformId);
+  if (!c) return platFail('和' + PLAT_PROFILES[platformId].name + '没有生效中的合同，不用解约。');
+  var st = platformState(), day = platDay();
+  var penalty = platTerminatePenalty(platformId);
+  if (!platSpend(penalty, PLAT_PROFILES[platformId].name + '提前解约违约金', 'platformTerminate', c.id)) {
+    return platFail('现金不足，违约金要 ' + platMoney(penalty) + '，付清才能解约，合同照旧。');
+  }
+  c.status = '已解约'; c.terminatedDay = day; c.terminatePenalty = penalty;
+  var ch = platChannel(platformId);
+  if (ch) { ch.state = '未入驻'; ch.contractId = null; ch.dualPricePct = 0; }
+  st.storefronts.forEach(function (f) {
+    if (f.platformId !== platformId) return;
+    f.status = '已下线'; f.exposure = 0; f.dualPricePct = 0; f.dualPrice = false;
+  });
+  st.campaigns.forEach(function (x) { if (x.platformId === platformId && x.status === '进行中') { x.status = '已结束'; x.endedDay = day; } });
+  st.bids.forEach(function (x) { if (x.platformId === platformId && x.status === '进行中') { x.status = '已结束'; x.endedDay = day; } });
+  platEvent(st, '提前解约', '与' + PLAT_PROFILES[platformId].name + '解约，付违约金 ' + platMoney(penalty) + '，线上店已下线，未结款项仍按原账期结清');
+  platBumpEmit('terminate', { contract: c, penalty: penalty });
+  return { ok: true, contract: c, penalty: penalty };
+}
+
+/* ---- 谈抽成下调：商务费用 ¥3,000/次，30 天内只谈一次，不掷骰——
+ * 体量已够更高档位，或近 30 天这家平台单量 ≥200 单，谈成降 0.4 个百分点
+ * （下限为 A 档 12 个月价再低 0.4）；筹码不够则费用照付、费率不动。 ---- */
+function platRenegotiate(platformId) {
+  if (!PLAT_PROFILES[platformId]) return platFail('这个平台谈不了。');
+  var c = platActiveContract(platformId);
+  if (!c) return platFail('还没入驻' + PLAT_PROFILES[platformId].name + '，先谈入驻。');
+  var st = platformState(), day = platDay();
+  if (typeof c.renegNextDay === 'number' && day < c.renegNextDay) {
+    return platFail('刚谈过不久，' + platFmtDate(c.renegNextDay) + '以后再谈，免得惹人烦。');
+  }
+  var floor = Math.round((platCommissionFor(platformId, 0, PLAT_PARAMS.phase1TermMonths) - PLAT_PARAMS.renegStepPp) * 10) / 10;
+  if (c.commission <= floor) return platFail('技术服务费已经谈到 ' + c.commission + '%，再往下平台不肯了。');
+  if (!platSpend(PLAT_PARAMS.renegFee, PLAT_PROFILES[platformId].name + '谈抽成商务费用', 'platformRenegotiate', c.id)) {
+    return platFail('现金不足，谈这一趟要 ' + platMoney(PLAT_PARAMS.renegFee) + ' 商务费用。');
+  }
+  c.renegNextDay = day + PLAT_PARAMS.renegCooldownDays;
+  var vol30 = st.orders.filter(function (o) { return o.platformId === platformId && (day - o.day) < 30 && o.day <= day; }).length;
+  var tierNow = platTierIndex(platformId, {});
+  var success = tierNow < c.tierIdx || vol30 >= PLAT_PARAMS.renegVol30Min;
+  if (!success) {
+    platEvent(st, '谈抽成', '和' + PLAT_PROFILES[platformId].name + '谈抽成没谈下来，费率还是 ' + c.commission + '%，商务费用 ' + platMoney(PLAT_PARAMS.renegFee) + ' 已花');
+    platBumpEmit('renegotiate', { contract: c, success: false });
+    return { ok: true, success: false, commission: c.commission, fee: PLAT_PARAMS.renegFee, vol30: vol30 };
+  }
+  var before = c.commission;
+  c.commission = Math.max(floor, Math.round((c.commission - PLAT_PARAMS.renegStepPp) * 10) / 10);
+  c.techFee = c.commission / 100;
+  if (tierNow < c.tierIdx) { c.tierIdx = tierNow; c.tier = PLAT_PARAMS.tierNames[tierNow]; }
+  platEvent(st, '谈抽成', '和' + PLAT_PROFILES[platformId].name + '谈成，技术服务费 ' + before + '% → ' + c.commission + '%');
+  platBumpEmit('renegotiate', { contract: c, success: true });
+  return { ok: true, success: true, commission: c.commission, fee: PLAT_PARAMS.renegFee, vol30: vol30 };
+}
+
+/* 活动 / 竞价到期收尾（日推进与读档共用）：过 endDay 即结束并记往来。 */
+function platExpireCampaignsBids(st, day) {
+  st.campaigns.forEach(function (c) {
+    if (c.status === '进行中' && day > c.endDay) {
+      c.status = '已结束'; c.endedDay = c.endDay;
+      platEvent(st, '活动结束', (PLAT_PROFILES[c.platformId] ? PLAT_PROFILES[c.platformId].name : c.platformId) + '「' + c.label + '」到期结束');
+    }
+  });
+  st.bids.forEach(function (b) {
+    if (b.status === '进行中' && day > b.endDay) {
+      b.status = '已结束'; b.endedDay = b.endDay;
+      platEvent(st, '竞价结束', (PLAT_PROFILES[b.platformId] ? PLAT_PROFILES[b.platformId].name : b.platformId) + '这轮竞价排名到期');
+    }
+  });
+}
 
 /* ================= 履约分（§4.1）与曝光（§4.2） ================= */
 /* delivery 实测 _cookMin：该店近 7 天 delivery 订单（含已签收）的 _cookMin 均值。
@@ -37757,7 +38468,8 @@ function platComputeScore(f, day) {
 function platExposureOf(f, day) {
   var band = 0.5;
   for (var i = 0; i < PLAT_PARAMS.exposureBands.length; i++) { if (f.score >= PLAT_PARAMS.exposureBands[i][0]) { band = PLAT_PARAMS.exposureBands[i][1]; break; } }
-  var v = band; // × 竞价加权（二期，恒 1）× 活动加权（二期，恒 1）
+  /* v2.19：活动与竞价把曝光抬高、双价档位把曝光压低，都真实进分流份额。 */
+  var v = band * platCampaignFactor(f.platformId, day) * platBidFactor(f.platformId, day) * platDualPriceFactor(f.platformId);
   var c = platActiveContract(f.platformId);
   if (c && day <= (c.supportUntil || 0)) v *= PLAT_PARAMS.newStoreSupportFactor;
   return Math.round(v * 1000) / 1000;
@@ -37861,10 +38573,14 @@ function platRecordOrder(storeId, platformId, opts) {
   if (!c || !f || f.status !== '营业中') return null;
   var day = platDay();
   st.seq++;
-  var amount = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  var baseAmount = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  /* 双价：opts.amount 与单均都是堂食价，外卖价按档位抬高后才是顾客实付与应收
+   * 基数；食材成本仍按堂食价算（菜还是那道菜），差额就是双价多赚的毛利。 */
+  var dualPct = platDualPricePct(platformId);
+  var amount = Math.round(baseAmount * (1 + dualPct / 100));
   var distKm = (typeof opts.distKm === 'number') ? opts.distKm : Math.round((1 + ((st.seq * 13) % 30) / 10) * 10) / 10;
   var mode = opts.fulfillMode || f.fulfillMode || 'platform';
-  var customerPaid = amount; // 一期无满减 / 券：顾客实付 = 菜品价（§8.1，商家承担与平台补贴均为 0）
+  var customerPaid = amount; // 活动预算已预付补贴包，逐单不再二次扣满减额（§8.1）
   var platSubsidy = 0;
   var merchantReceivable = customerPaid + platSubsidy;
   var techFee = Math.round(merchantReceivable * (c.techFee || 0));
@@ -37872,7 +38588,7 @@ function platRecordOrder(storeId, platformId, opts) {
   var netReceivable = merchantReceivable - techFee - fulfillFee;
   var o = {
     id: 'PO' + st.seq, day: day, storeId: storeId, platformId: platformId, contractId: c.id,
-    fulfillMode: mode, amount: amount, distKm: distKm, customerPaid: customerPaid,
+    fulfillMode: mode, amount: amount, baseAmount: baseAmount, dualPricePct: dualPct, distKm: distKm, customerPaid: customerPaid,
     merchantReceivable: merchantReceivable, platSubsidy: platSubsidy,
     techFee: techFee, fulfillFee: fulfillFee, netReceivable: netReceivable,
     status: '待结', settleId: null, deliveryOrderId: null, rating: null,
@@ -37897,7 +38613,7 @@ function platRecordOrder(storeId, platformId, opts) {
      * 食材累计，午夜由 delivTakeFoodCost 一次取走（§8.1），本域不另扣现金。 */
     try {
       var dst = GAME.state.delivery;
-      if (dst) { if (!dst._foodByStore) dst._foodByStore = {}; dst._foodByStore[storeId] = (dst._foodByStore[storeId] || 0) + Math.round(amount * PLAT_PARAMS.foodRate); }
+      if (dst) { if (!dst._foodByStore) dst._foodByStore = {}; dst._foodByStore[storeId] = (dst._foodByStore[storeId] || 0) + Math.round(baseAmount * PLAT_PARAMS.foodRate); }
     } catch (e) {}
   }
   f._hist.push({ day: day, cookMin: cookMin, onTime: opts.onTime !== false, bad: !!opts.bad, cancelled: false });
@@ -37984,11 +38700,14 @@ function platformDayTick(day) {
       if (!c.renewHinted && d >= (c.renewHintDay || Infinity)) { c.renewHinted = true; platEvent(st, '重谈提示', (PLAT_PROFILES[c.platformId] ? PLAT_PROFILES[c.platformId].name : c.platformId) + ' 合同还有 ' + Math.max(0, c.expireDay - d) + ' 天到期，可以准备重谈'); }
       if (d >= c.expireDay) {
         c.status = '已到期';
-        var ch = platChannel(c.platformId); if (ch && ch.contractId === c.id) ch.state = '未入驻';
-        st.storefronts.forEach(function (f) { if (f.platformId === c.platformId) f.status = '已下线'; });
+        var ch = platChannel(c.platformId); if (ch && ch.contractId === c.id) { ch.state = '未入驻'; ch.contractId = null; ch.dualPricePct = 0; }
+        st.storefronts.forEach(function (f) { if (f.platformId === c.platformId) { f.status = '已下线'; f.dualPricePct = 0; f.dualPrice = false; } });
+        st.campaigns.forEach(function (x) { if (x.platformId === c.platformId && x.status === '进行中') { x.status = '已结束'; x.endedDay = d; } });
+        st.bids.forEach(function (x) { if (x.platformId === c.platformId && x.status === '进行中') { x.status = '已结束'; x.endedDay = d; } });
         platEvent(st, '合同到期', (PLAT_PROFILES[c.platformId] ? PLAT_PROFILES[c.platformId].name : c.platformId) + ' 合同到期，线上店已下线，未结款项仍按原账期结清');
       }
     });
+    platExpireCampaignsBids(st, d);
     platSyncSelfOrders(st);
     platRecomputeAll(st, d);
     platSettleDue(d); // 到期检查：批次到期日 ≤ 当日即结算（逐日推进，快进一致）
@@ -38012,17 +38731,22 @@ function platInstall() {
       GAME.sel.platTierFor = function (pid, opts) { var n = platNegotiate(pid, opts); return n ? n.tier : null; };
       GAME.sel.platNegotiate = platNegotiate;
       GAME.sel.platSplitCounts = platSplitCounts;
+      GAME.sel.platCampaignCost = platCampaignCost;
+      GAME.sel.platActiveCampaign = platActiveCampaign;
+      GAME.sel.platActiveBid = platActiveBid;
+      GAME.sel.platTerminatePenalty = platTerminatePenalty;
+      GAME.sel.platDualPricePct = platDualPricePct;
     }
     if (GAME.mut && !GAME.mut.platforms) {
       GAME.mut.platforms = {
         signContract: function (pid, opts) { return platSignContract(pid, opts); },
         renegotiate: function (pid) { return platRenegotiate(pid); },
         terminate: function (pid) { return platTerminate(pid); },
-        setCampaign: function () { return platSetCampaign(); },
-        endCampaign: function () { return platEndCampaign(); },
-        placeBid: function () { return platPlaceBid(); },
+        setCampaign: function (pid, kind) { return platSetCampaign(pid, kind); },
+        endCampaign: function (pid) { return platEndCampaign(pid); },
+        placeBid: function (pid, amount) { return platPlaceBid(pid, amount); },
         setFulfillMode: function (sid, pid, mode) { return platSetFulfillMode(sid, pid, mode); },
-        setDualPrice: function () { return platSetDualPrice(); },
+        setDualPrice: function (pid, pct) { return platSetDualPrice(pid, pct); },
         settleDue: function (day) { return platSettleDue(day); },
         generateOrders: function (sid, pid, n, opts) { return platGenerateOrders(sid, pid, n, opts); },
         fromFlow: function (store, d) { return platFromFlow(store, d); },
@@ -38041,6 +38765,8 @@ try {
 /* ================= 界面：配送管理中心「平台运营」模块 + 单店平台店块 =================
  * 文案只写平台名、费率、账期、评分、单量、到期天数这些经营事实。 */
 var platTab = 'meituan';
+var platConfirmTerminate = null; // 解约两段确认：先点一次亮出后果，再点一次才真解约
+function platToast(text) { try { if (typeof toastMsg === 'function') toastMsg(text); } catch (e) {} }
 function platKpiRow(cards) {
   return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
 }
@@ -38055,10 +38781,33 @@ function platCenterHome(el, B, d) {
     var rate = platTakeRate(ch.id);
     var rows;
     if (c && c.status === '生效') {
+      var camp = platActiveCampaign(ch.id, day);
+      var bid = platActiveBid(ch.id, day);
+      var dual = platDualPricePct(ch.id);
+      var penalty = platTerminatePenalty(ch.id);
       rows = '<div class="kvR"><span>合同</span><b>' + c.tier + ' 档 · 技术服务费 ' + c.commission + '%</b></div>' +
         '<div class="kvR"><span>到期</span><b>' + platFmtDate(c.expireDay) + '（还有 ' + Math.max(0, c.expireDay - day) + ' 天）</b></div>' +
         '<div class="kvR"><span>结算账期</span><b>' + (ch.id === 'meituan' ? '每周结一次，T+7 到账' : 'T+3 到账') + '</b></div>' +
-        '<div class="kvR"><span>近 30 天实际抽佣</span><b>' + (rate ? (rate * 100).toFixed(1) + '%' : '暂无平台单') + '</b></div>';
+        '<div class="kvR"><span>近 30 天实际抽佣</span><b>' + (rate ? (rate * 100).toFixed(1) + '%' : '暂无平台单') + '</b></div>' +
+        (camp
+          ? '<div class="kvR"><span>活动</span><b>「' + camp.label + '」跑到 ' + platFmtDate(camp.endDay) + '（还有 ' + (camp.endDay - day + 1) + ' 天）</b></div>' +
+            '<button class="actBtn" data-platendcamp="' + ch.id + '">提前结束活动 · 已投预算不退</button>'
+          : '<button class="actBtn" data-platcamp="' + ch.id + ':manjian">发「满30减6」活动 · 7 天 · 预算 ' + platMoney(platCampaignCost(ch.id, 'manjian')) + '</button>' +
+            '<button class="actBtn" data-platcamp="' + ch.id + ':freedeliv">发「免配送费」活动 · 5 天 · 预算 ' + platMoney(platCampaignCost(ch.id, 'freedeliv')) + '</button>') +
+        (bid
+          ? '<div class="kvR"><span>竞价排名</span><b>出价 ' + platMoney(bid.amount) + '，靠前到 ' + platFmtDate(bid.endDay) + '，逐日变弱</b></div>'
+          : '<button class="actBtn" data-platbid="' + ch.id + ':6000">竞价排名 3 天 · 出价 ¥6,000</button>' +
+            '<button class="actBtn" data-platbid="' + ch.id + ':12000">竞价排名 3 天 · 出价 ¥12,000 · 位置更靠前</button>') +
+        '<div class="kvR"><span>外卖价</span><b>' + (dual ? '比堂食高 ' + dual + '%，每单多赚、单量会少一些' : '与堂食同价') + '</b></div>' +
+        PLAT_PARAMS.dualPriceSteps.filter(function (p) { return p !== dual; }).map(function (p) {
+          return '<button class="actBtn" data-platdual="' + ch.id + ':' + p + '">' + (p ? '外卖价改高 ' + p + '% · 单量少一些' : '外卖价改回与堂食同价') + '</button>';
+        }).join('') +
+        (typeof c.renegNextDay === 'number' && day < c.renegNextDay
+          ? '<div class="kvR"><span>谈抽成</span><b>' + platFmtDate(c.renegNextDay) + '以后再谈</b></div>'
+          : '<button class="actBtn" data-platreneg="' + ch.id + '">谈抽成下调 · 商务费用 ' + platMoney(PLAT_PARAMS.renegFee) + ' · 谈成降 0.4 个百分点</button>') +
+        '<button class="actBtn" data-platterm="' + ch.id + '">' + (platConfirmTerminate === ch.id
+          ? '再点一次确认解约 · 付违约金 ' + platMoney(penalty) + '，线上店下线'
+          : '提前解约 · 违约金 ' + platMoney(penalty) + ' · 未结款照常到账') + '</button>';
     } else {
       rows = '<div class="kvR"><span>现在能谈到</span><b>' + nego.tier + ' 档 · 技术服务费 ' + nego.commission + '%</b></div>' +
         '<div class="kvR"><span>结算账期</span><b>' + (ch.id === 'meituan' ? '每周结一次，T+7 到账' : 'T+3 到账') + '</b></div>' +
@@ -38081,6 +38830,50 @@ function platCenterHome(el, B, d) {
     (evRows ? '<div class="miniCard glass" style="margin-top:10px"><h4>平台往来</h4>' + evRows + '</div>' : '');
   el.querySelectorAll('[data-platsign]').forEach(function (b) {
     b.addEventListener('click', function () { platSignContract(b.dataset.platsign, {}); platCenterHome(el, B, d); });
+  });
+  function platAct(result, okText) {
+    if (!result || !result.ok) { platToast(result && result.reason ? result.reason : '这一步没办成。'); }
+    else if (okText) platToast(okText);
+    platCenterHome(el, B, d);
+  }
+  el.querySelectorAll('[data-platcamp]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = b.dataset.platcamp.split(':');
+      var r = platSetCampaign(parts[0], parts[1]);
+      platAct(r, r && r.ok ? '✔ 「' + r.campaign.label + '」已上线，' + r.campaign.days + ' 天，预算 ' + platMoney(r.cost) + ' 已付。' : null);
+    });
+  });
+  el.querySelectorAll('[data-platendcamp]').forEach(function (b) {
+    b.addEventListener('click', function () { platAct(platEndCampaign(b.dataset.platendcamp), '活动已提前结束。'); });
+  });
+  el.querySelectorAll('[data-platbid]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = b.dataset.platbid.split(':');
+      var r = platPlaceBid(parts[0], +parts[1]);
+      platAct(r, r && r.ok ? '✔ 已出价 ' + platMoney(r.cost) + '，排名靠前 3 天，逐日变弱。' : null);
+    });
+  });
+  el.querySelectorAll('[data-platdual]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = b.dataset.platdual.split(':');
+      var r = platSetDualPrice(parts[0], +parts[1]);
+      platAct(r, r && r.ok ? (r.pct ? '✔ 外卖价已改高 ' + r.pct + '%，每单多赚、单量会少一些。' : '✔ 外卖价已改回与堂食同价。') : null);
+    });
+  });
+  el.querySelectorAll('[data-platreneg]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = platRenegotiate(b.dataset.platreneg);
+      platAct(r, r && r.ok ? (r.success ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '没谈下来，费率还是 ' + r.commission + '%，商务费用已花。') : null);
+    });
+  });
+  el.querySelectorAll('[data-platterm]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pid = b.dataset.platterm;
+      if (platConfirmTerminate !== pid) { platConfirmTerminate = pid; platCenterHome(el, B, d); return; }
+      platConfirmTerminate = null;
+      var r = platTerminate(pid);
+      platAct(r, r && r.ok ? '✔ 已解约，违约金 ' + platMoney(r.penalty) + ' 已付，线上店下线，未结款照常到账。' : null);
+    });
   });
 }
 /* 单店平台店块数据口：返回 HTML 串，供门店工作台配送块下方嵌入（挂靠见 SPLICE）。 */

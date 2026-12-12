@@ -523,7 +523,7 @@ test('裁决 1(b)：宽限期内结案的处罚期满后不进梯度（公示仍
 
 /* ================= R8 · save.js 与老档 ================= */
 
-test('R8 save.js 老档恢复：v2.4 导出档读入 v2.18，进行中危机按剩余天数恢复、无 byCity 重建、版本 v2.18、格式仍 1', () => {
+test('R8 save.js 老档恢复：v2.4 导出档读入 v2.19，进行中危机按剩余天数恢复、无 byCity 重建、版本 v2.19、格式仍 1', () => {
   // —— 上下文 A：造一份 v2.4 口径的导出档（进行中 L3 危机 + 空台账）——
   const a = newGame(251);
   loadSaveLib(a);
@@ -557,7 +557,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.18，进行中危机按�
   expect(ev(a, '__w.ok')).toBe(true);
   const raw = JSON.parse(stA._map['twin_save_v1']);
   expect(raw.format).toBe(1);
-  expect(raw.gameVersion).toBe('v2.18');
+  expect(raw.gameVersion).toBe('v2.19');
   expect(raw.savedDay).toBe(258);
   // 降级为 v2.4 导出档：版本号改回 v2.4，删掉 v2.4 才有的 byCity（老档口径）
   raw.gameVersion = 'v2.4';
@@ -579,7 +579,7 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.18，进行中危机按�
   expect(ev(b, '__r.restored')).toBe(true);
   expect(ev(b, '__r.format')).toBe(1);
   expect(ev(b, 'TWIN_SAVE_FORMAT')).toBe(1);
-  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v2.18');
+  expect(ev(b, 'TWIN_GAME_VERSION')).toBe('v2.19');
   // ① 进行中危机窗口按剩余天数恢复，不立即判到期
   const caseAfter = caseById(b, m.id);
   expect(caseAfter).toBeTruthy();
@@ -600,13 +600,13 @@ test('R8 save.js 老档恢复：v2.4 导出档读入 v2.18，进行中危机按�
     crisis: crisisState().active.map(c => ({ id: c.id, kind: c.kind, sub: c.sub, level: c.level, state: c.state, deadlineDay: c.deadlineDay }))
   })`));
   expect(snapAfter).toEqual(snapBefore);
-  // ③ 版本显示 v2.18、手动保存 toast 为「· v2.18」；④ 格式仍为 1
+  // ③ 版本显示 v2.19、手动保存 toast 为「· v2.19」；④ 格式仍为 1
   ev(b, `globalThis.__w2 = twinSaveManual(__st);`);
   expect(ev(b, '__w2.ok')).toBe(true);
-  expect(ev(b, '__w2.gameVersion')).toBe('v2.18');
+  expect(ev(b, '__w2.gameVersion')).toBe('v2.19');
   expect(ev(b, '__w2.format')).toBe(1);
   const savedNow = JSON.parse(ev(b, '__raw'));
-  expect(savedNow.gameVersion).toBe('v2.18');
+  expect(savedNow.gameVersion).toBe('v2.19');
   expect(savedNow.format).toBe(1);
   expect(savedNow.savedDay).toBe(258);
   expect(ev(b, `globalThis.__toasts.some(t => t.indexOf('· ' + TWIN_GAME_VERSION) >= 0)`)).toBe(true); // toast 读 TWIN_GAME_VERSION，断言跟常量走、不写死版本号

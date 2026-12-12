@@ -31,6 +31,9 @@
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
  * 客层 × 等级聚合批次记账。
+ * v2.19 会员运营台：入会活动 / 储值充值日 / 积分兑换周 / 处理退卡退款
+ * 四个入口进会员运营页（membOpPlan / membOpPreview / membOpRun），
+ * 人数金额确定性推导、带冷却，账全走上面既有真函数；二期桩不动。
  * 就绪旗 MEMBER_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 MEMB_PARAMS 参数区，可调数值集中于此。
  */
@@ -71,6 +74,22 @@ var MEMB_PARAMS = {
   groupDead: 30,                    // MEMB_GROUP_DEAD（二期）
   exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS（二期）
   birthdayCoupon: { normal: 10, silver: 20, gold: 30, black: 50 }, // MEMB_BIRTHDAY_COUPON
+  /* v2.19 会员运营台四动词定案数值（依据写在此处，函数内不散写）：
+   * 入会活动 ¥30,000/期——8 家店门口地推 + 首单礼约 ¥3,750/店，占开局现金
+   *   ¥265,700 约一成，是一笔要想一想的营销费；预计新入会 1,200 人，
+   *   获客成本约 ¥25/人，人数按现有客层构成拆分；14 天冷却防连点刷人。
+   * 储值充值日——沿用既有充值档「充 500 送 60」（赠送率 12%，在两成红线内），
+   *   预计现有会员的 0.2% 来充（种子态约 248 人、收现金约 ¥12.4 万、储值
+   *   负债多 ¥13.9 万），人数随会员总数走、确定性口径；30 天冷却，
+   *   防把会员的钱当提款机月月抽。覆盖倍数等红线仍由既有校验硬拦。
+   * 积分兑换周——预计会员用掉未用积分的 25%，让利按 100 分 = ¥1 记让利账、
+   *   积分负债同额减少；未用积分不足 10,000 分（¥100）时不值得办；14 天冷却。
+   * 退卡退款——把一期退卡申请汇总办掉，退本金 = 本金池的 0.5%，
+   *   下限 ¥5,000、上限 ¥50,000；7 天一期，退款仍走既有 5 日到账与备付口径。 */
+  opsEnrollCost: 30000, opsEnrollMembers: 1200, opsEnrollCooldownDays: 14,
+  opsStoredPay: 500, opsStoredGift: 60, opsStoredJoinRate: 0.002, opsStoredCooldownDays: 30,
+  opsPointsRedeemRate: 0.25, opsPointsMinOutstanding: 10000, opsPointsCooldownDays: 14,
+  opsRefundRate: 0.005, opsRefundMin: 5000, opsRefundMax: 50000, opsRefundCooldownDays: 7,
   graceDays: 30,                    // 稿 §11：接管 / 读档后 30 天只演化不惩罚
   storedPayShareSeed: 0.25,         // 日结推导口径：会员消费中经储值支付的种子占比（推导用，集中于此）
   logCap: 120,                      // 会员大事记上限（稿 §2.1）
@@ -193,6 +212,7 @@ function memberState() {
       sleep: [],                           // 二期预留：沉睡批次
       churnWatch: [],                      // 二期预留：流失预警批次
       calendar: [],                        // 二期预留：节日节点排期
+      ops: membOpsSeed(),                  // v2.19 运营台：四动词上次办理日与办理次数（冷却与存档）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -217,6 +237,13 @@ function memberState() {
   if (!Array.isArray(st.churnWatch)) st.churnWatch = [];
   if (!Array.isArray(st.calendar)) st.calendar = [];
   if (!Array.isArray(st.log)) st.log = [];
+  /* v2.19 运营台字段：旧档没有 ops 时补齐默认值，不覆盖已有台账；
+   * lastDay 用远古哨兵表示「从没办过」，免得开局头几天被冷却误拦。 */
+  if (!st.ops || typeof st.ops !== 'object') st.ops = membOpsSeed();
+  ['enroll', 'stored', 'points', 'refund'].forEach(function (k) {
+    if (typeof st.ops[k + 'LastDay'] !== 'number') st.ops[k + 'LastDay'] = -10000;
+    if (typeof st.ops[k + 'Runs'] !== 'number') st.ops[k + 'Runs'] = 0;
+  });
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   return st;
@@ -497,13 +524,18 @@ function membStoredCampaignCheck(giftRate, opts) {
   return { ok: true };
 }
 /* 充值：现金只进本金（走 money.earn），负债 += 本金 + 赠额（稿 §5.4）。
- * 单卡限额：本次充值视为一张记名卡入账，卡面 = 本金 + 赠额 > ¥5,000 拦。 */
+ * 单卡限额：本次充值视为一张记名卡入账，卡面 = 本金 + 赠额 > ¥5,000 拦。
+ * v2.19 批量口径：opts.batchCards = 本次汇总的卡张数（充值日活动多人
+ * 同档充值汇总一笔入账），限额按每张卡面算、发卡数按张数记；不传时
+ * 与旧行为完全一致（一笔一张）。 */
 function membStoredCharge(yuan, giftYuan, opts) {
   opts = opts || {};
   yuan = membR2(yuan); giftYuan = membR2(giftYuan || 0);
   if (!(yuan > 0) || giftYuan < 0) return { ok: false, reason: '充值金额不对' };
   var st = memberState();
-  if (yuan + giftYuan > MEMB_PARAMS.cardLimit) {
+  var batchCards = Math.max(1, Math.floor(+opts.batchCards || 1));
+  var perCard = (yuan + giftYuan) / batchCards;
+  if (perCard > MEMB_PARAMS.cardLimit) {
     membCreditSignal('单张记名卡超过 ¥5,000 上限，已拦下');
     return { ok: false, code: 'cardLimit', reason: '单张记名卡最多存 ¥5,000' };
   }
@@ -518,8 +550,8 @@ function membStoredCharge(yuan, giftYuan, opts) {
   st.stored.principal = membR2(st.stored.principal + yuan);
   st.stored.gift = membR2(st.stored.gift + giftYuan);
   st.stored.balance = membR2(st.stored.balance + yuan + giftYuan);
-  st.stored.cards += 1;
-  st.stored.maxCard = Math.max(st.stored.maxCard, yuan + giftYuan);
+  st.stored.cards += batchCards;
+  st.stored.maxCard = Math.max(st.stored.maxCard, membR2(perCard));
   var f = membFlowTouch(st, membDay());
   f.chargedPrincipal = membR2(f.chargedPrincipal + yuan);
   f.chargedGift = membR2(f.chargedGift + giftYuan);
@@ -693,6 +725,171 @@ function membReconcile() {
   return out;
 }
 
+/* ================= v2.19 会员运营台：四个可办的动词 =================
+ * 入会活动 / 储值充值日 / 积分兑换周 / 处理退卡退款。此前这四件事只有
+ * 账、没有入口；现在老板能在会员运营页亲手办，账仍走既有真函数：
+ * 现金只走 GAME.mut.money，入会走 membEnroll，充值走
+ * membStoredCampaignCheck + membStoredCharge，积分走 membPointsRedeem，
+ * 退卡走 membStoredRefund（5 日到账与备付口径不绕过）。
+ * 人数与金额一律确定性口径：挂现有会员总数 / 客层构成 / 积分未用 /
+ * 本金池推导，不掷骰子；同状态同结果，确认框里写的就是办成的。
+ * membOpPlan 只读算账（渲染与确认共用一份数）；membOpPreview 只读
+ * 预检（不调用会记风险信号的校验，免得看一眼就留痕）；membOpRun
+ * 才真办，冷却与办理次数记进 st.ops 随存档走。 */
+var MEMB_OPS = {
+  enroll: { name: '入会活动', btn: '办一期入会活动', cooldown: function () { return MEMB_PARAMS.opsEnrollCooldownDays; } },
+  stored: { name: '储值充值日', btn: '办储值充值日', cooldown: function () { return MEMB_PARAMS.opsStoredCooldownDays; } },
+  points: { name: '积分兑换周', btn: '办积分兑换周', cooldown: function () { return MEMB_PARAMS.opsPointsCooldownDays; } },
+  refund: { name: '退卡退款', btn: '处理退卡退款', cooldown: function () { return MEMB_PARAMS.opsRefundCooldownDays; } },
+};
+function membOpsSeed() {
+  return {
+    enrollLastDay: -10000, enrollRuns: 0,
+    storedLastDay: -10000, storedRuns: 0,
+    pointsLastDay: -10000, pointsRuns: 0,
+    refundLastDay: -10000, refundRuns: 0,
+  };
+}
+function membOpCooldownLeft(kind) {
+  var st = memberState();
+  var cd = MEMB_OPS[kind].cooldown();
+  var left = cd - (membDay() - st.ops[kind + 'LastDay']);
+  return left > 0 ? left : 0;
+}
+function membOpPlan(kind) {
+  var st = memberState();
+  var P = MEMB_PARAMS;
+  if (kind === 'enroll') {
+    /* 新会员按现有客层构成拆，余数归上班族（与种子拆分同口径） */
+    var bySeg = {}, assigned = 0;
+    MEMB_SEGS.forEach(function (sg) { bySeg[sg] = Math.round(P.opsEnrollMembers * (st.bySeg[sg] || 0)); assigned += bySeg[sg]; });
+    bySeg.office += (P.opsEnrollMembers - assigned);
+    return { kind: kind, cost: P.opsEnrollCost, members: P.opsEnrollMembers, bySeg: bySeg };
+  }
+  if (kind === 'stored') {
+    var people = Math.max(1, Math.floor(st.total * P.opsStoredJoinRate));
+    return {
+      kind: kind, people: people, payEach: P.opsStoredPay, giftEach: P.opsStoredGift,
+      principal: people * P.opsStoredPay, gift: people * P.opsStoredGift,
+      giftRate: P.opsStoredGift / P.opsStoredPay,
+    };
+  }
+  if (kind === 'points') {
+    var outstanding = membPointsOutstanding(st);
+    var redeem = Math.floor(outstanding * P.opsPointsRedeemRate);
+    return { kind: kind, outstanding: outstanding, redeem: redeem, valueYuan: membR2(redeem / P.pointsPerYuanValue) };
+  }
+  if (kind === 'refund') {
+    var pool = membR2(st.stored.principal + st.stored.seedEstimated);
+    var amount = Math.round(pool * P.opsRefundRate);
+    amount = Math.max(P.opsRefundMin, Math.min(P.opsRefundMax, amount));
+    amount = Math.min(amount, Math.floor(pool));
+    return { kind: kind, pool: pool, amount: amount };
+  }
+  return null;
+}
+/* 只读预检：冷却 / 现金 / 红线镜像。红线三条与 membStoredCampaignCheck
+ * 同口径只读复述，真正办时仍由既有校验把关并留痕。 */
+function membOpPreview(kind) {
+  if (!MEMB_OPS[kind]) return { ok: false, reason: '没这件事' };
+  var st = memberState();
+  var plan = membOpPlan(kind);
+  var left = membOpCooldownLeft(kind);
+  if (left > 0) {
+    return { ok: false, plan: plan, cooldownLeft: left, reason: '上一期' + MEMB_OPS[kind].name + '刚办过，歇 ' + left + ' 天再办，免得会员看腻了' };
+  }
+  if (kind === 'enroll' && membCash() < plan.cost) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，办一期入会活动要 ' + membMoney(plan.cost) + '，先等现金回上来' };
+  }
+  if (kind === 'stored') {
+    if (plan.giftRate > MEMB_PARAMS.storedGiftCap + 1e-9) return { ok: false, plan: plan, reason: '赠得太多，充返送礼最多送到两成' };
+    if (membStoredCoverage() < MEMB_PARAMS.storedCoverMin) {
+      return { ok: false, plan: plan, reason: '手里的现金盖不住会员储值，先停一停新充值，等会员慢慢花掉或现金回上来再办' };
+    }
+    if (typeof st.rev12mYuan === 'number' && st.rev12mYuan > 0 && st.stored.balance / st.rev12mYuan > MEMB_PARAMS.storedRevenueCap) {
+      return { ok: false, plan: plan, reason: '会员储值已经攒得太多，暂时不能再办充返' };
+    }
+  }
+  if (kind === 'points' && plan.outstanding < MEMB_PARAMS.opsPointsMinOutstanding) {
+    return { ok: false, plan: plan, reason: '会员攒着的积分还太少（' + plan.outstanding.toLocaleString() + ' 分），等大家多攒一阵再办兑换周' };
+  }
+  if (kind === 'refund' && !(plan.amount > 0)) {
+    return { ok: false, plan: plan, reason: '卡里已经没有能退的本金了' };
+  }
+  return { ok: true, plan: plan };
+}
+function membOpDone(st, kind) {
+  st.ops[kind + 'LastDay'] = membDay();
+  st.ops[kind + 'Runs'] += 1;
+}
+function membOpRun(kind) {
+  var pre = membOpPreview(kind);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  if (kind === 'enroll') {
+    var paid = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+        paid = GAME.mut.money.spend(plan.cost, '会员入会活动');
+      }
+    } catch (e) { paid = false; }
+    if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，活动先不办了' };
+    MEMB_SEGS.forEach(function (sg) { if (plan.bySeg[sg] > 0) membEnroll(plan.bySeg[sg], sg, 'normal'); });
+    membOpDone(st, kind);
+    var segTxt = MEMB_SEGS.filter(function (sg) { return plan.bySeg[sg] > 0; })
+      .map(function (sg) { return MEMB_SEG_NAMES[sg] + ' ' + plan.bySeg[sg].toLocaleString() + ' 人'; }).join('、');
+    membLog(st, '入会活动', '办了一期入会活动，花了 ' + membMoney(plan.cost) + '，新来 ' + plan.members.toLocaleString() + ' 位注册会员（' + segTxt + '）');
+    return { ok: true, plan: plan, note: '新来 ' + plan.members.toLocaleString() + ' 位注册会员，会员总数到了 ' + st.total.toLocaleString() + ' 人' };
+  }
+  if (kind === 'stored') {
+    var chk = membStoredCampaignCheck(plan.giftRate, {});
+    if (!chk.ok) return { ok: false, plan: plan, reason: chk.reason };
+    var ch = membStoredCharge(plan.principal, plan.gift, { batchCards: plan.people });
+    if (!ch.ok) return { ok: false, plan: plan, reason: ch.reason };
+    membOpDone(st, kind);
+    membLog(st, '储值充值日', '办了储值充值日，充 ' + membMoney(plan.payEach) + ' 送 ' + membMoney(plan.giftEach) + '，' + plan.people.toLocaleString() + ' 位会员来充，公司收进现金 ' + membMoney(plan.principal) + '，卡里多欠会员 ' + membMoney(plan.principal + plan.gift));
+    return { ok: true, plan: plan, note: plan.people.toLocaleString() + ' 位会员充了卡，收进现金 ' + membMoney(plan.principal) + '，会员卡里还没花的钱到了 ' + membMoney(st.stored.balance) };
+  }
+  if (kind === 'points') {
+    var rd = membPointsRedeem(plan.redeem, { kind: 'dish' }); // 换菜换券，不受一单抵两成的限
+    if (!rd.ok) return { ok: false, plan: plan, reason: rd.reason };
+    /* 让利成本记既有让利账（收入抵减口径）：本月 / 累计 / 按等级人口拆，
+     * 分位余数归注册会员，保证各级之和 = 本次让利（对账恒等不破）。 */
+    var mk = membMonthKey(membDay());
+    if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
+    st.concession.monthYuan = membR2(st.concession.monthYuan + rd.valueYuan);
+    st.concession.totalYuan = membR2(st.concession.totalYuan + rd.valueYuan);
+    var splitLeft = rd.valueYuan;
+    MEMB_TIERS.slice(1).forEach(function (t) {
+      var share = st.total > 0 ? membR2(rd.valueYuan * ((st.byTier[t] || 0) / st.total)) : 0;
+      st.concession.byTier[t] = membR2((st.concession.byTier[t] || 0) + share);
+      splitLeft = membR2(splitLeft - share);
+    });
+    st.concession.byTier.normal = membR2((st.concession.byTier.normal || 0) + splitLeft);
+    membOpDone(st, kind);
+    membLog(st, '积分兑换周', '办了积分兑换周，会员用掉 ' + plan.redeem.toLocaleString() + ' 积分换菜换券，让利 ' + membMoney(rd.valueYuan) + '，还欠会员的积分账少了这么多');
+    return { ok: true, plan: plan, note: '会员用掉 ' + plan.redeem.toLocaleString() + ' 积分，让利 ' + membMoney(rd.valueYuan) + '，还欠着会员 ' + membMoney(st.points.liabilityYuan) + ' 的积分' };
+  }
+  if (kind === 'refund') {
+    var rf = membStoredRefund(plan.amount); // 本金退、赠额废、5 日到账、备付口径全走既有路
+    if (!rf.ok) return { ok: false, plan: plan, reason: rf.reason };
+    membOpDone(st, kind);
+    return { ok: true, plan: plan, note: '退卡办好了，本金 ' + membMoney(rf.principal) + ' 将在 5 天内到账' + (rf.giftVoid > 0 ? '，送的 ' + membMoney(rf.giftVoid) + ' 一并作废' : '') };
+  }
+  return { ok: false, reason: '没这件事' };
+}
+/* 确认框文案：金额与后果写清，数与 membOpPlan 同一份 */
+function membOpConfirmText(kind) {
+  var plan = membOpPlan(kind);
+  if (!plan) return '';
+  if (kind === 'enroll') return '办一期入会活动？\n各店门口和商圈里招新，要花 ' + membMoney(plan.cost) + ' 现金，预计新来约 ' + plan.members.toLocaleString() + ' 位注册会员。\n办完要歇 ' + MEMB_PARAMS.opsEnrollCooldownDays + ' 天才能再办下一期。';
+  if (kind === 'stored') return '办储值充值日？\n充 ' + membMoney(plan.payEach) + ' 送 ' + membMoney(plan.giftEach) + '，预计约 ' + plan.people.toLocaleString() + ' 位会员来充。\n公司先收进现金 ' + membMoney(plan.principal) + '，但会员卡里会多欠 ' + membMoney(plan.principal + plan.gift) + '，以后他们来吃饭花掉、或退卡时都要认。\n办完要歇 ' + MEMB_PARAMS.opsStoredCooldownDays + ' 天才能再办。';
+  if (kind === 'points') return '办积分兑换周？\n让会员拿攒着的积分换菜换券，预计用掉 ' + plan.redeem.toLocaleString() + ' 分，等于让利 ' + membMoney(plan.valueYuan) + '。\n还欠会员的积分账会同额减少。办完要歇 ' + MEMB_PARAMS.opsPointsCooldownDays + ' 天才能再办。';
+  if (kind === 'refund') return '处理退卡退款？\n把这阵子申请退卡的会员办了：退本金 ' + membMoney(plan.amount) + '，当初送的部分一并作废。\n钱在 5 天内从公司现金里出账到会员手里。';
+  return '';
+}
+
 /* ================= 二期预留 mut（只登记，不产生效果） ================= */
 function membCommunityAction(storeId, kind) { return { ok: false, phase: 2, reason: '店群运营二期开放' }; }
 function membRecallStart(batchId, couponYuan) { return { ok: false, phase: 2, reason: '沉睡召回二期开放' }; }
@@ -736,6 +933,8 @@ function memberInstall() {
         storedConsume: function (yuan) { return membStoredConsume(yuan); },
         storedRefund: function (yuan) { return membStoredRefund(yuan); },
         storedCampaignCheck: function (giftRate, opts) { return membStoredCampaignCheck(giftRate, opts); },
+        opsPreview: function (kind) { return membOpPreview(kind); },
+        opsRun: function (kind) { return membOpRun(kind); },
         setRev12m: function (yuan) { return membSetRev12m(yuan); },
         communityAction: function (storeId, kind) { return membCommunityAction(storeId, kind); },
         recallStart: function (batchId, couponYuan) { return membRecallStart(batchId, couponYuan); },
@@ -779,9 +978,30 @@ function memberCenterHome(el, B, d) {
   var recentLog = st.log.slice(-6).reverse().map(function (l) {
     return '<div style="font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line,#2a3444)">' + membFmtDate(l.day) + ' · ' + l.note + '</div>';
   }).join('');
+  /* v2.19 运营台：四件事的说明与按钮，数与确认框、真账同一份 plan */
+  var pEnroll = membOpPlan('enroll'), pStored = membOpPlan('stored'), pPoints = membOpPlan('points'), pRefund = membOpPlan('refund');
+  function opRow(kind, title, desc) {
+    var left = membOpCooldownLeft(kind);
+    var btn = left > 0
+      ? '<button class="actBtn" disabled style="opacity:.55">歇一歇 · ' + left + ' 天后再办</button>'
+      : '<button class="actBtn" data-memb-act="' + kind + '">' + MEMB_OPS[kind].btn + '</button>';
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">' + title + '</b><br><span style="color:var(--mut)">' + desc + '</span></div>' +
+      '<div>' + btn + '</div></div>';
+  }
+  var opsCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>这阵子办点什么</span></div>' +
+    opRow('enroll', '入会活动', '在各店门口和商圈里招新，花 ' + membMoney(pEnroll.cost) + ' 现金，预计新来约 ' + pEnroll.members.toLocaleString() + ' 位注册会员。') +
+    opRow('stored', '储值充值日', '充 ' + membMoney(pStored.payEach) + ' 送 ' + membMoney(pStored.giftEach) + '，预计约 ' + pStored.people.toLocaleString() + ' 位会员来充，先收进现金 ' + membMoney(pStored.principal) + '，卡里多欠会员 ' + membMoney(pStored.principal + pStored.gift) + '。' +
+      (membStoredCoverage() < MEMB_PARAMS.storedCoverMin ? '眼下现金盖不住会员储值，这件事先办不了。' : '')) +
+    opRow('points', '积分兑换周', pPoints.outstanding > 0
+      ? '让会员拿攒着的积分换菜换券，预计用掉 ' + pPoints.redeem.toLocaleString() + ' 分，等于让利 ' + membMoney(pPoints.valueYuan) + '，欠会员的积分账同额减少。'
+      : '会员还没攒下多少积分，等大家多来吃几顿、积分攒起来了再办。') +
+    opRow('refund', '退卡退款', '把这阵子申请退卡的会员办了，退本金约 ' + membMoney(pRefund.amount) + '，送的部分作废，5 天内到账。') +
+    '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
+    opsCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -810,6 +1030,24 @@ function memberCenterHome(el, B, d) {
     '</div>' +
     '<div style="margin-top:12px"><div style="font-size:13px;font-weight:700;margin-bottom:4px">最近的会员大事</div>' +
     (recentLog || '<div style="font-size:12px;color:var(--mut)">最近没什么动静，会员照常来、照常花。</div>') + '</div>';
+  /* 运营台按钮：先预检（办不了直接说清原因），再确认金额与后果，
+   * 办成或办不成都有回话，办完重画本页看新账。 */
+  if (typeof el.querySelectorAll === 'function') {
+    el.querySelectorAll('[data-memb-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.dataset.membAct;
+        function say(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+        var pre = membOpPreview(kind);
+        if (!pre.ok) { say(pre.reason); return; }
+        var sure = true;
+        try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = window.confirm(membOpConfirmText(kind)); } catch (e) { sure = true; }
+        if (!sure) return;
+        var r = membOpRun(kind);
+        say(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+  }
 }
 
 MEMBER_READY = true; // 本文件全部执行完，常量与函数都已就位
