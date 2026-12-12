@@ -15,6 +15,11 @@
  *   · 裁决三分支：通过等玩家晋级；不达线再观察 7 天（最多 2 次）/
  *     换一家店再试（限 1 次）/ 牌子先收着。晋级首店筹备金 ¥180,000、
  *     筹备 14 天真扣现金入品牌账，到期转待选址开业（不假装已开店）。
+ *   · v2.22 选址开业做实：待选址时给 3 个可选点位（档口所在城市的
+ *     扩张商圈、业态面积基准、月租 = 面积 × ¥120 与日结算同口径），
+ *     开业把 ¥180,000 筹备金真花掉记品牌账流水（装修 ¥86,000 +
+ *     设备首批 ¥30,000 + 押金 2 个月租 + 余下首批物料/培训/开业
+ *     活动），新店经 GAME.mut.stores.add 真实并入经营系统。
  *   · 负责人任命校验在职与一人一牌，headHistory 记去向；候选人
  *     brandHeadCandidates 从真实花名册选运营/战略/品牌相关在职者。
  *   · 并购接纳 mut.brands.acceptHandover(h)（组长定案①）。
@@ -38,6 +43,14 @@ var BRAND_PARAMS = {
   freezeRatio: 1.10,          // 花的钱超批的上限一成，钱先停住等评审
   firstStoreBudget: 180000,   // 独立首店筹备金（定案 ¥180,000）
   firstStoreDays: 14,         // 首店筹备期（定案 14 天）
+  firstStoreFitOut: 86000,    // 首店装修（expand 单店投资口径：装修 ¥86,000）
+  firstStoreEquipment: 30000, // 首店设备首批（expand 单店投资口径：设备 ¥30,000）
+  firstStoreDepositMonths: 2, // 首店押金 = 月租 × 2 个月（finance 租赁押金口径）
+  rentPerSqm: 120,            // 月租 = 面积 × ¥120/㎡（sim 日租金 / finance 同口径）
+  firstStoreSiteCount: 3,     // 待选址时给玩家看的可选点位数
+  /* 首店面积基准：茶饮/烘焙/粉面小馆取 expand 业态面积基准（粉面 120），
+   * 预制菜零售是小店面零售，取 80㎡（烘焙/粉面面积区间下限同值） */
+  firstStoreAreaBase: { '茶饮': 60, '烘焙': 120, '粉面小馆': 120, '预制菜零售': 80 },
   tmMinDays: 30,              // 商标申请到批下来的天数下限（30–60 天）
   tmMaxDays: 60,              // 商标申请到批下来的天数上限
   menuSlots: { pilot: 4, store: 8, main: 12 }, // 菜单位预留
@@ -66,7 +79,7 @@ var BRAND_NAME_POOL = {
 var BRAND_RIVAL_NAMES_FALLBACK = ['粤陈记', '味先生', '老广记', '点都德式茶楼'];
 /* 读音近似字组（§3.2）：同组字互换视为读音近似（如 陈/臣/辰/晨） */
 var BRAND_SOUND_GROUPS = ['陈臣辰晨', '记纪继', '家加嘉', '味未卫', '广光', '德得', '都读', '茶察', '鲜先', '麦脉', '禾和河', '山汕', '州洲', '云芸', '光广', '田甜', '香乡', '里理', '坊方', '铺浦', '集吉'];
-var BRAND_STAGE_NAMES = { pilot: '档口试点', first: '首店筹备', replicate: '刚接手', scale: '店面不少', mature: '当家品牌', watch: '等负责人', closed: '已停牌', shelved: '牌子先收着' };
+var BRAND_STAGE_NAMES = { pilot: '档口试点', first: '独立首店', replicate: '刚接手', scale: '店面不少', mature: '当家品牌', watch: '等负责人', closed: '已停牌', shelved: '牌子先收着' };
 
 /* ================= 工具 ================= */
 function brandDay() {
@@ -206,6 +219,14 @@ function brandNormalize(b, day) {
   if (!Array.isArray(b.headHistory)) b.headHistory = [];
   if (b.headSinceDay === undefined) b.headSinceDay = null;
   if (b.firstStore === undefined) b.firstStore = null;
+  if (b.firstStore && typeof b.firstStore === 'object') {
+    /* 旧档停在待选址开业：缺的字段补齐，选址入口照常能用，不丢档 */
+    if (!b.firstStore.status) b.firstStore.status = '待选址开业';
+    if (typeof b.firstStore.budget !== 'number') b.firstStore.budget = BRAND_PARAMS.firstStoreBudget;
+    if (b.firstStore.hostStoreId === undefined) b.firstStore.hostStoreId = (b.pilot ? b.pilot.hostStoreId : (b.pilotHostStoreId || null));
+    if (typeof b.firstStore.startDay !== 'number') b.firstStore.startDay = day;
+    if (typeof b.firstStore.readyDay !== 'number') b.firstStore.readyDay = b.firstStore.startDay;
+  }
   if (b.pilot && typeof b.pilot === 'object') {
     if (!Array.isArray(b.pilot.samples)) b.pilot.samples = [];
     if (typeof b.pilot.watchCount !== 'number') b.pilot.watchCount = 0;
@@ -316,7 +337,7 @@ function brandStageGate(brandId) {
   if (!b) return null;
   if (b.stage === 'pilot' || (b.pilot && !b.pilot.verdict)) return brandPilotGate(b);
   var line = b.stage === 'mature' ? '行无疆照常经营'
-    : b.stage === 'first' ? ((b.firstStore && b.firstStore.status === '待选址开业') ? '首店筹备好了，接下来选址开业' : '独立首店正在筹备')
+    : b.stage === 'first' ? ((b.firstStore && b.firstStore.status === '已开业') ? '首店已经开起来了，照常经营' : (b.firstStore && b.firstStore.status === '待选址开业') ? '首店筹备好了，接下来选址开业' : '独立首店正在筹备')
     : b.stage === 'shelved' ? '牌子先收着，商标留着'
     : b.stage === 'closed' ? '这个牌子已经停了'
     : b.stage === 'watch' ? '等新负责人到任'
@@ -865,6 +886,232 @@ function brandPromoteStage(brandId, toStage, opts) {
   return { ok: true, brand: b, firstStore: b.firstStore, funded: b.budget.funded, approved: b.budget.approved };
 }
 
+/* ================= 首店选址开业（v2.22） =================
+ * 点位口径全部接既有系统，不另编一套：
+ *   · 商圈取 expand 的 PLAN_CITIES（档口所在城市的扩张商圈表）；
+ *   · 面积取业态基准 ±10㎡（expand KIND_AREA_BASE 同值）；
+ *   · 月租 = 面积 × ¥120/㎡，与 sim 日租金（area×120/30）和 finance
+ *     月租口径一致，选址时看到的月租就是开业后真交的月租；
+ *   · 预计客流按 sim 客流式子估（座位 × 4.5 × 健康系数），评分
+ *     72–91 与既有候选铺位评分同区间，好点位开业状态也更好；
+ *   · 开业总花销正好 ¥180,000 筹备金：装修 ¥86,000 + 设备首批
+ *     ¥30,000（expand 单店投资口径）+ 押金 2 个月租（finance 租赁
+ *     押金口径）+ 余下首批物料/招聘培训/开业活动。首月租不预付，
+ *     开业后按月照常交（日结算已按天计租，预付会重复交）。
+ * 点位按品牌 id 确定性生成：同一牌子每次打开看到同一组点位，
+ * 旧档停在待选址开业加载后也能接着选。 */
+var BRAND_SITE_CITIES_FALLBACK = { '广州': ['科学城', '番禺大学城', '白云嘉禾', '海珠客村', '荔湾上下九', '天河员村', '黄埔大沙地', '越秀东山口', '海珠江南西', '番禺市桥', '白云同和', '增城新塘'], '深圳': ['海岸城', '福田中心', '南山科技园', '宝安中心', '龙岗大运', '罗湖东门'], '上海': ['陆家嘴', '静安寺', '五角场', '徐家汇', '虹桥', '闵行'], '北京': ['三里屯', '中关村', '望京', '西单', '朝阳大悦城', '通州'], '杭州': ['湖滨', '滨江', '西湖', '下沙'], '成都': ['太古里', '春熙路', '高新', '金牛'] };
+var BRAND_SITE_CENTER_FALLBACK = { '广州': [23.133, 113.330], '深圳': [22.543, 114.057], '上海': [31.230, 121.472], '北京': [39.904, 116.407], '杭州': [30.274, 120.155], '成都': [30.660, 104.066] };
+var BRAND_MGR_POOL = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
+function brandSiteCities() {
+  try { if (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES && PLAN_CITIES['广州']) return PLAN_CITIES; } catch (e) {}
+  return BRAND_SITE_CITIES_FALLBACK;
+}
+function brandFirstStoreCity(b) {
+  var hostId = (b.firstStore && b.firstStore.hostStoreId) || (b.pilot && b.pilot.hostStoreId) || b.pilotHostStoreId || null;
+  var host = hostId != null ? brandStoreById(hostId) : null;
+  var cities = brandSiteCities();
+  if (host && host.city && cities[host.city]) return host.city;
+  return '广州';
+}
+/* 首店店长：从既有店长名单里挑还没在带店的人，都在带店时按牌子轮一位 */
+function brandFirstStoreMgr(b) {
+  var busy = {};
+  try {
+    ((GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && s.mgr) busy[s.mgr] = true;
+    });
+  } catch (e) {}
+  for (var i = 0; i < BRAND_MGR_POOL.length; i++) if (!busy[BRAND_MGR_POOL[i]]) return BRAND_MGR_POOL[i];
+  return BRAND_MGR_POOL[Math.floor(brandHash01(b.id + '|mgr') * BRAND_MGR_POOL.length) % BRAND_MGR_POOL.length];
+}
+function brandFirstStoreSites(brandId) {
+  var b = brandById(brandId);
+  if (!b || b.id === 'main' || !b.firstStore) return [];
+  if (b.firstStore.status !== '待选址开业' && b.firstStore.status !== '筹备中') return [];
+  var city = brandFirstStoreCity(b);
+  var zones = (brandSiteCities()[city] || []).slice();
+  var occupied = {};
+  try {
+    ((GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && s.city === city && s.zone) occupied[s.zone] = true;
+    });
+  } catch (e) {}
+  zones.sort(function (x, y) {
+    return brandHash01(b.id + '|' + city + '|' + x) - brandHash01(b.id + '|' + city + '|' + y);
+  });
+  var picked = zones.filter(function (z) { return !occupied[z]; }).slice(0, BRAND_PARAMS.firstStoreSiteCount);
+  if (picked.length < BRAND_PARAMS.firstStoreSiteCount) {
+    zones.forEach(function (z) {
+      if (picked.length < BRAND_PARAMS.firstStoreSiteCount && picked.indexOf(z) < 0) picked.push(z);
+    });
+  }
+  var areaBase = BRAND_PARAMS.firstStoreAreaBase[b.kind] || 120;
+  var mgr = brandFirstStoreMgr(b);
+  var sites = picked.map(function (zone) {
+    var h1 = brandHash01(b.id + '|' + city + '|' + zone + '|area');
+    var h2 = brandHash01(b.id + '|' + city + '|' + zone + '|score');
+    var area = areaBase + (Math.floor(h1 * 3) - 1) * 10;
+    var score = 72 + Math.floor(h2 * 20); /* 72–91，与既有候选铺位评分同区间 */
+    var health = 82 + Math.round((score - 72) * 10 / 19);
+    var seats = brandClamp(Math.round(area * 0.45), 24, 90);
+    var staff = brandClamp(Math.round(area / 10), 8, 14);
+    var rentMonthly = area * BRAND_PARAMS.rentPerSqm;
+    var deposit = rentMonthly * BRAND_PARAMS.firstStoreDepositMonths;
+    var prep = BRAND_PARAMS.firstStoreBudget - BRAND_PARAMS.firstStoreFitOut - BRAND_PARAMS.firstStoreEquipment - deposit;
+    return {
+      siteId: city + '|' + zone, city: city, zone: zone, area: area, seats: seats,
+      staff: staff, mgr: mgr, score: score, health: health,
+      rentMonthly: rentMonthly, deposit: deposit,
+      fitOut: BRAND_PARAMS.firstStoreFitOut, equipment: BRAND_PARAMS.firstStoreEquipment,
+      prep: prep, totalCost: BRAND_PARAMS.firstStoreBudget,
+      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)),
+    };
+  });
+  sites.sort(function (x, y) { return y.score - x.score; });
+  return sites;
+}
+function brandDateText(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '第 ' + day + ' 天';
+}
+function brandOpenDateText() {
+  try { if (GAME && GAME.sel && GAME.sel.dateStr) return GAME.sel.dateStr(); } catch (e) {}
+  try { if (typeof gameDateStr === 'function') return gameDateStr(); } catch (e) {}
+  return brandDateText(brandDay());
+}
+function brandSiteCoord(city, seed) {
+  try { if (typeof cityCoord === 'function') return cityCoord(city, seed); } catch (e) {}
+  var c = BRAND_SITE_CENTER_FALLBACK[city] || BRAND_SITE_CENTER_FALLBACK['广州'];
+  var jLa = (((seed * 37) % 81) - 40) / 1000, jLn = (((seed * 53) % 81) - 40) / 1000;
+  return [+(c[0] + jLa).toFixed(4), +(c[1] + jLn).toFixed(4)];
+}
+/* openFirstStore(brandId, siteId)：待选址开业 → 选定点位真开业。
+ * 钱：总花销 ¥180,000 先花品牌账、差额才补集团现金（与 spendBudget
+ * 同口径），补不起一分不动；流水逐笔记品牌账。店：经
+ * GAME.mut.stores.add 并入（总数/广州数/按城数由它统一维护），
+ * 员工个体与口碑种子开业当天就补上。重复点不重复开店、不重复扣钱。 */
+function brandOpenFirstStore(brandId, siteId) {
+  var b = brandById(brandId);
+  if (!b || b.id === 'main') return { ok: false, reason: '没找到这个牌子。' };
+  if (b.firstStore && b.firstStore.status === '已开业') {
+    var opened = b.firstStore.storeId != null ? brandStoreById(b.firstStore.storeId) : null;
+    return { ok: true, brand: b, firstStore: b.firstStore, store: opened, already: true };
+  }
+  if (!b.firstStore) return { ok: false, reason: '「' + b.name + '」还没批首店筹备金，先把筹备这一步走完。' };
+  if (b.firstStore.status === '筹备中') {
+    return { ok: false, reason: '「' + b.name + '」首店还在筹备，到第 ' + b.firstStore.readyDay + ' 天才能定下来在哪儿开。' };
+  }
+  if (b.firstStore.status !== '待选址开业') return { ok: false, reason: '「' + b.name + '」首店现在还不能选址开业。' };
+  if (b.frozen) return { ok: false, reason: '「' + b.name + '」的钱先停住了，等评审结论再开首店。' };
+  var sites = brandFirstStoreSites(brandId);
+  var site = null;
+  for (var i = 0; i < sites.length; i++) if (sites[i].siteId === siteId) { site = sites[i]; break; }
+  if (!site && (siteId == null || siteId === '')) site = sites[0] || null;
+  if (!site) return { ok: false, reason: '这个点位现在选不了，重新挑一个能选的点位。' };
+  var total = site.totalCost;
+  var available = brandBudgetView(b).available;
+  var fromBrandAccount = Math.min(total, available);
+  var fromCash = total - fromBrandAccount;
+  if (fromCash > 0 && brandCash() < fromCash) {
+    return { ok: false, reason: '开首店要花 ' + brandMoney(total) + '，这个牌子的账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。先缓一缓，等账上有钱再开。' };
+  }
+  /* 先把新店对象备齐再动钱：任何一步不过，钱和店都不动 */
+  var list = [];
+  try { list = (GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  var maxId = 0;
+  list.forEach(function (s) { if (s && typeof s.id === 'number' && s.id > maxId) maxId = s.id; });
+  var storeId = maxId + 1;
+  var storeName = b.name + '·' + site.zone + '店';
+  if (list.some(function (s) { return s && s.name === storeName; })) storeName = b.name + '·' + site.zone + '2店';
+  var coord = brandSiteCoord(site.city, storeId);
+  var ticket = 33;
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET) ticket = SIM.AVG_TICKET; } catch (e) {}
+  var revenue = Math.round(site.expectedFlow * ticket);
+  var day = brandDay();
+  var store = {
+    id: storeId, name: storeName, city: site.city, zone: site.zone, kind: b.kind,
+    brandId: b.id, revenue: revenue, profit: Math.round(revenue * 0.1), rating: 4.3,
+    staff: site.staff, status: '营业中', lat: coord[0], lng: coord[1],
+    mgr: site.mgr, area: site.area, seats: site.seats, open: brandOpenDateText(),
+    lease: '2030 年后', health: site.health, cert: '齐全',
+    rentMonthly: site.rentMonthly, siteScore: site.score, openDay: day,
+  };
+  if (fromCash > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(fromCash, '「' + b.name + '」首店开业补款'); } catch (e) { paid = false; }
+    if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
+  }
+  /* 逐笔记品牌账：装修 / 设备 / 押金 / 首批物料培训活动，合计 ¥180,000 */
+  var lines = [
+    { type: '首店装修', amount: site.fitOut, why: '「' + b.name + '」首店装修（' + site.city + '·' + site.zone + '）' },
+    { type: '首店设备', amount: site.equipment, why: '「' + b.name + '」首店设备首批' },
+    { type: '首店押金', amount: site.deposit, why: '「' + b.name + '」首店押金（月租 ' + brandMoney(site.rentMonthly) + ' × ' + BRAND_PARAMS.firstStoreDepositMonths + ' 个月）' },
+    { type: '首店开业准备', amount: site.prep, why: '「' + b.name + '」首店首批物料、招聘培训与开业活动' },
+  ];
+  var brandLeft = fromBrandAccount;
+  lines.forEach(function (ln) {
+    var fb = Math.min(ln.amount, brandLeft);
+    brandLeft -= fb;
+    b.budget.spent += ln.amount;
+    brandLedgerPush(b, { type: ln.type, amount: ln.amount, fromBrandAccount: fb, fromCash: ln.amount - fb, why: ln.why });
+  });
+  var frozenNow = brandFreezeCheck(b);
+  /* 新店真实并入：总数/广州数/按城数走 mut.stores 统一维护 */
+  var added = null;
+  try { if (GAME && GAME.mut && GAME.mut.stores && GAME.mut.stores.add) added = GAME.mut.stores.add(store); } catch (e) { added = null; }
+  if (!added) {
+    try {
+      GAME.state.stores.list.push(store);
+      GAME.state.stores.total++;
+      if (store.city === '广州') GAME.state.stores.gz++;
+      else if (GAME.state.stores.byCity) GAME.state.stores.byCity[store.city] = (GAME.state.stores.byCity[store.city] || 0) + 1;
+      added = store;
+    } catch (e) { added = store; }
+  }
+  if (b.storeIds.indexOf(store.id) < 0) b.storeIds.push(store.id);
+  b.firstStore = {
+    status: '已开业', startDay: b.firstStore.startDay, readyDay: b.firstStore.readyDay,
+    budget: b.firstStore.budget, hostStoreId: b.firstStore.hostStoreId,
+    storeId: store.id, siteId: site.siteId, city: site.city, zone: site.zone,
+    area: site.area, seats: site.seats, staff: site.staff, mgr: site.mgr,
+    rentMonthly: site.rentMonthly, deposit: site.deposit, score: site.score,
+    expectedFlow: site.expectedFlow, totalCost: total,
+    fromBrandAccount: fromBrandAccount, fromCash: fromCash,
+    openDay: day, openDate: store.open,
+  };
+  b.stage = 'first'; b.canPromote = false; b.awaitingVerdict = false;
+  /* 档口搬进自己的店：借档口的店上那条档口记录撤掉 */
+  try {
+    ((GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && Array.isArray(s.pilotBrands)) s.pilotBrands = s.pilotBrands.filter(function (x) { return x.brandId !== b.id; });
+    });
+  } catch (e) {}
+  /* 项目里首店筹备/选址两件事办完，进度记满 */
+  try {
+    if (typeof XPROJ2 !== 'undefined' && Array.isArray(XPROJ2) && b.projId) {
+      for (var pi = 0; pi < XPROJ2.length; pi++) {
+        if (String(XPROJ2[pi].id) === String(b.projId)) {
+          (XPROJ2[pi].tasks || []).forEach(function (t) {
+            if (t.name === '首店筹备' || t.name === '首店选址') t.pr = 100;
+          });
+          break;
+        }
+      }
+    }
+  } catch (e) {}
+  /* 开业当天就补上这家店的员工个体与口碑，营收照常跑到这家店 */
+  try { if (typeof emp3EnsureStore === 'function') emp3EnsureStore(store); } catch (e) {}
+  try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
+  brandBump();
+  brandFeed('「' + b.name + '」首店在' + site.city + '·' + site.zone + '开业了，店长' + site.mgr + '带 ' + site.staff + ' 个人，从今天起照常接客。');
+  return {
+    ok: true, brand: b, firstStore: b.firstStore, store: store, site: site,
+    totalCost: total, fromBrandAccount: fromBrandAccount, fromCash: fromCash,
+    available: brandBudgetView(b).available, frozen: frozenNow,
+  };
+}
+
 /* ================= 批钱与花钱（品牌账真账） ================= */
 /* allocateBudget(brandId, amount, stage, opts)：批一笔钱到这个牌子的账上。
  * 默认真扣集团现金；opts.fromApproval=true 时审批执行已经扣过现金，
@@ -1030,6 +1277,7 @@ function brandsInstall() {
       GAME.sel.brandNamePool = function (kind) { return (BRAND_NAME_POOL[kind] || []).slice(); };
       GAME.sel.brandBudget = function (brandId) { var b = brandById(brandId); return b ? brandBudgetView(b) : null; };
       GAME.sel.brandHeadCandidates = brandHeadCandidates;
+      GAME.sel.brandFirstStoreSites = brandFirstStoreSites;
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -1043,6 +1291,8 @@ function brandsInstall() {
       GAME.mut.brands.pilotRecord = brandPilotRecord;
       GAME.mut.brands.pilotVerdict = brandPilotVerdict;
       GAME.mut.brands.promoteStage = brandPromoteStage;
+      GAME.mut.brands.firstStoreSites = brandFirstStoreSites;
+      GAME.mut.brands.openFirstStore = brandOpenFirstStore;
       GAME.mut.brands.allocateBudget = brandAllocateBudget;
       GAME.mut.brands.spendBudget = brandSpendBudget;
       GAME.mut.brands.acceptHandover = brandAcceptHandover;
@@ -1097,8 +1347,8 @@ function brandsMatrixHTML() {
       + (b.awaitingVerdict ? ' · 等评审' : '')
       + (b.frozen ? ' · 钱停住了' : '');
     var host = b.pilot ? brandStoreById(b.pilot.hostStoreId) : null;
-    var storeCell = host ? ('档口在' + (host.name || '自家门店'))
-      : (brandStoreCount(b.id) > 0 ? brandStoreCount(b.id) + ' 家' : '还没开店');
+    var storeCell = brandStoreCount(b.id) > 0 ? brandStoreCount(b.id) + ' 家'
+      : host ? ('档口在' + (host.name || '自家门店')) : '还没开店';
     var moneyCell = b.budget.approved > 0 ? (brandMoney(b.budget.spent) + ' / ' + brandMoney(b.budget.approved)) : '还没批钱';
     return '<tr' + (b.awaitingVerdict || b.frozen ? ' style="color:#FF9D9D"' : '') + '><td>' + b.name + '</td><td>' + (b.kind || '—') + '</td><td>' + status + '</td>' +
       '<td class="r">' + storeCell + '</td>' +
@@ -1123,7 +1373,8 @@ function brandsCardHTML(b) {
   var gate = b.pilot ? brandPilotGate(b) : null;
   var lines = [];
   lines.push('谁负责：' + (head ? (head.name + (head.pos ? ' · ' + head.pos : '')) : '还没定'));
-  lines.push(host ? ('档口在' + (host.name || '自家门店')) : '档口还没开');
+  var firstOpened = !!(b.firstStore && b.firstStore.status === '已开业');
+  if (!firstOpened) lines.push(host ? ('档口在' + (host.name || '自家门店')) : '档口还没开');
   if (b.pilot) {
     lines.push('档口已经记了 ' + gate.days + ' 天账' + (b.pilot.watchUntil && day <= b.pilot.watchUntil
       ? '，多看的这几天到第 ' + b.pilot.watchUntil + ' 天'
@@ -1134,9 +1385,17 @@ function brandsCardHTML(b) {
   }
   lines.push('钱：批了 ' + brandMoney(view.approved) + '，到账 ' + brandMoney(view.funded) + '，花了 ' + brandMoney(view.spent) + '，还能花 ' + brandMoney(view.available));
   if (b.firstStore) {
-    lines.push(b.firstStore.status === '待选址开业'
-      ? '首店筹备好了，接下来选址开业。'
-      : '首店筹备中，批了 ' + brandMoney(b.firstStore.budget) + '，到第 ' + b.firstStore.readyDay + ' 天能定下来在哪儿开。');
+    if (b.firstStore.status === '已开业') {
+      var fs = b.firstStore;
+      lines.push('首店在' + fs.city + '·' + fs.zone + '，' + brandDateText(fs.openDay) + '开业，' + fs.area + '㎡ / ' + fs.seats + ' 个座位，月租 ' + brandMoney(fs.rentMonthly) + '，店长' + fs.mgr + '带 ' + fs.staff + ' 个人。');
+    } else if (b.firstStore.status === '待选址开业') {
+      lines.push('首店筹备好了，接下来选址开业。筹备金 ' + brandMoney(b.firstStore.budget) + ' 已经在这个牌子的账上，开业时花在这家店上。');
+      brandFirstStoreSites(b.id).forEach(function (s) {
+        lines.push('能选的点位：' + s.city + '·' + s.zone + '，' + s.area + '㎡，月租 ' + brandMoney(s.rentMonthly) + '，评分 ' + s.score + '，预计一天约 ' + s.expectedFlow + ' 位客人，店里 ' + s.staff + ' 个人。');
+      });
+    } else {
+      lines.push('首店筹备中，批了 ' + brandMoney(b.firstStore.budget) + '，到第 ' + b.firstStore.readyDay + ' 天能定下来在哪儿开。');
+    }
   } else if (b.stage === 'first') {
     lines.push('独立首店正在筹备。');
   }
@@ -1168,6 +1427,12 @@ function brandsCardHTML(b) {
     }
     if (b.canPromote) {
       controls += btn('promote', '批 ' + brandMoney(BRAND_PARAMS.firstStoreBudget) + ' 筹备首店');
+    }
+    if (b.firstStore && b.firstStore.status === '待选址开业') {
+      var siteOpts = brandFirstStoreSites(b.id).map(function (s) {
+        return '<option value="' + s.siteId + '">' + s.city + '·' + s.zone + ' · ' + s.area + '㎡ · 月租 ' + brandMoney(s.rentMonthly) + ' · 评分 ' + s.score + '</option>';
+      }).join('');
+      controls += '<span style="font-size:12.5px;font-weight:800">首店开在哪儿</span><select data-brand-site="' + b.id + '">' + siteOpts + '</select>' + btn('open-first', '选址开业');
     }
     if (!b.frozen) {
       var remainCap = (b.stage === 'pilot' || b.stage === 'watch') ? Math.max(0, BRAND_PARAMS.stageCaps.pilot - view.approved) : 50000;
@@ -1278,6 +1543,35 @@ function brandsCenterHome(el, B, d) {
             if (brandCash() < BRAND_PARAMS.firstStoreBudget) { say('集团账上现金不够，首店筹备金要 ' + brandMoney(BRAND_PARAMS.firstStoreBudget) + '，账上只有 ' + brandMoney(brandCash()) + '。'); return; }
             if (!brandsConfirm('批 ' + brandMoney(BRAND_PARAMS.firstStoreBudget) + ' 给「' + b.name + '」筹备独立首店，从集团现金里出，筹备 ' + BRAND_PARAMS.firstStoreDays + ' 天。店还没开，选址开业是后面的事。批吗？')) return;
             done(brandPromoteStage(id, 'first'), '✔ 「' + b.name + '」开始筹备首店，' + BRAND_PARAMS.firstStoreDays + ' 天后能定下来在哪儿开。');
+          } else if (act === 'open-first') {
+            if (!b.firstStore || b.firstStore.status !== '待选址开业') { say('首店还没到选址开业这一步。'); return; }
+            if (b.frozen) { say('这个牌子的钱先停住了，等评审结论再开首店。'); return; }
+            var siteSel = pick('[data-brand-site="' + id + '"]');
+            var sites = brandFirstStoreSites(id);
+            var site = null;
+            for (var si = 0; si < sites.length; si++) if (sites[si].siteId === (siteSel ? siteSel.value : '')) { site = sites[si]; break; }
+            if (!site) site = sites[0] || null;
+            if (!site) { say('先挑一个能选的点位。'); return; }
+            var fromBrand = Math.min(site.totalCost, view.available);
+            var fromCash = site.totalCost - fromBrand;
+            if (fromCash > 0 && brandCash() < fromCash) {
+              say('开首店要花 ' + brandMoney(site.totalCost) + '，这个牌子的账上还能花 ' + brandMoney(view.available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。');
+              return;
+            }
+            var confirmText = '「' + b.name + '」首店开在' + site.city + '·' + site.zone + '，' + site.area + '㎡ / ' + site.seats + ' 个座位，评分 ' + site.score + '，预计一天约 ' + site.expectedFlow + ' 位客人。'
+              + brandDateText(brandDay()) + '开业，店长' + site.mgr + '带 ' + site.staff + ' 个人。'
+              + '筹备金 ' + brandMoney(site.totalCost) + ' 这次花掉：装修 ' + brandMoney(site.fitOut) + '、设备首批 ' + brandMoney(site.equipment)
+              + '、押金 ' + brandMoney(site.deposit) + '（月租 ' + brandMoney(site.rentMonthly) + ' × ' + BRAND_PARAMS.firstStoreDepositMonths + ' 个月）'
+              + '、首批物料/招聘培训/开业活动 ' + brandMoney(site.prep) + '。'
+              + (fromCash > 0
+                ? '这个牌子的账上出 ' + brandMoney(fromBrand) + '，差的 ' + brandMoney(fromCash) + ' 从集团现金补。'
+                : '钱从这个牌子的账上出，不再动集团现金；开完账上还剩 ' + brandMoney(view.available - site.totalCost) + '。')
+              + '月租 ' + brandMoney(site.rentMonthly) + ' 开业后照常交。定吗？';
+            if (!brandsConfirm(confirmText)) return;
+            var opened = brandOpenFirstStore(id, site.siteId);
+            done(opened, opened.ok && opened.store
+              ? '✔ 「' + b.name + '」首店在' + opened.store.city + '·' + opened.store.zone + '开业了，店长' + opened.store.mgr + '带 ' + opened.store.staff + ' 个人。'
+              : '✔ 「' + b.name + '」首店开业了。');
           }
         });
       });

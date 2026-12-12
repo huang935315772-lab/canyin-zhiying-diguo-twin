@@ -116,6 +116,20 @@ var DISH_FOLLOW_BUDGET_MULT = 0.70, DISH_FOLLOW_CYCLE_MULT = 0.60, DISH_FOLLOW_Q
 var DISH_FOLLOW_INTEL_LAG_DAYS = 2;  // §6：情报滞后 2 天——对手刚上的菜头 2 天学不了
 /* 被模仿（稿 §6，二期 v2.2 落地：dishImitationScan 在日推进里跑，见 _dishDayStep 第 6 步） */
 var DISH_IMITATE_DAYS = 12;          // §6：爆款满 12 天，对手上同品类仿品
+/* 单菜经营（v2.22，审计修订版#11）：同一道菜在每家店可单独定价/下架/主推/打折。
+ * 状态挂 st.storeOps[storeId][dishId]（随 dishes 域整仓进存档，格式仍 1）；
+ * 无记录的店×菜完全按全网菜单走，旧档缺字段补 {} 后行为不变。 */
+var DISH_STORE_PRICE_LO = 0.5, DISH_STORE_PRICE_HI = 2; // 本店价钳在全网价 50%–200%
+var DISH_STORE_PRICE_MIN = 5, DISH_STORE_PRICE_MAX = 200;
+var DISH_STORE_HERO_W = 1.25;        // 本店招牌在该店销量归属里的权重
+var DISH_STORE_HERO_TRAFFIC = 0.02;  // 招牌菜在售：该店来客 +2%（进 dishMenuFactor）
+var DISH_STORE_HERO_RATING = 0.08;   // 招牌菜顾客打分 +0.08
+var DISH_STORE_PROMO_RATE = 0.2;     // 滞销折扣：8 折
+var DISH_STORE_PROMO_DAYS = 3;       // 连打 3 天（含今天），到期自动恢复
+var DISH_STORE_PROMO_COOLDOWN = 3;   // 折扣结束后隔 3 天才能再打
+var DISH_STORE_PROMO_W = 1.15;       // 折扣期除降价本身外再多招揽的权重
+var DISH_STORE_PROMO_TRAFFIC = 0.015, DISH_STORE_PROMO_TRAFFIC_CAP = 0.03;
+var DISH_STORE_OFF_TRAFFIC = 0.008, DISH_STORE_OFF_TRAFFIC_CAP = 0.024; // 每下架一道本店少来客（封顶）
 /* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
 var DISH_SEED_RECIPES = {
   '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25, pre: 'semi-mala' }, { inv: '青菜（时令）', qty: 0.3, pre: 'semi-mala' }, { inv: '辣椒（干）', qty: 0.03, pre: 'semi-mala' }, { inv: '花椒', qty: 0.02, pre: 'semi-mala' }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-mala' }] },
@@ -176,6 +190,7 @@ function dishState() {
       _foodDelta: {},        // §8：storeId -> 待并账的配方成本差额（整数分，正=多花，负=省下）
       _soldout: {},          // 当日售罄标记 {dishId: true}（每日重算）
       _soldoutCause: {},       // 售罄成因 {dishId: '库存不足'|'厨房产能不足'|'批次封存'}（KITCHEN §8.2，三路分开记）
+      storeOps: {},            // v2.22 单菜经营 {storeId: {dishId: {price,off,hero,promo,...}}}，随域进存档
       log: [],               // 域内大事记（上架/爆款/售罄/失败，界面动态读）
     };
     try { GAME.state.dishes = st; } catch (e) {}
@@ -195,6 +210,7 @@ function dishState() {
   if (!st._foodDelta) st._foodDelta = {};
   if (!st._soldout) st._soldout = {};
   if (!st._soldoutCause) st._soldoutCause = {};
+  _dishHealStoreOps(st); // v2.22：旧档缺 storeOps 补 {}，坏记录逐项修（招牌唯一/下架无招牌）
   if (!Array.isArray(st.log)) st.log = [];
   if (typeof st.seq !== 'number') st.seq = st.library.length;
   if (typeof st.menuVer !== 'number') st.menuVer = 0;
@@ -275,8 +291,35 @@ function dishSeedTeam(st) {
   return team;
 }
 function dishSeed(st) { dishShadowInit(st); dishSeedLibrary(st); dishSeedTeam(st); return st; }
+/* v2.22 单菜经营状态自愈：旧档没有 storeOps、或记录被改坏时逐项修回合法形状。
+ * 只在 dishState 完整检查时跑（新档/读档换对象），运行中不反复扫。 */
+function _dishHealStoreOps(st) {
+  if (!st.storeOps || typeof st.storeOps !== 'object' || Array.isArray(st.storeOps)) st.storeOps = {};
+  Object.keys(st.storeOps).forEach(function (sid) {
+    var per = st.storeOps[sid];
+    if (!per || typeof per !== 'object' || Array.isArray(per)) { delete st.storeOps[sid]; return; }
+    var heroSeen = false;
+    Object.keys(per).forEach(function (did) {
+      var e = per[did];
+      if (!e || typeof e !== 'object' || Array.isArray(e)) { delete per[did]; return; }
+      e.price = (typeof e.price === 'number' && isFinite(e.price) && e.price > 0) ? Math.round(e.price) : null;
+      e.off = !!e.off;
+      e.hero = !!e.hero && !e.off && !heroSeen; // 每店至多一道招牌，下架菜不能是招牌
+      if (e.hero) heroSeen = true;
+      if (!e.promo || typeof e.promo !== 'object' || typeof e.promo.untilDay !== 'number') e.promo = null;
+      else e.promo = { rate: DISH_STORE_PROMO_RATE, startDay: typeof e.promo.startDay === 'number' ? e.promo.startDay : e.promo.untilDay, untilDay: e.promo.untilDay };
+      if (!Array.isArray(e.priceChanges)) e.priceChanges = [];
+      e.priceChanges = e.priceChanges.filter(function (d) { return typeof d === 'number'; });
+      ['soldStore', 'revStore', 'promoSold', 'promoGiven', 'promoRuns'].forEach(function (k) {
+        if (typeof e[k] !== 'number' || !isFinite(e[k]) || e[k] < 0) e[k] = 0;
+      });
+    });
+  });
+  return st.storeOps;
+}
 /* 存档恢复后调用（save.js restore 行见 SPLICE）：只补齐与重建影子库存，不凭空造数据 */
 function dishRestore() {
+  _dishStateLastObj = null; _dishStateLastSt = null; // 恢复后强制走完整补齐（含 storeOps 自愈）
   var st = dishState();
   if (!Object.keys(st.stock).length) dishShadowInit(st);
   return st;
@@ -695,6 +738,211 @@ function dishRetire(id) {
   st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
   return true;
 }
+/* ================= 单菜经营（v2.22，审计修订版#11） =================
+ * 同一道菜在每家店单独经营：本店价 / 本店下架 / 本店招牌（每店至多一道）/
+ * 滞销 8 折 3 天。渲染与点击处理都在本文件（手机端只加载 dishes.js、
+ * 不加载 dish-ui.js，按钮走 inline onclick 调 dishStoreOpClick，两端同路）。
+ * 真实链路：本店价与招牌/折扣进该店销量归属权重（dishWeight）→ 销量与
+ * 食材消耗随之变；结账价进 _dishBookStoreDay 的配方成本差额并账；
+ * 招牌/折扣/下架/整店价位进 dishMenuFactor（该店来客）；招牌/折扣/价差/
+ * 改价太勤进 _dishRatingFor（顾客打分）。无记录的店×菜一律按全网价走。 */
+function _dishStoreEntry(st, storeId, dishId, create) {
+  if (!st.storeOps || typeof st.storeOps !== 'object') { if (!create) return null; st.storeOps = {}; }
+  var per = st.storeOps[String(storeId)];
+  if (!per) { if (!create) return null; per = st.storeOps[String(storeId)] = {}; }
+  var e = per[dishId];
+  if (!e) {
+    if (!create) return null;
+    e = per[dishId] = { price: null, off: false, hero: false, promo: null, priceChanges: [], soldStore: 0, revStore: 0, promoSold: 0, promoGiven: 0, promoRuns: 0 };
+  }
+  return e;
+}
+function _dishPromoActive(e, day) {
+  return !!(e && e.promo && !e.off && day >= e.promo.startDay && day <= e.promo.untilDay);
+}
+/* 本店定价（打折前）：有本店价用本店价，否则全网价。只读，不建记录。 */
+function dishStoreBasePrice(st, storeId, dish) {
+  if (!dish) return 0;
+  if (storeId == null || st.menu.indexOf(dish.id) < 0) return dish.price;
+  var e = _dishStoreEntry(st, storeId, dish.id, false);
+  return (e && e.price > 0) ? e.price : dish.price;
+}
+/* 本店此刻真正卖的价（折扣期为折后价）。 */
+function dishStorePrice(st, storeId, dish, day) {
+  var base = dishStoreBasePrice(st, storeId, dish);
+  if (storeId == null || !dish || st.menu.indexOf(dish.id) < 0) return base;
+  var e = _dishStoreEntry(st, storeId, dish.id, false);
+  if (_dishPromoActive(e, day == null ? dishNowDay() : day)) return Math.max(1, Math.round(base * (1 - DISH_STORE_PROMO_RATE)));
+  return base;
+}
+function dishStorePriceOf(storeId, dishId) {
+  var st = dishState(), d = dishById(dishId);
+  return d ? dishStorePrice(st, storeId, d, dishNowDay()) : null;
+}
+function _dishFindStore(storeId) {
+  var list = [];
+  try { list = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(storeId)) return list[i];
+  return list.length ? null : { id: storeId, name: '本店' }; // 门店表未就绪时不拦（降级）
+}
+function _dishStoreHeroId(st, storeId) {
+  var per = (st.storeOps || {})[String(storeId)] || {};
+  var ids = Object.keys(per);
+  for (var i = 0; i < ids.length; i++) if (per[ids[i]] && per[ids[i]].hero && !per[ids[i]].off && st.menu.indexOf(ids[i]) >= 0) return ids[i];
+  return null;
+}
+function _dishStoreOnSaleCount(st, storeId) {
+  return st.menu.filter(function (mid) { var e = _dishStoreEntry(st, storeId, mid, false); return !(e && e.off); }).length;
+}
+var DISH_STORE_OPS = ['price-1', 'price+1', 'price-10', 'price+10', 'price-reset', 'off', 'on', 'hero', 'hero-off', 'promo'];
+/* 预检：只读不写（不建记录、不动现金），返回确认文案；取消/非法零副作用。 */
+function dishStoreOpPreview(storeId, dishId, op) {
+  var st = dishState(), day = dishNowDay();
+  function no(reason) { return { ok: false, reason: reason, storeId: storeId, dishId: dishId, op: op }; }
+  if (DISH_STORE_OPS.indexOf(op) < 0) return no('这个做法店里没有。');
+  var store = _dishFindStore(storeId);
+  if (!store) return no('找不到这家店。');
+  var dish = dishById(dishId);
+  if (!dish || st.menu.indexOf(dishId) < 0) return no('这道菜不在菜单上，没法在本店单独经营。');
+  var e = _dishStoreEntry(st, storeId, dishId, false);
+  var base = dishStoreBasePrice(st, storeId, dish);
+  var eff = dishStorePrice(st, storeId, dish, day);
+  var promoOn = _dishPromoActive(e, day);
+  var sName = store.name || '本店';
+  var head = '「' + sName + '」的「' + dish.name + '」';
+  var scope = '只改这一家店，其他店照常卖 ¥' + dish.price + '。';
+  var out = { ok: true, storeId: store.id, dishId: dishId, op: op, storeName: sName, dishName: dish.name, day: day, price: eff, basePrice: base, globalPrice: dish.price };
+  if (op.indexOf('price') === 0) {
+    var lo = Math.max(DISH_STORE_PRICE_MIN, Math.ceil(dish.price * DISH_STORE_PRICE_LO));
+    var hi = Math.min(DISH_STORE_PRICE_MAX, Math.floor(dish.price * DISH_STORE_PRICE_HI));
+    var next;
+    if (op === 'price-reset') next = dish.price;
+    else if (op === 'price-1') next = base - 1;
+    else if (op === 'price+1') next = base + 1;
+    else if (op === 'price-10') next = Math.min(base - 1, Math.round(base * 0.9));
+    else next = Math.max(base + 1, Math.round(base * 1.1));
+    next = _dishClamp(next, lo, hi);
+    if (next === base) return no(op === 'price-reset' ? '本店已经按全网价 ¥' + dish.price + ' 在卖了。' : '本店价已经到头了（¥' + lo + '–¥' + hi + ' 之间），再' + (op.indexOf('-') > 0 ? '降' : '涨') + '不动。');
+    out.newBasePrice = next;
+    out.newPrice = promoOn ? Math.max(1, Math.round(next * (1 - DISH_STORE_PROMO_RATE))) : next;
+    var recent = e ? e.priceChanges.filter(function (d) { return day - d < DISH_PRICE_CHANGE_WINDOW; }).length : 0;
+    out.confirmText = head + '本店价从 ¥' + base + ' 改到 ¥' + next + '。' + scope +
+      (promoOn ? '折扣还没到期，客人实际付 ¥' + out.newPrice + '。' : '') +
+      (next > base ? '卖贵了，点它的人会少些，每份多收 ¥' + (next - base) + '。' : '卖便宜了，点它的人会多些，每份少收 ¥' + (base - next) + '，食材也用得快些。') +
+      (recent >= DISH_PRICE_CHANGES_FREE ? '这周已经改过 ' + recent + ' 次价了，再改顾客容易不满意。' : '') + '现在就改吗？';
+    return out;
+  }
+  if (op === 'off') {
+    if (e && e.off) return no('这道菜在本店已经下架了。');
+    if (_dishStoreOnSaleCount(st, storeId) <= 1) return no('本店菜单上只剩这一道在卖了，下架了客人没菜可点。');
+    out.confirmText = head + '在本店下架。下架后这家店不再卖它、销量榜上也不再出现，食材不再往它身上用；其他店照常卖。' +
+      (e && e.hero ? '它现在是本店招牌，下架后招牌也一并撤下。' : '') +
+      (promoOn ? '正在打的折扣也一并停掉。' : '') + '以后想卖还能重新上架。现在就下架吗？';
+    return out;
+  }
+  if (op === 'on') {
+    if (!e || !e.off) return no('这道菜在本店正卖着呢。');
+    out.confirmText = head + '重新上架，本店按 ¥' + base + ' 开卖，销量榜上会重新出现它。' + scope + '现在就上架吗？';
+    return out;
+  }
+  if (op === 'hero') {
+    if (e && e.off) return no('这道菜在本店下架着，先重新上架才能当招牌。');
+    if (e && e.hero) return no('它已经是本店招牌了。');
+    var curId = _dishStoreHeroId(st, storeId), cur = curId ? dishById(curId) : null;
+    out.replaceHeroId = curId;
+    out.confirmText = '把' + head + '设为本店招牌，摆在菜单最前面、门口也挂它的牌子。一家店只推一道招牌' +
+      (cur ? '，现在的招牌「' + cur.name + '」会被换下来' : '') +
+      '。招牌菜点的人明显更多，来这家店的人也会多些，顾客打分也更高。其他店不受影响。现在就定吗？';
+    return out;
+  }
+  if (op === 'hero-off') {
+    if (!e || !e.hero) return no('它现在不是本店招牌。');
+    out.confirmText = '把' + head + '的招牌撤下来，菜单最前面和门口的牌子都换掉。撤下后点它的人会回到平常水平，来店的人也少些。现在就撤吗？';
+    return out;
+  }
+  /* promo：滞销 8 折清库存 */
+  if (e && e.off) return no('这道菜在本店下架着，先重新上架才能打折。');
+  if (promoOn) return no('这道菜正在打 8 折，到第 ' + e.promo.untilDay + ' 天结束。');
+  if (e && e.promo && day <= e.promo.untilDay + DISH_STORE_PROMO_COOLDOWN) {
+    return no('上次折扣刚结束，隔 ' + DISH_STORE_PROMO_COOLDOWN + ' 天才能再打，还要等 ' + (e.promo.untilDay + DISH_STORE_PROMO_COOLDOWN + 1 - day) + ' 天。');
+  }
+  var cut = Math.max(1, Math.round(base * (1 - DISH_STORE_PROMO_RATE)));
+  var cost = dishUnitCost(dish, day);
+  out.newPrice = cut; out.promoUntilDay = day + DISH_STORE_PROMO_DAYS - 1;
+  out.confirmText = head + '打 8 折清一清：¥' + base + ' 降到 ¥' + cut + '，连打 ' + DISH_STORE_PROMO_DAYS + ' 天（到第 ' + out.promoUntilDay + ' 天），到期自动恢复 ¥' + base + '。' + scope +
+    '不用先交钱，每卖一份少收 ¥' + (base - cut) + '（每份食材钱约 ¥' + cost + '），换来点它的人变多、库存走得快。折扣结束后隔 ' + DISH_STORE_PROMO_COOLDOWN + ' 天才能再打。现在就开始吗？';
+  return out;
+}
+/* 执行：先过预检再落账；非法/重复点直接拒绝，不产生副作用。 */
+function dishStoreOpDo(storeId, dishId, op) {
+  var pre = dishStoreOpPreview(storeId, dishId, op);
+  if (!pre.ok) return pre;
+  var st = dishState(), day = dishNowDay(), dish = dishById(dishId);
+  var e = _dishStoreEntry(st, pre.storeId, dishId, true);
+  var text = '';
+  if (op.indexOf('price') === 0) {
+    e.price = pre.newBasePrice === dish.price ? null : pre.newBasePrice;
+    e.priceChanges.push(day);
+    e.priceChanges = e.priceChanges.filter(function (d) { return day - d < DISH_PRICE_CHANGE_WINDOW; });
+    text = '「' + pre.storeName + '」的「' + dish.name + '」本店价改成 ¥' + pre.newBasePrice + ' 了。';
+  } else if (op === 'off') {
+    e.off = true; e.hero = false;
+    if (e.promo && e.promo.untilDay >= day) e.promo.untilDay = day - 1; // 折扣停掉，冷却照算
+    text = '「' + dish.name + '」在「' + pre.storeName + '」下架了，其他店照常卖。';
+  } else if (op === 'on') {
+    e.off = false;
+    text = '「' + dish.name + '」在「' + pre.storeName + '」重新上架，按 ¥' + pre.basePrice + ' 开卖。';
+  } else if (op === 'hero') {
+    var per = st.storeOps[String(pre.storeId)] || {};
+    Object.keys(per).forEach(function (id) { if (per[id]) per[id].hero = false; });
+    e.hero = true;
+    text = '「' + dish.name + '」成了「' + pre.storeName + '」的招牌，摆到菜单最前面了。';
+  } else if (op === 'hero-off') {
+    e.hero = false;
+    text = '「' + dish.name + '」的招牌在「' + pre.storeName + '」撤下来了。';
+  } else if (op === 'promo') {
+    e.promo = { rate: DISH_STORE_PROMO_RATE, startDay: day, untilDay: day + DISH_STORE_PROMO_DAYS - 1 };
+    e.promoRuns++;
+    text = '「' + pre.storeName + '」的「' + dish.name + '」开始打 8 折，¥' + pre.newPrice + ' 连卖 ' + DISH_STORE_PROMO_DAYS + ' 天。';
+  }
+  st.menuVer++; // 菜单状态变了，来客那边的旧账作废重算
+  st.log.push({ day: day, text: text });
+  if (st.log.length > 200) st.log.splice(0, st.log.length - 200);
+  _dishFeed(text);
+  try { if (typeof GAME !== 'undefined' && GAME) { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('dishes', { type: 'storeOp', storeId: pre.storeId, dishId: dishId, op: op }); } } catch (err) {}
+  return { ok: true, storeId: pre.storeId, dishId: dishId, op: op, text: text, price: dishStorePrice(st, pre.storeId, dish, day), basePrice: dishStoreBasePrice(st, pre.storeId, dish) };
+}
+/* 点击处理（桌面/手机同路，按钮 inline onclick 调这里）：预检→确认→执行→就地刷新本卡。
+ * 取消确认零副作用；刷新优先换掉本卡容器（手机端提取的门店详情段同样适用）。 */
+function dishStoreOpClick(el) {
+  function attr(n) { try { return el && el.getAttribute ? el.getAttribute(n) : (el && el.dataset ? el.dataset[n.replace(/^data-/, '').replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] : null); } catch (e) { return null; } }
+  var rawStore = attr('data-dish-store'), dishId = attr('data-dish-id'), op = attr('data-dish-op');
+  var storeId = rawStore != null && String(rawStore).trim() !== '' && isFinite(+rawStore) ? +rawStore : rawStore;
+  function say(msg) {
+    try { if (typeof toastMsg === 'function') { toastMsg(msg); return; } } catch (e) {}
+    try { if (typeof window !== 'undefined' && window && typeof window.alert === 'function') window.alert(msg); } catch (e) {}
+  }
+  var pre = dishStoreOpPreview(storeId, dishId, op);
+  if (!pre.ok) { say(pre.reason); return pre; }
+  var sure = true;
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = !!window.confirm(pre.confirmText);
+    else if (typeof confirm === 'function') sure = !!confirm(pre.confirmText);
+  } catch (e) { sure = true; }
+  if (!sure) return { ok: false, cancelled: true, reason: '先不动它' };
+  var r = dishStoreOpDo(storeId, dishId, op);
+  say(r.ok ? r.text : (r.reason || '没办成'));
+  if (r.ok) {
+    var store = _dishFindStore(storeId), done = false;
+    try {
+      var box = el && typeof el.closest === 'function' ? el.closest('[data-dish-store-menu]') : null;
+      if (box && store) { box.outerHTML = dishStoreMenuHTML(store); done = true; }
+    } catch (e) {}
+    if (!done) { try { if (typeof renderSection === 'function' && store) renderSection('stores', '单店详情', store); } catch (e) {} }
+  }
+  return r;
+}
+
 /* 跟学对手（稿 §6，二期 v2.2 落地）：rivalHits 里对手已验证的爆款可跟学——
  * 预算 70% / 周期 60% / 品质上限 −8（定格时 dishFinishResearch 已按 source 跟学扣帽）、
  * 上架即「稳定」无新品期（dishLaunch 已按 source 分流）。情报滞后 2 天：
@@ -743,14 +991,19 @@ function dishFollowRival(hitId) {
 }
 
 /* ================= 销量归属与权重（稿 §8.2） ================= */
-/* 价格弹性因子：价高于同品类均价越多权重越低（稿 §3④） */
-function dishPriceFactor(st, dish) {
-  var peers = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.cat === dish.cat && d.id !== dish.id; });
-  var pool = peers.length ? peers : st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.id !== dish.id; });
+/* 价格弹性因子：价高于同品类均价越多权重越低（稿 §3④）。
+ * 带 storeId 时按本店价算（v2.22：本店调价/折扣只影响这家店的销量分法，
+ * 本店下架的菜不进比价池）；不带 storeId 保持全网口径不变。 */
+function dishPriceFactor(st, dish, storeId, day) {
+  function priceOf(d) { return storeId == null ? d.price : dishStorePrice(st, storeId, d, day); }
+  function onSale(d) { if (storeId == null) return true; var e = _dishStoreEntry(st, storeId, d.id, false); return !(e && e.off); }
+  var peers = st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.cat === dish.cat && d.id !== dish.id && onSale(d); });
+  var pool = peers.length ? peers : st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.id !== dish.id && onSale(d); });
   if (!pool.length) return 1;
-  var avg = pool.reduce(function (s, d) { return s + d.price; }, 0) / pool.length;
-  if (!(avg > 0) || !(dish.price > 0)) return 1;
-  return _dishClamp(Math.pow(dish.price / avg, DISH_PRICE_ELASTICITY), DISH_PRICE_EF_LO, DISH_PRICE_EF_HI);
+  var avg = pool.reduce(function (s, d) { return s + priceOf(d); }, 0) / pool.length;
+  var mine = priceOf(dish);
+  if (!(avg > 0) || !(mine > 0)) return 1;
+  return _dishClamp(Math.pow(mine / avg, DISH_PRICE_ELASTICITY), DISH_PRICE_EF_LO, DISH_PRICE_EF_HI);
 }
 function dishStageFactor(st, dish) {
   if (dish.stage === '新品') return DISH_NEW_BOOST;
@@ -758,11 +1011,18 @@ function dishStageFactor(st, dish) {
   if (dish.stage === '衰退') return Math.max(1 - DISH_DECAY_FLOOR, 1 - DISH_DECAY_PER_DAY * (dish._decayDays || 0));
   return 1;
 }
-function dishWeight(st, dish, isTrial) {
+function dishWeight(st, dish, isTrial, storeId, day) {
   if (st._soldout[dish.id]) return 0;
   var q = dish.quality > 0 ? dish.quality : 70;
-  var w = (q / 70) * dishPriceFactor(st, dish) * dishStageFactor(st, dish);
+  var w = (q / 70) * dishPriceFactor(st, dish, storeId, day) * dishStageFactor(st, dish);
   if (isTrial) w *= 0.9; // 试卖菜刚上店，认知度略低
+  /* v2.22 单菜经营：本店下架权重归零；招牌/折扣在本店多招揽（只作用于这家店） */
+  if (storeId != null && !isTrial && st.menu.indexOf(dish.id) >= 0) {
+    var e = _dishStoreEntry(st, storeId, dish.id, false);
+    if (e && e.off) return 0;
+    if (e && e.hero) w *= DISH_STORE_HERO_W;
+    if (_dishPromoActive(e, day == null ? dishNowDay() : day)) w *= DISH_STORE_PROMO_W;
+  }
   return Math.max(0.05, w);
 }
 /* 最大余数法分配：整数份数之和精确等于 total（未被限量封顶时，稿 §8.2） */
@@ -794,12 +1054,34 @@ function _dishRatingFor(dish, store, day) {
   var base = 3.55 + (dish.quality || 70) / 100 * 1.05;
   var healthAdj = (((store && store.health) || 80) - 80) * 0.005;
   var jitter = ((_dishHash(dish.id + ':' + day + ':' + (store ? store.id : '')) % 21) - 10) / 100;
-  return _dishClamp(_dishRound2((base + healthAdj + jitter) * 100) / 100, 1, 5);
+  /* v2.22 单菜经营进打分：招牌/折扣讨喜，本店价高于全网价招怨、低于讨喜，
+   * 本店改价太勤（7 天超 2 次）顾客不满意——只影响这家店的样本。 */
+  var opsAdj = 0;
+  try {
+    var st = dishState();
+    if (store && st.menu.indexOf(dish.id) >= 0) {
+      var e = _dishStoreEntry(st, store.id, dish.id, false);
+      if (e && !e.off) {
+        if (e.hero) opsAdj += DISH_STORE_HERO_RATING;
+        if (_dishPromoActive(e, day)) opsAdj += 0.05;
+        var eff = dishStorePrice(st, store.id, dish, day);
+        if (dish.price > 0 && eff !== dish.price) opsAdj += _dishClamp((1 - eff / dish.price) * 0.5, -0.15, 0.08);
+        var recent = e.priceChanges.filter(function (d) { return day - d < DISH_PRICE_CHANGE_WINDOW; }).length;
+        if (recent > DISH_PRICE_CHANGES_FREE) opsAdj -= Math.min(0.15, (recent - DISH_PRICE_CHANGES_FREE) * 0.05);
+      }
+    }
+  } catch (err) {}
+  return _dishClamp(_dishRound2((base + healthAdj + jitter + opsAdj) * 100) / 100, 1, 5);
 }
 /* 一家店一天的归属：返回 {dishId: sold}；限量封顶后多余份数在未封顶菜之间再分配 */
 function dishAttributeStoreDay(st, store, paid, day) {
   var items = [];
-  st.menu.forEach(function (mid) { var d = dishById(mid); if (d) items.push({ dish: d, w: dishWeight(st, d, false), trial: false }); });
+  st.menu.forEach(function (mid) {
+    var d = dishById(mid); if (!d) return;
+    var e = _dishStoreEntry(st, store.id, mid, false);
+    if (e && e.off) return; // v2.22：本店下架的菜在这家店不卖、不进销量榜
+    items.push({ dish: d, w: dishWeight(st, d, false, store.id, day), trial: false });
+  });
   Object.keys(st.trials).forEach(function (did) {
     var tr = st.trials[did];
     if (tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0) {
@@ -835,9 +1117,19 @@ function _dishBookStoreDay(st, store, alloc, day) {
     if (!dish || !(sold > 0)) return;
     var tr = st.trials[did];
     var isTrialSale = tr && tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0 && dish.stage === '试卖中';
-    var price = isTrialSale ? tr.trialPrice : dish.price;
+    /* v2.22：结账按本店价（折扣期折后价），配方成本差额随之真实增减；
+     * 被单独经营过的店×菜另记本店销量/进账/折扣少收，可对账。 */
+    var price = isTrialSale ? tr.trialPrice : dishStorePrice(st, store.id, dish, day);
     dish.soldToday += sold;
     dish.soldTotal += sold;
+    if (!isTrialSale) {
+      var _se = _dishStoreEntry(st, store.id, did, false);
+      if (_se) {
+        _se.soldStore += sold; _se.revStore += sold * price;
+        _se.lastSold = sold; _se.lastRev = sold * price; _se.lastDay = day;
+        if (_dishPromoActive(_se, day)) { _se.promoSold += sold; _se.promoGiven += sold * Math.max(0, dishStoreBasePrice(st, store.id, dish) - price); }
+      }
+    }
     /* 评分样本：按当日评分映射记账（样本数 = 份数的一成抽样，避免样本爆炸） */
     var r = _dishRatingFor(dish, store, day);
     var cnt = Math.max(1, Math.round(sold * 0.1));
@@ -904,6 +1196,27 @@ function dishMenuFactor(store, day) {
     loss = _dishClamp(share * 0.1, DISH_SOLDOUT_LOSS_LO, DISH_SOLDOUT_LOSS_HI); // 占比越大损失越接近 5%
   }
   var f = 1 - loss;
+  /* v2.22 单菜经营进来客：本店招牌在售 +2%、折扣每道 +1.5%（封顶 +3%）、
+   * 本店下架每道 −0.8%（封顶 −2.4%）、本店整店价位低于全网招客/高于赶客
+   * （±3% 封顶）。无单菜记录时各项皆 0，本函数与旧版逐值一致。只读不写。 */
+  if (store && store.id != null && st.storeOps && st.storeOps[String(store.id)]) {
+    var _day = day == null ? dishNowDay() : day;
+    var _heroOn = false, _promoN = 0, _offN = 0, _ratioSum = 0, _ratioN = 0;
+    st.menu.forEach(function (mid) {
+      var d = _libById[mid]; if (!d) return;
+      var e = _dishStoreEntry(st, store.id, mid, false);
+      if (e && e.off) { _offN++; return; }
+      if (!st._soldout[mid]) {
+        if (e && e.hero) _heroOn = true;
+        if (_dishPromoActive(e, _day)) _promoN++;
+      }
+      if (d.price > 0) { _ratioSum += dishStorePrice(st, store.id, d, _day) / d.price; _ratioN++; }
+    });
+    if (_heroOn) f += DISH_STORE_HERO_TRAFFIC;
+    f += Math.min(DISH_STORE_PROMO_TRAFFIC_CAP, _promoN * DISH_STORE_PROMO_TRAFFIC);
+    f -= Math.min(DISH_STORE_OFF_TRAFFIC_CAP, _offN * DISH_STORE_OFF_TRAFFIC);
+    if (_ratioN > 0) f += _dishClamp((1 - _ratioSum / _ratioN) * 0.15, -0.03, 0.03);
+  }
   if (DISH_PHASE2_TRAFFIC) {
     var hots = st.menu.map(function (mid) { return _libById[mid]; }).filter(function (d) { return d && d.stage === '爆款'; });
     if (hots.length && store) {
@@ -1169,18 +1482,56 @@ function dishPanelHTML() {
 function dishStoreMenuHTML(store) {
   var st = dishState();
   /* v2.2 操作入口：从门店菜单卡直达运营中心菜品研发（dish-ui.js 的 dishUIGoWorkbench，
-   * 未拼入时按钮不做任何事，不报错）。 */
+   * 未拼入时按钮不做任何事，不报错）。v2.22 单菜按钮走本文件的 dishStoreOpClick，
+   * 手机端（只加载 dishes.js）同样能点。 */
   var goBtn = '<div style="margin-top:8px"><button class="actBtn" onclick="if(typeof dishUIGoWorkbench===\'function\')dishUIGoWorkbench()">去研发新菜</button></div>';
   if (!store) return '';
+  var day = dishNowDay();
   var paid = dishStorePaidToday(store);
-  var alloc = paid > 0 ? dishAttributeStoreDay(st, store, paid, dishNowDay()) : {};
-  var rows = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean)
-    .map(function (d) { return { d: d, sold: alloc[d.id] || 0 }; })
-    .sort(function (a, b) { return b.sold - a.sold; }).slice(0, 5);
-  if (!rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn;
-  return '<table class="pl"><tr><th>菜品</th><th class="r">今日卖出</th><th class="r">售价</th></tr>' + rows.map(function (r) {
-    return '<tr><td>' + _dishEsc(r.d.name) + (r.d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[r.d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td class="r">' + r.sold + ' 份</td><td class="r">¥' + r.d.price + '</td></tr>';
-  }).join('') + '</table>' + goBtn;
+  var alloc = paid > 0 ? dishAttributeStoreDay(st, store, paid, day) : {};
+  var all = st.menu.map(function (mid) { return dishById(mid); }).filter(Boolean)
+    .map(function (d) {
+      var e = _dishStoreEntry(st, store.id, d.id, false);
+      return { d: d, e: e, off: !!(e && e.off), sold: alloc[d.id] || 0 };
+    });
+  if (!all.length) return '<div data-dish-store-menu="' + _dishEsc(store.id) + '"><div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn + '</div>';
+  var onSale = all.filter(function (r) { return !r.off; }).sort(function (a, b) { return b.sold - a.sold; });
+  var top = onSale.slice(0, 5), rest = onSale.slice(5).concat(all.filter(function (r) { return r.off; }));
+  function btn(r, op, label) {
+    return '<button class="actBtn" style="min-height:44px;padding:6px 10px;margin:2px 2px 2px 0" data-dish-store="' + _dishEsc(store.id) + '" data-dish-id="' + _dishEsc(r.d.id) + '" data-dish-op="' + op + '" onclick="dishStoreOpClick(this)">' + label + '</button>';
+  }
+  function rowHTML(r) {
+    var base = dishStoreBasePrice(st, store.id, r.d);
+    var eff = dishStorePrice(st, store.id, r.d, day);
+    var promoOn = _dishPromoActive(r.e, day);
+    var badges = '';
+    if (r.e && r.e.hero && !r.off) badges += ' <span class="pill">本店招牌</span>';
+    if (promoOn) badges += ' <span class="pill mid">8 折到第 ' + r.e.promo.untilDay + ' 天</span>';
+    if (r.off) badges += ' <span class="pill warn">本店已下架</span>';
+    if (r.d.limited && !r.off) badges += ' <span class="pill mid">限量</span>';
+    if (st._soldout[r.d.id] && !r.off) badges += ' <span class="pill warn">今日售罄</span>';
+    var priceTxt = '¥' + eff + (promoOn ? ' <span style="color:var(--mut)">原 ¥' + base + '</span>' : '') +
+      (base !== r.d.price ? ' <span style="color:var(--mut)">其他店 ¥' + r.d.price + '</span>' : '');
+    var btns = btn(r, 'price-1', '降 ¥1') + btn(r, 'price+1', '涨 ¥1') + btn(r, 'price-10', '降一成') + btn(r, 'price+10', '涨一成') +
+      (base !== r.d.price ? btn(r, 'price-reset', '恢复全网价') : '');
+    if (r.off) btns += btn(r, 'on', '重新上架');
+    else {
+      btns += (r.e && r.e.hero) ? btn(r, 'hero-off', '撤下招牌') : btn(r, 'hero', '设为招牌');
+      btns += btn(r, 'promo', promoOn ? '折扣中' : '8 折清仓');
+      btns += btn(r, 'off', '本店下架');
+    }
+    return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)">' +
+      '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>' + _dishEsc(r.d.name) + '</b>' + badges +
+      '<span style="margin-left:auto;font-weight:800">' + (r.off ? '—' : r.sold + ' 份') + ' · ' + priceTxt + '</span></div>' +
+      '<div style="margin-top:4px">' + btns + '</div></div>';
+  }
+  var html = '<div data-dish-store-menu="' + _dishEsc(store.id) + '">' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-bottom:2px">点菜下面的按钮，只改这一家店，其他店照常。</div>' +
+    top.map(rowHTML).join('');
+  if (rest.length) {
+    html += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0">本店其他菜品（' + rest.length + ' 道）</summary>' + rest.map(rowHTML).join('') + '</details>';
+  }
+  return html + goBtn + '</div>';
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
@@ -1193,6 +1544,7 @@ var DISHES = {
   startResearch: dishStartResearch, finishResearch: dishFinishResearch, rework: dishRework, rectify: dishRectify,
   startTrial: dishStartTrial, stopTrial: dishStopTrial, trialReport: dishTrialReport, trialDecide: dishTrialDecide,
   setPrice: dishSetPrice, launch: dishLaunch, retire: dishRetire, followRival: dishFollowRival,
+  storePriceOf: dishStorePriceOf, storeOpPreview: dishStoreOpPreview, storeOp: dishStoreOpDo, storeOpClick: dishStoreOpClick,
   imitationScan: dishImitationScan,
   unitCost: dishUnitCost, costRate: dishCostRate, servingsLeft: function (id) { var d = dishById(id); return d ? dishServingsLeft(dishState(), d) : 0; },
   stockUseOf: function (inv) { return dishStockUseOf(dishState(), inv); },
@@ -1215,6 +1567,7 @@ try {
     GAME.sel.dishTrialReport = function (id) { return dishTrialReport(id); };
     GAME.sel.dishUnitCost = function (id) { var d = dishById(id); return d ? dishUnitCost(d, dishNowDay()) : 0; };
     GAME.sel.dishStockUse = function (inv) { return dishStockUseOf(dishState(), inv); };
+    GAME.sel.dishStorePrice = function (storeId, dishId) { return dishStorePriceOf(storeId, dishId); };
     GAME.mut.dishes = {
       startResearch: function (opts) { var d = dishStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'startResearch', id: d.id }); } catch (e) {} } return d; },
       finishResearch: function (id) { var d = dishById(id); return d ? dishFinishResearch(d) : null; },
@@ -1229,6 +1582,8 @@ try {
       urgentBuy: function (inv, qty) { return dishUrgentBuy(inv, qty); },
       stockAdd: function (inv, qty) { return dishStockAdd(inv, qty); }, // ②I 增量入口：既有补货到货后由拼接方调用
       followRival: function (hitId) { return dishFollowRival(hitId); }, // 二期守卫：一期恒 null
+      storeOp: function (storeId, dishId, op) { return dishStoreOpDo(storeId, dishId, op); }, // v2.22 单菜经营
+      storeOpPreview: function (storeId, dishId, op) { return dishStoreOpPreview(storeId, dishId, op); },
     };
   }
 } catch (e) {}

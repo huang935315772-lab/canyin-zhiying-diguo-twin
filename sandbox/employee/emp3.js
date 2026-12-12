@@ -34,6 +34,13 @@
  *   本文件禁 Math.random / Date.now。
  * - 存档 format 仍为 1；老存档读入由 emp3Ensure() 懒种子补齐，不得丢档；
  *   sim2.emp3 随 GAME.state.sim2 整体克隆进存档，不另起保存字段。
+ * - 班次（v2.22）：个体 shift ∈ 'early'（早班）/ 'late'（晚班），随个体进存档。
+ *   店长计早班（开档到店）；其余岗位分配时先补全店人数少的一边，平局补同
+ *   岗位人数少的一边，再平局取早班——全店早晚差 ≤1、同岗位差 ≤1（减员后
+ *   可暂时偏一两人，下次补人自动往少的一边补）。老档个体缺 shift 时由
+ *   emp3EnsureStore 按同一规则幂等补齐（厨师→收银→服务员、seq 升序），
+ *   已有班次一律不动。emp3ShiftCounts(storeId) 只读汇总早/晚/总/目标/缺口，
+ *   缺口 = 目标 staff − 实际个体数（真实差值，超编记 0）。
  *
  * §2.1 形状之外的机制补充字段（均可序列化，随主存档走；老档缺失时 emp3State() 补齐）：
  *   reassignLeft（店 → 剩余改派单数，clearBacklog 第 2 步置 3）、escStreak
@@ -311,8 +318,93 @@ function _emp3Seed() {
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.seed === 'number') return SIM.seed >>> 0; } catch (e) {}
   return 0;
 }
-/* 岗位个体字面量一次建好全部字段，运行时不加属性（仿阶段 2 池对象教训）。 */
-function _emp3MakeEmp(storeId, role, perRoleIdx, seq) {
+/* ---- 班次（v2.22）：shift 'early' 早班 / 'late' 晚班，规则见文件头 ---- */
+function _emp3ShiftValid(v) { return v === 'early' || v === 'late'; }
+function _emp3ShiftState(list) {
+  var st = {
+    early: 0, late: 0, hasManager: false,
+    byRole: {
+      manager: { early: 0, late: 0 }, chef: { early: 0, late: 0 },
+      cashier: { early: 0, late: 0 }, server: { early: 0, late: 0 },
+    },
+  };
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
+    if (!e) continue;
+    if (e.role === 'manager') st.hasManager = true;
+    if (!_emp3ShiftValid(e.shift)) continue;
+    st[e.shift]++;
+    if (st.byRole[e.role]) st.byRole[e.role][e.shift]++;
+  }
+  return st;
+}
+function _emp3ShiftNote(st, role, shift) {
+  st[shift]++;
+  if (st.byRole[role]) st.byRole[role][shift]++;
+}
+/* 选班：全店少的一边 → 同岗位少的一边 → 早班。确定性，无随机。 */
+function _emp3PickShift(st, role) {
+  if (st.early !== st.late) return st.early < st.late ? 'early' : 'late';
+  var r = st.byRole[role] || { early: 0, late: 0 };
+  if (r.early !== r.late) return r.early < r.late ? 'early' : 'late';
+  return 'early';
+}
+/* 老档补齐：缺 shift 的个体按厨师→收银→服务员、seq 升序补（与新建顺序一致，
+ * 故整店老档补出的排班与新店生成逐人相同）；店长先计早班；已有班次不动。
+ * 幂等：全部有班次时零改动。st 为调用方持有的计数，补齐后同步更新。 */
+function _emp3BackfillShifts(list, st) {
+  var i, e;
+  for (i = 0; i < list.length; i++) {
+    e = list[i];
+    if (e && e.role === 'manager' && !_emp3ShiftValid(e.shift)) {
+      e.shift = 'early';
+      _emp3ShiftNote(st, 'manager', 'early');
+    }
+  }
+  var order = { chef: 0, cashier: 1, server: 2, manager: 3 };
+  var missing = [];
+  for (i = 0; i < list.length; i++) {
+    e = list[i];
+    if (e && !_emp3ShiftValid(e.shift)) missing.push(e);
+  }
+  missing.sort(function (a, b) {
+    var d = (order[a.role] != null ? order[a.role] : 9) - (order[b.role] != null ? order[b.role] : 9);
+    if (d) return d;
+    d = (a.seq || 0) - (b.seq || 0);
+    if (d) return d;
+    return String(a.id) < String(b.id) ? -1 : 1;
+  });
+  for (i = 0; i < missing.length; i++) {
+    e = missing[i];
+    e.shift = _emp3PickShift(st, e.role);
+    _emp3ShiftNote(st, e.role, e.shift);
+  }
+}
+/* 只读汇总：该店早班/晚班/在岗总人数/目标人数/缺口。个体还没生成（emp3
+ * 未就绪或该店无个体）返回 null，调用方显示空态，不得估算。目标人数取
+ * 门店 staff（无此字段时以实际人数为目标，缺口 0）；缺口为真实差值。 */
+function emp3ShiftCounts(storeId) {
+  var e3 = emp3State();
+  if (!e3 || storeId == null) return null;
+  var list = e3.staff[storeId];
+  if (!Array.isArray(list) || !list.length) return null;
+  var early = 0, late = 0;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].shift === 'early') early++;
+    else if (list[i] && list[i].shift === 'late') late++;
+  }
+  var store = _emp3StoreById(storeId);
+  var target = (store && typeof store.staff === 'number' && store.staff > 0)
+    ? Math.floor(store.staff) : list.length;
+  return {
+    storeId: storeId, early: early, late: late, total: list.length,
+    target: target, gap: Math.max(0, target - list.length),
+  };
+}
+
+/* 岗位个体字面量一次建好全部字段，运行时不加属性（仿阶段 2 池对象教训）。
+ * shift 由调用方按班次规则选定传入（店长 'early'，其余 _emp3PickShift）。 */
+function _emp3MakeEmp(storeId, role, perRoleIdx, seq, shift) {
   var rng = _emp3Rng(_emp3Hash(_emp3Seed() + '|' + storeId + '|' + seq));
   var skill;
   if (role === 'chef') skill = EMP3_SKILL_CHEF_LO + Math.floor(rng() * EMP3_SKILL_CHEF_SPAN);
@@ -324,7 +416,7 @@ function _emp3MakeEmp(storeId, role, perRoleIdx, seq) {
     id: 'emp3_' + storeId + '_' + role + nn, storeId: storeId, role: role,
     name: role === 'manager' ? '店长' : _emp3RoleName(role) + ' ' + nn,
     skill: skill, fatigue: fatigue, state: 'idle', activeOrders: 0, dishesDone: 0,
-    seq: seq, restAfter: false,
+    seq: seq, restAfter: false, shift: _emp3ShiftValid(shift) ? shift : 'early',
   };
 }
 /* 目标配比：厨师数与 _storeCfg 的 chefs 同表达式（硬约束）；staff 极小时先保
@@ -349,6 +441,13 @@ function emp3EnsureStore(store) {
   var list = e3.staff[store.id];
   if (!Array.isArray(list)) list = e3.staff[store.id] = [];
   var target = _emp3TargetCounts(staffN);
+  /* 班次：先给老档个体幂等补齐（已有不动），再据此给新个体选班。
+   * 店里还没有店长时预留一个早班名额计数（店长在本轮补齐末尾生成，
+   * 计早班），保证整店早晚差 ≤1；预留只影响选班，不进个体表。 */
+  var shiftSt = _emp3ShiftState(list);
+  _emp3BackfillShifts(list, shiftSt);
+  var mgrReserve = !shiftSt.hasManager;
+  if (mgrReserve) _emp3ShiftNote(shiftSt, 'manager', 'early');
   var counts = _emp3CountRoles(list);
   var seqNext = 0;
   var perRole = { manager: 0, chef: 0, cashier: 0, server: 0 };
@@ -363,7 +462,10 @@ function emp3EnsureStore(store) {
     var role = order[k];
     while (counts[role] < target[role]) {
       perRole[role]++;
-      list.push(_emp3MakeEmp(store.id, role, perRole[role], seqNext++));
+      var shift = role === 'manager' ? 'early' : _emp3PickShift(shiftSt, role);
+      list.push(_emp3MakeEmp(store.id, role, perRole[role], seqNext++, shift));
+      /* 店长的早班已在预留时计数，不重复计；其余岗位即时计入选班口径 */
+      if (!(role === 'manager' && mgrReserve)) _emp3ShiftNote(shiftSt, role, shift);
       counts[role]++;
     }
   }
@@ -1280,6 +1382,7 @@ function emp3QueueWaitToday(storeId) {
 /* ---- 对外对象 ---- */
 var EMP3 = {
   state: emp3State, ensure: emp3Ensure, ensureStore: emp3EnsureStore,
+  shiftCounts: emp3ShiftCounts,
   ready: function () { return EMP3_READY; },
   skillF: emp3SkillF, fatigueF: emp3FatigueF, kitchenPrepF: emp3KitchenPrepF, cookMinFor: emp3CookMinFor,
   assignCook: emp3AssignCook, cookDone: emp3CookDone, noteLost: emp3NoteLost,

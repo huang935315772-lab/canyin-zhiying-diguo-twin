@@ -182,15 +182,77 @@ function urgeTask(t) {
   if (typeof toastMsg === 'function') toastMsg(t.urgeReply + '（进度 ' + t.pr + '%）');
   return { ok: true, gain: gain, pr: t.pr, urges: t.urgeN, reply: t.urgeReply, done: t.pr >= 100, cost: cost };
 }
+/* v2.22 赶工推进加成本与冷却：推进保留一次 +20% 的强效果，但每次花
+ * ¥3,000（加班餐补 / 外包支援，真扣集团现金记账），同一件 3 天内不能再推。
+ * 与催办分工：催办不花钱、涨得慢些（约 +7~14%、隔 2 天），赶工花钱、涨得快；
+ * 两条线互不占用对方的等待天数。赶工次数 / 上次赶工日记在任务本身，随任务存档；
+ * 旧档没有这两个字段（或字段损坏）时按没赶过工处理，读到即自愈。 */
+var TASK_PUSH_COST = 3000;
+var TASK_PUSH_GAIN = 20;
+var TASK_PUSH_COOLDOWN = 3;
+function taskPushNorm(t) {
+  if (!t) return t;
+  t.pr = Math.max(0, Math.min(100, Math.round(+t.pr) || 0));
+  t.pushN = Math.max(0, Math.floor(+t.pushN) || 0);
+  t.pushDay = (t.pushDay != null && isFinite(+t.pushDay) && +t.pushDay >= 0) ? Math.floor(+t.pushDay) : null;
+  return t;
+}
+function taskPushWait(t) {
+  if (!t) return 0;
+  taskPushNorm(t);
+  if (t.pushDay == null || typeof gDay === 'undefined') return 0;
+  return Math.max(0, t.pushDay + TASK_PUSH_COOLDOWN - gDay);
+}
+function taskPushGain(t) { taskPushNorm(t); return Math.min(TASK_PUSH_GAIN, 100 - t.pr); }
+function _taskPushMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString()); }
+function taskPushConfirmText(t) {
+  taskPushNorm(t);
+  const gain = taskPushGain(t);
+  return '给「' + t.name + '」赶工？\n花 ' + _taskPushMoney(TASK_PUSH_COST) + '（加班餐补和外包支援），进度 ' + t.pr + '% → ' + (t.pr + gain) + '%' + (gain < TASK_PUSH_GAIN ? '（就差这 ' + gain + '% 就交完了，钱还是照花）' : '') + '。\n同一件 ' + TASK_PUSH_COOLDOWN + ' 天内不能再赶工推进。催办不花钱，只是涨得慢些。';
+}
+function taskPushAsk(text) {
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text);
+  } catch (e) {}
+  return true;
+}
+function pushTask(t) {
+  if (!t) return { ok: false, reason: 'none' };
+  taskPushNorm(t);
+  if (t.pr >= 100) return { ok: false, reason: 'done', pr: t.pr, pushes: t.pushN };
+  const wait = taskPushWait(t);
+  if (wait > 0) {
+    if (typeof toastMsg === 'function') toastMsg('这件刚赶过工，' + (t.owner || '负责人') + '正在加班赶，' + wait + ' 天后才能再推。催办不花钱，可以先催一催。');
+    return { ok: false, reason: 'cooldown', wait: wait, pr: t.pr, pushes: t.pushN };
+  }
+  const cash = (typeof GAME_CASH !== 'undefined') ? GAME_CASH : null;
+  if (cash == null || cash < TASK_PUSH_COST || typeof GAME === 'undefined' || !GAME.mut || !GAME.mut.money || typeof GAME.mut.money.spend !== 'function'
+      || !GAME.mut.money.spend(TASK_PUSH_COST, '任务赶工：' + t.name)) {
+    if (typeof toastMsg === 'function') toastMsg('现金不够赶工：可用 ' + _taskPushMoney(cash || 0) + '，赶工一次要 ' + _taskPushMoney(TASK_PUSH_COST) + '。先催办吧，不花钱。');
+    return { ok: false, reason: 'cash', cost: TASK_PUSH_COST, pr: t.pr, pushes: t.pushN };
+  }
+  const from = t.pr;
+  const gain = taskPushGain(t);
+  t.pr = Math.min(100, t.pr + gain);
+  t.pushN += 1;
+  t.pushDay = gDay;
+  if (typeof feedAdd === 'function') { try { feedAdd(t.dept, t.owner || '负责人', '「' + t.name + '」赶工推进，花了 ' + _taskPushMoney(TASK_PUSH_COST) + '，进度 ' + from + '% → ' + t.pr + '%' + (t.pr >= 100 ? '，已完成并销项。' : '。'), '督办'); } catch (e) {} }
+  if (typeof toastMsg === 'function') toastMsg(t.pr >= 100
+    ? '✔ 「' + t.name + '」赶工完成，花了 ' + _taskPushMoney(TASK_PUSH_COST) + '，已完成并销项。'
+    : '✔ 已给「' + t.name + '」赶工，花了 ' + _taskPushMoney(TASK_PUSH_COST) + '，进度 ' + from + '% → ' + t.pr + '%。' + TASK_PUSH_COOLDOWN + ' 天内不能再推这件，催办照常。');
+  return { ok: true, gain: gain, from: from, pr: t.pr, cost: TASK_PUSH_COST, pushes: t.pushN, done: t.pr >= 100 };
+}
 function crossTask(B) {
   const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
   const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due === gDay ? '<span class="pill mid">今天到期</span>' : t.due - gDay <= 2 ? '<span class="pill mid">还剩 ' + (t.due - gDay) + ' 天</span>' : '<span class="pill">还剩 ' + (t.due - gDay) + ' 天</span>';
   const urgeBtn = (t, i) => { const w = taskUrgeWait(t); return w > 0 ? '<button class="actBtn red" data-ur="' + i + '" disabled style="margin-left:5px;opacity:.55">已催 · ' + w + ' 天后再催</button>' : '<button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>'; };
-  const taskCell = t => t.name + ((t.urgeN || 0) > 0 ? '<div style="font-size:11px;color:var(--mut);font-weight:700;margin-top:2px">催过 ' + t.urgeN + ' 次' + (t.urgeReply ? ' · ' + t.urgeReply : '') + '</div>' : '');
+  const pushBtn = (t, i) => { const w = taskPushWait(t); return w > 0 ? '<button class="actBtn" data-tk="' + i + '" disabled style="opacity:.55">已赶工 · ' + w + ' 天后再推</button>' : '<button class="actBtn" data-tk="' + i + '">赶工 +20% · ¥3,000</button>'; };
+  const taskCell = t => { taskPushNorm(t); const bits = []; if ((t.urgeN || 0) > 0) bits.push('催过 ' + t.urgeN + ' 次' + (t.urgeReply ? ' · ' + t.urgeReply : '')); if (t.pushN > 0) bits.push('赶工过 ' + t.pushN + ' 次'); return t.name + (bits.length ? '<div style="font-size:11px;color:var(--mut);font-weight:700;margin-top:2px">' + bits.join(' · ') + '</div>' : ''); };
   B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
-    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [taskCell(t), t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button>' + urgeBtn(t, i) : '']));
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:10px">催办不花钱、涨得慢些，隔 2 天能再催；赶工一次花 ¥3,000、涨 20%，同一件隔 3 天才能再推。急件花钱赶，不急就催一催。</div>' +
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [taskCell(t), t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? pushBtn(t, i) + urgeBtn(t, i) : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
-  B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
+  B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; if (t && t.pr < 100 && taskPushWait(t) === 0 && typeof GAME_CASH !== 'undefined' && GAME_CASH >= TASK_PUSH_COST && !taskPushAsk(taskPushConfirmText(t))) return; pushTask(t); crossTask(B); }));
   B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { urgeTask(XTASK[+b.dataset.ur]); crossTask(B); }));
 }
 function crossPerf(B) {

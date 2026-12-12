@@ -258,7 +258,23 @@ function secHR(B, tab) {
     return;
   }
   if (tab === '排班培训') {
-    B.innerHTML = '<div class="grid2"><div class="miniCard glass"><h4>本周排班概览（门店）</h4><table class="pl"><tr><th>门店</th><th class="r">早班</th><th class="r">晚班</th><th class="r">缺口</th></tr>' + BIZ.storesX.slice(0, 6).map((s, i) => '<tr><td>' + s.name.slice(0, 10) + '</td><td class="r">' + (5 + i % 4) + ' 人</td><td class="r">' + (6 + i % 5) + ' 人</td><td class="r" style="color:' + (i === 1 ? '#FF9D9D' : '#7BC98F') + '">' + (i === 1 ? '缺 2 人' : '—') + '</td></tr>').join('') + '</table></div>' +
+    /* 左卡读各店在岗个体的真实班次（店长计早班）；排班还没出来就明说，不估数 */
+    const schedRows = BIZ.storesX.slice(0, 6).map(s => {
+      let c = null;
+      try {
+        if (typeof emp3EnsureStore === 'function') emp3EnsureStore(s);
+        if (typeof emp3ShiftCounts === 'function') c = emp3ShiftCounts(s.id);
+      } catch (e) { c = null; }
+      if (!c) return '<tr><td>' + s.name.slice(0, 10) + '</td><td class="r" colspan="3" style="color:var(--mut)">排班还没排出来</td></tr>';
+      return '<tr><td>' + s.name.slice(0, 10) + '</td><td class="r">' + c.early + ' 人</td><td class="r">' + c.late + ' 人</td><td class="r" style="color:' + (c.gap > 0 ? '#FF9D9D' : '#7BC98F') + '">' + (c.gap > 0 ? '缺 ' + c.gap + ' 人' : '人齐了') + '</td></tr>';
+    });
+    const schedCard = '<div class="miniCard glass"><h4>本周排班概览（门店）</h4>' +
+      (schedRows.length
+        ? '<table class="pl"><tr><th>门店</th><th class="r">早班</th><th class="r">晚班</th><th class="r">缺口</th></tr>' + schedRows.join('') + '</table>' +
+          '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">店长上早班开档，早晚两班按店里在岗的人排；缺口是离满员还差几个人。</div>'
+        : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:8px">各店的排班还没排出来，等店长排好再来看。</div>') +
+      '</div>';
+    B.innerHTML = '<div class="grid2">' + schedCard +
       '<div class="miniCard glass"><h4>培训计划</h4>' + [['食品安全（全员必修）', 96], ['服务礼仪（门店）', 92], ['新品制作（后厨）', 78], ['店长领导力（储备）', 64]].map(r => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:9px">' + r[0] + ' · ' + r[1] + '%</div><div class="bar2 blue"><i style="width:' + r[1] + '%"></i></div>').join('') + '<div class="kvR" style="margin-top:10px"><span>下期培训</span><b>秋季新品制作 · 本周四 14:00</b></div></div></div>';
     return;
   }
