@@ -588,7 +588,7 @@ function renderMod(el, d, mod) {
         '</div>' +
         '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px"><b style="font-size:12px;color:#FFD98A">下发重点督办 / 重点任务（' + tasks.length + ' 项）</b>' +
           '<div style="display:flex;gap:5px;margin:6px 0"><input id="ceoDirTxt" placeholder="输入督办指令…" style="flex:1;background:rgba(18,40,68,.75);border:1px solid var(--line);border-radius:6px;color:#fff;padding:4px 8px;font:inherit;font-size:11.5px"><select id="ceoDirDept" style="background:rgba(18,40,68,.75);border:1px solid var(--line);border-radius:6px;color:#FFD98A;padding:4px;font:inherit;font-size:11.5px">' + DEPTS.filter(x => x.id !== 'ceo').map(x => '<option>' + x.name + '</option>').join('') + '</select><button class="actBtn" id="ceoDirSend" style="padding:4px 9px">派发</button></div>' +
-          tasks.slice(0, 3).map((t, ti) => '<div class="kvR"><span>' + t.name + '（' + t.dept + '）</span><span><b>' + t.pr + '%</b> <button class="actBtn" data-ceo-tk="' + ti + '" style="padding:1px 6px;font-size:10.5px;margin-left:4px">催办</button></span></div>').join('') +
+          tasks.slice(0, 3).map((t, ti) => { const _w = (typeof taskUrgeWait === 'function') ? taskUrgeWait(t) : 0; const _due = t.due < gDay ? ' · 逾期 ' + (gDay - t.due) + ' 天' : t.due === gDay ? ' · 今天到期' : ' · 还剩 ' + (t.due - gDay) + ' 天'; return '<div class="kvR"><span>' + t.name + '（' + t.dept + _due + ((t.urgeN || 0) > 0 ? ' · 催过 ' + t.urgeN + ' 次' : '') + '）</span><span><b>' + t.pr + '%</b> <button class="actBtn" data-ceo-tk="' + ti + '" style="padding:1px 6px;font-size:10.5px;margin-left:4px' + (_w > 0 ? ';opacity:.55' : '') + '"' + (_w > 0 ? ' disabled' : '') + '>' + (_w > 0 ? '已催 · ' + _w + ' 天后再催' : '催办') + '</button></span></div>'; }).join('') +
         '</div>' +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:10px">' +
@@ -639,7 +639,7 @@ function renderMod(el, d, mod) {
     });
     el.querySelectorAll('[data-ceo-tk]').forEach(b => b.addEventListener('click', () => {
       const tk = tasks[+b.dataset.ceoTk];
-      if (tk) { tk.pr = Math.min(100, (tk.pr || 0) + 25); if (typeof toastMsg === 'function') toastMsg('已催办「' + tk.name + '」，当前进度 ' + tk.pr + '%'); renderMod(el, d, mod); }
+      if (tk) { if (typeof urgeTask === 'function') urgeTask(tk); else if (typeof toastMsg === 'function') toastMsg('这件先记下了，等负责人回话。'); renderMod(el, d, mod); }
     }));
     el.querySelectorAll('[data-ceo-dp]').forEach(tr => tr.addEventListener('click', () => {
       const target = deptById(tr.dataset.ceoDp);

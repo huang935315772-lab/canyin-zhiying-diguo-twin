@@ -137,8 +137,211 @@ function talentTalkRetain(e) {
   logFlow('面谈', '与 ' + e.name + ' 面谈后调整工作负荷，离职风险解除');
   return true;
 }
+/* ================= 提拔与培训（v2.21）：老板亲手提人、亲手开课 =================
+ * 提拔：候选 = 绩效 ≥80 或能力 ≥85、在职、入职/上次提拔满 90 天；
+ *   职级梯子 初级→中级→高级→资深→主管→经理→副总监（总监走「管理层与
+ *   继任」的任免，副总监再升即总监，故副总监/办公室副主任不在此提拔）。
+ *   效果全是真的：职级升一级、月薪 ×1.15（发薪读 e.salary）、满意度/情绪
+ *   上升、压力与负荷小幅上升；第一次提拔时原岗位空出来（slot 改为
+ *   「原岗位·晋升岗」，posStaffed 不再计他，「招聘与空缺」出现空缺），
+ *   部门编制 +1（新设的晋升岗），上限不低于编制；补人入职后编制重新满员。
+ *   再次提拔不再空出新岗位（他已在晋升岗上），编制也不再增加。
+ *   与 SIM 的晋升考察不冲突：那只是人力资源中心提交考察建议的消息，
+ *   不改职级/薪资；真提拔只走这里，同一人 90 天内不能连提两次。
+ * 培训：四门课真开课、真扣现金（GAME.mut.money.spend）、到期真结业。
+ *   在训状态挂 GAME.state.employees.training（随全量克隆进存档，恢复时
+ *   save.js 的新键兜底把 employees 域的新键补写回来）；只在开课时才建
+ *   这个键，渲染只读不建，避免读档前先建空键把存档里的在训状态挡掉。
+ *   结业结算挂 talentTick（日界每天调）+ 打开人才管理时懒结算，两条路
+ *   都按 endDay 判断、结业后即删在训记录，快进多天不丢、不重复结算。
+ *   参训名单在开课时按当时花名册圈定并存下 empIds，结业只提升名单上
+ *   还在职的人；中途离职的人不提升，结业人数按实际结业算。
+ * 界面文案只写谁、多少钱、几天、什么影响。 */
+var TALENT_PROMOTE_PARAMS = {
+  perfMin: 80, abilityMin: 85, cooldownDays: 90, salaryRate: 1.15,
+  satisfactionUp: 8, moodUp: 6, stressUp: 4, workloadUp: 5,
+  ladder: ['初级', '中级', '高级', '资深', '主管', '经理', '副总监'],
+};
+var TALENT_COURSES = [
+  { id: 'food', name: '食品安全（全员必修）', cost: 8000, days: 3, scopeText: '全公司总部员工', skill: '食品安全', perfUp: 2, abilityUp: 0 },
+  { id: 'service', name: '服务礼仪（门店）', cost: 10000, days: 5, scopeText: '运营管理中心与客户服务中心', skill: '客户服务', perfUp: 3, abilityUp: 0 },
+  { id: 'dish', name: '新品制作（后厨）', cost: 15000, days: 7, scopeText: '质量安全中心、品控岗位与店长教练', skill: '食品安全', perfUp: 2, abilityUp: 3 },
+  { id: 'leader', name: '店长领导力（储备）', cost: 20000, days: 10, scopeText: '区域经理、运营督导、店长教练与已指定的继任者', skill: '团队管理', perfUp: 2, abilityUp: 4 },
+];
+function _talentMoney(n) { return '¥' + Math.round(n || 0).toLocaleString(); }
+function _talentConfirm(text) {
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text);
+  } catch (err) {}
+  return true;
+}
+function talentNextLevel(level) {
+  const ix = TALENT_PROMOTE_PARAMS.ladder.indexOf(level);
+  if (ix < 0 || ix >= TALENT_PROMOTE_PARAMS.ladder.length - 1) return null;
+  return TALENT_PROMOTE_PARAMS.ladder[ix + 1];
+}
+function talentPromoteCheck(e) {
+  if (!e) return { ok: false, reason: '没找到这位员工。' };
+  const P = TALENT_PROMOTE_PARAMS;
+  if (e.level === '总监') return { ok: false, reason: e.name + ' 已经是' + deptById(e.dept).name + '总监，再往上是董事会任命，不在这里提拔。' };
+  if (e.level === '副总监' || e.level === '办公室副主任') return { ok: false, reason: e.name + ' 是' + e.level + '，再升就是总监——总监换人请到「管理层与继任」里走任免。' };
+  const nextLevel = talentNextLevel(e.level);
+  if (!nextLevel) return { ok: false, reason: e.name + ' 现在的职级（' + e.level + '）没有上一级可提。' };
+  if (e.status !== '在职') return { ok: false, reason: e.name + ' 还在' + e.status + '，转正后再谈提拔。' };
+  if (e.perf < P.perfMin && e.ability < P.abilityMin) return { ok: false, reason: e.name + ' 现在绩效 ' + e.perf + ' 分、能力 ' + e.ability + ' 分，提拔要绩效满 ' + P.perfMin + ' 分或能力满 ' + P.abilityMin + ' 分，先让他把业绩做上去。' };
+  const since = Math.max(e.joinDay || 0, e.lastPromoteDay || 0);
+  const waited = gDay - since;
+  if (waited < P.cooldownDays) {
+    const what = e.lastPromoteDay && e.lastPromoteDay >= (e.joinDay || 0) ? '上次提拔' : '入职';
+    return { ok: false, reason: e.name + ' ' + what + '才 ' + waited + ' 天，满 ' + P.cooldownDays + ' 天才能提拔，还差 ' + (P.cooldownDays - waited) + ' 天。' };
+  }
+  const newSalary = Math.round(e.salary * P.salaryRate / 100) * 100;
+  const vacates = !/·晋升岗$/.test(e.slot || '');
+  return { ok: true, nextLevel, newSalary, vacates, oldSlot: e.slot };
+}
+function talentPromoteCandidates() {
+  seedTalent();
+  return EMP.filter(e => talentPromoteCheck(e).ok).sort((a, b) => (b.perf - a.perf) || (b.ability - a.ability));
+}
+function talentPromote(e) {
+  seedTalent();
+  const chk = talentPromoteCheck(e);
+  if (!chk.ok) return chk;
+  const d = deptById(e.dept);
+  const oldLevel = e.level, oldSalary = e.salary;
+  e.level = chk.nextLevel;
+  e.salary = chk.newSalary;
+  if (typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + TALENT_PROMOTE_PARAMS.satisfactionUp);
+  if (typeof e.mood === 'number') e.mood = Math.min(98, e.mood + TALENT_PROMOTE_PARAMS.moodUp);
+  e.stress = Math.min(98, (typeof e.stress === 'number' ? e.stress : 50) + TALENT_PROMOTE_PARAMS.stressUp);
+  e.workload = Math.min(140, (e.workload || 85) + TALENT_PROMOTE_PARAMS.workloadUp);
+  e.potential = e.ability >= 80 && e.perf >= 85 ? '高' : e.ability >= 65 ? '中' : '一般';
+  e.lastPromoteDay = gDay;
+  e.promoteCount = (e.promoteCount || 0) + 1;
+  if (chk.vacates) {
+    e.slot = chk.oldSlot + '·晋升岗';
+    d.hc += 1;
+    if ((d.cap || d.hc) < d.hc) d.cap = d.hc;
+  }
+  d._x = null;
+  if (e.plan) e.plan = { target: chk.nextLevel === '副总监' ? '晋升总监' : chk.nextLevel === '经理' ? '晋升副总监' : chk.nextLevel === '主管' ? '晋升经理' : '晋升主管', eta: e.plan.eta || '12 个月' };
+  logFlow('提拔', e.name + '（' + d.name + ' · ' + e.pos + '）由' + oldLevel + '提拔为' + chk.nextLevel + '，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(chk.newSalary) + (chk.vacates ? '，原岗位「' + chk.oldSlot + '」空出待补' : ''));
+  if (typeof memAdd === 'function' && Array.isArray(e.memory)) { try { memAdd(e, '被提拔为' + chk.nextLevel + '，月薪涨到 ' + _talentMoney(chk.newSalary), '履历'); } catch (err) {} }
+  if (typeof feedAdd === 'function') { try { feedAdd(d.name, e.name, '提拔为' + chk.nextLevel + '，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(chk.newSalary) + (chk.vacates ? '，原岗位「' + chk.oldSlot + '」空出来要补人' : ''), '人事'); } catch (err) {} }
+  return { ok: true, emp: e, oldLevel, nextLevel: chk.nextLevel, oldSalary, newSalary: chk.newSalary, vacates: chk.vacates, oldSlot: chk.oldSlot };
+}
+/* 提拔的点击流程：先预检（不合资格直接说明原因）→ 确认写清新职级/新月薪/
+ * 原岗位空缺 → 真提拔 → 回音。员工档案与「可提拔的人」共用这一条。 */
+function talentPromoteAsk(e, after) {
+  const chk = talentPromoteCheck(e);
+  if (!chk.ok) { toastMsg(chk.reason); return false; }
+  const d = deptById(e.dept);
+  const text = '把 ' + e.name + '（' + d.name + ' · ' + e.pos + '）从' + e.level + '提拔为' + chk.nextLevel + '？\n' +
+    '月薪 ' + _talentMoney(e.salary) + ' → ' + _talentMoney(chk.newSalary) + '（涨 15%），从下次发薪起按新月薪算。\n' +
+    (chk.vacates ? '他现在的岗位「' + chk.oldSlot + '」会空出来，要到「招聘与空缺」补人；补上之前这摊活要靠同事分担。' : '他已在上次提拔新设的岗位上，这次不再空出新岗位。') + '\n' +
+    '提拔后 90 天内不能再提他。';
+  if (!_talentConfirm(text)) return false;
+  const r = talentPromote(e);
+  if (!r.ok) { toastMsg(r.reason); return false; }
+  toastMsg('✔ ' + e.name + ' 已提拔为' + r.nextLevel + '，月薪 ' + _talentMoney(r.oldSalary) + ' → ' + _talentMoney(r.newSalary) + (r.vacates ? '，「' + r.oldSlot + '」空出来了，记得补人。' : '。'));
+  if (typeof after === 'function') after();
+  return true;
+}
+/* 培训状态：读不建（create=false 时无状态返回空壳，不写回 GAME.state） */
+function _talentTraining(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return { seq: 0, active: {}, history: [] };
+    let t = GAME.state.employees.training;
+    if (!t || typeof t !== 'object') {
+      t = { seq: 0, active: {}, history: [] };
+      if (create) GAME.state.employees.training = t;
+      return t;
+    }
+    if (!t.active || typeof t.active !== 'object') t.active = {};
+    if (!Array.isArray(t.history)) t.history = [];
+    if (typeof t.seq !== 'number') t.seq = 0;
+    return t;
+  } catch (err) { return { seq: 0, active: {}, history: [] }; }
+}
+function talentCourseById(id) { return TALENT_COURSES.find(c => c.id === id) || null; }
+function talentCourseScope(course) {
+  seedTalent();
+  if (!course) return [];
+  /* 按 slot（原岗位）圈人：副总监的 pos 显示为「副总监」，slot 才是他的岗位；
+   * 提拔后 slot 带「·晋升岗」后缀，圈人时剥掉，提拔过的人照样能参训。 */
+  const baseSlot = e => (e.slot || '').replace(/·晋升岗$/, '');
+  if (course.id === 'food') return EMP.slice();
+  if (course.id === 'service') return EMP.filter(e => e.dept === 'ops' || e.dept === 'cs');
+  if (course.id === 'dish') return EMP.filter(e => e.dept === 'qa' || /品控/.test(baseSlot(e)) || baseSlot(e) === '店长教练');
+  if (course.id === 'leader') return EMP.filter(e => baseSlot(e) === '区域经理' || baseSlot(e) === '运营督导' || baseSlot(e) === '店长教练' || e.succ === '已指定');
+  return [];
+}
+function talentCourseStartCheck(courseId) {
+  const course = talentCourseById(courseId);
+  if (!course) return { ok: false, reason: '没找到这门课。' };
+  const t = _talentTraining(false);
+  const run = t.active[course.id];
+  if (run) return { ok: false, reason: '「' + course.name + '」正在上课，' + run.empIds.length + ' 人参训，还剩 ' + Math.max(0, run.endDay - gDay) + ' 天结业，结业后才能再开。', course, run };
+  const scope = talentCourseScope(course);
+  if (!scope.length) return { ok: false, reason: '「' + course.name + '」现在圈不到参训的人，先把人招齐再开课。', course, scope };
+  let cash = 0;
+  try { cash = (GAME.sel && typeof GAME.sel.cash === 'function') ? GAME.sel.cash() : GAME.state.money.cash; } catch (err) { cash = 0; }
+  if (cash < course.cost) return { ok: false, reason: '现金只有 ' + _talentMoney(cash) + '，开「' + course.name + '」要 ' + _talentMoney(course.cost) + '，还差 ' + _talentMoney(course.cost - cash) + '。', course, scope, cash };
+  return { ok: true, course, scope, cash };
+}
+function talentCourseStart(courseId) {
+  const chk = talentCourseStartCheck(courseId);
+  if (!chk.ok) return chk;
+  const course = chk.course;
+  let paid = false;
+  try { paid = !!(GAME.mut && GAME.mut.money && GAME.mut.money.spend(course.cost, '培训开课：' + course.name)); } catch (err) { paid = false; }
+  if (!paid) return { ok: false, reason: '现金不够，这门课的钱没付出去，课没开成。', course };
+  const t = _talentTraining(true);
+  const run = { id: ++t.seq, courseId: course.id, name: course.name, startDay: gDay, endDay: gDay + course.days, cost: course.cost, empIds: chk.scope.map(e => e.id) };
+  t.active[course.id] = run;
+  logFlow('培训', '「' + course.name + '」开课，' + run.empIds.length + ' 人参训，上 ' + course.days + ' 天，花费 ' + _talentMoney(course.cost));
+  if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', '林小梅', '「' + course.name + '」开课，' + run.empIds.length + ' 人参训，' + fmtDate(run.endDay) + '结业', '人事'); } catch (err) {} }
+  return { ok: true, course, run };
+}
+function _talentSkillUp(e, skill) {
+  if (!Array.isArray(e.skills)) e.skills = [];
+  const ix = e.skills.findIndex(s => s.indexOf(skill + '·') === 0);
+  if (ix < 0) { e.skills.push(skill + '·熟练'); return; }
+  if (/·了解$/.test(e.skills[ix])) e.skills[ix] = skill + '·熟练';
+  else if (/·熟练$/.test(e.skills[ix])) e.skills[ix] = skill + '·精通';
+}
+function talentTrainingSettle() {
+  const t = _talentTraining(false);
+  const settled = [];
+  Object.keys(t.active).forEach(courseId => {
+    const run = t.active[courseId];
+    if (!run || gDay < run.endDay) return;
+    const course = talentCourseById(courseId);
+    delete t.active[courseId];
+    let done = 0;
+    if (course && EMP) {
+      run.empIds.forEach(id => {
+        const e = EMP.find(x => x.id === id);
+        if (!e) return;
+        if (course.perfUp) e.perf = Math.min(98, e.perf + course.perfUp);
+        if (course.abilityUp) e.ability = Math.min(98, e.ability + course.abilityUp);
+        _talentSkillUp(e, course.skill);
+        e.potential = e.ability >= 80 && e.perf >= 85 ? '高' : e.ability >= 65 ? '中' : '一般';
+        done++;
+      });
+    }
+    const rec = { courseId, name: run.name, startDay: run.startDay, endDay: run.endDay, doneDay: gDay, count: done, enrolled: run.empIds.length, cost: run.cost };
+    t.history.unshift(rec);
+    if (t.history.length > 12) t.history.length = 12;
+    logFlow('培训', '「' + run.name + '」结业，' + done + ' 人完成' + (course ? '，绩效 +' + course.perfUp + (course.abilityUp ? '、能力 +' + course.abilityUp : '') : ''));
+    if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', '林小梅', '「' + run.name + '」结业，' + done + ' 人完成培训', '人事'); } catch (err) {} }
+    settled.push(rec);
+  });
+  return settled;
+}
 let _attrDoneDay = -1;
 function talentTick() {
+  try { talentTrainingSettle(); } catch (err) {}
   if (!EMP || gDay % 30 !== 0 || _attrDoneDay === gDay) return;
   _attrDoneDay = gDay;
   if (typeof lifeAttrition === 'function') { lifeAttrition(); return; }
@@ -152,6 +355,7 @@ function talentTick() {
 /* ================= 人才管理（升级） ================= */
 function secHR(B, tab) {
   seedTalent();
+  talentTrainingSettle(); /* 打开人才管理时先把到期的培训结业（日界没赶上也不丢） */
   setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
   const totStaff = EMP.length, totCost = EMP.reduce((n, e) => n + e.salary, 0);
   const avgAb = Math.round(EMP.reduce((n, e) => n + e.ability, 0) / totStaff), avgPf = Math.round(EMP.reduce((n, e) => n + e.perf, 0) / totStaff);
@@ -183,7 +387,7 @@ function secHR(B, tab) {
         { title: '潜力', field: 'pot', width: 64, hozAlign: 'center' },
         { title: '状态', field: 'st', width: 66, hozAlign: 'center', formatter: c => '<span class="pill' + (c.getValue() !== '在职' ? ' mid' : '') + '">' + c.getValue() + '</span>' },
         { title: '技能', field: 'sk', widthGrow: 1 },
-        { title: '操作', width: 148, hozAlign: 'center', formatter: c => { const id = c.getRow().getData().id; return '<button class="actBtn" data-ea="raise" data-id="' + id + '" style="padding:4px 7px">加薪</button> <button class="actBtn" data-ea="move" data-id="' + id + '" style="padding:4px 7px">调岗</button> <button class="actBtn red" data-ea="leave" data-id="' + id + '" style="padding:4px 7px">离职</button>'; } },
+        { title: '操作', width: 200, hozAlign: 'center', formatter: c => { const id = c.getRow().getData().id; return '<button class="actBtn" data-ea="promote" data-id="' + id + '" style="padding:4px 7px">提拔</button> <button class="actBtn" data-ea="raise" data-id="' + id + '" style="padding:4px 7px">加薪</button> <button class="actBtn" data-ea="move" data-id="' + id + '" style="padding:4px 7px">调岗</button> <button class="actBtn red" data-ea="leave" data-id="' + id + '" style="padding:4px 7px">离职</button>'; } },
       ] });
     };
     build();
@@ -201,6 +405,7 @@ function secHR(B, tab) {
     B.querySelector('#empTbl').addEventListener('click', e => {
       const b = e.target.closest('[data-ea]'); if (!b) return;
       const emp = EMP.find(x => x.id === +b.dataset.id); if (!emp) return;
+      if (b.dataset.ea === 'promote') { talentPromoteAsk(emp, () => build()); return; }
       if (b.dataset.ea === 'raise') { const amt = Math.round(emp.salary * 0.1); const ap = newAppr('薪资调整', deptById(emp.dept).name, leadName(deptById(emp.dept)), amt * 12, '薪资调整：' + emp.name + ' 加薪 10%', '月薪 ¥' + emp.salary.toLocaleString() + ' → ¥' + (emp.salary + amt).toLocaleString()); ap.empId = emp.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后生效。'); }
       if (b.dataset.ea === 'move') { const others = DEPTS.filter(d => d.id !== emp.dept); const to = others[Math.floor(Math.random() * others.length)]; const fromDept = deptById(emp.dept); const from = fromDept.name; emp.dept = to.id; emp.workload = 85; emp.risk = '低'; fromDept._x = null; to._x = null; logFlow('调岗', emp.name + ' 从' + from + '调岗至 ' + to.name + ' · ' + emp.pos); toastMsg('✔ ' + emp.name + ' 已调岗至 ' + to.name + '。'); build(); }
       if (b.dataset.ea === 'leave') { empLeave(emp, '主动离职'); toastMsg('✔ ' + emp.name + ' 已办理离职，岗位出现空缺。'); build(); }
@@ -255,6 +460,7 @@ function secHR(B, tab) {
       [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : vpTitle(d), succ: sc, ready: sc ? sc.readiness : 0 }); });
     });
     B.innerHTML = plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
+      plCard('可提拔的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '职级', r: 1 }, { t: '绩效', r: 1 }, { t: '能力', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], talentPromoteCandidates().length ? talentPromoteCandidates().map(e => { const chk = talentPromoteCheck(e); return [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.level + ' → <b style="color:#7BC98F">' + chk.nextLevel + '</b>', e.perf + ' 分', e.ability + ' 分', _talentMoney(e.salary) + ' → ' + _talentMoney(chk.newSalary), '<button class="actBtn" data-promote="' + e.id + '">提拔</button>']; }) : [['—', '现在没人够格：提拔要绩效满 80 分或能力满 85 分、入职满 90 天。开培训能把绩效和能力提上来。', '', '', '', '', '']]) +
       '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算；低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
     B.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.rm);
@@ -274,6 +480,11 @@ function secHR(B, tab) {
       logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + vpTitle(d) + '继任者（准备度 ' + sc.readiness + '%）');
       toastMsg('✔ 已指定 ' + sc.name + ' 为 ' + d.name + ' 继任者，纳入管理培训计划。'); renderSection('hr', '管理层与继任');
     }));
+    B.querySelectorAll('[data-promote]').forEach(b => b.addEventListener('click', () => {
+      const e = EMP.find(x => x.id === +b.dataset.promote); if (!e) return;
+      talentPromoteAsk(e, () => renderSection('hr', '管理层与继任'));
+    }));
+    B.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
     return;
   }
   if (tab === '薪酬与协作') {
@@ -291,8 +502,47 @@ function secHR(B, tab) {
   }
   if (tab === '企业生态') { renderEco(B); return; }
   if (tab === '排班培训') {
+    const tr = _talentTraining(false);
+    const courseRow = (course) => {
+      const scopeN = talentCourseScope(course).length;
+      const run = tr.active[course.id];
+      const last = tr.history.find(h => h.courseId === course.id);
+      let pct, status, btn;
+      if (run) {
+        const elapsed = Math.max(0, Math.min(course.days, gDay - run.startDay));
+        pct = Math.round(elapsed / course.days * 100);
+        status = '正在上课 · ' + run.empIds.length + ' 人参训 · 还剩 ' + Math.max(0, run.endDay - gDay) + ' 天，' + fmtDate(run.endDay) + '结业';
+        btn = '<button class="actBtn" disabled style="opacity:.45">上课中</button>';
+      } else if (last) {
+        pct = scopeN ? Math.min(100, Math.round(last.count / scopeN * 100)) : 100;
+        status = '上期 ' + fmtDate(last.doneDay) + '结业 · ' + last.count + ' 人完成 · 现在可参训 ' + scopeN + ' 人';
+        btn = '<button class="actBtn" data-course="' + course.id + '">再开一期</button>';
+      } else {
+        pct = 0;
+        status = '还没开过这门课 · 可参训 ' + scopeN + ' 人（' + course.scopeText + '）';
+        btn = '<button class="actBtn" data-course="' + course.id + '">开课</button>';
+      }
+      return '<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="font-size:12.5px;font-weight:800;color:#EAF2FB">' + course.name + ' <span style="color:var(--mut);font-weight:700">' + _talentMoney(course.cost) + ' · 上 ' + course.days + ' 天 · 结业绩效 +' + course.perfUp + (course.abilityUp ? '、能力 +' + course.abilityUp : '') + '</span></div>' + btn + '</div>' +
+        '<div style="font-size:11.5px;font-weight:700;color:var(--mut);margin-top:3px">' + status + ' · ' + pct + '%</div><div class="bar2 blue"><i style="width:' + pct + '%"></i></div></div>';
+    };
+    const nextRun = Object.values(tr.active).sort((a, b) => a.endDay - b.endDay)[0];
     B.innerHTML = '<div class="grid2"><div class="miniCard glass"><h4>本周排班概览（门店）</h4><table class="pl"><tr><th>门店</th><th class="r">早班</th><th class="r">晚班</th><th class="r">缺口</th></tr>' + BIZ.storesX.slice(0, 6).map((s, i) => '<tr><td>' + s.name.slice(0, 10) + '</td><td class="r">' + (5 + i % 4) + ' 人</td><td class="r">' + (6 + i % 5) + ' 人</td><td class="r" style="color:' + (i === 1 ? '#FF9D9D' : '#7BC98F') + '">' + (i === 1 ? '缺 2 人' : '—') + '</td></tr>').join('') + '</table></div>' +
-      '<div class="miniCard glass"><h4>培训计划</h4>' + [['食品安全（全员必修）', 96], ['服务礼仪（门店）', 92], ['新品制作（后厨）', 78], ['店长领导力（储备）', 64]].map(r => '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:9px">' + r[0] + ' · ' + r[1] + '%</div><div class="bar2 blue"><i style="width:' + r[1] + '%"></i></div>').join('') + '<div class="kvR" style="margin-top:10px"><span>下期培训</span><b>秋季新品制作 · 本周四 14:00</b></div></div></div>';
+      '<div class="miniCard glass"><h4>培训课程</h4>' + TALENT_COURSES.map(courseRow).join('') +
+      '<div class="kvR" style="margin-top:12px"><span>最近结业</span><b>' + (nextRun ? '「' + nextRun.name + '」' + fmtDate(nextRun.endDay) + ' · ' + nextRun.empIds.length + ' 人' : '现在没有正在上的课') + '</b></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">开课的钱从现金里扣；结业当天参训的人绩效和能力真的涨，涨满 98 分为止。同一门课上课期间不能重复开。</div></div></div>';
+    B.querySelectorAll('[data-course]').forEach(b => b.addEventListener('click', () => {
+      const chk = talentCourseStartCheck(b.dataset.course);
+      if (!chk.ok) { toastMsg(chk.reason); return; }
+      const course = chk.course;
+      const text = '开「' + course.name + '」？\n' + chk.scope.length + ' 人参训（' + course.scopeText + '），上 ' + course.days + ' 天，' + fmtDate(gDay + course.days) + '结业。\n' +
+        '花费 ' + _talentMoney(course.cost) + '，现在就从现金里扣（现金还剩 ' + _talentMoney(chk.cash) + '）。\n' +
+        '结业后参训的人绩效 +' + course.perfUp + (course.abilityUp ? '、能力 +' + course.abilityUp : '') + '，涨满 98 分为止。';
+      if (!_talentConfirm(text)) return;
+      const r = talentCourseStart(course.id);
+      if (!r.ok) { toastMsg(r.reason); return; }
+      toastMsg('✔ 「' + course.name + '」开课，' + r.run.empIds.length + ' 人参训，' + fmtDate(r.run.endDay) + '结业，已扣 ' + _talentMoney(course.cost) + '。');
+      renderSection('hr', '排班培训');
+    }));
     return;
   }
 }

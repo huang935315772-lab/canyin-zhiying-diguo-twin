@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.20；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.21；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.20',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.21',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.20';
+var TWIN_GAME_VERSION = 'v2.21';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -608,6 +608,8 @@ function twinSaveRestorePayload(payload) {
   /* ④ 新键兜底：game 克隆里 twin 不知道的企业域顶层键补写回去。 */
   if (g) {
     _saveOverlayNewKeys(GAME.state.employees, g.employees);
+    /* v2.21 培训在训状态以存档为准强制覆盖：同一会话先开过课再读旧档时，live 已有 training 键、兜底不覆盖会串档。 */
+    if (g.employees && g.employees.training) { try { GAME.state.employees.training = _saveClone(g.employees.training); } catch (e) {} }
     _saveOverlayNewKeys(GAME.state.approvals, g.approvals);
     _saveOverlayNewKeys(GAME.state.projects, g.projects);
     _saveOverlayNewKeys(GAME.state.cross, g.cross);

@@ -39,9 +39,17 @@ function secDelivery(B, tab) {
   var rate = st.todayDeliv ? Math.round(st.todayOnTime / st.todayDeliv * 100) : 100;
   if (tab === '骑手') {
     var rows = (d.riders || []).map(function (r) {
-      return '<tr><td>' + r.name + '</td><td>' + delivProviderName(r.provider) + '</td><td>' + (r.storeId ? delivStoreName(r.storeId) : '全市') + '</td><td>' + (r.status === 'idle' ? '待命' : r.status === 'toStore' ? '去门店取餐' : r.status === 'toCustomer' ? '送往顾客' : '忙碌') + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td><td class="r">' + (r.trips || 0) + ' 趟</td><td class="r">' + (r.trips ? Math.round((r.onTime || 0) / r.trips * 100) + '%' : '—') + '</td></tr>';
+      var busy = (r.load || 0) > 0 && typeof delivUrgeRider === 'function';
+      return '<tr><td>' + r.name + '</td><td>' + delivProviderName(r.provider) + '</td><td>' + (r.storeId ? delivStoreName(r.storeId) : '全市') + '</td><td>' + (r.status === 'idle' ? '待命' : r.status === 'toStore' ? '去门店取餐' : r.status === 'toCustomer' ? '送往顾客' : '忙碌') + '</td><td class="r">' + (r.load || 0) + ' 单</td><td class="r">' + (r.rating || 0).toFixed(1) + ' 分</td><td class="r">' + (r.trips || 0) + ' 趟</td><td class="r">' + (r.trips ? Math.round((r.onTime || 0) / r.trips * 100) + '%' : '—') + '</td><td class="r">' + (busy ? '<button class="actBtn" data-rider-urge="' + r.id + '">催一下 ¥3</button>' : '') + '</td></tr>';
     }).join('');
-    B.innerHTML = '<div class="miniCard glass"><h4>骑手 · ' + (d.riders || []).length + ' 人</h4><div class="cpNote">自营骑手只跑本店，忙不过来时加派顺丰同城、达达、闪送。</div><table class="pl"><tr><th>骑手</th><th>归属</th><th>门店</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th class="r">行程</th><th class="r">准时</th></tr>' + (rows || '<tr><td colspan="8">暂无骑手</td></tr>') + '</table></div>';
+    B.innerHTML = '<div class="miniCard glass"><h4>骑手 · ' + (d.riders || []).length + ' 人</h4><div class="cpNote">自营骑手只跑本店，忙不过来时加派顺丰同城、达达、闪送。手头有单的骑手可以催一下，激励 ¥3，催他手头最急的那单。</div><span class="cnt" id="dvRiderMsg"></span><table class="pl"><tr><th>骑手</th><th>归属</th><th>门店</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th class="r">行程</th><th class="r">准时</th><th class="r"></th></tr>' + (rows || '<tr><td colspan="9">暂无骑手</td></tr>') + '</table></div>';
+    if (B.querySelectorAll) B.querySelectorAll('[data-rider-urge]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var r = (typeof delivUrgeRider === 'function') ? delivUrgeRider(b.dataset.riderUrge) : null;
+        var m = B.querySelector ? B.querySelector('#dvRiderMsg') : null;
+        if (m) m.textContent = r ? r.msg : '催单失败，请再试一次。';
+      });
+    });
     return;
   }
   if (tab === '费用结算') {
@@ -63,7 +71,8 @@ function secDelivery(B, tab) {
   var drows = done.map(function (o) {
     return '<tr><td>' + o.id + '</td><td>' + delivStoreName(o.storeId) + '</td><td>' + (o.type === 'pickup' ? '自提' : '外卖') + '</td><td class="r">¥' + o.amount + '</td><td class="r">¥' + o.fee + '</td><td>' + delivStateCn(o.state) + '</td><td>' + (o.rating ? o.rating + ' 分' : '—') + '</td><td class="r">' + (o.cost.profit >= 0 ? '+' : '') + '¥' + o.cost.profit + '</td><td>' + ((typeof DELIV_ANOMALY_LABEL !== 'undefined' && o.anomaly && DELIV_ANOMALY_LABEL[o.anomaly.type]) ? DELIV_ANOMALY_LABEL[o.anomaly.type] : '—') + '</td></tr>';
   }).join('');
-  B.innerHTML = '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
+  B.innerHTML = ((typeof dlvDeskHTML === 'function') ? dlvDeskHTML() : '') +
+    '<div class="kpiRow">' + [['今日配送', st.todayDeliv + ' 单', '已签收的外卖单'], ['准时率', rate + '%', st.todayTimeout + ' 单超时'], ['异常', st.todayAnomaly + ' 单', '取消 · 损坏 · 丢失都在内'], ['今日配送毛利', (st.todayProfit >= 0 ? '+' : '') + '¥' + st.todayProfit.toLocaleString(), '扣完费用与赔偿后剩下'], ['复购率', (st.repurchase || (typeof DELIV_REPURCHASE_BASE === 'number' ? DELIV_REPURCHASE_BASE : 41)) + '%', '差评多了会往下掉'], ['在途', actives.length + ' 单', '正在做与正在送的单']].map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>' +
     '<div class="toolRow"><button class="actBtn" id="dvNew">来一单外卖</button><button class="actBtn" id="dvNewPick">来一单自提</button><span class="cnt" id="dvMsg"></span></div>' +
     '<div class="miniCard glass"><h4>在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="9">现在没有在途的单</td></tr>') + '</table></div>' +
     '<div class="miniCard glass"><h4>最近完结 · ' + done.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>类型</th><th class="r">菜品</th><th class="r">配送费</th><th>状态</th><th>评分</th><th class="r">毛利</th><th>异常</th></tr>' + (drows || '<tr><td colspan="9">今天还没有完结的单</td></tr>') + '</table></div>';
@@ -83,6 +92,10 @@ function secDelivery(B, tab) {
       renderSection('delivery', '今日订单');
     };
   };
+  if (typeof dlvDeskBind === 'function' && B.querySelector) {
+    var desk = B.querySelector('#dlvDesk');
+    if (desk) dlvDeskBind(desk, function () { if (typeof renderSection === 'function') renderSection('delivery', '今日订单'); });
+  }
   var b1 = $('#dvNew'); if (b1) b1.addEventListener('click', mk('delivery'));
   var b2 = $('#dvNewPick'); if (b2) b2.addEventListener('click', mk('pickup'));
 }

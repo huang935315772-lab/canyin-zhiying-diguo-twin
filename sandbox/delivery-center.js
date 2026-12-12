@@ -218,8 +218,151 @@ function delivMoveRider(riderId, storeId) {
   r.storeId = storeId;
   return true;
 }
-/* 催单 / 加派厨师：本店正在做的单，剩余制作时间各减 5 分钟（厨房优先赶这批），
- * 返回受影响的单数。出餐慢是真实拖后取餐与签收的，赶工能把时间追回来。 */
+/* ================= 现在要处理：超时 / 异常 / 投诉处置（v2.21） =================
+ * 定案数值：催厨房快 5 分钟不花钱；催骑手每单激励 ¥3、快 3 分钟；
+ * 同一单催过后 10 分钟（游戏内）内不能再催，处置台与单店详情共用
+ * 同一个冷却（挂订单的 _urgeAtAbs，随订单进存档，见 save.js 配送域
+ * 整体克隆）。催骑手的 ¥3 当场扣现金并单独记一条台账（记补贴），
+ * 不改该单 cost.subsidy——签收结算不会重复扣，取消也不会把已付的
+ * 激励抹掉（与投诉赔偿同一口径）。 */
+var DLV_URGE = { kitchenMin: 5, riderMin: 3, riderFee: 3, cooldownMin: 10, compensate: 20 };
+var dlvDeskMsg = '';
+function dlvNowAbs() {
+  try { if (typeof delivNowAbs === 'function') return delivNowAbs(); } catch (e) {}
+  try { var t = GAME.state.time; return t.day * 1440 + t.min; } catch (e) { return 0; }
+}
+function dlvCash() {
+  try { if (GAME.sel && typeof GAME.sel.cash === 'function') return GAME.sel.cash(); } catch (e) {}
+  try { return GAME.state.money.cash; } catch (e) { return null; }
+}
+function dlvOrderFind(orderId) {
+  var st = dlvCenterState();
+  if (!st) return null;
+  var found = null;
+  (st.orders || []).forEach(function (o) { if (o.id === orderId) found = o; });
+  return found;
+}
+function dlvUrgeCooldownLeft(o, nowAbs) {
+  if (!o || typeof o._urgeAtAbs !== 'number') return 0;
+  var left = DLV_URGE.cooldownMin - ((nowAbs == null ? dlvNowAbs() : nowAbs) - o._urgeAtAbs);
+  return left > 0 ? Math.ceil(left) : 0;
+}
+/* 这单现在能怎么处置：催厨房（还在做）/ 催骑手（已在路上）/ 改派 /
+ * 派骑手（做好了没人接）/ 赔偿 / 道歉。处置台、异常表、单店详情
+ * 都认这一份，不各算一套。 */
+function dlvDeskFlags(o) {
+  var active = ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0;
+  var urgeKind = (o.state === 'cooking' || o.state === 'accepted') ? 'kitchen'
+    : ((o.state === 'dispatched' || o.state === 'picked' || o.state === 'delivering') && o.riderId) ? 'rider' : null;
+  var cooldownLeft = dlvUrgeCooldownLeft(o);
+  var compensated = !!(o._complaint && o._complaint.indexOf('已赔偿') >= 0);
+  var elapsed = delivOrderElapsed(o);
+  var overdue = active && elapsed != null && elapsed > (o.etaMin || 0);
+  var trouble = !!o.anomaly || !!o._timeoutFlag || overdue || (typeof o.rating === 'number' && o.rating <= 2);
+  return {
+    active: active, urgeKind: urgeKind, cooldownLeft: cooldownLeft,
+    canUrge: !!urgeKind && cooldownLeft === 0 && (o._t || 0) > 1,
+    canReassign: o.state === 'dispatched' || o.state === 'picked',
+    canDispatch: o.state === 'ready' && o.type !== 'pickup',
+    canCompensate: !compensated && trouble,
+    canApologize: !o._complaint && trouble,
+  };
+}
+/* 处置队列：超时单最上面（超得越久越靠前），然后异常与出餐慢的单，
+ * 然后顾客投诉单（已签收评了低分、还没处理过的）。没事的单不进来；
+ * 已道歉/已赔偿的投诉单不再占地方。 */
+function delivDeskQueue() {
+  var st = dlvCenterState();
+  if (!st) return [];
+  var out = [];
+  (st.orders || []).forEach(function (o) {
+    var f = dlvDeskFlags(o);
+    var elapsed = delivOrderElapsed(o);
+    var overdue = (elapsed != null) ? elapsed - (o.etaMin || 0) : null;
+    var kind = null, tier = 9, label = '';
+    if (f.active && (o._timeoutFlag || (overdue != null && overdue > 0))) {
+      kind = 'timeout'; tier = 0;
+      label = (overdue != null && overdue > 0) ? '已超时 ' + Math.round(overdue) + ' 分钟' : '已超时';
+    } else if (f.active && o.anomaly) {
+      kind = 'anomaly'; tier = 1; label = dlvAnomalyCn(o);
+    } else if (f.active && (o.state === 'cooking' || o.state === 'accepted') && (o._cookMin || 0) >= 15) {
+      kind = 'slow'; tier = 1; label = '出餐慢，预计做 ' + Math.round(o._cookMin) + ' 分钟';
+    } else if (!f.active && !o._complaint && ((typeof o.rating === 'number' && o.rating <= 2) || (o.anomaly && o.anomaly.type === 'complaint'))) {
+      kind = 'complaint'; tier = 2;
+      label = (typeof o.rating === 'number') ? '顾客只给了 ' + o.rating + ' 分' : '顾客投诉了';
+    } else return;
+    out.push({
+      id: o.id, orderId: o.id, order: o, kind: kind, tier: tier, label: label,
+      elapsedMin: elapsed, overdueMin: overdue,
+      canUrge: f.canUrge, urgeKind: f.urgeKind, cooldownLeft: f.cooldownLeft,
+      canReassign: f.canReassign, canDispatch: f.canDispatch,
+      canCompensate: f.canCompensate, canApologize: f.canApologize,
+    });
+  });
+  out.sort(function (x, y) {
+    if (x.tier !== y.tier) return x.tier - y.tier;
+    var ox = x.overdueMin == null ? -999 : x.overdueMin, oy = y.overdueMin == null ? -999 : y.overdueMin;
+    if (oy !== ox) return oy - ox;
+    var ex = x.elapsedMin == null ? -1 : x.elapsedMin, ey = y.elapsedMin == null ? -1 : y.elapsedMin;
+    if (ey !== ex) return ey - ex;
+    return (y.order.amount || 0) - (x.order.amount || 0);
+  });
+  return out;
+}
+function _dlvMarkUrged(o, kind) {
+  o._urgeAtAbs = dlvNowAbs();
+  o._urgeCount = (o._urgeCount || 0) + 1;
+  o._lastUrgeKind = kind;
+  o._urged = (o._urged || 0) + 1;
+}
+/* 催一单：还在做 → 催厨房，剩余制作时间减 5 分钟，不花钱；
+ * 已在路上 → 催骑手，激励 ¥3 当场扣现金记进配送成本，剩余路程
+ * 减 3 分钟、预计送达跟着减 3 分钟（下限 1 分钟；预计送达不减到
+ * 会把这单催成超时赔付的位置）。现金不够、刚催过、马上就到，
+ * 都先说清原因，一分钱不动、时间也不动。 */
+function delivUrgeOrder(orderId) {
+  var st = dlvCenterState();
+  var o = dlvOrderFind(orderId);
+  if (!st || !o) return { ok: false, reason: 'notfound', msg: '没找到这单，可能已经完结了。' };
+  var f = dlvDeskFlags(o);
+  if (!f.urgeKind) {
+    var why = o.state === 'placed' ? '这单还没进厨房，厨房接了单再催。'
+      : o.state === 'ready' ? (o.type === 'pickup' ? '这单等顾客来取，不用催。' : '这单做好了还没骑手接，先派一位骑手。')
+      : '这单已经完结了，不用再催。';
+    return { ok: false, reason: 'state', msg: why };
+  }
+  if (f.cooldownLeft > 0) return { ok: false, reason: 'cooldown', cooldownLeft: f.cooldownLeft, msg: o.id + ' 刚催过，再等 ' + f.cooldownLeft + ' 分钟再催，催太勤厨房和骑手都吃不消。' };
+  if (!((o._t || 0) > 1)) return { ok: false, reason: 'soon', msg: o.id + (f.urgeKind === 'kitchen' ? ' 马上出餐了，不用催。' : ' 马上就到了，不用再花激励钱。') };
+  var tBefore = o._t, etaBefore = o.etaMin || 0;
+  if (f.urgeKind === 'kitchen') {
+    o._t = Math.max(1, o._t - DLV_URGE.kitchenMin);
+    _dlvMarkUrged(o, 'kitchen');
+    return { ok: true, kind: 'kitchen', orderId: o.id, cost: 0, minutes: tBefore - o._t, tBefore: tBefore, tAfter: o._t, etaBefore: etaBefore, etaAfter: o.etaMin, msg: '✔ 已催厨房：' + o.id + ' 优先赶做，预计快 ' + (tBefore - o._t) + ' 分钟出餐，不花钱。' };
+  }
+  var cash = dlvCash();
+  if (cash != null && cash < DLV_URGE.riderFee) return { ok: false, reason: 'cash', cash: cash, need: DLV_URGE.riderFee, msg: '账上现金只有 ' + dlvMoney(cash) + '，催骑手激励要 ¥' + DLV_URGE.riderFee + '，先看看现金再催。' };
+  if (!GAME || !GAME.mut || !GAME.mut.money || !GAME.mut.money.spend || !GAME.mut.money.spend(DLV_URGE.riderFee, '催骑手激励：' + o.id)) {
+    return { ok: false, reason: 'cash', cash: cash, need: DLV_URGE.riderFee, msg: '现金不够付 ¥' + DLV_URGE.riderFee + ' 激励，这单先没催。' };
+  }
+  o._t = Math.max(1, o._t - DLV_URGE.riderMin);
+  var etaTarget = Math.max(1, etaBefore - DLV_URGE.riderMin);
+  var elapsed = delivOrderElapsed(o);
+  if (elapsed != null && !o._timeoutFlag) etaTarget = Math.max(etaTarget, Math.min(etaBefore, elapsed - 9));
+  o.etaMin = etaTarget;
+  _dlvMarkUrged(o, 'rider');
+  o._urgeSpend = (o._urgeSpend || 0) + DLV_URGE.riderFee;
+  var day = 0;
+  try { day = (typeof delivNow === 'function') ? delivNow().day : 0; } catch (e) {}
+  st.ledger.push({ id: o.id + '-催' + o._urgeCount, day: day, storeId: o.storeId, type: o.type, provider: o.provider || null, amount: 0, fee: 0, providerFee: 0, subsidy: DLV_URGE.riderFee, compensation: 0, total: DLV_URGE.riderFee, profit: -DLV_URGE.riderFee, rating: null, anomaly: null, state: 'signed' });
+  if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
+  if (st.stats) st.stats.todayProfit = (st.stats.todayProfit || 0) - DLV_URGE.riderFee;
+  var riderName = '';
+  (st.riders || []).forEach(function (r) { if (r.id === o.riderId) riderName = r.name; });
+  return { ok: true, kind: 'rider', orderId: o.id, cost: DLV_URGE.riderFee, minutes: tBefore - o._t, etaMinutes: etaBefore - o.etaMin, tBefore: tBefore, tAfter: o._t, etaBefore: etaBefore, etaAfter: o.etaMin, riderName: riderName, msg: '✔ 已催骑手' + (riderName ? ' ' + riderName : '') + '：' + o.id + ' 预计快 ' + (tBefore - o._t) + ' 分钟送到，激励 ¥' + DLV_URGE.riderFee + ' 已扣，记进配送成本。' };
+}
+/* 催单 / 加派厨师（单店详情底部沿用）：本店正在做的单，剩余制作
+ * 时间各减 5 分钟（厨房优先赶这批），返回实际催到的单数。刚催过
+ * 的单跳过——与处置台同一单同一个冷却，两处不会连催。 */
 function delivUrgeCooking(storeId) {
   var st = dlvCenterState();
   if (!st) return 0;
@@ -227,11 +370,68 @@ function delivUrgeCooking(storeId) {
   (st.orders || []).forEach(function (o) {
     if (o.storeId !== storeId) return;
     if (o.state !== 'cooking' && o.state !== 'accepted') return;
-    if (typeof o._t === 'number' && o._t > 1) o._t = Math.max(1, o._t - 5);
-    o._urged = (o._urged || 0) + 1;
+    if (!((o._t || 0) > 1)) return;
+    if (dlvUrgeCooldownLeft(o) > 0) return;
+    o._t = Math.max(1, o._t - DLV_URGE.kitchenMin);
+    _dlvMarkUrged(o, 'kitchen');
     n++;
   });
   return n;
+}
+/* 一键催全部超时单：先算清能催几单、共花多少钱（催厨房不花钱，
+ * 催骑手每单 ¥3），现金不够整批不催、不催一半。 */
+function delivUrgeAllTimeoutPlan() {
+  var queue = delivDeskQueue().filter(function (x) { return x.kind === 'timeout'; });
+  var urgeable = queue.filter(function (x) { return x.canUrge; });
+  var riderCount = urgeable.filter(function (x) { return x.urgeKind === 'rider'; }).length;
+  var cost = riderCount * DLV_URGE.riderFee;
+  var cash = dlvCash();
+  return {
+    timeoutCount: queue.length, count: urgeable.length,
+    kitchenCount: urgeable.length - riderCount, riderCount: riderCount,
+    skipped: queue.length - urgeable.length, cost: cost, cash: cash,
+    affordable: cash == null || cash >= cost,
+    ids: urgeable.map(function (x) { return x.id; }),
+  };
+}
+function delivUrgeAllTimeout() {
+  var plan = delivUrgeAllTimeoutPlan();
+  if (!plan.count) return { ok: false, reason: 'empty', plan: plan, count: 0, cost: 0, msg: plan.timeoutCount ? '超时的单刚都催过或马上就到，先等几分钟再催。' : '现在没有超时的单，不用催。' };
+  if (!plan.affordable) return { ok: false, reason: 'cash', plan: plan, count: 0, cost: plan.cost, cash: plan.cash, msg: '账上现金只有 ' + dlvMoney(plan.cash) + '，一键催这 ' + plan.count + ' 单要 ¥' + plan.cost + '，先看看现金再催，一单都没动。' };
+  var done = 0, spent = 0;
+  plan.ids.forEach(function (id) {
+    var r = delivUrgeOrder(id);
+    if (r && r.ok) { done++; spent += r.cost || 0; }
+  });
+  return { ok: done > 0, plan: plan, count: done, cost: spent, kitchenCount: plan.kitchenCount, riderCount: plan.riderCount, skipped: plan.skipped, msg: '✔ 已一键催 ' + done + ' 单超时单' + (spent ? '，激励共 ¥' + spent + ' 已扣' : '，没花钱') + (plan.skipped ? '；另有 ' + plan.skipped + ' 单刚催过或还没法催，先放一放' : '') + '。' };
+}
+/* 骑手花名册「催一下」：催这位骑手手头最急的那单（超时的先催）。 */
+function delivUrgeRider(riderId) {
+  var st = dlvCenterState();
+  if (!st) return { ok: false, reason: 'notfound', msg: '配送数据还没就绪，稍后再催。' };
+  var mine = (st.orders || []).filter(function (o) {
+    return o.riderId === riderId && ['dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0;
+  });
+  if (!mine.length) return { ok: false, reason: 'idle', msg: '这位骑手手头没有正在送的单，不用催。' };
+  mine.sort(function (x, y) {
+    var ex = delivOrderElapsed(x), ey = delivOrderElapsed(y);
+    var ox = (ex == null ? -999 : ex - (x.etaMin || 0)), oy = (ey == null ? -999 : ey - (y.etaMin || 0));
+    if (oy !== ox) return oy - ox;
+    return (x._t || 0) - (y._t || 0);
+  });
+  return delivUrgeOrder(mine[0].id);
+}
+/* 改派：走 GAME.mut.delivery.reassignOrder（store.js 的委托名；
+ * 旧代码写的 reassign 不存在，点了只会报改派失败）。 */
+function dlvReassign(orderId) {
+  try { if (GAME.mut && GAME.mut.delivery && typeof GAME.mut.delivery.reassignOrder === 'function') return GAME.mut.delivery.reassignOrder(orderId); } catch (e) {}
+  try { if (typeof delivReassignOrder === 'function') return delivReassignOrder(orderId); } catch (e) {}
+  return null;
+}
+function dlvDispatch(orderId) {
+  try { if (GAME.mut && GAME.mut.delivery && typeof GAME.mut.delivery.dispatchOrder === 'function') return GAME.mut.delivery.dispatchOrder(orderId); } catch (e) {}
+  try { if (typeof delivDispatchOrder === 'function') return delivDispatchOrder(orderId); } catch (e) {}
+  return null;
 }
 /* 处理顾客配送投诉：道歉只留记录；赔偿走现金（GAME.mut.money.spend），
  * 现金一出就单独记一条台账，不改该单成本——签收与取消都不会重复记、不会覆盖。 */
@@ -278,6 +478,103 @@ function dlvAnomalyCn(o) {
   try { if (typeof DELIV_ANOMALY_LABEL !== 'undefined' && DELIV_ANOMALY_LABEL[o.anomaly.type]) return DELIV_ANOMALY_LABEL[o.anomaly.type]; } catch (e) {}
   return o.anomaly.type || '—';
 }
+/* 处置按钮（一行单能用的才给）：处置台、订单调度、异常监控共用。 */
+function dlvDeskButtonsHTML(o) {
+  var f = dlvDeskFlags(o);
+  var btns = [];
+  if (f.urgeKind === 'kitchen') btns.push('<button class="actBtn" data-desk-urge="' + o.id + '"' + (f.canUrge ? '' : ' disabled') + '>' + (f.cooldownLeft > 0 ? '刚催过 · ' + f.cooldownLeft + ' 分钟后再催' : '催厨房') + '</button>');
+  if (f.urgeKind === 'rider') btns.push('<button class="actBtn" data-desk-urge="' + o.id + '"' + (f.canUrge ? '' : ' disabled') + '>' + (f.cooldownLeft > 0 ? '刚催过 · ' + f.cooldownLeft + ' 分钟后再催' : '催骑手 ¥' + DLV_URGE.riderFee) + '</button>');
+  if (f.canDispatch) btns.push('<button class="actBtn" data-desk-dispatch="' + o.id + '">派骑手</button>');
+  if (f.canReassign) btns.push('<button class="actBtn blue" data-desk-reassign="' + o.id + '">改派</button>');
+  if (f.canApologize) btns.push('<button class="actBtn blue" data-desk-apo="' + o.id + '">道歉</button>');
+  if (f.canCompensate) btns.push('<button class="actBtn blue" data-desk-comp="' + o.id + '">赔偿 ¥' + DLV_URGE.compensate + '</button>');
+  return btns.join(' ');
+}
+function dlvConfirm(text) {
+  try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {}
+  try { if (typeof confirm === 'function') return !!confirm(text); } catch (e) {}
+  return true;
+}
+/* 「现在要处理」处置台：配送中心首页顶部，超时/异常/投诉置顶排，
+ * 每行直接处置，不用钻进单店详情。 */
+function dlvDeskHTML() {
+  var msg = dlvDeskMsg;
+  dlvDeskMsg = ''; /* 回话只在处置后重画的那一次出现，不常驻 */
+  var queue = delivDeskQueue();
+  var plan = delivUrgeAllTimeoutPlan();
+  var st = dlvCenterState();
+  var riders = (st && st.riders) || [];
+  var shown = queue.slice(0, 12);
+  var rows = shown.map(function (x) {
+    var o = x.order;
+    var r = null;
+    riders.forEach(function (y) { if (y.id === o.riderId) r = y; });
+    var timeTxt = (x.elapsedMin != null) ? '已用 ' + Math.round(x.elapsedMin) + ' / 预计 ' + Math.round(o.etaMin || 0) + ' 分钟' : '预计 ' + Math.round(o.etaMin || 0) + ' 分钟';
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td><b' + (x.kind === 'timeout' ? ' style="color:#FF9D9D"' : '') + '>' + x.label + '</b></td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td>' + (r ? r.name : (x.canDispatch || o.state === 'ready' ? '待派单' : '—')) + '</td><td class="r">' + timeTxt + '</td><td class="r">¥' + o.amount + '</td><td class="r">' + dlvDeskButtonsHTML(o) + '</td></tr>';
+  }).join('');
+  var batchBtn = plan.count
+    ? '<button class="actBtn" data-desk-urgeall="1">一键催全部超时单（' + plan.count + ' 单' + (plan.cost ? ' · ¥' + plan.cost : ' · 不花钱') + '）</button>'
+    : (plan.timeoutCount ? '<span style="font-size:12px;color:var(--mut);font-weight:700">超时的单刚都催过，先等几分钟</span>' : '');
+  return '<div class="miniCard glass" id="dlvDesk" style="margin-bottom:12px"><h4>现在要处理' + (queue.length ? ' · ' + queue.length + ' 单' : '') + '</h4>' +
+    (queue.length
+      ? '<div class="cpNote" style="margin:6px 0">超时和出问题的单都在这里，最急的排最上面。催厨房不花钱，催骑手每单给 ¥' + DLV_URGE.riderFee + ' 激励、预计快 ' + DLV_URGE.riderMin + ' 分钟送到；同一单催过后 ' + DLV_URGE.cooldownMin + ' 分钟内不能再催。</div>' +
+        '<div class="toolRow">' + batchBtn + '<span class="cnt dlvDeskMsg">' + msg + '</span></div>' +
+        '<table class="pl"><tr><th>单号</th><th>门店</th><th>情况</th><th>状态</th><th>骑手</th><th class="r">时间</th><th class="r">金额</th><th class="r"></th></tr>' + rows + '</table>' +
+        (queue.length > shown.length ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">后面还有 ' + (queue.length - shown.length) + ' 单，先把上面这些处理掉。</div>' : '')
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700">现在没有要处理的单，配送顺畅。</div><span class="cnt dlvDeskMsg">' + msg + '</span>') +
+    '</div>';
+}
+/* 给处置按钮接线：root 是装着按钮的容器，rerender 是处置后重画
+ * 当前页的函数（中心首页 / 今日订单各传自己的）。 */
+function dlvDeskBind(root, rerender) {
+  if (!root || !root.querySelectorAll) return;
+  var done = function (msg) {
+    dlvDeskMsg = msg || '';
+    if (typeof rerender === 'function') { rerender(); return; }
+    var m = root.querySelector ? root.querySelector('.dlvDeskMsg') : null;
+    if (m) m.textContent = dlvDeskMsg;
+  };
+  root.querySelectorAll('[data-desk-urge]').forEach(function (b) {
+    b.addEventListener('click', function () { var r = delivUrgeOrder(b.dataset.deskUrge); done(r ? r.msg : '催单失败，请再试一次。'); });
+  });
+  root.querySelectorAll('[data-desk-reassign]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = dlvReassign(b.dataset.deskReassign);
+      done(r ? '✔ ' + b.dataset.deskReassign + ' 已改派给 ' + r.name + '，他重新赶去门店取餐。' : '改派失败：现在没有空闲骑手可接，请稍后再试。');
+    });
+  });
+  root.querySelectorAll('[data-desk-dispatch]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = dlvDispatch(b.dataset.deskDispatch);
+      done(r ? '✔ ' + b.dataset.deskDispatch + ' 已派给 ' + r.name + '，他正在赶去门店取餐。' : '派单失败：现在没有空闲骑手可接，请稍后再试。');
+    });
+  });
+  root.querySelectorAll('[data-desk-apo]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = delivComplaint(b.dataset.deskApo, 'apologize');
+      done(r && r.ok ? '✔ 已向顾客致歉，记在这单上了。' : '处理失败，请再试一次。');
+    });
+  });
+  root.querySelectorAll('[data-desk-comp]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var r = delivComplaint(b.dataset.deskComp, 'compensate', DLV_URGE.compensate);
+      done(r && r.ok ? '✔ 已赔偿顾客 ¥' + DLV_URGE.compensate + '，现金已扣，记进配送成本。' : (r && r.reason === 'cash' ? '现金不够，赔不了 ¥' + DLV_URGE.compensate + '，请先看看现金。' : '处理失败，请再试一次。'));
+    });
+  });
+  root.querySelectorAll('[data-desk-urgeall]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var plan = delivUrgeAllTimeoutPlan();
+      if (!plan.count) { done(plan.timeoutCount ? '超时的单刚都催过或马上就到，先等几分钟再催。' : '现在没有超时的单，不用催。'); return; }
+      if (!plan.affordable) { done('账上现金只有 ' + dlvMoney(plan.cash) + '，一键催这 ' + plan.count + ' 单要 ¥' + plan.cost + '，先看看现金再催，一单都没动。'); return; }
+      var text = '一键催全部超时单？\n现在能催的超时单 ' + plan.count + ' 单：催厨房 ' + plan.kitchenCount + ' 单不花钱，催骑手 ' + plan.riderCount + ' 单，每单激励 ¥' + DLV_URGE.riderFee + '，共花 ¥' + plan.cost + '。' +
+        (plan.skipped ? '\n另有 ' + plan.skipped + ' 单刚催过或还没法催，这次不动。' : '') +
+        '\n催过的单 ' + DLV_URGE.cooldownMin + ' 分钟内不能再催。';
+      if (!dlvConfirm(text)) return;
+      var r = delivUrgeAllTimeout();
+      done(r ? r.msg : '一键催单失败，请再试一次。');
+    });
+  });
+}
 function dlvKpiRow(cards) {
   return '<div class="kpiRow">' + cards.map(function (x) { return '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('') + '</div>';
 }
@@ -286,12 +583,15 @@ function dlvCenterHome(el, B, d) {
   if (dlvMod >= mods.length) dlvMod = 0;
   var myAppr = [];
   try { if (typeof seedAppr === 'function') seedAppr(); myAppr = APPR.filter(function (a) { return a.dept === d.name && a.status === '待审批'; }); } catch (e) {}
-  el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + mods.map(function (m, i) { return '<button class="actBtn' + (i === dlvMod ? '' : ' blue') + '" data-dlvmod="' + i + '">' + m.t + '</button>'; }).join('') + '</div>' +
+  el.innerHTML = dlvDeskHTML() +
+    '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + mods.map(function (m, i) { return '<button class="actBtn' + (i === dlvMod ? '' : ' blue') + '" data-dlvmod="' + i + '">' + m.t + '</button>'; }).join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="dlvModBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(function (a) { return '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + dlvMoney(a.amount) : '') + ' · 当前：' + ((typeof curLevel === 'function' && curLevel(a)) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>'; }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
     '<div class="miniCard glass"><h4>本部门项目</h4>' + (d.proj || []).map(function (p) { return '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:8px">' + p[0] + ' · ' + p[1] + '%</div><div class="bar2 blue"><i style="width:' + p[1] + '%"></i></div>'; }).join('') + '</div></div></div>';
   el.querySelectorAll('[data-dlvmod]').forEach(function (b) { b.addEventListener('click', function () { dlvMod = +b.dataset.dlvmod; dlvCenterHome(el, B, d); }); });
   el.querySelectorAll('[data-dap]').forEach(function (b) { b.addEventListener('click', function () { if (typeof apprAct === 'function') apprAct(+b.dataset.dap, 'approve', '同意'); deptWorkbench(B, d, 0); }); });
+  var desk = el.querySelector('#dlvDesk');
+  if (desk) dlvDeskBind(desk, function () { dlvCenterHome(el, B, d); });
   var body = el.querySelector('#dlvModBody');
   if (body) dlvModRender(body, el, B, d, mods[dlvMod]);
 }
@@ -347,7 +647,7 @@ function dlvModMap(body, el, B, d) {
     }
   });
 }
-/* ② 订单调度：超时与高价值单置顶，人工改派调 GAME.mut.delivery.reassign。 */
+/* ② 订单调度：超时与高价值单置顶，每行可直接催单 / 改派 / 赔偿。 */
 function dlvModOrders(body, el, B, d) {
   var st = dlvCenterState();
   var orders = (st && st.orders) || [];
@@ -360,23 +660,14 @@ function dlvModOrders(body, el, B, d) {
     return (y.amount || 0) - (x.amount || 0);
   });
   var rows = actives.slice(0, 15).map(function (o) {
-    var canRe = (o.state === 'dispatched' || o.state === 'picked');
-    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">¥' + o.amount + '</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td>' + (o.riderId ? (function () { var r = null; (st.riders || []).forEach(function (x) { if (x.id === o.riderId) r = x; }); return r ? r.name : '—'; })() : '待派单') + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + (o._timeoutFlag ? '<b style="color:#FF9D9D">超时</b>' : dlvAnomalyCn(o)) + '</td><td class="r">' + (canRe ? '<button class="actBtn" data-re="' + o.id + '">改派</button>' : '') + '</td></tr>';
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">¥' + o.amount + '</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td>' + (o.riderId ? (function () { var r = null; (st.riders || []).forEach(function (x) { if (x.id === o.riderId) r = x; }); return r ? r.name : '—'; })() : '待派单') + '</td><td class="r">' + o.etaMin + ' 分钟</td><td>' + (o._timeoutFlag ? '<b style="color:#FF9D9D">超时</b>' : dlvAnomalyCn(o)) + '</td><td class="r">' + dlvDeskButtonsHTML(o) + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>订单调度</h4>' +
     dlvKpiRow([['在途', actives.length + ' 单', '超时与异常的单排在最前面'], ['待派单', waiting + ' 单', '还没有骑手的单'], ['第三方在送', third + ' 单', '顺丰同城 · 达达 · 闪送'], ['今日超时', ((st.stats || {}).todayTimeout || 0) + ' 单', '超时自动升级并补偿顾客 ¥10']]) +
     '<div class="cpNote" style="margin:8px 0">派单先看距离、预计送达与骑手手头单数，顺路的单拼一趟送；骑手忙不过来时自动加派第三方。超时与异常的单置顶，先处理它们。</div>' +
     '<div class="toolRow"><button class="actBtn blue" id="dlvGoOrders">去今日订单看全部</button><span class="cnt" id="dlvOrdMsg"></span></div>' +
     '<table class="pl"><tr><th>单号</th><th>门店</th><th class="r">金额</th><th>状态</th><th>骑手</th><th class="r">预计送达</th><th>异常</th><th class="r"></th></tr>' + (rows || '<tr><td colspan="8">现在没有在途的单</td></tr>') + '</table>';
-  body.querySelectorAll('[data-re]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var r = null;
-      try { r = GAME.mut.delivery.reassign(b.dataset.re); } catch (e) { r = null; }
-      var m = body.querySelector('#dlvOrdMsg');
-      if (m) m.textContent = r ? '✔ ' + b.dataset.re + ' 已改派给 ' + r.name + '。' : '改派失败：现在没有空闲骑手可接，请稍后再试。';
-      dlvCenterHome(el, B, d);
-    });
-  });
+  dlvDeskBind(body, function () { dlvCenterHome(el, B, d); });
   var go = body.querySelector('#dlvGoOrders');
   if (go) go.addEventListener('click', function () { if (typeof renderSection === 'function') renderSection('delivery', '今日订单'); });
 }
@@ -471,25 +762,17 @@ function dlvModTimeliness(body, el, B, d) {
   var abnormals = orders.filter(function (o) { return !!o.anomaly; }).slice(-10).reverse();
   var wrows = warns.map(function (o) {
     var e = delivOrderElapsed(o) || 0;
-    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">已用 ' + e + ' 分钟</td><td class="r">预计 ' + o.etaMin + ' 分钟</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td class="r">' + ((o.state === 'dispatched' || o.state === 'picked') ? '<button class="actBtn" data-re="' + o.id + '">改派</button>' : '') + '</td></tr>';
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td class="r">已用 ' + e + ' 分钟</td><td class="r">预计 ' + o.etaMin + ' 分钟</td><td>' + (typeof delivStateCn === 'function' ? delivStateCn(o.state) : o.state) + '</td><td class="r">' + dlvDeskButtonsHTML(o) + '</td></tr>';
   }).join('');
   var arows = abnormals.map(function (o) {
-    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td>' + dlvAnomalyCn(o) + '</td><td>' + (o.anomaly && o.anomaly.handled ? o.anomaly.handled : '—') + '</td><td>' + (o._complaint || '—') + '</td></tr>';
+    return '<tr><td>' + o.id + '</td><td>' + dlvStoreName(o.storeId) + '</td><td>' + dlvAnomalyCn(o) + '</td><td>' + (o.anomaly && o.anomaly.handled ? o.anomaly.handled : '—') + '</td><td>' + (o._complaint || '—') + '</td><td class="r">' + dlvDeskButtonsHTML(o) + '</td></tr>';
   }).join('');
   body.innerHTML = '<h4>配送时效</h4>' +
     dlvKpiRow([['在途平均预计送达', avgEta + ' 分钟', '按距离与当前路况算'], ['超时预警', warns.length + ' 单', '已用时间超过预计送达'], ['今日超时', (a ? a.todayTimeout : 0) + ' 单', '超时赔顾客 ¥10 并升级处理'], ['今日准时率', (a ? a.onTimeRate : 100) + '%', '已签收的外卖单里准时的占比']]) +
     '<span class="cnt" id="dlvTimeMsg"></span>' +
     '<h4 style="margin-top:10px">超时预警 · ' + warns.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th class="r">已用</th><th class="r">预计</th><th>状态</th><th class="r"></th></tr>' + (wrows || '<tr><td colspan="6">现在没有超时的单</td></tr>') + '</table>' +
-    '<h4 style="margin-top:12px">异常监控 · 最近 ' + abnormals.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>异常</th><th>处理</th><th>顾客</th></tr>' + (arows || '<tr><td colspan="5">最近没有异常订单</td></tr>') + '</table>';
-  body.querySelectorAll('[data-re]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var r = null;
-      try { r = GAME.mut.delivery.reassign(b.dataset.re); } catch (e) { r = null; }
-      var m = body.querySelector('#dlvTimeMsg');
-      if (m) m.textContent = r ? '✔ ' + b.dataset.re + ' 已改派给 ' + r.name + '。' : '改派失败：现在没有空闲骑手可接。';
-      dlvCenterHome(el, B, d);
-    });
-  });
+    '<h4 style="margin-top:12px">异常监控 · 最近 ' + abnormals.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>异常</th><th>处理</th><th>顾客</th><th class="r"></th></tr>' + (arows || '<tr><td colspan="6">最近没有异常订单</td></tr>') + '</table>';
+  dlvDeskBind(body, function () { dlvCenterHome(el, B, d); });
 }
 /* ⑥ 配送费用：收入与成本分列，顾客配送费不直接全算利润。 */
 function dlvModFees(body, el, B, d) {
@@ -635,7 +918,7 @@ function delivStoreBench(host, s) {
   host.querySelectorAll('[data-urge]').forEach(function (b) {
     b.addEventListener('click', function () {
       var n = delivUrgeCooking(s.id);
-      msg(n ? '✔ 已催单：厨房正在优先赶这批单，' + n + ' 单各快 5 分钟。' : '没有正在做的单可催。');
+      msg(n ? '✔ 已催单：厨房正在优先赶这批单，' + n + ' 单各快 5 分钟。' : '这批单刚催过或马上出餐，先等一等再催。');
       delivStoreBench(host, s);
     });
   });

@@ -123,14 +123,75 @@ function crossArch(B) {
   wireBw();
   $('#arQ').addEventListener('input', e => draw(e.target.value.trim()));
 }
+/* v2.21 任务催办做实：两处入口（任务督办中心 / CEO 办公室）共用 urgeTask。
+ * 涨幅随负责部门当下效率走；催后 2 天内不能连催；同一件催到第 3 次起，
+ * 责任人压力上升、满意度下滑（进真实员工状态，部门效率随之小幅受损）。
+ * 催办次数 / 上次催办日 / 负责人回话都记在任务本身，随任务一起存档。 */
+var TASK_URGE_COOLDOWN = 2;
+function taskUrgeDept(t) {
+  if (!t || typeof DEPTS === 'undefined' || !Array.isArray(DEPTS)) return null;
+  return DEPTS.find(d => d.name === t.dept || d.id === t.dept) || null;
+}
+function taskUrgeEff(t) {
+  const d = taskUrgeDept(t);
+  let eff = 85;
+  if (d) eff = (typeof deptEffLive === 'function') ? deptEffLive(d) : (d.eff || 85);
+  return Math.max(50, Math.min(98, Math.round(eff) || 85));
+}
+function taskUrgeWait(t) {
+  if (!t || t.urgeDay == null || typeof gDay === 'undefined') return 0;
+  return Math.max(0, t.urgeDay + TASK_URGE_COOLDOWN - gDay);
+}
+function taskUrgeGain(t) { return Math.max(4, Math.round(12 * taskUrgeEff(t) / 85)); }
+function taskUrgeReply(t) {
+  const who = t.owner || '负责人';
+  const dateTxt = day => (typeof fmtDate === 'function') ? fmtDate(day) : ('第 ' + day + ' 天');
+  if (t.pr >= 100) return who + '回话：「这件交完了，您过目。」';
+  if (t.due < gDay) {
+    const promise = gDay + Math.max(1, Math.ceil((100 - t.pr) / 25));
+    return who + '回话：「对不住，已经拖了 ' + (gDay - t.due) + ' 天。我今晚加班赶，' + dateTxt(promise) + '前一定交。」';
+  }
+  if (t.pr >= 70) return who + '回话：「就差收尾了，' + dateTxt(t.due) + '前交到您手上。」';
+  if (t.pr < 40) return who + '回话：「刚把人手排开，今晚加班赶，' + dateTxt(t.due) + '前交。」';
+  return who + '回话：「在赶了，人手都压在这件上，' + dateTxt(t.due) + '前交。」';
+}
+function urgeTask(t) {
+  if (!t) return { ok: false, reason: 'none' };
+  if (t.pr >= 100) return { ok: false, reason: 'done', pr: t.pr };
+  const wait = taskUrgeWait(t);
+  if (wait > 0) {
+    if (typeof toastMsg === 'function') toastMsg('刚催过，' + (t.owner || '负责人') + '正在赶，' + wait + ' 天后再催吧。');
+    return { ok: false, reason: 'cooldown', wait: wait, pr: t.pr, urges: t.urgeN || 0 };
+  }
+  const gain = Math.min(taskUrgeGain(t), 100 - t.pr);
+  t.pr = Math.min(100, t.pr + gain);
+  t.urgeN = (t.urgeN || 0) + 1;
+  t.urgeDay = gDay;
+  let cost = false;
+  if (t.urgeN >= 3 && typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+    const d = taskUrgeDept(t);
+    const emp = EMP.find(e => e.name === t.owner) || (d ? EMP.find(e => e.dept === d.id && e.level === '总监') : null);
+    if (emp) {
+      emp.stress = Math.min(98, (emp.stress == null ? 40 : emp.stress) + 6);
+      emp.satisfaction = Math.max(15, (emp.satisfaction == null ? 70 : emp.satisfaction) - 3);
+      cost = true;
+    }
+  }
+  t.urgeReply = taskUrgeReply(t) + (cost ? '（连催几次了，组里有点吃不消，怕赶工出岔子。）' : '');
+  if (typeof feedAdd === 'function') { try { feedAdd(t.dept, t.owner || '负责人', '「' + t.name + '」' + t.urgeReply + '进度 ' + t.pr + '%。', '督办'); } catch (e) {} }
+  if (typeof toastMsg === 'function') toastMsg(t.urgeReply + '（进度 ' + t.pr + '%）');
+  return { ok: true, gain: gain, pr: t.pr, urges: t.urgeN, reply: t.urgeReply, done: t.pr >= 100, cost: cost };
+}
 function crossTask(B) {
   const over = XTASK.filter(t => t.due < gDay && t.pr < 100).length;
-  const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due - gDay <= 2 ? '<span class="pill mid">临近截止</span>' : '<span class="pill">正常</span>';
+  const stPill = t => t.pr >= 100 ? '<span class="pill">已完成</span>' : t.due < gDay ? '<span class="pill warn">逾期 ' + (gDay - t.due) + ' 天</span>' : t.due === gDay ? '<span class="pill mid">今天到期</span>' : t.due - gDay <= 2 ? '<span class="pill mid">还剩 ' + (t.due - gDay) + ' 天</span>' : '<span class="pill">还剩 ' + (t.due - gDay) + ' 天</span>';
+  const urgeBtn = (t, i) => { const w = taskUrgeWait(t); return w > 0 ? '<button class="actBtn red" data-ur="' + i + '" disabled style="margin-left:5px;opacity:.55">已催 · ' + w + ' 天后再催</button>' : '<button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>'; };
+  const taskCell = t => t.name + ((t.urgeN || 0) > 0 ? '<div style="font-size:11px;color:var(--mut);font-weight:700;margin-top:2px">催过 ' + t.urgeN + ' 次' + (t.urgeReply ? ' · ' + t.urgeReply : '') + '</div>' : '');
   B.innerHTML = crossBack(B) + kvCard('任务督办', [['在督办任务', XTASK.filter(t => t.pr < 100).length + ' 件'], ['已逾期', over + ' 件'], ['本周到期', XTASK.filter(t => t.due >= gDay && t.due - gDay <= 7 && t.pr < 100).length + ' 件'], ['平均完成率', Math.round(XTASK.reduce((n, t) => n + t.pr, 0) / XTASK.length) + '%']]) +
-    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [t.name, t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button><button class="actBtn red" data-ur="' + i + '" style="margin-left:5px">催办</button>' : '']));
+    plCard('跨部门任务', [{ t: '任务' }, { t: '负责部门' }, { t: '责任人' }, { t: '截止', r: 1 }, { t: '进度', r: 1 }, { t: '状态' }, { t: '' }], XTASK.map((t, i) => [taskCell(t), t.dept, t.owner, fmtDate(t.due), '<span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + t.pr + '%"></i></span></span> ' + t.pr + '%', stPill(t), t.pr < 100 ? '<button class="actBtn" data-tk="' + i + '">推进 +20%</button>' + urgeBtn(t, i) : '']));
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.tk]; t.pr = Math.min(100, t.pr + 20); if (t.pr >= 100) toastMsg('✔ 「' + t.name + '」已完成并销项。'); crossTask(B); }));
-  B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { const t = XTASK[+b.dataset.ur]; toastMsg('已向 ' + t.owner + '（' + t.dept + '）发送催办通知' + (t.due < gDay ? ' · 已逾期 ' + (gDay - t.due) + ' 天' : '') + '。'); }));
+  B.querySelectorAll('[data-ur]').forEach(b => b.addEventListener('click', () => { urgeTask(XTASK[+b.dataset.ur]); crossTask(B); }));
 }
 function crossPerf(B) {
   const rank = [...DEPTS].sort((a, b) => ((typeof deptEffLive === 'function') ? deptEffLive(b) : b.eff) - ((typeof deptEffLive === 'function') ? deptEffLive(a) : a.eff));
