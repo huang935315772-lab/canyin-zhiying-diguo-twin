@@ -6,7 +6,8 @@
  *   · 费用结构照 §16 参数按城市档分档；加盟费与保证金签约走 GAME.mut.money，
  *     保证金专户记账（depositHeld）、不算收入；
  *   · 候选生成（种子确定性、四维可见 + 隐藏属性、基础背调 ¥2,000 给结论、
- *     如实披露一档；乐观/模糊档字段预留不开放，深度背调二期）；
+ *     如实披露一档；乐观/模糊档字段预留不开放）；
+ *   · 深度背调（第三方细查 ¥12,000、5 天出报告，结论挂钩签约条件与开店后表现）；
  *   · 五站开店管线：签约 → 选址审核（≥70 通过）→ 装修验收 → 培训考核 → 开业（广州先行）；
  *   · 聚合月结 franchiseSettleMonth：权利金按 §7.1 估算营业额公式 + 供货款
  *     （一期供货款按聚合口径估算，ledger 索引标明口径；批次级汇总待 KITCHEN 三期）；
@@ -17,7 +18,7 @@
  *     停业整顿（7 天，期满自动复业）/ 解约摘牌（保证金先抵欠款、再扣摘牌处置费、
  *     余款退还）/ 欠款催收（罚款与逾期未改的月结记欠款，催收回款走总账）；
  *   · 地图第三标记数据口 franchiseMapMarkers()（渲染补丁规格见 SPLICE）。
- * 深度背调/换料查处/金牌店、跑路/抱团/续约/外埠仍未做，相关字段按契约预留。
+ * 换料查处/金牌店、跑路/抱团/续约/外埠仍未做，相关字段按契约预留。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -45,7 +46,14 @@ var FR_PARAMS = {
   quotaPerCityMin: 2, quotaPerCityMax: 4,             // FR_QUOTA_PER_CITY 每期每城名额
   quotaGapDays: 45,             // FR_QUOTA_GAP_DAYS 期次间隔
   checkBasic: 2000,             // FR_CHECK_BASIC 基础背调费
-  checkDeep: 12000,             // FR_CHECK_DEEP 深度背调费（二期）
+  checkDeep: 12000,             // FR_CHECK_DEEP 深度背调费（§5.2，第三方细查）
+  checkDeepDays: 5,             // 第三方细查耗时（天）：期间可面谈/披露，不可签约
+  deepDepositExtra: { '谨慎': 0.25, '高风险': 0.50 }, // 深调结论对应的保证金加收比例（按基础保证金）
+  deepFeeDiscount: 0.10,        // 深调「优质」结论的加盟费优惠比例
+  deepAbilityK: { '优质': 1.05, '稳健': 1.00, '谨慎': 0.97, '高风险': 0.90 }, // 结论对开店后经营表现的乘数
+  deepLateChance: { '谨慎': 0.15, '高风险': 0.35 },   // 月结部分欠缴的月概率（种子确定性）
+  deepLateRatio: { '谨慎': 0.20, '高风险': 0.30 },    // 欠缴占当月应缴比例
+  deepInspectAdj: { '优质': 4, '谨慎': -4, '高风险': -8 }, // 巡店评分调整（无人工指定分时）
   fundsQualifyRatio: 1.2,       // 候选资金合格线：覆盖单店总投资的倍数（§5.1）
   sitePass: 70, siteCond: 60,   // 选址审核：≥70 通过 / 60–69 有条件通过 / <60 否决（§6）
   fitoutDays: { T1: 45, T2: 38, T3: 30 },             // 装修期（天，按城市档，§6）
@@ -126,11 +134,17 @@ function franchiseState() {
     if (typeof c.checked !== 'number') c.checked = 0;
     if (typeof c.interviewGrade !== 'string') c.interviewGrade = '';
     if (!c.disclose) c.disclose = '如实';
+    /* 深度背调字段旧档懒补齐：没查过就是空，不影响原有候选人 */
+    if (typeof c.deepState !== 'string') c.deepState = ''; // '' | '查证中' | '已出报告'
+    if (typeof c.deepStartDay !== 'number') c.deepStartDay = 0;
+    if (typeof c.deepDueDay !== 'number') c.deepDueDay = 0;
+    if (!c.deepReport || typeof c.deepReport !== 'object') c.deepReport = null;
   });
   st.partners.forEach(function (p) {
     if (typeof p.terminatedDay !== 'number') p.terminatedDay = 0;
     if (typeof p.fitoutFails !== 'number') p.fitoutFails = 0;
     if (typeof p.trainFails !== 'number') p.trainFails = 0;
+    if (typeof p.deepVerdict !== 'string') p.deepVerdict = ''; // 签约时带入的深调结论，旧合同为空
   });
   st.stores.forEach(function (s) {
     if (typeof s.arrears !== 'number') s.arrears = 0;
@@ -295,6 +309,7 @@ function franchiseOpenQuota(city, slots) {
       exp: Math.round(25 + rnd() * 70), local: Math.round(25 + rnd() * 70), discipline: Math.round(30 + rnd() * 65),
       hidden: { riskAppetite: Math.round(rnd() * 100), honesty: Math.round(20 + rnd() * 80) }, // 玩家不可见（§5.1）
       checked: 0, checkNote: '', interviewGrade: '', disclose: '如实', discloseOptionsReserved: ['乐观', '模糊'], // 后两档二期开放（§5.3）
+      deepState: '', deepStartDay: 0, deepDueDay: 0, deepReport: null,
       state: '待面谈', siteScore: Math.round(55 + rnd() * 45), siteAttempts: 0,
     };
     st.candidates.push(c); made.push(c);
@@ -306,11 +321,91 @@ function franchiseOpenQuota(city, slots) {
 function frCand(id) { var st = franchiseState(); for (var i = 0; i < st.candidates.length; i++) if (st.candidates[i].id === id) return st.candidates[i]; return null; }
 function frPartner(id) { var st = franchiseState(); for (var i = 0; i < st.partners.length; i++) if (st.partners[i].id === id) return st.partners[i]; return null; }
 function frStore(id) { var st = franchiseState(); for (var i = 0; i < st.stores.length; i++) if (st.stores[i].id === id) return st.stores[i]; return null; }
+/* ================= 深度背调（§5.2）：第三方细查，只露区间不露真值 =================
+ * 定案：基础背调之后才能发起；¥12,000 真扣、5 天出报告；查证期间可面谈/披露，
+ * 不可签约（等报告落地再决定）。报告由候选人既有隐藏属性与可见四维推导，
+ * 资金核实比例另以候选人 id 为种子定格——同一人查多少次结论一致，不随机编造。
+ * 结论四档真实挂钩签约与开店后表现：优质加盟费九折；谨慎保证金加收 25%；
+ * 高风险保证金加收 50%；核实后的真实可投资金决定能否签约；开店后经营表现、
+ * 月结欠缴与巡店评分按结论分档（参数见 FR_PARAMS.deep*）。 */
+function frDeepReportFor(c) {
+  var h = (c.hidden && typeof c.hidden.honesty === 'number') ? c.hidden.honesty : 50;
+  var risk = (c.hidden && typeof c.hidden.riskAppetite === 'number') ? c.hidden.riskAppetite : 50;
+  var frac = (frHash(c.id + '|deepfunds') % 1000) / 1000; // 种子定格的抽查落点
+  var ratio = h >= 75 ? 0.97 + frac * 0.03
+    : h >= 50 ? 0.88 + frac * 0.07
+    : h >= 35 ? 0.75 + frac * 0.12
+    : 0.55 + frac * 0.19;
+  ratio = Math.round(ratio * 1000) / 1000;
+  var verifiedFunds = Math.round(c.funds * ratio / 10000) * 10000;
+  var honestyBand = h >= 75 ? '说话实在，报的数基本对得上'
+    : h >= 60 ? '大体实在，个别数字略有出入'
+    : h >= 45 ? '报数偏乐观，要打个折听'
+    : h >= 35 ? '水分不小，关键数字对不上'
+    : '多处对不上，不能只听他自己说';
+  var riskBand = risk >= 80 ? '敢下重注，扩张心很急'
+    : risk >= 60 ? '偏进取，愿意为好点位多投钱'
+    : risk >= 35 ? '投钱节奏稳健，不冒进'
+    : '很保守，遇事容易缩手';
+  var pastNote = c.exp >= 70 && h >= 50 ? '以前开的店还在营业，口碑过得去'
+    : c.exp >= 55 ? '开过店，有赚有亏，算是趟过水'
+    : c.exp >= 40 ? '做过小生意，没真正管过一家店'
+    : '没开过店，这一行是头一回下场';
+  var disputeNote = h < 35 ? '名下企业有被执行记录，还有没了结的合同纠纷'
+    : h < 50 ? '有过一桩合同纠纷，已经了结'
+    : '没查到纠纷和被执行记录';
+  var fundsNote = ratio >= 0.95 ? '他报的可投资金基本属实，抽查对得上'
+    : ratio >= 0.88 ? '可投资金略有夸大，实际约 ' + frMoney(verifiedFunds)
+    : ratio >= 0.75 ? '可投资金夸大了不少，实际约 ' + frMoney(verifiedFunds)
+    : '可投资金严重夸大，实际约 ' + frMoney(verifiedFunds) + '，离他报的数差一大截';
+  var verdict = (h < 35 || ratio < 0.75 || (h < 45 && risk >= 80)) ? '高风险'
+    : (h >= 75 && ratio >= 0.95 && c.discipline >= 65 && risk <= 70) ? '优质'
+    : (h < 55 || ratio < 0.88 || risk >= 85) ? '谨慎'
+    : '稳健';
+  var tier = frTierOf(c.city);
+  var depositExtra = Math.round(FR_PARAMS.deposit[tier] * (FR_PARAMS.deepDepositExtra[verdict] || 0));
+  var feeDiscount = verdict === '优质' ? Math.round(FR_PARAMS.fee[tier] * FR_PARAMS.deepFeeDiscount) : 0;
+  var advice = verdict === '优质' ? '这样的人难得，可以给加盟费九折，把人留住'
+    : verdict === '稳健' ? '底子干净，按正常条件签就行'
+    : verdict === '谨慎' ? '能签，但保证金要加收 ' + frMoney(depositExtra) + '，把风险压住'
+    : '风险摆在明面上：要么婉拒，要签保证金必须加收 ' + frMoney(depositExtra) + '，开店后也要盯紧';
+  return {
+    day: frDay(), verdict: verdict, verifiedFunds: verifiedFunds, fundsRatio: ratio,
+    fundsNote: fundsNote, honestyBand: honestyBand, riskBand: riskBand,
+    pastNote: pastNote, disputeNote: disputeNote, advice: advice,
+    depositExtra: depositExtra, feeDiscount: feeDiscount,
+    text: '第三方细查结论「' + verdict + '」：' + fundsNote + '；' + honestyBand + '；' + riskBand + '；' + pastNote + '；' + disputeNote + '。' + advice + '。',
+  };
+}
+function frCompleteDeepIfDue(c, day) {
+  if (!c || c.deepState !== '查证中') return false;
+  if ((typeof day === 'number' ? day : frDay()) < c.deepDueDay) return false;
+  c.deepReport = frDeepReportFor(c);
+  c.deepState = '已出报告';
+  c.checked = 2;
+  frFeed(c.name + '的第三方细查报告到了：结论「' + c.deepReport.verdict + '」', c.deepReport.advice);
+  frBump(); frEmit('deepCheckDone', { candId: c.id, verdict: c.deepReport.verdict });
+  return true;
+}
 function franchiseCheckCandidate(id, level) {
   var st = franchiseState();
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
   level = level || 1;
-  if (level >= 2) return { ok: false, reason: '深度背调要请第三方细查，这一项随后开放' }; // 二期（§5.2）
+  if (level >= 2) {
+    if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人已经不在洽谈中了，不用再查' };
+    frCompleteDeepIfDue(c);
+    if (c.deepState === '已出报告' && c.deepReport) return { ok: false, reason: '他的第三方细查报告已经出了：结论「' + c.deepReport.verdict + '」，不用重复花钱', cand: c, report: c.deepReport };
+    if (c.deepState === '查证中') return { ok: false, reason: '第三方正在细查，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，先等结果', cand: c, dueDay: c.deepDueDay };
+    if (c.checked < 1) return { ok: false, reason: '先花 ' + frMoney(FR_PARAMS.checkBasic) + ' 做基础核验，有了底再请第三方细查' };
+    try { if (!GAME.mut.money.spend(FR_PARAMS.checkDeep, '加盟商第三方细查')) return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; } catch (e) { return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; }
+    frLedger(st, '深度背调费', -FR_PARAMS.checkDeep, null, null, c.id);
+    c.deepState = '查证中';
+    c.deepStartDay = frDay();
+    c.deepDueDay = frDay() + FR_PARAMS.checkDeepDays;
+    frFeed('已请第三方细查' + c.name + '的底细', '预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约');
+    frBump(); frEmit('deepCheckStart', { candId: id, dueDay: c.deepDueDay });
+    return { ok: true, cand: c, dueDay: c.deepDueDay, note: '第三方已经接单，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告；这期间可以面谈、谈披露，合同等报告到了再签' };
+  }
   if (c.checked >= 1) return { ok: true, cand: c, note: c.checkNote };
   try { if (!GAME.mut.money.spend(FR_PARAMS.checkBasic, '加盟商背景核验')) return { ok: false, reason: '现金不足，背调费付不出' }; } catch (e) { return { ok: false, reason: '现金不足，背调费付不出' }; }
   frLedger(st, '背调费', -FR_PARAMS.checkBasic, null, null, c.id);
@@ -320,6 +415,16 @@ function franchiseCheckCandidate(id, level) {
     : '身份与名下企业核验无异常，没有公开失信记录';
   frBump(); frEmit('check', { candId: id });
   return { ok: true, cand: c, note: c.checkNote };
+}
+/* 看完细查报告后婉拒：人退出洽谈，不再占名额谈判桌（签约与否终归老板定）。 */
+function franchiseRejectCandidate(id) {
+  var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
+  if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
+  if (c.deepState === '查证中') return { ok: false, reason: '第三方细查还没出报告，等结果到了再决定也不迟' };
+  c.state = '已淘汰';
+  frFeed('婉拒了' + c.name + '的加盟意向', c.deepReport ? '细查结论「' + c.deepReport.verdict + '」，这个风险不接' : '谈不拢，先放一放');
+  frBump(); frEmit('rejectCandidate', { candId: id });
+  return { ok: true, cand: c };
 }
 function franchiseInterview(id) {
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
@@ -345,20 +450,27 @@ function franchiseSignContract(candId, opts) {
   if (!st.filed) return { ok: false, reason: '特许经营备案还没办完，可以先谈，合同要等备案完成才能签' };
   if (st.paused) return { ok: false, reason: st.pauseNote || '招商已暂停' };
   if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
+  frCompleteDeepIfDue(c);
+  if (c.deepState === '查证中') return { ok: false, reason: '第三方细查报告还没到，预计 ' + frFmtDate(c.deepDueDay) + ' 出，报告到了再决定签不签' };
   if (!frKitchenCovered(c.city)) return { ok: false, reason: c.city + '的中央厨房供货断了，这份合同先签不了' };
   var tier = frTierOf(c.city);
   var invest = FR_PARAMS.invest[tier];
-  if (c.funds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: '他的可投现金不够覆盖单店投资，签了也开不起来' };
+  /* 查过细查的，按核实后的真实可投资金判合格线，不按他自报的数 */
+  var realFunds = (c.deepReport && typeof c.deepReport.verifiedFunds === 'number') ? c.deepReport.verifiedFunds : c.funds;
+  if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: c.deepReport ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
   if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '一期只按如实披露签约' };
-  var fee = FR_PARAMS.fee[tier], dep = FR_PARAMS.deposit[tier];
+  var fee = FR_PARAMS.fee[tier] - (c.deepReport ? (c.deepReport.feeDiscount || 0) : 0);
+  var dep = FR_PARAMS.deposit[tier] + (c.deepReport ? (c.deepReport.depositExtra || 0) : 0);
   st.seq++;
   var p = {
     id: 'FRP' + st.seq, candId: c.id, contractId: 'FR-HT-' + st.seq, signedDay: frDay(), termYears: FR_PARAMS.termYears,
     city: c.city, zone: c.zone, tier: tier, fee: fee, deposit: dep, disclose: '如实',
     stage: '选址审核', siteScore: null, siteAttempts: 0, fitoutEndDay: 0, fitoutFails: 0, trainFails: 0,
     state: '履约中', storeId: null, abilityK: null, terminatedDay: 0,
+    deepVerdict: c.deepReport ? c.deepReport.verdict : '',
   };
-  p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, 0.75 + ((c.exp + c.discipline) / 200) * 0.5)) * 100) / 100;
+  var deepK = FR_PARAMS.deepAbilityK[p.deepVerdict] || 1;
+  p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, (0.75 + ((c.exp + c.discipline) / 200) * 0.5) * deepK)) * 100) / 100;
   /* 现金：加盟费确认收入；保证金同走总账进账，但记专户 depositHeld、不算收入（§4.2） */
   try { GAME.mut.money.earn(fee, '加盟费收入'); } catch (e) {}
   frLedger(st, '加盟费', fee, p.id, null, p.contractId);
@@ -368,7 +480,9 @@ function franchiseSignContract(candId, opts) {
   st.partners.push(p);
   c.state = '已签约';
   try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '特许经营签约', p.contractId, { amount: fee + dep, level: '良好', note: c.name + ' · ' + c.city + c.zone + ' · 如实披露' }); } catch (e) {}
-  frFeed(c.name + '签下' + c.city + c.zone + '的加盟合同', '加盟费 ' + frMoney(fee) + ' 已到账，保证金 ' + frMoney(dep) + ' 进专户');
+  frFeed(c.name + '签下' + c.city + c.zone + '的加盟合同', '加盟费 ' + frMoney(fee) + ' 已到账，保证金 ' + frMoney(dep) + ' 进专户' +
+    (c.deepReport && c.deepReport.depositExtra ? '（含细查后加收的 ' + frMoney(c.deepReport.depositExtra) + '）' : '') +
+    (c.deepReport && c.deepReport.feeDiscount ? '（细查结论优质，加盟费已优惠 ' + frMoney(c.deepReport.feeDiscount) + '）' : ''));
   frBump(); frEmit('sign', { partner: p });
   return { ok: true, partner: p };
 }
@@ -571,12 +685,26 @@ function franchiseSettleMonth(monthKey) {
       rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: 0, arrears: owed });
       return;
     }
-    try { GAME.mut.money.earn(royalty, '特许权使用费收入'); } catch (e) {}
-    frLedger(st, '权利金', royalty, p.id, s.id, '月结' + monthKey);
-    try { GAME.mut.money.earn(supply, '供货收入'); } catch (e) {}
-    frLedger(st, '供货款', supply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
-    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: royalty + supply, arrears: 0 });
-    total += royalty + supply;
+    /* 深调结论挂钩回款：谨慎/高风险的店有些月份会拖欠一部分（种子按店+月份定格，
+     * 快进与逐日推进结果一致）；拖欠部分记欠款待催收，实收部分照常进总账。 */
+    var lateChance = FR_PARAMS.deepLateChance[p.deepVerdict] || 0;
+    var late = 0;
+    if (lateChance > 0 && frRand('late|' + s.id + '|' + monthKey)() < lateChance) {
+      late = Math.round((royalty + supply) * (FR_PARAMS.deepLateRatio[p.deepVerdict] || 0));
+    }
+    var paidRoyalty = royalty - Math.round(late * royalty / Math.max(1, royalty + supply));
+    var paidSupply = supply - (late - (royalty - paidRoyalty));
+    try { GAME.mut.money.earn(paidRoyalty, '特许权使用费收入'); } catch (e) {}
+    frLedger(st, '权利金', paidRoyalty, p.id, s.id, '月结' + monthKey);
+    try { GAME.mut.money.earn(paidSupply, '供货收入'); } catch (e) {}
+    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
+    if (late > 0) {
+      frAddArrears(st, s, late, s.name + '月结拖欠');
+      frLedger(st, '月结欠缴', 0, p.id, s.id, '月结' + monthKey + '拖欠' + frMoney(late) + '记欠款待催收');
+      frFeed(s.name + '这个月的钱没缴齐，拖欠 ' + frMoney(late), '当初细查就提示过这个风险，催收要跟紧');
+    }
+    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: paidRoyalty + paidSupply, arrears: late });
+    total += paidRoyalty + paidSupply;
   });
   st.settlements[monthKey] = { day: frDay(), total: total, rows: rows };
   if (rows.length) frFeed('加盟店本月结清：权利金与供货款共 ' + frMoney(total), '按加盟店月报数结算');
@@ -593,7 +721,11 @@ function franchiseInspect(storeId, opts) {
   if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，不用再巡了' };
   var score;
   if (typeof opts.score === 'number') score = Math.max(0, Math.min(100, Math.round(opts.score)));
-  else { var rnd = frRand('insp|' + frDay() + '|' + storeId); score = Math.round(52 + rnd() * 46); }
+  else {
+    var rnd = frRand('insp|' + frDay() + '|' + storeId); score = Math.round(52 + rnd() * 46);
+    var ip = frPartner(s.partnerId); /* 深调结论挂钩日常守规矩程度：高风险的店巡店更容易查出问题 */
+    if (ip && FR_PARAMS.deepInspectAdj[ip.deepVerdict]) score = Math.max(0, Math.min(100, score + FR_PARAMS.deepInspectAdj[ip.deepVerdict]));
+  }
   var parts = { foodSafety: Math.round(score * 0.30), standard: Math.round(score * 0.25), service: Math.round(score * 0.20), hygiene: Math.round(score * 0.15), records: 0 };
   parts.records = Math.max(0, score - parts.foodSafety - parts.standard - parts.service - parts.hygiene);
   s.lastInspectDay = frDay();
@@ -699,6 +831,7 @@ function franchiseDayTick(day) {
       st.filed = true; st.filedDay = cursor;
       frFeed('特许经营备案办完了', '从今天起可以正式签加盟合同了');
     }
+    st.candidates.forEach(function (c) { frCompleteDeepIfDue(c, cursor); }); // 第三方细查到期出报告
     st.stores.forEach(function (s) { // 停业整顿期满自动复业（v2.19）
       if (s.state === '停业整顿' && s.suspendUntil > 0 && cursor >= s.suspendUntil) {
         s.state = '营业中'; s.disposition = ''; s.suspendUntil = 0;
@@ -734,7 +867,7 @@ function franchiseInstall() {
     if (GAME.mut && !GAME.mut.franchise) {
       GAME.mut.franchise = {
         openFranchise: franchiseOpen, fileRecord: function () { var st = franchiseState(); if (st.enabled && frDay() >= st.openDay + FR_PARAMS.fileDays) { st.filed = true; st.filedDay = frDay(); } return st.filed; },
-        openQuota: franchiseOpenQuota, checkCandidate: franchiseCheckCandidate, interview: franchiseInterview,
+        openQuota: franchiseOpenQuota, checkCandidate: franchiseCheckCandidate, rejectCandidate: franchiseRejectCandidate, interview: franchiseInterview,
         setDisclosure: franchiseSetDisclosure, signContract: franchiseSignContract, approveSite: franchiseApproveSite,
         acceptFitout: franchiseAcceptFitout, completeTraining: franchiseCompleteTraining, openStore: franchiseOpenStore,
         inspect: franchiseInspect, penalize: franchisePenalize,
@@ -765,19 +898,32 @@ function franchiseGateHTML() {
 }
 function frToast(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
 function frBtn(act, id, label) {
-  return '<button class="actBtn" data-fr-act="' + act + '" data-fr-id="' + id + '" style="margin:4px 6px 0 0">' + label + '</button>';
+  return '<button class="actBtn" data-fr-act="' + act + '" data-fr-id="' + id + '" style="margin:4px 6px 0 0;min-height:44px">' + label + '</button>';
 }
 function frCandRowHTML(c, st) {
   var tier = frTierOf(c.city);
+  var rep = c.deepReport;
+  var fee = FR_PARAMS.fee[tier] - (rep ? (rep.feeDiscount || 0) : 0);
+  var dep = FR_PARAMS.deposit[tier] + (rep ? (rep.depositExtra || 0) : 0);
   var h = '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + ' · ' + c.state + '</span><b>能投 ' + frMoney(c.funds) +
     ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' +
     (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') +
+    (c.deepState === '查证中' ? ' · 第三方细查中，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约' : '') +
+    (rep ? ' · ' + rep.text : '') +
     (c.interviewGrade ? ' · 面谈评级 ' + c.interviewGrade : ' · 还没面谈') +
     ' · ' + (c.disclose === '如实' ? '按如实披露谈' : c.disclose + '披露') + '</b></div><div>';
   if (!c.checked) h += frBtn('check', c.id, '花 ' + frMoney(FR_PARAMS.checkBasic) + ' 查他的底细');
+  if (c.checked >= 1 && !c.deepState) h += frBtn('deepCheck', c.id, '请第三方细查：花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天出报告，查他的钱是不是真的、以前开店怎么样、有没有纠纷');
   h += frBtn('interview', c.id, c.interviewGrade ? '再约他面谈一次' : '约他面谈，评个级');
   h += frBtn('disclose', c.id, '按如实披露谈：投资和回本照实说');
-  h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(FR_PARAMS.fee[tier]) + ' + 保证金 ' + frMoney(FR_PARAMS.deposit[tier]));
+  if (c.deepState === '查证中') {
+    h += frBtn('sign', c.id, '签加盟合同（等细查报告到了再签）');
+  } else {
+    h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(fee) + ' + 保证金 ' + frMoney(dep) +
+      (rep && rep.depositExtra ? '（含加收的 ' + frMoney(rep.depositExtra) + '）' : '') +
+      (rep && rep.feeDiscount ? '（已优惠 ' + frMoney(rep.feeDiscount) + '）' : ''));
+  }
+  if (rep) h += frBtn('reject', c.id, '婉拒他，这个风险不接');
   return h + '</div>';
 }
 function frPartnerRowHTML(p) {
@@ -819,6 +965,20 @@ function frStoreRowHTML(s) {
 function frHandleAct(act, id) {
   var r = null, okMsg = '';
   if (act === 'check') { r = franchiseCheckCandidate(id, 1); okMsg = r.ok ? '查完了：' + r.note : ''; }
+  else if (act === 'deepCheck') {
+    var dc = frCand(id);
+    var goDeep = true;
+    try { if (typeof confirm === 'function') goDeep = confirm('请第三方细查' + (dc ? dc.name : '这位候选人') + '的底细，要花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天后出报告。能查到：他报的可投资金是不是真的、说话水分大不大、以前开店开得怎么样、有没有纠纷和被执行记录。报告到之前先不签约。确定请吗？'); } catch (e) { goDeep = true; }
+    if (!goDeep) return;
+    r = franchiseCheckCandidate(id, 2); okMsg = r.ok ? r.note : '';
+  }
+  else if (act === 'reject') {
+    var rc = frCand(id);
+    var goReject = true;
+    try { if (typeof confirm === 'function') goReject = confirm('确定婉拒' + (rc ? rc.name : '这位候选人') + '吗？婉拒之后他就退出这一期的洽谈了。'); } catch (e) { goReject = true; }
+    if (!goReject) return;
+    r = franchiseRejectCandidate(id); okMsg = r.ok ? '已经婉拒他了' : '';
+  }
   else if (act === 'interview') { r = franchiseInterview(id); okMsg = r.ok ? '面谈完了，评级 ' + r.grade : ''; }
   else if (act === 'disclose') { r = franchiseSetDisclosure(id, '如实'); okMsg = '谈好了：单店投资和回本周期都照实说清'; }
   else if (act === 'sign') { r = franchiseSignContract(id, {}); okMsg = r.ok ? '合同签了，加盟费到账，保证金进专户，接下来审选址' : ''; }

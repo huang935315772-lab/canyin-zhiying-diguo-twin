@@ -13935,7 +13935,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.22</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.23</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -16262,7 +16262,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.22；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.23；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -16278,7 +16278,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.22',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.23',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -16350,7 +16350,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.22';
+var TWIN_GAME_VERSION = 'v2.23';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -23390,9 +23390,12 @@ CUST_READY = true;
  * 会员价口径（对齐定案③，组长台账四项对齐第 3 条）：会员折扣价 / 会员
  * 专享价属「会员权益价」，不是自有渠道公开促销，不受平台独家价格条款
  * 锁定。本模块所有折扣均按权益价处理。
- * 二期（社群 / 节日日历 / 召回 / 专享位）三期（渗透实测 / 估值披露）本轮
- * 不做：community / sleep / churnWatch / calendar 只建空结构预留字段，
- * 对应 mut 只登记排期或返回二期未开放，不产生任何效果。
+ * 二期（v2.23 落地沉睡召回 + 店群运营）：沉睡池按客层 × 等级聚合批次
+ * 盘出（90 天没来记沉睡、180 天记流失先不打扰），召回发券真花钱、
+ * 14 天窗口内回店的人真消费记账；店群按城市分组，新品预告 / 群专享价 /
+ * 接龙订餐三件事真花钱、真进各店账，口碑只走 addImpulse campaign 口。
+ * 节日日历 / 专享位 / 流失预警仍未做：calendar / churnWatch 只建空结构，
+ * 对应 mut 只登记排期或返回未开放，不产生任何效果。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -23432,12 +23435,55 @@ var MEMB_PARAMS = {
   salesShareSeed: 0.45,             // MEMB_SALES_SHARE_SEED：会员销售渗透开局 45%
   freqGap: [2.2, 3.0],              // MEMB_FREQ_GAP：会员频次为非会员的倍数（校准区间，展示用）
   ticketGap: [0.15, 0.30],          // MEMB_TICKET_GAP：会员客单高出幅度（校准区间，展示用）
-  sleepDays: 90, lostDays: 180,     // MEMB_SLEEP_DAYS / MEMB_LOST_DAYS（二期用，先落参数）
-  recallRate: [0.05, 0.12],         // MEMB_RECALL_RATE（二期）
-  recallCoupon: { silver: 15, gold: 25, black: 40 }, // MEMB_RECALL_COUPON（二期）
-  churnDrop: 0.40,                  // MEMB_CHURN_DROP（二期）
-  groupJoinRate: 0.35,              // MEMB_GROUP_JOIN_RATE（二期）
-  groupDead: 30,                    // MEMB_GROUP_DEAD（二期）
+  sleepDays: 90, lostDays: 180,     // MEMB_SLEEP_DAYS / MEMB_LOST_DAYS：90 天没来记沉睡、180 天记流失
+  recallRate: [0.05, 0.12],         // MEMB_RECALL_RATE：召回响应率行业区间 5%–12%（稿 §8.2）
+  recallCoupon: { normal: 10, silver: 15, gold: 25, black: 40 }, // MEMB_RECALL_COUPON：银/金/黑金同稿 §8.2，注册补 ¥10（与生日券同量级）
+  churnDrop: 0.40,                  // MEMB_CHURN_DROP（流失预警未做，先落参数）
+  groupJoinRate: 0.35,              // MEMB_GROUP_JOIN_RATE：入群率种子（稿 §6.1）
+  groupDead: 30,                    // MEMB_GROUP_DEAD：群里太冷清时动作效果减半（稿 §6.2）
+  /* v2.23 沉睡召回 + 店群运营定案数值（依据写在此处，函数内不散写）：
+   * 沉睡池盘点——会员没有个体到店记录（聚合记账，稿 §2.1），开局沉睡
+   *   人数只能按等级人数盘：等级越高、来得越勤，沉睡占比越低
+   *   （注册 15% / 银卡 10% / 金卡 7% / 黑金 4%），其中三成已超过
+   *   180 天记流失、先不打扰，其余是能请回来的人。此后逐日演化：
+   *   活跃会员按日沉下去（各等级日率约等于沉睡池 90 天自然流出量，
+   *   池子大体稳住）、沉睡满 180 天的人逐日转流失（每日约九十分之一，
+   *   对应 90–180 天均匀分布）。召回后回来的人离开沉睡池。
+   * 召回一期最多找 4,000 人（客服与店员一天能认真招呼的量级，防一口
+   *   吃掉全池）；触达费 ¥0.8/人（短信 + 公众号推送 + 店员跟进）；
+   *   券面按等级（上行 recallCoupon），只按预计回来的人预提、真扣现金，
+   *   没回来的人不花券钱（稿 §8.2 成本按核销计）。响应率按等级取
+   *   5%/7%/9%/12%（稿区间内，等级越高越认这家店），睡得越久越低
+   *   （90 天起每多睡 240 天打到四成五封底），同一批人每被找一次
+   *   下次响应再打六五折，且 45 天内不再找同一批人；全网两期召回
+   *   至少歇 10 天。回店客单按等级 ¥42/55/68/85（行无疆客单 ¥33–80
+   *   区间内，等级越高带的人越多、点得越贵，黑金略出上限因包间单），
+   *   食材成本按回店消费的三成二真出账，不让营收白进现金。
+   * 店群按城市分组（一城的店共用一个群阵地，单店城市也成群）；
+   *   三件事的价钱按每店算：新品预告 ¥2,500/店（拍摄试吃 + 群里
+   *   红包）、群专享价 ¥5,000/店（专享菜让利预提）、接龙订餐
+   *   ¥1,500/店（打包与加班人力）。歇期对齐稿 §6.2 频率上限：
+   *   预告 7 天、专享价 14 天、接龙 3 天；同一群 30 天内重办同一件
+   *   事效果打七折、60 天内打八五折。群热闹程度 0–100，开局 55，
+   *   没人张罗每天凉 0.25、凉到 18 封底，办一件事回暖 8–12；
+   *   效果随热闹程度走（0.6 + 0.4×热闹/100），冷清到 30 以下减半。
+   *   新入会与回店消费的基数见 communityKinds：专享价与接龙的回店
+   *   消费基数按每店日营收量级定（专享价约一天营收、接龙约半天），
+   *   食材三成二同召回口径，净账大体打平，赚的是人气与新会员。 */
+  sleepSeedRate: { normal: 0.15, silver: 0.10, gold: 0.07, black: 0.04 },
+  sleepLostShare: 0.30,
+  sleepInflowRate: { normal: 0.00137, silver: 0.00086, gold: 0.00059, black: 0.00032 },
+  recallCap: 4000, recallTouchCost: 0.8, recallWindowDays: 14,
+  recallCooldownDays: 10, recallBatchLockDays: 45, recallDecay: 0.65,
+  recallBaseRate: { normal: 0.05, silver: 0.07, gold: 0.09, black: 0.12 },
+  recallTicket: { normal: 42, silver: 55, gold: 68, black: 85 },
+  foodCostRate: 0.32,
+  groupActivitySeed: 55, groupActivityDecayPerDay: 0.25, groupActivityFloor: 18,
+  communityKinds: {
+    preview:    { name: '新品预告', costPerStore: 2500, cooldownDays: 7,  enrollPerStore: 25, spendPerStore: 0,    concessionPerStore: 0,   activityGain: 10, impulse: [{ seg: 'student', delta: 1.2, lag: 1 }, { seg: 'tourist', delta: 0.8, lag: 2 }] },
+    groupPrice: { name: '群专享价', costPerStore: 5000, cooldownDays: 14, enrollPerStore: 15, spendPerStore: 9000, concessionPerStore: 900, activityGain: 12, impulse: [{ seg: 'family', delta: 1.5, lag: 3 }], spendSeg: 'family' },
+    chain:      { name: '接龙订餐', costPerStore: 1500, cooldownDays: 3,  enrollPerStore: 8,  spendPerStore: 3200, concessionPerStore: 0,   activityGain: 8,  impulse: [{ seg: 'office', delta: 1.0, lag: 1 }], spendSeg: 'office' },
+  },
   exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS（二期）
   birthdayCoupon: { normal: 10, silver: 20, gold: 30, black: 50 }, // MEMB_BIRTHDAY_COUPON
   /* v2.19 会员运营台四动词定案数值（依据写在此处，函数内不散写）：
@@ -23612,6 +23658,46 @@ function memberState() {
   });
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
+  membPhase2Ensure(st); // v2.23：沉睡池 / 召回 / 店群字段懒补齐（旧档可读）
+  return st;
+}
+/* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
+ * 只是久没来），不增减 total。旧档没有 recall 字段时按现有等级人数
+ * 盘一次；已有沉睡批次只修字段、不重盘。 */
+function membPhase2Ensure(st) {
+  if (!Array.isArray(st.recallCampaigns)) st.recallCampaigns = [];
+  if (!st.communityGroups || typeof st.communityGroups !== 'object') st.communityGroups = {};
+  var fresh = !st.recall || typeof st.recall !== 'object';
+  if (fresh) {
+    st.recall = { lastDay: -10000, runs: 0, seq: 0, returnedTotal: 0, spendTotal: 0, couponTotal: 0 };
+    if (!st.sleep.length) {
+      MEMB_SEGS.forEach(function (sg) {
+        MEMB_TIERS.forEach(function (t) {
+          var cell = membCell(st, sg, t);
+          var pool = Math.round(cell.n * (MEMB_PARAMS.sleepSeedRate[t] || 0));
+          var lost = Math.round(pool * MEMB_PARAMS.sleepLostShare);
+          st.sleep.push({
+            id: sg + '|' + t, seg: sg, tier: t,
+            count: pool - lost, lost: lost,
+            sleepDays: (MEMB_PARAMS.sleepDays + MEMB_PARAMS.lostDays) / 2, // 90–180 天中段
+            lastRecallDay: -10000, recalls: 0, returnedTotal: 0,
+          });
+        });
+      });
+    }
+  }
+  ['lastDay', 'runs', 'seq', 'returnedTotal', 'spendTotal', 'couponTotal'].forEach(function (k) {
+    if (typeof st.recall[k] !== 'number') st.recall[k] = (k === 'lastDay') ? -10000 : 0;
+  });
+  st.sleep.forEach(function (b) {
+    if (!b.id) b.id = (b.seg || 'office') + '|' + (b.tier || 'normal');
+    if (typeof b.count !== 'number' || b.count < 0) b.count = 0;
+    if (typeof b.lost !== 'number' || b.lost < 0) b.lost = 0;
+    if (typeof b.sleepDays !== 'number') b.sleepDays = MEMB_PARAMS.sleepDays;
+    if (typeof b.lastRecallDay !== 'number') b.lastRecallDay = -10000;
+    if (typeof b.recalls !== 'number') b.recalls = 0;
+    if (typeof b.returnedTotal !== 'number') b.returnedTotal = 0;
+  });
   return st;
 }
 /* customers.members 派生回填：接管后展示形状以 member 域为准（稿 §2.1）。
@@ -23668,6 +23754,13 @@ function membStoredCoverage() { /* 覆盖倍数 = 现金 ÷ 储值余额 */
 function membConcessionMonth() { return membR2(memberState().concession.monthYuan); }
 function membSleepCount() { return memberState().sleep.reduce(function (n, b) { return n + (b.count || 0); }, 0); }
 function membChurnCount() { return memberState().churnWatch.reduce(function (n, b) { return n + (b.count || 0); }, 0); }
+/* 沉睡分档（只读）：能请回来的人按等级拆 + 太久没来先不打扰的人 */
+function membSleepBands() {
+  var st = memberState();
+  var byTier = { normal: 0, silver: 0, gold: 0, black: 0 }, lost = 0;
+  st.sleep.forEach(function (b) { byTier[b.tier] = (byTier[b.tier] || 0) + (b.count || 0); lost += (b.lost || 0); });
+  return { byTier: byTier, recallable: byTier.normal + byTier.silver + byTier.gold + byTier.black, lost: lost };
+}
 
 /* ================= 等级：成长 / 升降级（稿 §3） ================= */
 function membCell(st, seg, tier) {
@@ -24055,6 +24148,7 @@ function memberDayTick(day) {
     membPointsExpire();
     membProcessRefunds(st, d);
     membEvalTiers(st, d);
+    membSleepDayTick(st, d);   // v2.23：沉睡池逐日演化 + 召回窗口到期结算 + 店群凉热
     st._day = d;
   }
   membSyncCustomers(st);
@@ -24256,10 +24350,404 @@ function membOpConfirmText(kind) {
   return '';
 }
 
-/* ================= 二期预留 mut（只登记，不产生效果） ================= */
-function membCommunityAction(storeId, kind) { return { ok: false, phase: 2, reason: '店群运营二期开放' }; }
-function membRecallStart(batchId, couponYuan) { return { ok: false, phase: 2, reason: '沉睡召回二期开放' }; }
-function membRecallSettle(batchId) { return { ok: false, phase: 2, reason: '沉睡召回二期开放' }; }
+/* ================= v2.23 沉睡召回 =================
+ * 沉睡池逐日演化（日结调用）：活跃会员按等级日率沉下去（新沉睡的人
+ * 记 90 天，与池里老人按人头加权平均睡了多久）；沉睡的人每日约
+ * 九十分之一睡满 180 天转流失。回来的人在召回结算时离开池子。
+ * 人数确定性推导、不掷骰子，同状态同结果。 */
+function membSleepDayTick(st, day) {
+  var P = MEMB_PARAMS;
+  st.sleep.forEach(function (b) {
+    var cell = membCell(st, b.seg, b.tier);
+    var active = Math.max(0, cell.n - b.count - b.lost);
+    var inflow = Math.round(active * (P.sleepInflowRate[b.tier] || 0));
+    var toLost = Math.round(b.count / (P.lostDays - P.sleepDays));
+    toLost = Math.min(toLost, b.count);
+    var stay = b.count - toLost;
+    var days = Math.min(P.lostDays, (b.sleepDays || P.sleepDays) + 1);
+    b.sleepDays = (stay + inflow) > 0
+      ? Math.round(((stay * days + inflow * P.sleepDays) / (stay + inflow)) * 10) / 10
+      : P.sleepDays;
+    b.count = stay + inflow;
+    b.lost += toLost;
+  });
+  /* 召回窗口走完的自动结算（快进多日也逐日对齐） */
+  st.recallCampaigns.forEach(function (c) {
+    if (c.state === 'open' && day >= c.settleDay) membRecallSettleCampaign(st, c, day);
+  });
+  /* 店群没人张罗会慢慢凉下来 */
+  for (var k in st.communityGroups) {
+    var g = st.communityGroups[k];
+    if (typeof g.activity === 'number') {
+      g.activity = Math.max(P.groupActivityFloor, Math.round((g.activity - P.groupActivityDecayPerDay) * 100) / 100);
+    }
+  }
+  return st;
+}
+var MEMB_RECALL_SCOPES = {
+  gold:   { name: '金卡和黑金老会员', tiers: ['black', 'gold'] },
+  silver: { name: '银卡以上的老会员', tiers: ['black', 'gold', 'silver'] },
+  all:    { name: '久没来的老会员', tiers: ['black', 'gold', 'silver', 'normal'] },
+};
+function membRecallBatchRate(b) {
+  var P = MEMB_PARAMS;
+  var sleepFactor = Math.max(0.45, Math.min(1, 1 - ((b.sleepDays || P.sleepDays) - P.sleepDays) / 240));
+  var decay = Math.pow(P.recallDecay, b.recalls || 0);
+  return (P.recallBaseRate[b.tier] || 0.05) * sleepFactor * decay;
+}
+/* 只读算账：这一期找谁、找多少人、花多少钱、预计回来多少人花多少。
+ * scope 为 gold/silver/all；也可传单个沉睡批次 id（seg|tier）只找那一批。
+ * 选人顺序：等级高的先找，同等级睡得短的先找；45 天内刚找过的批次
+ * 跳过（同一批人短期内不反复打扰）；一期最多找 recallCap 人。 */
+function membRecallPlan(scope) {
+  var st = memberState();
+  var P = MEMB_PARAMS;
+  var day = membDay();
+  var tiers = null, onlyBatch = null, scopeName = '';
+  if (MEMB_RECALL_SCOPES[scope]) { tiers = MEMB_RECALL_SCOPES[scope].tiers; scopeName = MEMB_RECALL_SCOPES[scope].name; }
+  else {
+    var hit = st.sleep.filter(function (b) { return b.id === scope; })[0];
+    if (!hit) return null;
+    onlyBatch = hit; tiers = [hit.tier];
+    scopeName = MEMB_SEG_NAMES[hit.seg] + '里的' + MEMB_TIER_NAMES[hit.tier];
+  }
+  var locked = 0, lockedLeft = 0;
+  var cands = st.sleep.filter(function (b) {
+    if (tiers.indexOf(b.tier) < 0 || (onlyBatch && b.id !== onlyBatch.id) || !(b.count > 0)) return false;
+    var left = P.recallBatchLockDays - (day - b.lastRecallDay);
+    if (left > 0) { locked += b.count; lockedLeft = Math.max(lockedLeft, left); return false; }
+    return true;
+  }).sort(function (a, b2) {
+    var ta = MEMB_TIERS.indexOf(a.tier), tb = MEMB_TIERS.indexOf(b2.tier);
+    if (ta !== tb) return tb - ta;
+    return (a.sleepDays || 0) - (b2.sleepDays || 0);
+  });
+  var rows = [], capLeft = P.recallCap;
+  cands.forEach(function (b) {
+    if (capLeft <= 0) return;
+    var targeted = Math.min(b.count, capLeft);
+    capLeft -= targeted;
+    var rate = membRecallBatchRate(b);
+    var returned = Math.floor(targeted * rate);
+    rows.push({
+      batchId: b.id, seg: b.seg, tier: b.tier, targeted: targeted,
+      rate: Math.round(rate * 10000) / 10000, returned: returned,
+      couponEach: P.recallCoupon[b.tier] || 10,
+      coupon: returned * (P.recallCoupon[b.tier] || 10),
+      spend: returned * (P.recallTicket[b.tier] || 42),
+    });
+  });
+  var targeted = rows.reduce(function (n, r) { return n + r.targeted; }, 0);
+  var returned = rows.reduce(function (n, r) { return n + r.returned; }, 0);
+  var coupon = rows.reduce(function (n, r) { return n + r.coupon; }, 0);
+  var spend = rows.reduce(function (n, r) { return n + r.spend; }, 0);
+  var touch = Math.round(targeted * P.recallTouchCost);
+  return {
+    scope: scope, scopeName: scopeName, rows: rows,
+    targeted: targeted, returned: returned, coupon: coupon, spend: spend,
+    touch: touch, upfront: touch + coupon,
+    food: Math.round(spend * P.foodCostRate),
+    windowDays: P.recallWindowDays, locked: locked, lockedLeft: lockedLeft,
+  };
+}
+function membRecallCooldownLeft() {
+  var st = memberState();
+  var left = MEMB_PARAMS.recallCooldownDays - (membDay() - st.recall.lastDay);
+  return left > 0 ? left : 0;
+}
+/* 只读预检：冷却 / 没人可找 / 现金 */
+function membRecallPreview(scope) {
+  var plan = membRecallPlan(scope);
+  if (!plan) return { ok: false, reason: '没这批老会员' };
+  var left = membRecallCooldownLeft();
+  if (left > 0) return { ok: false, plan: plan, cooldownLeft: left, reason: '上一期刚找过老会员，歇 ' + left + ' 天再找，免得人家嫌烦' };
+  if (!(plan.targeted > 0)) {
+    if (plan.locked > 0) return { ok: false, plan: plan, reason: '这批老会员刚被找过，歇 ' + plan.lockedLeft + ' 天再找他们，先别反复打扰' };
+    return { ok: false, plan: plan, reason: '眼下没有久没来的' + plan.scopeName + '，大家都还常来' };
+  }
+  if (membCash() < plan.upfront) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，找这一批老会员要先花 ' + membMoney(plan.upfront) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membRecallConfirmText(scope) {
+  var plan = membRecallPlan(scope);
+  if (!plan) return '';
+  return '请' + plan.scopeName + '回来吃一顿？\n' +
+    '这一期找 ' + plan.targeted.toLocaleString() + ' 位久没来的老会员，发回店券、店员挨个招呼，先花 ' + membMoney(plan.upfront) + ' 现金（招呼人的开销 ' + membMoney(plan.touch) + '，回店券只算真回来的人 ' + membMoney(plan.coupon) + '）。\n' +
+    '预计 ' + plan.windowDays + ' 天里约 ' + plan.returned.toLocaleString() + ' 人回来，回来的人大约花 ' + membMoney(plan.spend) + '，食材约 ' + membMoney(plan.food) + '。\n' +
+    '找过的人 45 天内不再打扰，下一期召回至少歇 ' + MEMB_PARAMS.recallCooldownDays + ' 天。';
+}
+/* 真办：先扣触达 + 券预提，记一期召回，窗口走完结算回店消费。
+ * couponYuan 为旧签名保留位，券面按等级定（稿 §8.2），不接受外来改价。 */
+function membRecallStart(scope, couponYuan) {
+  var pre = membRecallPreview(scope);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  var paid = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      paid = GAME.mut.money.spend(plan.upfront, '请老会员回来（招呼与回店券）');
+    }
+  } catch (e) { paid = false; }
+  if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，这一期先不找了' };
+  var day = membDay();
+  plan.rows.forEach(function (r) {
+    var b = st.sleep.filter(function (x) { return x.id === r.batchId; })[0];
+    if (b) { b.lastRecallDay = day; b.recalls += 1; }
+  });
+  st.recall.seq += 1;
+  var camp = {
+    id: 'recall-' + st.recall.seq, scope: scope, scopeName: plan.scopeName,
+    startDay: day, settleDay: day + plan.windowDays, state: 'open',
+    targeted: plan.targeted, returned: plan.returned,
+    touch: plan.touch, coupon: plan.coupon, spend: plan.spend, food: plan.food,
+    rows: plan.rows,
+  };
+  st.recallCampaigns.push(camp);
+  while (st.recallCampaigns.length > 24) st.recallCampaigns.shift();
+  st.recall.lastDay = day;
+  st.recall.runs += 1;
+  membLog(st, '请老会员回来', '找了 ' + plan.targeted.toLocaleString() + ' 位' + plan.scopeName + '，发了回店券，先花 ' + membMoney(plan.upfront) + '，等他们这 ' + plan.windowDays + ' 天回来');
+  return {
+    ok: true, plan: plan, campaignId: camp.id,
+    note: '已经招呼了 ' + plan.targeted.toLocaleString() + ' 位老会员，预计 ' + plan.windowDays + ' 天里约 ' + plan.returned.toLocaleString() + ' 人回来',
+  };
+}
+/* 结算一期：回来的人离开沉睡池，回店消费进现金、食材真出账，
+ * 成长与积分按实付（扣掉券的部分）记进会员账。幂等：结过的不再结。 */
+function membRecallSettleCampaign(st, camp, day) {
+  if (!camp || camp.state !== 'open') return null;
+  camp.state = 'settled';
+  camp.settledDay = day;
+  camp.rows.forEach(function (r) {
+    var b = st.sleep.filter(function (x) { return x.id === r.batchId; })[0];
+    if (b) {
+      var back = Math.min(r.returned, b.count);
+      b.count -= back;
+      b.returnedTotal += back;
+    }
+    var realPaid = Math.max(0, r.spend - r.coupon); // 券抵掉的部分不攒成长、不发积分
+    if (realPaid > 0) membSettleSpend(r.seg, r.tier, realPaid, {});
+  });
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
+      if (camp.spend > 0) GAME.mut.money.earn(camp.spend, '老会员回店消费');
+      if (camp.food > 0) GAME.mut.money.spend(camp.food, '老会员回店食材');
+    }
+  } catch (e) {}
+  st.recall.returnedTotal += camp.returned;
+  st.recall.spendTotal += camp.spend;
+  st.recall.couponTotal += camp.coupon;
+  membLog(st, '老会员回来', '这一期找的' + camp.scopeName + '里，' + camp.returned.toLocaleString() + ' 人真回来了，一共花了 ' + membMoney(camp.spend) + '，人又热乎起来了');
+  membSyncCustomers(st);
+  return camp;
+}
+function membRecallSettle(campaignId) {
+  var st = memberState();
+  var day = membDay();
+  if (!campaignId) {
+    var due = st.recallCampaigns.filter(function (c) { return c.state === 'open' && day >= c.settleDay; });
+    if (!due.length) return { ok: false, reason: '没有到期的召回，老会员还在路上' };
+    due.forEach(function (c) { membRecallSettleCampaign(st, c, day); });
+    return { ok: true, settled: due.length };
+  }
+  var camp = st.recallCampaigns.filter(function (c) { return c.id === campaignId; })[0];
+  if (!camp) return { ok: false, reason: '没这一期召回' };
+  if (camp.state !== 'open') return { ok: false, reason: '这一期已经结过了' };
+  if (day < camp.settleDay) return { ok: false, reason: '回店券还没到期，老会员还有 ' + (camp.settleDay - day) + ' 天可以回来，先等等' };
+  membRecallSettleCampaign(st, camp, day);
+  return { ok: true, campaign: camp, note: camp.returned.toLocaleString() + ' 位老会员回来了，花了 ' + membMoney(camp.spend) };
+}
+
+/* ================= v2.23 店群运营 =================
+ * 按城市分组：一城的门店共用一个店群阵地。群里有多少人按门店营收
+ * 占比分会员总数再乘入群率推导（营收没数时按店数分）。三件事真花钱，
+ * 后果进各店账（st.community[storeId]）与会员账，口碑只走
+ * addImpulse 的 campaign 口（稿 §6.3），不新造来客路子。 */
+function membStores() {
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || [];
+    return list.filter(function (s) { return s && s.id != null; });
+  } catch (e) { return []; }
+}
+function membStoreGroups() {
+  var st = memberState();
+  var stores = membStores();
+  var byCity = {}, order = [];
+  stores.forEach(function (s) {
+    var city = s.city || '本地';
+    if (!byCity[city]) { byCity[city] = []; order.push(city); }
+    byCity[city].push(s);
+  });
+  var totalRev = stores.reduce(function (n, s) { return n + (s.revenue || 0); }, 0);
+  return order.map(function (city) {
+    var list = byCity[city];
+    var rev = list.reduce(function (n, s) { return n + (s.revenue || 0); }, 0);
+    var share = totalRev > 0 ? rev / totalRev : (stores.length ? list.length / stores.length : 0);
+    var saved = st.communityGroups[city] || {};
+    return {
+      key: city, city: city, stores: list,
+      members: Math.round(st.total * share * MEMB_PARAMS.groupJoinRate),
+      activity: (typeof saved.activity === 'number') ? saved.activity : MEMB_PARAMS.groupActivitySeed,
+      lastDay: (typeof saved.lastDay === 'number') ? saved.lastDay : -10000,
+      runs: saved.runs || 0,
+    };
+  }).sort(function (a, b) { return b.stores.length - a.stores.length; });
+}
+function membGroupOf(storeIdOrCity) {
+  var groups = membStoreGroups();
+  for (var i = 0; i < groups.length; i++) {
+    if (groups[i].key === storeIdOrCity) return groups[i];
+    for (var j = 0; j < groups[i].stores.length; j++) {
+      if (String(groups[i].stores[j].id) === String(storeIdOrCity)) return groups[i];
+    }
+  }
+  return null;
+}
+function membCommunityPlan(storeIdOrCity, kind) {
+  var def = MEMB_PARAMS.communityKinds[kind];
+  if (!def) return null;
+  var group = membGroupOf(storeIdOrCity);
+  if (!group) return null;
+  var st = memberState();
+  var saved = st.communityGroups[group.key] || {};
+  var day = membDay();
+  var kindLast = (saved.kindLastDay && typeof saved.kindLastDay[kind] === 'number') ? saved.kindLastDay[kind] : -10000;
+  var sinceLast = day - kindLast;
+  var repeatFactor = sinceLast < 30 ? 0.7 : (sinceLast < 60 ? 0.85 : 1);
+  var activityFactor = group.activity < MEMB_PARAMS.groupDead ? 0.5 : (0.6 + 0.4 * group.activity / 100);
+  var factor = Math.round(activityFactor * repeatFactor * 10000) / 10000;
+  var n = group.stores.length;
+  var spend = Math.round(def.spendPerStore * n * factor);
+  return {
+    kind: kind, name: def.name, groupKey: group.key, city: group.city,
+    storeIds: group.stores.map(function (s) { return s.id; }),
+    storeNames: group.stores.map(function (s) { return s.name || ('门店' + s.id); }),
+    storeCount: n, members: group.members, activity: group.activity,
+    factor: factor, cost: def.costPerStore * n,
+    enroll: Math.round(def.enrollPerStore * n * factor),
+    spend: spend, food: Math.round(spend * MEMB_PARAMS.foodCostRate),
+    concession: Math.round(def.concessionPerStore * n * factor),
+    cooldownDays: def.cooldownDays,
+    cooldownLeft: Math.max(0, def.cooldownDays - sinceLast),
+  };
+}
+function membCommunityPreview(storeIdOrCity, kind) {
+  if (!MEMB_PARAMS.communityKinds[kind]) return { ok: false, reason: '没这件事' };
+  var plan = membCommunityPlan(storeIdOrCity, kind);
+  if (!plan) return { ok: false, reason: '还没有门店，先开店再张罗店群' };
+  if (plan.cooldownLeft > 0) {
+    return { ok: false, plan: plan, cooldownLeft: plan.cooldownLeft, reason: plan.city + '店群刚办过' + plan.name + '，歇 ' + plan.cooldownLeft + ' 天再办，群里的人也需要缓一缓' };
+  }
+  if (membCash() < plan.cost) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，在' + plan.city + '办' + plan.name + '要 ' + membMoney(plan.cost) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membCommunityConfirmText(storeIdOrCity, kind) {
+  var plan = membCommunityPlan(storeIdOrCity, kind);
+  if (!plan) return '';
+  var txt = '在' + plan.city + '店群办' + plan.name + '？\n' +
+    '影响' + plan.city + '的 ' + plan.storeCount + ' 家店（' + plan.storeNames.join('、') + '），群里约 ' + plan.members.toLocaleString() + ' 位会员，要花 ' + membMoney(plan.cost) + ' 现金。\n' +
+    '预计新来约 ' + plan.enroll.toLocaleString() + ' 位会员';
+  if (plan.spend > 0) txt += '，群里的人回来吃饭约花 ' + membMoney(plan.spend) + '，食材约 ' + membMoney(plan.food);
+  if (plan.concession > 0) txt += '，专享价让利约 ' + membMoney(plan.concession) + ' 记在会员让利账上';
+  txt += '。\n办完要歇 ' + plan.cooldownDays + ' 天才能在' + plan.city + '再办' + plan.name + '。';
+  return txt;
+}
+function membImpulse(storeId, seg, delta, lag) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers && typeof GAME.mut.customers.addImpulse === 'function') {
+      GAME.mut.customers.addImpulse(storeId, seg, Math.round(delta * 100) / 100, lag, 'campaign');
+    }
+  } catch (e) {}
+}
+function membAddConcession(st, amount) {
+  if (!(amount > 0)) return;
+  var mk = membMonthKey(membDay());
+  if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
+  st.concession.monthYuan = membR2(st.concession.monthYuan + amount);
+  st.concession.totalYuan = membR2(st.concession.totalYuan + amount);
+  var left = amount;
+  MEMB_TIERS.slice(1).forEach(function (t) {
+    var share = st.total > 0 ? membR2(amount * ((st.byTier[t] || 0) / st.total)) : 0;
+    st.concession.byTier[t] = membR2((st.concession.byTier[t] || 0) + share);
+    left = membR2(left - share);
+  });
+  st.concession.byTier.normal = membR2((st.concession.byTier.normal || 0) + left);
+}
+function membEnrollBySeg(st, n) {
+  if (!(n > 0)) return;
+  var assigned = 0, bySeg = {};
+  MEMB_SEGS.forEach(function (sg) { bySeg[sg] = Math.round(n * (st.bySeg[sg] || 0)); assigned += bySeg[sg]; });
+  bySeg.office += (n - assigned);
+  MEMB_SEGS.forEach(function (sg) { if (bySeg[sg] > 0) membEnroll(bySeg[sg], sg, 'normal'); });
+}
+function membCommunityAction(storeIdOrCity, kind) {
+  var pre = membCommunityPreview(storeIdOrCity, kind);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  var def = MEMB_PARAMS.communityKinds[kind];
+  var paid = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      paid = GAME.mut.money.spend(plan.cost, plan.city + '店群' + plan.name);
+    }
+  } catch (e) { paid = false; }
+  if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，这件事先不办了' };
+  var day = membDay();
+  /* 回店消费：现金进账、食材出账、成长积分按等级人口拆记 */
+  if (plan.spend > 0) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
+        GAME.mut.money.earn(plan.spend, plan.city + '店群' + plan.name + '回店消费');
+        if (plan.food > 0) GAME.mut.money.spend(plan.food, plan.city + '店群' + plan.name + '食材');
+      }
+    } catch (e) {}
+    var seg = def.spendSeg || 'family';
+    MEMB_TIERS.forEach(function (t) {
+      var share = st.total > 0 ? Math.round(plan.spend * ((st.byTier[t] || 0) / st.total)) : 0;
+      if (share > 0) membSettleSpend(seg, t, share, {});
+    });
+  }
+  if (plan.concession > 0) membAddConcession(st, plan.concession);
+  membEnrollBySeg(st, plan.enroll);
+  /* 口碑与各店账 */
+  var perStoreSpend = plan.storeCount ? Math.round(plan.spend / plan.storeCount) : 0;
+  var perStoreCost = plan.storeCount ? Math.round(plan.cost / plan.storeCount) : 0;
+  var perStoreMembers = plan.storeCount ? Math.round(plan.members / plan.storeCount) : 0;
+  var group = membGroupOf(plan.groupKey);
+  var newActivity = Math.min(100, Math.round((group.activity + def.activityGain) * 100) / 100);
+  plan.storeIds.forEach(function (sid) {
+    def.impulse.forEach(function (im) { membImpulse(sid, im.seg, im.delta * plan.factor, im.lag); });
+    var rec = st.community[sid] || { members: 0, activity: MEMB_PARAMS.groupActivitySeed, lastActionDay: -10000, keeperEmpId: null, runs: 0, revYuan: 0, costYuan: 0 };
+    rec.members = perStoreMembers;
+    rec.activity = newActivity;
+    rec.lastActionDay = day;
+    rec.runs = (rec.runs || 0) + 1;
+    rec.revYuan = (rec.revYuan || 0) + perStoreSpend;
+    rec.costYuan = (rec.costYuan || 0) + perStoreCost;
+    st.community[sid] = rec;
+  });
+  var saved = st.communityGroups[plan.groupKey] || { activity: MEMB_PARAMS.groupActivitySeed, lastDay: -10000, runs: 0, kindLastDay: {} };
+  saved.activity = newActivity;
+  saved.lastDay = day;
+  saved.runs = (saved.runs || 0) + 1;
+  if (!saved.kindLastDay) saved.kindLastDay = {};
+  saved.kindLastDay[kind] = day;
+  st.communityGroups[plan.groupKey] = saved;
+  membLog(st, plan.city + '店群', '在' + plan.city + '的 ' + plan.storeCount + ' 家店群里办了' + plan.name + '，花了 ' + membMoney(plan.cost) +
+    '，新来约 ' + plan.enroll.toLocaleString() + ' 位会员' + (plan.spend > 0 ? '，群里的人回来花了 ' + membMoney(plan.spend) : '') + '，群里热闹了些');
+  membSyncCustomers(st);
+  return {
+    ok: true, plan: plan,
+    note: plan.city + '店群办了' + plan.name + '，新来约 ' + plan.enroll.toLocaleString() + ' 位会员' +
+      (plan.spend > 0 ? '，回来吃饭花了 ' + membMoney(plan.spend) : ''),
+  };
+}
 function membChurnTask(batchId) { return { ok: false, phase: 2, reason: '流失预警二期开放' }; }
 function membCalendarPlan(nodeId, budget) {
   var st = memberState();
@@ -24285,6 +24773,8 @@ function memberInstall() {
       GAME.sel.memberConcessionMonth = membConcessionMonth;
       GAME.sel.sleepCount = membSleepCount;
       GAME.sel.churnCount = membChurnCount;
+      GAME.sel.memberSleepBands = membSleepBands;
+      GAME.sel.memberStoreGroups = membStoreGroups;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -24302,9 +24792,11 @@ function memberInstall() {
         opsPreview: function (kind) { return membOpPreview(kind); },
         opsRun: function (kind) { return membOpRun(kind); },
         setRev12m: function (yuan) { return membSetRev12m(yuan); },
-        communityAction: function (storeId, kind) { return membCommunityAction(storeId, kind); },
-        recallStart: function (batchId, couponYuan) { return membRecallStart(batchId, couponYuan); },
-        recallSettle: function (batchId) { return membRecallSettle(batchId); },
+        communityAction: function (storeIdOrCity, kind) { return membCommunityAction(storeIdOrCity, kind); },
+        communityPreview: function (storeIdOrCity, kind) { return membCommunityPreview(storeIdOrCity, kind); },
+        recallStart: function (scope, couponYuan) { return membRecallStart(scope, couponYuan); },
+        recallPreview: function (scope) { return membRecallPreview(scope); },
+        recallSettle: function (campaignId) { return membRecallSettle(campaignId); },
         churnTask: function (batchId) { return membChurnTask(batchId); },
         calendarPlan: function (nodeId, budget) { return membCalendarPlan(nodeId, budget); },
       };
@@ -24324,6 +24816,7 @@ try {
  * 等级分布 / 储值与存管冻结 / 覆盖倍数 / 积分负债三本账同屏。
  * 文案只写店里世界的事；储值提示写人话，不写条文号。 */
 var memberTab = 'home';
+var membGroupCity = ''; // 店群卡当前选中的城市（重画时不丢）
 function memberCenterHome(el, B, d) {
   if (!el) return;
   var st = memberState();
@@ -24364,10 +24857,69 @@ function memberCenterHome(el, B, d) {
       : '会员还没攒下多少积分，等大家多来吃几顿、积分攒起来了再办。') +
     opRow('refund', '退卡退款', '把这阵子申请退卡的会员办了，退本金约 ' + membMoney(pRefund.amount) + '，送的部分作废，5 天内到账。') +
     '</div>';
+  /* v2.23 老会员与店群：久没来的人按等级摆出来，能请回来多少写清；
+   * 店群按城市选，办什么、花多少钱、影响哪几家店都写在按钮旁。 */
+  var bands = membSleepBands();
+  var btnStyle = 'min-height:44px;padding:10px 14px';
+  function recallRow(scope, title) {
+    var plan = membRecallPlan(scope);
+    var pre = membRecallPreview(scope);
+    var desc = plan && plan.targeted > 0
+      ? '找 ' + plan.targeted.toLocaleString() + ' 人，先花 ' + membMoney(plan.upfront) + '，预计 ' + plan.windowDays + ' 天里约 ' + plan.returned.toLocaleString() + ' 人回来花 ' + membMoney(plan.spend) + '。'
+      : (pre.reason || '');
+    if (!pre.ok && plan && plan.targeted > 0) desc += pre.reason + '。';
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">' + title + '</b><br><span style="color:var(--mut)">' + desc + '</span></div>' +
+      '<div><button class="actBtn" style="' + btnStyle + '" data-memb-recall="' + scope + '">请他们回来</button></div></div>';
+  }
+  var openCamp = st.recallCampaigns.filter(function (c) { return c.state === 'open'; })[0];
+  var recallCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>久没来的老会员</span></div>' +
+    '<div style="font-size:12px;line-height:1.7;color:var(--mut)">有 ' + bands.recallable.toLocaleString() + ' 位会员三个月没来了（注册 ' + bands.byTier.normal.toLocaleString() +
+    ' 人、银卡 ' + bands.byTier.silver.toLocaleString() + ' 人、金卡 ' + bands.byTier.gold.toLocaleString() + ' 人、黑金 ' + bands.byTier.black.toLocaleString() + ' 人），发张回店券、让店员招呼一声，能请回来一部分。' +
+    (bands.lost > 0 ? '另有 ' + bands.lost.toLocaleString() + ' 人半年多没来，先不打扰了。' : '') +
+    (openCamp ? '上一期找的 ' + openCamp.targeted.toLocaleString() + ' 人还在回店券有效期里，到' + membFmtDate(openCamp.settleDay) + '结账看回来多少。' : '') + '</div>' +
+    recallRow('gold', '请金卡和黑金老会员回来') +
+    recallRow('silver', '请银卡以上的老会员回来') +
+    recallRow('all', '请久没来的老会员回来') +
+    '</div>';
+  var groups = membStoreGroups();
+  var curGroup = groups.filter(function (g) { return g.key === membGroupCity; })[0] || groups[0] || null;
+  var groupCard;
+  if (!curGroup) {
+    groupCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>各店的会员群</span></div>' +
+      '<div style="font-size:12px;color:var(--mut);line-height:1.7">还没有门店，等店开起来，店长会把常客拉进群里。</div></div>';
+  } else {
+    membGroupCity = curGroup.key;
+    var warmTxt = curGroup.activity < MEMB_PARAMS.groupDead ? '群里有点冷清，先张罗一次把人气带回来。'
+      : (curGroup.activity >= 70 ? '群里正热闹。' : '群里还算有人说话。');
+    var cityOpts = groups.map(function (g) {
+      return '<option value="' + g.key + '"' + (g.key === curGroup.key ? ' selected' : '') + '>' + g.city + '（' + g.stores.length + ' 家店）</option>';
+    }).join('');
+    function groupRow(kind, desc) {
+      var plan = membCommunityPlan(curGroup.key, kind);
+      var pre = membCommunityPreview(curGroup.key, kind);
+      var extra = plan ? ('花 ' + membMoney(plan.cost) + '，预计新来约 ' + plan.enroll.toLocaleString() + ' 位会员' +
+        (plan.spend > 0 ? '，群里的人回来花约 ' + membMoney(plan.spend) : '') + '。') : '';
+      if (!pre.ok && pre.reason) extra += pre.reason + '。';
+      return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+        '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">' + MEMB_PARAMS.communityKinds[kind].name + '</b><br><span style="color:var(--mut)">' + desc + extra + '</span></div>' +
+        '<div><button class="actBtn" style="' + btnStyle + '" data-memb-group-act="' + kind + '">在' + curGroup.city + '办</button></div></div>';
+    }
+    groupCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>各店的会员群</span></div>' +
+      '<div style="display:flex;align-items:center;gap:12px;padding:4px 0 8px">' +
+      '<label style="font-size:12px">选一座城市的店群</label>' +
+      '<select data-memb-group-city style="min-height:44px;padding:8px 10px;font-size:13px">' + cityOpts + '</select></div>' +
+      '<div style="font-size:12px;line-height:1.7;color:var(--mut)">' + curGroup.city + '有 ' + curGroup.stores.length + ' 家店（' +
+      curGroup.stores.map(function (s) { return s.name || ('门店' + s.id); }).join('、') + '），群里约 ' + curGroup.members.toLocaleString() + ' 位会员。' + warmTxt + '</div>' +
+      groupRow('preview', '新菜先在群里露个脸，尝鲜的人会先来。') +
+      groupRow('groupPrice', '群里的人到店有专享价，家里人最吃这一套。') +
+      groupRow('chain', '群里接龙订餐，午市晚市一起备餐。') +
+      '</div>';
+  }
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard +
+    opsCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -24410,6 +24962,42 @@ function memberCenterHome(el, B, d) {
         if (!sure) return;
         var r = membOpRun(kind);
         say(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.23 召回与店群按钮：同范式——预检说清原因、确认写清金额人数
+     * 天数、取消零副作用、办完重画本页。 */
+    function say2(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+    function confirmed(text) {
+      try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return window.confirm(text); } catch (e) {}
+      return true;
+    }
+    el.querySelectorAll('[data-memb-recall]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var scope = b.dataset.membRecall;
+        var pre = membRecallPreview(scope);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membRecallConfirmText(scope))) return;
+        var r = membRecallStart(scope);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-group-city]').forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        membGroupCity = sel.value;
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-group-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.dataset.membGroupAct;
+        var city = membGroupCity;
+        var pre = membCommunityPreview(city, kind);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membCommunityConfirmText(city, kind))) return;
+        var r = membCommunityAction(city, kind);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });
     });
@@ -30306,7 +30894,8 @@ ACQUIRE_READY = true;
  *   · 费用结构照 §16 参数按城市档分档；加盟费与保证金签约走 GAME.mut.money，
  *     保证金专户记账（depositHeld）、不算收入；
  *   · 候选生成（种子确定性、四维可见 + 隐藏属性、基础背调 ¥2,000 给结论、
- *     如实披露一档；乐观/模糊档字段预留不开放，深度背调二期）；
+ *     如实披露一档；乐观/模糊档字段预留不开放）；
+ *   · 深度背调（第三方细查 ¥12,000、5 天出报告，结论挂钩签约条件与开店后表现）；
  *   · 五站开店管线：签约 → 选址审核（≥70 通过）→ 装修验收 → 培训考核 → 开业（广州先行）；
  *   · 聚合月结 franchiseSettleMonth：权利金按 §7.1 估算营业额公式 + 供货款
  *     （一期供货款按聚合口径估算，ledger 索引标明口径；批次级汇总待 KITCHEN 三期）；
@@ -30317,7 +30906,7 @@ ACQUIRE_READY = true;
  *     停业整顿（7 天，期满自动复业）/ 解约摘牌（保证金先抵欠款、再扣摘牌处置费、
  *     余款退还）/ 欠款催收（罚款与逾期未改的月结记欠款，催收回款走总账）；
  *   · 地图第三标记数据口 franchiseMapMarkers()（渲染补丁规格见 SPLICE）。
- * 深度背调/换料查处/金牌店、跑路/抱团/续约/外埠仍未做，相关字段按契约预留。
+ * 换料查处/金牌店、跑路/抱团/续约/外埠仍未做，相关字段按契约预留。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -30345,7 +30934,14 @@ var FR_PARAMS = {
   quotaPerCityMin: 2, quotaPerCityMax: 4,             // FR_QUOTA_PER_CITY 每期每城名额
   quotaGapDays: 45,             // FR_QUOTA_GAP_DAYS 期次间隔
   checkBasic: 2000,             // FR_CHECK_BASIC 基础背调费
-  checkDeep: 12000,             // FR_CHECK_DEEP 深度背调费（二期）
+  checkDeep: 12000,             // FR_CHECK_DEEP 深度背调费（§5.2，第三方细查）
+  checkDeepDays: 5,             // 第三方细查耗时（天）：期间可面谈/披露，不可签约
+  deepDepositExtra: { '谨慎': 0.25, '高风险': 0.50 }, // 深调结论对应的保证金加收比例（按基础保证金）
+  deepFeeDiscount: 0.10,        // 深调「优质」结论的加盟费优惠比例
+  deepAbilityK: { '优质': 1.05, '稳健': 1.00, '谨慎': 0.97, '高风险': 0.90 }, // 结论对开店后经营表现的乘数
+  deepLateChance: { '谨慎': 0.15, '高风险': 0.35 },   // 月结部分欠缴的月概率（种子确定性）
+  deepLateRatio: { '谨慎': 0.20, '高风险': 0.30 },    // 欠缴占当月应缴比例
+  deepInspectAdj: { '优质': 4, '谨慎': -4, '高风险': -8 }, // 巡店评分调整（无人工指定分时）
   fundsQualifyRatio: 1.2,       // 候选资金合格线：覆盖单店总投资的倍数（§5.1）
   sitePass: 70, siteCond: 60,   // 选址审核：≥70 通过 / 60–69 有条件通过 / <60 否决（§6）
   fitoutDays: { T1: 45, T2: 38, T3: 30 },             // 装修期（天，按城市档，§6）
@@ -30426,11 +31022,17 @@ function franchiseState() {
     if (typeof c.checked !== 'number') c.checked = 0;
     if (typeof c.interviewGrade !== 'string') c.interviewGrade = '';
     if (!c.disclose) c.disclose = '如实';
+    /* 深度背调字段旧档懒补齐：没查过就是空，不影响原有候选人 */
+    if (typeof c.deepState !== 'string') c.deepState = ''; // '' | '查证中' | '已出报告'
+    if (typeof c.deepStartDay !== 'number') c.deepStartDay = 0;
+    if (typeof c.deepDueDay !== 'number') c.deepDueDay = 0;
+    if (!c.deepReport || typeof c.deepReport !== 'object') c.deepReport = null;
   });
   st.partners.forEach(function (p) {
     if (typeof p.terminatedDay !== 'number') p.terminatedDay = 0;
     if (typeof p.fitoutFails !== 'number') p.fitoutFails = 0;
     if (typeof p.trainFails !== 'number') p.trainFails = 0;
+    if (typeof p.deepVerdict !== 'string') p.deepVerdict = ''; // 签约时带入的深调结论，旧合同为空
   });
   st.stores.forEach(function (s) {
     if (typeof s.arrears !== 'number') s.arrears = 0;
@@ -30595,6 +31197,7 @@ function franchiseOpenQuota(city, slots) {
       exp: Math.round(25 + rnd() * 70), local: Math.round(25 + rnd() * 70), discipline: Math.round(30 + rnd() * 65),
       hidden: { riskAppetite: Math.round(rnd() * 100), honesty: Math.round(20 + rnd() * 80) }, // 玩家不可见（§5.1）
       checked: 0, checkNote: '', interviewGrade: '', disclose: '如实', discloseOptionsReserved: ['乐观', '模糊'], // 后两档二期开放（§5.3）
+      deepState: '', deepStartDay: 0, deepDueDay: 0, deepReport: null,
       state: '待面谈', siteScore: Math.round(55 + rnd() * 45), siteAttempts: 0,
     };
     st.candidates.push(c); made.push(c);
@@ -30606,11 +31209,91 @@ function franchiseOpenQuota(city, slots) {
 function frCand(id) { var st = franchiseState(); for (var i = 0; i < st.candidates.length; i++) if (st.candidates[i].id === id) return st.candidates[i]; return null; }
 function frPartner(id) { var st = franchiseState(); for (var i = 0; i < st.partners.length; i++) if (st.partners[i].id === id) return st.partners[i]; return null; }
 function frStore(id) { var st = franchiseState(); for (var i = 0; i < st.stores.length; i++) if (st.stores[i].id === id) return st.stores[i]; return null; }
+/* ================= 深度背调（§5.2）：第三方细查，只露区间不露真值 =================
+ * 定案：基础背调之后才能发起；¥12,000 真扣、5 天出报告；查证期间可面谈/披露，
+ * 不可签约（等报告落地再决定）。报告由候选人既有隐藏属性与可见四维推导，
+ * 资金核实比例另以候选人 id 为种子定格——同一人查多少次结论一致，不随机编造。
+ * 结论四档真实挂钩签约与开店后表现：优质加盟费九折；谨慎保证金加收 25%；
+ * 高风险保证金加收 50%；核实后的真实可投资金决定能否签约；开店后经营表现、
+ * 月结欠缴与巡店评分按结论分档（参数见 FR_PARAMS.deep*）。 */
+function frDeepReportFor(c) {
+  var h = (c.hidden && typeof c.hidden.honesty === 'number') ? c.hidden.honesty : 50;
+  var risk = (c.hidden && typeof c.hidden.riskAppetite === 'number') ? c.hidden.riskAppetite : 50;
+  var frac = (frHash(c.id + '|deepfunds') % 1000) / 1000; // 种子定格的抽查落点
+  var ratio = h >= 75 ? 0.97 + frac * 0.03
+    : h >= 50 ? 0.88 + frac * 0.07
+    : h >= 35 ? 0.75 + frac * 0.12
+    : 0.55 + frac * 0.19;
+  ratio = Math.round(ratio * 1000) / 1000;
+  var verifiedFunds = Math.round(c.funds * ratio / 10000) * 10000;
+  var honestyBand = h >= 75 ? '说话实在，报的数基本对得上'
+    : h >= 60 ? '大体实在，个别数字略有出入'
+    : h >= 45 ? '报数偏乐观，要打个折听'
+    : h >= 35 ? '水分不小，关键数字对不上'
+    : '多处对不上，不能只听他自己说';
+  var riskBand = risk >= 80 ? '敢下重注，扩张心很急'
+    : risk >= 60 ? '偏进取，愿意为好点位多投钱'
+    : risk >= 35 ? '投钱节奏稳健，不冒进'
+    : '很保守，遇事容易缩手';
+  var pastNote = c.exp >= 70 && h >= 50 ? '以前开的店还在营业，口碑过得去'
+    : c.exp >= 55 ? '开过店，有赚有亏，算是趟过水'
+    : c.exp >= 40 ? '做过小生意，没真正管过一家店'
+    : '没开过店，这一行是头一回下场';
+  var disputeNote = h < 35 ? '名下企业有被执行记录，还有没了结的合同纠纷'
+    : h < 50 ? '有过一桩合同纠纷，已经了结'
+    : '没查到纠纷和被执行记录';
+  var fundsNote = ratio >= 0.95 ? '他报的可投资金基本属实，抽查对得上'
+    : ratio >= 0.88 ? '可投资金略有夸大，实际约 ' + frMoney(verifiedFunds)
+    : ratio >= 0.75 ? '可投资金夸大了不少，实际约 ' + frMoney(verifiedFunds)
+    : '可投资金严重夸大，实际约 ' + frMoney(verifiedFunds) + '，离他报的数差一大截';
+  var verdict = (h < 35 || ratio < 0.75 || (h < 45 && risk >= 80)) ? '高风险'
+    : (h >= 75 && ratio >= 0.95 && c.discipline >= 65 && risk <= 70) ? '优质'
+    : (h < 55 || ratio < 0.88 || risk >= 85) ? '谨慎'
+    : '稳健';
+  var tier = frTierOf(c.city);
+  var depositExtra = Math.round(FR_PARAMS.deposit[tier] * (FR_PARAMS.deepDepositExtra[verdict] || 0));
+  var feeDiscount = verdict === '优质' ? Math.round(FR_PARAMS.fee[tier] * FR_PARAMS.deepFeeDiscount) : 0;
+  var advice = verdict === '优质' ? '这样的人难得，可以给加盟费九折，把人留住'
+    : verdict === '稳健' ? '底子干净，按正常条件签就行'
+    : verdict === '谨慎' ? '能签，但保证金要加收 ' + frMoney(depositExtra) + '，把风险压住'
+    : '风险摆在明面上：要么婉拒，要签保证金必须加收 ' + frMoney(depositExtra) + '，开店后也要盯紧';
+  return {
+    day: frDay(), verdict: verdict, verifiedFunds: verifiedFunds, fundsRatio: ratio,
+    fundsNote: fundsNote, honestyBand: honestyBand, riskBand: riskBand,
+    pastNote: pastNote, disputeNote: disputeNote, advice: advice,
+    depositExtra: depositExtra, feeDiscount: feeDiscount,
+    text: '第三方细查结论「' + verdict + '」：' + fundsNote + '；' + honestyBand + '；' + riskBand + '；' + pastNote + '；' + disputeNote + '。' + advice + '。',
+  };
+}
+function frCompleteDeepIfDue(c, day) {
+  if (!c || c.deepState !== '查证中') return false;
+  if ((typeof day === 'number' ? day : frDay()) < c.deepDueDay) return false;
+  c.deepReport = frDeepReportFor(c);
+  c.deepState = '已出报告';
+  c.checked = 2;
+  frFeed(c.name + '的第三方细查报告到了：结论「' + c.deepReport.verdict + '」', c.deepReport.advice);
+  frBump(); frEmit('deepCheckDone', { candId: c.id, verdict: c.deepReport.verdict });
+  return true;
+}
 function franchiseCheckCandidate(id, level) {
   var st = franchiseState();
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
   level = level || 1;
-  if (level >= 2) return { ok: false, reason: '深度背调要请第三方细查，这一项随后开放' }; // 二期（§5.2）
+  if (level >= 2) {
+    if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人已经不在洽谈中了，不用再查' };
+    frCompleteDeepIfDue(c);
+    if (c.deepState === '已出报告' && c.deepReport) return { ok: false, reason: '他的第三方细查报告已经出了：结论「' + c.deepReport.verdict + '」，不用重复花钱', cand: c, report: c.deepReport };
+    if (c.deepState === '查证中') return { ok: false, reason: '第三方正在细查，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，先等结果', cand: c, dueDay: c.deepDueDay };
+    if (c.checked < 1) return { ok: false, reason: '先花 ' + frMoney(FR_PARAMS.checkBasic) + ' 做基础核验，有了底再请第三方细查' };
+    try { if (!GAME.mut.money.spend(FR_PARAMS.checkDeep, '加盟商第三方细查')) return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; } catch (e) { return { ok: false, reason: '现金不足，第三方细查的 ' + frMoney(FR_PARAMS.checkDeep) + ' 付不出' }; }
+    frLedger(st, '深度背调费', -FR_PARAMS.checkDeep, null, null, c.id);
+    c.deepState = '查证中';
+    c.deepStartDay = frDay();
+    c.deepDueDay = frDay() + FR_PARAMS.checkDeepDays;
+    frFeed('已请第三方细查' + c.name + '的底细', '预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约');
+    frBump(); frEmit('deepCheckStart', { candId: id, dueDay: c.deepDueDay });
+    return { ok: true, cand: c, dueDay: c.deepDueDay, note: '第三方已经接单，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告；这期间可以面谈、谈披露，合同等报告到了再签' };
+  }
   if (c.checked >= 1) return { ok: true, cand: c, note: c.checkNote };
   try { if (!GAME.mut.money.spend(FR_PARAMS.checkBasic, '加盟商背景核验')) return { ok: false, reason: '现金不足，背调费付不出' }; } catch (e) { return { ok: false, reason: '现金不足，背调费付不出' }; }
   frLedger(st, '背调费', -FR_PARAMS.checkBasic, null, null, c.id);
@@ -30620,6 +31303,16 @@ function franchiseCheckCandidate(id, level) {
     : '身份与名下企业核验无异常，没有公开失信记录';
   frBump(); frEmit('check', { candId: id });
   return { ok: true, cand: c, note: c.checkNote };
+}
+/* 看完细查报告后婉拒：人退出洽谈，不再占名额谈判桌（签约与否终归老板定）。 */
+function franchiseRejectCandidate(id) {
+  var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
+  if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
+  if (c.deepState === '查证中') return { ok: false, reason: '第三方细查还没出报告，等结果到了再决定也不迟' };
+  c.state = '已淘汰';
+  frFeed('婉拒了' + c.name + '的加盟意向', c.deepReport ? '细查结论「' + c.deepReport.verdict + '」，这个风险不接' : '谈不拢，先放一放');
+  frBump(); frEmit('rejectCandidate', { candId: id });
+  return { ok: true, cand: c };
 }
 function franchiseInterview(id) {
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
@@ -30645,20 +31338,27 @@ function franchiseSignContract(candId, opts) {
   if (!st.filed) return { ok: false, reason: '特许经营备案还没办完，可以先谈，合同要等备案完成才能签' };
   if (st.paused) return { ok: false, reason: st.pauseNote || '招商已暂停' };
   if (c.state === '已签约' || c.state === '已淘汰') return { ok: false, reason: '这位候选人的状态不对' };
+  frCompleteDeepIfDue(c);
+  if (c.deepState === '查证中') return { ok: false, reason: '第三方细查报告还没到，预计 ' + frFmtDate(c.deepDueDay) + ' 出，报告到了再决定签不签' };
   if (!frKitchenCovered(c.city)) return { ok: false, reason: c.city + '的中央厨房供货断了，这份合同先签不了' };
   var tier = frTierOf(c.city);
   var invest = FR_PARAMS.invest[tier];
-  if (c.funds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: '他的可投现金不够覆盖单店投资，签了也开不起来' };
+  /* 查过细查的，按核实后的真实可投资金判合格线，不按他自报的数 */
+  var realFunds = (c.deepReport && typeof c.deepReport.verifiedFunds === 'number') ? c.deepReport.verifiedFunds : c.funds;
+  if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: c.deepReport ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
   if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '一期只按如实披露签约' };
-  var fee = FR_PARAMS.fee[tier], dep = FR_PARAMS.deposit[tier];
+  var fee = FR_PARAMS.fee[tier] - (c.deepReport ? (c.deepReport.feeDiscount || 0) : 0);
+  var dep = FR_PARAMS.deposit[tier] + (c.deepReport ? (c.deepReport.depositExtra || 0) : 0);
   st.seq++;
   var p = {
     id: 'FRP' + st.seq, candId: c.id, contractId: 'FR-HT-' + st.seq, signedDay: frDay(), termYears: FR_PARAMS.termYears,
     city: c.city, zone: c.zone, tier: tier, fee: fee, deposit: dep, disclose: '如实',
     stage: '选址审核', siteScore: null, siteAttempts: 0, fitoutEndDay: 0, fitoutFails: 0, trainFails: 0,
     state: '履约中', storeId: null, abilityK: null, terminatedDay: 0,
+    deepVerdict: c.deepReport ? c.deepReport.verdict : '',
   };
-  p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, 0.75 + ((c.exp + c.discipline) / 200) * 0.5)) * 100) / 100;
+  var deepK = FR_PARAMS.deepAbilityK[p.deepVerdict] || 1;
+  p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, (0.75 + ((c.exp + c.discipline) / 200) * 0.5) * deepK)) * 100) / 100;
   /* 现金：加盟费确认收入；保证金同走总账进账，但记专户 depositHeld、不算收入（§4.2） */
   try { GAME.mut.money.earn(fee, '加盟费收入'); } catch (e) {}
   frLedger(st, '加盟费', fee, p.id, null, p.contractId);
@@ -30668,7 +31368,9 @@ function franchiseSignContract(candId, opts) {
   st.partners.push(p);
   c.state = '已签约';
   try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '特许经营签约', p.contractId, { amount: fee + dep, level: '良好', note: c.name + ' · ' + c.city + c.zone + ' · 如实披露' }); } catch (e) {}
-  frFeed(c.name + '签下' + c.city + c.zone + '的加盟合同', '加盟费 ' + frMoney(fee) + ' 已到账，保证金 ' + frMoney(dep) + ' 进专户');
+  frFeed(c.name + '签下' + c.city + c.zone + '的加盟合同', '加盟费 ' + frMoney(fee) + ' 已到账，保证金 ' + frMoney(dep) + ' 进专户' +
+    (c.deepReport && c.deepReport.depositExtra ? '（含细查后加收的 ' + frMoney(c.deepReport.depositExtra) + '）' : '') +
+    (c.deepReport && c.deepReport.feeDiscount ? '（细查结论优质，加盟费已优惠 ' + frMoney(c.deepReport.feeDiscount) + '）' : ''));
   frBump(); frEmit('sign', { partner: p });
   return { ok: true, partner: p };
 }
@@ -30871,12 +31573,26 @@ function franchiseSettleMonth(monthKey) {
       rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: 0, arrears: owed });
       return;
     }
-    try { GAME.mut.money.earn(royalty, '特许权使用费收入'); } catch (e) {}
-    frLedger(st, '权利金', royalty, p.id, s.id, '月结' + monthKey);
-    try { GAME.mut.money.earn(supply, '供货收入'); } catch (e) {}
-    frLedger(st, '供货款', supply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
-    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: royalty + supply, arrears: 0 });
-    total += royalty + supply;
+    /* 深调结论挂钩回款：谨慎/高风险的店有些月份会拖欠一部分（种子按店+月份定格，
+     * 快进与逐日推进结果一致）；拖欠部分记欠款待催收，实收部分照常进总账。 */
+    var lateChance = FR_PARAMS.deepLateChance[p.deepVerdict] || 0;
+    var late = 0;
+    if (lateChance > 0 && frRand('late|' + s.id + '|' + monthKey)() < lateChance) {
+      late = Math.round((royalty + supply) * (FR_PARAMS.deepLateRatio[p.deepVerdict] || 0));
+    }
+    var paidRoyalty = royalty - Math.round(late * royalty / Math.max(1, royalty + supply));
+    var paidSupply = supply - (late - (royalty - paidRoyalty));
+    try { GAME.mut.money.earn(paidRoyalty, '特许权使用费收入'); } catch (e) {}
+    frLedger(st, '权利金', paidRoyalty, p.id, s.id, '月结' + monthKey);
+    try { GAME.mut.money.earn(paidSupply, '供货收入'); } catch (e) {}
+    frLedger(st, '供货款', paidSupply, p.id, s.id, '月结' + monthKey + '·聚合口径估算（批次汇总随后）');
+    if (late > 0) {
+      frAddArrears(st, s, late, s.name + '月结拖欠');
+      frLedger(st, '月结欠缴', 0, p.id, s.id, '月结' + monthKey + '拖欠' + frMoney(late) + '记欠款待催收');
+      frFeed(s.name + '这个月的钱没缴齐，拖欠 ' + frMoney(late), '当初细查就提示过这个风险，催收要跟紧');
+    }
+    rows.push({ storeId: s.id, rev: s.estRev, royalty: royalty, supply: supply, paid: paidRoyalty + paidSupply, arrears: late });
+    total += paidRoyalty + paidSupply;
   });
   st.settlements[monthKey] = { day: frDay(), total: total, rows: rows };
   if (rows.length) frFeed('加盟店本月结清：权利金与供货款共 ' + frMoney(total), '按加盟店月报数结算');
@@ -30893,7 +31609,11 @@ function franchiseInspect(storeId, opts) {
   if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，不用再巡了' };
   var score;
   if (typeof opts.score === 'number') score = Math.max(0, Math.min(100, Math.round(opts.score)));
-  else { var rnd = frRand('insp|' + frDay() + '|' + storeId); score = Math.round(52 + rnd() * 46); }
+  else {
+    var rnd = frRand('insp|' + frDay() + '|' + storeId); score = Math.round(52 + rnd() * 46);
+    var ip = frPartner(s.partnerId); /* 深调结论挂钩日常守规矩程度：高风险的店巡店更容易查出问题 */
+    if (ip && FR_PARAMS.deepInspectAdj[ip.deepVerdict]) score = Math.max(0, Math.min(100, score + FR_PARAMS.deepInspectAdj[ip.deepVerdict]));
+  }
   var parts = { foodSafety: Math.round(score * 0.30), standard: Math.round(score * 0.25), service: Math.round(score * 0.20), hygiene: Math.round(score * 0.15), records: 0 };
   parts.records = Math.max(0, score - parts.foodSafety - parts.standard - parts.service - parts.hygiene);
   s.lastInspectDay = frDay();
@@ -30999,6 +31719,7 @@ function franchiseDayTick(day) {
       st.filed = true; st.filedDay = cursor;
       frFeed('特许经营备案办完了', '从今天起可以正式签加盟合同了');
     }
+    st.candidates.forEach(function (c) { frCompleteDeepIfDue(c, cursor); }); // 第三方细查到期出报告
     st.stores.forEach(function (s) { // 停业整顿期满自动复业（v2.19）
       if (s.state === '停业整顿' && s.suspendUntil > 0 && cursor >= s.suspendUntil) {
         s.state = '营业中'; s.disposition = ''; s.suspendUntil = 0;
@@ -31034,7 +31755,7 @@ function franchiseInstall() {
     if (GAME.mut && !GAME.mut.franchise) {
       GAME.mut.franchise = {
         openFranchise: franchiseOpen, fileRecord: function () { var st = franchiseState(); if (st.enabled && frDay() >= st.openDay + FR_PARAMS.fileDays) { st.filed = true; st.filedDay = frDay(); } return st.filed; },
-        openQuota: franchiseOpenQuota, checkCandidate: franchiseCheckCandidate, interview: franchiseInterview,
+        openQuota: franchiseOpenQuota, checkCandidate: franchiseCheckCandidate, rejectCandidate: franchiseRejectCandidate, interview: franchiseInterview,
         setDisclosure: franchiseSetDisclosure, signContract: franchiseSignContract, approveSite: franchiseApproveSite,
         acceptFitout: franchiseAcceptFitout, completeTraining: franchiseCompleteTraining, openStore: franchiseOpenStore,
         inspect: franchiseInspect, penalize: franchisePenalize,
@@ -31065,19 +31786,32 @@ function franchiseGateHTML() {
 }
 function frToast(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
 function frBtn(act, id, label) {
-  return '<button class="actBtn" data-fr-act="' + act + '" data-fr-id="' + id + '" style="margin:4px 6px 0 0">' + label + '</button>';
+  return '<button class="actBtn" data-fr-act="' + act + '" data-fr-id="' + id + '" style="margin:4px 6px 0 0;min-height:44px">' + label + '</button>';
 }
 function frCandRowHTML(c, st) {
   var tier = frTierOf(c.city);
+  var rep = c.deepReport;
+  var fee = FR_PARAMS.fee[tier] - (rep ? (rep.feeDiscount || 0) : 0);
+  var dep = FR_PARAMS.deposit[tier] + (rep ? (rep.depositExtra || 0) : 0);
   var h = '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + ' · ' + c.state + '</span><b>能投 ' + frMoney(c.funds) +
     ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' +
     (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') +
+    (c.deepState === '查证中' ? ' · 第三方细查中，预计 ' + frFmtDate(c.deepDueDay) + ' 出报告，报告到之前先不签约' : '') +
+    (rep ? ' · ' + rep.text : '') +
     (c.interviewGrade ? ' · 面谈评级 ' + c.interviewGrade : ' · 还没面谈') +
     ' · ' + (c.disclose === '如实' ? '按如实披露谈' : c.disclose + '披露') + '</b></div><div>';
   if (!c.checked) h += frBtn('check', c.id, '花 ' + frMoney(FR_PARAMS.checkBasic) + ' 查他的底细');
+  if (c.checked >= 1 && !c.deepState) h += frBtn('deepCheck', c.id, '请第三方细查：花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天出报告，查他的钱是不是真的、以前开店怎么样、有没有纠纷');
   h += frBtn('interview', c.id, c.interviewGrade ? '再约他面谈一次' : '约他面谈，评个级');
   h += frBtn('disclose', c.id, '按如实披露谈：投资和回本照实说');
-  h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(FR_PARAMS.fee[tier]) + ' + 保证金 ' + frMoney(FR_PARAMS.deposit[tier]));
+  if (c.deepState === '查证中') {
+    h += frBtn('sign', c.id, '签加盟合同（等细查报告到了再签）');
+  } else {
+    h += frBtn('sign', c.id, (st.filed ? '签加盟合同' : '签加盟合同（备案办完才能签）') + '：加盟费 ' + frMoney(fee) + ' + 保证金 ' + frMoney(dep) +
+      (rep && rep.depositExtra ? '（含加收的 ' + frMoney(rep.depositExtra) + '）' : '') +
+      (rep && rep.feeDiscount ? '（已优惠 ' + frMoney(rep.feeDiscount) + '）' : ''));
+  }
+  if (rep) h += frBtn('reject', c.id, '婉拒他，这个风险不接');
   return h + '</div>';
 }
 function frPartnerRowHTML(p) {
@@ -31119,6 +31853,20 @@ function frStoreRowHTML(s) {
 function frHandleAct(act, id) {
   var r = null, okMsg = '';
   if (act === 'check') { r = franchiseCheckCandidate(id, 1); okMsg = r.ok ? '查完了：' + r.note : ''; }
+  else if (act === 'deepCheck') {
+    var dc = frCand(id);
+    var goDeep = true;
+    try { if (typeof confirm === 'function') goDeep = confirm('请第三方细查' + (dc ? dc.name : '这位候选人') + '的底细，要花 ' + frMoney(FR_PARAMS.checkDeep) + '，' + FR_PARAMS.checkDeepDays + ' 天后出报告。能查到：他报的可投资金是不是真的、说话水分大不大、以前开店开得怎么样、有没有纠纷和被执行记录。报告到之前先不签约。确定请吗？'); } catch (e) { goDeep = true; }
+    if (!goDeep) return;
+    r = franchiseCheckCandidate(id, 2); okMsg = r.ok ? r.note : '';
+  }
+  else if (act === 'reject') {
+    var rc = frCand(id);
+    var goReject = true;
+    try { if (typeof confirm === 'function') goReject = confirm('确定婉拒' + (rc ? rc.name : '这位候选人') + '吗？婉拒之后他就退出这一期的洽谈了。'); } catch (e) { goReject = true; }
+    if (!goReject) return;
+    r = franchiseRejectCandidate(id); okMsg = r.ok ? '已经婉拒他了' : '';
+  }
   else if (act === 'interview') { r = franchiseInterview(id); okMsg = r.ok ? '面谈完了，评级 ' + r.grade : ''; }
   else if (act === 'disclose') { r = franchiseSetDisclosure(id, '如实'); okMsg = '谈好了：单店投资和回本周期都照实说清'; }
   else if (act === 'sign') { r = franchiseSignContract(id, {}); okMsg = r.ok ? '合同签了，加盟费到账，保证金进专户，接下来审选址' : ''; }
@@ -38678,6 +39426,12 @@ var DeliveryMap = (function () {
  *     开业把 ¥180,000 筹备金真花掉记品牌账流水（装修 ¥86,000 +
  *     设备首批 ¥30,000 + 押金 2 个月租 + 余下首批物料/培训/开业
  *     活动），新店经 GAME.mut.stores.add 真实并入经营系统。
+ *   · v2.23 复制开店做实：首店开满 30 天且各店健康/评分达线后可
+ *     再开一家（2 个同城新商圈 + 1 个异城点位，筹备金复用首店
+ *     ¥180,000 四笔构成，品牌账先出、差额现金补），之后每家间隔
+ *     21 天、单牌最多 10 家，开到 5 家进 scale；等负责人（watch）
+ *     时拦截新开店（首店是已批已筹备的执行，不拦；复制是新投入
+ *     决策，要负责人到任再定）。
  *   · 负责人任命校验在职与一人一牌，headHistory 记去向；候选人
  *     brandHeadCandidates 从真实花名册选运营/战略/品牌相关在职者。
  *   · 并购接纳 mut.brands.acceptHandover(h)（组长定案①）。
@@ -38709,6 +39463,20 @@ var BRAND_PARAMS = {
   /* 首店面积基准：茶饮/烘焙/粉面小馆取 expand 业态面积基准（粉面 120），
    * 预制菜零售是小店面零售，取 80㎡（烘焙/粉面面积区间下限同值） */
   firstStoreAreaBase: { '茶饮': 60, '烘焙': 120, '粉面小馆': 120, '预制菜零售': 80 },
+  /* 复制开店（v2.23）：首店开满 30 天、各店平均健康 ≥70 且评分 ≥4.0
+   * 才准再开一家（设计稿首店观察 90 天的游戏内折算：试点 21 天 +
+   * 筹备 14 天已先行验证，30 天够看首店站没站稳，又不让玩家干等）；
+   * 之后每家间隔 21 天（与试点同节奏，防连开刷店）；一个牌子最多
+   * 10 家（负责人盯得过来的上限）；开到 5 家进 scale（与收购接纳
+   * ≥5 店定 scale 同口径）。筹备金与四笔构成复用首店口径。 */
+  copyFirstWaitDays: 30,      // 首店开业后等多少天才能开第二家
+  copyIntervalDays: 21,       // 之后每再开一家至少间隔多少天
+  copyMinHealth: 70,          // 已开各店平均健康下限
+  copyMinRating: 4.0,         // 已开各店平均评分下限
+  copyMaxStores: 10,          // 一个新牌子最多开多少家
+  copyScaleStores: 5,         // 开到几家算店面不少（scale）
+  copySiteCount: 3,           // 再开一家时给玩家看的可选点位数
+  copyBudget: 180000,         // 再开一家的筹备金（复用首店口径）
   tmMinDays: 30,              // 商标申请到批下来的天数下限（30–60 天）
   tmMaxDays: 60,              // 商标申请到批下来的天数上限
   menuSlots: { pilot: 4, store: 8, main: 12 }, // 菜单位预留
@@ -38843,7 +39611,7 @@ function brandMainSeed(day) {
     source: 'main', stage: 'mature', headEmpId: null, bornDay: day,
     pilot: null, pilotRetries: 0, canPromote: false, awaitingVerdict: false,
     budget: { approved: 0, funded: 0, spent: 0, stageCap: 0, ledger: [] }, frozen: false, reviewMark: '',
-    headHistory: [], headSinceDay: null, firstStore: null,
+    headHistory: [], headSinceDay: null, firstStore: null, copyStores: [],
     subsidy: { totalIn: 0, months: 0 }, cashWatch: 0, repSeed: 0,
     tmStatus: 'registered', tmApplyDay: day, tmDueDays: 0,
     approvalStatus: '已批准', apprId: null, projId: null,
@@ -38884,7 +39652,13 @@ function brandNormalize(b, day) {
     if (b.firstStore.hostStoreId === undefined) b.firstStore.hostStoreId = (b.pilot ? b.pilot.hostStoreId : (b.pilotHostStoreId || null));
     if (typeof b.firstStore.startDay !== 'number') b.firstStore.startDay = day;
     if (typeof b.firstStore.readyDay !== 'number') b.firstStore.readyDay = b.firstStore.startDay;
+    /* 旧档首店已开业但没记开业日：按已经开满复制等待期算，
+     * 加载后能接着走复制，不让玩家为缺字段再干等 30 天 */
+    if (b.firstStore.status === '已开业' && typeof b.firstStore.openDay !== 'number') {
+      b.firstStore.openDay = day - BRAND_PARAMS.copyFirstWaitDays;
+    }
   }
+  if (!Array.isArray(b.copyStores)) b.copyStores = [];
   if (b.pilot && typeof b.pilot === 'object') {
     if (!Array.isArray(b.pilot.samples)) b.pilot.samples = [];
     if (typeof b.pilot.watchCount !== 'number') b.pilot.watchCount = 0;
@@ -38994,8 +39768,12 @@ function brandStageGate(brandId) {
   var b = brandById(brandId);
   if (!b) return null;
   if (b.stage === 'pilot' || (b.pilot && !b.pilot.verdict)) return brandPilotGate(b);
+  if ((b.stage === 'first' || b.stage === 'replicate' || b.stage === 'scale') && b.firstStore && b.firstStore.status === '已开业') {
+    var cg = brandCopyGate(brandId);
+    return { ready: true, pass: cg.ok, lines: cg.lines };
+  }
   var line = b.stage === 'mature' ? '行无疆照常经营'
-    : b.stage === 'first' ? ((b.firstStore && b.firstStore.status === '已开业') ? '首店已经开起来了，照常经营' : (b.firstStore && b.firstStore.status === '待选址开业') ? '首店筹备好了，接下来选址开业' : '独立首店正在筹备')
+    : b.stage === 'first' ? ((b.firstStore && b.firstStore.status === '待选址开业') ? '首店筹备好了，接下来选址开业' : '独立首店正在筹备')
     : b.stage === 'shelved' ? '牌子先收着，商标留着'
     : b.stage === 'closed' ? '这个牌子已经停了'
     : b.stage === 'watch' ? '等新负责人到任'
@@ -39770,6 +40548,275 @@ function brandOpenFirstStore(brandId, siteId) {
   };
 }
 
+/* ================= 复制开店（v2.23） =================
+ * 首店站稳后照首店的样子再开：点位口径（商圈表 / 业态面积 /
+ * 月租面积×¥120 / 评分 72–91）与筹备金四笔构成全部复用首店，
+ * 不另编一套。2 个点位在首店所在城市的新商圈、1 个在集团已有
+ * 门店的另一座城市（设计稿复制要跨商圈，异城点位让玩家自己选
+ * 要不要迈出去）。钱先花品牌账、差额现金补，补的现金同步记
+ * 批额到账，批额上限抬到盖住这笔已拍板的开店钱，不误触发停钱。
+ * 等负责人（watch）时拦截：首店开业是钱已批、筹备已完的执行，
+ * 不拦；再开一家是新投入决策，负责人不在任不拍板。 */
+function brandCopyRecords(b) { return (b && Array.isArray(b.copyStores)) ? b.copyStores : []; }
+function brandCopyLastOpenDay(b) {
+  var last = null;
+  if (b.firstStore && typeof b.firstStore.openDay === 'number') last = b.firstStore.openDay;
+  brandCopyRecords(b).forEach(function (r) {
+    if (r && typeof r.openDay === 'number' && (last == null || r.openDay > last)) last = r.openDay;
+  });
+  brandStores(b.id).forEach(function (s) {
+    if (s && typeof s.openDay === 'number' && (last == null || s.openDay > last)) last = s.openDay;
+  });
+  return last;
+}
+/* copyGate(brandId)：能不能再开一家、差什么，都给数。纯读不改状态。 */
+function brandCopyGate(brandId) {
+  var b = brandById(brandId);
+  var gate = { ok: false, storeCount: 0, daysLeft: 0, waitDays: 0, health: null, rating: null, shortfall: 0, lines: [] };
+  if (!b || b.id === 'main') { gate.lines.push('没找到这个牌子。'); return gate; }
+  var stores = brandStores(b.id);
+  gate.storeCount = stores.length;
+  if (b.stage === 'closed' || b.stage === 'shelved') { gate.lines.push('这个牌子已经收起来了，不再开店。'); return gate; }
+  if (!b.firstStore || b.firstStore.status !== '已开业' || !stores.length) {
+    gate.lines.push('首店还没开起来，先把首店开稳再谈第二家。');
+    return gate;
+  }
+  var blocked = false;
+  if (b.stage === 'watch' || !brandHeadActive(b)) {
+    blocked = true;
+    gate.lines.push('负责人还没到任，再开一家是大事，等负责人定下来再拍板。');
+  }
+  if (b.frozen) {
+    blocked = true;
+    gate.lines.push('这个牌子的钱先停住了，等评审结论再开新店。');
+  }
+  var isSecond = stores.length < 2;
+  gate.waitDays = isSecond ? BRAND_PARAMS.copyFirstWaitDays : BRAND_PARAMS.copyIntervalDays;
+  var last = brandCopyLastOpenDay(b);
+  var elapsed = (last == null) ? gate.waitDays : brandDay() - last;
+  gate.daysLeft = Math.max(0, gate.waitDays - elapsed);
+  if (gate.daysLeft > 0) {
+    blocked = true;
+    gate.lines.push(isSecond
+      ? '首店开了 ' + Math.max(0, elapsed) + ' 天，还差 ' + gate.daysLeft + ' 天，满 ' + gate.waitDays + ' 天站稳了再开第二家。'
+      : '上一家刚开 ' + Math.max(0, elapsed) + ' 天，再等 ' + gate.daysLeft + ' 天，隔满 ' + gate.waitDays + ' 天再开下一家。');
+  }
+  var hs = 0, rs = 0;
+  stores.forEach(function (s) {
+    hs += (typeof s.health === 'number') ? s.health : 80;
+    rs += (typeof s.rating === 'number') ? s.rating : 4.2;
+  });
+  gate.health = Math.round(hs / stores.length);
+  gate.rating = +(rs / stores.length).toFixed(1);
+  if (gate.health < BRAND_PARAMS.copyMinHealth || gate.rating < BRAND_PARAMS.copyMinRating) {
+    blocked = true;
+    gate.lines.push('已开的 ' + stores.length + ' 家店平均健康 ' + gate.health + '、评分 ' + gate.rating
+      + '，健康到 ' + BRAND_PARAMS.copyMinHealth + '、评分到 ' + BRAND_PARAMS.copyMinRating.toFixed(1) + ' 再开新店，先把现有的店带好。');
+  }
+  if (stores.length >= BRAND_PARAMS.copyMaxStores) {
+    blocked = true;
+    gate.lines.push('这个牌子已经开了 ' + stores.length + ' 家，负责人盯不过来，先不开新的了。');
+  }
+  var available = brandBudgetView(b).available;
+  var canPay = available + brandCash();
+  gate.shortfall = Math.max(0, BRAND_PARAMS.copyBudget - canPay);
+  if (gate.shortfall > 0) {
+    blocked = true;
+    gate.lines.push('再开一家要 ' + brandMoney(BRAND_PARAMS.copyBudget) + '，这个牌子的账上还能花 ' + brandMoney(available)
+      + '、集团现金 ' + brandMoney(brandCash()) + '，还差 ' + brandMoney(gate.shortfall) + '，等账上有钱再开。');
+  }
+  gate.ok = !blocked;
+  if (gate.ok) {
+    gate.lines.push('已开的 ' + stores.length + ' 家店站稳了（平均健康 ' + gate.health + '、评分 ' + gate.rating + '），可以再开一家。');
+  }
+  return gate;
+}
+function brandCopyMgr(b, seq) {
+  var busy = {};
+  try {
+    ((GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && s.mgr) busy[s.mgr] = true;
+    });
+  } catch (e) {}
+  for (var i = 0; i < BRAND_MGR_POOL.length; i++) if (!busy[BRAND_MGR_POOL[i]]) return BRAND_MGR_POOL[i];
+  return BRAND_MGR_POOL[Math.floor(brandHash01(b.id + '|mgr|' + seq) * BRAND_MGR_POOL.length) % BRAND_MGR_POOL.length];
+}
+function brandCopySites(brandId) {
+  var b = brandById(brandId);
+  if (!b || b.id === 'main' || !b.firstStore || b.firstStore.status !== '已开业') return [];
+  var stores = brandStores(b.id);
+  var seq = stores.length + 1; /* 这是第几家，点位随之换一组，同一轮每次看同一组 */
+  var homeCity = (b.firstStore.city && brandSiteCities()[b.firstStore.city]) ? b.firstStore.city : brandFirstStoreCity(b);
+  var cities = brandSiteCities();
+  var otherCities = Object.keys(cities).filter(function (c) { return c !== homeCity; });
+  otherCities.sort(function (x, y) {
+    return brandHash01(b.id + '|copycity|' + seq + '|' + x) - brandHash01(b.id + '|copycity|' + seq + '|' + y);
+  });
+  var awayCity = otherCities[0] || homeCity;
+  var brandZones = {};
+  stores.forEach(function (s) { if (s.city && s.zone) brandZones[s.city + '|' + s.zone] = true; });
+  var occupied = {};
+  try {
+    ((GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []).forEach(function (s) {
+      if (s && s.city && s.zone) occupied[s.city + '|' + s.zone] = true;
+    });
+  } catch (e) {}
+  function pickZones(city, n) {
+    var zones = (cities[city] || []).slice();
+    zones.sort(function (x, y) {
+      return brandHash01(b.id + '|copy|' + seq + '|' + city + '|' + x) - brandHash01(b.id + '|copy|' + seq + '|' + city + '|' + y);
+    });
+    var picked = zones.filter(function (z) { return !brandZones[city + '|' + z] && !occupied[city + '|' + z]; }).slice(0, n);
+    if (picked.length < n) {
+      zones.forEach(function (z) {
+        if (picked.length < n && !brandZones[city + '|' + z] && picked.indexOf(z) < 0) picked.push(z);
+      });
+    }
+    return picked.map(function (z) { return { city: city, zone: z }; });
+  }
+  var spots = pickZones(homeCity, 2).concat(pickZones(awayCity, 1));
+  if (spots.length < BRAND_PARAMS.copySiteCount) {
+    pickZones(homeCity, BRAND_PARAMS.copySiteCount).forEach(function (s) {
+      if (spots.length < BRAND_PARAMS.copySiteCount && !spots.some(function (x) { return x.city === s.city && x.zone === s.zone; })) spots.push(s);
+    });
+  }
+  var areaBase = BRAND_PARAMS.firstStoreAreaBase[b.kind] || 120;
+  var mgr = brandCopyMgr(b, seq);
+  var sites = spots.slice(0, BRAND_PARAMS.copySiteCount).map(function (spot) {
+    var h1 = brandHash01(b.id + '|copy|' + seq + '|' + spot.city + '|' + spot.zone + '|area');
+    var h2 = brandHash01(b.id + '|copy|' + seq + '|' + spot.city + '|' + spot.zone + '|score');
+    var area = areaBase + (Math.floor(h1 * 3) - 1) * 10;
+    var score = 72 + Math.floor(h2 * 20);
+    var health = 82 + Math.round((score - 72) * 10 / 19);
+    var seats = brandClamp(Math.round(area * 0.45), 24, 90);
+    var staff = brandClamp(Math.round(area / 10), 8, 14);
+    var rentMonthly = area * BRAND_PARAMS.rentPerSqm;
+    var deposit = rentMonthly * BRAND_PARAMS.firstStoreDepositMonths;
+    var prep = BRAND_PARAMS.copyBudget - BRAND_PARAMS.firstStoreFitOut - BRAND_PARAMS.firstStoreEquipment - deposit;
+    return {
+      siteId: spot.city + '|' + spot.zone, city: spot.city, zone: spot.zone, area: area, seats: seats,
+      staff: staff, mgr: mgr, score: score, health: health,
+      rentMonthly: rentMonthly, deposit: deposit,
+      fitOut: BRAND_PARAMS.firstStoreFitOut, equipment: BRAND_PARAMS.firstStoreEquipment,
+      prep: prep, totalCost: BRAND_PARAMS.copyBudget, seq: seq,
+      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)),
+    };
+  });
+  sites.sort(function (x, y) { return y.score - x.score; });
+  return sites;
+}
+/* openCopyStore(brandId, siteId)：选定点位再开一家，真花钱真并入。
+ * 同一个点位重复点返回 already 不重复开不重复扣；门槛没到、
+ * 假点位、钱不够、等负责人、钱停住，全部拒绝且零副作用。 */
+function brandOpenCopyStore(brandId, siteId) {
+  var b = brandById(brandId);
+  if (!b || b.id === 'main') return { ok: false, reason: '没找到这个牌子。' };
+  if (siteId) {
+    var doneRec = null;
+    brandCopyRecords(b).forEach(function (r) { if (r && r.siteId === siteId) doneRec = r; });
+    if (doneRec) {
+      return { ok: true, brand: b, copyStore: doneRec, store: brandStoreById(doneRec.storeId), already: true };
+    }
+  }
+  var gate = brandCopyGate(brandId);
+  if (!gate.ok) return { ok: false, reason: gate.lines.join(''), gate: gate };
+  var sites = brandCopySites(brandId);
+  var site = null;
+  for (var i = 0; i < sites.length; i++) if (sites[i].siteId === siteId) { site = sites[i]; break; }
+  if (!site && (siteId == null || siteId === '')) site = sites[0] || null;
+  if (!site) return { ok: false, reason: '这个点位现在选不了，重新挑一个能选的点位。', gate: gate };
+  var total = site.totalCost;
+  var available = brandBudgetView(b).available;
+  var fromBrandAccount = Math.min(total, available);
+  var fromCash = total - fromBrandAccount;
+  if (fromCash > 0 && brandCash() < fromCash) {
+    return { ok: false, reason: '再开一家要花 ' + brandMoney(total) + '，这个牌子的账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。先缓一缓，等账上有钱再开。', gate: gate };
+  }
+  var list = [];
+  try { list = (GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  var maxId = 0;
+  list.forEach(function (s) { if (s && typeof s.id === 'number' && s.id > maxId) maxId = s.id; });
+  var storeId = maxId + 1;
+  var storeName = b.name + '·' + site.zone + '店';
+  var nameSeq = 2;
+  while (list.some(function (s) { return s && s.name === storeName; })) {
+    storeName = b.name + '·' + site.zone + nameSeq + '店';
+    nameSeq++;
+  }
+  var coord = brandSiteCoord(site.city, storeId);
+  var ticket = 33;
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET) ticket = SIM.AVG_TICKET; } catch (e) {}
+  var revenue = Math.round(site.expectedFlow * ticket);
+  var day = brandDay();
+  var store = {
+    id: storeId, name: storeName, city: site.city, zone: site.zone, kind: b.kind,
+    brandId: b.id, revenue: revenue, profit: Math.round(revenue * 0.1), rating: 4.3,
+    staff: site.staff, status: '营业中', lat: coord[0], lng: coord[1],
+    mgr: site.mgr, area: site.area, seats: site.seats, open: brandOpenDateText(),
+    lease: '2030 年后', health: site.health, cert: '齐全',
+    rentMonthly: site.rentMonthly, siteScore: site.score, openDay: day,
+  };
+  if (fromCash > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(fromCash, '「' + b.name + '」再开一家补款'); } catch (e) { paid = false; }
+    if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。', gate: gate };
+    /* 现金补的这部分记批额到账，品牌账的账面跟真花的钱对得上 */
+    b.budget.approved += fromCash;
+    b.budget.funded += fromCash;
+    brandLedgerPush(b, { type: '再开一家补款到账', amount: fromCash, fromCash: fromCash, why: '集团现金补给「' + b.name + '」再开一家' });
+  }
+  var lines = [
+    { type: '再开一家装修', amount: site.fitOut, why: '「' + b.name + '」第 ' + site.seq + ' 家店装修（' + site.city + '·' + site.zone + '）' },
+    { type: '再开一家设备', amount: site.equipment, why: '「' + b.name + '」第 ' + site.seq + ' 家店设备首批' },
+    { type: '再开一家押金', amount: site.deposit, why: '「' + b.name + '」第 ' + site.seq + ' 家店押金（月租 ' + brandMoney(site.rentMonthly) + ' × ' + BRAND_PARAMS.firstStoreDepositMonths + ' 个月）' },
+    { type: '再开一家开业准备', amount: site.prep, why: '「' + b.name + '」第 ' + site.seq + ' 家店首批物料、招聘培训与开业活动' },
+  ];
+  var brandLeft = fromBrandAccount;
+  lines.forEach(function (ln) {
+    var fb = Math.min(ln.amount, brandLeft);
+    brandLeft -= fb;
+    b.budget.spent += ln.amount;
+    brandLedgerPush(b, { type: ln.type, amount: ln.amount, fromBrandAccount: fb, fromCash: ln.amount - fb, why: ln.why });
+  });
+  /* 这笔开店钱是老板拍板花的，批额上限抬到盖住它，不误触发停钱 */
+  b.budget.stageCap = Math.max(b.budget.stageCap || 0, b.budget.approved, b.budget.spent);
+  var frozenNow = brandFreezeCheck(b);
+  var added = null;
+  try { if (GAME && GAME.mut && GAME.mut.stores && GAME.mut.stores.add) added = GAME.mut.stores.add(store); } catch (e) { added = null; }
+  if (!added) {
+    try {
+      GAME.state.stores.list.push(store);
+      GAME.state.stores.total++;
+      if (store.city === '广州') GAME.state.stores.gz++;
+      else if (GAME.state.stores.byCity) GAME.state.stores.byCity[store.city] = (GAME.state.stores.byCity[store.city] || 0) + 1;
+      added = store;
+    } catch (e) { added = store; }
+  }
+  if (b.storeIds.indexOf(store.id) < 0) b.storeIds.push(store.id);
+  if (!Array.isArray(b.copyStores)) b.copyStores = [];
+  var rec = {
+    seq: site.seq, storeId: store.id, siteId: site.siteId, city: site.city, zone: site.zone,
+    area: site.area, seats: site.seats, staff: site.staff, mgr: site.mgr,
+    rentMonthly: site.rentMonthly, deposit: site.deposit, score: site.score,
+    expectedFlow: site.expectedFlow, totalCost: total,
+    fromBrandAccount: fromBrandAccount, fromCash: fromCash,
+    openDay: day, openDate: store.open,
+  };
+  b.copyStores.push(rec);
+  var count = brandStores(b.id).length;
+  b.stage = count >= BRAND_PARAMS.copyScaleStores ? 'scale' : 'replicate';
+  b.canPromote = false; b.awaitingVerdict = false;
+  try { if (typeof emp3EnsureStore === 'function') emp3EnsureStore(store); } catch (e) {}
+  try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
+  brandBump();
+  brandFeed('「' + b.name + '」第 ' + site.seq + ' 家店在' + site.city + '·' + site.zone + '开业了，店长' + site.mgr + '带 ' + site.staff + ' 个人，这个牌子现在 ' + count + ' 家店。');
+  return {
+    ok: true, brand: b, copyStore: rec, store: store, site: site, storeCount: count,
+    totalCost: total, fromBrandAccount: fromBrandAccount, fromCash: fromCash,
+    available: brandBudgetView(b).available, frozen: frozenNow,
+  };
+}
+
 /* ================= 批钱与花钱（品牌账真账） ================= */
 /* allocateBudget(brandId, amount, stage, opts)：批一笔钱到这个牌子的账上。
  * 默认真扣集团现金；opts.fromApproval=true 时审批执行已经扣过现金，
@@ -39785,7 +40832,7 @@ function brandAllocateBudget(brandId, amount, stage, opts) {
   if (amount <= 0) return { ok: false, reason: '批的金额不对，先填个正数。' };
   var stg = stage || b.stage;
   if (stg === 'watch') stg = b._watchFrom || 'pilot';
-  if ((b.stage === 'pilot' || b.stage === 'watch') && stg !== 'pilot') {
+  if ((b.stage === 'pilot' || (b.stage === 'watch' && (!b._watchFrom || b._watchFrom === 'pilot'))) && stg !== 'pilot') {
     return { ok: false, reason: '「' + b.name + '」还在档口试点，首店的钱要等评审通过再批。' };
   }
   var cap = BRAND_PARAMS.stageCaps[stg];
@@ -39936,6 +40983,8 @@ function brandsInstall() {
       GAME.sel.brandBudget = function (brandId) { var b = brandById(brandId); return b ? brandBudgetView(b) : null; };
       GAME.sel.brandHeadCandidates = brandHeadCandidates;
       GAME.sel.brandFirstStoreSites = brandFirstStoreSites;
+      GAME.sel.brandCopySites = brandCopySites;
+      GAME.sel.brandCopyGate = brandCopyGate;
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -39951,6 +41000,9 @@ function brandsInstall() {
       GAME.mut.brands.promoteStage = brandPromoteStage;
       GAME.mut.brands.firstStoreSites = brandFirstStoreSites;
       GAME.mut.brands.openFirstStore = brandOpenFirstStore;
+      GAME.mut.brands.copySites = brandCopySites;
+      GAME.mut.brands.copyGate = brandCopyGate;
+      GAME.mut.brands.openCopyStore = brandOpenCopyStore;
       GAME.mut.brands.allocateBudget = brandAllocateBudget;
       GAME.mut.brands.spendBudget = brandSpendBudget;
       GAME.mut.brands.acceptHandover = brandAcceptHandover;
@@ -39970,7 +41022,11 @@ try {
  * 文案只写牌子叫什么、档口在哪家店、试得怎么样、钱批了多少花了多少。 */
 var brandsWizard = { kind: '茶饮', name: '', hostStoreId: null, headEmpId: null, msg: '' };
 var brandsCardMsg = {}; /* 每张近况卡最近一句话，办完事重画后还留着 */
-function brandsStageLabel(b) { return BRAND_STAGE_NAMES[b.stage] || b.stage; }
+function brandsStageLabel(b) {
+  /* 收购接手的牌子叫刚接手，自家开出第二家的叫多开几家 */
+  if (b.stage === 'replicate' && b.source !== 'acquired') return '多开几家';
+  return BRAND_STAGE_NAMES[b.stage] || b.stage;
+}
 function brandsToast(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
 function brandsConfirm(text) {
   try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return window.confirm(text); } catch (e) {}
@@ -40057,6 +41113,19 @@ function brandsCardHTML(b) {
   } else if (b.stage === 'first') {
     lines.push('独立首店正在筹备。');
   }
+  var copyGate = firstOpened ? brandCopyGate(b.id) : null;
+  if (firstOpened) {
+    brandCopyRecords(b).forEach(function (r) {
+      lines.push('第 ' + r.seq + ' 家店在' + r.city + '·' + r.zone + '，' + brandDateText(r.openDay) + '开业，' + r.area + '㎡ / ' + r.seats + ' 个座位，月租 ' + brandMoney(r.rentMonthly) + '，店长' + r.mgr + '带 ' + r.staff + ' 个人。');
+    });
+    lines.push('这个牌子现在 ' + copyGate.storeCount + ' 家店。');
+    copyGate.lines.forEach(function (l) { lines.push(l); });
+    if (copyGate.ok) {
+      brandCopySites(b.id).forEach(function (s) {
+        lines.push('能选的点位：' + s.city + '·' + s.zone + '，' + s.area + '㎡，月租 ' + brandMoney(s.rentMonthly) + '，评分 ' + s.score + '，预计一天约 ' + s.expectedFlow + ' 位客人，店里 ' + s.staff + ' 个人。');
+      });
+    }
+  }
   if (b.frozen) lines.push(b.reviewMark || '花的钱超了批的上限，钱先停住了，等评审。');
   var controls = '';
   var dead = (b.stage === 'shelved' || b.stage === 'closed');
@@ -40092,8 +41161,16 @@ function brandsCardHTML(b) {
       }).join('');
       controls += '<span style="font-size:12.5px;font-weight:800">首店开在哪儿</span><select data-brand-site="' + b.id + '">' + siteOpts + '</select>' + btn('open-first', '选址开业');
     }
+    if (copyGate && copyGate.ok) {
+      var copyOpts = brandCopySites(b.id).map(function (s) {
+        return '<option value="' + s.siteId + '">' + s.city + '·' + s.zone + ' · ' + s.area + '㎡ · 月租 ' + brandMoney(s.rentMonthly) + ' · 评分 ' + s.score + '</option>';
+      }).join('');
+      controls += '<span style="font-size:12.5px;font-weight:800">第 ' + (copyGate.storeCount + 1) + ' 家开在哪儿</span>'
+        + '<select data-brand-copy-site="' + b.id + '" style="min-height:44px">' + copyOpts + '</select>'
+        + '<button class="actBtn" data-brand-act="open-copy" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">再开一家</button>';
+    }
     if (!b.frozen) {
-      var remainCap = (b.stage === 'pilot' || b.stage === 'watch') ? Math.max(0, BRAND_PARAMS.stageCaps.pilot - view.approved) : 50000;
+      var remainCap = (b.stage === 'pilot' || (b.stage === 'watch' && (!b._watchFrom || b._watchFrom === 'pilot'))) ? Math.max(0, BRAND_PARAMS.stageCaps.pilot - view.approved) : 50000;
       controls += '<input type="number" min="1" step="1000" value="' + (remainCap > 0 ? remainCap : 10000) + '" data-brand-amount="' + b.id + '" style="width:110px">' + btn('allocate', '再批一笔钱');
       if (remainCap <= 0) controls += '<span style="font-size:12px;color:var(--mut);font-weight:800">档口试点最多批 ' + brandMoney(BRAND_PARAMS.stageCaps.pilot) + '，已经批满了</span>';
     }
@@ -40230,6 +41307,35 @@ function brandsCenterHome(el, B, d) {
             done(opened, opened.ok && opened.store
               ? '✔ 「' + b.name + '」首店在' + opened.store.city + '·' + opened.store.zone + '开业了，店长' + opened.store.mgr + '带 ' + opened.store.staff + ' 个人。'
               : '✔ 「' + b.name + '」首店开业了。');
+          } else if (act === 'open-copy') {
+            var cg2 = brandCopyGate(id);
+            if (!cg2.ok) { say(cg2.lines.join('')); return; }
+            var copySel = pick('[data-brand-copy-site="' + id + '"]');
+            var copySites = brandCopySites(id);
+            var csite = null;
+            for (var ci = 0; ci < copySites.length; ci++) if (copySites[ci].siteId === (copySel ? copySel.value : '')) { csite = copySites[ci]; break; }
+            if (!csite) csite = copySites[0] || null;
+            if (!csite) { say('先挑一个能选的点位。'); return; }
+            var cFromBrand = Math.min(csite.totalCost, view.available);
+            var cFromCash = csite.totalCost - cFromBrand;
+            if (cFromCash > 0 && brandCash() < cFromCash) {
+              say('再开一家要花 ' + brandMoney(csite.totalCost) + '，这个牌子的账上还能花 ' + brandMoney(view.available) + '，差的 ' + brandMoney(cFromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。');
+              return;
+            }
+            var copyConfirm = '「' + b.name + '」第 ' + csite.seq + ' 家店开在' + csite.city + '·' + csite.zone + '，' + csite.area + '㎡ / ' + csite.seats + ' 个座位，评分 ' + csite.score + '，预计一天约 ' + csite.expectedFlow + ' 位客人。'
+              + brandDateText(brandDay()) + '开业，店长' + csite.mgr + '带 ' + csite.staff + ' 个人。'
+              + '一共花 ' + brandMoney(csite.totalCost) + '：装修 ' + brandMoney(csite.fitOut) + '、设备首批 ' + brandMoney(csite.equipment)
+              + '、押金 ' + brandMoney(csite.deposit) + '（月租 ' + brandMoney(csite.rentMonthly) + ' × ' + BRAND_PARAMS.firstStoreDepositMonths + ' 个月）'
+              + '、首批物料/招聘培训/开业活动 ' + brandMoney(csite.prep) + '。'
+              + (cFromCash > 0
+                ? '这个牌子的账上出 ' + brandMoney(cFromBrand) + '，差的 ' + brandMoney(cFromCash) + ' 从集团现金补。'
+                : '钱从这个牌子的账上出，不再动集团现金；开完账上还剩 ' + brandMoney(view.available - csite.totalCost) + '。')
+              + '月租 ' + brandMoney(csite.rentMonthly) + ' 开业后照常交。定吗？';
+            if (!brandsConfirm(copyConfirm)) return;
+            var copyOpened = brandOpenCopyStore(id, csite.siteId);
+            done(copyOpened, copyOpened.ok && copyOpened.store
+              ? '✔ 「' + b.name + '」第 ' + csite.seq + ' 家店在' + copyOpened.store.city + '·' + copyOpened.store.zone + '开业了，店长' + copyOpened.store.mgr + '带 ' + copyOpened.store.staff + ' 个人，这个牌子现在 ' + copyOpened.storeCount + ' 家店。'
+              : '✔ 「' + b.name + '」新店开业了。');
           }
         });
       });
