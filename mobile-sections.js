@@ -813,7 +813,7 @@ function secStores(B, tab, arg) {
 
 function storeDetail(B, s) {
   curStore = s; setTabs(['门店总览', '单店详情'], '单店详情');
-  $('#sheetSub').textContent = s.name + ' · 单店经营档案';
+  $('#sheetSub').textContent = s.name + ' · ' + s.city + ' ' + s.zone;
   const days = Array.from({ length: 14 }, (_, i) => (i + 1) + '日');
   const sdata = days.map((_, i) => Math.round(s.revenue * (0.82 + ((i * 29 + s.id * 7) % 34) / 100)));
   const flow = (typeof SIM !== 'undefined' && typeof SIM.flowState === 'function') ? SIM.flowState(s) : null;
@@ -823,10 +823,10 @@ function storeDetail(B, s) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + storeSel + '<span class="pill' + (isClosed ? ' warn' : '') + '">' + (s.status || '营业中') + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:5px">店长 ' + portraitImg(s, 56) + ' ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + (s.seats || 40) + ' 座 · 在店员工 <b>' + staffCnt + ' 人</b> · 证照 <b style="color:' + (s.cert === '齐全' ? '#7BC98F' : '#FF9D9D') + '">' + s.cert + '</b></div></div>' +
     '<div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="actBtn blue" id="sdLocate">地图定位</button><button class="actBtn blue" id="sdInspect">派巡店</button>' + (s.cert !== '齐全' ? '<button class="actBtn" id="sdCert">续期证照</button>' : '') + '<button class="actBtn" id="sdUpgrade">装修升级</button><button class="actBtn ' + (isClosed ? '' : 'red') + '" id="sdToggleOpen">' + (isClosed ? '恢复营业' : '停业整顿') + '</button></div></div>' +
     '<div id="sdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>' +
-    '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:200px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div><div class="kvR"><span>实时客流（排队 / 在座 / 做菜）</span><b>' + (flow ? (flow.queue + ' / ' + flow.seated + ' / ' + flow.cooking) : '0 / 0 / 0') + ' 人</b></div><div class="kvR"><span>人手编制调整（影响出餐与配送）</span><span><button class="actBtn" id="sdStaffSub" style="padding:2px 9px">-1 人</button> <b style="margin:0 8px">' + staffCnt + ' 人</b> <button class="actBtn" id="sdStaffAdd" style="padding:2px 9px">+1 人</button></span></div></div>' +
+    '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:200px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div><div class="kvR"><span>实时客流（排队 / 在座 / 做菜）</span><b>' + (flow ? (flow.queue + ' / ' + flow.seated + ' / ' + flow.cooking) : '0 / 0 / 0') + ' 人</b></div><div class="kvR"><span>人手</span><span><button class="actBtn" id="sdStaffSub" style="padding:2px 9px">-1 人</button> <b style="margin:0 8px">' + staffCnt + ' 人</b> <button class="actBtn" id="sdStaffAdd" style="padding:2px 9px">+1 人</button></span></div></div>' +
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
     '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
-    '<h4 style="margin-top:13px">最新评价（可一键回复）</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
+    '<h4 style="margin-top:13px">最新评价</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
   if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immStoreVisit === 'function' && typeof immStoreVisitUI === 'function') {
     try {
       var _iv = immStoreVisit(s.id);
@@ -899,20 +899,21 @@ function storeDetail(B, s) {
     $('#sdMsg').textContent = '✔ 已完成证照续期与安全核验，当前证照齐全。';
   });
   $('#sdUpgrade').addEventListener('click', () => {
-    if (typeof newAppr === 'function') {
-      newAppr('门店装修', '拓展建设中心', s.mgr || '店长', 86000, s.name + ' 门店形象升级', '申请门店翻新改造，预算 ¥86,000');
-      $('#sdMsg').textContent = '✔ 已提交 ¥86,000 装修升级申请至总部审批中心。';
-    } else {
-      $('#sdMsg').textContent = '✔ 装修升级评估已立项，预算 ¥86,000。';
-    }
+    var rb = B.querySelector('#sdRenoBtn');
+    if (rb) { rb.scrollIntoView({ behavior: 'smooth', block: 'center' }); rb.focus(); }
+    else $('#sdMsg').textContent = '店里正忙着，稍后再来定装修的事。';
   });
   $('#sdToggleOpen').addEventListener('click', () => {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeOpsCanToggle === 'function' && !storeOpsCanToggle(s)) {
+      $('#sdMsg').textContent = s.name + '装修中，工地围着，还不能开门迎客。';
+      return;
+    }
     s.status = isClosed ? '营业中' : '停业整顿';
     if (window.CITYREAL && CITYREAL.refreshPins) CITYREAL.refreshPins();
     storeDetail(B, s);
-    $('#sdMsg').textContent = s.status === '营业中' ? '✔ 门店已恢复正常营业。' : '✔ 门店已切换为停业整顿状态。';
+    $('#sdMsg').textContent = s.status === '营业中' ? '✔ ' + s.name + '恢复营业了。' : '✔ ' + s.name + '停业整顿，暂时不接客了。';
   });
-  $('#sdStaffAdd').addEventListener('click', () => { s.staff = Math.min(40, (s.staff || 12) + 1); storeDetail(B, s); $('#sdMsg').textContent = '✔ 已增派 1 名门店员工（当前 ' + s.staff + ' 人），出餐与配送上限已同步提升。'; });
+  $('#sdStaffAdd').addEventListener('click', () => { s.staff = Math.min(40, (s.staff || 12) + 1); storeDetail(B, s); $('#sdMsg').textContent = '✔ 已给' + s.name + '多派 1 个人，现在 ' + s.staff + ' 人。'; });
   $('#sdStaffSub').addEventListener('click', () => { if ((s.staff || 12) <= 4) { $('#sdMsg').textContent = '门店至少需保留 4 名基础员工。'; return; } s.staff = (s.staff || 12) - 1; storeDetail(B, s); $('#sdMsg').textContent = '✔ 已调减 1 名门店员工（当前 ' + s.staff + ' 人）。'; });
   B.querySelectorAll('[data-sd-rev]').forEach(b => b.addEventListener('click', () => {
     const matched = BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1));
@@ -923,6 +924,11 @@ function storeDetail(B, s) {
     $('#sdMsg').textContent = '✔ 已回复顾客评价并发送补偿券，口碑评分回升至 ' + s.rating + ' 分。';
   }));
   mountChart('#chStore', { tooltip: { trigger: 'axis' }, grid: { left: 46, right: 12, top: 18, bottom: 22 }, xAxis: { type: 'category', data: days, ...AXD }, yAxis: { type: 'value', ...AXD }, series: [{ type: 'bar', data: sdata, itemStyle: { color: '#E8890C', borderRadius: [4, 4, 0, 0] } }] });
+  /* v2.20 装修升级 + 换店长（sandbox/storeops/storeops.js） */
+  if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeOpsDetailHTML === 'function') {
+    B.insertAdjacentHTML('beforeend', storeOpsDetailHTML(s));
+    if (typeof storeOpsBindDetail === 'function') storeOpsBindDetail(B, s, function () { storeDetail(B, s); });
+  }
   /* 本店配送工作台（sandbox/delivery-center.js）：订单、骑手、出餐延迟、投诉、成本、范围申请 */
   B.insertAdjacentHTML('beforeend', '<div id="sdDeliv" style="margin-top:12px"></div>');
   if (typeof delivStoreBench === 'function') delivStoreBench($('#sdDeliv'), s);
@@ -1273,7 +1279,7 @@ function renderMod(el, d, mod) {
   }
   if (mod.sp === 'brands') {
     if (typeof brandsCenterHome === 'function') { brandsCenterHome(el, null, d); return; }
-    el.innerHTML = '<h4>品牌矩阵</h4><div style="font-size:12px;color:var(--mut);font-weight:700">品牌矩阵还没就绪，稍后再看。</div>';
+    el.innerHTML = '<h4>集团的品牌</h4><div style="font-size:12px;color:var(--mut);font-weight:700">店里正忙着，稍后再来定品牌的事。</div>';
     return;
   }
   if (mod.sp === 'valuation') {
@@ -1659,18 +1665,11 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'abtest') {
-    el.innerHTML = '<h4>营销实验 · 午市促销方案对照（华南 vs 华东 · 14 天）</h4>' +
-      '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:6px 0">A 方案 · 满 60 减 15（华南 32 店）</div><div class="bar2"><i style="width:62%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +9.4% · <b style="color:#7BC98F">增量利润 +¥18.6 万</b> · 毛利率 -1.2pt</div>' +
-      '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:12px 0 6px">B 方案 · 全场 8.8 折（华东 21 店）</div><div class="bar2 blue"><i style="width:48%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +13.1% · <b style="color:#FF9D9D">增量利润 +¥9.2 万</b> · 毛利率 -3.8pt</div>' +
-      '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:12px">结论：B 方案营业额更高但利润增量只有 A 的一半 → 建议全网推广 A 方案，停止 B 方案。</div>' +
-      '<div style="display:flex;gap:8px;align-items:center;margin-top:10px"><button class="actBtn" id="abAdoptA">采纳推广 A 方案（投入 ¥15,000）</button><span id="abMsg" style="font-size:12px;color:#7BC98F;font-weight:800"></span></div>';
-    $('#abAdoptA').addEventListener('click', () => {
-      if (GAME_CASH < 15000) { $('#abMsg').style.color = '#FF9D9D'; $('#abMsg').textContent = '⚠ 可用现金不足 ¥15,000'; return; }
-      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(15000, '推广 A 方案（满60减15）');
-      if (typeof SIM !== 'undefined') SIM._mktBoostUntil = Math.max(SIM._mktBoostUntil || 0, gDay + 14);
-      if (typeof CAMPS !== 'undefined') CAMPS.unshift(['满60减15全网推广', '预算 ¥15,000 · 全部门店 · 14 天', '投放中 · 客流加成生效', 10]);
-      $('#abMsg').style.color = '#7BC98F'; $('#abMsg').textContent = '✔ 已扣款并全网推广 A 方案，未来 14 天客流提升！';
-    });
+    if (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abRenderCenter === 'function') {
+      abRenderCenter(el, function () { renderMod(el, d, mod); });
+    } else {
+      el.innerHTML = '<h4>两种优惠，试试哪种更赚钱</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">店里正忙着，稍后再来定这件事。</div>';
+    }
     return;
   }
   if (mod.sp === 'forecast') {
@@ -1837,7 +1836,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.19</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.20</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');

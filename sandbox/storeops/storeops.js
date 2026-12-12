@@ -1,0 +1,755 @@
+/* ================= 门店装修升级 + 换店长 · v2.20（sandbox/storeops/storeops.js） =================
+ * 老板在单店详情里能真办的两件事：
+ *   · 装修升级：按面积报价、真扣现金、关门施工 10/14 天，到复业日自动完工，
+ *     店面变大、座位变多、健康与评分往上走，熟客口碑跟着好一点；
+ *   · 换店长：从运营管理中心与各部门的在职骨干里挑人接店，真扣交接费，
+ *     新旧店长交接 7 天（照常营业，头几天难免生疏），交接完店里稳下来。
+ * 状态挂门店对象本身（store.reno / store.mgrHistory / store.mgrHandover，
+ * 随门店表进档）；办理台账在 GAME.state.storeops（懒种子 {seq, log, _day}），
+ * 旧档没有这些字段也能读，storeOpsRestore 补字段、对齐日推进基线，不洗状态。
+ * 钱只走 GAME.mut.money.spend；预检不过一分钱不动、店里什么都不改，
+ * 连点也不会重复扣。日推进订阅 GAME 'time'，storeOpsDayTick 幂等：
+ * 完工/交接完成都靠状态翻转只办一次，跳天、读档后补跑都不会重复结算。
+ * 客流口径 storeOpsTrafficFactor 供经营结算乘入：装修中 0、交接期 0.96、
+ * 完工后 30 天 1.06、其余 1。
+ * 界面文案只写店里世界的事（谁接店、关门几天、花多少钱），不写实现口径。
+ * 就绪旗 STOREOPS_READY：函数声明会提升、var 初始化不会，守卫只认它。
+ * 参数区位置：本文件头注释之后即 STOREOPS_PARAMS 参数区，定案数值集中于此。
+ */
+var STOREOPS_READY = false;
+
+/* ================= 参数区（v2.20 定案，函数内不散写） ================= */
+var STOREOPS_PARAMS = {
+  /* 装修报价：基础 ¥58,000 + 超出 160㎡ 部分每平 ¥180，向上取整到 ¥1,000，
+   * 钳制 ¥68,000–¥128,000。例：180㎡→¥68,000（下限）、260㎡→¥76,000、
+   * 360㎡→¥94,000、超大店封顶 ¥128,000。 */
+  renoBaseCost: 58000, renoFreeArea: 160, renoPerSqm: 180,
+  renoCostMin: 68000, renoCostMax: 128000, renoCostRound: 1000,
+  renoDays: 10, renoDaysLarge: 14, renoLargeArea: 260, // 面积 >260㎡ 施工 14 天，其余 10 天
+  renoCooldownDays: 90,                                // 距上次完工满 90 天才能再装
+  renoAreaGain: 12, renoAreaCap: 360,                  // 完工面积 +12㎡（上限 360）
+  renoSeatsGain: 8, renoSeatsCap: 120,                 // 完工座位 +8（上限 120）
+  renoHealthGain: 14, renoHealthFloor: 88,             // 完工健康 +14 且不低于 88（上限 100）
+  renoRatingGain: 0.2,                                // 完工评分 +0.2（上限 5）
+  renoBoostDays: 30, renoBoostFactor: 1.06,            // 完工后 30 天客流 ×1.06
+  /* 换店长：交接费 ¥6,000 真扣现金；交接 7 天照常营业，头几天健康 −3
+   * （下限 40）、评分 −0.1（下限 2.5）、客流 ×0.96；交接完健康 +5
+   * （上限 100）、评分 +0.1（上限 5）。新店长到任负荷至少 90（上限 115）。 */
+  mgrChangeFee: 6000, handoverDays: 7,
+  handoverHealthDelta: -3, handoverHealthFloor: 40,
+  handoverRatingDelta: -0.1, handoverRatingFloor: 2.5,
+  handoverRecoverHealth: 5, handoverRecoverRating: 0.1,
+  handoverTrafficFactor: 0.96,
+  mgrWorkloadMin: 90, mgrWorkloadCap: 115,
+  /* 候选人：运营管理中心（dept='ops'）的区域经理/运营督导/店长教练/
+   * 门店运营专员优先入围；其他部门能力与绩效都 ≥70 的骨干也可接店。
+   * 排序 = 岗位权重 + 能力 + 绩效。 */
+  candAbilityMin: 70, candPerfMin: 70,
+  candPosWeight: { '区域经理': 30, '运营督导': 24, '店长教练': 22, '门店运营专员': 14 },
+  candOpsOtherWeight: 8,
+  logCap: 120, mgrHistoryCap: 20,
+};
+
+/* ================= 工具 ================= */
+function _soClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _soNum(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : dft; }
+function _soR2(v) { return Math.round(v * 100) / 100; }
+function storeOpsDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _soMoney(n) {
+  try { if (typeof fmt === 'function') return fmt(n); } catch (e) {}
+  return '¥' + Math.round(n || 0).toLocaleString();
+}
+function _soDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '第 ' + day + ' 天';
+}
+function _soEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _soCash() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.cash === 'function') return GAME.sel.cash() || 0; } catch (e) {}
+  try { return (GAME.state.money && GAME.state.money.cash) || 0; } catch (e) {}
+  return 0;
+}
+function _soStoreList() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') return GAME.sel.storeList() || []; } catch (e) {}
+  try { return (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  return [];
+}
+function _soStoreById(id) {
+  if (id == null) return null;
+  var list = _soStoreList();
+  for (var i = 0; i < list.length; i++) if (list[i] && String(list[i].id) === String(id)) return list[i];
+  return null;
+}
+function _soResolveStore(storeOrId) {
+  if (storeOrId && typeof storeOrId === 'object') return storeOrId;
+  return _soStoreById(storeOrId);
+}
+function _soStatus(store) { return (store && store.status) || '营业中'; }
+function _soRenoing(store) {
+  return !!(store && ((store.reno && store.reno.status === '施工中') || store.status === '装修中'));
+}
+function _soFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('运营管理中心', '门店', text, '经营'); } catch (e) {}
+}
+function _soEmit(type, store) {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('storeops', { type: type, storeId: store && store.id }); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('stores', { type: type, storeId: store && store.id }); } catch (e) {}
+}
+
+/* ================= 状态：台账懒种子 + 旧档补字段 ================= */
+function _soPeekState() {
+  try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? (GAME.state.storeops || null) : null; } catch (e) { return null; }
+}
+function storeOpsState() {
+  var st = _soPeekState();
+  if (!st) {
+    st = { seq: 0, log: [], _day: storeOpsDay() };
+    try { GAME.state.storeops = st; } catch (e) {}
+  }
+  if (typeof st.seq !== 'number') st.seq = 0;
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st._day !== 'number') st._day = storeOpsDay();
+  return st;
+}
+function _soLog(kind, store, note) {
+  var st = storeOpsState();
+  st.seq++;
+  st.log.push({ id: st.seq, day: storeOpsDay(), kind: kind, storeId: store ? store.id : null, note: note });
+  while (st.log.length > STOREOPS_PARAMS.logCap) st.log.shift();
+}
+/* 读档恢复后调用：补齐台账与每家店的装修/店长字段，日推进基线对齐今天。
+ * 只补缺、不洗已有状态：施工中的店仍是施工中，交接中的仍在交接，
+ * 到期结算由 storeOpsDayTick 按日期补办（状态翻转保证只办一次）。 */
+function storeOpsRestore() {
+  var st = storeOpsState();
+  st._day = storeOpsDay();
+  var list = _soStoreList();
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s) continue;
+    if (s.reno === undefined) s.reno = null;
+    if (!Array.isArray(s.mgrHistory)) s.mgrHistory = [];
+    if (s.mgrHandover === undefined) s.mgrHandover = null;
+    if (s.reno && s.reno.status === '施工中') s.status = '装修中'; // 施工是实情，牌子跟着挂
+  }
+  return st;
+}
+
+/* ================= 装修升级 ================= */
+function _soRenoCost(area) {
+  var P = STOREOPS_PARAMS;
+  var raw = P.renoBaseCost + Math.max(0, _soNum(area, 0) - P.renoFreeArea) * P.renoPerSqm;
+  var rounded = Math.ceil(raw / P.renoCostRound) * P.renoCostRound;
+  return _soClamp(rounded, P.renoCostMin, P.renoCostMax);
+}
+function _soRenoDays(area) {
+  return _soNum(area, 0) > STOREOPS_PARAMS.renoLargeArea ? STOREOPS_PARAMS.renoDaysLarge : STOREOPS_PARAMS.renoDays;
+}
+/* 装修预检（纯读，不动钱不动店）：报价/工期/复业日/完工后样子一次算清，
+ * 界面按钮、确认框与真办理共用同一份 plan。办不了时 ok=false 并说清原因。 */
+function storeRenoPlan(storeOrId) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day };
+  var area = _soNum(store.area, 0), seats = _soNum(store.seats, 0);
+  var health = _soNum(store.health, 0), rating = _soNum(store.rating, 0);
+  var cost = _soRenoCost(area), days = _soRenoDays(area);
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    area: area, cost: cost, days: days,
+    startDay: day, endDay: day + days - 1, reopenDay: day + days,
+    areaBefore: area, areaAfter: Math.min(P.renoAreaCap, area + P.renoAreaGain),
+    seatsBefore: seats, seatsAfter: Math.min(P.renoSeatsCap, seats + P.renoSeatsGain),
+    healthBefore: health, healthAfter: Math.min(100, Math.max(health + P.renoHealthGain, P.renoHealthFloor)),
+    ratingBefore: rating, ratingAfter: Math.min(5, _soR2(rating + P.renoRatingGain)),
+    level: (_soNum(store.level, 0) || 0) + 1,
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastDoneDay: (store.reno && typeof store.reno.lastDoneDay === 'number') ? store.reno.lastDoneDay : null,
+    cooldownLeft: 0,
+  };
+  if (_soRenoing(store)) {
+    var left = (store.reno && typeof store.reno.reopenDay === 'number') ? Math.max(0, store.reno.reopenDay - day) : 0;
+    plan.ok = false; plan.remainDays = left;
+    plan.reason = '这家店正在装修，还剩 ' + left + ' 天' +
+      (store.reno && store.reno.reopenDay ? '，' + _soDate(store.reno.reopenDay) + '重新开业' : '') + '，先等工地收尾。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再谈装修升级。';
+    return plan;
+  }
+  if (plan.lastDoneDay != null && day - plan.lastDoneDay < P.renoCooldownDays) {
+    plan.cooldownLeft = P.renoCooldownDays - (day - plan.lastDoneDay);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(plan.lastDoneDay) + '刚装修完重新开业，熟客还没看够新样子，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.renoCooldownDays + ' 天）再装下一轮。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，这次装修要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再动工。';
+    return plan;
+  }
+  return plan;
+}
+/* 开工：预检通过才真扣现金、挂施工牌。重复点击在预检就被拦下，不会重复扣。 */
+function storeRenoStart(storeOrId) {
+  var plan = storeRenoPlan(storeOrId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '装修升级');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，这次装修要 ' + _soMoney(plan.cost) + '，没能动工。', plan: plan };
+  }
+  store.reno = {
+    status: '施工中', startDay: plan.startDay, endDay: plan.endDay, reopenDay: plan.reopenDay,
+    cost: plan.cost, areaBefore: plan.areaBefore, seatsBefore: plan.seatsBefore,
+    healthBefore: plan.healthBefore, ratingBefore: plan.ratingBefore, level: plan.level,
+    lastDoneDay: plan.lastDoneDay,
+  };
+  store.status = '装修中';
+  var note = (store.name || '门店') + '关门装修升级，花了 ' + _soMoney(plan.cost) + '，施工 ' + plan.days +
+    ' 天，' + _soDate(plan.reopenDay) + '重新开业。';
+  _soLog('renoStart', store, note);
+  _soFeed(note);
+  _soEmit('renoStart', store);
+  return { ok: true, plan: plan, reno: store.reno, note: note };
+}
+/* 施工中不许把牌子翻回营业：集成组在恢复营业按钮处先问这一句。 */
+function storeOpsCanToggle(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store) return false;
+  return !_soRenoing(store);
+}
+
+/* ================= 换店长：候选人 ================= */
+function _soEmpList() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.employees &&
+        Array.isArray(GAME.state.employees.list)) return GAME.state.employees.list;
+  } catch (e) {}
+  try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) return EMP; } catch (e) {}
+  return null; // 花名册还没备好：返回空，不编人
+}
+function _soEmpPos(e) { return (e && (e.pos || e.slot)) || ''; }
+function _soEmpSlotPos(e) { return (e && (e.slot || e.pos)) || ''; }
+function _soBrandHeadIds() {
+  var ids = {};
+  try {
+    var brands = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.brands : null;
+    var list = brands && Array.isArray(brands.list) ? brands.list : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].headEmpId != null) ids[String(list[i].headEmpId)] = true;
+    }
+  } catch (e) {}
+  return ids;
+}
+function _soCandScore(e) {
+  var P = STOREOPS_PARAMS;
+  var w = P.candPosWeight[_soEmpPos(e)];
+  if (typeof w !== 'number') w = P.candPosWeight[_soEmpSlotPos(e)];
+  if (typeof w !== 'number') w = (e.dept === 'ops') ? P.candOpsOtherWeight : 0;
+  return w + _soNum(e.ability, 0) + _soNum(e.perf, 0);
+}
+function _soCandEligible(e) {
+  var P = STOREOPS_PARAMS;
+  if (!e || e.id == null || !e.name) return false;
+  if (e.status && e.status !== '在职') return false; // 离职/试用期不接店
+  var opsPos = e.dept === 'ops' &&
+    (typeof P.candPosWeight[_soEmpPos(e)] === 'number' || typeof P.candPosWeight[_soEmpSlotPos(e)] === 'number');
+  var strong = _soNum(e.ability, 0) >= P.candAbilityMin && _soNum(e.perf, 0) >= P.candPerfMin;
+  return opsPos || strong;
+}
+/* 能接这家店的人：运营管理中心的区域经理/运营督导/店长教练/门店运营专员
+ * 优先，其他部门能力与绩效都 ≥70 的骨干也在列。现任其他店店长、品牌
+ * 负责人、这家店现任店长不入围。花名册未备好时返回空数组（带 note 说明）。 */
+function storeMgrCandidates(storeId, limit) {
+  var store = _soResolveStore(storeId);
+  var emps = _soEmpList();
+  var out = [];
+  if (!emps) { out.note = '花名册还没备好，暂时挑不出能接店的人。'; return out; }
+  var mgrNames = {};
+  var stores = _soStoreList();
+  for (var i = 0; i < stores.length; i++) {
+    if (stores[i] && stores[i].mgr) mgrNames[stores[i].mgr] = true;
+  }
+  var headIds = _soBrandHeadIds();
+  for (var j = 0; j < emps.length; j++) {
+    var e = emps[j];
+    if (!_soCandEligible(e)) continue;
+    if (mgrNames[e.name]) continue;                       // 现任店长（含这家店现任）
+    if (headIds[String(e.id)]) continue;                  // 品牌负责人
+    if (store && store.mgrEmpId != null && String(store.mgrEmpId) === String(e.id)) continue;
+    out.push({
+      id: e.id, name: e.name, pos: _soEmpPos(e), dept: e.dept || '',
+      ability: _soNum(e.ability, 0), perf: _soNum(e.perf, 0),
+      salary: _soNum(e.salary, 0), workload: _soNum(e.workload, 0),
+      _score: _soCandScore(e),
+    });
+  }
+  out.sort(function (a, b) {
+    return (b._score - a._score) || (b.ability - a.ability) || (b.perf - a.perf) ||
+      String(a.name).localeCompare(String(b.name));
+  });
+  var n = (typeof limit === 'number' && limit > 0) ? Math.floor(limit) : 12;
+  out = out.slice(0, n);
+  for (var k = 0; k < out.length; k++) delete out[k]._score;
+  if (!out.length) out.note = '暂时没有能接店的人。先在人力那边培养几个储备店长，再来换。';
+  return out;
+}
+function _soEmpById(id) {
+  var emps = _soEmpList();
+  if (!emps || id == null) return null;
+  for (var i = 0; i < emps.length; i++) if (emps[i] && String(emps[i].id) === String(id)) return emps[i];
+  return null;
+}
+function _soEmpByName(name) {
+  var emps = _soEmpList();
+  if (!emps || !name) return null;
+  for (var i = 0; i < emps.length; i++) if (emps[i] && emps[i].name === name) return emps[i];
+  return null;
+}
+/* 原店长去向（预检与办理共用同一句话）：花名册里有本人就回运营管理中心
+ * 当运营督导；固定店长册姓名不在花名册的，回中心待命/支援新店筹备。 */
+function _soOldMgrFate(store) {
+  var from = (store && store.mgr) || '';
+  if (!from) return { from: '', emp: null, fate: '这家店眼下没有店长，新人直接接手。' };
+  var emp = null;
+  if (store.mgrEmpId != null) { var byId = _soEmpById(store.mgrEmpId); if (byId && byId.name === from) emp = byId; }
+  if (!emp) emp = _soEmpByName(from);
+  if (emp) return { from: from, emp: emp, fate: from + '回运营管理中心当运营督导，巡店带新人。' };
+  return { from: from, emp: null, fate: from + '回运营管理中心待命/支援新店筹备。' };
+}
+
+/* ================= 换店长：预检与办理 ================= */
+function storeMgrChangePlan(storeId, empId) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, fee: P.mgrChangeFee };
+  var fate = _soOldMgrFate(store);
+  var plan = {
+    ok: true, reason: '', warning: '', storeId: store.id, storeName: store.name || '', day: day,
+    from: fate.from, fate: fate.fate, fee: P.mgrChangeFee, handoverDays: P.handoverDays,
+    startDay: day, endDay: day + P.handoverDays - 1, recoverDay: day + P.handoverDays,
+    cash: _soCash(), cashAfter: _soCash() - P.mgrChangeFee,
+    healthBefore: _soNum(store.health, 0),
+    healthAfter: Math.max(P.handoverHealthFloor, _soNum(store.health, 0) + P.handoverHealthDelta),
+    ratingBefore: _soNum(store.rating, 0),
+    ratingAfter: Math.max(P.handoverRatingFloor, _soR2(_soNum(store.rating, 0) + P.handoverRatingDelta)),
+    to: null,
+  };
+  if (_soStatus(store) === '停业整顿') {
+    plan.warning = '这家店正停业整顿，换店长可以办，新人正好接手整改；整顿没结束前店里还是不开门。';
+  }
+  if (_soRenoing(store)) {
+    plan.ok = false;
+    plan.reason = '这家店正在装修，工地里交接不清账目和钥匙，等重新开业后再换店长。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中' && _soStatus(store) !== '停业整顿') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店稳下来再换店长。';
+    return plan;
+  }
+  var emps = _soEmpList();
+  if (!emps) { plan.ok = false; plan.reason = '花名册还没备好，暂时挑不出能接店的人。'; return plan; }
+  if (empId == null || empId === '') {
+    plan.ok = false; plan.reason = '先挑一位接店的人，再办交接。'; return plan;
+  }
+  var emp = _soEmpById(empId);
+  if (!emp) { plan.ok = false; plan.reason = '花名册里没找到这位接店的人，重新挑一位。'; return plan; }
+  plan.to = {
+    id: emp.id, name: emp.name, pos: _soEmpPos(emp), dept: emp.dept || '',
+    ability: _soNum(emp.ability, 0), perf: _soNum(emp.perf, 0),
+    salary: _soNum(emp.salary, 0), workload: _soNum(emp.workload, 0),
+  };
+  if (emp.name === fate.from || (store.mgrEmpId != null && String(store.mgrEmpId) === String(emp.id))) {
+    plan.ok = false;
+    plan.reason = emp.name + '就是这家店现任店长，不用再交接一遍。';
+    return plan;
+  }
+  if (emp.status && emp.status !== '在职') {
+    plan.ok = false;
+    plan.reason = emp.name + '眼下是「' + emp.status + '」，接不了店，换一位在职的骨干。';
+    return plan;
+  }
+  var stores = _soStoreList();
+  for (var i = 0; i < stores.length; i++) {
+    var s = stores[i];
+    if (!s || String(s.id) === String(store.id)) continue;
+    if (s.mgr === emp.name || (s.mgrEmpId != null && String(s.mgrEmpId) === String(emp.id))) {
+      plan.ok = false;
+      plan.reason = emp.name + '正管着' + (s.name || '另一家店') + '，一家店一个店长，先从没管店的人里挑。';
+      return plan;
+    }
+  }
+  if (_soBrandHeadIds()[String(emp.id)]) {
+    plan.ok = false;
+    plan.reason = emp.name + '正负责一个品牌，抽不开身接店，换一位。';
+    return plan;
+  }
+  if (!_soCandEligible(emp)) {
+    plan.ok = false;
+    plan.reason = emp.name + '还没到能接店的时候（要运营管理中心的骨干，或能力与绩效都到 ' +
+      P.candAbilityMin + ' 以上），先培养一阵再说。';
+    return plan;
+  }
+  if (plan.cash < P.mgrChangeFee) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，交接费要 ' + _soMoney(P.mgrChangeFee) +
+      '，还差 ' + _soMoney(P.mgrChangeFee - plan.cash) + '，等现金宽裕些再换。';
+    return plan;
+  }
+  return plan;
+}
+/* 办理：预检通过才真扣交接费、换牌子、记交接。重复办同一个人预检就拦下。 */
+function storeMgrChange(storeId, empId, opts) {
+  var P = STOREOPS_PARAMS;
+  var plan = storeMgrChangePlan(storeId, empId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeId);
+  var emp = _soEmpById(empId);
+  var fate = _soOldMgrFate(store);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(P.mgrChangeFee, (store.name || '门店') + '店长交接');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，交接费要 ' + _soMoney(P.mgrChangeFee) + '，没能办成。', plan: plan };
+  }
+  var day = plan.day;
+  /* 原店长去向落到人头上（花名册里有本人时）；不在册的只记去向，不编人。 */
+  if (fate.emp) {
+    fate.emp.storeId = null;
+    fate.emp.storeName = null;
+    fate.emp.pos = '运营督导';
+    fate.emp.dept = 'ops';
+    if (fate.emp.slot !== undefined) fate.emp.slot = '运营督导';
+  }
+  /* 新店长到任：保留原部门，岗位换成店长，负荷至少拉到 90。 */
+  emp.storeId = store.id;
+  emp.storeName = store.name || '';
+  emp.pos = '店长';
+  if (emp.slot !== undefined) emp.slot = '店长';
+  emp.workload = Math.min(P.mgrWorkloadCap, Math.max(_soNum(emp.workload, 0), P.mgrWorkloadMin));
+  if (!Array.isArray(store.mgrHistory)) store.mgrHistory = [];
+  store.mgrHistory.push({
+    day: day, from: fate.from, to: emp.name,
+    fromEmpId: fate.emp ? fate.emp.id : null, toEmpId: emp.id,
+    fee: P.mgrChangeFee, fate: fate.fate,
+  });
+  while (store.mgrHistory.length > P.mgrHistoryCap) store.mgrHistory.shift();
+  store.mgr = emp.name;
+  store.mgrEmpId = emp.id;
+  store.mgrSinceDay = day;
+  store.mgrHandover = {
+    from: fate.from, to: emp.name, startDay: day, endDay: plan.endDay,
+    healthDelta: P.handoverHealthDelta, status: '交接中',
+  };
+  store.health = plan.healthAfter;
+  store.rating = plan.ratingAfter;
+  var note = fate.from
+    ? (emp.name + '开始和' + fate.from + '交接了，' + P.handoverDays + '天后正式接' + (store.name || '这家店') + '。')
+    : (emp.name + '接手' + (store.name || '这家店') + '了，先用 ' + P.handoverDays + ' 天把账目、钥匙和熟客摸清。');
+  _soLog('mgrChange', store, note + fate.fate);
+  _soFeed(note);
+  _soEmit('mgrChange', store);
+  return { ok: true, plan: plan, handover: store.mgrHandover, note: note };
+}
+
+/* ================= 客流口径 + 日推进 ================= */
+/* 经营结算乘入的客流系数：装修中客人进不来（0）；店长交接期头几天
+ * 生疏（×0.96）；装修完工后 30 天新店面招客（×1.06）；其余 1。
+ * 交接与完工招客叠在一起时两个系数相乘。 */
+function storeOpsTrafficFactor(storeOrId, day) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  if (!store) return 1;
+  var d = (typeof day === 'number') ? day : storeOpsDay();
+  if (_soRenoing(store)) return 0;
+  var f = 1;
+  var ho = store.mgrHandover;
+  if (ho && ho.status === '交接中' && d >= ho.startDay && d <= ho.endDay) f *= P.handoverTrafficFactor;
+  var reno = store.reno;
+  if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
+      d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
+  return _soR2(f * 10000) / 10000;
+}
+function _soCompleteReno(store, day) {
+  var P = STOREOPS_PARAMS;
+  var reno = store.reno;
+  store.area = Math.min(P.renoAreaCap, _soNum(store.area, 0) + P.renoAreaGain);
+  store.seats = Math.min(P.renoSeatsCap, _soNum(store.seats, 0) + P.renoSeatsGain);
+  store.health = Math.min(100, Math.max(_soNum(store.health, 0) + P.renoHealthGain, P.renoHealthFloor));
+  store.rating = Math.min(5, _soR2(_soNum(store.rating, 0) + P.renoRatingGain));
+  store.cert = '齐全';
+  store.level = reno.level || ((_soNum(store.level, 0) || 0) + 1);
+  store.status = '营业中';
+  reno.status = '已完工';
+  reno.doneDay = reno.reopenDay;      // 复业日就是完工日，补跑不改日子
+  reno.lastDoneDay = reno.reopenDay;
+  var note = '装修完重新开业了：店面 ' + store.area + '㎡，' + store.seats + ' 个座位，看着亮堂多了。';
+  _soLog('renoDone', store, (store.name || '门店') + note);
+  _soFeed((store.name || '门店') + note);
+  /* 熟客口碑：装修升级完成在口碑影响表里有现成一行（customers.js 的
+   * custAddImpulse 'reno' 行：上班族+1/学生+2/家庭+4/游客+3），守卫调用。 */
+  try {
+    if (typeof custAddImpulse === 'function') custAddImpulse(store.id, null, null, null, 'reno');
+    else if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+             typeof GAME.mut.customers.addImpulse === 'function') {
+      GAME.mut.customers.addImpulse(store.id, null, null, null, 'reno');
+    }
+  } catch (e) {}
+  _soEmit('renoDone', store);
+}
+function _soCompleteHandover(store, day) {
+  var P = STOREOPS_PARAMS;
+  var ho = store.mgrHandover;
+  store.health = Math.min(100, _soNum(store.health, 0) + P.handoverRecoverHealth);
+  store.rating = Math.min(5, _soR2(_soNum(store.rating, 0) + P.handoverRecoverRating));
+  ho.status = '已交接';
+  ho.doneDay = day;
+  var note = ho.to + '正式接手' + (store.name || '这家店') + '了。';
+  _soLog('handoverDone', store, note);
+  _soFeed(note);
+  _soEmit('handoverDone', store);
+}
+/* 日推进：到复业日的店自动完工开业，交接满 7 天的店稳下来。
+ * 幂等靠状态翻转（施工中→已完工、交接中→已交接只办一次），
+ * 同一天重复调用、跳天、读档后补跑都不会重复结算；_day 只记水位。 */
+function storeOpsDayTick(day) {
+  var d = (typeof day === 'number') ? Math.floor(day) : storeOpsDay();
+  var st = storeOpsState();
+  var done = { reno: [], handover: [] };
+  var list = _soStoreList();
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s) continue;
+    if (s.reno && s.reno.status === '施工中' && typeof s.reno.reopenDay === 'number' && d >= s.reno.reopenDay) {
+      _soCompleteReno(s, d);
+      done.reno.push(s.id);
+    }
+    if (s.mgrHandover && s.mgrHandover.status === '交接中' &&
+        typeof s.mgrHandover.endDay === 'number' && d > s.mgrHandover.endDay) {
+      _soCompleteHandover(s, d);
+      done.handover.push(s.id);
+    }
+  }
+  if (d > st._day) st._day = d;
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover };
+}
+
+/* ================= 单店详情卡：装修 + 换店长 ================= */
+var _storeOpsMsg = null; // {storeId, ok, text}：办完重画后回话不丢
+function _soSetMsg(store, ok, text) {
+  _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
+}
+function storeOpsDetailHTML(storeOrId) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  if (!store) return '';
+  var day = storeOpsDay();
+  var plan = storeRenoPlan(store);
+  var reno = store.reno;
+  var ho = store.mgrHandover;
+  var name = _soEsc(store.name || '这家店');
+  var html = '<div class="miniCard glass" style="margin-bottom:12px;padding:14px 16px">';
+  html += '<div style="font-size:15px;font-weight:900">装修升级 · 换店长</div>';
+
+  /* --- 装修 --- */
+  html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">';
+  if (_soRenoing(store)) {
+    var left = (reno && typeof reno.reopenDay === 'number') ? Math.max(0, reno.reopenDay - day) : 0;
+    html += '<b>装修中 · 还剩 ' + left + ' 天</b>' +
+      (reno && reno.reopenDay ? '，' + _soDate(reno.reopenDay) + '重新开业' : '') +
+      '。工地围起来了，客人进不来，这几天没有进账。';
+    if (reno) {
+      html += '<br>这次花了 ' + _soMoney(reno.cost || 0) + '，完工后店面 ' +
+        Math.min(P.renoAreaCap, _soNum(reno.areaBefore, 0) + P.renoAreaGain) + '㎡、' +
+        Math.min(P.renoSeatsCap, _soNum(reno.seatsBefore, 0) + P.renoSeatsGain) + ' 个座位，评价会更好。';
+    }
+    html += '</div><div style="margin-top:8px"><button id="sdRenoBtn" class="actBtn" disabled ' +
+      'style="min-height:44px;opacity:.6">装修中 · 还剩 ' + left + ' 天</button></div>';
+  } else {
+    if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number') {
+      html += '上次装修' + _soDate(reno.doneDay) + '完工重新开业，店面 ' + _soNum(store.area, 0) +
+        '㎡、' + _soNum(store.seats, 0) + ' 个座位。';
+      if (!plan.ok && plan.cooldownLeft > 0) html += '再过 ' + plan.cooldownLeft + ' 天能装下一轮。';
+      html += '<br>';
+    }
+    html += '现在店面 ' + plan.areaBefore + '㎡、' + plan.seatsBefore + ' 个座位，健康 ' + plan.healthBefore +
+      ' 分、评分 ' + plan.ratingBefore + '。装修一轮要关门停业 ' + plan.days + ' 天，完工后面积 +' +
+      P.renoAreaGain + '㎡、座位 +' + P.renoSeatsGain + '，评价更好。';
+    html += '</div><div style="margin-top:8px"><button id="sdRenoBtn" class="actBtn" ' +
+      'style="min-height:44px">停业装修，花 ' + _soMoney(plan.cost) + ' · 停业 ' + plan.days + ' 天</button></div>';
+  }
+
+  /* --- 换店长 --- */
+  html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (ho && ho.status === '交接中') {
+    var hoLeft = Math.max(0, ho.endDay - day + 1);
+    html += '店长交接中：' + _soEsc(ho.from || '原店长') + '带' + _soEsc(ho.to || '') +
+      '熟悉店里，还剩 ' + hoLeft + ' 天。店里照常营业，头几天难免生疏。';
+  } else {
+    html += '现任店长' + (store.mgr ? '是' + _soEsc(store.mgr) : '还没定') +
+      '。换人要交接 ' + P.handoverDays + ' 天，交接费 ' + _soMoney(P.mgrChangeFee) + '，店里照常营业。';
+    if (_soStatus(store) === '停业整顿') html += '这家店正停业整顿，新人正好接手整改。';
+  }
+  html += '</div>';
+  var cands = storeMgrCandidates(store.id, 12);
+  if (cands.length) {
+    html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<select id="sdMgrSelect" style="min-height:44px;max-width:100%">' +
+      cands.map(function (c) {
+        return '<option value="' + _soEsc(c.id) + '">' + _soEsc(c.name) + ' · ' + _soEsc(c.pos) +
+          ' · 能力 ' + c.ability + ' · 绩效 ' + c.perf + '</option>';
+      }).join('') +
+      '</select>' +
+      '<button id="sdMgrBtn" class="actBtn" style="min-height:44px">换店长 · 交接费 ' + _soMoney(P.mgrChangeFee) + '</button></div>';
+  } else {
+    html += '<div style="margin-top:8px;font-size:12.5px">暂时没有能接店的人。先在人力那边培养几个储备店长，再来换。</div>' +
+      '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<select id="sdMgrSelect" disabled style="min-height:44px"><option value="">没有能接店的人</option></select>' +
+      '<button id="sdMgrBtn" class="actBtn" style="min-height:44px">换店长 · 交接费 ' + _soMoney(P.mgrChangeFee) + '</button></div>';
+  }
+
+  var msg = (_storeOpsMsg && String(_storeOpsMsg.storeId) === String(store.id)) ? _storeOpsMsg : null;
+  html += '<div id="sdOpsMsg" style="margin-top:10px;font-size:12.5px;font-weight:700;line-height:1.7;' +
+    (msg ? ('color:' + (msg.ok ? '#7BC98F' : '#FF9D9D')) : '') + '">' +
+    (msg ? _soEsc(msg.text) : '') + '</div>';
+  html += '</div>';
+  return html;
+}
+function _soFind(root, sel) {
+  if (!root) return null;
+  try { if (typeof root.querySelector === 'function') return root.querySelector(sel); } catch (e) {}
+  try {
+    if (typeof root.getElementById === 'function' && sel.charAt(0) === '#') return root.getElementById(sel.slice(1));
+  } catch (e) {}
+  return null;
+}
+function _soConfirm(text) {
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text);
+  } catch (e) {}
+  try { if (typeof confirm === 'function') return !!confirm(text); } catch (e) {}
+  return true;
+}
+function storeOpsBindDetail(root, storeOrId, rerender) {
+  var store = _soResolveStore(storeOrId);
+  if (!root || !store) return;
+  function say(ok, text) {
+    _soSetMsg(store, ok, text);
+    var el = _soFind(root, '#sdOpsMsg');
+    if (el) {
+      el.textContent = text;
+      if (el.style) el.style.color = ok ? '#7BC98F' : '#FF9D9D';
+    }
+  }
+  function refresh() {
+    if (typeof rerender === 'function') { try { rerender(); } catch (e) {} }
+    /* 重画后把回话再写回新卡片（详情 HTML 本身也带 session 回话，双保险） */
+    if (_storeOpsMsg) {
+      var el = _soFind(root, '#sdOpsMsg');
+      if (el && !el.textContent) {
+        el.textContent = _storeOpsMsg.text;
+        if (el.style) el.style.color = _storeOpsMsg.ok ? '#7BC98F' : '#FF9D9D';
+      }
+    }
+  }
+  var renoBtn = _soFind(root, '#sdRenoBtn');
+  if (renoBtn && typeof renoBtn.addEventListener === 'function') {
+    renoBtn.addEventListener('click', function () {
+      var plan = storeRenoPlan(store);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var P = STOREOPS_PARAMS;
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '装修升级？\n' +
+        '现在店面 ' + plan.areaBefore + '㎡、' + plan.seatsBefore + ' 个座位，这次报价 ' + _soMoney(plan.cost) +
+        '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' + _soMoney(plan.cashAfter) + '）。\n' +
+        '施工 ' + plan.days + ' 天，关门停业、没有进账，' + _soDate(plan.reopenDay) + '重新开业。\n' +
+        '完工后面积 +' + P.renoAreaGain + '㎡（到 ' + plan.areaAfter + '㎡）、座位 +' + P.renoSeatsGain +
+        '（到 ' + plan.seatsAfter + ' 个），健康 ' + plan.healthBefore + ' → ' + plan.healthAfter +
+        ' 分、评分 ' + plan.ratingBefore + ' → ' + plan.ratingAfter + '，评价更好，证照也一并补齐。');
+      if (!sure) return;
+      var r = storeRenoStart(store.id);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, (store.name || '这家店') + '关门装修了，花了 ' + _soMoney(plan.cost) + '，还剩 ' + plan.days +
+        ' 天，' + _soDate(plan.reopenDay) + '重新开业。工地围起来了，客人进不来。');
+      refresh();
+    });
+  }
+  var mgrBtn = _soFind(root, '#sdMgrBtn');
+  if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
+    mgrBtn.addEventListener('click', function () {
+      var sel = _soFind(root, '#sdMgrSelect');
+      var empId = sel ? sel.value : '';
+      var plan = storeMgrChangePlan(store.id, empId === '' ? null : empId);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var P = STOREOPS_PARAMS;
+      var sure = _soConfirm(
+        '让' + plan.to.name + '接' + (store.name || '这家店') + '？\n' +
+        '新人' + plan.to.name + '（' + plan.to.pos + '，能力 ' + plan.to.ability + '、绩效 ' + plan.to.perf +
+        '）来接店，现任' + (plan.from || '店长空缺') + '把账目、钥匙和熟客一样样交代清楚，交接 ' +
+        P.handoverDays + ' 天，店里照常营业。\n' +
+        plan.fate + '\n' +
+        '交接费 ' + _soMoney(P.mgrChangeFee) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。头几天生疏，健康 ' + plan.healthBefore + ' → ' + plan.healthAfter +
+        ' 分、评分 ' + plan.ratingBefore + ' → ' + plan.ratingAfter + '，交接完慢慢稳回来。' +
+        (plan.warning ? ('\n' + plan.warning) : ''));
+      if (!sure) return;
+      var r = storeMgrChange(store.id, empId);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  }
+}
+
+/* ================= 注册：GAME.mut.storeops / GAME.sel.storeOpsState ================= */
+try {
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
+    GAME.sel.storeOpsState = function () { return storeOpsState(); };
+    GAME.mut.storeops = {
+      renoPlan: storeRenoPlan,
+      startReno: storeRenoStart,
+      mgrCandidates: storeMgrCandidates,
+      mgrChangePlan: storeMgrChangePlan,
+      changeMgr: storeMgrChange,
+      dayTick: storeOpsDayTick,
+      trafficFactor: storeOpsTrafficFactor,
+      restore: storeOpsRestore,
+      canToggle: storeOpsCanToggle,
+      detailHTML: storeOpsDetailHTML,
+      bindDetail: storeOpsBindDetail,
+    };
+  }
+} catch (e) {}
+/* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */
+try {
+  if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
+    GAME.on('time', function (p) {
+      try { storeOpsDayTick(p && typeof p.day === 'number' ? p.day : storeOpsDay()); } catch (e) {}
+    });
+  }
+} catch (e) {}
+STOREOPS_READY = true;

@@ -56,6 +56,8 @@ function apprAct(id, action, opinion) {
   } else if (action === 'reject') {
     cur.status = 'done'; cur.opinion = opinion || '不同意'; cur.time = t;
     a.status = '已驳回'; releaseBudget(a);
+    // v2.20 多品牌：新牌子立项被驳回，品牌那边同步落「已驳回」
+    if (a.brandId) { try { if (typeof brandApprovalRejected === 'function') brandApprovalRejected(a.brandId); } catch (e) {} }
     a.history.push({ time: t, who: cur.role + ' ' + cur.name, action: '驳回', opinion: cur.opinion });
     toastMsg('✘ 已驳回 · 预算占用已释放 ' + (a.amount ? fmt(a.amount) : '—') + '。');
   } else if (action === 'return') {
@@ -105,6 +107,9 @@ function execAppr(id) {
    * a.amount 可能不同；把实付额记在单上，卡片头与历史记录都读它，
    * 读档/重绘后仍与实际扣款一致。未调价时实付额等于审批金额。 */
   a.execAmount = _immAmt;
+  // v2.20 多品牌：新牌子立项执行付款后，钱进这个牌子的账。
+  // 现金上面已经扣过，fromApproval 只入账、不双扣。
+  if (a.brandId) { try { if (typeof brandApproveSeed === 'function') brandApproveSeed(a.brandId, { fromApproval: true }); } catch (e) {} }
   a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.execAmount) : '执行业务', opinion: a.execLabel + '已完成' });
   firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.execAmount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();

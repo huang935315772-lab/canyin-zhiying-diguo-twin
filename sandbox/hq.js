@@ -17,7 +17,7 @@ const DEPTS = [
     proj: [['华东区域仓选址', 35], ['批次追溯系统上线', 67]] },
   { id: 'mkt', icon: '📣', name: '品牌营销中心', lead: '孙悦 · 品牌总监', hc: 22, budget: 220, used: 83, eff: 90,
     kpis: [['会员总数', '124,380'], ['本月营销 ROI', '3.8×'], ['品牌舆情', '正面 87%'], ['活动进行中', '6 个']],
-    mods: [{ t: '营销实验系统（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
+    mods: [{ t: '营销实验（A/B）', sp: 'abtest' }, { t: '品牌与舆情', rows: [['品牌视觉规范 V4', '执行率 96%', ''], ['社交媒体粉丝', '抖音 42 万 · 小红书 18 万', ''], ['舆情预警', '1 条待处理（差评发酵）', 'warn'], ['竞品情报', '粤陈记新开旗舰店', 'mid']] }, { t: '会员运营', sp: 'member', rows: [['复购率（30 天）', '41%', ''], ['储值余额', '¥386 万', ''], ['流失预警会员', '2,140 人', 'mid']] }],
     appr: [['国庆全国活动预算 ¥86,000', '市场部'], ['新品上市推广方案', '产品部']],
     proj: [['品牌升级 V4 视觉', 58], ['会员分层运营体系', 71]] },
   { id: 'fin', icon: '💰', name: '财务管理中心', lead: '郑会计 · 财务总监', hc: 14, budget: 86, used: 48, eff: 95,
@@ -57,7 +57,7 @@ const DEPTS = [
     proj: [['内控评价体系', 57], ['风控数据看板', 45]] },
   { id: 'str', icon: '📊', name: '战略数据中心', lead: '数据总监 · 沈亦舟', hc: 12, budget: 96, used: 61, eff: 91,
     kpis: [['年度目标达成', '78%'], ['市场份额（广州）', '6.8%'], ['数据仓库', '覆盖 14 域'], ['决策报告', '本月 9 份']],
-    mods: [{ t: '经营情景模拟', sp: 'sim' }, { t: '并购与转让市场', sp: 'acquire' }, { t: '加盟事业', sp: 'franchise' }, { t: '品牌矩阵', sp: 'brands' }, { t: '市场与预测', rows: [['全国餐饮市场', '规模 +5.4% · 快餐品类 +7.1%', ''], ['扩张预测', '按当前速度 2027 年达 96 家', ''], ['企业估值', '¥4.2 亿 · +18%', ''], ['竞品份额变化', '粤陈记 +0.4pt 需关注', 'mid']] }],
+    mods: [{ t: '经营情景模拟', sp: 'sim' }, { t: '并购与转让市场', sp: 'acquire' }, { t: '加盟事业', sp: 'franchise' }, { t: '集团的品牌', sp: 'brands' }, { t: '市场与预测', rows: [['全国餐饮市场', '规模 +5.4% · 快餐品类 +7.1%', ''], ['扩张预测', '按当前速度 2027 年达 96 家', ''], ['企业估值', '¥4.2 亿 · +18%', ''], ['竞品份额变化', '粤陈记 +0.4pt 需关注', 'mid']] }],
     appr: [['Q4 经营决策报告发布', '数据部'], ['新城市进入评估（武汉）', '战略部']],
     proj: [['经营数据仓库二期', 64], ['管理驾驶舱升级', 77]] },
   { id: 'cs', icon: '🎧', name: '客户服务中心', lead: '客服总监 · 何晓彤', hc: 18, budget: 72, used: 57, eff: 88,
@@ -702,7 +702,7 @@ function renderMod(el, d, mod) {
   }
   if (mod.sp === 'brands') {
     if (typeof brandsCenterHome === 'function') { brandsCenterHome(el, null, d); return; }
-    el.innerHTML = '<h4>品牌矩阵</h4><div style="font-size:12px;color:var(--mut);font-weight:700">品牌矩阵还没就绪，稍后再看。</div>';
+    el.innerHTML = '<h4>集团的品牌</h4><div style="font-size:12px;color:var(--mut);font-weight:700">店里正忙着，稍后再来定品牌的事。</div>';
     return;
   }
   if (mod.sp === 'valuation') {
@@ -1088,18 +1088,11 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'abtest') {
-    el.innerHTML = '<h4>营销实验 · 午市促销方案对照（华南 vs 华东 · 14 天）</h4>' +
-      '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:6px 0">A 方案 · 满 60 减 15（华南 32 店）</div><div class="bar2"><i style="width:62%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +9.4% · <b style="color:#7BC98F">增量利润 +¥18.6 万</b> · 毛利率 -1.2pt</div>' +
-      '<div style="font-size:12.5px;font-weight:700;color:var(--mut);margin:12px 0 6px">B 方案 · 全场 8.8 折（华东 21 店）</div><div class="bar2 blue"><i style="width:48%"></i></div><div style="font-size:12px;color:#EAF2FB;font-weight:700;margin-top:4px">营业额 +13.1% · <b style="color:#FF9D9D">增量利润 +¥9.2 万</b> · 毛利率 -3.8pt</div>' +
-      '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:12px">结论：B 方案营业额更高但利润增量只有 A 的一半 → 建议全网推广 A 方案，停止 B 方案。</div>' +
-      '<div style="display:flex;gap:8px;align-items:center;margin-top:10px"><button class="actBtn" id="abAdoptA">采纳推广 A 方案（投入 ¥15,000）</button><span id="abMsg" style="font-size:12px;color:#7BC98F;font-weight:800"></span></div>';
-    $('#abAdoptA').addEventListener('click', () => {
-      if (GAME_CASH < 15000) { $('#abMsg').style.color = '#FF9D9D'; $('#abMsg').textContent = '⚠ 可用现金不足 ¥15,000'; return; }
-      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money) GAME.mut.money.spend(15000, '推广 A 方案（满60减15）');
-      if (typeof SIM !== 'undefined') SIM._mktBoostUntil = Math.max(SIM._mktBoostUntil || 0, gDay + 14);
-      if (typeof CAMPS !== 'undefined') CAMPS.unshift(['满60减15全网推广', '预算 ¥15,000 · 全部门店 · 14 天', '投放中 · 客流加成生效', 10]);
-      $('#abMsg').style.color = '#7BC98F'; $('#abMsg').textContent = '✔ 已扣款并全网推广 A 方案，未来 14 天客流提升！';
-    });
+    if (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abRenderCenter === 'function') {
+      abRenderCenter(el, function () { renderMod(el, d, mod); });
+    } else {
+      el.innerHTML = '<h4>两种优惠，试试哪种更赚钱</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">店里正忙着，稍后再来定这件事。</div>';
+    }
     return;
   }
   if (mod.sp === 'forecast') {

@@ -33,7 +33,9 @@ const BLOCKS = [
   { file: 'sandbox/save.js', start: '/* ================= twin 独立存档系统 · 本地存档 v1.0 =================', end: '/* ================= twin 云存档 v1.0 · Supabase 同步（sandbox/save-cloud.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-map.js', start: '/* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/brands/brands.js', start: '/* ================= 七系统 · brands/brands.js（sandbox/brands/brands.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */' },
-  { file: 'sandbox/platform/platforms.js', start: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */', end: '/* ---- map boot: the city IS the main interface ---- */' },
+  { file: 'sandbox/platform/platforms.js', start: '/* ================= 七系统 · platform/platforms.js（sandbox/platform/platforms.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · storeops/storeops.js（sandbox/storeops/storeops.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/storeops/storeops.js', start: '/* ================= 七系统 · storeops/storeops.js（sandbox/storeops/storeops.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · marketing/abtest.js（sandbox/marketing/abtest.js 拼入，务必与源文件同步改） ================= */' },
+  { file: 'sandbox/marketing/abtest.js', start: '/* ================= 七系统 · marketing/abtest.js（sandbox/marketing/abtest.js 拼入，务必与源文件同步改） ================= */', end: '/* ---- map boot: the city IS the main interface ---- */' },
   { file: 'sandbox/credit/credit.js', start: '/* ================= 七系统 · credit/credit.js（sandbox/credit/credit.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · bank/bank.js（sandbox/bank/bank.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/bank/bank.js', start: '/* ================= 七系统 · bank/bank.js（sandbox/bank/bank.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 七系统 · competition/rivals.js（sandbox/competition/rivals.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/competition/rivals.js', start: '/* ================= 七系统 · competition/rivals.js（sandbox/competition/rivals.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 顾客到店 · 界面层（sandbox/customer/cust2-ui.js 拼入，务必与源文件同步改） ================= */' },
@@ -64,6 +66,7 @@ const BLOCKS = [
   { file: 'sandbox/expand.js', start: '/* ================= 扩张计划 · 跨部门协作流程（与经营系统真实联动） ================= */', end: '/* ================= 总部 · 8 大跨部门管理系统 ================= */' },
   { file: 'sandbox/cross.js', start: '/* ================= 总部 · 8 大跨部门管理系统 ================= */', end: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */' },
   { file: 'sandbox/proj.js', start: '/* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */', end: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */' },
+  { file: 'sandbox/appr.js', start: '/* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */', end: '/* ================= 城市数据 · 广州真实数据 + 游戏动态联动（sandbox/citystats.js 拼入，务必与源文件同步改） ================= */' },
 ];
 
 let html = fs.readFileSync(twinPath, 'utf8');

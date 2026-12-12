@@ -125,6 +125,12 @@ const GAME = (function () {
     /* 多品牌域：sandbox/brands/brands.js 懒种子（list/seq/_day）；
      * 存档整体克隆时自动进档，恢复见 save.js ②k。 */
     brands: null,
+    /* 门店装修与换店长台账：sandbox/storeops/storeops.js 懒种子（seq/log/_day）；
+     * 门店自身 reno/mgrHistory/mgrHandover 随 stores 列表进档，恢复见 save.js。 */
+    storeops: null,
+    /* 营销实验域：sandbox/marketing/abtest.js 懒种子（seq/current/history/rollout/_day）；
+     * 存档整体克隆时自动进档，恢复见 save.js。 */
+    abtest: null,
   };
 
   function bump() { version++; }
