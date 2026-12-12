@@ -16,18 +16,20 @@
  *     定金罚则照 §6.3；无竞价、无分期对赌——terms 字段预留）；
  *   · 付款只走公司账户通道（见 acqCompanyPayC 说明），钱不够 mut 层拒绝
  *     并给世界内原因；创始人个人账户在本模块没有任何入口；
- *   · 交割并店两选：换牌（rep 初值 ×0.82 按客层亲和钳制 0.70–0.92、mix
+ *   · 交割并店三选：换牌（rep 初值 ×0.82 按客层亲和钳制 0.70–0.92、mix
  *     向我方同商圈靠拢 50%，只走初值映射与 addImpulse，不直改后续口碑）/
- *     关店（设备回收 0.3–0.5、遣散 N/N+1、租约违约金，逐项走 money 总账）；
+ *     关店（设备回收 0.3–0.5、遣散 N/N+1、租约违约金，逐项走 money 总账）/
+ *     留牌（v2.24 接通：原招牌与口碑零迁移损耗、整合期 90 天，交接对象
+ *     调 GAME.mut.brands.acceptHandover 进多品牌矩阵，之后复制开店与
+ *     关差店回炉走 brands 同一条链路）；
  *   · 成交回写 GAME.state.valuation.compTx（只追加，字段照 §9）；
  *   · §11 对账口 acqReconcile：定金+交割款−退款 = 对价，逐分成立才 ok；
  *   · acqDayTick 订阅 GAME 'time' 按 _day 幂等（市场刷新/在架过期/尽调到期）；
  *   · 开局 30 天保护：一期市场只挂独立池标的（对手接洽与反收购在三期），
  *     保护期口径记在 state.openDay / protectUntil 上，二三期沿用。
  * 二期预留（只留状态字段与 mut 桩，不实现）：多轮谈判 counterOffer、竞价
- *   bids、完整版尽调、分期 payInstallment、对赌 settleEarnout、并购贷、
- *   留牌 chooseIntegMode('keep')（交接字段常量 ACQ_HANDOVER_FIELDS 已定死，
- *   供 BRANDS 接纳侧对齐）；三期预留：对手品牌整体、反收购 inbound/respondInbound。
+ *   bids、完整版尽调、分期 payInstallment、对赌 settleEarnout、并购贷；
+ *   三期预留：对手品牌整体、反收购 inbound/respondInbound。
  * 金额一律整数分（字段带 C）；凡经公司账户进出的款项按整元划转（要价、
  *   定金、费用、补偿在生成/签约时即取整到元），分位只出现在估值与台账字段。
  * 就绪旗 ACQUIRE_READY：函数声明会提升、var 初始化不会，守卫只认它。
@@ -111,8 +113,8 @@ var ACQ_SEG_LABEL = { office: '上班族', student: '学生', family: '家庭客
 
 /* ================= 交接字段规范（组长定案①，BRANDS 接纳侧对齐） =================
  * 规范交接对象 = 设计稿 §8.1 字段 + kind（原业态）+ storeCount + recentPL。
- * 一期不实现留牌：本常量登记规范形状，chooseIntegMode('keep') 二期启用；
- * 换牌/关店交割时也会按此形状生成 brandHandover 存进 holding，供集成期核对。 */
+ * chooseIntegMode('keep') 按此形状生成交接对象调 brands.acceptHandover；
+ * 换牌/关店交割时也会按此形状生成 brandHandover 存进 holding，供核对。 */
 var ACQ_HANDOVER_FIELDS = [
   'brandId',     // 品牌 id（独立标的为其 market id；对手品牌为 rivals 品牌 id）
   'name',        // 品牌/标的名称
@@ -561,14 +563,14 @@ function acqReserved(what) { return { ok: false, reserved: true, reason: what + 
 function acqBuildHandover(deal, t, storeIds, recentPLC) {
   var h = {};
   var pos = t.reason === 'loss-exit' ? '商圈里的老店面，客流靠老顾客撑着' : t.reason === 'lease-expiry' ? '经营稳定的社区店，位置和口碑都不差' : '老板用心经营多年的店，出品有固定拥趸';
-  h.brandId = t.id; h.name = t.name; h.kind = t.stores[0] ? t.stores[0].kind : '';
+  h.brandId = t.id; h.name = String(t.name || '').replace(/（\d+ 家店）$/, ''); h.kind = t.stores[0] ? t.stores[0].kind : ''; /* 标的名带「（N 家店）」是市场展示后缀，招牌本身不带 */
   h.positioning = pos;
   h.priceIdx = Math.round((0.9 + (t.repEst - 55) / 200) * 100) / 100;
   h.quality = t.repEst;
   h.segAffinity = { office: t.segAffinity.office, student: t.segAffinity.student, family: t.segAffinity.family, tourist: t.segAffinity.tourist };
   h.storeIds = storeIds.slice(); h.storeCount = t.storeCount;
   h.recentPL = typeof recentPLC === 'number' ? (recentPLC > 0 ? 1 : recentPLC < 0 ? -1 : 0) : 0;
-  h.keyPeople = t.stores.map(function (s, i) { return t.name + '·' + s.zone + '店店长'; });
+  h.keyPeople = t.stores.map(function (s, i) { return h.name + '·' + s.zone + '店店长'; });
   h.menuKeep = [];
   h.reviewNote = deal.ddFindings && deal.ddFindings.length ? ('尽调查出：' + deal.ddFindings.map(function (f) { return f.label; }).join('；')) : '尽调未查出问题';
   h.earnoutRef = null;
@@ -648,6 +650,72 @@ function acqCloseRebrand(deal, t) {
   acqFinishClosing(st, deal, t, '换牌并店');
   return { ok: true, dealId: deal.id, mode: 'rebrand', storeIds: newIds, holding: holding };
 }
+/* 留牌交割（v2.24）：原招牌保留、口碑与客群构成零迁移损耗（§8.1），
+ * 不付翻牌装修钱，整合期 90 天（§8.4）。顺序刻意为：先让 brands 接纳
+ * （牌子满员等拒绝发生在动钱之前），再付交割款（付不出则撤下刚接纳的
+ * 牌子，一分不动、牌子不留），最后建店并把真实 storeIds 回写牌子与
+ * holding.brandHandover。接纳时 storeIds 暂空、storeCount 用标的真实
+ * 店数定级，建店后补齐。 */
+function acqCloseKeep(deal, t) {
+  var st = acqState();
+  var day = acqDay();
+  if (!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.brands && GAME.mut.brands.acceptHandover)) {
+    return { ok: false, reason: '多品牌那边还没准备好接这个牌子，先换牌或关店处置。' };
+  }
+  var handover0 = acqBuildHandover(deal, t, [], t.trueEbitdaC);
+  var acc = null;
+  try { acc = GAME.mut.brands.acceptHandover(handover0); } catch (e) { acc = null; }
+  if (!acc || !acc.ok) return { ok: false, reason: (acc && acc.reason) || '这个牌子现在接不进来。' };
+  var brand = acc.brand;
+  var restC = deal.priceC - (deal.depositC || 0);
+  var pay = acqCompanyPayC(restC, '收购交割款：' + t.name, deal.id);
+  if (!pay.ok) {
+    try {
+      var bl = GAME.state.brands && GAME.state.brands.list;
+      if (Array.isArray(bl)) for (var bi = bl.length - 1; bi >= 0; bi--) if (bl[bi] && bl[bi].id === brand.id) bl.splice(bi, 1);
+    } catch (e) {}
+    return pay;
+  }
+  acqDealLedger(deal, 'closing', restC, '交割款（对价余款）');
+  var newIds = [], repInitByStore = {};
+  var maxId = 0;
+  try { (GAME.sel.storeList() || []).forEach(function (s) { if (s && typeof s.id === 'number' && s.id > maxId) maxId = s.id; }); } catch (e) {}
+  var custSt = null;
+  try { if (typeof custState === 'function') custSt = custState(); } catch (e) { custSt = null; }
+  t.stores.forEach(function (s, i) {
+    maxId++;
+    var name = brand.name + '·' + s.zone + '店';
+    try { if (GAME.sel.storeById && (GAME.sel.storeList() || []).some(function (x) { return x.name === name; })) name = brand.name + '·' + s.zone + (i + 1) + '店'; } catch (e) {}
+    var store = {
+      id: maxId, name: name, city: s.city, zone: s.zone, kind: s.kind,
+      revenue: Math.round(s.revYrC / 12 / 100), profit: Math.round(s.ebitdaYrC / 12 / 100),
+      rating: Math.round((3.2 + t.repEst / 60) * 10) / 10, staff: s.staff, status: '营业中',
+      mgr: '', area: s.area, seats: s.seats, open: acqFmtDate(day), lease: '已过户', health: 78, cert: '过户中',
+      acquiredFrom: t.name, acqDealId: deal.id, brandId: brand.id,
+    };
+    var added = null;
+    try { if (GAME.mut && GAME.mut.stores && GAME.mut.stores.add) added = GAME.mut.stores.add(store); } catch (e) {}
+    if (!added) { try { GAME.state.stores.list.push(store); GAME.state.stores.total++; if (s.city === '广州') GAME.state.stores.gz++; else if (GAME.state.stores.byCity) GAME.state.stores.byCity[s.city] = (GAME.state.stores.byCity[s.city] || 0) + 1; } catch (e) {} }
+    newIds.push(store.id);
+    /* 留牌零损耗：rep 取原推估口碑原值、mix 取原客群构成原值，只作初值落点 */
+    var repInit = {}, mixInit = {};
+    ACQ_SEGS.forEach(function (sg) { repInit[sg] = t.repEst; mixInit[sg] = t.segAffinity[sg] || 0; });
+    repInitByStore[store.id] = { rep: repInit, mix: mixInit, baseRep: t.repEst };
+    if (custSt) { custSt.mix[store.id] = mixInit; custSt.rep[store.id] = repInit; }
+  });
+  deal.storeIds = newIds.slice();
+  var handover = acqBuildHandover(deal, t, newIds, t.trueEbitdaC);
+  brand.storeIds = newIds.slice();
+  if (brand.handover) brand.handover.storeIds = newIds.slice();
+  var holding = {
+    dealId: deal.id, storeIds: newIds.slice(), mode: 'keep',
+    integStartDay: day, integEndDay: day + 90, synergy: 0,
+    brandHandover: handover, repInit: repInitByStore, brandId: brand.id,
+  };
+  st.holdings.push(holding);
+  acqFinishClosing(st, deal, t, '留牌经营');
+  return { ok: true, dealId: deal.id, mode: 'keep', storeIds: newIds, holding: holding, brand: brand };
+}
 function acqCloseClose(deal, t, opts) {
   opts = opts || {};
   var st = acqState();
@@ -702,7 +770,7 @@ function acqChooseIntegMode(dealId, mode, opts) {
   if (deal.stage !== '已签约' && deal.stage !== '待并店') return { ok: false, reason: '签约交割后才能定并店方式' };
   var t = acqTargetById(deal.targetRef);
   if (!t) return { ok: false, reason: '标的已经不在市场上了' };
-  if (mode === 'keep') return acqReserved('留牌经营'); // 二期：交接字段已备（ACQ_HANDOVER_FIELDS），BRANDS 接纳侧二期接
+  if (mode === 'keep') return acqCloseKeep(deal, t); // v2.24：留牌进多品牌矩阵（acceptHandover）
   if (mode === 'close') return acqCloseClose(deal, t, opts || {});
   return acqCloseRebrand(deal, t);
 }
@@ -869,7 +937,7 @@ function acqMarketHome(el, B, d) {
       ['在架转让标的', list.length + ' 条', list.length ? '最近一批到 ' + acqFmtDate(st.lastBatchDay + ACQ_PARAMS.refreshDays) + ' 前后更新' : '近期没有合适的转让标的'],
       ['我方进行中交易', openDeals.length + ' 笔', openDeals.length ? '含尽调、待签约与待并店' : '还没有正在谈的收购'],
       ['待付收购款', acqMoneyWanC(acqExposure()), '已签约未交割的定金与余款'],
-      ['已买下的店', st.holdings.reduce(function (n, h) { return n + (h.storeIds ? h.storeIds.length : 0); }, 0) + ' 家', '换牌经营中，关店的不计'],
+      ['已买下的店', st.holdings.reduce(function (n, h) { return n + (h.storeIds ? h.storeIds.length : 0); }, 0) + ' 家', '留牌与换牌经营中，关店的不计'],
     ]) + '<div class="miniCard glass" id="acqBody" style="margin-top:10px"></div>';
   el.innerHTML = html;
   el.querySelectorAll('[data-acqtab]').forEach(function (b) { b.addEventListener('click', function () { acqTab = b.dataset.acqtab; acqMarketHome(el, B, d); }); });
@@ -910,7 +978,7 @@ function acqTabDeals(body, el, B, d) {
     var act = '';
     if (dl.stage === '报价待确认') act = '<button class="actBtn" data-acq-accept="' + dl.id + '">确认成交价</button>';
     if (dl.stage === '已接受') act = '<button class="actBtn" data-acq-sign="' + dl.id + '">签约付定金</button>';
-    if (dl.stage === '已签约' || dl.stage === '待并店') act = '<button class="actBtn" data-acq-rebrand="' + dl.id + '">换牌行无疆</button><button class="actBtn red" data-acq-close="' + dl.id + '" style="margin-left:5px">关店处置</button>';
+    if (dl.stage === '已签约' || dl.stage === '待并店') act = '<button class="actBtn" data-acq-keep="' + dl.id + '">留牌经营</button><button class="actBtn" data-acq-rebrand="' + dl.id + '" style="margin-left:5px">换牌行无疆</button><button class="actBtn red" data-acq-close="' + dl.id + '" style="margin-left:5px">关店处置</button>';
     if (['接洽中', '尽调中', '已尽调', '报价待确认', '已接受'].indexOf(dl.stage) >= 0) act += '<button class="actBtn red" data-acq-walk="' + dl.id + '" style="margin-left:5px">放弃</button>';
     var rec = dl.stage === '已交割' ? acqReconcile(dl.id) : null;
     return '<tr><td><b>' + acqEsc(name) + '</b><br><span style="color:var(--mut);font-size:11.5px">' + acqFmtDate(dl.createdDay) + ' 开始谈</span></td>' +
@@ -921,6 +989,7 @@ function acqTabDeals(body, el, B, d) {
   body.innerHTML = '<h4>我方交易</h4>' + (st.deals.length ? '<table class="pl"><tr><th>标的</th><th>谈到哪一步</th><th>尽调查出的情况</th><th class="r">成交价 / 定金</th><th class="r">对账</th><th></th></tr>' + rows + '</table>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有谈过收购，先去转让市场看看在架的店。</div>');
   body.querySelectorAll('[data-acq-accept]').forEach(function (b) { b.addEventListener('click', function () { GAME.mut.acquire.acceptDeal(b.dataset.acqAccept); acqMarketHome(el, B, d); }); });
   body.querySelectorAll('[data-acq-sign]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.signDeal(b.dataset.acqSign); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
+  body.querySelectorAll('[data-acq-keep]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqKeep, 'keep'); if (typeof toastMsg === 'function') toastMsg(r.ok ? '留牌经营定下来了，原招牌照常开；去多品牌那边给这个牌子定个负责人。' : r.reason); acqMarketHome(el, B, d); }); });
   body.querySelectorAll('[data-acq-rebrand]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqRebrand, 'rebrand'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
   body.querySelectorAll('[data-acq-close]').forEach(function (b) { b.addEventListener('click', function () { var r = GAME.mut.acquire.chooseIntegMode(b.dataset.acqClose, 'close'); if (!r.ok && typeof toastMsg === 'function') toastMsg(r.reason); acqMarketHome(el, B, d); }); });
   body.querySelectorAll('[data-acq-walk]').forEach(function (b) { b.addEventListener('click', function () { GAME.mut.acquire.walkAway(b.dataset.acqWalk); acqMarketHome(el, B, d); }); });
@@ -932,7 +1001,7 @@ function acqTabAssets(body, el, B, d) {
     var p = acqIntegProgress(h.dealId);
     var deal = acqDealById(h.dealId);
     var tname = deal ? deal.targetRef : '';
-    return '<tr><td>' + acqEsc(h.brandHandover ? h.brandHandover.name : tname) + '</td><td>' + (h.mode === 'rebrand' ? '换牌行无疆' : '已关店处置') + '</td>' +
+    return '<tr><td>' + acqEsc(h.brandHandover ? h.brandHandover.name : tname) + '</td><td>' + (h.mode === 'keep' ? '留牌经营' : h.mode === 'rebrand' ? '换牌行无疆' : '已关店处置') + '</td>' +
       '<td class="r">' + (h.storeIds || []).length + ' 家</td><td class="r">' + (p ? Math.round(p.progress * 100) + '%' : '—') + '</td>' +
       '<td>' + acqFmtDate(h.integStartDay) + ' 交割</td></tr>';
   }).join('');

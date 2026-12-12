@@ -28,8 +28,9 @@
  * 盘出（90 天没来记沉睡、180 天记流失先不打扰），召回发券真花钱、
  * 14 天窗口内回店的人真消费记账；店群按城市分组，新品预告 / 群专享价 /
  * 接龙订餐三件事真花钱、真进各店账，口碑只走 addImpulse campaign 口。
- * 节日日历 / 专享位 / 流失预警仍未做：calendar / churnWatch 只建空结构，
- * 对应 mut 只登记排期或返回未开放，不产生任何效果。
+ * v2.24 流失预警工单 + 节日日历做实：30–89 天没来的银卡以上会员进
+ *   预警池、生成回访工单（90 天以上归沉睡召回、180 天以上先不打扰，
+ *   边界不重叠）；节日按真实日期提前排期活动、到期结算。专享位仍未做。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -136,6 +137,66 @@ var MEMB_PARAMS = {
   opsStoredPay: 500, opsStoredGift: 60, opsStoredJoinRate: 0.002, opsStoredCooldownDays: 30,
   opsPointsRedeemRate: 0.25, opsPointsMinOutstanding: 10000, opsPointsCooldownDays: 14,
   opsRefundRate: 0.005, opsRefundMin: 5000, opsRefundMax: 50000, opsRefundCooldownDays: 7,
+  /* v2.24 流失预警定案数值（依据写在此处，函数内不散写）：
+   * 边界——30–89 天没来记「快要不来」进预警池，90 天起归沉睡召回
+   *   （v2.23），180 天起先不打扰；只给银卡以上建单（稿 §8.3 金/黑金
+   *   为主，扩到银卡因其已是付费常客；注册会员滑入沉睡后由召回覆盖，
+   *   不为低价值批次占客服人力）。预警池存量按稳态推导：每天滑向
+   *   沉睡的人数 = 活跃人数 × sleepInflowRate，这些人穿过 30–89 天
+   *   窗口要 60 天，故池存量 = 日流入 × 60，与沉睡池同源同口径；
+   *   逐日流入同率、流出为池的六十分之一（窗口均匀分布），池子稳住。
+   * 工单——每 7 天扫一轮，池里满 40 人的批次建一张单，一单最多
+   *   600 人（客服一周认真回访的量级），同批次同时只有一张未结单，
+   *   结单后歇 21 天才再建；待处理 7 天没人派单就真沉下去（人进
+   *   沉睡池）；同一天最多派 3 单（客服人力上限）。
+   * 挽回——人还没睡着，挽回率远高于沉睡召回的 5%–12%：发专属券
+   *   银/金/黑金 38%/46%/55%（等级越高越认店），电话回访便宜但
+   *   只有券的六成五效果，请来试吃最贵、效果一点二倍（封顶 75%）；
+   *   同一批人每挽回过一次，下次效果打八折。触达费电话 ¥1.2/人、
+   *   发券 ¥0.8/人（同召回）、试吃 ¥3/人招呼 + 回来的人每人 ¥35
+   *   试吃食材；券面同召回（银 15/金 25/黑金 40）只按回来的人
+   *   预提。回来的人 7 天窗口内消费同召回客单，食材三成二。
+   *   工单结论：回来的人过半记「已挽回」，否则记「没挽回」，人数
+   *   都写在单上；没回来的人进沉睡池，回来的人离开预警池。 */
+  churnWindowDays: 60,              // 30–89 天预警窗口长度
+  churnTiers: ['silver', 'gold', 'black'],
+  churnScanDays: 7, churnMinTicket: 40, churnTicketCap: 600,
+  churnDueDays: 7, churnSettleDays: 7, churnBatchRestDays: 21,
+  churnDispatchPerDay: 3, churnDecay: 0.8,
+  churnBaseRate: { silver: 0.38, gold: 0.46, black: 0.55 },
+  churnKinds: {
+    call:    { name: '电话回访', touchEach: 1.2, rateMult: 0.65, coupon: false, tastingEach: 0 },
+    coupon:  { name: '发专属券', touchEach: 0.8, rateMult: 1,    coupon: true,  tastingEach: 0 },
+    tasting: { name: '请来试吃', touchEach: 3,   rateMult: 1.2,  coupon: false, tastingEach: 35 },
+  },
+  /* v2.24 节日日历定案数值：
+   * 日期——store.js 只有日期锚点（第 1 天 = 2026-05-04），没有节日
+   *   表；节点日期按 MEMBER 稿 §7.1 节点表落，农历三节与 capital
+   *   假日表同口径（2027 春节 2/6、端午 6/9、中秋 9/15），全部经
+   *   membDateOf 锚点换算成游戏天，不另造一套日期。2029 年起农历
+   *   节沿用 2028 年月日近似（注释标明，与 capital 近似口径同例）。
+   * 排期窗口——提前 3–90 天可排（太近来不及备货排班，太远菜单与
+   *   人手都定不下来）；同一节点只排一场；两个节日相隔不到 7 天
+   *   不能同时排（备货人手撞期，如劳动节与品牌日只能选一个）；
+   *   同时最多排 3 场未办的活动。排期即付钱（物料与宣传预付），
+   *   节日当天结算；取消：提前 7 天以上全额退，提前 3–6 天退一半
+   *   （物料已备），3 天内不能取消。
+   * 档位——热闹一下 ¥12,000 / 认真办 ¥30,000（同入会活动一期）/
+   *   大办一场 ¥60,000；效果按节点热度缩放（春节/国庆/品牌日 1.3，
+   *   元旦/劳动节/中秋 1.15，清明 0.8，其余 1.0）：新会员
+   *   300/700/1,400 人，会员节日消费 ¥18,000/42,000/90,000
+   *   （食材三成二），让利 ¥2,000/5,000/12,000 记让利账，沉睡
+   *   老会员顺带回来 40/100/220 人（按结算时沉睡池封顶）。
+   *   净现金大体打平，赚的是新会员与人气，不做印钞机。
+   * 叠加口径——节日活动与召回/店群/运营台可叠加（找的人不同）；
+   *   沉睡回店人数结算时按当时池子封顶，与召回不重复算人。 */
+  festPlanMinDays: 3, festPlanMaxDays: 90, festMaxPlanned: 3, festGapDays: 7,
+  festCancelFullDays: 7,
+  festTiers: {
+    light:    { name: '热闹一下', cost: 12000, enroll: 300,  spend: 18000, concession: 2000,  sleepBack: 40,  impulse: 0.8 },
+    standard: { name: '认真办',   cost: 30000, enroll: 700,  spend: 42000, concession: 5000,  sleepBack: 100, impulse: 1.5 },
+    grand:    { name: '大办一场', cost: 60000, enroll: 1400, spend: 90000, concession: 12000, sleepBack: 220, impulse: 2.5 },
+  },
   graceDays: 30,                    // 稿 §11：接管 / 读档后 30 天只演化不惩罚
   storedPayShareSeed: 0.25,         // 日结推导口径：会员消费中经储值支付的种子占比（推导用，集中于此）
   logCap: 120,                      // 会员大事记上限（稿 §2.1）
@@ -293,6 +354,7 @@ function memberState() {
   if (typeof st.seq !== 'number') st.seq = 0;
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   membPhase2Ensure(st); // v2.23：沉睡池 / 召回 / 店群字段懒补齐（旧档可读）
+  membChurnCalEnsure(st); // v2.24：预警池 / 工单 / 节日排期懒补齐（旧档可读）
   return st;
 }
 /* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
@@ -387,7 +449,11 @@ function membStoredCoverage() { /* 覆盖倍数 = 现金 ÷ 储值余额 */
 }
 function membConcessionMonth() { return membR2(memberState().concession.monthYuan); }
 function membSleepCount() { return memberState().sleep.reduce(function (n, b) { return n + (b.count || 0); }, 0); }
-function membChurnCount() { return memberState().churnWatch.reduce(function (n, b) { return n + (b.count || 0); }, 0); }
+function membChurnCount() { /* 未结工单上的人数（待处理 + 处理中） */
+  return memberState().churnWatch.reduce(function (n, t) {
+    return n + ((t.state === '待处理' || t.state === '处理中') ? (t.count || 0) : 0);
+  }, 0);
+}
 /* 沉睡分档（只读）：能请回来的人按等级拆 + 太久没来先不打扰的人 */
 function membSleepBands() {
   var st = memberState();
@@ -783,6 +849,7 @@ function memberDayTick(day) {
     membProcessRefunds(st, d);
     membEvalTiers(st, d);
     membSleepDayTick(st, d);   // v2.23：沉睡池逐日演化 + 召回窗口到期结算 + 店群凉热
+    membChurnCalDayTick(st, d); // v2.24：预警池演化/建单/工单到期 + 节日活动结算
     st._day = d;
   }
   membSyncCustomers(st);
@@ -1382,11 +1449,532 @@ function membCommunityAction(storeIdOrCity, kind) {
       (plan.spend > 0 ? '，回来吃饭花了 ' + membMoney(plan.spend) : ''),
   };
 }
-function membChurnTask(batchId) { return { ok: false, phase: 2, reason: '流失预警二期开放' }; }
-function membCalendarPlan(nodeId, budget) {
+/* ================= v2.24 流失预警工单 =================
+ * 边界：30–89 天没来的银卡以上会员进预警池（快要不来的人），90 天起
+ * 归 v2.23 沉睡召回，180 天起先不打扰，两边不重复找人。预警池逐日
+ * 演化、每周扫一轮建回访工单；派单真花钱，7 天后结算：回来的人
+ * 离开预警池并真消费，没回来的人进沉睡池。人数确定性推导。 */
+function membActiveCount(st, seg, tier) {
+  var cell = membCell(st, seg, tier);
+  var b = st.sleep.filter(function (x) { return x.id === seg + '|' + tier; })[0];
+  return Math.max(0, cell.n - (b ? (b.count || 0) + (b.lost || 0) : 0));
+}
+function membChurnPoolSeedCount(st, seg, tier) {
+  return Math.round(membActiveCount(st, seg, tier) * (MEMB_PARAMS.sleepInflowRate[tier] || 0) * MEMB_PARAMS.churnWindowDays);
+}
+function membChurnCalEnsure(st) {
+  if (!Array.isArray(st.churnWatch)) st.churnWatch = [];
+  if (!Array.isArray(st.calendar)) st.calendar = [];
+  /* 旧桩排期没有节日日期、没花过钱，作废处理，不冒充已排活动 */
+  st.calendar.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    if (typeof e.festDay !== 'number' && e.planState === '已排期') { e.planState = '已取消'; e.legacy = true; }
+    if (typeof e.budget !== 'number') e.budget = 0;
+  });
+  if (typeof st.calSeq !== 'number') st.calSeq = st.calendar.length;
+  var fresh = !st.churn || typeof st.churn !== 'object';
+  if (fresh) {
+    st.churn = {
+      seq: 0, lastScanDay: -10000, dispatchDay: -10000, dispatchCount: 0,
+      runs: 0, rescuedTotal: 0, lostTotal: 0, spendTotal: 0, pool: {},
+    };
+    MEMB_SEGS.forEach(function (sg) {
+      MEMB_PARAMS.churnTiers.forEach(function (t) {
+        st.churn.pool[sg + '|' + t] = {
+          seg: sg, tier: t, count: membChurnPoolSeedCount(st, sg, t),
+          attempts: 0, lastSettledDay: -10000,
+        };
+      });
+    });
+    membChurnScan(st, membDay()); // 开局盘点：已有快要不来的人先建单
+  }
+  ['seq', 'runs', 'rescuedTotal', 'lostTotal', 'spendTotal', 'dispatchCount'].forEach(function (k) {
+    if (typeof st.churn[k] !== 'number') st.churn[k] = 0;
+  });
+  ['lastScanDay', 'dispatchDay'].forEach(function (k) {
+    if (typeof st.churn[k] !== 'number') st.churn[k] = -10000;
+  });
+  if (!st.churn.pool || typeof st.churn.pool !== 'object') st.churn.pool = {};
+  MEMB_SEGS.forEach(function (sg) {
+    MEMB_PARAMS.churnTiers.forEach(function (t) {
+      var p = st.churn.pool[sg + '|' + t];
+      if (!p) { st.churn.pool[sg + '|' + t] = { seg: sg, tier: t, count: 0, attempts: 0, lastSettledDay: -10000 }; return; }
+      if (typeof p.count !== 'number' || p.count < 0) p.count = 0;
+      if (typeof p.attempts !== 'number') p.attempts = 0;
+      if (typeof p.lastSettledDay !== 'number') p.lastSettledDay = -10000;
+    });
+  });
+  st.churnWatch.forEach(function (t) {
+    if (!t || typeof t !== 'object') return;
+    if (!t.state) t.state = '待处理';
+    if (typeof t.count !== 'number' || t.count < 0) t.count = 0;
+    if (typeof t.createdDay !== 'number') t.createdDay = membDay();
+    if (typeof t.dueDay !== 'number') t.dueDay = t.createdDay + MEMB_PARAMS.churnDueDays;
+  });
+  return st;
+}
+function membChurnOpenTicket(st, batchId) {
+  return st.churnWatch.filter(function (t) {
+    return t.batchId === batchId && (t.state === '待处理' || t.state === '处理中');
+  })[0] || null;
+}
+function membChurnScan(st, day) {
+  var P = MEMB_PARAMS;
+  st.churn.lastScanDay = day;
+  var created = [];
+  ['black', 'gold', 'silver'].forEach(function (tier) {
+    MEMB_SEGS.forEach(function (sg) {
+      var batchId = sg + '|' + tier;
+      var pool = st.churn.pool[batchId];
+      if (!pool || pool.count < P.churnMinTicket) return;
+      if (membChurnOpenTicket(st, batchId)) return;
+      if (day - pool.lastSettledDay < P.churnBatchRestDays) return;
+      st.churn.seq += 1;
+      var ticket = {
+        id: 'churn-' + st.churn.seq, batchId: batchId, seg: sg, tier: tier,
+        count: Math.min(pool.count, P.churnTicketCap),
+        createdDay: day, dueDay: day + P.churnDueDays, state: '待处理',
+        kind: null, dispatchDay: null, settleDay: null, settledDay: null,
+        targeted: 0, rescued: 0, unrescued: 0, cost: 0, coupon: 0, spend: 0, food: 0,
+      };
+      st.churnWatch.push(ticket);
+      created.push(ticket);
+    });
+  });
+  /* 工单只留最近 60 张，未结的永不丢 */
+  while (st.churnWatch.length > 60) {
+    var idx = -1;
+    for (var i = 0; i < st.churnWatch.length; i++) {
+      if (st.churnWatch[i].state !== '待处理' && st.churnWatch[i].state !== '处理中') { idx = i; break; }
+    }
+    if (idx < 0) break;
+    st.churnWatch.splice(idx, 1);
+  }
+  return created;
+}
+function membChurnTickets() {
   var st = memberState();
-  st.calendar.push({ nodeId: nodeId, day: membDay(), planState: '已排期', budget: membR2(budget || 0), activityId: null });
-  return { ok: true, phase: 2, note: '排期已记下，节日战役二期开放' };
+  return st.churnWatch.slice().sort(function (a, b) {
+    var open = function (t) { return (t.state === '待处理' || t.state === '处理中') ? 0 : 1; };
+    if (open(a) !== open(b)) return open(a) - open(b);
+    return (b.createdDay || 0) - (a.createdDay || 0);
+  });
+}
+function membChurnFind(idOrBatch) {
+  var st = memberState();
+  var byId = st.churnWatch.filter(function (t) { return t.id === idOrBatch; })[0];
+  if (byId) return byId;
+  return membChurnOpenTicket(st, idOrBatch);
+}
+function membChurnPlan(idOrBatch, kind) {
+  kind = kind || 'coupon';
+  var def = MEMB_PARAMS.churnKinds[kind];
+  if (!def) return null;
+  var st = memberState();
+  var t = membChurnFind(idOrBatch);
+  if (!t) return null;
+  var pool = st.churn.pool[t.batchId] || { count: t.count, attempts: 0 };
+  var targeted = Math.min(t.count, pool.count);
+  var rate = Math.min(0.75, (MEMB_PARAMS.churnBaseRate[t.tier] || 0.38) * def.rateMult *
+    Math.pow(MEMB_PARAMS.churnDecay, pool.attempts || 0));
+  var rescued = Math.floor(targeted * rate);
+  var touch = Math.round(targeted * def.touchEach);
+  var coupon = def.coupon ? rescued * (MEMB_PARAMS.recallCoupon[t.tier] || 15) : 0;
+  var tasting = rescued * (def.tastingEach || 0);
+  var spend = rescued * (MEMB_PARAMS.recallTicket[t.tier] || 55);
+  return {
+    ticketId: t.id, batchId: t.batchId, seg: t.seg, tier: t.tier,
+    segName: MEMB_SEG_NAMES[t.seg], tierName: MEMB_TIER_NAMES[t.tier],
+    kind: kind, kindName: def.name, state: t.state, dueDay: t.dueDay,
+    targeted: targeted, rate: Math.round(rate * 10000) / 10000,
+    rescued: rescued, unrescued: targeted - rescued,
+    touch: touch, coupon: coupon, tasting: tasting, upfront: touch + coupon + tasting,
+    spend: spend, food: Math.round(spend * MEMB_PARAMS.foodCostRate),
+    settleDays: MEMB_PARAMS.churnSettleDays,
+  };
+}
+function membChurnPreview(idOrBatch, kind) {
+  kind = kind || 'coupon';
+  if (!MEMB_PARAMS.churnKinds[kind]) return { ok: false, reason: '没这种招呼法子' };
+  var plan = membChurnPlan(idOrBatch, kind);
+  if (!plan) return { ok: false, reason: '没这张回访单' };
+  var st = memberState();
+  if (plan.state === '处理中') return { ok: false, plan: plan, reason: '这张单已经派下去了，客服正在招呼，等结果就行' };
+  if (plan.state !== '待处理') return { ok: false, plan: plan, reason: '这张单已经结了' };
+  if (!(plan.targeted > 0)) return { ok: false, plan: plan, reason: '这批人已经自己回来或沉下去了，这张单不用再派' };
+  var day = membDay();
+  if (st.churn.dispatchDay === day && st.churn.dispatchCount >= MEMB_PARAMS.churnDispatchPerDay) {
+    return { ok: false, plan: plan, reason: '客服今天已经派了 ' + MEMB_PARAMS.churnDispatchPerDay + ' 张单，忙不过来了，明天再派' };
+  }
+  if (membCash() < plan.upfront) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，招呼这批人要先花 ' + membMoney(plan.upfront) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membChurnConfirmText(idOrBatch, kind) {
+  var plan = membChurnPlan(idOrBatch, kind);
+  if (!plan) return '';
+  var how = plan.kind === 'call' ? '挨个打电话问候、听听人家为啥不来了'
+    : (plan.kind === 'tasting' ? '请人家来尝新菜，店长亲自招呼' : '发一张专属回店券，再让店员招呼一声');
+  return '派客服招呼' + plan.segName + '里的' + plan.tierName + '？\n' +
+    '这批 ' + plan.targeted.toLocaleString() + ' 人一个多月没来了，' + how + '，先花 ' + membMoney(plan.upfront) + ' 现金' +
+    (plan.coupon > 0 ? '（招呼人的开销 ' + membMoney(plan.touch) + '，券只算真回来的人 ' + membMoney(plan.coupon) + '）' : '') +
+    (plan.tasting > 0 ? '（招呼人的开销 ' + membMoney(plan.touch) + '，试吃只算真回来的人 ' + membMoney(plan.tasting) + '）' : '') + '。\n' +
+    '预计 ' + plan.settleDays + ' 天里约 ' + plan.rescued.toLocaleString() + ' 人回来，回来的人大约花 ' + membMoney(plan.spend) + '，食材约 ' + membMoney(plan.food) + '。\n' +
+    '没回来的约 ' + plan.unrescued.toLocaleString() + ' 人就真成了久没来的老会员，之后只能发回店券慢慢请。';
+}
+function membChurnTask(idOrBatch, kind) {
+  var pre = membChurnPreview(idOrBatch, kind);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  var t = membChurnFind(plan.ticketId);
+  var paid = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      paid = GAME.mut.money.spend(plan.upfront, '回访快要不来的老会员（' + plan.kindName + '）');
+    }
+  } catch (e) { paid = false; }
+  if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，这张单先不派了' };
+  var day = membDay();
+  t.state = '处理中';
+  t.kind = plan.kind; t.dispatchDay = day; t.settleDay = day + plan.settleDays;
+  t.targeted = plan.targeted; t.rescued = plan.rescued; t.unrescued = plan.unrescued;
+  t.cost = plan.upfront; t.coupon = plan.coupon; t.spend = plan.spend; t.food = plan.food;
+  var pool = st.churn.pool[t.batchId];
+  if (pool) pool.attempts += 1;
+  if (st.churn.dispatchDay !== day) { st.churn.dispatchDay = day; st.churn.dispatchCount = 0; }
+  st.churn.dispatchCount += 1;
+  st.churn.runs += 1;
+  st.churn.spendTotal += plan.upfront;
+  membLog(st, '回访老会员', '派客服' + plan.kindName + '招呼' + plan.segName + '里 ' + plan.targeted.toLocaleString() + ' 位' + plan.tierName + '，先花 ' + membMoney(plan.upfront) + '，等这 ' + plan.settleDays + ' 天看回来多少');
+  return {
+    ok: true, plan: plan, ticketId: t.id,
+    note: '已经派下去了，预计 ' + plan.settleDays + ' 天里约 ' + plan.rescued.toLocaleString() + ' 人回来',
+  };
+}
+/* 没回来的人进沉睡池（之后归召回找），回来的人离开预警池 */
+function membChurnCloseTicket(st, t, day, rescued, spend, food, coupon) {
+  var pool = st.churn.pool[t.batchId];
+  var targeted = t.targeted > 0 ? t.targeted : t.count;
+  var unrescued = Math.max(0, targeted - rescued);
+  if (pool) {
+    pool.count = Math.max(0, pool.count - targeted);
+    pool.lastSettledDay = day;
+  }
+  if (unrescued > 0) {
+    var b = st.sleep.filter(function (x) { return x.id === t.batchId; })[0];
+    if (b) b.count += unrescued;
+  }
+  t.rescued = rescued; t.unrescued = unrescued;
+  t.state = (targeted > 0 && rescued * 2 >= targeted) ? '已挽回' : '没挽回';
+  t.settledDay = day;
+  st.churn.rescuedTotal += rescued;
+  st.churn.lostTotal += unrescued;
+  if (spend > 0) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
+        GAME.mut.money.earn(spend, '老会员被招呼回来消费');
+        if (food > 0) GAME.mut.money.spend(food, '老会员回来消费食材');
+      }
+    } catch (e) {}
+    var realPaid = Math.max(0, spend - (coupon || 0));
+    if (realPaid > 0) membSettleSpend(t.seg, t.tier, realPaid, {});
+  }
+  membSyncCustomers(st);
+  return t;
+}
+function membChurnSettleTicket(st, t, day) {
+  if (!t || t.state !== '处理中') return null;
+  membChurnCloseTicket(st, t, day, t.rescued || 0, t.spend || 0, t.food || 0, t.coupon || 0);
+  membLog(st, '回访老会员', MEMB_SEG_NAMES[t.seg] + '里那批' + MEMB_TIER_NAMES[t.tier] + '招呼完了，' +
+    t.rescued.toLocaleString() + ' 人回来了' + (t.spend > 0 ? '，花了 ' + membMoney(t.spend) : '') +
+    (t.unrescued > 0 ? '，另有 ' + t.unrescued.toLocaleString() + ' 人没回来，成了久没来的老会员' : ''));
+  return t;
+}
+function membChurnExpireTicket(st, t, day) {
+  if (!t || t.state !== '待处理') return null;
+  t.targeted = t.count;
+  membChurnCloseTicket(st, t, day, 0, 0, 0, 0);
+  membLog(st, '回访老会员', MEMB_SEG_NAMES[t.seg] + '里 ' + t.unrescued.toLocaleString() + ' 位' + MEMB_TIER_NAMES[t.tier] +
+    '一个多月没来、又没人招呼，真成了久没来的老会员');
+  return t;
+}
+
+/* ================= v2.24 节日日历 =================
+ * 节点日期按稿 §7.1 落、经 membDateOf 锚点换算（store.js 只有锚点，
+ * 农历三节与 capital 假日表同口径）；排期即付钱，节日当天结算新会员、
+ * 会员消费、让利与沉睡回店，取消按提前天数退钱。 */
+var MEMB_LUNAR = {
+  spring:    { 2026: '02-17', 2027: '02-06', 2028: '01-26' },
+  duanwu:    { 2026: '06-19', 2027: '06-09', 2028: '05-28' },
+  midautumn: { 2026: '09-25', 2027: '09-15', 2028: '10-03' },
+};
+var MEMB_FEST_NODES = [
+  { key: 'newyear', name: '元旦', md: '01-01', heat: 1.15, segs: ['family'], blurb: '跨年套餐，家里人出来吃一顿好的' },
+  { key: 'spring', name: '春节', lunar: 'spring', heat: 1.3, segs: ['family'], blurb: '年夜饭和年货礼盒，提前把桌订出去' },
+  { key: 'lantern', name: '元宵', lunar: 'spring', plus: 14, heat: 1, segs: ['family'], blurb: '汤圆甜品，哄家里人再来一趟' },
+  { key: 'qingming', name: '清明', md: '04-05', heat: 0.8, segs: ['family'], blurb: '青团时令菜，小量备、别压货' },
+  { key: 'labor', name: '劳动节', md: '05-01', heat: 1.15, segs: ['tourist', 'family'], blurb: '游客多，招牌菜摆到前面' },
+  { key: 'brand', name: '品牌日', md: '05-04', heat: 1.3, segs: ['family', 'office'], blurb: '行无疆店庆，老会员答谢' },
+  { key: 'duanwu', name: '端午', lunar: 'duanwu', heat: 1, segs: ['family'], blurb: '粽子礼盒和家庭套餐' },
+  { key: 'school', name: '开学季', md: '09-01', heat: 1, segs: ['student'], blurb: '学生回来了，小额储值和接龙订餐' },
+  { key: 'midautumn', name: '中秋', lunar: 'midautumn', heat: 1.15, segs: ['family'], blurb: '月饼和团圆宴，包间先留给老会员' },
+  { key: 'national', name: '国庆', md: '10-01', heat: 1.3, segs: ['tourist', 'family'], blurb: '游客和家里人一起涌进来，全年最忙的几天' },
+  { key: 'newyeargoods', name: '年货节', md: '12-20', heat: 1, segs: ['family'], blurb: '礼盒与年夜饭预订，接力春节' },
+];
+function membFestDayOf(node, year) {
+  var md = node.md;
+  if (node.lunar) md = MEMB_LUNAR[node.lunar][year] || MEMB_LUNAR[node.lunar][2028]; // 2029 年起沿用 2028 年月日近似
+  var parts = md.split('-');
+  var utc = Date.UTC(year, (+parts[0]) - 1, +parts[1]);
+  var base = Date.UTC(2026, 4, 4); // 第 1 天 = 2026-05-04（store.js 锚点）
+  return 1 + Math.round((utc - base) / 86400000) + (node.plus || 0);
+}
+function membFestNodeById(nodeId) {
+  if (typeof nodeId !== 'string') return null;
+  var i = nodeId.lastIndexOf('-');
+  if (i < 0) return null;
+  var key = nodeId.slice(0, i), year = +nodeId.slice(i + 1);
+  if (!(year > 2000)) return null;
+  var node = MEMB_FEST_NODES.filter(function (n) { return n.key === key; })[0];
+  if (!node) return null;
+  return { node: node, year: year, nodeId: nodeId, festDay: membFestDayOf(node, year) };
+}
+function membFestNodes(count) {
+  var st = memberState();
+  var day = membDay();
+  var year = membDateOf(day).getFullYear();
+  var out = [];
+  [year - 1, year, year + 1, year + 2].forEach(function (y) {
+    MEMB_FEST_NODES.forEach(function (node) {
+      var festDay = membFestDayOf(node, y);
+      if (festDay < day) return;
+      var nodeId = node.key + '-' + y;
+      var entry = st.calendar.filter(function (e) {
+        return e.nodeId === nodeId && (e.planState === '已排期' || e.planState === '已办完');
+      })[0] || null;
+      out.push({
+        nodeId: nodeId, key: node.key, name: node.name, year: y,
+        festDay: festDay, daysLeft: festDay - day, heat: node.heat,
+        segs: node.segs.slice(), blurb: node.blurb,
+        planState: entry ? entry.planState : '未排期',
+        tier: entry ? entry.tier : null, entryId: entry ? entry.id : null,
+      });
+    });
+  });
+  out.sort(function (a, b) { return a.festDay - b.festDay; });
+  return out.slice(0, count || 5);
+}
+function membFestTierOf(tierOrBudget) {
+  if (typeof tierOrBudget === 'string' && MEMB_PARAMS.festTiers[tierOrBudget]) return tierOrBudget;
+  if (typeof tierOrBudget === 'number') { // 旧签名 budget：按预算能办的最高一档
+    if (tierOrBudget >= MEMB_PARAMS.festTiers.grand.cost) return 'grand';
+    if (tierOrBudget >= MEMB_PARAMS.festTiers.standard.cost) return 'standard';
+    return 'light';
+  }
+  return 'standard';
+}
+function membFestPlan(nodeId, tierOrBudget) {
+  var hit = membFestNodeById(nodeId);
+  if (!hit) return null;
+  var tier = membFestTierOf(tierOrBudget);
+  var def = MEMB_PARAMS.festTiers[tier];
+  var heat = hit.node.heat;
+  var spend = Math.round(def.spend * heat);
+  return {
+    nodeId: nodeId, name: hit.node.name, year: hit.year, festDay: hit.festDay,
+    daysLeft: hit.festDay - membDay(), blurb: hit.node.blurb, segs: hit.node.segs.slice(),
+    tier: tier, tierName: def.name, cost: def.cost,
+    enroll: Math.round(def.enroll * heat), spend: spend,
+    food: Math.round(spend * MEMB_PARAMS.foodCostRate),
+    concession: Math.round(def.concession * heat),
+    sleepBack: Math.round(def.sleepBack * heat), impulse: def.impulse,
+  };
+}
+function membFestPreview(nodeId, tierOrBudget) {
+  if (typeof tierOrBudget === 'string' && !MEMB_PARAMS.festTiers[tierOrBudget]) {
+    return { ok: false, reason: '没这一档办法' };
+  }
+  var plan = membFestPlan(nodeId, tierOrBudget);
+  if (!plan) return { ok: false, reason: '没这个节日' };
+  var st = memberState();
+  var P = MEMB_PARAMS;
+  if (plan.daysLeft < 0) return { ok: false, plan: plan, reason: plan.name + '已经过了' };
+  if (plan.daysLeft < P.festPlanMinDays) {
+    return { ok: false, plan: plan, reason: '离' + plan.name + '只有 ' + plan.daysLeft + ' 天，来不及备货排班了' };
+  }
+  if (plan.daysLeft > P.festPlanMaxDays) {
+    return { ok: false, plan: plan, reason: '离' + plan.name + '还有 ' + plan.daysLeft + ' 天，提前 ' + P.festPlanMaxDays + ' 天内再排，菜单和人手那时才定得下来' };
+  }
+  var planned = st.calendar.filter(function (e) { return e.planState === '已排期'; });
+  if (planned.some(function (e) { return e.nodeId === nodeId; })) {
+    return { ok: false, plan: plan, reason: plan.name + '已经排过活动了，一场就够，别重复花钱' };
+  }
+  if (planned.length >= P.festMaxPlanned) {
+    return { ok: false, plan: plan, reason: '已经排了 ' + P.festMaxPlanned + ' 场还没办的活动，先办完一场再排' };
+  }
+  var clash = planned.filter(function (e) { return Math.abs(e.festDay - plan.festDay) < P.festGapDays; })[0];
+  if (clash) {
+    return { ok: false, plan: plan, reason: clash.name + '和' + plan.name + '挨得太近，备货人手撞期，只能选一个办' };
+  }
+  if (membCash() < plan.cost) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，' + plan.name + plan.tierName + '要先花 ' + membMoney(plan.cost) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membFestConfirmText(nodeId, tierOrBudget) {
+  var plan = membFestPlan(nodeId, tierOrBudget);
+  if (!plan) return '';
+  return plan.name + '活动' + plan.tierName + '？\n' +
+    membFmtDate(plan.festDay) + '就是' + plan.name + '（还有 ' + plan.daysLeft + ' 天），' + plan.blurb + '。\n' +
+    '现在先花 ' + membMoney(plan.cost) + ' 现金备货和宣传；到那天预计新来约 ' + plan.enroll.toLocaleString() + ' 位会员，' +
+    '会员节日消费约 ' + membMoney(plan.spend) + '（食材约 ' + membMoney(plan.food) + '），让利约 ' + membMoney(plan.concession) + '，' +
+    '久没来的老会员约 ' + plan.sleepBack.toLocaleString() + ' 人顺带回来。\n' +
+    '想改主意：提前 ' + MEMB_PARAMS.festCancelFullDays + ' 天以上取消全额退，提前 3–6 天退一半，3 天内退不了。';
+}
+function membCalendarPlan(nodeId, tierOrBudget) {
+  var pre = membFestPreview(nodeId, tierOrBudget);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan;
+  var paid = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      paid = GAME.mut.money.spend(plan.cost, plan.name + '会员活动备货与宣传');
+    }
+  } catch (e) { paid = false; }
+  if (!paid) return { ok: false, plan: plan, reason: '现金没付出去，这场活动先不排了' };
+  st.calSeq += 1;
+  var entry = {
+    id: 'cal-' + st.calSeq, nodeId: plan.nodeId, name: plan.name, year: plan.year,
+    day: membDay(), festDay: plan.festDay, planState: '已排期',
+    budget: plan.cost, tier: plan.tier, activityId: 'cal-' + st.calSeq,
+    enroll: plan.enroll, spend: plan.spend, food: plan.food,
+    concession: plan.concession, sleepBack: plan.sleepBack,
+    settledDay: null, refund: 0, result: null,
+  };
+  st.calendar.push(entry);
+  while (st.calendar.length > 48) {
+    var idx = -1;
+    for (var i = 0; i < st.calendar.length; i++) {
+      if (st.calendar[i].planState !== '已排期') { idx = i; break; }
+    }
+    if (idx < 0) break;
+    st.calendar.splice(idx, 1);
+  }
+  membLog(st, '节日活动', plan.name + '活动排好了（' + plan.tierName + '），先花 ' + membMoney(plan.cost) + ' 备货宣传，等' + membFmtDate(plan.festDay) + '那天热闹');
+  return {
+    ok: true, plan: plan, entryId: entry.id,
+    note: plan.name + '活动排好了，' + membFmtDate(plan.festDay) + '那天办',
+  };
+}
+function membCalendarFind(idOrNodeId) {
+  var st = memberState();
+  var byId = st.calendar.filter(function (e) { return e.id === idOrNodeId; })[0];
+  if (byId) return byId;
+  return st.calendar.filter(function (e) { return e.nodeId === idOrNodeId && e.planState === '已排期'; })[0] || null;
+}
+function membCalendarCancelPreview(idOrNodeId) {
+  var entry = membCalendarFind(idOrNodeId);
+  if (!entry) return { ok: false, reason: '没这场排好的活动' };
+  if (entry.planState !== '已排期') return { ok: false, entry: entry, reason: '这场活动已经' + entry.planState + '了' };
+  var daysLeft = entry.festDay - membDay();
+  if (daysLeft < MEMB_PARAMS.festPlanMinDays) {
+    return { ok: false, entry: entry, daysLeft: daysLeft, reason: '离' + entry.name + '只有 ' + daysLeft + ' 天，物料都备好了，退不了了' };
+  }
+  var refund = daysLeft >= MEMB_PARAMS.festCancelFullDays ? entry.budget : Math.round(entry.budget / 2);
+  return { ok: true, entry: entry, daysLeft: daysLeft, refund: refund };
+}
+function membCalendarCancelConfirmText(idOrNodeId) {
+  var pre = membCalendarCancelPreview(idOrNodeId);
+  if (!pre.ok) return '';
+  return '取消' + pre.entry.name + '活动？\n' +
+    '离' + pre.entry.name + '还有 ' + pre.daysLeft + ' 天，当初花了 ' + membMoney(pre.entry.budget) + '，取消能退回 ' + membMoney(pre.refund) +
+    (pre.refund < pre.entry.budget ? '（物料已经备了一部分，另一半退不回来了）' : '（全额退回）') + '。\n' +
+    '取消后那天就不办活动了，新会员和节日消费也都没了。';
+}
+function membCalendarCancel(idOrNodeId) {
+  var pre = membCalendarCancelPreview(idOrNodeId);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var st = memberState();
+  var entry = pre.entry;
+  entry.planState = '已取消';
+  entry.refund = pre.refund;
+  if (pre.refund > 0) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+        GAME.mut.money.earn(pre.refund, '取消' + entry.name + '会员活动退回');
+      }
+    } catch (e) {}
+  }
+  membLog(st, '节日活动', entry.name + '活动取消了，退回 ' + membMoney(pre.refund));
+  return { ok: true, entryId: entry.id, refund: pre.refund, note: entry.name + '活动取消了，退回 ' + membMoney(pre.refund) };
+}
+function membFestSettle(st, entry, day) {
+  if (!entry || entry.planState !== '已排期') return null;
+  entry.planState = '已办完';
+  entry.settledDay = day;
+  var def = MEMB_PARAMS.festTiers[entry.tier] || MEMB_PARAMS.festTiers.standard;
+  var node = MEMB_FEST_NODES.filter(function (n) { return n.key + '-' + entry.year === entry.nodeId; })[0];
+  var segs = node ? node.segs : ['family'];
+  /* 久没来的老会员顺带回来：按结算时沉睡池封顶，注册/银卡先回来 */
+  var backLeft = entry.sleepBack || 0, back = 0;
+  st.sleep.slice().sort(function (a, b) {
+    return MEMB_TIERS.indexOf(a.tier) - MEMB_TIERS.indexOf(b.tier) || b.count - a.count;
+  }).forEach(function (b) {
+    if (backLeft <= 0) return;
+    var take = Math.min(b.count, backLeft);
+    b.count -= take; b.returnedTotal += take; back += take; backLeft -= take;
+  });
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
+      if (entry.spend > 0) GAME.mut.money.earn(entry.spend, entry.name + '会员节日消费');
+      if (entry.food > 0) GAME.mut.money.spend(entry.food, entry.name + '节日食材');
+    }
+  } catch (e) {}
+  if (entry.spend > 0) {
+    MEMB_TIERS.forEach(function (t) {
+      var share = st.total > 0 ? Math.round(entry.spend * ((st.byTier[t] || 0) / st.total)) : 0;
+      if (share > 0) membSettleSpend(segs[0], t, share, {});
+    });
+  }
+  if (entry.concession > 0) membAddConcession(st, entry.concession);
+  membEnrollBySeg(st, entry.enroll || 0);
+  membStores().forEach(function (s) {
+    segs.forEach(function (sg) { membImpulse(s.id, sg, def.impulse, 1); });
+  });
+  entry.result = {
+    enroll: entry.enroll || 0, spend: entry.spend || 0, food: entry.food || 0,
+    concession: entry.concession || 0, sleepBack: back,
+  };
+  membLog(st, '节日活动', entry.name + '活动办完了，新来约 ' + (entry.enroll || 0).toLocaleString() + ' 位会员，' +
+    '会员节日消费 ' + membMoney(entry.spend || 0) + (back > 0 ? '，久没来的老会员回来 ' + back.toLocaleString() + ' 人' : ''));
+  membSyncCustomers(st);
+  return entry;
+}
+/* 日结钩子：预警池演化、工单过期/结算、每周建单、节日到期结算。
+ * 快进逐日调用（memberDayTick 循环），不丢结算。 */
+function membChurnCalDayTick(st, day) {
+  membChurnCalEnsure(st);
+  MEMB_SEGS.forEach(function (sg) {
+    MEMB_PARAMS.churnTiers.forEach(function (tier) {
+      var pool = st.churn.pool[sg + '|' + tier];
+      var active = membActiveCount(st, sg, tier);
+      var inflow = Math.round(active * (MEMB_PARAMS.sleepInflowRate[tier] || 0));
+      var outflow = Math.round(pool.count / MEMB_PARAMS.churnWindowDays);
+      pool.count = Math.max(0, Math.min(active, pool.count + inflow - outflow));
+    });
+  });
+  st.churnWatch.slice().forEach(function (t) {
+    if (t.state === '处理中' && day >= t.settleDay) membChurnSettleTicket(st, t, day);
+    else if (t.state === '待处理' && day > t.dueDay && day > (st.graceUntil || 0)) membChurnExpireTicket(st, t, day);
+  });
+  if (day - st.churn.lastScanDay >= MEMB_PARAMS.churnScanDays) membChurnScan(st, day);
+  st.calendar.slice().forEach(function (e) {
+    if (e.planState === '已排期' && day >= e.festDay) membFestSettle(st, e, day);
+  });
+  return st;
 }
 
 /* ================= 注册 GAME.sel / GAME.mut（不改 store.js） ================= */
@@ -1409,6 +1997,8 @@ function memberInstall() {
       GAME.sel.churnCount = membChurnCount;
       GAME.sel.memberSleepBands = membSleepBands;
       GAME.sel.memberStoreGroups = membStoreGroups;
+      GAME.sel.memberChurnTickets = membChurnTickets;
+      GAME.sel.memberFestNodes = membFestNodes;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -1431,8 +2021,11 @@ function memberInstall() {
         recallStart: function (scope, couponYuan) { return membRecallStart(scope, couponYuan); },
         recallPreview: function (scope) { return membRecallPreview(scope); },
         recallSettle: function (campaignId) { return membRecallSettle(campaignId); },
-        churnTask: function (batchId) { return membChurnTask(batchId); },
-        calendarPlan: function (nodeId, budget) { return membCalendarPlan(nodeId, budget); },
+        churnTask: function (idOrBatch, kind) { return membChurnTask(idOrBatch, kind); },
+        churnPreview: function (idOrBatch, kind) { return membChurnPreview(idOrBatch, kind); },
+        calendarPlan: function (nodeId, tierOrBudget) { return membCalendarPlan(nodeId, tierOrBudget); },
+        calendarPreview: function (nodeId, tierOrBudget) { return membFestPreview(nodeId, tierOrBudget); },
+        calendarCancel: function (idOrNodeId) { return membCalendarCancel(idOrNodeId); },
       };
     }
     return true;
@@ -1550,10 +2143,72 @@ function memberCenterHome(el, B, d) {
       groupRow('chain', '群里接龙订餐，午市晚市一起备餐。') +
       '</div>';
   }
+  /* v2.24 快要不来的老会员：回访单摆出来，派谁、怎么招呼、花多少、
+   * 拖下去会怎样都写清；三个月没来的归上面请老会员回来那张卡。 */
+  var churnTickets = membChurnTickets();
+  var churnOpen = churnTickets.filter(function (t) { return t.state === '待处理' || t.state === '处理中'; });
+  var churnClosed = churnTickets.filter(function (t) { return t.state === '已挽回' || t.state === '没挽回'; })[0];
+  function churnRow(t) {
+    var head = '<b style="font-size:13px">' + MEMB_SEG_NAMES[t.seg] + '里的' + MEMB_TIER_NAMES[t.tier] + ' · ' + t.count.toLocaleString() + ' 人</b><br>';
+    if (t.state === '处理中') {
+      return '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)"><div style="font-size:12px;line-height:1.7">' + head +
+        '<span style="color:var(--mut)">客服正在招呼（' + (MEMB_PARAMS.churnKinds[t.kind] ? MEMB_PARAMS.churnKinds[t.kind].name : '') + '），花了 ' + membMoney(t.cost) +
+        '，到' + membFmtDate(t.settleDay) + '看回来多少。</span></div></div>';
+    }
+    var plan = membChurnPlan(t.id, 'coupon');
+    var desc = '一个多月没来了，再拖下去就真成了久没来的老会员。' +
+      (plan ? '发专属券招呼要先花 ' + membMoney(plan.upfront) + '，预计约 ' + plan.rescued.toLocaleString() + ' 人回来。' : '') +
+      '这张单到' + membFmtDate(t.dueDay) + '还没人招呼，他们就沉下去了。';
+    var btns = ['call', 'coupon', 'tasting'].map(function (k) {
+      return '<button class="actBtn" style="' + btnStyle + '" data-memb-churn="' + t.id + '" data-memb-churn-kind="' + k + '">' + MEMB_PARAMS.churnKinds[k].name + '</button>';
+    }).join(' ');
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7">' + head + '<span style="color:var(--mut)">' + desc + '</span></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' + btns + '</div></div>';
+  }
+  var churnCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>快要不来的老会员</span></div>' +
+    (churnOpen.length
+      ? churnOpen.map(churnRow).join('')
+      : '<div style="font-size:12px;color:var(--mut);line-height:1.7">眼下没有快要不来的老会员，大家都还常来。</div>') +
+    (churnClosed
+      ? '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">上一张单：' + MEMB_SEG_NAMES[churnClosed.seg] + '里的' + MEMB_TIER_NAMES[churnClosed.tier] +
+        '回来 ' + (churnClosed.rescued || 0).toLocaleString() + ' 人' +
+        ((churnClosed.unrescued || 0) > 0 ? '，' + churnClosed.unrescued.toLocaleString() + ' 人没回来' : '') + '。</div>'
+      : '') +
+    '</div>';
+  /* v2.24 接下来几个节日：日期、还有几天、排没排活动都摆出来，
+   * 能排的给三档按钮，排好的能取消。 */
+  var festNodes = membFestNodes(5);
+  function festRow(n) {
+    var head = '<b style="font-size:13px">' + n.name + '</b> · ' + membFmtDate(n.festDay) + '（还有 ' + n.daysLeft + ' 天）<br>';
+    var desc = n.blurb + '。';
+    var btns = '';
+    if (n.planState === '已排期') {
+      desc += '已经排了活动（' + (MEMB_PARAMS.festTiers[n.tier] ? MEMB_PARAMS.festTiers[n.tier].name : '') + '），到那天办。';
+      btns = '<button class="actBtn" style="' + btnStyle + '" data-memb-fest-cancel="' + n.entryId + '">取消活动</button>';
+    } else if (n.planState === '已办完') {
+      desc += '活动已经办完了。';
+    } else if (n.daysLeft < MEMB_PARAMS.festPlanMinDays) {
+      desc += '太近了，来不及备货排班，这回先不办。';
+    } else if (n.daysLeft > MEMB_PARAMS.festPlanMaxDays) {
+      desc += '还早，提前 ' + MEMB_PARAMS.festPlanMaxDays + ' 天内再排。';
+    } else {
+      btns = ['light', 'standard', 'grand'].map(function (k) {
+        var d2 = MEMB_PARAMS.festTiers[k];
+        return '<button class="actBtn" style="' + btnStyle + '" data-memb-fest="' + n.nodeId + '" data-memb-fest-tier="' + k + '">' +
+          d2.name + ' ' + membMoney(d2.cost) + '</button>';
+      }).join(' ');
+    }
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7">' + head + '<span style="color:var(--mut)">' + desc + '</span></div>' +
+      (btns ? '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' + btns + '</div>' : '') + '</div>';
+  }
+  var festCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>接下来几个节日</span></div>' +
+    festNodes.map(festRow).join('') + '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard + recallCard + groupCard +
+    opsCard + churnCard + festCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -1631,6 +2286,41 @@ function memberCenterHome(el, B, d) {
         if (!pre.ok) { say2(pre.reason); return; }
         if (!confirmed(membCommunityConfirmText(city, kind))) return;
         var r = membCommunityAction(city, kind);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.24 回访派单与节日排期按钮：同范式——预检说清原因、确认写清
+     * 金额人数天数、取消零副作用、办完重画本页。 */
+    el.querySelectorAll('[data-memb-churn]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.dataset.membChurn, kind = b.dataset.membChurnKind;
+        var pre = membChurnPreview(id, kind);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membChurnConfirmText(id, kind))) return;
+        var r = membChurnTask(id, kind);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-fest]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var nodeId = b.dataset.membFest, tier = b.dataset.membFestTier;
+        var pre = membFestPreview(nodeId, tier);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membFestConfirmText(nodeId, tier))) return;
+        var r = membCalendarPlan(nodeId, tier);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-fest-cancel]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.dataset.membFestCancel;
+        var pre = membCalendarCancelPreview(id);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membCalendarCancelConfirmText(id))) return;
+        var r = membCalendarCancel(id);
         say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });
