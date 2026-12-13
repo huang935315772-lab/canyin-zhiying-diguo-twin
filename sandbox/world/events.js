@@ -115,8 +115,8 @@ var WEV_KINDS = {
     warnDays: 3, fermentDays: 3, effectDays: 15,
     dailyPct: 0, traffic: 0.93, costMulAdd: 0, histKind: '战略',
     choices: [
-      { id: 'follow-trend', label: '跟进新品类', desc: '顺着客人的新口味上新菜，菜单换一茬，客人反而比从前多。', costRevPct: 0.6, intensity: 1, traffic: 1.01 },
-      { id: 'trial', label: '小步试新', desc: '先上两道试试水，花得少，挽回大半流失的客人。', costRevPct: 0.25, intensity: 1, traffic: 0.98 },
+      { id: 'follow-trend', label: '跟进新品类', desc: '顺着客人的新口味给这类店上新菜，菜单换一茬，这类店的客人反而比从前多。', costRevPct: 0.6, intensity: 1, traffic: 1.01 },
+      { id: 'trial', label: '小步试新', desc: '先在这类店上两道试试水，花得少，挽回大半流失的客人。', costRevPct: 0.25, intensity: 1, traffic: 0.98 },
       { id: 'keep-menu', label: '守老菜单', desc: '老菜单不换，客人爱来不来，等这阵风过去。', costDailyMul: 0, intensity: 1 },
     ],
   },
@@ -133,7 +133,10 @@ var WEV_KINDS = {
   },
 };
 var WEV_KIND_ORDER = ['ingredient', 'rival', 'manager', 'mall', 'bank', 'preference', 'district'];
-var WEV_CATEGORIES = ['轻食', '烘焙', '咖啡', '茶饮', '火锅', '烧烤'];
+/* 偏好变化细到单品类（v2.38）：品类即门店业态，只牵连同业态的店，
+ * 其他业态的店客流不动；全店口径按该业态门店占比摊。 */
+var WEV_CATEGORIES = ['烘焙', '茶饮', '烧烤', '快餐', '粉面', '面馆', '米线', '酒馆'];
+var WEV_PREF_LEGACY = { '轻食': '快餐', '咖啡': '茶饮', '火锅': '酒馆' }; // 旧档品类归到相近业态
 var WEV_INGREDIENTS = ['牛腩', '猪肉', '食用油', '大米', '蔬菜', '鸡肉'];
 
 /* ================= 小工具 ================= */
@@ -188,6 +191,24 @@ function _wevStoreDistrict(s) {
   if (!s || typeof s !== 'object') return null;
   var d = s.district || s.area || s.zone || s.city || null;
   return d ? String(d) : null;
+}
+function _wevStoreKind(s) {
+  if (!s || typeof s !== 'object') return null;
+  var k = s.kind || s.category || s.dishCat || s.format || null;
+  return k ? String(k) : null;
+}
+function _wevPrefCategory(raw) {
+  var c = raw ? String(raw) : '';
+  if (WEV_CATEGORIES.indexOf(c) >= 0) return c;
+  return WEV_PREF_LEGACY[c] || null;
+}
+/* 该业态在门店名单里的占比（全店口径摊客流用）；名单读不到按八种业态均分。 */
+function _wevCategoryShare(category) {
+  var list = _wevStoreList().filter(function (s) { return s && typeof s === 'object'; });
+  var known = list.filter(function (s) { return !!_wevStoreKind(s); });
+  if (!known.length) return { share: 1 / WEV_CATEGORIES.length, stores: null };
+  var hit = known.filter(function (s) { return _wevStoreKind(s) === category; }).length;
+  return { share: Math.max(0, Math.min(1, hit / known.length)), stores: hit };
 }
 function _wevEmployees() {
   try {
@@ -288,6 +309,14 @@ function _wevHealEvent(ev, day) {
   if (_wevNum(ev.unpaidYuan) == null) ev.unpaidYuan = 0;
   if (_wevNum(ev.lastSettledDay) == null) ev.lastSettledDay = ev.startDay - 1;
   if (ev.choice !== null && (typeof ev.choice !== 'object' || !ev.choice.id)) ev.choice = null;
+  if (ev.kind === 'preference') { /* 旧档品类归业态、占比补齐（v2.38） */
+    ev.category = _wevPrefCategory(ev.category) || WEV_CATEGORIES[_wevHash('wev-cat|' + ev.startDay) % WEV_CATEGORIES.length];
+    if (_wevNum(ev.categoryShare) == null || ev.categoryShare < 0 || ev.categoryShare > 1) {
+      var cs = _wevCategoryShare(ev.category);
+      ev.categoryShare = cs.share;
+      if (ev.categoryStores == null) ev.categoryStores = cs.stores;
+    }
+  }
   if (typeof ev.title !== 'string' || !ev.title) ev.title = def.name;
   if (typeof ev.detail !== 'string') ev.detail = '';
   return ev;
@@ -332,6 +361,19 @@ function _wevPhaseFactor(ev, day) {
   if (p === '发酵') return 0.5;
   if (p === '后果') return 1;
   return 0;
+}
+/* 只读口的阶段推算：旧档事件缺阶段字段时按发生日 + 该类事默认天数推，
+ * 不写回状态（查看不落键），也不让影响凭空消失。 */
+function _wevPhaseFactorRaw(ev, def, day) {
+  var start = (_wevNum(ev.startDay) != null) ? Math.round(ev.startDay) : day;
+  var warnEnd = (_wevNum(ev.warnEndDay) != null) ? ev.warnEndDay
+    : start + ((_wevNum(ev.warnDays) != null) ? ev.warnDays : def.warnDays) - 1;
+  var fermentEnd = (_wevNum(ev.fermentEndDay) != null) ? ev.fermentEndDay
+    : warnEnd + ((_wevNum(ev.fermentDays) != null) ? ev.fermentDays : def.fermentDays);
+  var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
+  var end = (_wevNum(ev.endDay) != null) ? ev.endDay
+    : fermentEnd + ((_wevNum(ev.effectDays) != null) ? ev.effectDays : def.effectDays + (sev - 1) * 3);
+  return _wevPhaseFactor({ warnEndDay: warnEnd, fermentEndDay: fermentEnd, endDay: end }, day);
 }
 
 /* ================= 因果权重：读真实经营状态 =================
@@ -444,9 +486,12 @@ function _wevPickManager(day) {
   if (!pool.length) pool = list;
   /* 越是绩效低、负荷高的人越可能想走；同分按哈希定人，可复现 */
   var scored = pool.map(function (e) {
+    /* v2.38：期望月薪比现月薪高出 8% 以上的人，心里更容易动摇 */
+    var payGap = (_wevNum(e.payWant) != null && _wevNum(e.salary) > 0) ? (e.payWant / e.salary - 1) * 100 : 0;
     var score = (100 - (_wevNum(e.perf) != null ? e.perf : 75))
       + Math.max(0, (_wevNum(e.workload) != null ? e.workload : 90) - 90)
       + (e.risk === '高' ? 25 : 0)
+      + (payGap > 8 ? Math.min(30, (payGap - 8) * 2) : 0)
       + _wevRoll('wev-mgr|' + day + '|' + e.name) * 10;
     return { e: e, score: score };
   }).sort(function (a, b) { return b.score - a.score; });
@@ -523,10 +568,15 @@ function _wevBuildEvent(st, kind, day, opts) {
     ev.detail = '往来银行的客户经理打来电话：这阵子放款收紧，新贷款利率要上浮、'
       + '额度要打折，账上还得留足 ' + _wevMoney(ev.reserveYuan) + ' 现金储备，留不够按日收风险管理费。';
   } else if (kind === 'preference') {
-    ev.category = WEV_CATEGORIES[_wevHash('wev-cat|' + day) % WEV_CATEGORIES.length];
+    ev.category = _wevPrefCategory(opts.category)
+      || WEV_CATEGORIES[_wevHash('wev-cat|' + day) % WEV_CATEGORIES.length];
+    var catShare = _wevCategoryShare(ev.category);
+    ev.categoryShare = catShare.share;
+    ev.categoryStores = catShare.stores;
     ev.title = '客人忽然爱吃' + ev.category;
     ev.detail = '这阵子客人点单的口味明显变了，' + ev.category + '到处排队，'
-      + '咱们菜单上这类菜不多，进店的人眼看着少了。';
+      + '咱们' + ev.category + '店的菜单上这类菜不多，这几家店进店的人眼看着少了；'
+      + '其他业态的店倒没受什么影响。';
   } else if (kind === 'district') {
     var pick = _wevPickDistrict(day);
     ev.district = pick.district;
@@ -703,11 +753,7 @@ function wevFactors(store) {
   var traffic = 1, costMul = 1;
   _wevActiveRaw().forEach(function (ev) {
     var def = WEV_KINDS[ev.kind];
-    var f = _wevPhaseFactor(
-      { warnEndDay: _wevNum(ev.warnEndDay) != null ? ev.warnEndDay : day + 1,
-        fermentEndDay: _wevNum(ev.fermentEndDay) != null ? ev.fermentEndDay : day + 1,
-        endDay: _wevNum(ev.endDay) != null ? ev.endDay : day },
-      day);
+    var f = _wevPhaseFactorRaw(ev, def, day);
     if (f <= 0) return;
     var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
     var base = _wevNum(ev.trafficBase) != null ? ev.trafficBase : def.traffic;
@@ -717,6 +763,18 @@ function wevFactors(store) {
         if (_wevStoreDistrict(store) !== ev.district) dev = 0;
       } else {
         dev = dev * (_wevNum(ev.share) != null ? ev.share : 0.2);
+      }
+    }
+    if (ev.kind === 'preference') { /* 只牵连同业态的店（v2.38） */
+      var cat = _wevPrefCategory(ev.category);
+      var share = (_wevNum(ev.categoryShare) != null && ev.categoryShare >= 0 && ev.categoryShare <= 1)
+        ? ev.categoryShare : _wevCategoryShare(cat).share;
+      if (store) {
+        var sk = _wevStoreKind(store);
+        if (sk) { if (sk !== cat) dev = 0; }
+        else dev = dev * share; // 这家店业态没登记，按全店占比摊，不一刀切
+      } else {
+        dev = dev * share;
       }
     }
     traffic *= (1 + dev);
@@ -732,11 +790,7 @@ function wevLoanPenalty() {
   var out = { active: false, rateAddBp: 0, limitMul: 1, reserveYuan: 0, note: '银行那边风平浪静，贷款按平常条件走。' };
   _wevActiveRaw().forEach(function (ev) {
     if (ev.kind !== 'bank') return;
-    var f = _wevPhaseFactor(
-      { warnEndDay: _wevNum(ev.warnEndDay) != null ? ev.warnEndDay : day + 1,
-        fermentEndDay: _wevNum(ev.fermentEndDay) != null ? ev.fermentEndDay : day + 1,
-        endDay: _wevNum(ev.endDay) != null ? ev.endDay : day },
-      day);
+    var f = _wevPhaseFactorRaw(ev, WEV_KINDS.bank, day);
     if (f <= 0) return;
     var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
     var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
@@ -762,6 +816,7 @@ function _wevSettleDay(st, ev, day) {
    * 真金白银已经走客流进营收，这里不再扣钱，免得同一笔算两遍。 */
   var dev = (ev.trafficBase - 1) * f;
   if (ev.kind === 'district') dev = dev * (_wevNum(ev.share) != null ? ev.share : 0.2);
+  if (ev.kind === 'preference') dev = dev * ((_wevNum(ev.categoryShare) != null) ? ev.categoryShare : _wevCategoryShare(_wevPrefCategory(ev.category)).share);
   if (dev !== 0) ev.estTrafficYuan = Math.round((ev.estTrafficYuan || 0) + ev.revBaseYuan * dev);
   var amount = 0, note = '';
   if (def.dailyPct > 0 && ev.dailyYuan > 0) {
@@ -911,7 +966,11 @@ function _wevImpactText(ev, day) {
   } else {
     var pct = Math.round(Math.abs(ev.trafficBase - 1) * 100);
     if (pct === 0) what = '客人来去暂时没什么变化。';
-    else what = (ev.kind === 'district' ? (ev.district || '这片商圈') + '一带的店' : '各家店')
+    else if (ev.kind === 'preference') {
+      var catName = _wevPrefCategory(ev.category) || '这类';
+      what = catName + '店进店的客人' + (ev.trafficBase < 1 ? '少了约 ' : '多了约 ') + pct
+        + '%，其他业态的店不受影响。';
+    } else what = (ev.kind === 'district' ? (ev.district || '这片商圈') + '一带的店' : '各家店')
       + '进店的客人' + (ev.trafficBase < 1 ? '少了约 ' : '多了约 ') + pct + '%。';
     if (_wevNum(ev.dailyGainPct) > 0) {
       what += '另外每天还有约 ' + _wevMoney(Math.round(ev.revBaseYuan * ev.dailyGainPct)) + ' 的额外进账。';
@@ -936,6 +995,8 @@ function _wevView(ev, day) {
     totalGainYuan: ev.totalGainYuan || 0,
     unpaidYuan: ev.unpaidYuan || 0,
     district: ev.district || null, category: ev.category || null,
+    categoryShare: (_wevNum(ev.categoryShare) != null) ? ev.categoryShare : null,
+    categoryStores: (ev.categoryStores != null) ? ev.categoryStores : null,
     managerName: ev.managerName || null, storeName: ev.storeName || null,
     reserveYuan: ev.reserveYuan || 0,
     endedDay: ev.endedDay || null, review: ev.review || null,

@@ -416,6 +416,25 @@ function bankFundSpecialistFull() {
     return n >= 2;
   } catch (e) { return false; }
 }
+/* 银行收紧（城里的动静，v2.38）：收紧期间新贷款利率上浮、额度打折。
+ * 只读 wevLoanPenalty()，事件过去即恢复平常；世界事件未拼入时恒为平常值，
+ * 开局数字不变。已签合同的利率不回头改，只管新申请。 */
+function bankTighteningPenalty() {
+  var out = { active: false, rateAddBp: 0, limitMul: 1, reserveYuan: 0, note: '' };
+  try {
+    if (typeof wevLoanPenalty === 'function') {
+      var p = wevLoanPenalty();
+      if (p && p.active && (p.rateAddBp > 0 || (typeof p.limitMul === 'number' && p.limitMul < 1))) {
+        out.active = true;
+        out.rateAddBp = Math.max(0, Math.round(p.rateAddBp || 0));
+        out.limitMul = (typeof p.limitMul === 'number' && p.limitMul > 0 && p.limitMul < 1) ? p.limitMul : 1;
+        out.reserveYuan = Math.max(0, Math.round(p.reserveYuan || 0));
+        out.note = p.note || '';
+      }
+    }
+  } catch (e) {}
+  return out;
+}
 function bankCreditLine(bankId) {
   var prof = bankById(bankId); if (!prof) return { line: 0, used: 0, left: 0, coeff: 0 };
   var st = bankStateData();
@@ -427,8 +446,12 @@ function bankCreditLine(bankId) {
   var quotaFactor = 0.6 + 0.4 * (bs ? bs.quota : 0.5);
   var line = Math.round(prof.cap * tier.coeff * relCoeff * quotaFactor);
   if (prof.singleCap) line = Math.min(line, prof.singleCap * 4);
+  var tighten = bankTighteningPenalty();
+  var lineBeforeTighten = line;
+  if (tighten.active && tighten.limitMul < 1) line = Math.round(line * tighten.limitMul);
   var used = bankUsedLine(bankId);
-  return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor };
+  return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor,
+    tightenActive: tighten.active, tightenLimitMul: tighten.limitMul, lineBeforeTighten: lineBeforeTighten };
 }
 
 /* ================= 利率引擎：银行状态（§6.2）+ 每日报价合成（§6.3） ================= */
@@ -533,7 +556,10 @@ function bankCrisisSurchargeBp() {
 function bankRefreshQuotes(day, force) {
   var st = bankStateData();
   day = (typeof day === 'number') ? day : _bankDay();
-  if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]) return st.market.quotes;
+  var tighten = bankTighteningPenalty();
+  /* 同日缓存也要看收紧有没有变：事件今天发酵/过去，报价当天就得跟上 */
+  if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
+    && (st.market.tightenBp || 0) === tighten.rateAddBp) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
   var prev = (st.market.day === day) ? st.market.prevQuotes : st.market.quotes;
@@ -566,10 +592,22 @@ function bankRefreshQuotes(day, force) {
       });
       raw.crisisBp = _crisisBp;
     }
+    /* 银行收紧期间（v2.38）：各行新贷款报价一律上浮，不走日变动钳制，
+     * 事件过去即恢复；额度折扣在 bankCreditLine 里另算。 */
+    if (tighten.active && tighten.rateAddBp > 0) {
+      ['loanCredit', 'loanOp', 'loanMortgage', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + tighten.rateAddBp / 10000) * 10000) / 10000;
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+      raw.tightenBp = tighten.rateAddBp;
+      raw.tightenLimitMul = tighten.limitMul;
+      raw.quotaLabel = '额度偏紧';
+    }
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
   st.market.quotes = quotes;
+  st.market.tightenBp = tighten.rateAddBp;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
   return quotes;
@@ -1157,6 +1195,7 @@ function bankReport() {
     bankLoanBalance: bankLoanBalance(), op385Balance: op385, oldLoan: BANK_PARAMS.oldLoanAmount,
     totalLoan: (function () { try { return GAME.state.money.loan; } catch (e) { return BANK_PARAMS.oldLoanAmount + op385 + bankLoanBalance(); } })(),
     debtRatio: bankDebtRatio(),
+    tightening: bankTighteningPenalty(),
     rows: rows, accounts: st.accounts, deposits: st.deposits, loans: st.bankLoans, applications: st.applications,
     bonds: (st.deep && st.deep.bonds) || [], covenant: (typeof bankCovenantView === 'function') ? bankCovenantView() : null,
     ledger: st.ledger.slice(-20),
@@ -1209,7 +1248,11 @@ function bankFinanceMarketHtml(r) {
     ]);
   }).join('');
   var sig = r.lpr.signal;
+  var tighten = r.tightening || bankTighteningPenalty();
   return '<h4>今日行情 · ' + (typeof fmtDate === 'function' ? fmtDate(r.day) : '第 ' + r.day + ' 天') + '</h4>' +
+    (tighten.active
+      ? '<div class="kvR"><span style="color:#FF9D9D">银行正收紧贷款</span><b style="color:#FF9D9D">新贷款利率已上浮约 ' + (tighten.rateAddBp / 100) + ' 个百分点，可借额度打 ' + Math.round(tighten.limitMul * 10) + ' 折，账上要留足 ' + _bankMoney(tighten.reserveYuan) + ' 现金储备；这阵子过去就恢复平常。</b></div>'
+      : '') +
     '<div class="kvR"><span>1 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y1) + '</b></div>' +
     '<div class="kvR"><span>5 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y5) + '</b></div>' +
     (sig ? '<div class="kvR"><span>利率预告</span><b style="color:#F5C86B">' + _bankEsc(sig.text || '') + '</b></div>' : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">近期没有利率调整预告。</div>') +

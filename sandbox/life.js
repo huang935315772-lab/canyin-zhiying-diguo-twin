@@ -36,7 +36,7 @@ function enrichEMP() {
   seedTalent();
   const r = _lr(4242);
   EMP.forEach(e => {
-    if (e.persona) return;
+    if (!e.persona) {
     const lvl = e.level;
     const tagA = PERSONA_TAGS[Math.floor(r() * PERSONA_TAGS.length)];
     let tagB = PERSONA_TAGS[Math.floor(r() * PERSONA_TAGS.length)];
@@ -61,6 +61,9 @@ function enrichEMP() {
     e.state = '工作中';
     e.trainDue = 0; e.leaveDays = 0;
     e.rels = [];
+    }
+    /* v2.38：期望月薪/培训次数等职业字段，旧档没有就确定性补齐 */
+    if (typeof careerEnsure === 'function') careerEnsure(e);
   });
   // 关系图谱：上下级 / 同事 / 好友 / 师徒 / 竞争 / 矛盾（稀疏生成，每人 3–6 条）
   const byId = {};
@@ -151,7 +154,8 @@ function computeIntent(e) {
   const payBelow = e.salary < _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.1;
   const p = e.persona || {};
   const traitAdj = (p.stable != null && p.stable < 50 ? 5 : 0) - ((p.con >= 80 && p.agree >= 75) ? 4 : 0) + ((p.open >= 82 && !e.trainDue && e.yrs >= 2) ? 2 : 0);
-  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
+  const payGapAdd = (typeof careerIntentAdd === 'function') ? careerIntentAdd(e) : 0; /* v2.38：期望月薪差距拉开，意愿往上走（挖角/流失都读这里） */
+  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj + payGapAdd - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
 }
 /* ---- LLM 叙事预留接口：重要管理者的复杂决策/报告/事件叙述，未来接模型；原型内模板生成 ---- */
 function llmNarrate(kind, ctx) {
@@ -272,7 +276,8 @@ function lifeDayTick() {
     e.energy = Math.max(15, Math.min(100, e.energy + 22 - (wl - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
     e.stress = Math.max(5, Math.min(98, e.stress + (wl - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
+    const payDrag = (typeof careerSatDrag === 'function') ? careerSatDrag(e) : 0; /* v2.38：期望月薪差距拉开，满意度往下走 */
+    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0) - payDrag;
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
     const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
     e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));
@@ -474,6 +479,7 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>性格五维</h4>' + [['外向', e.persona.extra], ['严谨', e.persona.con], ['亲和', e.persona.agree], ['情绪稳定', e.persona.stable], ['开放', e.persona.open]].map(x => '<div style="display:flex;gap:10px;align-items:center;margin-top:7px;font-size:12px;font-weight:700;color:var(--mut)"><span style="width:64px">' + x[0] + '</span><span class="bar2" style="flex:1"><i style="width:' + x[1] + '%"></i></span><b style="width:28px;text-align:right;color:#EAF2FB">' + x[1] + '</b></div>').join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">性格影响决策：严谨度高的人更倾向查清原因再行动；外向高的人更主动沟通；情绪稳定低的人在高压下更容易出问题。</div></div>' +
     '<div class="miniCard glass"><h4>学历与工作经历</h4><div class="kvR"><span>学历</span><b>' + e.edu.lv + ' · ' + e.edu.school + ' · ' + e.edu.major + '</b></div>' + e.career.map(c => '<div class="kvR"><span>' + c.co + '</span><b>' + c.role + ' · ' + c.yrs + ' 年</b></div>').join('') + '<div class="kvR"><span>入职本公司</span><b>' + Math.max(1, Math.round((gDay - e.joinDay) / 30)) + ' 个月前</b></div></div>' +
     '<div class="miniCard glass"><h4>个人目标与职业规划</h4><div class="kvR"><span>个人目标</span><b>' + e.goal + '</b></div><div class="kvR"><span>下一步</span><b>' + e.plan.target + ' · 预计 ' + e.plan.eta + '</b></div><div class="kvR"><span>潜力</span><b>' + e.potential + '</b></div></div>' +
+    (typeof careerCardHTML === 'function' ? careerCardHTML(e) : '') +
     '<div class="miniCard glass"><h4>收入与消费（月）</h4><div class="kvR"><span>月薪</span><b>' + fmt(e.salary) + '</b></div><div class="kvR"><span>个人存款</span><b>' + fmt(e.deposit) + '</b></div><div class="kvR"><span>房租 / 房贷</span><b>' + fmt(spend.rent) + '</b></div><div class="kvR"><span>生活开销</span><b>' + fmt(spend.living) + '</b></div><div class="kvR"><span>交通及其他</span><b>' + fmt(spend.transport + spend.other) + '</b></div><div class="kvR"><span>月结余</span><b style="color:' + (e.salary - spend.rent - spend.living - spend.transport - spend.other >= 0 ? '#7BC98F' : '#FF9D9D') + '">' + fmt(e.salary - spend.rent - spend.living - spend.transport - spend.other) + '</b></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每月 1 日发薪、扣消费后入账；存款为负会推高压力、拉低满意度。</div></div>' +
     '</div><div>' +
     '<div class="miniCard glass"><h4>情绪 · 压力 · 精力 · 满意度</h4>' + meter('情绪', e.mood, 'green') + meter('工作满意度', e.satisfaction, 'blue') + meter('身体精力', e.energy, '') + meter('工作压力', e.stress, 'red') + meter('离职意愿', intent, 'red') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">长期加班会耗尽精力、推高压力；压力超过 75 会拉低满意度，离职意愿超过 75% 就可能真的提出离职。</div></div>' +
@@ -482,6 +488,7 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>' + fmtDate(m.day) + '</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
     '</div></div>';
   $('#bkRoster').addEventListener('click', () => renderSection('hr', '员工档案'));
+  if (typeof careerCardBind === 'function') careerCardBind(B, () => openProfile(e.id));
   $('#pfChat').addEventListener('click', () => {
     e.mood = Math.min(98, (e.mood || 70) + 3);
     $('#pfReply').textContent = e.name + '：' + _empChatReply(e);

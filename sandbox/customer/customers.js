@@ -244,6 +244,14 @@ function custMixOf(store) {
     var adj = CUST_KIND_ADJ[i].adj;
     for (var s in adj) mix[s] += adj[s];
   }
+  /* v2.38 设计定位挪客群：高端招上班族、网红招学生游客、亲子招家庭。
+   * storeops 未加载/没设计过时不挪，构成与旧版逐位一致。 */
+  try {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignMixAdj === 'function') {
+      var _dm = storeDesignMixAdj(store);
+      if (_dm) for (var s2 in _dm) if (typeof mix[s2] === 'number') mix[s2] += _dm[s2];
+    }
+  } catch (e) {}
   var sum = 0;
   for (var k = 0; k < CUST_SEGS.length; k++) { mix[CUST_SEGS[k]] = Math.max(0, mix[CUST_SEGS[k]]); sum += mix[CUST_SEGS[k]]; }
   if (!(sum > 0)) return { office: 0.25, student: 0.25, family: 0.25, tourist: 0.25 };

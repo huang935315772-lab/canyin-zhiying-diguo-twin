@@ -163,6 +163,7 @@ function _fdr2NormLegacy(raw) {
       setupDay: (typeof raw.trust.setupDay === 'number') ? raw.trust.setupDay : _fdrDay(),
       lastDistDay: (typeof raw.trust.lastDistDay === 'number') ? raw.trust.lastDistDay : null,
       distributedC: Math.max(0, Math.round(+raw.trust.distributedC || 0)),
+      divInC: Math.max(0, Math.round(+raw.trust.divInC || 0)), // v2.38 家族持股分红进信托累计
     };
   }
   out.familyEquityPct = Math.max(0, Math.round((+raw.familyEquityPct || 0) * 100) / 100);
@@ -298,7 +299,19 @@ function fdrLifeOverview() {
       balanceYuan: _fdrY(legacy.trust.balanceC), setupDay: legacy.trust.setupDay,
       feeMonthlyYuan: _fdrY(_fdr2TrustFeeMonthlyC(legacy)),
       distributedYuan: _fdrY(legacy.trust.distributedC),
+      divInYuan: _fdrY(legacy.trust.divInC || 0),
     } : null,
+    /* 家族持股分红单独账（v2.38）：只读 capital 家族账户，不落键；
+     * 设了信托时分红进信托，这里 accountYuan 为信托外家族账户余额。 */
+    familyDiv: (function () {
+      var cap = _fdrCapRead();
+      var fam = cap && cap.accounts ? cap.accounts.family : null;
+      return {
+        accountYuan: _fdrY(fam && typeof fam.bankC === 'number' ? fam.bankC : 0),
+        totalYuan: _fdrY(fam && typeof fam.divTotalC === 'number' ? fam.divTotalC : 0),
+        trustInYuan: _fdrY(legacy.trust ? (legacy.trust.divInC || 0) : 0),
+      };
+    })(),
     trustSetupFeeYuan: FDR2_PARAMS.trustSetupFeeYuan,
     trustMinYuan: FDR2_PARAMS.trustMinYuan,
     founderPct: founderPct,
@@ -441,6 +454,7 @@ function fdr2FireTeam(roleId) {
   /* 补偿金是欠人的钱：个人账户不够记消费贷，绝不拖欠、绝不动公司现金 */
   var pay = _fdrPayPersonal(v.st, today, compC, '辞退' + role.name + '的补偿金');
   _fdrLedger(v.st, today, 'team', -compC, '把' + role.name + gone.name + '辞了，补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 从个人账户出' + (pay.borrowedC ? '（不够的部分记了消费贷）' : '') + '，往后每月少付 ' + _fdrMoneyTxt(_fdrY(gone.salaryC)) + ' 工资。');
+  try { if (typeof histRecord === 'function') histRecord('裁员', '辞退私人团队' + role.name + gone.name, '补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 从个人账户出，往后每月少付 ' + _fdrMoneyTxt(_fdrY(gone.salaryC)) + ' 工资', -_fdrY(compC)); } catch (e) {}
   _fdrEmit();
   return { ok: true, roleId: roleId, roleName: role.name, memberName: gone.name, compYuan: _fdrY(compC), borrowedYuan: _fdrY(pay.borrowedC), teamMonthlyYuan: _fdrY(_fdr2TeamMonthlyC(v.team)), note: role.name + gone.name + '辞了，补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 已付清' };
 }

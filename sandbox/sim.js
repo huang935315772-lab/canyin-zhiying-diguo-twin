@@ -261,7 +261,7 @@ SIM._aggGenDay = function (day) {
       const rng = _simRng((SIM.seed >>> 0) * 31 + _simIdNum(st.id) * 131 + day * 1441 + hour * 17 + 7);
       const expH = expDay * SIM._curveNorm[hour];
       const orders = Math.max(0, Math.round(expH * (0.85 + rng() * 0.3)));
-      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st));
+      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st) * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(st) : 1)); // v2.38 设计定位改每桌花费
       const lost = Math.round(orders * rng() * 0.08);
       const bad = orders > 0 ? Math.round(orders * rng() * 0.03) : 0;
       const ev = { day: day, min: hour * 60, kind: 'agg.batch', storeId: st.id, payload: { orders: orders, amountC: amountC, lost: lost, bad: bad, snap: snap } };
@@ -1652,7 +1652,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   f.accEat += f.served * (d35 !== undefined ? d35 : minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
   if (paidStep > 0) {
-    const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1);
+    const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1) * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1); // v2.38 设计定位改每桌花费
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
     SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
     SIM._emitPay(store, paidStep, Math.round(rev * 100)); // 结账点产出 store.pay 事件：日结营收只汇总它
@@ -1675,7 +1675,7 @@ SIM._custTick = function (store, minutes, f, hour) {
   const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
   if (ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
   const priceF = (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1;
-  const ticket = SIM.AVG_TICKET * priceF;
+  const ticket = SIM.AVG_TICKET * priceF * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1); // v2.38 设计定位改每桌花费（外卖单同走 c.ticket）
   const ticketC = Math.round(ticket * 100);
   const qcap = cfg.qcap;
   // 阶段计数增量维护（过站只改两个数字，不全量 filter）；occ 仅堂食在座位态时占座

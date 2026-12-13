@@ -48,6 +48,65 @@ var STOREOPS_PARAMS = {
   candPosWeight: { '区域经理': 30, '运营督导': 24, '店长教练': 22, '门店运营专员': 14 },
   candOpsOtherWeight: 8,
   logCap: 120, mgrHistoryCap: 20,
+  /* ===== v2.38 门店自主经营与自由装修（设计店面）=====
+   * 老板自己定：定位/风格/平面配比/家具/厨房设备/动线，报价按面积与档位
+   * 真扣现金，停业或半停业施工，完工后座位、来客、每桌花费与客群构成
+   * 跟着新样子走。没设计过的店一切照旧（来客与客单系数恒 1、客群不挪）。
+   * 与装修升级互斥施工、共用 90 天冷却（renoCooldownDays）：店面刚动过工，
+   * 熟客先看够新样子。完工同样进 30 天新店面招客（renoBoostFactor）。 */
+  designBaseCost: 42000, designPerSqm: 160,
+  designCostMin: 38000, designCostMax: 260000, designCostRound: 1000,
+  designDaysBase: 8, designDaysLarge: 11,        // 面积 >260㎡ 11 天，其余 8 天（再加风格工期）
+  designHalfDaysMul: 1.5,                        // 半停业施工工期 ×1.5（向上取整）
+  designHalfTraffic: 0.55,                       // 半停业期间来客打五五折
+  designHealthGain: 10, designHealthFloor: 85,   // 完工健康 +10 且不低于 85（上限 100）
+  designSeatsMin: 20, designSeatsMax: 160,
+  designTrafficMin: 0.85, designTrafficMax: 1.25,
+  designTicketMin: 0.85, designTicketMax: 1.45,
+  /* 平面配比基准（堂食/厨房/包间/外卖档口 %）：照基准摆，来客与客单不动；
+   * 偏离基准才有得有失。各项可选范围见 designLayoutRange。 */
+  designLayoutBase: { dine: 55, kitchen: 25, room: 10, take: 10 },
+  designLayoutRange: { dine: [30, 70], kitchen: [15, 40], room: [0, 30], take: [0, 25] },
+  designLayoutCostPerPt: 260,                    // 配比每偏离基准 1 个百分点，隔墙水电约 ¥260
+  /* 定位：traffic=来客、ticket=每桌花费、mix=客群构成挪动（百分点，
+   * office 上班族/student 学生/family 家庭/tourist 游客）。 */
+  designPositions: {
+    fast:    { name: '快餐快取', desc: '出餐快、翻台快，上班族和学生顺路就来', traffic: 1.08, ticket: 0.90, mix: { office: 6, student: 4, family: -4, tourist: -2 } },
+    casual:  { name: '正餐家常', desc: '一家人坐下来好好吃顿饭', traffic: 1.00, ticket: 1.00, mix: { office: 2, student: -2, family: 4, tourist: 0 } },
+    premium: { name: '高端精致', desc: '讲究摆盘和服务，请客谈事有面子', traffic: 0.94, ticket: 1.35, mix: { office: 5, student: -6, family: -2, tourist: 3 } },
+    trendy:  { name: '网红打卡', desc: '好看好拍，年轻人排队也要来', traffic: 1.10, ticket: 1.12, mix: { office: -4, student: 7, family: -5, tourist: 6 } },
+    family:  { name: '亲子家庭', desc: '儿童座椅和游乐角，带娃吃饭不费劲', traffic: 1.04, ticket: 1.05, mix: { office: -4, student: -3, family: 10, tourist: -1 } },
+  },
+  /* 装修风格档：costMul 乘基础报价，days 额外工期，rating 完工评分增减。 */
+  designStyles: {
+    simple: { name: '简约清爽', costMul: 0.80, days: 0, traffic: 1.00, ticket: 1.00, rating: 0 },
+    warm:   { name: '温馨木质', costMul: 1.00, days: 1, traffic: 1.02, ticket: 1.00, rating: 0.1 },
+    brand:  { name: '品牌主题', costMul: 1.25, days: 2, traffic: 1.04, ticket: 1.02, rating: 0.1 },
+    luxury: { name: '轻奢精装', costMul: 1.60, days: 4, traffic: 1.05, ticket: 1.05, rating: 0.2 },
+  },
+  /* 家具摆放：density 座位疏密（乘堂食配比折算的座位），cost 平价加项。 */
+  designFurniture: {
+    sparse:   { name: '宽松舒适', desc: '桌距拉开，坐得舒坦', density: 0.85, cost: 6000, traffic: 0.98, ticket: 1.04, rating: 0.1 },
+    standard: { name: '标准桌椅', desc: '照寻常店面摆', density: 1.00, cost: 0, traffic: 1.00, ticket: 1.00, rating: 0 },
+    dense:    { name: '紧凑多座', desc: '小桌拼满，高峰多坐几桌', density: 1.18, cost: 4000, traffic: 1.03, ticket: 0.97, rating: -0.1 },
+    booth:    { name: '卡座分区', desc: '一格一格坐，聊天不吵', density: 0.95, cost: 12000, traffic: 1.02, ticket: 1.06, rating: 0.1 },
+    bar:      { name: '吧台长桌', desc: '一人食不占桌，上班族最爱', density: 1.05, cost: 9000, traffic: 1.03, ticket: 0.99, rating: 0 },
+  },
+  /* 厨房设备档位：cost 平价加项，出餐快慢进到来客里。 */
+  designKitchenGear: {
+    basic:    { name: '基础灶台', cost: 0, traffic: 1.00, ticket: 1.00 },
+    standard: { name: '商用标准', cost: 18000, traffic: 1.01, ticket: 1.00 },
+    pro:      { name: '专业明档', cost: 42000, traffic: 1.03, ticket: 1.02 },
+    smart:    { name: '智能厨房', cost: 78000, traffic: 1.04, ticket: 1.02 },
+  },
+  /* 员工动线：传菜、收银、打包各走各的道，高峰不打架。 */
+  designFlows: {
+    current:   { name: '照旧动线', cost: 0, traffic: 1.00 },
+    optimized: { name: '优化动线', desc: '传菜口与收银台分开', cost: 8000, traffic: 1.03 },
+    dual:      { name: '双通道动线', desc: '堂食与外卖各一条道', cost: 20000, traffic: 1.05 },
+  },
+  designDefault: { position: 'casual', style: 'warm', furniture: 'standard', kitchenGear: 'basic', flow: 'current', mode: 'full',
+    layout: { dine: 55, kitchen: 25, room: 10, take: 10 } },
 };
 
 /* ================= 工具 ================= */
@@ -137,7 +196,12 @@ function storeOpsRestore() {
     if (s.reno === undefined) s.reno = null;
     if (!Array.isArray(s.mgrHistory)) s.mgrHistory = [];
     if (s.mgrHandover === undefined) s.mgrHandover = null;
+    if (s.design === undefined) s.design = null;              // v2.38：没设计过就是 null，照旧经营
+    if (s.designProject === undefined) s.designProject = null;
+    if (s.design) s.design = _soDesignClean(s.design);        // 坏字段自愈，不洗已完工的样子
+    if (s.designProject && s.designProject.mode === 'full') s.status = '装修中'; // 停业施工牌子跟着挂
     if (s.reno && s.reno.status === '施工中') s.status = '装修中'; // 施工是实情，牌子跟着挂
+    if (s.design) _soDesignRefreshMix(s);                     // 客群构成按新定位重算（旧档种子可能是旧样子）
   }
   return st;
 }
@@ -180,6 +244,13 @@ function storeRenoPlan(storeOrId) {
     plan.ok = false; plan.remainDays = left;
     plan.reason = '这家店正在装修，还剩 ' + left + ' 天' +
       (store.reno && store.reno.reopenDay ? '，' + _soDate(store.reno.reopenDay) + '重新开业' : '') + '，先等工地收尾。';
+    return plan;
+  }
+  if (store.designProject) { // v2.38：设计店面施工中（半停业也算），不叠第二摊工
+    var dleft = (typeof store.designProject.reopenDay === 'number') ? Math.max(0, store.designProject.reopenDay - day) : 0;
+    plan.ok = false; plan.remainDays = dleft;
+    plan.reason = '这家店正按新样子施工，还剩 ' + dleft + ' 天，' +
+      _soDate(store.designProject.reopenDay) + '完工，先等这一摊收尾再谈装修升级。';
     return plan;
   }
   if (_soStatus(store) !== '营业中') {
@@ -234,7 +305,264 @@ function storeRenoStart(storeOrId) {
 function storeOpsCanToggle(storeOrId) {
   var store = _soResolveStore(storeOrId);
   if (!store) return false;
-  return !_soRenoing(store);
+  return !_soRenoing(store) && !store.designProject;
+}
+
+/* ================= v2.38 设计店面：定位/风格/配比/家具/设备/动线 =================
+ * 状态挂门店对象（store.design 已完工的样子 / store.designProject 施工中
+ * 的一摊工，随门店表进档）；旧档没有这两个字段就是没设计过，照旧经营。
+ * 效果出口三处，全部现算不另记账：来客 storeDesignTrafficFactor（乘进
+ * storeOpsTrafficFactor 与顾客需求基数）、每桌花费 storeDesignTicketFactor
+ * （sim 结账处乘）、客群构成 storeDesignMixAdj（customers 构成里加百分点）。
+ * 完工口碑走现成 custAddImpulse：'reno' 行 + 定位最招的那几层客人。 */
+function _soDesignPick(table, key, dft) {
+  return (key && table[key]) ? key : dft;
+}
+/* 把一份设计选择洗干净：不认识的档位回落默认，配比钳到可选范围并归一到
+ * 100（差额补进堂食）。纯函数，不动店。 */
+function _soDesignClean(sel) {
+  var P = STOREOPS_PARAMS, D = P.designDefault;
+  sel = (sel && typeof sel === 'object') ? sel : {};
+  var layIn = (sel.layout && typeof sel.layout === 'object') ? sel.layout : {};
+  var layout = {};
+  var keys = ['dine', 'kitchen', 'room', 'take'];
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i], r = P.designLayoutRange[k];
+    var v = (typeof layIn[k] === 'number' && isFinite(layIn[k])) ? Math.round(layIn[k]) : D.layout[k];
+    layout[k] = _soClamp(v, r[0], r[1]);
+  }
+  var sum = layout.dine + layout.kitchen + layout.room + layout.take;
+  layout.dine = _soClamp(layout.dine + (100 - sum), P.designLayoutRange.dine[0], P.designLayoutRange.dine[1]);
+  sum = layout.dine + layout.kitchen + layout.room + layout.take;
+  if (sum !== 100) layout.kitchen = _soClamp(layout.kitchen + (100 - sum), P.designLayoutRange.kitchen[0], P.designLayoutRange.kitchen[1]);
+  var out = {
+    position: _soDesignPick(P.designPositions, sel.position, D.position),
+    style: _soDesignPick(P.designStyles, sel.style, D.style),
+    furniture: _soDesignPick(P.designFurniture, sel.furniture, D.furniture),
+    kitchenGear: _soDesignPick(P.designKitchenGear, sel.kitchenGear, D.kitchenGear),
+    flow: _soDesignPick(P.designFlows, sel.flow, D.flow),
+    layout: layout,
+  };
+  if (typeof sel.doneDay === 'number') out.doneDay = sel.doneDay;
+  if (typeof sel.cost === 'number') out.cost = sel.cost;
+  return out;
+}
+function _soDesignLayoutSum(sel) {
+  var l = (sel && sel.layout) || {};
+  return ['dine', 'kitchen', 'room', 'take'].reduce(function (n, k) {
+    return n + ((typeof l[k] === 'number' && isFinite(l[k])) ? l[k] : 0);
+  }, 0);
+}
+/* 一份设计的来客/客单/座位/客群账（纯算）：配比偏离基准有得有失——
+ * 厨房大出餐快、包间多每桌花费高但堂食座位少、外卖档口大顺路客多。 */
+function _soDesignEffects(store, design) {
+  var P = STOREOPS_PARAMS;
+  var pos = P.designPositions[design.position], sty = P.designStyles[design.style];
+  var fur = P.designFurniture[design.furniture], gear = P.designKitchenGear[design.kitchenGear];
+  var flow = P.designFlows[design.flow], lay = design.layout, base = P.designLayoutBase;
+  var layTraffic = 1
+    + _soClamp((lay.kitchen - base.kitchen) * 0.002, -0.03, 0.03)
+    + _soClamp((lay.take - base.take) * 0.003, -0.03, 0.045)
+    - Math.max(0, lay.room - base.room) * 0.001;
+  var layTicket = 1 + Math.max(0, lay.room - base.room) * 0.006
+    - Math.max(0, lay.take - base.take) * 0.001;
+  var traffic = _soClamp(pos.traffic * sty.traffic * fur.traffic * gear.traffic * flow.traffic * layTraffic,
+    P.designTrafficMin, P.designTrafficMax);
+  var ticket = _soClamp(pos.ticket * sty.ticket * fur.ticket * gear.ticket * layTicket,
+    P.designTicketMin, P.designTicketMax);
+  var seatsBefore = _soNum(store && store.seats, 0);
+  var seatsAfter = _soClamp(Math.round(seatsBefore * (lay.dine / base.dine) * fur.density),
+    P.designSeatsMin, P.designSeatsMax);
+  return {
+    traffic: Math.round(traffic * 10000) / 10000,
+    ticket: Math.round(ticket * 10000) / 10000,
+    seatsBefore: seatsBefore, seatsAfter: seatsAfter,
+    mix: { office: pos.mix.office || 0, student: pos.mix.student || 0, family: pos.mix.family || 0, tourist: pos.mix.tourist || 0 },
+  };
+}
+/* 已完工设计的来客系数：没设计过恒 1（开局数字与旧版一致）。施工中的
+ * 停业/半停业不在这里算，由 storeOpsTrafficFactor 与需求基数统一处理。 */
+function storeDesignTrafficFactor(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return 1;
+  return _soDesignEffects(store, _soDesignClean(store.design)).traffic;
+}
+function storeDesignTicketFactor(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return 1;
+  return _soDesignEffects(store, _soDesignClean(store.design)).ticket;
+}
+/* 定位挪动的客群构成（百分点）：没设计过返回 null，构成照旧。 */
+function storeDesignMixAdj(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return null;
+  var pos = STOREOPS_PARAMS.designPositions[_soDesignClean(store.design).position];
+  return pos ? pos.mix : null;
+}
+/* 客群构成种子按新定位重算：构成表里存的是种子值，定位一变就得跟着变，
+ * 否则客人构成还停在旧样子。customers 未加载时跳过（构成现算时会带上）。 */
+function _soDesignRefreshMix(store) {
+  try {
+    if (typeof custMixOf !== 'function') return;
+    var cs = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.customers : null;
+    if (cs && cs.mix && store && store.id != null && cs.mix[store.id]) cs.mix[store.id] = custMixOf(store);
+  } catch (e) {}
+}
+function _soDesignCostDays(store, design, mode) {
+  var P = STOREOPS_PARAMS;
+  var area = _soNum(store && store.area, 0);
+  var lay = design.layout, base = P.designLayoutBase;
+  var dev = Math.abs(lay.dine - base.dine) + Math.abs(lay.kitchen - base.kitchen) +
+    Math.abs(lay.room - base.room) + Math.abs(lay.take - base.take);
+  var raw = (P.designBaseCost + area * P.designPerSqm) * P.designStyles[design.style].costMul
+    + P.designFurniture[design.furniture].cost + P.designKitchenGear[design.kitchenGear].cost
+    + P.designFlows[design.flow].cost + dev * P.designLayoutCostPerPt;
+  var cost = _soClamp(Math.ceil(raw / P.designCostRound) * P.designCostRound, P.designCostMin, P.designCostMax);
+  var days = (area > P.renoLargeArea ? P.designDaysLarge : P.designDaysBase) + P.designStyles[design.style].days;
+  if (mode === 'half') days = Math.ceil(days * P.designHalfDaysMul);
+  return { cost: cost, days: days, layoutDev: dev };
+}
+/* 设计预检（纯读）：选择、报价、工期、完工后座位/来客/每桌花费/客群
+ * 一次算清，界面与真办理共用。配比四项必须凑满 100%，不凑满说清差多少。 */
+function storeDesignPlan(storeOrId, sel) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day };
+  var mode = (sel && sel.mode === 'half') ? 'half' : 'full';
+  var design = _soDesignClean(sel);
+  var fx = _soDesignEffects(store, design);
+  var cd = _soDesignCostDays(store, design, mode);
+  var health = _soNum(store.health, 0), rating = _soNum(store.rating, 0);
+  var ratingDelta = P.designStyles[design.style].rating + P.designFurniture[design.furniture].rating;
+  var lastDoneDay = null;
+  if (store.reno && typeof store.reno.lastDoneDay === 'number') lastDoneDay = store.reno.lastDoneDay;
+  if (store.design && typeof store.design.doneDay === 'number') {
+    lastDoneDay = (lastDoneDay == null) ? store.design.doneDay : Math.max(lastDoneDay, store.design.doneDay);
+  }
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    design: design, mode: mode, cost: cd.cost, days: cd.days,
+    startDay: day, endDay: day + cd.days - 1, reopenDay: day + cd.days,
+    seatsBefore: fx.seatsBefore, seatsAfter: fx.seatsAfter,
+    traffic: fx.traffic, ticket: fx.ticket, mix: fx.mix,
+    healthBefore: health, healthAfter: Math.min(100, Math.max(health + P.designHealthGain, P.designHealthFloor)),
+    ratingBefore: rating, ratingAfter: _soClamp(_soR2(rating + ratingDelta), 0, 5),
+    cash: _soCash(), cashAfter: _soCash() - cd.cost,
+    lastDoneDay: lastDoneDay, cooldownLeft: 0,
+    current: store.design ? _soDesignClean(store.design) : null,
+  };
+  if (sel && sel.layout && _soDesignLayoutSum(sel) !== 100) {
+    plan.ok = false;
+    plan.reason = '堂食、厨房、包间、外卖档口四处加起来要正好占满整个店面（100%），现在是 ' +
+      _soDesignLayoutSum(sel) + '%，调整一下再开工。';
+    return plan;
+  }
+  if (store.designProject) {
+    var left = Math.max(0, store.designProject.reopenDay - day);
+    plan.ok = false; plan.remainDays = left;
+    plan.reason = '这家店正按新样子施工，还剩 ' + left + ' 天，' + _soDate(store.designProject.reopenDay) +
+      '完工，先等这一摊收尾。';
+    return plan;
+  }
+  if (_soRenoing(store)) {
+    plan.ok = false;
+    plan.reason = '这家店正在装修升级，先等工地收尾、重新开业，再设计新样子。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再设计新样子。';
+    return plan;
+  }
+  if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
+    plan.cooldownLeft = P.renoCooldownDays - (day - lastDoneDay);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastDoneDay) + '刚动完工重新开业，熟客还没看够新样子，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.renoCooldownDays + ' 天）再改下一轮。';
+    return plan;
+  }
+  if (plan.cash < cd.cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，这次设计施工要 ' + _soMoney(cd.cost) +
+      '，还差 ' + _soMoney(cd.cost - plan.cash) + '，等现金宽裕些再动工。';
+    return plan;
+  }
+  return plan;
+}
+/* 开工：预检通过才真扣现金、挂施工。停业施工关门（客人进不来），
+ * 半停业施工照常开门、来客打五五折、工期拉长。重复点预检就拦下。 */
+function storeDesignStart(storeOrId, sel) {
+  var plan = storeDesignPlan(storeOrId, sel);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '设计施工');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，这次设计施工要 ' + _soMoney(plan.cost) + '，没能动工。', plan: plan };
+  }
+  store.designProject = {
+    design: plan.design, mode: plan.mode, status: '施工中',
+    startDay: plan.startDay, endDay: plan.endDay, reopenDay: plan.reopenDay,
+    cost: plan.cost, seatsBefore: plan.seatsBefore,
+  };
+  if (plan.mode === 'full') store.status = '装修中';
+  var posName = STOREOPS_PARAMS.designPositions[plan.design.position].name;
+  var note = (store.name || '门店') + '按「' + posName + '」的新样子动工了，花了 ' + _soMoney(plan.cost) +
+    '，施工 ' + plan.days + ' 天，' + _soDate(plan.reopenDay) + '完工' +
+    (plan.mode === 'half' ? '；施工期间照常开门，只是半边店面围着，来客少一截。' : '；施工期间关门停业，没有进账。');
+  _soLog('designStart', store, note);
+  _soFeed(note);
+  _soEmit('designStart', store);
+  return { ok: true, plan: plan, project: store.designProject, note: note };
+}
+function _soCompleteDesign(store, day) {
+  var P = STOREOPS_PARAMS;
+  var proj = store.designProject;
+  var design = _soDesignClean(proj.design);
+  var fx = _soDesignEffects(store, design);
+  design.doneDay = proj.reopenDay;   // 复业日就是完工日，补跑不改日子
+  design.cost = proj.cost;
+  store.design = design;
+  store.designProject = null;
+  store.seats = fx.seatsAfter;
+  store.health = Math.min(100, Math.max(_soNum(store.health, 0) + P.designHealthGain, P.designHealthFloor));
+  var ratingDelta = P.designStyles[design.style].rating + P.designFurniture[design.furniture].rating;
+  store.rating = _soClamp(_soR2(_soNum(store.rating, 0) + ratingDelta), 0, 5);
+  store.cert = '齐全';
+  store.status = '营业中';
+  /* 与装修升级共用冷却与新店面招客：完工日子记进 reno 台账（保留旧字段）。 */
+  if (!store.reno || typeof store.reno !== 'object') store.reno = {};
+  store.reno.status = '已完工';
+  store.reno.doneDay = proj.reopenDay;
+  store.reno.lastDoneDay = proj.reopenDay;
+  store.reno.cost = proj.cost;
+  store.reno.kind = 'design';
+  _soDesignRefreshMix(store);
+  var posName = P.designPositions[design.position].name;
+  var note = '按新样子完工重新开业了：「' + posName + '」，' + store.seats + ' 个座位，客人进门就看得出不一样。';
+  _soLog('designDone', store, (store.name || '门店') + note);
+  _soFeed((store.name || '门店') + note);
+  /* 熟客口碑走现成影响表：新店面一行 + 定位最招的那几层客人多一份好感、
+   * 不对路的那几层少一份（百分点折算，钳在 ±3）。 */
+  try {
+    var impulse = (typeof custAddImpulse === 'function') ? custAddImpulse
+      : (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+         typeof GAME.mut.customers.addImpulse === 'function') ? GAME.mut.customers.addImpulse : null;
+    if (impulse) {
+      impulse(store.id, null, null, null, 'reno');
+      var segs = ['office', 'student', 'family', 'tourist'];
+      for (var i = 0; i < segs.length; i++) {
+        var d = _soClamp((fx.mix[segs[i]] || 0) * 0.3, -3, 3);
+        if (d) impulse(store.id, segs[i], Math.round(d * 100) / 100, null, 'design');
+      }
+    }
+  } catch (e) {}
+  _soEmit('designDone', store);
 }
 
 /* ================= 换店长：候选人 ================= */
@@ -486,6 +814,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
   var d = (typeof day === 'number') ? day : storeOpsDay();
   if (_soRenoing(store)) return 0;
   var f = 1;
+  /* v2.38 设计店面：半停业施工来客打五五折；已完工的新样子按定位/配比/
+   * 家具/设备/动线招客（没设计过恒 1）。施工中旧样子先不算，完工才生效。 */
+  if (store.designProject) f *= (store.designProject.mode === 'half' ? P.designHalfTraffic : 0);
+  else f *= storeDesignTrafficFactor(store);
   var ho = store.mgrHandover;
   if (ho && ho.status === '交接中' && d >= ho.startDay && d <= ho.endDay) f *= P.handoverTrafficFactor;
   var reno = store.reno;
@@ -538,11 +870,15 @@ function _soCompleteHandover(store, day) {
 function storeOpsDayTick(day) {
   var d = (typeof day === 'number') ? Math.floor(day) : storeOpsDay();
   var st = storeOpsState();
-  var done = { reno: [], handover: [] };
+  var done = { reno: [], handover: [], design: [] };
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
     if (!s) continue;
+    if (s.designProject && typeof s.designProject.reopenDay === 'number' && d >= s.designProject.reopenDay) {
+      _soCompleteDesign(s, d);
+      done.design.push(s.id);
+    }
     if (s.reno && s.reno.status === '施工中' && typeof s.reno.reopenDay === 'number' && d >= s.reno.reopenDay) {
       _soCompleteReno(s, d);
       done.reno.push(s.id);
@@ -554,11 +890,100 @@ function storeOpsDayTick(day) {
     }
   }
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design };
 }
 
-/* ================= 单店详情卡：装修 + 换店长 ================= */
+/* ================= 单店详情卡：装修 + 设计店面 + 换店长 ================= */
 var _storeOpsMsg = null; // {storeId, ok, text}：办完重画后回话不丢
+/* 设计选择的一句话样子（界面与确认框共用，只说店里的事）。 */
+function _soDesignSummary(design) {
+  var P = STOREOPS_PARAMS, d = _soDesignClean(design), lay = d.layout;
+  return '「' + P.designPositions[d.position].name + '」· ' + P.designStyles[d.style].name +
+    ' · 堂食 ' + lay.dine + '%、厨房 ' + lay.kitchen + '%、包间 ' + lay.room + '%、外卖档口 ' + lay.take + '%' +
+    ' · ' + P.designFurniture[d.furniture].name + ' · ' + P.designKitchenGear[d.kitchenGear].name +
+    ' · ' + P.designFlows[d.flow].name;
+}
+function _soDesignPctText(f) {
+  var pct = Math.round((f - 1) * 100);
+  if (pct > 0) return '约多 ' + pct + '%';
+  if (pct < 0) return '约少 ' + (-pct) + '%';
+  return '和现在差不多';
+}
+function _soDesignOptions(table, cur) {
+  return Object.keys(table).map(function (k) {
+    return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' +
+      _soEsc(table[k].name) + (table[k].desc ? ' · ' + _soEsc(table[k].desc) : '') + '</option>';
+  }).join('');
+}
+/* 设计店面一节：定位/风格/配比/家具/设备/动线/施工方式，报价随选择变。 */
+function _soDesignHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">设计这家店</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (store.designProject) {
+    var proj = store.designProject;
+    var left = Math.max(0, proj.reopenDay - day);
+    html += '<b>正按新样子施工 · 还剩 ' + left + ' 天</b>，' + _soDate(proj.reopenDay) + '完工。' +
+      (proj.mode === 'half' ? '半边店面围着施工，照常开门，来客少一截。' : '关门停业，客人进不来。') +
+      '<br>新样子：' + _soEsc(_soDesignSummary(proj.design)) + '。这次花了 ' + _soMoney(proj.cost || 0) + '。';
+    html += '</div><div style="margin-top:8px"><button id="sdDesignBtn" class="actBtn" disabled ' +
+      'style="min-height:44px;opacity:.6">施工中 · 还剩 ' + left + ' 天</button></div>';
+    return html;
+  }
+  var cur = store.design ? _soDesignClean(store.design) : null;
+  if (cur) {
+    html += '现在的样子：' + _soEsc(_soDesignSummary(cur)) +
+      (cur.doneDay ? '（' + _soDate(cur.doneDay) + '完工）' : '') + '。想换个样子，重新选一遍再开工。<br>';
+  } else {
+    html += '这家店还没专门设计过。定个定位、摆个样子，客人是谁、每桌花多少，都会跟着变。<br>';
+  }
+  var sel = cur || P.designDefault;
+  var plan = storeDesignPlan(store, sel);
+  var lay = sel.layout;
+  function row(label, inner) {
+    return '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<span style="min-width:64px">' + label + '</span>' + inner + '</div>';
+  }
+  function pick(id, table, val) {
+    return '<select id="' + id + '" style="min-height:44px;max-width:100%">' + _soDesignOptions(table, val) + '</select>';
+  }
+  function pct(id, label, val, range) {
+    return '<label>' + label + ' <input id="' + id + '" type="number" min="' + range[0] + '" max="' + range[1] +
+      '" step="1" value="' + val + '" style="width:58px;min-height:44px">%</label>';
+  }
+  html += row('定位', pick('sdDesignPosition', P.designPositions, sel.position));
+  html += row('装修风格', pick('sdDesignStyle', P.designStyles, sel.style));
+  html += row('店面配比', pct('sdDesignDine', '堂食', lay.dine, P.designLayoutRange.dine) +
+    pct('sdDesignKitchen', '厨房', lay.kitchen, P.designLayoutRange.kitchen) +
+    pct('sdDesignRoom', '包间', lay.room, P.designLayoutRange.room) +
+    pct('sdDesignTake', '外卖档口', lay.take, P.designLayoutRange.take) +
+    '<span>四处加起来正好 100%</span>');
+  html += row('家具摆放', pick('sdDesignFurniture', P.designFurniture, sel.furniture));
+  html += row('厨房设备', pick('sdDesignGear', P.designKitchenGear, sel.kitchenGear));
+  html += row('员工动线', pick('sdDesignFlow', P.designFlows, sel.flow));
+  html += row('施工方式', '<select id="sdDesignMode" style="min-height:44px;max-width:100%">' +
+    '<option value="full">关门停业施工 · 快</option>' +
+    '<option value="half">半停业施工 · 照常开门、工期长些</option></select>');
+  html += '</div>';
+  html += '<div id="sdDesignQuote" style="margin-top:8px;font-size:12.5px;line-height:1.8">' +
+    _soEsc(_soDesignQuoteText(store, plan)) + '</div>';
+  html += '<div style="margin-top:8px"><button id="sdDesignBtn" class="actBtn" style="min-height:44px">' +
+    '按这个样子开工 · ' + _soMoney(plan.cost) + ' · 施工 ' + plan.days + ' 天</button></div>';
+  return html;
+}
+function _soDesignQuoteText(store, plan) {
+  if (!plan.ok && plan.cooldownLeft > 0) return plan.reason;
+  var ticketNow = 33;
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET > 0) ticketNow = SIM.AVG_TICKET; } catch (e) {}
+  var text = '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
+    _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) +
+    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）。' +
+    (plan.mode === 'half' ? '半停业施工 ' + plan.days + ' 天，期间照常开门、来客少一截。'
+      : '关门施工 ' + plan.days + ' 天，期间没有进账。') +
+    _soDate(plan.reopenDay) + '完工重新开业。';
+  if (!plan.ok) text += plan.reason;
+  return text;
+}
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -601,6 +1026,9 @@ function storeOpsDetailHTML(storeOrId) {
     html += '</div><div style="margin-top:8px"><button id="sdRenoBtn" class="actBtn" ' +
       'style="min-height:44px">停业装修，花 ' + _soMoney(plan.cost) + ' · 停业 ' + plan.days + ' 天</button></div>';
   }
+
+  /* --- v2.38 设计店面 --- */
+  html += _soDesignHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -698,6 +1126,62 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   }
+  /* v2.38 设计店面：选择一变报价跟着变，开工前确认写清花费/工期/新样子 */
+  function readDesignSel() {
+    function val(id) { var el = _soFind(root, id); return el ? el.value : ''; }
+    function num(id) { var v = parseFloat(val(id)); return isFinite(v) ? v : 0; }
+    return {
+      position: val('#sdDesignPosition'), style: val('#sdDesignStyle'),
+      furniture: val('#sdDesignFurniture'), kitchenGear: val('#sdDesignGear'),
+      flow: val('#sdDesignFlow'), mode: val('#sdDesignMode') === 'half' ? 'half' : 'full',
+      layout: {
+        dine: num('#sdDesignDine'), kitchen: num('#sdDesignKitchen'),
+        room: num('#sdDesignRoom'), take: num('#sdDesignTake'),
+      },
+    };
+  }
+  function refreshDesignQuote() {
+    var q = _soFind(root, '#sdDesignQuote');
+    var btn = _soFind(root, '#sdDesignBtn');
+    if (!q && !btn) return;
+    var plan = storeDesignPlan(store, readDesignSel());
+    if (q) q.textContent = _soDesignQuoteText(store, plan);
+    if (btn && !store.designProject) {
+      btn.textContent = '按这个样子开工 · ' + _soMoney(plan.cost) + ' · 施工 ' + plan.days + ' 天';
+    }
+  }
+  ['#sdDesignPosition', '#sdDesignStyle', '#sdDesignFurniture', '#sdDesignGear', '#sdDesignFlow',
+   '#sdDesignMode', '#sdDesignDine', '#sdDesignKitchen', '#sdDesignRoom', '#sdDesignTake'].forEach(function (id) {
+    var el = _soFind(root, id);
+    if (el && typeof el.addEventListener === 'function') {
+      el.addEventListener('change', refreshDesignQuote);
+      el.addEventListener('input', refreshDesignQuote);
+    }
+  });
+  var designBtn = _soFind(root, '#sdDesignBtn');
+  if (designBtn && typeof designBtn.addEventListener === 'function' && !store.designProject) {
+    designBtn.addEventListener('click', function () {
+      var sel = readDesignSel();
+      var plan = storeDesignPlan(store, sel);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '把' + (store.name || '这家店') + '设计成新样子？\n' +
+        _soDesignSummary(plan.design) + '。\n' +
+        '这次报价 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。\n' +
+        (plan.mode === 'half'
+          ? '半停业施工 ' + plan.days + ' 天，照常开门，只是半边店面围着，来客少一截，'
+          : '关门停业施工 ' + plan.days + ' 天，没有进账，') +
+        _soDate(plan.reopenDay) + '完工重新开业。\n' +
+        '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
+        _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) + '。');
+      if (!sure) return;
+      var r = storeDesignStart(store.id, sel);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  }
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -732,6 +1216,11 @@ try {
     GAME.mut.storeops = {
       renoPlan: storeRenoPlan,
       startReno: storeRenoStart,
+      designPlan: storeDesignPlan,
+      startDesign: storeDesignStart,
+      designTrafficFactor: storeDesignTrafficFactor,
+      designTicketFactor: storeDesignTicketFactor,
+      designMixAdj: storeDesignMixAdj,
       mgrCandidates: storeMgrCandidates,
       mgrChangePlan: storeMgrChangePlan,
       changeMgr: storeMgrChange,

@@ -1474,6 +1474,15 @@ function acqSignDeal(dealId, opts) {
   deal.closeDueDay = acqDay() + ACQ_PARAMS.closeDueDays;
   deal.stage = '已签约';
   acqDealLedger(deal, 'deposit', depositC, '定金 ' + pct + '%（买方毁约不退、卖方毁约双倍返还）');
+  try {
+    if (typeof histRecord === 'function') {
+      var _t = acqDealTarget(deal);
+      histRecord('收购', '签约收购' + ((_t && _t.name) || '一家门店'),
+        '成交价 ' + acqMoneyC(deal.priceC) + '，定金 ' + acqMoneyC(depositC) + ' 已付，'
+          + (payPlan === 'installment' ? '首付 ' + acqMoneyC(downC) + '、余款分 ' + periods + ' 期' : '交割时一次付清'),
+        -Math.round(depositC / 100));
+    }
+  } catch (e) {}
   acqEmit('sign', { dealId: deal.id, depositC: depositC });
   return { ok: true, dealId: deal.id, depositC: depositC, exclusiveUntilDay: deal.exclusiveUntilDay, payPlan: payPlan, downC: downC, tailC: tailC, periods: periods, earnout: wantEarnout };
 }
@@ -1903,6 +1912,16 @@ function acqFinishClosing(st, deal, t, outcome) {
   st.market = st.market.filter(function (x) { return x.id !== t.id; });
   delete st.watch[t.id];
   acqWriteCompTx(deal, t);
+  /* 决策历史续挂（v2.38）：交割完成记一笔收购，金额为成交价 */
+  try {
+    if (typeof histRecord === 'function') {
+      var storeN = (t && t.stores && t.stores.length) || (t && t.storeCount) || null;
+      histRecord('收购', '收购' + ((t && t.name) || '一家门店') + '交割完成',
+        '成交价 ' + acqMoneyC(deal.priceC || 0) + (storeN ? '，共 ' + storeN + ' 家店' : '')
+          + '，处置方式：' + outcome,
+        -Math.round((deal.priceC || 0) / 100));
+    }
+  } catch (e) {}
   acqEmit('closed', { dealId: deal.id, outcome: outcome });
 }
 function acqChooseIntegMode(dealId, mode, opts) {

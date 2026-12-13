@@ -174,8 +174,11 @@ function capSeedState() {
     accounts: {
       founder: { bankC: CAP_PARAMS.founderBankC, sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, salaryMonthlyC: CAP_PARAMS.founderSalaryMonthlyC, divTaxHist: [], lastSalaryKey: '' },
       corp: { sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, bonds: [], equity: [], subs: [], bondLiabC: 0 },
+      /* 家族持股分红单独走账（v2.38）：家族那份不进创始人个人账户、也不混进
+       * 其他股东应付；设了家族信托就进信托，没设先进这个家族账户单独留存。 */
+      family: { bankC: 0, divTaxHist: [], divTotalC: 0 },
     },
-    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
     payablesC: 0,                    // 分红时其他股东应付份额（稿 §3.2 通道一：不进任何个人账户）
     taxPayableC: 0,                  // 公司代扣个税待缴（分红/薪酬代扣，备忘）
     orders: [], trades: [], ledger: [],
@@ -222,7 +225,12 @@ function capState() {
   if (!st.accounts.corp.sec) st.accounts.corp.sec = { availC: 0, frozenC: 0, unsettledC: 0, lots: [] };
   if (!st.accounts.founder.pos) st.accounts.founder.pos = {};
   if (!st.accounts.corp.pos) st.accounts.corp.pos = {};
+  if (!st.accounts.family || typeof st.accounts.family !== 'object') st.accounts.family = { bankC: 0, divTaxHist: [], divTotalC: 0 }; // v2.38 旧档补家族分红账户
+  if (typeof st.accounts.family.bankC !== 'number' || !isFinite(st.accounts.family.bankC)) st.accounts.family.bankC = 0;
+  if (!Array.isArray(st.accounts.family.divTaxHist)) st.accounts.family.divTaxHist = [];
+  if (typeof st.accounts.family.divTotalC !== 'number' || !isFinite(st.accounts.family.divTotalC)) st.accounts.family.divTotalC = 0;
   if (!st.equityStruct) st.equityStruct = capSeedState().equityStruct;
+  if (typeof st.equityStruct.familyPct !== 'number' || !isFinite(st.equityStruct.familyPct)) st.equityStruct.familyPct = 0; // v2.38 旧档无家族持股按 0
   if (!Array.isArray(st.orders)) st.orders = [];
   if (!Array.isArray(st.trades)) st.trades = [];
   if (!Array.isArray(st.ledger)) st.ledger = [];
@@ -253,6 +261,8 @@ function _capLedger(st, acct, kind, deltaC, note, ref, bucket) {
   st.ledgerSeq++;
   var bal = 0;
   if (acct === 'founderBank') bal = st.accounts.founder.bankC;
+  else if (acct === 'familyBank') bal = (st.accounts.family && st.accounts.family.bankC) || 0;
+  else if (acct === 'familyTrust') { try { bal = GAME.state.founderLife.legacy.trust.balanceC || 0; } catch (e) { bal = 0; } }
   else if (acct === 'founderSec' || acct === 'corpSec') { var s = capSec(st, acct === 'corpSec' ? 'corp' : 'founder'); bal = s.availC + s.frozenC + s.unsettledC; }
   else if (acct === 'company') { try { bal = (GAME.state.money.cash || 0) * 100; } catch (e) { bal = 0; } }
   var e = { lid: 'L' + st.ledgerSeq, day: capDay(), min: capMin(), acct: acct, kind: kind, deltaC: Math.round(deltaC || 0), balAfterC: bal, ref: ref || '', note: note || '', bucket: bucket || null };
@@ -959,19 +969,62 @@ function _capExecDividend(st, totalC, opts) {
   if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
-  var taxC = Math.round(founderGrossC * capDividendTaxRate(9999, !!(st.ipo && st.ipo.stage === '已上市'))); // 公司层面持股期按长期计，未上市 20%
-  if (!(st.ipo && st.ipo.stage === '已上市')) taxC = Math.round(founderGrossC * CAP_PARAMS.dividendTaxRatePreIPO); // 筹备中不算上市
+  /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
+   * 税后进家族信托（设了信托时）或家族账户，绝不进创始人个人账户，
+   * 也不再混进其他股东应付。家族持股为 0 时与从前完全一致。 */
+  var familyPct = Math.max(0, Math.min(100, +st.equityStruct.familyPct || 0));
+  var familyGrossC = Math.min(Math.max(0, totalPaidC - founderGrossC),
+    Math.round(totalPaidC * familyPct / 100));
+  var divRate = (st.ipo && st.ipo.stage === '已上市')
+    ? capDividendTaxRate(9999, true) : CAP_PARAMS.dividendTaxRatePreIPO; // 公司层面持股期按长期计，未上市/筹备中 20%
+  var taxC = Math.round(founderGrossC * divRate);
+  var familyTaxC = Math.round(familyGrossC * divRate);
   var founderNetC = founderGrossC - taxC;
+  var familyNetC = familyGrossC - familyTaxC;
   st.accounts.founder.bankC += founderNetC;
   st.accounts.founder.divTaxHist.push({ day: capDay(), grossC: founderGrossC, taxC: taxC, kind: '公司分红' });
-  st.payablesC += (totalPaidC - founderGrossC); // 其他股东份额记公司应付
-  st.taxPayableC += taxC;
+  var familyToTrust = false;
+  if (familyGrossC > 0) {
+    if (!st.accounts.family) st.accounts.family = { bankC: 0, divTaxHist: [], divTotalC: 0 };
+    st.accounts.family.divTaxHist.push({ day: capDay(), grossC: familyGrossC, taxC: familyTaxC, kind: '家族持股分红' });
+    st.accounts.family.divTotalC = (st.accounts.family.divTotalC || 0) + familyNetC;
+    var trust = null;
+    try { trust = GAME.state.founderLife.legacy.trust; } catch (e) {}
+    if (trust && typeof trust.balanceC === 'number') {
+      trust.balanceC += familyNetC;
+      trust.divInC = (typeof trust.divInC === 'number' ? trust.divInC : 0) + familyNetC;
+      familyToTrust = true;
+    } else {
+      st.accounts.family.bankC = (st.accounts.family.bankC || 0) + familyNetC;
+    }
+    /* 创始人页流水也留一条单独可见的家族分红（金额 0：这笔钱没进个人账户） */
+    try {
+      var fl = GAME.state.founderLife;
+      if (fl && Array.isArray(fl.ledger)) {
+        fl.ledger.push({ day: capDay(), kind: 'family-dividend', amountC: 0,
+          note: '公司分红里家族持股（' + familyPct + '%）那份单独到账 ' + capMoneyC(familyNetC)
+            + '（已代扣个税 ' + capMoneyC(familyTaxC) + '），'
+            + (familyToTrust ? '进了家族信托受保护着，没进你的个人账户。' : '进了家族账户单独留着，没进你的个人账户。') });
+      }
+    } catch (e) {}
+  }
+  st.payablesC += (totalPaidC - founderGrossC - familyGrossC); // 其余股东份额记公司应付
+  st.taxPayableC += taxC + familyTaxC;
   _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
+  if (familyGrossC > 0) {
+    _capLedger(st, familyToTrust ? 'familyTrust' : 'familyBank', '家族分红', familyNetC,
+      '家族持股（' + familyPct + '%）分红单独到账（已代扣个税 ' + capMoneyC(familyTaxC) + '）'
+        + (familyToTrust ? '，进家族信托' : '，进家族账户'),
+      opts.channelId || 'dividend');
+  }
   if (rec) rec.status = '已执行';
   capEmit('channel');
-  try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）', yuan); } catch (e) {}
-  return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC, othersPayableC: totalPaidC - founderGrossC };
+  try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）' + (familyGrossC > 0 ? '；家族按 ' + familyPct + '% 持股单独到账 ¥' + Math.round(familyNetC / 100).toLocaleString() + (familyToTrust ? '，进了家族信托' : '，进了家族账户') : ''), yuan); } catch (e) {}
+  return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC,
+    familyPct: familyPct, familyGrossC: familyGrossC, familyTaxC: familyTaxC,
+    familyNetC: familyNetC, familyToTrust: familyToTrust,
+    othersPayableC: totalPaidC - founderGrossC - familyGrossC };
 }
 /* 通道二 · 薪酬：每月发薪日随公司发薪链发放（挂接点见 SPLICE）；月度去重，
  * 年度预算一次立规（opts 由发薪链/界面传入），个税月度预扣，公司代扣（稿 §3.2/§11.3）。 */

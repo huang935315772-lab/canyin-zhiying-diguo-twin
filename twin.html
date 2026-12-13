@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.37）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.38）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -4304,6 +4304,15 @@ function empLeave(e, reason) {
   EMP = EMP.filter(x => x.id !== e.id);
   const d = deptById(e.dept); if (d) d._x = null;
   logFlow('离职', e.name + '（' + (d ? d.name : e.dept) + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+  /* 决策历史续挂（v2.38）：公司辞退/裁员记一笔，主动离职、人才流失不算裁员 */
+  if (/辞退|裁员|解雇/.test(String(reason || ''))) {
+    try {
+      if (typeof histRecord === 'function') histRecord('裁员',
+        '辞退' + e.name + '（' + (d ? d.name : e.dept) + ' · ' + e.pos + '）',
+        String(reason) + '，岗位空出来了' + (e.salary ? '，往后每月少付月薪 ' + _talentMoney(e.salary) : ''),
+        null);
+    } catch (err) {}
+  }
   if (d && e.level === '总监') orgOnLeadLeave(d, e);
 }
 function empHire(deptId, posName, name, desc) {
@@ -4314,6 +4323,7 @@ function empHire(deptId, posName, name, desc) {
   const ability = 55 + Math.floor(r() * 25);
   const salary = Math.round((lo + (hi - lo) * 0.4) / 100) * 100;
   const e = { id: ++empSeq, name: name || '新员工', dept: deptId, pos: posName, slot: p ? p[0] : posName, level: /经理/.test(posName) ? '经理' : /主管/.test(posName) ? '主管' : '中级', ability, yrs: 1 + Math.floor(r() * 4), salary, workload: 85, perf: 72 + Math.floor(r() * 15), skills: [...DEPT_SKILLS[deptId]].slice(0, 2).map(s => s + '·熟练'), risk: '低', potential: ability >= 75 ? '中' : '一般', joinDay: gDay, status: '试用期', succ: '' };
+  careerEnsure(e);
   EMP.push(e); d._x = null;
   logFlow('入职', e.name + ' 入职 ' + d.name + ' · ' + posName + '（' + (desc || '通过招聘') + '）');
   return e;
@@ -4373,18 +4383,19 @@ function talentNextLevel(level) {
   if (ix < 0 || ix >= TALENT_PROMOTE_PARAMS.ladder.length - 1) return null;
   return TALENT_PROMOTE_PARAMS.ladder[ix + 1];
 }
-function talentPromoteCheck(e) {
+function talentPromoteCheck(e, opts) {
   if (!e) return { ok: false, reason: '没找到这位员工。' };
   const P = TALENT_PROMOTE_PARAMS;
+  const viaExam = !!(opts && opts.viaExam); /* v2.38：晋升考核通过者走考核自己的门槛，不再叠加直提门槛 */
   if (e.level === '总监') return { ok: false, reason: e.name + ' 已经是' + deptById(e.dept).name + '总监，再往上是董事会任命，不在这里提拔。' };
   if (e.level === '副总监' || e.level === '办公室副主任') return { ok: false, reason: e.name + ' 是' + e.level + '，再升就是总监——总监换人请到「管理层与继任」里走任免。' };
   const nextLevel = talentNextLevel(e.level);
   if (!nextLevel) return { ok: false, reason: e.name + ' 现在的职级（' + e.level + '）没有上一级可提。' };
   if (e.status !== '在职') return { ok: false, reason: e.name + ' 还在' + e.status + '，转正后再谈提拔。' };
-  if (e.perf < P.perfMin && e.ability < P.abilityMin) return { ok: false, reason: e.name + ' 现在绩效 ' + e.perf + ' 分、能力 ' + e.ability + ' 分，提拔要绩效满 ' + P.perfMin + ' 分或能力满 ' + P.abilityMin + ' 分，先让他把业绩做上去。' };
+  if (!viaExam && e.perf < P.perfMin && e.ability < P.abilityMin) return { ok: false, reason: e.name + ' 现在绩效 ' + e.perf + ' 分、能力 ' + e.ability + ' 分，提拔要绩效满 ' + P.perfMin + ' 分或能力满 ' + P.abilityMin + ' 分，先让他把业绩做上去。' };
   const since = Math.max(e.joinDay || 0, e.lastPromoteDay || 0);
   const waited = gDay - since;
-  if (waited < P.cooldownDays) {
+  if (!viaExam && waited < P.cooldownDays) {
     const what = e.lastPromoteDay && e.lastPromoteDay >= (e.joinDay || 0) ? '上次提拔' : '入职';
     return { ok: false, reason: e.name + ' ' + what + '才 ' + waited + ' 天，满 ' + P.cooldownDays + ' 天才能提拔，还差 ' + (P.cooldownDays - waited) + ' 天。' };
   }
@@ -4396,9 +4407,9 @@ function talentPromoteCandidates() {
   seedTalent();
   return EMP.filter(e => talentPromoteCheck(e).ok).sort((a, b) => (b.perf - a.perf) || (b.ability - a.ability));
 }
-function talentPromote(e) {
+function talentPromote(e, opts) {
   seedTalent();
-  const chk = talentPromoteCheck(e);
+  const chk = talentPromoteCheck(e, opts);
   if (!chk.ok) return chk;
   const d = deptById(e.dept);
   const oldLevel = e.level, oldSalary = e.salary;
@@ -4512,13 +4523,27 @@ function talentTrainingSettle() {
     const course = talentCourseById(courseId);
     delete t.active[courseId];
     let done = 0;
-    if (course && EMP) {
+    if (run.careerEmpId && EMP) {
+      /* v2.38 晋升储备培训（单人）：结业涨能力与绩效，培训次数记进档案，考核时加分 */
+      const e = EMP.find(x => x.id === run.careerEmpId);
+      if (e) {
+        careerEnsure(e);
+        e.ability = Math.min(98, e.ability + CAREER_PARAMS.trainAbilityUp);
+        e.perf = Math.min(98, e.perf + CAREER_PARAMS.trainPerfUp);
+        e.trainCount = (e.trainCount || 0) + 1;
+        e.potential = e.ability >= 80 && e.perf >= 85 ? '高' : e.ability >= 65 ? '中' : '一般';
+        careerLogAdd(e, '完成晋升储备培训，能力涨到 ' + e.ability + ' 分');
+        if (typeof memAdd === 'function' && Array.isArray(e.memory)) { try { memAdd(e, '完成晋升储备培训，离晋升又近了一步', '成长'); } catch (err) {} }
+        done = 1;
+      }
+    } else if (course && EMP) {
       run.empIds.forEach(id => {
         const e = EMP.find(x => x.id === id);
         if (!e) return;
         if (course.perfUp) e.perf = Math.min(98, e.perf + course.perfUp);
         if (course.abilityUp) e.ability = Math.min(98, e.ability + course.abilityUp);
         _talentSkillUp(e, course.skill);
+        e.trainCount = (e.trainCount || 0) + 1; /* v2.38：结业次数进档案，晋升考核加分 */
         e.potential = e.ability >= 80 && e.perf >= 85 ? '高' : e.ability >= 65 ? '中' : '一般';
         done++;
       });
@@ -4526,15 +4551,282 @@ function talentTrainingSettle() {
     const rec = { courseId, name: run.name, startDay: run.startDay, endDay: run.endDay, doneDay: gDay, count: done, enrolled: run.empIds.length, cost: run.cost };
     t.history.unshift(rec);
     if (t.history.length > 12) t.history.length = 12;
-    logFlow('培训', '「' + run.name + '」结业，' + done + ' 人完成' + (course ? '，绩效 +' + course.perfUp + (course.abilityUp ? '、能力 +' + course.abilityUp : '') : ''));
+    logFlow('培训', '「' + run.name + '」结业，' + done + ' 人完成' + (run.careerEmpId ? '，能力 +' + CAREER_PARAMS.trainAbilityUp + '、绩效 +' + CAREER_PARAMS.trainPerfUp : course ? '，绩效 +' + course.perfUp + (course.abilityUp ? '、能力 +' + course.abilityUp : '') : ''));
     if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', '林小梅', '「' + run.name + '」结业，' + done + ' 人完成培训', '人事'); } catch (err) {} }
     settled.push(rec);
   });
   return settled;
 }
+/* ================= 员工职业发展（v2.38） =================
+ * 每个人心里有一条路：普通员工 → 店长层 → 区域经理层 → 总部高管，
+ * 职级（初级…副总监）在这条路上逐级往上走。晋升不再是老板一句话：
+ * 先过考核——绩效、能力、在公司待的时长三道门槛，评分够 70 才升；
+ * 参加培训（团课结业或单人晋升储备培训）考核加分，差几分的人先送去
+ * 培训再考。考核通过真升职级、真涨月薪 15%、原岗位真空出来（走
+ * talentPromote 的既有落账）；没通过要缓 30 天再考，人也会失落一阵。
+ * 每个人还有期望月薪：开局不高于现月薪 8%（开局数字与此前一致），
+ * 每满 180 天期望涨 5%（封顶现月薪的 130%）；差距超过 8% 后满意度
+ * 往下走、离职意愿往上走——挖角与「核心店长想走」都看这个意愿，
+ * 加薪或晋升把差距收回来，人就稳得住。字段按员工编号确定性生成，
+ * 旧存档打开档案/过日界时自愈补齐，不动既有经营数字。 */
+var CAREER_PARAMS = {
+  perfMin: 75, abilityMin: 68, tenureMin: 120, passScore: 70, retryDays: 30,
+  promoteCooldownDays: 90, trainBonusPer: 3, trainBonusCap: 9,
+  failSat: -3, failStress: 4,
+  trainCost: 3000, trainDays: 5, trainAbilityUp: 2, trainPerfUp: 1,
+  payReviewDays: 180, payWantUp: 1.05, payGapFree: 8, payWantCap: 1.3,
+};
+var CAREER_RUNGS = ['普通员工', '店长层', '区域经理层', '总部高管'];
+function careerEnsure(e) {
+  if (!e || typeof e !== 'object') return e;
+  if (typeof e.trainCount !== 'number' || !(e.trainCount >= 0)) e.trainCount = 0;
+  if (typeof e.examFails !== 'number' || !(e.examFails >= 0)) e.examFails = 0;
+  if (!Array.isArray(e.careerLog)) e.careerLog = [];
+  if (typeof e.payWant !== 'number' || !(e.payWant > 0)) {
+    let h = (e.id || 1) * 131 + 7;
+    const nm = String(e.name || '');
+    for (let i = 0; i < nm.length; i++) h = (h * 31 + nm.charCodeAt(i)) % 100000;
+    const r = _rng(h);
+    let want = (e.salary || 8000) * (0.97 + r() * 0.09);
+    if (e.family && /房贷|有孩/.test(e.family)) want *= 1.02;
+    want = Math.round(want / 100) * 100;
+    const cap = Math.floor((e.salary || 8000) * (1 + CAREER_PARAMS.payGapFree / 100) / 100) * 100;
+    e.payWant = Math.max(100, Math.min(want, cap));
+  }
+  if (typeof e.payWantDay !== 'number' || !(e.payWantDay > 0)) {
+    const base = (typeof e.joinDay === 'number' && e.joinDay > 0) ? e.joinDay : gDay;
+    const k = Math.max(1, Math.ceil((gDay - base + 1) / CAREER_PARAMS.payReviewDays));
+    e.payWantDay = base + k * CAREER_PARAMS.payReviewDays;
+  }
+  return e;
+}
+function careerLogAdd(e, text) {
+  if (!e) return;
+  if (!Array.isArray(e.careerLog)) e.careerLog = [];
+  e.careerLog.unshift({ day: gDay, text });
+  if (e.careerLog.length > 6) e.careerLog.length = 6;
+}
+function careerGapPct(e) {
+  if (!e || typeof e.payWant !== 'number' || !(e.salary > 0)) return 0;
+  return (e.payWant / e.salary - 1) * 100;
+}
+/* 期望与现月薪差距超过 8% 后，离职意愿多出来的点数（挖角/流失都读意愿） */
+function careerIntentAdd(e) {
+  if (!e || !e.payWantHot) return 0; /* 差距是期望上调拉开的才算数，开局/调薪当下不凭空加压 */
+  const gap = careerGapPct(e);
+  if (gap <= CAREER_PARAMS.payGapFree) return 0;
+  return Math.min(20, Math.round((gap - CAREER_PARAMS.payGapFree) * 1.2));
+}
+/* 同一差距对满意度落点的拖累（life.js 每日演化读） */
+function careerSatDrag(e) {
+  if (!e || !e.payWantHot) return 0;
+  const gap = careerGapPct(e);
+  if (gap <= CAREER_PARAMS.payGapFree) return 0;
+  return Math.min(12, (gap - CAREER_PARAMS.payGapFree) * 0.8);
+}
+function careerStageIdx(e) {
+  if (!e) return 0;
+  let ix = 0;
+  if (e.level === '资深' || e.level === '主管') ix = 1;
+  if (e.level === '经理') ix = 2;
+  if (e.level === '副总监' || e.level === '总监' || e.level === '办公室副主任') ix = 3;
+  const slot = String(e.slot || '').replace(/·晋升岗$/, '');
+  if (slot === '店长' || slot === '店长教练') ix = Math.max(ix, 1);
+  if (slot === '区域经理') ix = Math.max(ix, 2);
+  return ix;
+}
+function careerStage(e) { return CAREER_RUNGS[careerStageIdx(e)]; }
+function careerExamScore(e) {
+  careerEnsure(e);
+  const tenureDays = Math.max(0, gDay - (e.joinDay || gDay));
+  const perfPts = (e.perf || 0) * 0.4;
+  const abilityPts = (e.ability || 0) * 0.35;
+  const tenurePts = Math.min(15, (e.yrs || 0) * 1.5 + tenureDays / 365 * 3);
+  const trainPts = Math.min(CAREER_PARAMS.trainBonusCap, (e.trainCount || 0) * CAREER_PARAMS.trainBonusPer);
+  let personaPts = 0;
+  if (e.persona) {
+    if (e.persona.con >= 75) personaPts += 2;
+    if (e.persona.open >= 80) personaPts += 1;
+    if (e.persona.stable < 45) personaPts -= 2;
+  }
+  const score = Math.round((perfPts + abilityPts + tenurePts + trainPts + personaPts) * 10) / 10;
+  return { score, perfPts: Math.round(perfPts * 10) / 10, abilityPts: Math.round(abilityPts * 10) / 10, tenurePts: Math.round(tenurePts * 10) / 10, trainPts, personaPts, tenureDays, pass: score >= CAREER_PARAMS.passScore };
+}
+function careerExamCheck(e) {
+  if (!e) return { ok: false, reason: '没找到这位员工。' };
+  careerEnsure(e);
+  const P = CAREER_PARAMS;
+  const sc = careerExamScore(e);
+  if (e.level === '总监') return { ok: false, reason: e.name + ' 已经是' + deptById(e.dept).name + '总监，站在总部高管这一层了，再往上是董事会任命。', score: sc };
+  if (e.level === '副总监' || e.level === '办公室副主任') return { ok: false, reason: e.name + ' 是' + e.level + '，再升就是总监——总监换人请到「管理层与继任」里走任免。', score: sc };
+  const nextLevel = talentNextLevel(e.level);
+  if (!nextLevel) return { ok: false, reason: e.name + ' 现在的职级（' + e.level + '）没有上一级可升。', score: sc };
+  if (e.status !== '在职') return { ok: false, reason: e.name + ' 还在' + e.status + '，转正后再参加晋升考核。', score: sc };
+  if (e.perf < P.perfMin) return { ok: false, reason: e.name + ' 绩效 ' + e.perf + ' 分，晋升考核要绩效满 ' + P.perfMin + ' 分，先把业绩做上去。', score: sc };
+  if (e.ability < P.abilityMin) return { ok: false, reason: e.name + ' 能力 ' + e.ability + ' 分，晋升考核要能力满 ' + P.abilityMin + ' 分，送去培训能涨能力。', score: sc };
+  if (sc.tenureDays < P.tenureMin) return { ok: false, reason: e.name + ' 来公司才 ' + sc.tenureDays + ' 天，晋升考核要在公司待满 ' + P.tenureMin + ' 天，还差 ' + (P.tenureMin - sc.tenureDays) + ' 天。', score: sc };
+  if (e.lastPromoteDay && gDay - e.lastPromoteDay < P.promoteCooldownDays) return { ok: false, reason: e.name + ' 上次晋升才 ' + (gDay - e.lastPromoteDay) + ' 天，满 ' + P.promoteCooldownDays + ' 天才能再考下一级。', score: sc };
+  if (e.lastExamFailDay && gDay - e.lastExamFailDay < P.retryDays) return { ok: false, reason: e.name + ' 上次考核没通过，才过去 ' + (gDay - e.lastExamFailDay) + ' 天，缓满 ' + P.retryDays + ' 天再考，这段时间正好去培训补一补。', score: sc };
+  return { ok: true, nextLevel, score: sc, pass: sc.pass };
+}
+function careerExamCandidates() {
+  seedTalent();
+  return EMP.filter(e => careerExamCheck(e).ok)
+    .map(e => ({ e, chk: careerExamCheck(e) }))
+    .sort((a, b) => b.chk.score.score - a.chk.score.score)
+    .map(x => x.e);
+}
+function careerExam(e) {
+  seedTalent();
+  const chk = careerExamCheck(e);
+  if (!chk.ok) return chk;
+  const d = deptById(e.dept);
+  const stageBefore = careerStageIdx(e);
+  e.lastExamDay = gDay;
+  if (!chk.pass) {
+    e.lastExamFailDay = gDay;
+    e.examFails = (e.examFails || 0) + 1;
+    if (typeof e.satisfaction === 'number') e.satisfaction = Math.max(5, e.satisfaction + CAREER_PARAMS.failSat);
+    e.stress = Math.min(98, (typeof e.stress === 'number' ? e.stress : 50) + CAREER_PARAMS.failStress);
+    const short = Math.round((CAREER_PARAMS.passScore - chk.score.score) * 10) / 10;
+    careerLogAdd(e, '晋升考核没通过（评分 ' + chk.score.score + ' 分，差 ' + short + ' 分）');
+    logFlow('考核', e.name + '（' + d.name + ' · ' + e.pos + '）晋升考核没通过，评分 ' + chk.score.score + ' 分，差 ' + short + ' 分，' + CAREER_PARAMS.retryDays + ' 天后再考；参加培训能把分数补上来');
+    if (typeof memAdd === 'function' && Array.isArray(e.memory)) { try { memAdd(e, '晋升考核差 ' + short + ' 分没通过，心里有点失落，想先去培训补一补', '成长'); } catch (err) {} }
+    if (typeof feedAdd === 'function') { try { feedAdd(d.name, e.name, '晋升考核差 ' + short + ' 分没通过，准备先去培训再考', '人事'); } catch (err) {} }
+    return { ok: true, passed: false, emp: e, score: chk.score, short, nextLevel: chk.nextLevel };
+  }
+  const r = talentPromote(e, { viaExam: true });
+  if (!r.ok) return r;
+  delete e.lastExamFailDay;
+  e.payWant = Math.max(e.payWant || 0, Math.min(Math.round(r.newSalary * 1.02 / 100) * 100, Math.floor(r.newSalary * 1.08 / 100) * 100));
+  const stageAfter = careerStageIdx(e);
+  const stageText = stageAfter > stageBefore ? '，走上' + CAREER_RUNGS[stageAfter] + '这一层' : '';
+  careerLogAdd(e, '晋升考核通过（评分 ' + chk.score.score + ' 分），升为' + r.nextLevel + stageText);
+  logFlow('考核', e.name + ' 晋升考核通过（评分 ' + chk.score.score + ' 分），由' + r.oldLevel + '升为' + r.nextLevel + stageText);
+  return { ok: true, passed: true, emp: e, score: chk.score, oldLevel: r.oldLevel, nextLevel: r.nextLevel, oldSalary: r.oldSalary, newSalary: r.newSalary, vacates: r.vacates, oldSlot: r.oldSlot, stageBefore, stageAfter };
+}
+function careerExamAsk(e, after) {
+  const chk = careerExamCheck(e);
+  if (!chk.ok) { toastMsg(chk.reason); return false; }
+  const d = deptById(e.dept);
+  const sc = chk.score;
+  const text = '让 ' + e.name + '（' + d.name + ' · ' + e.pos + '）参加晋升考核，考' + chk.nextLevel + '？\n' +
+    '他现在绩效 ' + e.perf + ' 分、能力 ' + e.ability + ' 分，在公司待了 ' + sc.tenureDays + ' 天，完成过 ' + (e.trainCount || 0) + ' 次培训，考核评分 ' + sc.score + ' 分（' + CAREER_PARAMS.passScore + ' 分通过）。\n' +
+    (chk.pass
+      ? '分数够了：通过后升为' + chk.nextLevel + '，月薪涨 15% 到 ' + _talentMoney(Math.round(e.salary * TALENT_PROMOTE_PARAMS.salaryRate / 100) * 100) + '，原岗位会空出来要补人。'
+      : '分数还差 ' + Math.round((CAREER_PARAMS.passScore - sc.score) * 10) / 10 + ' 分：现在考多半过不了，没通过要缓 ' + CAREER_PARAMS.retryDays + ' 天再考，他也会失落一阵。先送去培训，结业考核加分，再考更稳。');
+  if (!_talentConfirm(text)) return false;
+  const r = careerExam(e);
+  if (!r.ok) { toastMsg(r.reason); return false; }
+  toastMsg(r.passed
+    ? '✔ ' + e.name + ' 考核通过（' + r.score.score + ' 分），升为' + r.nextLevel + '，月薪 ' + _talentMoney(r.oldSalary) + ' → ' + _talentMoney(r.newSalary) + (r.vacates ? '，「' + r.oldSlot + '」空出来了，记得补人。' : '。')
+    : e.name + ' 考核没通过（' + r.score.score + ' 分，差 ' + r.short + ' 分），' + CAREER_PARAMS.retryDays + ' 天后再考；先安排培训能把分数补上来。');
+  if (typeof after === 'function') after();
+  return true;
+}
+/* 单人晋升储备培训：花钱、占 5 天，结业涨能力与绩效，考核加分 */
+function careerTrainRun(e) {
+  if (!e) return null;
+  const t = _talentTraining(false);
+  return t.active['career-' + e.id] || null;
+}
+function careerTrainCheck(e) {
+  if (!e) return { ok: false, reason: '没找到这位员工。' };
+  careerEnsure(e);
+  const run = careerTrainRun(e);
+  if (run) return { ok: false, reason: e.name + ' 正在上晋升储备培训，还剩 ' + Math.max(0, run.endDay - gDay) + ' 天结业。', run };
+  if (e.status !== '在职') return { ok: false, reason: e.name + ' 还在' + e.status + '，转正后再安排培训。' };
+  let cash = 0;
+  try { cash = (GAME.sel && typeof GAME.sel.cash === 'function') ? GAME.sel.cash() : GAME.state.money.cash; } catch (err) { cash = 0; }
+  if (cash < CAREER_PARAMS.trainCost) return { ok: false, reason: '现金只有 ' + _talentMoney(cash) + '，给 ' + e.name + ' 安排晋升储备培训要 ' + _talentMoney(CAREER_PARAMS.trainCost) + '，还差 ' + _talentMoney(CAREER_PARAMS.trainCost - cash) + '。', cash };
+  return { ok: true, cash };
+}
+function careerTrainStart(e) {
+  seedTalent();
+  const chk = careerTrainCheck(e);
+  if (!chk.ok) return chk;
+  let paid = false;
+  try { paid = !!(GAME.mut && GAME.mut.money && GAME.mut.money.spend(CAREER_PARAMS.trainCost, '晋升储备培训：' + e.name)); } catch (err) { paid = false; }
+  if (!paid) return { ok: false, reason: '现金不够，培训的钱没付出去，课没安排成。' };
+  const t = _talentTraining(true);
+  const run = { id: ++t.seq, courseId: 'career-' + e.id, name: '晋升储备培训 · ' + e.name, startDay: gDay, endDay: gDay + CAREER_PARAMS.trainDays, cost: CAREER_PARAMS.trainCost, empIds: [e.id], careerEmpId: e.id };
+  t.active[run.courseId] = run;
+  careerLogAdd(e, '开始晋升储备培训，' + CAREER_PARAMS.trainDays + ' 天后结业');
+  logFlow('培训', e.name + ' 开始晋升储备培训，上 ' + CAREER_PARAMS.trainDays + ' 天，花费 ' + _talentMoney(CAREER_PARAMS.trainCost));
+  return { ok: true, run };
+}
+function careerTrainAsk(e, after) {
+  const chk = careerTrainCheck(e);
+  if (!chk.ok) { toastMsg(chk.reason); return false; }
+  const text = '给 ' + e.name + ' 安排晋升储备培训？\n上 ' + CAREER_PARAMS.trainDays + ' 天，花费 ' + _talentMoney(CAREER_PARAMS.trainCost) + '，现在就从现金里扣。\n结业后能力 +' + CAREER_PARAMS.trainAbilityUp + '、绩效 +' + CAREER_PARAMS.trainPerfUp + '，晋升考核再加 ' + CAREER_PARAMS.trainBonusPer + ' 分（培训加分最多 ' + CAREER_PARAMS.trainBonusCap + ' 分）。';
+  if (!_talentConfirm(text)) return false;
+  const r = careerTrainStart(e);
+  if (!r.ok) { toastMsg(r.reason); return false; }
+  toastMsg('✔ ' + e.name + ' 已开始晋升储备培训，' + fmtDate(r.run.endDay) + '结业，已扣 ' + _talentMoney(CAREER_PARAMS.trainCost) + '。');
+  if (typeof after === 'function') after();
+  return true;
+}
+/* 日界：期望月薪每满 180 天涨一截；差距刚拉开到 8% 以上时记一笔提醒老板 */
+function careerDayTick() {
+  if (!EMP) return;
+  EMP.forEach(e => {
+    careerEnsure(e);
+    let guard = 0;
+    while (gDay >= e.payWantDay && guard++ < 8) {
+      const gapBefore = careerGapPct(e);
+      const cap = Math.round(e.salary * CAREER_PARAMS.payWantCap / 100) * 100;
+      e.payWant = Math.min(cap, Math.round(e.payWant * CAREER_PARAMS.payWantUp / 100) * 100);
+      e.payWantDay += CAREER_PARAMS.payReviewDays;
+      const gapAfter = careerGapPct(e);
+      if (gapAfter > CAREER_PARAMS.payGapFree) e.payWantHot = true;
+      if (gapBefore <= CAREER_PARAMS.payGapFree && gapAfter > CAREER_PARAMS.payGapFree) {
+        careerLogAdd(e, '期望月薪涨到 ' + _talentMoney(e.payWant) + '，比现月薪高 ' + Math.round(gapAfter) + '%');
+        logFlow('薪酬', e.name + '（' + (deptById(e.dept) ? deptById(e.dept).name : e.dept) + ' · ' + e.pos + '）期望月薪涨到 ' + _talentMoney(e.payWant) + '，现月薪 ' + _talentMoney(e.salary) + '，差距拉开了，不处理容易被同行开高价带走');
+      }
+    }
+  });
+}
+/* 员工档案里的职业发展卡（life.js 档案页挂载；文案只写人、钱和下一步） */
+function careerCardHTML(e) {
+  careerEnsure(e);
+  const ix = careerStageIdx(e);
+  const ladder = CAREER_RUNGS.map((s, i) => i === ix
+    ? '<b style="color:#FFD98A">' + s + '（现在）</b>'
+    : '<span style="color:var(--mut)">' + s + '</span>').join(' → ');
+  const gap = careerGapPct(e);
+  const gapText = gap > CAREER_PARAMS.payGapFree
+    ? '<b style="color:#FF9D9D">期望比现月薪高 ' + Math.round(gap) + '%，差距再拉大他容易动摇，加薪或晋升能把人稳住</b>'
+    : '期望和现月薪差距不大，心里还算踏实';
+  const chk = careerExamCheck(e);
+  const examText = chk.ok
+    ? '可以考' + chk.nextLevel + ' · 评分 ' + chk.score.score + ' 分（' + CAREER_PARAMS.passScore + ' 分通过）' + (chk.pass ? '，分数已经够了' : '，还差 ' + Math.round((CAREER_PARAMS.passScore - chk.score.score) * 10) / 10 + ' 分，先培训再考更稳')
+    : chk.reason;
+  const run = careerTrainRun(e);
+  const logRows = (e.careerLog || []).slice(0, 3).map(l => '<div class="kvR"><span>' + fmtDate(l.day) + '</span><b>' + l.text + '</b></div>').join('');
+  return '<div class="miniCard glass"><h4>职业发展</h4>' +
+    '<div style="font-size:12.5px;font-weight:800;line-height:1.8">' + ladder + '</div>' +
+    '<div class="kvR"><span>期望月薪</span><b>' + _talentMoney(e.payWant) + '（现月薪 ' + _talentMoney(e.salary) + '）</b></div>' +
+    '<div style="font-size:11.5px;font-weight:700;margin-top:4px;line-height:1.7">' + gapText + '。每满半年，他对月薪的期望都会往上走一截。</div>' +
+    '<div class="kvR"><span>晋升考核</span><b>' + examText + '</b></div>' +
+    '<div class="kvR"><span>已完成培训</span><b>' + (e.trainCount || 0) + ' 次' + (run ? ' · 晋升储备培训还剩 ' + Math.max(0, run.endDay - gDay) + ' 天结业' : '') + '</b></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px;line-height:1.7">考核看绩效、能力、在公司待的时长，参加培训能加分；通过后升一级、月薪涨 15%，原岗位空出来要补人。</div>' +
+    logRows +
+    '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap"><button class="actBtn" data-career-exam="' + e.id + '">发起晋升考核</button>' +
+    (run ? '<button class="actBtn" disabled style="opacity:.45">培训中</button>' : '<button class="actBtn" data-career-train="' + e.id + '">安排储备培训（' + _talentMoney(CAREER_PARAMS.trainCost) + ' · ' + CAREER_PARAMS.trainDays + ' 天）</button>') + '</div></div>';
+}
+function careerCardBind(B, after) {
+  if (!B || !B.querySelectorAll) return;
+  B.querySelectorAll('[data-career-exam]').forEach(b => b.addEventListener('click', () => {
+    const e = EMP.find(x => x.id === +b.getAttribute('data-career-exam')); if (e) careerExamAsk(e, after);
+  }));
+  B.querySelectorAll('[data-career-train]').forEach(b => b.addEventListener('click', () => {
+    const e = EMP.find(x => x.id === +b.getAttribute('data-career-train')); if (e) careerTrainAsk(e, after);
+  }));
+}
 let _attrDoneDay = -1;
 function talentTick() {
   try { talentTrainingSettle(); } catch (err) {}
+  try { careerDayTick(); } catch (err) {}
   try { orgDayTick(); } catch (err) {}
   if (!EMP || gDay % 30 !== 0 || _attrDoneDay === gDay) return;
   _attrDoneDay = gDay;
@@ -4717,6 +5009,7 @@ function orgMerge(fromId, intoId) {
   const text = from.name + '并入' + into.name + '：' + chk.people + ' 人、编制 ' + from.hc + ' 人、月预算 ¥' + from.budget + ' 万与在手项目一并随迁，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.mergeDays + ' 天';
   _orgHistory(o, text);
   logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', from.name + '并入' + into.name, text, -chk.cost); } catch (err) {}
   if (typeof feedAdd === 'function') { try { feedAdd(into.name, leadName(into), from.name + '整体并入，' + chk.people + ' 位同事从今天起在' + into.name + '办公', '人事'); } catch (err) {} }
   return { ok: true, from: from.name, into: into.name, people: chk.people, cost: chk.cost, days: ORG_PARAMS.mergeDays, deptCount: DEPTS.length };
 }
@@ -4789,6 +5082,7 @@ function orgSplit(deptId, name, positions) {
   const text = '从' + d.name + '拆出「' + chk.name + '」：' + chk.positions.join('、') + '共 ' + moved.length + ' 人随迁，' + newLead.name + '任总监（月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(newLead.salary) + '），编制 ' + movedHc + ' 人、月预算 ¥' + movedBudget + ' 万一并划出，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.splitDays + ' 天';
   _orgHistory(o, text);
   logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', '从' + d.name + '拆出「' + chk.name + '」', text, -chk.cost); } catch (err) {}
   if (typeof feedAdd === 'function') { try { feedAdd(chk.name, newLead.name, chk.name + '今天挂牌，' + moved.length + ' 位同事从' + d.name + '搬过来', '人事'); } catch (err) {} }
   return { ok: true, id, name: chk.name, from: d.name, people: moved.length, hc: movedHc, budget: movedBudget, cost: chk.cost, days: ORG_PARAMS.splitDays, lead: newLead.name, deptCount: DEPTS.length };
 }
@@ -4822,6 +5116,7 @@ function orgSetReport(deptId, bossId) {
   const text = chk.dept.name + '改向' + chk.bossName + '汇报（原来向' + chk.fromName + '汇报），花费 ' + _talentMoney(chk.cost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天';
   _orgHistory(o, text);
   logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', chk.dept.name + '改向' + chk.bossName + '汇报', text, -chk.cost); } catch (err) {}
   return { ok: true, dept: chk.dept.name, bossName: chk.bossName, fromName: chk.fromName, cost: chk.cost, days: ORG_PARAMS.reportDays, effMod: orgEffMod(chk.dept) };
 }
 function orgSuccReadiness(e, sinceDay) {
@@ -9546,6 +9841,7 @@ function secHR(B, tab) {
     B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 留意负荷高的部门'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
       plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
       plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
+      (function () { const gapList = EMP.filter(e => careerGapPct(e) > CAREER_PARAMS.payGapFree).sort((a, b) => careerGapPct(b) - careerGapPct(a)).slice(0, 5); return gapList.length ? plCard('期望月薪差距拉开的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '现月薪', r: 1 }, { t: '期望月薪', r: 1 }, { t: '差距', r: 1 }, { t: '' }], gapList.map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, _talentMoney(e.salary), _talentMoney(e.payWant), '<b style="color:#FF9D9D">高 ' + Math.round(careerGapPct(e)) + '%</b>', '<button class="actBtn" data-raise="' + e.id + '">加薪 10%</button>'])) : ''; })() +
       plCard('人员变动记录', [{ t: '日期' }, { t: '类型' }, { t: '内容' }], XFLOWS.length ? XFLOWS.slice(0, 8).map(f => [fmtDate(f.day), f.kind, f.text]) : [['—', '—', '暂无变动（每月 30 天结算一次流失）']]);
     B.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
     B.querySelectorAll('[data-risk]').forEach(b => b.addEventListener('click', () => { const e = EMP.find(x => x.id === +b.dataset.risk); talentTalkRetain(e); renderSection('hr', '人才总览'); }));
@@ -9556,19 +9852,20 @@ function secHR(B, tab) {
     B.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px"><input id="empQ" placeholder="搜索姓名 / 岗位…" style="flex:1;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px"><select id="empD" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px"><option value="">全部部门</option>' + DEPTS.map(d => '<option value="' + d.id + '">' + d.name + '</option>').join('') + '</select></div><div id="empTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开员工名单…</div></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每名员工都有能力、经验、薪资、工作负荷与绩效数据；负荷过高的员工更容易离职，请多留意高负荷的员工。</div>';
     const build = () => {
       const q = ($('#empQ').value || '').trim(), dd = $('#empD').value;
-      const data = EMP.filter(e => (!dd || e.dept === dd) && (!q || e.name.includes(q) || e.pos.includes(q))).map(e => ({ id: e.id, n: e.name, dept: deptById(e.dept).name, pos: e.pos, lv: e.level, ab: e.ability, yrs: e.yrs, sal: e.salary, wl: e.workload, pf: e.perf, pot: e.potential, st: e.status, risk: e.risk, sk: e.skills.join(' '), pm: e.poachMark ? Math.max(0, e.poachMark.deadlineDay - gDay) : null }));
+      const data = EMP.filter(e => (!dd || e.dept === dd) && (!q || e.name.includes(q) || e.pos.includes(q))).map(e => { careerEnsure(e); return { id: e.id, n: e.name, dept: deptById(e.dept).name, pos: e.pos, lv: e.level, ab: e.ability, yrs: e.yrs, sal: e.salary, want: e.payWant, gap: Math.round(careerGapPct(e)), wl: e.workload, pf: e.perf, pot: e.potential, st: e.status, risk: e.risk, sk: e.skills.join(' '), pm: e.poachMark ? Math.max(0, e.poachMark.deadlineDay - gDay) : null }; });
       mountTable('#empTbl', { listName: '员工名单', data, layout: 'fitColumns', height: 400, pagination: true, paginationSize: 15, columns: [
         { title: '姓名', field: 'n', width: 150, formatter: c => { const d = c.getRow().getData(); return portraitImg(c.getValue(), 28) + ' <span data-prof="' + d.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + c.getValue() + '</span>' + (d.pm != null ? ' <span class="pill warn">有同行接触 · 还剩 ' + d.pm + ' 天</span>' : ''); } }, { title: '部门', field: 'dept', width: 106 }, { title: '岗位', field: 'pos', widthGrow: 0.7 },
         { title: '职级', field: 'lv', width: 60, hozAlign: 'center' },
         { title: '能力', field: 'ab', width: 60, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() >= 80 ? '#7BC98F' : c.getValue() >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + c.getValue() + '</b>' },
         { title: '经验', field: 'yrs', width: 60, hozAlign: 'center', formatter: c => c.getValue() + ' 年' },
         { title: '月薪', field: 'sal', width: 74, hozAlign: 'right', formatter: c => fmt(c.getValue()) },
+        { title: '期望月薪', field: 'want', width: 86, hozAlign: 'right', formatter: c => { const d = c.getRow().getData(); return fmt(c.getValue()) + (d.gap > CAREER_PARAMS.payGapFree ? ' <b style="color:#FF9D9D">高' + d.gap + '%</b>' : ''); } },
         { title: '负荷', field: 'wl', width: 64, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() > 115 ? '#FF9D9D' : c.getValue() > 100 ? '#F5C86B' : '#7BC98F') + '">' + c.getValue() + '%</b>' },
         { title: '绩效', field: 'pf', width: 60, hozAlign: 'center', formatter: c => '<b style="color:' + (c.getValue() >= 90 ? '#7BC98F' : c.getValue() >= 80 ? '#F5C86B' : '#FF9D9D') + '">' + c.getValue() + '</b>' },
         { title: '潜力', field: 'pot', width: 64, hozAlign: 'center' },
         { title: '状态', field: 'st', width: 66, hozAlign: 'center', formatter: c => '<span class="pill' + (c.getValue() !== '在职' ? ' mid' : '') + '">' + c.getValue() + '</span>' },
         { title: '技能', field: 'sk', widthGrow: 1 },
-        { title: '操作', width: 200, hozAlign: 'center', formatter: c => { const id = c.getRow().getData().id; return '<button class="actBtn" data-ea="promote" data-id="' + id + '" style="padding:4px 7px">提拔</button> <button class="actBtn" data-ea="raise" data-id="' + id + '" style="padding:4px 7px">加薪</button> <button class="actBtn" data-ea="move" data-id="' + id + '" style="padding:4px 7px">调岗</button> <button class="actBtn red" data-ea="leave" data-id="' + id + '" style="padding:4px 7px">离职</button>'; } },
+        { title: '操作', width: 232, hozAlign: 'center', formatter: c => { const id = c.getRow().getData().id; return '<button class="actBtn" data-ea="promote" data-id="' + id + '" style="padding:4px 7px">晋升考核</button> <button class="actBtn" data-ea="raise" data-id="' + id + '" style="padding:4px 7px">加薪</button> <button class="actBtn" data-ea="move" data-id="' + id + '" style="padding:4px 7px">调岗</button> <button class="actBtn red" data-ea="leave" data-id="' + id + '" style="padding:4px 7px">离职</button>'; } },
       ] });
     };
     build();
@@ -9586,7 +9883,7 @@ function secHR(B, tab) {
     B.querySelector('#empTbl').addEventListener('click', e => {
       const b = e.target.closest('[data-ea]'); if (!b) return;
       const emp = EMP.find(x => x.id === +b.dataset.id); if (!emp) return;
-      if (b.dataset.ea === 'promote') { talentPromoteAsk(emp, () => build()); return; }
+      if (b.dataset.ea === 'promote') { careerExamAsk(emp, () => build()); return; }
       if (b.dataset.ea === 'raise') { const amt = Math.round(emp.salary * 0.1); const ap = newAppr('薪资调整', deptById(emp.dept).name, leadName(deptById(emp.dept)), amt * 12, '薪资调整：' + emp.name + ' 加薪 10%', '月薪 ¥' + emp.salary.toLocaleString() + ' → ¥' + (emp.salary + amt).toLocaleString()); ap.empId = emp.id; ap.raiseAmt = amt; toastMsg('已生成薪资调整审批 ' + ap.no + '，批准执行后生效。'); }
       if (b.dataset.ea === 'move') { const others = DEPTS.filter(d => d.id !== emp.dept); const to = others[Math.floor(Math.random() * others.length)]; const fromDept = deptById(emp.dept); const from = fromDept.name; emp.dept = to.id; emp.workload = 85; emp.risk = '低'; fromDept._x = null; to._x = null; logFlow('调岗', emp.name + ' 从' + from + '调岗至 ' + to.name + ' · ' + emp.pos); toastMsg('✔ ' + emp.name + ' 已调岗至 ' + to.name + '。'); build(); }
       if (b.dataset.ea === 'leave') { empLeave(emp, '主动离职'); toastMsg('✔ ' + emp.name + ' 已办理离职，岗位出现空缺。'); build(); }
@@ -9645,7 +9942,8 @@ function secHR(B, tab) {
     const _orgVacIds = _orgO ? Object.keys(_orgO.vacancies) : [];
     const _orgVacHTML = _orgVacIds.length ? '<div class="miniCard glass" style="border-color:rgba(255,157,157,.55)"><h4>总监岗位空缺，急需任命</h4>' + _orgVacIds.map(id => { const d = deptById(id), v = _orgO.vacancies[id]; const cands = deptEmps(id).filter(e => e.level !== '总监').sort((a, c) => (c.ability + c.perf) - (a.ability + a.perf)).slice(0, 3); return '<div class="kvR"><span>' + d.name + ' · ' + v.prevLead + '离职后空缺 ' + (gDay - v.sinceDay) + ' 天，每天损失 ' + _talentMoney(v.lossPerDay) + '（累计 ' + _talentMoney(v.totalLoss || 0) + '），部门效率少 ' + ORG_PARAMS.vacancyEffPenalty + ' 分</span><span>' + cands.map(e => '<button class="actBtn" data-org-appoint="' + id + ':' + e.id + '" style="margin-left:6px">任命 ' + e.name + '（能力 ' + e.ability + '）</button>').join('') + '</span></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任命交接花费 ' + _talentMoney(ORG_PARAMS.appointCost) + '，新总监月薪涨 20%，接任后磨合 14 天。提前指定好继任者、准备度够 ' + ORG_PARAMS.succAutoReady + '%，总监离职当天就能自动接上，不用付这笔空缺损失。</div></div>' : '';
     B.innerHTML = _orgVacHTML + plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + (g.succ.designated ? ' · 已指定' : ' · 建议人选') + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
-      plCard('可提拔的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '职级', r: 1 }, { t: '绩效', r: 1 }, { t: '能力', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], talentPromoteCandidates().length ? talentPromoteCandidates().map(e => { const chk = talentPromoteCheck(e); return [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.level + ' → <b style="color:#7BC98F">' + chk.nextLevel + '</b>', e.perf + ' 分', e.ability + ' 分', _talentMoney(e.salary) + ' → ' + _talentMoney(chk.newSalary), '<button class="actBtn" data-promote="' + e.id + '">提拔</button>']; }) : [['—', '现在没人够格：提拔要绩效满 80 分或能力满 85 分、入职满 90 天。开培训能把绩效和能力提上来。', '', '', '', '', '']]) +
+      plCard('可提拔的人 · 晋升考核名单', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '职级', r: 1 }, { t: '绩效', r: 1 }, { t: '能力', r: 1 }, { t: '培训', r: 1 }, { t: '考核评分', r: 1 }, { t: '' }], careerExamCandidates().length ? careerExamCandidates().map(e => { const chk = careerExamCheck(e); return [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos + ' · ' + careerStage(e), e.level + ' → <b style="color:#7BC98F">' + chk.nextLevel + '</b>', e.perf + ' 分', e.ability + ' 分', (e.trainCount || 0) + ' 次', '<b style="color:' + (chk.pass ? '#7BC98F' : '#F5C86B') + '">' + chk.score.score + ' 分</b>', '<button class="actBtn" data-promote="' + e.id + '">发起考核</button>']; }) : [['—', '现在没人够格参加考核：要绩效满 ' + CAREER_PARAMS.perfMin + ' 分、能力满 ' + CAREER_PARAMS.abilityMin + ' 分、在公司待满 ' + CAREER_PARAMS.tenureMin + ' 天。开培训能把绩效和能力提上来，结业考核还加分。', '', '', '', '', '', '']]) +
+      '<div class="miniCard glass"><h4>这条路怎么走</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8">普通员工 → 店长层 → 区域经理层 → 总部高管，职级一级一级往上考。考核评分 ' + CAREER_PARAMS.passScore + ' 分通过：升一级、月薪涨 15%、原岗位空出来要补人。差几分的人先送去培训——团课结业和单人储备培训都给考核加分，最多加 ' + CAREER_PARAMS.trainBonusCap + ' 分。没通过要缓 ' + CAREER_PARAMS.retryDays + ' 天再考。点员工名字能看他的履历、性格、家庭和期望月薪。</div></div>' +
       '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算，指定后每培养满 30 天再涨 1 个点（最多涨 10 点）；总监离职时准备度够 60% 的已指定继任者当天自动接任，不够或没指定，岗位空缺、部门效率少 8 分且每天真金白银损失，直到任命新人。低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
     B.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.rm);
@@ -9685,7 +9983,7 @@ function secHR(B, tab) {
     }));
     B.querySelectorAll('[data-promote]').forEach(b => b.addEventListener('click', () => {
       const e = EMP.find(x => x.id === +b.dataset.promote); if (!e) return;
-      talentPromoteAsk(e, () => renderSection('hr', '管理层与继任'));
+      careerExamAsk(e, () => renderSection('hr', '管理层与继任'));
     }));
     B.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
     return;
@@ -9803,7 +10101,7 @@ function enrichEMP() {
   seedTalent();
   const r = _lr(4242);
   EMP.forEach(e => {
-    if (e.persona) return;
+    if (!e.persona) {
     const lvl = e.level;
     const tagA = PERSONA_TAGS[Math.floor(r() * PERSONA_TAGS.length)];
     let tagB = PERSONA_TAGS[Math.floor(r() * PERSONA_TAGS.length)];
@@ -9828,6 +10126,9 @@ function enrichEMP() {
     e.state = '工作中';
     e.trainDue = 0; e.leaveDays = 0;
     e.rels = [];
+    }
+    /* v2.38：期望月薪/培训次数等职业字段，旧档没有就确定性补齐 */
+    if (typeof careerEnsure === 'function') careerEnsure(e);
   });
   // 关系图谱：上下级 / 同事 / 好友 / 师徒 / 竞争 / 矛盾（稀疏生成，每人 3–6 条）
   const byId = {};
@@ -9918,7 +10219,8 @@ function computeIntent(e) {
   const payBelow = e.salary < _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.1;
   const p = e.persona || {};
   const traitAdj = (p.stable != null && p.stable < 50 ? 5 : 0) - ((p.con >= 80 && p.agree >= 75) ? 4 : 0) + ((p.open >= 82 && !e.trainDue && e.yrs >= 2) ? 2 : 0);
-  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
+  const payGapAdd = (typeof careerIntentAdd === 'function') ? careerIntentAdd(e) : 0; /* v2.38：期望月薪差距拉开，意愿往上走（挖角/流失都读这里） */
+  return Math.max(0, Math.min(100, Math.round((100 - e.satisfaction) * 0.9 + e.stress * 0.5 + (payBelow ? 15 : 0) + traitAdj + payGapAdd - e.reputation * 0.1 - (e.potential === '高' ? 10 : 0))));
 }
 /* ---- LLM 叙事预留接口：重要管理者的复杂决策/报告/事件叙述，未来接模型；原型内模板生成 ---- */
 function llmNarrate(kind, ctx) {
@@ -10039,7 +10341,8 @@ function lifeDayTick() {
     e.energy = Math.max(15, Math.min(100, e.energy + 22 - (wl - 80) * 0.22 - (e.stress > 70 ? 6 : 0)));
     e.stress = Math.max(5, Math.min(98, e.stress + (wl - 100) * 0.18 + (over ? 4 : 0) + stableBonus + conStress - (e.leaveDays > 0 ? 12 : 0)));
     const payOk = e.salary >= _parseBand(((DEPT_POS[e.dept] || []).find(p => p[0] === e.slot) || [0, 0, 0, '¥7–9k'])[3])[0] * 1.15;
-    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0);
+    const payDrag = (typeof careerSatDrag === 'function') ? careerSatDrag(e) : 0; /* v2.38：期望月薪差距拉开，满意度往下走 */
+    const target = 70 + (payOk ? 6 : -8) + (wl > 115 ? -12 : wl < 95 ? 3 : 0) + (e.potential === '高' ? 4 : 0) + (e.reputation > 80 ? 4 : 0) - (e.stress > 75 ? 8 : 0) + (p.agree >= 78 ? 2 : 0) - payDrag;
     e.satisfaction = Math.max(15, Math.min(98, Math.round(e.satisfaction * 0.7 + target * 0.3)));
     const moodSwing = p.stable < 52 && e.stress > 68 ? -2 : (p.extra >= 78 && e.stress < 50 ? 2 : 0);
     e.mood = Math.max(10, Math.min(98, Math.round(e.mood * 0.75 + (e.satisfaction - e.stress * 0.4) * 0.25 + moodSwing)));
@@ -10241,6 +10544,7 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>性格五维</h4>' + [['外向', e.persona.extra], ['严谨', e.persona.con], ['亲和', e.persona.agree], ['情绪稳定', e.persona.stable], ['开放', e.persona.open]].map(x => '<div style="display:flex;gap:10px;align-items:center;margin-top:7px;font-size:12px;font-weight:700;color:var(--mut)"><span style="width:64px">' + x[0] + '</span><span class="bar2" style="flex:1"><i style="width:' + x[1] + '%"></i></span><b style="width:28px;text-align:right;color:#EAF2FB">' + x[1] + '</b></div>').join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">性格影响决策：严谨度高的人更倾向查清原因再行动；外向高的人更主动沟通；情绪稳定低的人在高压下更容易出问题。</div></div>' +
     '<div class="miniCard glass"><h4>学历与工作经历</h4><div class="kvR"><span>学历</span><b>' + e.edu.lv + ' · ' + e.edu.school + ' · ' + e.edu.major + '</b></div>' + e.career.map(c => '<div class="kvR"><span>' + c.co + '</span><b>' + c.role + ' · ' + c.yrs + ' 年</b></div>').join('') + '<div class="kvR"><span>入职本公司</span><b>' + Math.max(1, Math.round((gDay - e.joinDay) / 30)) + ' 个月前</b></div></div>' +
     '<div class="miniCard glass"><h4>个人目标与职业规划</h4><div class="kvR"><span>个人目标</span><b>' + e.goal + '</b></div><div class="kvR"><span>下一步</span><b>' + e.plan.target + ' · 预计 ' + e.plan.eta + '</b></div><div class="kvR"><span>潜力</span><b>' + e.potential + '</b></div></div>' +
+    (typeof careerCardHTML === 'function' ? careerCardHTML(e) : '') +
     '<div class="miniCard glass"><h4>收入与消费（月）</h4><div class="kvR"><span>月薪</span><b>' + fmt(e.salary) + '</b></div><div class="kvR"><span>个人存款</span><b>' + fmt(e.deposit) + '</b></div><div class="kvR"><span>房租 / 房贷</span><b>' + fmt(spend.rent) + '</b></div><div class="kvR"><span>生活开销</span><b>' + fmt(spend.living) + '</b></div><div class="kvR"><span>交通及其他</span><b>' + fmt(spend.transport + spend.other) + '</b></div><div class="kvR"><span>月结余</span><b style="color:' + (e.salary - spend.rent - spend.living - spend.transport - spend.other >= 0 ? '#7BC98F' : '#FF9D9D') + '">' + fmt(e.salary - spend.rent - spend.living - spend.transport - spend.other) + '</b></div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">每月 1 日发薪、扣消费后入账；存款为负会推高压力、拉低满意度。</div></div>' +
     '</div><div>' +
     '<div class="miniCard glass"><h4>情绪 · 压力 · 精力 · 满意度</h4>' + meter('情绪', e.mood, 'green') + meter('工作满意度', e.satisfaction, 'blue') + meter('身体精力', e.energy, '') + meter('工作压力', e.stress, 'red') + meter('离职意愿', intent, 'red') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">长期加班会耗尽精力、推高压力；压力超过 75 会拉低满意度，离职意愿超过 75% 就可能真的提出离职。</div></div>' +
@@ -10249,6 +10553,7 @@ function openProfile(id) {
     '<div class="miniCard glass"><h4>记忆 · 重要经历与历史决策</h4>' + (e.memory.length ? e.memory.map(m => '<div class="kvR"><span>' + fmtDate(m.day) + '</span><b>' + m.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut)">尚无记录。员工的重大决策、晋升、培训与冲突都会留在这里，影响他以后的判断。</div>') + '</div>' +
     '</div></div>';
   $('#bkRoster').addEventListener('click', () => renderSection('hr', '员工档案'));
+  if (typeof careerCardBind === 'function') careerCardBind(B, () => openProfile(e.id));
   $('#pfChat').addEventListener('click', () => {
     e.mood = Math.min(98, (e.mood || 70) + 3);
     $('#pfReply').textContent = e.name + '：' + _empChatReply(e);
@@ -10873,7 +11178,7 @@ SIM._aggGenDay = function (day) {
       const rng = _simRng((SIM.seed >>> 0) * 31 + _simIdNum(st.id) * 131 + day * 1441 + hour * 17 + 7);
       const expH = expDay * SIM._curveNorm[hour];
       const orders = Math.max(0, Math.round(expH * (0.85 + rng() * 0.3)));
-      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st));
+      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st) * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(st) : 1)); // v2.38 设计定位改每桌花费
       const lost = Math.round(orders * rng() * 0.08);
       const bad = orders > 0 ? Math.round(orders * rng() * 0.03) : 0;
       const ev = { day: day, min: hour * 60, kind: 'agg.batch', storeId: st.id, payload: { orders: orders, amountC: amountC, lost: lost, bad: bad, snap: snap } };
@@ -12264,7 +12569,7 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
   f.accEat += f.served * (d35 !== undefined ? d35 : minutes / 35);
   m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
   if (paidStep > 0) {
-    const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1);
+    const rev = paidStep * SIM.AVG_TICKET * ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1) * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1); // v2.38 设计定位改每桌花费
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
     SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
     SIM._emitPay(store, paidStep, Math.round(rev * 100)); // 结账点产出 store.pay 事件：日结营收只汇总它
@@ -12287,7 +12592,7 @@ SIM._custTick = function (store, minutes, f, hour) {
   const _v1fb = (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true);
   if (ready && _v1fb) { SIM._perf.v1FallbackConflict = (SIM._perf.v1FallbackConflict || 0) + 1; }
   const priceF = (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1;
-  const ticket = SIM.AVG_TICKET * priceF;
+  const ticket = SIM.AVG_TICKET * priceF * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1); // v2.38 设计定位改每桌花费（外卖单同走 c.ticket）
   const ticketC = Math.round(ticket * 100);
   const qcap = cfg.qcap;
   // 阶段计数增量维护（过站只改两个数字，不全量 filter）；occ 仅堂食在座位态时占座
@@ -14626,7 +14931,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.37</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.38</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -20334,7 +20639,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.37；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.38；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -20350,7 +20655,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.37',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.38',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -20422,7 +20727,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.37';
+var TWIN_GAME_VERSION = 'v2.38';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -23921,6 +24226,25 @@ function bankFundSpecialistFull() {
     return n >= 2;
   } catch (e) { return false; }
 }
+/* 银行收紧（城里的动静，v2.38）：收紧期间新贷款利率上浮、额度打折。
+ * 只读 wevLoanPenalty()，事件过去即恢复平常；世界事件未拼入时恒为平常值，
+ * 开局数字不变。已签合同的利率不回头改，只管新申请。 */
+function bankTighteningPenalty() {
+  var out = { active: false, rateAddBp: 0, limitMul: 1, reserveYuan: 0, note: '' };
+  try {
+    if (typeof wevLoanPenalty === 'function') {
+      var p = wevLoanPenalty();
+      if (p && p.active && (p.rateAddBp > 0 || (typeof p.limitMul === 'number' && p.limitMul < 1))) {
+        out.active = true;
+        out.rateAddBp = Math.max(0, Math.round(p.rateAddBp || 0));
+        out.limitMul = (typeof p.limitMul === 'number' && p.limitMul > 0 && p.limitMul < 1) ? p.limitMul : 1;
+        out.reserveYuan = Math.max(0, Math.round(p.reserveYuan || 0));
+        out.note = p.note || '';
+      }
+    }
+  } catch (e) {}
+  return out;
+}
 function bankCreditLine(bankId) {
   var prof = bankById(bankId); if (!prof) return { line: 0, used: 0, left: 0, coeff: 0 };
   var st = bankStateData();
@@ -23932,8 +24256,12 @@ function bankCreditLine(bankId) {
   var quotaFactor = 0.6 + 0.4 * (bs ? bs.quota : 0.5);
   var line = Math.round(prof.cap * tier.coeff * relCoeff * quotaFactor);
   if (prof.singleCap) line = Math.min(line, prof.singleCap * 4);
+  var tighten = bankTighteningPenalty();
+  var lineBeforeTighten = line;
+  if (tighten.active && tighten.limitMul < 1) line = Math.round(line * tighten.limitMul);
   var used = bankUsedLine(bankId);
-  return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor };
+  return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor,
+    tightenActive: tighten.active, tightenLimitMul: tighten.limitMul, lineBeforeTighten: lineBeforeTighten };
 }
 
 /* ================= 利率引擎：银行状态（§6.2）+ 每日报价合成（§6.3） ================= */
@@ -24038,7 +24366,10 @@ function bankCrisisSurchargeBp() {
 function bankRefreshQuotes(day, force) {
   var st = bankStateData();
   day = (typeof day === 'number') ? day : _bankDay();
-  if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]) return st.market.quotes;
+  var tighten = bankTighteningPenalty();
+  /* 同日缓存也要看收紧有没有变：事件今天发酵/过去，报价当天就得跟上 */
+  if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
+    && (st.market.tightenBp || 0) === tighten.rateAddBp) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
   var prev = (st.market.day === day) ? st.market.prevQuotes : st.market.quotes;
@@ -24071,10 +24402,22 @@ function bankRefreshQuotes(day, force) {
       });
       raw.crisisBp = _crisisBp;
     }
+    /* 银行收紧期间（v2.38）：各行新贷款报价一律上浮，不走日变动钳制，
+     * 事件过去即恢复；额度折扣在 bankCreditLine 里另算。 */
+    if (tighten.active && tighten.rateAddBp > 0) {
+      ['loanCredit', 'loanOp', 'loanMortgage', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + tighten.rateAddBp / 10000) * 10000) / 10000;
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+      raw.tightenBp = tighten.rateAddBp;
+      raw.tightenLimitMul = tighten.limitMul;
+      raw.quotaLabel = '额度偏紧';
+    }
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
   st.market.quotes = quotes;
+  st.market.tightenBp = tighten.rateAddBp;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
   return quotes;
@@ -24662,6 +25005,7 @@ function bankReport() {
     bankLoanBalance: bankLoanBalance(), op385Balance: op385, oldLoan: BANK_PARAMS.oldLoanAmount,
     totalLoan: (function () { try { return GAME.state.money.loan; } catch (e) { return BANK_PARAMS.oldLoanAmount + op385 + bankLoanBalance(); } })(),
     debtRatio: bankDebtRatio(),
+    tightening: bankTighteningPenalty(),
     rows: rows, accounts: st.accounts, deposits: st.deposits, loans: st.bankLoans, applications: st.applications,
     bonds: (st.deep && st.deep.bonds) || [], covenant: (typeof bankCovenantView === 'function') ? bankCovenantView() : null,
     ledger: st.ledger.slice(-20),
@@ -24714,7 +25058,11 @@ function bankFinanceMarketHtml(r) {
     ]);
   }).join('');
   var sig = r.lpr.signal;
+  var tighten = r.tightening || bankTighteningPenalty();
   return '<h4>今日行情 · ' + (typeof fmtDate === 'function' ? fmtDate(r.day) : '第 ' + r.day + ' 天') + '</h4>' +
+    (tighten.active
+      ? '<div class="kvR"><span style="color:#FF9D9D">银行正收紧贷款</span><b style="color:#FF9D9D">新贷款利率已上浮约 ' + (tighten.rateAddBp / 100) + ' 个百分点，可借额度打 ' + Math.round(tighten.limitMul * 10) + ' 折，账上要留足 ' + _bankMoney(tighten.reserveYuan) + ' 现金储备；这阵子过去就恢复平常。</b></div>'
+      : '') +
     '<div class="kvR"><span>1 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y1) + '</b></div>' +
     '<div class="kvR"><span>5 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y5) + '</b></div>' +
     (sig ? '<div class="kvR"><span>利率预告</span><b style="color:#F5C86B">' + _bankEsc(sig.text || '') + '</b></div>' : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">近期没有利率调整预告。</div>') +
@@ -28607,6 +28955,14 @@ function custMixOf(store) {
     var adj = CUST_KIND_ADJ[i].adj;
     for (var s in adj) mix[s] += adj[s];
   }
+  /* v2.38 设计定位挪客群：高端招上班族、网红招学生游客、亲子招家庭。
+   * storeops 未加载/没设计过时不挪，构成与旧版逐位一致。 */
+  try {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignMixAdj === 'function') {
+      var _dm = storeDesignMixAdj(store);
+      if (_dm) for (var s2 in _dm) if (typeof mix[s2] === 'number') mix[s2] += _dm[s2];
+    }
+  } catch (e) {}
   var sum = 0;
   for (var k = 0; k < CUST_SEGS.length; k++) { mix[CUST_SEGS[k]] = Math.max(0, mix[CUST_SEGS[k]]); sum += mix[CUST_SEGS[k]]; }
   if (!(sum > 0)) return { office: 0.25, student: 0.25, family: 0.25, tourist: 0.25 };
@@ -37434,7 +37790,22 @@ function custDemandBase(store, day) {
     if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyDemandFactor === 'function') greetF = custJourneyDemandFactor(store);
   } catch (e) {}
   if (typeof greetF !== 'number' || !isFinite(greetF) || greetF <= 0) greetF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF);
+  /* v2.38 设计店面：半停业施工来客打五五折、完工新样子按定位招客。
+   * 只乘需求基数这一处，与 sim.js expectedTraffic 里 storeOpsTrafficFactor
+   * 同口径、两条路径互斥不叠乘；没设计过的店恒为 1。 */
+  var designF = 1;
+  try {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTrafficFactor === 'function') {
+      /* 交接生疏/完工招客旧口径不在需求基数里（v2.20 起如此），这里只取
+       * 设计这一截：半停业施工打折、完工新样子系数，其余 1。 */
+      designF = store.designProject
+        ? (store.designProject.mode === 'half'
+            ? ((typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designHalfTraffic : 0.55) : 0)
+        : storeDesignTrafficFactor(store);
+    }
+  } catch (e) { designF = 1; }
+  if (typeof designF !== 'number' || !isFinite(designF) || designF < 0) designF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -41435,6 +41806,15 @@ function acqSignDeal(dealId, opts) {
   deal.closeDueDay = acqDay() + ACQ_PARAMS.closeDueDays;
   deal.stage = '已签约';
   acqDealLedger(deal, 'deposit', depositC, '定金 ' + pct + '%（买方毁约不退、卖方毁约双倍返还）');
+  try {
+    if (typeof histRecord === 'function') {
+      var _t = acqDealTarget(deal);
+      histRecord('收购', '签约收购' + ((_t && _t.name) || '一家门店'),
+        '成交价 ' + acqMoneyC(deal.priceC) + '，定金 ' + acqMoneyC(depositC) + ' 已付，'
+          + (payPlan === 'installment' ? '首付 ' + acqMoneyC(downC) + '、余款分 ' + periods + ' 期' : '交割时一次付清'),
+        -Math.round(depositC / 100));
+    }
+  } catch (e) {}
   acqEmit('sign', { dealId: deal.id, depositC: depositC });
   return { ok: true, dealId: deal.id, depositC: depositC, exclusiveUntilDay: deal.exclusiveUntilDay, payPlan: payPlan, downC: downC, tailC: tailC, periods: periods, earnout: wantEarnout };
 }
@@ -41864,6 +42244,16 @@ function acqFinishClosing(st, deal, t, outcome) {
   st.market = st.market.filter(function (x) { return x.id !== t.id; });
   delete st.watch[t.id];
   acqWriteCompTx(deal, t);
+  /* 决策历史续挂（v2.38）：交割完成记一笔收购，金额为成交价 */
+  try {
+    if (typeof histRecord === 'function') {
+      var storeN = (t && t.stores && t.stores.length) || (t && t.storeCount) || null;
+      histRecord('收购', '收购' + ((t && t.name) || '一家门店') + '交割完成',
+        '成交价 ' + acqMoneyC(deal.priceC || 0) + (storeN ? '，共 ' + storeN + ' 家店' : '')
+          + '，处置方式：' + outcome,
+        -Math.round((deal.priceC || 0) / 100));
+    }
+  } catch (e) {}
   acqEmit('closed', { dealId: deal.id, outcome: outcome });
 }
 function acqChooseIntegMode(dealId, mode, opts) {
@@ -45933,8 +46323,11 @@ function capSeedState() {
     accounts: {
       founder: { bankC: CAP_PARAMS.founderBankC, sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, salaryMonthlyC: CAP_PARAMS.founderSalaryMonthlyC, divTaxHist: [], lastSalaryKey: '' },
       corp: { sec: { availC: 0, frozenC: 0, unsettledC: 0, lots: [] }, fut: null, pos: {}, bonds: [], equity: [], subs: [], bondLiabC: 0 },
+      /* 家族持股分红单独走账（v2.38）：家族那份不进创始人个人账户、也不混进
+       * 其他股东应付；设了家族信托就进信托，没设先进这个家族账户单独留存。 */
+      family: { bankC: 0, divTaxHist: [], divTotalC: 0 },
     },
-    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
     payablesC: 0,                    // 分红时其他股东应付份额（稿 §3.2 通道一：不进任何个人账户）
     taxPayableC: 0,                  // 公司代扣个税待缴（分红/薪酬代扣，备忘）
     orders: [], trades: [], ledger: [],
@@ -45981,7 +46374,12 @@ function capState() {
   if (!st.accounts.corp.sec) st.accounts.corp.sec = { availC: 0, frozenC: 0, unsettledC: 0, lots: [] };
   if (!st.accounts.founder.pos) st.accounts.founder.pos = {};
   if (!st.accounts.corp.pos) st.accounts.corp.pos = {};
+  if (!st.accounts.family || typeof st.accounts.family !== 'object') st.accounts.family = { bankC: 0, divTaxHist: [], divTotalC: 0 }; // v2.38 旧档补家族分红账户
+  if (typeof st.accounts.family.bankC !== 'number' || !isFinite(st.accounts.family.bankC)) st.accounts.family.bankC = 0;
+  if (!Array.isArray(st.accounts.family.divTaxHist)) st.accounts.family.divTaxHist = [];
+  if (typeof st.accounts.family.divTotalC !== 'number' || !isFinite(st.accounts.family.divTotalC)) st.accounts.family.divTotalC = 0;
   if (!st.equityStruct) st.equityStruct = capSeedState().equityStruct;
+  if (typeof st.equityStruct.familyPct !== 'number' || !isFinite(st.equityStruct.familyPct)) st.equityStruct.familyPct = 0; // v2.38 旧档无家族持股按 0
   if (!Array.isArray(st.orders)) st.orders = [];
   if (!Array.isArray(st.trades)) st.trades = [];
   if (!Array.isArray(st.ledger)) st.ledger = [];
@@ -46012,6 +46410,8 @@ function _capLedger(st, acct, kind, deltaC, note, ref, bucket) {
   st.ledgerSeq++;
   var bal = 0;
   if (acct === 'founderBank') bal = st.accounts.founder.bankC;
+  else if (acct === 'familyBank') bal = (st.accounts.family && st.accounts.family.bankC) || 0;
+  else if (acct === 'familyTrust') { try { bal = GAME.state.founderLife.legacy.trust.balanceC || 0; } catch (e) { bal = 0; } }
   else if (acct === 'founderSec' || acct === 'corpSec') { var s = capSec(st, acct === 'corpSec' ? 'corp' : 'founder'); bal = s.availC + s.frozenC + s.unsettledC; }
   else if (acct === 'company') { try { bal = (GAME.state.money.cash || 0) * 100; } catch (e) { bal = 0; } }
   var e = { lid: 'L' + st.ledgerSeq, day: capDay(), min: capMin(), acct: acct, kind: kind, deltaC: Math.round(deltaC || 0), balAfterC: bal, ref: ref || '', note: note || '', bucket: bucket || null };
@@ -46718,19 +47118,62 @@ function _capExecDividend(st, totalC, opts) {
   if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
-  var taxC = Math.round(founderGrossC * capDividendTaxRate(9999, !!(st.ipo && st.ipo.stage === '已上市'))); // 公司层面持股期按长期计，未上市 20%
-  if (!(st.ipo && st.ipo.stage === '已上市')) taxC = Math.round(founderGrossC * CAP_PARAMS.dividendTaxRatePreIPO); // 筹备中不算上市
+  /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
+   * 税后进家族信托（设了信托时）或家族账户，绝不进创始人个人账户，
+   * 也不再混进其他股东应付。家族持股为 0 时与从前完全一致。 */
+  var familyPct = Math.max(0, Math.min(100, +st.equityStruct.familyPct || 0));
+  var familyGrossC = Math.min(Math.max(0, totalPaidC - founderGrossC),
+    Math.round(totalPaidC * familyPct / 100));
+  var divRate = (st.ipo && st.ipo.stage === '已上市')
+    ? capDividendTaxRate(9999, true) : CAP_PARAMS.dividendTaxRatePreIPO; // 公司层面持股期按长期计，未上市/筹备中 20%
+  var taxC = Math.round(founderGrossC * divRate);
+  var familyTaxC = Math.round(familyGrossC * divRate);
   var founderNetC = founderGrossC - taxC;
+  var familyNetC = familyGrossC - familyTaxC;
   st.accounts.founder.bankC += founderNetC;
   st.accounts.founder.divTaxHist.push({ day: capDay(), grossC: founderGrossC, taxC: taxC, kind: '公司分红' });
-  st.payablesC += (totalPaidC - founderGrossC); // 其他股东份额记公司应付
-  st.taxPayableC += taxC;
+  var familyToTrust = false;
+  if (familyGrossC > 0) {
+    if (!st.accounts.family) st.accounts.family = { bankC: 0, divTaxHist: [], divTotalC: 0 };
+    st.accounts.family.divTaxHist.push({ day: capDay(), grossC: familyGrossC, taxC: familyTaxC, kind: '家族持股分红' });
+    st.accounts.family.divTotalC = (st.accounts.family.divTotalC || 0) + familyNetC;
+    var trust = null;
+    try { trust = GAME.state.founderLife.legacy.trust; } catch (e) {}
+    if (trust && typeof trust.balanceC === 'number') {
+      trust.balanceC += familyNetC;
+      trust.divInC = (typeof trust.divInC === 'number' ? trust.divInC : 0) + familyNetC;
+      familyToTrust = true;
+    } else {
+      st.accounts.family.bankC = (st.accounts.family.bankC || 0) + familyNetC;
+    }
+    /* 创始人页流水也留一条单独可见的家族分红（金额 0：这笔钱没进个人账户） */
+    try {
+      var fl = GAME.state.founderLife;
+      if (fl && Array.isArray(fl.ledger)) {
+        fl.ledger.push({ day: capDay(), kind: 'family-dividend', amountC: 0,
+          note: '公司分红里家族持股（' + familyPct + '%）那份单独到账 ' + capMoneyC(familyNetC)
+            + '（已代扣个税 ' + capMoneyC(familyTaxC) + '），'
+            + (familyToTrust ? '进了家族信托受保护着，没进你的个人账户。' : '进了家族账户单独留着，没进你的个人账户。') });
+      }
+    } catch (e) {}
+  }
+  st.payablesC += (totalPaidC - founderGrossC - familyGrossC); // 其余股东份额记公司应付
+  st.taxPayableC += taxC + familyTaxC;
   _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
+  if (familyGrossC > 0) {
+    _capLedger(st, familyToTrust ? 'familyTrust' : 'familyBank', '家族分红', familyNetC,
+      '家族持股（' + familyPct + '%）分红单独到账（已代扣个税 ' + capMoneyC(familyTaxC) + '）'
+        + (familyToTrust ? '，进家族信托' : '，进家族账户'),
+      opts.channelId || 'dividend');
+  }
   if (rec) rec.status = '已执行';
   capEmit('channel');
-  try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）', yuan); } catch (e) {}
-  return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC, othersPayableC: totalPaidC - founderGrossC };
+  try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）' + (familyGrossC > 0 ? '；家族按 ' + familyPct + '% 持股单独到账 ¥' + Math.round(familyNetC / 100).toLocaleString() + (familyToTrust ? '，进了家族信托' : '，进了家族账户') : ''), yuan); } catch (e) {}
+  return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC,
+    familyPct: familyPct, familyGrossC: familyGrossC, familyTaxC: familyTaxC,
+    familyNetC: familyNetC, familyToTrust: familyToTrust,
+    othersPayableC: totalPaidC - founderGrossC - familyGrossC };
 }
 /* 通道二 · 薪酬：每月发薪日随公司发薪链发放（挂接点见 SPLICE）；月度去重，
  * 年度预算一次立规（opts 由发薪链/界面传入），个税月度预扣，公司代扣（稿 §3.2/§11.3）。 */
@@ -49160,6 +49603,7 @@ function _fdr2NormLegacy(raw) {
       setupDay: (typeof raw.trust.setupDay === 'number') ? raw.trust.setupDay : _fdrDay(),
       lastDistDay: (typeof raw.trust.lastDistDay === 'number') ? raw.trust.lastDistDay : null,
       distributedC: Math.max(0, Math.round(+raw.trust.distributedC || 0)),
+      divInC: Math.max(0, Math.round(+raw.trust.divInC || 0)), // v2.38 家族持股分红进信托累计
     };
   }
   out.familyEquityPct = Math.max(0, Math.round((+raw.familyEquityPct || 0) * 100) / 100);
@@ -49295,7 +49739,19 @@ function fdrLifeOverview() {
       balanceYuan: _fdrY(legacy.trust.balanceC), setupDay: legacy.trust.setupDay,
       feeMonthlyYuan: _fdrY(_fdr2TrustFeeMonthlyC(legacy)),
       distributedYuan: _fdrY(legacy.trust.distributedC),
+      divInYuan: _fdrY(legacy.trust.divInC || 0),
     } : null,
+    /* 家族持股分红单独账（v2.38）：只读 capital 家族账户，不落键；
+     * 设了信托时分红进信托，这里 accountYuan 为信托外家族账户余额。 */
+    familyDiv: (function () {
+      var cap = _fdrCapRead();
+      var fam = cap && cap.accounts ? cap.accounts.family : null;
+      return {
+        accountYuan: _fdrY(fam && typeof fam.bankC === 'number' ? fam.bankC : 0),
+        totalYuan: _fdrY(fam && typeof fam.divTotalC === 'number' ? fam.divTotalC : 0),
+        trustInYuan: _fdrY(legacy.trust ? (legacy.trust.divInC || 0) : 0),
+      };
+    })(),
     trustSetupFeeYuan: FDR2_PARAMS.trustSetupFeeYuan,
     trustMinYuan: FDR2_PARAMS.trustMinYuan,
     founderPct: founderPct,
@@ -49438,6 +49894,7 @@ function fdr2FireTeam(roleId) {
   /* 补偿金是欠人的钱：个人账户不够记消费贷，绝不拖欠、绝不动公司现金 */
   var pay = _fdrPayPersonal(v.st, today, compC, '辞退' + role.name + '的补偿金');
   _fdrLedger(v.st, today, 'team', -compC, '把' + role.name + gone.name + '辞了，补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 从个人账户出' + (pay.borrowedC ? '（不够的部分记了消费贷）' : '') + '，往后每月少付 ' + _fdrMoneyTxt(_fdrY(gone.salaryC)) + ' 工资。');
+  try { if (typeof histRecord === 'function') histRecord('裁员', '辞退私人团队' + role.name + gone.name, '补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 从个人账户出，往后每月少付 ' + _fdrMoneyTxt(_fdrY(gone.salaryC)) + ' 工资', -_fdrY(compC)); } catch (e) {}
   _fdrEmit();
   return { ok: true, roleId: roleId, roleName: role.name, memberName: gone.name, compYuan: _fdrY(compC), borrowedYuan: _fdrY(pay.borrowedC), teamMonthlyYuan: _fdrY(_fdr2TeamMonthlyC(v.team)), note: role.name + gone.name + '辞了，补偿金 ' + _fdrMoneyTxt(_fdrY(compC)) + ' 已付清' };
 }
@@ -50242,7 +50699,7 @@ function _fdrLedgerKindCn(kind) {
     buy: '购置', sell: '出售', rent: '租金', spend: '日常开销', living: '生活开销',
     tax: '个人所得税', invest: '个人投资', loan: '还贷', interest: '利息',
     upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来',
-    life: '家里安排', family: '家庭开销', travel: '旅行', social: '社交人脉',
+    life: '家里安排', family: '家庭开销', 'family-dividend': '家族分红', travel: '旅行', social: '社交人脉',
     hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股'
   };
   return m[kind] || (kind ? String(kind) : '往来');
@@ -50765,6 +51222,7 @@ function _fdrTabLegacy(B, tab) {
         _fdrKv('设立的日子', _fdrUiDate(o.trust.setupDay)) +
         _fdrKv('每月管理费', _fdrMoney(o.trust.feeMonthlyYuan)) +
         _fdrKv('已经分给家人', _fdrMoney(o.trust.distributedYuan)) +
+        (o.trust.divInYuan > 0 ? _fdrKv('家族分红进信托累计', _fdrMoney(o.trust.divInYuan)) : '') +
         '<div class="cpNote">这笔钱受保护，不能随意取回；每年按余额的 4% 分给家人，细水长流。</div>'
       : '<div class="cpNote">把一笔钱放进家族信托，它就受保护了——不能随意取回，每年按余额的 4% 分给家人。至少划入 ' +
         _fdrMoney(o.trustMinYuan) + '，设立费 ' + _fdrMoney(o.trustSetupFeeYuan) + '，都从个人账户出。</div>' +
@@ -50774,7 +51232,13 @@ function _fdrTabLegacy(B, tab) {
 
   h += '<div class="miniCard glass"><h4>家族持股</h4>' +
     '<div class="cpNote">把你名下的一部分股份转到家族成员名下，家业慢慢交到自家人手里。你和家族合计守住 51%，公司就还是自家说了算。现在你 ' +
-    o.founderPct + '%、家族 ' + o.familyPct + '%。</div>' +
+    o.founderPct + '%、家族 ' + o.familyPct + '%。公司分红时，家族那份单独走账，不进你的个人账户' +
+    (o.trust ? '，直接进家族信托受保护着' : '，进家族账户单独留着') + '。</div>' +
+    (o.familyDiv && (o.familyDiv.totalYuan > 0 || o.familyPct > 0)
+      ? _fdrKv('家族分红累计到账', _fdrMoney(o.familyDiv.totalYuan)) +
+        (o.familyDiv.trustInYuan > 0 ? _fdrKv('其中进了家族信托', _fdrMoney(o.familyDiv.trustInYuan)) : '') +
+        (o.familyDiv.accountYuan > 0 ? _fdrKv('家族账户里留着', _fdrMoney(o.familyDiv.accountYuan)) : '')
+      : '') +
     '<div style="margin-top:8px">转 <input id="fdrFamilyPct" type="number" min="0" step="1" placeholder="百分点" style="width:76px;padding:6px;font-size:13px"> 个百分点到家族名下 ' +
     '<button class="actBtn" data-fdr-act="transfer-family-equity">划转</button></div></div>';
 
@@ -50993,8 +51457,8 @@ var WEV_KINDS = {
     warnDays: 3, fermentDays: 3, effectDays: 15,
     dailyPct: 0, traffic: 0.93, costMulAdd: 0, histKind: '战略',
     choices: [
-      { id: 'follow-trend', label: '跟进新品类', desc: '顺着客人的新口味上新菜，菜单换一茬，客人反而比从前多。', costRevPct: 0.6, intensity: 1, traffic: 1.01 },
-      { id: 'trial', label: '小步试新', desc: '先上两道试试水，花得少，挽回大半流失的客人。', costRevPct: 0.25, intensity: 1, traffic: 0.98 },
+      { id: 'follow-trend', label: '跟进新品类', desc: '顺着客人的新口味给这类店上新菜，菜单换一茬，这类店的客人反而比从前多。', costRevPct: 0.6, intensity: 1, traffic: 1.01 },
+      { id: 'trial', label: '小步试新', desc: '先在这类店上两道试试水，花得少，挽回大半流失的客人。', costRevPct: 0.25, intensity: 1, traffic: 0.98 },
       { id: 'keep-menu', label: '守老菜单', desc: '老菜单不换，客人爱来不来，等这阵风过去。', costDailyMul: 0, intensity: 1 },
     ],
   },
@@ -51011,7 +51475,10 @@ var WEV_KINDS = {
   },
 };
 var WEV_KIND_ORDER = ['ingredient', 'rival', 'manager', 'mall', 'bank', 'preference', 'district'];
-var WEV_CATEGORIES = ['轻食', '烘焙', '咖啡', '茶饮', '火锅', '烧烤'];
+/* 偏好变化细到单品类（v2.38）：品类即门店业态，只牵连同业态的店，
+ * 其他业态的店客流不动；全店口径按该业态门店占比摊。 */
+var WEV_CATEGORIES = ['烘焙', '茶饮', '烧烤', '快餐', '粉面', '面馆', '米线', '酒馆'];
+var WEV_PREF_LEGACY = { '轻食': '快餐', '咖啡': '茶饮', '火锅': '酒馆' }; // 旧档品类归到相近业态
 var WEV_INGREDIENTS = ['牛腩', '猪肉', '食用油', '大米', '蔬菜', '鸡肉'];
 
 /* ================= 小工具 ================= */
@@ -51066,6 +51533,24 @@ function _wevStoreDistrict(s) {
   if (!s || typeof s !== 'object') return null;
   var d = s.district || s.area || s.zone || s.city || null;
   return d ? String(d) : null;
+}
+function _wevStoreKind(s) {
+  if (!s || typeof s !== 'object') return null;
+  var k = s.kind || s.category || s.dishCat || s.format || null;
+  return k ? String(k) : null;
+}
+function _wevPrefCategory(raw) {
+  var c = raw ? String(raw) : '';
+  if (WEV_CATEGORIES.indexOf(c) >= 0) return c;
+  return WEV_PREF_LEGACY[c] || null;
+}
+/* 该业态在门店名单里的占比（全店口径摊客流用）；名单读不到按八种业态均分。 */
+function _wevCategoryShare(category) {
+  var list = _wevStoreList().filter(function (s) { return s && typeof s === 'object'; });
+  var known = list.filter(function (s) { return !!_wevStoreKind(s); });
+  if (!known.length) return { share: 1 / WEV_CATEGORIES.length, stores: null };
+  var hit = known.filter(function (s) { return _wevStoreKind(s) === category; }).length;
+  return { share: Math.max(0, Math.min(1, hit / known.length)), stores: hit };
 }
 function _wevEmployees() {
   try {
@@ -51166,6 +51651,14 @@ function _wevHealEvent(ev, day) {
   if (_wevNum(ev.unpaidYuan) == null) ev.unpaidYuan = 0;
   if (_wevNum(ev.lastSettledDay) == null) ev.lastSettledDay = ev.startDay - 1;
   if (ev.choice !== null && (typeof ev.choice !== 'object' || !ev.choice.id)) ev.choice = null;
+  if (ev.kind === 'preference') { /* 旧档品类归业态、占比补齐（v2.38） */
+    ev.category = _wevPrefCategory(ev.category) || WEV_CATEGORIES[_wevHash('wev-cat|' + ev.startDay) % WEV_CATEGORIES.length];
+    if (_wevNum(ev.categoryShare) == null || ev.categoryShare < 0 || ev.categoryShare > 1) {
+      var cs = _wevCategoryShare(ev.category);
+      ev.categoryShare = cs.share;
+      if (ev.categoryStores == null) ev.categoryStores = cs.stores;
+    }
+  }
   if (typeof ev.title !== 'string' || !ev.title) ev.title = def.name;
   if (typeof ev.detail !== 'string') ev.detail = '';
   return ev;
@@ -51210,6 +51703,19 @@ function _wevPhaseFactor(ev, day) {
   if (p === '发酵') return 0.5;
   if (p === '后果') return 1;
   return 0;
+}
+/* 只读口的阶段推算：旧档事件缺阶段字段时按发生日 + 该类事默认天数推，
+ * 不写回状态（查看不落键），也不让影响凭空消失。 */
+function _wevPhaseFactorRaw(ev, def, day) {
+  var start = (_wevNum(ev.startDay) != null) ? Math.round(ev.startDay) : day;
+  var warnEnd = (_wevNum(ev.warnEndDay) != null) ? ev.warnEndDay
+    : start + ((_wevNum(ev.warnDays) != null) ? ev.warnDays : def.warnDays) - 1;
+  var fermentEnd = (_wevNum(ev.fermentEndDay) != null) ? ev.fermentEndDay
+    : warnEnd + ((_wevNum(ev.fermentDays) != null) ? ev.fermentDays : def.fermentDays);
+  var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
+  var end = (_wevNum(ev.endDay) != null) ? ev.endDay
+    : fermentEnd + ((_wevNum(ev.effectDays) != null) ? ev.effectDays : def.effectDays + (sev - 1) * 3);
+  return _wevPhaseFactor({ warnEndDay: warnEnd, fermentEndDay: fermentEnd, endDay: end }, day);
 }
 
 /* ================= 因果权重：读真实经营状态 =================
@@ -51322,9 +51828,12 @@ function _wevPickManager(day) {
   if (!pool.length) pool = list;
   /* 越是绩效低、负荷高的人越可能想走；同分按哈希定人，可复现 */
   var scored = pool.map(function (e) {
+    /* v2.38：期望月薪比现月薪高出 8% 以上的人，心里更容易动摇 */
+    var payGap = (_wevNum(e.payWant) != null && _wevNum(e.salary) > 0) ? (e.payWant / e.salary - 1) * 100 : 0;
     var score = (100 - (_wevNum(e.perf) != null ? e.perf : 75))
       + Math.max(0, (_wevNum(e.workload) != null ? e.workload : 90) - 90)
       + (e.risk === '高' ? 25 : 0)
+      + (payGap > 8 ? Math.min(30, (payGap - 8) * 2) : 0)
       + _wevRoll('wev-mgr|' + day + '|' + e.name) * 10;
     return { e: e, score: score };
   }).sort(function (a, b) { return b.score - a.score; });
@@ -51401,10 +51910,15 @@ function _wevBuildEvent(st, kind, day, opts) {
     ev.detail = '往来银行的客户经理打来电话：这阵子放款收紧，新贷款利率要上浮、'
       + '额度要打折，账上还得留足 ' + _wevMoney(ev.reserveYuan) + ' 现金储备，留不够按日收风险管理费。';
   } else if (kind === 'preference') {
-    ev.category = WEV_CATEGORIES[_wevHash('wev-cat|' + day) % WEV_CATEGORIES.length];
+    ev.category = _wevPrefCategory(opts.category)
+      || WEV_CATEGORIES[_wevHash('wev-cat|' + day) % WEV_CATEGORIES.length];
+    var catShare = _wevCategoryShare(ev.category);
+    ev.categoryShare = catShare.share;
+    ev.categoryStores = catShare.stores;
     ev.title = '客人忽然爱吃' + ev.category;
     ev.detail = '这阵子客人点单的口味明显变了，' + ev.category + '到处排队，'
-      + '咱们菜单上这类菜不多，进店的人眼看着少了。';
+      + '咱们' + ev.category + '店的菜单上这类菜不多，这几家店进店的人眼看着少了；'
+      + '其他业态的店倒没受什么影响。';
   } else if (kind === 'district') {
     var pick = _wevPickDistrict(day);
     ev.district = pick.district;
@@ -51581,11 +52095,7 @@ function wevFactors(store) {
   var traffic = 1, costMul = 1;
   _wevActiveRaw().forEach(function (ev) {
     var def = WEV_KINDS[ev.kind];
-    var f = _wevPhaseFactor(
-      { warnEndDay: _wevNum(ev.warnEndDay) != null ? ev.warnEndDay : day + 1,
-        fermentEndDay: _wevNum(ev.fermentEndDay) != null ? ev.fermentEndDay : day + 1,
-        endDay: _wevNum(ev.endDay) != null ? ev.endDay : day },
-      day);
+    var f = _wevPhaseFactorRaw(ev, def, day);
     if (f <= 0) return;
     var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
     var base = _wevNum(ev.trafficBase) != null ? ev.trafficBase : def.traffic;
@@ -51595,6 +52105,18 @@ function wevFactors(store) {
         if (_wevStoreDistrict(store) !== ev.district) dev = 0;
       } else {
         dev = dev * (_wevNum(ev.share) != null ? ev.share : 0.2);
+      }
+    }
+    if (ev.kind === 'preference') { /* 只牵连同业态的店（v2.38） */
+      var cat = _wevPrefCategory(ev.category);
+      var share = (_wevNum(ev.categoryShare) != null && ev.categoryShare >= 0 && ev.categoryShare <= 1)
+        ? ev.categoryShare : _wevCategoryShare(cat).share;
+      if (store) {
+        var sk = _wevStoreKind(store);
+        if (sk) { if (sk !== cat) dev = 0; }
+        else dev = dev * share; // 这家店业态没登记，按全店占比摊，不一刀切
+      } else {
+        dev = dev * share;
       }
     }
     traffic *= (1 + dev);
@@ -51610,11 +52132,7 @@ function wevLoanPenalty() {
   var out = { active: false, rateAddBp: 0, limitMul: 1, reserveYuan: 0, note: '银行那边风平浪静，贷款按平常条件走。' };
   _wevActiveRaw().forEach(function (ev) {
     if (ev.kind !== 'bank') return;
-    var f = _wevPhaseFactor(
-      { warnEndDay: _wevNum(ev.warnEndDay) != null ? ev.warnEndDay : day + 1,
-        fermentEndDay: _wevNum(ev.fermentEndDay) != null ? ev.fermentEndDay : day + 1,
-        endDay: _wevNum(ev.endDay) != null ? ev.endDay : day },
-      day);
+    var f = _wevPhaseFactorRaw(ev, WEV_KINDS.bank, day);
     if (f <= 0) return;
     var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
     var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
@@ -51640,6 +52158,7 @@ function _wevSettleDay(st, ev, day) {
    * 真金白银已经走客流进营收，这里不再扣钱，免得同一笔算两遍。 */
   var dev = (ev.trafficBase - 1) * f;
   if (ev.kind === 'district') dev = dev * (_wevNum(ev.share) != null ? ev.share : 0.2);
+  if (ev.kind === 'preference') dev = dev * ((_wevNum(ev.categoryShare) != null) ? ev.categoryShare : _wevCategoryShare(_wevPrefCategory(ev.category)).share);
   if (dev !== 0) ev.estTrafficYuan = Math.round((ev.estTrafficYuan || 0) + ev.revBaseYuan * dev);
   var amount = 0, note = '';
   if (def.dailyPct > 0 && ev.dailyYuan > 0) {
@@ -51789,7 +52308,11 @@ function _wevImpactText(ev, day) {
   } else {
     var pct = Math.round(Math.abs(ev.trafficBase - 1) * 100);
     if (pct === 0) what = '客人来去暂时没什么变化。';
-    else what = (ev.kind === 'district' ? (ev.district || '这片商圈') + '一带的店' : '各家店')
+    else if (ev.kind === 'preference') {
+      var catName = _wevPrefCategory(ev.category) || '这类';
+      what = catName + '店进店的客人' + (ev.trafficBase < 1 ? '少了约 ' : '多了约 ') + pct
+        + '%，其他业态的店不受影响。';
+    } else what = (ev.kind === 'district' ? (ev.district || '这片商圈') + '一带的店' : '各家店')
       + '进店的客人' + (ev.trafficBase < 1 ? '少了约 ' : '多了约 ') + pct + '%。';
     if (_wevNum(ev.dailyGainPct) > 0) {
       what += '另外每天还有约 ' + _wevMoney(Math.round(ev.revBaseYuan * ev.dailyGainPct)) + ' 的额外进账。';
@@ -51814,6 +52337,8 @@ function _wevView(ev, day) {
     totalGainYuan: ev.totalGainYuan || 0,
     unpaidYuan: ev.unpaidYuan || 0,
     district: ev.district || null, category: ev.category || null,
+    categoryShare: (_wevNum(ev.categoryShare) != null) ? ev.categoryShare : null,
+    categoryStores: (ev.categoryStores != null) ? ev.categoryStores : null,
     managerName: ev.managerName || null, storeName: ev.storeName || null,
     reserveYuan: ev.reserveYuan || 0,
     endedDay: ev.endedDay || null, review: ev.review || null,
@@ -65042,6 +65567,65 @@ var STOREOPS_PARAMS = {
   candPosWeight: { '区域经理': 30, '运营督导': 24, '店长教练': 22, '门店运营专员': 14 },
   candOpsOtherWeight: 8,
   logCap: 120, mgrHistoryCap: 20,
+  /* ===== v2.38 门店自主经营与自由装修（设计店面）=====
+   * 老板自己定：定位/风格/平面配比/家具/厨房设备/动线，报价按面积与档位
+   * 真扣现金，停业或半停业施工，完工后座位、来客、每桌花费与客群构成
+   * 跟着新样子走。没设计过的店一切照旧（来客与客单系数恒 1、客群不挪）。
+   * 与装修升级互斥施工、共用 90 天冷却（renoCooldownDays）：店面刚动过工，
+   * 熟客先看够新样子。完工同样进 30 天新店面招客（renoBoostFactor）。 */
+  designBaseCost: 42000, designPerSqm: 160,
+  designCostMin: 38000, designCostMax: 260000, designCostRound: 1000,
+  designDaysBase: 8, designDaysLarge: 11,        // 面积 >260㎡ 11 天，其余 8 天（再加风格工期）
+  designHalfDaysMul: 1.5,                        // 半停业施工工期 ×1.5（向上取整）
+  designHalfTraffic: 0.55,                       // 半停业期间来客打五五折
+  designHealthGain: 10, designHealthFloor: 85,   // 完工健康 +10 且不低于 85（上限 100）
+  designSeatsMin: 20, designSeatsMax: 160,
+  designTrafficMin: 0.85, designTrafficMax: 1.25,
+  designTicketMin: 0.85, designTicketMax: 1.45,
+  /* 平面配比基准（堂食/厨房/包间/外卖档口 %）：照基准摆，来客与客单不动；
+   * 偏离基准才有得有失。各项可选范围见 designLayoutRange。 */
+  designLayoutBase: { dine: 55, kitchen: 25, room: 10, take: 10 },
+  designLayoutRange: { dine: [30, 70], kitchen: [15, 40], room: [0, 30], take: [0, 25] },
+  designLayoutCostPerPt: 260,                    // 配比每偏离基准 1 个百分点，隔墙水电约 ¥260
+  /* 定位：traffic=来客、ticket=每桌花费、mix=客群构成挪动（百分点，
+   * office 上班族/student 学生/family 家庭/tourist 游客）。 */
+  designPositions: {
+    fast:    { name: '快餐快取', desc: '出餐快、翻台快，上班族和学生顺路就来', traffic: 1.08, ticket: 0.90, mix: { office: 6, student: 4, family: -4, tourist: -2 } },
+    casual:  { name: '正餐家常', desc: '一家人坐下来好好吃顿饭', traffic: 1.00, ticket: 1.00, mix: { office: 2, student: -2, family: 4, tourist: 0 } },
+    premium: { name: '高端精致', desc: '讲究摆盘和服务，请客谈事有面子', traffic: 0.94, ticket: 1.35, mix: { office: 5, student: -6, family: -2, tourist: 3 } },
+    trendy:  { name: '网红打卡', desc: '好看好拍，年轻人排队也要来', traffic: 1.10, ticket: 1.12, mix: { office: -4, student: 7, family: -5, tourist: 6 } },
+    family:  { name: '亲子家庭', desc: '儿童座椅和游乐角，带娃吃饭不费劲', traffic: 1.04, ticket: 1.05, mix: { office: -4, student: -3, family: 10, tourist: -1 } },
+  },
+  /* 装修风格档：costMul 乘基础报价，days 额外工期，rating 完工评分增减。 */
+  designStyles: {
+    simple: { name: '简约清爽', costMul: 0.80, days: 0, traffic: 1.00, ticket: 1.00, rating: 0 },
+    warm:   { name: '温馨木质', costMul: 1.00, days: 1, traffic: 1.02, ticket: 1.00, rating: 0.1 },
+    brand:  { name: '品牌主题', costMul: 1.25, days: 2, traffic: 1.04, ticket: 1.02, rating: 0.1 },
+    luxury: { name: '轻奢精装', costMul: 1.60, days: 4, traffic: 1.05, ticket: 1.05, rating: 0.2 },
+  },
+  /* 家具摆放：density 座位疏密（乘堂食配比折算的座位），cost 平价加项。 */
+  designFurniture: {
+    sparse:   { name: '宽松舒适', desc: '桌距拉开，坐得舒坦', density: 0.85, cost: 6000, traffic: 0.98, ticket: 1.04, rating: 0.1 },
+    standard: { name: '标准桌椅', desc: '照寻常店面摆', density: 1.00, cost: 0, traffic: 1.00, ticket: 1.00, rating: 0 },
+    dense:    { name: '紧凑多座', desc: '小桌拼满，高峰多坐几桌', density: 1.18, cost: 4000, traffic: 1.03, ticket: 0.97, rating: -0.1 },
+    booth:    { name: '卡座分区', desc: '一格一格坐，聊天不吵', density: 0.95, cost: 12000, traffic: 1.02, ticket: 1.06, rating: 0.1 },
+    bar:      { name: '吧台长桌', desc: '一人食不占桌，上班族最爱', density: 1.05, cost: 9000, traffic: 1.03, ticket: 0.99, rating: 0 },
+  },
+  /* 厨房设备档位：cost 平价加项，出餐快慢进到来客里。 */
+  designKitchenGear: {
+    basic:    { name: '基础灶台', cost: 0, traffic: 1.00, ticket: 1.00 },
+    standard: { name: '商用标准', cost: 18000, traffic: 1.01, ticket: 1.00 },
+    pro:      { name: '专业明档', cost: 42000, traffic: 1.03, ticket: 1.02 },
+    smart:    { name: '智能厨房', cost: 78000, traffic: 1.04, ticket: 1.02 },
+  },
+  /* 员工动线：传菜、收银、打包各走各的道，高峰不打架。 */
+  designFlows: {
+    current:   { name: '照旧动线', cost: 0, traffic: 1.00 },
+    optimized: { name: '优化动线', desc: '传菜口与收银台分开', cost: 8000, traffic: 1.03 },
+    dual:      { name: '双通道动线', desc: '堂食与外卖各一条道', cost: 20000, traffic: 1.05 },
+  },
+  designDefault: { position: 'casual', style: 'warm', furniture: 'standard', kitchenGear: 'basic', flow: 'current', mode: 'full',
+    layout: { dine: 55, kitchen: 25, room: 10, take: 10 } },
 };
 
 /* ================= 工具 ================= */
@@ -65131,7 +65715,12 @@ function storeOpsRestore() {
     if (s.reno === undefined) s.reno = null;
     if (!Array.isArray(s.mgrHistory)) s.mgrHistory = [];
     if (s.mgrHandover === undefined) s.mgrHandover = null;
+    if (s.design === undefined) s.design = null;              // v2.38：没设计过就是 null，照旧经营
+    if (s.designProject === undefined) s.designProject = null;
+    if (s.design) s.design = _soDesignClean(s.design);        // 坏字段自愈，不洗已完工的样子
+    if (s.designProject && s.designProject.mode === 'full') s.status = '装修中'; // 停业施工牌子跟着挂
     if (s.reno && s.reno.status === '施工中') s.status = '装修中'; // 施工是实情，牌子跟着挂
+    if (s.design) _soDesignRefreshMix(s);                     // 客群构成按新定位重算（旧档种子可能是旧样子）
   }
   return st;
 }
@@ -65174,6 +65763,13 @@ function storeRenoPlan(storeOrId) {
     plan.ok = false; plan.remainDays = left;
     plan.reason = '这家店正在装修，还剩 ' + left + ' 天' +
       (store.reno && store.reno.reopenDay ? '，' + _soDate(store.reno.reopenDay) + '重新开业' : '') + '，先等工地收尾。';
+    return plan;
+  }
+  if (store.designProject) { // v2.38：设计店面施工中（半停业也算），不叠第二摊工
+    var dleft = (typeof store.designProject.reopenDay === 'number') ? Math.max(0, store.designProject.reopenDay - day) : 0;
+    plan.ok = false; plan.remainDays = dleft;
+    plan.reason = '这家店正按新样子施工，还剩 ' + dleft + ' 天，' +
+      _soDate(store.designProject.reopenDay) + '完工，先等这一摊收尾再谈装修升级。';
     return plan;
   }
   if (_soStatus(store) !== '营业中') {
@@ -65228,7 +65824,264 @@ function storeRenoStart(storeOrId) {
 function storeOpsCanToggle(storeOrId) {
   var store = _soResolveStore(storeOrId);
   if (!store) return false;
-  return !_soRenoing(store);
+  return !_soRenoing(store) && !store.designProject;
+}
+
+/* ================= v2.38 设计店面：定位/风格/配比/家具/设备/动线 =================
+ * 状态挂门店对象（store.design 已完工的样子 / store.designProject 施工中
+ * 的一摊工，随门店表进档）；旧档没有这两个字段就是没设计过，照旧经营。
+ * 效果出口三处，全部现算不另记账：来客 storeDesignTrafficFactor（乘进
+ * storeOpsTrafficFactor 与顾客需求基数）、每桌花费 storeDesignTicketFactor
+ * （sim 结账处乘）、客群构成 storeDesignMixAdj（customers 构成里加百分点）。
+ * 完工口碑走现成 custAddImpulse：'reno' 行 + 定位最招的那几层客人。 */
+function _soDesignPick(table, key, dft) {
+  return (key && table[key]) ? key : dft;
+}
+/* 把一份设计选择洗干净：不认识的档位回落默认，配比钳到可选范围并归一到
+ * 100（差额补进堂食）。纯函数，不动店。 */
+function _soDesignClean(sel) {
+  var P = STOREOPS_PARAMS, D = P.designDefault;
+  sel = (sel && typeof sel === 'object') ? sel : {};
+  var layIn = (sel.layout && typeof sel.layout === 'object') ? sel.layout : {};
+  var layout = {};
+  var keys = ['dine', 'kitchen', 'room', 'take'];
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i], r = P.designLayoutRange[k];
+    var v = (typeof layIn[k] === 'number' && isFinite(layIn[k])) ? Math.round(layIn[k]) : D.layout[k];
+    layout[k] = _soClamp(v, r[0], r[1]);
+  }
+  var sum = layout.dine + layout.kitchen + layout.room + layout.take;
+  layout.dine = _soClamp(layout.dine + (100 - sum), P.designLayoutRange.dine[0], P.designLayoutRange.dine[1]);
+  sum = layout.dine + layout.kitchen + layout.room + layout.take;
+  if (sum !== 100) layout.kitchen = _soClamp(layout.kitchen + (100 - sum), P.designLayoutRange.kitchen[0], P.designLayoutRange.kitchen[1]);
+  var out = {
+    position: _soDesignPick(P.designPositions, sel.position, D.position),
+    style: _soDesignPick(P.designStyles, sel.style, D.style),
+    furniture: _soDesignPick(P.designFurniture, sel.furniture, D.furniture),
+    kitchenGear: _soDesignPick(P.designKitchenGear, sel.kitchenGear, D.kitchenGear),
+    flow: _soDesignPick(P.designFlows, sel.flow, D.flow),
+    layout: layout,
+  };
+  if (typeof sel.doneDay === 'number') out.doneDay = sel.doneDay;
+  if (typeof sel.cost === 'number') out.cost = sel.cost;
+  return out;
+}
+function _soDesignLayoutSum(sel) {
+  var l = (sel && sel.layout) || {};
+  return ['dine', 'kitchen', 'room', 'take'].reduce(function (n, k) {
+    return n + ((typeof l[k] === 'number' && isFinite(l[k])) ? l[k] : 0);
+  }, 0);
+}
+/* 一份设计的来客/客单/座位/客群账（纯算）：配比偏离基准有得有失——
+ * 厨房大出餐快、包间多每桌花费高但堂食座位少、外卖档口大顺路客多。 */
+function _soDesignEffects(store, design) {
+  var P = STOREOPS_PARAMS;
+  var pos = P.designPositions[design.position], sty = P.designStyles[design.style];
+  var fur = P.designFurniture[design.furniture], gear = P.designKitchenGear[design.kitchenGear];
+  var flow = P.designFlows[design.flow], lay = design.layout, base = P.designLayoutBase;
+  var layTraffic = 1
+    + _soClamp((lay.kitchen - base.kitchen) * 0.002, -0.03, 0.03)
+    + _soClamp((lay.take - base.take) * 0.003, -0.03, 0.045)
+    - Math.max(0, lay.room - base.room) * 0.001;
+  var layTicket = 1 + Math.max(0, lay.room - base.room) * 0.006
+    - Math.max(0, lay.take - base.take) * 0.001;
+  var traffic = _soClamp(pos.traffic * sty.traffic * fur.traffic * gear.traffic * flow.traffic * layTraffic,
+    P.designTrafficMin, P.designTrafficMax);
+  var ticket = _soClamp(pos.ticket * sty.ticket * fur.ticket * gear.ticket * layTicket,
+    P.designTicketMin, P.designTicketMax);
+  var seatsBefore = _soNum(store && store.seats, 0);
+  var seatsAfter = _soClamp(Math.round(seatsBefore * (lay.dine / base.dine) * fur.density),
+    P.designSeatsMin, P.designSeatsMax);
+  return {
+    traffic: Math.round(traffic * 10000) / 10000,
+    ticket: Math.round(ticket * 10000) / 10000,
+    seatsBefore: seatsBefore, seatsAfter: seatsAfter,
+    mix: { office: pos.mix.office || 0, student: pos.mix.student || 0, family: pos.mix.family || 0, tourist: pos.mix.tourist || 0 },
+  };
+}
+/* 已完工设计的来客系数：没设计过恒 1（开局数字与旧版一致）。施工中的
+ * 停业/半停业不在这里算，由 storeOpsTrafficFactor 与需求基数统一处理。 */
+function storeDesignTrafficFactor(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return 1;
+  return _soDesignEffects(store, _soDesignClean(store.design)).traffic;
+}
+function storeDesignTicketFactor(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return 1;
+  return _soDesignEffects(store, _soDesignClean(store.design)).ticket;
+}
+/* 定位挪动的客群构成（百分点）：没设计过返回 null，构成照旧。 */
+function storeDesignMixAdj(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store || !store.design) return null;
+  var pos = STOREOPS_PARAMS.designPositions[_soDesignClean(store.design).position];
+  return pos ? pos.mix : null;
+}
+/* 客群构成种子按新定位重算：构成表里存的是种子值，定位一变就得跟着变，
+ * 否则客人构成还停在旧样子。customers 未加载时跳过（构成现算时会带上）。 */
+function _soDesignRefreshMix(store) {
+  try {
+    if (typeof custMixOf !== 'function') return;
+    var cs = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.customers : null;
+    if (cs && cs.mix && store && store.id != null && cs.mix[store.id]) cs.mix[store.id] = custMixOf(store);
+  } catch (e) {}
+}
+function _soDesignCostDays(store, design, mode) {
+  var P = STOREOPS_PARAMS;
+  var area = _soNum(store && store.area, 0);
+  var lay = design.layout, base = P.designLayoutBase;
+  var dev = Math.abs(lay.dine - base.dine) + Math.abs(lay.kitchen - base.kitchen) +
+    Math.abs(lay.room - base.room) + Math.abs(lay.take - base.take);
+  var raw = (P.designBaseCost + area * P.designPerSqm) * P.designStyles[design.style].costMul
+    + P.designFurniture[design.furniture].cost + P.designKitchenGear[design.kitchenGear].cost
+    + P.designFlows[design.flow].cost + dev * P.designLayoutCostPerPt;
+  var cost = _soClamp(Math.ceil(raw / P.designCostRound) * P.designCostRound, P.designCostMin, P.designCostMax);
+  var days = (area > P.renoLargeArea ? P.designDaysLarge : P.designDaysBase) + P.designStyles[design.style].days;
+  if (mode === 'half') days = Math.ceil(days * P.designHalfDaysMul);
+  return { cost: cost, days: days, layoutDev: dev };
+}
+/* 设计预检（纯读）：选择、报价、工期、完工后座位/来客/每桌花费/客群
+ * 一次算清，界面与真办理共用。配比四项必须凑满 100%，不凑满说清差多少。 */
+function storeDesignPlan(storeOrId, sel) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day };
+  var mode = (sel && sel.mode === 'half') ? 'half' : 'full';
+  var design = _soDesignClean(sel);
+  var fx = _soDesignEffects(store, design);
+  var cd = _soDesignCostDays(store, design, mode);
+  var health = _soNum(store.health, 0), rating = _soNum(store.rating, 0);
+  var ratingDelta = P.designStyles[design.style].rating + P.designFurniture[design.furniture].rating;
+  var lastDoneDay = null;
+  if (store.reno && typeof store.reno.lastDoneDay === 'number') lastDoneDay = store.reno.lastDoneDay;
+  if (store.design && typeof store.design.doneDay === 'number') {
+    lastDoneDay = (lastDoneDay == null) ? store.design.doneDay : Math.max(lastDoneDay, store.design.doneDay);
+  }
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    design: design, mode: mode, cost: cd.cost, days: cd.days,
+    startDay: day, endDay: day + cd.days - 1, reopenDay: day + cd.days,
+    seatsBefore: fx.seatsBefore, seatsAfter: fx.seatsAfter,
+    traffic: fx.traffic, ticket: fx.ticket, mix: fx.mix,
+    healthBefore: health, healthAfter: Math.min(100, Math.max(health + P.designHealthGain, P.designHealthFloor)),
+    ratingBefore: rating, ratingAfter: _soClamp(_soR2(rating + ratingDelta), 0, 5),
+    cash: _soCash(), cashAfter: _soCash() - cd.cost,
+    lastDoneDay: lastDoneDay, cooldownLeft: 0,
+    current: store.design ? _soDesignClean(store.design) : null,
+  };
+  if (sel && sel.layout && _soDesignLayoutSum(sel) !== 100) {
+    plan.ok = false;
+    plan.reason = '堂食、厨房、包间、外卖档口四处加起来要正好占满整个店面（100%），现在是 ' +
+      _soDesignLayoutSum(sel) + '%，调整一下再开工。';
+    return plan;
+  }
+  if (store.designProject) {
+    var left = Math.max(0, store.designProject.reopenDay - day);
+    plan.ok = false; plan.remainDays = left;
+    plan.reason = '这家店正按新样子施工，还剩 ' + left + ' 天，' + _soDate(store.designProject.reopenDay) +
+      '完工，先等这一摊收尾。';
+    return plan;
+  }
+  if (_soRenoing(store)) {
+    plan.ok = false;
+    plan.reason = '这家店正在装修升级，先等工地收尾、重新开业，再设计新样子。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再设计新样子。';
+    return plan;
+  }
+  if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
+    plan.cooldownLeft = P.renoCooldownDays - (day - lastDoneDay);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastDoneDay) + '刚动完工重新开业，熟客还没看够新样子，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.renoCooldownDays + ' 天）再改下一轮。';
+    return plan;
+  }
+  if (plan.cash < cd.cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，这次设计施工要 ' + _soMoney(cd.cost) +
+      '，还差 ' + _soMoney(cd.cost - plan.cash) + '，等现金宽裕些再动工。';
+    return plan;
+  }
+  return plan;
+}
+/* 开工：预检通过才真扣现金、挂施工。停业施工关门（客人进不来），
+ * 半停业施工照常开门、来客打五五折、工期拉长。重复点预检就拦下。 */
+function storeDesignStart(storeOrId, sel) {
+  var plan = storeDesignPlan(storeOrId, sel);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '设计施工');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，这次设计施工要 ' + _soMoney(plan.cost) + '，没能动工。', plan: plan };
+  }
+  store.designProject = {
+    design: plan.design, mode: plan.mode, status: '施工中',
+    startDay: plan.startDay, endDay: plan.endDay, reopenDay: plan.reopenDay,
+    cost: plan.cost, seatsBefore: plan.seatsBefore,
+  };
+  if (plan.mode === 'full') store.status = '装修中';
+  var posName = STOREOPS_PARAMS.designPositions[plan.design.position].name;
+  var note = (store.name || '门店') + '按「' + posName + '」的新样子动工了，花了 ' + _soMoney(plan.cost) +
+    '，施工 ' + plan.days + ' 天，' + _soDate(plan.reopenDay) + '完工' +
+    (plan.mode === 'half' ? '；施工期间照常开门，只是半边店面围着，来客少一截。' : '；施工期间关门停业，没有进账。');
+  _soLog('designStart', store, note);
+  _soFeed(note);
+  _soEmit('designStart', store);
+  return { ok: true, plan: plan, project: store.designProject, note: note };
+}
+function _soCompleteDesign(store, day) {
+  var P = STOREOPS_PARAMS;
+  var proj = store.designProject;
+  var design = _soDesignClean(proj.design);
+  var fx = _soDesignEffects(store, design);
+  design.doneDay = proj.reopenDay;   // 复业日就是完工日，补跑不改日子
+  design.cost = proj.cost;
+  store.design = design;
+  store.designProject = null;
+  store.seats = fx.seatsAfter;
+  store.health = Math.min(100, Math.max(_soNum(store.health, 0) + P.designHealthGain, P.designHealthFloor));
+  var ratingDelta = P.designStyles[design.style].rating + P.designFurniture[design.furniture].rating;
+  store.rating = _soClamp(_soR2(_soNum(store.rating, 0) + ratingDelta), 0, 5);
+  store.cert = '齐全';
+  store.status = '营业中';
+  /* 与装修升级共用冷却与新店面招客：完工日子记进 reno 台账（保留旧字段）。 */
+  if (!store.reno || typeof store.reno !== 'object') store.reno = {};
+  store.reno.status = '已完工';
+  store.reno.doneDay = proj.reopenDay;
+  store.reno.lastDoneDay = proj.reopenDay;
+  store.reno.cost = proj.cost;
+  store.reno.kind = 'design';
+  _soDesignRefreshMix(store);
+  var posName = P.designPositions[design.position].name;
+  var note = '按新样子完工重新开业了：「' + posName + '」，' + store.seats + ' 个座位，客人进门就看得出不一样。';
+  _soLog('designDone', store, (store.name || '门店') + note);
+  _soFeed((store.name || '门店') + note);
+  /* 熟客口碑走现成影响表：新店面一行 + 定位最招的那几层客人多一份好感、
+   * 不对路的那几层少一份（百分点折算，钳在 ±3）。 */
+  try {
+    var impulse = (typeof custAddImpulse === 'function') ? custAddImpulse
+      : (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+         typeof GAME.mut.customers.addImpulse === 'function') ? GAME.mut.customers.addImpulse : null;
+    if (impulse) {
+      impulse(store.id, null, null, null, 'reno');
+      var segs = ['office', 'student', 'family', 'tourist'];
+      for (var i = 0; i < segs.length; i++) {
+        var d = _soClamp((fx.mix[segs[i]] || 0) * 0.3, -3, 3);
+        if (d) impulse(store.id, segs[i], Math.round(d * 100) / 100, null, 'design');
+      }
+    }
+  } catch (e) {}
+  _soEmit('designDone', store);
 }
 
 /* ================= 换店长：候选人 ================= */
@@ -65480,6 +66333,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
   var d = (typeof day === 'number') ? day : storeOpsDay();
   if (_soRenoing(store)) return 0;
   var f = 1;
+  /* v2.38 设计店面：半停业施工来客打五五折；已完工的新样子按定位/配比/
+   * 家具/设备/动线招客（没设计过恒 1）。施工中旧样子先不算，完工才生效。 */
+  if (store.designProject) f *= (store.designProject.mode === 'half' ? P.designHalfTraffic : 0);
+  else f *= storeDesignTrafficFactor(store);
   var ho = store.mgrHandover;
   if (ho && ho.status === '交接中' && d >= ho.startDay && d <= ho.endDay) f *= P.handoverTrafficFactor;
   var reno = store.reno;
@@ -65532,11 +66389,15 @@ function _soCompleteHandover(store, day) {
 function storeOpsDayTick(day) {
   var d = (typeof day === 'number') ? Math.floor(day) : storeOpsDay();
   var st = storeOpsState();
-  var done = { reno: [], handover: [] };
+  var done = { reno: [], handover: [], design: [] };
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
     if (!s) continue;
+    if (s.designProject && typeof s.designProject.reopenDay === 'number' && d >= s.designProject.reopenDay) {
+      _soCompleteDesign(s, d);
+      done.design.push(s.id);
+    }
     if (s.reno && s.reno.status === '施工中' && typeof s.reno.reopenDay === 'number' && d >= s.reno.reopenDay) {
       _soCompleteReno(s, d);
       done.reno.push(s.id);
@@ -65548,11 +66409,100 @@ function storeOpsDayTick(day) {
     }
   }
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design };
 }
 
-/* ================= 单店详情卡：装修 + 换店长 ================= */
+/* ================= 单店详情卡：装修 + 设计店面 + 换店长 ================= */
 var _storeOpsMsg = null; // {storeId, ok, text}：办完重画后回话不丢
+/* 设计选择的一句话样子（界面与确认框共用，只说店里的事）。 */
+function _soDesignSummary(design) {
+  var P = STOREOPS_PARAMS, d = _soDesignClean(design), lay = d.layout;
+  return '「' + P.designPositions[d.position].name + '」· ' + P.designStyles[d.style].name +
+    ' · 堂食 ' + lay.dine + '%、厨房 ' + lay.kitchen + '%、包间 ' + lay.room + '%、外卖档口 ' + lay.take + '%' +
+    ' · ' + P.designFurniture[d.furniture].name + ' · ' + P.designKitchenGear[d.kitchenGear].name +
+    ' · ' + P.designFlows[d.flow].name;
+}
+function _soDesignPctText(f) {
+  var pct = Math.round((f - 1) * 100);
+  if (pct > 0) return '约多 ' + pct + '%';
+  if (pct < 0) return '约少 ' + (-pct) + '%';
+  return '和现在差不多';
+}
+function _soDesignOptions(table, cur) {
+  return Object.keys(table).map(function (k) {
+    return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' +
+      _soEsc(table[k].name) + (table[k].desc ? ' · ' + _soEsc(table[k].desc) : '') + '</option>';
+  }).join('');
+}
+/* 设计店面一节：定位/风格/配比/家具/设备/动线/施工方式，报价随选择变。 */
+function _soDesignHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">设计这家店</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (store.designProject) {
+    var proj = store.designProject;
+    var left = Math.max(0, proj.reopenDay - day);
+    html += '<b>正按新样子施工 · 还剩 ' + left + ' 天</b>，' + _soDate(proj.reopenDay) + '完工。' +
+      (proj.mode === 'half' ? '半边店面围着施工，照常开门，来客少一截。' : '关门停业，客人进不来。') +
+      '<br>新样子：' + _soEsc(_soDesignSummary(proj.design)) + '。这次花了 ' + _soMoney(proj.cost || 0) + '。';
+    html += '</div><div style="margin-top:8px"><button id="sdDesignBtn" class="actBtn" disabled ' +
+      'style="min-height:44px;opacity:.6">施工中 · 还剩 ' + left + ' 天</button></div>';
+    return html;
+  }
+  var cur = store.design ? _soDesignClean(store.design) : null;
+  if (cur) {
+    html += '现在的样子：' + _soEsc(_soDesignSummary(cur)) +
+      (cur.doneDay ? '（' + _soDate(cur.doneDay) + '完工）' : '') + '。想换个样子，重新选一遍再开工。<br>';
+  } else {
+    html += '这家店还没专门设计过。定个定位、摆个样子，客人是谁、每桌花多少，都会跟着变。<br>';
+  }
+  var sel = cur || P.designDefault;
+  var plan = storeDesignPlan(store, sel);
+  var lay = sel.layout;
+  function row(label, inner) {
+    return '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<span style="min-width:64px">' + label + '</span>' + inner + '</div>';
+  }
+  function pick(id, table, val) {
+    return '<select id="' + id + '" style="min-height:44px;max-width:100%">' + _soDesignOptions(table, val) + '</select>';
+  }
+  function pct(id, label, val, range) {
+    return '<label>' + label + ' <input id="' + id + '" type="number" min="' + range[0] + '" max="' + range[1] +
+      '" step="1" value="' + val + '" style="width:58px;min-height:44px">%</label>';
+  }
+  html += row('定位', pick('sdDesignPosition', P.designPositions, sel.position));
+  html += row('装修风格', pick('sdDesignStyle', P.designStyles, sel.style));
+  html += row('店面配比', pct('sdDesignDine', '堂食', lay.dine, P.designLayoutRange.dine) +
+    pct('sdDesignKitchen', '厨房', lay.kitchen, P.designLayoutRange.kitchen) +
+    pct('sdDesignRoom', '包间', lay.room, P.designLayoutRange.room) +
+    pct('sdDesignTake', '外卖档口', lay.take, P.designLayoutRange.take) +
+    '<span>四处加起来正好 100%</span>');
+  html += row('家具摆放', pick('sdDesignFurniture', P.designFurniture, sel.furniture));
+  html += row('厨房设备', pick('sdDesignGear', P.designKitchenGear, sel.kitchenGear));
+  html += row('员工动线', pick('sdDesignFlow', P.designFlows, sel.flow));
+  html += row('施工方式', '<select id="sdDesignMode" style="min-height:44px;max-width:100%">' +
+    '<option value="full">关门停业施工 · 快</option>' +
+    '<option value="half">半停业施工 · 照常开门、工期长些</option></select>');
+  html += '</div>';
+  html += '<div id="sdDesignQuote" style="margin-top:8px;font-size:12.5px;line-height:1.8">' +
+    _soEsc(_soDesignQuoteText(store, plan)) + '</div>';
+  html += '<div style="margin-top:8px"><button id="sdDesignBtn" class="actBtn" style="min-height:44px">' +
+    '按这个样子开工 · ' + _soMoney(plan.cost) + ' · 施工 ' + plan.days + ' 天</button></div>';
+  return html;
+}
+function _soDesignQuoteText(store, plan) {
+  if (!plan.ok && plan.cooldownLeft > 0) return plan.reason;
+  var ticketNow = 33;
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET > 0) ticketNow = SIM.AVG_TICKET; } catch (e) {}
+  var text = '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
+    _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) +
+    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）。' +
+    (plan.mode === 'half' ? '半停业施工 ' + plan.days + ' 天，期间照常开门、来客少一截。'
+      : '关门施工 ' + plan.days + ' 天，期间没有进账。') +
+    _soDate(plan.reopenDay) + '完工重新开业。';
+  if (!plan.ok) text += plan.reason;
+  return text;
+}
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -65595,6 +66545,9 @@ function storeOpsDetailHTML(storeOrId) {
     html += '</div><div style="margin-top:8px"><button id="sdRenoBtn" class="actBtn" ' +
       'style="min-height:44px">停业装修，花 ' + _soMoney(plan.cost) + ' · 停业 ' + plan.days + ' 天</button></div>';
   }
+
+  /* --- v2.38 设计店面 --- */
+  html += _soDesignHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -65692,6 +66645,62 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   }
+  /* v2.38 设计店面：选择一变报价跟着变，开工前确认写清花费/工期/新样子 */
+  function readDesignSel() {
+    function val(id) { var el = _soFind(root, id); return el ? el.value : ''; }
+    function num(id) { var v = parseFloat(val(id)); return isFinite(v) ? v : 0; }
+    return {
+      position: val('#sdDesignPosition'), style: val('#sdDesignStyle'),
+      furniture: val('#sdDesignFurniture'), kitchenGear: val('#sdDesignGear'),
+      flow: val('#sdDesignFlow'), mode: val('#sdDesignMode') === 'half' ? 'half' : 'full',
+      layout: {
+        dine: num('#sdDesignDine'), kitchen: num('#sdDesignKitchen'),
+        room: num('#sdDesignRoom'), take: num('#sdDesignTake'),
+      },
+    };
+  }
+  function refreshDesignQuote() {
+    var q = _soFind(root, '#sdDesignQuote');
+    var btn = _soFind(root, '#sdDesignBtn');
+    if (!q && !btn) return;
+    var plan = storeDesignPlan(store, readDesignSel());
+    if (q) q.textContent = _soDesignQuoteText(store, plan);
+    if (btn && !store.designProject) {
+      btn.textContent = '按这个样子开工 · ' + _soMoney(plan.cost) + ' · 施工 ' + plan.days + ' 天';
+    }
+  }
+  ['#sdDesignPosition', '#sdDesignStyle', '#sdDesignFurniture', '#sdDesignGear', '#sdDesignFlow',
+   '#sdDesignMode', '#sdDesignDine', '#sdDesignKitchen', '#sdDesignRoom', '#sdDesignTake'].forEach(function (id) {
+    var el = _soFind(root, id);
+    if (el && typeof el.addEventListener === 'function') {
+      el.addEventListener('change', refreshDesignQuote);
+      el.addEventListener('input', refreshDesignQuote);
+    }
+  });
+  var designBtn = _soFind(root, '#sdDesignBtn');
+  if (designBtn && typeof designBtn.addEventListener === 'function' && !store.designProject) {
+    designBtn.addEventListener('click', function () {
+      var sel = readDesignSel();
+      var plan = storeDesignPlan(store, sel);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '把' + (store.name || '这家店') + '设计成新样子？\n' +
+        _soDesignSummary(plan.design) + '。\n' +
+        '这次报价 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。\n' +
+        (plan.mode === 'half'
+          ? '半停业施工 ' + plan.days + ' 天，照常开门，只是半边店面围着，来客少一截，'
+          : '关门停业施工 ' + plan.days + ' 天，没有进账，') +
+        _soDate(plan.reopenDay) + '完工重新开业。\n' +
+        '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
+        _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) + '。');
+      if (!sure) return;
+      var r = storeDesignStart(store.id, sel);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  }
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -65726,6 +66735,11 @@ try {
     GAME.mut.storeops = {
       renoPlan: storeRenoPlan,
       startReno: storeRenoStart,
+      designPlan: storeDesignPlan,
+      startDesign: storeDesignStart,
+      designTrafficFactor: storeDesignTrafficFactor,
+      designTicketFactor: storeDesignTicketFactor,
+      designMixAdj: storeDesignMixAdj,
       mgrCandidates: storeMgrCandidates,
       mgrChangePlan: storeMgrChangePlan,
       changeMgr: storeMgrChange,

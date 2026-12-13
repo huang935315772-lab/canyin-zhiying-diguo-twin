@@ -333,7 +333,22 @@ function custDemandBase(store, day) {
     if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyDemandFactor === 'function') greetF = custJourneyDemandFactor(store);
   } catch (e) {}
   if (typeof greetF !== 'number' || !isFinite(greetF) || greetF <= 0) greetF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF);
+  /* v2.38 设计店面：半停业施工来客打五五折、完工新样子按定位招客。
+   * 只乘需求基数这一处，与 sim.js expectedTraffic 里 storeOpsTrafficFactor
+   * 同口径、两条路径互斥不叠乘；没设计过的店恒为 1。 */
+  var designF = 1;
+  try {
+    if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTrafficFactor === 'function') {
+      /* 交接生疏/完工招客旧口径不在需求基数里（v2.20 起如此），这里只取
+       * 设计这一截：半停业施工打折、完工新样子系数，其余 1。 */
+      designF = store.designProject
+        ? (store.designProject.mode === 'half'
+            ? ((typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designHalfTraffic : 0.55) : 0)
+        : storeDesignTrafficFactor(store);
+    }
+  } catch (e) { designF = 1; }
+  if (typeof designF !== 'number' || !isFinite(designF) || designF < 0) designF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

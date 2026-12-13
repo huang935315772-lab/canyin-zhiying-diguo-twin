@@ -110,7 +110,7 @@ function _fdrLedgerKindCn(kind) {
     buy: '购置', sell: '出售', rent: '租金', spend: '日常开销', living: '生活开销',
     tax: '个人所得税', invest: '个人投资', loan: '还贷', interest: '利息',
     upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来',
-    life: '家里安排', family: '家庭开销', travel: '旅行', social: '社交人脉',
+    life: '家里安排', family: '家庭开销', 'family-dividend': '家族分红', travel: '旅行', social: '社交人脉',
     hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股'
   };
   return m[kind] || (kind ? String(kind) : '往来');
@@ -633,6 +633,7 @@ function _fdrTabLegacy(B, tab) {
         _fdrKv('设立的日子', _fdrUiDate(o.trust.setupDay)) +
         _fdrKv('每月管理费', _fdrMoney(o.trust.feeMonthlyYuan)) +
         _fdrKv('已经分给家人', _fdrMoney(o.trust.distributedYuan)) +
+        (o.trust.divInYuan > 0 ? _fdrKv('家族分红进信托累计', _fdrMoney(o.trust.divInYuan)) : '') +
         '<div class="cpNote">这笔钱受保护，不能随意取回；每年按余额的 4% 分给家人，细水长流。</div>'
       : '<div class="cpNote">把一笔钱放进家族信托，它就受保护了——不能随意取回，每年按余额的 4% 分给家人。至少划入 ' +
         _fdrMoney(o.trustMinYuan) + '，设立费 ' + _fdrMoney(o.trustSetupFeeYuan) + '，都从个人账户出。</div>' +
@@ -642,7 +643,13 @@ function _fdrTabLegacy(B, tab) {
 
   h += '<div class="miniCard glass"><h4>家族持股</h4>' +
     '<div class="cpNote">把你名下的一部分股份转到家族成员名下，家业慢慢交到自家人手里。你和家族合计守住 51%，公司就还是自家说了算。现在你 ' +
-    o.founderPct + '%、家族 ' + o.familyPct + '%。</div>' +
+    o.founderPct + '%、家族 ' + o.familyPct + '%。公司分红时，家族那份单独走账，不进你的个人账户' +
+    (o.trust ? '，直接进家族信托受保护着' : '，进家族账户单独留着') + '。</div>' +
+    (o.familyDiv && (o.familyDiv.totalYuan > 0 || o.familyPct > 0)
+      ? _fdrKv('家族分红累计到账', _fdrMoney(o.familyDiv.totalYuan)) +
+        (o.familyDiv.trustInYuan > 0 ? _fdrKv('其中进了家族信托', _fdrMoney(o.familyDiv.trustInYuan)) : '') +
+        (o.familyDiv.accountYuan > 0 ? _fdrKv('家族账户里留着', _fdrMoney(o.familyDiv.accountYuan)) : '')
+      : '') +
     '<div style="margin-top:8px">转 <input id="fdrFamilyPct" type="number" min="0" step="1" placeholder="百分点" style="width:76px;padding:6px;font-size:13px"> 个百分点到家族名下 ' +
     '<button class="actBtn" data-fdr-act="transfer-family-equity">划转</button></div></div>';
 
