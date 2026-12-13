@@ -34,6 +34,10 @@
  * v2.25 会员专享位做实：按店在午晚高峰给银卡以上会员留座（金卡黑金
  *   优先），会员多回来花钱进真账，散客等位走掉的少收也进真账，
  *   两边口碑每周按客层落一笔；留多少由玩家按店定，留太多净账为负。
+ * v2.26 会员专属菜专享位（稿 §8.4）：全网两个位子、金卡黑金可点、
+ *   不占十二个菜单位；专享菜是 dishes 域真菜品，销量只从金卡黑金
+ *   那份结账客流里分，营收与食材成本走既有结账归属真账（口径与
+ *   定案数值见参数区 exclusiveDish*）。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -123,6 +127,43 @@ var MEMB_PARAMS = {
     chain:      { name: '接龙订餐', costPerStore: 1500, cooldownDays: 3,  enrollPerStore: 8,  spendPerStore: 3200, concessionPerStore: 0,   activityGain: 8,  impulse: [{ seg: 'office', delta: 1.0, lag: 1 }], spendSeg: 'office' },
   },
   exclusiveSlots: 2,                // MEMB_EXCLUSIVE_SLOTS：会员专属菜位（稿 §8.4，与下面留座不是一回事）
+  /* v2.26 会员专属菜专享位定案数值（稿 §8.4，依据写在此处）：
+   * 位子——全网 2 道、不占 12 个菜单位，金卡及以上可点（权益表
+   *   §3.4）；黑金的新品优先试吃是另一件事，本版不做。玩家从已
+   *   经定型的菜里挑（在售的或下架过的都行，研发中/试卖中的没
+   *   定型不许进）；在售菜放进来就从菜单上撤下、把菜位空出来，
+   *   普通客人从此点不到这道；撤下专享后这道菜先停卖，想让所
+   *   有人都能点再走菜单上架（占菜位）。设/换/撤不花现金——菜
+   *   本来就有配方有库存，代价是普通客人少一道菜、金卡黑金多
+   *   一道，账在销量里见分晓，不再收一笔上新费。
+   * 谁在点（消费口径）——结账客流没有逐客的会员等级，聚合口径
+   *   同会员日结：会员生意约占全店 45%（salesShareSeed），其中
+   *   金卡黑金按在册人数占比算（开局 11%+3%=14%），即全店结账
+   *   客里约 6.3% 是能点专享菜的人。专享菜只跟菜单菜抢这 6.3%
+   *   的人，其余 93.7% 的人一份都分不到——低等级与非会员点不
+   *   到是结构上保证的，不是事后打折。金卡黑金人数涨跌，这份
+   *   客流跟着真实涨跌。
+   * 抢人劲头——专享菜在这 6.3% 的人里权重 ×1.5（限定款、只给
+   *   老会员，专程来吃的人多）；一道专享菜大约吃掉能点人群的
+   *   两成上下，两道约三成多，菜单菜仍是金卡黑金的主食，不会
+   *   把菜单掏空。来客上每道专享菜 +0.8%、两道封顶 +1.6%（金
+   *   卡黑金为这道菜多跑一趟），对普通客人无负面——菜单没少
+   *   位子，少的那道菜是玩家自己换的。
+   * 口碑——放满一周落一笔，每道每周家庭客 +0.5、上班族 +0.35、
+   *   学生 +0.2、游客 +0.15（两道翻倍，家庭客最认老会员待遇，
+   *   游客多半不是金卡黑金、感受最弱），只走 addImpulse 既有
+   *   口；没放满一周就换掉的不落，防天天换菜刷口碑。
+   * 真账——专享菜的份数从真实结账人数里分，卖一份记一份：销
+   *   量归这道菜、进账按售价、食材按配方真扣库存，配方成本与
+   *   38% 计提的差额走 dishes 既有并账（_foodDelta）。这笔进账
+   *   已在门店结算的现金里，不重复进现金；成长积分让利已含在
+   *   会员日结的 45% 推导里，不重复记。会员页上的累计卖出/进
+   *   账/食材钱是这道菜的归属账，可与菜品库销量对上。 */
+  exclusiveDishMinTier: 'gold',     // 金卡及以上可点（稿 §3.4 权益表）
+  exclusiveDishAttraction: 1.5,     // 专享菜在金卡黑金客流里的权重倍数
+  exclusiveDishTrafficEach: 0.008,  // 每道专享菜来客 +0.8%
+  exclusiveDishTrafficCap: 0.016,   // 两道封顶 +1.6%
+  exclusiveDishRepWeekly: { office: 0.35, student: 0.2, family: 0.5, tourist: 0.15 }, // 每道每周口碑
   /* v2.25 会员专享位（高峰留座）定案数值（依据写在此处，函数内不散写）：
    * 按店不定全网——各店座位数与客流差得多，全网一刀切会把小店的
    *   散客挤没、大店又留不够；玩家逐店选留几桌，账也逐店算。
@@ -366,6 +407,7 @@ function memberState() {
       calendar: [],                        // 二期预留：节日节点排期
       ops: membOpsSeed(),                  // v2.19 运营台：四动词上次办理日与办理次数（冷却与存档）
       exclusive: membSeatSeed(),           // v2.25 高峰留座：按店档位与累计账（随存档走）
+      exclusiveDishes: membExclusiveDishSeed(), // v2.26 专属菜专享位：两个位子与归属账（随存档走）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -402,6 +444,7 @@ function memberState() {
   membPhase2Ensure(st); // v2.23：沉睡池 / 召回 / 店群字段懒补齐（旧档可读）
   membChurnCalEnsure(st); // v2.24：预警池 / 工单 / 节日排期懒补齐（旧档可读）
   membSeatEnsure(st); // v2.25：高峰留座字段懒补齐（旧档可读）
+  membExclusiveDishEnsure(st); // v2.26：专属菜位子懒补齐（旧档无此字段 = 两个空位）
   return st;
 }
 /* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
@@ -898,6 +941,7 @@ function memberDayTick(day) {
     membSleepDayTick(st, d);   // v2.23：沉睡池逐日演化 + 召回窗口到期结算 + 店群凉热
     membChurnCalDayTick(st, d); // v2.24：预警池演化/建单/工单到期 + 节日活动结算
     membSeatDayTick(st, d);    // v2.25：高峰留座逐日结账（只算留了位的店）
+    membExclusiveDishDayTick(st, d); // v2.26：专属菜放满一周落一笔口碑
     st._day = d;
   }
   membSyncCustomers(st);
@@ -2288,6 +2332,314 @@ function membSeatDayTick(st, day) {
   return st;
 }
 
+/* ================= v2.26 会员专属菜专享位（稿 §8.4） =================
+ * 全网两个位子、金卡黑金可点、不占十二个菜单位。位子与归属账
+ * 记在 member 域（st.exclusiveDishes，随存档走）；菜本身仍是
+ * dishes 域的真菜品（配方、库存、销量都在那边），只多一个
+ * memberOnly 标记。放进位子的菜从菜单撤下（菜位空出来），销量
+ * 由 dishes 归属时只从金卡黑金那份结账客流里分（口径见参数区
+ * exclusiveDish*），卖一份在 stats 里记一份：份数、进账、食材
+ * 钱。撤下后这道菜先停卖，想让所有人都能点再走菜单上架。
+ * dishes 域缺席时（只加载 member 的场合）本节全部降级：位子照
+ * 常记账，挑菜与卖菜等菜品就绪再说，不报错。 */
+function membEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function membExclusiveDishSeed() {
+  return { slots: [], stats: {}, runs: 0, soldTotal: 0, revTotal: 0, costTotal: 0 };
+}
+function membExclusiveDishEnsure(st) {
+  if (!st.exclusiveDishes || typeof st.exclusiveDishes !== 'object') st.exclusiveDishes = membExclusiveDishSeed();
+  var ex = st.exclusiveDishes;
+  if (!Array.isArray(ex.slots)) ex.slots = [];
+  var seen = {}, slots = [];
+  ex.slots.forEach(function (s) {
+    if (!s || typeof s.dishId !== 'string' || !s.dishId || seen[s.dishId]) return;
+    if (slots.length >= MEMB_PARAMS.exclusiveSlots) return; // 上限 2 道，坏档多出来的不认
+    seen[s.dishId] = true;
+    slots.push({ dishId: s.dishId, sinceDay: (typeof s.sinceDay === 'number' && s.sinceDay > 0) ? s.sinceDay : membDay() });
+  });
+  ex.slots = slots;
+  if (!ex.stats || typeof ex.stats !== 'object') ex.stats = {};
+  Object.keys(ex.stats).forEach(function (id) {
+    var r = ex.stats[id];
+    if (!r || typeof r !== 'object') { delete ex.stats[id]; return; }
+    ['sold', 'rev', 'cost', 'lastSold', 'lastRev', 'lastDay'].forEach(function (k) {
+      if (typeof r[k] !== 'number' || !isFinite(r[k]) || r[k] < 0) r[k] = 0;
+    });
+  });
+  ['runs', 'soldTotal', 'revTotal', 'costTotal'].forEach(function (k) {
+    if (typeof ex[k] !== 'number' || !isFinite(ex[k]) || ex[k] < 0) {
+      ex[k] = (k === 'runs') ? 0 : Object.keys(ex.stats).reduce(function (n, id) {
+        return n + (ex.stats[id][k === 'soldTotal' ? 'sold' : k === 'revTotal' ? 'rev' : 'cost'] || 0);
+      }, 0);
+    }
+  });
+  return st;
+}
+/* 菜品域读取：已有状态直接读；create 时才允许懒种子（玩家打开
+ * 会员页挑菜是正当访问）；dishes 未加载返回 null 降级。 */
+function membDishDomain(create) {
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst && Array.isArray(dst.library)) return dst;
+    if (create && typeof dishState === 'function') return dishState();
+  } catch (e) {}
+  return null;
+}
+function membDishFind(dst, dishId) {
+  if (!dst) return null;
+  for (var i = 0; i < dst.library.length; i++) if (dst.library[i].id === dishId) return dst.library[i];
+  return null;
+}
+var MEMB_EXCLUSIVE_DISH_STAGES = ['新品', '爆款', '稳定', '衰退']; // 已定型、在卖的阶段
+/* 位子与菜品标记对齐：位子是准绳。菜没了/回到研发试卖的位子收
+ * 回；标记在、位子空着的菜收进位子（旧档两边只存了一边时不丢
+ * 菜）；位子上的菜保证不在菜单里占位。只在菜品域已就绪时跑，
+ * 不替菜品域建域。 */
+function membExclusiveDishSync(st) {
+  membExclusiveDishEnsure(st);
+  var dst = membDishDomain(false);
+  if (!dst) return st;
+  var ex = st.exclusiveDishes;
+  ex.slots = ex.slots.filter(function (s) {
+    var d = membDishFind(dst, s.dishId);
+    return d && MEMB_EXCLUSIVE_DISH_STAGES.indexOf(d.stage) >= 0;
+  });
+  var inSlot = {};
+  ex.slots.forEach(function (s) { inSlot[s.dishId] = true; });
+  dst.library.forEach(function (d) {
+    if (d.memberOnly && !inSlot[d.id] && ex.slots.length < MEMB_PARAMS.exclusiveSlots &&
+        MEMB_EXCLUSIVE_DISH_STAGES.indexOf(d.stage) >= 0) {
+      ex.slots.push({ dishId: d.id, sinceDay: membDay() });
+      inSlot[d.id] = true;
+    }
+  });
+  var menuChanged = false;
+  dst.library.forEach(function (d) {
+    if (!!d.memberOnly !== !!inSlot[d.id]) d.memberOnly = !!inSlot[d.id]; // 只改不一致的，预检零副作用
+    if (inSlot[d.id]) {
+      var i = dst.menu.indexOf(d.id);
+      if (i >= 0) { dst.menu.splice(i, 1); menuChanged = true; }
+    }
+  });
+  if (menuChanged) dst.menuVer = (dst.menuVer || 0) + 1;
+  return st;
+}
+function membExclusiveDishCanOrder(tier) {
+  return MEMB_TIERS.indexOf(tier) >= MEMB_TIERS.indexOf(MEMB_PARAMS.exclusiveDishMinTier);
+}
+/* 能点专享菜的人占全店结账客的比例：会员生意占比 × 金卡黑金在
+ * 会员里的人数占比（开局 45% × 14% ≈ 6.3%，口径见参数区）。 */
+function membExclusiveDishEligibleShare(st) {
+  st = st || memberState();
+  var goldBlack = (st.byTier.gold || 0) + (st.byTier.black || 0);
+  var share = st.total > 0
+    ? MEMB_PARAMS.salesShareSeed * goldBlack / st.total
+    : MEMB_PARAMS.salesShareSeed * (MEMB_PARAMS.tierSeedMix.gold + MEMB_PARAMS.tierSeedMix.black);
+  return Math.max(0, Math.min(MEMB_PARAMS.salesShareSeed, share));
+}
+function membExclusiveDishEligible(st, dst, dish) {
+  if (!dish) return { ok: false, reason: '找不到这道菜，先看看菜品名单' };
+  var inSlot = st.exclusiveDishes.slots.some(function (s) { return s.dishId === dish.id; });
+  if (inSlot || dish.memberOnly) return { ok: false, reason: '「' + dish.name + '」已经在专享菜位子上了' };
+  if (dish.stage === '研发中') return { ok: false, reason: '「' + dish.name + '」还在研发、没定型，等它卖稳了再挑' };
+  if (dish.stage === '试卖中') return { ok: false, reason: '「' + dish.name + '」还在试卖，等试卖有了结果再挑' };
+  if (dish.rd && dish.rd.qaVerdict === '否决') return { ok: false, reason: '「' + dish.name + '」食品安全没过审，不能拿来当专享菜' };
+  if (dish.rd && dish.rd.result === '研发失败') return { ok: false, reason: '「' + dish.name + '」研发没成，不能拿来当专享菜' };
+  if (dish.stage === '已下架' && dish.onDay == null) return { ok: false, reason: '「' + dish.name + '」还没真正卖过，先上菜单卖一阵再说' };
+  if (MEMB_EXCLUSIVE_DISH_STAGES.indexOf(dish.stage) < 0 && dish.stage !== '已下架') {
+    return { ok: false, reason: '「' + dish.name + '」眼下还不能挑' };
+  }
+  if (!(dish.price > 0)) return { ok: false, reason: '「' + dish.name + '」还没定价，先把价定下来' };
+  return { ok: true };
+}
+function membExclusiveDishCandidates() {
+  var st = memberState();
+  membExclusiveDishSync(st);
+  var dst = membDishDomain(true);
+  if (!dst) return [];
+  return dst.library.filter(function (d) { return membExclusiveDishEligible(st, dst, d).ok; })
+    .map(function (d) {
+      return {
+        dishId: d.id, name: d.name, cat: d.cat, price: d.price, stage: d.stage,
+        onMenu: dst.menu.indexOf(d.id) >= 0, soldToday: d.soldToday || 0,
+        soldTotal: d.soldTotal || 0, rating: d.ratingCnt ? d.rating : 0,
+      };
+    })
+    .sort(function (a, b) { return (a.onMenu === b.onMenu) ? (b.soldTotal - a.soldTotal) : (a.onMenu ? -1 : 1); });
+}
+/* 专享位一览（界面与派生共用，只读）：两个位子摆满格，空位是
+ * null；每道菜带累计卖出/进账/食材钱与最近一天的数。 */
+function membExclusiveDishView() {
+  var st = memberState();
+  membExclusiveDishSync(st);
+  var dst = membDishDomain(true);
+  var ex = st.exclusiveDishes;
+  var slots = [];
+  for (var i = 0; i < MEMB_PARAMS.exclusiveSlots; i++) {
+    var s = ex.slots[i] || null;
+    if (!s) { slots.push(null); continue; }
+    var d = membDishFind(dst, s.dishId);
+    var r = ex.stats[s.dishId] || { sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0 };
+    slots.push({
+      dishId: s.dishId, name: d ? d.name : s.dishId, cat: d ? d.cat : '',
+      price: d ? d.price : 0, sinceDay: s.sinceDay,
+      days: Math.max(0, membDay() - s.sinceDay),
+      sold: r.sold, rev: r.rev, cost: r.cost,
+      lastSold: r.lastSold, lastRev: r.lastRev, lastDay: r.lastDay,
+      limited: !!(d && d.limited), soldout: !!(dst && dst._soldout && dst._soldout[s.dishId]),
+    });
+  }
+  return {
+    cap: MEMB_PARAMS.exclusiveSlots, used: ex.slots.length, slots: slots,
+    candidates: membExclusiveDishCandidates(),
+    goldBlack: (st.byTier.gold || 0) + (st.byTier.black || 0),
+    eligibleShare: membExclusiveDishEligibleShare(st),
+    soldTotal: ex.soldTotal, revTotal: ex.revTotal, costTotal: ex.costTotal,
+  };
+}
+/* 只读预检：查无此菜 / 没定型 / 位子满了，拒绝零副作用。
+ * replaceDishId 给了就是轮换：新菜顶替位子上那道，位子数不变。 */
+function membExclusiveDishPreview(dishId, replaceDishId) {
+  var st = memberState();
+  membExclusiveDishSync(st);
+  var dst = membDishDomain(true);
+  if (!dst) return { ok: false, reason: '菜品还没就绪，等菜单出来再挑专享菜' };
+  var dish = membDishFind(dst, dishId);
+  var elig = membExclusiveDishEligible(st, dst, dish);
+  if (!elig.ok) return { ok: false, reason: elig.reason };
+  var ex = st.exclusiveDishes;
+  var replace = null;
+  if (replaceDishId) {
+    replace = ex.slots.filter(function (s) { return s.dishId === replaceDishId; })[0] || null;
+    if (!replace) return { ok: false, reason: '要换下的那道菜不在专享菜位子上' };
+    if (replaceDishId === dishId) return { ok: false, reason: '「' + dish.name + '」已经在位子上了，不用换' };
+  } else if (ex.slots.length >= MEMB_PARAMS.exclusiveSlots) {
+    return { ok: false, reason: '专享菜只有两个位子，都满了。先撤下一道，或者直接换掉其中一道' };
+  }
+  var oldDish = replace ? membDishFind(dst, replace.dishId) : null;
+  /* 预计每天卖多少份：各店昨日营收 ÷ 客单估结账人数，取金卡
+   * 黑金那份，再按这道菜在那群人里的抢人劲头分（菜单菜按一道
+   * 一份劲头粗算）。只是确认框里的约数，真账按每天结账算。 */
+  var paidEst = membStores().reduce(function (n, s) { return n + ((s.revenue || 0) / MEMB_PARAMS.seatTicketFallback); }, 0);
+  var menuAfter = dst.menu.length - (dst.menu.indexOf(dish.id) >= 0 ? 1 : 0);
+  var slotsAfter = ex.slots.length + (replace ? 0 : 1);
+  var denom = menuAfter + MEMB_PARAMS.exclusiveDishAttraction * slotsAfter;
+  var estSold = (paidEst > 0 && denom > 0)
+    ? Math.round(paidEst * membExclusiveDishEligibleShare(st) * MEMB_PARAMS.exclusiveDishAttraction / denom) : 0;
+  return {
+    ok: true,
+    plan: {
+      dishId: dish.id, name: dish.name, cat: dish.cat, price: dish.price,
+      onMenu: dst.menu.indexOf(dish.id) >= 0,
+      replaceDishId: replace ? replace.dishId : null,
+      replaceName: oldDish ? oldDish.name : null,
+      used: ex.slots.length, cap: MEMB_PARAMS.exclusiveSlots,
+      eligibleShare: membExclusiveDishEligibleShare(st), estSoldPerDay: estSold,
+    },
+  };
+}
+function membExclusiveDishConfirmText(dishId, replaceDishId) {
+  var pre = membExclusiveDishPreview(dishId, replaceDishId);
+  if (!pre.ok) return pre.reason;
+  var p = pre.plan;
+  var txt = (p.replaceName ? '把专享菜位子上的「' + p.replaceName + '」换成「' + p.name + '」？\n'
+    : '把「' + p.name + '」放进金卡黑金专享菜的位子？\n') +
+    '只有金卡和黑金会员能点，普通客人和银卡会员点不到；这道菜不占菜单的十二个位子。' +
+    (p.onMenu ? '它现在在菜单上，放进来后就从菜单撤下，空出的位子可以上别的菜。'
+      : '它现在停卖，放进来后只在各店卖给金卡黑金会员。') +
+    (p.replaceName ? '「' + p.replaceName + '」撤下来先停卖，想让所有人都能点再去菜单上架。' : '') + '\n' +
+    '售价还是 ' + membMoney(p.price) + '，卖一份记一份账，食材照配方扣。' +
+    (p.estSoldPerDay > 0 ? '按眼下的生意估，全网每天约卖 ' + p.estSoldPerDay + ' 份。' : '') +
+    '放满一周，老会员会念这份好；撤下随时可以。';
+  return txt;
+}
+function membExclusiveDishCancelConfirmText(dishId) {
+  var st = memberState();
+  membExclusiveDishSync(st);
+  var dst = membDishDomain(true);
+  var dish = membDishFind(dst, dishId);
+  var name = dish ? dish.name : dishId;
+  return '把「' + name + '」从专享菜位子上撤下来？\n' +
+    '撤下后这道菜先停卖，金卡黑金也点不到了；想让所有人都能点，再去菜单里上架，那会占一个菜位。已经卖出的账都留着。';
+}
+/* 放进位子 / 轮换：新菜从菜单撤下（或从停卖回来）只卖给金卡
+ * 黑金，被换下的菜先停卖。位子顺序不变，轮换顶替原格。 */
+function membExclusiveDishSet(dishId, replaceDishId) {
+  var pre = membExclusiveDishPreview(dishId, replaceDishId);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var st = memberState();
+  var dst = membDishDomain(true);
+  var dish = membDishFind(dst, dishId);
+  var ex = st.exclusiveDishes;
+  var day = membDay();
+  if (replaceDishId) {
+    var idx = -1;
+    ex.slots.forEach(function (s, i) { if (s.dishId === replaceDishId) idx = i; });
+    var oldDish = membDishFind(dst, replaceDishId);
+    if (oldDish) { oldDish.memberOnly = false; oldDish.stage = '已下架'; oldDish.limited = false; }
+    ex.slots[idx] = { dishId: dish.id, sinceDay: day };
+  } else {
+    ex.slots.push({ dishId: dish.id, sinceDay: day });
+  }
+  var mi = dst.menu.indexOf(dish.id);
+  if (mi >= 0) dst.menu.splice(mi, 1); // 不占菜单位：从菜单撤下，位子空出来
+  dish.memberOnly = true;
+  if (dish.stage === '已下架') dish.stage = '稳定'; // 停卖的菜回来，只卖给金卡黑金
+  if (!ex.stats[dish.id]) ex.stats[dish.id] = { sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0 };
+  dst.menuVer = (dst.menuVer || 0) + 1;
+  ex.runs += 1;
+  membLog(st, '会员专享菜', pre.plan.replaceName
+    ? '专享菜换了：「' + pre.plan.replaceName + '」撤下先停卖，「' + dish.name + '」放进来只给金卡黑金会员点'
+    : '「' + dish.name + '」放进专享菜位子，只给金卡黑金会员点，不占菜单位子');
+  return {
+    ok: true, plan: pre.plan,
+    note: '「' + dish.name + '」已经是金卡黑金专享菜了' +
+      (pre.plan.estSoldPerDay > 0 ? '，预计全网每天约卖 ' + pre.plan.estSoldPerDay + ' 份' : ''),
+  };
+}
+function membExclusiveDishRotate(oldDishId, newDishId) {
+  return membExclusiveDishSet(newDishId, oldDishId);
+}
+function membExclusiveDishCancel(dishId) {
+  var st = memberState();
+  membExclusiveDishSync(st);
+  var ex = st.exclusiveDishes;
+  var idx = -1;
+  ex.slots.forEach(function (s, i) { if (s.dishId === dishId) idx = i; });
+  if (idx < 0) return { ok: false, reason: '这道菜不在专享菜位子上' };
+  var dst = membDishDomain(true);
+  var dish = membDishFind(dst, dishId);
+  ex.slots.splice(idx, 1);
+  if (dish) { dish.memberOnly = false; dish.stage = '已下架'; dish.limited = false; }
+  if (dst) dst.menuVer = (dst.menuVer || 0) + 1;
+  ex.runs += 1;
+  membLog(st, '会员专享菜', '「' + (dish ? dish.name : dishId) + '」从专享菜位子上撤下来，先停卖');
+  return { ok: true, note: '「' + (dish ? dish.name : dishId) + '」撤下来了，位子空出来了' };
+}
+/* 日结钩子：专享菜放满整周的那天，各店按客层落一笔口碑（数值
+ * 见参数区）；没放满一周就换掉的不落。停业的店不落。 */
+function membExclusiveDishDayTick(st, day) {
+  membExclusiveDishSync(st);
+  var ex = st.exclusiveDishes;
+  if (!ex.slots.length) return st;
+  var due = ex.slots.filter(function (s) {
+    return s.sinceDay > 0 && day > s.sinceDay && (day - s.sinceDay) % 7 === 0;
+  });
+  if (!due.length) return st;
+  var rep = MEMB_PARAMS.exclusiveDishRepWeekly;
+  membStores().forEach(function (store) {
+    if (typeof store.crisisClosedUntil === 'number' && day <= store.crisisClosedUntil) return;
+    due.forEach(function () {
+      MEMB_SEGS.forEach(function (sg, i) {
+        if (rep[sg]) membImpulse(store.id, sg, rep[sg], [2, 1, 3, 2][i], 'memberDish');
+      });
+    });
+  });
+  return st;
+}
+
 /* ================= 注册 GAME.sel / GAME.mut（不改 store.js） ================= */
 function memberInstall() {
   try {
@@ -2312,6 +2664,7 @@ function memberInstall() {
       GAME.sel.memberFestNodes = membFestNodes;
       GAME.sel.memberSeats = membSeatList;
       GAME.sel.memberSeatPlan = membSeatPlan;
+      GAME.sel.memberExclusiveDishes = membExclusiveDishView;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -2341,6 +2694,10 @@ function memberInstall() {
         calendarCancel: function (idOrNodeId) { return membCalendarCancel(idOrNodeId); },
         seatPreview: function (storeId, level) { return membSeatPreview(storeId, level); },
         seatSet: function (storeId, level) { return membSeatSet(storeId, level); },
+        exclusiveDishPreview: function (dishId, replaceDishId) { return membExclusiveDishPreview(dishId, replaceDishId); },
+        exclusiveDishSet: function (dishId, replaceDishId) { return membExclusiveDishSet(dishId, replaceDishId); },
+        exclusiveDishRotate: function (oldDishId, newDishId) { return membExclusiveDishRotate(oldDishId, newDishId); },
+        exclusiveDishCancel: function (dishId) { return membExclusiveDishCancel(dishId); },
       };
     }
     return true;
@@ -2573,10 +2930,52 @@ function memberCenterHome(el, B, d) {
       (curSeat.level !== 'off' ? seatRow('off', '座位全放开先到先得，会员高峰也要一起等。') : '') +
       '</div>';
   }
+  /* v2.26 金卡黑金专享菜：两个位子摆出来，每格写清放的是哪道、
+   * 卖了多少、进了多少钱；空位能挑菜放进来，满格能换一道或
+   * 撤下来。挑菜的名单只给已经定型的菜。 */
+  var dishView = membExclusiveDishView();
+  function dishOpts() {
+    if (!dishView.candidates.length) return '<option value="">眼下没有能挑的菜</option>';
+    return dishView.candidates.map(function (c) {
+      return '<option value="' + membEsc(c.dishId) + '">' + membEsc(c.name) + ' · ' + membMoney(c.price) +
+        (c.onMenu ? ' · 现在所有人都能点' : ' · 现在停卖') + '</option>';
+    }).join('');
+  }
+  function dishSlotRow(slot, idx) {
+    var pick = '<select data-memb-dish-pick="' + idx + '" style="min-height:44px;padding:8px 10px;font-size:13px;max-width:100%">' + dishOpts() + '</select>';
+    if (!slot) {
+      return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444);flex-wrap:wrap">' +
+        '<div style="flex:1;min-width:200px;font-size:12px;line-height:1.7"><b style="font-size:13px">位子' + (idx === 0 ? '一' : '二') + ' · 还空着</b><br>' +
+        '<span style="color:var(--mut)">挑一道菜放进来，只给金卡和黑金会员点。</span></div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + pick +
+        '<button class="actBtn" style="' + btnStyle + '" data-memb-dish-set="' + idx + '">放进这个位子</button></div></div>';
+    }
+    var lastTxt = slot.lastDay > 0
+      ? '最近一天卖了 ' + slot.lastSold.toLocaleString() + ' 份、进账 ' + membMoney(slot.lastRev) + '。'
+      : '还没开卖，等金卡黑金会员来点。';
+    var stateTxt = slot.soldout ? '今天食材不够，这道菜卖完了。' : (slot.limited ? '食材有点紧，这道菜今天限量。' : '');
+    return '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="font-size:12px;line-height:1.7"><b style="font-size:13px">位子' + (idx === 0 ? '一' : '二') + ' · ' + membEsc(slot.name) + '</b> · ' + membMoney(slot.price) + '<br>' +
+      '<span style="color:var(--mut)">放进来 ' + slot.days + ' 天，累计卖出 ' + slot.sold.toLocaleString() + ' 份、进账 ' +
+      membMoney(slot.rev) + '、食材花了 ' + membMoney(slot.cost) + '。' + lastTxt + stateTxt + '</span></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px">' + pick +
+      '<button class="actBtn" style="' + btnStyle + '" data-memb-dish-set="' + idx + '">换成这道</button>' +
+      '<button class="actBtn" style="' + btnStyle + '" data-memb-dish-cancel="' + membEsc(slot.dishId) + '">撤下来</button></div></div>';
+  }
+  var dishCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>金卡黑金专享菜</span></div>' +
+    '<div style="font-size:12px;line-height:1.7;color:var(--mut)">全网留两个位子，只给金卡和黑金会员点，不占菜单的十二个位子。' +
+    '金卡黑金会员有 ' + dishView.goldBlack.toLocaleString() + ' 人，专享菜就是给他们留的念想：放得对，他们来得更勤；' +
+    '普通客人点不到这道菜，菜单上的其他菜照常卖。' +
+    (dishView.used > 0
+      ? '两个位子至今一共卖出 ' + dishView.soldTotal.toLocaleString() + ' 份、进账 ' + membMoney(dishView.revTotal) +
+        '、食材花了 ' + membMoney(dishView.costTotal) + '。'
+      : '位子还空着，挑一道拿手的菜放进来试试。') + '</div>' +
+    dishView.slots.map(dishSlotRow).join('') +
+    '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard + seatCard + churnCard + festCard + recallCard + groupCard +
+    opsCard + seatCard + dishCard + churnCard + festCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -2697,6 +3096,37 @@ function memberCenterHome(el, B, d) {
         if (!pre.ok) { say2(pre.reason); return; }
         if (!confirmed(membSeatConfirmText(membSeatStoreId, level))) return;
         var r = membSeatSet(membSeatStoreId, level);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.26 专享菜放进/换菜/撤下按钮：同范式——预检说清原因、
+     * 确认写清谁能点与后果、取消确认零副作用、办完重画本页。 */
+    el.querySelectorAll('[data-memb-dish-set]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var idx = b.dataset.membDishSet;
+        var pick = null;
+        el.querySelectorAll('[data-memb-dish-pick]').forEach(function (sel) {
+          if (String(sel.dataset.membDishPick) === String(idx)) pick = sel;
+        });
+        var dishId = pick ? pick.value : '';
+        if (!dishId) { say2('眼下没有能挑的菜，等菜单上有定型的菜再来'); return; }
+        var view = membExclusiveDishView();
+        var cur = view.slots[Number(idx)] || null;
+        var replaceId = cur ? cur.dishId : null;
+        var pre = membExclusiveDishPreview(dishId, replaceId);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membExclusiveDishConfirmText(dishId, replaceId))) return;
+        var r = membExclusiveDishSet(dishId, replaceId);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-dish-cancel]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var dishId = b.dataset.membDishCancel;
+        if (!confirmed(membExclusiveDishCancelConfirmText(dishId))) return;
+        var r = membExclusiveDishCancel(dishId);
         say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });

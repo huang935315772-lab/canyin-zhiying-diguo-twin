@@ -4,7 +4,9 @@
  *
  * 一期范围（BANK 稿 §12）：15 家银行画像与每日动态报价、基本户选行/换行、
  * 活期计息 + 定期/通知存款、三产品（信用/经营/抵押）选行报价贷款（审批天数、
- * 按日计息、提前还款、固定/浮动签约锁定）、信用分雏形（展示 + 影响报价与额度）、
+ * 按日计息、提前还款、固定/浮动签约锁定）、并购贷款（v2.26：额度≤对价 50%、
+ * 3–5 年、5 年期 LPR + 信用/抵押加点、签约锁定、按季还本进同一贷款台账）、
+ * 信用分雏形（展示 + 影响报价与额度）、
  * 财务中心「银行与融资」渲染函数。LPR 一期保持开局值（宏观评估引擎二期）；
  * 供应链金融、工资代发联动、收单结算、理财均不在一期，只留 typeof 守卫接口。
  *
@@ -70,6 +72,12 @@ var BANK_PARAMS = {
     credit:   { name: '信用贷款', baseSpreadBp: 150, lineRatio: 0.30, maxDays: 365 },
     op:       { name: '经营贷款', baseSpreadBp: 60,  lineRatio: 0.60, maxDays: 730 },
     mortgage: { name: '抵押贷款', baseSpreadBp: 25,  lineRatio: 1.00, maxDays: 1095, collateralRatio: 0.60 },
+    /* 并购贷款（ACQUIRE-DESIGN §7，v2.26）：额度 ≤ 对价 50%（监管六成取五成）、
+     * 期限 3–5 年；报价 = 5 年期 LPR + 产品基准 85bp + 银行状态 + 信用调整，
+     * 有足额抵押（评估值 ×60% 覆盖贷款额）再减 15bp；签约锁定，浮动按季跟
+     * 5 年期 LPR 重定价。还款按季等额还本，利息照台账按日计息口径。 */
+    acq:      { name: '并购贷款', baseSpreadBp: 85,  lineRatio: 1.00, maxDays: 1825, minYears: 3, maxYears: 5,
+                priceCapRatio: 0.50, collateralRatio: 0.60, collateralAdjBp: -15, instIntervalDays: 90 },
   },
   lowCreditChannels: ['cmbc', 'pab', 'gzrcb'], // 信用 <55 时仍可申请的行（§4.3/§5.2）
 
@@ -481,17 +489,20 @@ function _bankRawQuote(st, prof, day, credit) {
     loanCredit: lpr + (BANK_PARAMS.products.credit.baseSpreadBp + spreadBp + (prof.id === 'ccb' ? 25 : 0)) / 10000,
     loanOp: lpr + (BANK_PARAMS.products.op.baseSpreadBp + spreadBp) / 10000,
     loanMortgage: lpr + ((prof.mortgageAdjBp != null ? prof.mortgageAdjBp : BANK_PARAMS.products.mortgage.baseSpreadBp) + bs.spreadAdj * 0.7) / 10000,
+    /* 并购贷挂 5 年期 LPR（期限 3–5 年，ACQUIRE 稿 §7）：基准 + 银行状态 + 信用调整 */
+    loanAcq: st.lpr.y5 + (BANK_PARAMS.products.acq.baseSpreadBp + spreadBp) / 10000,
     quota: bs.quota, hunger: bs.hunger,
     quotaLabel: bs.quota >= 0.66 ? '额度充裕' : (bs.quota >= 0.38 ? '额度一般' : '额度偏紧'),
-    dir: { depDemand: 0, depNotice: 0, depTerm1y: 0, wealth: 0, loanCredit: 0, loanOp: 0, loanMortgage: 0 },
+    dir: { depDemand: 0, depNotice: 0, depTerm1y: 0, wealth: 0, loanCredit: 0, loanOp: 0, loanMortgage: 0, loanAcq: 0 },
   };
   /* 抵押贷不吃信用调整（§4.3 表：抵押公式无信用调整项）；下限保护：不低于 LPR+0（§10 不压穿） */
   q.loanCredit = Math.max(lpr, q.loanCredit);
   q.loanOp = Math.max(lpr + 0.001, q.loanOp);
   q.loanMortgage = Math.max(lpr, q.loanMortgage);
+  q.loanAcq = Math.max(st.lpr.y5, q.loanAcq);
   return q;
 }
-var _BANK_RATE_FIELDS = ['depDemand', 'depNotice', 'depTerm1y', 'wealth', 'loanCredit', 'loanOp', 'loanMortgage'];
+var _BANK_RATE_FIELDS = ['depDemand', 'depNotice', 'depTerm1y', 'wealth', 'loanCredit', 'loanOp', 'loanMortgage', 'loanAcq'];
 /* 二期 · 危机加点（CRISIS-DESIGN §7.3，未上市咬合）：重大危机（3 级及以上）
  * 进行中时，新增借款报价加点；只读危机状态（GAME.sel.crisisActive 的重大标记），
  * 不改银行公式；加点不走日变动钳制，危机平息即解除。危机域未加载时为 0。 */
@@ -533,13 +544,14 @@ function bankRefreshQuotes(day, force) {
        * 与 _bankRawQuote 的下限口径一致），否则微扰能把抵押报价带到 LPR 之下 */
       if (f === 'loanCredit' || f === 'loanMortgage') v = Math.max(v, st.lpr.y1);
       if (f === 'loanOp') v = Math.max(v, st.lpr.y1 + 0.001);
+      if (f === 'loanAcq') v = Math.max(v, st.lpr.y5);
       if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((v - pq[f]) * 10000); // bp，较昨日
       raw[f] = Math.round(v * 10000) / 10000;
     });
-    /* 危机进行中：新增借款（信用贷 / 经营贷）报价加点，不走日变动钳制，危机平息即解除 */
+    /* 危机进行中：新增借款（信用贷 / 经营贷 / 并购贷）报价加点，不走日变动钳制，危机平息即解除 */
     var _crisisBp = bankCrisisSurchargeBp();
     if (_crisisBp > 0) {
-      ['loanCredit', 'loanOp'].forEach(function (f) {
+      ['loanCredit', 'loanOp', 'loanAcq'].forEach(function (f) {
         raw[f] = Math.round((raw[f] + _crisisBp / 10000) * 10000) / 10000;
         if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
       });
@@ -560,7 +572,38 @@ function bankLoanQuote(bankId, kind) {
   var q = bankQuoteOf(bankId); if (!q) return null;
   if (kind === 'credit') return q.loanCredit;
   if (kind === 'mortgage') return q.loanMortgage;
+  if (kind === 'acq') return q.loanAcq;
   return q.loanOp;
+}
+/* 并购贷报价与可批额度（ACQUIRE 稿 §7）：额度顶 = 对价 50%（向下取整到万，
+ * 与放款按万口径对齐，放款不会冲过顶）；有抵押物评估值时再受评估值 ×60%
+ * 约束，足额抵押报价减 15bp。priceYuan 缺省时只给报价不给额度顶。 */
+function bankAcqQuote(bankId, opts) {
+  opts = opts || {};
+  var prof = bankById(bankId); if (!prof) return null;
+  var st = bankStateData();
+  var prod = BANK_PARAMS.products.acq;
+  var amount = Math.floor((+opts.amount || 0) / 10000) * 10000;
+  var priceYuan = Math.round(+opts.priceYuan || 0);
+  var collateralValue = Math.round(+opts.collateralValue || 0);
+  var capByPrice = priceYuan > 0 ? Math.floor(priceYuan * prod.priceCapRatio / 10000) * 10000 : null;
+  var capByCollateral = collateralValue > 0 ? Math.floor(collateralValue * prod.collateralRatio / 10000) * 10000 : null;
+  var line = bankCreditLine(bankId);
+  var cap = line.left;
+  if (capByPrice != null) cap = Math.min(cap, capByPrice);
+  if (capByCollateral != null) cap = Math.min(cap, capByCollateral);
+  if (prof.singleCap) cap = Math.min(cap, prof.singleCap);
+  var baseRate = bankLoanQuote(bankId, 'acq');
+  var collateralCovered = collateralValue > 0 && amount > 0 && collateralValue * prod.collateralRatio >= amount;
+  var rate = Math.round((baseRate + (collateralCovered ? prod.collateralAdjBp / 10000 : 0)) * 10000) / 10000;
+  rate = Math.max(st.lpr.y5, rate);
+  return {
+    bankId: bankId, bankName: prof.name, rate: rate, baseRate: baseRate,
+    lprY5: st.lpr.y5, spreadBp: Math.round((rate - st.lpr.y5) * 10000),
+    collateralCovered: collateralCovered, cap: Math.max(0, Math.floor(cap / 10000) * 10000),
+    capByPrice: capByPrice, capByCollateral: capByCollateral, lineLeft: line.left,
+    approveDays: prof.approveDays,
+  };
 }
 /* 定期牌价（按期限）：以该行 1 年期牌价 + 期限利差合成，存入日锁定（§4.2/§6.5） */
 function bankTermRate(bankId, termDays) {
@@ -706,6 +749,58 @@ function bankApplyLoan(bankId, kind, amount, rateType, termDays, opts) {
   _bankEmit('applyLoan');
   return { ok: true, application: app, approveDays: days };
 }
+/* 并购贷款申请（ACQUIRE 稿 §7，v2.26）：收购签约/交割时向往来银行申请，
+ * 额度 ≤ 对价 50%、期限 3–5 年、利率签约锁定（浮动按季跟 5 年期 LPR）。
+ * 一笔收购只批一笔并购贷（opts.dealId 去重）；有未处理完的公共记录先处理
+ * 再批（§7 信用联动）；纳税 A 级与无失信已含在信用调整加点里（最低档）。
+ * 放款走既有审批→日推进放款链，还款计划（按季等额还本）在放款时生成。 */
+function bankApplyAcqLoan(bankId, amount, years, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var prof = bankById(bankId); var prod = BANK_PARAMS.products.acq;
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var priceYuan = Math.round(+opts.priceYuan || 0);
+  if (priceYuan <= 0) return { ok: false, reason: '先把成交价定下来，银行才好核并购贷款额度' };
+  years = Math.round(+years || 0);
+  if (years < prod.minYears || years > prod.maxYears) return { ok: false, reason: '并购贷款期限只能选 ' + prod.minYears + '–' + prod.maxYears + ' 年' };
+  amount = Math.floor((+amount || 0) / 10000) * 10000; // 按万申请，放款按万取整不冲额度顶
+  if (amount < 10000) return { ok: false, reason: '并购贷款至少申请 ¥1 万' };
+  var quote = bankAcqQuote(bankId, { amount: amount, priceYuan: priceYuan, collateralValue: opts.collateralValue });
+  if (amount > quote.capByPrice) return { ok: false, reason: '并购贷款最多只能贷成交价的一半，这笔最多 ' + _bankMoney(quote.capByPrice) };
+  if (quote.capByCollateral != null && amount > quote.capByCollateral) return { ok: false, reason: '抵押物评估值不够覆盖这个金额，最多 ' + _bankMoney(quote.capByCollateral) };
+  if (amount > quote.cap) return { ok: false, reason: '超过' + prof.name + '当前可批额度（约 ' + _bankMoney(quote.cap) + '）' };
+  if (opts.dealId) {
+    var dup = (st.applications || []).some(function (a) { return a.kind === 'acq' && a.dealId === opts.dealId && a.status === '审批中'; })
+      || (st.bankLoans || []).some(function (ln) { return ln.kind === 'acq' && ln.dealId === opts.dealId && (ln.status === 'active' || ln.status === 'overdue'); });
+    if (dup) return { ok: false, reason: '这笔收购已经有一笔并购贷款了，不能重复申请' };
+  }
+  var credit = bankRecalcCredit(false);
+  var score = credit.score;
+  if (score < 55 && BANK_PARAMS.lowCreditChannels.indexOf(bankId) < 0) return { ok: false, reason: '当前信用评级下，该行暂不受理并购贷款' };
+  var feed = bankCreditFeed();
+  if (feed && (feed.publicActive || 0) > 0) return { ok: false, reason: '公司还有没处理完的公共记录，先处理好银行才批并购贷款' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，各行暂停新增贷款' };
+  bankNoteInquiry(bankId, true);
+  var inq = _bankInquiries30d(bankCreditFeed());
+  var days = prof.approveDays;
+  if (score >= BANK_PARAMS.greenChannelMinScore) days -= 1;
+  if (bankFundSpecialistFull()) days -= 1;
+  if (inq >= BANK_PARAMS.inquiryTightenCount) days += BANK_PARAMS.inquiryApproveAddDays;
+  days = Math.max(1, days);
+  var rateType = (opts.rateType === 'float') ? 'float' : 'fixed';
+  st.seq++;
+  var app = {
+    id: 'app-' + st.seq, bankId: bankId, kind: 'acq', amount: amount, rateType: rateType,
+    termDays: years * 365, years: years, dealId: opts.dealId || null,
+    priceYuan: priceYuan, purpose: opts.purpose || '收购门店',
+    collateral: (+opts.collateralValue > 0) ? { type: opts.collateralType || 'store', value: Math.round(+opts.collateralValue) } : null,
+    rate: quote.rate, spread: quote.spreadBp, applyDay: _bankDay(), approveDay: _bankDay() + days, approveDays: days, status: '审批中',
+  };
+  st.applications.push(app);
+  _bankLedger(st, '贷款', '向' + prof.name + '申请并购贷款 ' + _bankMoney(amount) + '（' + years + ' 年），预计 ' + days + ' 天出结果', amount);
+  _bankEmit('applyAcqLoan');
+  return { ok: true, application: app, approveDays: days, rate: quote.rate, cap: quote.cap };
+}
 /* 放款（日推进内部调用）：金额按万元口径走 money.borrow（债务+现金同额、只动一次，§2.2）；
  * 合同 rate 以申请日签约价为准（§6.5），浮动合同记 spread 与下次重定价日。 */
 function _bankDisburse(app) {
@@ -722,6 +817,21 @@ function _bankDisburse(app) {
     nextRepriceDay: (app.rateType === 'float') ? day + BANK_PARAMS.repriceCycleDays : null,
     collateral: app.collateral || null, status: 'active', _rolls: 0,
   };
+  if (app.kind === 'acq') {
+    /* 并购贷进同一台账（与经营贷并列、逐笔可查）：记收购单号与对价，
+     * 还款计划按季等额还本（每 90 天一期，最后一期补齐尾差），
+     * 利息照台账按日计息从现金扣，不另设第二套计息。 */
+    ln.dealId = app.dealId || null; ln.priceYuan = app.priceYuan || 0;
+    ln.years = app.years || Math.round(app.termDays / 365); ln.purpose = app.purpose || '收购门店';
+    var periods = ln.years * 4, each = Math.floor(got / periods), left = got;
+    ln.schedule = [];
+    for (var pi = 1; pi <= periods; pi++) {
+      var amt = pi === periods ? left : each;
+      left -= amt;
+      ln.schedule.push({ n: pi, amt: amt, origAmt: amt, dueDay: day + BANK_PARAMS.products.acq.instIntervalDays * pi, paidDay: 0, status: '待付', creditRecorded: false });
+    }
+    ln.dueDay = ln.schedule[periods - 1].dueDay;
+  }
   st.bankLoans.push(ln);
   app.status = '已放款'; app.loanId = ln.id; app.amount = got;
   var rel = _bankRel(st, app.bankId); rel.volume += got; rel.deals++;
@@ -783,6 +893,62 @@ function bankSettleDemandInterest(force) {
   _bankLedger(st, '结息', (prof ? prof.name : '基本户') + '活期利息结息 ' + _bankMoney(amt), amt);
   return amt;
 }
+/* 并购贷按季本金到期处理（v2.26）：到期自动从现金扣本金（利息已按日计）；
+ * 现金不够则该期转逾期：整笔贷款转 overdue、利率按合同罚息倍数上浮一次、
+ * 落一笔信贷逾期信用记录；逾期期次补齐后恢复原利率与正常状态（到期日
+ * 已过的整笔逾期不恢复，照既有到期逾期口径走）。 */
+function _bankAcqCureCheck(ln, day) {
+  if (!ln || !Array.isArray(ln.schedule)) return;
+  var anyOverdue = ln.schedule.some(function (i) { return i.status === '逾期'; });
+  if (!anyOverdue && ln.status === 'overdue' && day <= (ln.dueDay || Infinity)) {
+    ln.status = 'active';
+    if (ln._prePenaltyRate != null) { ln.rate = ln._prePenaltyRate; ln._prePenaltyRate = null; }
+    _bankLedger(bankStateData(), '还款', '并购贷款逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
+  }
+}
+function _bankAcqInstallments(day) {
+  var st = bankStateData();
+  (st.bankLoans || []).forEach(function (ln) {
+    if (!ln || ln.kind !== 'acq' || !Array.isArray(ln.schedule)) return;
+    if (ln.status !== 'active' && ln.status !== 'overdue') return;
+    ln.schedule.forEach(function (inst) {
+      if ((inst.status !== '待付' && inst.status !== '逾期') || !inst.dueDay || day < inst.dueDay || inst.amt <= 0) return;
+      var prof = bankById(ln.bankId);
+      var paid = false;
+      try { paid = GAME.mut.money.spend(inst.amt, '并购贷款第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
+      if (paid) {
+        var wasOverdue = inst.status === '逾期';
+        ln.balance = Math.max(0, ln.balance - inst.amt);
+        try { GAME.state.money.loan -= inst.amt; } catch (e) {}
+        inst.status = '已付'; inst.paidDay = day; inst.amt = 0;
+        _bankLedger(st, '还款', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
+        if (ln.balance <= 0) { ln.balance = 0; ln.status = 'closed'; ln.closedDay = day; }
+        else _bankAcqCureCheck(ln, day);
+        return;
+      }
+      if (day > inst.dueDay && inst.status !== '逾期') {
+        inst.status = '逾期';
+        if (ln.status !== 'overdue') {
+          ln.status = 'overdue'; ln.overdueDay = day;
+          if (ln._prePenaltyRate == null) {
+            ln._prePenaltyRate = ln.rate;
+            ln.rate = Math.round(ln.rate * (prof ? prof.penaltyMult : 1.5) * 10000) / 10000;
+          }
+        }
+        if (!inst.creditRecorded) {
+          inst.creditRecorded = true;
+          try {
+            if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
+              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: '并购贷款第 ' + inst.n + ' 期到期未还' });
+          } catch (e) {}
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '并购贷款到期未还' });
+        }
+        _bankLedger(st, '逾期', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
+        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + '并购贷款第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
+      }
+    });
+  });
+}
 /* 提前还款 / 到期还款（§4.3）：无违约金，抵押贷 1 年内提前还收 0.5%；
  * 现金走 money.spend 出账，本金同步减合同余额与债务总额，只动一次。 */
 function bankRepayLoan(loanId, amount) {
@@ -803,6 +969,17 @@ function bankRepayLoan(loanId, amount) {
   if (!paid) return { ok: false, reason: '付款失败' };
   ln.balance -= amount;
   try { GAME.state.money.loan -= amount; } catch (e) {}
+  /* 并购贷手动还款先冲最早未付的按季本金期次（逾期期次优先清掉） */
+  if (Array.isArray(ln.schedule)) {
+    var restAmt = amount;
+    ln.schedule.forEach(function (inst) {
+      if (restAmt <= 0 || (inst.status !== '待付' && inst.status !== '逾期')) return;
+      var cut = Math.min(inst.amt, restAmt);
+      inst.amt -= cut; restAmt -= cut;
+      if (inst.amt <= 0) { inst.amt = 0; inst.status = '已付'; inst.paidDay = day; }
+    });
+    _bankAcqCureCheck(ln, day);
+  }
   var closed = false;
   if (ln.balance <= 0) {
     ln.balance = 0; ln.status = 'closed'; ln.closedDay = day; closed = true;
@@ -835,6 +1012,8 @@ function _bankProcessDay(day) {
   });
   /* 计息（合同自己的 rate；_bankDisburse 刚放的款 lastInterestDay=当日，不会重复计） */
   bankAccrueLoanInterest(day);
+  /* 并购贷按季本金到期自动扣款 / 逾期处理（v2.26） */
+  _bankAcqInstallments(day);
   bankAccrueDemand(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
@@ -845,7 +1024,9 @@ function _bankProcessDay(day) {
     if (ln.status !== 'active' || ln.rateType !== 'float' || !ln.nextRepriceDay) return;
     if (day >= ln.nextRepriceDay) {
       var old = ln.rate;
-      ln.rate = Math.round((st.lpr.y1 + (ln.spread || 0) / 10000) * 10000) / 10000;
+      /* 并购贷浮动合同跟 5 年期 LPR，其余产品跟 1 年期（签约时 spread 口径一致） */
+      var baseLpr = ln.kind === 'acq' ? st.lpr.y5 : st.lpr.y1;
+      ln.rate = Math.round((baseLpr + (ln.spread || 0) / 10000) * 10000) / 10000;
       while (ln.nextRepriceDay <= day) ln.nextRepriceDay += BANK_PARAMS.repriceCycleDays;
       if (ln.rate !== old) _bankLedger(st, '重定价', '浮动利率贷款按季调整为 ' + _bankPct(ln.rate) + '（原 ' + _bankPct(old) + '）');
     }
@@ -855,9 +1036,12 @@ function _bankProcessDay(day) {
   (st.bankLoans || []).forEach(function (ln) {
     if (ln.status === 'active' && ln.balance > 0 && day > (ln.dueDay || Infinity)) {
       ln.status = 'overdue';
-      ln._prePenaltyRate = ln.rate;
       var prof = bankById(ln.bankId);
-      ln.rate = Math.round(ln.rate * (prof ? prof.penaltyMult : 1.5) * 10000) / 10000;
+      /* 并购贷分期逾期已上浮过一次的，整笔到期不再重复乘罚息倍数 */
+      if (ln._prePenaltyRate == null) {
+        ln._prePenaltyRate = ln.rate;
+        ln.rate = Math.round(ln.rate * (prof ? prof.penaltyMult : 1.5) * 10000) / 10000;
+      }
       ln.overdueDay = day;
       st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '贷款到期未还' });
       _bankLedger(st, '逾期', (prof ? prof.name : '') + '贷款到期未还，已按约定上浮利率计息');
@@ -898,6 +1082,10 @@ function bankInstall() {
         GAME.sel.bankDebtRatio = function () { return bankDebtRatio(); };
         GAME.sel.bankTotalFunds = function () { return bankTotalFunds(); };
       }
+      if (GAME.sel && !GAME.sel.bankAcqQuote) {
+        GAME.sel.bankAcqQuote = function (bankId, opts) { return bankAcqQuote(bankId, opts); };
+        GAME.sel.bankAcqLoans = function () { return bankStateData().bankLoans.filter(function (ln) { return ln.kind === 'acq'; }); };
+      }
       if (GAME.mut && !GAME.mut.bank) {
         GAME.mut.bank = {
           openAccount: bankOpenAccount, changeMainBank: bankChangeMainBank,
@@ -906,6 +1094,7 @@ function bankInstall() {
           signPayroll: bankSignPayroll, paySupplierEarly: bankPaySupplierEarly, askBankPay: bankAskBankPay,
         };
       }
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.applyAcqLoan) GAME.mut.bank.applyAcqLoan = bankApplyAcqLoan;
       if (!_bankSubscribed && typeof GAME.on === 'function') {
         GAME.on('time', function () { bankDailyTick(); });
         _bankSubscribed = true;
@@ -981,6 +1170,7 @@ function bankFinanceMarketHtml(r) {
       _bankPct(q.loanCredit) + ' ' + _bankDirHtml(q.dir.loanCredit),
       _bankPct(q.loanOp) + ' ' + _bankDirHtml(q.dir.loanOp),
       _bankPct(q.loanMortgage) + ' ' + _bankDirHtml(q.dir.loanMortgage),
+      _bankPct(q.loanAcq || 0) + ' ' + _bankDirHtml(q.dir.loanAcq),
       q.quotaLabel,
       _bankMoney(x.line.left),
     ]);
@@ -990,8 +1180,8 @@ function bankFinanceMarketHtml(r) {
     '<div class="kvR"><span>1 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y1) + '</b></div>' +
     '<div class="kvR"><span>5 年期贷款市场报价利率</span><b>' + _bankPct(r.lpr.y5) + '</b></div>' +
     (sig ? '<div class="kvR"><span>利率预告</span><b style="color:#F5C86B">' + _bankEsc(sig.text || '') + '</b></div>' : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">近期没有利率调整预告。</div>') +
-    _bankTable(['银行', '活期', '定期 1 年', '信用贷款', '经营贷款', '抵押贷款', '额度', '可借额度'], rows) +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">利率一栏的小箭头是较昨日的变化，单位为万分之一。签约后的利率按合同约定执行，不随每日行情变动；浮动利率贷款按季调整一次。</div>';
+    _bankTable(['银行', '活期', '定期 1 年', '信用贷款', '经营贷款', '抵押贷款', '并购贷款', '额度', '可借额度'], rows) +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">利率一栏的小箭头是较昨日的变化，单位为万分之一。签约后的利率按合同约定执行，不随每日行情变动；浮动利率贷款按季调整一次。并购贷款在收购谈成签约时申请，最多贷成交价的一半，期限三到五年。</div>';
 }
 function bankFinanceDepositsHtml(r) {
   var st = bankStateData();
@@ -1025,12 +1215,19 @@ function bankFinanceLoansHtml(r) {
   var bankOpts = BANK_PARAMS.banks.map(function (p) { return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>'; }).join('');
   var cmpRows = r.rows.map(function (x) {
     var q = x.quote; if (!q) return '';
-    return _bankRow(['<b>' + _bankEsc(x.bank.name) + '</b>', _bankPct(q.loanCredit), _bankPct(q.loanOp), _bankPct(q.loanMortgage), x.bank.approveDays + ' 天', _bankMoney(x.line.left)]);
+    return _bankRow(['<b>' + _bankEsc(x.bank.name) + '</b>', _bankPct(q.loanCredit), _bankPct(q.loanOp), _bankPct(q.loanMortgage), _bankPct(q.loanAcq || 0), x.bank.approveDays + ' 天', _bankMoney(x.line.left)]);
   }).join('');
   var loanRows = (r.loans || []).filter(function (ln) { return ln.status === 'active' || ln.status === 'overdue'; }).map(function (ln) {
     var prof = bankById(ln.bankId);
+    var schedNote = '';
+    if (ln.kind === 'acq' && Array.isArray(ln.schedule)) {
+      var unpaid = ln.schedule.filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
+      var next = unpaid[0];
+      schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || '收购门店') + ' · 还剩 ' + unpaid.length + ' 期' +
+        (next ? '，下一期 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '') + '</small>';
+    }
     return _bankRow([
-      prof ? _bankEsc(prof.name) : ln.bankId, bankProduct(ln.kind) ? bankProduct(ln.kind).name : ln.kind,
+      prof ? _bankEsc(prof.name) : ln.bankId, (bankProduct(ln.kind) ? bankProduct(ln.kind).name : ln.kind) + schedNote,
       _bankMoney(ln.balance), _bankPct(ln.rate) + (ln.rateType === 'float' ? '（浮动）' : '（固定）'),
       (typeof fmtDate === 'function' ? fmtDate(ln.dueDay) : '第 ' + ln.dueDay + ' 天'),
       ln.status === 'overdue' ? '<span style="color:#FF9D9D">已逾期</span>' : '正常',
@@ -1045,7 +1242,7 @@ function bankFinanceLoansHtml(r) {
     '<div class="kvR"><span>银行贷款余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
     '<div class="kvR"><span>全部贷款余额（含早年经营贷）</span><b>' + _bankMoney(r.totalLoan) + '</b></div>' +
     '<div class="kvR"><span>公司负债占比</span><b>' + Math.round(r.debtRatio * 100) + '%</b></div>' +
-    _bankTable(['银行', '信用贷款', '经营贷款', '抵押贷款', '审批约需', '可借额度'], cmpRows) +
+    _bankTable(['银行', '信用贷款', '经营贷款', '抵押贷款', '并购贷款', '审批约需', '可借额度'], cmpRows) +
     (appRows ? '<h4 style="margin-top:14px">审批中的申请</h4>' + appRows : '') +
     (loanRows ? '<h4 style="margin-top:14px">我的贷款</h4>' + _bankTable(['银行', '产品', '余额', '年利率', '到期日', '状态', ''], loanRows) : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0">目前没有银行贷款。</div>') +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:end">' +
@@ -1057,7 +1254,7 @@ function bankFinanceLoansHtml(r) {
     '<label style="font-size:12px;color:var(--mut);font-weight:700">抵押物评估值（抵押贷款填）<br><input id="bkLoanColl" type="number" min="0" step="10000" value="0" style="min-height:36px;width:150px"></label>' +
     '<button class="actBtn" id="bkLoanGo">申请贷款</button></div>' +
     '<div id="bkLoanMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">固定利率签约后一直不变；浮动利率每季随市场报价调整一次。贷款可以提前还，不收费用；抵押贷款一年内提前还要收还款金额的 0.5%。向银行正式申请前，建议先看行情比价——申请次数太密，银行会更谨慎。</div>';
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">固定利率签约后一直不变；浮动利率每季随市场报价调整一次。贷款可以提前还，不收费用；抵押贷款一年内提前还要收还款金额的 0.5%。向银行正式申请前，建议先看行情比价——申请次数太密，银行会更谨慎。并购贷款不在这里申请：收购谈成签约后，在并购那边对着那笔交易申请，最多贷成交价的一半，按季还本。</div>';
 }
 function bankFinanceCreditHtml(r) {
   var f = r.credit.factors || {};

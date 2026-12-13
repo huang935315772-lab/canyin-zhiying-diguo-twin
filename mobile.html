@@ -429,6 +429,14 @@
   #cityPanel::-webkit-scrollbar-thumb { background: rgba(125,195,255,.28); border-radius: 4px; }
   #cityPanel::-webkit-scrollbar-thumb:hover { background: rgba(245,200,107,.55); }
   #cityPanel::-webkit-scrollbar-track { background: transparent; }
+  /* v2.26 HUD 向参考图对齐：圆角玻璃卡、金色描边、左导航选中态、顶部提醒横幅居中胶囊 */
+  .glass { border-radius: 14px; box-shadow: 0 12px 30px rgba(1,4,10,.55), inset 0 1px 0 rgba(255,217,138,.10); }
+  #rail { border-radius: 16px; }
+  #rail button { border-radius: 11px; }
+  #rail button.on { background: linear-gradient(160deg, rgba(240,154,31,.30), rgba(240,154,31,.10)); border-color: rgba(255,217,138,.65); box-shadow: 0 4px 14px rgba(240,154,31,.28), inset 2px 0 0 var(--gold); }
+  .bcard, #cityPanel { border-radius: 14px; }
+  #crisisTopAlertSlot { display: flex; justify-content: center; }
+  #crisisTopAlertSlot > * { max-width: 760px; width: auto; border-radius: 999px !important; }
   .ring .rv { text-shadow: 0 2px 8px rgba(0,0,0,.55); }
   #rail button.on .ic { transform: scale(1.06); }
   #rail button:last-child { border-top: 1px solid rgba(125,195,255,.14); margin-top: 4px; padding-top: 11px; border-radius: 0 0 8px 8px; }
