@@ -1667,7 +1667,11 @@ function bankSyndicateSign(opts) {
 
 /* ================= 公司债券：按信用定价 =================
  * 票面利率 = 长期市场报价 + 信用价差 + 期限价差。信用评分越高价差
- * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。 */
+ * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。
+ * 银行收紧（v2.39）：收紧期间新发/续发债券的票面随收紧程度同幅上浮
+ * （与新贷款报价同一上浮基点，bankTighteningPenalty 只读）；已发行
+ * 债券的票面在发行时就定死了，收紧不回头改存量——只是市场上旧债券
+ * 的价格会因新发利率走高而跌（bankBondPrice 按新发利率折现）。 */
 function bankBondQuote(amount, years, opts) {
   opts = opts || {};
   var st = bankStateData();
@@ -1680,11 +1684,14 @@ function bankBondQuote(amount, years, opts) {
   var spreadBp = Math.round(_bankClamp(300 - (score - 40) * 4.5, 55, 420));
   var termBp = Math.max(0, years - 1) * 8;
   var crisisBp = bankCrisisSurchargeBp();
+  var tighten = bankTighteningPenalty();
+  var tightenBp = tighten.active ? tighten.rateAddBp : 0;
   var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
-  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp) / 10000) * 10000) / 10000;
+  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp + tightenBp) / 10000) * 10000) / 10000;
   return {
     amount: amount, years: years, score: score, grade: grade,
     baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
+    tightenBp: tightenBp, tightenActive: tighten.active,
     couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
     fee: Math.round(amount * P.bondUnderwriteFeeRate),
     eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,
@@ -1721,11 +1728,13 @@ function bankBondIssue(opts) {
     nextCouponDay: day + 365, lastCouponDay: day, years: years, status: 'active',
     fee: feePaid ? quote.fee : 0, couponPaid: 0, _rolls: 0, lastPenaltyDay: day + years * 365,
     scoreAtIssue: quote.score, gradeAtIssue: quote.grade,
+    tightenBpAtIssue: quote.tightenBp || 0, // 发行时银行收紧的上浮，票面自此定死（v2.39）
   };
   bankDeepState().bonds.push(bond);
   var rel = _bankRel(st, underwriter.id); rel.volume += amount; rel.deals++;
   _bankDeepArmCovenant(st, day);
   _bankLedger(st, '债券', '发行' + bond.name + ' ' + _bankMoney(amount) + '，票面利率 ' + _bankPct(bond.couponRate)
+    + (quote.tightenBp > 0 ? '（银行正收紧贷款，这期新发债券的票面已上浮约 ' + (quote.tightenBp / 100) + ' 个百分点；先前发行的债券票面不变）' : '')
     + '，' + underwriter.name + '承销，承销费 ' + _bankMoney(bond.fee) + '，每年付息一次、到期还本', amount);
   _bankEmit('issueBond');
   return { ok: true, bond: bond, quote: quote, fee: bond.fee, netCash: amount - bond.fee };
@@ -2105,6 +2114,9 @@ function bankFinanceDeepHtml(r) {
     + '<button class="actBtn blue" id="bkBondQuoteBtn">看发行条件</button>'
     + '<button class="actBtn" id="bkBondGo">发行债券</button></div>'
     + '<div class="kvR"><span>按现在信用发 ' + _bankMoney(quote.amount) + '、' + quote.years + ' 年期的票面利率</span><b>' + _bankPct(quote.couponRate) + '</b></div>'
+    + (quote.tightenBp > 0
+      ? '<div class="kvR"><span style="color:#FF9D9D">银行正收紧贷款</span><b style="color:#FF9D9D">这阵子新发债券，票面已上浮约 ' + (quote.tightenBp / 100) + ' 个百分点；已经发行的债券票面不变，只是市场上旧债券的价格会跌一些。等收紧过去再发，每年能省一笔利息。</b></div>'
+      : '')
     + '<div class="kvR"><span>每年要付的利息</span><b>' + _bankMoney(quote.annualCoupon) + '</b></div>'
     + '<div class="kvR"><span>承销费（发行到账时扣）</span><b>' + _bankMoney(quote.fee) + '</b></div>'
     + (bondRows ? '<h4 style="margin-top:14px">已发行的债券</h4>' + bondRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有发行的债券。距到期一年以上提前赎回要付 1% 溢价。债券在市场上的价格会随公司信用和市场利率涨跌，信用变差时价格会跌。</div>')

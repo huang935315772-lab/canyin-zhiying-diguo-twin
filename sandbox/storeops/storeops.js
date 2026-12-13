@@ -446,6 +446,8 @@ function storeDesignPlan(storeOrId, sel) {
     startDay: day, endDay: day + cd.days - 1, reopenDay: day + cd.days,
     seatsBefore: fx.seatsBefore, seatsAfter: fx.seatsAfter,
     traffic: fx.traffic, ticket: fx.ticket, mix: fx.mix,
+    /* v2.39 一套摆法：家具摆放定下后一桌坐多久，与客人那一趟同一张表 */
+    mealMin: (typeof custJourneyFurnitureMealMin === 'function') ? custJourneyFurnitureMealMin(design.furniture) : null,
     healthBefore: health, healthAfter: Math.min(100, Math.max(health + P.designHealthGain, P.designHealthFloor)),
     ratingBefore: rating, ratingAfter: _soClamp(_soR2(rating + ratingDelta), 0, 5),
     cash: _soCash(), cashAfter: _soCash() - cd.cost,
@@ -977,7 +979,8 @@ function _soDesignQuoteText(store, plan) {
   try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET > 0) ticketNow = SIM.AVG_TICKET; } catch (e) {}
   var text = '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
     _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) +
-    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）。' +
+    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）' +
+    (plan.mealMin ? '，桌椅这样摆，一桌大概坐 ' + plan.mealMin + ' 分钟' : '') + '。' +
     (plan.mode === 'half' ? '半停业施工 ' + plan.days + ' 天，期间照常开门、来客少一截。'
       : '关门施工 ' + plan.days + ' 天，期间没有进账。') +
     _soDate(plan.reopenDay) + '完工重新开业。';

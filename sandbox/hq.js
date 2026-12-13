@@ -186,7 +186,9 @@ function hqOrg(B) {
     const boss = (typeof orgReportOf === 'function') ? orgReportOf(d.id) : (d.id === 'aud' ? 'board' : 'ceo');
     const bossTxt = boss === 'ceo' ? '' : ' · 向' + ((typeof orgBossName === 'function') ? orgBossName(boss) : '董事会') + '汇报';
     const vac = (typeof _orgState === 'function' && _orgState(false) && _orgState(false).vacancies[d.id]) ? ' · 总监空缺' : '';
-    return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + '</small></div>';
+    const layer = (typeof orgLayerOf === 'function' && orgLayerOf(d.id) !== 3) ? ' · ' + orgLayerOf(d.id) + ' 层' : '';
+    const auth = (typeof orgAuthOf === 'function' && d.id !== 'aud' && orgAuthOf(d.id) !== 50000) ? ' · 授权 ¥' + (orgAuthOf(d.id) / 10000) + ' 万' : '';
+    return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + layer + auth + '</small></div>';
   };
   B.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + DEPTS.length + ' 大中心</h4><div class="orgTree">' +
     '<div class="orgNode gold">创始人 · 陈默<small>持股 68% · 董事长</small></div><div class="orgLink"></div>' +
@@ -194,9 +196,10 @@ function hqOrg(B) {
     '<div class="orgRow">' + rest.slice(0, half).map(node).join('') + '</div><div style="height:8px"></div>' +
     '<div class="orgRow">' + rest.slice(half).map(node).join('') + '</div><div class="orgLink"></div>' +
     '<div class="orgRow">' + [['华南大区', '广州 8 店 · 深圳 3 店'], ['华东大区', '上海 6 店 · 杭州筹备'], ['华北大区', '北京 5 店']].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办。</div></div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办，管理层级、授权额度、考核制度与组织重组也在那里定。</div></div>';
 }
 function hqApprovals(B) {
+  if (typeof orgAuthTick === 'function') { try { orgAuthTick(); } catch (err) {} }
   renderAppr(B);
 }
 /* 打开某部门工作台的指定模块（供竞品情报「去看菜品」「去看选址」等直达按钮用；

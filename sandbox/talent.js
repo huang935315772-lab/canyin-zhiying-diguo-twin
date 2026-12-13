@@ -673,20 +673,43 @@ var ORG_PARAMS = {
   reportCost: 10000, reportDays: 14, reportPenalty: 3, spanFree: 4, spanCap: 4,
   succMinAbility: 65, succAutoReady: 60, succSalaryRate: 1.2,
   vacancyEffPenalty: 8, vacancyLossRate: 0.01, appointCost: 5000,
+  /* v2.39 组织变革深化：层级/授权/考核/重组，默认全为现行口径 */
+  layerDefault: 3, layerDownBase: 10000, layerDownPerHead: 4000,
+  layerUpBase: 20000, layerUpPerHead: 2000, layerDays: 21, layerPenalty: 3,
+  authDefault: 50000, authCost: 8000, authReviewDays: 30,
+  kpiCost: 15000, reorgConsultBase: 30000, reorgConsultPerHead: 500,
 };
+var ORG_AUTH_TIERS = [20000, 50000, 150000, 500000];
+var ORG_KPI_SCHEMES = {
+  balanced: { name: '均衡考核', bonusRate: 0.08, effMod: 0 },
+  growth: { name: '业绩冲刺', bonusRate: 0.15, effMod: 1 },
+  quality: { name: '质量服务', bonusRate: 0.10, effMod: 1 },
+  cost: { name: '成本管控', bonusRate: 0.05, effMod: 0 },
+};
+var ORG_KPI_CYCLES = [30, 90, 180];
 function _orgState(create) {
   try {
     if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
     let o = GAME.state.employees.org;
     if (!o || typeof o !== 'object') {
       if (!create) return null;
-      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [] };
+      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [],
+        layers: {}, layerMoved: {}, layerBudgetDelta: {}, auth: {}, authSince: {},
+        authStats: { skipped: 0, savedDays: 0, riskLoss: 0, reviews: 0 }, kpi: null, reorg: null, reorgReports: [] };
       GAME.state.employees.org = o;
       return o;
     }
     if (!o.merged) o.merged = {}; if (!o.splits) o.splits = {}; if (!o.reports) o.reports = {};
     if (!o.succ) o.succ = {}; if (!Array.isArray(o.transitions)) o.transitions = [];
     if (!o.vacancies) o.vacancies = {}; if (!Array.isArray(o.history)) o.history = [];
+    /* v2.39 懒补齐：旧档没有这些键即现行层级/授权/考核，数字不变 */
+    if (!o.layers) o.layers = {}; if (!o.layerMoved) o.layerMoved = {};
+    if (!o.layerBudgetDelta) o.layerBudgetDelta = {};
+    if (!o.auth) o.auth = {}; if (!o.authSince) o.authSince = {};
+    if (!o.authStats) o.authStats = { skipped: 0, savedDays: 0, riskLoss: 0, reviews: 0 };
+    if (!('kpi' in o)) o.kpi = null;
+    if (!('reorg' in o)) o.reorg = null;
+    if (!Array.isArray(o.reorgReports)) o.reorgReports = [];
     if (typeof o.seq !== 'number') o.seq = 0;
     if (typeof o.lastDay !== 'number') o.lastDay = gDay;
     return o;
@@ -767,6 +790,19 @@ function orgEffMod(d) {
       const be = (typeof bd.eff === 'number') ? bd.eff : 88;
       mod += be >= 90 ? 2 : be < 85 ? -2 : 0;
     }
+  }
+  /* v2.39：层级少拍板快、层级多多一道手（大部门有人分担不扣）；
+   * 授权下放少等审批、收回事事上报；考核方案与周期同理。
+   * 默认 3 层 / 授权 ¥5 万 / 均衡考核 90 天恒为 0。 */
+  const layer = (o.layers && o.layers[d.id]) || ORG_PARAMS.layerDefault;
+  if (layer === 2) mod += 2;
+  else if (layer === 4 && (d.hc || 0) < 24) mod -= 1;
+  const auth = (o.auth && o.auth[d.id]) || ORG_PARAMS.authDefault;
+  if (auth > ORG_PARAMS.authDefault) mod += 1;
+  else if (auth < ORG_PARAMS.authDefault) mod -= 1;
+  if (o.kpi && ORG_KPI_SCHEMES[o.kpi.scheme]) {
+    mod += ORG_KPI_SCHEMES[o.kpi.scheme].effMod;
+    if (o.kpi.cycle === 30) mod -= 1;
   }
   return mod;
 }
@@ -1038,13 +1074,618 @@ function orgDayTick() {
       logFlow('任免', d.name + '总监空缺第 ' + (gDay - vac.sinceDay) + ' 天，没人拍板耽误的事损失 ' + _talentMoney(amount) + '（累计 ' + _talentMoney(vac.totalLoss) + '）');
     }
   });
+  /* v2.39 日界：授权审批生效与抽查、考核到期结算、重组过渡采样与复盘 */
+  try { orgAuthTick(); } catch (err) {}
+  try { orgKpiTick(); } catch (err) {}
+  try { orgReorgTick(); } catch (err) {}
   o.lastDay = gDay;
+}
+/* ================= 组织变革深化（v2.39） =================
+ * ① 管理层级：每个中心现行 3 层（总监—副总监—经理主管）。撤到
+ *    2 层拍板快一截、月预算省下副总监层的管理开支，但副总监改任
+ *    经理、总监直管、经理负荷
+ *    上升；加到 4 层多一位副总监分担，大部门不拖慢、小部门多一道手。
+ * ② 授权额度：现行总监能拍板 ¥5 万以内的事。下放到 ¥15 万/¥50 万，
+ *    额度内的花钱审批总监批了就生效、不再等财务与 CEO；收回到
+ *    ¥2 万，连 ¥5 万以内的也要 CEO 再看一眼。额度放得越大，审计
+ *    每 30 天抽查时查出的虚报浪费越多，真金白银扣现金。
+ * ③ 考核制度：方案（均衡/业绩冲刺/质量服务/成本管控）与周期
+ *    （30/90/180 天）到期真结算——绩效按方案重新排布，前两成发
+ *    奖金（真扣现金）、士气涨，末两成士气跌；周期越短奖金付得
+ *    越勤、填表越烦，周期越长绩效越跟不上近况。
+ * ④ 组织重组：先定方案（请咨询、摸清阻力与士气、算过渡期效率
+ *    曲线），再发补偿执行（合并/拆分/层级/授权/考核都走各自的
+ *    真账），过渡期逐日记录效率，期满出复盘报告对照当初的估算。
+ * 全部状态挂 employees.org 懒补齐，默认开局与 v2.38 数字一致。 */
+function orgLayerOf(deptId) {
+  const o = _orgState(false);
+  return (o && o.layers && o.layers[deptId]) || ORG_PARAMS.layerDefault;
+}
+function orgDecisionDays(deptId) {
+  const layer = orgLayerOf(deptId);
+  return layer === 2 ? 1 : layer === 4 ? 3 : 2;
+}
+function _orgManagers(deptId) {
+  return deptEmps(deptId).filter(e => ['经理', '主管', '副总监', '办公室副主任'].includes(e.level));
+}
+function orgSetLayerCheck(deptId, target) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室就这么几个人，层级不动。' };
+  target = Math.round(+target);
+  if (![2, 3, 4].includes(target)) return { ok: false, reason: '管理层级只能是 2 层、3 层或 4 层。' };
+  const from = orgLayerOf(deptId);
+  if (target === from) return { ok: false, reason: d.name + '现在就是 ' + from + ' 层，不用调整。' };
+  if (Math.abs(target - from) > 1) return { ok: false, reason: '一次只调整一层，先从 ' + from + ' 层走到 ' + (from + Math.sign(target - from)) + ' 层，稳住了再说。' };
+  const mgrs = _orgManagers(deptId);
+  const down = target < from;
+  const cost = down
+    ? ORG_PARAMS.layerDownBase + mgrs.length * ORG_PARAMS.layerDownPerHead
+    : ORG_PARAMS.layerUpBase + mgrs.length * ORG_PARAMS.layerUpPerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，把' + d.name + '从 ' + from + ' 层调整到 ' + target + ' 层要花 ' + _talentMoney(cost) + '（' + (down ? '安抚补偿与交接' : '新设岗位与交接') + '），还差 ' + _talentMoney(cost - _orgCash()) + '。', dept: d, from, target, cost, affected: mgrs.length };
+  return { ok: true, dept: d, from, target, cost, affected: mgrs.length, days: ORG_PARAMS.layerDays, penalty: ORG_PARAMS.layerPenalty };
+}
+function orgSetLayer(deptId, target) {
+  const chk = orgSetLayerCheck(deptId, target);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '管理层级 ' + chk.from + ' 层改 ' + chk.target + ' 层')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，层级没改成。' };
+  const o = _orgState(true), d = chk.dept, es = deptEmps(deptId);
+  const moved = [];
+  let budgetDelta = 0;
+  if (chk.from === 3 && chk.target === 2) {
+    /* 撤掉副总监这一层：副总监改任经理，总监直管经理主管 */
+    es.filter(e => e.level === '副总监' || e.level === '办公室副主任').forEach(e => {
+      e._layerFrom = e.level; e.level = '经理'; moved.push(e.id);
+    });
+    _orgMorale(_orgManagers(deptId), -4, 5, 6);
+    budgetDelta = -0.3;
+  } else if (chk.from === 2 && chk.target === 3) {
+    const ids = (o.layerMoved[deptId] || {}).ids || [];
+    es.filter(e => ids.includes(e.id)).forEach(e => {
+      if (e._layerFrom) e.level = e._layerFrom;
+      delete e._layerFrom;
+      moved.push(e.id);
+    });
+    _orgMorale(es.filter(e => moved.includes(e.id)), 3, -3, -4);
+    budgetDelta = 0;
+  } else if (chk.from === 3 && chk.target === 4) {
+    const cands = es.filter(e => e.level === '经理').sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf)).slice(0, 2);
+    const pool = cands.length ? cands : es.filter(e => ['主管', '资深', '高级'].includes(e.level)).sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf)).slice(0, 2);
+    pool.forEach(e => {
+      moved.push(e.id);
+      e._layerFrom = e.level; e._layerSalary = e.salary;
+      e.level = e.level === '经理' ? '副总监' : '经理';
+      e.salary = Math.round(e.salary * 1.08 / 100) * 100;
+    });
+    _orgMorale(pool, 3, -2, -5);
+    budgetDelta = 0.4;
+  } else if (chk.from === 4 && chk.target === 3) {
+    const ids = (o.layerMoved[deptId] || {}).ids || [];
+    es.filter(e => ids.includes(e.id)).forEach(e => {
+      moved.push(e.id);
+      if (e._layerFrom) e.level = e._layerFrom;
+      if (e._layerSalary) e.salary = e._layerSalary;
+      delete e._layerFrom; delete e._layerSalary;
+    });
+    _orgMorale(es.filter(e => moved.includes(e.id)), -3, 3, 4);
+    budgetDelta = 0;
+  }
+  const oldDelta = o.layerBudgetDelta[deptId] || 0;
+  d.budget = Math.round((d.budget + budgetDelta - oldDelta) * 10) / 10;
+  o.layerBudgetDelta[deptId] = budgetDelta;
+  o.layers[deptId] = chk.target;
+  o.layerMoved[deptId] = { ids: moved, from: chk.from, target: chk.target, day: gDay };
+  d._x = null;
+  _orgTransition(o, deptId, 'layer', ORG_PARAMS.layerDays, ORG_PARAMS.layerPenalty, '层级调整后的磨合');
+  const text = d.name + '管理层级从 ' + chk.from + ' 层调整到 ' + chk.target + ' 层：' + moved.length + ' 位同事的职级跟着变，月预算 ' + (budgetDelta < 0 ? '省下 ¥' + Math.abs(budgetDelta) + ' 万管理开支' : budgetDelta > 0 ? '多出 ¥' + budgetDelta + ' 万管理开支' : '回到原数') + '，往后拍板约 ' + orgDecisionDays(deptId) + ' 天，花费 ' + _talentMoney(chk.cost) + '，磨合 ' + ORG_PARAMS.layerDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', d.name + '管理层级改 ' + chk.target + ' 层', text, -chk.cost); } catch (err) {}
+  if (typeof feedAdd === 'function') { try { feedAdd(d.name, leadName(d), d.name + '从今天起按 ' + chk.target + ' 层管事，找谁拍板先认清新层级', '人事'); } catch (err) {} }
+  return { ok: true, dept: d.name, from: chk.from, target: chk.target, cost: chk.cost, affected: moved.length, budgetDelta, decisionDays: orgDecisionDays(deptId), days: ORG_PARAMS.layerDays, effMod: orgEffMod(d) };
+}
+function orgAuthOf(deptId) {
+  const o = _orgState(false);
+  return (o && o.auth && o.auth[deptId]) || ORG_PARAMS.authDefault;
+}
+function orgApprovalRoute(deptId, amount) {
+  const limit = orgAuthOf(deptId);
+  const days = orgDecisionDays(deptId);
+  if (amount <= limit) return { withinAuth: true, limit, steps: 1, days, finalBy: '部门总监' };
+  if (amount <= 50000) return { withinAuth: false, limit, steps: 3, days: days + 2, finalBy: 'CEO' };
+  if (amount <= 500000) return { withinAuth: false, limit, steps: 3, days: days + 2, finalBy: 'CEO' };
+  return { withinAuth: false, limit, steps: 4, days: days + 3, finalBy: '董事会' };
+}
+function orgSetAuthCheck(deptId, limit) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室本来就是最后一道，授权额度不用给它定。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心是查账的，给它下放花钱的额度就查不了自己了。' };
+  limit = Math.round(+limit);
+  if (!ORG_AUTH_TIERS.includes(limit)) return { ok: false, reason: '授权额度只能定 ¥2 万、¥5 万、¥15 万或 ¥50 万四档。' };
+  const from = orgAuthOf(deptId);
+  if (limit === from) return { ok: false, reason: d.name + '总监现在就能拍板 ' + _talentMoney(from) + ' 以内的事，不用调整。' };
+  if (_orgCash() < ORG_PARAMS.authCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，调整授权要发文、培训、改审批名单，花费 ' + _talentMoney(ORG_PARAMS.authCost) + '，还差 ' + _talentMoney(ORG_PARAMS.authCost - _orgCash()) + '。', dept: d, from, limit, cost: ORG_PARAMS.authCost };
+  return { ok: true, dept: d, from, limit, cost: ORG_PARAMS.authCost };
+}
+function orgSetAuth(deptId, limit) {
+  const chk = orgSetAuthCheck(deptId, limit);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '授权额度 ' + _talentMoney(chk.from) + ' 改 ' + _talentMoney(chk.limit))) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，授权没改成。' };
+  const o = _orgState(true), d = chk.dept;
+  o.auth[deptId] = chk.limit;
+  o.authSince[deptId] = gDay;
+  if (chk.limit > chk.from) _orgMorale(deptEmps(deptId), 2, -1, 0);
+  else _orgMorale(deptEmps(deptId), -3, 2, 0);
+  const text = d.name + '总监的授权额度从 ' + _talentMoney(chk.from) + ' 调整到 ' + _talentMoney(chk.limit) + '：' + (chk.limit > chk.from ? '额度内的花钱审批总监批了就生效，不再等财务与 CEO，部门少等一截；额度放得大，审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查一次，虚报浪费查出来真扣现金' : '超过额度的事要多过 CEO 一道，部门效率先慢一截，换来花钱更稳') + '，花费 ' + _talentMoney(chk.cost);
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', d.name + '授权额度改 ' + _talentMoney(chk.limit), text, -chk.cost); } catch (err) {}
+  return { ok: true, dept: d.name, from: chk.from, limit: chk.limit, cost: chk.cost, effMod: orgEffMod(d) };
+}
+/* 授权在审批单上真生效：下放的额度内总监批完即通过；收回后
+ * 超额度的单子补一道 CEO。默认 ¥5 万时两条都不触发，零变化。 */
+function orgAuthTick() {
+  const o = _orgState(false);
+  if (!o || typeof APPR === 'undefined' || !Array.isArray(APPR)) return { skipped: 0, added: 0 };
+  let skipped = 0, added = 0;
+  APPR.forEach(a => {
+    if (!a || a.status !== '待审批' || !a.money || !a.amount) return;
+    if (a.type === '重大投资' || a.capitalChannelId || a.brandId) return;
+    const d = DEPTS.find(x => x.name === a.dept);
+    if (!d || d.id === 'ceo' || d.id === 'aud') return;
+    const limit = orgAuthOf(d.id);
+    if (limit > ORG_PARAMS.authDefault && a.amount > ORG_PARAMS.authDefault && a.amount <= limit) {
+      const first = (a.levels || [])[0];
+      if (!first || first.status !== 'done') return;
+      (a.levels || []).forEach(l => {
+        if (l.status !== 'done') { l.status = 'done'; l.opinion = '在' + d.name + '总监授权额度（' + _talentMoney(limit) + '）内，总监批准即生效'; l.time = (typeof gameTimeStr === 'function') ? gameTimeStr() : ''; }
+      });
+      a.status = '已批准';
+      a.history = a.history || [];
+      a.history.push({ time: (typeof gameTimeStr === 'function') ? gameTimeStr() : '', who: leadName(d) + '（' + d.name + '）', action: '授权内批准', opinion: '金额 ' + _talentMoney(a.amount) + ' 在总监授权额度内，不再等财务与 CEO' });
+      o.authStats.skipped++;
+      o.authStats.savedDays += 2;
+      skipped++;
+      logFlow('审批', '「' + a.title + '」' + _talentMoney(a.amount) + ' 在' + d.name + '总监授权额度内，批准即生效，少等财务与 CEO 两道');
+    } else if (limit < ORG_PARAMS.authDefault && a.amount > limit && a.amount <= ORG_PARAMS.authDefault) {
+      if ((a.levels || []).some(l => l.role === 'CEO')) return;
+      a.levels.push({ role: 'CEO', name: '创始人', limit: '≤¥500 万', status: 'wait', opinion: '', time: '' });
+      added++;
+      logFlow('审批', '「' + a.title + '」' + _talentMoney(a.amount) + ' 超出' + d.name + '总监收回后的授权额度（' + _talentMoney(limit) + '），补一道 CEO 审批');
+    }
+  });
+  /* 额度放大的代价：审计每 30 天抽查，虚报浪费按额度与部门
+   * 底子（效率、总监能力）算，真扣现金。 */
+  Object.keys(o.auth || {}).forEach(deptId => {
+    const limit = o.auth[deptId];
+    if (limit <= ORG_PARAMS.authDefault) return;
+    const since = o.authSince[deptId] || gDay;
+    const periods = Math.floor((gDay - since) / ORG_PARAMS.authReviewDays);
+    const doneKey = deptId + 'Reviews';
+    o.authStats[doneKey] = o.authStats[doneKey] || 0;
+    if (periods <= o.authStats[doneKey]) return;
+    const d = deptById(deptId);
+    if (!d) return;
+    o.authStats[doneKey] = periods;
+    o.authStats.reviews++;
+    const lead = deptEmps(deptId).find(e => e.level === '总监');
+    let rate = 0.02;
+    if ((typeof deptEffLive === 'function' ? deptEffLive(d) : d.eff) < 88) rate += 0.02;
+    if (!lead || lead.ability < 80) rate += 0.02;
+    let h = 0; const s = deptId + '|' + periods;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997;
+    const loss = Math.round(limit * rate * (0.5 + (h % 100) / 100));
+    if (loss > 0 && _orgSpend(loss, '授权抽查损失：' + d.name)) {
+      o.authStats.riskLoss += loss;
+      const text = '审计抽查' + d.name + '授权额度内的花销，查出虚报与浪费 ' + _talentMoney(loss) + '，已从现金里扣回（累计抽查损失 ' + _talentMoney(o.authStats.riskLoss) + '）；额度放得越大，这笔账越要盯紧';
+      _orgHistory(o, text);
+      logFlow('审计', text);
+      if (typeof feedAdd === 'function') { try { feedAdd('审计风控中心', leadName(deptById('aud') || d), '抽查' + d.name + '授权花销，查出虚报浪费 ' + _talentMoney(loss), '审计'); } catch (err) {} }
+    }
+  });
+  return { skipped, added };
+}
+/* ---- 考核制度 ---- */
+function orgKpiView() {
+  const o = _orgState(false);
+  if (!o || !o.kpi) return { scheme: 'balanced', schemeName: '均衡考核', cycle: 90, custom: false, nextDay: null, lastRun: null, runs: 0 };
+  return {
+    scheme: o.kpi.scheme, schemeName: (ORG_KPI_SCHEMES[o.kpi.scheme] || {}).name || o.kpi.scheme,
+    cycle: o.kpi.cycle, custom: true, sinceDay: o.kpi.sinceDay,
+    nextDay: o.kpi.lastRunDay + o.kpi.cycle, lastRun: o.kpi.lastRun || null, runs: o.kpi.runs || 0,
+  };
+}
+function orgSetKpiCheck(scheme, cycle) {
+  seedTalent(); orgEnsure();
+  if (!ORG_KPI_SCHEMES[scheme]) return { ok: false, reason: '考核方案只有均衡考核、业绩冲刺、质量服务、成本管控四种。' };
+  cycle = Math.round(+cycle);
+  if (!ORG_KPI_CYCLES.includes(cycle)) return { ok: false, reason: '考核周期只能定 30 天、90 天或 180 天。' };
+  const cur = orgKpiView();
+  if (cur.custom && cur.scheme === scheme && cur.cycle === cycle) return { ok: false, reason: '现在就是「' + cur.schemeName + ' · 每 ' + cycle + ' 天结算」，不用重复定。' };
+  if (_orgCash() < ORG_PARAMS.kpiCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，换考核方案要宣贯、培训、改打分表，花费 ' + _talentMoney(ORG_PARAMS.kpiCost) + '，还差 ' + _talentMoney(ORG_PARAMS.kpiCost - _orgCash()) + '。', scheme, cycle, cost: ORG_PARAMS.kpiCost };
+  return { ok: true, scheme, schemeName: ORG_KPI_SCHEMES[scheme].name, cycle, cost: ORG_PARAMS.kpiCost, fromName: cur.schemeName, fromCycle: cur.cycle };
+}
+function orgSetKpi(scheme, cycle) {
+  const chk = orgSetKpiCheck(scheme, cycle);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：考核改「' + chk.schemeName + '」每 ' + chk.cycle + ' 天结算')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，考核没改成。' };
+  const o = _orgState(true);
+  o.kpi = { scheme, cycle, sinceDay: gDay, lastRunDay: gDay, runs: 0, lastRun: null };
+  const mood = { growth: [-2, 3], quality: [2, -1], cost: [-3, 2], balanced: [1, 0] }[scheme];
+  _orgMorale(EMP.slice(), mood[0], mood[1], 0);
+  const text = '考核改成「' + chk.schemeName + '」，每 ' + cycle + ' 天结算一轮（原来「' + chk.fromName + ' · 每 ' + chk.fromCycle + ' 天」）：到期按新方案重排绩效，前两成发奖金、末两成士气受影响，花费 ' + _talentMoney(chk.cost) + '，第一轮 ' + fmtDate(gDay + cycle) + ' 结算';
+  _orgHistory(o, text);
+  logFlow('考核', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', '考核改「' + chk.schemeName + '」', text, -chk.cost); } catch (err) {}
+  return { ok: true, scheme, schemeName: chk.schemeName, cycle, cost: chk.cost, nextDay: gDay + cycle };
+}
+function _orgKpiScore(e, scheme) {
+  const sat = (typeof e.satisfaction === 'number') ? e.satisfaction : 72;
+  const stress = (typeof e.stress === 'number') ? e.stress : 50;
+  if (scheme === 'growth') return e.perf * 0.65 + e.ability * 0.35 + ((e.workload || 85) > 100 ? 3 : 0);
+  if (scheme === 'quality') return e.perf * 0.35 + e.ability * 0.35 + sat * 0.30 - Math.max(0, stress - 70) * 0.2;
+  if (scheme === 'cost') return e.perf * 0.5 + e.ability * 0.3 + sat * 0.2 - Math.max(-3, Math.min(3, (e.salary - 10000) / 2000));
+  return e.perf * 0.45 + e.ability * 0.35 + sat * 0.20;
+}
+function _orgPerfStats() {
+  const n = Math.max(1, EMP.length);
+  return {
+    avg: Math.round(EMP.reduce((s, e) => s + e.perf, 0) / n * 10) / 10,
+    excellentPct: Math.round(EMP.filter(e => e.perf >= 85).length / n * 100),
+    lowPct: Math.round(EMP.filter(e => e.perf < 70).length / n * 100),
+  };
+}
+/* 到期结算一轮：绩效按方案重排、奖金真扣、士气分化 */
+function orgKpiRun() {
+  const o = _orgState(false);
+  if (!o || !o.kpi || !EMP || !EMP.length) return null;
+  const scheme = o.kpi.scheme, cycle = o.kpi.cycle;
+  const before = _orgPerfStats();
+  const factor = cycle === 30 ? 0.35 : cycle === 180 ? 0.30 : 0.50;
+  const scored = EMP.map(e => ({ e, score: _orgKpiScore(e, scheme) })).sort((a, b) => b.score - a.score);
+  scored.forEach(({ e, score }) => {
+    e.perf = Math.max(40, Math.min(98, Math.round(e.perf + (score - e.perf) * factor)));
+  });
+  const topN = Math.max(1, Math.round(EMP.length * 0.2));
+  const top = scored.slice(0, topN).map(x => x.e);
+  const bottom = scored.slice(-topN).map(x => x.e);
+  const middle = scored.slice(topN, -topN).map(x => x.e);
+  const bonusDue = top.reduce((s, e) => s + Math.round(e.salary * ORG_KPI_SCHEMES[scheme].bonusRate), 0);
+  const bonusPaid = bonusDue > 0 && _orgSpend(bonusDue, '考核奖金：「' + ORG_KPI_SCHEMES[scheme].name + '」前两成') ? bonusDue : 0;
+  _orgMorale(top, bonusPaid ? 4 : -2, -2, 0);
+  _orgMorale(middle, 1, cycle === 30 ? 2 : 0, 0);
+  _orgMorale(bottom, scheme === 'quality' ? -2 : scheme === 'growth' ? -6 : -4, scheme === 'growth' ? 6 : 4, 0);
+  const after = _orgPerfStats();
+  const run = {
+    day: gDay, scheme, schemeName: ORG_KPI_SCHEMES[scheme].name, cycle,
+    avgBefore: before.avg, avgAfter: after.avg,
+    excellentBefore: before.excellentPct, excellentAfter: after.excellentPct,
+    lowBefore: before.lowPct, lowAfter: after.lowPct,
+    topCount: top.length, bonusDue, bonusPaid,
+    topNames: top.slice(0, 3).map(e => e.name),
+  };
+  o.kpi.lastRun = run;
+  o.kpi.lastRunDay = gDay;
+  o.kpi.runs = (o.kpi.runs || 0) + 1;
+  const text = '「' + run.schemeName + '」考核结算：平均绩效 ' + before.avg + ' → ' + after.avg + ' 分，优秀（85 分以上）占 ' + before.excellentPct + '% → ' + after.excellentPct + '%，靠后（70 分以下）占 ' + before.lowPct + '% → ' + after.lowPct + '%；前两成 ' + top.length + ' 人' + (bonusPaid ? '发奖金共 ' + _talentMoney(bonusPaid) + '，士气涨' : '本该发奖金 ' + _talentMoney(bonusDue) + '，现金不够没发出去，士气反而跌') + '，末两成士气受影响';
+  _orgHistory(o, text);
+  logFlow('考核', text);
+  if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', leadName(deptById('hr') || DEPTS[0]), '「' + run.schemeName + '」考核结算完成，前两成 ' + top.length + ' 人' + (bonusPaid ? '奖金已发' : '奖金因现金不足未发'), '人事'); } catch (err) {} }
+  return run;
+}
+function orgKpiTick() {
+  const o = _orgState(false);
+  if (!o || !o.kpi) return null;
+  if (gDay - o.kpi.lastRunDay < o.kpi.cycle) return null;
+  return orgKpiRun();
+}
+/* ---- 组织重组全流程 ---- */
+function _orgReorgUnderlying(kind, params) {
+  params = params || {};
+  if (kind === 'merge') {
+    const chk = orgMergeCheck(params.fromId, params.intoId);
+    return { chk, label: chk.ok ? chk.from.name + '并入' + chk.into.name : '部门合并', affected: chk.ok ? deptEmps(params.fromId) : [], deptIds: [params.intoId], penalty: ORG_PARAMS.mergePenalty, days: ORG_PARAMS.mergeDays };
+  }
+  if (kind === 'split') {
+    const chk = orgSplitCheck(params.deptId, params.name, params.positions);
+    const moved = chk.ok ? deptEmps(params.deptId).filter(e => chk.positions.includes((e.slot || '').replace(/·晋升岗$/, ''))) : [];
+    return { chk, label: chk.ok ? '从' + chk.dept.name + '拆出「' + chk.name + '」' : '部门拆分', affected: moved, deptIds: [params.deptId], penalty: ORG_PARAMS.splitPenalty, days: ORG_PARAMS.splitDays };
+  }
+  if (kind === 'layer') {
+    const chk = orgSetLayerCheck(params.deptId, params.target);
+    return { chk, label: chk.ok ? chk.dept.name + '管理层级改 ' + chk.target + ' 层' : '管理层级调整', affected: chk.ok ? deptEmps(params.deptId) : [], deptIds: [params.deptId], penalty: ORG_PARAMS.layerPenalty, days: ORG_PARAMS.layerDays };
+  }
+  if (kind === 'auth') {
+    const chk = orgSetAuthCheck(params.deptId, params.limit);
+    return { chk, label: chk.ok ? chk.dept.name + '授权额度改 ' + _talentMoney(chk.limit) : '授权额度调整', affected: chk.ok ? deptEmps(params.deptId) : [], deptIds: [params.deptId], penalty: 0, days: 0 };
+  }
+  if (kind === 'kpi') {
+    const chk = orgSetKpiCheck(params.scheme, params.cycle);
+    return { chk, label: chk.ok ? '考核改「' + chk.schemeName + '」每 ' + chk.cycle + ' 天结算' : '考核制度调整', affected: chk.ok ? EMP.slice() : [], deptIds: DEPTS.map(d => d.id), penalty: 0, days: 0 };
+  }
+  return { chk: { ok: false, reason: '重组方案只能选合并、拆分、管理层级、授权额度或考核制度。' }, label: '组织重组', affected: [], deptIds: [], penalty: 0, days: 0 };
+}
+function _orgAvg(es, key, dflt) {
+  if (!es.length) return dflt;
+  return Math.round(es.reduce((s, e) => s + ((typeof e[key] === 'number') ? e[key] : dflt), 0) / es.length * 10) / 10;
+}
+function orgReorgDesign(kind, params) {
+  seedTalent(); orgEnsure();
+  const existing = _orgState(false);
+  if (existing && existing.reorg) return { ok: false, reason: '已经有一份重组方案在手上（' + existing.reorg.label + '，' + existing.reorg.stage + '），先执行或放弃它，再定下一份。' };
+  const u = _orgReorgUnderlying(kind, params);
+  if (!u.chk.ok) return u.chk;
+  const affected = u.affected;
+  const consultHeads = Math.min(affected.length, 60);
+  const consulting = ORG_PARAMS.reorgConsultBase + consultHeads * ORG_PARAMS.reorgConsultPerHead;
+  if (_orgCash() < consulting) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，请外部顾问摸底定方案要 ' + _talentMoney(consulting) + '，还差 ' + _talentMoney(consulting - _orgCash()) + '。', consulting };
+  if (!_orgSpend(consulting, '组织重组咨询：' + u.label)) return { ok: false, reason: '现金不够，咨询费没付出去，方案没定成。' };
+  const o = _orgState(true);
+  const avgSat = _orgAvg(affected, 'satisfaction', 72);
+  const avgStress = _orgAvg(affected, 'stress', 50);
+  const avgWl = _orgAvg(affected, 'workload', 85);
+  const baseRes = { merge: 55, split: 45, layer: 40, auth: 30, kpi: 35 }[kind] || 40;
+  let resistance = baseRes + (avgStress - 55) * 0.5 + (72 - avgSat) * 0.5 + Math.max(0, avgWl - 100) * 0.3;
+  const succViews = u.deptIds.map(id => (typeof orgSuccView === 'function') ? orgSuccView(id) : null).filter(Boolean);
+  const weakSucc = succViews.some(v => v.gone || v.readiness < ORG_PARAMS.succAutoReady);
+  const hasVacancy = u.deptIds.some(id => o.vacancies[id]);
+  if (weakSucc) resistance += 8;
+  if (hasVacancy) resistance += 10;
+  resistance = Math.max(5, Math.min(95, Math.round(resistance)));
+  const compPerHead = 1000 + resistance * 30;
+  const compEst = Math.min(affected.length, 60) * compPerHead;
+  const forecastCurve = [0, 7, 14, 21, 30].map(off => ({
+    dayOffset: off,
+    effMod: (u.days && off < u.days) ? -Math.round(u.penalty * (u.days - off) / u.days) : 0,
+  }));
+  const plan = {
+    id: ++o.seq, kind, params: JSON.parse(JSON.stringify(params || {})), label: u.label,
+    stage: '方案已定', designDay: gDay, consulting,
+    execCostEst: u.chk.cost || 0, compPerHead, compEst,
+    affectedIds: affected.map(e => e.id), affectedCount: affected.length,
+    deptIds: u.deptIds, resistance,
+    moraleForecast: -Math.round(resistance / 10),
+    forecastCurve, penalty: u.penalty, transitionDays: u.days,
+    baseline: {
+      avgSat, avgStress, deptCount: DEPTS.length,
+      effMod: u.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0),
+      weakSucc, hasVacancy,
+    },
+    curveActual: [], execDay: null, reviewDay: null, totalCost: consulting,
+  };
+  o.reorg = plan;
+  const text = '重组方案定下来了：' + plan.label + '，涉及 ' + plan.affectedCount + ' 人。请顾问摸底花了 ' + _talentMoney(consulting) + '，摸出的阻力 ' + resistance + ' 分（大家现在平均满意度 ' + avgSat + '、压力 ' + avgStress + (hasVacancy ? '，还有总监岗位空着' : '') + (weakSucc ? '，继任人选还没准备好' : '') + '），预计士气先跌约 ' + Math.abs(plan.moraleForecast) + ' 分，过渡期效率最多少 ' + u.penalty + ' 分、' + (u.days || 0) + ' 天回升；执行还要花约 ' + _talentMoney(plan.execCostEst) + '，安抚补偿约 ' + _talentMoney(compEst);
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  return { ok: true, plan: JSON.parse(JSON.stringify(plan)), consulting, resistance, compEst, execCostEst: plan.execCostEst, forecastCurve };
+}
+function orgReorgCancel() {
+  const o = _orgState(false);
+  if (!o || !o.reorg) return { ok: false, reason: '现在没有待执行的重组方案。' };
+  if (o.reorg.stage !== '方案已定') return { ok: false, reason: '方案已经执行、正在过渡期，不能中途放弃，等复盘报告出来。' };
+  const label = o.reorg.label, consulting = o.reorg.consulting;
+  o.reorg = null;
+  logFlow('组织调整', '放弃重组方案「' + label + '」，已花的咨询费 ' + _talentMoney(consulting) + ' 就当买个教训');
+  return { ok: true, label, consulting };
+}
+function orgReorgExecute(compLevel) {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  if (!o || !o.reorg) return { ok: false, reason: '先定一份重组方案，再谈执行。' };
+  const plan = o.reorg;
+  if (plan.stage !== '方案已定') return { ok: false, reason: '这份方案已经执行过了，正在过渡期，等复盘。' };
+  compLevel = ['lean', 'standard', 'generous'].includes(compLevel) ? compLevel : 'standard';
+  const u = _orgReorgUnderlying(plan.kind, plan.params);
+  if (!u.chk.ok) return u.chk;
+  const mult = compLevel === 'lean' ? 0.4 : compLevel === 'generous' ? 1.8 : 1;
+  const compensation = Math.round(Math.min(plan.affectedCount, 60) * plan.compPerHead * mult);
+  const execCost = u.chk.cost || 0;
+  if (_orgCash() < compensation + execCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，执行「' + plan.label + '」要补偿 ' + _talentMoney(compensation) + ' 加调整花费 ' + _talentMoney(execCost) + '，还差 ' + _talentMoney(compensation + execCost - _orgCash()) + '。', compensation, execCost };
+  if (!_orgSpend(compensation, '组织重组补偿：' + plan.label)) return { ok: false, reason: '现金不够，补偿没付出去，方案没执行。' };
+  let r;
+  if (plan.kind === 'merge') r = orgMerge(plan.params.fromId, plan.params.intoId);
+  else if (plan.kind === 'split') r = orgSplit(plan.params.deptId, plan.params.name, plan.params.positions);
+  else if (plan.kind === 'layer') r = orgSetLayer(plan.params.deptId, plan.params.target);
+  else if (plan.kind === 'auth') r = orgSetAuth(plan.params.deptId, plan.params.limit);
+  else r = orgSetKpi(plan.params.scheme, plan.params.cycle);
+  if (!r.ok) return { ok: false, reason: '补偿已经发出，但执行时出了岔子：' + r.reason, compensation };
+  if (plan.kind === 'split' && r.id) plan.deptIds = [plan.params.deptId, r.id];
+  const affectedNow = EMP.filter(e => plan.affectedIds.includes(e.id));
+  _orgMorale(affectedNow, compLevel === 'generous' ? 6 : compLevel === 'standard' ? 3 : 0, compLevel === 'lean' ? 3 : -2, 0);
+  let leaver = null;
+  if (compLevel === 'lean' && plan.resistance >= 70) {
+    const cand = affectedNow.filter(e => e.level !== '总监').sort((a, b) => ((b.stress || 50) - (a.stress || 50)))[0];
+    if (cand) { leaver = cand.name; empLeave(cand, '重组补偿没谈拢，主动离职'); }
+  }
+  plan.stage = '过渡期';
+  plan.execDay = gDay;
+  plan.compLevel = compLevel;
+  plan.compensation = compensation;
+  plan.execCost = r.cost || execCost;
+  plan.totalCost = plan.consulting + compensation + plan.execCost;
+  plan.reviewDay = gDay + Math.max(30, plan.transitionDays || 0);
+  plan.leaver = leaver;
+  plan.curveActual = [{ day: gDay, effMod: plan.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0) }];
+  const text = '重组方案执行了：' + plan.label + '。补偿发了 ' + _talentMoney(compensation) + '（' + (compLevel === 'generous' ? '厚道档' : compLevel === 'lean' ? '省钱档' : '标准档') + '），加上咨询与调整花费，这件事一共花了 ' + _talentMoney(plan.totalCost) + (leaver ? '；补偿没谈拢，' + leaver + '已经主动离职' : '') + '。过渡期到 ' + fmtDate(plan.reviewDay) + ' 出复盘报告';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', '重组执行：' + plan.label, text, -plan.totalCost); } catch (err) {}
+  return { ok: true, label: plan.label, compensation, execCost: plan.execCost, totalCost: plan.totalCost, leaver, reviewDay: plan.reviewDay, result: r };
+}
+function orgReorgReview(force) {
+  const o = _orgState(false);
+  if (!o || !o.reorg || o.reorg.stage !== '过渡期') return null;
+  const plan = o.reorg;
+  if (!force && gDay < plan.reviewDay) return null;
+  const affectedNow = EMP.filter(e => plan.affectedIds.includes(e.id));
+  const avgSat = _orgAvg(affectedNow, 'satisfaction', 72);
+  const satDelta = Math.round((avgSat - plan.baseline.avgSat) * 10) / 10;
+  const curve = plan.curveActual.length ? plan.curveActual : [{ day: gDay, effMod: 0 }];
+  const avgEffMod = Math.round(curve.reduce((s, c) => s + c.effMod, 0) / curve.length * 10) / 10;
+  const worstEffMod = Math.min(...curve.map(c => c.effMod));
+  const forecastWorst = Math.min(...plan.forecastCurve.map(c => c.effMod));
+  const verdict = satDelta >= -2 && worstEffMod >= forecastWorst - 1
+    ? '比当初估的顺，队伍稳住了'
+    : satDelta < -6 ? '士气跌得比估的狠，接下来要多安抚、多沟通' : '大体按估算走，过渡期的疼是躲不掉的';
+  const report = {
+    day: gDay, label: plan.label, kind: plan.kind, resistance: plan.resistance,
+    totalCost: plan.totalCost, consulting: plan.consulting,
+    compensation: plan.compensation || 0, execCost: plan.execCost || 0,
+    affectedCount: plan.affectedCount, stillHere: affectedNow.length,
+    leaver: plan.leaver || null, deptCountBefore: plan.baseline.deptCount, deptCountAfter: DEPTS.length,
+    satBefore: plan.baseline.avgSat, satAfter: avgSat, satDelta,
+    moraleForecast: plan.moraleForecast, avgEffMod, worstEffMod, forecastWorst, verdict,
+  };
+  o.reorgReports.unshift(report);
+  if (o.reorgReports.length > 5) o.reorgReports.length = 5;
+  o.reorg = null;
+  if (satDelta >= -2) _orgMorale(affectedNow, 2, -2, 0);
+  const text = '重组复盘：「' + report.label + '」一共花了 ' + _talentMoney(report.totalCost) + '（咨询 ' + _talentMoney(report.consulting) + '、补偿 ' + _talentMoney(report.compensation) + '、调整 ' + _talentMoney(report.execCost) + '），涉及 ' + report.affectedCount + ' 人、还在岗 ' + report.stillHere + ' 人' + (report.leaver ? '，' + report.leaver + '离职' : '') + '；大家平均满意度 ' + report.satBefore + ' → ' + report.satAfter + '（当初估跌 ' + Math.abs(report.moraleForecast) + ' 分），过渡期效率最差少 ' + Math.abs(worstEffMod) + ' 分（当初估少 ' + Math.abs(forecastWorst) + ' 分），总部现在 ' + report.deptCountAfter + ' 大中心。' + verdict + '。';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', leadName(deptById('hr') || DEPTS[0]), '重组复盘出来了：' + report.label + '，' + verdict, '人事'); } catch (err) {} }
+  return report;
+}
+function orgReorgTick() {
+  const o = _orgState(false);
+  if (!o || !o.reorg || o.reorg.stage !== '过渡期') return null;
+  const plan = o.reorg;
+  const last = plan.curveActual[plan.curveActual.length - 1];
+  if (!last || last.day !== gDay) {
+    plan.curveActual.push({ day: gDay, effMod: plan.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0) });
+    if (plan.curveActual.length > 40) plan.curveActual.splice(1, plan.curveActual.length - 40);
+  }
+  if (gDay >= plan.reviewDay) return orgReorgReview(false);
+  return null;
 }
 /* 组织调整操作卡（组织编制页）：合并、拆分、汇报线都在这里发起，
  * 点之前先把花费、随迁人数、磨合天数摆明，确认了才真办。 */
 var _orgSplitDeptId = 'ops';
 function _orgDeptOptions(excludeIds, selectedId) {
   return DEPTS.filter(d => !excludeIds.includes(d.id)).map(d => '<option value="' + d.id + '"' + (d.id === selectedId ? ' selected' : '') + '>' + d.name + '（' + deptStaffed(d.id) + ' 人）</option>').join('');
+}
+/* v2.39 操作卡：管理层级、授权额度、考核制度、组织重组 */
+function orgReformHTML() {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  const selStyle = 'background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:7px;font:inherit;font-size:12.5px';
+  const note = 'font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7';
+  const kpi = orgKpiView();
+  const layerRows = DEPTS.filter(d => d.id !== 'ceo').map(d => {
+    const layer = orgLayerOf(d.id), auth = orgAuthOf(d.id);
+    const marks = (layer !== 3 ? ' · <b style="color:#FFD98A">' + layer + ' 层</b>' : ' · 3 层') +
+      (d.id === 'aud' ? ' · 查账不花钱' : auth !== ORG_PARAMS.authDefault ? ' · <b style="color:#FFD98A">授权 ' + _talentMoney(auth) + '</b>' : ' · 授权 ' + _talentMoney(auth));
+    return '<div class="kvR"><span>' + d.name + marks + '</span><b>拍板约 ' + orgDecisionDays(d.id) + ' 天 · 月预算 ¥' + d.budget + ' 万</b></div>';
+  }).join('');
+  const kpiLast = kpi.lastRun
+    ? '<div class="kvR"><span>上一轮 ' + fmtDate(kpi.lastRun.day) + '「' + kpi.lastRun.schemeName + '」</span><b>平均绩效 ' + kpi.lastRun.avgBefore + ' → ' + kpi.lastRun.avgAfter + ' 分 · 优秀占 ' + kpi.lastRun.excellentAfter + '% · 奖金 ' + _talentMoney(kpi.lastRun.bonusPaid) + '</b></div>'
+    : '';
+  const authStats = o && o.authStats && (o.authStats.skipped || o.authStats.riskLoss)
+    ? '<div class="kvR"><span>授权内已批 ' + o.authStats.skipped + ' 单，少等约 ' + o.authStats.savedDays + ' 天</span><b>审计抽查累计查出虚报浪费 ' + _talentMoney(o.authStats.riskLoss) + '</b></div>'
+    : '';
+  let reorgCard = '';
+  const plan = o && o.reorg;
+  if (plan && plan.stage === '方案已定') {
+    reorgCard = '<div class="kvR"><span><b style="color:#FFD98A">' + plan.label + '</b> · 涉及 ' + plan.affectedCount + ' 人</span><b>阻力 ' + plan.resistance + ' 分 · 预计士气先跌约 ' + Math.abs(plan.moraleForecast) + ' 分</b></div>' +
+      '<div class="kvR"><span>过渡期效率估算</span><b>' + plan.forecastCurve.map(c => '第 ' + c.dayOffset + ' 天 ' + (c.effMod ? '少 ' + Math.abs(c.effMod) + ' 分' : '回升完')).join(' · ') + '</b></div>' +
+      '<div class="kvR"><span>已花咨询费 ' + _talentMoney(plan.consulting) + '</span><b>执行还要约 ' + _talentMoney(plan.execCostEst) + '，安抚补偿约 ' + _talentMoney(plan.compEst) + '（标准档）</b></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px"><select id="orgReorgComp" style="' + selStyle + '"><option value="lean">补偿省钱档（阻力大时有人会走）</option><option value="standard" selected>补偿标准档</option><option value="generous">补偿厚道档（士气稳）</option></select><button class="actBtn" data-org-reorg-exec="1">执行这份方案</button><button class="actBtn red" data-org-reorg-cancel="1">放弃方案</button></div>';
+  } else if (plan && plan.stage === '过渡期') {
+    reorgCard = '<div class="kvR"><span><b style="color:#FFD98A">' + plan.label + '</b> · 已执行</span><b>一共花了 ' + _talentMoney(plan.totalCost) + (plan.leaver ? ' · ' + plan.leaver + '已离职' : '') + '</b></div>' +
+      '<div class="kvR"><span>过渡期还剩 ' + Math.max(0, plan.reviewDay - gDay) + ' 天</span><b>' + fmtDate(plan.reviewDay) + ' 出复盘报告，对照当初的估算</b></div>';
+  } else {
+    reorgCard = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<select id="orgReorgKind" style="' + selStyle + '"><option value="merge">部门合并</option><option value="split">部门拆分</option><option value="layer">管理层级</option><option value="auth">授权额度</option><option value="kpi">考核制度</option></select>' +
+      '<select id="orgReorgA" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'cs') + '</select>' +
+      '<span style="font-weight:800;color:var(--mut)">到</span>' +
+      '<select id="orgReorgB" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'ops') + '</select>' +
+      '<input id="orgReorgName" placeholder="拆分时新中心名字" style="' + selStyle + ';min-width:170px">' +
+      '<button class="actBtn" data-org-reorg-design="1">请顾问定方案</button></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-weight:800;color:var(--mut);font-size:12px">层级方案改到</span><select id="orgReorgLayer" style="' + selStyle + '"><option value="2">2 层</option><option value="4">4 层</option></select>' +
+      '<span style="font-weight:800;color:var(--mut);font-size:12px">授权方案改到</span><select id="orgReorgAuth" style="' + selStyle + '">' + ORG_AUTH_TIERS.map(t => '<option value="' + t + '"' + (t === 150000 ? ' selected' : '') + '>' + _talentMoney(t) + '</option>').join('') + '</select>' +
+      '<span style="font-weight:800;color:var(--mut);font-size:12px">考核方案</span><select id="orgReorgKpi" style="' + selStyle + '">' + Object.keys(ORG_KPI_SCHEMES).map(k => '<option value="' + k + '">' + ORG_KPI_SCHEMES[k].name + '</option>').join('') + '</select>' +
+      '<select id="orgReorgCycle" style="' + selStyle + '">' + ORG_KPI_CYCLES.map(c => '<option value="' + c + '"' + (c === 90 ? ' selected' : '') + '>每 ' + c + ' 天</option>').join('') + '</select></div>' +
+      '<div style="' + note + '">合并是左边部门并入右边；拆分是从左边部门拆出新中心（先拆前两个岗位，想细选岗位用上面的部门拆分）；层级、授权只看左边部门；考核是全公司的事。定方案先花咨询费 ' + _talentMoney(ORG_PARAMS.reorgConsultBase) + ' 起，顾问会摸清大家的阻力与士气、算过渡期效率怎么走，方案摆在面前再决定执行不执行，放弃了咨询费不退。</div>';
+  }
+  const reports = o && o.reorgReports && o.reorgReports.length
+    ? o.reorgReports.slice(0, 3).map(r => '<div class="kvR"><span>' + fmtDate(r.day) + ' 复盘 · ' + r.label + '</span><b>花了 ' + _talentMoney(r.totalCost) + ' · 满意度 ' + r.satBefore + ' → ' + r.satAfter + ' · ' + r.verdict + '</b></div>').join('')
+    : '';
+  return '<div class="miniCard glass"><h4>管理层级与授权额度</h4>' + layerRows +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><select id="orgLayerDept" style="' + selStyle + '">' + _orgDeptOptions(['ceo'], 'ops') + '</select>' +
+    '<select id="orgLayerTarget" style="' + selStyle + '"><option value="2">撤到 2 层</option><option value="3">回到 3 层</option><option value="4">加到 4 层</option></select>' +
+    '<button class="actBtn" data-org-layer="1">调整层级</button>' +
+    '<select id="orgAuthTarget" style="' + selStyle + '">' + ORG_AUTH_TIERS.map(t => '<option value="' + t + '"' + (t === 150000 ? ' selected' : '') + '>授权 ' + _talentMoney(t) + '</option>').join('') + '</select>' +
+    '<button class="actBtn" data-org-auth="1">调整授权</button></div>' +
+    '<div style="' + note + '">现行每个中心 3 层（总监—副总监—经理主管）、总监能拍板 ' + _talentMoney(ORG_PARAMS.authDefault) + ' 以内的事。撤到 2 层拍板约 1 天、效率 +2 分、月预算省下副总监层的管理开支，但副总监改任经理、总监直管、经理负荷上升，安抚补偿 ' + _talentMoney(ORG_PARAMS.layerDownBase) + ' 起；加到 4 层多一位副总监分担并涨薪，大部门不拖慢、小部门多一道手效率 −1 分。层级一次只动一层，磨合 ' + ORG_PARAMS.layerDays + ' 天。授权下放到 ¥15 万或 ¥50 万，额度内的花钱审批总监批了就生效、部门效率 +1 分，但审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查，虚报浪费查出来真扣现金；收回到 ¥2 万，超额度的事多过 CEO 一道、效率 −1 分，花钱更稳。调整授权花费 ' + _talentMoney(ORG_PARAMS.authCost) + '。审计风控中心查账不花钱，不给它下放额度。</div>' + authStats + '</div>' +
+    '<div class="miniCard glass"><h4>考核制度</h4>' +
+    '<div class="kvR"><span>现在是「<b style="color:#FFD98A">' + kpi.schemeName + '</b>」，每 ' + kpi.cycle + ' 天结算一轮</span><b>' + (kpi.custom ? '下一轮 ' + fmtDate(kpi.nextDay) + ' 结算，已结算 ' + kpi.runs + ' 轮' : '还没动过，是开局的定法') + '</b></div>' + kpiLast +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px"><select id="orgKpiScheme" style="' + selStyle + '">' + Object.keys(ORG_KPI_SCHEMES).map(k => '<option value="' + k + '"' + (k === kpi.scheme ? ' selected' : '') + '>' + ORG_KPI_SCHEMES[k].name + '</option>').join('') + '</select>' +
+    '<select id="orgKpiCycle" style="' + selStyle + '">' + ORG_KPI_CYCLES.map(c => '<option value="' + c + '"' + (c === kpi.cycle ? ' selected' : '') + '>每 ' + c + ' 天结算</option>').join('') + '</select>' +
+    '<button class="actBtn" data-org-kpi="1">定下新考核</button></div>' +
+    '<div style="' + note + '">业绩冲刺最看绩效与能力，奖金最厚、部门效率 +1 分，末两成士气跌得也最狠；质量服务看重满意度与稳重，效率 +1 分、士气跌得轻；成本管控盯着高薪低产，奖金最薄；均衡考核三头兼顾。到期真结算：绩效按方案重排，前两成发奖金（从现金里扣）、末两成士气受影响。每 30 天结算奖金付得勤、填表也烦，效率 −1 分；每 180 天才结算，绩效跟不上近况。换方案花费 ' + _talentMoney(ORG_PARAMS.kpiCost) + '。</div></div>' +
+    '<div class="miniCard glass"><h4>组织重组</h4>' + reorgCard + reports + '</div>';
+}
+function orgReformBind(B) {
+  const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
+  const rerender = () => renderSection('hr', '组织编制');
+  B.querySelectorAll('[data-org-layer]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetLayerCheck(val('#orgLayerDept'), +val('#orgLayerTarget'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '管理层级从 ' + chk.from + ' 层调整到 ' + chk.target + ' 层？\n涉及 ' + chk.affected + ' 位经理主管，花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgSetLayer(val('#orgLayerDept'), +val('#orgLayerTarget'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '已调整到 ' + r.target + ' 层，拍板约 ' + r.decisionDays + ' 天，磨合 ' + r.days + ' 天。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-auth]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetAuthCheck(val('#orgLayerDept'), +val('#orgAuthTarget'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '总监授权额度从 ' + _talentMoney(chk.from) + ' 调整到 ' + _talentMoney(chk.limit) + '？\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣。' + (chk.limit > chk.from ? '额度内的花钱审批总监批了就生效，审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查，虚报浪费真扣现金。' : '超额度的事要多过 CEO 一道。'))) return;
+    const r = orgSetAuth(val('#orgLayerDept'), +val('#orgAuthTarget'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '授权额度已调整到 ' + _talentMoney(r.limit) + '。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-kpi]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetKpiCheck(val('#orgKpiScheme'), +val('#orgKpiCycle'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('考核改成「' + chk.schemeName + '」，每 ' + chk.cycle + ' 天结算一轮？\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；到期按新方案重排绩效，前两成发奖金、末两成士气受影响。')) return;
+    const r = orgSetKpi(val('#orgKpiScheme'), +val('#orgKpiCycle'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 考核已改成「' + r.schemeName + '」，' + fmtDate(r.nextDay) + ' 第一轮结算。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-design]').forEach(b => b.addEventListener('click', () => {
+    const kind = val('#orgReorgKind'), a = val('#orgReorgA'), bb = val('#orgReorgB');
+    let params = {};
+    if (kind === 'merge') params = { fromId: a, intoId: bb };
+    else if (kind === 'split') params = { deptId: a, name: val('#orgReorgName'), positions: ((typeof DEPT_POS !== 'undefined' && DEPT_POS[a]) || []).slice(0, 2).map(p => p[0]) };
+    else if (kind === 'layer') params = { deptId: a, target: +val('#orgReorgLayer') };
+    else if (kind === 'auth') params = { deptId: a, limit: +val('#orgReorgAuth') };
+    else params = { scheme: val('#orgReorgKpi'), cycle: +val('#orgReorgCycle') };
+    if (!_talentConfirm('请外部顾问定这份重组方案？\n咨询费 ' + _talentMoney(ORG_PARAMS.reorgConsultBase) + ' 起，现在就从现金里扣；顾问摸清阻力与士气、算好过渡期效率，方案摆出来再决定执行不执行，放弃了咨询费不退。')) return;
+    const r = orgReorgDesign(kind, params);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 方案定好了：' + r.plan.label + '，阻力 ' + r.resistance + ' 分，先看清再执行。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-exec]').forEach(b => b.addEventListener('click', () => {
+    const o = _orgState(false);
+    if (!o || !o.reorg) { toastMsg('现在没有待执行的重组方案。'); return; }
+    if (!_talentConfirm('执行「' + o.reorg.label + '」？\n补偿与调整花费现在就从现金里扣，过渡期效率先降后升，期满出复盘报告。')) return;
+    const r = orgReorgExecute(val('#orgReorgComp') || 'standard');
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 已执行：' + r.label + '，一共花了 ' + _talentMoney(r.totalCost) + '，' + fmtDate(r.reviewDay) + ' 出复盘。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-cancel]').forEach(b => b.addEventListener('click', () => {
+    const r = orgReorgCancel();
+    toastMsg(r.ok ? '已放弃「' + r.label + '」，咨询费 ' + _talentMoney(r.consulting) + ' 不退。' : r.reason);
+    if (r.ok) rerender();
+  }));
 }
 function orgAdjustHTML() {
   seedTalent(); orgEnsure();
@@ -1076,7 +1717,7 @@ function orgAdjustHTML() {
       const opts = ['<option value="board"' + (boss === 'board' ? ' selected' : '') + '>董事会</option>'].concat(DEPTS.filter(x => x.id !== d.id && x.id !== 'aud').map(x => '<option value="' + x.id + '"' + (boss === x.id ? ' selected' : '') + '>' + x.name + '</option>')).join('');
       return '<div class="kvR"><span>' + d.name + ' · 现在向<b style="color:#FFD98A">' + orgBossName(boss) + '</b>汇报</span><span style="display:inline-flex;gap:6px;align-items:center"><select data-org-boss="' + d.id + '" style="' + selStyle + ';padding:5px">' + opts + '</select><button class="actBtn" data-org-report="' + d.id + '">调整</button></span></div>';
     }).join('') +
-    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>';
+    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>' + orgReformHTML();
 }
 function orgAdjustBind(B) {
   const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
@@ -1114,6 +1755,7 @@ function orgAdjustBind(B) {
     toastMsg('✔ ' + r.dept + '已改向' + r.bossName + '汇报，对接磨合 ' + r.days + ' 天。');
     renderSection('hr', '组织编制');
   }));
+  orgReformBind(B);
 }
 /* ================= 人才管理（升级） ================= */
 function secHR(B, tab) {

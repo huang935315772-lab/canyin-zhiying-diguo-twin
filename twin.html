@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.38）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.39）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -2927,7 +2927,9 @@ function hqOrg(B) {
     const boss = (typeof orgReportOf === 'function') ? orgReportOf(d.id) : (d.id === 'aud' ? 'board' : 'ceo');
     const bossTxt = boss === 'ceo' ? '' : ' · 向' + ((typeof orgBossName === 'function') ? orgBossName(boss) : '董事会') + '汇报';
     const vac = (typeof _orgState === 'function' && _orgState(false) && _orgState(false).vacancies[d.id]) ? ' · 总监空缺' : '';
-    return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + '</small></div>';
+    const layer = (typeof orgLayerOf === 'function' && orgLayerOf(d.id) !== 3) ? ' · ' + orgLayerOf(d.id) + ' 层' : '';
+    const auth = (typeof orgAuthOf === 'function' && d.id !== 'aud' && orgAuthOf(d.id) !== 50000) ? ' · 授权 ¥' + (orgAuthOf(d.id) / 10000) + ' 万' : '';
+    return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + layer + auth + '</small></div>';
   };
   B.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + DEPTS.length + ' 大中心</h4><div class="orgTree">' +
     '<div class="orgNode gold">创始人 · 陈默<small>持股 68% · 董事长</small></div><div class="orgLink"></div>' +
@@ -2935,9 +2937,10 @@ function hqOrg(B) {
     '<div class="orgRow">' + rest.slice(0, half).map(node).join('') + '</div><div style="height:8px"></div>' +
     '<div class="orgRow">' + rest.slice(half).map(node).join('') + '</div><div class="orgLink"></div>' +
     '<div class="orgRow">' + [['华南大区', '广州 8 店 · 深圳 3 店'], ['华东大区', '上海 6 店 · 杭州筹备'], ['华北大区', '北京 5 店']].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办。</div></div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办，管理层级、授权额度、考核制度与组织重组也在那里定。</div></div>';
 }
 function hqApprovals(B) {
+  if (typeof orgAuthTick === 'function') { try { orgAuthTick(); } catch (err) {} }
   renderAppr(B);
 }
 /* 打开某部门工作台的指定模块（供竞品情报「去看菜品」「去看选址」等直达按钮用；
@@ -4862,20 +4865,43 @@ var ORG_PARAMS = {
   reportCost: 10000, reportDays: 14, reportPenalty: 3, spanFree: 4, spanCap: 4,
   succMinAbility: 65, succAutoReady: 60, succSalaryRate: 1.2,
   vacancyEffPenalty: 8, vacancyLossRate: 0.01, appointCost: 5000,
+  /* v2.39 组织变革深化：层级/授权/考核/重组，默认全为现行口径 */
+  layerDefault: 3, layerDownBase: 10000, layerDownPerHead: 4000,
+  layerUpBase: 20000, layerUpPerHead: 2000, layerDays: 21, layerPenalty: 3,
+  authDefault: 50000, authCost: 8000, authReviewDays: 30,
+  kpiCost: 15000, reorgConsultBase: 30000, reorgConsultPerHead: 500,
 };
+var ORG_AUTH_TIERS = [20000, 50000, 150000, 500000];
+var ORG_KPI_SCHEMES = {
+  balanced: { name: '均衡考核', bonusRate: 0.08, effMod: 0 },
+  growth: { name: '业绩冲刺', bonusRate: 0.15, effMod: 1 },
+  quality: { name: '质量服务', bonusRate: 0.10, effMod: 1 },
+  cost: { name: '成本管控', bonusRate: 0.05, effMod: 0 },
+};
+var ORG_KPI_CYCLES = [30, 90, 180];
 function _orgState(create) {
   try {
     if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
     let o = GAME.state.employees.org;
     if (!o || typeof o !== 'object') {
       if (!create) return null;
-      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [] };
+      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [],
+        layers: {}, layerMoved: {}, layerBudgetDelta: {}, auth: {}, authSince: {},
+        authStats: { skipped: 0, savedDays: 0, riskLoss: 0, reviews: 0 }, kpi: null, reorg: null, reorgReports: [] };
       GAME.state.employees.org = o;
       return o;
     }
     if (!o.merged) o.merged = {}; if (!o.splits) o.splits = {}; if (!o.reports) o.reports = {};
     if (!o.succ) o.succ = {}; if (!Array.isArray(o.transitions)) o.transitions = [];
     if (!o.vacancies) o.vacancies = {}; if (!Array.isArray(o.history)) o.history = [];
+    /* v2.39 懒补齐：旧档没有这些键即现行层级/授权/考核，数字不变 */
+    if (!o.layers) o.layers = {}; if (!o.layerMoved) o.layerMoved = {};
+    if (!o.layerBudgetDelta) o.layerBudgetDelta = {};
+    if (!o.auth) o.auth = {}; if (!o.authSince) o.authSince = {};
+    if (!o.authStats) o.authStats = { skipped: 0, savedDays: 0, riskLoss: 0, reviews: 0 };
+    if (!('kpi' in o)) o.kpi = null;
+    if (!('reorg' in o)) o.reorg = null;
+    if (!Array.isArray(o.reorgReports)) o.reorgReports = [];
     if (typeof o.seq !== 'number') o.seq = 0;
     if (typeof o.lastDay !== 'number') o.lastDay = gDay;
     return o;
@@ -4956,6 +4982,19 @@ function orgEffMod(d) {
       const be = (typeof bd.eff === 'number') ? bd.eff : 88;
       mod += be >= 90 ? 2 : be < 85 ? -2 : 0;
     }
+  }
+  /* v2.39：层级少拍板快、层级多多一道手（大部门有人分担不扣）；
+   * 授权下放少等审批、收回事事上报；考核方案与周期同理。
+   * 默认 3 层 / 授权 ¥5 万 / 均衡考核 90 天恒为 0。 */
+  const layer = (o.layers && o.layers[d.id]) || ORG_PARAMS.layerDefault;
+  if (layer === 2) mod += 2;
+  else if (layer === 4 && (d.hc || 0) < 24) mod -= 1;
+  const auth = (o.auth && o.auth[d.id]) || ORG_PARAMS.authDefault;
+  if (auth > ORG_PARAMS.authDefault) mod += 1;
+  else if (auth < ORG_PARAMS.authDefault) mod -= 1;
+  if (o.kpi && ORG_KPI_SCHEMES[o.kpi.scheme]) {
+    mod += ORG_KPI_SCHEMES[o.kpi.scheme].effMod;
+    if (o.kpi.cycle === 30) mod -= 1;
   }
   return mod;
 }
@@ -5227,13 +5266,618 @@ function orgDayTick() {
       logFlow('任免', d.name + '总监空缺第 ' + (gDay - vac.sinceDay) + ' 天，没人拍板耽误的事损失 ' + _talentMoney(amount) + '（累计 ' + _talentMoney(vac.totalLoss) + '）');
     }
   });
+  /* v2.39 日界：授权审批生效与抽查、考核到期结算、重组过渡采样与复盘 */
+  try { orgAuthTick(); } catch (err) {}
+  try { orgKpiTick(); } catch (err) {}
+  try { orgReorgTick(); } catch (err) {}
   o.lastDay = gDay;
+}
+/* ================= 组织变革深化（v2.39） =================
+ * ① 管理层级：每个中心现行 3 层（总监—副总监—经理主管）。撤到
+ *    2 层拍板快一截、月预算省下副总监层的管理开支，但副总监改任
+ *    经理、总监直管、经理负荷
+ *    上升；加到 4 层多一位副总监分担，大部门不拖慢、小部门多一道手。
+ * ② 授权额度：现行总监能拍板 ¥5 万以内的事。下放到 ¥15 万/¥50 万，
+ *    额度内的花钱审批总监批了就生效、不再等财务与 CEO；收回到
+ *    ¥2 万，连 ¥5 万以内的也要 CEO 再看一眼。额度放得越大，审计
+ *    每 30 天抽查时查出的虚报浪费越多，真金白银扣现金。
+ * ③ 考核制度：方案（均衡/业绩冲刺/质量服务/成本管控）与周期
+ *    （30/90/180 天）到期真结算——绩效按方案重新排布，前两成发
+ *    奖金（真扣现金）、士气涨，末两成士气跌；周期越短奖金付得
+ *    越勤、填表越烦，周期越长绩效越跟不上近况。
+ * ④ 组织重组：先定方案（请咨询、摸清阻力与士气、算过渡期效率
+ *    曲线），再发补偿执行（合并/拆分/层级/授权/考核都走各自的
+ *    真账），过渡期逐日记录效率，期满出复盘报告对照当初的估算。
+ * 全部状态挂 employees.org 懒补齐，默认开局与 v2.38 数字一致。 */
+function orgLayerOf(deptId) {
+  const o = _orgState(false);
+  return (o && o.layers && o.layers[deptId]) || ORG_PARAMS.layerDefault;
+}
+function orgDecisionDays(deptId) {
+  const layer = orgLayerOf(deptId);
+  return layer === 2 ? 1 : layer === 4 ? 3 : 2;
+}
+function _orgManagers(deptId) {
+  return deptEmps(deptId).filter(e => ['经理', '主管', '副总监', '办公室副主任'].includes(e.level));
+}
+function orgSetLayerCheck(deptId, target) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室就这么几个人，层级不动。' };
+  target = Math.round(+target);
+  if (![2, 3, 4].includes(target)) return { ok: false, reason: '管理层级只能是 2 层、3 层或 4 层。' };
+  const from = orgLayerOf(deptId);
+  if (target === from) return { ok: false, reason: d.name + '现在就是 ' + from + ' 层，不用调整。' };
+  if (Math.abs(target - from) > 1) return { ok: false, reason: '一次只调整一层，先从 ' + from + ' 层走到 ' + (from + Math.sign(target - from)) + ' 层，稳住了再说。' };
+  const mgrs = _orgManagers(deptId);
+  const down = target < from;
+  const cost = down
+    ? ORG_PARAMS.layerDownBase + mgrs.length * ORG_PARAMS.layerDownPerHead
+    : ORG_PARAMS.layerUpBase + mgrs.length * ORG_PARAMS.layerUpPerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，把' + d.name + '从 ' + from + ' 层调整到 ' + target + ' 层要花 ' + _talentMoney(cost) + '（' + (down ? '安抚补偿与交接' : '新设岗位与交接') + '），还差 ' + _talentMoney(cost - _orgCash()) + '。', dept: d, from, target, cost, affected: mgrs.length };
+  return { ok: true, dept: d, from, target, cost, affected: mgrs.length, days: ORG_PARAMS.layerDays, penalty: ORG_PARAMS.layerPenalty };
+}
+function orgSetLayer(deptId, target) {
+  const chk = orgSetLayerCheck(deptId, target);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '管理层级 ' + chk.from + ' 层改 ' + chk.target + ' 层')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，层级没改成。' };
+  const o = _orgState(true), d = chk.dept, es = deptEmps(deptId);
+  const moved = [];
+  let budgetDelta = 0;
+  if (chk.from === 3 && chk.target === 2) {
+    /* 撤掉副总监这一层：副总监改任经理，总监直管经理主管 */
+    es.filter(e => e.level === '副总监' || e.level === '办公室副主任').forEach(e => {
+      e._layerFrom = e.level; e.level = '经理'; moved.push(e.id);
+    });
+    _orgMorale(_orgManagers(deptId), -4, 5, 6);
+    budgetDelta = -0.3;
+  } else if (chk.from === 2 && chk.target === 3) {
+    const ids = (o.layerMoved[deptId] || {}).ids || [];
+    es.filter(e => ids.includes(e.id)).forEach(e => {
+      if (e._layerFrom) e.level = e._layerFrom;
+      delete e._layerFrom;
+      moved.push(e.id);
+    });
+    _orgMorale(es.filter(e => moved.includes(e.id)), 3, -3, -4);
+    budgetDelta = 0;
+  } else if (chk.from === 3 && chk.target === 4) {
+    const cands = es.filter(e => e.level === '经理').sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf)).slice(0, 2);
+    const pool = cands.length ? cands : es.filter(e => ['主管', '资深', '高级'].includes(e.level)).sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf)).slice(0, 2);
+    pool.forEach(e => {
+      moved.push(e.id);
+      e._layerFrom = e.level; e._layerSalary = e.salary;
+      e.level = e.level === '经理' ? '副总监' : '经理';
+      e.salary = Math.round(e.salary * 1.08 / 100) * 100;
+    });
+    _orgMorale(pool, 3, -2, -5);
+    budgetDelta = 0.4;
+  } else if (chk.from === 4 && chk.target === 3) {
+    const ids = (o.layerMoved[deptId] || {}).ids || [];
+    es.filter(e => ids.includes(e.id)).forEach(e => {
+      moved.push(e.id);
+      if (e._layerFrom) e.level = e._layerFrom;
+      if (e._layerSalary) e.salary = e._layerSalary;
+      delete e._layerFrom; delete e._layerSalary;
+    });
+    _orgMorale(es.filter(e => moved.includes(e.id)), -3, 3, 4);
+    budgetDelta = 0;
+  }
+  const oldDelta = o.layerBudgetDelta[deptId] || 0;
+  d.budget = Math.round((d.budget + budgetDelta - oldDelta) * 10) / 10;
+  o.layerBudgetDelta[deptId] = budgetDelta;
+  o.layers[deptId] = chk.target;
+  o.layerMoved[deptId] = { ids: moved, from: chk.from, target: chk.target, day: gDay };
+  d._x = null;
+  _orgTransition(o, deptId, 'layer', ORG_PARAMS.layerDays, ORG_PARAMS.layerPenalty, '层级调整后的磨合');
+  const text = d.name + '管理层级从 ' + chk.from + ' 层调整到 ' + chk.target + ' 层：' + moved.length + ' 位同事的职级跟着变，月预算 ' + (budgetDelta < 0 ? '省下 ¥' + Math.abs(budgetDelta) + ' 万管理开支' : budgetDelta > 0 ? '多出 ¥' + budgetDelta + ' 万管理开支' : '回到原数') + '，往后拍板约 ' + orgDecisionDays(deptId) + ' 天，花费 ' + _talentMoney(chk.cost) + '，磨合 ' + ORG_PARAMS.layerDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', d.name + '管理层级改 ' + chk.target + ' 层', text, -chk.cost); } catch (err) {}
+  if (typeof feedAdd === 'function') { try { feedAdd(d.name, leadName(d), d.name + '从今天起按 ' + chk.target + ' 层管事，找谁拍板先认清新层级', '人事'); } catch (err) {} }
+  return { ok: true, dept: d.name, from: chk.from, target: chk.target, cost: chk.cost, affected: moved.length, budgetDelta, decisionDays: orgDecisionDays(deptId), days: ORG_PARAMS.layerDays, effMod: orgEffMod(d) };
+}
+function orgAuthOf(deptId) {
+  const o = _orgState(false);
+  return (o && o.auth && o.auth[deptId]) || ORG_PARAMS.authDefault;
+}
+function orgApprovalRoute(deptId, amount) {
+  const limit = orgAuthOf(deptId);
+  const days = orgDecisionDays(deptId);
+  if (amount <= limit) return { withinAuth: true, limit, steps: 1, days, finalBy: '部门总监' };
+  if (amount <= 50000) return { withinAuth: false, limit, steps: 3, days: days + 2, finalBy: 'CEO' };
+  if (amount <= 500000) return { withinAuth: false, limit, steps: 3, days: days + 2, finalBy: 'CEO' };
+  return { withinAuth: false, limit, steps: 4, days: days + 3, finalBy: '董事会' };
+}
+function orgSetAuthCheck(deptId, limit) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室本来就是最后一道，授权额度不用给它定。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心是查账的，给它下放花钱的额度就查不了自己了。' };
+  limit = Math.round(+limit);
+  if (!ORG_AUTH_TIERS.includes(limit)) return { ok: false, reason: '授权额度只能定 ¥2 万、¥5 万、¥15 万或 ¥50 万四档。' };
+  const from = orgAuthOf(deptId);
+  if (limit === from) return { ok: false, reason: d.name + '总监现在就能拍板 ' + _talentMoney(from) + ' 以内的事，不用调整。' };
+  if (_orgCash() < ORG_PARAMS.authCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，调整授权要发文、培训、改审批名单，花费 ' + _talentMoney(ORG_PARAMS.authCost) + '，还差 ' + _talentMoney(ORG_PARAMS.authCost - _orgCash()) + '。', dept: d, from, limit, cost: ORG_PARAMS.authCost };
+  return { ok: true, dept: d, from, limit, cost: ORG_PARAMS.authCost };
+}
+function orgSetAuth(deptId, limit) {
+  const chk = orgSetAuthCheck(deptId, limit);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '授权额度 ' + _talentMoney(chk.from) + ' 改 ' + _talentMoney(chk.limit))) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，授权没改成。' };
+  const o = _orgState(true), d = chk.dept;
+  o.auth[deptId] = chk.limit;
+  o.authSince[deptId] = gDay;
+  if (chk.limit > chk.from) _orgMorale(deptEmps(deptId), 2, -1, 0);
+  else _orgMorale(deptEmps(deptId), -3, 2, 0);
+  const text = d.name + '总监的授权额度从 ' + _talentMoney(chk.from) + ' 调整到 ' + _talentMoney(chk.limit) + '：' + (chk.limit > chk.from ? '额度内的花钱审批总监批了就生效，不再等财务与 CEO，部门少等一截；额度放得大，审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查一次，虚报浪费查出来真扣现金' : '超过额度的事要多过 CEO 一道，部门效率先慢一截，换来花钱更稳') + '，花费 ' + _talentMoney(chk.cost);
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', d.name + '授权额度改 ' + _talentMoney(chk.limit), text, -chk.cost); } catch (err) {}
+  return { ok: true, dept: d.name, from: chk.from, limit: chk.limit, cost: chk.cost, effMod: orgEffMod(d) };
+}
+/* 授权在审批单上真生效：下放的额度内总监批完即通过；收回后
+ * 超额度的单子补一道 CEO。默认 ¥5 万时两条都不触发，零变化。 */
+function orgAuthTick() {
+  const o = _orgState(false);
+  if (!o || typeof APPR === 'undefined' || !Array.isArray(APPR)) return { skipped: 0, added: 0 };
+  let skipped = 0, added = 0;
+  APPR.forEach(a => {
+    if (!a || a.status !== '待审批' || !a.money || !a.amount) return;
+    if (a.type === '重大投资' || a.capitalChannelId || a.brandId) return;
+    const d = DEPTS.find(x => x.name === a.dept);
+    if (!d || d.id === 'ceo' || d.id === 'aud') return;
+    const limit = orgAuthOf(d.id);
+    if (limit > ORG_PARAMS.authDefault && a.amount > ORG_PARAMS.authDefault && a.amount <= limit) {
+      const first = (a.levels || [])[0];
+      if (!first || first.status !== 'done') return;
+      (a.levels || []).forEach(l => {
+        if (l.status !== 'done') { l.status = 'done'; l.opinion = '在' + d.name + '总监授权额度（' + _talentMoney(limit) + '）内，总监批准即生效'; l.time = (typeof gameTimeStr === 'function') ? gameTimeStr() : ''; }
+      });
+      a.status = '已批准';
+      a.history = a.history || [];
+      a.history.push({ time: (typeof gameTimeStr === 'function') ? gameTimeStr() : '', who: leadName(d) + '（' + d.name + '）', action: '授权内批准', opinion: '金额 ' + _talentMoney(a.amount) + ' 在总监授权额度内，不再等财务与 CEO' });
+      o.authStats.skipped++;
+      o.authStats.savedDays += 2;
+      skipped++;
+      logFlow('审批', '「' + a.title + '」' + _talentMoney(a.amount) + ' 在' + d.name + '总监授权额度内，批准即生效，少等财务与 CEO 两道');
+    } else if (limit < ORG_PARAMS.authDefault && a.amount > limit && a.amount <= ORG_PARAMS.authDefault) {
+      if ((a.levels || []).some(l => l.role === 'CEO')) return;
+      a.levels.push({ role: 'CEO', name: '创始人', limit: '≤¥500 万', status: 'wait', opinion: '', time: '' });
+      added++;
+      logFlow('审批', '「' + a.title + '」' + _talentMoney(a.amount) + ' 超出' + d.name + '总监收回后的授权额度（' + _talentMoney(limit) + '），补一道 CEO 审批');
+    }
+  });
+  /* 额度放大的代价：审计每 30 天抽查，虚报浪费按额度与部门
+   * 底子（效率、总监能力）算，真扣现金。 */
+  Object.keys(o.auth || {}).forEach(deptId => {
+    const limit = o.auth[deptId];
+    if (limit <= ORG_PARAMS.authDefault) return;
+    const since = o.authSince[deptId] || gDay;
+    const periods = Math.floor((gDay - since) / ORG_PARAMS.authReviewDays);
+    const doneKey = deptId + 'Reviews';
+    o.authStats[doneKey] = o.authStats[doneKey] || 0;
+    if (periods <= o.authStats[doneKey]) return;
+    const d = deptById(deptId);
+    if (!d) return;
+    o.authStats[doneKey] = periods;
+    o.authStats.reviews++;
+    const lead = deptEmps(deptId).find(e => e.level === '总监');
+    let rate = 0.02;
+    if ((typeof deptEffLive === 'function' ? deptEffLive(d) : d.eff) < 88) rate += 0.02;
+    if (!lead || lead.ability < 80) rate += 0.02;
+    let h = 0; const s = deptId + '|' + periods;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997;
+    const loss = Math.round(limit * rate * (0.5 + (h % 100) / 100));
+    if (loss > 0 && _orgSpend(loss, '授权抽查损失：' + d.name)) {
+      o.authStats.riskLoss += loss;
+      const text = '审计抽查' + d.name + '授权额度内的花销，查出虚报与浪费 ' + _talentMoney(loss) + '，已从现金里扣回（累计抽查损失 ' + _talentMoney(o.authStats.riskLoss) + '）；额度放得越大，这笔账越要盯紧';
+      _orgHistory(o, text);
+      logFlow('审计', text);
+      if (typeof feedAdd === 'function') { try { feedAdd('审计风控中心', leadName(deptById('aud') || d), '抽查' + d.name + '授权花销，查出虚报浪费 ' + _talentMoney(loss), '审计'); } catch (err) {} }
+    }
+  });
+  return { skipped, added };
+}
+/* ---- 考核制度 ---- */
+function orgKpiView() {
+  const o = _orgState(false);
+  if (!o || !o.kpi) return { scheme: 'balanced', schemeName: '均衡考核', cycle: 90, custom: false, nextDay: null, lastRun: null, runs: 0 };
+  return {
+    scheme: o.kpi.scheme, schemeName: (ORG_KPI_SCHEMES[o.kpi.scheme] || {}).name || o.kpi.scheme,
+    cycle: o.kpi.cycle, custom: true, sinceDay: o.kpi.sinceDay,
+    nextDay: o.kpi.lastRunDay + o.kpi.cycle, lastRun: o.kpi.lastRun || null, runs: o.kpi.runs || 0,
+  };
+}
+function orgSetKpiCheck(scheme, cycle) {
+  seedTalent(); orgEnsure();
+  if (!ORG_KPI_SCHEMES[scheme]) return { ok: false, reason: '考核方案只有均衡考核、业绩冲刺、质量服务、成本管控四种。' };
+  cycle = Math.round(+cycle);
+  if (!ORG_KPI_CYCLES.includes(cycle)) return { ok: false, reason: '考核周期只能定 30 天、90 天或 180 天。' };
+  const cur = orgKpiView();
+  if (cur.custom && cur.scheme === scheme && cur.cycle === cycle) return { ok: false, reason: '现在就是「' + cur.schemeName + ' · 每 ' + cycle + ' 天结算」，不用重复定。' };
+  if (_orgCash() < ORG_PARAMS.kpiCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，换考核方案要宣贯、培训、改打分表，花费 ' + _talentMoney(ORG_PARAMS.kpiCost) + '，还差 ' + _talentMoney(ORG_PARAMS.kpiCost - _orgCash()) + '。', scheme, cycle, cost: ORG_PARAMS.kpiCost };
+  return { ok: true, scheme, schemeName: ORG_KPI_SCHEMES[scheme].name, cycle, cost: ORG_PARAMS.kpiCost, fromName: cur.schemeName, fromCycle: cur.cycle };
+}
+function orgSetKpi(scheme, cycle) {
+  const chk = orgSetKpiCheck(scheme, cycle);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：考核改「' + chk.schemeName + '」每 ' + chk.cycle + ' 天结算')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，考核没改成。' };
+  const o = _orgState(true);
+  o.kpi = { scheme, cycle, sinceDay: gDay, lastRunDay: gDay, runs: 0, lastRun: null };
+  const mood = { growth: [-2, 3], quality: [2, -1], cost: [-3, 2], balanced: [1, 0] }[scheme];
+  _orgMorale(EMP.slice(), mood[0], mood[1], 0);
+  const text = '考核改成「' + chk.schemeName + '」，每 ' + cycle + ' 天结算一轮（原来「' + chk.fromName + ' · 每 ' + chk.fromCycle + ' 天」）：到期按新方案重排绩效，前两成发奖金、末两成士气受影响，花费 ' + _talentMoney(chk.cost) + '，第一轮 ' + fmtDate(gDay + cycle) + ' 结算';
+  _orgHistory(o, text);
+  logFlow('考核', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', '考核改「' + chk.schemeName + '」', text, -chk.cost); } catch (err) {}
+  return { ok: true, scheme, schemeName: chk.schemeName, cycle, cost: chk.cost, nextDay: gDay + cycle };
+}
+function _orgKpiScore(e, scheme) {
+  const sat = (typeof e.satisfaction === 'number') ? e.satisfaction : 72;
+  const stress = (typeof e.stress === 'number') ? e.stress : 50;
+  if (scheme === 'growth') return e.perf * 0.65 + e.ability * 0.35 + ((e.workload || 85) > 100 ? 3 : 0);
+  if (scheme === 'quality') return e.perf * 0.35 + e.ability * 0.35 + sat * 0.30 - Math.max(0, stress - 70) * 0.2;
+  if (scheme === 'cost') return e.perf * 0.5 + e.ability * 0.3 + sat * 0.2 - Math.max(-3, Math.min(3, (e.salary - 10000) / 2000));
+  return e.perf * 0.45 + e.ability * 0.35 + sat * 0.20;
+}
+function _orgPerfStats() {
+  const n = Math.max(1, EMP.length);
+  return {
+    avg: Math.round(EMP.reduce((s, e) => s + e.perf, 0) / n * 10) / 10,
+    excellentPct: Math.round(EMP.filter(e => e.perf >= 85).length / n * 100),
+    lowPct: Math.round(EMP.filter(e => e.perf < 70).length / n * 100),
+  };
+}
+/* 到期结算一轮：绩效按方案重排、奖金真扣、士气分化 */
+function orgKpiRun() {
+  const o = _orgState(false);
+  if (!o || !o.kpi || !EMP || !EMP.length) return null;
+  const scheme = o.kpi.scheme, cycle = o.kpi.cycle;
+  const before = _orgPerfStats();
+  const factor = cycle === 30 ? 0.35 : cycle === 180 ? 0.30 : 0.50;
+  const scored = EMP.map(e => ({ e, score: _orgKpiScore(e, scheme) })).sort((a, b) => b.score - a.score);
+  scored.forEach(({ e, score }) => {
+    e.perf = Math.max(40, Math.min(98, Math.round(e.perf + (score - e.perf) * factor)));
+  });
+  const topN = Math.max(1, Math.round(EMP.length * 0.2));
+  const top = scored.slice(0, topN).map(x => x.e);
+  const bottom = scored.slice(-topN).map(x => x.e);
+  const middle = scored.slice(topN, -topN).map(x => x.e);
+  const bonusDue = top.reduce((s, e) => s + Math.round(e.salary * ORG_KPI_SCHEMES[scheme].bonusRate), 0);
+  const bonusPaid = bonusDue > 0 && _orgSpend(bonusDue, '考核奖金：「' + ORG_KPI_SCHEMES[scheme].name + '」前两成') ? bonusDue : 0;
+  _orgMorale(top, bonusPaid ? 4 : -2, -2, 0);
+  _orgMorale(middle, 1, cycle === 30 ? 2 : 0, 0);
+  _orgMorale(bottom, scheme === 'quality' ? -2 : scheme === 'growth' ? -6 : -4, scheme === 'growth' ? 6 : 4, 0);
+  const after = _orgPerfStats();
+  const run = {
+    day: gDay, scheme, schemeName: ORG_KPI_SCHEMES[scheme].name, cycle,
+    avgBefore: before.avg, avgAfter: after.avg,
+    excellentBefore: before.excellentPct, excellentAfter: after.excellentPct,
+    lowBefore: before.lowPct, lowAfter: after.lowPct,
+    topCount: top.length, bonusDue, bonusPaid,
+    topNames: top.slice(0, 3).map(e => e.name),
+  };
+  o.kpi.lastRun = run;
+  o.kpi.lastRunDay = gDay;
+  o.kpi.runs = (o.kpi.runs || 0) + 1;
+  const text = '「' + run.schemeName + '」考核结算：平均绩效 ' + before.avg + ' → ' + after.avg + ' 分，优秀（85 分以上）占 ' + before.excellentPct + '% → ' + after.excellentPct + '%，靠后（70 分以下）占 ' + before.lowPct + '% → ' + after.lowPct + '%；前两成 ' + top.length + ' 人' + (bonusPaid ? '发奖金共 ' + _talentMoney(bonusPaid) + '，士气涨' : '本该发奖金 ' + _talentMoney(bonusDue) + '，现金不够没发出去，士气反而跌') + '，末两成士气受影响';
+  _orgHistory(o, text);
+  logFlow('考核', text);
+  if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', leadName(deptById('hr') || DEPTS[0]), '「' + run.schemeName + '」考核结算完成，前两成 ' + top.length + ' 人' + (bonusPaid ? '奖金已发' : '奖金因现金不足未发'), '人事'); } catch (err) {} }
+  return run;
+}
+function orgKpiTick() {
+  const o = _orgState(false);
+  if (!o || !o.kpi) return null;
+  if (gDay - o.kpi.lastRunDay < o.kpi.cycle) return null;
+  return orgKpiRun();
+}
+/* ---- 组织重组全流程 ---- */
+function _orgReorgUnderlying(kind, params) {
+  params = params || {};
+  if (kind === 'merge') {
+    const chk = orgMergeCheck(params.fromId, params.intoId);
+    return { chk, label: chk.ok ? chk.from.name + '并入' + chk.into.name : '部门合并', affected: chk.ok ? deptEmps(params.fromId) : [], deptIds: [params.intoId], penalty: ORG_PARAMS.mergePenalty, days: ORG_PARAMS.mergeDays };
+  }
+  if (kind === 'split') {
+    const chk = orgSplitCheck(params.deptId, params.name, params.positions);
+    const moved = chk.ok ? deptEmps(params.deptId).filter(e => chk.positions.includes((e.slot || '').replace(/·晋升岗$/, ''))) : [];
+    return { chk, label: chk.ok ? '从' + chk.dept.name + '拆出「' + chk.name + '」' : '部门拆分', affected: moved, deptIds: [params.deptId], penalty: ORG_PARAMS.splitPenalty, days: ORG_PARAMS.splitDays };
+  }
+  if (kind === 'layer') {
+    const chk = orgSetLayerCheck(params.deptId, params.target);
+    return { chk, label: chk.ok ? chk.dept.name + '管理层级改 ' + chk.target + ' 层' : '管理层级调整', affected: chk.ok ? deptEmps(params.deptId) : [], deptIds: [params.deptId], penalty: ORG_PARAMS.layerPenalty, days: ORG_PARAMS.layerDays };
+  }
+  if (kind === 'auth') {
+    const chk = orgSetAuthCheck(params.deptId, params.limit);
+    return { chk, label: chk.ok ? chk.dept.name + '授权额度改 ' + _talentMoney(chk.limit) : '授权额度调整', affected: chk.ok ? deptEmps(params.deptId) : [], deptIds: [params.deptId], penalty: 0, days: 0 };
+  }
+  if (kind === 'kpi') {
+    const chk = orgSetKpiCheck(params.scheme, params.cycle);
+    return { chk, label: chk.ok ? '考核改「' + chk.schemeName + '」每 ' + chk.cycle + ' 天结算' : '考核制度调整', affected: chk.ok ? EMP.slice() : [], deptIds: DEPTS.map(d => d.id), penalty: 0, days: 0 };
+  }
+  return { chk: { ok: false, reason: '重组方案只能选合并、拆分、管理层级、授权额度或考核制度。' }, label: '组织重组', affected: [], deptIds: [], penalty: 0, days: 0 };
+}
+function _orgAvg(es, key, dflt) {
+  if (!es.length) return dflt;
+  return Math.round(es.reduce((s, e) => s + ((typeof e[key] === 'number') ? e[key] : dflt), 0) / es.length * 10) / 10;
+}
+function orgReorgDesign(kind, params) {
+  seedTalent(); orgEnsure();
+  const existing = _orgState(false);
+  if (existing && existing.reorg) return { ok: false, reason: '已经有一份重组方案在手上（' + existing.reorg.label + '，' + existing.reorg.stage + '），先执行或放弃它，再定下一份。' };
+  const u = _orgReorgUnderlying(kind, params);
+  if (!u.chk.ok) return u.chk;
+  const affected = u.affected;
+  const consultHeads = Math.min(affected.length, 60);
+  const consulting = ORG_PARAMS.reorgConsultBase + consultHeads * ORG_PARAMS.reorgConsultPerHead;
+  if (_orgCash() < consulting) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，请外部顾问摸底定方案要 ' + _talentMoney(consulting) + '，还差 ' + _talentMoney(consulting - _orgCash()) + '。', consulting };
+  if (!_orgSpend(consulting, '组织重组咨询：' + u.label)) return { ok: false, reason: '现金不够，咨询费没付出去，方案没定成。' };
+  const o = _orgState(true);
+  const avgSat = _orgAvg(affected, 'satisfaction', 72);
+  const avgStress = _orgAvg(affected, 'stress', 50);
+  const avgWl = _orgAvg(affected, 'workload', 85);
+  const baseRes = { merge: 55, split: 45, layer: 40, auth: 30, kpi: 35 }[kind] || 40;
+  let resistance = baseRes + (avgStress - 55) * 0.5 + (72 - avgSat) * 0.5 + Math.max(0, avgWl - 100) * 0.3;
+  const succViews = u.deptIds.map(id => (typeof orgSuccView === 'function') ? orgSuccView(id) : null).filter(Boolean);
+  const weakSucc = succViews.some(v => v.gone || v.readiness < ORG_PARAMS.succAutoReady);
+  const hasVacancy = u.deptIds.some(id => o.vacancies[id]);
+  if (weakSucc) resistance += 8;
+  if (hasVacancy) resistance += 10;
+  resistance = Math.max(5, Math.min(95, Math.round(resistance)));
+  const compPerHead = 1000 + resistance * 30;
+  const compEst = Math.min(affected.length, 60) * compPerHead;
+  const forecastCurve = [0, 7, 14, 21, 30].map(off => ({
+    dayOffset: off,
+    effMod: (u.days && off < u.days) ? -Math.round(u.penalty * (u.days - off) / u.days) : 0,
+  }));
+  const plan = {
+    id: ++o.seq, kind, params: JSON.parse(JSON.stringify(params || {})), label: u.label,
+    stage: '方案已定', designDay: gDay, consulting,
+    execCostEst: u.chk.cost || 0, compPerHead, compEst,
+    affectedIds: affected.map(e => e.id), affectedCount: affected.length,
+    deptIds: u.deptIds, resistance,
+    moraleForecast: -Math.round(resistance / 10),
+    forecastCurve, penalty: u.penalty, transitionDays: u.days,
+    baseline: {
+      avgSat, avgStress, deptCount: DEPTS.length,
+      effMod: u.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0),
+      weakSucc, hasVacancy,
+    },
+    curveActual: [], execDay: null, reviewDay: null, totalCost: consulting,
+  };
+  o.reorg = plan;
+  const text = '重组方案定下来了：' + plan.label + '，涉及 ' + plan.affectedCount + ' 人。请顾问摸底花了 ' + _talentMoney(consulting) + '，摸出的阻力 ' + resistance + ' 分（大家现在平均满意度 ' + avgSat + '、压力 ' + avgStress + (hasVacancy ? '，还有总监岗位空着' : '') + (weakSucc ? '，继任人选还没准备好' : '') + '），预计士气先跌约 ' + Math.abs(plan.moraleForecast) + ' 分，过渡期效率最多少 ' + u.penalty + ' 分、' + (u.days || 0) + ' 天回升；执行还要花约 ' + _talentMoney(plan.execCostEst) + '，安抚补偿约 ' + _talentMoney(compEst);
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  return { ok: true, plan: JSON.parse(JSON.stringify(plan)), consulting, resistance, compEst, execCostEst: plan.execCostEst, forecastCurve };
+}
+function orgReorgCancel() {
+  const o = _orgState(false);
+  if (!o || !o.reorg) return { ok: false, reason: '现在没有待执行的重组方案。' };
+  if (o.reorg.stage !== '方案已定') return { ok: false, reason: '方案已经执行、正在过渡期，不能中途放弃，等复盘报告出来。' };
+  const label = o.reorg.label, consulting = o.reorg.consulting;
+  o.reorg = null;
+  logFlow('组织调整', '放弃重组方案「' + label + '」，已花的咨询费 ' + _talentMoney(consulting) + ' 就当买个教训');
+  return { ok: true, label, consulting };
+}
+function orgReorgExecute(compLevel) {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  if (!o || !o.reorg) return { ok: false, reason: '先定一份重组方案，再谈执行。' };
+  const plan = o.reorg;
+  if (plan.stage !== '方案已定') return { ok: false, reason: '这份方案已经执行过了，正在过渡期，等复盘。' };
+  compLevel = ['lean', 'standard', 'generous'].includes(compLevel) ? compLevel : 'standard';
+  const u = _orgReorgUnderlying(plan.kind, plan.params);
+  if (!u.chk.ok) return u.chk;
+  const mult = compLevel === 'lean' ? 0.4 : compLevel === 'generous' ? 1.8 : 1;
+  const compensation = Math.round(Math.min(plan.affectedCount, 60) * plan.compPerHead * mult);
+  const execCost = u.chk.cost || 0;
+  if (_orgCash() < compensation + execCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，执行「' + plan.label + '」要补偿 ' + _talentMoney(compensation) + ' 加调整花费 ' + _talentMoney(execCost) + '，还差 ' + _talentMoney(compensation + execCost - _orgCash()) + '。', compensation, execCost };
+  if (!_orgSpend(compensation, '组织重组补偿：' + plan.label)) return { ok: false, reason: '现金不够，补偿没付出去，方案没执行。' };
+  let r;
+  if (plan.kind === 'merge') r = orgMerge(plan.params.fromId, plan.params.intoId);
+  else if (plan.kind === 'split') r = orgSplit(plan.params.deptId, plan.params.name, plan.params.positions);
+  else if (plan.kind === 'layer') r = orgSetLayer(plan.params.deptId, plan.params.target);
+  else if (plan.kind === 'auth') r = orgSetAuth(plan.params.deptId, plan.params.limit);
+  else r = orgSetKpi(plan.params.scheme, plan.params.cycle);
+  if (!r.ok) return { ok: false, reason: '补偿已经发出，但执行时出了岔子：' + r.reason, compensation };
+  if (plan.kind === 'split' && r.id) plan.deptIds = [plan.params.deptId, r.id];
+  const affectedNow = EMP.filter(e => plan.affectedIds.includes(e.id));
+  _orgMorale(affectedNow, compLevel === 'generous' ? 6 : compLevel === 'standard' ? 3 : 0, compLevel === 'lean' ? 3 : -2, 0);
+  let leaver = null;
+  if (compLevel === 'lean' && plan.resistance >= 70) {
+    const cand = affectedNow.filter(e => e.level !== '总监').sort((a, b) => ((b.stress || 50) - (a.stress || 50)))[0];
+    if (cand) { leaver = cand.name; empLeave(cand, '重组补偿没谈拢，主动离职'); }
+  }
+  plan.stage = '过渡期';
+  plan.execDay = gDay;
+  plan.compLevel = compLevel;
+  plan.compensation = compensation;
+  plan.execCost = r.cost || execCost;
+  plan.totalCost = plan.consulting + compensation + plan.execCost;
+  plan.reviewDay = gDay + Math.max(30, plan.transitionDays || 0);
+  plan.leaver = leaver;
+  plan.curveActual = [{ day: gDay, effMod: plan.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0) }];
+  const text = '重组方案执行了：' + plan.label + '。补偿发了 ' + _talentMoney(compensation) + '（' + (compLevel === 'generous' ? '厚道档' : compLevel === 'lean' ? '省钱档' : '标准档') + '），加上咨询与调整花费，这件事一共花了 ' + _talentMoney(plan.totalCost) + (leaver ? '；补偿没谈拢，' + leaver + '已经主动离职' : '') + '。过渡期到 ' + fmtDate(plan.reviewDay) + ' 出复盘报告';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  try { if (typeof histRecord === 'function') histRecord('组织', '重组执行：' + plan.label, text, -plan.totalCost); } catch (err) {}
+  return { ok: true, label: plan.label, compensation, execCost: plan.execCost, totalCost: plan.totalCost, leaver, reviewDay: plan.reviewDay, result: r };
+}
+function orgReorgReview(force) {
+  const o = _orgState(false);
+  if (!o || !o.reorg || o.reorg.stage !== '过渡期') return null;
+  const plan = o.reorg;
+  if (!force && gDay < plan.reviewDay) return null;
+  const affectedNow = EMP.filter(e => plan.affectedIds.includes(e.id));
+  const avgSat = _orgAvg(affectedNow, 'satisfaction', 72);
+  const satDelta = Math.round((avgSat - plan.baseline.avgSat) * 10) / 10;
+  const curve = plan.curveActual.length ? plan.curveActual : [{ day: gDay, effMod: 0 }];
+  const avgEffMod = Math.round(curve.reduce((s, c) => s + c.effMod, 0) / curve.length * 10) / 10;
+  const worstEffMod = Math.min(...curve.map(c => c.effMod));
+  const forecastWorst = Math.min(...plan.forecastCurve.map(c => c.effMod));
+  const verdict = satDelta >= -2 && worstEffMod >= forecastWorst - 1
+    ? '比当初估的顺，队伍稳住了'
+    : satDelta < -6 ? '士气跌得比估的狠，接下来要多安抚、多沟通' : '大体按估算走，过渡期的疼是躲不掉的';
+  const report = {
+    day: gDay, label: plan.label, kind: plan.kind, resistance: plan.resistance,
+    totalCost: plan.totalCost, consulting: plan.consulting,
+    compensation: plan.compensation || 0, execCost: plan.execCost || 0,
+    affectedCount: plan.affectedCount, stillHere: affectedNow.length,
+    leaver: plan.leaver || null, deptCountBefore: plan.baseline.deptCount, deptCountAfter: DEPTS.length,
+    satBefore: plan.baseline.avgSat, satAfter: avgSat, satDelta,
+    moraleForecast: plan.moraleForecast, avgEffMod, worstEffMod, forecastWorst, verdict,
+  };
+  o.reorgReports.unshift(report);
+  if (o.reorgReports.length > 5) o.reorgReports.length = 5;
+  o.reorg = null;
+  if (satDelta >= -2) _orgMorale(affectedNow, 2, -2, 0);
+  const text = '重组复盘：「' + report.label + '」一共花了 ' + _talentMoney(report.totalCost) + '（咨询 ' + _talentMoney(report.consulting) + '、补偿 ' + _talentMoney(report.compensation) + '、调整 ' + _talentMoney(report.execCost) + '），涉及 ' + report.affectedCount + ' 人、还在岗 ' + report.stillHere + ' 人' + (report.leaver ? '，' + report.leaver + '离职' : '') + '；大家平均满意度 ' + report.satBefore + ' → ' + report.satAfter + '（当初估跌 ' + Math.abs(report.moraleForecast) + ' 分），过渡期效率最差少 ' + Math.abs(worstEffMod) + ' 分（当初估少 ' + Math.abs(forecastWorst) + ' 分），总部现在 ' + report.deptCountAfter + ' 大中心。' + verdict + '。';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd('人力资源中心', leadName(deptById('hr') || DEPTS[0]), '重组复盘出来了：' + report.label + '，' + verdict, '人事'); } catch (err) {} }
+  return report;
+}
+function orgReorgTick() {
+  const o = _orgState(false);
+  if (!o || !o.reorg || o.reorg.stage !== '过渡期') return null;
+  const plan = o.reorg;
+  const last = plan.curveActual[plan.curveActual.length - 1];
+  if (!last || last.day !== gDay) {
+    plan.curveActual.push({ day: gDay, effMod: plan.deptIds.reduce((s, id) => { const d = deptById(id); return s + (d ? orgEffMod(d) : 0); }, 0) });
+    if (plan.curveActual.length > 40) plan.curveActual.splice(1, plan.curveActual.length - 40);
+  }
+  if (gDay >= plan.reviewDay) return orgReorgReview(false);
+  return null;
 }
 /* 组织调整操作卡（组织编制页）：合并、拆分、汇报线都在这里发起，
  * 点之前先把花费、随迁人数、磨合天数摆明，确认了才真办。 */
 var _orgSplitDeptId = 'ops';
 function _orgDeptOptions(excludeIds, selectedId) {
   return DEPTS.filter(d => !excludeIds.includes(d.id)).map(d => '<option value="' + d.id + '"' + (d.id === selectedId ? ' selected' : '') + '>' + d.name + '（' + deptStaffed(d.id) + ' 人）</option>').join('');
+}
+/* v2.39 操作卡：管理层级、授权额度、考核制度、组织重组 */
+function orgReformHTML() {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  const selStyle = 'background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:7px;font:inherit;font-size:12.5px';
+  const note = 'font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7';
+  const kpi = orgKpiView();
+  const layerRows = DEPTS.filter(d => d.id !== 'ceo').map(d => {
+    const layer = orgLayerOf(d.id), auth = orgAuthOf(d.id);
+    const marks = (layer !== 3 ? ' · <b style="color:#FFD98A">' + layer + ' 层</b>' : ' · 3 层') +
+      (d.id === 'aud' ? ' · 查账不花钱' : auth !== ORG_PARAMS.authDefault ? ' · <b style="color:#FFD98A">授权 ' + _talentMoney(auth) + '</b>' : ' · 授权 ' + _talentMoney(auth));
+    return '<div class="kvR"><span>' + d.name + marks + '</span><b>拍板约 ' + orgDecisionDays(d.id) + ' 天 · 月预算 ¥' + d.budget + ' 万</b></div>';
+  }).join('');
+  const kpiLast = kpi.lastRun
+    ? '<div class="kvR"><span>上一轮 ' + fmtDate(kpi.lastRun.day) + '「' + kpi.lastRun.schemeName + '」</span><b>平均绩效 ' + kpi.lastRun.avgBefore + ' → ' + kpi.lastRun.avgAfter + ' 分 · 优秀占 ' + kpi.lastRun.excellentAfter + '% · 奖金 ' + _talentMoney(kpi.lastRun.bonusPaid) + '</b></div>'
+    : '';
+  const authStats = o && o.authStats && (o.authStats.skipped || o.authStats.riskLoss)
+    ? '<div class="kvR"><span>授权内已批 ' + o.authStats.skipped + ' 单，少等约 ' + o.authStats.savedDays + ' 天</span><b>审计抽查累计查出虚报浪费 ' + _talentMoney(o.authStats.riskLoss) + '</b></div>'
+    : '';
+  let reorgCard = '';
+  const plan = o && o.reorg;
+  if (plan && plan.stage === '方案已定') {
+    reorgCard = '<div class="kvR"><span><b style="color:#FFD98A">' + plan.label + '</b> · 涉及 ' + plan.affectedCount + ' 人</span><b>阻力 ' + plan.resistance + ' 分 · 预计士气先跌约 ' + Math.abs(plan.moraleForecast) + ' 分</b></div>' +
+      '<div class="kvR"><span>过渡期效率估算</span><b>' + plan.forecastCurve.map(c => '第 ' + c.dayOffset + ' 天 ' + (c.effMod ? '少 ' + Math.abs(c.effMod) + ' 分' : '回升完')).join(' · ') + '</b></div>' +
+      '<div class="kvR"><span>已花咨询费 ' + _talentMoney(plan.consulting) + '</span><b>执行还要约 ' + _talentMoney(plan.execCostEst) + '，安抚补偿约 ' + _talentMoney(plan.compEst) + '（标准档）</b></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px"><select id="orgReorgComp" style="' + selStyle + '"><option value="lean">补偿省钱档（阻力大时有人会走）</option><option value="standard" selected>补偿标准档</option><option value="generous">补偿厚道档（士气稳）</option></select><button class="actBtn" data-org-reorg-exec="1">执行这份方案</button><button class="actBtn red" data-org-reorg-cancel="1">放弃方案</button></div>';
+  } else if (plan && plan.stage === '过渡期') {
+    reorgCard = '<div class="kvR"><span><b style="color:#FFD98A">' + plan.label + '</b> · 已执行</span><b>一共花了 ' + _talentMoney(plan.totalCost) + (plan.leaver ? ' · ' + plan.leaver + '已离职' : '') + '</b></div>' +
+      '<div class="kvR"><span>过渡期还剩 ' + Math.max(0, plan.reviewDay - gDay) + ' 天</span><b>' + fmtDate(plan.reviewDay) + ' 出复盘报告，对照当初的估算</b></div>';
+  } else {
+    reorgCard = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<select id="orgReorgKind" style="' + selStyle + '"><option value="merge">部门合并</option><option value="split">部门拆分</option><option value="layer">管理层级</option><option value="auth">授权额度</option><option value="kpi">考核制度</option></select>' +
+      '<select id="orgReorgA" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'cs') + '</select>' +
+      '<span style="font-weight:800;color:var(--mut)">到</span>' +
+      '<select id="orgReorgB" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'ops') + '</select>' +
+      '<input id="orgReorgName" placeholder="拆分时新中心名字" style="' + selStyle + ';min-width:170px">' +
+      '<button class="actBtn" data-org-reorg-design="1">请顾问定方案</button></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-weight:800;color:var(--mut);font-size:12px">层级方案改到</span><select id="orgReorgLayer" style="' + selStyle + '"><option value="2">2 层</option><option value="4">4 层</option></select>' +
+      '<span style="font-weight:800;color:var(--mut);font-size:12px">授权方案改到</span><select id="orgReorgAuth" style="' + selStyle + '">' + ORG_AUTH_TIERS.map(t => '<option value="' + t + '"' + (t === 150000 ? ' selected' : '') + '>' + _talentMoney(t) + '</option>').join('') + '</select>' +
+      '<span style="font-weight:800;color:var(--mut);font-size:12px">考核方案</span><select id="orgReorgKpi" style="' + selStyle + '">' + Object.keys(ORG_KPI_SCHEMES).map(k => '<option value="' + k + '">' + ORG_KPI_SCHEMES[k].name + '</option>').join('') + '</select>' +
+      '<select id="orgReorgCycle" style="' + selStyle + '">' + ORG_KPI_CYCLES.map(c => '<option value="' + c + '"' + (c === 90 ? ' selected' : '') + '>每 ' + c + ' 天</option>').join('') + '</select></div>' +
+      '<div style="' + note + '">合并是左边部门并入右边；拆分是从左边部门拆出新中心（先拆前两个岗位，想细选岗位用上面的部门拆分）；层级、授权只看左边部门；考核是全公司的事。定方案先花咨询费 ' + _talentMoney(ORG_PARAMS.reorgConsultBase) + ' 起，顾问会摸清大家的阻力与士气、算过渡期效率怎么走，方案摆在面前再决定执行不执行，放弃了咨询费不退。</div>';
+  }
+  const reports = o && o.reorgReports && o.reorgReports.length
+    ? o.reorgReports.slice(0, 3).map(r => '<div class="kvR"><span>' + fmtDate(r.day) + ' 复盘 · ' + r.label + '</span><b>花了 ' + _talentMoney(r.totalCost) + ' · 满意度 ' + r.satBefore + ' → ' + r.satAfter + ' · ' + r.verdict + '</b></div>').join('')
+    : '';
+  return '<div class="miniCard glass"><h4>管理层级与授权额度</h4>' + layerRows +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><select id="orgLayerDept" style="' + selStyle + '">' + _orgDeptOptions(['ceo'], 'ops') + '</select>' +
+    '<select id="orgLayerTarget" style="' + selStyle + '"><option value="2">撤到 2 层</option><option value="3">回到 3 层</option><option value="4">加到 4 层</option></select>' +
+    '<button class="actBtn" data-org-layer="1">调整层级</button>' +
+    '<select id="orgAuthTarget" style="' + selStyle + '">' + ORG_AUTH_TIERS.map(t => '<option value="' + t + '"' + (t === 150000 ? ' selected' : '') + '>授权 ' + _talentMoney(t) + '</option>').join('') + '</select>' +
+    '<button class="actBtn" data-org-auth="1">调整授权</button></div>' +
+    '<div style="' + note + '">现行每个中心 3 层（总监—副总监—经理主管）、总监能拍板 ' + _talentMoney(ORG_PARAMS.authDefault) + ' 以内的事。撤到 2 层拍板约 1 天、效率 +2 分、月预算省下副总监层的管理开支，但副总监改任经理、总监直管、经理负荷上升，安抚补偿 ' + _talentMoney(ORG_PARAMS.layerDownBase) + ' 起；加到 4 层多一位副总监分担并涨薪，大部门不拖慢、小部门多一道手效率 −1 分。层级一次只动一层，磨合 ' + ORG_PARAMS.layerDays + ' 天。授权下放到 ¥15 万或 ¥50 万，额度内的花钱审批总监批了就生效、部门效率 +1 分，但审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查，虚报浪费查出来真扣现金；收回到 ¥2 万，超额度的事多过 CEO 一道、效率 −1 分，花钱更稳。调整授权花费 ' + _talentMoney(ORG_PARAMS.authCost) + '。审计风控中心查账不花钱，不给它下放额度。</div>' + authStats + '</div>' +
+    '<div class="miniCard glass"><h4>考核制度</h4>' +
+    '<div class="kvR"><span>现在是「<b style="color:#FFD98A">' + kpi.schemeName + '</b>」，每 ' + kpi.cycle + ' 天结算一轮</span><b>' + (kpi.custom ? '下一轮 ' + fmtDate(kpi.nextDay) + ' 结算，已结算 ' + kpi.runs + ' 轮' : '还没动过，是开局的定法') + '</b></div>' + kpiLast +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px"><select id="orgKpiScheme" style="' + selStyle + '">' + Object.keys(ORG_KPI_SCHEMES).map(k => '<option value="' + k + '"' + (k === kpi.scheme ? ' selected' : '') + '>' + ORG_KPI_SCHEMES[k].name + '</option>').join('') + '</select>' +
+    '<select id="orgKpiCycle" style="' + selStyle + '">' + ORG_KPI_CYCLES.map(c => '<option value="' + c + '"' + (c === kpi.cycle ? ' selected' : '') + '>每 ' + c + ' 天结算</option>').join('') + '</select>' +
+    '<button class="actBtn" data-org-kpi="1">定下新考核</button></div>' +
+    '<div style="' + note + '">业绩冲刺最看绩效与能力，奖金最厚、部门效率 +1 分，末两成士气跌得也最狠；质量服务看重满意度与稳重，效率 +1 分、士气跌得轻；成本管控盯着高薪低产，奖金最薄；均衡考核三头兼顾。到期真结算：绩效按方案重排，前两成发奖金（从现金里扣）、末两成士气受影响。每 30 天结算奖金付得勤、填表也烦，效率 −1 分；每 180 天才结算，绩效跟不上近况。换方案花费 ' + _talentMoney(ORG_PARAMS.kpiCost) + '。</div></div>' +
+    '<div class="miniCard glass"><h4>组织重组</h4>' + reorgCard + reports + '</div>';
+}
+function orgReformBind(B) {
+  const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
+  const rerender = () => renderSection('hr', '组织编制');
+  B.querySelectorAll('[data-org-layer]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetLayerCheck(val('#orgLayerDept'), +val('#orgLayerTarget'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '管理层级从 ' + chk.from + ' 层调整到 ' + chk.target + ' 层？\n涉及 ' + chk.affected + ' 位经理主管，花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgSetLayer(val('#orgLayerDept'), +val('#orgLayerTarget'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '已调整到 ' + r.target + ' 层，拍板约 ' + r.decisionDays + ' 天，磨合 ' + r.days + ' 天。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-auth]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetAuthCheck(val('#orgLayerDept'), +val('#orgAuthTarget'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '总监授权额度从 ' + _talentMoney(chk.from) + ' 调整到 ' + _talentMoney(chk.limit) + '？\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣。' + (chk.limit > chk.from ? '额度内的花钱审批总监批了就生效，审计每 ' + ORG_PARAMS.authReviewDays + ' 天抽查，虚报浪费真扣现金。' : '超额度的事要多过 CEO 一道。'))) return;
+    const r = orgSetAuth(val('#orgLayerDept'), +val('#orgAuthTarget'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '授权额度已调整到 ' + _talentMoney(r.limit) + '。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-kpi]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgSetKpiCheck(val('#orgKpiScheme'), +val('#orgKpiCycle'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('考核改成「' + chk.schemeName + '」，每 ' + chk.cycle + ' 天结算一轮？\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；到期按新方案重排绩效，前两成发奖金、末两成士气受影响。')) return;
+    const r = orgSetKpi(val('#orgKpiScheme'), +val('#orgKpiCycle'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 考核已改成「' + r.schemeName + '」，' + fmtDate(r.nextDay) + ' 第一轮结算。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-design]').forEach(b => b.addEventListener('click', () => {
+    const kind = val('#orgReorgKind'), a = val('#orgReorgA'), bb = val('#orgReorgB');
+    let params = {};
+    if (kind === 'merge') params = { fromId: a, intoId: bb };
+    else if (kind === 'split') params = { deptId: a, name: val('#orgReorgName'), positions: ((typeof DEPT_POS !== 'undefined' && DEPT_POS[a]) || []).slice(0, 2).map(p => p[0]) };
+    else if (kind === 'layer') params = { deptId: a, target: +val('#orgReorgLayer') };
+    else if (kind === 'auth') params = { deptId: a, limit: +val('#orgReorgAuth') };
+    else params = { scheme: val('#orgReorgKpi'), cycle: +val('#orgReorgCycle') };
+    if (!_talentConfirm('请外部顾问定这份重组方案？\n咨询费 ' + _talentMoney(ORG_PARAMS.reorgConsultBase) + ' 起，现在就从现金里扣；顾问摸清阻力与士气、算好过渡期效率，方案摆出来再决定执行不执行，放弃了咨询费不退。')) return;
+    const r = orgReorgDesign(kind, params);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 方案定好了：' + r.plan.label + '，阻力 ' + r.resistance + ' 分，先看清再执行。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-exec]').forEach(b => b.addEventListener('click', () => {
+    const o = _orgState(false);
+    if (!o || !o.reorg) { toastMsg('现在没有待执行的重组方案。'); return; }
+    if (!_talentConfirm('执行「' + o.reorg.label + '」？\n补偿与调整花费现在就从现金里扣，过渡期效率先降后升，期满出复盘报告。')) return;
+    const r = orgReorgExecute(val('#orgReorgComp') || 'standard');
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 已执行：' + r.label + '，一共花了 ' + _talentMoney(r.totalCost) + '，' + fmtDate(r.reviewDay) + ' 出复盘。');
+    rerender();
+  }));
+  B.querySelectorAll('[data-org-reorg-cancel]').forEach(b => b.addEventListener('click', () => {
+    const r = orgReorgCancel();
+    toastMsg(r.ok ? '已放弃「' + r.label + '」，咨询费 ' + _talentMoney(r.consulting) + ' 不退。' : r.reason);
+    if (r.ok) rerender();
+  }));
 }
 function orgAdjustHTML() {
   seedTalent(); orgEnsure();
@@ -5265,7 +5909,7 @@ function orgAdjustHTML() {
       const opts = ['<option value="board"' + (boss === 'board' ? ' selected' : '') + '>董事会</option>'].concat(DEPTS.filter(x => x.id !== d.id && x.id !== 'aud').map(x => '<option value="' + x.id + '"' + (boss === x.id ? ' selected' : '') + '>' + x.name + '</option>')).join('');
       return '<div class="kvR"><span>' + d.name + ' · 现在向<b style="color:#FFD98A">' + orgBossName(boss) + '</b>汇报</span><span style="display:inline-flex;gap:6px;align-items:center"><select data-org-boss="' + d.id + '" style="' + selStyle + ';padding:5px">' + opts + '</select><button class="actBtn" data-org-report="' + d.id + '">调整</button></span></div>';
     }).join('') +
-    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>';
+    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>' + orgReformHTML();
 }
 function orgAdjustBind(B) {
   const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
@@ -5303,6 +5947,7 @@ function orgAdjustBind(B) {
     toastMsg('✔ ' + r.dept + '已改向' + r.bossName + '汇报，对接磨合 ' + r.days + ' 天。');
     renderSection('hr', '组织编制');
   }));
+  orgReformBind(B);
 }
 /* ================= 人才管理（升级） ================= */
 /* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */
@@ -14931,7 +15576,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.38</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.39</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -20639,7 +21284,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.38；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.39；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -20655,7 +21300,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.38',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.39',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -20727,7 +21372,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.38';
+var TWIN_GAME_VERSION = 'v2.39';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -25477,7 +26122,11 @@ function bankSyndicateSign(opts) {
 
 /* ================= 公司债券：按信用定价 =================
  * 票面利率 = 长期市场报价 + 信用价差 + 期限价差。信用评分越高价差
- * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。 */
+ * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。
+ * 银行收紧（v2.39）：收紧期间新发/续发债券的票面随收紧程度同幅上浮
+ * （与新贷款报价同一上浮基点，bankTighteningPenalty 只读）；已发行
+ * 债券的票面在发行时就定死了，收紧不回头改存量——只是市场上旧债券
+ * 的价格会因新发利率走高而跌（bankBondPrice 按新发利率折现）。 */
 function bankBondQuote(amount, years, opts) {
   opts = opts || {};
   var st = bankStateData();
@@ -25490,11 +26139,14 @@ function bankBondQuote(amount, years, opts) {
   var spreadBp = Math.round(_bankClamp(300 - (score - 40) * 4.5, 55, 420));
   var termBp = Math.max(0, years - 1) * 8;
   var crisisBp = bankCrisisSurchargeBp();
+  var tighten = bankTighteningPenalty();
+  var tightenBp = tighten.active ? tighten.rateAddBp : 0;
   var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
-  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp) / 10000) * 10000) / 10000;
+  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp + tightenBp) / 10000) * 10000) / 10000;
   return {
     amount: amount, years: years, score: score, grade: grade,
     baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
+    tightenBp: tightenBp, tightenActive: tighten.active,
     couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
     fee: Math.round(amount * P.bondUnderwriteFeeRate),
     eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,
@@ -25531,11 +26183,13 @@ function bankBondIssue(opts) {
     nextCouponDay: day + 365, lastCouponDay: day, years: years, status: 'active',
     fee: feePaid ? quote.fee : 0, couponPaid: 0, _rolls: 0, lastPenaltyDay: day + years * 365,
     scoreAtIssue: quote.score, gradeAtIssue: quote.grade,
+    tightenBpAtIssue: quote.tightenBp || 0, // 发行时银行收紧的上浮，票面自此定死（v2.39）
   };
   bankDeepState().bonds.push(bond);
   var rel = _bankRel(st, underwriter.id); rel.volume += amount; rel.deals++;
   _bankDeepArmCovenant(st, day);
   _bankLedger(st, '债券', '发行' + bond.name + ' ' + _bankMoney(amount) + '，票面利率 ' + _bankPct(bond.couponRate)
+    + (quote.tightenBp > 0 ? '（银行正收紧贷款，这期新发债券的票面已上浮约 ' + (quote.tightenBp / 100) + ' 个百分点；先前发行的债券票面不变）' : '')
     + '，' + underwriter.name + '承销，承销费 ' + _bankMoney(bond.fee) + '，每年付息一次、到期还本', amount);
   _bankEmit('issueBond');
   return { ok: true, bond: bond, quote: quote, fee: bond.fee, netCash: amount - bond.fee };
@@ -25915,6 +26569,9 @@ function bankFinanceDeepHtml(r) {
     + '<button class="actBtn blue" id="bkBondQuoteBtn">看发行条件</button>'
     + '<button class="actBtn" id="bkBondGo">发行债券</button></div>'
     + '<div class="kvR"><span>按现在信用发 ' + _bankMoney(quote.amount) + '、' + quote.years + ' 年期的票面利率</span><b>' + _bankPct(quote.couponRate) + '</b></div>'
+    + (quote.tightenBp > 0
+      ? '<div class="kvR"><span style="color:#FF9D9D">银行正收紧贷款</span><b style="color:#FF9D9D">这阵子新发债券，票面已上浮约 ' + (quote.tightenBp / 100) + ' 个百分点；已经发行的债券票面不变，只是市场上旧债券的价格会跌一些。等收紧过去再发，每年能省一笔利息。</b></div>'
+      : '')
     + '<div class="kvR"><span>每年要付的利息</span><b>' + _bankMoney(quote.annualCoupon) + '</b></div>'
     + '<div class="kvR"><span>承销费（发行到账时扣）</span><b>' + _bankMoney(quote.fee) + '</b></div>'
     + (bondRows ? '<h4 style="margin-top:14px">已发行的债券</h4>' + bondRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有发行的债券。距到期一年以上提前赎回要付 1% 溢价。债券在市场上的价格会随公司信用和市场利率涨跌，信用变差时价格会跌。</div>')
@@ -25997,6 +26654,9 @@ function _bankDeepBind(el, B, dept) {
  *   rivalSyncBIZ() 每日回写展示层 BIZ.rivals（稿 §2.4）；
  *   竞品情报 / 城市总览竞争动态的数据与渲染函数（稿 §8，读真实域数据）；
  *   玩家杠杆 priceFactor 四档读写（稿 §5.2，缺省 1.0，AVG_TICKET=33 不动）。
+ * 动态对手公司层已落地（v2.39）：每家对手有自己的资金 / 员工 / 门店 / 打法
+ *   （扩张型 / 价格型 / 品质型 / 保守型）与品牌势头，按自身状态自主扩张、降价、
+ *   研发上新、关店倒闭、收购弱者门店（brands[].company，竞品情报「同行近况」）。
  * 玩家反制已落地（v2.21）：会员锁客 / 跟价留人 / 同品类老客价（rivalCounter*，
  *   状态 st.counter 随 rivals 域存档，入口在竞品情报应对建议行）。
  * 二期 / 三期已落地（v2.11）：挖角 poachStart / poachResolve（稿 §3.3）、
@@ -26161,6 +26821,26 @@ var RIVAL_SUMMIT_TIERS = {
 };
 var RIVAL_SUMMIT_NONMEMBER_MULT = 1.5, RIVAL_SUMMIT_MISS_FACTOR = 0.99, RIVAL_SUMMIT_MISS_DAYS = 30;
 var RIVAL_SUMMIT_DECLINE_FACTOR = 0.995, RIVAL_SUMMIT_DECLINE_DAYS = 14, RIVAL_SUMMIT_EXPOSURE_DAYS = 30;
+/* 动态对手公司层（v2.39 定值）：每家对手按自己的钱、店、人和打法过日子。
+ * 状态挂 brands[].company 随 rivals 域进存档；开局种子数值不变，观察期内只记账
+ * （门店日常开销进 settleLog 对账），不主动出手、不改玩家客流与现金。
+ * 日常开销按广州店数计（房租水电人工分摊，与日结毛利同一量级世界）；
+ * 储备月数按单店月开销估（与收购侧单店月租+人工量级接近），只用于看钱紧不紧。 */
+var RIVAL_CO_STAFF_PER_STORE = { '粤菜': 14, '快餐': 11, '茶楼': 13 };
+var RIVAL_CO_STAFF_DEFAULT = 12;
+var RIVAL_CO_OPS_PER_STORE_DAY = 140;                          // 单店每日日常开销 ¥
+var RIVAL_CO_RESERVE_PER_STORE_MONTH = 55000;                  // 单店每月开销估算 ¥（储备月数分母）
+var RIVAL_CO_DECIDE_GAP_DAYS = 7;                              // 每家每周盘一次账、拿一次主意
+var RIVAL_CO_EXPAND_GAP_DAYS = 35, RIVAL_CO_EXPAND_RESERVE = 4.5; // 钱够撑 4.5 个月才谈扩张
+var RIVAL_CO_PRESSURE_RESERVE = 2.2;                           // 储备低于 2.2 个月算承压
+var RIVAL_CO_DISTRESS_RESERVE = 1.2, RIVAL_CO_DISTRESS_CASH = 150000;
+var RIVAL_CO_CLOSE_GAP_DAYS = 14, RIVAL_CO_CLOSE_COST = 20000; // 关一家店的遣散与退租花费 ¥
+var RIVAL_CO_BANKRUPT_DISTRESS_DAYS = 30;                      // 钱枯竭满 30 天且只剩一家店 → 倒闭退出
+var RIVAL_CO_RD_COST = 80000, RIVAL_CO_RD_GAP_DAYS = 45;       // 品质型研发一轮花费 ¥
+var RIVAL_CO_PRICE_CUT_GAP_DAYS = 30, RIVAL_CO_PRICE_FLOOR = 0.8;
+var RIVAL_CO_ACQUIRE_GAP_DAYS = 60, RIVAL_CO_ACQUIRE_RESERVE = 4.0, RIVAL_CO_ACQUIRE_CASH_MIN = 1800000;
+var RIVAL_CO_ACQUIRE_PRICE_MIN = 150000, RIVAL_CO_ACQUIRE_PRICE_MAX = 450000;
+var RIVAL_CO_STRATEGY_SEED = { yuechen: '品质型', weixiansheng: '价格型', laoguang: '扩张型', diandou: '保守型' };
 
 /* 品牌种子（稿 §2.2；cash 为稿未给数值的暂定值，按店数 / 财力排：老广记钱多店多、
  * 粤陈记高端、味先生走量、点都德小而专——日后只改这里） */
@@ -26240,6 +26920,60 @@ function _rivalApplyKind(f, sameKind) {
   return f * (1 + (1 - f) * RIVAL_KIND_MISMATCH); // 稿 §6.1 原式
 }
 
+/* ================= 动态对手公司层（v2.39）：钱 / 店 / 人 / 打法 / 势头 =================
+ * 每家对手是一家真公司：有自己的现金（brands[].cash 既有）、广州门店数、员工数、
+ * 打法（扩张型 / 价格型 / 品质型 / 保守型）与品牌势头；状态全挂 brands[].company，
+ * 老档缺字段按当下店数与打法补齐（不追溯历史），已并入 / 已退出的品牌不再复活。 */
+function _rivalCoStaffPerStore(brand) {
+  return RIVAL_CO_STAFF_PER_STORE[brand && brand.kind] || RIVAL_CO_STAFF_DEFAULT;
+}
+function _rivalCoStrategyOf(brand) {
+  if (!brand) return '保守型';
+  if (RIVAL_CO_STRATEGY_SEED[brand.id]) return RIVAL_CO_STRATEGY_SEED[brand.id];
+  if ((brand.priceIdx || 1) <= 0.9) return '价格型';
+  if ((brand.quality || 0) >= 82) return '品质型';
+  if ((brand.aggr || 0) >= 72) return '扩张型';
+  return '保守型';
+}
+function _rivalCoEnsureBrand(brand, day) {
+  if (!brand) return null;
+  if (!brand.company || typeof brand.company !== 'object') brand.company = {};
+  var c = brand.company, stores = Math.max(0, brand.storesGZ || 0);
+  if (!c.strategy) c.strategy = _rivalCoStrategyOf(brand);
+  if (typeof c.staff !== 'number') c.staff = stores * _rivalCoStaffPerStore(brand);
+  if (typeof c.momentum !== 'number') c.momentum = _rivalClamp(Math.round(42 + ((brand.quality || 70) - 60) * 0.6 + ((brand.aggr || 50) - 50) * 0.15), 20, 85);
+  if (typeof c.baseStores !== 'number') c.baseStores = stores; // 补齐当天的店数作对照，不编历史
+  if (typeof c.peakStores !== 'number') c.peakStores = stores;
+  ['opened', 'closed', 'acquired', 'sold', 'distressDays'].forEach(function (k) { if (typeof c[k] !== 'number') c[k] = 0; });
+  ['lastDecideDay', 'lastCloseDay', 'lastExpandDay', 'lastRdDay', 'lastPriceCutDay'].forEach(function (k) { if (typeof c[k] !== 'number') c[k] = -999; });
+  if (!Array.isArray(c.hist)) c.hist = [];
+  if (typeof c.lastMove !== 'string') c.lastMove = '';
+  if (typeof c.sinceDay !== 'number') c.sinceDay = (typeof day === 'number' ? day : _rivalNowDay());
+  return c;
+}
+function _rivalCoEnsure(st) {
+  (st.brands || []).forEach(function (b) { _rivalCoEnsureBrand(b, st.seedDay); });
+  if (typeof st.lastCoAcquireDay !== 'number') st.lastCoAcquireDay = -999;
+  return st;
+}
+function _rivalCoExited(brand) { return !!(brand && (brand.exited || brand.stance === '已并入' || brand.stance === '已退出')); }
+/* 储备月数：手里的钱够全广州门店撑几个月（店数为 0 时按无店处理） */
+function _rivalCoReserveMonths(brand) {
+  var stores = Math.max(0, (brand && brand.storesGZ) || 0);
+  if (!stores) return 0;
+  return Math.max(0, (brand.cash || 0)) / (stores * RIVAL_CO_RESERVE_PER_STORE_MONTH);
+}
+function _rivalCoFundLabel(brand) {
+  if (_rivalCoExited(brand)) return brand.stance === '已并入' ? '已并入行无疆' : '已退出广州';
+  var m = _rivalCoReserveMonths(brand);
+  return m >= 6 ? '宽裕' : m >= 3 ? '平稳' : m >= 1.5 ? '承压' : '枯竭';
+}
+function _rivalCoMomentumLabel(brand) {
+  if (_rivalCoExited(brand)) return '已退出';
+  var v = (brand.company && typeof brand.company.momentum === 'number') ? brand.company.momentum : 50;
+  return v >= 68 ? '势头正盛' : v >= 50 ? '势头平稳' : v >= 35 ? '势头走弱' : '势头低迷';
+}
+
 /* ================= 状态：GAME.state.rivals 懒种子（稿 §2.1，照 delivery.js dstate 写法） ================= */
 function rivalState() {
   var st = null;
@@ -26260,6 +26994,7 @@ function rivalState() {
   if (!Array.isArray(st.dishActive)) st.dishActive = []; // v2.11：进行中对手新菜
   _rivalCounterEnsure(st); // v2.21：玩家反制状态（老档缺字段按空补齐）
   _rivalIndustryEnsure(st); // v2.31：联盟 / 协会 / 峰会（老档缺字段按未触发、未入会补齐）
+  _rivalCoEnsure(st); // v2.39：对手公司层（老档按当下店数补员工 / 打法 / 势头，不追溯）
   if (typeof st.lastFinanceDay !== 'number') st.lastFinanceDay = (typeof st.seedDay === 'number' ? st.seedDay : _rivalNowDay()) - 999; // v2.11：全场上次融资日
   /* v2.11：品牌级上次动作日（老档按种子日 −999 补，冷却立即放行，不追溯） */
   var _seedD = (typeof st.seedDay === 'number') ? st.seedDay : _rivalNowDay();
@@ -26310,6 +27045,7 @@ function rivalSeed(seedDay) {
     dishActive: [], lastFinanceDay: seedDay - 999,
     counter: { lock: {}, dish: {}, lockLast: {}, dishLast: {}, poachLast: {} }, // v2.21 玩家反制
     industry: _rivalIndustryDefault(seedDay), // v2.31 联盟 / 协会 / 峰会
+    lastCoAcquireDay: -999, // v2.39：全场上次对手间收购门店日
     log: [], settleLog: [], seq: 0, _day: seedDay, rngSeed: RIVAL_SEED_RNG,
     seedDay: seedDay, lastOpenDay: -999, unlock: rivalUnlockFor(seedDay),
   };
@@ -26328,6 +27064,7 @@ function rivalSeed(seedDay) {
       lastPoachDay: seedDay - 999, lastSiteDay: seedDay - 999, // v2.11：品牌上次挖角 / 抢点日
       lastDishDay: seedDay - 999, lastFinanceDay: seedDay - 999, // v2.11：品牌上次上新 / 融资日
     });
+    _rivalCoEnsureBrand(st.brands[st.brands.length - 1], seedDay); // v2.39 公司层种子（员工 / 打法 / 势头）
   });
   RIVAL_STORE_SEED.forEach(function (sd) {
     var anchor = _rivalAnchorFor(sd, stores);
@@ -26523,6 +27260,13 @@ function rivalActiveActions() {
     var brand = rivalBrand(d.brandId);
     out.push({ kind: 'dish', brandId: d.brandId, brandName: brand ? brand.name : '', dishName: d.dishName, daysLeft: Math.max(0, d.endDay - day), text: (brand ? brand.name : '对手') + '新菜「' + d.dishName + '」上了，还剩 ' + Math.max(0, d.endDay - day) + ' 天热乎劲' });
   });
+  /* v2.39 钱枯竭的同行：正在收缩，空出的铺位与客人值得盯 */
+  st.brands.forEach(function (b) {
+    if (_rivalCoExited(b)) return;
+    if (_rivalCoReserveMonths(b) < RIVAL_CO_DISTRESS_RESERVE || (b.cash || 0) < RIVAL_CO_DISTRESS_CASH) {
+      out.push({ kind: 'company-distress', brandId: b.id, brandName: b.name, daysLeft: 0, text: b.name + '手头很紧，广州还剩 ' + (b.storesGZ || 0) + ' 家店，正在一家家收缩' });
+    }
+  });
   /* v2.31 联盟 / 标准表决 / 峰会邀请 */
   var ind = st.industry;
   if (ind && ind.alliance && ind.alliance.state === '围剿中') {
@@ -26632,7 +27376,7 @@ function rivalOpenStore(brandId, opts) {
   var st = rivalState(), day = _rivalNowDay();
   var brand = rivalBrand(brandId);
   if (!brand) return null;
-  if (brand.stance === '守势') return null;
+  if (brand.stance === '守势' || _rivalCoExited(brand)) return null; // v2.39 已退出不再出手
   if (st.stores.some(function (rs) { return rs.brandId === brandId && rs.state === '筹备中'; })) return null; // 单品牌同时筹备 ≤1
   if (_rivalActiveCount(st) >= RIVAL_MAX_ACTIVE) return null;
   var cost = Math.round(RIVAL_OPEN_COST_MIN + rivalRand(day, brandId, 'opencost' + st.seq) * (RIVAL_OPEN_COST_MAX - RIVAL_OPEN_COST_MIN));
@@ -26655,7 +27399,7 @@ function rivalOpenStore(brandId, opts) {
     var t = targets[i];
     if (opts.anchorStoreId != null && String(t.id) !== String(opts.anchorStoreId)) continue;
     if (!opts.anchorStoreId && !((t.revenue || 0) > 0 || (t.health || 0) >= RIVAL_OPEN_HEALTH_MIN)) continue;
-    var near = st.stores.some(function (rs) { return rs.brandId === brandId && _rivalStoreDist(rs, t) <= RIVAL_OPEN_RADIUS_KM; });
+    var near = st.stores.some(function (rs) { return rs.brandId === brandId && rs.state !== '已关店' && _rivalStoreDist(rs, t) <= RIVAL_OPEN_RADIUS_KM; }); // v2.39 关掉的店不再挡新店
     if (!near) { anchor = t; break; }
   }
   if (!anchor) return null;
@@ -26689,7 +27433,7 @@ function rivalStartPromo(brandId, opts) {
   var st = rivalState(), day = _rivalNowDay();
   var brand = rivalBrand(brandId);
   if (!brand) return null;
-  if (brand.stance === '守势') return null;
+  if (brand.stance === '守势' || _rivalCoExited(brand)) return null; // v2.39 已退出不再出手
   if (st.stores.some(function (rs) { return rs.brandId === brandId && rs.promoUntil && day <= rs.promoUntil; })) return null; // 单品牌同时 ≤1 场
   if (_rivalActiveCount(st) >= RIVAL_MAX_ACTIVE) return null;
   var rs = opts.storeId ? rivalStoreById(opts.storeId) : null;
@@ -27364,7 +28108,7 @@ function rivalAllianceMaybeForm(day) {
   if (day < (st.unlock ? st.unlock.open : 0)) return null; // 观察期里对手只围观，不结盟
   if (day <= ind.allianceCooldownUntil) return null;
   if (!rivalAllianceTrigger().met) return null;
-  var members = st.brands.filter(function (b) { return b.stance !== '守势' && (b.cash || 0) >= RIVAL_DEFENSIVE_CASH; })
+  var members = st.brands.filter(function (b) { return !_rivalCoExited(b) && b.stance !== '守势' && (b.cash || 0) >= RIVAL_DEFENSIVE_CASH; }) // v2.39 已退出不结盟
     .sort(function (x, y) { return (y.aggr || 0) - (x.aggr || 0); })
     .slice(0, RIVAL_ALLIANCE_MEMBERS).map(function (b) { return b.id; });
   if (members.length < 2) return null;
@@ -27933,6 +28677,367 @@ function rivalIndustryHTML() {
   return '<div class="miniCard glass" style="margin-top:12px"><h4>联盟与协会</h4>' + rows + '</div>';
 }
 
+/* ================= 动态对手公司层（v2.39）：自主经营、收缩、倒闭与收购 =================
+ * 每家对手按自己的钱、店、人和打法拿主意：钱宽裕就扩张开店或买下弱对手的店，
+ * 承压就降价做活动 / 上新菜抢客，钱枯竭就一家家关店，关到最后一间便退出广州。
+ * 所有动作都落在既有门店与压力上（开店走 rivalOpenStore、活动走 rivalStartPromo、
+ * 新菜走 dishActive），关店 / 被买走的店立刻不再压我们的客流；钱的进出全进
+ * settleLog，与日结同一本账。判定全走 rivalRand(day, brandId, salt)，同档重跑一致。 */
+function _rivalCoMove(st, brand, kind, text, day) {
+  var c = _rivalCoEnsureBrand(brand, day);
+  c.lastMove = text;
+  brand.dynamic = text;
+  rivalLog(st, brand.id, kind, text, day);
+  rivalEvent(text, '竞品动态 · ' + brand.name);
+}
+function rivalCompanyData() {
+  var st = rivalState(), day = _rivalNowDay();
+  return {
+    day: day,
+    brands: st.brands.map(function (b) {
+      var c = _rivalCoEnsureBrand(b, day), exited = _rivalCoExited(b);
+      return {
+        id: b.id, name: b.name, trait: b.trait, kind: b.kind, color: b.color,
+        strategy: c.strategy, stance: b.stance, exited: exited,
+        storesGZ: b.storesGZ || 0, baseStores: c.baseStores,
+        storeDelta: (b.storesGZ || 0) - c.baseStores, peakStores: c.peakStores,
+        opened: c.opened, closed: c.closed, acquired: c.acquired, sold: c.sold,
+        staff: exited ? 0 : Math.round(c.staff), cash: Math.round(b.cash || 0),
+        reserveMonths: Math.round(_rivalCoReserveMonths(b) * 10) / 10,
+        fundLabel: _rivalCoFundLabel(b), momentum: Math.round(c.momentum),
+        momentumLabel: _rivalCoMomentumLabel(b), distressDays: c.distressDays,
+        lastMove: c.lastMove || b.dynamic || '', threat: rivalThreatOf(st, b.id),
+        hist: c.hist.slice(),
+      };
+    }),
+  };
+}
+/* 品牌退出广州：门店全部关停（地图上留已关店记录、客流压力立刻消失），
+ * 进行中的挖角 / 盯点 / 新菜一并收尾，联盟成员名单里也摘掉。 */
+function _rivalCoExitBrand(st, brand, day, reasonText) {
+  if (_rivalCoExited(brand)) return false;
+  var c = _rivalCoEnsureBrand(brand, day);
+  brand.exited = true;
+  brand.exitedDay = day;
+  brand.stance = '已退出';
+  brand.aggr = 0;
+  brand.nextActDay = day + 36500;
+  brand.storesGZ = 0;
+  c.staff = 0;
+  c.momentum = 0;
+  st.stores.forEach(function (rs) {
+    if (rs.brandId !== brand.id) return;
+    if (rs.state !== '已关店') { rs.state = '已关店'; rs.closeDay = day; }
+    rs.promoUntil = 0; rs.promoStartDay = 0; rs.promoKind = ''; rs.promoBurn = 0;
+  });
+  (st.poach || []).forEach(function (p) { if (p && p.brandId === brand.id && p.state === '进行中') p.state = '已放弃'; });
+  Object.keys(st.siteWatch || {}).forEach(function (k) { if (st.siteWatch[k] && st.siteWatch[k].brandId === brand.id) delete st.siteWatch[k]; });
+  if (Array.isArray(st.dishActive)) st.dishActive = st.dishActive.filter(function (d) { return !(d && d.brandId === brand.id); });
+  var al = st.industry && st.industry.alliance;
+  if (al && al.state === '围剿中' && (al.members || []).indexOf(brand.id) >= 0) {
+    al.members = al.members.filter(function (x) { return x !== brand.id; });
+    if (al.members.length < 2 && typeof _rivalAllianceDissolve === 'function') _rivalAllianceDissolve(st, day, brand.name + '退出了广州，联盟凑不齐人了');
+  }
+  _rivalCoMove(st, brand, 'company-exit', reasonText || (brand.name + '撑不下去了，广州的店全关了，这个牌子退出了广州市场'), day);
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return true;
+}
+/* 关掉一家店：先关离我们最远、生意最弱的那间（地图上的店真关、压力真消失）；
+ * 没有落在地图上的店时关一家没露面的，店数与员工照样真减。 */
+function rivalCloseStore(brandId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay(), brand = rivalBrand(brandId);
+  if (!brand || _rivalCoExited(brand)) return { ok: false, reason: '这家已经不在广州经营了' };
+  if ((brand.storesGZ || 0) <= 0) return { ok: false, reason: brand.name + '在广州已经没有店了' };
+  var c = _rivalCoEnsureBrand(brand, day);
+  var rs = opts.storeId ? rivalStoreById(opts.storeId) : null;
+  if (rs && (rs.brandId !== brandId || rs.state === '已关店')) rs = null;
+  if (!rs) {
+    var mapped = st.stores.filter(function (s) { return s.brandId === brandId && s.state === '营业中'; });
+    mapped.sort(function (a, b) {
+      function nearest(s) {
+        var best = 99;
+        _rivalPlayerStores().forEach(function (ps) { var d = _rivalStoreDist(s, ps); if (d < best) best = d; });
+        return best;
+      }
+      var dd = nearest(b) - nearest(a);
+      if (dd) return dd;
+      return (a.seats || 60) - (b.seats || 60);
+    });
+    rs = mapped[0] || null;
+  }
+  var storeName = rs ? rs.name : (brand.name + '的一家店');
+  if (rs) {
+    rs.state = '已关店'; rs.closeDay = day;
+    rs.promoUntil = 0; rs.promoStartDay = 0; rs.promoKind = ''; rs.promoBurn = 0;
+  }
+  brand.storesGZ = Math.max(0, (brand.storesGZ || 0) - 1);
+  c.staff = Math.max(0, c.staff - _rivalCoStaffPerStore(brand));
+  c.closed++;
+  c.lastCloseDay = day;
+  c.momentum = _rivalClamp(c.momentum - 6, 5, 95);
+  brand.cash -= RIVAL_CO_CLOSE_COST;
+  st.settleLog.push({ day: day, brandId: brand.id, kind: 'company-close', amount: -RIVAL_CO_CLOSE_COST, text: storeName + '关店，遣散与退租花费' });
+  var text = storeName + '关门了，' + brand.name + '在广州还剩 ' + brand.storesGZ + ' 家店，附近的客人会散到周边店里';
+  _rivalCoMove(st, brand, 'company-close', text, day);
+  if (brand.storesGZ <= 0) _rivalCoExitBrand(st, brand, day, brand.name + '最后一间店也关了，这个牌子退出了广州市场');
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return { ok: true, brandId: brandId, storeId: rs ? rs.id : null, storeName: storeName, storesLeft: brand.storesGZ, cost: RIVAL_CO_CLOSE_COST, exited: _rivalCoExited(brand), text: text };
+}
+/* 强者买下弱者一家店：店换招牌、换品类、员工跟着走，钱从买家账上真划到卖家账上；
+ * 落在地图上的店当场变成买家的店，压客流的换成了买家。 */
+function rivalAcquireRivalStore(buyerId, weakId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay();
+  var buyer = rivalBrand(buyerId), weak = rivalBrand(weakId);
+  if (!buyer || !weak || buyerId === weakId) return { ok: false, reason: '买卖双方对不上' };
+  if (_rivalCoExited(buyer) || _rivalCoExited(weak)) return { ok: false, reason: '有一家已经不在广州经营了' };
+  if ((weak.storesGZ || 0) <= 0) return { ok: false, reason: weak.name + '已经没有店可卖了' };
+  var perStoreCash = Math.max(0, (weak.cash || 0)) / Math.max(1, weak.storesGZ || 1);
+  var price = (typeof opts.price === 'number') ? Math.round(opts.price)
+    : _rivalClamp(Math.round(RIVAL_CO_ACQUIRE_PRICE_MIN + perStoreCash * 0.4), RIVAL_CO_ACQUIRE_PRICE_MIN, RIVAL_CO_ACQUIRE_PRICE_MAX);
+  if ((buyer.cash || 0) < price) return { ok: false, reason: buyer.name + '手里的钱不够买下这家店', price: price };
+  var bc = _rivalCoEnsureBrand(buyer, day), wc = _rivalCoEnsureBrand(weak, day);
+  var rs = opts.storeId ? rivalStoreById(opts.storeId) : null;
+  if (rs && (rs.brandId !== weakId || rs.state !== '营业中')) rs = null;
+  if (!rs) {
+    var mapped = st.stores.filter(function (s) { return s.brandId === weakId && s.state === '营业中'; });
+    mapped.sort(function (a, b) {
+      function nearest(s) {
+        var best = 99;
+        _rivalPlayerStores().forEach(function (ps) { var d = _rivalStoreDist(s, ps); if (d < best) best = d; });
+        return best;
+      }
+      return nearest(a) - nearest(b); // 先买离我们最近、最值钱的那间
+    });
+    rs = mapped[0] || null;
+  }
+  var oldName = rs ? rs.name : (weak.name + '的一家店');
+  buyer.cash -= price;
+  weak.cash += price;
+  st.settleLog.push({ day: day, brandId: buyer.id, kind: 'company-acquire', amount: -price, text: buyer.name + '买下' + oldName });
+  st.settleLog.push({ day: day, brandId: weak.id, kind: 'company-sold', amount: price, text: weak.name + '卖掉' + oldName + '回笼现金' });
+  weak.storesGZ = Math.max(0, (weak.storesGZ || 0) - 1);
+  buyer.storesGZ = (buyer.storesGZ || 0) + 1;
+  wc.staff = Math.max(0, wc.staff - _rivalCoStaffPerStore(weak));
+  bc.staff += _rivalCoStaffPerStore(buyer);
+  bc.acquired++; wc.sold++;
+  bc.momentum = _rivalClamp(bc.momentum + 5, 5, 95);
+  wc.momentum = _rivalClamp(wc.momentum - 6, 5, 95);
+  st.lastCoAcquireDay = day;
+  if (rs) {
+    rs.brandId = buyerId;
+    rs.kind = buyer.kind || rs.kind;
+    rs.name = buyer.name + '·' + String(rs.zone || '广州').replace(/商圈$/, '') + '店';
+    rs.promoUntil = 0; rs.promoStartDay = 0; rs.promoKind = ''; rs.promoBurn = 0;
+    rs.acquiredFrom = weakId; rs.acquiredDay = day;
+  }
+  var text = buyer.name + '花 ¥' + price.toLocaleString() + ' 买下了' + oldName + '，换上自家招牌继续开，' + weak.name + '在广州还剩 ' + weak.storesGZ + ' 家店';
+  _rivalCoMove(st, buyer, 'company-acquire', text, day);
+  wc.lastMove = weak.name + '卖掉一家店回笼 ¥' + price.toLocaleString() + '，先把眼前的账撑住';
+  if (weak.storesGZ <= 0) _rivalCoExitBrand(st, weak, day, weak.name + '把广州最后一间店也卖了，这个牌子退出了广州市场');
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return { ok: true, buyerId: buyerId, weakId: weakId, storeId: rs ? rs.id : null, oldName: oldName, newName: rs ? rs.name : '', price: price, buyerStores: buyer.storesGZ, weakStores: weak.storesGZ, text: text };
+}
+/* 对手上新菜（公司层主动发起，与日推进里撞运气的上新同一形状、同一冷却） */
+function _rivalCoLaunchDish(st, brand, day) {
+  if (day - (brand.lastDishDay == null ? -999 : brand.lastDishDay) < RIVAL_DISH_COOLDOWN) return null;
+  var pool = RIVAL_DISH_NAME_POOL[brand.id] || [];
+  if (!pool.length) return null;
+  var dishName = pool[Math.floor(rivalRand(day, brand.id, 'co-dish-name' + st.seq) * pool.length)];
+  st.seq++;
+  var entry = { id: 'dish' + st.seq, brandId: brand.id, dishName: dishName, cat: brand.kind, startDay: day, endDay: day + RIVAL_DISH_DAYS - 1 };
+  st.dishActive.push(entry);
+  brand.lastDishDay = day;
+  try {
+    if (typeof dishState === 'function') {
+      var dst = dishState();
+      var heat = RIVAL_DISH_HEAT_MIN + Math.floor(rivalRand(day, brand.id, 'co-dish-heat' + st.seq) * (RIVAL_DISH_HEAT_MAX - RIVAL_DISH_HEAT_MIN + 1));
+      dst.rivalHits.push({ id: 'hit' + day + '_' + entry.id, dishId: null, dishName: dishName, rivalName: brand.name, rivalId: brand.id, cat: brand.kind, sinceDay: day, heat: heat, copiedByUs: false });
+    }
+  } catch (e) {}
+  _rivalCoMove(st, brand, 'dish-launch', brand.name + '上了新菜「' + dishName + '」，不少老客跑去尝鲜', day);
+  return entry;
+}
+/* 一家对手盘一次账、拿一次主意。opts.force 供测试 / 协调员直达（跳过周节奏与运气，
+ * 不跳过钱与店的硬闸门）。返回 {ok, action, text}，没动作时 action 为 'hold'。 */
+function rivalCompanyDecide(brandId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay(), brand = rivalBrand(brandId);
+  if (!brand || _rivalCoExited(brand)) return { ok: false, action: 'none', reason: '这家已经不在广州经营了' };
+  var c = _rivalCoEnsureBrand(brand, day);
+  c.lastDecideDay = day;
+  var reserve = _rivalCoReserveMonths(brand), strategy = c.strategy;
+  function hold(text) { c.lastMove = text; return { ok: true, action: 'hold', brandId: brandId, text: text }; }
+  /* ① 钱枯竭：先关店止血，关到只剩一家还撑不住就等倒闭结算 */
+  if (reserve < RIVAL_CO_DISTRESS_RESERVE || (brand.cash || 0) < RIVAL_CO_DISTRESS_CASH) {
+    if ((brand.storesGZ || 0) > 1 && (opts.force || (brand.cash || 0) < 0 || day - c.lastCloseDay >= RIVAL_CO_CLOSE_GAP_DAYS)) {
+      var closed = rivalCloseStore(brandId);
+      if (closed.ok) return { ok: true, action: 'close', brandId: brandId, text: closed.text, storeId: closed.storeId };
+    }
+    return hold(brand.name + '手头很紧，正在四处找钱，门店先硬撑着');
+  }
+  /* ② 强者收购弱者：钱宽裕、打法进取，盯上撑不住的同行 */
+  if (reserve >= RIVAL_CO_ACQUIRE_RESERVE && (brand.cash || 0) >= RIVAL_CO_ACQUIRE_CASH_MIN &&
+      (strategy === '扩张型' || (brand.aggr || 0) >= 70) &&
+      (opts.force || day - (st.lastCoAcquireDay == null ? -999 : st.lastCoAcquireDay) >= RIVAL_CO_ACQUIRE_GAP_DAYS)) {
+    var weak = null, weakReserve = 1e9;
+    st.brands.forEach(function (b) {
+      if (b.id === brandId || _rivalCoExited(b) || (b.storesGZ || 0) < 2) return;
+      var r = _rivalCoReserveMonths(b);
+      if ((r < 1.5 || (b.cash || 0) < 400000) && r < weakReserve) { weak = b; weakReserve = r; }
+    });
+    if (weak && (opts.force || rivalRand(day, brandId, 'co-acquire') < 0.5)) {
+      var bought = rivalAcquireRivalStore(brandId, weak.id);
+      if (bought.ok) return { ok: true, action: 'acquire', brandId: brandId, weakId: weak.id, price: bought.price, text: bought.text };
+    }
+  }
+  /* ③ 钱宽裕扩张开店（全场开店节奏与自家动作间隔照旧守） */
+  var expandChance = strategy === '扩张型' ? 0.65 : strategy === '价格型' ? 0.4 : strategy === '品质型' ? 0.25 : 0.1;
+  if (reserve >= RIVAL_CO_EXPAND_RESERVE && brand.stance !== '守势' &&
+      day - c.lastExpandDay >= RIVAL_CO_EXPAND_GAP_DAYS &&
+      day - (st.lastOpenDay == null ? -999 : st.lastOpenDay) >= RIVAL_OPEN_GAP_DAYS &&
+      day >= (brand.nextActDay || 0) &&
+      (opts.force || rivalRand(day, brandId, 'co-expand') < expandChance)) {
+    var rs = rivalOpenStore(brandId);
+    if (rs) {
+      c.lastExpandDay = day;
+      c.momentum = _rivalClamp(c.momentum + 3, 5, 95);
+      c.lastMove = brand.name + '手头宽裕，又在' + (rs.zone || '广州') + '盘下一间新店';
+      return { ok: true, action: 'expand', brandId: brandId, storeId: rs.id, text: c.lastMove };
+    }
+  }
+  /* ④ 承压抢客：价格型降价做活动，品质型上新菜，保守型收紧排班省钱，扩张型跟活动 */
+  if (reserve < RIVAL_CO_PRESSURE_RESERVE && brand.stance !== '守势') {
+    if (strategy === '品质型') {
+      var dish = _rivalCoLaunchDish(st, brand, day);
+      if (dish) return { ok: true, action: 'dish', brandId: brandId, dishName: dish.dishName, text: c.lastMove };
+    }
+    if (strategy === '保守型') {
+      if (typeof c.staffCapRatio !== 'number' || c.staffCapRatio > 0.9) {
+        c.staffCapRatio = 0.9;
+        _rivalCoMove(st, brand, 'company-trim', brand.name + '收紧了排班、少请了临时工，先把每月的开销压下来', day);
+        return { ok: true, action: 'trim', brandId: brandId, text: c.lastMove };
+      }
+      return hold(brand.name + '守着现有门店过紧日子，等手头缓过来');
+    }
+    var promo = rivalStartPromo(brandId, strategy === '价格型' ? { kind: '招牌套餐直降' } : {});
+    if (promo) { c.lastMove = promo.name + '降价做活动抢客'; return { ok: true, action: 'promo', brandId: brandId, storeId: promo.id, text: c.lastMove }; }
+    if (strategy === '价格型' && day - c.lastPriceCutDay >= RIVAL_CO_PRICE_CUT_GAP_DAYS && (brand.priceIdx || 1) > RIVAL_CO_PRICE_FLOOR) {
+      brand.priceIdx = Math.max(RIVAL_CO_PRICE_FLOOR, Math.round(((brand.priceIdx || 1) - 0.02) * 100) / 100);
+      c.lastPriceCutDay = day;
+      _rivalCoMove(st, brand, 'company-pricecut', brand.name + '把招牌套餐又降了价，摆明了要跟周边店抢客人', day);
+      return { ok: true, action: 'pricecut', brandId: brandId, priceIdx: brand.priceIdx, text: c.lastMove };
+    }
+    return hold(brand.name + '想抢客又怕烧钱，先观望几天');
+  }
+  /* ⑤ 品质型有钱先投研发：菜做得更好，顺带上一道新菜 */
+  if (strategy === '品质型' && reserve >= 3.5 && day - c.lastRdDay >= RIVAL_CO_RD_GAP_DAYS &&
+      (brand.cash || 0) >= RIVAL_CO_RD_COST && (opts.force || rivalRand(day, brandId, 'co-rd') < 0.6)) {
+    brand.cash -= RIVAL_CO_RD_COST;
+    st.settleLog.push({ day: day, brandId: brand.id, kind: 'company-rd', amount: -RIVAL_CO_RD_COST, text: brand.name + '投钱研发新菜与出品' });
+    c.lastRdDay = day;
+    brand.quality = Math.min(95, (brand.quality || 70) + 1);
+    c.momentum = _rivalClamp(c.momentum + 4, 5, 95);
+    var rdDish = _rivalCoLaunchDish(st, brand, day);
+    if (!rdDish) _rivalCoMove(st, brand, 'company-rd', brand.name + '请了老师傅回来打磨出品，老客都说味道稳了', day);
+    return { ok: true, action: 'rd', brandId: brandId, quality: brand.quality, text: c.lastMove };
+  }
+  /* ⑥ 日常打法：价格型爱做活动，保守型外卖发力或守成，其余守着现有盘子 */
+  if (strategy === '价格型' && brand.stance !== '守势' && (opts.force || rivalRand(day, brandId, 'co-promo') < 0.35)) {
+    var p2 = rivalStartPromo(brandId, { kind: '招牌套餐直降' });
+    if (p2) { c.lastMove = p2.name + '又降价做活动了'; return { ok: true, action: 'promo', brandId: brandId, storeId: p2.id, text: c.lastMove }; }
+  }
+  if (strategy === '保守型' && (brand.delivFocus || 0) >= RIVAL_DELIV_FOCUS_MIN && brand.stance !== '守势' &&
+      (opts.force || rivalRand(day, brandId, 'co-deliv') < 0.35)) {
+    var p3 = rivalStartPromo(brandId, { kind: '外卖满减活动', channel: 'deliv' });
+    if (p3) { c.lastMove = brand.name + '在外卖上做满减，堂食这边安安静静'; return { ok: true, action: 'deliv-promo', brandId: brandId, storeId: p3.id, text: c.lastMove }; }
+  }
+  if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < 0.3)) {
+    var d2 = _rivalCoLaunchDish(st, brand, day);
+    if (d2) return { ok: true, action: 'dish', brandId: brandId, dishName: d2.dishName, text: c.lastMove };
+  }
+  return hold(strategy === '保守型' ? brand.name + '守着现有门店，慢慢攒钱' : brand.name + '照常经营，盯着周边动静');
+}
+/* 公司层日推进：日常开销记账、员工增减、势头涨落、枯竭计时、倒闭结算、每周拿主意。
+ * 观察期内只记账不出手（与既有动作同一开放节奏），开局数字与客流不受影响。 */
+function _rivalCompanyDayStep(st, day) {
+  _rivalCoEnsure(st);
+  st.brands.forEach(function (b) {
+    var c = _rivalCoEnsureBrand(b, day);
+    if (_rivalCoExited(b)) { c.staff = 0; return; }
+    var stores = Math.max(0, b.storesGZ || 0);
+    if (stores > 0) {
+      var fullStaff = stores * _rivalCoStaffPerStore(b);
+      var staffFactor = _rivalClamp(fullStaff ? c.staff / fullStaff : 1, 0.85, 1.05);
+      var ops = Math.round(RIVAL_CO_OPS_PER_STORE_DAY * stores * staffFactor);
+      b.cash -= ops;
+      st.settleLog.push({ day: day, brandId: b.id, kind: 'ops-cost', amount: -ops, text: b.name + '各店房租水电与人工' });
+      var settleToday = 0;
+      st.settleLog.forEach(function (e) { if (e.day === day && e.brandId === b.id && e.kind === 'settle') settleToday += e.amount; });
+      var net = settleToday - ops;
+      var promoActive = st.stores.some(function (s) { return s.brandId === b.id && s.state === '营业中' && s.promoUntil && day <= s.promoUntil; });
+      var reserve = _rivalCoReserveMonths(b);
+      /* 势头向钱袋子决定的位置慢慢靠：宽裕的越打越顺，枯竭的越打越蔫，不一日冲顶 */
+      var target = _rivalClamp(35 + reserve * 8 + (net > 500 ? 4 : net < -500 ? -6 : 0), 15, 92);
+      var delta = (target - c.momentum) * 0.02;
+      if (promoActive) delta += 0.1;
+      if (reserve < RIVAL_CO_DISTRESS_RESERVE || (b.cash || 0) < RIVAL_CO_DISTRESS_CASH) { c.distressDays++; delta -= 0.5; }
+      else if (reserve >= 3) c.distressDays = 0;
+      c.momentum = Math.round(_rivalClamp(c.momentum + delta, 5, 95) * 100) / 100;
+      var capRatio = (typeof c.staffCapRatio === 'number') ? c.staffCapRatio : 1;
+      var target = Math.round(fullStaff * capRatio);
+      if (c.staff !== target) {
+        var step = Math.max(1, Math.ceil(Math.abs(target - c.staff) * 0.15));
+        c.staff += (target > c.staff ? step : -step);
+        if ((target > c.staff && c.staff > target) || (target < c.staff && c.staff < target)) c.staff = target;
+      }
+      if (stores > c.peakStores) c.peakStores = stores;
+      if (day % 7 === _rivalHash(b.id) % 7 && !c.hist.some(function (h) { return h.day === day; })) {
+        c.hist.push({ day: day, stores: stores, cash: Math.round(b.cash || 0), momentum: Math.round(c.momentum) });
+        if (c.hist.length > 30) c.hist.splice(0, c.hist.length - 30);
+      }
+    }
+  });
+  /* 倒闭结算：只剩一家店还枯竭满月，或店已关光，直接退出 */
+  st.brands.slice().forEach(function (b) {
+    if (_rivalCoExited(b)) return;
+    var c = _rivalCoEnsureBrand(b, day);
+    if ((b.storesGZ || 0) <= 0) _rivalCoExitBrand(st, b, day, b.name + '在广州已经没有店了，这个牌子退出了广州市场');
+    else if ((b.storesGZ || 0) <= 1 && ((b.cash || 0) < 0 || c.distressDays >= RIVAL_CO_BANKRUPT_DISTRESS_DAYS)) {
+      _rivalCoExitBrand(st, b, day, b.name + '欠着房租和工资实在撑不下去了，最后一间店关门，这个牌子退出了广州市场');
+    }
+  });
+  /* 每周拿一次主意（各家错开日子，观察期满才开始出手） */
+  if (day >= (st.unlock ? st.unlock.promo : day)) {
+    st.brands.slice().forEach(function (b) {
+      if (_rivalCoExited(b)) return;
+      var c = _rivalCoEnsureBrand(b, day);
+      if (day % 7 === _rivalHash(b.id) % 7 && day - c.lastDecideDay >= RIVAL_CO_DECIDE_GAP_DAYS) rivalCompanyDecide(b.id);
+    });
+  }
+}
+/* 界面：竞品情报里的「同行近况」——只写游戏世界里的事（哪家什么打法、几家店、
+ * 多少人、钱紧不紧、势头如何、最近干了什么），深蓝金沿用现有卡片形状。 */
+function rivalCompanyHTML() {
+  var d = rivalCompanyData();
+  var rows = d.brands.map(function (b) {
+    if (b.exited) {
+      return '<div class="kvR"><span>🆚 ' + b.name + ' · ' + b.fundLabel + '</span><b>' + b.lastMove + '</b></div>';
+    }
+    var delta = b.storeDelta > 0 ? '（比开局多 ' + b.storeDelta + ' 家）' : b.storeDelta < 0 ? '（比开局少 ' + (-b.storeDelta) + ' 家）' : '（与开局持平）';
+    var fund = '钱袋子' + b.fundLabel + '，够撑约 ' + b.reserveMonths + ' 个月';
+    return '<div class="kvR"><span><span style="color:#FFD479;font-weight:900">' + b.name + '</span> · ' + b.strategy +
+      ' · 广州 ' + b.storesGZ + ' 家店' + delta + ' · 员工约 ' + b.staff + ' 人<br>' + fund + ' · ' + b.momentumLabel +
+      (b.closed ? ' · 已关 ' + b.closed + ' 家' : '') + (b.acquired ? ' · 买下同行 ' + b.acquired + ' 家店' : '') +
+      '</span><b>' + b.lastMove + '</b></div>';
+  }).join('');
+  return '<div class="miniCard glass" style="margin-top:12px"><h4>同行近况</h4>' + rows + '</div>';
+}
+
 /* ================= 融资（v2.11，瞬时事件） =================
  * 触发、金额、效果均为 v2.11 定值（竞争稿 §3 无此口径）。不建对手负债表、
  * 不进 GAME_LOAN、不碰玩家公司任何账；对手财报营收代理不读 cash，融资不污染财报与价值锚。 */
@@ -28011,6 +29116,7 @@ function _rivalDayTickOne(st, day) {
   var i, rs, brand;
   /* 0) 守势判定：钱不够自动转守势，回血后恢复（稿 §7） */
   st.brands.forEach(function (b) {
+    if (_rivalCoExited(b)) return; // v2.39 已并入 / 已退出不再翻姿态
     var stance = (b.cash < RIVAL_DEFENSIVE_CASH) ? '守势' : '进攻';
     if (stance !== b.stance) {
       b.stance = stance;
@@ -28023,7 +29129,7 @@ function _rivalDayTickOne(st, day) {
     if (rs.state === '筹备中' && day >= (rs.openDay || day)) {
       rs.state = '营业中';
       brand = rivalBrand(rs.brandId);
-      if (brand) brand.storesGZ = (brand.storesGZ || 0) + 1;
+      if (brand) { brand.storesGZ = (brand.storesGZ || 0) + 1; _rivalCoEnsureBrand(brand, day).opened++; } // v2.39 开业计数
       rivalLog(st, rs.brandId, 'open', rs.name + '开业了', day);
       rivalEvent(rs.name + '今天开业，附近街坊多了一个吃饭的选择', '竞品动态 · ' + (rs.zone || '广州'));
     }
@@ -28053,12 +29159,13 @@ function _rivalDayTickOne(st, day) {
   }
   /* 3) 对手日结：营业中门店估当日毛利进品牌 cash（对手账自洽，不与玩家账交叉，稿 §6.3③） */
   st.brands.forEach(function (b) {
+    if (_rivalCoExited(b)) return; // v2.39 已并入 / 已退出不再日结
     var profit = 0;
     st.stores.forEach(function (s2) {
       if (s2.brandId === b.id && s2.state === '营业中') profit += (s2.seats || 60) * RIVAL_SETTLE_TURNS * (b.priceIdx || 1) * ((b.quality || 70) / 100) * RIVAL_SETTLE_TICKET * RIVAL_SETTLE_MARGIN;
     });
     /* 种子店只是广州样本：按品牌广州总店数折算全盘（单店毛利 × 店数 / 已落地图店数），保持资金量级自洽 */
-    var mapped = st.stores.filter(function (s2) { return s2.brandId === b.id; }).length || 1;
+    var mapped = st.stores.filter(function (s2) { return s2.brandId === b.id && s2.state !== '已关店'; }).length || 1; // v2.39 关掉的店不进日结折算
     profit = Math.round(profit / mapped * Math.max(1, Math.min(b.storesGZ || mapped, mapped + 2)));
     if (profit) { b.cash += profit; st.settleLog.push({ day: day, brandId: b.id, kind: 'settle', amount: profit, text: b.name + '各店今日毛利' }); }
   });
@@ -28106,6 +29213,8 @@ function _rivalDayTickOne(st, day) {
   _rivalDishStep(st, day);
   /* 4g) 联盟 / 协会 / 峰会（v2.31）：结盟与瓦解、表决与生效、峰会结算、每日成本真扣 */
   _rivalIndustryDayStep(st, day);
+  /* 4h) 动态对手公司层（v2.39）：日常开销、员工与势头、关店倒闭、收购与自主决策 */
+  _rivalCompanyDayStep(st, day);
   /* 5) 重算压力 + 回写展示层（稿 §6.3④⑤） */
   rivalRecomputePressure(st, day);
   rivalSyncBIZ();
@@ -28123,6 +29232,7 @@ function rivalIntelData() {
       return { id: b.id, name: b.name, trait: b.trait, storesGZ: b.storesGZ, cash: b.cash, stance: b.stance, threat: rivalThreatOf(st, b.id), color: b.color };
     }),
     actions: rivalActiveActions(),
+    company: rivalCompanyData().brands, // v2.39 同行近况（打法 / 店数变化 / 员工 / 钱紧不紧 / 势头）
     log: st.log.slice(-10).reverse(),
   };
 }
@@ -28135,6 +29245,7 @@ function rivalSuggestions() {
     if (a.kind === 'poach') out.push({ title: a.empName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以把月薪跟到对方开的价把人留住，也可以先面谈看看他怎么想', btn: '去看员工', go: 'openProfile(' + a.empId + ')', counter: { kind: 'retain', key: a.poachId, label: '跟价留人' } });
     if (a.kind === 'site') out.push({ title: a.siteName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以抢先立项把铺位保住，也可以先付定金锁点', btn: '去看选址', go: "openWorkbenchMod('exp','expops')" });
     if (a.kind === 'dish') out.push({ title: a.brandName + '新菜「' + a.dishName + '」上了，还剩 ' + a.daysLeft + ' 天热乎劲', advice: '可以跟学这道菜，也可以给同品类门店做一轮老客价顶回去', btn: '去看菜品', go: "openWorkbenchMod('ops','dishes')", counter: { kind: 'dish', key: a.brandId, label: '同品类老客价 · ¥' + RIVAL_COUNTER_DISH_COST.toLocaleString() } });
+    if (a.kind === 'company-distress') out.push({ title: a.brandName + '撑不住了，正在收缩门店', advice: '它关店后空出的铺位和散开的客人都可以接，附近门店先把服务做好', btn: '去看选址', go: "openWorkbenchMod('exp','expops')" });
     if (a.kind === 'alliance') out.push({ title: a.brandName + '结了盟，还剩 ' + a.daysLeft + ' 天', advice: '可以做差异化留住老客、正面应战，也可以逐个谈走联盟成员', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
     if (a.kind === 'standard-vote') out.push({ title: '协会标准表决还剩 ' + a.daysLeft + ' 天', advice: '会员有一票，通过后全行业都要照着做，先想清楚再投', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
     if (a.kind === 'summit') out.push({ title: '行业峰会还有 ' + a.daysLeft + ' 天', advice: '去能听到同行下一步的打算、认识供货商和加盟意向人；不去会被同行冷落一阵', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
@@ -28163,6 +29274,7 @@ function rivalIntelHTML() {
     return '<div class="kvR"><span>' + s.title + ' —— ' + s.advice + '</span><b>' + counterBtn + '<button class="actBtn" onclick="' + s.go + '">' + s.btn + '</button></b></div>';
   }).join('') : '<div class="kvR"><span>眼下没有需要专门应对的动静，照常经营就好</span><b></b></div>';
   return '<div class="campGrid">' + cards + '</div>' +
+    rivalCompanyHTML() +
     '<div class="miniCard glass" style="margin-top:12px"><h4>对手动态</h4>' + acts + '</div>' +
     '<div class="miniCard glass" style="margin-top:12px"><h4>应对建议（运营中心）</h4>' + sugHTML + '</div>' +
     rivalIndustryHTML();
@@ -28215,6 +29327,9 @@ var RIVALS = {
   assocComplianceScore: rivalAssocComplianceScore, assocEvaluateRating: rivalAssocEvaluateRating,
   summitTierCost: rivalSummitTierCost, summitRegister: rivalSummitRegister, summitDecline: rivalSummitDecline,
   industryDailyCost: rivalIndustryDailyCost,
+  /* v2.39 动态对手公司层 */
+  companyData: rivalCompanyData, companyHTML: rivalCompanyHTML, companyDecide: rivalCompanyDecide,
+  closeStore: rivalCloseStore, acquireRivalStore: rivalAcquireRivalStore,
   /* 二期 · 危机域外部写口（CRISIS-DESIGN §17） */
   externalSpend: rivalExternalSpend, externalDebit: rivalExternalDebit, applyBacklash: rivalApplyBacklash,
 };
@@ -28230,6 +29345,7 @@ try {
     GAME.sel.rivalActiveActions = function () { return rivalActiveActions(); };
     GAME.sel.rivalIndustry = function () { return rivalIndustryData(); }; // v2.31
     GAME.sel.rivalIndustryDailyCost = function () { return rivalIndustryDailyCost(); };
+    GAME.sel.rivalCompany = function () { return rivalCompanyData(); }; // v2.39 同行近况
     GAME.mut.rivals = {
       openStore: function (brandId, opts) { var r = rivalOpenStore(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'openStore', id: r.id }); } catch (e) {} } return r; },
       startPromo: function (brandId, opts) { var r = rivalStartPromo(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'startPromo', id: r.id }); } catch (e) {} } return r; },
@@ -28254,6 +29370,10 @@ try {
       assocEvaluateRating: function () { var r = rivalAssocEvaluateRating(true); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocRating' }); } catch (e) {} } return r; },
       summitRegister: function (tier) { var r = rivalSummitRegister(tier); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'summitRegister', tier: tier }); } catch (e) {} } return r; },
       summitDecline: function () { var r = rivalSummitDecline(); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'summitDecline' }); } catch (e) {} } return r; },
+      /* v2.39 动态对手公司层：自主决策 / 关店 / 对手间收购门店 */
+      companyDecide: function (brandId, opts) { var r = rivalCompanyDecide(brandId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'companyDecide', brandId: brandId, action: r.action }); } catch (e) {} } return r; },
+      closeStore: function (brandId, opts) { var r = rivalCloseStore(brandId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'closeStore', brandId: brandId }); } catch (e) {} } return r; },
+      acquireRivalStore: function (buyerId, weakId, opts) { var r = rivalAcquireRivalStore(buyerId, weakId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'acquireRivalStore', buyerId: buyerId, weakId: weakId }); } catch (e) {} } return r; },
       /* 二期 · 危机域外部写口（CRISIS-DESIGN §17）：对手支出 / 索赔扣款 / 抹黑反噬 */
       externalSpend: function (brandId, amount, kind, text) { return rivalExternalSpend(brandId, amount, kind, text); },
       externalDebit: function (brandId, amount, kind, text) { return rivalExternalDebit(brandId, amount, kind, text); },
@@ -28895,6 +30015,14 @@ var CUSTJ_LAYOUTS = {
   compact: { name: '小桌拼桌 · 快进快出', mealMin: 29, cost: 4500, adj: { office: 1.5, student: 1, family: -2, tourist: 0 } },
   family: { name: '大桌分区 · 慢慢吃', mealMin: 42, cost: 4500, adj: { office: -1, student: 0, family: 2.5, tourist: 1 } },
 };
+/* 摆法一套口径（v2.39）：旅程摆桌与设计店面的家具摆放是同一件事——
+ * 店里桌子怎么摆。设计过的店以家具摆放为准（store.design.furniture，
+ * 座位密度/来客/客单都在那一处算），用餐时长与客层好恶按同一摆法
+ * 折算，不再与旧摆桌叠加双计；没设计过的店照旧用旅程摆桌。
+ * 在旅程页改摆桌时，设计过的店同步换家具摆放（座位按密度同比例
+ * 增减），两处看到的永远是同一个摆法。 */
+var CUSTJ_FURNITURE_LAYOUT = { sparse: 'family', standard: 'standard', dense: 'compact', booth: 'family', bar: 'compact' };
+var CUSTJ_LAYOUT_FURNITURE = { standard: 'standard', compact: 'dense', family: 'booth' };
 var CUSTJ_LAYOUT_COOLDOWN = 14;       // 改布局后 14 天内不再折腾
 var CUSTJ_TOUCHES = ['welcome', 'order', 'serve', 'pay', 'farewell'];
 var CUSTJ_TOUCH_LABEL = { welcome: '迎宾', order: '点单', serve: '上菜', pay: '结账', farewell: '送客' };
@@ -29521,11 +30649,39 @@ function _custDayStep(st, endedDay, newDay) {
  * 只读展示（custJourneyData）不建条目、不写状态。
  * 真账通道各走一处（见参数区注释），流失/结账/营收仍由逐客推进产生，
  * 本节不另记一笔客人、不另发一笔钱（费用走 money.spend/earn 真扣真退）。 */
+/* 这家店现在是什么摆法（v2.39 一套口径）：设计过的店看家具摆放，
+ * 没设计过的看旅程摆桌；都没有就是照旧摆。只读，不写状态。 */
+function custJourneyLayoutOf(store) {
+  if (store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) {
+    return CUSTJ_FURNITURE_LAYOUT[store.design.furniture];
+  }
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return (j && CUSTJ_LAYOUTS[j.layout]) ? j.layout : 'standard';
+}
+/* 选某种家具摆放时一桌大概坐多久（设计店面报价用，与旅程同一张表） */
+function custJourneyFurnitureMealMin(furniture) {
+  var layout = CUSTJ_FURNITURE_LAYOUT[furniture];
+  return layout ? CUSTJ_LAYOUTS[layout].mealMin : null;
+}
+/* 旧档迁移/懒补齐：设计过的店若旅程摆桌还停在旧样子，把摆桌记到
+ * 新样子上（座位基数与加桌净数跟着新样子重新起算），效果只算一遍。
+ * 只在两处对不上时动一次，对齐后不再反复改。 */
+function _custJourneySyncLayout(store, j) {
+  if (!store || !j || !store.design || !CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) return false;
+  var mapped = CUSTJ_FURNITURE_LAYOUT[store.design.furniture];
+  if (j.layout === mapped) return false;
+  j.layout = mapped;
+  if (typeof store.seats === 'number' && store.seats > 0) j.baseSeats = store.seats;
+  j.tablesNet = 0;
+  j.note = '店面已经按新样子摆好，桌子摆法跟着新样子走。';
+  return true;
+}
 function _custJourneyBlank(store) {
   var touch = {}, touchLast = {};
   for (var i = 0; i < CUSTJ_TOUCHES.length; i++) { touch[CUSTJ_TOUCHES[i]] = CUSTJ_TOUCH_BASE; touchLast[CUSTJ_TOUCHES[i]] = -10000; }
   return {
-    queueLevel: 0, layout: 'standard',
+    queueLevel: 0,
+    layout: (store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) || 'standard',
     baseSeats: (store && typeof store.seats === 'number' && store.seats > 0) ? store.seats : 40,
     tablesNet: 0, touch: touch, touchLast: touchLast,
     layoutLast: -10000, treatLast: -10000, greet: false,
@@ -29550,6 +30706,7 @@ function _custJourneyEnsure(st) {
     if (!CUSTJ_QUEUE[j.queueLevel]) j.queueLevel = 0;
     if (!CUSTJ_LAYOUTS[j.layout]) j.layout = 'standard';
     if (!Array.isArray(j.history)) j.history = [];
+    _custJourneySyncLayout(custStoreById(isNaN(+id) ? id : +id), j); // v2.39 摆法一套：旧摆桌跟新样子对齐
   }
   return st.journey;
 }
@@ -29563,6 +30720,7 @@ function custJourneyOf(store) {
   if (!store || store.id == null) return null;
   var st = custState();
   if (!st.journey.stores[store.id]) st.journey.stores[store.id] = _custJourneyBlank(store);
+  _custJourneySyncLayout(store, st.journey.stores[store.id]); // v2.39 摆法一套：旧摆桌跟新样子对齐
   return st.journey.stores[store.id];
 }
 /* 熟客占比：会员在客人中的份量，按这家店的客层构成加权会员占比
@@ -29596,19 +30754,27 @@ function custJourneyDemandFactor(store) {
   return 1 + j.regularShare * CUSTJ_GREET_LIFT;
 }
 function custJourneyMealMin(store) {
-  var j = store ? _custJourneyPeek(store.id) : null;
-  return j ? CUSTJ_LAYOUTS[j.layout].mealMin : CUSTJ_LAYOUTS.standard.mealMin;
+  /* v2.39 一套摆法：设计过的店按家具摆放算用餐时长，哪怕还没打开过
+   * 旅程页；没设计过的照旧看旅程摆桌。 */
+  return CUSTJ_LAYOUTS[custJourneyLayoutOf(store)].mealMin;
 }
-/* 口碑目标修正：照面平均分（常态 70 为零点）+ 布局客层好恶，只进目标一处 */
+/* 口碑目标修正：照面平均分（常态 70 为零点）+ 摆法客层好恶，只进目标一处。
+ * 摆法好恶按 v2.39 一套口径取有效摆法（设计过的店看家具摆放），与家具
+ * 本身的来客/客单不叠加第二遍好恶。没建过旅程条目的店照面分按常态
+ * （修正 0），但设计过的店摆法好恶照样算——桌子已经那样摆了。 */
 function custJourneyTargetAdj(store, seg) {
   var j = store ? _custJourneyPeek(store.id) : null;
-  if (!j) return 0;
-  var sum = 0;
-  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
-  var avg = sum / CUSTJ_TOUCHES.length;
-  var adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
-  adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
-  adj += (CUSTJ_LAYOUTS[j.layout].adj[seg] || 0);
+  var designed = !!(store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]);
+  if (!j && !designed) return 0;
+  var adj = 0;
+  if (j) {
+    var sum = 0;
+    for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
+    var avg = sum / CUSTJ_TOUCHES.length;
+    adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
+    adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
+  }
+  adj += (CUSTJ_LAYOUTS[custJourneyLayoutOf(store)].adj[seg] || 0);
   return adj;
 }
 /* 排队峰值观测：cust2 建候选集时每切片报一次门口人数（真观测，不估算） */
@@ -29677,13 +30843,32 @@ function custJourneySetLayout(storeId, layout) {
   if (!s) return _custJourneyFail('没找到这家店。');
   if (!CUSTJ_LAYOUTS[layout]) return _custJourneyFail('这个摆法店里摆不下。');
   var j = custJourneyOf(s);
-  if (layout === j.layout) return _custJourneyFail('店里已经是这个摆法了。');
+  if (layout === custJourneyLayoutOf(s)) return _custJourneyFail('店里已经是这个摆法了。');
   var left = CUSTJ_LAYOUT_COOLDOWN - (custNowDay() - j.layoutLast);
   if (left > 0) return _custJourneyFail('刚折腾过摆桌，店员还没顺手，再等 ' + left + ' 天。');
   var cost = custJourneyLayoutCost(s);
   if (!_custJourneySpend(j, cost, '门店改摆桌 ' + s.name)) return _custJourneyFail('现金不够，改摆桌的事先放一放。');
   j.layout = layout; j.layoutLast = custNowDay(); j.note = '';
-  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin };
+  /* v2.39 一套摆法：设计过的店在这里改摆桌，家具摆放跟着一起换，
+   * 座位按新旧疏密同比例增减（钳在座位上下限内）；来客与每桌花费
+   * 随新家具走，设计页看到的也是这个摆法，不再两处各记一套。 */
+  var furniture = null, seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : null;
+  if (s.design && CUSTJ_FURNITURE_LAYOUT[s.design.furniture]) {
+    var oldFurniture = s.design.furniture;
+    furniture = CUSTJ_LAYOUT_FURNITURE[layout];
+    s.design.furniture = furniture;
+    try {
+      var table = (typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designFurniture : null;
+      var oldD = table && table[oldFurniture] ? table[oldFurniture].density : null;
+      var newD = table && table[furniture] ? table[furniture].density : null;
+      if (seats && oldD > 0 && newD > 0) {
+        seats = _custClamp(Math.round(seats * newD / oldD), CUSTJ_SEATS_MIN, CUSTJ_SEATS_MAX);
+        s.seats = seats;
+        j.baseSeats = seats; j.tablesNet = 0; // 新摆法下座位重新起算，加桌上限跟着新样子
+      }
+    } catch (e) {}
+  }
+  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin, furniture: furniture, seats: seats };
 }
 function custJourneyTouchCost(store) { return CUSTJ_TOUCH_COST_BASE + Math.round((store.seats || 40) * CUSTJ_TOUCH_COST_SEAT); }
 function custJourneyTrainTouch(storeId, touch) {
@@ -29787,7 +30972,15 @@ function custJourneyData(storeId) {
   var j = _custJourneyPeek(s.id) || _custJourneyBlank(s);
   var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
   var tables = Math.max(1, Math.round(seats / CUSTJ_SEATS_PER_TABLE));
-  var mealMin = CUSTJ_LAYOUTS[j.layout].mealMin;
+  /* v2.39 一套摆法：展示与按钮都看有效摆法（设计过的店看家具摆放） */
+  var effLayout = custJourneyLayoutOf(s);
+  var mealMin = CUSTJ_LAYOUTS[effLayout].mealMin;
+  var furniture = (s.design && CUSTJ_FURNITURE_LAYOUT[s.design.furniture]) ? s.design.furniture : null;
+  var furnitureName = null;
+  try {
+    var _ft = (typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designFurniture : null;
+    if (furniture && _ft && _ft[furniture]) furnitureName = _ft[furniture].name;
+  } catch (e) {}
   var f = null;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') f = SIM.flowState(s); } catch (e) { f = null; }
   var queue = f ? (f.queue || 0) : 0;
@@ -29821,7 +31014,8 @@ function custJourneyData(storeId) {
     lostToday: ds ? (ds.lost || 0) : 0, arrivedToday: ds ? (ds.arrived || 0) : 0,
     waitAvgToday: (ds && ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
     seats: seats, tables: tables, tablesNet: j.tablesNet, baseSeats: j.baseSeats,
-    layout: j.layout, layoutName: CUSTJ_LAYOUTS[j.layout].name, mealMin: mealMin,
+    layout: effLayout, layoutName: CUSTJ_LAYOUTS[effLayout].name, mealMin: mealMin,
+    furniture: furniture, furnitureName: furnitureName,
     turnoverToday: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
     yesterday: y,
     touch: { welcome: j.touch.welcome, order: j.touch.order, serve: j.touch.serve, pay: j.touch.pay, farewell: j.touch.farewell },
@@ -29883,6 +31077,7 @@ function custJourneyHTML() {
   h += '<div style="font-weight:800;margin:12px 0 4px">桌子</div>';
   h += '<div class="kvR"><span>店里摆着</span><b>' + d.tables + ' 张桌 · ' + d.seats + ' 个座位</b></div>';
   h += '<div class="kvR"><span>摆法</span><b>' + _custJourneyEsc(d.layoutName) + '，一桌大概坐 ' + d.mealMin + ' 分钟</b></div>';
+  if (d.furniture) h += '<div style="font-size:12px;color:var(--mut)">这家店的桌椅是按店面样子摆的' + (d.furnitureName ? '（' + _custJourneyEsc(d.furnitureName) + '）' : '') + '，在这里改摆桌，店里的桌椅也一起换，座位跟着增减。</div>';
   if (d.turnoverToday != null) h += '<div class="kvR"><span>今天翻台</span><b>每张桌已经翻了 ' + d.turnoverToday + ' 轮</b></div>';
   if (d.yesterday && d.yesterday.turnover != null) h += '<div class="kvR"><span>昨天翻台</span><b>每张桌翻了 ' + d.yesterday.turnover + ' 轮，走了 ' + d.yesterday.lost + ' 位客人</b></div>';
   h += '<div>' + btn('table', 1, '加一张桌 ¥' + d.costs.tableAdd.toLocaleString()) + btn('table', -1, '撤一张桌，回收 ¥' + d.costs.tableRemoveRefund) + '</div><div>';
@@ -34181,6 +35376,49 @@ var DISH_SEASON_IN_W = 1.18;         // 应季菜这阵子更好卖
 var DISH_SEASON_NEAR_W = 0.96;       // 相邻季节的菜稍慢一点
 var DISH_SEASON_OFF_W = 0.88;        // 正过季的菜明显慢下来
 var DISH_SEASON_TRAFFIC_EACH = 0.004, DISH_SEASON_TRAFFIC_CAP = 0.012;
+/* 菜品研发深化（v2.39）：菜单方案 / 研发全流程 / 改配方 / 食材钱守线 /
+ * 客人反馈回流 / 滞销清仓。状态挂 st.deep（随 dishes 域整仓进存档，
+ * 旧档缺字段自愈）；阶段费是预算 85% 结清额的预付、完成日抵扣，
+ * 不重复进现金；试吃/改配方另花真钱真食材；清仓按折后价走既有
+ * 结账路（销量/食材/差额同路），不另造一笔进账。 */
+var DISH_DEEP_COST_TARGET_DEF = 0.38;  // 食材钱占售价的目标线（玩家可改）
+var DISH_DEEP_COST_TARGET_LO = 0.25, DISH_DEEP_COST_TARGET_HI = 0.55;
+var DISH_DEEP_COST_WARN_BAND = 0.03;   // 超线 3 个点以内算「贴线」，再高算超标
+var DISH_DEEP_PHASE_FEES = { '立项': 0.05, '配方试制': 0.25, '成本核算': 0.08 }; // 占预算比例，预付抵扣完成结清
+var DISH_DEEP_PHASE_AT = { '配方试制': 0.35, '成本核算': 0.70 }; // 研发周期走到几成进下一段
+var DISH_DEEP_TRIAL_SERVINGS = 40;     // 配方试制真做 40 份，食材从影子库存扣
+var DISH_DEEP_TASTING_SERVINGS = 60;   // 内部试吃请 60 位客人尝，食材真扣
+var DISH_DEEP_TASTING_FEE = 1200;      // 试吃场地与问卷钱（食材钱另按配方算）
+var DISH_DEEP_TRIAL_SUBSIDY = 3000;    // 全流程菜进店试卖的补贴（物料/试吃装）
+var DISH_DEEP_RECIPE_FEE_BASE = 600;   // 改配方先试做一批：底费 + 30 份食材钱
+var DISH_DEEP_RECIPE_FEE_SERVINGS = 30;
+var DISH_DEEP_RECIPE_SCALE_LO = 0.5, DISH_DEEP_RECIPE_SCALE_HI = 1.8; // 单味料用量相对原配方的上下限
+var DISH_DEEP_SLOW_RATIO = 0.45;       // 日均销量不到菜单平均 45% 算卖不动
+var DISH_DEEP_SLOW_MIN_DAYS = 14;      // 上架满 14 天才谈滞销（新菜先给机会）
+var DISH_DEEP_CLEAR_DAYS = 3, DISH_DEEP_CLEAR_RATE = 0.3; // 清仓 3 天、七折
+var DISH_DEEP_CLEAR_W = 1.2;           // 清仓菜这几天多招揽一点客人
+var DISH_DEEP_CLEAR_TRAFFIC_EACH = 0.006, DISH_DEEP_CLEAR_TRAFFIC_CAP = 0.012;
+var DISH_DEEP_PLAN_PRESETS = {
+  balanced: { name: '样样齐全', catMix: { '招牌': 0.2, '主食': 0.25, '热菜': 0.3, '小吃': 0.1, '饮品': 0.1, '甜品': 0.05 },
+    bandMix: { b0: 0.1, b1: 0.3, b2: 0.3, b3: 0.2, b4: 0.1, b5: 0 }, heroShare: 0.2 },
+  hero: { name: '招牌打头', catMix: { '招牌': 0.4, '主食': 0.2, '热菜': 0.25, '小吃': 0.05, '饮品': 0.05, '甜品': 0.05 },
+    bandMix: { b0: 0.05, b1: 0.2, b2: 0.35, b3: 0.3, b4: 0.1, b5: 0 }, heroShare: 0.4 },
+  value: { name: '走量实惠', catMix: { '招牌': 0.1, '主食': 0.4, '热菜': 0.25, '小吃': 0.15, '饮品': 0.1, '甜品': 0 },
+    bandMix: { b0: 0.25, b1: 0.45, b2: 0.2, b3: 0.1, b4: 0, b5: 0 }, heroShare: 0.1 },
+  premium: { name: '贵菜撑场', catMix: { '招牌': 0.3, '主食': 0.1, '热菜': 0.4, '小吃': 0.05, '饮品': 0.1, '甜品': 0.05 },
+    bandMix: { b0: 0, b1: 0.1, b2: 0.25, b3: 0.4, b4: 0.2, b5: 0.05 }, heroShare: 0.3 },
+};
+/* 替代食材（只引用现有 10 种库存行）：ratio = 换过去用量倍数，
+ * 换便宜料省钱但味道要让一截，品质变化在改配方时真算。 */
+var DISH_DEEP_SUBSTITUTES = {
+  '冻品虾仁': [{ inv: '鸡蛋', ratio: 2 }, { inv: '青菜（时令）', ratio: 1.5 }],
+  '五花肉（冷鲜）': [{ inv: '鸡蛋', ratio: 1.5 }, { inv: '青菜（时令）', ratio: 1.2 }],
+  '鸡蛋': [{ inv: '青菜（时令）', ratio: 1.5 }, { inv: '面粉（高筋）', ratio: 0.8 }],
+  '青菜（时令）': [{ inv: '大米（东北）', ratio: 0.7 }, { inv: '面粉（高筋）', ratio: 0.6 }],
+  '面粉（高筋）': [{ inv: '大米（东北）', ratio: 1.1 }],
+  '大米（东北）': [{ inv: '面粉（高筋）', ratio: 1.1 }],
+  '食用油（大豆）': [], '辣椒（干）': [], '花椒': [], '鸡精/调味包': [],
+};
 
 /* ---- 小工具（与 delivery.js 同风格） ---- */
 function _dishClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -34234,6 +35472,7 @@ function dishState() {
       _soldoutCause: {},       // 售罄成因 {dishId: '库存不足'|'厨房产能不足'|'批次封存'}（KITCHEN §8.2，三路分开记）
       storeOps: {},            // v2.22 单菜经营 {storeId: {dishId: {price,off,hero,promo,...}}}，随域进存档
       combo: null,             // v2.32 菜品组合工程（套餐/四季菜单），_dishHealCombo 补齐
+      deep: null,              // v2.39 研发深化（菜单方案/成本线/反馈/清仓），_dishHealDeep 补齐
       log: [],               // 域内大事记（上架/爆款/售罄/失败，界面动态读）
     };
     try { GAME.state.dishes = st; } catch (e) {}
@@ -34255,6 +35494,7 @@ function dishState() {
   if (!st._soldoutCause) st._soldoutCause = {};
   _dishHealStoreOps(st); // v2.22：旧档缺 storeOps 补 {}，坏记录逐项修（招牌唯一/下架无招牌）
   _dishHealCombo(st); // v2.32：旧档缺 combo 补空套餐/四季菜单，坏记录逐项修
+  _dishHealDeep(st); // v2.39：旧档缺 deep 补空方案/成本线/反馈/清仓，坏记录逐项修
   if (!Array.isArray(st.log)) st.log = [];
   if (typeof st.seq !== 'number') st.seq = st.library.length;
   if (typeof st.menuVer !== 'number') st.menuVer = 0;
@@ -34393,6 +35633,47 @@ function _dishHealCombo(st) {
   if (!DISH_SEASONS.some(function (s) { return s.key === c.seasonApplied; })) c.seasonApplied = '';
   if (!DISH_SEASONS.some(function (s) { return s.key === c.seasonPending; })) c.seasonPending = '';
   return c;
+}
+/* v2.39 研发深化状态自愈：旧档没有 deep、或记录被改坏时逐项修回合法形状。
+ * 只在 dishState 完整检查时跑（新档/读档换对象），运行中不反复扫。 */
+function _dishHealDeep(st) {
+  if (!st.deep || typeof st.deep !== 'object' || Array.isArray(st.deep)) st.deep = {};
+  var dp = st.deep;
+  if (dp.plan != null) {
+    var p = dp.plan;
+    if (!p || typeof p !== 'object' || !p.catMix || !p.bandMix) dp.plan = null;
+    else {
+      p.name = String(p.name || '自定菜单').slice(0, 16);
+      DISH_CATS.forEach(function (c) { p.catMix[c] = (typeof p.catMix[c] === 'number' && p.catMix[c] >= 0) ? p.catMix[c] : 0; });
+      DISH_PRICE_BANDS.forEach(function (b) { p.bandMix[b.key] = (typeof p.bandMix[b.key] === 'number' && p.bandMix[b.key] >= 0) ? p.bandMix[b.key] : 0; });
+      p.heroShare = _dishClamp(typeof p.heroShare === 'number' ? p.heroShare : 0.2, 0, 0.6);
+      if (typeof p.setDay !== 'number') p.setDay = dishNowDay();
+    }
+  } else dp.plan = null;
+  dp.costTarget = _dishClamp(typeof dp.costTarget === 'number' && dp.costTarget > 0 ? dp.costTarget : DISH_DEEP_COST_TARGET_DEF,
+    DISH_DEEP_COST_TARGET_LO, DISH_DEEP_COST_TARGET_HI);
+  if (typeof dp.costTargetSetDay !== 'number') dp.costTargetSetDay = 0;
+  if (typeof dp.costAlertDay !== 'number') dp.costAlertDay = 0;
+  if (!Array.isArray(dp.feedbackReports)) dp.feedbackReports = [];
+  dp.feedbackReports = dp.feedbackReports.filter(function (r) { return r && r.dishId && typeof r.day === 'number'; }).slice(-30);
+  if (typeof dp.feedbackSeq !== 'number' || !(dp.feedbackSeq >= 0)) dp.feedbackSeq = dp.feedbackReports.length;
+  if (!dp.elim || typeof dp.elim !== 'object' || Array.isArray(dp.elim)) dp.elim = {};
+  Object.keys(dp.elim).forEach(function (did) {
+    var e = dp.elim[did];
+    if (!e || typeof e !== 'object' || typeof e.endDay !== 'number') { delete dp.elim[did]; return; }
+    e.rate = _dishClamp(typeof e.rate === 'number' ? e.rate : DISH_DEEP_CLEAR_RATE, 0.1, 0.6);
+    if (typeof e.startDay !== 'number') e.startDay = e.endDay - DISH_DEEP_CLEAR_DAYS + 1;
+    if (typeof e.soldStart !== 'number') e.soldStart = 0;
+  });
+  if (!Array.isArray(dp.elimLog)) dp.elimLog = [];
+  dp.elimLog = dp.elimLog.filter(function (r) { return r && r.dishId; }).slice(-30);
+  return dp;
+}
+/* 运行中取 deep（快路径下 dishState 不再自愈，这里只做廉价兜底） */
+function _dishDeep(st) {
+  st = st || dishState();
+  if (!st.deep || typeof st.deep !== 'object') _dishHealDeep(st);
+  return st.deep;
 }
 /* 存档恢复后调用（save.js restore 行见 SPLICE）：只补齐与重建影子库存，不凭空造数据 */
 function dishRestore() {
@@ -34761,16 +36042,21 @@ function dishFinishResearch(dish) {
   if (['可试卖', '口味不稳', '已上架', '试卖待裁决', '食安否决待整改', '研发失败'].indexOf(rd.result) >= 0) return dish;
   var leader = _dishEmpById(rd.leaderId) || _dishTeamEmp(st, '组长');
   dish.quality = dishQualityFormula(leader ? leader.ability : 60, _dishMemberAbilityAvg(st), rd.topicBonus, rd.budgetTier, rd.rushDays);
+  /* v2.39：试制期间改过配方，品质变化在这里一并定格（改料真影响成品） */
+  if (rd.recipeAdj) dish.quality = Math.round(_dishClamp(dish.quality + rd.recipeAdj, DISH_Q_CLAMP_LO, DISH_Q_CLAMP_HI));
   if (dish.source === '跟学') dish.quality = Math.min(dish.quality, DISH_Q_CLAMP_HI + DISH_FOLLOW_Q_CAP); // §6：跟学品质上限 −8（二期启用跟学后生效）
-  /* 研发实际花费在完成日一次结清（试制食材/评审/试卖补贴，走项目费用口径）：预算的 85% */
-  var spent = Math.round(rd.budget * 0.85);
+  /* 研发实际花费在完成日一次结清（试制食材/评审/试卖补贴，走项目费用口径）：预算的 85%；
+   * v2.39 全流程菜的阶段费是预付，完成日只补差额，总额仍是 85%，不重复扣。 */
+  var spent = Math.max(0, Math.round(rd.budget * 0.85) - ((rd.flow && rd.flow.prepaid) || 0));
   rd.spent += spent;
   var paid = _dishSpend(spent, '菜品研发：' + dish.name);
   _dishLedger(st, { kind: 'research', dishId: dish.id, amount: spent, paid: paid, note: '研发完成结清' });
   var qa = dishQaReview(st, dish);
   rd.qaVerdict = qa.verdict; rd.qaNote = qa.note;
+  if (rd.flow) rd.flow.phase = '试吃'; // v2.39：成品出来先请客人试吃，再进店试卖
   if (qa.verdict === '否决') {
     rd.result = '食安否决待整改'; rd.step = '食安送审';
+    if (rd.flow) rd.flow.phase = '食安送审';
     _dishFeed('「' + dish.name + '」没过食品安全评审，要先整改再重审。');
     return dish;
   }
@@ -34778,6 +36064,7 @@ function dishFinishResearch(dish) {
   else if (dish.quality >= DISH_Q_UNSTABLE) { rd.result = '口味不稳'; rd.step = '试卖准备'; _dishFeed('「' + dish.name + '」做出来了但口味不稳（品质 ' + dish.quality + ' 分），回炉还是带病试卖，等老板拍板。'); }
   else {
     rd.result = '研发失败'; dish.stage = '已下架';
+    if (rd.flow) rd.flow.phase = '研发失败';
     _dishFeed('「' + dish.name + '」研发失败（品质 ' + dish.quality + ' 分），花掉的 ¥' + rd.spent.toLocaleString() + ' 沉没了。换个组长可以重新立项再试。');
   }
   return dish;
@@ -34803,6 +36090,7 @@ function dishRework(id) {
   dish.rd.reworkCount++;
   dish.rd.reworkBoost = (dish.rd.reworkBoost || 0) + DISH_REWORK_Q_MIN + (_dishHash(dish.id + ':' + dish.rd.reworkCount) % (DISH_REWORK_Q_MAX - DISH_REWORK_Q_MIN + 1));
   dish.rd.daysLeft = DISH_REWORK_DAYS; dish.rd.result = '回炉中'; dish.rd.step = '研发';
+  if (dish.rd.flow) { dish.rd.flow.phase = '回炉'; dish.rd.flow.tastingDone = false; } // v2.39：回炉后重新试吃
   return true;
 }
 /* v2.27 试吃反馈后回炉改配方：反馈待拍板时可回炉，+3 天、花
@@ -34858,6 +36146,15 @@ function dishStartTrial(id, opts) {
   if (!storeIds.length) return null;
   var days = _dishClamp(Math.round(opts.days || 4), DISH_TRIAL_DAYS_MIN, DISH_TRIAL_DAYS_MAX);
   var trialPrice = Math.max(1, Math.round(opts.trialPrice || dish.price));
+  /* v2.39 全流程菜：先试吃拿到反馈，才进店试卖；进店先付试卖补贴（真钱，
+   * 付不出就不开，零副作用）。没走全流程的菜照旧，不受影响。 */
+  if (dish.rd.flow) {
+    if (!dish.rd.flow.tastingDone) return null;
+    if (!_dishSpend(DISH_DEEP_TRIAL_SUBSIDY, '新菜试卖补贴：' + dish.name)) return null;
+    dish.rd.spent += DISH_DEEP_TRIAL_SUBSIDY;
+    _dishLedger(st, { kind: 'deepTrialSubsidy', dishId: dish.id, amount: DISH_DEEP_TRIAL_SUBSIDY, paid: true, note: '进店试卖补贴' });
+    dish.rd.flow.phase = '试卖';
+  }
   dish.stage = '试卖中';
   dish.rd.step = '试卖中';
   st.trials[dish.id] = { storeIds: storeIds, startDay: dishNowDay(), daysPlanned: days, trialPrice: trialPrice, days: [], status: '进行中', verdict: '' };
@@ -34893,10 +36190,12 @@ function dishTrialDecide(id, action, opts) {
     tr.status = '进行中'; tr.daysPlanned += DISH_TRIAL_EXTEND_DAYS;
     if (opts.trialPrice) tr.trialPrice = Math.max(1, Math.round(opts.trialPrice));
     dish.stage = '试卖中';
+    if (dish.rd && dish.rd.flow) dish.rd.flow.phase = '试卖';
     return true;
   }
   if (action === 'drop') {
     tr.status = '已放弃'; dish.stage = '已下架'; dish.rd.result = '试卖未通过';
+    if (dish.rd.flow) dish.rd.flow.phase = '已放弃';
     _dishFeed('「' + dish.name + '」试卖没通过，配方留在菜品库里，以后改了配方还能重启。');
     return true;
   }
@@ -34962,6 +36261,7 @@ function dishLaunch(id, opts) {
   dish.stage = dish.source === '跟学' ? '稳定' : '新品';             // §6：跟学无新品期（二期）
   dish._earlySum = 0; dish._earlyCnt = 0; dish._decayDays = 0; dish._lowStreak = 0;
   if (dish.rd) dish.rd.result = '已上架';
+  if (dish.rd && dish.rd.flow) dish.rd.flow.phase = '已上市'; // v2.39 全流程走完
   st.log.push({ day: day, text: '新菜「' + dish.name + '」上架开卖，定价 ¥' + dish.price + '。' });
   _dishFeed('新菜「' + dish.name + '」全网门店上架，定价 ¥' + dish.price + '。');
   if (!opts.viaMember) {
@@ -34977,6 +36277,13 @@ function dishRetire(id) {
   if (i >= 0) { st.menu.splice(i, 1); st.menuVer++; }
   else if (wasExclusive) st.menuVer++;
   dish.stage = '已下架'; dish.limited = false;
+  /* v2.39：清仓中被直接下架，清仓记录一并收口；各店招牌标记清掉，
+   * 不留一道下架菜还占着招牌位。 */
+  if (st.deep && st.deep.elim && st.deep.elim[id]) delete st.deep.elim[id];
+  if (st.storeOps) Object.keys(st.storeOps).forEach(function (sid) {
+    var e = st.storeOps[sid] && st.storeOps[sid][id];
+    if (e && e.hero) e.hero = false;
+  });
   st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
   try { if (typeof membNewDishOnDishAction === 'function') membNewDishOnDishAction(id, 'retire'); } catch (e) {}
   return true;
@@ -35320,6 +36627,656 @@ function dishSeasonRotate(opts) {
   return { ok: true, season: season, added: addedOk.map(nameOf), removed: removed.map(nameOf), menu: st.menu.slice() };
 }
 
+/* ================= 菜品研发深化（v2.39） =================
+ * ① 菜单方案：玩家定品类/价位/招牌占比，照方案量现在的菜单差在哪、
+ *    给可直接动手的调整清单。② 研发全流程：立项→配方试制→成本核算
+ *    →试吃→试卖→上市/回炉/放弃，阶段真花钱真耗时。③ 改配方：主料
+ *    配比真改成本与品质（次日生效）。④ 食材钱守线：目标线、超标
+ *    提醒、替代食材。⑤ 客人反馈：试吃/试卖数据出报告，照建议改
+ *    配方品质真变。⑥ 滞销淘汰：判定、清仓、释放菜位。
+ * 现金只走 _dishSpend 与既有结账路，不重复进现金。 */
+
+/* ---- ① 菜单方案 ---- */
+function _dishNormalizeMix(mix, keys) {
+  var out = {}, sum = 0;
+  keys.forEach(function (k) {
+    var v = mix && typeof mix[k] === 'number' && mix[k] > 0 ? mix[k] : 0;
+    out[k] = v; sum += v;
+  });
+  if (!(sum > 0)) return null;
+  keys.forEach(function (k) { out[k] = Math.round(out[k] / sum * 1000) / 1000; });
+  return out;
+}
+function dishMenuPlanSet(opts) {
+  opts = opts || {};
+  var st = dishState(), dp = _dishDeep(st);
+  var preset = opts.preset ? DISH_DEEP_PLAN_PRESETS[opts.preset] : null;
+  if (opts.preset && !preset) return { ok: false, reason: '这个摆法没听说过' };
+  var src = preset || opts;
+  var catMix = _dishNormalizeMix(src.catMix, DISH_CATS);
+  var bandMix = _dishNormalizeMix(src.bandMix, DISH_PRICE_BANDS.map(function (b) { return b.key; }));
+  if (!catMix) return { ok: false, reason: '先说说每类菜想摆几成' };
+  if (!bandMix) return { ok: false, reason: '先说说每个价位想摆几成' };
+  var hero = src.heroShare;
+  if (typeof hero === 'number' && hero > 1) hero = hero / 100;
+  dp.plan = {
+    name: String(opts.name || (preset ? preset.name : '自定菜单')).slice(0, 16),
+    catMix: catMix, bandMix: bandMix,
+    heroShare: _dishClamp(typeof hero === 'number' ? hero : 0.2, 0, 0.6),
+    setDay: dishNowDay(),
+  };
+  st.log.push({ day: dishNowDay(), text: '菜单往后按「' + dp.plan.name + '」的摆法走。' });
+  _dishFeed('老板定了菜单摆法：「' + dp.plan.name + '」。研发组照这个样子补菜、调价。');
+  return { ok: true, plan: dp.plan, view: dishMenuPlanView() };
+}
+function _dishIsHeroDish(st, d) {
+  if (!d) return false;
+  if (d.cat === '招牌' || d.stage === '爆款') return true;
+  if (st.storeOps) {
+    var sids = Object.keys(st.storeOps);
+    for (var i = 0; i < sids.length; i++) {
+      var e = st.storeOps[sids[i]] && st.storeOps[sids[i]][d.id];
+      if (e && e.hero && !e.off) return true;
+    }
+  }
+  return false;
+}
+function _dishBandOf(price) {
+  for (var i = 0; i < DISH_PRICE_BANDS.length; i++)
+    if (price >= DISH_PRICE_BANDS[i].lo && price <= DISH_PRICE_BANDS[i].hi) return DISH_PRICE_BANDS[i];
+  return DISH_PRICE_BANDS[DISH_PRICE_BANDS.length - 1];
+}
+function dishMenuPlanView() {
+  var st = dishState(), dp = _dishDeep(st), day = dishNowDay();
+  var menu = st.menu.map(function (id) { return dishById(id); }).filter(Boolean);
+  var n = Math.max(1, menu.length);
+  var catNow = {}, bandNow = {}, heroN = 0;
+  DISH_CATS.forEach(function (c) { catNow[c] = 0; });
+  DISH_PRICE_BANDS.forEach(function (b) { bandNow[b.key] = 0; });
+  menu.forEach(function (d) {
+    catNow[d.cat] = (catNow[d.cat] || 0) + 1;
+    bandNow[_dishBandOf(d.price).key]++;
+    if (_dishIsHeroDish(st, d)) heroN++;
+  });
+  var view = {
+    plan: dp.plan, menuCount: menu.length, heroCount: heroN,
+    catNow: {}, bandNow: {}, heroNow: Math.round(heroN / n * 1000) / 1000,
+    fit: null, actions: [],
+  };
+  DISH_CATS.forEach(function (c) { view.catNow[c] = Math.round(catNow[c] / n * 1000) / 1000; });
+  DISH_PRICE_BANDS.forEach(function (b) { view.bandNow[b.key] = Math.round(bandNow[b.key] / n * 1000) / 1000; });
+  if (!dp.plan) return view;
+  var catDist = 0, bandDist = 0;
+  DISH_CATS.forEach(function (c) { catDist += Math.abs(view.catNow[c] - (dp.plan.catMix[c] || 0)); });
+  DISH_PRICE_BANDS.forEach(function (b) { bandDist += Math.abs(view.bandNow[b.key] - (dp.plan.bandMix[b.key] || 0)); });
+  catDist /= 2; bandDist /= 2;
+  var heroDist = Math.abs(view.heroNow - dp.plan.heroShare);
+  view.fit = Math.round(_dishClamp(100 * (1 - (0.45 * catDist + 0.35 * bandDist + 0.20 * heroDist)), 0, 100));
+  /* 调整清单：每条都能直接动手（请回旧菜 / 撤弱菜 / 调价 / 立项 / 设招牌） */
+  var actions = [];
+  DISH_CATS.forEach(function (c) {
+    var want = dp.plan.catMix[c] || 0, have = view.catNow[c];
+    if (want - have >= 0.12) {
+      var back = st.library.filter(function (d) {
+        return d.cat === c && st.menu.indexOf(d.id) < 0 && d.stage === '已下架' && d.onDay != null
+          && !(d.rd && (d.rd.qaVerdict === '否决' || d.rd.result === '研发失败'));
+      }).sort(function (a, z) { return (z.quality || 0) - (a.quality || 0); })[0];
+      if (back) actions.push({ kind: 'launch', dishId: back.id, text: c + '菜偏少，把「' + back.name + '」请回菜单' });
+      else actions.push({ kind: 'research', cat: c, text: c + '菜偏少，立项做一道新的' + c + '菜' });
+    } else if (have - want >= 0.15) {
+      var weak = menu.filter(function (d) { return d.cat === c && d.stage !== '爆款'; })
+        .sort(function (a, z) { return _dishAvgSold(a) - _dishAvgSold(z); })[0];
+      if (weak) actions.push({ kind: 'retire', dishId: weak.id, text: c + '菜偏多，先撤下卖得最慢的「' + weak.name + '」' });
+    }
+  });
+  DISH_PRICE_BANDS.forEach(function (b) {
+    var want = dp.plan.bandMix[b.key] || 0, have = view.bandNow[b.key];
+    if (want - have >= 0.12 && menu.length) {
+      var near = menu.slice().sort(function (a, z) { return Math.abs(a.price - b.mid) - Math.abs(z.price - b.mid); })[0];
+      if (near && _dishBandOf(near.price).key !== b.key)
+        actions.push({ kind: 'reprice', dishId: near.id, toPrice: b.mid, text: b.label + '这个价位空着，把「' + near.name + '」调到 ¥' + b.mid });
+    }
+  });
+  if (dp.plan.heroShare - view.heroNow >= 0.15 && menu.length) {
+    var strong = menu.filter(function (d) { return !_dishIsHeroDish(st, d); })
+      .sort(function (a, z) { return _dishAvgSold(z) - _dishAvgSold(a); })[0];
+    if (strong) actions.push({ kind: 'hero', dishId: strong.id, text: '招牌菜不够，把卖得最好的「' + strong.name + '」在店里主推' });
+  }
+  view.actions = actions.slice(0, 8);
+  return view;
+}
+var DISH_DEEP_CAT_SEED = {
+  '招牌': { mainInv: '五花肉（冷鲜）', price: 42 }, '主食': { mainInv: '面粉（高筋）', price: 24 },
+  '热菜': { mainInv: '五花肉（冷鲜）', price: 38 }, '小吃': { mainInv: '面粉（高筋）', price: 16 },
+  '饮品': { mainInv: '鸡蛋', price: 15 }, '甜品': { mainInv: '鸡蛋', price: 18 },
+};
+function dishMenuPlanApply(idx) {
+  var view = dishMenuPlanView();
+  var act = view.actions[Math.round(+idx)];
+  if (!act) return { ok: false, reason: '这条调整已经用不上了，刷新看看' };
+  if (act.kind === 'launch') {
+    return dishLaunch(act.dishId) ? { ok: true, note: act.text + '，办好了。' }
+      : { ok: false, reason: '菜单位子满了或者这个品类满了，先撤一道' };
+  }
+  if (act.kind === 'retire') return dishRetire(act.dishId) ? { ok: true, note: act.text + '，办好了。' } : { ok: false, reason: '这道菜撤不下来' };
+  if (act.kind === 'reprice') return dishSetPrice(act.dishId, act.toPrice) ? { ok: true, note: act.text + '，办好了。' } : { ok: false, reason: '这道菜现在改不了价' };
+  if (act.kind === 'research') {
+    var seed = DISH_DEEP_CAT_SEED[act.cat] || DISH_DEEP_CAT_SEED['热菜'];
+    var d = dishDeepStartResearch({
+      name: '新' + act.cat + '菜', cat: act.cat, mainInv: seed.mainInv,
+      recipe: [{ inv: seed.mainInv, qty: 0.25 }, { inv: '青菜（时令）', qty: 0.15 }],
+      price: seed.price, difficulty: 2,
+    });
+    return d ? { ok: true, id: d.id, note: '研发组立项做一道新的' + act.cat + '菜，名字回头在菜品库里改。' }
+      : { ok: false, reason: '立项没成功，研发组可能还没组起来或者钱不够付立项费' };
+  }
+  if (act.kind === 'hero') {
+    var stores = [];
+    try { stores = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+    if (!stores.length) return { ok: false, reason: '还没有店能主推它' };
+    var r = dishStoreOpDo(stores[0].id, act.dishId, 'hero');
+    return r && r.ok !== false ? { ok: true, note: act.text + '，办好了。' } : { ok: false, reason: (r && r.reason) || '这家店现在主推不了它' };
+  }
+  return { ok: false, reason: '这条调整办不了' };
+}
+
+/* ---- ④ 食材钱守线（成本核算共用） ---- */
+function dishCostCheck(id) {
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id), day = dishNowDay();
+  if (!dish) return null;
+  var cost = dishUnitCost(dish, day);
+  var rate = dish.price > 0 ? Math.round(cost / dish.price * 1000) / 1000 : 0;
+  var target = dp.costTarget;
+  var level = rate <= target ? '守得住' : rate <= target + DISH_DEEP_COST_WARN_BAND ? '贴线' : '超标';
+  return {
+    dishId: dish.id, name: dish.name, price: dish.price, unitCost: cost, costRate: rate,
+    target: target, level: level,
+    suggestedPrice: Math.max(1, Math.ceil(cost / target)),
+    unitMargin: Math.round((dish.price - cost) * 100) / 100,
+    dayLoss: rate > target ? Math.round(_dishAvgSold(dish) * (cost - target * dish.price)) : 0,
+  };
+}
+function dishCostTargetSet(rate) {
+  var st = dishState(), dp = _dishDeep(st);
+  rate = +rate;
+  if (rate > 1) rate = rate / 100;
+  if (!(rate > 0)) return { ok: false, reason: '先定一条线，比如食材钱别超过售价的 38%' };
+  dp.costTarget = Math.round(_dishClamp(rate, DISH_DEEP_COST_TARGET_LO, DISH_DEEP_COST_TARGET_HI) * 1000) / 1000;
+  dp.costTargetSetDay = dishNowDay();
+  _dishFeed('老板定下食材钱的线：每道菜的食材钱别超过售价的 ' + Math.round(dp.costTarget * 100) + '%，超了研发组要想办法。');
+  return { ok: true, target: dp.costTarget, view: dishCostControlView() };
+}
+function dishSubstituteSuggestions(id) {
+  var dish = dishById(id), day = dishNowDay();
+  if (!dish) return [];
+  var baseCost = dishUnitCost(dish, day), out = [];
+  (dish.recipe || []).forEach(function (r, i) {
+    (DISH_DEEP_SUBSTITUTES[r.inv] || []).forEach(function (sub) {
+      var newRecipe = dish.recipe.map(function (x, j) {
+        return j === i ? { inv: sub.inv, qty: Math.round(r.qty * sub.ratio * 1000) / 1000 } : { inv: x.inv, qty: x.qty };
+      });
+      /* 同一味料出现两次就并起来 */
+      var merged = {}, order = [];
+      newRecipe.forEach(function (x) {
+        if (!merged[x.inv]) { merged[x.inv] = { inv: x.inv, qty: 0 }; order.push(x.inv); }
+        merged[x.inv].qty = Math.round((merged[x.inv].qty + x.qty) * 1000) / 1000;
+      });
+      var recipe = order.map(function (inv) { return merged[inv]; });
+      var newCost = dishUnitCost({ recipe: recipe }, day);
+      if (newCost < baseCost) {
+        out.push({
+          dishId: dish.id, fromInv: r.inv, toInv: sub.inv, recipe: recipe,
+          unitCost: newCost, savePerServing: Math.round((baseCost - newCost) * 100) / 100,
+          qualityDelta: _dishRecipeQualityDelta(dish.recipe, recipe),
+          text: '把「' + r.inv + '」换成「' + sub.inv + '」，每份省 ¥' + (Math.round((baseCost - newCost) * 100) / 100),
+        });
+      }
+    });
+  });
+  return out.sort(function (a, z) { return z.savePerServing - a.savePerServing; }).slice(0, 3);
+}
+function dishCostControlView() {
+  var st = dishState(), dp = _dishDeep(st);
+  var excl = _dishMemberOnlyIds(st);
+  var ids = st.menu.slice();
+  excl.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+  var rows = ids.map(function (id) {
+    var chk = dishCostCheck(id);
+    if (!chk) return null;
+    chk.memberOnly = excl.indexOf(id) >= 0;
+    chk.substitute = chk.level === '守得住' ? null : (dishSubstituteSuggestions(id)[0] || null);
+    return chk;
+  }).filter(Boolean).sort(function (a, z) { return z.costRate - a.costRate; });
+  return {
+    target: dp.costTarget, rows: rows,
+    over: rows.filter(function (r) { return r.level === '超标'; }),
+    warn: rows.filter(function (r) { return r.level === '贴线'; }),
+  };
+}
+
+/* ---- ③ 改配方 ---- */
+/* 品质变化：主料放得越多越实在（边际递减），换便宜料味道让一截。
+ * 纯函数，预览与真改共用同一个数，不许预览一套、落地一套。 */
+function _dishRecipeQualityDelta(oldRecipe, newRecipe) {
+  var oldBy = {}, newBy = {};
+  (oldRecipe || []).forEach(function (r) { oldBy[r.inv] = (oldBy[r.inv] || 0) + r.qty; });
+  (newRecipe || []).forEach(function (r) { newBy[r.inv] = (newBy[r.inv] || 0) + r.qty; });
+  var mainInv = oldRecipe && oldRecipe[0] ? oldRecipe[0].inv : null;
+  var delta = 0, day = dishNowDay();
+  Object.keys(oldBy).forEach(function (inv) {
+    var w = inv === mainInv ? 22 : 8;
+    if (newBy[inv] == null) {
+      /* 整味料撤掉：主料撤掉伤得最重 */
+      delta -= inv === mainInv ? 8 : 3;
+    } else {
+      delta += (Math.sqrt(newBy[inv] / oldBy[inv]) - 1) * w;
+    }
+  });
+  Object.keys(newBy).forEach(function (inv) {
+    if (oldBy[inv] == null) {
+      /* 新加的料：贵料加分、便宜料顶替主料扣分 */
+      var p = dishInvUnitPrice(inv, day);
+      delta += p >= 10 ? 2 : -2;
+    }
+  });
+  return Math.round(_dishClamp(delta, -12, 10));
+}
+function _dishResolveRecipe(dish, opts) {
+  opts = opts || {};
+  var invNames = {};
+  dishInvRows().forEach(function (r) { invNames[r[0]] = true; });
+  var recipe = null;
+  if (Array.isArray(opts.recipe)) {
+    recipe = opts.recipe.filter(function (r) { return r && invNames[r.inv] && r.qty > 0; })
+      .map(function (r) { return { inv: r.inv, qty: Math.round(r.qty * 1000) / 1000 }; });
+  } else {
+    var scale = {};
+    if (opts.scale && typeof opts.scale === 'object') scale = opts.scale;
+    if (typeof opts.mainScale === 'number' && dish.recipe && dish.recipe[0]) scale[dish.recipe[0].inv] = opts.mainScale;
+    if (!Object.keys(scale).length) return null;
+    recipe = (dish.recipe || []).map(function (r) {
+      var s = typeof scale[r.inv] === 'number' ? _dishClamp(scale[r.inv], DISH_DEEP_RECIPE_SCALE_LO, DISH_DEEP_RECIPE_SCALE_HI) : 1;
+      return { inv: r.inv, qty: Math.round(r.qty * s * 1000) / 1000 };
+    });
+  }
+  if (!recipe || !recipe.length) return null;
+  var merged = {}, order = [];
+  recipe.forEach(function (r) {
+    if (!merged[r.inv]) { merged[r.inv] = { inv: r.inv, qty: 0 }; order.push(r.inv); }
+    merged[r.inv].qty = Math.round((merged[r.inv].qty + r.qty) * 1000) / 1000;
+  });
+  return order.map(function (inv) { return merged[inv]; });
+}
+function dishRecipePreview(id, opts) {
+  var dish = dishById(id), day = dishNowDay();
+  if (!dish) return { ok: false, reason: '这道菜找不到了' };
+  var recipe = _dishResolveRecipe(dish, opts);
+  if (!recipe) return { ok: false, reason: '先说说配方怎么改' };
+  var costBefore = dishUnitCost(dish, day);
+  var costAfter = dishUnitCost({ recipe: recipe }, day);
+  return {
+    ok: true, dishId: dish.id, recipe: recipe,
+    costBefore: costBefore, costAfter: costAfter,
+    costRateAfter: dish.price > 0 ? Math.round(costAfter / dish.price * 1000) / 1000 : 0,
+    qualityDelta: _dishRecipeQualityDelta(dish.recipe, recipe),
+    fee: Math.round(DISH_DEEP_RECIPE_FEE_BASE + DISH_DEEP_RECIPE_FEE_SERVINGS * costAfter),
+  };
+}
+function dishRecipeAdjust(id, opts) {
+  var st = dishState(), dish = dishById(id), day = dishNowDay();
+  if (!dish) return { ok: false, reason: '这道菜找不到了' };
+  if (dish.stage === '试卖中') return { ok: false, reason: '正在试卖，先卖完这一轮再改配方' };
+  if (_dishRestrictedInfo(dish, day)) return { ok: false, reason: '正在给会员试吃，先等反馈出来再改' };
+  if (dish.recipePending) return { ok: false, reason: '上一版配方还在试做，明天生效后再改' };
+  var pre = dishRecipePreview(id, opts);
+  if (!pre.ok) return pre;
+  if (!_dishSpend(pre.fee, '改配方试做：' + dish.name)) return { ok: false, reason: '钱不够付试做费 ¥' + pre.fee.toLocaleString() };
+  _dishLedger(st, { kind: 'recipeAdjust', dishId: dish.id, amount: pre.fee, paid: true, note: '改配方试做一批' });
+  dish.recipePending = {
+    recipe: pre.recipe, applyDay: day + 1, fee: pre.fee,
+    costBefore: pre.costBefore, costAfter: pre.costAfter, qualityDelta: pre.qualityDelta,
+  };
+  _dishFeed('研发组在试做「' + dish.name + '」的新配方，明天起按新配方卖。');
+  return { ok: true, dishId: dish.id, applyDay: day + 1, fee: pre.fee, qualityDelta: pre.qualityDelta, costAfter: pre.costAfter };
+}
+function dishSubstituteApply(id, fromInv, toInv) {
+  var sugs = dishSubstituteSuggestions(id);
+  var sug = sugs.filter(function (s) { return s.fromInv === fromInv && (!toInv || s.toInv === toInv); })[0];
+  if (!sug) return { ok: false, reason: '这个换法省不下钱，先不动' };
+  var r = dishRecipeAdjust(id, { recipe: sug.recipe });
+  if (r.ok) r.note = sug.text + '，明天起按新配方卖。';
+  return r;
+}
+function _dishApplyRecipePending(st, dish, day) {
+  var pend = dish.recipePending;
+  if (!pend || day < pend.applyDay) return false;
+  var oldRecipe = dish.recipe;
+  dish.recipe = pend.recipe;
+  dish.recipePending = null;
+  var delta = _dishRecipeQualityDelta(oldRecipe, dish.recipe);
+  if (dish.quality > 0) dish.quality = Math.round(_dishClamp(dish.quality + delta, DISH_Q_CLAMP_LO, DISH_Q_CLAMP_HI));
+  else if (dish.rd) dish.rd.recipeAdj = (dish.rd.recipeAdj || 0) + delta; // 还在研：定格时一并算
+  dish.costRate = dishCostRate(dish, day);
+  if (!Array.isArray(dish.recipeHist)) dish.recipeHist = [];
+  dish.recipeHist.push({
+    day: day, from: oldRecipe, to: dish.recipe, qualityDelta: delta,
+    costBefore: pend.costBefore, costAfter: dishUnitCost(dish, day), fee: pend.fee,
+  });
+  if (dish.recipeHist.length > 10) dish.recipeHist.splice(0, dish.recipeHist.length - 10);
+  if (st.menu.indexOf(dish.id) >= 0 || _dishMemberOnlyIds(st).indexOf(dish.id) >= 0) st.menuVer++;
+  st.log.push({ day: day, text: '「' + dish.name + '」换了新配方，每份食材钱 ¥' + dishUnitCost(dish, day) + '。' });
+  _dishFeed('「' + dish.name + '」新配方生效了：每份食材钱 ¥' + dishUnitCost(dish, day) +
+    (delta > 0 ? '，味道更实在，品质涨了 ' + delta + ' 分。' : delta < 0 ? '，省了钱，品质让了 ' + (-delta) + ' 分。' : '，味道没变。'));
+  return true;
+}
+
+/* ---- ② 研发全流程 ---- */
+function _dishDeepFlowOf(dish) {
+  if (!dish.rd) return null;
+  if (!dish.rd.flow) {
+    dish.rd.flow = {
+      phase: dish.rd.result === '可试卖' || dish.rd.result === '口味不稳' ? '试吃' : '配方试制',
+      prepaid: 0, charged: {}, tastingDone: false, tasting: null, costCheck: null, startedDay: dishNowDay(),
+    };
+  }
+  return dish.rd.flow;
+}
+function _dishDeepChargePhase(st, dish, phase) {
+  var flow = dish.rd.flow;
+  if (flow.charged[phase]) return true;
+  var amount = Math.round(dish.rd.budget * (DISH_DEEP_PHASE_FEES[phase] || 0));
+  if (amount > 0 && !_dishSpend(amount, '新菜' + phase + '：' + dish.name)) return false;
+  flow.charged[phase] = amount;
+  flow.prepaid += amount;
+  dish.rd.spent += amount;
+  _dishLedger(st, { kind: 'deepPhase', dishId: dish.id, amount: amount, paid: true, note: phase + '（预算预付）' });
+  return true;
+}
+function _dishDeepDeductStock(st, dish, servings) {
+  var used = {};
+  (dish.recipe || []).forEach(function (r) {
+    var use = Math.round(servings * r.qty * 100) / 100;
+    used[r.inv] = use;
+    if (st.stock[r.inv]) st.stock[r.inv].qty = Math.max(0, Math.round((st.stock[r.inv].qty - use) * 100) / 100);
+    st.stockUse[r.inv] = Math.round(((st.stockUse[r.inv] || 0) + use) * 100) / 100;
+  });
+  return used;
+}
+/* 全流程立项：照旧立项，再挂流程并先付立项费；钱不够就不立项，
+ * 不留半成品菜。opts 同 dishStartResearch。 */
+function dishDeepStartResearch(opts) {
+  opts = opts || {};
+  var st = dishState();
+  var dish = dishStartResearch(opts);
+  if (!dish) return null;
+  _dishDeepFlowOf(dish);
+  dish.rd.flow.phase = '立项';
+  if (!_dishDeepChargePhase(st, dish, '立项')) {
+    st.library = st.library.filter(function (d) { return d.id !== dish.id; });
+    return null;
+  }
+  dish.rd.flow.phase = '配方试制';
+  dish.rd.step = '配方试制';
+  return dish;
+}
+/* 研发推进时走阶段：到点付阶段费、试制真扣食材、核算出成本单。
+ * 钱不够就停在这一段等钱（真耗时），返回 false 让日推进跳过这一天。 */
+function _dishDeepFlowDay(st, dish) {
+  var rd = dish.rd;
+  if (!rd || !rd.flow || dish.stage !== '研发中') return true;
+  if (['可试卖', '口味不稳', '已上架', '试卖待裁决', '食安否决待整改', '研发失败'].indexOf(rd.result) >= 0) return true;
+  if (rd.result === '回炉中' || rd.result === '整改中') { rd.flow.phase = rd.result === '回炉中' ? '回炉' : '食安送审'; return true; }
+  var elapsed = rd.cycleDays - rd.daysLeft;
+  var frac = rd.cycleDays > 0 ? elapsed / rd.cycleDays : 1;
+  var phases = ['配方试制', '成本核算'];
+  for (var i = 0; i < phases.length; i++) {
+    var phase = phases[i];
+    if (frac < DISH_DEEP_PHASE_AT[phase] || rd.flow.charged[phase] != null) continue;
+    if (!_dishDeepChargePhase(st, dish, phase)) {
+      if (rd.flow.stalledDay !== dishNowDay()) {
+        rd.flow.stalledDay = dishNowDay();
+        _dishFeed('「' + dish.name + '」研发卡在' + phase + '：钱没到位，研发组先停一停。');
+      }
+      return false;
+    }
+    rd.flow.phase = phase;
+    rd.step = phase;
+    if (phase === '配方试制') {
+      rd.flow.trialUsed = _dishDeepDeductStock(st, dish, DISH_DEEP_TRIAL_SERVINGS);
+      _dishFeed('研发组开始试做「' + dish.name + '」，先做 ' + DISH_DEEP_TRIAL_SERVINGS + ' 份尝味道。');
+    } else {
+      rd.flow.costCheck = dishCostCheck(dish.id);
+      var chk = rd.flow.costCheck;
+      _dishFeed('「' + dish.name + '」成本算出来了：每份食材钱 ¥' + chk.unitCost + '，占售价 ' +
+        Math.round(chk.costRate * 100) + '%' + (chk.level === '超标' ? '，超了老板定的线，建议卖到 ¥' + chk.suggestedPrice + ' 或改配方。' : '，守得住。'));
+    }
+  }
+  return true;
+}
+/* 内部试吃：请客人尝、真扣食材、付场地钱，第二天出反馈。
+ * 没走全流程但已定型的菜也能试吃（顺手挂上流程）。 */
+function dishDeepTasting(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dish = dishById(id), day = dishNowDay();
+  if (!dish || !dish.rd) return { ok: false, reason: '这道菜还没定型，先把成品做出来' };
+  if (dish.stage !== '研发中' || (dish.rd.result !== '可试卖' && dish.rd.result !== '口味不稳' && dish.rd.result !== '试卖待裁决'))
+    return { ok: false, reason: '成品出来了才能请客人试吃' };
+  var flow = _dishDeepFlowOf(dish);
+  if (flow.tasting && !flow.tasting.doneDay) return { ok: false, reason: '已经在试吃了，明天出反馈' };
+  var servings = _dishClamp(Math.round(opts.servings || DISH_DEEP_TASTING_SERVINGS), 20, 200);
+  var fee = Math.round(DISH_DEEP_TASTING_FEE + servings * dishUnitCost(dish, day));
+  if (!_dishSpend(fee, '新菜试吃：' + dish.name)) return { ok: false, reason: '钱不够办试吃，要 ¥' + fee.toLocaleString() };
+  dish.rd.spent += fee;
+  _dishLedger(st, { kind: 'deepTasting', dishId: dish.id, amount: fee, paid: true, note: '请 ' + servings + ' 位客人试吃' });
+  _dishDeepDeductStock(st, dish, servings);
+  flow.phase = '试吃';
+  flow.tasting = { startDay: day, servings: servings, fee: fee, doneDay: 0 };
+  _dishFeed('「' + dish.name + '」请 ' + servings + ' 位客人试吃，明天看大家怎么说。');
+  return { ok: true, dishId: dish.id, servings: servings, fee: fee, doneDay: day + 1 };
+}
+function _dishDeepTastingDone(st, dish, day) {
+  var flow = dish.rd && dish.rd.flow;
+  if (!flow || !flow.tasting || flow.tasting.doneDay || day <= flow.tasting.startDay) return false;
+  flow.tasting.doneDay = day;
+  flow.tastingDone = true;
+  flow.phase = '试卖';
+  var rep = _dishMakeFeedback(st, dish, '试吃', flow.tasting.servings, null);
+  flow.tastingReportId = rep.id;
+  _dishFeed('「' + dish.name + '」试吃反馈出来了：' + rep.summary);
+  return true;
+}
+/* 中途放弃：花掉的钱沉没，配方留在菜品库。 */
+function dishDeepAbandon(id) {
+  var st = dishState(), dish = dishById(id);
+  if (!dish || !dish.rd) return { ok: false, reason: '这道菜找不到了' };
+  if (st.menu.indexOf(id) >= 0) return { ok: false, reason: '已经上架卖了，要撤先走下架' };
+  if (dish.stage !== '研发中' && dish.stage !== '试卖中') return { ok: false, reason: '这道菜现在放弃不了' };
+  var tr = st.trials[id];
+  if (tr && tr.status === '进行中') tr.status = '已放弃';
+  dish.stage = '已下架';
+  dish.rd.result = '已放弃';
+  dish.rd.daysLeft = 0;
+  if (dish.rd.flow) dish.rd.flow.phase = '已放弃';
+  st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」放弃了，已花 ¥' + (dish.rd.spent || 0).toLocaleString() + ' 沉没。' });
+  _dishFeed('「' + dish.name + '」放弃了，前后花掉的 ¥' + (dish.rd.spent || 0).toLocaleString() + ' 沉没，配方留在菜品库。');
+  return { ok: true, dishId: dish.id, spent: dish.rd.spent || 0 };
+}
+
+/* ---- ⑤ 客人反馈 ---- */
+function _dishMakeFeedback(st, dish, source, sample, trialRep) {
+  var dp = _dishDeep(st), day = dishNowDay();
+  var chk = dishCostCheck(dish.id);
+  var ratingAvg;
+  if (trialRep && trialRep.ratingAvg > 0) ratingAvg = trialRep.ratingAvg;
+  else {
+    var jitter = ((_dishHash(dish.id + ':fb:' + day) % 21) - 10) / 100;
+    ratingAvg = Math.round(_dishClamp(3.2 + (dish.quality || 70) / 100 * 1.4 - Math.max(0, chk.costRate - 0.38) + jitter, 1, 5) * 100) / 100;
+  }
+  var praise = Math.round(_dishClamp((ratingAvg - 3) / 2, 0.05, 0.95) * 100) / 100;
+  var complaints = [], suggestion = null, priceAdvice = null;
+  if ((dish.quality || 0) < 70 || ratingAvg < 4.0) {
+    complaints.push({ tag: '味道', text: '不少客人说味道淡、主料给得少', advice: '主料多放两成再试' });
+    suggestion = { mainScale: 1.2, text: '主料多放两成' };
+  }
+  if (chk.level === '超标') {
+    var sub = dishSubstituteSuggestions(dish.id)[0];
+    complaints.push({ tag: '食材钱', text: '每份食材钱占了售价 ' + Math.round(chk.costRate * 100) + '%，超了老板定的线', advice: sub ? sub.text : '卖到 ¥' + chk.suggestedPrice });
+    if (sub && !suggestion) suggestion = { recipe: sub.recipe, text: sub.text };
+    priceAdvice = chk.suggestedPrice;
+  }
+  if (trialRep && !trialRep.soldOk && trialRep.ratingOk) {
+    complaints.push({ tag: '点的人少', text: '吃过的人说好，就是点的人不多', advice: '降一点价或在店里主推' });
+    if (!priceAdvice) priceAdvice = Math.max(1, Math.round(dish.price * 0.9));
+  }
+  if (!complaints.length) complaints.push({ tag: '都挺好', text: '客人没什么挑的', advice: '照这个样子上市' });
+  var summary = sample + ' 位客人尝过，平均打 ' + ratingAvg + ' 分，约 ' + Math.round(praise * 100) + '% 说好。' +
+    complaints.map(function (c) { return c.text; }).join('；') + '。';
+  var rep = {
+    id: 'fb' + (++dp.feedbackSeq), dishId: dish.id, name: dish.name, day: day, source: source,
+    sample: sample, ratingAvg: ratingAvg, praise: praise, complaints: complaints,
+    suggestion: suggestion, priceAdvice: priceAdvice, summary: summary,
+    qualityAt: dish.quality || 0, appliedDay: 0,
+    sig: source + ':' + sample + ':' + (trialRep ? trialRep.days + ':' + trialRep.avgSold : day),
+  };
+  dp.feedbackReports.push(rep);
+  if (dp.feedbackReports.length > 30) dp.feedbackReports.splice(0, dp.feedbackReports.length - 30);
+  if (dish.rd) dish.rd.lastFeedbackId = rep.id;
+  return rep;
+}
+function dishFeedbackReport(id) {
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id);
+  if (!dish) return { ok: false, reason: '这道菜找不到了' };
+  var tr = st.trials[id];
+  var tasteRec = _dishTastingRecord(id);
+  var source = null, sample = 0, trialRep = null;
+  if (tr && tr.days && tr.days.length) {
+    source = '试卖'; trialRep = dishTrialReport(id);
+    sample = tr.days.reduce(function (s, d) { return s + d.sold; }, 0);
+  } else if (tasteRec && tasteRec.feedback) {
+    source = '黑金试吃'; sample = tasteRec.sold || 0;
+  } else if (dish.rd && dish.rd.flow && dish.rd.flow.tasting && dish.rd.flow.tasting.doneDay) {
+    source = '试吃'; sample = dish.rd.flow.tasting.servings;
+  }
+  if (!source) return { ok: false, reason: '还没请客人尝过，先试吃或试卖几天再看反馈' };
+  var sig = source + ':' + sample + ':' + (trialRep ? trialRep.days + ':' + trialRep.avgSold : dishNowDay());
+  var existing = dp.feedbackReports.filter(function (r) { return r.dishId === id && r.sig === sig; })[0];
+  if (existing) return { ok: true, report: existing, reused: true };
+  return { ok: true, report: _dishMakeFeedback(st, dish, source, sample, trialRep) };
+}
+function dishFeedbackApply(id) {
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id);
+  if (!dish) return { ok: false, reason: '这道菜找不到了' };
+  var rep = dp.feedbackReports.filter(function (r) { return r.dishId === id; }).slice(-1)[0];
+  if (!rep) {
+    var made = dishFeedbackReport(id);
+    if (!made.ok) return made;
+    rep = made.report;
+  }
+  if (rep.appliedDay) return { ok: false, reason: '这份反馈已经照着改过了' };
+  if (rep.suggestion) {
+    var r = dishRecipeAdjust(id, rep.suggestion.recipe ? { recipe: rep.suggestion.recipe } : { mainScale: rep.suggestion.mainScale });
+    if (!r.ok) return r;
+    rep.appliedDay = dishNowDay();
+    return { ok: true, note: '照客人说的改了：' + rep.suggestion.text + '，明天起按新配方卖，品质' +
+      (r.qualityDelta >= 0 ? '涨 ' + r.qualityDelta : '让 ' + (-r.qualityDelta)) + ' 分。', qualityDelta: r.qualityDelta };
+  }
+  if (rep.priceAdvice && rep.priceAdvice !== dish.price) {
+    if (!dishSetPrice(id, rep.priceAdvice)) return { ok: false, reason: '这道菜现在改不了价' };
+    rep.appliedDay = dishNowDay();
+    return { ok: true, note: '照客人说的把价调到 ¥' + rep.priceAdvice + ' 了。' };
+  }
+  return { ok: false, reason: '客人没什么挑的，照原样就行' };
+}
+
+/* ---- ⑥ 滞销淘汰 ---- */
+function dishSlowSellers() {
+  var st = dishState(), dp = _dishDeep(st), day = dishNowDay();
+  var menu = st.menu.map(function (id) { return dishById(id); }).filter(Boolean);
+  if (!menu.length) return { rows: [], avgSold: 0 };
+  var avg = menu.reduce(function (s, d) { return s + _dishAvgSold(d); }, 0) / menu.length;
+  var rows = menu.map(function (d) {
+    var sold = _dishAvgSold(d), cost = dishUnitCost(d, day);
+    var reasons = [];
+    var onDays = d.onDay != null ? day - d.onDay : 0;
+    if (avg > 0 && sold < avg * DISH_DEEP_SLOW_RATIO && onDays >= DISH_DEEP_SLOW_MIN_DAYS)
+      reasons.push('日均只卖 ' + Math.round(sold) + ' 份，不到菜单平均的一半');
+    if (d.stage === '衰退') reasons.push('这阵子明显卖不动了');
+    if (d.price - cost < d.price * 0.1 && sold < avg * 0.7) reasons.push('每份剩不下几个钱，点的人也不多');
+    return {
+      dishId: d.id, name: d.name, cat: d.cat, price: d.price, avgSold: Math.round(sold * 10) / 10,
+      unitMargin: Math.round((d.price - cost) * 100) / 100, stage: d.stage, onDays: onDays,
+      slow: reasons.length > 0 && d.stage !== '爆款', reasons: reasons,
+      clearing: dp.elim[d.id] ? { endDay: dp.elim[d.id].endDay, rate: dp.elim[d.id].rate } : null,
+    };
+  }).sort(function (a, z) { return a.avgSold - z.avgSold; });
+  return { rows: rows, avgSold: Math.round(avg * 10) / 10 };
+}
+function dishEliminateStart(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id), day = dishNowDay();
+  if (!dish || st.menu.indexOf(id) < 0) return { ok: false, reason: '这道菜不在菜单上' };
+  if (dp.elim[id]) return { ok: false, reason: '已经在清仓了' };
+  var row = dishSlowSellers().rows.filter(function (r) { return r.dishId === id; })[0];
+  if (!row || (!row.slow && !opts.force)) return { ok: false, reason: '这道菜还卖得动，先别清仓' };
+  var days = _dishClamp(Math.round(opts.days || DISH_DEEP_CLEAR_DAYS), 1, 7);
+  var rate = _dishClamp(typeof opts.rate === 'number' ? opts.rate : DISH_DEEP_CLEAR_RATE, 0.1, 0.6);
+  dp.elim[id] = { startDay: day, endDay: day + days - 1, rate: rate, soldStart: dish.soldTotal || 0 };
+  st.menuVer++;
+  st.log.push({ day: day, text: '「' + dish.name + '」开始清仓，' + Math.round((1 - rate) * 10) + ' 折卖 ' + days + ' 天，卖完下架。' });
+  _dishFeed('「' + dish.name + '」卖不动了，' + Math.round((1 - rate) * 10) + ' 折清仓 ' + days + ' 天，之后下架腾位子。');
+  return { ok: true, dishId: id, endDay: day + days - 1, rate: rate, clearPrice: Math.max(1, Math.round(dish.price * (1 - rate))) };
+}
+function dishEliminateCancel(id) {
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id);
+  if (!dish || !dp.elim[id]) return { ok: false, reason: '这道菜没在清仓' };
+  delete dp.elim[id];
+  st.menuVer++;
+  _dishFeed('「' + dish.name + '」先不清仓了，恢复原价再卖一阵子。');
+  return { ok: true, dishId: id };
+}
+function dishEliminateNow(id, opts) {
+  opts = opts || {};
+  var st = dishState(), dp = _dishDeep(st), dish = dishById(id), day = dishNowDay();
+  if (!dish || st.menu.indexOf(id) < 0) return { ok: false, reason: '这道菜不在菜单上' };
+  var row = dishSlowSellers().rows.filter(function (r) { return r.dishId === id; })[0];
+  if (!row || (!row.slow && !opts.force)) return { ok: false, reason: '这道菜还卖得动，先别下架' };
+  var soldDuring = dp.elim[id] ? (dish.soldTotal || 0) - dp.elim[id].soldStart : 0;
+  dishRetire(id); // 释放菜位、清招牌标记、收口清仓记录
+  dp.elimLog.push({ dishId: id, name: dish.name, day: day, soldDuring: soldDuring, how: '直接下架' });
+  if (dp.elimLog.length > 30) dp.elimLog.splice(0, dp.elimLog.length - 30);
+  _dishFeed('「' + dish.name + '」下架了，菜单位子腾出来了。');
+  return { ok: true, dishId: id, freedSlot: true, menuCount: st.menu.length };
+}
+/* 日推进里的深化收口：新配方生效、试吃出反馈、清仓到期下架、
+ * 食材钱超标提醒（玩家定过线才提醒，隔几天提一次不刷屏）。 */
+function _dishDeepDayStep(st, day, endDay) {
+  var dp = _dishDeep(st);
+  st.library.forEach(function (dish) {
+    _dishApplyRecipePending(st, dish, day);
+    _dishDeepTastingDone(st, dish, day);
+  });
+  Object.keys(dp.elim).forEach(function (did) {
+    var e = dp.elim[did];
+    if (endDay < e.endDay) return;
+    var dish = dishById(did);
+    if (!dish || st.menu.indexOf(did) < 0) { delete dp.elim[did]; return; }
+    var soldDuring = (dish.soldTotal || 0) - e.soldStart;
+    dishRetire(did);
+    dp.elimLog.push({ dishId: did, name: dish.name, day: day, soldDuring: soldDuring, how: '清仓后下架' });
+    if (dp.elimLog.length > 30) dp.elimLog.splice(0, dp.elimLog.length - 30);
+    _dishFeed('「' + dish.name + '」清仓卖了 ' + soldDuring + ' 份，已经下架，菜单位子腾出来了。');
+  });
+  if (dp.costTargetSetDay && day - dp.costAlertDay >= 3) {
+    var view = dishCostControlView();
+    if (view.over.length) {
+      dp.costAlertDay = day;
+      _dishFeed('有 ' + view.over.length + ' 道菜食材钱超了老板定的线：' +
+        view.over.map(function (r) { return '「' + r.name + '」占售价 ' + Math.round(r.costRate * 100) + '%'; }).join('、') +
+        '。去菜品研发页看看换料或调价。');
+    }
+  }
+}
+
 /* ================= 单菜经营（v2.22，审计修订版#11） =================
  * 同一道菜在每家店单独经营：本店价 / 本店下架 / 本店招牌（每店至多一道）/
  * 滞销 8 折 3 天。渲染与点击处理都在本文件（手机端只加载 dishes.js、
@@ -35354,8 +37311,14 @@ function dishStorePrice(st, storeId, dish, day) {
   var base = dishStoreBasePrice(st, storeId, dish);
   if (storeId == null || !dish || st.menu.indexOf(dish.id) < 0) return base;
   var e = _dishStoreEntry(st, storeId, dish.id, false);
-  if (_dishPromoActive(e, day == null ? dishNowDay() : day)) return Math.max(1, Math.round(base * (1 - DISH_STORE_PROMO_RATE)));
-  return base;
+  var price = base;
+  if (_dishPromoActive(e, day == null ? dishNowDay() : day)) price = Math.max(1, Math.round(base * (1 - DISH_STORE_PROMO_RATE)));
+  /* v2.39 滞销清仓：全网七折，与本店折扣取更低的那个，不叠折；
+   * 结账、差额、进账都按这个价走既有路。 */
+  var elim = st.deep && st.deep.elim ? st.deep.elim[dish.id] : null;
+  if (elim && (day == null ? dishNowDay() : day) <= elim.endDay)
+    price = Math.min(price, Math.max(1, Math.round(base * (1 - elim.rate))));
+  return price;
 }
 function dishStorePriceOf(storeId, dishId) {
   var st = dishState(), d = dishById(dishId);
@@ -35607,6 +37570,8 @@ function dishWeight(st, dish, isTrial, storeId, day) {
     if (e && e.hero) w *= DISH_STORE_HERO_W;
     if (_dishPromoActive(e, day == null ? dishNowDay() : day)) w *= DISH_STORE_PROMO_W;
   }
+  /* v2.39 清仓菜：降价之外再多招揽一点，把尾货卖掉 */
+  if (st.deep && st.deep.elim && st.deep.elim[dish.id] && st.menu.indexOf(dish.id) >= 0) w *= DISH_DEEP_CLEAR_W;
   return Math.max(0.05, w);
 }
 /* 最大余数法分配：整数份数之和精确等于 total（未被限量封顶时，稿 §8.2） */
@@ -36071,6 +38036,13 @@ function dishMenuFactor(store, day) {
   });
   f += Math.min(DISH_SEASON_TRAFFIC_CAP, _inN * DISH_SEASON_TRAFFIC_EACH);
   f -= Math.min(DISH_SEASON_TRAFFIC_CAP, _offN2 * DISH_SEASON_TRAFFIC_EACH);
+  /* v2.39 清仓进来客：有菜清仓甩卖，多来几位捡便宜的客人 */
+  if (st.deep && st.deep.elim) {
+    var _clearN = Object.keys(st.deep.elim).filter(function (did) {
+      return st.menu.indexOf(did) >= 0 && !st._soldout[did];
+    }).length;
+    if (_clearN > 0) f += Math.min(DISH_DEEP_CLEAR_TRAFFIC_CAP, _clearN * DISH_DEEP_CLEAR_TRAFFIC_EACH);
+  }
   if (DISH_PHASE2_TRAFFIC) {
     var hots = st.menu.map(function (mid) { return _libById[mid]; }).filter(function (d) { return d && d.stage === '爆款'; });
     if (hots.length && store) {
@@ -36249,6 +38221,8 @@ function _dishDayStep(day) {
   st.library.forEach(function (dish) {
     var rd = dish.rd;
     if (!rd || dish.stage !== '研发中' || ['可试卖', '口味不稳', '已上架', '试卖待裁决', '食安否决待整改', '研发失败'].indexOf(rd.result) >= 0) return;
+    /* v2.39 全流程阶段费到点付、钱不够停在这一段（真耗时）；旧菜无 flow 不受影响 */
+    if (rd.flow && !_dishDeepFlowDay(st, dish)) return;
     if (rd.daysLeft > 0) {
       rd.daysLeft--;
       if (rd.localTasks) {
@@ -36257,7 +38231,7 @@ function _dishDayStep(day) {
       }
     }
     if (rd.daysLeft <= 0) {
-      if (rd.result === '回炉中') { _dishApplyReworkBoost(dish); rd.result = dish.quality >= DISH_Q_PASS ? '可试卖' : (dish.quality >= DISH_Q_UNSTABLE ? '口味不稳' : '研发失败'); if (rd.result === '研发失败') dish.stage = '已下架'; rd.step = '试卖准备'; }
+      if (rd.result === '回炉中') { _dishApplyReworkBoost(dish); rd.result = dish.quality >= DISH_Q_PASS ? '可试卖' : (dish.quality >= DISH_Q_UNSTABLE ? '口味不稳' : '研发失败'); if (rd.result === '研发失败') dish.stage = '已下架'; rd.step = '试卖准备'; if (rd.flow) rd.flow.phase = rd.result === '研发失败' ? '研发失败' : '试吃'; }
       else if (rd.result === '整改中') { var qa2 = dishQaReview(st, dish); rd.qaVerdict = qa2.verdict; rd.qaNote = qa2.note; rd.result = qa2.verdict === '否决' ? '食安否决待整改' : (dish.quality >= DISH_Q_PASS ? '可试卖' : '口味不稳'); rd.step = '试卖准备'; }
       else dishFinishResearch(dish);
     }
@@ -36278,6 +38252,8 @@ function _dishDayStep(day) {
   st.library.forEach(function (dish) { _dishLifecycleTick(st, dish, endDay); });
   /* 6) 被模仿计时（稿 §6，二期 v2.2）：爆款满 12 天对手上仿品，记 rivalHits + imitatedDay */
   dishImitationScan(st, endDay);
+  /* 6b) v2.39 深化收口：新配方生效 / 试吃反馈 / 清仓到期 / 超标提醒 */
+  _dishDeepDayStep(st, day, endDay);
   /* 7) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
   st._day = day;
   /* 8) v2.32 换季提醒：入了新季节就提醒换菜单（只提醒，不自动换，
@@ -36572,6 +38548,122 @@ function dishSeasonHTML(interactive) {
   }
   return head + cards + tagRows;
 }
+/* v2.39 深化界面卡：菜单方案 / 食材钱守线 / 卖不动的菜。
+ * interactive 时按钮走 dish-ui 的 data-dish-act 分发；只读版摆在
+ * 旧面板里。文案只写店里的话。 */
+function dishPlanHTML(interactive) {
+  var v = dishMenuPlanView();
+  var head;
+  if (!v.plan) {
+    head = '<div style="font-size:12.5px;font-weight:700;margin-bottom:6px">还没定菜单想摆成什么样。先挑一个摆法，研发组照着补菜、调价。</div>';
+  } else {
+    head = '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">现在按「' + _dishEsc(v.plan.name) + '」摆，菜单和这个样子贴合 ' +
+      v.fit + ' 分（满分 100）。招牌菜占 ' + Math.round(v.heroNow * 100) + '%，想摆到 ' + Math.round(v.plan.heroShare * 100) + '%。</div>';
+  }
+  var catRows = DISH_CATS.map(function (c) {
+    var want = v.plan ? Math.round((v.plan.catMix[c] || 0) * 100) : null;
+    return '<tr><td>' + c + '</td><td class="r">' + Math.round(v.catNow[c] * 100) + '%</td><td class="r">' + (want == null ? '—' : want + '%') + '</td></tr>';
+  }).join('');
+  var bandRows = DISH_PRICE_BANDS.map(function (b) {
+    var want = v.plan ? Math.round((v.plan.bandMix[b.key] || 0) * 100) : null;
+    return '<tr><td>' + b.label + '</td><td class="r">' + Math.round(v.bandNow[b.key] * 100) + '%</td><td class="r">' + (want == null ? '—' : want + '%') + '</td></tr>';
+  }).join('');
+  var tables = '<div style="display:flex;gap:16px;flex-wrap:wrap">' +
+    '<table class="pl" style="flex:1;min-width:180px"><tr><th>品类</th><th class="r">现在</th><th class="r">想摆</th></tr>' + catRows + '</table>' +
+    '<table class="pl" style="flex:1;min-width:180px"><tr><th>价位</th><th class="r">现在</th><th class="r">想摆</th></tr>' + bandRows + '</table></div>';
+  var acts = '';
+  if (v.plan && v.actions.length) {
+    acts = '<div style="margin-top:8px"><div style="font-size:12.5px;font-weight:800;margin-bottom:4px">照这个摆法，眼下可以这么调</div>' +
+      v.actions.map(function (a, i) {
+        return '<div class="kvR"><span>' + _dishEsc(a.text) + '</span><b>' +
+          (interactive ? '<button class="actBtn" data-dish-act="plan-apply" data-plan-idx="' + i + '">就这么办</button>' : '') + '</b></div>';
+      }).join('') + '</div>';
+  } else if (v.plan) {
+    acts = '<div style="font-size:12.5px;font-weight:700;margin-top:8px">菜单已经很贴这个摆法了，不用大动。</div>';
+  }
+  var form = '';
+  if (interactive) {
+    var presets = Object.keys(DISH_DEEP_PLAN_PRESETS).map(function (k) {
+      return '<button class="actBtn" data-dish-act="plan-preset" data-plan-preset="' + k + '">' + DISH_DEEP_PLAN_PRESETS[k].name + '</button>';
+    }).join(' ');
+    var catInputs = DISH_CATS.map(function (c) {
+      var val = v.plan ? Math.round((v.plan.catMix[c] || 0) * 100) : 0;
+      return '<label style="font-size:12.5px;font-weight:700">' + c + ' <input data-dui-plan-cat="' + c + '" type="number" value="' + val + '" min="0" max="100" style="width:48px;padding:5px;font-size:13px">%</label>';
+    }).join(' ');
+    var bandInputs = DISH_PRICE_BANDS.map(function (b) {
+      var val = v.plan ? Math.round((v.plan.bandMix[b.key] || 0) * 100) : 0;
+      return '<label style="font-size:12.5px;font-weight:700">' + b.label + ' <input data-dui-plan-band="' + b.key + '" type="number" value="' + val + '" min="0" max="100" style="width:48px;padding:5px;font-size:13px">%</label>';
+    }).join(' ');
+    form = '<div style="margin-top:10px;padding:8px;background:rgba(10,20,36,.35);border-radius:8px">' +
+      '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">换一个摆法</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' + presets + '</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">' + catInputs + '</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">' + bandInputs + '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<label style="font-size:12.5px;font-weight:700">招牌菜占 <input data-dui-plan-hero type="number" value="' + (v.plan ? Math.round(v.plan.heroShare * 100) : 20) + '" min="0" max="60" style="width:48px;padding:5px;font-size:13px">%</label>' +
+      '<button class="actBtn" data-dish-act="plan-custom">按我填的摆</button></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">百分比不用凑满一百，研发组会按比例摆。定了摆法不会自己动菜单，上面每条调整都要你点头才办。</div></div>';
+  }
+  return head + tables + acts + form;
+}
+function dishCostHTML(interactive) {
+  var v = dishCostControlView();
+  var head = '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">老板定的线：每道菜的食材钱别超过售价的 ' +
+    Math.round(v.target * 100) + '%。' +
+    (v.over.length ? '现在有 ' + v.over.length + ' 道超了线。' : '现在没有菜超线。') + '</div>';
+  var rows = v.rows.map(function (r) {
+    var pill = r.level === '超标' ? '<span class="pill warn">超标</span>' : r.level === '贴线' ? '<span class="pill mid">贴线</span>' : '<span class="pill">守得住</span>';
+    var fix = '';
+    if (r.substitute) {
+      fix = _dishEsc(r.substitute.text) + '，味道让 ' + Math.abs(r.substitute.qualityDelta) + ' 分' +
+        (interactive ? ' <button class="actBtn" data-dish-act="substitute-apply" data-dish-id="' + _dishEsc(r.dishId) +
+          '" data-from-inv="' + _dishEsc(r.substitute.fromInv) + '" data-to-inv="' + _dishEsc(r.substitute.toInv) + '">就这么换</button>' : '');
+    } else if (r.level !== '守得住') {
+      fix = '卖到 ¥' + r.suggestedPrice + ' 就守得住' +
+        (interactive ? ' <button class="actBtn" data-dish-act="band-price" data-dish-id="' + _dishEsc(r.dishId) + '" data-price="' + r.suggestedPrice + '">调到这个价</button>' : '');
+    }
+    return '<tr><td>' + _dishEsc(r.name) + (r.memberOnly ? ' <span class="pill mid">金卡黑金专享</span>' : '') + '</td>' +
+      '<td class="r">¥' + r.price + '</td><td class="r">¥' + r.unitCost + '</td>' +
+      '<td class="r">' + Math.round(r.costRate * 100) + '%</td><td>' + pill + '</td>' +
+      '<td style="font-size:12px">' + fix + '</td></tr>';
+  }).join('');
+  var form = '';
+  if (interactive) {
+    form = '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<label style="font-size:12.5px;font-weight:700">食材钱别超过售价的 <input data-dui-cost-target type="number" value="' +
+      Math.round(v.target * 100) + '" min="25" max="55" style="width:52px;padding:6px;font-size:13px">%</label>' +
+      '<button class="actBtn" data-dish-act="cost-target">就定这条线</button></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">换便宜料省钱，味道会让一截；调价守线，客人可能点得少。两头自己掂量。</div>';
+  }
+  return head + '<table class="pl"><tr><th>菜品</th><th class="r">售价</th><th class="r">每份食材钱</th><th class="r">占售价</th><th></th><th>怎么办</th></tr>' + rows + '</table>' + form;
+}
+function dishSlowHTML(interactive) {
+  var v = dishSlowSellers();
+  var slow = v.rows.filter(function (r) { return r.slow || r.clearing; });
+  if (!slow.length)
+    return '<div style="font-size:12.5px;font-weight:700">菜单上的菜都还卖得动（日均一共 ' + v.avgSold + ' 份是平均线），不用撤谁。</div>';
+  return slow.map(function (r) {
+    var btns = '';
+    if (interactive) {
+      if (r.clearing) btns = '<button class="actBtn" data-dish-act="elim-cancel" data-dish-id="' + _dishEsc(r.dishId) + '">先不清仓了</button>';
+      else btns = '<button class="actBtn" data-dish-act="elim-start" data-dish-id="' + _dishEsc(r.dishId) + '">七折清仓 3 天后下架</button> ' +
+        '<button class="actBtn" data-dish-act="elim-now" data-dish-id="' + _dishEsc(r.dishId) + '">直接下架腾位子</button>';
+    }
+    return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) + '</b>' +
+      (r.clearing ? ' <span class="pill warn">清仓中，到第 ' + r.clearing.endDay + ' 天</span>' : ' <span class="pill warn">卖不动</span>') +
+      '<div style="font-size:12.5px;font-weight:700;margin:4px 0">日均卖 ' + r.avgSold + ' 份（菜单平均 ' + v.avgSold + ' 份），每份剩 ¥' + r.unitMargin + '。' +
+      r.reasons.map(_dishEsc).join('；') + '。</div>' + btns + '</div>';
+  }).join('') +
+  '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">清仓这几天按七折卖，卖掉的份数和进账照实记；到期自动下架，位子腾给新菜。</div>';
+}
+function dishFeedbackHTML(id) {
+  var st = dishState(), dp = _dishDeep(st);
+  var rep = dp.feedbackReports.filter(function (r) { return r.dishId === id; }).slice(-1)[0];
+  if (!rep) return '';
+  return '<div style="font-size:12.5px;font-weight:700;margin:6px 0">客人反馈（' + _dishEsc(rep.source) + '）：' + _dishEsc(rep.summary) +
+    (rep.suggestion && !rep.appliedDay ? ' 研发组建议：' + _dishEsc(rep.suggestion.text) + '。' : '') +
+    (rep.appliedDay ? ' 已经照着改过了。' : '') + '</div>';
+}
 function dishPanelHTML() {
   return '<div data-dish-panel>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品研发组</h4>' + dishTeamHTML() + '</div>' +
@@ -36582,6 +38674,9 @@ function dishPanelHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + dishPriceBandsHTML(false) + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + dishComboHTML(false) + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + dishSeasonHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单想摆成什么样</h4>' + dishPlanHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + dishCostHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + dishSlowHTML(false) + '</div>' +
     '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div></div>';
 }
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
@@ -36707,6 +38802,16 @@ var DISHES = {
   seasonMenuSave: dishSeasonMenuSave, seasonRotate: dishSeasonRotate,
   matrixHTML: dishMatrixHTML, priceBandsHTML: dishPriceBandsHTML,
   comboHTML: dishComboHTML, seasonHTML: dishSeasonHTML,
+  /* v2.39 研发深化 */
+  menuPlanSet: dishMenuPlanSet, menuPlanView: dishMenuPlanView, menuPlanApply: dishMenuPlanApply,
+  deepStartResearch: dishDeepStartResearch, deepTasting: dishDeepTasting, deepAbandon: dishDeepAbandon,
+  recipePreview: dishRecipePreview, recipeAdjust: dishRecipeAdjust,
+  costCheck: dishCostCheck, costTargetSet: dishCostTargetSet, costControlView: dishCostControlView,
+  substituteSuggestions: dishSubstituteSuggestions, substituteApply: dishSubstituteApply,
+  feedbackReport: dishFeedbackReport, feedbackApply: dishFeedbackApply,
+  slowSellers: dishSlowSellers, eliminateStart: dishEliminateStart,
+  eliminateCancel: dishEliminateCancel, eliminateNow: dishEliminateNow,
+  planHTML: dishPlanHTML, costHTML: dishCostHTML, slowHTML: dishSlowHTML, feedbackHTML: dishFeedbackHTML,
   panelHTML: dishPanelHTML, teamHTML: dishTeamHTML, topicsHTML: dishTopicsHTML,
   pipelineHTML: dishPipelineHTML, libraryHTML: dishLibraryHTML,
   trialReportHTML: dishTrialReportHTML, storeMenuHTML: dishStoreMenuHTML,
@@ -36727,6 +38832,12 @@ try {
     GAME.sel.dishPriceBands = function () { return dishPriceBands(); };
     GAME.sel.dishCombos = function () { return dishComboView(); };
     GAME.sel.dishSeason = function () { return dishSeasonView(); };
+    GAME.sel.dishMenuPlan = function () { return dishMenuPlanView(); };
+    GAME.sel.dishCostControl = function () { return dishCostControlView(); };
+    GAME.sel.dishCostCheck = function (id) { return dishCostCheck(id); };
+    GAME.sel.dishRecipePreview = function (id, opts) { return dishRecipePreview(id, opts); };
+    GAME.sel.dishSlowSellers = function () { return dishSlowSellers(); };
+    GAME.sel.dishFeedback = function (id) { return dishFeedbackReport(id); };
     GAME.mut.dishes = {
       startResearch: function (opts) { var d = dishStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'startResearch', id: d.id }); } catch (e) {} } return d; },
       finishResearch: function (id) { var d = dishById(id); return d ? dishFinishResearch(d) : null; },
@@ -36751,6 +38862,19 @@ try {
       setSeasonTag: function (id, tag) { return dishSetSeasonTag(id, tag); },
       seasonMenuSave: function (season) { return dishSeasonMenuSave(season); },
       seasonRotate: function (opts) { var r = dishSeasonRotate(opts); if (r.ok) { try { GAME._bump(); GAME.emit('dishes', { type: 'seasonRotate', season: r.season }); } catch (e) {} } return r; },
+      /* v2.39 研发深化 */
+      setMenuPlan: function (opts) { return dishMenuPlanSet(opts); },
+      applyPlanAction: function (idx) { return dishMenuPlanApply(idx); },
+      deepStartResearch: function (opts) { var d = dishDeepStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'deepStartResearch', id: d.id }); } catch (e) {} } return d; },
+      deepTasting: function (id, opts) { return dishDeepTasting(id, opts); },
+      deepAbandon: function (id) { return dishDeepAbandon(id); },
+      recipeAdjust: function (id, opts) { return dishRecipeAdjust(id, opts); },
+      setCostTarget: function (rate) { return dishCostTargetSet(rate); },
+      substituteApply: function (id, fromInv, toInv) { return dishSubstituteApply(id, fromInv, toInv); },
+      feedbackApply: function (id) { return dishFeedbackApply(id); },
+      eliminateStart: function (id, opts) { return dishEliminateStart(id, opts); },
+      eliminateCancel: function (id) { return dishEliminateCancel(id); },
+      eliminateNow: function (id, opts) { return dishEliminateNow(id, opts); },
     };
   }
 } catch (e) {}
@@ -36900,8 +39024,10 @@ function dishUIAction(action, p) {
       if (!(price > 0)) return { ok: false, reason: '先定个目标售价' };
       var recipe = (Array.isArray(p.recipe) && p.recipe.length) ? p.recipe : (p.mainInv ? [{ inv: p.mainInv, qty: 0.25 }] : null);
       if (!recipe) return { ok: false, reason: '先选一道主料' };
-      var d = m.startResearch({ name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null });
-      return d ? { ok: true, id: d.id } : { ok: false, reason: '立项没成功，研发组可能还没组起来' };
+      var startOpts = { name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null };
+      var d = (p.deep && typeof m.deepStartResearch === 'function') ? m.deepStartResearch(startOpts) : m.startResearch(startOpts);
+      return d ? { ok: true, id: d.id, note: p.deep ? '立项了，研发组一步步做：试做、算成本、请客人试吃，再进店试卖。' : '' }
+        : { ok: false, reason: p.deep ? '立项没成功，研发组可能还没组起来或者钱不够付立项费' : '立项没成功，研发组可能还没组起来' };
     }
     if (action === 'start-trial') {
       var ids = (Array.isArray(p.storeIds) ? p.storeIds : []).slice(0, 3);
@@ -36967,6 +39093,56 @@ function dishUIAction(action, p) {
       var sr = m.seasonRotate({});
       return sr.ok ? { ok: true, note: '菜单换成这一季的了。' } : { ok: false, reason: sr.reason };
     }
+    /* v2.39 研发深化：菜单方案 / 全流程试吃 / 改配方 / 食材钱守线 /
+     * 客人反馈 / 滞销清仓，账与闸门都在 dishes.js，这里只转交。 */
+    if (action === 'plan-preset') {
+      var pp = m.setMenuPlan({ preset: p.preset });
+      return pp.ok ? { ok: true, note: '菜单往后按「' + pp.plan.name + '」摆，贴合 ' + pp.view.fit + ' 分。' } : { ok: false, reason: pp.reason };
+    }
+    if (action === 'plan-custom') {
+      var pc = m.setMenuPlan({ catMix: p.catMix, bandMix: p.bandMix, heroShare: p.heroShare });
+      return pc.ok ? { ok: true, note: '菜单摆法记下了，贴合 ' + pc.view.fit + ' 分。' } : { ok: false, reason: pc.reason };
+    }
+    if (action === 'plan-apply') {
+      var pa = m.applyPlanAction(p.idx);
+      return pa.ok ? { ok: true, note: pa.note || '办好了。' } : { ok: false, reason: pa.reason };
+    }
+    if (action === 'deep-tasting') {
+      var dt = m.deepTasting(p.id, {});
+      return dt.ok ? { ok: true, note: '请 ' + dt.servings + ' 位客人试吃，花了 ¥' + dt.fee.toLocaleString() + '，明天出反馈。' } : { ok: false, reason: dt.reason };
+    }
+    if (action === 'deep-abandon') {
+      var da = m.deepAbandon(p.id);
+      return da.ok ? { ok: true, note: '放弃了，已花的 ¥' + da.spent.toLocaleString() + ' 沉没。' } : { ok: false, reason: da.reason };
+    }
+    if (action === 'recipe-main-up' || action === 'recipe-main-down') {
+      var ra = m.recipeAdjust(p.id, { mainScale: action === 'recipe-main-up' ? 1.2 : 0.8 });
+      return ra.ok ? { ok: true, note: '新配方试做中，明天生效，每份食材钱 ¥' + ra.costAfter + '。' } : { ok: false, reason: ra.reason };
+    }
+    if (action === 'substitute-apply') {
+      var sa = m.substituteApply(p.id, p.fromInv, p.toInv);
+      return sa.ok ? { ok: true, note: sa.note || '换好了，明天起按新配方卖。' } : { ok: false, reason: sa.reason };
+    }
+    if (action === 'cost-target') {
+      var ct2 = m.setCostTarget(p.rate);
+      return ct2.ok ? { ok: true, note: '线定好了：食材钱别超过售价的 ' + Math.round(ct2.target * 100) + '%。' } : { ok: false, reason: ct2.reason };
+    }
+    if (action === 'feedback-apply') {
+      var fa = m.feedbackApply(p.id);
+      return fa.ok ? { ok: true, note: fa.note } : { ok: false, reason: fa.reason };
+    }
+    if (action === 'elim-start') {
+      var es = m.eliminateStart(p.id, {});
+      return es.ok ? { ok: true, note: '七折清仓到第 ' + es.endDay + ' 天，之后下架腾位子。' } : { ok: false, reason: es.reason };
+    }
+    if (action === 'elim-cancel') {
+      var ec = m.eliminateCancel(p.id);
+      return ec.ok ? { ok: true, note: '先不清仓了，恢复原价。' } : { ok: false, reason: ec.reason };
+    }
+    if (action === 'elim-now') {
+      var en = m.eliminateNow(p.id, {});
+      return en.ok ? { ok: true, note: '下架了，菜单位子腾出来了。' } : { ok: false, reason: en.reason };
+    }
     return { ok: false, reason: '不认识的操作' };
   } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
 }
@@ -36997,7 +39173,9 @@ function _duiResearchFormHTML() {
     '<select data-dui-field="difficulty" style="padding:7px 6px;font-size:13px"><option value="1">好做</option><option value="2" selected>一般难度</option><option value="3">难做</option></select>' +
     '<select data-dui-field="budgetTier" style="padding:7px 6px;font-size:13px">' + Object.keys(tiers).map(function (k) { return '<option value="' + k + '"' + (k === 'standard' ? ' selected' : '') + '>' + tiers[k].label + '</option>'; }).join('') + '</select>' +
     '<select data-dui-field="leaderId" style="padding:7px 6px;font-size:13px">' + leaderOpts + '</select>' +
-    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button></div>' +
+    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button>' +
+    '<button class="actBtn" data-dish-act="start-research-deep">立项走全程</button></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">走全程的菜一步步来：试做、算成本、请客人试吃，再进店试卖，每一步都花钱花时间，客人说什么还能照着改。</div>' +
     '<div id="duiPreview" style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' + _duiEsc(preview) + '</div>' +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">做一道新菜要花 ¥' + budgetMin.toLocaleString() + '–¥' + budgetMax.toLocaleString() + '，' + cycleMin + '–' + cycleMax + ' 天出成品；花掉的钱走项目账，口味做砸了就沉没了。</div>';
 }
@@ -37110,6 +39288,34 @@ function _duiTastingBlockHTML(dish, view) {
   }
   return '';
 }
+/* v2.39 全流程在研菜的这一段：走到哪一步、成本算出来没有、
+ * 请客人试吃、客人反馈与照着改、中途放弃。 */
+function _duiDeepBlockHTML(d) {
+  var rd = d.rd || {};
+  var flow = rd.flow;
+  var out = '';
+  if (flow) {
+    out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">这道菜走到「' + _duiEsc(flow.phase || '在研') + '」这一步了';
+    if (flow.costCheck) out += '；成本算过：每份食材钱 ¥' + flow.costCheck.unitCost + '，占售价 ' + Math.round(flow.costCheck.costRate * 100) + '%' +
+      (flow.costCheck.level === '超标' ? '，超了老板定的线' : '，守得住');
+    out += '。</div>';
+  }
+  var fbHtml = '';
+  try { if (typeof dishFeedbackHTML === 'function') fbHtml = dishFeedbackHTML(d.id); } catch (e) {}
+  out += fbHtml;
+  var btns = '';
+  if (d.stage === '研发中' && (rd.result === '可试卖' || rd.result === '口味不稳') && !(flow && flow.tastingDone)) {
+    btns += '<button class="actBtn" data-dish-act="deep-tasting" data-dish-id="' + d.id + '" style="min-height:44px">请客人试吃</button>';
+  }
+  if (fbHtml && fbHtml.indexOf('已经照着改过了') < 0) {
+    btns += '<button class="actBtn" data-dish-act="feedback-apply" data-dish-id="' + d.id + '" style="min-height:44px">照客人说的改</button>';
+  }
+  if (d.stage === '研发中' || d.stage === '试卖中') {
+    btns += '<button class="actBtn" data-dish-act="deep-abandon" data-dish-id="' + d.id + '" style="min-height:44px">放弃这道菜</button>';
+  }
+  if (btns) out += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' + btns + '</div>';
+  return out;
+}
 function _duiPipelineHTML() {
   var st = null;
   try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
@@ -37160,6 +39366,7 @@ function _duiPipelineHTML() {
     } else if (d.stage === '研发中') {
       body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">还剩 ' + (rd.daysLeft || 0) + ' 天出成品。</div>';
     }
+    body += _duiDeepBlockHTML(d);
     body += _duiTastingBlockHTML(d, tasteView);
     return '<div data-dui-dish="' + d.id + '" style="padding:10px 0;border-top:1px solid rgba(125,195,255,.14)">' + head + bar + body + '</div>';
   }).join('');
@@ -37181,6 +39388,13 @@ function _duiLibraryHTML() {
     if (onMenu) act = '<button class="actBtn" data-dish-act="retire" data-dish-id="' + d.id + '">下架</button>';
     else if (d.stage === '已下架' && d.onDay != null) act = '<button class="actBtn" data-dish-act="launch" data-dish-id="' + d.id + '">重新上架</button>';
     else act = '<span style="font-size:12px;color:var(--mut);font-weight:700">—</span>';
+    /* v2.39 改配方：主料多放/少放两成，试做一天后生效 */
+    if (d.stage !== '试卖中' && !d.recipePending) {
+      act += ' <button class="actBtn" data-dish-act="recipe-main-up" data-dish-id="' + d.id + '">主料多放两成</button>' +
+        ' <button class="actBtn" data-dish-act="recipe-main-down" data-dish-id="' + d.id + '">主料少放两成</button>';
+    } else if (d.recipePending) {
+      act += ' <span style="font-size:12px;color:var(--mut);font-weight:700">新配方试做中</span>';
+    }
     return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
       (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
       '<td>' + d.cat + '</td>' +
@@ -37208,6 +39422,9 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + (typeof dishPriceBandsHTML === 'function' ? dishPriceBandsHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + (typeof dishComboHTML === 'function' ? dishComboHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + (typeof dishSeasonHTML === 'function' ? dishSeasonHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单想摆成什么样</h4>' + (typeof dishPlanHTML === 'function' ? dishPlanHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + (typeof dishCostHTML === 'function' ? dishCostHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + (typeof dishSlowHTML === 'function' ? dishSlowHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -37278,7 +39495,7 @@ function dishWorkbenchBind(el, d, mod) {
         }
         return;
       }
-      if (act === 'start-research') {
+      if (act === 'start-research' || act === 'start-research-deep') {
         var form = _duiReadForm(el);
         var recipe = [];
         if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
@@ -37286,7 +39503,7 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('start-research', {
           name: form.name, cat: form.cat, mainInv: form.mainInv, recipe: recipe,
           price: form.price, difficulty: form.difficulty, budgetTier: form.budgetTier,
-          leaderId: form.leaderId, topic: _duiTopic,
+          leaderId: form.leaderId, topic: _duiTopic, deep: act === 'start-research-deep',
         });
         if (res.ok) _duiTopic = null;
       } else if (act === 'start-trial') {
@@ -37355,6 +39572,31 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('season-save', { season: t.getAttribute('data-season') });
       } else if (act === 'season-rotate') {
         res = dishUIAction('season-rotate', {});
+      } else if (act === 'plan-preset') {
+        res = dishUIAction('plan-preset', { preset: t.getAttribute('data-plan-preset') });
+      } else if (act === 'plan-custom') {
+        var catMix = {}, bandMix = {}, heroShare = 20;
+        try {
+          var cIn = el.querySelectorAll ? el.querySelectorAll('[data-dui-plan-cat]') : [];
+          for (var pi = 0; pi < cIn.length; pi++) catMix[cIn[pi].getAttribute('data-dui-plan-cat')] = +cIn[pi].value || 0;
+          var bIn = el.querySelectorAll ? el.querySelectorAll('[data-dui-plan-band]') : [];
+          for (var pj = 0; pj < bIn.length; pj++) bandMix[bIn[pj].getAttribute('data-dui-plan-band')] = +bIn[pj].value || 0;
+          var hIn = el.querySelector ? el.querySelector('[data-dui-plan-hero]') : null;
+          if (hIn) heroShare = +hIn.value || 0;
+        } catch (e) {}
+        res = dishUIAction('plan-custom', { catMix: catMix, bandMix: bandMix, heroShare: heroShare });
+      } else if (act === 'plan-apply') {
+        res = dishUIAction('plan-apply', { idx: +t.getAttribute('data-plan-idx') || 0 });
+      } else if (act === 'cost-target') {
+        var rate = 0;
+        try { var rEl = el.querySelector ? el.querySelector('[data-dui-cost-target]') : null; if (rEl) rate = +rEl.value || 0; } catch (e) {}
+        res = dishUIAction('cost-target', { rate: rate });
+      } else if (act === 'substitute-apply') {
+        res = dishUIAction('substitute-apply', { id: id, fromInv: t.getAttribute('data-from-inv'), toInv: t.getAttribute('data-to-inv') });
+      } else if (act === 'deep-tasting' || act === 'deep-abandon' || act === 'feedback-apply' ||
+                 act === 'recipe-main-up' || act === 'recipe-main-down' ||
+                 act === 'elim-start' || act === 'elim-cancel' || act === 'elim-now') {
+        res = dishUIAction(act, { id: id });
       } else if (act === 'tasting-start' || act === 'tasting-decide') {
         /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
          * 预检不过直接把原因摆在界面上，不弹确认。 */
@@ -65002,7 +67244,23 @@ function platRecordOrder(storeId, platformId, opts) {
   if (!c || !f || f.status !== '营业中') return null;
   var day = platDay();
   st.seq++;
-  var baseAmount = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  var rawBase = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  /* 定位客单（v2.39）：平台单均与堂食同一口径——门店设计定位抬高/压低
+   * 每桌花费，外卖一单的花费跟着走（storeDesignTicketFactor，与 sim
+   * 堂食结账乘的是同一个系数）。没设计过的店系数恒 1，单均照旧。
+   * 防双计：调用方若已把定位客单算进 opts.amount，传
+   * opts.ticketFactorApplied=true，这里不再乘第二遍；平台单与堂食/
+   * 自有外卖是不同的单，不存在同一笔两头记。 */
+  var ticketFactor = 1;
+  if (!opts.ticketFactorApplied) {
+    try {
+      if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') {
+        var _tf = storeDesignTicketFactor(storeId);
+        if (typeof _tf === 'number' && isFinite(_tf) && _tf > 0) ticketFactor = _tf;
+      }
+    } catch (e) { ticketFactor = 1; }
+  }
+  var baseAmount = Math.max(1, Math.round(rawBase * ticketFactor));
   /* 双价：opts.amount 与单均都是堂食价，外卖价按档位抬高后才是顾客实付与应收
    * 基数；食材成本仍按堂食价算（菜还是那道菜），差额就是双价多赚的毛利。 */
   var dualPct = platDualPricePct(platformId);
@@ -65040,7 +67298,7 @@ function platRecordOrder(storeId, platformId, opts) {
   var netReceivable = merchantReceivable - techFee - fulfillFee - dispatchFee;
   var o = {
     id: 'PO' + st.seq, day: day, storeId: storeId, platformId: platformId, contractId: c.id,
-    fulfillMode: mode, amount: amount, baseAmount: baseAmount, dualPricePct: dualPct, distKm: distKm, customerPaid: customerPaid,
+    fulfillMode: mode, amount: amount, baseAmount: baseAmount, designTicketFactor: ticketFactor, dualPricePct: dualPct, distKm: distKm, customerPaid: customerPaid,
     merchantReceivable: merchantReceivable, platSubsidy: platSubsidy, platformSubsidy: platSubsidy,
     campaignId: subsidyTotal ? camp.id : null, subsidyTotal: subsidyTotal, merchantSubsidy: merchantSubsidy,
     merchantSharePct: subsidyTotal ? camp.merchantSharePct : null,
@@ -65965,6 +68223,8 @@ function storeDesignPlan(storeOrId, sel) {
     startDay: day, endDay: day + cd.days - 1, reopenDay: day + cd.days,
     seatsBefore: fx.seatsBefore, seatsAfter: fx.seatsAfter,
     traffic: fx.traffic, ticket: fx.ticket, mix: fx.mix,
+    /* v2.39 一套摆法：家具摆放定下后一桌坐多久，与客人那一趟同一张表 */
+    mealMin: (typeof custJourneyFurnitureMealMin === 'function') ? custJourneyFurnitureMealMin(design.furniture) : null,
     healthBefore: health, healthAfter: Math.min(100, Math.max(health + P.designHealthGain, P.designHealthFloor)),
     ratingBefore: rating, ratingAfter: _soClamp(_soR2(rating + ratingDelta), 0, 5),
     cash: _soCash(), cashAfter: _soCash() - cd.cost,
@@ -66496,7 +68756,8 @@ function _soDesignQuoteText(store, plan) {
   try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET > 0) ticketNow = SIM.AVG_TICKET; } catch (e) {}
   var text = '完工后 ' + plan.seatsAfter + ' 个座位（现在 ' + plan.seatsBefore + ' 个），来客' +
     _soDesignPctText(plan.traffic) + '，每桌花费' + _soDesignPctText(plan.ticket) +
-    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）。' +
+    '（寻常一桌约 ' + _soMoney(ticketNow) + '，新样子约 ' + _soMoney(Math.round(ticketNow * plan.ticket)) + '）' +
+    (plan.mealMin ? '，桌椅这样摆，一桌大概坐 ' + plan.mealMin + ' 分钟' : '') + '。' +
     (plan.mode === 'half' ? '半停业施工 ' + plan.days + ' 天，期间照常开门、来客少一截。'
       : '关门施工 ' + plan.days + ' 天，期间没有进账。') +
     _soDate(plan.reopenDay) + '完工重新开业。';

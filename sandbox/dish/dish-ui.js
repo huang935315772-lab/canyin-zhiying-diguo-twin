@@ -135,8 +135,10 @@ function dishUIAction(action, p) {
       if (!(price > 0)) return { ok: false, reason: '先定个目标售价' };
       var recipe = (Array.isArray(p.recipe) && p.recipe.length) ? p.recipe : (p.mainInv ? [{ inv: p.mainInv, qty: 0.25 }] : null);
       if (!recipe) return { ok: false, reason: '先选一道主料' };
-      var d = m.startResearch({ name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null });
-      return d ? { ok: true, id: d.id } : { ok: false, reason: '立项没成功，研发组可能还没组起来' };
+      var startOpts = { name: name, cat: p.cat, mainInv: p.mainInv, recipe: recipe, price: price, difficulty: p.difficulty, budgetTier: p.budgetTier, leaderId: p.leaderId, topic: p.topic || null };
+      var d = (p.deep && typeof m.deepStartResearch === 'function') ? m.deepStartResearch(startOpts) : m.startResearch(startOpts);
+      return d ? { ok: true, id: d.id, note: p.deep ? '立项了，研发组一步步做：试做、算成本、请客人试吃，再进店试卖。' : '' }
+        : { ok: false, reason: p.deep ? '立项没成功，研发组可能还没组起来或者钱不够付立项费' : '立项没成功，研发组可能还没组起来' };
     }
     if (action === 'start-trial') {
       var ids = (Array.isArray(p.storeIds) ? p.storeIds : []).slice(0, 3);
@@ -202,6 +204,56 @@ function dishUIAction(action, p) {
       var sr = m.seasonRotate({});
       return sr.ok ? { ok: true, note: '菜单换成这一季的了。' } : { ok: false, reason: sr.reason };
     }
+    /* v2.39 研发深化：菜单方案 / 全流程试吃 / 改配方 / 食材钱守线 /
+     * 客人反馈 / 滞销清仓，账与闸门都在 dishes.js，这里只转交。 */
+    if (action === 'plan-preset') {
+      var pp = m.setMenuPlan({ preset: p.preset });
+      return pp.ok ? { ok: true, note: '菜单往后按「' + pp.plan.name + '」摆，贴合 ' + pp.view.fit + ' 分。' } : { ok: false, reason: pp.reason };
+    }
+    if (action === 'plan-custom') {
+      var pc = m.setMenuPlan({ catMix: p.catMix, bandMix: p.bandMix, heroShare: p.heroShare });
+      return pc.ok ? { ok: true, note: '菜单摆法记下了，贴合 ' + pc.view.fit + ' 分。' } : { ok: false, reason: pc.reason };
+    }
+    if (action === 'plan-apply') {
+      var pa = m.applyPlanAction(p.idx);
+      return pa.ok ? { ok: true, note: pa.note || '办好了。' } : { ok: false, reason: pa.reason };
+    }
+    if (action === 'deep-tasting') {
+      var dt = m.deepTasting(p.id, {});
+      return dt.ok ? { ok: true, note: '请 ' + dt.servings + ' 位客人试吃，花了 ¥' + dt.fee.toLocaleString() + '，明天出反馈。' } : { ok: false, reason: dt.reason };
+    }
+    if (action === 'deep-abandon') {
+      var da = m.deepAbandon(p.id);
+      return da.ok ? { ok: true, note: '放弃了，已花的 ¥' + da.spent.toLocaleString() + ' 沉没。' } : { ok: false, reason: da.reason };
+    }
+    if (action === 'recipe-main-up' || action === 'recipe-main-down') {
+      var ra = m.recipeAdjust(p.id, { mainScale: action === 'recipe-main-up' ? 1.2 : 0.8 });
+      return ra.ok ? { ok: true, note: '新配方试做中，明天生效，每份食材钱 ¥' + ra.costAfter + '。' } : { ok: false, reason: ra.reason };
+    }
+    if (action === 'substitute-apply') {
+      var sa = m.substituteApply(p.id, p.fromInv, p.toInv);
+      return sa.ok ? { ok: true, note: sa.note || '换好了，明天起按新配方卖。' } : { ok: false, reason: sa.reason };
+    }
+    if (action === 'cost-target') {
+      var ct2 = m.setCostTarget(p.rate);
+      return ct2.ok ? { ok: true, note: '线定好了：食材钱别超过售价的 ' + Math.round(ct2.target * 100) + '%。' } : { ok: false, reason: ct2.reason };
+    }
+    if (action === 'feedback-apply') {
+      var fa = m.feedbackApply(p.id);
+      return fa.ok ? { ok: true, note: fa.note } : { ok: false, reason: fa.reason };
+    }
+    if (action === 'elim-start') {
+      var es = m.eliminateStart(p.id, {});
+      return es.ok ? { ok: true, note: '七折清仓到第 ' + es.endDay + ' 天，之后下架腾位子。' } : { ok: false, reason: es.reason };
+    }
+    if (action === 'elim-cancel') {
+      var ec = m.eliminateCancel(p.id);
+      return ec.ok ? { ok: true, note: '先不清仓了，恢复原价。' } : { ok: false, reason: ec.reason };
+    }
+    if (action === 'elim-now') {
+      var en = m.eliminateNow(p.id, {});
+      return en.ok ? { ok: true, note: '下架了，菜单位子腾出来了。' } : { ok: false, reason: en.reason };
+    }
     return { ok: false, reason: '不认识的操作' };
   } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
 }
@@ -232,7 +284,9 @@ function _duiResearchFormHTML() {
     '<select data-dui-field="difficulty" style="padding:7px 6px;font-size:13px"><option value="1">好做</option><option value="2" selected>一般难度</option><option value="3">难做</option></select>' +
     '<select data-dui-field="budgetTier" style="padding:7px 6px;font-size:13px">' + Object.keys(tiers).map(function (k) { return '<option value="' + k + '"' + (k === 'standard' ? ' selected' : '') + '>' + tiers[k].label + '</option>'; }).join('') + '</select>' +
     '<select data-dui-field="leaderId" style="padding:7px 6px;font-size:13px">' + leaderOpts + '</select>' +
-    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button></div>' +
+    '<button class="actBtn" data-dish-act="start-research">立项做这道菜</button>' +
+    '<button class="actBtn" data-dish-act="start-research-deep">立项走全程</button></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">走全程的菜一步步来：试做、算成本、请客人试吃，再进店试卖，每一步都花钱花时间，客人说什么还能照着改。</div>' +
     '<div id="duiPreview" style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' + _duiEsc(preview) + '</div>' +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px">做一道新菜要花 ¥' + budgetMin.toLocaleString() + '–¥' + budgetMax.toLocaleString() + '，' + cycleMin + '–' + cycleMax + ' 天出成品；花掉的钱走项目账，口味做砸了就沉没了。</div>';
 }
@@ -345,6 +399,34 @@ function _duiTastingBlockHTML(dish, view) {
   }
   return '';
 }
+/* v2.39 全流程在研菜的这一段：走到哪一步、成本算出来没有、
+ * 请客人试吃、客人反馈与照着改、中途放弃。 */
+function _duiDeepBlockHTML(d) {
+  var rd = d.rd || {};
+  var flow = rd.flow;
+  var out = '';
+  if (flow) {
+    out += '<div style="font-size:12.5px;font-weight:700;margin:6px 0">这道菜走到「' + _duiEsc(flow.phase || '在研') + '」这一步了';
+    if (flow.costCheck) out += '；成本算过：每份食材钱 ¥' + flow.costCheck.unitCost + '，占售价 ' + Math.round(flow.costCheck.costRate * 100) + '%' +
+      (flow.costCheck.level === '超标' ? '，超了老板定的线' : '，守得住');
+    out += '。</div>';
+  }
+  var fbHtml = '';
+  try { if (typeof dishFeedbackHTML === 'function') fbHtml = dishFeedbackHTML(d.id); } catch (e) {}
+  out += fbHtml;
+  var btns = '';
+  if (d.stage === '研发中' && (rd.result === '可试卖' || rd.result === '口味不稳') && !(flow && flow.tastingDone)) {
+    btns += '<button class="actBtn" data-dish-act="deep-tasting" data-dish-id="' + d.id + '" style="min-height:44px">请客人试吃</button>';
+  }
+  if (fbHtml && fbHtml.indexOf('已经照着改过了') < 0) {
+    btns += '<button class="actBtn" data-dish-act="feedback-apply" data-dish-id="' + d.id + '" style="min-height:44px">照客人说的改</button>';
+  }
+  if (d.stage === '研发中' || d.stage === '试卖中') {
+    btns += '<button class="actBtn" data-dish-act="deep-abandon" data-dish-id="' + d.id + '" style="min-height:44px">放弃这道菜</button>';
+  }
+  if (btns) out += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' + btns + '</div>';
+  return out;
+}
 function _duiPipelineHTML() {
   var st = null;
   try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
@@ -395,6 +477,7 @@ function _duiPipelineHTML() {
     } else if (d.stage === '研发中') {
       body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">还剩 ' + (rd.daysLeft || 0) + ' 天出成品。</div>';
     }
+    body += _duiDeepBlockHTML(d);
     body += _duiTastingBlockHTML(d, tasteView);
     return '<div data-dui-dish="' + d.id + '" style="padding:10px 0;border-top:1px solid rgba(125,195,255,.14)">' + head + bar + body + '</div>';
   }).join('');
@@ -416,6 +499,13 @@ function _duiLibraryHTML() {
     if (onMenu) act = '<button class="actBtn" data-dish-act="retire" data-dish-id="' + d.id + '">下架</button>';
     else if (d.stage === '已下架' && d.onDay != null) act = '<button class="actBtn" data-dish-act="launch" data-dish-id="' + d.id + '">重新上架</button>';
     else act = '<span style="font-size:12px;color:var(--mut);font-weight:700">—</span>';
+    /* v2.39 改配方：主料多放/少放两成，试做一天后生效 */
+    if (d.stage !== '试卖中' && !d.recipePending) {
+      act += ' <button class="actBtn" data-dish-act="recipe-main-up" data-dish-id="' + d.id + '">主料多放两成</button>' +
+        ' <button class="actBtn" data-dish-act="recipe-main-down" data-dish-id="' + d.id + '">主料少放两成</button>';
+    } else if (d.recipePending) {
+      act += ' <span style="font-size:12px;color:var(--mut);font-weight:700">新配方试做中</span>';
+    }
     return '<tr><td>' + _duiEsc(d.name) + (d.source === '跟学' ? ' <span class="pill mid">学来的</span>' : '') +
       (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout && st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td>' +
       '<td>' + d.cat + '</td>' +
@@ -443,6 +533,9 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + (typeof dishPriceBandsHTML === 'function' ? dishPriceBandsHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + (typeof dishComboHTML === 'function' ? dishComboHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + (typeof dishSeasonHTML === 'function' ? dishSeasonHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单想摆成什么样</h4>' + (typeof dishPlanHTML === 'function' ? dishPlanHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>食材钱守不守得住</h4>' + (typeof dishCostHTML === 'function' ? dishCostHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>卖不动的菜</h4>' + (typeof dishSlowHTML === 'function' ? dishSlowHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -513,7 +606,7 @@ function dishWorkbenchBind(el, d, mod) {
         }
         return;
       }
-      if (act === 'start-research') {
+      if (act === 'start-research' || act === 'start-research-deep') {
         var form = _duiReadForm(el);
         var recipe = [];
         if (form.mainInv) recipe.push({ inv: form.mainInv, qty: 0.25 });
@@ -521,7 +614,7 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('start-research', {
           name: form.name, cat: form.cat, mainInv: form.mainInv, recipe: recipe,
           price: form.price, difficulty: form.difficulty, budgetTier: form.budgetTier,
-          leaderId: form.leaderId, topic: _duiTopic,
+          leaderId: form.leaderId, topic: _duiTopic, deep: act === 'start-research-deep',
         });
         if (res.ok) _duiTopic = null;
       } else if (act === 'start-trial') {
@@ -590,6 +683,31 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('season-save', { season: t.getAttribute('data-season') });
       } else if (act === 'season-rotate') {
         res = dishUIAction('season-rotate', {});
+      } else if (act === 'plan-preset') {
+        res = dishUIAction('plan-preset', { preset: t.getAttribute('data-plan-preset') });
+      } else if (act === 'plan-custom') {
+        var catMix = {}, bandMix = {}, heroShare = 20;
+        try {
+          var cIn = el.querySelectorAll ? el.querySelectorAll('[data-dui-plan-cat]') : [];
+          for (var pi = 0; pi < cIn.length; pi++) catMix[cIn[pi].getAttribute('data-dui-plan-cat')] = +cIn[pi].value || 0;
+          var bIn = el.querySelectorAll ? el.querySelectorAll('[data-dui-plan-band]') : [];
+          for (var pj = 0; pj < bIn.length; pj++) bandMix[bIn[pj].getAttribute('data-dui-plan-band')] = +bIn[pj].value || 0;
+          var hIn = el.querySelector ? el.querySelector('[data-dui-plan-hero]') : null;
+          if (hIn) heroShare = +hIn.value || 0;
+        } catch (e) {}
+        res = dishUIAction('plan-custom', { catMix: catMix, bandMix: bandMix, heroShare: heroShare });
+      } else if (act === 'plan-apply') {
+        res = dishUIAction('plan-apply', { idx: +t.getAttribute('data-plan-idx') || 0 });
+      } else if (act === 'cost-target') {
+        var rate = 0;
+        try { var rEl = el.querySelector ? el.querySelector('[data-dui-cost-target]') : null; if (rEl) rate = +rEl.value || 0; } catch (e) {}
+        res = dishUIAction('cost-target', { rate: rate });
+      } else if (act === 'substitute-apply') {
+        res = dishUIAction('substitute-apply', { id: id, fromInv: t.getAttribute('data-from-inv'), toInv: t.getAttribute('data-to-inv') });
+      } else if (act === 'deep-tasting' || act === 'deep-abandon' || act === 'feedback-apply' ||
+                 act === 'recipe-main-up' || act === 'recipe-main-down' ||
+                 act === 'elim-start' || act === 'elim-cancel' || act === 'elim-now') {
+        res = dishUIAction(act, { id: id });
       } else if (act === 'tasting-start' || act === 'tasting-decide') {
         /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
          * 预检不过直接把原因摆在界面上，不弹确认。 */

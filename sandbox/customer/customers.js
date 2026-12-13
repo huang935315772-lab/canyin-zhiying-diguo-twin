@@ -184,6 +184,14 @@ var CUSTJ_LAYOUTS = {
   compact: { name: '小桌拼桌 · 快进快出', mealMin: 29, cost: 4500, adj: { office: 1.5, student: 1, family: -2, tourist: 0 } },
   family: { name: '大桌分区 · 慢慢吃', mealMin: 42, cost: 4500, adj: { office: -1, student: 0, family: 2.5, tourist: 1 } },
 };
+/* 摆法一套口径（v2.39）：旅程摆桌与设计店面的家具摆放是同一件事——
+ * 店里桌子怎么摆。设计过的店以家具摆放为准（store.design.furniture，
+ * 座位密度/来客/客单都在那一处算），用餐时长与客层好恶按同一摆法
+ * 折算，不再与旧摆桌叠加双计；没设计过的店照旧用旅程摆桌。
+ * 在旅程页改摆桌时，设计过的店同步换家具摆放（座位按密度同比例
+ * 增减），两处看到的永远是同一个摆法。 */
+var CUSTJ_FURNITURE_LAYOUT = { sparse: 'family', standard: 'standard', dense: 'compact', booth: 'family', bar: 'compact' };
+var CUSTJ_LAYOUT_FURNITURE = { standard: 'standard', compact: 'dense', family: 'booth' };
 var CUSTJ_LAYOUT_COOLDOWN = 14;       // 改布局后 14 天内不再折腾
 var CUSTJ_TOUCHES = ['welcome', 'order', 'serve', 'pay', 'farewell'];
 var CUSTJ_TOUCH_LABEL = { welcome: '迎宾', order: '点单', serve: '上菜', pay: '结账', farewell: '送客' };
@@ -810,11 +818,39 @@ function _custDayStep(st, endedDay, newDay) {
  * 只读展示（custJourneyData）不建条目、不写状态。
  * 真账通道各走一处（见参数区注释），流失/结账/营收仍由逐客推进产生，
  * 本节不另记一笔客人、不另发一笔钱（费用走 money.spend/earn 真扣真退）。 */
+/* 这家店现在是什么摆法（v2.39 一套口径）：设计过的店看家具摆放，
+ * 没设计过的看旅程摆桌；都没有就是照旧摆。只读，不写状态。 */
+function custJourneyLayoutOf(store) {
+  if (store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) {
+    return CUSTJ_FURNITURE_LAYOUT[store.design.furniture];
+  }
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return (j && CUSTJ_LAYOUTS[j.layout]) ? j.layout : 'standard';
+}
+/* 选某种家具摆放时一桌大概坐多久（设计店面报价用，与旅程同一张表） */
+function custJourneyFurnitureMealMin(furniture) {
+  var layout = CUSTJ_FURNITURE_LAYOUT[furniture];
+  return layout ? CUSTJ_LAYOUTS[layout].mealMin : null;
+}
+/* 旧档迁移/懒补齐：设计过的店若旅程摆桌还停在旧样子，把摆桌记到
+ * 新样子上（座位基数与加桌净数跟着新样子重新起算），效果只算一遍。
+ * 只在两处对不上时动一次，对齐后不再反复改。 */
+function _custJourneySyncLayout(store, j) {
+  if (!store || !j || !store.design || !CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) return false;
+  var mapped = CUSTJ_FURNITURE_LAYOUT[store.design.furniture];
+  if (j.layout === mapped) return false;
+  j.layout = mapped;
+  if (typeof store.seats === 'number' && store.seats > 0) j.baseSeats = store.seats;
+  j.tablesNet = 0;
+  j.note = '店面已经按新样子摆好，桌子摆法跟着新样子走。';
+  return true;
+}
 function _custJourneyBlank(store) {
   var touch = {}, touchLast = {};
   for (var i = 0; i < CUSTJ_TOUCHES.length; i++) { touch[CUSTJ_TOUCHES[i]] = CUSTJ_TOUCH_BASE; touchLast[CUSTJ_TOUCHES[i]] = -10000; }
   return {
-    queueLevel: 0, layout: 'standard',
+    queueLevel: 0,
+    layout: (store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]) || 'standard',
     baseSeats: (store && typeof store.seats === 'number' && store.seats > 0) ? store.seats : 40,
     tablesNet: 0, touch: touch, touchLast: touchLast,
     layoutLast: -10000, treatLast: -10000, greet: false,
@@ -839,6 +875,7 @@ function _custJourneyEnsure(st) {
     if (!CUSTJ_QUEUE[j.queueLevel]) j.queueLevel = 0;
     if (!CUSTJ_LAYOUTS[j.layout]) j.layout = 'standard';
     if (!Array.isArray(j.history)) j.history = [];
+    _custJourneySyncLayout(custStoreById(isNaN(+id) ? id : +id), j); // v2.39 摆法一套：旧摆桌跟新样子对齐
   }
   return st.journey;
 }
@@ -852,6 +889,7 @@ function custJourneyOf(store) {
   if (!store || store.id == null) return null;
   var st = custState();
   if (!st.journey.stores[store.id]) st.journey.stores[store.id] = _custJourneyBlank(store);
+  _custJourneySyncLayout(store, st.journey.stores[store.id]); // v2.39 摆法一套：旧摆桌跟新样子对齐
   return st.journey.stores[store.id];
 }
 /* 熟客占比：会员在客人中的份量，按这家店的客层构成加权会员占比
@@ -885,19 +923,27 @@ function custJourneyDemandFactor(store) {
   return 1 + j.regularShare * CUSTJ_GREET_LIFT;
 }
 function custJourneyMealMin(store) {
-  var j = store ? _custJourneyPeek(store.id) : null;
-  return j ? CUSTJ_LAYOUTS[j.layout].mealMin : CUSTJ_LAYOUTS.standard.mealMin;
+  /* v2.39 一套摆法：设计过的店按家具摆放算用餐时长，哪怕还没打开过
+   * 旅程页；没设计过的照旧看旅程摆桌。 */
+  return CUSTJ_LAYOUTS[custJourneyLayoutOf(store)].mealMin;
 }
-/* 口碑目标修正：照面平均分（常态 70 为零点）+ 布局客层好恶，只进目标一处 */
+/* 口碑目标修正：照面平均分（常态 70 为零点）+ 摆法客层好恶，只进目标一处。
+ * 摆法好恶按 v2.39 一套口径取有效摆法（设计过的店看家具摆放），与家具
+ * 本身的来客/客单不叠加第二遍好恶。没建过旅程条目的店照面分按常态
+ * （修正 0），但设计过的店摆法好恶照样算——桌子已经那样摆了。 */
 function custJourneyTargetAdj(store, seg) {
   var j = store ? _custJourneyPeek(store.id) : null;
-  if (!j) return 0;
-  var sum = 0;
-  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
-  var avg = sum / CUSTJ_TOUCHES.length;
-  var adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
-  adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
-  adj += (CUSTJ_LAYOUTS[j.layout].adj[seg] || 0);
+  var designed = !!(store && store.design && CUSTJ_FURNITURE_LAYOUT[store.design.furniture]);
+  if (!j && !designed) return 0;
+  var adj = 0;
+  if (j) {
+    var sum = 0;
+    for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
+    var avg = sum / CUSTJ_TOUCHES.length;
+    adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
+    adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
+  }
+  adj += (CUSTJ_LAYOUTS[custJourneyLayoutOf(store)].adj[seg] || 0);
   return adj;
 }
 /* 排队峰值观测：cust2 建候选集时每切片报一次门口人数（真观测，不估算） */
@@ -966,13 +1012,32 @@ function custJourneySetLayout(storeId, layout) {
   if (!s) return _custJourneyFail('没找到这家店。');
   if (!CUSTJ_LAYOUTS[layout]) return _custJourneyFail('这个摆法店里摆不下。');
   var j = custJourneyOf(s);
-  if (layout === j.layout) return _custJourneyFail('店里已经是这个摆法了。');
+  if (layout === custJourneyLayoutOf(s)) return _custJourneyFail('店里已经是这个摆法了。');
   var left = CUSTJ_LAYOUT_COOLDOWN - (custNowDay() - j.layoutLast);
   if (left > 0) return _custJourneyFail('刚折腾过摆桌，店员还没顺手，再等 ' + left + ' 天。');
   var cost = custJourneyLayoutCost(s);
   if (!_custJourneySpend(j, cost, '门店改摆桌 ' + s.name)) return _custJourneyFail('现金不够，改摆桌的事先放一放。');
   j.layout = layout; j.layoutLast = custNowDay(); j.note = '';
-  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin };
+  /* v2.39 一套摆法：设计过的店在这里改摆桌，家具摆放跟着一起换，
+   * 座位按新旧疏密同比例增减（钳在座位上下限内）；来客与每桌花费
+   * 随新家具走，设计页看到的也是这个摆法，不再两处各记一套。 */
+  var furniture = null, seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : null;
+  if (s.design && CUSTJ_FURNITURE_LAYOUT[s.design.furniture]) {
+    var oldFurniture = s.design.furniture;
+    furniture = CUSTJ_LAYOUT_FURNITURE[layout];
+    s.design.furniture = furniture;
+    try {
+      var table = (typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designFurniture : null;
+      var oldD = table && table[oldFurniture] ? table[oldFurniture].density : null;
+      var newD = table && table[furniture] ? table[furniture].density : null;
+      if (seats && oldD > 0 && newD > 0) {
+        seats = _custClamp(Math.round(seats * newD / oldD), CUSTJ_SEATS_MIN, CUSTJ_SEATS_MAX);
+        s.seats = seats;
+        j.baseSeats = seats; j.tablesNet = 0; // 新摆法下座位重新起算，加桌上限跟着新样子
+      }
+    } catch (e) {}
+  }
+  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin, furniture: furniture, seats: seats };
 }
 function custJourneyTouchCost(store) { return CUSTJ_TOUCH_COST_BASE + Math.round((store.seats || 40) * CUSTJ_TOUCH_COST_SEAT); }
 function custJourneyTrainTouch(storeId, touch) {
@@ -1076,7 +1141,15 @@ function custJourneyData(storeId) {
   var j = _custJourneyPeek(s.id) || _custJourneyBlank(s);
   var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
   var tables = Math.max(1, Math.round(seats / CUSTJ_SEATS_PER_TABLE));
-  var mealMin = CUSTJ_LAYOUTS[j.layout].mealMin;
+  /* v2.39 一套摆法：展示与按钮都看有效摆法（设计过的店看家具摆放） */
+  var effLayout = custJourneyLayoutOf(s);
+  var mealMin = CUSTJ_LAYOUTS[effLayout].mealMin;
+  var furniture = (s.design && CUSTJ_FURNITURE_LAYOUT[s.design.furniture]) ? s.design.furniture : null;
+  var furnitureName = null;
+  try {
+    var _ft = (typeof STOREOPS_PARAMS !== 'undefined' && STOREOPS_PARAMS) ? STOREOPS_PARAMS.designFurniture : null;
+    if (furniture && _ft && _ft[furniture]) furnitureName = _ft[furniture].name;
+  } catch (e) {}
   var f = null;
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') f = SIM.flowState(s); } catch (e) { f = null; }
   var queue = f ? (f.queue || 0) : 0;
@@ -1110,7 +1183,8 @@ function custJourneyData(storeId) {
     lostToday: ds ? (ds.lost || 0) : 0, arrivedToday: ds ? (ds.arrived || 0) : 0,
     waitAvgToday: (ds && ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
     seats: seats, tables: tables, tablesNet: j.tablesNet, baseSeats: j.baseSeats,
-    layout: j.layout, layoutName: CUSTJ_LAYOUTS[j.layout].name, mealMin: mealMin,
+    layout: effLayout, layoutName: CUSTJ_LAYOUTS[effLayout].name, mealMin: mealMin,
+    furniture: furniture, furnitureName: furnitureName,
     turnoverToday: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
     yesterday: y,
     touch: { welcome: j.touch.welcome, order: j.touch.order, serve: j.touch.serve, pay: j.touch.pay, farewell: j.touch.farewell },
@@ -1172,6 +1246,7 @@ function custJourneyHTML() {
   h += '<div style="font-weight:800;margin:12px 0 4px">桌子</div>';
   h += '<div class="kvR"><span>店里摆着</span><b>' + d.tables + ' 张桌 · ' + d.seats + ' 个座位</b></div>';
   h += '<div class="kvR"><span>摆法</span><b>' + _custJourneyEsc(d.layoutName) + '，一桌大概坐 ' + d.mealMin + ' 分钟</b></div>';
+  if (d.furniture) h += '<div style="font-size:12px;color:var(--mut)">这家店的桌椅是按店面样子摆的' + (d.furnitureName ? '（' + _custJourneyEsc(d.furnitureName) + '）' : '') + '，在这里改摆桌，店里的桌椅也一起换，座位跟着增减。</div>';
   if (d.turnoverToday != null) h += '<div class="kvR"><span>今天翻台</span><b>每张桌已经翻了 ' + d.turnoverToday + ' 轮</b></div>';
   if (d.yesterday && d.yesterday.turnover != null) h += '<div class="kvR"><span>昨天翻台</span><b>每张桌翻了 ' + d.yesterday.turnover + ' 轮，走了 ' + d.yesterday.lost + ' 位客人</b></div>';
   h += '<div>' + btn('table', 1, '加一张桌 ¥' + d.costs.tableAdd.toLocaleString()) + btn('table', -1, '撤一张桌，回收 ¥' + d.costs.tableRemoveRefund) + '</div><div>';

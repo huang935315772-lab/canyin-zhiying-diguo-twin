@@ -1090,7 +1090,23 @@ function platRecordOrder(storeId, platformId, opts) {
   if (!c || !f || f.status !== '营业中') return null;
   var day = platDay();
   st.seq++;
-  var baseAmount = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  var rawBase = (typeof opts.amount === 'number') ? Math.max(1, Math.round(opts.amount)) : PLAT_PARAMS.baseTicket + ((st.seq * 7) % 17) - 8;
+  /* 定位客单（v2.39）：平台单均与堂食同一口径——门店设计定位抬高/压低
+   * 每桌花费，外卖一单的花费跟着走（storeDesignTicketFactor，与 sim
+   * 堂食结账乘的是同一个系数）。没设计过的店系数恒 1，单均照旧。
+   * 防双计：调用方若已把定位客单算进 opts.amount，传
+   * opts.ticketFactorApplied=true，这里不再乘第二遍；平台单与堂食/
+   * 自有外卖是不同的单，不存在同一笔两头记。 */
+  var ticketFactor = 1;
+  if (!opts.ticketFactorApplied) {
+    try {
+      if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') {
+        var _tf = storeDesignTicketFactor(storeId);
+        if (typeof _tf === 'number' && isFinite(_tf) && _tf > 0) ticketFactor = _tf;
+      }
+    } catch (e) { ticketFactor = 1; }
+  }
+  var baseAmount = Math.max(1, Math.round(rawBase * ticketFactor));
   /* 双价：opts.amount 与单均都是堂食价，外卖价按档位抬高后才是顾客实付与应收
    * 基数；食材成本仍按堂食价算（菜还是那道菜），差额就是双价多赚的毛利。 */
   var dualPct = platDualPricePct(platformId);
@@ -1128,7 +1144,7 @@ function platRecordOrder(storeId, platformId, opts) {
   var netReceivable = merchantReceivable - techFee - fulfillFee - dispatchFee;
   var o = {
     id: 'PO' + st.seq, day: day, storeId: storeId, platformId: platformId, contractId: c.id,
-    fulfillMode: mode, amount: amount, baseAmount: baseAmount, dualPricePct: dualPct, distKm: distKm, customerPaid: customerPaid,
+    fulfillMode: mode, amount: amount, baseAmount: baseAmount, designTicketFactor: ticketFactor, dualPricePct: dualPct, distKm: distKm, customerPaid: customerPaid,
     merchantReceivable: merchantReceivable, platSubsidy: platSubsidy, platformSubsidy: platSubsidy,
     campaignId: subsidyTotal ? camp.id : null, subsidyTotal: subsidyTotal, merchantSubsidy: merchantSubsidy,
     merchantSharePct: subsidyTotal ? camp.merchantSharePct : null,
