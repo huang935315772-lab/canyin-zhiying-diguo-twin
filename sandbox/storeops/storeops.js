@@ -820,6 +820,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 家具/设备/动线招客（没设计过恒 1）。施工中旧样子先不算，完工才生效。 */
   if (store.designProject) f *= (store.designProject.mode === 'half' ? P.designHalfTraffic : 0);
   else f *= storeDesignTrafficFactor(store);
+  /* v2.40 物业：综合体带客流、搬迁关门、搬完头一个月熟客找不着门；
+   * 没碰过物业的店恒 1（property.js 未拼入时同样恒 1）。 */
+  try {
+    if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propTrafficFactor === 'function') {
+      var _propF = propTrafficFactor(store, d);
+      if (typeof _propF === 'number' && isFinite(_propF) && _propF >= 0) f *= _propF;
+    }
+  } catch (e) {}
   var ho = store.mgrHandover;
   if (ho && ho.status === '交接中' && d >= ho.startDay && d <= ho.endDay) f *= P.handoverTrafficFactor;
   var reno = store.reno;
@@ -1062,6 +1070,13 @@ function storeOpsDetailHTML(storeOrId) {
       '<select id="sdMgrSelect" disabled style="min-height:44px"><option value="">没有能接店的人</option></select>' +
       '<button id="sdMgrBtn" class="actBtn" style="min-height:44px">换店长 · 交接费 ' + _soMoney(P.mgrChangeFee) + '</button></div>';
   }
+
+  /* v2.40 铺子与租金：续租谈判/签约/搬迁/买物业/进综合体（property.js 未拼入时不出现） */
+  try {
+    if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propDetailHTML === 'function') {
+      html += '</div>' + propDetailHTML(store) + '<div class="miniCard glass" style="margin-bottom:12px;padding:14px 16px">';
+    }
+  } catch (e) {}
 
   var msg = (_storeOpsMsg && String(_storeOpsMsg.storeId) === String(store.id)) ? _storeOpsMsg : null;
   html += '<div id="sdOpsMsg" style="margin-top:10px;font-size:12.5px;font-weight:700;line-height:1.7;' +

@@ -65,6 +65,12 @@
  *   冷处理压不住已传开的事态）；④ 对手落井下石——危机期间对手趁机抢客（走竞争域
  *   startPromo）/ 散播（走 externalSpend，议论升温 + 客层冲击）/ 挖角（走
  *   poachStart），只读对手状态、只经竞争域写口，不直改 rivals。
+ * v2.40 品牌营销联动（本轮，只改本文件 + marketing/abtest.js 品牌节）：
+ * ① 代言人出事成案 crisisBrandScandal（投诉发酵·代言人风波，保护期只出
+ * 苗头、闸门放行即成案）；② 风波期间推广不停议论放大、暂停推广降温，
+ * 读 abtest.brand 现况进 crisisHeatDailyDelta（没做品牌活动恒 0，
+ * 既有数值不变）；③ 灭火 crisisMarketingDampen（营销侧付钱后调用：
+ * 议论降温 + 三天持续降温 + 媒体关系回暖 + 口碑小额回补同一本账）。
  * 界面文案红线：渲染函数只写店里出了什么事、还剩几天、要花多少钱；
  *   不出现热度数值、权重、系数、质量分等实现表述（稿 §12）。
  * 就绪旗 CRISIS_READY：函数声明会提升、var 不会，守卫只认它。
@@ -230,6 +236,14 @@ var CRISIS_PARAMS = {
   rivalPileMaxMoves: 3,         // 同一案子最多被落井下石的次数
   rivalSpreadCostMin: 15000,    // 对手散播一轮的花费下限
   rivalSpreadCostMax: 30000,    // 上限
+  /* v2.40 · 品牌营销联动（内部计量，不进界面） */
+  mktAmplifyHeat: 2,            // 风波期间推广不停：每日议论额外升温
+  mktPausedHeat: -1,            // 暂停推广止损：每日议论额外降温
+  mktDampenHeat: { brief: -10, full: -18 }, // 灭火当下议论降温（请媒体说清/开说明会）
+  mktDampenDaily: -3,           // 灭火后持续降温（每日）
+  mktDampenDays: 3,             // 灭火持续降温天数
+  mktDampenRelation: { brief: 2, full: 4 }, // 灭火后媒体关系回暖
+  scandalHeat: 60,              // 代言人风波成案时议论起点
 };
 /* v2.28 · 声明三档（成本/时效/后果照真实公关口径；quality/heat 为内部结算不进界面）。
  * 强硬澄清：律师审稿费，见效快，但自家真有问题时结论一出反噬加倍；
@@ -418,6 +432,10 @@ function crisisState() {
     if (typeof c.lastMediaDay !== 'number') c.lastMediaDay = -999;
     if (!Array.isArray(c.rivalMoves)) c.rivalMoves = [];
     if (typeof c.lastRivalMoveDay !== 'number') c.lastRivalMoveDay = -999;
+    /* v2.40 品牌联动字段补齐（旧档按缺省补，不凭空造灭火历史） */
+    if (typeof c.mktDampenUntil !== 'number') c.mktDampenUntil = -1;
+    if (typeof c.mktDampenCount !== 'number') c.mktDampenCount = 0;
+    if (typeof c.brandRef !== 'string') c.brandRef = '';
   });
   return st;
 }
@@ -1639,12 +1657,106 @@ function crisisHeatDailyDelta(c, day, actedToday) {
     else if (c.statementTier === 'lowkey') delta += (c.level >= 3 || (c.heat || 0) >= 55) ? 6 : -4;
     else if (c.statementTier === 'hard') delta += crisisCaseTruth(c) === 'ours' ? 2 : -2;
   }
+  /* v2.40 营销放大或灭火：风波期间推广照跑，更多人盯着看、议论更热；
+   * 暂停推广止损则慢慢凉；花钱灭火后三天持续降温。没做品牌活动
+   * （abtest.brand 不存在）时这一截恒为 0，既有数值不变。 */
+  delta += crisisMarketingHeatDelta(c, day);
   return delta;
+}
+/* 品牌推广现况（只读 abtest.brand，与 marketing 侧 brandCampaignRunning
+ * 同口径：暂停中不算在跑；代言人已出事的曝光不算推广） */
+function crisisBrandCampaignState(day) {
+  try {
+    var ab = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.abtest : null;
+    var b = ab && ab.brand;
+    if (!b) return null;
+    if (typeof day !== 'number') day = crisisDay();
+    function running(list, skipScandal) {
+      return (Array.isArray(list) ? list : []).some(function (x) {
+        return x && x.status === '进行中' && day >= x.startDay && day <= x.endDay &&
+          !(skipScandal && x.scandal && !x.scandalResolved);
+      });
+    }
+    return {
+      paused: !!b.pausedAll,
+      running: !b.pausedAll && (running(b.promos) || running(b.collabs) ||
+        running(b.media) || running(b.endorsers, true)),
+    };
+  } catch (e) { return null; }
+}
+function crisisMarketingHeatDelta(c, day) {
+  if (!c) return 0;
+  var delta = 0;
+  if (typeof c.mktDampenUntil === 'number' && day <= c.mktDampenUntil) {
+    delta += CRISIS_PARAMS.mktDampenDaily;
+  }
+  var mkt = crisisBrandCampaignState(day);
+  if (mkt) {
+    if (mkt.running && (c.kind === '食安' || c.kind === '投诉发酵' || c.kind === '抹黑')) {
+      delta += CRISIS_PARAMS.mktAmplifyHeat;
+    } else if (mkt.paused) {
+      delta += CRISIS_PARAMS.mktPausedHeat;
+    }
+  }
+  return delta;
+}
+/* v2.40 代言人出事成案：营销侧判定出事后调用。锚营收最高的一家店，
+ * 苗头先亮、闸门放行即成案（保护期/并发封顶照既有规则，不硬开）；
+ * 成案后议论起点抬高，处置走既有四中心动作与声明三档。 */
+function crisisBrandScandal(name, opts) {
+  opts = opts || {};
+  var stores = crisisStoreList().filter(function (s) { return s && s.id != null; })
+    .sort(function (a, b) { return (+b.revenue || 0) - (+a.revenue || 0); });
+  var storeId = opts.storeId != null ? opts.storeId : (stores.length ? stores[0].id : null);
+  var omen = crisisRaiseOmen('投诉发酵', { storeId: storeId, sub: '代言人风波' });
+  if (!omen) {
+    var existing = crisisState().active.filter(function (x) {
+      return x && x.state === '进行中' && x.sub === '代言人风波';
+    })[0];
+    return existing ? { caseId: existing.id, omenId: '' } : null;
+  }
+  omen.brandRef = name || '';
+  var c = crisisOpenCase(omen.id);
+  if (c) {
+    c.brandRef = name || '';
+    c.heat = Math.max(c.heat || 0, CRISIS_PARAMS.scandalHeat);
+    crisisRecordHeat(c, crisisDay());
+    crisisLog(crisisState(), crisisDay(),
+      '代言人「' + (name || '') + '」出事，议论传开了，牌子跟着蒙尘', c.id);
+    return { caseId: c.id, omenId: omen.id };
+  }
+  crisisLog(crisisState(), crisisDay(),
+    '代言人「' + (name || '') + '」出事，先亮了苗头，议论在攒', omen.id);
+  return { caseId: '', omenId: omen.id };
+}
+/* v2.40 灭火：营销侧已真扣钱后调用。议论当下降温、随后三天持续
+ * 降温（crisisMarketingHeatDelta），媒体关系回暖，口碑小额回补走
+ * crisisApplyImpulseDelta 同一本账（封顶不变，不另起账）。 */
+function crisisMarketingDampen(caseId, tier) {
+  var c = crisisFindCase(caseId);
+  if (!c || c.state !== '进行中') return null;
+  var key = tier === 'full' ? 'full' : 'brief';
+  var day = crisisDay();
+  c.heat = _crisisClamp((c.heat || 0) + CRISIS_PARAMS.mktDampenHeat[key], 0, CRISIS_PARAMS.heatMax);
+  c.mktDampenUntil = day + CRISIS_PARAMS.mktDampenDays;
+  c.mktDampenCount = (c.mktDampenCount || 0) + 1;
+  crisisRecordHeat(c, day);
+  crisisMediaRelationDelta(CRISIS_PARAMS.mktDampenRelation[key]);
+  crisisApplyImpulseDelta(c, key === 'full'
+    ? { office: 1, student: 1, family: 2, tourist: 1 }
+    : { office: 0, student: 0, family: 1, tourist: 0 });
+  crisisLog(crisisState(), day,
+    (key === 'full' ? '开了说明会请媒体进后厨看' : '请媒体把整改说清楚了') +
+    '，议论开始降温：' + (c.sub || c.kind), c.id);
+  crisisFeed('媒体把整改说清楚了，' + ((crisisStoreById(c.storeId) || {}).name || '门店') +
+    '这件事的议论在降温。', '经营');
+  crisisBumpEmit('mktDampen', { id: c.id, tier: key });
+  return { ok: true, caseId: c.id, heat: Math.round(c.heat), dampenUntil: c.mktDampenUntil };
 }
 /* 照现状推后三天（玩家提前干预的依据）：假定不再处置、级别不变 */
 function crisisSentimentForecast(c, day) {
   var heat = c.heat || 0;
-  var probe = { id: c.id, kind: c.kind, level: c.level, heat: heat, statementTier: c.statementTier, statementUntil: c.statementUntil, actions: c.actions || [], smearReal: c.smearReal, sub: c.sub, testDone: c.testDone, testResult: c.testResult };
+  var probe = { id: c.id, kind: c.kind, level: c.level, heat: heat, statementTier: c.statementTier, statementUntil: c.statementUntil, actions: c.actions || [], smearReal: c.smearReal, sub: c.sub, testDone: c.testDone, testResult: c.testResult, mktDampenUntil: c.mktDampenUntil };
   var out = [];
   for (var i = 1; i <= 3; i++) {
     probe.heat = heat;
@@ -2415,6 +2527,7 @@ try {
     /* v2.28 深水区读口：议论走势/波及/走向、媒体关系 */
     GAME.sel.crisisSentiment = function (caseId) { var c = crisisFindCase(caseId); return c ? crisisSentiment(c) : null; };
     GAME.sel.crisisMediaRelation = crisisMediaRelation;
+    GAME.sel.crisisBrandCampaign = crisisBrandCampaignState;
     GAME.sel.crisisMajorRecent = crisisMajorRecent;
     GAME.sel.crisisBankSurchargeBp = function () { return CRISIS_PARAMS.bankCrisisSurchargeBp; };
     GAME.sel.crisisIsListed = crisisIsListed;
@@ -2429,6 +2542,9 @@ try {
       /* v2.28：声明三档与记者答复的直达口（与 act 同一结算） */
       statement: function (caseId, tier) { return crisisAct(caseId, 'statement', { tier: tier }); },
       mediaChoice: function (caseId, choice) { return crisisAct(caseId, choice, {}); },
+      /* v2.40 品牌联动：代言人出事成案 / 营销灭火（营销侧付钱后调用） */
+      brandScandal: function (name, opts) { return crisisBrandScandal(name, opts); },
+      marketingDampen: function (caseId, tier) { return crisisMarketingDampen(caseId, tier); },
     };
   }
 } catch (e) {}
@@ -2458,6 +2574,8 @@ var CRISIS = {
   sentiment: crisisSentiment, sentimentLevel: crisisSentimentLevel,
   mediaRelation: crisisMediaRelation, mediaRelationLabel: crisisMediaRelationLabel,
   mediaTone: crisisMediaTone, statementTiers: CRISIS_STATEMENT_TIERS,
+  brandScandal: crisisBrandScandal, marketingDampen: crisisMarketingDampen,
+  brandCampaignState: crisisBrandCampaignState, marketingHeatDelta: crisisMarketingHeatDelta,
   caseTruth: crisisCaseTruth, rivalMove: crisisRivalMove,
 };
 CRISIS_READY = true;

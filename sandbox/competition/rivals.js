@@ -11,6 +11,10 @@
  * 动态对手公司层已落地（v2.39）：每家对手有自己的资金 / 员工 / 门店 / 打法
  *   （扩张型 / 价格型 / 品质型 / 保守型）与品牌势头，按自身状态自主扩张、降价、
  *   研发上新、关店倒闭、收购弱者门店（brands[].company，竞品情报「同行近况」）。
+ * 对手续深已落地（v2.40）：对手新品与品牌动作上图上榜（真扣对手的钱、地图标记
+ *   与城里正热榜、客流分配真受影响）；关店 / 倒闭的空铺挂牌，我们或其余对手
+ *   可低价接手，空铺拖累街区、接手后恢复；已退出品牌不参与协会表决，
+ *   也不再交标准合规的钱（在营同行按店数真交）。
  * 玩家反制已落地（v2.21）：会员锁客 / 跟价留人 / 同品类老客价（rivalCounter*，
  *   状态 st.counter 随 rivals 域存档，入口在竞品情报应对建议行）。
  * 二期 / 三期已落地（v2.11）：挖角 poachStart / poachResolve（稿 §3.3）、
@@ -195,6 +199,26 @@ var RIVAL_CO_PRICE_CUT_GAP_DAYS = 30, RIVAL_CO_PRICE_FLOOR = 0.8;
 var RIVAL_CO_ACQUIRE_GAP_DAYS = 60, RIVAL_CO_ACQUIRE_RESERVE = 4.0, RIVAL_CO_ACQUIRE_CASH_MIN = 1800000;
 var RIVAL_CO_ACQUIRE_PRICE_MIN = 150000, RIVAL_CO_ACQUIRE_PRICE_MAX = 450000;
 var RIVAL_CO_STRATEGY_SEED = { yuechen: '品质型', weixiansheng: '价格型', laoguang: '扩张型', diandou: '保守型' };
+/* 对手续深（v2.40 定值）：新品上市与品牌动作都要烧对手自己的钱，状态挂
+ * st.brandMoves / st.vacancies 随 rivals 域进存档；开局无新动作、无空铺时
+ * 客流与现金数字与 v2.39 一致。 */
+var RIVAL_DISH_LAUNCH_COST = 30000;                            // 上一道新菜的试菜与上市花费 ¥（研发轮次已含此费，不重复扣）
+var RIVAL_BRAND_MOVE_DAYS = 10, RIVAL_BRAND_MOVE_FACTOR = 0.97; // 品牌动作热乎期与同品类客流系数
+var RIVAL_BRAND_MOVE_COOLDOWN = 45, RIVAL_BRAND_MOVE_CHANCE = 0.35;
+var RIVAL_BRAND_MOVE_RESERVE = 2.2;                            // 储备够撑 2.2 个月才舍得做品牌动作
+var RIVAL_BRAND_MOVE_POOL = {                                  // 按打法选动作，cost 为真金白银
+  '品质型': [{ name: '新品发布会', cost: 90000 }, { name: '主厨品鉴会', cost: 75000 }],
+  '价格型': [{ name: '联名快闪', cost: 60000 }, { name: '商圈巡游车', cost: 50000 }],
+  '扩张型': [{ name: '商圈大屏', cost: 80000 }, { name: '新店预热路演', cost: 70000 }],
+  '保守型': [{ name: '老字号焕新', cost: 55000 }, { name: '早茶文化周', cost: 50000 }],
+};
+var RIVAL_VACANCY_PER_SEAT = 1600, RIVAL_VACANCY_NEAR_BONUS = 20000; // 空铺挂牌价：座位 × 1600，近我方店再加一笔
+var RIVAL_VACANCY_DAYS = 45;                                   // 挂牌期，过期撤牌
+var RIVAL_VACANCY_DECAY_PER_DAY = 0.01, RIVAL_VACANCY_PRICE_FLOOR = 0.7; // 挂一天降 1%，最低七折
+var RIVAL_VACANCY_PLAYER_FIRST_DAYS = 3;                        // 挂牌头 3 天先紧着我们，其余对手之后才下手
+var RIVAL_VACANCY_RIVAL_CHANCE = 0.08, RIVAL_VACANCY_RIVAL_RESERVE = 2.5;
+var RIVAL_VACANCY_DRAG_FACTOR = 0.995, RIVAL_VACANCY_DRAG_RADIUS_KM = 1.0, RIVAL_VACANCY_DRAG_MAX = 2; // 空铺拖累街区人气
+var RIVAL_HOT_LIST_MAX = 8;                                    // 城里正热榜条数
 
 /* 品牌种子（稿 §2.2；cash 为稿未给数值的暂定值，按店数 / 财力排：老广记钱多店多、
  * 粤陈记高端、味先生走量、点都德小而专——日后只改这里） */
@@ -346,6 +370,8 @@ function rivalState() {
   if (!st.siteWatch || typeof st.siteWatch !== 'object') st.siteWatch = {}; // 三期抢点（稿 §3.4），v2.11 真实现
   if (!st.siteSeen || typeof st.siteSeen !== 'object') st.siteSeen = {}; // v2.11：点位首次见到日（下标 → 天数）
   if (!Array.isArray(st.dishActive)) st.dishActive = []; // v2.11：进行中对手新菜
+  if (!Array.isArray(st.brandMoves)) st.brandMoves = []; // v2.40：进行中对手品牌动作
+  if (!Array.isArray(st.vacancies)) st.vacancies = [];   // v2.40：关店空铺挂牌
   _rivalCounterEnsure(st); // v2.21：玩家反制状态（老档缺字段按空补齐）
   _rivalIndustryEnsure(st); // v2.31：联盟 / 协会 / 峰会（老档缺字段按未触发、未入会补齐）
   _rivalCoEnsure(st); // v2.39：对手公司层（老档按当下店数补员工 / 打法 / 势头，不追溯）
@@ -357,6 +383,7 @@ function rivalState() {
     if (typeof b.lastSiteDay !== 'number') b.lastSiteDay = _seedD - 999;
     if (typeof b.lastDishDay !== 'number') b.lastDishDay = _seedD - 999;
     if (typeof b.lastFinanceDay !== 'number') b.lastFinanceDay = _seedD - 999;
+    if (typeof b.lastBrandMoveDay !== 'number') b.lastBrandMoveDay = _seedD - 999; // v2.40
   });
   /* v2.11：现有点位首次见到日记为种子日（老档不追溯种子日之前的静置，避免更新当天立刻被盯） */
   try {
@@ -396,7 +423,7 @@ function rivalSeed(seedDay) {
   var stores = _rivalPlayerStores();
   var st = {
     brands: [], stores: [], pressure: {}, poach: [], siteWatch: {}, siteSeen: {},
-    dishActive: [], lastFinanceDay: seedDay - 999,
+    dishActive: [], brandMoves: [], vacancies: [], lastFinanceDay: seedDay - 999,
     counter: { lock: {}, dish: {}, lockLast: {}, dishLast: {}, poachLast: {} }, // v2.21 玩家反制
     industry: _rivalIndustryDefault(seedDay), // v2.31 联盟 / 协会 / 峰会
     lastCoAcquireDay: -999, // v2.39：全场上次对手间收购门店日
@@ -417,6 +444,7 @@ function rivalSeed(seedDay) {
       backlashUntil: 0, backlashMult: 0.5, // 二期 · 抹黑反噬窗口（CRISIS-DESIGN §8.1）
       lastPoachDay: seedDay - 999, lastSiteDay: seedDay - 999, // v2.11：品牌上次挖角 / 抢点日
       lastDishDay: seedDay - 999, lastFinanceDay: seedDay - 999, // v2.11：品牌上次上新 / 融资日
+      lastBrandMoveDay: seedDay - 999, // v2.40：品牌上次品牌动作日
     });
     _rivalCoEnsureBrand(st.brands[st.brands.length - 1], seedDay); // v2.39 公司层种子（员工 / 打法 / 势头）
   });
@@ -514,11 +542,35 @@ function rivalPressureParts(store, day) {
       if (!d || day < d.startDay || day > d.endDay) return;
       var brand = null;
       for (var i = 0; i < st.brands.length; i++) if (st.brands[i].id === d.brandId) brand = st.brands[i];
-      if (!brand) return;
+      if (!brand || _rivalCoExited(brand)) return; // v2.40 已退出品牌的新菜不再压客流
       var kinds = RIVAL_DISH_KIND_MAP[brand.kind] || [];
       if (kinds.indexOf(store.kind) < 0) return;
       /* v2.21 同品类老客价只减新菜这一项压力（会员锁客不管新菜，两招不重复计数） */
       parts.push({ brandId: d.brandId, kind: 'dish', factor: _rivalCounterFactor(st, 'dish', d.brandId, store.id, RIVAL_DISH_FACTOR, day), note: d.dishName + '刚上市，不少客人跑去尝鲜' });
+    });
+  }
+  /* v2.40 · 对手品牌动作（发布会 / 快闪等，10 天）：与新菜同口径压广州同品类门店，
+   * 已退出品牌不产生；会员锁客不管品牌动作（与新菜同理，两招不重复计数）。 */
+  if (store.city === '广州' && Array.isArray(st.brandMoves)) {
+    st.brandMoves.forEach(function (m) {
+      if (!m || day < m.startDay || day > m.endDay) return;
+      var brand = null;
+      for (var i = 0; i < st.brands.length; i++) if (st.brands[i].id === m.brandId) brand = st.brands[i];
+      if (!brand || _rivalCoExited(brand)) return;
+      var kinds = RIVAL_DISH_KIND_MAP[brand.kind] || [];
+      if (kinds.indexOf(store.kind) < 0) return;
+      parts.push({ brandId: m.brandId, kind: 'brand-move', factor: RIVAL_BRAND_MOVE_FACTOR, note: brand.name + '正办「' + m.name + '」，附近客人被吸引过去了' });
+    });
+  }
+  /* v2.40 · 空铺拖累街区：挂牌中的空铺 1 公里内人气稍差（每间 ×0.995、最多两间），
+   * 被接手或撤牌后立刻恢复；没有空铺时不产生任何一项。 */
+  if (store.city === '广州' && Array.isArray(st.vacancies)) {
+    var _drag = 0;
+    st.vacancies.forEach(function (v) {
+      if (!v || v.state !== '挂牌中' || _drag >= RIVAL_VACANCY_DRAG_MAX) return;
+      if (_rivalStoreDist(v, store) > RIVAL_VACANCY_DRAG_RADIUS_KM) return;
+      _drag++;
+      parts.push({ brandId: null, kind: 'vacancy', factor: RIVAL_VACANCY_DRAG_FACTOR, note: (v.zone || '附近') + '有间空铺还挂着牌，街面上冷清了些' });
     });
   }
   /* v2.31 联盟围剿 / 峰会曝光与边缘化 / 协会荣誉：未触发时不产生任何一项 */
@@ -613,6 +665,17 @@ function rivalActiveActions() {
     if (!d || day > d.endDay) return;
     var brand = rivalBrand(d.brandId);
     out.push({ kind: 'dish', brandId: d.brandId, brandName: brand ? brand.name : '', dishName: d.dishName, daysLeft: Math.max(0, d.endDay - day), text: (brand ? brand.name : '对手') + '新菜「' + d.dishName + '」上了，还剩 ' + Math.max(0, d.endDay - day) + ' 天热乎劲' });
+  });
+  /* v2.40 · 进行中品牌动作与挂牌空铺 */
+  (st.brandMoves || []).forEach(function (m) {
+    if (!m || day > m.endDay) return;
+    var brand = rivalBrand(m.brandId);
+    if (!brand || _rivalCoExited(brand)) return;
+    out.push({ kind: 'brand-move', brandId: m.brandId, brandName: brand.name, moveName: m.name, storeId: m.storeId || null, zone: m.zone || '', daysLeft: Math.max(0, m.endDay - day), text: brand.name + '正办「' + m.name + '」' + (m.zone ? '（' + m.zone + '）' : '') + '，还剩 ' + Math.max(0, m.endDay - day) + ' 天' });
+  });
+  (st.vacancies || []).forEach(function (v) {
+    if (!v || v.state !== '挂牌中') return;
+    out.push({ kind: 'vacancy', brandId: v.fromBrandId, brandName: v.fromBrandName, vacancyId: v.id, storeName: v.name, zone: v.zone || '', price: rivalVacancyPrice(v, day), daysLeft: Math.max(0, v.expireDay - day), text: v.name + '关门后空铺挂牌，¥' + rivalVacancyPrice(v, day).toLocaleString() + ' 就能接手，还剩 ' + Math.max(0, v.expireDay - day) + ' 天' });
   });
   /* v2.39 钱枯竭的同行：正在收缩，空出的铺位与客人值得盯 */
   st.brands.forEach(function (b) {
@@ -1447,7 +1510,7 @@ function _rivalIndustryDone(st, brandId, kind, text, day) {
 function rivalAllianceTrigger() {
   var st = rivalState();
   var total = _rivalPlayerTotalStores(), gz = _rivalPlayerGzStores();
-  var rivalGz = 0; st.brands.forEach(function (b) { rivalGz += (b.storesGZ || 0); });
+  var rivalGz = 0; st.brands.forEach(function (b) { if (!_rivalCoExited(b)) rivalGz += (b.storesGZ || 0); }); // v2.40 已退出不计份额
   var share = (gz + rivalGz) > 0 ? gz / (gz + rivalGz) : 0;
   var met = total >= RIVAL_ALLIANCE_TOTAL_STORES || gz >= RIVAL_ALLIANCE_GZ_STORES || share >= RIVAL_ALLIANCE_SHARE;
   return { met: met, total: total, gz: gz, rivalGz: rivalGz, share: Math.round(share * 1000) / 1000 };
@@ -1492,7 +1555,7 @@ function _rivalAllianceFactor(st, store, day) {
   var ind = st.industry, al = ind && ind.alliance;
   if (!al || al.state !== '围剿中' || day < al.startDay || day > al.endDay) return null;
   if (!store || store.city !== '广州') return null;
-  var n = (al.members || []).length;
+  var n = (al.members || []).filter(function (id) { var b = null; st.brands.forEach(function (x) { if (x.id === id) b = x; }); return b && !_rivalCoExited(b); }).length; // v2.40 已退出成员不算人头
   if (n < 2) return null;
   var f = (1 - RIVAL_ALLIANCE_PROMO_PER_MEMBER * n) * (1 - RIVAL_ALLIANCE_SITE_PER_MEMBER * n);
   if (al.tactic === '联合促销') f -= 0.005;
@@ -1631,16 +1694,18 @@ function _rivalAssocResolveVote(st, s, day) {
   var a = _rivalIndustryEnsure(st).assoc;
   s.votes = s.votes || { player: null, brands: {} };
   s.votes.brands = s.votes.brands || {};
-  var yes = 0, no = 0;
+  var yes = 0, no = 0, eligible = 0;
   st.brands.forEach(function (b) {
+    if (_rivalCoExited(b)) { delete s.votes.brands[b.id]; return; } // v2.40 已倒闭 / 被收购的品牌不参与表决
+    eligible++;
     var support = !!(RIVAL_ASSOC_BRAND_SUPPORT[b.id] && RIVAL_ASSOC_BRAND_SUPPORT[b.id][s.kind]);
     s.votes.brands[b.id] = support ? 'yes' : 'no';
     if (support) yes++; else no++;
   });
-  if (s.votes.player === 'yes') yes++;
-  if (s.votes.player === 'no') no++;
-  s.yes = yes; s.no = no;
-  if (yes >= 3 && yes > no) {
+  if (s.votes.player === 'yes') { yes++; eligible++; }
+  if (s.votes.player === 'no') { no++; eligible++; }
+  s.yes = yes; s.no = no; s.eligible = eligible;
+  if (eligible > 0 && yes > no) { // 过半数赞成才算通过（四家都在时与旧口径一致）
     s.state = '已通过'; s.effectiveDay = day + RIVAL_ASSOC_EFFECT_DELAY;
     var text = '协会表决通过了「' + s.title + '」（' + yes + ' 票赞成、' + no + ' 票反对），' + RIVAL_ASSOC_EFFECT_DELAY + ' 天后全行业都要照着做，门店每天要多花一笔合规的钱';
     rivalEvent(text, '行业动态 · 协会');
@@ -1743,7 +1808,7 @@ function _rivalSummitSettle(st, day) {
     s.exposureFactor = def.factor;
     s.marginalizedUntil = 0; s.marginalizedFactor = 1;
     /* 情报：对手下一步动向 + 联盟风险 + 协会动向，都是当下真实状态 */
-    var intel = st.brands.slice().sort(function (x, y) { return (x.nextActDay || 0) - (y.nextActDay || 0); }).slice(0, 3).map(function (b) {
+    var intel = st.brands.filter(function (b) { return !_rivalCoExited(b); }).sort(function (x, y) { return (x.nextActDay || 0) - (y.nextActDay || 0); }).slice(0, 3).map(function (b) { // v2.40 已退出不在峰会情报里
       return { day: day, text: b.name + (b.stance === '守势' ? '最近手头紧，动作不多' : '手头还宽裕，接下来大概率还有动作') + '，广州现有 ' + (b.storesGZ || 0) + ' 家店' };
     });
     var trig = rivalAllianceTrigger();
@@ -1815,6 +1880,7 @@ function _rivalIndustryDayStep(st, day) {
     else {
       al.members.slice().forEach(function (id) {
         var b = rivalBrand(id); if (!b) return;
+        if (_rivalCoExited(b)) { al.members = al.members.filter(function (x) { return x !== id; }); return; } // v2.40 已退出不再烧联盟的钱
         var burn = RIVAL_ALLIANCE_MEMBER_BURN + ((al.counter && al.counter.mode === 'frontal' && day <= al.counter.endDay) ? 8000 : 0);
         if ((b.cash || 0) < burn) {
           al.members = al.members.filter(function (x) { return x !== id; });
@@ -1888,6 +1954,17 @@ function _rivalIndustryDayStep(st, day) {
         rivalLog(st, null, 'summit-lead', '峰会上认识的加盟意向人签了约，¥' + lead.amount.toLocaleString() + ' 到账', day);
       }
     }
+  });
+  /* v2.40 在营同行按广州店数真交标准合规的钱（已退出品牌不交）；与我们的合规同一天起算 */
+  (a.standards || []).forEach(function (x) {
+    if (x.state !== '已生效') return;
+    st.brands.forEach(function (b) {
+      if (_rivalCoExited(b) || (b.storesGZ || 0) <= 0) return;
+      var amt = Math.round(x.dailyPerStore * (b.storesGZ || 0));
+      if (amt <= 0) return;
+      b.cash -= amt;
+      st.settleLog.push({ day: day, brandId: b.id, kind: 'assoc-compliance', amount: -amt, text: b.name + '按「' + x.title + '」做合规的花销' });
+    });
   });
   /* 每日成本真扣：先补欠账，再付今天的；付不出记欠账并提醒 */
   var cost = rivalIndustryDailyCost(day);
@@ -2081,9 +2158,12 @@ function _rivalCoExitBrand(st, brand, day, reasonText) {
   c.momentum = 0;
   st.stores.forEach(function (rs) {
     if (rs.brandId !== brand.id) return;
-    if (rs.state !== '已关店') { rs.state = '已关店'; rs.closeDay = day; }
+    var wasOpen = rs.state !== '已关店';
+    if (wasOpen) { rs.state = '已关店'; rs.closeDay = day; }
     rs.promoUntil = 0; rs.promoStartDay = 0; rs.promoKind = ''; rs.promoBurn = 0;
+    if (wasOpen) _rivalVacancyList(st, brand, rs, day); // v2.40 倒闭门店空铺挂牌
   });
+  if (Array.isArray(st.brandMoves)) st.brandMoves = st.brandMoves.filter(function (m) { return !(m && m.brandId === brand.id); }); // v2.40
   (st.poach || []).forEach(function (p) { if (p && p.brandId === brand.id && p.state === '进行中') p.state = '已放弃'; });
   Object.keys(st.siteWatch || {}).forEach(function (k) { if (st.siteWatch[k] && st.siteWatch[k].brandId === brand.id) delete st.siteWatch[k]; });
   if (Array.isArray(st.dishActive)) st.dishActive = st.dishActive.filter(function (d) { return !(d && d.brandId === brand.id); });
@@ -2133,12 +2213,14 @@ function rivalCloseStore(brandId, opts) {
   c.momentum = _rivalClamp(c.momentum - 6, 5, 95);
   brand.cash -= RIVAL_CO_CLOSE_COST;
   st.settleLog.push({ day: day, brandId: brand.id, kind: 'company-close', amount: -RIVAL_CO_CLOSE_COST, text: storeName + '关店，遣散与退租花费' });
-  var text = storeName + '关门了，' + brand.name + '在广州还剩 ' + brand.storesGZ + ' 家店，附近的客人会散到周边店里';
+  var vacancy = rs ? _rivalVacancyList(st, brand, rs, day) : null; // v2.40 空铺挂牌等接手
+  var text = storeName + '关门了，' + brand.name + '在广州还剩 ' + brand.storesGZ + ' 家店，附近的客人会散到周边店里' +
+    (vacancy ? '；空铺已经挂牌，¥' + vacancy.askPrice.toLocaleString() + ' 就能接手' : '');
   _rivalCoMove(st, brand, 'company-close', text, day);
   if (brand.storesGZ <= 0) _rivalCoExitBrand(st, brand, day, brand.name + '最后一间店也关了，这个牌子退出了广州市场');
   rivalRecomputePressure(st, day);
   rivalSyncBIZ();
-  return { ok: true, brandId: brandId, storeId: rs ? rs.id : null, storeName: storeName, storesLeft: brand.storesGZ, cost: RIVAL_CO_CLOSE_COST, exited: _rivalCoExited(brand), text: text };
+  return { ok: true, brandId: brandId, storeId: rs ? rs.id : null, storeName: storeName, storesLeft: brand.storesGZ, cost: RIVAL_CO_CLOSE_COST, exited: _rivalCoExited(brand), vacancyId: vacancy ? vacancy.id : null, text: text };
 }
 /* 强者买下弱者一家店：店换招牌、换品类、员工跟着走，钱从买家账上真划到卖家账上；
  * 落在地图上的店当场变成买家的店，压客流的换成了买家。 */
@@ -2196,25 +2278,10 @@ function rivalAcquireRivalStore(buyerId, weakId, opts) {
   rivalSyncBIZ();
   return { ok: true, buyerId: buyerId, weakId: weakId, storeId: rs ? rs.id : null, oldName: oldName, newName: rs ? rs.name : '', price: price, buyerStores: buyer.storesGZ, weakStores: weak.storesGZ, text: text };
 }
-/* 对手上新菜（公司层主动发起，与日推进里撞运气的上新同一形状、同一冷却） */
-function _rivalCoLaunchDish(st, brand, day) {
-  if (day - (brand.lastDishDay == null ? -999 : brand.lastDishDay) < RIVAL_DISH_COOLDOWN) return null;
-  var pool = RIVAL_DISH_NAME_POOL[brand.id] || [];
-  if (!pool.length) return null;
-  var dishName = pool[Math.floor(rivalRand(day, brand.id, 'co-dish-name' + st.seq) * pool.length)];
-  st.seq++;
-  var entry = { id: 'dish' + st.seq, brandId: brand.id, dishName: dishName, cat: brand.kind, startDay: day, endDay: day + RIVAL_DISH_DAYS - 1 };
-  st.dishActive.push(entry);
-  brand.lastDishDay = day;
-  try {
-    if (typeof dishState === 'function') {
-      var dst = dishState();
-      var heat = RIVAL_DISH_HEAT_MIN + Math.floor(rivalRand(day, brand.id, 'co-dish-heat' + st.seq) * (RIVAL_DISH_HEAT_MAX - RIVAL_DISH_HEAT_MIN + 1));
-      dst.rivalHits.push({ id: 'hit' + day + '_' + entry.id, dishId: null, dishName: dishName, rivalName: brand.name, rivalId: brand.id, cat: brand.kind, sinceDay: day, heat: heat, copiedByUs: false });
-    }
-  } catch (e) {}
-  _rivalCoMove(st, brand, 'dish-launch', brand.name + '上了新菜「' + dishName + '」，不少老客跑去尝鲜', day);
-  return entry;
+/* 对手上新菜（公司层主动发起）：与日推进撞运气的上新走同一入口 _rivalLaunchDish；
+ * 研发轮次里已含上市费（opts.paid），其余上新真扣上市费，钱不够就不上。 */
+function _rivalCoLaunchDish(st, brand, day, opts) {
+  return _rivalLaunchDish(st, brand, day, opts || {});
 }
 /* 一家对手盘一次账、拿一次主意。opts.force 供测试 / 协调员直达（跳过周节奏与运气，
  * 不跳过钱与店的硬闸门）。返回 {ok, action, text}，没动作时 action 为 'hold'。 */
@@ -2230,7 +2297,7 @@ function rivalCompanyDecide(brandId, opts) {
   if (reserve < RIVAL_CO_DISTRESS_RESERVE || (brand.cash || 0) < RIVAL_CO_DISTRESS_CASH) {
     if ((brand.storesGZ || 0) > 1 && (opts.force || (brand.cash || 0) < 0 || day - c.lastCloseDay >= RIVAL_CO_CLOSE_GAP_DAYS)) {
       var closed = rivalCloseStore(brandId);
-      if (closed.ok) return { ok: true, action: 'close', brandId: brandId, text: closed.text, storeId: closed.storeId };
+      if (closed.ok) return { ok: true, action: 'close', brandId: brandId, text: closed.text, storeId: closed.storeId, vacancyId: closed.vacancyId };
     }
     return hold(brand.name + '手头很紧，正在四处找钱，门店先硬撑着');
   }
@@ -2296,7 +2363,7 @@ function rivalCompanyDecide(brandId, opts) {
     c.lastRdDay = day;
     brand.quality = Math.min(95, (brand.quality || 70) + 1);
     c.momentum = _rivalClamp(c.momentum + 4, 5, 95);
-    var rdDish = _rivalCoLaunchDish(st, brand, day);
+    var rdDish = _rivalCoLaunchDish(st, brand, day, { paid: true }); // 研发费已含上市费
     if (!rdDish) _rivalCoMove(st, brand, 'company-rd', brand.name + '请了老师傅回来打磨出品，老客都说味道稳了', day);
     return { ok: true, action: 'rd', brandId: brandId, quality: brand.quality, text: c.lastMove };
   }
@@ -2313,6 +2380,13 @@ function rivalCompanyDecide(brandId, opts) {
   if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < 0.3)) {
     var d2 = _rivalCoLaunchDish(st, brand, day);
     if (d2) return { ok: true, action: 'dish', brandId: brandId, dishName: d2.dishName, text: c.lastMove };
+  }
+  /* ⑦ 品牌动作（v2.40）：手头不紧时办发布会 / 快闪抢注意力，烧自己的钱上图上榜 */
+  if (brand.stance !== '守势' && reserve >= RIVAL_BRAND_MOVE_RESERVE &&
+      day - (brand.lastBrandMoveDay == null ? -999 : brand.lastBrandMoveDay) >= RIVAL_BRAND_MOVE_COOLDOWN &&
+      (opts.force || rivalRand(day, brandId, 'co-brandmove') < RIVAL_BRAND_MOVE_CHANCE)) {
+    var move = rivalBrandMoveStart(brandId);
+    if (move) return { ok: true, action: 'brand-move', brandId: brandId, moveName: move.name, cost: move.cost, text: c.lastMove };
   }
   return hold(strategy === '保守型' ? brand.name + '守着现有门店，慢慢攒钱' : brand.name + '照常经营，盯着周边动静');
 }
@@ -2392,6 +2466,371 @@ function rivalCompanyHTML() {
   return '<div class="miniCard glass" style="margin-top:12px"><h4>同行近况</h4>' + rows + '</div>';
 }
 
+/* ================= 对手续深（v2.40）：新品与品牌动作上图上榜 / 空铺接手 =================
+ * 新品与品牌动作都落在对手旗舰店上（地图标记带坐标与招牌色），竞品情报有
+ * 「城里正热」榜，客流走 rivalPressureParts 真受影响；花费全从对手账上扣、
+ * 进 settleLog。关店 / 倒闭的空铺挂牌出售：我们或其余对手低价接手，转让费
+ * 给还在经营的原东家（已退出的归房东，不进任何一家对手账）；空铺挂着时
+ * 拖累街区人气，接手后恢复。状态挂 st.brandMoves / st.vacancies 进存档。 */
+function _rivalFlagshipStore(st, brandId) {
+  var best = null;
+  (st.stores || []).forEach(function (rs) {
+    if (rs.brandId !== brandId || rs.state !== '营业中') return;
+    if (!best || (rs.seats || 0) > (best.seats || 0)) best = rs;
+  });
+  return best;
+}
+/* 对手上一道新菜的唯一入口：上市费真扣（研发轮次已含费时 opts.paid 不重复扣），
+ * 条目带旗舰店与坐标供地图标记，热度供热榜排序；钱不够或冷却中不上。 */
+function _rivalLaunchDish(st, brand, day, opts) {
+  opts = opts || {};
+  if (!brand || _rivalCoExited(brand)) return null;
+  if (day - (brand.lastDishDay == null ? -999 : brand.lastDishDay) < RIVAL_DISH_COOLDOWN) return null;
+  var pool = RIVAL_DISH_NAME_POOL[brand.id] || [];
+  if (!pool.length) return null;
+  var cost = opts.paid ? 0 : RIVAL_DISH_LAUNCH_COST;
+  if ((brand.cash || 0) < cost) return null;
+  var dishName = opts.dishName || pool[Math.floor(rivalRand(day, brand.id, 'dish-name' + st.seq) * pool.length)];
+  st.seq++;
+  var heat = RIVAL_DISH_HEAT_MIN + Math.floor(rivalRand(day, brand.id, 'dish-heat' + st.seq) * (RIVAL_DISH_HEAT_MAX - RIVAL_DISH_HEAT_MIN + 1));
+  var flag = _rivalFlagshipStore(st, brand.id);
+  var entry = {
+    id: 'dish' + st.seq, brandId: brand.id, dishName: dishName, cat: brand.kind,
+    startDay: day, endDay: day + RIVAL_DISH_DAYS - 1, heat: heat, cost: cost,
+    storeId: flag ? flag.id : null, storeName: flag ? flag.name : '', zone: flag ? flag.zone : '',
+    lat: flag ? flag.lat : null, lng: flag ? flag.lng : null,
+  };
+  if (!Array.isArray(st.dishActive)) st.dishActive = [];
+  st.dishActive.push(entry);
+  brand.lastDishDay = day;
+  if (cost > 0) {
+    brand.cash -= cost;
+    st.settleLog.push({ day: day, brandId: brand.id, kind: 'dish-launch-cost', amount: -cost, text: brand.name + '新菜「' + dishName + '」试菜与上市花费' });
+  }
+  try {
+    if (typeof dishState === 'function') {
+      var dst = dishState();
+      dst.rivalHits.push({ id: 'hit' + day + '_' + entry.id, dishId: null, dishName: dishName, rivalName: brand.name, rivalId: brand.id, cat: brand.kind, sinceDay: day, heat: heat, copiedByUs: false });
+    }
+  } catch (e) {}
+  _rivalCoMove(st, brand, 'dish-launch', brand.name + '上了新菜「' + dishName + '」' + (flag ? '，' + flag.name + '门口排起了尝鲜的队' : '，不少老客跑去尝鲜'), day);
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return entry;
+}
+/* 对手办一场品牌动作：按打法选名目、真扣钱，落在旗舰店上图，10 天压同品类客流。
+ * opts {name, cost} 供测试直达；冷却与资金是硬闸门，force 也不跳。 */
+function rivalBrandMoveStart(brandId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay(), brand = rivalBrand(brandId);
+  if (!brand || _rivalCoExited(brand) || brand.stance === '守势') return null;
+  if (day - (brand.lastBrandMoveDay == null ? -999 : brand.lastBrandMoveDay) < RIVAL_BRAND_MOVE_COOLDOWN) return null;
+  if ((st.brandMoves || []).some(function (m) { return m.brandId === brandId && day <= m.endDay; })) return null;
+  var c = _rivalCoEnsureBrand(brand, day);
+  var pool = RIVAL_BRAND_MOVE_POOL[c.strategy] || RIVAL_BRAND_MOVE_POOL['保守型'];
+  var pick = pool[Math.floor(rivalRand(day, brandId, 'brandmove-name' + st.seq) * pool.length)];
+  var name = opts.name || pick.name;
+  var cost = (typeof opts.cost === 'number') ? Math.round(opts.cost) : pick.cost;
+  if ((brand.cash || 0) < cost) return null;
+  st.seq++;
+  var flag = _rivalFlagshipStore(st, brandId);
+  var move = {
+    id: 'move' + st.seq, brandId: brandId, name: name, cost: cost,
+    startDay: day, endDay: day + RIVAL_BRAND_MOVE_DAYS - 1,
+    storeId: flag ? flag.id : null, storeName: flag ? flag.name : '', zone: flag ? flag.zone : '',
+    lat: flag ? flag.lat : null, lng: flag ? flag.lng : null,
+  };
+  if (!Array.isArray(st.brandMoves)) st.brandMoves = [];
+  st.brandMoves.push(move);
+  brand.lastBrandMoveDay = day;
+  brand.cash -= cost;
+  st.settleLog.push({ day: day, brandId: brand.id, kind: 'brand-move', amount: -cost, text: brand.name + '办「' + name + '」的花费' });
+  c.momentum = _rivalClamp(c.momentum + 3, 5, 95);
+  _rivalCoMove(st, brand, 'brand-move', brand.name + '办起了「' + name + '」' + (flag ? '，就在' + flag.name + '门口' : '') + '，花了 ¥' + cost.toLocaleString() + '，这几天附近客人明显被吸引过去', day);
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return move;
+}
+/* 城里正热榜：新菜 / 品牌动作 / 进行中活动按热度排，竞品情报与城市总览共用。
+ * 热度只由真实条目算（新菜热度、动作花费、活动剩余天数），没有就不上榜。 */
+function rivalHotListData(day) {
+  var st = rivalState();
+  if (typeof day !== 'number') day = _rivalNowDay();
+  var out = [];
+  (st.dishActive || []).forEach(function (d) {
+    if (!d || day < d.startDay || day > d.endDay) return;
+    var b = rivalBrand(d.brandId);
+    if (!b || _rivalCoExited(b)) return;
+    out.push({ kind: 'dish', brandId: d.brandId, brandName: b.name, color: b.color, title: '新菜「' + d.dishName + '」', zone: d.zone || '', storeId: d.storeId || null, lat: d.lat, lng: d.lng, daysLeft: Math.max(0, d.endDay - day), heat: (d.heat || 6) * 10 + Math.max(0, d.endDay - day) });
+  });
+  (st.brandMoves || []).forEach(function (m) {
+    if (!m || day < m.startDay || day > m.endDay) return;
+    var b = rivalBrand(m.brandId);
+    if (!b || _rivalCoExited(b)) return;
+    out.push({ kind: 'brand-move', brandId: m.brandId, brandName: b.name, color: b.color, title: '「' + m.name + '」', zone: m.zone || '', storeId: m.storeId || null, lat: m.lat, lng: m.lng, daysLeft: Math.max(0, m.endDay - day), heat: Math.round((m.cost || 0) / 1000) + Math.max(0, m.endDay - day) });
+  });
+  (st.stores || []).forEach(function (rs) {
+    if (rs.state !== '营业中' || !rs.promoUntil || day < (rs.promoStartDay || 0) || day > rs.promoUntil) return;
+    var b = rivalBrand(rs.brandId);
+    if (!b || _rivalCoExited(b)) return;
+    out.push({ kind: 'promo', brandId: rs.brandId, brandName: b.name, color: b.color, title: '「' + (rs.promoKind || '限时活动') + '」', zone: rs.zone || '', storeId: rs.id, lat: rs.lat, lng: rs.lng, daysLeft: Math.max(0, rs.promoUntil - day), heat: 45 + Math.max(0, rs.promoUntil - day) * 2 });
+  });
+  out.sort(function (x, y) { return y.heat - x.heat || x.daysLeft - y.daysLeft; });
+  return out.slice(0, RIVAL_HOT_LIST_MAX).map(function (x, i) { x.rank = i + 1; return x; });
+}
+function rivalHotListHTML() {
+  var list = rivalHotListData();
+  if (!list.length) return '';
+  var rows = list.map(function (x) {
+    return '<div class="kvR"><span><span style="color:#FFD479;font-weight:900">第 ' + x.rank + ' 名</span> · ' + x.brandName + ' ' + x.title +
+      (x.zone ? ' · ' + x.zone : '') + '</span><b>还剩 ' + x.daysLeft + ' 天</b></div>';
+  }).join('');
+  return '<div class="miniCard glass" style="margin-top:12px"><h4>城里正热</h4>' + rows + '</div>';
+}
+/* 地图标记数据：对手门店（营业 / 筹备 / 空铺挂牌）+ 新菜与品牌动作落点，
+ * 供地图层直接画点与牌子；已关且没挂牌的店不画，免得图上堆灰点。 */
+function rivalMapMarkers(day) {
+  var st = rivalState();
+  if (typeof day !== 'number') day = _rivalNowDay();
+  var out = [];
+  var vacantStoreIds = {};
+  (st.vacancies || []).forEach(function (v) { if (v && v.state === '挂牌中') vacantStoreIds[v.storeId] = v; });
+  (st.stores || []).forEach(function (rs) {
+    var b = rivalBrand(rs.brandId);
+    if (rs.state === '已关店' && !vacantStoreIds[rs.id]) return;
+    var v = vacantStoreIds[rs.id];
+    out.push({
+      kind: v ? 'vacancy' : 'rival-store', id: rs.id, brandId: rs.brandId,
+      brandName: b ? b.name : '', color: v ? '#9AA3B2' : (b ? b.color : '#999999'),
+      name: rs.name, zone: rs.zone || '', lat: rs.lat, lng: rs.lng, state: rs.state,
+      badge: v ? '空铺挂牌 ¥' + rivalVacancyPrice(v, day).toLocaleString()
+        : rs.state === '筹备中' ? '筹备中，还有 ' + Math.max(0, (rs.openDay || day) - day) + ' 天开业'
+        : (rs.promoUntil && day <= rs.promoUntil ? '「' + (rs.promoKind || '限时活动') + '」进行中' : ''),
+      vacancyId: v ? v.id : null,
+    });
+  });
+  rivalHotListData(day).forEach(function (x) {
+    if (x.kind === 'promo') return; // 活动已挂在门店标记的牌子上，不重复画点
+    out.push({
+      kind: x.kind, id: x.kind + '-' + x.brandId + '-' + x.rank, brandId: x.brandId,
+      brandName: x.brandName, color: x.color, name: x.brandName + ' ' + x.title,
+      zone: x.zone, lat: x.lat, lng: x.lng, state: '进行中',
+      badge: '城里正热第 ' + x.rank + ' 名，还剩 ' + x.daysLeft + ' 天', vacancyId: null,
+    });
+  });
+  return out;
+}
+/* —— 空铺挂牌与接手 —— */
+function _rivalVacancyList(st, brand, rs, day) {
+  if (!Array.isArray(st.vacancies)) st.vacancies = [];
+  var dup = null;
+  st.vacancies.forEach(function (v) { if (v && v.storeId === rs.id && v.state === '挂牌中') dup = v; });
+  if (dup) return dup;
+  st.seq++;
+  var ask = Math.round(((rs.seats || 60) * RIVAL_VACANCY_PER_SEAT + ((typeof rs.distKm === 'number' && rs.distKm <= 1) ? RIVAL_VACANCY_NEAR_BONUS : 0)) / 1000) * 1000;
+  var v = {
+    id: 'vac' + st.seq, storeId: rs.id, fromBrandId: brand.id, fromBrandName: brand.name,
+    name: rs.name, zone: rs.zone || '', kind: rs.kind || brand.kind, seats: rs.seats || 60,
+    lat: rs.lat, lng: rs.lng, anchorStoreId: rs.anchorStoreId, distKm: rs.distKm,
+    listedDay: day, expireDay: day + RIVAL_VACANCY_DAYS - 1, askPrice: ask,
+    state: '挂牌中', takenBy: null, takenDay: 0, dealPrice: 0,
+  };
+  st.vacancies.push(v);
+  return v;
+}
+function rivalVacancyPrice(v, day) {
+  if (!v) return 0;
+  if (typeof day !== 'number') day = _rivalNowDay();
+  var age = Math.max(0, day - (v.listedDay || day));
+  var ratio = Math.max(RIVAL_VACANCY_PRICE_FLOOR, 1 - age * RIVAL_VACANCY_DECAY_PER_DAY);
+  return Math.round(v.askPrice * ratio / 100) * 100;
+}
+function rivalVacancyById(id) {
+  var st = rivalState(), found = null;
+  (st.vacancies || []).forEach(function (v) { if (v && v.id === id) found = v; });
+  return found;
+}
+function rivalVacanciesData(day) {
+  var st = rivalState();
+  if (typeof day !== 'number') day = _rivalNowDay();
+  return (st.vacancies || []).filter(function (v) { return v && v.state === '挂牌中'; }).map(function (v) {
+    return {
+      id: v.id, storeId: v.storeId, fromBrandId: v.fromBrandId, fromBrandName: v.fromBrandName,
+      name: v.name, zone: v.zone, kind: v.kind, seats: v.seats, lat: v.lat, lng: v.lng,
+      listedDay: v.listedDay, expireDay: v.expireDay, daysLeft: Math.max(0, v.expireDay - day),
+      askPrice: v.askPrice, price: rivalVacancyPrice(v, day),
+      prosperity: rivalStreetProsperity(v.zone, day),
+    };
+  });
+}
+/* 街区繁荣：自家与同行在营门店撑场面、挂牌空铺拉低；与动态城市同一口径
+ * （DynCity 在场时直接用它，缺席时按同式估算），接手后空铺消失、分数回升。 */
+function rivalStreetProsperity(zone, day) {
+  var st = rivalState();
+  if (typeof day !== 'number') day = _rivalNowDay();
+  var core = String(zone || '').replace(/商圈$/, '');
+  function inZone(z) { return core && z && String(z).indexOf(core) >= 0; }
+  var own = _rivalPlayerStores().filter(function (s) { return s.city === '广州' && inZone(s.zone); }).length;
+  var rivals = (st.stores || []).filter(function (rs) { return rs.state === '营业中' && inZone(rs.zone); }).length;
+  var vacant = (st.vacancies || []).filter(function (v) { return v && v.state === '挂牌中' && inZone(v.zone); }).length;
+  var total = own + rivals + vacant;
+  var vacantRatio = total > 0 ? vacant / total : 0;
+  var score, sign, vacantShown;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.streetProsperity === 'function') {
+      var r = DynCity.streetProsperity({ own: own, rivals: rivals, flow: 1, vacant: vacantRatio });
+      score = r.score; sign = r.sign; vacantShown = r.vacantShown;
+    }
+  } catch (e) {}
+  if (typeof score !== 'number') {
+    score = _rivalClamp(Math.round(18 + own * 4.5 + rivals * 1.6 - vacantRatio * 46), 0, 100);
+    sign = _rivalClamp(0.25 + score / 100 * 0.75, 0, 1);
+    vacantShown = Math.round(vacantRatio * 14);
+  }
+  return { zone: zone || '', own: own, rivals: rivals, vacant: vacant, vacantRatio: Math.round(vacantRatio * 1000) / 1000, score: score, sign: sign, vacantShown: vacantShown };
+}
+function _rivalVacancySettleSeller(st, v, price, day) {
+  var seller = rivalBrand(v.fromBrandId);
+  if (seller && !_rivalCoExited(seller)) {
+    seller.cash += price;
+    st.settleLog.push({ day: day, brandId: seller.id, kind: 'vacancy-sold', amount: price, text: seller.name + '空铺转让费到账（' + v.name + '）' });
+    return seller.name;
+  }
+  return '房东'; // 原东家已退出，转让费归房东，不进任何一家对手的账
+}
+/* 我们接手空铺：真金白银付转让费，铺位当场变成行无疆的店（店数、广州店数真增），
+ * 空铺拖累与街区冷清立刻消失。现金不够不接手、不欠账。 */
+function rivalTakeVacancy(vacancyId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay(), v = rivalVacancyById(vacancyId);
+  if (!v || v.state !== '挂牌中') return { ok: false, reason: '这间空铺已经不在挂牌了' };
+  if (day > v.expireDay) return { ok: false, reason: '这间空铺挂牌已经到期撤牌了' };
+  var price = rivalVacancyPrice(v, day);
+  var cashErr = _rivalCounterCashCheck(price);
+  if (cashErr) return { ok: false, reason: cashErr, cost: price };
+  if (!_rivalPlayerSpend(price, '接手' + v.name + '空铺的转让费')) return { ok: false, reason: _rivalCounterCashCheck(price) || '现金不够', cost: price };
+  var zoneCore = String(v.zone || '广州').replace(/商圈$/, '');
+  var name = '行无疆·' + zoneCore + '接手店';
+  var names = {};
+  _rivalPlayerStores().forEach(function (s) { names[s.name] = 1; });
+  if (names[name]) name = '行无疆·' + zoneCore + '接手店' + (st.seq + 1);
+  var maxId = 0;
+  _rivalPlayerStores().forEach(function (s) { if (typeof s.id === 'number' && s.id > maxId) maxId = s.id; });
+  var store = {
+    id: maxId + 1, name: name, city: '广州', zone: v.zone || zoneCore, kind: v.kind,
+    lat: v.lat, lng: v.lng, seats: v.seats, staff: Math.max(6, Math.round(v.seats / 6)),
+    area: Math.round(v.seats * 1.8), health: 72, rating: 4.2,
+    revenue: Math.round(v.seats * 90), openDay: day, fromVacancyId: v.id,
+  };
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.stores && typeof GAME.mut.stores.add === 'function') GAME.mut.stores.add(store);
+    else {
+      GAME.state.stores.list.push(store);
+      GAME.state.stores.total = (GAME.state.stores.total || 0) + 1;
+      GAME.state.stores.gz = (GAME.state.stores.gz || 0) + 1;
+    }
+  } catch (e) {
+    _rivalPlayerEarn(price, '接手空铺没办成，转让费退回');
+    return { ok: false, reason: '接手手续没办成，转让费已经退回', cost: price };
+  }
+  var payee = _rivalVacancySettleSeller(st, v, price, day);
+  v.state = '已被接手'; v.takenBy = '我们'; v.takenDay = day; v.dealPrice = price;
+  var text = '我们花 ¥' + price.toLocaleString() + ' 接下了' + v.name + '的空铺（转让费给了' + payee + '），换上行无疆的招牌重新开张，' + zoneCore + '街面上又热闹起来';
+  rivalLog(st, v.fromBrandId, 'vacancy-taken-us', text, day);
+  rivalEvent(text, '竞品动态 · 空铺接手');
+  try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '竞品情报', text, '经营'); } catch (e) {}
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return { ok: true, vacancyId: v.id, price: price, store: store, text: text };
+}
+/* 其余对手接手空铺：买家真付钱、店换招牌重新营业、员工与店数真增，
+ * 压我们客流的换成了买家。原东家不能把自己的空铺再买回去。 */
+function rivalTakeVacancyByRival(brandId, vacancyId, opts) {
+  opts = opts || {};
+  var st = rivalState(), day = _rivalNowDay(), v = rivalVacancyById(vacancyId), buyer = rivalBrand(brandId);
+  if (!v || v.state !== '挂牌中') return { ok: false, reason: '这间空铺已经不在挂牌了' };
+  if (!buyer || _rivalCoExited(buyer)) return { ok: false, reason: '这家已经不在广州经营了' };
+  if (brandId === v.fromBrandId) return { ok: false, reason: buyer.name + '不能把自己关掉的店再买回去' };
+  var price = rivalVacancyPrice(v, day);
+  if ((buyer.cash || 0) < price) return { ok: false, reason: buyer.name + '手里的钱不够接下这间空铺', price: price };
+  var bc = _rivalCoEnsureBrand(buyer, day);
+  buyer.cash -= price;
+  st.settleLog.push({ day: day, brandId: buyer.id, kind: 'vacancy-take', amount: -price, text: buyer.name + '接手' + v.name + '空铺的转让费' });
+  var payee = _rivalVacancySettleSeller(st, v, price, day);
+  var rs = rivalStoreById(v.storeId);
+  if (rs) {
+    rs.brandId = brandId;
+    rs.kind = buyer.kind || rs.kind;
+    rs.name = buyer.name + '·' + String(rs.zone || '广州').replace(/商圈$/, '') + '店';
+    rs.state = '营业中'; rs.openDay = day; rs.closeDay = 0;
+    rs.promoUntil = 0; rs.promoStartDay = 0; rs.promoKind = ''; rs.promoBurn = 0;
+    rs.acquiredFrom = v.fromBrandId; rs.acquiredDay = day;
+  }
+  buyer.storesGZ = (buyer.storesGZ || 0) + 1;
+  bc.staff += _rivalCoStaffPerStore(buyer);
+  bc.acquired++;
+  bc.momentum = _rivalClamp(bc.momentum + 4, 5, 95);
+  v.state = '已被接手'; v.takenBy = brandId; v.takenDay = day; v.dealPrice = price;
+  var text = buyer.name + '花 ¥' + price.toLocaleString() + ' 接下了' + v.name + '的空铺（转让费给了' + payee + '），换上自家招牌重新开张';
+  _rivalCoMove(st, buyer, 'vacancy-taken-rival', text, day);
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+  return { ok: true, brandId: brandId, vacancyId: v.id, price: price, storeId: v.storeId, text: text };
+}
+/* 空铺日推进：过期撤牌；挂满头几天（先紧着我们）后，钱宽裕的其余对手
+ * 按确定性运气低价接手。没有空铺时什么都不做。 */
+function _rivalVacancyDayStep(st, day) {
+  if (!Array.isArray(st.vacancies) || !st.vacancies.length) return;
+  st.vacancies.slice().forEach(function (v) {
+    if (!v || v.state !== '挂牌中') return;
+    if (day > v.expireDay) {
+      v.state = '已撤牌';
+      rivalLog(st, v.fromBrandId, 'vacancy-expired', v.name + '的空铺挂了 ' + RIVAL_VACANCY_DAYS + ' 天没人接手，房东先撤牌了', day);
+      return;
+    }
+    if (day - v.listedDay < RIVAL_VACANCY_PLAYER_FIRST_DAYS) return;
+    var price = rivalVacancyPrice(v, day);
+    for (var i = 0; i < st.brands.length; i++) {
+      var b = st.brands[i];
+      if (b.id === v.fromBrandId || _rivalCoExited(b) || b.stance === '守势') continue;
+      if ((b.cash || 0) < price || _rivalCoReserveMonths(b) < RIVAL_VACANCY_RIVAL_RESERVE) continue;
+      if (rivalRand(day, b.id, 'vacancy-take' + v.id) < RIVAL_VACANCY_RIVAL_CHANCE) {
+        rivalTakeVacancyByRival(b.id, v.id);
+        break;
+      }
+    }
+  });
+}
+function rivalVacancyHTML() {
+  var list = rivalVacanciesData();
+  if (!list.length) return '';
+  var rows = list.map(function (v) {
+    var btn = '<button class="actBtn" style="font-weight:900" onclick="rivalVacancyClick(\'' + v.id + '\')">接手这间铺 · ¥' + v.price.toLocaleString() + '</button>';
+    return '<div class="kvR"><span>🏚️ ' + v.name + '关门了，空铺挂牌中：' + v.seats + ' 个座位、' + (v.zone || '广州') +
+      '，挂牌 ¥' + v.askPrice.toLocaleString() + '，现在 ¥' + v.price.toLocaleString() + ' 就能接（挂得越久越便宜），还剩 ' + v.daysLeft + ' 天；' +
+      '这条街眼下繁荣度 ' + v.prosperity.score + ' 分，空铺挂着拉低了人气</span><b>' + btn + '</b></div>';
+  }).join('');
+  return '<div class="miniCard glass" style="margin-top:12px"><h4>空铺挂牌</h4>' + rows + '</div>';
+}
+function rivalVacancyClick(vacancyId) {
+  function say(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+  var v = rivalVacancyById(vacancyId);
+  if (v && v.state === '挂牌中') {
+    var price = rivalVacancyPrice(v);
+    var sure = true;
+    try {
+      var confirmText = '接下' + v.name + '的空铺？\n转让费 ¥' + price.toLocaleString() + '，现在就从现金里扣。铺位当场变成行无疆的店重新开张。';
+      if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = !!window.confirm(confirmText);
+      else if (typeof confirm === 'function') sure = !!confirm(confirmText);
+    } catch (e) { sure = true; }
+    if (!sure) return { ok: false, reason: '先不接这间铺' };
+  }
+  var r = rivalTakeVacancy(vacancyId);
+  say(r.ok ? r.text : (r.reason || '没办成'));
+  if (r.ok) { try { if (typeof renderSection === 'function') renderSection('market', '竞品情报'); } catch (e) {} }
+  return r;
+}
+
 /* ================= 融资（v2.11，瞬时事件） =================
  * 触发、金额、效果均为 v2.11 定值（竞争稿 §3 无此口径）。不建对手负债表、
  * 不进 GAME_LOAN、不碰玩家公司任何账；对手财报营收代理不读 cash，融资不污染财报与价值锚。 */
@@ -2424,27 +2863,10 @@ function _rivalFinanceStep(st, day) {
 function _rivalDishStep(st, day) {
   if (day < st.unlock.dish) return;
   st.brands.forEach(function (b) {
-    if (b.stance !== '进攻') return;
+    if (b.stance !== '进攻' || _rivalCoExited(b)) return;
     if (day - (b.lastDishDay == null ? -999 : b.lastDishDay) < RIVAL_DISH_COOLDOWN) return;
     if (rivalRand(day, b.id, 'dish') >= RIVAL_DISH_CHANCE) return;
-    var pool = RIVAL_DISH_NAME_POOL[b.id] || [];
-    if (!pool.length) return;
-    var dishName = pool[Math.floor(rivalRand(day, b.id, 'dish-name' + st.seq) * pool.length)];
-    st.seq++;
-    var entry = { id: 'dish' + st.seq, brandId: b.id, dishName: dishName, cat: b.kind, startDay: day, endDay: day + RIVAL_DISH_DAYS - 1 };
-    st.dishActive.push(entry);
-    b.lastDishDay = day;
-    /* rivalHits 记一条（菜品模块缺席时跳过此步，只做压力与 log） */
-    try {
-      if (typeof dishState === 'function') {
-        var dst = dishState();
-        var heat = RIVAL_DISH_HEAT_MIN + Math.floor(rivalRand(day, b.id, 'dish-heat' + st.seq) * (RIVAL_DISH_HEAT_MAX - RIVAL_DISH_HEAT_MIN + 1));
-        dst.rivalHits.push({ id: 'hit' + day + '_' + entry.id, dishId: null, dishName: dishName, rivalName: b.name, rivalId: b.id, cat: b.kind, sinceDay: day, heat: heat, copiedByUs: false });
-      }
-    } catch (e) {}
-    var text = b.name + '上了新菜「' + dishName + '」，不少老客跑去尝鲜';
-    rivalLog(st, b.id, 'dish-launch', text, day);
-    rivalEvent(text, '竞品动态 · 新品');
+    _rivalLaunchDish(st, b, day, {}); // v2.40 上市费真扣、旗舰店上图、热榜可见
   });
 }
 
@@ -2492,6 +2914,7 @@ function _rivalDayTickOne(st, day) {
   (st.poach || []).forEach(function (p) { if (p && p.state === '进行中' && day >= p.deadlineDay) rivalPoachResolve(p.id); });
   Object.keys(st.siteWatch || {}).forEach(function (k) { var w = st.siteWatch[k]; if (w && w.state === '盯梢中' && day >= w.deadlineDay) rivalTakeSite(+k); });
   if (Array.isArray(st.dishActive)) st.dishActive = st.dishActive.filter(function (d) { return d && day <= d.endDay; });
+  if (Array.isArray(st.brandMoves)) st.brandMoves = st.brandMoves.filter(function (m) { return m && day <= m.endDay; }); // v2.40
   /* v2.21 反制到期清理（生效期判定本身按天数走，快进不丢；这里只清条目，冷却记录保留） */
   var _ctr = _rivalCounterEnsure(st);
   ['lock', 'dish'].forEach(function (k) {
@@ -2569,6 +2992,8 @@ function _rivalDayTickOne(st, day) {
   _rivalIndustryDayStep(st, day);
   /* 4h) 动态对手公司层（v2.39）：日常开销、员工与势头、关店倒闭、收购与自主决策 */
   _rivalCompanyDayStep(st, day);
+  /* 4i) 空铺挂牌（v2.40）：过期撤牌；挂满头几天后其余对手可能低价接手 */
+  _rivalVacancyDayStep(st, day);
   /* 5) 重算压力 + 回写展示层（稿 §6.3④⑤） */
   rivalRecomputePressure(st, day);
   rivalSyncBIZ();
@@ -2587,6 +3012,9 @@ function rivalIntelData() {
     }),
     actions: rivalActiveActions(),
     company: rivalCompanyData().brands, // v2.39 同行近况（打法 / 店数变化 / 员工 / 钱紧不紧 / 势头）
+    hotList: rivalHotListData(), // v2.40 城里正热榜（新菜 / 品牌动作 / 活动）
+    vacancies: rivalVacanciesData(), // v2.40 空铺挂牌
+    mapMarkers: rivalMapMarkers(), // v2.40 地图标记（门店 / 空铺 / 新菜与品牌动作落点）
     log: st.log.slice(-10).reverse(),
   };
 }
@@ -2599,6 +3027,8 @@ function rivalSuggestions() {
     if (a.kind === 'poach') out.push({ title: a.empName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以把月薪跟到对方开的价把人留住，也可以先面谈看看他怎么想', btn: '去看员工', go: 'openProfile(' + a.empId + ')', counter: { kind: 'retain', key: a.poachId, label: '跟价留人' } });
     if (a.kind === 'site') out.push({ title: a.siteName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以抢先立项把铺位保住，也可以先付定金锁点', btn: '去看选址', go: "openWorkbenchMod('exp','expops')" });
     if (a.kind === 'dish') out.push({ title: a.brandName + '新菜「' + a.dishName + '」上了，还剩 ' + a.daysLeft + ' 天热乎劲', advice: '可以跟学这道菜，也可以给同品类门店做一轮老客价顶回去', btn: '去看菜品', go: "openWorkbenchMod('ops','dishes')", counter: { kind: 'dish', key: a.brandId, label: '同品类老客价 · ¥' + RIVAL_COUNTER_DISH_COST.toLocaleString() } });
+    if (a.kind === 'brand-move') out.push({ title: a.brandName + '正办「' + a.moveName + '」，还剩 ' + a.daysLeft + ' 天', advice: '同品类门店这几天会被分走一些客人，把招牌菜和服务做好，老客认准了这一口就不走', btn: '去看门店', go: "openSheet('stores','门店总览')" });
+    if (a.kind === 'vacancy') out.push({ title: a.storeName + '空铺挂牌，¥' + a.price.toLocaleString() + ' 就能接手', advice: '现成铺位不用从头筹备，挂得越久越便宜，但其余同行也在盯着', btn: '看空铺挂牌', go: "openSheet('market','竞品情报')" });
     if (a.kind === 'company-distress') out.push({ title: a.brandName + '撑不住了，正在收缩门店', advice: '它关店后空出的铺位和散开的客人都可以接，附近门店先把服务做好', btn: '去看选址', go: "openWorkbenchMod('exp','expops')" });
     if (a.kind === 'alliance') out.push({ title: a.brandName + '结了盟，还剩 ' + a.daysLeft + ' 天', advice: '可以做差异化留住老客、正面应战，也可以逐个谈走联盟成员', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
     if (a.kind === 'standard-vote') out.push({ title: '协会标准表决还剩 ' + a.daysLeft + ' 天', advice: '会员有一票，通过后全行业都要照着做，先想清楚再投', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
@@ -2628,6 +3058,8 @@ function rivalIntelHTML() {
     return '<div class="kvR"><span>' + s.title + ' —— ' + s.advice + '</span><b>' + counterBtn + '<button class="actBtn" onclick="' + s.go + '">' + s.btn + '</button></b></div>';
   }).join('') : '<div class="kvR"><span>眼下没有需要专门应对的动静，照常经营就好</span><b></b></div>';
   return '<div class="campGrid">' + cards + '</div>' +
+    rivalHotListHTML() +
+    rivalVacancyHTML() +
     rivalCompanyHTML() +
     '<div class="miniCard glass" style="margin-top:12px"><h4>对手动态</h4>' + acts + '</div>' +
     '<div class="miniCard glass" style="margin-top:12px"><h4>应对建议（运营中心）</h4>' + sugHTML + '</div>' +
@@ -2644,13 +3076,26 @@ function rivalCityData() {
       return { name: b.name, stores: b.storesGZ || 0, dynamic: dyn, threat: rivalThreatOf(st, b.id) };
     }),
     events: st.log.filter(function (e) { return e.day === day; }).slice(-3).map(function (e) { return { ic: '🆚', tx: e.text, sub: '竞品动态 · 今日' }; }),
+    hotList: rivalHotListData(day), // v2.40 城里正热榜
+    vacancies: rivalVacanciesData(day), // v2.40 空铺挂牌
   };
 }
 function rivalCityHTML() {
   var d = rivalCityData();
-  return d.rivals.map(function (r) {
+  var rows = d.rivals.map(function (r) {
     return '<div class="kvR"><span>🆚 ' + r.name + ' · 广州 ' + r.stores + ' 家</span><b>' + r.dynamic + '</b></div>';
   }).join('');
+  if (d.hotList && d.hotList.length) {
+    rows += d.hotList.slice(0, 3).map(function (x) {
+      return '<div class="kvR"><span>🔥 城里正热第 ' + x.rank + ' 名 · ' + x.brandName + ' ' + x.title + (x.zone ? ' · ' + x.zone : '') + '</span><b>还剩 ' + x.daysLeft + ' 天</b></div>';
+    }).join('');
+  }
+  if (d.vacancies && d.vacancies.length) {
+    rows += d.vacancies.map(function (v) {
+      return '<div class="kvR"><span>🏚️ ' + v.name + '空铺挂牌，¥' + v.price.toLocaleString() + ' 就能接手</span><b>还剩 ' + v.daysLeft + ' 天</b></div>';
+    }).join('');
+  }
+  return rows;
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2.4） ================= */
@@ -2684,6 +3129,12 @@ var RIVALS = {
   /* v2.39 动态对手公司层 */
   companyData: rivalCompanyData, companyHTML: rivalCompanyHTML, companyDecide: rivalCompanyDecide,
   closeStore: rivalCloseStore, acquireRivalStore: rivalAcquireRivalStore,
+  /* v2.40 对手续深：品牌动作 / 热榜 / 地图标记 / 空铺接手 / 街区繁荣 */
+  brandMoveStart: rivalBrandMoveStart, hotListData: rivalHotListData, hotListHTML: rivalHotListHTML,
+  mapMarkers: rivalMapMarkers, vacanciesData: rivalVacanciesData, vacancyPrice: rivalVacancyPrice,
+  vacancyHTML: rivalVacancyHTML, vacancyClick: rivalVacancyClick,
+  takeVacancy: rivalTakeVacancy, takeVacancyByRival: rivalTakeVacancyByRival,
+  streetProsperity: rivalStreetProsperity,
   /* 二期 · 危机域外部写口（CRISIS-DESIGN §17） */
   externalSpend: rivalExternalSpend, externalDebit: rivalExternalDebit, applyBacklash: rivalApplyBacklash,
 };
@@ -2700,6 +3151,9 @@ try {
     GAME.sel.rivalIndustry = function () { return rivalIndustryData(); }; // v2.31
     GAME.sel.rivalIndustryDailyCost = function () { return rivalIndustryDailyCost(); };
     GAME.sel.rivalCompany = function () { return rivalCompanyData(); }; // v2.39 同行近况
+    GAME.sel.rivalHotList = function () { return rivalHotListData(); }; // v2.40 城里正热榜
+    GAME.sel.rivalVacancies = function () { return rivalVacanciesData(); }; // v2.40 空铺挂牌
+    GAME.sel.rivalMapMarkers = function () { return rivalMapMarkers(); }; // v2.40 地图标记
     GAME.mut.rivals = {
       openStore: function (brandId, opts) { var r = rivalOpenStore(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'openStore', id: r.id }); } catch (e) {} } return r; },
       startPromo: function (brandId, opts) { var r = rivalStartPromo(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'startPromo', id: r.id }); } catch (e) {} } return r; },
@@ -2728,6 +3182,10 @@ try {
       companyDecide: function (brandId, opts) { var r = rivalCompanyDecide(brandId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'companyDecide', brandId: brandId, action: r.action }); } catch (e) {} } return r; },
       closeStore: function (brandId, opts) { var r = rivalCloseStore(brandId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'closeStore', brandId: brandId }); } catch (e) {} } return r; },
       acquireRivalStore: function (buyerId, weakId, opts) { var r = rivalAcquireRivalStore(buyerId, weakId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'acquireRivalStore', buyerId: buyerId, weakId: weakId }); } catch (e) {} } return r; },
+      /* v2.40 对手续深：品牌动作 / 空铺接手 */
+      brandMoveStart: function (brandId, opts) { var r = rivalBrandMoveStart(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'brandMoveStart', brandId: brandId }); } catch (e) {} } return r; },
+      takeVacancy: function (vacancyId, opts) { var r = rivalTakeVacancy(vacancyId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'takeVacancy', vacancyId: vacancyId }); } catch (e) {} } return r; },
+      takeVacancyByRival: function (brandId, vacancyId, opts) { var r = rivalTakeVacancyByRival(brandId, vacancyId, opts); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'takeVacancyByRival', brandId: brandId, vacancyId: vacancyId }); } catch (e) {} } return r; },
       /* 二期 · 危机域外部写口（CRISIS-DESIGN §17）：对手支出 / 索赔扣款 / 抹黑反噬 */
       externalSpend: function (brandId, amount, kind, text) { return rivalExternalSpend(brandId, amount, kind, text); },
       externalDebit: function (brandId, amount, kind, text) { return rivalExternalDebit(brandId, amount, kind, text); },

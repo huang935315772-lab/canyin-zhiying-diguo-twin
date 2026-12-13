@@ -184,3 +184,24 @@ GAME.sel.kitchenReconcile(k.id, GAME.state.time.day - 1 || k.openDay) // diff=0
 - 建设款按日摊付：现金断档当天停工顺延（不透支、不造账外钱）；月租现金不足时当期不落账、下日重试（lastRentDay 不推进）。
 - 自营购车在切模式时一次走账（默认 2 辆 ×¥26 万），钱不够则不切换、返回 false。
 - 二期（行情/谈判/合同/评级，market/deals/suppliers 已预留）、三期（批次台账/召回/闸门，batches/incidents 已预留）本轮未做，`GAME.mut.kitchen` 未注册 signDeal/createBatch 等假动作。
+
+## v2.40 供应商谈判深化（同块拼入，无新增拼接补丁）
+
+`kitchen.js` 内新增：年框协议（量价承诺 / 保证金 / 违约与返利）、竞价采购
+（四家报价、评标推荐、定标下单）、战略合作（价格优待随关系演算、账期加天、
+联合研发、专供品类）、原料涨价预警（囤货 / 替代料 / 菜单调价联动菜品侧）、
+断供索赔与顺延、质量问题（批次不合格自动进账、退货索赔抵应付、留用折价、
+整改验收、淘汰换备选）。大额年框、竞标未选低价、专供安排、大额质量索赔
+进既有舞弊监控（`kitchenFraudFlags`），立案口不变。状态全在
+`GAME.state.kitchen.supply` 新子字段（bids / qualityCases / priceAlerts /
+priceHist / jointProjects / eliminated）与供应商新字段，老档懒补齐，
+存档格式不变；默认开局到手价 / 账期 / 断供概率与 v2.30 相同。
+新入口：`GAME.mut.kitchen.signFramework/endFramework/openBid/awardBid/
+cancelBid/upgradePartner/setPartnerCategory/startJointRd/stockpile/
+applySubstitute/applyMenuPriceAdvice/claimOutageCompensation/
+reportQualityIssue/settleQualityCase/demandRectification/eliminateSupplier`；
+读口 `GAME.sel.kitchenPriceRise/kitchenSubstituteOptions/
+kitchenMenuPriceAdvice/kitchenOutageRisk`，总览 `kitchenSupplyOverview`
+新增 bids / qualityCases / priceAlerts / jointProjects / frameworks。
+界面仍在供应链中心「中央厨房 → 供应商合作」页内，无新页签。
+测试：`tests/unit/v240-supplier.test.js`（13 项）。

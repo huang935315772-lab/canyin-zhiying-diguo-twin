@@ -348,7 +348,11 @@ function custDemandBase(store, day) {
     }
   } catch (e) { designF = 1; }
   if (typeof designF !== 'number' || !isFinite(designF) || designF < 0) designF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF);
+  /* v2.40 物业：综合体来客加成/搬迁低谷进需求基数，与 sim 路径同口径互斥 */
+  var propF = 1;
+  try { if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propTrafficFactor === 'function') propF = propTrafficFactor(store); } catch (e) { propF = 1; }
+  if (typeof propF !== 'number' || !isFinite(propF) || propF < 0) propF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

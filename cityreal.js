@@ -2379,6 +2379,16 @@
       const rivals = cityCfg.rivals || { '老灶台': ring(0.6, 0.016, 0.011), '川香阁': ring(2.5, 0.019, 0.013), '巷子口': ring(4.4, 0.015, 0.012) };
       Object.entries(rivals).forEach(([n, coord]) => { const mk = addPin(coord, 'rival', n, () => showInfo('rival', n)); mk.getElement().style.display = layers.rivals ? '' : 'none'; mk.getElement().dataset.grp = 'rivals'; });
       scanRivalAlerts(rivals); // 竞品贴近自家门店 → 顶部横幅（同 id 本局只报一次）
+      /* v2.40 对手新菜/品牌动作与倒闭空铺上图（数据来自竞品情报，空铺用租牌、热榜用竞牌） */
+      try {
+        const g = G(); const dyn = (g && g.sel && typeof g.sel.rivalMapMarkers === 'function') ? g.sel.rivalMapMarkers() : [];
+        (dyn || []).filter(m => m && m.kind !== 'rival-store' && isFinite(m.lng) && isFinite(m.lat)).slice(0, 24).forEach(m => {
+          const kind = m.kind === 'vacancy' ? 'cand' : 'rival';
+          const label = m.kind === 'vacancy' ? (m.badge || '空铺挂牌') : (m.name || m.brandName || '竞品动作');
+          const mk = addPin([m.lng, m.lat], kind, label, () => showInfo('rival', m.brandName || label));
+          mk.getElement().style.display = layers.rivals ? '' : 'none'; mk.getElement().dataset.grp = 'rivals';
+        });
+      } catch (e) {}
       const nCand = cfg.status === 'in' ? 1 : 2;
       const cands = cityCfg.cands || [ring(1.6, 0.021, 0.015), ring(5.3, 0.018, 0.014)];
       cands.slice(0, nCand).forEach((coord, i) => { const mk = addPin(coord, 'cand', '候选铺位 ' + (i + 1), () => showInfo('cand', '候选铺位 ' + (i + 1), coord)); mk.getElement().style.display = layers.cand ? '' : 'none'; mk.getElement().dataset.grp = 'cand'; });

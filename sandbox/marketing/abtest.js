@@ -146,6 +146,9 @@ function abState() {
 function abRestore() {
   var st = abState();
   st._day = abDay();
+  /* v2.40 品牌营销状态挂在 abtest 域下（st.brand），随本域一起恢复；
+   * 旧档没有 brand 时不凭空造，brandRestore 只对齐已有状态的日基线。 */
+  try { if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
   return st;
 }
 function abRolloutActive(day) {
@@ -333,6 +336,9 @@ function abDayTick(day) {
     if (cur && cur.status === '已推广' && r.fromExperimentId === cur.id) st.current = null;
   }
   if (day > st._day) st._day = day;
+  /* v2.40 品牌营销日推进同挂这一条日界（活动记账/分成/代言风险），
+   * 没做过品牌活动时 brandDayTick 直接返回、零变化。 */
+  try { if (typeof brandDayTick === 'function') brandDayTick(day); } catch (e) {}
   if (changed) abEmit('dayTick');
   return st;
 }
@@ -506,13 +512,25 @@ function abTrafficFactor(store, day) {
   if (typeof day !== 'number') day = abDay();
   var id = (store && typeof store === 'object') ? store.id : store;
   var cur = st.current;
+  var f = 1;
   if (cur && day >= cur.startDay && day <= cur.endDay && id != null) {
-    if (cur.storeIds.A.some(function (x) { return String(x) === String(id); })) return ABTEST_PARAMS.plans.A.traffic;
-    if (cur.storeIds.B.some(function (x) { return String(x) === String(id); })) return ABTEST_PARAMS.plans.B.traffic;
+    if (cur.storeIds.A.some(function (x) { return String(x) === String(id); })) f = ABTEST_PARAMS.plans.A.traffic;
+    else if (cur.storeIds.B.some(function (x) { return String(x) === String(id); })) f = ABTEST_PARAMS.plans.B.traffic;
   }
-  var r = st.rollout;
-  if (r && day >= r.startDay && day <= r.endDay) return ABTEST_PARAMS.plans[r.plan].traffic;
-  return 1;
+  if (f === 1) {
+    var r = st.rollout;
+    if (r && day >= r.startDay && day <= r.endDay) f = ABTEST_PARAMS.plans[r.plan].traffic;
+  }
+  /* v2.40 品牌营销（促销/联名/代言/发布会/媒体投放）的来客增减同乘
+   * 这一处，sim 客流只认 abTrafficFactor 一条路，不另开系数、不叠两遍；
+   * 没做活动时 brandTrafficFactor 恒为 1，数字与 v2.39 一致。 */
+  try {
+    if (typeof brandTrafficFactor === 'function') {
+      var bf = brandTrafficFactor(store, day);
+      if (bf > 0 && isFinite(bf)) f *= bf;
+    }
+  } catch (e) {}
+  return f;
 }
 
 /* ================= 界面：品牌营销中心「营销实验（A/B）」页 =================
@@ -546,7 +564,7 @@ function abTotalsTable(cur) {
     (t.days > 0 ? row('平均每家店每天赚', perStoreDay('A'), perStoreDay('B')) : '') +
     '</table>';
 }
-function abCenterHTML() {
+function abExperimentHTML() {
   abDayTick(abDay());
   var st = abState();
   var cur = st.current;
@@ -625,7 +643,7 @@ function abCenterHTML() {
   }
   return head + '<div style="font-size:12.5px;color:var(--mut);margin-top:6px">这一轮先放一放，过几天再来看。</div>' + msg;
 }
-function abBindCenter(el, rerender) {
+function abBindExperiment(el, rerender) {
   if (!el || typeof el.querySelector !== 'function') return;
   function say(text, bad) {
     var m = el.querySelector('#abMsg');
@@ -707,5 +725,1229 @@ try {
     GAME.on('time', function (p) { try { abDayTick(p && typeof p.day === 'number' ? p.day : abDay()); } catch (e) {} });
   }
 } catch (e) {}
+
+
+/* ================= v2.40 品牌营销与公关（marketing/abtest.js 后半） =================
+ * 五件事，账全是真的，钱只走 GAME.mut.money.spend/earn，效果只走两条
+ * 既有路：来客增减乘进 abTrafficFactor（sim 客流唯一入口），口碑走
+ * GAME.mut.customers.addImpulse；活动期间的营收是门店自己卖出来的，
+ * 这里只记账对账、绝不再进一次现金（联名分成与解约追回除外，那是
+ * 真要付出去 / 真能拿回来的钱）：
+ *   · 促销活动：选玩法、排开始日与天数、定预算档，预算一次付清（含
+ *     海报物料与让利预留，卖多卖少不再另扣），期间来客变多，逐日记
+ *     门店实账，收尾对账（花了多少、期间卖了多少、比排期前账面多/少）。
+ *   · 品牌联名：选合作方付合作费，联名套餐卖出的那一份按约分成，
+ *     逐日按门店实账估联名销售额、真扣分成；现金不够先记欠账，
+ *     欠多了对方会提前收摊。双方客人互相串门，来客与口碑都受益。
+ *   · 明星代言：签约费一次付清、写明期限与出事条款；曝光带来客与
+ *     口碑，但代言人可能出事——出事走危机公关成案（crisisBrandScandal），
+ *     牌子先蒙尘（来客变少），可解约追回剩余费用八成，也可力挺等风波过去。
+ *   · 新品发布会：接菜品上市（试卖待裁决的菜发布会当天正式上架，
+ *     刚上架的菜趁热办），媒体到场看场面与平时和媒体的关系，首周
+ *     来客与口碑受益，首周销量按菜品逐日销量真记。
+ *   · 媒体宣传：选渠道投放，渠道各有受众；同一渠道连着投会疲劳、
+ *     效果打折。食安等风波期间：推广不停会招来更多议论（危机侧
+ *     heat 放大），可一键暂停推广止损，也可花钱请媒体把整改说清楚
+ *     灭火（crisisMarketingDampen）；风波平息后可趁势宣传转机。
+ * 状态挂已持久化的 abtest 域下 GAME.state.abtest.brand，随存档整体
+ * 克隆/恢复（save.js 恢复 abtest 时经 abRestore 对齐）；旧档没有
+ * brand 时不凭空造——没做过活动时 brandPeek 只给空视图、客流恒 1、
+ * 日推进直接返回，开局数字与 v2.39 一致。日推进挂 abDayTick 同一条
+ * 日界；界面接在品牌营销中心「营销实验（A/B）」页下方（abCenterHTML
+ * = 对照实验 + 本节），文案只写店里世界的事。
+ */
+var BRAND_PARAMS = {
+  factorCap: 1.35,          // 品牌活动叠加来客上限（内部计量，不进界面）
+  factorFloor: 0.90,        // 代言人出事等负面来客下限
+  historyCap: 24,           // 每类活动保留最近 24 条
+  logCap: 60,
+  promoKinds: {
+    secondHalf: { key: 'secondHalf', name: '第二份半价', traffic: 0.12, perStoreDay: 520, seg: 'student', segDelta: 1,
+      desc: '招牌菜第二份半价，学生和结伴来的客人最吃这一套' },
+    setMeal: { key: 'setMeal', name: '套餐立减', traffic: 0.09, perStoreDay: 420, seg: 'office', segDelta: 1,
+      desc: '双人套餐立减一截，上班族午市晚市都愿意凑' },
+    memberDay: { key: 'memberDay', name: '会员日', traffic: 0.07, perStoreDay: 340, seg: 'family', segDelta: 2,
+      desc: '每周会员日积分翻倍，老客回来得勤，口碑也跟着涨' },
+  },
+  promoDays: [3, 7, 14],
+  promoStartOffsets: [0, 1, 3],
+  budgetTiers: { lean: { key: 'lean', name: '省着办', costMult: 0.7, trafficMult: 0.8 },
+    normal: { key: 'normal', name: '正常办', costMult: 1, trafficMult: 1 },
+    big: { key: 'big', name: '大办', costMult: 1.6, trafficMult: 1.25 } },
+  promoRepeatFatigue: 0.9,  // 同玩法 14 天内再办，效果打九折
+  promoRepeatWindow: 14,
+  collabPartners: {
+    shancha: { key: 'shancha', name: '山茶手作', trade: '茶饮', fee: 30000, traffic: 0.08, attachRate: 0.10, shareRate: 0.30, seg: 'student', segDelta: 2,
+      desc: '联名套餐配一杯山茶，年轻客人愿意为这一杯多跑一趟' },
+    maixiang: { key: 'maixiang', name: '麦香工坊', trade: '烘焙', fee: 22000, traffic: 0.06, attachRate: 0.08, shareRate: 0.25, seg: 'family', segDelta: 2,
+      desc: '餐后配一块现烤点心，带孩子的家庭最买账' },
+    bianli: { key: 'bianli', name: '城市便利站', trade: '便利店', fee: 45000, traffic: 0.10, attachRate: 0.12, shareRate: 0.35, seg: 'office', segDelta: 1,
+      desc: '便利站里摆联名便当券，上班族顺手就把午饭定了' },
+    xinghe: { key: 'xinghe', name: '星河商场', trade: '商场', fee: 60000, traffic: 0.11, attachRate: 0.09, shareRate: 0.20, seg: 'tourist', segDelta: 2,
+      desc: '商场中庭做联名快闪，逛街的和来玩的都引进来' },
+  },
+  collabDays: [14, 30],
+  collabMaxActive: 2,
+  collabOwedLimit: 20000,   // 分成欠账超过这个数，对方提前收摊
+  endorsers: {
+    blogger: { key: 'blogger', name: '阿哲探店', role: '本地美食博主', fee30: 60000, traffic: 0.07, seg: 'student', segDelta: 2, riskDaily: 0.004,
+      riskLabel: '粉丝多、嘴也快，偶尔跟人吵起来上热搜', desc: '探店视频一条接一条，年轻人跟着他找吃的' },
+    actor: { key: 'actor', name: '沈亦舟', role: '影视演员', fee30: 240000, traffic: 0.11, seg: 'family', segDelta: 2, riskDaily: 0.0025,
+      riskLabel: '名气大，私生活盯的人也多', desc: '海报往店里一挂，路过的人都多看两眼' },
+    athlete: { key: 'athlete', name: '陈嘉乐', role: '游泳运动员', fee30: 120000, traffic: 0.05, seg: 'office', segDelta: 2, riskDaily: 0.0012,
+      riskLabel: '平时低调，很少有负面消息', desc: '形象干净，家里人吃饭提起他都点头' },
+  },
+  endorserDays: [30, 90],
+  scandalTraffic: 0.94,     // 代言人出事未了结时来客打折（内部计量）
+  scandalPausedTraffic: 0.98, // 已暂停推广时牌子蒙尘轻一些
+  terminateRefundRate: 0.8, // 出事解约追回剩余费用八成
+  launchTiers: {
+    tasting: { key: 'tasting', name: '店内试吃会', cost: 8000, traffic: 0.04, mediaBase: 2, segDelta: 1,
+      desc: '请老客和周边邻居先尝，口碑慢慢传开' },
+    media: { key: 'media', name: '媒体发布会', cost: 30000, traffic: 0.08, mediaBase: 6, segDelta: 2,
+      desc: '请本地媒体和探店博主到场，当天就出稿出视频' },
+    grand: { key: 'grand', name: '大场发布会', cost: 80000, traffic: 0.13, mediaBase: 14, segDelta: 3,
+      desc: '包场办发布会，厨师现场做、媒体排排坐，声势拉满' },
+  },
+  launchBoostDays: 7,       // 首周
+  launchDishWindow: 21,     // 上架 21 天内的菜还能趁热办发布会
+  launchCancelKeepRate: 0.3, // 取消发布会，场地定金三成不退
+  mediaChannels: {
+    shortVideo: { key: 'shortVideo', name: '短视频信息流', perDay: 4500, traffic: 0.07, seg: 'student', segDelta: 1,
+      desc: '刷手机的人刷着刷着就饿了，年轻人来得最多' },
+    localLife: { key: 'localLife', name: '本地生活号', perDay: 3000, traffic: 0.05, seg: 'family', segDelta: 2, relation: 2,
+      desc: '本地生活号推一推，带家人吃饭的人看得见，和媒体的关系也近一分' },
+    outdoor: { key: 'outdoor', name: '户外大屏', perDay: 6000, traffic: 0.06, seg: 'tourist', segDelta: 1,
+      desc: '商圈大屏轮播，来玩的人抬头就看见招牌' },
+    radio: { key: 'radio', name: '电台时段', perDay: 2500, traffic: 0.04, seg: 'office', segDelta: 1, relation: 1,
+      desc: '上下班路上听一耳朵，上班族记性最牢' },
+  },
+  mediaDays: [7, 14],
+  mediaFatigueWindow: 21,   // 同渠道 21 天内再投效果打折
+  mediaFatigueMult: 0.85,
+  mediaFatigueFloor: 0.6,
+  dampenTiers: {
+    brief: { key: 'brief', name: '请媒体把整改说清楚', cost: 20000 },
+    full: { key: 'full', name: '开说明会请媒体进后厨看', cost: 50000 },
+  },
+  recoveryCost: 30000,      // 风波平息后趁势宣传转机
+  recoveryTraffic: 0.06,
+  recoveryDays: 7,
+  crisisBonusHalveLevel: 3, // 风波已传开还大张旗鼓推广，效果先打对折
+};
+
+/* —— 小工具（种子随机与 crisis 同风格：日 + 事件 id 定种子，快进一致） —— */
+function _brandHash(s) { s = String(s == null ? '' : s); var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function _brandRng(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function brandSeedRand(day, eventId) { return _brandRng(_brandHash(day + '|' + eventId))(); }
+function brandEarn(amount, why) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+      return !!GAME.mut.money.earn(amount, why);
+    }
+  } catch (e) {}
+  return false;
+}
+function brandFeed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '品牌活动', text, '经营'); } catch (e) {}
+}
+function brandEmit(type) {
+  try { if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') GAME.emit('brandMkt', { type: type }); } catch (e) {}
+}
+function brandLog(st, day, text) {
+  st.log.unshift({ day: day, text: text });
+  if (st.log.length > BRAND_PARAMS.logCap) st.log.length = BRAND_PARAMS.logCap;
+}
+function brandImpulse(seg, delta) {
+  if (!seg || !delta) return 0;
+  var n = 0;
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.customers ||
+        typeof GAME.mut.customers.addImpulse !== 'function') return 0;
+    abEligibleStores().forEach(function (s) {
+      try { n += GAME.mut.customers.addImpulse(s.id, seg, delta, null, 'brand') || 0; } catch (e) {}
+    });
+  } catch (e) {}
+  return n;
+}
+function brandBaseline() {
+  var stores = abEligibleStores();
+  var rev = 0;
+  stores.forEach(function (s) { rev += +s.revenue || 0; });
+  return { stores: stores.length, dailyRevenue: abR2(rev) };
+}
+
+/* —— 状态：挂 abtest 域下 brand 子域；peek 不建、state 才建 —— */
+function _brandEmpty(day) {
+  return { seq: 0, promos: [], collabs: [], endorsers: [], launches: [], media: [],
+    pausedAll: false, pausedDay: -1, log: [], _day: day };
+}
+function _brandNormalize(b, day) {
+  if (!b || typeof b !== 'object') return null;
+  if (typeof b.seq !== 'number') b.seq = 0;
+  ['promos', 'collabs', 'endorsers', 'launches', 'media', 'log'].forEach(function (k) {
+    if (!Array.isArray(b[k])) b[k] = [];
+  });
+  if (typeof b.pausedAll !== 'boolean') b.pausedAll = false;
+  if (typeof b.pausedDay !== 'number') b.pausedDay = -1;
+  if (typeof b._day !== 'number') b._day = day;
+  return b;
+}
+function brandPeek() {
+  var day = abDay();
+  try {
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.abtest : null;
+    if (st && st.brand) return _brandNormalize(st.brand, day);
+  } catch (e) {}
+  return _brandEmpty(day); // 空视图：不写状态，开局零变化
+}
+function brandState() {
+  var st = abState();
+  if (!st.brand || typeof st.brand !== 'object') st.brand = _brandEmpty(abDay());
+  return _brandNormalize(st.brand, abDay());
+}
+function brandHasState() {
+  try {
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.abtest : null;
+    return !!(st && st.brand);
+  } catch (e) { return false; }
+}
+/* 存档恢复（经 abRestore 调用）：只对齐已有 brand 的日基线，
+ * 不补扣读档前已结算日子的分成、不重放代言风险。 */
+function brandRestore() {
+  if (!brandHasState()) return null;
+  var b = brandState();
+  b._day = abDay();
+  return b;
+}
+function _brandTrim(list) { while (list.length > BRAND_PARAMS.historyCap) list.shift(); }
+function _brandActive(list, day) {
+  return list.filter(function (x) { return x && x.status === '进行中' && day >= x.startDay && day <= x.endDay; });
+}
+function _brandFind(list, id) {
+  for (var i = 0; i < list.length; i++) if (list[i] && String(list[i].id) === String(id)) return list[i];
+  return null;
+}
+
+/* —— 风波读口：只读 crisis 域现况（不依赖 crisis.js 是否已拼入） —— */
+function brandActiveCrises() {
+  try {
+    var c = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.crisis : null;
+    if (!c || !Array.isArray(c.active)) return [];
+    return c.active.filter(function (x) { return x && x.state === '进行中'; });
+  } catch (e) { return []; }
+}
+function brandCrisisLevel() {
+  var lv = 0;
+  brandActiveCrises().forEach(function (c) { if ((c.level || 0) > lv) lv = c.level; });
+  return lv;
+}
+function brandMediaRelation() {
+  try {
+    if (typeof crisisMediaRelation === 'function') return crisisMediaRelation();
+    var c = GAME.state.crisis;
+    if (c && c.media && typeof c.media.relation === 'number') return c.media.relation;
+  } catch (e) {}
+  return 50;
+}
+
+/* —— 来客增减：乘进 abTrafficFactor 的唯一品牌口 —— */
+function brandTrafficFactor(store, day) {
+  if (!brandHasState()) return 1;
+  var b = brandPeek();
+  if (typeof day !== 'number') day = abDay();
+  var bonus = 0;
+  if (!b.pausedAll) {
+    _brandActive(b.promos, day).forEach(function (x) { bonus += x.traffic || 0; });
+    _brandActive(b.collabs, day).forEach(function (x) { bonus += x.traffic || 0; });
+    _brandActive(b.media, day).forEach(function (x) { bonus += x.traffic || 0; });
+    _brandActive(b.launches, day).forEach(function (x) { if (x.held) bonus += x.traffic || 0; });
+    _brandActive(b.endorsers, day).forEach(function (x) { if (!(x.scandal && !x.scandalResolved)) bonus += x.traffic || 0; });
+    /* 风波已传开还大张旗鼓：客人看着别扭，推广效果先打对折，
+     * 议论放大那一截在 crisis 侧 heat 里算（crisisHeatDailyDelta）。 */
+    if (bonus > 0 && brandCrisisLevel() >= BRAND_PARAMS.crisisBonusHalveLevel) bonus *= 0.5;
+  }
+  var f = 1 + bonus;
+  var scandal = b.endorsers.some(function (x) {
+    return x && x.status === '进行中' && x.scandal && !x.scandalResolved;
+  });
+  if (scandal) f *= b.pausedAll ? BRAND_PARAMS.scandalPausedTraffic : BRAND_PARAMS.scandalTraffic;
+  return Math.max(BRAND_PARAMS.factorFloor, Math.min(BRAND_PARAMS.factorCap, f));
+}
+/* 眼下有没有正在跑的推广（crisis 侧算议论放大时读同一口径） */
+function brandCampaignRunning(day) {
+  if (!brandHasState()) return false;
+  var b = brandPeek();
+  if (b.pausedAll) return false;
+  if (typeof day !== 'number') day = abDay();
+  return _brandActive(b.promos, day).length + _brandActive(b.collabs, day).length +
+    _brandActive(b.media, day).length +
+    _brandActive(b.endorsers, day).filter(function (x) { return !(x.scandal && !x.scandalResolved); }).length > 0;
+}
+
+/* —— 逐日实账：优先门店当日实账 dayStats，没有退账面并标明来历 —— */
+function brandDayActuals(day) {
+  var stores = abEligibleStores();
+  var orders = 0, revenue = 0, real = 0;
+  stores.forEach(function (s) {
+    var ds = abDayStat(day, s.id);
+    if (ds && (typeof ds.paid === 'number' || typeof ds.revC === 'number')) {
+      real++; orders += +ds.paid || 0; revenue += (+ds.revC || 0) / 100;
+    } else {
+      revenue += +s.revenue || 0;
+      orders += Math.round((+s.revenue || 0) / ABTEST_PARAMS.fallbackTicket);
+    }
+  });
+  return { day: day, orders: orders, revenue: abR2(revenue),
+    source: real === 0 ? 'store-snapshot' : (real >= stores.length ? 'dayStats' : 'mixed') };
+}
+function _brandRecordActual(item, day) {
+  if (!item || day < item.startDay || day > item.endDay) return false;
+  if (!Array.isArray(item.daily)) item.daily = [];
+  for (var i = 0; i < item.daily.length; i++) if (item.daily[i].day === day) return false;
+  var a = brandDayActuals(day);
+  item.daily.push(a);
+  item.daily.sort(function (x, y) { return x.day - y.day; });
+  return a;
+}
+function _brandTotals(item) {
+  var orders = 0, revenue = 0;
+  (item.daily || []).forEach(function (d) { orders += d.orders || 0; revenue += d.revenue || 0; });
+  return { days: (item.daily || []).length, orders: orders, revenue: abR2(revenue) };
+}
+function _brandSummary(item) {
+  var t = _brandTotals(item);
+  var base = item.baseline ? abR2(item.baseline.dailyRevenue * Math.max(1, t.days)) : 0;
+  return { days: t.days, orders: t.orders, revenue: t.revenue, cost: item.cost || 0,
+    baselineRevenue: base, revenueChange: abR2(t.revenue - base) };
+}
+
+/* ================= 促销活动：排期 / 预算 / 真账对账 ================= */
+function brandPromoPreview(kind, opts) {
+  opts = opts || {};
+  var k = BRAND_PARAMS.promoKinds[kind];
+  var day = abDay();
+  var days = BRAND_PARAMS.promoDays.indexOf(+opts.days) >= 0 ? +opts.days : 7;
+  var offset = BRAND_PARAMS.promoStartOffsets.indexOf(+opts.startOffset) >= 0 ? +opts.startOffset : 0;
+  var tier = BRAND_PARAMS.budgetTiers[opts.tier] || BRAND_PARAMS.budgetTiers.normal;
+  var base = { kind: kind, days: days, startOffset: offset, tier: tier.key,
+    startDay: day + offset, endDay: day + offset + days - 1, cash: abCash() };
+  if (!k) { base.ok = false; base.reason = '先选一种促销玩法，再定排期和预算。'; return base; }
+  var stores = abEligibleStores().length;
+  if (!stores) { base.ok = false; base.reason = '还没有营业中的门店，促销没地方办。'; return base; }
+  var b = brandPeek();
+  var overlap = b.promos.some(function (x) {
+    return x && x.kind === kind && x.status !== '已取消' &&
+      base.startDay <= x.endDay && base.endDay >= x.startDay;
+  });
+  if (overlap) { base.ok = false; base.reason = '「' + k.name + '」已经排上了，同一玩法别叠着办，客人会看腻。'; return base; }
+  var fatigue = b.promos.some(function (x) {
+    return x && x.kind === kind && x.status === '已结束' &&
+      base.startDay - x.endDay <= BRAND_PARAMS.promoRepeatWindow;
+  }) ? BRAND_PARAMS.promoRepeatFatigue : 1;
+  base.cost = Math.round(k.perStoreDay * stores * days * tier.costMult);
+  base.traffic = abR2(k.traffic * tier.trafficMult * fatigue * 100) / 100;
+  base.fatigue = fatigue;
+  base.stores = stores;
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够办这一场「' + k.name + '」的预算 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+function brandBookPromo(kind, opts) {
+  var pre = brandPromoPreview(kind, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var k = BRAND_PARAMS.promoKinds[kind];
+  if (!abSpend(pre.cost, '促销活动「' + k.name + '」预算（' + pre.days + ' 天，含海报物料与让利预留）')) {
+    return { ok: false, reason: '手头现金不够付这一场的预算 ' + abMoney(pre.cost) + '。' };
+  }
+  var b = brandState();
+  b.seq++;
+  var item = { id: 'bp' + b.seq, kind: kind, name: k.name, tier: pre.tier,
+    startDay: pre.startDay, endDay: pre.endDay, days: pre.days, cost: pre.cost,
+    traffic: pre.traffic, status: '进行中', baseline: brandBaseline(), daily: [], summary: null };
+  b.promos.push(item); _brandTrim(b.promos);
+  brandLog(b, abDay(), '排上「' + k.name + '」：' + abFmtDate(item.startDay) + ' 开始，办 ' + item.days +
+    ' 天，预算 ' + abMoney(item.cost) + ' 已付清。');
+  brandFeed('「' + k.name + '」排上了，' + abFmtDate(item.startDay) + ' 开始办 ' + item.days + ' 天。');
+  brandEmit('promo');
+  return { ok: true, promo: item, cost: pre.cost };
+}
+function brandCancelPromo(id) {
+  var b = brandState();
+  var item = _brandFind(b.promos, id);
+  if (!item || item.status !== '进行中') return { ok: false, reason: '这一场促销已经不在排期里了。' };
+  if (abDay() >= item.startDay) return { ok: false, reason: '这一场已经开办了，预算都花出去了，停不下来。' };
+  item.status = '已取消';
+  /* 还没开办就取消：预算退回八成，海报物料的定金两成不退 */
+  var refund = Math.round(item.cost * 0.8);
+  item.refund = refund;
+  if (refund > 0) brandEarn(refund, '取消促销「' + item.name + '」退回预算（定金两成不退）');
+  brandLog(b, abDay(), '取消了「' + item.name + '」，预算退回 ' + abMoney(refund) + '。');
+  brandEmit('promoCancel');
+  return { ok: true, promo: item, refund: refund };
+}
+
+/* ================= 品牌联名：合作方 / 分成 / 互带客流 ================= */
+function brandCollabPreview(partnerKey, opts) {
+  opts = opts || {};
+  var p = BRAND_PARAMS.collabPartners[partnerKey];
+  var day = abDay();
+  var days = BRAND_PARAMS.collabDays.indexOf(+opts.days) >= 0 ? +opts.days : 14;
+  var base = { partner: partnerKey, days: days, startDay: day, endDay: day + days - 1, cash: abCash() };
+  if (!p) { base.ok = false; base.reason = '先选一家合作方，再谈联名。'; return base; }
+  var b = brandPeek();
+  var active = _brandActive(b.collabs, day);
+  if (active.some(function (x) { return x.partner === partnerKey; })) {
+    base.ok = false; base.reason = '正和「' + p.name + '」联名着呢，等这一轮结束再续。'; return base;
+  }
+  if (active.length >= BRAND_PARAMS.collabMaxActive) {
+    base.ok = false; base.reason = '同时联名的已经有 ' + active.length + ' 家了，再多店里忙不过来、客人也记不住。'; return base;
+  }
+  if (!abEligibleStores().length) { base.ok = false; base.reason = '还没有营业中的门店，联名没地方卖。'; return base; }
+  base.cost = p.fee; base.traffic = p.traffic;
+  base.shareRate = p.shareRate; base.attachRate = p.attachRate;
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够付和「' + p.name + '」联名的合作费 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+function brandSignCollab(partnerKey, opts) {
+  var pre = brandCollabPreview(partnerKey, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var p = BRAND_PARAMS.collabPartners[partnerKey];
+  if (!abSpend(pre.cost, '与「' + p.name + '」联名合作费（' + pre.days + ' 天，联名套餐另按约分成）')) {
+    return { ok: false, reason: '手头现金不够付联名合作费 ' + abMoney(pre.cost) + '。' };
+  }
+  var b = brandState();
+  b.seq++;
+  var item = { id: 'bc' + b.seq, partner: partnerKey, name: p.name, trade: p.trade,
+    startDay: pre.startDay, endDay: pre.endDay, days: pre.days, cost: pre.cost,
+    traffic: p.traffic, attachRate: p.attachRate, shareRate: p.shareRate,
+    sharePaid: 0, shareOwed: 0, status: '进行中', baseline: brandBaseline(), daily: [], summary: null };
+  b.collabs.push(item); _brandTrim(b.collabs);
+  brandImpulse(p.seg, p.segDelta);
+  brandLog(b, abDay(), '和「' + p.name + '」联名 ' + item.days + ' 天，合作费 ' + abMoney(item.cost) +
+    ' 已付，联名套餐卖出的那一份按 ' + Math.round(p.shareRate * 100) + '% 分给对方。');
+  brandFeed('和「' + p.name + '」的联名今天开始，双方的客人互相串门。');
+  brandEmit('collab');
+  return { ok: true, collab: item, cost: pre.cost };
+}
+/* 联名分成日结：按当日门店实账估联名套餐销售额，真扣给对方；
+ * 现金不够先记欠账（不编钱），欠账在后续日子优先补付。 */
+function _brandCollabSettleDay(item, actual) {
+  var due = Math.round((actual.revenue || 0) * item.attachRate * item.shareRate);
+  item.shareDue = (item.shareDue || 0) + due;
+  var owed = (item.shareOwed || 0) + due;
+  if (owed > 0 && abSpend(owed, '联名分成付给「' + item.name + '」（联名套餐销售额的 ' +
+      Math.round(item.shareRate * 100) + '%）')) {
+    item.sharePaid = (item.sharePaid || 0) + owed;
+    item.shareOwed = 0;
+  } else {
+    item.shareOwed = owed;
+  }
+  return due;
+}
+
+/* ================= 明星代言：签约 / 曝光 / 出事联动危机 ================= */
+function brandEndorserPreview(key, opts) {
+  opts = opts || {};
+  var e = BRAND_PARAMS.endorsers[key];
+  var day = abDay();
+  var days = BRAND_PARAMS.endorserDays.indexOf(+opts.days) >= 0 ? +opts.days : 30;
+  var base = { endorser: key, days: days, startDay: day, endDay: day + days - 1, cash: abCash() };
+  if (!e) { base.ok = false; base.reason = '先选一位代言人，再谈签约。'; return base; }
+  var b = brandPeek();
+  var active = _brandActive(b.endorsers, day);
+  if (active.length) {
+    base.ok = false;
+    base.reason = '「' + active[0].name + '」还在代言期里，一次只请一位，免得客人记混。';
+    return base;
+  }
+  if (!abEligibleStores().length) { base.ok = false; base.reason = '还没有营业中的门店，海报没地方挂。'; return base; }
+  base.cost = Math.round(e.fee30 * days / 30);
+  base.traffic = e.traffic;
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够付「' + e.name + '」' + days + ' 天的签约费 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+function brandSignEndorser(key, opts) {
+  var pre = brandEndorserPreview(key, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var e = BRAND_PARAMS.endorsers[key];
+  if (!abSpend(pre.cost, '请「' + e.name + '」代言签约费（' + pre.days + ' 天，出事可解约追回剩余费用八成）')) {
+    return { ok: false, reason: '手头现金不够付签约费 ' + abMoney(pre.cost) + '。' };
+  }
+  var b = brandState();
+  b.seq++;
+  var item = { id: 'be' + b.seq, endorser: key, name: e.name, role: e.role,
+    startDay: pre.startDay, endDay: pre.endDay, days: pre.days, cost: pre.cost,
+    traffic: e.traffic, riskDaily: e.riskDaily, status: '进行中',
+    scandal: false, scandalDay: -1, scandalResolved: false, stoodBy: false,
+    crisisRef: '', baseline: brandBaseline(), daily: [], summary: null };
+  b.endorsers.push(item); _brandTrim(b.endorsers);
+  brandImpulse(e.seg, e.segDelta);
+  brandLog(b, abDay(), '请「' + e.name + '」代言 ' + item.days + ' 天，签约费 ' + abMoney(item.cost) + ' 已付清。');
+  brandFeed('「' + e.name + '」成了行无疆的代言人，海报今天挂进各家店。');
+  brandEmit('endorser');
+  return { ok: true, contract: item, cost: pre.cost };
+}
+/* 代言人出事：牌子蒙尘 + 走危机公关成案（crisis 侧 crisisBrandScandal；
+ * crisis 未拼入时退到 raiseOmen 直调，再不行只记品牌侧状态不崩）。 */
+function brandEndorserScandal(id, opts) {
+  opts = opts || {};
+  var b = brandState();
+  var item = id ? _brandFind(b.endorsers, id)
+    : _brandActive(b.endorsers, abDay())[0];
+  if (!item || item.status !== '进行中' || item.scandal) {
+    return { ok: false, reason: '眼下没有正在代言又出事的人。' };
+  }
+  var day = typeof opts.day === 'number' ? opts.day : abDay();
+  item.scandal = true;
+  item.scandalDay = day;
+  item.scandalResolved = false;
+  var ref = '';
+  try {
+    if (typeof crisisBrandScandal === 'function') {
+      var r = crisisBrandScandal(item.name, { day: day });
+      if (r) ref = r.caseId || r.omenId || '';
+    }
+  } catch (e) {}
+  if (!ref) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.crisis &&
+          typeof GAME.mut.crisis.raiseOmen === 'function') {
+        var stores = abEligibleStores().slice().sort(function (x, y) { return (+y.revenue || 0) - (+x.revenue || 0); });
+        var omen = GAME.mut.crisis.raiseOmen('投诉发酵',
+          { storeId: stores.length ? stores[0].id : null, sub: '代言人风波' });
+        if (omen) ref = omen.id;
+      }
+    } catch (e) {}
+  }
+  item.crisisRef = ref;
+  brandLog(b, day, '代言人「' + item.name + '」出事了，议论一下子起来，店里的海报看着都别扭。');
+  brandFeed('代言人「' + item.name + '」出事了，得尽快拿主意：解约追回费用，还是力挺等风波过去。');
+  brandEmit('scandal');
+  return { ok: true, contract: item, crisisRef: ref };
+}
+function brandTerminateEndorser(id) {
+  var b = brandState();
+  var item = id ? _brandFind(b.endorsers, id) : _brandActive(b.endorsers, abDay())[0];
+  if (!item || item.status !== '进行中') return { ok: false, reason: '没有正在代言的人可解约。' };
+  var day = abDay();
+  var remain = Math.max(0, item.endDay - day + 1);
+  var refund = 0;
+  if (item.scandal) {
+    /* 出事条款：按剩余天数追回签约费八成，真进现金 */
+    refund = Math.round(item.cost * remain / Math.max(1, item.days) * BRAND_PARAMS.terminateRefundRate);
+    if (refund > 0) brandEarn(refund, '代言人「' + item.name + '」出事解约，追回剩余签约费八成');
+    item.status = '已解约';
+  } else {
+    /* 没出事单方解约：费用不退，还要付一成解约金 */
+    var penalty = Math.round(item.cost * 0.1);
+    if (!abSpend(penalty, '单方与代言人「' + item.name + '」解约的解约金')) {
+      return { ok: false, reason: '手头现金不够付解约金 ' + abMoney(penalty) + '，先别解。' };
+    }
+    item.penalty = penalty;
+    item.status = '已解约';
+  }
+  item.endedDay = day;
+  item.refund = refund;
+  item.summary = _brandSummary(item);
+  brandLog(b, day, '和「' + item.name + '」解约了' +
+    (refund ? '，追回 ' + abMoney(refund) + '。' : '，签约费不退。'));
+  brandFeed('「' + item.name + '」的海报撤下来了，代言就此结束。');
+  brandEmit('endorserEnd');
+  return { ok: true, contract: item, refund: refund };
+}
+function brandStandByEndorser(id) {
+  var b = brandState();
+  var item = id ? _brandFind(b.endorsers, id) : _brandActive(b.endorsers, abDay())[0];
+  if (!item || item.status !== '进行中' || !item.scandal) {
+    return { ok: false, reason: '代言人没出事，不用表态力挺。' };
+  }
+  item.stoodBy = true;
+  brandLog(b, abDay(), '决定力挺「' + item.name + '」，等风波过去再看；这段时间客人会少一些。');
+  brandFeed('行无疆表态力挺「' + item.name + '」，风波没过去之前，海报先不撤。');
+  brandEmit('standBy');
+  return { ok: true, contract: item };
+}
+
+/* ================= 新品发布会：接菜品上市 / 媒体到场 / 首周销量 ================= */
+function brandLaunchableDishes() {
+  var out = [];
+  try {
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (!st || !Array.isArray(st.library)) return out;
+    var day = abDay();
+    var b = brandPeek();
+    var done = {};
+    b.launches.forEach(function (x) { if (x && x.status !== '已取消') done[x.dishId] = true; });
+    st.library.forEach(function (d) {
+      if (!d || done[d.id]) return;
+      var trial = st.trials && st.trials[d.id];
+      if (trial && trial.status === '待裁决') {
+        out.push({ dishId: d.id, name: d.name, price: d.price, stage: '试卖待定', onDay: null });
+      } else if (Array.isArray(st.menu) && st.menu.indexOf(d.id) >= 0 &&
+          typeof d.onDay === 'number' && day - d.onDay <= BRAND_PARAMS.launchDishWindow) {
+        out.push({ dishId: d.id, name: d.name, price: d.price, stage: '刚上架', onDay: d.onDay });
+      }
+    });
+  } catch (e) {}
+  return out;
+}
+function brandLaunchPreview(dishId, tierKey, opts) {
+  opts = opts || {};
+  var tier = BRAND_PARAMS.launchTiers[tierKey] || BRAND_PARAMS.launchTiers.media;
+  var day = abDay();
+  var offset = [0, 1, 3].indexOf(+opts.startOffset) >= 0 ? +opts.startOffset : 0;
+  var dish = brandLaunchableDishes().filter(function (d) { return String(d.dishId) === String(dishId); })[0];
+  var base = { dishId: dishId, tier: tier.key, cost: tier.cost, startDay: day + offset,
+    endDay: day + offset + BRAND_PARAMS.launchBoostDays - 1, cash: abCash() };
+  if (!dish) {
+    base.ok = false;
+    base.reason = '这道菜眼下办不了发布会：得是试卖刚过、等着上架的，或上架 ' +
+      BRAND_PARAMS.launchDishWindow + ' 天内趁热的新菜，且没办过发布会。';
+    return base;
+  }
+  base.dishName = dish.name; base.dishStage = dish.stage;
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够办这一场「' + tier.name + '」的 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+function brandScheduleLaunch(dishId, tierKey, opts) {
+  var pre = brandLaunchPreview(dishId, tierKey, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var tier = BRAND_PARAMS.launchTiers[pre.tier];
+  if (!abSpend(pre.cost, '新菜「' + pre.dishName + '」' + tier.name + '费用')) {
+    return { ok: false, reason: '手头现金不够付发布会的 ' + abMoney(pre.cost) + '。' };
+  }
+  var b = brandState();
+  b.seq++;
+  var item = { id: 'bl' + b.seq, dishId: dishId, dishName: pre.dishName, tier: pre.tier,
+    tierName: tier.name, startDay: pre.startDay, endDay: pre.endDay,
+    days: BRAND_PARAMS.launchBoostDays, cost: pre.cost, traffic: tier.traffic,
+    status: '进行中', held: false, mediaCount: 0, launchedDish: false,
+    priceAtLaunch: null, daily: [], dailySales: [], summary: null, baseline: brandBaseline() };
+  b.launches.push(item); _brandTrim(b.launches);
+  brandLog(b, abDay(), '「' + item.dishName + '」的' + tier.name + '定在 ' + abFmtDate(item.startDay) +
+    '，费用 ' + abMoney(item.cost) + ' 已付。');
+  if (item.startDay <= abDay()) _brandHoldLaunch(b, item, abDay());
+  brandEmit('launch');
+  return { ok: true, launch: item, cost: pre.cost };
+}
+/* 发布会当天：试卖待裁决的菜正式上架；媒体到场看场面与媒体关系 */
+function _brandHoldLaunch(b, item, day) {
+  if (item.held || item.status !== '进行中') return false;
+  item.held = true;
+  item.heldDay = day;
+  var tier = BRAND_PARAMS.launchTiers[item.tier] || BRAND_PARAMS.launchTiers.media;
+  try {
+    var st = GAME.state.dishes;
+    var dish = st && Array.isArray(st.library)
+      ? st.library.filter(function (d) { return String(d.id) === String(item.dishId); })[0] : null;
+    if (dish) {
+      item.priceAtLaunch = dish.price;
+      var onMenu = Array.isArray(st.menu) && st.menu.indexOf(dish.id) >= 0;
+      if (!onMenu && GAME.mut && GAME.mut.dishes) {
+        var launched = null;
+        var trial = st.trials && st.trials[dish.id];
+        if (trial && trial.status === '待裁决' && typeof GAME.mut.dishes.trialDecide === 'function') {
+          if (GAME.mut.dishes.trialDecide(dish.id, 'launch')) launched = dish;
+        } else if (typeof GAME.mut.dishes.launch === 'function') {
+          launched = GAME.mut.dishes.launch(dish.id);
+        }
+        item.launchedDish = !!launched;
+        if (!launched) item.traffic = abR2(item.traffic * 0.5 * 100) / 100; // 没能上架，声势先打对折
+      } else {
+        item.launchedDish = onMenu;
+      }
+    }
+  } catch (e) {}
+  var rel = brandMediaRelation();
+  var relBonus = rel >= 65 ? 3 : rel >= 45 ? 1 : rel <= 30 ? -2 : 0;
+  var jitter = Math.floor(brandSeedRand(day, 'launchMedia|' + item.id) * 3);
+  item.mediaCount = Math.max(0, tier.mediaBase + relBonus + jitter - 1);
+  brandImpulse('family', tier.segDelta);
+  brandImpulse('student', Math.max(1, tier.segDelta - 1));
+  brandLog(b, day, '「' + item.dishName + '」' + item.tierName + '办完了，来了 ' + item.mediaCount +
+    ' 家媒体和探店博主' + (item.launchedDish ? '，新菜正式上架开卖。' : '。'));
+  brandFeed('「' + item.dishName + '」发布会办完了，' + item.mediaCount + ' 家媒体到场，首周趁热卖。');
+  return true;
+}
+function brandCancelLaunch(id) {
+  var b = brandState();
+  var item = _brandFind(b.launches, id);
+  if (!item || item.status !== '进行中' || item.held) {
+    return { ok: false, reason: '这一场发布会已经办了或不在排期里，取消不了。' };
+  }
+  item.status = '已取消';
+  var refund = Math.round(item.cost * (1 - BRAND_PARAMS.launchCancelKeepRate));
+  item.refund = refund;
+  if (refund > 0) brandEarn(refund, '取消「' + item.dishName + '」发布会退回费用（场地定金三成不退）');
+  brandLog(b, abDay(), '取消了「' + item.dishName + '」发布会，退回 ' + abMoney(refund) + '。');
+  brandEmit('launchCancel');
+  return { ok: true, launch: item, refund: refund };
+}
+/* 首周销量：按菜品逐日销量记录（dish.hist）真记，缺口逐日补齐 */
+function _brandLaunchSales(item) {
+  try {
+    var st = GAME.state.dishes;
+    var dish = st && Array.isArray(st.library)
+      ? st.library.filter(function (d) { return String(d.id) === String(item.dishId); })[0] : null;
+    if (!dish || !Array.isArray(dish.hist)) return;
+    if (!Array.isArray(item.dailySales)) item.dailySales = [];
+    dish.hist.forEach(function (h) {
+      if (!h || h.day < item.startDay || h.day > item.endDay) return;
+      if (item.dailySales.some(function (x) { return x.day === h.day; })) return;
+      item.dailySales.push({ day: h.day, sold: h.sold || 0 });
+    });
+    item.dailySales.sort(function (x, y) { return x.day - y.day; });
+  } catch (e) {}
+}
+
+/* ================= 媒体宣传：渠道投放 / 疲劳 ================= */
+function brandMediaPreview(channelKey, opts) {
+  opts = opts || {};
+  var ch = BRAND_PARAMS.mediaChannels[channelKey];
+  var day = abDay();
+  var days = BRAND_PARAMS.mediaDays.indexOf(+opts.days) >= 0 ? +opts.days : 7;
+  var base = { channel: channelKey, days: days, startDay: day, endDay: day + days - 1, cash: abCash() };
+  if (!ch) { base.ok = false; base.reason = '先选一个投放渠道，再定投几天。'; return base; }
+  var b = brandPeek();
+  if (_brandActive(b.media, day).some(function (x) { return x.channel === channelKey; })) {
+    base.ok = false; base.reason = '「' + ch.name + '」正在投着呢，同一渠道别叠着投。'; return base;
+  }
+  if (!abEligibleStores().length) { base.ok = false; base.reason = '还没有营业中的门店，宣传了也没地方去。'; return base; }
+  var recent = b.media.filter(function (x) {
+    return x && x.channel === channelKey && x.status === '已结束' &&
+      day - x.endDay <= BRAND_PARAMS.mediaFatigueWindow;
+  }).length;
+  var fatigue = Math.max(BRAND_PARAMS.mediaFatigueFloor, Math.pow(BRAND_PARAMS.mediaFatigueMult, recent));
+  base.cost = ch.perDay * days;
+  base.traffic = abR2(ch.traffic * fatigue * 10000) / 10000;
+  base.fatigue = fatigue;
+  if (base.cash < base.cost) {
+    base.ok = false;
+    base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
+      '，不够在「' + ch.name + '」投 ' + days + ' 天的 ' + abMoney(base.cost) + '。';
+    return base;
+  }
+  base.ok = true; base.reason = '';
+  return base;
+}
+function brandBuyMedia(channelKey, opts) {
+  var pre = brandMediaPreview(channelKey, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var ch = BRAND_PARAMS.mediaChannels[channelKey];
+  if (!abSpend(pre.cost, '在「' + ch.name + '」投放宣传 ' + pre.days + ' 天')) {
+    return { ok: false, reason: '手头现金不够付投放的 ' + abMoney(pre.cost) + '。' };
+  }
+  var b = brandState();
+  b.seq++;
+  var item = { id: 'bm' + b.seq, channel: channelKey, name: ch.name,
+    startDay: pre.startDay, endDay: pre.endDay, days: pre.days, cost: pre.cost,
+    traffic: pre.traffic, status: '进行中', baseline: brandBaseline(), daily: [], summary: null };
+  b.media.push(item); _brandTrim(b.media);
+  brandImpulse(ch.seg, ch.segDelta);
+  if (ch.relation) {
+    try { if (typeof crisisMediaRelationDelta === 'function') crisisMediaRelationDelta(ch.relation); } catch (e) {}
+  }
+  brandLog(b, abDay(), '在「' + ch.name + '」投了 ' + item.days + ' 天宣传，花了 ' + abMoney(item.cost) + '。');
+  brandFeed('「' + ch.name + '」的宣传今天开始投，投 ' + item.days + ' 天。');
+  brandEmit('media');
+  return { ok: true, media: item, cost: pre.cost };
+}
+
+/* ================= 风波里的营销：暂停止损 / 灭火 / 转机放大 ================= */
+function brandPauseAll() {
+  var b = brandState();
+  if (b.pausedAll) return { ok: false, reason: '推广已经暂停着了。' };
+  b.pausedAll = true;
+  b.pausedDay = abDay();
+  brandLog(b, abDay(), '推广先全停了：促销、联名、代言海报和投放都暂停，已花的钱不退，先把风波熬过去。');
+  brandFeed('推广先暂停了，风波期间不大张旗鼓。');
+  brandEmit('pause');
+  return { ok: true };
+}
+function brandResumeAll() {
+  var b = brandState();
+  if (!b.pausedAll) return { ok: false, reason: '推广没暂停，不用恢复。' };
+  b.pausedAll = false;
+  brandLog(b, abDay(), '推广恢复了，还在期内的活动接着跑。');
+  brandFeed('推广恢复了。');
+  brandEmit('resume');
+  return { ok: true };
+}
+/* 灭火：花钱请媒体把整改说清楚，议论降温走 crisis 侧同一本账 */
+function brandCrisisDampen(caseId, tierKey) {
+  var tier = BRAND_PARAMS.dampenTiers[tierKey] || BRAND_PARAMS.dampenTiers.brief;
+  var cases = brandActiveCrises();
+  var c = caseId ? cases.filter(function (x) { return String(x.id) === String(caseId); })[0] : cases[0];
+  if (!c) return { ok: false, reason: '眼下没有正在传开的风波，不用花这个钱。' };
+  if (abCash() < tier.cost) {
+    return { ok: false, reason: '手头现金 ' + abMoney(abCash()) + '，还差 ' + abMoney(tier.cost - abCash()) +
+      '，不够「' + tier.name + '」的 ' + abMoney(tier.cost) + '。' };
+  }
+  if (!abSpend(tier.cost, tier.name + '（' + (c.sub || c.kind) + '）')) {
+    return { ok: false, reason: '手头现金不够付灭火的 ' + abMoney(tier.cost) + '。' };
+  }
+  var done = null;
+  try {
+    if (typeof crisisMarketingDampen === 'function') done = crisisMarketingDampen(c.id, tier.key);
+  } catch (e) {}
+  if (!done) { // crisis 未拼入时的兜底：直接给案子降温，不崩、不编账
+    c.heat = Math.max(0, (c.heat || 0) - (tier.key === 'full' ? 18 : 10));
+    c.mktDampenUntil = abDay() + 3;
+    done = { ok: true, heat: c.heat };
+  }
+  var b = brandState();
+  brandLog(b, abDay(), tier.name + '，花了 ' + abMoney(tier.cost) + '，议论开始降温。');
+  brandFeed('媒体把整改说清楚了，议论在降温。');
+  brandEmit('dampen');
+  return { ok: true, cost: tier.cost, caseId: c.id, result: done };
+}
+/* 转机放大：风波平息 14 天内趁势宣传，口碑与来客一起回补 */
+function brandRecoveryBoost() {
+  var day = abDay();
+  var recent = null;
+  try {
+    var c = GAME.state.crisis;
+    if (c && Array.isArray(c.active)) {
+      c.active.forEach(function (x) {
+        if (x && x.state !== '进行中' && typeof x.closedDay === 'number' &&
+            day - x.closedDay <= 14 && (!recent || x.closedDay > recent.closedDay)) recent = x;
+      });
+    }
+  } catch (e) {}
+  if (!recent) return { ok: false, reason: '最近没有刚平息的风波，这笔宣传先省着。' };
+  var b = brandPeek();
+  if (b.media.some(function (x) { return x && x.channel === 'recovery' && x.status === '进行中'; })) {
+    return { ok: false, reason: '转机宣传正在投着呢，先看这一轮的效果。' };
+  }
+  var cost = BRAND_PARAMS.recoveryCost;
+  if (abCash() < cost) {
+    return { ok: false, reason: '手头现金 ' + abMoney(abCash()) + '，还差 ' + abMoney(cost - abCash()) +
+      '，不够趁势宣传的 ' + abMoney(cost) + '。' };
+  }
+  if (!abSpend(cost, '风波平息后趁势宣传转机（请媒体回访整改后的门店）')) {
+    return { ok: false, reason: '手头现金不够付这笔宣传的 ' + abMoney(cost) + '。' };
+  }
+  var st = brandState();
+  st.seq++;
+  var item = { id: 'bm' + st.seq, channel: 'recovery', name: '转机宣传',
+    startDay: day, endDay: day + BRAND_PARAMS.recoveryDays - 1,
+    days: BRAND_PARAMS.recoveryDays, cost: cost, traffic: BRAND_PARAMS.recoveryTraffic,
+    status: '进行中', baseline: brandBaseline(), daily: [], summary: null };
+  st.media.push(item); _brandTrim(st.media);
+  brandImpulse('family', 2);
+  brandImpulse('office', 1);
+  try { if (typeof crisisMediaRelationDelta === 'function') crisisMediaRelationDelta(3); } catch (e) {}
+  brandLog(st, day, '风波平息，趁势请媒体回访整改后的门店，花了 ' + abMoney(cost) + '。');
+  brandFeed('整改后的门店请媒体回来看了，转机的消息传开。');
+  brandEmit('recovery');
+  return { ok: true, media: item, cost: cost };
+}
+
+/* ================= 日推进：记账 / 分成 / 到期 / 代言风险 ================= */
+function _brandExpire(b, item, day, label) {
+  if (!item || item.status !== '进行中' || day <= item.endDay) return false;
+  item.status = '已结束';
+  item.summary = _brandSummary(item);
+  if (item.channel || item.partner || item.kind || item.endorser || item.dishId) {
+    var s = item.summary;
+    brandLog(b, day, label + '结束了：期间卖了 ' + abMoney(s.revenue) +
+      '，比开办前账面' + (s.revenueChange >= 0 ? '多 ' : '少 ') + abMoney(Math.abs(s.revenueChange)) +
+      '，一共花了 ' + abMoney(item.cost + (item.sharePaid || 0)) + '。');
+  }
+  return true;
+}
+function brandDayTick(day) {
+  if (!brandHasState()) return null; // 没做过活动：零变化
+  var b = brandState();
+  if (typeof day !== 'number') day = abDay();
+  if (day <= b._day) return b;
+  var from = b._day;
+  b._day = day;
+  for (var d = from + 1; d <= day; d++) {
+    var ended = d - 1; // 刚结束的那一天记实账
+    [b.promos, b.collabs, b.endorsers, b.launches, b.media].forEach(function (list) {
+      list.forEach(function (item) {
+        if (!item || item.status !== '进行中') return;
+        var actual = _brandRecordActual(item, ended);
+        if (actual && item.partner) _brandCollabSettleDay(item, actual);
+        if (item.dishId) _brandLaunchSales(item);
+      });
+    });
+    /* 联名欠账补付与收摊判定 */
+    b.collabs.forEach(function (item) {
+      if (!item || item.status !== '进行中') return;
+      if ((item.shareOwed || 0) > 0 &&
+          abSpend(item.shareOwed, '补付联名分成给「' + item.name + '」')) {
+        item.sharePaid = (item.sharePaid || 0) + item.shareOwed;
+        item.shareOwed = 0;
+      }
+      if ((item.shareOwed || 0) > BRAND_PARAMS.collabOwedLimit) {
+        item.status = '已结束';
+        item.endedEarly = '分成欠账太多，对方提前收摊';
+        item.summary = _brandSummary(item);
+        brandLog(b, d, '和「' + item.name + '」的联名提前收摊了：分成欠了 ' +
+          abMoney(item.shareOwed) + ' 没付上，对方不干了。');
+        brandFeed('「' + item.name + '」联名提前收摊，分成欠账得尽快结清。');
+      }
+    });
+    /* 发布会到期日开办 */
+    b.launches.forEach(function (item) {
+      if (item && item.status === '进行中' && !item.held && d >= item.startDay) {
+        _brandHoldLaunch(b, item, d);
+      }
+    });
+    /* 代言人出事判定（种子定：日 + 合同 id，快进与逐日一致） */
+    b.endorsers.forEach(function (item) {
+      if (!item || item.status !== '进行中' || item.scandal) return;
+      if (d < item.startDay || d > item.endDay) return;
+      if (brandSeedRand(d, 'scandal|' + item.id) < (item.riskDaily || 0)) {
+        try { brandEndorserScandal(item.id, { day: d }); } catch (e) {}
+      }
+    });
+    /* 代言风波了结：危机案结了/苗头消了，牌子不再蒙尘 */
+    b.endorsers.forEach(function (item) {
+      if (!item || !item.scandal || item.scandalResolved || item.status !== '进行中') return;
+      var still = false;
+      try {
+        var c = GAME.state.crisis;
+        if (c) {
+          still = (c.active || []).some(function (x) {
+            return x && x.state === '进行中' && x.sub === '代言人风波';
+          }) || (c.omens || []).some(function (x) {
+            return x && !x.resolved && x.sub === '代言人风波';
+          });
+        }
+      } catch (e) {}
+      if (!still && d > item.scandalDay) {
+        item.scandalResolved = true;
+        brandImpulse('family', 1);
+        brandLog(b, d, '「' + item.name + '」的风波过去了，海报不用撤，客人慢慢回来。');
+        brandFeed('代言人的风波过去了，店里恢复如常。');
+      }
+    });
+    /* 到期收尾对账 */
+    b.promos.forEach(function (x) { _brandExpire(b, x, d, '「' + x.name + '」促销'); });
+    b.collabs.forEach(function (x) { _brandExpire(b, x, d, '和「' + x.name + '」的联名'); });
+    b.media.forEach(function (x) { _brandExpire(b, x, d, '「' + x.name + '」宣传'); });
+    b.launches.forEach(function (x) {
+      if (_brandExpire(b, x, d, '「' + x.dishName + '」发布会首周')) {
+        _brandLaunchSales(x);
+        var sold = (x.dailySales || []).reduce(function (n, s) { return n + (s.sold || 0); }, 0);
+        x.firstWeekSold = sold;
+        brandLog(b, d, '「' + x.dishName + '」首周卖出 ' + sold + ' 份' +
+          (x.priceAtLaunch ? '，按售价约 ' + abMoney(sold * x.priceAtLaunch) : '') + '。');
+      }
+    });
+    b.endorsers.forEach(function (x) { _brandExpire(b, x, d, '「' + x.name + '」代言'); });
+  }
+  return b;
+}
+
+/* ================= 读口 ================= */
+function brandView() {
+  var day = abDay();
+  var b = brandPeek();
+  function pub(list) {
+    return list.map(function (x) {
+      var copy = {};
+      Object.keys(x).forEach(function (k) { if (k !== 'daily') copy[k] = x[k]; });
+      copy.totals = _brandTotals(x);
+      copy.active = x.status === '进行中' && day >= x.startDay && day <= x.endDay;
+      copy.daysLeft = x.status === '进行中' ? Math.max(0, x.endDay - day + 1) : 0;
+      return copy;
+    });
+  }
+  return {
+    day: day, pausedAll: b.pausedAll, crisisLevel: brandCrisisLevel(),
+    trafficFactor: brandTrafficFactor(null, day),
+    promos: pub(b.promos), collabs: pub(b.collabs), endorsers: pub(b.endorsers),
+    launches: pub(b.launches), media: pub(b.media), log: b.log.slice(0, 12),
+    launchable: brandLaunchableDishes(),
+  };
+}
+
+/* ================= 界面：品牌营销中心下半页 =================
+ * 文案只写店里世界的事：办什么、花多少、管几天、客人会怎么变；
+ * 不贴内部计量、不列功能清单。按钮 data-brand-act 分发，金额先预检
+ * 再确认。 */
+function _brandBtn(act, arg, label, hot) {
+  return '<button class="actBtn' + (hot ? '' : ' blue') + '" data-brand-act="' + act + '"' +
+    (arg ? ' data-brand-arg="' + abEsc(arg) + '"' : '') + ' style="margin:4px 6px 0 0">' + label + '</button>';
+}
+function _brandItemLine(x, extra) {
+  var day = abDay();
+  var state = x.status === '进行中'
+    ? (day < x.startDay ? abFmtDate(x.startDay) + ' 开始' : '还剩 ' + Math.max(0, x.endDay - day + 1) + ' 天')
+    : x.status;
+  var t = _brandTotals(x);
+  return '<div style="font-size:12.5px;line-height:1.8">· ' + abEsc(x.name || x.dishName || '') +
+    '（' + state + '，花了 ' + abMoney(x.cost + (x.sharePaid || 0)) +
+    (t.days ? '，已记 ' + t.days + ' 天账、卖了 ' + abMoney(t.revenue) : '') + '）' + (extra || '') + '</div>';
+}
+function brandCenterHTML() {
+  var day = abDay();
+  var b = brandPeek();
+  var cash = abCash();
+  var h = '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:12px">';
+  h += '<h4>把牌子做响一点</h4>';
+  h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">手头现金 ' + abMoney(cash) +
+    '。促销、联名、代言、发布会和投放都花真钱，客人也是真多真少，账记在下面。</div>';
+  /* 风波提示 */
+  var cases = brandActiveCrises();
+  if (cases.length) {
+    var c = cases[0];
+    h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;line-height:1.8;margin-top:8px">' +
+      '眼下有风波没过去（' + abEsc(c.sub || c.kind) + '）。推广不停，议论会更热；' +
+      '先暂停推广能止损，请媒体把整改说清楚能降温。</div>';
+    h += '<div>' +
+      (b.pausedAll ? _brandBtn('resume', '', '恢复推广', true)
+        : _brandBtn('pause', '', '先暂停推广止损', true)) +
+      _brandBtn('dampen', 'brief', '请媒体把整改说清楚，花' + abMoney(BRAND_PARAMS.dampenTiers.brief.cost)) +
+      _brandBtn('dampen', 'full', '开说明会请媒体进后厨看，花' + abMoney(BRAND_PARAMS.dampenTiers.full.cost)) +
+      '</div>';
+  } else if (b.pausedAll) {
+    h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:8px">推广暂停着，还在期内的活动不招客。</div>' +
+      '<div>' + _brandBtn('resume', '', '恢复推广', true) + '</div>';
+  }
+  /* 促销 */
+  h += '<div style="font-size:13px;font-weight:900;margin-top:14px">促销活动</div>';
+  Object.keys(BRAND_PARAMS.promoKinds).forEach(function (key) {
+    var k = BRAND_PARAMS.promoKinds[key];
+    var pre = brandPromoPreview(key, { days: 7, startOffset: 0, tier: 'normal' });
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + k.name + '</b>：' + k.desc + '。' +
+      (pre.ok ? '今天起办 7 天预算约 ' + abMoney(pre.cost) + '（含让利预留）。' : abEsc(pre.reason)) + '</div>';
+    if (pre.ok) {
+      h += '<div>' + _brandBtn('promo', key + '|7|0|normal', '今天开始办 7 天，花' + abMoney(pre.cost), true) +
+        _brandBtn('promo', key + '|3|1|lean', '明天起省着办 3 天') +
+        _brandBtn('promo', key + '|14|3|big', '3 天后大办 14 天') + '</div>';
+    }
+  });
+  b.promos.filter(function (x) { return x.status === '进行中'; }).forEach(function (x) {
+    h += _brandItemLine(x, day < x.startDay ? _brandBtn('cancelPromo', x.id, '取消退八成') : '');
+  });
+  /* 联名 */
+  h += '<div style="font-size:13px;font-weight:900;margin-top:14px">品牌联名</div>';
+  Object.keys(BRAND_PARAMS.collabPartners).forEach(function (key) {
+    var p = BRAND_PARAMS.collabPartners[key];
+    var pre = brandCollabPreview(key, { days: 14 });
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + p.name + '</b>（' + p.trade + '）：' + p.desc +
+      '。合作费 ' + abMoney(p.fee) + ' 管 14 天，联名套餐卖出的那一份分给对方 ' +
+      Math.round(p.shareRate * 100) + '%。' + (pre.ok ? '' : abEsc(pre.reason)) + '</div>';
+    if (pre.ok) h += '<div>' + _brandBtn('collab', key + '|14', '和' + p.name + '联名 14 天', true) +
+      _brandBtn('collab', key + '|30', '联名 30 天') + '</div>';
+  });
+  b.collabs.filter(function (x) { return x.status === '进行中'; }).forEach(function (x) {
+    h += _brandItemLine(x, (x.shareOwed || 0) > 0
+      ? ' <span style="color:#FF9D9D;font-weight:800">分成欠着 ' + abMoney(x.shareOwed) + ' 没付上</span>' : '');
+  });
+  /* 代言 */
+  h += '<div style="font-size:13px;font-weight:900;margin-top:14px">请人代言</div>';
+  var activeEndorser = _brandActive(b.endorsers, day)[0];
+  if (activeEndorser) {
+    var x = activeEndorser;
+    h += _brandItemLine(x, '');
+    if (x.scandal && !x.scandalResolved) {
+      h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;line-height:1.8">' +
+        '「' + abEsc(x.name) + '」出事了，客人少了，议论还在。解约能追回剩余签约费八成；力挺就等风波过去。</div>' +
+        '<div>' + _brandBtn('terminate', x.id, '解约追回费用', true) +
+        (x.stoodBy ? '' : _brandBtn('standby', x.id, '力挺等风波过去')) + '</div>';
+    }
+  } else {
+    Object.keys(BRAND_PARAMS.endorsers).forEach(function (key) {
+      var e = BRAND_PARAMS.endorsers[key];
+      var pre = brandEndorserPreview(key, { days: 30 });
+      h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + e.name + '</b>（' + e.role + '）：' +
+        e.desc + '。30 天签约费 ' + abMoney(e.fee30) + '；' + e.riskLabel +
+        '。出事可解约追回剩余费用八成。' + (pre.ok ? '' : abEsc(pre.reason)) + '</div>';
+      if (pre.ok) h += '<div>' + _brandBtn('endorser', key + '|30', '请' + e.name + '代言 30 天', true) +
+        _brandBtn('endorser', key + '|90', '代言 90 天') + '</div>';
+    });
+  }
+  /* 发布会 */
+  h += '<div style="font-size:13px;font-weight:900;margin-top:14px">新品发布会</div>';
+  var launchable = brandLaunchableDishes();
+  if (!launchable.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">眼下没有刚上市的新菜。等新菜试卖过关或刚上架，趁热来办发布会。</div>';
+  } else {
+    launchable.forEach(function (d) {
+      h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + abEsc(d.name) + '</b>（' +
+        d.stage + '，售价 ' + abMoney(d.price) + '）</div><div>';
+      Object.keys(BRAND_PARAMS.launchTiers).forEach(function (tk, i) {
+        var t = BRAND_PARAMS.launchTiers[tk];
+        h += _brandBtn('launch', d.dishId + '|' + tk, t.name + '，花' + abMoney(t.cost), i === 1);
+      });
+      h += '</div>';
+    });
+  }
+  b.launches.filter(function (x) { return x.status === '进行中'; }).forEach(function (x) {
+    var sold = (x.dailySales || []).reduce(function (n, s) { return n + (s.sold || 0); }, 0);
+    h += _brandItemLine(x, x.held
+      ? '，来了 ' + x.mediaCount + ' 家媒体，首周已卖 ' + sold + ' 份'
+      : _brandBtn('cancelLaunch', x.id, '取消退七成'));
+  });
+  /* 媒体投放 */
+  h += '<div style="font-size:13px;font-weight:900;margin-top:14px">媒体宣传</div>';
+  Object.keys(BRAND_PARAMS.mediaChannels).forEach(function (key) {
+    var ch = BRAND_PARAMS.mediaChannels[key];
+    var pre = brandMediaPreview(key, { days: 7 });
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + ch.name + '</b>：' + ch.desc +
+      '。投 7 天 ' + abMoney(ch.perDay * 7) + '。' + (pre.ok ? '' : abEsc(pre.reason)) + '</div>';
+    if (pre.ok) h += '<div>' + _brandBtn('media', key + '|7', '在' + ch.name + '投 7 天', true) +
+      _brandBtn('media', key + '|14', '投 14 天') + '</div>';
+  });
+  b.media.filter(function (x) { return x.status === '进行中'; }).forEach(function (x) {
+    h += _brandItemLine(x, '');
+  });
+  /* 最近账目 */
+  if (b.log.length) {
+    h += '<div style="font-size:13px;font-weight:900;margin-top:14px">最近的品牌账</div>' +
+      b.log.slice(0, 6).map(function (e) {
+        return '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' +
+          abFmtDate(e.day) + ' ' + abEsc(e.text) + '</div>';
+      }).join('');
+  }
+  h += '<div id="brandMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:10px"></div></div>';
+  return h;
+}
+function brandBindCenter(el, rerender) {
+  if (!el || typeof el.querySelectorAll !== 'function') return;
+  function say(text, bad) {
+    var m = el.querySelector('#brandMsg');
+    if (m) { if (m.style) m.style.color = bad ? '#FF9D9D' : '#7BC98F'; m.textContent = text; }
+  }
+  function refresh(text, bad) {
+    if (typeof rerender === 'function') rerender();
+    else abRenderCenter(el, rerender);
+    if (text) say(text, bad);
+  }
+  function confirmDo(text) {
+    try {
+      if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text);
+    } catch (e) {}
+    return true;
+  }
+  el.querySelectorAll('[data-brand-act]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var act = btn.dataset.brandAct;
+      var arg = btn.dataset.brandArg || '';
+      var parts = arg.split('|');
+      var r = null;
+      if (act === 'promo') {
+        var pre = brandPromoPreview(parts[0], { days: +parts[1], startOffset: +parts[2], tier: parts[3] });
+        if (!pre.ok) { say(pre.reason, true); return; }
+        if (!confirmDo('办「' + BRAND_PARAMS.promoKinds[parts[0]].name + '」' + pre.days + ' 天，预算 ' +
+          abMoney(pre.cost) + ' 现在付清（含让利预留，之后不再另扣）？')) return;
+        r = brandBookPromo(parts[0], { days: +parts[1], startOffset: +parts[2], tier: parts[3] });
+      } else if (act === 'cancelPromo') {
+        if (!confirmDo('取消这一场促销？预算退回八成，定金两成不退。')) return;
+        r = brandCancelPromo(arg);
+      } else if (act === 'collab') {
+        var cp = brandCollabPreview(parts[0], { days: +parts[1] });
+        if (!cp.ok) { say(cp.reason, true); return; }
+        if (!confirmDo('和「' + BRAND_PARAMS.collabPartners[parts[0]].name + '」联名 ' + cp.days +
+          ' 天，合作费 ' + abMoney(cp.cost) + ' 现在付，联名套餐另按约分成？')) return;
+        r = brandSignCollab(parts[0], { days: +parts[1] });
+      } else if (act === 'endorser') {
+        var ep = brandEndorserPreview(parts[0], { days: +parts[1] });
+        if (!ep.ok) { say(ep.reason, true); return; }
+        if (!confirmDo('请「' + BRAND_PARAMS.endorsers[parts[0]].name + '」代言 ' + ep.days +
+          ' 天，签约费 ' + abMoney(ep.cost) + ' 现在付清？出事可解约追回剩余费用八成。')) return;
+        r = brandSignEndorser(parts[0], { days: +parts[1] });
+      } else if (act === 'terminate') {
+        if (!confirmDo('和代言人解约？出事解约追回剩余签约费八成，海报立刻撤下。')) return;
+        r = brandTerminateEndorser(arg);
+      } else if (act === 'standby') {
+        r = brandStandByEndorser(arg);
+      } else if (act === 'launch') {
+        var lp = brandLaunchPreview(parts[0], parts[1], {});
+        if (!lp.ok) { say(lp.reason, true); return; }
+        if (!confirmDo('给「' + lp.dishName + '」办' + BRAND_PARAMS.launchTiers[parts[1]].name +
+          '，花 ' + abMoney(lp.cost) + '，今天就办？')) return;
+        r = brandScheduleLaunch(parts[0], parts[1], {});
+      } else if (act === 'cancelLaunch') {
+        if (!confirmDo('取消这一场发布会？费用退回七成，场地定金三成不退。')) return;
+        r = brandCancelLaunch(arg);
+      } else if (act === 'media') {
+        var mp = brandMediaPreview(parts[0], { days: +parts[1] });
+        if (!mp.ok) { say(mp.reason, true); return; }
+        if (!confirmDo('在「' + BRAND_PARAMS.mediaChannels[parts[0]].name + '」投 ' + mp.days +
+          ' 天，花 ' + abMoney(mp.cost) + ' 现在付清？')) return;
+        r = brandBuyMedia(parts[0], { days: +parts[1] });
+      } else if (act === 'pause') {
+        if (!confirmDo('先暂停全部推广？已花的钱不退，还在期内的活动暂停招客，风波过去可恢复。')) return;
+        r = brandPauseAll();
+      } else if (act === 'resume') {
+        r = brandResumeAll();
+      } else if (act === 'dampen') {
+        var tier = BRAND_PARAMS.dampenTiers[arg] || BRAND_PARAMS.dampenTiers.brief;
+        if (!confirmDo(tier.name + '，花 ' + abMoney(tier.cost) + ' 现在付清？')) return;
+        r = brandCrisisDampen(null, arg);
+      }
+      if (r && r.ok) refresh('办妥了，账记在下面。');
+      else if (r) say(r.reason || '没能办成。', true);
+    });
+  });
+}
+/* 品牌营销中心页 = 对照实验（上）+ 品牌活动（下），入口不变 */
+function abCenterHTML() {
+  return abExperimentHTML() + brandCenterHTML();
+}
+function abBindCenter(el, rerender) {
+  abBindExperiment(el, rerender);
+  brandBindCenter(el, rerender);
+}
+
+/* ================= 注册 GAME.sel / GAME.mut（品牌） ================= */
+function brandInstall() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME) return false;
+    if (GAME.sel && !GAME.sel.brandMkt) {
+      GAME.sel.brandMkt = brandView;
+      GAME.sel.brandTrafficFactor = brandTrafficFactor;
+    }
+    if (GAME.mut && !GAME.mut.brand) {
+      GAME.mut.brand = {
+        state: brandState, view: brandView, dayTick: brandDayTick, restore: brandRestore,
+        trafficFactor: brandTrafficFactor,
+        promoPreview: brandPromoPreview, bookPromo: brandBookPromo, cancelPromo: brandCancelPromo,
+        collabPreview: brandCollabPreview, signCollab: brandSignCollab,
+        endorserPreview: brandEndorserPreview, signEndorser: brandSignEndorser,
+        scandal: brandEndorserScandal, terminateEndorser: brandTerminateEndorser,
+        standByEndorser: brandStandByEndorser,
+        launchable: brandLaunchableDishes, launchPreview: brandLaunchPreview,
+        scheduleLaunch: brandScheduleLaunch, cancelLaunch: brandCancelLaunch,
+        mediaPreview: brandMediaPreview, buyMedia: brandBuyMedia,
+        pauseAll: brandPauseAll, resumeAll: brandResumeAll,
+        crisisDampen: brandCrisisDampen, recoveryBoost: brandRecoveryBoost,
+      };
+    }
+    return true;
+  } catch (e) { return false; }
+}
+brandInstall();
 
 ABTEST_READY = true; // 本文件全部执行完，常量与函数都已就位
