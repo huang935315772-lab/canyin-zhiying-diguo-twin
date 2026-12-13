@@ -562,3 +562,191 @@ try {
     EMP3UI.talentDeepBind = emp3TalentDeepBind;
   }
 } catch (e) {}
+
+/* ================= 人力深化二期界面（v2.49）：薪酬带宽 / 绩效校准会 / 关键人才保留 =================
+ * 接进现有员工/人才页面：集成组在人力资源中心页签里、talentDeepHTML
+ * 之后插入 EMP3UI.hrV249HTML() 并调 EMP3UI.hrV249Bind(B, 重渲染回调)。
+ * 只读总览拼卡片，按钮走 GAME.mut.hrV249 的真实动作；文案只写谁、
+ * 多少钱、几天、什么影响。没有数据时写空态话，不编数字。 */
+function _e3uHrOverview() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.hrV249Overview === 'function')
+      return GAME.sel.hrV249Overview();
+  } catch (e) {}
+  try { if (typeof hrV249Overview === 'function') return hrV249Overview(); } catch (e2) {}
+  return null;
+}
+function emp3HrV249HTML() {
+  var o = _e3uHrOverview();
+  if (!o) return '';
+  var h = '';
+  var inp = 'background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px';
+  var note = 'font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8';
+  /* ---- 薪酬带宽 ---- */
+  var b = o.bands, t = b.totals;
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>薪酬带宽</h4>';
+  if (!t.n) {
+    h += '<div style="' + note + '">名册里还没有人，带宽先放着。</div>';
+  } else {
+    h += '<div style="' + note + '">' + (b.adopted
+      ? '带宽已经定下。下面是每个人月薪落在哪儿：低于下限的容易被同行开价带走，超过上限的要么冻结、要么往回收。'
+      : '下面是建议的带宽，还没定下。先看清谁的月薪低于下限、谁超过上限，觉得合适再采用，采用之前一分钱不动。') + '</div>';
+    h += '<div class="kvR"><span>低于下限 / 带宽内 / 超过上限</span><b>' + t.below + ' 人 / ' + t.inBand + ' 人 / ' + t.above + ' 人</b></div>';
+    h += '<div class="kvR"><span>低于下限的人补到下限</span><b>每月多花 ' + _e3uTdMoney(t.monthlyToMinYuan) + '</b></div>';
+    h += '<div class="kvR"><span>按绩效建议调（绩效好的往中位靠）</span><b>每月多花 ' + _e3uTdMoney(t.monthlyToSuggestedYuan) + '</b></div>';
+    if (t.above) h += '<div class="kvR"><span>超过上限的部分</span><b>每月多付 ' + _e3uTdMoney(t.aboveExcessMonthlyYuan) + '</b></div>';
+    b.rows.forEach(function (r) {
+      h += '<div class="kvR"><span>' + _e3uEsc(r.level) + '（' + r.n + ' 人）</span><b>下限 ' + _e3uTdMoney(r.band.min) +
+        ' · 中位 ' + _e3uTdMoney(r.band.mid) + ' · 上限 ' + _e3uTdMoney(r.band.max) +
+        ' — 低 ' + r.below + ' / 内 ' + r.inBand + ' / 超 ' + r.above + '</b></div>';
+      r.belowList.slice(0, 3).forEach(function (x) {
+        h += '<div class="kvR"><span style="padding-left:14px">' + _e3uEsc(x.name) + '（' + _e3uEsc(x.deptName) + ' · ' + _e3uEsc(x.pos) + '，绩效 ' + x.perf + ' 分）</span><b>月薪 ' +
+          _e3uTdMoney(x.salary) + '，建议调到 ' + _e3uTdMoney(x.suggestedSalary) + '</b></div>';
+      });
+      r.aboveList.slice(0, 2).forEach(function (x) {
+        h += '<div class="kvR"><span style="padding-left:14px">' + _e3uEsc(x.name) + '（' + _e3uEsc(x.deptName) + ' · ' + _e3uEsc(x.pos) + '，绩效 ' + x.perf + ' 分）</span><b>月薪 ' +
+          _e3uTdMoney(x.salary) + '，超出上限 ' + _e3uTdMoney(x.excessYuan) + '</b></div>';
+      });
+    });
+    if (o.adjustments.length) {
+      var adj = o.adjustments[0];
+      h += '<div class="kvR"><span>最近一次调薪（第 ' + adj.day + ' 天）</span><b>' + adj.people + ' 人，每月' +
+        (adj.monthlyDeltaYuan >= 0 ? '多花 ' : '少花 ') + _e3uTdMoney(Math.abs(adj.monthlyDeltaYuan)) + '</b></div>';
+    }
+    h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">';
+    if (!b.adopted) h += '<button class="actBtn" data-hr-act="adoptBands">采用这套带宽</button>';
+    else {
+      h += '<input id="hrBudget" type="number" placeholder="每月最多多花（元）" style="width:190px;' + inp + '">' +
+        '<button class="actBtn" data-hr-act="adjustSuggested">按建议批量调薪</button>' +
+        '<button class="actBtn" data-hr-act="adjustMin">只补到下限</button>' +
+        '<label style="font-size:12.5px;color:var(--mut);font-weight:700"><input id="hrTrim" type="checkbox"> 超上限的往回收</label>';
+    }
+    h += '</div><div style="' + note + '">调薪当月差额先从现金付，往后发薪按新月薪走；每月多花的钱超过你填的预算，整批拦下。</div>';
+  }
+  h += '</div>';
+  /* ---- 绩效校准会 ---- */
+  var c = o.calibration;
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>绩效校准会</h4>';
+  if (c.last) {
+    h += '<div style="' + note + '">' + _e3uEsc(c.last.minutes) + '</div>';
+    c.last.deptRows.slice(0, 6).forEach(function (r) {
+      h += '<div class="kvR"><span>' + _e3uEsc(r.deptName) + '（' + r.n + ' 人）</span><b>平均 ' + r.avgBefore + ' 分校为 ' + r.avgAfter +
+        ' 分 · A ' + r.distAfter.A + ' / B ' + r.distAfter.B + ' / C ' + r.distAfter.C + ' / D ' + r.distAfter.D + ' / E ' + r.distAfter.E + '</b></div>';
+    });
+    if (c.last.eligible.length)
+      h += '<div class="kvR"><span>够格晋升考察</span><b>' + c.last.eligible.map(function (x) { return _e3uEsc(x.name); }).join('、') + '</b></div>';
+  } else {
+    h += '<div style="' + note + '">还没开过校准会。各部门打分有宽有严，坐到一起拉平，分数当场改到每个人头上，奖金和晋升考察都按校准后的分数算。</div>';
+  }
+  if (c.canHold) {
+    h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+      '<input id="hrBonusPool" type="number" placeholder="奖金池（元，可不填）" style="width:190px;' + inp + '">' +
+      '<label style="font-size:12.5px;color:var(--mut);font-weight:700"><input id="hrForced" type="checkbox"> 强制分布排档</label>' +
+      '<button class="actBtn" data-hr-act="calibrate">召开校准会（费用 ' + _e3uTdMoney(c.costEstimateYuan) + '）</button></div>' +
+      '<div style="' + note + '">' + c.participants + ' 人参评，负责人半天耗在会上。A 档奖金半个月薪、B 档四分之一个月薪，从奖金池里发，池子不够等比缩。</div>';
+  } else {
+    h += '<div style="' + note + '">下一场校准会第 ' + c.nextEligibleDay + ' 天才能开（一季度一次）。</div>';
+  }
+  h += '</div>';
+  /* ---- 关键人才保留 ---- */
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>关键人才保留</h4>';
+  o.poachPending.forEach(function (p) {
+    h += '<div style="font-size:13px;font-weight:800;line-height:1.8;color:#F5C66B">同行开出月薪 ' + _e3uTdMoney(p.offerSalaryYuan) +
+      ' 挖 ' + _e3uEsc(p.empName) + '（' + _e3uEsc(p.deptName) + ' · ' + _e3uEsc(p.pos) + '，现月薪 ' + _e3uTdMoney(p.salaryYuan) +
+      '），第 ' + p.deadlineDay + ' 天前要给个说法' + (p.hasPlan ? '。他有保留包在身，逾期不理也不会走，但心里会有疙瘩。' : '，逾期不理人就走了。') + '</div>' +
+      '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' +
+      '<button class="actBtn" data-hr-act="poachMatch" data-hr-id="' + _e3uEsc(p.id) + '">月薪跟涨到 ' + _e3uTdMoney(p.offerSalaryYuan) + '</button>' +
+      '<button class="actBtn" data-hr-act="poachBonus" data-hr-id="' + _e3uEsc(p.id) + '">发安抚奖金 ' + _e3uTdMoney(p.salaryYuan) + '</button>' +
+      '<button class="actBtn" data-hr-act="poachTalk" data-hr-id="' + _e3uEsc(p.id) + '">亲自面谈挽留</button>' +
+      '<button class="actBtn" data-hr-act="poachLetGo" data-hr-id="' + _e3uEsc(p.id) + '">放人走</button></div>';
+  });
+  if (!o.keyTalent.length) {
+    h += '<div style="' + note + '">眼下没有特别要留的人。</div>';
+  } else {
+    h += '<div style="' + note + '">这些人走了最伤：绩效高、岗位只有他一个人会、或者部门里没人能接他的班。保留包是分期兑现的留任奖金加按月付的竞业补偿，再给一次培训名额，待满才拿全，提前走要退一半已兑现的。</div>';
+    o.keyTalent.slice(0, 6).forEach(function (k) {
+      h += '<div class="kvR"><span>' + _e3uEsc(k.name) + '（' + _e3uEsc(k.deptName) + ' · ' + _e3uEsc(k.pos) + ' · ' + _e3uEsc(k.level) +
+        '，月薪 ' + _e3uTdMoney(k.salary) + '）</span><b>离职风险约 ' + k.leaveRiskPct + '%' +
+        (k.hasPlan ? ' · 保留包生效中' : '') + '</b></div>';
+      if (k.reasons.length || k.leaveReasons.length)
+        h += '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.7;padding-left:14px">' +
+          _e3uEsc(k.reasons.concat(k.leaveReasons).join('；')) + '</div>';
+      if (!k.hasPlan)
+        h += '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' +
+          '<button class="actBtn" data-hr-act="retain" data-hr-id="' + k.empId + '">给他签 12 个月保留包（留任奖金 ' +
+          _e3uTdMoney(k.salary * 2) + ' 分三期）</button></div>';
+    });
+  }
+  o.retention.filter(function (p) { return p.status === '生效中' || p.status === '已暂停核对'; }).forEach(function (p) {
+    var next = p.tranches.filter(function (tr) { return !tr.paid; })[0];
+    h += '<div class="kvR"><span>' + _e3uEsc(p.empName) + ' 的保留包（到第 ' + p.endDay + ' 天）</span><b>已兑现 ' +
+      _e3uTdMoney(p.paidBonusYuan + p.nonCompetePaidYuan) + ' / 共 ' + _e3uTdMoney(p.committedYuan) +
+      (next ? ' · 下一期第 ' + next.dueDay + ' 天付 ' + _e3uTdMoney(next.yuan) + (next.overdue ? '（已逾期）' : '') : '') +
+      (p.status === '已暂停核对' ? ' · 暂停付款核对中' : '') + '</b></div>';
+  });
+  h += '</div>';
+  if (o.notices && o.notices.length) {
+    h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>最近的人事消息</h4>' +
+      o.notices.slice(0, 5).map(function (n) {
+        return '<div class="kvR"><span>' + _e3uEsc(n.kind) + '</span><b>' + _e3uEsc(n.text) + '</b></div>';
+      }).join('') + '</div>';
+  }
+  return h;
+}
+function emp3HrV249Bind(B, after) {
+  if (!B || !B.querySelectorAll) return;
+  var mut = null;
+  try { mut = GAME.mut.hrV249; } catch (e) {}
+  if (!mut) return;
+  function val(id) {
+    var el = B.querySelector ? B.querySelector('#' + id) : null;
+    return el ? el.value : '';
+  }
+  function checked(id) {
+    var el = B.querySelector ? B.querySelector('#' + id) : null;
+    return !!(el && el.checked);
+  }
+  function done(r, okText) {
+    try {
+      if (typeof toastMsg === 'function')
+        toastMsg(r && r.ok ? okText : ((r && r.reason) || '没办成。'));
+    } catch (e) {}
+    if (typeof after === 'function') after();
+  }
+  B.querySelectorAll('[data-hr-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.getAttribute('data-hr-act'), id = b.getAttribute('data-hr-id');
+      if (act === 'adoptBands') {
+        var r0 = mut.adoptBands();
+        done(r0, r0 && r0.ok ? '✔ 带宽定下了，' + r0.analysis.totals.below + ' 人月薪低于下限。' : '没办成。');
+      } else if (act === 'adjustSuggested' || act === 'adjustMin') {
+        var budget = +val('hrBudget') || 0;
+        var r1 = mut.applyBandAdjust({
+          scope: act === 'adjustMin' ? 'min' : 'suggested',
+          budgetMonthlyYuan: budget > 0 ? budget : undefined,
+          includeAbove: checked('hrTrim') ? 'trim' : 'freeze',
+        });
+        done(r1, r1 && r1.ok ? '✔ 调薪完成：' + r1.raised + ' 人涨薪，每月多花 ' + _e3uTdMoney(Math.max(0, r1.monthlyDeltaYuan)) + '。' : '没办成。');
+      } else if (act === 'calibrate') {
+        var r2 = mut.holdCalibration({
+          forced: checked('hrForced'),
+          bonusPoolYuan: +val('hrBonusPool') || 0,
+        });
+        done(r2, r2 && r2.ok ? '✔ 校准会开完了，' + r2.calibration.changedCount + ' 人分数有变化。' : '没办成。');
+      } else if (act === 'retain') {
+        var r3 = mut.createRetention(+id, { months: 12 });
+        done(r3, r3 && r3.ok ? '✔ 保留包签了，离职风险从约 ' + r3.plan.leaveRiskBeforePct + '% 降到约 ' + r3.plan.leaveRiskAfterPct + '%。' : '没办成。');
+      } else if (act === 'poachMatch' || act === 'poachBonus' || act === 'poachTalk' || act === 'poachLetGo') {
+        var action = act === 'poachMatch' ? 'match' : act === 'poachBonus' ? 'bonus' : act === 'poachTalk' ? 'talk' : 'letGo';
+        var r4 = mut.respondPoach(id, action);
+        done(r4, r4 && r4.ok ? (r4.kept ? '✔ 人留下了。' : '人走了，岗位空出来了。') : '没办成。');
+      }
+    });
+  });
+}
+try {
+  if (typeof EMP3UI !== 'undefined' && EMP3UI) {
+    EMP3UI.hrV249HTML = emp3HrV249HTML;
+    EMP3UI.hrV249Bind = emp3HrV249Bind;
+  }
+} catch (e) {}

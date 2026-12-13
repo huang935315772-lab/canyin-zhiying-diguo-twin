@@ -70,7 +70,8 @@
  *     算到行无疆头上；子品牌合并时加盟店跟着换招牌。
  *   · v2.48 遗留收尾：子品牌关停前，挂它招牌的加盟店（连同签了
  *     合同还没开业的）逐店定去处——换挂行无疆、换挂其他子品牌、
- *     协商解约赔付、转让给新加盟商并换挂行无疆；没处置完不许
+ *     协商解约赔付、转让给新加盟商（接手后换挂行无疆或其他子
+ *     品牌可选，v2.49）；没处置完不许
  *     关停。换牌费、赔付、保证金、转让撮合费逐店真账，钱不够
  *     整笔拒绝、一分不动。合并时想加盟的人、招商期次、转让挂牌
  *     上的招牌也跟着换，不留在停用的牌子上。
@@ -3664,7 +3665,8 @@ function brandRemoveStoreFromGroup(store, destStores) {
  * 挂这个牌子招牌的加盟店不能跟着招牌一起没了下文：关停前逐店
  * 定去处。换挂行无疆/其他子品牌，公司出换牌费，合同与保证金
  * 照旧；协商解约，公司按合同剩余年数赔一笔，保证金抵欠款后
- * 退还，店摘牌；转让给新加盟商接手并换挂行无疆，转让价归卖
+ * 退还，店摘牌；转让给新加盟商接手，接手后换挂哪块招牌可选
+ * （行无疆或任一其他子品牌，默认行无疆，v2.49），转让价归卖
  * 家、欠款从转让价里结清，公司收撮合费，保证金转到新加盟商
  * 名下。签了合同还没开业的也算在内，免得招牌停了合同还挂着。
  * 钱不够整笔拒绝，店、合同、保证金一分不动。 */
@@ -3754,7 +3756,7 @@ function brandShutdownFranchisePlan(brandId) {
     return t.id !== brandId && t.stage !== 'closed' && t.stage !== 'shelved';
   }).map(function (t) { return { brandId: t.id, name: t.name }; });
   var lines = items.length
-    ? ['「' + b.name + '」招牌下还有 ' + items.length + ' 家加盟店（签了合同还没开业的也算）。关停之前逐店定好去处：换挂行无疆、换挂其他子品牌、协商解约赔付，或者转让给新加盟商接手。没处置完，这个牌子关停不了。']
+    ? ['「' + b.name + '」招牌下还有 ' + items.length + ' 家加盟店（签了合同还没开业的也算）。关停之前逐店定好去处：换挂行无疆、换挂其他子品牌、协商解约赔付，或者转让给新加盟商接手（接手后换挂行无疆或其他子品牌都行）。没处置完，这个牌子关停不了。']
     : ['「' + b.name + '」招牌下没有加盟店，不用先处置加盟店。'];
   items.forEach(function (x) {
     lines.push(x.name + '（' + x.city + x.zone + (x.partnerName ? '，' + x.partnerName : '') + '）：换挂招牌花 ' + brandMoney(x.rebrandCost)
@@ -3875,9 +3877,20 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
       arrearsOffset: Math.min(item.arrears, item.depositHeld), arrearsLeft: item.arrearsLeftAfterDeposit,
       fromBrandAccount: paid2.fromBrandAccount, fromCash: paid2.fromCash + refundPaid });
   }
-  /* 转让：新加盟商接手并换挂行无疆，店照常营业 */
+  /* 转让：新加盟商接手，接手后换挂哪块招牌可选（行无疆或任一
+   * 其他子品牌，默认行无疆），店照常营业。招牌先验明再动钱，
+   * 选错了整笔拒绝，店、合同、保证金一分不动。 */
   if (!store || !pt) return { ok: false, reason: item.name + '还没开业，转让不了；换挂招牌或者协商解约。' };
   if (store.state !== '营业中') return { ok: false, reason: item.name + '眼下不在营业，转让先停一停；换挂招牌或者协商解约。' };
+  var transferTargetId = opts.targetBrandId || opts.brandId || 'main';
+  if (transferTargetId === brandId) {
+    return { ok: false, reason: '转让接手后不能还挂「' + b.name + '」，这个牌子正要关停；选行无疆或其他子品牌。' };
+  }
+  var transferTarget = brandById(transferTargetId);
+  if (!transferTarget) return { ok: false, reason: '没找到转让后要换挂的那块招牌，先确认牌子还在不在，店和合同都没动。' };
+  if (transferTarget.stage === 'closed' || transferTarget.stage === 'shelved') {
+    return { ok: false, reason: '「' + transferTarget.name + '」已经收起来了，转让接手后不能换挂过去，店和合同都没动。' };
+  }
   var buyerNames = ['陈国强', '刘建军', '张秀英', '王志明', '李春花', '黄伟杰', '吴美玲', '郑文斌'];
   var hash = 0; String(store.id).split('').forEach(function (ch) { hash = (hash * 31 + ch.charCodeAt(0)) | 0; });
   var buyerName = opts.buyerName || buyerNames[Math.abs(hash) % buyerNames.length];
@@ -3893,17 +3906,17 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
   var buyerCandId = 'FRC' + fr.seq;
   if (Array.isArray(fr.candidates)) {
     fr.candidates.push({ id: buyerCandId, name: buyerName, city: store.city, zone: store.zone,
-      state: '已签约', source: '加盟店转让', brandId: 'main', brandName: brandMainName() });
+      state: '已签约', source: '加盟店转让', brandId: transferTarget.id, brandName: transferTarget.name });
   }
   fr.seq += 1;
   var newPt = {};
   Object.keys(pt).forEach(function (k) { newPt[k] = pt[k]; });
   newPt.id = 'FRP' + fr.seq; newPt.candId = buyerCandId;
   newPt.contractId = 'FR-HT-' + fr.seq; newPt.signedDay = day;
-  newPt.brandId = 'main'; newPt.brandName = brandMainName();
+  newPt.brandId = transferTarget.id; newPt.brandName = transferTarget.name;
   newPt.state = '履约中'; newPt.stage = '已开业'; newPt.storeId = store.id;
   newPt.terminatedDay = 0; newPt.transferFrom = pt.id;
-  newPt.shutdownDisposition = '转让接手并换挂行无疆';
+  newPt.shutdownDisposition = '转让接手并换挂「' + transferTarget.name + '」';
   if (!Array.isArray(fr.partners)) fr.partners = [];
   fr.partners.push(newPt);
   if (!fr.deposits) fr.deposits = {};
@@ -3912,11 +3925,19 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
   pt.state = '已转让'; pt.stage = '已终止'; pt.terminatedDay = day;
   pt.shutdownDisposition = '转让给' + buyerName;
   store.partnerId = newPt.id; store.partnerName = buyerName;
-  store.brandId = 'main'; store.brandName = brandMainName(); renameStore(brandMainName());
+  store.brandId = transferTarget.id; store.brandName = transferTarget.name; renameStore(transferTarget.name);
   store.arrears = Math.max(0, item.arrears - arrearsSettled);
   if (!store.arrears) store.arrearsSinceDay = 0;
   if (!Array.isArray(store.brandHistory)) store.brandHistory = [];
-  store.brandHistory.push({ day: day, fromBrandId: brandId, toBrandId: 'main', why: '原招牌关停前转让并换挂' });
+  store.brandHistory.push({ day: day, fromBrandId: brandId, toBrandId: transferTarget.id, why: '原招牌关停前转让并换挂' });
+  /* 转让挂牌上记的店名与招牌跟着换，免得挂牌还挂着旧招牌 */
+  (fr.transfers || []).forEach(function (x) {
+    if (x && String(x.storeId) === String(store.id) && x.state === '挂牌中') {
+      x.storeName = store.name;
+      if ('brandId' in x) x.brandId = transferTarget.id;
+      if ('brandName' in x) x.brandName = transferTarget.name;
+    }
+  });
   (fr.disputes || []).forEach(function (x) {
     if (x.storeId === store.id && x.state === '催收中' && !store.arrears) x.state = '已结清';
   });
@@ -3924,12 +3945,12 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
     if (arrearsSettled > 0) fr.ledger.push({ day: day, kind: '转让欠款结清', amount: arrearsSettled, partnerId: pt.id, storeId: store.id, ref: store.name + '转让前欠款结清' });
     fr.ledger.push({ day: day, kind: '转让撮合费', amount: serviceFee, partnerId: pt.id, storeId: store.id, ref: store.name + '转让给' + buyerName + '·转让价' + brandMoney(price) });
   }
-  brandFeed(store.name + '转让给' + buyerName + '接手了，换挂行无疆招牌照常营业；转让价 ' + brandMoney(price)
+  brandFeed(store.name + '转让给' + buyerName + '接手了，换挂「' + transferTarget.name + '」招牌照常营业；转让价 ' + brandMoney(price)
     + ' 归原加盟商，公司收撮合费 ' + brandMoney(serviceFee)
     + (arrearsSettled ? '，欠款 ' + brandMoney(arrearsSettled) + ' 已从转让价里结清' : '') + '，保证金转到新加盟商名下。');
   return finish({ ok: true, action: act, store: store, partner: newPt, oldPartner: pt, buyerName: buyerName,
     price: price, serviceFee: serviceFee, arrearsSettled: arrearsSettled, depositHeld: item.depositHeld,
-    targetBrandId: 'main', targetBrandName: brandMainName() });
+    targetBrandId: transferTarget.id, targetBrandName: transferTarget.name });
 }
 function brandShutdownPreview(brandId) {
   var P = BRAND_PARAMS;
@@ -5238,7 +5259,12 @@ function brandsSubMatrixHTML() {
           + (otherTargets ? '<select data-fr-target="' + it.key + '" style="min-height:44px">' + otherTargets + '</select>'
             + '<button class="actBtn" data-brand-act="shutdown-fr-rebrand" data-brand-id="' + x.brandId + '" data-fr-key="' + it.key + '" style="min-height:44px;padding:10px 18px">换挂这个子品牌</button>' : '')
           + '<button class="actBtn" data-brand-act="shutdown-fr-terminate" data-brand-id="' + x.brandId + '" data-fr-key="' + it.key + '" style="min-height:44px;padding:10px 18px">协商解约（赔 ' + brandMoney(it.terminateComp) + '、退保证金 ' + brandMoney(it.depositRefund) + '）</button>'
-          + (it.opened ? '<button class="actBtn" data-brand-act="shutdown-fr-transfer" data-brand-id="' + x.brandId + '" data-fr-key="' + it.key + '" style="min-height:44px;padding:10px 18px">转让给新加盟商并换挂行无疆（约值 ' + brandMoney(it.transferValue) + '）</button>' : '')
+          + (it.opened ? '<span style="font-size:12.5px;font-weight:700">转让后换挂</span>'
+            + '<select data-fr-transfer-target="' + it.key + '" style="min-height:44px">'
+            + frPlan.targets.map(function (t) {
+                return '<option value="' + t.brandId + '"' + (t.brandId === 'main' ? ' selected' : '') + '>' + t.name + '</option>';
+              }).join('') + '</select>'
+            + '<button class="actBtn" data-brand-act="shutdown-fr-transfer" data-brand-id="' + x.brandId + '" data-fr-key="' + it.key + '" style="min-height:44px;padding:10px 18px">转让给新加盟商并换挂所选招牌（约值 ' + brandMoney(it.transferValue) + '）</button>' : '')
           + '</div>';
       }).join('') : '';
     return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">'
@@ -5501,6 +5527,9 @@ function brandsCenterHome(el, B, d) {
             var frTargetSel = pick('[data-fr-target="' + frKey + '"]');
             var frTargetId = frTargetSel ? frTargetSel.value : null;
             var frTarget = frTargetId ? brandById(frTargetId) : null;
+            var frTransferSel = pick('[data-fr-transfer-target="' + frKey + '"]');
+            var frTransferId = frTransferSel ? frTransferSel.value : 'main';
+            var frTransferTarget = brandById(frTransferId);
             var frConfirm = frAct === 'main'
               ? '把' + frItem.name + '换挂行无疆招牌，公司出换牌费 ' + brandMoney(frItem.rebrandCost) + '，合同和保证金 ' + brandMoney(frItem.depositHeld) + ' 照旧。定吗？'
               : frAct === 'rebrand'
@@ -5508,10 +5537,11 @@ function brandsCenterHome(el, B, d) {
                 : frAct === 'terminate'
                   ? '跟' + frItem.name + '协商解约：赔付 ' + brandMoney(frItem.terminateComp) + '、退保证金 ' + brandMoney(frItem.depositRefund)
                     + (frItem.arrears ? '（欠款 ' + brandMoney(frItem.arrears) + ' 先从保证金里抵）' : '') + '，店摘牌。定吗？'
-                  : '把' + frItem.name + '转让给新加盟商接手并换挂行无疆：转让价约 ' + brandMoney(frItem.transferValue)
+                  : '把' + frItem.name + '转让给新加盟商接手并换挂「' + (frTransferTarget ? frTransferTarget.name : '行无疆') + '」招牌：转让价约 ' + brandMoney(frItem.transferValue)
                     + ' 归原加盟商，公司收撮合费 ' + brandMoney(frItem.transferFee) + '，保证金转到新加盟商名下，店照常营业。定吗？';
             if (!brandsConfirm(frConfirm)) return;
-            var frR = brandShutdownFranchiseDispose(id, frKey, frAct, { targetBrandId: frTargetId });
+            var frR = brandShutdownFranchiseDispose(id, frKey, frAct,
+              { targetBrandId: frAct === 'transfer' ? frTransferId : frTargetId });
             done(frR, frR.ok ? '✔ ' + frItem.name + '的去处定好了' + (frR.remaining ? '，还剩 ' + frR.remaining + ' 家加盟店没处置。' : '，加盟店都处置完了，可以关停这个牌子了。') : '没能办成。');
           } else if (act === 'shutdown-brand') {
             var shutPv = brandShutdownPreview(id);

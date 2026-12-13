@@ -208,6 +208,7 @@ function bankStateData() {
   if (!st.rel[st.mainBankId]) st.rel[st.mainBankId] = { sinceDay: day, volume: 0, deals: 0 };
   if (typeof st._lastDailyDay !== 'number') st._lastDailyDay = day - 1;
   if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
+  if (typeof _bankV249Heal === 'function') _bankV249Heal(st);
   return st;
 }
 /* 兼容命名：任务书与稿中称 bstate()/bankState 域，此为同一懒种子的别名入口 */
@@ -403,6 +404,10 @@ function bankUsedLine(bankId) {
     } else if (ln.bankId === bankId) used += ln.balance || 0;
   });
   (st.applications || []).forEach(function (a) { if (a.bankId === bankId && a.status === '审批中') used += a.amount || 0; });
+  /* 有追索保理的预付金额占用该行授信（v2.49）；无追索的债权已卖断，不占用 */
+  if (st.v249 && Array.isArray(st.v249.factors)) st.v249.factors.forEach(function (f) {
+    if (f && f.bankId === bankId && f.recourse && f.status === '待收') used += f.advance || 0;
+  });
   return used;
 }
 function bankFundSpecialistFull() {
@@ -473,8 +478,15 @@ function bankCreditLine(bankId) {
   var tighten = bankTighteningPenalty();
   var lineBeforeTighten = line;
   if (tighten.active && tighten.limitMul < 1) line = Math.round(line * tighten.limitMul);
+  /* v2.49 授信组合调整（银行已批复的增减额）与绿色评级额度倾斜：
+   * 没申请过调整、没参加绿色评级时两项恒为 0 / 1，开局额度逐位不变。 */
+  var lineAdj = (typeof _bankLineAdjYuan === 'function') ? _bankLineAdjYuan(st, bankId) : 0;
+  if (lineAdj) line = Math.max(0, line + lineAdj);
+  var esgTilt = (typeof _bankEsgLineTilt === 'function') ? _bankEsgLineTilt(bankId) : 1;
+  if (esgTilt !== 1) line = Math.round(line * esgTilt);
   var used = bankUsedLine(bankId);
   return { line: line, used: used, left: Math.max(0, line - used), coeff: tier.coeff, relCoeff: relCoeff, quotaFactor: quotaFactor,
+    lineAdj: lineAdj, esgLineTilt: esgTilt,
     founderRepScore: founderRep.score, founderRepLineFactor: founderRep.lineFactor,
     lineBeforeFounderRep: lineBeforeFounderRep,
     tightenActive: tighten.active, tightenLimitMul: tighten.limitMul, lineBeforeTighten: lineBeforeTighten };
@@ -585,9 +597,11 @@ function bankRefreshQuotes(day, force) {
   var tighten = bankTighteningPenalty();
   var founderRep = bankFounderRep();
   /* 同日缓存也要看收紧与老板名声有没有变：捐款、审查落定当天报价就得跟上 */
+  var esgBpNow = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(st.mainBankId) : 0;
   if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
     && (st.market.tightenBp || 0) === tighten.rateAddBp
-    && (st.market.founderRepBp || 0) === founderRep.rateBp) return st.market.quotes;
+    && (st.market.founderRepBp || 0) === founderRep.rateBp
+    && (st.market.esgBp || 0) === esgBpNow) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
   var prev = (st.market.day === day) ? st.market.prevQuotes : st.market.quotes;
@@ -645,12 +659,26 @@ function bankRefreshQuotes(day, force) {
     }
     raw.founderRepBp = founderRep.rateBp;
     raw.founderRepScore = founderRep.score;
+    /* 绿色评级（v2.49）：参加评级后，部分银行的新贷款报价按评级便宜或贵一截，
+     * 封顶 ±20 个基点，只进新报价、已签合同不回改；没参加评级恒为 0。 */
+    var esgBp = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(prof.id) : 0;
+    if (esgBp !== 0) {
+      ['loanCredit', 'loanOp', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + esgBp / 10000) * 10000) / 10000;
+        if (f === 'loanCredit') raw[f] = Math.max(raw[f], st.lpr.y1);
+        if (f === 'loanOp') raw[f] = Math.max(raw[f], st.lpr.y1 + 0.001);
+        if (f === 'loanAcq') raw[f] = Math.max(raw[f], st.lpr.y5);
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+    }
+    raw.esgBp = esgBp;
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
   st.market.quotes = quotes;
   st.market.tightenBp = tighten.rateAddBp;
   st.market.founderRepBp = founderRep.rateBp;
+  st.market.esgBp = esgBpNow;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
   return quotes;
@@ -924,6 +952,10 @@ function _bankDisburse(app) {
     }
     ln.dueDay = ln.schedule[periods - 1].dueDay;
   }
+  if (app.kind === 'green') {
+    ln.purpose = app.purpose || '绿色项目'; ln.projectType = app.projectType || null;
+    if (typeof _bankGreenProjectStart === 'function') _bankGreenProjectStart(ln, app);
+  }
   st.bankLoans.push(ln);
   app.status = '已放款'; app.loanId = ln.id; app.amount = got;
   var rel = _bankRel(st, app.bankId); rel.volume += got; rel.deals++;
@@ -996,26 +1028,26 @@ function _bankAcqCureCheck(ln, day) {
   if (!anyOverdue && ln.status === 'overdue' && day <= (ln.dueDay || Infinity)) {
     ln.status = 'active';
     if (ln._prePenaltyRate != null) { ln.rate = ln._prePenaltyRate; ln._prePenaltyRate = null; }
-    _bankLedger(bankStateData(), '还款', (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
+    _bankLedger(bankStateData(), '还款', (ln.kind === 'synd' ? '银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
   }
 }
 function _bankAcqInstallments(day) {
   var st = bankStateData();
   (st.bankLoans || []).forEach(function (ln) {
-    if (!ln || (ln.kind !== 'acq' && ln.kind !== 'synd') || !Array.isArray(ln.schedule)) return;
+    if (!ln || (ln.kind !== 'acq' && ln.kind !== 'synd' && ln.kind !== 'payfin' && ln.kind !== 'factor') || !Array.isArray(ln.schedule)) return;
     if (ln.status !== 'active' && ln.status !== 'overdue') return;
     ln.schedule.forEach(function (inst) {
       if ((inst.status !== '待付' && inst.status !== '逾期') || !inst.dueDay || day < inst.dueDay || inst.amt <= 0) return;
       var prof = bankById(ln.bankId);
       var paid = false;
-      try { paid = GAME.mut.money.spend(inst.amt, (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
+      try { paid = GAME.mut.money.spend(inst.amt, (ln.kind === 'synd' ? '银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
       if (paid) {
         var wasOverdue = inst.status === '逾期';
         ln.balance = Math.max(0, ln.balance - inst.amt);
         try { GAME.state.money.loan -= inst.amt; } catch (e) {}
         if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
         inst.status = '已付'; inst.paidDay = day; inst.amt = 0;
-        _bankLedger(st, '还款', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
+        _bankLedger(st, '还款', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
         if (ln.balance <= 0) { ln.balance = 0; ln.status = 'closed'; ln.closedDay = day; }
         else _bankAcqCureCheck(ln, day);
         return;
@@ -1033,12 +1065,12 @@ function _bankAcqInstallments(day) {
           inst.creditRecorded = true;
           try {
             if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
-              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还' });
+              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: (ln.kind === 'synd' ? '银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '第 ' + inst.n + ' 期到期未还' });
           } catch (e) {}
-          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '到期未还' });
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: (ln.kind === 'synd' ? '银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '到期未还' });
         }
-        _bankLedger(st, '逾期', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
-        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
+        _bankLedger(st, '逾期', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
+        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + (ln.kind === 'synd' ? '牵头的银团贷款' : (ln.kind === 'payfin' ? '供应商付款融资' : (ln.kind === 'factor' ? '保理追索款' : '并购贷款'))) + '第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
       }
     });
   });
@@ -1090,7 +1122,7 @@ function bankRepayLoan(loanId, amount) {
 /* 后期接口守卫（一期不做，§12 二/三期）：供应链代付、早付折扣、工资代发签约、收单签约。
  * 只留函数名与守卫，调用时明确返回未开通，不产生任何资金动作。 */
 function bankPaySupplierEarly() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
-function bankAskBankPay() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+function bankAskBankPay(opts) { return (typeof bankSupplierPayFinance === 'function') ? bankSupplierPayFinance(opts || {}) : { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 function bankSignPayroll() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 function bankSignAcquire() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 
@@ -1208,6 +1240,21 @@ function bankInstall() {
         GAME.mut.bank.covenantWaiver = bankCovenantWaiver;
         GAME.mut.bank.covenantAccelerate = bankCovenantAccelerate;
       }
+      if (GAME.sel && !GAME.sel.bankLinePortfolio) {
+        GAME.sel.bankLinePortfolio = function () { return bankLinePortfolio(); };
+        GAME.sel.bankFactorable = function () { return bankFactorableReceivables(); };
+        GAME.sel.bankEsgRating = function () { return bankEsgRating(); };
+        GAME.sel.bankV249View = function () { return bankV249View(); };
+      }
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.lineAdjustApply) {
+        GAME.mut.bank.lineAdjustApply = bankLineAdjustApply;
+        GAME.mut.bank.factorQuote = bankFactorQuote;
+        GAME.mut.bank.factorSell = bankFactorSell;
+        GAME.mut.bank.supplierPayFinance = bankSupplierPayFinance;
+        GAME.mut.bank.esgEnroll = bankEsgEnroll;
+        GAME.mut.bank.greenQuote = bankGreenQuote;
+        GAME.mut.bank.applyGreenLoan = bankApplyGreenLoan;
+      }
       if (!_bankSubscribed && typeof GAME.on === 'function') {
         GAME.on('time', function () { bankDailyTick(); });
         _bankSubscribed = true;
@@ -1242,6 +1289,7 @@ function bankReport() {
     founderRep: bankFounderRep(),
     rows: rows, accounts: st.accounts, deposits: st.deposits, loans: st.bankLoans, applications: st.applications,
     bonds: (st.deep && st.deep.bonds) || [], covenant: (typeof bankCovenantView === 'function') ? bankCovenantView() : null,
+    v249: (typeof bankV249View === 'function') ? bankV249View() : null,
     ledger: st.ledger.slice(-20),
   };
 }
@@ -1399,10 +1447,13 @@ function bankFinanceHome(el, B, dept) {
   if (!el) return;
   var r = bankReport();
   var st = bankStateData();
-  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['deep', '银团与债券'], ['credit', '企业信用']];
+  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['lines', '授信组合'], ['supply', '供应链金融'], ['esg', '绿色评级'], ['deep', '银团与债券'], ['credit', '企业信用']];
   var body = '';
   if (bankFinTab === 'deposits') body = bankFinanceDepositsHtml(r);
   else if (bankFinTab === 'loans') body = bankFinanceLoansHtml(r);
+  else if (bankFinTab === 'lines') body = bankFinanceLinesHtml(r);
+  else if (bankFinTab === 'supply') body = bankFinanceSupplyHtml(r);
+  else if (bankFinTab === 'esg') body = bankFinanceEsgHtml(r);
   else if (bankFinTab === 'deep') body = bankFinanceDeepHtml(r);
   else if (bankFinTab === 'credit') body = bankFinanceCreditHtml(r);
   else body = bankFinanceMarketHtml(r);
@@ -1450,6 +1501,7 @@ function bankFinanceHome(el, B, dept) {
       if (res.ok) bankFinanceHome(el, B, dept);
     }); });
     if (typeof _bankDeepBind === 'function') _bankDeepBind(el, B, dept);
+    if (typeof _bankV249Bind === 'function') _bankV249Bind(el, B, dept);
   } catch (e) {}
   return el;
 }
@@ -2234,5 +2286,867 @@ function _bankDeepBind(el, B, dept) {
     var res = bankCovenantAccelerate();
     if (res.ok) bankFinanceHome(el, B, dept);
     msg(res.ok ? '已确认：银团贷款与债券改为 30 天后到期，先把现金筹好。' : res.reason, res.ok);
+  });
+}
+
+/* ================= 银行深化二期（v2.49）：授信组合 / 供应链金融 / 绿色信贷与 ESG 评级 =================
+ * 三件事，全部玩家亲手开启、全部真账：
+ *  - 授信组合：各行额度、占用、到期分布一页看清；可向某行申请增额/减额/改期限，
+ *    银行按信用与往来批复，批下来的增减额真实进 bankCreditLine 的可用额度，到期失效。
+ *  - 供应链金融：应收账款保理只收真实应收（外卖平台待结批次、加盟店欠款），
+ *    债权转让给银行后原批次不再向公司付款；预付折价与手续费当场扣清，
+ *    到期银行向付款方收款，坏账按有无追索分别处理。供应商付款融资由银行
+ *    先付供应商，公司到期连本带息还银行，进既有贷款台账按日计息。
+ *  - 绿色信贷与 ESG 评级：评级按真实经营数据算（读不到的项标「暂无」，不编数），
+ *    玩家申请参加评级后才影响部分银行的新贷款报价与额度（封顶、只算一次、
+ *    已签合同不回改）；节能改造、新能源配送可申请绿色专项贷款，利率有优惠、
+ *    额度有倾斜，项目建成投用后进评级的能耗项。
+ * 状态挂 GAME.state.bank.v249（随存档整仓序列化），旧档懒补齐、防串档自愈；
+ * 默认不参加评级、不申请调整、不做保理时，开局报价与额度与旧版逐位一致。
+ * 日界推进：bankV249Tick(day) 需集成组挂载到日界（与 bankDailyTick 同日调用即可，
+ * 函数内部按天去重、逐日补跑，重复调用不重复动钱）。 */
+var BANK_V249_PARAMS = {
+  /* 授信组合调整 */
+  lineFeeRate: 0.001,            // 增额批复生效时收的授信安排费（按批复增额）
+  lineMinTermDays: 90, lineMaxTermDays: 1095,
+  lineCeilingMul: 1.6,           // 单行授信天花板 = 该行画像上限 × 1.6
+  /* 保理：有追索预付高、价低；无追索预付低、价高，坏账银行自己担 */
+  factorRecourseAdvance: 0.90, factorNonAdvance: 0.82,
+  factorRecourseFeeRate: 0.003, factorNonFeeRate: 0.005,
+  factorRecourseSpreadBp: 80, factorNonSpreadBp: 160,
+  factorDefaultPct: { platform: 2, franchise: 8 },  // 付款方到期没付上的比例（按单号定，同一笔结果不变）
+  factorRecoursePenaltyRate: 0.015,                  // 追索时在预付金额外加收的比例
+  factorMinFace: 10000,
+  /* 供应商付款融资 */
+  payfinSpreadBp: 60, payfinFeeRate: 0.002,
+  payfinMinDays: 30, payfinMaxDays: 180, payfinLineRatio: 0.5,
+  /* ESG 评级：参加评级的银行、评级对新报价的影响（封顶 ±20bp）、额度倾斜 */
+  esgBanks: ['icbc', 'ccb', 'boc', 'abc', 'cib', 'psbc', 'gzcb'],
+  esgAdjBp: { AAA: -20, AA: -12, A: -6, BBB: 0, BB: 10, B: 15 },
+  esgAdjCapBp: 20,
+  esgLineTilt: { AAA: 1.08, AA: 1.05, A: 1.03 },
+  esgWeights: { food: 0.30, staff: 0.25, energy: 0.25, charity: 0.10, compliance: 0.10 },
+  /* 绿色专项贷款：评级越好优惠越多；与评级报价优惠合计封顶，同一份好评不重复算钱 */
+  greenDiscountBp: { AAA: 45, AA: 35, A: 25, BBB: 15 },
+  greenTotalDiscountCapBp: 65,
+  greenLineRatio: 1.10,          // 额度倾斜：可批到可用额度的 110%
+  greenMinAmount: 100000, greenMinTermDays: 365, greenMaxTermDays: 1095,
+  greenProjects: {
+    retrofit: { name: '门店节能改造', buildDays: 90 },
+    evfleet: { name: '新能源配送车队', buildDays: 60 },
+  },
+};
+if (!BANK_PARAMS.products.green) BANK_PARAMS.products.green = { name: '绿色专项贷款', baseSpreadBp: 60, lineRatio: 1.10, maxDays: 1095 };
+if (!BANK_PARAMS.products.payfin) BANK_PARAMS.products.payfin = { name: '供应商付款融资', baseSpreadBp: 120, lineRatio: 0.50, maxDays: 180 };
+if (!BANK_PARAMS.products.factor) BANK_PARAMS.products.factor = { name: '保理追索款', baseSpreadBp: 160, lineRatio: 1.00, maxDays: 365 };
+
+/* ---- 状态自愈：旧档没有 v249 域、或记录损坏时补齐/修掉，不动已有好数据 ---- */
+function _bankV249Heal(st) {
+  if (!st.v249 || typeof st.v249 !== 'object' || Array.isArray(st.v249)) st.v249 = {};
+  var v = st.v249;
+  if (!v.lines || typeof v.lines !== 'object' || Array.isArray(v.lines)) v.lines = {};
+  Object.keys(v.lines).forEach(function (id) {
+    var L = v.lines[id];
+    if (!L || typeof L !== 'object' || typeof L.adjYuan !== 'number' || !bankById(id)) delete v.lines[id];
+  });
+  if (!Array.isArray(v.lineApps)) v.lineApps = [];
+  if (!Array.isArray(v.factors)) v.factors = [];
+  v.factors = v.factors.filter(function (f) {
+    return f && typeof f === 'object' && f.id && f.ref && typeof f.face === 'number' && f.face > 0
+      && typeof f.advance === 'number' && typeof f.dueDay === 'number' && bankById(f.bankId);
+  });
+  v.factors.forEach(function (f) {
+    if (['待收', '已收回', '坏账（银行承担）', '已追索', '已追索（转贷款）'].indexOf(f.status) < 0) f.status = '待收';
+  });
+  if (!Array.isArray(v.greenProjects)) v.greenProjects = [];
+  v.greenProjects = v.greenProjects.filter(function (p) {
+    return p && typeof p === 'object' && p.id && typeof p.doneDay === 'number';
+  });
+  if (!v.esg || typeof v.esg !== 'object' || Array.isArray(v.esg)) v.esg = {};
+  if (typeof v.esg.enrolled !== 'boolean') v.esg.enrolled = false;
+  if (typeof v.esg.enrollDay !== 'number') v.esg.enrollDay = 0;
+  if (typeof v.esg.score !== 'number') v.esg.score = null;
+  if (typeof v.esg.grade !== 'string') v.esg.grade = null;
+  if (typeof v.esg.lastDay !== 'number') v.esg.lastDay = 0;
+  if (typeof v._lastTickDay !== 'number' || v._lastTickDay <= 0) v._lastTickDay = _bankDay() - 1;
+  return v;
+}
+function bankV249State() { return _bankV249Heal(bankStateData()); }
+function _bankLineAdjYuan(st, bankId) {
+  try {
+    var L = st && st.v249 && st.v249.lines ? st.v249.lines[bankId] : null;
+    if (!L || typeof L.adjYuan !== 'number') return 0;
+    if (typeof L.expireDay === 'number' && _bankDay() > L.expireDay) return 0;
+    return Math.round(L.adjYuan);
+  } catch (e) { return 0; }
+}
+
+/* ================= 授信组合：总览与到期分布 ================= */
+function bankLinePortfolio() {
+  var st = bankStateData();
+  var v = bankV249State();
+  var day = _bankDay();
+  var rows = BANK_PARAMS.banks.map(function (prof) {
+    var line = bankCreditLine(prof.id);
+    var adj = v.lines[prof.id] || null;
+    var dueBuckets = { d90: 0, d365: 0, beyond: 0 };
+    (st.bankLoans || []).forEach(function (ln) {
+      if (ln.status !== 'active' && ln.status !== 'overdue') return;
+      var bal = 0;
+      if (ln.kind === 'synd' && Array.isArray(ln.members)) {
+        ln.members.forEach(function (m) { if (m.bankId === prof.id) bal += m.balance || 0; });
+      } else if (ln.bankId === prof.id) bal = ln.balance || 0;
+      if (!bal) return;
+      var left = (ln.dueDay || day) - day;
+      if (left <= 90) dueBuckets.d90 += bal; else if (left <= 365) dueBuckets.d365 += bal; else dueBuckets.beyond += bal;
+    });
+    return {
+      bankId: prof.id, bankName: prof.name, isMain: st.mainBankId === prof.id,
+      line: line.line, used: line.used, left: line.left,
+      usedRatio: line.line > 0 ? Math.round(line.used / line.line * 1000) / 1000 : 0,
+      adjYuan: adj ? Math.round(adj.adjYuan) : 0,
+      adjExpireDay: adj ? (adj.expireDay || null) : null,
+      dueBuckets: dueBuckets,
+    };
+  });
+  var totals = rows.reduce(function (t, r) {
+    t.line += r.line; t.used += r.used; t.left += r.left;
+    t.d90 += r.dueBuckets.d90; t.d365 += r.dueBuckets.d365; t.beyond += r.dueBuckets.beyond;
+    return t;
+  }, { line: 0, used: 0, left: 0, d90: 0, d365: 0, beyond: 0 });
+  totals.usedRatio = totals.line > 0 ? Math.round(totals.used / totals.line * 1000) / 1000 : 0;
+  var pendingApps = v.lineApps.filter(function (a) { return a.status === '审批中'; });
+  return { day: day, rows: rows, totals: totals, pendingApps: pendingApps };
+}
+
+/* 申请调整某行授信：deltaYuan>0 增额、<0 减额、=0 只改期限。
+ * 银行按信用与往来批复：信用越好、往来越多，增额批得越足；减额当场可批，
+ * 但减不到已占用金额以下。批复在审批天数后生效，增额生效时收安排费。 */
+function bankLineAdjustApply(bankId, deltaYuan, termDays) {
+  var st = bankStateData();
+  var v = bankV249State();
+  var P = BANK_V249_PARAMS;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  deltaYuan = Math.round(+deltaYuan || 0);
+  termDays = Math.round(+termDays || 365);
+  if (termDays < P.lineMinTermDays || termDays > P.lineMaxTermDays) {
+    return { ok: false, reason: '授信期限只能选 ' + P.lineMinTermDays + '–' + P.lineMaxTermDays + ' 天' };
+  }
+  if (v.lineApps.some(function (a) { return a.bankId === bankId && a.status === '审批中'; })) {
+    return { ok: false, reason: prof.name + '还有一笔授信调整在审批中，等结果出来再申请' };
+  }
+  var credit = bankRecalcCredit(false);
+  var score = credit.score;
+  var line = bankCreditLine(bankId);
+  var rel = _bankRel(st, bankId);
+  var approved = 0, note = '';
+  if (deltaYuan > 0) {
+    if (score < 55) return { ok: false, reason: '当前信用评级下，' + prof.name + '不愿再给公司增额，先把信用养回来' };
+    var ratio = score >= 75 ? 1 : (score >= 65 ? 0.8 : 0.5);
+    if ((rel.volume || 0) >= 2000000) ratio = Math.min(1, ratio + 0.1);
+    var headroom = Math.max(0, Math.round(prof.cap * P.lineCeilingMul) - line.line);
+    approved = Math.floor(Math.min(deltaYuan * ratio, headroom) / 10000) * 10000;
+    if (approved < 10000) return { ok: false, reason: prof.name + '给公司的授信已经到顶了，这次增不了额' };
+    note = approved >= deltaYuan ? '按申请金额批复' : '按公司现在的信用与往来，先批这么多';
+  } else if (deltaYuan < 0) {
+    approved = Math.max(deltaYuan, -(line.line - line.used));
+    approved = Math.ceil(approved / 10000) * 10000;
+    if (approved >= 0) return { ok: false, reason: '这家行的额度已经用满了，减额会压到正在用的钱，先把贷款还下来' };
+    note = '减额不影响正在用的钱';
+  } else {
+    if (score < 55) return { ok: false, reason: '当前信用评级下，' + prof.name + '不愿续授信期限' };
+    approved = 0;
+    note = '只续期限，额度不变';
+  }
+  var days = Math.max(1, prof.approveDays - (score >= BANK_PARAMS.greenChannelMinScore ? 1 : 0));
+  st.seq++;
+  var app = {
+    id: 'line-' + st.seq, bankId: bankId, deltaYuan: deltaYuan, approvedYuan: approved,
+    termDays: termDays, applyDay: _bankDay(), decideDay: _bankDay() + days,
+    fee: approved > 0 ? Math.round(approved * P.lineFeeRate) : 0,
+    status: '审批中', note: note, scoreAtApply: score,
+  };
+  v.lineApps.push(app);
+  _bankLedger(st, '授信', '向' + prof.name + '申请' + (deltaYuan > 0 ? '增额 ' + _bankMoney(deltaYuan) : (deltaYuan < 0 ? '减额 ' + _bankMoney(-deltaYuan) : '续授信期限'))
+    + '，期限 ' + termDays + ' 天，预计 ' + days + ' 天出结果', deltaYuan);
+  _bankEmit('lineAdjustApply');
+  return { ok: true, application: app, approveDays: days };
+}
+function _bankLineAppSettle(st, v, app, day) {
+  var prof = bankById(app.bankId);
+  if (app.fee > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(app.fee, '授信安排费'); } catch (e) { paid = false; }
+    if (!paid) {
+      app.status = '未生效';
+      _bankLedger(st, '授信', (prof ? prof.name : '') + '批复的增额因为账上现金不够付安排费 ' + _bankMoney(app.fee) + '，这次没有生效');
+      return;
+    }
+  }
+  var prev = v.lines[app.bankId];
+  var prevAdj = prev && typeof prev.adjYuan === 'number' && !(typeof prev.expireDay === 'number' && day > prev.expireDay)
+    ? Math.round(prev.adjYuan) : 0;
+  v.lines[app.bankId] = {
+    adjYuan: prevAdj + app.approvedYuan, termDays: app.termDays,
+    sinceDay: day, expireDay: day + app.termDays,
+  };
+  app.status = '已生效'; app.effectiveDay = day;
+  var rel = _bankRel(st, app.bankId); rel.deals++;
+  _bankLedger(st, '授信', (prof ? prof.name : '') + '授信调整已生效：' + (app.approvedYuan > 0 ? '增额 ' + _bankMoney(app.approvedYuan) : (app.approvedYuan < 0 ? '减额 ' + _bankMoney(-app.approvedYuan) : '期限续到 ' + app.termDays + ' 天'))
+    + (app.fee ? '，安排费 ' + _bankMoney(app.fee) + ' 已付' : '') + '，这份授信到第 ' + (day + app.termDays) + ' 天为止', app.approvedYuan);
+}
+
+/* ================= 应收账款保理 =================
+ * 只收真实应收：外卖平台待结批次（GAME.state.platforms.settlements 里
+ * status='待结' 的批次）、加盟店欠款（GAME.state.franchise.stores 的 arrears）。
+ * 卖出后债权归银行：平台批次改记已转让、不再向公司结算，加盟欠款清零转走，
+ * 同一笔钱不会进两次账。 */
+function bankFactorableReceivables() {
+  var out = [];
+  var v = bankV249State();
+  var soldRefs = {};
+  v.factors.forEach(function (f) { if (f.status === '待收') soldRefs[f.ref] = true; });
+  try {
+    var plat = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.platforms : null;
+    if (plat && Array.isArray(plat.settlements)) {
+      var names = { meituan: '美团外卖', eleme: '饿了么' };
+      plat.settlements.forEach(function (s) {
+        if (!s || s.status !== '待结' || !(s.amount > 0)) return;
+        var ref = 'plat:' + s.id;
+        if (soldRefs[ref]) return;
+        out.push({
+          ref: ref, source: 'platform',
+          payer: (names[s.platformId] || s.platformId || '外卖平台') + '待结款',
+          face: Math.round(s.amount), dueDay: typeof s.dueDay === 'number' ? s.dueDay : null,
+        });
+      });
+    }
+  } catch (e) {}
+  try {
+    var fr = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.franchise : null;
+    if (fr && Array.isArray(fr.stores)) {
+      fr.stores.forEach(function (s, i) {
+        if (!s || !(s.arrears > 0)) return;
+        var ref = 'fran:' + (s.id != null ? s.id : i);
+        if (soldRefs[ref]) return;
+        out.push({
+          ref: ref, source: 'franchise',
+          payer: (s.name || '加盟店') + '欠款',
+          face: Math.round(s.arrears), dueDay: null,
+        });
+      });
+    }
+  } catch (e) {}
+  return out;
+}
+function bankFactorQuote(ref, bankId, recourse, termDays) {
+  var P = BANK_V249_PARAMS;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var rec = null;
+  bankFactorableReceivables().forEach(function (r) { if (r.ref === ref) rec = r; });
+  if (!rec) return { ok: false, reason: '这笔应收不在账上，或者已经卖出去了' };
+  if (rec.face < P.factorMinFace) return { ok: false, reason: '这笔应收太小，银行不做保理' };
+  var day = _bankDay();
+  var days;
+  if (rec.dueDay != null) {
+    days = rec.dueDay - day;
+    if (days < 1) return { ok: false, reason: '这笔钱已经到期了，直接等付款方结清更划算' };
+  } else {
+    days = Math.round(+termDays || 60);
+    if (days < 15 || days > 180) return { ok: false, reason: '加盟欠款的收款期限只能选 15–180 天' };
+  }
+  recourse = recourse !== false;
+  var baseRate = bankLoanQuote(bankId, 'op') || bankStateData().lpr.y1;
+  var rate = Math.round((baseRate + (recourse ? P.factorRecourseSpreadBp : P.factorNonSpreadBp) / 10000) * 10000) / 10000;
+  var advance = Math.round(rec.face * (recourse ? P.factorRecourseAdvance : P.factorNonAdvance));
+  var discount = Math.round(advance * rate * days / 365);
+  var fee = Math.round(rec.face * (recourse ? P.factorRecourseFeeRate : P.factorNonFeeRate));
+  return {
+    ok: true, ref: rec.ref, source: rec.source, payer: rec.payer, bankId: bankId, bankName: prof.name,
+    recourse: recourse, face: rec.face, days: days, dueDay: day + days, rate: rate,
+    advance: advance, discount: discount, fee: fee, payout: advance - discount - fee,
+  };
+}
+function bankFactorSell(ref, bankId, recourse, termDays) {
+  var st = bankStateData();
+  var v = bankV249State();
+  var q = bankFactorQuote(ref, bankId, recourse, termDays);
+  if (!q.ok) return q;
+  if (q.recourse && bankCreditLine(bankId).left < q.advance) {
+    return { ok: false, reason: '有追索保理要占用' + q.bankName + '的授信额度，现在剩下的额度不够预付这笔钱' };
+  }
+  /* 债权转让：原应收从公司账上转走，付款方到期直接付银行 */
+  var transferred = false;
+  try {
+    if (q.source === 'platform') {
+      var plat = GAME.state.platforms;
+      (plat.settlements || []).forEach(function (s) {
+        if ('plat:' + s.id === ref && s.status === '待结') { s.status = '已转让'; s.factoredBankId = bankId; transferred = true; }
+      });
+    } else if (q.source === 'franchise') {
+      var fr = GAME.state.franchise;
+      (fr.stores || []).forEach(function (s, i) {
+        if ('fran:' + (s.id != null ? s.id : i) === ref && s.arrears > 0) { s.arrears = 0; s.arrearsSinceDay = 0; transferred = true; }
+      });
+    }
+  } catch (e) {}
+  if (!transferred) return { ok: false, reason: '这笔应收刚刚已经不在账上了' };
+  var got = false;
+  try { got = GAME.mut.money.earn(q.payout, '应收账款保理预付'); } catch (e) { got = false; }
+  if (!got) return { ok: false, reason: '银行预付没有到账，请稍后再试' };
+  st.seq++;
+  var f = {
+    id: 'factor-' + st.seq, ref: q.ref, source: q.source, payer: q.payer, bankId: bankId,
+    recourse: q.recourse, face: q.face, advance: q.advance, discount: q.discount, fee: q.fee,
+    payout: q.payout, rate: q.rate, sellDay: _bankDay(), dueDay: q.dueDay, status: '待收',
+  };
+  v.factors.push(f);
+  var rel = _bankRel(st, bankId); rel.volume += q.face; rel.deals++;
+  _bankLedger(st, '保理', '把' + q.payer + ' ' + _bankMoney(q.face) + ' 卖给' + q.bankName
+    + '（' + (q.recourse ? '有追索' : '无追索') + '），预付到账 ' + _bankMoney(q.payout)
+    + '，折价 ' + _bankMoney(q.discount) + '、手续费 ' + _bankMoney(q.fee) + ' 已扣清；到期银行直接向付款方收款', q.payout);
+  _bankEmit('factorSell');
+  return { ok: true, factor: f, quote: q };
+}
+/* 付款方到期没付上：按单号定结果，同一笔在任何一天查都一样，不随手气变 */
+function _bankFactorWillDefault(f) {
+  var pct = BANK_V249_PARAMS.factorDefaultPct[f.source];
+  if (typeof pct !== 'number') pct = 5;
+  return (_bankHash(f.ref + '@' + f.dueDay) % 100) < pct;
+}
+function _bankFactorSettle(st, v, f, day) {
+  var prof = bankById(f.bankId);
+  var bankName = prof ? prof.name : '银行';
+  if (!_bankFactorWillDefault(f)) {
+    f.status = '已收回'; f.settledDay = day;
+    _bankLedger(st, '保理', bankName + '已向付款方收回' + f.payer + ' ' + _bankMoney(f.face) + '，这笔保理了结', f.face);
+    return;
+  }
+  if (!f.recourse) {
+    f.status = '坏账（银行承担）'; f.settledDay = day;
+    _bankLedger(st, '保理', f.payer + '到期没付上 ' + _bankMoney(f.face) + '。这笔是无追索保理，坏账由' + bankName + '自己承担，公司预付的钱不用退');
+    try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', f.payer + '到期没付上，幸好这笔保理是无追索的，坏账由' + bankName + '承担，公司不用退预付的钱。', '经营'); } catch (e) {}
+    return;
+  }
+  var repay = f.advance + Math.round(f.advance * BANK_V249_PARAMS.factorRecoursePenaltyRate);
+  var paid = false;
+  try { paid = GAME.mut.money.spend(repay, '保理追索还款'); } catch (e) { paid = false; }
+  f.settledDay = day; f.repayYuan = repay;
+  st.credit.events.push({ day: day, delta: -4, why: '保理应收坏账被银行追索' });
+  if (paid) {
+    f.status = '已追索';
+    _bankLedger(st, '保理', f.payer + '到期没付上，' + bankName + '按有追索条款追回预付 ' + _bankMoney(f.advance)
+      + ' 并加收 ' + _bankMoney(repay - f.advance) + '，已从账上扣清', repay);
+  } else {
+    /* 现金不够：追索款转成一笔 30 天到期的贷款，进台账按日计息，债务同步增加 */
+    st.seq++;
+    var ln = {
+      id: 'bl-' + st.seq, bankId: f.bankId, kind: 'factor', principal: repay, balance: repay,
+      rateType: 'fixed', spread: Math.round((f.rate - st.lpr.y1) * 10000), rate: f.rate,
+      takenDay: day, dueDay: day + 30, lastInterestDay: day, nextRepriceDay: null,
+      collateral: null, status: 'active', _rolls: 0, purpose: '保理追索款',
+      schedule: [{ n: 1, amt: repay, origAmt: repay, dueDay: day + 30, paidDay: 0, status: '待付', creditRecorded: false }],
+    };
+    st.bankLoans.push(ln);
+    try { GAME.state.money.loan += repay; } catch (e) {}
+    f.status = '已追索（转贷款）'; f.loanId = ln.id;
+    _bankLedger(st, '保理', f.payer + '到期没付上，' + bankName + '追索 ' + _bankMoney(repay)
+      + '，账上现金不够，已转成 30 天到期的贷款，先把现金筹好', repay);
+  }
+  try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', f.payer + '到期没付上，' + bankName + '已按有追索条款追回预付的钱。以后卖应收时可以想想无追索，虽然预付少一些，坏账不用公司担。', '经营'); } catch (e) {}
+}
+
+/* ================= 供应商付款融资 =================
+ * 银行先把货款付给供应商，公司延期到期连本带息还银行。整笔进既有贷款
+ * 台账（kind='payfin'）：按日计息、占用授信、到期自动扣款、逾期罚息，
+ * 与普通贷款同一本账；现金不经过公司账户，债务在签约时同步增加。 */
+function bankSupplierPayFinance(opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_V249_PARAMS;
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) {
+    return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  }
+  var bankId = opts.bankId || st.mainBankId;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var supplier = String(opts.supplierName || '').trim();
+  if (!supplier) return { ok: false, reason: '先把供应商名字填上，银行才知道把钱付给谁' };
+  var amount = Math.round(+opts.amount || 0);
+  if (amount < 10000) return { ok: false, reason: '付款融资金额至少 ¥1 万' };
+  var deferDays = Math.round(+opts.deferDays || 90);
+  if (deferDays < P.payfinMinDays || deferDays > P.payfinMaxDays) {
+    return { ok: false, reason: '延期天数只能选 ' + P.payfinMinDays + '–' + P.payfinMaxDays + ' 天' };
+  }
+  var credit = bankRecalcCredit(false);
+  if (credit.score < 55 && BANK_PARAMS.lowCreditChannels.indexOf(bankId) < 0) {
+    return { ok: false, reason: '当前信用评级下，该行暂不受理付款融资' };
+  }
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，各行暂停新增借款' };
+  var cap = Math.floor(bankCreditLine(bankId).left * P.payfinLineRatio);
+  if (amount > cap) return { ok: false, reason: '超过' + prof.name + '当前可批的付款融资额度（约 ' + _bankMoney(cap) + '）' };
+  var baseRate = bankLoanQuote(bankId, 'op') || st.lpr.y1;
+  var rate = Math.round((baseRate + P.payfinSpreadBp / 10000) * 10000) / 10000;
+  var fee = Math.round(amount * P.payfinFeeRate);
+  var feePaid = false;
+  try { feePaid = GAME.mut.money.spend(fee, '供应商付款融资手续费'); } catch (e) { feePaid = false; }
+  if (!feePaid) return { ok: false, reason: '账上现金不够付手续费 ' + _bankMoney(fee) };
+  var day = _bankDay();
+  st.seq++;
+  var ln = {
+    id: 'bl-' + st.seq, bankId: bankId, kind: 'payfin', principal: amount, balance: amount,
+    rateType: 'fixed', spread: Math.round((rate - st.lpr.y1) * 10000), rate: rate,
+    takenDay: day, dueDay: day + deferDays, lastInterestDay: day, nextRepriceDay: null,
+    collateral: null, status: 'active', _rolls: 0,
+    purpose: '付' + supplier + '货款', supplierName: supplier,
+    invoiceRef: opts.invoiceRef ? String(opts.invoiceRef) : null, fee: fee,
+    schedule: [{ n: 1, amt: amount, origAmt: amount, dueDay: day + deferDays, paidDay: 0, status: '待付', creditRecorded: false }],
+  };
+  st.bankLoans.push(ln);
+  try { GAME.state.money.loan += amount; } catch (e) {}
+  var rel = _bankRel(st, bankId); rel.volume += amount; rel.deals++;
+  bankNoteInquiry(bankId, true);
+  _bankLedger(st, '供应链', prof.name + '已先付' + supplier + '货款 ' + _bankMoney(amount)
+    + '，公司延期 ' + deferDays + ' 天还银行，年利率 ' + _bankPct(rate) + '，手续费 ' + _bankMoney(fee) + ' 已付', amount);
+  _bankEmit('supplierPayFinance');
+  return { ok: true, loan: ln, fee: fee, rate: rate, dueDay: ln.dueDay };
+}
+
+/* ================= ESG 评级：按真实经营数据算，读不到标暂无 =================
+ * 五项：食安与门店卫生 / 员工状态 / 能耗与配送 / 公益 / 纳税与合规。
+ * 每项只读游戏里已有的数据；读不到就是「暂无」，不拿平均数充数，
+ * 权重按有数据的项重新分配。至少两项有数据才出评级。 */
+function _bankEsgParts() {
+  var parts = [];
+  /* 食安与门店卫生：优先门店食安星级，其次门店健康分 */
+  var food = null, foodNote = '暂无门店食安记录';
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.kitchenFoodSafetyStars === 'function') {
+      var stars = GAME.sel.kitchenFoodSafetyStars();
+      if (Array.isArray(stars) && stars.length) {
+        var avgStar = stars.reduce(function (n, x) { return n + (+x || 0); }, 0) / stars.length;
+        if (avgStar > 0) { food = Math.round(avgStar / 5 * 100); foodNote = '门店食安平均 ' + avgStar.toFixed(1) + ' 星'; }
+      }
+    }
+  } catch (e) {}
+  if (food == null) {
+    try {
+      var list = (GAME.sel && typeof GAME.sel.storeList === 'function') ? (GAME.sel.storeList() || []) : [];
+      var hs = list.filter(function (s) { return s && typeof s.health === 'number'; });
+      if (hs.length) {
+        food = Math.round(hs.reduce(function (n, s) { return n + s.health; }, 0) / hs.length);
+        foodNote = hs.length + ' 家门店的卫生健康分平均 ' + food + ' 分';
+      }
+    } catch (e) {}
+  }
+  parts.push({ key: 'food', name: '食安与门店卫生', score: food, note: foodNote });
+  /* 员工状态：花名册里的满意度/士气，读不到标暂无 */
+  var staff = null, staffNote = '暂无员工状态记录';
+  try {
+    var emps = (GAME.state.employees && GAME.state.employees.list) || [];
+    var vals = [];
+    emps.forEach(function (e) {
+      if (!e) return;
+      var val = (typeof e.satisfaction === 'number') ? e.satisfaction
+        : (typeof e.morale === 'number') ? e.morale
+        : (typeof e.happy === 'number') ? e.happy : null;
+      if (val != null) vals.push(val);
+    });
+    if (vals.length) {
+      staff = Math.round(vals.reduce(function (n, x) { return n + x; }, 0) / vals.length);
+      staffNote = vals.length + ' 名员工的平均满意度 ' + staff + ' 分';
+    }
+  } catch (e) {}
+  parts.push({ key: 'staff', name: '员工状态', score: staff, note: staffNote });
+  /* 能耗与配送：绿色专项贷款建成的项目是真凭据；没有项目就没有这项数据 */
+  var energy = null, energyNote = '还没有节能改造或新能源配送项目，这项暂无';
+  try {
+    var projs = bankV249State().greenProjects;
+    var done = projs.filter(function (p) { return p.status === '已投用'; }).length;
+    var doing = projs.filter(function (p) { return p.status === '建设中'; }).length;
+    if (done + doing > 0) {
+      energy = Math.min(95, 60 + done * 10 + doing * 5);
+      energyNote = '已投用绿色项目 ' + done + ' 个' + (doing ? '，在建 ' + doing + ' 个' : '');
+    }
+  } catch (e) {}
+  parts.push({ key: 'energy', name: '能耗与配送', score: energy, note: energyNote });
+  /* 公益：只认账上能查到的捐赠记录 */
+  var charity = null, charityNote = '暂无公益捐赠记录';
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.fdrLifeOverview === 'function') {
+      var ov = GAME.sel.fdrLifeOverview();
+      var don = ov && ov.charity && Array.isArray(ov.charity.donations) ? ov.charity.donations : null;
+      if (don && don.length) {
+        var totalC = don.reduce(function (n, d) { return n + (+d.amountC || 0); }, 0);
+        if (totalC > 0) {
+          charity = Math.min(95, 60 + Math.round(Math.log10(totalC / 100 + 1) * 8));
+          charityNote = '累计公益捐赠 ' + _bankMoney(Math.round(totalC / 100));
+        }
+      }
+    }
+  } catch (e) {}
+  parts.push({ key: 'charity', name: '公益', score: charity, note: charityNote });
+  /* 纳税与合规：与信用评价同一份纳税记录 */
+  var comp = null, compNote = '暂无纳税记录';
+  try {
+    var f = bankCreditFactors();
+    if (f && typeof f.tax === 'number') {
+      comp = Math.round(f.tax);
+      compNote = '纳税信用 ' + (f.taxGrade || 'B') + ' 级，纳税记录 ' + comp + ' 分';
+    }
+  } catch (e) {}
+  parts.push({ key: 'compliance', name: '纳税与合规', score: comp, note: compNote });
+  return parts;
+}
+function bankEsgRating() {
+  var v = bankV249State();
+  var parts = _bankEsgParts();
+  var wsum = 0, total = 0, have = 0;
+  parts.forEach(function (p) {
+    if (typeof p.score === 'number') {
+      var w = BANK_V249_PARAMS.esgWeights[p.key] || 0;
+      wsum += w; total += w * p.score; have++;
+    }
+  });
+  var score = (have >= 2 && wsum > 0) ? Math.round(total / wsum) : null;
+  var grade = score == null ? null : bankGradeOf(score);
+  return {
+    enrolled: v.esg.enrolled, enrollDay: v.esg.enrollDay,
+    score: score, grade: grade, parts: parts, partsWithData: have,
+    snapshotScore: v.esg.score, snapshotGrade: v.esg.grade, snapshotDay: v.esg.lastDay,
+  };
+}
+/* 参加评级：玩家亲手申请。参加之前评级不影响任何报价与额度；
+ * 参加之后银行按评级快照给新贷款报价，评级随经营数据每日更新。 */
+function bankEsgEnroll() {
+  var st = bankStateData();
+  var v = bankV249State();
+  var rating = bankEsgRating();
+  if (rating.score == null) return { ok: false, reason: '公司现在能查到的经营记录太少，银行还评不出级，先把门店和纳税记录做起来' };
+  var first = !v.esg.enrolled;
+  v.esg.enrolled = true;
+  if (first) v.esg.enrollDay = _bankDay();
+  v.esg.score = rating.score; v.esg.grade = rating.grade; v.esg.lastDay = _bankDay();
+  _bankLedger(st, '绿色评级', (first ? '公司参加了银行的绿色评级（ESG），首评 ' : '绿色评级更新为 ')
+    + rating.score + ' 分 · ' + rating.grade + ' 级。参加评级的银行会按这个等级给新贷款报价');
+  _bankEmit('esgEnroll');
+  return { ok: true, rating: bankEsgRating() };
+}
+/* 评级对某行新报价的影响（bp）：没参加评级、或这家行不参加，一律 0；
+ * 只用评级快照、封顶 ±20bp、只进新报价，同一份评级只算一次。 */
+function _bankEsgQuoteBp(bankId) {
+  try {
+    if (typeof BANK_V249_PARAMS === 'undefined') return 0;
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;
+    var esg = st && st.v249 ? st.v249.esg : null;
+    if (!esg || !esg.enrolled || !esg.grade) return 0;
+    if (BANK_V249_PARAMS.esgBanks.indexOf(bankId) < 0) return 0;
+    var bp = BANK_V249_PARAMS.esgAdjBp[esg.grade];
+    if (typeof bp !== 'number') return 0;
+    return Math.max(-BANK_V249_PARAMS.esgAdjCapBp, Math.min(BANK_V249_PARAMS.esgAdjCapBp, bp));
+  } catch (e) { return 0; }
+}
+function _bankEsgLineTilt(bankId) {
+  try {
+    if (typeof BANK_V249_PARAMS === 'undefined') return 1;
+    var st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;
+    var esg = st && st.v249 ? st.v249.esg : null;
+    if (!esg || !esg.enrolled || !esg.grade) return 1;
+    if (BANK_V249_PARAMS.esgBanks.indexOf(bankId) < 0) return 1;
+    var tilt = BANK_V249_PARAMS.esgLineTilt[esg.grade];
+    return (typeof tilt === 'number' && tilt > 0) ? tilt : 1;
+  } catch (e) { return 1; }
+}
+
+/* ================= 绿色专项贷款 ================= */
+function bankGreenQuote(bankId, projectType, amount, termDays) {
+  var st = bankStateData();
+  var v = bankV249State();
+  var P = BANK_V249_PARAMS;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var proj = P.greenProjects[projectType];
+  if (!proj) return { ok: false, reason: '绿色专项贷款只支持门店节能改造和新能源配送车队' };
+  if (!v.esg.enrolled || !v.esg.grade) return { ok: false, reason: '先参加银行的绿色评级，评出等级才能申请绿色专项贷款' };
+  var discountBp = P.greenDiscountBp[v.esg.grade];
+  if (typeof discountBp !== 'number') return { ok: false, reason: '公司现在的绿色评级是 ' + v.esg.grade + ' 级，还够不上绿色专项贷款，先把评级做上去' };
+  amount = Math.round(+amount || 0);
+  termDays = Math.round(+termDays || 730);
+  if (termDays < P.greenMinTermDays || termDays > P.greenMaxTermDays) {
+    return { ok: false, reason: '绿色专项贷款期限只能选 ' + P.greenMinTermDays + '–' + P.greenMaxTermDays + ' 天' };
+  }
+  var line = bankCreditLine(bankId);
+  var cap = Math.floor(line.left * P.greenLineRatio);
+  if (prof.singleCap) cap = Math.min(cap, prof.singleCap);
+  var quoted = bankLoanQuote(bankId, 'op') || st.lpr.y1;
+  /* 报价里已经含了评级优惠；专项优惠再叠一层，但合计封顶，同一份好评不重复算钱 */
+  var esgBp = _bankEsgQuoteBp(bankId);
+  var extraBp = Math.min(discountBp, Math.max(0, P.greenTotalDiscountCapBp + esgBp));
+  var rate = Math.max(st.lpr.y1, Math.round((quoted - extraBp / 10000) * 10000) / 10000);
+  return {
+    ok: true, bankId: bankId, bankName: prof.name, projectType: projectType, projectName: proj.name,
+    amount: amount, termDays: termDays, grade: v.esg.grade, score: v.esg.score,
+    quotedRate: quoted, rate: rate, discountBp: extraBp, esgBp: esgBp, cap: cap,
+    approveDays: Math.max(1, prof.approveDays),
+  };
+}
+function bankApplyGreenLoan(bankId, projectType, amount, termDays, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_V249_PARAMS;
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) {
+    return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  }
+  amount = Math.round(+amount || 0);
+  if (amount < P.greenMinAmount) return { ok: false, reason: '绿色专项贷款至少申请 ' + _bankMoney(P.greenMinAmount) };
+  var q = bankGreenQuote(bankId, projectType, amount, termDays);
+  if (!q.ok) return q;
+  if (amount > q.cap) return { ok: false, reason: '超过' + q.bankName + '当前可批的绿色专项额度（约 ' + _bankMoney(q.cap) + '）' };
+  var credit = bankRecalcCredit(false);
+  if (credit.score < 55) return { ok: false, reason: '当前信用评级下，银行暂不受理绿色专项贷款' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，各行暂停新增贷款' };
+  bankNoteInquiry(bankId, true);
+  var days = q.approveDays;
+  if (credit.score >= BANK_PARAMS.greenChannelMinScore) days = Math.max(1, days - 1);
+  st.seq++;
+  var app = {
+    id: 'app-' + st.seq, bankId: bankId, kind: 'green', amount: amount, rateType: 'fixed',
+    termDays: q.termDays, collateral: null, rate: q.rate,
+    spread: Math.round((q.rate - st.lpr.y1) * 10000),
+    applyDay: _bankDay(), approveDay: _bankDay() + days, approveDays: days, status: '审批中',
+    projectType: projectType, purpose: q.projectName,
+  };
+  st.applications.push(app);
+  _bankLedger(st, '绿色贷款', '向' + q.bankName + '申请绿色专项贷款 ' + _bankMoney(amount) + '（' + q.projectName
+    + '，绿色评级 ' + q.grade + ' 级），年利率 ' + _bankPct(q.rate) + '，预计 ' + days + ' 天出结果', amount);
+  _bankEmit('applyGreenLoan');
+  return { ok: true, application: app, approveDays: days, quote: q };
+}
+function _bankGreenProjectStart(ln, app) {
+  var v = bankV249State();
+  var proj = BANK_V249_PARAMS.greenProjects[app.projectType] || { name: app.purpose || '绿色项目', buildDays: 90 };
+  var day = _bankDay();
+  v.greenProjects.push({
+    id: 'green-' + ln.id, loanId: ln.id, bankId: ln.bankId, projectType: app.projectType,
+    name: proj.name, amount: ln.principal, startDay: day, doneDay: day + proj.buildDays, status: '建设中',
+  });
+}
+
+/* ================= 日界推进（集成组挂载：与 bankDailyTick 同日调用） =================
+ * 逐日补跑、按天去重：授信调整批复生效与到期失效、保理到期收款/坏账处理、
+ * 绿色项目建成投用、绿色评级快照刷新。没开启任何新业务时只刷新已参加的
+ * 评级快照，不动一分钱。 */
+function bankV249Tick(day) {
+  var st = bankStateData();
+  var v = bankV249State();
+  day = (typeof day === 'number') ? day : _bankDay();
+  if (day <= v._lastTickDay) return { ok: true, skipped: true, day: day };
+  var from = Math.max(v._lastTickDay, day - 370);
+  for (var d = from + 1; d <= day; d++) {
+    v.lineApps.slice().forEach(function (app) {
+      if (app.status === '审批中' && d >= app.decideDay) _bankLineAppSettle(st, v, app, d);
+    });
+    Object.keys(v.lines).forEach(function (id) {
+      var L = v.lines[id];
+      if (L && typeof L.expireDay === 'number' && d > L.expireDay) {
+        delete v.lines[id];
+        var prof = bankById(id);
+        _bankLedger(st, '授信', (prof ? prof.name : '') + '的授信调整到期失效，额度回到平常水平；想续的话再申请一次');
+      }
+    });
+    v.factors.slice().forEach(function (f) {
+      if (f.status === '待收' && d >= f.dueDay) _bankFactorSettle(st, v, f, d);
+    });
+    v.greenProjects.forEach(function (p) {
+      if (p.status === '建设中' && d >= p.doneDay) {
+        p.status = '已投用';
+        _bankLedger(st, '绿色贷款', p.name + '已经建成投用，绿色评级的能耗与配送一项从此有了凭据');
+        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', p.name + '建成投用了，银行绿色评级里能耗与配送这一项会跟着好看，往后借钱能便宜一些。', '经营'); } catch (e) {}
+      }
+    });
+    if (v.esg.enrolled) {
+      var rating = bankEsgRating();
+      if (rating.score != null) {
+        v.esg.score = rating.score; v.esg.grade = rating.grade; v.esg.lastDay = d;
+      }
+    }
+    v._lastTickDay = d;
+  }
+  _bankEmit('v249Tick');
+  return { ok: true, day: day };
+}
+function bankV249View() {
+  var v = bankV249State();
+  return {
+    portfolio: bankLinePortfolio(),
+    factors: v.factors.slice(-20),
+    factorable: bankFactorableReceivables(),
+    greenProjects: v.greenProjects.slice(),
+    esg: bankEsgRating(),
+  };
+}
+
+/* ================= 界面：授信组合 / 供应链金融 / 绿色评级页签 ================= */
+function _bankDateTxt(day) {
+  return (typeof fmtDate === 'function' && typeof day === 'number') ? fmtDate(day) : ('第 ' + day + ' 天');
+}
+function bankFinanceLinesHtml(r) {
+  var pf = bankLinePortfolio();
+  var rows = pf.rows.map(function (x) {
+    return _bankRow([
+      '<b>' + _bankEsc(x.bankName) + '</b>' + (x.isMain ? ' <span class="pill">基本户</span>' : ''),
+      _bankMoney(x.line), _bankMoney(x.used),
+      Math.round(x.usedRatio * 100) + '%', _bankMoney(x.left),
+      x.adjYuan ? ((x.adjYuan > 0 ? '+' : '') + _bankMoney(x.adjYuan) + '<br><small style="color:var(--mut)">到 ' + _bankDateTxt(x.adjExpireDay) + '</small>') : '—',
+      _bankMoney(x.dueBuckets.d90) + ' / ' + _bankMoney(x.dueBuckets.d365) + ' / ' + _bankMoney(x.dueBuckets.beyond),
+    ]);
+  }).join('');
+  var bankOpts = BANK_PARAMS.banks.map(function (p) { return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>'; }).join('');
+  var pending = pf.pendingApps.map(function (a) {
+    var prof = bankById(a.bankId);
+    return '<div class="kvR"><span>' + _bankEsc(prof ? prof.name : a.bankId) + ' · ' + (a.deltaYuan > 0 ? '申请增额 ' + _bankMoney(a.deltaYuan) : (a.deltaYuan < 0 ? '申请减额 ' + _bankMoney(-a.deltaYuan) : '申请续期限')) + '</span><b>预计 ' + _bankDateTxt(a.decideDay) + ' 出结果</b></div>';
+  }).join('');
+  return '<h4>授信组合</h4>'
+    + '<div class="kvR"><span>各行授信合计</span><b>' + _bankMoney(pf.totals.line) + '</b></div>'
+    + '<div class="kvR"><span>已经用掉</span><b>' + _bankMoney(pf.totals.used) + '（' + Math.round(pf.totals.usedRatio * 100) + '%）</b></div>'
+    + '<div class="kvR"><span>还能借</span><b>' + _bankMoney(pf.totals.left) + '</b></div>'
+    + '<div class="kvR"><span>要还的钱到期分布（90 天内 / 一年内 / 一年以上）</span><b>' + _bankMoney(pf.totals.d90) + ' / ' + _bankMoney(pf.totals.d365) + ' / ' + _bankMoney(pf.totals.beyond) + '</b></div>'
+    + _bankTable(['银行', '授信额度', '已占用', '占用率', '还能借', '批复调整', '到期分布（90天/一年/一年以上）'], rows)
+    + (pending ? '<h4 style="margin-top:14px">审批中的调整</h4>' + pending : '')
+    + '<h4 style="margin-top:14px">申请调整授信</h4>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">银行<br><select id="bkLineBank" style="min-height:36px">' + bankOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">增减金额（元，减额填负数，0 为只续期限）<br><input id="bkLineDelta" type="number" step="100000" value="1000000" style="min-height:36px;width:170px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkLineTerm" style="min-height:36px"><option value="180">半年</option><option value="365" selected>1 年</option><option value="730">2 年</option><option value="1095">3 年</option></select></label>'
+    + '<button class="actBtn" id="bkLineGo">提交申请</button></div>'
+    + '<div id="bkLineMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>'
+    + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">增额批多少看公司的信用和与这家行的往来，批复生效时收批复金额 0.1% 的安排费；减额不会压到正在用的钱。调整到期后额度回到平常水平，想续再申请。</div>';
+}
+function bankFinanceSupplyHtml(r) {
+  var v = bankV249State();
+  var recs = bankFactorableReceivables();
+  var bankOpts = BANK_PARAMS.banks.map(function (p) { return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>'; }).join('');
+  var recRows = recs.map(function (x) {
+    return _bankRow([
+      _bankEsc(x.payer), _bankMoney(x.face),
+      x.dueDay != null ? _bankDateTxt(x.dueDay) : '卖出时与银行约定期限',
+      '<button class="actBtn" data-bank-factor="' + _bankEsc(x.ref) + '">卖给银行</button>',
+    ]);
+  }).join('');
+  var factorRows = v.factors.filter(function (f) { return f.status === '待收'; }).map(function (f) {
+    var prof = bankById(f.bankId);
+    return '<div class="kvR"><span>' + _bankEsc(f.payer) + ' ' + _bankMoney(f.face) + ' · ' + _bankEsc(prof ? prof.name : '') + '（' + (f.recourse ? '有追索' : '无追索') + '）</span><b>银行 ' + _bankDateTxt(f.dueDay) + ' 向付款方收款</b></div>';
+  }).join('');
+  var payfinRows = (bankStateData().bankLoans || []).filter(function (ln) {
+    return ln.kind === 'payfin' && (ln.status === 'active' || ln.status === 'overdue');
+  }).map(function (ln) {
+    var prof = bankById(ln.bankId);
+    return '<div class="kvR"><span>' + _bankEsc(prof ? prof.name : '') + '先付了' + _bankEsc(ln.supplierName || '供应商') + '货款</span><b>还欠银行 ' + _bankMoney(ln.balance) + '，' + _bankDateTxt(ln.dueDay) + ' 到期' + (ln.status === 'overdue' ? '（已逾期）' : '') + '</b></div>';
+  }).join('');
+  return '<h4>应收账款保理</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">把还没到账的应收卖给银行，钱提前到账，折价和手续费当场扣清；到期银行直接向付款方收款。有追索预付多、价低，但付款方没付上时银行会向公司追回；无追索预付少、价高，坏账银行自己担。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">卖给哪家银行<br><select id="bkFactorBank" style="min-height:36px">' + bankOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">追索方式<br><select id="bkFactorRecourse" style="min-height:36px"><option value="1">有追索（预付九成）</option><option value="0">无追索（预付八成二，坏账银行担）</option></select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">加盟欠款收款期限（天）<br><input id="bkFactorTerm" type="number" min="15" max="180" step="15" value="60" style="min-height:36px;width:110px"></label></div>'
+    + (recRows ? _bankTable(['应收', '金额', '付款方到期日', ''], recRows)
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">账上现在没有可卖的应收。外卖平台待结的钱、加盟店欠的钱出现在这里时，就能卖给银行提前回款。</div>')
+    + (factorRows ? '<h4 style="margin-top:14px">已卖出、等银行收款的应收</h4>' + factorRows : '')
+    + '<h4 style="margin-top:16px">供应商付款融资</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">银行先把货款付给供应商，公司延期到期连本带息还银行，利息按天算。适合货款到期、账上现金想多留一阵的时候。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">银行<br><select id="bkPayfinBank" style="min-height:36px">' + bankOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">供应商<br><input id="bkPayfinSupplier" type="text" placeholder="供应商名字" style="min-height:36px;width:150px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">货款金额（元）<br><input id="bkPayfinAmt" type="number" min="0" step="10000" value="200000" style="min-height:36px;width:140px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">延期<br><select id="bkPayfinDays" style="min-height:36px"><option value="30">30 天</option><option value="60">60 天</option><option value="90" selected>90 天</option><option value="180">180 天</option></select></label>'
+    + '<button class="actBtn" id="bkPayfinGo">请银行先付</button></div>'
+    + (payfinRows ? payfinRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有请银行代付的货款。</div>')
+    + '<div id="bkSupplyMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function bankFinanceEsgHtml(r) {
+  var rating = bankEsgRating();
+  var v = bankV249State();
+  var bankOpts = BANK_V249_PARAMS.esgBanks.map(function (id) {
+    var p = bankById(id);
+    return '<option value="' + id + '"' + (id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p ? p.name : id) + '</option>';
+  }).join('');
+  var partRows = rating.parts.map(function (p) {
+    return '<div class="kvR"><span>' + _bankEsc(p.name) + '<br><small style="color:var(--mut)">' + _bankEsc(p.note) + '</small></span><b>'
+      + (typeof p.score === 'number' ? p.score + ' 分' : '暂无') + '</b></div>';
+  }).join('');
+  var projRows = v.greenProjects.map(function (p) {
+    return '<div class="kvR"><span>' + _bankEsc(p.name) + ' · ' + _bankMoney(p.amount) + '</span><b>'
+      + (p.status === '已投用' ? '已投用' : '建设中，预计 ' + _bankDateTxt(p.doneDay) + ' 投用') + '</b></div>';
+  }).join('');
+  var quoteHtml = '';
+  if (rating.enrolled && rating.grade) {
+    var q = bankGreenQuote(BANK_V249_PARAMS.esgBanks.indexOf(r.mainBankId) >= 0 ? r.mainBankId : BANK_V249_PARAMS.esgBanks[0], 'retrofit', 500000, 730);
+    if (q.ok) {
+      quoteHtml = '<div class="kvR"><span>以现在评级借绿色专项贷款（' + _bankEsc(q.bankName) + '）</span><b>年利率 ' + _bankPct(q.rate)
+        + '，比平常经营贷款便宜约 ' + (q.discountBp / 100) + ' 个百分点，可批额度约 ' + _bankMoney(q.cap) + '</b></div>';
+    } else {
+      quoteHtml = '<div style="font-size:12px;color:#FF9D9D;font-weight:700;margin:8px 0">' + _bankEsc(q.reason) + '</div>';
+    }
+  }
+  return '<h4>绿色评级（ESG）</h4>'
+    + (rating.enrolled
+      ? '<div class="kvR"><span>公司现在的绿色评级</span><b style="font-size:16px">' + rating.score + ' 分 · ' + _bankEsc(rating.grade) + ' 级</b></div>'
+        + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">参加评级的银行按这个等级给新贷款报价：评级越好借钱越便宜、额度越宽松；已经签下的贷款利率不变。评级随门店、员工和项目的真实情况更新。</div>'
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">银行按公司的食安、员工、能耗、公益和纳税情况评一个绿色等级。参加之后，评级好的公司向参加评级的银行借钱更便宜、额度更宽松，还能申请节能改造和新能源配送的专项贷款。不参加的话，一切照旧。</div>'
+        + '<button class="actBtn" id="bkEsgEnroll">参加绿色评级</button>')
+    + partRows
+    + quoteHtml
+    + '<h4 style="margin-top:16px">绿色专项贷款</h4>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">银行<br><select id="bkGreenBank" style="min-height:36px">' + bankOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">用在<br><select id="bkGreenProj" style="min-height:36px"><option value="retrofit">门店节能改造</option><option value="evfleet">新能源配送车队</option></select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">金额（元）<br><input id="bkGreenAmt" type="number" min="0" step="50000" value="500000" style="min-height:36px;width:140px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkGreenTerm" style="min-height:36px"><option value="365">1 年</option><option value="730" selected>2 年</option><option value="1095">3 年</option></select></label>'
+    + '<button class="actBtn" id="bkGreenGo">申请绿色专项贷款</button></div>'
+    + (projRows ? '<h4 style="margin-top:14px">绿色项目</h4>' + projRows
+      : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">还没有绿色项目。节能改造和新能源配送建成投用后，评级里能耗与配送这一项就有了凭据。</div>')
+    + '<div id="bkEsgMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function _bankV249Bind(el, B, dept) {
+  var val = function (id) { var n = el.querySelector(id); return n ? n.value : null; };
+  var msg = function (id, text, ok) {
+    var n = el.querySelector(id);
+    if (n) { n.textContent = text; n.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+  };
+  var lineGo = el.querySelector('#bkLineGo');
+  if (lineGo) lineGo.addEventListener('click', function () {
+    var res = bankLineAdjustApply(val('#bkLineBank'), +val('#bkLineDelta') || 0, +val('#bkLineTerm') || 365);
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg('#bkLineMsg', res.ok ? '✔ 已提交，银行约 ' + res.approveDays + ' 天出结果。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-factor]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var res = bankFactorSell(b.dataset.bankFactor, val('#bkFactorBank'), val('#bkFactorRecourse') !== '0', +val('#bkFactorTerm') || 60);
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg('#bkSupplyMsg', res.ok ? '✔ 已卖出，预付到账 ' + _bankMoney(res.factor.payout) + '，到期银行直接向付款方收款。' : res.reason, res.ok);
+    });
+  });
+  var payfinGo = el.querySelector('#bkPayfinGo');
+  if (payfinGo) payfinGo.addEventListener('click', function () {
+    var res = bankSupplierPayFinance({
+      bankId: val('#bkPayfinBank'), supplierName: val('#bkPayfinSupplier'),
+      amount: +val('#bkPayfinAmt') || 0, deferDays: +val('#bkPayfinDays') || 90,
+    });
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg('#bkSupplyMsg', res.ok ? '✔ 银行已先付货款，公司 ' + _bankDateTxt(res.dueDay) + ' 连本带息还银行。' : res.reason, res.ok);
+  });
+  var enroll = el.querySelector('#bkEsgEnroll');
+  if (enroll) enroll.addEventListener('click', function () {
+    var res = bankEsgEnroll();
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg('#bkEsgMsg', res.ok ? '✔ 已参加绿色评级，首评 ' + res.rating.score + ' 分 · ' + res.rating.grade + ' 级。' : res.reason, res.ok);
+  });
+  var greenGo = el.querySelector('#bkGreenGo');
+  if (greenGo) greenGo.addEventListener('click', function () {
+    var res = bankApplyGreenLoan(val('#bkGreenBank'), val('#bkGreenProj'), +val('#bkGreenAmt') || 0, +val('#bkGreenTerm') || 730);
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg('#bkEsgMsg', res.ok ? '✔ 已提交，年利率 ' + _bankPct(res.quote.rate) + '，银行约 ' + res.approveDays + ' 天出结果。' : res.reason, res.ok);
   });
 }

@@ -2400,3 +2400,827 @@ try {
     GAME.sel.talentDeepEsopDecision = talentDeepEsopDecision;
   }
 } catch (e) {}
+
+/* ================= 人力深化二期（v2.49）：薪酬带宽 / 绩效校准会 / 关键人才保留 =================
+ * 三件事都落在真实花名册（GAME.state.employees.list）与公司现金
+ * （GAME.mut.money 真账）上，玩家亲手开启才动钱、才改薪、才改绩效：
+ * ① 薪酬带宽：按职级给下限/中位/上限，老板采用或逐级改定后，看每个
+ *    人落在带宽哪里；低于下限的人按绩效给调薪建议，批量调整当月差额
+ *    先从现金付、月薪真涨（发薪读 e.salary），超上限的人默认冻结、
+ *    老板选了才往上限收（满意度真跌、离职风险真升）；每月多花多少
+ *    先算清，超过老板给的月预算整批拦下，一分不调。
+ * ② 绩效校准会：每季度开一次（两次至少隔 75 天），会议费真扣、
+ *    负责人半天耗在会上（负荷真涨）；各部门打分宽严拉平，可选强制
+ *    分布把每部门的人按名次排进五档，校准后的绩效分真写回花名册，
+ *    影响奖金（老板给奖金池才发，A/B 档按月薪比例分、超池等比缩）
+ *    与晋升资格（85 分以上且非总监记为可晋升考察）；纪要留档可查。
+ * ③ 关键人才保留：按绩效、能力、职级、岗位是否只有他一个人会、
+ *    部门有没有接班人、眼下离职风险挑出关键人才并算离职概率；
+ *    保留包含分期兑现的留任奖金、按月付的竞业补偿、一次发展承诺
+ *    （培训名额当场付费、能力真涨）；到期真付、现金不够记逾期下次
+ *    补付不赖账；提前离职未兑现的作废、已兑现的留任奖金退一半；
+ *    对手挖角真会找上门，老板可跟涨月薪、发一笔安抚、谈一次，
+ *    或放人走——放走和逾期不理，人就真从名册里走、编制真收回。
+ * 状态挂 GAME.state.employees.hrV249（同 talentDeep 的存档路子，旧档
+ * 无此键即全零）；读总览不建键、不花钱、不改薪，默认开局零变化；
+ * 动作才建键。tick 幂等：分期按已付标记、竞业补偿按已付月数、
+ * 挖角按冷却与状态，重复跑不重复扣钱。计划记 empId+姓名双核对，
+ * 名册里同号不同名（串档）时暂停付款、不动钱。
+ * 集成挂日界：hrV249Tick(day)（day 可省，读 GAME.state.time.day）。 */
+var HR_V249_PARAMS = {
+  bands: {
+    '初级': { min: 6000, mid: 8000, max: 10000 },
+    '中级': { min: 7000, mid: 9500, max: 12500 },
+    '高级': { min: 8500, mid: 11500, max: 15000 },
+    '资深': { min: 9500, mid: 13000, max: 17000 },
+    '主管': { min: 11000, mid: 14000, max: 18000 },
+    '经理': { min: 13000, mid: 16500, max: 21000 },
+    '副总监': { min: 15000, mid: 19500, max: 25000 },
+    '办公室副主任': { min: 15000, mid: 19500, max: 25000 },
+    '总监': { min: 20000, mid: 26000, max: 34000 },
+  },
+  calib: {
+    cooldownDays: 75, baseCostYuan: 6000, perHeadYuan: 50,
+    bonusRateA: 0.5, bonusRateB: 0.25, promotePerfMin: 85,
+  },
+  retention: {
+    defaultMonths: 12, bonusMonthsSalary: 2, nonCompeteMonthsSalary: 1,
+    developCostYuan: 10000, breachClawbackRate: 0.5,
+    poachOfferRate: 1.3, poachDeadlineDays: 14, poachCooldownDays: 45,
+    talkCostYuan: 2000, comfortMonthsSalary: 1,
+  },
+};
+var _HR_LEVEL_ORDER = ['初级', '中级', '高级', '资深', '主管', '经理', '副总监', '办公室副主任', '总监'];
+
+function _hrDay(dayOpt) {
+  if (typeof dayOpt === 'number') return dayOpt;
+  return _tdDay();
+}
+function _hrBlank() {
+  return {
+    seq: 0, lastTickDay: -1, enabledDay: null, bands: null, bandHistory: [], adjustments: [],
+    calibrations: [], lastCalibDay: -9999, retention: {}, poach: [],
+    lastPoachDay: -9999, notices: [], ledger: [],
+    stats: {
+      bandAdjustPeople: 0, bandMonthlyDeltaYuan: 0, bandSpentYuan: 0,
+      calibHeld: 0, calibCostYuan: 0, calibBonusYuan: 0,
+      retentionCreated: 0, retentionPaidYuan: 0, breachClawbackYuan: 0,
+      poachSeen: 0, poachKept: 0, poachLost: 0,
+    },
+  };
+}
+/* 状态：create=false 只读不建键（默认开局零变化）；已有状态懒补齐，
+ * 残缺字段修正回可用形状，不丢已有记录（旧档自愈、防串档）。 */
+function _hrState(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
+    var s = GAME.state.employees.hrV249;
+    if (!s || typeof s !== 'object') {
+      if (!create) return null;
+      s = GAME.state.employees.hrV249 = _hrBlank();
+      s.enabledDay = _hrDay();
+      return s;
+    }
+    var b = _hrBlank();
+    if (typeof s.seq !== 'number') s.seq = 0;
+    if (typeof s.lastTickDay !== 'number') s.lastTickDay = -1;
+    if (typeof s.enabledDay !== 'number') s.enabledDay = _hrDay();
+    if (!s.bands || typeof s.bands !== 'object') s.bands = null;
+    else {
+      for (var lv in s.bands) {
+        var bd = s.bands[lv];
+        if (!bd || !(bd.min > 0) || !(bd.mid >= bd.min) || !(bd.max >= bd.mid)) delete s.bands[lv];
+      }
+      if (!Object.keys(s.bands).length) s.bands = null;
+    }
+    if (!Array.isArray(s.bandHistory)) s.bandHistory = [];
+    if (!Array.isArray(s.adjustments)) s.adjustments = [];
+    if (!Array.isArray(s.calibrations)) s.calibrations = [];
+    if (typeof s.lastCalibDay !== 'number') s.lastCalibDay = -9999;
+    if (!s.retention || typeof s.retention !== 'object') s.retention = {};
+    if (!Array.isArray(s.poach)) s.poach = [];
+    if (typeof s.lastPoachDay !== 'number') s.lastPoachDay = -9999;
+    if (!Array.isArray(s.notices)) s.notices = [];
+    if (!Array.isArray(s.ledger)) s.ledger = [];
+    if (!s.stats || typeof s.stats !== 'object') s.stats = b.stats;
+    for (var k in b.stats) if (typeof s.stats[k] !== 'number') s.stats[k] = 0;
+    return s;
+  } catch (e) { return null; }
+}
+function _hrNotice(s, kind, text) {
+  s.notices.unshift({ day: _hrDay(), kind: kind, text: text });
+  if (s.notices.length > 30) s.notices.length = 30;
+}
+function _hrLedger(s, kind, yuan, text) {
+  s.ledger.unshift({ day: _hrDay(), kind: kind, yuan: Math.round(yuan || 0), text: text });
+  if (s.ledger.length > 60) s.ledger.length = 60;
+}
+function _hrEarn(yuan, why) {
+  yuan = Math.round(yuan);
+  if (yuan <= 0) return false;
+  try { return !!(GAME.mut && GAME.mut.money && GAME.mut.money.earn(yuan, why)); } catch (e) { return false; }
+}
+function _hrActiveRoster() {
+  return _tdRoster(false).filter(function (e) {
+    return e && (e.status === '在职' || e.status === '试用期') && e.salary > 0;
+  });
+}
+function _hrBandsOf(s) {
+  var out = {}, src = (s && s.bands) ? s.bands : null;
+  _HR_LEVEL_ORDER.forEach(function (lv) {
+    var d = HR_V249_PARAMS.bands[lv];
+    var b = (src && src[lv]) ? src[lv] : d;
+    out[lv] = { min: b.min, mid: b.mid, max: b.max, adopted: !!(src && src[lv]) };
+  });
+  return out;
+}
+/* 调薪建议：绩效越好越往中位靠，绩效一般先补到下限。 */
+function _hrSuggestedSalary(e, band) {
+  var target;
+  if (e.perf >= 85) target = band.mid;
+  else if (e.perf >= 70) target = band.min + (band.mid - band.min) * 0.5;
+  else target = band.min;
+  target = Math.round(target / 100) * 100;
+  return Math.max(e.salary, target);
+}
+function _hrBandAnalysis(s) {
+  var bands = _hrBandsOf(s);
+  var rows = {}, totals = {
+    n: 0, below: 0, inBand: 0, above: 0,
+    monthlyToMinYuan: 0, monthlyToSuggestedYuan: 0, aboveExcessMonthlyYuan: 0,
+  };
+  _HR_LEVEL_ORDER.forEach(function (lv) {
+    rows[lv] = {
+      level: lv, band: bands[lv], n: 0, below: 0, inBand: 0, above: 0,
+      belowList: [], aboveList: [],
+    };
+  });
+  _hrActiveRoster().forEach(function (e) {
+    var row = rows[e.level];
+    if (!row) return;
+    var band = row.band;
+    row.n++; totals.n++;
+    var item = {
+      empId: e.id, name: e.name, dept: e.dept, deptName: _tdDeptName(e.dept),
+      pos: e.pos, level: e.level, salary: e.salary, perf: e.perf,
+    };
+    if (e.salary < band.min) {
+      item.gapToMinYuan = band.min - e.salary;
+      item.suggestedSalary = _hrSuggestedSalary(e, band);
+      item.suggestedRaiseYuan = item.suggestedSalary - e.salary;
+      row.below++; totals.below++;
+      row.belowList.push(item);
+      totals.monthlyToMinYuan += item.gapToMinYuan;
+      totals.monthlyToSuggestedYuan += item.suggestedRaiseYuan;
+    } else if (e.salary > band.max) {
+      item.excessYuan = e.salary - band.max;
+      row.above++; totals.above++;
+      row.aboveList.push(item);
+      totals.aboveExcessMonthlyYuan += item.excessYuan;
+    } else { row.inBand++; totals.inBand++; }
+  });
+  var list = _HR_LEVEL_ORDER.map(function (lv) {
+    var r = rows[lv];
+    r.belowList.sort(function (a, b) { return b.gapToMinYuan - a.gapToMinYuan; });
+    r.aboveList.sort(function (a, b) { return b.excessYuan - a.excessYuan; });
+    return r;
+  }).filter(function (r) { return r.n > 0; });
+  return { adopted: !!(s && s.bands), rows: list, totals: totals };
+}
+
+function hrV249AdoptBands(opts) {
+  opts = opts || {};
+  var s = _hrState(true);
+  if (!s) return { ok: false, reason: '员工名册还没准备好，带宽定不下来。' };
+  var src = (opts.bands && typeof opts.bands === 'object') ? opts.bands : HR_V249_PARAMS.bands;
+  var bands = {};
+  for (var i = 0; i < _HR_LEVEL_ORDER.length; i++) {
+    var lv = _HR_LEVEL_ORDER[i], b = src[lv] || HR_V249_PARAMS.bands[lv];
+    var min = Math.round(+b.min / 100) * 100, mid = Math.round(+b.mid / 100) * 100, max = Math.round(+b.max / 100) * 100;
+    if (!(min >= 3000) || !(mid > min) || !(max > mid))
+      return { ok: false, reason: lv + '的带宽不合规矩：下限要低于中位、中位要低于上限，下限至少 ¥3,000。' };
+    bands[lv] = { min: min, mid: mid, max: max };
+  }
+  s.bands = bands;
+  s.bandHistory.unshift({ day: _hrDay(), text: '采用薪酬带宽（' + _HR_LEVEL_ORDER.length + ' 个职级）' });
+  if (s.bandHistory.length > 20) s.bandHistory.length = 20;
+  var a = _hrBandAnalysis(s);
+  _tdLog('薪酬', '薪酬带宽已定下：' + a.totals.below + ' 人月薪低于下限、' + a.totals.above + ' 人超过上限，补到下限每月多花 ' + _tdMoney(a.totals.monthlyToMinYuan));
+  return { ok: true, bands: bands, analysis: a };
+}
+function hrV249SetBand(level, min, mid, max) {
+  if (_HR_LEVEL_ORDER.indexOf(level) < 0) return { ok: false, reason: '没有「' + level + '」这个职级。' };
+  min = Math.round(+min / 100) * 100; mid = Math.round(+mid / 100) * 100; max = Math.round(+max / 100) * 100;
+  if (!(min >= 3000) || !(mid > min) || !(max > mid))
+    return { ok: false, reason: level + '的带宽不合规矩：下限要低于中位、中位要低于上限，下限至少 ¥3,000。' };
+  var s = _hrState(true);
+  if (!s) return { ok: false, reason: '员工名册还没准备好，带宽定不下来。' };
+  if (!s.bands) { var r = hrV249AdoptBands(); if (!r.ok) return r; }
+  s.bands[level] = { min: min, mid: mid, max: max };
+  s.bandHistory.unshift({ day: _hrDay(), text: level + '带宽改为 ' + _tdMoney(min) + ' / ' + _tdMoney(mid) + ' / ' + _tdMoney(max) });
+  if (s.bandHistory.length > 20) s.bandHistory.length = 20;
+  return { ok: true, level: level, band: s.bands[level], analysis: _hrBandAnalysis(s) };
+}
+/* 批量调整：scope 'min' 只补到下限，'suggested' 按绩效建议调；
+ * includeAbove 'trim' 才把超上限的往上限收（默认冻结不动）。
+ * budgetMonthlyYuan 是每月多花的上限，超了整批拦下。 */
+function hrV249ApplyBandAdjust(opts) {
+  opts = opts || {};
+  var s = _hrState(false);
+  if (!s || !s.bands) return { ok: false, reason: '薪酬带宽还没定下，先采用带宽再调薪。' };
+  var scope = opts.scope === 'min' ? 'min' : 'suggested';
+  var trim = opts.includeAbove === 'trim';
+  var bands = _hrBandsOf(s);
+  var onlyIds = Array.isArray(opts.empIds) && opts.empIds.length
+    ? opts.empIds.map(String) : null;
+  var plan = [];
+  _hrActiveRoster().forEach(function (e) {
+    if (onlyIds && onlyIds.indexOf(String(e.id)) < 0) return;
+    if (opts.deptId && e.dept !== opts.deptId) return;
+    var band = bands[e.level];
+    if (!band) return;
+    var target = null;
+    if (e.salary < band.min) target = scope === 'min' ? band.min : _hrSuggestedSalary(e, band);
+    else if (trim && e.salary > band.max) target = band.max;
+    if (target != null && target !== e.salary)
+      plan.push({ emp: e, from: e.salary, to: target, delta: target - e.salary });
+  });
+  if (!plan.length) return { ok: false, reason: '没有要调整的人：低于下限的已经补齐了' + (trim ? '，超上限的也已收回带宽内。' : '。') };
+  var monthlyDelta = plan.reduce(function (n, p) { return n + p.delta; }, 0);
+  var budget = (typeof opts.budgetMonthlyYuan === 'number') ? Math.round(opts.budgetMonthlyYuan) : null;
+  if (budget != null && monthlyDelta > budget)
+    return {
+      ok: false, budgetBlocked: true, people: plan.length, monthlyDeltaYuan: monthlyDelta,
+      reason: '这批 ' + plan.length + ' 人调完每月多花 ' + _tdMoney(monthlyDelta) + '，超过你给的月预算 ' + _tdMoney(budget) + '，整批拦下了，一个人没调。把预算放宽或分批调。',
+    };
+  var immediate = Math.max(0, monthlyDelta); /* 当月差额先付，往后发薪按新月薪 */
+  if (immediate > 0 && _tdCash() < immediate)
+    return { ok: false, people: plan.length, monthlyDeltaYuan: monthlyDelta, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，这批调薪当月差额要付 ' + _tdMoney(immediate) + '，付不出来，一个人没调。' };
+  if (immediate > 0 && !_tdSpend(immediate, '薪酬带宽调薪（' + plan.length + ' 人当月差额）'))
+    return { ok: false, reason: '现金不够，调薪的钱没付出去，一个人没调。' };
+  var raised = 0, trimmed = 0;
+  plan.forEach(function (p) {
+    p.emp.salary = p.to;
+    if (p.delta > 0) { raised++; _tdBumpSat(p.emp, p.delta >= 1500 ? 6 : 4, -3); if (p.emp.risk === '高') p.emp.risk = '中'; }
+    else { trimmed++; _tdBumpSat(p.emp, -8, 6); p.emp.risk = p.emp.risk === '低' ? '中' : '高'; }
+    _tdCareerLog(p.emp, '月薪从 ' + _tdMoney(p.from) + ' 调到 ' + _tdMoney(p.to) + (p.delta > 0 ? '，落回薪酬带宽里' : '，收回薪酬带宽上限'));
+  });
+  var rec = {
+    day: _hrDay(), scope: scope, trim: trim, people: plan.length,
+    raised: raised, trimmed: trimmed, monthlyDeltaYuan: monthlyDelta,
+    immediateYuan: immediate, budgetMonthlyYuan: budget,
+    details: plan.slice(0, 50).map(function (p) {
+      return { empId: p.emp.id, name: p.emp.name, level: p.emp.level, from: p.from, to: p.to, delta: p.delta };
+    }),
+  };
+  s.adjustments.unshift(rec);
+  if (s.adjustments.length > 20) s.adjustments.length = 20;
+  s.stats.bandAdjustPeople += plan.length;
+  s.stats.bandMonthlyDeltaYuan += monthlyDelta;
+  s.stats.bandSpentYuan += immediate;
+  _hrLedger(s, '调薪', -immediate, '带宽调薪 ' + plan.length + ' 人，每月' + (monthlyDelta >= 0 ? '多花 ' : '少花 ') + _tdMoney(Math.abs(monthlyDelta)));
+  _tdFeed('人力资源中心', '人力资源中心', '薪酬带宽调薪完成：' + raised + ' 人涨薪' + (trimmed ? '、' + trimmed + ' 人收回上限' : '') + '，每月人力成本' + (monthlyDelta >= 0 ? '增加 ' : '减少 ') + _tdMoney(Math.abs(monthlyDelta)));
+  return { ok: true, adjustment: rec, people: plan.length, raised: raised, trimmed: trimmed, monthlyDeltaYuan: monthlyDelta, immediateYuan: immediate };
+}
+
+/* ================= ② 绩效校准会 ================= */
+function _hrDist(list) {
+  var d = { A: 0, B: 0, C: 0, D: 0, E: 0 };
+  list.forEach(function (e) { d[_hrGradeOf(e.perf)]++; });
+  return d;
+}
+function _hrGradeOf(perf) {
+  return perf >= 85 ? 'A' : perf >= 75 ? 'B' : perf >= 65 ? 'C' : perf >= 55 ? 'D' : 'E';
+}
+function _hrAvg(list) {
+  if (!list.length) return 0;
+  return Math.round(list.reduce(function (n, e) { return n + e.perf; }, 0) / list.length * 10) / 10;
+}
+function hrV249HoldCalibration(opts) {
+  opts = opts || {};
+  var P = HR_V249_PARAMS.calib;
+  var day = _hrDay();
+  var roster = _hrActiveRoster();
+  if (roster.length < 5) return { ok: false, reason: '名册里人太少，开不了校准会。' };
+  var s = _hrState(true);
+  if (!s) return { ok: false, reason: '员工名册还没准备好，校准会开不起来。' };
+  if (day - s.lastCalibDay < P.cooldownDays)
+    return { ok: false, reason: '上一场校准会是第 ' + s.lastCalibDay + ' 天开的，绩效校准一季度一次，至少隔 ' + P.cooldownDays + ' 天，第 ' + (s.lastCalibDay + P.cooldownDays) + ' 天再开。' };
+  var forced = !!opts.forced;
+  var bonusPool = Math.max(0, Math.round(+opts.bonusPoolYuan || 0));
+  var cost = P.baseCostYuan + roster.length * P.perHeadYuan;
+  if (_tdCash() < cost + bonusPool)
+    return { ok: false, costYuan: cost, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，校准会费用 ' + _tdMoney(cost) + (bonusPool ? ' 加奖金池 ' + _tdMoney(bonusPool) : '') + ' 一共 ' + _tdMoney(cost + bonusPool) + '，付不出来，会没开成。' };
+  var companyAvgBefore = _hrAvg(roster);
+  var byDept = {};
+  roster.forEach(function (e) { (byDept[e.dept] = byDept[e.dept] || []).push(e); });
+  var deptRows = [], changes = [];
+  Object.keys(byDept).forEach(function (deptId) {
+    var list = byDept[deptId];
+    var avgBefore = _hrAvg(list);
+    var distBefore = _hrDist(list);
+    /* 部门打分宽严拉平：打分偏松的部门整体往下校，偏严的往上校 */
+    var shift = _emp3Clamp(Math.round((companyAvgBefore - avgBefore) * 0.3), -3, 3);
+    var ranked = list.slice().sort(function (a, b) {
+      return (b.perf + b.ability * 0.3) - (a.perf + a.ability * 0.3) || a.id - b.id;
+    });
+    ranked.forEach(function (e, ix) {
+      var before = e.perf;
+      var next = before + shift;
+      if (forced && list.length >= 5) {
+        var pct = (ix + 1) / list.length;
+        var target = pct <= 0.10 ? 88 : pct <= 0.30 ? 80 : pct <= 0.80 ? 70 : pct <= 0.95 ? 62 : 55;
+        next = Math.round(next * 0.6 + target * 0.4);
+      }
+      next = _emp3Clamp(Math.round(next), 30, 98);
+      changes.push({ emp: e, before: before, after: next });
+    });
+    deptRows.push({
+      dept: deptId, deptName: _tdDeptName(deptId), n: list.length,
+      avgBefore: avgBefore, shift: shift, distBefore: distBefore,
+      avgAfter: 0, distAfter: null,
+    });
+  });
+  /* 奖金先算清：A 档半个月薪、B 档四分之一个月薪，超池等比缩 */
+  var bonusDue = 0, bonusRows = [];
+  changes.forEach(function (c) {
+    var g = _hrGradeOf(c.after);
+    if (g === 'A' || g === 'B') {
+      var due = Math.round(c.emp.salary * (g === 'A' ? P.bonusRateA : P.bonusRateB));
+      bonusDue += due;
+      bonusRows.push({ emp: c.emp, grade: g, due: due, paid: 0 });
+    }
+  });
+  var bonusPaid = 0;
+  if (bonusPool > 0 && bonusDue > 0) {
+    var rate = Math.min(1, bonusPool / bonusDue);
+    bonusRows.forEach(function (r) { r.paid = Math.floor(r.due * rate); bonusPaid += r.paid; });
+  }
+  if (!_tdSpend(cost, '绩效校准会（' + roster.length + ' 人）'))
+    return { ok: false, reason: '现金不够，校准会费用没付出去，会没开成。' };
+  if (bonusPaid > 0 && !_tdSpend(bonusPaid, '绩效校准奖金（' + bonusRows.length + ' 人）')) {
+    bonusRows.forEach(function (r) { r.paid = 0; });
+    bonusPaid = 0;
+  }
+  var paidById = {};
+  bonusRows.forEach(function (r) { paidById[String(r.emp.id)] = r.paid; });
+  var changedCount = 0, eligible = [];
+  changes.forEach(function (c) {
+    var e = c.emp;
+    if (c.after !== c.before) changedCount++;
+    e.perf = c.after;
+    e.calibGrade = _hrGradeOf(c.after);
+    e.calibDay = day;
+    e.promoteReady = c.after >= P.promotePerfMin && e.level !== '总监';
+    if (e.promoteReady) eligible.push({ empId: e.id, name: e.name, deptName: _tdDeptName(e.dept), pos: e.pos, level: e.level, perf: e.perf });
+    e.potential = (e.ability >= 80 && e.perf >= 85) ? '高' : (e.ability >= 65 ? '中' : '一般');
+    if (e.calibGrade === 'A' || e.calibGrade === 'B') _tdBumpSat(e, 4, -2);
+    else if (e.calibGrade === 'D' || e.calibGrade === 'E') _tdBumpSat(e, forced ? -6 : -4, 4);
+    /* 负责人半天耗在会上：总监/副总监负荷真涨 */
+    if (e.level === '总监' || e.level === '副总监' || e.level === '办公室副主任')
+      e.workload = _emp3Clamp((e.workload || 85) + 3, 40, 140);
+    var paid = paidById[String(e.id)] || 0;
+    if (paid > 0) _tdCareerLog(e, '绩效校准定为 ' + e.calibGrade + ' 档（' + e.perf + ' 分），奖金到账 ' + _tdMoney(paid));
+    else if (c.after !== c.before) _tdCareerLog(e, '绩效校准后 ' + c.before + ' 分变为 ' + c.after + ' 分，定为 ' + e.calibGrade + ' 档');
+  });
+  deptRows.forEach(function (r) {
+    var list = byDept[r.dept];
+    r.avgAfter = _hrAvg(list);
+    r.distAfter = _hrDist(list);
+  });
+  deptRows.sort(function (a, b) { return b.n - a.n; });
+  var companyAvgAfter = _hrAvg(roster);
+  var sorted = changes.slice().sort(function (a, b) { return b.after - a.after; });
+  var minutes = '第 ' + day + ' 天绩效校准会：' + roster.length + ' 人参评，' +
+    (forced ? '各部门按强制分布排档，' : '各部门打分宽严拉平，') +
+    changedCount + ' 人绩效分有变化，全公司平均 ' + companyAvgBefore + ' 分校为 ' + companyAvgAfter + ' 分；' +
+    eligible.length + ' 人达到晋升考察线（' + P.promotePerfMin + ' 分以上）；' +
+    (bonusPaid > 0 ? '校准奖金发了 ' + _tdMoney(bonusPaid) + ' 到 ' + bonusRows.length + ' 人手里。' : '这次没设奖金池，A/B 档应发奖金约 ' + _tdMoney(bonusDue) + ' 未发。');
+  var rec = {
+    id: 'cal' + (++s.seq), day: day, forced: forced, participants: roster.length,
+    costYuan: cost, hours: Math.round(roster.length * 0.5), /* 每人约半小时、负责人半天 */
+    companyAvgBefore: companyAvgBefore, companyAvgAfter: companyAvgAfter,
+    changedCount: changedCount, bonusDueYuan: bonusDue, bonusPoolYuan: bonusPool,
+    bonusPaidYuan: bonusPaid, bonusPeople: bonusRows.length,
+    deptRows: deptRows, eligible: eligible.slice(0, 20),
+    topNames: sorted.slice(0, 5).map(function (c) { return c.emp.name + '（' + c.after + ' 分）'; }),
+    bottomNames: sorted.slice(-5).map(function (c) { return c.emp.name + '（' + c.after + ' 分）'; }),
+    minutes: minutes,
+  };
+  s.calibrations.unshift(rec);
+  if (s.calibrations.length > 12) s.calibrations.length = 12;
+  s.lastCalibDay = day;
+  s.stats.calibHeld++;
+  s.stats.calibCostYuan += cost;
+  s.stats.calibBonusYuan += bonusPaid;
+  _hrLedger(s, '校准会', -(cost + bonusPaid), minutes);
+  _hrNotice(s, '绩效校准', minutes);
+  _tdFeed('人力资源中心', '人力资源中心', '绩效校准会开完了：' + changedCount + ' 人分数有变化，' + eligible.length + ' 人够格晋升考察' + (bonusPaid ? '，奖金 ' + _tdMoney(bonusPaid) + ' 已发' : ''));
+  return { ok: true, calibration: rec };
+}
+
+/* ================= ③ 关键人才识别与离职风险演算 ================= */
+function _hrLeaveRisk(e, s, bands) {
+  var risk = 8;
+  var reasons = [];
+  if (e.risk === '高') { risk += 22; reasons.push('眼下离职风险已经标高'); }
+  else if (e.risk === '中') { risk += 10; reasons.push('眼下离职风险标中'); }
+  var band = bands[e.level];
+  if (band && e.salary < band.min) { risk += 14; reasons.push('月薪 ' + _tdMoney(e.salary) + ' 低于' + e.level + '带宽下限 ' + _tdMoney(band.min) + '，同行开价容易带走'); }
+  else if (band && e.salary < band.mid * 0.85) { risk += 6; reasons.push('月薪在带宽下段'); }
+  if ((e.workload || 85) >= 110) { risk += 10; reasons.push('负荷 ' + e.workload + '，长期超载'); }
+  var sat = _tdSat(e);
+  if (sat < 55) { risk += 12; reasons.push('满意度只有 ' + sat); }
+  else if (sat < 65) { risk += 5; reasons.push('满意度偏低（' + sat + '）'); }
+  if (e.perf >= 82) { risk += 8; reasons.push('绩效 ' + e.perf + ' 分，是同行盯着的人'); }
+  if (typeof e.payWant === 'number' && e.payWant > e.salary * 1.1) { risk += 8; reasons.push('期望月薪 ' + _tdMoney(e.payWant) + '，和现薪拉开了差距'); }
+  var plan = s && s.retention[String(e.id)];
+  if (plan && plan.status === '生效中') {
+    risk = Math.round(risk * 0.45);
+    reasons.push('有保留包在身，未兑现的钱留着人');
+  }
+  return { pct: _emp3Clamp(Math.round(risk), 2, 85), reasons: reasons };
+}
+function hrV249KeyTalent(limit) {
+  var s = _hrState(false);
+  var bands = _hrBandsOf(s);
+  var roster = _hrActiveRoster();
+  var slotCount = {}, deptReady = {};
+  roster.forEach(function (e) {
+    var key = e.dept + '|' + (e.slot || e.pos);
+    slotCount[key] = (slotCount[key] || 0) + 1;
+  });
+  roster.forEach(function (e) {
+    if (e.level !== '总监' && e.perf >= 75 && e.ability >= 70)
+      deptReady[e.dept] = (deptReady[e.dept] || 0) + 1;
+  });
+  var rows = roster.map(function (e) {
+    var rank = _TD_LEVEL_RANK[e.level] || 1;
+    var score = Math.round(e.perf * 0.38 + e.ability * 0.32 + rank * 2.2);
+    var reasons = [];
+    if (e.perf >= 80) reasons.push('绩效 ' + e.perf + ' 分');
+    if (e.ability >= 80) reasons.push('能力 ' + e.ability + ' 分');
+    if (rank >= 6) reasons.push(e.level + '，管着一摊事');
+    var scarce = slotCount[e.dept + '|' + (e.slot || e.pos)] === 1;
+    if (scarce) { score += 10; reasons.push('「' + (e.slot || e.pos) + '」在' + _tdDeptName(e.dept) + '只有他一个人'); }
+    var expert = (e.skills || []).filter(function (x) { return String(x).indexOf('精通') >= 0; }).length;
+    if (expert) { score += expert * 3; reasons.push(expert + ' 项技能到了精通'); }
+    var succRisk = rank >= 7 && !(deptReady[e.dept] > 0);
+    if (succRisk) { score += 8; reasons.push(_tdDeptName(e.dept) + '还没有能接他班的人'); }
+    else if (rank >= 7) reasons.push(_tdDeptName(e.dept) + '有 ' + deptReady[e.dept] + ' 名可接班的人选');
+    if (e.potential === '高') { score += 5; reasons.push('潜力标高'); }
+    var leave = _hrLeaveRisk(e, s, bands);
+    var plan = s && s.retention[String(e.id)];
+    return {
+      empId: e.id, name: e.name, dept: e.dept, deptName: _tdDeptName(e.dept),
+      pos: e.pos, level: e.level, salary: e.salary, perf: e.perf, ability: e.ability,
+      score: _emp3Clamp(score, 0, 100), reasons: reasons,
+      scarce: scarce, successionRisk: succRisk,
+      leaveRiskPct: leave.pct, leaveReasons: leave.reasons,
+      hasPlan: !!(plan && plan.status === '生效中'),
+      planStatus: plan ? plan.status : null,
+    };
+  }).filter(function (r) { return r.score >= 55 || r.perf >= 80; })
+    .sort(function (a, b) { return (b.score + b.leaveRiskPct * 0.3) - (a.score + a.leaveRiskPct * 0.3); });
+  return rows.slice(0, limit || 10);
+}
+
+function hrV249CreateRetention(empId, opts) {
+  opts = opts || {};
+  var P = HR_V249_PARAMS.retention;
+  var e = _tdEmpById(empId);
+  if (!e || (e.status !== '在职' && e.status !== '试用期'))
+    return { ok: false, reason: '名册里找不到这个人，保留包签不了。' };
+  var s = _hrState(true);
+  if (!s) return { ok: false, reason: '员工名册还没准备好，保留包签不了。' };
+  var old = s.retention[String(e.id)];
+  if (old && old.status === '生效中')
+    return { ok: false, reason: e.name + ' 已经有一份生效中的保留包（到第 ' + old.endDay + ' 天），不用重复签。' };
+  var months = _emp3Clamp(Math.round(+opts.months || P.defaultMonths), 3, 24);
+  var bonusYuan = Math.max(0, Math.round(+opts.bonusYuan || e.salary * P.bonusMonthsSalary));
+  var nonCompeteYuan = opts.nonCompeteYuan != null
+    ? Math.max(0, Math.round(+opts.nonCompeteYuan || 0))
+    : Math.round(e.salary * P.nonCompeteMonthsSalary);
+  var develop = opts.development !== false;
+  var developCost = develop ? P.developCostYuan : 0;
+  if (bonusYuan + nonCompeteYuan <= 0 && !develop)
+    return { ok: false, reason: '保留包里什么都没有：留任奖金、竞业补偿、发展承诺至少给一样。' };
+  if (developCost > 0 && _tdCash() < developCost)
+    return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，发展承诺的培训名额要先付 ' + _tdMoney(developCost) + '，付不出来，保留包没签成。' };
+  var bands = _hrBandsOf(s);
+  var riskBefore = _hrLeaveRisk(e, null, bands).pct;
+  var day = _hrDay();
+  var totalDays = months * 30;
+  var tranches = [];
+  if (bonusYuan > 0) {
+    var cuts = [Math.floor(bonusYuan / 3), Math.floor(bonusYuan / 3)];
+    cuts.push(bonusYuan - cuts[0] - cuts[1]);
+    [1, 2, 3].forEach(function (i) {
+      tranches.push({
+        ix: i, dueDay: day + Math.round(totalDays * i / 3), yuan: cuts[i - 1],
+        paid: false, paidDay: null, overdue: false,
+      });
+    });
+  }
+  if (developCost > 0 && !_tdSpend(developCost, '关键人才发展承诺：' + e.name + ' 培训名额'))
+    return { ok: false, reason: '现金不够，培训名额的钱没付出去，保留包没签成。' };
+  var plan = {
+    id: 'ret' + (++s.seq), empId: e.id, empName: e.name, dept: e.dept,
+    deptName: _tdDeptName(e.dept), pos: e.pos, level: e.level,
+    startDay: day, months: months, endDay: day + totalDays, status: '生效中',
+    bonusYuan: bonusYuan, tranches: tranches,
+    nonCompeteYuan: nonCompeteYuan,
+    nonCompeteMonthlyYuan: nonCompeteYuan ? Math.round(nonCompeteYuan / months) : 0,
+    nonCompetePaidMonths: 0, nonCompetePaidYuan: 0, nonCompeteOverdue: false,
+    development: develop ? (opts.developmentText || '培训名额 + 晋升考察优先') : '',
+    developCostYuan: developCost,
+    paidBonusYuan: 0, committedYuan: bonusYuan + nonCompeteYuan,
+    leaveRiskBeforePct: riskBefore, leaveRiskAfterPct: 0,
+    breachClawbackYuan: 0, closedDay: null, closeReason: '',
+  };
+  s.retention[String(e.id)] = plan;
+  plan.leaveRiskAfterPct = _hrLeaveRisk(e, s, bands).pct;
+  e.retentionPlanId = plan.id;
+  _tdBumpSat(e, 6, -4);
+  if (e.risk === '高') e.risk = '中';
+  if (develop) {
+    e.trainCount = (e.trainCount || 0) + 1;
+    e.ability = _emp3Clamp((e.ability || 60) + 2, 30, 98);
+  }
+  s.stats.retentionCreated++;
+  s.stats.retentionPaidYuan += developCost;
+  _hrLedger(s, '保留包', -developCost, '给 ' + e.name + ' 签保留包：留任奖金 ' + _tdMoney(bonusYuan) + ' 分三期、竞业补偿 ' + _tdMoney(nonCompeteYuan) + ' 按月付' + (develop ? '、发展承诺已付培训名额 ' + _tdMoney(developCost) : ''));
+  _tdCareerLog(e, '公司签了保留包：留任奖金 ' + _tdMoney(bonusYuan) + ' 分三期兑现，待满 ' + months + ' 个月拿全' + (develop ? '，还给了培训名额' : ''));
+  _tdFeed('人力资源中心', '人力资源中心', '给 ' + e.name + '（' + plan.deptName + ' · ' + e.pos + '）签了 ' + months + ' 个月保留包，离职风险从约 ' + riskBefore + '% 降到约 ' + plan.leaveRiskAfterPct + '%');
+  return { ok: true, plan: plan };
+}
+/* 人真走：名册除名、编制收回；有保留包的按违约结算（未兑现作废、
+ * 已兑现留任奖金退一半到公司现金）。 */
+function _hrEmpLeaves(s, e, reason) {
+  var dept = _tdDept(e.dept);
+  GAME.state.employees.list = _tdRoster(false).filter(function (x) { return String(x.id) !== String(e.id); });
+  if (dept && dept.hc > 0) { dept.hc--; dept._x = null; }
+  var clawback = 0;
+  var plan = s && s.retention[String(e.id)];
+  if (plan && plan.status === '生效中') {
+    clawback = Math.round(plan.paidBonusYuan * HR_V249_PARAMS.retention.breachClawbackRate);
+    if (clawback > 0 && _hrEarn(clawback, '保留包违约退还：' + e.name)) {
+      plan.breachClawbackYuan = clawback;
+      s.stats.breachClawbackYuan += clawback;
+    } else clawback = plan.breachClawbackYuan || 0;
+    plan.status = '已离职违约';
+    plan.closedDay = _hrDay();
+    plan.closeReason = reason;
+    _hrLedger(s, '违约退还', clawback, e.name + ' 提前离职，未兑现的保留包作废' + (clawback ? '，已兑现留任奖金退回一半 ' + _tdMoney(clawback) : ''));
+  }
+  if (s) _hrNotice(s, '离职', e.name + '（' + _tdDeptName(e.dept) + ' · ' + e.pos + '）' + reason + '，已从名册除名，编制收回。');
+  _tdFeed('人力资源中心', '人力资源中心', e.name + '（' + _tdDeptName(e.dept) + ' · ' + e.pos + '）' + reason + '，岗位空出来了');
+  return clawback;
+}
+function _hrMaybePoach(s, day) {
+  var P = HR_V249_PARAMS.retention;
+  if (s.poach.some(function (p) { return p.status === '待应对'; })) return 0;
+  if (day - s.lastPoachDay < P.poachCooldownDays) return 0;
+  if (typeof s.enabledDay === 'number' && day - s.enabledDay < 30) return 0; /* 刚开启先过一个月，对手才盯上 */
+  var key = hrV249KeyTalent(6);
+  for (var i = 0; i < key.length; i++) {
+    var k = key[i];
+    /* 风险高的人对手迟早找上门；风险低的按确定性哈希碰运气，不掷骰子 */
+    var windowIx = Math.floor(day / 30);
+    var hit = k.leaveRiskPct >= 35
+      ? _tdHash01('poach|' + k.empId + '|' + windowIx) < 0.6
+      : _tdHash01('poach|' + k.empId + '|' + windowIx) < k.leaveRiskPct / 200;
+    if (!hit) continue;
+    var e = _tdEmpById(k.empId);
+    if (!e) continue;
+    var offer = Math.round(e.salary * P.poachOfferRate / 100) * 100;
+    var ev = {
+      id: 'poach' + (++s.seq), empId: e.id, empName: e.name, dept: e.dept,
+      deptName: k.deptName, pos: e.pos, level: e.level,
+      salaryYuan: e.salary, offerSalaryYuan: offer,
+      day: day, deadlineDay: day + P.poachDeadlineDays, status: '待应对',
+      leaveRiskPct: k.leaveRiskPct, hasPlan: k.hasPlan, resolvedDay: null, resolution: '',
+    };
+    s.poach.unshift(ev);
+    if (s.poach.length > 20) s.poach.length = 20;
+    s.lastPoachDay = day;
+    s.stats.poachSeen++;
+    _hrNotice(s, '挖角', '同行开出月薪 ' + _tdMoney(offer) + ' 挖 ' + e.name + '（' + k.deptName + ' · ' + e.pos + '，现月薪 ' + _tdMoney(e.salary) + '），第 ' + ev.deadlineDay + ' 天前要给个说法。');
+    _tdFeed('人力资源中心', '人力资源中心', '同行在挖 ' + e.name + '，开价月薪 ' + _tdMoney(offer) + '，得尽快拿主意');
+    return 1;
+  }
+  return 0;
+}
+function hrV249RespondPoach(poachId, action) {
+  var s = _hrState(false);
+  if (!s) return { ok: false, reason: '没有待应对的挖角。' };
+  var ev = null;
+  s.poach.forEach(function (p) { if (p.id === poachId) ev = p; });
+  if (!ev || ev.status !== '待应对') return { ok: false, reason: '这场挖角已经处理过了。' };
+  var e = _tdEmpById(ev.empId);
+  if (!e || e.name !== ev.empName) return { ok: false, reason: '名册里对不上这个人，先核对再处理。' };
+  var P = HR_V249_PARAMS.retention;
+  var day = _hrDay();
+  if (action === 'match') {
+    var delta = ev.offerSalaryYuan - e.salary;
+    if (delta <= 0) return { ok: false, reason: '他的月薪已经不低于同行开价了，不用跟涨。' };
+    if (_tdCash() < delta) return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，跟涨到 ' + _tdMoney(ev.offerSalaryYuan) + ' 当月差额要付 ' + _tdMoney(delta) + '，付不出来。' };
+    if (!_tdSpend(delta, '留人跟涨月薪：' + e.name)) return { ok: false, reason: '现金不够，跟涨的钱没付出去。' };
+    e.salary = ev.offerSalaryYuan;
+    _tdBumpSat(e, 8, -4);
+    if (e.risk === '高') e.risk = '中';
+    ev.status = '已留住'; ev.resolution = '月薪跟涨到 ' + _tdMoney(e.salary);
+    s.stats.poachKept++;
+    _hrLedger(s, '留人', -delta, ev.resolution + '，' + e.name + ' 留下了');
+    _tdCareerLog(e, '同行开价挖人，公司把月薪涨到 ' + _tdMoney(e.salary) + ' 留人');
+  } else if (action === 'bonus') {
+    var amount = Math.round(e.salary * P.comfortMonthsSalary);
+    if (_tdCash() < amount) return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，安抚奖金要 ' + _tdMoney(amount) + '，付不出来。' };
+    if (!_tdSpend(amount, '留人安抚奖金：' + e.name)) return { ok: false, reason: '现金不够，安抚奖金没付出去。' };
+    _tdBumpSat(e, 7, -3);
+    if (e.risk === '高') e.risk = '中';
+    ev.status = '已留住'; ev.resolution = '发安抚奖金 ' + _tdMoney(amount);
+    s.stats.poachKept++;
+    _hrLedger(s, '留人', -amount, ev.resolution + '，' + e.name + ' 留下了');
+    _tdCareerLog(e, '同行开价挖人，公司发了安抚奖金 ' + _tdMoney(amount));
+  } else if (action === 'talk') {
+    if (_tdCash() < P.talkCostYuan) return { ok: false, reason: '现金连谈话的茶水和加班餐 ' + _tdMoney(P.talkCostYuan) + ' 都付不出来。' };
+    if (!_tdSpend(P.talkCostYuan, '留人面谈：' + e.name)) return { ok: false, reason: '现金不够，面谈没谈成。' };
+    var stayChance = _emp3Clamp(0.85 - ev.leaveRiskPct / 100, 0.15, 0.8);
+    var stays = _tdHash01('talk|' + ev.id) < stayChance;
+    _hrLedger(s, '留人', -P.talkCostYuan, '和 ' + e.name + ' 面谈挽留');
+    if (stays) {
+      _tdBumpSat(e, 5, -3);
+      ev.status = '已留住'; ev.resolution = '面谈挽留成功';
+      s.stats.poachKept++;
+      _tdCareerLog(e, '同行开价挖人，老板亲自面谈后留了下来');
+    } else {
+      ev.status = '已被挖走'; ev.resolution = '面谈没留住';
+      ev.resolvedDay = day;
+      s.stats.poachLost++;
+      var claw1 = _hrEmpLeaves(s, e, '被同行以月薪 ' + _tdMoney(ev.offerSalaryYuan) + ' 挖走了');
+      return { ok: true, kept: false, event: ev, clawbackYuan: claw1, reason: '谈了，但 ' + ev.empName + ' 还是走了。' };
+    }
+  } else if (action === 'letGo') {
+    ev.status = '已放行'; ev.resolution = '老板放人';
+    ev.resolvedDay = day;
+    s.stats.poachLost++;
+    var claw2 = _hrEmpLeaves(s, e, '被同行以月薪 ' + _tdMoney(ev.offerSalaryYuan) + ' 挖走了');
+    return { ok: true, kept: false, event: ev, clawbackYuan: claw2 };
+  } else {
+    return { ok: false, reason: '应对办法只有跟涨月薪、发安抚奖金、面谈挽留、放人走四种。' };
+  }
+  ev.resolvedDay = day;
+  _hrNotice(s, '挖角', e.name + ' 留下了：' + ev.resolution + '。');
+  return { ok: true, kept: true, event: ev };
+}
+function hrV249Tick(dayOpt) {
+  var day = _hrDay(dayOpt);
+  var s = _hrState(false);
+  if (!s) return { ok: true, noop: true, day: day };
+  var changed = 0;
+  /* 保留包兑现：分期留任奖金 + 按月竞业补偿；现金不够记逾期，下次补付 */
+  Object.keys(s.retention).forEach(function (key) {
+    var plan = s.retention[key];
+    if (!plan || plan.status !== '生效中') return;
+    var e = _tdEmpById(plan.empId);
+    if (e && e.name !== plan.empName) {
+      plan.status = '已暂停核对';
+      plan.closeReason = '名册里同号不同名，暂停付款核对';
+      _hrNotice(s, '保留包', plan.empName + ' 的保留包暂停付款：名册里对不上人，先核对。');
+      changed++;
+      return;
+    }
+    if (!e) {
+      _hrEmpLeaves(s, { id: plan.empId, name: plan.empName, dept: plan.dept, pos: plan.pos }, '已经离职');
+      changed++;
+      return;
+    }
+    plan.tranches.forEach(function (tr) {
+      if (tr.paid || day < tr.dueDay) return;
+      if (_tdSpend(tr.yuan, '留任奖金兑现：' + e.name + ' 第 ' + tr.ix + ' 期')) {
+        tr.paid = true; tr.paidDay = day; tr.overdue = false;
+        plan.paidBonusYuan += tr.yuan;
+        s.stats.retentionPaidYuan += tr.yuan;
+        _tdBumpSat(e, 4, -2);
+        _hrLedger(s, '留任奖金', -tr.yuan, e.name + ' 留任奖金第 ' + tr.ix + ' 期兑现 ' + _tdMoney(tr.yuan));
+        _hrNotice(s, '保留包', e.name + ' 的留任奖金第 ' + tr.ix + ' 期 ' + _tdMoney(tr.yuan) + ' 已兑现。');
+        _tdCareerLog(e, '留任奖金第 ' + tr.ix + ' 期兑现 ' + _tdMoney(tr.yuan));
+        changed++;
+      } else if (!tr.overdue) {
+        tr.overdue = true;
+        _tdBumpSat(e, -6, 5);
+        _hrNotice(s, '保留包', e.name + ' 的留任奖金第 ' + tr.ix + ' 期 ' + _tdMoney(tr.yuan) + ' 到期了，现金不够没付出去，记逾期，现金宽裕了自动补付。');
+        changed++;
+      }
+    });
+    if (plan.nonCompeteMonthlyYuan > 0) {
+      var dueMonths = Math.min(plan.months, Math.floor((day - plan.startDay) / 30));
+      while (plan.nonCompetePaidMonths < dueMonths) {
+        var amt = plan.nonCompeteMonthlyYuan;
+        if (plan.nonCompetePaidMonths === plan.months - 1)
+          amt = plan.nonCompeteYuan - plan.nonCompetePaidYuan; /* 末月补齐尾差 */
+        if (amt > 0 && _tdSpend(amt, '竞业补偿：' + e.name)) {
+          plan.nonCompetePaidMonths++;
+          plan.nonCompetePaidYuan += amt;
+          plan.nonCompeteOverdue = false;
+          s.stats.retentionPaidYuan += amt;
+          changed++;
+        } else {
+          if (!plan.nonCompeteOverdue) {
+            plan.nonCompeteOverdue = true;
+            _tdBumpSat(e, -4, 3);
+            _hrNotice(s, '保留包', e.name + ' 的竞业补偿到期没付出去，记逾期，现金宽裕了自动补付。');
+            changed++;
+          }
+          break;
+        }
+      }
+    }
+    var allPaid = plan.tranches.every(function (tr) { return tr.paid; }) &&
+      plan.nonCompetePaidMonths >= (plan.nonCompeteMonthlyYuan > 0 ? plan.months : 0);
+    if (day >= plan.endDay && allPaid) {
+      plan.status = '已兑现完成';
+      plan.closedDay = day;
+      plan.closeReason = '待满 ' + plan.months + ' 个月，保留包全部兑现';
+      _tdBumpSat(e, 5, -3);
+      _hrNotice(s, '保留包', e.name + ' 待满了 ' + plan.months + ' 个月，保留包全部兑现完成。');
+      _tdCareerLog(e, '保留包全部兑现完成');
+      changed++;
+    }
+  });
+  /* 挖角逾期：有保留包的留下但不满；没保留包的人真走 */
+  s.poach.forEach(function (ev) {
+    if (ev.status !== '待应对' || day <= ev.deadlineDay) return;
+    var e = _tdEmpById(ev.empId);
+    if (!e || e.name !== ev.empName) { ev.status = '已失效'; ev.resolvedDay = day; changed++; return; }
+    var plan = s.retention[String(e.id)];
+    if (plan && plan.status === '生效中') {
+      ev.status = '逾期留下';
+      ev.resolution = '保留包在身没走，但心里有疙瘩';
+      ev.resolvedDay = day;
+      _tdBumpSat(e, -6, 5);
+      s.stats.poachKept++;
+      _hrNotice(s, '挖角', e.name + ' 没等到公司的说法，靠保留包留下了，满意度跌了。');
+    } else {
+      ev.status = '已被挖走';
+      ev.resolution = '逾期没人应对';
+      ev.resolvedDay = day;
+      s.stats.poachLost++;
+      _hrEmpLeaves(s, e, '被同行以月薪 ' + _tdMoney(ev.offerSalaryYuan) + ' 挖走了');
+    }
+    changed++;
+  });
+  changed += _hrMaybePoach(s, day);
+  if (day > s.lastTickDay) s.lastTickDay = day;
+  return { ok: true, noop: false, day: day, changed: changed };
+}
+function hrV249Overview() {
+  var s = _hrState(false);
+  if (s) hrV249Tick(); /* 读入口先懒结算，幂等 */
+  s = _hrState(false);
+  var roster = _hrActiveRoster();
+  var P = HR_V249_PARAMS.calib;
+  return {
+    day: _hrDay(), cashYuan: _tdCash(), hasState: !!s,
+    bands: _hrBandAnalysis(s),
+    bandHistory: s ? s.bandHistory : [],
+    adjustments: s ? s.adjustments : [],
+    calibration: {
+      last: s && s.calibrations.length ? s.calibrations[0] : null,
+      history: s ? s.calibrations : [],
+      nextEligibleDay: s ? s.lastCalibDay + P.cooldownDays : _hrDay(),
+      canHold: !s || (_hrDay() - s.lastCalibDay >= P.cooldownDays),
+      costEstimateYuan: P.baseCostYuan + roster.length * P.perHeadYuan,
+      participants: roster.length,
+    },
+    keyTalent: hrV249KeyTalent(10),
+    retention: s ? Object.keys(s.retention).map(function (k) { return s.retention[k]; })
+      .sort(function (a, b) { return b.startDay - a.startDay; }) : [],
+    poach: s ? s.poach : [],
+    poachPending: s ? s.poach.filter(function (p) { return p.status === '待应对'; }) : [],
+    notices: s ? s.notices : [],
+    ledger: s ? s.ledger : [],
+    stats: s ? s.stats : _hrBlank().stats,
+    params: HR_V249_PARAMS,
+  };
+}
+
+/* ---- 对外入口：GAME.mut.hrV249 / GAME.sel（守卫注册，不覆盖已有） ---- */
+try {
+  if (typeof GAME !== 'undefined' && GAME && GAME.mut && !GAME.mut.hrV249) {
+    GAME.mut.hrV249 = {
+      adoptBands: hrV249AdoptBands,
+      setBand: hrV249SetBand,
+      applyBandAdjust: hrV249ApplyBandAdjust,
+      holdCalibration: hrV249HoldCalibration,
+      createRetention: hrV249CreateRetention,
+      respondPoach: hrV249RespondPoach,
+      tick: hrV249Tick,
+    };
+  }
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && !GAME.sel.hrV249Overview) {
+    GAME.sel.hrV249Overview = hrV249Overview;
+    GAME.sel.hrV249KeyTalent = hrV249KeyTalent;
+  }
+} catch (e) {}

@@ -366,7 +366,9 @@ test('界面：处置入口、线索选招牌、证照抽查都在页面上，�
     brandsCenterHome(el, null, null); el.innerHTML;`);
   expect(brandHtml).toContain('换挂行无疆');
   expect(brandHtml).toContain('协商解约');
-  expect(brandHtml).toContain('转让给新加盟商并换挂行无疆');
+  // v2.49：转让后招牌可选（默认行无疆），按钮文案随之改
+  expect(brandHtml).toContain('转让后换挂');
+  expect(brandHtml).toContain('转让给新加盟商并换挂所选招牌');
   expect(brandHtml).toContain('没处置完，这个牌子关停不了');
   const frHtml = ev(g, `var el2 = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
     franchiseCenterHome(el2, null, null); el2.innerHTML;`);

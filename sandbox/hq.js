@@ -618,6 +618,17 @@ function renderMod(el, d, mod) {
     el.querySelectorAll('[data-db-toggle]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.databoard.toggle(b.dataset.dbToggle); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '这一项暂时改不了'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-reset]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.reset(); renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-bench]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.setBenchStore(b.dataset.dbBench); renderMod(el, d, mod); }));
+    // v2.49 门店换新设备/全公司账目汇到一处/选址参谋（digital.js）
+    if (typeof digitalHTML === 'function') { try { el.innerHTML += digitalHTML(); } catch (e) {} }
+    const _dgMsg = r => { const m = el.querySelector('#dgMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
+    el.querySelectorAll('[data-dg-equip]').forEach(b => b.addEventListener('click', () => { const p = String(b.dataset.dgEquip).split(':'); if (_dgMsg(GAME.mut.digital.startEquip(p[0], p[1]))) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-batch]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.startEquipBatch(b.dataset.dgBatch))) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-platform]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.upgradePlatform())) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-pay-arrears]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.payArrears())) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-site]').forEach(b => b.addEventListener('click', () => { const c = el.querySelector('#dgSiteCity'), a = el.querySelector('#dgSiteArea'); if (_dgMsg(GAME.mut.digital.assessSite(c && c.value, a && a.value))) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-handoff]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.digital.siteHandoff(b.dataset.dgHandoff); const m = el.querySelector('#dgMsg'); if (m) m.textContent = (r && r.ok) ? ('已记下：' + r.city + ' · ' + r.area + '，去扩张立项时照这个商圈选。') : ((r && r.reason) || '这份报告暂时递不过去'); }));
+    const _dgCity = el.querySelector('#dgSiteCity');
+    if (_dgCity) _dgCity.addEventListener('change', () => { const a = el.querySelector('#dgSiteArea'); if (a && typeof dgSiteCandidates === 'function') { try { a.innerHTML = dgSiteCandidates(_dgCity.value).map(x => '<option>' + x + '</option>').join(''); } catch (e) {} } });
 
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };

@@ -435,14 +435,19 @@ SIM.expectedTraffic = function (store, day, f) {
   var _wevF = 1;
   try { if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevFactors === 'function') _wevF = wevFactors(store).traffic; } catch (e) {}
   if (!(_wevF > 0) || !isFinite(_wevF)) _wevF = 1;
+  /* v2.49 换新设备出餐更快：来客只乘这一截（出餐快 25% 封顶来客 +5%），
+   * 与 cust2 需求基数同口径、两条路径互斥不叠乘；没换过的店恒 1。 */
+  var _dgF = 1;
+  try { if (typeof digitalStoreEffect === 'function') _dgF = 1 + (digitalStoreEffect(store.id).speedPct || 0) * 0.002; } catch (e) {}
+  if (!(_dgF > 0) || !isFinite(_dgF)) _dgF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF);
 };
 
 /* ================= 连续时间推进 ================= */
@@ -1241,6 +1246,10 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof org248Tick === 'function') org248Tick(day); } catch (e) {}
   try { if (typeof qualityV248Tick === 'function') qualityV248Tick(day); } catch (e) {}
   try { if (typeof legacyV248Tick === 'function') legacyV248Tick(day); } catch (e) {}
+  /* v2.49 银行/人力/换新设备三线同挂日界（各自幂等、未动手不建键）。 */
+  try { if (typeof bankV249Tick === 'function') bankV249Tick(day); } catch (e) {}
+  try { if (typeof hrV249Tick === 'function') hrV249Tick(day); } catch (e) {}
+  try { if (typeof digitalV249Tick === 'function') digitalV249Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */
@@ -1462,7 +1471,10 @@ SIM.settleDay = function (store, day) {
     }
   }
   const rentC = Math.round(area * SIM.RENT_PER_SQM / 30 * 100);
-  const laborC = staff * SIM.LABOR_PER_DAY * 100; // 只累计进发薪单据，不进利润、不在结算扣现金
+  /* v2.49 换新设备省人工：只在发薪累计这一处按省下比例少计，别处不补现金。 */
+  var _dgLaborSave = 0;
+  try { if (typeof digitalStoreEffect === 'function') _dgLaborSave = Math.min(50, Math.max(0, digitalStoreEffect(store.id).laborSavePct || 0)); } catch (e) {}
+  const laborC = Math.round(staff * SIM.LABOR_PER_DAY * 100 * (100 - _dgLaborSave) / 100); // 只累计进发薪单据，不进利润、不在结算扣现金
   SIM.payroll.storeAccruedC[store.id] = (SIM.payroll.storeAccruedC[store.id] || 0) + laborC;
   const foodC = Math.round(revC * 38 / 100) + Math.round(((typeof DELIV_READY !== 'undefined' && DELIV_READY) ? delivTakeFoodCost(store.id) : 0) * 100) + ((typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishTakeFoodDeltaC === 'function') ? dishTakeFoodDeltaC(store.id) : 0); // 38/100 = FOOD_COST_RATE 的整数比，不用 0.38 浮点；菜品配方差额与配送食材并列并账（契约逐字保留）
   const profitC = revC - rentC - foodC;

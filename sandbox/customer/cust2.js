@@ -352,7 +352,11 @@ function custDemandBase(store, day) {
   var propF = 1;
   try { if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propTrafficFactor === 'function') propF = propTrafficFactor(store); } catch (e) { propF = 1; }
   if (typeof propF !== 'number' || !isFinite(propF) || propF < 0) propF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF);
+  /* v2.49 换新设备出餐更快：与 sim 侧来客口径互斥不叠乘，没换过的店恒 1。 */
+  var dgF = 1;
+  try { if (typeof digitalStoreEffect === 'function') dgF = 1 + (digitalStoreEffect(store.id).speedPct || 0) * 0.002; } catch (e) { dgF = 1; }
+  if (typeof dgF !== 'number' || !isFinite(dgF) || dgF <= 0) dgF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

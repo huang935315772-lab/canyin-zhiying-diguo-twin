@@ -343,6 +343,20 @@ function strategyMilestones(base, targets, startYear, fromIdx, fromPoint) {
   return rows;
 }
 function strategySetPlan(ambition, custom) {
+  /* v2.49：已有五年目标时换档/改自定数不再免费直改，一律走滚动修编
+   * 同口径（满 180 天、董事会费 ¥30,000、偏差与董事会态度留痕）；
+   * 未满期或现金不够由滚动修编拒绝，零副作用。首次定目标照旧免费。 */
+  const rawPlan = (() => {
+    try {
+      const s = GAME.state.projects.strategy;
+      return (s && typeof s === 'object' && s.plan && Array.isArray(s.plan.milestones)) ? s.plan : null;
+    } catch (e) { return null; }
+  })();
+  if (rawPlan) {
+    const targets = strategyTargetsFor(ambition, strategyBaseOf(strategyActuals()), custom);
+    const label = STRAT_AMBITIONS[ambition] ? STRAT_AMBITIONS[ambition].label : '自定';
+    return strategyRollingRevise(targets, '重新选定野心档位（' + label + '）');
+  }
   const st = strategyState();
   const actual = strategyActuals();
   const base = strategyBaseOf(actual);
@@ -502,23 +516,19 @@ function strategyReview(save) {
   }
   return { ok: true, review, progress: prog };
 }
-/* 修订目标留痕：已走完的年份里程碑不动，剩余年份从上一个里程碑
- * （或基期）重新分解到新目标，旧目标与原因记进 revisions。 */
+/* 修订目标（v2.49 收费化）：旧入口不再免费直改目标，改走滚动修编
+ * 同口径——距定目标/上次修编满 180 天、开董事会花 ¥30,000、新旧
+ * 目标对比与董事会态度留痕；未满期或现金不够拒绝且零副作用。
+ * 已走完年份的里程碑不动、剩余年份重分解，仍由滚动修编负责。 */
 function strategyReviseTargets(custom, reason) {
-  const st = strategyState();
-  if (!st.plan) return { ok: false, msg: '还没有五年目标可修订。' };
-  const plan = st.plan;
-  const targets = strategyTargetsFor('custom', plan.base, custom);
-  const doneYears = Math.min(STRAT_PARAMS.years - 1, Math.floor((gDay - plan.startDay) / 365));
-  const keep = plan.milestones.filter(m => m.idx <= doneYears);
-  const fromPoint = keep.length ? keep[keep.length - 1] : plan.base;
-  plan.revisions.unshift({ day: gDay, kind: '修订五年目标', from: plan.targets, to: targets, reason: String(reason || '').trim() || '复盘后调整' });
-  plan.targets = targets;
-  plan.ambition = 'custom';
-  plan.milestones = keep.concat(strategyMilestones(plan.base, targets, plan.startYear, doneYears, fromPoint));
-  st.scenario = null;
-  strategyLog('修订五年目标：门店冲 ' + targets.stores + ' 家、年营收 ' + fmt(targets.annualRev) + '（' + plan.revisions[0].reason + '），已走完的 ' + doneYears + ' 年里程碑保持不变。');
-  return { ok: true, plan };
+  const hasPlan = (() => {
+    try {
+      const s = GAME.state.projects.strategy;
+      return !!(s && typeof s === 'object' && s.plan && Array.isArray(s.plan.milestones));
+    } catch (e) { return false; }
+  })();
+  if (!hasPlan) return { ok: false, msg: '还没有五年目标可修订。' };
+  return strategyRollingRevise(custom || {}, String(reason || '').trim() || '复盘后调整');
 }
 /* 董事会汇报页数据：目标达成 + 情景结论 + 重大事项（在跑扩张、危机、
  * 最近复盘偏差、目标修订、现金与贷款） */
@@ -615,6 +625,7 @@ function renderStrategyPlan(el, B, dept) {
       const t = strategyTargetsFor(k, strategyBaseOf(actual));
       return '<button class="actBtn' + (plan && plan.ambition === k ? '' : ' blue') + '" data-stg-amb="' + k + '" title="' + STRAT_AMBITIONS[k].desc + '">' + STRAT_AMBITIONS[k].label + ' · ' + t.stores + ' 家 / ' + t.cities + ' 城</button>';
     }).join('') + '</div>' +
+    (plan ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">换一档野心也算修编：距定目标或上次修编满 180 天才能换，开董事会花 ¥30,000。</div>' : '') +
     '<div class="formGrid" style="margin-top:10px">' +
     '<div><label>自定门店数（五年后）</label><input id="stgStores" type="number" min="1" value="' + (plan ? plan.targets.stores : Math.round(actual.stores * 2.2)) + '"></div>' +
     '<div><label>自定年营收（万元）</label><input id="stgRevWan" type="number" min="0" value="' + Math.round((plan ? plan.targets.annualRev : strategyBaseOf(actual).annualRev * 2.8) / 10000) + '"></div>' +
@@ -659,7 +670,9 @@ function renderStrategyPlan(el, B, dept) {
   const rerender = msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyPlan(el, B, dept); };
   el.querySelectorAll('[data-stg-amb]').forEach(b => b.addEventListener('click', () => {
     const r = strategySetPlan(b.dataset.stgAmb);
-    rerender('✔ 五年目标已定（' + STRAT_AMBITIONS[b.dataset.stgAmb].label + '）：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
+    rerender(r.ok
+      ? '✔ 五年目标已定（' + STRAT_AMBITIONS[b.dataset.stgAmb].label + '）：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。' + (r.cost ? '这次换档开董事会花了 ' + fmt(r.cost) + '。' : '')
+      : r.msg);
   }));
   const customBtn = el.querySelector('#stgCustom');
   if (customBtn) customBtn.addEventListener('click', () => {
@@ -2301,8 +2314,11 @@ function renderLawContracts(el, B, dept) {
  *    逐店评估汇总与确认闸门，评估总数与 cityExitPreview 同口径。
  * 接线（集成组）：日界调 strategyV248Tick(day)（幂等，没设组合时零变化）；
  * 界面已并入 renderStrategyPlan（战略数据中心既有入口），也可单独调
- * renderStrategyV248(el, B, dept)。旧的 strategyReviseTargets 保留兼容，
- * 界面上的自定修订已改走滚动修编。 */
+ * renderStrategyV248(el, B, dept)。
+ * v2.49 遗留收尾：旧入口 strategyReviseTargets / strategySetPlan
+ * （已有目标时）一律改走滚动修编同口径，不再免费改目标；组合的
+ * 新开门店/收购/中央厨房三方向可转投真项目（见 ②b），转投后
+ * 不再回组合回报，现金整条链只出一次。 */
 var STRAT248_PARAMS = {
   reviseCooldownDays: 180,   /* 滚动修编间隔：满 180 天（约半年）才能再修编一次 */
   reviseMeetingCost: 30000,  /* 开一次董事会修编会：场地、材料、各中心加班做数 */
@@ -2337,7 +2353,8 @@ function _s248Earn(amount, why) {
 }
 function _s248Feed(text) { if (typeof feedAdd === 'function') { try { feedAdd('战略数据中心', '沈亦舟', text, '经营'); } catch (e) {} } }
 function _s248Default() {
-  return { v: 1, lastReviseDay: null, reviseCount: 0, boardAttitude: null, portfolio: null, ledger: [], exits: [], lastTickDay: null };
+  return { v: 1, lastReviseDay: null, reviseCount: 0, boardAttitude: null, portfolio: null, ledger: [], exits: [], lastTickDay: null,
+    acquireFund: { balance: 0, intents: [] } };
 }
 function _s248Norm(v) {
   const d = _s248Default();
@@ -2348,18 +2365,28 @@ function _s248Norm(v) {
   d.ledger = Array.isArray(v.ledger) ? v.ledger.filter(x => x && typeof x === 'object').slice(0, 120) : [];
   d.exits = Array.isArray(v.exits) ? v.exits.filter(x => x && typeof x === 'object').slice(0, 60) : [];
   d.lastTickDay = (v.lastTickDay == null || !isFinite(+v.lastTickDay)) ? null : Math.floor(+v.lastTickDay);
+  /* v2.49 并购基金：收购方向转投的钱先备在这里，旧档没有就是零 */
+  if (v.acquireFund && typeof v.acquireFund === 'object' && !Array.isArray(v.acquireFund)) {
+    d.acquireFund = {
+      balance: Math.max(0, Math.round(+v.acquireFund.balance) || 0),
+      intents: Array.isArray(v.acquireFund.intents)
+        ? v.acquireFund.intents.filter(x => x && typeof x === 'object' && x.dealId).slice(0, 40) : [],
+    };
+  }
   const p = v.portfolio;
   if (p && typeof p === 'object' && !Array.isArray(p) && +p.annualTotal > 0 && p.shares && typeof p.shares === 'object') {
-    const shares = {}, invested = {}, returns = {};
+    const shares = {}, invested = {}, returns = {}, deployed = {};
     let sum = 0;
     Object.keys(STRAT248_DIRECTIONS).forEach(k => {
       shares[k] = Math.max(0, Math.min(100, +p.shares[k] || 0)); sum += shares[k];
       invested[k] = Math.max(0, Math.round(+(p.invested && p.invested[k]) || 0));
       returns[k] = Math.max(0, Math.round(+(p.returns && p.returns[k]) || 0));
+      /* v2.49 已转投执行通道的钱：旧档没有就是还没转投过 */
+      deployed[k] = Math.min(invested[k], Math.max(0, Math.round(+(p.deployed && p.deployed[k]) || 0)));
     });
     if (Math.abs(sum - 100) <= 0.51) {
       d.portfolio = {
-        annualTotal: Math.round(+p.annualTotal), shares, invested, returns,
+        annualTotal: Math.round(+p.annualTotal), shares, invested, returns, deployed,
         setDay: isFinite(+p.setDay) ? Math.floor(+p.setDay) : _s248Day(),
         yearStartDay: isFinite(+p.yearStartDay) ? Math.floor(+p.yearStartDay) : _s248Day(),
         yearIndex: Math.max(1, Math.floor(+p.yearIndex) || 1),
@@ -2529,6 +2556,8 @@ function strategyPortfolioView() {
       annualAmount: p ? Math.round(p.annualTotal * (p.shares[k] || 0) / 100) : 0,
       monthlyAmount: p && p.active ? (amounts[k] || 0) : 0,
       invested, returnsEarned: p ? (p.returns[k] || 0) : 0,
+      deployed: p ? (p.deployed[k] || 0) : 0,
+      available: Math.max(0, invested - (p ? (p.deployed[k] || 0) : 0)),
       progressLevels: levels,
       progressText: invested > 0 ? ('已攒满 ' + levels + ' 档（' + d.unitLabel + '），下一档还差 ' + fmt((levels + 1) * d.unitCost - invested)) : '还没投过钱',
       expectedAnnualReturn: Math.round(invested * d.returnRate),
@@ -2544,7 +2573,9 @@ function strategyPortfolioView() {
     blockedCount: p ? p.blockedCount : 0, missedCount: p ? p.missedCount : 0,
     totalInvested: directions.reduce((n, d) => n + d.invested, 0),
     totalReturns: directions.reduce((n, d) => n + d.returnsEarned, 0),
-    directions, ledger: v.ledger.filter(x => x.kind === '投资划拨' || x.kind === '投资回报' || x.kind === '划拨拦截').slice(0, 12),
+    totalDeployed: directions.reduce((n, d) => n + d.deployed, 0),
+    acquireFund: { balance: v.acquireFund.balance, intents: v.acquireFund.intents.slice() },
+    directions, ledger: v.ledger.filter(x => x.kind === '投资划拨' || x.kind === '投资回报' || x.kind === '划拨拦截' || x.kind === '组合转投').slice(0, 12),
   };
 }
 function strategySetPortfolio(input) {
@@ -2573,6 +2604,7 @@ function strategySetPortfolio(input) {
   v.portfolio = {
     annualTotal, shares,
     invested: old ? old.invested : {}, returns: old ? old.returns : {},
+    deployed: old ? old.deployed : {},
     setDay: today, yearStartDay: old ? old.yearStartDay : today,
     yearIndex: old ? old.yearIndex : 1,
     cyclesDone: old ? old.cyclesDone : 0, spentYear: old ? old.spentYear : 0,
@@ -2583,6 +2615,7 @@ function strategySetPortfolio(input) {
   keys.forEach(k => {
     if (typeof v.portfolio.invested[k] !== 'number') v.portfolio.invested[k] = 0;
     if (typeof v.portfolio.returns[k] !== 'number') v.portfolio.returns[k] = 0;
+    if (typeof v.portfolio.deployed[k] !== 'number') v.portfolio.deployed[k] = 0;
   });
   const view = strategyPortfolioView();
   strategyLog('定下战略投资组合：一年投 ' + fmt(annualTotal) + '，' + view.directions.filter(d => d.share > 0).map(d => d.label + ' ' + d.share + '%').join('、') + '，逐月划拨 ' + fmt(view.monthlyTotal) + '。');
@@ -2597,6 +2630,231 @@ function strategyStopPortfolio() {
   strategyLog('停下战略投资组合逐月划拨，已投的 ' + fmt(strategyPortfolioView().totalInvested) + ' 还在各方向里，回报照常回。');
   return { ok: true, portfolio: strategyPortfolioView() };
 }
+/* ---- ②b 组合直连执行通道（v2.49）----
+ * 逐月划拨时现金已经真扣进各方向。转投时把这笔钱从方向账转到
+ * 真项目上：deployed 记已转投、available = 已投 − 已转投，转多少
+ * 扣多少可用额、不超转；同时把同额现金放回账上专款专用——扩张
+ * 预算审核、收购签约定金、央厨扩产施工款到时再真付出去，整条链
+ * 现金只出一次，不双计。已转投的钱不再吃组合回报（见逐月划拨）。
+ * 扩张走既有 createPlan 立项、央厨走既有 proposeExpansion 报扩产；
+ * 收购那边没有并购基金/意向金的现成入口，钱先备在本段的并购
+ * 基金里（收购状态在场时同步一份读数过去），指定交易时记意向金，
+ * 签约付定金后在日界对账抵掉。 */
+function _s248Available(key) {
+  const p = _s248Peek().portfolio;
+  if (!p) return 0;
+  return Math.max(0, (p.invested[key] || 0) - ((p.deployed && p.deployed[key]) || 0));
+}
+function _s248ExpandCities() {
+  try { if (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES) return Object.keys(PLAN_CITIES); } catch (e) {}
+  return ['广州', '深圳', '上海', '北京', '杭州', '成都'];
+}
+function _s248PerStore(city) {
+  let per = 116000;
+  try { if (typeof PER_STORE !== 'undefined' && +PER_STORE > 0) per = +PER_STORE; } catch (e) {}
+  try {
+    if (typeof cityPace === 'function' && cityPace(city) === 'fast'
+      && typeof CITY_ENTRY_PARAMS !== 'undefined' && +CITY_ENTRY_PARAMS.fastCostMul > 0) {
+      per = Math.round(per * CITY_ENTRY_PARAMS.fastCostMul);
+    }
+  } catch (e) {}
+  return per;
+}
+/* 扩张立项预填（只读不落键）：城市默认选现在店最多的城，家数按
+ * 新开门店方向还能转的钱能开几家算，预算 = 家数 × 单店投入。 */
+function strategyExpandDraft(city) {
+  const available = _s248Available('expand');
+  const cities = _s248ExpandCities();
+  let pick = (city && cities.indexOf(city) >= 0) ? city : null;
+  if (!pick) {
+    const counts = strategyActuals().cityCounts || {};
+    pick = cities.slice().sort((a, b) => (counts[b] || 0) - (counts[a] || 0))[0] || '广州';
+  }
+  const perStore = _s248PerStore(pick);
+  const count = Math.max(0, Math.min(20, Math.floor(available / perStore)));
+  return { city: pick, cities, count, perStore, budget: count * perStore, available };
+}
+function strategyDeployView() {
+  const v = _s248Peek();
+  return {
+    expand: { available: _s248Available('expand'), draft: strategyExpandDraft() },
+    acquire: { available: _s248Available('acquire'), fundBalance: v.acquireFund.balance, intents: v.acquireFund.intents.slice() },
+    kitchen: { available: _s248Available('kitchen') },
+  };
+}
+function _s248DeployRecord(v, key, amount, text) {
+  const p = v.portfolio;
+  if (!p.deployed) p.deployed = {};
+  p.deployed[key] = (p.deployed[key] || 0) + amount;
+  _s248Ledger(v, { kind: '组合转投', amount, direction: key, text });
+  strategyLog(text);
+  _s248Feed(text);
+}
+function strategyDeployExpand(opts) {
+  opts = opts || {};
+  if (!_s248Peek().portfolio) return { ok: false, msg: '还没定战略投资组合，新开门店方向没有钱可转。', reason: '没有组合' };
+  const available = _s248Available('expand');
+  const draft = strategyExpandDraft(opts.city);
+  const city = draft.city;
+  if (opts.city && _s248ExpandCities().indexOf(opts.city) < 0) {
+    return { ok: false, msg: '「' + opts.city + '」还不在扩张版图里，能立项的是：' + _s248ExpandCities().join('、') + '。', reason: '城市不对' };
+  }
+  try {
+    if (typeof cityPace === 'function' && cityPace(city) === 'paused') {
+      return { ok: false, msg: city + '现在定的是暂停扩张，先把节奏改回来再带入立项，组合的钱没动。', reason: '暂停扩张' };
+    }
+  } catch (e) {}
+  const perStore = draft.perStore;
+  let count = (opts.count != null && isFinite(+opts.count)) ? Math.floor(+opts.count)
+    : (opts.amount != null && isFinite(+opts.amount)) ? Math.floor(+opts.amount / perStore)
+    : draft.count;
+  count = Math.max(0, Math.min(20, count));
+  const amount = count * perStore;
+  if (count < 1 || amount > available) {
+    return { ok: false, msg: '新开门店方向还能转 ' + fmt(available) + '，在' + city + '开一家要 ' + fmt(perStore) + '，不够立项；等下个月划拨到账再来。', reason: '可用额不够', available, perStore };
+  }
+  if (typeof createPlan !== 'function') {
+    return { ok: false, msg: '扩张立项还没接上，这笔钱先留在新开门店方向里，没有动。', reason: '立项未接', available };
+  }
+  const plan = createPlan(city, count, opts.brandId || 'main');
+  if (!plan) return { ok: false, msg: city + '这单扩张没能立项，组合的钱没动。', reason: '立项未成', available };
+  const v = _s248State();
+  const released = _s248Earn(amount, '战略组合转扩张预算·' + city + count + '家');
+  plan.strategyBudget = amount;
+  plan.fundedBy = '战略投资组合·新开门店';
+  plan.strategyDeployDay = _s248Day();
+  const text = '新开门店方向转出 ' + fmt(amount) + ' 做扩张预算：' + city + '新开 ' + count + ' 家已立项（单店 ' + fmt(perStore) + '），预算审核时就用这笔钱付。';
+  _s248DeployRecord(v, 'expand', amount, text);
+  return { ok: true, amount, budget: amount, city, count, perStore, cashReleased: released,
+    plan: { id: plan.id, city: plan.city, count: plan.count, cost: plan.cost, perStore: plan.perStore },
+    availableAfter: _s248Available('expand'), msg: text };
+}
+function strategyDeployAcquire(opts) {
+  opts = opts || {};
+  if (!_s248Peek().portfolio) return { ok: false, msg: '还没定战略投资组合，收购方向没有钱可转。', reason: '没有组合' };
+  const available = _s248Available('acquire');
+  const amount = (opts.amount != null && isFinite(+opts.amount)) ? Math.round(+opts.amount) : available;
+  if (!(amount > 0) || amount > available) {
+    return { ok: false, msg: '收购方向还能转 ' + fmt(available) + '，转 ' + fmt(Math.max(0, amount)) + ' 不行，钱没动。', reason: '可用额不够', available };
+  }
+  let deal = null;
+  if (opts.dealId) {
+    try {
+      const deals = (GAME.state.acquire && Array.isArray(GAME.state.acquire.deals)) ? GAME.state.acquire.deals : [];
+      deal = deals.find(d => d && String(d.id) === String(opts.dealId)) || null;
+    } catch (e) { deal = null; }
+    if (!deal) return { ok: false, msg: '没找到这笔收购交易，意向金没备，组合的钱没动。', reason: '交易不存在', available };
+    if (['已交割', '已破裂', '已放弃'].indexOf(deal.stage) >= 0) {
+      return { ok: false, msg: '这笔收购已经结束了，不用再备意向金，组合的钱没动。', reason: '交易已结束', available };
+    }
+  }
+  const v = _s248State();
+  const released = _s248Earn(amount, deal ? '战略组合转收购意向金' : '战略组合转并购基金');
+  v.acquireFund.balance += amount;
+  let intent = null;
+  if (deal) {
+    intent = { dealId: deal.id, amount, day: _s248Day(), state: '意向金已备',
+      targetName: deal.targetName || opts.targetName || '' };
+    v.acquireFund.intents.unshift(intent);
+    if (v.acquireFund.intents.length > 40) v.acquireFund.intents.length = 40;
+    deal.stratIntent = { amount, day: _s248Day(), state: '意向金已备' };
+  }
+  try {
+    if (GAME.state.acquire && typeof GAME.state.acquire === 'object') {
+      GAME.state.acquire.stratFund = { balance: v.acquireFund.balance, intents: v.acquireFund.intents.slice() };
+    }
+  } catch (e) {}
+  const text = deal
+    ? '收购方向转出 ' + fmt(amount) + ' 备作收购意向金（交易 ' + deal.id + (intent.targetName ? '·' + intent.targetName : '') + '），签约付定金时就用这笔钱，基金里还备着 ' + fmt(v.acquireFund.balance) + '。'
+    : '收购方向转出 ' + fmt(amount) + ' 进并购基金备着，基金里现在有 ' + fmt(v.acquireFund.balance) + '，看中标的签约付定金时用。';
+  _s248DeployRecord(v, 'acquire', amount, text);
+  return { ok: true, amount, fundBalance: v.acquireFund.balance, intent, cashReleased: released,
+    availableAfter: _s248Available('acquire'), msg: text };
+}
+/* 意向金对账（日界）：交易签约付了定金，基金里备的那笔就抵掉；
+ * 交易黄了，钱留在基金里等下一个标的。只动备忘账，不再动现金。 */
+function _s248ReconcileAcquireFund(v) {
+  let changed = 0;
+  let deals = [];
+  try { deals = (GAME.state.acquire && Array.isArray(GAME.state.acquire.deals)) ? GAME.state.acquire.deals : []; } catch (e) {}
+  (v.acquireFund.intents || []).forEach(intent => {
+    if (!intent || intent.state !== '意向金已备') return;
+    const deal = deals.find(d => d && String(d.id) === String(intent.dealId));
+    if (!deal) return;
+    if (['已签约', '待并店', '已交割'].indexOf(deal.stage) >= 0) {
+      const depositYuan = Math.round((+deal.depositC || 0) / 100);
+      const used = Math.min(intent.amount, depositYuan > 0 ? depositYuan : intent.amount);
+      v.acquireFund.balance = Math.max(0, v.acquireFund.balance - used);
+      intent.state = '已抵收购定金'; intent.used = used; intent.settleDay = _s248Day();
+      if (deal.stratIntent) deal.stratIntent.state = intent.state;
+      _s248Ledger(v, { kind: '组合转投', amount: -used, direction: 'acquire',
+        text: '收购意向金对账：交易 ' + intent.dealId + ' 已签约，备的 ' + fmt(intent.amount) + ' 里 ' + fmt(used) + ' 已抵定金，并购基金还剩 ' + fmt(v.acquireFund.balance) + '。' });
+      changed++;
+    } else if (['已放弃', '已破裂'].indexOf(deal.stage) >= 0) {
+      intent.state = '已作废，钱留在并购基金'; intent.settleDay = _s248Day();
+      if (deal.stratIntent) deal.stratIntent.state = intent.state;
+      _s248Ledger(v, { kind: '组合转投', amount: 0, direction: 'acquire',
+        text: '收购意向金对账：交易 ' + intent.dealId + ' 没谈成，备的 ' + fmt(intent.amount) + ' 留在并购基金里等下一个标的。' });
+      changed++;
+    }
+  });
+  if (changed) {
+    try {
+      if (GAME.state.acquire && typeof GAME.state.acquire === 'object') {
+        GAME.state.acquire.stratFund = { balance: v.acquireFund.balance, intents: v.acquireFund.intents.slice() };
+      }
+    } catch (e) {}
+  }
+  return changed;
+}
+function strategyDeployKitchen(opts) {
+  opts = opts || {};
+  if (!_s248Peek().portfolio) return { ok: false, msg: '还没定战略投资组合，中央厨房方向没有钱可转。', reason: '没有组合' };
+  const available = _s248Available('kitchen');
+  if (!(available > 0)) return { ok: false, msg: '中央厨房方向还没攒下钱，等逐月划拨到账再转扩产。', reason: '可用额不够', available };
+  const propose = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.kitchen
+      && typeof GAME.mut.kitchen.proposeExpansion === 'function')
+    ? GAME.mut.kitchen.proposeExpansion
+    : (typeof kitchenProposeExpansion === 'function' ? kitchenProposeExpansion : null);
+  if (!propose) return { ok: false, msg: '中央厨房扩产还没接上，这笔钱先留在中央厨房方向里，没有动。', reason: '扩产未接', available };
+  let kitchens = [];
+  try { kitchens = (GAME.state.kitchen && Array.isArray(GAME.state.kitchen.kitchens)) ? GAME.state.kitchen.kitchens : []; } catch (e) {}
+  const kitchen = opts.kitchenId
+    ? kitchens.find(k => k && String(k.id) === String(opts.kitchenId))
+    : kitchens.find(k => k && k.state === '投产');
+  if (!kitchen) return { ok: false, msg: '还没有投产的中央厨房可扩产，先把厂建起来，组合的钱没动。', reason: '没有投产的厂', available };
+  if (kitchen.state !== '投产') return { ok: false, msg: (kitchen.name || '这座厂') + '还没投产，先等它出货再扩产，组合的钱没动。', reason: '还没投产', available };
+  const kind = opts.kind === 'workshop' ? 'workshop' : 'line';
+  let quote = null;
+  try {
+    if (typeof kitchenExpandOptions === 'function') {
+      const o = kitchenExpandOptions(kitchen.id);
+      if (o && o[kind] && +o[kind].cost > 0) quote = Math.round(+o[kind].cost);
+    }
+  } catch (e) {}
+  let amount = (opts.amount != null && isFinite(+opts.amount)) ? Math.round(+opts.amount)
+    : (quote != null ? Math.min(available, quote) : available);
+  if (quote != null && amount > quote) amount = quote; /* 扩产造价就这么多，不多转 */
+  if (!(amount > 0) || amount > available) {
+    return { ok: false, msg: '中央厨房方向还能转 ' + fmt(available) + '，转 ' + fmt(Math.max(0, amount)) + ' 不行，钱没动。', reason: '可用额不够', available };
+  }
+  const expansion = propose(kitchen.id, kind);
+  if (!expansion || expansion.ok === false || !expansion.id) {
+    return { ok: false, msg: (expansion && expansion.reason) || '这件扩产的事没能报上去，组合的钱没动。', reason: '扩产未成', available };
+  }
+  const v = _s248State();
+  const released = _s248Earn(amount, '战略组合转中央厨房扩产·' + (expansion.label || kitchen.name || ''));
+  expansion.strategyBudget = amount;
+  expansion.fundedBy = '战略投资组合·中央厨房';
+  expansion.strategyDeployDay = _s248Day();
+  const text = '中央厨房方向转出 ' + fmt(amount) + ' 做扩产投入：' + (expansion.label || '扩产') + '已报上去（造价 ' + fmt(expansion.cost || quote || amount) + '），批下来开工后施工款就用这笔钱付' + (amount < (expansion.cost || amount) ? '，不够的部分走账上现金' : '') + '。';
+  _s248DeployRecord(v, 'kitchen', amount, text);
+  return { ok: true, amount, cashReleased: released,
+    expansion: { id: expansion.id, kitchenId: expansion.kitchenId, kind: expansion.kind,
+      label: expansion.label, cost: expansion.cost, state: expansion.state },
+    availableAfter: _s248Available('kitchen'), msg: text };
+}
+
 /* 品牌方向接既有营销投入：它自己真花钱涨声量，这里只记账不重复扣；
  * 接不上（没加载/金额太小/牌子收起来了）就退回自己扣钱记投入账。 */
 function _s248BrandInvest(amount) {
@@ -2627,7 +2885,8 @@ function _s248AllocateMonth(v, p, day) {
   let returnTotal = 0;
   const returnParts = [];
   Object.keys(STRAT248_DIRECTIONS).forEach(k => {
-    const gain = Math.round((p.invested[k] || 0) * STRAT248_DIRECTIONS[k].returnRate / 12);
+    /* 已转投扩张/并购/央厨的钱在真项目里挣钱，这里不再回一笔，免得双计 */
+    const gain = Math.round(Math.max(0, (p.invested[k] || 0) - ((p.deployed && p.deployed[k]) || 0)) * STRAT248_DIRECTIONS[k].returnRate / 12);
     if (gain > 0) { returnParts.push({ key: k, amount: gain }); returnTotal += gain; }
   });
   if (returnTotal > 0 && _s248Earn(returnTotal, '战略投资回报')) {
@@ -2995,7 +3254,8 @@ function strategyV248Tick(day) {
   const v = _s248State();
   const p = v.portfolio;
   v.lastTickDay = today;
-  if (!p || !p.active) return { ok: true, idle: true, allocated: 0, reason: '投资组合停着，今天不划钱。' };
+  const fundReconciled = _s248ReconcileAcquireFund(v);
+  if (!p || !p.active) return { ok: true, idle: true, allocated: 0, fundReconciled, reason: '投资组合停着，今天不划钱。' };
   let allocated = 0, returnTotal = 0, cycles = 0, blocked = null;
   while (today >= p.nextDueDay && cycles < 12) {
     const dueDay = p.nextDueDay;
@@ -3026,12 +3286,14 @@ function strategyV248Tick(day) {
     returnTotal += r.returnTotal || 0;
     cycles++;
   }
-  return { ok: true, idle: cycles === 0 && !blocked, allocated, returnTotal, cycles, blocked, nextDueDay: p.nextDueDay, portfolio: strategyPortfolioView() };
+  return { ok: true, idle: cycles === 0 && !blocked, allocated, returnTotal, cycles, blocked, fundReconciled, nextDueDay: p.nextDueDay, portfolio: strategyPortfolioView() };
 }
 if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.strategy) {
   Object.assign(GAME.mut.strategy, {
     rollingRevise: strategyRollingRevise, reviseEligibility: strategyReviseEligibility,
     setPortfolio: strategySetPortfolio, portfolioView: strategyPortfolioView, stopPortfolio: strategyStopPortfolio,
+    deployView: strategyDeployView, expandDraft: strategyExpandDraft,
+    deployExpand: strategyDeployExpand, deployAcquire: strategyDeployAcquire, deployKitchen: strategyDeployKitchen,
     exitAssess: strategyExitAssess, exitStore: strategyExitStore,
     exitCityAssess: strategyExitCityAssess, exitCity: strategyExitCity,
     tick248: strategyV248Tick,
@@ -3041,6 +3303,28 @@ if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.strategy) {
 /* ---------- 界面：并入 renderStrategyPlan 的三张卡 ----------
  * 文案只写经营的事：修编要等多久、开会花多少、钱投到哪、店去留算多少账。 */
 var _strat248View = { assess: null, cityAssess: null };
+/* 组合的钱转到真项目上：新开门店转扩张预算并带入立项、收购转
+ * 并购基金备着、中央厨房转扩产投入。文案只写钱到哪、办什么事。 */
+function strategyDeployHTML(pf, muted) {
+  if (!pf.hasPortfolio) return '';
+  const dv = strategyDeployView();
+  const draft = dv.expand.draft;
+  let html = '<div style="' + muted + ';margin-top:10px">各方向攒下的钱可以转到真项目上：新开门店的钱做扩张预算、直接带入立项；收购的钱进并购基金备着付定金；中央厨房的钱报扩产。转出去的钱不再回组合回报，在项目里挣钱。</div>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+    '<span style="font-size:12.5px;font-weight:800">新开门店还能转 ' + fmt(dv.expand.available) + '</span>' +
+    '<select id="stgDeployCity">' + draft.cities.map(c => '<option value="' + strategyEsc(c) + '"' + (c === draft.city ? ' selected' : '') + '>' + strategyEsc(c) + '</option>').join('') + '</select>' +
+    '<input id="stgDeployCount" type="number" min="1" max="20" value="' + Math.max(1, draft.count) + '" style="width:64px;text-align:right"><span style="font-size:12px;color:var(--mut);font-weight:700">家 · 预算约 ' + fmt(draft.budget) + '（单店 ' + fmt(draft.perStore) + '）</span>' +
+    '<button class="actBtn" id="stgDeployExpand">转扩张预算并立项</button></div>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+    '<span style="font-size:12.5px;font-weight:800">收购还能转 ' + fmt(dv.acquire.available) + ' · 并购基金备着 ' + fmt(dv.acquire.fundBalance) + '</span>' +
+    '<input id="stgDeployAcqWan" type="number" min="0" value="' + Math.round(dv.acquire.available / 10000) + '" style="width:80px;text-align:right"><span style="font-size:12px;color:var(--mut);font-weight:700">万元</span>' +
+    '<button class="actBtn" id="stgDeployAcquire">转入并购基金</button></div>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+    '<span style="font-size:12.5px;font-weight:800">中央厨房还能转 ' + fmt(dv.kitchen.available) + '</span>' +
+    '<button class="actBtn" id="stgDeployKitchen">转扩产投入（加一条产线）</button>' +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">报上去等批，批下来开工，施工款就用这笔钱付。</span></div>';
+  return html;
+}
 function strategyV248HTML() {
   const elig = strategyReviseEligibility();
   const pf = strategyPortfolioView();
@@ -3064,7 +3348,8 @@ function strategyV248HTML() {
     '<span style="font-size:12px;color:var(--mut);font-weight:700">各方向占比要凑满 100%。</span></div>' +
     (pf.hasPortfolio ? '<table class="pl" style="margin-top:10px"><tr><th>方向</th><th class="r">占比</th><th class="r">每月划</th><th class="r">累计投出</th><th class="r">已回回报</th><th>进度</th></tr>' +
       pf.directions.map(d => '<tr><td>' + d.label + '<small style="color:var(--mut)"> · ' + d.dept + '</small></td><td class="r">' + d.share + '%</td><td class="r">' + fmt(d.monthlyAmount) + '</td><td class="r">' + fmt(d.invested) + '</td><td class="r">' + fmt(d.returnsEarned) + '</td><td>' + strategyEsc(d.progressText) + '</td></tr>').join('') + '</table>' +
-      (pf.ledger.length ? '<div style="' + muted + ';margin-top:8px">' + pf.ledger.slice(0, 4).map(x => fmtDate(x.day) + ' ' + strategyEsc(x.text)).join('<br>') + '</div>' : '') : '') + '</div>';
+      (pf.ledger.length ? '<div style="' + muted + ';margin-top:8px">' + pf.ledger.slice(0, 4).map(x => fmtDate(x.day) + ' ' + strategyEsc(x.text)).join('<br>') + '</div>' : '') : '') +
+    strategyDeployHTML(pf, muted) + '</div>';
   const assess = _strat248View.assess;
   const cityAssess = _strat248View.cityAssess;
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>门店去留</h4>' +
@@ -3112,6 +3397,24 @@ function strategyV248Bind(el, B, dept, rerender) {
   if (pfStop) pfStop.addEventListener('click', () => {
     const r = strategyStopPortfolio();
     rerender(r.ok ? '✔ 已停下逐月划拨，已投的钱回报照常回。' : r.msg);
+  });
+  const depExpand = el.querySelector('#stgDeployExpand');
+  if (depExpand) depExpand.addEventListener('click', () => {
+    const city = (el.querySelector('#stgDeployCity') || {}).value;
+    const count = +(el.querySelector('#stgDeployCount') || {}).value;
+    const r = strategyDeployExpand({ city, count });
+    rerender(r.ok ? '✔ ' + r.msg : r.msg);
+  });
+  const depAcquire = el.querySelector('#stgDeployAcquire');
+  if (depAcquire) depAcquire.addEventListener('click', () => {
+    const wan = +(el.querySelector('#stgDeployAcqWan') || {}).value;
+    const r = strategyDeployAcquire({ amount: Math.round((wan || 0) * 10000) });
+    rerender(r.ok ? '✔ ' + r.msg : r.msg);
+  });
+  const depKitchen = el.querySelector('#stgDeployKitchen');
+  if (depKitchen) depKitchen.addEventListener('click', () => {
+    const r = strategyDeployKitchen({ kind: 'line' });
+    rerender(r.ok ? '✔ ' + r.msg : r.msg);
   });
   const assessBtn = el.querySelector('#stgExitAssess');
   if (assessBtn) assessBtn.addEventListener('click', () => {
