@@ -63,6 +63,8 @@
   .cr-poi{border:1px solid rgba(255,255,255,.38);opacity:.94}
   #crFull.cr-zoom-mid .cr-poi{font-size:9px;padding:0 5px;opacity:.9}
   #crFull.cr-zoom-far .cr-poi{font-size:8.5px;padding:0 4px;opacity:.85}
+  /* v2.31 徽章降级态：建筑密集区里的次要徽章缩小变淡让出楼体，拉近后恢复原样（不用 transform，标记定位归地图） */
+  #crFull .cr-poi.dim{font-size:8.5px;padding:0 4px;opacity:.55;box-shadow:none}
   .cr-refchip{display:inline-block;background:#2E6DA4;color:#fff;border-radius:999px;padding:2px 9px;margin:2px 3px 2px 0;font-weight:800;font-size:11px;cursor:pointer}
   .cr-hibtn{display:inline-block;background:#E8890C;color:#fff;border:none;border-radius:999px;padding:3px 12px;margin-top:6px;font-weight:800;font-size:11.5px;cursor:pointer}
   .cr-station{display:flex;align-items:center;gap:4px;cursor:pointer;pointer-events:auto}
@@ -117,6 +119,7 @@
     <button class="crchip on" data-l="heat">商圈热力</button>
     <button class="crchip on" data-l="delivery">外卖配送</button>
     <button class="crchip on" data-l="traffic">交通流量</button>
+    <button class="crchip on" data-l="glow">夜间灯光</button>
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
@@ -328,8 +331,8 @@
         { id: 'transit-rail', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['!=', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#8A8F96', 'line-width': 1.6, 'line-dasharray': [3, 2] } },
         { id: 'labels-roads', type: 'symbol', source: 'basemap', 'source-layer': 'roads', minzoom: 12, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['highway', 'major_road', 'minor_road']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'symbol-placement': 'line', 'symbol-spacing': 340, 'text-padding': 2, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'highway', 11, 'major_road', 10, 8.5], 13.5, ['match', ['get', 'kind'], 'highway', 12.5, 'major_road', 11, 9], 15, ['match', ['get', 'kind'], 'highway', 13.5, 'major_road', 12, 9.5], 17, ['match', ['get', 'kind'], 'highway', 15, 'major_road', 13, 10.5]], 'text-max-angle': 30 }, paint: { 'text-color': '#8A7F63', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.3 } },
         { id: 'labels-places', type: 'symbol', source: 'basemap', 'source-layer': 'places', minzoom: 9, filter: ['in', ['get', 'kind'], ['literal', ['city', 'town', 'suburb', 'neighbourhood', 'quarter', 'village', 'hamlet', 'locality']]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 12.5, 13, 14, 14.5, 16, 16], 'text-padding': 2 }, paint: { 'text-color': '#66583F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
-        { id: 'labels-pois', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.8, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['restaurant', 'cafe', 'fast_food', 'convenience', 'supermarket', 'bakery', 'bank', 'pharmacy', 'hotel', 'mall', 'company', 'office', 'residential', 'shop', 'store', 'bar', 'marketplace', 'fuel', 'parking', 'department_store']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13.8, 9.5, 15, 10.5], 'text-padding': 3 }, paint: { 'text-color': '#7A6A4F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
-        { id: 'labels-civic', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.2, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'doctors', 'library', 'museum', 'theatre', 'cinema', 'sports_centre', 'stadium', 'park', 'police', 'fire_station', 'post_office', 'bus_station', 'station', 'subway_entrance', 'government', 'community_centre', 'place_of_worship', 'townhall']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13.2, 10, 15, 11], 'text-padding': 3 }, paint: { 'text-color': '#4E7A51', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } }
+        { id: 'labels-pois', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.8, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['restaurant', 'cafe', 'fast_food', 'convenience', 'supermarket', 'bakery', 'bank', 'pharmacy', 'hotel', 'mall', 'company', 'office', 'residential', 'shop', 'store', 'bar', 'marketplace', 'fuel', 'parking', 'department_store']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13.8, 9.5, 15, 10.5], 'text-padding': ['interpolate', ['linear'], ['zoom'], 13.8, 7, 14.6, 4, 15.5, 2.5], 'symbol-sort-key': ['match', ['get', 'kind'], ['mall', 'department_store', 'marketplace', 'hotel'], 0, ['bank', 'supermarket'], 1, 2] }, paint: { 'text-color': '#7A6A4F', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } },
+        { id: 'labels-civic', type: 'symbol', source: 'basemap', 'source-layer': 'pois', minzoom: 13.2, filter: ['all', ['has', 'name'], ['in', ['get', 'kind'], ['literal', ['school', 'kindergarten', 'university', 'college', 'hospital', 'clinic', 'doctors', 'library', 'museum', 'theatre', 'cinema', 'sports_centre', 'stadium', 'park', 'police', 'fire_station', 'post_office', 'bus_station', 'station', 'subway_entrance', 'government', 'community_centre', 'place_of_worship', 'townhall']]]], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 13.2, 10, 15, 11], 'text-padding': ['interpolate', ['linear'], ['zoom'], 13.2, 7, 14.4, 4, 15.5, 2.5], 'symbol-sort-key': ['match', ['get', 'kind'], ['station', 'bus_station', 'subway_entrance', 'stadium'], 0, ['hospital', 'university', 'school', 'park'], 1, 2] }, paint: { 'text-color': '#4E7A51', 'text-halo-color': '#F7F3E8', 'text-halo-width': 1.4 } }
       ]
     };
   }
@@ -411,11 +414,29 @@
     const flBase = 0.6 + P.dark * 0.35;
     set('traffic-flow', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 11.6, 0, 12.2, flBase, 14.5, flBase, 16, flBase * 0.7]);
     set('traffic-flow', 'line-color', lerpC('#FFE9B8', '#FFC978', P.dark));
-    set('traffic-glow', 'line-opacity', 0.06 + P.dark * 0.34);
-    set('streetglow', 'line-opacity', P.dark * 0.5);
-    set('winlights', 'circle-opacity', P.dark * 0.95);
-    set('mallglow', 'circle-opacity', 0.07 + P.dark * 0.16);
-    set('cars-glow', 'circle-opacity', P.dark * 0.5);
+    // v2.31 夜间泛光近似：不新增图层/数据源，只把已有灯光层（街灯光晕 streetglow、
+    // 车流光带底 traffic-glow、窗灯 winlights、商场光晕 mallglow、车灯 cars-glow）
+    // 的 blur/半径/宽度随暗度连续放大，亮核外多一层柔边；白天 dark=0 时全部收回
+    // 原基线（克制、不糊楼）。「夜间灯光」开关（layers.glow）只关泛光增量，
+    // 关掉后回到 v2.30 的灯光强度，不灭灯。paint 设置仍走本函数既有限频。
+    const dk = P.dark, dk2 = dk * dk, glowF = layers.glow ? 1 : 0;
+    set('traffic-flow', 'line-blur', dk2 * 1.1 * glowF);
+    set('traffic-glow', 'line-opacity', 0.06 + dk * 0.26 + dk2 * 0.08 * glowF);
+    set('traffic-glow', 'line-blur', 4 + dk * 3 * glowF);
+    set('traffic-glow', 'line-width', ['interpolate', ['linear'], ['zoom'], 11.6, 3 + dk * 1.5 * glowF, 13, 5 + dk * 2.5 * glowF, 15, 8 + dk * 3.5 * glowF]);
+    set('streetglow', 'line-opacity', dk * 0.38 + dk2 * 0.14 * glowF);
+    set('streetglow', 'line-blur', 6 + dk * 3.5 * glowF);
+    set('streetglow', 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 5 + dk * 2 * glowF, 14, 9 + dk * 3.5 * glowF, 16, 15 + dk * 5 * glowF]);
+    set('winlights', 'circle-opacity', dk * (0.6 + 0.35 * glowF));
+    set('winlights', 'circle-blur', 0.3 + dk * 0.45 * glowF);
+    set('winlights', 'circle-radius', ['interpolate', ['linear'], ['zoom'], 12, 1.6 + dk * 1.1 * glowF, 14, 2.4 + dk * 1.6 * glowF, 16, 3.4 + dk * 2.2 * glowF]);
+    set('mallglow', 'circle-opacity', 0.07 + dk * 0.12 + dk2 * 0.08 * glowF);
+    set('mallglow', 'circle-radius', 30 + dk * 12 * glowF);
+    set('cars-glow', 'circle-opacity', dk * (0.28 + 0.3 * glowF));
+    set('cars-glow', 'circle-blur', 0.55 + dk * 0.4 * glowF);
+    set('cars-glow', 'circle-radius', 8 + dk * 5 * glowF);
+    // 地名/徽章文字夜间多一圈柔光描边，与灯光同开同关
+    for (const id of ['labels-places', 'labels-pois', 'labels-civic']) set(id, 'text-halo-blur', dk2 * 1.1 * glowF);
     for (const [id, c] of [['labels-roads', P.lbRoad], ['labels-places', P.lbPlace], ['labels-pois', P.lbPoi], ['labels-water', P.lbWater], ['labels-civic', P.lbCivic]]) {
       set(id, 'text-color', c); set(id, 'text-halo-color', P.lbHalo);
     }
@@ -478,11 +499,11 @@
   let hour = 10, day = 214, wxIdx = 0, wxTimer = 0, wxHold = 0, tempBase = 24, isNight = false, flashT = 0, lightningAt = 6;
   let segments = [], cars = [], markers = [];
   let minorSegs = [], peds = [], poiList = [], poisInView = 0, poisRendered = 0, poiMarkers = [], storePins = [], congestionSegs = [], lastPhase = '', sheetTimer = 0;
-  const layers = { heat: true, traffic: true, rivals: true, cand: true, d3: true, poi: true, labels: true, routes: true, bus: false, delivery: true };
+  const layers = { heat: true, traffic: true, rivals: true, cand: true, d3: true, poi: true, labels: true, routes: true, bus: false, delivery: true, glow: true };
   // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
   let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
   function tierOf(z) { return z < 6.5 ? 'nation' : z < 10.5 ? 'region' : 'city'; }
-  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'traffic-glow', 'traffic-flow', 'blockmass', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
+  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'traffic-glow', 'traffic-flow', 'streetglow', 'blockmass', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
   function applyTier() {
     if (!map) return;
     const t = tierOf(map.getZoom());
@@ -703,34 +724,72 @@
   // 名称徽章分级：商场/地铁/车站/片区最重要，其次医院学校公园等公共点，
   // 餐饮零售再次，住宅与生活杂项最后。中缩放段按级放行并做屏幕碰撞抽稀，
   // 建筑不被徽章埋住；14.4 级以上恢复全密度（只留轻微防重叠）。
+  // v2.31 建筑密集区避让：collectPOIs 时按真实建筑面算每个徽章周边的建筑密度
+  // （poi.bdens，阈值取本批徽章密度的分位数并设下限，稀疏城市不误伤）。
+  // 中段里落在密集区的次要徽章先降级（.dim 缩小变淡）、再隐藏，重要徽章
+  // （商场/地铁/车站/片区）不降级；门店/竞品/候选引脚与地铁站名先占位，
+  // 徽章不许盖住它们。拉近到 14.4 以上密度惩罚全部解除，恢复全密度。
   const POI_PRIO = { mall: 0, metro: 0, station: 0, area: 0, hospital: 1, school: 1, park: 1, fun: 1, hotel: 1, civic: 1, bank: 2, food: 2, shop: 2, home: 3, life: 3 };
-  let poiVisCount = 0, lastWinNight = null, poiLodQueued = false;
+  let poiVisCount = 0, poiDimCount = 0, lastWinNight = null, poiLodQueued = false;
+  let poiDensHi = 3, poiDensVHi = 6, poiDensMax = 0; // 密集 / 极密集阈值（collectPOIs 按分位数刷新；广州实测建筑面稀疏，3×3 格密度个位数即属楼群）
   function applyPoiLod() {
     if (!map || !poiMarkers.length) return;
     const z = map.getZoom();
     overlay.classList.toggle('cr-zoom-mid', z >= 12 && z < 14.4);
-    if (curTier !== 'city' || !layers.poi) { poiVisCount = 0; return; }
-    const band = z < 12 ? { maxP: 0, cap: 40, pad: 14 } : z < 12.8 ? { maxP: 1, cap: 70, pad: 12 }
-      : z < 13.6 ? { maxP: 2, cap: 95, pad: 10 } : z < 14.4 ? { maxP: 3, cap: 170, pad: 7 }
-      : { maxP: 3, cap: 9999, pad: 2 };
+    if (curTier !== 'city' || !layers.poi) { poiVisCount = 0; poiDimCount = 0; return; }
+    const band = z < 12 ? { maxP: 0, cap: 28, pad: 16 } : z < 12.8 ? { maxP: 1, cap: 48, pad: 14 }
+      : z < 13.6 ? { maxP: 2, cap: 72, pad: 12 } : z < 14.4 ? { maxP: 3, cap: 120, pad: 9 }
+      : { maxP: 3, cap: 9999, pad: 2.5 };
+    const densOf = poi => poi.bdens || 0;
+    // 有效优先级：密集区次要徽章排到后面，先被碰撞抽稀淘汰
+    const effP = poi => {
+      const p = POI_PRIO[poi.cls];
+      if (z >= 14.4 || p === 0) return p;
+      const d = densOf(poi);
+      return p + (d >= poiDensVHi ? 1.5 : d >= poiDensHi ? 0.75 : 0);
+    };
     const items = poiMarkers.filter(mk => mk._poi).sort((a, b) =>
-      (POI_PRIO[a._poi.cls] - POI_PRIO[b._poi.cls]) || (a._poi.d - b._poi.d));
+      (effP(a._poi) - effP(b._poi)) || (densOf(a._poi) - densOf(b._poi)) || (a._poi.d - b._poi.d));
+    // 引脚与站名先占位：徽章避让门店/竞品/候选铺位与地铁站名，不盖住玩法信息
     const taken = [];
-    let shown = 0;
+    const reserve = (coord, hw, hh) => {
+      try { const p = map.project(coord); taken.push([p.x - hw, p.y - hh, p.x + hw, p.y + hh]); } catch (e) {}
+    };
+    for (const sp of storePins) reserve(sp.coord, 46, 30);
+    for (const m of markers) {
+      const el = m.getElement();
+      if (el.style.display === 'none') continue;
+      if (el.dataset.grp === 'rivals' || el.dataset.grp === 'cand') reserve(m.getLngLat().toArray(), 42, 28);
+    }
+    if (z >= 12.8) for (const m of stationMarkers) {
+      if (m.getElement().style.display === 'none') continue;
+      reserve(m.getLngLat().toArray(), 38, 13);
+    }
+    let shown = 0, dimmed = 0;
     for (const mk of items) {
-      const el = mk.getElement(), poi = mk._poi;
-      let ok = POI_PRIO[poi.cls] <= band.maxP && shown < band.cap;
+      const el = mk.getElement(), poi = mk._poi, prio = POI_PRIO[poi.cls], dens = densOf(poi);
+      // 密集区处置：hide=藏起，dim=缩小变淡让出楼体，show=原样
+      let mode = 'show';
+      if (z < 14.4 && prio > 0) {
+        if (dens >= poiDensVHi) mode = prio >= 2 && z < 13.8 ? 'hide' : prio >= 3 ? 'hide' : 'dim';
+        else if (dens >= poiDensHi) mode = prio >= 3 && z < 13.6 ? 'hide' : prio >= 2 && z < 12.8 ? 'hide' : 'dim';
+        else if (prio >= 3 && z < 13.2) mode = 'dim';
+      }
+      let ok = prio <= band.maxP && mode !== 'hide' && shown < band.cap;
       if (ok) {
         const p = map.project(poi.coord);
         const w = (el.textContent.length * 9.5 + 14) / 2, h = 9;
-        const r = [p.x - w - band.pad, p.y - h - band.pad, p.x + w + band.pad, p.y + h + band.pad];
+        const pad = band.pad + (mode === 'dim' ? 4 : 0); // 降级徽章留白更大，楼体透出来
+        const r = [p.x - w - pad, p.y - h - pad, p.x + w + pad, p.y + h + pad];
         for (const t of taken) { if (r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]) { ok = false; break; } }
         if (ok) taken.push(r);
       }
       el.style.display = ok ? '' : 'none';
-      if (ok) shown++;
+      el.classList.toggle('dim', ok && mode === 'dim');
+      if (ok) { shown++; if (mode === 'dim') dimmed++; }
     }
     poiVisCount = shown;
+    poiDimCount = dimmed;
   }
   function queuePoiLod() {
     if (poiLodQueued) return; poiLodQueued = true;
@@ -794,6 +853,39 @@
       poisInView = byKey.size;
       poiList = picked.sort((a, b) => a.d - b.d).slice(0, (MAP_BASE || window.innerWidth <= 820) ? 240 : 420);
       poisRendered = poiList.length;
+      // 建筑密度（徽章避让用）：真实建筑面按约 150 米网格计数，徽章密度取周边
+      // 3×3 格（约 450 米见方）建筑数；只在收集徽章时算一次（上限 1.4 万栋、
+      // 按要素 id 去重防跨瓦片重复计数），缩放避让时只读 poi.bdens，不查瓦片。
+      // 阈值取本批徽章密度的 75/90 分位数并设下限：瓦片重复与城市疏密差异
+      // 都不至于让稀疏城区误判密集；建筑没加载出来时密度为 0，不惩罚任何徽章。
+      try {
+        const grid = new Map(), seenB = new Set();
+        let counted = 0;
+        for (const f of map.querySourceFeatures('basemap', { sourceLayer: 'buildings' })) {
+          if (counted >= 14000) break;
+          if (f.id != null) { if (seenB.has(f.id)) continue; seenB.add(f.id); }
+          const c = featCoord(f);
+          if (!c) continue;
+          const key = Math.floor(c[0] / 0.0016) + ':' + Math.floor(c[1] / 0.0016);
+          grid.set(key, (grid.get(key) || 0) + 1);
+          counted++;
+        }
+        const densList = [];
+        for (const poi of poiList) {
+          const gx = Math.floor(poi.coord[0] / 0.0016), gy = Math.floor(poi.coord[1] / 0.0016);
+          let sum = 0;
+          for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) sum += grid.get((gx + dx) + ':' + (gy + dy)) || 0;
+          poi.bdens = sum;
+          densList.push(sum);
+        }
+        poiDensMax = densList.length ? Math.max(...densList) : 0;
+        if (densList.length >= 12) {
+          densList.sort((a, b) => a - b);
+          const q = f => densList[Math.min(densList.length - 1, Math.floor(densList.length * f))];
+          poiDensHi = Math.max(3, q(0.75));
+          poiDensVHi = Math.max(6, poiDensHi + 2, q(0.9));
+        } else { poiDensHi = 3; poiDensVHi = 6; }
+      } catch (e) { for (const poi of poiList) poi.bdens = 0; }
     refreshHeat();
       poiMarkers.forEach(m => m.remove()); poiMarkers = [];
       if (layers.poi) for (const poi of poiList) {
@@ -1610,10 +1702,10 @@
       map.addSource('mallglow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'mallglow', type: 'circle', source: 'mallglow', paint: { 'circle-radius': 30, 'circle-color': '#F6A821', 'circle-opacity': 0.07, 'circle-blur': 1 } });
       map.addSource('winlights', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({ id: 'winlights', type: 'circle', source: 'winlights', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 14, 2.4, 16, 3.4], 'circle-color': '#FFC978', 'circle-blur': 0.45, 'circle-opacity': 0 } });
-      // cars
+      map.addLayer({ id: 'winlights', type: 'circle', source: 'winlights', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 14, 2.4, 16, 3.4], 'circle-color': '#FFC978', 'circle-blur': 0.3, 'circle-opacity': 0 } });
+      // cars（cars-glow 带 blur 才是车灯光晕，此前是硬边圆盘）
       map.addSource('cars', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({ id: 'cars-glow', type: 'circle', source: 'cars', paint: { 'circle-radius': 8, 'circle-color': '#FFD9A0', 'circle-opacity': 0 } });
+      map.addLayer({ id: 'cars-glow', type: 'circle', source: 'cars', paint: { 'circle-radius': 8, 'circle-color': '#FFD9A0', 'circle-blur': 0.55, 'circle-opacity': 0 } });
       map.addLayer({ id: 'cars', type: 'circle', source: 'cars', paint: { 'circle-radius': 3.6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } });
       // moving trains + buses
       map.addSource('trains', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -1673,6 +1765,7 @@
       const ring = (a, dLng, dLat) => [ctr[0] + Math.cos(a) * dLng, ctr[1] + Math.sin(a) * dLat];
       const rivals = cityCfg.rivals || { '老灶台': ring(0.6, 0.016, 0.011), '川香阁': ring(2.5, 0.019, 0.013), '巷子口': ring(4.4, 0.015, 0.012) };
       Object.entries(rivals).forEach(([n, coord]) => { const mk = addPin(coord, 'rival', n, () => showInfo('rival', n)); mk.getElement().style.display = layers.rivals ? '' : 'none'; mk.getElement().dataset.grp = 'rivals'; });
+      scanRivalAlerts(rivals); // 竞品贴近自家门店 → 顶部横幅（同 id 本局只报一次）
       const nCand = cfg.status === 'in' ? 1 : 2;
       const cands = cityCfg.cands || [ring(1.6, 0.021, 0.015), ring(5.3, 0.018, 0.014)];
       cands.slice(0, nCand).forEach((coord, i) => { const mk = addPin(coord, 'cand', '候选铺位 ' + (i + 1), () => showInfo('cand', '候选铺位 ' + (i + 1), coord)); mk.getElement().style.display = layers.cand ? '' : 'none'; mk.getElement().dataset.grp = 'cand'; });
@@ -1826,6 +1919,7 @@
     // phase-change hooks: store status + congestion refresh
     const phNow = phaseOf(hour);
     if (phNow !== lastPhase) { lastPhase = phNow; if (map) { applyStoreStatus(); updateCongestion(); } }
+    if (frame % 30 === 0) scanStateAlerts(); // 天气/节假日变化 → 顶部横幅（半秒查一次足够）
     if (map && frame % 1500 === 0) updateCongestion();
     // weather canvas (skip clearRect when idle clear weather)
     if (particles.length || wxDirty) {
@@ -1874,6 +1968,7 @@
     if (l === 'd3') apply3D();
     if (l === 'poi') { if (layers.poi) collectPOIs(); else { poiMarkers.forEach(m => m.remove()); poiMarkers = []; } applyLabelVis(); }
     if (l === 'traffic') { updateCongestion(); buildTrafficFlow(); }
+    if (l === 'glow') applyCycle(); // 立即按新开关重算灯光，不等昼夜变化
     if (l === 'labels') { for (const id of ['labels-roads', 'labels-water']) { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.labels ? 'visible' : 'none'); } catch (e) {} } applyLabelVis(); }
     if (l === 'routes') { for (const id of ['casing-highway', 'casing-major', 'casing-minor', 'paths-green', 'transit-casing', 'transit-subway', 'transit-rail']) { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.routes ? 'visible' : 'none'); } catch (e) {} } applyStationVis(); }
     if (l === 'bus') { if (layers.bus) { loadBus(); buildBus(); setBusVis(); } else setBusVis(); }
@@ -1971,8 +2066,122 @@
     });
   }
 
+  // ===== v2.31 顶部横幅提醒联动（地图侧数据接口，横幅 DOM 归壳层）=====
+  // 壳层接法（三选一或并用）：
+  //   1) CITYREAL.onAlert(cb) 订阅，cb(alert) 收到新提醒，返回退订函数；
+  //   2) window.addEventListener('cityreal:alert', e => show(e.detail))；
+  //   3) CITYREAL.getAlerts() 拉取当前队列（新→旧），横幅关闭时 ackAlert(id)。
+  // 横幅「查看」按钮调 CITYREAL.focusAlert(id)：地图飞到提醒地点，商圈类提醒
+  // 同时打开商圈浮窗。经营侧事件（商圈客流异动、对手新开店等带真实数字的）
+  // 由壳层用 CITYREAL.pushAlert({...}) 注入；地图自己只报它能实测到的变化：
+  // 天气转坏/转晴、节假日到来、竞品引脚贴近自家门店（距离按坐标实算）。
+  // alert 形状：{ id, kind, level:'info'|'warn'|'alert', title, text,
+  //   coord:[lng,lat]|null, tradeName, storeName, city, day, hour, actionLabel }
+  // kind 约定：'trade' 商圈异动 / 'rival-open' 对手贴身开店 / 'rival' 竞品动态 /
+  //   'store' 门店 / 'weather' 天气 / 'holiday' 节假日，其余字符串壳层自定。
+  // 同 id 提醒本局只报一次（pushAlert 传 force:true 可重报）；队列上限 20 条。
+  const alertSubs = new Set(), alertQueue = [], alertSeen = new Set();
+  let alertSeq = 0;
+  function pushAlert(a, force) {
+    if (!a || typeof a !== 'object') return null;
+    const title = String(a.title || a.text || '').trim();
+    if (!title) return null;
+    const id = a.id != null ? String(a.id) : 'al-' + (++alertSeq) + '-' + day + '-' + Math.round(hour * 10);
+    if (!force && alertSeen.has(id)) return null;
+    alertSeen.add(id);
+    const coord = Array.isArray(a.coord) && isFinite(a.coord[0]) && isFinite(a.coord[1]) ? [+a.coord[0], +a.coord[1]] : null;
+    const alert = {
+      id, kind: String(a.kind || 'info'),
+      level: ['info', 'warn', 'alert'].includes(a.level) ? a.level : 'info',
+      title, text: String(a.text || ''),
+      coord, tradeName: a.tradeName || null, storeName: a.storeName || null,
+      city: a.city || (cfg ? cfg.city : null), day, hour: +hour.toFixed(2),
+      actionLabel: a.actionLabel || (coord ? '查看' : null)
+    };
+    alertQueue.unshift(alert);
+    if (alertQueue.length > 20) alertQueue.length = 20;
+    for (const cb of [...alertSubs]) { try { cb(alert); } catch (e) {} }
+    try { window.dispatchEvent(new CustomEvent('cityreal:alert', { detail: alert })); } catch (e) {}
+    return alert;
+  }
+  function focusAlert(idOrAlert) {
+    const a = typeof idOrAlert === 'object' && idOrAlert ? idOrAlert : alertQueue.find(x => x.id === String(idOrAlert));
+    if (!a || !a.coord || !map) return false;
+    const zoom = a.kind === 'trade' ? 13.4 : 14.2;
+    try { map.flyTo({ center: a.coord, zoom, pitch: 52, bearing: -16, duration: 1900, essential: true }); } catch (e) { return false; }
+    if (a.tradeName) {
+      try { if (typeof MAPTABS !== 'undefined' && MAPTABS && MAPTABS.setTrade) MAPTABS.setTrade(a.tradeName, (a.city || (cfg ? cfg.city : '')).replace(/市$/, ''), a.coord); } catch (e) {}
+      tradeAnchor = a.coord.slice();
+      queueTradeCardPos();
+    }
+    return true;
+  }
+  // 竞品贴身检查：竞品引脚距自家门店 900 米内即报（距离坐标实算，不编数）
+  function scanRivalAlerts(rivals) {
+    if (!rivals || !storePins.length) return;
+    for (const [name, coord] of Object.entries(rivals)) {
+      let best = null;
+      for (const sp of storePins) { const d = distM(coord, sp.coord); if (!best || d < best.d) best = { store: sp.name, d }; }
+      if (best && best.d <= 900) {
+        pushAlert({
+          id: 'rival-near:' + (cfg ? cfg.city : '') + ':' + name + ':' + best.store,
+          kind: 'rival-open', level: 'warn',
+          title: '竞品「' + name + '」就在' + best.store + '附近，步行约 ' + Math.max(1, Math.round(best.d / 80)) + ' 分钟',
+          text: '两家店相距约 ' + Math.round(best.d) + ' 米，晚市客流会被分走一部分',
+          coord, storeName: best.store
+        });
+      }
+    }
+  }
+  let lastAlertWx = -1, lastAlertHoliday = '';
+  function scanStateAlerts() {
+    if (!isOpen || !map) return;
+    if (wxIdx !== lastAlertWx) {
+      const first = lastAlertWx === -1;
+      lastAlertWx = wxIdx;
+      const wx = WXS[wxIdx];
+      if (!first && ['rain', 'storm', 'fog', 'snow'].includes(wx.k)) {
+        pushAlert({
+          id: 'wx:' + day + ':' + wx.k + ':' + Math.floor(hour),
+          kind: 'weather', level: wx.k === 'storm' ? 'alert' : 'warn',
+          title: (cfg ? cfg.city.replace(/市$/, '') : '城里') + '转' + wx.name + '，' + wx.fx,
+          coord: cityCfg ? cityCfg.center : null
+        });
+      }
+    }
+    const hol = curHoliday ? curHoliday.name : '';
+    if (hol !== lastAlertHoliday) {
+      const first = lastAlertHoliday === '' && !hol;
+      lastAlertHoliday = hol;
+      if (hol && !first) {
+        pushAlert({
+          id: 'holiday:' + day + ':' + hol,
+          kind: 'holiday', level: 'info',
+          title: '今日是' + hol + '，各商圈客流预计' + (curHoliday.boost >= 1 ? '上升' : '回落') + '约 ' + Math.abs(Math.round((curHoliday.boost - 1) * 100)) + '%',
+          text: '节庆氛围布置中，热门商圈晚市容易排队',
+          coord: cityCfg ? cityCfg.center : null
+        });
+      }
+    }
+  }
+
   window.CITYREAL = {
     has(city) { return !!CITIES[city]; },
+    // 顶部横幅提醒接口（形状与接法见上方注释块）
+    onAlert(cb) { if (typeof cb === 'function') alertSubs.add(cb); return () => alertSubs.delete(cb); },
+    pushAlert(a) { return pushAlert(a, !!(a && a.force)); },
+    getAlerts() { return alertQueue.slice(); },
+    ackAlert(id) { const i = alertQueue.findIndex(x => x.id === String(id)); if (i >= 0) alertQueue.splice(i, 1); return i >= 0; },
+    clearAlerts() { alertQueue.length = 0; },
+    focusAlert(idOrAlert) { return focusAlert(idOrAlert); },
+    setGlow(on) {
+      layers.glow = !!on;
+      const ch = overlay.querySelector('.crchip[data-l="glow"]');
+      if (ch) ch.classList.toggle('on', layers.glow);
+      if (map) applyCycle();
+      return layers.glow;
+    },
+    glow() { return !!layers.glow; },
     open(c) {
       openCity(c);
       sheet.classList.remove('on');
@@ -2000,7 +2209,7 @@
     },
     tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

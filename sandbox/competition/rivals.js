@@ -138,6 +138,40 @@ var RIVAL_BRAND_COLORS = { yuechen: '#C0452F', weixiansheng: '#E07B39', laoguang
 var RIVAL_COUNTER_LOCK_COST = 30000, RIVAL_COUNTER_LOCK_DAYS = 10, RIVAL_COUNTER_LOCK_COOLDOWN = 14, RIVAL_COUNTER_LOCK_KEEP = 0.45;
 var RIVAL_COUNTER_RETAIN_BONUS_MONTHS = 6, RIVAL_COUNTER_RETAIN_COOLDOWN = 60;
 var RIVAL_COUNTER_DISH_COST = 20000, RIVAL_COUNTER_DISH_DAYS = 7, RIVAL_COUNTER_DISH_COOLDOWN = 14, RIVAL_COUNTER_DISH_KEEP = 0.3;
+/* 对手联盟 / 行业协会 / 行业峰会（v2.31 定值）：状态全挂 st.industry，随 rivals 域进存档。
+ * 开局未触发联盟、未入会、无生效标准、未到峰会时，客流与现金数字与 v2.30 一致。 */
+var RIVAL_ALLIANCE_TOTAL_STORES = 80, RIVAL_ALLIANCE_GZ_STORES = 12, RIVAL_ALLIANCE_SHARE = 0.20;
+var RIVAL_ALLIANCE_DAYS = 45, RIVAL_ALLIANCE_COOLDOWN = 60, RIVAL_ALLIANCE_MEMBERS = 3;
+var RIVAL_ALLIANCE_PROMO_PER_MEMBER = 0.018, RIVAL_ALLIANCE_SITE_PER_MEMBER = 0.008;
+var RIVAL_ALLIANCE_SUPPLY_PER_GZ_STORE = 140, RIVAL_ALLIANCE_MEMBER_BURN = 3500;
+var RIVAL_ALLIANCE_DIFF_COST = 60000, RIVAL_ALLIANCE_DIFF_DAYS = 14, RIVAL_ALLIANCE_DIFF_KEEP = 0.35;
+var RIVAL_ALLIANCE_FRONTAL_COST = 90000, RIVAL_ALLIANCE_FRONTAL_DAYS = 10, RIVAL_ALLIANCE_FRONTAL_KEEP = 0.55;
+var RIVAL_ALLIANCE_SPLIT_COOLDOWN = 7;
+var RIVAL_ASSOC_FEE_BASE = 30000, RIVAL_ASSOC_FEE_PER_STORE = 250, RIVAL_ASSOC_TERM_DAYS = 365;
+var RIVAL_ASSOC_VOTE_DAYS = 7, RIVAL_ASSOC_EFFECT_DELAY = 7, RIVAL_ASSOC_PROPOSAL_GAP = 90;
+var RIVAL_ASSOC_NONMEMBER_COST_MULT = 1.2, RIVAL_ASSOC_PENALTY_MULT = 0.6;
+var RIVAL_ASSOC_COMPLY_BASE = 25000, RIVAL_ASSOC_COMPLY_PER_STORE = 500, RIVAL_ASSOC_COMPLY_DAYS = 90;
+var RIVAL_ASSOC_RATING_COST = 8000, RIVAL_ASSOC_RATING_COOLDOWN = 90;
+var RIVAL_ASSOC_STANDARDS = {
+  food:    { name: '食品安全', title: '明厨亮灶、食材留样与每日自查', dailyPerStore: 35, threshold: 80 },
+  service: { name: '服务响应', title: '投诉两小时内响应、差评当日回访', dailyPerStore: 25, threshold: 78 },
+  labor:   { name: '用工排班', title: '排班提前一周公布、加班先征得同意', dailyPerStore: 20, threshold: 75 },
+};
+var RIVAL_ASSOC_STANDARD_ORDER = ['food', 'service', 'labor'];
+var RIVAL_ASSOC_BRAND_SUPPORT = { // 各家对三类标准的立场：品质型护食安服务，低价型怕涨成本
+  yuechen:     { food: true,  service: true,  labor: false },
+  weixiansheng:{ food: false, service: false, labor: false },
+  laoguang:    { food: true,  service: false, labor: false },
+  diandou:     { food: true,  service: true,  labor: false },
+};
+var RIVAL_SUMMIT_FIRST_DELAY = 120, RIVAL_SUMMIT_GAP = 90, RIVAL_SUMMIT_INVITE_LEAD = 14;
+var RIVAL_SUMMIT_TIERS = {
+  attend:  { name: '参会', cost: 15000, exposure: 0.6, factor: 1.003, lead: 0 },
+  speech:  { name: '上台演讲', cost: 40000, exposure: 1.2, factor: 1.006, lead: 25000 },
+  sponsor: { name: '冠名赞助', cost: 100000, exposure: 2.0, factor: 1.01, lead: 60000 },
+};
+var RIVAL_SUMMIT_NONMEMBER_MULT = 1.5, RIVAL_SUMMIT_MISS_FACTOR = 0.99, RIVAL_SUMMIT_MISS_DAYS = 30;
+var RIVAL_SUMMIT_DECLINE_FACTOR = 0.995, RIVAL_SUMMIT_DECLINE_DAYS = 14, RIVAL_SUMMIT_EXPOSURE_DAYS = 30;
 
 /* 品牌种子（稿 §2.2；cash 为稿未给数值的暂定值，按店数 / 财力排：老广记钱多店多、
  * 粤陈记高端、味先生走量、点都德小而专——日后只改这里） */
@@ -236,6 +270,7 @@ function rivalState() {
   if (!st.siteSeen || typeof st.siteSeen !== 'object') st.siteSeen = {}; // v2.11：点位首次见到日（下标 → 天数）
   if (!Array.isArray(st.dishActive)) st.dishActive = []; // v2.11：进行中对手新菜
   _rivalCounterEnsure(st); // v2.21：玩家反制状态（老档缺字段按空补齐）
+  _rivalIndustryEnsure(st); // v2.31：联盟 / 协会 / 峰会（老档缺字段按未触发、未入会补齐）
   if (typeof st.lastFinanceDay !== 'number') st.lastFinanceDay = (typeof st.seedDay === 'number' ? st.seedDay : _rivalNowDay()) - 999; // v2.11：全场上次融资日
   /* v2.11：品牌级上次动作日（老档按种子日 −999 补，冷却立即放行，不追溯） */
   var _seedD = (typeof st.seedDay === 'number') ? st.seedDay : _rivalNowDay();
@@ -285,6 +320,7 @@ function rivalSeed(seedDay) {
     brands: [], stores: [], pressure: {}, poach: [], siteWatch: {}, siteSeen: {},
     dishActive: [], lastFinanceDay: seedDay - 999,
     counter: { lock: {}, dish: {}, lockLast: {}, dishLast: {}, poachLast: {} }, // v2.21 玩家反制
+    industry: _rivalIndustryDefault(seedDay), // v2.31 联盟 / 协会 / 峰会
     log: [], settleLog: [], seq: 0, _day: seedDay, rngSeed: RIVAL_SEED_RNG,
     seedDay: seedDay, lastOpenDay: -999, unlock: rivalUnlockFor(seedDay),
   };
@@ -405,6 +441,8 @@ function rivalPressureParts(store, day) {
       parts.push({ brandId: d.brandId, kind: 'dish', factor: _rivalCounterFactor(st, 'dish', d.brandId, store.id, RIVAL_DISH_FACTOR, day), note: d.dishName + '刚上市，不少客人跑去尝鲜' });
     });
   }
+  /* v2.31 联盟围剿 / 峰会曝光与边缘化 / 协会荣誉：未触发时不产生任何一项 */
+  _rivalIndustryTrafficParts(st, store, day).forEach(function (p) { parts.push(p); });
   return parts;
 }
 /* 稿 §6.1 的 rivalPressureFactor：各来源连乘，下限 RIVAL_FACTOR_FLOOR(0.72) */
@@ -465,6 +503,8 @@ function rivalThreatOf(st, brandId) {
     if (hit) total += (1 - f);
   });
   (st.stores || []).forEach(function (rs) { if (rs.brandId === brandId && rs.state === '筹备中') total += 0.08; });
+  var _al = st.industry && st.industry.alliance;
+  if (_al && _al.state === '围剿中' && (_al.members || []).indexOf(brandId) >= 0) total += 0.06; // v2.31 在盟成员威胁上调
   return total >= RIVAL_THREAT_HIGH ? '高' : total >= RIVAL_THREAT_MID ? '中' : '低';
 }
 function rivalActiveActions() {
@@ -494,6 +534,18 @@ function rivalActiveActions() {
     var brand = rivalBrand(d.brandId);
     out.push({ kind: 'dish', brandId: d.brandId, brandName: brand ? brand.name : '', dishName: d.dishName, daysLeft: Math.max(0, d.endDay - day), text: (brand ? brand.name : '对手') + '新菜「' + d.dishName + '」上了，还剩 ' + Math.max(0, d.endDay - day) + ' 天热乎劲' });
   });
+  /* v2.31 联盟 / 标准表决 / 峰会邀请 */
+  var ind = st.industry;
+  if (ind && ind.alliance && ind.alliance.state === '围剿中') {
+    var names = (ind.alliance.members || []).map(function (id) { var b = rivalBrand(id); return b ? b.name : id; }).join('、');
+    out.push({ kind: 'alliance', brandId: null, brandName: names, daysLeft: Math.max(0, ind.alliance.endDay - day), text: names + '结了盟，正联手压我们的广州门店，还剩 ' + Math.max(0, ind.alliance.endDay - day) + ' 天' });
+  }
+  if (ind && ind.assoc) (ind.assoc.standards || []).forEach(function (s) {
+    if (s.state === '表决中') out.push({ kind: 'standard-vote', brandId: null, standardId: s.id, daysLeft: Math.max(0, s.deadlineDay - day), text: '协会正在表决「' + s.title + '」，还剩 ' + Math.max(0, s.deadlineDay - day) + ' 天' });
+  });
+  if (ind && ind.summit && ind.summit.invite && ind.summit.invite.state === '待回复') {
+    out.push({ kind: 'summit', brandId: null, daysLeft: Math.max(0, ind.summit.invite.day - day), text: '行业峰会邀请到了，还有 ' + Math.max(0, ind.summit.invite.day - day) + ' 天开会' });
+  }
   return out;
 }
 function rivalRecomputePressure(st, day) {
@@ -1218,6 +1270,680 @@ function rivalCounterClick(kind, key) {
   return r;
 }
 
+/* ================= 对手联盟 / 行业协会 / 行业峰会（v2.31） =================
+ * 状态全挂 st.industry，随 GAME.state.rivals 整体进存档，不改存档格式。
+ * 联盟压力走 rivalPressureParts 进客流，供应链施压与协会合规成本在日推进里
+ * 按日从玩家现金真扣（付不出记欠账，现金回来先补）；评级荣誉与峰会曝光走
+ * 顾客口碑的现成冲击入口（customers 缺席时只记状态，不报错）。 */
+function _rivalIndustryDefault(day) {
+  return {
+    alliance: null, allianceCooldownUntil: 0, allianceFormed: 0, lastSplitDay: -999,
+    assoc: {
+      member: false, joinedDay: 0, paidUntil: 0, fee: 0, rating: '未评级', ratingScore: 0,
+      honors: [], honorUntil: 0, standards: [], complianceUntil: {}, arrears: 0,
+      nextProposalDay: day + 105, proposalSeq: 0, nextRatingDay: 0, lastRatingDay: -999, noncompliantDays: 0,
+    },
+    summit: {
+      nextDay: day + RIVAL_SUMMIT_FIRST_DELAY, invite: null, history: [], intel: [], contacts: [], leads: [],
+      exposureUntil: 0, exposureFactor: 1, marginalizedUntil: 0, marginalizedFactor: 1, attended: 0, missed: 0,
+    },
+  };
+}
+function _rivalIndustryEnsure(st) {
+  var day = _rivalNowDay();
+  if (!st.industry || typeof st.industry !== 'object') st.industry = _rivalIndustryDefault(day);
+  var ind = st.industry, def = _rivalIndustryDefault(day);
+  if (!('alliance' in ind)) ind.alliance = null;
+  if (typeof ind.allianceCooldownUntil !== 'number') ind.allianceCooldownUntil = 0;
+  if (typeof ind.allianceFormed !== 'number') ind.allianceFormed = 0;
+  if (typeof ind.lastSplitDay !== 'number') ind.lastSplitDay = -999;
+  if (!ind.assoc || typeof ind.assoc !== 'object') ind.assoc = def.assoc;
+  var a = ind.assoc;
+  if (typeof a.member !== 'boolean') a.member = !!a.member;
+  ['joinedDay', 'paidUntil', 'fee', 'ratingScore', 'honorUntil', 'arrears', 'proposalSeq', 'nextRatingDay', 'noncompliantDays'].forEach(function (k) { if (typeof a[k] !== 'number') a[k] = 0; });
+  if (typeof a.lastRatingDay !== 'number') a.lastRatingDay = -999;
+  if (typeof a.nextProposalDay !== 'number' || !a.nextProposalDay) a.nextProposalDay = day + 105;
+  if (!a.rating) a.rating = '未评级';
+  if (!Array.isArray(a.honors)) a.honors = [];
+  if (!Array.isArray(a.standards)) a.standards = [];
+  if (!a.complianceUntil || typeof a.complianceUntil !== 'object') a.complianceUntil = {};
+  if (!ind.summit || typeof ind.summit !== 'object') ind.summit = def.summit;
+  var s = ind.summit;
+  if (typeof s.nextDay !== 'number' || !s.nextDay) s.nextDay = day + RIVAL_SUMMIT_FIRST_DELAY;
+  if (!('invite' in s)) s.invite = null;
+  ['history', 'intel', 'contacts', 'leads'].forEach(function (k) { if (!Array.isArray(s[k])) s[k] = []; });
+  ['exposureUntil', 'marginalizedUntil', 'attended', 'missed'].forEach(function (k) { if (typeof s[k] !== 'number') s[k] = 0; });
+  if (typeof s.exposureFactor !== 'number') s.exposureFactor = 1;
+  if (typeof s.marginalizedFactor !== 'number') s.marginalizedFactor = 1;
+  return ind;
+}
+function _rivalPlayerTotalStores() {
+  var total = 0, listLen = _rivalPlayerStores().length;
+  try { total = (GAME.state.stores && GAME.state.stores.total) || 0; } catch (e) {}
+  return Math.max(total || 0, listLen);
+}
+function _rivalPlayerGzStores() {
+  var gz = 0;
+  try { gz = (GAME.state.stores && GAME.state.stores.gz) || 0; } catch (e) {}
+  var listGz = _rivalPlayerStores().filter(function (s) { return s.city === '广州'; }).length;
+  return Math.max(gz || 0, listGz);
+}
+function _rivalPlayerAvgHealth() {
+  var list = _rivalPlayerStores().filter(function (s) { return typeof s.health === 'number'; });
+  if (!list.length) return 80;
+  var sum = 0; list.forEach(function (s) { sum += s.health; });
+  return sum / list.length;
+}
+function _rivalPlayerEarn(amount, why) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') return GAME.mut.money.earn(amount, why);
+  } catch (e) {}
+  return false;
+}
+function _rivalIndustryImpulse(delta, kind) {
+  var n = 0;
+  try {
+    if (typeof custAddImpulse === 'function') {
+      _rivalPlayerStores().forEach(function (s) { if (s.city === '广州') n += custAddImpulse(s.id, null, delta, 2, kind || ''); });
+    }
+  } catch (e) {}
+  return n;
+}
+function _rivalIndustryDone(st, brandId, kind, text, day) {
+  rivalLog(st, brandId, kind, text, day);
+  try { if (typeof feedAdd === 'function') feedAdd('品牌营销中心', '竞品情报', text, '经营'); } catch (e) {}
+  rivalRecomputePressure(st, day);
+  rivalSyncBIZ();
+}
+
+/* —— 对手联盟 —— */
+function rivalAllianceTrigger() {
+  var st = rivalState();
+  var total = _rivalPlayerTotalStores(), gz = _rivalPlayerGzStores();
+  var rivalGz = 0; st.brands.forEach(function (b) { rivalGz += (b.storesGZ || 0); });
+  var share = (gz + rivalGz) > 0 ? gz / (gz + rivalGz) : 0;
+  var met = total >= RIVAL_ALLIANCE_TOTAL_STORES || gz >= RIVAL_ALLIANCE_GZ_STORES || share >= RIVAL_ALLIANCE_SHARE;
+  return { met: met, total: total, gz: gz, rivalGz: rivalGz, share: Math.round(share * 1000) / 1000 };
+}
+function _rivalAllianceNames(al) {
+  return (al.members || []).map(function (id) { var b = rivalBrand(id); return b ? b.name : id; }).join('、');
+}
+function rivalAllianceMaybeForm(day) {
+  var st = rivalState(); if (typeof day !== 'number') day = _rivalNowDay();
+  var ind = _rivalIndustryEnsure(st);
+  if (ind.alliance && ind.alliance.state === '围剿中') return ind.alliance;
+  if (day < (st.unlock ? st.unlock.open : 0)) return null; // 观察期里对手只围观，不结盟
+  if (day <= ind.allianceCooldownUntil) return null;
+  if (!rivalAllianceTrigger().met) return null;
+  var members = st.brands.filter(function (b) { return b.stance !== '守势' && (b.cash || 0) >= RIVAL_DEFENSIVE_CASH; })
+    .sort(function (x, y) { return (y.aggr || 0) - (x.aggr || 0); })
+    .slice(0, RIVAL_ALLIANCE_MEMBERS).map(function (b) { return b.id; });
+  if (members.length < 2) return null;
+  st.seq++;
+  ind.alliance = {
+    id: 'alliance' + st.seq, members: members, state: '围剿中', startDay: day,
+    endDay: day + RIVAL_ALLIANCE_DAYS - 1, cohesion: 90, tactic: '联合促销',
+    counter: null, splitMembers: [], costPaid: 0,
+  };
+  ind.allianceFormed++;
+  var text = _rivalAllianceNames(ind.alliance) + '结了盟：几家一起做活动、一起在我们门店周边抢铺位，还向供货商施压，要把我们的势头压下去';
+  rivalEvent(text, '竞品动态 · 联盟');
+  _rivalIndustryDone(st, members[0], 'alliance-formed', text, day);
+  return ind.alliance;
+}
+function _rivalAllianceDissolve(st, day, reason) {
+  var ind = _rivalIndustryEnsure(st), al = ind.alliance;
+  if (!al || al.state !== '围剿中') return false;
+  al.state = '已瓦解'; al.dissolveDay = day; al.dissolveReason = reason || '';
+  ind.allianceCooldownUntil = day + RIVAL_ALLIANCE_COOLDOWN;
+  var text = '对手的联盟散了：' + (reason || '几家心不齐，各自回去忙自己的店了') + '，广州门店这边的压力松了下来';
+  rivalEvent(text, '竞品动态 · 联盟');
+  _rivalIndustryDone(st, (al.members || [])[0] || null, 'alliance-dissolved', text, day);
+  return true;
+}
+function _rivalAllianceFactor(st, store, day) {
+  var ind = st.industry, al = ind && ind.alliance;
+  if (!al || al.state !== '围剿中' || day < al.startDay || day > al.endDay) return null;
+  if (!store || store.city !== '广州') return null;
+  var n = (al.members || []).length;
+  if (n < 2) return null;
+  var f = (1 - RIVAL_ALLIANCE_PROMO_PER_MEMBER * n) * (1 - RIVAL_ALLIANCE_SITE_PER_MEMBER * n);
+  if (al.tactic === '联合促销') f -= 0.005;
+  if (al.tactic === '联合选址围堵') f -= 0.004;
+  var c = al.counter;
+  if (c && day >= c.startDay && day <= c.endDay) f = 1 - (1 - f) * c.keep;
+  return Math.round(f * 10000) / 10000;
+}
+function _rivalIndustryTrafficParts(st, store, day) {
+  var parts = [], ind = st.industry;
+  if (!ind || !store) return parts;
+  var af = _rivalAllianceFactor(st, store, day);
+  if (af != null && af < 1) {
+    parts.push({ brandId: null, kind: 'alliance', factor: af, note: _rivalAllianceNames(ind.alliance) + '结盟联手，附近的客人被分走了一批' });
+  }
+  var s = ind.summit;
+  if (s && day <= (s.marginalizedUntil || 0) && (s.marginalizedFactor || 1) < 1) {
+    parts.push({ brandId: null, kind: 'summit-missed', factor: s.marginalizedFactor, note: '峰会上没露面，同行和客人提起我们的时候少了' });
+  } else if (s && day <= (s.exposureUntil || 0) && (s.exposureFactor || 1) > 1) {
+    parts.push({ brandId: null, kind: 'summit-exposure', factor: s.exposureFactor, note: '峰会之后不少客人是听着我们的名字找上门的' });
+  }
+  var a = ind.assoc;
+  if (a && a.member && day <= (a.honorUntil || 0) && store.city === '广州') {
+    parts.push({ brandId: null, kind: 'assoc-honor', factor: 1.003, note: '协会的荣誉牌子挂在店里，客人进门更放心' });
+  }
+  return parts;
+}
+function rivalAllianceCounter(mode) {
+  var st = rivalState(), day = _rivalNowDay(), ind = _rivalIndustryEnsure(st), al = ind.alliance;
+  if (!al || al.state !== '围剿中') return { ok: false, reason: '眼下没有对手联盟，不用花这笔钱' };
+  var isDiff = mode === 'differentiate';
+  if (!isDiff && mode !== 'frontal') return { ok: false, reason: '没有这个应对办法' };
+  var cost = isDiff ? RIVAL_ALLIANCE_DIFF_COST : RIVAL_ALLIANCE_FRONTAL_COST;
+  var days = isDiff ? RIVAL_ALLIANCE_DIFF_DAYS : RIVAL_ALLIANCE_FRONTAL_DAYS;
+  var cashErr = _rivalCounterCashCheck(cost);
+  if (cashErr) return { ok: false, reason: cashErr, cost: cost };
+  if (!_rivalPlayerSpend(cost, isDiff ? '差异化应对对手联盟' : '正面应战对手联盟')) return { ok: false, reason: _rivalCounterCashCheck(cost) || '现金不够' };
+  al.counter = { mode: mode, startDay: day, endDay: day + days - 1, keep: isDiff ? RIVAL_ALLIANCE_DIFF_KEEP : RIVAL_ALLIANCE_FRONTAL_KEEP, cost: cost };
+  if (!isDiff) al.cohesion = Math.max(0, (al.cohesion || 90) - 10);
+  var text = isDiff
+    ? '我们把招牌菜和服务做出了自己的样子，老客认准了这一口，对方几家一起降价也分不走多少人'
+    : '我们正面应战：广州门店一起做活动，把客人实实在在留在了店里，对方几家烧钱烧得心疼';
+  _rivalIndustryDone(st, (al.members || [])[0] || null, isDiff ? 'alliance-differentiate' : 'alliance-frontal', text, day);
+  if (isDiff) _rivalIndustryImpulse(0.6, '');
+  return { ok: true, mode: mode, cost: cost, days: days, endDay: al.counter.endDay, text: text };
+}
+function rivalAllianceSplitPrice(brandId) {
+  var st = rivalState(), ind = _rivalIndustryEnsure(st), al = ind.alliance, brand = rivalBrand(brandId);
+  if (!al || al.state !== '围剿中' || !brand || (al.members || []).indexOf(brandId) < 0) return 0;
+  return Math.round(60000 + (brand.aggr || 50) * 500 + (al.cohesion || 90) * 300);
+}
+function rivalAllianceSplit(brandId) {
+  var st = rivalState(), day = _rivalNowDay(), ind = _rivalIndustryEnsure(st), al = ind.alliance;
+  var brand = rivalBrand(brandId);
+  if (!al || al.state !== '围剿中') return { ok: false, reason: '眼下没有对手联盟' };
+  if (!brand || (al.members || []).indexOf(brandId) < 0) return { ok: false, reason: '这家不在联盟里' };
+  if (day - ind.lastSplitDay < RIVAL_ALLIANCE_SPLIT_COOLDOWN) return { ok: false, cooldownDays: RIVAL_ALLIANCE_SPLIT_COOLDOWN - (day - ind.lastSplitDay), reason: '刚谈走一家，剩下几家正警惕，' + (RIVAL_ALLIANCE_SPLIT_COOLDOWN - (day - ind.lastSplitDay)) + ' 天后再谈下一家' };
+  var cost = rivalAllianceSplitPrice(brandId);
+  var cashErr = _rivalCounterCashCheck(cost);
+  if (cashErr) return { ok: false, reason: cashErr, cost: cost };
+  if (!_rivalPlayerSpend(cost, '与' + brand.name + '单独谈合作，分化对手联盟')) return { ok: false, reason: _rivalCounterCashCheck(cost) || '现金不够' };
+  al.members = al.members.filter(function (id) { return id !== brandId; });
+  al.splitMembers = (al.splitMembers || []).concat([brandId]);
+  al.cohesion = Math.max(0, (al.cohesion || 90) - 25);
+  ind.lastSplitDay = day;
+  brand.nextActDay = Math.max(brand.nextActDay || 0, day + 14);
+  var text = '我们单独和' + brand.name + '谈成了合作，' + brand.name + '退出了联盟，剩下几家一下子没了底气';
+  _rivalIndustryDone(st, brandId, 'alliance-split', text, day);
+  var dissolved = false;
+  if (al.members.length < 2) dissolved = _rivalAllianceDissolve(st, day, '成员被逐个谈走，只剩一家撑不下去');
+  return { ok: true, brandId: brandId, cost: cost, membersLeft: al.members.length, dissolved: dissolved, text: text };
+}
+
+/* —— 行业协会 —— */
+function rivalAssocFee() { return RIVAL_ASSOC_FEE_BASE + RIVAL_ASSOC_FEE_PER_STORE * _rivalPlayerTotalStores(); }
+function rivalAssocJoin() {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  if (a.member && day <= a.paidUntil) return { ok: false, reason: '已经是协会会员了，会费交到了第 ' + a.paidUntil + ' 天' };
+  var fee = rivalAssocFee();
+  var cashErr = _rivalCounterCashCheck(fee);
+  if (cashErr) return { ok: false, reason: cashErr, cost: fee };
+  if (!_rivalPlayerSpend(fee, '加入餐饮行业协会年费')) return { ok: false, reason: _rivalCounterCashCheck(fee) || '现金不够' };
+  a.member = true; a.joinedDay = day; a.fee = fee; a.paidUntil = day + RIVAL_ASSOC_TERM_DAYS - 1;
+  if (!a.nextRatingDay) a.nextRatingDay = day + 30;
+  var text = '行无疆加入了餐饮行业协会，往后标准怎么定、荣誉怎么评，都有我们的一票';
+  _rivalIndustryDone(st, null, 'assoc-join', text, day);
+  return { ok: true, cost: fee, paidUntil: a.paidUntil, text: text };
+}
+function rivalAssocLeave() {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  if (!a.member) return { ok: false, reason: '还不是协会会员' };
+  a.member = false;
+  var text = '行无疆退出了餐饮行业协会，往后行业里定标准，我们只能在门外听消息';
+  _rivalIndustryDone(st, null, 'assoc-leave', text, day);
+  return { ok: true, text: text };
+}
+function _rivalAssocActiveStandard(a, kind) {
+  var found = null;
+  (a.standards || []).forEach(function (s) { if (s.kind === kind && s.state === '已生效') found = s; });
+  return found;
+}
+function rivalAssocPropose(kind) {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  var def = RIVAL_ASSOC_STANDARDS[kind];
+  if (!def) return { ok: false, reason: '没有这类标准' };
+  if (!a.member) return { ok: false, reason: '先加入协会，才能在会上提案' };
+  if ((a.standards || []).some(function (s) { return s.state === '表决中'; })) return { ok: false, reason: '已经有一项标准在表决了，等它定了再提下一项' };
+  var active = _rivalAssocActiveStandard(a, kind);
+  var level = active ? (active.level || 1) + 1 : 1;
+  a.proposalSeq++;
+  var s = {
+    id: 'std' + day + '-' + a.proposalSeq, kind: kind, name: def.name, title: def.title, level: level,
+    state: '表决中', proposedBy: '我们', startDay: day, deadlineDay: day + RIVAL_ASSOC_VOTE_DAYS,
+    effectiveDay: 0, dailyPerStore: Math.round(def.dailyPerStore * Math.pow(1.6, level - 1)),
+    threshold: def.threshold + (level - 1) * 3, votes: { player: 'yes', brands: {} },
+  };
+  a.standards.push(s);
+  var text = '我们在协会里提了新标准：「' + def.title + '」，几家同行正在商量，' + RIVAL_ASSOC_VOTE_DAYS + ' 天后见分晓';
+  _rivalIndustryDone(st, null, 'assoc-propose', text, day);
+  return { ok: true, standard: s, text: text };
+}
+function rivalAssocVote(standardId, choice) {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  var s = null;
+  (a.standards || []).forEach(function (x) { if (x.id === standardId) s = x; });
+  if (!s || s.state !== '表决中') return { ok: false, reason: '这项表决已经结束了' };
+  if (!a.member) return { ok: false, reason: '不是协会会员，没有投票权' };
+  if (choice !== 'yes' && choice !== 'no') return { ok: false, reason: '只能投赞成或反对' };
+  s.votes = s.votes || { player: null, brands: {} };
+  s.votes.player = choice;
+  var text = '我们在协会表决里' + (choice === 'yes' ? '投了赞成票' : '投了反对票') + '：「' + s.title + '」';
+  _rivalIndustryDone(st, null, 'assoc-vote', text, day);
+  return { ok: true, standardId: standardId, choice: choice, text: text };
+}
+function _rivalAssocResolveVote(st, s, day) {
+  var a = _rivalIndustryEnsure(st).assoc;
+  s.votes = s.votes || { player: null, brands: {} };
+  s.votes.brands = s.votes.brands || {};
+  var yes = 0, no = 0;
+  st.brands.forEach(function (b) {
+    var support = !!(RIVAL_ASSOC_BRAND_SUPPORT[b.id] && RIVAL_ASSOC_BRAND_SUPPORT[b.id][s.kind]);
+    s.votes.brands[b.id] = support ? 'yes' : 'no';
+    if (support) yes++; else no++;
+  });
+  if (s.votes.player === 'yes') yes++;
+  if (s.votes.player === 'no') no++;
+  s.yes = yes; s.no = no;
+  if (yes >= 3 && yes > no) {
+    s.state = '已通过'; s.effectiveDay = day + RIVAL_ASSOC_EFFECT_DELAY;
+    var text = '协会表决通过了「' + s.title + '」（' + yes + ' 票赞成、' + no + ' 票反对），' + RIVAL_ASSOC_EFFECT_DELAY + ' 天后全行业都要照着做，门店每天要多花一笔合规的钱';
+    rivalEvent(text, '行业动态 · 协会');
+    _rivalIndustryDone(st, null, 'assoc-standard-passed', text, day);
+  } else {
+    s.state = '未通过';
+    var text2 = '协会表决没通过「' + s.title + '」（' + yes + ' 票赞成、' + no + ' 票反对），这事暂时搁下了';
+    _rivalIndustryDone(st, null, 'assoc-standard-failed', text2, day);
+  }
+  return s;
+}
+function rivalAssocComplianceScore(kind, day) {
+  var st = rivalState(); if (typeof day !== 'number') day = _rivalNowDay();
+  var a = _rivalIndustryEnsure(st).assoc;
+  var score = _rivalPlayerAvgHealth() + (a.member ? 3 : 0);
+  if (kind && (a.complianceUntil[kind] || 0) >= day) score += 20;
+  return Math.round(score * 10) / 10;
+}
+function rivalAssocComply(kind) {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  var def = RIVAL_ASSOC_STANDARDS[kind];
+  if (!def) return { ok: false, reason: '没有这类标准' };
+  var active = _rivalAssocActiveStandard(a, kind) || (a.standards || []).filter(function (s) { return s.kind === kind && s.state === '已通过'; })[0];
+  if (!active) return { ok: false, reason: def.name + '还没有生效的标准，不用先花这笔钱' };
+  if ((a.complianceUntil[kind] || 0) >= day) return { ok: false, reason: def.name + '的整改刚做完，还在有效期内' };
+  var cost = RIVAL_ASSOC_COMPLY_BASE + RIVAL_ASSOC_COMPLY_PER_STORE * _rivalPlayerTotalStores();
+  var cashErr = _rivalCounterCashCheck(cost);
+  if (cashErr) return { ok: false, reason: cashErr, cost: cost };
+  if (!_rivalPlayerSpend(cost, def.name + '标准整改：全门店培训与添置')) return { ok: false, reason: _rivalCounterCashCheck(cost) || '现金不够' };
+  a.complianceUntil[kind] = day + RIVAL_ASSOC_COMPLY_DAYS - 1;
+  var text = '各门店按「' + active.title + '」做了整改：培训、添置、留痕都到位了，检查来了不怕';
+  _rivalIndustryDone(st, null, 'assoc-comply', text, day);
+  return { ok: true, kind: kind, cost: cost, untilDay: a.complianceUntil[kind], text: text };
+}
+function rivalAssocEvaluateRating(force) {
+  var st = rivalState(), day = _rivalNowDay(), a = _rivalIndustryEnsure(st).assoc;
+  if (!a.member) return { ok: false, reason: '先加入协会，才能参加评级' };
+  var cost = 0;
+  if (force) {
+    if (day - a.lastRatingDay < RIVAL_ASSOC_RATING_COOLDOWN) return { ok: false, cooldownDays: RIVAL_ASSOC_RATING_COOLDOWN - (day - a.lastRatingDay), reason: '刚评过级，' + (RIVAL_ASSOC_RATING_COOLDOWN - (day - a.lastRatingDay)) + ' 天后再申请' };
+    cost = RIVAL_ASSOC_RATING_COST;
+    var cashErr = _rivalCounterCashCheck(cost);
+    if (cashErr) return { ok: false, reason: cashErr, cost: cost };
+    if (!_rivalPlayerSpend(cost, '协会评级申请与迎检')) return { ok: false, reason: _rivalCounterCashCheck(cost) || '现金不够' };
+  }
+  var active = (a.standards || []).filter(function (s) { return s.state === '已生效'; });
+  var compliant = active.filter(function (s) { return rivalAssocComplianceScore(s.kind, day) >= s.threshold; }).length;
+  var complianceRate = active.length ? compliant / active.length : 1;
+  var score = Math.round(_rivalClamp(_rivalPlayerAvgHealth() * 0.65 + complianceRate * 25 + 10, 0, 100));
+  var rating = score >= 88 ? '五星' : score >= 78 ? '四星' : score >= 65 ? '三星' : '待改进';
+  var improved = score > (a.ratingScore || 0);
+  a.rating = rating; a.ratingScore = score; a.lastRatingDay = day; a.nextRatingDay = day + RIVAL_ASSOC_RATING_COOLDOWN;
+  var honor = null;
+  var food = _rivalAssocActiveStandard(a, 'food');
+  if (score >= 88 && (!food || rivalAssocComplianceScore('food', day) >= food.threshold)) honor = '食品安全示范单位';
+  else if (score >= 78) honor = '诚信经营单位';
+  if (honor && a.honors.indexOf(honor) < 0) a.honors.push(honor);
+  if (honor) a.honorUntil = day + 90;
+  var text = '协会评级出来了：行无疆' + rating + '（' + score + ' 分）' + (honor ? '，还拿了「' + honor + '」的牌子' : '') + '，客人听说后更愿意进门了';
+  _rivalIndustryDone(st, null, 'assoc-rating', text, day);
+  if (improved || honor) _rivalIndustryImpulse(honor ? 1.2 : 0.6, '');
+  return { ok: true, rating: rating, score: score, honor: honor, cost: cost, text: text };
+}
+
+/* —— 行业峰会 —— */
+function rivalSummitTierCost(tier) {
+  var def = RIVAL_SUMMIT_TIERS[tier]; if (!def) return 0;
+  var a = _rivalIndustryEnsure(rivalState()).assoc;
+  return Math.round(def.cost * (a.member ? 1 : RIVAL_SUMMIT_NONMEMBER_MULT));
+}
+function rivalSummitRegister(tier) {
+  var st = rivalState(), day = _rivalNowDay(), ind = _rivalIndustryEnsure(st), s = ind.summit;
+  var def = RIVAL_SUMMIT_TIERS[tier];
+  if (!def) return { ok: false, reason: '没有这个参会档位' };
+  if (!s.invite || s.invite.state !== '待回复') return { ok: false, reason: '眼下没有峰会邀请' };
+  var cost = rivalSummitTierCost(tier);
+  var cashErr = _rivalCounterCashCheck(cost);
+  if (cashErr) return { ok: false, reason: cashErr, cost: cost };
+  if (!_rivalPlayerSpend(cost, '行业峰会' + def.name)) return { ok: false, reason: _rivalCounterCashCheck(cost) || '现金不够' };
+  s.invite.state = '已报名'; s.invite.tier = tier; s.invite.cost = cost;
+  var text = '我们报名了行业峰会（' + def.name + '），花了 ¥' + cost.toLocaleString() + '，到时候去听听同行都在忙什么';
+  _rivalIndustryDone(st, null, 'summit-register', text, day);
+  return { ok: true, tier: tier, cost: cost, summitDay: s.invite.day, text: text };
+}
+function rivalSummitDecline() {
+  var st = rivalState(), day = _rivalNowDay(), s = _rivalIndustryEnsure(st).summit;
+  if (!s.invite || s.invite.state !== '待回复') return { ok: false, reason: '眼下没有峰会邀请' };
+  s.invite.state = '已婉拒';
+  var text = '我们婉拒了这次行业峰会，省下了参会费，只是同行聚在一起的时候没人提起我们';
+  _rivalIndustryDone(st, null, 'summit-decline', text, day);
+  return { ok: true, text: text };
+}
+function _rivalSummitSettle(st, day) {
+  var ind = _rivalIndustryEnsure(st), s = ind.summit, invite = s.invite;
+  if (!invite || day < invite.day) return false;
+  if (invite.state === '已报名') {
+    var def = RIVAL_SUMMIT_TIERS[invite.tier] || RIVAL_SUMMIT_TIERS.attend;
+    s.attended++;
+    s.exposureUntil = day + RIVAL_SUMMIT_EXPOSURE_DAYS - 1;
+    s.exposureFactor = def.factor;
+    s.marginalizedUntil = 0; s.marginalizedFactor = 1;
+    /* 情报：对手下一步动向 + 联盟风险 + 协会动向，都是当下真实状态 */
+    var intel = st.brands.slice().sort(function (x, y) { return (x.nextActDay || 0) - (y.nextActDay || 0); }).slice(0, 3).map(function (b) {
+      return { day: day, text: b.name + (b.stance === '守势' ? '最近手头紧，动作不多' : '手头还宽裕，接下来大概率还有动作') + '，广州现有 ' + (b.storesGZ || 0) + ' 家店' };
+    });
+    var trig = rivalAllianceTrigger();
+    intel.push({ day: day, text: trig.met ? '几家同行私下说我们扩张太快，结盟围堵的话已经有人提了' : '同行暂时没把我们当成头号对手，结盟的事还没人提' });
+    intel.forEach(function (x) { s.intel.push(x); });
+    if (s.intel.length > 20) s.intel.splice(0, s.intel.length - 20);
+    /* 人脉：供应商关系真实抬升（厨房模块在场时），加盟线索到期真金白银结算 */
+    var contactName = '华南冻品批发商';
+    try {
+      if (typeof kitchenState === 'function') {
+        var ks = kitchenState();
+        if (ks && Array.isArray(ks.suppliers) && ks.suppliers.length) {
+          var sup = ks.suppliers.slice().sort(function (x, y) { return (x.rel || 0) - (y.rel || 0); })[0];
+          sup.rel = Math.min(100, (sup.rel || 0) + 4);
+          contactName = sup.name;
+        }
+      }
+    } catch (e) {}
+    s.contacts.push({ day: day, name: contactName, note: '峰会上聊得投机，往后供货有事好商量' });
+    if (def.lead > 0) s.leads.push({ day: day, settleDay: day + 14, amount: def.lead, state: '跟进中', note: '峰会上认识的加盟意向人' });
+    _rivalIndustryImpulse(def.exposure, '');
+    var text = '行业峰会开完了：我们' + def.name + '，听到了同行下一步的打算，认识了' + contactName + '的人' + (def.lead > 0 ? '，还有一位加盟意向人留了联系方式' : '') + '，行无疆的名气又涨了一截';
+    s.history.push({ day: day, tier: invite.tier, cost: invite.cost || 0, attended: true });
+    rivalEvent(text, '行业动态 · 峰会');
+    _rivalIndustryDone(st, null, 'summit-attended', text, day);
+  } else {
+    var declined = invite.state === '已婉拒';
+    s.missed++;
+    s.marginalizedFactor = declined ? RIVAL_SUMMIT_DECLINE_FACTOR : RIVAL_SUMMIT_MISS_FACTOR;
+    s.marginalizedUntil = day + (declined ? RIVAL_SUMMIT_DECLINE_DAYS : RIVAL_SUMMIT_MISS_DAYS) - 1;
+    s.history.push({ day: day, tier: null, cost: 0, attended: false });
+    var text2 = declined
+      ? '行业峰会开完了，我们没去，同行合影里没有行无疆，这阵子提起我们的人少了'
+      : '行业峰会开完了，邀请函一直没回，同行都当我们不合群，这阵子提起我们的人明显少了';
+    rivalEvent(text2, '行业动态 · 峰会');
+    _rivalIndustryDone(st, null, 'summit-missed', text2, day);
+  }
+  s.invite = null;
+  s.nextDay = invite.day + RIVAL_SUMMIT_GAP;
+  return true;
+}
+
+/* —— 每日成本：联盟供应链施压 + 协会合规（真扣现金，付不出记欠账） —— */
+function rivalIndustryDailyCost(day) {
+  var st = rivalState(); if (typeof day !== 'number') day = _rivalNowDay();
+  var ind = _rivalIndustryEnsure(st), alliance = 0, standards = 0, penalty = 0;
+  var al = ind.alliance;
+  if (al && al.state === '围剿中' && day >= al.startDay && day <= al.endDay) {
+    alliance = Math.round(RIVAL_ALLIANCE_SUPPLY_PER_GZ_STORE * _rivalPlayerGzStores() * ((al.members || []).length / 3) * (al.tactic === '供应链施压' ? 1.5 : 1));
+  }
+  var a = ind.assoc, total = _rivalPlayerTotalStores();
+  (a.standards || []).forEach(function (s) {
+    if (s.state !== '已生效') return;
+    var base = s.dailyPerStore * total * (a.member ? 1 : RIVAL_ASSOC_NONMEMBER_COST_MULT);
+    standards += Math.round(base);
+    if (rivalAssocComplianceScore(s.kind, day) < s.threshold) penalty += Math.round(base * RIVAL_ASSOC_PENALTY_MULT);
+  });
+  return { alliance: alliance, standards: standards, penalty: penalty, total: alliance + standards + penalty, arrears: a.arrears || 0 };
+}
+function _rivalIndustryDayStep(st, day) {
+  var ind = _rivalIndustryEnsure(st), a = ind.assoc, s = ind.summit;
+  if (!ind.alliance || ind.alliance.state !== '围剿中') rivalAllianceMaybeForm(day);
+  var al = ind.alliance;
+  /* 联盟存续：到期 / 心不齐 / 我们势头回落则散；成员烧钱，烧不起的退出 */
+  if (al && al.state === '围剿中') {
+    var elapsed = day - al.startDay;
+    al.tactic = ['联合促销', '联合选址围堵', '供应链施压'][Math.floor(elapsed / 10) % 3];
+    if (day > al.endDay) _rivalAllianceDissolve(st, day, '约定的日子到了，几家各回各家');
+    else {
+      al.members.slice().forEach(function (id) {
+        var b = rivalBrand(id); if (!b) return;
+        var burn = RIVAL_ALLIANCE_MEMBER_BURN + ((al.counter && al.counter.mode === 'frontal' && day <= al.counter.endDay) ? 8000 : 0);
+        if ((b.cash || 0) < burn) {
+          al.members = al.members.filter(function (x) { return x !== id; });
+          rivalLog(st, id, 'alliance-member-left', b.name + '烧不起钱了，先退出了联盟', day);
+        } else {
+          b.cash -= burn;
+          st.settleLog.push({ day: day, brandId: id, kind: 'alliance-burn', amount: -burn, text: b.name + '联盟联手活动烧钱' });
+        }
+      });
+      if (elapsed >= 20) al.cohesion = Math.max(0, (al.cohesion || 90) - 1);
+      if (al.counter && al.counter.mode === 'frontal' && day <= al.counter.endDay) al.cohesion = Math.max(0, (al.cohesion || 90) - 2);
+      var trig = rivalAllianceTrigger();
+      if (al.members.length < 2) _rivalAllianceDissolve(st, day, '成员接连退出，只剩一家撑不下去');
+      else if ((al.cohesion || 0) <= 0) _rivalAllianceDissolve(st, day, '几家为谁出钱吵翻了，联盟散了');
+      else if (!trig.met && trig.total < 74 && trig.gz < 10) _rivalAllianceDissolve(st, day, '我们的势头缓了下来，几家觉得没必要再联手');
+    }
+  }
+  /* 协会：续费 / 自动提案 / 表决结算 / 标准生效 / 定期评级 */
+  if (a.member && day > a.paidUntil) {
+    var fee = rivalAssocFee();
+    if (_rivalPlayerSpend(fee, '餐饮行业协会年费续费')) {
+      a.fee = fee; a.paidUntil += RIVAL_ASSOC_TERM_DAYS;
+      rivalLog(st, null, 'assoc-renew', '协会年费续上了，会员身份延续一年', day);
+    } else {
+      a.member = false;
+      var lapseText = '协会年费没交上，会员身份停了，往后定标准没有我们的一票';
+      rivalEvent(lapseText, '行业动态 · 协会');
+      rivalLog(st, null, 'assoc-lapsed', lapseText, day);
+    }
+  }
+  if (day >= a.nextProposalDay && !(a.standards || []).some(function (x) { return x.state === '表决中'; })) {
+    var kind = RIVAL_ASSOC_STANDARD_ORDER[a.proposalSeq % RIVAL_ASSOC_STANDARD_ORDER.length];
+    var def = RIVAL_ASSOC_STANDARDS[kind];
+    var activeSame = _rivalAssocActiveStandard(a, kind);
+    var level = activeSame ? (activeSame.level || 1) + 1 : 1;
+    a.proposalSeq++;
+    a.standards.push({
+      id: 'std' + day + '-' + a.proposalSeq, kind: kind, name: def.name, title: def.title, level: level,
+      state: '表决中', proposedBy: '协会', startDay: day, deadlineDay: day + RIVAL_ASSOC_VOTE_DAYS,
+      effectiveDay: 0, dailyPerStore: Math.round(def.dailyPerStore * Math.pow(1.6, level - 1)),
+      threshold: def.threshold + (level - 1) * 3, votes: { player: null, brands: {} },
+    });
+    a.nextProposalDay = day + RIVAL_ASSOC_PROPOSAL_GAP;
+    var propText = '协会提出了新标准：「' + def.title + '」，' + RIVAL_ASSOC_VOTE_DAYS + ' 天后表决' + (a.member ? '，我们有一票' : '，我们不是会员，只能等结果');
+    rivalEvent(propText, '行业动态 · 协会');
+    rivalLog(st, null, 'assoc-propose', propText, day);
+  }
+  (a.standards || []).slice().forEach(function (x) {
+    if (x.state === '表决中' && day >= x.deadlineDay) _rivalAssocResolveVote(st, x, day);
+    if (x.state === '已通过' && day >= x.effectiveDay) {
+      (a.standards || []).forEach(function (y) { if (y !== x && y.kind === x.kind && y.state === '已生效') y.state = '已替代'; });
+      x.state = '已生效';
+      var effText = '「' + x.title + '」从今天起全行业都要照着做，各门店每天多一笔合规的钱' + (rivalAssocComplianceScore(x.kind, day) >= x.threshold ? '，我们这边已经达标' : '，我们这边还没达标，不达标还要多交一笔');
+      rivalEvent(effText, '行业动态 · 协会');
+      rivalLog(st, null, 'assoc-standard-effective', effText, day);
+    }
+  });
+  if (a.member && a.nextRatingDay && day >= a.nextRatingDay) rivalAssocEvaluateRating(false);
+  /* 峰会：发邀请 / 开会结算 / 加盟线索到账 */
+  if (!s.invite && day >= s.nextDay - RIVAL_SUMMIT_INVITE_LEAD && day <= s.nextDay) {
+    s.invite = { day: s.nextDay, state: '待回复', tier: null, cost: 0 };
+    var invText = '行业峰会的邀请函到了，' + Math.max(0, s.nextDay - day) + ' 天后开会，同行都会去，露不露面得拿个主意';
+    rivalEvent(invText, '行业动态 · 峰会');
+    rivalLog(st, null, 'summit-invite', invText, day);
+  }
+  if (s.invite && day >= s.invite.day) _rivalSummitSettle(st, day);
+  (s.leads || []).forEach(function (lead) {
+    if (lead.state === '跟进中' && day >= lead.settleDay) {
+      if (_rivalPlayerEarn(lead.amount, '峰会加盟线索签约到账')) {
+        lead.state = '已签约';
+        rivalLog(st, null, 'summit-lead', '峰会上认识的加盟意向人签了约，¥' + lead.amount.toLocaleString() + ' 到账', day);
+      }
+    }
+  });
+  /* 每日成本真扣：先补欠账，再付今天的；付不出记欠账并提醒 */
+  var cost = rivalIndustryDailyCost(day);
+  if (a.arrears > 0 && _rivalPlayerCash() >= a.arrears) {
+    if (_rivalPlayerSpend(a.arrears, '补交协会与联盟压力下的欠账')) a.arrears = 0;
+  }
+  if (cost.total > 0) {
+    var why = cost.alliance > 0 && cost.standards > 0 ? '联盟供应链施压与协会合规成本'
+      : cost.alliance > 0 ? '对手联盟向供货商施压，今日进货多花的钱'
+      : '协会标准合规成本' + (cost.penalty > 0 ? '（含不达标多交的一笔）' : '');
+    if (_rivalPlayerSpend(cost.total, why)) {
+      if (ind.alliance && cost.alliance > 0) ind.alliance.costPaid = (ind.alliance.costPaid || 0) + cost.alliance;
+      if (cost.penalty > 0) a.noncompliantDays++;
+    } else {
+      a.arrears += cost.total;
+      if (cost.penalty > 0) a.noncompliantDays++;
+      rivalLog(st, null, 'industry-arrears', '今天该交的 ¥' + cost.total.toLocaleString() + ' 没交上，先记了欠账，现金回来要先补上', day);
+    }
+  }
+}
+
+/* —— 界面：联盟与协会区块（只写游戏世界里的事） —— */
+function rivalIndustryData() {
+  var st = rivalState(), day = _rivalNowDay(), ind = _rivalIndustryEnsure(st);
+  return {
+    day: day, trigger: rivalAllianceTrigger(), alliance: ind.alliance,
+    assoc: ind.assoc, summit: ind.summit, dailyCost: rivalIndustryDailyCost(day),
+    fee: rivalAssocFee(), avgHealth: Math.round(_rivalPlayerAvgHealth() * 10) / 10,
+  };
+}
+function _rivalIndustryConfirm(action, key) {
+  var d = rivalIndustryData(), al = d.alliance;
+  if (action === 'differentiate') return '把招牌菜和服务做得和别家不一样，顶住联盟的联手降价？\n花 ¥' + RIVAL_ALLIANCE_DIFF_COST.toLocaleString() + '，现在就从现金里扣。接下来 ' + RIVAL_ALLIANCE_DIFF_DAYS + ' 天，对方分走的客人会少一大半。';
+  if (action === 'frontal') return '正面应战，广州门店一起做活动把客人留住？\n花 ¥' + RIVAL_ALLIANCE_FRONTAL_COST.toLocaleString() + '，现在就从现金里扣。接下来 ' + RIVAL_ALLIANCE_FRONTAL_DAYS + ' 天客人流失明显变少，对方几家也要跟着多烧钱。';
+  if (action === 'split') { var b = rivalBrand(key); return '单独和' + (b ? b.name : '这家') + '谈合作，把它从联盟里拉出来？\n花 ¥' + rivalAllianceSplitPrice(key).toLocaleString() + '，现在就从现金里扣。谈成后它退出联盟，剩下几家的压力立刻变小。'; }
+  if (action === 'join') return '加入餐饮行业协会？\n年费 ¥' + d.fee.toLocaleString() + '，现在就从现金里扣。入会后标准表决有我们的一票，评级荣誉也能参加，峰会参会费也便宜些。';
+  if (action === 'leave') return '退出餐饮行业协会？\n往后定标准没有我们的一票，合规的钱还要多交一截。';
+  if (action === 'propose') { var def = RIVAL_ASSOC_STANDARDS[key]; return '在协会里提新标准：「' + (def ? def.title : '') + '」？\n不用花钱，' + RIVAL_ASSOC_VOTE_DAYS + ' 天后表决。通过后全行业都要照着做，我们各门店每天也要多花一笔合规的钱。'; }
+  if (action === 'comply') { var def2 = RIVAL_ASSOC_STANDARDS[key]; var cost = RIVAL_ASSOC_COMPLY_BASE + RIVAL_ASSOC_COMPLY_PER_STORE * _rivalPlayerTotalStores(); return '按' + (def2 ? def2.name : '') + '标准给各门店做整改？\n花 ¥' + cost.toLocaleString() + '，现在就从现金里扣。整改后 ' + RIVAL_ASSOC_COMPLY_DAYS + ' 天内检查不怕，也不用多交不达标的那笔钱。'; }
+  if (action === 'rating') return '申请协会评级？\n花 ¥' + RIVAL_ASSOC_RATING_COST.toLocaleString() + '，现在就从现金里扣。评得好能拿荣誉牌子，客人更愿意进门。';
+  if (action === 'summit') { var tier = RIVAL_SUMMIT_TIERS[key]; return '报名行业峰会（' + (tier ? tier.name : '') + '）？\n花 ¥' + rivalSummitTierCost(key).toLocaleString() + '，现在就从现金里扣。去能听到同行下一步的打算、认识供货商和加盟意向人，名气也涨一截。'; }
+  if (action === 'decline') return '婉拒这次行业峰会？\n省下参会费，只是同行聚在一起的时候没人提起我们，这阵子客人会少一些。';
+  return '';
+}
+function rivalIndustryDo(action, key) {
+  if (action === 'differentiate' || action === 'frontal') return rivalAllianceCounter(action);
+  if (action === 'split') return rivalAllianceSplit(key);
+  if (action === 'join') return rivalAssocJoin();
+  if (action === 'leave') return rivalAssocLeave();
+  if (action === 'propose') return rivalAssocPropose(key);
+  if (action === 'vote-yes') return rivalAssocVote(key, 'yes');
+  if (action === 'vote-no') return rivalAssocVote(key, 'no');
+  if (action === 'comply') return rivalAssocComply(key);
+  if (action === 'rating') return rivalAssocEvaluateRating(true);
+  if (action === 'summit') return rivalSummitRegister(key);
+  if (action === 'decline') return rivalSummitDecline();
+  return { ok: false, reason: '没有这个办法' };
+}
+function rivalIndustryClick(action, key) {
+  function say(msg) { try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {} }
+  var confirmText = _rivalIndustryConfirm(action, key);
+  if (confirmText) {
+    var sure = true;
+    try {
+      if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = !!window.confirm(confirmText);
+      else if (typeof confirm === 'function') sure = !!confirm(confirmText);
+    } catch (e) { sure = true; }
+    if (!sure) return { ok: false, reason: '先不花这笔钱' };
+  }
+  var r = rivalIndustryDo(action, key);
+  say(r.ok ? r.text : (r.reason || '没办成'));
+  if (r.ok) { try { if (typeof renderSection === 'function') renderSection('market', '竞品情报'); } catch (e) {} }
+  return r;
+}
+function rivalIndustryHTML() {
+  var d = rivalIndustryData(), day = d.day, al = d.alliance, a = d.assoc, s = d.summit;
+  var btn = function (action, key, label) {
+    return '<button class="actBtn" style="margin:2px 6px 2px 0" onclick="rivalIndustryClick(\'' + action + '\',\'' + key + '\')">' + label + '</button>';
+  };
+  var rows = '';
+  /* 联盟 */
+  if (al && al.state === '围剿中') {
+    var gzStore = _rivalPlayerStores().filter(function (x) { return x.city === '广州'; })[0];
+    var af = gzStore ? _rivalAllianceFactor(rivalState(), gzStore, day) : null;
+    var loss = af != null ? Math.round((1 - af) * 100) : 0;
+    rows += '<div class="kvR"><span>⚔️ ' + _rivalAllianceNames(al) + '结了盟，正在' + al.tactic + '，广州门店的客人约少 ' + loss + '%，进货每天多花 ¥' + d.dailyCost.alliance.toLocaleString() + '；联盟还剩 ' + Math.max(0, al.endDay - day) + ' 天，几家还算齐心（' + Math.round(al.cohesion || 0) + ' 分）' +
+      (al.counter && day <= al.counter.endDay ? '；我们的应对正在进行，还剩 ' + (al.counter.endDay - day) + ' 天' : '') + '</span><b>' +
+      btn('differentiate', '', '做差异化 · ¥' + RIVAL_ALLIANCE_DIFF_COST.toLocaleString()) +
+      btn('frontal', '', '正面应战 · ¥' + RIVAL_ALLIANCE_FRONTAL_COST.toLocaleString()) + '</b></div>';
+    (al.members || []).forEach(function (id) {
+      var b = rivalBrand(id);
+      rows += '<div class="kvR"><span>逐个分化：单独和' + (b ? b.name : id) + '谈合作，把它拉出联盟</span><b>' + btn('split', id, '谈走' + (b ? b.name : id) + ' · ¥' + rivalAllianceSplitPrice(id).toLocaleString()) + '</b></div>';
+    });
+  } else {
+    rows += '<div class="kvR"><span>同行还没结盟。我们的店开得越多、广州份额越大，几家越可能联手压我们' +
+      (d.trigger.met ? '——眼下已经够得上让他们紧张了' : '') + '</span><b></b></div>';
+  }
+  /* 协会 */
+  if (!a.member) {
+    rows += '<div class="kvR"><span>我们还不是餐饮行业协会会员。入会后标准表决有我们的一票，评级荣誉也能参加</span><b>' + btn('join', '', '加入协会 · 年费 ¥' + d.fee.toLocaleString()) + '</b></div>';
+  } else {
+    rows += '<div class="kvR"><span>协会会员，会费交到第 ' + a.paidUntil + ' 天；当前评级 ' + a.rating + (a.ratingScore ? '（' + a.ratingScore + ' 分）' : '') +
+      ((a.honors || []).length ? '；荣誉：' + a.honors.join('、') : '') + '</span><b>' +
+      btn('rating', '', '申请评级 · ¥' + RIVAL_ASSOC_RATING_COST.toLocaleString()) + btn('leave', '', '退出协会') + '</b></div>';
+    var voting = (a.standards || []).some(function (x) { return x.state === '表决中'; });
+    if (!voting) {
+      rows += '<div class="kvR"><span>可以在协会里提新标准，提了之后几家一起表决</span><b>' +
+        RIVAL_ASSOC_STANDARD_ORDER.map(function (k) { return btn('propose', k, '提' + RIVAL_ASSOC_STANDARDS[k].name + '标准'); }).join('') + '</b></div>';
+    }
+  }
+  (a.standards || []).forEach(function (x) {
+    if (x.state === '表决中') {
+      rows += '<div class="kvR"><span>协会正在表决「' + x.title + '」，还剩 ' + Math.max(0, x.deadlineDay - day) + ' 天' +
+        (a.member ? (x.votes && x.votes.player ? '，我们已经投了' + (x.votes.player === 'yes' ? '赞成' : '反对') + '票' : '，我们还没投票') : '，我们不是会员，只能等结果') + '</span><b>' +
+        (a.member ? btn('vote-yes', x.id, '投赞成') + btn('vote-no', x.id, '投反对') : '') + '</b></div>';
+    } else if (x.state === '已通过') {
+      rows += '<div class="kvR"><span>「' + x.title + '」已经通过，第 ' + x.effectiveDay + ' 天起全行业照着做</span><b>' + btn('comply', x.kind, '提前整改') + '</b></div>';
+    } else if (x.state === '已生效') {
+      var score = rivalAssocComplianceScore(x.kind, day);
+      var okStd = score >= x.threshold;
+      rows += '<div class="kvR"><span>「' + x.title + '」正在执行，各门店每天合规花销约 ¥' + Math.round(x.dailyPerStore * _rivalPlayerTotalStores() * (a.member ? 1 : RIVAL_ASSOC_NONMEMBER_COST_MULT)).toLocaleString() +
+        (okStd ? '，我们已经达标' : '，我们还没达标，每天还要多交一笔') + '</span><b>' + (okStd ? '' : btn('comply', x.kind, '做整改')) + '</b></div>';
+    }
+  });
+  if (a.arrears > 0) rows += '<div class="kvR"><span>还有 ¥' + a.arrears.toLocaleString() + ' 欠账没交上，现金回来会先补上</span><b></b></div>';
+  /* 峰会 */
+  if (s.invite && s.invite.state === '待回复') {
+    rows += '<div class="kvR"><span>行业峰会邀请函到了，还有 ' + Math.max(0, s.invite.day - day) + ' 天开会。去能听到同行下一步的打算、认识供货商和加盟意向人；不去，同行聚在一起没人提起我们</span><b>' +
+      btn('summit', 'attend', '参会 · ¥' + rivalSummitTierCost('attend').toLocaleString()) +
+      btn('summit', 'speech', '上台演讲 · ¥' + rivalSummitTierCost('speech').toLocaleString()) +
+      btn('summit', 'sponsor', '冠名赞助 · ¥' + rivalSummitTierCost('sponsor').toLocaleString()) +
+      btn('decline', '', '婉拒') + '</b></div>';
+  } else if (s.invite && s.invite.state === '已报名') {
+    rows += '<div class="kvR"><span>行业峰会已经报名（' + (RIVAL_SUMMIT_TIERS[s.invite.tier] || {}).name + '），还有 ' + Math.max(0, s.invite.day - day) + ' 天开会</span><b></b></div>';
+  } else if (day <= (s.marginalizedUntil || 0)) {
+    rows += '<div class="kvR"><span>上次峰会没露面，这阵子同行和客人提起我们的时候少了，还剩 ' + (s.marginalizedUntil - day) + ' 天</span><b></b></div>';
+  } else {
+    rows += '<div class="kvR"><span>下一次行业峰会在第 ' + s.nextDay + ' 天，邀请函提前 ' + RIVAL_SUMMIT_INVITE_LEAD + ' 天到' +
+      ((s.intel || []).length ? '；上次峰会听到的消息：' + s.intel[s.intel.length - 1].text : '') + '</span><b></b></div>';
+  }
+  return '<div class="miniCard glass" style="margin-top:12px"><h4>联盟与协会</h4>' + rows + '</div>';
+}
+
 /* ================= 融资（v2.11，瞬时事件） =================
  * 触发、金额、效果均为 v2.11 定值（竞争稿 §3 无此口径）。不建对手负债表、
  * 不进 GAME_LOAN、不碰玩家公司任何账；对手财报营收代理不读 cash，融资不污染财报与价值锚。 */
@@ -1389,6 +2115,8 @@ function _rivalDayTickOne(st, day) {
   _rivalFinanceStep(st, day);
   /* 4f) 对手自主上新菜（v2.11）：_rivalDishStep 内含全部闸门与概率 */
   _rivalDishStep(st, day);
+  /* 4g) 联盟 / 协会 / 峰会（v2.31）：结盟与瓦解、表决与生效、峰会结算、每日成本真扣 */
+  _rivalIndustryDayStep(st, day);
   /* 5) 重算压力 + 回写展示层（稿 §6.3④⑤） */
   rivalRecomputePressure(st, day);
   rivalSyncBIZ();
@@ -1418,6 +2146,9 @@ function rivalSuggestions() {
     if (a.kind === 'poach') out.push({ title: a.empName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以把月薪跟到对方开的价把人留住，也可以先面谈看看他怎么想', btn: '去看员工', go: 'openProfile(' + a.empId + ')', counter: { kind: 'retain', key: a.poachId, label: '跟价留人' } });
     if (a.kind === 'site') out.push({ title: a.siteName + '被' + a.brandName + '盯上了，还剩 ' + a.daysLeft + ' 天', advice: '可以抢先立项把铺位保住，也可以先付定金锁点', btn: '去看选址', go: "openWorkbenchMod('exp','expops')" });
     if (a.kind === 'dish') out.push({ title: a.brandName + '新菜「' + a.dishName + '」上了，还剩 ' + a.daysLeft + ' 天热乎劲', advice: '可以跟学这道菜，也可以给同品类门店做一轮老客价顶回去', btn: '去看菜品', go: "openWorkbenchMod('ops','dishes')", counter: { kind: 'dish', key: a.brandId, label: '同品类老客价 · ¥' + RIVAL_COUNTER_DISH_COST.toLocaleString() } });
+    if (a.kind === 'alliance') out.push({ title: a.brandName + '结了盟，还剩 ' + a.daysLeft + ' 天', advice: '可以做差异化留住老客、正面应战，也可以逐个谈走联盟成员', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
+    if (a.kind === 'standard-vote') out.push({ title: '协会标准表决还剩 ' + a.daysLeft + ' 天', advice: '会员有一票，通过后全行业都要照着做，先想清楚再投', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
+    if (a.kind === 'summit') out.push({ title: '行业峰会还有 ' + a.daysLeft + ' 天', advice: '去能听到同行下一步的打算、认识供货商和加盟意向人；不去会被同行冷落一阵', btn: '看联盟与协会', go: "openSheet('market','竞品情报')" });
   });
   return out;
 }
@@ -1444,7 +2175,8 @@ function rivalIntelHTML() {
   }).join('') : '<div class="kvR"><span>眼下没有需要专门应对的动静，照常经营就好</span><b></b></div>';
   return '<div class="campGrid">' + cards + '</div>' +
     '<div class="miniCard glass" style="margin-top:12px"><h4>对手动态</h4>' + acts + '</div>' +
-    '<div class="miniCard glass" style="margin-top:12px"><h4>应对建议（运营中心）</h4>' + sugHTML + '</div>';
+    '<div class="miniCard glass" style="margin-top:12px"><h4>应对建议（运营中心）</h4>' + sugHTML + '</div>' +
+    rivalIndustryHTML();
 }
 /* 城市总览「竞争动态」：与 citystats.cityRivals() 同形状（拼接方可直接换数据源），
  * 数据全部来自竞争域；events 取今日大事记（cityRivals 仍可从 EVENTS 流筛，双保险）。 */
@@ -1485,6 +2217,15 @@ var RIVALS = {
   financeStep: _rivalFinanceStep, dishStep: _rivalDishStep, // v2.11：融资 / 自主上新菜的日推进步进
   counterPreview: rivalCounterPreview, counterDo: rivalCounterDo, counterClick: rivalCounterClick, // v2.21 玩家反制
   counterLock: rivalCounterLock, counterRetain: rivalCounterRetain, counterDish: rivalCounterDish,
+  /* v2.31 联盟 / 协会 / 峰会 */
+  industryData: rivalIndustryData, industryHTML: rivalIndustryHTML, industryDo: rivalIndustryDo, industryClick: rivalIndustryClick,
+  allianceTrigger: rivalAllianceTrigger, allianceMaybeForm: rivalAllianceMaybeForm,
+  allianceCounter: rivalAllianceCounter, allianceSplit: rivalAllianceSplit, allianceSplitPrice: rivalAllianceSplitPrice,
+  assocFee: rivalAssocFee, assocJoin: rivalAssocJoin, assocLeave: rivalAssocLeave,
+  assocPropose: rivalAssocPropose, assocVote: rivalAssocVote, assocComply: rivalAssocComply,
+  assocComplianceScore: rivalAssocComplianceScore, assocEvaluateRating: rivalAssocEvaluateRating,
+  summitTierCost: rivalSummitTierCost, summitRegister: rivalSummitRegister, summitDecline: rivalSummitDecline,
+  industryDailyCost: rivalIndustryDailyCost,
   /* 二期 · 危机域外部写口（CRISIS-DESIGN §17） */
   externalSpend: rivalExternalSpend, externalDebit: rivalExternalDebit, applyBacklash: rivalApplyBacklash,
 };
@@ -1498,6 +2239,8 @@ try {
     };
     GAME.sel.rivalThreat = function (brandId) { return rivalThreatOf(rivalState(), brandId); };
     GAME.sel.rivalActiveActions = function () { return rivalActiveActions(); };
+    GAME.sel.rivalIndustry = function () { return rivalIndustryData(); }; // v2.31
+    GAME.sel.rivalIndustryDailyCost = function () { return rivalIndustryDailyCost(); };
     GAME.mut.rivals = {
       openStore: function (brandId, opts) { var r = rivalOpenStore(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'openStore', id: r.id }); } catch (e) {} } return r; },
       startPromo: function (brandId, opts) { var r = rivalStartPromo(brandId, opts); if (r) { try { GAME._bump(); GAME.emit('rivals', { type: 'startPromo', id: r.id }); } catch (e) {} } return r; },
@@ -1511,6 +2254,17 @@ try {
       counterLock: function (brandId) { var r = rivalCounterLock(brandId); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'counterLock', brandId: brandId }); } catch (e) {} } return r; },
       counterRetain: function (poachId) { var r = rivalCounterRetain(poachId); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'counterRetain', poachId: poachId }); } catch (e) {} } return r; },
       counterDish: function (brandId) { var r = rivalCounterDish(brandId); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'counterDish', brandId: brandId }); } catch (e) {} } return r; },
+      /* v2.31 联盟 / 协会 / 峰会 */
+      allianceCounter: function (mode) { var r = rivalAllianceCounter(mode); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'allianceCounter', mode: mode }); } catch (e) {} } return r; },
+      allianceSplit: function (brandId) { var r = rivalAllianceSplit(brandId); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'allianceSplit', brandId: brandId }); } catch (e) {} } return r; },
+      assocJoin: function () { var r = rivalAssocJoin(); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocJoin' }); } catch (e) {} } return r; },
+      assocLeave: function () { var r = rivalAssocLeave(); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocLeave' }); } catch (e) {} } return r; },
+      assocPropose: function (kind) { var r = rivalAssocPropose(kind); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocPropose', kind: kind }); } catch (e) {} } return r; },
+      assocVote: function (standardId, choice) { var r = rivalAssocVote(standardId, choice); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocVote', standardId: standardId }); } catch (e) {} } return r; },
+      assocComply: function (kind) { var r = rivalAssocComply(kind); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocComply', kind: kind }); } catch (e) {} } return r; },
+      assocEvaluateRating: function () { var r = rivalAssocEvaluateRating(true); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'assocRating' }); } catch (e) {} } return r; },
+      summitRegister: function (tier) { var r = rivalSummitRegister(tier); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'summitRegister', tier: tier }); } catch (e) {} } return r; },
+      summitDecline: function () { var r = rivalSummitDecline(); if (r && r.ok) { try { GAME._bump(); GAME.emit('rivals', { type: 'summitDecline' }); } catch (e) {} } return r; },
       /* 二期 · 危机域外部写口（CRISIS-DESIGN §17）：对手支出 / 索赔扣款 / 抹黑反噬 */
       externalSpend: function (brandId, amount, kind, text) { return rivalExternalSpend(brandId, amount, kind, text); },
       externalDebit: function (brandId, amount, kind, text) { return rivalExternalDebit(brandId, amount, kind, text); },

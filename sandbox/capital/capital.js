@@ -181,7 +181,7 @@ function capSeedState() {
     orders: [], trades: [], ledger: [],
     ledgerArchive: [], tradesArchive: [], // 超过保留条数的年度汇总（稿 §14）
     corpActions: [], watch: [], alerts: [],
-    ipo: null,                       // 四期（稿 §10），一期恒 null
+    ipo: null,                       // 上市筹备进程（v2.31，稿 §10，只到定价）；未启动恒 null，定价完成也不算上市
     marketNews: [],
     pendingChannels: [],             // 待审批执行的通道单（分红/注资的发起记录，稿 §12.2 衔接）
     seq: 0, tradeSeq: 0, orderSeq: 0, ledgerSeq: 0,
@@ -240,6 +240,8 @@ function capState() {
   if (typeof st._day !== 'number') st._day = capDay() - 1;
   if (typeof st._genDay !== 'number') st._genDay = st.seedDay ? st.seedDay - 1 : capDay() - 1;
   CAP_POOL.forEach(function (p) { if (!st.inst[p.sym]) st.inst[p.sym] = capSeedState().inst[p.sym]; });
+  if (st.ipo === undefined) st.ipo = null; // v2.31：旧档无筹备进程
+  if (typeof capIpoNormalize === 'function') capIpoNormalize(st); // 旧档筹备对象缺字段补齐
   return st;
 }
 function capAcct(st, acct) { return acct === 'corp' ? st.accounts.corp : st.accounts.founder; }
@@ -957,8 +959,8 @@ function _capExecDividend(st, totalC, opts) {
   if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
-  var taxC = Math.round(founderGrossC * capDividendTaxRate(9999, !!st.ipo)); // 公司层面持股期按长期计，未上市 20%
-  if (!st.ipo) taxC = Math.round(founderGrossC * CAP_PARAMS.dividendTaxRatePreIPO);
+  var taxC = Math.round(founderGrossC * capDividendTaxRate(9999, !!(st.ipo && st.ipo.stage === '已上市'))); // 公司层面持股期按长期计，未上市 20%
+  if (!(st.ipo && st.ipo.stage === '已上市')) taxC = Math.round(founderGrossC * CAP_PARAMS.dividendTaxRatePreIPO); // 筹备中不算上市
   var founderNetC = founderGrossC - taxC;
   st.accounts.founder.bankC += founderNetC;
   st.accounts.founder.divTaxHist.push({ day: capDay(), grossC: founderGrossC, taxC: taxC, kind: '公司分红' });
@@ -1347,6 +1349,7 @@ function capCheckAlerts(st, day) {
 /* ================= 日推进（稿 §2.1/§12.4：自订 time 事件，按 day 去重逐日补齐） ================= */
 function capDailyDay(day) {
   var st = capState();
+  capIpoDaily(st, day); // v2.31：筹备按自然日推进，休市日也走
   if (!capIsTradingDay(day)) { // 休市日：只挪交收/解冻口径按交易日算，不生成 K 线（稿 §4.5）
     st._day = day;
     return st;
@@ -1448,12 +1451,407 @@ function capInstall() {
   } catch (e) { return false; }
 }
 capInstall();
+/* v2.31 上市筹备入口注册（独立守卫：capSummary 已注册时也要补上） */
+try {
+  if (typeof GAME !== 'undefined' && GAME) {
+    if (GAME.sel && !GAME.sel.capIpoOverview) {
+      GAME.sel.capIpoOverview = capIpoOverview;
+      GAME.sel.capIpoEligibility = capIpoEligibility;
+      GAME.sel.capIpoPricing = capIpoPricing;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.ipoStart) {
+      GAME.mut.capital.ipoStart = capIpoStart;
+      GAME.mut.capital.ipoFixRectify = capIpoFixRectify;
+      GAME.mut.capital.ipoCompleteCoach = capIpoCompleteCoach;
+      GAME.mut.capital.ipoPrepareDoc = capIpoPrepareDoc;
+      GAME.mut.capital.ipoSubmit = capIpoSubmit;
+      GAME.mut.capital.ipoReply = capIpoReply;
+      GAME.mut.capital.ipoSetPrice = capIpoSetPrice;
+      GAME.mut.capital.ipoPause = capIpoPause;
+      GAME.mut.capital.ipoResume = capIpoResume;
+      GAME.mut.capital.ipoTerminate = capIpoTerminate;
+    }
+  }
+} catch (e) {}
 try {
   if (typeof GAME !== 'undefined' && GAME && typeof GAME.on === 'function') {
     GAME.on('time', function () { try { capTick(); } catch (e) {} });
     GAME.on('capital', function () {});
   }
 } catch (e) {}
+
+/* ================= 上市筹备（v2.31，稿 §10.2–10.4，只到发行定价） =================
+ * 红线：本批不真正上市交易、不编假上市——定价完成即停，预估募资只记在
+ * 筹备账上，募资未到账前绝不进公司现金；st.ipo 是筹备进程，不是上市
+ * 标志（分红个税的上市判断只认 stage==='已上市'，本批永不出现）。
+ * 门槛读真实经营数：近 12 个月账目（finLedgerMonths 唯一损益口径的月行）、
+ * 门店总数、纳税等级与信用梯度（credit 读口）、大盘状态。费用一律走
+ * GAME.mut.money.spend 真扣公司现金并落 capital 流水。 */
+var CAP_IPO_PARAMS = {
+  boards: {
+    SH: { name: 'A股主板', revNeedC: 30000000000, storesNeed: 80, peCap: 23, coachMult: 1, inquiryRounds: 3, submitFeeYuan: 200000 },
+    HK: { name: '港股主板', revNeedC: 20000000000, storesNeed: 80, peCap: 15, coachMult: 0.6, inquiryRounds: 2, submitFeeYuan: 150000 },
+  },
+  sponsors: [
+    { id: 'huanan', name: '华南证券', feeYuan: 1800000, coachDays: 60, quality: 6, note: '餐饮连锁辅导经验多，节奏稳' },
+    { id: 'jianghai', name: '江海证券', feeYuan: 1200000, coachDays: 75, quality: 2, note: '费用低，辅导期长一些' },
+    { id: 'mingzhou', name: '明州证券', feeYuan: 2600000, coachDays: 45, quality: 10, note: '团队强、推进快，费用高' },
+  ],
+  signPct: 0.4,               // 签约付四成，辅导验收付余款
+  rectify: [
+    { id: 'share-reform', name: '股份制改造', costYuan: 300000, days: 15, note: '有限公司改股份公司，股权确权、净资产折股' },
+    { id: 'fin-norm', name: '财务规范整改', costYuan: 250000, days: 20, note: '近三年账目梳理，门店现金与总账对齐' },
+    { id: 'tax-check', name: '税务自查补正', costYuan: 150000, days: 10, note: '纳税申报逐项核对，该补的补齐' },
+    { id: 'related-party', name: '关联交易清理', costYuan: 200000, days: 12, note: '与创始人及关联方的往来定价、合同补全' },
+    { id: 'esop-norm', name: '员工持股平台规范', costYuan: 180000, days: 10, note: '持股平台份额确认、锁定承诺签署' },
+  ],
+  docs: [
+    { id: 'prospectus', name: '招股说明书', costYuan: 400000, days: 20 },
+    { id: 'audit', name: '审计报告', costYuan: 600000, days: 25 },
+    { id: 'legal', name: '法律意见书', costYuan: 350000, days: 15 },
+    { id: 'appraisal', name: '资产评估报告', costYuan: 200000, days: 10 },
+    { id: 'use-of-proceeds', name: '募资用途说明', costYuan: 100000, days: 7 },
+    { id: 'internal-control', name: '内部控制报告', costYuan: 250000, days: 15 },
+  ],
+  inquiryTopics: ['门店扩张速度与单店盈利是否匹配', '食材成本波动对毛利率的影响', '关联交易与创始人资金往来', '募资用途与现有门店回报'],
+  stances: [
+    { id: 'honest', name: '如实披露', costYuan: 80000, days: 10, score: 8, valPct: 0, note: '把账目与经营实情摆全，过会把握最高，定价不注水' },
+    { id: 'explain', name: '补充说明', costYuan: 50000, days: 7, score: 4, valPct: 2, note: '补材料解释口径，把握与定价都略有提升' },
+    { id: 'firm', name: '强硬回应', costYuan: 30000, days: 5, score: -6, valPct: 5, note: '坚持原口径，定价好看些，但审核印象受损' },
+    { id: 'rosy', name: '乐观口径', costYuan: 30000, days: 5, score: -10, valPct: 8, note: '按最乐观情形回复，定价抬得高，过会风险大增' },
+  ],
+  acceptDays: 10,             // 申报到受理
+  passScore: 60,              // 过会把握及格线
+  newSharePct: 25,            // 新股占发行后总股本（稿 §10.2）
+  underwritePct: 6,           // 承销保荐费约 6%（预估，发行时才付）
+  cooldownTerminateDays: 90,  // 主动终止后冷却
+  cooldownFailDays: 180,      // 撤回/被否后冷却（稿：6 个月内不得重启）
+};
+var CAP_IPO_ACTIVE = ['辅导', '材料', '已申报', '问询', '定价'];
+function capIpoSponsor(id) { for (var i = 0; i < CAP_IPO_PARAMS.sponsors.length; i++) if (CAP_IPO_PARAMS.sponsors[i].id === id) return CAP_IPO_PARAMS.sponsors[i]; return null; }
+function capIpoNormalize(st) {
+  if (!st || st.ipo == null || typeof CAP_IPO_PARAMS === 'undefined') return null;
+  var p = st.ipo;
+  if (typeof p !== 'object') { st.ipo = null; return null; }
+  if (!p.stage) p.stage = '辅导';
+  if (!p.board || !CAP_IPO_PARAMS.boards[p.board]) p.board = 'SH';
+  if (!Array.isArray(p.rectify)) p.rectify = CAP_IPO_PARAMS.rectify.map(function (r) { return { id: r.id, state: '待处理', readyDay: null, doneDay: null }; });
+  if (!Array.isArray(p.docs)) p.docs = CAP_IPO_PARAMS.docs.map(function (r) { return { id: r.id, state: '待准备', readyDay: null, doneDay: null }; });
+  if (!Array.isArray(p.fees)) p.fees = [];
+  if (!Array.isArray(p.inquiries)) p.inquiries = [];
+  if (!Array.isArray(p.log)) p.log = [];
+  if (typeof p.spentC !== 'number') p.spentC = p.fees.reduce(function (n, f) { return n + (f.amtC || 0); }, 0);
+  if (typeof p.score !== 'number') p.score = 55;
+  if (typeof p.valAdjPct !== 'number') p.valAdjPct = 0;
+  if (typeof p.paused !== 'boolean') p.paused = false;
+  if (p.cooldownUntil == null) p.cooldownUntil = null;
+  if (p.pricing === undefined) p.pricing = null;
+  return p;
+}
+function capIpoFinancials() {
+  var rows = [];
+  try {
+    if (typeof finLedgerMonths === 'function' && typeof finYmOfDay === 'function') {
+      var ym = finYmOfDay(capDay()), y = +ym.split('-')[0];
+      rows = finLedgerMonths(y - 1, ym).concat(finLedgerMonths(y, ym))
+        .filter(function (r) { return r && r.revC != null && r.source !== 'empty'; })
+        .sort(function (a, b) { return a.ym < b.ym ? -1 : 1; }).slice(-12);
+    }
+  } catch (e) { rows = []; }
+  var revC = 0, netC = 0, net6C = 0;
+  rows.forEach(function (r, i) { revC += r.revC || 0; netC += r.netC || 0; if (i >= rows.length - 6) net6C += r.netC || 0; });
+  return { months: rows.length, rev12C: revC, net12C: netC, net6C: net6C };
+}
+function capIpoEligibility(board) {
+  board = CAP_IPO_PARAMS.boards[board] ? board : 'SH';
+  var B = CAP_IPO_PARAMS.boards[board], st = capState(), fin = capIpoFinancials();
+  var stores = 0; try { stores = GAME.state.stores.total || 0; } catch (e) {}
+  var grade = null, tier = null;
+  try { if (GAME.sel && typeof GAME.sel.creditTaxGrade === 'function') grade = GAME.sel.creditTaxGrade(); } catch (e) {}
+  try { if (GAME.sel && typeof GAME.sel.creditTier === 'function') tier = GAME.sel.creditTier(); } catch (e) {}
+  var checks = [
+    { key: 'rev', label: '近 12 个月营收', need: capMoneyC(B.revNeedC), actual: capMoneyC(fin.rev12C) + '（账目 ' + fin.months + ' 个月）', ok: fin.rev12C >= B.revNeedC,
+      gap: fin.rev12C >= B.revNeedC ? '' : '还差 ' + capMoneyC(B.revNeedC - fin.rev12C) },
+    { key: 'net', label: '近 12 个月净利润为正', need: '大于 ¥0', actual: capMoneyC(fin.net12C), ok: fin.net12C > 0,
+      gap: fin.net12C > 0 ? '' : '还差 ' + capMoneyC(1 - fin.net12C) + ' 才转正' },
+    { key: 'net6', label: '最近 6 个月净利润为正', need: '大于 ¥0', actual: capMoneyC(fin.net6C), ok: fin.net6C > 0,
+      gap: fin.net6C > 0 ? '' : '还差 ' + capMoneyC(1 - fin.net6C) + ' 才转正' },
+    { key: 'stores', label: '门店总数', need: B.storesNeed + ' 家', actual: stores + ' 家', ok: stores >= B.storesNeed,
+      gap: stores >= B.storesNeed ? '' : '还差 ' + (B.storesNeed - stores) + ' 家' },
+    { key: 'credit', label: '纳税信用与不良记录', need: '纳税等级 B 级以上、无严重不良记录',
+      actual: grade ? ('纳税等级 ' + grade + ' 级' + (tier != null && tier >= 2 ? '，有严重不良记录未清' : '')) : '信用记录还没查到',
+      ok: !!grade && 'AB'.indexOf(grade) >= 0 && (tier == null || tier < 2),
+      gap: !grade ? '先等信用记录齐备' : ('AB'.indexOf(grade) < 0 ? '纳税等级要升到 B 级以上' : (tier >= 2 ? '先清掉严重不良记录' : '')) },
+    { key: 'market', label: '市场窗口', need: '大盘不在危机中', actual: '大盘' + st.regime.state, ok: st.regime.state !== '危机',
+      gap: st.regime.state === '危机' ? '等市场缓过来再启动' : '' },
+  ];
+  return { board: board, boardName: B.name, checks: checks, ok: checks.every(function (c) { return c.ok; }), fin: fin, stores: stores };
+}
+function _capIpoSpend(st, p, yuan, why) {
+  yuan = Math.round(yuan);
+  if (capCompanyCashYuan() < yuan) return { ok: false, reason: '公司现金不足，这笔 ' + capMoneyC(yuan * 100) + ' 付不出（现有 ' + capMoneyC(capCompanyCashYuan() * 100) + '）' };
+  if (!_capCompanySpendYuan(yuan, why)) return { ok: false, reason: '公司现金划出失败' };
+  p.spentC += yuan * 100;
+  p.fees.push({ day: capDay(), amtC: yuan * 100, why: why });
+  _capLedger(st, 'company', '上市筹备', -yuan * 100, why, 'ipo');
+  return { ok: true, yuan: yuan };
+}
+function _capIpoLog(p, text) { p.log.push({ day: capDay(), text: text }); capNews(capState(), text); }
+function capIpoStart(board, sponsorId) {
+  var st = capState(), p = capIpoNormalize(st), day = capDay();
+  if (p && CAP_IPO_ACTIVE.indexOf(p.stage) >= 0) return { ok: false, reason: '上市筹备已经在推进了（' + p.stage + '阶段）' };
+  if (p && p.stage === '定价完成') return { ok: false, reason: '发行定价已经完成，募资到账前不能再启动一轮' };
+  if (p && p.cooldownUntil && day < p.cooldownUntil) return { ok: false, reason: '上一轮筹备已了结，要等到第 ' + p.cooldownUntil + ' 天（还差 ' + (p.cooldownUntil - day) + ' 天）才能重新启动' };
+  var sp = capIpoSponsor(sponsorId);
+  if (!sp) return { ok: false, reason: '先选一家辅导机构' };
+  var el = capIpoEligibility(board);
+  if (!el.ok) {
+    var gaps = el.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.label + '：' + c.gap; }).join('；');
+    return { ok: false, reason: '还没够' + el.boardName + '的门槛——' + gaps, eligibility: el };
+  }
+  var B = CAP_IPO_PARAMS.boards[el.board];
+  var coachDays = Math.round(sp.coachDays * B.coachMult);
+  var signYuan = Math.round(sp.feeYuan * CAP_IPO_PARAMS.signPct);
+  var np = {
+    stage: '辅导', board: el.board, sponsorId: sp.id, sponsorName: sp.name,
+    startDay: day, coachDays: coachDays, coachEndDay: day + coachDays, coachFeeYuan: sp.feeYuan, coachPaidYuan: 0,
+    rectify: CAP_IPO_PARAMS.rectify.map(function (r) { return { id: r.id, state: '待处理', readyDay: null, doneDay: null }; }),
+    docs: CAP_IPO_PARAMS.docs.map(function (r) { return { id: r.id, state: '待准备', readyDay: null, doneDay: null }; }),
+    fees: [], inquiries: [], log: [], spentC: 0, score: 55 + sp.quality, valAdjPct: 0,
+    paused: false, pausedSince: null, acceptDay: null, inquiryRound: 0, replyReadyDay: null,
+    pricing: null, cooldownUntil: null, endedDay: null, endReason: '',
+  };
+  var pay = _capIpoSpend(st, np, signYuan, '上市辅导签约费（' + sp.name + '）');
+  if (!pay.ok) return pay;
+  np.coachPaidYuan = signYuan;
+  st.ipo = np;
+  _capIpoLog(np, '行无疆启动' + B.name + '上市筹备，' + sp.name + '进场辅导，辅导期 ' + coachDays + ' 天');
+  capEmit('ipo');
+  return { ok: true, ipo: np, signYuan: signYuan, coachDays: coachDays };
+}
+function _capIpoActive() {
+  var st = capState(), p = capIpoNormalize(st);
+  if (!p || CAP_IPO_ACTIVE.indexOf(p.stage) < 0) return { st: st, p: null, err: { ok: false, reason: '现在没有推进中的上市筹备' } };
+  if (p.paused) return { st: st, p: p, err: { ok: false, reason: '筹备正暂停着，先恢复再推进' } };
+  return { st: st, p: p, err: null };
+}
+function capIpoFixRectify(id) {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  if (a.p.stage !== '辅导') return { ok: false, reason: '规范整改要在辅导期里处理' };
+  var def = null; CAP_IPO_PARAMS.rectify.forEach(function (r) { if (r.id === id) def = r; });
+  var item = null; a.p.rectify.forEach(function (r) { if (r.id === id) item = r; });
+  if (!def || !item) return { ok: false, reason: '没有这项整改事项' };
+  if (item.state !== '待处理') return { ok: false, reason: def.name + '已经在处理或处理完了' };
+  var pay = _capIpoSpend(a.st, a.p, def.costYuan, '上市规范整改：' + def.name);
+  if (!pay.ok) return pay;
+  item.state = '处理中'; item.readyDay = capDay() + def.days;
+  _capIpoLog(a.p, def.name + '开始处理，预计第 ' + item.readyDay + ' 天完成');
+  capEmit('ipo');
+  return { ok: true, item: item, costYuan: def.costYuan, readyDay: item.readyDay };
+}
+function capIpoCompleteCoach() {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  var p = a.p;
+  if (p.stage !== '辅导') return { ok: false, reason: '现在不在辅导期' };
+  var undone = p.rectify.filter(function (r) { return r.state !== '已完成'; });
+  if (undone.length) return { ok: false, reason: '还有 ' + undone.length + ' 项规范整改没完成，辅导验收过不了' };
+  if (capDay() < p.coachEndDay) return { ok: false, reason: '辅导期还没满，还差 ' + (p.coachEndDay - capDay()) + ' 天（到第 ' + p.coachEndDay + ' 天）' };
+  var rest = p.coachFeeYuan - p.coachPaidYuan;
+  if (rest > 0) { var pay = _capIpoSpend(a.st, p, rest, '上市辅导验收尾款（' + p.sponsorName + '）'); if (!pay.ok) return pay; p.coachPaidYuan += rest; }
+  p.stage = '材料'; p.score += 5;
+  _capIpoLog(p, p.sponsorName + '出具辅导验收意见，开始准备申报材料');
+  capEmit('ipo');
+  return { ok: true, stage: p.stage, paidYuan: rest };
+}
+function capIpoPrepareDoc(id) {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  if (a.p.stage !== '材料') return { ok: false, reason: '申报材料要在辅导验收后准备' };
+  var def = null; CAP_IPO_PARAMS.docs.forEach(function (r) { if (r.id === id) def = r; });
+  var item = null; a.p.docs.forEach(function (r) { if (r.id === id) item = r; });
+  if (!def || !item) return { ok: false, reason: '材料清单里没有这一项' };
+  if (item.state !== '待准备') return { ok: false, reason: def.name + '已经在准备或准备好了' };
+  var pay = _capIpoSpend(a.st, a.p, def.costYuan, '申报材料：' + def.name);
+  if (!pay.ok) return pay;
+  item.state = '准备中'; item.readyDay = capDay() + def.days;
+  _capIpoLog(a.p, def.name + '开始编制，预计第 ' + item.readyDay + ' 天齐备');
+  capEmit('ipo');
+  return { ok: true, item: item, costYuan: def.costYuan, readyDay: item.readyDay };
+}
+function capIpoDocsReadyPct(p) {
+  p = p || capIpoNormalize(capState());
+  if (!p || !p.docs.length) return 0;
+  return Math.round(p.docs.filter(function (d) { return d.state === '已齐备'; }).length / p.docs.length * 100);
+}
+function capIpoSubmit() {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  var p = a.p;
+  if (p.stage !== '材料') return { ok: false, reason: '现在还不到申报的时候' };
+  var pct = capIpoDocsReadyPct(p);
+  if (pct < 100) return { ok: false, reason: '申报材料只齐备了 ' + pct + '%，齐了才能申报' };
+  var el = capIpoEligibility(p.board);
+  if (!el.ok) return { ok: false, reason: '申报前复核没过——' + el.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.label + '：' + c.gap; }).join('；'), eligibility: el };
+  var fee = CAP_IPO_PARAMS.boards[p.board].submitFeeYuan;
+  var pay = _capIpoSpend(a.st, p, fee, '上市申报费用');
+  if (!pay.ok) return pay;
+  p.stage = '已申报'; p.submitDay = capDay(); p.acceptDay = capDay() + CAP_IPO_PARAMS.acceptDays;
+  _capIpoLog(p, '申报材料已递交，预计第 ' + p.acceptDay + ' 天受理');
+  capEmit('ipo');
+  return { ok: true, stage: p.stage, acceptDay: p.acceptDay, feeYuan: fee };
+}
+function capIpoReply(stanceId) {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  var p = a.p;
+  if (p.stage !== '问询') return { ok: false, reason: '现在没有待回复的问询' };
+  if (p.replyReadyDay) return { ok: false, reason: '这一轮回复已经递上去了，等审核意见' };
+  var stance = null; CAP_IPO_PARAMS.stances.forEach(function (s) { if (s.id === stanceId) stance = s; });
+  if (!stance) return { ok: false, reason: '先定回复口径' };
+  var pay = _capIpoSpend(a.st, p, stance.costYuan, '问询回复（第 ' + p.inquiryRound + ' 轮）');
+  if (!pay.ok) return pay;
+  p.score += stance.score; p.valAdjPct += stance.valPct;
+  p.replyReadyDay = capDay() + stance.days;
+  p.inquiries.push({ round: p.inquiryRound, topic: CAP_IPO_PARAMS.inquiryTopics[(p.inquiryRound - 1) % CAP_IPO_PARAMS.inquiryTopics.length],
+    stance: stance.id, stanceName: stance.name, day: capDay(), readyDay: p.replyReadyDay });
+  _capIpoLog(p, '第 ' + p.inquiryRound + ' 轮问询已按「' + stance.name + '」回复，预计第 ' + p.replyReadyDay + ' 天有意见');
+  capEmit('ipo');
+  return { ok: true, round: p.inquiryRound, score: capIpoPassPct(p), valAdjPct: p.valAdjPct, readyDay: p.replyReadyDay };
+}
+function capIpoPassPct(p) { return _capClamp(Math.round(p ? p.score : 0), 5, 95); }
+function capIpoPricing() {
+  var st = capState(), p = capIpoNormalize(st);
+  if (!p) return { ok: false, reason: '还没有启动上市筹备' };
+  var B = CAP_IPO_PARAMS.boards[p.board];
+  if (st.regime.state === '危机') return { ok: false, reason: '大盘在危机中，发行窗口关着，先等市场缓过来' };
+  var shares = Math.max(1, Math.round((st.equityStruct.regCapitalC || 0) / 100)); // 每股面值 ¥1
+  var lowC = null, highC = null, source = '';
+  try {
+    if (typeof vstate === 'function') {
+      var reps = vstate().reports || [];
+      for (var i = reps.length - 1; i >= 0; i--) {
+        var r = reps[i];
+        if (r && !r.summaryOnly && r.synth && r.synth.lowC != null && r.synth.highC != null) {
+          var lo = (r.bridge && r.bridge.equityC != null && r.synth.midC) ? r.synth.lowC + (r.bridge.equityC - r.synth.midC) : r.synth.lowC;
+          var hi = (r.bridge && r.bridge.equityC != null && r.synth.midC) ? r.synth.highC + (r.bridge.equityC - r.synth.midC) : r.synth.highC;
+          lowC = lo / shares; highC = hi / shares; source = '财务管理中心最近一份企业估值报告（' + (r.dateLabel || '') + '）';
+          break;
+        }
+      }
+    }
+  } catch (e) {}
+  if (lowC == null || !(highC > 0)) {
+    var gv = capGroupValuationC(st);
+    lowC = gv * 0.85 / shares; highC = gv * 1.15 / shares;
+    source = '按最近利润与餐饮同行估值带估的参考区间，生成企业估值报告后会更准';
+  }
+  var adj = 1 + (p.valAdjPct || 0) / 100 + (st.regime.state === '牛市' ? 0.10 : st.regime.state === '熊市' ? -0.15 : 0);
+  lowC = Math.max(100, Math.round(lowC * adj)); highC = Math.max(lowC + 1, Math.round(highC * adj));
+  var fin = capIpoFinancials();
+  var epsC = fin.net12C > 0 ? fin.net12C / shares : 0;
+  var peCapC = epsC > 0 ? Math.round(epsC * B.peCap) : null;
+  if (peCapC && highC > peCapC) { highC = peCapC; if (lowC > highC) lowC = Math.max(100, Math.round(highC * 0.9)); }
+  var newShares = Math.round(shares * CAP_IPO_PARAMS.newSharePct / (100 - CAP_IPO_PARAMS.newSharePct));
+  return { ok: true, lowC: lowC, highC: highC, source: source, shares: shares, newShares: newShares,
+    epsC: Math.round(epsC), peCap: B.peCap, peCapC: peCapC, regime: st.regime.state, valAdjPct: p.valAdjPct || 0,
+    raiseAtLowC: lowC * newShares, raiseAtHighC: highC * newShares };
+}
+function capIpoSetPrice(priceC) {
+  var a = _capIpoActive(); if (a.err) return a.err;
+  var p = a.p;
+  if (p.stage !== '定价') return { ok: false, reason: '还没走到发行定价这一步' };
+  var pr = capIpoPricing();
+  if (!pr.ok) return pr;
+  priceC = Math.round(+priceC || 0);
+  if (priceC < pr.lowC || priceC > pr.highC)
+    return { ok: false, reason: '发行价要在 ' + capPriceC(pr.lowC) + '–' + capPriceC(pr.highC) + ' 元之间定', pricing: pr };
+  var raiseC = priceC * pr.newShares;
+  var feeC = Math.round(raiseC * CAP_IPO_PARAMS.underwritePct / 100);
+  p.pricing = { priceC: priceC, lowC: pr.lowC, highC: pr.highC, newShares: pr.newShares,
+    raiseEstC: raiseC, underwriteFeeEstC: feeC, netRaiseEstC: raiseC - feeC, day: capDay(), source: pr.source };
+  p.stage = '定价完成'; p.endedDay = capDay();
+  _capIpoLog(p, '发行价定在每股 ' + capPriceC(priceC) + ' 元，预估募资 ' + capMoneyC(raiseC) + '（尚未到账，不计入公司现金）');
+  capEmit('ipo');
+  return { ok: true, pricing: p.pricing, cashYuan: capCompanyCashYuan() };
+}
+function capIpoPause() {
+  var st = capState(), p = capIpoNormalize(st);
+  if (!p || CAP_IPO_ACTIVE.indexOf(p.stage) < 0) return { ok: false, reason: '没有推进中的筹备可暂停' };
+  if (p.paused) return { ok: false, reason: '已经暂停着了' };
+  p.paused = true; p.pausedSince = capDay();
+  _capIpoLog(p, '上市筹备暂停，各项期限顺延');
+  capEmit('ipo');
+  return { ok: true, paused: true };
+}
+function capIpoResume() {
+  var st = capState(), p = capIpoNormalize(st);
+  if (!p || !p.paused) return { ok: false, reason: '筹备没有暂停' };
+  var shift = Math.max(0, capDay() - (p.pausedSince || capDay()));
+  ['coachEndDay', 'acceptDay', 'replyReadyDay'].forEach(function (k) { if (p[k]) p[k] += shift; });
+  p.rectify.concat(p.docs).forEach(function (r) { if (r.readyDay && r.state !== '已完成' && r.state !== '已齐备') r.readyDay += shift; });
+  p.paused = false; p.pausedSince = null;
+  _capIpoLog(p, '上市筹备恢复推进，期限顺延 ' + shift + ' 天');
+  capEmit('ipo');
+  return { ok: true, shiftDays: shift };
+}
+function capIpoTerminate() {
+  var st = capState(), p = capIpoNormalize(st);
+  if (!p || CAP_IPO_ACTIVE.indexOf(p.stage) < 0) return { ok: false, reason: '没有推进中的筹备可终止' };
+  var withdrawn = ['已申报', '问询', '定价'].indexOf(p.stage) >= 0;
+  p.stage = withdrawn ? '已撤回' : '已终止';
+  p.paused = false; p.endedDay = capDay();
+  p.cooldownUntil = capDay() + (withdrawn ? CAP_IPO_PARAMS.cooldownFailDays : CAP_IPO_PARAMS.cooldownTerminateDays);
+  p.endReason = withdrawn ? '申报后主动撤回' : '主动终止筹备';
+  _capIpoLog(p, '上市筹备' + (withdrawn ? '撤回' : '终止') + '，已花掉的 ' + capMoneyC(p.spentC) + ' 不退回；第 ' + p.cooldownUntil + ' 天后才能重新启动');
+  capEmit('ipo');
+  return { ok: true, stage: p.stage, sunkC: p.spentC, cooldownUntil: p.cooldownUntil };
+}
+function capIpoDaily(st, day) {
+  var p = capIpoNormalize(st);
+  if (!p || p.paused || CAP_IPO_ACTIVE.indexOf(p.stage) < 0) return;
+  var changed = false;
+  p.rectify.forEach(function (r) {
+    if (r.state === '处理中' && r.readyDay != null && day >= r.readyDay) {
+      r.state = '已完成'; r.doneDay = day; changed = true;
+      var def = null; CAP_IPO_PARAMS.rectify.forEach(function (x) { if (x.id === r.id) def = x; });
+      _capIpoLog(p, (def ? def.name : r.id) + '整改完成');
+    }
+  });
+  p.docs.forEach(function (r) {
+    if (r.state === '准备中' && r.readyDay != null && day >= r.readyDay) {
+      r.state = '已齐备'; r.doneDay = day; changed = true;
+      var def = null; CAP_IPO_PARAMS.docs.forEach(function (x) { if (x.id === r.id) def = x; });
+      _capIpoLog(p, (def ? def.name : r.id) + '已齐备（材料齐备度 ' + capIpoDocsReadyPct(p) + '%）');
+    }
+  });
+  if (p.stage === '已申报' && p.acceptDay != null && day >= p.acceptDay) {
+    p.stage = '问询'; p.inquiryRound = 1; changed = true;
+    _capIpoLog(p, '申报已受理，收到第 1 轮问询：' + CAP_IPO_PARAMS.inquiryTopics[0]);
+  } else if (p.stage === '问询' && p.replyReadyDay != null && day >= p.replyReadyDay) {
+    p.replyReadyDay = null; changed = true;
+    var rounds = CAP_IPO_PARAMS.boards[p.board].inquiryRounds;
+    if (p.inquiryRound < rounds) {
+      p.inquiryRound++;
+      _capIpoLog(p, '收到第 ' + p.inquiryRound + ' 轮问询：' + CAP_IPO_PARAMS.inquiryTopics[(p.inquiryRound - 1) % CAP_IPO_PARAMS.inquiryTopics.length]);
+    } else if (capIpoPassPct(p) >= CAP_IPO_PARAMS.passScore) {
+      p.stage = '定价';
+      _capIpoLog(p, '审核通过，进入发行定价；募资到账前公司现金不变');
+    } else {
+      p.stage = '已否决'; p.endedDay = day;
+      p.cooldownUntil = day + CAP_IPO_PARAMS.cooldownFailDays;
+      p.endReason = '审核未通过';
+      _capIpoLog(p, '审核未通过，本轮筹备结束，已花掉的 ' + capMoneyC(p.spentC) + ' 不退回；第 ' + p.cooldownUntil + ' 天后才能重新启动');
+    }
+  }
+  if (changed) capEmit('ipo');
+}
+function capIpoOverview() {
+  var st = capState(), p = capIpoNormalize(st);
+  return {
+    ipo: p, active: !!(p && CAP_IPO_ACTIVE.indexOf(p.stage) >= 0),
+    eligibilitySH: capIpoEligibility('SH'), eligibilityHK: capIpoEligibility('HK'),
+    sponsors: CAP_IPO_PARAMS.sponsors, rectifyDefs: CAP_IPO_PARAMS.rectify, docDefs: CAP_IPO_PARAMS.docs,
+    stances: CAP_IPO_PARAMS.stances, docsReadyPct: p ? capIpoDocsReadyPct(p) : 0,
+    passPct: p ? capIpoPassPct(p) : null, cashYuan: capCompanyCashYuan(),
+  };
+}
 
 /* ================= 界面（稿 §15）：资本市场页 =================
  * 顶部集团/个人账户切换（防下错单）+ 市场状态条 + 页签：市场总览 / 股票市场 /
@@ -1800,6 +2198,131 @@ function capRenderBankAssets(el, st) {
     '<tr><td>沪深300ETF（510300.SH）</td><td>最新价 ' + capPriceC(capNowPriceC(st, '510300.SH')) + ' 元 · 模拟行情</td><td>中</td></tr></table>' +
     '<div style="font-size:12px;color:var(--mut);margin-top:8px">集团证券账户的钱始终是公司的钱，盈亏记在公司账上，不进创始人个人账户。</div>';
 }
+/* ---- v2.31 上市筹备（ 一级市场页签内）：阶段进度与每步操作 ---- */
+var capUiIpoBoard = 'SH';
+function capRenderIpo(body, st, el, B, d) {
+  var ov = capIpoOverview(), p = ov.ipo;
+  var stages = ['辅导', '材料', '已申报', '问询', '定价'];
+  var stageIdx = p ? stages.indexOf(p.stage) : -1;
+  var h = '<h4>一级市场</h4>';
+  h += '<div style="font-size:12px;color:var(--mut);font-weight:700">行无疆餐饮管理有限公司尚未上市，公司股份不在市场上交易。' +
+    (p && p.stage === '定价完成' ? '发行价已经定好，募资尚未到账，不计入公司现金。' : '想上市，先把筹备一步步走完。') + '</div>';
+  h += '<div class="miniCard glass" style="margin-top:10px"><h4>上市筹备</h4>';
+  if (p) {
+    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">' + stages.map(function (s2, i) {
+      var done = p.stage === '定价完成' || i < stageIdx, cur = i === stageIdx;
+      return '<span style="padding:4px 10px;border-radius:99px;font-size:12px;font-weight:800;' +
+        (cur ? 'background:#c9a227;color:#1a1405' : done ? 'background:rgba(123,201,143,.25);color:#7BC98F' : 'background:rgba(255,255,255,.08);color:var(--mut)') + '">' + s2 + '</span>';
+    }).join('<span style="color:var(--mut)">→</span>') + '</div>';
+    h += '<div style="font-size:12.5px;line-height:1.8">' +
+      CAP_IPO_PARAMS.boards[p.board].name + ' · 辅导机构 ' + capEsc(p.sponsorName || '—') +
+      ' · 已花 ' + capMoneyC(p.spentC) + ' · 公司现金 ' + capMoneyC(ov.cashYuan * 100) +
+      (p.paused ? ' · <b style="color:#F5C86B">已暂停</b>' : '') + '</div>';
+    if (['已终止', '已撤回', '已否决'].indexOf(p.stage) >= 0)
+      h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800">上一轮筹备' + p.stage + '（' + capEsc(p.endReason || '') + '），花掉的 ' + capMoneyC(p.spentC) + ' 不退回。第 ' + p.cooldownUntil + ' 天后才能重新启动。</div>';
+    if (p.stage === '定价完成' && p.pricing)
+      h += '<div style="font-size:12.5px;line-height:1.8">发行价每股 <b>' + capPriceC(p.pricing.priceC) + ' 元</b>，拟发行 ' +
+        (p.pricing.newShares / 10000).toFixed(0) + ' 万股，预估募资 ' + capMoneyC(p.pricing.raiseEstC) +
+        '，扣承销保荐费后约 ' + capMoneyC(p.pricing.netRaiseEstC) + '。钱还没到账，公司现金不含这笔。</div>';
+  }
+  var btn = function (act, arg, label, dis) {
+    return '<button class="actBtn blue" data-ipoact="' + act + '" data-ipoarg="' + (arg || '') + '" style="min-height:44px"' + (dis ? ' disabled' : '') + '>' + label + '</button>';
+  };
+  if (!ov.active && !(p && p.stage === '定价完成')) {
+    var elg = capUiIpoBoard === 'HK' ? ov.eligibilityHK : ov.eligibilitySH;
+    h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">' +
+      '<button class="actBtn' + (capUiIpoBoard === 'SH' ? '' : ' blue') + '" data-ipoboard="SH" style="min-height:44px">A股主板</button>' +
+      '<button class="actBtn' + (capUiIpoBoard === 'HK' ? '' : ' blue') + '" data-ipoboard="HK" style="min-height:44px">港股主板</button></div>';
+    h += '<table class="tbl"><tr><th>门槛</th><th>要求</th><th>公司现状</th><th></th></tr>' + elg.checks.map(function (c) {
+      return '<tr><td>' + c.label + '</td><td>' + c.need + '</td><td>' + c.actual + '</td><td>' +
+        (c.ok ? '<span style="color:#7BC98F;font-weight:800">够了</span>' : '<span style="color:#FF9D9D;font-weight:800">' + c.gap + '</span>') + '</td></tr>';
+    }).join('') + '</table>';
+    h += '<h4 style="margin-top:12px">选辅导机构</h4>' + ov.sponsors.map(function (sp) {
+      var days = Math.round(sp.coachDays * CAP_IPO_PARAMS.boards[capUiIpoBoard].coachMult);
+      return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+        '<span style="flex:1;min-width:220px;font-size:12.5px"><b>' + sp.name + '</b> · 辅导费 ' + capMoneyC(sp.feeYuan * 100) +
+        '（签约先付四成）· 辅导期 ' + days + ' 天<br><small style="color:var(--mut)">' + sp.note + '</small></span>' +
+        btn('start', sp.id, '请' + sp.name + '辅导', !elg.ok) + '</div>';
+    }).join('');
+    if (!elg.ok) h += '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:6px">门槛还没够，先把上面差的补上，辅导机构请了也过不了。</div>';
+  } else if (ov.active) {
+    if (p.stage === '辅导') {
+      h += '<div style="font-size:12.5px">辅导期到第 ' + p.coachEndDay + ' 天（还差 ' + Math.max(0, p.coachEndDay - capDay()) + ' 天）。规范整改逐项处理：</div>';
+      h += p.rectify.map(function (r) {
+        var def = null; ov.rectifyDefs.forEach(function (x) { if (x.id === r.id) def = x; });
+        return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+          '<span style="flex:1;min-width:220px;font-size:12.5px"><b>' + def.name + '</b> · ' + capMoneyC(def.costYuan * 100) + ' · ' + def.days + ' 天<br><small style="color:var(--mut)">' + def.note + '</small></span>' +
+          (r.state === '待处理' ? btn('fix', r.id, '处理' + def.name) : '<span style="font-size:12px;font-weight:800;color:' + (r.state === '已完成' ? '#7BC98F' : '#F5C86B') + '">' + r.state + (r.state === '处理中' ? '，第 ' + r.readyDay + ' 天完成' : '') + '</span>') + '</div>';
+      }).join('');
+      h += '<div style="margin-top:10px">' + btn('coach', '', '辅导验收（付尾款 ' + capMoneyC((p.coachFeeYuan - p.coachPaidYuan) * 100) + '）') + '</div>';
+    } else if (p.stage === '材料') {
+      h += '<div style="font-size:12.5px">申报材料齐备度 <b>' + ov.docsReadyPct + '%</b>，逐项编制：</div>';
+      h += p.docs.map(function (r) {
+        var def = null; ov.docDefs.forEach(function (x) { if (x.id === r.id) def = x; });
+        return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+          '<span style="flex:1;min-width:220px;font-size:12.5px"><b>' + def.name + '</b> · ' + capMoneyC(def.costYuan * 100) + ' · ' + def.days + ' 天</span>' +
+          (r.state === '待准备' ? btn('doc', r.id, '编制' + def.name) : '<span style="font-size:12px;font-weight:800;color:' + (r.state === '已齐备' ? '#7BC98F' : '#F5C86B') + '">' + r.state + (r.state === '准备中' ? '，第 ' + r.readyDay + ' 天齐备' : '') + '</span>') + '</div>';
+      }).join('');
+      h += '<div style="margin-top:10px">' + btn('submit', '', '递交申报（费用 ' + capMoneyC(CAP_IPO_PARAMS.boards[p.board].submitFeeYuan * 100) + '）', ov.docsReadyPct < 100) + '</div>';
+    } else if (p.stage === '已申报') {
+      h += '<div style="font-size:12.5px">申报材料已递交，预计第 ' + p.acceptDay + ' 天受理，受理后会收到问询。</div>';
+    } else if (p.stage === '问询') {
+      var topic = CAP_IPO_PARAMS.inquiryTopics[(p.inquiryRound - 1) % CAP_IPO_PARAMS.inquiryTopics.length];
+      h += '<div style="font-size:12.5px;line-height:1.8">第 ' + p.inquiryRound + ' 轮问询：<b>' + topic + '</b><br>眼下过会把握约 ' + ov.passPct + '%。回复口径会影响把握，也会影响后面能定的发行价。</div>';
+      if (p.replyReadyDay) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800">回复已递上去，预计第 ' + p.replyReadyDay + ' 天有意见。</div>';
+      else h += ov.stances.map(function (s2) {
+        return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+          '<span style="flex:1;min-width:220px;font-size:12.5px"><b>' + s2.name + '</b> · ' + capMoneyC(s2.costYuan * 100) + ' · ' + s2.days + ' 天<br><small style="color:var(--mut)">' + s2.note + '</small></span>' +
+          btn('reply', s2.id, '按「' + s2.name + '」回复') + '</div>';
+      }).join('');
+    } else if (p.stage === '定价') {
+      var pr = capIpoPricing();
+      if (!pr.ok) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800">' + pr.reason + '</div>';
+      else {
+        h += '<div style="font-size:12.5px;line-height:1.8">审核已通过。发行价可以在 <b>' + capPriceC(pr.lowC) + '–' + capPriceC(pr.highC) + ' 元</b>之间定' +
+          '（' + pr.source + '；大盘' + pr.regime + '）。拟发行 ' + (pr.newShares / 10000).toFixed(0) + ' 万股，' +
+          '按区间预估募资 ' + capMoneyC(pr.raiseAtLowC) + '–' + capMoneyC(pr.raiseAtHighC) + '，定得越高募得越多。募资到账前不计入公司现金。</div>' +
+          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+          '<input id="capIpoPrice" type="number" step="0.01" min="' + capPriceC(pr.lowC) + '" max="' + capPriceC(pr.highC) + '" value="' + capPriceC(Math.round((pr.lowC + pr.highC) / 2)) + '" style="width:130px;min-height:44px;padding:0 10px;background:rgba(255,255,255,.08);color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 元/股 ' +
+          btn('price', '', '就按这个价发行') + '</div>';
+      }
+    }
+    h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
+      (p.paused ? btn('resume', '', '恢复筹备') : btn('pause', '', '暂停筹备')) +
+      btn('terminate', '', ['已申报', '问询', '定价'].indexOf(p.stage) >= 0 ? '撤回申报' : '终止筹备') +
+      '<span style="font-size:12px;color:var(--mut);align-self:center">停下来已花的钱不退回，之后一段时间不能重新启动。</span></div>';
+  }
+  if (p && p.log.length) h += '<h4 style="margin-top:12px">筹备记事</h4>' + p.log.slice(-8).reverse().map(function (l) {
+    return '<div style="font-size:12px;padding:3px 0">' + (typeof fmtDateShort === 'function' ? fmtDateShort(l.day) : ('第' + l.day + '天')) + ' · ' + capEsc(l.text) + '</div>';
+  }).join('');
+  h += '<div id="capIpoMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  body.innerHTML = h;
+  body.querySelectorAll('[data-ipoboard]').forEach(function (b) {
+    b.addEventListener('click', function () { capUiIpoBoard = b.dataset.ipoboard; capCapitalHome(el, B, d); });
+  });
+  body.querySelectorAll('[data-ipoact]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.ipoact, arg = b.dataset.ipoarg, r = null;
+      if (act === 'start') r = capIpoStart(capUiIpoBoard, arg);
+      else if (act === 'fix') r = capIpoFixRectify(arg);
+      else if (act === 'coach') r = capIpoCompleteCoach();
+      else if (act === 'doc') r = capIpoPrepareDoc(arg);
+      else if (act === 'submit') r = capIpoSubmit();
+      else if (act === 'reply') r = capIpoReply(arg);
+      else if (act === 'price') { var inp = body.querySelector('#capIpoPrice'); r = capIpoSetPrice(Math.round(parseFloat((inp && inp.value) || '0') * 100)); }
+      else if (act === 'pause') r = capIpoPause();
+      else if (act === 'resume') r = capIpoResume();
+      else if (act === 'terminate') r = capIpoTerminate();
+      if (r && !r.ok) {
+        var msg = body.querySelector('#capIpoMsg');
+        if (msg) { msg.textContent = r.reason || '这一步没走成'; msg.style.color = '#FF9D9D'; }
+        if (typeof toastMsg === 'function') toastMsg(r.reason || '这一步没走成');
+        return;
+      }
+      capCapitalHome(el, B, d);
+    });
+  });
+}
 function capCapitalHome(el, B, d) {
   if (!el) return;
   var st = capState();
@@ -1865,7 +2388,7 @@ function capCapitalHome(el, B, d) {
   } else if (capUiTab === 'derivatives') {
     body.innerHTML = '<h4>衍生品市场</h4><div style="font-size:12px;color:var(--mut)">沪深300ETF 期权尚未对公司与个人开放交易权限，暂无可交易合约。</div>';
   } else if (capUiTab === 'primary') {
-    body.innerHTML = '<h4>一级市场</h4><div style="font-size:12px;color:var(--mut)">近期没有新股发行安排。行无疆餐饮管理有限公司尚未上市，公司股份不在市场上交易。</div>';
+    capRenderIpo(body, st, el, B, d); // v2.31：上市筹备区块
   } else if (capUiTab === 'bankassets') {
     capRenderBankAssets(body, st);
   }

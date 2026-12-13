@@ -560,3 +560,476 @@ function valCollectNow() {
   }
   return got;
 }
+
+/* ================= v2.31 预算与资金池（财务深水区） =================
+ * 状态挂 GAME.state.valuation.finBudget（随存档整仓进出，格式不变）；
+ * 未下达预算、未动资金池时不种子、不改任何经营数字。钱只走
+ * GAME.mut.money.spend/earn；预算基线只读现有账目（finLedgerMonths /
+ * SIM 税务累积 / 门店现时经营），理财收益读银行当日报价。 */
+var FINB_PARAMS = {
+  tiers: { conservative: { name: '保守', revBp: 9500, laborBp: 10000 }, steady: { name: '稳健', revBp: 10000, laborBp: 10000 }, enterprising: { name: '进取', revBp: 11000, laborBp: 10300 } },
+  scaleMinBp: 8000, scaleMaxBp: 13000,
+  seasonBp: [9200, 8800, 10000, 10200, 10500, 10000, 9800, 9900, 10300, 10600, 10200, 10500], // 1–12 月营收季节系数（春节低、节假高），下达时归一
+  rollBlendBp: 5000,          // 滚动修正：完成率影响权重 50%，其余保留原预算
+  rollFactorMinBp: 7000, rollFactorMaxBp: 13000,
+  ticketFallbackC: 3300,      // 客单价兜底 ¥33（sim.js AVG_TICKET 同值，SIM 在场时读它）
+  foodRateBp: 3800, utilRateBp: 600, // 门店兜底基线的食材/水电率（sim.js 结算同值）
+  poolSeed: [ // 资金池账户种子：占现金比例与安全垫（元）
+    { id: 'main', name: '基本户', shareBp: 5000, safety: 80000 },
+    { id: 'store', name: '门店收款户', shareBp: 2500, safety: 30000 },
+    { id: 'payroll', name: '工资社保户', shareBp: 1500, safety: 50000 },
+    { id: 'tax', name: '税费户', shareBp: 1000, safety: 20000 },
+  ],
+  wealthTerms: [30, 90, 180, 365],
+  wealthTenorAdjBp: { 30: -30, 90: -15, 180: 0, 365: 20 }, // 相对银行理财报价的期限加减
+  wealthBaseFallbackBp: 195,  // 银行未就绪时的理财年化兜底（与银行理财基准同值）
+  demandFallbackBp: 15,       // 提前赎回活期计息兜底
+  wealthMin: 10000,           // 理财起购（元）
+  earlyFeeBp: 30,             // 提前赎回费用：本金 0.30%
+  ledgerCap: 200,
+};
+function _finbDay() { return _valNowDay(); }
+function _finbCash() { try { return GAME.state.money.cash || 0; } catch (e) { return 0; } }
+function _finbTicketC() {
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.AVG_TICKET > 0) return Math.round(SIM.AVG_TICKET * 100); } catch (e) {}
+  return FINB_PARAMS.ticketFallbackC;
+}
+function _finbYmAdd(ym, n) {
+  var p = String(ym).split('-'); var t = (+p[0]) * 12 + (+p[1] - 1) + n;
+  return Math.floor(t / 12) + '-' + String(t % 12 + 1).padStart(2, '0');
+}
+/* 状态懒种子 + 旧档补齐：只在玩家打开/操作本页时调用。 */
+function finBudgetState() {
+  var st = vstate();
+  var fb = st.finBudget;
+  if (!fb || typeof fb !== 'object') fb = st.finBudget = { budget: null, pool: null, actuals: {}, seq: 0, _lastTickDay: -1, _lastCollectDay: -1 };
+  if (!fb.actuals || typeof fb.actuals !== 'object') fb.actuals = {};
+  if (typeof fb.seq !== 'number') fb.seq = 0;
+  if (typeof fb._lastTickDay !== 'number') fb._lastTickDay = -1;
+  if (typeof fb._lastCollectDay !== 'number') fb._lastCollectDay = -1;
+  if (fb.budget && !Array.isArray(fb.budget.months)) fb.budget = null;
+  if (fb.pool) {
+    if (!Array.isArray(fb.pool.accounts)) fb.pool.accounts = [];
+    if (!Array.isArray(fb.pool.wealth)) fb.pool.wealth = [];
+    if (!Array.isArray(fb.pool.ledger)) fb.pool.ledger = [];
+  }
+  return fb;
+}
+function _finbRaw() { try { var v = GAME.state.valuation; return (v && v.finBudget) || null; } catch (e) { return null; } }
+
+/* ---- 预算基线：近月真实账目月均（分）；无账目时按门店现时经营估 ---- */
+function finBudgetBaseline() {
+  var day = _finbDay(), curYm = _valYmOf(day), year = +curYm.split('-')[0];
+  var rows = [];
+  try {
+    if (typeof finLedgerMonths === 'function') {
+      rows = finLedgerMonths(year - 1, curYm).concat(finLedgerMonths(year, curYm))
+        .filter(function (r) { return r && r.revC > 0 && r.foodC != null; });
+    }
+  } catch (e) { rows = []; }
+  if (rows.length) {
+    var take = rows.slice(-3), g = { revC: 0, foodC: 0, laborC: 0, rentC: 0, utilC: 0, otherC: 0, taxC: 0 };
+    take.forEach(function (r) {
+      var f = 30 / Math.max(1, Math.min(30, r.days || 30));
+      ['revC', 'foodC', 'laborC', 'rentC', 'utilC', 'otherC', 'taxC'].forEach(function (k) { g[k] += (r[k] || 0) * f; });
+    });
+    var n = take.length, out = { source: '按最近 ' + n + ' 个月账目平均', months: n };
+    ['revC', 'foodC', 'laborC', 'rentC', 'utilC', 'otherC', 'taxC'].forEach(function (k) { out[k] = Math.round(g[k] / n); });
+    out.netC = out.revC - out.foodC - out.laborC - out.rentC - out.utilC - out.otherC - out.taxC;
+    return out;
+  }
+  try { /* SIM 税务当期累积（元）折整月 */
+    var am = (typeof SIM !== 'undefined' && SIM && SIM.tax) ? SIM.tax.accruedMonth : null;
+    if (am && am.days > 0 && am.rev > 0) {
+      var f2 = 30 / Math.max(1, Math.min(30, am.days));
+      var b2 = { source: '按本月已结算账目折算', months: 1, revC: Math.round(am.rev * 100 * f2), foodC: Math.round(am.food * 100 * f2), laborC: Math.round(am.labor * 100 * f2), rentC: Math.round(am.rent * 100 * f2), utilC: Math.round(am.util * 100 * f2), otherC: 0, taxC: 0 };
+      try { if (typeof SIM.calcTax === 'function') b2.taxC = Math.round((SIM.calcTax({ rev: am.rev, food: am.food, rent: am.rent, labor: am.labor, util: am.util, periodType: 'month', carryoverCredit: 0 }).totalTax || 0) * 100 * f2); } catch (e) {}
+      b2.netC = b2.revC - b2.foodC - b2.laborC - b2.rentC - b2.utilC - b2.otherC - b2.taxC;
+      return b2;
+    }
+  } catch (e) {}
+  var stores = [], total = 0;
+  try { stores = (GAME.state.stores && GAME.state.stores.list) || []; total = (GAME.state.stores && GAME.state.stores.total) || stores.length; } catch (e) {}
+  var dailyRev = 0, rentM = 0, laborM = 0;
+  stores.forEach(function (s) {
+    if (!s) return;
+    dailyRev += (s.revenue || 0);
+    rentM += (s.area || 200) * 120;
+    laborM += (s.staff || 10) * 150 * 30;
+  });
+  var scale = stores.length ? Math.max(1, total / stores.length) : 1;
+  var revC = Math.round(dailyRev * 30 * scale * 100);
+  var b3 = { source: '按门店现时经营估算', months: 0, revC: revC, foodC: Math.round(revC * FINB_PARAMS.foodRateBp / 10000), laborC: Math.round(laborM * scale * 100), rentC: Math.round(rentM * scale * 100), utilC: Math.round(revC * FINB_PARAMS.utilRateBp / 10000), otherC: 0, taxC: 0 };
+  b3.netC = b3.revC - b3.foodC - b3.laborC - b3.rentC - b3.utilC;
+  return b3;
+}
+/* ---- 下达年度预算：自本月起 12 个月；档位或自定义比例 ---- */
+function finBudgetIssue(tierOrScale) {
+  var fb = finBudgetState();
+  var tierKey = 'steady', scaleBp = null;
+  if (typeof tierOrScale === 'number' && isFinite(tierOrScale)) { scaleBp = Math.round(tierOrScale <= 2 ? tierOrScale * 10000 : tierOrScale); tierKey = 'custom'; }
+  else if (tierOrScale && FINB_PARAMS.tiers[tierOrScale]) tierKey = tierOrScale;
+  var tier = FINB_PARAMS.tiers[tierKey] || { name: '自定义', revBp: scaleBp, laborBp: 10000 };
+  var revBp = _valClamp(scaleBp != null ? scaleBp : tier.revBp, FINB_PARAMS.scaleMinBp, FINB_PARAMS.scaleMaxBp);
+  var base = finBudgetBaseline();
+  if (!(base.revC > 0)) return { ok: false, reason: '眼下还没有可用的经营账目，先营业一段时间再下达预算' };
+  var seasonAvg = FINB_PARAMS.seasonBp.reduce(function (a, b) { return a + b; }, 0) / 12;
+  var curYm = _valYmOf(_finbDay()), ticketC = _finbTicketC(), months = [];
+  for (var i = 0; i < 12; i++) {
+    var ym = _finbYmAdd(curYm, i), mIdx = +ym.split('-')[1] - 1;
+    var sf = FINB_PARAMS.seasonBp[mIdx] / seasonAvg;
+    var revC = Math.round(base.revC * revBp / 10000 * sf);
+    var foodC = Math.round(base.foodC * revC / base.revC);
+    var utilC = Math.round(base.utilC * revC / base.revC);
+    var otherC = Math.round(base.otherC * revC / base.revC);
+    var laborC = Math.round(base.laborC * (tier.laborBp || 10000) / 10000);
+    var rentC = base.rentC;
+    var taxC = Math.max(0, Math.round(base.taxC * revBp / 10000 * sf));
+    months.push({ ym: ym, revC: revC, foodC: foodC, laborC: laborC, rentC: rentC, utilC: utilC, otherC: otherC, taxC: taxC, netC: revC - foodC - laborC - rentC - utilC - otherC - taxC, orders: Math.round(revC / ticketC), ticketC: ticketC, forecast: null });
+  }
+  var tot = months.reduce(function (a, m) { a.revC += m.revC; a.netC += m.netC; a.costC += m.revC - m.netC; return a; }, { revC: 0, netC: 0, costC: 0 });
+  fb.budget = { tier: tierKey, tierName: tier.name, revBp: revBp, issuedDay: _finbDay(), startYm: curYm, baseline: base, months: months, totalRevC: tot.revC, totalCostC: tot.costC, totalNetC: tot.netC, rolledDay: null };
+  return { ok: true, budget: fb.budget };
+}
+/* ---- 实际数：优先日结采集，其次总账拼月行 ---- */
+function finBudgetCollectDay(day) {
+  var fb = _finbRaw(); if (!fb || !fb.budget) return false;
+  var ls = null;
+  try { if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle && Array.isArray(SIM.lastSettle.perStore)) ls = SIM.lastSettle; } catch (e) {}
+  if (!ls || typeof ls.day !== 'number' || ls.day <= (fb._lastCollectDay || -1)) return false;
+  if (day != null && ls.day > day) return false;
+  var ym = _valYmOf(ls.day);
+  var a = fb.actuals[ym] || (fb.actuals[ym] = { ym: ym, days: 0, orders: 0, revC: 0, foodC: 0, laborC: 0, rentC: 0, utilC: 0, otherC: 0, taxC: 0 });
+  ls.perStore.forEach(function (r) {
+    if (!r) return;
+    a.revC += r.revC || 0; a.foodC += r.foodC || 0; a.rentC += r.rentC || 0; a.laborC += r.laborC || 0;
+  });
+  a.orders += ls.orders || 0;
+  a.utilC = Math.round(a.revC * FINB_PARAMS.utilRateBp / 10000);
+  a.days++; fb._lastCollectDay = ls.day;
+  return true;
+}
+function finBudgetActual(ym) {
+  var fb = finBudgetState();
+  var a = fb.actuals[ym];
+  if (a && a.days > 0) {
+    var netC = a.revC - a.foodC - a.laborC - a.rentC - a.utilC - (a.otherC || 0) - (a.taxC || 0);
+    return { ym: ym, days: a.days, orders: a.orders || 0, revC: a.revC, foodC: a.foodC, laborC: a.laborC, rentC: a.rentC, utilC: a.utilC, otherC: a.otherC || 0, taxC: a.taxC || 0, netC: netC, source: '日结账目' };
+  }
+  try {
+    if (typeof finLedgerMonths === 'function') {
+      var year = +String(ym).split('-')[0], curYm = _valYmOf(_finbDay());
+      var rows = finLedgerMonths(year, curYm);
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r.ym === ym && r.revC > 0 && r.foodC != null) return { ym: ym, days: r.days || 0, orders: 0, revC: r.revC, foodC: r.foodC, laborC: r.laborC, rentC: r.rentC, utilC: r.utilC, otherC: r.otherC, taxC: r.taxC, netC: r.revC - r.foodC - r.laborC - r.rentC - r.utilC - r.otherC - r.taxC, source: '月度账目' };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+/* ---- 偏差归因：各行之和逐分等于利润偏差 ---- */
+function finBudgetVariance(ym) {
+  var fb = finBudgetState();
+  if (!fb.budget) return { ok: false, reason: '还没有下达预算' };
+  ym = ym || _valYmOf(_finbDay());
+  var bm = null;
+  fb.budget.months.forEach(function (m) { if (m.ym === ym) bm = m; });
+  if (!bm) return { ok: false, reason: ym + ' 不在预算期里' };
+  var act = finBudgetActual(ym);
+  if (!act) return { ok: false, reason: _valYmLabel(ym) + ' 还没有实际账目', budget: bm };
+  var revVarC = act.revC - bm.revC;
+  var trafficC, ticketC2;
+  if (act.orders > 0) {
+    trafficC = Math.round((act.orders - bm.orders) * bm.ticketC);
+    ticketC2 = revVarC - trafficC;
+  } else { trafficC = revVarC; ticketC2 = 0; }
+  var rows = [
+    { key: 'traffic', label: '客流', amtC: trafficC },
+    { key: 'ticket', label: '客单', amtC: ticketC2 },
+    { key: 'food', label: '食材', amtC: -(act.foodC - bm.foodC) },
+    { key: 'labor', label: '人工', amtC: -(act.laborC - bm.laborC) },
+    { key: 'rent', label: '租金', amtC: -(act.rentC - bm.rentC) },
+    { key: 'util', label: '水电燃气', amtC: -(act.utilC - bm.utilC) },
+    { key: 'other', label: '其他运营', amtC: -(act.otherC - bm.otherC) },
+    { key: 'tax', label: '税费', amtC: -(act.taxC - bm.taxC) },
+  ];
+  var profitVarC = act.netC - bm.netC;
+  var sumC = rows.reduce(function (n, r) { return n + r.amtC; }, 0);
+  return { ok: true, ym: ym, budget: bm, actual: act, revVarC: revVarC, profitVarC: profitVarC, rows: rows, reconciled: sumC === profitVarC, completionBp: bm.revC ? Math.round(act.revC / bm.revC * 10000) : null };
+}
+/* ---- 滚动预测：按已过月份完成率修正剩余月份 ---- */
+function finBudgetRolling() {
+  var fb = finBudgetState();
+  if (!fb.budget) return { ok: false, reason: '还没有下达预算' };
+  var curYm = _valYmOf(_finbDay());
+  var actRev = 0, budRev = 0, elapsed = 0;
+  fb.budget.months.forEach(function (m) {
+    if (m.ym < curYm) { var a = finBudgetActual(m.ym); if (a) { actRev += a.revC; budRev += m.revC; elapsed++; } }
+  });
+  var rateBp = budRev > 0 ? Math.round(actRev / budRev * 10000) : 10000;
+  var factorBp = _valClamp(10000 + Math.round((rateBp - 10000) * FINB_PARAMS.rollBlendBp / 10000), FINB_PARAMS.rollFactorMinBp, FINB_PARAMS.rollFactorMaxBp);
+  var fcRev = 0, fcNet = 0, doneRev = 0, doneNet = 0;
+  fb.budget.months.forEach(function (m) {
+    if (m.ym < curYm) {
+      var a = finBudgetActual(m.ym);
+      m.forecast = null;
+      doneRev += a ? a.revC : m.revC; doneNet += a ? a.netC : m.netC;
+    } else {
+      var revC = Math.round(m.revC * factorBp / 10000);
+      var foodC = m.revC ? Math.round(m.foodC * revC / m.revC) : m.foodC;
+      var utilC = m.revC ? Math.round(m.utilC * revC / m.revC) : m.utilC;
+      var otherC = m.revC ? Math.round(m.otherC * revC / m.revC) : m.otherC;
+      var taxC = Math.max(0, Math.round(m.taxC * factorBp / 10000));
+      m.forecast = { revC: revC, foodC: foodC, laborC: m.laborC, rentC: m.rentC, utilC: utilC, otherC: otherC, taxC: taxC, netC: revC - foodC - m.laborC - m.rentC - utilC - otherC - taxC };
+      fcRev += revC; fcNet += m.forecast.netC;
+    }
+  });
+  fb.budget.rolledDay = _finbDay();
+  fb.budget.completionBp = rateBp; fb.budget.rollFactorBp = factorBp;
+  return { ok: true, elapsedMonths: elapsed, completionBp: rateBp, factorBp: factorBp, forecastRevC: doneRev + fcRev, forecastNetC: doneNet + fcNet, budget: fb.budget };
+}
+
+/* ---- 资金池：账户余额之和恒等于现金，经营进出记在基本户 ---- */
+function _finbPoolSeed() {
+  var fb = finBudgetState();
+  if (fb.pool && fb.pool.accounts.length) return fb.pool;
+  var cash = Math.max(0, _finbCash());
+  var mainBankName = '';
+  try { if (typeof bankStateData === 'function' && typeof bankById === 'function') { var bs = bankStateData(); var prof = bankById(bs.mainBankId); if (prof) mainBankName = prof.name; } } catch (e) {}
+  var accounts = [], allocated = 0;
+  FINB_PARAMS.poolSeed.forEach(function (s, i) {
+    var bal = i === 0 ? 0 : Math.round(cash * s.shareBp / 10000);
+    allocated += bal;
+    accounts.push({ id: s.id, name: s.name, bankName: i === 0 ? mainBankName : '', balance: bal, safety: s.safety });
+  });
+  accounts[0].balance = cash - allocated;
+  fb.pool = { accounts: accounts, wealth: [], ledger: [], seededDay: _finbDay() };
+  return fb.pool;
+}
+function _finbPoolSync() {
+  var pool = _finbPoolSeed();
+  var sum = pool.accounts.reduce(function (n, a) { return n + a.balance; }, 0);
+  var delta = _finbCash() - sum;
+  if (delta !== 0) pool.accounts[0].balance += delta;
+  return pool;
+}
+function _finbPoolLog(pool, text, amount) {
+  pool.ledger.push({ day: _finbDay(), text: text, amount: amount || 0 });
+  if (pool.ledger.length > FINB_PARAMS.ledgerCap) pool.ledger.splice(0, pool.ledger.length - FINB_PARAMS.ledgerCap);
+}
+function finPoolOverview() {
+  var pool = _finbPoolSync();
+  var idle = 0;
+  pool.accounts.forEach(function (a) { a.idle = a.id === 'main' ? Math.max(0, a.balance - a.safety) : Math.max(0, a.balance - a.safety); if (a.id !== 'main') idle += a.idle; });
+  var wealthActive = pool.wealth.filter(function (w) { return w.status === '持有中'; });
+  return { accounts: pool.accounts, cash: _finbCash(), collectable: idle, wealth: pool.wealth, wealthPrincipal: wealthActive.reduce(function (n, w) { return n + w.principal; }, 0), ledger: pool.ledger.slice(-8).reverse() };
+}
+function finPoolSetSafety(id, amount) {
+  var pool = _finbPoolSync(), acct = null;
+  pool.accounts.forEach(function (a) { if (a.id === id) acct = a; });
+  if (!acct) return { ok: false, reason: '没有这个账户' };
+  amount = Math.round(+amount || 0);
+  if (amount < 0) return { ok: false, reason: '安全垫不能为负数' };
+  acct.safety = amount;
+  return { ok: true, account: acct };
+}
+function finPoolCollect() {
+  var pool = _finbPoolSync(), main = pool.accounts[0], moved = 0, lines = [];
+  pool.accounts.forEach(function (a) {
+    if (a.id === 'main') return;
+    var idle = Math.max(0, a.balance - a.safety);
+    if (idle > 0) { a.balance -= idle; main.balance += idle; moved += idle; lines.push({ id: a.id, name: a.name, amount: idle }); }
+  });
+  if (moved > 0) _finbPoolLog(pool, '归集闲置资金到基本户', moved);
+  return { ok: true, moved: moved, lines: lines, mainBalance: main.balance };
+}
+function finPoolAllocate(id, amount) { /* 基本户下拨到专户 */
+  var pool = _finbPoolSync(), main = pool.accounts[0], acct = null;
+  pool.accounts.forEach(function (a) { if (a.id === id) acct = a; });
+  amount = Math.round(+amount || 0);
+  if (!acct || acct.id === 'main') return { ok: false, reason: '没有这个账户' };
+  if (amount <= 0) return { ok: false, reason: '金额不正确' };
+  if (main.balance - amount < main.safety) return { ok: false, reason: '基本户要留足安全垫 ' + _valMoneyC(main.safety * 100) + '，下拨不了这么多' };
+  main.balance -= amount; acct.balance += amount;
+  _finbPoolLog(pool, '基本户下拨到' + acct.name, amount);
+  return { ok: true, account: acct, mainBalance: main.balance };
+}
+
+/* ---- 理财：收益读银行当日报价，买入/到期/赎回真入账 ---- */
+function finWealthQuote(bankId, termDays) {
+  termDays = FINB_PARAMS.wealthTerms.indexOf(+termDays) >= 0 ? +termDays : 90;
+  var rateBp = FINB_PARAMS.wealthBaseFallbackBp, demandBp = FINB_PARAMS.demandFallbackBp, bankName = '', source = '按公司资金安排的参考收益';
+  try {
+    if (typeof bankStateData === 'function' && typeof bankQuoteOf === 'function') {
+      var bs = bankStateData();
+      bankId = bankId || bs.mainBankId;
+      var q = bankQuoteOf(bankId);
+      if (q && q.wealth > 0) { rateBp = Math.round(q.wealth * 10000); demandBp = Math.round((q.depDemand || 0) * 10000) || demandBp; source = '按银行今日报价'; }
+      if (typeof bankById === 'function') { var prof = bankById(bankId); if (prof) bankName = prof.name; }
+    }
+  } catch (e) {}
+  rateBp = Math.max(10, rateBp + (FINB_PARAMS.wealthTenorAdjBp[termDays] || 0));
+  return { bankId: bankId || null, bankName: bankName, termDays: termDays, rateBp: rateBp, rate: rateBp / 10000, demandBp: demandBp, source: source };
+}
+function finWealthBuy(amount, termDays, bankId) {
+  var fb = finBudgetState(), pool = _finbPoolSync(), main = pool.accounts[0];
+  amount = Math.round(+amount || 0);
+  if (amount < FINB_PARAMS.wealthMin) return { ok: false, reason: '理财起购 ' + _valMoneyC(FINB_PARAMS.wealthMin * 100) };
+  if (amount > _finbCash()) return { ok: false, reason: '可用现金不足' };
+  if (main.balance - amount < main.safety) return { ok: false, reason: '基本户要留足安全垫 ' + _valMoneyC(main.safety * 100) + '，先归集闲置资金或少买一点' };
+  var q = finWealthQuote(bankId, termDays);
+  var paid = false;
+  try { paid = GAME.mut.money.spend(amount, '买入理财'); } catch (e) { paid = false; }
+  if (!paid) return { ok: false, reason: '可用现金不足' };
+  main.balance -= amount;
+  fb.seq++;
+  var day = _finbDay();
+  var w = { id: 'wealth-' + fb.seq, bankId: q.bankId, bankName: q.bankName, principal: amount, rateBp: q.rateBp, demandBp: q.demandBp, termDays: q.termDays, startDay: day, maturityDay: day + q.termDays, status: '持有中', interestPaid: null, feePaid: null };
+  pool.wealth.push(w);
+  _finbPoolLog(pool, '买入理财 ' + q.termDays + ' 天', -amount);
+  return { ok: true, wealth: w, expectedInterest: Math.round(amount * q.rate * q.termDays / 365) };
+}
+function _finbWealthSettle(w, day, matured) {
+  var pool = _finbPoolSync(), main = pool.accounts[0];
+  var held = Math.max(0, Math.min(day, w.maturityDay) - w.startDay);
+  var interest, fee = 0;
+  if (matured) interest = Math.round(w.principal * w.rateBp / 10000 * w.termDays / 365);
+  else { interest = Math.round(w.principal * (w.demandBp || FINB_PARAMS.demandFallbackBp) / 10000 * held / 365); fee = Math.round(w.principal * FINB_PARAMS.earlyFeeBp / 10000); }
+  var total = w.principal + interest - fee;
+  var earned = false;
+  try { earned = GAME.mut.money.earn(total, matured ? '理财到期入账' : '理财提前赎回'); } catch (e) { earned = false; }
+  if (!earned) return { ok: false, reason: '入账失败' };
+  main.balance += total;
+  w.status = matured ? '已到期' : '已赎回'; w.closedDay = day; w.interestPaid = interest; w.feePaid = fee;
+  _finbPoolLog(pool, matured ? '理财到期，本息入基本户' : '理财提前赎回入基本户', total);
+  try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', matured ? '一笔理财到期，本息 ' + _valMoneyC(total * 100) + ' 已入基本户' : '一笔理财提前赎回，' + _valMoneyC(total * 100) + ' 已入基本户', '财务'); } catch (e) {}
+  return { ok: true, principal: w.principal, interest: interest, fee: fee, total: total, matured: matured, heldDays: held };
+}
+function finWealthRedeem(id) {
+  var pool = _finbPoolSync(), w = null;
+  pool.wealth.forEach(function (x) { if (x.id === id) w = x; });
+  if (!w || w.status !== '持有中') return { ok: false, reason: '这笔理财不存在或已结清' };
+  return _finbWealthSettle(w, _finbDay(), _finbDay() >= w.maturityDay);
+}
+/* ---- 日推进：采集日结、理财到期、跨月滚动（未启用时零动作） ---- */
+function finBudgetDayTick(day) {
+  var fb = _finbRaw(); if (!fb) return false;
+  day = (typeof day === 'number') ? day : _finbDay();
+  if (day <= (fb._lastTickDay || -1)) return false;
+  var prevYm = fb._lastTickDay > 0 ? _valYmOf(fb._lastTickDay) : null;
+  fb._lastTickDay = day;
+  try { finBudgetCollectDay(day); } catch (e) {}
+  if (fb.pool && Array.isArray(fb.pool.wealth)) {
+    fb.pool.wealth.slice().forEach(function (w) {
+      if (w && w.status === '持有中' && day >= w.maturityDay) { try { _finbWealthSettle(w, day, true); } catch (e) {} }
+    });
+  }
+  if (fb.budget && prevYm && prevYm !== _valYmOf(day)) { try { finBudgetRolling(); } catch (e) {} }
+  return true;
+}
+
+/* ---- 界面：财务管理中心「三级财务核算」页下方的预算与资金池 ---- */
+function _finbSignedC(c) { return (c > 0 ? '+' : c < 0 ? '−' : '') + _valMoneyC(Math.abs(c)); }
+function finBudgetHTML() {
+  var fb = finBudgetState(), ov = finPoolOverview(), curYm = _valYmOf(_finbDay());
+  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>预算与资金池</h4>';
+  if (!fb.budget) {
+    var base = finBudgetBaseline();
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">还没有下达预算。' + _valEsc(base.source) + '，月均营收约 ' + _valMoneyC(base.revC) + '、月均利润约 ' + _valMoneyC(base.netC) + '。选一档下达，往后每月对照账目看差在哪。</div>';
+  } else {
+    var b = fb.budget;
+    h += '<div class="kvR"><span>' + _valYmLabel(b.startYm) + '起 12 个月 · ' + _valEsc(b.tierName) + '档（' + _valEsc(b.baseline.source) + '）</span><b>营收目标 ' + _valMoneyC(b.totalRevC) + ' · 利润目标 ' + _valMoneyC(b.totalNetC) + '</b></div>';
+    if (b.rolledDay) h += '<div class="kvR"><span>已过月份完成率 ' + _valPctBp(b.completionBp) + '，全年预计</span><b>营收 ' + _valMoneyC(b.months.reduce(function (n, m) { var a = m.ym < curYm ? finBudgetActual(m.ym) : null; return n + (a ? a.revC : (m.forecast ? m.forecast.revC : m.revC)); }, 0)) + '</b></div>';
+    h += '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>月份</th><th>营收目标</th><th>成本目标</th><th>利润目标</th><th>实际营收</th><th>预计营收</th></tr></thead><tbody>' +
+      b.months.map(function (m) { var a = finBudgetActual(m.ym); return '<tr><td>' + _valYmLabel(m.ym) + '</td><td>' + _valMoneyC(m.revC) + '</td><td>' + _valMoneyC(m.revC - m.netC) + '</td><td>' + _valMoneyC(m.netC) + '</td><td>' + (a ? _valMoneyC(a.revC) : '—') + '</td><td>' + (m.forecast ? _valMoneyC(m.forecast.revC) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    var v = finBudgetVariance(curYm);
+    if (v.ok) {
+      h += '<h4 style="margin-top:12px">' + _valYmLabel(curYm) + '差在哪</h4>' +
+        '<div class="kvR"><span>营收比目标 ' + _finbSignedC(v.revVarC) + '（完成率 ' + _valPctBp(v.completionBp) + '）</span><b>利润比目标 ' + _finbSignedC(v.profitVarC) + '</b></div>' +
+        v.rows.map(function (r) { return '<div class="kvR"><span>' + r.label + '</span><b style="color:' + (r.amtC >= 0 ? '#7BC98F' : '#FF9D9D') + '">' + _finbSignedC(r.amtC) + '</b></div>'; }).join('');
+    } else h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:8px">' + _valEsc(v.reason) + '，有了账目这里会逐项对。</div>';
+  }
+  h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center">' +
+    '<button class="actBtn blue" data-fb-issue="conservative">下达保守档</button>' +
+    '<button class="actBtn" data-fb-issue="steady">下达稳健档</button>' +
+    '<button class="actBtn blue" data-fb-issue="enterprising">下达进取档</button>' +
+    '<input id="fbScale" type="number" min="80" max="130" placeholder="自定比例 %" style="width:110px">' +
+    '<button class="actBtn blue" data-fb-issue-custom="1">按比例下达</button>' +
+    (fb.budget ? '<button class="actBtn blue" data-fb-roll="1">按完成率修正预计</button>' : '') + '</div>';
+  h += '<h4 style="margin-top:14px">各账户的钱</h4>' +
+    ov.accounts.map(function (a) {
+      return '<div class="kvR"><span>' + _valEsc(a.name) + (a.bankName ? '（' + _valEsc(a.bankName) + '）' : '') + '<br><small style="color:var(--mut)">留足 ' + _valMoneyC(a.safety * 100) + (a.id !== 'main' && a.idle > 0 ? ' · 闲置 ' + _valMoneyC(a.idle * 100) : '') + '</small></span><b>' + _valMoneyC(a.balance * 100) + '</b>' +
+        '<input type="number" min="0" value="' + a.safety + '" data-fb-safety="' + a.id + '" style="width:96px" title="安全垫（元）"></div>';
+    }).join('') +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" data-fb-collect="1">归集闲置资金到基本户' + (ov.collectable > 0 ? '（' + _valMoneyC(ov.collectable * 100) + '）' : '') + '</button>' +
+    '<button class="actBtn blue" data-fb-safety-save="1">保存各户安全垫</button></div>';
+  var q90 = finWealthQuote(null, 90);
+  h += '<h4 style="margin-top:14px">闲钱理财</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + (q90.bankName ? _valEsc(q90.bankName) + ' · ' : '') + _valEsc(q90.source) + '，90 天年化约 ' + _valPctBp(q90.rateBp) + '。提前赎回按活期计息，再扣本金 0.30%。</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
+    '<input id="fbWealthAmt" type="number" min="' + FINB_PARAMS.wealthMin + '" step="10000" placeholder="金额（元）" style="width:130px">' +
+    '<select id="fbWealthTerm">' + FINB_PARAMS.wealthTerms.map(function (t) { var q = finWealthQuote(null, t); return '<option value="' + t + '"' + (t === 90 ? ' selected' : '') + '>' + t + ' 天 · 年化 ' + _valPctBp(q.rateBp) + '</option>'; }).join('') + '</select>' +
+    '<button class="actBtn" data-fb-buy="1">买入理财</button></div>' +
+    (ov.wealth.length ? ov.wealth.slice().reverse().map(function (w) {
+      return '<div class="kvR"><span>' + _valEsc(w.bankName || '理财') + ' ' + w.termDays + ' 天 · 年化 ' + _valPctBp(w.rateBp) + '<br><small style="color:var(--mut)">' + (w.status === '持有中' ? ('到期日 第 ' + w.maturityDay + ' 天') : (w.status + ' · 利息 ' + _valMoneyC((w.interestPaid || 0) * 100) + (w.feePaid ? ' · 扣费 ' + _valMoneyC(w.feePaid * 100) : ''))) + '</small></span><b>' + _valMoneyC(w.principal * 100) + '</b>' +
+        (w.status === '持有中' ? '<button class="actBtn blue" data-fb-redeem="' + w.id + '">提前赎回</button>' : '') + '</div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">还没有买理财，闲钱都在各账户里躺着。</div>') +
+    '<div id="fbMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function finBudgetRender(el) {
+  if (!el) return null;
+  el.innerHTML = finBudgetHTML();
+  _finbBind(el, function () { finBudgetRender(el); });
+  return el;
+}
+function _finbBind(root, rerender) {
+  try {
+    var msg = function (t, ok) { var m = root.querySelector('#fbMsg'); if (m) { m.textContent = t; m.style.color = ok ? '#7BC98F' : '#F5C86B'; } };
+    root.querySelectorAll('[data-fb-issue]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finBudgetIssue(btn.dataset.fbIssue); rerender(); msg(r.ok ? '预算已下达，往后每月对照账目看差在哪。' : r.reason, r.ok); }); });
+    root.querySelectorAll('[data-fb-issue-custom]').forEach(function (btn) { btn.addEventListener('click', function () { var inp = root.querySelector('#fbScale'); var pct = inp ? +inp.value : 0; var r = pct > 0 ? finBudgetIssue(pct / 100) : { ok: false, reason: '先填比例，如 105 表示按基线的 105%' }; rerender(); msg(r.ok ? '预算已下达。' : r.reason, r.ok); }); });
+    root.querySelectorAll('[data-fb-roll]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finBudgetRolling(); rerender(); msg(r.ok ? '已按完成率修正剩余月份预计。' : r.reason, r.ok); }); });
+    root.querySelectorAll('[data-fb-collect]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finPoolCollect(); rerender(); msg(r.moved > 0 ? '已归集 ' + _valMoneyC(r.moved * 100) + ' 到基本户，各户安全垫都留足了。' : '各户都没有超过安全垫的闲钱。', true); }); });
+    root.querySelectorAll('[data-fb-safety-save]').forEach(function (btn) { btn.addEventListener('click', function () { root.querySelectorAll('[data-fb-safety]').forEach(function (inp) { finPoolSetSafety(inp.dataset.fbSafety, +inp.value); }); rerender(); msg('各户安全垫已保存。', true); }); });
+    root.querySelectorAll('[data-fb-buy]').forEach(function (btn) { btn.addEventListener('click', function () { var amt = root.querySelector('#fbWealthAmt'), term = root.querySelector('#fbWealthTerm'); var r = finWealthBuy(amt ? +amt.value : 0, term ? +term.value : 90); rerender(); msg(r.ok ? '已买入，到期本息自动入基本户，预计利息 ' + _valMoneyC(r.expectedInterest * 100) + '。' : r.reason, r.ok); }); });
+    root.querySelectorAll('[data-fb-redeem]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finWealthRedeem(btn.dataset.fbRedeem); rerender(); msg(r.ok ? '已赎回，' + _valMoneyC(r.total * 100) + ' 入基本户。' : r.reason, r.ok); }); });
+  } catch (e) {}
+}
+/* 注册：读数/写操作入口 + 日推进 + 财务页挂接（同文件顺序加载，幂等） */
+(function finBudgetInstall() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME) {
+      if (GAME.sel && !GAME.sel.finBudgetOverview) {
+        GAME.sel.finBudgetOverview = function () { var fb = finBudgetState(); return { budget: fb.budget, pool: finPoolOverview(), variance: fb.budget ? finBudgetVariance() : null }; };
+        GAME.sel.finPoolOverview = finPoolOverview;
+        GAME.sel.finBudgetVariance = finBudgetVariance;
+        GAME.sel.finWealthQuote = finWealthQuote;
+      }
+      if (GAME.mut && !GAME.mut.finBudget) {
+        GAME.mut.finBudget = { issue: finBudgetIssue, rolling: finBudgetRolling, collect: finPoolCollect, allocate: finPoolAllocate, setSafety: finPoolSetSafety, buyWealth: finWealthBuy, redeemWealth: finWealthRedeem };
+      }
+      if (typeof GAME.on === 'function' && !GAME._finBudgetSubscribed) {
+        GAME._finBudgetSubscribed = true;
+        GAME.on('time', function (p) { try { finBudgetDayTick(p && typeof p.day === 'number' ? p.day : _finbDay()); } catch (e) {} });
+      }
+    }
+  } catch (e) {}
+  try { /* 财务管理中心「三级财务核算」页下方追加本区块 */
+    if (typeof renderMod === 'function' && !renderMod._finBudgetWrapped) {
+      var _origRenderMod = renderMod;
+      var wrapped = function (el, d, mod) {
+        var r = _origRenderMod(el, d, mod);
+        try {
+          if (el && d && d.id === 'fin' && mod && !mod.sp && mod.t === '三级财务核算') {
+            el.innerHTML += finBudgetHTML();
+            _finbBind(el, function () { wrapped(el, d, mod); });
+          }
+        } catch (e) {}
+        return r;
+      };
+      wrapped._finBudgetWrapped = true;
+      renderMod = wrapped;
+    }
+  } catch (e) {}
+})();
