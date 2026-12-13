@@ -1,6 +1,10 @@
 /* CityReal: real city map (MapLibre GL + Protomaps PMTiles, OSM data) with game overlays.
    Day/night styles, traffic flow on real roads, weather, store/rival/candidate pins. */
 (function () {
+  // GAME/SIM 是顶层 const，不在 window 上，必须裸读（v2.35.1 修复：此前 G()
+  // 读法恒为空，客流/订单联动一直在走回退值）
+  const G = () => (typeof GAME !== 'undefined' ? GAME : null);
+  const S = () => (typeof SIM !== 'undefined' ? SIM : null);
   const style = document.createElement('style');
   style.textContent = `
   #crFull{position:fixed;inset:0;z-index:510;background:#0E141B;display:none;flex-direction:column}
@@ -657,7 +661,7 @@
     const stats = {};
     if (raw && typeof raw === 'object') { for (const k of Object.keys(raw)) { const v = +raw[k]; if (isFinite(v) && v > 0) stats[_cityKey(k)] = v; } return stats; }
     let list = null;
-    if (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) list = window.GAME.state.stores.list;
+    if (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) list = G().state.stores.list;
     else if (window.BIZ && Array.isArray(window.BIZ.storesX)) list = window.BIZ.storesX;
     else if (window.MOCK && Array.isArray(window.MOCK.stores)) list = window.MOCK.stores;
     if (Array.isArray(list)) for (const st of list) {
@@ -705,7 +709,7 @@
   }
   function _storeLists() {
     const lists = [];
-    if (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) lists.push(window.GAME.state.stores.list);
+    if (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) lists.push(G().state.stores.list);
     if (window.BIZ && Array.isArray(window.BIZ.storesX)) lists.push(window.BIZ.storesX);
     if (window.MOCK && Array.isArray(window.MOCK.stores)) lists.push(window.MOCK.stores);
     return lists;
@@ -904,11 +908,11 @@
     else if (h < 23) base = 0.34; else base = 0.16;
     let cust = 0;
     try {
-      const list = (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) ? window.GAME.state.stores.list : [];
+      const list = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) ? G().state.stores.list : [];
       const open = list.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭');
-      if (open.length && window.SIM && typeof window.SIM.flowState === 'function') {
+      if (open.length && S() && typeof S().flowState === 'function') {
         let sum = 0, n = 0;
-        for (const st of open.slice(0, 12)) { const f = window.SIM.flowState(st); if (f && isFinite(f.rate)) { sum += Math.min(2, Math.max(0, f.rate)); n++; } }
+        for (const st of open.slice(0, 12)) { const f = S().flowState(st); if (f) { const inStore = (f.queue || 0) + (f.seated || 0) + (f.cooking || 0); sum += Math.min(2, Math.max(0.2, 0.35 + inStore / Math.max(20, (st.seats || 40) * 0.9))); n++; } }
         if (n) cust = (sum / n - 1) * 0.18; // 客流比平常旺一倍，车流再加约两成
       }
     } catch (e) {}
@@ -932,12 +936,12 @@
     if (now - _flowCache.at < 2000) return _flowCache.rate;
     let rate = 1, closedRatio = 0;
     try {
-      const list = (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) ? window.GAME.state.stores.list : [];
+      const list = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) ? G().state.stores.list : [];
       const open = list.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭');
       if (list.length) closedRatio = 1 - open.length / list.length;
-      if (open.length && window.SIM && typeof window.SIM.flowState === 'function') {
+      if (open.length && S() && typeof S().flowState === 'function') {
         let sum = 0, n = 0;
-        for (const st of open.slice(0, 12)) { const f = window.SIM.flowState(st); if (f && isFinite(f.rate)) { sum += Math.min(2, Math.max(0, f.rate)); n++; } }
+        for (const st of open.slice(0, 12)) { const f = S().flowState(st); if (f) { const inStore = (f.queue || 0) + (f.seated || 0) + (f.cooking || 0); sum += Math.min(2, Math.max(0.2, 0.35 + inStore / Math.max(20, (st.seats || 40) * 0.9))); n++; } }
         if (n) rate = sum / n;
       }
     } catch (e) {}
@@ -1440,7 +1444,7 @@
   let riderStats = { delivered: 0, onTime: 0 };
   function activeOrdersOf(storeName) {
     try {
-      const orders = (window.GAME && window.GAME.state && window.GAME.state.delivery && Array.isArray(window.GAME.state.delivery.orders)) ? window.GAME.state.delivery.orders : null;
+      const orders = (G() && G().state && G().state.delivery && Array.isArray(G().state.delivery.orders)) ? G().state.delivery.orders : null;
       if (!orders) return null;
       const real = _findRealStore(storeName);
       const live = ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'];
@@ -2086,8 +2090,8 @@
     return mk;
   }
   function _findRealStore(label) {
-    const list = (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list))
-      ? window.GAME.state.stores.list
+    const list = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list))
+      ? G().state.stores.list
       : (window.BIZ && Array.isArray(window.BIZ.storesX) ? window.BIZ.storesX : []);
     return list.find(x => x.name === label) || null;
   }
@@ -2110,9 +2114,9 @@
         const health = sNow && sNow.health != null ? sNow.health : 88;
         const staff = sNow && sNow.staff != null ? sNow.staff : (9 + hashN(label, 'e') % 8);
         const seats = sNow && sNow.seats != null ? sNow.seats : 40;
-        const flow = (sNow && window.SIM && typeof window.SIM.flowState === 'function') ? window.SIM.flowState(sNow) : null;
-        const deliv = (window.GAME && window.GAME.state && window.GAME.state.delivery && Array.isArray(window.GAME.state.delivery.orders) && sNow)
-          ? window.GAME.state.delivery.orders.filter(o => o.storeId === sNow.id && ['placed','accepted','cooking','ready','dispatched','picked','delivering'].includes(o.state)).length
+        const flow = (sNow && S() && typeof S().flowState === 'function') ? S().flowState(sNow) : null;
+        const deliv = (G() && G().state && G().state.delivery && Array.isArray(G().state.delivery.orders) && sNow)
+          ? G().state.delivery.orders.filter(o => o.storeId === sNow.id && ['placed','accepted','cooking','ready','dispatched','picked','delivering'].includes(o.state)).length
           : riders.filter(r => r.store === label).length;
         const liveLine = closed
           ? '已停业 / 闭店时段'
