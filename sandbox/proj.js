@@ -215,3 +215,489 @@ function renderProjDetail(B) {
     const cb = $('#closeBtn'); if (cb) cb.addEventListener('click', () => { p.status = '已结项'; toastMsg('✔ 项目「' + p.name + '」已归档结项。'); renderProjDetail(B); });
   }
 }
+
+/* ================= 五年战略规划 v2.33 · 目标分解—情景推演—复盘—董事会汇报 =================
+ * 状态挂 GAME.state.projects.strategy（懒种子，旧档无此键访问即补齐；
+ * save.js 新键兜底会把 projects 下的新键随档带走，format 仍为 1）。
+ * 进度只读真实经营数据：门店数 GAME_STORES、城市覆盖 GAME.sel.ourStoreCounts、
+ * 营收/利润率 finLedgerMonths 拼月账（hq.js 唯一口径）、现金 GAME_CASH；
+ * 账目读不到时基期营收退回现行月营收口径（月营收 ¥286.4 万、净利率 13.2/286.4，
+ * 与经营情景模拟同源）并在界面明示为估算，不冒充账目。
+ * 接线（集成组）：战略数据中心「经营情景模拟」(hq.js sp:'sim') 段内或其后调用
+ * renderStrategyPlan(el, B, dept) 即可，el 为容器元素；本段不改 hq.js。
+ * 董事会反馈的扩张审批额度：审批链额度在 appr.js apprLevels 写死、无可写变量，
+ * 故额度倍数存本状态并由 strategyExpansionQuota() 对外读数（供立项/扩张处引用），
+ * 同时对门店口碑做 ±1 微调（customers.rep 存在时）；融资支持只作记录与读数，
+ * 不改银行/贷款账目。 */
+const STRAT_PARAMS = {
+  years: 5,
+  perStoreInvest: 116000,        // 单店投入（装修 8.6 万 + 设备首批 3 万，同扩张立项口径）
+  fallbackMonthlyRev: 2864000,   // 账目读不到时的基期月营收（现行口径，界面明示估算）
+  fallbackMarginRate: 13.2 / 286.4 * 100,
+  maxCities: 6,                  // 现有版图六城（广州/深圳/成都/上海/北京/杭州）
+};
+const STRAT_AMBITIONS = {
+  steady: { label: '稳健', storesMult: 1.6, revMult: 1.9, marginAdd: 1.5, citiesAdd: 1, desc: '五年门店约增六成，先把现有城市做扎实' },
+  push: { label: '进取', storesMult: 2.2, revMult: 2.8, marginAdd: 2.5, citiesAdd: 2, desc: '五年门店翻一番有余，新进两座城市' },
+  leap: { label: '跨越', storesMult: 3.0, revMult: 4.2, marginAdd: 4.0, citiesAdd: 99, desc: '五年门店三倍，六城全部落子' },
+};
+function strategyState() {
+  const proj = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.projects : null;
+  if (!proj) return { seq: 0, plan: null, scenario: null, reviews: [], board: [], quotaMult: 1, financing: '维持', log: [] };
+  let st = proj.strategy;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) st = proj.strategy = { seq: 0, plan: null, scenario: null, reviews: [], board: [], quotaMult: 1, financing: '维持', log: [] };
+  if (!Array.isArray(st.reviews)) st.reviews = [];
+  if (!Array.isArray(st.board)) st.board = [];
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  if (typeof st.quotaMult !== 'number' || !(st.quotaMult > 0)) st.quotaMult = 1;
+  if (!st.financing) st.financing = '维持';
+  if (st.plan && !Array.isArray(st.plan.milestones)) st.plan = null; // 残缺旧记录不硬撑，重新定目标
+  if (st.plan && !Array.isArray(st.plan.revisions)) st.plan.revisions = [];
+  return st;
+}
+function strategyLog(text) {
+  const st = strategyState();
+  st.log.unshift({ id: ++st.seq, day: gDay, text });
+  if (st.log.length > 40) st.log.length = 40;
+}
+function strategyEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+/* 真实经营现状：门店/城市/现金直读，营收与利润率读拼月账并按已记账天数年化 */
+function strategyActuals() {
+  const stores = (typeof GAME_STORES !== 'undefined') ? GAME_STORES : 0;
+  let cities = 0, cityCounts = {};
+  try { cityCounts = GAME.sel.ourStoreCounts() || {}; } catch (e) { cityCounts = {}; }
+  Object.keys(cityCounts).forEach(c => { if (cityCounts[c] > 0) cities++; });
+  if (!cities) { const seen = {}; ((GAME.state.stores && GAME.state.stores.list) || []).forEach(s => { if (s && s.city) seen[s.city] = 1; }); cities = Object.keys(seen).length; }
+  let annualRev = null, marginRate = null, revDays = 0, revSource = null;
+  try {
+    if (typeof finLedgerMonths === 'function' && typeof finYmOfDay === 'function') {
+      const ym = finYmOfDay(gDay);
+      const rows = finLedgerMonths(+ym.split('-')[0], ym).filter(r => r.revC != null && r.days > 0);
+      let revC = 0, netC = 0;
+      rows.forEach(r => { revC += r.revC; netC += (r.netC || 0); revDays += r.days; });
+      if (revDays >= 7 && revC > 0) {
+        annualRev = Math.round(revC / 100 / revDays * 365);
+        marginRate = +(netC / revC * 100).toFixed(1);
+        revSource = rows.some(r => r.source === 'estimate') ? 'estimate' : 'ledger';
+      }
+    }
+  } catch (e) { /* 账目读不到就留空，下游明示估算 */ }
+  return {
+    day: gDay, stores, cities, cityCounts,
+    cash: (typeof GAME_CASH !== 'undefined') ? GAME_CASH : 0,
+    loan: (typeof GAME_LOAN !== 'undefined') ? GAME_LOAN : 0,
+    annualRev, marginRate, revDays, revSource,
+    revPerStore: (annualRev != null && stores > 0) ? Math.round(annualRev / stores) : null,
+  };
+}
+function strategyBaseOf(actual) {
+  const est = actual.annualRev == null;
+  return {
+    stores: actual.stores, cities: actual.cities, cash: actual.cash,
+    annualRev: est ? STRAT_PARAMS.fallbackMonthlyRev * 12 : actual.annualRev,
+    marginRate: actual.marginRate == null ? +STRAT_PARAMS.fallbackMarginRate.toFixed(1) : actual.marginRate,
+    revEstimated: est,
+  };
+}
+function strategyTargetsFor(ambition, base, custom) {
+  if (ambition === 'custom' && custom) {
+    return {
+      stores: Math.max(base.stores, Math.round(+custom.stores || base.stores)),
+      annualRev: Math.max(0, Math.round(+custom.annualRev || base.annualRev)),
+      marginRate: Math.max(-10, Math.min(30, +(+custom.marginRate != null ? custom.marginRate : base.marginRate).toFixed(1))),
+      cities: Math.max(base.cities, Math.min(STRAT_PARAMS.maxCities, Math.round(+custom.cities || base.cities))),
+    };
+  }
+  const a = STRAT_AMBITIONS[ambition] || STRAT_AMBITIONS.push;
+  return {
+    stores: Math.round(base.stores * a.storesMult),
+    annualRev: Math.round(base.annualRev * a.revMult),
+    marginRate: +(base.marginRate + a.marginAdd).toFixed(1),
+    cities: Math.min(STRAT_PARAMS.maxCities, base.cities + a.citiesAdd),
+  };
+}
+/* 逐年里程碑：门店/营收按等比爬坡，利润率/城市线性推进；末年恰达目标，
+ * 逐年新开合计 = 目标门店 − 基期门店（取整误差收进末年）。 */
+function strategyMilestones(base, targets, startYear, fromIdx, fromPoint) {
+  const Y = STRAT_PARAMS.years;
+  const k0 = fromIdx || 0;
+  const p0 = fromPoint || base;
+  const span = Y - k0;
+  const rows = [];
+  let prevStores = p0.stores, prevCities = p0.cities;
+  for (let i = 1; i <= span; i++) {
+    const f = i / span, last = i === span;
+    const geo = (a, b) => (a > 0 && b > 0) ? a * Math.pow(b / a, f) : a + (b - a) * f;
+    let stores = last ? targets.stores : Math.max(prevStores, Math.round(geo(p0.stores, targets.stores)));
+    let cities = last ? targets.cities : Math.max(prevCities, Math.min(targets.cities, Math.round(p0.cities + (targets.cities - p0.cities) * f)));
+    rows.push({
+      idx: k0 + i, year: startYear + k0 + i,
+      stores, newStores: stores - prevStores,
+      annualRev: last ? targets.annualRev : Math.round(geo(p0.annualRev, targets.annualRev)),
+      marginRate: last ? targets.marginRate : +(p0.marginRate + (targets.marginRate - p0.marginRate) * f).toFixed(1),
+      cities, newCities: cities - prevCities,
+    });
+    prevStores = stores; prevCities = cities;
+  }
+  return rows;
+}
+function strategySetPlan(ambition, custom) {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const base = strategyBaseOf(actual);
+  const targets = strategyTargetsFor(ambition, base, custom);
+  const startYear = gameDate(gDay).getFullYear();
+  const plan = {
+    id: ++st.seq, ambition: STRAT_AMBITIONS[ambition] ? ambition : 'custom',
+    startDay: gDay, startYear, base, targets,
+    milestones: strategyMilestones(base, targets, startYear),
+    revisions: st.plan ? st.plan.revisions.slice() : [],
+  };
+  if (st.plan) plan.revisions.unshift({ day: gDay, kind: '重定五年目标', from: st.plan.targets, to: targets, reason: '重新选定野心档位' });
+  st.plan = plan;
+  st.scenario = null; // 目标变了，情景参数按新目标重算缺省
+  strategyLog('定下五年目标（' + (STRAT_AMBITIONS[plan.ambition] ? STRAT_AMBITIONS[plan.ambition].label : '自定') + '）：门店 ' + base.stores + ' → ' + targets.stores + ' 家，年营收 ' + fmt(base.annualRev) + ' → ' + fmt(targets.annualRev) + '，覆盖城市 ' + base.cities + ' → ' + targets.cities + ' 座。');
+  try { if (typeof feedAdd === 'function') feedAdd('战略数据中心', '沈亦舟', '五年目标已定：门店冲 ' + targets.stores + ' 家、覆盖 ' + targets.cities + ' 座城市，逐年里程碑已分解到各中心。', '经营'); } catch (e) {}
+  return { ok: true, plan };
+}
+/* 按已流逝时间插值「此刻应走到哪」：基期与逐年里程碑之间线性衔接 */
+function strategyExpectedAt(plan, day) {
+  const yearsFloat = Math.max(0, Math.min(STRAT_PARAMS.years, ((day == null ? gDay : day) - plan.startDay) / 365));
+  const pts = [{ idx: 0, stores: plan.base.stores, annualRev: plan.base.annualRev, marginRate: plan.base.marginRate, cities: plan.base.cities }]
+    .concat(plan.milestones);
+  const lo = pts[Math.floor(yearsFloat)], hi = pts[Math.min(pts.length - 1, Math.floor(yearsFloat) + 1)];
+  const f = yearsFloat - Math.floor(yearsFloat);
+  const mix = (a, b) => a + (b - a) * f;
+  return {
+    yearsFloat: +yearsFloat.toFixed(2),
+    stores: mix(lo.stores, hi.stores), annualRev: mix(lo.annualRev, hi.annualRev),
+    marginRate: mix(lo.marginRate, hi.marginRate), cities: mix(lo.cities, hi.cities),
+  };
+}
+function strategyProgress() {
+  const st = strategyState();
+  if (!st.plan) return null;
+  const plan = st.plan, actual = strategyActuals(), exp = strategyExpectedAt(plan);
+  const ratio = (a, b) => (a == null || !(b > 0)) ? null : +(a / b * 100).toFixed(1);
+  return {
+    plan, actual, expected: exp,
+    attainment: {
+      stores: ratio(actual.stores, exp.stores),
+      annualRev: ratio(actual.annualRev, exp.annualRev),
+      marginRate: actual.marginRate == null ? null : +(actual.marginRate - exp.marginRate).toFixed(1),
+      cities: ratio(actual.cities, exp.cities),
+    },
+    finalAttainment: {
+      stores: ratio(actual.stores, plan.targets.stores),
+      annualRev: ratio(actual.annualRev, plan.targets.annualRev),
+      cities: ratio(actual.cities, plan.targets.cities),
+    },
+  };
+}
+/* 情景参数缺省：基准档贴着五年目标的年均开店数，乐观/悲观在其两侧 */
+function strategyScenarioDefaults() {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const baseOpen = st.plan ? Math.max(1, Math.round((st.plan.targets.stores - st.plan.base.stores) / STRAT_PARAMS.years)) : 12;
+  return {
+    optimistic: { label: '乐观', openPerYear: Math.round(baseOpen * 1.3), flowGrowth: 6, costGrowth: 3 },
+    base: { label: '基准', openPerYear: baseOpen, flowGrowth: 3, costGrowth: 4.5 },
+    pessimistic: { label: '悲观', openPerYear: Math.max(1, Math.round(baseOpen * 0.6)), flowGrowth: 0, costGrowth: 7 },
+  };
+}
+function strategyScenarioParams() {
+  const st = strategyState();
+  const d = strategyScenarioDefaults();
+  if (!st.scenario || typeof st.scenario !== 'object') return d;
+  ['optimistic', 'base', 'pessimistic'].forEach(k => {
+    const s = st.scenario[k];
+    if (s && typeof s === 'object') {
+      if (typeof s.openPerYear === 'number') d[k].openPerYear = Math.max(0, Math.min(80, Math.round(s.openPerYear)));
+      if (typeof s.flowGrowth === 'number') d[k].flowGrowth = Math.max(-10, Math.min(20, s.flowGrowth));
+      if (typeof s.costGrowth === 'number') d[k].costGrowth = Math.max(-5, Math.min(20, s.costGrowth));
+    }
+  });
+  return d;
+}
+function strategySetScenarioParams(params) {
+  const st = strategyState();
+  const cur = strategyScenarioParams();
+  ['optimistic', 'base', 'pessimistic'].forEach(k => {
+    const s = params && params[k];
+    if (!s) return;
+    if (s.openPerYear != null && isFinite(+s.openPerYear)) cur[k].openPerYear = Math.max(0, Math.min(80, Math.round(+s.openPerYear)));
+    if (s.flowGrowth != null && isFinite(+s.flowGrowth)) cur[k].flowGrowth = Math.max(-10, Math.min(20, +s.flowGrowth));
+    if (s.costGrowth != null && isFinite(+s.costGrowth)) cur[k].costGrowth = Math.max(-5, Math.min(20, +s.costGrowth));
+  });
+  st.scenario = cur;
+  return cur;
+}
+/* 三情景五年推演。假设明示：单店年营收以基期为准、随客流增长逐年放大；
+ * 新店年中开业按半年营收计（取年初年末门店均值）；利润率随客流与成本
+ * 涨幅之差逐年漂移（每 1 个百分点净差约动 0.35 个百分点）；现金逐年
+ * 加当年利润、减新店投入（单店 ¥116,000），不含融资、分红与并购。 */
+function strategyScenarios(paramsOverride) {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const base = st.plan ? st.plan.base : strategyBaseOf(actual);
+  const startYear = gameDate(gDay).getFullYear();
+  const params = paramsOverride ? strategySetScenarioParams(paramsOverride) : strategyScenarioParams();
+  const revPerStore0 = base.stores > 0 ? base.annualRev / base.stores : 0;
+  const out = { base, startYear, params, scenarios: {} };
+  ['optimistic', 'base', 'pessimistic'].forEach(key => {
+    const p = params[key];
+    let stores = actual.stores, cash = actual.cash;
+    const rows = [];
+    for (let y = 1; y <= STRAT_PARAMS.years; y++) {
+      const prev = stores;
+      stores += p.openPerYear;
+      const avgStores = (prev + stores) / 2;
+      const rev = Math.round(avgStores * revPerStore0 * Math.pow(1 + p.flowGrowth / 100, y));
+      const marginRate = Math.max(-8, Math.min(25, +(base.marginRate + (p.flowGrowth - p.costGrowth) * 0.35 * y).toFixed(1)));
+      const profit = Math.round(rev * marginRate / 100);
+      cash += profit - p.openPerYear * STRAT_PARAMS.perStoreInvest;
+      rows.push({ idx: y, year: startYear + y, stores, annualRev: rev, marginRate, profit, cash });
+    }
+    out.scenarios[key] = { label: p.label, params: p, rows, final: rows[rows.length - 1], minCash: Math.min.apply(null, rows.map(r => r.cash)) };
+  });
+  return out;
+}
+/* 复盘：实际 vs 此刻应达的里程碑，偏差归因到开店/客流/成本三处，
+ * 每条归因带证据数字；save=false 只算不落档（董事会汇报预览用）。 */
+function strategyReview(save) {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有定下五年目标，先选一档野心。' };
+  const prog = strategyProgress();
+  const { actual, expected: exp, plan } = prog;
+  const dev = (a, b) => (a == null || !(b > 0)) ? null : +((a - b) / b * 100).toFixed(1);
+  const storesDev = dev(actual.stores, exp.stores);
+  const expRevPer = exp.stores > 0 ? exp.annualRev / exp.stores : null;
+  const revPerDev = dev(actual.revPerStore, expRevPer);
+  const marginDevPt = actual.marginRate == null ? null : +(actual.marginRate - exp.marginRate).toFixed(1);
+  const causes = [];
+  if (storesDev != null && storesDev < -3) causes.push({ kind: '开店慢', text: '门店 ' + actual.stores + ' 家，低于此刻应达的 ' + Math.round(exp.stores) + ' 家（' + storesDev + '%），扩张节奏没跟上里程碑。' });
+  if (actual.annualRev == null) causes.push({ kind: '账目不足', text: '今年账目还不足以年化营收，客流强弱暂无法判断，先把账记满再复盘这一项。' });
+  else if (revPerDev != null && revPerDev < -3) causes.push({ kind: '客流弱', text: '单店年营收约 ' + fmt(actual.revPerStore) + '，低于里程碑的 ' + fmt(Math.round(expRevPer)) + '（' + revPerDev + '%），进店客流或客单没撑起来。' });
+  if (marginDevPt != null && marginDevPt < -0.8) causes.push({ kind: '成本高', text: '净利率 ' + actual.marginRate + '%，低于里程碑的 ' + exp.marginRate.toFixed(1) + '%（差 ' + Math.abs(marginDevPt) + ' 个百分点），食材、人工或租金在吃利润。' });
+  if (!causes.length) causes.push({ kind: '基本按计划', text: '门店、单店营收与利润率都在里程碑附近（偏差 3% 以内），照现在的节奏走。' });
+  const scoreParts = [
+    [prog.attainment.stores, 40], [prog.attainment.annualRev, 40],
+    [actual.marginRate == null || !(exp.marginRate > 0) ? null : actual.marginRate / exp.marginRate * 100, 10],
+    [prog.attainment.cities, 10],
+  ].filter(x => x[0] != null);
+  const wSum = scoreParts.reduce((n, x) => n + x[1], 0);
+  const score = wSum ? Math.round(scoreParts.reduce((n, x) => n + Math.max(0, Math.min(120, x[0])) * x[1], 0) / wSum) : null;
+  const review = {
+    id: ++st.seq, day: gDay, yearsFloat: exp.yearsFloat, score,
+    actual: { stores: actual.stores, cities: actual.cities, annualRev: actual.annualRev, marginRate: actual.marginRate, cash: actual.cash },
+    expected: { stores: Math.round(exp.stores), annualRev: Math.round(exp.annualRev), marginRate: +exp.marginRate.toFixed(1), cities: +exp.cities.toFixed(1) },
+    deviations: { storesDev, revPerDev, marginDevPt },
+    causes,
+  };
+  if (save !== false) {
+    st.reviews.unshift(review);
+    if (st.reviews.length > 20) st.reviews.length = 20;
+    strategyLog('战略复盘（第 ' + exp.yearsFloat + ' 年）：综合达成 ' + (score == null ? '—' : score + '%') + '，主要偏差：' + causes.map(c => c.kind).join('、') + '。');
+  }
+  return { ok: true, review, progress: prog };
+}
+/* 修订目标留痕：已走完的年份里程碑不动，剩余年份从上一个里程碑
+ * （或基期）重新分解到新目标，旧目标与原因记进 revisions。 */
+function strategyReviseTargets(custom, reason) {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有五年目标可修订。' };
+  const plan = st.plan;
+  const targets = strategyTargetsFor('custom', plan.base, custom);
+  const doneYears = Math.min(STRAT_PARAMS.years - 1, Math.floor((gDay - plan.startDay) / 365));
+  const keep = plan.milestones.filter(m => m.idx <= doneYears);
+  const fromPoint = keep.length ? keep[keep.length - 1] : plan.base;
+  plan.revisions.unshift({ day: gDay, kind: '修订五年目标', from: plan.targets, to: targets, reason: String(reason || '').trim() || '复盘后调整' });
+  plan.targets = targets;
+  plan.ambition = 'custom';
+  plan.milestones = keep.concat(strategyMilestones(plan.base, targets, plan.startYear, doneYears, fromPoint));
+  st.scenario = null;
+  strategyLog('修订五年目标：门店冲 ' + targets.stores + ' 家、年营收 ' + fmt(targets.annualRev) + '（' + plan.revisions[0].reason + '），已走完的 ' + doneYears + ' 年里程碑保持不变。');
+  return { ok: true, plan };
+}
+/* 董事会汇报页数据：目标达成 + 情景结论 + 重大事项（在跑扩张、危机、
+ * 最近复盘偏差、目标修订、现金与贷款） */
+function strategyBoardReport() {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const scen = strategyScenarios();
+  const matters = [];
+  try {
+    const active = (typeof PLANS !== 'undefined' ? PLANS : []).filter(p => p.status === 'active');
+    if (active.length) matters.push('扩张在跑 ' + active.length + ' 个计划：' + active.map(p => p.city + ' ' + p.count + ' 家').join('、') + '。');
+  } catch (e) {}
+  try {
+    const crisis = GAME.state.crisis;
+    const n = crisis && Array.isArray(crisis.active) ? crisis.active.length : 0;
+    if (n) matters.push('当前有 ' + n + ' 起危机事项在处置中，公关与法务已介入。');
+  } catch (e) {}
+  if (st.plan && st.plan.revisions.length) matters.push('五年目标已修订 ' + st.plan.revisions.length + ' 次，最近一次：' + st.plan.revisions[0].reason + '。');
+  if (st.reviews.length) matters.push('最近一次复盘（' + fmtDate(st.reviews[0].day) + '）主要偏差：' + st.reviews[0].causes.map(c => c.kind).join('、') + '。');
+  matters.push('现金 ' + fmt(actual.cash) + '，贷款余额 ' + fmt(actual.loan) + '；基准情景五年后现金约 ' + fmt(scen.scenarios.base.final.cash) + '，悲观情景最低约 ' + fmt(scen.scenarios.pessimistic.minCash) + '。');
+  const rev = st.plan ? strategyReview(false) : null;
+  return {
+    day: gDay, actual, plan: st.plan,
+    score: rev && rev.ok ? rev.review.score : null,
+    review: rev && rev.ok ? rev.review : null,
+    scenarios: scen, matters,
+    quota: strategyExpansionQuota(),
+  };
+}
+function strategyExpansionQuota() {
+  const st = strategyState();
+  const next = st.plan ? st.plan.milestones.find(m => m.year > gameDate(gDay).getFullYear()) || st.plan.milestones[st.plan.milestones.length - 1] : null;
+  const baseStores = next ? next.newStores : 12;
+  return { quotaStores: Math.max(0, Math.round(baseStores * st.quotaMult)), baseStores, mult: st.quotaMult, financing: st.financing };
+}
+/* 提交董事会：按达成度给反馈，真影响后续——扩张审批额度倍数与融资
+ * 支持档位落本状态（strategyExpansionQuota 对外读数），门店口碑微调；
+ * 审批链本身的金额额度写死在 appr.js，本段不改它，集成处引用读数。 */
+function strategyBoardSubmit() {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有五年目标，董事会无从汇报。' };
+  const report = strategyBoardReport();
+  const score = report.score;
+  let verdict, dMult, financing;
+  if (score != null && score >= 95) { verdict = '董事会认可当前节奏，同意放宽扩张审批额度，融资上给予支持。'; dMult = 0.2; financing = '支持'; }
+  else if (score != null && score >= 80) { verdict = '董事会认为大方向没问题，扩张审批额度与融资维持不变，年底再看。'; dMult = 0; financing = '维持'; }
+  else { verdict = '董事会要求收紧扩张审批额度、融资从严，先把复盘里的偏差补回来再谈加码。'; dMult = -0.2; financing = '收紧'; }
+  st.quotaMult = Math.max(0.6, Math.min(1.4, +(st.quotaMult + dMult).toFixed(2)));
+  st.financing = financing;
+  let repTouched = 0;
+  try {
+    const rep = GAME.state.customers && GAME.state.customers.rep;
+    if (rep && dMult !== 0) Object.keys(rep).forEach(id => {
+      const segs = rep[id]; if (!segs || typeof segs !== 'object') return;
+      Object.keys(segs).forEach(k => { if (typeof segs[k] === 'number') { segs[k] = Math.max(0, Math.min(100, segs[k] + (dMult > 0 ? 1 : -1))); repTouched++; } });
+    });
+  } catch (e) {}
+  const rec = { id: ++st.seq, day: gDay, score, verdict, quotaMult: st.quotaMult, financing, matters: report.matters, repTouched };
+  st.board.unshift(rec);
+  if (st.board.length > 20) st.board.length = 20;
+  strategyLog('董事会汇报：综合达成 ' + (score == null ? '—' : score + '%') + '。' + verdict + '（额度倍数 ' + st.quotaMult + '，融资' + financing + '）');
+  try { if (typeof feedAdd === 'function') feedAdd('战略数据中心', '沈亦舟', '董事会听完五年规划汇报：' + verdict, '经营'); } catch (e) {}
+  return { ok: true, record: rec, report };
+}
+if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.strategy = {
+  state: strategyState, actuals: strategyActuals, setPlan: strategySetPlan,
+  progress: strategyProgress, scenarios: strategyScenarios, setScenarioParams: strategySetScenarioParams,
+  review: strategyReview, reviseTargets: strategyReviseTargets,
+  boardReport: strategyBoardReport, boardSubmit: strategyBoardSubmit, expansionQuota: strategyExpansionQuota,
+};
+
+/* ---------- 界面：renderStrategyPlan(el, B, dept) ----------
+ * el 为容器元素（集成组在 sp:'sim' 段调用），B/dept 仅作上下文兼容可不传。
+ * 文案只写经营的事：目标、里程碑、推演假设、复盘偏差、董事会意见。 */
+function renderStrategyPlan(el, B, dept) {
+  if (!el) return;
+  const st = strategyState();
+  const actual = strategyActuals();
+  const plan = st.plan;
+  const wan = n => n == null ? '—' : '¥' + Math.round(n / 10000).toLocaleString() + ' 万';
+  const pctTxt = v => v == null ? '—' : v + '%';
+  let html = '<h4>五年战略规划</h4>' +
+    '<div class="kpiRow">' + [
+      ['现有门店', actual.stores + ' 家'],
+      ['覆盖城市', actual.cities + ' 座'],
+      ['年营收（年化）', actual.annualRev == null ? '账目不足' : wan(actual.annualRev) + (actual.revSource === 'estimate' ? ' · 估算' : '')],
+      ['净利率', actual.marginRate == null ? '—' : actual.marginRate + '%'],
+      ['现金', fmt(actual.cash)],
+    ].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:17px">' + k[1] + '</div></div>').join('') + '</div>';
+  /* 定目标 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + (plan ? '五年目标（' + fmtDate(plan.startDay) + ' 定下 · ' + (STRAT_AMBITIONS[plan.ambition] ? STRAT_AMBITIONS[plan.ambition].label : '自定') + '）' : '先定五年目标') + '</h4>' +
+    (plan ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">门店 ' + plan.base.stores + ' → <b style="color:#fff">' + plan.targets.stores + ' 家</b> · 年营收 ' + wan(plan.base.annualRev) + (plan.base.revEstimated ? '（基期估算）' : '') + ' → <b style="color:#fff">' + wan(plan.targets.annualRev) + '</b> · 净利率 ' + plan.base.marginRate + '% → <b style="color:#fff">' + plan.targets.marginRate + '%</b> · 覆盖城市 ' + plan.base.cities + ' → <b style="color:#fff">' + plan.targets.cities + ' 座</b></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">选一档野心，或自己填数。目标会分解到逐年里程碑，进度按真实经营数据走。</div>') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' + Object.keys(STRAT_AMBITIONS).map(k => {
+      const t = strategyTargetsFor(k, strategyBaseOf(actual));
+      return '<button class="actBtn' + (plan && plan.ambition === k ? '' : ' blue') + '" data-stg-amb="' + k + '" title="' + STRAT_AMBITIONS[k].desc + '">' + STRAT_AMBITIONS[k].label + ' · ' + t.stores + ' 家 / ' + t.cities + ' 城</button>';
+    }).join('') + '</div>' +
+    '<div class="formGrid" style="margin-top:10px">' +
+    '<div><label>自定门店数（五年后）</label><input id="stgStores" type="number" min="1" value="' + (plan ? plan.targets.stores : Math.round(actual.stores * 2.2)) + '"></div>' +
+    '<div><label>自定年营收（万元）</label><input id="stgRevWan" type="number" min="0" value="' + Math.round((plan ? plan.targets.annualRev : strategyBaseOf(actual).annualRev * 2.8) / 10000) + '"></div>' +
+    '<div><label>自定净利率（%）</label><input id="stgMargin" type="number" step="0.1" value="' + (plan ? plan.targets.marginRate : +(strategyBaseOf(actual).marginRate + 2.5).toFixed(1)) + '"></div>' +
+    '<div><label>自定覆盖城市（座）</label><input id="stgCities" type="number" min="1" max="6" value="' + (plan ? plan.targets.cities : Math.min(6, actual.cities + 2)) + '"></div></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgCustom">' + (plan ? '按自定数修订目标' : '按自定数定目标') + '</button>' +
+    (plan ? '<input id="stgReason" placeholder="修订原因，如：租金涨得比预期快" style="flex:1;min-width:180px">' : '<span style="font-size:12px;color:var(--mut);font-weight:700">覆盖城市以现有六城版图为限。</span>') + '</div></div>';
+  /* 里程碑与进度 */
+  if (plan) {
+    const prog = strategyProgress();
+    const curYear = gameDate(gDay).getFullYear();
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>逐年里程碑</h4><table class="pl"><tr><th>年份</th><th class="r">门店</th><th class="r">当年新开</th><th class="r">年营收</th><th class="r">净利率</th><th class="r">覆盖城市</th></tr>' +
+      plan.milestones.map(m => '<tr' + (m.year === curYear + 1 ? ' style="color:#FFD98A"' : '') + '><td>' + m.year + ' 年末</td><td class="r">' + m.stores + ' 家</td><td class="r">+' + m.newStores + '</td><td class="r">' + wan(m.annualRev) + '</td><td class="r">' + m.marginRate + '%</td><td class="r">' + m.cities + ' 座' + (m.newCities ? '（+' + m.newCities + '）' : '') + '</td></tr>').join('') + '</table>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.9">走到今天（第 ' + prog.expected.yearsFloat + ' 年）应达：门店约 ' + Math.round(prog.expected.stores) + ' 家、年营收约 ' + wan(prog.expected.annualRev) + '、净利率 ' + prog.expected.marginRate.toFixed(1) + '%。实际达成：门店 ' + pctTxt(prog.attainment.stores) + '、营收 ' + pctTxt(prog.attainment.annualRev) + '、城市 ' + pctTxt(prog.attainment.cities) + (prog.attainment.marginRate == null ? '' : '、净利率差 ' + prog.attainment.marginRate + ' 个百分点') + '。距五年终点：门店 ' + pctTxt(prog.finalAttainment.stores) + '、营收 ' + pctTxt(prog.finalAttainment.annualRev) + '。</div>' +
+      (plan.revisions.length ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">修订记录：' + plan.revisions.slice(0, 3).map(r => fmtDate(r.day) + ' ' + strategyEsc(r.reason) + '（门店目标 ' + r.from.stores + ' → ' + r.to.stores + ' 家）').join('；') + '</div>' : '') + '</div>';
+  }
+  /* 情景推演 */
+  const scen = strategyScenarios();
+  const sp = scen.params;
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>三种走法推演五年</h4>' +
+    '<table class="pl"><tr><th>走法</th><th class="r">年新开（家）</th><th class="r">客流年增（%）</th><th class="r">成本年涨（%）</th></tr>' +
+    ['optimistic', 'base', 'pessimistic'].map(k => '<tr><td>' + sp[k].label + '</td>' +
+      '<td class="r"><input id="stgOpen-' + k + '" type="number" min="0" max="80" value="' + sp[k].openPerYear + '" style="width:64px;text-align:right"></td>' +
+      '<td class="r"><input id="stgFlow-' + k + '" type="number" step="0.5" value="' + sp[k].flowGrowth + '" style="width:64px;text-align:right"></td>' +
+      '<td class="r"><input id="stgCost-' + k + '" type="number" step="0.5" value="' + sp[k].costGrowth + '" style="width:64px;text-align:right"></td></tr>').join('') + '</table>' +
+    '<div style="margin:8px 0"><button class="actBtn" id="stgScen">按这组假设重新推演</button></div>' +
+    '<table class="pl"><tr><th>年份</th>' + ['optimistic', 'base', 'pessimistic'].map(k => '<th class="r">' + sp[k].label + ' · 门店 / 营收 / 现金</th>').join('') + '</tr>' +
+    scen.scenarios.base.rows.map((r, i) => '<tr><td>' + r.year + ' 年</td>' + ['optimistic', 'base', 'pessimistic'].map(k => { const x = scen.scenarios[k].rows[i]; return '<td class="r">' + x.stores + ' 家 / ' + wan(x.annualRev) + ' / <span style="color:' + (x.cash < 0 ? '#FF9D9D' : '#7BC98F') + '">' + wan(x.cash) + '</span></td>'; }).join('') + '</tr>').join('') + '</table>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.8">推演假设：单店年营收以基期 ' + wan(Math.round(scen.base.annualRev / Math.max(1, scen.base.stores))) + ' 为准、随客流增长放大；新店年中开业按半年营收计；利润率随客流与成本涨幅之差漂移；现金加当年利润、减新店投入（单店 ¥116,000），不含融资与并购。悲观走法现金最低约 ' + wan(scen.scenarios.pessimistic.minCash) + (scen.scenarios.pessimistic.minCash < 0 ? '，会见底，得提前备好贷款或放慢开店。' : '，扛得住。') + '</div></div>';
+  /* 复盘与董事会 */
+  const lastReview = st.reviews[0], lastBoard = st.board[0];
+  const quota = strategyExpansionQuota();
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>战略复盘</h4>' +
+    (plan ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgReview">现在复盘一次</button><span style="font-size:12px;color:var(--mut);font-weight:700">把实际经营和此刻应达的里程碑对一对，偏差出在哪写清楚。</span></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">定下五年目标后，这里随时能复盘。</div>') +
+    (lastReview ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9;margin-top:8px">' + fmtDate(lastReview.day) + ' 复盘 · 综合达成 ' + (lastReview.score == null ? '—' : lastReview.score + '%') + '<br>' + lastReview.causes.map(c => '<b style="color:#FFD98A">' + c.kind + '</b>：' + strategyEsc(c.text)).join('<br>') + '</div>' : '') + '</div>' +
+    '<div class="miniCard glass"><h4>向董事会汇报</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">当前扩张审批额度约 ' + quota.quotaStores + ' 家/年（里程碑 ' + quota.baseStores + ' 家 × ' + quota.mult + '），融资' + quota.financing + '。汇报后董事会按达成度调整额度与融资态度。</div>' +
+    (plan ? '<div style="margin-top:8px"><button class="actBtn" id="stgBoard">生成汇报并提交董事会</button></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">定下五年目标后才能向董事会汇报。</div>') +
+    (lastBoard ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9;margin-top:8px">' + fmtDate(lastBoard.day) + ' 董事会意见（综合达成 ' + (lastBoard.score == null ? '—' : lastBoard.score + '%') + '）：' + strategyEsc(lastBoard.verdict) + '<br>汇报要点：' + lastBoard.matters.map(m => strategyEsc(m)).join(' ') + '</div>' : '') + '</div>';
+  el.innerHTML = html;
+  const rerender = msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyPlan(el, B, dept); };
+  el.querySelectorAll('[data-stg-amb]').forEach(b => b.addEventListener('click', () => {
+    const r = strategySetPlan(b.dataset.stgAmb);
+    rerender('✔ 五年目标已定（' + STRAT_AMBITIONS[b.dataset.stgAmb].label + '）：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
+  }));
+  const customBtn = el.querySelector('#stgCustom');
+  if (customBtn) customBtn.addEventListener('click', () => {
+    const custom = {
+      stores: +el.querySelector('#stgStores').value,
+      annualRev: Math.round((+el.querySelector('#stgRevWan').value || 0) * 10000),
+      marginRate: +el.querySelector('#stgMargin').value,
+      cities: +el.querySelector('#stgCities').value,
+    };
+    if (plan) {
+      const reason = (el.querySelector('#stgReason') || {}).value || '';
+      const r = strategyReviseTargets(custom, reason);
+      rerender(r.ok ? '✔ 目标已修订并留痕，剩余年份里程碑已重新分解。' : r.msg);
+    } else {
+      const r = strategySetPlan('custom', custom);
+      rerender('✔ 五年目标已定：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
+    }
+  });
+  const scenBtn = el.querySelector('#stgScen');
+  if (scenBtn) scenBtn.addEventListener('click', () => {
+    const params = {};
+    ['optimistic', 'base', 'pessimistic'].forEach(k => {
+      params[k] = {
+        openPerYear: +el.querySelector('#stgOpen-' + k).value,
+        flowGrowth: +el.querySelector('#stgFlow-' + k).value,
+        costGrowth: +el.querySelector('#stgCost-' + k).value,
+      };
+    });
+    strategySetScenarioParams(params);
+    rerender('✔ 已按新假设重新推演五年。');
+  });
+  const reviewBtn = el.querySelector('#stgReview');
+  if (reviewBtn) reviewBtn.addEventListener('click', () => {
+    const r = strategyReview();
+    rerender(r.ok ? '✔ 复盘完成：综合达成 ' + (r.review.score == null ? '—' : r.review.score + '%') + '，主要偏差 ' + r.review.causes.map(c => c.kind).join('、') + '。' : r.msg);
+  });
+  const boardBtn = el.querySelector('#stgBoard');
+  if (boardBtn) boardBtn.addEventListener('click', () => {
+    const r = strategyBoardSubmit();
+    rerender(r.ok ? '✔ 已向董事会汇报。' + r.record.verdict : r.msg);
+  });
+}

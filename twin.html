@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.32）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.33）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -4036,7 +4036,8 @@ function renderMod(el, d, mod) {
     ];
     el.innerHTML = '<h4>专项审计与全公司风控扫描（发现 ' + items.length + ' 项）</h4>' +
       (items.length ? '<table class="pl"><tr><th>类别</th><th>审计对象</th><th>风险说明</th><th></th></tr>' + items.slice(0, 6).map((it, i) => '<tr><td><span class="pill warn">' + it.kind + '</span></td><td>' + it.target + '</td><td style="color:var(--mut);font-size:11.5px">' + it.desc + '</td><td class="r" id="audSt' + i + '"><button class="actBtn red" data-aud="' + i + '">专项核查</button></td></tr>').join('') + '</table>' : '<div class="cpNote">经审计扫描，各中心预算与大额支出均在受控范围内。</div>') +
-      '<div id="audMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div>';
+      '<div id="audMsg" style="font-size:12px;color:#7BC98F;font-weight:800;margin-top:6px"></div><div id="ictrlBox" style="margin-top:14px"></div>';
+    if (typeof renderInternalControl === 'function') { const _ic = el.querySelector('#ictrlBox'); if (_ic) renderInternalControl(_ic, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
     el.querySelectorAll('[data-aud]').forEach(b => b.addEventListener('click', () => {
       const it = items[+b.dataset.aud];
       if (it && typeof XTASK !== 'undefined') XTASK.unshift({ name: '审计核查：' + it.target, dept: '审计风控中心', owner: '郑丽娟', due: (typeof gDay !== 'undefined' ? gDay : 0) + 3, pr: 0 });
@@ -4086,7 +4087,8 @@ function renderMod(el, d, mod) {
   if (mod.sp === 'sim') {
     el.innerHTML = '<h4>经营情景模拟 · 拖动参数推演 1 / 3 / 5 年</h4>' +
       [['年新开门店', 'simOpen', 24, 4, 60, ' 家'], ['租金年涨幅', 'simRent', 4, 0, 10, '%'], ['人工年涨幅', 'simLabor', 6, 0, 12, '%'], ['原料年涨幅', 'simMat', 3, -5, 15, '%']].map(r => '<div style="display:flex;gap:12px;align-items:center;margin-top:10px;font-size:12.5px;font-weight:700;color:var(--mut)"><span style="width:96px">' + r[0] + '</span><input type="range" id="' + r[1] + '" min="' + r[3] + '" max="' + r[4] + '" value="' + r[2] + '" style="flex:1;accent-color:#E8890C"><b style="color:#fff;width:56px;text-align:right" id="' + r[1] + 'V">' + r[2] + r[5] + '</b></div>').join('') +
-      '<div id="simOut" style="margin-top:14px"></div>';
+      '<div id="simOut" style="margin-top:14px"></div><div id="stratBox" style="margin-top:14px"></div>';
+    if (typeof renderStrategyPlan === 'function') { const _st = el.querySelector('#stratBox'); if (_st) renderStrategyPlan(_st, (typeof BIZ !== 'undefined' ? BIZ : null), d); }
     const calc = () => {
       const o = +$('#simOpen').value, rent = +$('#simRent').value / 100, lab = +$('#simLabor').value / 100, mat = +$('#simMat').value / 100;
       ['simOpen', 'simRent', 'simLabor', 'simMat'].forEach((id, i) => { $('#' + id + 'V').textContent = $('#' + id).value + [' 家', '%', '%', '%'][i]; });
@@ -14580,7 +14582,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.32</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.33</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -15775,6 +15777,512 @@ function crossRisk(B) {
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条预警先记下了，去出事的那家门店里看看情况再动手。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
 }
+
+/* ================= 内控体系建设（v2.33 审计深水区） =================
+ * 郑丽娟带审计风控中心把公司的钱路逐条体检：采购、付款、库存、人事、
+ * 门店现金、合同用印六条流程按当下真实经营数据判风险，老板可立项整改
+ * （真花钱、真耗时，完工后风险真降）；不相容的两件事若同一个人包办，
+ * 出事时多付的钱会被放大，分开两个人做则有一部分在钱出去之前就被拦下；
+ * 采购舞弊监控与日常经营里冒出的线索可立案深挖，调查耗预算耗天数，
+ * 查实追回的钱真入账，责任人扣绩效或辞退（接花名册），查无实据结案。
+ * 状态挂 GAME.state.cross.ictrl，随全量克隆进存档；只在老板动手时才建
+ * 这个键，渲染只读不建，免得读档前先建空键把存档里的内控状态挡掉
+ * （同培训 / 组织调整的路子；恢复时集成组须像 employees.org 那样以
+ * 存档为准强制覆盖 cross.ictrl，旧档无此键则删掉 live 残留）。
+ * 整改与调查到期结算走 ictrlTick（集成组挂日界）+ 打开页面时懒结算，
+ * 两条路都按 dueDay 与状态判，重复调用不重复入账。 */
+var ICTRL_PARAMS = {
+  sepCost: 6000,          /* 把两件事拆给两个人：调岗交接与双人排班的钱 */
+  fixGains: [18, 12, 8, 5], /* 同一条流程第 1/2/3/4 次整改降的风险分，越改越难降 */
+  fixMitigationCap: 42,
+  unsepLossUp: 0.35,      /* 同一个人包办：出事多付的钱再涨三成半 */
+  sepBlockRate: 0.4,      /* 分开两个人做：四成在钱出去之前被拦下 */
+  recoverFull: 0.7,       /* 查实追回七成（供应商退赔 + 责任人退赔） */
+  recoverPart: 0.35,      /* 只查实一部分追回三成半 */
+};
+var ICTRL_FLOWS = [
+  { id: 'purchase', name: '采购下单', owner: '供应链中心', deptId: 'scm', pairs: ['buyAccept'] },
+  { id: 'payment', name: '付款出账', owner: '财务管理中心', deptId: 'fin', pairs: ['payBook'] },
+  { id: 'stock', name: '库存盘点', owner: '供应链中心', deptId: 'scm', pairs: ['stockCount'] },
+  { id: 'hr', name: '人事任免与定薪', owner: '人力资源中心', deptId: 'hr', pairs: ['hirePay'] },
+  { id: 'storecash', name: '门店现金与日结', owner: '运营管理中心', deptId: 'ops', pairs: ['cashRecon'] },
+  { id: 'contract', name: '合同谈判与用印', owner: '法务合规中心', deptId: 'law', pairs: ['contractSeal'] },
+];
+var ICTRL_PAIRS = [
+  { id: 'buyAccept', a: '采购下单', b: '到货验收', dept: '供应链中心', flowId: 'purchase', def: false, why: '下单的人自己验收，少送了、送次了都没人吭声' },
+  { id: 'payBook', a: '付款出账', b: '记账复核', dept: '财务管理中心', flowId: 'payment', def: true, why: '付钱的人自己记账，多付一笔账面上看不出来' },
+  { id: 'hirePay', a: '入职定薪', b: '工资发放', dept: '人力资源中心', flowId: 'hr', def: false, why: '定薪的人自己发工资，虚报一个人头就能月月领钱' },
+  { id: 'stockCount', a: '仓库保管', b: '盘点清点', dept: '供应链中心', flowId: 'stock', def: false, why: '管仓的人自己盘点，货少了自己改个数就平了' },
+  { id: 'cashRecon', a: '门店收银', b: '日结对账', dept: '运营管理中心', flowId: 'storecash', def: true, why: '收钱的人自己对账，少报营业额没人发现' },
+  { id: 'contractSeal', a: '合同谈判', b: '用印保管', dept: '法务合规中心', flowId: 'contract', def: false, why: '谈合同的人自己盖章，私下改条款也能盖出去' },
+];
+function _icDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _icMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+function _icEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _icDept(id) { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? (DEPTS.find(d => d.id === id) || null) : null; } catch (e) { return null; } }
+function _icDeptByName(name) { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? (DEPTS.find(d => d.name === name) || null) : null; } catch (e) { return null; } }
+function _icEmps() { try { return (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { return []; } }
+function _icApprs() {
+  try { if (typeof APPR !== 'undefined' && Array.isArray(APPR)) return APPR; } catch (e) {}
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.approvals && Array.isArray(GAME.state.approvals.list)) ? GAME.state.approvals.list : []; } catch (e) { return []; }
+}
+function _icStores() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) return GAME.state.stores.list; } catch (e) {}
+  try { return (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX : []; } catch (e) { return []; }
+}
+function _icInv() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.inventory && Array.isArray(GAME.state.inventory.items)) ? GAME.state.inventory.items : []; } catch (e) { return []; } }
+function _icCash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
+function _icSpend(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _icEarn(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _icFeed(text) { if (typeof feedAdd === 'function') { try { feedAdd('审计风控中心', '郑丽娟', text, '审计'); } catch (e) {} } }
+function _icToast(text) { if (typeof toastMsg === 'function') toastMsg(text); }
+function _icDefaultState() {
+  const separations = {};
+  ICTRL_PAIRS.forEach(p => { separations[p.id] = p.def; });
+  return { v: 1, seq: 0, fixes: {}, projects: [], separations: separations, cases: [], handledClues: [] };
+}
+/* 旧档 / 坏档自愈：缺字段补缺省，坏记录丢掉，数字钳回合理范围。 */
+function ictrlNorm(st) {
+  const dflt = _icDefaultState();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return dflt;
+  st.v = 1;
+  st.seq = Math.max(0, Math.floor(+st.seq) || 0);
+  if (!st.fixes || typeof st.fixes !== 'object' || Array.isArray(st.fixes)) st.fixes = {};
+  ICTRL_FLOWS.forEach(f => {
+    const x = st.fixes[f.id];
+    if (!x || typeof x !== 'object') { delete st.fixes[f.id]; return; }
+    x.done = Math.max(0, Math.floor(+x.done) || 0);
+    x.mitigation = Math.max(0, Math.min(ICTRL_PARAMS.fixMitigationCap, Math.round(+x.mitigation) || 0));
+    if (!x.done && !x.mitigation) delete st.fixes[f.id];
+  });
+  Object.keys(st.fixes).forEach(k => { if (!ICTRL_FLOWS.some(f => f.id === k)) delete st.fixes[k]; });
+  st.projects = (Array.isArray(st.projects) ? st.projects : []).filter(p => p && typeof p === 'object' && ICTRL_FLOWS.some(f => f.id === p.flowId) && (p.status === '整改中' || p.status === '已完成'));
+  st.projects.forEach(p => {
+    p.id = String(p.id || ('fix-' + (++st.seq)));
+    p.startDay = Math.max(0, Math.floor(+p.startDay) || 0);
+    p.dueDay = Math.max(p.startDay, Math.floor(+p.dueDay) || p.startDay);
+    p.cost = Math.max(0, Math.round(+p.cost) || 0);
+    p.gain = Math.max(0, Math.min(30, Math.round(+p.gain) || 0));
+  });
+  if (!st.separations || typeof st.separations !== 'object' || Array.isArray(st.separations)) st.separations = {};
+  ICTRL_PAIRS.forEach(p => { st.separations[p.id] = (typeof st.separations[p.id] === 'boolean') ? st.separations[p.id] : p.def; });
+  Object.keys(st.separations).forEach(k => { if (!ICTRL_PAIRS.some(p => p.id === k)) delete st.separations[k]; });
+  st.cases = (Array.isArray(st.cases) ? st.cases : []).filter(c => c && typeof c === 'object' && c.id && c.clueId && ['已立案', '调查中', '待处置', '已结案'].indexOf(c.status) >= 0);
+  st.cases.forEach(c => {
+    c.title = String(c.title || '舞弊线索'); c.kind = String(c.kind || '线索');
+    c.baseAmount = Math.max(0, Math.round(+c.baseAmount) || 0);
+    c.blocked = Math.max(0, Math.round(+c.blocked) || 0);
+    c.atRisk = Math.max(0, Math.round(+c.atRisk) || 0);
+    c.evidence = Math.max(0, Math.min(100, Math.round(+c.evidence) || 0));
+    c.investCost = Math.max(0, Math.round(+c.investCost) || 0);
+    c.recovered = Math.max(0, Math.round(+c.recovered) || 0);
+    c.openDay = Math.max(0, Math.floor(+c.openDay) || 0);
+    c.dueDay = (c.dueDay == null) ? null : Math.max(0, Math.floor(+c.dueDay) || 0);
+  });
+  st.handledClues = (Array.isArray(st.handledClues) ? st.handledClues : []).filter(x => typeof x === 'string');
+  return st;
+}
+/* create=true 才落键（老板动手时）；只读时返回未落键的缺省视图。 */
+function ictrlState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _icDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  const cur = GAME.state.cross.ictrl;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) return ictrlNorm(cur);
+  if (cur !== undefined && cur !== null) { /* 坏值：自愈替换 */
+    const healed = _icDefaultState();
+    if (create) GAME.state.cross.ictrl = healed;
+    return healed;
+  }
+  const fresh = _icDefaultState();
+  if (create) GAME.state.cross.ictrl = fresh;
+  return fresh;
+}
+function _icHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.ictrl && typeof GAME.state.cross.ictrl === 'object'); } catch (e) { return false; }
+}
+/* 集成组读档后调用：传存档里的 ictrl（或 undefined 表示旧档没有）以存档为准；
+ * 不传参则只把现有状态自愈一遍。 */
+function ictrlRestore(saved) {
+  if (arguments.length === 0) { if (_icHasState()) ictrlNorm(GAME.state.cross.ictrl); return ictrlState(false); }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _icDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) GAME.state.cross.ictrl = ictrlNorm(JSON.parse(JSON.stringify(saved)));
+  else delete GAME.state.cross.ictrl;
+  return ictrlState(false);
+}
+function _icLevel(score) { return score >= 75 ? '严重' : score >= 55 ? '高' : score >= 35 ? '中' : '低'; }
+function _icFlowSignals(flowId) {
+  const apprs = _icApprs().filter(a => a && a.status === '待审批');
+  const dept = _icDept((ICTRL_FLOWS.find(f => f.id === flowId) || {}).deptId);
+  const findings = [];
+  let score = 24;
+  const deptUsed = () => { if (dept && dept.used > 60) { score += Math.round((dept.used - 60) * 0.5); findings.push(dept.name + '本月预算已用掉 ' + dept.used + '%，花钱的口子收得不紧'); } };
+  if (flowId === 'purchase') {
+    const pend = apprs.filter(a => a.type === '采购申请' || a.type === '设备采购');
+    const amt = pend.reduce((n, a) => n + (+a.amount || 0), 0);
+    if (pend.length) { score += Math.min(22, pend.length * 4 + Math.floor(amt / 50000) * 3); findings.push('有 ' + pend.length + ' 张采购单压在审批里，合计 ' + _icMoney(amt) + '，越压越容易有人绕开审批先下单'); }
+    deptUsed();
+  } else if (flowId === 'payment') {
+    const big = apprs.filter(a => (+a.amount || 0) >= 100000);
+    if (big.length) { score += Math.min(24, big.length * 6); findings.push('有 ' + big.length + ' 笔十万以上的钱等着批，批错一笔就是大窟窿'); }
+    const cash = _icCash();
+    if (cash != null && cash < 300000) { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
+    deptUsed();
+  } else if (flowId === 'stock') {
+    const inv = _icInv();
+    const low = inv.filter(it => Array.isArray(it) && (it[3] == null ? 99 : +it[3]) < 2);
+    if (low.length) { score += Math.min(24, low.length * 6); findings.push(low.length + ' 样原料只够用不到两天（' + low.slice(0, 3).map(it => it[0]).join('、') + '），急着补货时验收最容易走过场'); }
+    let pendOrders = 0;
+    try { pendOrders = (GAME.state.inventory.orders || []).filter(o => Array.isArray(o) && o[4] === '待审批').length; } catch (e) {}
+    if (pendOrders) { score += Math.min(12, pendOrders * 3); findings.push('有 ' + pendOrders + ' 张进货单还没批完，货和单对不上就说不清'); }
+    deptUsed();
+  } else if (flowId === 'hr') {
+    const emps = _icEmps();
+    const tired = emps.filter(e => (+e.workload || 0) >= 120);
+    const risky = emps.filter(e => e.risk === '高');
+    if (tired.length) { score += Math.min(18, Math.ceil(tired.length / 3) * 3); findings.push(tired.length + ' 个人负荷压到 120% 以上，忙中出错、忙中动手脚都难查'); }
+    if (risky.length) { score += Math.min(14, risky.length * 2); findings.push(risky.length + ' 个人被标了离职高风险，走之前经手的钱和单子要有人接住'); }
+    deptUsed();
+  } else if (flowId === 'storecash') {
+    const stores = _icStores();
+    const bad = stores.filter(s => s && ((+s.profit || 0) < 0 || (s.health != null && +s.health < 80)));
+    if (bad.length) { score += Math.min(24, bad.length * 7); findings.push(bad.map(s => s.name).slice(0, 3).join('、') + ' 等 ' + bad.length + ' 家店要么亏钱要么健康度不到 80 分，店里的现金最容易在这里漏'); }
+    deptUsed();
+  } else if (flowId === 'contract') {
+    const pend = apprs.filter(a => a.type === '合同审批');
+    if (pend.length) { score += Math.min(18, pend.length * 5); findings.push('有 ' + pend.length + ' 份合同等着审，审得越急，条款里的坑越看不见'); }
+    deptUsed();
+  }
+  if (!findings.length) findings.push('这条线最近没冒出什么异常，郑丽娟说先盯着，别等出事再补');
+  return { score: score, findings: findings };
+}
+function ictrlProcessView() {
+  ictrlSettle();
+  const st = ictrlState(false);
+  return ICTRL_FLOWS.map(f => {
+    const sig = _icFlowSignals(f.id);
+    const unsep = f.pairs.filter(pid => !st.separations[pid]);
+    const fix = st.fixes[f.id] || { done: 0, mitigation: 0 };
+    const raw = sig.score + unsep.length * 7;
+    const score = Math.max(5, Math.min(98, Math.round(raw - fix.mitigation)));
+    const active = st.projects.find(p => p.flowId === f.id && p.status === '整改中') || null;
+    const gain = Math.min(ICTRL_PARAMS.fixGains[Math.min(fix.done, ICTRL_PARAMS.fixGains.length - 1)], ICTRL_PARAMS.fixMitigationCap - fix.mitigation);
+    return {
+      id: f.id, name: f.name, owner: f.owner, score: score, level: _icLevel(score),
+      findings: sig.findings, unseparated: unsep, mitigation: fix.mitigation, fixDone: fix.done,
+      activeProject: active ? { id: active.id, dueDay: active.dueDay, cost: active.cost, gain: active.gain, daysLeft: Math.max(0, active.dueDay - _icDay()) } : null,
+      fixCost: Math.round((8000 + score * 220) / 100) * 100,
+      fixDays: 4 + Math.floor(score / 18),
+      fixGain: Math.max(0, gain),
+    };
+  });
+}
+function ictrlStartFix(flowId) {
+  const view = ictrlProcessView().find(v => v.id === flowId);
+  if (!view) return { ok: false, reason: 'none' };
+  if (view.activeProject) { _icToast('「' + view.name + '」正在整改，' + view.activeProject.daysLeft + ' 天后验收，先等这一轮做完。'); return { ok: false, reason: 'active', project: view.activeProject }; }
+  if (view.fixGain <= 0) { _icToast('「' + view.name + '」已经改到头了，再花钱也降不下多少，先盯别的线。'); return { ok: false, reason: 'maxed' }; }
+  const cash = _icCash();
+  if (cash == null || cash < view.fixCost) { _icToast('现金不够整改「' + view.name + '」：可用 ' + _icMoney(cash || 0) + '，这一轮要 ' + _icMoney(view.fixCost) + '。'); return { ok: false, reason: 'cash', cost: view.fixCost }; }
+  if (!_icSpend(view.fixCost, '内控整改：' + view.name)) { _icToast('现金不够整改「' + view.name + '」，这一轮要 ' + _icMoney(view.fixCost) + '。'); return { ok: false, reason: 'cash', cost: view.fixCost }; }
+  const st = ictrlState(true);
+  const project = { id: 'fix-' + (++st.seq), flowId: flowId, startDay: _icDay(), dueDay: _icDay() + view.fixDays, cost: view.fixCost, gain: view.fixGain, status: '整改中' };
+  st.projects.push(project);
+  _icFeed('「' + view.name + '」立项整改，花了 ' + _icMoney(view.fixCost) + '，' + view.owner + '牵头，' + view.fixDays + ' 天后审计来验收。');
+  _icToast('✔ 「' + view.name + '」已立项整改，花了 ' + _icMoney(view.fixCost) + '，' + view.fixDays + ' 天后验收，风险预计降 ' + view.fixGain + ' 分。');
+  return { ok: true, project: project, cost: view.fixCost, days: view.fixDays, gain: view.fixGain };
+}
+function ictrlSeparationView() {
+  const st = ictrlState(false);
+  return ICTRL_PAIRS.map(p => ({ id: p.id, a: p.a, b: p.b, dept: p.dept, flowId: p.flowId, why: p.why, separated: !!st.separations[p.id], cost: ICTRL_PARAMS.sepCost }));
+}
+function ictrlFraudExposure() {
+  const view = ictrlSeparationView();
+  const unsep = view.filter(p => !p.separated).length;
+  return {
+    separated: view.length - unsep, unseparated: unsep, total: view.length,
+    lossMultiplier: +(1 + 0.12 * unsep).toFixed(2),
+    interceptRate: +((view.length - unsep) / view.length * ICTRL_PARAMS.sepBlockRate).toFixed(2),
+    pairs: view,
+  };
+}
+function ictrlSetSeparation(pairId, on) {
+  const pair = ICTRL_PAIRS.find(p => p.id === pairId);
+  if (!pair) return { ok: false, reason: 'none' };
+  const want = !!on;
+  const cur = !!ictrlState(false).separations[pairId];
+  if (cur === want) return { ok: false, reason: 'same', separated: cur };
+  if (want) {
+    const cash = _icCash();
+    if (cash == null || cash < ICTRL_PARAMS.sepCost) { _icToast('现金不够拆岗：可用 ' + _icMoney(cash || 0) + '，把「' + pair.a + '」和「' + pair.b + '」拆给两个人要 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。'); return { ok: false, reason: 'cash', cost: ICTRL_PARAMS.sepCost }; }
+    if (!_icSpend(ICTRL_PARAMS.sepCost, '内控拆岗：' + pair.a + '与' + pair.b + '分开')) { _icToast('现金不够拆岗，这一拆要 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。'); return { ok: false, reason: 'cash', cost: ICTRL_PARAMS.sepCost }; }
+  }
+  const st = ictrlState(true);
+  st.separations[pairId] = want;
+  if (want) {
+    _icFeed('「' + pair.a + '」和「' + pair.b + '」从今天起分开两个人做（' + pair.dept + '），花了 ' + _icMoney(ICTRL_PARAMS.sepCost) + ' 办交接排班。');
+    _icToast('✔ 「' + pair.a + '」与「' + pair.b + '」已拆给两个人，花了 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。以后这条线上动手脚，四成钱还没出去就会被拦下。');
+  } else {
+    _icFeed('「' + pair.a + '」和「' + pair.b + '」又并回一个人包办了（' + pair.dept + '），郑丽娟提醒这条线以后出事损失会放大。');
+    _icToast('「' + pair.a + '」与「' + pair.b + '」已并回一个人包办。省了人手，但这条线出事时多付的钱会再涨三成半。');
+  }
+  return { ok: true, separated: want, cost: want ? ICTRL_PARAMS.sepCost : 0, exposure: ictrlFraudExposure() };
+}
+function _icSuspect(deptId, keywords) {
+  const emps = _icEmps().filter(e => e.dept === deptId);
+  let emp = null;
+  for (const kw of (keywords || [])) { emp = emps.find(e => String(e.pos || '').indexOf(kw) >= 0 && e.level !== '总监'); if (emp) break; }
+  if (!emp) emp = emps.find(e => e.level === '经理' || e.level === '主管') || emps[0] || null;
+  if (emp) return { empId: emp.id, name: emp.name, pos: emp.pos || '' };
+  const d = _icDept(deptId);
+  const lead = d && d.lead ? String(d.lead).split('·')[0].trim() : '待查';
+  return { empId: null, name: lead, pos: d ? d.name : '' };
+}
+/* 线索：采购舞弊监控原有三条 + 日常经营里现冒的。id 稳定，立案去重。 */
+function ictrlClues() {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const handled = new Set(st.handledClues);
+  const openByClue = {};
+  st.cases.forEach(c => { if (c.status !== '已结案') openByClue[c.clueId] = c; });
+  const clues = [];
+  const add = c => { if (!handled.has(c.id)) clues.push(Object.assign({}, c, { caseId: openByClue[c.id] ? openByClue[c.id].id : null, caseStatus: openByClue[c.id] ? openByClue[c.id].status : null })); };
+  const scmSuspect = _icSuspect('scm', ['采购']);
+  add({ id: 'fraud-price', kind: '价格异常', title: '大旺冻品虾仁买贵了', desc: '大旺冻品的冻品虾仁采购价比市价高 18%，近 3 个月累计多付约 ¥21,400，单子都过同一个采购员的手。', amount: 21400, evidence: 72, pairId: 'buyAccept', flowId: 'purchase', deptId: 'scm', suspect: scmSuspect });
+  add({ id: 'fraud-dup', kind: '重复采购', title: '两张进货单长得一模一样', desc: 'PO-0831 与 PO-0836 同品类同数量只隔 2 天，疑似重复下单，货到没到没人说得清。', amount: 12800, evidence: 55, pairId: 'buyAccept', flowId: 'purchase', deptId: 'scm', suspect: scmSuspect });
+  add({ id: 'fraud-related', kind: '关联交易疑似', title: '供应商和采购员沾亲', desc: '供应商「粤香调味」的注册地址与采购员亲属的公司相同，这家供应商的单子一直没断过。', amount: 36000, evidence: 78, pairId: 'contractSeal', flowId: 'contract', deptId: 'scm', suspect: scmSuspect });
+  const dyn = [];
+  _icApprs().filter(a => a && a.status === '待审批' && (+a.amount || 0) >= 100000).slice(0, 3).forEach(a => {
+    const d = _icDeptByName(a.dept);
+    dyn.push({ id: 'appr-' + a.id, kind: '大额待付', title: (a.no || '大额单') + ' · ' + (a.title || a.type), desc: '一笔 ' + _icMoney(a.amount) + ' 的钱压在审批里，申请人是' + (a.applicant || '—') + '，金额越大越要查清再付。', amount: Math.round(+a.amount || 0), evidence: Math.min(80, 50 + Math.floor((+a.amount || 0) / 20000)), pairId: 'payBook', flowId: 'payment', deptId: d ? d.id : 'fin', suspect: { empId: null, name: a.applicant || '申请人', pos: a.dept || '' } });
+  });
+  try {
+    (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS) ? DEPTS : []).filter(d => d.used >= 80).forEach(d => {
+      dyn.push({ id: 'budget-' + d.id, kind: '预算花得太快', title: d.name + '预算已用掉 ' + d.used + '%', desc: d.name + '这个月预算花得比别家快得多，郑丽娟想翻一翻钱都花在哪了。', amount: Math.round((+d.budget || 0) * 10000 * 0.02), evidence: 48, pairId: 'payBook', flowId: 'payment', deptId: d.id, suspect: _icSuspect(d.id, ['经理', '主管']) });
+    });
+  } catch (e) {}
+  const low = _icInv().filter(it => Array.isArray(it) && (it[3] == null ? 99 : +it[3]) < 2);
+  if (low.length >= 2) dyn.push({ id: 'stock-low', kind: '库存对不上', title: low.length + ' 样原料快见底', desc: low.slice(0, 3).map(it => it[0]).join('、') + ' 都只够用不到两天，账面数和仓里实数对不对得上，得盘一盘。', amount: low.length * 9000, evidence: 52, pairId: 'stockCount', flowId: 'stock', deptId: 'scm', suspect: _icSuspect('scm', ['仓', '库存']) });
+  _icEmps().filter(e => (+e.workload || 0) >= 125).sort((x, y) => (+y.workload || 0) - (+x.workload || 0)).slice(0, 2).forEach(e => {
+    dyn.push({ id: 'emp-load-' + e.id, kind: '一人包办太多', title: e.name + '负荷压到 ' + e.workload + '%', desc: e.name + '（' + e.pos + '）一个人扛了太多事，经手的单子没人复核，出错和动手脚都难发现。', amount: Math.round((+e.salary || 8000) * 0.5), evidence: 44, pairId: 'hirePay', flowId: 'hr', deptId: e.dept, suspect: { empId: e.id, name: e.name, pos: e.pos || '' } });
+  });
+  _icStores().filter(s => s && ((+s.profit || 0) < 0 || (s.health != null && +s.health < 75))).slice(0, 2).forEach(s => {
+    dyn.push({ id: 'store-' + s.id, kind: '门店现金存疑', title: s.name + '账面不对劲', desc: s.name + '最近' + ((+s.profit || 0) < 0 ? '在亏钱' : '健康度只有 ' + s.health + ' 分') + '，店里的现金日结得有人去对一对。', amount: 15000, evidence: 46, pairId: 'cashRecon', flowId: 'storecash', deptId: 'ops', suspect: _icSuspect('ops', ['区域', '督导']) });
+  });
+  dyn.sort((x, y) => y.amount - x.amount).slice(0, 6).forEach(add);
+  return clues;
+}
+function _icCaseAmounts(clue, st) {
+  const separated = !!st.separations[clue.pairId];
+  if (separated) {
+    const blocked = Math.round(clue.amount * ICTRL_PARAMS.sepBlockRate);
+    return { separated: true, blocked: blocked, atRisk: Math.max(0, clue.amount - blocked) };
+  }
+  return { separated: false, blocked: 0, atRisk: Math.round(clue.amount * (1 + ICTRL_PARAMS.unsepLossUp)) };
+}
+function ictrlOpenCase(clueId) {
+  const clue = ictrlClues().find(c => c.id === clueId);
+  if (!clue) return { ok: false, reason: 'none' };
+  if (clue.caseId) { _icToast('这条线索已经立案了（' + clue.caseStatus + '），审计正在跟。'); return { ok: false, reason: 'dup', caseId: clue.caseId }; }
+  const st = ictrlState(true);
+  const amt = _icCaseAmounts(clue, st);
+  const kase = {
+    id: 'case-' + (++st.seq), clueId: clue.id, kind: clue.kind, title: clue.title, desc: clue.desc,
+    pairId: clue.pairId, flowId: clue.flowId, deptId: clue.deptId,
+    suspectName: clue.suspect ? clue.suspect.name : '待查', suspectEmpId: clue.suspect ? clue.suspect.empId : null, suspectPos: clue.suspect ? clue.suspect.pos : '',
+    baseAmount: clue.amount, blocked: amt.blocked, atRisk: amt.atRisk, separatedAtOpen: amt.separated,
+    evidence: clue.evidence, status: '已立案', openDay: _icDay(), dueDay: null, investCost: 0, recovered: 0, outcome: null, discipline: null,
+  };
+  st.cases.unshift(kase);
+  try {
+    if (typeof seedCross === 'function') seedCross();
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '舞弊调查：' + clue.title, dept: '审计风控中心', owner: '郑丽娟', due: _icDay() + 7, pr: 0, ictrlCaseId: kase.id });
+  } catch (e) {}
+  _icFeed('线索立案：「' + clue.title + '」，牵涉约 ' + _icMoney(amt.atRisk) + (amt.blocked ? '，另有 ' + _icMoney(amt.blocked) + ' 在付款前被双人复核拦下了' : '') + '。');
+  _icToast('✔ 已立案：「' + clue.title + '」。' + (amt.blocked ? '双人复核先拦下了 ' + _icMoney(amt.blocked) + '，剩下 ' + _icMoney(amt.atRisk) + ' 要查清。' : '这条线是一个人包办的，牵涉的钱已放大到 ' + _icMoney(amt.atRisk) + '。') + '下一步派人深挖要花调查预算。');
+  return { ok: true, case: kase };
+}
+function ictrlCases() { ictrlSettle(); return ictrlState(false).cases.slice(); }
+function _icInvestQuote(kase) {
+  return {
+    cost: Math.max(3000, Math.min(20000, Math.round(kase.atRisk * 0.08 / 100) * 100)),
+    days: Math.max(3, Math.min(10, 3 + Math.floor(kase.atRisk / 30000))),
+  };
+}
+function ictrlStartInvestigation(caseId) {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const kase = st.cases.find(c => c.id === caseId);
+  if (!kase) return { ok: false, reason: 'none' };
+  if (kase.status !== '已立案') { _icToast('「' + kase.title + '」现在是' + kase.status + '，不用再派一轮调查。'); return { ok: false, reason: 'status', status: kase.status }; }
+  const quote = _icInvestQuote(kase);
+  const cash = _icCash();
+  if (cash == null || cash < quote.cost) { _icToast('现金不够调查「' + kase.title + '」：可用 ' + _icMoney(cash || 0) + '，派人深挖要 ' + _icMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  if (!_icSpend(quote.cost, '舞弊调查：' + kase.title)) { _icToast('现金不够调查「' + kase.title + '」，要 ' + _icMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  kase.status = '调查中';
+  kase.investCost = quote.cost;
+  kase.dueDay = _icDay() + quote.days;
+  try {
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { const t = XTASK.find(x => x.ictrlCaseId === kase.id); if (t) { t.due = kase.dueDay; t.pr = Math.max(t.pr || 0, 30); } }
+  } catch (e) {}
+  _icFeed('「' + kase.title + '」开始深挖，花了 ' + _icMoney(quote.cost) + ' 调查预算，郑丽娟带队翻单据对流水，' + quote.days + ' 天后出结果。');
+  _icToast('✔ 已派人深挖「' + kase.title + '」，花了 ' + _icMoney(quote.cost) + '，' + quote.days + ' 天后出结果。');
+  return { ok: true, case: kase, cost: quote.cost, days: quote.days, dueDay: kase.dueDay };
+}
+function _icCloseTask(kase) {
+  try {
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { const t = XTASK.find(x => x.ictrlCaseId === kase.id); if (t) t.pr = 100; }
+  } catch (e) {}
+}
+/* 到期结算：整改完工降风险；调查出结果，查实追回真入账。幂等。 */
+function ictrlSettle(day) {
+  if (!_icHasState()) return { fixes: [], cases: [] };
+  const st = ictrlState(true);
+  const today = (day == null) ? _icDay() : Math.floor(+day);
+  const doneFixes = [], doneCases = [];
+  st.projects.forEach(p => {
+    if (p.status !== '整改中' || p.dueDay > today) return;
+    p.status = '已完成';
+    const fix = st.fixes[p.flowId] || (st.fixes[p.flowId] = { done: 0, mitigation: 0 });
+    fix.done += 1;
+    fix.mitigation = Math.min(ICTRL_PARAMS.fixMitigationCap, fix.mitigation + p.gain);
+    const flow = ICTRL_FLOWS.find(f => f.id === p.flowId);
+    _icFeed('「' + (flow ? flow.name : p.flowId) + '」整改验收通过，这条线的风险降了 ' + p.gain + ' 分。');
+    doneFixes.push(p);
+  });
+  st.cases.forEach(kase => {
+    if (kase.status !== '调查中' || kase.dueDay == null || kase.dueDay > today) return;
+    const fix = st.fixes[kase.flowId] || { mitigation: 0 };
+    const strength = kase.evidence + (kase.separatedAtOpen ? 8 : 0) + Math.floor((fix.mitigation || 0) / 3);
+    kase.strength = strength;
+    if (strength >= 62) { kase.outcome = '查实'; kase.recovered = Math.round(kase.atRisk * ICTRL_PARAMS.recoverFull); }
+    else if (strength >= 45) { kase.outcome = '查实一部分'; kase.recovered = Math.round(kase.atRisk * ICTRL_PARAMS.recoverPart); }
+    else { kase.outcome = '查无实据'; kase.recovered = 0; }
+    if (kase.recovered > 0) _icEarn(kase.recovered, '舞弊追回：' + kase.title);
+    if (kase.outcome === '查无实据') {
+      kase.status = '已结案';
+      if (st.handledClues.indexOf(kase.clueId) < 0) st.handledClues.push(kase.clueId);
+      _icCloseTask(kase);
+      _icFeed('「' + kase.title + '」查完了，单据流水都对得上，查无实据，结案。调查花的 ' + _icMoney(kase.investCost) + ' 就当买个安心。');
+    } else {
+      kase.status = '待处置';
+      _icFeed('「' + kase.title + '」' + kase.outcome + '，追回 ' + _icMoney(kase.recovered) + ' 已入账。' + kase.suspectName + ' 怎么处置，等老板拍板。');
+    }
+    doneCases.push(kase);
+  });
+  return { fixes: doneFixes, cases: doneCases };
+}
+function ictrlTick(day) { return ictrlSettle(day); }
+function ictrlDiscipline(caseId, mode) {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const kase = st.cases.find(c => c.id === caseId);
+  if (!kase) return { ok: false, reason: 'none' };
+  if (kase.status !== '待处置') { _icToast('「' + kase.title + '」现在是' + kase.status + '，还没到处置这一步。'); return { ok: false, reason: 'status', status: kase.status }; }
+  if (['perf', 'dismiss', 'warn'].indexOf(mode) < 0) return { ok: false, reason: 'mode' };
+  const emp = _icEmps().find(e => (kase.suspectEmpId != null && e.id === kase.suspectEmpId) || e.name === kase.suspectName) || null;
+  let note = '';
+  if (mode === 'dismiss') {
+    if (emp && typeof empLeave === 'function') { empLeave(emp, '因舞弊查实被辞退'); note = kase.suspectName + ' 已辞退，岗位空出来了，人力那边会补人。'; }
+    else if (emp) { try { EMP = EMP.filter(x => x.id !== emp.id); } catch (e) {} note = kase.suspectName + ' 已辞退。'; }
+    else note = kase.suspectName + ' 已经不在花名册里了，辞退无从办起，案子照样结。';
+  } else if (mode === 'perf') {
+    if (emp) {
+      emp.perf = Math.max(30, (emp.perf == null ? 70 : +emp.perf) - 12);
+      emp.risk = '高';
+      if (emp.satisfaction != null) emp.satisfaction = Math.max(15, +emp.satisfaction - 10);
+      note = kase.suspectName + ' 绩效扣了 12 分（现 ' + emp.perf + ' 分），今年提拔奖金都没他的份，人先留着盯。';
+    } else note = kase.suspectName + ' 已经不在花名册里了，绩效无从扣起，案子照样结。';
+  } else {
+    if (emp) { emp.perf = Math.max(30, (emp.perf == null ? 70 : +emp.perf) - 4); note = kase.suspectName + ' 被警告谈话，绩效扣 4 分，再犯就走人。'; }
+    else note = kase.suspectName + ' 已经不在花名册里了，警告记在案卷里。';
+  }
+  kase.discipline = mode;
+  kase.disciplineNote = note;
+  kase.status = '已结案';
+  if (st.handledClues.indexOf(kase.clueId) < 0) st.handledClues.push(kase.clueId);
+  _icCloseTask(kase);
+  _icFeed('「' + kase.title + '」结案：' + kase.outcome + '，追回 ' + _icMoney(kase.recovered) + '。' + note);
+  _icToast('✔ 「' + kase.title + '」已结案。' + note);
+  return { ok: true, case: kase, note: note };
+}
+function _icPill(level) {
+  if (level === '严重' || level === '高') return '<span class="pill warn">' + level + '风险</span>';
+  if (level === '中') return '<span class="pill mid">中风险</span>';
+  return '<span class="pill">低风险</span>';
+}
+/* 渲染入口：集成组在审计风控中心（或采购舞弊监控旁）挂新页签时调用
+ * renderInternalControl(el, dept, mod)，el 是容器，后两参可省。 */
+function renderInternalControl(el, B, dept) {
+  if (!el) return;
+  ictrlSettle();
+  const flows = ictrlProcessView();
+  const seps = ictrlSeparationView();
+  const exposure = ictrlFraudExposure();
+  const clues = ictrlClues();
+  const cases = ictrlState(false).cases;
+  const openCases = cases.filter(c => c.status !== '已结案');
+  const closedCases = cases.filter(c => c.status === '已结案');
+  const recoveredTotal = cases.reduce((n, c) => n + (c.recovered || 0), 0);
+  const worst = flows.slice().sort((x, y) => y.score - x.score)[0];
+  let html = '<h4>内控体系建设</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">郑丽娟带队把公司的钱路一条条摸过去：哪条线最容易漏钱、哪两件事不该同一个人包办、哪条线索值得深挖，都摆在这儿。眼下最悬的是「' + _icEsc(worst.name) + '」（' + worst.score + ' 分，' + worst.level + '风险）。' +
+    (recoveredTotal ? '到今天为止，深挖追回的钱一共 ' + _icMoney(recoveredTotal) + '，都进了账。' : '还没追回过钱，线索在下面，立了案才能深挖。') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>六条钱路体检</h4><table class="pl"><tr><th>钱路</th><th>谁牵头</th><th>郑丽娟查到的事</th><th class="r">风险</th><th></th></tr>' +
+    flows.map(v => '<tr><td><b>' + _icEsc(v.name) + '</b>' + (v.mitigation ? '<div style="font-size:11px;color:#7BC98F;font-weight:700">已整改 ' + v.fixDone + ' 轮，风险压下 ' + v.mitigation + ' 分</div>' : '') + '</td><td>' + _icEsc(v.owner) + '</td><td style="color:var(--mut);font-size:11.5px">' + v.findings.map(_icEsc).join('；') + (v.unseparated.length ? '；还有两件事同一个人包办着' : '') + '</td><td class="r">' + v.score + ' 分<br>' + _icPill(v.level) + '</td><td class="r">' +
+      (v.activeProject ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">整改中 · 还剩 ' + v.activeProject.daysLeft + ' 天验收</span>'
+        : v.fixGain <= 0 ? '<span style="color:var(--mut);font-size:12px;font-weight:700">已改到头</span>'
+        : '<button class="actBtn" data-ic-act="fix" data-ic-id="' + v.id + '">立项整改 · ' + _icMoney(v.fixCost) + ' / ' + v.fixDays + ' 天</button>') +
+      '</td></tr>').join('') + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">整改的钱花在补人手、改单据、培训上，验收过了风险真降；同一条线改第二轮降得就少些，改到头再花钱也不管用。</div></div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>不该同一个人包办的事</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">六对里已经分开 ' + exposure.separated + ' 对，还包办着 ' + exposure.unseparated + ' 对。包办的越多，出事时多付的钱涨得越狠；分开的越多，钱还没出去就被拦下的越多。</div>' +
+    seps.map(p => '<div class="kvR"><span><b>' + _icEsc(p.a) + '</b> 与 <b>' + _icEsc(p.b) + '</b>（' + _icEsc(p.dept) + '）<span style="color:var(--mut);font-size:11.5px"> — ' + _icEsc(p.why) + '</span></span>' +
+      (p.separated
+        ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已分开两个人</span><button class="actBtn" data-ic-act="sep-off" data-ic-id="' + p.id + '" style="margin-left:8px">并回一人</button>'
+        : '<span style="color:#FF9D9D;font-size:12px;font-weight:800">同一个人包办</span><button class="actBtn red" data-ic-act="sep-on" data-ic-id="' + p.id + '" style="margin-left:8px">拆给两个人 · ' + _icMoney(p.cost) + '</button>') +
+      '</div>').join('') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>线索与深挖</h4>';
+  if (!clues.length && !openCases.length) html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没什么新线索，郑丽娟说钱路还算干净，过阵子再来摸一遍。</div>';
+  html += clues.filter(c => !c.caseId).map(c => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _icEsc(c.kind) + ' · ' + _icEsc(c.title) + '</span>' + _icPill(c.evidence >= 65 ? '高' : c.evidence >= 50 ? '中' : '低') +
+    '<span style="margin-left:auto"><button class="actBtn red" data-ic-act="open" data-ic-id="' + _icEsc(c.id) + '">立案调查</button></span></div>' +
+    '<div class="rc">' + _icEsc(c.desc) + '牵涉约 ' + _icMoney(c.amount) + '，经手的是' + _icEsc(c.suspect ? c.suspect.name : '待查') + (c.suspect && c.suspect.pos ? '（' + _icEsc(c.suspect.pos) + '）' : '') + '。</div></div>').join('');
+  html += openCases.map(kase => {
+    const quote = _icInvestQuote(kase);
+    let action = '';
+    if (kase.status === '已立案') action = '<button class="actBtn red" data-ic-act="investigate" data-ic-id="' + kase.id + '">派人深挖 · ' + _icMoney(quote.cost) + ' / ' + quote.days + ' 天</button>';
+    else if (kase.status === '调查中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">深挖中 · 还剩 ' + Math.max(0, (kase.dueDay || _icDay()) - _icDay()) + ' 天出结果</span>';
+    else if (kase.status === '待处置') action = '<button class="actBtn" data-ic-act="warn" data-ic-id="' + kase.id + '">警告谈话</button> <button class="actBtn" data-ic-act="perf" data-ic-id="' + kase.id + '">扣绩效 12 分</button> <button class="actBtn red" data-ic-act="dismiss" data-ic-id="' + kase.id + '">辞退' + _icEsc(kase.suspectName) + '</button>';
+    const detail = kase.status === '待处置'
+      ? kase.outcome + '，追回 ' + _icMoney(kase.recovered) + ' 已入账。' + _icEsc(kase.suspectName) + ' 怎么处置，老板拍板。'
+      : '牵涉 ' + _icMoney(kase.atRisk) + (kase.blocked ? '，另有 ' + _icMoney(kase.blocked) + ' 已被双人复核拦下' : '（同一个人包办，损失已放大）') + '，经手的是' + _icEsc(kase.suspectName) + '。' + (kase.investCost ? '调查已花 ' + _icMoney(kase.investCost) + '。' : '还没派人深挖。');
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _icEsc(kase.kind) + ' · ' + _icEsc(kase.title) + '</span><span class="pill mid">' + kase.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
+  }).join('');
+  if (closedCases.length) {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">已结案 ' + closedCases.length + ' 件：' +
+      closedCases.slice(0, 4).map(c => '「' + _icEsc(c.title) + '」' + _icEsc(c.outcome || '') + (c.recovered ? '，追回 ' + _icMoney(c.recovered) : '')).join('；') + '。</div>';
+  }
+  html += '</div>';
+  el.innerHTML = html;
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  el.querySelectorAll('[data-ic-act]').forEach(btn => btn.addEventListener('click', () => {
+    const act = btn.dataset.icAct, id = btn.dataset.icId;
+    if (act === 'fix') ictrlStartFix(id);
+    else if (act === 'sep-on') ictrlSetSeparation(id, true);
+    else if (act === 'sep-off') { const p = ICTRL_PAIRS.find(x => x.id === id); if (p && !ask('把「' + p.a + '」和「' + p.b + '」并回一个人包办？省人手，但这条线出事时多付的钱会再涨三成半。')) return; ictrlSetSeparation(id, false); }
+    else if (act === 'open') ictrlOpenCase(id);
+    else if (act === 'investigate') ictrlStartInvestigation(id);
+    else if (act === 'warn' || act === 'perf' || act === 'dismiss') {
+      if (act === 'dismiss' && !ask('辞退查实的人？岗位会空出来，人力那边要重新补人。')) return;
+      ictrlDiscipline(id, act);
+    }
+    renderInternalControl(el, B, dept);
+  }));
+}
 /* ================= 企业项目管理系统 v2 · 立项—任务—甘特—费用—变更—验收—结项 ================= */
 const DEPT_COLOR = { ceo: '#E8890C', ops: '#53B7F5', scm: '#7BC98F', mkt: '#FF6B9D', fin: '#F5C86B', hr: '#C792EA', it: '#4ECDC4', exp: '#FF9D9D', qa: '#FFD166', law: '#A8B8C8', aud: '#E8890C', str: '#53B7F5', cs: '#7BC98F' };
 const PROJ_TYPES = [
@@ -15991,6 +16499,492 @@ function renderProjDetail(B) {
     const sb = $('#sumSave'); if (sb) sb.addEventListener('click', () => { p.summary = $('#sumTx').value.trim(); toastMsg('✔ 结项总结已保存。'); });
     const cb = $('#closeBtn'); if (cb) cb.addEventListener('click', () => { p.status = '已结项'; toastMsg('✔ 项目「' + p.name + '」已归档结项。'); renderProjDetail(B); });
   }
+}
+
+/* ================= 五年战略规划 v2.33 · 目标分解—情景推演—复盘—董事会汇报 =================
+ * 状态挂 GAME.state.projects.strategy（懒种子，旧档无此键访问即补齐；
+ * save.js 新键兜底会把 projects 下的新键随档带走，format 仍为 1）。
+ * 进度只读真实经营数据：门店数 GAME_STORES、城市覆盖 GAME.sel.ourStoreCounts、
+ * 营收/利润率 finLedgerMonths 拼月账（hq.js 唯一口径）、现金 GAME_CASH；
+ * 账目读不到时基期营收退回现行月营收口径（月营收 ¥286.4 万、净利率 13.2/286.4，
+ * 与经营情景模拟同源）并在界面明示为估算，不冒充账目。
+ * 接线（集成组）：战略数据中心「经营情景模拟」(hq.js sp:'sim') 段内或其后调用
+ * renderStrategyPlan(el, B, dept) 即可，el 为容器元素；本段不改 hq.js。
+ * 董事会反馈的扩张审批额度：审批链额度在 appr.js apprLevels 写死、无可写变量，
+ * 故额度倍数存本状态并由 strategyExpansionQuota() 对外读数（供立项/扩张处引用），
+ * 同时对门店口碑做 ±1 微调（customers.rep 存在时）；融资支持只作记录与读数，
+ * 不改银行/贷款账目。 */
+const STRAT_PARAMS = {
+  years: 5,
+  perStoreInvest: 116000,        // 单店投入（装修 8.6 万 + 设备首批 3 万，同扩张立项口径）
+  fallbackMonthlyRev: 2864000,   // 账目读不到时的基期月营收（现行口径，界面明示估算）
+  fallbackMarginRate: 13.2 / 286.4 * 100,
+  maxCities: 6,                  // 现有版图六城（广州/深圳/成都/上海/北京/杭州）
+};
+const STRAT_AMBITIONS = {
+  steady: { label: '稳健', storesMult: 1.6, revMult: 1.9, marginAdd: 1.5, citiesAdd: 1, desc: '五年门店约增六成，先把现有城市做扎实' },
+  push: { label: '进取', storesMult: 2.2, revMult: 2.8, marginAdd: 2.5, citiesAdd: 2, desc: '五年门店翻一番有余，新进两座城市' },
+  leap: { label: '跨越', storesMult: 3.0, revMult: 4.2, marginAdd: 4.0, citiesAdd: 99, desc: '五年门店三倍，六城全部落子' },
+};
+function strategyState() {
+  const proj = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.projects : null;
+  if (!proj) return { seq: 0, plan: null, scenario: null, reviews: [], board: [], quotaMult: 1, financing: '维持', log: [] };
+  let st = proj.strategy;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) st = proj.strategy = { seq: 0, plan: null, scenario: null, reviews: [], board: [], quotaMult: 1, financing: '维持', log: [] };
+  if (!Array.isArray(st.reviews)) st.reviews = [];
+  if (!Array.isArray(st.board)) st.board = [];
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  if (typeof st.quotaMult !== 'number' || !(st.quotaMult > 0)) st.quotaMult = 1;
+  if (!st.financing) st.financing = '维持';
+  if (st.plan && !Array.isArray(st.plan.milestones)) st.plan = null; // 残缺旧记录不硬撑，重新定目标
+  if (st.plan && !Array.isArray(st.plan.revisions)) st.plan.revisions = [];
+  return st;
+}
+function strategyLog(text) {
+  const st = strategyState();
+  st.log.unshift({ id: ++st.seq, day: gDay, text });
+  if (st.log.length > 40) st.log.length = 40;
+}
+function strategyEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+/* 真实经营现状：门店/城市/现金直读，营收与利润率读拼月账并按已记账天数年化 */
+function strategyActuals() {
+  const stores = (typeof GAME_STORES !== 'undefined') ? GAME_STORES : 0;
+  let cities = 0, cityCounts = {};
+  try { cityCounts = GAME.sel.ourStoreCounts() || {}; } catch (e) { cityCounts = {}; }
+  Object.keys(cityCounts).forEach(c => { if (cityCounts[c] > 0) cities++; });
+  if (!cities) { const seen = {}; ((GAME.state.stores && GAME.state.stores.list) || []).forEach(s => { if (s && s.city) seen[s.city] = 1; }); cities = Object.keys(seen).length; }
+  let annualRev = null, marginRate = null, revDays = 0, revSource = null;
+  try {
+    if (typeof finLedgerMonths === 'function' && typeof finYmOfDay === 'function') {
+      const ym = finYmOfDay(gDay);
+      const rows = finLedgerMonths(+ym.split('-')[0], ym).filter(r => r.revC != null && r.days > 0);
+      let revC = 0, netC = 0;
+      rows.forEach(r => { revC += r.revC; netC += (r.netC || 0); revDays += r.days; });
+      if (revDays >= 7 && revC > 0) {
+        annualRev = Math.round(revC / 100 / revDays * 365);
+        marginRate = +(netC / revC * 100).toFixed(1);
+        revSource = rows.some(r => r.source === 'estimate') ? 'estimate' : 'ledger';
+      }
+    }
+  } catch (e) { /* 账目读不到就留空，下游明示估算 */ }
+  return {
+    day: gDay, stores, cities, cityCounts,
+    cash: (typeof GAME_CASH !== 'undefined') ? GAME_CASH : 0,
+    loan: (typeof GAME_LOAN !== 'undefined') ? GAME_LOAN : 0,
+    annualRev, marginRate, revDays, revSource,
+    revPerStore: (annualRev != null && stores > 0) ? Math.round(annualRev / stores) : null,
+  };
+}
+function strategyBaseOf(actual) {
+  const est = actual.annualRev == null;
+  return {
+    stores: actual.stores, cities: actual.cities, cash: actual.cash,
+    annualRev: est ? STRAT_PARAMS.fallbackMonthlyRev * 12 : actual.annualRev,
+    marginRate: actual.marginRate == null ? +STRAT_PARAMS.fallbackMarginRate.toFixed(1) : actual.marginRate,
+    revEstimated: est,
+  };
+}
+function strategyTargetsFor(ambition, base, custom) {
+  if (ambition === 'custom' && custom) {
+    return {
+      stores: Math.max(base.stores, Math.round(+custom.stores || base.stores)),
+      annualRev: Math.max(0, Math.round(+custom.annualRev || base.annualRev)),
+      marginRate: Math.max(-10, Math.min(30, +(+custom.marginRate != null ? custom.marginRate : base.marginRate).toFixed(1))),
+      cities: Math.max(base.cities, Math.min(STRAT_PARAMS.maxCities, Math.round(+custom.cities || base.cities))),
+    };
+  }
+  const a = STRAT_AMBITIONS[ambition] || STRAT_AMBITIONS.push;
+  return {
+    stores: Math.round(base.stores * a.storesMult),
+    annualRev: Math.round(base.annualRev * a.revMult),
+    marginRate: +(base.marginRate + a.marginAdd).toFixed(1),
+    cities: Math.min(STRAT_PARAMS.maxCities, base.cities + a.citiesAdd),
+  };
+}
+/* 逐年里程碑：门店/营收按等比爬坡，利润率/城市线性推进；末年恰达目标，
+ * 逐年新开合计 = 目标门店 − 基期门店（取整误差收进末年）。 */
+function strategyMilestones(base, targets, startYear, fromIdx, fromPoint) {
+  const Y = STRAT_PARAMS.years;
+  const k0 = fromIdx || 0;
+  const p0 = fromPoint || base;
+  const span = Y - k0;
+  const rows = [];
+  let prevStores = p0.stores, prevCities = p0.cities;
+  for (let i = 1; i <= span; i++) {
+    const f = i / span, last = i === span;
+    const geo = (a, b) => (a > 0 && b > 0) ? a * Math.pow(b / a, f) : a + (b - a) * f;
+    let stores = last ? targets.stores : Math.max(prevStores, Math.round(geo(p0.stores, targets.stores)));
+    let cities = last ? targets.cities : Math.max(prevCities, Math.min(targets.cities, Math.round(p0.cities + (targets.cities - p0.cities) * f)));
+    rows.push({
+      idx: k0 + i, year: startYear + k0 + i,
+      stores, newStores: stores - prevStores,
+      annualRev: last ? targets.annualRev : Math.round(geo(p0.annualRev, targets.annualRev)),
+      marginRate: last ? targets.marginRate : +(p0.marginRate + (targets.marginRate - p0.marginRate) * f).toFixed(1),
+      cities, newCities: cities - prevCities,
+    });
+    prevStores = stores; prevCities = cities;
+  }
+  return rows;
+}
+function strategySetPlan(ambition, custom) {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const base = strategyBaseOf(actual);
+  const targets = strategyTargetsFor(ambition, base, custom);
+  const startYear = gameDate(gDay).getFullYear();
+  const plan = {
+    id: ++st.seq, ambition: STRAT_AMBITIONS[ambition] ? ambition : 'custom',
+    startDay: gDay, startYear, base, targets,
+    milestones: strategyMilestones(base, targets, startYear),
+    revisions: st.plan ? st.plan.revisions.slice() : [],
+  };
+  if (st.plan) plan.revisions.unshift({ day: gDay, kind: '重定五年目标', from: st.plan.targets, to: targets, reason: '重新选定野心档位' });
+  st.plan = plan;
+  st.scenario = null; // 目标变了，情景参数按新目标重算缺省
+  strategyLog('定下五年目标（' + (STRAT_AMBITIONS[plan.ambition] ? STRAT_AMBITIONS[plan.ambition].label : '自定') + '）：门店 ' + base.stores + ' → ' + targets.stores + ' 家，年营收 ' + fmt(base.annualRev) + ' → ' + fmt(targets.annualRev) + '，覆盖城市 ' + base.cities + ' → ' + targets.cities + ' 座。');
+  try { if (typeof feedAdd === 'function') feedAdd('战略数据中心', '沈亦舟', '五年目标已定：门店冲 ' + targets.stores + ' 家、覆盖 ' + targets.cities + ' 座城市，逐年里程碑已分解到各中心。', '经营'); } catch (e) {}
+  return { ok: true, plan };
+}
+/* 按已流逝时间插值「此刻应走到哪」：基期与逐年里程碑之间线性衔接 */
+function strategyExpectedAt(plan, day) {
+  const yearsFloat = Math.max(0, Math.min(STRAT_PARAMS.years, ((day == null ? gDay : day) - plan.startDay) / 365));
+  const pts = [{ idx: 0, stores: plan.base.stores, annualRev: plan.base.annualRev, marginRate: plan.base.marginRate, cities: plan.base.cities }]
+    .concat(plan.milestones);
+  const lo = pts[Math.floor(yearsFloat)], hi = pts[Math.min(pts.length - 1, Math.floor(yearsFloat) + 1)];
+  const f = yearsFloat - Math.floor(yearsFloat);
+  const mix = (a, b) => a + (b - a) * f;
+  return {
+    yearsFloat: +yearsFloat.toFixed(2),
+    stores: mix(lo.stores, hi.stores), annualRev: mix(lo.annualRev, hi.annualRev),
+    marginRate: mix(lo.marginRate, hi.marginRate), cities: mix(lo.cities, hi.cities),
+  };
+}
+function strategyProgress() {
+  const st = strategyState();
+  if (!st.plan) return null;
+  const plan = st.plan, actual = strategyActuals(), exp = strategyExpectedAt(plan);
+  const ratio = (a, b) => (a == null || !(b > 0)) ? null : +(a / b * 100).toFixed(1);
+  return {
+    plan, actual, expected: exp,
+    attainment: {
+      stores: ratio(actual.stores, exp.stores),
+      annualRev: ratio(actual.annualRev, exp.annualRev),
+      marginRate: actual.marginRate == null ? null : +(actual.marginRate - exp.marginRate).toFixed(1),
+      cities: ratio(actual.cities, exp.cities),
+    },
+    finalAttainment: {
+      stores: ratio(actual.stores, plan.targets.stores),
+      annualRev: ratio(actual.annualRev, plan.targets.annualRev),
+      cities: ratio(actual.cities, plan.targets.cities),
+    },
+  };
+}
+/* 情景参数缺省：基准档贴着五年目标的年均开店数，乐观/悲观在其两侧 */
+function strategyScenarioDefaults() {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const baseOpen = st.plan ? Math.max(1, Math.round((st.plan.targets.stores - st.plan.base.stores) / STRAT_PARAMS.years)) : 12;
+  return {
+    optimistic: { label: '乐观', openPerYear: Math.round(baseOpen * 1.3), flowGrowth: 6, costGrowth: 3 },
+    base: { label: '基准', openPerYear: baseOpen, flowGrowth: 3, costGrowth: 4.5 },
+    pessimistic: { label: '悲观', openPerYear: Math.max(1, Math.round(baseOpen * 0.6)), flowGrowth: 0, costGrowth: 7 },
+  };
+}
+function strategyScenarioParams() {
+  const st = strategyState();
+  const d = strategyScenarioDefaults();
+  if (!st.scenario || typeof st.scenario !== 'object') return d;
+  ['optimistic', 'base', 'pessimistic'].forEach(k => {
+    const s = st.scenario[k];
+    if (s && typeof s === 'object') {
+      if (typeof s.openPerYear === 'number') d[k].openPerYear = Math.max(0, Math.min(80, Math.round(s.openPerYear)));
+      if (typeof s.flowGrowth === 'number') d[k].flowGrowth = Math.max(-10, Math.min(20, s.flowGrowth));
+      if (typeof s.costGrowth === 'number') d[k].costGrowth = Math.max(-5, Math.min(20, s.costGrowth));
+    }
+  });
+  return d;
+}
+function strategySetScenarioParams(params) {
+  const st = strategyState();
+  const cur = strategyScenarioParams();
+  ['optimistic', 'base', 'pessimistic'].forEach(k => {
+    const s = params && params[k];
+    if (!s) return;
+    if (s.openPerYear != null && isFinite(+s.openPerYear)) cur[k].openPerYear = Math.max(0, Math.min(80, Math.round(+s.openPerYear)));
+    if (s.flowGrowth != null && isFinite(+s.flowGrowth)) cur[k].flowGrowth = Math.max(-10, Math.min(20, +s.flowGrowth));
+    if (s.costGrowth != null && isFinite(+s.costGrowth)) cur[k].costGrowth = Math.max(-5, Math.min(20, +s.costGrowth));
+  });
+  st.scenario = cur;
+  return cur;
+}
+/* 三情景五年推演。假设明示：单店年营收以基期为准、随客流增长逐年放大；
+ * 新店年中开业按半年营收计（取年初年末门店均值）；利润率随客流与成本
+ * 涨幅之差逐年漂移（每 1 个百分点净差约动 0.35 个百分点）；现金逐年
+ * 加当年利润、减新店投入（单店 ¥116,000），不含融资、分红与并购。 */
+function strategyScenarios(paramsOverride) {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const base = st.plan ? st.plan.base : strategyBaseOf(actual);
+  const startYear = gameDate(gDay).getFullYear();
+  const params = paramsOverride ? strategySetScenarioParams(paramsOverride) : strategyScenarioParams();
+  const revPerStore0 = base.stores > 0 ? base.annualRev / base.stores : 0;
+  const out = { base, startYear, params, scenarios: {} };
+  ['optimistic', 'base', 'pessimistic'].forEach(key => {
+    const p = params[key];
+    let stores = actual.stores, cash = actual.cash;
+    const rows = [];
+    for (let y = 1; y <= STRAT_PARAMS.years; y++) {
+      const prev = stores;
+      stores += p.openPerYear;
+      const avgStores = (prev + stores) / 2;
+      const rev = Math.round(avgStores * revPerStore0 * Math.pow(1 + p.flowGrowth / 100, y));
+      const marginRate = Math.max(-8, Math.min(25, +(base.marginRate + (p.flowGrowth - p.costGrowth) * 0.35 * y).toFixed(1)));
+      const profit = Math.round(rev * marginRate / 100);
+      cash += profit - p.openPerYear * STRAT_PARAMS.perStoreInvest;
+      rows.push({ idx: y, year: startYear + y, stores, annualRev: rev, marginRate, profit, cash });
+    }
+    out.scenarios[key] = { label: p.label, params: p, rows, final: rows[rows.length - 1], minCash: Math.min.apply(null, rows.map(r => r.cash)) };
+  });
+  return out;
+}
+/* 复盘：实际 vs 此刻应达的里程碑，偏差归因到开店/客流/成本三处，
+ * 每条归因带证据数字；save=false 只算不落档（董事会汇报预览用）。 */
+function strategyReview(save) {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有定下五年目标，先选一档野心。' };
+  const prog = strategyProgress();
+  const { actual, expected: exp, plan } = prog;
+  const dev = (a, b) => (a == null || !(b > 0)) ? null : +((a - b) / b * 100).toFixed(1);
+  const storesDev = dev(actual.stores, exp.stores);
+  const expRevPer = exp.stores > 0 ? exp.annualRev / exp.stores : null;
+  const revPerDev = dev(actual.revPerStore, expRevPer);
+  const marginDevPt = actual.marginRate == null ? null : +(actual.marginRate - exp.marginRate).toFixed(1);
+  const causes = [];
+  if (storesDev != null && storesDev < -3) causes.push({ kind: '开店慢', text: '门店 ' + actual.stores + ' 家，低于此刻应达的 ' + Math.round(exp.stores) + ' 家（' + storesDev + '%），扩张节奏没跟上里程碑。' });
+  if (actual.annualRev == null) causes.push({ kind: '账目不足', text: '今年账目还不足以年化营收，客流强弱暂无法判断，先把账记满再复盘这一项。' });
+  else if (revPerDev != null && revPerDev < -3) causes.push({ kind: '客流弱', text: '单店年营收约 ' + fmt(actual.revPerStore) + '，低于里程碑的 ' + fmt(Math.round(expRevPer)) + '（' + revPerDev + '%），进店客流或客单没撑起来。' });
+  if (marginDevPt != null && marginDevPt < -0.8) causes.push({ kind: '成本高', text: '净利率 ' + actual.marginRate + '%，低于里程碑的 ' + exp.marginRate.toFixed(1) + '%（差 ' + Math.abs(marginDevPt) + ' 个百分点），食材、人工或租金在吃利润。' });
+  if (!causes.length) causes.push({ kind: '基本按计划', text: '门店、单店营收与利润率都在里程碑附近（偏差 3% 以内），照现在的节奏走。' });
+  const scoreParts = [
+    [prog.attainment.stores, 40], [prog.attainment.annualRev, 40],
+    [actual.marginRate == null || !(exp.marginRate > 0) ? null : actual.marginRate / exp.marginRate * 100, 10],
+    [prog.attainment.cities, 10],
+  ].filter(x => x[0] != null);
+  const wSum = scoreParts.reduce((n, x) => n + x[1], 0);
+  const score = wSum ? Math.round(scoreParts.reduce((n, x) => n + Math.max(0, Math.min(120, x[0])) * x[1], 0) / wSum) : null;
+  const review = {
+    id: ++st.seq, day: gDay, yearsFloat: exp.yearsFloat, score,
+    actual: { stores: actual.stores, cities: actual.cities, annualRev: actual.annualRev, marginRate: actual.marginRate, cash: actual.cash },
+    expected: { stores: Math.round(exp.stores), annualRev: Math.round(exp.annualRev), marginRate: +exp.marginRate.toFixed(1), cities: +exp.cities.toFixed(1) },
+    deviations: { storesDev, revPerDev, marginDevPt },
+    causes,
+  };
+  if (save !== false) {
+    st.reviews.unshift(review);
+    if (st.reviews.length > 20) st.reviews.length = 20;
+    strategyLog('战略复盘（第 ' + exp.yearsFloat + ' 年）：综合达成 ' + (score == null ? '—' : score + '%') + '，主要偏差：' + causes.map(c => c.kind).join('、') + '。');
+  }
+  return { ok: true, review, progress: prog };
+}
+/* 修订目标留痕：已走完的年份里程碑不动，剩余年份从上一个里程碑
+ * （或基期）重新分解到新目标，旧目标与原因记进 revisions。 */
+function strategyReviseTargets(custom, reason) {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有五年目标可修订。' };
+  const plan = st.plan;
+  const targets = strategyTargetsFor('custom', plan.base, custom);
+  const doneYears = Math.min(STRAT_PARAMS.years - 1, Math.floor((gDay - plan.startDay) / 365));
+  const keep = plan.milestones.filter(m => m.idx <= doneYears);
+  const fromPoint = keep.length ? keep[keep.length - 1] : plan.base;
+  plan.revisions.unshift({ day: gDay, kind: '修订五年目标', from: plan.targets, to: targets, reason: String(reason || '').trim() || '复盘后调整' });
+  plan.targets = targets;
+  plan.ambition = 'custom';
+  plan.milestones = keep.concat(strategyMilestones(plan.base, targets, plan.startYear, doneYears, fromPoint));
+  st.scenario = null;
+  strategyLog('修订五年目标：门店冲 ' + targets.stores + ' 家、年营收 ' + fmt(targets.annualRev) + '（' + plan.revisions[0].reason + '），已走完的 ' + doneYears + ' 年里程碑保持不变。');
+  return { ok: true, plan };
+}
+/* 董事会汇报页数据：目标达成 + 情景结论 + 重大事项（在跑扩张、危机、
+ * 最近复盘偏差、目标修订、现金与贷款） */
+function strategyBoardReport() {
+  const st = strategyState();
+  const actual = strategyActuals();
+  const scen = strategyScenarios();
+  const matters = [];
+  try {
+    const active = (typeof PLANS !== 'undefined' ? PLANS : []).filter(p => p.status === 'active');
+    if (active.length) matters.push('扩张在跑 ' + active.length + ' 个计划：' + active.map(p => p.city + ' ' + p.count + ' 家').join('、') + '。');
+  } catch (e) {}
+  try {
+    const crisis = GAME.state.crisis;
+    const n = crisis && Array.isArray(crisis.active) ? crisis.active.length : 0;
+    if (n) matters.push('当前有 ' + n + ' 起危机事项在处置中，公关与法务已介入。');
+  } catch (e) {}
+  if (st.plan && st.plan.revisions.length) matters.push('五年目标已修订 ' + st.plan.revisions.length + ' 次，最近一次：' + st.plan.revisions[0].reason + '。');
+  if (st.reviews.length) matters.push('最近一次复盘（' + fmtDate(st.reviews[0].day) + '）主要偏差：' + st.reviews[0].causes.map(c => c.kind).join('、') + '。');
+  matters.push('现金 ' + fmt(actual.cash) + '，贷款余额 ' + fmt(actual.loan) + '；基准情景五年后现金约 ' + fmt(scen.scenarios.base.final.cash) + '，悲观情景最低约 ' + fmt(scen.scenarios.pessimistic.minCash) + '。');
+  const rev = st.plan ? strategyReview(false) : null;
+  return {
+    day: gDay, actual, plan: st.plan,
+    score: rev && rev.ok ? rev.review.score : null,
+    review: rev && rev.ok ? rev.review : null,
+    scenarios: scen, matters,
+    quota: strategyExpansionQuota(),
+  };
+}
+function strategyExpansionQuota() {
+  const st = strategyState();
+  const next = st.plan ? st.plan.milestones.find(m => m.year > gameDate(gDay).getFullYear()) || st.plan.milestones[st.plan.milestones.length - 1] : null;
+  const baseStores = next ? next.newStores : 12;
+  return { quotaStores: Math.max(0, Math.round(baseStores * st.quotaMult)), baseStores, mult: st.quotaMult, financing: st.financing };
+}
+/* 提交董事会：按达成度给反馈，真影响后续——扩张审批额度倍数与融资
+ * 支持档位落本状态（strategyExpansionQuota 对外读数），门店口碑微调；
+ * 审批链本身的金额额度写死在 appr.js，本段不改它，集成处引用读数。 */
+function strategyBoardSubmit() {
+  const st = strategyState();
+  if (!st.plan) return { ok: false, msg: '还没有五年目标，董事会无从汇报。' };
+  const report = strategyBoardReport();
+  const score = report.score;
+  let verdict, dMult, financing;
+  if (score != null && score >= 95) { verdict = '董事会认可当前节奏，同意放宽扩张审批额度，融资上给予支持。'; dMult = 0.2; financing = '支持'; }
+  else if (score != null && score >= 80) { verdict = '董事会认为大方向没问题，扩张审批额度与融资维持不变，年底再看。'; dMult = 0; financing = '维持'; }
+  else { verdict = '董事会要求收紧扩张审批额度、融资从严，先把复盘里的偏差补回来再谈加码。'; dMult = -0.2; financing = '收紧'; }
+  st.quotaMult = Math.max(0.6, Math.min(1.4, +(st.quotaMult + dMult).toFixed(2)));
+  st.financing = financing;
+  let repTouched = 0;
+  try {
+    const rep = GAME.state.customers && GAME.state.customers.rep;
+    if (rep && dMult !== 0) Object.keys(rep).forEach(id => {
+      const segs = rep[id]; if (!segs || typeof segs !== 'object') return;
+      Object.keys(segs).forEach(k => { if (typeof segs[k] === 'number') { segs[k] = Math.max(0, Math.min(100, segs[k] + (dMult > 0 ? 1 : -1))); repTouched++; } });
+    });
+  } catch (e) {}
+  const rec = { id: ++st.seq, day: gDay, score, verdict, quotaMult: st.quotaMult, financing, matters: report.matters, repTouched };
+  st.board.unshift(rec);
+  if (st.board.length > 20) st.board.length = 20;
+  strategyLog('董事会汇报：综合达成 ' + (score == null ? '—' : score + '%') + '。' + verdict + '（额度倍数 ' + st.quotaMult + '，融资' + financing + '）');
+  try { if (typeof feedAdd === 'function') feedAdd('战略数据中心', '沈亦舟', '董事会听完五年规划汇报：' + verdict, '经营'); } catch (e) {}
+  return { ok: true, record: rec, report };
+}
+if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.strategy = {
+  state: strategyState, actuals: strategyActuals, setPlan: strategySetPlan,
+  progress: strategyProgress, scenarios: strategyScenarios, setScenarioParams: strategySetScenarioParams,
+  review: strategyReview, reviseTargets: strategyReviseTargets,
+  boardReport: strategyBoardReport, boardSubmit: strategyBoardSubmit, expansionQuota: strategyExpansionQuota,
+};
+
+/* ---------- 界面：renderStrategyPlan(el, B, dept) ----------
+ * el 为容器元素（集成组在 sp:'sim' 段调用），B/dept 仅作上下文兼容可不传。
+ * 文案只写经营的事：目标、里程碑、推演假设、复盘偏差、董事会意见。 */
+function renderStrategyPlan(el, B, dept) {
+  if (!el) return;
+  const st = strategyState();
+  const actual = strategyActuals();
+  const plan = st.plan;
+  const wan = n => n == null ? '—' : '¥' + Math.round(n / 10000).toLocaleString() + ' 万';
+  const pctTxt = v => v == null ? '—' : v + '%';
+  let html = '<h4>五年战略规划</h4>' +
+    '<div class="kpiRow">' + [
+      ['现有门店', actual.stores + ' 家'],
+      ['覆盖城市', actual.cities + ' 座'],
+      ['年营收（年化）', actual.annualRev == null ? '账目不足' : wan(actual.annualRev) + (actual.revSource === 'estimate' ? ' · 估算' : '')],
+      ['净利率', actual.marginRate == null ? '—' : actual.marginRate + '%'],
+      ['现金', fmt(actual.cash)],
+    ].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:17px">' + k[1] + '</div></div>').join('') + '</div>';
+  /* 定目标 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + (plan ? '五年目标（' + fmtDate(plan.startDay) + ' 定下 · ' + (STRAT_AMBITIONS[plan.ambition] ? STRAT_AMBITIONS[plan.ambition].label : '自定') + '）' : '先定五年目标') + '</h4>' +
+    (plan ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">门店 ' + plan.base.stores + ' → <b style="color:#fff">' + plan.targets.stores + ' 家</b> · 年营收 ' + wan(plan.base.annualRev) + (plan.base.revEstimated ? '（基期估算）' : '') + ' → <b style="color:#fff">' + wan(plan.targets.annualRev) + '</b> · 净利率 ' + plan.base.marginRate + '% → <b style="color:#fff">' + plan.targets.marginRate + '%</b> · 覆盖城市 ' + plan.base.cities + ' → <b style="color:#fff">' + plan.targets.cities + ' 座</b></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">选一档野心，或自己填数。目标会分解到逐年里程碑，进度按真实经营数据走。</div>') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' + Object.keys(STRAT_AMBITIONS).map(k => {
+      const t = strategyTargetsFor(k, strategyBaseOf(actual));
+      return '<button class="actBtn' + (plan && plan.ambition === k ? '' : ' blue') + '" data-stg-amb="' + k + '" title="' + STRAT_AMBITIONS[k].desc + '">' + STRAT_AMBITIONS[k].label + ' · ' + t.stores + ' 家 / ' + t.cities + ' 城</button>';
+    }).join('') + '</div>' +
+    '<div class="formGrid" style="margin-top:10px">' +
+    '<div><label>自定门店数（五年后）</label><input id="stgStores" type="number" min="1" value="' + (plan ? plan.targets.stores : Math.round(actual.stores * 2.2)) + '"></div>' +
+    '<div><label>自定年营收（万元）</label><input id="stgRevWan" type="number" min="0" value="' + Math.round((plan ? plan.targets.annualRev : strategyBaseOf(actual).annualRev * 2.8) / 10000) + '"></div>' +
+    '<div><label>自定净利率（%）</label><input id="stgMargin" type="number" step="0.1" value="' + (plan ? plan.targets.marginRate : +(strategyBaseOf(actual).marginRate + 2.5).toFixed(1)) + '"></div>' +
+    '<div><label>自定覆盖城市（座）</label><input id="stgCities" type="number" min="1" max="6" value="' + (plan ? plan.targets.cities : Math.min(6, actual.cities + 2)) + '"></div></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgCustom">' + (plan ? '按自定数修订目标' : '按自定数定目标') + '</button>' +
+    (plan ? '<input id="stgReason" placeholder="修订原因，如：租金涨得比预期快" style="flex:1;min-width:180px">' : '<span style="font-size:12px;color:var(--mut);font-weight:700">覆盖城市以现有六城版图为限。</span>') + '</div></div>';
+  /* 里程碑与进度 */
+  if (plan) {
+    const prog = strategyProgress();
+    const curYear = gameDate(gDay).getFullYear();
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>逐年里程碑</h4><table class="pl"><tr><th>年份</th><th class="r">门店</th><th class="r">当年新开</th><th class="r">年营收</th><th class="r">净利率</th><th class="r">覆盖城市</th></tr>' +
+      plan.milestones.map(m => '<tr' + (m.year === curYear + 1 ? ' style="color:#FFD98A"' : '') + '><td>' + m.year + ' 年末</td><td class="r">' + m.stores + ' 家</td><td class="r">+' + m.newStores + '</td><td class="r">' + wan(m.annualRev) + '</td><td class="r">' + m.marginRate + '%</td><td class="r">' + m.cities + ' 座' + (m.newCities ? '（+' + m.newCities + '）' : '') + '</td></tr>').join('') + '</table>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.9">走到今天（第 ' + prog.expected.yearsFloat + ' 年）应达：门店约 ' + Math.round(prog.expected.stores) + ' 家、年营收约 ' + wan(prog.expected.annualRev) + '、净利率 ' + prog.expected.marginRate.toFixed(1) + '%。实际达成：门店 ' + pctTxt(prog.attainment.stores) + '、营收 ' + pctTxt(prog.attainment.annualRev) + '、城市 ' + pctTxt(prog.attainment.cities) + (prog.attainment.marginRate == null ? '' : '、净利率差 ' + prog.attainment.marginRate + ' 个百分点') + '。距五年终点：门店 ' + pctTxt(prog.finalAttainment.stores) + '、营收 ' + pctTxt(prog.finalAttainment.annualRev) + '。</div>' +
+      (plan.revisions.length ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">修订记录：' + plan.revisions.slice(0, 3).map(r => fmtDate(r.day) + ' ' + strategyEsc(r.reason) + '（门店目标 ' + r.from.stores + ' → ' + r.to.stores + ' 家）').join('；') + '</div>' : '') + '</div>';
+  }
+  /* 情景推演 */
+  const scen = strategyScenarios();
+  const sp = scen.params;
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>三种走法推演五年</h4>' +
+    '<table class="pl"><tr><th>走法</th><th class="r">年新开（家）</th><th class="r">客流年增（%）</th><th class="r">成本年涨（%）</th></tr>' +
+    ['optimistic', 'base', 'pessimistic'].map(k => '<tr><td>' + sp[k].label + '</td>' +
+      '<td class="r"><input id="stgOpen-' + k + '" type="number" min="0" max="80" value="' + sp[k].openPerYear + '" style="width:64px;text-align:right"></td>' +
+      '<td class="r"><input id="stgFlow-' + k + '" type="number" step="0.5" value="' + sp[k].flowGrowth + '" style="width:64px;text-align:right"></td>' +
+      '<td class="r"><input id="stgCost-' + k + '" type="number" step="0.5" value="' + sp[k].costGrowth + '" style="width:64px;text-align:right"></td></tr>').join('') + '</table>' +
+    '<div style="margin:8px 0"><button class="actBtn" id="stgScen">按这组假设重新推演</button></div>' +
+    '<table class="pl"><tr><th>年份</th>' + ['optimistic', 'base', 'pessimistic'].map(k => '<th class="r">' + sp[k].label + ' · 门店 / 营收 / 现金</th>').join('') + '</tr>' +
+    scen.scenarios.base.rows.map((r, i) => '<tr><td>' + r.year + ' 年</td>' + ['optimistic', 'base', 'pessimistic'].map(k => { const x = scen.scenarios[k].rows[i]; return '<td class="r">' + x.stores + ' 家 / ' + wan(x.annualRev) + ' / <span style="color:' + (x.cash < 0 ? '#FF9D9D' : '#7BC98F') + '">' + wan(x.cash) + '</span></td>'; }).join('') + '</tr>').join('') + '</table>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.8">推演假设：单店年营收以基期 ' + wan(Math.round(scen.base.annualRev / Math.max(1, scen.base.stores))) + ' 为准、随客流增长放大；新店年中开业按半年营收计；利润率随客流与成本涨幅之差漂移；现金加当年利润、减新店投入（单店 ¥116,000），不含融资与并购。悲观走法现金最低约 ' + wan(scen.scenarios.pessimistic.minCash) + (scen.scenarios.pessimistic.minCash < 0 ? '，会见底，得提前备好贷款或放慢开店。' : '，扛得住。') + '</div></div>';
+  /* 复盘与董事会 */
+  const lastReview = st.reviews[0], lastBoard = st.board[0];
+  const quota = strategyExpansionQuota();
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>战略复盘</h4>' +
+    (plan ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgReview">现在复盘一次</button><span style="font-size:12px;color:var(--mut);font-weight:700">把实际经营和此刻应达的里程碑对一对，偏差出在哪写清楚。</span></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">定下五年目标后，这里随时能复盘。</div>') +
+    (lastReview ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9;margin-top:8px">' + fmtDate(lastReview.day) + ' 复盘 · 综合达成 ' + (lastReview.score == null ? '—' : lastReview.score + '%') + '<br>' + lastReview.causes.map(c => '<b style="color:#FFD98A">' + c.kind + '</b>：' + strategyEsc(c.text)).join('<br>') + '</div>' : '') + '</div>' +
+    '<div class="miniCard glass"><h4>向董事会汇报</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">当前扩张审批额度约 ' + quota.quotaStores + ' 家/年（里程碑 ' + quota.baseStores + ' 家 × ' + quota.mult + '），融资' + quota.financing + '。汇报后董事会按达成度调整额度与融资态度。</div>' +
+    (plan ? '<div style="margin-top:8px"><button class="actBtn" id="stgBoard">生成汇报并提交董事会</button></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">定下五年目标后才能向董事会汇报。</div>') +
+    (lastBoard ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9;margin-top:8px">' + fmtDate(lastBoard.day) + ' 董事会意见（综合达成 ' + (lastBoard.score == null ? '—' : lastBoard.score + '%') + '）：' + strategyEsc(lastBoard.verdict) + '<br>汇报要点：' + lastBoard.matters.map(m => strategyEsc(m)).join(' ') + '</div>' : '') + '</div>';
+  el.innerHTML = html;
+  const rerender = msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyPlan(el, B, dept); };
+  el.querySelectorAll('[data-stg-amb]').forEach(b => b.addEventListener('click', () => {
+    const r = strategySetPlan(b.dataset.stgAmb);
+    rerender('✔ 五年目标已定（' + STRAT_AMBITIONS[b.dataset.stgAmb].label + '）：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
+  }));
+  const customBtn = el.querySelector('#stgCustom');
+  if (customBtn) customBtn.addEventListener('click', () => {
+    const custom = {
+      stores: +el.querySelector('#stgStores').value,
+      annualRev: Math.round((+el.querySelector('#stgRevWan').value || 0) * 10000),
+      marginRate: +el.querySelector('#stgMargin').value,
+      cities: +el.querySelector('#stgCities').value,
+    };
+    if (plan) {
+      const reason = (el.querySelector('#stgReason') || {}).value || '';
+      const r = strategyReviseTargets(custom, reason);
+      rerender(r.ok ? '✔ 目标已修订并留痕，剩余年份里程碑已重新分解。' : r.msg);
+    } else {
+      const r = strategySetPlan('custom', custom);
+      rerender('✔ 五年目标已定：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
+    }
+  });
+  const scenBtn = el.querySelector('#stgScen');
+  if (scenBtn) scenBtn.addEventListener('click', () => {
+    const params = {};
+    ['optimistic', 'base', 'pessimistic'].forEach(k => {
+      params[k] = {
+        openPerYear: +el.querySelector('#stgOpen-' + k).value,
+        flowGrowth: +el.querySelector('#stgFlow-' + k).value,
+        costGrowth: +el.querySelector('#stgCost-' + k).value,
+      };
+    });
+    strategySetScenarioParams(params);
+    rerender('✔ 已按新假设重新推演五年。');
+  });
+  const reviewBtn = el.querySelector('#stgReview');
+  if (reviewBtn) reviewBtn.addEventListener('click', () => {
+    const r = strategyReview();
+    rerender(r.ok ? '✔ 复盘完成：综合达成 ' + (r.review.score == null ? '—' : r.review.score + '%') + '，主要偏差 ' + r.review.causes.map(c => c.kind).join('、') + '。' : r.msg);
+  });
+  const boardBtn = el.querySelector('#stgBoard');
+  if (boardBtn) boardBtn.addEventListener('click', () => {
+    const r = strategyBoardSubmit();
+    rerender(r.ok ? '✔ 已向董事会汇报。' + r.record.verdict : r.msg);
+  });
 }
 /* ================= 审批引擎 · 申请—多级审批—预算占用—执行/付款 ================= */
 const APPR_TYPES = [
@@ -17514,7 +18508,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.32；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.33；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17530,7 +18524,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.32',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.33',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -17602,7 +18596,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.32';
+var TWIN_GAME_VERSION = 'v2.33';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -20881,6 +21875,7 @@ function bankStateData() {
   if (!st.accounts.length) st.accounts.push({ id: 'acct-basic-' + st.mainBankId, bankId: st.mainBankId, type: 'basic', openDay: day });
   if (!st.rel[st.mainBankId]) st.rel[st.mainBankId] = { sinceDay: day, volume: 0, deals: 0 };
   if (typeof st._lastDailyDay !== 'number') st._lastDailyDay = day - 1;
+  if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
   return st;
 }
 /* 兼容命名：任务书与稿中称 bstate()/bankState 域，此为同一懒种子的别名入口 */
@@ -21052,7 +22047,9 @@ function bankTotalDeposits() {
 }
 function bankLoanBalance() {
   var st = bankStateData();
-  return (st.bankLoans || []).reduce(function (n, ln) { return n + ((ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0); }, 0);
+  var loans = (st.bankLoans || []).reduce(function (n, ln) { return n + ((ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0); }, 0);
+  /* 公司债券也是公司要还的钱，与贷款一并计入债务总额（v2.33 银团与债券） */
+  return loans + (typeof bankBondBalance === 'function' ? bankBondBalance() : 0);
 }
 function bankTotalFunds() { return bankCash() + bankTotalDeposits(); }
 function bankDebtRatio() {
@@ -21066,7 +22063,13 @@ function bankDebtRatio() {
 function bankUsedLine(bankId) {
   var st = bankStateData();
   var used = 0;
-  (st.bankLoans || []).forEach(function (ln) { if (ln.bankId === bankId && (ln.status === 'active' || ln.status === 'overdue')) used += ln.balance || 0; });
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.status !== 'active' && ln.status !== 'overdue') return;
+    if (ln.kind === 'synd' && Array.isArray(ln.members)) {
+      /* 银团贷款按各行份额占用各自额度，牵头行不独占整笔 */
+      ln.members.forEach(function (m) { if (m.bankId === bankId) used += m.balance || 0; });
+    } else if (ln.bankId === bankId) used += ln.balance || 0;
+  });
   (st.applications || []).forEach(function (a) { if (a.bankId === bankId && a.status === '审批中') used += a.amount || 0; });
   return used;
 }
@@ -21376,6 +22379,7 @@ function bankRedeemDeposit(depId, opts) {
  * 放款不在申请日：审批通过日由日推进发放（两段等待都是真实成本，§8.2 口径一期简化为银行审批一段）。 */
 function bankApplyLoan(bankId, kind, amount, rateType, termDays, opts) {
   opts = opts || {};
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
   var st = bankStateData();
   var prof = bankById(bankId); var prod = bankProduct(kind);
   if (!prof || !prod) return { ok: false, reason: '银行或产品不正确' };
@@ -21430,6 +22434,7 @@ function bankApplyLoan(bankId, kind, amount, rateType, termDays, opts) {
  * 放款走既有审批→日推进放款链，还款计划（按季等额还本）在放款时生成。 */
 function bankApplyAcqLoan(bankId, amount, years, opts) {
   opts = opts || {};
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
   var st = bankStateData();
   var prof = bankById(bankId); var prod = BANK_PARAMS.products.acq;
   if (!prof) return { ok: false, reason: '没有这家银行' };
@@ -21534,6 +22539,7 @@ function bankAccrueLoanInterest(uptoDay) {
       var cap = interest - pay;
       ln.balance += cap; ln._rolls = (ln._rolls || 0) + 1;
       try { GAME.state.money.loan += cap; } catch (e) {}
+      if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
     }
     total += interest; changed = true;
   });
@@ -21577,25 +22583,26 @@ function _bankAcqCureCheck(ln, day) {
   if (!anyOverdue && ln.status === 'overdue' && day <= (ln.dueDay || Infinity)) {
     ln.status = 'active';
     if (ln._prePenaltyRate != null) { ln.rate = ln._prePenaltyRate; ln._prePenaltyRate = null; }
-    _bankLedger(bankStateData(), '还款', '并购贷款逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
+    _bankLedger(bankStateData(), '还款', (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
   }
 }
 function _bankAcqInstallments(day) {
   var st = bankStateData();
   (st.bankLoans || []).forEach(function (ln) {
-    if (!ln || ln.kind !== 'acq' || !Array.isArray(ln.schedule)) return;
+    if (!ln || (ln.kind !== 'acq' && ln.kind !== 'synd') || !Array.isArray(ln.schedule)) return;
     if (ln.status !== 'active' && ln.status !== 'overdue') return;
     ln.schedule.forEach(function (inst) {
       if ((inst.status !== '待付' && inst.status !== '逾期') || !inst.dueDay || day < inst.dueDay || inst.amt <= 0) return;
       var prof = bankById(ln.bankId);
       var paid = false;
-      try { paid = GAME.mut.money.spend(inst.amt, '并购贷款第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
+      try { paid = GAME.mut.money.spend(inst.amt, (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
       if (paid) {
         var wasOverdue = inst.status === '逾期';
         ln.balance = Math.max(0, ln.balance - inst.amt);
         try { GAME.state.money.loan -= inst.amt; } catch (e) {}
+        if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
         inst.status = '已付'; inst.paidDay = day; inst.amt = 0;
-        _bankLedger(st, '还款', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
+        _bankLedger(st, '还款', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
         if (ln.balance <= 0) { ln.balance = 0; ln.status = 'closed'; ln.closedDay = day; }
         else _bankAcqCureCheck(ln, day);
         return;
@@ -21613,12 +22620,12 @@ function _bankAcqInstallments(day) {
           inst.creditRecorded = true;
           try {
             if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
-              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: '并购贷款第 ' + inst.n + ' 期到期未还' });
+              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还' });
           } catch (e) {}
-          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '并购贷款到期未还' });
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '到期未还' });
         }
-        _bankLedger(st, '逾期', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
-        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + '并购贷款第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
+        _bankLedger(st, '逾期', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
+        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
       }
     });
   });
@@ -21635,7 +22642,7 @@ function bankRepayLoan(loanId, amount) {
   amount = Math.min(amount, ln.balance);
   var day = _bankDay();
   var fee = 0;
-  if (ln.kind === 'mortgage' && day - ln.takenDay < 365) fee = Math.round(amount * BANK_PARAMS.mortgageEarlyFeeRate);
+  if ((ln.kind === 'mortgage' || ln.kind === 'synd') && day - ln.takenDay < 365) fee = Math.round(amount * BANK_PARAMS.mortgageEarlyFeeRate);
   var totalPay = amount + fee;
   if (bankCash() < totalPay) return { ok: false, reason: '可用现金不足' };
   var paid = false;
@@ -21643,6 +22650,7 @@ function bankRepayLoan(loanId, amount) {
   if (!paid) return { ok: false, reason: '付款失败' };
   ln.balance -= amount;
   try { GAME.state.money.loan -= amount; } catch (e) {}
+  if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
   /* 并购贷手动还款先冲最早未付的按季本金期次（逾期期次优先清掉） */
   if (Array.isArray(ln.schedule)) {
     var restAmt = amount;
@@ -21660,8 +22668,9 @@ function bankRepayLoan(loanId, amount) {
     if (ln._prePenaltyRate != null) { /* 结清后罚息口径随合同关闭，不再恢复 */ }
   }
   var rel = _bankRel(st, ln.bankId); rel.volume += amount;
+  if (ln.kind === 'synd' && Array.isArray(ln.members)) ln.members.forEach(function (m) { if (m.bankId !== ln.bankId) _bankRel(st, m.bankId).volume += Math.round(amount * (m.share || 0)); });
   var prof = bankById(ln.bankId);
-  _bankLedger(st, '还款', '偿还' + (prof ? prof.name : '') + '贷款 ' + _bankMoney(amount) + (fee ? '，提前还款费用 ' + _bankMoney(fee) : '') + (closed ? '，已结清' : ''), totalPay);
+  _bankLedger(st, '还款', '偿还' + (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团' : '') + '贷款 ' + _bankMoney(amount) + (fee ? '，提前还款费用 ' + _bankMoney(fee) : '') + (closed ? '，已结清' : ''), totalPay);
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
@@ -21688,6 +22697,8 @@ function _bankProcessDay(day) {
   bankAccrueLoanInterest(day);
   /* 并购贷按季本金到期自动扣款 / 逾期处理（v2.26） */
   _bankAcqInstallments(day);
+  /* 债券付息到期、借款约定定期复核（v2.33 银团与债券） */
+  if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
@@ -21769,6 +22780,21 @@ function bankInstall() {
         };
       }
       if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.applyAcqLoan) GAME.mut.bank.applyAcqLoan = bankApplyAcqLoan;
+      if (GAME.sel && !GAME.sel.bankBondBalance) {
+        GAME.sel.bankBondBalance = function () { return bankBondBalance(); };
+        GAME.sel.bankCovenant = function () { return bankCovenantView(); };
+        GAME.sel.bankDeepView = function () { return bankDeepView(); };
+      }
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.signSyndicate) {
+        GAME.mut.bank.syndicatePlan = bankSyndicatePlan;
+        GAME.mut.bank.signSyndicate = bankSyndicateSign;
+        GAME.mut.bank.bondQuote = bankBondQuote;
+        GAME.mut.bank.issueBond = bankBondIssue;
+        GAME.mut.bank.redeemBond = bankBondRedeem;
+        GAME.mut.bank.covenantCheck = bankCovenantCheck;
+        GAME.mut.bank.covenantWaiver = bankCovenantWaiver;
+        GAME.mut.bank.covenantAccelerate = bankCovenantAccelerate;
+      }
       if (!_bankSubscribed && typeof GAME.on === 'function') {
         GAME.on('time', function () { bankDailyTick(); });
         _bankSubscribed = true;
@@ -21800,6 +22826,7 @@ function bankReport() {
     totalLoan: (function () { try { return GAME.state.money.loan; } catch (e) { return BANK_PARAMS.oldLoanAmount + op385 + bankLoanBalance(); } })(),
     debtRatio: bankDebtRatio(),
     rows: rows, accounts: st.accounts, deposits: st.deposits, loans: st.bankLoans, applications: st.applications,
+    bonds: (st.deep && st.deep.bonds) || [], covenant: (typeof bankCovenantView === 'function') ? bankCovenantView() : null,
     ledger: st.ledger.slice(-20),
   };
 }
@@ -21808,7 +22835,7 @@ function bankKpis() {
   return [
     ['可用现金', _bankMoney(r.cash)],
     ['存款合计', _bankMoney(r.depositsTotal)],
-    ['银行贷款余额', _bankMoney(r.bankLoanBalance)],
+    ['贷款及债券余额', _bankMoney(r.bankLoanBalance)],
     ['全部贷款余额', _bankMoney(r.totalLoan)],
     ['信用评级', r.credit.score + ' 分 · ' + r.credit.grade + ' 级'],
     ['基本户', r.mainBank ? r.mainBank.name : '—'],
@@ -21819,7 +22846,7 @@ function bankKpis() {
  * 入口：bankFinanceHome(el, B, dept) —— 财务中心工作台 sp='bankfin' 分支调用（见 BANK-SPLICE.md）。
  * 全部读真实状态（bankReport/bankQuotes），无占位假数；DOM 缺席（测试沙箱）时只走纯函数。
  * 玩家可见文案只写银行、产品、利率、额度、日子，不用行话，不写功能清单式副标题。 */
-var bankFinTab = 'market'; // market | deposits | loans | credit
+var bankFinTab = 'market'; // market | deposits | loans | deep | credit
 function _bankDirHtml(bp) {
   if (!bp) return '<span style="color:var(--mut)">—</span>';
   if (bp > 0) return '<span style="color:#FF9D9D">↑' + bp + '</span>';
@@ -21894,10 +22921,10 @@ function bankFinanceLoansHtml(r) {
   var loanRows = (r.loans || []).filter(function (ln) { return ln.status === 'active' || ln.status === 'overdue'; }).map(function (ln) {
     var prof = bankById(ln.bankId);
     var schedNote = '';
-    if (ln.kind === 'acq' && Array.isArray(ln.schedule)) {
+    if ((ln.kind === 'acq' || ln.kind === 'synd') && Array.isArray(ln.schedule)) {
       var unpaid = ln.schedule.filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
       var next = unpaid[0];
-      schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || '收购门店') + ' · 还剩 ' + unpaid.length + ' 期' +
+      schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || (ln.kind === 'synd' ? '大额融资' : '收购门店')) + ' · 还剩 ' + unpaid.length + ' 期' +
         (next ? '，下一期 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '') + '</small>';
     }
     return _bankRow([
@@ -21913,7 +22940,7 @@ function bankFinanceLoansHtml(r) {
     return '<div class="kvR"><span>' + (prof ? _bankEsc(prof.name) : a.bankId) + ' · ' + (bankProduct(a.kind) ? bankProduct(a.kind).name : a.kind) + ' ' + _bankMoney(a.amount) + '</span><b>预计 ' + (typeof fmtDate === 'function' ? fmtDate(a.approveDay) : '第 ' + a.approveDay + ' 天') + ' 放款</b></div>';
   }).join('');
   return '<h4>贷款</h4>' +
-    '<div class="kvR"><span>银行贷款余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
+    '<div class="kvR"><span>贷款及债券余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
     '<div class="kvR"><span>全部贷款余额（含早年经营贷）</span><b>' + _bankMoney(r.totalLoan) + '</b></div>' +
     '<div class="kvR"><span>公司负债占比</span><b>' + Math.round(r.debtRatio * 100) + '%</b></div>' +
     _bankTable(['银行', '信用贷款', '经营贷款', '抵押贷款', '并购贷款', '审批约需', '可借额度'], cmpRows) +
@@ -21949,10 +22976,11 @@ function bankFinanceHome(el, B, dept) {
   if (!el) return;
   var r = bankReport();
   var st = bankStateData();
-  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['credit', '企业信用']];
+  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['deep', '银团与债券'], ['credit', '企业信用']];
   var body = '';
   if (bankFinTab === 'deposits') body = bankFinanceDepositsHtml(r);
   else if (bankFinTab === 'loans') body = bankFinanceLoansHtml(r);
+  else if (bankFinTab === 'deep') body = bankFinanceDeepHtml(r);
   else if (bankFinTab === 'credit') body = bankFinanceCreditHtml(r);
   else body = bankFinanceMarketHtml(r);
   var bankOpts = BANK_PARAMS.banks.map(function (p) { return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>'; }).join('');
@@ -21998,6 +23026,7 @@ function bankFinanceHome(el, B, dept) {
       var res = bankRepayLoan(b.dataset.bankRepay, inp ? (+inp.value || 0) : 0);
       if (res.ok) bankFinanceHome(el, B, dept);
     }); });
+    if (typeof _bankDeepBind === 'function') _bankDeepBind(el, B, dept);
   } catch (e) {}
   return el;
 }
@@ -22005,6 +23034,773 @@ function bankFinanceHome(el, B, dept) {
 function renderBankFinance(el, B, dept) { return bankFinanceHome(el, B, dept); }
 
 try { bankInstall(); } catch (e) {}
+
+/* ================= 银团贷款与债券发行（v2.33 银行深水区） =================
+ * 大额融资两条路，与既有银行体系、信用评价接同一本账：
+ *  - 银团贷款：多家银行按份额组团、牵头行牵头，统一签约放款。整笔进既有
+ *    bankLoans 台账（kind='synd'，bankId=牵头行），利息照台账按日计、按季
+ *    等额还本、提前还款与逾期罚息都走既有还款/计息/逾期口径；各行份额
+ *    记在合同 members 里，随余额同步增减，并按份额占用各行额度。
+ *  - 公司债券：票面利率按公司信用评分定价（评分越高利率越低），承销费
+ *    真扣，按年付息、到期还本。债券台账挂 state.bank.deep.bonds，余额
+ *    并入 bankLoanBalance()，与贷款、早年经营贷一起构成债务总额。
+ *  - 借款约定：签下银团或债券时与银行/持有人约定的两条线——资产负债率
+ *    不越线、赚的钱要够付利息。每季复核一次；越线则利率上浮、新借款
+ *    冻结、银行有权要求提前到期，并落一笔信用记录。复核通过后恢复。
+ * 状态挂 GAME.state.bank.deep（随存档整仓序列化），旧档缺省自愈。
+ * 界面文案只写游戏世界里的事。 */
+var BANK_DEEP_PARAMS = {
+  syndMinAmount: 3000000,        // 银团起步金额：小钱走普通贷款，不必组团
+  syndMinMembers: 3, syndMaxMembers: 6,
+  syndMinYears: 2, syndMaxYears: 5,
+  syndLeadWeight: 1.6,           // 分份额时牵头行多担一些
+  syndFeeRate: 0.002,            // 组团费（按放款额，签约放款时付给牵头行）
+  bondMinAmount: 2000000,        // 债券起步规模
+  bondMinYears: 2, bondMaxYears: 5,
+  bondUnderwriteFeeRate: 0.008,  // 承销费（按发行规模，发行到账时扣）
+  bondRedeemPremiumRate: 0.01,   // 距到期一年以上提前赎回的溢价
+  minScore: 55,                  // 银团与债券的信用门槛（BBB 级起）
+  covenantDebtRatioMax: 0.60,    // 约定一：资产负债率不越过六成
+  covenantCoverageMin: 1.5,      // 约定二：赚的钱至少是利息的一倍半
+  covenantCheckDays: 90,         // 每季复核一次
+  covenantRateUpBp: 50,          // 越线后利率上浮 0.50 个百分点
+  covenantWaiverFeeRate: 0.002,  // 申请银行宽限一季的费用（按银团+债券余额）
+  covenantAccelGraceDays: 30,    // 提前到期给 30 天筹钱
+  bondPenaltyMult: 1.5,          // 债券到期未付的罚息倍数
+};
+if (!BANK_PARAMS.products.synd) {
+  BANK_PARAMS.products.synd = { name: '银团贷款', baseSpreadBp: 85, lineRatio: 1.00, maxDays: 1825 };
+}
+
+/* ---- 状态自愈：旧档没有 deep 域、或记录损坏时补齐/修掉，不动已有好数据 ---- */
+function _bankDeepHeal(st) {
+  if (!st.deep || typeof st.deep !== 'object' || Array.isArray(st.deep)) st.deep = {};
+  var d = st.deep;
+  if (!Array.isArray(d.bonds)) d.bonds = [];
+  d.bonds = d.bonds.filter(function (b) {
+    return b && typeof b === 'object' && b.id && typeof b.balance === 'number' && b.balance >= 0
+      && typeof b.principal === 'number' && typeof b.couponRate === 'number' && typeof b.dueDay === 'number';
+  });
+  d.bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue' && b.status !== 'closed') b.status = b.balance > 0 ? 'active' : 'closed';
+    if (typeof b.nextCouponDay !== 'number') b.nextCouponDay = b.dueDay;
+    if (typeof b.couponPaid !== 'number') b.couponPaid = 0;
+    if (typeof b._rolls !== 'number') b._rolls = 0;
+    if (typeof b.lastPenaltyDay !== 'number') b.lastPenaltyDay = b.dueDay;
+    if (typeof b.lastCouponDay !== 'number') b.lastCouponDay = Math.max(0, b.nextCouponDay - 365);
+  });
+  if (!d.covenant || typeof d.covenant !== 'object') d.covenant = {};
+  var c = d.covenant;
+  if (c.status !== '正常' && c.status !== '违约' && c.status !== '豁免中') c.status = '正常';
+  if (typeof c.frozen !== 'boolean') c.frozen = c.status === '违约';
+  if (typeof c.lastCheckDay !== 'number') c.lastCheckDay = 0;
+  if (typeof c.nextCheckDay !== 'number') c.nextCheckDay = 0;
+  if (!Array.isArray(c.checks)) c.checks = [];
+  if (typeof c.breachCount !== 'number') c.breachCount = 0;
+  if (typeof c.rateUpApplied !== 'boolean') c.rateUpApplied = false;
+  if (typeof c.accelAvailable !== 'boolean') c.accelAvailable = false;
+  if (typeof c.acceleratedDay !== 'number') c.acceleratedDay = 0;
+  /* 银团合同的份额表损坏时按牵头行独担修复，余额本身不动 */
+  (st.bankLoans || []).forEach(function (ln) {
+    if (!ln || ln.kind !== 'synd') return;
+    if (!Array.isArray(ln.members) || !ln.members.length) {
+      ln.members = [{ bankId: ln.bankId, share: 1, amount: ln.principal || ln.balance || 0, balance: ln.balance || 0 }];
+    }
+  });
+  return d;
+}
+function bankDeepState() { return _bankDeepHeal(bankStateData()); }
+function _bankCovenantFrozen() {
+  try { var c = bankDeepState().covenant; return !!(c.frozen && c.status === '违约'); } catch (e) { return false; }
+}
+function _bankDeepOutstanding() {
+  var st = bankStateData();
+  var synd = (st.bankLoans || []).reduce(function (n, ln) {
+    return n + (ln.kind === 'synd' && (ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0);
+  }, 0);
+  return { synd: synd, bond: bankBondBalance(), total: synd + bankBondBalance() };
+}
+function bankBondBalance() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null; } catch (e) {}
+  if (!st || !st.deep || !Array.isArray(st.deep.bonds)) return 0;
+  return st.deep.bonds.reduce(function (n, b) {
+    return n + ((b.status === 'active' || b.status === 'overdue') ? (b.balance || 0) : 0);
+  }, 0);
+}
+/* 各行份额随整笔余额同步：按签约份额分，尾差落牵头行，合计恒等于余额 */
+function _bankSyndSyncMembers(ln) {
+  if (!ln || !Array.isArray(ln.members) || !ln.members.length) return;
+  var bal = Math.max(0, Math.round(ln.balance || 0));
+  var assigned = 0;
+  ln.members.forEach(function (m, i) {
+    if (i === ln.members.length - 1) m.balance = bal - assigned;
+    else { m.balance = Math.round(bal * (m.share || 0)); assigned += m.balance; }
+  });
+}
+function _bankDeepArmCovenant(st, day) {
+  var c = bankDeepState().covenant;
+  if (!c.nextCheckDay || c.nextCheckDay < day) c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+}
+function _bankDeepCreditRecord(kind, ref, amount, note) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
+      GAME.mut.credit.record('信贷', kind, ref, { amount: amount, level: '不良', note: note });
+  } catch (e) {}
+}
+
+/* ================= 银团贷款：组团份额测算 =================
+ * 份额按各行当前可借额度分，牵头行多担；任何一家担的份额不超过它
+ * 当前可借额度，超出的部分转给还有额度的行。金额按万元取整，
+ * 各行份额合计恒等于申请金额。利率是各行当日长期贷款报价按份额
+ * 折算的统一利率，签约后固定。 */
+function bankSyndicatePlan(amount, leadId, memberIds) {
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  amount = Math.floor((+amount || 0) / 10000) * 10000;
+  if (amount < P.syndMinAmount) return { ok: false, reason: '银团贷款至少 ' + _bankMoney(P.syndMinAmount) + ' 起，小额借款走普通贷款更划算' };
+  var lead = bankById(leadId || st.mainBankId);
+  if (!lead) return { ok: false, reason: '没有这家银行' };
+  var credit = bankRecalcCredit(false);
+  if (credit.score < P.minScore) return { ok: false, reason: '当前信用评级下，各行不愿组团放款，先把信用养回来' };
+  var ids = [];
+  if (Array.isArray(memberIds) && memberIds.length) {
+    memberIds.forEach(function (id) { if (bankById(id) && ids.indexOf(id) < 0) ids.push(id); });
+    if (ids.indexOf(lead.id) < 0) ids.unshift(lead.id);
+  } else {
+    ids = [lead.id];
+    BANK_PARAMS.banks.slice()
+      .filter(function (p) { return p.id !== lead.id; })
+      .sort(function (a, b) { return bankCreditLine(b.id).left - bankCreditLine(a.id).left; })
+      .forEach(function (p) { if (ids.length < 5) ids.push(p.id); });
+  }
+  if (ids.length < P.syndMinMembers) return { ok: false, reason: '银团至少要有 ' + P.syndMinMembers + ' 家银行一起放款' };
+  if (ids.length > P.syndMaxMembers) ids = ids.slice(0, P.syndMaxMembers);
+  if (ids.indexOf(lead.id) < 0) return { ok: false, reason: '牵头行必须在银团里' };
+  var caps = {}, totalCap = 0;
+  ids.forEach(function (id) {
+    var prof = bankById(id);
+    var cap = Math.floor(bankCreditLine(id).left / 10000) * 10000;
+    if (prof.singleCap) cap = Math.min(cap, prof.singleCap);
+    caps[id] = Math.max(0, cap); totalCap += caps[id];
+  });
+  if (totalCap < amount) return { ok: false, reason: '这几家银行当前可借额度加起来只有约 ' + _bankMoney(totalCap) + '，组不起这个金额，换几家行或把金额降下来' };
+  /* 按可借额度分份额（牵头行加重），触到某行上限就把余下转给其他行 */
+  var alloc = {}, remaining = amount, pool = ids.slice();
+  ids.forEach(function (id) { alloc[id] = 0; });
+  while (remaining > 0 && pool.length) {
+    var wsum = pool.reduce(function (n, id) { return n + caps[id] * (id === lead.id ? P.syndLeadWeight : 1); }, 0);
+    if (wsum <= 0) break;
+    var progressed = false;
+    var nextPool = [];
+    pool.forEach(function (id) {
+      var want = remaining * (caps[id] * (id === lead.id ? P.syndLeadWeight : 1)) / wsum;
+      var room = caps[id] - alloc[id];
+      var give = Math.min(room, want);
+      if (give > 0) { alloc[id] += give; progressed = true; }
+      if (alloc[id] < caps[id] - 0.5) nextPool.push(id);
+    });
+    remaining = amount - ids.reduce(function (n, id) { return n + alloc[id]; }, 0);
+    if (!progressed) break;
+    pool = nextPool;
+    if (remaining < 1) break;
+  }
+  /* 按万元取整，尾差逐万补给还有额度的行（牵头行优先） */
+  var members = ids.map(function (id) {
+    return { bankId: id, bankName: bankById(id).name, amount: Math.floor(alloc[id] / 10000) * 10000, cap: caps[id] };
+  });
+  var assigned = members.reduce(function (n, m) { return n + m.amount; }, 0);
+  var order = members.slice().sort(function (a, b) {
+    if (a.bankId === lead.id) return -1; if (b.bankId === lead.id) return 1;
+    return (b.cap - b.amount) - (a.cap - a.amount);
+  });
+  var guard = 0;
+  while (assigned < amount && guard++ < 10000) {
+    var moved = false;
+    for (var i = 0; i < order.length && assigned < amount; i++) {
+      if (order[i].amount + 10000 <= order[i].cap) { order[i].amount += 10000; assigned += 10000; moved = true; }
+    }
+    if (!moved) break;
+  }
+  if (assigned !== amount) return { ok: false, reason: '这几家银行的额度凑不齐这个金额，换几家行或把金额降下来' };
+  members = members.filter(function (m) { return m.amount > 0; });
+  if (members.length < P.syndMinMembers) return { ok: false, reason: '实际出资的银行太少，组不成银团' };
+  var leadMember = null;
+  members.forEach(function (m) { if (m.bankId === lead.id) leadMember = m; });
+  if (!leadMember) return { ok: false, reason: '牵头行额度不足，担不起牵头的份额' };
+  var rate = 0;
+  members.forEach(function (m) {
+    m.share = m.amount / amount;
+    m.rate = bankLoanQuote(m.bankId, 'acq') || st.lpr.y5;
+    rate += m.share * m.rate;
+  });
+  rate = Math.round(rate * 10000) / 10000;
+  return {
+    ok: true, amount: amount, leadId: lead.id, leadName: lead.name, rate: rate,
+    fee: Math.round(amount * P.syndFeeRate), members: members,
+    creditScore: credit.score, creditGrade: credit.grade,
+  };
+}
+
+/* 统一签约放款：整笔一次到账进现金、债务同额增加，组团费随即付给
+ * 牵头行；还款按季等额还本（与并购贷款同一张还款表口径），利息按日计。 */
+function bankSyndicateSign(opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  if (_bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  var years = Math.round(+opts.years || 3);
+  if (years < P.syndMinYears || years > P.syndMaxYears) return { ok: false, reason: '银团贷款期限只能选 ' + P.syndMinYears + '–' + P.syndMaxYears + ' 年' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，各行暂停新增贷款' };
+  var plan = bankSyndicatePlan(opts.amount, opts.leadId, opts.memberIds);
+  if (!plan.ok) return plan;
+  var day = _bankDay();
+  var got = 0;
+  try { got = GAME.mut.money.borrow(plan.amount); } catch (e) { got = 0; }
+  if (!got || got !== plan.amount) return { ok: false, reason: '放款没有成功，请稍后再试' };
+  var feePaid = false;
+  try { feePaid = GAME.mut.money.spend(plan.fee, '银团贷款组团费'); } catch (e) { feePaid = false; }
+  st.seq++;
+  var periods = years * 4, each = Math.floor(got / periods), left = got, schedule = [];
+  for (var pi = 1; pi <= periods; pi++) {
+    var amt = pi === periods ? left : each;
+    left -= amt;
+    schedule.push({ n: pi, amt: amt, origAmt: amt, dueDay: day + 90 * pi, paidDay: 0, status: '待付', creditRecorded: false });
+  }
+  var ln = {
+    id: 'bl-' + st.seq, bankId: plan.leadId, kind: 'synd', principal: got, balance: got,
+    rateType: 'fixed', spread: Math.round((plan.rate - st.lpr.y5) * 10000), rate: plan.rate,
+    takenDay: day, dueDay: schedule[periods - 1].dueDay, lastInterestDay: day,
+    nextRepriceDay: null, collateral: null, status: 'active', _rolls: 0,
+    years: years, purpose: opts.purpose || '大额融资', fee: feePaid ? plan.fee : 0,
+    members: plan.members.map(function (m) {
+      return { bankId: m.bankId, share: m.share, amount: m.amount, balance: m.amount, rate: m.rate };
+    }),
+    schedule: schedule,
+  };
+  st.bankLoans.push(ln);
+  ln.members.forEach(function (m) {
+    var rel = _bankRel(st, m.bankId); rel.volume += m.amount; rel.deals++;
+    bankNoteInquiry(m.bankId, true);
+  });
+  _bankDeepArmCovenant(st, day);
+  _bankLedger(st, '贷款', plan.leadName + '牵头、共 ' + ln.members.length + ' 家银行的银团贷款已统一放款 ' + _bankMoney(got)
+    + '，年利率 ' + _bankPct(plan.rate) + '，组团费 ' + _bankMoney(ln.fee) + '，按季还本、' + years + ' 年到期', got);
+  _bankEmit('signSyndicate');
+  return { ok: true, loan: ln, plan: plan, fee: ln.fee, netCash: got - ln.fee };
+}
+
+/* ================= 公司债券：按信用定价 =================
+ * 票面利率 = 长期市场报价 + 信用价差 + 期限价差。信用评分越高价差
+ * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。 */
+function bankBondQuote(amount, years, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  amount = Math.floor((+amount || 0) / 10000) * 10000;
+  years = Math.round(+years || 3);
+  var credit = bankRecalcCredit(false);
+  var score = (typeof opts.score === 'number') ? opts.score : credit.score;
+  var grade = bankGradeOf(score);
+  var spreadBp = Math.round(_bankClamp(300 - (score - 40) * 4.5, 55, 420));
+  var termBp = Math.max(0, years - 1) * 8;
+  var crisisBp = bankCrisisSurchargeBp();
+  var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
+  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp) / 10000) * 10000) / 10000;
+  return {
+    amount: amount, years: years, score: score, grade: grade,
+    baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
+    couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
+    fee: Math.round(amount * P.bondUnderwriteFeeRate),
+    eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,
+  };
+}
+function bankBondIssue(opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  if (_bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  var years = Math.round(+opts.years || 3);
+  if (years < P.bondMinYears || years > P.bondMaxYears) return { ok: false, reason: '公司债券期限只能选 ' + P.bondMinYears + '–' + P.bondMaxYears + ' 年' };
+  var amount = Math.floor((+opts.amount || 0) / 10000) * 10000;
+  if (amount < P.bondMinAmount) return { ok: false, reason: '公司债券至少发行 ' + _bankMoney(P.bondMinAmount) + '，规模太小没人承销' };
+  var underwriter = bankById(opts.underwriterId || st.mainBankId);
+  if (!underwriter) return { ok: false, reason: '没有这家银行' };
+  var quote = bankBondQuote(amount, years);
+  if (quote.score < P.minScore) return { ok: false, reason: '当前信用评级下，债券卖不出去，先把信用养回来' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，先把负债降下来再发债' };
+  var overdue = (st.bankLoans || []).some(function (ln) { return ln.status === 'overdue'; })
+    || bankDeepState().bonds.some(function (b) { return b.status === 'overdue'; });
+  if (overdue) return { ok: false, reason: '公司还有逾期未还的借款，先处理干净再发债' };
+  var day = _bankDay();
+  var got = 0;
+  try { got = GAME.mut.money.borrow(amount); } catch (e) { got = 0; }
+  if (!got || got !== amount) return { ok: false, reason: '发行没有成功，请稍后再试' };
+  var feePaid = false;
+  try { feePaid = GAME.mut.money.spend(quote.fee, '债券承销费'); } catch (e) { feePaid = false; }
+  st.seq++;
+  var bond = {
+    id: 'bond-' + st.seq, name: '行无疆 ' + years + ' 年期公司债券',
+    underwriterId: underwriter.id, principal: amount, balance: amount,
+    couponRate: quote.couponRate, issueDay: day, dueDay: day + years * 365,
+    nextCouponDay: day + 365, lastCouponDay: day, years: years, status: 'active',
+    fee: feePaid ? quote.fee : 0, couponPaid: 0, _rolls: 0, lastPenaltyDay: day + years * 365,
+    scoreAtIssue: quote.score, gradeAtIssue: quote.grade,
+  };
+  bankDeepState().bonds.push(bond);
+  var rel = _bankRel(st, underwriter.id); rel.volume += amount; rel.deals++;
+  _bankDeepArmCovenant(st, day);
+  _bankLedger(st, '债券', '发行' + bond.name + ' ' + _bankMoney(amount) + '，票面利率 ' + _bankPct(bond.couponRate)
+    + '，' + underwriter.name + '承销，承销费 ' + _bankMoney(bond.fee) + '，每年付息一次、到期还本', amount);
+  _bankEmit('issueBond');
+  return { ok: true, bond: bond, quote: quote, fee: bond.fee, netCash: amount - bond.fee };
+}
+/* 二级价格（每百元面值）：剩下的利息与本金按今天新发同类债券的
+ * 利率折回今天。公司信用变差或市场利率走高，价格就跌；逾期则大跌。 */
+function bankBondPrice(bond, day) {
+  if (!bond || bond.status === 'closed' || !(bond.principal > 0)) return 0;
+  day = (typeof day === 'number') ? day : _bankDay();
+  var remainYears = Math.max(0.05, (bond.dueDay - day) / 365);
+  var quote = bankBondQuote(bond.principal, Math.max(1, Math.ceil(remainYears)));
+  var y = Math.max(0.001, quote.couponRate);
+  var price = 0, t = Math.max(0, (bond.nextCouponDay - day) / 365);
+  var guard = 0;
+  while (t <= remainYears + 0.001 && guard++ < 12) {
+    price += (bond.couponRate * 100) / Math.pow(1 + y, Math.max(t, 0.01));
+    t += 1;
+  }
+  price += 100 / Math.pow(1 + y, remainYears);
+  if (bond.status === 'overdue') price = Math.min(price, Math.max(35, 72 - Math.max(0, day - bond.dueDay) * 0.2));
+  return Math.round(price * 100) / 100;
+}
+/* 提前赎回 / 逾期补还：现金真扣，余额与债务总额同额减少。
+ * 距到期一年以上提前赎回要付溢价；逾期补还不收溢价。 */
+function bankBondRedeem(bondId, amount) {
+  var st = bankStateData();
+  var bond = null;
+  bankDeepState().bonds.forEach(function (b) { if (b.id === bondId) bond = b; });
+  if (!bond || (bond.status !== 'active' && bond.status !== 'overdue') || !(bond.balance > 0)) return { ok: false, reason: '这期债券不存在或已还清' };
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) amount = bond.balance;
+  amount = Math.min(amount, bond.balance);
+  var day = _bankDay();
+  var premium = (bond.status === 'active' && bond.dueDay - day > 365)
+    ? Math.round(amount * BANK_DEEP_PARAMS.bondRedeemPremiumRate) : 0;
+  var totalPay = amount + premium;
+  if (bankCash() < totalPay) return { ok: false, reason: '可用现金不足' };
+  var paid = false;
+  try { paid = GAME.mut.money.spend(totalPay, '赎回公司债券'); } catch (e) { paid = false; }
+  if (!paid) return { ok: false, reason: '付款失败' };
+  var rolled = Math.max(0, bond.balance - bond.principal);
+  var cutRolled = Math.min(rolled, amount);
+  bond.principal = Math.max(0, bond.principal - (amount - cutRolled));
+  bond.balance -= amount;
+  try { GAME.state.money.loan -= amount; } catch (e) {}
+  var closed = false;
+  if (bond.balance <= 0) { bond.balance = 0; bond.principal = 0; bond.status = 'closed'; bond.closedDay = day; closed = true; }
+  else if (bond.status === 'overdue' && day <= bond.dueDay) bond.status = 'active';
+  _bankLedger(st, '债券', '赎回' + bond.name + ' ' + _bankMoney(amount) + (premium ? '，提前赎回溢价 ' + _bankMoney(premium) : '') + (closed ? '，已全部还清' : ''), totalPay);
+  _bankEmit('redeemBond');
+  return { ok: true, paid: amount, premium: premium, closed: closed };
+}
+
+/* ================= 借款约定：定期复核与违约后果 ================= */
+function bankCovenantMetrics() {
+  var st = bankStateData();
+  var day = _bankDay();
+  var annualInterest = 0;
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.status === 'active' || ln.status === 'overdue') annualInterest += (ln.balance || 0) * (ln.rate || 0);
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status === 'active' || b.status === 'overdue') annualInterest += (b.principal || 0) * (b.couponRate || 0);
+  });
+  try {
+    if (GAME.sel && typeof GAME.sel.op385Balance === 'function') annualInterest += GAME.sel.op385Balance() * 0.0385;
+  } catch (e) {}
+  /* 赚的钱够不够付利息：读当月损益（唯一口径），折成年数并把利息加回；
+   * 当月还没有账目时这一条暂不复核，不编数。 */
+  var coverage = null, monthlyNet = null;
+  try {
+    if (typeof finMonthPL === 'function') {
+      var dt = _bankDate(day);
+      var ym = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+      var pl = finMonthPL(dt.getFullYear(), ym);
+      if (pl && typeof pl.netC === 'number') {
+        var days = (typeof pl.days === 'number' && pl.days > 0) ? pl.days : 30;
+        monthlyNet = Math.round(pl.netC / 100 / days * 30);
+        if (annualInterest > 0) coverage = (monthlyNet * 12 + annualInterest) / annualInterest;
+      }
+    }
+  } catch (e) {}
+  return {
+    day: day, debtRatio: bankDebtRatio(), debtRatioMax: BANK_DEEP_PARAMS.covenantDebtRatioMax,
+    annualInterest: Math.round(annualInterest), monthlyNet: monthlyNet,
+    coverage: coverage, coverageMin: BANK_DEEP_PARAMS.covenantCoverageMin,
+    outstanding: _bankDeepOutstanding(),
+  };
+}
+function _bankCovenantApplyRateUp(st, up) {
+  var delta = BANK_DEEP_PARAMS.covenantRateUpBp / 10000 * (up ? 1 : -1);
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.kind !== 'synd' || (ln.status !== 'active' && ln.status !== 'overdue')) return;
+    if (up && !ln._covenantUp) { ln.rate = Math.round((ln.rate + delta) * 10000) / 10000; ln._covenantUp = true; }
+    if (!up && ln._covenantUp) { ln.rate = Math.round((ln.rate + delta) * 10000) / 10000; ln._covenantUp = false; }
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    if (up && !b._covenantUp) { b.couponRate = Math.round((b.couponRate + delta) * 10000) / 10000; b._covenantUp = true; }
+    if (!up && b._covenantUp) { b.couponRate = Math.round((b.couponRate + delta) * 10000) / 10000; b._covenantUp = false; }
+  });
+}
+function bankCovenantCheck(day, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  day = (typeof day === 'number') ? day : _bankDay();
+  var out = _bankDeepOutstanding();
+  if (out.total <= 0) return { ok: true, skipped: true, reason: '没有银团贷款和债券在身，不必复核约定', status: c.status };
+  if (!opts.force && c.nextCheckDay && day < c.nextCheckDay) return { ok: true, skipped: true, reason: '还没到复核的日子', status: c.status, nextCheckDay: c.nextCheckDay };
+  var m = bankCovenantMetrics();
+  var breaches = [];
+  if (m.debtRatio > m.debtRatioMax) breaches.push('资产负债率 ' + Math.round(m.debtRatio * 100) + '%，越过了约定的 ' + Math.round(m.debtRatioMax * 100) + '%');
+  if (m.coverage != null && m.coverage < m.coverageMin) breaches.push('赚的钱只够付利息的 ' + m.coverage.toFixed(2) + ' 倍，低于约定的 ' + m.coverageMin + ' 倍');
+  c.lastCheckDay = day;
+  c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+  c.checks.push({ day: day, debtRatio: Math.round(m.debtRatio * 10000) / 10000, coverage: m.coverage == null ? null : Math.round(m.coverage * 100) / 100, breaches: breaches.slice() });
+  if (c.checks.length > 40) c.checks.splice(0, c.checks.length - 40);
+  if (breaches.length) {
+    var wasBreach = c.status === '违约';
+    c.status = '违约'; c.frozen = true; c.accelAvailable = true;
+    if (!wasBreach) {
+      c.breachCount++;
+      if (!c.rateUpApplied) { _bankCovenantApplyRateUp(st, true); c.rateUpApplied = true; }
+      st.credit.events.push({ day: day, delta: -4, why: '触碰了与银行的借款约定' });
+      _bankDeepCreditRecord('契约违约', 'covenant-' + day, out.total, '借款约定复核未通过：' + breaches.join('；'));
+      _bankLedger(st, '约定', '借款约定复核未通过（' + breaches.join('；') + '）。银团与债券利率上浮 '
+        + (BANK_DEEP_PARAMS.covenantRateUpBp / 100) + ' 个百分点，新借款冻结，银行有权要求提前到期');
+      try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', '借款约定复核没通过：' + breaches.join('；') + '。利率已经上浮，新借款被冻结，尽快把负债降下来或向银行申请宽限。', '经营'); } catch (e) {}
+    } else {
+      _bankLedger(st, '约定', '借款约定复核仍未通过（' + breaches.join('；') + '），新借款继续冻结');
+    }
+    _bankEmit('covenantBreach');
+    return { ok: false, breach: true, breaches: breaches, metrics: m, status: c.status };
+  }
+  var wasBad = c.status !== '正常';
+  c.status = '正常'; c.frozen = false; c.accelAvailable = false;
+  if (c.rateUpApplied) { _bankCovenantApplyRateUp(st, false); c.rateUpApplied = false; }
+  _bankLedger(st, '约定', '借款约定复核通过：资产负债率 ' + Math.round(m.debtRatio * 100) + '%'
+    + (m.coverage != null ? '，赚的钱够付利息的 ' + m.coverage.toFixed(2) + ' 倍' : '')
+    + (wasBad ? '。利率恢复原样，新借款解冻' : ''));
+  _bankEmit('covenantOk');
+  return { ok: true, breach: false, breaches: [], metrics: m, status: c.status };
+}
+/* 申请宽限：付一笔费用，银行同意这一季先不冻结、不提前到期；
+ * 利率上浮保留，下次复核再看。 */
+function bankCovenantWaiver() {
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  if (c.status !== '违约') return { ok: false, reason: '现在没有触碰约定，不必申请宽限' };
+  var out = _bankDeepOutstanding();
+  var fee = Math.max(10000, Math.round(out.total * BANK_DEEP_PARAMS.covenantWaiverFeeRate));
+  if (bankCash() < fee) return { ok: false, reason: '可用现金不足，宽限费用要 ' + _bankMoney(fee) };
+  var paid = false;
+  try { paid = GAME.mut.money.spend(fee, '借款约定宽限费用'); } catch (e) { paid = false; }
+  if (!paid) return { ok: false, reason: '付款失败' };
+  var day = _bankDay();
+  c.status = '豁免中'; c.frozen = false; c.accelAvailable = false;
+  c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+  _bankLedger(st, '约定', '银行同意宽限一季，费用 ' + _bankMoney(fee) + '。新借款暂时解冻，利率上浮保留，下次复核再看', fee);
+  _bankEmit('covenantWaiver');
+  return { ok: true, fee: fee, nextCheckDay: c.nextCheckDay };
+}
+/* 提前到期：违约后银行行使权利，银团与债券改为 30 天后到期，
+ * 到期还不上照逾期罚息走。 */
+function bankCovenantAccelerate() {
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  if (c.status !== '违约' || !c.accelAvailable) return { ok: false, reason: '银行现在没有要求提前到期' };
+  var day = _bankDay();
+  var due = day + BANK_DEEP_PARAMS.covenantAccelGraceDays;
+  var touched = 0;
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.kind !== 'synd' || (ln.status !== 'active' && ln.status !== 'overdue')) return;
+    ln.dueDay = Math.min(ln.dueDay, due);
+    (ln.schedule || []).forEach(function (inst) {
+      if (inst.status === '待付') inst.dueDay = Math.min(inst.dueDay, due);
+    });
+    touched++;
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    b.dueDay = Math.min(b.dueDay, due);
+    b.nextCouponDay = Math.min(b.nextCouponDay, b.dueDay);
+    b.lastPenaltyDay = Math.max(b.lastPenaltyDay || 0, b.dueDay);
+    touched++;
+  });
+  c.accelAvailable = false; c.acceleratedDay = day;
+  _bankLedger(st, '约定', '银行行使提前到期权利：银团贷款与债券改为 ' + BANK_DEEP_PARAMS.covenantAccelGraceDays + ' 天后到期，先把现金筹好');
+  try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', '银行要求银团贷款和债券提前到期，30 天内要把钱还上，逾期会按罚息计。', '经营'); } catch (e) {}
+  _bankEmit('covenantAccelerate');
+  return { ok: true, dueDay: due, touched: touched };
+}
+function bankCovenantView() {
+  var c = bankDeepState().covenant;
+  var m = bankCovenantMetrics();
+  return {
+    status: c.status, frozen: _bankCovenantFrozen(), lastCheckDay: c.lastCheckDay,
+    nextCheckDay: c.nextCheckDay, breachCount: c.breachCount, accelAvailable: c.accelAvailable,
+    checks: c.checks.slice(-8), metrics: m,
+  };
+}
+function bankDeepView() {
+  var st = bankStateData();
+  var day = _bankDay();
+  return {
+    syndLoans: (st.bankLoans || []).filter(function (ln) { return ln.kind === 'synd'; }),
+    bonds: bankDeepState().bonds.map(function (b) {
+      return Object.assign({}, b, { price: bankBondPrice(b, day), annualCoupon: Math.round(b.principal * b.couponRate) });
+    }),
+    covenant: bankCovenantView(), outstanding: _bankDeepOutstanding(),
+  };
+}
+
+/* ---- 日推进：债券付息/到期/逾期罚息 + 约定定期复核 ---- */
+function _bankBondProcessDay(day) {
+  var st = bankStateData();
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    /* 到期前每年的付息日（快进多日逐期处理，不漏期、不重复） */
+    var guard = 0;
+    while (b.nextCouponDay <= day && b.nextCouponDay < b.dueDay && guard++ < 12) {
+      var coupon = Math.round(b.principal * b.couponRate);
+      var paid = false;
+      try { paid = GAME.mut.money.spend(coupon, '公司债券付息'); } catch (e) { paid = false; }
+      if (paid) {
+        b.couponPaid += coupon;
+        _bankLedger(st, '债券', b.name + '付息 ' + _bankMoney(coupon) + '，已付给持有人', coupon);
+      } else {
+        /* 付不出的利息滚入要还的总额，债务同步增加，并落信用记录 */
+        b.balance += coupon; b._rolls++;
+        try { GAME.state.money.loan += coupon; } catch (e) {}
+        if (b.status !== 'overdue') {
+          b.status = 'overdue';
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '公司债券利息到期未付' });
+          _bankDeepCreditRecord('逾期', b.id, coupon, b.name + '利息到期未付');
+        }
+        _bankLedger(st, '逾期', b.name + '利息 ' + _bankMoney(coupon) + ' 到期没付上，已滚入要还的总额');
+      }
+      b.lastCouponDay = b.nextCouponDay;
+      b.nextCouponDay += 365;
+    }
+    /* 到期还本付息 */
+    if (day >= b.dueDay && b.balance > 0 && !b._maturityTried) {
+      b._maturityTried = true;
+      /* 最后一期利息按距上次付息的天数算：正常到期正好一年，提前到期只算到到期日 */
+      var accruedDays = Math.max(0, Math.min(365, b.dueDay - (typeof b.lastCouponDay === 'number' ? b.lastCouponDay : b.dueDay - 365)));
+      var finalCoupon = Math.round(b.principal * b.couponRate * accruedDays / 365);
+      var totalDue = b.balance + finalCoupon;
+      var paidAll = false;
+      try { paidAll = GAME.mut.money.spend(totalDue, '公司债券到期还本付息'); } catch (e) { paidAll = false; }
+      if (paidAll) {
+        try { GAME.state.money.loan -= b.balance; } catch (e) {}
+        b.couponPaid += finalCoupon;
+        b.balance = 0; b.principal = 0; b.status = 'closed'; b.closedDay = day;
+        _bankLedger(st, '债券', b.name + '到期还本付息 ' + _bankMoney(totalDue) + '，已全部还清', totalDue);
+        return;
+      }
+      /* 到期还不上：最后一期利息滚入总额，转逾期按罚息计 */
+      b.balance += finalCoupon; b._rolls++;
+      try { GAME.state.money.loan += finalCoupon; } catch (e) {}
+      if (b.status !== 'overdue') {
+        st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '公司债券到期未还' });
+        _bankDeepCreditRecord('逾期', b.id, totalDue, b.name + '到期未还');
+      }
+      b.status = 'overdue'; b.overdueDay = day; b.lastPenaltyDay = day;
+      _bankLedger(st, '逾期', b.name + '到期要还 ' + _bankMoney(totalDue) + '，账上现金不够没还上，已转逾期按罚息计息');
+      try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', b.name + '到期了，账上现金不够没还上，逾期后按罚息计，尽快筹钱补上。', '经营'); } catch (e) {}
+      return;
+    }
+    /* 逾期罚息按日计：现金够付从现金扣，不够滚入总额（与贷款同一口径） */
+    if (b.status === 'overdue' && day > b.dueDay && b.balance > 0) {
+      var last = (typeof b.lastPenaltyDay === 'number') ? b.lastPenaltyDay : b.dueDay;
+      var days = day - last;
+      if (days > 0) {
+        b.lastPenaltyDay = day;
+        var penalty = Math.round(b.balance * b.couponRate * BANK_DEEP_PARAMS.bondPenaltyMult * days / 365);
+        if (penalty > 0) {
+          var cash = Math.max(0, bankCash());
+          var pay = Math.min(penalty, cash);
+          if (pay > 0) { try { GAME.mut.money.spend(pay, '公司债券逾期罚息'); } catch (e) {} }
+          if (pay < penalty) {
+            b.balance += (penalty - pay); b._rolls++;
+            try { GAME.state.money.loan += (penalty - pay); } catch (e) {}
+          }
+          _bankLedger(st, '计息', b.name + '逾期罚息 ' + _bankMoney(penalty), penalty);
+        }
+      }
+    }
+  });
+}
+function _bankDeepProcessDay(day) {
+  _bankBondProcessDay(day);
+  var c = bankDeepState().covenant;
+  if (c.nextCheckDay && day >= c.nextCheckDay && _bankDeepOutstanding().total > 0) bankCovenantCheck(day, {});
+}
+
+/* ================= 界面：银团与债券页签 ================= */
+var bankDeepUi = { syndAmount: 5000000, syndYears: 3, bondAmount: 3000000, bondYears: 3 };
+function bankFinanceDeepHtml(r) {
+  var st = bankStateData();
+  var view = bankDeepView();
+  var cov = view.covenant, m = cov.metrics;
+  var leadOpts = BANK_PARAMS.banks.map(function (p) {
+    return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>';
+  }).join('');
+  var plan = bankSyndicatePlan(bankDeepUi.syndAmount, r.mainBankId);
+  var planHtml = '';
+  if (plan.ok) {
+    planHtml = _bankTable(['银行', '担的份额', '出资金额', '该行报价'],
+      plan.members.map(function (mm) {
+        return _bankRow([
+          '<b>' + _bankEsc(mm.bankName) + '</b>' + (mm.bankId === plan.leadId ? ' <span class="pill">牵头行</span>' : ''),
+          Math.round(mm.share * 1000) / 10 + '%', _bankMoney(mm.amount), _bankPct(mm.rate),
+        ]);
+      }).join(''))
+      + '<div class="kvR"><span>统一年利率</span><b>' + _bankPct(plan.rate) + '</b></div>'
+      + '<div class="kvR"><span>组团费（放款时付给牵头行）</span><b>' + _bankMoney(plan.fee) + '</b></div>';
+  } else {
+    planHtml = '<div style="font-size:12px;color:#FF9D9D;font-weight:700;margin:8px 0">' + _bankEsc(plan.reason) + '</div>';
+  }
+  var syndRows = view.syndLoans.filter(function (ln) { return ln.status === 'active' || ln.status === 'overdue'; }).map(function (ln) {
+    var lead = bankById(ln.bankId);
+    var memberTxt = (ln.members || []).map(function (mm) {
+      var p = bankById(mm.bankId);
+      return (p ? p.name : mm.bankId) + ' ' + Math.round(mm.share * 1000) / 10 + '%（余 ' + _bankMoney(mm.balance) + '）';
+    }).join('、');
+    var unpaid = (ln.schedule || []).filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
+    var next = unpaid[0];
+    return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(lead ? lead.name : '') + '牵头的银团贷款</b> · ' + _bankEsc(ln.purpose || '大额融资') + '</span><b>' + _bankMoney(ln.balance) + '</b></div>'
+      + '<div style="font-size:12px;color:var(--mut);font-weight:700">年利率 ' + _bankPct(ln.rate) + '，' + (typeof fmtDate === 'function' ? fmtDate(ln.dueDay) : '第 ' + ln.dueDay + ' 天') + ' 到期'
+      + (next ? '，下一期本金 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '')
+      + (ln.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，利率已按约定上浮</span>' : '') + '<br>各行份额：' + _bankEsc(memberTxt) + '</div>'
+      + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="提前还款金额，空着为还清" id="bkSyndRepayAmt-' + ln.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-synd-repay="' + ln.id + '">提前还款</button></span></div>';
+  }).join('');
+  var quote = bankBondQuote(bankDeepUi.bondAmount, bankDeepUi.bondYears);
+  var bondRows = view.bonds.filter(function (b) { return b.status === 'active' || b.status === 'overdue'; }).map(function (b) {
+    var uw = bankById(b.underwriterId);
+    return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(b.name) + '</b> · ' + _bankEsc(uw ? uw.name : '') + '承销</span><b>' + _bankMoney(b.balance) + '</b></div>'
+      + '<div style="font-size:12px;color:var(--mut);font-weight:700">票面利率 ' + _bankPct(b.couponRate) + '，每年付息 ' + _bankMoney(b.annualCoupon)
+      + '，' + (typeof fmtDate === 'function' ? fmtDate(b.dueDay) : '第 ' + b.dueDay + ' 天') + ' 到期还本'
+      + '；现在市场上每百元面值约值 ' + b.price.toFixed(2) + ' 元'
+      + (b.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，按罚息计息</span>' : '') + '</div>'
+      + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="赎回金额，空着为全部" id="bkBondRedeemAmt-' + b.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-bond-redeem="' + b.id + '">赎回</button></span></div>';
+  }).join('');
+  var covHtml = '<h4 style="margin-top:16px">与银行的借款约定</h4>'
+    + '<div class="kvR"><span>资产负债率（约定不越过 ' + Math.round(m.debtRatioMax * 100) + '%）</span><b style="color:' + (m.debtRatio > m.debtRatioMax ? '#FF9D9D' : '#7BC98F') + '">' + Math.round(m.debtRatio * 100) + '%</b></div>'
+    + '<div class="kvR"><span>赚的钱够付利息的倍数（约定至少 ' + m.coverageMin + ' 倍）</span><b>' + (m.coverage == null ? '本月账目还没出来，暂不复核这一条' : m.coverage.toFixed(2) + ' 倍') + '</b></div>'
+    + '<div class="kvR"><span>一年要付的利息约</span><b>' + _bankMoney(m.annualInterest) + '</b></div>'
+    + '<div class="kvR"><span>约定状态</span><b style="color:' + (cov.status === '违约' ? '#FF9D9D' : '#7BC98F') + '">' + _bankEsc(cov.status) + (cov.frozen ? '，新借款已冻结' : '') + '</b></div>'
+    + (cov.nextCheckDay && view.outstanding.total > 0
+      ? '<div class="kvR"><span>下次复核</span><b>' + (typeof fmtDate === 'function' ? fmtDate(cov.nextCheckDay) : '第 ' + cov.nextCheckDay + ' 天') + '</b></div>' : '')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
+    + (view.outstanding.total > 0 ? '<button class="actBtn blue" id="bkCovCheck">请银行现在复核</button>' : '')
+    + (cov.status === '违约' ? '<button class="actBtn" id="bkCovWaiver">向银行申请宽限一季</button>' : '')
+    + (cov.accelAvailable ? '<button class="actBtn" id="bkCovAccel">确认提前到期安排</button>' : '')
+    + '</div>'
+    + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签下银团贷款或发行债券时，公司和银行约好这两条线，每季复核一次。越了线，银团与债券的利率会上浮，新借款会被冻结，银行还有权要求提前把钱还上；复核通过后恢复原样。申请宽限要付一笔费用，银行同意这一季先不冻结。</div>';
+  return '<h4>银团贷款</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">金额太大、一家银行担不下时，由一家牵头、多家银行按份额一起放款，统一签约、一次到账，按季还本。公司现在信用 ' + r.credit.score + ' 分（' + _bankEsc(r.credit.grade) + ' 级）。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">牵头行<br><select id="bkSyndLead" style="min-height:36px">' + leadOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">金额（元）<br><input id="bkSyndAmt" type="number" min="0" step="100000" value="' + bankDeepUi.syndAmount + '" style="min-height:36px;width:150px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkSyndYears" style="min-height:36px">'
+    + [2, 3, 4, 5].map(function (y) { return '<option value="' + y + '"' + (y === bankDeepUi.syndYears ? ' selected' : '') + '>' + y + ' 年</option>'; }).join('') + '</select></label>'
+    + '<button class="actBtn blue" id="bkSyndPlan">测算各行份额</button>'
+    + '<button class="actBtn" id="bkSyndGo">统一签约放款</button></div>'
+    + planHtml
+    + (syndRows ? '<h4 style="margin-top:14px">正在还的银团贷款</h4>' + syndRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有银团贷款。签约后一年内提前还款要收还款金额的 0.5%，满一年后不收。</div>')
+    + '<h4 style="margin-top:16px">公司债券</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">向市场借钱：利率看公司的信用，信用越好利率越低。每年付一次利息，到期把本金还上；发行时要付承销费。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">承销银行<br><select id="bkBondUw" style="min-height:36px">' + leadOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">发行规模（元）<br><input id="bkBondAmt" type="number" min="0" step="100000" value="' + bankDeepUi.bondAmount + '" style="min-height:36px;width:150px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkBondYears" style="min-height:36px">'
+    + [2, 3, 4, 5].map(function (y) { return '<option value="' + y + '"' + (y === bankDeepUi.bondYears ? ' selected' : '') + '>' + y + ' 年</option>'; }).join('') + '</select></label>'
+    + '<button class="actBtn blue" id="bkBondQuoteBtn">看发行条件</button>'
+    + '<button class="actBtn" id="bkBondGo">发行债券</button></div>'
+    + '<div class="kvR"><span>按现在信用发 ' + _bankMoney(quote.amount) + '、' + quote.years + ' 年期的票面利率</span><b>' + _bankPct(quote.couponRate) + '</b></div>'
+    + '<div class="kvR"><span>每年要付的利息</span><b>' + _bankMoney(quote.annualCoupon) + '</b></div>'
+    + '<div class="kvR"><span>承销费（发行到账时扣）</span><b>' + _bankMoney(quote.fee) + '</b></div>'
+    + (bondRows ? '<h4 style="margin-top:14px">已发行的债券</h4>' + bondRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有发行的债券。距到期一年以上提前赎回要付 1% 溢价。债券在市场上的价格会随公司信用和市场利率涨跌，信用变差时价格会跌。</div>')
+    + covHtml
+    + '<div id="bkDeepMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function _bankDeepBind(el, B, dept) {
+  var msg = function (text, ok) {
+    var n = el.querySelector('#bkDeepMsg');
+    if (n) { n.textContent = text; n.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+  };
+  var val = function (id) { var n = el.querySelector(id); return n ? n.value : null; };
+  var planBtn = el.querySelector('#bkSyndPlan');
+  if (planBtn) planBtn.addEventListener('click', function () {
+    bankDeepUi.syndAmount = +val('#bkSyndAmt') || bankDeepUi.syndAmount;
+    bankDeepUi.syndYears = +val('#bkSyndYears') || bankDeepUi.syndYears;
+    bankFinanceHome(el, B, dept);
+  });
+  var syndGo = el.querySelector('#bkSyndGo');
+  if (syndGo) syndGo.addEventListener('click', function () {
+    var res = bankSyndicateSign({ amount: +val('#bkSyndAmt') || 0, leadId: val('#bkSyndLead'), years: +val('#bkSyndYears') || 3, purpose: '大额融资' });
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 银团贷款已统一放款，实际到账 ' + _bankMoney(res.netCash) + '（已扣组团费）。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-synd-repay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = el.querySelector('#bkSyndRepayAmt-' + b.dataset.bankSyndRepay);
+      var res = bankRepayLoan(b.dataset.bankSyndRepay, inp ? (+inp.value || 0) : 0);
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg(res.ok ? '✔ 已还款 ' + _bankMoney(res.paid) + (res.fee ? '，提前还款费用 ' + _bankMoney(res.fee) : '') + (res.closed ? '，这笔银团贷款已结清。' : '。') : res.reason, res.ok);
+    });
+  });
+  var quoteBtn = el.querySelector('#bkBondQuoteBtn');
+  if (quoteBtn) quoteBtn.addEventListener('click', function () {
+    bankDeepUi.bondAmount = +val('#bkBondAmt') || bankDeepUi.bondAmount;
+    bankDeepUi.bondYears = +val('#bkBondYears') || bankDeepUi.bondYears;
+    bankFinanceHome(el, B, dept);
+  });
+  var bondGo = el.querySelector('#bkBondGo');
+  if (bondGo) bondGo.addEventListener('click', function () {
+    var res = bankBondIssue({ amount: +val('#bkBondAmt') || 0, years: +val('#bkBondYears') || 3, underwriterId: val('#bkBondUw') });
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 债券已发行，实际到账 ' + _bankMoney(res.netCash) + '（已扣承销费），票面利率 ' + _bankPct(res.bond.couponRate) + '。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-bond-redeem]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = el.querySelector('#bkBondRedeemAmt-' + b.dataset.bankBondRedeem);
+      var res = bankBondRedeem(b.dataset.bankBondRedeem, inp ? (+inp.value || 0) : 0);
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg(res.ok ? '✔ 已赎回 ' + _bankMoney(res.paid) + (res.premium ? '，溢价 ' + _bankMoney(res.premium) : '') + (res.closed ? '，这期债券已全部还清。' : '。') : res.reason, res.ok);
+    });
+  });
+  var covCheck = el.querySelector('#bkCovCheck');
+  if (covCheck) covCheck.addEventListener('click', function () {
+    var res = bankCovenantCheck(_bankDay(), { force: true });
+    bankFinanceHome(el, B, dept);
+    msg(res.skipped ? res.reason : (res.breach ? '复核未通过：' + res.breaches.join('；') + '。' : '✔ 复核通过，约定状态正常。'), !res.breach);
+  });
+  var covWaiver = el.querySelector('#bkCovWaiver');
+  if (covWaiver) covWaiver.addEventListener('click', function () {
+    var res = bankCovenantWaiver();
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 银行同意宽限一季，费用 ' + _bankMoney(res.fee) + '。' : res.reason, res.ok);
+  });
+  var covAccel = el.querySelector('#bkCovAccel');
+  if (covAccel) covAccel.addEventListener('click', function () {
+    var res = bankCovenantAccelerate();
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '已确认：银团贷款与债券改为 30 天后到期，先把现金筹好。' : res.reason, res.ok);
+  });
+}
 /* ================= 七系统 · competition/rivals.js（sandbox/competition/rivals.js 拼入，务必与源文件同步改） ================= */
 /* ================= 竞争系统 · rivals.js（v1.3 一期） =================
  * 依据：sandbox/COMPETITION-DESIGN.md（下称「稿」）。本文件只实现一期范围：

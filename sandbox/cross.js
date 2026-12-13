@@ -269,3 +269,509 @@ function crossRisk(B) {
   $('#bkCross').addEventListener('click', () => renderCrossHub(B));
   B.querySelectorAll('[data-wx]').forEach(b => b.addEventListener('click', () => { const w = XWARN[+b.dataset.wx]; if (w && (w.crisisOmenId || w.crisisCaseId)) { if (typeof CRISIS !== 'undefined' && typeof CRISIS_READY !== 'undefined' && CRISIS_READY) { const _id = w.crisisCaseId || w.crisisOmenId; B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>危机处置</h4><div id="crisisDetail"></div></div>'; const _d = B.querySelector('#crisisDetail'); const _draw = () => { _d.innerHTML = CRISIS.detailHTML(_id); CRISIS.bindDetail(_d, _draw, () => crossRisk(B)); }; _draw(); } else { toastMsg('这条预警先记下了，去出事的那家门店里看看情况再动手。'); } return; } XWARN.splice(+b.dataset.wx, 1); toastMsg('✔ 「' + w.name + '」已处理并归档，' + w.cat + '风险等级已下调。'); crossRisk(B); }));
 }
+
+/* ================= 内控体系建设（v2.33 审计深水区） =================
+ * 郑丽娟带审计风控中心把公司的钱路逐条体检：采购、付款、库存、人事、
+ * 门店现金、合同用印六条流程按当下真实经营数据判风险，老板可立项整改
+ * （真花钱、真耗时，完工后风险真降）；不相容的两件事若同一个人包办，
+ * 出事时多付的钱会被放大，分开两个人做则有一部分在钱出去之前就被拦下；
+ * 采购舞弊监控与日常经营里冒出的线索可立案深挖，调查耗预算耗天数，
+ * 查实追回的钱真入账，责任人扣绩效或辞退（接花名册），查无实据结案。
+ * 状态挂 GAME.state.cross.ictrl，随全量克隆进存档；只在老板动手时才建
+ * 这个键，渲染只读不建，免得读档前先建空键把存档里的内控状态挡掉
+ * （同培训 / 组织调整的路子；恢复时集成组须像 employees.org 那样以
+ * 存档为准强制覆盖 cross.ictrl，旧档无此键则删掉 live 残留）。
+ * 整改与调查到期结算走 ictrlTick（集成组挂日界）+ 打开页面时懒结算，
+ * 两条路都按 dueDay 与状态判，重复调用不重复入账。 */
+var ICTRL_PARAMS = {
+  sepCost: 6000,          /* 把两件事拆给两个人：调岗交接与双人排班的钱 */
+  fixGains: [18, 12, 8, 5], /* 同一条流程第 1/2/3/4 次整改降的风险分，越改越难降 */
+  fixMitigationCap: 42,
+  unsepLossUp: 0.35,      /* 同一个人包办：出事多付的钱再涨三成半 */
+  sepBlockRate: 0.4,      /* 分开两个人做：四成在钱出去之前被拦下 */
+  recoverFull: 0.7,       /* 查实追回七成（供应商退赔 + 责任人退赔） */
+  recoverPart: 0.35,      /* 只查实一部分追回三成半 */
+};
+var ICTRL_FLOWS = [
+  { id: 'purchase', name: '采购下单', owner: '供应链中心', deptId: 'scm', pairs: ['buyAccept'] },
+  { id: 'payment', name: '付款出账', owner: '财务管理中心', deptId: 'fin', pairs: ['payBook'] },
+  { id: 'stock', name: '库存盘点', owner: '供应链中心', deptId: 'scm', pairs: ['stockCount'] },
+  { id: 'hr', name: '人事任免与定薪', owner: '人力资源中心', deptId: 'hr', pairs: ['hirePay'] },
+  { id: 'storecash', name: '门店现金与日结', owner: '运营管理中心', deptId: 'ops', pairs: ['cashRecon'] },
+  { id: 'contract', name: '合同谈判与用印', owner: '法务合规中心', deptId: 'law', pairs: ['contractSeal'] },
+];
+var ICTRL_PAIRS = [
+  { id: 'buyAccept', a: '采购下单', b: '到货验收', dept: '供应链中心', flowId: 'purchase', def: false, why: '下单的人自己验收，少送了、送次了都没人吭声' },
+  { id: 'payBook', a: '付款出账', b: '记账复核', dept: '财务管理中心', flowId: 'payment', def: true, why: '付钱的人自己记账，多付一笔账面上看不出来' },
+  { id: 'hirePay', a: '入职定薪', b: '工资发放', dept: '人力资源中心', flowId: 'hr', def: false, why: '定薪的人自己发工资，虚报一个人头就能月月领钱' },
+  { id: 'stockCount', a: '仓库保管', b: '盘点清点', dept: '供应链中心', flowId: 'stock', def: false, why: '管仓的人自己盘点，货少了自己改个数就平了' },
+  { id: 'cashRecon', a: '门店收银', b: '日结对账', dept: '运营管理中心', flowId: 'storecash', def: true, why: '收钱的人自己对账，少报营业额没人发现' },
+  { id: 'contractSeal', a: '合同谈判', b: '用印保管', dept: '法务合规中心', flowId: 'contract', def: false, why: '谈合同的人自己盖章，私下改条款也能盖出去' },
+];
+function _icDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _icMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+function _icEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _icDept(id) { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? (DEPTS.find(d => d.id === id) || null) : null; } catch (e) { return null; } }
+function _icDeptByName(name) { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? (DEPTS.find(d => d.name === name) || null) : null; } catch (e) { return null; } }
+function _icEmps() { try { return (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { return []; } }
+function _icApprs() {
+  try { if (typeof APPR !== 'undefined' && Array.isArray(APPR)) return APPR; } catch (e) {}
+  try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.approvals && Array.isArray(GAME.state.approvals.list)) ? GAME.state.approvals.list : []; } catch (e) { return []; }
+}
+function _icStores() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) return GAME.state.stores.list; } catch (e) {}
+  try { return (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX : []; } catch (e) { return []; }
+}
+function _icInv() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.inventory && Array.isArray(GAME.state.inventory.items)) ? GAME.state.inventory.items : []; } catch (e) { return []; } }
+function _icCash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
+function _icSpend(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _icEarn(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _icFeed(text) { if (typeof feedAdd === 'function') { try { feedAdd('审计风控中心', '郑丽娟', text, '审计'); } catch (e) {} } }
+function _icToast(text) { if (typeof toastMsg === 'function') toastMsg(text); }
+function _icDefaultState() {
+  const separations = {};
+  ICTRL_PAIRS.forEach(p => { separations[p.id] = p.def; });
+  return { v: 1, seq: 0, fixes: {}, projects: [], separations: separations, cases: [], handledClues: [] };
+}
+/* 旧档 / 坏档自愈：缺字段补缺省，坏记录丢掉，数字钳回合理范围。 */
+function ictrlNorm(st) {
+  const dflt = _icDefaultState();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return dflt;
+  st.v = 1;
+  st.seq = Math.max(0, Math.floor(+st.seq) || 0);
+  if (!st.fixes || typeof st.fixes !== 'object' || Array.isArray(st.fixes)) st.fixes = {};
+  ICTRL_FLOWS.forEach(f => {
+    const x = st.fixes[f.id];
+    if (!x || typeof x !== 'object') { delete st.fixes[f.id]; return; }
+    x.done = Math.max(0, Math.floor(+x.done) || 0);
+    x.mitigation = Math.max(0, Math.min(ICTRL_PARAMS.fixMitigationCap, Math.round(+x.mitigation) || 0));
+    if (!x.done && !x.mitigation) delete st.fixes[f.id];
+  });
+  Object.keys(st.fixes).forEach(k => { if (!ICTRL_FLOWS.some(f => f.id === k)) delete st.fixes[k]; });
+  st.projects = (Array.isArray(st.projects) ? st.projects : []).filter(p => p && typeof p === 'object' && ICTRL_FLOWS.some(f => f.id === p.flowId) && (p.status === '整改中' || p.status === '已完成'));
+  st.projects.forEach(p => {
+    p.id = String(p.id || ('fix-' + (++st.seq)));
+    p.startDay = Math.max(0, Math.floor(+p.startDay) || 0);
+    p.dueDay = Math.max(p.startDay, Math.floor(+p.dueDay) || p.startDay);
+    p.cost = Math.max(0, Math.round(+p.cost) || 0);
+    p.gain = Math.max(0, Math.min(30, Math.round(+p.gain) || 0));
+  });
+  if (!st.separations || typeof st.separations !== 'object' || Array.isArray(st.separations)) st.separations = {};
+  ICTRL_PAIRS.forEach(p => { st.separations[p.id] = (typeof st.separations[p.id] === 'boolean') ? st.separations[p.id] : p.def; });
+  Object.keys(st.separations).forEach(k => { if (!ICTRL_PAIRS.some(p => p.id === k)) delete st.separations[k]; });
+  st.cases = (Array.isArray(st.cases) ? st.cases : []).filter(c => c && typeof c === 'object' && c.id && c.clueId && ['已立案', '调查中', '待处置', '已结案'].indexOf(c.status) >= 0);
+  st.cases.forEach(c => {
+    c.title = String(c.title || '舞弊线索'); c.kind = String(c.kind || '线索');
+    c.baseAmount = Math.max(0, Math.round(+c.baseAmount) || 0);
+    c.blocked = Math.max(0, Math.round(+c.blocked) || 0);
+    c.atRisk = Math.max(0, Math.round(+c.atRisk) || 0);
+    c.evidence = Math.max(0, Math.min(100, Math.round(+c.evidence) || 0));
+    c.investCost = Math.max(0, Math.round(+c.investCost) || 0);
+    c.recovered = Math.max(0, Math.round(+c.recovered) || 0);
+    c.openDay = Math.max(0, Math.floor(+c.openDay) || 0);
+    c.dueDay = (c.dueDay == null) ? null : Math.max(0, Math.floor(+c.dueDay) || 0);
+  });
+  st.handledClues = (Array.isArray(st.handledClues) ? st.handledClues : []).filter(x => typeof x === 'string');
+  return st;
+}
+/* create=true 才落键（老板动手时）；只读时返回未落键的缺省视图。 */
+function ictrlState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _icDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  const cur = GAME.state.cross.ictrl;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) return ictrlNorm(cur);
+  if (cur !== undefined && cur !== null) { /* 坏值：自愈替换 */
+    const healed = _icDefaultState();
+    if (create) GAME.state.cross.ictrl = healed;
+    return healed;
+  }
+  const fresh = _icDefaultState();
+  if (create) GAME.state.cross.ictrl = fresh;
+  return fresh;
+}
+function _icHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.ictrl && typeof GAME.state.cross.ictrl === 'object'); } catch (e) { return false; }
+}
+/* 集成组读档后调用：传存档里的 ictrl（或 undefined 表示旧档没有）以存档为准；
+ * 不传参则只把现有状态自愈一遍。 */
+function ictrlRestore(saved) {
+  if (arguments.length === 0) { if (_icHasState()) ictrlNorm(GAME.state.cross.ictrl); return ictrlState(false); }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _icDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) GAME.state.cross.ictrl = ictrlNorm(JSON.parse(JSON.stringify(saved)));
+  else delete GAME.state.cross.ictrl;
+  return ictrlState(false);
+}
+function _icLevel(score) { return score >= 75 ? '严重' : score >= 55 ? '高' : score >= 35 ? '中' : '低'; }
+function _icFlowSignals(flowId) {
+  const apprs = _icApprs().filter(a => a && a.status === '待审批');
+  const dept = _icDept((ICTRL_FLOWS.find(f => f.id === flowId) || {}).deptId);
+  const findings = [];
+  let score = 24;
+  const deptUsed = () => { if (dept && dept.used > 60) { score += Math.round((dept.used - 60) * 0.5); findings.push(dept.name + '本月预算已用掉 ' + dept.used + '%，花钱的口子收得不紧'); } };
+  if (flowId === 'purchase') {
+    const pend = apprs.filter(a => a.type === '采购申请' || a.type === '设备采购');
+    const amt = pend.reduce((n, a) => n + (+a.amount || 0), 0);
+    if (pend.length) { score += Math.min(22, pend.length * 4 + Math.floor(amt / 50000) * 3); findings.push('有 ' + pend.length + ' 张采购单压在审批里，合计 ' + _icMoney(amt) + '，越压越容易有人绕开审批先下单'); }
+    deptUsed();
+  } else if (flowId === 'payment') {
+    const big = apprs.filter(a => (+a.amount || 0) >= 100000);
+    if (big.length) { score += Math.min(24, big.length * 6); findings.push('有 ' + big.length + ' 笔十万以上的钱等着批，批错一笔就是大窟窿'); }
+    const cash = _icCash();
+    if (cash != null && cash < 300000) { score += 10; findings.push('账上可用现金只剩 ' + _icMoney(cash) + '，付款排队时最容易有人插队先付自己的'); }
+    deptUsed();
+  } else if (flowId === 'stock') {
+    const inv = _icInv();
+    const low = inv.filter(it => Array.isArray(it) && (it[3] == null ? 99 : +it[3]) < 2);
+    if (low.length) { score += Math.min(24, low.length * 6); findings.push(low.length + ' 样原料只够用不到两天（' + low.slice(0, 3).map(it => it[0]).join('、') + '），急着补货时验收最容易走过场'); }
+    let pendOrders = 0;
+    try { pendOrders = (GAME.state.inventory.orders || []).filter(o => Array.isArray(o) && o[4] === '待审批').length; } catch (e) {}
+    if (pendOrders) { score += Math.min(12, pendOrders * 3); findings.push('有 ' + pendOrders + ' 张进货单还没批完，货和单对不上就说不清'); }
+    deptUsed();
+  } else if (flowId === 'hr') {
+    const emps = _icEmps();
+    const tired = emps.filter(e => (+e.workload || 0) >= 120);
+    const risky = emps.filter(e => e.risk === '高');
+    if (tired.length) { score += Math.min(18, Math.ceil(tired.length / 3) * 3); findings.push(tired.length + ' 个人负荷压到 120% 以上，忙中出错、忙中动手脚都难查'); }
+    if (risky.length) { score += Math.min(14, risky.length * 2); findings.push(risky.length + ' 个人被标了离职高风险，走之前经手的钱和单子要有人接住'); }
+    deptUsed();
+  } else if (flowId === 'storecash') {
+    const stores = _icStores();
+    const bad = stores.filter(s => s && ((+s.profit || 0) < 0 || (s.health != null && +s.health < 80)));
+    if (bad.length) { score += Math.min(24, bad.length * 7); findings.push(bad.map(s => s.name).slice(0, 3).join('、') + ' 等 ' + bad.length + ' 家店要么亏钱要么健康度不到 80 分，店里的现金最容易在这里漏'); }
+    deptUsed();
+  } else if (flowId === 'contract') {
+    const pend = apprs.filter(a => a.type === '合同审批');
+    if (pend.length) { score += Math.min(18, pend.length * 5); findings.push('有 ' + pend.length + ' 份合同等着审，审得越急，条款里的坑越看不见'); }
+    deptUsed();
+  }
+  if (!findings.length) findings.push('这条线最近没冒出什么异常，郑丽娟说先盯着，别等出事再补');
+  return { score: score, findings: findings };
+}
+function ictrlProcessView() {
+  ictrlSettle();
+  const st = ictrlState(false);
+  return ICTRL_FLOWS.map(f => {
+    const sig = _icFlowSignals(f.id);
+    const unsep = f.pairs.filter(pid => !st.separations[pid]);
+    const fix = st.fixes[f.id] || { done: 0, mitigation: 0 };
+    const raw = sig.score + unsep.length * 7;
+    const score = Math.max(5, Math.min(98, Math.round(raw - fix.mitigation)));
+    const active = st.projects.find(p => p.flowId === f.id && p.status === '整改中') || null;
+    const gain = Math.min(ICTRL_PARAMS.fixGains[Math.min(fix.done, ICTRL_PARAMS.fixGains.length - 1)], ICTRL_PARAMS.fixMitigationCap - fix.mitigation);
+    return {
+      id: f.id, name: f.name, owner: f.owner, score: score, level: _icLevel(score),
+      findings: sig.findings, unseparated: unsep, mitigation: fix.mitigation, fixDone: fix.done,
+      activeProject: active ? { id: active.id, dueDay: active.dueDay, cost: active.cost, gain: active.gain, daysLeft: Math.max(0, active.dueDay - _icDay()) } : null,
+      fixCost: Math.round((8000 + score * 220) / 100) * 100,
+      fixDays: 4 + Math.floor(score / 18),
+      fixGain: Math.max(0, gain),
+    };
+  });
+}
+function ictrlStartFix(flowId) {
+  const view = ictrlProcessView().find(v => v.id === flowId);
+  if (!view) return { ok: false, reason: 'none' };
+  if (view.activeProject) { _icToast('「' + view.name + '」正在整改，' + view.activeProject.daysLeft + ' 天后验收，先等这一轮做完。'); return { ok: false, reason: 'active', project: view.activeProject }; }
+  if (view.fixGain <= 0) { _icToast('「' + view.name + '」已经改到头了，再花钱也降不下多少，先盯别的线。'); return { ok: false, reason: 'maxed' }; }
+  const cash = _icCash();
+  if (cash == null || cash < view.fixCost) { _icToast('现金不够整改「' + view.name + '」：可用 ' + _icMoney(cash || 0) + '，这一轮要 ' + _icMoney(view.fixCost) + '。'); return { ok: false, reason: 'cash', cost: view.fixCost }; }
+  if (!_icSpend(view.fixCost, '内控整改：' + view.name)) { _icToast('现金不够整改「' + view.name + '」，这一轮要 ' + _icMoney(view.fixCost) + '。'); return { ok: false, reason: 'cash', cost: view.fixCost }; }
+  const st = ictrlState(true);
+  const project = { id: 'fix-' + (++st.seq), flowId: flowId, startDay: _icDay(), dueDay: _icDay() + view.fixDays, cost: view.fixCost, gain: view.fixGain, status: '整改中' };
+  st.projects.push(project);
+  _icFeed('「' + view.name + '」立项整改，花了 ' + _icMoney(view.fixCost) + '，' + view.owner + '牵头，' + view.fixDays + ' 天后审计来验收。');
+  _icToast('✔ 「' + view.name + '」已立项整改，花了 ' + _icMoney(view.fixCost) + '，' + view.fixDays + ' 天后验收，风险预计降 ' + view.fixGain + ' 分。');
+  return { ok: true, project: project, cost: view.fixCost, days: view.fixDays, gain: view.fixGain };
+}
+function ictrlSeparationView() {
+  const st = ictrlState(false);
+  return ICTRL_PAIRS.map(p => ({ id: p.id, a: p.a, b: p.b, dept: p.dept, flowId: p.flowId, why: p.why, separated: !!st.separations[p.id], cost: ICTRL_PARAMS.sepCost }));
+}
+function ictrlFraudExposure() {
+  const view = ictrlSeparationView();
+  const unsep = view.filter(p => !p.separated).length;
+  return {
+    separated: view.length - unsep, unseparated: unsep, total: view.length,
+    lossMultiplier: +(1 + 0.12 * unsep).toFixed(2),
+    interceptRate: +((view.length - unsep) / view.length * ICTRL_PARAMS.sepBlockRate).toFixed(2),
+    pairs: view,
+  };
+}
+function ictrlSetSeparation(pairId, on) {
+  const pair = ICTRL_PAIRS.find(p => p.id === pairId);
+  if (!pair) return { ok: false, reason: 'none' };
+  const want = !!on;
+  const cur = !!ictrlState(false).separations[pairId];
+  if (cur === want) return { ok: false, reason: 'same', separated: cur };
+  if (want) {
+    const cash = _icCash();
+    if (cash == null || cash < ICTRL_PARAMS.sepCost) { _icToast('现金不够拆岗：可用 ' + _icMoney(cash || 0) + '，把「' + pair.a + '」和「' + pair.b + '」拆给两个人要 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。'); return { ok: false, reason: 'cash', cost: ICTRL_PARAMS.sepCost }; }
+    if (!_icSpend(ICTRL_PARAMS.sepCost, '内控拆岗：' + pair.a + '与' + pair.b + '分开')) { _icToast('现金不够拆岗，这一拆要 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。'); return { ok: false, reason: 'cash', cost: ICTRL_PARAMS.sepCost }; }
+  }
+  const st = ictrlState(true);
+  st.separations[pairId] = want;
+  if (want) {
+    _icFeed('「' + pair.a + '」和「' + pair.b + '」从今天起分开两个人做（' + pair.dept + '），花了 ' + _icMoney(ICTRL_PARAMS.sepCost) + ' 办交接排班。');
+    _icToast('✔ 「' + pair.a + '」与「' + pair.b + '」已拆给两个人，花了 ' + _icMoney(ICTRL_PARAMS.sepCost) + '。以后这条线上动手脚，四成钱还没出去就会被拦下。');
+  } else {
+    _icFeed('「' + pair.a + '」和「' + pair.b + '」又并回一个人包办了（' + pair.dept + '），郑丽娟提醒这条线以后出事损失会放大。');
+    _icToast('「' + pair.a + '」与「' + pair.b + '」已并回一个人包办。省了人手，但这条线出事时多付的钱会再涨三成半。');
+  }
+  return { ok: true, separated: want, cost: want ? ICTRL_PARAMS.sepCost : 0, exposure: ictrlFraudExposure() };
+}
+function _icSuspect(deptId, keywords) {
+  const emps = _icEmps().filter(e => e.dept === deptId);
+  let emp = null;
+  for (const kw of (keywords || [])) { emp = emps.find(e => String(e.pos || '').indexOf(kw) >= 0 && e.level !== '总监'); if (emp) break; }
+  if (!emp) emp = emps.find(e => e.level === '经理' || e.level === '主管') || emps[0] || null;
+  if (emp) return { empId: emp.id, name: emp.name, pos: emp.pos || '' };
+  const d = _icDept(deptId);
+  const lead = d && d.lead ? String(d.lead).split('·')[0].trim() : '待查';
+  return { empId: null, name: lead, pos: d ? d.name : '' };
+}
+/* 线索：采购舞弊监控原有三条 + 日常经营里现冒的。id 稳定，立案去重。 */
+function ictrlClues() {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const handled = new Set(st.handledClues);
+  const openByClue = {};
+  st.cases.forEach(c => { if (c.status !== '已结案') openByClue[c.clueId] = c; });
+  const clues = [];
+  const add = c => { if (!handled.has(c.id)) clues.push(Object.assign({}, c, { caseId: openByClue[c.id] ? openByClue[c.id].id : null, caseStatus: openByClue[c.id] ? openByClue[c.id].status : null })); };
+  const scmSuspect = _icSuspect('scm', ['采购']);
+  add({ id: 'fraud-price', kind: '价格异常', title: '大旺冻品虾仁买贵了', desc: '大旺冻品的冻品虾仁采购价比市价高 18%，近 3 个月累计多付约 ¥21,400，单子都过同一个采购员的手。', amount: 21400, evidence: 72, pairId: 'buyAccept', flowId: 'purchase', deptId: 'scm', suspect: scmSuspect });
+  add({ id: 'fraud-dup', kind: '重复采购', title: '两张进货单长得一模一样', desc: 'PO-0831 与 PO-0836 同品类同数量只隔 2 天，疑似重复下单，货到没到没人说得清。', amount: 12800, evidence: 55, pairId: 'buyAccept', flowId: 'purchase', deptId: 'scm', suspect: scmSuspect });
+  add({ id: 'fraud-related', kind: '关联交易疑似', title: '供应商和采购员沾亲', desc: '供应商「粤香调味」的注册地址与采购员亲属的公司相同，这家供应商的单子一直没断过。', amount: 36000, evidence: 78, pairId: 'contractSeal', flowId: 'contract', deptId: 'scm', suspect: scmSuspect });
+  const dyn = [];
+  _icApprs().filter(a => a && a.status === '待审批' && (+a.amount || 0) >= 100000).slice(0, 3).forEach(a => {
+    const d = _icDeptByName(a.dept);
+    dyn.push({ id: 'appr-' + a.id, kind: '大额待付', title: (a.no || '大额单') + ' · ' + (a.title || a.type), desc: '一笔 ' + _icMoney(a.amount) + ' 的钱压在审批里，申请人是' + (a.applicant || '—') + '，金额越大越要查清再付。', amount: Math.round(+a.amount || 0), evidence: Math.min(80, 50 + Math.floor((+a.amount || 0) / 20000)), pairId: 'payBook', flowId: 'payment', deptId: d ? d.id : 'fin', suspect: { empId: null, name: a.applicant || '申请人', pos: a.dept || '' } });
+  });
+  try {
+    (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS) ? DEPTS : []).filter(d => d.used >= 80).forEach(d => {
+      dyn.push({ id: 'budget-' + d.id, kind: '预算花得太快', title: d.name + '预算已用掉 ' + d.used + '%', desc: d.name + '这个月预算花得比别家快得多，郑丽娟想翻一翻钱都花在哪了。', amount: Math.round((+d.budget || 0) * 10000 * 0.02), evidence: 48, pairId: 'payBook', flowId: 'payment', deptId: d.id, suspect: _icSuspect(d.id, ['经理', '主管']) });
+    });
+  } catch (e) {}
+  const low = _icInv().filter(it => Array.isArray(it) && (it[3] == null ? 99 : +it[3]) < 2);
+  if (low.length >= 2) dyn.push({ id: 'stock-low', kind: '库存对不上', title: low.length + ' 样原料快见底', desc: low.slice(0, 3).map(it => it[0]).join('、') + ' 都只够用不到两天，账面数和仓里实数对不对得上，得盘一盘。', amount: low.length * 9000, evidence: 52, pairId: 'stockCount', flowId: 'stock', deptId: 'scm', suspect: _icSuspect('scm', ['仓', '库存']) });
+  _icEmps().filter(e => (+e.workload || 0) >= 125).sort((x, y) => (+y.workload || 0) - (+x.workload || 0)).slice(0, 2).forEach(e => {
+    dyn.push({ id: 'emp-load-' + e.id, kind: '一人包办太多', title: e.name + '负荷压到 ' + e.workload + '%', desc: e.name + '（' + e.pos + '）一个人扛了太多事，经手的单子没人复核，出错和动手脚都难发现。', amount: Math.round((+e.salary || 8000) * 0.5), evidence: 44, pairId: 'hirePay', flowId: 'hr', deptId: e.dept, suspect: { empId: e.id, name: e.name, pos: e.pos || '' } });
+  });
+  _icStores().filter(s => s && ((+s.profit || 0) < 0 || (s.health != null && +s.health < 75))).slice(0, 2).forEach(s => {
+    dyn.push({ id: 'store-' + s.id, kind: '门店现金存疑', title: s.name + '账面不对劲', desc: s.name + '最近' + ((+s.profit || 0) < 0 ? '在亏钱' : '健康度只有 ' + s.health + ' 分') + '，店里的现金日结得有人去对一对。', amount: 15000, evidence: 46, pairId: 'cashRecon', flowId: 'storecash', deptId: 'ops', suspect: _icSuspect('ops', ['区域', '督导']) });
+  });
+  dyn.sort((x, y) => y.amount - x.amount).slice(0, 6).forEach(add);
+  return clues;
+}
+function _icCaseAmounts(clue, st) {
+  const separated = !!st.separations[clue.pairId];
+  if (separated) {
+    const blocked = Math.round(clue.amount * ICTRL_PARAMS.sepBlockRate);
+    return { separated: true, blocked: blocked, atRisk: Math.max(0, clue.amount - blocked) };
+  }
+  return { separated: false, blocked: 0, atRisk: Math.round(clue.amount * (1 + ICTRL_PARAMS.unsepLossUp)) };
+}
+function ictrlOpenCase(clueId) {
+  const clue = ictrlClues().find(c => c.id === clueId);
+  if (!clue) return { ok: false, reason: 'none' };
+  if (clue.caseId) { _icToast('这条线索已经立案了（' + clue.caseStatus + '），审计正在跟。'); return { ok: false, reason: 'dup', caseId: clue.caseId }; }
+  const st = ictrlState(true);
+  const amt = _icCaseAmounts(clue, st);
+  const kase = {
+    id: 'case-' + (++st.seq), clueId: clue.id, kind: clue.kind, title: clue.title, desc: clue.desc,
+    pairId: clue.pairId, flowId: clue.flowId, deptId: clue.deptId,
+    suspectName: clue.suspect ? clue.suspect.name : '待查', suspectEmpId: clue.suspect ? clue.suspect.empId : null, suspectPos: clue.suspect ? clue.suspect.pos : '',
+    baseAmount: clue.amount, blocked: amt.blocked, atRisk: amt.atRisk, separatedAtOpen: amt.separated,
+    evidence: clue.evidence, status: '已立案', openDay: _icDay(), dueDay: null, investCost: 0, recovered: 0, outcome: null, discipline: null,
+  };
+  st.cases.unshift(kase);
+  try {
+    if (typeof seedCross === 'function') seedCross();
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift({ name: '舞弊调查：' + clue.title, dept: '审计风控中心', owner: '郑丽娟', due: _icDay() + 7, pr: 0, ictrlCaseId: kase.id });
+  } catch (e) {}
+  _icFeed('线索立案：「' + clue.title + '」，牵涉约 ' + _icMoney(amt.atRisk) + (amt.blocked ? '，另有 ' + _icMoney(amt.blocked) + ' 在付款前被双人复核拦下了' : '') + '。');
+  _icToast('✔ 已立案：「' + clue.title + '」。' + (amt.blocked ? '双人复核先拦下了 ' + _icMoney(amt.blocked) + '，剩下 ' + _icMoney(amt.atRisk) + ' 要查清。' : '这条线是一个人包办的，牵涉的钱已放大到 ' + _icMoney(amt.atRisk) + '。') + '下一步派人深挖要花调查预算。');
+  return { ok: true, case: kase };
+}
+function ictrlCases() { ictrlSettle(); return ictrlState(false).cases.slice(); }
+function _icInvestQuote(kase) {
+  return {
+    cost: Math.max(3000, Math.min(20000, Math.round(kase.atRisk * 0.08 / 100) * 100)),
+    days: Math.max(3, Math.min(10, 3 + Math.floor(kase.atRisk / 30000))),
+  };
+}
+function ictrlStartInvestigation(caseId) {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const kase = st.cases.find(c => c.id === caseId);
+  if (!kase) return { ok: false, reason: 'none' };
+  if (kase.status !== '已立案') { _icToast('「' + kase.title + '」现在是' + kase.status + '，不用再派一轮调查。'); return { ok: false, reason: 'status', status: kase.status }; }
+  const quote = _icInvestQuote(kase);
+  const cash = _icCash();
+  if (cash == null || cash < quote.cost) { _icToast('现金不够调查「' + kase.title + '」：可用 ' + _icMoney(cash || 0) + '，派人深挖要 ' + _icMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  if (!_icSpend(quote.cost, '舞弊调查：' + kase.title)) { _icToast('现金不够调查「' + kase.title + '」，要 ' + _icMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  kase.status = '调查中';
+  kase.investCost = quote.cost;
+  kase.dueDay = _icDay() + quote.days;
+  try {
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { const t = XTASK.find(x => x.ictrlCaseId === kase.id); if (t) { t.due = kase.dueDay; t.pr = Math.max(t.pr || 0, 30); } }
+  } catch (e) {}
+  _icFeed('「' + kase.title + '」开始深挖，花了 ' + _icMoney(quote.cost) + ' 调查预算，郑丽娟带队翻单据对流水，' + quote.days + ' 天后出结果。');
+  _icToast('✔ 已派人深挖「' + kase.title + '」，花了 ' + _icMoney(quote.cost) + '，' + quote.days + ' 天后出结果。');
+  return { ok: true, case: kase, cost: quote.cost, days: quote.days, dueDay: kase.dueDay };
+}
+function _icCloseTask(kase) {
+  try {
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { const t = XTASK.find(x => x.ictrlCaseId === kase.id); if (t) t.pr = 100; }
+  } catch (e) {}
+}
+/* 到期结算：整改完工降风险；调查出结果，查实追回真入账。幂等。 */
+function ictrlSettle(day) {
+  if (!_icHasState()) return { fixes: [], cases: [] };
+  const st = ictrlState(true);
+  const today = (day == null) ? _icDay() : Math.floor(+day);
+  const doneFixes = [], doneCases = [];
+  st.projects.forEach(p => {
+    if (p.status !== '整改中' || p.dueDay > today) return;
+    p.status = '已完成';
+    const fix = st.fixes[p.flowId] || (st.fixes[p.flowId] = { done: 0, mitigation: 0 });
+    fix.done += 1;
+    fix.mitigation = Math.min(ICTRL_PARAMS.fixMitigationCap, fix.mitigation + p.gain);
+    const flow = ICTRL_FLOWS.find(f => f.id === p.flowId);
+    _icFeed('「' + (flow ? flow.name : p.flowId) + '」整改验收通过，这条线的风险降了 ' + p.gain + ' 分。');
+    doneFixes.push(p);
+  });
+  st.cases.forEach(kase => {
+    if (kase.status !== '调查中' || kase.dueDay == null || kase.dueDay > today) return;
+    const fix = st.fixes[kase.flowId] || { mitigation: 0 };
+    const strength = kase.evidence + (kase.separatedAtOpen ? 8 : 0) + Math.floor((fix.mitigation || 0) / 3);
+    kase.strength = strength;
+    if (strength >= 62) { kase.outcome = '查实'; kase.recovered = Math.round(kase.atRisk * ICTRL_PARAMS.recoverFull); }
+    else if (strength >= 45) { kase.outcome = '查实一部分'; kase.recovered = Math.round(kase.atRisk * ICTRL_PARAMS.recoverPart); }
+    else { kase.outcome = '查无实据'; kase.recovered = 0; }
+    if (kase.recovered > 0) _icEarn(kase.recovered, '舞弊追回：' + kase.title);
+    if (kase.outcome === '查无实据') {
+      kase.status = '已结案';
+      if (st.handledClues.indexOf(kase.clueId) < 0) st.handledClues.push(kase.clueId);
+      _icCloseTask(kase);
+      _icFeed('「' + kase.title + '」查完了，单据流水都对得上，查无实据，结案。调查花的 ' + _icMoney(kase.investCost) + ' 就当买个安心。');
+    } else {
+      kase.status = '待处置';
+      _icFeed('「' + kase.title + '」' + kase.outcome + '，追回 ' + _icMoney(kase.recovered) + ' 已入账。' + kase.suspectName + ' 怎么处置，等老板拍板。');
+    }
+    doneCases.push(kase);
+  });
+  return { fixes: doneFixes, cases: doneCases };
+}
+function ictrlTick(day) { return ictrlSettle(day); }
+function ictrlDiscipline(caseId, mode) {
+  ictrlSettle();
+  const st = ictrlState(false);
+  const kase = st.cases.find(c => c.id === caseId);
+  if (!kase) return { ok: false, reason: 'none' };
+  if (kase.status !== '待处置') { _icToast('「' + kase.title + '」现在是' + kase.status + '，还没到处置这一步。'); return { ok: false, reason: 'status', status: kase.status }; }
+  if (['perf', 'dismiss', 'warn'].indexOf(mode) < 0) return { ok: false, reason: 'mode' };
+  const emp = _icEmps().find(e => (kase.suspectEmpId != null && e.id === kase.suspectEmpId) || e.name === kase.suspectName) || null;
+  let note = '';
+  if (mode === 'dismiss') {
+    if (emp && typeof empLeave === 'function') { empLeave(emp, '因舞弊查实被辞退'); note = kase.suspectName + ' 已辞退，岗位空出来了，人力那边会补人。'; }
+    else if (emp) { try { EMP = EMP.filter(x => x.id !== emp.id); } catch (e) {} note = kase.suspectName + ' 已辞退。'; }
+    else note = kase.suspectName + ' 已经不在花名册里了，辞退无从办起，案子照样结。';
+  } else if (mode === 'perf') {
+    if (emp) {
+      emp.perf = Math.max(30, (emp.perf == null ? 70 : +emp.perf) - 12);
+      emp.risk = '高';
+      if (emp.satisfaction != null) emp.satisfaction = Math.max(15, +emp.satisfaction - 10);
+      note = kase.suspectName + ' 绩效扣了 12 分（现 ' + emp.perf + ' 分），今年提拔奖金都没他的份，人先留着盯。';
+    } else note = kase.suspectName + ' 已经不在花名册里了，绩效无从扣起，案子照样结。';
+  } else {
+    if (emp) { emp.perf = Math.max(30, (emp.perf == null ? 70 : +emp.perf) - 4); note = kase.suspectName + ' 被警告谈话，绩效扣 4 分，再犯就走人。'; }
+    else note = kase.suspectName + ' 已经不在花名册里了，警告记在案卷里。';
+  }
+  kase.discipline = mode;
+  kase.disciplineNote = note;
+  kase.status = '已结案';
+  if (st.handledClues.indexOf(kase.clueId) < 0) st.handledClues.push(kase.clueId);
+  _icCloseTask(kase);
+  _icFeed('「' + kase.title + '」结案：' + kase.outcome + '，追回 ' + _icMoney(kase.recovered) + '。' + note);
+  _icToast('✔ 「' + kase.title + '」已结案。' + note);
+  return { ok: true, case: kase, note: note };
+}
+function _icPill(level) {
+  if (level === '严重' || level === '高') return '<span class="pill warn">' + level + '风险</span>';
+  if (level === '中') return '<span class="pill mid">中风险</span>';
+  return '<span class="pill">低风险</span>';
+}
+/* 渲染入口：集成组在审计风控中心（或采购舞弊监控旁）挂新页签时调用
+ * renderInternalControl(el, dept, mod)，el 是容器，后两参可省。 */
+function renderInternalControl(el, B, dept) {
+  if (!el) return;
+  ictrlSettle();
+  const flows = ictrlProcessView();
+  const seps = ictrlSeparationView();
+  const exposure = ictrlFraudExposure();
+  const clues = ictrlClues();
+  const cases = ictrlState(false).cases;
+  const openCases = cases.filter(c => c.status !== '已结案');
+  const closedCases = cases.filter(c => c.status === '已结案');
+  const recoveredTotal = cases.reduce((n, c) => n + (c.recovered || 0), 0);
+  const worst = flows.slice().sort((x, y) => y.score - x.score)[0];
+  let html = '<h4>内控体系建设</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">郑丽娟带队把公司的钱路一条条摸过去：哪条线最容易漏钱、哪两件事不该同一个人包办、哪条线索值得深挖，都摆在这儿。眼下最悬的是「' + _icEsc(worst.name) + '」（' + worst.score + ' 分，' + worst.level + '风险）。' +
+    (recoveredTotal ? '到今天为止，深挖追回的钱一共 ' + _icMoney(recoveredTotal) + '，都进了账。' : '还没追回过钱，线索在下面，立了案才能深挖。') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>六条钱路体检</h4><table class="pl"><tr><th>钱路</th><th>谁牵头</th><th>郑丽娟查到的事</th><th class="r">风险</th><th></th></tr>' +
+    flows.map(v => '<tr><td><b>' + _icEsc(v.name) + '</b>' + (v.mitigation ? '<div style="font-size:11px;color:#7BC98F;font-weight:700">已整改 ' + v.fixDone + ' 轮，风险压下 ' + v.mitigation + ' 分</div>' : '') + '</td><td>' + _icEsc(v.owner) + '</td><td style="color:var(--mut);font-size:11.5px">' + v.findings.map(_icEsc).join('；') + (v.unseparated.length ? '；还有两件事同一个人包办着' : '') + '</td><td class="r">' + v.score + ' 分<br>' + _icPill(v.level) + '</td><td class="r">' +
+      (v.activeProject ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">整改中 · 还剩 ' + v.activeProject.daysLeft + ' 天验收</span>'
+        : v.fixGain <= 0 ? '<span style="color:var(--mut);font-size:12px;font-weight:700">已改到头</span>'
+        : '<button class="actBtn" data-ic-act="fix" data-ic-id="' + v.id + '">立项整改 · ' + _icMoney(v.fixCost) + ' / ' + v.fixDays + ' 天</button>') +
+      '</td></tr>').join('') + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">整改的钱花在补人手、改单据、培训上，验收过了风险真降；同一条线改第二轮降得就少些，改到头再花钱也不管用。</div></div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>不该同一个人包办的事</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">六对里已经分开 ' + exposure.separated + ' 对，还包办着 ' + exposure.unseparated + ' 对。包办的越多，出事时多付的钱涨得越狠；分开的越多，钱还没出去就被拦下的越多。</div>' +
+    seps.map(p => '<div class="kvR"><span><b>' + _icEsc(p.a) + '</b> 与 <b>' + _icEsc(p.b) + '</b>（' + _icEsc(p.dept) + '）<span style="color:var(--mut);font-size:11.5px"> — ' + _icEsc(p.why) + '</span></span>' +
+      (p.separated
+        ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已分开两个人</span><button class="actBtn" data-ic-act="sep-off" data-ic-id="' + p.id + '" style="margin-left:8px">并回一人</button>'
+        : '<span style="color:#FF9D9D;font-size:12px;font-weight:800">同一个人包办</span><button class="actBtn red" data-ic-act="sep-on" data-ic-id="' + p.id + '" style="margin-left:8px">拆给两个人 · ' + _icMoney(p.cost) + '</button>') +
+      '</div>').join('') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>线索与深挖</h4>';
+  if (!clues.length && !openCases.length) html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没什么新线索，郑丽娟说钱路还算干净，过阵子再来摸一遍。</div>';
+  html += clues.filter(c => !c.caseId).map(c => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _icEsc(c.kind) + ' · ' + _icEsc(c.title) + '</span>' + _icPill(c.evidence >= 65 ? '高' : c.evidence >= 50 ? '中' : '低') +
+    '<span style="margin-left:auto"><button class="actBtn red" data-ic-act="open" data-ic-id="' + _icEsc(c.id) + '">立案调查</button></span></div>' +
+    '<div class="rc">' + _icEsc(c.desc) + '牵涉约 ' + _icMoney(c.amount) + '，经手的是' + _icEsc(c.suspect ? c.suspect.name : '待查') + (c.suspect && c.suspect.pos ? '（' + _icEsc(c.suspect.pos) + '）' : '') + '。</div></div>').join('');
+  html += openCases.map(kase => {
+    const quote = _icInvestQuote(kase);
+    let action = '';
+    if (kase.status === '已立案') action = '<button class="actBtn red" data-ic-act="investigate" data-ic-id="' + kase.id + '">派人深挖 · ' + _icMoney(quote.cost) + ' / ' + quote.days + ' 天</button>';
+    else if (kase.status === '调查中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">深挖中 · 还剩 ' + Math.max(0, (kase.dueDay || _icDay()) - _icDay()) + ' 天出结果</span>';
+    else if (kase.status === '待处置') action = '<button class="actBtn" data-ic-act="warn" data-ic-id="' + kase.id + '">警告谈话</button> <button class="actBtn" data-ic-act="perf" data-ic-id="' + kase.id + '">扣绩效 12 分</button> <button class="actBtn red" data-ic-act="dismiss" data-ic-id="' + kase.id + '">辞退' + _icEsc(kase.suspectName) + '</button>';
+    const detail = kase.status === '待处置'
+      ? kase.outcome + '，追回 ' + _icMoney(kase.recovered) + ' 已入账。' + _icEsc(kase.suspectName) + ' 怎么处置，老板拍板。'
+      : '牵涉 ' + _icMoney(kase.atRisk) + (kase.blocked ? '，另有 ' + _icMoney(kase.blocked) + ' 已被双人复核拦下' : '（同一个人包办，损失已放大）') + '，经手的是' + _icEsc(kase.suspectName) + '。' + (kase.investCost ? '调查已花 ' + _icMoney(kase.investCost) + '。' : '还没派人深挖。');
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _icEsc(kase.kind) + ' · ' + _icEsc(kase.title) + '</span><span class="pill mid">' + kase.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
+  }).join('');
+  if (closedCases.length) {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">已结案 ' + closedCases.length + ' 件：' +
+      closedCases.slice(0, 4).map(c => '「' + _icEsc(c.title) + '」' + _icEsc(c.outcome || '') + (c.recovered ? '，追回 ' + _icMoney(c.recovered) : '')).join('；') + '。</div>';
+  }
+  html += '</div>';
+  el.innerHTML = html;
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  el.querySelectorAll('[data-ic-act]').forEach(btn => btn.addEventListener('click', () => {
+    const act = btn.dataset.icAct, id = btn.dataset.icId;
+    if (act === 'fix') ictrlStartFix(id);
+    else if (act === 'sep-on') ictrlSetSeparation(id, true);
+    else if (act === 'sep-off') { const p = ICTRL_PAIRS.find(x => x.id === id); if (p && !ask('把「' + p.a + '」和「' + p.b + '」并回一个人包办？省人手，但这条线出事时多付的钱会再涨三成半。')) return; ictrlSetSeparation(id, false); }
+    else if (act === 'open') ictrlOpenCase(id);
+    else if (act === 'investigate') ictrlStartInvestigation(id);
+    else if (act === 'warn' || act === 'perf' || act === 'dismiss') {
+      if (act === 'dismiss' && !ask('辞退查实的人？岗位会空出来，人力那边要重新补人。')) return;
+      ictrlDiscipline(id, act);
+    }
+    renderInternalControl(el, B, dept);
+  }));
+}

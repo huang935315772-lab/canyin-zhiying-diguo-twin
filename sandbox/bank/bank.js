@@ -207,6 +207,7 @@ function bankStateData() {
   if (!st.accounts.length) st.accounts.push({ id: 'acct-basic-' + st.mainBankId, bankId: st.mainBankId, type: 'basic', openDay: day });
   if (!st.rel[st.mainBankId]) st.rel[st.mainBankId] = { sinceDay: day, volume: 0, deals: 0 };
   if (typeof st._lastDailyDay !== 'number') st._lastDailyDay = day - 1;
+  if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
   return st;
 }
 /* 兼容命名：任务书与稿中称 bstate()/bankState 域，此为同一懒种子的别名入口 */
@@ -378,7 +379,9 @@ function bankTotalDeposits() {
 }
 function bankLoanBalance() {
   var st = bankStateData();
-  return (st.bankLoans || []).reduce(function (n, ln) { return n + ((ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0); }, 0);
+  var loans = (st.bankLoans || []).reduce(function (n, ln) { return n + ((ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0); }, 0);
+  /* 公司债券也是公司要还的钱，与贷款一并计入债务总额（v2.33 银团与债券） */
+  return loans + (typeof bankBondBalance === 'function' ? bankBondBalance() : 0);
 }
 function bankTotalFunds() { return bankCash() + bankTotalDeposits(); }
 function bankDebtRatio() {
@@ -392,7 +395,13 @@ function bankDebtRatio() {
 function bankUsedLine(bankId) {
   var st = bankStateData();
   var used = 0;
-  (st.bankLoans || []).forEach(function (ln) { if (ln.bankId === bankId && (ln.status === 'active' || ln.status === 'overdue')) used += ln.balance || 0; });
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.status !== 'active' && ln.status !== 'overdue') return;
+    if (ln.kind === 'synd' && Array.isArray(ln.members)) {
+      /* 银团贷款按各行份额占用各自额度，牵头行不独占整笔 */
+      ln.members.forEach(function (m) { if (m.bankId === bankId) used += m.balance || 0; });
+    } else if (ln.bankId === bankId) used += ln.balance || 0;
+  });
   (st.applications || []).forEach(function (a) { if (a.bankId === bankId && a.status === '审批中') used += a.amount || 0; });
   return used;
 }
@@ -702,6 +711,7 @@ function bankRedeemDeposit(depId, opts) {
  * 放款不在申请日：审批通过日由日推进发放（两段等待都是真实成本，§8.2 口径一期简化为银行审批一段）。 */
 function bankApplyLoan(bankId, kind, amount, rateType, termDays, opts) {
   opts = opts || {};
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
   var st = bankStateData();
   var prof = bankById(bankId); var prod = bankProduct(kind);
   if (!prof || !prod) return { ok: false, reason: '银行或产品不正确' };
@@ -756,6 +766,7 @@ function bankApplyLoan(bankId, kind, amount, rateType, termDays, opts) {
  * 放款走既有审批→日推进放款链，还款计划（按季等额还本）在放款时生成。 */
 function bankApplyAcqLoan(bankId, amount, years, opts) {
   opts = opts || {};
+  if (typeof _bankCovenantFrozen === 'function' && _bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
   var st = bankStateData();
   var prof = bankById(bankId); var prod = BANK_PARAMS.products.acq;
   if (!prof) return { ok: false, reason: '没有这家银行' };
@@ -860,6 +871,7 @@ function bankAccrueLoanInterest(uptoDay) {
       var cap = interest - pay;
       ln.balance += cap; ln._rolls = (ln._rolls || 0) + 1;
       try { GAME.state.money.loan += cap; } catch (e) {}
+      if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
     }
     total += interest; changed = true;
   });
@@ -903,25 +915,26 @@ function _bankAcqCureCheck(ln, day) {
   if (!anyOverdue && ln.status === 'overdue' && day <= (ln.dueDay || Infinity)) {
     ln.status = 'active';
     if (ln._prePenaltyRate != null) { ln.rate = ln._prePenaltyRate; ln._prePenaltyRate = null; }
-    _bankLedger(bankStateData(), '还款', '并购贷款逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
+    _bankLedger(bankStateData(), '还款', (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '逾期期次已补齐，利率恢复为 ' + _bankPct(ln.rate));
   }
 }
 function _bankAcqInstallments(day) {
   var st = bankStateData();
   (st.bankLoans || []).forEach(function (ln) {
-    if (!ln || ln.kind !== 'acq' || !Array.isArray(ln.schedule)) return;
+    if (!ln || (ln.kind !== 'acq' && ln.kind !== 'synd') || !Array.isArray(ln.schedule)) return;
     if (ln.status !== 'active' && ln.status !== 'overdue') return;
     ln.schedule.forEach(function (inst) {
       if ((inst.status !== '待付' && inst.status !== '逾期') || !inst.dueDay || day < inst.dueDay || inst.amt <= 0) return;
       var prof = bankById(ln.bankId);
       var paid = false;
-      try { paid = GAME.mut.money.spend(inst.amt, '并购贷款第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
+      try { paid = GAME.mut.money.spend(inst.amt, (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期还款'); } catch (e) { paid = false; }
       if (paid) {
         var wasOverdue = inst.status === '逾期';
         ln.balance = Math.max(0, ln.balance - inst.amt);
         try { GAME.state.money.loan -= inst.amt; } catch (e) {}
+        if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
         inst.status = '已付'; inst.paidDay = day; inst.amt = 0;
-        _bankLedger(st, '还款', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
+        _bankLedger(st, '还款', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期本金已还' + (wasOverdue ? '（逾期补付）' : ''), inst.origAmt);
         if (ln.balance <= 0) { ln.balance = 0; ln.status = 'closed'; ln.closedDay = day; }
         else _bankAcqCureCheck(ln, day);
         return;
@@ -939,12 +952,12 @@ function _bankAcqInstallments(day) {
           inst.creditRecorded = true;
           try {
             if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
-              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: '并购贷款第 ' + inst.n + ' 期到期未还' });
+              GAME.mut.credit.record('信贷', '逾期', ln.id, { amount: inst.amt, level: '不良', note: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还' });
           } catch (e) {}
-          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '并购贷款到期未还' });
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: (ln.kind === 'synd' ? '银团贷款' : '并购贷款') + '到期未还' });
         }
-        _bankLedger(st, '逾期', (prof ? prof.name : '') + '并购贷款第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
-        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + '并购贷款第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
+        _bankLedger(st, '逾期', (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期未还，已按约定上浮利率计息');
+        try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', (prof ? prof.name : '银行') + (ln.kind === 'synd' ? '牵头的银团贷款' : '并购贷款') + '第 ' + inst.n + ' 期到期了，账上现金不够没还上，逾期后利率已上浮，尽快补上。', '经营'); } catch (e) {}
       }
     });
   });
@@ -961,7 +974,7 @@ function bankRepayLoan(loanId, amount) {
   amount = Math.min(amount, ln.balance);
   var day = _bankDay();
   var fee = 0;
-  if (ln.kind === 'mortgage' && day - ln.takenDay < 365) fee = Math.round(amount * BANK_PARAMS.mortgageEarlyFeeRate);
+  if ((ln.kind === 'mortgage' || ln.kind === 'synd') && day - ln.takenDay < 365) fee = Math.round(amount * BANK_PARAMS.mortgageEarlyFeeRate);
   var totalPay = amount + fee;
   if (bankCash() < totalPay) return { ok: false, reason: '可用现金不足' };
   var paid = false;
@@ -969,6 +982,7 @@ function bankRepayLoan(loanId, amount) {
   if (!paid) return { ok: false, reason: '付款失败' };
   ln.balance -= amount;
   try { GAME.state.money.loan -= amount; } catch (e) {}
+  if (ln.kind === 'synd' && typeof _bankSyndSyncMembers === 'function') _bankSyndSyncMembers(ln);
   /* 并购贷手动还款先冲最早未付的按季本金期次（逾期期次优先清掉） */
   if (Array.isArray(ln.schedule)) {
     var restAmt = amount;
@@ -986,8 +1000,9 @@ function bankRepayLoan(loanId, amount) {
     if (ln._prePenaltyRate != null) { /* 结清后罚息口径随合同关闭，不再恢复 */ }
   }
   var rel = _bankRel(st, ln.bankId); rel.volume += amount;
+  if (ln.kind === 'synd' && Array.isArray(ln.members)) ln.members.forEach(function (m) { if (m.bankId !== ln.bankId) _bankRel(st, m.bankId).volume += Math.round(amount * (m.share || 0)); });
   var prof = bankById(ln.bankId);
-  _bankLedger(st, '还款', '偿还' + (prof ? prof.name : '') + '贷款 ' + _bankMoney(amount) + (fee ? '，提前还款费用 ' + _bankMoney(fee) : '') + (closed ? '，已结清' : ''), totalPay);
+  _bankLedger(st, '还款', '偿还' + (prof ? prof.name : '') + (ln.kind === 'synd' ? '牵头的银团' : '') + '贷款 ' + _bankMoney(amount) + (fee ? '，提前还款费用 ' + _bankMoney(fee) : '') + (closed ? '，已结清' : ''), totalPay);
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
@@ -1014,6 +1029,8 @@ function _bankProcessDay(day) {
   bankAccrueLoanInterest(day);
   /* 并购贷按季本金到期自动扣款 / 逾期处理（v2.26） */
   _bankAcqInstallments(day);
+  /* 债券付息到期、借款约定定期复核（v2.33 银团与债券） */
+  if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
@@ -1095,6 +1112,21 @@ function bankInstall() {
         };
       }
       if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.applyAcqLoan) GAME.mut.bank.applyAcqLoan = bankApplyAcqLoan;
+      if (GAME.sel && !GAME.sel.bankBondBalance) {
+        GAME.sel.bankBondBalance = function () { return bankBondBalance(); };
+        GAME.sel.bankCovenant = function () { return bankCovenantView(); };
+        GAME.sel.bankDeepView = function () { return bankDeepView(); };
+      }
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.signSyndicate) {
+        GAME.mut.bank.syndicatePlan = bankSyndicatePlan;
+        GAME.mut.bank.signSyndicate = bankSyndicateSign;
+        GAME.mut.bank.bondQuote = bankBondQuote;
+        GAME.mut.bank.issueBond = bankBondIssue;
+        GAME.mut.bank.redeemBond = bankBondRedeem;
+        GAME.mut.bank.covenantCheck = bankCovenantCheck;
+        GAME.mut.bank.covenantWaiver = bankCovenantWaiver;
+        GAME.mut.bank.covenantAccelerate = bankCovenantAccelerate;
+      }
       if (!_bankSubscribed && typeof GAME.on === 'function') {
         GAME.on('time', function () { bankDailyTick(); });
         _bankSubscribed = true;
@@ -1126,6 +1158,7 @@ function bankReport() {
     totalLoan: (function () { try { return GAME.state.money.loan; } catch (e) { return BANK_PARAMS.oldLoanAmount + op385 + bankLoanBalance(); } })(),
     debtRatio: bankDebtRatio(),
     rows: rows, accounts: st.accounts, deposits: st.deposits, loans: st.bankLoans, applications: st.applications,
+    bonds: (st.deep && st.deep.bonds) || [], covenant: (typeof bankCovenantView === 'function') ? bankCovenantView() : null,
     ledger: st.ledger.slice(-20),
   };
 }
@@ -1134,7 +1167,7 @@ function bankKpis() {
   return [
     ['可用现金', _bankMoney(r.cash)],
     ['存款合计', _bankMoney(r.depositsTotal)],
-    ['银行贷款余额', _bankMoney(r.bankLoanBalance)],
+    ['贷款及债券余额', _bankMoney(r.bankLoanBalance)],
     ['全部贷款余额', _bankMoney(r.totalLoan)],
     ['信用评级', r.credit.score + ' 分 · ' + r.credit.grade + ' 级'],
     ['基本户', r.mainBank ? r.mainBank.name : '—'],
@@ -1145,7 +1178,7 @@ function bankKpis() {
  * 入口：bankFinanceHome(el, B, dept) —— 财务中心工作台 sp='bankfin' 分支调用（见 BANK-SPLICE.md）。
  * 全部读真实状态（bankReport/bankQuotes），无占位假数；DOM 缺席（测试沙箱）时只走纯函数。
  * 玩家可见文案只写银行、产品、利率、额度、日子，不用行话，不写功能清单式副标题。 */
-var bankFinTab = 'market'; // market | deposits | loans | credit
+var bankFinTab = 'market'; // market | deposits | loans | deep | credit
 function _bankDirHtml(bp) {
   if (!bp) return '<span style="color:var(--mut)">—</span>';
   if (bp > 0) return '<span style="color:#FF9D9D">↑' + bp + '</span>';
@@ -1220,10 +1253,10 @@ function bankFinanceLoansHtml(r) {
   var loanRows = (r.loans || []).filter(function (ln) { return ln.status === 'active' || ln.status === 'overdue'; }).map(function (ln) {
     var prof = bankById(ln.bankId);
     var schedNote = '';
-    if (ln.kind === 'acq' && Array.isArray(ln.schedule)) {
+    if ((ln.kind === 'acq' || ln.kind === 'synd') && Array.isArray(ln.schedule)) {
       var unpaid = ln.schedule.filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
       var next = unpaid[0];
-      schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || '收购门店') + ' · 还剩 ' + unpaid.length + ' 期' +
+      schedNote = '<br><small style="color:var(--mut)">' + _bankEsc(ln.purpose || (ln.kind === 'synd' ? '大额融资' : '收购门店')) + ' · 还剩 ' + unpaid.length + ' 期' +
         (next ? '，下一期 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '') + '</small>';
     }
     return _bankRow([
@@ -1239,7 +1272,7 @@ function bankFinanceLoansHtml(r) {
     return '<div class="kvR"><span>' + (prof ? _bankEsc(prof.name) : a.bankId) + ' · ' + (bankProduct(a.kind) ? bankProduct(a.kind).name : a.kind) + ' ' + _bankMoney(a.amount) + '</span><b>预计 ' + (typeof fmtDate === 'function' ? fmtDate(a.approveDay) : '第 ' + a.approveDay + ' 天') + ' 放款</b></div>';
   }).join('');
   return '<h4>贷款</h4>' +
-    '<div class="kvR"><span>银行贷款余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
+    '<div class="kvR"><span>贷款及债券余额</span><b>' + _bankMoney(r.bankLoanBalance) + '</b></div>' +
     '<div class="kvR"><span>全部贷款余额（含早年经营贷）</span><b>' + _bankMoney(r.totalLoan) + '</b></div>' +
     '<div class="kvR"><span>公司负债占比</span><b>' + Math.round(r.debtRatio * 100) + '%</b></div>' +
     _bankTable(['银行', '信用贷款', '经营贷款', '抵押贷款', '并购贷款', '审批约需', '可借额度'], cmpRows) +
@@ -1275,10 +1308,11 @@ function bankFinanceHome(el, B, dept) {
   if (!el) return;
   var r = bankReport();
   var st = bankStateData();
-  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['credit', '企业信用']];
+  var tabs = [['market', '今日行情'], ['deposits', '存款'], ['loans', '贷款'], ['deep', '银团与债券'], ['credit', '企业信用']];
   var body = '';
   if (bankFinTab === 'deposits') body = bankFinanceDepositsHtml(r);
   else if (bankFinTab === 'loans') body = bankFinanceLoansHtml(r);
+  else if (bankFinTab === 'deep') body = bankFinanceDeepHtml(r);
   else if (bankFinTab === 'credit') body = bankFinanceCreditHtml(r);
   else body = bankFinanceMarketHtml(r);
   var bankOpts = BANK_PARAMS.banks.map(function (p) { return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>'; }).join('');
@@ -1324,6 +1358,7 @@ function bankFinanceHome(el, B, dept) {
       var res = bankRepayLoan(b.dataset.bankRepay, inp ? (+inp.value || 0) : 0);
       if (res.ok) bankFinanceHome(el, B, dept);
     }); });
+    if (typeof _bankDeepBind === 'function') _bankDeepBind(el, B, dept);
   } catch (e) {}
   return el;
 }
@@ -1331,3 +1366,770 @@ function bankFinanceHome(el, B, dept) {
 function renderBankFinance(el, B, dept) { return bankFinanceHome(el, B, dept); }
 
 try { bankInstall(); } catch (e) {}
+
+/* ================= 银团贷款与债券发行（v2.33 银行深水区） =================
+ * 大额融资两条路，与既有银行体系、信用评价接同一本账：
+ *  - 银团贷款：多家银行按份额组团、牵头行牵头，统一签约放款。整笔进既有
+ *    bankLoans 台账（kind='synd'，bankId=牵头行），利息照台账按日计、按季
+ *    等额还本、提前还款与逾期罚息都走既有还款/计息/逾期口径；各行份额
+ *    记在合同 members 里，随余额同步增减，并按份额占用各行额度。
+ *  - 公司债券：票面利率按公司信用评分定价（评分越高利率越低），承销费
+ *    真扣，按年付息、到期还本。债券台账挂 state.bank.deep.bonds，余额
+ *    并入 bankLoanBalance()，与贷款、早年经营贷一起构成债务总额。
+ *  - 借款约定：签下银团或债券时与银行/持有人约定的两条线——资产负债率
+ *    不越线、赚的钱要够付利息。每季复核一次；越线则利率上浮、新借款
+ *    冻结、银行有权要求提前到期，并落一笔信用记录。复核通过后恢复。
+ * 状态挂 GAME.state.bank.deep（随存档整仓序列化），旧档缺省自愈。
+ * 界面文案只写游戏世界里的事。 */
+var BANK_DEEP_PARAMS = {
+  syndMinAmount: 3000000,        // 银团起步金额：小钱走普通贷款，不必组团
+  syndMinMembers: 3, syndMaxMembers: 6,
+  syndMinYears: 2, syndMaxYears: 5,
+  syndLeadWeight: 1.6,           // 分份额时牵头行多担一些
+  syndFeeRate: 0.002,            // 组团费（按放款额，签约放款时付给牵头行）
+  bondMinAmount: 2000000,        // 债券起步规模
+  bondMinYears: 2, bondMaxYears: 5,
+  bondUnderwriteFeeRate: 0.008,  // 承销费（按发行规模，发行到账时扣）
+  bondRedeemPremiumRate: 0.01,   // 距到期一年以上提前赎回的溢价
+  minScore: 55,                  // 银团与债券的信用门槛（BBB 级起）
+  covenantDebtRatioMax: 0.60,    // 约定一：资产负债率不越过六成
+  covenantCoverageMin: 1.5,      // 约定二：赚的钱至少是利息的一倍半
+  covenantCheckDays: 90,         // 每季复核一次
+  covenantRateUpBp: 50,          // 越线后利率上浮 0.50 个百分点
+  covenantWaiverFeeRate: 0.002,  // 申请银行宽限一季的费用（按银团+债券余额）
+  covenantAccelGraceDays: 30,    // 提前到期给 30 天筹钱
+  bondPenaltyMult: 1.5,          // 债券到期未付的罚息倍数
+};
+if (!BANK_PARAMS.products.synd) {
+  BANK_PARAMS.products.synd = { name: '银团贷款', baseSpreadBp: 85, lineRatio: 1.00, maxDays: 1825 };
+}
+
+/* ---- 状态自愈：旧档没有 deep 域、或记录损坏时补齐/修掉，不动已有好数据 ---- */
+function _bankDeepHeal(st) {
+  if (!st.deep || typeof st.deep !== 'object' || Array.isArray(st.deep)) st.deep = {};
+  var d = st.deep;
+  if (!Array.isArray(d.bonds)) d.bonds = [];
+  d.bonds = d.bonds.filter(function (b) {
+    return b && typeof b === 'object' && b.id && typeof b.balance === 'number' && b.balance >= 0
+      && typeof b.principal === 'number' && typeof b.couponRate === 'number' && typeof b.dueDay === 'number';
+  });
+  d.bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue' && b.status !== 'closed') b.status = b.balance > 0 ? 'active' : 'closed';
+    if (typeof b.nextCouponDay !== 'number') b.nextCouponDay = b.dueDay;
+    if (typeof b.couponPaid !== 'number') b.couponPaid = 0;
+    if (typeof b._rolls !== 'number') b._rolls = 0;
+    if (typeof b.lastPenaltyDay !== 'number') b.lastPenaltyDay = b.dueDay;
+    if (typeof b.lastCouponDay !== 'number') b.lastCouponDay = Math.max(0, b.nextCouponDay - 365);
+  });
+  if (!d.covenant || typeof d.covenant !== 'object') d.covenant = {};
+  var c = d.covenant;
+  if (c.status !== '正常' && c.status !== '违约' && c.status !== '豁免中') c.status = '正常';
+  if (typeof c.frozen !== 'boolean') c.frozen = c.status === '违约';
+  if (typeof c.lastCheckDay !== 'number') c.lastCheckDay = 0;
+  if (typeof c.nextCheckDay !== 'number') c.nextCheckDay = 0;
+  if (!Array.isArray(c.checks)) c.checks = [];
+  if (typeof c.breachCount !== 'number') c.breachCount = 0;
+  if (typeof c.rateUpApplied !== 'boolean') c.rateUpApplied = false;
+  if (typeof c.accelAvailable !== 'boolean') c.accelAvailable = false;
+  if (typeof c.acceleratedDay !== 'number') c.acceleratedDay = 0;
+  /* 银团合同的份额表损坏时按牵头行独担修复，余额本身不动 */
+  (st.bankLoans || []).forEach(function (ln) {
+    if (!ln || ln.kind !== 'synd') return;
+    if (!Array.isArray(ln.members) || !ln.members.length) {
+      ln.members = [{ bankId: ln.bankId, share: 1, amount: ln.principal || ln.balance || 0, balance: ln.balance || 0 }];
+    }
+  });
+  return d;
+}
+function bankDeepState() { return _bankDeepHeal(bankStateData()); }
+function _bankCovenantFrozen() {
+  try { var c = bankDeepState().covenant; return !!(c.frozen && c.status === '违约'); } catch (e) { return false; }
+}
+function _bankDeepOutstanding() {
+  var st = bankStateData();
+  var synd = (st.bankLoans || []).reduce(function (n, ln) {
+    return n + (ln.kind === 'synd' && (ln.status === 'active' || ln.status === 'overdue') ? (ln.balance || 0) : 0);
+  }, 0);
+  return { synd: synd, bond: bankBondBalance(), total: synd + bankBondBalance() };
+}
+function bankBondBalance() {
+  var st = null;
+  try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null; } catch (e) {}
+  if (!st || !st.deep || !Array.isArray(st.deep.bonds)) return 0;
+  return st.deep.bonds.reduce(function (n, b) {
+    return n + ((b.status === 'active' || b.status === 'overdue') ? (b.balance || 0) : 0);
+  }, 0);
+}
+/* 各行份额随整笔余额同步：按签约份额分，尾差落牵头行，合计恒等于余额 */
+function _bankSyndSyncMembers(ln) {
+  if (!ln || !Array.isArray(ln.members) || !ln.members.length) return;
+  var bal = Math.max(0, Math.round(ln.balance || 0));
+  var assigned = 0;
+  ln.members.forEach(function (m, i) {
+    if (i === ln.members.length - 1) m.balance = bal - assigned;
+    else { m.balance = Math.round(bal * (m.share || 0)); assigned += m.balance; }
+  });
+}
+function _bankDeepArmCovenant(st, day) {
+  var c = bankDeepState().covenant;
+  if (!c.nextCheckDay || c.nextCheckDay < day) c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+}
+function _bankDeepCreditRecord(kind, ref, amount, note) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function')
+      GAME.mut.credit.record('信贷', kind, ref, { amount: amount, level: '不良', note: note });
+  } catch (e) {}
+}
+
+/* ================= 银团贷款：组团份额测算 =================
+ * 份额按各行当前可借额度分，牵头行多担；任何一家担的份额不超过它
+ * 当前可借额度，超出的部分转给还有额度的行。金额按万元取整，
+ * 各行份额合计恒等于申请金额。利率是各行当日长期贷款报价按份额
+ * 折算的统一利率，签约后固定。 */
+function bankSyndicatePlan(amount, leadId, memberIds) {
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  amount = Math.floor((+amount || 0) / 10000) * 10000;
+  if (amount < P.syndMinAmount) return { ok: false, reason: '银团贷款至少 ' + _bankMoney(P.syndMinAmount) + ' 起，小额借款走普通贷款更划算' };
+  var lead = bankById(leadId || st.mainBankId);
+  if (!lead) return { ok: false, reason: '没有这家银行' };
+  var credit = bankRecalcCredit(false);
+  if (credit.score < P.minScore) return { ok: false, reason: '当前信用评级下，各行不愿组团放款，先把信用养回来' };
+  var ids = [];
+  if (Array.isArray(memberIds) && memberIds.length) {
+    memberIds.forEach(function (id) { if (bankById(id) && ids.indexOf(id) < 0) ids.push(id); });
+    if (ids.indexOf(lead.id) < 0) ids.unshift(lead.id);
+  } else {
+    ids = [lead.id];
+    BANK_PARAMS.banks.slice()
+      .filter(function (p) { return p.id !== lead.id; })
+      .sort(function (a, b) { return bankCreditLine(b.id).left - bankCreditLine(a.id).left; })
+      .forEach(function (p) { if (ids.length < 5) ids.push(p.id); });
+  }
+  if (ids.length < P.syndMinMembers) return { ok: false, reason: '银团至少要有 ' + P.syndMinMembers + ' 家银行一起放款' };
+  if (ids.length > P.syndMaxMembers) ids = ids.slice(0, P.syndMaxMembers);
+  if (ids.indexOf(lead.id) < 0) return { ok: false, reason: '牵头行必须在银团里' };
+  var caps = {}, totalCap = 0;
+  ids.forEach(function (id) {
+    var prof = bankById(id);
+    var cap = Math.floor(bankCreditLine(id).left / 10000) * 10000;
+    if (prof.singleCap) cap = Math.min(cap, prof.singleCap);
+    caps[id] = Math.max(0, cap); totalCap += caps[id];
+  });
+  if (totalCap < amount) return { ok: false, reason: '这几家银行当前可借额度加起来只有约 ' + _bankMoney(totalCap) + '，组不起这个金额，换几家行或把金额降下来' };
+  /* 按可借额度分份额（牵头行加重），触到某行上限就把余下转给其他行 */
+  var alloc = {}, remaining = amount, pool = ids.slice();
+  ids.forEach(function (id) { alloc[id] = 0; });
+  while (remaining > 0 && pool.length) {
+    var wsum = pool.reduce(function (n, id) { return n + caps[id] * (id === lead.id ? P.syndLeadWeight : 1); }, 0);
+    if (wsum <= 0) break;
+    var progressed = false;
+    var nextPool = [];
+    pool.forEach(function (id) {
+      var want = remaining * (caps[id] * (id === lead.id ? P.syndLeadWeight : 1)) / wsum;
+      var room = caps[id] - alloc[id];
+      var give = Math.min(room, want);
+      if (give > 0) { alloc[id] += give; progressed = true; }
+      if (alloc[id] < caps[id] - 0.5) nextPool.push(id);
+    });
+    remaining = amount - ids.reduce(function (n, id) { return n + alloc[id]; }, 0);
+    if (!progressed) break;
+    pool = nextPool;
+    if (remaining < 1) break;
+  }
+  /* 按万元取整，尾差逐万补给还有额度的行（牵头行优先） */
+  var members = ids.map(function (id) {
+    return { bankId: id, bankName: bankById(id).name, amount: Math.floor(alloc[id] / 10000) * 10000, cap: caps[id] };
+  });
+  var assigned = members.reduce(function (n, m) { return n + m.amount; }, 0);
+  var order = members.slice().sort(function (a, b) {
+    if (a.bankId === lead.id) return -1; if (b.bankId === lead.id) return 1;
+    return (b.cap - b.amount) - (a.cap - a.amount);
+  });
+  var guard = 0;
+  while (assigned < amount && guard++ < 10000) {
+    var moved = false;
+    for (var i = 0; i < order.length && assigned < amount; i++) {
+      if (order[i].amount + 10000 <= order[i].cap) { order[i].amount += 10000; assigned += 10000; moved = true; }
+    }
+    if (!moved) break;
+  }
+  if (assigned !== amount) return { ok: false, reason: '这几家银行的额度凑不齐这个金额，换几家行或把金额降下来' };
+  members = members.filter(function (m) { return m.amount > 0; });
+  if (members.length < P.syndMinMembers) return { ok: false, reason: '实际出资的银行太少，组不成银团' };
+  var leadMember = null;
+  members.forEach(function (m) { if (m.bankId === lead.id) leadMember = m; });
+  if (!leadMember) return { ok: false, reason: '牵头行额度不足，担不起牵头的份额' };
+  var rate = 0;
+  members.forEach(function (m) {
+    m.share = m.amount / amount;
+    m.rate = bankLoanQuote(m.bankId, 'acq') || st.lpr.y5;
+    rate += m.share * m.rate;
+  });
+  rate = Math.round(rate * 10000) / 10000;
+  return {
+    ok: true, amount: amount, leadId: lead.id, leadName: lead.name, rate: rate,
+    fee: Math.round(amount * P.syndFeeRate), members: members,
+    creditScore: credit.score, creditGrade: credit.grade,
+  };
+}
+
+/* 统一签约放款：整笔一次到账进现金、债务同额增加，组团费随即付给
+ * 牵头行；还款按季等额还本（与并购贷款同一张还款表口径），利息按日计。 */
+function bankSyndicateSign(opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  if (_bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  var years = Math.round(+opts.years || 3);
+  if (years < P.syndMinYears || years > P.syndMaxYears) return { ok: false, reason: '银团贷款期限只能选 ' + P.syndMinYears + '–' + P.syndMaxYears + ' 年' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，各行暂停新增贷款' };
+  var plan = bankSyndicatePlan(opts.amount, opts.leadId, opts.memberIds);
+  if (!plan.ok) return plan;
+  var day = _bankDay();
+  var got = 0;
+  try { got = GAME.mut.money.borrow(plan.amount); } catch (e) { got = 0; }
+  if (!got || got !== plan.amount) return { ok: false, reason: '放款没有成功，请稍后再试' };
+  var feePaid = false;
+  try { feePaid = GAME.mut.money.spend(plan.fee, '银团贷款组团费'); } catch (e) { feePaid = false; }
+  st.seq++;
+  var periods = years * 4, each = Math.floor(got / periods), left = got, schedule = [];
+  for (var pi = 1; pi <= periods; pi++) {
+    var amt = pi === periods ? left : each;
+    left -= amt;
+    schedule.push({ n: pi, amt: amt, origAmt: amt, dueDay: day + 90 * pi, paidDay: 0, status: '待付', creditRecorded: false });
+  }
+  var ln = {
+    id: 'bl-' + st.seq, bankId: plan.leadId, kind: 'synd', principal: got, balance: got,
+    rateType: 'fixed', spread: Math.round((plan.rate - st.lpr.y5) * 10000), rate: plan.rate,
+    takenDay: day, dueDay: schedule[periods - 1].dueDay, lastInterestDay: day,
+    nextRepriceDay: null, collateral: null, status: 'active', _rolls: 0,
+    years: years, purpose: opts.purpose || '大额融资', fee: feePaid ? plan.fee : 0,
+    members: plan.members.map(function (m) {
+      return { bankId: m.bankId, share: m.share, amount: m.amount, balance: m.amount, rate: m.rate };
+    }),
+    schedule: schedule,
+  };
+  st.bankLoans.push(ln);
+  ln.members.forEach(function (m) {
+    var rel = _bankRel(st, m.bankId); rel.volume += m.amount; rel.deals++;
+    bankNoteInquiry(m.bankId, true);
+  });
+  _bankDeepArmCovenant(st, day);
+  _bankLedger(st, '贷款', plan.leadName + '牵头、共 ' + ln.members.length + ' 家银行的银团贷款已统一放款 ' + _bankMoney(got)
+    + '，年利率 ' + _bankPct(plan.rate) + '，组团费 ' + _bankMoney(ln.fee) + '，按季还本、' + years + ' 年到期', got);
+  _bankEmit('signSyndicate');
+  return { ok: true, loan: ln, plan: plan, fee: ln.fee, netCash: got - ln.fee };
+}
+
+/* ================= 公司债券：按信用定价 =================
+ * 票面利率 = 长期市场报价 + 信用价差 + 期限价差。信用评分越高价差
+ * 越小，利率单调走低；期限越长价差略高。行情与危机状态都会进价。 */
+function bankBondQuote(amount, years, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  amount = Math.floor((+amount || 0) / 10000) * 10000;
+  years = Math.round(+years || 3);
+  var credit = bankRecalcCredit(false);
+  var score = (typeof opts.score === 'number') ? opts.score : credit.score;
+  var grade = bankGradeOf(score);
+  var spreadBp = Math.round(_bankClamp(300 - (score - 40) * 4.5, 55, 420));
+  var termBp = Math.max(0, years - 1) * 8;
+  var crisisBp = bankCrisisSurchargeBp();
+  var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
+  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp) / 10000) * 10000) / 10000;
+  return {
+    amount: amount, years: years, score: score, grade: grade,
+    baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
+    couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
+    fee: Math.round(amount * P.bondUnderwriteFeeRate),
+    eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,
+  };
+}
+function bankBondIssue(opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var P = BANK_DEEP_PARAMS;
+  if (_bankCovenantFrozen()) return { ok: false, reason: '公司触碰了与银行的借款约定，新借款已被冻结，先把约定事项处理好' };
+  var years = Math.round(+opts.years || 3);
+  if (years < P.bondMinYears || years > P.bondMaxYears) return { ok: false, reason: '公司债券期限只能选 ' + P.bondMinYears + '–' + P.bondMaxYears + ' 年' };
+  var amount = Math.floor((+opts.amount || 0) / 10000) * 10000;
+  if (amount < P.bondMinAmount) return { ok: false, reason: '公司债券至少发行 ' + _bankMoney(P.bondMinAmount) + '，规模太小没人承销' };
+  var underwriter = bankById(opts.underwriterId || st.mainBankId);
+  if (!underwriter) return { ok: false, reason: '没有这家银行' };
+  var quote = bankBondQuote(amount, years);
+  if (quote.score < P.minScore) return { ok: false, reason: '当前信用评级下，债券卖不出去，先把信用养回来' };
+  if (bankDebtRatio() > BANK_PARAMS.debtRatioMax) return { ok: false, reason: '公司负债已偏高，先把负债降下来再发债' };
+  var overdue = (st.bankLoans || []).some(function (ln) { return ln.status === 'overdue'; })
+    || bankDeepState().bonds.some(function (b) { return b.status === 'overdue'; });
+  if (overdue) return { ok: false, reason: '公司还有逾期未还的借款，先处理干净再发债' };
+  var day = _bankDay();
+  var got = 0;
+  try { got = GAME.mut.money.borrow(amount); } catch (e) { got = 0; }
+  if (!got || got !== amount) return { ok: false, reason: '发行没有成功，请稍后再试' };
+  var feePaid = false;
+  try { feePaid = GAME.mut.money.spend(quote.fee, '债券承销费'); } catch (e) { feePaid = false; }
+  st.seq++;
+  var bond = {
+    id: 'bond-' + st.seq, name: '行无疆 ' + years + ' 年期公司债券',
+    underwriterId: underwriter.id, principal: amount, balance: amount,
+    couponRate: quote.couponRate, issueDay: day, dueDay: day + years * 365,
+    nextCouponDay: day + 365, lastCouponDay: day, years: years, status: 'active',
+    fee: feePaid ? quote.fee : 0, couponPaid: 0, _rolls: 0, lastPenaltyDay: day + years * 365,
+    scoreAtIssue: quote.score, gradeAtIssue: quote.grade,
+  };
+  bankDeepState().bonds.push(bond);
+  var rel = _bankRel(st, underwriter.id); rel.volume += amount; rel.deals++;
+  _bankDeepArmCovenant(st, day);
+  _bankLedger(st, '债券', '发行' + bond.name + ' ' + _bankMoney(amount) + '，票面利率 ' + _bankPct(bond.couponRate)
+    + '，' + underwriter.name + '承销，承销费 ' + _bankMoney(bond.fee) + '，每年付息一次、到期还本', amount);
+  _bankEmit('issueBond');
+  return { ok: true, bond: bond, quote: quote, fee: bond.fee, netCash: amount - bond.fee };
+}
+/* 二级价格（每百元面值）：剩下的利息与本金按今天新发同类债券的
+ * 利率折回今天。公司信用变差或市场利率走高，价格就跌；逾期则大跌。 */
+function bankBondPrice(bond, day) {
+  if (!bond || bond.status === 'closed' || !(bond.principal > 0)) return 0;
+  day = (typeof day === 'number') ? day : _bankDay();
+  var remainYears = Math.max(0.05, (bond.dueDay - day) / 365);
+  var quote = bankBondQuote(bond.principal, Math.max(1, Math.ceil(remainYears)));
+  var y = Math.max(0.001, quote.couponRate);
+  var price = 0, t = Math.max(0, (bond.nextCouponDay - day) / 365);
+  var guard = 0;
+  while (t <= remainYears + 0.001 && guard++ < 12) {
+    price += (bond.couponRate * 100) / Math.pow(1 + y, Math.max(t, 0.01));
+    t += 1;
+  }
+  price += 100 / Math.pow(1 + y, remainYears);
+  if (bond.status === 'overdue') price = Math.min(price, Math.max(35, 72 - Math.max(0, day - bond.dueDay) * 0.2));
+  return Math.round(price * 100) / 100;
+}
+/* 提前赎回 / 逾期补还：现金真扣，余额与债务总额同额减少。
+ * 距到期一年以上提前赎回要付溢价；逾期补还不收溢价。 */
+function bankBondRedeem(bondId, amount) {
+  var st = bankStateData();
+  var bond = null;
+  bankDeepState().bonds.forEach(function (b) { if (b.id === bondId) bond = b; });
+  if (!bond || (bond.status !== 'active' && bond.status !== 'overdue') || !(bond.balance > 0)) return { ok: false, reason: '这期债券不存在或已还清' };
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) amount = bond.balance;
+  amount = Math.min(amount, bond.balance);
+  var day = _bankDay();
+  var premium = (bond.status === 'active' && bond.dueDay - day > 365)
+    ? Math.round(amount * BANK_DEEP_PARAMS.bondRedeemPremiumRate) : 0;
+  var totalPay = amount + premium;
+  if (bankCash() < totalPay) return { ok: false, reason: '可用现金不足' };
+  var paid = false;
+  try { paid = GAME.mut.money.spend(totalPay, '赎回公司债券'); } catch (e) { paid = false; }
+  if (!paid) return { ok: false, reason: '付款失败' };
+  var rolled = Math.max(0, bond.balance - bond.principal);
+  var cutRolled = Math.min(rolled, amount);
+  bond.principal = Math.max(0, bond.principal - (amount - cutRolled));
+  bond.balance -= amount;
+  try { GAME.state.money.loan -= amount; } catch (e) {}
+  var closed = false;
+  if (bond.balance <= 0) { bond.balance = 0; bond.principal = 0; bond.status = 'closed'; bond.closedDay = day; closed = true; }
+  else if (bond.status === 'overdue' && day <= bond.dueDay) bond.status = 'active';
+  _bankLedger(st, '债券', '赎回' + bond.name + ' ' + _bankMoney(amount) + (premium ? '，提前赎回溢价 ' + _bankMoney(premium) : '') + (closed ? '，已全部还清' : ''), totalPay);
+  _bankEmit('redeemBond');
+  return { ok: true, paid: amount, premium: premium, closed: closed };
+}
+
+/* ================= 借款约定：定期复核与违约后果 ================= */
+function bankCovenantMetrics() {
+  var st = bankStateData();
+  var day = _bankDay();
+  var annualInterest = 0;
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.status === 'active' || ln.status === 'overdue') annualInterest += (ln.balance || 0) * (ln.rate || 0);
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status === 'active' || b.status === 'overdue') annualInterest += (b.principal || 0) * (b.couponRate || 0);
+  });
+  try {
+    if (GAME.sel && typeof GAME.sel.op385Balance === 'function') annualInterest += GAME.sel.op385Balance() * 0.0385;
+  } catch (e) {}
+  /* 赚的钱够不够付利息：读当月损益（唯一口径），折成年数并把利息加回；
+   * 当月还没有账目时这一条暂不复核，不编数。 */
+  var coverage = null, monthlyNet = null;
+  try {
+    if (typeof finMonthPL === 'function') {
+      var dt = _bankDate(day);
+      var ym = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+      var pl = finMonthPL(dt.getFullYear(), ym);
+      if (pl && typeof pl.netC === 'number') {
+        var days = (typeof pl.days === 'number' && pl.days > 0) ? pl.days : 30;
+        monthlyNet = Math.round(pl.netC / 100 / days * 30);
+        if (annualInterest > 0) coverage = (monthlyNet * 12 + annualInterest) / annualInterest;
+      }
+    }
+  } catch (e) {}
+  return {
+    day: day, debtRatio: bankDebtRatio(), debtRatioMax: BANK_DEEP_PARAMS.covenantDebtRatioMax,
+    annualInterest: Math.round(annualInterest), monthlyNet: monthlyNet,
+    coverage: coverage, coverageMin: BANK_DEEP_PARAMS.covenantCoverageMin,
+    outstanding: _bankDeepOutstanding(),
+  };
+}
+function _bankCovenantApplyRateUp(st, up) {
+  var delta = BANK_DEEP_PARAMS.covenantRateUpBp / 10000 * (up ? 1 : -1);
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.kind !== 'synd' || (ln.status !== 'active' && ln.status !== 'overdue')) return;
+    if (up && !ln._covenantUp) { ln.rate = Math.round((ln.rate + delta) * 10000) / 10000; ln._covenantUp = true; }
+    if (!up && ln._covenantUp) { ln.rate = Math.round((ln.rate + delta) * 10000) / 10000; ln._covenantUp = false; }
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    if (up && !b._covenantUp) { b.couponRate = Math.round((b.couponRate + delta) * 10000) / 10000; b._covenantUp = true; }
+    if (!up && b._covenantUp) { b.couponRate = Math.round((b.couponRate + delta) * 10000) / 10000; b._covenantUp = false; }
+  });
+}
+function bankCovenantCheck(day, opts) {
+  opts = opts || {};
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  day = (typeof day === 'number') ? day : _bankDay();
+  var out = _bankDeepOutstanding();
+  if (out.total <= 0) return { ok: true, skipped: true, reason: '没有银团贷款和债券在身，不必复核约定', status: c.status };
+  if (!opts.force && c.nextCheckDay && day < c.nextCheckDay) return { ok: true, skipped: true, reason: '还没到复核的日子', status: c.status, nextCheckDay: c.nextCheckDay };
+  var m = bankCovenantMetrics();
+  var breaches = [];
+  if (m.debtRatio > m.debtRatioMax) breaches.push('资产负债率 ' + Math.round(m.debtRatio * 100) + '%，越过了约定的 ' + Math.round(m.debtRatioMax * 100) + '%');
+  if (m.coverage != null && m.coverage < m.coverageMin) breaches.push('赚的钱只够付利息的 ' + m.coverage.toFixed(2) + ' 倍，低于约定的 ' + m.coverageMin + ' 倍');
+  c.lastCheckDay = day;
+  c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+  c.checks.push({ day: day, debtRatio: Math.round(m.debtRatio * 10000) / 10000, coverage: m.coverage == null ? null : Math.round(m.coverage * 100) / 100, breaches: breaches.slice() });
+  if (c.checks.length > 40) c.checks.splice(0, c.checks.length - 40);
+  if (breaches.length) {
+    var wasBreach = c.status === '违约';
+    c.status = '违约'; c.frozen = true; c.accelAvailable = true;
+    if (!wasBreach) {
+      c.breachCount++;
+      if (!c.rateUpApplied) { _bankCovenantApplyRateUp(st, true); c.rateUpApplied = true; }
+      st.credit.events.push({ day: day, delta: -4, why: '触碰了与银行的借款约定' });
+      _bankDeepCreditRecord('契约违约', 'covenant-' + day, out.total, '借款约定复核未通过：' + breaches.join('；'));
+      _bankLedger(st, '约定', '借款约定复核未通过（' + breaches.join('；') + '）。银团与债券利率上浮 '
+        + (BANK_DEEP_PARAMS.covenantRateUpBp / 100) + ' 个百分点，新借款冻结，银行有权要求提前到期');
+      try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', '借款约定复核没通过：' + breaches.join('；') + '。利率已经上浮，新借款被冻结，尽快把负债降下来或向银行申请宽限。', '经营'); } catch (e) {}
+    } else {
+      _bankLedger(st, '约定', '借款约定复核仍未通过（' + breaches.join('；') + '），新借款继续冻结');
+    }
+    _bankEmit('covenantBreach');
+    return { ok: false, breach: true, breaches: breaches, metrics: m, status: c.status };
+  }
+  var wasBad = c.status !== '正常';
+  c.status = '正常'; c.frozen = false; c.accelAvailable = false;
+  if (c.rateUpApplied) { _bankCovenantApplyRateUp(st, false); c.rateUpApplied = false; }
+  _bankLedger(st, '约定', '借款约定复核通过：资产负债率 ' + Math.round(m.debtRatio * 100) + '%'
+    + (m.coverage != null ? '，赚的钱够付利息的 ' + m.coverage.toFixed(2) + ' 倍' : '')
+    + (wasBad ? '。利率恢复原样，新借款解冻' : ''));
+  _bankEmit('covenantOk');
+  return { ok: true, breach: false, breaches: [], metrics: m, status: c.status };
+}
+/* 申请宽限：付一笔费用，银行同意这一季先不冻结、不提前到期；
+ * 利率上浮保留，下次复核再看。 */
+function bankCovenantWaiver() {
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  if (c.status !== '违约') return { ok: false, reason: '现在没有触碰约定，不必申请宽限' };
+  var out = _bankDeepOutstanding();
+  var fee = Math.max(10000, Math.round(out.total * BANK_DEEP_PARAMS.covenantWaiverFeeRate));
+  if (bankCash() < fee) return { ok: false, reason: '可用现金不足，宽限费用要 ' + _bankMoney(fee) };
+  var paid = false;
+  try { paid = GAME.mut.money.spend(fee, '借款约定宽限费用'); } catch (e) { paid = false; }
+  if (!paid) return { ok: false, reason: '付款失败' };
+  var day = _bankDay();
+  c.status = '豁免中'; c.frozen = false; c.accelAvailable = false;
+  c.nextCheckDay = day + BANK_DEEP_PARAMS.covenantCheckDays;
+  _bankLedger(st, '约定', '银行同意宽限一季，费用 ' + _bankMoney(fee) + '。新借款暂时解冻，利率上浮保留，下次复核再看', fee);
+  _bankEmit('covenantWaiver');
+  return { ok: true, fee: fee, nextCheckDay: c.nextCheckDay };
+}
+/* 提前到期：违约后银行行使权利，银团与债券改为 30 天后到期，
+ * 到期还不上照逾期罚息走。 */
+function bankCovenantAccelerate() {
+  var st = bankStateData();
+  var c = bankDeepState().covenant;
+  if (c.status !== '违约' || !c.accelAvailable) return { ok: false, reason: '银行现在没有要求提前到期' };
+  var day = _bankDay();
+  var due = day + BANK_DEEP_PARAMS.covenantAccelGraceDays;
+  var touched = 0;
+  (st.bankLoans || []).forEach(function (ln) {
+    if (ln.kind !== 'synd' || (ln.status !== 'active' && ln.status !== 'overdue')) return;
+    ln.dueDay = Math.min(ln.dueDay, due);
+    (ln.schedule || []).forEach(function (inst) {
+      if (inst.status === '待付') inst.dueDay = Math.min(inst.dueDay, due);
+    });
+    touched++;
+  });
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    b.dueDay = Math.min(b.dueDay, due);
+    b.nextCouponDay = Math.min(b.nextCouponDay, b.dueDay);
+    b.lastPenaltyDay = Math.max(b.lastPenaltyDay || 0, b.dueDay);
+    touched++;
+  });
+  c.accelAvailable = false; c.acceleratedDay = day;
+  _bankLedger(st, '约定', '银行行使提前到期权利：银团贷款与债券改为 ' + BANK_DEEP_PARAMS.covenantAccelGraceDays + ' 天后到期，先把现金筹好');
+  try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', '银行要求银团贷款和债券提前到期，30 天内要把钱还上，逾期会按罚息计。', '经营'); } catch (e) {}
+  _bankEmit('covenantAccelerate');
+  return { ok: true, dueDay: due, touched: touched };
+}
+function bankCovenantView() {
+  var c = bankDeepState().covenant;
+  var m = bankCovenantMetrics();
+  return {
+    status: c.status, frozen: _bankCovenantFrozen(), lastCheckDay: c.lastCheckDay,
+    nextCheckDay: c.nextCheckDay, breachCount: c.breachCount, accelAvailable: c.accelAvailable,
+    checks: c.checks.slice(-8), metrics: m,
+  };
+}
+function bankDeepView() {
+  var st = bankStateData();
+  var day = _bankDay();
+  return {
+    syndLoans: (st.bankLoans || []).filter(function (ln) { return ln.kind === 'synd'; }),
+    bonds: bankDeepState().bonds.map(function (b) {
+      return Object.assign({}, b, { price: bankBondPrice(b, day), annualCoupon: Math.round(b.principal * b.couponRate) });
+    }),
+    covenant: bankCovenantView(), outstanding: _bankDeepOutstanding(),
+  };
+}
+
+/* ---- 日推进：债券付息/到期/逾期罚息 + 约定定期复核 ---- */
+function _bankBondProcessDay(day) {
+  var st = bankStateData();
+  bankDeepState().bonds.forEach(function (b) {
+    if (b.status !== 'active' && b.status !== 'overdue') return;
+    /* 到期前每年的付息日（快进多日逐期处理，不漏期、不重复） */
+    var guard = 0;
+    while (b.nextCouponDay <= day && b.nextCouponDay < b.dueDay && guard++ < 12) {
+      var coupon = Math.round(b.principal * b.couponRate);
+      var paid = false;
+      try { paid = GAME.mut.money.spend(coupon, '公司债券付息'); } catch (e) { paid = false; }
+      if (paid) {
+        b.couponPaid += coupon;
+        _bankLedger(st, '债券', b.name + '付息 ' + _bankMoney(coupon) + '，已付给持有人', coupon);
+      } else {
+        /* 付不出的利息滚入要还的总额，债务同步增加，并落信用记录 */
+        b.balance += coupon; b._rolls++;
+        try { GAME.state.money.loan += coupon; } catch (e) {}
+        if (b.status !== 'overdue') {
+          b.status = 'overdue';
+          st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '公司债券利息到期未付' });
+          _bankDeepCreditRecord('逾期', b.id, coupon, b.name + '利息到期未付');
+        }
+        _bankLedger(st, '逾期', b.name + '利息 ' + _bankMoney(coupon) + ' 到期没付上，已滚入要还的总额');
+      }
+      b.lastCouponDay = b.nextCouponDay;
+      b.nextCouponDay += 365;
+    }
+    /* 到期还本付息 */
+    if (day >= b.dueDay && b.balance > 0 && !b._maturityTried) {
+      b._maturityTried = true;
+      /* 最后一期利息按距上次付息的天数算：正常到期正好一年，提前到期只算到到期日 */
+      var accruedDays = Math.max(0, Math.min(365, b.dueDay - (typeof b.lastCouponDay === 'number' ? b.lastCouponDay : b.dueDay - 365)));
+      var finalCoupon = Math.round(b.principal * b.couponRate * accruedDays / 365);
+      var totalDue = b.balance + finalCoupon;
+      var paidAll = false;
+      try { paidAll = GAME.mut.money.spend(totalDue, '公司债券到期还本付息'); } catch (e) { paidAll = false; }
+      if (paidAll) {
+        try { GAME.state.money.loan -= b.balance; } catch (e) {}
+        b.couponPaid += finalCoupon;
+        b.balance = 0; b.principal = 0; b.status = 'closed'; b.closedDay = day;
+        _bankLedger(st, '债券', b.name + '到期还本付息 ' + _bankMoney(totalDue) + '，已全部还清', totalDue);
+        return;
+      }
+      /* 到期还不上：最后一期利息滚入总额，转逾期按罚息计 */
+      b.balance += finalCoupon; b._rolls++;
+      try { GAME.state.money.loan += finalCoupon; } catch (e) {}
+      if (b.status !== 'overdue') {
+        st.credit.events.push({ day: day, delta: -BANK_PARAMS.overdueScoreHit, why: '公司债券到期未还' });
+        _bankDeepCreditRecord('逾期', b.id, totalDue, b.name + '到期未还');
+      }
+      b.status = 'overdue'; b.overdueDay = day; b.lastPenaltyDay = day;
+      _bankLedger(st, '逾期', b.name + '到期要还 ' + _bankMoney(totalDue) + '，账上现金不够没还上，已转逾期按罚息计息');
+      try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', '资金岗', b.name + '到期了，账上现金不够没还上，逾期后按罚息计，尽快筹钱补上。', '经营'); } catch (e) {}
+      return;
+    }
+    /* 逾期罚息按日计：现金够付从现金扣，不够滚入总额（与贷款同一口径） */
+    if (b.status === 'overdue' && day > b.dueDay && b.balance > 0) {
+      var last = (typeof b.lastPenaltyDay === 'number') ? b.lastPenaltyDay : b.dueDay;
+      var days = day - last;
+      if (days > 0) {
+        b.lastPenaltyDay = day;
+        var penalty = Math.round(b.balance * b.couponRate * BANK_DEEP_PARAMS.bondPenaltyMult * days / 365);
+        if (penalty > 0) {
+          var cash = Math.max(0, bankCash());
+          var pay = Math.min(penalty, cash);
+          if (pay > 0) { try { GAME.mut.money.spend(pay, '公司债券逾期罚息'); } catch (e) {} }
+          if (pay < penalty) {
+            b.balance += (penalty - pay); b._rolls++;
+            try { GAME.state.money.loan += (penalty - pay); } catch (e) {}
+          }
+          _bankLedger(st, '计息', b.name + '逾期罚息 ' + _bankMoney(penalty), penalty);
+        }
+      }
+    }
+  });
+}
+function _bankDeepProcessDay(day) {
+  _bankBondProcessDay(day);
+  var c = bankDeepState().covenant;
+  if (c.nextCheckDay && day >= c.nextCheckDay && _bankDeepOutstanding().total > 0) bankCovenantCheck(day, {});
+}
+
+/* ================= 界面：银团与债券页签 ================= */
+var bankDeepUi = { syndAmount: 5000000, syndYears: 3, bondAmount: 3000000, bondYears: 3 };
+function bankFinanceDeepHtml(r) {
+  var st = bankStateData();
+  var view = bankDeepView();
+  var cov = view.covenant, m = cov.metrics;
+  var leadOpts = BANK_PARAMS.banks.map(function (p) {
+    return '<option value="' + p.id + '"' + (p.id === r.mainBankId ? ' selected' : '') + '>' + _bankEsc(p.name) + '</option>';
+  }).join('');
+  var plan = bankSyndicatePlan(bankDeepUi.syndAmount, r.mainBankId);
+  var planHtml = '';
+  if (plan.ok) {
+    planHtml = _bankTable(['银行', '担的份额', '出资金额', '该行报价'],
+      plan.members.map(function (mm) {
+        return _bankRow([
+          '<b>' + _bankEsc(mm.bankName) + '</b>' + (mm.bankId === plan.leadId ? ' <span class="pill">牵头行</span>' : ''),
+          Math.round(mm.share * 1000) / 10 + '%', _bankMoney(mm.amount), _bankPct(mm.rate),
+        ]);
+      }).join(''))
+      + '<div class="kvR"><span>统一年利率</span><b>' + _bankPct(plan.rate) + '</b></div>'
+      + '<div class="kvR"><span>组团费（放款时付给牵头行）</span><b>' + _bankMoney(plan.fee) + '</b></div>';
+  } else {
+    planHtml = '<div style="font-size:12px;color:#FF9D9D;font-weight:700;margin:8px 0">' + _bankEsc(plan.reason) + '</div>';
+  }
+  var syndRows = view.syndLoans.filter(function (ln) { return ln.status === 'active' || ln.status === 'overdue'; }).map(function (ln) {
+    var lead = bankById(ln.bankId);
+    var memberTxt = (ln.members || []).map(function (mm) {
+      var p = bankById(mm.bankId);
+      return (p ? p.name : mm.bankId) + ' ' + Math.round(mm.share * 1000) / 10 + '%（余 ' + _bankMoney(mm.balance) + '）';
+    }).join('、');
+    var unpaid = (ln.schedule || []).filter(function (i) { return i.status === '待付' || i.status === '逾期'; });
+    var next = unpaid[0];
+    return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(lead ? lead.name : '') + '牵头的银团贷款</b> · ' + _bankEsc(ln.purpose || '大额融资') + '</span><b>' + _bankMoney(ln.balance) + '</b></div>'
+      + '<div style="font-size:12px;color:var(--mut);font-weight:700">年利率 ' + _bankPct(ln.rate) + '，' + (typeof fmtDate === 'function' ? fmtDate(ln.dueDay) : '第 ' + ln.dueDay + ' 天') + ' 到期'
+      + (next ? '，下一期本金 ' + _bankMoney(next.amt) + ' ' + (typeof fmtDate === 'function' ? fmtDate(next.dueDay) : '第 ' + next.dueDay + ' 天') + ' 到期' + (next.status === '逾期' ? '（已逾期）' : '') : '')
+      + (ln.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，利率已按约定上浮</span>' : '') + '<br>各行份额：' + _bankEsc(memberTxt) + '</div>'
+      + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="提前还款金额，空着为还清" id="bkSyndRepayAmt-' + ln.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-synd-repay="' + ln.id + '">提前还款</button></span></div>';
+  }).join('');
+  var quote = bankBondQuote(bankDeepUi.bondAmount, bankDeepUi.bondYears);
+  var bondRows = view.bonds.filter(function (b) { return b.status === 'active' || b.status === 'overdue'; }).map(function (b) {
+    var uw = bankById(b.underwriterId);
+    return '<div style="margin:8px 0"><div class="kvR"><span><b>' + _bankEsc(b.name) + '</b> · ' + _bankEsc(uw ? uw.name : '') + '承销</span><b>' + _bankMoney(b.balance) + '</b></div>'
+      + '<div style="font-size:12px;color:var(--mut);font-weight:700">票面利率 ' + _bankPct(b.couponRate) + '，每年付息 ' + _bankMoney(b.annualCoupon)
+      + '，' + (typeof fmtDate === 'function' ? fmtDate(b.dueDay) : '第 ' + b.dueDay + ' 天') + ' 到期还本'
+      + '；现在市场上每百元面值约值 ' + b.price.toFixed(2) + ' 元'
+      + (b.status === 'overdue' ? '，<span style="color:#FF9D9D">已逾期，按罚息计息</span>' : '') + '</div>'
+      + '<span style="display:flex;gap:6px;margin-top:6px"><input type="number" min="0" step="10000" placeholder="赎回金额，空着为全部" id="bkBondRedeemAmt-' + b.id + '" style="width:210px;min-height:32px"><button class="actBtn" data-bank-bond-redeem="' + b.id + '">赎回</button></span></div>';
+  }).join('');
+  var covHtml = '<h4 style="margin-top:16px">与银行的借款约定</h4>'
+    + '<div class="kvR"><span>资产负债率（约定不越过 ' + Math.round(m.debtRatioMax * 100) + '%）</span><b style="color:' + (m.debtRatio > m.debtRatioMax ? '#FF9D9D' : '#7BC98F') + '">' + Math.round(m.debtRatio * 100) + '%</b></div>'
+    + '<div class="kvR"><span>赚的钱够付利息的倍数（约定至少 ' + m.coverageMin + ' 倍）</span><b>' + (m.coverage == null ? '本月账目还没出来，暂不复核这一条' : m.coverage.toFixed(2) + ' 倍') + '</b></div>'
+    + '<div class="kvR"><span>一年要付的利息约</span><b>' + _bankMoney(m.annualInterest) + '</b></div>'
+    + '<div class="kvR"><span>约定状态</span><b style="color:' + (cov.status === '违约' ? '#FF9D9D' : '#7BC98F') + '">' + _bankEsc(cov.status) + (cov.frozen ? '，新借款已冻结' : '') + '</b></div>'
+    + (cov.nextCheckDay && view.outstanding.total > 0
+      ? '<div class="kvR"><span>下次复核</span><b>' + (typeof fmtDate === 'function' ? fmtDate(cov.nextCheckDay) : '第 ' + cov.nextCheckDay + ' 天') + '</b></div>' : '')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
+    + (view.outstanding.total > 0 ? '<button class="actBtn blue" id="bkCovCheck">请银行现在复核</button>' : '')
+    + (cov.status === '违约' ? '<button class="actBtn" id="bkCovWaiver">向银行申请宽限一季</button>' : '')
+    + (cov.accelAvailable ? '<button class="actBtn" id="bkCovAccel">确认提前到期安排</button>' : '')
+    + '</div>'
+    + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签下银团贷款或发行债券时，公司和银行约好这两条线，每季复核一次。越了线，银团与债券的利率会上浮，新借款会被冻结，银行还有权要求提前把钱还上；复核通过后恢复原样。申请宽限要付一笔费用，银行同意这一季先不冻结。</div>';
+  return '<h4>银团贷款</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">金额太大、一家银行担不下时，由一家牵头、多家银行按份额一起放款，统一签约、一次到账，按季还本。公司现在信用 ' + r.credit.score + ' 分（' + _bankEsc(r.credit.grade) + ' 级）。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">牵头行<br><select id="bkSyndLead" style="min-height:36px">' + leadOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">金额（元）<br><input id="bkSyndAmt" type="number" min="0" step="100000" value="' + bankDeepUi.syndAmount + '" style="min-height:36px;width:150px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkSyndYears" style="min-height:36px">'
+    + [2, 3, 4, 5].map(function (y) { return '<option value="' + y + '"' + (y === bankDeepUi.syndYears ? ' selected' : '') + '>' + y + ' 年</option>'; }).join('') + '</select></label>'
+    + '<button class="actBtn blue" id="bkSyndPlan">测算各行份额</button>'
+    + '<button class="actBtn" id="bkSyndGo">统一签约放款</button></div>'
+    + planHtml
+    + (syndRows ? '<h4 style="margin-top:14px">正在还的银团贷款</h4>' + syndRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有银团贷款。签约后一年内提前还款要收还款金额的 0.5%，满一年后不收。</div>')
+    + '<h4 style="margin-top:16px">公司债券</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">向市场借钱：利率看公司的信用，信用越好利率越低。每年付一次利息，到期把本金还上；发行时要付承销费。</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">承销银行<br><select id="bkBondUw" style="min-height:36px">' + leadOpts + '</select></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">发行规模（元）<br><input id="bkBondAmt" type="number" min="0" step="100000" value="' + bankDeepUi.bondAmount + '" style="min-height:36px;width:150px"></label>'
+    + '<label style="font-size:12px;color:var(--mut);font-weight:700">期限<br><select id="bkBondYears" style="min-height:36px">'
+    + [2, 3, 4, 5].map(function (y) { return '<option value="' + y + '"' + (y === bankDeepUi.bondYears ? ' selected' : '') + '>' + y + ' 年</option>'; }).join('') + '</select></label>'
+    + '<button class="actBtn blue" id="bkBondQuoteBtn">看发行条件</button>'
+    + '<button class="actBtn" id="bkBondGo">发行债券</button></div>'
+    + '<div class="kvR"><span>按现在信用发 ' + _bankMoney(quote.amount) + '、' + quote.years + ' 年期的票面利率</span><b>' + _bankPct(quote.couponRate) + '</b></div>'
+    + '<div class="kvR"><span>每年要付的利息</span><b>' + _bankMoney(quote.annualCoupon) + '</b></div>'
+    + '<div class="kvR"><span>承销费（发行到账时扣）</span><b>' + _bankMoney(quote.fee) + '</b></div>'
+    + (bondRows ? '<h4 style="margin-top:14px">已发行的债券</h4>' + bondRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有发行的债券。距到期一年以上提前赎回要付 1% 溢价。债券在市场上的价格会随公司信用和市场利率涨跌，信用变差时价格会跌。</div>')
+    + covHtml
+    + '<div id="bkDeepMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
+}
+function _bankDeepBind(el, B, dept) {
+  var msg = function (text, ok) {
+    var n = el.querySelector('#bkDeepMsg');
+    if (n) { n.textContent = text; n.style.color = ok ? '#7BC98F' : '#FF9D9D'; }
+  };
+  var val = function (id) { var n = el.querySelector(id); return n ? n.value : null; };
+  var planBtn = el.querySelector('#bkSyndPlan');
+  if (planBtn) planBtn.addEventListener('click', function () {
+    bankDeepUi.syndAmount = +val('#bkSyndAmt') || bankDeepUi.syndAmount;
+    bankDeepUi.syndYears = +val('#bkSyndYears') || bankDeepUi.syndYears;
+    bankFinanceHome(el, B, dept);
+  });
+  var syndGo = el.querySelector('#bkSyndGo');
+  if (syndGo) syndGo.addEventListener('click', function () {
+    var res = bankSyndicateSign({ amount: +val('#bkSyndAmt') || 0, leadId: val('#bkSyndLead'), years: +val('#bkSyndYears') || 3, purpose: '大额融资' });
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 银团贷款已统一放款，实际到账 ' + _bankMoney(res.netCash) + '（已扣组团费）。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-synd-repay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = el.querySelector('#bkSyndRepayAmt-' + b.dataset.bankSyndRepay);
+      var res = bankRepayLoan(b.dataset.bankSyndRepay, inp ? (+inp.value || 0) : 0);
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg(res.ok ? '✔ 已还款 ' + _bankMoney(res.paid) + (res.fee ? '，提前还款费用 ' + _bankMoney(res.fee) : '') + (res.closed ? '，这笔银团贷款已结清。' : '。') : res.reason, res.ok);
+    });
+  });
+  var quoteBtn = el.querySelector('#bkBondQuoteBtn');
+  if (quoteBtn) quoteBtn.addEventListener('click', function () {
+    bankDeepUi.bondAmount = +val('#bkBondAmt') || bankDeepUi.bondAmount;
+    bankDeepUi.bondYears = +val('#bkBondYears') || bankDeepUi.bondYears;
+    bankFinanceHome(el, B, dept);
+  });
+  var bondGo = el.querySelector('#bkBondGo');
+  if (bondGo) bondGo.addEventListener('click', function () {
+    var res = bankBondIssue({ amount: +val('#bkBondAmt') || 0, years: +val('#bkBondYears') || 3, underwriterId: val('#bkBondUw') });
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 债券已发行，实际到账 ' + _bankMoney(res.netCash) + '（已扣承销费），票面利率 ' + _bankPct(res.bond.couponRate) + '。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-bond-redeem]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var inp = el.querySelector('#bkBondRedeemAmt-' + b.dataset.bankBondRedeem);
+      var res = bankBondRedeem(b.dataset.bankBondRedeem, inp ? (+inp.value || 0) : 0);
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg(res.ok ? '✔ 已赎回 ' + _bankMoney(res.paid) + (res.premium ? '，溢价 ' + _bankMoney(res.premium) : '') + (res.closed ? '，这期债券已全部还清。' : '。') : res.reason, res.ok);
+    });
+  });
+  var covCheck = el.querySelector('#bkCovCheck');
+  if (covCheck) covCheck.addEventListener('click', function () {
+    var res = bankCovenantCheck(_bankDay(), { force: true });
+    bankFinanceHome(el, B, dept);
+    msg(res.skipped ? res.reason : (res.breach ? '复核未通过：' + res.breaches.join('；') + '。' : '✔ 复核通过，约定状态正常。'), !res.breach);
+  });
+  var covWaiver = el.querySelector('#bkCovWaiver');
+  if (covWaiver) covWaiver.addEventListener('click', function () {
+    var res = bankCovenantWaiver();
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '✔ 银行同意宽限一季，费用 ' + _bankMoney(res.fee) + '。' : res.reason, res.ok);
+  });
+  var covAccel = el.querySelector('#bkCovAccel');
+  if (covAccel) covAccel.addEventListener('click', function () {
+    var res = bankCovenantAccelerate();
+    if (res.ok) bankFinanceHome(el, B, dept);
+    msg(res.ok ? '已确认：银团贷款与债券改为 30 天后到期，先把现金筹好。' : res.reason, res.ok);
+  });
+}
