@@ -111,7 +111,8 @@ function _fdrLedgerKindCn(kind) {
     tax: '个人所得税', invest: '个人投资', loan: '还贷', interest: '利息',
     upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来',
     life: '家里安排', family: '家庭开销', 'family-dividend': '家族分红', travel: '旅行', social: '社交人脉',
-    hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股'
+    hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股',
+    health: '身子骨', charity: '慈善捐赠'
   };
   return m[kind] || (kind ? String(kind) : '往来');
 }
@@ -208,6 +209,17 @@ function _fdrTabFinance(B, tab) {
     '<div class="cpNote">' + (cf != null && cf < 0
       ? '这一个月花得比进得多，照这样下去个人账户会见底——要么少花点，要么想办法多进点。'
       : '进账盖得住花销，个人账户还算宽裕。') + '</div></div>';
+
+  /* 你的名声，外面都看着 */
+  if (ov.reputation && _fdrNum(ov.reputation.score) != null) {
+    var rep = ov.reputation;
+    var repTxt = rep.score >= 65 ? '外面提起你都竖大拇指，客人更愿意进店，想加盟的人也更信得过，银行谈条件时也客气些。'
+      : rep.score >= 45 ? '名声平平常常，不拖公司的后腿，也没帮上什么忙。做点慈善、把圈子关系处好，慢慢就立起来了。'
+      : '最近外面的话不太好听，客人、想加盟的人和银行都会多留个心眼。把难看的事收拾干净，名声能一点点挣回来。';
+    h += '<div class="miniCard glass"><h4>你的名声</h4>' +
+      _fdrKv('名声分', rep.score + ' 分') +
+      '<div class="cpNote">' + repTxt + '</div></div>';
+  }
 
   /* 两本账，先说清 */
   h += '<div class="miniCard glass"><h4>个人账户和公司账户，是两本账</h4>' +
@@ -494,10 +506,9 @@ function _fdrTabArchive(B, tab) {
     ? miles.map(function (e) { return _fdrTimelineEntry(e, _fdrDecisionKindCn); }).join('')
     : '<div class="cpNote">还没什么值得大书特书的事，往后有了都记在这里。</div>') + '</div>';
 
-  B.innerHTML = h;
+  B.innerHTML = h + '<div id="fdrArchiveDeep"></div>';
+  try { var deep = B.querySelector('#fdrArchiveDeep'); if (deep && typeof histArchiveHome === 'function') histArchiveHome(deep); } catch (e) {}
 }
-
-/* ================= 页签四：私人生活 ================= */
 function _fdrLifeOptionCard(o, act, btnTxt, extraKv) {
   var h = '<div class="miniCard glass" style="flex:1 1 280px;min-width:260px">';
   h += '<h4>' + _fdrEsc(o.name) + (o.current ? ' <span class="pill">现在这样</span>' : '') + '</h4>';
@@ -560,6 +571,84 @@ function _fdrTabLife(B, tab) {
     (o.hobbyOptions || []).map(function (x) {
       return _fdrLifeOptionCard(x, 'hobby', '安排上', _fdrKv('要花', _fdrMoney(x.costYuan)));
     }).join('') + '</div>';
+
+  /* 家里人一个个看：多大了、在干什么、书怎么读 */
+  if (Array.isArray(o.members) && o.members.length) {
+    h += '<div class="miniCard glass"><h4>家里人</h4><div class="cpNote">孩子一天天长大，书读得怎么样、见识打开多少，都看这些年的安排。学费从个人账户出，每月 1 日扣。</div></div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:12px">' + o.members.map(function (m) {
+        var c = '<div class="miniCard glass" style="flex:1 1 280px;min-width:260px">';
+        c += '<h4>' + _fdrEsc(m.name) + ' <span class="pill">' + m.age + ' 岁 · ' + _fdrEsc(m.stage) + '</span></h4>';
+        c += _fdrKv('本事 / 见识', m.ability + ' / ' + m.horizon);
+        if (m.role === 'child' && m.eduPathName) c += _fdrKv('读书的路', _fdrEsc(m.eduPathName) + (m.eduMonthlyYuan ? ' · 每月学费 ' + _fdrMoney(m.eduMonthlyYuan) : ''));
+        if (m.role === 'child' && !m.career) {
+          c += '<div style="margin-top:8px">' + (m.eduPathOptions || []).map(function (p) {
+            return '<button class="actBtn' + (p.current ? ' blue' : '') + '" data-fdr-act="set-edu-path" data-fdr-id="' + _fdrEsc(m.id) +
+              '" data-fdr-path="' + _fdrEsc(p.id) + '">' + _fdrEsc(p.name) + ' · 每月 ' + _fdrMoney(p.monthlyYuan) + (p.tooYoung ? '（还太小）' : '') + '</button> ';
+          }).join('') + '</div>';
+        }
+        if (m.canChooseCareer) {
+          c += '<div class="cpNote">' + _fdrEsc(m.name) + '成年了，往后怎么走，你帮着拿个主意。</div><div style="margin-top:8px">' +
+            '<button class="actBtn blue" data-fdr-act="set-career" data-fdr-id="' + _fdrEsc(m.id) + '" data-fdr-career="company">进公司历练</button> ' +
+            '<button class="actBtn" data-fdr-act="set-career" data-fdr-id="' + _fdrEsc(m.id) + '" data-fdr-career="study">继续深造</button> ' +
+            '<button class="actBtn" data-fdr-act="set-career" data-fdr-id="' + _fdrEsc(m.id) + '" data-fdr-career="independent">自立门户</button></div>';
+        }
+        return c + '</div>';
+      }).join('') + '</div>';
+    if (o.successor) {
+      h += '<div class="miniCard glass"><h4>往后谁接班，心里先有个数</h4><div class="cpNote">' +
+        _fdrEsc(o.successor.name) + '眼下最拿得出手（接班底子 ' + o.successor.score + ' 分）。家业怎么分还是遗嘱说了算，这里只是让你看清孩子们的长进。</div></div>';
+    }
+    var fev = (o.familyEvents || []).slice().reverse();
+    if (fev.length) {
+      h += '<div class="miniCard glass"><h4>家里的事</h4>' + fev.map(function (e) {
+        return '<div style="padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><span class="pill">' + _fdrUiDate(e.day) + '</span> ' + _fdrEsc(e.note) + '</div>';
+      }).join('') + '</div>';
+    }
+  }
+
+  /* 圈层关系与待拿主意的事 */
+  if (Array.isArray(o.circles) && o.circles.length) {
+    h += '<div class="miniCard glass"><h4>圈子里的人</h4>' + o.circles.map(function (c) {
+      return _fdrKv(_fdrEsc(c.name), '关系 ' + c.relation + ' <span style="opacity:.75">' + _fdrEsc(c.desc) + '</span>');
+    }).join('') + '</div>';
+  }
+  (o.socialEvents || []).forEach(function (e) {
+    h += '<div class="miniCard glass"><h4>' + _fdrEsc(e.title) + '</h4><div class="cpNote">' + _fdrEsc(e.desc) + '</div>' +
+      '<div style="margin-top:8px">' + (e.choices || []).map(function (ch) {
+        return '<button class="actBtn' + (ch.costYuan ? '' : ' blue') + '" data-fdr-act="resolve-social" data-fdr-id="' + _fdrEsc(e.id) +
+          '" data-fdr-choice="' + _fdrEsc(ch.id) + '">' + _fdrEsc(ch.label) + (ch.costYuan ? ' · 花 ' + _fdrMoney(ch.costYuan) : '') + '</button> ';
+      }).join('') + '</div></div>';
+  });
+
+  /* 身子骨 */
+  if (o.health) {
+    var hl = o.health;
+    h += '<div class="miniCard glass"><h4>身子骨</h4>' +
+      _fdrKv('健康', hl.score + ' 分') +
+      _fdrKv('压力', hl.stress + ' 分') +
+      _fdrKv('今天能使上的劲', Math.round((hl.workCapacity || 1) * 100) + '%') +
+      (hl.illness ? '<div class="cpNote">眼下' + _fdrEsc(hl.illness.name) + '，要歇到' + _fdrUiDate(hl.illness.untilDay) + '，医药费花了 ' + _fdrMoney(hl.illness.costYuan) + '。这几天谈生意使不上劲，公司的事也只能遥控。</div>'
+        : '<div class="cpNote">作息、压力、运动都影响身子骨；垮下来住院，不光花钱，公司的事也跟着耽误。体检和私人医生花的都是个人账户的钱。</div>') +
+      '<div style="margin-top:8px">' + (hl.checkupOptions || []).map(function (x) {
+        return '<button class="actBtn" data-fdr-act="health-checkup" data-fdr-id="' + _fdrEsc(x.id) + '">' + _fdrEsc(x.name) + ' · ' + _fdrMoney(x.costYuan) + '</button> ';
+      }).join('') + '</div>' +
+      '<div style="margin-top:8px">' + (hl.doctorOptions || []).map(function (x) {
+        return '<button class="actBtn' + (x.current ? ' blue' : '') + '" data-fdr-act="set-doctor" data-fdr-id="' + _fdrEsc(x.id) + '">' + _fdrEsc(x.name) + (x.monthlyYuan ? ' · 每月 ' + _fdrMoney(x.monthlyYuan) : '') + '</button> ';
+      }).join('') + '</div>' +
+      '<div style="margin-top:8px">' + (hl.routineOptions || []).map(function (x) {
+        return '<button class="actBtn' + (x.current ? ' blue' : '') + '" data-fdr-act="set-routine" data-fdr-id="' + _fdrEsc(x.id) + '">' + _fdrEsc(x.name) + '</button> ';
+      }).join('') + '</div></div>';
+  }
+
+  /* 名声与慈善 */
+  if (o.reputation) {
+    h += '<div class="miniCard glass"><h4>名声</h4>' +
+      _fdrKv('名声分', o.reputation.score + ' 分') +
+      _fdrKv('这些年捐出去的', _fdrMoney(o.reputation.charityYuan)) +
+      '<div class="cpNote">' + _fdrEsc(o.reputation.perfTxt || '') + '。名声好，客人更愿意进店、想加盟的人更信得过、银行谈条件也客气些；名声差，这些都反过来。捐款花的是个人账户的钱。</div>' +
+      '<div style="margin-top:8px"><input id="fdrDonateAmount" type="number" min="0" step="10000" placeholder="捐多少（元）" style="width:140px;padding:6px;font-size:13px"> ' +
+      '<button class="actBtn blue" data-fdr-act="donate">捐出去</button></div></div>';
+  }
 
   B.innerHTML = h;
 }
@@ -738,6 +827,24 @@ function _fdrBind(B, tab) {
         if (trustAmt == null || trustAmt <= 0) { _fdrToast('先填要划入信托多少钱'); return; }
         if (!_fdrConfirm('设立家族信托，划入 ' + _fdrMoney(trustAmt) + '？这笔钱从此受保护，不能随意取回，每年分给家人。')) return;
         _fdrDo(B, tab, function () { return m.setupTrust(trustAmt); }, '家族信托设立好了');
+      } else if (act === 'set-edu-path') {
+        _fdrDo(B, tab, function () { return m.setEduPath(id, btn.getAttribute('data-fdr-path')); }, '读书的路定下了');
+      } else if (act === 'set-career') {
+        _fdrDo(B, tab, function () { return m.setMemberCareer(id, btn.getAttribute('data-fdr-career')); }, '往后的路定下了');
+      } else if (act === 'resolve-social') {
+        _fdrDo(B, tab, function () { return m.resolveSocialEvent(id, btn.getAttribute('data-fdr-choice')); }, '这件事有着落了');
+      } else if (act === 'health-checkup') {
+        _fdrDo(B, tab, function () { return m.healthCheckup(id); }, '体检做完了');
+      } else if (act === 'set-doctor') {
+        _fdrDo(B, tab, function () { return m.setPrivateDoctor(id); }, '安排好了');
+      } else if (act === 'set-routine') {
+        _fdrDo(B, tab, function () { return m.setRoutine(id); }, '作息改好了');
+      } else if (act === 'donate') {
+        var donInp = B.querySelector ? B.querySelector('#fdrDonateAmount') : null;
+        var donAmt = donInp ? _fdrNum(donInp.value) : null;
+        if (donAmt == null || donAmt <= 0) { _fdrToast('先填要捐多少钱'); return; }
+        if (!_fdrConfirm('以个人名义捐 ' + _fdrMoney(donAmt) + ' 做慈善？从个人账户出。')) return;
+        _fdrDo(B, tab, function () { return m.donate(donAmt); }, '捐出去了，名声立在明处');
       } else if (act === 'transfer-family-equity') {
         var famInp = B.querySelector ? B.querySelector('#fdrFamilyPct') : null;
         var famPct = famInp ? _fdrNum(famInp.value) : null;

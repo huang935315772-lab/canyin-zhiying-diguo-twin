@@ -310,6 +310,11 @@ function fdrOverview() {
     cashflow30Yuan: _fdrY(incomeC - spendC),
     livingMonthlyYuan: FDR_PARAMS.livingMonthlyYuan,
     reputationHit: st.reputationHit || 0,
+    /* 个人声誉（v2.41，下半场派生）：只读守卫，下半场缺席时为 null */
+    reputation: (function () {
+      try { if (typeof fdr2ReputationImpact === 'function') return fdr2ReputationImpact(); } catch (e) {}
+      return null;
+    })(),
     pendingSales: st.assets.filter(function (a) { return a.status === '出售中'; }).map(function (a) {
       return { id: a.id, assetId: a.id, name: a.name, kind: a.kind, listDay: a.listDay, dueDay: a.sellDueDay, priceYuan: _fdrY(a.sellPriceC || 0), expectedYuan: _fdrY(a.sellPriceC || 0) };
     }),
@@ -802,6 +807,9 @@ function fdrTick(day) {
         var lifeTick = fdr2Tick(d);
         if (lifeTick && lifeTick.lead) { if (!summary.lifeLeads) summary.lifeLeads = []; summary.lifeLeads.push(lifeTick.lead); }
         if (lifeTick && lifeTick.trustDistribution) { if (!summary.trustDistributions) summary.trustDistributions = []; summary.trustDistributions.push(lifeTick.trustDistribution); }
+        if (lifeTick && lifeTick.socialEvent) { if (!summary.socialEvents) summary.socialEvents = []; summary.socialEvents.push(lifeTick.socialEvent); }
+        if (lifeTick && lifeTick.healthEvent) { if (!summary.healthEvents) summary.healthEvents = []; summary.healthEvents.push(lifeTick.healthEvent); }
+        if (lifeTick && lifeTick.familyEvents && lifeTick.familyEvents.length) { if (!summary.familyEvents) summary.familyEvents = []; summary.familyEvents = summary.familyEvents.concat(lifeTick.familyEvents); }
       }
     } catch (e) {}
     if (_fdrDate(d).getDate() === 1) _fdrTickMonthly(st, d, summary);

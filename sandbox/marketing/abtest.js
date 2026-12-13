@@ -736,8 +736,9 @@ try {
  *   · 促销活动：选玩法、排开始日与天数、定预算档，预算一次付清（含
  *     海报物料与让利预留，卖多卖少不再另扣），期间来客变多，逐日记
  *     门店实账，收尾对账（花了多少、期间卖了多少、比排期前账面多/少）。
- *   · 品牌联名：选合作方付合作费，联名套餐卖出的那一份按约分成，
- *     逐日按门店实账估联名销售额、真扣分成；现金不够先记欠账，
+ *   · 品牌联名：选合作方付合作费，联名套餐逐单记账分成——每单
+ *     卖了多少、该分多少、付没付都查得到；每 7 天出一张对账单
+ *     核对单数、联名销售额与分成应付/已付/欠账。现金不够先记欠账，
  *     欠多了对方会提前收摊。双方客人互相串门，来客与口碑都受益。
  *   · 明星代言：签约费一次付清、写明期限与出事条款；曝光带来客与
  *     口碑，但代言人可能出事——出事走危机公关成案（crisisBrandScandal），
@@ -789,6 +790,8 @@ var BRAND_PARAMS = {
   collabDays: [14, 30],
   collabMaxActive: 2,
   collabOwedLimit: 20000,   // 分成欠账超过这个数，对方提前收摊
+  collabSettleCycleDays: 7, // 分成逐单记账，每 7 天出一张对账单核对
+  collabLedgerCap: 3000,    // 逐单明细保留上限（够一轮联名逐笔查）
   endorsers: {
     blogger: { key: 'blogger', name: '阿哲探店', role: '本地美食博主', fee30: 60000, traffic: 0.07, seg: 'student', segDelta: 2, riskDaily: 0.004,
       riskLabel: '粉丝多、嘴也快，偶尔跟人吵起来上热搜', desc: '探店视频一条接一条，年轻人跟着他找吃的' },
@@ -891,6 +894,8 @@ function _brandNormalize(b, day) {
   if (typeof b.pausedAll !== 'boolean') b.pausedAll = false;
   if (typeof b.pausedDay !== 'number') b.pausedDay = -1;
   if (typeof b._day !== 'number') b._day = day;
+  /* v2.41 联名逐单字段：旧档联名没有明细/对账单，补空接着记，不改旧账 */
+  b.collabs.forEach(function (item) { if (item) _brandCollabHeal(item); });
   return b;
 }
 function brandPeek() {
@@ -1000,6 +1005,22 @@ function brandDayActuals(day) {
   });
   return { day: day, orders: orders, revenue: abR2(revenue),
     source: real === 0 ? 'store-snapshot' : (real >= stores.length ? 'dayStats' : 'mixed') };
+}
+/* 逐店实账（联名逐单分成用）：每家店当日真实单量与营收（分），
+ * 没有实账的店退账面并标明来历，不冒充实账。 */
+function brandDayStoreActuals(day) {
+  return abEligibleStores().map(function (s) {
+    var ds = abDayStat(day, s.id);
+    if (ds && (typeof ds.paid === 'number' || typeof ds.revC === 'number')) {
+      return { storeId: s.id, storeName: s.name || String(s.id),
+        orders: Math.max(0, Math.floor(+ds.paid || 0)),
+        revenueC: Math.max(0, Math.round(+ds.revC || 0)), source: '实账' };
+    }
+    var rev = Math.max(0, +s.revenue || 0);
+    return { storeId: s.id, storeName: s.name || String(s.id),
+      orders: Math.round(rev / ABTEST_PARAMS.fallbackTicket),
+      revenueC: Math.round(rev * 100), source: '账面' };
+  });
 }
 function _brandRecordActual(item, day) {
   if (!item || day < item.startDay || day > item.endDay) return false;
@@ -1111,6 +1132,7 @@ function brandCollabPreview(partnerKey, opts) {
   if (!abEligibleStores().length) { base.ok = false; base.reason = '还没有营业中的门店，联名没地方卖。'; return base; }
   base.cost = p.fee; base.traffic = p.traffic;
   base.shareRate = p.shareRate; base.attachRate = p.attachRate;
+  base.settleCycleDays = BRAND_PARAMS.collabSettleCycleDays;
   if (base.cash < base.cost) {
     base.ok = false;
     base.reason = '手头现金 ' + abMoney(base.cash) + '，还差 ' + abMoney(base.cost - base.cash) +
@@ -1124,7 +1146,7 @@ function brandSignCollab(partnerKey, opts) {
   var pre = brandCollabPreview(partnerKey, opts);
   if (!pre.ok) return { ok: false, reason: pre.reason };
   var p = BRAND_PARAMS.collabPartners[partnerKey];
-  if (!abSpend(pre.cost, '与「' + p.name + '」联名合作费（' + pre.days + ' 天，联名套餐另按约分成）')) {
+  if (!abSpend(pre.cost, '与「' + p.name + '」联名合作费（' + pre.days + ' 天，联名套餐逐单按约分成、每7天对账）')) {
     return { ok: false, reason: '手头现金不够付联名合作费 ' + abMoney(pre.cost) + '。' };
   }
   var b = brandState();
@@ -1132,29 +1154,150 @@ function brandSignCollab(partnerKey, opts) {
   var item = { id: 'bc' + b.seq, partner: partnerKey, name: p.name, trade: p.trade,
     startDay: pre.startDay, endDay: pre.endDay, days: pre.days, cost: pre.cost,
     traffic: p.traffic, attachRate: p.attachRate, shareRate: p.shareRate,
-    sharePaid: 0, shareOwed: 0, status: '进行中', baseline: brandBaseline(), daily: [], summary: null };
+    sharePaid: 0, shareOwed: 0, shareDue: 0, status: '进行中', baseline: brandBaseline(), daily: [], summary: null,
+    orderLedger: [], statements: [], orderSeq: 0, lastOrderDay: null,
+    settleCycleDays: BRAND_PARAMS.collabSettleCycleDays, cycleStartDay: pre.startDay };
   b.collabs.push(item); _brandTrim(b.collabs);
   brandImpulse(p.seg, p.segDelta);
   brandLog(b, abDay(), '和「' + p.name + '」联名 ' + item.days + ' 天，合作费 ' + abMoney(item.cost) +
-    ' 已付，联名套餐卖出的那一份按 ' + Math.round(p.shareRate * 100) + '% 分给对方。');
+    ' 已付，联名套餐逐单按 ' + Math.round(p.shareRate * 100) + '% 分成，每 ' +
+    BRAND_PARAMS.collabSettleCycleDays + ' 天对一回账。');
   brandFeed('和「' + p.name + '」的联名今天开始，双方的客人互相串门。');
   brandEmit('collab');
   return { ok: true, collab: item, cost: pre.cost };
 }
-/* 联名分成日结：按当日门店实账估联名套餐销售额，真扣给对方；
- * 现金不够先记欠账（不编钱），欠账在后续日子优先补付。 */
-function _brandCollabSettleDay(item, actual) {
-  var due = Math.round((actual.revenue || 0) * item.attachRate * item.shareRate);
+/* ================= v2.41 联名分成逐单实账 =================
+ * 不再按营收估一个打包数：每家店当日真实单量里，联名套餐占的
+ * 那几单逐单记下来——哪天、哪家店、这单联名部分卖了多少、
+ * 该分给对方多少、付了没有。每 7 天出一张对账单，把这一期的
+ * 单数、联名销售额、分成应付/已付/欠账核对清楚；联名结束再
+ * 出最后一张。现金照旧逐日付（付的是当天逐单分成的合计，
+ * 欠着的优先补），逐笔都能在明细里查到。 */
+function _brandCollabHeal(item) {
+  if (!item || typeof item !== 'object') return item;
+  if (!Array.isArray(item.orderLedger)) item.orderLedger = [];
+  if (!Array.isArray(item.statements)) item.statements = [];
+  if (typeof item.settleCycleDays !== 'number') item.settleCycleDays = BRAND_PARAMS.collabSettleCycleDays;
+  if (typeof item.cycleStartDay !== 'number') item.cycleStartDay = item.startDay;
+  if (typeof item.orderSeq !== 'number') item.orderSeq = item.orderLedger.length;
+  if (typeof item.shareDue !== 'number') item.shareDue = (item.sharePaid || 0) + (item.shareOwed || 0);
+  if (item.lastOrderDay === undefined) item.lastOrderDay = null;
+  return item;
+}
+function _brandCollabMarkPaid(item, day) {
+  (item.orderLedger || []).forEach(function (e) {
+    if (e && e.paidDay == null) e.paidDay = day;
+  });
+}
+function _brandCollabSettleDay(item, day) {
+  _brandCollabHeal(item);
+  if (typeof day !== 'number') day = abDay() - 1;
+  if (item.lastOrderDay != null && day <= item.lastOrderDay) return 0; /* 同一天不重复记单 */
+  item.lastOrderDay = day;
+  var dueC = 0;
+  brandDayStoreActuals(day).forEach(function (sa) {
+    var collabOrders = Math.round(sa.orders * item.attachRate);
+    var collabSalesC = Math.round(sa.revenueC * item.attachRate);
+    if (collabSalesC <= 0) return;
+    if (collabOrders <= 0) collabOrders = 1;
+    var baseC = Math.floor(collabSalesC / collabOrders);
+    var remC = collabSalesC - baseC * collabOrders;
+    var shareTargetC = Math.round(collabSalesC * item.shareRate);
+    var shareSumC = 0;
+    for (var i = 0; i < collabOrders; i++) {
+      var amountC = baseC + (i < remC ? 1 : 0);
+      var shareC = Math.round(amountC * item.shareRate);
+      if (i === collabOrders - 1) shareC = Math.max(0, shareTargetC - shareSumC);
+      shareSumC += shareC;
+      item.orderLedger.push({
+        id: item.id + '-' + (++item.orderSeq), day: day,
+        storeId: sa.storeId, storeName: sa.storeName,
+        amountC: amountC, shareC: shareC, source: sa.source, paidDay: null,
+      });
+    }
+    dueC += shareTargetC;
+  });
+  while (item.orderLedger.length > BRAND_PARAMS.collabLedgerCap) item.orderLedger.shift();
+  var due = Math.round(dueC / 100);
   item.shareDue = (item.shareDue || 0) + due;
   var owed = (item.shareOwed || 0) + due;
-  if (owed > 0 && abSpend(owed, '联名分成付给「' + item.name + '」（联名套餐销售额的 ' +
+  if (owed > 0 && abSpend(owed, '联名分成付给「' + item.name + '」（逐单分成，联名套餐销售额的 ' +
       Math.round(item.shareRate * 100) + '%）')) {
     item.sharePaid = (item.sharePaid || 0) + owed;
     item.shareOwed = 0;
+    _brandCollabMarkPaid(item, day + 1);
   } else {
     item.shareOwed = owed;
   }
   return due;
+}
+function _brandCollabTotals(item, fromDay, toDay) {
+  var orders = 0, salesC = 0, shareC = 0, paidShareC = 0, realOrders = 0;
+  (item.orderLedger || []).forEach(function (e) {
+    if (!e || e.day < fromDay || e.day > toDay) return;
+    orders++;
+    salesC += e.amountC || 0;
+    shareC += e.shareC || 0;
+    if (e.paidDay != null) paidShareC += e.shareC || 0;
+    if (e.source === '实账') realOrders++;
+  });
+  return {
+    orders: orders, realOrders: realOrders,
+    collabSales: abR2(salesC / 100),
+    shareDue: abR2(shareC / 100),
+    sharePaid: abR2(paidShareC / 100),
+    shareOwed: abR2((shareC - paidShareC) / 100),
+  };
+}
+/* 出对账单：把一个结算期核对清楚。到期自动出，联名结束出最后一张。 */
+function _brandCollabCloseCycle(item, throughDay, final) {
+  _brandCollabHeal(item);
+  var made = [];
+  var guard = 0;
+  while (guard++ < 12) {
+    var from = item.cycleStartDay;
+    var to = from + item.settleCycleDays - 1;
+    if (!final && throughDay < to) break;
+    if (final) to = Math.max(from, Math.min(to, item.endDay, throughDay));
+    if (from > item.endDay) break;
+    if (final && from > throughDay && item.statements.length) break;
+    var t = _brandCollabTotals(item, from, to);
+    var stmt = {
+      seq: item.statements.length + 1, fromDay: from, toDay: to,
+      orders: t.orders, realOrders: t.realOrders, collabSales: t.collabSales,
+      shareRate: item.shareRate, shareDue: t.shareDue,
+      sharePaid: t.sharePaid, shareOwed: t.shareOwed,
+      issuedDay: Math.max(throughDay, to), final: !!final,
+    };
+    item.statements.push(stmt);
+    made.push(stmt);
+    item.cycleStartDay = to + 1;
+    if (final) break;
+  }
+  return made;
+}
+function brandCollabStatement(collabId) {
+  var b = brandPeek();
+  var item = collabId ? _brandFind(b.collabs, collabId)
+    : b.collabs.filter(function (x) { return x && x.status === '进行中'; })[0] ||
+      b.collabs[b.collabs.length - 1];
+  if (!item) return { ok: false, reason: '还没有联名，没有对账单可看。' };
+  _brandCollabHeal(item);
+  var totals = _brandCollabTotals(item, item.startDay, item.endDay);
+  var curFrom = item.cycleStartDay;
+  var curTo = curFrom + item.settleCycleDays - 1;
+  return {
+    ok: true, collabId: item.id, name: item.name, status: item.status,
+    shareRate: item.shareRate, attachRate: item.attachRate,
+    settleCycleDays: item.settleCycleDays,
+    startDay: item.startDay, endDay: item.endDay,
+    statements: item.statements.slice(),
+    currentCycle: Object.assign({ fromDay: curFrom, toDay: curTo, nextStatementDay: curTo + 1 },
+      _brandCollabTotals(item, curFrom, curTo)),
+    totals: totals,
+    sharePaidCash: item.sharePaid || 0, shareOwedCash: item.shareOwed || 0,
+    recentOrders: item.orderLedger.slice(-20).reverse(),
+  };
 }
 
 /* ================= 明星代言：签约 / 曝光 / 出事联动危机 ================= */
@@ -1571,7 +1714,22 @@ function brandRecoveryBoost() {
 function _brandExpire(b, item, day, label) {
   if (!item || item.status !== '进行中' || day <= item.endDay) return false;
   item.status = '已结束';
+  if (item.partner) {
+    /* 联名结束：最后一张对账单把剩下的日子核对完 */
+    _brandCollabCloseCycle(item, item.endDay, true);
+    var ct = _brandCollabTotals(item, item.startDay, item.endDay);
+    item.collabOrders = ct.orders;
+    item.collabSales = ct.collabSales;
+  }
   item.summary = _brandSummary(item);
+  if (item.partner) {
+    item.summary.collabOrders = item.collabOrders;
+    item.summary.collabSales = item.collabSales;
+    item.summary.shareDue = item.shareDue || 0;
+    item.summary.sharePaid = item.sharePaid || 0;
+    item.summary.shareOwed = item.shareOwed || 0;
+    item.summary.statements = (item.statements || []).length;
+  }
   if (item.channel || item.partner || item.kind || item.endorser || item.dishId) {
     var s = item.summary;
     brandLog(b, day, label + '结束了：期间卖了 ' + abMoney(s.revenue) +
@@ -1593,21 +1751,30 @@ function brandDayTick(day) {
       list.forEach(function (item) {
         if (!item || item.status !== '进行中') return;
         var actual = _brandRecordActual(item, ended);
-        if (actual && item.partner) _brandCollabSettleDay(item, actual);
+        if (actual && item.partner) _brandCollabSettleDay(item, ended);
         if (item.dishId) _brandLaunchSales(item);
       });
     });
-    /* 联名欠账补付与收摊判定 */
+    /* 联名欠账补付、对账单与收摊判定 */
     b.collabs.forEach(function (item) {
       if (!item || item.status !== '进行中') return;
       if ((item.shareOwed || 0) > 0 &&
-          abSpend(item.shareOwed, '补付联名分成给「' + item.name + '」')) {
+          abSpend(item.shareOwed, '补付联名分成给「' + item.name + '」（逐单明细见对账单）')) {
         item.sharePaid = (item.sharePaid || 0) + item.shareOwed;
         item.shareOwed = 0;
+        _brandCollabMarkPaid(item, d);
       }
+      var stmts = _brandCollabCloseCycle(item, ended, false);
+      stmts.forEach(function (stmt) {
+        brandLog(b, d, '和「' + item.name + '」第 ' + stmt.seq + ' 期对账单：联名套餐卖了 ' +
+          stmt.orders + ' 单、' + abMoney(stmt.collabSales) + '，分成应付 ' + abMoney(stmt.shareDue) +
+          '，已付 ' + abMoney(stmt.sharePaid) +
+          (stmt.shareOwed > 0 ? '，还欠 ' + abMoney(stmt.shareOwed) : '，账清了') + '。');
+      });
       if ((item.shareOwed || 0) > BRAND_PARAMS.collabOwedLimit) {
         item.status = '已结束';
         item.endedEarly = '分成欠账太多，对方提前收摊';
+        _brandCollabCloseCycle(item, ended, true);
         item.summary = _brandSummary(item);
         brandLog(b, d, '和「' + item.name + '」的联名提前收摊了：分成欠了 ' +
           abMoney(item.shareOwed) + ' 没付上，对方不干了。');
@@ -1674,7 +1841,13 @@ function brandView() {
   function pub(list) {
     return list.map(function (x) {
       var copy = {};
-      Object.keys(x).forEach(function (k) { if (k !== 'daily') copy[k] = x[k]; });
+      Object.keys(x).forEach(function (k) { if (k !== 'daily' && k !== 'orderLedger') copy[k] = x[k]; });
+      if (x.partner) {
+        _brandCollabHeal(x);
+        copy.orderCount = x.orderLedger.length;
+        copy.statementCount = x.statements.length;
+        copy.lastStatement = x.statements.length ? x.statements[x.statements.length - 1] : null;
+      }
       copy.totals = _brandTotals(x);
       copy.active = x.status === '进行中' && day >= x.startDay && day <= x.endDay;
       copy.daysLeft = x.status === '进行中' ? Math.max(0, x.endDay - day + 1) : 0;
@@ -1755,14 +1928,27 @@ function brandCenterHTML() {
     var p = BRAND_PARAMS.collabPartners[key];
     var pre = brandCollabPreview(key, { days: 14 });
     h += '<div style="font-size:12.5px;line-height:1.8;margin-top:4px"><b>' + p.name + '</b>（' + p.trade + '）：' + p.desc +
-      '。合作费 ' + abMoney(p.fee) + ' 管 14 天，联名套餐卖出的那一份分给对方 ' +
-      Math.round(p.shareRate * 100) + '%。' + (pre.ok ? '' : abEsc(pre.reason)) + '</div>';
+      '。合作费 ' + abMoney(p.fee) + ' 管 14 天，联名套餐逐单记账、卖出的那一份分给对方 ' +
+      Math.round(p.shareRate * 100) + '%，每 ' + BRAND_PARAMS.collabSettleCycleDays +
+      ' 天对一回账。' + (pre.ok ? '' : abEsc(pre.reason)) + '</div>';
     if (pre.ok) h += '<div>' + _brandBtn('collab', key + '|14', '和' + p.name + '联名 14 天', true) +
       _brandBtn('collab', key + '|30', '联名 30 天') + '</div>';
   });
   b.collabs.filter(function (x) { return x.status === '进行中'; }).forEach(function (x) {
+    _brandCollabHeal(x);
+    var ct = _brandCollabTotals(x, x.startDay, x.endDay);
+    var last = x.statements.length ? x.statements[x.statements.length - 1] : null;
     h += _brandItemLine(x, (x.shareOwed || 0) > 0
       ? ' <span style="color:#FF9D9D;font-weight:800">分成欠着 ' + abMoney(x.shareOwed) + ' 没付上</span>' : '');
+    h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">联名套餐已卖 ' + ct.orders +
+      ' 单、' + abMoney(ct.collabSales) + '，逐单分成应付 ' + abMoney(ct.shareDue) +
+      '，已付 ' + abMoney(x.sharePaid || 0) +
+      (x.shareOwed ? '，欠 ' + abMoney(x.shareOwed) : '') +
+      '；每 ' + x.settleCycleDays + ' 天对一回账，下一张对账单 ' +
+      abFmtDate(x.cycleStartDay + x.settleCycleDays) + ' 出' +
+      (last ? '。上一张（第 ' + last.seq + ' 期）：' + last.orders + ' 单、分成 ' +
+        abMoney(last.shareDue) + (last.shareOwed > 0 ? '，欠 ' + abMoney(last.shareOwed) : '，账清了') : '') +
+      '。</div>';
   });
   /* 代言 */
   h += '<div style="font-size:13px;font-weight:900;margin-top:14px">请人代言</div>';
@@ -1869,7 +2055,7 @@ function brandBindCenter(el, rerender) {
         var cp = brandCollabPreview(parts[0], { days: +parts[1] });
         if (!cp.ok) { say(cp.reason, true); return; }
         if (!confirmDo('和「' + BRAND_PARAMS.collabPartners[parts[0]].name + '」联名 ' + cp.days +
-          ' 天，合作费 ' + abMoney(cp.cost) + ' 现在付，联名套餐另按约分成？')) return;
+          ' 天，合作费 ' + abMoney(cp.cost) + ' 现在付，联名套餐逐单按约分成、每7天对账？')) return;
         r = brandSignCollab(parts[0], { days: +parts[1] });
       } else if (act === 'endorser') {
         var ep = brandEndorserPreview(parts[0], { days: +parts[1] });
@@ -1935,6 +2121,7 @@ function brandInstall() {
         trafficFactor: brandTrafficFactor,
         promoPreview: brandPromoPreview, bookPromo: brandBookPromo, cancelPromo: brandCancelPromo,
         collabPreview: brandCollabPreview, signCollab: brandSignCollab,
+        collabStatement: brandCollabStatement,
         endorserPreview: brandEndorserPreview, signEndorser: brandSignEndorser,
         scandal: brandEndorserScandal, terminateEndorser: brandTerminateEndorser,
         standByEndorser: brandStandByEndorser,

@@ -38,6 +38,42 @@ var FDR2_PARAMS = {
     { id: 'public', name: '公立学校', monthlyYuan: 2000, desc: '就近上公立，学费不高，课外班挑着报。' },
     { id: 'quality', name: '优质私立', monthlyYuan: 6000, desc: '私立学校小班教学，兴趣班和补习都安排上。' },
     { id: 'intl', name: '国际学校', monthlyYuan: 15000, desc: '国际课程双语教学，学费是普通学校的好几倍。' },
+    { id: 'abroad', name: '出国留学', monthlyYuan: 24000, desc: '送孩子去国外读书，学费住宿一年下来是一大笔，见识也跟着打开。' },
+  ],
+  /* v2.41 每个孩子的教育路径：monthlyYuan 是单个孩子的月费。种子两个孩子都走
+   * 公立（2×1000=2000），与旧家庭开销里的教育档总额一致，开局月扣不变；
+   * 旧档位 monthlyYuan 正好是单孩月费的 2 倍，整家切换与逐个切换对得上。 */
+  eduPaths: [
+    { id: 'public', name: '公立学校', monthlyYuan: 1000, abilityYear: 0.8, horizonYear: 0.5, minAge: 0, desc: '就近上公立，学费不高，课外班挑着报。' },
+    { id: 'quality', name: '优质私立', monthlyYuan: 3000, abilityYear: 1.6, horizonYear: 1.0, minAge: 0, desc: '私立学校小班教学，兴趣班和补习都安排上。' },
+    { id: 'intl', name: '国际学校', monthlyYuan: 7500, abilityYear: 1.4, horizonYear: 2.2, minAge: 0, desc: '国际课程双语教学，同学来自天南海北，眼界先打开。' },
+    { id: 'abroad', name: '出国留学', monthlyYuan: 12000, abilityYear: 1.8, horizonYear: 3.0, minAge: 12, desc: '去国外读书生活，学费住宿都贵，回来见识和独立劲儿都不一样。' },
+  ],
+  adultAge: 18, eduCostUntilAge: 22, companyTrainAbilityYear: 2.4,
+  /* v2.41 社交圈层：关系 0~100，种子均值 20（声誉中性点），开局不影响任何账 */
+  circles: [
+    { id: 'business', name: '商界朋友', seed: 20, desc: '同行和上下游的老板们，消息和机会多从这里来。' },
+    { id: 'official', name: '政界人脉', seed: 15, desc: '各部门里说得上话的人，办事时少走弯路。' },
+    { id: 'culture', name: '文化圈子', seed: 15, desc: '学校、媒体、文艺界的朋友，名声在这一圈传得快。' },
+    { id: 'neighbor', name: '邻里乡亲', seed: 30, desc: '住处周边的邻居和老乡，日子过得有人情味。' },
+  ],
+  socialEventExpireDays: 45,
+  /* v2.41 健康：体检套餐一次性、私人医生月费（自愿选择才花钱，默认没有） */
+  healthSeed: 78,
+  checkups: [
+    { id: 'basic', name: '常规体检', costYuan: 3000, health: 2, desc: '一年查一次血常规、心电图、彩超，小毛病早发现。' },
+    { id: 'premium', name: '深度体检', costYuan: 12000, health: 4, desc: '项目查得细，还有专家当面讲报告，哪里要留意说得明明白白。' },
+    { id: 'vip', name: '高端健康管理', costYuan: 30000, health: 6, desc: '一整套筛查加全年健康顾问，饮食运动都有人盯着。' },
+  ],
+  privateDoctors: [
+    { id: 'none', name: '没有私人医生', monthlyYuan: 0, healthBase: 0, illDiscount: 0, desc: '不舒服了再去医院排队。' },
+    { id: 'family', name: '家庭医生', monthlyYuan: 5000, healthBase: 4, illDiscount: 0.3, desc: '有个医生随叫随到，小毛病上门就看，药费也省一截。' },
+    { id: 'top', name: '专属医疗团队', monthlyYuan: 15000, healthBase: 8, illDiscount: 0.5, desc: '医生护士一个团队围着你转，住院也安排得妥妥当当。' },
+  ],
+  routines: [
+    { id: 'early', name: '早睡早起', healthBase: 5, capacity: 0.98, desc: '晚上早点歇，早上精神好；应酬少了，拍板慢半拍。' },
+    { id: 'normal', name: '作息如常', healthBase: 0, capacity: 1, desc: '该忙忙、该歇歇，日子照常过。' },
+    { id: 'overtime', name: '拼命三郎', healthBase: -8, capacity: 1.05, desc: '天天熬到半夜盯生意，效率是高了，身子在透支。' },
   ],
   medical: [
     { id: 'basic', name: '基本医保补充', monthlyYuan: 800, desc: '医保之外再补一份商业医疗险，看病不慌。' },
@@ -87,16 +123,78 @@ var FDR2_PARAMS = {
 var FDR2_TEAM_NAMES = ['陈师傅', '刘姐', '周师傅', '吴姐', '郑师傅', '王姐', '冯师傅', '许姐', '何师傅', '罗姐'];
 
 /* ================= 状态：种子与自愈 ================= */
+/* 家庭成员种子：配偶 + 孩子（年龄按锚点日算，往后随日子长大）。
+ * 孩子名字只用小名，不冒用任何人的姓氏。 */
+var FDR2_CHILD_SEED = [
+  { name: '小满', age: 12, ability: 52, horizon: 40 },
+  { name: '小禾', age: 8, ability: 44, horizon: 32 },
+  { name: '小芽', age: 5, ability: 36, horizon: 26 },
+  { name: '小豆', age: 3, ability: 30, horizon: 20 },
+  { name: '小团', age: 1, ability: 24, horizon: 14 },
+  { name: '小圆', age: 0, ability: 20, horizon: 10 },
+];
+function _fdr2SeedMembers(family, anchorDay) {
+  var members = [];
+  if (!family || family.spouse !== false) {
+    members.push({ id: 'spouse', name: '配偶', role: 'spouse', ageAtAnchor: 37, anchorDay: anchorDay, ability: 58, horizon: 55, eduPath: null, career: null });
+  }
+  var n = Math.max(0, Math.min(6, Math.round(+((family && family.children) != null ? family.children : 2))));
+  for (var i = 0; i < n; i++) {
+    var s = FDR2_CHILD_SEED[i];
+    members.push({ id: 'child-' + (i + 1), name: s.name, role: 'child', ageAtAnchor: s.age, anchorDay: anchorDay, ability: s.ability, horizon: s.horizon, eduPath: (family && family.education) || 'public', career: null });
+  }
+  return members;
+}
 function _fdr2SeedLife() {
+  var family = { spouse: true, children: 2, education: 'public', medical: 'basic' };
+  var circles = {};
+  FDR2_PARAMS.circles.forEach(function (c) { circles[c.id] = c.seed; });
   return {
     housingTier: 'current',
-    family: { spouse: true, children: 2, education: 'public', medical: 'basic' },
+    family: family,
+    members: _fdr2SeedMembers(family, _fdrDay()),
+    circles: circles,
+    socialEvents: [],       // 待你拿主意的圈层事 {id, day, circleId, kind, amountYuan, status}
+    socialSeq: 0,
+    lastSocialKey: '',      // 圈层事已生成月份键，防重
+    health: { score: FDR2_PARAMS.healthSeed, stress: 45, lastCheckupDay: null, illness: null, lastIllnessDay: null },
+    routine: 'normal',
+    privateDoctor: 'none',
+    charityTotalC: 0,       // 累计慈善捐出（分），声誉由此派生
+    scandalPoints: 0,       // 闹出难看事的累计点数（关联交易审查的在 reputationHit，不重复算）
+    familyEvents: [],       // 家里的大事 {day, note}，生日、成年、进公司历练都记
     energy: FDR2_PARAMS.energySeed,
     network: FDR2_PARAMS.networkSeed,
     hobbyPoints: 0,
     lastLeadKey: '',        // 人脉线索已结算月份键，防重
     lastTickDay: null,      // fdr2Tick 已推进到的天，防重
   };
+}
+function _fdr2MemberAge(m, day) {
+  day = (typeof day === 'number') ? day : _fdrDay();
+  var anchor = (typeof m.anchorDay === 'number') ? m.anchorDay : day;
+  return Math.max(0, (typeof m.ageAtAnchor === 'number' ? m.ageAtAnchor : 0) + (day - anchor) / 365);
+}
+function _fdr2NormMembers(raw, family) {
+  if (!Array.isArray(raw) || !raw.length) return _fdr2SeedMembers(family, _fdrDay());
+  var out = [];
+  raw.forEach(function (m, i) {
+    if (!m || typeof m !== 'object') return;
+    var role = (m.role === 'spouse') ? 'spouse' : 'child';
+    out.push({
+      id: String(m.id || (role === 'spouse' ? 'spouse' : 'child-' + (i + 1))),
+      name: String(m.name || (role === 'spouse' ? '配偶' : '孩子')),
+      role: role,
+      ageAtAnchor: (typeof m.ageAtAnchor === 'number' && isFinite(m.ageAtAnchor)) ? Math.max(0, Math.min(100, m.ageAtAnchor)) : (role === 'spouse' ? 37 : 8),
+      anchorDay: (typeof m.anchorDay === 'number') ? m.anchorDay : _fdrDay(),
+      ability: Math.max(0, Math.min(100, Math.round((+m.ability || 40) * 100) / 100)),
+      horizon: Math.max(0, Math.min(100, Math.round((+m.horizon || 30) * 100) / 100)),
+      eduPath: role === 'child' ? (_fdr2InList(FDR2_PARAMS.eduPaths, m.eduPath) ? m.eduPath : (family.education || 'public')) : null,
+      career: ['company', 'independent', 'study'].indexOf(m.career) >= 0 ? m.career : null,
+    });
+  });
+  if (!out.length) return _fdr2SeedMembers(family, _fdrDay());
+  return out;
 }
 function _fdr2SeedTeam() { return { members: {} }; } // {roleId: {name, tier, salaryC, hireDay}}
 function _fdr2SeedLegacy() {
@@ -123,6 +221,36 @@ function _fdr2NormLife(raw) {
   out.hobbyPoints = Math.max(0, Math.min(30, Math.round(+raw.hobbyPoints || 0)));
   out.lastLeadKey = typeof raw.lastLeadKey === 'string' ? raw.lastLeadKey : '';
   out.lastTickDay = (typeof raw.lastTickDay === 'number') ? raw.lastTickDay : null;
+  /* v2.41 字段：旧档没有就按种子自愈，写坏的逐项回退，不惊动旧账 */
+  out.members = _fdr2NormMembers(raw.members, out.family);
+  out.circles = {};
+  FDR2_PARAMS.circles.forEach(function (c) {
+    var v = raw.circles && typeof raw.circles === 'object' ? raw.circles[c.id] : null;
+    out.circles[c.id] = (typeof v === 'number' && isFinite(v)) ? Math.max(0, Math.min(100, Math.round(v))) : c.seed;
+  });
+  out.socialEvents = Array.isArray(raw.socialEvents) ? raw.socialEvents.filter(function (e) {
+    return e && typeof e === 'object' && e.id && _fdr2InList(FDR2_PARAMS.circles, e.circleId) &&
+      ['gathering', 'referral', 'help', 'conflict'].indexOf(e.kind) >= 0;
+  }).map(function (e) {
+    return { id: String(e.id), day: (typeof e.day === 'number') ? e.day : _fdrDay(), circleId: e.circleId, kind: e.kind, amountYuan: Math.max(0, Math.round(+e.amountYuan || 0)), status: ['pending', 'done', 'expired'].indexOf(e.status) >= 0 ? e.status : 'pending', choice: e.choice ? String(e.choice) : null };
+  }).slice(-30) : [];
+  out.socialSeq = Math.max(0, Math.round(+raw.socialSeq || 0));
+  out.lastSocialKey = typeof raw.lastSocialKey === 'string' ? raw.lastSocialKey : '';
+  var rh = (raw.health && typeof raw.health === 'object') ? raw.health : {};
+  out.health = {
+    score: (typeof rh.score === 'number' && isFinite(rh.score)) ? Math.max(0, Math.min(100, Math.round(rh.score * 10) / 10)) : FDR2_PARAMS.healthSeed,
+    stress: (typeof rh.stress === 'number' && isFinite(rh.stress)) ? Math.max(0, Math.min(100, Math.round(rh.stress))) : 45,
+    lastCheckupDay: (typeof rh.lastCheckupDay === 'number') ? rh.lastCheckupDay : null,
+    illness: (rh.illness && typeof rh.illness === 'object' && (rh.illness.kind === 'minor' || rh.illness.kind === 'hospital') && typeof rh.illness.untilDay === 'number')
+      ? { kind: rh.illness.kind, sinceDay: (typeof rh.illness.sinceDay === 'number') ? rh.illness.sinceDay : _fdrDay(), untilDay: rh.illness.untilDay, costYuan: Math.max(0, Math.round(+rh.illness.costYuan || 0)) } : null,
+    lastIllnessDay: (typeof rh.lastIllnessDay === 'number') ? rh.lastIllnessDay : null,
+  };
+  out.routine = _fdr2InList(FDR2_PARAMS.routines, raw.routine) ? raw.routine : 'normal';
+  out.privateDoctor = _fdr2InList(FDR2_PARAMS.privateDoctors, raw.privateDoctor) ? raw.privateDoctor : 'none';
+  out.charityTotalC = Math.max(0, Math.round(+raw.charityTotalC || 0));
+  out.scandalPoints = Math.max(0, Math.round(+raw.scandalPoints || 0));
+  out.familyEvents = Array.isArray(raw.familyEvents) ? raw.familyEvents.filter(function (e) { return e && typeof e === 'object' && e.note; })
+    .map(function (e) { return { day: (typeof e.day === 'number') ? e.day : _fdrDay(), note: String(e.note) }; }).slice(-30) : [];
   return out;
 }
 function _fdr2NormTeam(raw) {
@@ -184,12 +312,105 @@ function _fdr2Ensure() {
 }
 
 /* ================= 派生数 ================= */
-function _fdr2FamilyMonthlyC(life) {
-  var edu = _fdr2InList(FDR2_PARAMS.education, life.family.education);
-  var med = _fdr2InList(FDR2_PARAMS.medical, life.family.medical);
-  var base = FDR2_PARAMS.familyBaseYuan + life.family.children * FDR2_PARAMS.familyPerChildYuan;
-  return _fdrC(base + (edu ? edu.monthlyYuan : 0) + (med ? med.monthlyYuan : 0));
+/* 孩子这个月还花不花家里的钱：未成年都算；成年后继续读书或进公司历练的，
+ * 家里还贴补生活费；自立的就不用家里贴了。教育费只在读书阶段收。 */
+function _fdr2ChildSupportYuan(m, day) {
+  var age = _fdr2MemberAge(m, day);
+  if (age < FDR2_PARAMS.adultAge) return FDR2_PARAMS.familyPerChildYuan;
+  if (m.career === 'independent') return 0;
+  if (m.career === 'study' || m.career === 'company') return FDR2_PARAMS.familyPerChildYuan;
+  return age < FDR2_PARAMS.eduCostUntilAge ? FDR2_PARAMS.familyPerChildYuan : 0;
 }
+function _fdr2ChildEduYuan(m, day) {
+  var age = _fdr2MemberAge(m, day);
+  if (m.career === 'independent' || m.career === 'company') return 0;
+  if (age >= FDR2_PARAMS.eduCostUntilAge && m.career !== 'study') return 0;
+  if (age < 3) return 0; // 还没上学
+  var path = _fdr2InList(FDR2_PARAMS.eduPaths, m.eduPath) || FDR2_PARAMS.eduPaths[0];
+  return path.monthlyYuan;
+}
+function _fdr2FamilyMonthlyC(life) {
+  var med = _fdr2InList(FDR2_PARAMS.medical, life.family.medical);
+  var day = _fdrDay();
+  var children = (life.members || []).filter(function (m) { return m.role === 'child'; });
+  var yuan = FDR2_PARAMS.familyBaseYuan + (med ? med.monthlyYuan : 0);
+  if (children.length || life.family.children === 0) {
+    children.forEach(function (m) { yuan += _fdr2ChildSupportYuan(m, day) + _fdr2ChildEduYuan(m, day); });
+  } else {
+    /* 成员表缺席时的旧口径兜底（整家教育档），与种子月扣一致 */
+    var edu = _fdr2InList(FDR2_PARAMS.education, life.family.education);
+    yuan += life.family.children * FDR2_PARAMS.familyPerChildYuan + (edu ? edu.monthlyYuan : 0);
+  }
+  return _fdrC(yuan);
+}
+function _fdr2MemberStage(m, day) {
+  var age = _fdr2MemberAge(m, day);
+  if (m.role === 'spouse') return '家里的大人';
+  if (m.career === 'company') return '在公司历练';
+  if (m.career === 'independent') return '已经自立';
+  if (m.career === 'study') return '继续深造';
+  if (age < 3) return '还小，在家带';
+  if (age < 6) return '上幼儿园';
+  if (age < 12) return '上小学';
+  if (age < 18) return '上中学';
+  if (age < FDR2_PARAMS.eduCostUntilAge) return '成年了，往后怎么走还没定';
+  return '已经成年';
+}
+/* 接班底子：成年孩子里能力与见识最高的一个，传承时心里有数（不替遗嘱做主） */
+function _fdr2SuccessorReadiness(life) {
+  var day = _fdrDay();
+  var best = null;
+  (life.members || []).forEach(function (m) {
+    if (m.role !== 'child' || _fdr2MemberAge(m, day) < FDR2_PARAMS.adultAge) return;
+    var score = Math.round(m.ability * 0.6 + m.horizon * 0.4 + (m.career === 'company' ? 10 : 0));
+    if (!best || score > best.score) best = { memberId: m.id, name: m.name, score: Math.min(100, score), career: m.career || null };
+  });
+  return best;
+}
+/* 个人声誉：慈善、圈层关系、公司经营表现往上抬；审查落定（reputationHit，
+ * 只在这里扣一次）和闹出难看事往下压。种子状态正好 50 分上下，影响中性。 */
+function _fdr2Reputation(life, st) {
+  var charityPts = Math.min(20, _fdrY(life.charityTotalC || 0) / 50000);
+  var circleAvg = FDR2_PARAMS.circles.reduce(function (n, c) { return n + (life.circles[c.id] || 0); }, 0) / FDR2_PARAMS.circles.length;
+  var circlePts = Math.max(-6, Math.min(12, (circleAvg - 20) * 0.3));
+  var perfPts = 0, perfTxt = '公司经营还看不出好坏';
+  try {
+    if (typeof _fdrAnnualProfit === 'function') {
+      var profit = _fdrAnnualProfit().profitYuan;
+      if (profit >= 2000000) { perfPts = 6; perfTxt = '公司这两年赚得不错'; }
+      else if (profit > 0) { perfPts = 3; perfTxt = '公司在赚钱'; }
+      else if (profit < 0) { perfPts = -5; perfTxt = '公司在亏钱，外面都看着'; }
+    }
+  } catch (e) {}
+  var hit = (st && typeof st.reputationHit === 'number') ? st.reputationHit : 0;
+  var score = Math.max(0, Math.min(100, Math.round((50 + charityPts + circlePts + perfPts - hit - (life.scandalPoints || 0)) * 10) / 10));
+  return {
+    score: score,
+    charityYuan: _fdrY(life.charityTotalC || 0),
+    perfTxt: perfTxt,
+    /* 小幅、可解释：以 50 分为中性，品牌口碑 ±2 分、加盟招商 ±5%、融资利率 ∓30 个基点封顶 */
+    brandDelta: Math.round((score - 50) / 25 * 10) / 10,
+    franchiseFactor: Math.round((1 + (score - 50) * 0.001) * 10000) / 10000,
+    financingBp: -Math.round((score - 50) * 0.6),
+  };
+}
+function fdr2ReputationImpact() {
+  var v = _fdr2Peek();
+  var r = _fdr2Reputation(v.life, v.st);
+  return { score: r.score, brandDelta: r.brandDelta, franchiseFactor: r.franchiseFactor, financingBp: r.financingBp };
+}
+/* 你今天能使上几分劲：作息、健康、生病共同决定，1 是如常。
+ * 圈层引荐的生意按这个折算（你躺医院里，客人也谈不成），别处要用的读这个口。 */
+function _fdr2WorkCapacity(life) {
+  var routine = _fdr2InList(FDR2_PARAMS.routines, life.routine) || FDR2_PARAMS.routines[1];
+  var f = routine.capacity;
+  var score = life.health ? life.health.score : FDR2_PARAMS.healthSeed;
+  if (score < 55) f *= 0.9; else if (score < 70) f *= 0.95;
+  var ill = life.health && life.health.illness;
+  if (ill && _fdrDay() <= ill.untilDay) f *= (ill.kind === 'hospital' ? 0.5 : 0.85);
+  return Math.round(Math.max(0.4, Math.min(1.05, f)) * 100) / 100;
+}
+function fdr2WorkCapacity() { return _fdr2WorkCapacity(_fdr2Peek().life); }
 function _fdr2TeamMonthlyC(team) {
   var sum = 0;
   Object.keys(team.members).forEach(function (k) { sum += team.members[k].salaryC || 0; });
@@ -216,6 +437,9 @@ function fdr2MonthlyC(st) {
   if (housingC > 0) parts.push({ label: housing.name + '多花的打理费', amountC: housingC });
   var teamC = _fdr2TeamMonthlyC(team);
   if (teamC > 0) parts.push({ label: '私人团队月薪', amountC: teamC });
+  var doctor = _fdr2InList(FDR2_PARAMS.privateDoctors, life.privateDoctor);
+  var doctorC = _fdrC(doctor ? doctor.monthlyYuan : 0);
+  if (doctorC > 0) parts.push({ label: doctor.name + '月费', amountC: doctorC });
   var trustC = _fdr2TrustFeeMonthlyC(legacy);
   if (trustC > 0) parts.push({ label: '家族信托管理费', amountC: trustC });
   var totalC = parts.reduce(function (n, p) { return n + p.amountC; }, 0);
@@ -272,6 +496,43 @@ function fdrLifeOverview() {
     },
     energy: life.energy,
     network: life.network,
+    /* v2.41：家里人、圈层、健康、声誉（只读构造，不落键） */
+    members: (life.members || []).map(function (m) {
+      var age = _fdr2MemberAge(m, _fdrDay());
+      var path = m.role === 'child' ? _fdr2InList(FDR2_PARAMS.eduPaths, m.eduPath) : null;
+      return {
+        id: m.id, name: m.name, role: m.role, age: Math.floor(age), ageExact: Math.round(age * 10) / 10,
+        stage: _fdr2MemberStage(m, _fdrDay()),
+        ability: Math.round(m.ability), horizon: Math.round(m.horizon),
+        eduPath: m.eduPath || null, eduPathName: path ? path.name : null,
+        eduMonthlyYuan: m.role === 'child' ? _fdr2ChildEduYuan(m, _fdrDay()) : 0,
+        career: m.career || null,
+        canChooseCareer: m.role === 'child' && age >= FDR2_PARAMS.adultAge && !m.career,
+        eduPathOptions: m.role === 'child' ? FDR2_PARAMS.eduPaths.map(function (p) {
+          return { id: p.id, name: p.name, monthlyYuan: p.monthlyYuan, desc: p.desc, current: p.id === m.eduPath, tooYoung: age < p.minAge };
+        }) : [],
+      };
+    }),
+    familyEvents: (life.familyEvents || []).slice(-10),
+    successor: _fdr2SuccessorReadiness(life),
+    circles: FDR2_PARAMS.circles.map(function (c) {
+      return { id: c.id, name: c.name, relation: life.circles[c.id], desc: c.desc };
+    }),
+    socialEvents: (life.socialEvents || []).filter(function (e) { return e.status === 'pending'; }).map(function (e) {
+      return _fdr2SocialEventView(life, e);
+    }),
+    health: {
+      score: Math.round(life.health.score), stress: life.health.stress,
+      routine: life.routine, privateDoctor: life.privateDoctor,
+      lastCheckupDay: life.health.lastCheckupDay,
+      illness: (life.health.illness && _fdrDay() <= life.health.illness.untilDay)
+        ? { kind: life.health.illness.kind, name: life.health.illness.kind === 'hospital' ? '住院休养' : '身体小恙', untilDay: life.health.illness.untilDay, costYuan: life.health.illness.costYuan } : null,
+      workCapacity: _fdr2WorkCapacity(life),
+      checkupOptions: FDR2_PARAMS.checkups.map(function (c) { return { id: c.id, name: c.name, costYuan: c.costYuan, desc: c.desc }; }),
+      doctorOptions: FDR2_PARAMS.privateDoctors.map(function (d) { return { id: d.id, name: d.name, monthlyYuan: d.monthlyYuan, desc: d.desc, current: d.id === life.privateDoctor }; }),
+      routineOptions: FDR2_PARAMS.routines.map(function (r) { return { id: r.id, name: r.name, desc: r.desc, current: r.id === life.routine }; }),
+    },
+    reputation: _fdr2Reputation(life, v.st),
     qualityScore: _fdr2Quality(life, team),
     socialScore: _fdr2SocialScore(life, team),
     travelOptions: FDR2_PARAMS.travel.map(function (t) { return { id: t.id, name: t.name, costYuan: t.costYuan, energy: t.energy, desc: t.desc }; }),
@@ -366,8 +627,29 @@ function fdr2SetFamily(opts) {
     if (!isFinite(n) || n < 0 || n > 6) return { ok: false, reason: '孩子人数写得不对' };
     next.children = n;
   }
+  if (opts.education === 'abroad') {
+    var tooYoung = (peek.life.members || []).filter(function (m) { return m.role === 'child' && _fdr2MemberAge(m, _fdrDay()) < 12; });
+    if (tooYoung.length) return { ok: false, reason: tooYoung[0].name + '才 ' + Math.floor(_fdr2MemberAge(tooYoung[0], _fdrDay())) + ' 岁，太小了不能送出国；想送大的去，单独给' + tooYoung[0].name + '之外的孩子安排' };
+  }
   var v = _fdr2Ensure();
   v.life.family = next;
+  /* 成员表跟着整家安排走：教育档落到每个孩子身上，孩子人数增减同步成员 */
+  if (opts.education != null) {
+    v.life.members.forEach(function (m) { if (m.role === 'child') m.eduPath = next.education; });
+  }
+  if (opts.children != null) {
+    var kids = v.life.members.filter(function (m) { return m.role === 'child'; });
+    if (kids.length > next.children) {
+      var keep = {};
+      kids.slice(0, next.children).forEach(function (m) { keep[m.id] = true; });
+      v.life.members = v.life.members.filter(function (m) { return m.role !== 'child' || keep[m.id]; });
+    } else {
+      for (var i = kids.length; i < next.children; i++) {
+        var s = FDR2_CHILD_SEED[i] || { name: '小宝', ability: 20, horizon: 10 };
+        v.life.members.push({ id: 'child-' + (i + 1), name: s.name, role: 'child', ageAtAnchor: 0, anchorDay: _fdrDay(), ability: s.ability, horizon: s.horizon, eduPath: next.education, career: null });
+      }
+    }
+  }
   var monthlyYuan = _fdrY(_fdr2FamilyMonthlyC(v.life));
   var edu = _fdr2InList(FDR2_PARAMS.education, next.education);
   var med = _fdr2InList(FDR2_PARAMS.medical, next.medical);
@@ -392,15 +674,29 @@ function _fdr2SpendLife(list, id, kind, applyFn, notFoundTxt) {
 function fdr2Travel(id) {
   return _fdr2SpendLife(FDR2_PARAMS.travel, id, 'travel', function (v, item) {
     v.life.energy = Math.min(100, v.life.energy + item.energy);
+    v.life.health.score = Math.min(100, v.life.health.score + 2);
+    v.life.health.stress = Math.max(0, v.life.health.stress - 10);
     return {
       ledgerNote: '带家人去' + item.name + '，花了 ' + _fdrMoneyTxt(item.costYuan) + ' 个人账户的钱，回来整个人都松快了。',
       note: item.name + '回来，身心状态恢复到 ' + v.life.energy,
     };
   }, '没有这个旅行安排');
 }
+function _fdr2CircleAdd(life, circleId, delta) {
+  if (!life.circles) life.circles = {};
+  var cur = typeof life.circles[circleId] === 'number' ? life.circles[circleId] : 20;
+  life.circles[circleId] = Math.max(0, Math.min(100, Math.round(cur + delta)));
+  return life.circles[circleId];
+}
 function fdr2Social(id) {
   return _fdr2SpendLife(FDR2_PARAMS.social, id, 'social', function (v, item) {
     v.life.network = Math.min(FDR2_PARAMS.networkMax, v.life.network + item.network);
+    if (item.id === 'gathering') _fdr2CircleAdd(v.life, 'business', 3);
+    else if (item.id === 'club') { _fdr2CircleAdd(v.life, 'business', 5); _fdr2CircleAdd(v.life, 'culture', 2); }
+    else if (item.id === 'gala') {
+      _fdr2CircleAdd(v.life, 'culture', 4); _fdr2CircleAdd(v.life, 'official', 3);
+      v.life.charityTotalC += _fdrC(30000); // 晚宴花销里有一半是实打实的捐款
+    }
     return {
       ledgerNote: '去参加' + item.name + '，花了 ' + _fdrMoneyTxt(item.costYuan) + ' 个人账户的钱，圈子里又多了几个说得上话的人。',
       note: item.name + '去了，人脉涨到 ' + v.life.network,
@@ -411,12 +707,271 @@ function fdr2Hobby(id) {
   return _fdr2SpendLife(FDR2_PARAMS.hobby, id, 'hobby', function (v, item) {
     v.life.energy = Math.min(100, v.life.energy + item.energy);
     v.life.network = Math.min(FDR2_PARAMS.networkMax, v.life.network + (item.network || 0));
+    if (item.id === 'fitness') v.life.health.score = Math.min(100, v.life.health.score + 3);
+    else if (item.id === 'golf') { v.life.health.score = Math.min(100, v.life.health.score + 1); _fdr2CircleAdd(v.life, 'business', 2); }
+    else if (item.id === 'art') _fdr2CircleAdd(v.life, 'culture', 3);
     v.life.hobbyPoints = Math.min(30, v.life.hobbyPoints + 3);
     return {
       ledgerNote: '给自己安排了' + item.name + '，花了 ' + _fdrMoneyTxt(item.costYuan) + ' 个人账户的钱，日子过得有滋味些。',
       note: item.name + '安排上了，生活品质又好了一点',
     };
   }, '没有这个爱好安排');
+}
+
+/* ================= v2.41 家里人动作 ================= */
+function _fdr2FindMember(life, memberId) {
+  var found = null;
+  (life.members || []).forEach(function (m) { if (m.id === memberId) found = m; });
+  return found;
+}
+function fdr2SetEduPath(memberId, pathId) {
+  var path = _fdr2InList(FDR2_PARAMS.eduPaths, pathId);
+  if (!path) return { ok: false, reason: '没有这条读书的路' };
+  var peek = _fdr2Peek();
+  var probe = _fdr2FindMember(peek.life, memberId);
+  if (!probe) return { ok: false, reason: '家里没有这个人' };
+  if (probe.role !== 'child') return { ok: false, reason: '配偶的读书安排不用你操心了' };
+  var age = _fdr2MemberAge(probe, _fdrDay());
+  if (age < path.minAge) return { ok: false, reason: probe.name + '才 ' + Math.floor(age) + ' 岁，' + path.name + '要满 ' + path.minAge + ' 岁才行' };
+  if (probe.career === 'company' || probe.career === 'independent') return { ok: false, reason: probe.name + '已经' + (probe.career === 'company' ? '在公司历练' : '自立') + '了，不再走读书这条路' };
+  if (probe.eduPath === pathId) return { ok: false, reason: probe.name + '现在就是' + path.name };
+  var v = _fdr2Ensure();
+  var m = _fdr2FindMember(v.life, memberId);
+  m.eduPath = pathId;
+  var monthlyYuan = _fdrY(_fdr2FamilyMonthlyC(v.life));
+  _fdrLedger(v.st, _fdrDay(), 'family', 0, '给' + m.name + '定下' + path.name + '，每月学费 ' + _fdrMoneyTxt(path.monthlyYuan) + ' 从个人账户出，家庭每月开销变成 ' + _fdrMoneyTxt(monthlyYuan) + '。');
+  _fdrEmit();
+  return { ok: true, memberId: memberId, name: m.name, eduPath: pathId, eduPathName: path.name, eduMonthlyYuan: _fdr2ChildEduYuan(m, _fdrDay()), familyMonthlyYuan: monthlyYuan, note: m.name + '去' + path.name + '了，每月学费 ' + _fdrMoneyTxt(path.monthlyYuan) };
+}
+function fdr2SetMemberCareer(memberId, career) {
+  var names = { company: '进公司历练', independent: '自立门户', study: '继续深造' };
+  if (!names[career]) return { ok: false, reason: '往后怎么走，先想清楚再定' };
+  var peek = _fdr2Peek();
+  var probe = _fdr2FindMember(peek.life, memberId);
+  if (!probe || probe.role !== 'child') return { ok: false, reason: '家里没有这个孩子' };
+  var age = _fdr2MemberAge(probe, _fdrDay());
+  if (age < FDR2_PARAMS.adultAge) return { ok: false, reason: probe.name + '才 ' + Math.floor(age) + ' 岁，还没成年，先把书读好' };
+  if (probe.career === career) return { ok: false, reason: probe.name + '已经是' + names[career] + '了' };
+  var v = _fdr2Ensure();
+  var m = _fdr2FindMember(v.life, memberId);
+  m.career = career;
+  var monthlyYuan = _fdrY(_fdr2FamilyMonthlyC(v.life));
+  var note = career === 'company'
+    ? m.name + '成年了，进公司从基层历练起，学费停了，家里每月还贴补生活费；本事长得快，往后接不接班看' + m.name + '自己。'
+    : career === 'independent'
+      ? m.name + '成年了，选择自立门户，往后不用家里贴补了，日子自己过。'
+      : m.name + '成年了，继续深造读书，学费和生活费家里还出着。';
+  v.life.familyEvents.push({ day: _fdrDay(), note: note });
+  if (v.life.familyEvents.length > 30) v.life.familyEvents.splice(0, v.life.familyEvents.length - 30);
+  _fdrLedger(v.st, _fdrDay(), 'family', 0, note + '家庭每月开销变成 ' + _fdrMoneyTxt(monthlyYuan) + '。');
+  _fdrEmit();
+  return { ok: true, memberId: memberId, name: m.name, career: career, familyMonthlyYuan: monthlyYuan, successor: _fdr2SuccessorReadiness(v.life), note: note };
+}
+
+/* ================= v2.41 圈层事件 =================
+ * 每月至多一件待你拿主意的事：聚会、引荐、求助、冲突。花钱的选择只花个人
+ * 账户的钱；引荐带来的是公司生意，收入进公司账。没人替你做主，不处置
+ * 过了期限关系自然淡一点，不扣钱。 */
+function _fdr2SocialEventView(life, e) {
+  var circle = _fdr2InList(FDR2_PARAMS.circles, e.circleId);
+  var circleName = circle ? circle.name : '圈子里';
+  var titles = {
+    gathering: circleName + '攒了个局',
+    referral: circleName + '有人想引荐生意',
+    help: circleName + '有人开口求助',
+    conflict: '和' + circleName + '闹了点不愉快',
+  };
+  var descs = {
+    gathering: '请你去坐坐，露个面、聊聊近况。去一趟花自己的钱，关系能热乎些；不去也没人怪你，就是慢慢生分。',
+    referral: '有人想把一单团餐/加盟的生意介绍给行无疆，成不成看你接不接、也看你这些年的名声。接下是公司的生意，收入进公司账。',
+    help: '对方家里/生意上遇上难处，开口向你借一笔周转。帮一把花自己的钱，情分和名声都记在心里；不帮也说得过去。',
+    conflict: '一句话没说对付，场面有点僵。摆一桌赔个不是花点自己的钱，事情就过去了；硬顶回去，圈子里可都看着。',
+  };
+  var choices = {
+    gathering: [
+      { id: 'attend', label: '去坐坐', costYuan: e.amountYuan },
+      { id: 'skip', label: '这回不去了', costYuan: 0 },
+    ],
+    referral: [
+      { id: 'accept', label: '接下引荐，谈生意', costYuan: 0 },
+      { id: 'decline', label: '婉拒了', costYuan: 0 },
+    ],
+    help: [
+      { id: 'help', label: '帮一把', costYuan: e.amountYuan },
+      { id: 'decline', label: '爱莫能助', costYuan: 0 },
+    ],
+    conflict: [
+      { id: 'settle', label: '摆一桌，赔个不是', costYuan: e.amountYuan },
+      { id: 'fight', label: '硬顶回去', costYuan: 0 },
+      { id: 'ignore', label: '先晾着', costYuan: 0 },
+    ],
+  };
+  return {
+    id: e.id, day: e.day, circleId: e.circleId, circleName: circleName, kind: e.kind,
+    title: titles[e.kind], desc: descs[e.kind], amountYuan: e.amountYuan,
+    relation: life.circles[e.circleId], choices: choices[e.kind],
+  };
+}
+function _fdr2GenSocialEvent(life, day) {
+  var key = _fdrMonthKey(day);
+  if (life.lastSocialKey === key) return null;
+  life.lastSocialKey = key;
+  if (life.socialEvents.some(function (e) { return e.status === 'pending'; })) return null;
+  var kinds = ['gathering', 'referral', 'help', 'conflict'];
+  var kind = kinds[_fdrHash('socialKind:' + key) % kinds.length];
+  var circle = FDR2_PARAMS.circles[_fdrHash('socialCircle:' + key) % FDR2_PARAMS.circles.length];
+  if (kind === 'referral' && (life.circles.business || 0) < 25) kind = 'gathering'; // 商界关系太淡，没人引荐
+  if (kind === 'referral') circle = FDR2_PARAMS.circles[0];
+  var amounts = { gathering: 6000, help: 30000, conflict: 10000, referral: 0 };
+  var amountYuan = amounts[kind] + (_fdrHash('socialAmt:' + key) % 5) * (kind === 'help' ? 10000 : 2000);
+  var ev = { id: 'soc-' + (++life.socialSeq), day: day, circleId: circle.id, kind: kind, amountYuan: kind === 'referral' ? 0 : amountYuan, status: 'pending', choice: null };
+  life.socialEvents.push(ev);
+  if (life.socialEvents.length > 30) life.socialEvents.splice(0, life.socialEvents.length - 30);
+  return ev;
+}
+function fdr2ResolveSocialEvent(eventId, choiceId) {
+  var peek = _fdr2Peek();
+  var probe = null;
+  peek.life.socialEvents.forEach(function (e) { if (e.id === eventId) probe = e; });
+  if (!probe) return { ok: false, reason: '没有这件事' };
+  if (probe.status !== 'pending') return { ok: false, reason: '这件事已经过去了' };
+  var view = _fdr2SocialEventView(peek.life, probe);
+  var choice = null;
+  view.choices.forEach(function (c) { if (c.id === choiceId) choice = c; });
+  if (!choice) return { ok: false, reason: '这个主意拿不了，换一个' };
+  if (choice.costYuan > 0) {
+    var short = _fdr2RefuseIfShort(_fdrC(choice.costYuan), '办这件事');
+    if (short) return short;
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var ev = null;
+  v.life.socialEvents.forEach(function (e) { if (e.id === eventId) ev = e; });
+  var circle = _fdr2InList(FDR2_PARAMS.circles, ev.circleId);
+  var result = { ok: true, eventId: eventId, kind: ev.kind, choice: choiceId, costYuan: choice.costYuan || 0, companyIncomeYuan: 0 };
+  var ledgerNote = '', ledgerKind = 'social', ledgerC = 0;
+
+  if (ev.kind === 'gathering' && choiceId === 'attend') {
+    if (!_fdrBankAddC(-_fdrC(choice.costYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+    _fdr2CircleAdd(v.life, ev.circleId, 4);
+    ledgerC = -_fdrC(choice.costYuan);
+    ledgerNote = '去' + circle.name + '的局上坐了坐，花了 ' + _fdrMoneyTxt(choice.costYuan) + ' 个人账户的钱，关系热乎了不少。';
+    result.note = '局上聊得投机，' + circle.name + '的关系热乎了';
+  } else if (ev.kind === 'gathering') {
+    _fdr2CircleAdd(v.life, ev.circleId, -2);
+    ledgerNote = circle.name + '的局没去，关系淡了一点。';
+    result.note = '没去，' + circle.name + '那边淡了一点';
+  } else if (ev.kind === 'referral' && choiceId === 'accept') {
+    /* 引荐的生意：按商界关系与你的名声折算，再看你今天使不使得上劲；
+     * 收入是公司的，进公司账，不进个人账户。 */
+    var rep = _fdr2Reputation(v.life, v.st);
+    var base = 30000 + (v.life.circles.business || 0) * 800;
+    var amountYuan = Math.round(base * rep.franchiseFactor * _fdr2WorkCapacity(v.life) / 100) * 100;
+    var earned = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+        GAME.mut.money.earn(amountYuan, '圈层引荐的团餐/加盟生意');
+        earned = true;
+      }
+    } catch (e) {}
+    if (!earned) return { ok: false, reason: '这单生意现在接不下来，稍后再试' };
+    _fdr2CircleAdd(v.life, 'business', 3);
+    result.companyIncomeYuan = amountYuan;
+    ledgerNote = '接下' + circle.name + '引荐的生意，公司入账 ' + _fdrMoneyTxt(amountYuan) + '（生意收入进公司账，没进个人账户）。';
+    result.note = '引荐的生意谈成了，公司入账 ' + _fdrMoneyTxt(amountYuan);
+  } else if (ev.kind === 'referral') {
+    _fdr2CircleAdd(v.life, ev.circleId, -2);
+    ledgerNote = '婉拒了' + circle.name + '引荐的生意，人家有点失望。';
+    result.note = '婉拒了，关系淡了一点';
+  } else if (ev.kind === 'help' && choiceId === 'help') {
+    if (!_fdrBankAddC(-_fdrC(choice.costYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+    _fdr2CircleAdd(v.life, ev.circleId, 6);
+    v.life.charityTotalC += _fdrC(Math.round(choice.costYuan / 2)); // 雪中送炭，名声记一半
+    ledgerC = -_fdrC(choice.costYuan);
+    ledgerNote = circle.name + '有人求助，帮了 ' + _fdrMoneyTxt(choice.costYuan) + ' 个人账户的钱，这份情分人家记下了。';
+    result.note = '帮了一把，' + circle.name + '都念你的好';
+  } else if (ev.kind === 'help') {
+    _fdr2CircleAdd(v.life, ev.circleId, -3);
+    ledgerNote = circle.name + '的求助没帮上，关系凉了一截。';
+    result.note = '没帮上，关系凉了一截';
+  } else if (ev.kind === 'conflict' && choiceId === 'settle') {
+    if (!_fdrBankAddC(-_fdrC(choice.costYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+    _fdr2CircleAdd(v.life, ev.circleId, 2);
+    ledgerC = -_fdrC(choice.costYuan);
+    ledgerNote = '和' + circle.name + '闹了不愉快，摆一桌赔了不是，花了 ' + _fdrMoneyTxt(choice.costYuan) + ' 个人账户的钱，事情过去了。';
+    result.note = '一桌酒把事情说开了';
+  } else if (ev.kind === 'conflict' && choiceId === 'fight') {
+    _fdr2CircleAdd(v.life, ev.circleId, -6);
+    v.life.scandalPoints += 3;
+    ledgerNote = '和' + circle.name + '当场顶了起来，圈子里都传开了，名声受了点影响。';
+    result.note = '顶回去了，圈子里传得不太好听';
+  } else { // conflict ignore
+    _fdr2CircleAdd(v.life, ev.circleId, -3);
+    v.life.scandalPoints += 1;
+    ledgerNote = '和' + circle.name + '的不愉快先晾着，话越传越走样。';
+    result.note = '晾着不管，话传得有点走样';
+  }
+  ev.status = 'done'; ev.choice = choiceId;
+  result.relation = v.life.circles[ev.circleId];
+  result.reputation = _fdr2Reputation(v.life, v.st).score;
+  _fdrLedger(v.st, today, ledgerKind, ledgerC, ledgerNote);
+  _fdrEmit();
+  return result;
+}
+
+/* ================= v2.41 健康与慈善动作 ================= */
+function fdr2HealthCheckup(packageId) {
+  var pkg = _fdr2InList(FDR2_PARAMS.checkups, packageId);
+  if (!pkg) return { ok: false, reason: '没有这个体检套餐' };
+  var short = _fdr2RefuseIfShort(_fdrC(pkg.costYuan), '做' + pkg.name);
+  if (short) return short;
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(pkg.costYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.life.health.score = Math.min(100, v.life.health.score + pkg.health);
+  v.life.health.lastCheckupDay = today;
+  _fdrLedger(v.st, today, 'health', -_fdrC(pkg.costYuan), '做了' + pkg.name + '，花了 ' + _fdrMoneyTxt(pkg.costYuan) + ' 个人账户的钱，报告出来心里有数了。');
+  _fdrEmit();
+  return { ok: true, packageId: packageId, name: pkg.name, costYuan: pkg.costYuan, healthScore: Math.round(v.life.health.score), note: pkg.name + '做完了，身子骨 ' + Math.round(v.life.health.score) + ' 分' };
+}
+function fdr2SetPrivateDoctor(doctorId) {
+  var doc = _fdr2InList(FDR2_PARAMS.privateDoctors, doctorId);
+  if (!doc) return { ok: false, reason: '没有这个安排' };
+  var peek = _fdr2Peek();
+  if (peek.life.privateDoctor === doctorId) return { ok: false, reason: '现在就是' + doc.name };
+  var v = _fdr2Ensure();
+  v.life.privateDoctor = doctorId;
+  _fdrLedger(v.st, _fdrDay(), 'health', 0, doc.monthlyYuan
+    ? '请了' + doc.name + '，每月 ' + _fdrMoneyTxt(doc.monthlyYuan) + ' 从个人账户出，身子有人盯着了。'
+    : '把私人医生停了，往后不舒服再去医院。');
+  _fdrEmit();
+  return { ok: true, privateDoctor: doctorId, name: doc.name, monthlyYuan: doc.monthlyYuan, note: doc.monthlyYuan ? doc.name + '请来了，每月 ' + _fdrMoneyTxt(doc.monthlyYuan) : '私人医生停了' };
+}
+function fdr2SetRoutine(routineId) {
+  var r = _fdr2InList(FDR2_PARAMS.routines, routineId);
+  if (!r) return { ok: false, reason: '没有这个作息' };
+  var peek = _fdr2Peek();
+  if (peek.life.routine === routineId) return { ok: false, reason: '现在就是' + r.name };
+  var v = _fdr2Ensure();
+  v.life.routine = routineId;
+  _fdrLedger(v.st, _fdrDay(), 'health', 0, '作息改成' + r.name + '：' + r.desc);
+  _fdrEmit();
+  return { ok: true, routine: routineId, name: r.name, workCapacity: _fdr2WorkCapacity(v.life), note: '作息改成' + r.name + '了' };
+}
+function fdr2Donate(amountYuan) {
+  amountYuan = Math.round(+amountYuan || 0);
+  if (!(amountYuan > 0)) return { ok: false, reason: '要捐多少，先写清楚' };
+  var short = _fdr2RefuseIfShort(_fdrC(amountYuan), '捐这笔钱');
+  if (short) return short;
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(amountYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.life.charityTotalC += _fdrC(amountYuan);
+  _fdr2CircleAdd(v.life, 'culture', Math.min(4, Math.round(amountYuan / 50000)));
+  var rep = _fdr2Reputation(v.life, v.st);
+  _fdrLedger(v.st, today, 'charity', -_fdrC(amountYuan), '以个人名义捐了 ' + _fdrMoneyTxt(amountYuan) + ' 做慈善，从个人账户出。钱花在明处，名声也立在明处。');
+  _fdrEmit();
+  return { ok: true, amountYuan: amountYuan, charityTotalYuan: _fdrY(v.life.charityTotalC), reputation: rep.score, note: '捐了 ' + _fdrMoneyTxt(amountYuan) + '，外面提起你都竖大拇指' };
 }
 
 /* ================= 私人团队动作 ================= */
@@ -559,11 +1114,47 @@ function fdr2TransferFamilyEquity(pct) {
  * founder.js 的 fdrTick 逐日守卫调用；同日重复调用不重复结算。
  * 每天：身心状态向基线回落。每月 1 日：人脉够高时确定性带来团餐/加盟线索，
  * 收入进公司现金（生意收入），账目写清。信托满周年：按余额 4% 分给受益人。 */
+/* 健康日演算：向「作息 + 私人医生 + 精力 - 压力」决定的底子靠拢；
+ * 身子太差时可能小恙或住院，医药费从个人账户出（不够记消费贷），
+ * 躺下那几天使不上劲，引荐生意也谈不成。确定性哈希，可复现。 */
+function _fdr2HealthTick(v, day, gap, summary) {
+  var life = v.life;
+  var routine = _fdr2InList(FDR2_PARAMS.routines, life.routine) || FDR2_PARAMS.routines[1];
+  var doctor = _fdr2InList(FDR2_PARAMS.privateDoctors, life.privateDoctor) || FDR2_PARAMS.privateDoctors[0];
+  var perfBad = 0;
+  try { if (typeof _fdrAnnualProfit === 'function' && _fdrAnnualProfit().profitYuan < 0) perfBad = 15; } catch (e) {}
+  life.health.stress = Math.max(0, Math.min(100, Math.round(50 + (60 - life.energy) * 0.5 + perfBad + (life.routine === 'overtime' ? 12 : 0) - _fdr2TeamScore(v.team) * 0.1)));
+  var baseline = 68 + (life.energy - FDR2_PARAMS.energyFloor) * 0.15 + routine.healthBase + doctor.healthBase - Math.max(0, life.health.stress - 60) * 0.2;
+  var drift = (baseline - life.health.score) * 0.01 * gap;
+  life.health.score = Math.max(0, Math.min(100, Math.round((life.health.score + drift) * 10) / 10));
+  if (life.health.illness && day > life.health.illness.untilDay) life.health.illness = null;
+  var score = life.health.score;
+  var riskPermille = score < 35 ? 25 : (score < 50 ? 12 : (score < 60 ? 5 : 0));
+  if (life.health.lastCheckupDay != null && day - life.health.lastCheckupDay <= 180) riskPermille = Math.floor(riskPermille / 2);
+  if (doctor.monthlyYuan > 0) riskPermille = Math.floor(riskPermille / 2);
+  var cooled = life.health.lastIllnessDay == null || day - life.health.lastIllnessDay >= 30;
+  if (riskPermille > 0 && cooled && !life.health.illness && (_fdrHash('health:' + day) % 1000) < riskPermille) {
+    var hospital = score < 40;
+    var rawCost = hospital ? 30000 + (_fdrHash('healthCost:' + day) % 5) * 10000 : 2000 + (_fdrHash('healthCost:' + day) % 5) * 1000;
+    var costYuan = Math.round(rawCost * (1 - doctor.illDiscount));
+    var days = hospital ? 10 : 3;
+    if (doctor.monthlyYuan > 0) days = Math.max(1, days - 2);
+    var pay = _fdrPayPersonal(v.st, day, _fdrC(costYuan), hospital ? '住院的医药费' : '看病的医药费');
+    life.health.illness = { kind: hospital ? 'hospital' : 'minor', sinceDay: day, untilDay: day + days, costYuan: costYuan };
+    life.health.lastIllnessDay = day;
+    life.energy = Math.max(0, life.energy - (hospital ? 25 : 10));
+    _fdrLedger(v.st, day, 'health', -_fdrC(costYuan), hospital
+      ? '身子垮了，住院休养 ' + days + ' 天，医药费 ' + _fdrMoneyTxt(costYuan) + ' 从个人账户出' + (pay.borrowedC ? '（不够的部分记了消费贷）' : '') + '。这几天公司的事只能遥控，谈生意也使不上劲。'
+      : '身体有点小恙，看病花了 ' + _fdrMoneyTxt(costYuan) + ' 个人账户的钱，歇 ' + days + ' 天，工作效率打了折扣。');
+    summary.healthEvent = { kind: life.health.illness.kind, costYuan: costYuan, untilDay: life.health.illness.untilDay, borrowedYuan: _fdrY(pay.borrowedC) };
+  }
+}
 function fdr2Tick(day) {
   day = (typeof day === 'number' && isFinite(day)) ? Math.round(day) : _fdrDay();
-  var summary = { ok: true, day: day, lead: null, trustDistribution: null };
+  var summary = { ok: true, day: day, lead: null, trustDistribution: null, socialEvent: null, healthEvent: null, familyEvents: [] };
   var v = _fdr2Ensure();
   if (v.life.lastTickDay != null && day <= v.life.lastTickDay) return summary;
+  var prevDay = (v.life.lastTickDay == null) ? day - 1 : v.life.lastTickDay;
   var gap = (v.life.lastTickDay == null) ? 1 : Math.max(1, day - v.life.lastTickDay);
   if (v.life.energy > FDR2_PARAMS.energyFloor) {
     v.life.energy = Math.max(FDR2_PARAMS.energyFloor, v.life.energy - FDR2_PARAMS.energyDecayPerDay * gap);
@@ -572,9 +1163,47 @@ function fdr2Tick(day) {
   }
   v.life.lastTickDay = day;
 
-  /* 人脉线索月结：每月 1 日结算一次，月份键防重 */
+  /* 家里人长大：读书的涨本事和见识，进公司历练的本事涨得更快；
+   * 跨过生日/成年记一笔家里的大事。年龄本身按锚点日算，不用逐日累加。 */
+  (v.life.members || []).forEach(function (m) {
+    if (m.role !== 'child') return;
+    var age = _fdr2MemberAge(m, day);
+    var path = _fdr2InList(FDR2_PARAMS.eduPaths, m.eduPath) || FDR2_PARAMS.eduPaths[0];
+    var inEdu = _fdr2ChildEduYuan(m, day) > 0 || (age >= 3 && age < FDR2_PARAMS.adultAge);
+    if (m.career === 'company') {
+      m.ability = Math.min(100, Math.round((m.ability + FDR2_PARAMS.companyTrainAbilityYear * gap / 365) * 100) / 100);
+      m.horizon = Math.min(100, Math.round((m.horizon + 1.2 * gap / 365) * 100) / 100);
+    } else if (inEdu) {
+      m.ability = Math.min(100, Math.round((m.ability + path.abilityYear * gap / 365) * 100) / 100);
+      m.horizon = Math.min(100, Math.round((m.horizon + path.horizonYear * gap / 365) * 100) / 100);
+    }
+    var ageBefore = _fdr2MemberAge(m, prevDay);
+    if (Math.floor(age) > Math.floor(ageBefore)) {
+      var note = Math.floor(age) === FDR2_PARAMS.adultAge
+        ? m.name + '满 18 岁成年了，往后进公司历练、自立还是继续读书，该拿主意了。'
+        : m.name + '过生日，满 ' + Math.floor(age) + ' 岁了（' + _fdr2MemberStage(m, day) + '）。';
+      v.life.familyEvents.push({ day: day, note: note });
+      summary.familyEvents.push({ memberId: m.id, name: m.name, age: Math.floor(age), note: note });
+    }
+  });
+  if (v.life.familyEvents.length > 30) v.life.familyEvents.splice(0, v.life.familyEvents.length - 30);
+
+  _fdr2HealthTick(v, day, gap, summary);
+
+  /* 圈层事：每月 1 日至多新来一件；放着不管过期，关系淡一点，不扣钱 */
+  v.life.socialEvents.forEach(function (e) {
+    if (e.status === 'pending' && day - e.day > FDR2_PARAMS.socialEventExpireDays) {
+      e.status = 'expired';
+      _fdr2CircleAdd(v.life, e.circleId, -1);
+    }
+  });
+
+  /* 人脉线索月结：每月 1 日结算一次，月份键防重。
+   * 月结口径保持原样（人脉决定），声誉与精力只折算圈层引荐那一单，不重复算。 */
   var date = _fdrDate(day);
   if (date.getDate() === 1) {
+    var newEv = _fdr2GenSocialEvent(v.life, day);
+    if (newEv) summary.socialEvent = _fdr2SocialEventView(v.life, newEv);
     var key = _fdrMonthKey(day);
     if (v.life.lastLeadKey !== key) {
       v.life.lastLeadKey = key;
@@ -621,6 +1250,8 @@ function fdr2Install() {
   try {
     if (typeof GAME === 'undefined' || !GAME) return false;
     if (GAME.sel && !GAME.sel.fdrLifeOverview) GAME.sel.fdrLifeOverview = fdrLifeOverview;
+    if (GAME.sel && !GAME.sel.fdrReputationImpact) GAME.sel.fdrReputationImpact = fdr2ReputationImpact;
+    if (GAME.sel && !GAME.sel.fdrWorkCapacity) GAME.sel.fdrWorkCapacity = fdr2WorkCapacity;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -636,6 +1267,13 @@ function fdr2Install() {
       if (!m.setupTrust) m.setupTrust = function (amountYuan) { return fdr2SetupTrust(amountYuan); };
       if (!m.trustWithdraw) m.trustWithdraw = function (amountYuan) { return fdr2TrustWithdraw(amountYuan); };
       if (!m.transferFamilyEquity) m.transferFamilyEquity = function (pct) { return fdr2TransferFamilyEquity(pct); };
+      if (!m.setEduPath) m.setEduPath = function (memberId, pathId) { return fdr2SetEduPath(memberId, pathId); };
+      if (!m.setMemberCareer) m.setMemberCareer = function (memberId, career) { return fdr2SetMemberCareer(memberId, career); };
+      if (!m.resolveSocialEvent) m.resolveSocialEvent = function (eventId, choiceId) { return fdr2ResolveSocialEvent(eventId, choiceId); };
+      if (!m.healthCheckup) m.healthCheckup = function (packageId) { return fdr2HealthCheckup(packageId); };
+      if (!m.setPrivateDoctor) m.setPrivateDoctor = function (doctorId) { return fdr2SetPrivateDoctor(doctorId); };
+      if (!m.setRoutine) m.setRoutine = function (routineId) { return fdr2SetRoutine(routineId); };
+      if (!m.donate) m.donate = function (amountYuan) { return fdr2Donate(amountYuan); };
     }
     return true;
   } catch (e) { return false; }

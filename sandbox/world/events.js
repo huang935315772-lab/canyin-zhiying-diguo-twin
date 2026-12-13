@@ -49,6 +49,10 @@ var WEV_PARAMS = {
   revBaseMaxYuan: 2000000,
   severityMul: [0.7, 1, 1.45], // 轻 / 中 / 重三档分量
   trafficMin: 0.7, trafficMax: 1.15,
+  chainMaxDepth: 3,       // 连锁最多牵出三层，免得一件事没完没了
+  pendingChainCap: 20,
+  annualMinDay: 394,      // 接手满约半年后才迎来年度大事（此前数字与旧版一致）
+  annualWindowDays: 14,   // 年度大事的苗头窗口，错过今年就等明年
 };
 
 /* ================= 七类事件定义 =================
@@ -131,8 +135,56 @@ var WEV_KINDS = {
       { id: 'endure', label: '硬扛', desc: '不撤不改，等商圈自己缓过来。', costDailyMul: 0, intensity: 1 },
     ],
   },
+  /* 年度大事（v2.41）：不进日常抽查，每年至多一件，影响面大、持续期长，
+   * 波及多个城市且逐城轻重不同。baseP 仅占位，触发走 wevAnnualPlan 闸门。 */
+  annualPolicy: {
+    name: '餐饮行业新规落地', baseP: 0, cooldownDays: 300, annual: true,
+    warnDays: 10, fermentDays: 7, effectDays: 60,
+    dailyPct: 0.004, traffic: 0.97, costMulAdd: 0.04, histKind: '战略',
+    choices: [
+      { id: 'adapt-early', label: '提前按新规整改', desc: '赶在正式执行前把各家店的后厨、证照和用工都理顺，后面两个月的额外开支压到四成。', costRevPct: 1.2, intensity: 0.4, traffic: 0.995 },
+      { id: 'hire-advisor', label: '请人逐店梳理', desc: '请熟悉新规的人逐店走一遍，哪里不合规改哪里，花得少些，劲头减三分之一。', costRevPct: 0.5, intensity: 0.65 },
+      { id: 'endure', label: '等执行了再说', desc: '先照旧经营，等检查真到了门口再补，代价是整整两个月都得多花钱。', costDailyMul: 0, intensity: 1 },
+    ],
+  },
+  annualIndustry: {
+    name: '餐饮行业迎来大年', baseP: 0, cooldownDays: 300, annual: true,
+    warnDays: 8, fermentDays: 7, effectDays: 75,
+    dailyPct: 0, traffic: 1.05, costMulAdd: 0, histKind: '战略',
+    choices: [
+      { id: 'seize-year', label: '趁势加大投入', desc: '招牌菜、服务和宣传一起加码，把这一年的热闹变成咱们的客人。', costRevPct: 1.5, intensity: 1, traffic: 1.10, dailyGainPct: 0.006 },
+      { id: 'steady-year', label: '稳扎稳打接客', desc: '多备些人手和食材，客人多的时候不掉链子。', costRevPct: 0.4, intensity: 1, traffic: 1.06 },
+      { id: 'watch-year', label: '照常经营', desc: '不额外投入，行业热闹多少能分到一点。', costDailyMul: 0, intensity: 1 },
+    ],
+  },
+  annualCity: {
+    name: '城市更新大工程开工', baseP: 0, cooldownDays: 300, annual: true,
+    warnDays: 12, fermentDays: 8, effectDays: 90,
+    dailyPct: 0.003, traffic: 0.94, costMulAdd: 0, histKind: '危机',
+    choices: [
+      { id: 'reroute', label: '改门面与动线', desc: '把受施工影响的店改出新入口、挂上醒目招牌，客人绕得进来。', costRevPct: 1.4, intensity: 0.45, traffic: 0.985 },
+      { id: 'delivery-push', label: '转做外卖补堂食', desc: '堂食受影响的店先把外卖做起来，补上少掉的客人。', costRevPct: 0.6, intensity: 0.7, traffic: 0.97 },
+      { id: 'endure', label: '硬扛施工期', desc: '什么都不改，围挡拆掉之前客人少多少算多少。', costDailyMul: 0, intensity: 1 },
+    ],
+  },
 };
 var WEV_KIND_ORDER = ['ingredient', 'rival', 'manager', 'mall', 'bank', 'preference', 'district'];
+var WEV_ANNUAL_ORDER = ['annualPolicy', 'annualIndustry', 'annualCity'];
+/* 连锁反应（v2.41）：一件事过去之后可能牵出下一件。delayDays 为收尾后
+ * 隔几天冒头；p 为平常情形下的成事机会，应对得力会压低、重档硬扛会抬高，
+ * 重档且没压住劲头（intensity>=1）时必然牵出。reason 写给玩家看由头。 */
+var WEV_CHAINS = {
+  ingredient: { to: 'rival', delayDays: 5, p: 0.5, reason: '咱们食材成本压不下来，对手趁机把低价招牌挂得更响' },
+  rival: { to: 'preference', delayDays: 6, p: 0.45, reason: '低价打了一阵，客人的点单习惯被带偏了口味' },
+  manager: { to: 'rival', delayDays: 4, p: 0.5, reason: '店长动荡的消息传出去，对手盯上了咱们的客人' },
+  mall: { to: 'district', delayDays: 8, p: 0.45, reason: '新商场把人流吸走，老商圈的街面跟着冷清下来' },
+  bank: { to: 'ingredient', delayDays: 6, p: 0.4, reason: '账上现金被银行盯着，囤货的钱一紧，供应商那边又涨了价' },
+  preference: { to: 'rival', delayDays: 5, p: 0.45, reason: '客人爱吃的新口味火起来，对手抢先推出了低价同款' },
+  district: { to: 'manager', delayDays: 7, p: 0.5, reason: '商圈冷清久了，守店的店长心里也开始动摇' },
+  annualPolicy: { to: 'bank', delayDays: 10, p: 0.35, reason: '新规整改要花钱，银行那边也开始重新打量餐饮行业的贷款' },
+  annualCity: { to: 'district', delayDays: 10, p: 0.45, reason: '大工程围挡一立，周边商圈的街面跟着冷清' },
+  annualIndustry: { to: 'rival', delayDays: 8, p: 0.4, reason: '行业一热，对手也跟着推出低价产品抢客人' },
+};
 /* 偏好变化细到单品类（v2.38）：品类即门店业态，只牵连同业态的店，
  * 其他业态的店客流不动；全店口径按该业态门店占比摊。 */
 var WEV_CATEGORIES = ['烘焙', '茶饮', '烧烤', '快餐', '粉面', '面馆', '米线', '酒馆'];
@@ -319,13 +371,18 @@ function _wevHealEvent(ev, day) {
   }
   if (typeof ev.title !== 'string' || !ev.title) ev.title = def.name;
   if (typeof ev.detail !== 'string') ev.detail = '';
+  /* v2.41 字段自愈：旧档没有的保持为空，不凭空给旧事件安上波及城市 */
+  ev.cities = _wevSanitizeCities(ev.cities);
+  if (!ev.causedBy || typeof ev.causedBy !== 'object' || !ev.causedBy.id) ev.causedBy = null;
+  if (_wevNum(ev.chainDepth) == null || ev.chainDepth < 0) ev.chainDepth = 0;
+  ev.annual = !!def.annual || !!ev.annual;
   return ev;
 }
 function _wevState(create) {
   var st = _wevRawState();
   if (!st) {
     if (!create) return null;
-    st = { seq: 0, active: [], history: [], lastTickDay: null, cooldowns: {}, ledger: [] };
+    st = { seq: 0, active: [], history: [], lastTickDay: null, cooldowns: {}, ledger: [], pendingChains: [], annualYears: {} };
     try { GAME.state.worldEvents = st; } catch (e) { return st; }
     return st;
   }
@@ -341,6 +398,11 @@ function _wevState(create) {
     if (_wevNum(st.lastTickDay) == null) st.lastTickDay = null;
     if (!st.cooldowns || typeof st.cooldowns !== 'object' || Array.isArray(st.cooldowns)) st.cooldowns = {};
     if (!Array.isArray(st.ledger)) st.ledger = [];
+    if (!Array.isArray(st.pendingChains)) st.pendingChains = [];
+    st.pendingChains = st.pendingChains.filter(function (c) {
+      return c && typeof c === 'object' && WEV_KINDS[c.toKind] && _wevNum(c.dueDay) != null;
+    });
+    if (!st.annualYears || typeof st.annualYears !== 'object' || Array.isArray(st.annualYears)) st.annualYears = {};
   }
   return st;
 }
@@ -437,6 +499,148 @@ function _wevDistrictCounts() {
   }
   return counts;
 }
+/* 跨城波及（v2.41）：按门店登记数各城门店，逐城轻重由确定性哈希分三档，
+ * 同一件事在不同城市闹的程度不一样；share 为该城门店占全公司的比例。 */
+function _wevCityCounts() {
+  /* 门店名单只登记了详细门店，各城总数另在 byCity/gz 里，两边取大合并，
+   * 免得名单里只有广州就把其他城市的店漏掉。 */
+  var counts = {};
+  _wevStoreList().forEach(function (s) {
+    if (s && s.city) counts[String(s.city)] = (counts[String(s.city)] || 0) + 1;
+  });
+  try {
+    var byCity = GAME.state.stores.byCity || {};
+    Object.keys(byCity).forEach(function (c) {
+      if (_wevNum(byCity[c]) > 0) counts[c] = Math.max(counts[c] || 0, byCity[c]);
+    });
+    var gz = _wevNum(GAME.state.stores.gz);
+    if (gz > 0) counts['广州'] = Math.max(counts['广州'] || 0, gz);
+  } catch (e) {}
+  return counts;
+}
+function _wevSanitizeCities(raw) {
+  if (!Array.isArray(raw)) return null;
+  var out = [];
+  raw.forEach(function (c) {
+    if (!c || typeof c !== 'object' || !c.city) return;
+    out.push({
+      city: String(c.city),
+      share: Math.max(0, Math.min(1, _wevNum(c.share) != null ? c.share : 0)),
+      weight: Math.max(0, Math.min(2, _wevNum(c.weight) != null ? c.weight : 1)),
+      stores: _wevNum(c.stores) != null ? Math.round(c.stores) : null,
+    });
+  });
+  return out.length ? out : null;
+}
+function _wevDeriveCities(kind, day, opts) {
+  opts = opts || {};
+  var given = _wevSanitizeCities(opts.cities);
+  if (given) return given;
+  var counts = _wevCityCounts();
+  var total = Math.max(1, _wevStoreTotal());
+  var keys = Object.keys(counts).sort(function (a, b) {
+    return (counts[b] - counts[a]) || (_wevHash('wev-city|' + day + '|' + a) - _wevHash('wev-city|' + day + '|' + b));
+  }).slice(0, 4);
+  if (!keys.length) return [{ city: '广州', share: 1, weight: 1, stores: total }];
+  var tiers = [0.6, 1, 1.3];
+  return keys.map(function (city) {
+    return {
+      city: city, stores: counts[city],
+      share: Math.max(0.01, Math.min(1, counts[city] / total)),
+      weight: tiers[_wevHash('wev-cityw|' + kind + '|' + day + '|' + city) % 3],
+    };
+  });
+}
+function _wevCityText(cities) {
+  if (!cities || !cities.length) return '';
+  var sorted = cities.slice().sort(function (a, b) { return b.weight - a.weight; });
+  var names = sorted.map(function (c) { return c.city; });
+  if (names.length === 1) return '这事主要落在' + names[0] + '一带。';
+  return names[0] + '一带闹得最明显，' + names.slice(1).join('、') + '也都受牵连，只是轻重不一样。';
+}
+/* 该事件对某家店的跨城轻重：店在波及城市里按该城档位，店不在则不受牵连；
+ * 不给店（全公司口径）按各城门店占比摊；店没登记城市按波及城市平均档。 */
+function _wevCityFactor(ev, store) {
+  var cities = _wevSanitizeCities(ev && ev.cities);
+  if (!cities) return 1;
+  if (store && store.city) {
+    var hit = null;
+    cities.forEach(function (c) { if (c.city === String(store.city)) hit = c; });
+    return hit ? hit.weight : 0;
+  }
+  if (store) {
+    var wsum = 0, ssum = 0;
+    cities.forEach(function (c) { wsum += c.weight * Math.max(c.share, 0.01); ssum += Math.max(c.share, 0.01); });
+    return ssum > 0 ? wsum / ssum : 1;
+  }
+  var agg = 0;
+  cities.forEach(function (c) { agg += c.share * c.weight; });
+  return Math.min(1.5, agg);
+}
+/* 日期与天数互换（第 1 天 = 2026-05-04，与 store.js 锚点一致） */
+function _wevDayOfDate(year, month, date) {
+  var base = Date.UTC(2026, 4, 4);
+  return Math.round((Date.UTC(year, month - 1, date) - base) / 86400000) + 1;
+}
+function _wevYearOfDay(day) {
+  return new Date(Date.UTC(2026, 4, 4) + (day - 1) * 86400000).getUTCFullYear();
+}
+/* wevAnnualPlan(year)：今年的年度大事排在哪天、是哪一件（只读，不落键）。
+ * 每年至多一件：已经发生过的年份 already=true；接手头半年不排。 */
+function wevAnnualPlan(year, refDay) {
+  var day = (_wevNum(refDay) != null && refDay > 0) ? Math.round(refDay) : _wevDay();
+  year = (_wevNum(year) != null) ? Math.round(year) : _wevYearOfDay(day);
+  var kind = WEV_ANNUAL_ORDER[_wevHash('wev-annual|' + year) % WEV_ANNUAL_ORDER.length];
+  var month = 6 + (_wevHash('wev-annual-m|' + year) % 5); // 6–10 月冒头
+  var date = 5 + (_wevHash('wev-annual-d|' + year) % 20);
+  var scheduledDay = _wevDayOfDate(year, month, date);
+  var st = _wevRawState();
+  var already = !!(st && st.annualYears && st.annualYears[year]);
+  var reason = '';
+  if (already) reason = year + ' 年的大事已经发生过了，今年不会再有第二件。';
+  else if (scheduledDay < WEV_PARAMS.annualMinDay) reason = '刚接手不久，先站稳脚跟，年度大事从下一年起算。';
+  else if (day > scheduledDay + WEV_PARAMS.annualWindowDays) reason = year + ' 年的苗头已经过去了，今年的大事没有落到咱们头上。';
+  return {
+    year: year, kind: kind, kindName: WEV_KINDS[kind].name,
+    scheduledDay: scheduledDay, scheduledDate: _wevDate(scheduledDay),
+    already: already, eligible: !reason, reason: reason,
+  };
+}
+/* 连锁展望（只读）：这件事收尾后可能牵出什么、隔几天、成事机会多大。 */
+function _wevChainPlanFor(ev) {
+  if (!ev || !WEV_CHAINS[ev.kind]) return null;
+  if ((_wevNum(ev.chainDepth) || 0) >= WEV_PARAMS.chainMaxDepth) return null;
+  var def = WEV_CHAINS[ev.kind];
+  var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
+  var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
+  var guaranteed = sev >= 3 && intensity >= 1;
+  var p = def.p + (sev - 2) * 0.15 + (intensity >= 1 ? 0.2 : (intensity <= 0.45 ? -0.3 : 0));
+  p = guaranteed ? 1 : Math.max(0.05, Math.min(0.9, p));
+  var roll = _wevRoll('wev-chain|' + ev.id + '|' + ev.kind + '|' + def.to);
+  return {
+    fromId: ev.id, fromTitle: ev.title || WEV_KINDS[ev.kind].name, fromKind: ev.kind,
+    toKind: def.to, toName: WEV_KINDS[def.to].name, delayDays: def.delayDays,
+    p: Math.round(p * 100) / 100, roll: roll, guaranteed: guaranteed,
+    willChain: guaranteed || roll < p, reason: def.reason,
+    chainDepth: (_wevNum(ev.chainDepth) || 0) + 1,
+  };
+}
+function wevChainOutlook(eventId) {
+  var st = _wevRawState();
+  var found = null;
+  var pools = [].concat((st && Array.isArray(st.active)) ? st.active : [],
+    (st && Array.isArray(st.history)) ? st.history : []);
+  pools.forEach(function (ev) { if (ev && ev.id === eventId) found = ev; });
+  if (!found) return null;
+  var plan = _wevChainPlanFor(found);
+  if (!plan) return { eventId: eventId, willChain: false, text: '这件事收尾之后，应该不会再牵出别的事。' };
+  plan.eventId = eventId;
+  plan.text = plan.guaranteed
+    ? '这件事闹得太凶，收尾之后多半还会牵出「' + plan.toName + '」：' + plan.reason + '。'
+    : '这件事收尾之后，有可能牵出「' + plan.toName + '」：' + plan.reason + '。应对得力，能把这条线掐断。';
+  return plan;
+}
+
 /* wevTriggerChance(kind, day)：今天这类事的抽查口径（只读，供界面/测试核对）。
  * 保护期、并行上限、同类在场、冷却期都会把 wouldTrigger 压成 false 并写明缘由。 */
 function wevTriggerChance(kind, day) {
@@ -585,6 +789,32 @@ function _wevBuildEvent(st, kind, day, opts) {
     ev.title = pick.district + '商圈冷清下来';
     ev.detail = pick.district + '一带这阵子街面冷清，空铺子一家接一家，'
       + '咱们在这片有 ' + pick.storeCount + ' 家店，门口的人流明显稀了。';
+  } else if (kind === 'annualPolicy') {
+    ev.title = '餐饮行业新规今年落地';
+    ev.detail = '上面今年给餐饮行业立了新规矩，后厨、证照、用工都要按新标准来，'
+      + '各家店都得花钱、花时间整改，拖到检查上门只会更被动。';
+  } else if (kind === 'annualIndustry') {
+    ev.title = '今年餐饮行业迎来大年';
+    ev.detail = '今年出门吃饭的人明显多了，各家餐馆门口都排起队，'
+      + '谁接得住这波客人，谁这一年就赚得盆满钵满。';
+  } else if (kind === 'annualCity') {
+    ev.title = '城市更新大工程今年开工';
+    ev.detail = '城里今年要大动土木，老街区改造、道路拓宽一起上，'
+      + '围挡一立就是大半年，靠街面人流吃饭的店都得想办法。';
+  }
+  /* 跨城波及：年度大事必然波及多城；日常事件仅在明确指定时跨城，
+   * 免得旧口径的客流数字无故变化。 */
+  ev.annual = !!def.annual;
+  ev.cities = (def.annual || opts.crossCity || opts.cities)
+    ? _wevDeriveCities(kind, day, opts) : null;
+  if (ev.cities) ev.detail += _wevCityText(ev.cities);
+  ev.causedBy = (opts.causedBy && typeof opts.causedBy === 'object' && opts.causedBy.id)
+    ? { id: String(opts.causedBy.id), title: String(opts.causedBy.title || ''), kind: opts.causedBy.kind || null, reason: String(opts.causedBy.reason || '') }
+    : null;
+  ev.chainDepth = _wevNum(opts.chainDepth) != null ? Math.max(0, Math.round(opts.chainDepth)) : 0;
+  if (ev.causedBy) {
+    ev.detail += '这事的由头，是前阵子「' + ev.causedBy.title + '」闹出来的'
+      + (ev.causedBy.reason ? '：' + ev.causedBy.reason + '。' : '。');
   }
   return ev;
 }
@@ -607,12 +837,40 @@ function wevSpawn(kind, opts) {
       return { ok: false, reason: '这类事刚过去不久，街面上还没缓过来' };
     }
   }
+  if (WEV_KINDS[kind].annual && !opts.allowRepeat) {
+    var yr = _wevYearOfDay(day);
+    if (st.annualYears[yr]) {
+      return { ok: false, reason: yr + ' 年的大事已经发生过了，今年不会再有第二件' };
+    }
+  }
   var ev = _wevBuildEvent(st, kind, day, opts);
+  if (ev.annual) st.annualYears[_wevYearOfDay(day)] = ev.id;
   st.active.push(ev);
   _wevFeed(ev.title + '：' + ev.detail);
   _wevHist(WEV_KINDS[kind].histKind, ev.title, ev.detail + '（' + _wevDate(day) + '先有了苗头）', null);
   _wevEmit();
   return { ok: true, event: _wevView(ev, day) };
+}
+/* wevSpawnAnnual(opts)：让今年的年度大事现在冒头。日界在苗头窗口内自动调用；
+ * opts.force 可越过排期（供测试/集成调试），但每年至多一件的闸门不越，
+ * 除非 opts.allowRepeat。年度大事必然跨城波及。 */
+function wevSpawnAnnual(opts) {
+  opts = opts || {};
+  var day = (_wevNum(opts.day) != null && opts.day > 0) ? Math.round(opts.day) : _wevDay();
+  var plan = wevAnnualPlan(_wevYearOfDay(day), day);
+  if (!opts.force) {
+    if (!plan.eligible) return { ok: false, reason: plan.reason, plan: plan };
+    if (day < plan.scheduledDay || day > plan.scheduledDay + WEV_PARAMS.annualWindowDays) {
+      return { ok: false, reason: '今年的大事预计 ' + plan.scheduledDate + ' 前后冒头，眼下还没到时候', plan: plan };
+    }
+  }
+  var kind = WEV_KINDS[opts.kind] && WEV_KINDS[opts.kind].annual ? opts.kind : plan.kind;
+  var r = wevSpawn(kind, {
+    day: day, severity: opts.severity, force: !!opts.force,
+    crossCity: true, cities: opts.cities, allowRepeat: !!opts.allowRepeat,
+  });
+  r.plan = plan;
+  return r;
 }
 
 /* ================= 应对选项：成本与拍板 ================= */
@@ -777,8 +1035,9 @@ function wevFactors(store) {
         dev = dev * share;
       }
     }
+    dev = dev * _wevCityFactor(ev, store); /* 跨城波及逐城轻重不同 */
     traffic *= (1 + dev);
-    if (def.costMulAdd > 0) costMul *= (1 + def.costMulAdd * intensity * f);
+    if (def.costMulAdd > 0) costMul *= (1 + def.costMulAdd * intensity * f * _wevCityFactor(ev, store));
   });
   traffic = Math.max(WEV_PARAMS.trafficMin, Math.min(WEV_PARAMS.trafficMax, traffic));
   return { traffic: Math.round(traffic * 1000) / 1000, costMul: Math.round(costMul * 1000) / 1000 };
@@ -817,6 +1076,7 @@ function _wevSettleDay(st, ev, day) {
   var dev = (ev.trafficBase - 1) * f;
   if (ev.kind === 'district') dev = dev * (_wevNum(ev.share) != null ? ev.share : 0.2);
   if (ev.kind === 'preference') dev = dev * ((_wevNum(ev.categoryShare) != null) ? ev.categoryShare : _wevCategoryShare(_wevPrefCategory(ev.category)).share);
+  dev = dev * _wevCityFactor(ev, null);
   if (dev !== 0) ev.estTrafficYuan = Math.round((ev.estTrafficYuan || 0) + ev.revBaseYuan * dev);
   var amount = 0, note = '';
   if (def.dailyPct > 0 && ev.dailyYuan > 0) {
@@ -892,9 +1152,36 @@ function _wevFinalize(st, ev, day) {
     st.history.splice(0, st.history.length - WEV_PARAMS.historyCap);
   }
   st.cooldowns[ev.kind] = ev.endDay + def.cooldownDays;
+  /* 连锁反应：收尾时按由头排下一件，隔几天冒头；排队写进状态，读档不丢。
+   * 下一件真发生时带上 causedBy，玩家能看到来龙去脉。 */
+  var plan = _wevChainPlanFor(ev);
+  ev.chainPlan = plan ? {
+    toKind: plan.toKind, toName: plan.toName, willChain: plan.willChain,
+    dueDay: plan.willChain ? ev.endDay + plan.delayDays : null, reason: plan.reason,
+  } : null;
+  if (plan && plan.willChain) {
+    if (!Array.isArray(st.pendingChains)) st.pendingChains = [];
+    var dupChain = st.pendingChains.some(function (c) { return c.fromId === ev.id; });
+    if (!dupChain) {
+      st.pendingChains.push({
+        fromId: ev.id, fromTitle: ev.title, fromKind: ev.kind,
+        toKind: plan.toKind, toName: plan.toName, reason: plan.reason,
+        dueDay: ev.endDay + plan.delayDays, chainDepth: plan.chainDepth,
+      });
+      if (st.pendingChains.length > WEV_PARAMS.pendingChainCap) {
+        st.pendingChains.splice(0, st.pendingChains.length - WEV_PARAMS.pendingChainCap);
+      }
+    }
+    ev.review += '这事还没完：' + plan.reason + '，接下来恐怕还会牵出「' + plan.toName + '」。';
+  }
   _wevFeed(ev.review);
-  _wevHist(def.histKind, '「' + ev.title + '」告一段落', ev.review,
+  /* 应对复盘进决策历史：拍了什么板、花了多少、客人多少、由头是什么，一并记下 */
+  var reviewDetail = '应对复盘：' + ev.review
+    + (ev.causedBy ? '这件事的由头是前阵子「' + ev.causedBy.title + '」。' : '')
+    + (ev.cities ? _wevCityText(ev.cities) : '');
+  _wevHist(def.histKind, '「' + ev.title + '」告一段落', reviewDetail,
     (ev.totalGainYuan - ev.totalCostYuan) || null);
+  ev.reviewRecorded = true;
   return ev;
 }
 /* wevTick(day)：日界推进。逐日补齐（跳天最多补 tickMaxDays 天）：
@@ -905,7 +1192,7 @@ function wevTick(day) {
   var st = _wevState(true);
   var result = {
     day: day, skipped: false, fromDay: day, truncated: false,
-    spawned: [], ended: [], costYuan: 0, gainYuan: 0,
+    spawned: [], ended: [], costYuan: 0, gainYuan: 0, chains: [], annual: null,
   };
   if (st.lastTickDay != null && day <= st.lastTickDay) {
     result.skipped = true;
@@ -936,10 +1223,50 @@ function wevTick(day) {
         result.gainYuan += s.gainYuan;
       }
     }
-    var hits = wevTriggerScan(d);
-    if (hits.length) {
-      var spawned = wevSpawn(hits[0], { day: d });
-      if (spawned.ok) result.spawned.push(spawned.event.id);
+    /* 连锁反应到日子先冒头（带由头）；同类还在闹/冷却没过/并行已满就顺延，
+     * 不硬挤、不丢线。这一天牵出了新事，就不再随机抽查，免得一天砸两件。 */
+    var chainSpawned = false;
+    if (Array.isArray(st.pendingChains) && st.pendingChains.length) {
+      var due = st.pendingChains.filter(function (c) { return c.dueDay <= d; });
+      for (var ci = 0; ci < due.length && !chainSpawned; ci++) {
+        var chain = due[ci];
+        var blocked = st.active.length >= WEV_PARAMS.maxActive
+          || st.active.some(function (x) { return x.kind === chain.toKind; })
+          || (_wevNum(st.cooldowns[chain.toKind]) != null && d <= st.cooldowns[chain.toKind]);
+        if (blocked) { chain.dueDay = d + 1; continue; }
+        var cr = wevSpawn(chain.toKind, {
+          day: d, chainDepth: chain.chainDepth,
+          causedBy: { id: chain.fromId, title: chain.fromTitle, kind: chain.fromKind, reason: chain.reason },
+        });
+        if (cr.ok) {
+          st.pendingChains = st.pendingChains.filter(function (c) { return c !== chain; });
+          result.spawned.push(cr.event.id);
+          result.chains.push(cr.event.id);
+          chainSpawned = true;
+        } else chain.dueDay = d + 1;
+      }
+    }
+    var spawnedToday = chainSpawned;
+    if (!spawnedToday) {
+      var hits = wevTriggerScan(d);
+      if (hits.length) {
+        var spawned = wevSpawn(hits[0], { day: d });
+        if (spawned.ok) { result.spawned.push(spawned.event.id); spawnedToday = true; }
+      }
+    }
+    /* 年度大事：苗头窗口内自动冒头，每年至多一件。当天已有新事就顺延到
+     * 窗口内的下一天，不抢日常事件的头条。 */
+    if (!spawnedToday && d >= WEV_PARAMS.annualMinDay) {
+      var aplan = wevAnnualPlan(_wevYearOfDay(d), d);
+      if (aplan.eligible && d >= aplan.scheduledDay
+        && d <= aplan.scheduledDay + WEV_PARAMS.annualWindowDays
+        && st.active.length < WEV_PARAMS.maxActive) {
+        var ar = wevSpawnAnnual({ day: d });
+        if (ar.ok) {
+          result.spawned.push(ar.event.id);
+          result.annual = ar.event.id;
+        }
+      }
     }
   }
   st.lastTickDay = day;
@@ -1000,6 +1327,22 @@ function _wevView(ev, day) {
     managerName: ev.managerName || null, storeName: ev.storeName || null,
     reserveYuan: ev.reserveYuan || 0,
     endedDay: ev.endedDay || null, review: ev.review || null,
+    annual: !!ev.annual,
+    cities: _wevSanitizeCities(ev.cities),
+    cityText: _wevCityText(_wevSanitizeCities(ev.cities)),
+    causedBy: ev.causedBy || null,
+    chainDepth: _wevNum(ev.chainDepth) || 0,
+    chainText: ev.causedBy
+      ? '来龙去脉：这事是前阵子「' + ev.causedBy.title + '」牵出来的'
+        + (ev.causedBy.reason ? '——' + ev.causedBy.reason + '。' : '。')
+      : '',
+    chainOutlook: (function () {
+      var p = _wevChainPlanFor(ev);
+      if (!p || _wevPhase(ev, day) === '已过去') return '';
+      return p.guaranteed
+        ? '这件事闹得太凶，收尾之后多半还会牵出「' + p.toName + '」，早做打算。'
+        : '这件事收尾之后有可能牵出「' + p.toName + '」，应对得力能把这条线掐断。';
+    })(),
     choices: [],
   };
   if (view.phase !== '已过去' && !ev.choice && def.choices) {
@@ -1024,9 +1367,21 @@ function wevOverview() {
     .slice(-20).reverse()
     .map(function (ev) { return _wevView(_wevHealView(ev, day), day); });
   var ledger = (st && Array.isArray(st.ledger) ? st.ledger : []).slice(-20).reverse();
+  var pendingChains = (st && Array.isArray(st.pendingChains) ? st.pendingChains : [])
+    .filter(function (c) { return c && WEV_KINDS[c.toKind]; })
+    .map(function (c) {
+      return {
+        fromId: c.fromId, fromTitle: c.fromTitle, toKind: c.toKind,
+        toName: c.toName || WEV_KINDS[c.toKind].name, reason: c.reason || '',
+        dueDay: c.dueDay, dueDate: _wevDate(c.dueDay),
+        text: '「' + c.fromTitle + '」的余波还没散：' + (c.reason || '')
+          + '，预计 ' + _wevDate(c.dueDay) + ' 前后还会牵出「' + (c.toName || WEV_KINDS[c.toKind].name) + '」。',
+      };
+    });
   return {
     day: day, active: active, activeCount: active.length, history: history,
     factors: wevFactors(), loanPenalty: wevLoanPenalty(), ledger: ledger,
+    pendingChains: pendingChains, annualPlan: wevAnnualPlan(_wevYearOfDay(day), day),
   };
 }
 /* 只读视图用的浅补齐：复制一份补默认字段，不写回状态（查看不落键/不改档） */
@@ -1099,11 +1454,15 @@ function wevHome(B) {
   }
   ov.active.forEach(function (ev) {
     h += '<div class="miniCard glass"><h4>' + _wevEsc(ev.title)
+      + (ev.annual ? ' <span class="pill">今年的大事</span>' : '')
       + ' <span class="pill">' + _wevEsc(ev.phase) + '</span>'
       + ' <span class="pill">还剩约 ' + ev.daysLeft + ' 天</span></h4>'
       + '<div style="font-size:12.5px;line-height:1.7">' + _wevEsc(ev.detail) + '</div>'
+      + (ev.chainText ? '<div style="font-size:12.5px;line-height:1.7;margin-top:4px">' + _wevEsc(ev.chainText) + '</div>' : '')
+      + (ev.cityText ? '<div style="font-size:12.5px;line-height:1.7;margin-top:4px">' + _wevEsc(ev.cityText) + '</div>' : '')
       + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:4px">'
-      + _wevEsc(ev.impactText) + '</div>';
+      + _wevEsc(ev.impactText) + '</div>'
+      + (ev.chainOutlook ? '<div style="font-size:12.5px;color:var(--mut);line-height:1.7;margin-top:4px">' + _wevEsc(ev.chainOutlook) + '</div>' : '');
     if (ev.totalCostYuan > 0 || ev.totalGainYuan > 0 || ev.unpaidYuan > 0) {
       h += '<div style="font-size:12px;color:var(--mut);margin-top:4px">'
         + (ev.totalCostYuan > 0 ? '已经花了 ' + _wevMoney(ev.totalCostYuan) + '　' : '')
@@ -1130,6 +1489,13 @@ function wevHome(B) {
     }
     h += '</div>';
   });
+  if (ov.pendingChains && ov.pendingChains.length) {
+    h += '<div class="miniCard glass"><h4>余波还没散</h4>';
+    ov.pendingChains.forEach(function (c) {
+      h += '<div style="font-size:12.5px;line-height:1.7;margin-bottom:6px">' + _wevEsc(c.text) + '</div>';
+    });
+    h += '</div>';
+  }
   h += '<div class="miniCard glass"><h4>过去的事</h4>';
   if (!ov.history.length) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">'
@@ -1139,6 +1505,7 @@ function wevHome(B) {
       h += '<div style="font-size:12.5px;line-height:1.7;margin-bottom:6px"><b>'
         + _wevEsc(ev.title) + '</b> <span style="color:var(--mut)">'
         + _wevEsc(_wevDate(ev.endedDay || ev.endDay)) + ' 过去</span><br>'
+        + (ev.chainText ? _wevEsc(ev.chainText) + '<br>' : '')
         + _wevEsc(ev.review || '') + '</div>';
     });
   }
@@ -1165,9 +1532,13 @@ function wevRestore(saved) {
 try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.mut && !GAME.mut.worldEvents) {
-      GAME.mut.worldEvents = { respond: wevRespond, spawn: wevSpawn, tick: wevTick };
+      GAME.mut.worldEvents = { respond: wevRespond, spawn: wevSpawn, tick: wevTick, spawnAnnual: wevSpawnAnnual };
     }
-    if (GAME.sel && !GAME.sel.wevOverview) GAME.sel.wevOverview = wevOverview;
+    if (GAME.sel) {
+      if (!GAME.sel.wevOverview) GAME.sel.wevOverview = wevOverview;
+      if (!GAME.sel.wevAnnualPlan) GAME.sel.wevAnnualPlan = wevAnnualPlan;
+      if (!GAME.sel.wevChainOutlook) GAME.sel.wevChainOutlook = wevChainOutlook;
+    }
   }
 } catch (e) {}
 

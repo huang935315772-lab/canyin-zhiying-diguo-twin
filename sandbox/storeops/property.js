@@ -9,6 +9,12 @@
  *     分成点数、免租期、铺位位置都能谈；
  *   · 自己拿地盖商业地产：拿地、建设（分三笔付工程款，钱不够就停工等钱）、
  *     招商收租、空置风险、资产增值，盖好了也能抵押或整栋卖掉。
+ * v2.41 遗留收尾：
+ *   · 综合体合同到期前提醒续约，跟招商部谈保底涨幅、分成点数、免租期
+ *     与铺位位置（三轮，谈崩可接受对方价、搬走或撤店，押金/违约金真账）；
+ *     续约签了先记着，到期那天起按新条件交租，不提前涨。
+ *   · 自家门店可入驻自建地产免租金：门店省下租金、地产少收外部租金，
+ *     两边只记一遍（内部结算明示，不双计）；外部租户照常收租。
  *
  * 账怎么走：门店每天的租金照旧按 ¥120/㎡/月在日结里扣（那是开局口径，不动），
  * 本文件在日界把「实际该交的租金」与那笔的差额补进账——谈下来的优惠、免租期、
@@ -99,6 +105,23 @@ var PROPERTY_PARAMS = {
   },
   devPromoCost: 60000, devPromoOccAdd: 0.08, devPromoCooldownDays: 90,
   devSellFeePct: 0.02, devUnfinishedSellRatio: 0.8,  // 没盖完就卖：地价全回、已投工程款只回八成
+  /* v2.41 综合体续约：到期前半年内可谈，三轮。招商部开口保底涨幅按店面
+   * 人气定，分成另加 1–2 个点；底线约为开口四成半、分成加一半。
+   * 健康 ≥85 或续 5 年可免 1 个月保底（两样都有免 2 个月）。
+   * 主入口铺位：保住要评分 ≥4.2；新换到主入口交 3 万位置费；
+   * 主动让到侧边铺位，招商部在保底/分成上各让一截。
+   * 谈崩撤店：到期或谈崩后撤只扣清场费；合同没到期硬撤，另扣两个月保底。 */
+  mallRenewWindowDays: 180,
+  mallRenewAskBase: 0.07,
+  mallRenewShareAskStrong: 0.02, mallRenewShareAsk: 0.01,
+  mallRenewFreeHealth: 85, mallRenewTermYears: [3, 5],
+  mallRenewKeepMainRating: 4.2,
+  mallRenewSideBaseCut: 0.03, mallRenewSideShareCut: 0.005,
+  mallWithdrawFee: 20000, mallEarlyExitPenaltyMonths: 2,
+  /* v2.41 自家店入驻自建地产：免租金、免押金、免入场费，关门搬入 5 天；
+   * 楼越大带客越多。占的铺面若本可租给外人，地产就少收那份租金。 */
+  devHouseClosedDays: 5,
+  devTraffic: { S: 1.06, M: 1.12, L: 1.18 },
   logCap: 120,
 };
 
@@ -262,7 +285,7 @@ function propLeaseOf(storeOrId) {
       depositHeld: Math.round(area * P.baseRentPerSqm * P.depositMonths),
       signedDay: null, endDay: _propDefaultEndDay(store), termYears: null, escPct: 0,
       freeDaysLeft: 0, talk: null, mall: null, owned: null, relocatingUntil: null, dipUntil: null,
-      arrears: 0,
+      arrears: 0, mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
     };
   }
   var out = {
@@ -279,10 +302,17 @@ function propLeaseOf(storeOrId) {
     arrears: _propNum(p.arrears, 0),
     lastEscDay: (typeof p.lastEscDay === 'number') ? p.lastEscDay : null,
     expiryWarnedFor: (typeof p.expiryWarnedFor === 'number') ? p.expiryWarnedFor : null,
+    /* v2.41 新字段：旧档没有就给空，不回写、不改旧账 */
+    mallTalk: p.mallTalk || null,
+    mallRenewalPending: p.mallRenewalPending || null,
+    selfDev: p.selfDev || null,
+    withdrawnDay: (typeof p.withdrawnDay === 'number') ? p.withdrawnDay : null,
   };
   out.monthlyRent = out.mode === 'owned'
     ? Math.round(area * P.ownedMonthlyPerSqm)
-    : Math.round(area * out.rentPerSqm);
+    : (out.mode === 'selfDev' || out.mode === 'closed')
+      ? 0
+      : Math.round(area * out.rentPerSqm);
   return out;
 }
 function _propMaterialize(store) {
@@ -294,6 +324,7 @@ function _propMaterialize(store) {
       freeDaysLeft: 0, talk: null, mall: null, owned: null,
       relocatingUntil: null, dipUntil: null, arrears: 0,
       lastEscDay: null, expiryWarnedFor: null,
+      mallTalk: null, mallRenewalPending: null, selfDev: null, withdrawnDay: null,
     };
   }
   return store.property;
@@ -309,6 +340,8 @@ function propDailyRent(storeOrId, day) {
   var area = _propArea(store);
   var d = (typeof day === 'number') ? day : propDay();
   if (lease.relocatingUntil != null && d < lease.relocatingUntil) return 0; /* 搬家路上，两头都不交租 */
+  if (lease.mode === 'closed') return 0; /* 已撤店，不再交租（日推进也不补差额） */
+  if (lease.mode === 'selfDev') return 0; /* 自家店住自家楼，免租金 */
   if (lease.freeDaysLeft > 0 && lease.mode !== 'owned') return 0;
   if (lease.mode === 'owned') return Math.round(area * P.ownedMonthlyPerSqm / 30);
   var daily = area * lease.rentPerSqm / 30;
@@ -331,8 +364,10 @@ function propTrafficFactor(storeOrId, day) {
   var lease = propLeaseOf(store);
   var d = (typeof day === 'number') ? day : propDay();
   if (lease.relocatingUntil != null && d < lease.relocatingUntil) return 0;
+  if (lease.mode === 'closed') return 0;
   var f = 1;
   if (lease.mode === 'mall' && lease.mall) f *= _propNum(lease.mall.traffic, 1);
+  if (lease.mode === 'selfDev' && lease.selfDev) f *= _propNum(lease.selfDev.traffic, 1);
   if (lease.dipUntil != null && d < lease.dipUntil) f *= PROPERTY_PARAMS.moveDipFactor;
   return Math.round(f * 10000) / 10000;
 }
@@ -357,7 +392,9 @@ function propTalkStart(storeOrId) {
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
   var lease = propLeaseOf(store);
   if (lease.mode === 'owned') return { ok: false, reason: '这家店的铺子已经是自家的了，不用再跟房东谈租金。' };
-  if (lease.mode === 'mall') return { ok: false, reason: '这家店在综合体里，租金是保底加分成，续约时跟综合体招商部谈。' };
+  if (lease.mode === 'mall') return { ok: false, reason: '这家店在综合体里，续约跟综合体招商部谈保底、分成、免租和铺位。' };
+  if (lease.mode === 'selfDev') return { ok: false, reason: '这家店住在自家楼里，免租金，不用跟谁谈续租。' };
+  if (lease.mode === 'closed') return { ok: false, reason: '这家店已经撤了，铺子都退回去了。' };
   if (lease.relocatingUntil != null && day < lease.relocatingUntil) return { ok: false, reason: '这家店正在搬，搬完安顿下来再谈租金。' };
   var talk = lease.talk;
   if (talk && talk.status === 'talking' && day <= talk.expiresDay) {
@@ -472,6 +509,7 @@ function propSignPlan(storeOrId, opts) {
   var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day, termYears: termYears, escPct: escPct, agreedPct: agreedPct };
   if (lease.mode === 'owned') { plan.ok = false; plan.reason = '这家店的铺子已经是自家的了，不用签租约。'; return plan; }
   if (lease.mode === 'mall') { plan.ok = false; plan.reason = '这家店在综合体里，合同跟综合体招商部签，不走街铺租约。'; return plan; }
+  if (lease.mode === 'selfDev' || lease.mode === 'closed') { plan.ok = false; plan.reason = lease.mode === 'closed' ? '这家店已经撤了。' : '这家店住在自家楼里，免租金，不用签租约。'; return plan; }
   if (agreedPct == null) { plan.ok = false; plan.reason = '先跟房东把租金谈妥，再签合同。'; return plan; }
   plan.newRentPerSqm = _propR2(lease.rentPerSqm * (1 + agreedPct));
   plan.newMonthlyRent = Math.round(_propArea(store) * plan.newRentPerSqm);
@@ -538,6 +576,7 @@ function propRelocatePlan(storeOrId, area) {
   var areas = (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES[store.city]) ? PLAN_CITIES[store.city] : [];
   var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day, city: store.city, fromZone: store.zone || '', area: area || null, areas: areas.slice() };
   if (lease.mode === 'owned') { plan.ok = false; plan.reason = '这家店的铺子是自家的，搬走等于把房子空着；真要走先把物业卖掉。'; return plan; }
+  if (lease.mode === 'closed') { plan.ok = false; plan.reason = '这家店已经撤了，没得搬。'; return plan; }
   if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
   if (store.status === '装修中' || store.designProject) { plan.ok = false; plan.reason = '这家店正在施工，先等完工重新开业再谈搬家。'; return plan; }
   if (!area || areas.indexOf(area) < 0) { plan.ok = false; plan.reason = '先挑一个要搬去的商圈（' + (areas.join('、') || '暂无候选') + '）。'; return plan; }
@@ -570,9 +609,13 @@ function propRelocate(storeOrId, area) {
     return { ok: false, reason: '搬家钱没能付出去，先没搬。', plan: plan };
   }
   if (plan.oldDepositBack > 0) _propEarn(plan.oldDepositBack, (store.name || '门店') + '旧铺押金退回', 'misc', { type: 'store', id: store.id });
+  _propClearSelfTenant(store); /* 从自家楼搬出：铺面腾出来可再租给外人 */
   var p = _propMaterialize(store);
   p.mode = 'lease';
   p.mall = null;
+  p.mallTalk = null;
+  p.mallRenewalPending = null;
+  p.selfDev = null;
   p.rentPerSqm = plan.newRentPerSqm;
   p.depositHeld = plan.newDeposit;
   p.signedDay = day;
@@ -624,6 +667,7 @@ function propBuyPlan(storeOrId, opts) {
   var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day, mortgage: useMortgage };
   if (lease.mode === 'owned') { plan.ok = false; plan.reason = '这家店的铺子已经是自家的了。'; return plan; }
   if (lease.mode === 'mall') { plan.ok = false; plan.reason = '综合体里的铺位不单独卖，想买物业先搬回街铺。'; return plan; }
+  if (lease.mode === 'selfDev' || lease.mode === 'closed') { plan.ok = false; plan.reason = lease.mode === 'closed' ? '这家店已经撤了。' : '这家店住在自家楼里，楼本来就是自家的。'; return plan; }
   if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再谈买铺子。'; return plan; }
   plan.monthlyRent = lease.monthlyRent;
   plan.price = Math.round(lease.monthlyRent * 12 * P.buyYearsRent);
@@ -890,7 +934,8 @@ function propMallEnterPlan(storeOrId, mallKey) {
   var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day, offer: offer };
   if (!offer) { plan.ok = false; plan.reason = '没找到这家综合体。'; return plan; }
   if (lease.mode === 'owned') { plan.ok = false; plan.reason = '这家店的铺子是自家的，进综合体等于把自家房子空着；真要走先把物业卖掉。'; return plan; }
-  if (lease.mode === 'mall') { plan.ok = false; plan.reason = '这家店已经在' + (lease.mall ? lease.mall.name : '综合体') + '里了，先在那儿站稳。'; return plan; }
+  if (lease.mode === 'mall') { plan.ok = false; plan.reason = '这家店已经在' + (lease.mall ? lease.mall.name : '综合体') + '里了，先在那儿站稳；续约到期前跟招商部谈。'; return plan; }
+  if (lease.mode === 'closed') { plan.ok = false; plan.reason = '这家店已经撤了。'; return plan; }
   if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
   if (store.status === '装修中' || store.designProject) { plan.ok = false; plan.reason = '这家店正在施工，先等完工重新开业。'; return plan; }
   plan.entryFee = offer.entryFee;
@@ -917,11 +962,16 @@ function propMallEnter(storeOrId, mallKey) {
     return { ok: false, reason: '入场费没能付出去，先没进。', plan: plan };
   }
   if (plan.oldDepositBack > 0) _propEarn(plan.oldDepositBack, (store.name || '门店') + '旧铺押金退回', 'misc', { type: 'store', id: store.id });
+  _propClearSelfTenant(store);
   var p = _propMaterialize(store);
   p.mode = 'mall';
+  p.selfDev = null;
+  p.mallTalk = null;
+  p.mallRenewalPending = null;
   p.mall = {
     key: offer.id, name: offer.name, basePerSqm: offer.basePerSqm,
     sharePct: offer.sharePct, traffic: offer.traffic, entryFee: offer.entryFee,
+    positionUp: !!offer.positionUp,
   };
   p.rentPerSqm = offer.basePerSqm;
   p.depositHeld = plan.deposit;
@@ -948,6 +998,451 @@ function propMallEnter(storeOrId, mallKey) {
   return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
 }
 
+/* ================= v2.41 综合体续约谈判 / 谈崩撤店 =================
+ * 合同到期前半年内可跟招商部谈：保底租金涨多少、分成加几个点、
+ * 免几个月保底、铺位留主入口还是让到侧边、续几年。三轮谈不拢算谈崩：
+ * 接受招商部的价、搬去街铺、或撤店（押金扣清场费后退回）。
+ * 签了续约先记着，旧合同到期次日才按新条件交租，不提前涨。 */
+function _propMallPositionUp(lease) {
+  if (!lease || !lease.mall) return false;
+  if (typeof lease.mall.positionUp === 'boolean') return lease.mall.positionUp;
+  /* 旧档没记铺位：来客比这家综合体寻常铺位高一截，就是主入口铺位 */
+  var def = null;
+  PROPERTY_PARAMS.malls.forEach(function (m) { if (m.key === lease.mall.key) def = m; });
+  return !!(def && _propNum(lease.mall.traffic, 1) > def.traffic + 0.01);
+}
+function _propMallBaseTraffic(lease) {
+  var t = _propNum(lease && lease.mall && lease.mall.traffic, 1);
+  return Math.round((t - (_propMallPositionUp(lease) ? PROPERTY_PARAMS.mallPositionTrafficAdd : 0)) * 100) / 100;
+}
+function _propMallRenewFreeMax(store, termYears) {
+  var P = PROPERTY_PARAMS;
+  return (_propNum(store.health, 0) >= P.mallRenewFreeHealth ? 1 : 0) + (termYears >= 5 ? 1 : 0);
+}
+function _propMallTermsText(terms) {
+  var pos = terms.position === 'main' ? '换到主入口铺位'
+    : terms.position === 'side' ? '让到侧边铺位' : '铺位不动';
+  return '保底租金' + _propPctText(terms.basePct) + '、分成' +
+    (terms.shareDelta > 0 ? '加 ' + Math.round(terms.shareDelta * 1000) / 10 + ' 个点'
+      : terms.shareDelta < 0 ? '降 ' + Math.abs(Math.round(terms.shareDelta * 1000) / 10) + ' 个点' : '不变') +
+    '、免 ' + terms.freeMonths + ' 个月保底、' + pos + '、续 ' + terms.termYears + ' 年';
+}
+function propMallRenewStart(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  var lease = propLeaseOf(store);
+  if (lease.mode !== 'mall') return { ok: false, reason: '这家店不在综合体里，续约谈判是跟综合体招商部谈的。' };
+  if (lease.relocatingUntil != null && day < lease.relocatingUntil) return { ok: false, reason: '这家店正在搬入，搬完安顿下来再谈续约。' };
+  if (lease.mallRenewalPending) {
+    return { ok: false, reason: '续约已经签了，' + _propDate(lease.mallRenewalPending.effectiveDay) + '起按新条件交租，不用再谈。' };
+  }
+  var talk = lease.mallTalk;
+  if (talk && talk.status === 'talking' && day <= talk.expiresDay) {
+    return { ok: true, talk: talk, resumed: true, note: '招商部上次开口：' + _propMallTermsText(talk.counter) + '，谈到第 ' + (talk.rounds + 1) + ' 轮了。' };
+  }
+  if (talk && talk.status === 'broken' && day < talk.cooldownUntil) {
+    return { ok: false, reason: '上次跟招商部谈崩了，' + _propDate(talk.cooldownUntil) + '之后再谈；等不及就接受他们的价，或者搬走、撤店。', talk: talk };
+  }
+  if (lease.endDay != null && lease.endDay - day > P.mallRenewWindowDays) {
+    return { ok: false, reason: '合同' + _propDate(lease.endDay) + '才到期，还剩 ' + (lease.endDay - day) + ' 天，招商部说提前半年再谈续约。' };
+  }
+  var p = _propMaterialize(store);
+  var rating = _propNum(store.rating, 4.3);
+  var wobble = (_propHash01('mall-renew-' + store.id + '-' + Math.floor(day / 180)) - 0.5) * 0.02;
+  var askBase = Math.round(_propClamp(P.mallRenewAskBase + (rating - 4.3) * P.askRatingK + wobble, 0.03, 0.15) * 1000) / 1000;
+  var askShare = rating >= 4.5 ? P.mallRenewShareAskStrong : P.mallRenewShareAsk;
+  var floorBase = _propFloorPct(store, askBase);
+  var counter = { basePct: askBase, shareDelta: askShare, freeMonths: 0, position: 'keep', termYears: 3 };
+  p.mallTalk = {
+    status: 'talking', askBasePct: askBase, floorBasePct: floorBase,
+    askShareDelta: askShare, floorShareDelta: askShare / 2,
+    positionUpNow: _propMallPositionUp(lease),
+    counter: counter, rounds: 0, startedDay: day, expiresDay: day + P.talkExpireDays,
+    agreed: null, cooldownUntil: null, history: [],
+  };
+  var note = (lease.mall.name || '综合体') + '招商部开口了：续约' + _propMallTermsText(counter) +
+    '。合同' + _propDate(lease.endDay) + '到期，谈不拢可以搬走或撤店。';
+  _propLog('mallRenewStart', store, note);
+  _propEmit('propMallRenewStart', store);
+  return { ok: true, talk: p.mallTalk, note: note };
+}
+/* 还一轮价：offer = {basePct, shareDelta, freeMonths, position, termYears}。
+ * 够到招商部底线就谈成；不够他们往下让一截；三轮谈不拢算谈崩。 */
+function propMallRenewOffer(storeOrId, offer) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  offer = offer || {};
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  var lease = propLeaseOf(store);
+  var talk = lease.mallTalk;
+  if (!talk || talk.status !== 'talking') return { ok: false, reason: '还没跟招商部谈起来，先约他们谈续约。' };
+  if (day > talk.expiresDay) {
+    _propMaterialize(store).mallTalk = null;
+    return { ok: false, reason: '这轮谈判拖太久，招商部不认账了，重新约他们谈吧。' };
+  }
+  var terms = {
+    basePct: Math.round(_propClamp(_propNum(offer.basePct, 0), -0.1, 0.3) * 1000) / 1000,
+    shareDelta: Math.round(_propClamp(_propNum(offer.shareDelta, 0), -0.05, 0.1) * 1000) / 1000,
+    freeMonths: Math.max(0, Math.min(3, Math.floor(_propNum(offer.freeMonths, 0)))),
+    position: ['keep', 'main', 'side'].indexOf(offer.position) >= 0 ? offer.position : 'keep',
+    termYears: P.mallRenewTermYears.indexOf(offer.termYears) >= 0 ? offer.termYears : 3,
+  };
+  var p = _propMaterialize(store);
+  talk = p.mallTalk;
+  talk.rounds++;
+  talk.history.push({ day: day, offer: terms });
+  var givingUpMain = talk.positionUpNow && terms.position === 'side';
+  var floorBase = talk.floorBasePct - (givingUpMain ? P.mallRenewSideBaseCut : 0);
+  var floorShare = talk.floorShareDelta - (givingUpMain ? P.mallRenewSideShareCut : 0);
+  var freeMax = _propMallRenewFreeMax(store, terms.termYears);
+  var keepMainBlocked = talk.positionUpNow && terms.position !== 'side' &&
+    _propNum(store.rating, 0) < P.mallRenewKeepMainRating;
+  var okBase = terms.basePct >= floorBase;
+  var okShare = terms.shareDelta >= floorShare;
+  var okFree = terms.freeMonths <= freeMax;
+  if (okBase && okShare && okFree && !keepMainBlocked) {
+    talk.status = 'agreed';
+    talk.agreed = terms;
+    var note = '谈成了：' + (store.name || '这家店') + '在' + (lease.mall.name || '综合体') +
+      '续约，' + _propMallTermsText(terms) + '。把押金差额补齐就能签，旧合同到期后按新条件交租。';
+    _propLog('mallRenewAgreed', store, note);
+    _propFeed(note);
+    _propEmit('propMallRenewAgreed', store);
+    return { ok: true, agreed: true, talk: talk, agreedTerms: terms, note: note };
+  }
+  if (talk.rounds >= P.talkMaxRounds) {
+    talk.status = 'broken';
+    talk.counter = { basePct: talk.askBasePct, shareDelta: talk.askShareDelta, freeMonths: 0, position: 'keep', termYears: terms.termYears };
+    talk.cooldownUntil = day + P.talkCooldownDays;
+    var note2 = '谈崩了：' + (lease.mall.name || '综合体') + '招商部咬死' + _propMallTermsText(talk.counter) +
+      '。要么接受他们的价，要么搬去街铺，要么撤店，要么等 ' + P.talkCooldownDays + ' 天再谈。';
+    _propLog('mallRenewBroken', store, note2);
+    _propFeed(note2);
+    _propEmit('propMallRenewBroken', store);
+    return { ok: true, agreed: false, broken: true, talk: talk, note: note2 };
+  }
+  var counter = {
+    basePct: okBase ? terms.basePct
+      : Math.round((floorBase + (talk.counter.basePct - floorBase) * 0.45) * 1000) / 1000,
+    shareDelta: okShare ? terms.shareDelta
+      : Math.round((floorShare + (talk.counter.shareDelta - floorShare) * 0.45) * 1000) / 1000,
+    freeMonths: okFree ? terms.freeMonths : freeMax,
+    position: keepMainBlocked ? 'side' : terms.position,
+    termYears: terms.termYears,
+  };
+  talk.counter = counter;
+  var why = keepMainBlocked
+    ? '主入口铺位抢手，招商部说这家店招牌还不够硬，要么让到侧边铺位，要么保底多涨些。'
+    : '招商部让了一步。';
+  var note3 = why + '他们说：' + _propMallTermsText(counter) + '就能签。还能再还 ' +
+    (P.talkMaxRounds - talk.rounds) + ' 轮。';
+  _propLog('mallRenewCounter', store, note3);
+  _propEmit('propMallRenewCounter', store);
+  return { ok: true, agreed: false, broken: false, talk: talk, counter: counter, note: note3 };
+}
+function propMallRenewAccept(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  var lease = propLeaseOf(store);
+  var talk = lease.mallTalk;
+  if (!talk || (talk.status !== 'talking' && talk.status !== 'broken')) {
+    return { ok: false, reason: '招商部还没报价，先约他们谈续约。' };
+  }
+  var p = _propMaterialize(store);
+  p.mallTalk.status = 'agreed';
+  p.mallTalk.agreed = p.mallTalk.counter;
+  var note = '接受招商部的价：' + (store.name || '这家店') + '续约' + _propMallTermsText(p.mallTalk.agreed) + '，补齐押金就能签。';
+  _propLog('mallRenewAccept', store, note);
+  _propEmit('propMallRenewAccept', store);
+  return { ok: true, agreed: true, talk: p.mallTalk, agreedTerms: p.mallTalk.agreed, note: note };
+}
+function propMallRenewSignPlan(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店。', day: day };
+  var lease = propLeaseOf(store);
+  var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day };
+  if (lease.mode !== 'mall') { plan.ok = false; plan.reason = '这家店不在综合体里。'; return plan; }
+  var terms = lease.mallTalk && lease.mallTalk.status === 'agreed' ? lease.mallTalk.agreed : null;
+  if (!terms) { plan.ok = false; plan.reason = '先跟招商部把续约条件谈妥，再签。'; return plan; }
+  plan.terms = terms;
+  plan.newBasePerSqm = _propR2(lease.rentPerSqm * (1 + terms.basePct));
+  plan.newBaseMonthly = Math.round(_propArea(store) * plan.newBasePerSqm);
+  plan.oldBaseMonthly = lease.monthlyRent;
+  plan.newSharePct = Math.round(_propClamp(_propNum(lease.mall.sharePct, 0) + terms.shareDelta, 0.03, 0.25) * 1000) / 1000;
+  var upNow = _propMallPositionUp(lease);
+  plan.positionUpAfter = terms.position === 'main' ? true : terms.position === 'side' ? false : upNow;
+  plan.positionFee = (plan.positionUpAfter && !upNow) ? P.mallPositionFeeAdd : 0;
+  plan.newTraffic = Math.round((_propMallBaseTraffic(lease) +
+    (plan.positionUpAfter ? P.mallPositionTrafficAdd : 0)) * 100) / 100;
+  plan.depositDue = Math.round(plan.newBaseMonthly * P.mallDepositMonths);
+  plan.depositHeld = lease.depositHeld;
+  plan.depositTopUp = Math.max(0, plan.depositDue - lease.depositHeld);
+  plan.depositBack = Math.max(0, lease.depositHeld - plan.depositDue);
+  plan.freeMonths = terms.freeMonths;
+  plan.freeDays = terms.freeMonths * 30;
+  plan.freeValue = Math.round(plan.newBaseMonthly * terms.freeMonths);
+  plan.effectiveDay = (lease.endDay != null && lease.endDay >= day) ? lease.endDay + 1 : day;
+  plan.newEndDay = Math.max(lease.endDay || day, day) + terms.termYears * 365;
+  plan.cash = _propCash();
+  plan.cashNeeded = plan.depositTopUp + plan.positionFee - plan.depositBack;
+  plan.cashAfter = plan.cash - plan.cashNeeded;
+  if (plan.cash < plan.depositTopUp + plan.positionFee) {
+    plan.ok = false;
+    plan.reason = '签续约要先付 ' + _propMoney(plan.depositTopUp + plan.positionFee) +
+      '（补押金' + (plan.positionFee ? '加主入口位置费' : '') + '），账上现金只有 ' + _propMoney(plan.cash) + '。';
+  }
+  return plan;
+}
+function _propApplyMallRenewal(store, pending, day) {
+  var p = _propMaterialize(store);
+  p.mode = 'mall';
+  p.rentPerSqm = pending.newBasePerSqm;
+  if (p.mall) {
+    p.mall.basePerSqm = pending.newBasePerSqm;
+    p.mall.sharePct = pending.newSharePct;
+    p.mall.traffic = pending.newTraffic;
+    p.mall.positionUp = pending.positionUpAfter;
+  }
+  p.freeDaysLeft = Math.max(0, Math.floor(_propNum(p.freeDaysLeft, 0))) + pending.freeDays;
+  p.signedDay = pending.effectiveDay;
+  p.termYears = pending.termYears;
+  p.escPct = PROPERTY_PARAMS.mallEscPct;
+  p.endDay = pending.newEndDay;
+  p.lastEscDay = pending.effectiveDay;
+  p.expiryWarnedFor = null;
+  p.mallRenewalPending = null;
+  p.mallTalk = null;
+  store.lease = _propISODate(pending.newEndDay) + ' 到期';
+  var note = (store.name || '这家店') + '在' + (p.mall ? p.mall.name : '综合体') +
+    '的续约生效了：保底 ' + _propMoney(Math.round(_propArea(store) * pending.newBasePerSqm)) +
+    '/月、分成 ' + Math.round(pending.newSharePct * 1000) / 10 + '%' +
+    (pending.freeDays ? '，先免 ' + Math.round(pending.freeDays / 30) + ' 个月保底' : '') +
+    '，合同到' + _propDate(pending.newEndDay) + '。';
+  _propLog('mallRenewEffective', store, note);
+  _propFeed(note);
+  _propEmit('propMallRenewEffective', store);
+  return note;
+}
+function propMallRenewSign(storeOrId) {
+  var plan = propMallRenewSignPlan(storeOrId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _propResolveStore(storeOrId);
+  var day = plan.day;
+  var upfront = plan.depositTopUp + plan.positionFee;
+  if (upfront > 0 && !_propSpend(upfront, (store.name || '门店') + '综合体续约补押金' +
+      (plan.positionFee ? '+主入口位置费' : ''), 'misc', { type: 'store', id: store.id })) {
+    return { ok: false, reason: '押金没能付出去，续约先没签。', plan: plan };
+  }
+  if (plan.depositBack > 0) _propEarn(plan.depositBack, (store.name || '门店') + '综合体续约退押金差额', 'misc', { type: 'store', id: store.id });
+  var p = _propMaterialize(store);
+  p.depositHeld = plan.depositDue;
+  var pending = {
+    effectiveDay: plan.effectiveDay, newEndDay: plan.newEndDay, termYears: plan.terms.termYears,
+    newBasePerSqm: plan.newBasePerSqm, newSharePct: plan.newSharePct,
+    newTraffic: plan.newTraffic, positionUpAfter: plan.positionUpAfter,
+    freeDays: plan.freeDays, signedDay: day,
+  };
+  p.mallTalk = null;
+  var note;
+  if (plan.effectiveDay <= day) {
+    note = _propApplyMallRenewal(store, pending, day);
+  } else {
+    p.mallRenewalPending = pending;
+    note = (store.name || '这家店') + '续约签了：' + _propMallTermsText(plan.terms) +
+      '。押金已补齐到 ' + _propMoney(plan.depositDue) + '，旧合同到期前照旧交租，' +
+      _propDate(plan.effectiveDay) + '起按新条件交，合同延到' + _propDate(plan.newEndDay) + '。';
+    _propLog('mallRenewSign', store, note);
+    _propFeed(note);
+    _propEmit('propMallRenewSign', store);
+  }
+  return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
+}
+/* 谈崩或到期撤店：押金扣清场费退回；合同没到期又没谈崩硬撤，另扣两个月保底 */
+function propMallWithdrawPlan(storeOrId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店。', day: day };
+  var lease = propLeaseOf(store);
+  var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day };
+  if (lease.mode !== 'mall') { plan.ok = false; plan.reason = '这家店不在综合体里，撤店是退综合体铺位时办的。'; return plan; }
+  if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬入，搬完再说。'; return plan; }
+  var broken = !!(lease.mallTalk && lease.mallTalk.status === 'broken');
+  var expired = lease.endDay != null && day > lease.endDay;
+  plan.broken = broken;
+  plan.expired = expired;
+  plan.depositHeld = lease.depositHeld;
+  plan.clearFee = P.mallWithdrawFee;
+  plan.penalty = (!expired && !broken || lease.mallRenewalPending)
+    ? Math.round(lease.monthlyRent * P.mallEarlyExitPenaltyMonths) : 0;
+  plan.netBack = plan.depositHeld - plan.clearFee - plan.penalty;
+  plan.cash = _propCash();
+  plan.cashAfter = plan.cash + plan.netBack;
+  if (plan.netBack < 0 && plan.cash < -plan.netBack) {
+    plan.ok = false;
+    plan.reason = '撤店要倒贴 ' + _propMoney(-plan.netBack) + '（清场费' +
+      (plan.penalty ? '加提前退租的两个月保底' : '') + '扣完押金还不够），账上现金不够。';
+  }
+  return plan;
+}
+function propMallWithdraw(storeOrId) {
+  var plan = propMallWithdrawPlan(storeOrId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _propResolveStore(storeOrId);
+  var mallName = (propLeaseOf(store).mall || {}).name || '综合体';
+  if (plan.netBack >= 0) {
+    if (plan.netBack > 0) _propEarn(plan.netBack, (store.name || '门店') + '撤出' + mallName + '押金退回（扣清场费' +
+      (plan.penalty ? '与提前退租保底' : '') + '）', 'misc', { type: 'store', id: store.id });
+  } else if (!_propSpend(-plan.netBack, (store.name || '门店') + '撤出' + mallName + '倒贴（清场费' +
+      (plan.penalty ? '+提前退租保底' : '') + '）', 'misc', { type: 'store', id: store.id })) {
+    return { ok: false, reason: '这笔钱付不出去，先没撤。', plan: plan };
+  }
+  var p = _propMaterialize(store);
+  p.mode = 'closed';
+  p.mall = null;
+  p.mallTalk = null;
+  p.mallRenewalPending = null;
+  p.selfDev = null;
+  p.depositHeld = 0;
+  p.freeDaysLeft = 0;
+  p.escPct = 0;
+  p.withdrawnDay = plan.day;
+  store.status = '已关店';
+  store.lease = '已撤店';
+  var note = (store.name || '这家店') + '撤出' + mallName + '了：押金 ' + _propMoney(plan.depositHeld) +
+    ' 扣清场费 ' + _propMoney(plan.clearFee) +
+    (plan.penalty ? '、提前退租两个月保底 ' + _propMoney(plan.penalty) : '') +
+    '，' + (plan.netBack >= 0 ? '退回 ' + _propMoney(plan.netBack) : '倒贴 ' + _propMoney(-plan.netBack)) +
+    '。这家店关了，不再交租。';
+  _propLog('mallWithdraw', store, note);
+  _propFeed(note);
+  _propEmit('propMallWithdraw', store);
+  return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
+}
+
+/* ================= v2.41 自家店入驻自建地产：免租金，不双计 =================
+ * 门店住进自家楼：不交租金、不交押金、不交入场费，只付搬家钱。
+ * 账只记一遍：门店这边省下原来要交的租金（日推进退回日结扣的那笔），
+ * 地产那边少收这块铺面本可租给外人的租金（外部收租按剩余面积算）。
+ * 内部不走现金——左手倒右手不算收入。 */
+function _propSelfTenants(proj) {
+  return (proj && Array.isArray(proj.selfTenants)) ? proj.selfTenants : [];
+}
+function _propSelfArea(proj) {
+  return _propSelfTenants(proj).reduce(function (n, t) { return n + Math.max(0, _propNum(t && t.area, 0)); }, 0);
+}
+function _propClearSelfTenant(store) {
+  if (!store) return;
+  var st = _propPeekState();
+  if (!st || !Array.isArray(st.projects)) return;
+  st.projects.forEach(function (proj) {
+    if (proj && Array.isArray(proj.selfTenants)) {
+      proj.selfTenants = proj.selfTenants.filter(function (t) {
+        return !(t && String(t.storeId) === String(store.id));
+      });
+    }
+  });
+}
+function propDevHousePlan(storeOrId, projectId) {
+  var store = _propResolveStore(storeOrId);
+  var P = PROPERTY_PARAMS, day = propDay();
+  if (!store) return { ok: false, reason: '没找到这家店。', day: day };
+  var lease = propLeaseOf(store);
+  var proj = _propProjectById(projectId);
+  var plan = { ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day, projectId: projectId };
+  if (!proj) { plan.ok = false; plan.reason = '没找到这处自建地产。'; return plan; }
+  plan.projectName = proj.name;
+  if (lease.mode === 'owned') { plan.ok = false; plan.reason = '这家店的铺子是自家的，搬进自家楼等于把铺子空着；真要走先把物业卖掉。'; return plan; }
+  if (lease.mode === 'selfDev') { plan.ok = false; plan.reason = '这家店已经住在自家楼里免租金了。'; return plan; }
+  if (lease.mode === 'closed') { plan.ok = false; plan.reason = '这家店已经撤了。'; return plan; }
+  if (lease.relocatingUntil != null && day < lease.relocatingUntil) { plan.ok = false; plan.reason = '这家店正在搬，搬完再说。'; return plan; }
+  if (store.status === '装修中' || store.designProject) { plan.ok = false; plan.reason = '这家店正在施工，先等完工重新开业。'; return plan; }
+  if (proj.status !== '招商收租') { plan.ok = false; plan.reason = proj.name + '还没建成收租，建成了自家店才能搬进去。'; return plan; }
+  if (proj.city !== store.city) { plan.ok = false; plan.reason = proj.name + '在' + proj.city + '，这家店在' + store.city + '，搬过去等于换城市开店，先在同城盖楼。'; return plan; }
+  var area = _propArea(store);
+  var selfArea = _propSelfArea(proj);
+  plan.storeArea = area;
+  plan.leasableArea = proj.leasableArea || proj.area;
+  plan.selfAreaBefore = selfArea;
+  plan.freeArea = plan.leasableArea - selfArea;
+  if (area > plan.freeArea) {
+    plan.ok = false;
+    plan.reason = proj.name + '可出租 ' + plan.leasableArea + '㎡，自家店已经占了 ' + selfArea +
+      '㎡，剩下 ' + plan.freeArea + '㎡ 放不下这家 ' + area + '㎡ 的店。';
+    return plan;
+  }
+  plan.marketRentMonthly = Math.round(area * P.devRentPerSqm);
+  plan.externalNetBefore = _propProjectMonthlyNet(proj, proj.occupancy);
+  plan.externalNetAfter = _propProjectMonthlyNetWith(proj, proj.occupancy, selfArea + area);
+  plan.forgoneNetMonthly = Math.max(0, plan.externalNetBefore - plan.externalNetAfter);
+  plan.savedRentMonthly = lease.mode === 'mall'
+    ? lease.monthlyRent + Math.round(Math.max(0, _propNum(store.revenue, 0)) * _propNum(lease.mall && lease.mall.sharePct, 0) * 30)
+    : lease.monthlyRent;
+  plan.moveFee = P.moveFee;
+  plan.depositBack = lease.depositHeld;
+  plan.netCash = plan.moveFee - plan.depositBack;
+  plan.closedDays = P.devHouseClosedDays;
+  plan.reopenDay = day + P.devHouseClosedDays;
+  plan.traffic = P.devTraffic[proj.scaleKey] || 1.06;
+  plan.cash = _propCash();
+  plan.cashAfter = plan.cash - plan.netCash;
+  if (plan.cash < plan.moveFee) {
+    plan.ok = false;
+    plan.reason = '搬进自家楼要先付搬运装修 ' + _propMoney(plan.moveFee) +
+      '，账上现金只有 ' + _propMoney(plan.cash) + '，旧押金要搬完才退。';
+  }
+  return plan;
+}
+function propDevHouseStore(storeOrId, projectId) {
+  var plan = propDevHousePlan(storeOrId, projectId);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _propResolveStore(storeOrId);
+  var proj = _propProjectById(projectId);
+  var day = plan.day;
+  if (!_propSpend(plan.moveFee, (store.name || '门店') + '搬入自家楼' + proj.name + '（搬运装修）', 'capex', { type: 'store', id: store.id })) {
+    return { ok: false, reason: '搬家钱没能付出去，先没搬。', plan: plan };
+  }
+  if (plan.depositBack > 0) _propEarn(plan.depositBack, (store.name || '门店') + '旧铺押金退回（搬入自家楼）', 'misc', { type: 'store', id: store.id });
+  if (!Array.isArray(proj.selfTenants)) proj.selfTenants = [];
+  proj.selfTenants.push({
+    storeId: store.id, storeName: store.name || '', area: plan.storeArea,
+    sinceDay: day, marketRentMonthly: plan.marketRentMonthly,
+  });
+  var p = _propMaterialize(store);
+  p.mode = 'selfDev';
+  p.selfDev = {
+    projectId: proj.id, projectName: proj.name, traffic: plan.traffic,
+    sinceDay: day, marketRentMonthly: plan.marketRentMonthly,
+  };
+  p.mall = null;
+  p.mallTalk = null;
+  p.mallRenewalPending = null;
+  p.talk = null;
+  p.rentPerSqm = 0;
+  p.depositHeld = 0;
+  p.signedDay = day;
+  p.termYears = null;
+  p.escPct = 0;
+  p.endDay = null;
+  p.lastEscDay = null;
+  p.expiryWarnedFor = null;
+  p.freeDaysLeft = 0;
+  p.relocatingUntil = plan.reopenDay;
+  p.dipUntil = null;
+  store.zone = proj.zoneName || proj.name;
+  store.status = '装修中';
+  store.lease = '自家楼里 · 免租金';
+  var note = (store.name || '这家店') + '搬进自家楼' + proj.name + '了：免租金、免押金，关门搬入 ' +
+    plan.closedDays + ' 天。门店每月省下约 ' + _propMoney(plan.savedRentMonthly) + ' 租金；' +
+    '这块铺面若租给外人每月约 ' + _propMoney(plan.marketRentMonthly) + '，地产每月少收约 ' +
+    _propMoney(plan.forgoneNetMonthly) + '（扣运营成本后）。自家左手倒右手不算收入，两边只记一遍。';
+  _propLog('devHouseStore', store, note);
+  _propFeed(note);
+  _propEmit('propDevHouseStore', store);
+  return { ok: true, plan: plan, lease: propLeaseOf(store), note: note };
+}
+
 /* ================= 自建商业地产：拿地 / 建设 / 招商收租 / 空置 ================= */
 function _propProjectById(id) {
   var st = _propPeekState();
@@ -955,10 +1450,17 @@ function _propProjectById(id) {
   for (var i = 0; i < st.projects.length; i++) if (st.projects[i] && String(st.projects[i].id) === String(id)) return st.projects[i];
   return null;
 }
-function _propProjectMonthlyNet(proj, occupancy) {
+/* 外部租户净收租：自家店占的铺面不收租，外部能租的面积相应变少。
+ * 没有自家店时与旧口径逐分一致（selfArea=0）。 */
+function _propProjectMonthlyNetWith(proj, occupancy, selfArea) {
   var P = PROPERTY_PARAMS;
-  var gross = proj.area * P.devRentPerSqm * occupancy;
+  var leasable = proj.leasableArea || proj.area;
+  var externalArea = Math.max(0, Math.min(leasable * occupancy, leasable - Math.max(0, selfArea || 0)));
+  var gross = externalArea * P.devRentPerSqm;
   return Math.round(gross * (1 - P.devOpexRatio));
+}
+function _propProjectMonthlyNet(proj, occupancy) {
+  return _propProjectMonthlyNetWith(proj, occupancy, _propSelfArea(proj));
 }
 function _propProjectValue(proj, day) {
   var P = PROPERTY_PARAMS;
@@ -1004,8 +1506,8 @@ function propDevStart(city, area, scaleKey) {
     return { ok: false, reason: '拿地钱没能付出去，地先没拿。', plan: plan };
   }
   var proj = {
-    id: 'dev-' + (++st.seq), name: name, city: city, area: area, scaleKey: plan.scaleKey,
-    leasableArea: plan.leasableArea, area: plan.leasableArea,
+    id: 'dev-' + (++st.seq), name: name, city: city, zoneName: area, scaleKey: plan.scaleKey,
+    leasableArea: plan.leasableArea, area: plan.leasableArea, selfTenants: [],
     landCost: plan.landCost, buildCost: plan.buildCost, buildPaid: Math.round(plan.buildCost * P.devInstallments[0]),
     installmentIdx: 1, status: '建设中', paused: false,
     startDay: day, buildDays: plan.buildDays, progressDays: 0, doneDay: null,
@@ -1028,14 +1530,16 @@ function propDevPromo(projectId) {
   var P = PROPERTY_PARAMS, day = propDay();
   if (!proj) return { ok: false, reason: '没找到这个地产项目。' };
   if (proj.status !== '招商收租') return { ok: false, reason: '这个项目还没建成，招商推广等开业再说。' };
-  if (proj.occupancy >= proj.occCap) return { ok: false, reason: '这栋楼已经租到这个商圈的上限了，再推广也招不来更多租户。' };
+  var leasable = proj.leasableArea || proj.area;
+  var extCap = Math.min(proj.occCap, leasable > 0 ? Math.max(0, 1 - _propSelfArea(proj) / leasable) : proj.occCap);
+  if (proj.occupancy >= extCap) return { ok: false, reason: '这栋楼能租给外人的铺面已经租满了（自家店占的除外），再推广也招不来更多租户。' };
   if (proj.lastPromoDay != null && day - proj.lastPromoDay < P.devPromoCooldownDays) {
     return { ok: false, reason: '上次招商推广才过 ' + (day - proj.lastPromoDay) + ' 天，过 ' + P.devPromoCooldownDays + ' 天再推下一轮。' };
   }
   if (!_propSpend(P.devPromoCost, proj.name + '招商推广', 'misc', { type: 'property', id: proj.id })) {
     return { ok: false, reason: '招商推广要 ' + _propMoney(P.devPromoCost) + '，账上现金不够。' };
   }
-  proj.occupancy = Math.min(proj.occCap, Math.round((proj.occupancy + P.devPromoOccAdd) * 1000) / 1000);
+  proj.occupancy = Math.min(extCap, Math.round((proj.occupancy + P.devPromoOccAdd) * 1000) / 1000);
   proj.lastPromoDay = day;
   var note = proj.name + '做了一轮招商推广，花了 ' + _propMoney(P.devPromoCost) + '，出租率涨到 ' +
     Math.round(proj.occupancy * 100) + '%，每月净收租约 ' + _propMoney(_propProjectMonthlyNet(proj, proj.occupancy)) + '。';
@@ -1049,6 +1553,13 @@ function propDevSellPlan(projectId) {
   var P = PROPERTY_PARAMS, day = propDay();
   if (!proj) return { ok: false, reason: '没找到这个地产项目。', day: day };
   var plan = { ok: true, reason: '', projectId: proj.id, name: proj.name, day: day, status: proj.status };
+  if (_propSelfTenants(proj).length) {
+    plan.ok = false;
+    plan.reason = '自家店还住在这栋楼里（' +
+      _propSelfTenants(proj).map(function (t) { return t.storeName || '门店'; }).join('、') +
+      '），先把店搬出去再卖楼，免得自家店没地方开。';
+    return plan;
+  }
   plan.value = _propProjectValue(proj, day);
   plan.fees = Math.round(plan.value * P.devSellFeePct);
   var m = _propMortgageOf('project', proj.id);
@@ -1089,7 +1600,7 @@ function propDevSell(projectId) {
 function propPortfolio() {
   var day = propDay();
   var stores = _propStoreList();
-  var owned = [], leased = [], mall = [];
+  var owned = [], leased = [], mall = [], selfDev = [], closed = [];
   stores.forEach(function (s) {
     if (!s) return;
     var lease = propLeaseOf(s);
@@ -1101,9 +1612,17 @@ function propPortfolio() {
     if (lease.mode === 'owned') { row.value = _propOwnedValue(s, day); owned.push(row); }
     else if (lease.mode === 'mall') {
       row.mall = lease.mall;
+      row.mallTalk = lease.mallTalk;
+      row.mallRenewalPending = lease.mallRenewalPending;
       row.monthlyRent += Math.round(Math.max(0, _propNum(s.revenue, 0)) * _propNum(lease.mall && lease.mall.sharePct, 0) * 30);
       mall.push(row);
     }
+    else if (lease.mode === 'selfDev') {
+      row.selfDev = lease.selfDev;
+      row.marketRentMonthly = lease.selfDev ? lease.selfDev.marketRentMonthly : 0;
+      selfDev.push(row);
+    }
+    else if (lease.mode === 'closed') closed.push(row);
     else leased.push(row);
   });
   var st = _propPeekState();
@@ -1115,6 +1634,11 @@ function propPortfolio() {
       monthlyNet: proj.status === '招商收租' ? _propProjectMonthlyNet(proj, proj.occupancy) : 0,
       value: _propProjectValue(proj, day), invested: proj.landCost + (proj.buildPaid || 0),
       rentCollected: proj.rentCollected || 0,
+      selfTenants: _propSelfTenants(proj).slice(),
+      selfArea: _propSelfArea(proj),
+      marketRentForgoneMonthly: _propSelfTenants(proj).reduce(function (n, t) {
+        return n + Math.max(0, _propNum(t && t.marketRentMonthly, 0));
+      }, 0),
     };
   });
   var mortgages = (st && Array.isArray(st.mortgages) ? st.mortgages : [])
@@ -1128,7 +1652,8 @@ function propPortfolio() {
     projects.reduce(function (n, r) { return n + r.value; }, 0);
   var debt = mortgages.reduce(function (n, m) { return n + m.balance; }, 0);
   return {
-    day: day, owned: owned, leased: leased, mall: mall, projects: projects, mortgages: mortgages,
+    day: day, owned: owned, leased: leased, mall: mall, selfDev: selfDev, closed: closed,
+    projects: projects, mortgages: mortgages,
     monthlyRentOut: monthlyRentOut, monthlyRentIn: monthlyRentIn,
     assetValue: assetValue, mortgageDebt: debt, netAssetValue: assetValue - debt,
   };
@@ -1139,7 +1664,7 @@ function propPortfolio() {
  * 读档后从水位接着结。没人碰过物业时直接返回，不建状态、不动钱。 */
 function propDayTick(day) {
   var d = (typeof day === 'number') ? Math.floor(day) : propDay();
-  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [] };
+  var summary = { ok: true, day: d, settledDays: 0, rentAdj: 0, rentIn: 0, mortgagePaid: 0, reopened: [], completed: [], mallRenewed: [] };
   var stores = _propStoreList();
   var anyStoreProp = stores.some(function (s) { return s && s.property; });
   var st = _propPeekState();
@@ -1155,6 +1680,8 @@ function propDayTick(day) {
     if (!store || !store.property) return;
     var p = store.property;
     var lease = propLeaseOf(store);
+    /* 综合体续约到期生效在租金差额结算时分段办（见下），
+     * 免得快进多日时新条件提前算到旧合同的日子上。 */
     /* 每年递增：签约周年到了，租金按约定往上走一截 */
     if (lease.mode !== 'owned' && lease.escPct > 0 && lease.signedDay != null) {
       var lastEsc = (typeof p.lastEscDay === 'number') ? p.lastEscDay : lease.signedDay;
@@ -1172,40 +1699,66 @@ function propDayTick(day) {
       lease = propLeaseOf(store);
     }
     /* 租约快到期提醒一次 */
-    if (lease.mode !== 'owned' && lease.endDay != null &&
+    if (lease.mode !== 'owned' && lease.endDay != null && !lease.mallRenewalPending &&
         lease.endDay - d <= P.expiryWarnDays && lease.endDay >= d &&
         p.expiryWarnedFor !== lease.endDay) {
       p.expiryWarnedFor = lease.endDay;
-      var warn = (store.name || '这家店') + '的租约' + _propDate(lease.endDay) + '到期，还剩 ' +
-        (lease.endDay - d) + ' 天。提前跟房东谈续租，免得到期被动涨价。';
+      var warn = lease.mode === 'mall'
+        ? (store.name || '这家店') + '在' + ((lease.mall && lease.mall.name) || '综合体') +
+          '的合同' + _propDate(lease.endDay) + '到期，还剩 ' + (lease.endDay - d) +
+          ' 天。提前跟招商部谈续约（保底、分成、免租、铺位），谈不拢早做搬走或撤店的打算，免得到期按 1.2 倍交租。'
+        : (store.name || '这家店') + '的租约' + _propDate(lease.endDay) + '到期，还剩 ' +
+          (lease.endDay - d) + ' 天。提前跟房东谈续租，免得到期被动涨价。';
       _propLog('expiryWarn', store, warn);
       _propFeed(warn);
     }
     /* 租金差额：日结已按开局口径扣过，这里补实际与开局的差。
-     * 免租天数先抵，抵完为止；综合体分成按最近一天营业额估这几天的。 */
+     * 免租天数先抵，抵完为止；综合体分成按最近一天营业额估这几天的。
+     * 综合体续约在这一批日子中间生效的，生效前按旧条件、生效后按新条件分段算。 */
     var baseDaily = propBaseDailyRent(store);
     var adjTotal = 0;
-    for (var i = 1; i <= days; i++) {
-      var settleDay = fromDay + i;
-      if (lease.mode !== 'owned' && _propNum(p.freeDaysLeft, 0) > 0) {
-        p.freeDaysLeft = Math.max(0, Math.floor(p.freeDaysLeft) - 1);
-        /* 免租免的是保底租金；综合体的营业额分成照交 */
-        var shareDaily = (lease.mode === 'mall' && lease.mall && !(lease.relocatingUntil != null && settleDay < lease.relocatingUntil))
-          ? Math.round(Math.max(0, _propNum(store.revenue, 0)) * _propNum(lease.mall.sharePct, 0)) : 0;
-        adjTotal += baseDaily - shareDaily;
-        continue;
+    function rentAdjSegment(segLease, segFrom, segTo) {
+      var total = 0;
+      for (var sd = segFrom + 1; sd <= segTo; sd++) {
+        if (segLease.mode !== 'owned' && _propNum(p.freeDaysLeft, 0) > 0 &&
+            !(segLease.relocatingUntil != null && sd < segLease.relocatingUntil)) {
+          p.freeDaysLeft = Math.max(0, Math.floor(p.freeDaysLeft) - 1);
+          /* 免租免的是保底租金；综合体的营业额分成照交 */
+          var shareDaily = (segLease.mode === 'mall' && segLease.mall)
+            ? Math.round(Math.max(0, _propNum(store.revenue, 0)) * _propNum(segLease.mall.sharePct, 0)) : 0;
+          total += baseDaily - shareDaily;
+          continue;
+        }
+        total += baseDaily - propDailyRent(store, sd);
       }
-      adjTotal += baseDaily - propDailyRent(store, settleDay);
+      return total;
     }
-    if (adjTotal !== 0) {
-      var memo = adjTotal > 0
-        ? (store.name || '门店') + '租金差额退回（谈下来的优惠/免租/自有物业，' + days + ' 天）'
-        : (store.name || '门店') + '租金差额补交（涨租/综合体分成，' + days + ' 天）';
-      if (_propPost(adjTotal, 'rent', memo, { type: 'store', id: store.id })) {
-        summary.rentAdj += adjTotal;
+    if (lease.mode === 'closed') adjTotal = 0; /* 已撤店：日结不再扣租，这里也不退差额 */
+    else {
+      var pend = (lease.mode === 'mall') ? lease.mallRenewalPending : null;
+      if (pend && d >= pend.effectiveDay) {
+        if (pend.effectiveDay > fromDay + 1) {
+          adjTotal += rentAdjSegment(lease, fromDay, pend.effectiveDay - 1);
+        }
+        _propApplyMallRenewal(store, pend, d);
+        summary.mallRenewed.push(store.id);
+        lease = propLeaseOf(store);
+        adjTotal += rentAdjSegment(lease, Math.max(fromDay, pend.effectiveDay - 1), d);
       } else {
-        p.arrears = _propNum(p.arrears, 0) + (-adjTotal);
-        _propLog('rentArrears', store, (store.name || '这家店') + '租金差额 ' + _propMoney(-adjTotal) + ' 没付出去，先欠着。');
+        adjTotal += rentAdjSegment(lease, fromDay, d);
+      }
+      if (adjTotal !== 0) {
+        var memo = adjTotal > 0
+          ? (store.name || '门店') + (lease.mode === 'selfDev'
+            ? '住自家楼免租金，租金退回（' + days + ' 天）'
+            : '租金差额退回（谈下来的优惠/免租/自有物业，' + days + ' 天）')
+          : (store.name || '门店') + '租金差额补交（涨租/综合体分成，' + days + ' 天）';
+        if (_propPost(adjTotal, 'rent', memo, { type: 'store', id: store.id })) {
+          summary.rentAdj += adjTotal;
+        } else {
+          p.arrears = _propNum(p.arrears, 0) + (-adjTotal);
+          _propLog('rentArrears', store, (store.name || '这家店') + '租金差额 ' + _propMoney(-adjTotal) + ' 没付出去，先欠着。');
+        }
       }
     }
     /* 搬迁/进综合体关门期满，重新开业（施工中的店不抢牌子） */
@@ -1365,6 +1918,26 @@ function _propBtn(act, label, attrs, cls) {
   return '<button class="actBtn' + (cls ? ' ' + cls : '') + '" data-prop-act="' + act + '"' +
     (attrs || '') + ' style="min-height:44px">' + label + '</button>';
 }
+/* 自家楼入驻入口：同城已建成的自建地产，免租金明示 */
+function _propDevHouseHTML(store) {
+  var st = _propPeekState();
+  var projects = (st && Array.isArray(st.projects) ? st.projects : [])
+    .filter(function (proj) { return proj && proj.status === '招商收租' && proj.city === store.city; });
+  if (!projects.length) return '';
+  var sid = ' data-store="' + _propEsc(store.id) + '"';
+  var html = '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">搬进自家楼：免租金、免押金，' +
+    '门店省下租金，地产少收这块铺面本可租给外人的租金，两边只记一遍。</div>';
+  projects.forEach(function (proj) {
+    var plan = propDevHousePlan(store, proj.id);
+    html += '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<span style="font-size:12.5px"><b>' + _propEsc(proj.name) + '</b>' +
+      (plan.ok ? '，每月省租约 ' + _propMoney(plan.savedRentMonthly) + '，地产少收约 ' + _propMoney(plan.forgoneNetMonthly)
+               : '：' + _propEsc(plan.reason)) + '</span>' +
+      (plan.ok ? _propBtn('devHouse', '搬进' + _propEsc(proj.name) + '免租金', sid + ' data-project="' + _propEsc(proj.id) + '"') : '') +
+      '</div>';
+  });
+  return html;
+}
 function propDetailHTML(storeOrId) {
   var store = _propResolveStore(storeOrId);
   if (!store) return '';
@@ -1399,14 +1972,121 @@ function propDetailHTML(storeOrId) {
     return html;
   }
 
+  if (lease.mode === 'closed') {
+    html += '这家店已经撤了，铺子退回去了，不再交租。';
+    html += '</div>' + _propMsgHTML('store-' + store.id) + '</div>';
+    return html;
+  }
+
+  if (lease.mode === 'selfDev') {
+    var sd = lease.selfDev || {};
+    html += '这家店住在自家楼<b>' + _propEsc(sd.projectName || '') + '</b>里：<b>免租金</b>，不用交押金。' +
+      '这块铺面若租给外人每月约 ' + _propMoney(sd.marketRentMonthly || 0) +
+      '，地产那边少收这笔，门店这边省下租金——自家左手倒右手不算收入，两边只记一遍。' +
+      '楼里人流旺，来客约多 ' + Math.round((_propNum(sd.traffic, 1) - 1) * 100) + '%。';
+    html += '</div>';
+    var areas2 = (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES[store.city]) ? PLAN_CITIES[store.city] : [];
+    html += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<label>搬出自家楼，去 <select id="propMoveArea-' + _propEsc(store.id) + '" style="min-height:44px">' +
+      areas2.map(function (a) { return '<option>' + _propEsc(a) + '</option>'; }).join('') +
+      '</select></label>' +
+      _propBtn('relocate', '搬去街铺（关门 ' + P.moveClosedDays + ' 天）', sid, 'blue') + '</div>';
+    html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">搬出去就改回交租，这块铺面腾出来，地产能再租给外人收租。</div>';
+    html += _propMsgHTML('store-' + store.id) + '</div>';
+    return html;
+  }
+
   if (lease.mode === 'mall') {
     var mall = lease.mall || {};
-    html += '这家店在<b>' + _propEsc(mall.name || '综合体') + '</b>里：保底租金 ' + _propMoney(lease.monthlyRent) +
-      '/月，另按营业额 ' + Math.round(_propNum(mall.sharePct, 0) * 100) + '% 分成；综合体人流旺，来客约多 ' +
-      Math.round((_propNum(mall.traffic, 1) - 1) * 100) + '%。合同' + _propDate(lease.endDay) + '到期，押金 ' +
-      _propMoney(lease.depositHeld) + '。' +
+    var daysLeft = lease.endDay != null ? lease.endDay - day : null;
+    html += '这家店在<b>' + _propEsc(mall.name || '综合体') + '</b>里' +
+      (_propMallPositionUp(lease) ? '（主入口铺位）' : '（侧边铺位）') + '：保底租金 ' + _propMoney(lease.monthlyRent) +
+      '/月，另按营业额 ' + Math.round(_propNum(mall.sharePct, 0) * 1000) / 10 + '% 分成；综合体人流旺，来客约多 ' +
+      Math.round((_propNum(mall.traffic, 1) - 1) * 100) + '%。合同' + _propDate(lease.endDay) + '到期' +
+      (daysLeft != null && daysLeft <= P.expiryWarnDays && daysLeft >= 0 ? '，<b>只剩 ' + daysLeft + ' 天了</b>' : '') +
+      '，押金 ' + _propMoney(lease.depositHeld) + '。' +
       (lease.freeDaysLeft ? '还剩 ' + lease.freeDaysLeft + ' 天免保底租金。' : '');
-    html += '</div>' + _propMsgHTML('store-' + store.id) + '</div>';
+    if (daysLeft != null && daysLeft < 0 && !lease.mallRenewalPending) {
+      html += '<br><b>合同已经到期</b>，还占着铺位，租金按 1.2 倍在交，赶紧续约、搬走或撤店。';
+    }
+    html += '</div>';
+    if (lease.mallRenewalPending) {
+      var pend = lease.mallRenewalPending;
+      html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">续约已经签了：' +
+        _propDate(pend.effectiveDay) + '起保底 ' + _propMoney(Math.round(_propArea(store) * pend.newBasePerSqm)) +
+        '/月、分成 ' + Math.round(pend.newSharePct * 1000) / 10 + '%' +
+        (pend.freeDays ? '，先免 ' + Math.round(pend.freeDays / 30) + ' 个月保底' : '') +
+        '，合同延到' + _propDate(pend.newEndDay) + '。到期前照旧交租。</div>';
+    } else {
+      var mtalk = lease.mallTalk;
+      if (mtalk && mtalk.status === 'talking') {
+        html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">招商部现在松口到：<b>' +
+          _propEsc(_propMallTermsText(mtalk.counter)) + '</b>。已经还了 ' + mtalk.rounds +
+          ' 轮，还能再还 ' + (P.talkMaxRounds - mtalk.rounds) + ' 轮；谈不拢就谈崩了。</div>';
+        html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+          '<label>保底 <select id="propMallBase-' + _propEsc(store.id) + '" style="min-height:44px">' +
+          [-0.03, 0, 0.03, 0.05, 0.08].map(function (v) {
+            return '<option value="' + v + '"' + (v === 0.03 ? ' selected' : '') + '>' + _propPctText(v) + '</option>';
+          }).join('') + '</select></label>' +
+          '<label>分成 <select id="propMallShare-' + _propEsc(store.id) + '" style="min-height:44px">' +
+          [-0.01, 0, 0.005, 0.01, 0.02].map(function (v) {
+            return '<option value="' + v + '"' + (v === 0 ? ' selected' : '') + '>' +
+              (v > 0 ? '加 ' + v * 100 + ' 个点' : v < 0 ? '降 ' + Math.abs(v) * 100 + ' 个点' : '不变') + '</option>';
+          }).join('') + '</select></label>' +
+          '<label>免保底 <select id="propMallFree-' + _propEsc(store.id) + '" style="min-height:44px">' +
+          [0, 1, 2].map(function (v) {
+            return '<option value="' + v + '"' + (v === 1 ? ' selected' : '') + '>' + v + ' 个月</option>';
+          }).join('') + '</select></label>' +
+          '<label>铺位 <select id="propMallPos-' + _propEsc(store.id) + '" style="min-height:44px">' +
+          '<option value="keep">铺位不动</option><option value="main">换到主入口</option><option value="side">让到侧边</option>' +
+          '</select></label>' +
+          '<label>续 <select id="propMallTerm-' + _propEsc(store.id) + '" style="min-height:44px">' +
+          P.mallRenewTermYears.map(function (y) {
+            return '<option value="' + y + '"' + (y === 3 ? ' selected' : '') + '>' + y + ' 年</option>';
+          }).join('') + '</select></label>' +
+          _propBtn('mallRenewOffer', '这样还价', sid, 'blue') +
+          _propBtn('mallRenewAccept', '接受招商部的价', sid) + '</div>';
+      } else if (mtalk && mtalk.status === 'agreed') {
+        var rPlan = propMallRenewSignPlan(store);
+        html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">续约谈妥了：<b>' +
+          _propEsc(_propMallTermsText(mtalk.agreed)) + '</b>。签的时候' +
+          (rPlan.depositTopUp ? '补押金 ' + _propMoney(rPlan.depositTopUp) : '押金不用补') +
+          (rPlan.positionFee ? '，主入口位置费 ' + _propMoney(rPlan.positionFee) : '') +
+          '；旧合同到期前照旧交租，' + _propDate(rPlan.effectiveDay) + '起按新条件交。</div>';
+        html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+          _propBtn('mallRenewSign', '签续约合同', sid) + '</div>';
+      } else if (mtalk && mtalk.status === 'broken') {
+        html += '<div style="margin-top:10px;font-size:12.5px;line-height:1.8">跟招商部<b>谈崩了</b>，他们咬死' +
+          _propEsc(_propMallTermsText(mtalk.counter)) + '。要么接受他们的价，要么搬走，要么撤店，要么等到 ' +
+          _propDate(mtalk.cooldownUntil) + ' 再谈。</div>';
+        html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+          _propBtn('mallRenewAccept', '接受招商部的价', sid) + '</div>';
+      } else {
+        html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+          _propBtn('mallRenewStart', '约招商部谈续约', sid) + '</div>';
+        if (daysLeft != null && daysLeft > P.mallRenewWindowDays) {
+          html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">合同还剩 ' + daysLeft +
+            ' 天，招商部说提前半年再谈续约；到期前三个月会提醒。</div>';
+        }
+      }
+      /* 谈不拢的退路：搬去街铺 / 搬进自家楼 / 撤店 */
+      var mAreas = (typeof PLAN_CITIES !== 'undefined' && PLAN_CITIES[store.city]) ? PLAN_CITIES[store.city] : [];
+      var wPlan = propMallWithdrawPlan(store);
+      html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谈不拢就走</div>';
+      html += '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+        '<label>搬去 <select id="propMoveArea-' + _propEsc(store.id) + '" style="min-height:44px">' +
+        mAreas.map(function (a) { return '<option>' + _propEsc(a) + '</option>'; }).join('') +
+        '</select></label>' +
+        _propBtn('relocate', '搬去街铺（关门 ' + P.moveClosedDays + ' 天）', sid, 'blue') +
+        _propBtn('mallWithdraw', '撤店（押金退回约 ' + _propMoney(Math.max(0, wPlan.netBack || 0)) + '）', sid, 'red') +
+        '</div>';
+      html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">撤店扣清场费 ' + _propMoney(wPlan.clearFee || 0) +
+        (wPlan.penalty ? '，合同没到期硬撤另扣两个月保底 ' + _propMoney(wPlan.penalty) : '') +
+        '，押金扣完' + ((wPlan.netBack || 0) >= 0 ? '退回 ' + _propMoney(wPlan.netBack || 0) : '还要倒贴 ' + _propMoney(-(wPlan.netBack || 0))) +
+        '，店就关了。</div>';
+      html += _propDevHouseHTML(store);
+    }
+    html += _propMsgHTML('store-' + store.id) + '</div>';
     return html;
   }
 
@@ -1485,6 +2165,7 @@ function propDetailHTML(storeOrId) {
       _propBtn('mallEnter', '进驻' + _propEsc(o.name), mattrs) +
       '</div></div>';
   });
+  html += _propDevHouseHTML(store);
   html += _propMsgHTML('store-' + store.id) + '</div>';
   return html;
 }
@@ -1500,7 +2181,8 @@ function renderPropertyPortfolioCard() {
   var html = '<div class="miniCard glass" style="margin-bottom:12px" id="propPortfolioCard"><h4>物业家底</h4>';
   html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">' +
     '自有铺子 ' + pf.owned.length + ' 间、综合体里 ' + pf.mall.length + ' 家、街铺租着 ' + pf.leased.length +
-    ' 家；自建地产 ' + pf.projects.length + ' 处。每月租金支出约 ' + _propMoney(pf.monthlyRentOut) +
+    ' 家' + (pf.selfDev.length ? '、自家楼里免租金 ' + pf.selfDev.length + ' 家' : '') +
+    '；自建地产 ' + pf.projects.length + ' 处。每月租金支出约 ' + _propMoney(pf.monthlyRentOut) +
     '，自建地产收租约 ' + _propMoney(pf.monthlyRentIn) + '；物业估值约 ' + _propMoney(pf.assetValue) +
     '，抵押贷款还剩 ' + _propMoney(pf.mortgageDebt) + '。</div>';
   if (pf.projects.length) {
@@ -1511,7 +2193,13 @@ function renderPropertyPortfolioCard() {
         ? ('建设中 ' + proj.progressDays + '/' + proj.buildDays + ' 天' + (proj.paused ? '（停工等工程款）' : ''))
         : '招商收租中';
       html += '<tr><td><b style="color:#FFF3D6">' + _propEsc(proj.name) + '</b><br><small style="color:var(--mut)">已投 ' +
-        _propMoney(proj.invested) + ' · 累计收租 ' + _propMoney(proj.rentCollected) + '</small></td>' +
+        _propMoney(proj.invested) + ' · 累计收租 ' + _propMoney(proj.rentCollected) +
+        (proj.selfTenants && proj.selfTenants.length
+          ? '<br>自家店 ' + proj.selfTenants.map(function (t) { return _propEsc(t.storeName || '门店'); }).join('、') +
+            ' 住在楼里免租金，占 ' + proj.selfArea + '㎡；这块铺面若租给外人每月约 ' +
+            _propMoney(proj.marketRentForgoneMonthly) + '，地产少收、门店省租，两边只记一遍'
+          : '') +
+        '</small></td>' +
         '<td>' + progress + '</td>' +
         '<td class="r">' + (proj.status === '招商收租' ? Math.round(proj.occupancy * 100) + '%（上限 ' + Math.round(proj.occCap * 100) + '%）' : '—') + '</td>' +
         '<td class="r">' + (proj.monthlyNet ? _propMoney(proj.monthlyNet) : '—') + '</td>' +
@@ -1654,6 +2342,47 @@ try {
           '% 分成，来客约多 ' + Math.round((ePlan.offer.traffic - 1) * 100) + '%。')) return;
         done(propMallEnter(store.id, b.dataset.mall), 'store-' + store.id);
       }
+      else if (act === 'mallRenewStart' && store) done(propMallRenewStart(store.id), 'store-' + store.id);
+      else if (act === 'mallRenewOffer' && store) {
+        var baseEl = document.getElementById('propMallBase-' + store.id);
+        var shareEl = document.getElementById('propMallShare-' + store.id);
+        var freeEl = document.getElementById('propMallFree-' + store.id);
+        var posEl = document.getElementById('propMallPos-' + store.id);
+        var termEl2 = document.getElementById('propMallTerm-' + store.id);
+        done(propMallRenewOffer(store.id, {
+          basePct: baseEl ? parseFloat(baseEl.value) : 0.03,
+          shareDelta: shareEl ? parseFloat(shareEl.value) : 0,
+          freeMonths: freeEl ? +freeEl.value : 0,
+          position: posEl ? posEl.value : 'keep',
+          termYears: termEl2 ? +termEl2.value : 3,
+        }), 'store-' + store.id);
+      }
+      else if (act === 'mallRenewAccept' && store) done(propMallRenewAccept(store.id), 'store-' + store.id);
+      else if (act === 'mallRenewSign' && store) {
+        var rsPlan = propMallRenewSignPlan(store.id);
+        if (rsPlan.ok && !_propConfirm('签续约合同？\n' + _propMallTermsText(rsPlan.terms) +
+          '。押金共 ' + _propMoney(rsPlan.depositDue) +
+          (rsPlan.depositTopUp ? '，补 ' + _propMoney(rsPlan.depositTopUp) : '') +
+          (rsPlan.positionFee ? '，主入口位置费 ' + _propMoney(rsPlan.positionFee) : '') +
+          '。旧合同到期前照旧交租，' + _propDate(rsPlan.effectiveDay) + '起按新条件交。')) return;
+        done(propMallRenewSign(store.id), 'store-' + store.id);
+      }
+      else if (act === 'mallWithdraw' && store) {
+        var wPlan2 = propMallWithdrawPlan(store.id);
+        if (wPlan2.ok && !_propConfirm('撤店？\n押金 ' + _propMoney(wPlan2.depositHeld) + ' 扣清场费 ' +
+          _propMoney(wPlan2.clearFee) + (wPlan2.penalty ? '、提前退租两个月保底 ' + _propMoney(wPlan2.penalty) : '') +
+          '，' + (wPlan2.netBack >= 0 ? '退回 ' + _propMoney(wPlan2.netBack) : '倒贴 ' + _propMoney(-wPlan2.netBack)) +
+          '。这家店就关了，不再交租。')) return;
+        done(propMallWithdraw(store.id), 'store-' + store.id);
+      }
+      else if (act === 'devHouse' && store) {
+        var hPlan = propDevHousePlan(store.id, b.dataset.project);
+        if (hPlan.ok && !_propConfirm('搬进自家楼' + hPlan.projectName + '？\n免租金、免押金，搬运装修 ' +
+          _propMoney(hPlan.moveFee) + '、旧押金退回 ' + _propMoney(hPlan.depositBack) +
+          '，关门 ' + hPlan.closedDays + ' 天。门店每月省租约 ' + _propMoney(hPlan.savedRentMonthly) +
+          '，地产每月少收约 ' + _propMoney(hPlan.forgoneNetMonthly) + '，两边只记一遍。')) return;
+        done(propDevHouseStore(store.id, b.dataset.project), 'store-' + store.id);
+      }
       else if (act === 'devStart') {
         var dPlan = propDevPlan(_propDevView.city, _propDevView.area, _propDevView.scale);
         if (dPlan.ok && !_propConfirm('拿地开工？\n' + _propDevView.city + _propDevView.area + dPlan.scaleName +
@@ -1714,6 +2443,15 @@ try {
       mallNegotiate: propMallNegotiate,
       mallEnterPlan: propMallEnterPlan,
       mallEnter: propMallEnter,
+      mallRenewStart: propMallRenewStart,
+      mallRenewOffer: propMallRenewOffer,
+      mallRenewAccept: propMallRenewAccept,
+      mallRenewSignPlan: propMallRenewSignPlan,
+      mallRenewSign: propMallRenewSign,
+      mallWithdrawPlan: propMallWithdrawPlan,
+      mallWithdraw: propMallWithdraw,
+      devHousePlan: propDevHousePlan,
+      devHouseStore: propDevHouseStore,
       devPlan: propDevPlan,
       devStart: propDevStart,
       devPromo: propDevPromo,
