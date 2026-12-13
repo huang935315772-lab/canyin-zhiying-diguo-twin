@@ -405,17 +405,25 @@ SIM.expectedTraffic = function (store, day, f) {
   }
   const comp = f._expCompV, repF = f._expRepV, menuF = f._expMenuFV, menuVer = _menuVerNow;
   /* v2.20：装修/交接/完工招客与营销实验/推广系数，每次现算不进子缓存（状态一变立刻生效） */
-  var _opsF = 1, _abF = 1;
+  var _opsF = 1, _abF = 1, _brandF = 1;
   try { if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeOpsTrafficFactor === 'function') _opsF = storeOpsTrafficFactor(store, day); } catch (e) {}
   try { if (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abTrafficFactor === 'function') _abF = abTrafficFactor(store, day); } catch (e) {}
+  /* v2.30 品牌家底进每日客流：只乘家底来客一项（0.90–1.12），
+   * 会员互通多回来的客人那截只在互通日结入账、这里不乘复购，
+   * 同一增量不计两次（对账见 brands.js brandFlowReconcile）。
+   * 与运营/实验系数同款每次现算不进子缓存，家底一变立刻生效；
+   * 顾客需求路径在 customer/cust2.js custDemandBase 同口径乘一次，
+   * 两条路径互斥、不会叠乘。 */
+  try { if (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') _brandF = brandDailyFlowFactor(store); } catch (e) {}
+  if (!(_brandF > 0) || !isFinite(_brandF)) _brandF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF);
+  return Math.round(v * _opsF * _abF * _brandF);
 };
 
 /* ================= 连续时间推进 ================= */

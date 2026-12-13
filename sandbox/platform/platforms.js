@@ -458,6 +458,34 @@ function platSlotRivalBid(platformId, slotId, day) {
   var seed = day * 31 + (platformId === 'eleme' ? 7 : 3) + (slotId === 'home' ? 13 : slotId === 'category' ? 5 : 1);
   return Math.round(slot.reserve * (1.05 + (seed % 40) / 100));
 }
+/* ---- 界面出价/要价输入校验（v2.30）：底层本来就收任意值，
+ * 界面补数字输入框后先在这里验，验不过只提示、不出价不花钱。
+ * 出价：整数元，流量位起价到最高价之间（与 platPlaceSlotBid
+ * 同一范围）；要价：百分数，保留一位小数，要比现费率低
+ * （与 platCommissionOffer 同一口径，穿底要价仍可出、平台
+ * 态度变硬，不在这里拦）。空着、写了字、负数都算没填对。 */
+function platParseBidInput(raw, slotId) {
+  var slot = PLAT_PARAMS.bidSlots[slotId];
+  if (!slot) return platFail('这个位置竞不了价。');
+  var text = (raw == null ? '' : String(raw)).trim();
+  if (!text) return platFail('先填个出价，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '。');
+  var amount = Number(text);
+  if (!isFinite(amount) || amount <= 0) return platFail('出价要填个正数，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '。');
+  amount = Math.round(amount);
+  if (amount < slot.reserve) return platFail('出价太低了，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，填 ' + platMoney(slot.reserve) + ' 以上。');
+  if (amount > PLAT_PARAMS.bidMax * 2) return platFail('出价太高了，「' + slot.label + '」最高出 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '，别把钱砸过头。');
+  return { ok: true, amount: amount };
+}
+function platParseAskInput(raw, commission) {
+  var text = (raw == null ? '' : String(raw)).trim();
+  if (!text) return platFail('先填个要价，要比现费率 ' + commission + '% 低，平台才肯接话。');
+  var ask = Number(text);
+  if (!isFinite(ask) || ask <= 0) return platFail('要价要填个正数，要比现费率 ' + commission + '% 低，比如 ' + Math.max(0.1, Math.round((commission - 0.5) * 10) / 10) + '%。');
+  ask = Math.round(ask * 10) / 10;
+  if (!(ask > 0)) return platFail('要价太低了，至少填 0.1%。');
+  if (ask >= commission) return platFail('要价要比现费率 ' + commission + '% 低，平台才肯接话，现在填的是 ' + ask + '%。');
+  return { ok: true, askPct: ask };
+}
 function platPlaceSlotBid(platformId, slotId, amount) {
   var slot = PLAT_PARAMS.bidSlots[slotId];
   if (!PLAT_PROFILES[platformId] || !slot) return platFail('这个位置竞不了价。');
@@ -1286,6 +1314,8 @@ function platInstall() {
       GAME.sel.platCommissionFloor = platCommissionFloor;
       GAME.sel.platActiveNegotiation = platActiveNegotiation;
       GAME.sel.platNegotiationLeverage = platNegotiationLeverage;
+      GAME.sel.platParseBidInput = platParseBidInput;
+      GAME.sel.platParseAskInput = platParseAskInput;
       GAME.sel.platBadReviews = platBadReviews;
       GAME.sel.platAppealEvidence = platAppealEvidence;
       GAME.sel.platDispatchInfo = platDispatchInfo;
@@ -1363,6 +1393,11 @@ function platCenterHome(el, B, d) {
             (neg.leverageBasis.length ? '<div class="kvR"><span>我们的筹码</span><b>' + neg.leverageBasis.join('、') + '</b></div>' : '') +
             (neg.roundsLeft > 0
               ? [0.4, 0.8].map(function (drop) { var ask = Math.round((c.commission - drop) * 10) / 10; return ask > 0 ? '<button class="actBtn" data-platnegoffer="' + ch.id + ':' + ask + '">要价 ' + ask + '%' + (neg.rounds.length ? ' · 续谈费 ' + platMoney(PLAT_PARAMS.negotiation.roundFee) : '') + '</button>' : ''; }).join('')
+                + '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">'
+                + '<label style="font-size:12px;color:var(--mut);font-weight:700">自己填要价</label>'
+                + '<input type="number" data-plataskinput="' + ch.id + '" min="0.1" max="' + Math.round((c.commission - 0.1) * 10) / 10 + '" step="0.1" inputmode="decimal" placeholder="比现费率 ' + c.commission + '% 低" style="width:130px;min-height:36px;padding:4px 8px;border-radius:8px;border:1px solid var(--line,#334);background:transparent;color:inherit">'
+                + '<span style="font-size:12px;color:var(--mut);font-weight:700">%</span>'
+                + '<button class="actBtn" data-plataskcustom="' + ch.id + '">按这个要价谈' + (neg.rounds.length ? ' · 续谈费 ' + platMoney(PLAT_PARAMS.negotiation.roundFee) : '') + '</button></div>'
               : '') +
             (neg.rounds.length && neg.counterPct < c.commission ? '<button class="actBtn" data-platnegaccept="' + ch.id + '">接受回价 ' + neg.counterPct + '% · 立即生效</button>' : '') +
             '<button class="actBtn" data-platnegquit="' + ch.id + '">这一桌先散了 · 费率不变</button>'
@@ -1386,7 +1421,11 @@ function platCenterHome(el, B, d) {
         Object.keys(PLAT_PARAMS.bidSlots).filter(function (sid) { return !platActiveBid(ch.id, day, sid); }).map(function (sid) {
           var slot = PLAT_PARAMS.bidSlots[sid];
           var amt = Math.round(slot.reserve * 1.5);
-          return '<button class="actBtn" data-platslotbid="' + ch.id + ':' + sid + ':' + amt + '">竞「' + slot.label + '」' + slot.days + ' 天 · 出价 ' + platMoney(amt) + ' · 同行也在出价，中标才付费</button>';
+          return '<button class="actBtn" data-platslotbid="' + ch.id + ':' + sid + ':' + amt + '">竞「' + slot.label + '」' + slot.days + ' 天 · 出价 ' + platMoney(amt) + ' · 同行也在出价，中标才付费</button>'
+            + '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">'
+            + '<label style="font-size:12px;color:var(--mut);font-weight:700">「' + slot.label + '」自己填出价</label>'
+            + '<input type="number" data-platbidinput="' + ch.id + ':' + sid + '" min="' + slot.reserve + '" max="' + (PLAT_PARAMS.bidMax * 2) + '" step="100" inputmode="numeric" placeholder="起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '" style="width:170px;min-height:36px;padding:4px 8px;border-radius:8px;border:1px solid var(--line,#334);background:transparent;color:inherit">'
+            + '<button class="actBtn" data-platbidcustom="' + ch.id + ':' + sid + '">按这个价竞「' + slot.label + '」· 中标才付费</button></div>';
         }).join('') +
         /* 骑手调度 */
         '<div class="kvR"><span>骑手调度</span><b>' + dinfo.label + (dinfo.feePerOrder > 0 ? ' · 每单加 ' + platMoney(dinfo.feePerOrder) : dinfo.feePerOrder < 0 ? ' · 每单省 ' + platMoney(-dinfo.feePerOrder) : '') + ' · 准时率约 ' + Math.round(dinfo.expectedOnTimeRate * 100) + '%</b></div>' +
@@ -1477,6 +1516,17 @@ function platCenterHome(el, B, d) {
       platAct(r, r && r.ok ? (r.deal ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '平台回价 ' + r.counterPct + '%，还能谈 ' + r.roundsLeft + ' 轮。') : null);
     });
   });
+  el.querySelectorAll('[data-plataskcustom]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pid = b.dataset.plataskcustom;
+      var input = el.querySelector('[data-plataskinput="' + pid + '"]');
+      var c = platActiveContract(pid);
+      var parsed = platParseAskInput(input ? input.value : '', c ? c.commission : 0);
+      if (!parsed.ok) { platToast(parsed.reason); if (input && input.focus) input.focus(); return; }
+      var r = platCommissionOffer(pid, parsed.askPct);
+      platAct(r, r && r.ok ? (r.deal ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '要价 ' + parsed.askPct + '%，平台回价 ' + r.counterPct + '%，还能谈 ' + r.roundsLeft + ' 轮。') : null);
+    });
+  });
   el.querySelectorAll('[data-platnegaccept]').forEach(function (b) {
     b.addEventListener('click', function () {
       var r = platAcceptCommissionOffer(b.dataset.platnegaccept);
@@ -1497,6 +1547,16 @@ function platCenterHome(el, B, d) {
     b.addEventListener('click', function () {
       var parts = b.dataset.platslotbid.split(':');
       var r = platPlaceSlotBid(parts[0], parts[1], +parts[2]);
+      platAct(r, r && r.ok ? (r.won ? '✔ 中标了，位置靠前 ' + r.bid.days + ' 天，已付 ' + platMoney(r.cost) + '。' : '没中标，同行出到 ' + platMoney(r.rivalBid) + '，没花钱，明天再竞。') : null);
+    });
+  });
+  el.querySelectorAll('[data-platbidcustom]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = b.dataset.platbidcustom.split(':');
+      var input = el.querySelector('[data-platbidinput="' + parts[0] + ':' + parts[1] + '"]');
+      var parsed = platParseBidInput(input ? input.value : '', parts[1]);
+      if (!parsed.ok) { platToast(parsed.reason); if (input && input.focus) input.focus(); return; }
+      var r = platPlaceSlotBid(parts[0], parts[1], parsed.amount);
       platAct(r, r && r.ok ? (r.won ? '✔ 中标了，位置靠前 ' + r.bid.days + ' 天，已付 ' + platMoney(r.cost) + '。' : '没中标，同行出到 ' + platMoney(r.rivalBid) + '，没花钱，明天再竞。') : null);
     });
   });

@@ -95,6 +95,11 @@
   #crSheet .x{position:absolute;right:10px;top:9px;background:none;border:none;color:#9AA3AD;font-size:15px;cursor:pointer}
   #crBlockNote{position:absolute;left:108px;bottom:292px;z-index:6;pointer-events:none;display:none;font-size:10.5px;font-weight:700;color:#D8E6F2;background:rgba(10,22,40,.62);border:1px solid rgba(245,200,107,.35);border-radius:999px;padding:3px 10px;backdrop-filter:blur(6px)}
   #crBlockNote.on{display:block}
+  /* v2.30 底部四卡与右侧总览下钻：可点处给手型与金色悬停描边（事件委托见文件末尾） */
+  #bottom .kpi3,#bottom .bcard h3,#oppCard,#cityPanel .cs,#cityPanel .ring,#cityPanel .cpRow,#cityPanel #cpDistricts tr,#cityPanel #cpRivals .cpNote,#cityPanel canvas{cursor:pointer}
+  #bottom .kpi3:hover,#cityPanel .ring:hover{outline:1px solid rgba(245,200,107,.55);outline-offset:-1px;border-radius:8px}
+  #cityPanel .cs:hover,#cityPanel .cpRow:hover,#cityPanel #cpDistricts tr:hover td,#cityPanel #cpRivals .cpNote:hover{color:#FFE9AD}
+  #oppCard:hover{outline:1px solid rgba(245,200,107,.65);outline-offset:-1px}
   .maplibregl-ctrl-attrib{font-size:9px!important}
   `;
   document.head.appendChild(style);
@@ -328,10 +333,17 @@
       ]
     };
   }
-  let lastCycleH = -9;
+  let lastCycleH = -9, lastCycleAt = 0;
+  // v2.30 昼夜过渡动画：hour 是游戏时钟真值（壳层 syncClock 写入），dispHour 是画面实际
+  // 显示的时刻——每帧向 hour 平滑靠拢（指数趋近 + 限速，见 loop），调色/天空/光照/灯光
+  // 全部按 dispHour 算。跨昼夜、读档跳时、快进时光线都是渐变而非瞬间跳变；
+  // 正常走时 dispHour 只落后真值几秒游戏时间，不影响经营时钟与 tick。
+  let dispHour = null, curDark = 0, lastDispT = 0;
   function applyCycle() {
     if (!map) return;
-    const P = paletteAt(hour);
+    const dh = dispHour == null ? hour : dispHour;
+    const P = paletteAt(dh);
+    curDark = P.dark;
     const SMUL = { '春': { park: [1.03, 1.09, 0.9], lc: [1.02, 1.07, 0.92], earth: [1.0, 1.01, 0.98] }, '夏': { park: [0.9, 1.06, 0.82], lc: [0.92, 1.04, 0.85], earth: [1.01, 1.0, 0.96] }, '秋': { park: [1.22, 1.03, 0.68], lc: [1.16, 1.02, 0.74], earth: [1.04, 1.0, 0.92] }, '冬': { park: [0.93, 0.97, 1.03], lc: [0.94, 0.97, 1.02], earth: [0.97, 0.99, 1.05] } }[curSeason];
     if (SMUL) { P.park = mulC(P.park, SMUL.park); P.landcover = mulC(P.landcover, SMUL.lc); P.earth = mulC(P.earth, SMUL.earth); }
     if (curSeason === '冬' && curLat > 33) P.water = lerpC(P.water, '#C3D8E2', 0.45);
@@ -345,7 +357,7 @@
     set('earth', 'fill-color', P.earth); set('landcover', 'fill-color', lcExpr(P));
     set('landuse', 'fill-color', parkExpr(P)); set('landuse-line', 'line-color', shadeOf(P.park, 0.66)); set('landuse-line', 'line-opacity', 0.6 - P.dark * 0.3);
     set('water', 'fill-color', P.water); set('water-line', 'line-color', shadeOf(P.water, 0.62));
-    set('water-shine', 'line-color', lerpC(P.water, P.dark > 0.5 ? '#9FC4E8' : '#FFFFFF', P.dark > 0.5 ? 0.35 : 0.55)); set('water-shine', 'line-opacity', 0.42 - P.dark * 0.24);
+    set('water-shine', 'line-color', lerpC(P.water, lerpC('#FFFFFF', '#9FC4E8', P.dark), 0.55 - P.dark * 0.2)); set('water-shine', 'line-opacity', 0.42 - P.dark * 0.24);
     // 全国底图基础层同步同一套昼夜调色
     set('nat-earth', 'fill-color', P.earth); set('nat-landcover', 'fill-color', lcExpr(P));
     set('nat-landuse', 'fill-color', parkExpr(P)); set('nat-water', 'fill-color', P.water); set('nat-water-line', 'line-color', shadeOf(P.water, 0.66));
@@ -359,16 +371,23 @@
     set('b3-base', 'fill-extrusion-color', baseRampExpr(P)); set('b3-resi', 'fill-extrusion-color', shadeExpr(P.extResi));
     set('b3-hotel', 'fill-extrusion-color', shadeExpr(P.extHotel)); set('b3-comm', 'fill-extrusion-color', shadeExpr(P.extComm));
     set('b3-office', 'fill-extrusion-color', shadeExpr(P.extOffice)); set('b3-landmark', 'fill-extrusion-color', shadeExpr(P.extLandmark));
-    try { if (P.dark > 0.5) { map.setLight({ anchor: 'viewport', color: '#54678C', intensity: 0.42, position: [1.5, 305, 42] }); set('b3-shadow', 'fill-translate', [5, -3]); set('b3-shadow', 'fill-opacity', 0.12); }
-      else { const fr = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise))); const az = 95 + fr * 170; const pol = Math.max(20, 90 - Math.sin(fr * Math.PI) * curSun.maxElev * 0.85); map.setLight({ anchor: 'viewport', color: lerpC('#FFD9A3', '#FFF6E8', Math.sin(fr * Math.PI)), intensity: 1.0, position: [1.5, az, pol] });
-        // 地面投影随太阳走：清晨影子朝西偏北、正午收短朝北、黄昏朝东偏北，低太阳影子拉长（屏幕像素近似，只多一层同源填充）
-        const elev = Math.sin(fr * Math.PI); const L = 15 - elev * 8;
-        set('b3-shadow', 'fill-translate', [Math.round((fr - 0.5) * 2 * L), -Math.round((0.35 + elev * 0.65) * L * 0.55)]);
-        set('b3-shadow', 'fill-opacity', (0.2 + elev * 0.13) * (1 - P.dark)); } } catch (e) {}
+    try {
+      // 光照连续过渡：太阳方位/高度/强度/颜色按暗度向夜间月光插值，黄昏与黎明不再二值跳变
+      const fr = Math.max(0, Math.min(1, (dh - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise)));
+      const elev = Math.sin(fr * Math.PI);
+      const azDay = 95 + fr * 170, polDay = Math.max(20, 90 - elev * curSun.maxElev * 0.85);
+      const az = azDay + (305 - azDay) * P.dark, pol = polDay + (42 - polDay) * P.dark;
+      map.setLight({ anchor: 'viewport', color: lerpC(lerpC('#FFD9A3', '#FFF6E8', elev), '#54678C', P.dark), intensity: 1.0 - P.dark * 0.58, position: [1.5, az, pol] });
+      // 地面投影随太阳走：清晨影子朝西偏北、正午收短朝北、黄昏朝东偏北，低太阳影子拉长（屏幕像素近似，只多一层同源填充）；入夜后收成淡影
+      const L = 15 - elev * 8;
+      const txDay = Math.round((fr - 0.5) * 2 * L), tyDay = -Math.round((0.35 + elev * 0.65) * L * 0.55);
+      set('b3-shadow', 'fill-translate', [Math.round(txDay + (5 - txDay) * P.dark), Math.round(tyDay + (-3 - tyDay) * P.dark)]);
+      set('b3-shadow', 'fill-opacity', (0.2 + elev * 0.13) * (1 - P.dark) + 0.12 * P.dark);
+    } catch (e) {}
     // 大气透视：天空/地平线/雾色随游戏时间走（白天远楼淡入天色、黄昏转暖、夜间深蓝），
     // 再叠一层顶部雾渐变压远景；只改天空参数与一个 div 的透明度，不新增图层、不掉帧。
     try {
-      const fr2 = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise)));
+      const fr2 = Math.max(0, Math.min(1, (dh - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise)));
       const warm = P.dark >= 1 ? 0 : Math.max(0, 1 - Math.sin(fr2 * Math.PI) * 1.6);
       const skyC = lerpC(lerpC('#6FA8DC', '#E8B27D', warm * 0.75), '#0B1626', P.dark);
       const horC = lerpC(lerpC('#D9E8F2', '#F2C894', warm * 0.8), '#1B2C44', P.dark);
@@ -1497,6 +1516,7 @@
     if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
     cfg = c; applyGeoCenters(); cityCfg = CITIES[c.city];
     lmAttached = false; riders = []; roadGraph = null;
+    lastCycleH = -9; // 新地图按当前画面时刻重新调色（切城后不残留白天底色）
     natMarkers = []; savedVis = null; lastNatVis = null;
     // 切城重置本城暂存：广州的地铁站/地铁车/公交车不能带到下座城市（旧站标记数组不清空会挡住外地瓦片站点回退）
     stationsDone = false; stationMarkers = []; trains = []; trainsBuilt = false; busVehicles = []; busCleared = false; trainsCleared = false; busInView = 0; busStopsInView = 0; busStopsRendered = 0; poisInView = 0; poisRendered = 0;
@@ -1738,9 +1758,27 @@
     wxTimer += dt; if (wxHold > 0) wxHold -= dt;
     if (wxTimer > 25 && wxHold <= 0) { wxTimer = 0; wxIdx = pickWx(); seedParticles(WXS[wxIdx].k); }
     const dayF = Math.max(0, Math.sin((hour - 6) / 12 * Math.PI));
-    const night = dayF < 0.25;
+    // 昼夜过渡推进：dispHour 指数趋近 hour（时间常数 0.85 秒）且限速 3.5 游戏小时/秒——
+    // 跳时约 3 秒滑完黎明/黄昏，正常走时只差几秒游戏时间。调色限频：画面时刻变化
+    // 超过 0.025 游戏小时且距上次调色 ≥80ms 才重算（过渡期至多约 12 次/秒，
+    // 平稳期与改前同量级），不新增图层、不拖慢 tick。
+    // 用真实墙钟推进（不用被钳到 0.05 的帧 dt）：低帧率机器上过渡也按秒滑完，不拖成慢动作
+    const dtReal = lastDispT ? Math.min((t - lastDispT) / 1000, 0.5) : dt;
+    lastDispT = t;
+    if (dispHour == null) dispHour = hour;
+    else {
+      let diff = ((hour - dispHour + 12) % 24 + 24) % 24 - 12;
+      if (Math.abs(diff) < 0.002) dispHour = hour;
+      else {
+        let step = diff * (1 - Math.exp(-dtReal / 0.85));
+        const maxStep = 3.5 * dtReal;
+        if (step > maxStep) step = maxStep; else if (step < -maxStep) step = -maxStep;
+        dispHour = ((dispHour + step) % 24 + 24) % 24;
+      }
+    }
+    if (map && Math.abs(dispHour - lastCycleH) > 0.025 && t - lastCycleAt >= 80) { lastCycleH = dispHour; lastCycleAt = t; applyCycle(); }
+    const night = curDark > 0.5;
     if (map && night !== isNight) isNight = night;
-    if (map && Math.abs(hour - lastCycleH) > 0.12) { lastCycleH = hour; applyCycle(); }
     // traffic
     if (map && !segments.length && frame % 110 === 0) collectRoads();
     if (map && segments.length && !poiList.length && frame % 200 === 0) { collectPOIs(); collectLights(); }
@@ -1845,6 +1883,94 @@
   seasonEl.addEventListener('click', () => { day += 30; refreshCalendar(); refreshHeat(); if (map) applyCycle(); });
   overlay.querySelector('#crExit').addEventListener('click', () => window.CITYREAL.close());
 
+  // ===== v2.30 底部四卡与右侧总览下钻（事件委托，不改壳层 DOM 结构）=====
+  // 已有入口保持原样：排名行→单店详情、待办行→对应处理、「更多 ›」与选址按钮各有绑定。
+  // 这里补齐此前点不动的面：经营数据三格、卡片标题、选址卡整卡、右侧总览指标行/圆环/
+  // 各区排行行/竞争动态/客流与热力图。去向全部是游戏里已有的详情页与商圈浮窗，
+  // 数字仍由原页面同源渲染，这里不算数、不编数。排名行另补地图飞到该店（与详情同店）。
+  const GZ_DIST_TRADE = { // 与城市总览各区排行同一口径（区→商圈/中心，citystats 同值）
+    '天河区': ['天河商圈', [113.325, 23.135]], '越秀区': ['北京路商圈', [113.267, 23.128]],
+    '海珠区': ['江南西商圈', [113.317, 23.095]], '白云区': ['白云商圈', [113.273, 23.285]],
+    '番禺区': ['大学城商圈', [113.360, 22.950]]
+  };
+  function drillGo(k, title, tab) {
+    try {
+      const rail = document.getElementById('rail');
+      if (rail) rail.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.k === k));
+      if (typeof openSheet === 'function') openSheet(k, title);
+      if (tab && typeof renderSection === 'function') renderSection(k, tab);
+    } catch (e) {}
+  }
+  function drillTrade(name, center) {
+    try { if (map) map.flyTo({ center, zoom: 13.4, pitch: 52, bearing: -16, duration: 1900, essential: true }); } catch (e) {}
+    try { if (typeof MAPTABS !== 'undefined' && MAPTABS && MAPTABS.setTrade) MAPTABS.setTrade(name, '广州', center); } catch (e) {}
+  }
+  if (!window.__crDrillBound) {
+    window.__crDrillBound = true;
+    document.addEventListener('click', ev => {
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest('button, a, input, select, textarea, .more')) return; // 已有绑定自己处理
+      const inBottom = t.closest('#bottom'), inCity = t.closest('#cityPanel');
+      if (!inBottom && !inCity) return;
+      // 选址卡整卡 → 飞到科学城商圈并弹出商圈浮窗（与「立即查看」同去向）
+      if (t.closest('#oppCard')) { drillTrade('科学城商圈', [113.443, 23.172]); return; }
+      // 排名行：原绑定已开单店详情，这里补地图飞到同一家店
+      const rankRow = t.closest('#rankList [data-rank-id]');
+      if (rankRow) {
+        try {
+          const sid = +rankRow.dataset.rankId;
+          let list = [];
+          try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) list = GAME.state.stores.list || []; } catch (e) {}
+          if (!list.length) { try { if (typeof BIZ !== 'undefined' && Array.isArray(BIZ.storesX)) list = BIZ.storesX; } catch (e) {} }
+          const st = list.find(x => x.id === sid);
+          if (st && typeof st.lng === 'number' && typeof st.lat === 'number' && map) {
+            map.flyTo({ center: [st.lng, st.lat], zoom: 14.2, pitch: 52, bearing: -16, duration: 1900, essential: true });
+          }
+        } catch (e) {}
+        return;
+      }
+      if (t.closest('#todoList [data-todo]')) return; // 待办行原绑定处理
+      // 经营数据三格：营收→损益总览，订单→单店对比，客流→城市市场
+      const kpi = t.closest('#bottom .kpi3');
+      if (kpi) {
+        if (kpi.querySelector('#bkRev')) drillGo('analysis', '经营分析', '损益总览');
+        else if (kpi.querySelector('#bkOrd')) drillGo('analysis', '经营分析', '单店对比');
+        else drillGo('city', '广州市场');
+        return;
+      }
+      // 底部卡片标题 → 与该卡「更多 ›」同去向
+      const bh = t.closest('#bottom .bcard h3');
+      if (bh) {
+        if (bh.querySelector('#bkOverviewMore')) drillGo('analysis', '经营分析', '损益总览');
+        else if (bh.querySelector('#bkRankMore')) drillGo('stores', '门店管理', '门店总览');
+        else if (bh.querySelector('#bkTodoMore')) drillGo('hq', '总部管理', '审批中心');
+        return;
+      }
+      if (!inCity) return;
+      // 各区排行行 → 飞到该区商圈并弹出商圈浮窗；无坐标的区（外地）进城市市场页
+      const dtr = t.closest('#cpDistricts tr');
+      if (dtr) {
+        const name = ((dtr.querySelector('td') || {}).textContent || '').trim();
+        const hit = GZ_DIST_TRADE[name];
+        if (hit && (!cfg || cfg.city === '广州市')) drillTrade(hit[0], hit[1]);
+        else if (name) drillGo('city', '广州市场');
+        return;
+      }
+      if (t.closest('#cpRivals .cpNote')) { drillGo('analysis', '经营分析', '城市市场'); return; }
+      // 「行无疆在×」三行：门店数→门店总览，今日营收→损益总览，份额→城市市场
+      const cpRow = t.closest('#cityPanel .cpRow');
+      if (cpRow) {
+        if (cpRow.querySelector('#cpGzStores')) drillGo('stores', '门店管理', '门店总览');
+        else if (cpRow.querySelector('#cpOurRev')) drillGo('analysis', '经营分析', '损益总览');
+        else drillGo('city', '广州市场');
+        return;
+      }
+      // 城市基本面行 / 双圆环 / 客流曲线 / 热力图 / 面板标题 → 城市市场详情
+      if (t.closest('#cityPanel .cs, #cityPanel .ring, #cityPanel canvas, #cityPanel h3')) drillGo('city', '广州市场');
+    });
+  }
+
   window.CITYREAL = {
     has(city) { return !!CITIES[city]; },
     open(c) {
@@ -1874,7 +2000,7 @@
     },
     tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

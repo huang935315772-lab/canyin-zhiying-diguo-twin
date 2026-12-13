@@ -26,7 +26,12 @@
  *     逐项到期/逾期罚金记欠款/逾期久了停业整顿、复检销项、合同到期窗口内
  *     续约（续约费+保证金补足）与到期不续的自然退出结算、区域保护冲突
  *     （新加盟/新直营撞上老加盟商的保护范围先协商：补偿、拒绝开店或缩小
- *     保护范围，协商完新店才能开业）。
+ *     保护范围，协商完新店才能开业）；
+ *   · v2.30 未开业合同到期自动了结：签约后一直没开业的合同，到期前
+ *     180 天起提醒、到期后宽限 30 天，宽限过了还没开业就自动了结——
+ *     保证金专户余额全额退还（现金不够记应退未退、专户保留）、加盟费
+ *     不退（品牌授权与筹备支持已按合同期给了）、不扣摘牌处置费，
+ *     区域保护协商一并了结，了结明细记在合同与台账上。
  * 换料查处/金牌店、跑路/抱团/外埠仍未做，相关字段按契约预留。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
@@ -91,8 +96,9 @@ var FR_PARAMS = {
   rectifyOverdueFineCap: 10000, // 同一家店同一轮逾期罚金封顶
   rectifyEscalateDays: 7,       // 逾期再拖满这些天，下令停业整顿
   inspectHistoryCap: 24,        // 每家店保留的巡店记录条数
-  renewWindowDays: 180,         // 合同到期前这些天起可以谈续约
-  renewGraceDays: 30,           // 到期后宽限天数，宽限内还能续，过了自然退出
+  renewWindowDays: 180,         // 合同到期前这些天起可以谈续约（未开业合同同窗口起提醒了结）
+  renewGraceDays: 30,           // 到期后宽限天数，宽限内还能续/还能开业，过了自然退出/未开业了结
+  unopenedFeeRefundRatio: 0,    // 未开业到期了结加盟费退还比例（0=不退，授权与筹备支持已按合同期给了）
   renewFeeRatio: 0.5,           // 续约费 = 同档加盟费 × 此比例 ×（续约年数/5）
   renewYearsOptions: [3, 5],    // 可选续约年数
   regionCompensate: { '同商圈': 30000, '同城': 50000 }, // 区域保护协商补偿（按老加盟商保护范围）
@@ -199,7 +205,10 @@ function franchiseState() {
     if (typeof p.renewCount !== 'number') p.renewCount = 0;
     if (typeof p.lastRenewDay !== 'number') p.lastRenewDay = 0;
     if (typeof p.renewWarnedFor !== 'number') p.renewWarnedFor = 0;
-    if (typeof p.contractState !== 'string') p.contractState = ''; // '' | '宽限期' | '已到期退出'
+    if (typeof p.contractState !== 'string') p.contractState = ''; // '' | '宽限期' | '已到期退出' | '未开业到期了结'
+    /* v2.30 旧档懒补齐：未开业到期提醒与了结明细，旧合同为空 */
+    if (typeof p.unopenedWarnedFor !== 'number') p.unopenedWarnedFor = 0;
+    if (!p.expirySettlement || typeof p.expirySettlement !== 'object') p.expirySettlement = null;
     if (FR_PROTECTION_SCOPES.indexOf(p.protectionScope) < 0) p.protectionScope = '同商圈';
     if (!Array.isArray(p.regionWaivers)) p.regionWaivers = []; // 已协商放行的新店名单，不重复拦
   });
@@ -746,6 +755,7 @@ function franchiseSignContract(candId, opts) {
     deepVerdict: rep ? rep.verdict : '',
     contractEndDay: frDay() + FR_PARAMS.termYears * 365, renewCount: 0, lastRenewDay: 0,
     renewWarnedFor: 0, contractState: '', protectionScope: '同商圈', regionWaivers: [],
+    unopenedWarnedFor: 0, expirySettlement: null,
   };
   var deepK = FR_PARAMS.deepAbilityK[p.deepVerdict] || 1;
   p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, (0.75 + ((c.exp + c.discipline) / 200) * 0.5) * deepK)) * 100) / 100;
@@ -1270,12 +1280,17 @@ function franchiseContractStatus(id) {
   var p = r.partner;
   if (!p) return null;
   var day = frDay();
+  var opened = p.stage === '已开业';
   return {
     partnerId: p.id, storeId: r.store ? r.store.id : null, contractId: p.contractId,
     signedDay: p.signedDay, contractEndDay: p.contractEndDay, termYears: p.termYears,
     daysLeft: p.contractEndDay - day, renewCount: p.renewCount || 0,
-    inRenewWindow: day >= p.contractEndDay - FR_PARAMS.renewWindowDays && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
+    opened: opened, stage: p.stage,
+    inRenewWindow: opened && day >= p.contractEndDay - FR_PARAMS.renewWindowDays && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
     inGrace: day > p.contractEndDay && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
+    /* 未开业合同宽限过了就自动了结，这天是了结日（宽限最后一天的次日） */
+    unopenedSettleDay: opened ? null : p.contractEndDay + FR_PARAMS.renewGraceDays + 1,
+    expirySettlement: p.expirySettlement || null,
     contractState: p.contractState || '', protectionScope: p.protectionScope,
   };
 }
@@ -1286,6 +1301,7 @@ function franchiseRenewContract(id, opts) {
   var s = r.store, p = r.partner;
   if (!p) return { ok: false, reason: '合同不存在' };
   if (p.state === '已解约' || p.stage === '已终止') return { ok: false, reason: '这份合同已经解除了，续不了' };
+  if (p.stage !== '已开业') return { ok: false, reason: '这份合同还没开业，续不了约；合同到' + frFmtDate(p.contractEndDay) + '到期，宽限 ' + FR_PARAMS.renewGraceDays + ' 天内还没开业就按未开业到期了结，保证金退还、加盟费不退' };
   var years = (typeof opts.years === 'number') ? Math.round(opts.years) : 5;
   if (FR_PARAMS.renewYearsOptions.indexOf(years) < 0) return { ok: false, reason: '续约只能续 ' + FR_PARAMS.renewYearsOptions.join(' 年或 ') + ' 年' };
   var day = frDay();
@@ -1328,10 +1344,88 @@ function franchiseRenewContract(id, opts) {
   frBump(); frEmit('renew', { partnerId: p.id, years: years, fee: fee, topup: topup, contractEndDay: p.contractEndDay });
   return { ok: true, partner: p, store: s, years: years, fee: fee, depositTopup: topup, depositHeld: st.deposits[p.id], contractEndDay: p.contractEndDay };
 }
-/* 合同到期提醒与自然退出（日推进里逐日跑）：窗口内提醒一次，
- * 宽限期过了还没续的，按到期退出结算（保证金抵欠款、余款退还、不扣处置费）。 */
+/* 未开业合同到期了结（v2.30）：签约后一直没开业、合同到期又过
+ * 宽限的，自动了结。钱按合同口径真账处理：保证金专户余额全额
+ * 退还（走 money 总账，现金不够记应退未退、专户余额保留，不半
+ * 退）、加盟费不退（unopenedFeeRefundRatio）、不扣摘牌处置费；
+ * 状态转已解约/已终止，牵扯的区域保护协商一并了结，明细记在
+ * 合同 expirySettlement 与台账上，动态里通知。没到日子、已开业、
+ * 已了结的都拒绝且零副作用，同一份合同只了结一次。 */
+function franchiseSettleUnopenedExpiry(p, day) {
+  var st = franchiseState();
+  if (!p) return { ok: false, reason: '合同不存在' };
+  if (typeof day !== 'number') day = frDay();
+  if (p.state === '已解约' || p.stage === '已终止') return { ok: false, reason: '这份合同已经了结了' };
+  if (p.stage === '已开业') return { ok: false, reason: '这家店已经开业了，按开业合同的到期口径走' };
+  if (day <= p.contractEndDay + FR_PARAMS.renewGraceDays) {
+    return { ok: false, reason: '合同到' + frFmtDate(p.contractEndDay) + '到期，宽限到' + frFmtDate(p.contractEndDay + FR_PARAMS.renewGraceDays) + '，宽限内开业还来得及' };
+  }
+  var stageAtExpiry = p.stage;
+  var dep = (typeof st.deposits[p.id] === 'number') ? st.deposits[p.id] : 0;
+  var feeRefund = Math.round((p.fee || 0) * FR_PARAMS.unopenedFeeRefundRatio);
+  var feeKept = (p.fee || 0) - feeRefund;
+  var refund = dep + feeRefund;
+  var refundPaid = 0, refundPending = 0;
+  if (refund > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(refund, '加盟合同未开业到期了结退还保证金') !== false; } catch (e) { paid = false; }
+    if (paid) refundPaid = refund; else refundPending = refund;
+  }
+  st.deposits[p.id] = refundPending; // 已退清零，应退未退保留专户余额
+  p.state = '已解约'; p.stage = '已终止'; p.terminatedDay = day;
+  p.contractState = '未开业到期了结';
+  p.expirySettlement = {
+    day: day, stageAtExpiry: stageAtExpiry, depositHeld: dep,
+    feeKept: feeKept, feeRefund: feeRefund,
+    refundPaid: refundPaid, refundPending: refundPending,
+  };
+  st.regionConflicts.forEach(function (x) {
+    if (x.state === '待协商' && (x.incomingPartnerId === p.id || x.existingPartnerId === p.id)) {
+      x.state = '门店已退出'; x.resolvedDay = day;
+    }
+  });
+  if (refundPaid > 0) {
+    frLedger(st, '未开业到期了结', -refundPaid, p.id, null,
+      '保证金退还' + frMoney(dep) + (feeRefund ? '·加盟费退' + frMoney(feeRefund) : '·加盟费不退') + '·' + p.contractId);
+  } else if (refundPending > 0) {
+    frLedger(st, '保证金应退', 0, p.id, null, '未开业到期了结应退未退' + frMoney(refundPending) + '·' + p.contractId);
+  } else {
+    frLedger(st, '未开业到期了结', 0, p.id, null, '专户已无余额·加盟费不退·' + p.contractId);
+  }
+  var c = frCand(p.candId);
+  try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '特许经营合同未开业到期了结', p.contractId, { amount: refund, level: '提示', note: (c ? c.name : '加盟商') + ' · ' + p.city + p.zone + '签约后一直没开业' }); } catch (e) {}
+  frFeed((c ? c.name : '加盟商') + '在' + p.city + p.zone + '的加盟合同到期了结',
+    '签约后一直没开业，合同到期又过宽限，保证金退还 ' + frMoney(refundPaid)
+    + (refundPending ? '（现金不够，应退未退 ' + frMoney(refundPending) + ' 还在专户里）' : '')
+    + '，加盟费 ' + frMoney(feeKept) + ' 按合同不退');
+  frBump(); frEmit('unopenedExpiry', { partnerId: p.id, deposit: dep, feeKept: feeKept, refund: refundPaid, refundPending: refundPending });
+  return { ok: true, partner: p, deposit: dep, feeKept: feeKept, feeRefund: feeRefund, refund: refundPaid, refundPending: refundPending };
+}
+/* 合同到期提醒与退出/了结（日推进里逐日跑）：已开业的窗口内
+ * 提醒续约、宽限过了按到期退出结算（保证金抵欠款、余款退还、
+ * 不扣处置费）；未开业的同窗口提醒抓紧开业、宽限过了自动了结。 */
 function frContractDayTick(st, p, cursor) {
-  if (!p || p.state === '已解约' || p.stage === '已终止' || p.stage !== '已开业') return;
+  if (!p || p.state === '已解约' || p.stage === '已终止') return;
+  if (p.stage !== '已开业') {
+    if (cursor >= p.contractEndDay - FR_PARAMS.renewWindowDays && cursor <= p.contractEndDay && p.unopenedWarnedFor !== p.contractEndDay) {
+      p.unopenedWarnedFor = p.contractEndDay;
+      var c0 = frCand(p.candId);
+      frFeed((c0 ? c0.name : '加盟商') + '在' + p.city + p.zone + '的合同还没开业，' + frFmtDate(p.contractEndDay) + '到期',
+        '到期后宽限 ' + FR_PARAMS.renewGraceDays + ' 天，宽限内还没开业合同就了结：保证金退还、加盟费不退，抓紧把店开起来');
+      frEmit('unopenedExpiryWarn', { partnerId: p.id, contractEndDay: p.contractEndDay });
+    }
+    if (cursor > p.contractEndDay && cursor <= p.contractEndDay + FR_PARAMS.renewGraceDays) {
+      if (p.contractState !== '宽限期') {
+        p.contractState = '宽限期';
+        frFeed(p.city + p.zone + '的加盟合同到期了还没开业，在宽限期里',
+          '宽限到' + frFmtDate(p.contractEndDay + FR_PARAMS.renewGraceDays) + '，这期间开业还来得及，过了合同自动了结');
+      }
+    }
+    if (cursor > p.contractEndDay + FR_PARAMS.renewGraceDays) {
+      franchiseSettleUnopenedExpiry(p, cursor);
+    }
+    return;
+  }
   if (cursor >= p.contractEndDay - FR_PARAMS.renewWindowDays && cursor <= p.contractEndDay && p.renewWarnedFor !== p.contractEndDay) {
     p.renewWarnedFor = p.contractEndDay;
     var c = frCand(p.candId);
@@ -1639,6 +1733,7 @@ function franchiseInstall() {
         /* v2.29 深水区动作 */
         coachStore: franchiseCoachStore, reinspect: franchiseReinspect,
         inspectHistory: franchiseInspectHistory, renewContract: franchiseRenewContract,
+        settleUnopenedExpiry: function (id) { return franchiseSettleUnopenedExpiry(frPartner(id), frDay()); },
         contractStatus: franchiseContractStatus,
         checkRegionConflict: franchiseCheckRegionConflict,
         resolveRegionConflict: franchiseResolveRegionConflict,
@@ -1713,6 +1808,7 @@ function frPartnerRowHTML(p) {
   var c = frCand(p.candId);
   var stageText = { '选址审核': '等着审选址点位', '装修验收': '装修中，等验收', '培训考核': '培训中，等考核', '待开业': '培训过了，等开业' }[p.stage] || p.stage;
   var h = '<div class="kvR"><span>' + (c ? c.name : '加盟商') + ' · ' + p.city + p.zone + ' · ' + stageText + '</span><b>合同 ' + p.contractId +
+    ' · 合同到' + frFmtDate(p.contractEndDay) + '到期' + (p.contractState === '宽限期' ? '（已到期，在宽限期里，宽限内不开业就了结）' : '，到期还没开业的话宽限 ' + FR_PARAMS.renewGraceDays + ' 天后了结') +
     (p.siteScore != null ? ' · 选址 ' + p.siteScore + ' 分' : '') +
     (p.stage === '装修验收' && p.fitoutEndDay ? ' · 预计 ' + frFmtDate(p.fitoutEndDay) + ' 装修完' : '') +
     (p.fitoutFails ? ' · 装修验收没过 ' + p.fitoutFails + ' 次' : '') +

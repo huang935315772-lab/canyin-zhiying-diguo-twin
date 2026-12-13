@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.29）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.30）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -2837,7 +2837,8 @@ DEPTS.forEach(d => d.icon = d.id);
 let curDept = null;
 function deptById(id) { return DEPTS.find(d => d.id === id); }
 function secHQ(B, tab) {
-  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = '14 大中心'; $('#sheetCrumb').textContent = '';
+  if (typeof orgEnsure === 'function') orgEnsure();
+  $('#sheetTitle').textContent = '行无疆总部'; $('#sheetSub').textContent = DEPTS.length + ' 大中心'; $('#sheetCrumb').textContent = '';
   if (tab === '总部总览') curDept = null;
   if (tab === '组织架构') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return hqOrg(B); }
   if (tab === '审批中心') { curDept = null; setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], tab); return hqApprovals(B); }
@@ -2845,7 +2846,7 @@ function secHQ(B, tab) {
   if (curDept) { setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], ''); return deptWorkbench(B, curDept, 0); }
   setTabs(['总部总览', '组织架构', '审批中心', '跨部门系统'], '总部总览');
   var _deptTblFailed = false;
-  $('#sheetSub').textContent = '14 大中心';
+  $('#sheetSub').textContent = DEPTS.length + ' 大中心';
   const totHc = DEPTS.reduce((n, d) => n + d.hc, 0), totBud = DEPTS.reduce((n, d) => n + d.budget, 0);
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>行无疆总部 · Lv.4</h4><div style="display:flex;gap:26px;font-size:12.5px;color:var(--mut);font-weight:700;flex-wrap:wrap"><span>办公评分 <b style="color:#fff">86 分</b></span><span>效率加成 <b style="color:#7BC98F">+14%</b></span><span>总部员工 <b style="color:#fff">' + totHc + ' 人</b></span><span>部门月预算 <b style="color:#fff">¥' + totBud + ' 万</b></span><span>待审批汇总 <b style="color:#F5C86B">' + apprCount() + ' 件</b></span><span style="margin-left:auto">距 Lv.5 还差 1,240 经验</span></div><div class="progWrap"><i style="width:72%"></i></div></div>' +
     '<div id="deptTbl"><div style="padding:18px 12px;color:var(--mut);font-size:12.5px;font-weight:700">正在打开部门名单…</div></div>';
@@ -2875,13 +2876,22 @@ function secHQ(B, tab) {
   });
 }
 function hqOrg(B) {
-  B.innerHTML = '<div class="miniCard glass"><h4>组织架构</h4><div class="orgTree">' +
+  if (typeof orgEnsure === 'function') orgEnsure();
+  const rest = DEPTS.filter(d => d.id !== 'ceo');
+  const half = Math.ceil(rest.length / 2);
+  const node = d => {
+    const boss = (typeof orgReportOf === 'function') ? orgReportOf(d.id) : (d.id === 'aud' ? 'board' : 'ceo');
+    const bossTxt = boss === 'ceo' ? '' : ' · 向' + ((typeof orgBossName === 'function') ? orgBossName(boss) : '董事会') + '汇报';
+    const vac = (typeof _orgState === 'function' && _orgState(false) && _orgState(false).vacancies[d.id]) ? ' · 总监空缺' : '';
+    return '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人' + bossTxt + vac + '</small></div>';
+  };
+  B.innerHTML = '<div class="miniCard glass"><h4>组织架构 · ' + DEPTS.length + ' 大中心</h4><div class="orgTree">' +
     '<div class="orgNode gold">创始人 · 陈默<small>持股 68% · 董事长</small></div><div class="orgLink"></div>' +
-    '<div class="orgNode">CEO 办公室<small>战略 / 督办 / 董事会 · 8 人</small></div><div class="orgLink"></div>' +
-    '<div class="orgRow">' + DEPTS.slice(1, 7).map(d => '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('中心', '') + '<small>' + d.hc + ' 人</small></div>').join('') + '</div><div style="height:8px"></div>' +
-    '<div class="orgRow">' + DEPTS.slice(7).map(d => '<div class="orgNode" style="font-size:11.6px;padding:6px 9px">' + d.name.replace('管理中心', '中心').replace('与食品安全中心', '安全中心').replace('中心', '') + '<small>' + d.hc + ' 人</small></div>').join('') + '</div><div class="orgLink"></div>' +
+    '<div class="orgNode">CEO 办公室<small>战略 / 督办 / 董事会 · ' + ((deptById('ceo') || {}).hc || 8) + ' 人</small></div><div class="orgLink"></div>' +
+    '<div class="orgRow">' + rest.slice(0, half).map(node).join('') + '</div><div style="height:8px"></div>' +
+    '<div class="orgRow">' + rest.slice(half).map(node).join('') + '</div><div class="orgLink"></div>' +
     '<div class="orgRow">' + [['华南大区', '广州 8 店 · 深圳 3 店'], ['华东大区', '上海 6 店 · 杭州筹备'], ['华北大区', '北京 5 店']].map(d => '<div class="orgNode" style="font-size:12.3px;padding:7px 13px;background:rgba(123,201,143,.13);border-color:rgba(123,201,143,.45)">' + d[0] + '<small style="color:#7BC98F">' + d[1] + '</small></div>').join('') + '</div></div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报。</div></div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">审计风控中心独立向董事会汇报；质量安全中心对门店握有停业否决权；其余中心向 CEO 办公室汇报，改过汇报线的在上面标了新上级。合并、拆分与汇报线调整在「人力资源中心 · 组织编制」里办。</div></div>';
 }
 function hqApprovals(B) {
   renderAppr(B);
@@ -3527,7 +3537,7 @@ function renderMod(el, d, mod) {
         '</div>' +
       '</div>' +
       '<div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:10px">' +
-        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">14 大中心执行力透视（点击进入）</b>' +
+        '<div style="background:rgba(10,20,36,.45);border:1px solid rgba(125,195,255,.2);border-radius:9px;padding:9px 11px;max-height:190px;overflow:auto"><b style="font-size:12px;color:#FFD98A">'+DEPTS.length+' 大中心执行力透视（点击进入）</b>' +
           '<table class="pl" style="margin-top:4px"><tr><th>中心 · 负责人</th><th class="r">效率</th><th class="r">在岗/编</th><th class="r">预算</th><th class="r">待批</th></tr>' +
           deptRows.map(r => '<tr data-ceo-dp="' + r.dp.id + '" style="cursor:pointer"><td>' + r.dp.name + ' · <span style="color:var(--mut)">' + portraitImg(_lead(r.dp), 24) + ' ' + _lead(r.dp) + '</span></td><td class="r" style="color:' + (r.eff >= 90 ? '#7BC98F' : r.eff < 80 ? '#FF9D9D' : '#FFD98A') + '"><b>' + r.eff + '</b></td><td class="r">' + r.onJob + '/' + r.dp.hc + '</td><td class="r">' + r.dp.used + '%</td><td class="r">' + (r.apCnt || '—') + '</td></tr>').join('') +
         '</table></div>' +
@@ -4213,7 +4223,8 @@ function deptEffLive(d) {
   const es = deptEmps(d.id);
   const sat = es.length ? es.reduce((n, e) => n + (e.satisfaction || 70), 0) / es.length : 75;
   const en = es.length ? es.reduce((n, e) => n + (e.energy || 75), 0) / es.length : 75;
-  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03)));
+  const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
+  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
 }
 function collabScore(a, b) {
   if (a === b) return 100;
@@ -4225,6 +4236,8 @@ function collabScore(a, b) {
 }
 function deptCollabIdx(d) { const others = DEPTS.filter(x => x.id !== d.id); return Math.round(others.reduce((n, x) => n + collabScore(d.id, x.id), 0) / others.length); }
 function succession(d) {
+  const designated = (typeof orgSuccView === 'function') ? orgSuccView(d.id) : null;
+  if (designated && !designated.gone) return { name: designated.name, pos: designated.pos, readiness: designated.readiness, designated: true };
   const es = deptEmps(d.id).filter(e => e.level !== '总监' && e.level !== '副总监' && e.level !== vpTitle(d)).sort((a, b) => (b.ability * 0.5 + b.yrs * 2 + b.perf * 0.3) - (a.ability * 0.5 + a.yrs * 2 + a.perf * 0.3));
   const top = es[0];
   if (!top) return null;
@@ -4239,10 +4252,11 @@ function _poachPill(e) {
   return ' <span class="pill warn">有同行接触 · 还剩 ' + left + ' 天</span>';
 }
 function empLeave(e, reason) {
-  seedTalent();
+  seedTalent(); orgEnsure();
   EMP = EMP.filter(x => x.id !== e.id);
-  const d = deptById(e.dept); d._x = null;
-  logFlow('离职', e.name + '（' + d.name + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+  const d = deptById(e.dept); if (d) d._x = null;
+  logFlow('离职', e.name + '（' + (d ? d.name : e.dept) + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+  if (d && e.level === '总监') orgOnLeadLeave(d, e);
 }
 function empHire(deptId, posName, name, desc) {
   seedTalent();
@@ -4473,6 +4487,7 @@ function talentTrainingSettle() {
 let _attrDoneDay = -1;
 function talentTick() {
   try { talentTrainingSettle(); } catch (err) {}
+  try { orgDayTick(); } catch (err) {}
   if (!EMP || gDay % 30 !== 0 || _attrDoneDay === gDay) return;
   _attrDoneDay = gDay;
   if (typeof lifeAttrition === 'function') { lifeAttrition(); return; }
@@ -4482,6 +4497,469 @@ function talentTick() {
   if (!left.length) return;
   left.forEach(e => empLeave(e, '因工作负荷与发展空间离职'));
   firePlanToast('💼', '本月人才流失 ' + left.length + ' 人：' + left.slice(0, 3).map(e => e.name).join('、') + (left.length > 3 ? '等' : ''), '离职多为高负荷岗位，建议关注工作负荷与薪资。');
+}
+/* ================= 组织调整（v2.30 人力深水区） =================
+ * 三件事都动真格：
+ * ① 部门合并/拆分：人、编制、月预算、项目、待审批一起随迁；合并后被并
+ *    部门从总部名单消失，拆分新设一个中心（岗位、技能、薪资带宽一并
+ *    登记，招聘/入职照常走）。一次性花费从现金扣，调整后 30 天过渡期
+ *    部门效率打折、逐日回升，员工士气（满意度/压力/负荷）同步起伏。
+ * ② 汇报线变更：每个中心向谁汇报可改（CEO 办公室/董事会/其他中心），
+ *    审计风控中心独立向董事会汇报不可改；改完 14 天过渡期效率打折，
+ *    上级中心带的人太多（非 CEO 办公室上级直管超过 4 个中心）或上级
+ *    本身效率低，都会长期拖累下级效率；直达董事会 +1。
+ * ③ 关键岗位继任：为每个中心总监指定继任人选，准备度随指定天数成长
+ *    （每满 30 天 +1，上限 +10）；总监离职时准备度 ≥60 的继任者自动
+ *    接任（月薪 ×1.2、过渡期按准备度打折），没人接得上则岗位空缺：
+ *    部门效率 −8，且每天真扣一笔空缺损失（月预算的 1%/天），直到
+ *    老板亲手任命新总监为止。
+ * 状态挂 GAME.state.employees.org（同培训的存档路子，旧档无此键即
+ * 14 大中心原样）；部门表的增减在 orgEnsure 里按记录重建，读档后
+ * 第一次打开总部/人才或算效率时自动对齐。默认开局不建此键。 */
+var ORG_PARAMS = {
+  mergeBase: 30000, mergePerHead: 2000, mergeDays: 30, mergePenalty: 6,
+  splitBase: 50000, splitPerHead: 2000, splitDays: 30, splitPenalty: 5,
+  reportCost: 10000, reportDays: 14, reportPenalty: 3, spanFree: 4, spanCap: 4,
+  succMinAbility: 65, succAutoReady: 60, succSalaryRate: 1.2,
+  vacancyEffPenalty: 8, vacancyLossRate: 0.01, appointCost: 5000,
+};
+function _orgState(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
+    let o = GAME.state.employees.org;
+    if (!o || typeof o !== 'object') {
+      if (!create) return null;
+      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [] };
+      GAME.state.employees.org = o;
+      return o;
+    }
+    if (!o.merged) o.merged = {}; if (!o.splits) o.splits = {}; if (!o.reports) o.reports = {};
+    if (!o.succ) o.succ = {}; if (!Array.isArray(o.transitions)) o.transitions = [];
+    if (!o.vacancies) o.vacancies = {}; if (!Array.isArray(o.history)) o.history = [];
+    if (typeof o.seq !== 'number') o.seq = 0;
+    if (typeof o.lastDay !== 'number') o.lastDay = gDay;
+    return o;
+  } catch (err) { return null; }
+}
+function _orgCash() { try { return (GAME.sel && typeof GAME.sel.cash === 'function') ? GAME.sel.cash() : GAME.state.money.cash; } catch (err) { return 0; } }
+function _orgSpend(amount, why) {
+  if (amount <= 0) return true;
+  try { return !!(GAME.mut && GAME.mut.money && GAME.mut.money.spend(amount, why)); } catch (err) { return false; }
+}
+function _orgMorale(es, sat, stress, wl) {
+  es.forEach(e => {
+    if (typeof e.satisfaction === 'number') e.satisfaction = Math.max(5, Math.min(98, e.satisfaction + sat));
+    e.stress = Math.max(5, Math.min(98, (typeof e.stress === 'number' ? e.stress : 50) + stress));
+    e.workload = Math.max(45, Math.min(140, (e.workload || 85) + wl));
+  });
+}
+function _orgTransition(o, deptId, kind, days, penalty, label) {
+  o.transitions = o.transitions.filter(t => !(t.deptId === deptId && t.kind === kind));
+  o.transitions.push({ deptId, kind, startDay: gDay, untilDay: gDay + days, days, penalty, label });
+}
+function _orgHistory(o, text) { o.history.unshift({ day: gDay, text }); if (o.history.length > 20) o.history.length = 20; }
+/* 按组织记录重建部门表（读档对齐）：被并部门移出、拆分新部门补回并登记
+ * 岗位/技能/薪资带宽/使命/副职；已在表中的拆分部门把最新编制预算回写记录。 */
+function orgEnsure() {
+  const o = _orgState(false);
+  if (!o || !EMP) return;
+  Object.keys(o.splits).forEach(id => {
+    const rec = o.splits[id];
+    let d = deptById(id);
+    if (!d) {
+      d = JSON.parse(JSON.stringify(rec.dept));
+      d.icon = d.id; d._x = null;
+      DEPTS.push(d);
+    } else {
+      rec.dept.hc = d.hc; rec.dept.cap = d.cap || d.hc; rec.dept.budget = d.budget;
+      rec.dept.used = d.used; rec.dept.lead = d.lead; rec.dept.eff = d.eff;
+    }
+    if (typeof DEPT_POS !== 'undefined' && !DEPT_POS[id]) DEPT_POS[id] = JSON.parse(JSON.stringify(rec.pos || []));
+    if (!DEPT_SKILLS[id]) DEPT_SKILLS[id] = (rec.skills || []).slice();
+    if (typeof DEPT_AVG_SAL !== 'undefined' && !DEPT_AVG_SAL[id]) DEPT_AVG_SAL[id] = rec.avgSal || 8500;
+    if (typeof DEPT_MISSION !== 'undefined' && !DEPT_MISSION[id]) DEPT_MISSION[id] = rec.mission || '';
+    if (typeof DEPT_VP !== 'undefined' && rec.vp && !DEPT_VP[id]) DEPT_VP[id] = rec.vp;
+  });
+  Object.keys(o.merged).forEach(id => {
+    const ix = DEPTS.findIndex(d => d.id === id);
+    if (ix >= 0) DEPTS.splice(ix, 1);
+  });
+}
+function orgReportOf(deptId) {
+  const o = _orgState(false);
+  if (o && o.reports[deptId]) return o.reports[deptId];
+  return (deptId === 'ceo' || deptId === 'aud') ? 'board' : 'ceo';
+}
+function orgBossName(bossId) {
+  if (bossId === 'board') return '董事会';
+  const d = deptById(bossId);
+  return d ? d.name : '董事会';
+}
+/* 组织对部门效率的长期/过渡影响（默认开局恒为 0，不动既有数值） */
+function orgEffMod(d) {
+  const o = _orgState(false);
+  if (!o || !d) return 0;
+  let mod = 0;
+  o.transitions.forEach(t => {
+    if (t.deptId !== d.id || gDay >= t.untilDay) return;
+    mod -= Math.round(t.penalty * (t.untilDay - gDay) / Math.max(1, t.days));
+  });
+  if (o.vacancies[d.id]) mod -= ORG_PARAMS.vacancyEffPenalty;
+  const boss = orgReportOf(d.id);
+  const changed = !!(o.reports[d.id]);
+  if (changed && boss === 'board' && d.id !== 'ceo' && d.id !== 'aud') mod += 1;
+  if (boss !== 'board' && boss !== 'ceo') {
+    const bd = deptById(boss);
+    if (bd) {
+      const span = DEPTS.filter(x => orgReportOf(x.id) === boss).length;
+      mod -= Math.min(ORG_PARAMS.spanCap, Math.max(0, span - ORG_PARAMS.spanFree));
+      const be = (typeof bd.eff === 'number') ? bd.eff : 88;
+      mod += be >= 90 ? 2 : be < 85 ? -2 : 0;
+    }
+  }
+  return mod;
+}
+function orgMergeCheck(fromId, intoId) {
+  seedTalent(); orgEnsure();
+  const from = deptById(fromId), into = deptById(intoId);
+  if (!from || !into) return { ok: false, reason: '没找到要合并的部门。' };
+  if (fromId === intoId) return { ok: false, reason: '同一个部门不用合并。' };
+  if (fromId === 'ceo' || intoId === 'ceo') return { ok: false, reason: 'CEO 办公室统筹全公司，不能并入其他中心，也不能把其他中心并进来。' };
+  if (fromId === 'aud' || intoId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，合并进去就查不了自己人了，这一步不能走。' };
+  const people = deptEmps(fromId).length;
+  const cost = ORG_PARAMS.mergeBase + people * ORG_PARAMS.mergePerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，把' + from.name + '并入' + into.name + '要花 ' + _talentMoney(cost) + '（搬迁、交接、安抚人心），还差 ' + _talentMoney(cost - _orgCash()) + '。', from, into, people, cost };
+  return { ok: true, from, into, people, cost, days: ORG_PARAMS.mergeDays, penalty: ORG_PARAMS.mergePenalty };
+}
+function orgMerge(fromId, intoId) {
+  const chk = orgMergeCheck(fromId, intoId);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.from.name + '并入' + chk.into.name)) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，合并没办成。' };
+  const o = _orgState(true), from = chk.from, into = chk.into;
+  const moved = deptEmps(fromId);
+  const oldLeadName = leadName(from);
+  moved.forEach(e => { e.dept = intoId; });
+  _orgMorale(moved, -6, 8, 5);
+  const oldLead = moved.find(e => e.name === oldLeadName);
+  if (oldLead && oldLead.level === '总监') { oldLead.level = '副总监'; _orgMorale([oldLead], -4, 4, 0); }
+  into.hc += from.hc;
+  into.cap = (into.cap || into.hc) + (from.cap || from.hc);
+  into.used = Math.round((into.used * into.budget + from.used * from.budget) / Math.max(1, into.budget + from.budget));
+  into.budget += from.budget;
+  (from.proj || []).forEach(p => { if (!(into.proj || []).some(x => x[0] === p[0])) into.proj.push(p); });
+  (from.appr || []).forEach(a => into.appr.push(a));
+  (from.mods || []).forEach(m => { if (!m.sp || !(into.mods || []).some(x => x.sp === m.sp)) into.mods.push(m); });
+  if (typeof DEPT_POS !== 'undefined') {
+    (DEPT_POS[fromId] || []).forEach(p => {
+      const hit = (DEPT_POS[intoId] || []).find(x => x[0] === p[0]);
+      if (hit) { hit[1] += p[1]; hit[2] += p[2]; } else DEPT_POS[intoId].push(p.slice());
+    });
+  }
+  (DEPT_SKILLS[fromId] || []).forEach(s => { if (!DEPT_SKILLS[intoId].includes(s)) DEPT_SKILLS[intoId].push(s); });
+  try { if (typeof XPROJ2 !== 'undefined' && XPROJ2) XPROJ2.forEach(p => { if (p.dept === from.name) p.dept = into.name; (p.tasks || []).forEach(t => { if (t.dept === from.name) t.dept = into.name; }); }); } catch (err) {}
+  try { if (typeof XTASK !== 'undefined' && XTASK) XTASK.forEach(t => { if (t.dept === from.name) t.dept = into.name; }); } catch (err) {}
+  try { if (typeof APPR !== 'undefined' && APPR) APPR.forEach(a => { if (a.dept === from.name) a.dept = into.name; }); } catch (err) {}
+  Object.keys(o.reports).forEach(k => { if (o.reports[k] === fromId) o.reports[k] = intoId; });
+  delete o.reports[fromId]; delete o.succ[fromId]; delete o.vacancies[fromId];
+  if (o.splits[fromId]) delete o.splits[fromId];
+  o.merged[fromId] = { into: intoId, name: from.name, day: gDay };
+  DEPTS.splice(DEPTS.findIndex(d => d.id === fromId), 1);
+  into._x = null;
+  _orgTransition(o, intoId, 'merge', ORG_PARAMS.mergeDays, ORG_PARAMS.mergePenalty, from.name + '并入后的磨合');
+  const text = from.name + '并入' + into.name + '：' + chk.people + ' 人、编制 ' + from.hc + ' 人、月预算 ¥' + from.budget + ' 万与在手项目一并随迁，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.mergeDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(into.name, leadName(into), from.name + '整体并入，' + chk.people + ' 位同事从今天起在' + into.name + '办公', '人事'); } catch (err) {} }
+  return { ok: true, from: from.name, into: into.name, people: chk.people, cost: chk.cost, days: ORG_PARAMS.mergeDays, deptCount: DEPTS.length };
+}
+function orgSplitCheck(deptId, name, positions) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到要拆分的部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室就这么几个人，拆不开。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，拆开就没人能完整查一件事了。' };
+  const nm = String(name || '').trim();
+  if (!nm) return { ok: false, reason: '先给新中心起个名字。' };
+  if (DEPTS.some(x => x.name === nm)) return { ok: false, reason: '已经有「' + nm + '」了，换个名字。' };
+  const posAll = (typeof DEPT_POS !== 'undefined' && DEPT_POS[deptId]) || [];
+  const pos = (positions || []).filter(p => posAll.some(x => x[0] === p));
+  if (!pos.length) return { ok: false, reason: '至少选一个岗位拆出去，新中心不能是空壳。' };
+  if (pos.length >= posAll.length) return { ok: false, reason: '岗位全拆出去，' + d.name + '就剩个空名了——那是改名，不是拆分。' };
+  const moved = deptEmps(deptId).filter(e => pos.includes((e.slot || '').replace(/·晋升岗$/, '')));
+  const stay = deptEmps(deptId).length - moved.length;
+  if (moved.length < 2) return { ok: false, reason: '选中的岗位只有 ' + moved.length + ' 人，新中心至少要有 2 个人才立得起来。' };
+  if (stay < 2) return { ok: false, reason: '拆完' + d.name + '只剩 ' + stay + ' 人，原部门也要留得住人。' };
+  const cost = ORG_PARAMS.splitBase + moved.length * ORG_PARAMS.splitPerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，从' + d.name + '拆出「' + nm + '」要花 ' + _talentMoney(cost) + '（新设岗位、交接、办公安排），还差 ' + _talentMoney(cost - _orgCash()) + '。', dept: d, name: nm, positions: pos, people: moved.length, cost };
+  return { ok: true, dept: d, name: nm, positions: pos, people: moved.length, cost, days: ORG_PARAMS.splitDays, penalty: ORG_PARAMS.splitPenalty };
+}
+function orgSplit(deptId, name, positions) {
+  const chk = orgSplitCheck(deptId, name, positions);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：从' + chk.dept.name + '拆出' + chk.name)) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，拆分没办成。' };
+  const o = _orgState(true), d = chk.dept;
+  const id = 'sp' + (++o.seq);
+  const posAll = DEPT_POS[deptId] || [];
+  const movedPos = posAll.filter(p => chk.positions.includes(p[0])).map(p => p.slice());
+  const movedHc = movedPos.reduce((n, p) => n + p[1], 0);
+  const movedBudget = Math.max(1, Math.round(d.budget * movedHc / Math.max(1, d.hc)));
+  const moved = deptEmps(deptId).filter(e => chk.positions.includes((e.slot || '').replace(/·晋升岗$/, '')));
+  moved.forEach(e => { e.dept = id; });
+  _orgMorale(moved, -4, 6, 5);
+  const ranked = moved.slice().sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf));
+  const newLead = ranked[0], newVp = ranked[1];
+  const oldSalary = newLead.salary;
+  newLead.level = '总监';
+  newLead.salary = Math.round(newLead.salary * 1.15 / 100) * 100;
+  if (newVp && newVp.level !== '总监') newVp.level = '副总监';
+  const nd = {
+    id, icon: id, name: chk.name, lead: newLead.name + ' · ' + chk.name.replace(/中心$/, '') + '总监',
+    hc: movedHc, cap: movedHc + Math.max(2, Math.round(movedHc * 0.15)),
+    budget: movedBudget, used: d.used, eff: d.eff,
+    kpis: [['编制', movedHc + ' 人'], ['在岗', moved.length + ' 人'], ['月预算', '¥' + movedBudget + ' 万'], ['负责人', newLead.name]],
+    mods: [{ t: '本部门工作', rows: [['从' + d.name + '拆出', chk.positions.join('、'), ''], ['在岗人数', moved.length + ' 人', ''], ['月预算', '¥' + movedBudget + ' 万', '']] }],
+    appr: [], proj: [['新部门组建与交接', 10]],
+  };
+  d.hc -= movedHc; d.cap = Math.max(d.hc, (d.cap || d.hc) - movedHc); d.budget -= movedBudget; d._x = null;
+  DEPT_POS[deptId] = posAll.filter(p => !chk.positions.includes(p[0]));
+  DEPT_POS[id] = movedPos;
+  DEPT_SKILLS[id] = (DEPT_SKILLS[deptId] || []).slice();
+  const rec = {
+    dept: JSON.parse(JSON.stringify(nd)), pos: movedPos,
+    skills: DEPT_SKILLS[id].slice(),
+    avgSal: (typeof DEPT_AVG_SAL !== 'undefined' && DEPT_AVG_SAL[deptId]) || 8500,
+    mission: '把' + chk.name + '这摊事单独扛起来，先把交接过来的活儿接稳。',
+    vp: newVp ? newVp.name : '', from: deptId, day: gDay,
+  };
+  o.splits[id] = rec;
+  if (typeof DEPT_AVG_SAL !== 'undefined') DEPT_AVG_SAL[id] = rec.avgSal;
+  if (typeof DEPT_MISSION !== 'undefined') DEPT_MISSION[id] = rec.mission;
+  if (typeof DEPT_VP !== 'undefined' && rec.vp) DEPT_VP[id] = rec.vp;
+  DEPTS.push(nd);
+  _orgTransition(o, id, 'split', ORG_PARAMS.splitDays, ORG_PARAMS.splitPenalty, '新部门组建磨合');
+  _orgTransition(o, deptId, 'split', ORG_PARAMS.splitDays, ORG_PARAMS.splitPenalty, '拆分后的交接磨合');
+  const text = '从' + d.name + '拆出「' + chk.name + '」：' + chk.positions.join('、') + '共 ' + moved.length + ' 人随迁，' + newLead.name + '任总监（月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(newLead.salary) + '），编制 ' + movedHc + ' 人、月预算 ¥' + movedBudget + ' 万一并划出，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.splitDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(chk.name, newLead.name, chk.name + '今天挂牌，' + moved.length + ' 位同事从' + d.name + '搬过来', '人事'); } catch (err) {} }
+  return { ok: true, id, name: chk.name, from: d.name, people: moved.length, hc: movedHc, budget: movedBudget, cost: chk.cost, days: ORG_PARAMS.splitDays, lead: newLead.name, deptCount: DEPTS.length };
+}
+function orgSetReportCheck(deptId, bossId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室向董事会汇报，这是定死的。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，改到谁手下都查不了谁。' };
+  if (bossId !== 'board' && !deptById(bossId)) return { ok: false, reason: '没找到要汇报的部门。' };
+  if (bossId === deptId) return { ok: false, reason: d.name + '不能向自己汇报。' };
+  if (bossId === 'aud') return { ok: false, reason: '审计风控中心是查账的，不能管业务部门。' };
+  let cur = bossId, guard = 0;
+  while (cur && cur !== 'board' && guard++ < 30) {
+    if (cur === deptId) return { ok: false, reason: orgBossName(bossId) + '本来就向' + d.name + '汇报，再反过来就成死循环了。' };
+    cur = orgReportOf(cur);
+  }
+  if (orgReportOf(deptId) === bossId) return { ok: false, reason: d.name + '现在就向' + orgBossName(bossId) + '汇报，不用改。' };
+  if (_orgCash() < ORG_PARAMS.reportCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，改汇报线要发文、交接、重新对接，花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，还差 ' + _talentMoney(ORG_PARAMS.reportCost - _orgCash()) + '。', dept: d, bossId, cost: ORG_PARAMS.reportCost };
+  return { ok: true, dept: d, bossId, bossName: orgBossName(bossId), fromName: orgBossName(orgReportOf(deptId)), cost: ORG_PARAMS.reportCost, days: ORG_PARAMS.reportDays, penalty: ORG_PARAMS.reportPenalty };
+}
+function orgSetReport(deptId, bossId) {
+  const chk = orgSetReportCheck(deptId, bossId);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '汇报线变更')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，汇报线没改成。' };
+  const o = _orgState(true);
+  o.reports[deptId] = bossId;
+  const bossDept = deptById(bossId);
+  _orgMorale(deptEmps(deptId), bossDept && bossDept.eff >= 90 ? 2 : -3, 4, 3);
+  _orgTransition(o, deptId, 'report', ORG_PARAMS.reportDays, ORG_PARAMS.reportPenalty, '汇报线变更后的对接磨合');
+  const text = chk.dept.name + '改向' + chk.bossName + '汇报（原来向' + chk.fromName + '汇报），花费 ' + _talentMoney(chk.cost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  return { ok: true, dept: chk.dept.name, bossName: chk.bossName, fromName: chk.fromName, cost: chk.cost, days: ORG_PARAMS.reportDays, effMod: orgEffMod(chk.dept) };
+}
+function orgSuccReadiness(e, sinceDay) {
+  if (!e) return 0;
+  const base = Math.round(e.ability * 0.5 + e.yrs * 2 + e.perf * 0.3);
+  const grown = sinceDay ? Math.min(10, Math.floor(Math.max(0, gDay - sinceDay) / 30)) : 0;
+  return Math.max(40, Math.min(98, base + grown));
+}
+function orgSuccView(deptId) {
+  const o = _orgState(false);
+  const rec = o && o.succ[deptId];
+  if (!rec) return null;
+  const e = EMP ? EMP.find(x => x.id === rec.empId) : null;
+  if (!e || e.dept !== deptId) return { empId: rec.empId, name: rec.name, gone: true, readiness: 0, sinceDay: rec.day };
+  return { empId: e.id, name: e.name, pos: e.pos, readiness: orgSuccReadiness(e, rec.day), sinceDay: rec.day, emp: e };
+}
+function orgSetSucc(deptId, empId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  const e = EMP.find(x => x.id === empId);
+  if (!e) return { ok: false, reason: '没找到这位员工。' };
+  if (e.dept !== deptId) return { ok: false, reason: e.name + '不在' + d.name + '，继任者得是本部门的人。' };
+  if (e.level === '总监') return { ok: false, reason: e.name + '已经是' + d.name + '总监了，不用再指定自己接自己的班。' };
+  if (e.ability < ORG_PARAMS.succMinAbility) return { ok: false, reason: e.name + '能力 ' + e.ability + ' 分，扛一个中心至少要 ' + ORG_PARAMS.succMinAbility + ' 分，先培养再指定。' };
+  const o = _orgState(true);
+  const prev = o.succ[deptId];
+  if (prev && prev.empId !== empId) { const pe = EMP.find(x => x.id === prev.empId); if (pe && pe.succ === '已指定') pe.succ = ''; }
+  o.succ[deptId] = { empId: e.id, name: e.name, day: gDay };
+  e.succ = '已指定';
+  const readiness = orgSuccReadiness(e, gDay);
+  logFlow('任免', '指定 ' + e.name + ' 为 ' + d.name + '总监继任者（准备度 ' + readiness + '%，每培养满 30 天再涨 1 个点）');
+  return { ok: true, dept: d.name, name: e.name, readiness };
+}
+/* 总监离职后的接任/空缺（empLeave 调用，e 已从花名册移除） */
+function orgOnLeadLeave(d, e) {
+  if (!d || !e || e.level !== '总监') return null;
+  const o = _orgState(true);
+  const view = orgSuccView(d.id);
+  if (view && !view.gone && view.readiness >= ORG_PARAMS.succAutoReady) {
+    const nw = view.emp, oldSalary = nw.salary;
+    nw.level = '总监';
+    nw.pos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[d.id]) || [])[0] ? DEPT_POS[d.id][0][0] : nw.pos;
+    nw.slot = nw.pos;
+    nw.salary = Math.round(nw.salary * ORG_PARAMS.succSalaryRate / 100) * 100;
+    nw.succ = '';
+    d.lead = nw.name + ' · ' + leadRole(d); d._x = null;
+    delete o.succ[d.id]; delete o.vacancies[d.id];
+    const penalty = Math.max(1, Math.round((100 - view.readiness) / 10));
+    _orgTransition(o, d.id, 'succession', 14, penalty, '新总监接任磨合');
+    const text = e.name + '离职，继任者 ' + nw.name + ' 当天接任' + d.name + '总监（准备度 ' + view.readiness + '%，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(nw.salary) + '），磨合 14 天';
+    _orgHistory(o, text); logFlow('任免', text);
+    if (typeof feedAdd === 'function') { try { feedAdd(d.name, nw.name, '接任' + d.name + '总监，' + e.name + '的工作从今天起由他接手', '人事'); } catch (err) {} }
+    return { ok: true, mode: '接任', name: nw.name, readiness: view.readiness, penalty };
+  }
+  const lossPerDay = Math.round(d.budget * 10000 * ORG_PARAMS.vacancyLossRate);
+  o.vacancies[d.id] = { role: leadRole(d), sinceDay: gDay, lossPerDay, chargedThrough: gDay, totalLoss: 0, prevLead: e.name };
+  d.lead = '暂缺 · 待任命'; d._x = null;
+  const why = view && !view.gone ? '继任者 ' + view.name + ' 准备度只有 ' + view.readiness + '%，还接不住' : '没有指定继任者';
+  const text = d.name + '总监 ' + e.name + ' 离职，' + why + '，岗位空缺：部门效率先降 ' + ORG_PARAMS.vacancyEffPenalty + ' 分，没人拍板的事每天约损失 ' + _talentMoney(lossPerDay) + '，尽快任命新总监';
+  _orgHistory(o, text); logFlow('任免', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(d.name, leadName(d) || d.name, '总监岗位空缺，' + why + '，等老板任命新人', '人事'); } catch (err) {} }
+  return { ok: true, mode: '空缺', lossPerDay, readiness: view ? view.readiness : 0 };
+}
+function orgAppoint(deptId, empId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  const o = _orgState(false);
+  if (!o || !o.vacancies[deptId]) return { ok: false, reason: d.name + '总监岗位没空缺，不用在这里任命。' };
+  const e = EMP.find(x => x.id === empId);
+  if (!e || e.dept !== deptId) return { ok: false, reason: '任命的人得是' + d.name + '在册的员工。' };
+  if (e.level === '总监') return { ok: false, reason: e.name + '已经是总监了。' };
+  if (_orgCash() < ORG_PARAMS.appointCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，任命交接要花 ' + _talentMoney(ORG_PARAMS.appointCost) + '，还差 ' + _talentMoney(ORG_PARAMS.appointCost - _orgCash()) + '。' };
+  if (!_orgSpend(ORG_PARAMS.appointCost, '组织调整：任命' + d.name + '总监')) return { ok: false, reason: '现金不够，任命没办成。' };
+  const vac = o.vacancies[deptId];
+  const readiness = orgSuccReadiness(e, null);
+  const oldSalary = e.salary;
+  e.level = '总监';
+  e.pos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[d.id]) || [])[0] ? DEPT_POS[d.id][0][0] : e.pos;
+  e.slot = e.pos;
+  e.salary = Math.round(e.salary * ORG_PARAMS.succSalaryRate / 100) * 100;
+  e.succ = '';
+  d.lead = e.name + ' · ' + (vac.role || (d.name.replace(/中心$/, '') + '总监')); d._x = null;
+  delete o.vacancies[deptId];
+  if (o.succ[deptId] && o.succ[deptId].empId === e.id) delete o.succ[deptId];
+  const penalty = Math.max(1, Math.round((100 - readiness) / 10));
+  _orgTransition(o, d.id, 'succession', 14, penalty, '新总监接任磨合');
+  const text = '任命 ' + e.name + ' 为' + d.name + '总监（准备度 ' + readiness + '%，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(e.salary) + '），空缺 ' + (gDay - vac.sinceDay) + ' 天共损失 ' + _talentMoney(vac.totalLoss || 0) + '，磨合 14 天';
+  _orgHistory(o, text); logFlow('任免', text);
+  return { ok: true, dept: d.name, name: e.name, readiness, vacancyDays: gDay - vac.sinceDay, totalLoss: vac.totalLoss || 0, cost: ORG_PARAMS.appointCost };
+}
+/* 日界结算：过渡期到期清理、空缺损失逐日真扣（快进多天一次补齐不重复） */
+function orgDayTick() {
+  const o = _orgState(false);
+  if (!o) return;
+  orgEnsure();
+  o.transitions = o.transitions.filter(t => gDay < t.untilDay);
+  Object.keys(o.vacancies).forEach(deptId => {
+    const vac = o.vacancies[deptId], d = deptById(deptId);
+    if (!d) { delete o.vacancies[deptId]; return; }
+    const days = gDay - (vac.chargedThrough || vac.sinceDay);
+    if (days <= 0) return;
+    const amount = days * (vac.lossPerDay || 0);
+    if (amount > 0 && _orgSpend(amount, '总监空缺损失：' + d.name)) {
+      vac.totalLoss = (vac.totalLoss || 0) + amount;
+      vac.chargedThrough = gDay;
+      logFlow('任免', d.name + '总监空缺第 ' + (gDay - vac.sinceDay) + ' 天，没人拍板耽误的事损失 ' + _talentMoney(amount) + '（累计 ' + _talentMoney(vac.totalLoss) + '）');
+    }
+  });
+  o.lastDay = gDay;
+}
+/* 组织调整操作卡（组织编制页）：合并、拆分、汇报线都在这里发起，
+ * 点之前先把花费、随迁人数、磨合天数摆明，确认了才真办。 */
+var _orgSplitDeptId = 'ops';
+function _orgDeptOptions(excludeIds, selectedId) {
+  return DEPTS.filter(d => !excludeIds.includes(d.id)).map(d => '<option value="' + d.id + '"' + (d.id === selectedId ? ' selected' : '') + '>' + d.name + '（' + deptStaffed(d.id) + ' 人）</option>').join('');
+}
+function orgAdjustHTML() {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  const selStyle = 'background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:7px;font:inherit;font-size:12.5px';
+  const note = 'font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7';
+  if (!deptById(_orgSplitDeptId) || _orgSplitDeptId === 'ceo' || _orgSplitDeptId === 'aud') _orgSplitDeptId = (DEPTS.find(d => d.id !== 'ceo' && d.id !== 'aud') || DEPTS[0]).id;
+  const splitDept = deptById(_orgSplitDeptId);
+  const splitPos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[_orgSplitDeptId]) || []).map(p => '<label style="display:inline-flex;gap:5px;align-items:center;margin:0 12px 7px 0;font-size:12.5px;font-weight:700;color:#EAF2FB"><input type="checkbox" data-org-pos="' + p[0] + '"> ' + p[0] + '（编制 ' + p[1] + ' 人）</label>').join('');
+  const trans = o ? o.transitions.filter(t => gDay < t.untilDay) : [];
+  const vacs = o ? Object.keys(o.vacancies) : [];
+  const statusCard = (trans.length || vacs.length || (o && o.history.length))
+    ? '<div class="miniCard glass"><h4>正在磨合与空缺</h4>' +
+      vacs.map(id => { const v = o.vacancies[id], d = deptById(id); return '<div class="kvR"><span style="color:#FF9D9D">' + (d ? d.name : id) + '总监空缺 ' + (gDay - v.sinceDay) + ' 天</span><b>每天损失 ' + _talentMoney(v.lossPerDay) + ' · 累计 ' + _talentMoney(v.totalLoss || 0) + '，去「管理层与继任」任命新人</b></div>'; }).join('') +
+      trans.map(t => { const d = deptById(t.deptId); return '<div class="kvR"><span>' + (d ? d.name : t.deptId) + ' · ' + t.label + '</span><b>还剩 ' + (t.untilDay - gDay) + ' 天，效率少 ' + Math.round(t.penalty * (t.untilDay - gDay) / Math.max(1, t.days)) + ' 分并逐日回升</b></div>'; }).join('') +
+      (o && o.history.length ? o.history.slice(0, 5).map(h => '<div class="kvR"><span>' + fmtDate(h.day) + '</span><b>' + h.text + '</b></div>').join('') : '') + '</div>'
+    : '';
+  return statusCard +
+    '<div class="miniCard glass"><h4>部门合并</h4>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="orgMergeFrom" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'cs') + '</select><span style="font-weight:800;color:var(--mut)">并入</span><select id="orgMergeInto" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'ops') + '</select><button class="actBtn" data-org-merge="1">发起合并</button></div>' +
+    '<div style="' + note + '">被并部门的人、编制、月预算和在手项目全部随迁到新部门，原总监改任副总监。花费 ' + _talentMoney(ORG_PARAMS.mergeBase) + ' 起、每随迁一人再加 ' + _talentMoney(ORG_PARAMS.mergePerHead) + '，从现金里扣；合并后磨合 ' + ORG_PARAMS.mergeDays + ' 天，部门效率先降 ' + ORG_PARAMS.mergePenalty + ' 分再逐日回升，同事们也要适应一阵子。CEO 办公室与审计风控中心不能参与合并。</div></div>' +
+    '<div class="miniCard glass"><h4>部门拆分</h4>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:9px"><select id="orgSplitDept" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], _orgSplitDeptId) + '</select><span style="font-weight:800;color:var(--mut)">拆出新中心</span><input id="orgSplitName" placeholder="新中心名字，如：会员运营中心" style="' + selStyle + ';min-width:210px"><button class="actBtn" data-org-split="1">发起拆分</button></div>' +
+    '<div>' + splitPos + '</div>' +
+    '<div style="' + note + '">勾选要拆出去的岗位，这些岗位的人、编制和相应月预算划到新中心，能力最强的一位任新中心总监并涨薪。花费 ' + _talentMoney(ORG_PARAMS.splitBase) + ' 起、每随迁一人再加 ' + _talentMoney(ORG_PARAMS.splitPerHead) + '；两边磨合 ' + ORG_PARAMS.splitDays + ' 天，效率先降 ' + ORG_PARAMS.splitPenalty + ' 分再逐日回升。' + (splitDept ? splitDept.name + '现在 ' + deptStaffed(splitDept.id) + ' 人，拆完两边都至少要留 2 个人。' : '') + '</div></div>' +
+    '<div class="miniCard glass"><h4>汇报线</h4>' +
+    DEPTS.filter(d => d.id !== 'ceo' && d.id !== 'aud').map(d => {
+      const boss = orgReportOf(d.id);
+      const opts = ['<option value="board"' + (boss === 'board' ? ' selected' : '') + '>董事会</option>'].concat(DEPTS.filter(x => x.id !== d.id && x.id !== 'aud').map(x => '<option value="' + x.id + '"' + (boss === x.id ? ' selected' : '') + '>' + x.name + '</option>')).join('');
+      return '<div class="kvR"><span>' + d.name + ' · 现在向<b style="color:#FFD98A">' + orgBossName(boss) + '</b>汇报</span><span style="display:inline-flex;gap:6px;align-items:center"><select data-org-boss="' + d.id + '" style="' + selStyle + ';padding:5px">' + opts + '</select><button class="actBtn" data-org-report="' + d.id + '">调整</button></span></div>';
+    }).join('') +
+    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>';
+}
+function orgAdjustBind(B) {
+  const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
+  const splitSel = B.querySelector('#orgSplitDept');
+  if (splitSel) splitSel.addEventListener('change', () => { _orgSplitDeptId = splitSel.value; renderSection('hr', '组织编制'); });
+  B.querySelectorAll('[data-org-merge]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgMergeCheck(val('#orgMergeFrom'), val('#orgMergeInto'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('把' + chk.from.name + '整体并入' + chk.into.name + '？\n' + chk.people + ' 人、编制 ' + chk.from.hc + ' 人、月预算 ¥' + chk.from.budget + ' 万和在手项目全部随迁，' + chk.from.name + '从总部名单里消失，原总监改任副总监。\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；磨合 ' + chk.days + ' 天，' + chk.into.name + '效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgMerge(val('#orgMergeFrom'), val('#orgMergeInto'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.from + '已并入' + r.into + '，' + r.people + ' 人随迁，总部现在 ' + r.deptCount + ' 大中心，磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
+  B.querySelectorAll('[data-org-split]').forEach(b => b.addEventListener('click', () => {
+    const positions = [];
+    B.querySelectorAll('[data-org-pos]').forEach(c => { if (c.checked) positions.push(c.getAttribute('data-org-pos')); });
+    const chk = orgSplitCheck(val('#orgSplitDept'), val('#orgSplitName'), positions);
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('从' + chk.dept.name + '拆出「' + chk.name + '」？\n' + chk.positions.join('、') + '共 ' + chk.people + ' 人随迁，编制和月预算按岗位划出，能力最强的一位任新中心总监并涨薪。\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；两边磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgSplit(val('#orgSplitDept'), val('#orgSplitName'), positions);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 「' + r.name + '」已从' + r.from + '拆出，' + r.lead + '任总监，总部现在 ' + r.deptCount + ' 大中心，磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
+  B.querySelectorAll('[data-org-report]').forEach(b => b.addEventListener('click', () => {
+    const deptId = b.getAttribute('data-org-report');
+    let bossId = '';
+    B.querySelectorAll('[data-org-boss]').forEach(sel => { if (sel.getAttribute('data-org-boss') === deptId) bossId = sel.value; });
+    const chk = orgSetReportCheck(deptId, bossId);
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '改向' + chk.bossName + '汇报（原来向' + chk.fromName + '汇报）？\n花费 ' + _talentMoney(chk.cost) + '，对接磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升；之后长期受上级效率与直管多少影响。')) return;
+    const r = orgSetReport(deptId, bossId);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '已改向' + r.bossName + '汇报，对接磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
 }
 /* ================= 人才管理（升级） ================= */
 /* ================= 人物头像 · v1.4（sandbox/portraits.js 拼入，务必与源文件同步改） ================= */
@@ -9009,7 +9487,7 @@ function delivStoreBench(host, s) {
   });
 }
 function secHR(B, tab) {
-  seedTalent();
+  seedTalent(); orgEnsure(); orgDayTick();
   talentTrainingSettle(); /* 打开人才管理时先把到期的培训结业（日界没赶上也不丢） */
   setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
   const totStaff = EMP.length, totCost = EMP.reduce((n, e) => n + e.salary, 0);
@@ -9089,7 +9567,7 @@ function secHR(B, tab) {
   }
   if (tab === '组织编制') {
     B.innerHTML = plCard('部门编制与上限', [{ t: '部门' }, { t: '总监' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '上限', r: 1 }, { t: '空缺', r: 1 }, { t: '效率', r: 1 }, { t: '流失率', r: 1 }, { t: '' }], DEPTS.map(d => { const st = deptStaffed(d.id); return [d.name, leadName(d), d.hc + ' 人', st + ' 人', (d.cap || d.hc) + ' 人', Math.max(0, d.hc - st) + ' 人', deptEffLive(d) + ' 分', deptAttrition(d) + '%', '<button class="actBtn" data-exp="' + d.id + '">扩编 +2</button><button class="actBtn red" data-cut="' + d.id + '" style="margin-left:5px">缩编 −1</button>']; })) +
-      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>' + fmtDate(f.day) + '</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>';
+      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>' + fmtDate(f.day) + '</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>' + orgAdjustHTML();
     B.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.exp);
       if (d.hc + 2 > (d.cap || d.hc)) { toastMsg('已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'); return; }
@@ -9105,6 +9583,7 @@ function secHR(B, tab) {
       ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 };
       toastMsg('已生成组织调整审批 ' + ap.no + '，批准执行后编制 −1。');
     }));
+    orgAdjustBind(B);
     return;
   }
   if (tab === '管理层与继任') {
@@ -9114,11 +9593,23 @@ function secHR(B, tab) {
       const vp = deptEmps(d.id).find(e => e.level === '副总监' || e.level === vpTitle(d)) || { name: deptX(d).vp, ability: 80, yrs: 8, perf: 85 };
       [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : vpTitle(d), succ: sc, ready: sc ? sc.readiness : 0 }); });
     });
-    B.innerHTML = plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
+    const _orgO = _orgState(false);
+    const _orgVacIds = _orgO ? Object.keys(_orgO.vacancies) : [];
+    const _orgVacHTML = _orgVacIds.length ? '<div class="miniCard glass" style="border-color:rgba(255,157,157,.55)"><h4>总监岗位空缺，急需任命</h4>' + _orgVacIds.map(id => { const d = deptById(id), v = _orgO.vacancies[id]; const cands = deptEmps(id).filter(e => e.level !== '总监').sort((a, c) => (c.ability + c.perf) - (a.ability + a.perf)).slice(0, 3); return '<div class="kvR"><span>' + d.name + ' · ' + v.prevLead + '离职后空缺 ' + (gDay - v.sinceDay) + ' 天，每天损失 ' + _talentMoney(v.lossPerDay) + '（累计 ' + _talentMoney(v.totalLoss || 0) + '），部门效率少 ' + ORG_PARAMS.vacancyEffPenalty + ' 分</span><span>' + cands.map(e => '<button class="actBtn" data-org-appoint="' + id + ':' + e.id + '" style="margin-left:6px">任命 ' + e.name + '（能力 ' + e.ability + '）</button>').join('') + '</span></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任命交接花费 ' + _talentMoney(ORG_PARAMS.appointCost) + '，新总监月薪涨 20%，接任后磨合 14 天。提前指定好继任者、准备度够 ' + ORG_PARAMS.succAutoReady + '%，总监离职当天就能自动接上，不用付这笔空缺损失。</div></div>' : '';
+    B.innerHTML = _orgVacHTML + plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + (g.succ.designated ? ' · 已指定' : ' · 建议人选') + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
       plCard('可提拔的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '职级', r: 1 }, { t: '绩效', r: 1 }, { t: '能力', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], talentPromoteCandidates().length ? talentPromoteCandidates().map(e => { const chk = talentPromoteCheck(e); return [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.level + ' → <b style="color:#7BC98F">' + chk.nextLevel + '</b>', e.perf + ' 分', e.ability + ' 分', _talentMoney(e.salary) + ' → ' + _talentMoney(chk.newSalary), '<button class="actBtn" data-promote="' + e.id + '">提拔</button>']; }) : [['—', '现在没人够格：提拔要绩效满 80 分或能力满 85 分、入职满 90 天。开培训能把绩效和能力提上来。', '', '', '', '', '']]) +
-      '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算；低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
+      '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算，指定后每培养满 30 天再涨 1 个点（最多涨 10 点）；总监离职时准备度够 60% 的已指定继任者当天自动接任，不够或没指定，岗位空缺、部门效率少 8 分且每天真金白银损失，直到任命新人。低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
     B.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.rm);
+      const _o = _orgState(false);
+      if (_o && _o.vacancies[d.id]) {
+        const cand = deptEmps(d.id).filter(e => e.level !== '总监').sort((a, c) => (c.ability + c.perf) - (a.ability + a.perf))[0];
+        if (!cand) { toastMsg(d.name + '现在没人能接总监，先招人或调人进来。'); return; }
+        const r = orgAppoint(d.id, cand.id);
+        toastMsg(r.ok ? '✔ 已任命 ' + r.name + ' 为' + r.dept + '总监，空缺 ' + r.vacancyDays + ' 天共损失 ' + _talentMoney(r.totalLoss) + '，磨合 14 天。' : r.reason);
+        if (r.ok) renderSection('hr', '管理层与继任');
+        return;
+      }
       const cands = deptEmps(d.id).filter(e => e.level !== '总监' && e.ability >= 75).sort((a, c) => c.ability - a.ability).slice(0, 3);
       if (!cands.length) { toastMsg('该部门暂无能力 ≥75 的继任人选，请先培养。'); return; }
       const old = leadName(d), nw = cands[0];
@@ -9131,9 +9622,18 @@ function secHR(B, tab) {
     B.querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.sc); const sc = succession(d);
       if (!sc) return;
-      const e = EMP.find(x => x.name === sc.name && x.dept === d.id); if (e) e.succ = '已指定';
-      logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + vpTitle(d) + '继任者（准备度 ' + sc.readiness + '%）');
-      toastMsg('✔ 已指定 ' + sc.name + ' 为 ' + d.name + ' 继任者，纳入管理培训计划。'); renderSection('hr', '管理层与继任');
+      if (sc.designated) { toastMsg(sc.name + '已经是' + d.name + '总监的指定继任者（准备度 ' + sc.readiness + '%），总监离职时够 60% 就当天自动接任。'); return; }
+      const e = EMP.find(x => x.name === sc.name && x.dept === d.id);
+      if (!e) return;
+      const r = orgSetSucc(d.id, e.id);
+      toastMsg(r.ok ? '✔ 已指定 ' + r.name + ' 为' + r.dept + '总监继任者（准备度 ' + r.readiness + '%，每培养满 30 天涨 1 个点；总监离职时够 60% 当天自动接任）。' : r.reason);
+      if (r.ok) renderSection('hr', '管理层与继任');
+    }));
+    B.querySelectorAll('[data-org-appoint]').forEach(b => b.addEventListener('click', () => {
+      const parts = b.getAttribute('data-org-appoint').split(':');
+      const r = orgAppoint(parts[0], +parts[1]);
+      toastMsg(r.ok ? '✔ 已任命 ' + r.name + ' 为' + r.dept + '总监，空缺 ' + r.vacancyDays + ' 天共损失 ' + _talentMoney(r.totalLoss) + '，磨合 14 天。' : r.reason);
+      if (r.ok) renderSection('hr', '管理层与继任');
     }));
     B.querySelectorAll('[data-promote]').forEach(b => b.addEventListener('click', () => {
       const e = EMP.find(x => x.id === +b.dataset.promote); if (!e) return;
@@ -10469,17 +10969,25 @@ SIM.expectedTraffic = function (store, day, f) {
   }
   const comp = f._expCompV, repF = f._expRepV, menuF = f._expMenuFV, menuVer = _menuVerNow;
   /* v2.20：装修/交接/完工招客与营销实验/推广系数，每次现算不进子缓存（状态一变立刻生效） */
-  var _opsF = 1, _abF = 1;
+  var _opsF = 1, _abF = 1, _brandF = 1;
   try { if (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeOpsTrafficFactor === 'function') _opsF = storeOpsTrafficFactor(store, day); } catch (e) {}
   try { if (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abTrafficFactor === 'function') _abF = abTrafficFactor(store, day); } catch (e) {}
+  /* v2.30 品牌家底进每日客流：只乘家底来客一项（0.90–1.12），
+   * 会员互通多回来的客人那截只在互通日结入账、这里不乘复购，
+   * 同一增量不计两次（对账见 brands.js brandFlowReconcile）。
+   * 与运营/实验系数同款每次现算不进子缓存，家底一变立刻生效；
+   * 顾客需求路径在 customer/cust2.js custDemandBase 同口径乘一次，
+   * 两条路径互斥、不会叠乘。 */
+  try { if (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') _brandF = brandDailyFlowFactor(store); } catch (e) {}
+  if (!(_brandF > 0) || !isFinite(_brandF)) _brandF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF);
+  return Math.round(v * _opsF * _abF * _brandF);
 };
 
 /* ================= 连续时间推进 ================= */
@@ -14045,7 +14553,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.29</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.30</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -16434,7 +16942,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.29；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.30；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -16450,7 +16958,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.29',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.30',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -16522,7 +17030,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.29';
+var TWIN_GAME_VERSION = 'v2.30';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -17043,6 +17551,8 @@ function twinSaveRestorePayload(payload) {
     _saveOverlayNewKeys(GAME.state.employees, g.employees);
     /* v2.21 培训在训状态以存档为准强制覆盖：同一会话先开过课再读旧档时，live 已有 training 键、兜底不覆盖会串档。 */
     if (g.employees && g.employees.training) { try { GAME.state.employees.training = _saveClone(g.employees.training); } catch (e) {} }
+    /* v2.30 组织架构调整状态以存档为准强制覆盖：同培训，防同会话读旧档串档；旧档无 org 键则清掉 live 残留。 */
+    try { if (g.employees && g.employees.org) GAME.state.employees.org = _saveClone(g.employees.org); else delete GAME.state.employees.org; } catch (e) {}
     _saveOverlayNewKeys(GAME.state.approvals, g.approvals);
     _saveOverlayNewKeys(GAME.state.projects, g.projects);
     _saveOverlayNewKeys(GAME.state.cross, g.cross);
@@ -30768,9 +31278,17 @@ function custDemandBase(store, day) {
   try {
     if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishMenuFactor === 'function') menuF = dishMenuFactor(store, day);
   } catch (e) {}
+  /* v2.30 品牌家底进每日客流：需求基数乘家底来客一项（0.90–1.12），
+   * 与 sim.js expectedTraffic 同口径、两条路径互斥不叠乘；会员互通
+   * 多回来的客人那截只在互通日结入账，这里不乘复购防双计。 */
+  var brandF = 1;
+  try {
+    if (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') brandF = brandDailyFlowFactor(store);
+  } catch (e) {}
   if (typeof tf !== 'number' || !isFinite(tf) || tf < 0) tf = 1;
   if (typeof menuF !== 'number' || !isFinite(menuF) || menuF < 0) menuF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF);
+  if (typeof brandF !== 'number' || !isFinite(brandF) || brandF <= 0) brandF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -37073,7 +37591,12 @@ ACQUIRE_READY = true;
  *     逐项到期/逾期罚金记欠款/逾期久了停业整顿、复检销项、合同到期窗口内
  *     续约（续约费+保证金补足）与到期不续的自然退出结算、区域保护冲突
  *     （新加盟/新直营撞上老加盟商的保护范围先协商：补偿、拒绝开店或缩小
- *     保护范围，协商完新店才能开业）。
+ *     保护范围，协商完新店才能开业）；
+ *   · v2.30 未开业合同到期自动了结：签约后一直没开业的合同，到期前
+ *     180 天起提醒、到期后宽限 30 天，宽限过了还没开业就自动了结——
+ *     保证金专户余额全额退还（现金不够记应退未退、专户保留）、加盟费
+ *     不退（品牌授权与筹备支持已按合同期给了）、不扣摘牌处置费，
+ *     区域保护协商一并了结，了结明细记在合同与台账上。
  * 换料查处/金牌店、跑路/抱团/外埠仍未做，相关字段按契约预留。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
@@ -37138,8 +37661,9 @@ var FR_PARAMS = {
   rectifyOverdueFineCap: 10000, // 同一家店同一轮逾期罚金封顶
   rectifyEscalateDays: 7,       // 逾期再拖满这些天，下令停业整顿
   inspectHistoryCap: 24,        // 每家店保留的巡店记录条数
-  renewWindowDays: 180,         // 合同到期前这些天起可以谈续约
-  renewGraceDays: 30,           // 到期后宽限天数，宽限内还能续，过了自然退出
+  renewWindowDays: 180,         // 合同到期前这些天起可以谈续约（未开业合同同窗口起提醒了结）
+  renewGraceDays: 30,           // 到期后宽限天数，宽限内还能续/还能开业，过了自然退出/未开业了结
+  unopenedFeeRefundRatio: 0,    // 未开业到期了结加盟费退还比例（0=不退，授权与筹备支持已按合同期给了）
   renewFeeRatio: 0.5,           // 续约费 = 同档加盟费 × 此比例 ×（续约年数/5）
   renewYearsOptions: [3, 5],    // 可选续约年数
   regionCompensate: { '同商圈': 30000, '同城': 50000 }, // 区域保护协商补偿（按老加盟商保护范围）
@@ -37246,7 +37770,10 @@ function franchiseState() {
     if (typeof p.renewCount !== 'number') p.renewCount = 0;
     if (typeof p.lastRenewDay !== 'number') p.lastRenewDay = 0;
     if (typeof p.renewWarnedFor !== 'number') p.renewWarnedFor = 0;
-    if (typeof p.contractState !== 'string') p.contractState = ''; // '' | '宽限期' | '已到期退出'
+    if (typeof p.contractState !== 'string') p.contractState = ''; // '' | '宽限期' | '已到期退出' | '未开业到期了结'
+    /* v2.30 旧档懒补齐：未开业到期提醒与了结明细，旧合同为空 */
+    if (typeof p.unopenedWarnedFor !== 'number') p.unopenedWarnedFor = 0;
+    if (!p.expirySettlement || typeof p.expirySettlement !== 'object') p.expirySettlement = null;
     if (FR_PROTECTION_SCOPES.indexOf(p.protectionScope) < 0) p.protectionScope = '同商圈';
     if (!Array.isArray(p.regionWaivers)) p.regionWaivers = []; // 已协商放行的新店名单，不重复拦
   });
@@ -37793,6 +38320,7 @@ function franchiseSignContract(candId, opts) {
     deepVerdict: rep ? rep.verdict : '',
     contractEndDay: frDay() + FR_PARAMS.termYears * 365, renewCount: 0, lastRenewDay: 0,
     renewWarnedFor: 0, contractState: '', protectionScope: '同商圈', regionWaivers: [],
+    unopenedWarnedFor: 0, expirySettlement: null,
   };
   var deepK = FR_PARAMS.deepAbilityK[p.deepVerdict] || 1;
   p.abilityK = Math.round(Math.max(0.75, Math.min(1.25, (0.75 + ((c.exp + c.discipline) / 200) * 0.5) * deepK)) * 100) / 100;
@@ -38317,12 +38845,17 @@ function franchiseContractStatus(id) {
   var p = r.partner;
   if (!p) return null;
   var day = frDay();
+  var opened = p.stage === '已开业';
   return {
     partnerId: p.id, storeId: r.store ? r.store.id : null, contractId: p.contractId,
     signedDay: p.signedDay, contractEndDay: p.contractEndDay, termYears: p.termYears,
     daysLeft: p.contractEndDay - day, renewCount: p.renewCount || 0,
-    inRenewWindow: day >= p.contractEndDay - FR_PARAMS.renewWindowDays && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
+    opened: opened, stage: p.stage,
+    inRenewWindow: opened && day >= p.contractEndDay - FR_PARAMS.renewWindowDays && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
     inGrace: day > p.contractEndDay && day <= p.contractEndDay + FR_PARAMS.renewGraceDays,
+    /* 未开业合同宽限过了就自动了结，这天是了结日（宽限最后一天的次日） */
+    unopenedSettleDay: opened ? null : p.contractEndDay + FR_PARAMS.renewGraceDays + 1,
+    expirySettlement: p.expirySettlement || null,
     contractState: p.contractState || '', protectionScope: p.protectionScope,
   };
 }
@@ -38333,6 +38866,7 @@ function franchiseRenewContract(id, opts) {
   var s = r.store, p = r.partner;
   if (!p) return { ok: false, reason: '合同不存在' };
   if (p.state === '已解约' || p.stage === '已终止') return { ok: false, reason: '这份合同已经解除了，续不了' };
+  if (p.stage !== '已开业') return { ok: false, reason: '这份合同还没开业，续不了约；合同到' + frFmtDate(p.contractEndDay) + '到期，宽限 ' + FR_PARAMS.renewGraceDays + ' 天内还没开业就按未开业到期了结，保证金退还、加盟费不退' };
   var years = (typeof opts.years === 'number') ? Math.round(opts.years) : 5;
   if (FR_PARAMS.renewYearsOptions.indexOf(years) < 0) return { ok: false, reason: '续约只能续 ' + FR_PARAMS.renewYearsOptions.join(' 年或 ') + ' 年' };
   var day = frDay();
@@ -38375,10 +38909,88 @@ function franchiseRenewContract(id, opts) {
   frBump(); frEmit('renew', { partnerId: p.id, years: years, fee: fee, topup: topup, contractEndDay: p.contractEndDay });
   return { ok: true, partner: p, store: s, years: years, fee: fee, depositTopup: topup, depositHeld: st.deposits[p.id], contractEndDay: p.contractEndDay };
 }
-/* 合同到期提醒与自然退出（日推进里逐日跑）：窗口内提醒一次，
- * 宽限期过了还没续的，按到期退出结算（保证金抵欠款、余款退还、不扣处置费）。 */
+/* 未开业合同到期了结（v2.30）：签约后一直没开业、合同到期又过
+ * 宽限的，自动了结。钱按合同口径真账处理：保证金专户余额全额
+ * 退还（走 money 总账，现金不够记应退未退、专户余额保留，不半
+ * 退）、加盟费不退（unopenedFeeRefundRatio）、不扣摘牌处置费；
+ * 状态转已解约/已终止，牵扯的区域保护协商一并了结，明细记在
+ * 合同 expirySettlement 与台账上，动态里通知。没到日子、已开业、
+ * 已了结的都拒绝且零副作用，同一份合同只了结一次。 */
+function franchiseSettleUnopenedExpiry(p, day) {
+  var st = franchiseState();
+  if (!p) return { ok: false, reason: '合同不存在' };
+  if (typeof day !== 'number') day = frDay();
+  if (p.state === '已解约' || p.stage === '已终止') return { ok: false, reason: '这份合同已经了结了' };
+  if (p.stage === '已开业') return { ok: false, reason: '这家店已经开业了，按开业合同的到期口径走' };
+  if (day <= p.contractEndDay + FR_PARAMS.renewGraceDays) {
+    return { ok: false, reason: '合同到' + frFmtDate(p.contractEndDay) + '到期，宽限到' + frFmtDate(p.contractEndDay + FR_PARAMS.renewGraceDays) + '，宽限内开业还来得及' };
+  }
+  var stageAtExpiry = p.stage;
+  var dep = (typeof st.deposits[p.id] === 'number') ? st.deposits[p.id] : 0;
+  var feeRefund = Math.round((p.fee || 0) * FR_PARAMS.unopenedFeeRefundRatio);
+  var feeKept = (p.fee || 0) - feeRefund;
+  var refund = dep + feeRefund;
+  var refundPaid = 0, refundPending = 0;
+  if (refund > 0) {
+    var paid = false;
+    try { paid = GAME.mut.money.spend(refund, '加盟合同未开业到期了结退还保证金') !== false; } catch (e) { paid = false; }
+    if (paid) refundPaid = refund; else refundPending = refund;
+  }
+  st.deposits[p.id] = refundPending; // 已退清零，应退未退保留专户余额
+  p.state = '已解约'; p.stage = '已终止'; p.terminatedDay = day;
+  p.contractState = '未开业到期了结';
+  p.expirySettlement = {
+    day: day, stageAtExpiry: stageAtExpiry, depositHeld: dep,
+    feeKept: feeKept, feeRefund: feeRefund,
+    refundPaid: refundPaid, refundPending: refundPending,
+  };
+  st.regionConflicts.forEach(function (x) {
+    if (x.state === '待协商' && (x.incomingPartnerId === p.id || x.existingPartnerId === p.id)) {
+      x.state = '门店已退出'; x.resolvedDay = day;
+    }
+  });
+  if (refundPaid > 0) {
+    frLedger(st, '未开业到期了结', -refundPaid, p.id, null,
+      '保证金退还' + frMoney(dep) + (feeRefund ? '·加盟费退' + frMoney(feeRefund) : '·加盟费不退') + '·' + p.contractId);
+  } else if (refundPending > 0) {
+    frLedger(st, '保证金应退', 0, p.id, null, '未开业到期了结应退未退' + frMoney(refundPending) + '·' + p.contractId);
+  } else {
+    frLedger(st, '未开业到期了结', 0, p.id, null, '专户已无余额·加盟费不退·' + p.contractId);
+  }
+  var c = frCand(p.candId);
+  try { if (GAME.mut && GAME.mut.credit && typeof GAME.mut.credit.record === 'function') GAME.mut.credit.record('合同', '特许经营合同未开业到期了结', p.contractId, { amount: refund, level: '提示', note: (c ? c.name : '加盟商') + ' · ' + p.city + p.zone + '签约后一直没开业' }); } catch (e) {}
+  frFeed((c ? c.name : '加盟商') + '在' + p.city + p.zone + '的加盟合同到期了结',
+    '签约后一直没开业，合同到期又过宽限，保证金退还 ' + frMoney(refundPaid)
+    + (refundPending ? '（现金不够，应退未退 ' + frMoney(refundPending) + ' 还在专户里）' : '')
+    + '，加盟费 ' + frMoney(feeKept) + ' 按合同不退');
+  frBump(); frEmit('unopenedExpiry', { partnerId: p.id, deposit: dep, feeKept: feeKept, refund: refundPaid, refundPending: refundPending });
+  return { ok: true, partner: p, deposit: dep, feeKept: feeKept, feeRefund: feeRefund, refund: refundPaid, refundPending: refundPending };
+}
+/* 合同到期提醒与退出/了结（日推进里逐日跑）：已开业的窗口内
+ * 提醒续约、宽限过了按到期退出结算（保证金抵欠款、余款退还、
+ * 不扣处置费）；未开业的同窗口提醒抓紧开业、宽限过了自动了结。 */
 function frContractDayTick(st, p, cursor) {
-  if (!p || p.state === '已解约' || p.stage === '已终止' || p.stage !== '已开业') return;
+  if (!p || p.state === '已解约' || p.stage === '已终止') return;
+  if (p.stage !== '已开业') {
+    if (cursor >= p.contractEndDay - FR_PARAMS.renewWindowDays && cursor <= p.contractEndDay && p.unopenedWarnedFor !== p.contractEndDay) {
+      p.unopenedWarnedFor = p.contractEndDay;
+      var c0 = frCand(p.candId);
+      frFeed((c0 ? c0.name : '加盟商') + '在' + p.city + p.zone + '的合同还没开业，' + frFmtDate(p.contractEndDay) + '到期',
+        '到期后宽限 ' + FR_PARAMS.renewGraceDays + ' 天，宽限内还没开业合同就了结：保证金退还、加盟费不退，抓紧把店开起来');
+      frEmit('unopenedExpiryWarn', { partnerId: p.id, contractEndDay: p.contractEndDay });
+    }
+    if (cursor > p.contractEndDay && cursor <= p.contractEndDay + FR_PARAMS.renewGraceDays) {
+      if (p.contractState !== '宽限期') {
+        p.contractState = '宽限期';
+        frFeed(p.city + p.zone + '的加盟合同到期了还没开业，在宽限期里',
+          '宽限到' + frFmtDate(p.contractEndDay + FR_PARAMS.renewGraceDays) + '，这期间开业还来得及，过了合同自动了结');
+      }
+    }
+    if (cursor > p.contractEndDay + FR_PARAMS.renewGraceDays) {
+      franchiseSettleUnopenedExpiry(p, cursor);
+    }
+    return;
+  }
   if (cursor >= p.contractEndDay - FR_PARAMS.renewWindowDays && cursor <= p.contractEndDay && p.renewWarnedFor !== p.contractEndDay) {
     p.renewWarnedFor = p.contractEndDay;
     var c = frCand(p.candId);
@@ -38686,6 +39298,7 @@ function franchiseInstall() {
         /* v2.29 深水区动作 */
         coachStore: franchiseCoachStore, reinspect: franchiseReinspect,
         inspectHistory: franchiseInspectHistory, renewContract: franchiseRenewContract,
+        settleUnopenedExpiry: function (id) { return franchiseSettleUnopenedExpiry(frPartner(id), frDay()); },
         contractStatus: franchiseContractStatus,
         checkRegionConflict: franchiseCheckRegionConflict,
         resolveRegionConflict: franchiseResolveRegionConflict,
@@ -38760,6 +39373,7 @@ function frPartnerRowHTML(p) {
   var c = frCand(p.candId);
   var stageText = { '选址审核': '等着审选址点位', '装修验收': '装修中，等验收', '培训考核': '培训中，等考核', '待开业': '培训过了，等开业' }[p.stage] || p.stage;
   var h = '<div class="kvR"><span>' + (c ? c.name : '加盟商') + ' · ' + p.city + p.zone + ' · ' + stageText + '</span><b>合同 ' + p.contractId +
+    ' · 合同到' + frFmtDate(p.contractEndDay) + '到期' + (p.contractState === '宽限期' ? '（已到期，在宽限期里，宽限内不开业就了结）' : '，到期还没开业的话宽限 ' + FR_PARAMS.renewGraceDays + ' 天后了结') +
     (p.siteScore != null ? ' · 选址 ' + p.siteScore + ' 分' : '') +
     (p.stage === '装修验收' && p.fitoutEndDay ? ' · 预计 ' + frFmtDate(p.fitoutEndDay) + ' 装修完' : '') +
     (p.fitoutFails ? ' · 装修验收没过 ' + p.fitoutFails + ' 次' : '') +
@@ -45063,6 +45677,9 @@ CRISIS_READY = true;
  * 二期（行情 / 谈判 / 合同 / 评级）、三期（批次台账 / 召回 / 量产闸门）
  * 本轮不做；状态字段 batches / deals / suppliers / market / incidents
  * 已按 §2.1 契约预留，franchiseReservePct 与 franchiseHeadroom 只留口（§8.4）。
+ * v2.30：供应商合作深水区（账期谈判 / 独家供应 / 原料锁价 / 断供应急替代，
+ *   异常账期与独家安排进舞弊监控视野；名册沿用现有六家，账期锚 38 天，
+ *   单价读 dishInvUnitPrice，全部真账走 GAME.mut.money food 科目）。
  * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
  *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
  *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
@@ -45132,6 +45749,38 @@ var KITCHEN_PARAMS = {
     '均衡': { departMin: 360, maxStops: 4, speedKmh: 35, costMult: 1.00, unloadMin: 12 },
     '成本优先': { departMin: 405, maxStops: 8, speedKmh: 30, costMult: 0.82, unloadMin: 15 },
   },
+  /* v2.30 供应商合作：账期 / 独家 / 原料锁价 / 断供应急（数值全集中于此）
+   * 名册沿用现有六家（价格指数 / 准时率与供应链中心现有口径一致），
+   * 平均账期 38 天为现有口径；原料单价读 dishInvUnitPrice 当日价，
+   * dishes 未在场时用同值兜底表（与 DISH_MARKET_BASE / DISH_STD_COST 同数）。 */
+  supply: {
+    baseTermsDays: 38,          // 现有平均账期（天），价格增减以此为锚
+    termsOptions: [0, 15, 30, 45, 60, 90], // 可谈的账期档位（0 = 现款现货）
+    termsPricePerDay: 0.0008,   // 账期每多 1 天单价 +0.08%（90 天 +4.16%，现款 −3.04%）
+    negoCooldownDays: 14,       // 同一家谈完账期隔 14 天才能再谈
+    relRefuseLine: 35,          // 关系低于此线供应商不接单
+    relExclusiveLine: 60,       // 关系到此线才肯签独家
+    leadDays: 2, leadDaysExclusive: 1, // 下单到货天数（独家优先排产快 1 天）
+    lateFeePerDay: 0.0005,      // 应付逾期罚息：每天万分之五
+    exclusive: { 90: { disc: 0.04, deposit: 20000 }, 180: { disc: 0.06, deposit: 30000 } }, // 独家折扣与保证金
+    exclusiveBreakForfeit: 0.5, // 提前解约没收保证金一半
+    lockDays: [30, 60, 90],     // 锁价期限档位
+    lockCarryPer30: 0.004,      // 锁价比当日市价高 0.4% / 30 天（对方替你担涨价的价钱）
+    lockMarginPct: 0.20,        // 锁价预付保证金 = 货值两成，到期退回
+    lockFraudLine: 300000,      // 单笔锁价货值过 ¥30 万进舞弊监控视野
+    emergencyPremium: 0.08, emergencyFastPremium: 0.15, // 备选供应商溢价：明天到 +8% / 今天到 +15%
+    outageBaseP: 0.004, outageExclusiveP: 0.008, outageLowRelP: 0.004, outageLongTermsP: 0.002, // 每日断供概率构成
+    fraudTermsLine: 75, fraudTermsHiLine: 90, // 账期到 75 天进舞弊监控视野，90 天高风险
+    roster: [
+      { id: 'sup-meat', name: '白云肉联食品', cat: '肉类', inv: '五花肉（冷鲜）', priceIdx: 1.02, onTime: 99, tier: '主力', alt: '顺德食材供应' },
+      { id: 'sup-veg', name: '江南果菜批发', cat: '蔬菜', inv: '青菜（时令）', priceIdx: 0.98, onTime: 97, tier: '主力', alt: '江南果菜' },
+      { id: 'sup-sea', name: '珠江水产', cat: '水产', inv: '冻品虾仁', priceIdx: 1.05, onTime: 96, tier: '合作', alt: '南沙水产' },
+      { id: 'sup-grain', name: '南方面粉集团', cat: '粮油', inv: '面粉（高筋）', priceIdx: 1.00, onTime: 99, tier: '主力', alt: '穗粮油脂' },
+      { id: 'sup-spice', name: '粤香调味', cat: '调味', inv: '辣椒（干）', priceIdx: 0.97, onTime: 98, tier: '合作', alt: '老广调味' },
+      { id: 'sup-frozen', name: '大旺冻品', cat: '冻品', inv: '冻品虾仁', priceIdx: 1.01, onTime: 95, tier: '备选', alt: '粤冷冻品' },
+    ],
+    spotFallback: { '五花肉（冷鲜）': 17.5, '鸡蛋': 5.05, '食用油（大豆）': 9.7, '面粉（高筋）': 3.4, '大米（东北）': 3.2, '青菜（时令）': 4.5, '辣椒（干）': 18, '花椒': 32, '鸡精/调味包': 1.1, '冻品虾仁': 26 },
+  },
   truckCapacityPortions: 3000,                 // 一车最多装 3,000 份，装满就分下一趟
   deliveryDueMin: 540,                         // 门店 9:00 前要收到货备午市，晚于此算迟到
   deliveryStockoutMin: 600,                    // 10:00 后才到，午市已经开卖，算缺货
@@ -45200,12 +45849,23 @@ function kitchenFeed(text) {
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') { SIM.say('供应链中心', '中央厨房', text, '经营'); return; } } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('🚚 ' + text); } catch (e) {}
 }
-function kitchenSpend(amount, why, bizId) {
+function kitchenSpend(amount, why, bizId, acct) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return true;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-      return GAME.mut.money.spend(amount, why, { acct: 'capex', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
+      return GAME.mut.money.spend(amount, why, { acct: acct || 'capex', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+/* v2.30 供应商合作的进账（保证金退回 / 锁价差额）：与 kitchenSpend 同账本 */
+function kitchenEarn(amount, why, bizId, acct) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+      return GAME.mut.money.earn(amount, why, { acct: acct || 'food', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
     }
   } catch (e) {}
   return false;
@@ -45242,6 +45902,7 @@ function kitchenState() {
       log: [],           // 域内大事记（界面动态读）
       expansions: [],    // v2.28 扩产单：加产线 / 扩车间（审批、工期、造价、完工后产能变化）
       schedule: { strategy: '均衡' }, // v2.28 送货排法：时效优先 / 均衡 / 成本优先
+      supply: { payables: [], deliveries: [], outages: [], emergencies: [], fraudFiled: {} }, // v2.30 应付账款 / 在途到货 / 断供 / 应急采购 / 舞弊立案留痕
       franchiseCommitted: {}, // 加盟已承诺量（份/日，§8.4 只留口）
       seq: 0, _day: -1,  // _day = 上次日推进的游戏日，日推进幂等
     };
@@ -45266,6 +45927,18 @@ function kitchenState() {
   if (!st.sealedDishes || typeof st.sealedDishes !== 'object') st.sealedDishes = {}; // v2.5 封存牵连菜品留痕
   if (!Array.isArray(st.log)) st.log = [];
   if (!Array.isArray(st.expansions)) st.expansions = []; // v2.28 老档补空，不造扩产历史
+  /* v2.30 供应商合作：老档 suppliers 为空时按现有六家名册种子（账期 38 天为
+   * 现有平均口径，不造谈判 / 欠款历史）；supply 子字段逐项补空。 */
+  if (!Array.isArray(st.suppliers) || !st.suppliers.length) {
+    st.suppliers = KITCHEN_PARAMS.supply.roster.map(function (r) {
+      return { id: r.id, name: r.name, cat: r.cat, inv: r.inv, priceIdx: r.priceIdx, onTime: r.onTime, tier: r.tier, alt: r.alt,
+        termsDays: KITCHEN_PARAMS.supply.baseTermsDays, rel: r.tier === '主力' ? 75 : r.tier === '合作' ? 68 : 60,
+        lastNegoDay: 0, exclusiveUntil: 0, totalOrdered: 0, totalPaid: 0 };
+    });
+  }
+  if (!st.supply || typeof st.supply !== 'object') st.supply = { payables: [], deliveries: [], outages: [], emergencies: [], fraudFiled: {} };
+  ['payables', 'deliveries', 'outages', 'emergencies'].forEach(function (f) { if (!Array.isArray(st.supply[f])) st.supply[f] = []; });
+  if (!st.supply.fraudFiled || typeof st.supply.fraudFiled !== 'object') st.supply.fraudFiled = {};
   if (!st.schedule || typeof st.schedule !== 'object' || !KITCHEN_PARAMS.scheduleStrategies[st.schedule.strategy]) st.schedule = { strategy: '均衡' };
   if (!st.franchiseCommitted || typeof st.franchiseCommitted !== 'object') st.franchiseCommitted = {};
   if (typeof st.seq !== 'number') st.seq = st.kitchens.length;
@@ -46459,6 +47132,8 @@ function kitchenAdvanceOneDay(st, day) {
   });
   /* 2b) v2.28 扩产施工推进（审批同步 + 摊付 + 完工产能落地） */
   kitchenAdvanceExpansions(st, day);
+  /* 2c) v2.30 供应商合作日结：到货 / 应付 / 独家到期 / 锁价结算 / 断供 */
+  kitchenSupplyAdvance(st, day);
   /* 3) 配送排班 + 趟次与损耗日结 + 产能对账日记录（v2.28 排班结算）
    * 运费与迟到损耗钱同一笔走现金账、同一行台账（freight / wasteCost 分列），
    * 现金差与台账额恒等；产出封顶产能，超订部分记缺货，损耗进 usage.waste。 */
@@ -46552,6 +47227,454 @@ function kitchenAdvanceOneDay(st, day) {
   kitchenReapplySealedDishes(st);
 }
 
+/* ================= v2.30 供应商合作：账期 / 独家 / 锁价 / 断供应急 =================
+ * 四件事都走真账：下单按账期挂应付（现款当场付），到期日推进自动付款、
+ * 逾期罚息；独家先交保证金换折扣，解约退 / 没收；锁价预付两成保证金，
+ * 到期按当日市价差额结算；断供时备选供应商溢价应急采购，现款到货。
+ * 单价口径：当日市价（dishInvUnitPrice）× 供应商价格指数 × 账期系数
+ * ×（独家折扣）。异常账期 / 独家安排 / 大额锁价进舞弊监控视野
+ * （kitchenFraudFlags），可立案进审计督办（XTASK）。 */
+function kitchenSupplierById(id) {
+  var st = kitchenState();
+  for (var i = 0; i < st.suppliers.length; i++) if (st.suppliers[i] && st.suppliers[i].id === id) return st.suppliers[i];
+  return null;
+}
+function kitchenSupplierByCat(cat) {
+  var st = kitchenState();
+  for (var i = 0; i < st.suppliers.length; i++) if (st.suppliers[i] && st.suppliers[i].cat === cat) return st.suppliers[i];
+  return null;
+}
+function kitchenSupplySpot(inv, day) {
+  try { if (typeof dishInvUnitPrice === 'function') { var p = dishInvUnitPrice(inv, day == null ? kitchenDay() : day); if (p > 0) return p; } } catch (e) {}
+  return KITCHEN_PARAMS.supply.spotFallback[inv] || 0;
+}
+function kitchenTermsMult(termsDays) {
+  return 1 + ((+termsDays || 0) - KITCHEN_PARAMS.supply.baseTermsDays) * KITCHEN_PARAMS.supply.termsPricePerDay;
+}
+function kitchenExclusiveDeal(supId) {
+  var st = kitchenState();
+  for (var i = 0; i < st.deals.length; i++) {
+    var d = st.deals[i];
+    if (d && d.kind === 'exclusive' && d.state === '生效' && (!supId || d.supId === supId)) return d;
+  }
+  return null;
+}
+function kitchenActiveOutage(supId) {
+  var st = kitchenState();
+  var day = kitchenDay();
+  for (var i = 0; i < st.supply.outages.length; i++) {
+    var o = st.supply.outages[i];
+    if (o && o.state === '断供中' && o.endDay >= day && (!supId || o.supId === supId)) return o;
+  }
+  return null;
+}
+/* 到手单价：市价 × 价格指数 × 账期系数，独家期内再打折 */
+function kitchenSupplyUnitPrice(sup, day) {
+  if (!sup) return 0;
+  var deal = kitchenExclusiveDeal(sup.id);
+  var disc = deal ? (1 - deal.disc) : 1;
+  return Math.round(kitchenSupplySpot(sup.inv, day) * (sup.priceIdx || 1) * kitchenTermsMult(sup.termsDays) * disc * 100) / 100;
+}
+function kitchenRelWord(rel) { return rel >= 80 ? '关系很铁' : rel >= 60 ? '关系还行' : rel >= 40 ? '有点僵' : '快翻脸了'; }
+function kitchenSupplyBump() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+}
+/* 账期谈判：想延到多少天由玩家提。对方能接受的上限随关系走
+ * （上限 = 30 + 关系×0.6，封顶 90）；提过头对方只肯到上限、关系受损；
+ * 主动缩短账期对方高兴、关系回升。价格随账期同涨同跌（termsPricePerDay）。 */
+function kitchenNegotiateTerms(supId, wantDays) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  wantDays = Math.round(+wantDays || 0);
+  if (KITCHEN_PARAMS.supply.termsOptions.indexOf(wantDays) < 0) return { ok: false, reason: '账期只能谈 ' + KITCHEN_PARAMS.supply.termsOptions.join(' / ') + ' 天这几档' };
+  var day = kitchenDay();
+  if (wantDays === sup.termsDays) return { ok: false, reason: sup.name + '现在就是 ' + wantDays + ' 天账期，不用再谈' };
+  if (sup.lastNegoDay && day - sup.lastNegoDay < KITCHEN_PARAMS.supply.negoCooldownDays) {
+    return { ok: false, reason: '刚跟' + sup.name + '谈过账期，隔 ' + KITCHEN_PARAMS.supply.negoCooldownDays + ' 天再开口，催太紧伤关系' };
+  }
+  var cap = Math.min(90, Math.round(30 + (sup.rel || 0) * 0.6));
+  var counter = false, agreed = wantDays;
+  if (wantDays > cap) { agreed = cap; counter = true; }
+  if (agreed === sup.termsDays) {
+    sup.rel = kitchenClamp((sup.rel || 0) - 3, 0, 100);
+    sup.lastNegoDay = day;
+    kitchenFeed(sup.name + '不肯再延账期了，说现在 ' + sup.termsDays + ' 天已经是看在老交情上。');
+    kitchenSupplyBump();
+    return { ok: false, counter: sup.termsDays, reason: sup.name + '最多肯给 ' + cap + ' 天，现在已经是 ' + sup.termsDays + ' 天，没谈成，关系还僵了一点' };
+  }
+  var delta = agreed - sup.termsDays;
+  sup.termsDays = agreed;
+  sup.lastNegoDay = day;
+  if (delta < 0) sup.rel = kitchenClamp((sup.rel || 0) + Math.min(8, Math.round(-delta / 15 * 4)), 0, 100);
+  else sup.rel = kitchenClamp((sup.rel || 0) - Math.min(6, Math.round(delta / 15 * 2)) - (counter ? 3 : 0), 0, 100);
+  kitchenLedger(st, { kind: '账期谈判', supplierId: sup.id, amount: 0, note: sup.name + '账期 → ' + agreed + ' 天' + (counter ? '（对方只肯到这里）' : '') });
+  kitchenFeed('跟' + sup.name + '谈妥了：' + (agreed === 0 ? '现款现货' : '账期 ' + agreed + ' 天') + '，' + sup.inv + '到手价 ' + kitchenMoney(kitchenSupplyUnitPrice(sup)) + '。' + (counter ? '对方说再延就得涨价了。' : ''));
+  kitchenSupplyBump();
+  return { ok: true, termsDays: agreed, counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
+}
+/* 到货进库存：中央仓库存行 + 菜品影子库存（与到货事件同口径） */
+function kitchenSupplyAddStock(inv, qty) {
+  try {
+    var items = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.inventory) ? GAME.state.inventory.items : null;
+    if (Array.isArray(items)) {
+      var row = null;
+      for (var i = 0; i < items.length; i++) if (items[i] && items[i][0] === inv) { row = items[i]; break; }
+      if (row) {
+        var m = String(row[1] || '0').match(/[\d,]+/);
+        var cur = m ? +m[0].replace(/,/g, '') : 0;
+        var suffix = String(row[1] || '').replace(/^[\d,]+/, '');
+        var dm = String(row[2] || '0').match(/[\d,]+/);
+        var daily = dm ? +dm[0].replace(/,/g, '') : 0;
+        var next = Math.round(cur + qty);
+        row[1] = next.toLocaleString() + suffix;
+        if (daily > 0) row[3] = Math.round(next / daily * 10) / 10;
+        row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常';
+      } else {
+        items.push([inv, Math.round(qty).toLocaleString(), '0', 99, '正常']);
+      }
+    }
+  } catch (e) {}
+  try { if (typeof dishStockAdd === 'function') dishStockAdd(inv, qty); } catch (e) {}
+}
+/* 下单采购：按到手单价算货款。现款当场付；有账期挂应付、到期自动付。
+ * 货按 leadDays 到（独家快 1 天）。断供中 / 关系太僵 / 该品类已独家给
+ * 别人时下不了单，理由摆明。 */
+function kitchenPlaceOrder(supId, qty) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要订多少' };
+  var day = kitchenDay();
+  var outage = kitchenActiveOutage(sup.id);
+  if (outage) return { ok: false, reason: sup.name + '正断供，' + kitchenFmtDate(outage.endDay) + '前发不了货——先走备选供应商应急' };
+  if ((sup.rel || 0) < KITCHEN_PARAMS.supply.relRefuseLine) return { ok: false, reason: '跟' + sup.name + '关系太僵，对方不接单了，先把账期缩短或把欠款结清再说' };
+  var catDeal = null;
+  st.deals.forEach(function (d) { if (d && d.kind === 'exclusive' && d.state === '生效' && d.cat === sup.cat && d.supId !== sup.id) catDeal = d; });
+  if (catDeal) return { ok: false, reason: sup.cat + '已经独家给了' + catDeal.supName + '，合同期内不能再找' + sup.name + '订' };
+  var unit = kitchenSupplyUnitPrice(sup);
+  if (!(unit > 0)) return { ok: false, reason: sup.inv + '今天没行情价，下不了单' };
+  var amount = Math.round(unit * qty);
+  var exclusive = !!kitchenExclusiveDeal(sup.id);
+  var lead = exclusive ? KITCHEN_PARAMS.supply.leadDaysExclusive : KITCHEN_PARAMS.supply.leadDays;
+  if (sup.termsDays === 0) {
+    if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
+      return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
+    }
+    sup.totalPaid = (sup.totalPaid || 0) + amount;
+  }
+  st.seq++;
+  var order = { id: 'po' + st.seq, supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv, qty: qty, unitPrice: unit,
+    amount: amount, orderDay: day, arriveDay: day + lead, state: '在途', termsDays: sup.termsDays };
+  st.supply.deliveries.push(order);
+  sup.totalOrdered = (sup.totalOrdered || 0) + amount;
+  if (sup.termsDays > 0) {
+    st.supply.payables.push({ id: 'pay' + st.seq, supId: sup.id, supName: sup.name, orderId: order.id, amount: amount,
+      dueDay: day + sup.termsDays, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
+  }
+  kitchenLedger(st, { kind: '采购下单', supplierId: sup.id, amount: amount, note: sup.name + ' ' + sup.inv + ' ×' + qty + ' @' + unit + (sup.termsDays ? '，' + sup.termsDays + ' 天账期' : '，现款已付') });
+  kitchenFeed('向' + sup.name + '订了 ' + qty + ' ' + sup.inv + '，货款 ' + kitchenMoney(amount) + (sup.termsDays ? '，' + sup.termsDays + ' 天后付' : '，现款已付') + '，' + kitchenFmtDate(order.arriveDay) + '到货。');
+  kitchenSupplyBump();
+  return { ok: true, order: order };
+}
+/* 独家供应：交保证金换折扣 + 优先排产；合同期内该品类只能找他一家，
+ * 他一断供全品类跟着断（断供概率也更高）。提前解约没收一半保证金。 */
+function kitchenSignExclusive(supId, days) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  days = Math.round(+days || 0);
+  var term = KITCHEN_PARAMS.supply.exclusive[days];
+  if (!term) return { ok: false, reason: '独家只能签 ' + Object.keys(KITCHEN_PARAMS.supply.exclusive).join(' / ') + ' 天' };
+  if ((sup.rel || 0) < KITCHEN_PARAMS.supply.relExclusiveLine) return { ok: false, reason: '跟' + sup.name + '关系还没到能签独家的份上（' + kitchenRelWord(sup.rel) + '），先把账期缩短、付款守时些' };
+  var exist = null;
+  st.deals.forEach(function (d) { if (d && d.kind === 'exclusive' && d.state === '生效' && d.cat === sup.cat) exist = d; });
+  if (exist) return { ok: false, reason: sup.cat + '已经独家给了' + exist.supName + '，到' + kitchenFmtDate(exist.endDay) + '才到期' };
+  if (kitchenActiveOutage(sup.id)) return { ok: false, reason: sup.name + '正断供，这时候签独家等于把命交给他，等恢复了再谈' };
+  if (!kitchenSpend(term.deposit, '独家供应保证金 · ' + sup.name + '（' + sup.cat + ' ' + days + ' 天）', sup.id, 'food')) {
+    return { ok: false, reason: '账上现金不够交保证金（' + kitchenMoney(term.deposit) + '）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var deal = { id: 'deal' + st.seq, kind: 'exclusive', supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv,
+    disc: term.disc, deposit: term.deposit, startDay: day, endDay: day + days, state: '生效' };
+  st.deals.push(deal);
+  sup.exclusiveUntil = deal.endDay;
+  sup.rel = kitchenClamp((sup.rel || 0) + 5, 0, 100);
+  kitchenLedger(st, { kind: '独家签约', supplierId: sup.id, amount: term.deposit, note: sup.name + ' ' + sup.cat + '独家 ' + days + ' 天，折扣 ' + Math.round(term.disc * 100) + '%' });
+  kitchenFeed(sup.name + '签了' + sup.cat + '独家：' + days + ' 天里' + sup.inv + '便宜 ' + Math.round(term.disc * 100) + '%、优先排产，保证金 ' + kitchenMoney(term.deposit) + ' 已交。往后' + sup.cat + '只能找他一家，他断供就全断。');
+  kitchenSupplyBump();
+  return { ok: true, deal: deal };
+}
+function kitchenEndExclusive(dealId) {
+  var st = kitchenState();
+  var deal = null;
+  st.deals.forEach(function (d) { if (d && d.id === dealId) deal = d; });
+  if (!deal || deal.kind !== 'exclusive' || deal.state !== '生效') return { ok: false, reason: '这份独家合同不在生效中' };
+  var day = kitchenDay();
+  var early = day < deal.endDay;
+  var refund = Math.round(deal.deposit * (early ? 1 - KITCHEN_PARAMS.supply.exclusiveBreakForfeit : 1));
+  kitchenEarn(refund, '独家保证金退回 · ' + deal.supName + (early ? '（提前解约，没收一半）' : '（到期）'), deal.supId, 'food');
+  deal.state = early ? '提前解约' : '已到期';
+  deal.refund = refund;
+  var sup = kitchenSupplierById(deal.supId);
+  if (sup) { sup.exclusiveUntil = 0; if (early) sup.rel = kitchenClamp((sup.rel || 0) - 8, 0, 100); }
+  kitchenLedger(st, { kind: '独家结束', supplierId: deal.supId, amount: refund, note: deal.supName + (early ? '提前解约，退保证金一半' : '独家到期，保证金全退') });
+  kitchenFeed(deal.supName + '的' + deal.cat + '独家' + (early ? '提前解了，保证金退回一半 ' + kitchenMoney(refund) + '，对方脸色不太好看' : '到期了，保证金 ' + kitchenMoney(refund) + ' 全退') + '。');
+  kitchenSupplyBump();
+  return { ok: true, refund: refund, early: early };
+}
+/* 原料锁价：按今天市价上浮一点锁住，预付两成保证金；到期拿当日市价
+ * 比锁价，涨了对方补差价、跌了我们补。保证金到期退回。 */
+function kitchenLockPrice(inv, qty, days) {
+  var st = kitchenState();
+  qty = Math.round(+qty || 0);
+  days = Math.round(+days || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要锁多少' };
+  if (KITCHEN_PARAMS.supply.lockDays.indexOf(days) < 0) return { ok: false, reason: '锁价只能锁 ' + KITCHEN_PARAMS.supply.lockDays.join(' / ') + ' 天' };
+  var spot = kitchenSupplySpot(inv);
+  if (!(spot > 0)) return { ok: false, reason: inv + '今天没行情价，锁不了' };
+  var lock = Math.round(spot * (1 + KITCHEN_PARAMS.supply.lockCarryPer30 * days / 30) * 100) / 100;
+  var margin = Math.round(qty * lock * KITCHEN_PARAMS.supply.lockMarginPct);
+  if (!kitchenSpend(margin, '原料锁价保证金 · ' + inv + ' ' + qty + ' 锁 ' + days + ' 天 @' + lock, 'lock-' + inv, 'food')) {
+    return { ok: false, reason: '账上现金不够交锁价保证金（' + kitchenMoney(margin) + '）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var deal = { id: 'deal' + st.seq, kind: 'lock', inv: inv, qty: qty, lockPrice: lock, spotAtSign: spot, margin: margin,
+    startDay: day, endDay: day + days, state: '生效' };
+  st.deals.push(deal);
+  kitchenLedger(st, { kind: '锁价', amount: margin, note: inv + ' ×' + qty + ' @' + lock + ' 锁 ' + days + ' 天，保证金 ' + margin });
+  kitchenFeed(inv + '锁价了：' + qty + ' 按 ' + lock + ' 元锁 ' + days + ' 天（今天市价 ' + spot + ' 元），保证金 ' + kitchenMoney(margin) + ' 已付，到期按市价差结算。');
+  kitchenSupplyBump();
+  return { ok: true, deal: deal };
+}
+/* 断供：供应商停供通知（日推进按概率触发，危机侧也可直接调用）。
+ * 断供期内该家下不了单，只能走备选应急或等恢复。 */
+function kitchenTriggerOutage(supId, days, why) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return null;
+  if (kitchenActiveOutage(sup.id)) return kitchenActiveOutage(sup.id);
+  var day = kitchenDay();
+  days = Math.max(1, Math.round(+days || 3));
+  st.seq++;
+  var o = { id: 'out' + st.seq, supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv,
+    startDay: day, endDay: day + days - 1, state: '断供中', handled: false, why: why || '厂里停产检修' };
+  st.supply.outages.push(o);
+  st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '供应商断供', state: '已记录',
+    note: sup.name + '断供 ' + days + ' 天（' + o.why + '），' + sup.inv + '发不了货' + (kitchenExclusiveDeal(sup.id) ? '，且签了独家、没有第二家' : '') });
+  if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
+  kitchenFeed(sup.name + '来电话了：' + o.why + '，' + sup.inv + '要断 ' + days + ' 天，' + kitchenFmtDate(o.endDay) + '后恢复。' + (kitchenExclusiveDeal(sup.id) ? '偏偏签了独家，' + sup.cat + '没有第二家——赶紧找备选应急。' : '先找备选供应商顶上。'));
+  kitchenSupplyBump();
+  return o;
+}
+/* 断供应急替代：备选供应商现款供货，明天到溢价 8%、今天到溢价 15%。
+ * 溢价部分单独记账，贵多少一目了然。 */
+function kitchenEmergencyBuy(cat, qty, fast) {
+  var st = kitchenState();
+  var sup = kitchenSupplierByCat(cat);
+  if (!sup) return { ok: false, reason: '没找到' + cat + '的供应商' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要应急订多少' };
+  var spot = kitchenSupplySpot(sup.inv);
+  if (!(spot > 0)) return { ok: false, reason: sup.inv + '今天没行情价，备选也报不了价' };
+  var premium = fast ? KITCHEN_PARAMS.supply.emergencyFastPremium : KITCHEN_PARAMS.supply.emergencyPremium;
+  var unit = Math.round(spot * (1 + premium) * 100) / 100;
+  var amount = Math.round(unit * qty);
+  var premiumAmt = Math.round(spot * premium * qty);
+  if (!kitchenSpend(amount, '应急采购 ' + sup.inv + ' ' + qty + ' · 备选' + sup.alt + '（溢价 ' + Math.round(premium * 100) + '%）', sup.id, 'food')) {
+    return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var rec = { id: 'emg' + st.seq, day: day, cat: cat, inv: sup.inv, qty: qty, unitPrice: unit, amount: amount,
+    premium: premiumAmt, fast: !!fast, altName: sup.alt, arriveDay: fast ? day : day + 1 };
+  st.supply.emergencies.push(rec);
+  if (st.supply.emergencies.length > 200) st.supply.emergencies.splice(0, st.supply.emergencies.length - 200);
+  var outage = kitchenActiveOutage(sup.id);
+  if (outage) outage.handled = true;
+  if (fast) kitchenSupplyAddStock(sup.inv, qty);
+  else st.supply.deliveries.push({ id: 'po' + st.seq, supId: sup.id, supName: sup.alt, cat: cat, inv: sup.inv, qty: qty,
+    unitPrice: unit, amount: amount, orderDay: day, arriveDay: day + 1, state: '在途', termsDays: 0, emergency: true });
+  kitchenLedger(st, { kind: '应急采购', supplierId: sup.id, amount: amount, premium: premiumAmt,
+    note: '备选' + sup.alt + ' ' + sup.inv + ' ×' + qty + ' @' + unit + '，比市价多付 ' + premiumAmt + (fast ? '，今天到' : '，明天到') });
+  kitchenFeed('备选' + sup.alt + '接了应急单：' + qty + ' ' + sup.inv + ' ' + kitchenMoney(amount) + '（比市价多付 ' + kitchenMoney(premiumAmt) + '），' + (fast ? '今天就到' : '明天到') + '。');
+  kitchenSupplyBump();
+  return { ok: true, rec: rec };
+}
+/* 舞弊监控视野：异常账期、独家安排、大额锁价、逾期欠款、频繁应急。
+ * 只摆事实与风险档，立案与否由玩家在界面上拍板。 */
+function kitchenFraudFlags() {
+  var st = kitchenState();
+  var day = kitchenDay();
+  var flags = [];
+  st.suppliers.forEach(function (sup) {
+    if (!sup) return;
+    if (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine) {
+      flags.push({ key: 'terms-' + sup.id, kind: '异常账期', supplier: sup.name, level: sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsHiLine ? '高' : '中',
+        text: sup.name + '账期 ' + sup.termsDays + ' 天，远超平均 ' + KITCHEN_PARAMS.supply.baseTermsDays + ' 天——账期拖这么长，价格里有没有猫腻要核' });
+    }
+    var deal = kitchenExclusiveDeal(sup.id);
+    if (deal) {
+      flags.push({ key: 'excl-' + deal.id, kind: '独家安排', supplier: sup.name, level: sup.priceIdx > 1.02 ? '高' : '中',
+        text: sup.cat + '独家给了' + sup.name + '到' + kitchenFmtDate(deal.endDay) + '（价格指数 ' + Math.round(sup.priceIdx * 100) + '，保证金 ' + kitchenMoney(deal.deposit) + '）——独家期间没人比价，审计要盯' });
+    }
+  });
+  st.deals.forEach(function (d) {
+    if (d && d.kind === 'lock' && d.state === '生效' && d.qty * d.lockPrice >= KITCHEN_PARAMS.supply.lockFraudLine) {
+      flags.push({ key: 'lock-' + d.id, kind: '大额锁价', supplier: d.inv, level: '中',
+        text: d.inv + '锁价货值 ' + kitchenMoney(Math.round(d.qty * d.lockPrice)) + '（@' + d.lockPrice + '，到' + kitchenFmtDate(d.endDay) + '）——金额不小，锁价依据要留底' });
+    }
+  });
+  st.supply.payables.forEach(function (p) {
+    if (p && p.state === '逾期') {
+      flags.push({ key: 'overdue-' + p.id, kind: '逾期欠款', supplier: p.supName, level: '中',
+        text: '欠' + p.supName + '的 ' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' 已逾期（原定' + kitchenFmtDate(p.dueDay) + '付），罚息在涨' });
+    }
+  });
+  var recentEmg = st.supply.emergencies.filter(function (e) { return e && day - e.day < 30; });
+  if (recentEmg.length >= 3) {
+    var prem = recentEmg.reduce(function (n, e) { return n + (e.premium || 0); }, 0);
+    flags.push({ key: 'emg-' + Math.floor(day / 30), kind: '频繁应急采购', supplier: '备选供应商', level: '中',
+      text: '近 30 天应急采购 ' + recentEmg.length + ' 次，溢价多付 ' + kitchenMoney(prem) + '——总在断供才买贵货，采购排期要查' });
+  }
+  flags.forEach(function (f) { f.filedDay = st.supply.fraudFiled[f.key] || 0; });
+  return flags;
+}
+function kitchenFileFraud(key) {
+  var st = kitchenState();
+  var flag = null;
+  kitchenFraudFlags().forEach(function (f) { if (f.key === key) flag = f; });
+  if (!flag) return { ok: false, reason: '这条已经不在监控视野里了' };
+  if (flag.filedDay) return { ok: false, reason: '已经立案过了，审计风控中心在查' };
+  st.supply.fraudFiled[key] = kitchenDay();
+  try {
+    if (typeof seedCross === 'function') seedCross(); // 督办池懒种子（宿主同款），未种子时 XTASK 为空
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+      XTASK.unshift({ name: '采购核查：' + flag.kind + ' · ' + flag.supplier, dept: '审计风控中心', owner: '审计总监', due: kitchenDay() + 3, pr: 0 });
+    }
+  } catch (e) {}
+  kitchenFeed('采购核查立案了：' + flag.kind + '（' + flag.supplier + '），审计风控中心接手。');
+  kitchenSupplyBump();
+  return { ok: true, flag: flag };
+}
+/* 界面与外部读口：一屏看清六家、欠款、锁价、断供与监控视野 */
+function kitchenSupplyOverview() {
+  var st = kitchenState();
+  var day = kitchenDay();
+  return {
+    day: day,
+    suppliers: st.suppliers.map(function (sup) {
+      var deal = kitchenExclusiveDeal(sup.id);
+      var outage = kitchenActiveOutage(sup.id);
+      return { id: sup.id, name: sup.name, cat: sup.cat, inv: sup.inv, tier: sup.tier, alt: sup.alt,
+        priceIdx: sup.priceIdx, onTime: sup.onTime, termsDays: sup.termsDays, rel: sup.rel, relWord: kitchenRelWord(sup.rel),
+        spot: kitchenSupplySpot(sup.inv), unitPrice: kitchenSupplyUnitPrice(sup),
+        exclusive: deal ? { dealId: deal.id, disc: deal.disc, endDay: deal.endDay, deposit: deal.deposit } : null,
+        outage: outage ? { endDay: outage.endDay, handled: outage.handled, why: outage.why } : null,
+        totalOrdered: sup.totalOrdered || 0, totalPaid: sup.totalPaid || 0 };
+    }),
+    payables: st.supply.payables.filter(function (p) { return p && p.state !== '已付'; }),
+    payableSum: st.supply.payables.filter(function (p) { return p && p.state !== '已付'; })
+      .reduce(function (n, p) { return n + p.amount + (p.lateFee || 0); }, 0),
+    deliveries: st.supply.deliveries.filter(function (d) { return d && d.state === '在途'; }),
+    locks: st.deals.filter(function (d) { return d && d.kind === 'lock' && d.state === '生效'; }),
+    outages: st.supply.outages.filter(function (o) { return o && o.state === '断供中' && o.endDay >= day; }),
+    flags: kitchenFraudFlags(),
+  };
+}
+/* 日推进结算：到货、应付到期付款 / 逾期罚息、独家到期退保证金、
+ * 锁价到期差额结算、断供恢复与新断供触发。全部真账。 */
+function kitchenSupplyHash01(n) { var x = Math.sin(n) * 10000; return x - Math.floor(x); }
+function kitchenSupplyAdvance(st, day) {
+  /* 到货 */
+  st.supply.deliveries.forEach(function (d) {
+    if (!d || d.state !== '在途' || d.arriveDay > day) return;
+    d.state = '已到货';
+    kitchenSupplyAddStock(d.inv, d.qty);
+    kitchenLedger(st, { kind: '采购到货', supplierId: d.supId, amount: d.amount, day: day, note: d.supName + ' ' + d.inv + ' ×' + d.qty + ' 已入库' });
+  });
+  if (st.supply.deliveries.length > 200) {
+    st.supply.deliveries = st.supply.deliveries.filter(function (d) { return d && d.state === '在途'; });
+  }
+  /* 应付到期：付得出就付（守时关系 +1），付不出逾期罚息、关系受损 */
+  st.supply.payables.forEach(function (p) {
+    if (!p || p.state === '已付' || p.dueDay > day) return;
+    var sup = kitchenSupplierById(p.supId);
+    var total = p.amount + (p.lateFee || 0);
+    if (kitchenSpend(total, '付供应商货款 · ' + p.supName + '（' + p.note + (p.lateFee ? '，含逾期罚息 ' + p.lateFee : '') + '）', p.supId, 'food')) {
+      var wasOverdue = p.state === '逾期';
+      p.state = '已付'; p.paidDay = day;
+      if (sup) {
+        sup.totalPaid = (sup.totalPaid || 0) + total;
+        if (!wasOverdue) sup.rel = kitchenClamp((sup.rel || 0) + 1, 0, 100);
+      }
+      kitchenLedger(st, { kind: '付货款', supplierId: p.supId, amount: total, day: day, note: p.supName + ' ' + p.note + (wasOverdue ? '（逾期后付清）' : '（按账期付清）') });
+    } else {
+      var firstOverdue = p.state !== '逾期';
+      p.state = '逾期';
+      p.lateFee = (p.lateFee || 0) + Math.max(1, Math.round(p.amount * KITCHEN_PARAMS.supply.lateFeePerDay));
+      if (sup) sup.rel = kitchenClamp((sup.rel || 0) - 2, 0, 100);
+      if (firstOverdue) kitchenFeed('欠' + p.supName + '的 ' + kitchenMoney(total) + ' 到期没付出来，开始算罚息了，对方催款电话也来了。');
+    }
+  });
+  /* 独家到期：保证金全退 */
+  st.deals.forEach(function (d) {
+    if (d && d.kind === 'exclusive' && d.state === '生效' && day > d.endDay) {
+      kitchenEarn(d.deposit, '独家保证金退回 · ' + d.supName + '（到期）', d.supId, 'food');
+      d.state = '已到期'; d.refund = d.deposit;
+      var sup = kitchenSupplierById(d.supId);
+      if (sup) sup.exclusiveUntil = 0;
+      kitchenLedger(st, { kind: '独家结束', supplierId: d.supId, amount: d.deposit, day: day, note: d.supName + '独家到期，保证金全退' });
+      kitchenFeed(d.supName + '的' + d.cat + '独家到期了，保证金 ' + kitchenMoney(d.deposit) + ' 全退，往后' + d.cat + '又能货比三家。');
+    }
+  });
+  /* 锁价到期：保证金退回 + 市价差结算（涨了对方补，跌了我们补） */
+  st.deals.forEach(function (d) {
+    if (!d || d.kind !== 'lock' || d.state !== '生效' || day < d.endDay) return;
+    var spot = kitchenSupplySpot(d.inv, day);
+    var diff = Math.round((spot - d.lockPrice) * d.qty);
+    kitchenEarn(d.margin, '锁价保证金退回 · ' + d.inv, 'lock-' + d.inv, 'food');
+    d.state = '已结算'; d.spotAtEnd = spot; d.settleDiff = diff; d.settleDay = day;
+    if (diff > 0) {
+      kitchenEarn(diff, '锁价差额结算 · ' + d.inv + ' 市价涨到 ' + spot + '，对方补差价', 'lock-' + d.inv, 'food');
+      kitchenFeed(d.inv + '锁价到期：市价涨到 ' + spot + ' 元，比锁价 ' + d.lockPrice + ' 元高，对方补差价 ' + kitchenMoney(diff) + '，保证金也退了——这把锁对了。');
+    } else if (diff < 0) {
+      if (kitchenSpend(-diff, '锁价差额结算 · ' + d.inv + ' 市价跌到 ' + spot + '，补差价给对方', 'lock-' + d.inv, 'food')) {
+        kitchenFeed(d.inv + '锁价到期：市价跌到 ' + spot + ' 元，比锁价 ' + d.lockPrice + ' 元低，补了 ' + kitchenMoney(-diff) + ' 差价，保证金退回——锁早了。');
+      } else {
+        st.supply.payables.push({ id: 'pay' + (++st.seq), supId: '', supName: '锁价结算', orderId: d.id, amount: -diff,
+          dueDay: day, state: '待付', lateFee: 0, note: d.inv + '锁价差额' });
+        kitchenFeed(d.inv + '锁价到期要补 ' + kitchenMoney(-diff) + ' 差价，账上现金不够，先挂账，明天起算罚息。');
+      }
+    } else {
+      kitchenFeed(d.inv + '锁价到期：市价跟锁价一样，保证金退回，不赚不亏。');
+    }
+    kitchenLedger(st, { kind: '锁价结算', amount: diff, day: day, note: d.inv + ' ×' + d.qty + ' 锁价 ' + d.lockPrice + ' → 市价 ' + spot + '，差额 ' + diff });
+  });
+  /* 断供恢复 */
+  st.supply.outages.forEach(function (o) {
+    if (o && o.state === '断供中' && day > o.endDay) {
+      o.state = '已恢复';
+      kitchenFeed(o.supName + '恢复供货了，' + o.inv + '又能正常订了。');
+    }
+  });
+  /* 新断供：独家 / 关系僵 / 账期拖太长，断供都更容易找上门 */
+  st.suppliers.forEach(function (sup, i) {
+    if (!sup || kitchenActiveOutage(sup.id)) return;
+    var p = KITCHEN_PARAMS.supply.outageBaseP
+      + (kitchenExclusiveDeal(sup.id) ? KITCHEN_PARAMS.supply.outageExclusiveP : 0)
+      + ((sup.rel || 0) < 50 ? KITCHEN_PARAMS.supply.outageLowRelP : 0)
+      + (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine ? KITCHEN_PARAMS.supply.outageLongTermsP : 0);
+    if (kitchenSupplyHash01(day * 7919 + i * 104729) < p) {
+      var days = 2 + Math.floor(kitchenSupplyHash01(day * 31 + i * 17) * 3);
+      kitchenTriggerOutage(sup.id, days, '厂里停产检修');
+    }
+  });
+}
+
 /* ================= 注册 GAME.sel / GAME.mut ================= */
 function kitchenInstall() {
   try {
@@ -46576,6 +47699,10 @@ function kitchenInstall() {
       GAME.sel.kitchenExpandOptions = kitchenExpandOptions;
       GAME.sel.kitchenDeliveryPlan = kitchenDeliveryPlan;
       GAME.sel.kitchenScheduleStrategy = kitchenScheduleStrategy;
+      /* v2.30 供应商合作读口（舞弊监控面板可直接读 kitchenFraudFlags） */
+      GAME.sel.kitchenSupplyOverview = kitchenSupplyOverview;
+      GAME.sel.kitchenFraudFlags = kitchenFraudFlags;
+      GAME.sel.kitchenSupplyUnitPrice = function (supId) { return kitchenSupplyUnitPrice(kitchenSupplierById(supId)); };
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -46595,6 +47722,15 @@ function kitchenInstall() {
         proposeExpansion: function (kitchenId, kind) { return kitchenProposeExpansion(kitchenId, kind); },
         startExpansion: function (expansionId) { return kitchenStartExpansion(expansionId); },
         setScheduleStrategy: function (strategy) { return kitchenSetScheduleStrategy(strategy); },
+        /* v2.30 供应商合作：谈账期 / 下单 / 独家 / 锁价 / 断供应急 / 舞弊立案 */
+        negotiateTerms: function (supId, days) { return kitchenNegotiateTerms(supId, days); },
+        placeOrder: function (supId, qty) { return kitchenPlaceOrder(supId, qty); },
+        signExclusive: function (supId, days) { return kitchenSignExclusive(supId, days); },
+        endExclusive: function (dealId) { return kitchenEndExclusive(dealId); },
+        lockPrice: function (inv, qty, days) { return kitchenLockPrice(inv, qty, days); },
+        emergencyBuy: function (cat, qty, fast) { return kitchenEmergencyBuy(cat, qty, fast); },
+        triggerOutage: function (supId, days, why) { return kitchenTriggerOutage(supId, days, why); },
+        fileFraud: function (key) { return kitchenFileFraud(key); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };
@@ -46637,7 +47773,7 @@ function kitchenCenterHome(el, B, d) {
       ['今天要出的货', outToday + ' 份', running.length ? '按各店今天的菜单销量算' : '—'],
     ]) +
     '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap">' +
-      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队'], ['schedule', '送货排班']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队'], ['schedule', '送货排班'], ['supply', '供应商合作']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div id="kitchenBody"></div>';
   el.querySelectorAll('[data-ktab]').forEach(function (b) { b.addEventListener('click', function () { kitchenTab = b.dataset.ktab; kitchenCenterHome(el, B, d); }); });
   var body = el.querySelector('#kitchenBody');
@@ -46645,6 +47781,7 @@ function kitchenCenterHome(el, B, d) {
   if (kitchenTab === 'semis') return kitchenTabSemis(body, el, B, d);
   if (kitchenTab === 'fleet') return kitchenTabFleet(body, el, B, d);
   if (kitchenTab === 'schedule') return kitchenTabSchedule(body, el, B, d);
+  if (kitchenTab === 'supply') return kitchenTabSupply(body, el, B, d);
   return kitchenTabPlants(body, el, B, d);
 }
 /* v2.28 厂房卡里的订货与扩产一段：负荷、往后订货、三条产线、扩产报价与按钮 */
@@ -46777,6 +47914,72 @@ function kitchenTabSchedule(body, el, B, d) {
   });
   body.innerHTML = html;
   body.querySelectorAll('[data-ksched]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetScheduleStrategy(b.dataset.ksched); kitchenCenterHome(el, B, d); }); });
+}
+
+/* v2.30 供应商合作页：谈账期、下单、签独家、锁价、断供应急、核查立案。
+ * 文案只写买卖上的事：价钱、账期、关系、断供，不写实现原理。 */
+function kitchenTabSupply(body, el, B, d) {
+  var ov = kitchenSupplyOverview();
+  var P = KITCHEN_PARAMS.supply;
+  function toast(r, okText) {
+    if (typeof toastMsg !== 'function') return;
+    toastMsg(r && r.ok === false ? r.reason : okText);
+  }
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
+    '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
+    (ov.payables.length ? ov.payables.map(function (p) {
+      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) + '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
+        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有欠款，账面干净。</div>') +
+    (ov.deliveries.length ? '<div class="kvR"><span>在路上的货</span><b>' + ov.deliveries.map(function (x) { return kitchenEsc(x.supName) + ' ' + kitchenEsc(x.inv) + ' ×' + x.qty + '（' + kitchenFmtDate(x.arriveDay) + '到）'; }).join('；') + '</b></div>' : '') +
+    '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">每次订多少</span>' +
+    '<input id="ksQty" type="number" value="300" min="1" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">下单、应急、锁价都按这个量算</span></div></div>';
+  ov.suppliers.forEach(function (s) {
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + kitchenEsc(s.name) + ' · ' + s.cat + (s.exclusive ? '（独家到' + kitchenFmtDate(s.exclusive.endDay) + '）' : '') + '</h4>' +
+      (s.outage ? '<div style="font-size:12.5px;color:#F08A8A;font-weight:800;margin-bottom:6px">正断供：' + kitchenEsc(s.outage.why) + '，' + kitchenFmtDate(s.outage.endDay) + '后恢复。' + (s.outage.handled ? '已经找备选顶上了。' : '还没处置，店里等米下锅。') + '</div>' : '') +
+      '<div class="kvR"><span>' + kitchenEsc(s.inv) + '今天市价 / 到手价</span><b>' + s.spot + ' 元 / ' + s.unitPrice + ' 元</b></div>' +
+      '<div class="kvR"><span>账期</span><b>' + (s.termsDays === 0 ? '现款现货' : s.termsDays + ' 天') + '（平均 ' + P.baseTermsDays + ' 天）</b></div>' +
+      '<div class="kvR"><span>关系</span><b>' + s.relWord + ' · 准时率 ' + s.onTime + '%</b></div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;font-weight:700;color:var(--mut)">谈账期</span>' +
+      P.termsOptions.filter(function (t) { return t !== s.termsDays; }).map(function (t) {
+        return '<button class="actBtn blue" data-ksnego="' + s.id + ':' + t + '">' + (t === 0 ? '现款' : t + ' 天') + '</button>';
+      }).join('') + '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">' +
+      (s.outage
+        ? '<button class="actBtn" data-ksemg="' + s.cat + ':0">找备选' + kitchenEsc(s.alt) + '应急（明天到，贵 ' + Math.round(P.emergencyPremium * 100) + '%）</button>' +
+          '<button class="actBtn red" data-ksemg="' + s.cat + ':1">加急今天到（贵 ' + Math.round(P.emergencyFastPremium * 100) + '%）</button>'
+        : '<button class="actBtn" data-ksorder="' + s.id + '">下单订' + kitchenEsc(s.inv) + '</button>') +
+      (s.exclusive
+        ? '<button class="actBtn blue" data-ksexit="' + s.exclusive.dealId + '">提前解独家（保证金退一半）</button>'
+        : '<button class="actBtn blue" data-ksexcl="' + s.id + ':90">签 90 天独家（便宜 ' + Math.round(P.exclusive[90].disc * 100) + '%，保证金 ' + kitchenMoney(P.exclusive[90].deposit) + '）</button>' +
+          '<button class="actBtn blue" data-ksexcl="' + s.id + ':180">签 180 天独家（便宜 ' + Math.round(P.exclusive[180].disc * 100) + '%，保证金 ' + kitchenMoney(P.exclusive[180].deposit) + '）</button>') +
+      '</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">账期拖得越长，到手价越贵，关系也越僵；主动缩短、付款守时，关系就回升。签了独家' + s.cat + '只能找他一家，他断供就全断。</div></div>';
+  });
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>把原料价先锁住</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">怕涨价就先锁：预付两成保证金，到期市价涨了对方补差价、跌了我们补，保证金退回。</div>' +
+    ['五花肉（冷鲜）', '青菜（时令）', '冻品虾仁', '面粉（高筋）', '辣椒（干）'].map(function (inv) {
+      return '<div class="kvR"><span>' + inv + ' · 今天 ' + kitchenSupplySpot(inv) + ' 元</span><b>' +
+        P.lockDays.map(function (dd) { return '<button class="actBtn blue" data-kslock="' + inv + ':' + dd + '">锁 ' + dd + ' 天</button>'; }).join(' ') + '</b></div>';
+    }).join('') +
+    (ov.locks.length ? ov.locks.map(function (l) {
+      return '<div class="kvR"><span>已锁 ' + kitchenEsc(l.inv) + ' ×' + l.qty + ' @' + l.lockPrice + ' 元</span><b>' + kitchenFmtDate(l.endDay) + '到期结算 · 保证金 ' + kitchenMoney(l.margin) + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">眼下没有锁着的原料。</div>') + '</div>';
+  html += '<div class="miniCard glass"><h4>采购那边要盯的事</h4>' +
+    (ov.flags.length ? ov.flags.map(function (f) {
+      return '<div class="kvR"><span>' + kitchenEsc(f.kind) + ' · ' + kitchenEsc(f.supplier) + '<br><small style="color:var(--mut)">' + kitchenEsc(f.text) + '</small></span><b>' + f.level + '风险</b>' +
+        (f.filedDay ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已立案</span>' : '<button class="actBtn red" data-ksfraud="' + f.key + '">立案调查</button>') + '</div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">账期、独家、锁价都摆在明面上，没什么要盯的。</div>') + '</div>';
+  body.innerHTML = html;
+  function qty() { var q = body.querySelector('#ksQty'); return q ? Math.max(1, Math.round(+q.value || 0)) : 300; }
+  body.querySelectorAll('[data-ksnego]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksnego.split(':'); toast(kitchenNegotiateTerms(p[0], +p[1]), '✔ 账期谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPlaceOrder(b.dataset.ksorder, qty()), '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksexcl]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksexcl.split(':'); toast(kitchenSignExclusive(p[0], +p[1]), '✔ 独家签好了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksexit]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndExclusive(b.dataset.ksexit), '✔ 独家解了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kslock]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kslock.split(':'); toast(kitchenLockPrice(p[0], qty(), +p[1]), '✔ 价锁住了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksemg]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksemg.split(':'); toast(kitchenEmergencyBuy(p[0], qty(), p[1] === '1'), '✔ 应急单接了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksfraud]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenFileFraud(b.dataset.ksfraud), '✔ 已立案，审计风控中心接手'); kitchenCenterHome(el, B, d); }); });
 }
 /* ================= 地图配送网络（sandbox/delivery-map.js 拼入，务必与源文件同步改） ================= */
 /* ================= 地图配送网络 · delivery-map.js =================
@@ -49845,7 +51048,7 @@ function brandAssetFactors(brandId) {
     '想加盟的人对这个牌子的兴趣比寻常' + brandPctText(franchiseFactor) + '。',
     '日常来客比寻常' + brandPctText(trafficFactor) + '，进店的人掏钱的意愿比寻常' + brandPctText(conversionFactor) + '。',
   ];
-  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来，来客再多约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%。');
+  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%，这截在互通账里单独结，店里日常来客不重复算。');
   if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(portfolioFactor) + '。');
   return {
     brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation, score: score,
@@ -49854,8 +51057,126 @@ function brandAssetFactors(brandId) {
     trafficFactor: Math.round(trafficFactor * 10000) / 10000,
     conversionFactor: Math.round(conversionFactor * 10000) / 10000,
     repurchaseFactor: repurchaseFactor, portfolioFactor: portfolioFactor,
+    /* v2.30：每日客流只乘家底来客这一项（dailyFlowFactor = trafficFactor）；
+     * 会员互通多回来的客人那截增量只在互通日结里入账一次，日常客流
+     * 不再乘 repurchaseFactor，免得同一截客人算两遍。combinedFlowFactor
+     * 仍是选址预计口径（开业客流×复购×组合），只是预计、不入账。 */
+    dailyFlowFactor: Math.round(trafficFactor * 10000) / 10000,
+    memberIncrementInDaily: false,
     combinedFlowFactor: Math.round(copyFactor * repurchaseFactor * portfolioFactor * 10000) / 10000,
     lines: lines,
+  };
+}
+/* ================= 家底进每日客流（v2.30） =================
+ * 店里每天来多少客人，乘上这块招牌的家底来客一项：家底厚
+ * （知名度/美誉度高）来客多一些，家底薄来客少一些，中性
+ * 55 分不多不少，钳在 0.90–1.12，免得名气压过门店本身。
+ * 对账口径（同一增量只计一次）：
+ *   · 家底来客增量 → 进每日客流（sim 预计客流与顾客需求基数
+ *     两条互斥路径各乘一次，见 sim.js / customer/cust2.js 钩子）；
+ *   · 会员互通多回来的客人增量 → 只在互通日结入账
+ *     （incrementalRevenue 真进现金、食材钱真出），每日客流
+ *     不乘复购一项；
+ *   · 几个牌子摆在一起的组合影响与再开一家预计 → 只作选址
+ *     预计，不进每日客流、不入账。
+ * 本函数在客流热路径上被逐店逐切片调用，只读已持久化的
+ * 品牌家底现算，不跑组合报表、不做全量补齐；品牌域还没
+ * 建起来或牌子已收起来时返回 1，客流照旧。 */
+function brandDailyFlowBrandOf(storeOrBrandId) {
+  var list = null;
+  try { list = (GAME && GAME.state && GAME.state.brands && GAME.state.brands.list) || null; } catch (e) { list = null; }
+  if (!Array.isArray(list) || !list.length) return null;
+  var i, b;
+  if (typeof storeOrBrandId === 'string') {
+    for (i = 0; i < list.length; i++) if (list[i].id === storeOrBrandId) return list[i];
+    return null;
+  }
+  var store = storeOrBrandId;
+  if (store && store.brandId) {
+    for (i = 0; i < list.length; i++) if (list[i].id === store.brandId) return list[i];
+    return null;
+  }
+  if (store && store.id != null) {
+    /* 收购接手的店翻牌时没打 brandId，按接纳清单 storeIds 归属 */
+    for (i = 0; i < list.length; i++) {
+      b = list[i];
+      if (Array.isArray(b.storeIds) && b.storeIds.some(function (id) { return String(id) === String(store.id); })) return b;
+    }
+  }
+  for (i = 0; i < list.length; i++) if (list[i].id === BRAND_PARAMS.mainBrandId) return list[i];
+  return null;
+}
+function brandDailyFlowFactor(storeOrBrandId) {
+  var b = brandDailyFlowBrandOf(storeOrBrandId);
+  if (!b || b.stage === 'closed' || b.stage === 'shelved') return 1;
+  var a = brandAssetEnsure(b, brandDay());
+  if (!a) return 1;
+  var score = Math.round((a.awareness * 0.45 + a.reputation * 0.55) * 10) / 10;
+  var f = brandClamp(1 + (score - BRAND_PARAMS.assetNeutral) * BRAND_PARAMS.assetTrafficSlope,
+    BRAND_PARAMS.assetTrafficMin, BRAND_PARAMS.assetTrafficMax);
+  return Math.round(f * 10000) / 10000;
+}
+/* 每日客流拆开看（只读）：家底、会员互通、组合各占多少，
+ * 哪一截进了日常来客、哪一截在互通账里结，写明不含糊。 */
+function brandDailyFlowBreakdown(storeOrBrandId) {
+  var b = brandDailyFlowBrandOf(storeOrBrandId);
+  if (!b) {
+    return { brandId: null, name: '', assetFactor: 1, dailyFlowFactor: 1,
+      memberRepurchaseFactor: 1, portfolioFactor: 1, memberIncrementInDaily: false,
+      lines: ['这家店还没挂上牌子，日常来客按寻常算。'] };
+  }
+  var f = brandAssetFactors(b.id);
+  var lines = ['「' + b.name + '」家底让店里日常来客比寻常' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算。'];
+  if (f.repurchaseFactor > 1) {
+    lines.push('会员互通让老客人多回来约 ' + Math.round((f.repurchaseFactor - 1) * 1000) / 10
+      + '%，这截只在互通账里结一次，日常来客不重复算。');
+  }
+  if (Math.abs(f.portfolioFactor - 1) >= 0.0005) {
+    lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(f.portfolioFactor) + '，选新店位置时才算进预计客流。');
+  }
+  return {
+    brandId: b.id, name: b.name,
+    assetFactor: f.trafficFactor, dailyFlowFactor: f.dailyFlowFactor,
+    memberRepurchaseFactor: f.repurchaseFactor, portfolioFactor: f.portfolioFactor,
+    memberIncrementInDaily: false, lines: lines,
+  };
+}
+/* 对账断言（只读）：逐项核对同一增量只计一次，任一项对不上
+ * ok=false 并写明哪项。供测试与集成自检调用，不改任何状态。 */
+function brandFlowReconcile(storeOrBrandId) {
+  var bd = brandDailyFlowBreakdown(storeOrBrandId);
+  var checks = [];
+  function check(name, ok, detail) { checks.push({ name: name, ok: !!ok, detail: detail }); }
+  check('每日客流只乘家底来客一项',
+    Math.abs(bd.dailyFlowFactor - bd.assetFactor) < 0.00005
+      && Math.abs(brandDailyFlowFactor(storeOrBrandId) - bd.dailyFlowFactor) < 0.00005,
+    '日常来客 ×' + bd.dailyFlowFactor + '，家底来客 ×' + bd.assetFactor);
+  check('会员互通增量不进每日客流',
+    bd.memberIncrementInDaily === false
+      && (bd.memberRepurchaseFactor <= 1
+        || bd.dailyFlowFactor < bd.assetFactor * bd.memberRepurchaseFactor - 0.00005),
+    '复购 ×' + bd.memberRepurchaseFactor + ' 不乘进日常来客，只在互通日结入账');
+  var plan = brandMemberLinkPlan();
+  if (plan.effective) {
+    check('互通增量只在日结入账一次',
+      plan.incrementalRevenue === Math.round(plan.crossRevenue * (plan.repurchaseFactor - 1)),
+      '增量营收 ' + brandMoney(plan.incrementalRevenue) + ' = 互通消费 ' + brandMoney(plan.crossRevenue)
+        + ' × 多回来约 ' + Math.round((plan.repurchaseFactor - 1) * 1000) / 10 + '%');
+  } else {
+    check('互通增量只在日结入账一次', true, '会员互通没开起来，没有互通增量入账');
+  }
+  var seenDays = {}, dupDay = false;
+  brandMemberLinkState().ledger.forEach(function (e) {
+    if (e.type !== '互通日结') return;
+    if (seenDays[e.day]) dupDay = true;
+    seenDays[e.day] = true;
+  });
+  check('同一天互通账只结一次', !dupDay, dupDay ? '有同一天结了两笔互通账' : '互通日账没有同日重复');
+  return {
+    ok: checks.every(function (c) { return c.ok; }),
+    brandId: bd.brandId, dailyFlowFactor: bd.dailyFlowFactor,
+    assetFactor: bd.assetFactor, memberRepurchaseFactor: bd.memberRepurchaseFactor,
+    checks: checks, lines: bd.lines,
   };
 }
 /* 投一笔营销：副牌走自己的品牌账（账上先出、差额现金补，与
@@ -50094,7 +51415,7 @@ function brandMemberLinkPlan() {
     + (plan.pointsRedeemed ? '、用掉的积分值 ' + brandMoney(plan.pointsValue) : '') + '），按各牌子营收分摊。');
   if (plan.incrementalRevenue > 0) {
     plan.lines.push('老客人多回来带来的增量营收每天大约 ' + brandMoney(plan.incrementalRevenue)
-      + '，食材钱约 ' + brandMoney(plan.foodCost) + '。');
+      + '，食材钱约 ' + brandMoney(plan.foodCost) + '。这截只在这笔互通账里算一次，店里日常来客不重复算。');
   }
   if (!tierInfo.fromMemberLedger) plan.lines.push('会员账还没接上，人数等级先按开局的构成估，积分先不算。');
   return plan;
@@ -50280,6 +51601,9 @@ function brandMemberLinkSettleDay(day) {
     fromBrandAccounts: fromBrandAccounts, fromCash: fromCash,
     incrementalRevenue: plan.incrementalRevenue, foodCost: plan.foodCost,
     repurchaseFactor: plan.repurchaseFactor,
+    /* v2.30 对账标记：多回来的客人这截只在这笔账入账，
+     * 每日客流只乘家底来客、不乘复购，同一增量不计两次。 */
+    flowReconcile: { dailyIncludesRepurchase: false, incrementalBookedHere: true },
     perBrand: pays.map(function (x) { return { brandId: x.brandId, amount: x.amount, paid: x.paid || 0, viaBrand: x.viaBrand }; }),
   };
   ml.ledger.push(entry);
@@ -50503,6 +51827,10 @@ function brandsInstall() {
       GAME.sel.brandMemberRepurchaseFactor = brandMemberRepurchaseFactor;
       GAME.sel.brandPortfolio = brandPortfolioReport;
       GAME.sel.brandPortfolioFactor = brandPortfolioFactor;
+      /* v2.30 家底进每日客流与对账（只读） */
+      GAME.sel.brandDailyFlowFactor = brandDailyFlowFactor;
+      GAME.sel.brandDailyFlowBreakdown = brandDailyFlowBreakdown;
+      GAME.sel.brandFlowReconcile = brandFlowReconcile;
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -50540,6 +51868,8 @@ function brandsInstall() {
       GAME.mut.brands.setBrandMemberLink = brandSetBrandMemberLink;
       GAME.mut.brands.settleMemberLink = brandMemberLinkSettleDay;
       GAME.mut.brands.portfolioReport = brandPortfolioReport;
+      GAME.mut.brands.dailyFlowBreakdown = brandDailyFlowBreakdown;
+      GAME.mut.brands.flowReconcile = brandFlowReconcile;
     }
     return true;
   } catch (e) { return false; }
@@ -51524,6 +52854,34 @@ function platSlotRivalBid(platformId, slotId, day) {
   var seed = day * 31 + (platformId === 'eleme' ? 7 : 3) + (slotId === 'home' ? 13 : slotId === 'category' ? 5 : 1);
   return Math.round(slot.reserve * (1.05 + (seed % 40) / 100));
 }
+/* ---- 界面出价/要价输入校验（v2.30）：底层本来就收任意值，
+ * 界面补数字输入框后先在这里验，验不过只提示、不出价不花钱。
+ * 出价：整数元，流量位起价到最高价之间（与 platPlaceSlotBid
+ * 同一范围）；要价：百分数，保留一位小数，要比现费率低
+ * （与 platCommissionOffer 同一口径，穿底要价仍可出、平台
+ * 态度变硬，不在这里拦）。空着、写了字、负数都算没填对。 */
+function platParseBidInput(raw, slotId) {
+  var slot = PLAT_PARAMS.bidSlots[slotId];
+  if (!slot) return platFail('这个位置竞不了价。');
+  var text = (raw == null ? '' : String(raw)).trim();
+  if (!text) return platFail('先填个出价，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '。');
+  var amount = Number(text);
+  if (!isFinite(amount) || amount <= 0) return platFail('出价要填个正数，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '。');
+  amount = Math.round(amount);
+  if (amount < slot.reserve) return platFail('出价太低了，「' + slot.label + '」起价 ' + platMoney(slot.reserve) + '，填 ' + platMoney(slot.reserve) + ' 以上。');
+  if (amount > PLAT_PARAMS.bidMax * 2) return platFail('出价太高了，「' + slot.label + '」最高出 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '，别把钱砸过头。');
+  return { ok: true, amount: amount };
+}
+function platParseAskInput(raw, commission) {
+  var text = (raw == null ? '' : String(raw)).trim();
+  if (!text) return platFail('先填个要价，要比现费率 ' + commission + '% 低，平台才肯接话。');
+  var ask = Number(text);
+  if (!isFinite(ask) || ask <= 0) return platFail('要价要填个正数，要比现费率 ' + commission + '% 低，比如 ' + Math.max(0.1, Math.round((commission - 0.5) * 10) / 10) + '%。');
+  ask = Math.round(ask * 10) / 10;
+  if (!(ask > 0)) return platFail('要价太低了，至少填 0.1%。');
+  if (ask >= commission) return platFail('要价要比现费率 ' + commission + '% 低，平台才肯接话，现在填的是 ' + ask + '%。');
+  return { ok: true, askPct: ask };
+}
 function platPlaceSlotBid(platformId, slotId, amount) {
   var slot = PLAT_PARAMS.bidSlots[slotId];
   if (!PLAT_PROFILES[platformId] || !slot) return platFail('这个位置竞不了价。');
@@ -52352,6 +53710,8 @@ function platInstall() {
       GAME.sel.platCommissionFloor = platCommissionFloor;
       GAME.sel.platActiveNegotiation = platActiveNegotiation;
       GAME.sel.platNegotiationLeverage = platNegotiationLeverage;
+      GAME.sel.platParseBidInput = platParseBidInput;
+      GAME.sel.platParseAskInput = platParseAskInput;
       GAME.sel.platBadReviews = platBadReviews;
       GAME.sel.platAppealEvidence = platAppealEvidence;
       GAME.sel.platDispatchInfo = platDispatchInfo;
@@ -52429,6 +53789,11 @@ function platCenterHome(el, B, d) {
             (neg.leverageBasis.length ? '<div class="kvR"><span>我们的筹码</span><b>' + neg.leverageBasis.join('、') + '</b></div>' : '') +
             (neg.roundsLeft > 0
               ? [0.4, 0.8].map(function (drop) { var ask = Math.round((c.commission - drop) * 10) / 10; return ask > 0 ? '<button class="actBtn" data-platnegoffer="' + ch.id + ':' + ask + '">要价 ' + ask + '%' + (neg.rounds.length ? ' · 续谈费 ' + platMoney(PLAT_PARAMS.negotiation.roundFee) : '') + '</button>' : ''; }).join('')
+                + '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">'
+                + '<label style="font-size:12px;color:var(--mut);font-weight:700">自己填要价</label>'
+                + '<input type="number" data-plataskinput="' + ch.id + '" min="0.1" max="' + Math.round((c.commission - 0.1) * 10) / 10 + '" step="0.1" inputmode="decimal" placeholder="比现费率 ' + c.commission + '% 低" style="width:130px;min-height:36px;padding:4px 8px;border-radius:8px;border:1px solid var(--line,#334);background:transparent;color:inherit">'
+                + '<span style="font-size:12px;color:var(--mut);font-weight:700">%</span>'
+                + '<button class="actBtn" data-plataskcustom="' + ch.id + '">按这个要价谈' + (neg.rounds.length ? ' · 续谈费 ' + platMoney(PLAT_PARAMS.negotiation.roundFee) : '') + '</button></div>'
               : '') +
             (neg.rounds.length && neg.counterPct < c.commission ? '<button class="actBtn" data-platnegaccept="' + ch.id + '">接受回价 ' + neg.counterPct + '% · 立即生效</button>' : '') +
             '<button class="actBtn" data-platnegquit="' + ch.id + '">这一桌先散了 · 费率不变</button>'
@@ -52452,7 +53817,11 @@ function platCenterHome(el, B, d) {
         Object.keys(PLAT_PARAMS.bidSlots).filter(function (sid) { return !platActiveBid(ch.id, day, sid); }).map(function (sid) {
           var slot = PLAT_PARAMS.bidSlots[sid];
           var amt = Math.round(slot.reserve * 1.5);
-          return '<button class="actBtn" data-platslotbid="' + ch.id + ':' + sid + ':' + amt + '">竞「' + slot.label + '」' + slot.days + ' 天 · 出价 ' + platMoney(amt) + ' · 同行也在出价，中标才付费</button>';
+          return '<button class="actBtn" data-platslotbid="' + ch.id + ':' + sid + ':' + amt + '">竞「' + slot.label + '」' + slot.days + ' 天 · 出价 ' + platMoney(amt) + ' · 同行也在出价，中标才付费</button>'
+            + '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">'
+            + '<label style="font-size:12px;color:var(--mut);font-weight:700">「' + slot.label + '」自己填出价</label>'
+            + '<input type="number" data-platbidinput="' + ch.id + ':' + sid + '" min="' + slot.reserve + '" max="' + (PLAT_PARAMS.bidMax * 2) + '" step="100" inputmode="numeric" placeholder="起价 ' + platMoney(slot.reserve) + '，最高 ' + platMoney(PLAT_PARAMS.bidMax * 2) + '" style="width:170px;min-height:36px;padding:4px 8px;border-radius:8px;border:1px solid var(--line,#334);background:transparent;color:inherit">'
+            + '<button class="actBtn" data-platbidcustom="' + ch.id + ':' + sid + '">按这个价竞「' + slot.label + '」· 中标才付费</button></div>';
         }).join('') +
         /* 骑手调度 */
         '<div class="kvR"><span>骑手调度</span><b>' + dinfo.label + (dinfo.feePerOrder > 0 ? ' · 每单加 ' + platMoney(dinfo.feePerOrder) : dinfo.feePerOrder < 0 ? ' · 每单省 ' + platMoney(-dinfo.feePerOrder) : '') + ' · 准时率约 ' + Math.round(dinfo.expectedOnTimeRate * 100) + '%</b></div>' +
@@ -52543,6 +53912,17 @@ function platCenterHome(el, B, d) {
       platAct(r, r && r.ok ? (r.deal ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '平台回价 ' + r.counterPct + '%，还能谈 ' + r.roundsLeft + ' 轮。') : null);
     });
   });
+  el.querySelectorAll('[data-plataskcustom]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pid = b.dataset.plataskcustom;
+      var input = el.querySelector('[data-plataskinput="' + pid + '"]');
+      var c = platActiveContract(pid);
+      var parsed = platParseAskInput(input ? input.value : '', c ? c.commission : 0);
+      if (!parsed.ok) { platToast(parsed.reason); if (input && input.focus) input.focus(); return; }
+      var r = platCommissionOffer(pid, parsed.askPct);
+      platAct(r, r && r.ok ? (r.deal ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '要价 ' + parsed.askPct + '%，平台回价 ' + r.counterPct + '%，还能谈 ' + r.roundsLeft + ' 轮。') : null);
+    });
+  });
   el.querySelectorAll('[data-platnegaccept]').forEach(function (b) {
     b.addEventListener('click', function () {
       var r = platAcceptCommissionOffer(b.dataset.platnegaccept);
@@ -52563,6 +53943,16 @@ function platCenterHome(el, B, d) {
     b.addEventListener('click', function () {
       var parts = b.dataset.platslotbid.split(':');
       var r = platPlaceSlotBid(parts[0], parts[1], +parts[2]);
+      platAct(r, r && r.ok ? (r.won ? '✔ 中标了，位置靠前 ' + r.bid.days + ' 天，已付 ' + platMoney(r.cost) + '。' : '没中标，同行出到 ' + platMoney(r.rivalBid) + '，没花钱，明天再竞。') : null);
+    });
+  });
+  el.querySelectorAll('[data-platbidcustom]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var parts = b.dataset.platbidcustom.split(':');
+      var input = el.querySelector('[data-platbidinput="' + parts[0] + ':' + parts[1] + '"]');
+      var parsed = platParseBidInput(input ? input.value : '', parts[1]);
+      if (!parsed.ok) { platToast(parsed.reason); if (input && input.focus) input.focus(); return; }
+      var r = platPlaceSlotBid(parts[0], parts[1], parsed.amount);
       platAct(r, r && r.ok ? (r.won ? '✔ 中标了，位置靠前 ' + r.bid.days + ' 天，已付 ' + platMoney(r.cost) + '。' : '没中标，同行出到 ' + platMoney(r.rivalBid) + '，没花钱，明天再竞。') : null);
     });
   });

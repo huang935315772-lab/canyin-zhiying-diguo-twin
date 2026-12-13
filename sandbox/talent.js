@@ -82,7 +82,8 @@ function deptEffLive(d) {
   const es = deptEmps(d.id);
   const sat = es.length ? es.reduce((n, e) => n + (e.satisfaction || 70), 0) / es.length : 75;
   const en = es.length ? es.reduce((n, e) => n + (e.energy || 75), 0) / es.length : 75;
-  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03)));
+  const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
+  return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
 }
 function collabScore(a, b) {
   if (a === b) return 100;
@@ -94,6 +95,8 @@ function collabScore(a, b) {
 }
 function deptCollabIdx(d) { const others = DEPTS.filter(x => x.id !== d.id); return Math.round(others.reduce((n, x) => n + collabScore(d.id, x.id), 0) / others.length); }
 function succession(d) {
+  const designated = (typeof orgSuccView === 'function') ? orgSuccView(d.id) : null;
+  if (designated && !designated.gone) return { name: designated.name, pos: designated.pos, readiness: designated.readiness, designated: true };
   const es = deptEmps(d.id).filter(e => e.level !== '总监' && e.level !== '副总监' && e.level !== vpTitle(d)).sort((a, b) => (b.ability * 0.5 + b.yrs * 2 + b.perf * 0.3) - (a.ability * 0.5 + a.yrs * 2 + a.perf * 0.3));
   const top = es[0];
   if (!top) return null;
@@ -108,10 +111,11 @@ function _poachPill(e) {
   return ' <span class="pill warn">有同行接触 · 还剩 ' + left + ' 天</span>';
 }
 function empLeave(e, reason) {
-  seedTalent();
+  seedTalent(); orgEnsure();
   EMP = EMP.filter(x => x.id !== e.id);
-  const d = deptById(e.dept); d._x = null;
-  logFlow('离职', e.name + '（' + d.name + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+  const d = deptById(e.dept); if (d) d._x = null;
+  logFlow('离职', e.name + '（' + (d ? d.name : e.dept) + ' · ' + e.pos + '）' + (reason || '离职') + '，编制出现空缺');
+  if (d && e.level === '总监') orgOnLeadLeave(d, e);
 }
 function empHire(deptId, posName, name, desc) {
   seedTalent();
@@ -342,6 +346,7 @@ function talentTrainingSettle() {
 let _attrDoneDay = -1;
 function talentTick() {
   try { talentTrainingSettle(); } catch (err) {}
+  try { orgDayTick(); } catch (err) {}
   if (!EMP || gDay % 30 !== 0 || _attrDoneDay === gDay) return;
   _attrDoneDay = gDay;
   if (typeof lifeAttrition === 'function') { lifeAttrition(); return; }
@@ -352,9 +357,472 @@ function talentTick() {
   left.forEach(e => empLeave(e, '因工作负荷与发展空间离职'));
   firePlanToast('💼', '本月人才流失 ' + left.length + ' 人：' + left.slice(0, 3).map(e => e.name).join('、') + (left.length > 3 ? '等' : ''), '离职多为高负荷岗位，建议关注工作负荷与薪资。');
 }
+/* ================= 组织调整（v2.30 人力深水区） =================
+ * 三件事都动真格：
+ * ① 部门合并/拆分：人、编制、月预算、项目、待审批一起随迁；合并后被并
+ *    部门从总部名单消失，拆分新设一个中心（岗位、技能、薪资带宽一并
+ *    登记，招聘/入职照常走）。一次性花费从现金扣，调整后 30 天过渡期
+ *    部门效率打折、逐日回升，员工士气（满意度/压力/负荷）同步起伏。
+ * ② 汇报线变更：每个中心向谁汇报可改（CEO 办公室/董事会/其他中心），
+ *    审计风控中心独立向董事会汇报不可改；改完 14 天过渡期效率打折，
+ *    上级中心带的人太多（非 CEO 办公室上级直管超过 4 个中心）或上级
+ *    本身效率低，都会长期拖累下级效率；直达董事会 +1。
+ * ③ 关键岗位继任：为每个中心总监指定继任人选，准备度随指定天数成长
+ *    （每满 30 天 +1，上限 +10）；总监离职时准备度 ≥60 的继任者自动
+ *    接任（月薪 ×1.2、过渡期按准备度打折），没人接得上则岗位空缺：
+ *    部门效率 −8，且每天真扣一笔空缺损失（月预算的 1%/天），直到
+ *    老板亲手任命新总监为止。
+ * 状态挂 GAME.state.employees.org（同培训的存档路子，旧档无此键即
+ * 14 大中心原样）；部门表的增减在 orgEnsure 里按记录重建，读档后
+ * 第一次打开总部/人才或算效率时自动对齐。默认开局不建此键。 */
+var ORG_PARAMS = {
+  mergeBase: 30000, mergePerHead: 2000, mergeDays: 30, mergePenalty: 6,
+  splitBase: 50000, splitPerHead: 2000, splitDays: 30, splitPenalty: 5,
+  reportCost: 10000, reportDays: 14, reportPenalty: 3, spanFree: 4, spanCap: 4,
+  succMinAbility: 65, succAutoReady: 60, succSalaryRate: 1.2,
+  vacancyEffPenalty: 8, vacancyLossRate: 0.01, appointCost: 5000,
+};
+function _orgState(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
+    let o = GAME.state.employees.org;
+    if (!o || typeof o !== 'object') {
+      if (!create) return null;
+      o = { seq: 0, merged: {}, splits: {}, reports: {}, succ: {}, transitions: [], vacancies: {}, lastDay: gDay, history: [] };
+      GAME.state.employees.org = o;
+      return o;
+    }
+    if (!o.merged) o.merged = {}; if (!o.splits) o.splits = {}; if (!o.reports) o.reports = {};
+    if (!o.succ) o.succ = {}; if (!Array.isArray(o.transitions)) o.transitions = [];
+    if (!o.vacancies) o.vacancies = {}; if (!Array.isArray(o.history)) o.history = [];
+    if (typeof o.seq !== 'number') o.seq = 0;
+    if (typeof o.lastDay !== 'number') o.lastDay = gDay;
+    return o;
+  } catch (err) { return null; }
+}
+function _orgCash() { try { return (GAME.sel && typeof GAME.sel.cash === 'function') ? GAME.sel.cash() : GAME.state.money.cash; } catch (err) { return 0; } }
+function _orgSpend(amount, why) {
+  if (amount <= 0) return true;
+  try { return !!(GAME.mut && GAME.mut.money && GAME.mut.money.spend(amount, why)); } catch (err) { return false; }
+}
+function _orgMorale(es, sat, stress, wl) {
+  es.forEach(e => {
+    if (typeof e.satisfaction === 'number') e.satisfaction = Math.max(5, Math.min(98, e.satisfaction + sat));
+    e.stress = Math.max(5, Math.min(98, (typeof e.stress === 'number' ? e.stress : 50) + stress));
+    e.workload = Math.max(45, Math.min(140, (e.workload || 85) + wl));
+  });
+}
+function _orgTransition(o, deptId, kind, days, penalty, label) {
+  o.transitions = o.transitions.filter(t => !(t.deptId === deptId && t.kind === kind));
+  o.transitions.push({ deptId, kind, startDay: gDay, untilDay: gDay + days, days, penalty, label });
+}
+function _orgHistory(o, text) { o.history.unshift({ day: gDay, text }); if (o.history.length > 20) o.history.length = 20; }
+/* 按组织记录重建部门表（读档对齐）：被并部门移出、拆分新部门补回并登记
+ * 岗位/技能/薪资带宽/使命/副职；已在表中的拆分部门把最新编制预算回写记录。 */
+function orgEnsure() {
+  const o = _orgState(false);
+  if (!o || !EMP) return;
+  Object.keys(o.splits).forEach(id => {
+    const rec = o.splits[id];
+    let d = deptById(id);
+    if (!d) {
+      d = JSON.parse(JSON.stringify(rec.dept));
+      d.icon = d.id; d._x = null;
+      DEPTS.push(d);
+    } else {
+      rec.dept.hc = d.hc; rec.dept.cap = d.cap || d.hc; rec.dept.budget = d.budget;
+      rec.dept.used = d.used; rec.dept.lead = d.lead; rec.dept.eff = d.eff;
+    }
+    if (typeof DEPT_POS !== 'undefined' && !DEPT_POS[id]) DEPT_POS[id] = JSON.parse(JSON.stringify(rec.pos || []));
+    if (!DEPT_SKILLS[id]) DEPT_SKILLS[id] = (rec.skills || []).slice();
+    if (typeof DEPT_AVG_SAL !== 'undefined' && !DEPT_AVG_SAL[id]) DEPT_AVG_SAL[id] = rec.avgSal || 8500;
+    if (typeof DEPT_MISSION !== 'undefined' && !DEPT_MISSION[id]) DEPT_MISSION[id] = rec.mission || '';
+    if (typeof DEPT_VP !== 'undefined' && rec.vp && !DEPT_VP[id]) DEPT_VP[id] = rec.vp;
+  });
+  Object.keys(o.merged).forEach(id => {
+    const ix = DEPTS.findIndex(d => d.id === id);
+    if (ix >= 0) DEPTS.splice(ix, 1);
+  });
+}
+function orgReportOf(deptId) {
+  const o = _orgState(false);
+  if (o && o.reports[deptId]) return o.reports[deptId];
+  return (deptId === 'ceo' || deptId === 'aud') ? 'board' : 'ceo';
+}
+function orgBossName(bossId) {
+  if (bossId === 'board') return '董事会';
+  const d = deptById(bossId);
+  return d ? d.name : '董事会';
+}
+/* 组织对部门效率的长期/过渡影响（默认开局恒为 0，不动既有数值） */
+function orgEffMod(d) {
+  const o = _orgState(false);
+  if (!o || !d) return 0;
+  let mod = 0;
+  o.transitions.forEach(t => {
+    if (t.deptId !== d.id || gDay >= t.untilDay) return;
+    mod -= Math.round(t.penalty * (t.untilDay - gDay) / Math.max(1, t.days));
+  });
+  if (o.vacancies[d.id]) mod -= ORG_PARAMS.vacancyEffPenalty;
+  const boss = orgReportOf(d.id);
+  const changed = !!(o.reports[d.id]);
+  if (changed && boss === 'board' && d.id !== 'ceo' && d.id !== 'aud') mod += 1;
+  if (boss !== 'board' && boss !== 'ceo') {
+    const bd = deptById(boss);
+    if (bd) {
+      const span = DEPTS.filter(x => orgReportOf(x.id) === boss).length;
+      mod -= Math.min(ORG_PARAMS.spanCap, Math.max(0, span - ORG_PARAMS.spanFree));
+      const be = (typeof bd.eff === 'number') ? bd.eff : 88;
+      mod += be >= 90 ? 2 : be < 85 ? -2 : 0;
+    }
+  }
+  return mod;
+}
+function orgMergeCheck(fromId, intoId) {
+  seedTalent(); orgEnsure();
+  const from = deptById(fromId), into = deptById(intoId);
+  if (!from || !into) return { ok: false, reason: '没找到要合并的部门。' };
+  if (fromId === intoId) return { ok: false, reason: '同一个部门不用合并。' };
+  if (fromId === 'ceo' || intoId === 'ceo') return { ok: false, reason: 'CEO 办公室统筹全公司，不能并入其他中心，也不能把其他中心并进来。' };
+  if (fromId === 'aud' || intoId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，合并进去就查不了自己人了，这一步不能走。' };
+  const people = deptEmps(fromId).length;
+  const cost = ORG_PARAMS.mergeBase + people * ORG_PARAMS.mergePerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，把' + from.name + '并入' + into.name + '要花 ' + _talentMoney(cost) + '（搬迁、交接、安抚人心），还差 ' + _talentMoney(cost - _orgCash()) + '。', from, into, people, cost };
+  return { ok: true, from, into, people, cost, days: ORG_PARAMS.mergeDays, penalty: ORG_PARAMS.mergePenalty };
+}
+function orgMerge(fromId, intoId) {
+  const chk = orgMergeCheck(fromId, intoId);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.from.name + '并入' + chk.into.name)) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，合并没办成。' };
+  const o = _orgState(true), from = chk.from, into = chk.into;
+  const moved = deptEmps(fromId);
+  const oldLeadName = leadName(from);
+  moved.forEach(e => { e.dept = intoId; });
+  _orgMorale(moved, -6, 8, 5);
+  const oldLead = moved.find(e => e.name === oldLeadName);
+  if (oldLead && oldLead.level === '总监') { oldLead.level = '副总监'; _orgMorale([oldLead], -4, 4, 0); }
+  into.hc += from.hc;
+  into.cap = (into.cap || into.hc) + (from.cap || from.hc);
+  into.used = Math.round((into.used * into.budget + from.used * from.budget) / Math.max(1, into.budget + from.budget));
+  into.budget += from.budget;
+  (from.proj || []).forEach(p => { if (!(into.proj || []).some(x => x[0] === p[0])) into.proj.push(p); });
+  (from.appr || []).forEach(a => into.appr.push(a));
+  (from.mods || []).forEach(m => { if (!m.sp || !(into.mods || []).some(x => x.sp === m.sp)) into.mods.push(m); });
+  if (typeof DEPT_POS !== 'undefined') {
+    (DEPT_POS[fromId] || []).forEach(p => {
+      const hit = (DEPT_POS[intoId] || []).find(x => x[0] === p[0]);
+      if (hit) { hit[1] += p[1]; hit[2] += p[2]; } else DEPT_POS[intoId].push(p.slice());
+    });
+  }
+  (DEPT_SKILLS[fromId] || []).forEach(s => { if (!DEPT_SKILLS[intoId].includes(s)) DEPT_SKILLS[intoId].push(s); });
+  try { if (typeof XPROJ2 !== 'undefined' && XPROJ2) XPROJ2.forEach(p => { if (p.dept === from.name) p.dept = into.name; (p.tasks || []).forEach(t => { if (t.dept === from.name) t.dept = into.name; }); }); } catch (err) {}
+  try { if (typeof XTASK !== 'undefined' && XTASK) XTASK.forEach(t => { if (t.dept === from.name) t.dept = into.name; }); } catch (err) {}
+  try { if (typeof APPR !== 'undefined' && APPR) APPR.forEach(a => { if (a.dept === from.name) a.dept = into.name; }); } catch (err) {}
+  Object.keys(o.reports).forEach(k => { if (o.reports[k] === fromId) o.reports[k] = intoId; });
+  delete o.reports[fromId]; delete o.succ[fromId]; delete o.vacancies[fromId];
+  if (o.splits[fromId]) delete o.splits[fromId];
+  o.merged[fromId] = { into: intoId, name: from.name, day: gDay };
+  DEPTS.splice(DEPTS.findIndex(d => d.id === fromId), 1);
+  into._x = null;
+  _orgTransition(o, intoId, 'merge', ORG_PARAMS.mergeDays, ORG_PARAMS.mergePenalty, from.name + '并入后的磨合');
+  const text = from.name + '并入' + into.name + '：' + chk.people + ' 人、编制 ' + from.hc + ' 人、月预算 ¥' + from.budget + ' 万与在手项目一并随迁，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.mergeDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(into.name, leadName(into), from.name + '整体并入，' + chk.people + ' 位同事从今天起在' + into.name + '办公', '人事'); } catch (err) {} }
+  return { ok: true, from: from.name, into: into.name, people: chk.people, cost: chk.cost, days: ORG_PARAMS.mergeDays, deptCount: DEPTS.length };
+}
+function orgSplitCheck(deptId, name, positions) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到要拆分的部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室就这么几个人，拆不开。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，拆开就没人能完整查一件事了。' };
+  const nm = String(name || '').trim();
+  if (!nm) return { ok: false, reason: '先给新中心起个名字。' };
+  if (DEPTS.some(x => x.name === nm)) return { ok: false, reason: '已经有「' + nm + '」了，换个名字。' };
+  const posAll = (typeof DEPT_POS !== 'undefined' && DEPT_POS[deptId]) || [];
+  const pos = (positions || []).filter(p => posAll.some(x => x[0] === p));
+  if (!pos.length) return { ok: false, reason: '至少选一个岗位拆出去，新中心不能是空壳。' };
+  if (pos.length >= posAll.length) return { ok: false, reason: '岗位全拆出去，' + d.name + '就剩个空名了——那是改名，不是拆分。' };
+  const moved = deptEmps(deptId).filter(e => pos.includes((e.slot || '').replace(/·晋升岗$/, '')));
+  const stay = deptEmps(deptId).length - moved.length;
+  if (moved.length < 2) return { ok: false, reason: '选中的岗位只有 ' + moved.length + ' 人，新中心至少要有 2 个人才立得起来。' };
+  if (stay < 2) return { ok: false, reason: '拆完' + d.name + '只剩 ' + stay + ' 人，原部门也要留得住人。' };
+  const cost = ORG_PARAMS.splitBase + moved.length * ORG_PARAMS.splitPerHead;
+  if (_orgCash() < cost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，从' + d.name + '拆出「' + nm + '」要花 ' + _talentMoney(cost) + '（新设岗位、交接、办公安排），还差 ' + _talentMoney(cost - _orgCash()) + '。', dept: d, name: nm, positions: pos, people: moved.length, cost };
+  return { ok: true, dept: d, name: nm, positions: pos, people: moved.length, cost, days: ORG_PARAMS.splitDays, penalty: ORG_PARAMS.splitPenalty };
+}
+function orgSplit(deptId, name, positions) {
+  const chk = orgSplitCheck(deptId, name, positions);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：从' + chk.dept.name + '拆出' + chk.name)) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，拆分没办成。' };
+  const o = _orgState(true), d = chk.dept;
+  const id = 'sp' + (++o.seq);
+  const posAll = DEPT_POS[deptId] || [];
+  const movedPos = posAll.filter(p => chk.positions.includes(p[0])).map(p => p.slice());
+  const movedHc = movedPos.reduce((n, p) => n + p[1], 0);
+  const movedBudget = Math.max(1, Math.round(d.budget * movedHc / Math.max(1, d.hc)));
+  const moved = deptEmps(deptId).filter(e => chk.positions.includes((e.slot || '').replace(/·晋升岗$/, '')));
+  moved.forEach(e => { e.dept = id; });
+  _orgMorale(moved, -4, 6, 5);
+  const ranked = moved.slice().sort((a, b) => (b.ability + b.perf) - (a.ability + a.perf));
+  const newLead = ranked[0], newVp = ranked[1];
+  const oldSalary = newLead.salary;
+  newLead.level = '总监';
+  newLead.salary = Math.round(newLead.salary * 1.15 / 100) * 100;
+  if (newVp && newVp.level !== '总监') newVp.level = '副总监';
+  const nd = {
+    id, icon: id, name: chk.name, lead: newLead.name + ' · ' + chk.name.replace(/中心$/, '') + '总监',
+    hc: movedHc, cap: movedHc + Math.max(2, Math.round(movedHc * 0.15)),
+    budget: movedBudget, used: d.used, eff: d.eff,
+    kpis: [['编制', movedHc + ' 人'], ['在岗', moved.length + ' 人'], ['月预算', '¥' + movedBudget + ' 万'], ['负责人', newLead.name]],
+    mods: [{ t: '本部门工作', rows: [['从' + d.name + '拆出', chk.positions.join('、'), ''], ['在岗人数', moved.length + ' 人', ''], ['月预算', '¥' + movedBudget + ' 万', '']] }],
+    appr: [], proj: [['新部门组建与交接', 10]],
+  };
+  d.hc -= movedHc; d.cap = Math.max(d.hc, (d.cap || d.hc) - movedHc); d.budget -= movedBudget; d._x = null;
+  DEPT_POS[deptId] = posAll.filter(p => !chk.positions.includes(p[0]));
+  DEPT_POS[id] = movedPos;
+  DEPT_SKILLS[id] = (DEPT_SKILLS[deptId] || []).slice();
+  const rec = {
+    dept: JSON.parse(JSON.stringify(nd)), pos: movedPos,
+    skills: DEPT_SKILLS[id].slice(),
+    avgSal: (typeof DEPT_AVG_SAL !== 'undefined' && DEPT_AVG_SAL[deptId]) || 8500,
+    mission: '把' + chk.name + '这摊事单独扛起来，先把交接过来的活儿接稳。',
+    vp: newVp ? newVp.name : '', from: deptId, day: gDay,
+  };
+  o.splits[id] = rec;
+  if (typeof DEPT_AVG_SAL !== 'undefined') DEPT_AVG_SAL[id] = rec.avgSal;
+  if (typeof DEPT_MISSION !== 'undefined') DEPT_MISSION[id] = rec.mission;
+  if (typeof DEPT_VP !== 'undefined' && rec.vp) DEPT_VP[id] = rec.vp;
+  DEPTS.push(nd);
+  _orgTransition(o, id, 'split', ORG_PARAMS.splitDays, ORG_PARAMS.splitPenalty, '新部门组建磨合');
+  _orgTransition(o, deptId, 'split', ORG_PARAMS.splitDays, ORG_PARAMS.splitPenalty, '拆分后的交接磨合');
+  const text = '从' + d.name + '拆出「' + chk.name + '」：' + chk.positions.join('、') + '共 ' + moved.length + ' 人随迁，' + newLead.name + '任总监（月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(newLead.salary) + '），编制 ' + movedHc + ' 人、月预算 ¥' + movedBudget + ' 万一并划出，花费 ' + _talentMoney(chk.cost) + '，磨合期 ' + ORG_PARAMS.splitDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(chk.name, newLead.name, chk.name + '今天挂牌，' + moved.length + ' 位同事从' + d.name + '搬过来', '人事'); } catch (err) {} }
+  return { ok: true, id, name: chk.name, from: d.name, people: moved.length, hc: movedHc, budget: movedBudget, cost: chk.cost, days: ORG_PARAMS.splitDays, lead: newLead.name, deptCount: DEPTS.length };
+}
+function orgSetReportCheck(deptId, bossId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  if (deptId === 'ceo') return { ok: false, reason: 'CEO 办公室向董事会汇报，这是定死的。' };
+  if (deptId === 'aud') return { ok: false, reason: '审计风控中心独立向董事会汇报，改到谁手下都查不了谁。' };
+  if (bossId !== 'board' && !deptById(bossId)) return { ok: false, reason: '没找到要汇报的部门。' };
+  if (bossId === deptId) return { ok: false, reason: d.name + '不能向自己汇报。' };
+  if (bossId === 'aud') return { ok: false, reason: '审计风控中心是查账的，不能管业务部门。' };
+  let cur = bossId, guard = 0;
+  while (cur && cur !== 'board' && guard++ < 30) {
+    if (cur === deptId) return { ok: false, reason: orgBossName(bossId) + '本来就向' + d.name + '汇报，再反过来就成死循环了。' };
+    cur = orgReportOf(cur);
+  }
+  if (orgReportOf(deptId) === bossId) return { ok: false, reason: d.name + '现在就向' + orgBossName(bossId) + '汇报，不用改。' };
+  if (_orgCash() < ORG_PARAMS.reportCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，改汇报线要发文、交接、重新对接，花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，还差 ' + _talentMoney(ORG_PARAMS.reportCost - _orgCash()) + '。', dept: d, bossId, cost: ORG_PARAMS.reportCost };
+  return { ok: true, dept: d, bossId, bossName: orgBossName(bossId), fromName: orgBossName(orgReportOf(deptId)), cost: ORG_PARAMS.reportCost, days: ORG_PARAMS.reportDays, penalty: ORG_PARAMS.reportPenalty };
+}
+function orgSetReport(deptId, bossId) {
+  const chk = orgSetReportCheck(deptId, bossId);
+  if (!chk.ok) return chk;
+  if (!_orgSpend(chk.cost, '组织调整：' + chk.dept.name + '汇报线变更')) return { ok: false, reason: '现金不够，这笔调整的钱没付出去，汇报线没改成。' };
+  const o = _orgState(true);
+  o.reports[deptId] = bossId;
+  const bossDept = deptById(bossId);
+  _orgMorale(deptEmps(deptId), bossDept && bossDept.eff >= 90 ? 2 : -3, 4, 3);
+  _orgTransition(o, deptId, 'report', ORG_PARAMS.reportDays, ORG_PARAMS.reportPenalty, '汇报线变更后的对接磨合');
+  const text = chk.dept.name + '改向' + chk.bossName + '汇报（原来向' + chk.fromName + '汇报），花费 ' + _talentMoney(chk.cost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天';
+  _orgHistory(o, text);
+  logFlow('组织调整', text);
+  return { ok: true, dept: chk.dept.name, bossName: chk.bossName, fromName: chk.fromName, cost: chk.cost, days: ORG_PARAMS.reportDays, effMod: orgEffMod(chk.dept) };
+}
+function orgSuccReadiness(e, sinceDay) {
+  if (!e) return 0;
+  const base = Math.round(e.ability * 0.5 + e.yrs * 2 + e.perf * 0.3);
+  const grown = sinceDay ? Math.min(10, Math.floor(Math.max(0, gDay - sinceDay) / 30)) : 0;
+  return Math.max(40, Math.min(98, base + grown));
+}
+function orgSuccView(deptId) {
+  const o = _orgState(false);
+  const rec = o && o.succ[deptId];
+  if (!rec) return null;
+  const e = EMP ? EMP.find(x => x.id === rec.empId) : null;
+  if (!e || e.dept !== deptId) return { empId: rec.empId, name: rec.name, gone: true, readiness: 0, sinceDay: rec.day };
+  return { empId: e.id, name: e.name, pos: e.pos, readiness: orgSuccReadiness(e, rec.day), sinceDay: rec.day, emp: e };
+}
+function orgSetSucc(deptId, empId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  const e = EMP.find(x => x.id === empId);
+  if (!e) return { ok: false, reason: '没找到这位员工。' };
+  if (e.dept !== deptId) return { ok: false, reason: e.name + '不在' + d.name + '，继任者得是本部门的人。' };
+  if (e.level === '总监') return { ok: false, reason: e.name + '已经是' + d.name + '总监了，不用再指定自己接自己的班。' };
+  if (e.ability < ORG_PARAMS.succMinAbility) return { ok: false, reason: e.name + '能力 ' + e.ability + ' 分，扛一个中心至少要 ' + ORG_PARAMS.succMinAbility + ' 分，先培养再指定。' };
+  const o = _orgState(true);
+  const prev = o.succ[deptId];
+  if (prev && prev.empId !== empId) { const pe = EMP.find(x => x.id === prev.empId); if (pe && pe.succ === '已指定') pe.succ = ''; }
+  o.succ[deptId] = { empId: e.id, name: e.name, day: gDay };
+  e.succ = '已指定';
+  const readiness = orgSuccReadiness(e, gDay);
+  logFlow('任免', '指定 ' + e.name + ' 为 ' + d.name + '总监继任者（准备度 ' + readiness + '%，每培养满 30 天再涨 1 个点）');
+  return { ok: true, dept: d.name, name: e.name, readiness };
+}
+/* 总监离职后的接任/空缺（empLeave 调用，e 已从花名册移除） */
+function orgOnLeadLeave(d, e) {
+  if (!d || !e || e.level !== '总监') return null;
+  const o = _orgState(true);
+  const view = orgSuccView(d.id);
+  if (view && !view.gone && view.readiness >= ORG_PARAMS.succAutoReady) {
+    const nw = view.emp, oldSalary = nw.salary;
+    nw.level = '总监';
+    nw.pos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[d.id]) || [])[0] ? DEPT_POS[d.id][0][0] : nw.pos;
+    nw.slot = nw.pos;
+    nw.salary = Math.round(nw.salary * ORG_PARAMS.succSalaryRate / 100) * 100;
+    nw.succ = '';
+    d.lead = nw.name + ' · ' + leadRole(d); d._x = null;
+    delete o.succ[d.id]; delete o.vacancies[d.id];
+    const penalty = Math.max(1, Math.round((100 - view.readiness) / 10));
+    _orgTransition(o, d.id, 'succession', 14, penalty, '新总监接任磨合');
+    const text = e.name + '离职，继任者 ' + nw.name + ' 当天接任' + d.name + '总监（准备度 ' + view.readiness + '%，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(nw.salary) + '），磨合 14 天';
+    _orgHistory(o, text); logFlow('任免', text);
+    if (typeof feedAdd === 'function') { try { feedAdd(d.name, nw.name, '接任' + d.name + '总监，' + e.name + '的工作从今天起由他接手', '人事'); } catch (err) {} }
+    return { ok: true, mode: '接任', name: nw.name, readiness: view.readiness, penalty };
+  }
+  const lossPerDay = Math.round(d.budget * 10000 * ORG_PARAMS.vacancyLossRate);
+  o.vacancies[d.id] = { role: leadRole(d), sinceDay: gDay, lossPerDay, chargedThrough: gDay, totalLoss: 0, prevLead: e.name };
+  d.lead = '暂缺 · 待任命'; d._x = null;
+  const why = view && !view.gone ? '继任者 ' + view.name + ' 准备度只有 ' + view.readiness + '%，还接不住' : '没有指定继任者';
+  const text = d.name + '总监 ' + e.name + ' 离职，' + why + '，岗位空缺：部门效率先降 ' + ORG_PARAMS.vacancyEffPenalty + ' 分，没人拍板的事每天约损失 ' + _talentMoney(lossPerDay) + '，尽快任命新总监';
+  _orgHistory(o, text); logFlow('任免', text);
+  if (typeof feedAdd === 'function') { try { feedAdd(d.name, leadName(d) || d.name, '总监岗位空缺，' + why + '，等老板任命新人', '人事'); } catch (err) {} }
+  return { ok: true, mode: '空缺', lossPerDay, readiness: view ? view.readiness : 0 };
+}
+function orgAppoint(deptId, empId) {
+  seedTalent(); orgEnsure();
+  const d = deptById(deptId);
+  if (!d) return { ok: false, reason: '没找到这个部门。' };
+  const o = _orgState(false);
+  if (!o || !o.vacancies[deptId]) return { ok: false, reason: d.name + '总监岗位没空缺，不用在这里任命。' };
+  const e = EMP.find(x => x.id === empId);
+  if (!e || e.dept !== deptId) return { ok: false, reason: '任命的人得是' + d.name + '在册的员工。' };
+  if (e.level === '总监') return { ok: false, reason: e.name + '已经是总监了。' };
+  if (_orgCash() < ORG_PARAMS.appointCost) return { ok: false, reason: '现金只有 ' + _talentMoney(_orgCash()) + '，任命交接要花 ' + _talentMoney(ORG_PARAMS.appointCost) + '，还差 ' + _talentMoney(ORG_PARAMS.appointCost - _orgCash()) + '。' };
+  if (!_orgSpend(ORG_PARAMS.appointCost, '组织调整：任命' + d.name + '总监')) return { ok: false, reason: '现金不够，任命没办成。' };
+  const vac = o.vacancies[deptId];
+  const readiness = orgSuccReadiness(e, null);
+  const oldSalary = e.salary;
+  e.level = '总监';
+  e.pos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[d.id]) || [])[0] ? DEPT_POS[d.id][0][0] : e.pos;
+  e.slot = e.pos;
+  e.salary = Math.round(e.salary * ORG_PARAMS.succSalaryRate / 100) * 100;
+  e.succ = '';
+  d.lead = e.name + ' · ' + (vac.role || (d.name.replace(/中心$/, '') + '总监')); d._x = null;
+  delete o.vacancies[deptId];
+  if (o.succ[deptId] && o.succ[deptId].empId === e.id) delete o.succ[deptId];
+  const penalty = Math.max(1, Math.round((100 - readiness) / 10));
+  _orgTransition(o, d.id, 'succession', 14, penalty, '新总监接任磨合');
+  const text = '任命 ' + e.name + ' 为' + d.name + '总监（准备度 ' + readiness + '%，月薪 ' + _talentMoney(oldSalary) + ' → ' + _talentMoney(e.salary) + '），空缺 ' + (gDay - vac.sinceDay) + ' 天共损失 ' + _talentMoney(vac.totalLoss || 0) + '，磨合 14 天';
+  _orgHistory(o, text); logFlow('任免', text);
+  return { ok: true, dept: d.name, name: e.name, readiness, vacancyDays: gDay - vac.sinceDay, totalLoss: vac.totalLoss || 0, cost: ORG_PARAMS.appointCost };
+}
+/* 日界结算：过渡期到期清理、空缺损失逐日真扣（快进多天一次补齐不重复） */
+function orgDayTick() {
+  const o = _orgState(false);
+  if (!o) return;
+  orgEnsure();
+  o.transitions = o.transitions.filter(t => gDay < t.untilDay);
+  Object.keys(o.vacancies).forEach(deptId => {
+    const vac = o.vacancies[deptId], d = deptById(deptId);
+    if (!d) { delete o.vacancies[deptId]; return; }
+    const days = gDay - (vac.chargedThrough || vac.sinceDay);
+    if (days <= 0) return;
+    const amount = days * (vac.lossPerDay || 0);
+    if (amount > 0 && _orgSpend(amount, '总监空缺损失：' + d.name)) {
+      vac.totalLoss = (vac.totalLoss || 0) + amount;
+      vac.chargedThrough = gDay;
+      logFlow('任免', d.name + '总监空缺第 ' + (gDay - vac.sinceDay) + ' 天，没人拍板耽误的事损失 ' + _talentMoney(amount) + '（累计 ' + _talentMoney(vac.totalLoss) + '）');
+    }
+  });
+  o.lastDay = gDay;
+}
+/* 组织调整操作卡（组织编制页）：合并、拆分、汇报线都在这里发起，
+ * 点之前先把花费、随迁人数、磨合天数摆明，确认了才真办。 */
+var _orgSplitDeptId = 'ops';
+function _orgDeptOptions(excludeIds, selectedId) {
+  return DEPTS.filter(d => !excludeIds.includes(d.id)).map(d => '<option value="' + d.id + '"' + (d.id === selectedId ? ' selected' : '') + '>' + d.name + '（' + deptStaffed(d.id) + ' 人）</option>').join('');
+}
+function orgAdjustHTML() {
+  seedTalent(); orgEnsure();
+  const o = _orgState(false);
+  const selStyle = 'background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:7px;font:inherit;font-size:12.5px';
+  const note = 'font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px;line-height:1.7';
+  if (!deptById(_orgSplitDeptId) || _orgSplitDeptId === 'ceo' || _orgSplitDeptId === 'aud') _orgSplitDeptId = (DEPTS.find(d => d.id !== 'ceo' && d.id !== 'aud') || DEPTS[0]).id;
+  const splitDept = deptById(_orgSplitDeptId);
+  const splitPos = ((typeof DEPT_POS !== 'undefined' && DEPT_POS[_orgSplitDeptId]) || []).map(p => '<label style="display:inline-flex;gap:5px;align-items:center;margin:0 12px 7px 0;font-size:12.5px;font-weight:700;color:#EAF2FB"><input type="checkbox" data-org-pos="' + p[0] + '"> ' + p[0] + '（编制 ' + p[1] + ' 人）</label>').join('');
+  const trans = o ? o.transitions.filter(t => gDay < t.untilDay) : [];
+  const vacs = o ? Object.keys(o.vacancies) : [];
+  const statusCard = (trans.length || vacs.length || (o && o.history.length))
+    ? '<div class="miniCard glass"><h4>正在磨合与空缺</h4>' +
+      vacs.map(id => { const v = o.vacancies[id], d = deptById(id); return '<div class="kvR"><span style="color:#FF9D9D">' + (d ? d.name : id) + '总监空缺 ' + (gDay - v.sinceDay) + ' 天</span><b>每天损失 ' + _talentMoney(v.lossPerDay) + ' · 累计 ' + _talentMoney(v.totalLoss || 0) + '，去「管理层与继任」任命新人</b></div>'; }).join('') +
+      trans.map(t => { const d = deptById(t.deptId); return '<div class="kvR"><span>' + (d ? d.name : t.deptId) + ' · ' + t.label + '</span><b>还剩 ' + (t.untilDay - gDay) + ' 天，效率少 ' + Math.round(t.penalty * (t.untilDay - gDay) / Math.max(1, t.days)) + ' 分并逐日回升</b></div>'; }).join('') +
+      (o && o.history.length ? o.history.slice(0, 5).map(h => '<div class="kvR"><span>' + fmtDate(h.day) + '</span><b>' + h.text + '</b></div>').join('') : '') + '</div>'
+    : '';
+  return statusCard +
+    '<div class="miniCard glass"><h4>部门合并</h4>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="orgMergeFrom" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'cs') + '</select><span style="font-weight:800;color:var(--mut)">并入</span><select id="orgMergeInto" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], 'ops') + '</select><button class="actBtn" data-org-merge="1">发起合并</button></div>' +
+    '<div style="' + note + '">被并部门的人、编制、月预算和在手项目全部随迁到新部门，原总监改任副总监。花费 ' + _talentMoney(ORG_PARAMS.mergeBase) + ' 起、每随迁一人再加 ' + _talentMoney(ORG_PARAMS.mergePerHead) + '，从现金里扣；合并后磨合 ' + ORG_PARAMS.mergeDays + ' 天，部门效率先降 ' + ORG_PARAMS.mergePenalty + ' 分再逐日回升，同事们也要适应一阵子。CEO 办公室与审计风控中心不能参与合并。</div></div>' +
+    '<div class="miniCard glass"><h4>部门拆分</h4>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:9px"><select id="orgSplitDept" style="' + selStyle + '">' + _orgDeptOptions(['ceo', 'aud'], _orgSplitDeptId) + '</select><span style="font-weight:800;color:var(--mut)">拆出新中心</span><input id="orgSplitName" placeholder="新中心名字，如：会员运营中心" style="' + selStyle + ';min-width:210px"><button class="actBtn" data-org-split="1">发起拆分</button></div>' +
+    '<div>' + splitPos + '</div>' +
+    '<div style="' + note + '">勾选要拆出去的岗位，这些岗位的人、编制和相应月预算划到新中心，能力最强的一位任新中心总监并涨薪。花费 ' + _talentMoney(ORG_PARAMS.splitBase) + ' 起、每随迁一人再加 ' + _talentMoney(ORG_PARAMS.splitPerHead) + '；两边磨合 ' + ORG_PARAMS.splitDays + ' 天，效率先降 ' + ORG_PARAMS.splitPenalty + ' 分再逐日回升。' + (splitDept ? splitDept.name + '现在 ' + deptStaffed(splitDept.id) + ' 人，拆完两边都至少要留 2 个人。' : '') + '</div></div>' +
+    '<div class="miniCard glass"><h4>汇报线</h4>' +
+    DEPTS.filter(d => d.id !== 'ceo' && d.id !== 'aud').map(d => {
+      const boss = orgReportOf(d.id);
+      const opts = ['<option value="board"' + (boss === 'board' ? ' selected' : '') + '>董事会</option>'].concat(DEPTS.filter(x => x.id !== d.id && x.id !== 'aud').map(x => '<option value="' + x.id + '"' + (boss === x.id ? ' selected' : '') + '>' + x.name + '</option>')).join('');
+      return '<div class="kvR"><span>' + d.name + ' · 现在向<b style="color:#FFD98A">' + orgBossName(boss) + '</b>汇报</span><span style="display:inline-flex;gap:6px;align-items:center"><select data-org-boss="' + d.id + '" style="' + selStyle + ';padding:5px">' + opts + '</select><button class="actBtn" data-org-report="' + d.id + '">调整</button></span></div>';
+    }).join('') +
+    '<div style="' + note + '">改一次汇报线花费 ' + _talentMoney(ORG_PARAMS.reportCost) + '，对接磨合 ' + ORG_PARAMS.reportDays + ' 天、效率先降 ' + ORG_PARAMS.reportPenalty + ' 分再逐日回升。直达董事会的中心效率 +1 分；挂到效率 90 分以上的中心名下 +2 分、85 分以下 −2 分；一个中心直管超过 ' + ORG_PARAMS.spanFree + ' 个中心（CEO 办公室除外），多管一个，下级效率少 1 分。审计风控中心独立向董事会汇报，不在这里改。</div></div>';
+}
+function orgAdjustBind(B) {
+  const val = sel => { const el = B.querySelector(sel); return el ? el.value : ''; };
+  const splitSel = B.querySelector('#orgSplitDept');
+  if (splitSel) splitSel.addEventListener('change', () => { _orgSplitDeptId = splitSel.value; renderSection('hr', '组织编制'); });
+  B.querySelectorAll('[data-org-merge]').forEach(b => b.addEventListener('click', () => {
+    const chk = orgMergeCheck(val('#orgMergeFrom'), val('#orgMergeInto'));
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('把' + chk.from.name + '整体并入' + chk.into.name + '？\n' + chk.people + ' 人、编制 ' + chk.from.hc + ' 人、月预算 ¥' + chk.from.budget + ' 万和在手项目全部随迁，' + chk.from.name + '从总部名单里消失，原总监改任副总监。\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；磨合 ' + chk.days + ' 天，' + chk.into.name + '效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgMerge(val('#orgMergeFrom'), val('#orgMergeInto'));
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.from + '已并入' + r.into + '，' + r.people + ' 人随迁，总部现在 ' + r.deptCount + ' 大中心，磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
+  B.querySelectorAll('[data-org-split]').forEach(b => b.addEventListener('click', () => {
+    const positions = [];
+    B.querySelectorAll('[data-org-pos]').forEach(c => { if (c.checked) positions.push(c.getAttribute('data-org-pos')); });
+    const chk = orgSplitCheck(val('#orgSplitDept'), val('#orgSplitName'), positions);
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm('从' + chk.dept.name + '拆出「' + chk.name + '」？\n' + chk.positions.join('、') + '共 ' + chk.people + ' 人随迁，编制和月预算按岗位划出，能力最强的一位任新中心总监并涨薪。\n花费 ' + _talentMoney(chk.cost) + '，现在就从现金里扣；两边磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升。')) return;
+    const r = orgSplit(val('#orgSplitDept'), val('#orgSplitName'), positions);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ 「' + r.name + '」已从' + r.from + '拆出，' + r.lead + '任总监，总部现在 ' + r.deptCount + ' 大中心，磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
+  B.querySelectorAll('[data-org-report]').forEach(b => b.addEventListener('click', () => {
+    const deptId = b.getAttribute('data-org-report');
+    let bossId = '';
+    B.querySelectorAll('[data-org-boss]').forEach(sel => { if (sel.getAttribute('data-org-boss') === deptId) bossId = sel.value; });
+    const chk = orgSetReportCheck(deptId, bossId);
+    if (!chk.ok) { toastMsg(chk.reason); return; }
+    if (!_talentConfirm(chk.dept.name + '改向' + chk.bossName + '汇报（原来向' + chk.fromName + '汇报）？\n花费 ' + _talentMoney(chk.cost) + '，对接磨合 ' + chk.days + ' 天，效率先降 ' + chk.penalty + ' 分再逐日回升；之后长期受上级效率与直管多少影响。')) return;
+    const r = orgSetReport(deptId, bossId);
+    if (!r.ok) { toastMsg(r.reason); return; }
+    toastMsg('✔ ' + r.dept + '已改向' + r.bossName + '汇报，对接磨合 ' + r.days + ' 天。');
+    renderSection('hr', '组织编制');
+  }));
+}
 /* ================= 人才管理（升级） ================= */
 function secHR(B, tab) {
-  seedTalent();
+  seedTalent(); orgEnsure(); orgDayTick();
   talentTrainingSettle(); /* 打开人才管理时先把到期的培训结业（日界没赶上也不丢） */
   setTabs(['人才总览', '员工档案', '招聘与空缺', '组织编制', '管理层与继任', '薪酬与协作', '企业生态', '排班培训'], tab);
   const totStaff = EMP.length, totCost = EMP.reduce((n, e) => n + e.salary, 0);
@@ -434,7 +902,7 @@ function secHR(B, tab) {
   }
   if (tab === '组织编制') {
     B.innerHTML = plCard('部门编制与上限', [{ t: '部门' }, { t: '总监' }, { t: '编制', r: 1 }, { t: '在岗', r: 1 }, { t: '上限', r: 1 }, { t: '空缺', r: 1 }, { t: '效率', r: 1 }, { t: '流失率', r: 1 }, { t: '' }], DEPTS.map(d => { const st = deptStaffed(d.id); return [d.name, leadName(d), d.hc + ' 人', st + ' 人', (d.cap || d.hc) + ' 人', Math.max(0, d.hc - st) + ' 人', deptEffLive(d) + ' 分', deptAttrition(d) + '%', '<button class="actBtn" data-exp="' + d.id + '">扩编 +2</button><button class="actBtn red" data-cut="' + d.id + '" style="margin-left:5px">缩编 −1</button>']; })) +
-      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>' + fmtDate(f.day) + '</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>';
+      '<div class="miniCard glass"><h4>组织调整记录</h4>' + (XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).length ? XFLOWS.filter(f => ['扩编', '缩编', '任免', '调岗'].includes(f.kind)).slice(0, 6).map(f => '<div class="kvR"><span>' + fmtDate(f.day) + '</span><b>' + f.text + '</b></div>').join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">暂无组织调整记录。扩编需经审批中心批准后生效；缩编需经组织调整审批。</div>') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">扩编：新增编制需人力资源中心与 CEO 审批，批准执行后编制与上限同步提升，并自动发布招聘；缩编：编制下调，若在岗人数超过新编制，超编人员需调岗或离职。</div></div>' + orgAdjustHTML();
     B.querySelectorAll('[data-exp]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.exp);
       if (d.hc + 2 > (d.cap || d.hc)) { toastMsg('已达编制上限 ' + (d.cap || d.hc) + ' 人，请先申请提高上限。'); return; }
@@ -450,6 +918,7 @@ function secHR(B, tab) {
       ap.orgChange = { deptId: d.id, kind: 'shrink', n: 1 };
       toastMsg('已生成组织调整审批 ' + ap.no + '，批准执行后编制 −1。');
     }));
+    orgAdjustBind(B);
     return;
   }
   if (tab === '管理层与继任') {
@@ -459,11 +928,23 @@ function secHR(B, tab) {
       const vp = deptEmps(d.id).find(e => e.level === '副总监' || e.level === vpTitle(d)) || { name: deptX(d).vp, ability: 80, yrs: 8, perf: 85 };
       [lead, vp].forEach((m, i) => { const sc = succession(d); mgrs.push({ dept: d, m, role: i === 0 ? '总监' : vpTitle(d), succ: sc, ready: sc ? sc.readiness : 0 }); });
     });
-    B.innerHTML = plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
+    const _orgO = _orgState(false);
+    const _orgVacIds = _orgO ? Object.keys(_orgO.vacancies) : [];
+    const _orgVacHTML = _orgVacIds.length ? '<div class="miniCard glass" style="border-color:rgba(255,157,157,.55)"><h4>总监岗位空缺，急需任命</h4>' + _orgVacIds.map(id => { const d = deptById(id), v = _orgO.vacancies[id]; const cands = deptEmps(id).filter(e => e.level !== '总监').sort((a, c) => (c.ability + c.perf) - (a.ability + a.perf)).slice(0, 3); return '<div class="kvR"><span>' + d.name + ' · ' + v.prevLead + '离职后空缺 ' + (gDay - v.sinceDay) + ' 天，每天损失 ' + _talentMoney(v.lossPerDay) + '（累计 ' + _talentMoney(v.totalLoss || 0) + '），部门效率少 ' + ORG_PARAMS.vacancyEffPenalty + ' 分</span><span>' + cands.map(e => '<button class="actBtn" data-org-appoint="' + id + ':' + e.id + '" style="margin-left:6px">任命 ' + e.name + '（能力 ' + e.ability + '）</button>').join('') + '</span></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">任命交接花费 ' + _talentMoney(ORG_PARAMS.appointCost) + '，新总监月薪涨 20%，接任后磨合 14 天。提前指定好继任者、准备度够 ' + ORG_PARAMS.succAutoReady + '%，总监离职当天就能自动接上，不用付这笔空缺损失。</div></div>' : '';
+    B.innerHTML = _orgVacHTML + plCard('管理层能力与继任计划', [{ t: '管理人员' }, { t: '部门 / 职务' }, { t: '能力', r: 1 }, { t: '经验', r: 1 }, { t: '绩效', r: 1 }, { t: '继任者' }, { t: '准备度', r: 1 }, { t: '' }], mgrs.map((g, i) => [portraitImg(g.m, 32) + ' ' + g.m.name, g.dept.name + ' · ' + g.role, '<b style="color:' + (g.m.ability >= 85 ? '#7BC98F' : '#F5C86B') + '">' + g.m.ability + '</b>', g.m.yrs + ' 年', g.m.perf + ' 分', g.succ ? portraitImg(g.succ.name, 24) + ' ' + g.succ.name + '（' + g.succ.pos + (g.succ.designated ? ' · 已指定' : ' · 建议人选') + '）' : '—', '<b style="color:' + (g.ready >= 80 ? '#7BC98F' : g.ready >= 65 ? '#F5C86B' : '#FF9D9D') + '">' + g.ready + '%</b>', g.role === '总监' ? '<button class="actBtn" data-rm="' + g.dept.id + '">任免</button>' : '<button class="actBtn" data-sc="' + g.dept.id + '">指定继任</button>'])) +
       plCard('可提拔的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '职级', r: 1 }, { t: '绩效', r: 1 }, { t: '能力', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], talentPromoteCandidates().length ? talentPromoteCandidates().map(e => { const chk = talentPromoteCheck(e); return [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.level + ' → <b style="color:#7BC98F">' + chk.nextLevel + '</b>', e.perf + ' 分', e.ability + ' 分', _talentMoney(e.salary) + ' → ' + _talentMoney(chk.newSalary), '<button class="actBtn" data-promote="' + e.id + '">提拔</button>']; }) : [['—', '现在没人够格：提拔要绩效满 80 分或能力满 85 分、入职满 90 天。开培训能把绩效和能力提上来。', '', '', '', '', '']]) +
-      '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算；低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
+      '<div class="miniCard glass"><h4>继任风险提示</h4>' + DEPTS.filter(d => (succession(d) || { readiness: 0 }).readiness < 65).map(d => { const sc = succession(d); return '<div class="kvR"><span>' + d.name + ' · 总监 ' + leadName(d) + '</span><b style="color:#FF9D9D">继任准备度仅 ' + (sc ? sc.readiness : 0) + '% · 建议启动管理培训</b></div>'; }).join('') + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">准备度由继任者能力、经验与绩效综合计算，指定后每培养满 30 天再涨 1 个点（最多涨 10 点）；总监离职时准备度够 60% 的已指定继任者当天自动接任，不够或没指定，岗位空缺、部门效率少 8 分且每天真金白银损失，直到任命新人。低于 65% 的部门建议提前 6 个月启动继任培养。</div></div>';
     B.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.rm);
+      const _o = _orgState(false);
+      if (_o && _o.vacancies[d.id]) {
+        const cand = deptEmps(d.id).filter(e => e.level !== '总监').sort((a, c) => (c.ability + c.perf) - (a.ability + a.perf))[0];
+        if (!cand) { toastMsg(d.name + '现在没人能接总监，先招人或调人进来。'); return; }
+        const r = orgAppoint(d.id, cand.id);
+        toastMsg(r.ok ? '✔ 已任命 ' + r.name + ' 为' + r.dept + '总监，空缺 ' + r.vacancyDays + ' 天共损失 ' + _talentMoney(r.totalLoss) + '，磨合 14 天。' : r.reason);
+        if (r.ok) renderSection('hr', '管理层与继任');
+        return;
+      }
       const cands = deptEmps(d.id).filter(e => e.level !== '总监' && e.ability >= 75).sort((a, c) => c.ability - a.ability).slice(0, 3);
       if (!cands.length) { toastMsg('该部门暂无能力 ≥75 的继任人选，请先培养。'); return; }
       const old = leadName(d), nw = cands[0];
@@ -476,9 +957,18 @@ function secHR(B, tab) {
     B.querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => {
       const d = deptById(b.dataset.sc); const sc = succession(d);
       if (!sc) return;
-      const e = EMP.find(x => x.name === sc.name && x.dept === d.id); if (e) e.succ = '已指定';
-      logFlow('任免', '指定 ' + sc.name + ' 为 ' + d.name + vpTitle(d) + '继任者（准备度 ' + sc.readiness + '%）');
-      toastMsg('✔ 已指定 ' + sc.name + ' 为 ' + d.name + ' 继任者，纳入管理培训计划。'); renderSection('hr', '管理层与继任');
+      if (sc.designated) { toastMsg(sc.name + '已经是' + d.name + '总监的指定继任者（准备度 ' + sc.readiness + '%），总监离职时够 60% 就当天自动接任。'); return; }
+      const e = EMP.find(x => x.name === sc.name && x.dept === d.id);
+      if (!e) return;
+      const r = orgSetSucc(d.id, e.id);
+      toastMsg(r.ok ? '✔ 已指定 ' + r.name + ' 为' + r.dept + '总监继任者（准备度 ' + r.readiness + '%，每培养满 30 天涨 1 个点；总监离职时够 60% 当天自动接任）。' : r.reason);
+      if (r.ok) renderSection('hr', '管理层与继任');
+    }));
+    B.querySelectorAll('[data-org-appoint]').forEach(b => b.addEventListener('click', () => {
+      const parts = b.getAttribute('data-org-appoint').split(':');
+      const r = orgAppoint(parts[0], +parts[1]);
+      toastMsg(r.ok ? '✔ 已任命 ' + r.name + ' 为' + r.dept + '总监，空缺 ' + r.vacancyDays + ' 天共损失 ' + _talentMoney(r.totalLoss) + '，磨合 14 天。' : r.reason);
+      if (r.ok) renderSection('hr', '管理层与继任');
     }));
     B.querySelectorAll('[data-promote]').forEach(b => b.addEventListener('click', () => {
       const e = EMP.find(x => x.id === +b.dataset.promote); if (!e) return;

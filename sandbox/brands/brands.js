@@ -2410,7 +2410,7 @@ function brandAssetFactors(brandId) {
     '想加盟的人对这个牌子的兴趣比寻常' + brandPctText(franchiseFactor) + '。',
     '日常来客比寻常' + brandPctText(trafficFactor) + '，进店的人掏钱的意愿比寻常' + brandPctText(conversionFactor) + '。',
   ];
-  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来，来客再多约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%。');
+  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%，这截在互通账里单独结，店里日常来客不重复算。');
   if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(portfolioFactor) + '。');
   return {
     brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation, score: score,
@@ -2419,8 +2419,126 @@ function brandAssetFactors(brandId) {
     trafficFactor: Math.round(trafficFactor * 10000) / 10000,
     conversionFactor: Math.round(conversionFactor * 10000) / 10000,
     repurchaseFactor: repurchaseFactor, portfolioFactor: portfolioFactor,
+    /* v2.30：每日客流只乘家底来客这一项（dailyFlowFactor = trafficFactor）；
+     * 会员互通多回来的客人那截增量只在互通日结里入账一次，日常客流
+     * 不再乘 repurchaseFactor，免得同一截客人算两遍。combinedFlowFactor
+     * 仍是选址预计口径（开业客流×复购×组合），只是预计、不入账。 */
+    dailyFlowFactor: Math.round(trafficFactor * 10000) / 10000,
+    memberIncrementInDaily: false,
     combinedFlowFactor: Math.round(copyFactor * repurchaseFactor * portfolioFactor * 10000) / 10000,
     lines: lines,
+  };
+}
+/* ================= 家底进每日客流（v2.30） =================
+ * 店里每天来多少客人，乘上这块招牌的家底来客一项：家底厚
+ * （知名度/美誉度高）来客多一些，家底薄来客少一些，中性
+ * 55 分不多不少，钳在 0.90–1.12，免得名气压过门店本身。
+ * 对账口径（同一增量只计一次）：
+ *   · 家底来客增量 → 进每日客流（sim 预计客流与顾客需求基数
+ *     两条互斥路径各乘一次，见 sim.js / customer/cust2.js 钩子）；
+ *   · 会员互通多回来的客人增量 → 只在互通日结入账
+ *     （incrementalRevenue 真进现金、食材钱真出），每日客流
+ *     不乘复购一项；
+ *   · 几个牌子摆在一起的组合影响与再开一家预计 → 只作选址
+ *     预计，不进每日客流、不入账。
+ * 本函数在客流热路径上被逐店逐切片调用，只读已持久化的
+ * 品牌家底现算，不跑组合报表、不做全量补齐；品牌域还没
+ * 建起来或牌子已收起来时返回 1，客流照旧。 */
+function brandDailyFlowBrandOf(storeOrBrandId) {
+  var list = null;
+  try { list = (GAME && GAME.state && GAME.state.brands && GAME.state.brands.list) || null; } catch (e) { list = null; }
+  if (!Array.isArray(list) || !list.length) return null;
+  var i, b;
+  if (typeof storeOrBrandId === 'string') {
+    for (i = 0; i < list.length; i++) if (list[i].id === storeOrBrandId) return list[i];
+    return null;
+  }
+  var store = storeOrBrandId;
+  if (store && store.brandId) {
+    for (i = 0; i < list.length; i++) if (list[i].id === store.brandId) return list[i];
+    return null;
+  }
+  if (store && store.id != null) {
+    /* 收购接手的店翻牌时没打 brandId，按接纳清单 storeIds 归属 */
+    for (i = 0; i < list.length; i++) {
+      b = list[i];
+      if (Array.isArray(b.storeIds) && b.storeIds.some(function (id) { return String(id) === String(store.id); })) return b;
+    }
+  }
+  for (i = 0; i < list.length; i++) if (list[i].id === BRAND_PARAMS.mainBrandId) return list[i];
+  return null;
+}
+function brandDailyFlowFactor(storeOrBrandId) {
+  var b = brandDailyFlowBrandOf(storeOrBrandId);
+  if (!b || b.stage === 'closed' || b.stage === 'shelved') return 1;
+  var a = brandAssetEnsure(b, brandDay());
+  if (!a) return 1;
+  var score = Math.round((a.awareness * 0.45 + a.reputation * 0.55) * 10) / 10;
+  var f = brandClamp(1 + (score - BRAND_PARAMS.assetNeutral) * BRAND_PARAMS.assetTrafficSlope,
+    BRAND_PARAMS.assetTrafficMin, BRAND_PARAMS.assetTrafficMax);
+  return Math.round(f * 10000) / 10000;
+}
+/* 每日客流拆开看（只读）：家底、会员互通、组合各占多少，
+ * 哪一截进了日常来客、哪一截在互通账里结，写明不含糊。 */
+function brandDailyFlowBreakdown(storeOrBrandId) {
+  var b = brandDailyFlowBrandOf(storeOrBrandId);
+  if (!b) {
+    return { brandId: null, name: '', assetFactor: 1, dailyFlowFactor: 1,
+      memberRepurchaseFactor: 1, portfolioFactor: 1, memberIncrementInDaily: false,
+      lines: ['这家店还没挂上牌子，日常来客按寻常算。'] };
+  }
+  var f = brandAssetFactors(b.id);
+  var lines = ['「' + b.name + '」家底让店里日常来客比寻常' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算。'];
+  if (f.repurchaseFactor > 1) {
+    lines.push('会员互通让老客人多回来约 ' + Math.round((f.repurchaseFactor - 1) * 1000) / 10
+      + '%，这截只在互通账里结一次，日常来客不重复算。');
+  }
+  if (Math.abs(f.portfolioFactor - 1) >= 0.0005) {
+    lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(f.portfolioFactor) + '，选新店位置时才算进预计客流。');
+  }
+  return {
+    brandId: b.id, name: b.name,
+    assetFactor: f.trafficFactor, dailyFlowFactor: f.dailyFlowFactor,
+    memberRepurchaseFactor: f.repurchaseFactor, portfolioFactor: f.portfolioFactor,
+    memberIncrementInDaily: false, lines: lines,
+  };
+}
+/* 对账断言（只读）：逐项核对同一增量只计一次，任一项对不上
+ * ok=false 并写明哪项。供测试与集成自检调用，不改任何状态。 */
+function brandFlowReconcile(storeOrBrandId) {
+  var bd = brandDailyFlowBreakdown(storeOrBrandId);
+  var checks = [];
+  function check(name, ok, detail) { checks.push({ name: name, ok: !!ok, detail: detail }); }
+  check('每日客流只乘家底来客一项',
+    Math.abs(bd.dailyFlowFactor - bd.assetFactor) < 0.00005
+      && Math.abs(brandDailyFlowFactor(storeOrBrandId) - bd.dailyFlowFactor) < 0.00005,
+    '日常来客 ×' + bd.dailyFlowFactor + '，家底来客 ×' + bd.assetFactor);
+  check('会员互通增量不进每日客流',
+    bd.memberIncrementInDaily === false
+      && (bd.memberRepurchaseFactor <= 1
+        || bd.dailyFlowFactor < bd.assetFactor * bd.memberRepurchaseFactor - 0.00005),
+    '复购 ×' + bd.memberRepurchaseFactor + ' 不乘进日常来客，只在互通日结入账');
+  var plan = brandMemberLinkPlan();
+  if (plan.effective) {
+    check('互通增量只在日结入账一次',
+      plan.incrementalRevenue === Math.round(plan.crossRevenue * (plan.repurchaseFactor - 1)),
+      '增量营收 ' + brandMoney(plan.incrementalRevenue) + ' = 互通消费 ' + brandMoney(plan.crossRevenue)
+        + ' × 多回来约 ' + Math.round((plan.repurchaseFactor - 1) * 1000) / 10 + '%');
+  } else {
+    check('互通增量只在日结入账一次', true, '会员互通没开起来，没有互通增量入账');
+  }
+  var seenDays = {}, dupDay = false;
+  brandMemberLinkState().ledger.forEach(function (e) {
+    if (e.type !== '互通日结') return;
+    if (seenDays[e.day]) dupDay = true;
+    seenDays[e.day] = true;
+  });
+  check('同一天互通账只结一次', !dupDay, dupDay ? '有同一天结了两笔互通账' : '互通日账没有同日重复');
+  return {
+    ok: checks.every(function (c) { return c.ok; }),
+    brandId: bd.brandId, dailyFlowFactor: bd.dailyFlowFactor,
+    assetFactor: bd.assetFactor, memberRepurchaseFactor: bd.memberRepurchaseFactor,
+    checks: checks, lines: bd.lines,
   };
 }
 /* 投一笔营销：副牌走自己的品牌账（账上先出、差额现金补，与
@@ -2659,7 +2777,7 @@ function brandMemberLinkPlan() {
     + (plan.pointsRedeemed ? '、用掉的积分值 ' + brandMoney(plan.pointsValue) : '') + '），按各牌子营收分摊。');
   if (plan.incrementalRevenue > 0) {
     plan.lines.push('老客人多回来带来的增量营收每天大约 ' + brandMoney(plan.incrementalRevenue)
-      + '，食材钱约 ' + brandMoney(plan.foodCost) + '。');
+      + '，食材钱约 ' + brandMoney(plan.foodCost) + '。这截只在这笔互通账里算一次，店里日常来客不重复算。');
   }
   if (!tierInfo.fromMemberLedger) plan.lines.push('会员账还没接上，人数等级先按开局的构成估，积分先不算。');
   return plan;
@@ -2845,6 +2963,9 @@ function brandMemberLinkSettleDay(day) {
     fromBrandAccounts: fromBrandAccounts, fromCash: fromCash,
     incrementalRevenue: plan.incrementalRevenue, foodCost: plan.foodCost,
     repurchaseFactor: plan.repurchaseFactor,
+    /* v2.30 对账标记：多回来的客人这截只在这笔账入账，
+     * 每日客流只乘家底来客、不乘复购，同一增量不计两次。 */
+    flowReconcile: { dailyIncludesRepurchase: false, incrementalBookedHere: true },
     perBrand: pays.map(function (x) { return { brandId: x.brandId, amount: x.amount, paid: x.paid || 0, viaBrand: x.viaBrand }; }),
   };
   ml.ledger.push(entry);
@@ -3068,6 +3189,10 @@ function brandsInstall() {
       GAME.sel.brandMemberRepurchaseFactor = brandMemberRepurchaseFactor;
       GAME.sel.brandPortfolio = brandPortfolioReport;
       GAME.sel.brandPortfolioFactor = brandPortfolioFactor;
+      /* v2.30 家底进每日客流与对账（只读） */
+      GAME.sel.brandDailyFlowFactor = brandDailyFlowFactor;
+      GAME.sel.brandDailyFlowBreakdown = brandDailyFlowBreakdown;
+      GAME.sel.brandFlowReconcile = brandFlowReconcile;
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -3105,6 +3230,8 @@ function brandsInstall() {
       GAME.mut.brands.setBrandMemberLink = brandSetBrandMemberLink;
       GAME.mut.brands.settleMemberLink = brandMemberLinkSettleDay;
       GAME.mut.brands.portfolioReport = brandPortfolioReport;
+      GAME.mut.brands.dailyFlowBreakdown = brandDailyFlowBreakdown;
+      GAME.mut.brands.flowReconcile = brandFlowReconcile;
     }
     return true;
   } catch (e) { return false; }

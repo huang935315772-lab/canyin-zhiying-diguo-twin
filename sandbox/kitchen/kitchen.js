@@ -23,6 +23,9 @@
  * 二期（行情 / 谈判 / 合同 / 评级）、三期（批次台账 / 召回 / 量产闸门）
  * 本轮不做；状态字段 batches / deals / suppliers / market / incidents
  * 已按 §2.1 契约预留，franchiseReservePct 与 franchiseHeadroom 只留口（§8.4）。
+ * v2.30：供应商合作深水区（账期谈判 / 独家供应 / 原料锁价 / 断供应急替代，
+ *   异常账期与独家安排进舞弊监控视野；名册沿用现有六家，账期锚 38 天，
+ *   单价读 dishInvUnitPrice，全部真账走 GAME.mut.money food 科目）。
  * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
  *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
  *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
@@ -92,6 +95,38 @@ var KITCHEN_PARAMS = {
     '均衡': { departMin: 360, maxStops: 4, speedKmh: 35, costMult: 1.00, unloadMin: 12 },
     '成本优先': { departMin: 405, maxStops: 8, speedKmh: 30, costMult: 0.82, unloadMin: 15 },
   },
+  /* v2.30 供应商合作：账期 / 独家 / 原料锁价 / 断供应急（数值全集中于此）
+   * 名册沿用现有六家（价格指数 / 准时率与供应链中心现有口径一致），
+   * 平均账期 38 天为现有口径；原料单价读 dishInvUnitPrice 当日价，
+   * dishes 未在场时用同值兜底表（与 DISH_MARKET_BASE / DISH_STD_COST 同数）。 */
+  supply: {
+    baseTermsDays: 38,          // 现有平均账期（天），价格增减以此为锚
+    termsOptions: [0, 15, 30, 45, 60, 90], // 可谈的账期档位（0 = 现款现货）
+    termsPricePerDay: 0.0008,   // 账期每多 1 天单价 +0.08%（90 天 +4.16%，现款 −3.04%）
+    negoCooldownDays: 14,       // 同一家谈完账期隔 14 天才能再谈
+    relRefuseLine: 35,          // 关系低于此线供应商不接单
+    relExclusiveLine: 60,       // 关系到此线才肯签独家
+    leadDays: 2, leadDaysExclusive: 1, // 下单到货天数（独家优先排产快 1 天）
+    lateFeePerDay: 0.0005,      // 应付逾期罚息：每天万分之五
+    exclusive: { 90: { disc: 0.04, deposit: 20000 }, 180: { disc: 0.06, deposit: 30000 } }, // 独家折扣与保证金
+    exclusiveBreakForfeit: 0.5, // 提前解约没收保证金一半
+    lockDays: [30, 60, 90],     // 锁价期限档位
+    lockCarryPer30: 0.004,      // 锁价比当日市价高 0.4% / 30 天（对方替你担涨价的价钱）
+    lockMarginPct: 0.20,        // 锁价预付保证金 = 货值两成，到期退回
+    lockFraudLine: 300000,      // 单笔锁价货值过 ¥30 万进舞弊监控视野
+    emergencyPremium: 0.08, emergencyFastPremium: 0.15, // 备选供应商溢价：明天到 +8% / 今天到 +15%
+    outageBaseP: 0.004, outageExclusiveP: 0.008, outageLowRelP: 0.004, outageLongTermsP: 0.002, // 每日断供概率构成
+    fraudTermsLine: 75, fraudTermsHiLine: 90, // 账期到 75 天进舞弊监控视野，90 天高风险
+    roster: [
+      { id: 'sup-meat', name: '白云肉联食品', cat: '肉类', inv: '五花肉（冷鲜）', priceIdx: 1.02, onTime: 99, tier: '主力', alt: '顺德食材供应' },
+      { id: 'sup-veg', name: '江南果菜批发', cat: '蔬菜', inv: '青菜（时令）', priceIdx: 0.98, onTime: 97, tier: '主力', alt: '江南果菜' },
+      { id: 'sup-sea', name: '珠江水产', cat: '水产', inv: '冻品虾仁', priceIdx: 1.05, onTime: 96, tier: '合作', alt: '南沙水产' },
+      { id: 'sup-grain', name: '南方面粉集团', cat: '粮油', inv: '面粉（高筋）', priceIdx: 1.00, onTime: 99, tier: '主力', alt: '穗粮油脂' },
+      { id: 'sup-spice', name: '粤香调味', cat: '调味', inv: '辣椒（干）', priceIdx: 0.97, onTime: 98, tier: '合作', alt: '老广调味' },
+      { id: 'sup-frozen', name: '大旺冻品', cat: '冻品', inv: '冻品虾仁', priceIdx: 1.01, onTime: 95, tier: '备选', alt: '粤冷冻品' },
+    ],
+    spotFallback: { '五花肉（冷鲜）': 17.5, '鸡蛋': 5.05, '食用油（大豆）': 9.7, '面粉（高筋）': 3.4, '大米（东北）': 3.2, '青菜（时令）': 4.5, '辣椒（干）': 18, '花椒': 32, '鸡精/调味包': 1.1, '冻品虾仁': 26 },
+  },
   truckCapacityPortions: 3000,                 // 一车最多装 3,000 份，装满就分下一趟
   deliveryDueMin: 540,                         // 门店 9:00 前要收到货备午市，晚于此算迟到
   deliveryStockoutMin: 600,                    // 10:00 后才到，午市已经开卖，算缺货
@@ -160,12 +195,23 @@ function kitchenFeed(text) {
   try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') { SIM.say('供应链中心', '中央厨房', text, '经营'); return; } } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('🚚 ' + text); } catch (e) {}
 }
-function kitchenSpend(amount, why, bizId) {
+function kitchenSpend(amount, why, bizId, acct) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return true;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
-      return GAME.mut.money.spend(amount, why, { acct: 'capex', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
+      return GAME.mut.money.spend(amount, why, { acct: acct || 'capex', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+/* v2.30 供应商合作的进账（保证金退回 / 锁价差额）：与 kitchenSpend 同账本 */
+function kitchenEarn(amount, why, bizId, acct) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+      return GAME.mut.money.earn(amount, why, { acct: acct || 'food', bizRef: { type: 'kitchen', id: bizId || '' }, memo: why });
     }
   } catch (e) {}
   return false;
@@ -202,6 +248,7 @@ function kitchenState() {
       log: [],           // 域内大事记（界面动态读）
       expansions: [],    // v2.28 扩产单：加产线 / 扩车间（审批、工期、造价、完工后产能变化）
       schedule: { strategy: '均衡' }, // v2.28 送货排法：时效优先 / 均衡 / 成本优先
+      supply: { payables: [], deliveries: [], outages: [], emergencies: [], fraudFiled: {} }, // v2.30 应付账款 / 在途到货 / 断供 / 应急采购 / 舞弊立案留痕
       franchiseCommitted: {}, // 加盟已承诺量（份/日，§8.4 只留口）
       seq: 0, _day: -1,  // _day = 上次日推进的游戏日，日推进幂等
     };
@@ -226,6 +273,18 @@ function kitchenState() {
   if (!st.sealedDishes || typeof st.sealedDishes !== 'object') st.sealedDishes = {}; // v2.5 封存牵连菜品留痕
   if (!Array.isArray(st.log)) st.log = [];
   if (!Array.isArray(st.expansions)) st.expansions = []; // v2.28 老档补空，不造扩产历史
+  /* v2.30 供应商合作：老档 suppliers 为空时按现有六家名册种子（账期 38 天为
+   * 现有平均口径，不造谈判 / 欠款历史）；supply 子字段逐项补空。 */
+  if (!Array.isArray(st.suppliers) || !st.suppliers.length) {
+    st.suppliers = KITCHEN_PARAMS.supply.roster.map(function (r) {
+      return { id: r.id, name: r.name, cat: r.cat, inv: r.inv, priceIdx: r.priceIdx, onTime: r.onTime, tier: r.tier, alt: r.alt,
+        termsDays: KITCHEN_PARAMS.supply.baseTermsDays, rel: r.tier === '主力' ? 75 : r.tier === '合作' ? 68 : 60,
+        lastNegoDay: 0, exclusiveUntil: 0, totalOrdered: 0, totalPaid: 0 };
+    });
+  }
+  if (!st.supply || typeof st.supply !== 'object') st.supply = { payables: [], deliveries: [], outages: [], emergencies: [], fraudFiled: {} };
+  ['payables', 'deliveries', 'outages', 'emergencies'].forEach(function (f) { if (!Array.isArray(st.supply[f])) st.supply[f] = []; });
+  if (!st.supply.fraudFiled || typeof st.supply.fraudFiled !== 'object') st.supply.fraudFiled = {};
   if (!st.schedule || typeof st.schedule !== 'object' || !KITCHEN_PARAMS.scheduleStrategies[st.schedule.strategy]) st.schedule = { strategy: '均衡' };
   if (!st.franchiseCommitted || typeof st.franchiseCommitted !== 'object') st.franchiseCommitted = {};
   if (typeof st.seq !== 'number') st.seq = st.kitchens.length;
@@ -1419,6 +1478,8 @@ function kitchenAdvanceOneDay(st, day) {
   });
   /* 2b) v2.28 扩产施工推进（审批同步 + 摊付 + 完工产能落地） */
   kitchenAdvanceExpansions(st, day);
+  /* 2c) v2.30 供应商合作日结：到货 / 应付 / 独家到期 / 锁价结算 / 断供 */
+  kitchenSupplyAdvance(st, day);
   /* 3) 配送排班 + 趟次与损耗日结 + 产能对账日记录（v2.28 排班结算）
    * 运费与迟到损耗钱同一笔走现金账、同一行台账（freight / wasteCost 分列），
    * 现金差与台账额恒等；产出封顶产能，超订部分记缺货，损耗进 usage.waste。 */
@@ -1512,6 +1573,454 @@ function kitchenAdvanceOneDay(st, day) {
   kitchenReapplySealedDishes(st);
 }
 
+/* ================= v2.30 供应商合作：账期 / 独家 / 锁价 / 断供应急 =================
+ * 四件事都走真账：下单按账期挂应付（现款当场付），到期日推进自动付款、
+ * 逾期罚息；独家先交保证金换折扣，解约退 / 没收；锁价预付两成保证金，
+ * 到期按当日市价差额结算；断供时备选供应商溢价应急采购，现款到货。
+ * 单价口径：当日市价（dishInvUnitPrice）× 供应商价格指数 × 账期系数
+ * ×（独家折扣）。异常账期 / 独家安排 / 大额锁价进舞弊监控视野
+ * （kitchenFraudFlags），可立案进审计督办（XTASK）。 */
+function kitchenSupplierById(id) {
+  var st = kitchenState();
+  for (var i = 0; i < st.suppliers.length; i++) if (st.suppliers[i] && st.suppliers[i].id === id) return st.suppliers[i];
+  return null;
+}
+function kitchenSupplierByCat(cat) {
+  var st = kitchenState();
+  for (var i = 0; i < st.suppliers.length; i++) if (st.suppliers[i] && st.suppliers[i].cat === cat) return st.suppliers[i];
+  return null;
+}
+function kitchenSupplySpot(inv, day) {
+  try { if (typeof dishInvUnitPrice === 'function') { var p = dishInvUnitPrice(inv, day == null ? kitchenDay() : day); if (p > 0) return p; } } catch (e) {}
+  return KITCHEN_PARAMS.supply.spotFallback[inv] || 0;
+}
+function kitchenTermsMult(termsDays) {
+  return 1 + ((+termsDays || 0) - KITCHEN_PARAMS.supply.baseTermsDays) * KITCHEN_PARAMS.supply.termsPricePerDay;
+}
+function kitchenExclusiveDeal(supId) {
+  var st = kitchenState();
+  for (var i = 0; i < st.deals.length; i++) {
+    var d = st.deals[i];
+    if (d && d.kind === 'exclusive' && d.state === '生效' && (!supId || d.supId === supId)) return d;
+  }
+  return null;
+}
+function kitchenActiveOutage(supId) {
+  var st = kitchenState();
+  var day = kitchenDay();
+  for (var i = 0; i < st.supply.outages.length; i++) {
+    var o = st.supply.outages[i];
+    if (o && o.state === '断供中' && o.endDay >= day && (!supId || o.supId === supId)) return o;
+  }
+  return null;
+}
+/* 到手单价：市价 × 价格指数 × 账期系数，独家期内再打折 */
+function kitchenSupplyUnitPrice(sup, day) {
+  if (!sup) return 0;
+  var deal = kitchenExclusiveDeal(sup.id);
+  var disc = deal ? (1 - deal.disc) : 1;
+  return Math.round(kitchenSupplySpot(sup.inv, day) * (sup.priceIdx || 1) * kitchenTermsMult(sup.termsDays) * disc * 100) / 100;
+}
+function kitchenRelWord(rel) { return rel >= 80 ? '关系很铁' : rel >= 60 ? '关系还行' : rel >= 40 ? '有点僵' : '快翻脸了'; }
+function kitchenSupplyBump() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+}
+/* 账期谈判：想延到多少天由玩家提。对方能接受的上限随关系走
+ * （上限 = 30 + 关系×0.6，封顶 90）；提过头对方只肯到上限、关系受损；
+ * 主动缩短账期对方高兴、关系回升。价格随账期同涨同跌（termsPricePerDay）。 */
+function kitchenNegotiateTerms(supId, wantDays) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  wantDays = Math.round(+wantDays || 0);
+  if (KITCHEN_PARAMS.supply.termsOptions.indexOf(wantDays) < 0) return { ok: false, reason: '账期只能谈 ' + KITCHEN_PARAMS.supply.termsOptions.join(' / ') + ' 天这几档' };
+  var day = kitchenDay();
+  if (wantDays === sup.termsDays) return { ok: false, reason: sup.name + '现在就是 ' + wantDays + ' 天账期，不用再谈' };
+  if (sup.lastNegoDay && day - sup.lastNegoDay < KITCHEN_PARAMS.supply.negoCooldownDays) {
+    return { ok: false, reason: '刚跟' + sup.name + '谈过账期，隔 ' + KITCHEN_PARAMS.supply.negoCooldownDays + ' 天再开口，催太紧伤关系' };
+  }
+  var cap = Math.min(90, Math.round(30 + (sup.rel || 0) * 0.6));
+  var counter = false, agreed = wantDays;
+  if (wantDays > cap) { agreed = cap; counter = true; }
+  if (agreed === sup.termsDays) {
+    sup.rel = kitchenClamp((sup.rel || 0) - 3, 0, 100);
+    sup.lastNegoDay = day;
+    kitchenFeed(sup.name + '不肯再延账期了，说现在 ' + sup.termsDays + ' 天已经是看在老交情上。');
+    kitchenSupplyBump();
+    return { ok: false, counter: sup.termsDays, reason: sup.name + '最多肯给 ' + cap + ' 天，现在已经是 ' + sup.termsDays + ' 天，没谈成，关系还僵了一点' };
+  }
+  var delta = agreed - sup.termsDays;
+  sup.termsDays = agreed;
+  sup.lastNegoDay = day;
+  if (delta < 0) sup.rel = kitchenClamp((sup.rel || 0) + Math.min(8, Math.round(-delta / 15 * 4)), 0, 100);
+  else sup.rel = kitchenClamp((sup.rel || 0) - Math.min(6, Math.round(delta / 15 * 2)) - (counter ? 3 : 0), 0, 100);
+  kitchenLedger(st, { kind: '账期谈判', supplierId: sup.id, amount: 0, note: sup.name + '账期 → ' + agreed + ' 天' + (counter ? '（对方只肯到这里）' : '') });
+  kitchenFeed('跟' + sup.name + '谈妥了：' + (agreed === 0 ? '现款现货' : '账期 ' + agreed + ' 天') + '，' + sup.inv + '到手价 ' + kitchenMoney(kitchenSupplyUnitPrice(sup)) + '。' + (counter ? '对方说再延就得涨价了。' : ''));
+  kitchenSupplyBump();
+  return { ok: true, termsDays: agreed, counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
+}
+/* 到货进库存：中央仓库存行 + 菜品影子库存（与到货事件同口径） */
+function kitchenSupplyAddStock(inv, qty) {
+  try {
+    var items = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.inventory) ? GAME.state.inventory.items : null;
+    if (Array.isArray(items)) {
+      var row = null;
+      for (var i = 0; i < items.length; i++) if (items[i] && items[i][0] === inv) { row = items[i]; break; }
+      if (row) {
+        var m = String(row[1] || '0').match(/[\d,]+/);
+        var cur = m ? +m[0].replace(/,/g, '') : 0;
+        var suffix = String(row[1] || '').replace(/^[\d,]+/, '');
+        var dm = String(row[2] || '0').match(/[\d,]+/);
+        var daily = dm ? +dm[0].replace(/,/g, '') : 0;
+        var next = Math.round(cur + qty);
+        row[1] = next.toLocaleString() + suffix;
+        if (daily > 0) row[3] = Math.round(next / daily * 10) / 10;
+        row[4] = row[3] < 2 ? '告急' : row[3] < 4 ? '偏低' : '正常';
+      } else {
+        items.push([inv, Math.round(qty).toLocaleString(), '0', 99, '正常']);
+      }
+    }
+  } catch (e) {}
+  try { if (typeof dishStockAdd === 'function') dishStockAdd(inv, qty); } catch (e) {}
+}
+/* 下单采购：按到手单价算货款。现款当场付；有账期挂应付、到期自动付。
+ * 货按 leadDays 到（独家快 1 天）。断供中 / 关系太僵 / 该品类已独家给
+ * 别人时下不了单，理由摆明。 */
+function kitchenPlaceOrder(supId, qty) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要订多少' };
+  var day = kitchenDay();
+  var outage = kitchenActiveOutage(sup.id);
+  if (outage) return { ok: false, reason: sup.name + '正断供，' + kitchenFmtDate(outage.endDay) + '前发不了货——先走备选供应商应急' };
+  if ((sup.rel || 0) < KITCHEN_PARAMS.supply.relRefuseLine) return { ok: false, reason: '跟' + sup.name + '关系太僵，对方不接单了，先把账期缩短或把欠款结清再说' };
+  var catDeal = null;
+  st.deals.forEach(function (d) { if (d && d.kind === 'exclusive' && d.state === '生效' && d.cat === sup.cat && d.supId !== sup.id) catDeal = d; });
+  if (catDeal) return { ok: false, reason: sup.cat + '已经独家给了' + catDeal.supName + '，合同期内不能再找' + sup.name + '订' };
+  var unit = kitchenSupplyUnitPrice(sup);
+  if (!(unit > 0)) return { ok: false, reason: sup.inv + '今天没行情价，下不了单' };
+  var amount = Math.round(unit * qty);
+  var exclusive = !!kitchenExclusiveDeal(sup.id);
+  var lead = exclusive ? KITCHEN_PARAMS.supply.leadDaysExclusive : KITCHEN_PARAMS.supply.leadDays;
+  if (sup.termsDays === 0) {
+    if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
+      return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
+    }
+    sup.totalPaid = (sup.totalPaid || 0) + amount;
+  }
+  st.seq++;
+  var order = { id: 'po' + st.seq, supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv, qty: qty, unitPrice: unit,
+    amount: amount, orderDay: day, arriveDay: day + lead, state: '在途', termsDays: sup.termsDays };
+  st.supply.deliveries.push(order);
+  sup.totalOrdered = (sup.totalOrdered || 0) + amount;
+  if (sup.termsDays > 0) {
+    st.supply.payables.push({ id: 'pay' + st.seq, supId: sup.id, supName: sup.name, orderId: order.id, amount: amount,
+      dueDay: day + sup.termsDays, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
+  }
+  kitchenLedger(st, { kind: '采购下单', supplierId: sup.id, amount: amount, note: sup.name + ' ' + sup.inv + ' ×' + qty + ' @' + unit + (sup.termsDays ? '，' + sup.termsDays + ' 天账期' : '，现款已付') });
+  kitchenFeed('向' + sup.name + '订了 ' + qty + ' ' + sup.inv + '，货款 ' + kitchenMoney(amount) + (sup.termsDays ? '，' + sup.termsDays + ' 天后付' : '，现款已付') + '，' + kitchenFmtDate(order.arriveDay) + '到货。');
+  kitchenSupplyBump();
+  return { ok: true, order: order };
+}
+/* 独家供应：交保证金换折扣 + 优先排产；合同期内该品类只能找他一家，
+ * 他一断供全品类跟着断（断供概率也更高）。提前解约没收一半保证金。 */
+function kitchenSignExclusive(supId, days) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  days = Math.round(+days || 0);
+  var term = KITCHEN_PARAMS.supply.exclusive[days];
+  if (!term) return { ok: false, reason: '独家只能签 ' + Object.keys(KITCHEN_PARAMS.supply.exclusive).join(' / ') + ' 天' };
+  if ((sup.rel || 0) < KITCHEN_PARAMS.supply.relExclusiveLine) return { ok: false, reason: '跟' + sup.name + '关系还没到能签独家的份上（' + kitchenRelWord(sup.rel) + '），先把账期缩短、付款守时些' };
+  var exist = null;
+  st.deals.forEach(function (d) { if (d && d.kind === 'exclusive' && d.state === '生效' && d.cat === sup.cat) exist = d; });
+  if (exist) return { ok: false, reason: sup.cat + '已经独家给了' + exist.supName + '，到' + kitchenFmtDate(exist.endDay) + '才到期' };
+  if (kitchenActiveOutage(sup.id)) return { ok: false, reason: sup.name + '正断供，这时候签独家等于把命交给他，等恢复了再谈' };
+  if (!kitchenSpend(term.deposit, '独家供应保证金 · ' + sup.name + '（' + sup.cat + ' ' + days + ' 天）', sup.id, 'food')) {
+    return { ok: false, reason: '账上现金不够交保证金（' + kitchenMoney(term.deposit) + '）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var deal = { id: 'deal' + st.seq, kind: 'exclusive', supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv,
+    disc: term.disc, deposit: term.deposit, startDay: day, endDay: day + days, state: '生效' };
+  st.deals.push(deal);
+  sup.exclusiveUntil = deal.endDay;
+  sup.rel = kitchenClamp((sup.rel || 0) + 5, 0, 100);
+  kitchenLedger(st, { kind: '独家签约', supplierId: sup.id, amount: term.deposit, note: sup.name + ' ' + sup.cat + '独家 ' + days + ' 天，折扣 ' + Math.round(term.disc * 100) + '%' });
+  kitchenFeed(sup.name + '签了' + sup.cat + '独家：' + days + ' 天里' + sup.inv + '便宜 ' + Math.round(term.disc * 100) + '%、优先排产，保证金 ' + kitchenMoney(term.deposit) + ' 已交。往后' + sup.cat + '只能找他一家，他断供就全断。');
+  kitchenSupplyBump();
+  return { ok: true, deal: deal };
+}
+function kitchenEndExclusive(dealId) {
+  var st = kitchenState();
+  var deal = null;
+  st.deals.forEach(function (d) { if (d && d.id === dealId) deal = d; });
+  if (!deal || deal.kind !== 'exclusive' || deal.state !== '生效') return { ok: false, reason: '这份独家合同不在生效中' };
+  var day = kitchenDay();
+  var early = day < deal.endDay;
+  var refund = Math.round(deal.deposit * (early ? 1 - KITCHEN_PARAMS.supply.exclusiveBreakForfeit : 1));
+  kitchenEarn(refund, '独家保证金退回 · ' + deal.supName + (early ? '（提前解约，没收一半）' : '（到期）'), deal.supId, 'food');
+  deal.state = early ? '提前解约' : '已到期';
+  deal.refund = refund;
+  var sup = kitchenSupplierById(deal.supId);
+  if (sup) { sup.exclusiveUntil = 0; if (early) sup.rel = kitchenClamp((sup.rel || 0) - 8, 0, 100); }
+  kitchenLedger(st, { kind: '独家结束', supplierId: deal.supId, amount: refund, note: deal.supName + (early ? '提前解约，退保证金一半' : '独家到期，保证金全退') });
+  kitchenFeed(deal.supName + '的' + deal.cat + '独家' + (early ? '提前解了，保证金退回一半 ' + kitchenMoney(refund) + '，对方脸色不太好看' : '到期了，保证金 ' + kitchenMoney(refund) + ' 全退') + '。');
+  kitchenSupplyBump();
+  return { ok: true, refund: refund, early: early };
+}
+/* 原料锁价：按今天市价上浮一点锁住，预付两成保证金；到期拿当日市价
+ * 比锁价，涨了对方补差价、跌了我们补。保证金到期退回。 */
+function kitchenLockPrice(inv, qty, days) {
+  var st = kitchenState();
+  qty = Math.round(+qty || 0);
+  days = Math.round(+days || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要锁多少' };
+  if (KITCHEN_PARAMS.supply.lockDays.indexOf(days) < 0) return { ok: false, reason: '锁价只能锁 ' + KITCHEN_PARAMS.supply.lockDays.join(' / ') + ' 天' };
+  var spot = kitchenSupplySpot(inv);
+  if (!(spot > 0)) return { ok: false, reason: inv + '今天没行情价，锁不了' };
+  var lock = Math.round(spot * (1 + KITCHEN_PARAMS.supply.lockCarryPer30 * days / 30) * 100) / 100;
+  var margin = Math.round(qty * lock * KITCHEN_PARAMS.supply.lockMarginPct);
+  if (!kitchenSpend(margin, '原料锁价保证金 · ' + inv + ' ' + qty + ' 锁 ' + days + ' 天 @' + lock, 'lock-' + inv, 'food')) {
+    return { ok: false, reason: '账上现金不够交锁价保证金（' + kitchenMoney(margin) + '）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var deal = { id: 'deal' + st.seq, kind: 'lock', inv: inv, qty: qty, lockPrice: lock, spotAtSign: spot, margin: margin,
+    startDay: day, endDay: day + days, state: '生效' };
+  st.deals.push(deal);
+  kitchenLedger(st, { kind: '锁价', amount: margin, note: inv + ' ×' + qty + ' @' + lock + ' 锁 ' + days + ' 天，保证金 ' + margin });
+  kitchenFeed(inv + '锁价了：' + qty + ' 按 ' + lock + ' 元锁 ' + days + ' 天（今天市价 ' + spot + ' 元），保证金 ' + kitchenMoney(margin) + ' 已付，到期按市价差结算。');
+  kitchenSupplyBump();
+  return { ok: true, deal: deal };
+}
+/* 断供：供应商停供通知（日推进按概率触发，危机侧也可直接调用）。
+ * 断供期内该家下不了单，只能走备选应急或等恢复。 */
+function kitchenTriggerOutage(supId, days, why) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return null;
+  if (kitchenActiveOutage(sup.id)) return kitchenActiveOutage(sup.id);
+  var day = kitchenDay();
+  days = Math.max(1, Math.round(+days || 3));
+  st.seq++;
+  var o = { id: 'out' + st.seq, supId: sup.id, supName: sup.name, cat: sup.cat, inv: sup.inv,
+    startDay: day, endDay: day + days - 1, state: '断供中', handled: false, why: why || '厂里停产检修' };
+  st.supply.outages.push(o);
+  st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '供应商断供', state: '已记录',
+    note: sup.name + '断供 ' + days + ' 天（' + o.why + '），' + sup.inv + '发不了货' + (kitchenExclusiveDeal(sup.id) ? '，且签了独家、没有第二家' : '') });
+  if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
+  kitchenFeed(sup.name + '来电话了：' + o.why + '，' + sup.inv + '要断 ' + days + ' 天，' + kitchenFmtDate(o.endDay) + '后恢复。' + (kitchenExclusiveDeal(sup.id) ? '偏偏签了独家，' + sup.cat + '没有第二家——赶紧找备选应急。' : '先找备选供应商顶上。'));
+  kitchenSupplyBump();
+  return o;
+}
+/* 断供应急替代：备选供应商现款供货，明天到溢价 8%、今天到溢价 15%。
+ * 溢价部分单独记账，贵多少一目了然。 */
+function kitchenEmergencyBuy(cat, qty, fast) {
+  var st = kitchenState();
+  var sup = kitchenSupplierByCat(cat);
+  if (!sup) return { ok: false, reason: '没找到' + cat + '的供应商' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要应急订多少' };
+  var spot = kitchenSupplySpot(sup.inv);
+  if (!(spot > 0)) return { ok: false, reason: sup.inv + '今天没行情价，备选也报不了价' };
+  var premium = fast ? KITCHEN_PARAMS.supply.emergencyFastPremium : KITCHEN_PARAMS.supply.emergencyPremium;
+  var unit = Math.round(spot * (1 + premium) * 100) / 100;
+  var amount = Math.round(unit * qty);
+  var premiumAmt = Math.round(spot * premium * qty);
+  if (!kitchenSpend(amount, '应急采购 ' + sup.inv + ' ' + qty + ' · 备选' + sup.alt + '（溢价 ' + Math.round(premium * 100) + '%）', sup.id, 'food')) {
+    return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var rec = { id: 'emg' + st.seq, day: day, cat: cat, inv: sup.inv, qty: qty, unitPrice: unit, amount: amount,
+    premium: premiumAmt, fast: !!fast, altName: sup.alt, arriveDay: fast ? day : day + 1 };
+  st.supply.emergencies.push(rec);
+  if (st.supply.emergencies.length > 200) st.supply.emergencies.splice(0, st.supply.emergencies.length - 200);
+  var outage = kitchenActiveOutage(sup.id);
+  if (outage) outage.handled = true;
+  if (fast) kitchenSupplyAddStock(sup.inv, qty);
+  else st.supply.deliveries.push({ id: 'po' + st.seq, supId: sup.id, supName: sup.alt, cat: cat, inv: sup.inv, qty: qty,
+    unitPrice: unit, amount: amount, orderDay: day, arriveDay: day + 1, state: '在途', termsDays: 0, emergency: true });
+  kitchenLedger(st, { kind: '应急采购', supplierId: sup.id, amount: amount, premium: premiumAmt,
+    note: '备选' + sup.alt + ' ' + sup.inv + ' ×' + qty + ' @' + unit + '，比市价多付 ' + premiumAmt + (fast ? '，今天到' : '，明天到') });
+  kitchenFeed('备选' + sup.alt + '接了应急单：' + qty + ' ' + sup.inv + ' ' + kitchenMoney(amount) + '（比市价多付 ' + kitchenMoney(premiumAmt) + '），' + (fast ? '今天就到' : '明天到') + '。');
+  kitchenSupplyBump();
+  return { ok: true, rec: rec };
+}
+/* 舞弊监控视野：异常账期、独家安排、大额锁价、逾期欠款、频繁应急。
+ * 只摆事实与风险档，立案与否由玩家在界面上拍板。 */
+function kitchenFraudFlags() {
+  var st = kitchenState();
+  var day = kitchenDay();
+  var flags = [];
+  st.suppliers.forEach(function (sup) {
+    if (!sup) return;
+    if (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine) {
+      flags.push({ key: 'terms-' + sup.id, kind: '异常账期', supplier: sup.name, level: sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsHiLine ? '高' : '中',
+        text: sup.name + '账期 ' + sup.termsDays + ' 天，远超平均 ' + KITCHEN_PARAMS.supply.baseTermsDays + ' 天——账期拖这么长，价格里有没有猫腻要核' });
+    }
+    var deal = kitchenExclusiveDeal(sup.id);
+    if (deal) {
+      flags.push({ key: 'excl-' + deal.id, kind: '独家安排', supplier: sup.name, level: sup.priceIdx > 1.02 ? '高' : '中',
+        text: sup.cat + '独家给了' + sup.name + '到' + kitchenFmtDate(deal.endDay) + '（价格指数 ' + Math.round(sup.priceIdx * 100) + '，保证金 ' + kitchenMoney(deal.deposit) + '）——独家期间没人比价，审计要盯' });
+    }
+  });
+  st.deals.forEach(function (d) {
+    if (d && d.kind === 'lock' && d.state === '生效' && d.qty * d.lockPrice >= KITCHEN_PARAMS.supply.lockFraudLine) {
+      flags.push({ key: 'lock-' + d.id, kind: '大额锁价', supplier: d.inv, level: '中',
+        text: d.inv + '锁价货值 ' + kitchenMoney(Math.round(d.qty * d.lockPrice)) + '（@' + d.lockPrice + '，到' + kitchenFmtDate(d.endDay) + '）——金额不小，锁价依据要留底' });
+    }
+  });
+  st.supply.payables.forEach(function (p) {
+    if (p && p.state === '逾期') {
+      flags.push({ key: 'overdue-' + p.id, kind: '逾期欠款', supplier: p.supName, level: '中',
+        text: '欠' + p.supName + '的 ' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' 已逾期（原定' + kitchenFmtDate(p.dueDay) + '付），罚息在涨' });
+    }
+  });
+  var recentEmg = st.supply.emergencies.filter(function (e) { return e && day - e.day < 30; });
+  if (recentEmg.length >= 3) {
+    var prem = recentEmg.reduce(function (n, e) { return n + (e.premium || 0); }, 0);
+    flags.push({ key: 'emg-' + Math.floor(day / 30), kind: '频繁应急采购', supplier: '备选供应商', level: '中',
+      text: '近 30 天应急采购 ' + recentEmg.length + ' 次，溢价多付 ' + kitchenMoney(prem) + '——总在断供才买贵货，采购排期要查' });
+  }
+  flags.forEach(function (f) { f.filedDay = st.supply.fraudFiled[f.key] || 0; });
+  return flags;
+}
+function kitchenFileFraud(key) {
+  var st = kitchenState();
+  var flag = null;
+  kitchenFraudFlags().forEach(function (f) { if (f.key === key) flag = f; });
+  if (!flag) return { ok: false, reason: '这条已经不在监控视野里了' };
+  if (flag.filedDay) return { ok: false, reason: '已经立案过了，审计风控中心在查' };
+  st.supply.fraudFiled[key] = kitchenDay();
+  try {
+    if (typeof seedCross === 'function') seedCross(); // 督办池懒种子（宿主同款），未种子时 XTASK 为空
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+      XTASK.unshift({ name: '采购核查：' + flag.kind + ' · ' + flag.supplier, dept: '审计风控中心', owner: '审计总监', due: kitchenDay() + 3, pr: 0 });
+    }
+  } catch (e) {}
+  kitchenFeed('采购核查立案了：' + flag.kind + '（' + flag.supplier + '），审计风控中心接手。');
+  kitchenSupplyBump();
+  return { ok: true, flag: flag };
+}
+/* 界面与外部读口：一屏看清六家、欠款、锁价、断供与监控视野 */
+function kitchenSupplyOverview() {
+  var st = kitchenState();
+  var day = kitchenDay();
+  return {
+    day: day,
+    suppliers: st.suppliers.map(function (sup) {
+      var deal = kitchenExclusiveDeal(sup.id);
+      var outage = kitchenActiveOutage(sup.id);
+      return { id: sup.id, name: sup.name, cat: sup.cat, inv: sup.inv, tier: sup.tier, alt: sup.alt,
+        priceIdx: sup.priceIdx, onTime: sup.onTime, termsDays: sup.termsDays, rel: sup.rel, relWord: kitchenRelWord(sup.rel),
+        spot: kitchenSupplySpot(sup.inv), unitPrice: kitchenSupplyUnitPrice(sup),
+        exclusive: deal ? { dealId: deal.id, disc: deal.disc, endDay: deal.endDay, deposit: deal.deposit } : null,
+        outage: outage ? { endDay: outage.endDay, handled: outage.handled, why: outage.why } : null,
+        totalOrdered: sup.totalOrdered || 0, totalPaid: sup.totalPaid || 0 };
+    }),
+    payables: st.supply.payables.filter(function (p) { return p && p.state !== '已付'; }),
+    payableSum: st.supply.payables.filter(function (p) { return p && p.state !== '已付'; })
+      .reduce(function (n, p) { return n + p.amount + (p.lateFee || 0); }, 0),
+    deliveries: st.supply.deliveries.filter(function (d) { return d && d.state === '在途'; }),
+    locks: st.deals.filter(function (d) { return d && d.kind === 'lock' && d.state === '生效'; }),
+    outages: st.supply.outages.filter(function (o) { return o && o.state === '断供中' && o.endDay >= day; }),
+    flags: kitchenFraudFlags(),
+  };
+}
+/* 日推进结算：到货、应付到期付款 / 逾期罚息、独家到期退保证金、
+ * 锁价到期差额结算、断供恢复与新断供触发。全部真账。 */
+function kitchenSupplyHash01(n) { var x = Math.sin(n) * 10000; return x - Math.floor(x); }
+function kitchenSupplyAdvance(st, day) {
+  /* 到货 */
+  st.supply.deliveries.forEach(function (d) {
+    if (!d || d.state !== '在途' || d.arriveDay > day) return;
+    d.state = '已到货';
+    kitchenSupplyAddStock(d.inv, d.qty);
+    kitchenLedger(st, { kind: '采购到货', supplierId: d.supId, amount: d.amount, day: day, note: d.supName + ' ' + d.inv + ' ×' + d.qty + ' 已入库' });
+  });
+  if (st.supply.deliveries.length > 200) {
+    st.supply.deliveries = st.supply.deliveries.filter(function (d) { return d && d.state === '在途'; });
+  }
+  /* 应付到期：付得出就付（守时关系 +1），付不出逾期罚息、关系受损 */
+  st.supply.payables.forEach(function (p) {
+    if (!p || p.state === '已付' || p.dueDay > day) return;
+    var sup = kitchenSupplierById(p.supId);
+    var total = p.amount + (p.lateFee || 0);
+    if (kitchenSpend(total, '付供应商货款 · ' + p.supName + '（' + p.note + (p.lateFee ? '，含逾期罚息 ' + p.lateFee : '') + '）', p.supId, 'food')) {
+      var wasOverdue = p.state === '逾期';
+      p.state = '已付'; p.paidDay = day;
+      if (sup) {
+        sup.totalPaid = (sup.totalPaid || 0) + total;
+        if (!wasOverdue) sup.rel = kitchenClamp((sup.rel || 0) + 1, 0, 100);
+      }
+      kitchenLedger(st, { kind: '付货款', supplierId: p.supId, amount: total, day: day, note: p.supName + ' ' + p.note + (wasOverdue ? '（逾期后付清）' : '（按账期付清）') });
+    } else {
+      var firstOverdue = p.state !== '逾期';
+      p.state = '逾期';
+      p.lateFee = (p.lateFee || 0) + Math.max(1, Math.round(p.amount * KITCHEN_PARAMS.supply.lateFeePerDay));
+      if (sup) sup.rel = kitchenClamp((sup.rel || 0) - 2, 0, 100);
+      if (firstOverdue) kitchenFeed('欠' + p.supName + '的 ' + kitchenMoney(total) + ' 到期没付出来，开始算罚息了，对方催款电话也来了。');
+    }
+  });
+  /* 独家到期：保证金全退 */
+  st.deals.forEach(function (d) {
+    if (d && d.kind === 'exclusive' && d.state === '生效' && day > d.endDay) {
+      kitchenEarn(d.deposit, '独家保证金退回 · ' + d.supName + '（到期）', d.supId, 'food');
+      d.state = '已到期'; d.refund = d.deposit;
+      var sup = kitchenSupplierById(d.supId);
+      if (sup) sup.exclusiveUntil = 0;
+      kitchenLedger(st, { kind: '独家结束', supplierId: d.supId, amount: d.deposit, day: day, note: d.supName + '独家到期，保证金全退' });
+      kitchenFeed(d.supName + '的' + d.cat + '独家到期了，保证金 ' + kitchenMoney(d.deposit) + ' 全退，往后' + d.cat + '又能货比三家。');
+    }
+  });
+  /* 锁价到期：保证金退回 + 市价差结算（涨了对方补，跌了我们补） */
+  st.deals.forEach(function (d) {
+    if (!d || d.kind !== 'lock' || d.state !== '生效' || day < d.endDay) return;
+    var spot = kitchenSupplySpot(d.inv, day);
+    var diff = Math.round((spot - d.lockPrice) * d.qty);
+    kitchenEarn(d.margin, '锁价保证金退回 · ' + d.inv, 'lock-' + d.inv, 'food');
+    d.state = '已结算'; d.spotAtEnd = spot; d.settleDiff = diff; d.settleDay = day;
+    if (diff > 0) {
+      kitchenEarn(diff, '锁价差额结算 · ' + d.inv + ' 市价涨到 ' + spot + '，对方补差价', 'lock-' + d.inv, 'food');
+      kitchenFeed(d.inv + '锁价到期：市价涨到 ' + spot + ' 元，比锁价 ' + d.lockPrice + ' 元高，对方补差价 ' + kitchenMoney(diff) + '，保证金也退了——这把锁对了。');
+    } else if (diff < 0) {
+      if (kitchenSpend(-diff, '锁价差额结算 · ' + d.inv + ' 市价跌到 ' + spot + '，补差价给对方', 'lock-' + d.inv, 'food')) {
+        kitchenFeed(d.inv + '锁价到期：市价跌到 ' + spot + ' 元，比锁价 ' + d.lockPrice + ' 元低，补了 ' + kitchenMoney(-diff) + ' 差价，保证金退回——锁早了。');
+      } else {
+        st.supply.payables.push({ id: 'pay' + (++st.seq), supId: '', supName: '锁价结算', orderId: d.id, amount: -diff,
+          dueDay: day, state: '待付', lateFee: 0, note: d.inv + '锁价差额' });
+        kitchenFeed(d.inv + '锁价到期要补 ' + kitchenMoney(-diff) + ' 差价，账上现金不够，先挂账，明天起算罚息。');
+      }
+    } else {
+      kitchenFeed(d.inv + '锁价到期：市价跟锁价一样，保证金退回，不赚不亏。');
+    }
+    kitchenLedger(st, { kind: '锁价结算', amount: diff, day: day, note: d.inv + ' ×' + d.qty + ' 锁价 ' + d.lockPrice + ' → 市价 ' + spot + '，差额 ' + diff });
+  });
+  /* 断供恢复 */
+  st.supply.outages.forEach(function (o) {
+    if (o && o.state === '断供中' && day > o.endDay) {
+      o.state = '已恢复';
+      kitchenFeed(o.supName + '恢复供货了，' + o.inv + '又能正常订了。');
+    }
+  });
+  /* 新断供：独家 / 关系僵 / 账期拖太长，断供都更容易找上门 */
+  st.suppliers.forEach(function (sup, i) {
+    if (!sup || kitchenActiveOutage(sup.id)) return;
+    var p = KITCHEN_PARAMS.supply.outageBaseP
+      + (kitchenExclusiveDeal(sup.id) ? KITCHEN_PARAMS.supply.outageExclusiveP : 0)
+      + ((sup.rel || 0) < 50 ? KITCHEN_PARAMS.supply.outageLowRelP : 0)
+      + (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine ? KITCHEN_PARAMS.supply.outageLongTermsP : 0);
+    if (kitchenSupplyHash01(day * 7919 + i * 104729) < p) {
+      var days = 2 + Math.floor(kitchenSupplyHash01(day * 31 + i * 17) * 3);
+      kitchenTriggerOutage(sup.id, days, '厂里停产检修');
+    }
+  });
+}
+
 /* ================= 注册 GAME.sel / GAME.mut ================= */
 function kitchenInstall() {
   try {
@@ -1536,6 +2045,10 @@ function kitchenInstall() {
       GAME.sel.kitchenExpandOptions = kitchenExpandOptions;
       GAME.sel.kitchenDeliveryPlan = kitchenDeliveryPlan;
       GAME.sel.kitchenScheduleStrategy = kitchenScheduleStrategy;
+      /* v2.30 供应商合作读口（舞弊监控面板可直接读 kitchenFraudFlags） */
+      GAME.sel.kitchenSupplyOverview = kitchenSupplyOverview;
+      GAME.sel.kitchenFraudFlags = kitchenFraudFlags;
+      GAME.sel.kitchenSupplyUnitPrice = function (supId) { return kitchenSupplyUnitPrice(kitchenSupplierById(supId)); };
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -1555,6 +2068,15 @@ function kitchenInstall() {
         proposeExpansion: function (kitchenId, kind) { return kitchenProposeExpansion(kitchenId, kind); },
         startExpansion: function (expansionId) { return kitchenStartExpansion(expansionId); },
         setScheduleStrategy: function (strategy) { return kitchenSetScheduleStrategy(strategy); },
+        /* v2.30 供应商合作：谈账期 / 下单 / 独家 / 锁价 / 断供应急 / 舞弊立案 */
+        negotiateTerms: function (supId, days) { return kitchenNegotiateTerms(supId, days); },
+        placeOrder: function (supId, qty) { return kitchenPlaceOrder(supId, qty); },
+        signExclusive: function (supId, days) { return kitchenSignExclusive(supId, days); },
+        endExclusive: function (dealId) { return kitchenEndExclusive(dealId); },
+        lockPrice: function (inv, qty, days) { return kitchenLockPrice(inv, qty, days); },
+        emergencyBuy: function (cat, qty, fast) { return kitchenEmergencyBuy(cat, qty, fast); },
+        triggerOutage: function (supId, days, why) { return kitchenTriggerOutage(supId, days, why); },
+        fileFraud: function (key) { return kitchenFileFraud(key); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };
@@ -1597,7 +2119,7 @@ function kitchenCenterHome(el, B, d) {
       ['今天要出的货', outToday + ' 份', running.length ? '按各店今天的菜单销量算' : '—'],
     ]) +
     '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap">' +
-      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队'], ['schedule', '送货排班']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队'], ['schedule', '送货排班'], ['supply', '供应商合作']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div id="kitchenBody"></div>';
   el.querySelectorAll('[data-ktab]').forEach(function (b) { b.addEventListener('click', function () { kitchenTab = b.dataset.ktab; kitchenCenterHome(el, B, d); }); });
   var body = el.querySelector('#kitchenBody');
@@ -1605,6 +2127,7 @@ function kitchenCenterHome(el, B, d) {
   if (kitchenTab === 'semis') return kitchenTabSemis(body, el, B, d);
   if (kitchenTab === 'fleet') return kitchenTabFleet(body, el, B, d);
   if (kitchenTab === 'schedule') return kitchenTabSchedule(body, el, B, d);
+  if (kitchenTab === 'supply') return kitchenTabSupply(body, el, B, d);
   return kitchenTabPlants(body, el, B, d);
 }
 /* v2.28 厂房卡里的订货与扩产一段：负荷、往后订货、三条产线、扩产报价与按钮 */
@@ -1737,4 +2260,70 @@ function kitchenTabSchedule(body, el, B, d) {
   });
   body.innerHTML = html;
   body.querySelectorAll('[data-ksched]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetScheduleStrategy(b.dataset.ksched); kitchenCenterHome(el, B, d); }); });
+}
+
+/* v2.30 供应商合作页：谈账期、下单、签独家、锁价、断供应急、核查立案。
+ * 文案只写买卖上的事：价钱、账期、关系、断供，不写实现原理。 */
+function kitchenTabSupply(body, el, B, d) {
+  var ov = kitchenSupplyOverview();
+  var P = KITCHEN_PARAMS.supply;
+  function toast(r, okText) {
+    if (typeof toastMsg !== 'function') return;
+    toastMsg(r && r.ok === false ? r.reason : okText);
+  }
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
+    '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
+    (ov.payables.length ? ov.payables.map(function (p) {
+      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) + '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
+        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有欠款，账面干净。</div>') +
+    (ov.deliveries.length ? '<div class="kvR"><span>在路上的货</span><b>' + ov.deliveries.map(function (x) { return kitchenEsc(x.supName) + ' ' + kitchenEsc(x.inv) + ' ×' + x.qty + '（' + kitchenFmtDate(x.arriveDay) + '到）'; }).join('；') + '</b></div>' : '') +
+    '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">每次订多少</span>' +
+    '<input id="ksQty" type="number" value="300" min="1" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">下单、应急、锁价都按这个量算</span></div></div>';
+  ov.suppliers.forEach(function (s) {
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + kitchenEsc(s.name) + ' · ' + s.cat + (s.exclusive ? '（独家到' + kitchenFmtDate(s.exclusive.endDay) + '）' : '') + '</h4>' +
+      (s.outage ? '<div style="font-size:12.5px;color:#F08A8A;font-weight:800;margin-bottom:6px">正断供：' + kitchenEsc(s.outage.why) + '，' + kitchenFmtDate(s.outage.endDay) + '后恢复。' + (s.outage.handled ? '已经找备选顶上了。' : '还没处置，店里等米下锅。') + '</div>' : '') +
+      '<div class="kvR"><span>' + kitchenEsc(s.inv) + '今天市价 / 到手价</span><b>' + s.spot + ' 元 / ' + s.unitPrice + ' 元</b></div>' +
+      '<div class="kvR"><span>账期</span><b>' + (s.termsDays === 0 ? '现款现货' : s.termsDays + ' 天') + '（平均 ' + P.baseTermsDays + ' 天）</b></div>' +
+      '<div class="kvR"><span>关系</span><b>' + s.relWord + ' · 准时率 ' + s.onTime + '%</b></div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;font-weight:700;color:var(--mut)">谈账期</span>' +
+      P.termsOptions.filter(function (t) { return t !== s.termsDays; }).map(function (t) {
+        return '<button class="actBtn blue" data-ksnego="' + s.id + ':' + t + '">' + (t === 0 ? '现款' : t + ' 天') + '</button>';
+      }).join('') + '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">' +
+      (s.outage
+        ? '<button class="actBtn" data-ksemg="' + s.cat + ':0">找备选' + kitchenEsc(s.alt) + '应急（明天到，贵 ' + Math.round(P.emergencyPremium * 100) + '%）</button>' +
+          '<button class="actBtn red" data-ksemg="' + s.cat + ':1">加急今天到（贵 ' + Math.round(P.emergencyFastPremium * 100) + '%）</button>'
+        : '<button class="actBtn" data-ksorder="' + s.id + '">下单订' + kitchenEsc(s.inv) + '</button>') +
+      (s.exclusive
+        ? '<button class="actBtn blue" data-ksexit="' + s.exclusive.dealId + '">提前解独家（保证金退一半）</button>'
+        : '<button class="actBtn blue" data-ksexcl="' + s.id + ':90">签 90 天独家（便宜 ' + Math.round(P.exclusive[90].disc * 100) + '%，保证金 ' + kitchenMoney(P.exclusive[90].deposit) + '）</button>' +
+          '<button class="actBtn blue" data-ksexcl="' + s.id + ':180">签 180 天独家（便宜 ' + Math.round(P.exclusive[180].disc * 100) + '%，保证金 ' + kitchenMoney(P.exclusive[180].deposit) + '）</button>') +
+      '</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">账期拖得越长，到手价越贵，关系也越僵；主动缩短、付款守时，关系就回升。签了独家' + s.cat + '只能找他一家，他断供就全断。</div></div>';
+  });
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>把原料价先锁住</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">怕涨价就先锁：预付两成保证金，到期市价涨了对方补差价、跌了我们补，保证金退回。</div>' +
+    ['五花肉（冷鲜）', '青菜（时令）', '冻品虾仁', '面粉（高筋）', '辣椒（干）'].map(function (inv) {
+      return '<div class="kvR"><span>' + inv + ' · 今天 ' + kitchenSupplySpot(inv) + ' 元</span><b>' +
+        P.lockDays.map(function (dd) { return '<button class="actBtn blue" data-kslock="' + inv + ':' + dd + '">锁 ' + dd + ' 天</button>'; }).join(' ') + '</b></div>';
+    }).join('') +
+    (ov.locks.length ? ov.locks.map(function (l) {
+      return '<div class="kvR"><span>已锁 ' + kitchenEsc(l.inv) + ' ×' + l.qty + ' @' + l.lockPrice + ' 元</span><b>' + kitchenFmtDate(l.endDay) + '到期结算 · 保证金 ' + kitchenMoney(l.margin) + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">眼下没有锁着的原料。</div>') + '</div>';
+  html += '<div class="miniCard glass"><h4>采购那边要盯的事</h4>' +
+    (ov.flags.length ? ov.flags.map(function (f) {
+      return '<div class="kvR"><span>' + kitchenEsc(f.kind) + ' · ' + kitchenEsc(f.supplier) + '<br><small style="color:var(--mut)">' + kitchenEsc(f.text) + '</small></span><b>' + f.level + '风险</b>' +
+        (f.filedDay ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">✔ 已立案</span>' : '<button class="actBtn red" data-ksfraud="' + f.key + '">立案调查</button>') + '</div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">账期、独家、锁价都摆在明面上，没什么要盯的。</div>') + '</div>';
+  body.innerHTML = html;
+  function qty() { var q = body.querySelector('#ksQty'); return q ? Math.max(1, Math.round(+q.value || 0)) : 300; }
+  body.querySelectorAll('[data-ksnego]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksnego.split(':'); toast(kitchenNegotiateTerms(p[0], +p[1]), '✔ 账期谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPlaceOrder(b.dataset.ksorder, qty()), '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksexcl]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksexcl.split(':'); toast(kitchenSignExclusive(p[0], +p[1]), '✔ 独家签好了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksexit]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndExclusive(b.dataset.ksexit), '✔ 独家解了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kslock]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kslock.split(':'); toast(kitchenLockPrice(p[0], qty(), +p[1]), '✔ 价锁住了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksemg]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksemg.split(':'); toast(kitchenEmergencyBuy(p[0], qty(), p[1] === '1'), '✔ 应急单接了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksfraud]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenFileFraud(b.dataset.ksfraud), '✔ 已立案，审计风控中心接手'); kitchenCenterHome(el, B, d); }); });
 }

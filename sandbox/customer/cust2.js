@@ -316,9 +316,17 @@ function custDemandBase(store, day) {
   try {
     if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishMenuFactor === 'function') menuF = dishMenuFactor(store, day);
   } catch (e) {}
+  /* v2.30 品牌家底进每日客流：需求基数乘家底来客一项（0.90–1.12），
+   * 与 sim.js expectedTraffic 同口径、两条路径互斥不叠乘；会员互通
+   * 多回来的客人那截只在互通日结入账，这里不乘复购防双计。 */
+  var brandF = 1;
+  try {
+    if (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') brandF = brandDailyFlowFactor(store);
+  } catch (e) {}
   if (typeof tf !== 'number' || !isFinite(tf) || tf < 0) tf = 1;
   if (typeof menuF !== 'number' || !isFinite(menuF) || menuF < 0) menuF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF);
+  if (typeof brandF !== 'number' || !isFinite(brandF) || brandF <= 0) brandF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
