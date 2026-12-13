@@ -1520,15 +1520,20 @@ function _soInspectIssues(store) {
   return issues;
 }
 /* 巡一轮：真扣差旅费，逐店看真实近况，有问题立整改（7 天期限），
- * 没问题记通过、店里状态略好。现金不够整轮顺延，不白巡。 */
-function _soRunInspection(d, rec, day) {
+ * 没问题记通过、店里状态略好。现金不够整轮顺延，不白巡。
+ * v2.46 跳天补轮：day 是这一轮原定要巡的日子，补巡时逐轮按原定日子
+ * 落记录、逐轮真扣差旅；同一家店上一条整改还没销项的，后面补的轮次
+ * 只记跟进、不再立一条新的整改，免得同一件事重复花钱、重复受罚。 */
+function _soRunInspection(d, rec, day, opts) {
   var P = STOREOPS_PARAMS;
+  opts = opts || {};
   var stores = _soCityStores(rec.city).filter(function (s) { return _soStatus(s) === '营业中'; });
-  if (!stores.length) { rec.nextInspectDay = day + rec.cycleDays; return { ok: false, reason: rec.city + '眼下没有营业中的店，这一轮先跳过。', records: [] }; }
+  if (!stores.length) { rec.nextInspectDay = day + rec.cycleDays; return { ok: false, skipped: true, reason: rec.city + '眼下没有营业中的店，这一轮先跳过。', records: [] }; }
   var cost = P.deepInspectBaseCost + P.deepInspectPerStore * stores.length;
   if (_soCash() < cost) {
-    rec.nextInspectDay = day + 1; rec.pendingInspect = true;
-    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + rec.name + '巡' + rec.city +
+    /* 补轮时原定日子不动，现金宽裕了从这一轮接着补，不跳过、不重排。 */
+    rec.nextInspectDay = opts.catchUp ? day : day + 1; rec.pendingInspect = true;
+    return { ok: false, pending: true, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + rec.name + '巡' + rec.city +
       '一轮差旅要 ' + _soMoney(cost) + '，顺延到明天再看。', cost: cost, records: [] };
   }
   if (!_soDeepSpend(cost, rec.city + '区域巡店差旅')) return { ok: false, reason: '账上现金不够，这一轮巡店没跑成。', cost: cost, records: [] };
@@ -1537,25 +1542,35 @@ function _soRunInspection(d, rec, day) {
   var records = [];
   stores.forEach(function (s) {
     var issues = _soInspectIssues(s);
+    /* 上一条整改还没销项：这一轮只跟进同一件事，不立新整改、不另定期限。 */
+    var open = issues.length ? d.inspections.find(function (x) {
+      return String(x.storeId) === String(s.id) && (x.status === '待整改' || x.status === '待复查');
+    }) : null;
     var r = { id: _soDeepId(d, 'IN'), storeId: s.id, storeName: s.name || '', city: rec.city,
       mgrName: rec.name, day: day, issues: issues,
-      status: issues.length ? '待整改' : '已通过',
-      dueDay: issues.length ? day + P.deepRectifyDays : null, recheckDay: null, failCount: 0 };
+      status: !issues.length ? '已通过' : open ? '整改跟进' : '待整改',
+      dueDay: (issues.length && !open) ? day + P.deepRectifyDays : null, recheckDay: null, failCount: 0,
+      followOf: open ? open.id : null, travelCost: null };
     d.inspections.push(r); records.push(r);
     if (!issues.length) s.health = Math.min(100, _soNum(s.health, 0) + 1);
-    else _soFeed(rec.name + '巡到' + (s.name || '门店') + '，查出 ' + issues.length + ' 处要改：' + issues.join('；') +
+    else if (!open) _soFeed(rec.name + '巡到' + (s.name || '门店') + '，查出 ' + issues.length + ' 处要改：' + issues.join('；') +
       '。' + _soDate(r.dueDay) + '前整改完，区域经理再来复查。');
   });
+  /* 差旅逐轮留账：整轮差旅记在这一轮的记录上，补几轮就有几笔。 */
+  if (records.length) records[0].travelCost = cost;
   while (d.inspections.length > P.deepInspectionCap) {
-    var idx = d.inspections.findIndex(function (r) { return r.status === '已通过' || r.status === '已销项'; });
+    var idx = d.inspections.findIndex(function (r) { return r.status === '已通过' || r.status === '已销项' || r.status === '整改跟进'; });
     if (idx < 0) break;
     d.inspections.splice(idx, 1);
   }
-  var bad = records.filter(function (r) { return r.issues.length; }).length;
-  var note = rec.name + '巡完' + rec.city + ' ' + stores.length + ' 家店，差旅 ' + _soMoney(cost) +
-    (bad ? ('，' + bad + ' 家立了整改。') : '，家家都过关。');
+  var bad = records.filter(function (r) { return r.status === '待整改'; }).length;
+  var follow = records.filter(function (r) { return r.status === '整改跟进'; }).length;
+  var note = (opts.catchUp ? ('补上' + _soDate(day) + '该巡的那一轮：') : '') +
+    rec.name + '巡完' + rec.city + ' ' + stores.length + ' 家店，差旅 ' + _soMoney(cost) +
+    (bad ? ('，' + bad + ' 家立了整改') : '，家家都过关') +
+    (follow ? ('，' + follow + ' 家上一条整改还没销项，这一轮只跟进、不重复立') : '') + '。';
   _soLog('inspect', null, note); _soFeed(note); _soEmit('inspect', null);
-  return { ok: true, cost: cost, records: records, note: note };
+  return { ok: true, cost: cost, day: day, records: records, note: note };
 }
 function opsInspectNow(city) {
   opsDeepTick();
@@ -1627,22 +1642,68 @@ function _soMeetingAgenda(kind, day) {
   if (d) Object.keys(d.grades).forEach(function (k) { if (d.grades[k].warning) warns.push(k); });
   if (warns.length) agenda.push('有 ' + warns.length + ' 家店挂着降级预警，整改期内得把近况拉回来。');
   var dueDays = STOREOPS_PARAMS.deepMeeting[kind].dueDays;
-  resolutions.push({ metric: 'health', storeId: weak.id, storeName: weak.name || '',
-    text: '把' + (weak.name || '门店') + '的店面状态从 ' + _soNum(weak.health, 0) + ' 分提到 ' +
-      Math.min(95, _soNum(weak.health, 0) + 5) + ' 分',
-    baseline: _soNum(weak.health, 0), target: Math.min(95, _soNum(weak.health, 0) + 5),
-    dueDay: day + dueDays, status: '待复盘' });
-  resolutions.push({ metric: 'revAvg', storeId: null, storeName: '',
-    text: '全公司平均一家店的今日营收从 ' + _soMoney(revAvg) + ' 提到 ' + _soMoney(Math.round(revAvg * 1.05)),
-    baseline: revAvg, target: Math.round(revAvg * 1.05), dueDay: day + dueDays, status: '待复盘' });
-  if (open.length) resolutions.push({ metric: 'rectify', storeId: null, storeName: '',
-    text: '巡店整改 ' + open.length + ' 条全部销项', baseline: open.length, target: 0,
-    dueDay: day + dueDays, status: '待复盘' });
-  return { agenda: agenda, resolutions: resolutions, stores: stores };
+  /* v2.46 候选议题：照当期真实近况摆出来，玩家挑哪几条就议哪几条；
+   * 每条都带一件到期能对着数复盘的事。没挑时照旧议前两条（有整改
+   * 没销项的再加整改那条），与以前开的例会一模一样。 */
+  var byRev = stores.slice().sort(function (a, b) { return _soNum(a.revenue, 0) - _soNum(b.revenue, 0); });
+  var lowRev = byRev[0];
+  var ratingTarget = Math.min(4.9, _soR2(_soNum(lowRate.rating, 0) + 0.1));
+  var candidates = [
+    { id: 'health', title: '把最弱的店拉起来',
+      agenda: '店面状态最弱的是' + (weak.name || '门店') + '（' + _soNum(weak.health, 0) + ' 分），店长当场说了难处和打算。',
+      resolution: { metric: 'health', storeId: weak.id, storeName: weak.name || '',
+        text: '把' + (weak.name || '门店') + '的店面状态从 ' + _soNum(weak.health, 0) + ' 分提到 ' +
+          Math.min(95, _soNum(weak.health, 0) + 5) + ' 分',
+        baseline: _soNum(weak.health, 0), target: Math.min(95, _soNum(weak.health, 0) + 5),
+        dueDay: day + dueDays, status: '待复盘' } },
+    { id: 'revAvg', title: '全公司营收往上走',
+      agenda: '全公司 ' + stores.length + ' 家营业中的店，今日营收共 ' + _soMoney(revTotal) + '，平均一家 ' + _soMoney(revAvg) + '。',
+      resolution: { metric: 'revAvg', storeId: null, storeName: '',
+        text: '全公司平均一家店的今日营收从 ' + _soMoney(revAvg) + ' 提到 ' + _soMoney(Math.round(revAvg * 1.05)),
+        baseline: revAvg, target: Math.round(revAvg * 1.05), dueDay: day + dueDays, status: '待复盘' } },
+    { id: 'rating', title: '评分最低的店怎么改',
+      agenda: '评分最低的是' + (lowRate.name || '门店') + '（' + _soNum(lowRate.rating, 0) + '），客人抱怨最多的几处逐条过了。',
+      resolution: { metric: 'rating', storeId: lowRate.id, storeName: lowRate.name || '',
+        text: '把' + (lowRate.name || '门店') + '的评分从 ' + _soNum(lowRate.rating, 0) + ' 提到 ' + ratingTarget,
+        baseline: _soNum(lowRate.rating, 0), target: ratingTarget, dueDay: day + dueDays, status: '待复盘' } },
+    { id: 'lowRev', title: '营收垫底的店怎么带',
+      agenda: '今日营收垫底的是' + (lowRev.name || '门店') + '（' + _soMoney(_soNum(lowRev.revenue, 0)) + '），进店的人少在哪儿，会上掰开了说。',
+      resolution: { metric: 'storeRevenue', storeId: lowRev.id, storeName: lowRev.name || '',
+        text: '把' + (lowRev.name || '门店') + '的今日营收从 ' + _soMoney(_soNum(lowRev.revenue, 0)) +
+          ' 提到 ' + _soMoney(Math.round(_soNum(lowRev.revenue, 0) * 1.1)),
+        baseline: _soNum(lowRev.revenue, 0), target: Math.round(_soNum(lowRev.revenue, 0) * 1.1),
+        dueDay: day + dueDays, status: '待复盘' } },
+  ];
+  if (open.length) candidates.push({ id: 'rectify', title: '巡店整改逐条销项',
+    agenda: '巡店整改还有 ' + open.length + ' 条没销项，逐条对了期限。',
+    resolution: { metric: 'rectify', storeId: null, storeName: '',
+      text: '巡店整改 ' + open.length + ' 条全部销项', baseline: open.length, target: 0,
+      dueDay: day + dueDays, status: '待复盘' } });
+  if (warns.length) candidates.push({ id: 'warning', title: '挂着降级预警的店',
+    agenda: '有 ' + warns.length + ' 家店挂着降级预警，整改期内得把近况拉回来。',
+    resolution: { metric: 'warning', storeId: null, storeName: '',
+      text: '挂着降级预警的 ' + warns.length + ' 家店全部把近况拉回来、撤掉预警',
+      baseline: warns.length, target: 0, dueDay: day + dueDays, status: '待复盘' } });
+  resolutions.push(candidates[0].resolution, candidates[1].resolution);
+  if (open.length) resolutions.push(candidates.filter(function (c) { return c.id === 'rectify'; })[0].resolution);
+  return { agenda: agenda, resolutions: resolutions, stores: stores, candidates: candidates };
 }
-/* 开例会：真扣场地茶水与大家的时间成本，议题照当期真实近况排，
- * 决议定下目标和期限，纪要留档，到期逐条复盘结算。 */
-function opsHoldMeeting(kind) {
+/* 这次例会能议的事：只看不花钱、不留状态，玩家挑完再开会。 */
+function opsMeetingCandidates(kind) {
+  opsDeepTick();
+  kind = STOREOPS_PARAMS.deepMeeting[kind] ? kind : 'week';
+  var built = _soMeetingAgenda(kind, storeOpsDay());
+  return (built.candidates || []).map(function (c) {
+    return { id: c.id, title: c.title, agenda: c.agenda,
+      resolutionText: c.resolution.text, baseline: c.resolution.baseline,
+      target: c.resolution.target, dueDay: c.resolution.dueDay };
+  });
+}
+/* 开例会：真扣场地茶水与大家的时间成本。议题可以由玩家从候选里挑
+ * （opts.topics 传议题 id 数组，最多三条），挑哪条议哪条、决议就定
+ * 哪条；不挑照旧。决议定下目标和期限，纪要留档，到期逐条复盘结算。
+ * 挑的议题眼下议不了（比如没有没销项的整改）整场不开、一分不扣。 */
+function opsHoldMeeting(kind, opts) {
   opsDeepTick();
   var P = STOREOPS_PARAMS, day = storeOpsDay();
   kind = P.deepMeeting[kind] ? kind : 'week';
@@ -1653,11 +1714,29 @@ function opsHoldMeeting(kind) {
   }
   var built = _soMeetingAgenda(kind, day);
   if (!built.stores.length) return { ok: false, reason: '眼下没有营业中的店，例会先不开。' };
+  var topics = null;
+  if (opts && (Array.isArray(opts) || Array.isArray(opts.topics))) {
+    var want = Array.isArray(opts) ? opts : opts.topics;
+    var seen = {}, picked = [];
+    want.forEach(function (id) {
+      if (seen[id]) return; seen[id] = true;
+      var c = (built.candidates || []).find(function (x) { return x.id === id; });
+      if (c) picked.push(c);
+    });
+    if (!picked.length) return { ok: false, reason: '先挑至少一条这次要议的事，再开例会。' };
+    if (picked.length > 3) return { ok: false, reason: '一次例会最多议三件事，挑最要紧的三条。' };
+    topics = picked;
+    built = { stores: built.stores,
+      agenda: picked.map(function (c) { return c.agenda; }),
+      resolutions: picked.map(function (c) { return c.resolution; }) };
+  }
   var cost = cfg.base + cfg.perStore * built.stores.length;
   if (_soCash() < cost) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，开这次' + cfg.name + '要 ' + _soMoney(cost) + '。' };
   if (!_soDeepSpend(cost, cfg.name + '费用')) return { ok: false, reason: '账上现金不够，例会没开成。' };
   var m = { id: _soDeepId(d, 'MT'), kind: kind, name: cfg.name, day: day, cost: cost,
-    agenda: built.agenda, resolutions: built.resolutions, reviewedDay: null };
+    agenda: built.agenda, resolutions: built.resolutions, reviewedDay: null,
+    topics: topics ? topics.map(function (c) { return c.id; }) : null,
+    topicTitles: topics ? topics.map(function (c) { return c.title; }) : null };
   m.minutes = _soDate(day) + cfg.name + '纪要：' + built.agenda.join('') +
     '会上定了 ' + built.resolutions.length + ' 件事：' +
     built.resolutions.map(function (r) { return r.text + '（' + _soDate(r.dueDay) + '前）'; }).join('；') + '。';
@@ -1685,6 +1764,19 @@ function _soResolutionValue(r) {
   if (r.metric === 'rectify') {
     var d = _soDeepPeek();
     return d ? d.inspections.filter(function (x) { return x.status === '待整改' || x.status === '待复查'; }).length : 0;
+  }
+  if (r.metric === 'rating') {
+    var s2 = _soStoreById(r.storeId);
+    return s2 ? _soNum(s2.rating, 0) : 0;
+  }
+  if (r.metric === 'storeRevenue') {
+    var s3 = _soStoreById(r.storeId);
+    return s3 ? _soNum(s3.revenue, 0) : 0;
+  }
+  if (r.metric === 'warning') {
+    var d2 = _soDeepPeek(), n = 0;
+    if (d2) Object.keys(d2.grades).forEach(function (k) { if (d2.grades[k].warning) n++; });
+    return n;
   }
   return 0;
 }
@@ -1767,9 +1859,18 @@ function opsDeepTick(day) {
       if (!_soDeepSpend(rec.pay30, rec.city + '区域经理' + (rec.hired ? '月薪' : '区域津贴'))) { rec.unpaid = true; break; }
       rec.unpaid = false; rec.nextPayDay += 30; out.pays.push({ city: rec.city, fee: rec.pay30 });
     }
-    if (typeof rec.nextInspectDay === 'number' && dd >= rec.nextInspectDay && !rec.unpaid) {
-      var r = _soRunInspection(d, rec, dd);
-      if (r.ok) out.inspected.push(rec.city);
+    /* 跳天补轮：快进跨过几轮就按原定日子逐轮补几轮，差旅逐轮真扣；
+     * 现金不够停在没跑成的那一轮，下次结算从那一轮接着补。
+     * 一次最多补 60 轮，剩下的下一次结算继续，不丢轮次。 */
+    if (!rec.unpaid) {
+      var guardI = 0;
+      while (typeof rec.nextInspectDay === 'number' && dd >= rec.nextInspectDay && guardI++ < 60) {
+        var dueDay = rec.nextInspectDay;
+        var r = _soRunInspection(d, rec, dueDay, { catchUp: dueDay < dd });
+        if (r.ok) { out.inspected.push({ city: rec.city, day: dueDay, cost: r.cost }); continue; }
+        if (r.skipped) continue; /* 没营业中的店：这一轮跳过，接着看下一轮 */
+        break; /* 现金不够：停在这一轮 */
+      }
     }
   });
   /* 整改复查与逾期。 */
@@ -1802,7 +1903,7 @@ function opsDeepTick(day) {
     m.resolutions.forEach(function (r) {
       if (r.status === '待复盘' && dd >= r.dueDay) {
         var val = _soResolutionValue(r);
-        var hit = r.metric === 'rectify' ? val <= r.target : val >= r.target;
+        var hit = (r.metric === 'rectify' || r.metric === 'warning') ? val <= r.target : val >= r.target;
         r.value = val; r.reviewedDay = dd;
         r.status = hit ? '已达成' : '未达成';
         if (hit) {
@@ -1842,6 +1943,7 @@ function opsDeepOverview() {
     citiesWithoutMgr: Object.keys(cities).filter(function (c) { return !_soRegionMgrOf(c); }),
     openInspections: d ? d.inspections.filter(function (r) { return r.status === '待整改' || r.status === '待复查'; }) : [],
     meetings: opsMeetings(),
+    meetingCandidates: opsMeetingCandidates('week'),
     morale: d ? d.morale : null,
   };
 }
@@ -1922,6 +2024,17 @@ function _soDeepHTML(store, day) {
   html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">' +
     '把店长们叫到一起对近况、定下要做的事，到期逐条复盘：做到了发奖金，没做到不发。' +
     (meetings.length ? ('上次' + meetings[0].name + '是' + _soDate(meetings[0].day) + '开的。') : '还没开过例会。') + '</div>';
+  /* 议题自选：勾哪条议哪条，最多三条；不勾就照旧议最要紧的。 */
+  var cands = opsMeetingCandidates('week');
+  if (cands.length) {
+    html += '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">这次议什么，你来挑（最多三条，不挑就照旧）：</div>' +
+      cands.map(function (c) {
+        return '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:4px;font-size:12.5px;line-height:1.7;min-height:44px">' +
+          '<input type="checkbox" data-sd-topic="' + _soEsc(c.id) + '"' +
+          ((c.id === 'health' || c.id === 'revAvg') ? ' checked' : '') + ' style="margin-top:4px">' +
+          '<span><b>' + _soEsc(c.title) + '</b>：' + _soEsc(c.resolutionText) + '</span></label>';
+      }).join('');
+  }
   html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
     '<button id="sdMeetingWeekBtn" class="actBtn" style="min-height:44px">开周例会</button>' +
     '<button id="sdMeetingMonthBtn" class="actBtn" style="min-height:44px">开月例会</button></div>';
@@ -1977,13 +2090,29 @@ function _soDeepBind(root, store, say, refresh) {
     say(r.ok, r.ok ? r.note : r.reason);
     if (r.ok) refresh();
   });
+  function pickedTopics() {
+    try {
+      if (root && typeof root.querySelectorAll === 'function') {
+        var boxes = root.querySelectorAll('[data-sd-topic]');
+        if (boxes && boxes.length) {
+          var out = [];
+          for (var i = 0; i < boxes.length; i++) {
+            if (boxes[i].checked) out.push(boxes[i].dataset ? boxes[i].dataset.sdTopic :
+              (typeof boxes[i].getAttribute === 'function' ? boxes[i].getAttribute('data-sd-topic') : null));
+          }
+          return { topics: out.filter(Boolean) };
+        }
+      }
+    } catch (e) {}
+    return undefined;
+  }
   on('#sdMeetingWeekBtn', function () {
-    var r = opsHoldMeeting('week');
+    var r = opsHoldMeeting('week', pickedTopics());
     say(r.ok, r.ok ? r.note : r.reason);
     if (r.ok) refresh();
   });
   on('#sdMeetingMonthBtn', function () {
-    var r = opsHoldMeeting('month');
+    var r = opsHoldMeeting('month', pickedTopics());
     say(r.ok, r.ok ? r.note : r.reason);
     if (r.ok) refresh();
   });
@@ -2038,6 +2167,7 @@ try {
       rectify: opsRectify,
       inspections: opsInspections,
       holdMeeting: opsHoldMeeting,
+      meetingCandidates: opsMeetingCandidates,
       meetings: opsMeetings,
       deepOverview: opsDeepOverview,
       deepTrafficFactor: opsDeepTrafficFactor,

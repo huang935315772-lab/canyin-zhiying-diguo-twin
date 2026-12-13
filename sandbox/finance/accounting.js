@@ -1080,6 +1080,9 @@ function finDeepState() {
   if (!Array.isArray(fd.cost.reports)) fd.cost.reports = [];
   if (!fd.cost.settled || typeof fd.cost.settled !== 'object') fd.cost.settled = {};
   if (!fd.cost.frozen || typeof fd.cost.frozen !== 'object') fd.cost.frozen = {};
+  /* v2.46 按月落账：每个月的实际数结转进 monthly，旧档没有就补空表，
+   * 已结报告照常读（回看时从报告行还原），不洗已有状态。 */
+  if (!fd.cost.monthly || typeof fd.cost.monthly !== 'object' || Array.isArray(fd.cost.monthly)) fd.cost.monthly = {};
   if (!fd.audit || typeof fd.audit !== 'object') fd.audit = {};
   if (!Array.isArray(fd.audit.schedule)) fd.audit.schedule = [];
   if (!Array.isArray(fd.audit.findings)) fd.audit.findings = [];
@@ -1265,12 +1268,15 @@ function finCostEnable(on) {
   if (fd.enabled.cost) finDeepTick(_finbDay());
   return { ok: true, enabled: fd.enabled.cost };
 }
-/* 各家本月能花的钱与已经花掉的钱。
+/* 各家本月能花的钱与已经花掉的钱（现时数，只供当月落账与结转取数）。
  * 部门：月预算（万元）是能花的，已消耗比例是花掉的；算在部门头上的是
  * 人工、办公、差旅、招待这类部门自己做主的开支，房租税费不算。
  * 门店：食材、人工、水电燃气算店里头上，按营收份额分预算月的这三项，
- * 实际有逐店账读逐店账，没有按全公司实际同比例分。 */
-function finCostCenterReport(ym) {
+ * 实际有逐店账读逐店账，没有按全公司实际同比例分——全公司实际与
+ * 预算考核读的是同一份 finBudgetActual，不另算一份、不双计。
+ * v2.46 起历史月份不再拿现时数冒充：当月数逐日结转落账（见
+ * _fdCostCaptureMonth），过完的月份定格，回看与结算都读落账那一份。 */
+function _fdCostLiveReport(ym) {
   ym = ym || _valYmOf(_finbDay());
   var fd = _fdRaw();
   var frozen = (fd && fd.cost && fd.cost.frozen) || {};
@@ -1311,6 +1317,158 @@ function _fdCostRow(r) {
   r.status = r.ratioBp == null ? '还没有账' : r.ratioBp > 10000 ? '超支' : r.ratioBp >= FINDEEP_PARAMS.costWarnRatioBp ? '快花超了' : '花得稳当';
   return r;
 }
+/* ---------- v2.46 成本中心实际数按月落账 ----------
+ * 当月：每次推进/读数把现时数结转进 monthly[当月]（覆盖更新，月底
+ * 留下的就是整月数）；月份过完定格，之后部门已消耗再怎么变、门店
+ * 营收再怎么变，历史月份一分不动。门店实际在定格时按预算考核同一份
+ * finBudgetActual 再对一次（食材+人工+水电燃气），与考核同源不双计。
+ * 没落过账的历史月份如实说没有，不拿现时数回填假账；只有刚过完的
+ * 上个月（或旧档第一次结转）允许在结算时补记一次并定格。 */
+function _fdCostTotals(rows) {
+  var t = { deptTargetC: 0, deptActualC: 0, storeTargetC: 0, storeActualC: 0, storeActualKnown: true };
+  rows.forEach(function (r) {
+    if (r.kind === 'dept') { t.deptTargetC += r.effectiveTargetC || 0; t.deptActualC += r.actualC || 0; }
+    else {
+      t.storeTargetC += r.effectiveTargetC || 0;
+      if (r.actualC == null) t.storeActualKnown = false; else t.storeActualC += r.actualC;
+    }
+  });
+  if (!t.storeActualKnown) t.storeActualC = null;
+  return t;
+}
+function _fdCostBudgetTie(ym, rows) {
+  var act = null;
+  try { act = finBudgetActual(ym); } catch (e) {}
+  if (!act) return { budgetRevC: null, budgetCtrlC: null, storeActualDiffC: null };
+  var ctrlC = act.foodC + act.laborC + act.utilC;
+  var t = _fdCostTotals(rows);
+  return { budgetRevC: act.revC, budgetCtrlC: ctrlC,
+    storeActualDiffC: t.storeActualC == null ? null : t.storeActualC - ctrlC };
+}
+function _fdCostCaptureMonth(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.cost) return null;
+  fd = finDeepState();
+  ym = ym || _valYmOf(_finbDay());
+  if (fd.cost.enabledYm && ym < fd.cost.enabledYm) return null;
+  var curYm = _valYmOf(_finbDay());
+  var prev = fd.cost.monthly[ym];
+  if (prev && prev.finalized) return prev;
+  if (ym > curYm) return null;
+  var live = _fdCostLiveReport(ym);
+  var entry = { ym: ym, label: _valYmLabel(ym), rows: live.rows, hasBudget: live.hasBudget,
+    capturedDay: _finbDay(), finalized: false, finalizedDay: null, source: ym === curYm ? '当月结转' : '月末补记' };
+  entry.totals = _fdCostTotals(entry.rows);
+  Object.assign(entry, _fdCostBudgetTie(ym, entry.rows));
+  fd.cost.monthly[ym] = entry;
+  /* 落账只留最近 36 个月，免得存档越滚越大；已结报告另有留档。 */
+  var keys = Object.keys(fd.cost.monthly).sort();
+  while (keys.length > 36) { delete fd.cost.monthly[keys.shift()]; }
+  return entry;
+}
+/* 月份过完定格：部门行用落账那一份不动；门店行按预算考核同一份实际
+ * 再对一次（整月账这时才齐），对完定格，之后回看结算都读这一份。 */
+function _fdCostFinalizeMonth(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.cost) return null;
+  fd = finDeepState();
+  if (ym >= _valYmOf(_finbDay())) return _fdCostCaptureMonth(ym);
+  if (fd.cost.settled[ym]) return _fdCostLedgerEntry(ym); /* 已结月份只回看，不补记覆盖 */
+  var entry = fd.cost.monthly[ym] || null;
+  if (entry && entry.finalized) return entry;
+  if (!entry) {
+    /* 只给刚过完的上个月补记；更早的月份没落账就是没落账，不回填。 */
+    if (ym !== _finbYmAdd(_valYmOf(_finbDay()), -1)) return null;
+    entry = _fdCostCaptureMonth(ym);
+    if (!entry) return null;
+  }
+  var live = _fdCostLiveReport(ym);
+  var liveStores = {};
+  live.rows.forEach(function (r) { if (r.kind === 'store') liveStores[String(r.id)] = r; });
+  entry.rows = entry.rows.map(function (r) {
+    if (r.kind !== 'store') return r;
+    var lr = liveStores[String(r.id)];
+    if (!lr) return r;
+    /* 能花的钱与先扣的那截以落账时为准，实际数换成整月同源数。 */
+    return _fdCostRow({ kind: r.kind, id: r.id, name: r.name, owner: r.owner, scope: r.scope,
+      targetC: r.targetC, actualC: lr.actualC, frozenC: r.frozenC || 0 });
+  });
+  /* 落账时还没有的门店（当月新开）补进来，实际数同样读整月账。 */
+  live.rows.forEach(function (r) {
+    if (r.kind === 'store' && !entry.rows.some(function (x) { return x.kind === 'store' && String(x.id) === String(r.id); }))
+      entry.rows.push(r);
+  });
+  entry.hasBudget = live.hasBudget;
+  entry.totals = _fdCostTotals(entry.rows);
+  Object.assign(entry, _fdCostBudgetTie(ym, entry.rows));
+  entry.finalized = true; entry.finalizedDay = _finbDay();
+  return entry;
+}
+function _fdCostLedgerEntry(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.cost) return null;
+  if (fd.cost.monthly && fd.cost.monthly[ym]) return fd.cost.monthly[ym];
+  /* 旧档已结月份没有落账表：从已结报告的行还原回看，不改原报告。 */
+  var rep = (fd.cost.reports || []).filter(function (r) { return r.ym === ym; })[0];
+  if (!rep) return null;
+  var rows = (rep.lines || []).map(function (l) {
+    return _fdCostRow({ kind: l.kind, id: l.id, name: l.name, owner: l.owner,
+      scope: l.kind === 'dept' ? '人工、办公、差旅、招待' : '食材、人工、水电燃气',
+      targetC: l.targetC, actualC: l.actualC, frozenC: 0 });
+  });
+  var entry = { ym: ym, label: _valYmLabel(ym), rows: rows, hasBudget: true,
+    capturedDay: rep.settledDay, finalized: true, finalizedDay: rep.settledDay, source: '已结报告' };
+  entry.totals = _fdCostTotals(rows);
+  Object.assign(entry, _fdCostBudgetTie(ym, rows));
+  return entry;
+}
+/* 回看某个月落了多少账；不传月份给全部已落账月份（新到旧）。只读，
+ * 没开启过成本责任时不落键、不建状态。 */
+function finCostMonthlyLedger(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.cost) return ym ? null : [];
+  if (fd.enabled && fd.enabled.cost) { try { finDeepTick(_finbDay()); } catch (e) {} fd = _fdRaw(); }
+  if (ym) return _fdCostLedgerEntry(ym);
+  var seen = {}, out = [];
+  Object.keys((fd.cost && fd.cost.monthly) || {}).forEach(function (k) { seen[k] = true; out.push(_fdCostLedgerEntry(k)); });
+  ((fd.cost && fd.cost.reports) || []).forEach(function (r) { if (!seen[r.ym]) { seen[r.ym] = true; out.push(_fdCostLedgerEntry(r.ym)); } });
+  return out.filter(Boolean).sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
+}
+/* 某月各家花钱的账：当月读现时数并顺手结转落账；历史月份只读落账
+ * 那一份（没落账如实标出来，实际数不拿现时数冒充）。 */
+function finCostCenterReport(ym) {
+  ym = ym || _valYmOf(_finbDay());
+  var curYm = _valYmOf(_finbDay());
+  var fd = _fdRaw();
+  if (ym === curYm) {
+    if (fd && fd.enabled && fd.enabled.cost) _fdCostCaptureMonth(ym);
+    var live = _fdCostLiveReport(ym);
+    live.fromLedger = false; live.finalized = false;
+    live.totals = _fdCostTotals(live.rows);
+    Object.assign(live, _fdCostBudgetTie(ym, live.rows));
+    return live;
+  }
+  if (ym < curYm && fd && fd.enabled && fd.enabled.cost) _fdCostFinalizeMonth(ym);
+  var entry = _fdCostLedgerEntry(ym);
+  if (entry) {
+    var rows = entry.rows;
+    return { ym: ym, label: entry.label, rows: rows, hasBudget: entry.hasBudget,
+      overCount: rows.filter(function (r) { return r.status === '超支'; }).length,
+      warnCount: rows.filter(function (r) { return r.status === '快花超了'; }).length,
+      fromLedger: true, finalized: !!entry.finalized, source: entry.source,
+      capturedDay: entry.capturedDay, totals: entry.totals || _fdCostTotals(rows),
+      budgetRevC: entry.budgetRevC, budgetCtrlC: entry.budgetCtrlC,
+      storeActualDiffC: entry.storeActualDiffC,
+      settled: !!(fd && fd.cost && fd.cost.settled && fd.cost.settled[ym]) };
+  }
+  var miss = _fdCostLiveReport(ym);
+  miss.rows.forEach(function (r) { r.actualC = null; _fdCostRow(r); });
+  miss.fromLedger = false; miss.finalized = false; miss.missingLedger = true;
+  miss.overCount = 0; miss.warnCount = 0;
+  miss.totals = _fdCostTotals(miss.rows);
+  Object.assign(miss, _fdCostBudgetTie(ym, miss.rows));
+  return miss;
+}
 /* 月末结算：省下的发奖励，超支的扣绩效并从下月能花的钱里先扣一截。 */
 function finCostCenterSettle(ym) {
   var fd = _fdRaw();
@@ -1320,6 +1478,11 @@ function finCostCenterSettle(ym) {
   if (ym >= _valYmOf(_finbDay())) return { ok: false, reason: _valYmLabel(ym) + '还没过完，月末再结' };
   if (fd.cost.enabledYm && ym < fd.cost.enabledYm) return { ok: false, reason: _valYmLabel(ym) + '在开启成本责任之前，不回头结旧账' };
   if (fd.cost.settled[ym]) return { ok: true, already: true, ym: ym, report: fd.cost.reports.filter(function (r) { return r.ym === ym; })[0] || null };
+  /* 结算只读落账那一份：先把这个月定格，定格不了（没落过账的旧月份）
+   * 就不结，绝不拿现时数替那个月结账。 */
+  var entry = _fdCostFinalizeMonth(ym);
+  if (!entry) return { ok: false, ym: ym, missingLedger: true,
+    reason: _valYmLabel(ym) + '没有落账，这个月的实际数没记下来，不拿眼下的数替它结' };
   var rep = finCostCenterReport(ym);
   var lines = rep.rows.map(function (r) {
     var line = { kind: r.kind, id: r.id, name: r.name, owner: r.owner, targetC: r.effectiveTargetC, actualC: r.actualC, ratioBp: r.ratioBp, reward: 0, freezeC: 0, perf: null, verdict: '' };
@@ -1346,7 +1509,8 @@ function finCostCenterSettle(ym) {
     if (l.reward > 0) l.perf = _fdPerfDelta(l.owner, 1);
     if (l.freezeC > 0) { l.perf = _fdPerfDelta(l.owner, -1); fd.cost.frozen[l.kind + ':' + l.id] = (fd.cost.frozen[l.kind + ':' + l.id] || 0) + l.freezeC; }
   });
-  var report = { ym: ym, label: _valYmLabel(ym), settledDay: _finbDay(), lines: lines, totalReward: totalReward, overCount: lines.filter(function (l) { return l.freezeC > 0; }).length };
+  var report = { ym: ym, label: _valYmLabel(ym), settledDay: _finbDay(), lines: lines, totalReward: totalReward, overCount: lines.filter(function (l) { return l.freezeC > 0; }).length,
+    totals: rep.totals, budgetRevC: rep.budgetRevC, budgetCtrlC: rep.budgetCtrlC, storeActualDiffC: rep.storeActualDiffC };
   fd.cost.settled[ym] = report.settledDay;
   fd.cost.reports.push(report);
   if (fd.cost.reports.length > FINDEEP_PARAMS.recordCap) fd.cost.reports.splice(0, fd.cost.reports.length - FINDEEP_PARAMS.recordCap);
@@ -1357,16 +1521,24 @@ function finCostCenterSettle(ym) {
 function finCostSettleDue() {
   var fd = _fdRaw();
   if (!fd || !fd.enabled || !fd.enabled.cost) return { ok: false, settled: [] };
-  var curYm = _valYmOf(_finbDay()), out = [], deferred = null;
-  /* 只补最近三个已结束的月份，免得开启当天把陈年旧账一并结了 */
-  for (var i = 3; i >= 1; i--) {
-    var ym = _finbYmAdd(curYm, -i);
-    if (finDeepState().cost.settled[ym]) continue;
-    var r = finCostCenterSettle(ym);
+  fd = finDeepState();
+  var curYm = _valYmOf(_finbDay()), out = [], deferred = null, missing = [];
+  /* 按落账月份逐月补结（跳天跨几个月就补几个月，每月读自己那份账）；
+   * 刚过完的上个月还没落账的补记一次。没落账的更早月份跳过不假结。
+   * 现金不够发奖励就停在那个月，后面的月份不抢先结。 */
+  var months = {};
+  Object.keys(fd.cost.monthly).forEach(function (ym) { if (ym < curYm) months[ym] = true; });
+  months[_finbYmAdd(curYm, -1)] = true;
+  var list = Object.keys(months).filter(function (ym) {
+    return (!fd.cost.enabledYm || ym >= fd.cost.enabledYm) && !fd.cost.settled[ym];
+  }).sort();
+  for (var i = 0; i < list.length; i++) {
+    var r = finCostCenterSettle(list[i]);
     if (r.ok && !r.already) out.push(r);
-    else if (r.deferred) deferred = r;
+    else if (r.deferred) { deferred = r; break; }
+    else if (r.missingLedger) missing.push(list[i]);
   }
-  return { ok: true, settled: out, deferred: deferred };
+  return { ok: true, settled: out, deferred: deferred, missingLedger: missing };
 }
 
 /* ---------- 三、内部审计轮换 ---------- */
@@ -1550,6 +1722,11 @@ function finDeepTick(day) {
   var changed = day > fd._lastTickDay;
   fd._lastTickDay = Math.max(fd._lastTickDay, day);
   try { finAssessSettleDue(); } catch (e) {}
+  /* 当月实际数先结转落账，再结过完的月份——跳天时当月那份不丢。 */
+  if (fd.enabled.cost) {
+    if (!fd.cost.enabledYm) fd.cost.enabledYm = _valYmOf(day);
+    try { _fdCostCaptureMonth(_valYmOf(day)); } catch (e) {}
+  }
   try { finCostSettleDue(); } catch (e) {}
   if (fd.enabled.audit) {
     try { finAuditRotationPlan(); } catch (e) {}
@@ -1568,6 +1745,7 @@ function finDeepOverview() {
     assessRecords: fd.assess.records.slice(-6).reverse(),
     costReport: finCostCenterReport(),
     costReports: fd.cost.reports.slice(-3).reverse(),
+    costMonthly: finCostMonthlyLedger().slice(0, 12),
     auditSchedule: fd.audit.schedule.filter(function (a) { return a.ym >= _valYmOf(_finbDay()); }).slice(0, 21),
     auditFindings: fd.audit.findings.slice(-8).reverse(),
     independence: finAuditIndependence(),
@@ -1575,6 +1753,7 @@ function finDeepOverview() {
 }
 
 /* ---------- 界面：接在预算与资金池下方 ---------- */
+var _fdCostViewYm = null; /* 回看哪个月的落账，只记在页面上、不进存档 */
 function finDeepHTML() {
   var fd = _fdRaw();
   if (fd) { try { finDeepTick(_finbDay()); } catch (e) {} fd = _fdRaw(); } /* 打开页面先懒结算，重复打开不重复发奖 */
@@ -1595,8 +1774,19 @@ function finDeepHTML() {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">把每个部门、每家门店都当成一家小店管花钱：部门算人工、办公、差旅、招待，门店算食材、人工、水电燃气，房租和税费不算在他们头上。省下钱的发奖励，超支的扣负责人绩效，下个月能花的钱还要先扣一截。</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" style="min-height:44px" data-fd-cost-on="1">开启成本责任</button></div>';
   } else {
-    var rep = finCostCenterReport();
-    h += '<div class="kvR"><span>' + _valEsc(rep.label) + ' · 超支 ' + rep.overCount + ' 家 · 快花超了 ' + rep.warnCount + ' 家</span><b>累计节约奖励 ' + _valMoneyC(finDeepState().totals.costRewardPaid * 100) + '</b></div>' +
+    var viewYm = (_fdCostViewYm && _fdCostLedgerEntry(_fdCostViewYm)) ? _fdCostViewYm : null;
+    var rep = finCostCenterReport(viewYm || undefined);
+    var monthly = finCostMonthlyLedger();
+    if (monthly.length) {
+      h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+        '<button class="actBtn" style="min-height:44px" data-fd-cost-ym="">本月</button>' +
+        monthly.map(function (e) {
+          return '<button class="actBtn" style="min-height:44px" data-fd-cost-ym="' + _valEsc(e.ym) + '">' +
+            _valEsc(e.label) + (e.finalized ? ' · 已落账' : ' · 结转中') + '</button>';
+        }).join('') + '</div>';
+    }
+    h += '<div class="kvR"><span>' + _valEsc(rep.label) + (rep.fromLedger ? '的账已经落定，回看就是当时那一份' : '的账逐日结转，月底落定') +
+      ' · 超支 ' + rep.overCount + ' 家 · 快花超了 ' + rep.warnCount + ' 家</span><b>累计节约奖励 ' + _valMoneyC(finDeepState().totals.costRewardPaid * 100) + '</b></div>' +
       '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>谁家</th><th>负责人</th><th>算在头上的开支</th><th>本月能花</th><th>已花</th><th>花掉几成</th><th>眼下</th></tr></thead><tbody>' +
       rep.rows.map(function (r) {
         return '<tr><td>' + _valEsc(r.name) + '</td><td>' + _valEsc(r.owner) + '</td><td>' + _valEsc(r.scope) + '</td><td>' + _valMoneyC(r.effectiveTargetC) + (r.frozenC ? '<br><small style="color:#FF9D9D">已先扣 ' + _valMoneyC(r.frozenC) + '</small>' : '') + '</td><td>' + (r.actualC != null ? _valMoneyC(r.actualC) : '—') + '</td><td>' + (r.ratioBp != null ? _valPctBp(r.ratioBp) : '—') + '</td><td style="color:' + (r.status === '超支' ? '#FF9D9D' : r.status === '快花超了' ? '#FFD98A' : '#7BC98F') + '">' + r.status + '</td></tr>';
@@ -1629,6 +1819,7 @@ function _finDeepBind(root, rerender) {
     root.querySelectorAll('[data-fd-cost-on]').forEach(function (btn) { btn.addEventListener('click', function () { finCostEnable(true); rerender(); msg('成本责任已开启，各家花钱都有人担着。', true); }); });
     root.querySelectorAll('[data-fd-audit-on]').forEach(function (btn) { btn.addEventListener('click', function () { finAuditEnable(true); rerender(); msg('审计轮换已开启，轮换表排好了。', true); }); });
     root.querySelectorAll('[data-fd-rectify]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finAuditRectify(btn.dataset.fdRectify); rerender(); msg(r.ok ? '整改做完了。' : r.reason, r.ok); }); });
+    root.querySelectorAll('[data-fd-cost-ym]').forEach(function (btn) { btn.addEventListener('click', function () { _fdCostViewYm = btn.dataset.fdCostYm || null; rerender(); }); });
   } catch (e) {}
 }
 /* 注册：读数/写操作入口 + 日推进（幂等；集成也可另挂 finDeepTick） */
@@ -1638,10 +1829,11 @@ function _finDeepBind(root, rerender) {
       if (GAME.sel && !GAME.sel.finDeepOverview) {
         GAME.sel.finDeepOverview = finDeepOverview;
         GAME.sel.finCostCenterReport = finCostCenterReport;
+        GAME.sel.finCostMonthlyLedger = finCostMonthlyLedger;
         GAME.sel.finAuditIndependence = finAuditIndependence;
       }
       if (GAME.mut && !GAME.mut.finDeep) {
-        GAME.mut.finDeep = { assessEnable: finAssessEnable, assessSettleDue: finAssessSettleDue, costEnable: finCostEnable, costSettle: finCostCenterSettle, auditEnable: finAuditEnable, auditRun: finAuditRun, auditRectify: finAuditRectify, tick: finDeepTick };
+        GAME.mut.finDeep = { assessEnable: finAssessEnable, assessSettleDue: finAssessSettleDue, costEnable: finCostEnable, costSettle: finCostCenterSettle, costMonthlyLedger: finCostMonthlyLedger, auditEnable: finAuditEnable, auditRun: finAuditRun, auditRectify: finAuditRectify, tick: finDeepTick };
       }
       if (typeof GAME.on === 'function' && !GAME._finDeepSubscribed) {
         GAME._finDeepSubscribed = true;

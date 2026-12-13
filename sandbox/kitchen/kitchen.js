@@ -36,6 +36,12 @@
  *   下单锁汇或敞口结算汇兑损益真入账、海外仓 / 保税仓租仓囤货提货损耗；
  *   进口到岸价与国内到手价同屏可比，国内断供抢舱波及在途进口单、国内
  *   涨价海外报价跟涨。默认开局零变化：不下进口单不租仓，价格与现金不变）。
+ * v2.46 供应链深化二期：排产分配（均衡 / 重点门店优先，缺口可开门店自制
+ *   补缺真扣加价、关则照旧缺货；扩产沿用 v2.28 报价审批施工不另造）、
+ *   冷链温控（批次温度记录、超温报警与增量损耗真扣、批次去向查询、
+ *   温控设备投入降损耗）、供应商 A/B/C 分级（按质量分/准时率/关系/记过
+ *   评分，升降级改账期与排产先后、审核频率随级，C 级走既有整改/淘汰）。
+ *   分级待遇以开局等级为基准只算升降差，默认开局价格账期现金零变化。
  * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
  *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
  *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
@@ -191,6 +197,32 @@ var KITCHEN_PARAMS = {
   deliveryStockoutMin: 600,                    // 10:00 后才到，午市已经开卖，算缺货
   lateLossPer10Min: 0.004, lateLossCap: 0.12,  // 迟到每 10 分钟损耗率 +0.4 个百分点，封顶 +12 个百分点
   transitFreeMin: 240, transitLossPerHour: 0.01, // 在路上超过 4 小时，每多 1 小时损耗率 +1 个百分点
+  /* v2.46 供应链深化二期数值（全集中于此） */
+  v246: {
+    prodModes: ['均衡排产', '重点门店优先'],
+    selfMakePremium: 0.35,        // 门店自制补缺：每份多花的钱 = 半成品份值 × 35%（自己洗切的人工与毛菜损耗）
+    coldLimitC: 8,                // 冷藏上限（℃），超过算超温
+    coldBaseC: 4,                 // 出厂车厢温度（℃）
+    coldPerTransitHourC: 1.2,     // 在路超过 4 小时后每小时升温
+    coldPerLateHourC: 0.8,        // 迟到每小时再升温
+    coldLossPerDegree: 0.02, coldLossCap: 0.15, // 超温每高 1℃ 增量损耗率 +2 个百分点，封顶 15%
+    coldEquip: [                  // 温控设备档位：投入真扣、每 30 天维护费、降温与降损耗
+      { level: 0, name: '普通冷藏车', cost: 0, upkeepMonthly: 0, coolC: 0, lossCut: 0 },
+      { level: 1, name: '车厢温度记录仪', cost: 80000, upkeepMonthly: 2000, coolC: 1.5, lossCut: 0.15 },
+      { level: 2, name: '双温区冷藏车', cost: 150000, upkeepMonthly: 4000, coolC: 3, lossCut: 0.30 },
+      { level: 3, name: '全程温控冷链', cost: 260000, upkeepMonthly: 7000, coolC: 4.5, lossCut: 0.45 },
+    ],
+    coldRecordCap: 500,
+    grade: {
+      scoreQuality: 0.45, scoreOnTime: 0.30, scoreRel: 0.25, strikePenalty: 5,
+      lineA: 90, lineB: 75,       // 综合分 ≥90 为 A、≥75 为 B、以下 C
+      termsDelta: { A: 7, B: 0, C: -7 },   // 相对开局等级的账期增减（天）
+      leadDelta: { A: -1, B: 0, C: 1 },    // 相对开局等级的到货天数增减（A 优先排产、C 排后面）
+      auditDays: { A: 90, B: 60, C: 30 },  // 审核间隔：A 级少查、C 级勤查
+      reviewDays: 30,             // 每 30 天重评一次等级
+      cAuditFee: 2000,            // C 级审核的第三方检验费（真扣；开局无 C 级，默认不触发）
+    },
+  },
   /* 候选园区（§3.1 / §14）：租金 / 车程锚点 / 可租面积上限三项真变量，不给推荐指数。
    * 坐标为园区锚点固定值（不用随机数）；area = 本次立项租用面积（㎡）。 */
   parks: [
@@ -361,6 +393,7 @@ function kitchenState() {
     if (typeof sup.partnerCat !== 'boolean') sup.partnerCat = false;
     if (typeof sup.generation !== 'number') sup.generation = 1;
   });
+  kitchenV246Ensure(st); // v2.46 排产 / 温控 / 分级懒补齐（老档补空与开局基准，不造历史、不动现金）
   if (!st.schedule || typeof st.schedule !== 'object' || !KITCHEN_PARAMS.scheduleStrategies[st.schedule.strategy]) st.schedule = { strategy: '均衡' };
   if (!st.franchiseCommitted || typeof st.franchiseCommitted !== 'object') st.franchiseCommitted = {};
   if (typeof st.seq !== 'number') st.seq = st.kitchens.length;
@@ -1270,6 +1303,12 @@ function kitchenLossRate(lateMin, transitMin) {
   var rate = KITCHEN_PARAMS.semiLossRate;
   if (lateMin > 0) rate += Math.min(KITCHEN_PARAMS.lateLossCap, lateMin / 10 * KITCHEN_PARAMS.lateLossPer10Min);
   if (transitMin > KITCHEN_PARAMS.transitFreeMin) rate += (transitMin - KITCHEN_PARAMS.transitFreeMin) / 60 * KITCHEN_PARAMS.transitLossPerHour;
+  /* v2.46 温控设备降损耗：没投入（0 档）倍率恒 1，排班损耗与旧版一字不差 */
+  try {
+    var lvl = kitchenV246Ensure(kitchenState()).cold.level || 0;
+    var cut = (KITCHEN_PARAMS.v246.coldEquip[lvl] || {}).lossCut || 0;
+    if (cut > 0) rate *= (1 - cut);
+  } catch (e) {}
   return Math.round(rate * 10000) / 10000;
 }
 function kitchenDeliveryPlan(kitchenId, strategy) {
@@ -1647,6 +1686,9 @@ function kitchenAdvanceOneDay(st, day) {
   if (st.usage.some(function (u) { return u.day <= cut; })) st.usage = st.usage.filter(function (u) { return u.day > cut; });
   /* v2.5：重贴封存菜品标记（dishes 每日重算限量会覆盖当日标记，封存菜须持续停售到解封/销毁） */
   kitchenReapplySealedDishes(st);
+  /* v2.46：排产自制补缺 / 温控记录与超温损耗 / 分级重评审核（同日幂等，
+   * 集成组在日界再调 kitchenV246Tick 也不会重复扣钱） */
+  kitchenV246Tick(st, day);
 }
 
 /* ================= v2.30 供应商合作：账期 / 独家 / 锁价 / 断供应急 =================
@@ -1711,7 +1753,8 @@ function kitchenPartnerDisc(sup) {
 function kitchenEffectiveTerms(sup) {
   if (!sup) return 0;
   if (sup.termsDays === 0) return 0; // 现款现货是谈好的，不被合作改掉
-  return sup.termsDays + (KITCHEN_PARAMS.supply.partner.termsBonus[sup.partnerLevel || 0] || 0);
+  /* v2.46 分级账期：只算相对开局等级的升降差，开局恒 0；下限 1 天不翻成现款 */
+  return Math.max(1, sup.termsDays + (KITCHEN_PARAMS.supply.partner.termsBonus[sup.partnerLevel || 0] || 0) + kitchenGradeTermsDelta(sup));
 }
 /* 到手单价：市价 × 价格指数 × 账期系数，独家 / 年框量价 / 合作优待依次打折。
  * 无年框无合作时与 v2.30 一字不差（默认开局零变化）。 */
@@ -1810,6 +1853,7 @@ function kitchenPlaceOrder(supId, qty) {
   var amount = Math.round(unit * qty);
   var exclusive = !!kitchenExclusiveDeal(sup.id);
   var lead = (exclusive || sup.partnerLevel >= 2) ? KITCHEN_PARAMS.supply.leadDaysExclusive : KITCHEN_PARAMS.supply.leadDays;
+  lead = kitchenClamp(lead + kitchenGradeLeadDelta(sup), 1, 5); // v2.46 分级排产先后（开局差恒 0）
   var effTerms = kitchenEffectiveTerms(sup);
   if (effTerms === 0) {
     if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
@@ -2657,6 +2701,7 @@ function kitchenSupplyOverview() {
         framework: fw ? { dealId: fw.id, annualQty: fw.annualQty, fulfilledQty: fw.fulfilledQty || 0, disc: fw.disc, endDay: fw.endDay, deposit: fw.deposit, commitValue: fw.commitValue, outageDays: fw.outageDays || 0 } : null,
         partnerLevel: sup.partnerLevel || 0, partnerDisc: kitchenPartnerDisc(sup), partnerCat: !!sup.partnerCat,
         qualityScore: sup.qualityScore, strikes: sup.strikes || 0, rectifyUntil: sup.rectifyUntil || 0,
+        grade: (kitchenGradeRec(sup) || {}).grade || '', gradeScore: kitchenGradeScore(sup),
         outageRisk: kitchenOutageRisk(sup),
         outage: outage ? { id: outage.id, endDay: outage.endDay, handled: outage.handled, why: outage.why, claimed: !!outage.claimed } : null,
         totalOrdered: sup.totalOrdered || 0, totalPaid: sup.totalPaid || 0 };
@@ -3300,6 +3345,407 @@ function kitchenGlobalOverview() {
   };
 }
 
+/* ================= v2.46 供应链深化二期 =================
+ * ① 排产分配：产能上限 / 利用率沿用 kitchenCapacityPlan，扩产沿用 v2.28
+ *    报价→审批→施工→产能落地，本期只加「产能不够时各店分多少」：均衡
+ *    排产按订货比例分，重点门店优先保重点店、余下再按比例分；缺口默认
+ *    照旧缺货，玩家开了门店自制补缺才按份真扣自制加价并消掉对应缺货。
+ * ② 冷链温控：当日批次按在路 / 迟到时长记温度，超 8℃ 报警，超温增量
+ *    损耗（排班损耗之外的那部分）按份值真扣、批次余量同步扣减，不双计；
+ *    温控设备投入真扣 + 月维护，降车厢温度并降排班损耗率。
+ * ③ 供应商分级：综合分 = 质量分×45% + 准时率×30% + 关系×25% − 记过×5，
+ *    ≥90 A 级、≥75 B 级、以下 C 级。账期与到货先后只算相对开局等级的
+ *    升降差（开局恒 0，价格账期现金零变化）；审核间隔 A 90 / B 60 / C 30
+ *    天，C 级审核收检验费并走既有整改 / 淘汰。升降级全留痕可查。
+ * 日界入口 kitchenV246Tick(st, day)：同日幂等，已挂在 kitchenAdvanceOneDay
+ * 末尾，集成组在 sim 日界再调一次也不会重复结算。 */
+function kitchenGradeScore(sup) {
+  var G = KITCHEN_PARAMS.v246.grade;
+  if (!sup) return 0;
+  var s = (sup.qualityScore || 90) * G.scoreQuality + (sup.onTime || 95) * G.scoreOnTime +
+    (sup.rel || 0) * G.scoreRel - (sup.strikes || 0) * G.strikePenalty;
+  return Math.round(kitchenClamp(s, 0, 100) * 10) / 10;
+}
+function kitchenGradeOf(score) {
+  var G = KITCHEN_PARAMS.v246.grade;
+  return score >= G.lineA ? 'A' : score >= G.lineB ? 'B' : 'C';
+}
+function kitchenV246Ensure(st) {
+  if (!st.v246 || typeof st.v246 !== 'object') st.v246 = {};
+  var v = st.v246;
+  if (!v.prod || typeof v.prod !== 'object') v.prod = {};       // kitchenId -> {mode, priorityStoreIds, selfMake}
+  if (!Array.isArray(v.prodRecords)) v.prodRecords = [];        // 每日排产分配与自制补缺留痕
+  if (!v.cold || typeof v.cold !== 'object') v.cold = { level: 0, records: [], alarms: [], lastUpkeepDay: 0 };
+  if (typeof v.cold.level !== 'number') v.cold.level = 0;
+  if (!Array.isArray(v.cold.records)) v.cold.records = [];
+  if (!Array.isArray(v.cold.alarms)) v.cold.alarms = [];
+  if (typeof v.cold.lastUpkeepDay !== 'number') v.cold.lastUpkeepDay = 0;
+  if (!v.grades || typeof v.grades !== 'object') v.grades = {}; // supId -> 分级档案
+  if (typeof v._day !== 'number') v._day = -1;
+  /* 分级档案懒补齐：首次见到这家（或淘汰换了备选）以当时等级为开局基准，
+   * 待遇差恒 0；老档不回放升降历史。 */
+  (st.suppliers || []).forEach(function (sup) {
+    if (!sup || !sup.id) return;
+    var rec = v.grades[sup.id];
+    if (!rec || rec.generation !== (sup.generation || 1)) {
+      var score = kitchenGradeScore(sup);
+      var grade = kitchenGradeOf(score);
+      var day = kitchenDay();
+      v.grades[sup.id] = {
+        supId: sup.id, generation: sup.generation || 1, grade: grade, baseGrade: grade,
+        score: score, sinceDay: day, nextReviewDay: day + KITCHEN_PARAMS.v246.grade.reviewDays,
+        nextAuditDay: day + KITCHEN_PARAMS.v246.grade.auditDays[grade],
+        history: [{ day: day, from: '', to: grade, score: score, why: rec ? '备选供应商顶上，按新名册定级' : '按现有质量、准时与关系定级' }],
+        audits: [],
+      };
+    }
+  });
+  return v;
+}
+function kitchenGradeRec(sup) {
+  if (!sup) return null;
+  return kitchenV246Ensure(kitchenState()).grades[sup.id] || null;
+}
+function kitchenGradeTermsDelta(sup) {
+  var rec = kitchenGradeRec(sup);
+  if (!rec) return 0;
+  var T = KITCHEN_PARAMS.v246.grade.termsDelta;
+  return (T[rec.grade] || 0) - (T[rec.baseGrade] || 0);
+}
+function kitchenGradeLeadDelta(sup) {
+  var rec = kitchenGradeRec(sup);
+  if (!rec) return 0;
+  var T = KITCHEN_PARAMS.v246.grade.leadDelta;
+  return (T[rec.grade] || 0) - (T[rec.baseGrade] || 0);
+}
+/* 重评一家：分数变了才动等级，升降留痕并报信；待遇差随即在账期 / 到货上生效 */
+function kitchenRegradeSupplier(supId, why, day) {
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  day = typeof day === 'number' ? day : kitchenDay();
+  var rec = v.grades[sup.id];
+  var score = kitchenGradeScore(sup);
+  var grade = kitchenGradeOf(score);
+  rec.score = score;
+  rec.nextReviewDay = day + KITCHEN_PARAMS.v246.grade.reviewDays;
+  if (grade === rec.grade) return { ok: true, changed: false, grade: grade, score: score };
+  var from = rec.grade;
+  rec.grade = grade; rec.sinceDay = day;
+  rec.nextAuditDay = Math.min(rec.nextAuditDay || (day + 999), day + KITCHEN_PARAMS.v246.grade.auditDays[grade]);
+  var reason = why || ('质量分 ' + sup.qualityScore + '、准时率 ' + sup.onTime + '%、关系 ' + sup.rel + (sup.strikes ? '、记过 ' + sup.strikes + ' 次' : ''));
+  rec.history.push({ day: day, from: from, to: grade, score: score, why: reason });
+  if (rec.history.length > 50) rec.history.splice(0, rec.history.length - 50);
+  kitchenLedger(st, { kind: '供应商定级', supplierId: sup.id, amount: 0, day: day,
+    note: sup.name + '由 ' + from + ' 级变为 ' + grade + ' 级（综合 ' + score + ' 分：' + reason + '）' });
+  kitchenFeed(sup.name + (grade < from ? '升到 ' : '降到 ') + grade + ' 级了（综合 ' + score + ' 分）。' +
+    (grade === 'A' ? '往后账期更宽松、排产优先，审核也少查。'
+      : grade === 'C' ? '账期收紧、排产靠后，审核勤查——先下整改通知，改不好就换备选。'
+      : '账期与排产照常，审核按 B 级的节奏来。'));
+  kitchenSupplyBump();
+  return { ok: true, changed: true, from: from, grade: grade, score: score };
+}
+function kitchenSupplierGrades() {
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  return st.suppliers.filter(Boolean).map(function (sup) {
+    var rec = v.grades[sup.id];
+    var Q = KITCHEN_PARAMS.supply.quality;
+    return {
+      id: sup.id, name: sup.name, cat: sup.cat, grade: rec.grade, baseGrade: rec.baseGrade,
+      score: kitchenGradeScore(sup), qualityScore: sup.qualityScore, onTime: sup.onTime,
+      rel: sup.rel, strikes: sup.strikes || 0, sinceDay: rec.sinceDay,
+      termsDelta: kitchenGradeTermsDelta(sup), leadDelta: kitchenGradeLeadDelta(sup),
+      effectiveTerms: kitchenEffectiveTerms(sup), nextAuditDay: rec.nextAuditDay,
+      auditDays: KITCHEN_PARAMS.v246.grade.auditDays[rec.grade],
+      rectifyUntil: sup.rectifyUntil || 0,
+      canRectify: rec.grade === 'C' && !(sup.rectifyUntil >= kitchenDay()),
+      canEliminate: (sup.strikes || 0) >= Q.eliminateStrikes || (sup.qualityScore || 90) < Q.eliminateQualityLine || (sup.rel || 0) < KITCHEN_PARAMS.supply.relRefuseLine,
+      history: rec.history.slice(), audits: rec.audits.slice(),
+    };
+  });
+}
+/* C 级整改：走既有整改（验收费、30 天、验收消记过），只加分级门槛 */
+function kitchenGradeRectify(supId) {
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  var rec = kitchenGradeRec(sup);
+  if (!rec || rec.grade !== 'C') return { ok: false, reason: sup.name + '现在是 ' + (rec ? rec.grade : '—') + ' 级，没到限期整改的地步' };
+  return kitchenDemandRectification(supId);
+}
+/* ---- 排产分配 ---- */
+function kitchenProdCfg(kitchenId) {
+  var v = kitchenV246Ensure(kitchenState());
+  if (!v.prod[kitchenId]) v.prod[kitchenId] = { mode: '均衡排产', priorityStoreIds: [], selfMake: false };
+  var c = v.prod[kitchenId];
+  if (KITCHEN_PARAMS.v246.prodModes.indexOf(c.mode) < 0) c.mode = '均衡排产';
+  if (!Array.isArray(c.priorityStoreIds)) c.priorityStoreIds = [];
+  c.selfMake = !!c.selfMake;
+  return c;
+}
+function kitchenSetProdPlan(kitchenId, mode, priorityStoreIds, selfMake) {
+  var k = kitchenById(kitchenId);
+  if (!k) return { ok: false, reason: '找不到这座厂' };
+  if (mode != null && KITCHEN_PARAMS.v246.prodModes.indexOf(mode) < 0) return { ok: false, reason: '排产只能选' + KITCHEN_PARAMS.v246.prodModes.join(' / ') };
+  var c = kitchenProdCfg(kitchenId);
+  if (mode != null) c.mode = mode;
+  if (Array.isArray(priorityStoreIds)) c.priorityStoreIds = priorityStoreIds.slice();
+  if (typeof selfMake === 'boolean') c.selfMake = selfMake;
+  kitchenFeed(k.name + '排产改了：' + c.mode + (c.mode === '重点门店优先' && c.priorityStoreIds.length ? '（重点保 ' + c.priorityStoreIds.length + ' 家店）' : '') +
+    (c.selfMake ? '；产能不够的份数由门店自己补，多的成本算厂里的账。' : '；产能不够就缺货，不让门店自己补。'));
+  kitchenSupplyBump();
+  return { ok: true, plan: kitchenProdPlan(kitchenId) };
+}
+/* 当日排产：产能上限、利用率、各店分到多少、缺多少（分到总和恒 = min(订货, 产能)） */
+function kitchenProdPlan(kitchenId) {
+  var k = kitchenById(kitchenId);
+  if (!k) return null;
+  var cfg = kitchenProdCfg(kitchenId);
+  var covered = k.state === '投产' ? kitchenCoveredStores(k) : [];
+  var demand = covered.reduce(function (n, x) { return n + x.demand; }, 0);
+  var capacity = kitchenEffectiveCapacity(k);
+  var output = Math.min(demand, capacity);
+  var alloc = {};
+  covered.forEach(function (x) { alloc[x.store.id] = 0; });
+  if (demand > 0 && output > 0) {
+    if (cfg.mode === '重点门店优先' && cfg.priorityStoreIds.length) {
+      var remain = output;
+      covered.forEach(function (x) {
+        if (cfg.priorityStoreIds.indexOf(x.store.id) >= 0 && remain > 0) {
+          alloc[x.store.id] = Math.min(x.demand, remain); remain -= alloc[x.store.id];
+        }
+      });
+      var restDemand = covered.reduce(function (n, x) { return n + (cfg.priorityStoreIds.indexOf(x.store.id) >= 0 ? 0 : x.demand); }, 0);
+      if (remain > 0 && restDemand > 0) covered.forEach(function (x) {
+        if (cfg.priorityStoreIds.indexOf(x.store.id) < 0) alloc[x.store.id] = Math.floor(remain * x.demand / restDemand);
+      });
+    } else {
+      covered.forEach(function (x) { alloc[x.store.id] = Math.floor(output * x.demand / demand); });
+    }
+    /* 取整余数按订货大到小补齐，分到总和与产出分毫不差 */
+    var given = covered.reduce(function (n, x) { return n + alloc[x.store.id]; }, 0);
+    var sorted = covered.slice().sort(function (a, b) { return b.demand - a.demand; });
+    for (var i = 0; given < output && sorted.length; i = (i + 1) % sorted.length) {
+      var x2 = sorted[i];
+      if (cfg.mode === '重点门店优先' && cfg.priorityStoreIds.length &&
+          cfg.priorityStoreIds.indexOf(x2.store.id) < 0 &&
+          sorted.some(function (y) { return cfg.priorityStoreIds.indexOf(y.store.id) >= 0 && alloc[y.store.id] < y.demand; })) continue;
+      if (alloc[x2.store.id] < x2.demand) { alloc[x2.store.id]++; given++; }
+      else if (sorted.every(function (y) { return alloc[y.store.id] >= y.demand; })) break;
+    }
+  }
+  var stores = covered.map(function (x) {
+    return { storeId: x.store.id, storeName: x.store.name || ('店 ' + x.store.id), demand: x.demand,
+      allocated: alloc[x.store.id] || 0, shortfall: Math.max(0, x.demand - (alloc[x.store.id] || 0)),
+      priority: cfg.priorityStoreIds.indexOf(x.store.id) >= 0 };
+  });
+  var shortfall = Math.max(0, demand - capacity);
+  return {
+    kitchenId: k.id, kitchenName: k.name, state: k.state, mode: cfg.mode, selfMake: cfg.selfMake,
+    priorityStoreIds: cfg.priorityStoreIds.slice(), demand: demand, capacity: capacity,
+    utilization: capacity > 0 ? Math.round(demand / capacity * 1000) / 1000 : 0,
+    output: output, shortfall: shortfall, stores: stores,
+    selfMakeUnitCost: Math.round(kitchenPortionValue() * KITCHEN_PARAMS.v246.selfMakePremium * 100) / 100,
+    expand: kitchenExpandOptions(kitchenId),
+  };
+}
+/* ---- 冷链温控 ---- */
+function kitchenColdEquip() {
+  var v = kitchenV246Ensure(kitchenState());
+  var cur = KITCHEN_PARAMS.v246.coldEquip[v.cold.level] || KITCHEN_PARAMS.v246.coldEquip[0];
+  var next = KITCHEN_PARAMS.v246.coldEquip[v.cold.level + 1] || null;
+  return { level: v.cold.level, current: cur, next: next, limitC: KITCHEN_PARAMS.v246.coldLimitC,
+    records: v.cold.records.slice(-30), alarms: v.cold.alarms.slice(-20) };
+}
+function kitchenInvestColdEquip() {
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  var next = KITCHEN_PARAMS.v246.coldEquip[v.cold.level + 1];
+  if (!next) return { ok: false, reason: '温控已经是最高档了，全程温度都盯着' };
+  if (!kitchenSpend(next.cost, '冷链温控投入·' + next.name, 'cold-chain', 'capex')) {
+    return { ok: false, reason: '账上现金不够上' + next.name + '（' + kitchenMoney(next.cost) + '）' };
+  }
+  v.cold.level = next.level;
+  v.cold.lastUpkeepDay = kitchenDay();
+  kitchenLedger(st, { kind: '温控投入', amount: next.cost, note: next.name + '上车，车厢降温 ' + next.coolC + '℃，送货损耗降 ' + Math.round(next.lossCut * 100) + '%，维护 ' + kitchenMoney(next.upkeepMonthly) + '/月' });
+  kitchenFeed('冷链温控升级了：' + next.name + '花了 ' + kitchenMoney(next.cost) + '，车厢更凉、损耗更低，每月维护 ' + kitchenMoney(next.upkeepMonthly) + '。');
+  kitchenSupplyBump();
+  return { ok: true, level: next.level, equip: next };
+}
+/* 记一笔批次温度：超温报警，增量损耗按份值真扣并扣批次余量；
+ * 同一批同一天只扣一次（重复记录只留痕不重复扣钱）。 */
+function kitchenRecordTemp(batchId, tempC, opts) {
+  opts = opts || {};
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  var b = kitchenBatchById(batchId);
+  if (!b) return { ok: false, reason: '没找到这个批次' };
+  var day = typeof opts.day === 'number' ? opts.day : kitchenDay();
+  tempC = Math.round((+tempC || 0) * 10) / 10;
+  var P = KITCHEN_PARAMS.v246;
+  var over = tempC > P.coldLimitC;
+  var dup = v.cold.records.some(function (r) { return r.batchId === batchId && r.day === day && r.charged; });
+  var lossPortions = 0, lossCost = 0, charged = false;
+  if (over && !dup && (b.leftQty || 0) > 0) {
+    var rate = Math.min(P.coldLossCap, (tempC - P.coldLimitC) * P.coldLossPerDegree);
+    lossPortions = Math.min(b.leftQty, Math.round((b.qty || b.leftQty) * rate));
+    if (lossPortions > 0) {
+      lossCost = Math.round(lossPortions * kitchenPortionValue());
+      if (kitchenSpend(lossCost, '冷链超温损耗·' + batchId + ' 车厢 ' + tempC + '℃', batchId, 'food')) {
+        charged = true;
+        b.leftQty = Math.max(0, (b.leftQty || 0) - lossPortions);
+        if (b.leftQty <= 0 && b.status === '正常') b.status = '用完';
+        kitchenLedger(st, { kind: '超温损耗', amount: lossCost, day: day,
+          note: batchId + ' 车厢 ' + tempC + '℃ 超过 ' + P.coldLimitC + '℃，坏了 ' + lossPortions + ' 份' });
+      } else { lossPortions = 0; lossCost = 0; }
+    }
+  }
+  var rec = { batchId: batchId, day: day, tempC: tempC, limitC: P.coldLimitC, over: over,
+    lossPortions: lossPortions, lossCost: lossCost, charged: charged, source: opts.source || '随车记录' };
+  v.cold.records.push(rec);
+  if (v.cold.records.length > P.coldRecordCap) v.cold.records.splice(0, v.cold.records.length - P.coldRecordCap);
+  if (over) {
+    var alarm = { batchId: batchId, day: day, tempC: tempC, lossPortions: lossPortions, lossCost: lossCost,
+      note: batchId + '车厢 ' + tempC + '℃，超过 ' + P.coldLimitC + '℃ 上限' + (lossPortions ? '，坏了 ' + lossPortions + ' 份、损耗 ' + kitchenMoney(lossCost) : '') };
+    v.cold.alarms.push(alarm);
+    if (v.cold.alarms.length > 200) v.cold.alarms.splice(0, v.cold.alarms.length - 200);
+    st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '冷链超温', state: '已记录', note: alarm.note });
+    if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
+    if (!opts.quiet) kitchenFeed('冷链报警：' + alarm.note + '。' + (v.cold.level < 3 ? '温控设备再升一档，这种事就少了。' : ''));
+  }
+  kitchenSupplyBump();
+  return { ok: true, record: rec };
+}
+/* 批次去向：这批货去了哪家店、温度如何（沿用既有批次追溯，不另造台账） */
+function kitchenColdTrace(batchId) {
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  var trace = kitchenBatchTrace(batchId);
+  if (!trace) return null;
+  var b = kitchenBatchById(batchId);
+  var semi = b && b.sku ? kitchenSemiById(b.sku) : null;
+  return {
+    batchId: batchId, kind: b ? b.kind : '', sku: b ? (b.sku || '') : '',
+    semiName: semi ? semi.name : (b ? (b.ingredient || '') : ''),
+    qty: b ? b.qty : 0, leftQty: b ? b.leftQty : 0, day: b ? b.day : 0, qa: b ? b.qa : '',
+    stores: (trace.stores || []).map(function (s) {
+      var store = kitchenStoreById(s.storeId);
+      return { storeId: s.storeId, storeName: store ? (store.name || ('店 ' + s.storeId)) : ('店 ' + s.storeId), qty: s.qty };
+    }),
+    lots: trace.lots || [], procs: trace.procs || [], dishNames: trace.dishNames || [],
+    temps: v.cold.records.filter(function (r) { return r.batchId === batchId; }),
+    alarms: v.cold.alarms.filter(function (a) { return a.batchId === batchId; }),
+  };
+}
+function kitchenColdTraceStore(storeId) {
+  var st = kitchenState();
+  var out = [];
+  st.batches.forEach(function (b) {
+    if (!b || b.kind !== 'PROC') return;
+    (b.deliveries || []).forEach(function (d) {
+      if (d && String(d.storeId) === String(storeId)) out.push({ batchId: b.id, sku: b.sku, qty: d.qty, day: d.day || b.day });
+    });
+  });
+  return out.sort(function (a, b) { return b.day - a.day; }).slice(0, 50);
+}
+/* ---- 日界结算（同日幂等） ---- */
+function kitchenV246Tick(st, day) {
+  st = st || kitchenState();
+  day = typeof day === 'number' ? day : kitchenDay();
+  var v = kitchenV246Ensure(st);
+  if (day <= v._day) return v;
+  /* 快进多天：逐日补结算，守卫防死循环 */
+  var cursor = v._day < 0 ? day - 1 : v._day;
+  var guard = 0;
+  while (cursor < day && guard < 400) { cursor++; guard++; kitchenV246AdvanceOneDay(st, v, cursor); }
+  v._day = day;
+  return v;
+}
+function kitchenV246AdvanceOneDay(st, v, day) {
+  /* ① 排产缺口自制补缺：只在玩家开了自制、且当日确有缺口时真扣；
+   *    缺货在 usage 里同步消掉对应份数，运费损耗已在配送日结里，不双计。 */
+  st.kitchens.forEach(function (k) {
+    if (!k || k.state !== '投产') return;
+    var plan = kitchenProdPlan(k.id);
+    if (!plan || plan.shortfall <= 0) return;
+    var rec = { day: day, kitchenId: k.id, mode: plan.mode, demand: plan.demand, capacity: plan.capacity,
+      shortfall: plan.shortfall, selfMade: 0, selfMakeCost: 0, stores: plan.stores };
+    if (plan.selfMake) {
+      var cost = Math.round(plan.shortfall * plan.selfMakeUnitCost);
+      if (cost > 0 && kitchenSpend(cost, '门店自制补缺·' + k.name + ' 缺 ' + plan.shortfall + ' 份门店自己补', k.id, 'food')) {
+        rec.selfMade = plan.shortfall; rec.selfMakeCost = cost;
+        st.usage.forEach(function (u) {
+          if (u && u.kitchenId === k.id && u.day === day) u.stockout = Math.max(0, (u.stockout || 0) - plan.shortfall);
+        });
+        kitchenLedger(st, { kind: '门店自制补缺', kitchenId: k.id, amount: cost, day: day,
+          note: k.name + '订货 ' + plan.demand + ' 份、产能 ' + plan.capacity + ' 份，缺的 ' + plan.shortfall + ' 份门店自己洗切补上，多花 ' + cost + ' 元' });
+        kitchenFeed(k.name + '今天产能不够，缺的 ' + plan.shortfall + ' 份门店自己补上了，多花 ' + kitchenMoney(cost) + '——扩产的事得排上日程。');
+      }
+    }
+    v.prodRecords.push(rec);
+    if (v.prodRecords.length > 200) v.prodRecords.splice(0, v.prodRecords.length - 200);
+  });
+  /* ② 温控：当日出厂批次按最晚一站的在路 / 迟到记温度；设备月维护真扣 */
+  var equip = KITCHEN_PARAMS.v246.coldEquip[v.cold.level] || KITCHEN_PARAMS.v246.coldEquip[0];
+  if (equip.upkeepMonthly > 0 && v.cold.lastUpkeepDay && day - v.cold.lastUpkeepDay >= 30) {
+    if (kitchenSpend(equip.upkeepMonthly, '冷链温控维护·' + equip.name, 'cold-chain', 'food')) {
+      v.cold.lastUpkeepDay = day;
+      kitchenLedger(st, { kind: '温控维护', amount: equip.upkeepMonthly, day: day, note: equip.name + '月维护' });
+    }
+  }
+  var worst = null;
+  st.routes.forEach(function (r) {
+    if (!r || r.lastDay !== day) return;
+    var transit = Math.max(0, (r.arriveMin || 0) - (r.departMin || 0));
+    if (!worst || transit + (r.lateMin || 0) > worst.transit + worst.late) worst = { transit: transit, late: r.lateMin || 0 };
+  });
+  if (worst) {
+    var P = KITCHEN_PARAMS.v246;
+    var temp = P.coldBaseC - equip.coolC +
+      Math.max(0, worst.transit - KITCHEN_PARAMS.transitFreeMin) / 60 * P.coldPerTransitHourC +
+      worst.late / 60 * P.coldPerLateHourC;
+    st.batches.forEach(function (b) {
+      if (!b || b.kind !== 'PROC' || b.day !== day) return;
+      var jitter = kitchenSupplyHash01(day * 977 + String(b.id).length * 131 + (b.qty || 0)) * 0.8;
+      kitchenRecordTemp(b.id, Math.round((temp + jitter) * 10) / 10, { day: day, source: '随车记录', quiet: true });
+    });
+    var alarmsToday = v.cold.alarms.filter(function (a) { return a.day === day; });
+    if (alarmsToday.length) {
+      var loss = alarmsToday.reduce(function (n, a) { return n + (a.lossCost || 0); }, 0);
+      kitchenFeed('冷链报警：今天 ' + alarmsToday.length + ' 批货车厢超温' + (loss ? '，损耗 ' + kitchenMoney(loss) : '') + '。货去了哪家店、温度多少，在冷链车队页能查。');
+    }
+  }
+  /* ③ 分级重评与审核：到期才动，C 级审核收检验费、勤查留痕 */
+  (st.suppliers || []).forEach(function (sup) {
+    if (!sup) return;
+    var rec = v.grades[sup.id];
+    if (!rec) return;
+    var guard2 = 0;
+    while (day >= rec.nextReviewDay && guard2 < 20) { guard2++; kitchenRegradeSupplier(sup.id, '', rec.nextReviewDay); }
+    if (day >= rec.nextAuditDay) {
+      var fee = rec.grade === 'C' ? KITCHEN_PARAMS.v246.grade.cAuditFee : 0;
+      var paid = fee > 0 ? kitchenSpend(fee, 'C 级供应商审核检验·' + sup.name, sup.id, 'food') : true;
+      rec.audits.push({ day: day, grade: rec.grade, score: kitchenGradeScore(sup), fee: paid ? fee : 0,
+        note: rec.grade === 'C' ? 'C 级勤查：到厂检验' + (paid ? '，检验费 ' + fee + ' 元' : '，检验费没付出来') : rec.grade + ' 级例行审核，账目与质量记录齐全' });
+      if (rec.audits.length > 30) rec.audits.splice(0, rec.audits.length - 30);
+      rec.nextAuditDay = day + KITCHEN_PARAMS.v246.grade.auditDays[rec.grade];
+      if (fee > 0 && paid) kitchenLedger(st, { kind: '供应商审核', supplierId: sup.id, amount: fee, day: day, note: sup.name + ' C 级审核检验费' });
+      if (rec.grade === 'C') kitchenFeed(sup.name + '是 C 级，今天到厂审核检验花了 ' + kitchenMoney(fee) + '。整改改不好，就准备换备选。');
+    }
+  });
+}
+function kitchenV246Overview() {
+  var st = kitchenState();
+  var v = kitchenV246Ensure(st);
+  return {
+    prod: st.kitchens.filter(function (k) { return k.state === '投产'; }).map(function (k) { return kitchenProdPlan(k.id); }),
+    prodRecords: v.prodRecords.slice(-20),
+    cold: kitchenColdEquip(),
+    grades: kitchenSupplierGrades(),
+  };
+}
+
 /* ================= 注册 GAME.sel / GAME.mut ================= */
 function kitchenInstall() {
   try {
@@ -3337,6 +3783,13 @@ function kitchenInstall() {
       GAME.sel.kitchenFxRate = kitchenFxRate;
       GAME.sel.kitchenImportQuote = kitchenImportQuote;
       GAME.sel.kitchenGlobalOverview = kitchenGlobalOverview;
+      /* v2.46 排产分配 / 温控追溯 / 供应商分级读口 */
+      GAME.sel.kitchenProdPlan = kitchenProdPlan;
+      GAME.sel.kitchenColdEquip = kitchenColdEquip;
+      GAME.sel.kitchenColdTrace = kitchenColdTrace;
+      GAME.sel.kitchenColdTraceStore = kitchenColdTraceStore;
+      GAME.sel.kitchenSupplierGrades = kitchenSupplierGrades;
+      GAME.sel.kitchenV246Overview = kitchenV246Overview;
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -3387,6 +3840,12 @@ function kitchenInstall() {
         rentWarehouse: function (optionId) { return kitchenRentWarehouse(optionId); },
         endWarehouse: function (whId) { return kitchenEndWarehouse(whId); },
         withdrawWarehouse: function (whId, itemId, qty) { return kitchenWithdrawWarehouse(whId, itemId, qty); },
+        /* v2.46 排产排法与自制补缺 / 温控投入与温度记录 / 分级重评与 C 级整改 */
+        setProdPlan: function (kitchenId, mode, priorityStoreIds, selfMake) { return kitchenSetProdPlan(kitchenId, mode, priorityStoreIds, selfMake); },
+        investColdEquip: function () { return kitchenInvestColdEquip(); },
+        recordTemp: function (batchId, tempC, opts) { return kitchenRecordTemp(batchId, tempC, opts); },
+        regradeSupplier: function (supId, why) { return kitchenRegradeSupplier(supId, why); },
+        gradeRectify: function (supId) { return kitchenGradeRectify(supId); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };
@@ -3472,6 +3931,22 @@ function kitchenPlanHtml(k) {
       (opts.workshop.available ? '<button class="actBtn" data-kexp="' + k.id + ':workshop">报批扩车间</button>' : '') + '</div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">想新开一座厂，去下面的候选园区立项，建设与月租都摆在园区卡上。</div>';
   }
+  /* v2.46 排产：产能不够时各店怎么分、缺口谁来补 */
+  var prod = kitchenProdPlan(k.id);
+  html += '<div class="kvR"><span>排产排法</span><b>' + prod.mode + ' · 订货占产能 ' + Math.round(prod.utilization * 100) + '%' +
+    (prod.shortfall ? '，还差 ' + prod.shortfall + ' 份' : '，产能够用') + '</b></div>' +
+    '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">' +
+    KITCHEN_PARAMS.v246.prodModes.map(function (m) {
+      return '<button class="actBtn' + (prod.mode === m ? '' : ' blue') + '" data-kprodmode="' + k.id + ':' + m + '">' + m + '</button>';
+    }).join('') +
+    '<button class="actBtn' + (prod.selfMake ? '' : ' blue') + '" data-kprodself="' + k.id + '">' +
+    (prod.selfMake ? '缺口门店自制补（在用，每份多花约 ' + prod.selfMakeUnitCost + ' 元）' : '缺口让门店自制补') + '</button></div>' +
+    (prod.stores.length ? prod.stores.map(function (s) {
+      return '<div class="kvR"><span>' + kitchenEsc(s.storeName) + (s.priority ? '（重点店）' : '') + '</span><b>订 ' + s.demand + ' 份，分到 ' + s.allocated + ' 份' +
+        (s.shortfall ? '，差 ' + s.shortfall + ' 份' : '') + '</b>' +
+        '<button class="actBtn blue" data-kprodprio="' + k.id + ':' + s.storeId + '">' + (s.priority ? '取消重点' : '设为重点店') + '</button></div>';
+    }).join('') : '') +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">均衡排产各店按订货比例少分；重点门店优先先保重点店。缺口开自制补，门店自己洗切、多花的钱真扣；不开就缺货，午市少卖。</div>';
   return html;
 }
 function kitchenTabPlants(body, el, B, d) {
@@ -3514,6 +3989,17 @@ function kitchenTabPlants(body, el, B, d) {
   body.querySelectorAll('[data-kshift]').forEach(function (b) { b.addEventListener('click', function () { kitchenExpandShift(b.dataset.kshift); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kexp]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kexp.split(':'); var r = kitchenProposeExpansion(p[0], p[1]); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 已经报上去了，批了回来付首款开工。'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kexpstart]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenStartExpansion(b.dataset.kexpstart); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 已开工，完工当天就能多出货。'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kprodmode]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kprodmode.split(':'); kitchenSetProdPlan(p[0], p[1]); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kprodself]').forEach(function (b) { b.addEventListener('click', function () { var c = kitchenProdCfg(b.dataset.kprodself); kitchenSetProdPlan(b.dataset.kprodself, null, null, !c.selfMake); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kprodprio]').forEach(function (b) { b.addEventListener('click', function () {
+    var p = b.dataset.kprodprio.split(':'); var c = kitchenProdCfg(p[0]);
+    var sid = isNaN(+p[1]) ? p[1] : +p[1];
+    var ids = c.priorityStoreIds.slice();
+    var i = ids.indexOf(sid);
+    if (i >= 0) ids.splice(i, 1); else ids.push(sid);
+    kitchenSetProdPlan(p[0], ids.length ? '重点门店优先' : c.mode, ids);
+    kitchenCenterHome(el, B, d);
+  }); });
 }
 function kitchenTabSemis(body) {
   var st = kitchenState();
@@ -3534,8 +4020,35 @@ function kitchenTabFleet(body, el, B, d) {
     '<div class="kvR"><span>自家车划不划算</span><b>一天送货超过 ' + KITCHEN_PARAMS.selfBreakEvenKgPerDay + ' 公斤，自家车更便宜</b></div>' +
     '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
       ['自营', '第三方', '混合'].map(function (m) { return '<button class="actBtn' + (mode === m ? '' : ' blue') + '" data-kfleet="' + m + '">改成' + (m === '自营' ? '自家车队' : m === '第三方' ? '外面的冷链公司' : '两边一起跑') + '</button>'; }).join('') + '</div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">自家车队要先买车：一辆 ' + kitchenMoney(KITCHEN_PARAMS.vehiclePrice) + '，司机月薪 ' + kitchenMoney(KITCHEN_PARAMS.driverSalary) + '；外面的冷链公司按重量收钱，一公斤 ' + KITCHEN_PARAMS.thirdPerKg + ' 元。</div></div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">自家车队要先买车：一辆 ' + kitchenMoney(KITCHEN_PARAMS.vehiclePrice) + '，司机月薪 ' + kitchenMoney(KITCHEN_PARAMS.driverSalary) + '；外面的冷链公司按重量收钱，一公斤 ' + KITCHEN_PARAMS.thirdPerKg + ' 元。</div></div>' +
+    kitchenColdHtml();
   body.querySelectorAll('[data-kfleet]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetFleetMode(b.dataset.kfleet); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kcold]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenInvestColdEquip(); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 温控设备上车了'); kitchenCenterHome(el, B, d); }); });
+}
+/* v2.46 冷链温控卡：设备档位、最近批次温度与去向、超温报警 */
+function kitchenColdHtml() {
+  var st = kitchenState();
+  var cold = kitchenColdEquip();
+  var recent = st.batches.filter(function (b) { return b && b.kind === 'PROC'; }).slice(-8).reverse();
+  var html = '<div class="miniCard glass" style="margin-top:12px"><h4>车厢温度盯得紧不紧</h4>' +
+    '<div class="kvR"><span>现在用的温控</span><b>' + kitchenEsc(cold.current.name) + ' · 车厢上限 ' + cold.limitC + '℃' +
+    (cold.current.lossCut ? ' · 送货损耗降 ' + Math.round(cold.current.lossCut * 100) + '%' : '') + '</b></div>' +
+    (cold.next ? '<div class="kvR"><span>再升一档</span><b>' + kitchenEsc(cold.next.name) + ' · 投入 ' + kitchenMoney(cold.next.cost) +
+      ' · 维护 ' + kitchenMoney(cold.next.upkeepMonthly) + '/月 · 车厢再凉 ' + (cold.next.coolC - cold.current.coolC) + '℃</b>' +
+      '<button class="actBtn" data-kcold="1">投入升档</button></div>'
+      : '<div class="kvR"><span>温控档位</span><b>已经是最高档，全程温度都盯着</b></div>') +
+    (cold.alarms.length ? cold.alarms.slice(-5).reverse().map(function (a) {
+      return '<div style="font-size:12.5px;color:#F08A8A;font-weight:800;margin-top:6px">' + kitchenFmtDate(a.day) + ' 超温：' + kitchenEsc(a.note) + '</div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">最近没有超温的批次，车厢温度都在上限以内。</div>') +
+    (recent.length ? recent.map(function (b) {
+      var t = kitchenColdTrace(b.id);
+      var temp = t.temps.length ? t.temps[t.temps.length - 1].tempC + '℃' : '还没记温度';
+      return '<div class="kvR"><span>' + kitchenEsc(t.semiName) + ' · ' + kitchenEsc(b.id) + '<br><small style="color:var(--mut)">去了 ' +
+        (t.stores.length ? t.stores.map(function (s) { return kitchenEsc(s.storeName) + ' ' + s.qty + ' 份'; }).join('、') : '还没分到店') +
+        '</small></span><b>车厢 ' + temp + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">还没有出厂的批次，厂投产送货后每批货的温度和去向都记在这里。</div>') +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">在路越久、到得越晚，车厢越热；超了上限坏掉的份数真扣钱。温控升档车厢更凉，损耗跟着降。</div></div>';
+  return html;
 }
 /* v2.28 送货排班：三档排法同屏比运费、损耗与迟到，线路与到店时刻逐店摆出 */
 function kitchenTabSchedule(body, el, B, d) {
@@ -3602,6 +4115,16 @@ function kitchenTabSupply(body, el, B, d) {
       '<div class="kvR"><span>合作与质量</span><b>' + (s.partnerLevel === 2 ? '深度战略合作' : s.partnerLevel === 1 ? '战略合作' : '普通供货') +
         (s.partnerCat ? ' · ' + s.cat + '专供' : '') + ' · 质量分 ' + s.qualityScore + (s.strikes ? ' · 记过 ' + s.strikes + ' 次' : '') +
         (s.rectifyUntil ? ' · 整改到' + kitchenFmtDate(s.rectifyUntil) : '') + '</b></div>' +
+      (function () {
+        var g = kitchenSupplierGrades().filter(function (x) { return x.id === s.id; })[0];
+        if (!g) return '';
+        var last = g.history[g.history.length - 1];
+        return '<div class="kvR"><span>供应商等级</span><b>' + g.grade + ' 级 · 综合 ' + g.score + ' 分（质量 ' + g.qualityScore + '、准时 ' + g.onTime + '%、关系 ' + g.rel + '）' +
+          (g.termsDelta ? ' · 账期' + (g.termsDelta > 0 ? '多 ' + g.termsDelta : '少 ' + (-g.termsDelta)) + ' 天' : '') +
+          (g.leadDelta ? ' · 到货' + (g.leadDelta < 0 ? '优先，快 ' + (-g.leadDelta) : '排后面，慢 ' + g.leadDelta) + ' 天' : '') +
+          ' · 下次审核' + kitchenFmtDate(g.nextAuditDay) + '（每 ' + g.auditDays + ' 天查一次）</b></div>' +
+          (last ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">' + kitchenFmtDate(last.day) + '定为 ' + last.to + ' 级：' + kitchenEsc(last.why) + '。升到 A 级账期更宽松、排产优先；降到 C 级账期收紧、勤查审核，先整改、改不好换备选。</div>' : '');
+      })() +
       (s.framework ? '<div class="kvR"><span>年框</span><b>一年承诺 ' + s.framework.annualQty + '，已订 ' + s.framework.fulfilledQty + '，便宜 ' +
         Math.round(s.framework.disc * 1000) / 10 + '%，' + kitchenFmtDate(s.framework.endDay) + '到期</b></div>' : '') +
       '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;font-weight:700;color:var(--mut)">谈账期</span>' +

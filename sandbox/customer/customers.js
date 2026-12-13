@@ -211,6 +211,42 @@ var CUSTJ_TREAT_GAIN = 4;             // 迎宾 / 送客各涨 4 分
 var CUSTJ_TREAT_COOLDOWN = 7;
 var CUSTJ_HISTORY_CAP = 14;
 
+/* ================= v2.46 顾客深化二期参数 =================
+ * 真账口径：针对一类客人的花钱只走口碑这一处（该类客人印象变好，
+ * 进而更愿意来），不碰会员占比/复购/认熟客那几笔，不双计；
+ * 投诉补偿与体验官补贴都走 money.spend 真扣，扣不出不生效；
+ * 体验官是常客、店员认得，写的是客人感受，不查店长（与神秘顾客分开）。
+ * 默认零变化：没办活动、没招体验官、没新投诉时，日推进不扣钱、不改口碑。
+ * 状态挂 st.deep，旧档懒补空壳，存档格式仍为 1。 */
+var CUSTD_CAMPAIGNS = {
+  office:  { key: 'lunchFast', name: '午市快取专线', seatCost: 80, days: 14, impulse: 2.5, targetAdj: 2, blurb: '午休就那么一会儿，出餐和取餐都给上班族留出快道。' },
+  student: { key: 'studentDeal', name: '学生拼单日', seatCost: 60, days: 14, impulse: 2.5, targetAdj: 2, blurb: '拼单有实惠、新菜先让学生尝，学生最吃这一套。' },
+  family:  { key: 'familyDay', name: '亲子家庭日', seatCost: 90, days: 14, impulse: 2.5, targetAdj: 2, blurb: '儿童餐、宝宝椅、大桌都备齐，带孩子来不费劲。' },
+  tourist: { key: 'cityGift', name: '到店打卡礼', seatCost: 70, days: 14, impulse: 2.5, targetAdj: 2, blurb: '招牌菜讲清来历，再送一份小手信，游客愿意专程来。' },
+};
+var CUSTD_CAMPAIGN_COOLDOWN = 7;
+var CUSTD_SEG_PREF = {
+  office: '最在意出餐快、午市不排长队',
+  student: '最在意价格实惠、有新菜可尝',
+  family: '最在意干净卫生、带孩子坐得舒服',
+  tourist: '最在意招牌菜地道、值得专程来一趟',
+};
+var CUSTD_GRADE = { // 要紧程度：1 一般 / 2 要紧 / 3 很要紧；sla=几天内要跟进，comp=补偿多少
+  1: { label: '一般', sla: 3, comp: 30, impulse: 1 },
+  2: { label: '要紧', sla: 2, comp: 80, impulse: 2 },
+  3: { label: '很要紧', sla: 1, comp: 200, impulse: 3 },
+};
+var CUSTD_STAGE_LABEL = ['店里跟进', '客服主管盯着', '区域负责人亲自盯'];
+var CUSTD_FOLLOWUP_DAYS = 2;
+var CUSTD_REPEAT_N = 3, CUSTD_REPEAT_WINDOW = 14;
+var CUSTD_TASTER_SIGN = 200;      // 招募时先给的餐费补贴
+var CUSTD_TASTER_VISIT_PAY = 80;  // 每次来吃完写感受，再补贴一顿饭钱
+var CUSTD_TASTER_EVERY = 7;       // 每位体验官约一周来一次
+var CUSTD_TASTER_PER_STORE = 3, CUSTD_TASTER_CAP = 24;
+var CUSTD_FIX_SEAT_COST = 30;
+var CUSTD_FIX_DAYS = 7;
+var CUSTD_TASTER_NAMES = ['陈小满','刘一舟','王晓彤','张子航','李思远','赵一诺','周明轩','吴佳怡','郑天宇','孙悦然','胡俊杰','林小溪','何嘉树','郭子墨','罗欣怡','梁浩然'];
+
 var CUST_READY = false; // 就绪旗：函数声明会提升、var 不会，守卫只认它（同 DELIV_READY 教训）
 
 /* ================= 小工具 ================= */
@@ -324,6 +360,7 @@ function custState() {
   if (!st.priceFx) st.priceFx = {};
   if (!st.freshFx) st.freshFx = {};
   _custJourneyEnsure(st); // v2.32 顾客旅程：旧档无 journey 时补空壳，不造历史
+  _custDeepEnsure(st); // v2.46 顾客深化：旧档无 deep 时补空壳，不造历史活动/体验官
   return st;
 }
 /* 只读窥视（纯函数用）：不触发懒种子 */
@@ -513,6 +550,7 @@ function custAddComplaint(storeId, seg, kind, day, refId) {
   var st = custState();
   st.seq++;
   var c = { id: 'C' + st.seq, day: (typeof day === 'number') ? day : custNowDay(), storeId: storeId, seg: seg, kind: kind || '差评', handled: false, handledDay: 0, escalated: false, ref: refId || '' };
+  _custComplaintGradeInit(c); // v2.46：按要紧程度定跟进期限
   st.complaints.unshift(c);
   if (st.complaints.length > CUST_COMPLAINT_CAP) st.complaints.length = CUST_COMPLAINT_CAP;
   // v1.6 沉浸感 #11：重大客诉（1 星/卫生/食安/出餐 ≥25 分钟）才弹信，普通差评只进列表（immComplaintLetter 内判重大 + 每店每天 1 封）
@@ -532,11 +570,11 @@ function custHandleComplaint(id, action, couponAmt) {
     try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') spent = GAME.mut.money.spend(amt, '致歉补券'); } catch (e) {}
     if (!spent) return false; // 扣款失败（现金不足）：不标记已补券、不回补，避免账实不符
     c.coupon = amt;
-    c.handled = true; c.handledDay = custNowDay(); c.action = 'coupon';
+    c.handled = true; c.handledDay = custNowDay(); c.action = 'coupon'; _custComplaintAfterHandle(c);
     /* 回补只走补券（稿 §6.4：回复免费止跌、补券才回补进 pending） */
     custAddImpulse(c.storeId, c.seg, CUST_IMPACT.replied[c.seg], CUST_SEG_LAG[c.seg], 'replied');
   } else {
-    c.handled = true; c.handledDay = custNowDay(); c.action = 'reply';
+    c.handled = true; c.handledDay = custNowDay(); c.action = 'reply'; _custComplaintAfterHandle(c);
   }
   try { if (typeof GAME !== 'undefined' && GAME.emit) GAME.emit('customers', { type: 'handleComplaint', id: id }); } catch (e) {}
   return true;
@@ -607,6 +645,7 @@ function custTargetOf(st, store, seg, sig) {
   /* v2.32：五处照面分与桌台布局的好恶只进目标值这一处（不另乘客流，防双计）；
    * 未动过的店照面分恒 70、布局照旧，本项为 0，旧口径逐分不变。 */
   t += custJourneyTargetAdj(store, seg);
+  t += custSegCampaignTargetAdj(store, seg); // v2.46：正办着的对客活动只抬这类客人的印象目标一处
   return _custClamp(t, CUST_TARGET_MIN, CUST_TARGET_MAX);
 }
 
@@ -1230,6 +1269,370 @@ function custJourneyData(storeId) {
   };
 }
 
+/* ================= v2.46 顾客深化二期 =================
+ * 一、常来的都是谁 + 对着一类客人办活动；二、投诉跟到底；
+ * 三、请常客当体验官。日推进 custDeepDayTick(day) 由集成组接日界，
+ * 本节不自挂时钟；同一天重复调用不重复扣钱、不重复发冲击。 */
+function _custDeepBlank() {
+  return { _day: -1, seq: 0, campaigns: [], tasters: [], reports: [], fixes: [], warnings: [], spentTotal: 0 };
+}
+function _custDeepEnsure(st) {
+  if (!st.deep || typeof st.deep !== 'object') st.deep = _custDeepBlank();
+  var d = st.deep, blank = _custDeepBlank();
+  for (var k in blank) if (d[k] === undefined) d[k] = blank[k];
+  if (!Array.isArray(d.campaigns)) d.campaigns = [];
+  if (!Array.isArray(d.tasters)) d.tasters = [];
+  if (!Array.isArray(d.reports)) d.reports = [];
+  if (!Array.isArray(d.fixes)) d.fixes = [];
+  if (!Array.isArray(d.warnings)) d.warnings = [];
+  if (typeof d._day !== 'number') d._day = -1;
+  if (typeof d.seq !== 'number') d.seq = 0;
+  if (typeof d.spentTotal !== 'number') d.spentTotal = 0;
+  return d;
+}
+function _custDeepPeek() {
+  var st = _custPeek();
+  return (st && st.deep && typeof st.deep === 'object') ? st.deep : null;
+}
+function _custDeepSpend(amount, why) {
+  if (!(amount > 0)) return true;
+  var ok = false;
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') ok = GAME.mut.money.spend(amount, why); } catch (e) { ok = false; }
+  if (ok) { var d = _custDeepPeek(); if (d) d.spentTotal = (d.spentTotal || 0) + amount; }
+  return ok;
+}
+function _custDeepFail(reason) { return { ok: false, reason: reason }; }
+function _custDeepTask(name, due) {
+  try {
+    var tk = (GAME.state.cross && GAME.state.cross.task) || null;
+    if (Array.isArray(tk)) tk.unshift({ name: name, dept: '客户服务中心', owner: '客服主管', due: due, pr: 0 });
+  } catch (e) {}
+}
+
+/* ---- 一、常来的都是谁：频次 / 每单花多少 / 在意什么（读近 7 天真实到店） ---- */
+function _custDeepDayStats(day, storeId) {
+  try {
+    var c2 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2) ? GAME.state.sim2.cust : null;
+    var ds = c2 && c2.dayStats && c2.dayStats[day] && c2.dayStats[day][storeId];
+    return ds || null;
+  } catch (e) { return null; }
+}
+function custSegProfile(storeId) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return null;
+  var st = _custPeek(); // 只读：展示不触发种子，数值与种子后一致
+  var day = custNowDay();
+  var mix = custMixOfStore(s, st);
+  var rows = [];
+  for (var i = 0; i < CUST_SEGS.length; i++) {
+    var seg = CUST_SEGS[i];
+    var arrived = 0, paid = 0, revC = 0, days = 0, ch = { dine: 0, deliv: 0, takeaway: 0 }, chAny = false;
+    for (var dd = day - 6; dd <= day; dd++) {
+      var ds = _custDeepDayStats(dd, s.id);
+      if (!ds) continue;
+      days++;
+      arrived += (ds.arrivedBySeg && ds.arrivedBySeg[seg]) || 0;
+      paid += (ds.paidBySeg && ds.paidBySeg[seg]) || 0;
+      if (ds.revCBySeg && typeof ds.revCBySeg[seg] === 'number') revC += ds.revCBySeg[seg];
+      var cb = ds.channelBySeg && ds.channelBySeg[seg];
+      if (cb) { chAny = true; ch.dine += cb.dine || 0; ch.deliv += cb.deliv || 0; ch.takeaway += cb.takeaway || 0; }
+    }
+    var complaints30 = 0;
+    for (var ci = 0; st && ci < st.complaints.length; ci++) {
+      var c = st.complaints[ci];
+      if (c.storeId === s.id && c.seg === seg && c.day > day - 30) complaints30++;
+    }
+    var memberShare = null;
+    try { if (GAME.sel && typeof GAME.sel.memberShare === 'function') memberShare = GAME.sel.memberShare(s.id, seg); } catch (e) {}
+    if (typeof memberShare !== 'number') memberShare = (st && st.members && st.members.bySeg && st.members.bySeg[seg]) || CUST_MEMBER_BY_SEG[seg];
+    var camp = custSegCampaignOf(s.id, seg);
+    rows.push({
+      seg: seg, label: CUST_SEG_LABEL[seg], share: mix[seg] || 0,
+      rep: Math.round(custRepOf(s, seg, st)), brandRep: Math.round(custBrandRep(seg, st)),
+      memberShare: memberShare, pref: CUSTD_SEG_PREF[seg],
+      daysSeen: days, arrived7: arrived, paid7: paid,
+      perDay: days ? Math.round(paid / days * 10) / 10 : null,
+      ticket: (paid > 0 && revC > 0) ? Math.round(revC / paid) / 100 : null,
+      channel: chAny ? ch : null, complaints30: complaints30,
+      campaign: camp ? { name: camp.name, endDay: camp.endDay, cost: camp.cost } : null,
+      campaignCost: Math.round((s.seats || 40) * CUSTD_CAMPAIGNS[seg].seatCost),
+      campaignName: CUSTD_CAMPAIGNS[seg].name,
+    });
+  }
+  return { storeId: s.id, storeName: s.name, day: day, rows: rows };
+}
+/* 正办着的活动（只读窥视，热路径用） */
+function custSegCampaignOf(storeId, seg) {
+  var d = _custDeepPeek();
+  if (!d || !Array.isArray(d.campaigns)) return null;
+  var day = custNowDay();
+  for (var i = 0; i < d.campaigns.length; i++) {
+    var c = d.campaigns[i];
+    if (c && c.storeId === storeId && c.seg === seg && c.status === '进行中' && day <= c.endDay) return c;
+  }
+  return null;
+}
+function custSegCampaignTargetAdj(store, seg) {
+  if (!store) return 0;
+  var c = custSegCampaignOf(store.id, seg);
+  return c ? (CUSTD_CAMPAIGNS[seg] ? CUSTD_CAMPAIGNS[seg].targetAdj : 0) : 0;
+}
+/* 对着一类客人办活动：真花钱，印象只涨这类客人一处；
+ * 会员那份（宽容、复购、认熟客）照旧走会员那边的账，这里不重复算。 */
+function custApplyCampaign(storeId, seg) {
+  if (storeId == null || !CUSTD_CAMPAIGNS[seg]) return false; // 无参旧守卫：恒 false
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custDeepFail('没找到这家店。');
+  var st = custState(), d = _custDeepEnsure(st), day = custNowDay();
+  if (custSegCampaignOf(s.id, seg)) return _custDeepFail('这家店正对着' + CUST_SEG_LABEL[seg] + '办着活动，先把这一轮办完。');
+  for (var i = 0; i < d.campaigns.length; i++) {
+    var old = d.campaigns[i];
+    if (old.storeId === s.id && old.seg === seg && day - old.endDay < CUSTD_CAMPAIGN_COOLDOWN && day > old.endDay) {
+      return _custDeepFail('刚办过一轮，客人还没新鲜够，再等 ' + (CUSTD_CAMPAIGN_COOLDOWN - (day - old.endDay)) + ' 天。');
+    }
+  }
+  var def = CUSTD_CAMPAIGNS[seg];
+  var cost = Math.round((s.seats || 40) * def.seatCost);
+  if (!_custDeepSpend(cost, s.name + '·' + def.name)) return _custDeepFail('现金不够，这场活动先放一放。');
+  d.seq++;
+  var camp = { id: 'A' + d.seq, storeId: s.id, seg: seg, key: def.key, name: def.name,
+    startDay: day, endDay: day + def.days - 1, cost: cost, status: '进行中' };
+  d.campaigns.unshift(camp);
+  if (d.campaigns.length > 60) d.campaigns.length = 60;
+  custAddImpulse(s.id, seg, def.impulse, CUST_SEG_LAG[seg], 'segCampaign');
+  return { ok: true, id: camp.id, cost: cost, endDay: camp.endDay, seg: seg, name: def.name };
+}
+
+/* ---- 二、投诉跟到底：要紧程度 / 期限 / 谁盯着 / 补偿 / 回访 / 同类又犯 ---- */
+function _custComplaintGradeOf(kind) {
+  var k = String(kind || '');
+  if (k.indexOf('食安') >= 0) return 3;
+  if (k.indexOf('卫生') >= 0 || k.indexOf('1星') >= 0 || k.indexOf('一星') >= 0 ||
+      k.indexOf('油烟') >= 0 || k.indexOf('噪音') >= 0 || k.indexOf('宣传不符') >= 0) return 2;
+  return 1;
+}
+function _custComplaintGradeInit(c) {
+  if (typeof c.grade !== 'number') c.grade = _custComplaintGradeOf(c.kind);
+  if (typeof c.dueDay !== 'number') c.dueDay = c.day + CUSTD_GRADE[c.grade].sla;
+  if (typeof c.stage !== 'number') c.stage = 0;
+  if (c.followupDue === undefined) c.followupDue = 0;
+  if (c.followup === undefined) c.followup = '';
+  if (c.compensation === undefined) c.compensation = 0;
+  return c;
+}
+function _custComplaintAfterHandle(c) {
+  _custComplaintGradeInit(c);
+  c.followupDue = custNowDay() + CUSTD_FOLLOWUP_DAYS;
+  c.followup = '待回访';
+}
+function _custComplaintFind(id) {
+  var st = custState();
+  for (var i = 0; i < st.complaints.length; i++) if (st.complaints[i].id === id) return _custComplaintGradeInit(st.complaints[i]);
+  return null;
+}
+/* 补偿：按要紧程度真扣一笔，客人那类印象回补一截；补过券的不再重复补 */
+function custComplaintCompensate(id) {
+  var c = _custComplaintFind(id);
+  if (!c) return _custDeepFail('没找到这条投诉。');
+  if (c.compensation > 0 || c.coupon) return _custDeepFail('这位客人已经补过了，不重复补。');
+  if (c.followup === '已确认满意') return _custDeepFail('客人已经确认满意了，这事翻篇了。');
+  var amt = CUSTD_GRADE[c.grade].comp;
+  var s = custStoreById(c.storeId);
+  if (!_custDeepSpend(amt, '投诉补偿 ' + ((s && s.name) || '门店'))) return _custDeepFail('现金不够，补偿先发不出去。');
+  c.compensation = amt;
+  c.handled = true; c.handledDay = custNowDay(); c.action = 'compensate';
+  _custComplaintAfterHandle(c);
+  custAddImpulse(c.storeId, c.seg, CUSTD_GRADE[c.grade].impulse, CUST_SEG_LAG[c.seg], 'complaintComp');
+  return { ok: true, amount: amt, grade: c.grade, followupDue: c.followupDue };
+}
+/* 回访确认：客人点头才算完；不满意就重新打开、换更高一层的人盯着 */
+function custComplaintFollowup(id, satisfied) {
+  var c = _custComplaintFind(id);
+  if (!c) return _custDeepFail('没找到这条投诉。');
+  if (!c.handled || c.followup !== '待回访') return _custDeepFail('这条投诉还没到回访的时候。');
+  if (satisfied) {
+    c.followup = '已确认满意'; c.closedDay = custNowDay();
+    custAddImpulse(c.storeId, c.seg, 0.5, CUST_SEG_LAG[c.seg], 'complaintFollowup');
+    return { ok: true, satisfied: true };
+  }
+  c.followup = '客人仍不满意'; c.handled = false; c.handledDay = 0;
+  c.stage = Math.min(2, (c.stage || 0) + 1);
+  c.dueDay = custNowDay() + 1; c.escalated = false;
+  custAddImpulse(c.storeId, c.seg, -1, CUST_SEG_LAG[c.seg], 'complaintReopen');
+  var s = custStoreById(c.storeId);
+  _custDeepTask('回访不满意，重新跟进：' + ((s && s.name) || '门店') + '（' + c.kind + '）', custNowDay() + 1);
+  return { ok: true, satisfied: false, stage: c.stage };
+}
+/* 同一家店同一种毛病近两周犯了好几次：单独拎出来提醒（只读现算） */
+function custComplaintRepeatWarnings() {
+  var st = custState(), day = custNowDay(), out = [], seen = {};
+  for (var i = 0; i < st.complaints.length; i++) {
+    var c = st.complaints[i];
+    if (c.day <= day - CUSTD_REPEAT_WINDOW) continue;
+    var key = c.storeId + '|' + c.kind;
+    seen[key] = (seen[key] || 0) + 1;
+  }
+  for (var k in seen) {
+    if (seen[k] < CUSTD_REPEAT_N) continue;
+    var parts = k.split('|');
+    var sid = isNaN(+parts[0]) ? parts[0] : +parts[0];
+    var s = custStoreById(sid);
+    out.push({ storeId: sid, storeName: (s && s.name) || '门店', kind: parts[1], count: seen[k], windowDays: CUSTD_REPEAT_WINDOW });
+  }
+  return out;
+}
+
+/* ---- 三、体验官：请常客来吃、写感受，店里照着改 ----
+ * 与神秘顾客不一样：体验官是店里的常客，店员认得他，他按周来吃、
+ * 把客人的真实感受写回来；神秘顾客是生面孔暗访、查店长做得怎么样。 */
+function custTasterRecruit(storeId, seg) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custDeepFail('没找到这家店。');
+  if (CUST_SEGS.indexOf(seg) < 0) return _custDeepFail('先挑一类客人。');
+  var st = custState(), d = _custDeepEnsure(st), day = custNowDay();
+  var mine = 0;
+  for (var i = 0; i < d.tasters.length; i++) if (d.tasters[i].storeId === s.id && d.tasters[i].status === '在任') mine++;
+  if (mine >= CUSTD_TASTER_PER_STORE) return _custDeepFail('这家店的体验官已经够了，再多店员就招呼不过来了。');
+  if (d.tasters.filter(function (t) { return t.status === '在任'; }).length >= CUSTD_TASTER_CAP) return _custDeepFail('体验官已经请了不少，先把他们的感受用好。');
+  /* 从真正常来的客人里挑：近 7 天这类客人真来结过账，或这类客人本就是店里常客 */
+  var prof = custSegProfile(s.id), row = null;
+  for (var r = 0; r < prof.rows.length; r++) if (prof.rows[r].seg === seg) row = prof.rows[r];
+  if (!(row && (row.paid7 > 0 || row.share >= 0.1))) return _custDeepFail('这家店最近没什么' + CUST_SEG_LABEL[seg] + '常来，挑不出合适的体验官。');
+  if (!_custDeepSpend(CUSTD_TASTER_SIGN, s.name + '·体验官餐费补贴')) return _custDeepFail('现金不够，请体验官的事先放一放。');
+  d.seq++;
+  var name = CUSTD_TASTER_NAMES[_custHash(s.id + ':' + seg + ':' + d.seq) % CUSTD_TASTER_NAMES.length];
+  var t = { id: 'T' + d.seq, name: name, seg: seg, storeId: s.id, joinedDay: day,
+    nextVisitDay: day + CUSTD_TASTER_EVERY, visits: 0, subsidyTotal: CUSTD_TASTER_SIGN, status: '在任' };
+  d.tasters.unshift(t);
+  return { ok: true, id: t.id, name: name, seg: seg, cost: CUSTD_TASTER_SIGN, nextVisitDay: t.nextVisitDay };
+}
+function _custTasterReport(d, t, s, day) {
+  var rng = _custRng(_custHash(t.id + ':' + day));
+  var health = (typeof s.health === 'number') ? s.health : 80;
+  var touchAvg = 70;
+  try { var jd = custJourneyData(s.id); if (jd) touchAvg = jd.touchAvg; } catch (e) {}
+  var rep = custRepOf(s, t.seg);
+  var ds = _custDeepDayStats(day - 1, s.id);
+  var lostRate = (ds && ds.arrived > 0) ? (ds.lost || 0) / ds.arrived : 0;
+  function jitter() { return Math.round((rng() - 0.5) * 6); }
+  var scores = {
+    '环境卫生': _custClamp(Math.round(health * 0.9 + 8 + jitter()), 30, 98),
+    '出餐速度': _custClamp(Math.round(88 - lostRate * 160 + jitter()), 30, 98),
+    '服务照面': _custClamp(Math.round(touchAvg + jitter()), 30, 98),
+    '口味稳定': _custClamp(Math.round(rep + 12 + jitter()), 30, 98),
+  };
+  var worst = null, worstV = 999, sum = 0, n = 0;
+  for (var k in scores) { sum += scores[k]; n++; if (scores[k] < worstV) { worstV = scores[k]; worst = k; } }
+  var overall = Math.round(sum / n);
+  var finding = overall >= 80 ? '这一趟吃得舒坦，没挑出什么毛病。'
+    : ('最不满意的是' + worst + '，只有 ' + worstV + ' 分，店里得改一改。');
+  d.seq++;
+  var report = { id: 'R' + d.seq, tasterId: t.id, tasterName: t.name, seg: t.seg,
+    storeId: s.id, day: day, scores: scores, overall: overall, finding: finding };
+  d.reports.unshift(report);
+  if (d.reports.length > 60) d.reports.length = 60;
+  var fix = null;
+  if (worstV < 65 || overall < 75) {
+    d.seq++;
+    fix = { id: 'F' + d.seq, reportId: report.id, storeId: s.id, seg: t.seg, issue: worst,
+      status: '待整改', createdDay: day, dueDay: day + CUSTD_FIX_DAYS,
+      cost: Math.round((s.seats || 40) * CUSTD_FIX_SEAT_COST), overdueNoted: false };
+    d.fixes.unshift(fix);
+    if (d.fixes.length > 60) d.fixes.length = 60;
+  }
+  return { report: report, fix: fix };
+}
+function custTasterFix(fixId) {
+  var st = custState(), d = _custDeepEnsure(st);
+  var fix = null;
+  for (var i = 0; i < d.fixes.length; i++) if (d.fixes[i].id === fixId) { fix = d.fixes[i]; break; }
+  if (!fix) return _custDeepFail('没找到这件要改的事。');
+  if (fix.status !== '待整改') return _custDeepFail('这件事已经改过了。');
+  var s = custStoreById(fix.storeId);
+  if (!_custDeepSpend(fix.cost, ((s && s.name) || '门店') + '·照体验官说的整改')) return _custDeepFail('现金不够，整改先动不了工。');
+  fix.status = '已整改'; fix.doneDay = custNowDay();
+  custAddImpulse(fix.storeId, fix.seg, 1.5, CUST_SEG_LAG[fix.seg], 'tasterFix');
+  return { ok: true, cost: fix.cost, issue: fix.issue };
+}
+function custTasterData() {
+  var st = custState(), d = _custDeepEnsure(st);
+  return { tasters: d.tasters.slice(), reports: d.reports.slice(0, 10), fixes: d.fixes.slice(),
+    signCost: CUSTD_TASTER_SIGN, visitPay: CUSTD_TASTER_VISIT_PAY };
+}
+
+/* ---- 日推进（集成组接日界时调用 custDeepDayTick(新日)） ---- */
+function custDeepDayTick(day) {
+  if (typeof day !== 'number') day = custNowDay();
+  var st = custState(), d = _custDeepEnsure(st);
+  if (d._day < 0) { d._day = day; return; } // 首次见到只记日子，不补跑过去
+  if (day <= d._day) return;
+  var from = d._day;
+  d._day = day;
+  for (var dd = from + 1; dd <= day; dd++) _custDeepDayStep(st, d, dd);
+  try { if (typeof GAME !== 'undefined' && GAME.emit) GAME.emit('customers', { type: 'deepDay', day: day }); } catch (e) {}
+}
+function _custDeepDayStep(st, d, day) {
+  var i, c;
+  /* 活动到期收尾 */
+  for (i = 0; i < d.campaigns.length; i++) {
+    c = d.campaigns[i];
+    if (c.status === '进行中' && day > c.endDay) c.status = '已结束';
+  }
+  /* 投诉过了期限还没跟进：换更高一层的人盯着，并留一张待办；
+   * 拖到期限后两天还不动，这类客人的印象再跌一截（只跌一次）。
+   * 原有「两天没人管印象跌一截」照旧，这里是拖得更久的加码，不重复同一笔。 */
+  for (i = 0; i < st.complaints.length; i++) {
+    c = _custComplaintGradeInit(st.complaints[i]);
+    if (c.handled) continue;
+    if (day > c.dueDay && !c.deepStageNoted) {
+      c.deepStageNoted = true;
+      c.stage = Math.min(2, (c.stage || 0) + (c.grade >= 3 ? 2 : 1));
+      var s1 = custStoreById(c.storeId);
+      _custDeepTask('投诉过了期限还没跟进：' + ((s1 && s1.name) || '门店') + '（' + c.kind + '，' + CUSTD_STAGE_LABEL[c.stage] + '）', day + 1);
+    }
+    if (day > c.dueDay + 2 && !c.deepImpulse) {
+      c.deepImpulse = true;
+      custAddImpulse(c.storeId, c.seg, -1, CUST_SEG_LAG[c.seg], 'complaintOverdue');
+    }
+  }
+  /* 同类毛病反复犯：提醒一次（同一家店同一种毛病一周内不重复提醒） */
+  var warns = custComplaintRepeatWarnings();
+  for (i = 0; i < warns.length; i++) {
+    var w = warns[i], dup = false;
+    for (var j = 0; j < d.warnings.length; j++) {
+      var ow = d.warnings[j];
+      if (ow.storeId === w.storeId && ow.kind === w.kind && day - ow.day < 7) { dup = true; break; }
+    }
+    if (dup) continue;
+    d.warnings.unshift({ storeId: w.storeId, kind: w.kind, count: w.count, day: day });
+    if (d.warnings.length > 40) d.warnings.length = 40;
+    _custDeepTask(w.storeName + '近两周「' + w.kind + '」已经 ' + w.count + ' 次了，店里得找找根子', day + 2);
+  }
+  /* 体验官到日子来吃：补贴真扣，扣不出这次先不来；吃完写感受，
+   * 挑出毛病就留一件待整改的事给店里。 */
+  for (i = 0; i < d.tasters.length; i++) {
+    var t = d.tasters[i];
+    if (t.status !== '在任' || day < t.nextVisitDay) continue;
+    var s2 = custStoreById(t.storeId);
+    if (!s2) continue;
+    t.nextVisitDay = day + CUSTD_TASTER_EVERY;
+    if (!_custDeepSpend(CUSTD_TASTER_VISIT_PAY, s2.name + '·体验官餐费补贴')) { t.note = '现金紧，这次先没请体验官来。'; continue; }
+    t.note = '';
+    t.visits++; t.subsidyTotal += CUSTD_TASTER_VISIT_PAY; t.lastVisitDay = day;
+    _custTasterReport(d, t, s2, day);
+  }
+  /* 整改拖过期限：这类客人的印象跌一截（只跌一次），并留待办 */
+  for (i = 0; i < d.fixes.length; i++) {
+    var f = d.fixes[i];
+    if (f.status === '待整改' && day > f.dueDay && !f.overdueNoted) {
+      f.overdueNoted = true;
+      custAddImpulse(f.storeId, f.seg, -1, CUST_SEG_LAG[f.seg], 'tasterFixOverdue');
+      var s3 = custStoreById(f.storeId);
+      _custDeepTask(((s3 && s3.name) || '门店') + '体验官指出的「' + f.issue + '」拖过期限还没改', day + 1);
+    }
+  }
+}
+
 /* ================= 界面：口碑评价页签深化（读真实状态，稿 §3.2 / §6.4） =================
  * 只产 HTML 字符串与绑定函数，挂接方式见 CUSTOMER-SPLICE.md；
  * 文案只写店里客人的事：哪类客人怎么看这家店、哪条投诉还没跟进。 */
@@ -1299,6 +1702,71 @@ function custJourneyHTML() {
   h += '</div><div style="font-size:12px;color:var(--mut)">被认出来、被记得口味的熟客，来得更勤；赠一轮小菜，迎门和送客时客人的脸色都会好看些。</div>';
   return h + '</div>';
 }
+
+/* v2.46 面板：常来的都是谁 / 对着一类客人办活动 / 体验官（口碑评价页内） */
+function custDeepHTML() {
+  var list = custStoreList().filter(function (x) { return x && x.id != null; });
+  if (!list.length) return '';
+  var sel = null;
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(_custJourneySelId)) { sel = list[i]; break; }
+  if (!sel) sel = list[0];
+  var prof = custSegProfile(sel.id);
+  if (!prof) return '';
+  var h = '<div class="glass" style="padding:12px 14px;margin:12px 0"><div style="font-weight:800;margin-bottom:6px">' + _custJourneyEsc(sel.name) + '常来的都是谁</div>' +
+    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">看看哪类客人常来、每单花多少，再决定对着哪类客人花心思。跟上面挑的店是同一家。</div>';
+  for (var r = 0; r < prof.rows.length; r++) {
+    var row = prof.rows[r];
+    var line = '占客人约 ' + Math.round(row.share * 100) + '%，印象 ' + row.rep + ' 分（全品牌 ' + row.brandRep + ' 分）';
+    if (row.perDay != null && row.paid7 > 0) line += '，近一周每天约 ' + row.perDay + ' 位来结账';
+    if (row.ticket != null) line += '，每单约花 ¥' + Math.round(row.ticket);
+    if (row.channel && (row.channel.dine + row.channel.deliv + row.channel.takeaway) > 0) {
+      var tot = row.channel.dine + row.channel.deliv + row.channel.takeaway;
+      line += '，堂食占 ' + Math.round(row.channel.dine / tot * 100) + '%、外卖占 ' + Math.round(row.channel.deliv / tot * 100) + '%';
+    }
+    line += '；' + row.pref + '。';
+    if (row.complaints30 > 0) line += '近一个月这类客人投诉了 ' + row.complaints30 + ' 次。';
+    h += '<div class="kvR"><span>' + row.label + '</span><b style="text-align:right">' + line + '</b></div><div>';
+    if (row.campaign) h += '<span style="font-size:12.5px;color:#7BC98F;font-weight:700">正办着「' + _custJourneyEsc(row.campaign.name) + '」，到第 ' + row.campaign.endDay + ' 天。</span>';
+    else h += '<button class="actBtn" data-deep-act="' + _custJourneyEsc(sel.id) + ':campaign:' + row.seg + '" style="margin:2px 4px 2px 0">办「' + _custJourneyEsc(row.campaignName) + '」 ¥' + row.campaignCost.toLocaleString() + '</button>';
+    h += '</div>';
+  }
+  var warns = custComplaintRepeatWarnings();
+  for (var w = 0; w < warns.length; w++) {
+    h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:700;margin-top:6px">' + _custJourneyEsc(warns[w].storeName) + '近两周「' + _custJourneyEsc(warns[w].kind) + '」已经 ' + warns[w].count + ' 次了，店里得找找根子。</div>';
+  }
+  /* 体验官 */
+  var td = custTasterData();
+  h += '<div style="font-weight:800;margin:14px 0 4px">体验官</div>' +
+    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">从常客里请几位当体验官，店员认得他们，他们按周来吃、把感受写回来，店里照着改。这和派生面孔去暗访查店长不是一回事。</div>';
+  var mine = td.tasters.filter(function (t) { return t.storeId === sel.id && t.status === '在任'; });
+  if (!mine.length) h += '<div style="font-size:12.5px;color:var(--mut)">这家店还没请体验官。</div>';
+  for (var ti = 0; ti < mine.length; ti++) {
+    var t = mine[ti];
+    h += '<div class="kvR"><span>' + _custJourneyEsc(t.name) + '（' + CUST_SEG_LABEL[t.seg] + '常客）</span><b>已经来吃过 ' + t.visits + ' 次，下次约第 ' + t.nextVisitDay + ' 天</b></div>';
+    if (t.note) h += '<div style="font-size:12px;color:#F5C86B;font-weight:700">' + _custJourneyEsc(t.note) + '</div>';
+  }
+  h += '<div>';
+  for (var sg = 0; sg < CUST_SEGS.length; sg++) {
+    h += '<button class="actBtn" data-deep-act="' + _custJourneyEsc(sel.id) + ':taster:' + CUST_SEGS[sg] + '" style="margin:2px 4px 2px 0">请一位' + CUST_SEG_LABEL[CUST_SEGS[sg]] + '常客当体验官 ¥' + td.signCost + '</button>';
+  }
+  h += '</div>';
+  var reps = td.reports.filter(function (x) { return x.storeId === sel.id; }).slice(0, 3);
+  for (var ri = 0; ri < reps.length; ri++) {
+    var rep = reps[ri], sc = [];
+    for (var k in rep.scores) sc.push(k + ' ' + rep.scores[k] + ' 分');
+    h += '<div style="font-size:12.5px;margin-top:8px"><b>' + _custJourneyEsc(rep.tasterName) + '第 ' + rep.day + ' 天来吃了一趟，给了 ' + rep.overall + ' 分。</b>' +
+      '<div style="color:var(--mut)">' + sc.join(' · ') + '。' + _custJourneyEsc(rep.finding) + '</div></div>';
+  }
+  var fixes = td.fixes.filter(function (x) { return x.storeId === sel.id; });
+  for (var fi = 0; fi < fixes.length; fi++) {
+    var f = fixes[fi];
+    h += '<div class="kvR"><span>体验官指出的「' + _custJourneyEsc(f.issue) + '」</span><b>' +
+      (f.status === '已整改' ? '已经改好了' : '还没改，约好第 ' + f.dueDay + ' 天前改完') + '</b>' +
+      (f.status === '待整改' ? '<button class="actBtn" data-deep-act="' + _custJourneyEsc(sel.id) + ':fix:' + f.id + '" style="margin-left:6px">现在就改 ¥' + f.cost.toLocaleString() + '</button>' : '') + '</div>';
+  }
+  return h + '</div>';
+}
+
 function custMatrixHTML() {
   var st = custState();
   var list = custStoreList();
@@ -1343,7 +1811,7 @@ function custMatrixHTML() {
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
     repToday +
     '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    custJourneyHTML(); /* v2.32：矩阵下方加一店旅程面板（排队/桌子/照面/熟客） */
+    custJourneyHTML() + custDeepHTML(); /* v2.32 旅程面板 + v2.46 常客与体验官面板 */
 }
 function custComplaintsHTML() {
   var st = custState();
@@ -1352,12 +1820,21 @@ function custComplaintsHTML() {
   for (var i = 0; i < Math.min(st.complaints.length, 30); i++) {
     var c = st.complaints[i];
     var s = custStoreById(c.storeId);
+    _custComplaintGradeInit(c);
+    var _g = CUSTD_GRADE[c.grade];
+    var _state = !c.handled
+      ? (custNowDay() > c.dueDay ? '过了约好的日子还没跟进，现在' + CUSTD_STAGE_LABEL[c.stage || 0] : '约好第 ' + c.dueDay + ' 天前跟进，' + CUSTD_STAGE_LABEL[c.stage || 0])
+      : (c.followup === '已确认满意' ? '客人已经确认满意' : '已跟进，等回访确认');
     out += '<div class="revCard glass"><div class="rh"><span class="pill warn">' + c.kind + '</span><span>' + ((s && s.name) || '门店') + '</span>' +
-      '<span style="color:var(--mut);font-weight:600">' + CUST_SEG_LABEL[c.seg] + '顾客 · 第 ' + c.day + ' 天</span>' +
+      '<span style="color:var(--mut);font-weight:600">' + CUST_SEG_LABEL[c.seg] + '顾客 · 第 ' + c.day + ' 天 · 这事' + _g.label + '</span>' +
+      '<span style="color:var(--mut);font-weight:600">' + _state + '</span>' +
       (c.escalated && !c.handled ? '<span class="pill warn">已超时未跟进</span>' : '') +
       '<span style="margin-left:auto">' + (c.handled
-        ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已跟进' + (c.coupon ? ' · 已补券 ¥' + c.coupon : '') + '</span>'
-        : '<button class="actBtn" data-cust-reply="' + c.id + '">回复并跟进</button><button class="actBtn" data-cust-coupon="' + c.id + '" style="margin-left:6px">致歉补券 ¥' + CUST_COUPON_DEFAULT + '</button>') +
+        ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已跟进' + (c.coupon ? ' · 已补券 ¥' + c.coupon : '') + (c.compensation ? ' · 已补偿 ¥' + c.compensation : '') + '</span>' +
+          (c.followup === '待回访' ? '<button class="actBtn" data-deep-act="0:followupOk:' + c.id + '" style="margin-left:6px">回访：客人满意</button><button class="actBtn" data-deep-act="0:followupBad:' + c.id + '" style="margin-left:6px">回访：仍不满意</button>' : '') +
+          (!c.compensation && !c.coupon && c.followup !== '已确认满意' ? '<button class="actBtn" data-deep-act="0:compensate:' + c.id + '" style="margin-left:6px">补偿 ¥' + _g.comp + '</button>' : '')
+        : '<button class="actBtn" data-cust-reply="' + c.id + '">回复并跟进</button><button class="actBtn" data-cust-coupon="' + c.id + '" style="margin-left:6px">致歉补券 ¥' + CUST_COUPON_DEFAULT + '</button>' +
+          '<button class="actBtn" data-deep-act="0:compensate:' + c.id + '" style="margin-left:6px">补偿 ¥' + _g.comp + ' 并跟进</button>') +
       '</span></div></div>';
   }
   return out;
@@ -1386,6 +1863,22 @@ function custBindComplaints(el) {
       if (typeof renderSection === 'function') renderSection('market', '口碑评价');
     });
   });
+  /* v2.46：活动 / 体验官 / 整改 / 补偿 / 回访按钮（与投诉按钮同容器绑定） */
+  el.querySelectorAll('[data-deep-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var p = String(b.dataset.deepAct).split(':');
+      var storeId = isNaN(+p[0]) ? p[0] : +p[0], act = p[1], arg = p[2];
+      var r = null;
+      if (act === 'campaign') r = custApplyCampaign(storeId, arg);
+      else if (act === 'taster') r = custTasterRecruit(storeId, arg);
+      else if (act === 'fix') r = custTasterFix(arg);
+      else if (act === 'compensate') r = custComplaintCompensate(arg);
+      else if (act === 'followupOk') r = custComplaintFollowup(arg, true);
+      else if (act === 'followupBad') r = custComplaintFollowup(arg, false);
+      try { if (typeof toastMsg === 'function') toastMsg(r && r.ok ? '✔ 办好了。' : ('✖ ' + ((r && r.reason) || '这事没办成。'))); } catch (e) {}
+      if (typeof renderSection === 'function') renderSection('market', '口碑评价');
+    });
+  });
 }
 
 /* ================= 全局契约对象 + GAME 扩展（稿 §3.2） ================= */
@@ -1404,6 +1897,12 @@ var CUST = {
   journeyPatienceFactor: custJourneyPatienceFactor, journeyQueueRatioFactor: custJourneyQueueRatioFactor,
   journeyDemandFactor: custJourneyDemandFactor, journeyMealMin: custJourneyMealMin,
   journeyRegularShare: custJourneyRegularShare, journeyNoteQueue: custJourneyNoteQueue,
+  /* v2.46 顾客深化二期 */
+  segProfile: custSegProfile, segCampaignOf: custSegCampaignOf, deepHTML: custDeepHTML,
+  complaintCompensate: custComplaintCompensate, complaintFollowup: custComplaintFollowup,
+  complaintRepeatWarnings: custComplaintRepeatWarnings,
+  tasterRecruit: custTasterRecruit, tasterFix: custTasterFix, tasterData: custTasterData,
+  deepDayTick: custDeepDayTick,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
@@ -1413,6 +1912,7 @@ try {
     GAME.sel.repFactor = function (store) { return custRepFactor(store); };
     GAME.sel.segCurve = custSegCurve; // 二期（稿 §5.2）
     GAME.sel.journeyData = function (storeId) { return custJourneyData(storeId); };
+    GAME.sel.segProfile = function (storeId) { return custSegProfile(storeId); };
     GAME.mut.customers = {
       addImpulse: function (storeId, seg, delta, lagDays, kind) { return custAddImpulse(storeId, seg, delta, lagDays, kind); },
       handleComplaint: function (id, action) { return custHandleComplaint(id, action); },
@@ -1421,6 +1921,9 @@ try {
       journeySetQueue: custJourneySetQueue, journeyTables: custJourneyTables,
       journeySetLayout: custJourneySetLayout, journeyTrainTouch: custJourneyTrainTouch,
       journeySetGreet: custJourneySetGreet, journeyTreat: custJourneyTreat,
+      /* v2.46 顾客深化二期 */
+      applySegCampaign: custApplyCampaign, complaintCompensate: custComplaintCompensate,
+      complaintFollowup: custComplaintFollowup, tasterRecruit: custTasterRecruit, tasterFix: custTasterFix,
     };
   }
 } catch (e) {}

@@ -1235,6 +1235,7 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof opsDeepTick === 'function') opsDeepTick(day); } catch (e) {}
   try { if (typeof talentDeepTick === 'function') talentDeepTick(day); } catch (e) {}
   try { if (typeof finDeepTick === 'function') finDeepTick(day); } catch (e) {}
+  try { if (typeof custDeepDayTick === 'function') custDeepDayTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

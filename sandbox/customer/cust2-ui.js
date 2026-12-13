@@ -359,6 +359,7 @@ function cust2StoreFlowHTML(store) {
   } else if (t.hasDayStats) {
     h += '<div class="kvR"><span>今天客人打分</span><b>今天还没有客人打分</b></div>';
   }
+  h += cust2SegProfileHTML(store);
   return h + '</div>';
 }
 
@@ -386,12 +387,32 @@ function cust2ZoneLineHTML(d) {
   return '今天这个商圈来了 ' + z.total + ' 人 · 我们店 ' + z.our + ' 人 · 去了附近对手店 ' + z.rival + ' 人';
 }
 
+
+/* v2.46：这家店常来的都是谁（一行，只读 customers 的常客样子；
+ * 没有近一周结账数就不写每单花多少，不现编）。 */
+function cust2SegProfileHTML(store) {
+  try {
+    if (typeof custSegProfile !== 'function' || !store) return '';
+    var prof = custSegProfile(store.id);
+    if (!prof || !prof.rows) return '';
+    var top = null;
+    for (var i = 0; i < prof.rows.length; i++) if (!top || prof.rows[i].share > top.share) top = prof.rows[i];
+    if (!top) return '';
+    var line = '常来的以' + top.label + '最多，占客人约 ' + Math.round(top.share * 100) + '%';
+    if (top.ticket != null) line += '，每单约花 ¥' + Math.round(top.ticket);
+    line += '；' + top.pref + '。';
+    if (top.campaign) line += '正对着他们办着「' + _c2uEsc(top.campaign.name) + '」。';
+    return '<div class="kvR"><span>常客样子</span><b>' + line + '</b></div>';
+  } catch (e) { return ''; }
+}
+
 /* ================= 对外对象 ================= */
 var CUST2UI = {
   storeToday: cust2StoreToday, zoneToday: cust2ZoneToday, repTodayAll: cust2RepTodayAll,
   storeQueueNote: cust2StoreQueueNote, lunchFeedCheck: cust2LunchFeedCheck,
   waitEstimate: cust2WaitEstimate,
   storeFlowHTML: cust2StoreFlowHTML, repTodayHTML: cust2RepTodayHTML, zoneLineHTML: cust2ZoneLineHTML,
+  segProfileHTML: cust2SegProfileHTML,
 };
 CUST2_UI_READY = true;
 

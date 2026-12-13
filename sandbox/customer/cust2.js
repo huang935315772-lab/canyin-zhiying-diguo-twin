@@ -881,6 +881,11 @@ function _cust2DayStat(day, storeId) {
       /* 阶段 5：结账渠道拆分（堂食/外卖/自提）。老档条目读到即补齐（全 0 = 拆分未知，
        * 不是「外卖 0 单」，界面不展示拆分行）。 */
       paidByChannel: { dine: 0, deliv: 0, takeaway: 0 },
+      /* v2.46：每类客人结了多少钱、走哪个渠道（常客样子用；与 revC/paidByChannel
+       * 同源同笔，只是拆到人身上，不另记一笔账）。老档条目读到即补齐全 0。 */
+      revCBySeg: { office: 0, student: 0, family: 0, tourist: 0 },
+      channelBySeg: { office: { dine: 0, deliv: 0, takeaway: 0 }, student: { dine: 0, deliv: 0, takeaway: 0 },
+        family: { dine: 0, deliv: 0, takeaway: 0 }, tourist: { dine: 0, deliv: 0, takeaway: 0 } },
     };
   }
   /* 老档条目缺 paidByChannel 时补齐（与 lunch/dinner 等缺省补齐同款写法） */
@@ -888,6 +893,12 @@ function _cust2DayStat(day, storeId) {
   if (typeof ds.paidByChannel.dine !== 'number') ds.paidByChannel.dine = 0;
   if (typeof ds.paidByChannel.deliv !== 'number') ds.paidByChannel.deliv = 0;
   if (typeof ds.paidByChannel.takeaway !== 'number') ds.paidByChannel.takeaway = 0;
+  if (!ds.revCBySeg || typeof ds.revCBySeg !== 'object') ds.revCBySeg = { office: 0, student: 0, family: 0, tourist: 0 };
+  if (!ds.channelBySeg || typeof ds.channelBySeg !== 'object') ds.channelBySeg = {};
+  for (var _sg = 0; _sg < CUST2_SEGS.length; _sg++) {
+    if (typeof ds.revCBySeg[CUST2_SEGS[_sg]] !== 'number') ds.revCBySeg[CUST2_SEGS[_sg]] = 0;
+    if (!ds.channelBySeg[CUST2_SEGS[_sg]]) ds.channelBySeg[CUST2_SEGS[_sg]] = { dine: 0, deliv: 0, takeaway: 0 };
+  }
   if (typeof ds.lunch !== 'number') ds.lunch = 0;
   if (typeof ds.dinner !== 'number') ds.dinner = 0;
   if (typeof ds.lunchLost !== 'number') ds.lunchLost = 0;
@@ -928,6 +939,12 @@ function _cust2NotePaid(day, storeId, seg, amountC, channel) {
   var ch = (channel === 'deliv' || channel === 'takeaway' || channel === 'dine') ? channel : 'dine';
   if (!ds.paidByChannel || typeof ds.paidByChannel !== 'object') ds.paidByChannel = { dine: 0, deliv: 0, takeaway: 0 };
   ds.paidByChannel[ch] = (ds.paidByChannel[ch] || 0) + 1;
+  /* v2.46 同一笔结账拆到这类客人身上（金额与渠道），供常客样子读数 */
+  if (!ds.revCBySeg) ds.revCBySeg = { office: 0, student: 0, family: 0, tourist: 0 };
+  if (amountC) ds.revCBySeg[seg] = (ds.revCBySeg[seg] || 0) + amountC;
+  if (!ds.channelBySeg) ds.channelBySeg = {};
+  if (!ds.channelBySeg[seg]) ds.channelBySeg[seg] = { dine: 0, deliv: 0, takeaway: 0 };
+  ds.channelBySeg[seg][ch] = (ds.channelBySeg[seg][ch] || 0) + 1;
 }
 function _cust2NoteWait(day, storeId, waitMin) {
   var ds = _cust2DayStat(day, storeId);
