@@ -1165,6 +1165,10 @@ function acqDemandRemediation(dealId, mode) {
   if (mode === 'discount') {
     if ((deal.round || 0) >= acqMaxRounds(deal)) return { ok: false, reason: '还价轮次已经用完，只能接受对方最后一口价或放弃' };
     var share = ACQ_PARAMS.ddDiscountShareRate[t.reason] || 0.5;
+    /* v2.43：卖方是对手品牌时，认账让价的痛快程度也看创始人性格 */
+    var ddStyle = acqFounderStyle(deal.brandId || t.brandId || null, deal.theirAskC || t.askC, deal.myOfferC || 0, (deal.round || 0) + 1);
+    if (ddStyle && ddStyle.concede != null) share = Math.min(0.95, share * (0.7 + 0.6 * ddStyle.concede));
+    deal.sellerStyle = ddStyle || acqSellerStyle(deal, t);
     var cutC = acqRoundThousandYuanC(deal.ddKnownFixC * share);
     var newAskC = Math.max(acqSellerBottomC(deal, t), (deal.theirAskC || t.askC) - cutC);
     deal.round = (deal.round || 0) + 1;
@@ -1177,7 +1181,7 @@ function acqDemandRemediation(dealId, mode) {
     acqEmit('offer', { dealId: deal.id, reply: 'counter', round: deal.round });
     return {
       ok: true, dealId: deal.id, mode: 'discount', reply: 'counter', round: deal.round,
-      cutC: cutC, counterC: newAskC, replyDeadlineDay: deal.replyDeadlineDay,
+      cutC: cutC, counterC: newAskC, replyDeadlineDay: deal.replyDeadlineDay, sellerStyle: deal.sellerStyle || null,
       note: '把完整版报告摆上桌，对方认了查实问题，让价 ' + acqMoneyC(cutC) + '，新价 ' + acqMoneyC(newAskC) + '（第 ' + deal.round + ' 轮）。接受就能签，也可以再谈。',
     };
   }
@@ -1234,6 +1238,61 @@ function acqNewDeal(st, t) {
   return deal;
 }
 
+/* ================= 谈判风格（v2.43：消费对手创始人性格） =================
+ * 卖方/买方是对手品牌时，谈判桌对面坐的是那位创始人：强硬的让步
+ * 慢、底线高，务实的让得干脆，保守的磨蹭，激进的想快点定下来。
+ * 让步多少、底线多高直接读 rivals 的 rivalNegotiateConcession /
+ * rivalFounderData（只读引用，不改对手的账），本域只把结果接进
+ * 还价与界面文案。独立标的卖方不是对手创始人，不编造性格：风格
+ * 按卖店成因说（成因本就决定让步节奏，再叠一层性格是双计），
+ * 数值与以前一模一样。对手不在场（未加载竞争域）时同样回退旧数。 */
+var ACQ_SELLER_STYLE = {
+  'loss-exit':    { trait: '急着脱手', concedeLabel: '让价干脆，先把店出手再说', line: '价钱好商量，别拖太久' },
+  'lease-expiry': { trait: '卡在租约上', concedeLabel: '有来有往，谈得拢就签', line: '续租谈不拢，店只能转出去' },
+  'owner-exit':   { trait: '不缺钱', concedeLabel: '咬得紧，轻易不让价', line: '不急着卖，价钱到了再说' },
+};
+/* 对手创始人的谈判风格；askC/offerC 为分，带上时顺带算对方这轮
+ * 会还到多少、底线在哪（rivalCounterC/rivalBottomC，单位分）。
+ * concede 为让步意愿 0–1（由对方底线反推，与 rivals 同一口径）。 */
+function acqFounderStyle(brandId, askC, offerC, round) {
+  if (!brandId) return null;
+  try {
+    if (typeof rivalFounderData !== 'function') return null;
+    var f = rivalFounderData(brandId);
+    if (!f) return null;
+    var out = {
+      brandId: brandId, founderName: f.name || '', trait: f.trait || '',
+      concedeLabel: f.concedeLabel || '', line: f.line || '',
+      concede: null, rivalCounterC: null, rivalBottomC: null, text: '',
+      styleText: (f.name ? f.name + '（' + f.trait + '）' : '对方老板') +
+        '谈判风格：' + f.concedeLabel + (f.line ? '——「' + f.line + '」' : ''),
+    };
+    if (typeof rivalNegotiateConcession === 'function' && askC > 0) {
+      var nc = rivalNegotiateConcession(brandId, askC / 100, (offerC || 0) / 100, round || 1);
+      if (nc) {
+        out.rivalCounterC = Math.round(nc.counter * 100);
+        out.rivalBottomC = Math.round(nc.bottom * 100);
+        out.text = nc.text || '';
+        out.concede = acqClamp((1 - nc.bottom / (askC / 100)) / 0.28, 0, 1);
+      }
+    }
+    return out;
+  } catch (e) { return null; }
+}
+/* 一笔交易的卖方风格：对手品牌读创始人性格，独立标的按成因说。 */
+function acqSellerStyle(deal, t) {
+  var brandId = (deal && deal.brandId) || (t && t.brandId) || null;
+  var fs = acqFounderStyle(brandId, t ? t.askC : 0, deal ? deal.myOfferC : 0, deal ? deal.round : 1);
+  if (fs) return fs;
+  var s = t && ACQ_SELLER_STYLE[t.reason];
+  if (!s) return null;
+  return {
+    brandId: null, founderName: '', trait: s.trait, concedeLabel: s.concedeLabel, line: s.line,
+    concede: null, rivalCounterC: null, rivalBottomC: null, text: '',
+    styleText: '卖方谈判风格：' + s.concedeLabel + '——「' + s.line + '」',
+  };
+}
+
 /* ================= 多轮还价（§6.1/§6.2，v2.25 做实） =================
  * 卖方底价 = 要价 − 已查实问题修复成本（尽调筹码直接压底价）；
  * 卖方底线 = 底价 × 成因系数（亏损急售最低、转行不缺钱最高），
@@ -1248,7 +1307,16 @@ function acqSellerFloorC(deal, t) {
 }
 function acqSellerBottomC(deal, t) {
   var rate = ACQ_PARAMS.negoBottomRate[t.reason] || 0.85;
-  return acqRoundYuanC(acqSellerFloorC(deal, t) * rate);
+  var bottomC = acqRoundYuanC(acqSellerFloorC(deal, t) * rate);
+  /* v2.43：卖方是对手品牌时，底线由创始人性格定——强硬的底线高、
+   * 务实的底线低；钳在底价七成八到九成之间，与直接点头的价位
+   * 不打架。独立标的没有创始人性格，底线照旧。 */
+  var fs = acqFounderStyle((deal && deal.brandId) || (t && t.brandId) || null, t.askC, 0, 1);
+  if (fs && fs.rivalBottomC != null) {
+    var floorC = acqSellerFloorC(deal, t);
+    bottomC = acqClamp(fs.rivalBottomC, Math.round(floorC * 0.78), Math.round(floorC * ACQ_PARAMS.acceptBand));
+  }
+  return bottomC;
 }
 function acqBreakDeal(st, deal, t, outcome, day) {
   day = (typeof day === 'number' ? day : acqDay());
@@ -1356,26 +1424,33 @@ function acqMakeOffer(targetId, offerC, opts) {
   var floorC = acqSellerFloorC(deal, t);
   var bottomC = acqSellerBottomC(deal, t);
   deal.sellerFloorC = floorC; deal.sellerBottomC = bottomC;
+  /* v2.43：对方谈判风格随交易留痕，界面与回话都读这一份 */
+  var style = acqFounderStyle(deal.brandId || t.brandId || null, deal.theirAskC, offerC, round);
+  deal.sellerStyle = style || acqSellerStyle(deal, t);
   st.bids.push({ dealId: deal.id, bidder: 'player', amtC: offerC, day: acqDay() });
   deal.negoLog.push({ round: round, who: '我方', amtC: offerC, day: acqDay(), note: '第 ' + round + ' 轮报价' });
   if (offerC < Math.round(floorC * ACQ_PARAMS.rejectBand)) {
     deal.sellerReply = 'rejected';
     acqBreakDeal(st, deal, t, '报价太低，对方觉得没诚意，不再谈');
-    return { ok: true, dealId: deal.id, reply: 'rejected', round: round, note: '对方觉得这个价没有诚意，谈崩了。' + (acqTargetById(t.id) ? ACQ_PARAMS.negoCoolDays + ' 天内对方不再接洽。' : '') };
+    return { ok: true, dealId: deal.id, reply: 'rejected', round: round, sellerStyle: deal.sellerStyle || null, note: '对方觉得这个价没有诚意，谈崩了。' + (acqTargetById(t.id) ? ACQ_PARAMS.negoCoolDays + ' 天内对方不再接洽。' : '') };
   }
   if (offerC >= deal.theirAskC || offerC >= Math.round(floorC * ACQ_PARAMS.acceptBand)) {
     var agreedC = offerC >= deal.theirAskC ? deal.theirAskC : offerC;
     deal.sellerReply = 'accepted'; deal.agreedC = agreedC; deal.stage = '报价待确认'; deal.replyDeadlineDay = 0;
     deal.negoLog.push({ round: round, who: '对方', amtC: agreedC, day: acqDay(), note: '对方点头，这个价可以签' });
     acqEmit('offer', { dealId: deal.id, reply: 'accepted', round: round });
-    return { ok: true, dealId: deal.id, reply: 'accepted', round: round, agreedC: agreedC, note: '对方点了头，' + acqMoneyC(agreedC) + ' 可以签' };
+    return { ok: true, dealId: deal.id, reply: 'accepted', round: round, agreedC: agreedC, sellerStyle: deal.sellerStyle || null, note: '对方点了头，' + acqMoneyC(agreedC) + ' 可以签' };
   }
-  /* 对方还价：从当前要价向底线让步一截，轮次越后让得越少 */
+  /* 对方还价：从当前要价向底线让步一截，轮次越后让得越少。
+   * v2.43：卖方是对手品牌时，创始人性格真实进让步——对方这轮
+   * 会还到多少先按其性格算一遍（强硬还得高、务实还得低），与
+   * 成因让步取中，底线已在 acqSellerBottomC 里按性格定过。 */
   var concede = (ACQ_PARAMS.negoConcedeRate[t.reason] || 0.35) * Math.pow(ACQ_PARAMS.negoConcedeDecay, round - 1);
   if (acqIsBrandDeal(deal)) concede *= ACQ_PARAMS.brandConcedeRate; // 品牌股东阻力，让步慢两成
   if ((deal.ddKnownFixC || 0) > 0) concede += ACQ_PARAMS.negoDdConcedeBonus;
   if (deal.ddConcedeBonus) concede += deal.ddConcedeBonus; // 卖方不肯整改，价格上多让一截
   var counterC = deal.theirAskC - (deal.theirAskC - Math.max(offerC, bottomC)) * concede;
+  if (style && style.rivalCounterC != null) counterC = (counterC + style.rivalCounterC) / 2;
   counterC = Math.max(bottomC, acqRoundThousandYuanC(counterC));
   var rival = acqRivalBidMaybe(st, deal, t, offerC, round);
   if (deal.rivalBid && deal.rivalBid.amtC > counterC) counterC = Math.min(t.askC, deal.rivalBid.amtC);
@@ -1383,20 +1458,20 @@ function acqMakeOffer(targetId, offerC, opts) {
     deal.sellerReply = 'accepted'; deal.agreedC = offerC; deal.stage = '报价待确认'; deal.replyDeadlineDay = 0;
     deal.negoLog.push({ round: round, who: '对方', amtC: offerC, day: acqDay(), note: '对方想了想，按我方报价成交' });
     acqEmit('offer', { dealId: deal.id, reply: 'accepted', round: round });
-    return { ok: true, dealId: deal.id, reply: 'accepted', round: round, agreedC: offerC, note: '对方想了想，按我方报价 ' + acqMoneyC(offerC) + ' 成交' };
+    return { ok: true, dealId: deal.id, reply: 'accepted', round: round, agreedC: offerC, sellerStyle: deal.sellerStyle || null, note: '对方想了想，按我方报价 ' + acqMoneyC(offerC) + ' 成交' };
   }
   deal.sellerReply = 'counter'; deal.theirAskC = counterC; deal.agreedC = counterC; deal.stage = '报价待确认';
   deal.replyDeadlineDay = acqDay() + ACQ_PARAMS.negoReplyDays;
   st.bids.push({ dealId: deal.id, bidder: 'seller', amtC: counterC, day: acqDay() });
   var finalRound = round >= acqMaxRounds(deal);
-  deal.negoLog.push({ round: round, who: '对方', amtC: counterC, day: acqDay(), note: finalRound ? '对方最后一口价' : '对方还价' });
+  deal.negoLog.push({ round: round, who: '对方', amtC: counterC, day: acqDay(), note: (finalRound ? '对方最后一口价' : '对方还价') + (style ? '（' + (style.founderName || '对方') + '，' + style.trait + '，' + style.concedeLabel + '）' : '') });
   acqEmit('offer', { dealId: deal.id, reply: 'counter', round: round });
-  var note = '对方还价到 ' + acqMoneyC(counterC) + '（第 ' + round + ' 轮）';
+  var note = (style && style.text ? style.text + '，' : '') + '对方还价到 ' + acqMoneyC(counterC) + '（第 ' + round + ' 轮）';
   if (rival) note += '；' + rival.name + '也入场出价 ' + acqMoneyC(rival.amtC) + '，对方咬住不肯再降';
   else if (deal.rivalBid) note += '；' + deal.rivalBid.name + '的出价 ' + acqMoneyC(deal.rivalBid.amtC) + ' 还在桌上';
   note += finalRound ? '。这是最后一口价，' + acqFmtDate(deal.replyDeadlineDay) + ' 前接受就能签，过期谈崩。'
     : '。接受这个价就能签，也可以再加一轮（最多 ' + acqMaxRounds(deal) + ' 轮），' + acqFmtDate(deal.replyDeadlineDay) + ' 前要答复。';
-  return { ok: true, dealId: deal.id, reply: 'counter', round: round, counterC: counterC, rivalBid: deal.rivalBid || null, replyDeadlineDay: deal.replyDeadlineDay, note: note };
+  return { ok: true, dealId: deal.id, reply: 'counter', round: round, counterC: counterC, rivalBid: deal.rivalBid || null, replyDeadlineDay: deal.replyDeadlineDay, sellerStyle: deal.sellerStyle || null, note: note };
 }
 function acqCounterOffer(dealId, offerC, opts) {
   var deal = acqDealById(dealId);
@@ -2083,6 +2158,7 @@ function acqDealView(dealId) {
       mode: holding.mode, startDay: holding.integStartDay, endDay: holding.integEndDay,
       costC: holding.integCostPaidC || 0, report: holding.integReport || deal.integReport || null,
     } : null,
+    sellerStyle: deal.sellerStyle || acqSellerStyle(deal, t),
     myOfferC: deal.myOfferC || 0, theirAskC: deal.theirAskC || 0, agreedC: deal.agreedC || 0,
     priceC: deal.priceC || 0, depositC: deal.depositC || 0,
     replyDeadlineDay: deal.replyDeadlineDay || 0, rivalBid: deal.rivalBid || null,
@@ -2350,6 +2426,7 @@ function acqMaybeInbound(st, day) {
     amtC: offerC, firstOfferC: offerC, refC: refC, ceilingC: ceilingC,
     day: day, expireDay: day + ACQ_PARAMS.inboundExpireDays, state: '待回应',
     round: 0, myAskC: 0, trigger: gate.trigger,
+    buyerStyle: acqFounderStyle(brand.id, ceilingC, offerC, 1),
     log: [{ round: 0, who: brand.name, amtC: offerC, day: day, note: '递来收购意向' }],
     outcome: '', consequence: null,
   };
@@ -2372,6 +2449,7 @@ function acqInboundList() {
       amtC: x.amtC, firstOfferC: x.firstOfferC || x.amtC, day: x.day, expireDay: x.expireDay,
       state: x.state, round: x.round || 0, maxRounds: ACQ_PARAMS.inboundMaxRounds,
       myAskC: x.myAskC || 0, outcome: x.outcome || '',
+      buyerStyle: x.buyerStyle || acqFounderStyle(x.fromBrandId, x.ceilingC || x.amtC, x.amtC, (x.round || 0) + 1),
       consequence: x.consequence ? x.consequence.text : '',
       log: (x.log || []).slice(),
     };
@@ -2629,22 +2707,31 @@ function acqRespondInbound(id, action, counterAmtC) {
   }
   if (askC <= ceilingC && askC <= x.amtC * 1.08) return acqInboundAccept(st, x, askC, day);
   var concede = ACQ_PARAMS.inboundConcedeRates[Math.min(x.round - 1, ACQ_PARAMS.inboundConcedeRates.length - 1)];
-  try {
-    var rst2 = acqRivalStateOrNull();
-    var bb = null;
-    if (rst2 && Array.isArray(rst2.brands)) rst2.brands.forEach(function (b) { if (b.id === x.fromBrandId) bb = b; });
-    if (bb && typeof bb.aggr === 'number') concede = acqClamp(concede + (60 - bb.aggr) / 500, 0.15, 0.60);
-  } catch (e) {}
+  /* v2.43：买方创始人性格定加价速度——务实肯让步、加价干脆，
+   * 强硬保守咬得紧、每轮只挪一点。读不到性格时保留旧微调。 */
+  var buyerStyle = acqFounderStyle(x.fromBrandId, ceilingC, x.amtC, x.round);
+  if (buyerStyle) x.buyerStyle = buyerStyle;
+  if (buyerStyle && buyerStyle.concede != null) {
+    concede = acqClamp(concede * (0.55 + 0.9 * buyerStyle.concede), 0.12, 0.65);
+  } else {
+    try {
+      var rst2 = acqRivalStateOrNull();
+      var bb = null;
+      if (rst2 && Array.isArray(rst2.brands)) rst2.brands.forEach(function (b) { if (b.id === x.fromBrandId) bb = b; });
+      if (bb && typeof bb.aggr === 'number') concede = acqClamp(concede + (60 - bb.aggr) / 500, 0.15, 0.60);
+    } catch (e) {}
+  }
   var counterC = Math.min(ceilingC, acqRoundThousandYuanC(x.amtC + (Math.min(askC, ceilingC) - x.amtC) * concede));
   if (counterC <= x.amtC) counterC = Math.min(ceilingC, x.amtC + 100000);
   if (counterC >= askC) return acqInboundAccept(st, x, askC, day);
   x.amtC = counterC;
-  x.log.push({ round: x.round, who: x.brandName || '对方', amtC: counterC, day: day, note: '对方加价' });
+  x.log.push({ round: x.round, who: x.brandName || '对方', amtC: counterC, day: day, note: '对方加价' + (buyerStyle ? '（' + (buyerStyle.founderName || '对方') + '，' + buyerStyle.trait + '，' + buyerStyle.concedeLabel + '）' : '') });
   acqEmit('inboundCounter', { inboundId: x.id, amtC: counterC, round: x.round });
   var lastRound = x.round >= ACQ_PARAMS.inboundMaxRounds;
   return {
     ok: true, inboundId: x.id, reply: 'counter', amtC: counterC, round: x.round,
-    note: (x.brandName || '对方') + '加到 ' + acqMoneyC(counterC) + '（第 ' + x.round + ' 轮）' +
+    buyerStyle: buyerStyle || null,
+    note: (buyerStyle ? (buyerStyle.founderName || '对方') + '（' + buyerStyle.trait + '，' + buyerStyle.concedeLabel + '），' : '') + (x.brandName || '对方') + '加到 ' + acqMoneyC(counterC) + '（第 ' + x.round + ' 轮）' +
       (lastRound ? '，这是对方最后一口价：接受就成交，再还价就谈崩。' : '。接受这个价就成交，也可以再还一轮（最多 ' + ACQ_PARAMS.inboundMaxRounds + ' 轮）。') +
       acqFmtDate(x.expireDay) + ' 前答复，过期作废。',
   };
@@ -2843,6 +2930,7 @@ function acqBrandTargets() {
       askC: snap.askC, reportedRevC: snap.reportedRevC, reportedEbitdaC: snap.reportedEbitdaC,
       distress: snap.distress,
       stanceNote: snap.distress ? '最近手头紧，愿意谈' : '现金还宽裕，要价不会松口',
+      sellerStyle: acqFounderStyle(b.id, snap.askC, 0, 1),
       coolUntilDay: coolUntil > acqDay() ? coolUntil : 0,
       tooStrong: tooStrong, affordableC: affordableC,
       dealId: openBrandDeal && openBrandDeal.brandId === b.id ? openBrandDeal.id : null,
@@ -2896,6 +2984,7 @@ function acqStartBrandDeal(brandId, opts) {
     ok: true, dealId: deal.id, brandId: brandId, askC: snap.askC, storeCount: snap.storeCount,
     refRangeC: deal.refRangeC, confidence: deal.confidence,
     note: '已跟' + brand.name + '接洽整体收购（' + snap.storeCount + ' 家店加牌子），对方要价 ' + acqMoneyC(snap.askC) +
+      '。' + ((acqFounderStyle(brandId, snap.askC, 0, 1) || {}).styleText || '') +
       '。体量大，建议先做完整版尽调再报价；不做尽调直接报价也可以，风险自己担。还价最多谈 ' + ACQ_PARAMS.brandMaxRounds + ' 轮。',
   };
 }
@@ -3428,7 +3517,7 @@ act = '<button class="actBtn" data-acq-brand="' + b.brandId + '">发起整体收
 }
 return '<tr><td><b>' + acqEsc(b.name) + '</b><br><span style="color:var(--mut);font-size:11.5px">' +
 acqEsc(b.trait) + ' · ' + acqEsc(b.kind) + ' · 广州 ' + b.storeCount + ' 家店</span></td>' +
-'<td>' + acqEsc(b.stanceNote) + (note? '<br><span style="color:#FFD479;font-size:11.5px">' + acqEsc(note) + '</span>': '') + '</td>' +
+'<td>' + acqEsc(b.stanceNote) + (b.sellerStyle? '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(b.sellerStyle.styleText) + '</span>': '') + (note? '<br><span style="color:#FFD479;font-size:11.5px">' + acqEsc(note) + '</span>': '') + '</td>' +
 '<td class="r">' + acqMoneyWanC(b.askC) + '<br><span style="color:var(--mut);font-size:11.5px">全盘要价</span></td>' +
 '<td class="r">营收 ' + acqMoneyWanC(b.reportedRevC) + '<br><span style="color:var(--mut);font-size:11.5px">利润 ' + acqMoneyWanC(b.reportedEbitdaC) + ' · 对方自报</span></td>' +
 '<td>' + act + '</td></tr>';
@@ -3464,7 +3553,8 @@ function acqTabMarket(body, el, B, d) {
     var nego = deal && deal.stage === '报价待确认' && deal.sellerReply === 'counter'
       ? '<br><span style="color:#FFD479;font-size:11.5px">谈判第 ' + deal.round + ' 轮，对方还价 ' + acqMoneyWanC(deal.theirAskC) + '，去「我方交易」答复</span>' : '';
     return '<tr><td><b>' + acqEsc(p.name) + '</b>' + (p.watched ? ' <span class="pill">已关注</span>' : '') + (cooling ? ' <span class="pill">对方冷处理中</span>' : '') + '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(p.city) + ' · ' + acqEsc(p.zone) + ' · ' + acqEsc(p.kind) + ' · ' + p.storeCount + ' 家店</span>' + nego + '</td>' +
-      '<td>' + acqEsc(p.reasonLabel) + '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(p.reasonBlurb) + '</span></td>' +
+      '<td>' + acqEsc(p.reasonLabel) + '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(p.reasonBlurb) + '</span>' +
+      (function () { var sty = acqSellerStyle(deal, t); return sty ? '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(sty.styleText) + '</span>' : ''; })() + '</td>' +
       '<td class="r">' + acqMoneyWanC(p.askC) + '</td>' +
       '<td class="r">营收 ' + acqMoneyWanC(p.revRangeC[0]) + ' – ' + acqMoneyWanC(p.revRangeC[1]) + '<br><span style="color:var(--mut);font-size:11.5px">利润 ' + acqMoneyWanC(p.profitRangeC[0]) + ' – ' + acqMoneyWanC(p.profitRangeC[1]) + ' · 转让方自报</span></td>' +
       '<td class="r">' + (rr ? acqMoneyWanC(rr.loC) + ' – ' + acqMoneyWanC(rr.hiC) : '—') + '<br><span style="color:var(--mut);font-size:11.5px">基于公开信息估算 · 置信' + (rr ? rr.confidence : '低') + '</span></td>' +
@@ -3537,7 +3627,8 @@ function acqTabDeals(body, el, B, d) {
     if (dl.stage === '报价待确认' && dl.sellerReply === 'counter') {
       extra = '<br><span style="color:#FFD479;font-size:11.5px">第 ' + dl.round + '/' + acqMaxRounds(dl) + ' 轮：我方出 ' + acqMoneyWanC(dl.myOfferC) + '，对方还 ' + acqMoneyWanC(dl.theirAskC) +
         (dl.rivalBid ? '；' + acqEsc(dl.rivalBid.name) + '已出价 ' + acqMoneyWanC(dl.rivalBid.amtC) : '') +
-        '。' + acqFmtDate(dl.replyDeadlineDay) + ' 前答复，过期谈崩' + (dl.rivalBid ? '，店会被' + acqEsc(dl.rivalBid.name) + '买走' : '') + '</span>';
+        '。' + acqFmtDate(dl.replyDeadlineDay) + ' 前答复，过期谈崩' + (dl.rivalBid ? '，店会被' + acqEsc(dl.rivalBid.name) + '买走' : '') + '</span>' +
+        (view && view.sellerStyle ? '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(view.sellerStyle.styleText) + '</span>' : '');
     }
     if (view && view.schedule.length) {
       extra += '<br><span style="font-size:11.5px;color:var(--mut)">尾款 ' + acqMoneyWanC(view.tailC) + '：' + view.schedule.map(function (x) {
@@ -3724,6 +3815,7 @@ function acqTabInbound(body, el, B, d) {
       extra = '<br><span style="color:#FFD479;font-size:11.5px">' + acqEsc(x.brandName) + '出价 ' + acqMoneyWanC(x.amtC) +
         (x.round ? '（谈到第 ' + x.round + '/' + x.maxRounds + ' 轮，我方要过 ' + acqMoneyWanC(x.myAskC) + '）' : '') +
         '，' + acqFmtDate(x.expireDay) + ' 前答复，过期作废</span>' +
+        (x.buyerStyle ? '<br><span style="color:var(--mut);font-size:11.5px">' + acqEsc(x.buyerStyle.styleText) + '</span>' : '') +
         (store ? '<br><span style="color:var(--mut);font-size:11.5px">这家店日营收约 ' + acqMoneyC((store.revenue || 0) * 100) + '，健康 ' + (store.health != null ? store.health : '—') + '，员工 ' + (store.staff || 0) + ' 人。接受后一半员工转到其他店，其余协商解除并付安置费，对价进公司账户，这家店换上' + acqEsc(x.brandName) + '的招牌。</span>' : '');
       act = '<button class="actBtn" data-acq-in-accept="' + x.id + '">接受 ' + acqMoneyWanC(x.amtC) + '</button>' +
         '<span style="margin-left:5px;white-space:nowrap">还价到 <input id="acqInAsk-' + x.id + '" type="number" min="1" step="1" value="' + Math.round(x.amtC * 1.25 / 1000000) + '" style="width:64px"> 万' +

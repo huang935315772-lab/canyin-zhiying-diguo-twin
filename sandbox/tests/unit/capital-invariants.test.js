@@ -280,7 +280,7 @@ test('A7 定点：四种合法 kind 之外全部拒绝且余额不变', () => {
   expect(ev(g, 'JSON.stringify(CAP_CHANNEL_KINDS)')).toBe(JSON.stringify(['dividend', 'salary', 'inject', 'internal']));
   // mut 层不存在公司现金→个人证券等直达函数：写入口只有 transfer/bankSecTransfer 等既定面
   expect(ev(g, 'Object.keys(GAME.mut.capital).sort().join(",")')).toBe(
-    'addAlert,addWatch,bankSecTransfer,cancelOrder,payFounderSalary,placeOrder,processOrders,requestChannel,settleTrade,transfer');
+    'addAlert,addWatch,bankSecTransfer,cancelOrder,esopExercise,esopGrant,esopReclaimLeavers,esopSetupPool,ipoCompleteCoach,ipoFixRectify,ipoPause,ipoPrepareDoc,ipoReply,ipoResume,ipoSetPrice,ipoStart,ipoSubmit,ipoTerminate,irStart,mafundDistribute,mafundExit,mafundInvest,mafundLiquidate,mafundScreen,mafundSetup,payFounderSalary,placeOrder,processOrders,requestChannel,settleTrade,transfer');
 });
 
 test('A7 fast-check：随机 kind 字符串只有四种合法 kind 可能成功', () => {

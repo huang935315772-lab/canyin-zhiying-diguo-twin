@@ -178,7 +178,8 @@ function capSeedState() {
        * 其他股东应付；设了家族信托就进信托，没设先进这个家族账户单独留存。 */
       family: { bankC: 0, divTaxHist: [], divTotalC: 0 },
     },
-    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    equityStruct: { founderPct: CAP_PARAMS.equity.founderPct, familyPct: 0, platformPct: CAP_PARAMS.equity.platformPct, investorPct: CAP_PARAMS.equity.investorPct, optionPoolPct: 0, employeePct: 0, regCapitalC: CAP_PARAMS.regCapitalC, history: [{ day: day, kind: '开局', note: '创始人 78% · 员工持股平台 12% · 早期投资人 10%' }] },
+    listingPrep: null,               // v2.43 上市后市值管理预备（投资者关系/股权激励/并购基金），capListingPrepNormalize 懒补齐；开局全零、不动任何既有数字
     payablesC: 0,                    // 分红时其他股东应付份额（稿 §3.2 通道一：不进任何个人账户）
     taxPayableC: 0,                  // 公司代扣个税待缴（分红/薪酬代扣，备忘）
     orders: [], trades: [], ledger: [],
@@ -207,6 +208,7 @@ function capState() {
     st = capSeedState();
     try { GAME.state.capital = st; } catch (e) {}
     _capLedger(st, 'founderBank', '开局', CAP_PARAMS.founderBankC, '个人银行账户开局资产', 'seed');
+    if (typeof capListingPrepNormalize === 'function') capListingPrepNormalize(st); // v2.43 预备域全零种子
     capEnsureFinAll(st);
     return st;
   }
@@ -231,6 +233,9 @@ function capState() {
   if (typeof st.accounts.family.divTotalC !== 'number' || !isFinite(st.accounts.family.divTotalC)) st.accounts.family.divTotalC = 0;
   if (!st.equityStruct) st.equityStruct = capSeedState().equityStruct;
   if (typeof st.equityStruct.familyPct !== 'number' || !isFinite(st.equityStruct.familyPct)) st.equityStruct.familyPct = 0; // v2.38 旧档无家族持股按 0
+  if (typeof st.equityStruct.optionPoolPct !== 'number' || !isFinite(st.equityStruct.optionPoolPct)) st.equityStruct.optionPoolPct = 0; // v2.43 旧档无期权池按 0
+  if (typeof st.equityStruct.employeePct !== 'number' || !isFinite(st.equityStruct.employeePct)) st.equityStruct.employeePct = 0; // v2.43 旧档无员工行权持股按 0
+  if (typeof capListingPrepNormalize === 'function') capListingPrepNormalize(st); // v2.43 旧档补预备域（全零，不改既有数字）
   if (!Array.isArray(st.orders)) st.orders = [];
   if (!Array.isArray(st.trades)) st.trades = [];
   if (!Array.isArray(st.ledger)) st.ledger = [];
@@ -265,6 +270,7 @@ function _capLedger(st, acct, kind, deltaC, note, ref, bucket) {
   else if (acct === 'familyTrust') { try { bal = GAME.state.founderLife.legacy.trust.balanceC || 0; } catch (e) { bal = 0; } }
   else if (acct === 'founderSec' || acct === 'corpSec') { var s = capSec(st, acct === 'corpSec' ? 'corp' : 'founder'); bal = s.availC + s.frozenC + s.unsettledC; }
   else if (acct === 'company') { try { bal = (GAME.state.money.cash || 0) * 100; } catch (e) { bal = 0; } }
+  else if (acct === 'mafund') { try { var _mf = st.listingPrep && st.listingPrep.mafund; bal = (_mf && _mf.active) ? (_mf.active.cashC || 0) : 0; } catch (e) { bal = 0; } } // v2.43 并购基金现金（基金的钱，不是公司现金）
   var e = { lid: 'L' + st.ledgerSeq, day: capDay(), min: capMin(), acct: acct, kind: kind, deltaC: Math.round(deltaC || 0), balAfterC: bal, ref: ref || '', note: note || '', bucket: bucket || null };
   st.ledger.push(e);
   if (st.ledger.length > CAP_PARAMS.ledgerCap) _capArchiveOld(st, 'ledger');
@@ -1059,9 +1065,16 @@ function _capExecInject(st, amountC, opts) {
   f.bankC -= paidC;
   if (!_capCompanyEarnYuan(yuan, '创始人注资')) { f.bankC += paidC; return { ok: false, reason: '公司入账失败，已退回个人账户' }; }
   eq.regCapitalC += paidC;
+  var _founderOldPct = eq.founderPct;
   eq.founderPct = Math.round((founderCapitalC + paidC) / eq.regCapitalC * 10000) / 100;
-  eq.platformPct = Math.round((eq.regCapitalC - founderCapitalC - paidC) > 0 ? (100 - eq.founderPct) * (CAP_PARAMS.equity.platformPct / (CAP_PARAMS.equity.platformPct + CAP_PARAMS.equity.investorPct)) * 100 : 0) / 100;
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.platformPct) * 100) / 100;
+  /* v2.43：其余持股方（家族/平台/投资人/期权池/已行权员工）按原相对比例等比稀释，
+   * 不再只重算平台与投资人——否则设了期权池或家族持股后注资会把总和算穿。
+   * 开局口径（家族/期权池/员工皆 0）下与旧公式结果一致（平台:投资人仍 12:10）。 */
+  var _othersOld = 100 - _founderOldPct, _scale = _othersOld > 0 ? (100 - eq.founderPct) / _othersOld : 0;
+  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct'].forEach(function (k) {
+    eq[k] = Math.round((+eq[k] || 0) * _scale * 10000) / 10000;
+  });
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct) * 10000) / 10000;
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
@@ -1404,6 +1417,7 @@ function capCheckAlerts(st, day) {
 function capDailyDay(day) {
   var st = capState();
   capIpoDaily(st, day); // v2.31：筹备按自然日推进，休市日也走
+  if (typeof capPrepDaily === 'function') capPrepDaily(st, day); // v2.43：投资者关系到点/期权离职回收/基金季度结算，休市日也走；不直接动公司现金
   if (!capIsTradingDay(day)) { // 休市日：只挪交收/解冻口径按交易日算，不生成 K 线（稿 §4.5）
     st._day = day;
     return st;
@@ -1796,7 +1810,10 @@ function capIpoPricing() {
     lowC = gv * 0.85 / shares; highC = gv * 1.15 / shares;
     source = '按最近利润与餐饮同行估值带估的参考区间，生成企业估值报告后会更准';
   }
-  var adj = 1 + (p.valAdjPct || 0) / 100 + (st.regime.state === '牛市' ? 0.10 : st.regime.state === '熊市' ? -0.15 : 0);
+  /* v2.43：机构关注度抬定价区间（关注度 100 封顶 +5%）；没做过投资者关系时为 0，区间与从前一致 */
+  var irAttention = (typeof capIrAttention === 'function') ? capIrAttention(st) : 0;
+  var irAdjPct = Math.min(5, irAttention * 0.05);
+  var adj = 1 + (p.valAdjPct || 0) / 100 + irAdjPct / 100 + (st.regime.state === '牛市' ? 0.10 : st.regime.state === '熊市' ? -0.15 : 0);
   lowC = Math.max(100, Math.round(lowC * adj)); highC = Math.max(lowC + 1, Math.round(highC * adj));
   var fin = capIpoFinancials();
   var epsC = fin.net12C > 0 ? fin.net12C / shares : 0;
@@ -1805,6 +1822,7 @@ function capIpoPricing() {
   var newShares = Math.round(shares * CAP_IPO_PARAMS.newSharePct / (100 - CAP_IPO_PARAMS.newSharePct));
   return { ok: true, lowC: lowC, highC: highC, source: source, shares: shares, newShares: newShares,
     epsC: Math.round(epsC), peCap: B.peCap, peCapC: peCapC, regime: st.regime.state, valAdjPct: p.valAdjPct || 0,
+    irAttention: irAttention, irAdjPct: Math.round(irAdjPct * 100) / 100,
     raiseAtLowC: lowC * newShares, raiseAtHighC: highC * newShares };
 }
 function capIpoSetPrice(priceC) {
@@ -2350,6 +2368,7 @@ function capRenderIpo(body, st, el, B, d) {
     return '<div style="font-size:12px;padding:3px 0">' + (typeof fmtDateShort === 'function' ? fmtDateShort(l.day) : ('第' + l.day + '天')) + ' · ' + capEsc(l.text) + '</div>';
   }).join('');
   h += '<div id="capIpoMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  if (typeof capListingPrepHtml === 'function') h += capListingPrepHtml(st); // v2.43 上市后的准备（投资者关系/股权激励/并购基金）
   body.innerHTML = h;
   body.querySelectorAll('[data-ipoboard]').forEach(function (b) {
     b.addEventListener('click', function () { capUiIpoBoard = b.dataset.ipoboard; capCapitalHome(el, B, d); });
@@ -2376,6 +2395,7 @@ function capRenderIpo(body, st, el, B, d) {
       capCapitalHome(el, B, d);
     });
   });
+  if (typeof capWireListingPrep === 'function') capWireListingPrep(body, el, B, d); // v2.43
 }
 function capCapitalHome(el, B, d) {
   if (!el) return;
@@ -2447,4 +2467,697 @@ function capCapitalHome(el, B, d) {
     capRenderBankAssets(body, st);
   }
 }
+/* ================= 上市后市值管理预备（v2.43） =================
+ * 公司尚未上市，本批只为上市后做准备，不编假上市、不产生募资到账：
+ * ① 投资者关系：路演/调研接待/业绩说明会预演，花公司真钱、耗真实天数，
+ *    攒机构关注度；关注度抬 IPO 定价区间（capIpoPricing，封顶 +5%），
+ *    并压低后续合设并购基金时外部资本收的管理费（签约时锁定）。
+ * ② 股权激励：期权池按占股比例设立，全体原股东等比稀释（创始人/家族/
+ *    平台/投资人同口径，总和恒 100，不双计）；授予花名册真实核心员工，
+ *    行权价、归属期、离职回收（未归属收回、已归属留 90 天行权窗）齐全；
+ *    行权款真进公司现金，行权份额从期权池转到员工持股，不再二次稀释。
+ * ③ 并购基金：与外部资本合设，我们出资真扣公司现金进基金账户（外部
+ *    出资是基金的钱，绝不进公司现金）；管理费按季从基金现金扣；标的先
+ *    筛选摸底再投，投出的是基金的钱（不重复扣公司现金）；持有期收益/
+ *    亏损按季结算进基金净值，退出与分配走瀑布分成（先回本、门槛收益内
+ *    按出资比例、超额部分外部管理人抽成），我们那份才回公司现金，
+ *    亏了也按出资比例真承担。
+ * 状态挂 GAME.state.capital.listingPrep（随存档持久化），旧档缺字段由
+ * capListingPrepNormalize 补齐；开局全零，没动手时与 v2.42 数字一致。 */
+var CAP_PREP_PARAMS = {
+  ir: {
+    activities: [
+      { id: 'roadshow', name: '机构路演', costYuan: 120000, days: 14, gain: 18, note: '带管理层跑一圈机构，讲清门店模型与扩张节奏' },
+      { id: 'research', name: '调研接待', costYuan: 40000, days: 7, gain: 10, note: '请机构到店里看后厨与客流，账目当面答疑' },
+      { id: 'rehearsal', name: '业绩说明会预演', costYuan: 60000, days: 10, gain: 12, note: '按上市后说明会的规格彩排，问题先过一遍' },
+    ],
+    attentionCap: 100, decayPer30d: 3, pricingAdjCapPct: 5, // 定价区间抬升封顶（关注度×0.05%）
+    feeDiscountCapPct: 0.5,                                  // 基金管理费最多压低 0.5 个百分点（关注度×0.005）
+  },
+  esop: {
+    setupCostYuan: 80000, expandCostYuan: 40000, poolCapPct: 20,
+    grantMaxPct: 3, grantMinPct: 0.05, leaveWindowDays: 90,
+    defaultVestMonths: 48, defaultCliffMonths: 12,
+  },
+  mafund: {
+    partners: [
+      { id: 'jianghai', name: '江海资本', feePct: 2.0, carryPct: 20, hurdlePct: 8, needAttention: 0, note: '出资爽快，管理费按行规收' },
+      { id: 'mingzhou', name: '明州产业基金', feePct: 1.8, carryPct: 20, hurdlePct: 7, needAttention: 20, note: '条件最好，但先得让机构圈子认识行无疆（关注度 20）' },
+      { id: 'lingnan', name: '岭南创投', feePct: 2.2, carryPct: 15, hurdlePct: 8, needAttention: 0, note: '管理费贵些，超额收益抽成低' },
+    ],
+    sizeMinYuan: 5000000, sizeMaxYuan: 200000000, ourPctMin: 10, ourPctMax: 49,
+    setupCostPct: 0.2, setupCostMinYuan: 50000, screenCostYuan: 60000, screenDays: 7,
+    investMinYuan: 500000, minHoldDays: 90, quarterDays: 90,
+    candidates: [
+      { id: 'xiangzikou', name: '巷子口面馆', kind: '面馆', city: '广州', stores: 14, askYuan: 6000000, yieldPct: 14, risk: '中', note: '社区店复购稳，老板想套现退休' },
+      { id: 'qinghe', name: '青禾轻食', kind: '轻食', city: '深圳', stores: 9, askYuan: 4500000, yieldPct: 9, risk: '低', note: '写字楼午餐盘子稳，增速慢' },
+      { id: 'shancheng', name: '山城老火锅', kind: '火锅', city: '成都', stores: 6, askYuan: 8000000, yieldPct: -6, risk: '高', note: '网红店热度退了，租金还锁在高位' },
+      { id: 'aofeng', name: '澳丰茶餐厅', kind: '茶餐厅', city: '广州', stores: 11, askYuan: 5200000, yieldPct: 18, risk: '中', note: '老字号口碑好，供应链能跟行无疆共用' },
+    ],
+  },
+};
+function _capPrepNum(v, dflt) { return (typeof v === 'number' && isFinite(v)) ? v : dflt; }
+function capListingPrepNormalize(st) {
+  if (!st || typeof CAP_PREP_PARAMS === 'undefined') return null;
+  var p = st.listingPrep;
+  if (!p || typeof p !== 'object') p = st.listingPrep = {};
+  if (!p.ir || typeof p.ir !== 'object') p.ir = {};
+  p.ir.attention = _capClamp(_capPrepNum(p.ir.attention, 0), 0, CAP_PREP_PARAMS.ir.attentionCap);
+  if (!Array.isArray(p.ir.activities)) p.ir.activities = [];
+  p.ir.spentC = _capPrepNum(p.ir.spentC, 0);
+  if (typeof p.ir.lastDecayDay !== 'number') p.ir.lastDecayDay = capDay();
+  if (typeof p.ir.seq !== 'number') p.ir.seq = p.ir.activities.length;
+  if (!p.esop || typeof p.esop !== 'object') p.esop = {};
+  if (!Array.isArray(p.esop.grants)) p.esop.grants = [];
+  p.esop.spentC = _capPrepNum(p.esop.spentC, 0);
+  if (p.esop.poolSetupDay === undefined) p.esop.poolSetupDay = null;
+  if (typeof p.esop.seq !== 'number') p.esop.seq = p.esop.grants.length;
+  if (!p.mafund || typeof p.mafund !== 'object') p.mafund = {};
+  if (p.mafund.active === undefined) p.mafund.active = null;
+  if (!Array.isArray(p.mafund.history)) p.mafund.history = [];
+  if (typeof p.mafund.seq !== 'number') p.mafund.seq = p.mafund.history.length + (p.mafund.active ? 1 : 0);
+  var f = p.mafund.active;
+  if (f && typeof f === 'object') {
+    ['sizeC', 'ourContribC', 'extContribC', 'cashC', 'feePayableC', 'feePaidC', 'screenSpentC',
+     'distributedOurC', 'distributedTotalC', 'realizedPnlOurC'].forEach(function (k) { f[k] = _capPrepNum(f[k], 0); });
+    if (!Array.isArray(f.candidates)) f.candidates = [];
+    if (!Array.isArray(f.holdings)) f.holdings = [];
+    if (!Array.isArray(f.ledger)) f.ledger = [];
+    if (typeof f.nextFeeDay !== 'number') f.nextFeeDay = capDay() + CAP_PREP_PARAMS.mafund.quarterDays;
+  } else if (f != null) p.mafund.active = null;
+  return p;
+}
+function capPrepState() { var st = capState(); return capListingPrepNormalize(st); }
+function _capPrepSpend(st, yuan, why, bucket) {
+  yuan = Math.round(yuan);
+  if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  if (capCompanyCashYuan() < yuan)
+    return { ok: false, reason: '公司现金不足，这笔 ' + capMoneyC(yuan * 100) + ' 付不出（现有 ' + capMoneyC(capCompanyCashYuan() * 100) + '）' };
+  if (!_capCompanySpendYuan(yuan, why)) return { ok: false, reason: '公司现金划出失败' };
+  if (bucket) bucket.spentC = (bucket.spentC || 0) + yuan * 100;
+  _capLedger(st, 'company', '上市预备', -yuan * 100, why, 'listing-prep');
+  return { ok: true, yuan: yuan };
+}
+function _capPrepEarn(st, yuan, why) {
+  yuan = Math.round(yuan);
+  if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  if (!_capCompanyEarnYuan(yuan, why)) return { ok: false, reason: '公司入账失败' };
+  _capLedger(st, 'company', '上市预备', yuan * 100, why, 'listing-prep');
+  return { ok: true, yuan: yuan };
+}
+function capIrAttention(st) {
+  try {
+    var p = st && st.listingPrep;
+    return p && p.ir ? _capClamp(_capPrepNum(p.ir.attention, 0), 0, 100) : 0;
+  } catch (e) { return 0; }
+}
+function capIrFinancingTerms(st) {
+  var att = capIrAttention(st || capState());
+  return {
+    attention: att,
+    pricingAdjPct: Math.round(Math.min(CAP_PREP_PARAMS.ir.pricingAdjCapPct, att * 0.05) * 100) / 100,
+    feeDiscountPct: Math.round(Math.min(CAP_PREP_PARAMS.ir.feeDiscountCapPct, att * 0.005) * 1000) / 1000,
+    spreadAdjBps: -Math.round(Math.min(50, att * 0.5)),
+  };
+}
+function capIrStart(activityId) {
+  var st = capState(), prep = capListingPrepNormalize(st), ir = prep.ir;
+  capPrepDaily(st, capDay());
+  var def = null;
+  CAP_PREP_PARAMS.ir.activities.forEach(function (a) { if (a.id === activityId) def = a; });
+  if (!def) return { ok: false, reason: '没有这项安排' };
+  if (ir.activities.some(function (a) { return a.id === def.id && a.state === '进行中'; }))
+    return { ok: false, reason: def.name + '已经在安排中了，办完再办下一轮' };
+  var pay = _capPrepSpend(st, def.costYuan, '投资者关系：' + def.name, ir);
+  if (!pay.ok) return pay;
+  var rec = { seq: ++ir.seq, id: def.id, name: def.name, state: '进行中', startDay: capDay(),
+    readyDay: capDay() + def.days, costYuan: def.costYuan, gain: def.gain, doneDay: null, gained: 0 };
+  ir.activities.push(rec);
+  capNews(st, '行无疆为上市后做准备，开始' + def.name + '，预计第 ' + rec.readyDay + ' 天办完');
+  capEmit('listing-prep');
+  return { ok: true, activity: rec, attention: ir.attention, cashYuan: capCompanyCashYuan() };
+}
+function capIrOverview() {
+  var st = capState(), prep = capListingPrepNormalize(st);
+  capPrepDaily(st, capDay());
+  return { attention: prep.ir.attention, activities: prep.ir.activities, spentC: prep.ir.spentC,
+    defs: CAP_PREP_PARAMS.ir.activities, terms: capIrFinancingTerms(st), cashYuan: capCompanyCashYuan() };
+}
+/* ---- 股权激励（期权池/授予/归属/行权/离职回收） ---- */
+function _capEsopRoster() {
+  try {
+    var list = GAME.state.employees && GAME.state.employees.list;
+    if ((!list || !list.length) && typeof seedTalent === 'function') { seedTalent(); list = GAME.state.employees.list; }
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+function _capEsopGrantedUnexercisedPct(esop) {
+  return esop.grants.reduce(function (n, g) {
+    if (!g.shares) return n;
+    var left = Math.max(0, g.shares - (g.exercisedShares || 0) - (g.forfeitedShares || 0));
+    return n + (g.pct || 0) * left / g.shares;
+  }, 0);
+}
+function capEsopOverview() {
+  var st = capState(), prep = capListingPrepNormalize(st), eq = st.equityStruct;
+  capPrepDaily(st, capDay());
+  var poolPct = _capPrepNum(eq.optionPoolPct, 0);
+  var grantedPct = Math.round(_capEsopGrantedUnexercisedPct(prep.esop) * 10000) / 10000;
+  var breakdown = {
+    founderPct: eq.founderPct, familyPct: _capPrepNum(eq.familyPct, 0),
+    platformPct: eq.platformPct, investorPct: eq.investorPct,
+    optionPoolPct: poolPct, employeePct: _capPrepNum(eq.employeePct, 0),
+  };
+  breakdown.totalPct = Math.round((breakdown.founderPct + breakdown.familyPct + breakdown.platformPct +
+    breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct) * 10000) / 10000;
+  return { poolPct: poolPct, grantedPct: grantedPct,
+    availablePct: Math.round(Math.max(0, poolPct - grantedPct) * 10000) / 10000,
+    grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
+    breakdown: breakdown, cashYuan: capCompanyCashYuan() };
+}
+function capEsopSetupPool(addPct) {
+  var st = capState(), prep = capListingPrepNormalize(st), eq = st.equityStruct;
+  addPct = Math.round((+addPct || 0) * 100) / 100;
+  if (addPct < 0.5 || addPct > 15) return { ok: false, reason: '期权池一次设立 0.5%–15% 之间' };
+  var poolNow = _capPrepNum(eq.optionPoolPct, 0);
+  var scale = (100 - addPct) / 100;
+  var poolAfter = poolNow * scale + addPct;
+  if (poolAfter > CAP_PREP_PARAMS.esop.poolCapPct)
+    return { ok: false, reason: '期权池总共不能超过 ' + CAP_PREP_PARAMS.esop.poolCapPct + '%，眼下已占 ' + poolNow.toFixed(2) + '%' };
+  var first = !prep.esop.poolSetupDay;
+  var cost = first ? CAP_PREP_PARAMS.esop.setupCostYuan : CAP_PREP_PARAMS.esop.expandCostYuan;
+  var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
+  if (!pay.ok) return pay;
+  var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
+  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct'].forEach(function (k) {
+    eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
+  });
+  eq.optionPoolPct = Math.round(poolAfter * 10000) / 10000;
+  /* 尾差归投资人，保证总和恒 100（对账不双计） */
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct) * 10000) / 10000;
+  if (first) prep.esop.poolSetupDay = capDay();
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });
+  capNews(st, '行无疆为上市后做准备，' + (first ? '设立' : '扩充') + '股权激励期权池至 ' + eq.optionPoolPct + '%，原股东等比稀释');
+  capEmit('listing-prep');
+  return { ok: true, poolPct: eq.optionPoolPct, founderBefore: founderBefore, founderPct: eq.founderPct,
+    familyBefore: familyBefore, familyPct: eq.familyPct, costYuan: cost, breakdown: capEsopOverview().breakdown };
+}
+function _capEsopRefStrikeC(st) {
+  var shares = Math.max(1, Math.round((st.equityStruct.regCapitalC || 0) / 100));
+  return Math.max(100, Math.round(capGroupValuationC(st) / shares));
+}
+function capEsopGrant(empId, pct, opts) {
+  opts = opts || {};
+  var st = capState(), prep = capListingPrepNormalize(st), eq = st.equityStruct;
+  capPrepDaily(st, capDay());
+  pct = Math.round((+pct || 0) * 100) / 100;
+  if (!eq.optionPoolPct) return { ok: false, reason: '先设立期权池，才能授予' };
+  if (pct < CAP_PREP_PARAMS.esop.grantMinPct || pct > CAP_PREP_PARAMS.esop.grantMaxPct)
+    return { ok: false, reason: '每人一次授予 ' + CAP_PREP_PARAMS.esop.grantMinPct + '%–' + CAP_PREP_PARAMS.esop.grantMaxPct + '% 之间' };
+  var ov = capEsopOverview();
+  if (pct > ov.availablePct) return { ok: false, reason: '期权池只剩 ' + ov.availablePct + '% 可授，这次要 ' + pct + '%' };
+  var emp = null;
+  _capEsopRoster().forEach(function (e) { if (String(e.id) === String(empId)) emp = e; });
+  if (!emp) return { ok: false, reason: '花名册里没有这个人' };
+  if (prep.esop.grants.some(function (g) { return String(g.empId) === String(emp.id) && g.status === '在职' &&
+      (g.shares - (g.exercisedShares || 0) - (g.forfeitedShares || 0)) > 0; }))
+    return { ok: false, reason: emp.name + '已经有一份没行权完的期权了' };
+  var vestMonths = _capClamp(Math.round(opts.vestMonths || CAP_PREP_PARAMS.esop.defaultVestMonths), 1, 60);
+  var cliffMonths = _capClamp(Math.round(opts.cliffMonths == null ? CAP_PREP_PARAMS.esop.defaultCliffMonths : opts.cliffMonths), 0, vestMonths);
+  var strikeC = opts.strikeC ? Math.max(100, Math.round(opts.strikeC)) : _capEsopRefStrikeC(st);
+  var existingShares = Math.max(1, Math.round((eq.regCapitalC || 0) / 100));
+  var fdShares = Math.round(existingShares * 100 / Math.max(1, 100 - eq.optionPoolPct));
+  var grant = { id: 'ESOP' + (++prep.esop.seq), empId: emp.id, empName: emp.name, pos: emp.pos || '', dept: emp.dept || '',
+    pct: pct, shares: Math.max(1, Math.round(pct / 100 * fdShares)), strikeC: strikeC,
+    grantDay: capDay(), vestMonths: vestMonths, cliffMonths: cliffMonths,
+    exercisedShares: 0, exercisedPct: 0, forfeitedShares: 0, status: '在职', leaveDay: null, exerciseDeadlineDay: null };
+  prep.esop.grants.push(grant);
+  capNews(st, '行无疆授予' + emp.name + '（' + grant.pos + '）' + pct + '% 期权，行权价每股 ' + capPriceC(strikeC) + ' 元，' + vestMonths + ' 个月归属');
+  capEmit('listing-prep');
+  return { ok: true, grant: grant, availablePct: capEsopOverview().availablePct };
+}
+function _capEsopVestedShares(g, day) {
+  var elapsed = Math.max(0, (day == null ? capDay() : day) - g.grantDay);
+  if (elapsed < g.cliffMonths * 30) return 0;
+  var frac = Math.min(1, elapsed / Math.max(1, g.vestMonths * 30));
+  return Math.floor(g.shares * frac);
+}
+function capEsopExercise(grantId, sharesWanted) {
+  var st = capState(), prep = capListingPrepNormalize(st), eq = st.equityStruct;
+  capPrepDaily(st, capDay());
+  var g = null;
+  prep.esop.grants.forEach(function (x) { if (x.id === grantId) g = x; });
+  if (!g) return { ok: false, reason: '没有这份期权' };
+  if (g.status === '已了结') return { ok: false, reason: g.empName + '这份期权已经了结了' };
+  if (g.exerciseDeadlineDay != null && capDay() > g.exerciseDeadlineDay)
+    return { ok: false, reason: '离职后的行权窗已经过了，剩下的期权已收回池里' };
+  var vested = _capEsopVestedShares(g, g.leaveDay != null ? g.leaveDay : capDay());
+  var exercisable = Math.max(0, vested - (g.exercisedShares || 0));
+  if (exercisable <= 0)
+    return { ok: false, reason: '还没到能行权的时候（' + g.cliffMonths + ' 个月悬崖、' + g.vestMonths + ' 个月归属）' };
+  var shares = sharesWanted ? Math.min(exercisable, Math.round(sharesWanted)) : exercisable;
+  if (shares <= 0) return { ok: false, reason: '行权股数不对' };
+  var yuan = Math.floor(shares * g.strikeC / 100);
+  if (yuan <= 0) return { ok: false, reason: '行权款太小，凑不满一元' };
+  var earn = _capPrepEarn(st, yuan, '股权激励行权款（' + g.empName + '）');
+  if (!earn.ok) return earn;
+  var pctPoints = Math.round(g.pct * shares / g.shares * 10000) / 10000;
+  g.exercisedShares += shares;
+  g.exercisedPct = Math.round(((g.exercisedPct || 0) + pctPoints) * 10000) / 10000;
+  eq.optionPoolPct = Math.round(Math.max(0, _capPrepNum(eq.optionPoolPct, 0) - pctPoints) * 10000) / 10000;
+  eq.employeePct = Math.round((_capPrepNum(eq.employeePct, 0) + pctPoints) * 10000) / 10000;
+  if (g.shares - g.exercisedShares - (g.forfeitedShares || 0) <= 0) g.status = '已了结';
+  capNews(st, g.empName + '行权 ' + shares.toLocaleString() + ' 股，行权款 ' + capMoneyC(yuan * 100) + ' 进了公司现金');
+  capEmit('listing-prep');
+  return { ok: true, grant: g, shares: shares, paidYuan: yuan, pctPoints: pctPoints,
+    employeePct: eq.employeePct, optionPoolPct: eq.optionPoolPct, cashYuan: capCompanyCashYuan() };
+}
+function capEsopReclaimLeavers(day) {
+  var st = capState(), prep = capListingPrepNormalize(st);
+  day = day == null ? capDay() : day;
+  var rosterIds = {};
+  _capEsopRoster().forEach(function (e) { rosterIds[String(e.id)] = true; });
+  var reclaimed = [];
+  prep.esop.grants.forEach(function (g) {
+    var leftShares = g.shares - (g.exercisedShares || 0) - (g.forfeitedShares || 0);
+    if (leftShares <= 0) { if (g.status !== '已了结') g.status = '已了结'; return; }
+    if (g.status === '在职' && !rosterIds[String(g.empId)]) {
+      var vested = _capEsopVestedShares(g, day);
+      var unvestedLeft = Math.max(0, g.shares - vested - (g.forfeitedShares || 0));
+      var forfeit = Math.min(leftShares, unvestedLeft);
+      g.forfeitedShares = (g.forfeitedShares || 0) + forfeit;
+      g.status = '已离职'; g.leaveDay = day;
+      g.exerciseDeadlineDay = day + CAP_PREP_PARAMS.esop.leaveWindowDays;
+      reclaimed.push({ grantId: g.id, empName: g.empName, forfeitedShares: forfeit,
+        forfeitedPct: Math.round(g.pct * forfeit / g.shares * 10000) / 10000, deadlineDay: g.exerciseDeadlineDay });
+      capNews(st, g.empName + '已离职，未归属的期权收回池里，已归属的可在第 ' + g.exerciseDeadlineDay + ' 天前行权');
+    } else if (g.status === '已离职' && g.exerciseDeadlineDay != null && day > g.exerciseDeadlineDay) {
+      var rest = g.shares - (g.exercisedShares || 0) - (g.forfeitedShares || 0);
+      if (rest > 0) {
+        g.forfeitedShares = (g.forfeitedShares || 0) + rest;
+        reclaimed.push({ grantId: g.id, empName: g.empName, forfeitedShares: rest,
+          forfeitedPct: Math.round(g.pct * rest / g.shares * 10000) / 10000, deadlineDay: g.exerciseDeadlineDay });
+        capNews(st, g.empName + '离职行权窗已过，剩下的期权收回池里');
+      }
+      g.status = '已了结';
+    }
+  });
+  if (reclaimed.length) capEmit('listing-prep');
+  return { ok: true, reclaimed: reclaimed, availablePct: capEsopOverview().availablePct };
+}
+/* ---- 并购基金（合设/筛选/投资/季度结算/退出/瀑布分配） ---- */
+function _capFundLedger(st, f, kind, deltaC, note) {
+  f.ledger.push({ day: capDay(), kind: kind, deltaC: Math.round(deltaC || 0), cashAfterC: f.cashC, note: note || '' });
+  _capLedger(st, 'mafund', kind, deltaC, note, f.id);
+}
+function _capFundNavC(f) {
+  if (!f) return 0;
+  return f.cashC + f.holdings.reduce(function (n, h) { return n + (h.valueC || 0); }, 0) - (f.feePayableC || 0);
+}
+function capMafundOverview() {
+  var st = capState(), prep = capListingPrepNormalize(st);
+  capPrepDaily(st, capDay());
+  var f = prep.mafund.active;
+  return { fund: f, history: prep.mafund.history, partners: CAP_PREP_PARAMS.mafund.partners,
+    terms: capIrFinancingTerms(st), navC: f ? _capFundNavC(f) : 0,
+    ourNavC: f ? Math.round(_capFundNavC(f) * f.ourPct / 100) : 0, cashYuan: capCompanyCashYuan() };
+}
+function capMafundSetup(partnerId, sizeYuan, ourPct) {
+  var st = capState(), prep = capListingPrepNormalize(st);
+  capPrepDaily(st, capDay());
+  if (prep.mafund.active) return { ok: false, reason: '已经有一支并购基金在运作了，先清算完再设新的' };
+  var partner = null;
+  CAP_PREP_PARAMS.mafund.partners.forEach(function (p) { if (p.id === partnerId) partner = p; });
+  if (!partner) return { ok: false, reason: '先选一家外部资本' };
+  var att = capIrAttention(st);
+  if (att < partner.needAttention)
+    return { ok: false, reason: partner.name + '还不认识行无疆——机构关注度要先到 ' + partner.needAttention + '（眼下 ' + att + '），先做几轮路演和调研接待' };
+  sizeYuan = Math.round(+sizeYuan || 0);
+  ourPct = Math.round((+ourPct || 0) * 10) / 10;
+  if (sizeYuan < CAP_PREP_PARAMS.mafund.sizeMinYuan || sizeYuan > CAP_PREP_PARAMS.mafund.sizeMaxYuan)
+    return { ok: false, reason: '基金规模在 ' + capMoneyC(CAP_PREP_PARAMS.mafund.sizeMinYuan * 100) + '–' + capMoneyC(CAP_PREP_PARAMS.mafund.sizeMaxYuan * 100) + ' 之间' };
+  if (ourPct < CAP_PREP_PARAMS.mafund.ourPctMin || ourPct > CAP_PREP_PARAMS.mafund.ourPctMax)
+    return { ok: false, reason: '我们出资占 ' + CAP_PREP_PARAMS.mafund.ourPctMin + '%–' + CAP_PREP_PARAMS.mafund.ourPctMax + '% 之间，外部资本拿大头' };
+  var ourYuan = Math.round(sizeYuan * ourPct / 100);
+  var setupYuan = Math.max(CAP_PREP_PARAMS.mafund.setupCostMinYuan, Math.round(sizeYuan * CAP_PREP_PARAMS.mafund.setupCostPct / 100));
+  if (capCompanyCashYuan() < ourYuan + setupYuan)
+    return { ok: false, reason: '公司现金不足：我们出资 ' + capMoneyC(ourYuan * 100) + ' 加设立费用 ' + capMoneyC(setupYuan * 100) + '，现有 ' + capMoneyC(capCompanyCashYuan() * 100) };
+  var feePct = Math.round(Math.max(0.5, partner.feePct - capIrFinancingTerms(st).feeDiscountPct) * 1000) / 1000;
+  var f = { id: 'MAF' + (++prep.mafund.seq), partnerId: partner.id, partnerName: partner.name,
+    sizeC: sizeYuan * 100, ourPct: ourPct, extPct: Math.round((100 - ourPct) * 10) / 10,
+    ourContribC: ourYuan * 100, extContribC: sizeYuan * 100 - ourYuan * 100,
+    cashC: sizeYuan * 100, feePct: feePct, carryPct: partner.carryPct, hurdlePct: partner.hurdlePct,
+    feePayableC: 0, feePaidC: 0, screenSpentC: 0, screened: false, screenReadyDay: null,
+    candidates: CAP_PREP_PARAMS.mafund.candidates.map(function (c) {
+      return { id: c.id, name: c.name, kind: c.kind, city: c.city, stores: c.stores, askC: c.askYuan * 100,
+        yieldPct: c.yieldPct, risk: c.risk, note: c.note, screened: false, investedC: 0 };
+    }),
+    holdings: [], ledger: [], setupDay: capDay(), setupCostYuan: setupYuan,
+    nextFeeDay: capDay() + CAP_PREP_PARAMS.mafund.quarterDays,
+    distributedOurC: 0, distributedTotalC: 0, realizedPnlOurC: 0, status: '运作中', closedDay: null };
+  var paySetup = _capPrepSpend(st, setupYuan, '合设并购基金设立费用（' + partner.name + '）', null);
+  if (!paySetup.ok) return paySetup;
+  var payOur = _capPrepSpend(st, ourYuan, '并购基金出资（我们占 ' + ourPct + '%，与' + partner.name + '合设）', null);
+  if (!payOur.ok) return payOur; // 现金已预检，正常不会走到
+  prep.mafund.active = f;
+  _capFundLedger(st, f, '基金成立', f.cashC, '我们出资 ' + capMoneyC(f.ourContribC) + '，' + partner.name + '出资 ' + capMoneyC(f.extContribC) + '（外部出资进基金账户，不进公司现金）');
+  capNews(st, '行无疆与' + partner.name + '合设并购基金，规模 ' + capMoneyC(f.sizeC) + '，我们占 ' + ourPct + '%，为上市后并购做准备');
+  capEmit('listing-prep');
+  return { ok: true, fund: f, ourYuan: ourYuan, setupYuan: setupYuan, feePct: feePct, cashYuan: capCompanyCashYuan() };
+}
+function capMafundScreen() {
+  var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
+  capPrepDaily(st, capDay());
+  if (!f) return { ok: false, reason: '还没有并购基金，先合设一支' };
+  if (f.screened) return { ok: false, reason: '这一批标的已经摸过底了' };
+  if (f.screenReadyDay != null) return { ok: false, reason: '标的筛选正在做，预计第 ' + f.screenReadyDay + ' 天出结果' };
+  var costC = CAP_PREP_PARAMS.mafund.screenCostYuan * 100;
+  if (f.cashC < costC) return { ok: false, reason: '基金现金不够付筛选费用' };
+  f.cashC -= costC; f.screenSpentC += costC;
+  f.screenReadyDay = capDay() + CAP_PREP_PARAMS.mafund.screenDays;
+  _capFundLedger(st, f, '标的筛选', -costC, '请人摸底候选标的的真实盈利与风险');
+  capEmit('listing-prep');
+  return { ok: true, costYuan: CAP_PREP_PARAMS.mafund.screenCostYuan, readyDay: f.screenReadyDay, fundCashC: f.cashC };
+}
+function capMafundInvest(candidateId, amountYuan) {
+  var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
+  capPrepDaily(st, capDay());
+  if (!f) return { ok: false, reason: '还没有并购基金，先合设一支' };
+  if (!f.screened) return { ok: false, reason: '标的还没摸过底，先做筛选再投，免得买错' };
+  var c = null;
+  f.candidates.forEach(function (x) { if (x.id === candidateId) c = x; });
+  if (!c) return { ok: false, reason: '候选名单里没有这个标的' };
+  amountYuan = Math.round(+amountYuan || 0);
+  if (amountYuan < CAP_PREP_PARAMS.mafund.investMinYuan)
+    return { ok: false, reason: '单笔至少投 ' + capMoneyC(CAP_PREP_PARAMS.mafund.investMinYuan * 100) };
+  if (amountYuan * 100 > c.askC - (c.investedC || 0))
+    return { ok: false, reason: c.name + '总共只要价 ' + capMoneyC(c.askC) + '，已经投了 ' + capMoneyC(c.investedC || 0) + '，投不了这么多' };
+  if (amountYuan * 100 > f.cashC)
+    return { ok: false, reason: '基金现金只剩 ' + capMoneyC(f.cashC) + '，投不出 ' + capMoneyC(amountYuan * 100) };
+  f.cashC -= amountYuan * 100;
+  c.investedC = (c.investedC || 0) + amountYuan * 100;
+  var h = { id: f.id + '-' + c.id + '-' + (f.holdings.length + 1), candidateId: c.id, name: c.name,
+    costC: amountYuan * 100, valueC: amountYuan * 100, yieldPct: c.yieldPct, risk: c.risk,
+    investDay: capDay(), nextSettleDay: capDay() + CAP_PREP_PARAMS.mafund.quarterDays,
+    quarters: 0, profitC: 0, distributionsC: 0, status: '持有中', exitDay: null, exitProceedsC: 0 };
+  f.holdings.push(h);
+  _capFundLedger(st, f, '投资标的', -amountYuan * 100, '基金投' + c.name + '（' + c.city + ' · ' + c.stores + ' 家店）');
+  capNews(st, '并购基金投了' + c.name + ' ' + capMoneyC(amountYuan * 100) + '，为上市后整合先占个位置');
+  capEmit('listing-prep');
+  return { ok: true, holding: h, fundCashC: f.cashC, cashYuan: capCompanyCashYuan() };
+}
+function _capFundQuarter(st, f, h) {
+  var rng = _capRng(capSeed() + _capHash(f.id + '|' + h.id + '|' + h.quarters));
+  var factor = 0.7 + rng() * 0.6; // 季度波动只改幅度，盈亏方向由标的真实年化收益定
+  var profitC = Math.round(h.costC * h.yieldPct / 100 / 4 * factor);
+  h.quarters++; h.profitC += profitC;
+  if (profitC > 0) {
+    var distC = Math.round(profitC * 0.6);
+    f.cashC += distC; h.distributionsC += distC;
+    h.valueC += profitC - distC;
+    _capFundLedger(st, f, '标的分红', distC, h.name + '本季盈利 ' + capMoneyC(profitC) + '，六成进了基金现金');
+  } else if (profitC < 0) {
+    h.valueC = Math.max(Math.round(h.costC * 0.1), h.valueC + profitC);
+    _capFundLedger(st, f, '标的亏损', 0, h.name + '本季亏 ' + capMoneyC(-profitC) + '，持有价值下调到 ' + capMoneyC(h.valueC));
+  }
+  h.nextSettleDay += CAP_PREP_PARAMS.mafund.quarterDays;
+  return profitC;
+}
+function capMafundExit(holdingId) {
+  var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
+  capPrepDaily(st, capDay());
+  if (!f) return { ok: false, reason: '还没有并购基金' };
+  var h = null;
+  f.holdings.forEach(function (x) { if (x.id === holdingId) h = x; });
+  if (!h || h.status !== '持有中') return { ok: false, reason: '没有这笔持有中的投资' };
+  if (capDay() - h.investDay < CAP_PREP_PARAMS.mafund.minHoldDays)
+    return { ok: false, reason: '刚投进去没多久，至少持有 ' + CAP_PREP_PARAMS.mafund.minHoldDays + ' 天再谈退出（还差 ' + (CAP_PREP_PARAMS.mafund.minHoldDays - (capDay() - h.investDay)) + ' 天）' };
+  var proceedsC = h.valueC;
+  f.cashC += proceedsC;
+  h.status = '已退出'; h.exitDay = capDay(); h.exitProceedsC = proceedsC;
+  var pnlC = proceedsC + h.distributionsC - h.costC;
+  _capFundLedger(st, f, '退出标的', proceedsC, '卖掉' + h.name + '的份额，' + (pnlC >= 0 ? '这笔赚了 ' : '这笔亏了 ') + capMoneyC(Math.abs(pnlC)));
+  capNews(st, '并购基金退出' + h.name + '，回笼 ' + capMoneyC(proceedsC) + '，' + (pnlC >= 0 ? '赚了 ' : '亏了 ') + capMoneyC(Math.abs(pnlC)));
+  capEmit('listing-prep');
+  return { ok: true, holding: h, proceedsC: proceedsC, pnlC: pnlC, fundCashC: f.cashC };
+}
+/* 瀑布分成：累计分配先回本；利润在门槛收益内按出资比例分；超额部分
+ * 外部管理人抽 carry，剩下再按出资比例分。返回累计应分给我们的总额。 */
+function _capFundOurEntitlementC(f, cumDistC, day) {
+  var totalContribC = f.ourContribC + f.extContribC;
+  if (cumDistC <= totalContribC) return Math.round(cumDistC * f.ourPct / 100);
+  var years = Math.max(0, ((day == null ? capDay() : day) - f.setupDay) / 365);
+  var hurdleC = totalContribC * f.hurdlePct / 100 * years;
+  var profitC = cumDistC - totalContribC;
+  var inHurdleC = Math.min(profitC, hurdleC), excessC = profitC - inHurdleC;
+  return Math.round(f.ourContribC + inHurdleC * f.ourPct / 100 +
+    excessC * (100 - f.carryPct) / 100 * f.ourPct / 100);
+}
+function capMafundDistribute() {
+  var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
+  capPrepDaily(st, capDay());
+  if (!f) return { ok: false, reason: '还没有并购基金' };
+  if (f.feePayableC > 0 && f.cashC > 0) {
+    var payFeeC = Math.min(f.cashC, f.feePayableC);
+    f.cashC -= payFeeC; f.feePayableC -= payFeeC; f.feePaidC += payFeeC;
+    _capFundLedger(st, f, '管理费', -payFeeC, '补付欠下的管理费');
+  }
+  if (f.cashC < 100) return { ok: false, reason: '基金现金只剩 ' + capMoneyC(f.cashC) + '，没什么可分的' };
+  var distC = f.cashC;
+  var cumAfterC = f.distributedTotalC + distC;
+  var ourTotalC = _capFundOurEntitlementC(f, cumAfterC, capDay());
+  var ourC = Math.max(0, Math.min(distC, ourTotalC - f.distributedOurC));
+  var ourYuan = Math.floor(ourC / 100);
+  if (ourYuan > 0) { // 先入公司账再动基金账，入账失败基金现金原样保留、不丢钱
+    var earn = _capPrepEarn(st, ourYuan, '并购基金分配（我们那份）');
+    if (!earn.ok) return earn;
+  }
+  f.cashC = 0;
+  f.distributedTotalC = cumAfterC;
+  f.distributedOurC += ourYuan * 100;
+  f.realizedPnlOurC = f.distributedOurC - f.ourContribC;
+  _capFundLedger(st, f, '收益分配', -distC, '分配 ' + capMoneyC(distC) + '，我们那份 ' + capMoneyC(ourYuan * 100) + ' 回公司现金，其余归' + f.partnerName);
+  capEmit('listing-prep');
+  return { ok: true, distC: distC, ourC: ourYuan * 100, extC: distC - ourYuan * 100,
+    distributedOurC: f.distributedOurC, pnlOurC: f.distributedOurC - f.ourContribC, cashYuan: capCompanyCashYuan() };
+}
+function capMafundLiquidate() {
+  var st = capState(), prep = capListingPrepNormalize(st), f = prep.mafund.active;
+  capPrepDaily(st, capDay());
+  if (!f) return { ok: false, reason: '还没有并购基金' };
+  var holding = f.holdings.filter(function (h) { return h.status === '持有中'; });
+  if (holding.length) return { ok: false, reason: '还有 ' + holding.length + ' 笔投资没退出，先退完再清算' };
+  var dist = null;
+  if (f.cashC >= 100 || f.feePayableC > 0) dist = capMafundDistribute();
+  f.status = '已清算'; f.closedDay = capDay();
+  prep.mafund.history.push(f);
+  prep.mafund.active = null;
+  capNews(st, '并购基金清算完毕，我们出资 ' + capMoneyC(f.ourContribC) + '，共分回 ' + capMoneyC(f.distributedOurC) +
+    '，' + (f.distributedOurC >= f.ourContribC ? '赚了 ' : '亏了 ') + capMoneyC(Math.abs(f.distributedOurC - f.ourContribC)));
+  capEmit('listing-prep');
+  return { ok: true, fund: f, dist: dist, pnlOurC: f.distributedOurC - f.ourContribC, cashYuan: capCompanyCashYuan() };
+}
+/* ---- 日推进：到点结算，幂等；不直接动公司现金（分配/行权才动） ---- */
+var _capPrepDailyBusy = false;
+function capPrepDaily(st, day) {
+  if (_capPrepDailyBusy || typeof CAP_PREP_PARAMS === 'undefined') return;
+  st = st || capState(); day = day == null ? capDay() : day;
+  var prep = capListingPrepNormalize(st);
+  if (!prep) return;
+  _capPrepDailyBusy = true;
+  try {
+    var ir = prep.ir;
+    ir.activities.forEach(function (a) {
+      if (a.state === '进行中' && day >= a.readyDay) {
+        a.state = '已办完'; a.doneDay = day;
+        a.gained = Math.max(0, Math.round(a.gain * (1 - ir.attention / 150)));
+        ir.attention = Math.min(CAP_PREP_PARAMS.ir.attentionCap, ir.attention + a.gained);
+        capNews(st, a.name + '办完了，机构关注度升到 ' + ir.attention);
+      }
+    });
+    while (day - ir.lastDecayDay >= 30) {
+      ir.lastDecayDay += 30;
+      if (ir.attention > 0) ir.attention = Math.max(0, ir.attention - CAP_PREP_PARAMS.ir.decayPer30d);
+    }
+    if (prep.esop.grants.length) capEsopReclaimLeavers(day);
+    var f = prep.mafund.active;
+    if (f) {
+      if (f.screenReadyDay != null && day >= f.screenReadyDay) {
+        f.screenReadyDay = null; f.screened = true;
+        f.candidates.forEach(function (c) { c.screened = true; });
+        capNews(st, '并购基金标的筛选出结果了，候选标的的真实盈利与风险已经摸清');
+      }
+      var guard = 0;
+      while (f.nextFeeDay <= day && guard++ < 40) {
+        var feeC = Math.round(f.sizeC * f.feePct / 100 / 4);
+        var paidC = Math.min(f.cashC, feeC);
+        f.cashC -= paidC; f.feePaidC += paidC; f.feePayableC += feeC - paidC;
+        _capFundLedger(st, f, '管理费', -paidC, '本季管理费 ' + capMoneyC(feeC) + (feeC > paidC ? '，基金现金不够，欠 ' + capMoneyC(feeC - paidC) : ''));
+        f.nextFeeDay += CAP_PREP_PARAMS.mafund.quarterDays;
+      }
+      f.holdings.forEach(function (h) {
+        var g2 = 0;
+        while (h.status === '持有中' && h.nextSettleDay <= day && g2++ < 40) _capFundQuarter(st, f, h);
+      });
+    }
+  } catch (e) {}
+  _capPrepDailyBusy = false;
+}
+function capListingPrepOverview() {
+  return { ir: capIrOverview(), esop: capEsopOverview(), mafund: capMafundOverview() };
+}
+/* ---- 界面：一级市场页签内「上市后的准备」 ---- */
+function _capPrepBtn(act, arg, label, dis) {
+  return '<button class="actBtn blue" data-prepact="' + act + '" data-preparg="' + (arg || '') + '" style="min-height:44px"' + (dis ? ' disabled' : '') + '>' + label + '</button>';
+}
+function _capPrepRow(left, right) {
+  return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+    '<span style="flex:1;min-width:220px;font-size:12.5px;line-height:1.7">' + left + '</span>' + right + '</div>';
+}
+var _capPrepInputStyle = 'width:110px;min-height:44px;padding:0 10px;background:rgba(255,255,255,.08);color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px';
+function capListingPrepHtml(st) {
+  var ov = capListingPrepOverview(), ir = ov.ir, es = ov.esop, mf = ov.mafund, f = mf.fund;
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>上市后的准备</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700">行无疆还没上市。下面这些事都是为上市后做准备：先让机构认识公司、先把核心员工绑在一起、先跟外部资本合设一支并购基金。花的都是真钱，募资一天没到账，公司现金就一天不含募资。</div>';
+  /* 投资者关系 */
+  h += '<h4 style="margin-top:12px">让机构先认识行无疆</h4>' +
+    '<div style="font-size:12.5px;line-height:1.8">机构关注度 <b>' + ir.attention + '</b> / 100。关注度越高，将来发行定价能定的区间越靠上（眼下抬升约 ' +
+    ir.terms.pricingAdjPct + '%），合设并购基金时外部资本收的管理费也越低（眼下可压低 ' + ir.terms.feeDiscountPct + ' 个百分点）。不维护，关注度会慢慢凉下去。</div>';
+  h += ir.defs.map(function (def) {
+    var running = null;
+    ir.activities.forEach(function (a) { if (a.id === def.id && a.state === '进行中') running = a; });
+    return _capPrepRow('<b>' + def.name + '</b> · ' + capMoneyC(def.costYuan * 100) + ' · ' + def.days + ' 天<br><small style="color:var(--mut)">' + def.note + '</small>',
+      running ? '<span style="font-size:12px;font-weight:800;color:#F5C86B">进行中，第 ' + running.readyDay + ' 天办完</span>'
+        : _capPrepBtn('ir', def.id, '办' + def.name));
+  }).join('');
+  /* 股权激励 */
+  var bd = es.breakdown;
+  h += '<h4 style="margin-top:12px">把核心员工绑在一起</h4>' +
+    '<div style="font-size:12.5px;line-height:1.8">眼下持股：创始人 ' + bd.founderPct + '% · 家族 ' + bd.familyPct + '% · 员工持股平台 ' + bd.platformPct +
+    '% · 早期投资人 ' + bd.investorPct + '% · 期权池 ' + bd.optionPoolPct + '% · 员工已行权 ' + bd.employeePct + '%，合计 ' + bd.totalPct + '%。' +
+    (es.poolPct ? '期权池里还剩 ' + es.availablePct + '% 没授出去。' : '还没有期权池，设立时全体原股东等比稀释，创始人也一样。') + '</div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">' +
+    '<input id="capEsopPoolPct" type="number" step="0.5" min="0.5" max="15" value="8" style="' + _capPrepInputStyle + '"> % ' +
+    _capPrepBtn('pool', '', es.poolPct ? '扩充期权池' : '设立期权池') +
+    '<span style="font-size:12px;color:var(--mut)">手续 ' + capMoneyC((es.poolPct ? CAP_PREP_PARAMS.esop.expandCostYuan : CAP_PREP_PARAMS.esop.setupCostYuan) * 100) + '</span></div>';
+  var roster = [];
+  try { roster = (GAME.state.employees && GAME.state.employees.list) || []; } catch (e) {}
+  var core = roster.filter(function (e) { return /总监|经理/.test(e.level || '') || (e.perf || 0) >= 85; })
+    .sort(function (a, b) { return (b.perf || 0) - (a.perf || 0); }).slice(0, 30);
+  if (es.poolPct && core.length) {
+    h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">' +
+      '<select id="capEsopEmp" style="' + _capPrepInputStyle + ';width:220px">' +
+      core.map(function (e) { return '<option value="' + e.id + '">' + capEsc(e.name) + ' · ' + capEsc(e.pos || '') + ' · 绩效 ' + (e.perf || '—') + '</option>'; }).join('') + '</select>' +
+      '<input id="capEsopGrantPct" type="number" step="0.05" min="0.05" max="3" value="0.5" style="' + _capPrepInputStyle + '"> % ' +
+      _capPrepBtn('grant', '', '授予期权') +
+      '<span style="font-size:12px;color:var(--mut)">4 年归属，满 1 年才开始能行权</span></div>';
+  }
+  if (es.grants.length) {
+    h += es.grants.slice(-10).reverse().map(function (g) {
+      var vested = _capEsopVestedShares(g, g.leaveDay != null ? g.leaveDay : capDay());
+      var can = Math.max(0, vested - (g.exercisedShares || 0));
+      return _capPrepRow('<b>' + capEsc(g.empName) + '</b>（' + capEsc(g.pos) + '）· ' + g.pct + '% · ' + g.shares.toLocaleString() +
+        ' 股 · 行权价 ' + capPriceC(g.strikeC) + ' 元 · 已归属 ' + vested.toLocaleString() + ' 股 · 已行权 ' + (g.exercisedShares || 0).toLocaleString() +
+        ' 股 · 已收回 ' + (g.forfeitedShares || 0).toLocaleString() + ' 股 · ' + g.status +
+        (g.status === '已离职' && g.exerciseDeadlineDay ? '（第 ' + g.exerciseDeadlineDay + ' 天前还能行权）' : ''),
+        can > 0 && g.status !== '已了结' ? _capPrepBtn('exercise', g.id, '行权 ' + can.toLocaleString() + ' 股') : '');
+    }).join('');
+  }
+  /* 并购基金 */
+  h += '<h4 style="margin-top:12px">跟外部资本合设并购基金</h4>';
+  if (!f) {
+    h += '<div style="font-size:12.5px;line-height:1.8">我们出小头、外部资本出大头，先把想买的餐饮标的摸底再投。赚了按约定分成，亏了按出资比例一起承担。' +
+      (mf.history.length ? '上一支基金已清算，我们共分回 ' + capMoneyC(mf.history[mf.history.length - 1].distributedOurC) + '。' : '') + '</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">' +
+      '<select id="capFundPartner" style="' + _capPrepInputStyle + ';width:260px">' +
+      mf.partners.map(function (p) {
+        return '<option value="' + p.id + '">' + p.name + ' · 管理费 ' + p.feePct + '% · 超额抽成 ' + p.carryPct + '%' +
+          (p.needAttention ? ' · 需关注度 ' + p.needAttention : '') + '</option>';
+      }).join('') + '</select>' +
+      '<input id="capFundSizeWan" type="number" step="100" min="500" value="2000" style="' + _capPrepInputStyle + '"> 万元规模 ' +
+      '<input id="capFundOurPct" type="number" step="1" min="10" max="49" value="30" style="' + _capPrepInputStyle + '"> % 我们出 ' +
+      _capPrepBtn('fundSetup', '', '合设基金') + '</div>' +
+      mf.partners.map(function (p) { return '<div style="font-size:12px;color:var(--mut)">' + p.name + '：' + p.note + '</div>'; }).join('');
+  } else {
+    h += '<div style="font-size:12.5px;line-height:1.8">与<b>' + capEsc(f.partnerName) + '</b>合设，规模 ' + capMoneyC(f.sizeC) + '，我们占 ' + f.ourPct +
+      '%（出资 ' + capMoneyC(f.ourContribC) + '）。基金现金 ' + capMoneyC(f.cashC) + '，眼下净值 ' + capMoneyC(mf.navC) +
+      '，我们那份约 ' + capMoneyC(mf.ourNavC) + '。管理费每年 ' + f.feePct + '% 按季从基金现金扣，已付 ' + capMoneyC(f.feePaidC) +
+      (f.feePayableC ? '，还欠 ' + capMoneyC(f.feePayableC) : '') + '。已分回公司 ' + capMoneyC(f.distributedOurC) + '。</div>';
+    if (!f.screened) {
+      h += _capPrepRow(f.screenReadyDay != null ? '标的筛选正在做，预计第 ' + f.screenReadyDay + ' 天出结果。'
+        : '候选标的还没摸底，真实盈利和风险都不清楚，先筛选再投。筛选费 ' + capMoneyC(CAP_PREP_PARAMS.mafund.screenCostYuan * 100) + ' 从基金现金出，' + CAP_PREP_PARAMS.mafund.screenDays + ' 天出结果。',
+        f.screenReadyDay != null ? '' : _capPrepBtn('fundScreen', '', '筛选标的'));
+    }
+    h += f.candidates.map(function (c) {
+      var left = c.askC - (c.investedC || 0);
+      return _capPrepRow('<b>' + capEsc(c.name) + '</b> · ' + capEsc(c.city) + ' · ' + c.kind + ' · ' + c.stores + ' 家店 · 要价 ' + capMoneyC(c.askC) +
+        (c.investedC ? ' · 已投 ' + capMoneyC(c.investedC) : '') + '<br><small style="color:var(--mut)">' +
+        (f.screened ? '摸底结果：年化收益约 ' + c.yieldPct + '%，风险' + c.risk + '。' + c.note : '还没摸底，只知道要价。') + '</small>',
+        f.screened && left > 0 ? '<input id="capFundAmt-' + c.id + '" type="number" step="10" min="50" value="' + Math.min(200, Math.floor(left / 1000000)) + '" style="' + _capPrepInputStyle + '"> 万元 ' + _capPrepBtn('fundInvest', c.id, '投' + c.name) : '');
+    }).join('');
+    if (f.holdings.length) {
+      h += f.holdings.map(function (hd) {
+        return _capPrepRow('<b>' + capEsc(hd.name) + '</b> · 投了 ' + capMoneyC(hd.costC) + ' · 眼下值 ' + capMoneyC(hd.valueC) +
+          ' · 已分红进基金 ' + capMoneyC(hd.distributionsC) + ' · 累计盈亏 ' + capMoneyC(hd.profitC) + ' · ' + hd.status,
+          hd.status === '持有中' ? _capPrepBtn('fundExit', hd.id, '退出' + hd.name) : '');
+      }).join('');
+    }
+    h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+      _capPrepBtn('fundDistribute', '', '把基金现金分了') + _capPrepBtn('fundLiquidate', '', '清算基金') +
+      '<span style="font-size:12px;color:var(--mut);align-self:center">分配先回本，赚过门槛收益的部分' + capEsc(f.partnerName) + '抽 ' + f.carryPct + '%，其余按出资比例分。</span></div>';
+  }
+  h += '<div id="capPrepMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function capWireListingPrep(body, el, B, d) {
+  if (!body || !body.querySelectorAll) return;
+  body.querySelectorAll('[data-prepact]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.prepact, arg = b.dataset.preparg, r = null;
+      var val = function (id) { var n = body.querySelector('#' + id); return n ? n.value : ''; };
+      if (act === 'ir') r = capIrStart(arg);
+      else if (act === 'pool') r = capEsopSetupPool(parseFloat(val('capEsopPoolPct')));
+      else if (act === 'grant') r = capEsopGrant(val('capEsopEmp'), parseFloat(val('capEsopGrantPct')));
+      else if (act === 'exercise') r = capEsopExercise(arg);
+      else if (act === 'fundSetup') r = capMafundSetup(val('capFundPartner'), Math.round(parseFloat(val('capFundSizeWan')) * 10000), parseFloat(val('capFundOurPct')));
+      else if (act === 'fundScreen') r = capMafundScreen();
+      else if (act === 'fundInvest') r = capMafundInvest(arg, Math.round(parseFloat(val('capFundAmt-' + arg)) * 10000));
+      else if (act === 'fundExit') r = capMafundExit(arg);
+      else if (act === 'fundDistribute') r = capMafundDistribute();
+      else if (act === 'fundLiquidate') r = capMafundLiquidate();
+      if (r && !r.ok) {
+        var msg = body.querySelector('#capPrepMsg');
+        if (msg) { msg.textContent = r.reason || '这一步没走成'; msg.style.color = '#FF9D9D'; }
+        if (typeof toastMsg === 'function') toastMsg(r.reason || '这一步没走成');
+        return;
+      }
+      if (el) capCapitalHome(el, B, d);
+    });
+  });
+}
+/* v2.43 入口注册（独立守卫，同 v2.31 上市筹备注册写法） */
+try {
+  if (typeof GAME !== 'undefined' && GAME) {
+    if (GAME.sel && !GAME.sel.capIrOverview) {
+      GAME.sel.capIrOverview = capIrOverview;
+      GAME.sel.capEsopOverview = capEsopOverview;
+      GAME.sel.capMafundOverview = capMafundOverview;
+      GAME.sel.capListingPrepOverview = capListingPrepOverview;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.irStart) {
+      GAME.mut.capital.irStart = capIrStart;
+      GAME.mut.capital.esopSetupPool = capEsopSetupPool;
+      GAME.mut.capital.esopGrant = capEsopGrant;
+      GAME.mut.capital.esopExercise = capEsopExercise;
+      GAME.mut.capital.esopReclaimLeavers = capEsopReclaimLeavers;
+      GAME.mut.capital.mafundSetup = capMafundSetup;
+      GAME.mut.capital.mafundScreen = capMafundScreen;
+      GAME.mut.capital.mafundInvest = capMafundInvest;
+      GAME.mut.capital.mafundExit = capMafundExit;
+      GAME.mut.capital.mafundDistribute = capMafundDistribute;
+      GAME.mut.capital.mafundLiquidate = capMafundLiquidate;
+    }
+  }
+} catch (e) {}
 CAP_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫只认它（同 DELIV_READY 教训）

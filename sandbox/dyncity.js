@@ -182,6 +182,7 @@
     if (!d.wxPrep || typeof d.wxPrep !== 'object') d.wxPrep = {};
     if (!Array.isArray(d.wxLog)) d.wxLog = [];
     if (!d.settled || typeof d.settled !== 'object') d.settled = {};
+    if (typeof d.wxLat !== 'number') d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
     if (typeof d.lastDay !== 'number') d.lastDay = null;
     return d;
   }
@@ -352,11 +353,39 @@
   }
   var WX_NAME = { sun: '晴', cloud: '多云', rain: '小雨', storm: '暴雨', snow: '雪', fog: '大雾' };
   var WX_SEVERE = { storm: 0.06, fog: 0.035, snow: 0.045 }; /* 没应对时约占当日营收的损耗 */
+  /* ---- v2.43 天气唯一口径 ----
+     某一天是什么天气，只认 wxOfDay 这一处：提前一天的预警、当天的
+     结账、配送拥堵里读的天气、地图画面要画的天气，都从这里取，
+     同一天怎么查都一样，不再各算各的。纬度决定有没有雪：调用方
+     带了 lat 就记住（当前城市），之后没带 lat 的结账也按同一纬度
+     算，预警说下雪、结账就不会变成晴天。
+     集成组接线（地图画面在 twin-repo/cityreal.js，不在本文件内）：
+     画面选天气时改读 DynCity.wxOfDay(day, { lat: curLat }).weather，
+     按 WXS 的 k 对到下标；不要再用随机重抽或点按轮换改当天的
+     天气（点按只作预览时，松手要回到 wxOfDay 的结果）。 */
+  function wxOfDay(day, opts) {
+    opts = opts || {};
+    day = Math.round(num(day, nowDay()));
+    var d = dynState();
+    var lat;
+    if (opts.lat != null && isFinite(Number(opts.lat))) {
+      lat = Number(opts.lat);
+      if (d) d.wxLat = lat;
+    } else {
+      lat = (d && typeof d.wxLat === 'number') ? d.wxLat : 23.1;
+    }
+    var wx = wxForecast(day, { lat: lat });
+    return {
+      day: day, weather: wx, name: WX_NAME[wx], lat: lat,
+      severe: !!WX_SEVERE[wx], lossRate: WX_SEVERE[wx] || 0
+    };
+  }
+  function wxToday(opts) { return wxOfDay(nowDay(), opts); }
   /* 预警：查的是 forDay（默认明天）的天气；不严重返回 null。 */
   function wxWarning(forDay, opts) {
     opts = opts || {};
     var day = Math.round(num(forDay, nowDay() + 1));
-    var wx = wxForecast(day, opts);
+    var wx = wxOfDay(day, opts).weather;
     if (!WX_SEVERE[wx]) return null;
     var rev = openStores().reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
     var baseLoss = Math.round(rev * WX_SEVERE[wx]);
@@ -396,7 +425,7 @@
     var forDay = Math.round(num(opts.forDay, nowDay() + 1));
     if (forDay < nowDay()) return { ok: false, reason: '那天的天气已经过去了。' };
     if (d.settled[String(forDay)]) return { ok: false, reason: '那天的账已经结了。' };
-    if (!WX_SEVERE[wxForecast(forDay, opts)]) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
+    if (!wxOfDay(forDay, opts).severe) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
     var p = d.wxPrep[String(forDay)] || (d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 });
     if (p.actions[action]) return { ok: false, reason: def.name + '已经安排过了。' };
     var stores = Math.max(1, openStores().length);
@@ -416,7 +445,7 @@
     var d = dynState(); var G = gameRef();
     day = Math.round(num(day, nowDay()));
     if (!d || !G || d.settled[String(day)]) return null;
-    var wx = wxForecast(day, opts);
+    var wx = wxOfDay(day, opts).weather;
     if (!WX_SEVERE[wx]) { d.settled[String(day)] = { day: day, weather: wx, charged: 0 }; return null; }
     var rev = openStores().reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
     var baseLoss = Math.round(rev * WX_SEVERE[wx]);
@@ -469,6 +498,8 @@
   /* ---- 面板：路上 / 进店 / 街区 / 配送 / 明天天气 ---- */
   function dynPanelHTML(o) {
     o = o || {};
+    /* 没人传天气时读今天的唯一口径，面板上的拥堵与预警不各说各话 */
+    if (o.weather == null) o = Object.assign({}, o, { weather: wxToday(o).weather });
     var cong = o.congestion != null ? clamp(num(o.congestion, 0), 0, 1)
       : congestionIndex({ hour: o.hour, flow: o.flow, weather: o.weather, holiday: o.holiday });
     var split = pedSplit(o);
@@ -491,7 +522,7 @@
     }).join('');
     html += '</div>';
     html += '<div class="dyn-sec"><h4>明天天气</h4>';
-    if (!warn) html += '<p>明天' + WX_NAME[wxForecast(nowDay() + 1, o)] + '，不用额外安排。</p>';
+    if (!warn) html += '<p>明天' + wxOfDay(nowDay() + 1, o).name + '，不用额外安排。</p>';
     else {
       var prep = wxPrepOf(warn.forDay);
       html += '<p>' + esc(warn.title) + '。' + esc(warn.text) + '</p>';
@@ -535,7 +566,8 @@
     dynState: dynState, recordProsperity: recordProsperity, prosperitySeries: prosperitySeries,
     prosperityDistricts: prosperityDistricts, prosperityHTML: prosperityHTML,
     trajRecord: trajRecord, trajHarvest: trajHarvest, trajList: trajList, trajGet: trajGet, trajReplay: trajReplay,
-    wxForecast: wxForecast, wxWarning: wxWarning, wxRespond: wxRespond, wxPrepFactors: wxPrepFactors,
+    wxForecast: wxForecast, wxOfDay: wxOfDay, wxToday: wxToday, WX_NAME: WX_NAME,
+    wxWarning: wxWarning, wxRespond: wxRespond, wxPrepFactors: wxPrepFactors,
     wxSettle: wxSettle, WX_ACTIONS: WX_ACTIONS, dynDayTick: dynDayTick,
     dynPanelHTML: dynPanelHTML, dynBindPanel: dynBindPanel };
   root.DynCity = api;

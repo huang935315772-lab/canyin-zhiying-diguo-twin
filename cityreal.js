@@ -300,6 +300,17 @@
     for (let i = 0; i < WXS.length; i++) { r -= w[WXS[i].k] || 0; if (r <= 0) return i; }
     return 0;
   }
+  // 天气唯一口径（v2.43）：画面天气读 DynCity.wxOfDay，与预报/结账同源；
+  // DynCity 不在场时回退旧随机。点按只作预览，预览结束回到当天天气。
+  function wxFromDyn() {
+    try {
+      if (typeof DynCity !== 'undefined' && DynCity && DynCity.wxOfDay) {
+        const w = DynCity.wxOfDay(day, { lat: curLat });
+        if (w && w.weather) { const i = WXS.findIndex(x => x.k === w.weather); if (i >= 0) return i; }
+      }
+    } catch (e) {}
+    return pickWx();
+  }
   function holidayInfoStr() { return curHoliday ? `<br>节假日（${curHoliday.name}）：商圈客流 ${curHoliday.boost >= 1 ? '+' : ''}${Math.round((curHoliday.boost - 1) * 100)}% · 节庆氛围布置中` : ''; }
   function lerpC(a, b, t) {
     const pa = [1, 3, 5].map(i => parseInt(a.substr(i, 2), 16)), pb = [1, 3, 5].map(i => parseInt(b.substr(i, 2), 16));
@@ -2256,7 +2267,7 @@
     stationsDone = false; stationMarkers = []; trains = []; trainsBuilt = false; busVehicles = []; busCleared = false; trainsCleared = false; busInView = 0; busStopsInView = 0; busStopsRendered = 0; poisInView = 0; poisRendered = 0;
     if (c.city === '广州市') loadMetro();
     loadBus(); // 公交数据按城市取文件：广州/深圳取 bus-gz.json，成都是 bus-cd.json
-    refreshCalendar(); wxIdx = pickWx(); wxTimer = 0;
+    refreshCalendar(); wxIdx = wxFromDyn(); wxTimer = 0;
     overlay.querySelector('#crTitle').textContent = '真实地图 · ' + c.city;
     const sw = overlay.querySelector('#crCitySw');
     const sibs = PROV_CITIES[c.province] || [];
@@ -2542,7 +2553,7 @@
     if (!extClock) { hour += dt * 0.5; if (hour >= 24) { hour -= 24; day++; refreshCalendar(); refreshHeat(); } }
     const wx = WXS[wxIdx];
     wxTimer += dt; if (wxHold > 0) wxHold -= dt;
-    if (wxTimer > 25 && wxHold <= 0) { wxTimer = 0; wxIdx = pickWx(); seedParticles(WXS[wxIdx].k); }
+    if (wxTimer > 25 && wxHold <= 0) { wxTimer = 0; wxIdx = wxFromDyn(); seedParticles(WXS[wxIdx].k); }
     const dayF = Math.max(0, Math.sin((hour - 6) / 12 * Math.PI));
     // 昼夜过渡推进：dispHour 指数趋近 hour（时间常数 0.85 秒）且限速 3.5 游戏小时/秒——
     // 跳时约 3 秒滑完黎明/黄昏，正常走时只差几秒游戏时间。调色限频：画面时刻变化

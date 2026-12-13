@@ -31,6 +31,11 @@
  *   替代料 / 菜单调价、断供索赔、批次质量退货索赔 / 整改 / 淘汰替补；
  *   大额年框、竞标未选低价、质量索赔一并进舞弊监控。默认开局零变化：
  *   无年框 / 合作 / 竞标时到手价、账期、断供概率与 v2.30 一字不差）。
+ * v2.43：全球采购与进口原料（海外供应商外币报价、关税配额内低税率 /
+ *   超配额加征且配额按年刷新用量真实累计、清关耗时、汇率按日确定性演算、
+ *   下单锁汇或敞口结算汇兑损益真入账、海外仓 / 保税仓租仓囤货提货损耗；
+ *   进口到岸价与国内到手价同屏可比，国内断供抢舱波及在途进口单、国内
+ *   涨价海外报价跟涨。默认开局零变化：不下进口单不租仓，价格与现金不变）。
  * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
  *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
  *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
@@ -143,6 +148,43 @@ var KITCHEN_PARAMS = {
     quality: { claimMult: 1.2, keepDiscountPct: 0.3, rectifyDays: 30, rectifyAuditFee: 3000,
       eliminateStrikes: 2, eliminateQualityLine: 78, defectQualityLine: 88, fraudClaimLine: 20000 },
     outageClaim: { baseQty: 300, normalPct: 0.02, contractPct: 0.05, extendP: 0.15 },
+    /* v2.43 全球采购数值（全集中于此）：进口品映射现有库存原料，到仓即可用；
+     * 配额按自然年刷新、清关（或保税仓提货）时累计用量；汇率以 base 为锚
+     * 按日确定性演算（同一天永远同一个价，旧档读入不漂移）。 */
+    global: {
+      currencies: {
+        AUD: { name: '澳元', symbol: 'A$', base: 4.71, phase: 1.3 },
+        USD: { name: '美元', symbol: '$', base: 7.18, phase: 4.1 },
+        EUR: { name: '欧元', symbol: '€', base: 7.82, phase: 2.6 },
+      },
+      hedgeFeePct: 0.003,        // 锁汇手续费：货值的 0.3%，下单时付清，之后汇率涨跌与我无关
+      openDepositPct: 0.20,      // 敞口定金两成，余下八成外币尾款到货清关时按当日汇率结
+      priceRiseSurcharge: 0.04,  // 国内同类原料一周涨过 priceWatch 线，海外报价跟涨 4%
+      outageDelayDays: 2,        // 国内同品类断供抢舱，在途进口单顺延天数
+      handlingPerKg: 0.35,       // 仓库提货操作费（元/kg）
+      shrinkPerMonth: 0.003,     // 仓里每月自然损耗 0.3%（冷冻干耗 / 破损）
+      fraudOrderLine: 500000,    // 单笔进口货值过 ¥50 万进舞弊监控视野
+      maxOrderQty: 20000,
+      items: [
+        { id: 'imp-beef', name: '进口牛腩', inv: '五花肉（冷鲜）', cat: '肉类', origin: '澳大利亚', supplier: '南十字肉业',
+          currency: 'AUD', unitFx: 2.82, freightPerKg: 1.6, shipDays: 18, customsDays: 3,
+          quotaPerYear: 6000, dutyInRate: 0.12, dutyOverRate: 0.45 },
+        { id: 'imp-shrimp', name: '进口海虾', inv: '冻品虾仁', cat: '水产', origin: '厄瓜多尔', supplier: '瓜亚斯水产',
+          currency: 'USD', unitFx: 3.10, freightPerKg: 1.9, shipDays: 16, customsDays: 2,
+          quotaPerYear: 4000, dutyInRate: 0.08, dutyOverRate: 0.30 },
+        { id: 'imp-spice', name: '进口香料', inv: '花椒', cat: '调味', origin: '西班牙', supplier: '地中海香料行',
+          currency: 'EUR', unitFx: 3.32, freightPerKg: 1.2, shipDays: 12, customsDays: 2,
+          quotaPerYear: 1500, dutyInRate: 0.06, dutyOverRate: 0.25 },
+      ],
+      warehouses: [
+        { id: 'wh-bonded-gz', name: '南沙保税仓', kind: '保税仓', city: '广州南沙', rentMonthly: 18000, capacityKg: 20000, lossRate: 0.005,
+          note: '货先进保税仓囤着，提货时才缴关税，现金压得少' },
+        { id: 'wh-overseas-au', name: '悉尼海外仓', kind: '海外仓', city: '悉尼', rentMonthly: 26000, capacityKg: 15000, lossRate: 0.01,
+          note: '在产地边上囤货，国内断供时整船发回，清关后入中央厨房' },
+        { id: 'wh-overseas-eu', name: '鹿特丹海外仓', kind: '海外仓', city: '鹿特丹', rentMonthly: 30000, capacityKg: 15000, lossRate: 0.01,
+          note: '欧洲货先囤在这里，凑满一船再发回，省运费' },
+      ],
+    },
   },
   truckCapacityPortions: 3000,                 // 一车最多装 3,000 份，装满就分下一趟
   deliveryDueMin: 540,                         // 门店 9:00 前要收到货备午市，晚于此算迟到
@@ -304,6 +346,8 @@ function kitchenState() {
   ['payables', 'deliveries', 'outages', 'emergencies', 'bids', 'qualityCases', 'priceAlerts', 'jointProjects', 'eliminated'].forEach(function (f) { if (!Array.isArray(st.supply[f])) st.supply[f] = []; });
   if (!st.supply.fraudFiled || typeof st.supply.fraudFiled !== 'object') st.supply.fraudFiled = {};
   if (!st.supply.priceHist || typeof st.supply.priceHist !== 'object') st.supply.priceHist = {};
+  /* v2.43 全球采购：老档无此域 → 补空账（无进口单、无仓库、配额未用），不造历史 */
+  kitchenGlobalEnsure(st);
   /* v2.40 老档供应商补字段：合作层级 / 质量分 / 记过 / 整改 / 专供，全是中性值，
    * 补完到手价与断供概率不变（质量分按准时率折，默认不触发到货不合格）。 */
   st.suppliers.forEach(function (sup) {
@@ -2557,6 +2601,18 @@ function kitchenFraudFlags() {
         text: c.supName + '的' + c.inv + '不合格 ' + c.qty + '，索赔 ' + kitchenMoney(c.claim) + ' 还没处置——索赔到没到账、货退没退，要核' });
     }
   });
+  /* v2.43：大额进口订单、超配额进口（关税加征那部分要核） */
+  kitchenGlobalEnsure(st).orders.forEach(function (o) {
+    if (!o) return;
+    if (o.state !== '已入库' && o.state !== '已入仓' && (o.goodsCnyAtOrder || 0) >= KITCHEN_PARAMS.supply.global.fraudOrderLine) {
+      flags.push({ key: 'imp-' + o.id, kind: '大额进口订单', supplier: o.supplier, level: '中',
+        text: '向' + o.supplier + '订了 ' + o.qty + ' ' + o.name + '，货值 ' + kitchenMoney(o.goodsCnyAtOrder) + '（' + o.fxMode + '）——海外报价、汇率与清关单据要留底' });
+    }
+    if ((o.overQty || 0) > 0 && day - (o.orderDay || 0) < 90) {
+      flags.push({ key: 'impq-' + o.id, kind: '超配额进口', supplier: o.supplier, level: '中',
+        text: o.name + '这批有 ' + o.overQty + ' 超出今年配额，关税按加征税率缴了 ' + kitchenMoney(o.duty || 0) + '——配额用量与申报要核' });
+    }
+  });
   var recentEmg = st.supply.emergencies.filter(function (e) { return e && day - e.day < 30; });
   if (recentEmg.length >= 3) {
     var prem = recentEmg.reduce(function (n, e) { return n + (e.premium || 0); }, 0);
@@ -2792,6 +2848,456 @@ function kitchenSupplyAdvance(st, day) {
       kitchenTriggerOutage(sup.id, days, '厂里停产检修', { auto: true });
     }
   });
+  /* v2.43 全球采购日结：到港 / 清关缴税 / 尾款汇兑 / 提货到仓 / 仓租与损耗。
+   * 无进口单无仓库时只做配额年份滚动，不动现金（默认开局零变化）。 */
+  kitchenGlobalAdvance(st, day);
+}
+
+/* ================= v2.43 全球采购与进口原料 =================
+ * 海外供应商外币报价 → 海运 → 清关缴税 → 入中央厨房库存（与国内采购同一
+ * 本库存账）；也可先入保税仓（提货时缴税）或海外仓（回运清关后入仓）。
+ * 钱全部真账：锁汇下单付清货款 + 0.3% 手续费；敞口付两成定金，八成尾款
+ * 到货时按当日汇率结，汇兑损益 = 尾款外币 ×（下单汇率 − 结算汇率），
+ * 已含在尾款现金里，只记账不另收付，绝不双计。关税按清关时配额剩余拆
+ * 配额内 / 超配额两段计，配额用量清关时真实累计、按自然年刷新。
+ * 国内联动：同品类独家 / 专供期内不能改走进口；国内断供抢舱波及在途
+ * 进口单顺延；国内涨价过线海外报价跟涨。无进口单无仓库时日结不动现金。 */
+function kitchenYearOfDay(day) {
+  var dt = new Date(2026, 4, 4); dt.setDate(dt.getDate() + (day - 1));
+  return dt.getFullYear();
+}
+function kitchenGlobalEnsure(st, day) {
+  if (!st.supply || typeof st.supply !== 'object') st.supply = { payables: [], deliveries: [], outages: [], emergencies: [], fraudFiled: {} };
+  var g = st.supply.global;
+  if (!g || typeof g !== 'object') g = st.supply.global = { orders: [], warehouses: [], withdrawals: [], quota: null, fxPnl: 0, totalDuty: 0 };
+  if (!Array.isArray(g.orders)) g.orders = [];
+  if (!Array.isArray(g.warehouses)) g.warehouses = [];
+  if (!Array.isArray(g.withdrawals)) g.withdrawals = [];
+  if (typeof g.fxPnl !== 'number') g.fxPnl = 0;
+  if (typeof g.totalDuty !== 'number') g.totalDuty = 0;
+  if (!g.quota || typeof g.quota !== 'object' || typeof g.quota.year !== 'number') {
+    g.quota = { year: kitchenYearOfDay(typeof day === 'number' ? day : kitchenDay()), used: {} };
+  }
+  if (!g.quota.used || typeof g.quota.used !== 'object') g.quota.used = {};
+  /* 配额按年刷新：只往前滚（快进跨年清零；读旧档 / 回看不倒滚，防串档） */
+  if (typeof day === 'number') {
+    var y = kitchenYearOfDay(day);
+    if (y > g.quota.year) { g.quota.year = y; g.quota.used = {}; }
+  }
+  return g;
+}
+function kitchenImportItem(itemId) {
+  var items = KITCHEN_PARAMS.supply.global.items;
+  for (var i = 0; i < items.length; i++) if (items[i].id === itemId) return items[i];
+  return null;
+}
+/* 汇率按日演算：锚点价 ± 约 3% 内的确定性波动，同一天永远同一个价 */
+function kitchenFxRate(code, day) {
+  var c = KITCHEN_PARAMS.supply.global.currencies[code];
+  if (!c) return 0;
+  if (typeof day !== 'number') day = kitchenDay();
+  var drift = 0.018 * Math.sin(day / 23 + c.phase)
+    + 0.012 * Math.sin(day / 7.3 + c.phase * 2.7)
+    + (kitchenSupplyHash01(day * 7919 + c.phase * 104729) - 0.5) * 0.006;
+  return Math.round(c.base * (1 + drift) * 10000) / 10000;
+}
+/* 国内同类原料涨过预警线，海外供应商跟着涨价 */
+function kitchenImportSurcharge(item, day) {
+  var rise = kitchenPriceRise(item.inv, typeof day === 'number' ? day : kitchenDay());
+  return (rise && rise.risePct >= KITCHEN_PARAMS.supply.priceWatch.risePct)
+    ? KITCHEN_PARAMS.supply.global.priceRiseSurcharge : 0;
+}
+function kitchenQuotaRemaining(st, item) {
+  var g = kitchenGlobalEnsure(st);
+  return Math.max(0, item.quotaPerYear - (g.quota.used[item.id] || 0));
+}
+/* 关税拆段：配额内低税率、超出部分加征，按货值比例摊到两段量上 */
+function kitchenDutyCalc(st, item, qty, dutyBase) {
+  var inQty = Math.min(qty, kitchenQuotaRemaining(st, item));
+  var overQty = qty - inQty;
+  var duty = qty > 0 ? Math.round(dutyBase * (inQty * item.dutyInRate + overQty * item.dutyOverRate) / qty) : 0;
+  return { inQty: inQty, overQty: overQty, duty: duty, dutyBase: Math.round(dutyBase) };
+}
+/* 缴关税（可与提货费同笔付清）：付不出不扣配额、不放货，调用方挂待缴税重试 */
+function kitchenGlobalChargeDuty(st, item, qty, dutyBase, extraFee, why, bizId, day) {
+  var g = kitchenGlobalEnsure(st, day);
+  var calc = kitchenDutyCalc(st, item, qty, dutyBase);
+  var total = calc.duty + Math.round(extraFee || 0);
+  if (total > 0 && !kitchenSpend(total, why, bizId, 'food')) return null;
+  g.quota.used[item.id] = (g.quota.used[item.id] || 0) + qty;
+  g.totalDuty += calc.duty;
+  kitchenLedger(st, { kind: '进口关税', amount: calc.duty, day: day,
+    note: item.name + ' ×' + qty + ' 关税 ' + calc.duty + '（配额内 ' + calc.inQty + ' 按 ' + Math.round(item.dutyInRate * 100) +
+      '%，超配额 ' + calc.overQty + ' 按 ' + Math.round(item.dutyOverRate * 100) + '%；今年配额已用 ' + g.quota.used[item.id] + '/' + item.quotaPerYear + '）' });
+  return calc;
+}
+/* 进口报价与国内价同屏可比：外币报价、今日汇率、运费、预计关税、到岸单价 */
+function kitchenImportQuote(itemId, qty, day) {
+  var st = kitchenState();
+  var item = kitchenImportItem(itemId);
+  if (!item) return null;
+  if (typeof day !== 'number') day = kitchenDay();
+  qty = Math.max(1, Math.round(+qty || 300));
+  var surcharge = kitchenImportSurcharge(item, day);
+  var unitFx = Math.round(item.unitFx * (1 + surcharge) * 10000) / 10000;
+  var rate = kitchenFxRate(item.currency, day);
+  var goodsCny = Math.round(unitFx * qty * rate);
+  var freight = Math.round(item.freightPerKg * qty);
+  var dutyEst = kitchenDutyCalc(st, item, qty, goodsCny + freight);
+  var landed = goodsCny + freight + dutyEst.duty;
+  var sup = kitchenSupplierByCat(item.cat);
+  var domestic = (sup && sup.inv === item.inv) ? kitchenSupplyUnitPrice(sup, day) : kitchenSupplySpot(item.inv, day);
+  var g = kitchenGlobalEnsure(st);
+  return { itemId: item.id, name: item.name, inv: item.inv, cat: item.cat, origin: item.origin, supplier: item.supplier,
+    currency: item.currency, unitFx: unitFx, surcharge: surcharge, rate: rate, qty: qty,
+    goodsCny: goodsCny, freight: freight, dutyEst: dutyEst.duty, inQty: dutyEst.inQty, overQty: dutyEst.overQty,
+    landedTotal: landed, landedUnit: Math.round(landed / qty * 100) / 100,
+    domesticUnit: domestic, domesticName: (sup && sup.inv === item.inv) ? sup.name + '到手价' : '国内市价',
+    diffPct: domestic > 0 ? Math.round((landed / qty / domestic - 1) * 10000) / 10000 : 0,
+    shipDays: item.shipDays, customsDays: item.customsDays,
+    quotaYear: g.quota.year, quotaPerYear: item.quotaPerYear,
+    quotaUsed: g.quota.used[item.id] || 0, quotaRemaining: kitchenQuotaRemaining(st, item),
+    dutyInRate: item.dutyInRate, dutyOverRate: item.dutyOverRate };
+}
+function kitchenWarehouseById(whId) {
+  var g = kitchenGlobalEnsure(kitchenState());
+  for (var i = 0; i < g.warehouses.length; i++) if (g.warehouses[i] && g.warehouses[i].id === whId) return g.warehouses[i];
+  return null;
+}
+function kitchenWarehouseStockTotal(wh) {
+  var n = 0;
+  Object.keys(wh.stock || {}).forEach(function (k) { n += wh.stock[k] || 0; });
+  return n;
+}
+/* 下进口单：锁汇付清 / 敞口付定金，运费下单付；直达中央厨房或先进仓库 */
+function kitchenPlaceImportOrder(itemId, qty, opts) {
+  var st = kitchenState();
+  var g = kitchenGlobalEnsure(st);
+  var item = kitchenImportItem(itemId);
+  if (!item) return { ok: false, reason: '没找到这种进口原料' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要订多少' };
+  if (qty > KITCHEN_PARAMS.supply.global.maxOrderQty) return { ok: false, reason: '一船最多订 ' + KITCHEN_PARAMS.supply.global.maxOrderQty + '，再多港口和仓都接不住' };
+  opts = opts || {};
+  var fxMode = opts.fxMode === '敞口' ? '敞口' : '锁汇';
+  var wh = null;
+  if (opts.warehouseId) {
+    wh = kitchenWarehouseById(opts.warehouseId);
+    if (!wh || wh.state !== '在租') return { ok: false, reason: '这个仓没在租，先把仓租下来' };
+    var inbound = g.orders.filter(function (o) { return o && o.warehouseId === wh.id && o.state === '在途'; })
+      .reduce(function (n, o) { return n + o.qty; }, 0);
+    if (kitchenWarehouseStockTotal(wh) + inbound + qty > wh.capacityKg) {
+      return { ok: false, reason: wh.name + '放不下：仓里已有 ' + kitchenWarehouseStockTotal(wh) + '、在途 ' + inbound + '，上限 ' + wh.capacityKg };
+    }
+  }
+  var catDeal = null;
+  st.deals.forEach(function (d) { if (d && d.kind === 'exclusive' && d.state === '生效' && d.cat === item.cat) catDeal = d; });
+  if (catDeal) return { ok: false, reason: item.cat + '已经独家给了' + catDeal.supName + '，合同期内不能改走进口——先把独家解了' };
+  var partnerCatSup = null;
+  st.suppliers.forEach(function (x) { if (x && x.partnerCat && x.cat === item.cat) partnerCatSup = x; });
+  if (partnerCatSup) return { ok: false, reason: item.cat + '已经专供给了战略合作的' + partnerCatSup.name + '，不能改走进口——先把专供解了' };
+  var day = kitchenDay();
+  var quote = kitchenImportQuote(itemId, qty, day);
+  var G = KITCHEN_PARAMS.supply.global;
+  var foreignTotal = Math.round(quote.unitFx * qty * 100) / 100;
+  var goodsCny = Math.round(foreignTotal * quote.rate);
+  var freight = quote.freight;
+  var hedgeFee = fxMode === '锁汇' ? Math.round(goodsCny * G.hedgeFeePct) : 0;
+  var deposit = fxMode === '敞口' ? Math.round(goodsCny * G.openDepositPct) : 0;
+  var upfront = (fxMode === '锁汇' ? goodsCny + hedgeFee : deposit) + freight;
+  var why = '进口采购 ' + item.name + ' ' + qty + ' · ' + item.supplier + '（' +
+    (fxMode === '锁汇' ? '锁汇付清货款' : '敞口付两成定金') + '，含运费 ' + freight + '）';
+  if (!kitchenSpend(upfront, why, item.id, 'food')) {
+    return { ok: false, reason: '账上现金不够付这笔进口款（' + kitchenMoney(upfront) + '）' };
+  }
+  st.seq++;
+  var leadToWh = Math.max(3, Math.round(item.shipDays / 4));
+  var shipArriveDay = day + (wh && wh.kind === '海外仓' ? leadToWh : item.shipDays);
+  var order = { id: 'imp' + st.seq, itemId: item.id, name: item.name, inv: item.inv, cat: item.cat,
+    supplier: item.supplier, origin: item.origin, currency: item.currency, unitFx: quote.unitFx,
+    surcharge: quote.surcharge, qty: qty, foreignTotal: foreignTotal,
+    foreignTail: Math.round(foreignTotal * (1 - G.openDepositPct) * 100) / 100,
+    rateAtOrder: quote.rate, fxMode: fxMode, goodsCnyAtOrder: goodsCny, freight: freight,
+    hedgeFee: hedgeFee, depositPaid: deposit, upfrontPaid: upfront, costCny: upfront,
+    tailPaid: 0, fxPnl: 0, fxSettled: fxMode === '锁汇', duty: 0, inQty: 0, overQty: 0,
+    orderDay: day, shipArriveDay: shipArriveDay,
+    clearDay: wh ? 0 : shipArriveDay + item.customsDays,
+    warehouseId: wh ? wh.id : '', warehouseName: wh ? wh.name : '', destKind: wh ? wh.kind : '中央厨房',
+    state: '在途', delayedBy: [] };
+  g.orders.push(order);
+  if (g.orders.length > 300) g.orders = g.orders.filter(function (o) { return o && (o.state === '在途' || o.state === '清关中' || o.state === '待缴税'); });
+  kitchenLedger(st, { kind: '进口下单', amount: upfront, note: item.supplier + ' ' + item.name + ' ×' + qty + ' @' + quote.unitFx + ' ' + item.currency +
+    '，汇率 ' + quote.rate + '，' + fxMode + (fxMode === '锁汇' ? '付清（含手续费 ' + hedgeFee + '）' : '定金 ' + deposit) +
+    '，运费 ' + freight + '，' + (wh ? '先入' + wh.name : '直达中央厨房') });
+  kitchenFeed('向' + item.origin + '的' + item.supplier + '订了 ' + qty + ' ' + item.name + '，' +
+    (fxMode === '锁汇' ? '汇率锁在 ' + quote.rate + '，货款付清' : '付了两成定金，尾款到货时按那天汇率结') +
+    '，' + kitchenFmtDate(shipArriveDay) + (wh ? '到' + wh.name : '到港清关') + '。' +
+    (quote.surcharge ? '国内' + item.inv + '涨价，海外报价也跟涨了 ' + Math.round(quote.surcharge * 100) + '%。' : ''));
+  kitchenSupplyBump();
+  return { ok: true, order: order, quote: quote };
+}
+/* 敞口尾款结算：按结算日汇率付清，汇兑损益真入账（已含在尾款现金里） */
+function kitchenGlobalSettleFx(st, order, day) {
+  if (order.fxSettled) return 0;
+  var g = kitchenGlobalEnsure(st, day);
+  var rateNow = kitchenFxRate(order.currency, day);
+  var tailCny = Math.round(order.foreignTail * rateNow);
+  var pnl = Math.round(order.foreignTail * (order.rateAtOrder - rateNow));
+  order.fxSettled = true; order.rateAtSettle = rateNow; order.fxPnl = pnl; order.tailPaid = tailCny;
+  order.costCny = (order.costCny || 0) + tailCny;
+  g.fxPnl += pnl;
+  if (!kitchenSpend(tailCny, '进口尾款 ' + order.name + ' · ' + order.supplier + '（汇率 ' + order.rateAtOrder + ' → ' + rateNow + '）', order.itemId, 'food')) {
+    st.supply.payables.push({ id: 'pay' + (++st.seq), supId: '', supName: order.supplier, orderId: order.id,
+      amount: tailCny, dueDay: day, state: '待付', lateFee: 0, note: order.name + '进口尾款' });
+    kitchenFeed(order.name + '的尾款 ' + kitchenMoney(tailCny) + ' 现金不够付，先挂账，' + order.supplier + '那边催着结。');
+  }
+  kitchenLedger(st, { kind: '汇兑损益', amount: pnl, day: day,
+    note: order.name + '尾款 ' + order.foreignTail + ' ' + order.currency + '，汇率 ' + order.rateAtOrder + ' → ' + rateNow +
+      '，汇兑' + (pnl >= 0 ? '赚' : '亏') + ' ' + Math.abs(pnl) + '（已含在尾款 ' + tailCny + ' 里，不另收付）' });
+  if (pnl !== 0) kitchenFeed(order.name + '尾款结清：汇率从 ' + order.rateAtOrder + ' 走到 ' + rateNow + '，这笔汇兑' +
+    (pnl > 0 ? '赚了 ' + kitchenMoney(pnl) : '亏了 ' + kitchenMoney(-pnl)) + '。');
+  return tailCny;
+}
+/* 租仓：首月租金先付，之后每 30 天日结续付；退租要仓里没货、没在途单 */
+function kitchenRentWarehouse(optionId) {
+  var st = kitchenState();
+  var g = kitchenGlobalEnsure(st);
+  var opt = null;
+  KITCHEN_PARAMS.supply.global.warehouses.forEach(function (w) { if (w.id === optionId) opt = w; });
+  if (!opt) return { ok: false, reason: '没找到这个仓' };
+  var exist = g.warehouses.filter(function (w) { return w && w.optionId === opt.id && w.state === '在租'; })[0];
+  if (exist) return { ok: false, reason: opt.name + '已经在租了' };
+  if (!kitchenSpend(opt.rentMonthly, '租仓首月租金 · ' + opt.name, opt.id, 'food')) {
+    return { ok: false, reason: '账上现金不够付首月租金（' + kitchenMoney(opt.rentMonthly) + '）' };
+  }
+  var day = kitchenDay();
+  st.seq++;
+  var wh = { id: 'wh' + st.seq, optionId: opt.id, name: opt.name, kind: opt.kind, city: opt.city,
+    rentMonthly: opt.rentMonthly, capacityKg: opt.capacityKg, lossRate: opt.lossRate,
+    stock: {}, stockCost: {}, startDay: day, nextRentDay: day + 30, arrears: false, rentWarned: false, state: '在租' };
+  g.warehouses.push(wh);
+  kitchenLedger(st, { kind: '租仓', amount: opt.rentMonthly, note: opt.name + '（' + opt.kind + '，上限 ' + opt.capacityKg + '）首月租金' });
+  kitchenFeed(opt.name + '租下来了：月租 ' + kitchenMoney(opt.rentMonthly) + '，能囤 ' + opt.capacityKg + '。' + opt.note + '。');
+  kitchenSupplyBump();
+  return { ok: true, warehouse: wh };
+}
+function kitchenEndWarehouse(whId) {
+  var st = kitchenState();
+  var g = kitchenGlobalEnsure(st);
+  var wh = kitchenWarehouseById(whId);
+  if (!wh || wh.state !== '在租') return { ok: false, reason: '这个仓没在租' };
+  if (kitchenWarehouseStockTotal(wh) > 0) return { ok: false, reason: wh.name + '里还有货，先提完再退租' };
+  if (g.orders.some(function (o) { return o && o.warehouseId === wh.id && o.state === '在途'; })) {
+    return { ok: false, reason: '还有进口单在往' + wh.name + '的路上，先等货到' };
+  }
+  wh.state = '已退租'; wh.endDay = kitchenDay();
+  kitchenLedger(st, { kind: '退仓', amount: 0, note: wh.name + '退租（当月租金不退）' });
+  kitchenFeed(wh.name + '退租了，当月租金不退，往后不用再付。');
+  kitchenSupplyBump();
+  return { ok: true, warehouse: wh };
+}
+/* 提货入中央厨房：保税仓提货时缴关税、次日到仓；海外仓先付回运费，
+ * 整船发回清关缴税后到仓。提货损耗真实扣量，占用资金随提货释放。 */
+function kitchenWithdrawWarehouse(whId, itemId, qty) {
+  var st = kitchenState();
+  var g = kitchenGlobalEnsure(st);
+  var wh = kitchenWarehouseById(whId);
+  var item = kitchenImportItem(itemId);
+  if (!wh || wh.state !== '在租') return { ok: false, reason: '这个仓没在租' };
+  if (!item) return { ok: false, reason: '没找到这种进口原料' };
+  qty = Math.round(+qty || 0);
+  if (!(qty > 0)) return { ok: false, reason: '先填要提多少' };
+  var have = (wh.stock && wh.stock[itemId]) || 0;
+  if (qty > have) return { ok: false, reason: wh.name + '里只有 ' + have + ' ' + item.name + '，提不了 ' + qty };
+  if (wh.arrears) return { ok: false, reason: wh.name + '租金欠着，仓方不放货，先把租金付上' };
+  var day = kitchenDay();
+  var portionCost = have > 0 ? Math.round(((wh.stockCost && wh.stockCost[itemId]) || 0) * qty / have) : 0;
+  var handling = Math.round(qty * KITCHEN_PARAMS.supply.global.handlingPerKg);
+  var lossQty = Math.round(qty * (wh.lossRate || 0));
+  var netQty = qty - lossQty;
+  var dutyCalc = null, freightHome = 0;
+  if (wh.kind === '保税仓') {
+    dutyCalc = kitchenGlobalChargeDuty(st, item, qty, portionCost, handling,
+      '保税仓提货关税与操作费 · ' + item.name + ' ' + qty + '（' + wh.name + '）', item.id, day);
+    if (!dutyCalc) return { ok: false, reason: '账上现金不够缴这批货的关税和操作费，货先留在保税仓' };
+    kitchenLedger(st, { kind: '提货费', amount: handling, note: wh.name + '提 ' + item.name + ' ×' + qty + ' 操作费' });
+  } else {
+    freightHome = Math.round(qty * item.freightPerKg * 0.9);
+    if (!kitchenSpend(freightHome + handling, '海外仓回运费与操作费 · ' + item.name + ' ' + qty + '（' + wh.name + '发回）', item.id, 'food')) {
+      return { ok: false, reason: '账上现金不够付回运费（' + kitchenMoney(freightHome + handling) + '）' };
+    }
+    kitchenLedger(st, { kind: '回运费', amount: freightHome + handling, note: wh.name + '发回 ' + item.name + ' ×' + qty + '，运费 ' + freightHome + ' + 操作费 ' + handling });
+  }
+  wh.stock[itemId] = have - qty;
+  wh.stockCost[itemId] = Math.max(0, ((wh.stockCost && wh.stockCost[itemId]) || 0) - portionCost);
+  st.seq++;
+  var wd = { id: 'wd' + st.seq, warehouseId: wh.id, warehouseName: wh.name, kind: wh.kind,
+    itemId: item.id, name: item.name, inv: item.inv, qty: qty, lossQty: lossQty, netQty: netQty,
+    portionCost: portionCost, handling: handling, freightHome: freightHome,
+    duty: dutyCalc ? dutyCalc.duty : 0, inQty: dutyCalc ? dutyCalc.inQty : 0, overQty: dutyCalc ? dutyCalc.overQty : 0,
+    withdrawDay: day,
+    arriveDay: wh.kind === '保税仓' ? day + 1 : 0,
+    clearDay: wh.kind === '海外仓' ? day + item.shipDays + item.customsDays : 0,
+    state: wh.kind === '保税仓' ? '提货在途' : '回运清关中' };
+  g.withdrawals.push(wd);
+  kitchenLedger(st, { kind: '仓库提货', amount: 0, note: wh.name + '提 ' + item.name + ' ×' + qty + '，损耗 ' + lossQty + '，净 ' + netQty + ' 入中央厨房' });
+  kitchenFeed('从' + wh.name + '提了 ' + qty + ' ' + item.name + (lossQty ? '，损耗 ' + lossQty : '') + '，净 ' + netQty + ' ' +
+    (wh.kind === '保税仓' ? '明天入中央厨房，关税缴了 ' + kitchenMoney(wd.duty)
+      : kitchenFmtDate(wd.clearDay) + '清关后入中央厨房，关税到时再缴') + '。');
+  kitchenSupplyBump();
+  return { ok: true, withdrawal: wd, duty: wd.duty, lossQty: lossQty, netQty: netQty, fee: handling + freightHome };
+}
+/* 全球采购日结：断供抢舱顺延 / 到仓 / 清关缴税入库 / 提货到仓 / 仓租损耗 */
+function kitchenGlobalAdvance(st, day) {
+  var g = kitchenGlobalEnsure(st, day);
+  /* 国内同品类断供：大家抢舱抢港，在途进口单顺延（一次断供只顺延一次） */
+  st.supply.outages.forEach(function (o) {
+    if (!o || o.state !== '断供中' || o.endDay < day) return;
+    g.orders.forEach(function (ord) {
+      if (!ord || ord.state !== '在途' || ord.cat !== o.cat) return;
+      if (!Array.isArray(ord.delayedBy)) ord.delayedBy = [];
+      if (ord.delayedBy.indexOf(o.id) >= 0) return;
+      ord.delayedBy.push(o.id);
+      ord.shipArriveDay += KITCHEN_PARAMS.supply.global.outageDelayDays;
+      if (ord.clearDay) ord.clearDay += KITCHEN_PARAMS.supply.global.outageDelayDays;
+      kitchenFeed(o.supName + '断供，港口舱位一下紧了：' + ord.name + '这船顺延 ' +
+        KITCHEN_PARAMS.supply.global.outageDelayDays + ' 天，' + kitchenFmtDate(ord.shipArriveDay) + '才到。');
+    });
+  });
+  g.orders.forEach(function (ord) {
+    if (!ord) return;
+    var item = kitchenImportItem(ord.itemId);
+    if (!item) return;
+    if (ord.state === '在途' && day >= ord.shipArriveDay) {
+      if (ord.warehouseId) {
+        kitchenGlobalSettleFx(st, ord, day); // 入仓即结尾款；直达的等清关日再结
+        var wh = kitchenWarehouseById(ord.warehouseId);
+        if (wh && wh.state === '在租') {
+          wh.stock[ord.itemId] = (wh.stock[ord.itemId] || 0) + ord.qty;
+          wh.stockCost[ord.itemId] = (wh.stockCost[ord.itemId] || 0) + (ord.costCny || 0);
+          ord.state = '已入仓'; ord.arriveDay = day;
+          kitchenLedger(st, { kind: '进口入仓', amount: ord.costCny || 0, day: day,
+            note: ord.name + ' ×' + ord.qty + ' 入' + wh.name + '，占用资金 ' + (ord.costCny || 0) + (wh.kind === '保税仓' ? '（关税提货时再缴）' : '') });
+          kitchenFeed(ord.name + '到' + wh.name + '了：' + ord.qty + ' 囤进仓，压着 ' + kitchenMoney(ord.costCny) + ' 现金' +
+            (wh.kind === '保税仓' ? '，关税等提货时再缴。' : '，要用时整船发回。'));
+          return;
+        }
+        ord.warehouseId = ''; ord.destKind = '中央厨房'; ord.clearDay = day + item.customsDays; // 仓退了改直达清关
+      }
+      ord.state = '清关中';
+      kitchenFeed(ord.name + '到港了，进海关查验，' + kitchenFmtDate(ord.clearDay) + '清关完入中央厨房。');
+    }
+    if ((ord.state === '清关中' || ord.state === '待缴税') && day >= ord.clearDay) {
+      kitchenGlobalSettleFx(st, ord, day);
+      if (!ord.dutyBase) ord.dutyBase = Math.round(ord.foreignTotal * kitchenFxRate(ord.currency, day) + ord.freight);
+      var calc = kitchenGlobalChargeDuty(st, item, ord.qty, ord.dutyBase, 0,
+        '进口关税 · ' + ord.name + ' ' + ord.qty + '（' + ord.supplier + '）', ord.itemId, day);
+      if (!calc) {
+        if (ord.state !== '待缴税') kitchenFeed(ord.name + '清关卡住了：关税现金不够缴，货扣在海关，先把钱凑上。');
+        ord.state = '待缴税';
+        return;
+      }
+      ord.duty = calc.duty; ord.inQty = calc.inQty; ord.overQty = calc.overQty;
+      ord.state = '已入库'; ord.arriveDay = day;
+      ord.landedUnit = Math.round(((ord.costCny || 0) + calc.duty) / ord.qty * 100) / 100;
+      kitchenSupplyAddStock(ord.inv, ord.qty);
+      kitchenLedger(st, { kind: '进口入库', amount: (ord.costCny || 0) + calc.duty, day: day,
+        note: ord.name + ' ×' + ord.qty + ' 清关入中央厨房（按' + ord.inv + '入库），到岸单价 ' + ord.landedUnit + '，关税 ' + calc.duty });
+      kitchenFeed(ord.name + '清关入库了：' + ord.qty + ' 按' + ord.inv + '入中央厨房，到岸单价 ' + ord.landedUnit + ' 元，关税缴了 ' + kitchenMoney(calc.duty) +
+        (calc.overQty ? '（其中 ' + calc.overQty + ' 超配额按加征税率）' : '') + '。');
+    }
+  });
+  g.withdrawals.forEach(function (wd) {
+    if (!wd) return;
+    var item = kitchenImportItem(wd.itemId);
+    if (!item) return;
+    if (wd.state === '提货在途' && day >= wd.arriveDay) {
+      wd.state = '已入中央厨房';
+      kitchenSupplyAddStock(wd.inv, wd.netQty);
+      kitchenFeed(wd.warehouseName + '提的 ' + wd.netQty + ' ' + wd.name + '入中央厨房了，按' + wd.inv + '入库。');
+    }
+    if ((wd.state === '回运清关中' || wd.state === '待缴税') && day >= wd.clearDay) {
+      if (!wd.dutyBase) wd.dutyBase = Math.round(wd.qty * item.unitFx * kitchenFxRate(item.currency, day) + wd.freightHome);
+      var calc = kitchenGlobalChargeDuty(st, item, wd.qty, wd.dutyBase, 0,
+        '进口关税 · ' + wd.name + ' ' + wd.qty + '（' + wd.warehouseName + '发回）', wd.itemId, day);
+      if (!calc) {
+        if (wd.state !== '待缴税') kitchenFeed(wd.name + '回运清关卡住了：关税现金不够缴，货扣在海关。');
+        wd.state = '待缴税';
+        return;
+      }
+      wd.duty = calc.duty; wd.inQty = calc.inQty; wd.overQty = calc.overQty;
+      wd.state = '已入中央厨房';
+      kitchenSupplyAddStock(wd.inv, wd.netQty);
+      kitchenLedger(st, { kind: '进口入库', amount: wd.portionCost + wd.freightHome + calc.duty, day: day,
+        note: wd.warehouseName + '发回 ' + wd.name + ' 净 ' + wd.netQty + ' 清关入中央厨房，关税 ' + calc.duty });
+      kitchenFeed(wd.warehouseName + '发回的 ' + wd.netQty + ' ' + wd.name + '清关入库了，关税缴了 ' + kitchenMoney(calc.duty) + '。');
+    }
+  });
+  /* 仓租每 30 天续付 + 仓储自然损耗；付不出欠租、仓方不放货 */
+  g.warehouses.forEach(function (wh) {
+    if (!wh || wh.state !== '在租') return;
+    var guard = 0;
+    while (day >= wh.nextRentDay && guard < 24) {
+      guard++;
+      if (!kitchenSpend(wh.rentMonthly, '仓租 · ' + wh.name, wh.optionId, 'food')) {
+        wh.arrears = true;
+        if (!wh.rentWarned) { wh.rentWarned = true; kitchenFeed(wh.name + '租金到期没付出来，仓方说再拖就不放货了。'); }
+        break;
+      }
+      wh.arrears = false; wh.rentWarned = false;
+      wh.nextRentDay += 30;
+      kitchenLedger(st, { kind: '仓租', amount: wh.rentMonthly, day: day, note: wh.name + '月租续付' });
+      Object.keys(wh.stock || {}).forEach(function (itemId) {
+        var have = wh.stock[itemId] || 0;
+        var loss = Math.floor(have * KITCHEN_PARAMS.supply.global.shrinkPerMonth);
+        if (loss <= 0) return;
+        var costLoss = have > 0 ? Math.round(((wh.stockCost && wh.stockCost[itemId]) || 0) * loss / have) : 0;
+        wh.stock[itemId] = have - loss;
+        wh.stockCost[itemId] = Math.max(0, ((wh.stockCost && wh.stockCost[itemId]) || 0) - costLoss);
+        var it = kitchenImportItem(itemId);
+        kitchenLedger(st, { kind: '仓储损耗', amount: costLoss, day: day,
+          note: wh.name + '里' + (it ? it.name : itemId) + '自然损耗 ' + loss + '，货值少了 ' + costLoss + '（不另付现金）' });
+        kitchenFeed(wh.name + '盘仓：' + (it ? it.name : itemId) + '干耗破损少了 ' + loss + '，囤货就是有损耗。');
+      });
+    }
+  });
+}
+/* 界面与外部读口：汇率、进口报价与国内价、配额、在途单、仓库与占用资金 */
+function kitchenGlobalOverview() {
+  var st = kitchenState();
+  var g = kitchenGlobalEnsure(st);
+  var day = kitchenDay();
+  var G = KITCHEN_PARAMS.supply.global;
+  return {
+    day: day,
+    fx: Object.keys(G.currencies).map(function (code) {
+      var rate = kitchenFxRate(code, day), rate7 = kitchenFxRate(code, day - 7);
+      return { code: code, name: G.currencies[code].name, symbol: G.currencies[code].symbol,
+        rate: rate, change7dPct: rate7 > 0 ? Math.round((rate / rate7 - 1) * 10000) / 10000 : 0 };
+    }),
+    items: G.items.map(function (item) { return kitchenImportQuote(item.id, 300, day); }),
+    quotaYear: g.quota.year,
+    orders: g.orders.filter(function (o) { return o && (o.state === '在途' || o.state === '清关中' || o.state === '待缴税'); }),
+    withdrawals: g.withdrawals.filter(function (w) { return w && w.state !== '已入中央厨房'; }),
+    warehouses: g.warehouses.filter(function (w) { return w && w.state === '在租'; }).map(function (wh) {
+      var stock = Object.keys(wh.stock || {}).filter(function (k) { return wh.stock[k] > 0; }).map(function (itemId) {
+        var it = kitchenImportItem(itemId);
+        var qty = wh.stock[itemId], cost = (wh.stockCost && wh.stockCost[itemId]) || 0;
+        return { itemId: itemId, name: it ? it.name : itemId, qty: qty, cost: cost,
+          avgCost: qty > 0 ? Math.round(cost / qty * 100) / 100 : 0 };
+      });
+      return { id: wh.id, optionId: wh.optionId, name: wh.name, kind: wh.kind, city: wh.city,
+        rentMonthly: wh.rentMonthly, capacityKg: wh.capacityKg, nextRentDay: wh.nextRentDay,
+        arrears: !!wh.arrears, stock: stock, stockTotal: kitchenWarehouseStockTotal(wh),
+        stockValue: stock.reduce(function (n, s) { return n + s.cost; }, 0) };
+    }),
+    warehouseOptions: G.warehouses.map(function (opt) {
+      return { id: opt.id, name: opt.name, kind: opt.kind, city: opt.city, rentMonthly: opt.rentMonthly,
+        capacityKg: opt.capacityKg, note: opt.note,
+        rented: g.warehouses.some(function (w) { return w && w.optionId === opt.id && w.state === '在租'; }) };
+    }),
+    fxPnl: g.fxPnl, totalDuty: g.totalDuty,
+  };
 }
 
 /* ================= 注册 GAME.sel / GAME.mut ================= */
@@ -2827,6 +3333,10 @@ function kitchenInstall() {
       GAME.sel.kitchenSubstituteOptions = kitchenSubstituteOptions;
       GAME.sel.kitchenMenuPriceAdvice = kitchenMenuPriceAdvice;
       GAME.sel.kitchenOutageRisk = function (supId) { return kitchenOutageRisk(kitchenSupplierById(supId)); };
+      /* v2.43 全球采购读口：汇率 / 进口报价（与国内价可比）/ 配额仓库总览 */
+      GAME.sel.kitchenFxRate = kitchenFxRate;
+      GAME.sel.kitchenImportQuote = kitchenImportQuote;
+      GAME.sel.kitchenGlobalOverview = kitchenGlobalOverview;
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -2872,6 +3382,11 @@ function kitchenInstall() {
         settleQualityCase: function (caseId, mode) { return kitchenSettleQualityCase(caseId, mode); },
         demandRectification: function (supId) { return kitchenDemandRectification(supId); },
         eliminateSupplier: function (supId) { return kitchenEliminateSupplier(supId); },
+        /* v2.43 全球采购：进口下单（锁汇 / 敞口，可直达或先进仓）/ 租仓退仓 / 提货 */
+        placeImportOrder: function (itemId, qty, opts) { return kitchenPlaceImportOrder(itemId, qty, opts); },
+        rentWarehouse: function (optionId) { return kitchenRentWarehouse(optionId); },
+        endWarehouse: function (whId) { return kitchenEndWarehouse(whId); },
+        withdrawWarehouse: function (whId, itemId, qty) { return kitchenWithdrawWarehouse(whId, itemId, qty); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };
@@ -3170,6 +3685,59 @@ function kitchenTabSupply(body, el, B, d) {
     (ov.locks.length ? ov.locks.map(function (l) {
       return '<div class="kvR"><span>已锁 ' + kitchenEsc(l.inv) + ' ×' + l.qty + ' @' + l.lockPrice + ' 元</span><b>' + kitchenFmtDate(l.endDay) + '到期结算 · 保证金 ' + kitchenMoney(l.margin) + '</b></div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">眼下没有锁着的原料。</div>') + '</div>';
+  /* v2.43 全球采购：海外报价与国内价同屏比，锁汇 / 敞口下单，仓与配额摆明 */
+  var gov = kitchenGlobalOverview();
+  var fxSymbol = {};
+  gov.fx.forEach(function (f) { fxSymbol[f.code] = f.symbol; });
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>全球采购与进口原料</h4>' +
+    '<div class="kvR"><span>今天汇率</span><b>' + gov.fx.map(function (f) {
+      return f.name + ' ' + f.rate + '（一周' + (f.change7dPct >= 0 ? '涨' : '跌') + Math.abs(Math.round(f.change7dPct * 1000) / 10) + '%）';
+    }).join(' · ') + '</b></div>' +
+    '<div class="kvR"><span>汇兑与关税</span><b>汇兑' + (gov.fxPnl >= 0 ? '赚' : '亏') + ' ' + kitchenMoney(Math.abs(gov.fxPnl)) +
+    ' · 累计缴关税 ' + kitchenMoney(gov.totalDuty) + ' · 配额按 ' + gov.quotaYear + ' 年算</b></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">货先送到</span>' +
+    '<select id="ksDest" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
+    '<option value="">直达中央厨房</option>' +
+    gov.warehouses.map(function (w) { return '<option value="' + w.id + '">' + kitchenEsc(w.name) + '</option>'; }).join('') +
+    '</select><span style="font-size:12px;color:var(--mut);font-weight:700">订多少按上面的「每次订多少」算</span></div>' +
+    gov.items.map(function (q) {
+      return '<div class="kvR"><span>' + kitchenEsc(q.name) + ' · ' + kitchenEsc(q.origin) + kitchenEsc(q.supplier) +
+        '<br><small style="color:var(--mut)">报价 ' + fxSymbol[q.currency] + q.unitFx + '/' + q.currency + '，汇率 ' + q.rate +
+        '，海运 ' + q.shipDays + ' 天 + 清关 ' + q.customsDays + ' 天；今年配额还剩 ' + q.quotaRemaining + '/' + q.quotaPerYear +
+        '（配额内关税 ' + Math.round(q.dutyInRate * 100) + '%，超了 ' + Math.round(q.dutyOverRate * 100) + '%）' +
+        (q.surcharge ? '；国内涨价，海外报价跟涨 ' + Math.round(q.surcharge * 100) + '%' : '') + '</small></span>' +
+        '<b>到岸约 ' + q.landedUnit + ' 元 · ' + kitchenEsc(q.domesticName) + ' ' + q.domesticUnit + ' 元（' +
+        (q.diffPct <= 0 ? '便宜 ' + Math.abs(Math.round(q.diffPct * 1000) / 10) + '%' : '贵 ' + Math.round(q.diffPct * 1000) / 10 + '%') + '）</b></div>' +
+        '<div style="display:flex;gap:6px;margin:4px 0 8px;flex-wrap:wrap">' +
+        '<button class="actBtn" data-ksimp="' + q.itemId + ':锁汇">锁汇下单订' + kitchenEsc(q.name) + '</button>' +
+        '<button class="actBtn blue" data-ksimp="' + q.itemId + ':敞口">敞口下单（先付两成定金）</button></div>';
+    }).join('') +
+    (gov.orders.length ? gov.orders.map(function (o) {
+      return '<div class="kvR"><span>在途 ' + kitchenEsc(o.name) + ' ×' + o.qty + ' · ' + kitchenEsc(o.supplier) + ' · ' + o.fxMode + '</span><b>' +
+        (o.state === '待缴税' ? '货扣在海关，等缴关税' : o.state === '清关中' ? kitchenFmtDate(o.clearDay) + '清关完入库'
+          : kitchenFmtDate(o.shipArriveDay) + (o.warehouseName ? '到' + kitchenEsc(o.warehouseName) : '到港')) + '</b></div>';
+    }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有在途的进口单。锁汇下单把汇率定死、货款付清；敞口只付两成定金，尾款到货时按那天汇率结，赚亏看汇率脸色。</div>') +
+    (gov.withdrawals.length ? gov.withdrawals.map(function (w) {
+      return '<div class="kvR"><span>提货 ' + kitchenEsc(w.name) + ' 净 ' + w.netQty + ' · ' + kitchenEsc(w.warehouseName) + '</span><b>' +
+        (w.state === '待缴税' ? '货扣在海关，等缴关税' : w.kind === '保税仓' ? kitchenFmtDate(w.arriveDay) + '入中央厨房'
+          : kitchenFmtDate(w.clearDay) + '清关后入中央厨房') + '</b></div>';
+    }).join('') : '') +
+    gov.warehouses.map(function (w) {
+      return '<div class="kvR"><span>' + kitchenEsc(w.name) + ' · ' + w.kind + '<br><small style="color:var(--mut)">月租 ' + kitchenMoney(w.rentMonthly) +
+        '，' + kitchenFmtDate(w.nextRentDay) + '续付' + (w.arrears ? '，租金欠着、仓方不放货' : '') +
+        '；仓里 ' + w.stockTotal + '/' + w.capacityKg + '，压着现金 ' + kitchenMoney(w.stockValue) + '</small></span>' +
+        '<button class="actBtn blue" data-kswhend="' + w.id + '">退租</button></div>' +
+        (w.stock.length ? w.stock.map(function (s) {
+          return '<div class="kvR"><span>仓里有 ' + kitchenEsc(s.name) + ' ×' + s.qty + '（均价 ' + s.avgCost + ' 元）</span>' +
+            '<button class="actBtn" data-kswhwd="' + w.id + ':' + s.itemId + '">提货入中央厨房</button></div>';
+        }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">仓里还空着，下进口单时把货先送到这里囤着。</div>');
+    }).join('') +
+    gov.warehouseOptions.filter(function (o) { return !o.rented; }).map(function (o) {
+      return '<div class="kvR"><span>' + kitchenEsc(o.name) + ' · ' + o.kind + '<br><small style="color:var(--mut)">' + kitchenEsc(o.note) +
+        '；能囤 ' + o.capacityKg + '</small></span><b>月租 ' + kitchenMoney(o.rentMonthly) + '</b>' +
+        '<button class="actBtn blue" data-kswhrent="' + o.id + '">租' + kitchenEsc(o.name) + '</button></div>';
+    }).join('') +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">进口货到仓按国内同类原料入库，店里照常用；配额用完再进口，关税按加征税率缴，到岸价一下就贵过国内。保税仓提货时才缴关税，海外仓要用时整船发回清关。</div></div>';
   html += '<div class="miniCard glass"><h4>采购那边要盯的事</h4>' +
     (ov.flags.length ? ov.flags.map(function (f) {
       return '<div class="kvR"><span>' + kitchenEsc(f.kind) + ' · ' + kitchenEsc(f.supplier) + '<br><small style="color:var(--mut)">' + kitchenEsc(f.text) + '</small></span><b>' + f.level + '风险</b>' +
@@ -3201,4 +3769,8 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-kssub]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kssub.split(':'); toast(kitchenApplySubstitute(p[0], p[1], p[2]), '✔ 替代料换上了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksqreturn]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSettleQualityCase(b.dataset.ksqreturn, 'return'), '✔ 退货索赔算清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksqkeep]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSettleQualityCase(b.dataset.ksqkeep, 'keep'), '✔ 折价赔偿到账'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksimp]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksimp.split(':'); var dest = body.querySelector('#ksDest'); toast(kitchenPlaceImportOrder(p[0], qty(), { fxMode: p[1], warehouseId: dest ? dest.value : '' }), '✔ 进口单下好了，等船到'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kswhrent]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenRentWarehouse(b.dataset.kswhrent), '✔ 仓租下来了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kswhend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndWarehouse(b.dataset.kswhend), '✔ 仓退了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kswhwd]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kswhwd.split(':'); toast(kitchenWithdrawWarehouse(p[0], p[1], qty()), '✔ 提货安排好了'); kitchenCenterHome(el, B, d); }); });
 }

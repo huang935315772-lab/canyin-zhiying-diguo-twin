@@ -33,11 +33,11 @@
  *   日结算 settleDay 里随食材成本一次扣（delivTakeFoodCost），
  *   既不重算菜品收入，也不漏食材成本。
  *
- * 时效：时效 = 距离 / 速度。速度由游戏里已有的系统调：
- *   SIM 小时客流曲线（早晚高峰 11–12 / 17–19 时慢）、SIM 天气系数
- *   （citystats.js 天气表：小雨外卖 +24%、暴雨 +45% 对应天气系数
- *   < 0.92 时路况更慢）、节假日系数、SIM 待办事件里的施工 / 事故 /
- *   封路（扫 SIM.queue 的事件标题）。
+ * 时效：时效 = 距离 / 速度。v2.43 起优先读 DynCity 拥堵倍数
+ *   （与地图预计同一口径，见 delivCongestion；高峰/天气/节假日
+ *   已含在倍数里，不再叠旧折扣防双计）；DynCity 不在场时回退
+ *   旧速度公式（高峰、SIM 天气系数、节假日）。施工 / 事故 / 封路
+ *   （扫 SIM.queue 的事件标题）两种口径下都另算。
  *
  * 异常率有依据，不纯随机：骑手评分低 / 高峰 / 天气差时更高
  * （见 delivAnomalyChance；每种异常的发生、处理与后果见 _delivAnomaly）。
@@ -275,6 +275,51 @@ function delivEventSlowdown() {
   } catch (e) {}
   return 1;
 }
+/* ---- v2.43 拥堵同口径：预计用时读 DynCity 的拥堵倍数 ----
+ * 地图上「外卖预计用时约为平时的 X 倍」与配送本体用同一套数：
+ * 拥堵指数（时段+门店客流+当天天气+节假日）→ deliveryTimeFactor，
+ * 天气应对给骑手的补贴提速也含在倍数里。天气只认 DynCity.wxOfDay
+ * 的唯一口径，与预警/结账/画面同源。
+ * 不双计：拥堵倍数已经含了高峰、天气、节假日的拖慢，读到它时
+ * 就不再叠 delivSpeedKmh 里的高峰/天气/节假日速度折扣，只保留
+ * 施工/事故/封路（拥堵指数里没有这一项）。DynCity 不在场时整段
+ * 回退旧速度公式，数字与以前一模一样。 */
+function delivFlowRate() {
+  /* 与地图 flowRate 同式：开业门店在店人数相对座位，平均成客流倍率 */
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    var open = list.filter(function (st) { return st && st.status !== '停业整顿' && st.status !== '已关闭'; });
+    if (open.length && typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') {
+      var sum = 0, n = 0;
+      open.slice(0, 12).forEach(function (st) {
+        var f = SIM.flowState(st);
+        if (f) { var inStore = (f.queue || 0) + (f.seated || 0) + (f.cooking || 0); sum += Math.min(2, Math.max(0.2, 0.35 + inStore / Math.max(20, (st.seats || 40) * 0.9))); n++; }
+      });
+      if (n) return sum / n;
+    }
+  } catch (e) {}
+  return 1;
+}
+function delivCongestion(day, min) {
+  try {
+    if (typeof DynCity === 'undefined' || !DynCity ||
+        typeof DynCity.congestionIndex !== 'function' ||
+        typeof DynCity.deliveryTimeFactor !== 'function') return null;
+    var d = (day == null ? delivNow().day : day);
+    var h = (min == null) ? delivHour() : Math.floor(min / 60) % 24;
+    var wx = null;
+    if (typeof DynCity.wxOfDay === 'function') wx = DynCity.wxOfDay(d).weather;
+    else if (typeof DynCity.wxForecast === 'function') wx = DynCity.wxForecast(d);
+    var holiday = false;
+    try { holiday = (typeof SIM !== 'undefined' && SIM && typeof SIM.holidayFactor === 'function' && SIM.holidayFactor(d) > 1.1); } catch (e) {}
+    var cong = DynCity.congestionIndex({ hour: h, flow: delivFlowRate(), weather: wx, holiday: holiday });
+    var prep = 1;
+    if (typeof DynCity.wxPrepFactors === 'function') prep = DynCity.wxPrepFactors(d).riderSpeedMul;
+    var factor = DynCity.deliveryTimeFactor({ congestion: cong, prepSpeed: prep });
+    if (!(factor > 0)) return null;
+    return { congestion: cong, factor: factor, weather: wx };
+  } catch (e) { return null; }
+}
 function delivSpeedKmh(day, min) {
   var h = (min == null) ? delivHour() : Math.floor(min / 60) % 24;
   var v = DELIV_BASE_SPEED_KMH;
@@ -287,7 +332,14 @@ function delivSpeedKmh(day, min) {
   v *= delivEventSlowdown();                                           // 施工 / 事故
   return Math.max(8, v);
 }
+/* 路上要花几分钟：下单时的预计送达、骑手到店、送到顾客手里，
+ * 三处都走这里，拥堵时预计与实际一起变长，准时/超时按同一把
+ * 尺子结，不会预计说一套、实际跑一套。 */
 function delivTravelMin(distKm, day, min) {
+  var cg = delivCongestion(day, min);
+  if (cg) {
+    return Math.max(3, Math.round((distKm || 0) / DELIV_BASE_SPEED_KMH * 60 * cg.factor / delivEventSlowdown()));
+  }
   return Math.max(3, Math.round((distKm || 0) / delivSpeedKmh(day, min) * 60));
 }
 /* 复购因子：复购率 DELIV_REPURCHASE_BASE（41%）为基准 1；复购降则以后外卖需求率跟着降（营收联动）。 */
@@ -367,6 +419,7 @@ function delivPlaceOrder(opts) {
   }
   var travelEst = (type === 'pickup') ? 0 : delivTravelMin(distKm, now.day, now.min) + delivTravelMin(distKm * 0.6, now.day, now.min);
   var etaMin = (type === 'pickup') ? cookEst + 5 : cookEst + travelEst + 5;
+  var _cg = (type === 'pickup') ? null : delivCongestion(now.day, now.min);
   st.seq++;
   var o = {
     id: 'D' + (st.seq), storeId: store.id, city: store.city || opts.city || '广州',
@@ -377,6 +430,7 @@ function delivPlaceOrder(opts) {
     cost: { fee: fee, providerFee: 0, subsidy: 0, compensation: 0, total: 0, profit: 0 },
     rating: null, anomaly: null,
     _t: 0, _cookMin: cookEst, _waitMin: 0, _riderWait: 0, _timeoutFlag: false, _escalated: 0,
+    _congestion: _cg ? _cg.congestion : null, _etaFactor: _cg ? _cg.factor : 1,
     _emp3Cook: false, _emp3OrderAbs: null, _emp3ChefId: null, _emp3CookMin: null, _emp3AssignAbs: null, _emp3QueueWaitMin: 0, _emp3Reassigned: false,
   };
   st.orders.push(o);

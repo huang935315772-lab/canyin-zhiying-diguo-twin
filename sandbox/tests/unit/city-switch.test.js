@@ -141,9 +141,9 @@ test('tabsFor：三城各五区 + 全市/更多；深圳/成都无商圈卡片�
   expect(ev(g, `MAPTABS.tradeFor('广州', '大学城商圈').flow`)).toBe('4.6 万/日');
   expect(ev(g, `MAPTABS.tradeFor('深圳', '福田中心商圈')`)).toBeNull();
   expect(ev(g, `MAPTABS.tradeFor('成都', '春熙路商圈')`)).toBeNull();
-  // 无区县表的城市只留全市/更多，不编区
-  expect(ev(g, `MAPTABS.tabsFor('上海').map(t => t.label)`)).toEqual(['全市', '更多 ▾']);
-  expect(ev(g, `MAPTABS.tabsFor('杭州').map(t => t.label)`)).toEqual(['全市', '更多 ▾']);
+  // v2.43 上海/杭州商圈表补齐（游戏内商圈口径），页签随之展开
+  expect(ev(g, `MAPTABS.tabsFor('上海').map(t => t.label)`)).toEqual(['全市', '陆家嘴', '静安寺', '五角场', '徐家汇', '虹桥', '闵行', '更多 ▾']);
+  expect(ev(g, `MAPTABS.tabsFor('杭州').map(t => t.label)`)).toEqual(['全市', '湖滨', '滨江', '西湖', '下沙', '更多 ▾']);
 });
 
 test('filterPins：按区筛图钉；落不到区的店只在全市出现；对手图钉不动', () => {

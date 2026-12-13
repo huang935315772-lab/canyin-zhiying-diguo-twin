@@ -105,7 +105,7 @@ function refreshCityPanel() {
   cpSet('cpShare', cpPct(v.share, 3));
   cpSet('cpCurveCap', v.curve.total == null ? '暂无全市客流数据' : '全市今日客流 ' + cpWan(v.curve.total) + '人 · 截至 ' + cpHHMM(v.curve.nowHour, v.curve.nowMin) + ' 已到 ' + cpWan(v.curve.soFar) + '人');
   var dd = document.getElementById('cpDistricts'); if (dd) dd.innerHTML = cpDistrictRowsHTML(v.districts);
-  var rr = document.getElementById('cpRivals'); if (rr) rr.innerHTML = cpRivalsHTML(v.rivals, v.city);
+  var rr = document.getElementById('cpRivals'); if (rr) rr.innerHTML = cpRivalsHTML(v.rivals, v.city) + cpCompetitionHTML(v);
   drawCityHeatPanel(v);
   drawCityCurvePanel(v);
 }
@@ -215,4 +215,18 @@ function cityMarketTab(B) {
   B.innerHTML = cityMarketBlocksHTML();
   cityInitShareChart(7);
   B.querySelectorAll('[data-share]').forEach(function (b) { b.addEventListener('click', function () { cityInitShareChart(+b.dataset.share); }); });
+}
+
+/* 本城竞争格局一行（v2.43）：对手多少、价位高低，只读展示 */
+function cpCompetitionHTML(v) {
+  try {
+    var c = v && v.competition && v.competition.cities
+      ? v.competition.cities.filter(function (x) { return x.city === v.city; })[0] : null;
+    if (!c) return '';
+    var line = c.rivalStores == null
+      ? (v.city + '还没有对手门店的记录，我们在当地有 ' + c.ourStores + ' 家店。')
+      : ('对手在' + v.city + '共 ' + c.rivalStores + ' 家店，我们 ' + c.ourStores + ' 家，竞争' + c.intensity +
+         (c.priceBand ? '，对手价位多在' + c.priceBand : '') + '。');
+    return '<div class="cpNote" style="margin-top:6px">' + line + '</div>';
+  } catch (e) { return ''; }
 }
