@@ -767,18 +767,132 @@ function csrRestore() {
   return true;
 }
 
-/* ================= 界面（集成组挂载：按钮 data-csr-* 由宿主页面接线） ================= */
+/* ================= 界面（集成组挂载：按钮 data-csr-* 由宿主页面接线） =================
+ * v2.51 体验打磨：68 家店不再一口气全列——默认只渲染前 8 家的逐店
+ * 卡片，其余点「展开全部」才渲染（省下大半字符串与逐店现算），展开
+ * 状态记在本文件变量里，宿主重渲染本卡片后不丢；展开按钮自带
+ * onclick，不用宿主新接线。折叠区里的逐店按钮由 _csrBindCard 按
+ * 宿主同一口径接线（办成重渲染本卡片、办不成把原因写进 #csrMsg）。 */
+var CSR_STORE_PAGE = 8;         /* 逐店卡片默认先显几家 */
+var _csrStoresExpanded = false; /* 展开状态只记在当次打开期间，不进存档 */
+function _csrStoreCardHTML(s) {
+  var info = csrStoreKitchen(s.id);
+  var eff = csrStoreEffect(s.id);
+  var effText = eff.active.length
+    ? '眼下这家店：客人更放心约 ' + eff.trustPct + '%、更愿意来约 ' + eff.guestPct + '%。'
+    : (eff.suspended ? '欠费期间，这家店的好处先停一停。' : '这家店还没有做过这些事。');
+  var cert = csrStoreCert(s.id);
+  var certText = cert.state === 'certified'
+    ? '绿色' + cert.stars + '星门店，还剩 ' + cert.daysLeft + ' 天到期' +
+      (cert.canRenew ? '，可以复审了' : '') + '。'
+    : cert.state === 'reviewing' ? '绿色门店认证正在审核，还剩 ' + cert.daysLeft + ' 天出结果。'
+    : cert.state === 'expired' ? '绿色门店认证到期了，复审通过再挂牌。'
+    : cert.state === 'failed' ? '上次绿色门店认证没通过，补好短板再申请。'
+    : '还没申请绿色门店认证。';
+  var critText = (cert.criteria && cert.criteria.parts ? cert.criteria.parts : []).map(function (p) {
+    return p.text;
+  }).join('；');
+  var community = csrCommunityActive(s.id);
+  return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
+    '<div style="font-weight:900">' + _csrEsc(_csrStoreName(s)) +
+    (s.city ? ' <small style="color:var(--mut)">' + _csrEsc(s.city) + '</small>' : '') + '</div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _csrEsc(effText) + '</div>' +
+    info.items.map(function (it) {
+      var right = it.state === 'done'
+        ? '已做好 · 每天维护 ' + _csrMoney(it.maintPerDay)
+        : it.state === 'building'
+          ? '正在做，还剩 ' + it.daysLeft + ' 天'
+          : '<button class="actBtn" style="min-height:44px" data-csr-kitchen="' + _csrEsc(s.id) + ':' + it.itemId + '">做' +
+            _csrEsc(it.label) + ' ' + _csrMoney(it.cost) + ' · ' + it.buildDays + ' 天做好</button>';
+      return '<div class="kvR"><span><b>' + _csrEsc(it.label) + '</b> <small style="color:var(--mut)">' +
+        _csrEsc(it.desc) + '</small></span><span>' + right + '</span></div>';
+    }).join('') +
+    '<div class="kvR"><span><b>绿色门店</b> <small style="color:var(--mut)">' + _csrEsc(certText) +
+    (critText ? '眼下情形：' + _csrEsc(critText) + '。' : '') + '</small></span><span>' +
+    (cert.state === 'reviewing' ? '等结果'
+      : cert.state === 'certified' && !cert.canRenew ? '已挂牌'
+      : '<button class="actBtn" style="min-height:44px" data-csr-cert="' + _csrEsc(s.id) + '">' +
+        (cert.state === 'expired' || cert.canRenew ? '复审绿色门店 ' + _csrMoney(CSR_CERT_RENEW_FEE)
+          : '申请绿色门店认证 ' + _csrMoney(CSR_CERT_FEE)) + ' · ' + CSR_CERT_REVIEW_DAYS + ' 天出结果</button>') +
+    '</span></div>' +
+    CSR_COMMUNITY.map(function (def) {
+      var active = community.filter(function (p) { return p.projectId === def.id; })[0];
+      var right = active
+        ? '正在做，还剩 ' + active.daysLeft + ' 天（备了 ' + _csrMoney(active.budget) + '）'
+        : '<button class="actBtn" style="min-height:44px" data-csr-community="' + _csrEsc(s.id) + ':' + def.id + ':30000">' +
+          '做' + _csrEsc(def.label) + '，公司备 ¥30,000</button>';
+      return '<div class="kvR"><span><b>' + _csrEsc(def.label) + '</b> <small style="color:var(--mut)">' +
+        _csrEsc(def.desc) + '每天约花 ' + _csrMoney(def.dailyCost) + '，备多少做多久。</small></span><span>' + right + '</span></div>';
+    }).join('') + '</div>';
+}
+/* 本卡片自渲染后的按钮接线：与宿主 data-csr-* 同一口径，只在本卡片
+ * 被展开/收起按钮换掉时用；宿主整页重渲染时仍由宿主接线。 */
+function _csrBindCard(root) {
+  if (!root || !root.querySelectorAll) return;
+  var msg = function (r) {
+    var m = root.querySelector ? root.querySelector('#csrMsg') : null;
+    if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了';
+    return !(r && r.ok === false);
+  };
+  var bind = function (sel, fn) {
+    root.querySelectorAll(sel).forEach(function (b) {
+      b.addEventListener('click', function () { if (msg(fn(b))) _csrRerenderCard(); });
+    });
+  };
+  var mut = (typeof GAME !== 'undefined' && GAME && GAME.mut) ? GAME.mut.csr : null;
+  if (!mut) return;
+  bind('[data-csr-kitchen]', function (b) { var p = String(b.dataset.csrKitchen).split(':'); return mut.startKitchen(p[0], p[1]); });
+  bind('[data-csr-kitchen-batch]', function (b) { return mut.startKitchenBatch(b.dataset.csrKitchenBatch); });
+  bind('[data-csr-fund-inject]', function (b) { return mut.fundInject(+b.dataset.csrFundInject); });
+  bind('[data-csr-fund-monthly]', function (b) { return mut.fundSetMonthly(+b.dataset.csrFundMonthly); });
+  bind('[data-csr-community]', function (b) { var p = String(b.dataset.csrCommunity).split(':'); return mut.startCommunity(p[0], p[1], +p[2]); });
+  bind('[data-csr-cert]', function (b) { return mut.applyCert(b.dataset.csrCert); });
+  bind('[data-csr-pay-arrears]', function () { return mut.payArrears(); });
+}
+function _csrRerenderCard() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    var card = document.getElementById('csrCard');
+    if (!card || !card.parentNode) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = csrHTML();
+    var fresh = tmp.firstElementChild;
+    if (!fresh) return;
+    card.parentNode.replaceChild(fresh, card);
+    _csrBindCard(fresh);
+  } catch (e) {}
+}
+function csrToggleMoreStores() {
+  _csrStoresExpanded = !_csrStoresExpanded;
+  _csrRerenderCard();
+}
 function csrHTML() {
-  var ov = csrOverview();
   var stores = _csrStores();
-  var fund = ov.fund;
-  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>公司做的好事</h4>';
+  var fund = csrFund();
+  /* 头部合计只读原始记录一趟扫完（与 csrOverview 同口径），不再为
+   * 没展开的店逐家现算认证情形；逐店卡片只算真正显出来的那几家。 */
+  var d = _csrPeek();
+  var day = _csrToday();
+  var kitchenBuilt = 0, kitchenBuilding = 0, maintPerDay = 0, certifiedStores = 0;
+  stores.forEach(function (s) {
+    var per = (d && d.kitchen && typeof d.kitchen === 'object') ? d.kitchen[String(s.id)] : null;
+    if (per && typeof per === 'object') CSR_KITCHEN.forEach(function (def) {
+      var rec = per[def.id];
+      if (rec && rec.state === 'done') { kitchenBuilt++; maintPerDay += def.maintPerDay; }
+      else if (rec && rec.state === 'building') kitchenBuilding++;
+    });
+    var certRec = (d && d.certs && typeof d.certs === 'object') ? d.certs[String(s.id)] : null;
+    if (certRec && certRec.state === 'certified' && certRec.expireDay > day) certifiedStores++;
+  });
+  var arrears = d ? Math.round(d.arrears || 0) : 0;
+  var communityActive = csrCommunityActive(null).length;
+  var h = '<div class="miniCard glass" id="csrCard" style="margin-top:12px"><h4>公司做的好事</h4>';
   h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     '下面四件事花的都是公司的钱，从公司账上出，和老板以个人名义做的慈善分开算，互不相干。' +
     '做不做、做多少，都由你定；不做的话，什么都不会变。</div>';
-  if (ov.arrears > 0) {
+  if (arrears > 0) {
     h += '<div style="font-size:12.5px;font-weight:800;color:#FF9D9D;line-height:1.7;margin-top:6px">' +
-      '欠着 ' + _csrMoney(ov.arrears) + ' 透明厨房维护费，客人看不见的好处暂时停了。' +
+      '欠着 ' + _csrMoney(arrears) + ' 透明厨房维护费，客人看不见的好处暂时停了。' +
       '<button class="actBtn" style="min-height:44px;margin-left:8px" data-csr-pay-arrears="1">公司补交欠费</button></div>';
   }
   /* 透明厨房 */
@@ -786,66 +900,29 @@ function csrHTML() {
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     '把后厨亮给客人看：玻璃隔断、直播屏、开放式出餐口。改造要花公司的钱、要等工期，' +
     '做好后每天还要付维护费。客人看得见，吃得放心，口碑和来客都会好一些。' +
-    (ov.kitchenBuilt || ov.kitchenBuilding
-      ? '眼下做好了 ' + ov.kitchenBuilt + ' 样' + (ov.kitchenBuilding ? '，还有 ' + ov.kitchenBuilding + ' 样在做' : '') +
-        '，每天维护共 ' + _csrMoney(ov.maintPerDay) + '。'
+    (kitchenBuilt || kitchenBuilding
+      ? '眼下做好了 ' + kitchenBuilt + ' 样' + (kitchenBuilding ? '，还有 ' + kitchenBuilding + ' 样在做' : '') +
+        '，每天维护共 ' + _csrMoney(maintPerDay) + '。'
       : '眼下还没有一家店做过，先挑一家试试。') + '</div>';
   if (!stores.length) {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">还没有门店档案，暂无可改造的店。</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '眼下还没有开着的店。等第一家店开起来，再挑一家把后厨亮给客人看。</div>';
   } else {
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + CSR_KITCHEN.map(function (def) {
       return '<button class="actBtn" style="min-height:44px" data-csr-kitchen-batch="' + def.id + '">所有店一起做' + _csrEsc(def.label) + '</button>';
     }).join('') + '</div>';
-    h += stores.map(function (s) {
-      var info = csrStoreKitchen(s.id);
-      var eff = csrStoreEffect(s.id);
-      var effText = eff.active.length
-        ? '眼下这家店：客人更放心约 ' + eff.trustPct + '%、更愿意来约 ' + eff.guestPct + '%。'
-        : (eff.suspended ? '欠费期间，这家店的好处先停一停。' : '这家店还没有做过这些事。');
-      var cert = csrStoreCert(s.id);
-      var certText = cert.state === 'certified'
-        ? '绿色' + cert.stars + '星门店，还剩 ' + cert.daysLeft + ' 天到期' +
-          (cert.canRenew ? '，可以复审了' : '') + '。'
-        : cert.state === 'reviewing' ? '绿色门店认证正在审核，还剩 ' + cert.daysLeft + ' 天出结果。'
-        : cert.state === 'expired' ? '绿色门店认证到期了，复审通过再挂牌。'
-        : cert.state === 'failed' ? '上次绿色门店认证没通过，补好短板再申请。'
-        : '还没申请绿色门店认证。';
-      var critText = (cert.criteria && cert.criteria.parts ? cert.criteria.parts : []).map(function (p) {
-        return p.text;
-      }).join('；');
-      var community = csrCommunityActive(s.id);
-      return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
-        '<div style="font-weight:900">' + _csrEsc(_csrStoreName(s)) +
-        (s.city ? ' <small style="color:var(--mut)">' + _csrEsc(s.city) + '</small>' : '') + '</div>' +
-        '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _csrEsc(effText) + '</div>' +
-        info.items.map(function (it) {
-          var right = it.state === 'done'
-            ? '已做好 · 每天维护 ' + _csrMoney(it.maintPerDay)
-            : it.state === 'building'
-              ? '正在做，还剩 ' + it.daysLeft + ' 天'
-              : '<button class="actBtn" style="min-height:44px" data-csr-kitchen="' + _csrEsc(s.id) + ':' + it.itemId + '">做' +
-                _csrEsc(it.label) + ' ' + _csrMoney(it.cost) + ' · ' + it.buildDays + ' 天做好</button>';
-          return '<div class="kvR"><span><b>' + _csrEsc(it.label) + '</b> <small style="color:var(--mut)">' +
-            _csrEsc(it.desc) + '</small></span><span>' + right + '</span></div>';
-        }).join('') +
-        '<div class="kvR"><span><b>绿色门店</b> <small style="color:var(--mut)">' + _csrEsc(certText) +
-        (critText ? '眼下情形：' + _csrEsc(critText) + '。' : '') + '</small></span><span>' +
-        (cert.state === 'reviewing' ? '等结果'
-          : cert.state === 'certified' && !cert.canRenew ? '已挂牌'
-          : '<button class="actBtn" style="min-height:44px" data-csr-cert="' + _csrEsc(s.id) + '">' +
-            (cert.state === 'expired' || cert.canRenew ? '复审绿色门店 ' + _csrMoney(CSR_CERT_RENEW_FEE)
-              : '申请绿色门店认证 ' + _csrMoney(CSR_CERT_FEE)) + ' · ' + CSR_CERT_REVIEW_DAYS + ' 天出结果</button>') +
-        '</span></div>' +
-        CSR_COMMUNITY.map(function (def) {
-          var active = community.filter(function (p) { return p.projectId === def.id; })[0];
-          var right = active
-            ? '正在做，还剩 ' + active.daysLeft + ' 天（备了 ' + _csrMoney(active.budget) + '）'
-            : '<button class="actBtn" style="min-height:44px" data-csr-community="' + _csrEsc(s.id) + ':' + def.id + ':30000">' +
-              '做' + _csrEsc(def.label) + '，公司备 ¥30,000</button>';
-          return '<div class="kvR"><span><b>' + _csrEsc(def.label) + '</b> <small style="color:var(--mut)">' +
-            _csrEsc(def.desc) + '每天约花 ' + _csrMoney(def.dailyCost) + '，备多少做多久。</small></span><span>' + right + '</span></div>';
-        }).join('') + '</div>';
-    }).join('');
+    var shownStores = _csrStoresExpanded ? stores : stores.slice(0, CSR_STORE_PAGE);
+    h += shownStores.map(_csrStoreCardHTML).join('');
+    if (stores.length > CSR_STORE_PAGE) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:10px">' +
+        (_csrStoresExpanded
+          ? '全部 ' + stores.length + ' 家店都展开了，逐店的事都在各自卡片里办；办完可以收起，只看前 ' + CSR_STORE_PAGE + ' 家。'
+          : '先看前 ' + CSR_STORE_PAGE + ' 家，其余 ' + (stores.length - CSR_STORE_PAGE) +
+            ' 家先收着，点开再逐店办，免得这一页拖得太长。') + '</div>' +
+        '<div style="margin-top:6px"><button class="actBtn" style="min-height:44px" onclick="csrToggleMoreStores()">' +
+        (_csrStoresExpanded ? '收起，只看前 ' + CSR_STORE_PAGE + ' 家'
+          : '展开全部 ' + stores.length + ' 家店') + '</button></div>';
+    }
   }
   /* 员工关怀基金 */
   h += '<h4 style="margin-top:16px">员工关怀基金</h4>' +
@@ -856,7 +933,7 @@ function csrHTML() {
       ? '基金里现有 ' + _csrMoney(fund.balance) + '（公司一共注资 ' + _csrMoney(fund.totalIn) +
         '、每月计提一共 ' + _csrMoney(fund.totalAccrued) + '、补助一共发出 ' + _csrMoney(fund.totalOut) + '）。'
       : '基金还没建起来，公司先注一笔钱，或者定下每月计提，才开始发补助。') +
-    (fund.employeeCount != null ? '眼下有 ' + fund.employeeCount + ' 名员工。' : '员工人数暂无。') +
+    (fund.employeeCount != null ? '眼下有 ' + fund.employeeCount + ' 名员工。' : '员工名册还没理清，人数先空着，等名册齐了再按人头算。') +
     (fund.monthlyPerHead > 0
       ? '每月每人计提 ' + _csrMoney(fund.monthlyPerHead) +
         (fund.monthlyAccrual != null ? '，公司每月出 ' + _csrMoney(fund.monthlyAccrual) + '。' : '。')
@@ -871,27 +948,34 @@ function csrHTML() {
         (per ? '每月每人计提 ' + _csrMoney(per) : '停每月计提') + '</button>';
     }).join('') + '</div>';
   if (fund.grants.length) {
-    h += fund.grants.slice(0, 6).map(function (g) {
+    var grantRow = function (g) {
       return '<div class="kvR"><span>' + _csrEsc(g.name || '一位员工') + '的' + _csrEsc(g.kind || '补助') +
         '：应发 ' + _csrMoney(g.due) + '，实发 ' + _csrMoney(g.paid) +
         (g.discounted ? '（基金钱不够，打了折）' : '') + '</span></div>';
-    }).join('');
+    };
+    h += fund.grants.slice(0, 6).map(grantRow).join('');
+    if (fund.grants.length > 6) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早发出的补助（' + (fund.grants.length - 6) + ' 笔，点开看，再点收起）</summary>' +
+        fund.grants.slice(6).map(grantRow).join('') + '</details>';
+    }
   } else {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">还没有发过补助，发出后会一笔笔记在这里。</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '基金还没发过补助。谁家遇上难处、补助发下去，这里会一笔笔记下发给了谁、发了多少。</div>';
   }
   /* 社区共建总览 */
   h += '<h4 style="margin-top:16px">社区共建</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    '和门店所在的社区一起做事：长者食堂助餐、环卫工人爱心餐、社区活动。在每家店下面选项目、备预算，' +
+    '和门店所在的社区一起做事：长者食堂助餐、环卫工人爱心餐、社区活动。点开一家店，在它下面选项目、备预算，' +
     '钱从公司账上出，备多少做多久。' +
-    (ov.communityActive ? '眼下有 ' + ov.communityActive + ' 个社区项目正在做。' : '眼下还没有在做的社区项目。') +
+    (communityActive ? '眼下有 ' + communityActive + ' 个社区项目正在做。' : '眼下还没有在做的社区项目。') +
     '这和老板以个人名义做的公益分开算，不重复记。</div>';
   h += '<h4 style="margin-top:16px">绿色门店认证</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    '申请要付审核费，等 ' + CSR_CERT_REVIEW_DAYS + ' 天出结果。评的时候看门店健康、客人评分、透明厨房、' +
-    '节能设备、食安星级和食材浪费，查不到的如实说暂无。挂上绿色三星、四星或五星的牌子，客人更愿意来；' +
-    '牌子一年有效，到期复审。在每家店下面申请。' +
-    (ov.certifiedStores ? '眼下有 ' + ov.certifiedStores + ' 家店挂着牌子。' : '眼下还没有店挂牌。') + '</div>';
+    '申请要付审核费，等 ' + CSR_CERT_REVIEW_DAYS + ' 天出结果。评审的人会到店里看：店面收拾得怎么样、客人评多少分、' +
+    '后厨亮没亮给客人看、设备费不费电、食安几颗星、食材浪费多不多；哪一项还没个说法，就先空着不算。' +
+    '挂上绿色三星、四星或五星的牌子，客人更愿意来；牌子一年有效，到期复审。点开一家店就能申请。' +
+    (certifiedStores ? '眼下有 ' + certifiedStores + ' 家店挂着牌子。' : '眼下还没有店挂牌。') + '</div>';
   h += '<div id="csrMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -939,4 +1023,7 @@ try {
  *    [data-csr-pay-arrears] 接点击，分别调 GAME.mut.csr.startKitchen /
  *    .startKitchenBatch / .fundInject / .fundSetMonthly /
  *    .startCommunity / .applyCert / .payArrears，之后重渲染本卡片，
- *    失败时把 reason 写进 #csrMsg。 */
+ *    失败时把 reason 写进 #csrMsg。逐店卡片默认只显前 8 家，
+ *    「展开全部/收起」按钮自带 onclick 调 csrToggleMoreStores()
+ *    并自渲染本卡片（#csrCard）+ 自接线，宿主不用新增接线；
+ *    展开状态记在模块变量里，宿主重渲染后不丢、不进存档。 */

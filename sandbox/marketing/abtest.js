@@ -2061,6 +2061,11 @@ function brandCenterHTML() {
   } else if (b.pausedAll) {
     h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:8px">推广暂停着，还在期内的活动不招客。</div>' +
       '<div>' + _brandBtn('resume', '', '恢复推广', true) + '</div>';
+  } else {
+    /* 转机宣传：风波刚平息 14 天内趁势请媒体回访；没风波时点了会说明 */
+    h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:8px">' +
+      '风波刚平息的那阵子，趁势请媒体回访整改后的门店，客人回来得快些。</div>' +
+      '<div>' + _brandBtn('recovery', '', '趁势宣传转机，花' + abMoney(BRAND_PARAMS.recoveryCost) + '管 ' + BRAND_PARAMS.recoveryDays + ' 天') + '</div>';
   }
   /* 促销 */
   h += '<div style="font-size:13px;font-weight:900;margin-top:14px">促销活动</div>';
@@ -2107,7 +2112,9 @@ function brandCenterHTML() {
       abFmtDate(x.cycleStartDay + x.settleCycleDays) + ' 出' +
       (last ? '。上一张（第 ' + last.seq + ' 期）：' + last.orders + ' 单、分成 ' +
         abMoney(last.shareDue) + (last.shareOwed > 0 ? '，欠 ' + abMoney(last.shareOwed) : '，账清了') : '') +
-      '。</div>';
+      '。</div>' +
+      '<div>' + _brandBtn('collabStmt', x.id, '看这家的对账单') + '</div>' +
+      '<div id="brandStmt-' + abEsc(x.id) + '"></div>';
   });
   /* 代言 */
   h += '<div style="font-size:13px;font-weight:900;margin-top:14px">请人代言</div>';
@@ -2251,6 +2258,31 @@ function brandBindCenter(el, rerender) {
         var tier = BRAND_PARAMS.dampenTiers[arg] || BRAND_PARAMS.dampenTiers.brief;
         if (!confirmDo(tier.name + '，花 ' + abMoney(tier.cost) + ' 现在付清？')) return;
         r = brandCrisisDampen(null, arg);
+      } else if (act === 'recovery') {
+        if (!confirmDo('趁势宣传转机，花 ' + abMoney(BRAND_PARAMS.recoveryCost) + ' 现在付清，请媒体回访整改后的门店 ' + BRAND_PARAMS.recoveryDays + ' 天？')) return;
+        r = brandRecoveryBoost();
+      } else if (act === 'collabStmt') {
+        var stmt = brandCollabStatement(arg);
+        var box = el.querySelector('#brandStmt-' + arg);
+        if (!stmt.ok) { say(stmt.reason, true); return; }
+        if (box) {
+          box.innerHTML = '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:4px">' +
+            '和「' + abEsc(stmt.name) + '」的账：联名套餐一共卖了 ' + stmt.totals.orders + ' 单、' +
+            abMoney(stmt.totals.collabSales) + '，分成应付 ' + abMoney(stmt.totals.shareDue) +
+            '，已付 ' + abMoney(stmt.sharePaidCash) +
+            (stmt.shareOwedCash ? '，还欠 ' + abMoney(stmt.shareOwedCash) : '，不欠') +
+            '。这一期（' + abFmtDate(stmt.currentCycle.fromDay) + ' 到 ' + abFmtDate(stmt.currentCycle.toDay) +
+            '）已卖 ' + stmt.currentCycle.orders + ' 单，下一张对账单 ' +
+            abFmtDate(stmt.currentCycle.nextStatementDay) + ' 出。' +
+            (stmt.statements.length
+              ? '已出的对账单：' + stmt.statements.map(function (s) {
+                  return '第 ' + s.seq + ' 期 ' + s.orders + ' 单、分成 ' + abMoney(s.shareDue) +
+                    (s.shareOwed > 0 ? '（欠 ' + abMoney(s.shareOwed) + '）' : '（账清了）');
+                }).join('；') + '。'
+              : '还没到出第一张对账单的日子。') +
+            abEsc(stmt.reconcile.note) + '</div>';
+        }
+        return;
       }
       if (r && r.ok) refresh('办妥了，账记在下面。');
       else if (r) say(r.reason || '没能办成。', true);

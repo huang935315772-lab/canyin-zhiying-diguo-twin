@@ -461,6 +461,26 @@ function bankFounderRep() {
   } catch (e) {}
   return out;
 }
+/* v2.51 公司治理进银行报价：只读 governanceFinanceEffect() 的 rateBp
+ * 一截（出口已封顶 -30~+20），只进 bankRefreshQuotes 的新贷款报价
+ * 一次；估值倍率那截归估值报告，不在这里重复。没立董事会/监事会
+ * 或治理域未拼入时恒 0，开局报价逐位不变。已签合同不回头改，
+ * 抵押贷款看抵押物、报价不吃这一条（同老板名声口径）。 */
+function bankGovernanceBp() {
+  var out = { started: false, score: 0, rateBp: 0, note: '' };
+  try {
+    if (typeof governanceFinanceEffect === 'function') {
+      var r = governanceFinanceEffect() || {};
+      if (r.started && typeof r.rateBp === 'number' && isFinite(r.rateBp)) {
+        out.started = true;
+        out.rateBp = Math.max(-30, Math.min(20, Math.round(r.rateBp)));
+        if (typeof r.score === 'number' && isFinite(r.score)) out.score = r.score;
+        if (r.text) out.note = r.text;
+      }
+    }
+  } catch (e) {}
+  return out;
+}
 function bankCreditLine(bankId) {
   var prof = bankById(bankId); if (!prof) return { line: 0, used: 0, left: 0, coeff: 0 };
   var st = bankStateData();
@@ -596,11 +616,13 @@ function bankRefreshQuotes(day, force) {
   day = (typeof day === 'number') ? day : _bankDay();
   var tighten = bankTighteningPenalty();
   var founderRep = bankFounderRep();
+  var govBp = bankGovernanceBp();
   /* 同日缓存也要看收紧与老板名声有没有变：捐款、审查落定当天报价就得跟上 */
   var esgBpNow = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(st.mainBankId) : 0;
   if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
     && (st.market.tightenBp || 0) === tighten.rateAddBp
     && (st.market.founderRepBp || 0) === founderRep.rateBp
+    && (st.market.govBp || 0) === govBp.rateBp
     && (st.market.esgBp || 0) === esgBpNow) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
@@ -672,12 +694,27 @@ function bankRefreshQuotes(day, force) {
       });
     }
     raw.esgBp = esgBp;
+    /* 公司治理（v2.51）：董事会/监事会齐整与否进新贷款报价一截，
+     * 封顶 -30~+20 个基点，不走日变动钳制、治理一变当天跟上；
+     * 抵押贷款看抵押物，不动。没立起来恒 0。 */
+    if (govBp.rateBp !== 0) {
+      ['loanCredit', 'loanOp', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + govBp.rateBp / 10000) * 10000) / 10000;
+        if (f === 'loanCredit') raw[f] = Math.max(raw[f], st.lpr.y1);
+        if (f === 'loanOp') raw[f] = Math.max(raw[f], st.lpr.y1 + 0.001);
+        if (f === 'loanAcq') raw[f] = Math.max(raw[f], st.lpr.y5);
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+    }
+    raw.govBp = govBp.rateBp;
+    raw.govScore = govBp.started ? govBp.score : null;
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
   st.market.quotes = quotes;
   st.market.tightenBp = tighten.rateAddBp;
   st.market.founderRepBp = founderRep.rateBp;
+  st.market.govBp = govBp.rateBp;
   st.market.esgBp = esgBpNow;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
@@ -1119,11 +1156,29 @@ function bankRepayLoan(loanId, amount) {
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
-/* 后期接口守卫（一期不做，§12 二/三期）：供应链代付、早付折扣、工资代发签约、收单签约。
- * 只留函数名与守卫，调用时明确返回未开通，不产生任何资金动作。 */
+/* 后期接口守卫：早付折扣、收单签约仍未开通，调用时明确返回未开通、
+ * 不产生任何资金动作；供应链代付已由 bankSupplierPayFinance 落地，
+ * 工资代发签约 v2.51 落地（见下）。 */
 function bankPaySupplierEarly() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 function bankAskBankPay(opts) { return (typeof bankSupplierPayFinance === 'function') ? bankSupplierPayFinance(opts || {}) : { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
-function bankSignPayroll() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 工资代发签约（v2.51 补入口）：工资改由签约行逐月代发到员工卡上。
+ * 须先在这家行有户（基本户或一般户）；签约本身不收费、不动现金，
+ * 往后银行看公司往来时，代发走基本户的那份流水沉淀照常算（见信用分
+ * 账户往来项）。换行签约即改走新行，旧约自动作废。 */
+function bankSignPayroll(bankId) {
+  var st = bankStateData();
+  bankId = bankId || st.mainBankId;
+  var prof = bankById(bankId); if (!prof) return { ok: false, reason: '没有这家银行' };
+  if (st.payrollBankId === bankId) return { ok: true, reason: '工资已经由' + prof.name + '代发', payrollBankId: bankId };
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再签代发' };
+  var old = st.payrollBankId ? bankById(st.payrollBankId) : null;
+  st.payrollBankId = bankId;
+  _bankRel(st, bankId);
+  _bankLedger(st, '代发工资', (old ? '工资代发由' + old.name + '改到' + prof.name : '与' + prof.name + '签下工资代发，往后工资由这家行发到员工卡上'));
+  _bankEmit('signPayroll');
+  return { ok: true, payrollBankId: bankId };
+}
 function bankSignAcquire() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 
 /* ================= 日推进（自订阅 GAME.on('time')，按 day 去重） =================
@@ -1465,7 +1520,22 @@ function bankFinanceHome(el, B, dept) {
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">迁到<br><select id="bkMainBank" style="min-height:36px">' + bankOpts + '</select></label>' +
     '<button class="actBtn" id="bkMainGo">更换基本户</button></div>' +
     '<div id="bkMainMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">工资、税款和新贷款都走基本户。换行后，原来签下的贷款还留在原行，不跟着走。</div></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">工资、税款和新贷款都走基本户。换行后，原来签下的贷款还留在原行，不跟着走。</div>' +
+    '<h4 style="margin-top:14px">公司在各家行的户</h4>' +
+    (st.accounts || []).map(function (a) {
+      var p = bankById(a.bankId);
+      return '<div class="kvR"><span>' + _bankEsc(p ? p.name : a.bankId) + ' · ' + (a.type === 'basic' ? '基本户' : '一般户') + '</span><b>' +
+        (typeof fmtDate === 'function' ? fmtDate(a.openDay) : '第 ' + a.openDay + ' 天') + ' 开户</b></div>';
+    }).join('') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">在哪家行开一般户<br><select id="bkAcctBank" style="min-height:36px">' + bankOpts + '</select></label>' +
+    '<button class="actBtn" id="bkAcctGo">开立一般户</button></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">一般户用来和别家行打交道：存钱、借钱、请银行代付货款之前，先在这家行有个户，往来多了银行也更认公司。</div>' +
+    '<h4 style="margin-top:14px">工资代发</h4>' +
+    '<div class="kvR"><span>现在由哪家行代发</span><b>' + (st.payrollBankId ? _bankEsc((bankById(st.payrollBankId) || {}).name || '') : '还没签，工资由公司自己发') + '</b></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkPayrollBank" style="min-height:36px">' + bankOpts + '</select></label>' +
+    '<button class="actBtn" id="bkPayrollGo">签工资代发</button></div>' +
+    '<div id="bkAcctMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div></div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + tabs.map(function (t) { return '<button class="actBtn' + (bankFinTab === t[0] ? '' : ' blue') + '" data-bank-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="miniCard glass">' + body + '</div>';
   /* 绑定（DOM 守卫：沙箱桩元素没有真实行为时静默跳过） */
@@ -1477,6 +1547,20 @@ function bankFinanceHome(el, B, dept) {
       var res = bankChangeMainBank(sel ? sel.value : r.mainBankId);
       if (msg) { msg.textContent = res.ok ? '✔ 基本户已迁至' + (bankById(st.mainBankId) || {}).name + '。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
       if (res.ok) bankFinanceHome(el, B, dept);
+    });
+    var acctGo = el.querySelector('#bkAcctGo');
+    if (acctGo) acctGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkAcctBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankOpenAccount(sel ? sel.value : r.mainBankId, 'general');
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 一般户开好了，往后和这家行的往来都记在这个户上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.ok ? '这家行已经有一般户了，不用再开。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
+    });
+    var payrollGo = el.querySelector('#bkPayrollGo');
+    if (payrollGo) payrollGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkPayrollBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankSignPayroll(sel ? sel.value : r.mainBankId);
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后工资由' + ((bankById(st.payrollBankId) || {}).name || '') + '发到员工卡上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
     });
     var depGo = el.querySelector('#bkDepGo');
     if (depGo) depGo.addEventListener('click', function () {
@@ -1786,12 +1870,15 @@ function bankBondQuote(amount, years, opts) {
   var crisisBp = bankCrisisSurchargeBp();
   var tighten = bankTighteningPenalty();
   var tightenBp = tighten.active ? tighten.rateAddBp : 0;
+  /* 公司治理（v2.51）：新发债券票面吃同一截治理基点（与新贷款报价
+   * 同源同封顶，只加这一次）；已发行债券票面不回头改。 */
+  var govBp = bankGovernanceBp().rateBp;
   var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
-  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp + tightenBp) / 10000) * 10000) / 10000;
+  var couponRate = Math.max(base, Math.round((base + (spreadBp + termBp + crisisBp + tightenBp + govBp) / 10000) * 10000) / 10000);
   return {
     amount: amount, years: years, score: score, grade: grade,
     baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
-    tightenBp: tightenBp, tightenActive: tighten.active,
+    tightenBp: tightenBp, tightenActive: tighten.active, govBp: govBp,
     couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
     fee: Math.round(amount * P.bondUnderwriteFeeRate),
     eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,

@@ -463,12 +463,18 @@ function dbBoardHTML() {
   }).join('') + '</div>';
   h += '<h4 style="margin-top:14px">想看哪些数，自己挑</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉。'
-                  : '现在是默认排法。点一下就能加上或拿掉，挑好会自动存下。') + '</div>' +
+    (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉，带勾的还能用左右箭头挪位置。'
+                  : '现在是默认排法。点一下就能加上或拿掉，带勾的还能用左右箭头挪位置，挑好会自动存下。') + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
     board.catalog.map(function (m) {
-      return '<button class="actBtn' + (m.on ? ' blue' : '') + '" style="min-height:44px" data-db-toggle="' + m.id + '">' +
-        (m.on ? '✓ ' : '') + _dbEsc(m.label) + '</button>';
+      return '<span style="display:inline-flex;gap:2px;align-items:stretch">' +
+        '<button class="actBtn' + (m.on ? ' blue' : '') + '" style="min-height:44px" data-db-toggle="' + m.id + '">' +
+        (m.on ? '✓ ' : '') + _dbEsc(m.label) + '</button>' +
+        (m.on
+          ? '<button class="actBtn" style="min-height:44px;padding:0 8px" data-db-move="' + m.id + ':-1" title="往前挪一位">◀</button>' +
+            '<button class="actBtn" style="min-height:44px;padding:0 8px" data-db-move="' + m.id + ':1" title="往后挪一位">▶</button>'
+          : '') +
+        '</span>';
     }).join('') +
     '<button class="actBtn" style="min-height:44px" data-db-reset="1">恢复默认排法</button></div>';
   h += '<h4 style="margin-top:14px">最近账目哪里不对劲</h4>';

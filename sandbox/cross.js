@@ -2444,6 +2444,9 @@ function org248HTML() {
   /* 事业部试点 */
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>事业部制试点</h4>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">按品类或城市划一摊生意先试点：它有自己的一本损益账，每天按门店真实日账记营收与利润，再按内部结算价扣一笔总部服务费（只记事业部账，不动集团现金）。试点期满出评估，推广就正式挂牌归它管，叫停就并回总部。</div>';
+  let emps0 = _o248Emps();
+  const leaderOpts0 = emps0.slice().sort((a, b) => (b.ability || 0) - (a.ability || 0)).slice(0, 30)
+    .map(e => '<option value="' + _o248Esc(e.id) + '">' + _o248Esc(e.name) + '（' + _o248Esc(e.pos || '') + ' · 能力 ' + (e.ability || '—') + '）</option>').join('');
   ov.divisions.forEach(d => {
     html += '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _o248Esc(d.name) + '（' + d.storeCount + ' 家店）</span>' +
       '<span class="pill' + (d.status === '已叫停' ? ' warn' : d.status === '待评估' ? ' mid' : '') + '">' + d.status + '</span>' +
@@ -2452,9 +2455,19 @@ function org248HTML() {
       (d.status === '试点中' ? '试点还剩 ' + d.daysLeft + ' 天，每月运营费 ' + _o248Money(ORG248_PARAMS.divMonthlyFee) + '。' : '') +
       (d.eval ? '<br>评估（第 ' + d.eval.day + ' 天）：' + _o248Esc(d.eval.text) : '') +
       (d.status !== '已叫停'
-        ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">' +
+        ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+          (d.status === '试点中' ? '<button class="actBtn" data-o248-act="div-eval" data-o248-id="' + d.id + '">出试点评估</button>' : '') +
           (d.status === '待评估' ? '<button class="actBtn" data-o248-act="div-promote" data-o248-id="' + d.id + '">推广挂牌 · ' + _o248Money(d.promoteCost) + '</button>' : '') +
-          '<button class="actBtn red" data-o248-act="div-stop" data-o248-id="' + d.id + '">' + (d.status === '已推广' ? '撤销事业部' : '叫停试点') + ' · ' + _o248Money(d.stopCost) + '</button></div>'
+          '<button class="actBtn red" data-o248-act="div-stop" data-o248-id="' + d.id + '">' + (d.status === '已推广' ? '撤销事业部' : '叫停试点') + ' · ' + _o248Money(d.stopCost) + '</button></div>' +
+          (leaderOpts0
+            ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+              '<label style="font-size:12px;color:var(--mut);font-weight:700">换负责人 <select id="o248DivLeader-' + d.id + '">' + leaderOpts0 + '</select></label>' +
+              '<button class="actBtn blue" data-o248-act="div-leader" data-o248-id="' + d.id + '">任命接任 · ' + _o248Money(ORG248_PARAMS.divLeaderCost) + '</button>' +
+              '<label style="font-size:12px;color:var(--mut);font-weight:700">内部结算价 <select id="o248DivRate-' + d.id + '">' +
+              [0, 0.02, 0.03, 0.05].map(v => '<option value="' + v + '"' + (Math.abs(d.settleRate - v) < 0.0001 ? ' selected' : '') + '>' + (v ? '营收的 ' + Math.round(v * 100) + '%' : '不扣') + '</option>').join('') +
+              '</select></label>' +
+              '<button class="actBtn blue" data-o248-act="div-rate" data-o248-id="' + d.id + '">按新价记账</button></div>'
+            : '')
         : '') +
       '</div></div>';
   });
@@ -2519,6 +2532,14 @@ function renderOrg248(el, B, dept) {
       const rateEl = el.querySelector('#o248DivRate'), daysEl = el.querySelector('#o248DivDays');
       const parts = scopeEl ? String(scopeEl.value).split('|') : [];
       divStartPilot({ scopeType: parts[0], scopeValue: parts.slice(1).join('|'), leaderId: leaderEl ? leaderEl.value : null, settleRate: rateEl ? +rateEl.value : 0.03, pilotDays: daysEl ? +daysEl.value : 60 });
+    } else if (act === 'div-eval') divEvaluate(id);
+    else if (act === 'div-leader') {
+      const leaderEl = el.querySelector('#o248DivLeader-' + id);
+      if (!ask('换事业部负责人？交接要花 ' + _o248Money(ORG248_PARAMS.divLeaderCost) + '，新负责人从今天起牵头。')) return;
+      divAppointLeader(id, leaderEl ? leaderEl.value : null);
+    } else if (act === 'div-rate') {
+      const rateEl = el.querySelector('#o248DivRate-' + id);
+      divSetSettleRate(id, rateEl ? +rateEl.value : 0.03);
     } else if (act === 'div-promote') { if (!ask('把这个事业部正式推广挂牌？门店从此归它管，推广调整要花钱。')) return; divPromote(id); }
     else if (act === 'div-stop') { if (!ask('叫停这个事业部？门店并回总部管，收尾要花钱。')) return; divStop(id); }
     else if (act === 'health-diagnose') healthDiagnose();

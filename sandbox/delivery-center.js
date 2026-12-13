@@ -691,11 +691,34 @@ function dlvModCapacity(body, el, B, d) {
     var full = load >= p.cap;
     return '<tr><td>' + p.name + '</td><td class="r">' + online + ' 人在线</td><td class="r">' + load + ' 单在途</td><td class="r">' + p.cap + ' 单上限</td><td>' + (full ? '<b style="color:#FF9D9D">已满 · 暂不接单</b>' : '<span style="color:#7BC98F">可接单</span>') + '</td><td class="r">' + (p.rating || 0).toFixed(1) + ' 分</td><td class="r">起步 ¥' + p.baseFee + ' + ¥' + p.feePerKm + '/公里</td></tr>';
   }).join('');
+  var capInfo = null;
+  try { if (typeof delivCapacityInfo === 'function') capInfo = delivCapacityInfo(); } catch (e) {}
+  var capHtml = '';
+  if (capInfo) {
+    capHtml = '<h4 style="margin-top:10px">骑手运力排班</h4>' +
+      '<div class="cpNote" style="margin:8px 0">现在是「' + capInfo.label + '」' +
+      (capInfo.dailyCost ? '，每天花 ¥' + capInfo.dailyCost.toLocaleString() + '（' + capInfo.storeCount + ' 家店），账上付不起会自动退回照常排班' : '，不另花钱') +
+      (capInfo.tempRiders ? '，眼下有 ' + capInfo.tempRiders + ' 位增援骑手在队里' : '') + '。改档当天先付当天的钱，降档不退今天已付的。</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + capInfo.plans.map(function (p) {
+        var on = p.planId === capInfo.plan;
+        return '<button class="actBtn' + (on ? '' : ' blue') + '" data-delivcap="' + p.planId + '"' + (on ? ' disabled style="opacity:.65"' : '') + '>' +
+          (on ? '✓ ' : '') + p.label + (p.dailyCost ? ' · 每天 ¥' + p.dailyCost.toLocaleString() : ' · 不花钱') + '</button>' +
+          '<span style="align-self:center;font-size:12px;color:var(--mut);font-weight:700">' + p.note + '</span>';
+      }).join('') + '</div>';
+  }
   body.innerHTML = '<h4>运力管理</h4>' +
     '<div class="cpNote" style="margin:8px 0">自营骑手只跑本店，班次与调拨在这里直接改；第三方是全市池，运力到上限就不再派新单。休息的骑手不接单，手头有单时不能直接休。</div>' +
-    '<span class="cnt" id="dlvCapMsg"></span>' +
+    '<span class="cnt" id="dlvCapMsg"></span>' + capHtml +
     '<h4 style="margin-top:10px">自营骑手 · ' + riders.filter(function (r) { return r.provider === 'self'; }).length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>门店</th><th>班次</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th>调拨到</th></tr>' + (selfRows || '<tr><td colspan="7">暂无自营骑手</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">第三方运力</h4><table class="pl"><tr><th>服务商</th><th class="r">在线</th><th class="r">在途</th><th class="r">上限</th><th>接单状态</th><th class="r">评分</th><th class="r">费率</th></tr>' + (provRows || '<tr><td colspan="7">暂无第三方运力</td></tr>') + '</table>';
+  body.querySelectorAll('[data-delivcap]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var r = null;
+      try { r = (typeof delivSetCapacityPlan === 'function') ? delivSetCapacityPlan(btn.dataset.delivcap) : null; } catch (e) {}
+      if (r && r.ok) { dlvCenterHome(el, B, d); var m2 = el.querySelector('#dlvCapMsg'); if (m2) m2.textContent = '✔ 运力改「' + r.label + '」了' + (r.costToday ? '，今天花 ¥' + r.costToday.toLocaleString() : '') + (r.tempAdded ? '，' + r.tempAdded + ' 位增援骑手到店' : '') + '。'; }
+      else { var m = body.querySelector('#dlvCapMsg'); if (m) m.textContent = (r && r.reason) || '这一档排班暂时改不了。'; }
+    });
+  });
   body.querySelectorAll('[data-shift]').forEach(function (sel) {
     sel.addEventListener('change', function () {
       var ok = delivSetRiderShift(sel.dataset.shift, sel.value);

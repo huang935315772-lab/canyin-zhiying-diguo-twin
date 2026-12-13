@@ -809,6 +809,9 @@ function governanceHTML() {
             '<span><button class="actBtn" style="min-height:44px" data-gv-appoint="' + _gvEsc(c.id) + '">任命，首月 ' +
             _gvMoney(c.monthlyYuan) + '</button></span></div>';
         }).join('');
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+        '能请的独立董事都请到了，桌边坐得满满当当；有人离席，这里会再空出位子来请新人。</div>';
     }
     if (b.termExpired) {
       h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-reelect="1">' +
@@ -829,17 +832,24 @@ function governanceHTML() {
       _gvMoney(GV_PARAMS.majorInvestYuan) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
     if (ov.pendingProposals.length) {
-      h += ov.pendingProposals.map(function (p) {
+      var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
           (p.amount ? '，' + _gvMoney(p.amount) : '') + '）</span></div>';
-      }).join('');
+      };
+      h += ov.pendingProposals.slice(0, 5).map(pendingRow).join('');
+      if (ov.pendingProposals.length > 5) {
+        h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+          '其余待表决的议案（' + (ov.pendingProposals.length - 5) + ' 项，点开看，再点收起）</summary>' +
+          ov.pendingProposals.slice(5).map(pendingRow).join('') + '</details>';
+      }
     } else {
-      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">桌上没有待表决的议案。</div>';
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+        '桌上没有待表决的议案。有大事要办，先在上面把议案放上桌，开会时一起表决。</div>';
     }
     h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-meeting="1">' +
       '开董事会' + (ov.pendingProposals.length ? '表决 ' + ov.pendingProposals.length + ' 项议案' : '听经营汇报') +
       ' ' + _gvMoney(GV_PARAMS.meetingCost) + '</button></div>';
-    h += ov.decidedProposals.map(function (p) {
+    var decidedCard = function (p) {
       return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
         '<div style="font-weight:900">「' + _gvEsc(p.title) + '」' +
         (p.status === 'approved' ? '通过' : '未通过') +
@@ -850,7 +860,13 @@ function governanceHTML() {
           return '<div class="kvR"><span>' + _gvEsc(GV_SEAT_LABEL[v.seatType] || v.seatType) + ' ' +
             _gvEsc(v.name) + '：' + (v.vote === 'approve' ? '赞成' : '反对') + '。' + _gvEsc(v.why) + '</span></div>';
         }).join('') + '</div>';
-    }).join('');
+    };
+    h += ov.decidedProposals.slice(0, 3).map(decidedCard).join('');
+    if (ov.decidedProposals.length > 3) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早表决过的议案（' + (ov.decidedProposals.length - 3) + ' 项，点开看谁赞成谁反对，再点收起）</summary>' +
+        ov.decidedProposals.slice(3).map(decidedCard).join('') + '</details>';
+    }
   }
   /* 监事会 */
   h += '<h4 style="margin-top:16px">监事会</h4>';
@@ -872,13 +888,22 @@ function governanceHTML() {
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-check="1">' +
       '请监事会查账 ' + _gvMoney(GV_PARAMS.supCheckCost) + '</button></div>';
     if (s.openFindings.length) {
-      h += s.openFindings.map(function (f) {
+      var findingCard = function (f) {
         return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
           '<div style="font-weight:900">' + _gvEsc(f.title) + '</div>' +
           '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _gvEsc(f.detail) + '</div>' +
           '<button class="actBtn" style="min-height:44px;margin-top:6px" data-gv-fix="' + _gvEsc(f.id) + '">' +
           '整改 ' + _gvMoney(f.fixCost) + '</button></div>';
-      }).join('');
+      };
+      h += s.openFindings.slice(0, 3).map(findingCard).join('');
+      if (s.openFindings.length > 3) {
+        h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+          '其余等着整改的问题（' + (s.openFindings.length - 3) + ' 个，点开逐个整改，再点收起）</summary>' +
+          s.openFindings.slice(3).map(findingCard).join('') + '</details>';
+      }
+    } else if (s.lastCheckDay != null) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+        '监事会翻过账了，眼下没有查出要整改的问题；到日子再请他们翻下一回。</div>';
     }
     h += s.reports.map(function (r) {
       return '<div class="kvR"><span>第 ' + r.day + ' 天查账：' + _gvEsc(r.text) + '</span></div>';

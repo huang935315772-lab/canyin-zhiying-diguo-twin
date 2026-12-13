@@ -630,6 +630,30 @@ function _fdrCompanyValuation() {
   var cash = Math.max(0, _fdrCompanyCashYuan());
   return { valuationYuan: cash, note: '公司还没利润，按账上现金估' };
 }
+/* v2.51 重大事项先过董事会：股权变动执行前只读核对、成功后销账。
+ * 没立董事会一律放行零变化；治理域未拼入同样放行。 */
+function _fdrMajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('equity', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _fdrConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('equity', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('equity', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function fdrSellEquity(pct) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要卖多少个百分点，先写清楚' };
@@ -646,6 +670,10 @@ function fdrSellEquity(pct) {
   var cap = null;
   try { if (typeof capState === 'function') cap = capState(); } catch (e) {}
   if (!cap || !cap.equityStruct) return { ok: false, reason: '股权登记还没准备好，稍后再试' };
+  /* 重大事项（v2.51）：立了董事会，卖股权须先表决通过（议案金额
+   * 按成交价）；拦下时持股与个人账户一分不动。 */
+  var _sellGate = _fdrMajorGate(grossYuan);
+  if (_sellGate) return _sellGate;
   var st = fdrState(true);
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
   cap.equityStruct.investorPct = Math.round(((cap.equityStruct.investorPct || 0) + pct) * 100) / 100;
@@ -655,6 +683,7 @@ function fdrSellEquity(pct) {
   _fdrTax(st, today, taxC, 'equity');
   _fdrLedger(st, today, 'equity', netC, '卖出 ' + pct + ' 个百分点股权给早期投资人，公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '（' + val.note + '），成交 ' + _fdrMoneyTxt(grossYuan) + '，代扣个税 ' + _fdrMoneyTxt(_fdrY(taxC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人卖出 ' + pct + ' 个百分点股权', '公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '，成交 ' + _fdrMoneyTxt(grossYuan) + '，持股还剩 ' + cap.equityStruct.founderPct + '%', grossYuan); } catch (e) {}
+  _fdrConsumeMajor(grossYuan);
   _fdrEmit();
   return { ok: true, pct: pct, valuationYuan: val.valuationYuan, valuationNote: val.note, grossYuan: grossYuan, taxYuan: _fdrY(taxC), netYuan: _fdrY(netC), founderPct: cap.equityStruct.founderPct, investorPct: cap.equityStruct.investorPct, note: '股权卖出 ' + pct + ' 个百分点，到账 ' + _fdrMoneyTxt(_fdrY(netC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%' };
 }

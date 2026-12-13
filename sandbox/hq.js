@@ -617,6 +617,7 @@ function renderMod(el, d, mod) {
     if (typeof dbBoardHTML === 'function') { try { el.innerHTML += dbBoardHTML(); } catch (e) {} }
     el.querySelectorAll('[data-db-toggle]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.databoard.toggle(b.dataset.dbToggle); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '这一项暂时改不了'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-reset]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.reset(); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-db-move]').forEach(b => b.addEventListener('click', () => { const p = String(b.dataset.dbMove).split(':'); const r = GAME.mut.databoard.move(p[0], +p[1]); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '已经挪到头了。'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-bench]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.setBenchStore(b.dataset.dbBench); renderMod(el, d, mod); }));
     // v2.49 门店换新设备/全公司账目汇到一处/选址参谋（digital.js）
     if (typeof digitalHTML === 'function') { try { el.innerHTML += digitalHTML(); } catch (e) {} }

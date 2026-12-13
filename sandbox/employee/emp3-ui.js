@@ -622,6 +622,15 @@ function emp3HrV249HTML() {
         '<label style="font-size:12.5px;color:var(--mut);font-weight:700"><input id="hrTrim" type="checkbox"> 超上限的往回收</label>';
     }
     h += '</div><div style="' + note + '">调薪当月差额先从现金付，往后发薪按新月薪走；每月多花的钱超过你填的预算，整批拦下。</div>';
+    h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+      '<span style="font-size:12.5px;color:var(--mut);font-weight:700">自己定一个职级的带宽</span>' +
+      '<select id="hrBandLevel" style="' + inp + '">' +
+      b.rows.map(function (r) { return '<option value="' + _e3uEsc(r.level) + '">' + _e3uEsc(r.level) + '</option>'; }).join('') + '</select>' +
+      '<input id="hrBandMin" type="number" placeholder="下限（元）" style="width:120px;' + inp + '">' +
+      '<input id="hrBandMid" type="number" placeholder="中位（元）" style="width:120px;' + inp + '">' +
+      '<input id="hrBandMax" type="number" placeholder="上限（元）" style="width:120px;' + inp + '">' +
+      '<button class="actBtn" data-hr-act="setBand">定下这个职级的带宽</button></div>' +
+      '<div style="' + note + '">下限要低于中位、中位要低于上限，下限至少 ¥3,000。定下之后，谁落在带宽外立刻重算，调薪仍要你另外点头。</div>';
   }
   h += '</div>';
   /* ---- 绩效校准会 ---- */
@@ -716,7 +725,10 @@ function emp3HrV249Bind(B, after) {
   B.querySelectorAll('[data-hr-act]').forEach(function (b) {
     b.addEventListener('click', function () {
       var act = b.getAttribute('data-hr-act'), id = b.getAttribute('data-hr-id');
-      if (act === 'adoptBands') {
+      if (act === 'setBand') {
+        var rB = mut.setBand(val('hrBandLevel'), +val('hrBandMin') || 0, +val('hrBandMid') || 0, +val('hrBandMax') || 0);
+        done(rB, rB && rB.ok ? '✔ ' + rB.level + '的带宽定下了：下限 ' + _e3uTdMoney(rB.band.min) + '、中位 ' + _e3uTdMoney(rB.band.mid) + '、上限 ' + _e3uTdMoney(rB.band.max) + '。' : '没办成。');
+      } else if (act === 'adoptBands') {
         var r0 = mut.adoptBands();
         done(r0, r0 && r0.ok ? '✔ 带宽定下了，' + r0.analysis.totals.below + ' 人月薪低于下限。' : '没办成。');
       } else if (act === 'adjustSuggested' || act === 'adjustMin') {

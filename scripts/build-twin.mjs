@@ -31,6 +31,7 @@ const BLOCKS = [
   { file: 'sandbox/immersion.js', start: '/* ================= 沉浸感 15 项 · 逻辑层（sandbox/immersion.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/immersion-ui.js', start: '/* ================= 沉浸感 15 项 · 界面层（sandbox/immersion-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/delivery-ui.js', start: '/* ================= 配送界面（sandbox/delivery-ui.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入' },
+  { file: 'sandbox/delivery-center.js', start: '/* ================= 总部配送管理中心（sandbox/delivery-center.js 拼入，务必与源文件同步改） ================= */', end: '\nfunction secHR(B, tab) {' },
   { file: 'sandbox/wb.js', start: '/* ================= 部门工作台（sandbox/wb.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 财务真实化（SIM V2 阶段 4）：报表只读真实账目 =================' },
   { file: 'sandbox/map-tabs.js', start: '/* ================= 地图顶部区县 tabs · 按当前城市渲染（sandbox/map-tabs.js 拼入） =================', end: '/* ---- ranking + dynamic todos + shell quick actions ---- */' },
   { file: 'sandbox/citypanel-render.js', start: '/* ================= 城市总览 · 动态渲染（sandbox/citypanel-render.js 拼入） =================', end: '/* ---- dynamic events ---- */' },

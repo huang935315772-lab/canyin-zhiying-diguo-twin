@@ -963,7 +963,13 @@ function finBudgetHTML() {
         '<input type="number" min="0" value="' + a.safety + '" data-fb-safety="' + a.id + '" style="width:96px" title="安全垫（元）"></div>';
     }).join('') +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" data-fb-collect="1">归集闲置资金到基本户' + (ov.collectable > 0 ? '（' + _valMoneyC(ov.collectable * 100) + '）' : '') + '</button>' +
-    '<button class="actBtn blue" data-fb-safety-save="1">保存各户安全垫</button></div>';
+    '<button class="actBtn blue" data-fb-safety-save="1">保存各户安全垫</button></div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
+    '<span style="font-size:12.5px;color:var(--mut);font-weight:700">基本户下拨到</span>' +
+    '<select id="fbAllocAcct">' + ov.accounts.filter(function (a) { return a.id !== 'main'; }).map(function (a) { return '<option value="' + a.id + '">' + _valEsc(a.name) + '</option>'; }).join('') + '</select>' +
+    '<input id="fbAllocAmt" type="number" min="0" step="10000" placeholder="金额（元）" style="width:130px">' +
+    '<button class="actBtn" data-fb-allocate="1">下拨</button>' +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">专户要付大额支出时先下拨过去，基本户的安全垫不能动。</span></div>';
   var q90 = finWealthQuote(null, 90);
   h += '<h4 style="margin-top:14px">闲钱理财</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + (q90.bankName ? _valEsc(q90.bankName) + ' · ' : '') + _valEsc(q90.source) + '，90 天年化约 ' + _valPctBp(q90.rateBp) + '。提前赎回按活期计息，再扣本金 0.30%。</div>' +
@@ -992,6 +998,7 @@ function _finbBind(root, rerender) {
     root.querySelectorAll('[data-fb-roll]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finBudgetRolling(); rerender(); msg(r.ok ? '已按完成率修正剩余月份预计。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-collect]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finPoolCollect(); rerender(); msg(r.moved > 0 ? '已归集 ' + _valMoneyC(r.moved * 100) + ' 到基本户，各户安全垫都留足了。' : '各户都没有超过安全垫的闲钱。', true); }); });
     root.querySelectorAll('[data-fb-safety-save]').forEach(function (btn) { btn.addEventListener('click', function () { root.querySelectorAll('[data-fb-safety]').forEach(function (inp) { finPoolSetSafety(inp.dataset.fbSafety, +inp.value); }); rerender(); msg('各户安全垫已保存。', true); }); });
+    root.querySelectorAll('[data-fb-allocate]').forEach(function (btn) { btn.addEventListener('click', function () { var sel = root.querySelector('#fbAllocAcct'), amt = root.querySelector('#fbAllocAmt'); var r = finPoolAllocate(sel ? sel.value : '', amt ? +amt.value : 0); rerender(); msg(r.ok ? '已下拨 ' + _valMoneyC((amt ? +amt.value : 0) * 100) + ' 到' + r.account.name + '，基本户还剩 ' + _valMoneyC(r.mainBalance * 100) + '。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-buy]').forEach(function (btn) { btn.addEventListener('click', function () { var amt = root.querySelector('#fbWealthAmt'), term = root.querySelector('#fbWealthTerm'); var r = finWealthBuy(amt ? +amt.value : 0, term ? +term.value : 90); rerender(); msg(r.ok ? '已买入，到期本息自动入基本户，预计利息 ' + _valMoneyC(r.expectedInterest * 100) + '。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-redeem]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finWealthRedeem(btn.dataset.fbRedeem); rerender(); msg(r.ok ? '已赎回，' + _valMoneyC(r.total * 100) + ' 入基本户。' : r.reason, r.ok); }); });
     _finDeepBind(root, rerender);

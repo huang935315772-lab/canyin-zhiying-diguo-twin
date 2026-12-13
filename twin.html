@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.50）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.51）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -2070,12 +2070,18 @@ function dbBoardHTML() {
   }).join('') + '</div>';
   h += '<h4 style="margin-top:14px">想看哪些数，自己挑</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉。'
-                  : '现在是默认排法。点一下就能加上或拿掉，挑好会自动存下。') + '</div>' +
+    (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉，带勾的还能用左右箭头挪位置。'
+                  : '现在是默认排法。点一下就能加上或拿掉，带勾的还能用左右箭头挪位置，挑好会自动存下。') + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
     board.catalog.map(function (m) {
-      return '<button class="actBtn' + (m.on ? ' blue' : '') + '" style="min-height:44px" data-db-toggle="' + m.id + '">' +
-        (m.on ? '✓ ' : '') + _dbEsc(m.label) + '</button>';
+      return '<span style="display:inline-flex;gap:2px;align-items:stretch">' +
+        '<button class="actBtn' + (m.on ? ' blue' : '') + '" style="min-height:44px" data-db-toggle="' + m.id + '">' +
+        (m.on ? '✓ ' : '') + _dbEsc(m.label) + '</button>' +
+        (m.on
+          ? '<button class="actBtn" style="min-height:44px;padding:0 8px" data-db-move="' + m.id + ':-1" title="往前挪一位">◀</button>' +
+            '<button class="actBtn" style="min-height:44px;padding:0 8px" data-db-move="' + m.id + ':1" title="往后挪一位">▶</button>'
+          : '') +
+        '</span>';
     }).join('') +
     '<button class="actBtn" style="min-height:44px" data-db-reset="1">恢复默认排法</button></div>';
   h += '<h4 style="margin-top:14px">最近账目哪里不对劲</h4>';
@@ -3638,7 +3644,7 @@ function annualHTML() {
       (cand.awards.length
         ? '眼下够格受表彰的：' + cand.awards.map(function (x) { return _anEsc(x.text); }).join('；') +
           '。奖金共 ' + _anMoney(cand.totalBonus) + '，召开时发放。'
-        : '眼下还没有够格的表彰人选，绩效与门店经营记录暂缺。') + '</div>';
+        : '眼下还挑不出够格受表彰的人，店长们的成绩和各店的经营记录还不够齐；先把会开起来，表彰等明年再说。') + '</div>';
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
       '<button class="actBtn blue" style="min-height:44px" data-an-act="hold">召开大会并颁奖</button>' +
       '<button class="actBtn" style="min-height:44px" data-an-act="hold-noawards">只开会不颁奖</button>' +
@@ -3647,15 +3653,15 @@ function annualHTML() {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       ov.year + ' 年的大会已经开过了，明年再办。</div>';
   } else {
-    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + ov.scales.map(function (s) {
-      return '<button class="actBtn" style="min-height:44px" data-an-act="prepare:' + s.id + '">' +
+    var scaleBtns = '', scaleRows = '';
+    ov.scales.forEach(function (s) {
+      scaleBtns += '<button class="actBtn" style="min-height:44px" data-an-act="prepare:' + s.id + '">' +
         '筹备' + _anEsc(s.label) + '大会 ' + _anMoney(s.budget) + ' · 筹备 ' + s.prepDays + ' 天</button>';
-    }).join('') + '</div>' +
-      ov.scales.map(function (s) {
-        return '<div class="kvR"><span><b>' + _anEsc(s.label) + '</b> <small style="color:var(--mut)">' +
-          _anEsc(s.desc) + '表彰最多 ' + s.maxAwards + ' 个，每人奖金 ' + _anMoney(s.bonusEach) +
-          '，晚会另花 ' + _anMoney(s.partyCost) + '。</small></span></div>';
-      }).join('');
+      scaleRows += '<div class="kvR"><span><b>' + _anEsc(s.label) + '</b> <small style="color:var(--mut)">' +
+        _anEsc(s.desc) + '表彰最多 ' + s.maxAwards + ' 个，每人奖金 ' + _anMoney(s.bonusEach) +
+        '，晚会另花 ' + _anMoney(s.partyCost) + '。</small></span></div>';
+    });
+    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + scaleBtns + '</div>' + scaleRows;
   }
   /* 上一场大会：纪要、定目标、办晚会 */
   var last = ov.lastMeeting;
@@ -3685,23 +3691,40 @@ function annualHTML() {
         '请大家吃一顿、热闹一场，士气能旺一阵子。大会后 ' + AN_PARTY_WINDOW + ' 天内办才应景。</div></div>';
     }
   }
-  /* 目标与复盘 */
+  /* 目标与复盘：最近定下的 3 个摆在明处，往年的收起来点开看 */
   if (ov.goals.length) {
-    h += '<h4 style="margin-top:16px">定下的目标</h4>' + ov.goals.map(function (g) {
+    var goalRow = function (g) {
       return '<div class="kvR"><span>' + g.forYear + ' 年：' +
         (g.revenueTarget != null ? '营收 ' + _anMoney(g.revenueTarget) : '') +
         (g.revenueTarget != null && g.storeTarget != null ? '，' : '') +
         (g.storeTarget != null ? '门店达到 ' + g.storeTarget + ' 家' : '') +
         (g.reviewedDay ? '。' + _anEsc(g.text || ('复盘结论：' + g.verdict))
                         : '。还没到复盘的时候，' + g.forYear + ' 年过完再看。') + '</span></div>';
-    }).join('');
+    };
+    var recentGoals = ov.goals.slice(-3);
+    var olderGoals = ov.goals.slice(0, Math.max(0, ov.goals.length - 3));
+    h += '<h4 style="margin-top:16px">定下的目标</h4>' + recentGoals.map(goalRow).join('');
+    if (olderGoals.length) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '往年定下的目标（' + olderGoals.length + ' 个，点开看，再点收起）</summary>' +
+        olderGoals.map(goalRow).join('') + '</details>';
+    }
+  } else if (last && !ov.goalAvailable) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+      '还没当众定过明年的目标。下一场大会开完，趁大家都在，把营收和门店数当众说定，明年才好对着看。</div>';
   }
   /* 往年纪要 */
   if (ov.archive.length) {
-    h += '<h4 style="margin-top:16px">大会留下的记录</h4>' + ov.archive.slice(0, 6).map(function (e) {
+    var archiveRow = function (e) {
       return '<div class="kvR"><span><b>' + _anEsc(e.title) + '</b> <small style="color:var(--mut)">' +
         _anEsc(e.date || '') + '</small><br>' + _anEsc(e.detail || '') + '</span></div>';
-    }).join('');
+    };
+    h += '<h4 style="margin-top:16px">大会留下的记录</h4>' + ov.archive.slice(0, 6).map(archiveRow).join('');
+    if (ov.archive.length > 6) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早的大会记录（' + (ov.archive.length - 6) + ' 条，点开看，再点收起）</summary>' +
+        ov.archive.slice(6).map(archiveRow).join('') + '</details>';
+    }
   } else if (!last) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
       '还没有开过年度大会。挑个规模筹备起来，今年的账、今年的功臣，都摆到台面上讲。</div>';
@@ -4559,6 +4582,9 @@ function governanceHTML() {
             '<span><button class="actBtn" style="min-height:44px" data-gv-appoint="' + _gvEsc(c.id) + '">任命，首月 ' +
             _gvMoney(c.monthlyYuan) + '</button></span></div>';
         }).join('');
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+        '能请的独立董事都请到了，桌边坐得满满当当；有人离席，这里会再空出位子来请新人。</div>';
     }
     if (b.termExpired) {
       h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-reelect="1">' +
@@ -4579,17 +4605,24 @@ function governanceHTML() {
       _gvMoney(GV_PARAMS.majorInvestYuan) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
     if (ov.pendingProposals.length) {
-      h += ov.pendingProposals.map(function (p) {
+      var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
           (p.amount ? '，' + _gvMoney(p.amount) : '') + '）</span></div>';
-      }).join('');
+      };
+      h += ov.pendingProposals.slice(0, 5).map(pendingRow).join('');
+      if (ov.pendingProposals.length > 5) {
+        h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+          '其余待表决的议案（' + (ov.pendingProposals.length - 5) + ' 项，点开看，再点收起）</summary>' +
+          ov.pendingProposals.slice(5).map(pendingRow).join('') + '</details>';
+      }
     } else {
-      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">桌上没有待表决的议案。</div>';
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+        '桌上没有待表决的议案。有大事要办，先在上面把议案放上桌，开会时一起表决。</div>';
     }
     h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-meeting="1">' +
       '开董事会' + (ov.pendingProposals.length ? '表决 ' + ov.pendingProposals.length + ' 项议案' : '听经营汇报') +
       ' ' + _gvMoney(GV_PARAMS.meetingCost) + '</button></div>';
-    h += ov.decidedProposals.map(function (p) {
+    var decidedCard = function (p) {
       return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
         '<div style="font-weight:900">「' + _gvEsc(p.title) + '」' +
         (p.status === 'approved' ? '通过' : '未通过') +
@@ -4600,7 +4633,13 @@ function governanceHTML() {
           return '<div class="kvR"><span>' + _gvEsc(GV_SEAT_LABEL[v.seatType] || v.seatType) + ' ' +
             _gvEsc(v.name) + '：' + (v.vote === 'approve' ? '赞成' : '反对') + '。' + _gvEsc(v.why) + '</span></div>';
         }).join('') + '</div>';
-    }).join('');
+    };
+    h += ov.decidedProposals.slice(0, 3).map(decidedCard).join('');
+    if (ov.decidedProposals.length > 3) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早表决过的议案（' + (ov.decidedProposals.length - 3) + ' 项，点开看谁赞成谁反对，再点收起）</summary>' +
+        ov.decidedProposals.slice(3).map(decidedCard).join('') + '</details>';
+    }
   }
   /* 监事会 */
   h += '<h4 style="margin-top:16px">监事会</h4>';
@@ -4622,13 +4661,22 @@ function governanceHTML() {
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-check="1">' +
       '请监事会查账 ' + _gvMoney(GV_PARAMS.supCheckCost) + '</button></div>';
     if (s.openFindings.length) {
-      h += s.openFindings.map(function (f) {
+      var findingCard = function (f) {
         return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
           '<div style="font-weight:900">' + _gvEsc(f.title) + '</div>' +
           '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _gvEsc(f.detail) + '</div>' +
           '<button class="actBtn" style="min-height:44px;margin-top:6px" data-gv-fix="' + _gvEsc(f.id) + '">' +
           '整改 ' + _gvMoney(f.fixCost) + '</button></div>';
-      }).join('');
+      };
+      h += s.openFindings.slice(0, 3).map(findingCard).join('');
+      if (s.openFindings.length > 3) {
+        h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+          '其余等着整改的问题（' + (s.openFindings.length - 3) + ' 个，点开逐个整改，再点收起）</summary>' +
+          s.openFindings.slice(3).map(findingCard).join('') + '</details>';
+      }
+    } else if (s.lastCheckDay != null) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+        '监事会翻过账了，眼下没有查出要整改的问题；到日子再请他们翻下一回。</div>';
     }
     h += s.reports.map(function (r) {
       return '<div class="kvR"><span>第 ' + r.day + ' 天查账：' + _gvEsc(r.text) + '</span></div>';
@@ -5461,18 +5509,132 @@ function csrRestore() {
   return true;
 }
 
-/* ================= 界面（集成组挂载：按钮 data-csr-* 由宿主页面接线） ================= */
+/* ================= 界面（集成组挂载：按钮 data-csr-* 由宿主页面接线） =================
+ * v2.51 体验打磨：68 家店不再一口气全列——默认只渲染前 8 家的逐店
+ * 卡片，其余点「展开全部」才渲染（省下大半字符串与逐店现算），展开
+ * 状态记在本文件变量里，宿主重渲染本卡片后不丢；展开按钮自带
+ * onclick，不用宿主新接线。折叠区里的逐店按钮由 _csrBindCard 按
+ * 宿主同一口径接线（办成重渲染本卡片、办不成把原因写进 #csrMsg）。 */
+var CSR_STORE_PAGE = 8;         /* 逐店卡片默认先显几家 */
+var _csrStoresExpanded = false; /* 展开状态只记在当次打开期间，不进存档 */
+function _csrStoreCardHTML(s) {
+  var info = csrStoreKitchen(s.id);
+  var eff = csrStoreEffect(s.id);
+  var effText = eff.active.length
+    ? '眼下这家店：客人更放心约 ' + eff.trustPct + '%、更愿意来约 ' + eff.guestPct + '%。'
+    : (eff.suspended ? '欠费期间，这家店的好处先停一停。' : '这家店还没有做过这些事。');
+  var cert = csrStoreCert(s.id);
+  var certText = cert.state === 'certified'
+    ? '绿色' + cert.stars + '星门店，还剩 ' + cert.daysLeft + ' 天到期' +
+      (cert.canRenew ? '，可以复审了' : '') + '。'
+    : cert.state === 'reviewing' ? '绿色门店认证正在审核，还剩 ' + cert.daysLeft + ' 天出结果。'
+    : cert.state === 'expired' ? '绿色门店认证到期了，复审通过再挂牌。'
+    : cert.state === 'failed' ? '上次绿色门店认证没通过，补好短板再申请。'
+    : '还没申请绿色门店认证。';
+  var critText = (cert.criteria && cert.criteria.parts ? cert.criteria.parts : []).map(function (p) {
+    return p.text;
+  }).join('；');
+  var community = csrCommunityActive(s.id);
+  return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
+    '<div style="font-weight:900">' + _csrEsc(_csrStoreName(s)) +
+    (s.city ? ' <small style="color:var(--mut)">' + _csrEsc(s.city) + '</small>' : '') + '</div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _csrEsc(effText) + '</div>' +
+    info.items.map(function (it) {
+      var right = it.state === 'done'
+        ? '已做好 · 每天维护 ' + _csrMoney(it.maintPerDay)
+        : it.state === 'building'
+          ? '正在做，还剩 ' + it.daysLeft + ' 天'
+          : '<button class="actBtn" style="min-height:44px" data-csr-kitchen="' + _csrEsc(s.id) + ':' + it.itemId + '">做' +
+            _csrEsc(it.label) + ' ' + _csrMoney(it.cost) + ' · ' + it.buildDays + ' 天做好</button>';
+      return '<div class="kvR"><span><b>' + _csrEsc(it.label) + '</b> <small style="color:var(--mut)">' +
+        _csrEsc(it.desc) + '</small></span><span>' + right + '</span></div>';
+    }).join('') +
+    '<div class="kvR"><span><b>绿色门店</b> <small style="color:var(--mut)">' + _csrEsc(certText) +
+    (critText ? '眼下情形：' + _csrEsc(critText) + '。' : '') + '</small></span><span>' +
+    (cert.state === 'reviewing' ? '等结果'
+      : cert.state === 'certified' && !cert.canRenew ? '已挂牌'
+      : '<button class="actBtn" style="min-height:44px" data-csr-cert="' + _csrEsc(s.id) + '">' +
+        (cert.state === 'expired' || cert.canRenew ? '复审绿色门店 ' + _csrMoney(CSR_CERT_RENEW_FEE)
+          : '申请绿色门店认证 ' + _csrMoney(CSR_CERT_FEE)) + ' · ' + CSR_CERT_REVIEW_DAYS + ' 天出结果</button>') +
+    '</span></div>' +
+    CSR_COMMUNITY.map(function (def) {
+      var active = community.filter(function (p) { return p.projectId === def.id; })[0];
+      var right = active
+        ? '正在做，还剩 ' + active.daysLeft + ' 天（备了 ' + _csrMoney(active.budget) + '）'
+        : '<button class="actBtn" style="min-height:44px" data-csr-community="' + _csrEsc(s.id) + ':' + def.id + ':30000">' +
+          '做' + _csrEsc(def.label) + '，公司备 ¥30,000</button>';
+      return '<div class="kvR"><span><b>' + _csrEsc(def.label) + '</b> <small style="color:var(--mut)">' +
+        _csrEsc(def.desc) + '每天约花 ' + _csrMoney(def.dailyCost) + '，备多少做多久。</small></span><span>' + right + '</span></div>';
+    }).join('') + '</div>';
+}
+/* 本卡片自渲染后的按钮接线：与宿主 data-csr-* 同一口径，只在本卡片
+ * 被展开/收起按钮换掉时用；宿主整页重渲染时仍由宿主接线。 */
+function _csrBindCard(root) {
+  if (!root || !root.querySelectorAll) return;
+  var msg = function (r) {
+    var m = root.querySelector ? root.querySelector('#csrMsg') : null;
+    if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了';
+    return !(r && r.ok === false);
+  };
+  var bind = function (sel, fn) {
+    root.querySelectorAll(sel).forEach(function (b) {
+      b.addEventListener('click', function () { if (msg(fn(b))) _csrRerenderCard(); });
+    });
+  };
+  var mut = (typeof GAME !== 'undefined' && GAME && GAME.mut) ? GAME.mut.csr : null;
+  if (!mut) return;
+  bind('[data-csr-kitchen]', function (b) { var p = String(b.dataset.csrKitchen).split(':'); return mut.startKitchen(p[0], p[1]); });
+  bind('[data-csr-kitchen-batch]', function (b) { return mut.startKitchenBatch(b.dataset.csrKitchenBatch); });
+  bind('[data-csr-fund-inject]', function (b) { return mut.fundInject(+b.dataset.csrFundInject); });
+  bind('[data-csr-fund-monthly]', function (b) { return mut.fundSetMonthly(+b.dataset.csrFundMonthly); });
+  bind('[data-csr-community]', function (b) { var p = String(b.dataset.csrCommunity).split(':'); return mut.startCommunity(p[0], p[1], +p[2]); });
+  bind('[data-csr-cert]', function (b) { return mut.applyCert(b.dataset.csrCert); });
+  bind('[data-csr-pay-arrears]', function () { return mut.payArrears(); });
+}
+function _csrRerenderCard() {
+  try {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    var card = document.getElementById('csrCard');
+    if (!card || !card.parentNode) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = csrHTML();
+    var fresh = tmp.firstElementChild;
+    if (!fresh) return;
+    card.parentNode.replaceChild(fresh, card);
+    _csrBindCard(fresh);
+  } catch (e) {}
+}
+function csrToggleMoreStores() {
+  _csrStoresExpanded = !_csrStoresExpanded;
+  _csrRerenderCard();
+}
 function csrHTML() {
-  var ov = csrOverview();
   var stores = _csrStores();
-  var fund = ov.fund;
-  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>公司做的好事</h4>';
+  var fund = csrFund();
+  /* 头部合计只读原始记录一趟扫完（与 csrOverview 同口径），不再为
+   * 没展开的店逐家现算认证情形；逐店卡片只算真正显出来的那几家。 */
+  var d = _csrPeek();
+  var day = _csrToday();
+  var kitchenBuilt = 0, kitchenBuilding = 0, maintPerDay = 0, certifiedStores = 0;
+  stores.forEach(function (s) {
+    var per = (d && d.kitchen && typeof d.kitchen === 'object') ? d.kitchen[String(s.id)] : null;
+    if (per && typeof per === 'object') CSR_KITCHEN.forEach(function (def) {
+      var rec = per[def.id];
+      if (rec && rec.state === 'done') { kitchenBuilt++; maintPerDay += def.maintPerDay; }
+      else if (rec && rec.state === 'building') kitchenBuilding++;
+    });
+    var certRec = (d && d.certs && typeof d.certs === 'object') ? d.certs[String(s.id)] : null;
+    if (certRec && certRec.state === 'certified' && certRec.expireDay > day) certifiedStores++;
+  });
+  var arrears = d ? Math.round(d.arrears || 0) : 0;
+  var communityActive = csrCommunityActive(null).length;
+  var h = '<div class="miniCard glass" id="csrCard" style="margin-top:12px"><h4>公司做的好事</h4>';
   h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     '下面四件事花的都是公司的钱，从公司账上出，和老板以个人名义做的慈善分开算，互不相干。' +
     '做不做、做多少，都由你定；不做的话，什么都不会变。</div>';
-  if (ov.arrears > 0) {
+  if (arrears > 0) {
     h += '<div style="font-size:12.5px;font-weight:800;color:#FF9D9D;line-height:1.7;margin-top:6px">' +
-      '欠着 ' + _csrMoney(ov.arrears) + ' 透明厨房维护费，客人看不见的好处暂时停了。' +
+      '欠着 ' + _csrMoney(arrears) + ' 透明厨房维护费，客人看不见的好处暂时停了。' +
       '<button class="actBtn" style="min-height:44px;margin-left:8px" data-csr-pay-arrears="1">公司补交欠费</button></div>';
   }
   /* 透明厨房 */
@@ -5480,66 +5642,29 @@ function csrHTML() {
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
     '把后厨亮给客人看：玻璃隔断、直播屏、开放式出餐口。改造要花公司的钱、要等工期，' +
     '做好后每天还要付维护费。客人看得见，吃得放心，口碑和来客都会好一些。' +
-    (ov.kitchenBuilt || ov.kitchenBuilding
-      ? '眼下做好了 ' + ov.kitchenBuilt + ' 样' + (ov.kitchenBuilding ? '，还有 ' + ov.kitchenBuilding + ' 样在做' : '') +
-        '，每天维护共 ' + _csrMoney(ov.maintPerDay) + '。'
+    (kitchenBuilt || kitchenBuilding
+      ? '眼下做好了 ' + kitchenBuilt + ' 样' + (kitchenBuilding ? '，还有 ' + kitchenBuilding + ' 样在做' : '') +
+        '，每天维护共 ' + _csrMoney(maintPerDay) + '。'
       : '眼下还没有一家店做过，先挑一家试试。') + '</div>';
   if (!stores.length) {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">还没有门店档案，暂无可改造的店。</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '眼下还没有开着的店。等第一家店开起来，再挑一家把后厨亮给客人看。</div>';
   } else {
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + CSR_KITCHEN.map(function (def) {
       return '<button class="actBtn" style="min-height:44px" data-csr-kitchen-batch="' + def.id + '">所有店一起做' + _csrEsc(def.label) + '</button>';
     }).join('') + '</div>';
-    h += stores.map(function (s) {
-      var info = csrStoreKitchen(s.id);
-      var eff = csrStoreEffect(s.id);
-      var effText = eff.active.length
-        ? '眼下这家店：客人更放心约 ' + eff.trustPct + '%、更愿意来约 ' + eff.guestPct + '%。'
-        : (eff.suspended ? '欠费期间，这家店的好处先停一停。' : '这家店还没有做过这些事。');
-      var cert = csrStoreCert(s.id);
-      var certText = cert.state === 'certified'
-        ? '绿色' + cert.stars + '星门店，还剩 ' + cert.daysLeft + ' 天到期' +
-          (cert.canRenew ? '，可以复审了' : '') + '。'
-        : cert.state === 'reviewing' ? '绿色门店认证正在审核，还剩 ' + cert.daysLeft + ' 天出结果。'
-        : cert.state === 'expired' ? '绿色门店认证到期了，复审通过再挂牌。'
-        : cert.state === 'failed' ? '上次绿色门店认证没通过，补好短板再申请。'
-        : '还没申请绿色门店认证。';
-      var critText = (cert.criteria && cert.criteria.parts ? cert.criteria.parts : []).map(function (p) {
-        return p.text;
-      }).join('；');
-      var community = csrCommunityActive(s.id);
-      return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
-        '<div style="font-weight:900">' + _csrEsc(_csrStoreName(s)) +
-        (s.city ? ' <small style="color:var(--mut)">' + _csrEsc(s.city) + '</small>' : '') + '</div>' +
-        '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _csrEsc(effText) + '</div>' +
-        info.items.map(function (it) {
-          var right = it.state === 'done'
-            ? '已做好 · 每天维护 ' + _csrMoney(it.maintPerDay)
-            : it.state === 'building'
-              ? '正在做，还剩 ' + it.daysLeft + ' 天'
-              : '<button class="actBtn" style="min-height:44px" data-csr-kitchen="' + _csrEsc(s.id) + ':' + it.itemId + '">做' +
-                _csrEsc(it.label) + ' ' + _csrMoney(it.cost) + ' · ' + it.buildDays + ' 天做好</button>';
-          return '<div class="kvR"><span><b>' + _csrEsc(it.label) + '</b> <small style="color:var(--mut)">' +
-            _csrEsc(it.desc) + '</small></span><span>' + right + '</span></div>';
-        }).join('') +
-        '<div class="kvR"><span><b>绿色门店</b> <small style="color:var(--mut)">' + _csrEsc(certText) +
-        (critText ? '眼下情形：' + _csrEsc(critText) + '。' : '') + '</small></span><span>' +
-        (cert.state === 'reviewing' ? '等结果'
-          : cert.state === 'certified' && !cert.canRenew ? '已挂牌'
-          : '<button class="actBtn" style="min-height:44px" data-csr-cert="' + _csrEsc(s.id) + '">' +
-            (cert.state === 'expired' || cert.canRenew ? '复审绿色门店 ' + _csrMoney(CSR_CERT_RENEW_FEE)
-              : '申请绿色门店认证 ' + _csrMoney(CSR_CERT_FEE)) + ' · ' + CSR_CERT_REVIEW_DAYS + ' 天出结果</button>') +
-        '</span></div>' +
-        CSR_COMMUNITY.map(function (def) {
-          var active = community.filter(function (p) { return p.projectId === def.id; })[0];
-          var right = active
-            ? '正在做，还剩 ' + active.daysLeft + ' 天（备了 ' + _csrMoney(active.budget) + '）'
-            : '<button class="actBtn" style="min-height:44px" data-csr-community="' + _csrEsc(s.id) + ':' + def.id + ':30000">' +
-              '做' + _csrEsc(def.label) + '，公司备 ¥30,000</button>';
-          return '<div class="kvR"><span><b>' + _csrEsc(def.label) + '</b> <small style="color:var(--mut)">' +
-            _csrEsc(def.desc) + '每天约花 ' + _csrMoney(def.dailyCost) + '，备多少做多久。</small></span><span>' + right + '</span></div>';
-        }).join('') + '</div>';
-    }).join('');
+    var shownStores = _csrStoresExpanded ? stores : stores.slice(0, CSR_STORE_PAGE);
+    h += shownStores.map(_csrStoreCardHTML).join('');
+    if (stores.length > CSR_STORE_PAGE) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:10px">' +
+        (_csrStoresExpanded
+          ? '全部 ' + stores.length + ' 家店都展开了，逐店的事都在各自卡片里办；办完可以收起，只看前 ' + CSR_STORE_PAGE + ' 家。'
+          : '先看前 ' + CSR_STORE_PAGE + ' 家，其余 ' + (stores.length - CSR_STORE_PAGE) +
+            ' 家先收着，点开再逐店办，免得这一页拖得太长。') + '</div>' +
+        '<div style="margin-top:6px"><button class="actBtn" style="min-height:44px" onclick="csrToggleMoreStores()">' +
+        (_csrStoresExpanded ? '收起，只看前 ' + CSR_STORE_PAGE + ' 家'
+          : '展开全部 ' + stores.length + ' 家店') + '</button></div>';
+    }
   }
   /* 员工关怀基金 */
   h += '<h4 style="margin-top:16px">员工关怀基金</h4>' +
@@ -5550,7 +5675,7 @@ function csrHTML() {
       ? '基金里现有 ' + _csrMoney(fund.balance) + '（公司一共注资 ' + _csrMoney(fund.totalIn) +
         '、每月计提一共 ' + _csrMoney(fund.totalAccrued) + '、补助一共发出 ' + _csrMoney(fund.totalOut) + '）。'
       : '基金还没建起来，公司先注一笔钱，或者定下每月计提，才开始发补助。') +
-    (fund.employeeCount != null ? '眼下有 ' + fund.employeeCount + ' 名员工。' : '员工人数暂无。') +
+    (fund.employeeCount != null ? '眼下有 ' + fund.employeeCount + ' 名员工。' : '员工名册还没理清，人数先空着，等名册齐了再按人头算。') +
     (fund.monthlyPerHead > 0
       ? '每月每人计提 ' + _csrMoney(fund.monthlyPerHead) +
         (fund.monthlyAccrual != null ? '，公司每月出 ' + _csrMoney(fund.monthlyAccrual) + '。' : '。')
@@ -5565,27 +5690,34 @@ function csrHTML() {
         (per ? '每月每人计提 ' + _csrMoney(per) : '停每月计提') + '</button>';
     }).join('') + '</div>';
   if (fund.grants.length) {
-    h += fund.grants.slice(0, 6).map(function (g) {
+    var grantRow = function (g) {
       return '<div class="kvR"><span>' + _csrEsc(g.name || '一位员工') + '的' + _csrEsc(g.kind || '补助') +
         '：应发 ' + _csrMoney(g.due) + '，实发 ' + _csrMoney(g.paid) +
         (g.discounted ? '（基金钱不够，打了折）' : '') + '</span></div>';
-    }).join('');
+    };
+    h += fund.grants.slice(0, 6).map(grantRow).join('');
+    if (fund.grants.length > 6) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早发出的补助（' + (fund.grants.length - 6) + ' 笔，点开看，再点收起）</summary>' +
+        fund.grants.slice(6).map(grantRow).join('') + '</details>';
+    }
   } else {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">还没有发过补助，发出后会一笔笔记在这里。</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '基金还没发过补助。谁家遇上难处、补助发下去，这里会一笔笔记下发给了谁、发了多少。</div>';
   }
   /* 社区共建总览 */
   h += '<h4 style="margin-top:16px">社区共建</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    '和门店所在的社区一起做事：长者食堂助餐、环卫工人爱心餐、社区活动。在每家店下面选项目、备预算，' +
+    '和门店所在的社区一起做事：长者食堂助餐、环卫工人爱心餐、社区活动。点开一家店，在它下面选项目、备预算，' +
     '钱从公司账上出，备多少做多久。' +
-    (ov.communityActive ? '眼下有 ' + ov.communityActive + ' 个社区项目正在做。' : '眼下还没有在做的社区项目。') +
+    (communityActive ? '眼下有 ' + communityActive + ' 个社区项目正在做。' : '眼下还没有在做的社区项目。') +
     '这和老板以个人名义做的公益分开算，不重复记。</div>';
   h += '<h4 style="margin-top:16px">绿色门店认证</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
-    '申请要付审核费，等 ' + CSR_CERT_REVIEW_DAYS + ' 天出结果。评的时候看门店健康、客人评分、透明厨房、' +
-    '节能设备、食安星级和食材浪费，查不到的如实说暂无。挂上绿色三星、四星或五星的牌子，客人更愿意来；' +
-    '牌子一年有效，到期复审。在每家店下面申请。' +
-    (ov.certifiedStores ? '眼下有 ' + ov.certifiedStores + ' 家店挂着牌子。' : '眼下还没有店挂牌。') + '</div>';
+    '申请要付审核费，等 ' + CSR_CERT_REVIEW_DAYS + ' 天出结果。评审的人会到店里看：店面收拾得怎么样、客人评多少分、' +
+    '后厨亮没亮给客人看、设备费不费电、食安几颗星、食材浪费多不多；哪一项还没个说法，就先空着不算。' +
+    '挂上绿色三星、四星或五星的牌子，客人更愿意来；牌子一年有效，到期复审。点开一家店就能申请。' +
+    (certifiedStores ? '眼下有 ' + certifiedStores + ' 家店挂着牌子。' : '眼下还没有店挂牌。') + '</div>';
   h += '<div id="csrMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -5633,7 +5765,10 @@ try {
  *    [data-csr-pay-arrears] 接点击，分别调 GAME.mut.csr.startKitchen /
  *    .startKitchenBatch / .fundInject / .fundSetMonthly /
  *    .startCommunity / .applyCert / .payArrears，之后重渲染本卡片，
- *    失败时把 reason 写进 #csrMsg。 */
+ *    失败时把 reason 写进 #csrMsg。逐店卡片默认只显前 8 家，
+ *    「展开全部/收起」按钮自带 onclick 调 csrToggleMoreStores()
+ *    并自渲染本卡片（#csrCard）+ 自接线，宿主不用新增接线；
+ *    展开状态记在模块变量里，宿主重渲染后不丢、不进存档。 */
 /* ================= twin command center shell ================= */
 const $ = s => document.querySelector(s);
 const fmt = n => '¥' + Math.round(n).toLocaleString('zh-CN');
@@ -7639,6 +7774,7 @@ function renderMod(el, d, mod) {
     if (typeof dbBoardHTML === 'function') { try { el.innerHTML += dbBoardHTML(); } catch (e) {} }
     el.querySelectorAll('[data-db-toggle]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.databoard.toggle(b.dataset.dbToggle); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '这一项暂时改不了'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-reset]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.reset(); renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-db-move]').forEach(b => b.addEventListener('click', () => { const p = String(b.dataset.dbMove).split(':'); const r = GAME.mut.databoard.move(p[0], +p[1]); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '已经挪到头了。'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-bench]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.setBenchStore(b.dataset.dbBench); renderMod(el, d, mod); }));
     // v2.49 门店换新设备/全公司账目汇到一处/选址参谋（digital.js）
     if (typeof digitalHTML === 'function') { try { el.innerHTML += digitalHTML(); } catch (e) {} }
@@ -14624,11 +14760,34 @@ function dlvModCapacity(body, el, B, d) {
     var full = load >= p.cap;
     return '<tr><td>' + p.name + '</td><td class="r">' + online + ' 人在线</td><td class="r">' + load + ' 单在途</td><td class="r">' + p.cap + ' 单上限</td><td>' + (full ? '<b style="color:#FF9D9D">已满 · 暂不接单</b>' : '<span style="color:#7BC98F">可接单</span>') + '</td><td class="r">' + (p.rating || 0).toFixed(1) + ' 分</td><td class="r">起步 ¥' + p.baseFee + ' + ¥' + p.feePerKm + '/公里</td></tr>';
   }).join('');
+  var capInfo = null;
+  try { if (typeof delivCapacityInfo === 'function') capInfo = delivCapacityInfo(); } catch (e) {}
+  var capHtml = '';
+  if (capInfo) {
+    capHtml = '<h4 style="margin-top:10px">骑手运力排班</h4>' +
+      '<div class="cpNote" style="margin:8px 0">现在是「' + capInfo.label + '」' +
+      (capInfo.dailyCost ? '，每天花 ¥' + capInfo.dailyCost.toLocaleString() + '（' + capInfo.storeCount + ' 家店），账上付不起会自动退回照常排班' : '，不另花钱') +
+      (capInfo.tempRiders ? '，眼下有 ' + capInfo.tempRiders + ' 位增援骑手在队里' : '') + '。改档当天先付当天的钱，降档不退今天已付的。</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + capInfo.plans.map(function (p) {
+        var on = p.planId === capInfo.plan;
+        return '<button class="actBtn' + (on ? '' : ' blue') + '" data-delivcap="' + p.planId + '"' + (on ? ' disabled style="opacity:.65"' : '') + '>' +
+          (on ? '✓ ' : '') + p.label + (p.dailyCost ? ' · 每天 ¥' + p.dailyCost.toLocaleString() : ' · 不花钱') + '</button>' +
+          '<span style="align-self:center;font-size:12px;color:var(--mut);font-weight:700">' + p.note + '</span>';
+      }).join('') + '</div>';
+  }
   body.innerHTML = '<h4>运力管理</h4>' +
     '<div class="cpNote" style="margin:8px 0">自营骑手只跑本店，班次与调拨在这里直接改；第三方是全市池，运力到上限就不再派新单。休息的骑手不接单，手头有单时不能直接休。</div>' +
-    '<span class="cnt" id="dlvCapMsg"></span>' +
+    '<span class="cnt" id="dlvCapMsg"></span>' + capHtml +
     '<h4 style="margin-top:10px">自营骑手 · ' + riders.filter(function (r) { return r.provider === 'self'; }).length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>门店</th><th>班次</th><th>状态</th><th class="r">手头</th><th class="r">评分</th><th>调拨到</th></tr>' + (selfRows || '<tr><td colspan="7">暂无自营骑手</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">第三方运力</h4><table class="pl"><tr><th>服务商</th><th class="r">在线</th><th class="r">在途</th><th class="r">上限</th><th>接单状态</th><th class="r">评分</th><th class="r">费率</th></tr>' + (provRows || '<tr><td colspan="7">暂无第三方运力</td></tr>') + '</table>';
+  body.querySelectorAll('[data-delivcap]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var r = null;
+      try { r = (typeof delivSetCapacityPlan === 'function') ? delivSetCapacityPlan(btn.dataset.delivcap) : null; } catch (e) {}
+      if (r && r.ok) { dlvCenterHome(el, B, d); var m2 = el.querySelector('#dlvCapMsg'); if (m2) m2.textContent = '✔ 运力改「' + r.label + '」了' + (r.costToday ? '，今天花 ¥' + r.costToday.toLocaleString() : '') + (r.tempAdded ? '，' + r.tempAdded + ' 位增援骑手到店' : '') + '。'; }
+      else { var m = body.querySelector('#dlvCapMsg'); if (m) m.textContent = (r && r.reason) || '这一档排班暂时改不了。'; }
+    });
+  });
   body.querySelectorAll('[data-shift]').forEach(function (sel) {
     sel.addEventListener('change', function () {
       var ok = delivSetRiderShift(sel.dataset.shift, sel.value);
@@ -14877,6 +15036,7 @@ function delivStoreBench(host, s) {
     msg(a ? '✔ 范围调整申请 ' + a.no + ' 已交总部审批，批准并执行后才生效。' : '提交不了：半径要在 1–8 公里之间，且范围要有变化。');
   });
 }
+
 function secHR(B, tab) {
   seedTalent(); orgEnsure(); orgDayTick();
   talentTrainingSettle(); /* 打开人才管理时先把到期的培训结业（日界没赶上也不丢） */
@@ -19049,6 +19209,80 @@ function replayUIOpenEvents(day, storeId, cat) {
   return replayUIEventsHTML(d, REPLAYUI._view.storeId, REPLAYUI._view.cat);
 }
 
+/* ---- 点击接线（v2.51 补：此前按钮只渲染、无人接点击） ----
+ * 全页委托一次：财务页「翻看前几天」、门店卡「看看这家店前几天」、
+ * 日期列表、翻天、页签、分类、点开一条事都走这里。回看内容放进
+ * 右侧滑出的小窗，只看不改，关掉就回到刚才那页。 */
+function _replayUIShow(html) {
+  if (typeof document === 'undefined' || !document.body) return null;
+  var box = document.getElementById('replayBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'replayBox';
+    box.setAttribute('style', 'position:fixed;top:0;right:0;bottom:0;width:min(560px,94vw);z-index:9999;' +
+      'background:rgba(8,18,34,.97);border-left:1px solid rgba(245,200,107,.45);' +
+      'box-shadow:-18px 0 44px rgba(0,0,0,.5);overflow:auto;padding:16px 18px;color:#EAF2FB');
+    document.body.appendChild(box);
+  }
+  box.innerHTML =
+    '<div style="display:flex;align-items:center;margin-bottom:10px">' +
+    '<b style="color:#FFD98A;font-size:15px">回看前几天</b>' +
+    '<button class="actBtn blue" data-replay-close="1" style="margin-left:auto">关掉</button></div>' + html;
+  box.style.display = 'block';
+  return box;
+}
+function _replayUIHide() {
+  if (typeof document === 'undefined') return;
+  var box = document.getElementById('replayBox');
+  if (box) box.style.display = 'none';
+}
+function replayUIBind() {
+  if (typeof document === 'undefined' || !document.addEventListener) return false;
+  if (REPLAYUI._bound) return true;
+  REPLAYUI._bound = true;
+  document.addEventListener('click', function (ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.closest !== 'function') return;
+    var close = t.closest('[data-replay-close]');
+    if (close) { _replayUIHide(); return; }
+    var chain = t.closest('[data-replay-chain]');
+    if (chain) {
+      var seq = +chain.getAttribute('data-replay-chain');
+      var ch = (typeof REPLAY !== 'undefined' && REPLAY.chain) ? REPLAY.chain(seq) : null;
+      _replayUIShow(ch ? replayUIChainHTML(ch)
+        : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这件事的来龙去脉已经归档，看不到了。</div>');
+      return;
+    }
+    var open = t.closest('[data-replay-open]');
+    if (open) { _replayUIShow(replayUIDayListHTML()); return; }
+    var tab = t.closest('[data-replay-tab]');
+    if (tab) {
+      var tDay = +tab.getAttribute('data-replay-day');
+      var tStore = tab.getAttribute('data-replay-store');
+      if (tStore != null && tStore !== '' && !isNaN(+tStore)) tStore = +tStore;
+      _replayUIShow(tab.getAttribute('data-replay-tab') === 'events'
+        ? replayUIOpenEvents(tDay, tStore)
+        : replayUIOpenDay(tDay, tStore));
+      return;
+    }
+    var cat = t.closest('[data-replay-cat]');
+    if (cat) {
+      var cStore = cat.getAttribute('data-replay-store');
+      if (cStore != null && cStore !== '' && !isNaN(+cStore)) cStore = +cStore;
+      _replayUIShow(replayUIOpenEvents(+cat.getAttribute('data-replay-day'),
+        cStore, cat.getAttribute('data-replay-cat')));
+      return;
+    }
+    var dayEl = t.closest('[data-replay-day]');
+    if (dayEl && !dayEl.disabled) {
+      var dStore = dayEl.getAttribute('data-replay-store');
+      if (dStore != null && dStore !== '' && !isNaN(+dStore)) dStore = +dStore;
+      _replayUIShow(replayUIOpenDay(+dayEl.getAttribute('data-replay-day'), dStore));
+    }
+  });
+  return true;
+}
+
 /* ---- 对外对象 ---- */
 var REPLAYUI = {
   openDay: replayUIOpenDay,
@@ -19063,8 +19297,11 @@ var REPLAYUI = {
   storeLinkHTML: replayUIStoreLinkHTML,
   dayLinkHTML: replayUIDayLinkHTML,
   storeDayLinkHTML: replayUIStoreDayLinkHTML,
+  bind: replayUIBind,
   _view: null,
+  _bound: false,
 };
+try { replayUIBind(); } catch (e) {}
 REPLAY_UI_READY = true;
 /* ================= 配送核心系统 · 个体订单（sandbox/delivery.js 拼入，务必与源文件同步改） ================= */
 /* 注意位置：必须在启动补跑 SIM.tick 之前执行完——补跑会调 _flowStep → delivDemandFactor；
@@ -20241,7 +20478,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.50</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.51</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -23613,6 +23850,9 @@ function org248HTML() {
   /* 事业部试点 */
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>事业部制试点</h4>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">按品类或城市划一摊生意先试点：它有自己的一本损益账，每天按门店真实日账记营收与利润，再按内部结算价扣一笔总部服务费（只记事业部账，不动集团现金）。试点期满出评估，推广就正式挂牌归它管，叫停就并回总部。</div>';
+  let emps0 = _o248Emps();
+  const leaderOpts0 = emps0.slice().sort((a, b) => (b.ability || 0) - (a.ability || 0)).slice(0, 30)
+    .map(e => '<option value="' + _o248Esc(e.id) + '">' + _o248Esc(e.name) + '（' + _o248Esc(e.pos || '') + ' · 能力 ' + (e.ability || '—') + '）</option>').join('');
   ov.divisions.forEach(d => {
     html += '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _o248Esc(d.name) + '（' + d.storeCount + ' 家店）</span>' +
       '<span class="pill' + (d.status === '已叫停' ? ' warn' : d.status === '待评估' ? ' mid' : '') + '">' + d.status + '</span>' +
@@ -23621,9 +23861,19 @@ function org248HTML() {
       (d.status === '试点中' ? '试点还剩 ' + d.daysLeft + ' 天，每月运营费 ' + _o248Money(ORG248_PARAMS.divMonthlyFee) + '。' : '') +
       (d.eval ? '<br>评估（第 ' + d.eval.day + ' 天）：' + _o248Esc(d.eval.text) : '') +
       (d.status !== '已叫停'
-        ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">' +
+        ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+          (d.status === '试点中' ? '<button class="actBtn" data-o248-act="div-eval" data-o248-id="' + d.id + '">出试点评估</button>' : '') +
           (d.status === '待评估' ? '<button class="actBtn" data-o248-act="div-promote" data-o248-id="' + d.id + '">推广挂牌 · ' + _o248Money(d.promoteCost) + '</button>' : '') +
-          '<button class="actBtn red" data-o248-act="div-stop" data-o248-id="' + d.id + '">' + (d.status === '已推广' ? '撤销事业部' : '叫停试点') + ' · ' + _o248Money(d.stopCost) + '</button></div>'
+          '<button class="actBtn red" data-o248-act="div-stop" data-o248-id="' + d.id + '">' + (d.status === '已推广' ? '撤销事业部' : '叫停试点') + ' · ' + _o248Money(d.stopCost) + '</button></div>' +
+          (leaderOpts0
+            ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+              '<label style="font-size:12px;color:var(--mut);font-weight:700">换负责人 <select id="o248DivLeader-' + d.id + '">' + leaderOpts0 + '</select></label>' +
+              '<button class="actBtn blue" data-o248-act="div-leader" data-o248-id="' + d.id + '">任命接任 · ' + _o248Money(ORG248_PARAMS.divLeaderCost) + '</button>' +
+              '<label style="font-size:12px;color:var(--mut);font-weight:700">内部结算价 <select id="o248DivRate-' + d.id + '">' +
+              [0, 0.02, 0.03, 0.05].map(v => '<option value="' + v + '"' + (Math.abs(d.settleRate - v) < 0.0001 ? ' selected' : '') + '>' + (v ? '营收的 ' + Math.round(v * 100) + '%' : '不扣') + '</option>').join('') +
+              '</select></label>' +
+              '<button class="actBtn blue" data-o248-act="div-rate" data-o248-id="' + d.id + '">按新价记账</button></div>'
+            : '')
         : '') +
       '</div></div>';
   });
@@ -23688,6 +23938,14 @@ function renderOrg248(el, B, dept) {
       const rateEl = el.querySelector('#o248DivRate'), daysEl = el.querySelector('#o248DivDays');
       const parts = scopeEl ? String(scopeEl.value).split('|') : [];
       divStartPilot({ scopeType: parts[0], scopeValue: parts.slice(1).join('|'), leaderId: leaderEl ? leaderEl.value : null, settleRate: rateEl ? +rateEl.value : 0.03, pilotDays: daysEl ? +daysEl.value : 60 });
+    } else if (act === 'div-eval') divEvaluate(id);
+    else if (act === 'div-leader') {
+      const leaderEl = el.querySelector('#o248DivLeader-' + id);
+      if (!ask('换事业部负责人？交接要花 ' + _o248Money(ORG248_PARAMS.divLeaderCost) + '，新负责人从今天起牵头。')) return;
+      divAppointLeader(id, leaderEl ? leaderEl.value : null);
+    } else if (act === 'div-rate') {
+      const rateEl = el.querySelector('#o248DivRate-' + id);
+      divSetSettleRate(id, rateEl ? +rateEl.value : 0.03);
     } else if (act === 'div-promote') { if (!ask('把这个事业部正式推广挂牌？门店从此归它管，推广调整要花钱。')) return; divPromote(id); }
     else if (act === 'div-stop') { if (!ask('叫停这个事业部？门店并回总部管，收尾要花钱。')) return; divStop(id); }
     else if (act === 'health-diagnose') healthDiagnose();
@@ -29843,7 +30101,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.50；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.51；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -29859,7 +30117,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.50',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.51',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -29931,7 +30189,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.50';
+var TWIN_GAME_VERSION = 'v2.51';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -33497,6 +33755,26 @@ function bankFounderRep() {
   } catch (e) {}
   return out;
 }
+/* v2.51 公司治理进银行报价：只读 governanceFinanceEffect() 的 rateBp
+ * 一截（出口已封顶 -30~+20），只进 bankRefreshQuotes 的新贷款报价
+ * 一次；估值倍率那截归估值报告，不在这里重复。没立董事会/监事会
+ * 或治理域未拼入时恒 0，开局报价逐位不变。已签合同不回头改，
+ * 抵押贷款看抵押物、报价不吃这一条（同老板名声口径）。 */
+function bankGovernanceBp() {
+  var out = { started: false, score: 0, rateBp: 0, note: '' };
+  try {
+    if (typeof governanceFinanceEffect === 'function') {
+      var r = governanceFinanceEffect() || {};
+      if (r.started && typeof r.rateBp === 'number' && isFinite(r.rateBp)) {
+        out.started = true;
+        out.rateBp = Math.max(-30, Math.min(20, Math.round(r.rateBp)));
+        if (typeof r.score === 'number' && isFinite(r.score)) out.score = r.score;
+        if (r.text) out.note = r.text;
+      }
+    }
+  } catch (e) {}
+  return out;
+}
 function bankCreditLine(bankId) {
   var prof = bankById(bankId); if (!prof) return { line: 0, used: 0, left: 0, coeff: 0 };
   var st = bankStateData();
@@ -33632,11 +33910,13 @@ function bankRefreshQuotes(day, force) {
   day = (typeof day === 'number') ? day : _bankDay();
   var tighten = bankTighteningPenalty();
   var founderRep = bankFounderRep();
+  var govBp = bankGovernanceBp();
   /* 同日缓存也要看收紧与老板名声有没有变：捐款、审查落定当天报价就得跟上 */
   var esgBpNow = (typeof _bankEsgQuoteBp === 'function') ? _bankEsgQuoteBp(st.mainBankId) : 0;
   if (!force && st.market.day === day && st.market.quotes && st.market.quotes[st.mainBankId]
     && (st.market.tightenBp || 0) === tighten.rateAddBp
     && (st.market.founderRepBp || 0) === founderRep.rateBp
+    && (st.market.govBp || 0) === govBp.rateBp
     && (st.market.esgBp || 0) === esgBpNow) return st.market.quotes;
   _bankEvolveState(st, day);
   var credit = bankRecalcCredit(false);
@@ -33708,12 +33988,27 @@ function bankRefreshQuotes(day, force) {
       });
     }
     raw.esgBp = esgBp;
+    /* 公司治理（v2.51）：董事会/监事会齐整与否进新贷款报价一截，
+     * 封顶 -30~+20 个基点，不走日变动钳制、治理一变当天跟上；
+     * 抵押贷款看抵押物，不动。没立起来恒 0。 */
+    if (govBp.rateBp !== 0) {
+      ['loanCredit', 'loanOp', 'loanAcq'].forEach(function (f) {
+        raw[f] = Math.round((raw[f] + govBp.rateBp / 10000) * 10000) / 10000;
+        if (f === 'loanCredit') raw[f] = Math.max(raw[f], st.lpr.y1);
+        if (f === 'loanOp') raw[f] = Math.max(raw[f], st.lpr.y1 + 0.001);
+        if (f === 'loanAcq') raw[f] = Math.max(raw[f], st.lpr.y5);
+        if (pq && typeof pq[f] === 'number') raw.dir[f] = Math.round((raw[f] - pq[f]) * 10000);
+      });
+    }
+    raw.govBp = govBp.rateBp;
+    raw.govScore = govBp.started ? govBp.score : null;
     quotes[prof.id] = raw;
   });
   if (st.market.day !== day) st.market.prevQuotes = st.market.quotes || {};
   st.market.quotes = quotes;
   st.market.tightenBp = tighten.rateAddBp;
   st.market.founderRepBp = founderRep.rateBp;
+  st.market.govBp = govBp.rateBp;
   st.market.esgBp = esgBpNow;
   st.market.day = day;
   st.market.seed = BANK_PARAMS.marketSeedBase + day;
@@ -34155,11 +34450,29 @@ function bankRepayLoan(loanId, amount) {
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
-/* 后期接口守卫（一期不做，§12 二/三期）：供应链代付、早付折扣、工资代发签约、收单签约。
- * 只留函数名与守卫，调用时明确返回未开通，不产生任何资金动作。 */
+/* 后期接口守卫：早付折扣、收单签约仍未开通，调用时明确返回未开通、
+ * 不产生任何资金动作；供应链代付已由 bankSupplierPayFinance 落地，
+ * 工资代发签约 v2.51 落地（见下）。 */
 function bankPaySupplierEarly() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 function bankAskBankPay(opts) { return (typeof bankSupplierPayFinance === 'function') ? bankSupplierPayFinance(opts || {}) : { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
-function bankSignPayroll() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 工资代发签约（v2.51 补入口）：工资改由签约行逐月代发到员工卡上。
+ * 须先在这家行有户（基本户或一般户）；签约本身不收费、不动现金，
+ * 往后银行看公司往来时，代发走基本户的那份流水沉淀照常算（见信用分
+ * 账户往来项）。换行签约即改走新行，旧约自动作废。 */
+function bankSignPayroll(bankId) {
+  var st = bankStateData();
+  bankId = bankId || st.mainBankId;
+  var prof = bankById(bankId); if (!prof) return { ok: false, reason: '没有这家银行' };
+  if (st.payrollBankId === bankId) return { ok: true, reason: '工资已经由' + prof.name + '代发', payrollBankId: bankId };
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再签代发' };
+  var old = st.payrollBankId ? bankById(st.payrollBankId) : null;
+  st.payrollBankId = bankId;
+  _bankRel(st, bankId);
+  _bankLedger(st, '代发工资', (old ? '工资代发由' + old.name + '改到' + prof.name : '与' + prof.name + '签下工资代发，往后工资由这家行发到员工卡上'));
+  _bankEmit('signPayroll');
+  return { ok: true, payrollBankId: bankId };
+}
 function bankSignAcquire() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 
 /* ================= 日推进（自订阅 GAME.on('time')，按 day 去重） =================
@@ -34501,7 +34814,22 @@ function bankFinanceHome(el, B, dept) {
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">迁到<br><select id="bkMainBank" style="min-height:36px">' + bankOpts + '</select></label>' +
     '<button class="actBtn" id="bkMainGo">更换基本户</button></div>' +
     '<div id="bkMainMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">工资、税款和新贷款都走基本户。换行后，原来签下的贷款还留在原行，不跟着走。</div></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">工资、税款和新贷款都走基本户。换行后，原来签下的贷款还留在原行，不跟着走。</div>' +
+    '<h4 style="margin-top:14px">公司在各家行的户</h4>' +
+    (st.accounts || []).map(function (a) {
+      var p = bankById(a.bankId);
+      return '<div class="kvR"><span>' + _bankEsc(p ? p.name : a.bankId) + ' · ' + (a.type === 'basic' ? '基本户' : '一般户') + '</span><b>' +
+        (typeof fmtDate === 'function' ? fmtDate(a.openDay) : '第 ' + a.openDay + ' 天') + ' 开户</b></div>';
+    }).join('') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">在哪家行开一般户<br><select id="bkAcctBank" style="min-height:36px">' + bankOpts + '</select></label>' +
+    '<button class="actBtn" id="bkAcctGo">开立一般户</button></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">一般户用来和别家行打交道：存钱、借钱、请银行代付货款之前，先在这家行有个户，往来多了银行也更认公司。</div>' +
+    '<h4 style="margin-top:14px">工资代发</h4>' +
+    '<div class="kvR"><span>现在由哪家行代发</span><b>' + (st.payrollBankId ? _bankEsc((bankById(st.payrollBankId) || {}).name || '') : '还没签，工资由公司自己发') + '</b></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkPayrollBank" style="min-height:36px">' + bankOpts + '</select></label>' +
+    '<button class="actBtn" id="bkPayrollGo">签工资代发</button></div>' +
+    '<div id="bkAcctMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div></div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + tabs.map(function (t) { return '<button class="actBtn' + (bankFinTab === t[0] ? '' : ' blue') + '" data-bank-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="miniCard glass">' + body + '</div>';
   /* 绑定（DOM 守卫：沙箱桩元素没有真实行为时静默跳过） */
@@ -34513,6 +34841,20 @@ function bankFinanceHome(el, B, dept) {
       var res = bankChangeMainBank(sel ? sel.value : r.mainBankId);
       if (msg) { msg.textContent = res.ok ? '✔ 基本户已迁至' + (bankById(st.mainBankId) || {}).name + '。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
       if (res.ok) bankFinanceHome(el, B, dept);
+    });
+    var acctGo = el.querySelector('#bkAcctGo');
+    if (acctGo) acctGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkAcctBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankOpenAccount(sel ? sel.value : r.mainBankId, 'general');
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 一般户开好了，往后和这家行的往来都记在这个户上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.ok ? '这家行已经有一般户了，不用再开。' : res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
+    });
+    var payrollGo = el.querySelector('#bkPayrollGo');
+    if (payrollGo) payrollGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkPayrollBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankSignPayroll(sel ? sel.value : r.mainBankId);
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后工资由' + ((bankById(st.payrollBankId) || {}).name || '') + '发到员工卡上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
     });
     var depGo = el.querySelector('#bkDepGo');
     if (depGo) depGo.addEventListener('click', function () {
@@ -34822,12 +35164,15 @@ function bankBondQuote(amount, years, opts) {
   var crisisBp = bankCrisisSurchargeBp();
   var tighten = bankTighteningPenalty();
   var tightenBp = tighten.active ? tighten.rateAddBp : 0;
+  /* 公司治理（v2.51）：新发债券票面吃同一截治理基点（与新贷款报价
+   * 同源同封顶，只加这一次）；已发行债券票面不回头改。 */
+  var govBp = bankGovernanceBp().rateBp;
   var base = years >= 3 ? st.lpr.y5 : st.lpr.y1;
-  var couponRate = Math.round((base + (spreadBp + termBp + crisisBp + tightenBp) / 10000) * 10000) / 10000;
+  var couponRate = Math.max(base, Math.round((base + (spreadBp + termBp + crisisBp + tightenBp + govBp) / 10000) * 10000) / 10000);
   return {
     amount: amount, years: years, score: score, grade: grade,
     baseRate: base, spreadBp: spreadBp, termBp: termBp, crisisBp: crisisBp,
-    tightenBp: tightenBp, tightenActive: tighten.active,
+    tightenBp: tightenBp, tightenActive: tighten.active, govBp: govBp,
     couponRate: couponRate, annualCoupon: Math.round(amount * couponRate),
     fee: Math.round(amount * P.bondUnderwriteFeeRate),
     eligible: score >= P.minScore && amount >= P.bondMinAmount && years >= P.bondMinYears && years <= P.bondMaxYears,
@@ -40493,22 +40838,39 @@ function custFounderBrandDelta() {
 /* 因果出口（稿 §5.1）：单店需求参考值，纯函数——不写状态、不触发懒种子。
  * customers 未种子时按初值公式现算，数值与种子后一致；SIM 侧乘入由拼接方完成。
  * v2.42：综合口碑先加上创始人名声那一截（±2 分），再走原公式与原钳制。 */
+/* v2.51 大会口碑 + 公司做好事的好感进综合口碑分（只加这一次）：
+ * 换算与合并封顶在 storeops 的 v251StoreEffectParts（-2~+5 分）；
+ * 顾客选店侧候选店口碑分加同一数值，两条路径互斥不叠加。来客截
+ * 另走客流系数，这里不重复计。storeops 未拼入或没开启时恒 0。 */
+function custV251RepDelta(store) {
+  try {
+    if (store && typeof v251StoreEffectParts === 'function') {
+      var d = v251StoreEffectParts(store.id).repDelta;
+      if (typeof d === 'number' && isFinite(d)) return Math.max(-2, Math.min(5, d));
+    }
+  } catch (e) {}
+  return 0;
+}
 function custRepFactor(store) {
   if (!store) return 1;
-  var w = custWeightedRep(store, _custPeek()) + custFounderBrandDelta();
+  var w = custWeightedRep(store, _custPeek()) + custFounderBrandDelta() + custV251RepDelta(store);
   return _custClamp(CUST_FACTOR_BASE + w * CUST_FACTOR_SLOPE, CUST_FACTOR_MIN, CUST_FACTOR_MAX);
 }
 /* 口碑来历说明（界面/测试共用，只读）：店里客人给的分、老板名声那一截各多少。 */
 function custRepFactorParts(store) {
-  if (!store) return { weightedRep: null, founderDelta: 0, factor: 1, note: '' };
+  if (!store) return { weightedRep: null, founderDelta: 0, v251Delta: 0, factor: 1, note: '' };
   var w = custWeightedRep(store, _custPeek());
   var d = custFounderBrandDelta();
+  var vd = custV251RepDelta(store);
   var note = d > 0
     ? '老板在外面的名声好，客人心里把这家店约莫抬高了 ' + d + ' 分。'
     : (d < 0 ? '老板在外面的名声受了影响，客人心里把这家店约莫压低了 ' + Math.abs(d) + ' 分。' : '');
+  if (vd > 0) note += '公司近来办大会、做的好事街坊都看在眼里，客人心里把这家店约莫抬高了 ' + vd + ' 分。';
+  else if (vd < 0) note += '大会上定的目标没达成，客人心里把这家店约莫压低了 ' + Math.abs(vd) + ' 分。';
   return {
     weightedRep: Math.round(w * 10) / 10,
     founderDelta: d,
+    v251Delta: vd,
     factor: custRepFactor(store),
     note: note,
   };
@@ -52046,7 +52408,13 @@ function custDemandBase(store, day) {
   var dgF = 1;
   try { if (typeof digitalStoreEffect === 'function') dgF = 1 + (digitalStoreEffect(store.id).speedPct || 0) * 0.002; } catch (e) { dgF = 1; }
   if (typeof dgF !== 'number' || !isFinite(dgF) || dgF <= 0) dgF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF);
+  /* v2.51 大会士气 + 公司做好事的来客截：与 sim 侧 storeOpsTrafficFactor
+   * 里乘的同一系数（v251StoreEffectParts 换算封顶），两条路径互斥
+   * 不叠乘；没开启的店恒 1。口碑截另进选店口碑分，不在这里重复。 */
+  var v251F = 1;
+  try { if (typeof v251StoreEffectParts === 'function') v251F = v251StoreEffectParts(store.id).guestFactor; } catch (e) { v251F = 1; }
+  if (typeof v251F !== 'number' || !isFinite(v251F) || v251F <= 0) v251F = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -52256,13 +52624,19 @@ function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
   for (var k = 0; k < own.length; k++) {
     var st2 = own[k];
     var rep = {};
+    /* v2.51 大会口碑 + 做好事好感：候选店口碑分加同一截（与 sim 侧
+     * custRepFactor 同值互斥，只加这一次）；没开启恒 0。 */
+    var v251Rep = 0;
+    try { if (typeof v251StoreEffectParts === 'function') v251Rep = v251StoreEffectParts(st2.id).repDelta || 0; } catch (e) { v251Rep = 0; }
+    if (typeof v251Rep !== 'number' || !isFinite(v251Rep)) v251Rep = 0;
+    v251Rep = Math.max(-2, Math.min(5, v251Rep));
     for (var sgi2 = 0; sgi2 < CUST2_SEGS.length; sgi2++) {
       var sg2 = CUST2_SEGS[sgi2], rv = 65;
       try {
         if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custRepOf === 'function') rv = custRepOf(st2, sg2);
       } catch (e) {}
       if (typeof rv !== 'number' || !isFinite(rv)) rv = 65;
-      rep[sg2] = rv;
+      rep[sg2] = Math.max(0, Math.min(100, rv + v251Rep));
     }
     var price = 1;
     try {
@@ -56641,6 +57015,15 @@ function emp3HrV249HTML() {
         '<label style="font-size:12.5px;color:var(--mut);font-weight:700"><input id="hrTrim" type="checkbox"> 超上限的往回收</label>';
     }
     h += '</div><div style="' + note + '">调薪当月差额先从现金付，往后发薪按新月薪走；每月多花的钱超过你填的预算，整批拦下。</div>';
+    h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+      '<span style="font-size:12.5px;color:var(--mut);font-weight:700">自己定一个职级的带宽</span>' +
+      '<select id="hrBandLevel" style="' + inp + '">' +
+      b.rows.map(function (r) { return '<option value="' + _e3uEsc(r.level) + '">' + _e3uEsc(r.level) + '</option>'; }).join('') + '</select>' +
+      '<input id="hrBandMin" type="number" placeholder="下限（元）" style="width:120px;' + inp + '">' +
+      '<input id="hrBandMid" type="number" placeholder="中位（元）" style="width:120px;' + inp + '">' +
+      '<input id="hrBandMax" type="number" placeholder="上限（元）" style="width:120px;' + inp + '">' +
+      '<button class="actBtn" data-hr-act="setBand">定下这个职级的带宽</button></div>' +
+      '<div style="' + note + '">下限要低于中位、中位要低于上限，下限至少 ¥3,000。定下之后，谁落在带宽外立刻重算，调薪仍要你另外点头。</div>';
   }
   h += '</div>';
   /* ---- 绩效校准会 ---- */
@@ -56735,7 +57118,10 @@ function emp3HrV249Bind(B, after) {
   B.querySelectorAll('[data-hr-act]').forEach(function (b) {
     b.addEventListener('click', function () {
       var act = b.getAttribute('data-hr-act'), id = b.getAttribute('data-hr-id');
-      if (act === 'adoptBands') {
+      if (act === 'setBand') {
+        var rB = mut.setBand(val('hrBandLevel'), +val('hrBandMin') || 0, +val('hrBandMid') || 0, +val('hrBandMax') || 0);
+        done(rB, rB && rB.ok ? '✔ ' + rB.level + '的带宽定下了：下限 ' + _e3uTdMoney(rB.band.min) + '、中位 ' + _e3uTdMoney(rB.band.mid) + '、上限 ' + _e3uTdMoney(rB.band.max) + '。' : '没办成。');
+      } else if (act === 'adoptBands') {
         var r0 = mut.adoptBands();
         done(r0, r0 && r0.ok ? '✔ 带宽定下了，' + r0.analysis.totals.below + ' 人月薪低于下限。' : '没办成。');
       } else if (act === 'adjustSuggested' || act === 'adjustMin') {
@@ -58771,17 +59157,49 @@ function acqFinishClosing(st, deal, t, outcome) {
   } catch (e) {}
   acqEmit('closed', { dealId: deal.id, outcome: outcome });
 }
+/* v2.51 重大事项先过董事会：收购交割前只读核对
+ * governanceMajorGate('acquire', 成交价)，交割成功后销账。
+ * 没立董事会时一律放行、零变化；治理域未拼入同样放行。 */
+function _acqMajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('acquire', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '收购是重大事项，须先上董事会表决通过才能交割：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _acqConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('acquire', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('acquire', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function acqChooseIntegMode(dealId, mode, opts) {
   var deal = acqDealById(dealId);
   if (!deal) return { ok: false, reason: '没有这笔交易' };
-  acqPollLegalDD(deal);
   if (deal.stage !== '已签约' && deal.stage !== '待并店') return { ok: false, reason: '签约交割后才能定并店方式' };
   var t = acqDealTarget(deal);
   if (!t) return { ok: false, reason: '标的已经不在市场上了' };
+  /* 重大事项（v2.51）：立了董事会，收购须先表决通过才能交割；
+   * 拦在法务推进与一切动钱并店之前，零副作用。议案金额按成交价。 */
+  var _acqAmtYuan = Math.round((deal.priceC || 0) / 100);
+  var _acqGate = _acqMajorGate(_acqAmtYuan);
+  if (_acqGate) return _acqGate;
+  acqPollLegalDD(deal);
   if (!acqIsBrandDeal(deal)) {
-    if (mode === 'keep') return acqCloseKeep(deal, t); // v2.24：留牌进多品牌矩阵（acceptHandover）
-    if (mode === 'close') return acqCloseClose(deal, t, opts || {});
-    return acqCloseRebrand(deal, t);
+    var r0 = mode === 'keep' ? acqCloseKeep(deal, t) // v2.24：留牌进多品牌矩阵（acceptHandover）
+      : mode === 'close' ? acqCloseClose(deal, t, opts || {})
+      : acqCloseRebrand(deal, t);
+    if (r0 && r0.ok) _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账，失败议案留着
+    return r0;
   }
   /* 品牌整体交割（v2.27）：先预检交割款+整合成本（+换牌装修），
    * 钱不够一分不动；再复用单店并店逻辑批量并入，最后对手品牌
@@ -58797,6 +59215,7 @@ function acqChooseIntegMode(dealId, mode, opts) {
     : mode === 'close' ? acqCloseClose(deal, t, opts || {})
     : acqCloseRebrand(deal, t);
   if (!r.ok) return r;
+  _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账
   var st = acqState();
   var holding = null;
   st.holdings.forEach(function (h) { if (h.dealId === deal.id) holding = h; });
@@ -64600,6 +65019,33 @@ function capRequestChannel(kind, amountC, note) {
   st.pendingChannels.push(rec);
   return rec;
 }
+/* v2.51 重大事项先过董事会：分红 / 股权变动执行前只读核对
+ * governanceMajorGate，执行成功后 consumeMajor 销账（一事一议）。
+ * 没立董事会时 gate 一律放行、零变化；治理域未拼入同样放行
+ * （守卫降级不报错）。拦下时返回游戏世界说法，调用方须在动钱、
+ * 改持股之前拦，零副作用。 */
+function _capMajorGate(kind, amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate(kind, Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _capConsumeMajor(kind, amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor(kind, Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor(kind, Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function capTransfer(kind, amountC, opts) {
   opts = opts || {};
   var st = capState();
@@ -64622,6 +65068,9 @@ function _capExecDividend(st, totalC, opts) {
   if (totalC > profitC) return { ok: false, reason: '分红超过了可分配利润' };
   var yuan = Math.floor(totalC / 100);
   if (yuan <= 0 || capCompanyCashYuan() < yuan) return { ok: false, reason: '公司现金不足' };
+  /* 重大事项（v2.51）：立了董事会，分红须先表决通过；拦下时一分不动。 */
+  var _divGate = _capMajorGate('dividend', yuan);
+  if (_divGate) return _divGate;
   if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
@@ -64675,6 +65124,7 @@ function _capExecDividend(st, totalC, opts) {
       opts.channelId || 'dividend');
   }
   if (rec) rec.status = '已执行';
+  _capConsumeMajor('dividend', yuan); // 董事会通过记录一事一议销账（没立董事会时无事发生）
   capEmit('channel');
   try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）' + (familyGrossC > 0 ? '；家族按 ' + familyPct + '% 持股单独到账 ¥' + Math.round(familyNetC / 100).toLocaleString() + (familyToTrust ? '，进了家族信托' : '，进了家族账户') : ''), yuan); } catch (e) {}
   return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC,
@@ -64709,6 +65159,10 @@ function _capExecInject(st, amountC, opts) {
   if (f.bankC < amountC) return { ok: false, reason: '个人账户余额不足' };
   var yuan = Math.floor(amountC / 100);
   if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  /* 重大事项（v2.51）：注资会改持股，立了董事会须先表决通过；
+   * 拦下时个人账户与持股一分不动。 */
+  var _injGate = _capMajorGate('equity', yuan);
+  if (_injGate) return _injGate;
   var paidC = yuan * 100;
   var eq = st.equityStruct;
   var founderCapitalC = Math.round(eq.regCapitalC * eq.founderPct / 100);
@@ -64728,6 +65182,7 @@ function _capExecInject(st, amountC, opts) {
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
+  _capConsumeMajor('equity', yuan);
   capEmit('channel');
   return { ok: true, paidC: paidC, founderPct: eq.founderPct };
 }
@@ -66294,6 +66749,12 @@ function capEsopSetupPool(addPct) {
   var poolAfter = poolNow * scale + addPct;
   if (poolAfter > CAP_PREP_PARAMS.esop.poolCapPct)
     return { ok: false, reason: '期权池总共不能超过 ' + CAP_PREP_PARAMS.esop.poolCapPct + '%，眼下已占 ' + poolNow.toFixed(2) + '%' };
+  /* 重大事项（v2.51）：设立/扩充期权池会稀释全体原股东，立了
+   * 董事会须先表决通过；议案金额按注册资本的相应份额计，拦下时
+   * 不扣手续、持股一分不动。 */
+  var _poolAmtYuan = Math.round(((eq.regCapitalC || 0) / 100) * addPct / 100);
+  var _poolGate = _capMajorGate('equity', _poolAmtYuan);
+  if (_poolGate) return _poolGate;
   var first = !prep.esop.poolSetupDay;
   var cost = first ? CAP_PREP_PARAMS.esop.setupCostYuan : CAP_PREP_PARAMS.esop.expandCostYuan;
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
@@ -66309,6 +66770,7 @@ function capEsopSetupPool(addPct) {
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });
   capNews(st, '行无疆为上市后做准备，' + (first ? '设立' : '扩充') + '股权激励期权池至 ' + eq.optionPoolPct + '%，原股东等比稀释');
+  _capConsumeMajor('equity', _poolAmtYuan);
   capEmit('listing-prep');
   return { ok: true, poolPct: eq.optionPoolPct, founderBefore: founderBefore, founderPct: eq.founderPct,
     familyBefore: familyBefore, familyPct: eq.familyPct, costYuan: cost, breakdown: capEsopOverview().breakdown };
@@ -67444,6 +67906,30 @@ function _fdrCompanyValuation() {
   var cash = Math.max(0, _fdrCompanyCashYuan());
   return { valuationYuan: cash, note: '公司还没利润，按账上现金估' };
 }
+/* v2.51 重大事项先过董事会：股权变动执行前只读核对、成功后销账。
+ * 没立董事会一律放行零变化；治理域未拼入同样放行。 */
+function _fdrMajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('equity', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _fdrConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('equity', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('equity', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function fdrSellEquity(pct) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要卖多少个百分点，先写清楚' };
@@ -67460,6 +67946,10 @@ function fdrSellEquity(pct) {
   var cap = null;
   try { if (typeof capState === 'function') cap = capState(); } catch (e) {}
   if (!cap || !cap.equityStruct) return { ok: false, reason: '股权登记还没准备好，稍后再试' };
+  /* 重大事项（v2.51）：立了董事会，卖股权须先表决通过（议案金额
+   * 按成交价）；拦下时持股与个人账户一分不动。 */
+  var _sellGate = _fdrMajorGate(grossYuan);
+  if (_sellGate) return _sellGate;
   var st = fdrState(true);
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
   cap.equityStruct.investorPct = Math.round(((cap.equityStruct.investorPct || 0) + pct) * 100) / 100;
@@ -67469,6 +67959,7 @@ function fdrSellEquity(pct) {
   _fdrTax(st, today, taxC, 'equity');
   _fdrLedger(st, today, 'equity', netC, '卖出 ' + pct + ' 个百分点股权给早期投资人，公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '（' + val.note + '），成交 ' + _fdrMoneyTxt(grossYuan) + '，代扣个税 ' + _fdrMoneyTxt(_fdrY(taxC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人卖出 ' + pct + ' 个百分点股权', '公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '，成交 ' + _fdrMoneyTxt(grossYuan) + '，持股还剩 ' + cap.equityStruct.founderPct + '%', grossYuan); } catch (e) {}
+  _fdrConsumeMajor(grossYuan);
   _fdrEmit();
   return { ok: true, pct: pct, valuationYuan: val.valuationYuan, valuationNote: val.note, grossYuan: grossYuan, taxYuan: _fdrY(taxC), netYuan: _fdrY(netC), founderPct: cap.equityStruct.founderPct, investorPct: cap.equityStruct.investorPct, note: '股权卖出 ' + pct + ' 个百分点，到账 ' + _fdrMoneyTxt(_fdrY(netC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%' };
 }
@@ -69405,6 +69896,32 @@ function fdr2TrustWithdraw(amountYuan) {
   if (!peek.legacy.trust) return { ok: false, reason: '还没设立家族信托' };
   return { ok: false, reason: '信托里的钱受保护，不能随意取回——每年会按余额 4% 分给家人，这正是它护得住家人的原因' };
 }
+/* v2.51 重大事项先过董事会：股权转到家族名下也是股权变动，执行前
+ * 只读核对、成功后销账。没立董事会一律放行零变化；治理域未拼入
+ * 同样放行。议案金额按公司估值的相应份额计，估不出价时按 0 计
+ * （有已通过的股权变动议案即可）。 */
+function _fdr2MajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('equity', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _fdr2ConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('equity', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('equity', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function fdr2TransferFamilyEquity(pct) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要转多少个百分点到家族名下，先写清楚' };
@@ -69417,6 +69934,15 @@ function fdr2TransferFamilyEquity(pct) {
   var cap = null;
   try { if (typeof capState === 'function') cap = capState(); } catch (e) {}
   if (!cap || !cap.equityStruct) return { ok: false, reason: '股权登记还没准备好，稍后再试' };
+  var _famAmtYuan = 0;
+  try {
+    if (typeof _fdrCompanyValuation === 'function') {
+      var _fv = _fdrCompanyValuation();
+      if (_fv && _fv.valuationYuan > 0) _famAmtYuan = Math.round(_fv.valuationYuan * pct / 100);
+    }
+  } catch (e) {}
+  var _famGate = _fdr2MajorGate(_famAmtYuan);
+  if (_famGate) return _famGate;
   var today = _fdrDay();
   var v = _fdr2Ensure();
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
@@ -69426,6 +69952,7 @@ function fdr2TransferFamilyEquity(pct) {
   v.legacy.familyEquityPct = cap.equityStruct.familyPct;
   _fdrLedger(v.st, today, 'legacy', 0, '把 ' + pct + ' 个百分点股权转到家族成员名下：你还剩 ' + cap.equityStruct.founderPct + '%、家族持有 ' + cap.equityStruct.familyPct + '%，合计 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%，控股还稳稳在自家人手里。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人转 ' + pct + ' 个百分点股权到家族名下', '创始人 ' + cap.equityStruct.founderPct + '% + 家族 ' + cap.equityStruct.familyPct + '%，合计守住控股', 0); } catch (e) {}
+  _fdr2ConsumeMajor(_famAmtYuan);
   _fdrEmit();
   return { ok: true, pct: pct, founderPct: cap.equityStruct.founderPct, familyPct: cap.equityStruct.familyPct, combinedPct: Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100, note: pct + ' 个百分点股权转到家族名下了，你和家族合计还握着 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%' };
 }
@@ -74436,7 +74963,13 @@ function finBudgetHTML() {
         '<input type="number" min="0" value="' + a.safety + '" data-fb-safety="' + a.id + '" style="width:96px" title="安全垫（元）"></div>';
     }).join('') +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" data-fb-collect="1">归集闲置资金到基本户' + (ov.collectable > 0 ? '（' + _valMoneyC(ov.collectable * 100) + '）' : '') + '</button>' +
-    '<button class="actBtn blue" data-fb-safety-save="1">保存各户安全垫</button></div>';
+    '<button class="actBtn blue" data-fb-safety-save="1">保存各户安全垫</button></div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
+    '<span style="font-size:12.5px;color:var(--mut);font-weight:700">基本户下拨到</span>' +
+    '<select id="fbAllocAcct">' + ov.accounts.filter(function (a) { return a.id !== 'main'; }).map(function (a) { return '<option value="' + a.id + '">' + _valEsc(a.name) + '</option>'; }).join('') + '</select>' +
+    '<input id="fbAllocAmt" type="number" min="0" step="10000" placeholder="金额（元）" style="width:130px">' +
+    '<button class="actBtn" data-fb-allocate="1">下拨</button>' +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">专户要付大额支出时先下拨过去，基本户的安全垫不能动。</span></div>';
   var q90 = finWealthQuote(null, 90);
   h += '<h4 style="margin-top:14px">闲钱理财</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + (q90.bankName ? _valEsc(q90.bankName) + ' · ' : '') + _valEsc(q90.source) + '，90 天年化约 ' + _valPctBp(q90.rateBp) + '。提前赎回按活期计息，再扣本金 0.30%。</div>' +
@@ -74465,6 +74998,7 @@ function _finbBind(root, rerender) {
     root.querySelectorAll('[data-fb-roll]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finBudgetRolling(); rerender(); msg(r.ok ? '已按完成率修正剩余月份预计。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-collect]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finPoolCollect(); rerender(); msg(r.moved > 0 ? '已归集 ' + _valMoneyC(r.moved * 100) + ' 到基本户，各户安全垫都留足了。' : '各户都没有超过安全垫的闲钱。', true); }); });
     root.querySelectorAll('[data-fb-safety-save]').forEach(function (btn) { btn.addEventListener('click', function () { root.querySelectorAll('[data-fb-safety]').forEach(function (inp) { finPoolSetSafety(inp.dataset.fbSafety, +inp.value); }); rerender(); msg('各户安全垫已保存。', true); }); });
+    root.querySelectorAll('[data-fb-allocate]').forEach(function (btn) { btn.addEventListener('click', function () { var sel = root.querySelector('#fbAllocAcct'), amt = root.querySelector('#fbAllocAmt'); var r = finPoolAllocate(sel ? sel.value : '', amt ? +amt.value : 0); rerender(); msg(r.ok ? '已下拨 ' + _valMoneyC((amt ? +amt.value : 0) * 100) + ' 到' + r.account.name + '，基本户还剩 ' + _valMoneyC(r.mainBalance * 100) + '。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-buy]').forEach(function (btn) { btn.addEventListener('click', function () { var amt = root.querySelector('#fbWealthAmt'), term = root.querySelector('#fbWealthTerm'); var r = finWealthBuy(amt ? +amt.value : 0, term ? +term.value : 90); rerender(); msg(r.ok ? '已买入，到期本息自动入基本户，预计利息 ' + _valMoneyC(r.expectedInterest * 100) + '。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-redeem]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finWealthRedeem(btn.dataset.fbRedeem); rerender(); msg(r.ok ? '已赎回，' + _valMoneyC(r.total * 100) + ' 入基本户。' : r.reason, r.ok); }); });
     _finDeepBind(root, rerender);
@@ -76062,6 +76596,9 @@ function _valDataHash(ps) {
      * 预测与备考折旧都读它们），必须进哈希——否则改一笔已审调整或一家
      * 店的面积/开业时间，复算哈希不变、差异查不出来（稿 §11.3）。 */
     adj: st.adjustments.map(function (a) { return [a.id, a.period, a.status, a.adjAmtC, a.direction]; }),
+    /* 公司治理倍率是估值的实际输入（v2.51），进哈希：治理变了复算
+     * 哈希跟着变，差异查得出来；没立起来恒 1。 */
+    govMult: (typeof valGovernanceEffect === 'function') ? valGovernanceEffect().valuationMult : 1,
     storesList: [],
     comps: [],
   };
@@ -76071,6 +76608,27 @@ function _valDataHash(ps) {
   } catch (e) {}
   try { parts.comps = valCompAdapter(ps).map(function (c) { return [c.name, c.revC, c.ebitdaC, c.evC]; }); } catch (e) {}
   return _valHash(JSON.stringify(parts));
+}
+/* v2.51 公司治理进估值：只读 governanceFinanceEffect() 的
+ * valuationMult 一截（出口已封顶 0.99~1.03），在区间合成后对
+ * 企业价值低/中/高三档各乘一次，再按合成中枢重跑股权桥；收益法
+ * 与市场法的原始结果不改、报告里明示治理那一截。利率基点那截
+ * 归银行报价，不在这里重复。没立董事会/监事会或治理域未拼入时
+ * 倍率恒 1，估值数字与旧版逐位一致。 */
+function valGovernanceEffect() {
+  var out = { started: false, score: 0, valuationMult: 1, note: '' };
+  try {
+    if (typeof governanceFinanceEffect === 'function') {
+      var r = governanceFinanceEffect() || {};
+      if (r.started && typeof r.valuationMult === 'number' && isFinite(r.valuationMult)) {
+        out.started = true;
+        out.valuationMult = Math.round(Math.max(0.99, Math.min(1.03, r.valuationMult)) * 10000) / 10000;
+        if (typeof r.score === 'number' && isFinite(r.score)) out.score = r.score;
+        if (r.text) out.note = r.text;
+      }
+    }
+  } catch (e) {}
+  return out;
 }
 function valRunValuation(opts) {
   opts = opts || {};
@@ -76152,6 +76710,21 @@ function valRunValuation(opts) {
       bridge = valBridge(synth.midC, bs);
     }
   }
+  /* 公司治理那一截（v2.51）：合成区间三档各乘一次倍率，股权桥按
+   * 乘完的中枢重跑（现金只加一次、债务只扣一次的桥口径不变）；
+   * 倍率为 1 时整段跳过，数字与旧版逐位一致。 */
+  var govEff = valGovernanceEffect();
+  if (govEff.valuationMult !== 1 && synth.midC != null) {
+    var _gm = govEff.valuationMult;
+    synth.lowC = Math.round(synth.lowC * _gm);
+    synth.midC = Math.round(synth.midC * _gm);
+    synth.highC = Math.round(synth.highC * _gm);
+    if (synth.compLowC != null) synth.compLowC = Math.round(synth.compLowC * _gm);
+    if (synth.compMidC != null) synth.compMidC = Math.round(synth.compMidC * _gm);
+    if (synth.compHighC != null) synth.compHighC = Math.round(synth.compHighC * _gm);
+    synth.governanceMult = _gm;
+    bridge = valBridge(synth.midC, bs);
+  }
   var negEbitda = ebitdaAnnC <= 0;
   /* 资产基础法补充提示（稿 §13 负净资产场景）：按备考净资产给一个账面
    * 口径的股权价值提示——净资产为负时提示不高于零。它只是补充提示，
@@ -76174,6 +76747,7 @@ function valRunValuation(opts) {
     bs: bs, openingNote: opening ? opening.splitNote : '', rollCheck: roll,
     wacc: wacc, scenarios: scenResults, dcfBase: baseDcf,
     comps: comps, compTx: compTx, bridge: bridge, synth: synth, sens: sens,
+    governance: govEff,
     ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda, assetBase: assetBase,
     adjustments: norm.adjustments, adjNetC: norm.adjNetC, bookEbitdaC: norm.bookC,
     negativeNetAssets: bs.netAssetsC < 0,
@@ -76184,7 +76758,11 @@ function valRunValuation(opts) {
       '总部费用按当前薪酬水平逐年上浮 ' + _valPctBp(v.hqCostGrowthBp),
       '所得税：盈利未超过小微认定上限时按 ' + _valPctBp(v.citSmallMicroBp) + '，超过后按 ' + _valPctBp(v.citStandardBp),
       wacc.rfTransition ? '无风险利率暂按 ' + _valPctBp(wacc.rfBp) + ' 计，银行牌价明确后按银行的价更新' : '无风险利率按银行利率锚计 ' + _valPctBp(wacc.rfBp),
-    ],
+    ].concat(govEff.valuationMult !== 1 ? [
+      govEff.valuationMult > 1
+        ? '公司治理齐整，投资人愿意为这份放心多付一点：企业价值按 ' + govEff.valuationMult + ' 倍计'
+        : '公司治理还没齐整，投资人心里没底：企业价值按 ' + govEff.valuationMult + ' 倍计',
+    ] : []),
     integrity: valIntegrityRows(bs, base, histStats),
     limitations: valLimitations(bs, base, histStats, comps, compTx),
     trigger: opts.trigger || '手动',
@@ -93404,6 +93982,46 @@ function storeMgrChange(storeId, empId, opts) {
 }
 
 /* ================= 客流口径 + 日推进 ================= */
+/* v2.51 年度大会与公司做好事进经营结算（单一换算处，封顶防双计）：
+ * 只读 annualEffect() / csrStoreEffect(storeId) 两个既有出口，模块
+ * 不在场或没开启时恒为中性（来客 ×1、口碑 +0 分），开局零变化。
+ * 换算口径：大会士气每 1 分来客 +0.3%（-3~5 分 → -0.9%~+1.5%，
+ * 员工状态好、招呼客人更勤）；做好事的来客截 guestPct 照单全收
+ * （出口已封顶 +6%）；两截合并封顶 -2%~+7.5%，只乘一次——sim 侧
+ * 经 storeOpsTrafficFactor 乘入，顾客需求侧 custDemandBase 乘同一
+ * guestFactor，两条路径互斥不叠乘（同 digital 出餐来客先例）。
+ * 口碑截单独走口碑分：大会口碑分照单（-2~3 分）+ 做好事好感
+ * trustPct 每 1% 折 0.3 分（封顶 +3 分），合并封顶 -2~+5 分；
+ * sim 侧进 custRepFactor 的综合口碑、顾客选店侧进候选店口碑分，
+ * 两边同值互斥。来客截与口碑截是出口里两个不同维度，各算一次，
+ * 不把同一份好处在来客里再算一遍。 */
+function v251StoreEffectParts(storeId) {
+  var out = { guestFactor: 1, guestPct: 0, repDelta: 0,
+    annualMorale: 0, annualReputation: 0, csrTrustPct: 0, csrGuestPct: 0 };
+  var morale = 0, reputation = 0, trustPct = 0, guestPct = 0;
+  try {
+    if (typeof annualEffect === 'function') {
+      var ae = annualEffect() || {};
+      if (typeof ae.morale === 'number' && isFinite(ae.morale)) morale = _soClamp(ae.morale, -3, 5);
+      if (typeof ae.reputation === 'number' && isFinite(ae.reputation)) reputation = _soClamp(ae.reputation, -2, 3);
+    }
+  } catch (e) {}
+  try {
+    if (typeof csrStoreEffect === 'function') {
+      var ce = csrStoreEffect(storeId) || {};
+      if (typeof ce.trustPct === 'number' && isFinite(ce.trustPct)) trustPct = _soClamp(ce.trustPct, 0, 10);
+      if (typeof ce.guestPct === 'number' && isFinite(ce.guestPct)) guestPct = _soClamp(ce.guestPct, 0, 6);
+    }
+  } catch (e) {}
+  out.annualMorale = morale;
+  out.annualReputation = reputation;
+  out.csrTrustPct = trustPct;
+  out.csrGuestPct = guestPct;
+  out.guestPct = Math.round(_soClamp(guestPct + morale * 0.3, -2, 7.5) * 100) / 100;
+  out.guestFactor = Math.round((1 + out.guestPct / 100) * 10000) / 10000;
+  out.repDelta = Math.round(_soClamp(reputation + trustPct * 0.3, -2, 5) * 10) / 10;
+  return out;
+}
 /* 经营结算乘入的客流系数：装修中客人进不来（0）；店长交接期头几天
  * 生疏（×0.96）；装修完工后 30 天新店面招客（×1.06）；其余 1。
  * 交接与完工招客叠在一起时两个系数相乘。 */
@@ -93439,6 +94057,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _starF === 'number' && isFinite(_starF) && _starF > 0) f *= _starF;
     }
   } catch (e) {}
+  /* v2.51 大会士气 + 公司做好事的来客截：只乘这一次（换算与封顶见
+   * v251StoreEffectParts）；顾客需求基数乘同一系数、两路径互斥。
+   * 没开过大会、没做过这些事的店恒 1。 */
+  try { f *= v251StoreEffectParts(store.id).guestFactor; } catch (e) {}
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -99629,6 +100251,11 @@ function brandCenterHTML() {
   } else if (b.pausedAll) {
     h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:800;margin-top:8px">推广暂停着，还在期内的活动不招客。</div>' +
       '<div>' + _brandBtn('resume', '', '恢复推广', true) + '</div>';
+  } else {
+    /* 转机宣传：风波刚平息 14 天内趁势请媒体回访；没风波时点了会说明 */
+    h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:8px">' +
+      '风波刚平息的那阵子，趁势请媒体回访整改后的门店，客人回来得快些。</div>' +
+      '<div>' + _brandBtn('recovery', '', '趁势宣传转机，花' + abMoney(BRAND_PARAMS.recoveryCost) + '管 ' + BRAND_PARAMS.recoveryDays + ' 天') + '</div>';
   }
   /* 促销 */
   h += '<div style="font-size:13px;font-weight:900;margin-top:14px">促销活动</div>';
@@ -99675,7 +100302,9 @@ function brandCenterHTML() {
       abFmtDate(x.cycleStartDay + x.settleCycleDays) + ' 出' +
       (last ? '。上一张（第 ' + last.seq + ' 期）：' + last.orders + ' 单、分成 ' +
         abMoney(last.shareDue) + (last.shareOwed > 0 ? '，欠 ' + abMoney(last.shareOwed) : '，账清了') : '') +
-      '。</div>';
+      '。</div>' +
+      '<div>' + _brandBtn('collabStmt', x.id, '看这家的对账单') + '</div>' +
+      '<div id="brandStmt-' + abEsc(x.id) + '"></div>';
   });
   /* 代言 */
   h += '<div style="font-size:13px;font-weight:900;margin-top:14px">请人代言</div>';
@@ -99819,6 +100448,31 @@ function brandBindCenter(el, rerender) {
         var tier = BRAND_PARAMS.dampenTiers[arg] || BRAND_PARAMS.dampenTiers.brief;
         if (!confirmDo(tier.name + '，花 ' + abMoney(tier.cost) + ' 现在付清？')) return;
         r = brandCrisisDampen(null, arg);
+      } else if (act === 'recovery') {
+        if (!confirmDo('趁势宣传转机，花 ' + abMoney(BRAND_PARAMS.recoveryCost) + ' 现在付清，请媒体回访整改后的门店 ' + BRAND_PARAMS.recoveryDays + ' 天？')) return;
+        r = brandRecoveryBoost();
+      } else if (act === 'collabStmt') {
+        var stmt = brandCollabStatement(arg);
+        var box = el.querySelector('#brandStmt-' + arg);
+        if (!stmt.ok) { say(stmt.reason, true); return; }
+        if (box) {
+          box.innerHTML = '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:4px">' +
+            '和「' + abEsc(stmt.name) + '」的账：联名套餐一共卖了 ' + stmt.totals.orders + ' 单、' +
+            abMoney(stmt.totals.collabSales) + '，分成应付 ' + abMoney(stmt.totals.shareDue) +
+            '，已付 ' + abMoney(stmt.sharePaidCash) +
+            (stmt.shareOwedCash ? '，还欠 ' + abMoney(stmt.shareOwedCash) : '，不欠') +
+            '。这一期（' + abFmtDate(stmt.currentCycle.fromDay) + ' 到 ' + abFmtDate(stmt.currentCycle.toDay) +
+            '）已卖 ' + stmt.currentCycle.orders + ' 单，下一张对账单 ' +
+            abFmtDate(stmt.currentCycle.nextStatementDay) + ' 出。' +
+            (stmt.statements.length
+              ? '已出的对账单：' + stmt.statements.map(function (s) {
+                  return '第 ' + s.seq + ' 期 ' + s.orders + ' 单、分成 ' + abMoney(s.shareDue) +
+                    (s.shareOwed > 0 ? '（欠 ' + abMoney(s.shareOwed) + '）' : '（账清了）');
+                }).join('；') + '。'
+              : '还没到出第一张对账单的日子。') +
+            abEsc(stmt.reconcile.note) + '</div>';
+        }
+        return;
       }
       if (r && r.ok) refresh('办妥了，账记在下面。');
       else if (r) say(r.reason || '没能办成。', true);

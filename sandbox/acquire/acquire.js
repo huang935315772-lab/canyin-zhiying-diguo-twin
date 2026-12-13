@@ -1999,17 +1999,49 @@ function acqFinishClosing(st, deal, t, outcome) {
   } catch (e) {}
   acqEmit('closed', { dealId: deal.id, outcome: outcome });
 }
+/* v2.51 重大事项先过董事会：收购交割前只读核对
+ * governanceMajorGate('acquire', 成交价)，交割成功后销账。
+ * 没立董事会时一律放行、零变化；治理域未拼入同样放行。 */
+function _acqMajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('acquire', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '收购是重大事项，须先上董事会表决通过才能交割：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _acqConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('acquire', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('acquire', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function acqChooseIntegMode(dealId, mode, opts) {
   var deal = acqDealById(dealId);
   if (!deal) return { ok: false, reason: '没有这笔交易' };
-  acqPollLegalDD(deal);
   if (deal.stage !== '已签约' && deal.stage !== '待并店') return { ok: false, reason: '签约交割后才能定并店方式' };
   var t = acqDealTarget(deal);
   if (!t) return { ok: false, reason: '标的已经不在市场上了' };
+  /* 重大事项（v2.51）：立了董事会，收购须先表决通过才能交割；
+   * 拦在法务推进与一切动钱并店之前，零副作用。议案金额按成交价。 */
+  var _acqAmtYuan = Math.round((deal.priceC || 0) / 100);
+  var _acqGate = _acqMajorGate(_acqAmtYuan);
+  if (_acqGate) return _acqGate;
+  acqPollLegalDD(deal);
   if (!acqIsBrandDeal(deal)) {
-    if (mode === 'keep') return acqCloseKeep(deal, t); // v2.24：留牌进多品牌矩阵（acceptHandover）
-    if (mode === 'close') return acqCloseClose(deal, t, opts || {});
-    return acqCloseRebrand(deal, t);
+    var r0 = mode === 'keep' ? acqCloseKeep(deal, t) // v2.24：留牌进多品牌矩阵（acceptHandover）
+      : mode === 'close' ? acqCloseClose(deal, t, opts || {})
+      : acqCloseRebrand(deal, t);
+    if (r0 && r0.ok) _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账，失败议案留着
+    return r0;
   }
   /* 品牌整体交割（v2.27）：先预检交割款+整合成本（+换牌装修），
    * 钱不够一分不动；再复用单店并店逻辑批量并入，最后对手品牌
@@ -2025,6 +2057,7 @@ function acqChooseIntegMode(dealId, mode, opts) {
     : mode === 'close' ? acqCloseClose(deal, t, opts || {})
     : acqCloseRebrand(deal, t);
   if (!r.ok) return r;
+  _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账
   var st = acqState();
   var holding = null;
   st.holdings.forEach(function (h) { if (h.dealId === deal.id) holding = h; });

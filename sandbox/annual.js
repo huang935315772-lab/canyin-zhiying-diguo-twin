@@ -651,7 +651,7 @@ function annualHTML() {
       (cand.awards.length
         ? '眼下够格受表彰的：' + cand.awards.map(function (x) { return _anEsc(x.text); }).join('；') +
           '。奖金共 ' + _anMoney(cand.totalBonus) + '，召开时发放。'
-        : '眼下还没有够格的表彰人选，绩效与门店经营记录暂缺。') + '</div>';
+        : '眼下还挑不出够格受表彰的人，店长们的成绩和各店的经营记录还不够齐；先把会开起来，表彰等明年再说。') + '</div>';
     h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
       '<button class="actBtn blue" style="min-height:44px" data-an-act="hold">召开大会并颁奖</button>' +
       '<button class="actBtn" style="min-height:44px" data-an-act="hold-noawards">只开会不颁奖</button>' +
@@ -660,15 +660,15 @@ function annualHTML() {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       ov.year + ' 年的大会已经开过了，明年再办。</div>';
   } else {
-    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + ov.scales.map(function (s) {
-      return '<button class="actBtn" style="min-height:44px" data-an-act="prepare:' + s.id + '">' +
+    var scaleBtns = '', scaleRows = '';
+    ov.scales.forEach(function (s) {
+      scaleBtns += '<button class="actBtn" style="min-height:44px" data-an-act="prepare:' + s.id + '">' +
         '筹备' + _anEsc(s.label) + '大会 ' + _anMoney(s.budget) + ' · 筹备 ' + s.prepDays + ' 天</button>';
-    }).join('') + '</div>' +
-      ov.scales.map(function (s) {
-        return '<div class="kvR"><span><b>' + _anEsc(s.label) + '</b> <small style="color:var(--mut)">' +
-          _anEsc(s.desc) + '表彰最多 ' + s.maxAwards + ' 个，每人奖金 ' + _anMoney(s.bonusEach) +
-          '，晚会另花 ' + _anMoney(s.partyCost) + '。</small></span></div>';
-      }).join('');
+      scaleRows += '<div class="kvR"><span><b>' + _anEsc(s.label) + '</b> <small style="color:var(--mut)">' +
+        _anEsc(s.desc) + '表彰最多 ' + s.maxAwards + ' 个，每人奖金 ' + _anMoney(s.bonusEach) +
+        '，晚会另花 ' + _anMoney(s.partyCost) + '。</small></span></div>';
+    });
+    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + scaleBtns + '</div>' + scaleRows;
   }
   /* 上一场大会：纪要、定目标、办晚会 */
   var last = ov.lastMeeting;
@@ -698,23 +698,40 @@ function annualHTML() {
         '请大家吃一顿、热闹一场，士气能旺一阵子。大会后 ' + AN_PARTY_WINDOW + ' 天内办才应景。</div></div>';
     }
   }
-  /* 目标与复盘 */
+  /* 目标与复盘：最近定下的 3 个摆在明处，往年的收起来点开看 */
   if (ov.goals.length) {
-    h += '<h4 style="margin-top:16px">定下的目标</h4>' + ov.goals.map(function (g) {
+    var goalRow = function (g) {
       return '<div class="kvR"><span>' + g.forYear + ' 年：' +
         (g.revenueTarget != null ? '营收 ' + _anMoney(g.revenueTarget) : '') +
         (g.revenueTarget != null && g.storeTarget != null ? '，' : '') +
         (g.storeTarget != null ? '门店达到 ' + g.storeTarget + ' 家' : '') +
         (g.reviewedDay ? '。' + _anEsc(g.text || ('复盘结论：' + g.verdict))
                         : '。还没到复盘的时候，' + g.forYear + ' 年过完再看。') + '</span></div>';
-    }).join('');
+    };
+    var recentGoals = ov.goals.slice(-3);
+    var olderGoals = ov.goals.slice(0, Math.max(0, ov.goals.length - 3));
+    h += '<h4 style="margin-top:16px">定下的目标</h4>' + recentGoals.map(goalRow).join('');
+    if (olderGoals.length) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '往年定下的目标（' + olderGoals.length + ' 个，点开看，再点收起）</summary>' +
+        olderGoals.map(goalRow).join('') + '</details>';
+    }
+  } else if (last && !ov.goalAvailable) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+      '还没当众定过明年的目标。下一场大会开完，趁大家都在，把营收和门店数当众说定，明年才好对着看。</div>';
   }
   /* 往年纪要 */
   if (ov.archive.length) {
-    h += '<h4 style="margin-top:16px">大会留下的记录</h4>' + ov.archive.slice(0, 6).map(function (e) {
+    var archiveRow = function (e) {
       return '<div class="kvR"><span><b>' + _anEsc(e.title) + '</b> <small style="color:var(--mut)">' +
         _anEsc(e.date || '') + '</small><br>' + _anEsc(e.detail || '') + '</span></div>';
-    }).join('');
+    };
+    h += '<h4 style="margin-top:16px">大会留下的记录</h4>' + ov.archive.slice(0, 6).map(archiveRow).join('');
+    if (ov.archive.length > 6) {
+      h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+        '更早的大会记录（' + (ov.archive.length - 6) + ' 条，点开看，再点收起）</summary>' +
+        ov.archive.slice(6).map(archiveRow).join('') + '</details>';
+    }
   } else if (!last) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
       '还没有开过年度大会。挑个规模筹备起来，今年的账、今年的功臣，都摆到台面上讲。</div>';

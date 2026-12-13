@@ -401,22 +401,39 @@ function custFounderBrandDelta() {
 /* 因果出口（稿 §5.1）：单店需求参考值，纯函数——不写状态、不触发懒种子。
  * customers 未种子时按初值公式现算，数值与种子后一致；SIM 侧乘入由拼接方完成。
  * v2.42：综合口碑先加上创始人名声那一截（±2 分），再走原公式与原钳制。 */
+/* v2.51 大会口碑 + 公司做好事的好感进综合口碑分（只加这一次）：
+ * 换算与合并封顶在 storeops 的 v251StoreEffectParts（-2~+5 分）；
+ * 顾客选店侧候选店口碑分加同一数值，两条路径互斥不叠加。来客截
+ * 另走客流系数，这里不重复计。storeops 未拼入或没开启时恒 0。 */
+function custV251RepDelta(store) {
+  try {
+    if (store && typeof v251StoreEffectParts === 'function') {
+      var d = v251StoreEffectParts(store.id).repDelta;
+      if (typeof d === 'number' && isFinite(d)) return Math.max(-2, Math.min(5, d));
+    }
+  } catch (e) {}
+  return 0;
+}
 function custRepFactor(store) {
   if (!store) return 1;
-  var w = custWeightedRep(store, _custPeek()) + custFounderBrandDelta();
+  var w = custWeightedRep(store, _custPeek()) + custFounderBrandDelta() + custV251RepDelta(store);
   return _custClamp(CUST_FACTOR_BASE + w * CUST_FACTOR_SLOPE, CUST_FACTOR_MIN, CUST_FACTOR_MAX);
 }
 /* 口碑来历说明（界面/测试共用，只读）：店里客人给的分、老板名声那一截各多少。 */
 function custRepFactorParts(store) {
-  if (!store) return { weightedRep: null, founderDelta: 0, factor: 1, note: '' };
+  if (!store) return { weightedRep: null, founderDelta: 0, v251Delta: 0, factor: 1, note: '' };
   var w = custWeightedRep(store, _custPeek());
   var d = custFounderBrandDelta();
+  var vd = custV251RepDelta(store);
   var note = d > 0
     ? '老板在外面的名声好，客人心里把这家店约莫抬高了 ' + d + ' 分。'
     : (d < 0 ? '老板在外面的名声受了影响，客人心里把这家店约莫压低了 ' + Math.abs(d) + ' 分。' : '');
+  if (vd > 0) note += '公司近来办大会、做的好事街坊都看在眼里，客人心里把这家店约莫抬高了 ' + vd + ' 分。';
+  else if (vd < 0) note += '大会上定的目标没达成，客人心里把这家店约莫压低了 ' + Math.abs(vd) + ' 分。';
   return {
     weightedRep: Math.round(w * 10) / 10,
     founderDelta: d,
+    v251Delta: vd,
     factor: custRepFactor(store),
     note: note,
   };

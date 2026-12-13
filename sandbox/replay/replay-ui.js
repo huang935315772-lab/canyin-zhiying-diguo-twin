@@ -365,6 +365,80 @@ function replayUIOpenEvents(day, storeId, cat) {
   return replayUIEventsHTML(d, REPLAYUI._view.storeId, REPLAYUI._view.cat);
 }
 
+/* ---- 点击接线（v2.51 补：此前按钮只渲染、无人接点击） ----
+ * 全页委托一次：财务页「翻看前几天」、门店卡「看看这家店前几天」、
+ * 日期列表、翻天、页签、分类、点开一条事都走这里。回看内容放进
+ * 右侧滑出的小窗，只看不改，关掉就回到刚才那页。 */
+function _replayUIShow(html) {
+  if (typeof document === 'undefined' || !document.body) return null;
+  var box = document.getElementById('replayBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'replayBox';
+    box.setAttribute('style', 'position:fixed;top:0;right:0;bottom:0;width:min(560px,94vw);z-index:9999;' +
+      'background:rgba(8,18,34,.97);border-left:1px solid rgba(245,200,107,.45);' +
+      'box-shadow:-18px 0 44px rgba(0,0,0,.5);overflow:auto;padding:16px 18px;color:#EAF2FB');
+    document.body.appendChild(box);
+  }
+  box.innerHTML =
+    '<div style="display:flex;align-items:center;margin-bottom:10px">' +
+    '<b style="color:#FFD98A;font-size:15px">回看前几天</b>' +
+    '<button class="actBtn blue" data-replay-close="1" style="margin-left:auto">关掉</button></div>' + html;
+  box.style.display = 'block';
+  return box;
+}
+function _replayUIHide() {
+  if (typeof document === 'undefined') return;
+  var box = document.getElementById('replayBox');
+  if (box) box.style.display = 'none';
+}
+function replayUIBind() {
+  if (typeof document === 'undefined' || !document.addEventListener) return false;
+  if (REPLAYUI._bound) return true;
+  REPLAYUI._bound = true;
+  document.addEventListener('click', function (ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.closest !== 'function') return;
+    var close = t.closest('[data-replay-close]');
+    if (close) { _replayUIHide(); return; }
+    var chain = t.closest('[data-replay-chain]');
+    if (chain) {
+      var seq = +chain.getAttribute('data-replay-chain');
+      var ch = (typeof REPLAY !== 'undefined' && REPLAY.chain) ? REPLAY.chain(seq) : null;
+      _replayUIShow(ch ? replayUIChainHTML(ch)
+        : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这件事的来龙去脉已经归档，看不到了。</div>');
+      return;
+    }
+    var open = t.closest('[data-replay-open]');
+    if (open) { _replayUIShow(replayUIDayListHTML()); return; }
+    var tab = t.closest('[data-replay-tab]');
+    if (tab) {
+      var tDay = +tab.getAttribute('data-replay-day');
+      var tStore = tab.getAttribute('data-replay-store');
+      if (tStore != null && tStore !== '' && !isNaN(+tStore)) tStore = +tStore;
+      _replayUIShow(tab.getAttribute('data-replay-tab') === 'events'
+        ? replayUIOpenEvents(tDay, tStore)
+        : replayUIOpenDay(tDay, tStore));
+      return;
+    }
+    var cat = t.closest('[data-replay-cat]');
+    if (cat) {
+      var cStore = cat.getAttribute('data-replay-store');
+      if (cStore != null && cStore !== '' && !isNaN(+cStore)) cStore = +cStore;
+      _replayUIShow(replayUIOpenEvents(+cat.getAttribute('data-replay-day'),
+        cStore, cat.getAttribute('data-replay-cat')));
+      return;
+    }
+    var dayEl = t.closest('[data-replay-day]');
+    if (dayEl && !dayEl.disabled) {
+      var dStore = dayEl.getAttribute('data-replay-store');
+      if (dStore != null && dStore !== '' && !isNaN(+dStore)) dStore = +dStore;
+      _replayUIShow(replayUIOpenDay(+dayEl.getAttribute('data-replay-day'), dStore));
+    }
+  });
+  return true;
+}
+
 /* ---- 对外对象 ---- */
 var REPLAYUI = {
   openDay: replayUIOpenDay,
@@ -379,6 +453,9 @@ var REPLAYUI = {
   storeLinkHTML: replayUIStoreLinkHTML,
   dayLinkHTML: replayUIDayLinkHTML,
   storeDayLinkHTML: replayUIStoreDayLinkHTML,
+  bind: replayUIBind,
   _view: null,
+  _bound: false,
 };
+try { replayUIBind(); } catch (e) {}
 REPLAY_UI_READY = true;

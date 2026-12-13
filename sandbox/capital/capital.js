@@ -950,6 +950,33 @@ function capRequestChannel(kind, amountC, note) {
   st.pendingChannels.push(rec);
   return rec;
 }
+/* v2.51 重大事项先过董事会：分红 / 股权变动执行前只读核对
+ * governanceMajorGate，执行成功后 consumeMajor 销账（一事一议）。
+ * 没立董事会时 gate 一律放行、零变化；治理域未拼入同样放行
+ * （守卫降级不报错）。拦下时返回游戏世界说法，调用方须在动钱、
+ * 改持股之前拦，零副作用。 */
+function _capMajorGate(kind, amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate(kind, Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _capConsumeMajor(kind, amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor(kind, Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor(kind, Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function capTransfer(kind, amountC, opts) {
   opts = opts || {};
   var st = capState();
@@ -972,6 +999,9 @@ function _capExecDividend(st, totalC, opts) {
   if (totalC > profitC) return { ok: false, reason: '分红超过了可分配利润' };
   var yuan = Math.floor(totalC / 100);
   if (yuan <= 0 || capCompanyCashYuan() < yuan) return { ok: false, reason: '公司现金不足' };
+  /* 重大事项（v2.51）：立了董事会，分红须先表决通过；拦下时一分不动。 */
+  var _divGate = _capMajorGate('dividend', yuan);
+  if (_divGate) return _divGate;
   if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
@@ -1025,6 +1055,7 @@ function _capExecDividend(st, totalC, opts) {
       opts.channelId || 'dividend');
   }
   if (rec) rec.status = '已执行';
+  _capConsumeMajor('dividend', yuan); // 董事会通过记录一事一议销账（没立董事会时无事发生）
   capEmit('channel');
   try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）' + (familyGrossC > 0 ? '；家族按 ' + familyPct + '% 持股单独到账 ¥' + Math.round(familyNetC / 100).toLocaleString() + (familyToTrust ? '，进了家族信托' : '，进了家族账户') : ''), yuan); } catch (e) {}
   return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC,
@@ -1059,6 +1090,10 @@ function _capExecInject(st, amountC, opts) {
   if (f.bankC < amountC) return { ok: false, reason: '个人账户余额不足' };
   var yuan = Math.floor(amountC / 100);
   if (yuan <= 0) return { ok: false, reason: '金额不对' };
+  /* 重大事项（v2.51）：注资会改持股，立了董事会须先表决通过；
+   * 拦下时个人账户与持股一分不动。 */
+  var _injGate = _capMajorGate('equity', yuan);
+  if (_injGate) return _injGate;
   var paidC = yuan * 100;
   var eq = st.equityStruct;
   var founderCapitalC = Math.round(eq.regCapitalC * eq.founderPct / 100);
@@ -1078,6 +1113,7 @@ function _capExecInject(st, amountC, opts) {
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
+  _capConsumeMajor('equity', yuan);
   capEmit('channel');
   return { ok: true, paidC: paidC, founderPct: eq.founderPct };
 }
@@ -2644,6 +2680,12 @@ function capEsopSetupPool(addPct) {
   var poolAfter = poolNow * scale + addPct;
   if (poolAfter > CAP_PREP_PARAMS.esop.poolCapPct)
     return { ok: false, reason: '期权池总共不能超过 ' + CAP_PREP_PARAMS.esop.poolCapPct + '%，眼下已占 ' + poolNow.toFixed(2) + '%' };
+  /* 重大事项（v2.51）：设立/扩充期权池会稀释全体原股东，立了
+   * 董事会须先表决通过；议案金额按注册资本的相应份额计，拦下时
+   * 不扣手续、持股一分不动。 */
+  var _poolAmtYuan = Math.round(((eq.regCapitalC || 0) / 100) * addPct / 100);
+  var _poolGate = _capMajorGate('equity', _poolAmtYuan);
+  if (_poolGate) return _poolGate;
   var first = !prep.esop.poolSetupDay;
   var cost = first ? CAP_PREP_PARAMS.esop.setupCostYuan : CAP_PREP_PARAMS.esop.expandCostYuan;
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
@@ -2659,6 +2701,7 @@ function capEsopSetupPool(addPct) {
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });
   capNews(st, '行无疆为上市后做准备，' + (first ? '设立' : '扩充') + '股权激励期权池至 ' + eq.optionPoolPct + '%，原股东等比稀释');
+  _capConsumeMajor('equity', _poolAmtYuan);
   capEmit('listing-prep');
   return { ok: true, poolPct: eq.optionPoolPct, founderBefore: founderBefore, founderPct: eq.founderPct,
     familyBefore: familyBefore, familyPct: eq.familyPct, costYuan: cost, breakdown: capEsopOverview().breakdown };

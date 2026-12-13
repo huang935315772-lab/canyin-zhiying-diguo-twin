@@ -841,6 +841,46 @@ function storeMgrChange(storeId, empId, opts) {
 }
 
 /* ================= 客流口径 + 日推进 ================= */
+/* v2.51 年度大会与公司做好事进经营结算（单一换算处，封顶防双计）：
+ * 只读 annualEffect() / csrStoreEffect(storeId) 两个既有出口，模块
+ * 不在场或没开启时恒为中性（来客 ×1、口碑 +0 分），开局零变化。
+ * 换算口径：大会士气每 1 分来客 +0.3%（-3~5 分 → -0.9%~+1.5%，
+ * 员工状态好、招呼客人更勤）；做好事的来客截 guestPct 照单全收
+ * （出口已封顶 +6%）；两截合并封顶 -2%~+7.5%，只乘一次——sim 侧
+ * 经 storeOpsTrafficFactor 乘入，顾客需求侧 custDemandBase 乘同一
+ * guestFactor，两条路径互斥不叠乘（同 digital 出餐来客先例）。
+ * 口碑截单独走口碑分：大会口碑分照单（-2~3 分）+ 做好事好感
+ * trustPct 每 1% 折 0.3 分（封顶 +3 分），合并封顶 -2~+5 分；
+ * sim 侧进 custRepFactor 的综合口碑、顾客选店侧进候选店口碑分，
+ * 两边同值互斥。来客截与口碑截是出口里两个不同维度，各算一次，
+ * 不把同一份好处在来客里再算一遍。 */
+function v251StoreEffectParts(storeId) {
+  var out = { guestFactor: 1, guestPct: 0, repDelta: 0,
+    annualMorale: 0, annualReputation: 0, csrTrustPct: 0, csrGuestPct: 0 };
+  var morale = 0, reputation = 0, trustPct = 0, guestPct = 0;
+  try {
+    if (typeof annualEffect === 'function') {
+      var ae = annualEffect() || {};
+      if (typeof ae.morale === 'number' && isFinite(ae.morale)) morale = _soClamp(ae.morale, -3, 5);
+      if (typeof ae.reputation === 'number' && isFinite(ae.reputation)) reputation = _soClamp(ae.reputation, -2, 3);
+    }
+  } catch (e) {}
+  try {
+    if (typeof csrStoreEffect === 'function') {
+      var ce = csrStoreEffect(storeId) || {};
+      if (typeof ce.trustPct === 'number' && isFinite(ce.trustPct)) trustPct = _soClamp(ce.trustPct, 0, 10);
+      if (typeof ce.guestPct === 'number' && isFinite(ce.guestPct)) guestPct = _soClamp(ce.guestPct, 0, 6);
+    }
+  } catch (e) {}
+  out.annualMorale = morale;
+  out.annualReputation = reputation;
+  out.csrTrustPct = trustPct;
+  out.csrGuestPct = guestPct;
+  out.guestPct = Math.round(_soClamp(guestPct + morale * 0.3, -2, 7.5) * 100) / 100;
+  out.guestFactor = Math.round((1 + out.guestPct / 100) * 10000) / 10000;
+  out.repDelta = Math.round(_soClamp(reputation + trustPct * 0.3, -2, 5) * 10) / 10;
+  return out;
+}
 /* 经营结算乘入的客流系数：装修中客人进不来（0）；店长交接期头几天
  * 生疏（×0.96）；装修完工后 30 天新店面招客（×1.06）；其余 1。
  * 交接与完工招客叠在一起时两个系数相乘。 */
@@ -876,6 +916,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
       if (typeof _starF === 'number' && isFinite(_starF) && _starF > 0) f *= _starF;
     }
   } catch (e) {}
+  /* v2.51 大会士气 + 公司做好事的来客截：只乘这一次（换算与封顶见
+   * v251StoreEffectParts）；顾客需求基数乘同一系数、两路径互斥。
+   * 没开过大会、没做过这些事的店恒 1。 */
+  try { f *= v251StoreEffectParts(store.id).guestFactor; } catch (e) {}
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;

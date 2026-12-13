@@ -356,7 +356,13 @@ function custDemandBase(store, day) {
   var dgF = 1;
   try { if (typeof digitalStoreEffect === 'function') dgF = 1 + (digitalStoreEffect(store.id).speedPct || 0) * 0.002; } catch (e) { dgF = 1; }
   if (typeof dgF !== 'number' || !isFinite(dgF) || dgF <= 0) dgF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF);
+  /* v2.51 大会士气 + 公司做好事的来客截：与 sim 侧 storeOpsTrafficFactor
+   * 里乘的同一系数（v251StoreEffectParts 换算封顶），两条路径互斥
+   * 不叠乘；没开启的店恒 1。口碑截另进选店口碑分，不在这里重复。 */
+  var v251F = 1;
+  try { if (typeof v251StoreEffectParts === 'function') v251F = v251StoreEffectParts(store.id).guestFactor; } catch (e) { v251F = 1; }
+  if (typeof v251F !== 'number' || !isFinite(v251F) || v251F <= 0) v251F = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -566,13 +572,19 @@ function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
   for (var k = 0; k < own.length; k++) {
     var st2 = own[k];
     var rep = {};
+    /* v2.51 大会口碑 + 做好事好感：候选店口碑分加同一截（与 sim 侧
+     * custRepFactor 同值互斥，只加这一次）；没开启恒 0。 */
+    var v251Rep = 0;
+    try { if (typeof v251StoreEffectParts === 'function') v251Rep = v251StoreEffectParts(st2.id).repDelta || 0; } catch (e) { v251Rep = 0; }
+    if (typeof v251Rep !== 'number' || !isFinite(v251Rep)) v251Rep = 0;
+    v251Rep = Math.max(-2, Math.min(5, v251Rep));
     for (var sgi2 = 0; sgi2 < CUST2_SEGS.length; sgi2++) {
       var sg2 = CUST2_SEGS[sgi2], rv = 65;
       try {
         if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custRepOf === 'function') rv = custRepOf(st2, sg2);
       } catch (e) {}
       if (typeof rv !== 'number' || !isFinite(rv)) rv = 65;
-      rep[sg2] = rv;
+      rep[sg2] = Math.max(0, Math.min(100, rv + v251Rep));
     }
     var price = 1;
     try {

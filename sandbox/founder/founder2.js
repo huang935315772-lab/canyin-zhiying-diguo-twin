@@ -1743,6 +1743,32 @@ function fdr2TrustWithdraw(amountYuan) {
   if (!peek.legacy.trust) return { ok: false, reason: '还没设立家族信托' };
   return { ok: false, reason: '信托里的钱受保护，不能随意取回——每年会按余额 4% 分给家人，这正是它护得住家人的原因' };
 }
+/* v2.51 重大事项先过董事会：股权转到家族名下也是股权变动，执行前
+ * 只读核对、成功后销账。没立董事会一律放行零变化；治理域未拼入
+ * 同样放行。议案金额按公司估值的相应份额计，估不出价时按 0 计
+ * （有已通过的股权变动议案即可）。 */
+function _fdr2MajorGate(amountYuan) {
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate('equity', Math.round(amountYuan || 0));
+      if (g && !g.allowed) return { ok: false, reason: g.reason || '股权变动是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+      return null;
+    }
+  } catch (e) {
+    return { ok: false, reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' };
+  }
+  return null;
+}
+function _fdr2ConsumeMajor(amountYuan) {
+  try {
+    if (typeof gvConsumeMajor === 'function') return gvConsumeMajor('equity', Math.round(amountYuan || 0));
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.governance &&
+        typeof GAME.mut.governance.consumeMajor === 'function') {
+      return GAME.mut.governance.consumeMajor('equity', Math.round(amountYuan || 0));
+    }
+  } catch (e) {}
+  return null;
+}
 function fdr2TransferFamilyEquity(pct) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要转多少个百分点到家族名下，先写清楚' };
@@ -1755,6 +1781,15 @@ function fdr2TransferFamilyEquity(pct) {
   var cap = null;
   try { if (typeof capState === 'function') cap = capState(); } catch (e) {}
   if (!cap || !cap.equityStruct) return { ok: false, reason: '股权登记还没准备好，稍后再试' };
+  var _famAmtYuan = 0;
+  try {
+    if (typeof _fdrCompanyValuation === 'function') {
+      var _fv = _fdrCompanyValuation();
+      if (_fv && _fv.valuationYuan > 0) _famAmtYuan = Math.round(_fv.valuationYuan * pct / 100);
+    }
+  } catch (e) {}
+  var _famGate = _fdr2MajorGate(_famAmtYuan);
+  if (_famGate) return _famGate;
   var today = _fdrDay();
   var v = _fdr2Ensure();
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
@@ -1764,6 +1799,7 @@ function fdr2TransferFamilyEquity(pct) {
   v.legacy.familyEquityPct = cap.equityStruct.familyPct;
   _fdrLedger(v.st, today, 'legacy', 0, '把 ' + pct + ' 个百分点股权转到家族成员名下：你还剩 ' + cap.equityStruct.founderPct + '%、家族持有 ' + cap.equityStruct.familyPct + '%，合计 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%，控股还稳稳在自家人手里。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人转 ' + pct + ' 个百分点股权到家族名下', '创始人 ' + cap.equityStruct.founderPct + '% + 家族 ' + cap.equityStruct.familyPct + '%，合计守住控股', 0); } catch (e) {}
+  _fdr2ConsumeMajor(_famAmtYuan);
   _fdrEmit();
   return { ok: true, pct: pct, founderPct: cap.equityStruct.founderPct, familyPct: cap.equityStruct.familyPct, combinedPct: Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100, note: pct + ' 个百分点股权转到家族名下了，你和家族合计还握着 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%' };
 }

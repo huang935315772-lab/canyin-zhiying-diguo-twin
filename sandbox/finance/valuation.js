@@ -52,6 +52,9 @@ function _valDataHash(ps) {
      * 预测与备考折旧都读它们），必须进哈希——否则改一笔已审调整或一家
      * 店的面积/开业时间，复算哈希不变、差异查不出来（稿 §11.3）。 */
     adj: st.adjustments.map(function (a) { return [a.id, a.period, a.status, a.adjAmtC, a.direction]; }),
+    /* 公司治理倍率是估值的实际输入（v2.51），进哈希：治理变了复算
+     * 哈希跟着变，差异查得出来；没立起来恒 1。 */
+    govMult: (typeof valGovernanceEffect === 'function') ? valGovernanceEffect().valuationMult : 1,
     storesList: [],
     comps: [],
   };
@@ -61,6 +64,27 @@ function _valDataHash(ps) {
   } catch (e) {}
   try { parts.comps = valCompAdapter(ps).map(function (c) { return [c.name, c.revC, c.ebitdaC, c.evC]; }); } catch (e) {}
   return _valHash(JSON.stringify(parts));
+}
+/* v2.51 公司治理进估值：只读 governanceFinanceEffect() 的
+ * valuationMult 一截（出口已封顶 0.99~1.03），在区间合成后对
+ * 企业价值低/中/高三档各乘一次，再按合成中枢重跑股权桥；收益法
+ * 与市场法的原始结果不改、报告里明示治理那一截。利率基点那截
+ * 归银行报价，不在这里重复。没立董事会/监事会或治理域未拼入时
+ * 倍率恒 1，估值数字与旧版逐位一致。 */
+function valGovernanceEffect() {
+  var out = { started: false, score: 0, valuationMult: 1, note: '' };
+  try {
+    if (typeof governanceFinanceEffect === 'function') {
+      var r = governanceFinanceEffect() || {};
+      if (r.started && typeof r.valuationMult === 'number' && isFinite(r.valuationMult)) {
+        out.started = true;
+        out.valuationMult = Math.round(Math.max(0.99, Math.min(1.03, r.valuationMult)) * 10000) / 10000;
+        if (typeof r.score === 'number' && isFinite(r.score)) out.score = r.score;
+        if (r.text) out.note = r.text;
+      }
+    }
+  } catch (e) {}
+  return out;
 }
 function valRunValuation(opts) {
   opts = opts || {};
@@ -142,6 +166,21 @@ function valRunValuation(opts) {
       bridge = valBridge(synth.midC, bs);
     }
   }
+  /* 公司治理那一截（v2.51）：合成区间三档各乘一次倍率，股权桥按
+   * 乘完的中枢重跑（现金只加一次、债务只扣一次的桥口径不变）；
+   * 倍率为 1 时整段跳过，数字与旧版逐位一致。 */
+  var govEff = valGovernanceEffect();
+  if (govEff.valuationMult !== 1 && synth.midC != null) {
+    var _gm = govEff.valuationMult;
+    synth.lowC = Math.round(synth.lowC * _gm);
+    synth.midC = Math.round(synth.midC * _gm);
+    synth.highC = Math.round(synth.highC * _gm);
+    if (synth.compLowC != null) synth.compLowC = Math.round(synth.compLowC * _gm);
+    if (synth.compMidC != null) synth.compMidC = Math.round(synth.compMidC * _gm);
+    if (synth.compHighC != null) synth.compHighC = Math.round(synth.compHighC * _gm);
+    synth.governanceMult = _gm;
+    bridge = valBridge(synth.midC, bs);
+  }
   var negEbitda = ebitdaAnnC <= 0;
   /* 资产基础法补充提示（稿 §13 负净资产场景）：按备考净资产给一个账面
    * 口径的股权价值提示——净资产为负时提示不高于零。它只是补充提示，
@@ -164,6 +203,7 @@ function valRunValuation(opts) {
     bs: bs, openingNote: opening ? opening.splitNote : '', rollCheck: roll,
     wacc: wacc, scenarios: scenResults, dcfBase: baseDcf,
     comps: comps, compTx: compTx, bridge: bridge, synth: synth, sens: sens,
+    governance: govEff,
     ebitdaAnnC: ebitdaAnnC, revAnnC: revAnnC, negEbitda: negEbitda, assetBase: assetBase,
     adjustments: norm.adjustments, adjNetC: norm.adjNetC, bookEbitdaC: norm.bookC,
     negativeNetAssets: bs.netAssetsC < 0,
@@ -174,7 +214,11 @@ function valRunValuation(opts) {
       '总部费用按当前薪酬水平逐年上浮 ' + _valPctBp(v.hqCostGrowthBp),
       '所得税：盈利未超过小微认定上限时按 ' + _valPctBp(v.citSmallMicroBp) + '，超过后按 ' + _valPctBp(v.citStandardBp),
       wacc.rfTransition ? '无风险利率暂按 ' + _valPctBp(wacc.rfBp) + ' 计，银行牌价明确后按银行的价更新' : '无风险利率按银行利率锚计 ' + _valPctBp(wacc.rfBp),
-    ],
+    ].concat(govEff.valuationMult !== 1 ? [
+      govEff.valuationMult > 1
+        ? '公司治理齐整，投资人愿意为这份放心多付一点：企业价值按 ' + govEff.valuationMult + ' 倍计'
+        : '公司治理还没齐整，投资人心里没底：企业价值按 ' + govEff.valuationMult + ' 倍计',
+    ] : []),
     integrity: valIntegrityRows(bs, base, histStats),
     limitations: valLimitations(bs, base, histStats, comps, compTx),
     trigger: opts.trigger || '手动',
