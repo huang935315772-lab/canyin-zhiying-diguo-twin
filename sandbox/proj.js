@@ -736,7 +736,54 @@ var LAW_PARAMS = {
   evidenceFee: 3000, evidenceDays: 5, evidenceGain: 12,        /* 侵权取证 3000、5 天，证据补强 12 分 */
   complainFee: 1500, complainDays: 10, complainPayRate: 0.4, complainEvidenceLine: 75, /* 投诉 1500、10 天，证据够硬对方下架并赔四成 */
   sueRate: 0.08, sueFeeMin: 4000, sueDays: 21, sueWinRate: 0.9, /* 侵权诉讼费索赔额 8% 起 4000，21 天出结果，胜诉赔九成 */
+  /* ---- v2.47 法务二期 ---- */
+  licenseEarlyDays: 90, licenseLateRate: 0.5, /* 证照提前 90 天内可办年检续期；过期再办加收五成 */
+  adReviewFee: 800, adReviewDays: 2, adFixFee: 1200, adFixDays: 3, /* 广告审查 800/2 天，改文案 1200/3 天 */
+  adLaunchFee: 8000, adLaunchDays: 7, /* 过审的广告投放一轮 8000、投 7 天 */
+  consumerFundPerStore: 3000, /* 消费者保障金按每家详细门店 3000 元备着 */
+  consumerAdvanceRate: 10, consumerSettleRate: 5, consumerEscalateFee: 600, consumerEscalateDays: 3,
+  /* 先行赔付为客服补偿口径的十倍（客人先拿到钱，店里再慢慢核）；投诉升级后
+   * 三天内没赔过的按五倍结清；升级受理费 600。补偿基数与客服那边同一口径，
+   * 赔过的不再重复赔（见 _lawCompOf）。 */
 };
+var LAW_LICENSE_TYPES = {
+  food:   { label: '食品经营许可证', fee: 2500, days: 7, termDays: 1825, fine: 5000 },
+  fire:   { label: '消防年检',       fee: 1800, days: 5, termDays: 365,  fine: 3000 },
+  health: { label: '员工健康证',     fee: 600,  days: 3, termDays: 365,  fine: 1000 },
+};
+var LAW_LICENSE_STATUS = ['有效', '年检中', '已过期'];
+var LAW_AD_STATUS = ['待审查', '审查中', '已拦截', '改文案中', '审查通过', '投放中', '已投完'];
+/* 广告文案里不能用的说法：极限词、治病功效、免费误导、稳赚保证。
+ * 吴律师审稿就按这张单子逐句对，查到哪句拦哪句。 */
+var LAW_AD_BANNED = [
+  ['第一', '用了「第一」这类排名说法，拿不出依据会被罚'],
+  ['国家级', '「国家级」不能随便往招牌上写'],
+  ['最高级', '「最高级」是极限词，不能用'],
+  ['最佳', '「最佳」是极限词，不能用'],
+  ['最便宜', '「最便宜」是极限词，不能用'],
+  ['全网最低', '「全网最低」拿不出依据，不能用'],
+  ['顶级', '「顶级」是极限词，不能用'],
+  ['极品', '「极品」是极限词，不能用'],
+  ['绝对', '「绝对」把话说死了，不能用'],
+  ['100%', '「100%」这种保证不能写'],
+  ['包治', '吃的不能写治病功效'],
+  ['治失眠', '吃的不能写治病功效'],
+  ['治病', '吃的不能写治病功效'],
+  ['疗效', '吃的不能写治病功效'],
+  ['免费', '写「免费」就得真免费，带条件的不能这么写'],
+  ['0元', '写「0元」就得真不要钱，带条件的不能这么写'],
+  ['零元', '写「零元」就得真不要钱，带条件的不能这么写'],
+  ['稳赚', '不能保证客人赚钱'],
+  ['保证赚钱', '不能保证客人赚钱'],
+];
+var LAW_AD_FIXES = [
+  ['全城第一好吃', '街坊常来吃'], ['第一好吃', '好吃'], ['第一', '招牌'],
+  ['国家级', ''], ['最高级', '上乘'], ['最佳', '拿手'], ['最便宜', '实惠'],
+  ['全网最低', '价格实在'], ['顶级', '上乘'], ['极品', '招牌'], ['绝对', ''],
+  ['100%', ''], ['包治百病', '吃得舒坦'], ['治失眠', '吃得舒坦'], ['治病', ''],
+  ['疗效', '',], ['全场免费吃', '会员日有优惠'], ['免费吃', '有优惠'], ['免费', '优惠'],
+  ['0元', '特价'], ['零元', '特价'], ['保证赚钱', ''], ['稳赚', ''],
+];
 var LAW_TYPES = {
   lease:     { label: '商铺租赁', counterparty: '商场物业方', tiers: [240000, 480000, 720000], termDays: 1095, risk: 25 },
   supplier:  { label: '供应商供货', counterparty: '食材供应商', tiers: [180000, 360000, 600000], termDays: 365, risk: 58 },
@@ -791,6 +838,44 @@ function _lawSeedContracts(today) {
     mk('seed-lease-bj', 'lease', '北京1店商铺租赁', '朝阳商场物业', 420000, 795, 300, 20),
   ];
 }
+/* ---- v2.47 法务二期种子：证照日历 / 广告稿 / 消费者保障金 ----
+ * 证照按详细门店一家三证（食品经营许可证、消防年检、员工健康证）锚定
+ * 当天出到期日，种子时没有一张是过期的；查看只出只读视图，不落键、
+ * 不动门店证照状态，老板动手或到期结算才真花钱。 */
+function _lawHash(s) { s = String(s == null ? '' : s); let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function _lawStores() {
+  try {
+    const list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(s => s && s.id != null) : [];
+  } catch (e) { return []; }
+}
+function _lawSeedLicense(store, type, today) {
+  const t = LAW_LICENSE_TYPES[type];
+  const span = type === 'food' ? 660 : type === 'fire' ? 330 : 320;
+  const base = type === 'food' ? 45 : type === 'fire' ? 12 : 8;
+  return {
+    id: 'lic-' + store.id + '-' + type, storeId: store.id, storeName: String(store.name || '门店'),
+    type: type, expiryDay: today + base + (_lawHash(store.id + ':' + type) % span),
+    status: '有效', dueDay: null, renewals: 0, finePaid: 0, fineDue: 0, reminded30: false, lastFee: 0,
+  };
+}
+function _lawSeedLicenses(today) {
+  const out = [];
+  _lawStores().forEach(s => Object.keys(LAW_LICENSE_TYPES).forEach(type => out.push(_lawSeedLicense(s, type, today))));
+  return out;
+}
+function _lawSeedAds(today) {
+  const mk = (id, title, copy) => ({
+    id: id, title: title, copy: copy, status: '待审查', dueDay: null,
+    violations: [], reviews: 0, fixes: 0, launchedDay: null, cost: 0, createdDay: today,
+  });
+  return [
+    mk('ad-seed-dish', '新菜海报', '全城第一好吃的牛腩，好吃到治失眠！'),
+    mk('ad-seed-member', '会员日横幅', '储值1000送1000，全场免费吃！'),
+    mk('ad-seed-sign', '招牌菜灯箱', '现炖三小时，汤底每天现熬，卖完就收档。'),
+  ];
+}
+function _lawConsumerDefault() { return { fund: 0, deposited: 0, withdrawn: 0, paidOut: 0, payouts: [], cases: [] }; }
 function _lawDefaultState(today) {
   const rival = _lawRivalName();
   return {
@@ -805,6 +890,9 @@ function _lawDefaultState(today) {
         amount: 60000, evidence: 68, status: '已发现', dueDay: null, outcome: null, recovered: 0, costs: 0,
       }],
     },
+    licenses: _lawSeedLicenses(today),
+    ads: _lawSeedAds(today),
+    consumer: _lawConsumerDefault(),
     log: [],
   };
 }
@@ -886,6 +974,57 @@ function lawNorm(st) {
     c.recovered = Math.max(0, Math.round(+c.recovered) || 0);
     c.costs = Math.max(0, Math.round(+c.costs) || 0);
     c.outcome = c.outcome ? String(c.outcome) : null;
+  });
+  /* v2.47 二期：旧档没有证照/广告/保障金就补种子（证照锚定当天、没有
+   * 一张过期，保障金从零开始，不凭空扣钱）；新开的门店补齐三证。 */
+  if (!Array.isArray(st.licenses)) st.licenses = _lawSeedLicenses(today);
+  st.licenses = st.licenses.filter(l =>
+    l && typeof l === 'object' && l.id && l.storeId != null && LAW_LICENSE_TYPES[l.type] && LAW_LICENSE_STATUS.indexOf(l.status) >= 0);
+  st.licenses.forEach(l => {
+    l.id = String(l.id); l.storeName = String(l.storeName || '门店');
+    l.expiryDay = Math.floor(num(l.expiryDay, 0, 100000, today + 365));
+    l.dueDay = (l.dueDay == null) ? null : Math.floor(num(l.dueDay, 0, 100000, today));
+    if (l.status === '年检中' && l.dueDay == null) l.dueDay = today;
+    l.renewals = Math.max(0, Math.floor(+l.renewals) || 0);
+    l.finePaid = Math.max(0, Math.round(+l.finePaid) || 0);
+    l.fineDue = Math.max(0, Math.round(+l.fineDue) || 0);
+    l.lastFee = Math.max(0, Math.round(+l.lastFee) || 0);
+    l.reminded30 = !!l.reminded30;
+  });
+  _lawStores().forEach(s => Object.keys(LAW_LICENSE_TYPES).forEach(type => {
+    if (!st.licenses.some(l => String(l.storeId) === String(s.id) && l.type === type)) st.licenses.push(_lawSeedLicense(s, type, today));
+  }));
+  if (!Array.isArray(st.ads)) st.ads = _lawSeedAds(today);
+  st.ads = st.ads.filter(a => a && typeof a === 'object' && a.id && LAW_AD_STATUS.indexOf(a.status) >= 0);
+  st.ads.forEach(a => {
+    a.id = String(a.id); a.title = String(a.title || '广告稿'); a.copy = String(a.copy || '');
+    a.dueDay = (a.dueDay == null) ? null : Math.floor(num(a.dueDay, 0, 100000, today));
+    if (['审查中', '改文案中', '投放中'].indexOf(a.status) >= 0 && a.dueDay == null) a.dueDay = today;
+    if (!Array.isArray(a.violations)) a.violations = [];
+    a.violations = a.violations.filter(v => v && typeof v === 'object' && v.word).slice(0, 10);
+    a.reviews = Math.max(0, Math.floor(+a.reviews) || 0);
+    a.fixes = Math.max(0, Math.floor(+a.fixes) || 0);
+    a.cost = Math.max(0, Math.round(+a.cost) || 0);
+    a.createdDay = Math.floor(num(a.createdDay, 0, 100000, today));
+    a.launchedDay = (a.launchedDay == null) ? null : Math.floor(num(a.launchedDay, 0, 100000, today));
+  });
+  if (!st.consumer || typeof st.consumer !== 'object' || Array.isArray(st.consumer)) st.consumer = _lawConsumerDefault();
+  const cu = st.consumer;
+  cu.fund = Math.max(0, Math.round(+cu.fund) || 0);
+  cu.deposited = Math.max(0, Math.round(+cu.deposited) || 0);
+  cu.withdrawn = Math.max(0, Math.round(+cu.withdrawn) || 0);
+  cu.paidOut = Math.max(0, Math.round(+cu.paidOut) || 0);
+  if (!Array.isArray(cu.payouts)) cu.payouts = [];
+  cu.payouts = cu.payouts.filter(p => p && typeof p === 'object' && p.complaintId).slice(0, 60);
+  if (!Array.isArray(cu.cases)) cu.cases = [];
+  cu.cases = cu.cases.filter(c => c && typeof c === 'object' && c.id && c.complaintId && ['处理中', '已办结'].indexOf(c.status) >= 0);
+  cu.cases.forEach(c => {
+    c.id = String(c.id); c.complaintId = String(c.complaintId);
+    c.storeName = String(c.storeName || '门店'); c.kind = String(c.kind || '投诉');
+    c.grade = Math.max(1, Math.min(3, Math.floor(+c.grade) || 1));
+    c.dueDay = (c.dueDay == null) ? today : Math.floor(num(c.dueDay, 0, 100000, today));
+    c.settled = Math.max(0, Math.round(+c.settled) || 0);
+    c.noted = !!c.noted;
   });
   if (!Array.isArray(st.log)) st.log = [];
   st.log = st.log.filter(x => x && typeof x === 'object' && x.text).slice(0, 40);
@@ -988,6 +1127,17 @@ function lawOverview() {
     trademarkDaysLeft: st.ip.trademark.expiryDay - today,
     trademarkStatus: st.ip.trademark.status,
     apprPendingContracts: apprPending,
+    licenseTotal: st.licenses.length,
+    licenseExpired: st.licenses.filter(l => l.status === '已过期').length,
+    licenseDue30: st.licenses.filter(l => l.status === '有效' && l.expiryDay - today >= 0 && l.expiryDay - today <= 30).length,
+    licenseDue90: st.licenses.filter(l => l.status === '有效' && l.expiryDay - today >= 0 && l.expiryDay - today <= 90).length,
+    adPending: st.ads.filter(a => a.status === '待审查' || a.status === '审查中').length,
+    adBlocked: st.ads.filter(a => a.status === '已拦截').length,
+    adRunning: st.ads.filter(a => a.status === '投放中').length,
+    consumerFund: st.consumer.fund,
+    consumerFundTarget: _lawFundTarget(),
+    consumerPaidOut: st.consumer.paidOut,
+    consumerOpenCases: st.consumer.cases.filter(c => c.status === '处理中').length,
   };
 }
 /* 付费动作的统一闸门：先看现金、先扣钱，扣成了才落键改状态；
@@ -1348,11 +1498,437 @@ function lawSueInfringement(caseId) {
   _lawToast('✔ 已起诉，花了 ' + _lawMoney(fee) + '，' + LAW_PARAMS.sueDays + ' 天后判决。');
   return { ok: true, case: kase, cost: fee, days: LAW_PARAMS.sueDays, dueDay: kase.dueDay };
 }
+/* ================= 法务二期 v2.47 · 证照年检 / 广告审查 / 消费者权益 =================
+ * 证照：每家详细门店三证进日历，30/60/90 天内到期的摆出来提醒，年检
+ * 续期真花钱真耗时，拖过期要交罚款、门店证照状态跟着变红，补办加收
+ * 五成。广告：稿子投放前先过吴律师的审查，极限词、治病功效、免费
+ * 误导查到就拦截，改完文案重新送审，过审了才能花钱投放。消费者：
+ * 保障金先备一笔钱在法务这边，客人投诉要紧的先行赔付从保障金出
+ * （不够的从现金补），赔付金额与客服补偿同一口径、赔过的不重复赔，
+ * 投诉拖过期限或回访不满意的可升级到法务盯办。全部真账；查看不落
+ * 键、不扣钱；结算走 lawTick（日界已挂）+ 打开页面懒结算，幂等。 */
+/* ---- 证照年检日历 ---- */
+function _lawLicenseView(l, today) {
+  const t = LAW_LICENSE_TYPES[l.type];
+  const daysLeft = l.expiryDay - today;
+  const late = l.status === '已过期' || daysLeft < 0;
+  return Object.assign({}, l, {
+    typeLabel: t.label, daysLeft: daysLeft,
+    fee: Math.round(t.fee * (late ? (1 + LAW_PARAMS.licenseLateRate) : 1)),
+    days: t.days, fine: t.fine,
+    expiringSoon: l.status === '有效' && daysLeft >= 0 && daysLeft <= LAW_PARAMS.licenseEarlyDays,
+  });
+}
+function lawLicenses() {
+  lawTick();
+  const today = _lawDay();
+  return lawState(false).licenses.map(l => _lawLicenseView(l, today))
+    .sort((a, b) => a.expiryDay - b.expiryDay || String(a.storeId).localeCompare(String(b.storeId)));
+}
+function lawLicenseCalendar() {
+  const today = _lawDay();
+  const all = lawLicenses();
+  const bucket = days => all.filter(l => l.status === '有效' && l.daysLeft >= 0 && l.daysLeft <= days);
+  return {
+    today: today, total: all.length,
+    storeCount: new Set(all.map(l => String(l.storeId))).size,
+    expired: all.filter(l => l.status === '已过期'),
+    renewing: all.filter(l => l.status === '年检中'),
+    due30: bucket(30), due60: bucket(60), due90: bucket(90),
+    fineDueTotal: all.reduce((n, l) => n + (l.fineDue || 0), 0),
+    finePaidTotal: all.reduce((n, l) => n + (l.finePaid || 0), 0),
+  };
+}
+function _lawFindLicense(st, id) { return st.licenses.find(l => l.id === String(id)) || null; }
+/* 门店证照状态跟着证照走：有过期的标过期，有临近到期的标临近，
+ * 都齐了标齐全。只在证照状态真变化时写，不在查看时动门店。 */
+function _lawRefreshStoreCert(st, storeId, today) {
+  const store = _lawStores().find(s => String(s.id) === String(storeId));
+  if (!store) return;
+  const mine = st.licenses.filter(l => String(l.storeId) === String(storeId));
+  if (!mine.length) return;
+  if (mine.some(l => l.status === '已过期')) store.cert = '证照已过期';
+  else if (mine.some(l => l.status === '有效' && l.expiryDay - today <= 30)) store.cert = '证照临近到期';
+  else store.cert = '齐全';
+}
+function lawRenewLicense(id) {
+  lawTick();
+  const peek = _lawFindLicense(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  const today = _lawDay();
+  const view = _lawLicenseView(peek, today);
+  if (peek.status === '年检中') { _lawToast(peek.storeName + '的' + view.typeLabel + '正在年检，' + Math.max(0, (peek.dueDay || today) - today) + ' 天后办结。'); return { ok: false, reason: 'active' }; }
+  if (peek.status === '有效' && view.daysLeft > LAW_PARAMS.licenseEarlyDays) {
+    _lawToast(peek.storeName + '的' + view.typeLabel + '还早着呢，' + _lawDate(peek.expiryDay) + ' 才到期，提前三个月内再办不迟。');
+    return { ok: false, reason: 'early', daysLeft: view.daysLeft };
+  }
+  if (!_lawPayFirst(view.fee, '证照年检：' + peek.storeName + view.typeLabel, '给' + peek.storeName + '办' + view.typeLabel + '年检')) return { ok: false, reason: 'cash', cost: view.fee };
+  const st = lawState(true);
+  const l = _lawFindLicense(st, id);
+  const wasExpired = l.status === '已过期';
+  l.status = '年检中';
+  l.dueDay = today + view.days;
+  l.lastFee = view.fee;
+  _lawLog(st, l.storeName + '的' + view.typeLabel + (wasExpired ? '过期补办' : '送年检续期') + '，花了 ' + _lawMoney(view.fee) + (wasExpired ? '（过期补办加收了五成）' : '') + '，' + view.days + ' 天后办结。');
+  _lawFeed(l.storeName + '的' + view.typeLabel + '送年检了，' + view.days + ' 天后办结。');
+  _lawToast('✔ ' + l.storeName + '的' + view.typeLabel + '已送年检，花了 ' + _lawMoney(view.fee) + '，' + view.days + ' 天后办结。');
+  return { ok: true, license: _lawLicenseView(l, today), cost: view.fee, days: view.days, dueDay: l.dueDay };
+}
+/* ---- 广告合规审查 ---- */
+function lawAdCheckCopy(copy) {
+  const text = String(copy == null ? '' : copy);
+  const violations = [];
+  LAW_AD_BANNED.forEach(pair => {
+    if (text.indexOf(pair[0]) >= 0 && !violations.some(v => v.word === pair[0])) violations.push({ word: pair[0], why: pair[1] });
+  });
+  return { ok: violations.length === 0, violations: violations };
+}
+function _lawAdFixedCopy(copy) {
+  let text = String(copy || '');
+  LAW_AD_FIXES.forEach(pair => { text = text.split(pair[0]).join(pair[1]); });
+  text = text.replace(/，+/g, '，').replace(/^，|，$/g, '');
+  if (!lawAdCheckCopy(text).ok || !text) text = '现做现卖，街坊常来吃，卖完就收档。';
+  return text;
+}
+function lawAds() { lawTick(); return lawState(false).ads.slice(); }
+function _lawFindAd(st, id) { return st.ads.find(a => a.id === String(id)) || null; }
+function lawAdCreate(title, copy) {
+  const t = String(title || '').trim().slice(0, 30), c = String(copy || '').trim().slice(0, 120);
+  if (!t || !c) { _lawToast('广告稿得有标题和文案，写齐了再送审。'); return { ok: false, reason: 'empty' }; }
+  const st = lawState(true);
+  const ad = { id: 'ad-' + (++st.seq), title: t, copy: c, status: '待审查', dueDay: null, violations: [], reviews: 0, fixes: 0, launchedDay: null, cost: 0, createdDay: _lawDay() };
+  st.ads.unshift(ad);
+  if (st.ads.length > 40) st.ads.length = 40;
+  _lawLog(st, '新广告稿「' + t + '」送到法务这边，等吴律师审查，审过才能投放。');
+  _lawToast('✔ 广告稿「' + t + '」已收下，送审查后才能投放。');
+  return { ok: true, ad: ad };
+}
+function lawAdReview(id) {
+  lawTick();
+  const peek = _lawFindAd(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '待审查') { _lawToast('「' + peek.title + '」现在是' + peek.status + '，不用再送审。'); return { ok: false, reason: 'status', status: peek.status }; }
+  if (!_lawPayFirst(LAW_PARAMS.adReviewFee, '广告审查：' + peek.title, '审查广告稿「' + peek.title + '」')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.adReviewFee };
+  const st = lawState(true);
+  const ad = _lawFindAd(st, id);
+  ad.status = '审查中';
+  ad.dueDay = _lawDay() + LAW_PARAMS.adReviewDays;
+  ad.reviews += 1;
+  ad.cost += LAW_PARAMS.adReviewFee;
+  _lawLog(st, '广告稿「' + ad.title + '」送吴律师审查，花了 ' + _lawMoney(LAW_PARAMS.adReviewFee) + '，' + LAW_PARAMS.adReviewDays + ' 天后出结果，审过才能投放。');
+  _lawToast('✔ 「' + ad.title + '」已送审查，花了 ' + _lawMoney(LAW_PARAMS.adReviewFee) + '，' + LAW_PARAMS.adReviewDays + ' 天后出结果。');
+  return { ok: true, ad: ad, cost: LAW_PARAMS.adReviewFee, days: LAW_PARAMS.adReviewDays, dueDay: ad.dueDay };
+}
+function lawAdFix(id) {
+  lawTick();
+  const peek = _lawFindAd(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '已拦截') { _lawToast('「' + peek.title + '」现在是' + peek.status + '，没有要改的违规文案。'); return { ok: false, reason: 'status', status: peek.status }; }
+  if (!_lawPayFirst(LAW_PARAMS.adFixFee, '广告文案整改：' + peek.title, '整改广告稿「' + peek.title + '」')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.adFixFee };
+  const st = lawState(true);
+  const ad = _lawFindAd(st, id);
+  ad.status = '改文案中';
+  ad.dueDay = _lawDay() + LAW_PARAMS.adFixDays;
+  ad.fixes += 1;
+  ad.cost += LAW_PARAMS.adFixFee;
+  _lawLog(st, '「' + ad.title + '」被拦下的文案送去改了，花了 ' + _lawMoney(LAW_PARAMS.adFixFee) + '，' + LAW_PARAMS.adFixDays + ' 天后改好，改完还得重新送审。');
+  _lawToast('✔ 「' + ad.title + '」已送去改文案，花了 ' + _lawMoney(LAW_PARAMS.adFixFee) + '，' + LAW_PARAMS.adFixDays + ' 天后改好再送审。');
+  return { ok: true, ad: ad, cost: LAW_PARAMS.adFixFee, days: LAW_PARAMS.adFixDays, dueDay: ad.dueDay };
+}
+function lawAdLaunch(id) {
+  lawTick();
+  const peek = _lawFindAd(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '审查通过') {
+    _lawToast(peek.status === '已拦截' ? '「' + peek.title + '」文案违规被拦下了，改好重新审过才能投放。' : '「' + peek.title + '」还没审过，审过才能投放。');
+    return { ok: false, reason: 'status', status: peek.status };
+  }
+  if (!_lawPayFirst(LAW_PARAMS.adLaunchFee, '广告投放：' + peek.title, '投放广告「' + peek.title + '」')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.adLaunchFee };
+  const st = lawState(true);
+  const ad = _lawFindAd(st, id);
+  ad.status = '投放中';
+  ad.launchedDay = _lawDay();
+  ad.dueDay = _lawDay() + LAW_PARAMS.adLaunchDays;
+  ad.cost += LAW_PARAMS.adLaunchFee;
+  /* 投出去的广告让各店在客人眼里热闹一点，只走客人印象这一处，
+   * 与品牌那边的媒体投放各算各的稿子，不重复记同一笔。 */
+  try {
+    if (typeof custAddImpulse === 'function') _lawStores().forEach(s => custAddImpulse(s.id, null, 0.8, null, 'lawAd'));
+  } catch (e) {}
+  _lawLog(st, '广告「' + ad.title + '」投出去了：' + ad.copy + ' 花了 ' + _lawMoney(LAW_PARAMS.adLaunchFee) + '，投 ' + LAW_PARAMS.adLaunchDays + ' 天。');
+  _lawFeed('新广告投出去了：「' + ad.copy + '」吴律师审过，没毛病。');
+  _lawToast('✔ 广告「' + ad.title + '」已投放，花了 ' + _lawMoney(LAW_PARAMS.adLaunchFee) + '，投 ' + LAW_PARAMS.adLaunchDays + ' 天。');
+  return { ok: true, ad: ad, cost: LAW_PARAMS.adLaunchFee, days: LAW_PARAMS.adLaunchDays, dueDay: ad.dueDay };
+}
+/* ---- 消费者权益保障：保障金 / 先行赔付 / 投诉升级 ---- */
+/* 补偿基数与客服投诉补偿同一口径（一般 30、要紧 80、很要紧 200），
+ * 先行赔付与升级结清都在这个基数上乘倍数，不另编一套数。 */
+function _lawCompOf(grade) { return grade >= 3 ? 200 : grade === 2 ? 80 : 30; }
+function _lawGradeOf(c) {
+  if (c && typeof c.grade === 'number') return Math.max(1, Math.min(3, Math.floor(c.grade)));
+  const k = String((c && c.kind) || '');
+  if (k.indexOf('食安') >= 0) return 3;
+  if (k.indexOf('卫生') >= 0 || k.indexOf('1星') >= 0 || k.indexOf('一星') >= 0 ||
+      k.indexOf('油烟') >= 0 || k.indexOf('噪音') >= 0 || k.indexOf('宣传不符') >= 0) return 2;
+  return 1;
+}
+function _lawComplaints() {
+  try {
+    const list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.customers) ? GAME.state.customers.complaints : null;
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+function _lawFindComplaint(id) { return _lawComplaints().find(c => c && String(c.id) === String(id)) || null; }
+function _lawStoreName(storeId) {
+  const s = _lawStores().find(x => String(x.id) === String(storeId));
+  return s ? String(s.name || '门店') : '门店';
+}
+function _lawFundTarget() {
+  const n = _lawStores().length || 8;
+  return n * LAW_PARAMS.consumerFundPerStore;
+}
+function lawConsumerView() {
+  lawTick();
+  const st = lawState(false);
+  const cu = st.consumer, today = _lawDay();
+  const open = _lawComplaints().filter(c => c && !c.handled);
+  const urgent = open.filter(c => _lawGradeOf(c) >= 2 || (typeof c.dueDay === 'number' && today > c.dueDay));
+  return {
+    fund: cu.fund, target: _lawFundTarget(), gap: Math.max(0, _lawFundTarget() - cu.fund),
+    deposited: cu.deposited, withdrawn: cu.withdrawn, paidOut: cu.paidOut,
+    payouts: cu.payouts.slice(), cases: cu.cases.slice(),
+    openComplaints: open.length, urgentComplaints: urgent.length,
+    urgentList: urgent.slice(0, 10).map(c => ({
+      id: c.id, storeId: c.storeId, storeName: _lawStoreName(c.storeId), kind: c.kind,
+      grade: _lawGradeOf(c), day: c.day, dueDay: (typeof c.dueDay === 'number' ? c.dueDay : null),
+      advanceAmount: _lawCompOf(_lawGradeOf(c)) * LAW_PARAMS.consumerAdvanceRate,
+      paid: (c.compensation > 0 || !!c.coupon || !!c.advancePaid),
+    })),
+  };
+}
+function lawConsumerDeposit(amount) {
+  const amt = _lawRound100(Math.max(0, Math.floor(+amount) || 0));
+  if (amt <= 0) { _lawToast('往保障金里存钱得定个数，先定金额再存。'); return { ok: false, reason: 'amount' }; }
+  if (!_lawPayFirst(amt, '消费者保障金存入', '往保障金里存 ' + _lawMoney(amt))) return { ok: false, reason: 'cash', cost: amt };
+  const st = lawState(true);
+  st.consumer.fund += amt;
+  st.consumer.deposited += amt;
+  _lawLog(st, '往消费者保障金里存了 ' + _lawMoney(amt) + '，保障金现有 ' + _lawMoney(st.consumer.fund) + '，客人投诉要先行赔付时从这里出。');
+  _lawToast('✔ 保障金已存入 ' + _lawMoney(amt) + '，现有 ' + _lawMoney(st.consumer.fund) + '。');
+  return { ok: true, amount: amt, fund: st.consumer.fund, target: _lawFundTarget() };
+}
+function lawConsumerWithdraw(amount) {
+  lawTick();
+  const peek = lawState(false).consumer;
+  const excess = peek.fund - _lawFundTarget();
+  const amt = _lawRound100(Math.max(0, Math.floor(+amount) || 0));
+  if (amt <= 0) return { ok: false, reason: 'amount' };
+  if (excess <= 0) { _lawToast('保障金还没备够 ' + _lawMoney(_lawFundTarget()) + '，不能往外抽，客人那边得留着。'); return { ok: false, reason: 'floor', fund: peek.fund, target: _lawFundTarget() }; }
+  if (amt > excess) { _lawToast('保障金只能抽超出备付的那部分，最多 ' + _lawMoney(excess) + '。'); return { ok: false, reason: 'excess', excess: excess }; }
+  const st = lawState(true);
+  st.consumer.fund -= amt;
+  st.consumer.withdrawn += amt;
+  _lawEarn(amt, '消费者保障金超出部分转回现金');
+  _lawLog(st, '保障金超出备付的部分抽回现金 ' + _lawMoney(amt) + '，保障金还剩 ' + _lawMoney(st.consumer.fund) + '。');
+  _lawToast('✔ 已抽回 ' + _lawMoney(amt) + '，保障金还剩 ' + _lawMoney(st.consumer.fund) + '。');
+  return { ok: true, amount: amt, fund: st.consumer.fund };
+}
+/* 赔付先从保障金出，不够的从现金补；现金也不够就整笔不赔，
+ * 不出现赔了一半客人还等着的账。 */
+function _lawPayConsumer(st, amount, why) {
+  const fundPart = Math.min(st.consumer.fund, amount);
+  const cashPart = amount - fundPart;
+  if (cashPart > 0) {
+    const cash = _lawCash();
+    if (cash == null || cash < cashPart) return null;
+    if (!_lawSpend(cashPart, why)) return null;
+  }
+  st.consumer.fund -= fundPart;
+  st.consumer.paidOut += amount;
+  return { fundPart: fundPart, cashPart: cashPart };
+}
+/* 赔付落地后与客服投诉闭环接上：标已处理、两天后回访、印象回补
+ * 与客服补偿同一份，客服那边看到已赔过就不会再补第二遍。 */
+function _lawMarkComplaintPaid(c, amount, action) {
+  c.compensation = amount;
+  c.handled = true;
+  c.handledDay = _lawDay();
+  c.action = action;
+  c.followupDue = _lawDay() + 2;
+  c.followup = '待回访';
+  try {
+    if (typeof custAddImpulse === 'function') custAddImpulse(c.storeId, c.seg, _lawGradeOf(c), null, 'complaintComp');
+  } catch (e) {}
+}
+function lawConsumerAdvancePay(complaintId) {
+  lawTick();
+  const c = _lawFindComplaint(complaintId);
+  if (!c) { _lawToast('没找到这条投诉，先核对是哪位客人。'); return { ok: false, reason: 'none' }; }
+  if (c.advancePaid || c.compensation > 0 || c.coupon) { _lawToast('这位客人已经赔过了，不重复赔。'); return { ok: false, reason: 'paid' }; }
+  if (c.followup === '已确认满意') { _lawToast('客人已经确认满意了，这事翻篇了。'); return { ok: false, reason: 'closed' }; }
+  const grade = _lawGradeOf(c);
+  const amount = _lawCompOf(grade) * LAW_PARAMS.consumerAdvanceRate;
+  const peekFund = lawState(false).consumer.fund;
+  const cashNeeded = Math.max(0, amount - peekFund);
+  const cash = _lawCash();
+  if (cashNeeded > 0 && (cash == null || cash < cashNeeded)) {
+    _lawToast('保障金只有 ' + _lawMoney(peekFund) + '，现金也不够补齐先行赔付的 ' + _lawMoney(amount) + '。先把保障金备上再赔。');
+    return { ok: false, reason: 'cash', cost: amount, fund: peekFund };
+  }
+  const st = lawState(true);
+  const pay = _lawPayConsumer(st, amount, '消费者先行赔付：' + _lawStoreName(c.storeId) + c.kind);
+  if (!pay) return { ok: false, reason: 'cash', cost: amount };
+  c.advancePaid = amount;
+  _lawMarkComplaintPaid(c, amount, 'advancePay');
+  st.consumer.payouts.unshift({ complaintId: String(c.id), storeName: _lawStoreName(c.storeId), kind: c.kind, amount: amount, fundPart: pay.fundPart, cashPart: pay.cashPart, day: _lawDay(), via: '先行赔付' });
+  if (st.consumer.payouts.length > 60) st.consumer.payouts.length = 60;
+  _lawLog(st, _lawStoreName(c.storeId) + '的「' + c.kind + '」投诉先行赔付 ' + _lawMoney(amount) + '（保障金出 ' + _lawMoney(pay.fundPart) + (pay.cashPart ? '，现金补 ' + _lawMoney(pay.cashPart) : '') + '），客人先拿到钱，店里再慢慢核，两天后回访。');
+  _lawFeed(_lawStoreName(c.storeId) + '一位客人投诉「' + c.kind + '」，法务先行赔付 ' + _lawMoney(amount) + '，客人气先消了。');
+  _lawToast('✔ 已先行赔付 ' + _lawMoney(amount) + '，保障金还剩 ' + _lawMoney(st.consumer.fund) + '，两天后回访这位客人。');
+  return { ok: true, amount: amount, fundPart: pay.fundPart, cashPart: pay.cashPart, fund: st.consumer.fund, grade: grade };
+}
+function lawConsumerEscalate(complaintId) {
+  lawTick();
+  const c = _lawFindComplaint(complaintId);
+  if (!c) { _lawToast('没找到这条投诉，先核对是哪位客人。'); return { ok: false, reason: 'none' }; }
+  const today = _lawDay(), grade = _lawGradeOf(c);
+  const overdue = !c.handled && typeof c.dueDay === 'number' && today > c.dueDay;
+  const unhappy = c.followup === '客人仍不满意';
+  if (!overdue && !unhappy && !(grade >= 3 && !c.handled)) {
+    _lawToast('这条投诉还没到升级的时候，店里和客服先跟进，拖过期限或客人回访不满意再升级到法务。');
+    return { ok: false, reason: 'early' };
+  }
+  const peekCases = lawState(false).consumer.cases;
+  if (peekCases.some(x => x.complaintId === String(c.id) && x.status === '处理中')) {
+    _lawToast('这条投诉已经升级到法务盯着了，先等这边的结果。');
+    return { ok: false, reason: 'dup' };
+  }
+  if (!_lawPayFirst(LAW_PARAMS.consumerEscalateFee, '投诉升级受理：' + _lawStoreName(c.storeId) + c.kind, '把这条投诉升级到法务')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.consumerEscalateFee };
+  const st = lawState(true);
+  const kase = {
+    id: 'consumer-' + (++st.seq), complaintId: String(c.id), storeName: _lawStoreName(c.storeId),
+    kind: c.kind, grade: grade, status: '处理中', dueDay: today + LAW_PARAMS.consumerEscalateDays,
+    settled: 0, noted: false, openDay: today,
+  };
+  st.consumer.cases.unshift(kase);
+  if (st.consumer.cases.length > 60) st.consumer.cases.length = 60;
+  c.stage = Math.min(2, (typeof c.stage === 'number' ? c.stage : 0) + 1);
+  try {
+    const tk = (GAME.state.cross && GAME.state.cross.task) || null;
+    if (Array.isArray(tk)) tk.unshift({ name: '法务盯办升级投诉：' + kase.storeName + '（' + c.kind + '）', dept: '法务合规中心', owner: '吴律师', due: kase.dueDay, pr: 0 });
+  } catch (e) {}
+  _lawLog(st, kase.storeName + '的「' + c.kind + '」投诉升级到法务盯办，受理费 ' + _lawMoney(LAW_PARAMS.consumerEscalateFee) + '，' + LAW_PARAMS.consumerEscalateDays + ' 天内给客人一个说法。');
+  _lawFeed(kase.storeName + '一条「' + c.kind + '」投诉升级了，吴律师亲自盯着。');
+  _lawToast('✔ 投诉已升级到法务盯办，花了 ' + _lawMoney(LAW_PARAMS.consumerEscalateFee) + '，' + LAW_PARAMS.consumerEscalateDays + ' 天内办结。');
+  return { ok: true, case: kase, cost: LAW_PARAMS.consumerEscalateFee, days: LAW_PARAMS.consumerEscalateDays, dueDay: kase.dueDay };
+}
+/* ---- 二期日界结算（由 lawTick 调用，幂等） ---- */
+function _lawTickLicenses(st, today, out) {
+  st.licenses.forEach(l => {
+    const t = LAW_LICENSE_TYPES[l.type];
+    if (l.status === '年检中' && l.dueDay != null && l.dueDay <= today) {
+      l.status = '有效';
+      l.dueDay = null;
+      l.expiryDay = Math.max(l.expiryDay, today) + t.termDays;
+      l.renewals += 1;
+      l.reminded30 = false;
+      _lawRefreshStoreCert(st, l.storeId, today);
+      _lawLog(st, l.storeName + '的' + t.label + '年检办结，有效期到 ' + _lawDate(l.expiryDay) + '。');
+      _lawFeed(l.storeName + '的' + t.label + '年检办结了，证照齐全。');
+      out.licenses.push(l);
+    }
+    if (l.status === '有效' && l.expiryDay < today) {
+      l.status = '已过期';
+      l.fineDue = t.fine;
+      _lawRefreshStoreCert(st, l.storeId, today);
+      _lawLog(st, l.storeName + '的' + t.label + '过期了还没年检，要交罚款 ' + _lawMoney(t.fine) + '，补办还要加收五成。');
+      _lawFeed(l.storeName + '的' + t.label + '过期了，吴律师催着赶紧补办，还要交罚款。');
+      out.licenses.push(l);
+    }
+    if (l.status === '有效' && !l.reminded30 && l.expiryDay - today <= 30 && l.expiryDay >= today) {
+      l.reminded30 = true;
+      _lawFeed(l.storeName + '的' + t.label + '还有 ' + (l.expiryDay - today) + ' 天到期，记得提前办年检。');
+    }
+    if (l.fineDue > 0) {
+      if (_lawSpend(l.fineDue, '证照过期罚款：' + l.storeName + t.label)) {
+        l.finePaid += l.fineDue;
+        _lawLog(st, l.storeName + '的' + t.label + '过期罚款 ' + _lawMoney(l.fineDue) + ' 已交清。');
+        l.fineDue = 0;
+      }
+    }
+  });
+}
+function _lawTickAds(st, today, out) {
+  st.ads.forEach(ad => {
+    if (ad.status === '审查中' && ad.dueDay != null && ad.dueDay <= today) {
+      const check = lawAdCheckCopy(ad.copy);
+      ad.dueDay = null;
+      ad.violations = check.violations;
+      if (check.ok) {
+        ad.status = '审查通过';
+        _lawLog(st, '广告稿「' + ad.title + '」审查通过，文案没毛病，可以投放了。');
+        _lawFeed('广告稿「' + ad.title + '」审过了，可以投放。');
+      } else {
+        ad.status = '已拦截';
+        _lawLog(st, '广告稿「' + ad.title + '」被吴律师拦下了：' + check.violations.map(v => v.why).join('；') + '。改好文案重新送审。');
+        _lawFeed('广告稿「' + ad.title + '」被法务拦下了，文案里有不能用的说法。');
+      }
+      out.ads.push(ad);
+    }
+    if (ad.status === '改文案中' && ad.dueDay != null && ad.dueDay <= today) {
+      ad.copy = _lawAdFixedCopy(ad.copy);
+      ad.status = '待审查';
+      ad.dueDay = null;
+      ad.violations = [];
+      _lawLog(st, '「' + ad.title + '」文案改好了：「' + ad.copy + '」重新送审，审过才能投放。');
+      _lawFeed('「' + ad.title + '」文案改好了，等重新审查。');
+      out.ads.push(ad);
+    }
+    if (ad.status === '投放中' && ad.dueDay != null && ad.dueDay <= today) {
+      ad.status = '已投完';
+      ad.dueDay = null;
+      _lawLog(st, '广告「' + ad.title + '」这一轮投完了，前后花了 ' + _lawMoney(ad.cost) + '。');
+      out.ads.push(ad);
+    }
+  });
+}
+function _lawTickConsumer(st, today, out) {
+  st.consumer.cases.forEach(kase => {
+    if (kase.status !== '处理中' || kase.dueDay > today) return;
+    const c = _lawFindComplaint(kase.complaintId);
+    if (c && (c.compensation > 0 || c.coupon || c.advancePaid)) {
+      kase.status = '已办结';
+      kase.settled = c.compensation || c.advancePaid || 0;
+      _lawLog(st, kase.storeName + '升级的「' + kase.kind + '」投诉办结了，客人已经拿到赔付，法务这边结案。');
+      out.consumer.push(kase);
+      return;
+    }
+    const amount = _lawCompOf(kase.grade) * LAW_PARAMS.consumerSettleRate;
+    const pay = _lawPayConsumer(st, amount, '投诉升级结清赔付：' + kase.storeName + kase.kind);
+    if (!pay) {
+      if (!kase.noted) {
+        kase.noted = true;
+        _lawLog(st, kase.storeName + '升级的「' + kase.kind + '」投诉到了结清日子，保障金和现金都不够赔 ' + _lawMoney(amount) + '，先把钱备上，法务这边继续盯着。');
+        _lawFeed(kase.storeName + '一条升级投诉等着赔付，保障金不够，吴律师催着备钱。');
+      }
+      return;
+    }
+    kase.status = '已办结';
+    kase.settled = amount;
+    if (c) _lawMarkComplaintPaid(c, amount, 'escalateSettle');
+    st.consumer.payouts.unshift({ complaintId: kase.complaintId, storeName: kase.storeName, kind: kase.kind, amount: amount, fundPart: pay.fundPart, cashPart: pay.cashPart, day: today, via: '升级结清' });
+    if (st.consumer.payouts.length > 60) st.consumer.payouts.length = 60;
+    _lawLog(st, kase.storeName + '升级的「' + kase.kind + '」投诉结清了，赔付 ' + _lawMoney(amount) + '（保障金出 ' + _lawMoney(pay.fundPart) + (pay.cashPart ? '，现金补 ' + _lawMoney(pay.cashPart) : '') + '），两天后回访客人。');
+    _lawFeed(kase.storeName + '升级投诉结清了，赔付 ' + _lawMoney(amount) + ' 已到客人手里。');
+    out.consumer.push(kase);
+  });
+}
+
 /* 日界结算：审查审完、合同到期、协商/仲裁出结果、商标续展与申请办结、
  * 取证/投诉/诉讼落地。幂等：状态一变就不再重复结算、入账。无状态时
  * 直接返回，绝不因结算把键建出来。 */
 function lawTick(day) {
-  const out = { reviewed: [], expired: [], claims: [], trademark: null, applications: [], ipCases: [] };
+  const out = { reviewed: [], expired: [], claims: [], trademark: null, applications: [], ipCases: [], licenses: [], ads: [], consumer: [] };
   if (!_lawHasState()) return out;
   const st = lawState(true);
   const today = (day == null) ? _lawDay() : Math.floor(+day);
@@ -1472,6 +2048,9 @@ function lawTick(day) {
       out.ipCases.push(kase);
     }
   });
+  _lawTickLicenses(st, today, out);
+  _lawTickAds(st, today, out);
+  _lawTickConsumer(st, today, out);
   return out;
 }
 if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.law = {
@@ -1482,6 +2061,11 @@ if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.law = {
   sendClaimLetter: lawSendClaimLetter, negotiateClaim: lawNegotiateClaim, startArbitration: lawStartArbitration,
   renewTrademark: lawRenewTrademark, applyIP: lawApplyIP, collectEvidence: lawCollectEvidence,
   complainInfringement: lawComplainInfringement, sueInfringement: lawSueInfringement,
+  licenses: lawLicenses, licenseCalendar: lawLicenseCalendar, renewLicense: lawRenewLicense,
+  ads: lawAds, adCheckCopy: lawAdCheckCopy, adCreate: lawAdCreate, adReview: lawAdReview,
+  adFix: lawAdFix, adLaunch: lawAdLaunch,
+  consumer: lawConsumerView, consumerDeposit: lawConsumerDeposit, consumerWithdraw: lawConsumerWithdraw,
+  consumerAdvancePay: lawConsumerAdvancePay, consumerEscalate: lawConsumerEscalate,
   tick: lawTick, restore: lawRestore,
 };
 
@@ -1584,6 +2168,71 @@ function renderLawContracts(el, B, dept) {
       return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(kase.title) + '</span><span class="pill mid">' + kase.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
     }).join('') +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">商标到期不续，招牌就没人护着，仿冒的会越来越多。维权先取证再动手，证据够硬投诉就能摘招牌，证据薄硬打官司容易输。</div></div>';
+  /* ---- v2.47 二期：证照日历 / 广告审查 / 消费者保障 ---- */
+  const cal = lawLicenseCalendar();
+  const licSoon = cal.expired.concat(cal.renewing, cal.due90.filter(l => cal.expired.indexOf(l) < 0));
+  html += '<div class="miniCard glass" style="margin-top:12px"><h4>各店证照日历</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">' +
+    (cal.total ? cal.storeCount + ' 家店共 ' + cal.total + ' 张证照：食品经营许可证、消防年检、员工健康证。' : '还没有门店证照记进来。') +
+    (cal.expired.length ? '眼下有 ' + cal.expired.length + ' 张已经过期，得赶紧补办，还要交罚款。' : '') +
+    (cal.due30.length ? '30 天内到期的有 ' + cal.due30.length + ' 张，' : '') +
+    (cal.due90.length ? '三个月内到期的有 ' + cal.due90.length + ' 张，提前办年检不慌。' : '近三个月没有要到期的证照。') +
+    (cal.finePaidTotal ? '到今天为止证照过期罚款一共交了 ' + _lawMoney(cal.finePaidTotal) + '。' : '') + '</div>';
+  if (licSoon.length) {
+    html += '<table class="pl"><tr><th>门店</th><th>证照</th><th class="r">到期</th><th>状态</th><th></th></tr>' +
+      licSoon.map(l => {
+        let action = '';
+        if (l.status === '年检中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">年检中 · 还剩 ' + Math.max(0, (l.dueDay || today) - today) + ' 天办结</span>';
+        else action = btn('lic-renew', l.id, (l.status === '已过期' ? '过期补办 · ' : '办年检续期 · ') + _lawMoney(l.fee) + ' / ' + l.days + ' 天', null, l.status === '已过期');
+        return '<tr><td><b>' + _lawEsc(l.storeName) + '</b></td><td>' + l.typeLabel + (l.renewals ? '<div style="font-size:11px;color:var(--mut);font-weight:700">已年检续期 ' + l.renewals + ' 次</div>' : '') + '</td>' +
+          '<td class="r">' + _lawDate(l.expiryDay) + '<br><span style="color:' + (l.daysLeft < 0 ? '#FF9D9D' : l.daysLeft <= 30 ? '#F5C86B' : 'var(--mut)') + '">' + (l.daysLeft < 0 ? '已过期 ' + (-l.daysLeft) + ' 天' : '还剩 ' + l.daysLeft + ' 天') + '</span></td>' +
+          '<td><span class="pill' + (l.status === '已过期' ? ' warn' : l.status === '年检中' ? ' mid' : '') + '">' + l.status + '</span>' + (l.fineDue ? '<div style="font-size:11px;color:#FF9D9D;font-weight:800">罚款 ' + _lawMoney(l.fineDue) + ' 待交</div>' : '') + '</td>' +
+          '<td class="r">' + action + '</td></tr>';
+      }).join('') + '</table>';
+  } else if (cal.total) {
+    html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">各店证照都在有效期内，吴律师盯着到期日子，临近了会提醒。</div>';
+  }
+  html += '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">年检要花钱也要等几天，提前三个月内就能办。拖过期要交罚款，补办还加收五成，门店证照也会标成过期，客人看见心里犯嘀咕。</div></div>';
+  /* 广告审查 */
+  const ads = lawAds();
+  html += '<div class="miniCard glass" style="margin-top:12px"><h4>广告稿审查</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">广告投出去之前先过吴律师这一关：「第一」「最佳」这类极限词、治病功效、带条件的「免费」，查到就拦下，改好重新审，审过才能投放。' +
+    (ov.adBlocked ? '眼下有 ' + ov.adBlocked + ' 稿被拦着等改文案。' : '') + (ov.adRunning ? '有 ' + ov.adRunning + ' 稿正在投放。' : '') + '</div>' +
+    '<div class="formGrid"><div><label>广告标题</label><input id="lawAdTitle" placeholder="比如：冬日新菜海报"></div>' +
+    '<div><label>广告文案</label><input id="lawAdCopy" placeholder="写客人会看到的那句话"></div>' +
+    '<div><label>&nbsp;</label><button class="actBtn" data-law-act="ad-create">交广告稿</button></div></div>';
+  html += ads.map(ad => {
+    let action = '';
+    if (ad.status === '待审查') action = btn('ad-review', ad.id, '送审查 · ' + _lawMoney(LAW_PARAMS.adReviewFee) + ' / ' + LAW_PARAMS.adReviewDays + ' 天');
+    else if (ad.status === '审查中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">审查中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
+    else if (ad.status === '已拦截') action = btn('ad-fix', ad.id, '改文案 · ' + _lawMoney(LAW_PARAMS.adFixFee) + ' / ' + LAW_PARAMS.adFixDays + ' 天', null, true);
+    else if (ad.status === '改文案中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">改文案中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
+    else if (ad.status === '审查通过') action = btn('ad-launch', ad.id, '投放 ' + LAW_PARAMS.adLaunchDays + ' 天 · ' + _lawMoney(LAW_PARAMS.adLaunchFee));
+    else if (ad.status === '投放中') action = '<span style="color:#7BC98F;font-size:12px;font-weight:800">投放中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
+    const detail = '「' + _lawEsc(ad.copy) + '」' +
+      (ad.status === '已拦截' && ad.violations.length ? '<div style="color:#FF9D9D;font-weight:800;margin-top:4px">被拦下的原因：' + ad.violations.map(v => _lawEsc(v.why)).join('；') + '。</div>' : '') +
+      (ad.cost ? '<div style="color:var(--mut);font-size:11.5px;margin-top:4px">这稿前后花了 ' + _lawMoney(ad.cost) + '。</div>' : '');
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(ad.title) + '</span><span class="pill' + (ad.status === '已拦截' ? ' warn' : ad.status === '审查通过' || ad.status === '投放中' ? '' : ' mid') + '">' + ad.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
+  }).join('') + '</div>';
+  /* 消费者保障 */
+  const cu = lawConsumerView();
+  html += '<div class="miniCard glass" style="margin-top:12px"><h4>消费者保障金</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">先备一笔钱在法务这边，客人投诉要紧的先赔付、后核对，客人气先消，店里再慢慢查。保障金现有 <b style="color:var(--text)">' + _lawMoney(cu.fund) + '</b>，按每家店备 ' + _lawMoney(LAW_PARAMS.consumerFundPerStore) + ' 算，该备 ' + _lawMoney(cu.target) + (cu.gap ? '，还差 ' + _lawMoney(cu.gap) : '，已经备够了') + '。' +
+    (cu.paidOut ? '到今天为止先行赔付和升级结清一共赔出 ' + _lawMoney(cu.paidOut) + '。' : '') +
+    (cu.openComplaints ? '眼下还有 ' + cu.openComplaints + ' 条投诉没跟进完' + (cu.urgentComplaints ? '，其中 ' + cu.urgentComplaints + ' 条要紧或拖过了期限' : '') + '。' : '眼下没有没跟进完的投诉。') + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+    btn('cu-deposit', '10000', '存入保障金 ' + _lawMoney(10000)) +
+    btn('cu-deposit', '30000', '存入保障金 ' + _lawMoney(30000)) +
+    (cu.fund > cu.target ? btn('cu-withdraw', String(cu.fund - cu.target), '抽回超出部分 ' + _lawMoney(cu.fund - cu.target)) : '') + '</div>';
+  if (cu.urgentList.length) {
+    html += cu.urgentList.map(c => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(c.storeName) + ' · ' + _lawEsc(c.kind) + '</span><span class="pill mid">' + (c.grade >= 3 ? '很要紧' : c.grade === 2 ? '要紧' : '拖过了期限') + '</span>' +
+      '<span style="margin-left:auto">' + (c.paid ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已经赔过了</span>' : btn('cu-advance', c.id, '先行赔付 ' + _lawMoney(c.advanceAmount)) + ' ' + btn('cu-escalate', c.id, '升级法务盯办', null, true)) + '</span></div>' +
+      '<div class="rc">客人还在等说法。先行赔付从保障金出，不够的从现金补，赔完两天后回访；升级到法务盯办，' + LAW_PARAMS.consumerEscalateDays + ' 天内给客人结清。</div></div>').join('');
+  }
+  if (cu.cases.length) {
+    html += cu.cases.slice(0, 6).map(kase => '<div class="kvR"><span>' + _lawEsc(kase.storeName) + '「' + _lawEsc(kase.kind) + '」升级投诉</span><span style="color:var(--mut);font-size:12px;font-weight:700">' + kase.status + (kase.status === '处理中' ? ' · ' + _lawDate(kase.dueDay) + ' 前结清' : kase.settled ? ' · 赔付 ' + _lawMoney(kase.settled) : '') + '</span></div>').join('');
+  }
+  html += '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">保障金没备够的部分只能抽不出来，客人那边得留着。赔过的客人不会重复赔，回访确认满意才算完。</div></div>';
   el.innerHTML = html;
   const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
   el.querySelectorAll('[data-law-act]').forEach(b => b.addEventListener('click', () => {
@@ -1612,6 +2261,19 @@ function renderLawContracts(el, B, dept) {
     else if (act === 'ip-evidence') lawCollectEvidence(id);
     else if (act === 'ip-complain') lawComplainInfringement(id);
     else if (act === 'ip-sue') lawSueInfringement(id);
+    else if (act === 'lic-renew') lawRenewLicense(id);
+    else if (act === 'ad-create') {
+      const tEl = el.querySelector ? el.querySelector('#lawAdTitle') : null;
+      const cEl = el.querySelector ? el.querySelector('#lawAdCopy') : null;
+      lawAdCreate(tEl ? tEl.value : '', cEl ? cEl.value : '');
+    }
+    else if (act === 'ad-review') lawAdReview(id);
+    else if (act === 'ad-fix') lawAdFix(id);
+    else if (act === 'ad-launch') { if (ask('投放这一轮要花 ' + _lawMoney(LAW_PARAMS.adLaunchFee) + '，投 ' + LAW_PARAMS.adLaunchDays + ' 天。确定投放？')) lawAdLaunch(id); else return; }
+    else if (act === 'cu-deposit') lawConsumerDeposit(+id);
+    else if (act === 'cu-withdraw') lawConsumerWithdraw(+id);
+    else if (act === 'cu-advance') { if (ask('先行赔付是客人先拿到钱、店里再慢慢核。确定赔付？')) lawConsumerAdvancePay(id); else return; }
+    else if (act === 'cu-escalate') lawConsumerEscalate(id);
     renderLawContracts(el, B, dept);
   }));
 }

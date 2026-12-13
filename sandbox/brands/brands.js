@@ -62,6 +62,12 @@
  *     押着不算收入、品控巡检真花钱、巡检再不过收回招牌，
  *     与加盟分开记账不双计。日推进入口 brandV246Tick(day)
  *     （已挂进 brandDayTick，集成组在日界再调一次也幂等）。
+ *   · v2.47 遗留收尾：想借招牌的人不再是固定 8 家——名单每
+ *     90 天换一批（池子扩到 24 家轮着来），有人签约或退出
+ *     名单马上补上新的人，退出的人隔一批才可能再来谈；
+ *     加盟店的品牌归属认领补齐（合同/店名招牌认领、旧档懒
+ *     补齐），招牌价钱按加盟店真正挂的牌子算，不再一律
+ *     算到行无疆头上；子品牌合并时加盟店跟着换招牌。
  * 红线：钱只走 GAME.mut.money.*；不新增总部部门；界面文案只写游戏世界的事。
  * 就绪旗 BRANDS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 BRAND_PARAMS 参数区，可调数值集中于此。
@@ -278,6 +284,8 @@ var BRAND_PARAMS = {
   licenseRenewFeeRatio: 0.5,  // 续约费 = 原授权费一半，再续 3 年
   licenseCatchupCap: 62,      // 一次快进最多补算 62 天授权生意
   licenseLedgerCap: 365,
+  licenseCandShow: 8,         // 名单上同时摆几位想借招牌的人
+  licenseCandRefreshDays: 90, // 名单每 90 天换一批；退出的人隔这么久才可能再来谈
 };
 /* 能做的新牌子四种：哪类客人更买账、客单多少、食材成本率大概多少 */
 var BRAND_KIND_POOL = [
@@ -309,6 +317,24 @@ var BRAND_LICENSE_POOL = [
   { name: '江门市侨乡餐饮有限公司', city: '江门', plannedStores: 2, diligence: 58 },
   { name: '汕头市潮味餐饮有限公司', city: '汕头', plannedStores: 2, diligence: 71 },
   { name: '湛江市海鲜大排档餐饮有限公司', city: '湛江', plannedStores: 1, diligence: 48 },
+  /* 第二批（名单换批时轮上来，城市与第一批不重，免得同城撞车） */
+  { name: '广州市穗香餐饮管理有限公司', city: '广州', plannedStores: 3, diligence: 84 },
+  { name: '深圳市鹏城味业餐饮有限公司', city: '深圳', plannedStores: 2, diligence: 77 },
+  { name: '清远市凤城餐饮有限公司', city: '清远', plannedStores: 1, diligence: 69 },
+  { name: '韶关市丹霞餐饮有限公司', city: '韶关', plannedStores: 2, diligence: 62 },
+  { name: '梅州市客都餐饮有限公司', city: '梅州', plannedStores: 1, diligence: 81 },
+  { name: '阳江市海陵餐饮有限公司', city: '阳江', plannedStores: 2, diligence: 57 },
+  { name: '茂名市油城餐饮有限公司', city: '茂名', plannedStores: 1, diligence: 73 },
+  { name: '肇庆市端州餐饮有限公司', city: '肇庆', plannedStores: 2, diligence: 66 },
+  /* 第三批 */
+  { name: '南宁市邕江餐饮管理有限公司', city: '南宁', plannedStores: 2, diligence: 78 },
+  { name: '长沙市湘江餐饮有限公司', city: '长沙', plannedStores: 3, diligence: 83 },
+  { name: '厦门市鹭岛餐饮有限公司', city: '厦门', plannedStores: 2, diligence: 75 },
+  { name: '南昌市赣江餐饮有限公司', city: '南昌', plannedStores: 1, diligence: 64 },
+  { name: '海口市椰城餐饮有限公司', city: '海口', plannedStores: 2, diligence: 70 },
+  { name: '桂林市漓江餐饮有限公司', city: '桂林', plannedStores: 1, diligence: 86 },
+  { name: '泉州市刺桐餐饮有限公司', city: '泉州', plannedStores: 2, diligence: 59 },
+  { name: '赣州市虔城餐饮有限公司', city: '赣州', plannedStores: 1, diligence: 52 },
 ];
 /* 商标查重比对池兜底（§3.2）：rivals 域未就绪时用四家对手的既定名 */
 var BRAND_RIVAL_NAMES_FALLBACK = ['粤陈记', '味先生', '老广记', '点都德式茶楼'];
@@ -581,6 +607,10 @@ function brandDedupList(st) {
       brandMergeInto(seen[key], b); merged++;
       /* 同名合并时授权合同跟着招牌走，不留在已合并掉的牌子上 */
       (st.licenses || []).forEach(function (lic) { if (lic && lic.brandId === b.id) lic.brandId = seen[key].id; });
+      /* 加盟店也跟着招牌走，归属不留在已合并掉的牌子上（v2.47） */
+      brandFranchiseStoresRaw().forEach(function (fs) {
+        if (fs && fs.brandId === b.id) { fs.brandId = seen[key].id; fs.brandName = seen[key].name; }
+      });
     }
     else { if (key) seen[key] = b; out.push(b); }
   });
@@ -3229,12 +3259,54 @@ function brandSitePortfolioFactor(brandId, city) {
  * 价钱——公司整体值多少在财务那边看，招牌的价钱已经含在
  * 生意里了，这里再叠一遍就是同一块招牌算两遍。授权给别
  * 人用的店是别人的店，不算加盟店，单独列。 */
+function brandFranchiseStoresRaw() {
+  try {
+    var fr = GAME && GAME.state && GAME.state.franchise;
+    return (fr && Array.isArray(fr.stores)) ? fr.stores : [];
+  } catch (e) { return []; }
+}
+function brandListRaw() {
+  try {
+    var st = GAME && GAME.state && GAME.state.brands;
+    return (st && Array.isArray(st.list)) ? st.list : [];
+  } catch (e) { return []; }
+}
+/* 加盟店挂的是哪块招牌（v2.47）：先认店上记的归属，再认合同
+ * 上记的，最后按店名开头的招牌认领；都认不出来才是行无疆
+ * 的老加盟店。认领结果顺手写回店上，旧档读一次就补齐，
+ * 之后招牌价钱按真正挂的牌子算，不再一律算行无疆。 */
+function brandFranchiseStoreBrandId(s) {
+  if (!s) return BRAND_PARAMS.mainBrandId;
+  var brands = brandListRaw();
+  var nameOf = function (id) {
+    for (var i = 0; i < brands.length; i++) if (brands[i] && brands[i].id === id) return brands[i].name;
+    return id === BRAND_PARAMS.mainBrandId ? brandMainName() : (s.brandName || '');
+  };
+  var resolved = s.brandId || null;
+  if (!resolved && s.partnerId) {
+    try {
+      var partners = (GAME.state.franchise && GAME.state.franchise.partners) || [];
+      for (var i = 0; i < partners.length; i++) {
+        if (partners[i] && partners[i].id === s.partnerId && partners[i].brandId) { resolved = partners[i].brandId; break; }
+      }
+    } catch (e) {}
+  }
+  if (!resolved && s.name) {
+    var sign = String(s.name).split('·')[0];
+    for (var j = 0; j < brands.length; j++) {
+      if (brands[j] && brands[j].name === sign) { resolved = brands[j].id; break; }
+    }
+    if (!resolved && sign === brandMainName()) resolved = BRAND_PARAMS.mainBrandId;
+  }
+  if (!resolved) resolved = BRAND_PARAMS.mainBrandId;
+  if (!s.brandId) s.brandId = resolved;            // 旧档懒补齐：认领完写回去
+  if (!s.brandName) s.brandName = nameOf(resolved);
+  return resolved;
+}
 function brandFranchiseCountFor(brandId) {
-  var stores = [];
-  try { stores = (GAME && GAME.state && GAME.state.franchise && GAME.state.franchise.stores) || []; } catch (e) { stores = []; }
-  return stores.filter(function (s) {
+  return brandFranchiseStoresRaw().filter(function (s) {
     if (!s || s.state === '已摘牌' || s.state === '已关店' || s.terminatedDay) return false;
-    return (s.brandId || BRAND_PARAMS.mainBrandId) === brandId;
+    return brandFranchiseStoreBrandId(s) === brandId;
   }).length;
 }
 function brandLicenseListRaw() {
@@ -3664,6 +3736,7 @@ function brandShutdownBrand(brandId) {
     lic.depositHeld = 0;
     lic.state = '随招牌关停了结';
     lic.endedDay = day;
+    brandLicenseCandCooldown(lic.licensee, day);
     brandLicenseLedgerPush(lic, '关停了结', -x.compensation, '招牌关停，赔 ' + brandMoney(x.compensation) + '、保证金退还，授权收回');
   });
   var destStores = [];
@@ -3732,6 +3805,7 @@ function brandMergePreview(fromId, toId) {
     return { licenseId: lic.id, licensee: lic.licensee, city: lic.city };
   });
   pv.licenseFee = P.mergeLicenseFee * pv.licenses.length;
+  pv.franchiseCount = brandFranchiseCountFor(from.id); // 加盟店跟着换招牌，不另收费（合同照旧）
   pv.totalCost = pv.signCost + pv.menuCost + pv.trademarkFee + pv.licenseFee;
   var available = brandBudgetView(from).available;
   pv.available = available;
@@ -3748,7 +3822,8 @@ function brandMergePreview(fromId, toId) {
       + '换招牌门头 ' + brandMoney(pv.signCost) + '、菜单与培训换过来 ' + brandMoney(pv.menuCost)
       + '、商标过户 ' + brandMoney(pv.trademarkFee)
       + (pv.licenses.length ? '、' + pv.licenses.length + ' 份授权合同跟着换招牌花 ' + brandMoney(pv.licenseFee) : '')
-      + '，一共 ' + brandMoney(pv.totalCost) + '。',
+      + '，一共 ' + brandMoney(pv.totalCost) + '。'
+      + (pv.franchiseCount ? '挂「' + from.name + '」招牌的 ' + pv.franchiseCount + ' 家加盟店也跟着换上「' + to.name + '」的招牌，合同照旧。' : ''),
     '「' + from.name + '」账上的钱、攒下的名气都并到「' + to.name + '」名下，原招牌停用；钱先花「' + from.name + '」账上的，差的 '
       + brandMoney(pv.fromCash) + ' 从集团现金补。',
   ];
@@ -3805,6 +3880,17 @@ function brandMergeBrand(fromId, toId) {
   brandLedgerPush(from, { type: '合并并出', amount: 0, why: '「' + from.name + '」并进「' + to.name + '」，账目一并过去' });
   var fromLedger = from.budget.ledger;
   from.budget = { approved: 0, funded: 0, spent: 0, stageCap: 0, ledger: fromLedger };
+  /* 加盟店跟着换招牌：归属与店名一起改，合同与账照旧（v2.47） */
+  brandFranchiseStoresRaw().forEach(function (fs) {
+    if (!fs || brandFranchiseStoreBrandId(fs) !== from.id) return;
+    fs.brandId = to.id; fs.brandName = to.name;
+    if (fs.name && fs.name.indexOf(from.name) === 0) fs.name = to.name + fs.name.slice(from.name.length);
+  });
+  try {
+    ((GAME.state.franchise && GAME.state.franchise.partners) || []).forEach(function (pt) {
+      if (pt && pt.brandId === from.id) { pt.brandId = to.id; pt.brandName = to.name; }
+    });
+  } catch (e) {}
   /* 授权合同跟着换招牌 */
   pv.licenses.forEach(function (x) {
     brandLicenseListRaw().forEach(function (lic) {
@@ -3857,6 +3943,15 @@ function brandLicenseDomainRepair(st) {
   if (!Array.isArray(st.licenses)) st.licenses = [];
   if (typeof st.licenseSeq !== 'number') st.licenseSeq = st.licenses.length;
   if (!Array.isArray(st.licenseLedger)) st.licenseLedger = [];
+  /* v2.47 名单换批：旧档从读档这天起算一批，眼下这批人不变，
+   * 90 天后换下一批；退出过的人记个日子，隔一批才再来谈。 */
+  if (typeof st.licenseCandGen !== 'number') st.licenseCandGen = 0;
+  if (typeof st.licenseCandRefreshDay !== 'number') {
+    st.licenseCandRefreshDay = brandDay() + BRAND_PARAMS.licenseCandRefreshDays;
+  }
+  if (!st.licenseCandCooldown || typeof st.licenseCandCooldown !== 'object' || Array.isArray(st.licenseCandCooldown)) {
+    st.licenseCandCooldown = {};
+  }
   st.licenses.forEach(function (lic) {
     if (!lic || typeof lic !== 'object') return;
     if (!lic.state) lic.state = '营业中';
@@ -3942,29 +4037,72 @@ function brandLicenseTerms(b, cand) {
     estDailyPerStore: Math.max(800, Math.round(avgDaily * 0.8)),
   };
 }
+/* 名单换批（v2.47）：到日子整批换人，快进很多天也只按批数
+ * 推进、只报一次信；同一天重复调用不重复换。 */
+function brandLicenseCandRefresh(st, day) {
+  if (typeof day !== 'number') day = brandDay();
+  var changed = 0;
+  while (day >= st.licenseCandRefreshDay) {
+    st.licenseCandGen++;
+    st.licenseCandRefreshDay += BRAND_PARAMS.licenseCandRefreshDays;
+    changed++;
+  }
+  if (changed) {
+    brandFeed('想借招牌开店的人换了一批，上一批没谈成的先散了，新来的人在品牌页里能看到。');
+  }
+  return changed;
+}
+function brandLicenseCandidateInfo() {
+  var st = brandState();
+  brandLicenseCandRefresh(st, brandDay());
+  return {
+    generation: st.licenseCandGen, refreshDay: st.licenseCandRefreshDay,
+    refreshDays: BRAND_PARAMS.licenseCandRefreshDays, showCount: BRAND_PARAMS.licenseCandShow,
+    lines: ['想借招牌的人每 ' + BRAND_PARAMS.licenseCandRefreshDays + ' 天换一批，下一批'
+      + brandDateText(st.licenseCandRefreshDay) + '来；名单上有人签了约或退出了，马上补上新的人。'],
+  };
+}
+/* 这一批摆在名单上的人：按批次轮着取，正在用招牌的、同城已
+ * 有人在用的、刚退出还没隔够日子的不摆；摆满一名单为止——
+ * 有人签约或退出，空位当场由后面的人补上。 */
+function brandLicenseOffered(b) {
+  var st = brandState();
+  var day = brandDay();
+  brandLicenseCandRefresh(st, day);
+  var active = brandActiveLicenses(b.id);
+  var start = (st.licenseCandGen * BRAND_PARAMS.licenseCandShow) % BRAND_LICENSE_POOL.length;
+  var out = [];
+  for (var k = 0; k < BRAND_LICENSE_POOL.length && out.length < BRAND_PARAMS.licenseCandShow; k++) {
+    var i = (start + k) % BRAND_LICENSE_POOL.length;
+    var cand = BRAND_LICENSE_POOL[i];
+    if (active.some(function (lic) { return lic.licensee === cand.name; })) continue;
+    if (active.some(function (lic) { return lic.city === cand.city; })) continue;
+    if ((st.licenseCandCooldown[cand.name] || 0) > day) continue;
+    out.push({ cand: cand, idx: i });
+  }
+  return out;
+}
 function brandLicenseCandidates(brandId) {
   var b = brandById(brandId);
   if (!b) return [];
-  var active = brandActiveLicenses(b.id);
-  var out = [];
-  BRAND_LICENSE_POOL.forEach(function (cand, i) {
-    if (active.some(function (lic) { return lic.licensee === cand.name; })) return;
-    if (active.some(function (lic) { return lic.city === cand.city; })) return;
+  var info = brandLicenseCandidateInfo();
+  return brandLicenseOffered(b).map(function (row) {
+    var cand = row.cand;
     var terms = brandLicenseTerms(b, cand);
-    out.push({
-      candidateId: 'cand-' + i, licensee: cand.name, city: cand.city,
+    return {
+      candidateId: 'cand-' + row.idx, licensee: cand.name, city: cand.city,
       plannedStores: cand.plannedStores,
       reputationLabel: cand.diligence >= 80 ? '做事认真的老餐饮' : cand.diligence >= 65 ? '做事还算踏实' : '做事有点毛糙，要盯紧',
       upfrontFee: terms.upfrontFee, royaltyRate: terms.royaltyRate, deposit: terms.deposit,
       termDays: terms.termDays, estDailyPerStore: terms.estDailyPerStore,
       estMonthlyRoyalty: Math.round(terms.estDailyPerStore * cand.plannedStores * 30 * terms.royaltyRate),
+      generation: info.generation, refreshDay: info.refreshDay,
       lines: [cand.name + '想在' + cand.city + '借「' + b.name + '」的招牌开 ' + cand.plannedStores + ' 家店：授权费 '
         + brandMoney(terms.upfrontFee) + '、品控保证金 ' + brandMoney(terms.deposit) + ' 先押着，生意分成 '
         + Math.round(terms.royaltyRate * 1000) / 10 + '%，一个月大约分 ' + brandMoney(Math.round(terms.estDailyPerStore * cand.plannedStores * 30 * terms.royaltyRate))
         + '，合同 ' + Math.round(terms.termDays / 365) + ' 年。'],
-    });
+    };
   });
-  return out;
 }
 function brandLicenseSign(brandId, candidateId) {
   var b = brandById(brandId);
@@ -3980,6 +4118,9 @@ function brandLicenseSign(brandId, candidateId) {
   }
   if (active.some(function (lic) { return lic.city === cand.city; })) {
     return { ok: false, reason: cand.city + '已经有一家在用「' + b.name + '」的招牌了，同一座城市不再借第二家，免得自己跟自己抢客。' };
+  }
+  if (!brandLicenseOffered(b).some(function (row) { return row.idx === candIdx; })) {
+    return { ok: false, reason: cand.name + '已经不在这一批名单上了，等下一批人来再看。' };
   }
   var terms = brandLicenseTerms(b, cand);
   var st = brandState();
@@ -4030,6 +4171,12 @@ function brandLicenseSettle(lic, day) {
   }
   return amount;
 }
+function brandLicenseCandCooldown(licensee, day) {
+  try {
+    var st = brandState();
+    st.licenseCandCooldown[licensee] = day + BRAND_PARAMS.licenseCandRefreshDays;
+  } catch (e) {}
+}
 function brandLicenseRevokeInternal(lic, day, why) {
   var b = brandById(lic.brandId);
   var settled = brandLicenseSettle(lic, day);
@@ -4046,6 +4193,7 @@ function brandLicenseRevokeInternal(lic, day, why) {
   }
   lic.state = '已收回';
   lic.revokedDay = day;
+  brandLicenseCandCooldown(lic.licensee, day); // 退出的人隔一批才可能再来谈，空位马上补新的人
   lic.revokeWhy = why || '';
   if (b && b.asset) {
     /* 招牌在外面被做砸了又收回来，客人多少会念叨，美誉度掉一点 */
@@ -4183,6 +4331,7 @@ function brandLicenseExpire(lic, day) {
   }
   lic.state = '已到期';
   lic.expiredDay = day;
+  brandLicenseCandCooldown(lic.licensee, day);
   brandLicenseLedgerPush(lic, '合同到期', -refund, '合同到期，保证金 ' + brandMoney(refund) + (refunded || !refund ? ' 退还' : ' 待退') + '，招牌收回');
   brandFeed(lic.licensee + '借「' + (b ? b.name : '') + '」招牌的合同到期了，保证金 ' + brandMoney(refund) + ' 退还，招牌收回。');
   return { settledRoyalty: settled, refund: refund, refunded: refunded };
@@ -4226,9 +4375,12 @@ function brandLicenseView() {
     totals.depositHeld += lic.depositHeld || 0;
     if (lic.state === '营业中' || lic.state === '整改中') totals.active++;
   });
+  var candInfo = brandLicenseCandidateInfo();
   return {
     licenses: rows, totals: totals,
-    lines: ['授权是把招牌借给别人用，店是对方自己开的、盈亏对方自己担，不算加盟店，分成也不进加盟的账；加盟是别人按集团的店型开店，两边分开记，不双计。'],
+    candidateGeneration: candInfo.generation, candidateRefreshDay: candInfo.refreshDay,
+    lines: ['授权是把招牌借给别人用，店是对方自己开的、盈亏对方自己担，不算加盟店，分成也不进加盟的账；加盟是别人按集团的店型开店，两边分开记，不双计。']
+      .concat(candInfo.lines),
   };
 }
 
@@ -4240,7 +4392,8 @@ function brandLicenseView() {
 function brandV246Tick(day) {
   var st = brandState();
   if (typeof day !== 'number') day = brandDay();
-  var summary = { day: day, settled: 0, inspected: 0, revoked: 0, expired: 0, refunded: 0 };
+  var summary = { day: day, settled: 0, inspected: 0, revoked: 0, expired: 0, refunded: 0, candRefreshed: 0 };
+  summary.candRefreshed = brandLicenseCandRefresh(st, day); // 名单到日子换一批（v2.47）
   st.list.forEach(function (b) { brandValueTickDay(b, day); });
   st.licenses.forEach(function (lic) {
     if (lic.refundDue > 0 && brandCash() >= lic.refundDue) {
@@ -4369,6 +4522,8 @@ function brandsInstall() {
       GAME.sel.brandShutdownPreview = brandShutdownPreview;
       GAME.sel.brandMergePreview = brandMergePreview;
       GAME.sel.brandLicenseCandidates = brandLicenseCandidates;
+      GAME.sel.brandLicenseCandidateInfo = brandLicenseCandidateInfo;
+      GAME.sel.brandFranchiseCount = brandFranchiseCountFor;
       GAME.sel.brandLicenses = brandLicenseView;
     }
     if (GAME.mut) {
@@ -4418,6 +4573,7 @@ function brandsInstall() {
       GAME.mut.brands.mergePreview = brandMergePreview;
       GAME.mut.brands.mergeBrand = brandMergeBrand;
       GAME.mut.brands.licenseCandidates = brandLicenseCandidates;
+      GAME.mut.brands.licenseCandidateInfo = brandLicenseCandidateInfo;
       GAME.mut.brands.licenseSign = brandLicenseSign;
       GAME.mut.brands.licenseInspect = brandLicenseInspect;
       GAME.mut.brands.licenseRevoke = brandLicenseRevoke;

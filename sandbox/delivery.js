@@ -55,6 +55,11 @@
  * 确定性随机数：delivSetSeed(s) 后同一种子跑出相同的异常与距离；
  * 默认种子下与 SIM 旧随机流互不干扰（各用各的种子状态）。
  *
+ * v2.47 骑手运力调度：运力排班三档（照常排班零变化 / 跨店支援：
+ * 同城别家店的自家骑手也能接单 / 高峰增援：每店多一位增援骑手），
+ * 后两档每天按店真扣钱，扣不起自动退回照常排班。状态挂
+ * GAME.state.delivery.capacity，旧档懒补齐默认照常。
+ *
  * 就绪旗：函数声明会提升、var 初始化不会——SIM 的守卫只认 DELIV_READY，
  * 不认 typeof 函数名；否则启动补跑的 SIM.tick 可能在 delivery.js 的 var
  * 还没执行到赋值时就调进来，守卫放行却读到 undefined（实测教训）。
@@ -98,6 +103,13 @@ var DELIV_ANOMALY_LABEL = {
   complaint: '顾客投诉',
 };
 var DELIV_ACTIVE_STATES = ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'];
+/* v2.47 运力排班：每天每店花销。跨店支援让同城自家骑手互相补位；
+ * 高峰增援每店多一位增援骑手（真进骑手池接单送单）。 */
+var DELIV_CAPACITY_PLANS = {
+  standard: { id: 'standard', label: '照常排班', costPerStoreDay: 0, note: '各店骑手只送自家店的单' },
+  cross: { id: 'cross', label: '跨店支援', costPerStoreDay: 30, note: '同城哪家店忙，别家店骑手过去补位' },
+  peak: { id: 'peak', label: '高峰增援', costPerStoreDay: 150, note: '每家店多一位增援骑手，饭点不怕单压着' },
+};
 
 /* ---- 时间：读 SIM 时钟，没有 SIM 时读 GAME ---- */
 function delivNow() {
@@ -125,6 +137,15 @@ function delivState() {
   if (!st.stats) st.stats = { todayDeliv: 0, todayOnTime: 0, todayTimeout: 0, todayAnomaly: 0, todayProfit: 0, repurchase: DELIV_REPURCHASE_BASE };
   if (typeof st.stats.repurchase !== 'number') st.stats.repurchase = DELIV_REPURCHASE_BASE;
   if (!st._foodByStore) st._foodByStore = {};
+  /* v2.47 运力排班旧档懒补齐：默认照常排班，不花钱、不动骑手。 */
+  if (!st.capacity || typeof st.capacity !== 'object') {
+    st.capacity = { plan: 'standard', sinceDay: null, lastChargedDay: -1, paidTotal: 0, tempSeq: 0 };
+  }
+  if (!DELIV_CAPACITY_PLANS[st.capacity.plan]) st.capacity.plan = 'standard';
+  if (typeof st.capacity.lastChargedDay !== 'number') st.capacity.lastChargedDay = -1;
+  if (typeof st.capacity.paidTotal !== 'number') st.capacity.paidTotal = 0;
+  if (typeof st.capacity.tempSeq !== 'number') st.capacity.tempSeq = 0;
+  delivInstall();
   var storeCount = 0;
   try { storeCount = (GAME.state.stores && GAME.state.stores.list) ? GAME.state.stores.list.length : 0; } catch (e) {}
   if ((!st.riders || !st.riders.length || st._seedStoreCount !== storeCount) && typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores) delivSeed(st);
@@ -180,6 +201,17 @@ function delivSeed(st) {
  * 重新挂回骑手身上（状态与负载一致），不丢单。 */
 function delivRestore() {
   var st = delivState();
+  /* v2.47 增援骑手只在高峰增援排班时留队；读档时排班已不是增援的，
+   * 空闲增援直接退场，身上有单的送完这单再退（retiring）。 */
+  if (st.capacity && st.capacity.plan === 'peak') delivAddTempRiders(st); // 增援缺员补齐（当天已付过排班费）
+  if (!st.capacity || st.capacity.plan !== 'peak') {
+    st.riders = (st.riders || []).filter(function (r) {
+      if (!r.temp) return true;
+      var busy = (st.orders || []).some(function (o) { return o.riderId === r.id && DELIV_ACTIVE_STATES.indexOf(o.state) >= 0; });
+      if (busy) { r.retiring = true; return true; }
+      return false;
+    });
+  }
   (st.riders || []).forEach(function (r) { r.status = (r.shift === '休息') ? 'off' : 'idle'; r.load = 0; r.orders = []; });
   (st.orders || []).forEach(function (o) {
     if (DELIV_ACTIVE_STATES.indexOf(o.state) < 0 || !o.riderId) return;
@@ -478,11 +510,14 @@ function delivAssignRider(order, excludeRiderId) {
     if (r.city !== order.city) return; /* v2.4：骑手只跑本城——广州第三方池不再跨城接单（旧规则把广州骑手当万能，深圳/成都的单会被广州骑手接走）；外地城市靠各店自营骑手 */
     if (r.id === excludeRiderId) return;
     if (r.status !== 'idle' && !(r.load > 0 && r.load < 3)) return; // 满载（3 单）不派
-    if (r.provider === 'self' && r.storeId !== order.storeId && r.storeId !== null) return; // 自营骑手只跑本店
+    /* 自营骑手只跑本店；v2.47 跨店支援排班时同城别家店的自家骑手
+     * 也能补位（到店路程更远，派单顺位在本店骑手之后、第三方之前）。 */
+    var crossOk = st.capacity && st.capacity.plan === 'cross';
+    if (r.provider === 'self' && r.storeId !== order.storeId && r.storeId !== null && !crossOk) return;
     var p = delivProviderById(r.provider);
     if (r.provider !== 'self' && delivProviderLoad(r.provider) >= p.cap) return; // 第三方运力到上限
     var sameDir = r.orders.some(function (oid) { var oo = delivOrderById(oid); return oo && oo.address && oo.address.district === order.address.district; });
-    var dist = (r.storeId === order.storeId) ? 0.5 : (r.provider === 'self' ? 1.5 : 2.5); // 骑手到店距离：本店骑手最近，第三方次之
+    var dist = (r.storeId === order.storeId) ? 0.5 : (r.provider === 'self' ? (r.storeId === null ? 1.5 : 2.0) : 2.5); // 骑手到店距离：本店最近，跨店次之，第三方最远
     var score = dist * 2 + r.load * 5 + (r.provider !== 'self' ? 3 : 0) + (5 - (r.rating || 4.5)) * 2 - (sameDir ? 4 : 0); // 顺路合并减分（优先拼单）
     cands.push({ r: r, score: score, sameDir: sameDir });
   });
@@ -675,7 +710,7 @@ function delivCancelOrder(id, reason) {
   o.timeline.cancelled = delivNowAbs();
   o.cancelReason = reason || 'cancelled';
   var r = o.riderId ? delivRiderById(o.riderId) : null;
-  if (r) { r.load = Math.max(0, r.load - 1); r.orders = r.orders.filter(function (x) { return x !== o.id; }); if (r.load === 0) r.status = 'idle'; }
+  if (r) { r.load = Math.max(0, r.load - 1); r.orders = r.orders.filter(function (x) { return x !== o.id; }); if (r.load === 0) r.status = 'idle'; delivRetireTempIfDone(r); }
   st.ledger.push({ id: o.id, day: delivNow().day, storeId: o.storeId, type: o.type, provider: o.provider || null, amount: o.amount, fee: o.fee, providerFee: o.cost.providerFee, subsidy: o.cost.subsidy, compensation: comp, total: o.cost.total, profit: o.cost.profit, rating: null, anomaly: (o.anomaly && o.anomaly.type) || null, state: o.state });
   if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
   if (reason === 'refused' || reason === 'lost' || reason === 'address') st.stats.todayAnomaly++;
@@ -737,6 +772,7 @@ function _delivSettle(order, elapsedMin) {
     r.orders = r.orders.filter(function (x) { return x !== order.id; });
     if (r.load === 0) r.status = 'idle';
     else if (r.orders.length) r.status = 'toCustomer';
+    delivRetireTempIfDone(r);
   }
   st.ledger.push({ id: order.id, day: delivNow().day, storeId: order.storeId, type: order.type, provider: order.provider || null, amount: order.amount, fee: order.fee, providerFee: c.providerFee, subsidy: c.subsidy, compensation: c.compensation, total: c.total, profit: c.profit, rating: order.rating, anomaly: (order.anomaly && order.anomaly.type) || null, state: 'signed' });
   if (st.ledger.length > 800) st.ledger.splice(0, st.ledger.length - 800);
@@ -774,6 +810,7 @@ function delivDayReset(day, force) {
     return DELIV_ACTIVE_STATES.indexOf(o.state) >= 0 || (o.timeline && o.timeline.placed && Math.floor(o.timeline.placed / 1440) >= day);
   });
   _drng = _delivRng((_drngSeed + day * 97) >>> 0); // 每天换随机流，同天同种子可复现
+  if (!force) delivCapacityDayTick(day); // v2.47 新一天运力排班扣费（幂等）
   return st;
 }
 
@@ -908,4 +945,131 @@ function _delivStep(o, step) {
     return;
   }
 }
+/* ---- v2.47 骑手运力排班 ---- */
+function delivCapacityStores() {
+  var list = [];
+  try { list = (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  return list.filter(function (s) { return s && s.status !== '停业整顿' && s.status !== '已关闭'; });
+}
+function delivCapacityDailyCost(planId) {
+  var p = DELIV_CAPACITY_PLANS[planId || (delivState().capacity || {}).plan] || DELIV_CAPACITY_PLANS.standard;
+  return p.costPerStoreDay * Math.max(1, delivCapacityStores().length);
+}
+function delivCapacityInfo() {
+  var st = delivState();
+  var cap = st.capacity || { plan: 'standard' };
+  var p = DELIV_CAPACITY_PLANS[cap.plan] || DELIV_CAPACITY_PLANS.standard;
+  var self = (st.riders || []).filter(function (r) { return r.provider === 'self'; });
+  return {
+    plan: p.id, label: p.label, sinceDay: cap.sinceDay || null,
+    storeCount: Math.max(1, delivCapacityStores().length),
+    dailyCost: delivCapacityDailyCost(p.id), paidTotal: cap.paidTotal || 0,
+    selfRiders: self.length,
+    idleSelf: self.filter(function (r) { return r.status === 'idle'; }).length,
+    tempRiders: self.filter(function (r) { return r.temp && !r.retiring; }).length,
+    readyOrders: (st.orders || []).filter(function (o) { return o.state === 'ready'; }).length,
+    plans: Object.keys(DELIV_CAPACITY_PLANS).map(function (pid) {
+      var x = DELIV_CAPACITY_PLANS[pid];
+      return { planId: pid, label: x.label, dailyCost: delivCapacityDailyCost(pid), note: x.note };
+    }),
+  };
+}
+function delivCapacitySpend(amount, why) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && GAME.mut.money.spend) {
+      return !!GAME.mut.money.spend(amount, why, { acct: 'misc', bizRef: { type: 'deliveryCapacity', id: 'capacity' }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+function delivAddTempRiders(st) {
+  var added = 0;
+  delivCapacityStores().forEach(function (s) {
+    var has = (st.riders || []).some(function (r) { return r.temp && !r.retiring && r.storeId === s.id; });
+    if (has) return;
+    st.capacity.tempSeq = (st.capacity.tempSeq || 0) + 1;
+    var n = st.capacity.tempSeq;
+    var lng = (typeof s.lng === 'number') ? s.lng : 113.30, lat = (typeof s.lat === 'number') ? s.lat : 23.13;
+    st.riders.push({
+      id: 'rt' + n, name: DELIV_RIDER_NAMES[n % DELIV_RIDER_NAMES.length] + '（增援）',
+      city: s.city || '广州', storeId: s.id, provider: 'self', temp: true, retiring: false,
+      lng: lng, lat: lat, status: 'idle', load: 0, orders: [], rating: 4.6, trips: 0, onTime: 0,
+    });
+    added++;
+  });
+  return added;
+}
+function delivRemoveTempRiders(st) {
+  var removed = 0;
+  st.riders = (st.riders || []).filter(function (r) {
+    if (!r.temp) return true;
+    if ((r.load || 0) > 0) { r.retiring = true; return true; } // 身上有单，送完再退
+    removed++;
+    return false;
+  });
+  return removed;
+}
+function delivRetireTempIfDone(r) {
+  if (!r || !r.temp || !r.retiring || (r.load || 0) > 0) return false;
+  var st = delivState();
+  st.riders = (st.riders || []).filter(function (x) { return x.id !== r.id; });
+  return true;
+}
+function delivSetCapacityPlan(planId) {
+  var p = DELIV_CAPACITY_PLANS[planId];
+  if (!p) return { ok: false, reason: '这一档排班选不了。' };
+  var st = delivState(), cap = st.capacity, day = delivNow().day;
+  if (cap.plan === planId) return { ok: false, reason: '运力已经是「' + p.label + '」了。' };
+  var cost = delivCapacityDailyCost(planId);
+  /* 改档当天先付当天的钱（降档不退今天已付的）；付不起整档不动。 */
+  if (cost > 0 && !delivCapacitySpend(cost, '骑手运力排班：' + p.label + '（当日）')) {
+    return { ok: false, reason: '现金不足，改「' + p.label + '」今天要先付 ¥' + cost + '，排班照旧。' };
+  }
+  cap.plan = planId; cap.sinceDay = day;
+  cap.lastChargedDay = day; cap.paidTotal = (cap.paidTotal || 0) + cost;
+  var added = 0, removed = 0;
+  if (planId === 'peak') added = delivAddTempRiders(st);
+  else removed = delivRemoveTempRiders(st);
+  _delivFeed('骑手运力改「' + p.label + '」' + (cost ? '，今天花 ¥' + cost : '') + (added ? '，' + added + ' 位增援骑手到店' : ''));
+  try { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('delivery', { type: 'capacity', plan: planId }); } catch (e) {}
+  return { ok: true, plan: planId, label: p.label, costToday: cost, dailyCost: cost, tempAdded: added, tempRemoved: removed, info: delivCapacityInfo() };
+}
+/* 新一天扣排班费（lastChargedDay 幂等）；扣不起自动退回照常排班，
+ * 增援骑手退场，不欠账。供日界与 GAME time 订阅共用。 */
+function delivCapacityDayTick(day) {
+  var st = delivState(), cap = st.capacity;
+  if (typeof day !== 'number') day = delivNow().day;
+  if (!cap || cap.plan === 'standard' || cap.lastChargedDay >= day) return 0;
+  var p = DELIV_CAPACITY_PLANS[cap.plan] || DELIV_CAPACITY_PLANS.standard;
+  var cost = delivCapacityDailyCost(cap.plan);
+  if (cost > 0 && !delivCapacitySpend(cost, '骑手运力排班：' + p.label + '（当日）')) {
+    cap.plan = 'standard'; cap.sinceDay = day; cap.lastChargedDay = day;
+    delivRemoveTempRiders(st);
+    _delivFeed('现金不够付「' + p.label + '」每天 ¥' + cost + '，骑手运力退回照常排班');
+    try { if (GAME._bump) GAME._bump(); if (GAME.emit) GAME.emit('delivery', { type: 'capacity', plan: 'standard' }); } catch (e) {}
+    return 0;
+  }
+  cap.lastChargedDay = day;
+  cap.paidTotal = (cap.paidTotal || 0) + cost;
+  if (cap.plan === 'peak') delivAddTempRiders(st); // 新开的店也补增援
+  return cost;
+}
+var _delivCapSubFor = null;
+function delivInstall() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME) return false;
+    if (GAME.sel) GAME.sel.delivCapacityInfo = delivCapacityInfo;
+    if (GAME.mut && GAME.mut.delivery) {
+      GAME.mut.delivery.setCapacityPlan = delivSetCapacityPlan;
+      GAME.mut.delivery.capacityDayTick = delivCapacityDayTick;
+    }
+    if (_delivCapSubFor !== GAME && typeof GAME.on === 'function') {
+      _delivCapSubFor = GAME;
+      GAME.on('time', function () { try { delivCapacityDayTick(delivNow().day); } catch (e) {} });
+    }
+    return true;
+  } catch (e) { return false; }
+}
+delivInstall();
+
 DELIV_READY = true; // 本文件全部执行完（常量与函数都已赋值），SIM 的守卫从此放行

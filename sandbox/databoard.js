@@ -1,0 +1,541 @@
+/* ================= 经营总览 · 数据深化（sandbox/databoard.js）v2.47 =================
+ * 三件事，全部只读现算、不编数、没数据如实标「暂无」：
+ *  1) 自定义看板：玩家挑想看的数、排顺序，布局存 GAME.state.databoard
+ *     （只在玩家动手挑过之后才落键；没挑过读默认布局，开局零变化；
+ *      存档整体克隆 GAME.state 时自动进档，恢复需 save.js 加一行白名单，
+ *      见文件末尾接线说明；旧档没有这个键照常读、走默认布局）。
+ *  2) 异动说明：拿最近一天的账（money.journalDaily）跟此前至多 7 天的
+ *     日均比，涨跌够大才报，并从现有家底里找依据数字（不健康门店、
+ *     对手贴身压力、食材占营收几成等），找不到就直说暂未找到。
+ *  3) 门店比一比：同城 / 同业态 / 规模相近三组可比门店，现算营收、
+ *     健康、每座营收、评分的名次与跟中间那家的差距。
+ * 本文件不动现金、不动人、不推进日子；唯一的写操作是存玩家挑的布局。
+ * 界面文案只写游戏世界里的事（营收、账目、门店），不写系统怎么算。
+ * 加载位置建议：store.js 之后、hq.js 之前或之后均可（只依赖 GAME 与
+ * 各域的只读状态，全部 typeof 守卫）；build-twin 拼接区块由集成组添加。
+ */
+
+var DB_LAYOUT_DEFAULT = ['cash', 'revToday', 'storeCount', 'avgHealth', 'pendingAppr', 'cashDays'];
+var DB_LAYOUT_MAX = 12;
+/* 异动门槛：跟此前日均比涨跌 ≥20% 且金额 ≥¥2,000 才报，免得小钱也嚷嚷；
+ * 此前日均是 0、当天冒出 ≥¥5,000 的，单独报「新出现」。 */
+var DB_ANOM_PCT = 20;
+var DB_ANOM_MIN_C = 200000;
+var DB_ANOM_NEW_C = 500000;
+
+function _dbState() {
+  try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
+}
+function _dbDay() { var st = _dbState(); return (st && st.time && typeof st.time.day === 'number') ? st.time.day : 0; }
+function _dbNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _dbMoney(yuan) {
+  if (yuan == null) return '暂无';
+  var n = Math.round(yuan);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('en-US');
+}
+function _dbMoneyC(c) { return c == null ? '暂无' : _dbMoney(c / 100); }
+function _dbEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _dbStores() {
+  var st = _dbState();
+  var l = (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list : [];
+  return l.filter(function (s) { return s && typeof s === 'object'; });
+}
+function _dbStoreName(s) { return (s && s.name) ? String(s.name) : '未命名门店'; }
+/* journalDaily 里有记录的日子（升序）；账本没接管时是空对象，如实返回 []。 */
+function _dbJournalDays() {
+  var st = _dbState();
+  var jd = (st && st.money && st.money.journalDaily && typeof st.money.journalDaily === 'object') ? st.money.journalDaily : {};
+  return Object.keys(jd).map(function (k) { return +k; }).filter(function (d) { return isFinite(d) && jd[d] && jd[d].byAcct; }).sort(function (a, b) { return a - b; });
+}
+function _dbAcctC(day, acct, dir) {
+  var st = _dbState();
+  var jd = (st && st.money && st.money.journalDaily) ? st.money.journalDaily[day] : null;
+  var ba = (jd && jd.byAcct) ? jd.byAcct[acct] : null;
+  if (!ba) return 0;
+  return _dbNum(ba[dir]) || 0;
+}
+function _dbMedian(arr) {
+  if (!arr.length) return null;
+  var a = arr.slice().sort(function (x, y) { return x - y; });
+  var m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+/* ---------------- 可挑的数（只读现算；value=null 表示暂无） ---------------- */
+var DB_METRICS = [
+  { id: 'cash', label: '公司现金', read: function () {
+      var st = _dbState(); var v = st && st.money ? _dbNum(st.money.cash) : null;
+      return { value: v, text: _dbMoney(v), note: v == null ? '暂无' : (v < 0 ? '现金已经见负，先想办法回款' : '账上能动的钱') };
+    } },
+  { id: 'loan', label: '贷款余额', read: function () {
+      var st = _dbState(); var v = st && st.money ? _dbNum(st.money.loan) : null;
+      return { value: v, text: _dbMoney(v), note: v == null ? '暂无' : (v > 0 ? '还欠银行的钱' : '没有欠款') };
+    } },
+  { id: 'revToday', label: '各店今日营收', read: function () {
+      var l = _dbStores().filter(function (s) { return _dbNum(s.revenue) != null; });
+      if (!l.length) return { value: null, text: '暂无', note: '还没有门店报上来今日营收' };
+      var v = l.reduce(function (n, s) { return n + s.revenue; }, 0);
+      var top = l.slice().sort(function (a, b) { return b.revenue - a.revenue; })[0];
+      return { value: v, text: _dbMoney(v), note: '按 ' + l.length + ' 家有档案的门店合计 · 最高 ' + _dbStoreName(top) + ' ' + _dbMoney(top.revenue) };
+    } },
+  { id: 'profitToday', label: '各店今日利润', read: function () {
+      var l = _dbStores().filter(function (s) { return _dbNum(s.profit) != null; });
+      if (!l.length) return { value: null, text: '暂无', note: '还没有门店报上来今日利润' };
+      var v = l.reduce(function (n, s) { return n + s.profit; }, 0);
+      var neg = l.filter(function (s) { return s.profit < 0; }).length;
+      return { value: v, text: _dbMoney(v), note: '按 ' + l.length + ' 家有档案的门店合计' + (neg ? ' · ' + neg + ' 家今天在亏' : ' · 今天没有亏钱的店') };
+    } },
+  { id: 'rev7', label: '门店营收近几日日均', read: function () {
+      var days = _dbJournalDays().slice(-7);
+      if (!days.length) return { value: null, text: '暂无', note: '账目还没记下门店营收' };
+      var sum = days.reduce(function (n, d) { return n + _dbAcctC(d, 'rev_store', 'inC'); }, 0);
+      var v = Math.round(sum / days.length / 100);
+      return { value: v, text: _dbMoney(v), note: '最近 ' + days.length + ' 天账目平均' };
+    } },
+  { id: 'cashDays', label: '现金能撑几天', read: function () {
+      var days = _dbJournalDays().slice(-7);
+      if (days.length < 2) return { value: null, text: '暂无', note: '账目记录还不够，看不出每天进出多少' };
+      var st = _dbState(); var cash = st && st.money ? _dbNum(st.money.cash) : null;
+      if (cash == null) return { value: null, text: '暂无', note: '暂无' };
+      var netC = days.reduce(function (n, d) {
+        var jd = st.money.journalDaily[d];
+        return n + ((_dbNum(jd.outC) || 0) - (_dbNum(jd.inC) || 0));
+      }, 0);
+      var burnYuan = netC / days.length / 100;
+      if (burnYuan <= 0) return { value: null, text: '现金在涨', note: '最近 ' + days.length + ' 天进的比出的多，日均净进 ' + _dbMoney(-burnYuan) };
+      var v = Math.floor(cash / burnYuan);
+      return { value: v, text: v + ' 天', note: '按最近 ' + days.length + ' 天日均净出 ' + _dbMoney(burnYuan) + ' 估算' };
+    } },
+  { id: 'storeCount', label: '门店总数', read: function () {
+      var st = _dbState(); var v = st && st.stores ? _dbNum(st.stores.total) : null;
+      if (v == null) return { value: null, text: '暂无', note: '暂无' };
+      return { value: v, text: v + ' 家', note: '其中 ' + _dbStores().length + ' 家有详细档案' };
+    } },
+  { id: 'avgHealth', label: '门店平均健康', read: function () {
+      var l = _dbStores().filter(function (s) { return _dbNum(s.health) != null; });
+      if (!l.length) return { value: null, text: '暂无', note: '还没有门店健康记录' };
+      var v = Math.round(l.reduce(function (n, s) { return n + s.health; }, 0) / l.length);
+      var worst = l.slice().sort(function (a, b) { return a.health - b.health; })[0];
+      var sick = l.filter(function (s) { return s.health < 70; }).length;
+      return { value: v, text: v + ' 分', note: '最差 ' + _dbStoreName(worst) + ' ' + worst.health + ' 分' + (sick ? ' · ' + sick + ' 家低于 70 分' : ' · 没有低于 70 分的店') };
+    } },
+  { id: 'staffHQ', label: '总部在职人数', read: function () {
+      var st = _dbState();
+      var l = (st && st.employees && Array.isArray(st.employees.list)) ? st.employees.list : null;
+      if (!l) return { value: null, text: '暂无', note: '花名册还没建起来' };
+      return { value: l.length, text: l.length + ' 人', note: '花名册上的人数' };
+    } },
+  { id: 'pendingAppr', label: '待审批事项', read: function () {
+      var v = null;
+      try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.pendingApprCount === 'function') v = _dbNum(GAME.sel.pendingApprCount()); } catch (e) {}
+      if (v == null) return { value: null, text: '暂无', note: '暂无' };
+      return { value: v, text: v + ' 件', note: v ? '等着拍板的事' : '没有积压的审批' };
+    } },
+  { id: 'lowStock', label: '库存告警', read: function () {
+      var st = _dbState();
+      var items = (st && st.inventory && Array.isArray(st.inventory.items)) ? st.inventory.items : null;
+      if (!items) return { value: null, text: '暂无', note: '库存账还没建起来' };
+      var low = items.filter(function (it) { return it && (_dbNum(it[3]) != null) && it[3] < 2; });
+      return { value: low.length, text: low.length + ' 样', note: low.length ? ('快见底：' + low.slice(0, 3).map(function (it) { return String(it[0] || '未命名'); }).join('、')) : '库存都还够用' };
+    } },
+  { id: 'deptOver', label: '预算花超的部门', read: function () {
+      var st = _dbState();
+      var ds = (st && st.depts && Array.isArray(st.depts.list)) ? st.depts.list : [];
+      var withUsed = ds.filter(function (d) { return d && _dbNum(d.used) != null; });
+      if (!withUsed.length) return { value: null, text: '暂无', note: '各部门预算消耗还没记录' };
+      var over = withUsed.filter(function (d) { return d.used > 100; });
+      return { value: over.length, text: over.length + ' 个', note: over.length ? over.slice(0, 3).map(function (d) { return (d.name || d.id) + ' 花了 ' + Math.round(d.used) + '%'; }).join('、') : '没有部门花超预算' };
+    } },
+  { id: 'delivToday', label: '今日配送单量', read: function () {
+      var st = _dbState();
+      var d = (st && st.delivery && st.delivery.stats) ? st.delivery.stats : null;
+      if (!d || _dbNum(d.todayDeliv) == null) return { value: null, text: '暂无', note: '配送还没开张或今天还没单' };
+      return { value: d.todayDeliv, text: d.todayDeliv + ' 单', note: '其中准时 ' + (_dbNum(d.todayOnTime) || 0) + ' 单' + ((_dbNum(d.todayTimeout) || 0) ? ' · 超时 ' + d.todayTimeout + ' 单' : '') };
+    } },
+  { id: 'repurchase', label: '回头客占比', read: function () {
+      var st = _dbState();
+      var d = (st && st.delivery && st.delivery.stats) ? st.delivery.stats : null;
+      if (!d || _dbNum(d.repurchase) == null) return { value: null, text: '暂无', note: '还没有回头客的记录' };
+      return { value: d.repurchase, text: Math.round(d.repurchase) + '%', note: '买过又回来买的客人占比' };
+    } }
+];
+function dbMetricDef(id) {
+  for (var i = 0; i < DB_METRICS.length; i++) if (DB_METRICS[i].id === id) return DB_METRICS[i];
+  return null;
+}
+function dbMetricRead(id) {
+  var def = dbMetricDef(id);
+  if (!def) return null;
+  var r;
+  try { r = def.read() || {}; } catch (e) { r = {}; }
+  return { id: id, label: def.label, value: (r.value == null ? null : r.value), text: r.text || '暂无', note: r.note || '' };
+}
+
+/* ---------------- 布局：没挑过走默认、读不落键；挑过才存 ---------------- */
+function _dbCleanLayout(ids) {
+  if (!Array.isArray(ids)) return null;
+  var seen = {}, out = [];
+  ids.forEach(function (id) {
+    if (typeof id === 'string' && dbMetricDef(id) && !seen[id] && out.length < DB_LAYOUT_MAX) { seen[id] = 1; out.push(id); }
+  });
+  return out.length ? out : null;
+}
+function dbLayout() {
+  var st = _dbState();
+  var saved = (st && st.databoard && typeof st.databoard === 'object') ? _dbCleanLayout(st.databoard.layout) : null;
+  return { ids: saved || DB_LAYOUT_DEFAULT.slice(), custom: !!saved };
+}
+function dbSetLayout(ids) {
+  var clean = _dbCleanLayout(ids);
+  if (!clean) return { ok: false, reason: '至少留一个想看的数。' };
+  var st = _dbState();
+  if (!st) return { ok: false, reason: '眼下存不下，稍后再试。' };
+  if (!st.databoard || typeof st.databoard !== 'object') st.databoard = {};
+  st.databoard.layout = clean;
+  st.databoard.savedDay = _dbDay();
+  try { if (GAME._bump) GAME._bump(); } catch (e) {}
+  return { ok: true, ids: clean.slice() };
+}
+function dbToggleMetric(id) {
+  if (!dbMetricDef(id)) return { ok: false, reason: '没有这个数。' };
+  var cur = dbLayout().ids.slice();
+  var i = cur.indexOf(id);
+  if (i >= 0) {
+    if (cur.length <= 1) return { ok: false, reason: '至少留一个想看的数。' };
+    cur.splice(i, 1);
+  } else {
+    if (cur.length >= DB_LAYOUT_MAX) return { ok: false, reason: '一屏最多放 ' + DB_LAYOUT_MAX + ' 个，先拿掉一个再加。' };
+    cur.push(id);
+  }
+  return dbSetLayout(cur);
+}
+function dbMoveMetric(id, dir) {
+  var cur = dbLayout().ids.slice();
+  var i = cur.indexOf(id);
+  var j = i + (dir < 0 ? -1 : 1);
+  if (i < 0 || j < 0 || j >= cur.length) return { ok: false, reason: '已经挪到头了。' };
+  var t = cur[i]; cur[i] = cur[j]; cur[j] = t;
+  return dbSetLayout(cur);
+}
+function dbResetLayout() {
+  var st = _dbState();
+  if (st && st.databoard && typeof st.databoard === 'object') {
+    delete st.databoard.layout;
+    if (st.databoard.benchStoreId == null) delete st.databoard;
+    try { if (GAME._bump) GAME._bump(); } catch (e) {}
+  }
+  return { ok: true, ids: DB_LAYOUT_DEFAULT.slice() };
+}
+function dbSetBenchStore(id) {
+  var st = _dbState();
+  if (!st) return { ok: false, reason: '眼下存不下，稍后再试。' };
+  var found = _dbStores().some(function (s) { return String(s.id) === String(id); });
+  if (!found) return { ok: false, reason: '没有这家门店。' };
+  if (!st.databoard || typeof st.databoard !== 'object') st.databoard = {};
+  st.databoard.benchStoreId = id;
+  st.databoard.savedDay = _dbDay();
+  try { if (GAME._bump) GAME._bump(); } catch (e) {}
+  return { ok: true, storeId: id };
+}
+/* 读档后自愈：残缺/过期字段清掉，合法布局原样保留；没这个键什么都不做。 */
+function dbRestore() {
+  var st = _dbState();
+  if (!st || !st.databoard) return false;
+  if (typeof st.databoard !== 'object' || Array.isArray(st.databoard)) { delete st.databoard; return true; }
+  var clean = _dbCleanLayout(st.databoard.layout);
+  if (clean) st.databoard.layout = clean; else delete st.databoard.layout;
+  if (st.databoard.benchStoreId != null &&
+      !_dbStores().some(function (s) { return String(s.id) === String(st.databoard.benchStoreId); })) {
+    delete st.databoard.benchStoreId;
+  }
+  if (st.databoard.layout == null && st.databoard.benchStoreId == null) delete st.databoard;
+  return true;
+}
+function dbBoard() {
+  var lay = dbLayout();
+  return {
+    custom: lay.custom,
+    cards: lay.ids.map(dbMetricRead),
+    catalog: DB_METRICS.map(function (m) { return { id: m.id, label: m.label, on: lay.ids.indexOf(m.id) >= 0 }; })
+  };
+}
+
+/* ---------------- 异动说明：最近一天账 vs 此前日均 + 依据数字 ---------------- */
+var DB_ACCT_LABELS = [
+  { acct: 'rev_store', dir: 'inC', label: '门店营收', income: true },
+  { acct: 'rev_dlv', dir: 'inC', label: '配送收入', income: true },
+  { acct: 'food', dir: 'outC', label: '食材开支', income: false },
+  { acct: 'labor', dir: 'outC', label: '人工开支', income: false },
+  { acct: 'rent', dir: 'outC', label: '房租开支', income: false },
+  { acct: 'util', dir: 'outC', label: '水电燃气', income: false },
+  { acct: 'tax', dir: 'outC', label: '税费', income: false },
+  { acct: 'refund', dir: 'outC', label: '退款', income: false },
+  { acct: 'interest', dir: 'outC', label: '利息', income: false },
+  { acct: 'capex', dir: 'outC', label: '置办家当', income: false },
+  { acct: 'misc', dir: 'outC', label: '其他开支', income: false }
+];
+function _dbAnomReasons(def, latestDay, priorDays, deltaC, revDeltaPct) {
+  var st = _dbState();
+  var reasons = [];
+  var stores = _dbStores();
+  if (def.income && deltaC < 0) {
+    var sick = stores.filter(function (s) { return _dbNum(s.health) != null && s.health < 70; });
+    if (sick.length) reasons.push('有 ' + sick.length + ' 家店健康低于 70 分（' +
+      sick.slice(0, 3).map(function (s) { return _dbStoreName(s) + ' ' + s.health + ' 分'; }).join('、') + '），客人进门先打折扣');
+    var pressure = (st && st.rivals && st.rivals.pressure && typeof st.rivals.pressure === 'object') ? st.rivals.pressure : null;
+    if (pressure) {
+      var pressed = Object.keys(pressure).filter(function (k) {
+        var p = pressure[k]; return p && _dbNum(p.factor) != null && p.factor < 0.95;
+      });
+      if (pressed.length) {
+        var worstK = pressed.sort(function (a, b) { return pressure[a].factor - pressure[b].factor; })[0];
+        var worstStore = stores.filter(function (s) { return String(s.id) === String(worstK); })[0];
+        reasons.push('有 ' + pressed.length + ' 家店被对手贴身抢客' +
+          (worstStore ? '，最重的是' + _dbStoreName(worstStore) : '') +
+          '，那一带客人被分走约 ' + Math.round((1 - pressure[worstK].factor) * 100) + '%');
+      }
+    }
+    var crisis = (st && st.crisis && Array.isArray(st.crisis.active)) ? st.crisis.active : [];
+    if (crisis.length) reasons.push('眼下还有 ' + crisis.length + ' 桩风波没平息，多少压着生意');
+  }
+  if (def.acct === 'food') {
+    var revLatest = _dbAcctC(latestDay, 'rev_store', 'inC');
+    var revAvg = priorDays.length ? priorDays.reduce(function (n, d) { return n + _dbAcctC(d, 'rev_store', 'inC'); }, 0) / priorDays.length : 0;
+    var foodLatest = _dbAcctC(latestDay, 'food', 'outC');
+    var foodAvg = priorDays.length ? priorDays.reduce(function (n, d) { return n + _dbAcctC(d, 'food', 'outC'); }, 0) / priorDays.length : 0;
+    if (revLatest > 0 && revAvg > 0) {
+      reasons.push('食材占营收从平日约 ' + Math.round(foodAvg / revAvg * 100) + '% 变到 ' +
+        Math.round(foodLatest / revLatest * 100) + '%');
+    }
+  }
+  if (def.acct === 'labor') {
+    var emp = (st && st.employees && Array.isArray(st.employees.list)) ? st.employees.list : null;
+    if (emp) reasons.push('花名册上现在 ' + emp.length + ' 人，人工跟着人数走');
+  }
+  if (!def.income && deltaC > 0 && revDeltaPct != null && revDeltaPct >= 10) {
+    reasons.push('同一天门店营收也涨了约 ' + Math.round(revDeltaPct) + '%，像是跟着生意一起涨的');
+  }
+  if (def.income && deltaC > 0) {
+    var healthy = stores.filter(function (s) { return _dbNum(s.health) != null && s.health >= 85; });
+    if (healthy.length) reasons.push('有 ' + healthy.length + ' 家店健康在 85 分以上，店面状态撑得住客人');
+  }
+  if (!reasons.length) reasons.push('暂未找到明确原因，先看各家门店当天的情形再定');
+  return reasons;
+}
+function dbAnomalies() {
+  var days = _dbJournalDays();
+  var out = { ready: false, note: '', day: null, priorDays: 0, account: [], stores: [] };
+  /* 门店异动不依赖账本：同城中间那家比一比 + 健康告警 */
+  var stores = _dbStores();
+  var byCity = {};
+  stores.forEach(function (s) { if (s.city && _dbNum(s.revenue) != null) (byCity[s.city] = byCity[s.city] || []).push(s); });
+  Object.keys(byCity).forEach(function (city) {
+    var l = byCity[city];
+    if (l.length < 3) return;
+    var med = _dbMedian(l.map(function (s) { return s.revenue; }));
+    if (!med || med <= 0) return;
+    l.forEach(function (s) {
+      if (s.revenue < med * 0.6) {
+        out.stores.push({ storeId: s.id, name: _dbStoreName(s), city: city,
+          text: _dbStoreName(s) + '今日营收 ' + _dbMoney(s.revenue) + '，只有' + city +
+            '同行中间那家（' + _dbMoney(med) + '）的 ' + Math.round(s.revenue / med * 100) + '%' +
+            ((_dbNum(s.health) != null && s.health < 70) ? '；这家店健康只有 ' + s.health + ' 分' : '') +
+            (s.mgr ? '；店长是' + s.mgr : '') });
+      }
+    });
+  });
+  stores.forEach(function (s) {
+    if (_dbNum(s.health) != null && s.health < 60) {
+      out.stores.push({ storeId: s.id, name: _dbStoreName(s), city: s.city || '',
+        text: _dbStoreName(s) + '健康只剩 ' + s.health + ' 分，再拖下去客人要跑' + (s.mgr ? '；店长是' + s.mgr : '') });
+    }
+  });
+  if (days.length < 4) {
+    out.note = '账目才记了 ' + days.length + ' 天，还看不出哪天不对劲；记满 4 天再来看。';
+    return out;
+  }
+  var latestDay = days[days.length - 1];
+  var priorDays = days.slice(Math.max(0, days.length - 1 - 7), days.length - 1);
+  out.ready = true; out.day = latestDay; out.priorDays = priorDays.length;
+  var revLatest = _dbAcctC(latestDay, 'rev_store', 'inC');
+  var revAvg = priorDays.reduce(function (n, d) { return n + _dbAcctC(d, 'rev_store', 'inC'); }, 0) / priorDays.length;
+  var revDeltaPct = revAvg > 0 ? (revLatest - revAvg) / revAvg * 100 : null;
+  DB_ACCT_LABELS.forEach(function (def) {
+    var latestC = _dbAcctC(latestDay, def.acct, def.dir);
+    var avgC = priorDays.reduce(function (n, d) { return n + _dbAcctC(d, def.acct, def.dir); }, 0) / priorDays.length;
+    var deltaC = latestC - avgC;
+    var isNew = avgC <= 0 && latestC >= DB_ANOM_NEW_C;
+    var pct = avgC > 0 ? deltaC / avgC * 100 : null;
+    if (!isNew && (pct == null || Math.abs(pct) < DB_ANOM_PCT || Math.abs(deltaC) < DB_ANOM_MIN_C)) return;
+    var up = deltaC > 0;
+    var verdict = def.label + (isNew ? '平日没有、这天新冒出来 ' + _dbMoneyC(latestC)
+      : (up ? '涨了' : '跌了') + '约 ' + Math.abs(Math.round(pct)) + '%：这天 ' + _dbMoneyC(latestC) +
+        '，此前 ' + priorDays.length + ' 天日均 ' + _dbMoneyC(Math.round(avgC)) +
+        '，差了 ' + _dbMoneyC(Math.abs(Math.round(deltaC))));
+    out.account.push({
+      acct: def.acct, label: def.label, income: def.income, day: latestDay,
+      latestC: latestC, avgC: Math.round(avgC), deltaC: Math.round(deltaC),
+      deltaPct: pct == null ? null : Math.round(pct), isNew: isNew,
+      good: def.income ? up : !up, verdict: verdict,
+      reasons: _dbAnomReasons(def, latestDay, priorDays, deltaC, revDeltaPct)
+    });
+  });
+  out.account.sort(function (a, b) { return Math.abs(b.deltaC) - Math.abs(a.deltaC); });
+  out.note = out.account.length ? '' : '最近一天的账跟此前日均比，没有涨跌特别大的项。';
+  return out;
+}
+
+/* ---------------- 门店比一比：同城 / 同业态 / 规模相近 ---------------- */
+function _dbBenchRows(mine, peers) {
+  var defs = [
+    { key: 'revenue', label: '今日营收', fmt: _dbMoney, get: function (s) { return _dbNum(s.revenue); } },
+    { key: 'health', label: '门店健康', fmt: function (v) { return Math.round(v) + ' 分'; }, get: function (s) { return _dbNum(s.health); } },
+    { key: 'revPerSeat', label: '每个座位今日营收', fmt: _dbMoney, get: function (s) {
+        return (_dbNum(s.revenue) != null && _dbNum(s.seats) > 0) ? s.revenue / s.seats : null; } },
+    { key: 'rating', label: '客人评分', fmt: function (v) { return (+v).toFixed(1) + ' 分'; }, get: function (s) { return _dbNum(s.rating); } }
+  ];
+  return defs.map(function (def) {
+    var myV = def.get(mine);
+    var peerVs = peers.map(def.get).filter(function (v) { return v != null; });
+    if (myV == null || !peerVs.length) {
+      return { key: def.key, label: def.label, mine: myV, median: null, rank: null, of: peerVs.length + (myV != null ? 1 : 0),
+        gapPct: null, text: def.label + '：' + (myV == null ? '这家店暂无记录' : '可比的店暂无记录') };
+    }
+    var med = _dbMedian(peerVs);
+    var all = peerVs.concat([myV]).sort(function (a, b) { return b - a; });
+    var rank = all.indexOf(myV) + 1;
+    var gapPct = med > 0 ? Math.round((myV - med) / med * 100) : null;
+    return { key: def.key, label: def.label, mine: myV, median: med, rank: rank, of: all.length, gapPct: gapPct,
+      text: def.label + ' ' + def.fmt(myV) + '，排第 ' + rank + ' / ' + all.length +
+        '；中间那家 ' + def.fmt(med) + (gapPct == null ? '' : gapPct === 0 ? '，跟中间那家打平' :
+        gapPct > 0 ? '，比中间那家高 ' + gapPct + '%' : '，比中间那家低 ' + Math.abs(gapPct) + '%') };
+  });
+}
+function dbBenchmark(storeId) {
+  var stores = _dbStores();
+  var mine = null;
+  if (storeId != null) mine = stores.filter(function (s) { return String(s.id) === String(storeId); })[0] || null;
+  if (!mine) {
+    var st = _dbState();
+    var savedId = (st && st.databoard && typeof st.databoard === 'object') ? st.databoard.benchStoreId : null;
+    if (savedId != null) mine = stores.filter(function (s) { return String(s.id) === String(savedId); })[0] || null;
+  }
+  if (!mine) mine = stores[0] || null;
+  if (!mine) return { ready: false, note: '还没有门店档案，没法比。', store: null, groups: [] };
+  var others = stores.filter(function (s) { return s !== mine; });
+  function sizeOf(s) { return _dbNum(s.area) > 0 ? s.area : (_dbNum(s.staff) > 0 ? s.staff * 15 : null); }
+  var mySize = sizeOf(mine);
+  var groupDefs = [
+    { key: 'city', label: mine.city ? ('同在' + mine.city + '的店') : '同城的店',
+      peers: mine.city ? others.filter(function (s) { return s.city === mine.city; }) : [] },
+    { key: 'kind', label: mine.kind ? ('同做' + mine.kind + '的店') : '同业态的店',
+      peers: mine.kind ? others.filter(function (s) { return s.kind === mine.kind; }) : [] },
+    { key: 'size', label: '规模相近的店',
+      peers: mySize ? others.filter(function (s) { var z = sizeOf(s); return z != null && z >= mySize * 0.6 && z <= mySize * 1.6; }) : [] }
+  ];
+  var groups = groupDefs.map(function (g) {
+    if (!g.peers.length) {
+      return { key: g.key, label: g.label, peerCount: 0, rows: [],
+        note: g.key === 'kind' && !mine.kind ? '这家店还没记业态，暂无可比的店。' :
+          g.key === 'size' && !mySize ? '这家店还没记面积和人数，暂无可比的店。' :
+          '暂无可比的店。' };
+    }
+    return { key: g.key, label: g.label, peerCount: g.peers.length, note: '',
+      peerNames: g.peers.map(_dbStoreName), rows: _dbBenchRows(mine, g.peers) };
+  });
+  return { ready: true, note: '', store: { id: mine.id, name: _dbStoreName(mine), city: mine.city || '', kind: mine.kind || '', mgr: mine.mgr || '' }, groups: groups };
+}
+
+/* ---------------- 界面（集成组挂载：按钮 data-db-* 由宿主页面接线） ---------------- */
+function dbBoardHTML() {
+  var board = dbBoard();
+  var anom = dbAnomalies();
+  var bench = dbBenchmark();
+  var stores = _dbStores();
+  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>经营总览</h4>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' + board.cards.map(function (c) {
+    return '<div style="flex:1 1 150px;min-width:140px;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px">' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:800">' + _dbEsc(c.label) + '</div>' +
+      '<div style="font-size:20px;font-weight:900;margin:2px 0">' + _dbEsc(c.text) + '</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' + _dbEsc(c.note) + '</div></div>';
+  }).join('') + '</div>';
+  h += '<h4 style="margin-top:14px">想看哪些数，自己挑</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+    (board.custom ? '这是你挑的排法，存好了，下次打开还是这样。点一下就能加上或拿掉。'
+                  : '现在是默认排法。点一下就能加上或拿掉，挑好会自动存下。') + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+    board.catalog.map(function (m) {
+      return '<button class="actBtn' + (m.on ? ' blue' : '') + '" style="min-height:44px" data-db-toggle="' + m.id + '">' +
+        (m.on ? '✓ ' : '') + _dbEsc(m.label) + '</button>';
+    }).join('') +
+    '<button class="actBtn" style="min-height:44px" data-db-reset="1">恢复默认排法</button></div>';
+  h += '<h4 style="margin-top:14px">最近账目哪里不对劲</h4>';
+  if (!anom.ready) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _dbEsc(anom.note) + '</div>';
+  } else if (!anom.account.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _dbEsc(anom.note) + '</div>';
+  } else {
+    h += anom.account.map(function (a) {
+      return '<div class="kvR"><span><b style="color:' + (a.good ? '#7BC98F' : '#FF9D9D') + '">' + _dbEsc(a.verdict) + '</b><br>' +
+        '<small style="color:var(--mut)">' + a.reasons.map(_dbEsc).join('；') + '</small></span></div>';
+    }).join('');
+  }
+  if (anom.stores.length) {
+    h += anom.stores.map(function (s) {
+      return '<div class="kvR"><span>' + _dbEsc(s.text) + '</span></div>';
+    }).join('');
+  }
+  h += '<h4 style="margin-top:14px">跟同类店比一比</h4>';
+  if (!bench.ready) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _dbEsc(bench.note) + '</div>';
+  } else {
+    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + stores.map(function (s) {
+      var on = String(s.id) === String(bench.store.id);
+      return '<button class="actBtn' + (on ? ' blue' : '') + '" style="min-height:44px" data-db-bench="' + _dbEsc(s.id) + '">' + _dbEsc(_dbStoreName(s)) + '</button>';
+    }).join('') + '</div>';
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+      _dbEsc(bench.store.name) + (bench.store.city ? ' · ' + _dbEsc(bench.store.city) : '') +
+      (bench.store.kind ? ' · ' + _dbEsc(bench.store.kind) : '') +
+      (bench.store.mgr ? ' · 店长' + _dbEsc(bench.store.mgr) : '') + '</div>';
+    h += bench.groups.map(function (g) {
+      var inner = '<div style="font-weight:900;margin-top:10px">' + _dbEsc(g.label) +
+        (g.peerCount ? '（' + g.peerCount + ' 家）' : '') + '</div>';
+      if (!g.peerCount) inner += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _dbEsc(g.note) + '</div>';
+      else inner += g.rows.map(function (r) {
+        return '<div class="kvR"><span>' + _dbEsc(r.text) + '</span></div>';
+      }).join('');
+      return inner;
+    }).join('');
+  }
+  h += '<div id="dbMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+
+/* ---------------- sel / mut 薄注册（同 finance/accounting.js 手法） ---------------- */
+try {
+  if (typeof GAME !== 'undefined' && GAME) {
+    if (GAME.sel && !GAME.sel.dbBoard) {
+      GAME.sel.dbBoard = dbBoard;
+      GAME.sel.dbAnomalies = dbAnomalies;
+      GAME.sel.dbBenchmark = dbBenchmark;
+    }
+    if (GAME.mut && !GAME.mut.databoard) {
+      GAME.mut.databoard = { setLayout: dbSetLayout, toggle: dbToggleMetric, move: dbMoveMetric,
+        reset: dbResetLayout, setBenchStore: dbSetBenchStore };
+    }
+  }
+} catch (e) {}
+
+/* 接线说明（集成组）：
+ * 1) build-twin.mjs 加区块 sandbox/databoard.js，建议放在 store.js 区块之后
+ *    （只依赖 GAME；hq.js 前后均可）。本文件无 tick，纯只读现算。
+ * 2) save.js 恢复段加一行（同 brands/abtest 手法，format 仍为 1）：
+ *      if (g && g.databoard) { try { GAME.state.databoard = _saveClone(g.databoard);
+ *        if (typeof dbRestore === 'function') dbRestore(); } catch (e) {} }
+ *    不加这一行，布局只在本次打开期间有效，读档会回默认排法（不丢档、不报错）。
+ * 3) 界面挂载：CEO 经营总览（hq.js ceohub 分支）或财务页 renderMod 里拼
+ *    dbBoardHTML()；宿主页面给 [data-db-toggle] / [data-db-reset] /
+ *    [data-db-bench] 接点击，分别调 GAME.mut.databoard.toggle(id) /
+ *    .reset() / .setBenchStore(id) 后重渲染本卡片，失败时把 reason 写进 #dbMsg。 */

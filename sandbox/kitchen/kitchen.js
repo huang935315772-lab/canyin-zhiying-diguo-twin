@@ -42,6 +42,11 @@
  *   温控设备投入降损耗）、供应商 A/B/C 分级（按质量分/准时率/关系/记过
  *   评分，升降级改账期与排产先后、审核频率随级，C 级走既有整改/淘汰）。
  *   分级待遇以开局等级为基准只算升降差，默认开局价格账期现金零变化。
+ * v2.47 遗留收尾：分级待遇改按当前等级算（A 级账期多 7 天、到货
+ *   快 1 天，B 级照谈好的来，C 级账期少 7 天、到货慢 1 天），不再
+ *   看开局是什么级；开局各家谈好的账期/到货天数预先扣掉等级
+ *   加成打底，所以默认开局实际账期、到货、到手价、现金与 v2.46
+ *   分毫不差。老档读入时按原开局等级折算打底数，实际待遇不变。
  * v2.5（本轮）：只补批次台账最小可用集（§2.2–§2.5：字段子集 + 配送结算写入 +
  *   直采简易 LOT + trace/expired/badBatch 三读口 + 封存/解封/销毁/召回四写口），
  *   不做厨房三期全量（采购合同、行情、供应商评级、产能、逐单 FIFO、加盟供货）。
@@ -216,8 +221,8 @@ var KITCHEN_PARAMS = {
     grade: {
       scoreQuality: 0.45, scoreOnTime: 0.30, scoreRel: 0.25, strikePenalty: 5,
       lineA: 90, lineB: 75,       // 综合分 ≥90 为 A、≥75 为 B、以下 C
-      termsDelta: { A: 7, B: 0, C: -7 },   // 相对开局等级的账期增减（天）
-      leadDelta: { A: -1, B: 0, C: 1 },    // 相对开局等级的到货天数增减（A 优先排产、C 排后面）
+      termsOffset: { A: 7, B: 0, C: -7 },  // 按当前等级的账期增减（天）：A 多给一周、B 照谈好的、C 收紧一周
+      leadOffset: { A: -1, B: 0, C: 1 },   // 按当前等级的到货天数增减（A 优先排产快 1 天、C 排后面慢 1 天）
       auditDays: { A: 90, B: 60, C: 30 },  // 审核间隔：A 级少查、C 级勤查
       reviewDays: 30,             // 每 30 天重评一次等级
       cAuditFee: 2000,            // C 级审核的第三方检验费（真扣；开局无 C 级，默认不触发）
@@ -1749,12 +1754,34 @@ function kitchenPartnerDisc(sup) {
   var relFactor = kitchenClamp(((sup.rel || 0) - 50) / 50, 0.4, 1);
   return Math.round(base * relFactor * 10000) / 10000;
 }
-/* v2.40 合作账期优待：下单实际账期 = 谈好的账期 + 合作加天（加天不涨价） */
+/* sup.termsDays 是眼下实际给的账期（等级增减已算在里面）；
+ * 打底数 sup.termsBaseDays 预先扣掉等级加成（开局 A 级打底
+ * 31 天 + 7 = 38 天），等级一变实际账期按打底数 + 新等级
+ * 增减重算（v2.47 绝对待遇），开局实际账期不变。 */
+function kitchenGradeTermsDays(sup) {
+  if (!sup) return 0;
+  return sup.termsDays || 0; // 现款现货为 0，等级不改
+}
+function kitchenApplyGradeTerms(sup) {
+  if (!sup || sup.termsDays === 0) return;
+  var base = (typeof sup.termsBaseDays === 'number') ? sup.termsBaseDays : sup.termsDays;
+  sup.termsDays = Math.max(1, base + kitchenGradeTermsOffset(sup));
+}
+/* v2.40 合作账期优待：下单实际账期 = 等级账期 + 合作加天（加天不涨价） */
 function kitchenEffectiveTerms(sup) {
   if (!sup) return 0;
   if (sup.termsDays === 0) return 0; // 现款现货是谈好的，不被合作改掉
-  /* v2.46 分级账期：只算相对开局等级的升降差，开局恒 0；下限 1 天不翻成现款 */
-  return Math.max(1, sup.termsDays + (KITCHEN_PARAMS.supply.partner.termsBonus[sup.partnerLevel || 0] || 0) + kitchenGradeTermsDelta(sup));
+  return Math.max(1, kitchenGradeTermsDays(sup) + (KITCHEN_PARAMS.supply.partner.termsBonus[sup.partnerLevel || 0] || 0));
+}
+/* 到货天数：打底天数 sup.leadBaseDays（开局 A 级 3 天、B 级
+ * 2 天，扣掉等级加成后都是 2 天）+ 当前等级增减；独家/深度
+ * 合作优先排产，打底压到 1 天再算等级。 */
+function kitchenLeadDays(sup) {
+  var P = KITCHEN_PARAMS.supply;
+  if (!sup) return P.leadDays;
+  var base = (typeof sup.leadBaseDays === 'number' && sup.leadBaseDays > 0) ? sup.leadBaseDays : P.leadDays;
+  if (kitchenExclusiveDeal(sup.id) || sup.partnerLevel >= 2) base = Math.min(base, P.leadDaysExclusive);
+  return kitchenClamp(base + kitchenGradeLeadOffset(sup), 1, 5);
 }
 /* 到手单价：市价 × 价格指数 × 账期系数，独家 / 年框量价 / 合作优待依次打折。
  * 无年框无合作时与 v2.30 一字不差（默认开局零变化）。 */
@@ -1765,15 +1792,19 @@ function kitchenSupplyUnitPrice(sup, day) {
   var fw = kitchenFrameworkDeal(sup.id);
   if (fw) disc *= (1 - fw.disc);
   disc *= (1 - kitchenPartnerDisc(sup));
-  return Math.round(kitchenSupplySpot(sup.inv, day) * (sup.priceIdx || 1) * kitchenTermsMult(sup.termsDays) * disc * 100) / 100;
+  /* 到手价按实际给的账期算（等级账期，合作加天不涨价）：开局
+   * 各家等级账期都是 38 天，价格与 v2.46 分毫不差。 */
+  return Math.round(kitchenSupplySpot(sup.inv, day) * (sup.priceIdx || 1) * kitchenTermsMult(kitchenGradeTermsDays(sup)) * disc * 100) / 100;
 }
 function kitchenRelWord(rel) { return rel >= 80 ? '关系很铁' : rel >= 60 ? '关系还行' : rel >= 40 ? '有点僵' : '快翻脸了'; }
 function kitchenSupplyBump() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
 }
-/* 账期谈判：想延到多少天由玩家提。对方能接受的上限随关系走
+/* 账期谈判：想延到多少天由玩家提，谈的是实际给的账期（等级
+ * 增减算在里面，合作加天另算）。对方能接受的上限随关系走
  * （上限 = 30 + 关系×0.6，封顶 90）；提过头对方只肯到上限、关系受损；
- * 主动缩短账期对方高兴、关系回升。价格随账期同涨同跌（termsPricePerDay）。 */
+ * 主动缩短账期对方高兴、关系回升。价格随账期同涨同跌（termsPricePerDay）。
+ * 谈妥后打底数 = 谈妥账期 − 当前等级增减，等级再变实际账期跟着变。 */
 function kitchenNegotiateTerms(supId, wantDays) {
   var st = kitchenState();
   var sup = kitchenSupplierById(supId);
@@ -1781,29 +1812,31 @@ function kitchenNegotiateTerms(supId, wantDays) {
   wantDays = Math.round(+wantDays || 0);
   if (KITCHEN_PARAMS.supply.termsOptions.indexOf(wantDays) < 0) return { ok: false, reason: '账期只能谈 ' + KITCHEN_PARAMS.supply.termsOptions.join(' / ') + ' 天这几档' };
   var day = kitchenDay();
-  if (wantDays === sup.termsDays) return { ok: false, reason: sup.name + '现在就是 ' + wantDays + ' 天账期，不用再谈' };
+  var curTerms = kitchenGradeTermsDays(sup);
+  if (wantDays === curTerms) return { ok: false, reason: sup.name + '现在就是 ' + wantDays + ' 天账期，不用再谈' };
   if (sup.lastNegoDay && day - sup.lastNegoDay < KITCHEN_PARAMS.supply.negoCooldownDays) {
     return { ok: false, reason: '刚跟' + sup.name + '谈过账期，隔 ' + KITCHEN_PARAMS.supply.negoCooldownDays + ' 天再开口，催太紧伤关系' };
   }
   var cap = Math.min(90, Math.round(30 + (sup.rel || 0) * 0.6));
   var counter = false, agreed = wantDays;
   if (wantDays > cap) { agreed = cap; counter = true; }
-  if (agreed === sup.termsDays) {
+  if (agreed === curTerms) {
     sup.rel = kitchenClamp((sup.rel || 0) - 3, 0, 100);
     sup.lastNegoDay = day;
-    kitchenFeed(sup.name + '不肯再延账期了，说现在 ' + sup.termsDays + ' 天已经是看在老交情上。');
+    kitchenFeed(sup.name + '不肯再延账期了，说现在 ' + curTerms + ' 天已经是看在老交情上。');
     kitchenSupplyBump();
-    return { ok: false, counter: sup.termsDays, reason: sup.name + '最多肯给 ' + cap + ' 天，现在已经是 ' + sup.termsDays + ' 天，没谈成，关系还僵了一点' };
+    return { ok: false, counter: curTerms, reason: sup.name + '最多肯给 ' + cap + ' 天，现在已经是 ' + curTerms + ' 天，没谈成，关系还僵了一点' };
   }
-  var delta = agreed - sup.termsDays;
+  var delta = agreed - curTerms;
   sup.termsDays = agreed;
+  sup.termsBaseDays = agreed === 0 ? 0 : agreed - kitchenGradeTermsOffset(sup);
   sup.lastNegoDay = day;
   if (delta < 0) sup.rel = kitchenClamp((sup.rel || 0) + Math.min(8, Math.round(-delta / 15 * 4)), 0, 100);
   else sup.rel = kitchenClamp((sup.rel || 0) - Math.min(6, Math.round(delta / 15 * 2)) - (counter ? 3 : 0), 0, 100);
   kitchenLedger(st, { kind: '账期谈判', supplierId: sup.id, amount: 0, note: sup.name + '账期 → ' + agreed + ' 天' + (counter ? '（对方只肯到这里）' : '') });
   kitchenFeed('跟' + sup.name + '谈妥了：' + (agreed === 0 ? '现款现货' : '账期 ' + agreed + ' 天') + '，' + sup.inv + '到手价 ' + kitchenMoney(kitchenSupplyUnitPrice(sup)) + '。' + (counter ? '对方说再延就得涨价了。' : ''));
   kitchenSupplyBump();
-  return { ok: true, termsDays: agreed, counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
+  return { ok: true, termsDays: agreed, effectiveTerms: kitchenEffectiveTerms(sup), counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
 }
 /* 到货进库存：中央仓库存行 + 菜品影子库存（与到货事件同口径） */
 function kitchenSupplyAddStock(inv, qty) {
@@ -1851,9 +1884,7 @@ function kitchenPlaceOrder(supId, qty) {
   var unit = kitchenSupplyUnitPrice(sup);
   if (!(unit > 0)) return { ok: false, reason: sup.inv + '今天没行情价，下不了单' };
   var amount = Math.round(unit * qty);
-  var exclusive = !!kitchenExclusiveDeal(sup.id);
-  var lead = (exclusive || sup.partnerLevel >= 2) ? KITCHEN_PARAMS.supply.leadDaysExclusive : KITCHEN_PARAMS.supply.leadDays;
-  lead = kitchenClamp(lead + kitchenGradeLeadDelta(sup), 1, 5); // v2.46 分级排产先后（开局差恒 0）
+  var lead = kitchenLeadDays(sup); // 按当前等级排产：A 级优先、C 级靠后（开局都是 2 天）
   var effTerms = kitchenEffectiveTerms(sup);
   if (effTerms === 0) {
     if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
@@ -2239,7 +2270,7 @@ function kitchenAwardBid(bidId, bidderIdx) {
     return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
   }
   st.seq++;
-  var lead = (sup && (kitchenExclusiveDeal(sup.id) || sup.partnerLevel >= 2)) ? KITCHEN_PARAMS.supply.leadDaysExclusive : KITCHEN_PARAMS.supply.leadDays;
+  var lead = sup ? kitchenLeadDays(sup) : KITCHEN_PARAMS.supply.leadDays;
   var fw = sup ? kitchenFrameworkDeal(sup.id) : null;
   var order = { id: 'po' + st.seq, supId: winner.supId || '', supName: winner.name, cat: tender.cat, inv: tender.inv,
     qty: tender.qty, unitPrice: winner.unitPrice, amount: amount, orderDay: day, arriveDay: day + lead,
@@ -2435,7 +2466,7 @@ function kitchenOutageRisk(sup) {
   var p = KITCHEN_PARAMS.supply.outageBaseP
     + (kitchenExclusiveDeal(sup.id) ? KITCHEN_PARAMS.supply.outageExclusiveP : 0)
     + ((sup.rel || 0) < 50 ? KITCHEN_PARAMS.supply.outageLowRelP : 0)
-    + (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine ? KITCHEN_PARAMS.supply.outageLongTermsP : 0)
+    + (kitchenGradeTermsDays(sup) >= KITCHEN_PARAMS.supply.fraudTermsLine ? KITCHEN_PARAMS.supply.outageLongTermsP : 0)
     + ((sup.qualityScore || 90) < 85 ? 0.003 : 0)
     + (sup.rectifyUntil >= kitchenDay() ? 0.002 : 0)
     - (sup.partnerLevel > 0 ? 0.002 : 0);
@@ -2583,9 +2614,10 @@ function kitchenEliminateSupplier(supId) {
   sup.termsDays = KITCHEN_PARAMS.supply.baseTermsDays;
   sup.rel = 60; sup.strikes = 0; sup.qualityScore = 90; sup.partnerLevel = 0; sup.partnerCat = false;
   sup.rectifyUntil = 0; sup.exclusiveUntil = 0; sup.lastNegoDay = 0; sup.generation = (sup.generation || 1) + 1;
+  delete sup.leadBaseDays; delete sup.termsBaseDays; // 备选顶上按新名册重新定级、重新折算打底数
   sup.totalOrdered = 0; sup.totalPaid = 0;
   kitchenLedger(st, { kind: '供应商淘汰', supplierId: sup.id, amount: refunded, note: oldName + '被淘汰，' + sup.name + '顶上供' + sup.cat + '，保证金退回 ' + refunded });
-  kitchenFeed(oldName + '被淘汰了，' + sup.name + '顶上来供' + sup.cat + '：价格略贵一点，账期回到 ' + sup.termsDays + ' 天，关系从头处。保证金退回 ' + kitchenMoney(refunded) + '。');
+  kitchenFeed(oldName + '被淘汰了，' + sup.name + '顶上来供' + sup.cat + '：价格略贵一点，账期回到 ' + KITCHEN_PARAMS.supply.baseTermsDays + ' 天，关系从头处。保证金退回 ' + kitchenMoney(refunded) + '。');
   kitchenSupplyBump();
   return { ok: true, eliminated: oldName, replacement: sup.name, refunded: refunded };
 }
@@ -2598,9 +2630,9 @@ function kitchenFraudFlags() {
   var flags = [];
   st.suppliers.forEach(function (sup) {
     if (!sup) return;
-    if (sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsLine) {
-      flags.push({ key: 'terms-' + sup.id, kind: '异常账期', supplier: sup.name, level: sup.termsDays >= KITCHEN_PARAMS.supply.fraudTermsHiLine ? '高' : '中',
-        text: sup.name + '账期 ' + sup.termsDays + ' 天，远超平均 ' + KITCHEN_PARAMS.supply.baseTermsDays + ' 天——账期拖这么长，价格里有没有猫腻要核' });
+    if (kitchenGradeTermsDays(sup) >= KITCHEN_PARAMS.supply.fraudTermsLine) {
+      flags.push({ key: 'terms-' + sup.id, kind: '异常账期', supplier: sup.name, level: kitchenGradeTermsDays(sup) >= KITCHEN_PARAMS.supply.fraudTermsHiLine ? '高' : '中',
+        text: sup.name + '账期 ' + kitchenGradeTermsDays(sup) + ' 天，远超平均 ' + KITCHEN_PARAMS.supply.baseTermsDays + ' 天——账期拖这么长，价格里有没有猫腻要核' });
     }
     var deal = kitchenExclusiveDeal(sup.id);
     if (deal) {
@@ -2694,7 +2726,8 @@ function kitchenSupplyOverview() {
       var fw = kitchenFrameworkDeal(sup.id);
       var outage = kitchenActiveOutage(sup.id);
       return { id: sup.id, name: sup.name, cat: sup.cat, inv: sup.inv, tier: sup.tier, alt: sup.alt,
-        priceIdx: sup.priceIdx, onTime: sup.onTime, termsDays: sup.termsDays, effectiveTerms: kitchenEffectiveTerms(sup),
+        priceIdx: sup.priceIdx, onTime: sup.onTime, termsDays: kitchenGradeTermsDays(sup),
+        baseTermsDays: sup.termsBaseDays, effectiveTerms: kitchenEffectiveTerms(sup), leadDays: kitchenLeadDays(sup),
         rel: sup.rel, relWord: kitchenRelWord(sup.rel),
         spot: kitchenSupplySpot(sup.inv), unitPrice: kitchenSupplyUnitPrice(sup),
         exclusive: deal ? { dealId: deal.id, disc: deal.disc, endDay: deal.endDay, deposit: deal.deposit } : null,
@@ -3354,9 +3387,11 @@ function kitchenGlobalOverview() {
  *    损耗（排班损耗之外的那部分）按份值真扣、批次余量同步扣减，不双计；
  *    温控设备投入真扣 + 月维护，降车厢温度并降排班损耗率。
  * ③ 供应商分级：综合分 = 质量分×45% + 准时率×30% + 关系×25% − 记过×5，
- *    ≥90 A 级、≥75 B 级、以下 C 级。账期与到货先后只算相对开局等级的
- *    升降差（开局恒 0，价格账期现金零变化）；审核间隔 A 90 / B 60 / C 30
- *    天，C 级审核收检验费并走既有整改 / 淘汰。升降级全留痕可查。
+ *    ≥90 A 级、≥75 B 级、以下 C 级。账期与到货先后按当前等级算
+ *    （v2.47：A 账期多 7 天到货快 1 天、B 照谈好的、C 账期少 7 天
+ *    到货慢 1 天），打底数预先扣掉等级加成，开局价格账期现金
+ *    零变化；审核间隔 A 90 / B 60 / C 30 天，C 级审核收检验费
+ *    并走既有整改 / 淘汰。升降级全留痕可查。
  * 日界入口 kitchenV246Tick(st, day)：同日幂等，已挂在 kitchenAdvanceOneDay
  * 末尾，集成组在 sim 日界再调一次也不会重复结算。 */
 function kitchenGradeScore(sup) {
@@ -3382,8 +3417,11 @@ function kitchenV246Ensure(st) {
   if (typeof v.cold.lastUpkeepDay !== 'number') v.cold.lastUpkeepDay = 0;
   if (!v.grades || typeof v.grades !== 'object') v.grades = {}; // supId -> 分级档案
   if (typeof v._day !== 'number') v._day = -1;
-  /* 分级档案懒补齐：首次见到这家（或淘汰换了备选）以当时等级为开局基准，
-   * 待遇差恒 0；老档不回放升降历史。 */
+  /* 分级档案懒补齐：首次见到这家（或淘汰换了备选）按当时等级
+   * 定级，打底账期/到货天数预先扣掉等级加成，实际待遇与定级
+   * 前分毫不差（开局零变化）；老档已有档案的按原开局等级折算
+   * 一次打底数，实际账期/到货不变，之后待遇只看当前等级。
+   * 现款现货不折算。折算只做一次（absV 标记），不回放历史。 */
   (st.suppliers || []).forEach(function (sup) {
     if (!sup || !sup.id) return;
     var rec = v.grades[sup.id];
@@ -3391,14 +3429,37 @@ function kitchenV246Ensure(st) {
       var score = kitchenGradeScore(sup);
       var grade = kitchenGradeOf(score);
       var day = kitchenDay();
+      /* 档案整个没了但打底数已折过（termsBaseDays 在）就不再折第二遍 */
+      var alreadyFolded = !rec && typeof sup.termsBaseDays === 'number';
+      if (!alreadyFolded) {
+        if (typeof sup.termsDays !== 'number') sup.termsDays = KITCHEN_PARAMS.supply.baseTermsDays;
+        sup.termsBaseDays = sup.termsDays === 0 ? 0
+          : sup.termsDays - KITCHEN_PARAMS.v246.grade.termsOffset[grade];
+        sup.leadBaseDays = KITCHEN_PARAMS.supply.leadDays - KITCHEN_PARAMS.v246.grade.leadOffset[grade];
+      }
       v.grades[sup.id] = {
-        supId: sup.id, generation: sup.generation || 1, grade: grade, baseGrade: grade,
+        supId: sup.id, generation: sup.generation || 1, grade: grade, baseGrade: grade, absV: 1,
         score: score, sinceDay: day, nextReviewDay: day + KITCHEN_PARAMS.v246.grade.reviewDays,
         nextAuditDay: day + KITCHEN_PARAMS.v246.grade.auditDays[grade],
         history: [{ day: day, from: '', to: grade, score: score, why: rec ? '备选供应商顶上，按新名册定级' : '按现有质量、准时与关系定级' }],
         audits: [],
       };
+    } else if (!rec.absV) {
+      var baseGrade = rec.baseGrade || rec.grade;
+      /* 旧档 termsDays 是谈好的账期、实际账期另加升降差；折算后
+       * termsDays 直接就是实际账期，数值与旧口径实际账期一致。 */
+      if (typeof sup.termsDays !== 'number') sup.termsDays = KITCHEN_PARAMS.supply.baseTermsDays;
+      sup.termsBaseDays = sup.termsDays === 0 ? 0
+        : sup.termsDays - (KITCHEN_PARAMS.v246.grade.termsOffset[baseGrade] || 0);
+      if (sup.termsDays !== 0) {
+        sup.termsDays = Math.max(1, sup.termsBaseDays + (KITCHEN_PARAMS.v246.grade.termsOffset[rec.grade] || 0));
+      }
+      /* 打底到货天数是新字段，折算时按原开局等级定死，不认中途补的缺省值 */
+      sup.leadBaseDays = KITCHEN_PARAMS.supply.leadDays - (KITCHEN_PARAMS.v246.grade.leadOffset[baseGrade] || 0);
+      rec.absV = 1;
     }
+    if (typeof sup.leadBaseDays !== 'number') sup.leadBaseDays = KITCHEN_PARAMS.supply.leadDays;
+    if (typeof sup.termsBaseDays !== 'number') sup.termsBaseDays = sup.termsDays || 0;
   });
   return v;
 }
@@ -3406,19 +3467,19 @@ function kitchenGradeRec(sup) {
   if (!sup) return null;
   return kitchenV246Ensure(kitchenState()).grades[sup.id] || null;
 }
-function kitchenGradeTermsDelta(sup) {
+/* 当前等级的待遇增减（v2.47 绝对待遇）：只看现在是什么级，
+ * 不看开局是什么级。两家同级、谈好的账期一样，待遇就一样。 */
+function kitchenGradeTermsOffset(sup) {
   var rec = kitchenGradeRec(sup);
   if (!rec) return 0;
-  var T = KITCHEN_PARAMS.v246.grade.termsDelta;
-  return (T[rec.grade] || 0) - (T[rec.baseGrade] || 0);
+  return KITCHEN_PARAMS.v246.grade.termsOffset[rec.grade] || 0;
 }
-function kitchenGradeLeadDelta(sup) {
+function kitchenGradeLeadOffset(sup) {
   var rec = kitchenGradeRec(sup);
   if (!rec) return 0;
-  var T = KITCHEN_PARAMS.v246.grade.leadDelta;
-  return (T[rec.grade] || 0) - (T[rec.baseGrade] || 0);
+  return KITCHEN_PARAMS.v246.grade.leadOffset[rec.grade] || 0;
 }
-/* 重评一家：分数变了才动等级，升降留痕并报信；待遇差随即在账期 / 到货上生效 */
+/* 重评一家：分数变了才动等级，升降留痕并报信；新等级的待遇随即在账期 / 到货上生效 */
 function kitchenRegradeSupplier(supId, why, day) {
   var st = kitchenState();
   var v = kitchenV246Ensure(st);
@@ -3433,6 +3494,7 @@ function kitchenRegradeSupplier(supId, why, day) {
   if (grade === rec.grade) return { ok: true, changed: false, grade: grade, score: score };
   var from = rec.grade;
   rec.grade = grade; rec.sinceDay = day;
+  kitchenApplyGradeTerms(sup); // 实际账期按新等级重算（现款不动）
   rec.nextAuditDay = Math.min(rec.nextAuditDay || (day + 999), day + KITCHEN_PARAMS.v246.grade.auditDays[grade]);
   var reason = why || ('质量分 ' + sup.qualityScore + '、准时率 ' + sup.onTime + '%、关系 ' + sup.rel + (sup.strikes ? '、记过 ' + sup.strikes + ' 次' : ''));
   rec.history.push({ day: day, from: from, to: grade, score: score, why: reason });
@@ -3456,7 +3518,10 @@ function kitchenSupplierGrades() {
       id: sup.id, name: sup.name, cat: sup.cat, grade: rec.grade, baseGrade: rec.baseGrade,
       score: kitchenGradeScore(sup), qualityScore: sup.qualityScore, onTime: sup.onTime,
       rel: sup.rel, strikes: sup.strikes || 0, sinceDay: rec.sinceDay,
-      termsDelta: kitchenGradeTermsDelta(sup), leadDelta: kitchenGradeLeadDelta(sup),
+      termsOffset: kitchenGradeTermsOffset(sup), leadOffset: kitchenGradeLeadOffset(sup),
+      termsDelta: kitchenGradeTermsOffset(sup), leadDelta: kitchenGradeLeadOffset(sup), // 旧读口名保留，数值已是当前等级待遇
+      gradeTerms: kitchenGradeTermsDays(sup), baseTermsDays: sup.termsBaseDays,
+      leadDays: kitchenLeadDays(sup),
       effectiveTerms: kitchenEffectiveTerms(sup), nextAuditDay: rec.nextAuditDay,
       auditDays: KITCHEN_PARAMS.v246.grade.auditDays[rec.grade],
       rectifyUntil: sup.rectifyUntil || 0,
@@ -4120,8 +4185,8 @@ function kitchenTabSupply(body, el, B, d) {
         if (!g) return '';
         var last = g.history[g.history.length - 1];
         return '<div class="kvR"><span>供应商等级</span><b>' + g.grade + ' 级 · 综合 ' + g.score + ' 分（质量 ' + g.qualityScore + '、准时 ' + g.onTime + '%、关系 ' + g.rel + '）' +
-          (g.termsDelta ? ' · 账期' + (g.termsDelta > 0 ? '多 ' + g.termsDelta : '少 ' + (-g.termsDelta)) + ' 天' : '') +
-          (g.leadDelta ? ' · 到货' + (g.leadDelta < 0 ? '优先，快 ' + (-g.leadDelta) : '排后面，慢 ' + g.leadDelta) + ' 天' : '') +
+          (g.grade === 'A' ? ' · 账期多给 7 天、到货优先快 1 天' : g.grade === 'C' ? ' · 账期少 7 天、到货排后面慢 1 天' : ' · 账期到货照谈好的来') +
+          ' · 实际账期 ' + g.effectiveTerms + ' 天、' + g.leadDays + ' 天到货' +
           ' · 下次审核' + kitchenFmtDate(g.nextAuditDay) + '（每 ' + g.auditDays + ' 天查一次）</b></div>' +
           (last ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:4px">' + kitchenFmtDate(last.day) + '定为 ' + last.to + ' 级：' + kitchenEsc(last.why) + '。升到 A 级账期更宽松、排产优先；降到 C 级账期收紧、勤查审核，先整改、改不好换备选。</div>' : '');
       })() +
