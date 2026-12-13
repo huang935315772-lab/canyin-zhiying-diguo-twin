@@ -282,6 +282,28 @@ function rivalRand(day, brandId, salt) {
   return _rivalRng(base + _rivalHash(day + '|' + brandId + '|' + salt))();
 }
 function _rivalClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/* v2.53 难度消费：对手自主出手的轻重读 paceRivalFactor()（轻松 0.8 / 标准 1 /
+ * 挑战 1.25，pace.js 未加载或读不到时恒 1，标准档零变化）。只乘「要不要出手」
+ * 的发起概率（挖角/抢点/贴身开店/促销降价/上新/研发/扩张/收购/融资/品牌动作/
+ * 接空铺），不乘金额、时长、选名等结果量，也不改冷却、资金、观察期等硬闸门。
+ * 封顶防失衡：系数本身钳在 [0.5, 1.5]；乘完概率封顶 0.95，但原概率本就
+ * 高于 0.95 的（规划取向叠满时可超 1）挑战档不反降、只保持原值，轻松档照常
+ * 打折——保证难度越高手越勤、越低越收敛，且标准档逐字不变。 */
+function _rivalPaceFactor() {
+  try {
+    if (typeof paceRivalFactor === 'function') {
+      var f = paceRivalFactor();
+      if (typeof f === 'number' && isFinite(f) && f > 0) return _rivalClamp(f, 0.5, 1.5);
+    }
+  } catch (e) {}
+  return 1;
+}
+function _rivalPaceChance(base) {
+  if (!(typeof base === 'number' && isFinite(base) && base > 0)) return base;
+  var f = _rivalPaceFactor();
+  if (f === 1) return base;
+  return Math.min(base * f, Math.max(0.95, base));
+}
 function _rivalDistKm(aLat, aLng, bLat, bLng) {
   if (typeof aLat !== 'number' || typeof aLng !== 'number' || typeof bLat !== 'number' || typeof bLng !== 'number') return null;
   var dLat = (aLat - bLat) * 111.32, dLng = (aLng - bLng) * 111.32 * Math.cos(aLat * Math.PI / 180);
@@ -1008,7 +1030,7 @@ function rivalPoachStart(brandId, opts) {
   (st.poach || []).forEach(function (p) { if (p && p.state === '进行中') active++; });
   if (active >= RIVAL_POACH_MAX_ACTIVE) return null;
   if (day - (brand.lastPoachDay == null ? -999 : brand.lastPoachDay) < RIVAL_POACH_BRAND_COOLDOWN) return null;
-  if (rivalRand(day, brandId, 'poach') >= RIVAL_POACH_CHANCE) return null;
+  if (rivalRand(day, brandId, 'poach') >= _rivalPaceChance(RIVAL_POACH_CHANCE)) return null;
   var emp = null;
   if (opts.empId != null) emp = _rivalEmpById(opts.empId);
   else emp = _rivalPickPoachTarget(st, day, brandId);
@@ -1141,7 +1163,7 @@ function rivalWatchSite(siteIndex, brandId) {
     if (day - (b.lastSiteDay == null ? -999 : b.lastSiteDay) < RIVAL_SITE_BRAND_COOLDOWN) continue;
     if ((b.cash || 0) < RIVAL_OPEN_COST_MIN) continue; // 拿下后要立刻开店，钱不够不盯
     if (st.stores.some(function (rs) { return rs.brandId === b.id && rs.state === '筹备中'; })) continue; // 筹备位须空着
-    if (rivalRand(day, b.id, 'site') >= RIVAL_SITE_CHANCE) continue;
+    if (rivalRand(day, b.id, 'site') >= _rivalPaceChance(RIVAL_SITE_CHANCE)) continue;
     var w = { brandId: b.id, sinceDay: day, deadlineDay: day + RIVAL_SITE_DEADLINE_DAYS, state: '盯梢中', lockedUntil: 0 };
     st.siteWatch[siteIndex] = w;
     var text = b.name + '已经在跟' + row[0] + '的房东谈，10 天内可能签下来';
@@ -2358,13 +2380,13 @@ function rivalCompanyDecide(brandId, opts) {
       var r = _rivalCoReserveMonths(b);
       if ((r < 1.5 || (b.cash || 0) < 400000) && r < weakReserve) { weak = b; weakReserve = r; }
     });
-    if (weak && (opts.force || rivalRand(day, brandId, 'co-acquire') < 0.5)) {
+    if (weak && (opts.force || rivalRand(day, brandId, 'co-acquire') < _rivalPaceChance(0.5))) {
       var bought = rivalAcquireRivalStore(brandId, weak.id);
       if (bought.ok) return { ok: true, action: 'acquire', brandId: brandId, weakId: weak.id, price: bought.price, text: bought.text };
     }
   }
   /* ③ 钱宽裕扩张开店（全场开店节奏与自家动作间隔照旧守） */
-  var expandChance = (strategy === '扩张型' ? 0.65 : strategy === '价格型' ? 0.4 : strategy === '品质型' ? 0.25 : 0.1) * bias.expand; // v2.42 三年规划真影响开店取向
+  var expandChance = _rivalPaceChance((strategy === '扩张型' ? 0.65 : strategy === '价格型' ? 0.4 : strategy === '品质型' ? 0.25 : 0.1) * bias.expand); // v2.42 三年规划真影响开店取向
   if (reserve >= RIVAL_CO_EXPAND_RESERVE && brand.stance !== '守势' &&
       day - c.lastExpandDay >= RIVAL_CO_EXPAND_GAP_DAYS &&
       day - (st.lastOpenDay == null ? -999 : st.lastOpenDay) >= RIVAL_OPEN_GAP_DAYS &&
@@ -2404,7 +2426,7 @@ function rivalCompanyDecide(brandId, opts) {
   }
   /* ⑤ 品质型有钱先投研发：菜做得更好，顺带上一道新菜 */
   if (strategy === '品质型' && reserve >= 3.5 && day - c.lastRdDay >= RIVAL_CO_RD_GAP_DAYS &&
-      (brand.cash || 0) >= RIVAL_CO_RD_COST && (opts.force || rivalRand(day, brandId, 'co-rd') < 0.6 * bias.rd)) { // v2.42 转型路线更舍得投研发
+      (brand.cash || 0) >= RIVAL_CO_RD_COST && (opts.force || rivalRand(day, brandId, 'co-rd') < _rivalPaceChance(0.6 * bias.rd))) { // v2.42 转型路线更舍得投研发
     brand.cash -= RIVAL_CO_RD_COST;
     st.settleLog.push({ day: day, brandId: brand.id, kind: 'company-rd', amount: -RIVAL_CO_RD_COST, text: brand.name + '投钱研发新菜与出品' });
     c.lastRdDay = day;
@@ -2415,23 +2437,23 @@ function rivalCompanyDecide(brandId, opts) {
     return { ok: true, action: 'rd', brandId: brandId, quality: brand.quality, text: c.lastMove };
   }
   /* ⑥ 日常打法：价格型爱做活动，保守型外卖发力或守成，其余守着现有盘子 */
-  if (strategy === '价格型' && brand.stance !== '守势' && (opts.force || rivalRand(day, brandId, 'co-promo') < 0.35 * bias.promo * (0.6 + founder.priceWar))) { // v2.42 价格战路线与激进创始人更爱降价
+  if (strategy === '价格型' && brand.stance !== '守势' && (opts.force || rivalRand(day, brandId, 'co-promo') < _rivalPaceChance(0.35 * bias.promo * (0.6 + founder.priceWar)))) { // v2.42 价格战路线与激进创始人更爱降价
     var p2 = rivalStartPromo(brandId, { kind: '招牌套餐直降' });
     if (p2) { c.lastMove = p2.name + '又降价做活动了'; return { ok: true, action: 'promo', brandId: brandId, storeId: p2.id, text: c.lastMove }; }
   }
   if (strategy === '保守型' && (brand.delivFocus || 0) >= RIVAL_DELIV_FOCUS_MIN && brand.stance !== '守势' &&
-      (opts.force || rivalRand(day, brandId, 'co-deliv') < 0.35)) {
+      (opts.force || rivalRand(day, brandId, 'co-deliv') < _rivalPaceChance(0.35))) {
     var p3 = rivalStartPromo(brandId, { kind: '外卖满减活动', channel: 'deliv' });
     if (p3) { c.lastMove = brand.name + '在外卖上做满减，堂食这边安安静静'; return { ok: true, action: 'deliv-promo', brandId: brandId, storeId: p3.id, text: c.lastMove }; }
   }
-  if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < 0.3 * bias.rd)) {
+  if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < _rivalPaceChance(0.3 * bias.rd))) {
     var d2 = _rivalCoLaunchDish(st, brand, day);
     if (d2) return { ok: true, action: 'dish', brandId: brandId, dishName: d2.dishName, text: c.lastMove };
   }
   /* ⑦ 品牌动作（v2.40）：手头不紧时办发布会 / 快闪抢注意力，烧自己的钱上图上榜 */
   if (brand.stance !== '守势' && reserve >= RIVAL_BRAND_MOVE_RESERVE &&
       day - (brand.lastBrandMoveDay == null ? -999 : brand.lastBrandMoveDay) >= RIVAL_BRAND_MOVE_COOLDOWN &&
-      (opts.force || rivalRand(day, brandId, 'co-brandmove') < RIVAL_BRAND_MOVE_CHANCE)) {
+      (opts.force || rivalRand(day, brandId, 'co-brandmove') < _rivalPaceChance(RIVAL_BRAND_MOVE_CHANCE))) {
     var move = rivalBrandMoveStart(brandId);
     if (move) return { ok: true, action: 'brand-move', brandId: brandId, moveName: move.name, cost: move.cost, text: c.lastMove };
   }
@@ -2848,7 +2870,7 @@ function _rivalVacancyDayStep(st, day) {
       var b = st.brands[i];
       if (b.id === v.fromBrandId || _rivalCoExited(b) || b.stance === '守势') continue;
       if ((b.cash || 0) < price || _rivalCoReserveMonths(b) < RIVAL_VACANCY_RIVAL_RESERVE) continue;
-      if (rivalRand(day, b.id, 'vacancy-take' + v.id) < RIVAL_VACANCY_RIVAL_CHANCE) {
+      if (rivalRand(day, b.id, 'vacancy-take' + v.id) < _rivalPaceChance(RIVAL_VACANCY_RIVAL_CHANCE)) {
         rivalTakeVacancyByRival(b.id, v.id);
         break;
       }
@@ -2896,7 +2918,7 @@ function _rivalFinanceStep(st, day) {
     if (day - (b.lastFinanceDay == null ? -999 : b.lastFinanceDay) < RIVAL_FIN_BRAND_COOLDOWN) continue;
     if (day - (st.lastFinanceDay == null ? -999 : st.lastFinanceDay) < RIVAL_FIN_GLOBAL_COOLDOWN) continue;
     if ((b.cash || 0) >= RIVAL_FIN_CASH_MAX) continue;
-    if (rivalRand(day, b.id, 'fin') >= RIVAL_FIN_CHANCE) continue;
+    if (rivalRand(day, b.id, 'fin') >= _rivalPaceChance(RIVAL_FIN_CHANCE)) continue;
     var amount = RIVAL_FIN_MIN + Math.floor(rivalRand(day, b.id, 'fin-amt' + st.seq) * (RIVAL_FIN_MAX - RIVAL_FIN_MIN + 1));
     var channel = rivalRand(day, b.id, 'fin-kind' + st.seq) < 0.5 ? '增发新股' : '发公司债';
     b.cash += amount;
@@ -2919,7 +2941,7 @@ function _rivalDishStep(st, day) {
   st.brands.forEach(function (b) {
     if (b.stance !== '进攻' || _rivalCoExited(b)) return;
     if (day - (b.lastDishDay == null ? -999 : b.lastDishDay) < RIVAL_DISH_COOLDOWN) return;
-    if (rivalRand(day, b.id, 'dish') >= RIVAL_DISH_CHANCE) return;
+    if (rivalRand(day, b.id, 'dish') >= _rivalPaceChance(RIVAL_DISH_CHANCE)) return;
     _rivalLaunchDish(st, b, day, {}); // v2.40 上市费真扣、旗舰店上图、热榜可见
   });
 }
@@ -3008,7 +3030,7 @@ function _rivalDayTickOne(st, day) {
     // v1.6 沉浸感 #14：回信缓和后该品牌促销概率 ×0.8（好感每天回落 1 点，不是永久的）
     var _immPromoChance = RIVAL_PROMO_CHANCE * rivalPlanBias('weixiansheng').promo * (0.6 + _rivalFounderEnsure(wei || rivalBrand('weixiansheng')).priceWar); // v2.42
     try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalPromoChanceFactor === 'function') _immPromoChance = _immPromoChance * immRivalPromoChanceFactor('weixiansheng'); } catch (e) {}
-    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _immPromoChance) rivalStartPromo('weixiansheng');
+    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _rivalPaceChance(_immPromoChance)) rivalStartPromo('weixiansheng');
     st.brands.forEach(function (b) {
       if (b.id === 'weixiansheng' || b.id === 'diandou') return; // 点都德外卖促销二期
       var fresh = st.stores.some(function (s2) { return s2.brandId === b.id && s2.state === '营业中' && day - (s2.openDay || day) <= 7 && !s2._openPromoDone; });
@@ -3026,7 +3048,7 @@ function _rivalDayTickOne(st, day) {
       var _watching = false;
       Object.keys(st.siteWatch || {}).forEach(function (k) { var w = st.siteWatch[k]; if (w && w.brandId === bid && w.state === '盯梢中') _watching = true; });
       if (_watching) continue;
-      if (rivalRand(day, bid, 'open') < RIVAL_OPEN_CHANCE) { rivalOpenStore(bid); break; }
+      if (rivalRand(day, bid, 'open') < _rivalPaceChance(RIVAL_OPEN_CHANCE)) { rivalOpenStore(bid); break; }
     }
   }
   /* 4c) 挖角（v2.11）：各品牌按序尝试，rivalPoachStart 内含全部闸门与概率 */

@@ -12,11 +12,20 @@
  *  3) 成就墙十二个：首店、十/五十/一百家店、单月营收破百万、
  *     口碑九十分、收购一家、加盟首店、上市筹备启动等。解锁时写进
  *     企业档案（histRecord，守卫 typeof），本域也留一份。
- * 状态挂 GAME.state.guide，玩家亲手开始才落键；只读与渲染不落键、
- * 不动现金；旧档没有这个键照常读（guideRestore 自愈残缺字段）。
- * 日界推进走 guideV252Tick(day)，集成组挂载；没落键时 tick 直接
- * 返回、零变化，同一天重复调不重复发奖。界面文案只写游戏世界里
- * 的事（门店、客人、账本、扶持金），不写实现说法。
+ * 状态挂 GAME.state.guide；只读与渲染不落键、不动现金；旧档没有
+ * 这个键照常读（guideRestore 自愈残缺字段）。
+ * v2.53 遗留收尾：成就与大目标不依赖八步开始。日界走
+ * guideV253Tick(day)（集成组挂载，替换旧 guideV252Tick 挂载点，
+ * 不要两个一起调）：没点过开始引导也照常结算——成就解锁进企业
+ * 档案、大目标达成发奖只发一次；八步本身仍须玩家亲手开始，
+ * 没开始时日界不自动记步、不发扶持金。口径：开局时已经满足的
+ * 成就照常解锁留档（成就本就没有奖金，不动现金）；开局时已经
+ * 够格的大目标照常发奖一次并在记录里明示「开局时已经够格」
+ * ——与亲手点开始时当场发奖同一口径，不让先后顺序决定有没有
+ * 奖；默认开局（八家店）够不着第一个大目标，现金零变化。
+ * guideV252Tick 保留旧行为作兼容（没落键直接返回），新挂载一律
+ * 用 guideV253Tick。同一天重复调不重复发奖。界面文案只写游戏
+ * 世界里的事（门店、客人、账本、扶持金），不写实现说法。
  * 加载位置建议：store.js 之后即可（其余全守卫）；想让成就进企业
  * 档案，就放在 history/history.js 之后。
  */
@@ -113,15 +122,25 @@ function _guideEnsure() {
   var st = _guideState();
   if (!st) return null;
   if (!st.guide || typeof st.guide !== 'object' || Array.isArray(st.guide)) {
-    st.guide = { startedDay: _guideDay(), skipped: false, doneSteps: [],
-      chainRewardPaid: false, chainRewardDay: null, stagesPaid: {},
+    /* 新落键：八步还没亲手开始（chainStarted=false、startedDay=null），
+     * 第一次结算记为开局基线（baselinePending），结算时明示。 */
+    st.guide = { startedDay: null, chainStarted: false, baselinePending: true,
+      skipped: false, doneSteps: [],
+      chainRewardPaid: false, chainRewardDay: null, stagesPaid: {}, stagesBaseline: {},
       achievements: {}, archive: [], lastDay: _guideDay(), seq: 0, log: [] };
   }
   var g = st.guide;
   if (!Array.isArray(g.doneSteps)) g.doneSteps = [];
+  /* 旧档没有 chainStarted：旧口径落键即玩家动过手，按已开始懒补齐，
+   * 不把老玩家的进度打回未开始；baselinePending 缺失按已结算过补，
+   * 不追溯改标老记录。 */
+  if (typeof g.chainStarted !== 'boolean') g.chainStarted = true;
+  if (typeof g.baselinePending !== 'boolean') g.baselinePending = false;
+  if (_guideNum(g.startedDay) == null) g.startedDay = null;
   if (typeof g.skipped !== 'boolean') g.skipped = !!g.skipped;
   if (typeof g.chainRewardPaid !== 'boolean') g.chainRewardPaid = !!g.chainRewardPaid;
   if (!g.stagesPaid || typeof g.stagesPaid !== 'object' || Array.isArray(g.stagesPaid)) g.stagesPaid = {};
+  if (!g.stagesBaseline || typeof g.stagesBaseline !== 'object' || Array.isArray(g.stagesBaseline)) g.stagesBaseline = {};
   if (!g.achievements || typeof g.achievements !== 'object' || Array.isArray(g.achievements)) g.achievements = {};
   if (!Array.isArray(g.archive)) g.archive = [];
   if (_guideNum(g.lastDay) == null) g.lastDay = _guideDay();
@@ -377,16 +396,20 @@ function guideOverview() {
     var paidDay = (g && g.stagesPaid && _guideNum(g.stagesPaid[stage.id]) != null) ? g.stagesPaid[stage.id] : null;
     return { id: stage.id, label: stage.label, desc: stage.desc, reward: stage.reward,
       items: items, met: items.every(function (it) { return it.met; }),
-      paid: paidDay != null, paidDay: paidDay };
+      paid: paidDay != null, paidDay: paidDay,
+      baselinePaid: !!(g && g.stagesBaseline && g.stagesBaseline[stage.id]) };
   });
   var achievements = GUIDE_ACHIEVEMENTS.map(function (ach) {
     var rec = (g && g.achievements && g.achievements[ach.id] && typeof g.achievements[ach.id] === 'object')
       ? g.achievements[ach.id] : null;
     return { id: ach.id, label: ach.label, desc: ach.desc, unlocked: !!rec,
-      day: rec ? _guideNum(rec.day) : null, date: rec ? (rec.date || '') : '' };
+      day: rec ? _guideNum(rec.day) : null, date: rec ? (rec.date || '') : '',
+      baseline: !!(rec && rec.baseline) };
   });
   return {
-    started: !!g,
+    /* started 只认八步亲手开始；settled 表示成就/大目标已经在记了 */
+    started: !!(g && (typeof g.chainStarted === 'boolean' ? g.chainStarted : true)),
+    settled: !!g,
     skipped: !!(g && g.skipped),
     steps: steps, doneCount: doneCount, stepTotal: GUIDE_STEPS.length,
     currentStep: current, chainDone: doneCount >= GUIDE_STEPS.length,
@@ -402,10 +425,14 @@ function guideOverview() {
 /* ================= 结算：自动记步 / 扶持金 / 大目标奖励 / 成就 ================= */
 /* 一次全查（玩家动手或日界时调）：新做到的记上，该发的钱真发、只发一次。
  * 钱进不去就不记已发，改天再查还会补发；已发过的绝不重发。 */
-function _guideCheckAll(g) {
+function _guideCheckAll(g, opts) {
   var events = [];
   var metrics = _guideMetrics();
-  if (!g.skipped) {
+  /* opts.steps===false：八步还没亲手开始，只结成就与大目标，不自动记步 */
+  var settleSteps = !opts || opts.steps !== false;
+  var baseline = !!g.baselinePending;
+  var baselineBlocked = false;
+  if (settleSteps && !g.skipped) {
     GUIDE_STEPS.forEach(function (s) {
       if (g.doneSteps.indexOf(s.id) < 0 && s.auto && _guideAutoDone(s.auto)) {
         g.doneSteps.push(s.id);
@@ -429,9 +456,15 @@ function _guideCheckAll(g) {
       metrics.monthRev != null && metrics.monthRev >= stage.monthRev &&
       metrics.reputation != null && metrics.reputation >= stage.reputation;
     if (!met) return;
-    if (!_guideEarn(stage.reward, '达成「' + stage.label + '」，奖励到账', 'stage-' + stage.id)) return;
+    if (!_guideEarn(stage.reward, '达成「' + stage.label + '」，奖励到账', 'stage-' + stage.id)) {
+      if (baseline) baselineBlocked = true; /* 钱没进去，基线标记留到补发那天再明示 */
+      return;
+    }
     g.stagesPaid[stage.id] = _guideToday();
-    var text = '「' + stage.label + '」达成了：门店 ' + metrics.stores + ' 家、单月营收 ' +
+    if (baseline) g.stagesBaseline[stage.id] = true;
+    var text = '「' + stage.label + '」达成了' +
+      (baseline ? '（开局时已经够格，奖励照常进账，只发这一次）' : '') +
+      '：门店 ' + metrics.stores + ' 家、单月营收 ' +
       _guideMoney(metrics.monthRev) + '、口碑 ' + metrics.reputation + ' 分，奖励 ' +
       _guideMoney(stage.reward) + ' 已经进账。';
     _guideArchive(g, '荣誉', '达成大目标：' + stage.label, text, stage.reward);
@@ -440,12 +473,14 @@ function _guideCheckAll(g) {
   GUIDE_ACHIEVEMENTS.forEach(function (ach) {
     if (g.achievements[ach.id]) return;
     if (!_guideAchievementMet(ach, metrics, g)) return;
-    var text = '成就「' + ach.label + '」解锁了：' + ach.desc;
+    var text = '成就「' + ach.label + '」解锁了' +
+      (baseline ? '（开局时已经做到）' : '') + '：' + ach.desc;
     var entry = _guideArchive(g, '荣誉', '达成成就：' + ach.label, text, null);
     g.achievements[ach.id] = { day: _guideToday(), date: _guideDateText(_guideToday()),
-      inHistory: entry.inHistory };
+      inHistory: entry.inHistory, baseline: baseline };
     events.push(text);
   });
+  if (baseline && !baselineBlocked) g.baselinePending = false;
   events.forEach(function (t) { _guideLog(g, t); });
   return events;
 }
@@ -454,6 +489,8 @@ function _guideCheckAll(g) {
 function guideStart() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  g.chainStarted = true;
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = false;
   g.lastDay = Math.max(_guideNum(g.lastDay) || 0, _guideDay());
   var events = _guideCheckAll(g);
@@ -471,6 +508,8 @@ function guideConfirmStep(stepId) {
     }
   }
   if (!step) return { ok: false, reason: '八步都走完了，不用再点了。' };
+  g.chainStarted = true; /* 亲手点确认，就是亲手开始走八步 */
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = false;
   var already = g.doneSteps.indexOf(step.id) >= 0;
   if (!already) {
@@ -486,6 +525,8 @@ function guideConfirmStep(stepId) {
 function guideSkip() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  g.chainStarted = true;
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = true;
   _guideLog(g, '开局八步先放一放，想起来了随时接着走。');
   _guideBump();
@@ -497,6 +538,7 @@ function guideRestart() {
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
   g.doneSteps = [];
   g.skipped = false;
+  g.chainStarted = true;
   g.startedDay = _guideDay();
   _guideLog(g, '开局八步从头再走一遍' +
     (g.chainRewardPaid ? '，扶持金之前领过了，这回不再发。' : '。'));
@@ -504,30 +546,41 @@ function guideRestart() {
   _guideBump();
   return { ok: true, overview: guideOverview(), events: events };
 }
-/* 亲手查一查：把新做到的步、大目标、成就当场记上，该发的钱当场发。 */
+/* 亲手查一查：大目标、成就当场记上，该发的钱当场发；八步已经
+ * 亲手开始的，顺带记上做到的步，没开始的不替玩家开始。 */
 function guideCheckNow() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
   g.lastDay = Math.max(_guideNum(g.lastDay) || 0, _guideDay());
-  var events = _guideCheckAll(g);
+  var events = _guideCheckAll(g, { steps: !!g.chainStarted });
   _guideBump();
   return { ok: true, overview: guideOverview(), events: events };
 }
 
 /* ================= 日界推进 / 读档自愈 ================= */
-/* 日界推进（集成组在日界挂载）：查大目标与成就、自动记上做到的步。
- * 幂等：同一天重复调不重复结算；没落键（玩家从没开始过）直接
- * 返回，开局零变化。 */
-function guideV252Tick(day) {
-  var g = _guidePeek();
-  if (!g) return { changed: false, reason: 'not-started' };
+/* 日界推进（集成组在日界挂载 guideV253Tick，替换旧挂载点）：
+ * 成就与大目标不依赖八步开始——没落键也落键结算，解锁进企业
+ * 档案、达成发奖只发一次；八步没亲手开始时不自动记步。已开始
+ * 且没放一放的，顺带自动记上做到的步。幂等：同一天重复调不
+ * 重复结算（第一次基线结算例外，当天也要结清）；日子倒退不结。 */
+function guideV253Tick(day) {
   day = (_guideNum(day) != null) ? Math.round(day) : _guideDay();
+  var existed = !!_guidePeek();
+  var g = _guideEnsure();
+  if (!g) return { changed: false, reason: 'no-state' };
   var last = (_guideNum(g.lastDay) != null) ? Math.round(g.lastDay) : day;
-  if (day <= last) return { changed: false, reason: 'already' };
-  g.lastDay = day; /* 先推进「今天」，奖励与留档都记在这一天 */
-  var events = _guideCheckAll(g);
+  if (existed && day < last) return { changed: false, reason: 'already' };
+  if (existed && day <= last && !g.baselinePending) return { changed: false, reason: 'already' };
+  g.lastDay = Math.max(last, day); /* 先推进「今天」，奖励与留档都记在这一天 */
+  var events = _guideCheckAll(g, { steps: !!g.chainStarted });
   _guideBump();
-  return { changed: true, day: day, days: day - last, events: events };
+  return { changed: true, day: g.lastDay, days: Math.max(0, g.lastDay - last), events: events };
+}
+/* 旧名兼容：没落键时保持旧行为直接返回（v2.52 口径）；已落键的
+ * 按新口径结算。集成组请改挂 guideV253Tick，不要两个一起调。 */
+function guideV252Tick(day) {
+  if (!_guidePeek()) return { changed: false, reason: 'not-started' };
+  return guideV253Tick(day);
 }
 /* 读档后自愈：残缺字段清掉/补齐，合法记录原样保留；没这个键什么都不做。 */
 function guideRestore() {
@@ -540,11 +593,20 @@ function guideRestore() {
     return !!_guideStep(id) && g.doneSteps.indexOf(id) === idx;
   });
   if (typeof g.skipped !== 'boolean') g.skipped = !!g.skipped;
+  /* 新字段懒补齐防串档：旧档缺 chainStarted 按已开始（旧口径落键即
+   * 动过手），缺 baselinePending 按已结算，不追溯改标老记录。 */
+  if (typeof g.chainStarted !== 'boolean') g.chainStarted = true;
+  if (typeof g.baselinePending !== 'boolean') g.baselinePending = false;
   if (typeof g.chainRewardPaid !== 'boolean') g.chainRewardPaid = !!g.chainRewardPaid;
   if (_guideNum(g.chainRewardDay) == null) g.chainRewardDay = null;
   if (!g.stagesPaid || typeof g.stagesPaid !== 'object' || Array.isArray(g.stagesPaid)) g.stagesPaid = {};
   Object.keys(g.stagesPaid).forEach(function (id) {
     if (!_guideStage(id) || _guideNum(g.stagesPaid[id]) == null) delete g.stagesPaid[id];
+  });
+  if (!g.stagesBaseline || typeof g.stagesBaseline !== 'object' || Array.isArray(g.stagesBaseline)) g.stagesBaseline = {};
+  Object.keys(g.stagesBaseline).forEach(function (id) {
+    if (!_guideStage(id) || !g.stagesBaseline[id]) delete g.stagesBaseline[id];
+    else g.stagesBaseline[id] = true;
   });
   if (!g.achievements || typeof g.achievements !== 'object' || Array.isArray(g.achievements)) g.achievements = {};
   Object.keys(g.achievements).forEach(function (id) {
@@ -552,12 +614,13 @@ function guideRestore() {
     if (!_guideAchievement(id) || !rec || typeof rec !== 'object') { delete g.achievements[id]; return; }
     if (_guideNum(rec.day) == null) rec.day = _guideDay();
     if (typeof rec.date !== 'string') rec.date = _guideDateText(rec.day);
+    rec.baseline = !!rec.baseline;
   });
   if (!Array.isArray(g.archive)) g.archive = [];
   g.archive = g.archive.filter(function (e) {
     return e && typeof e === 'object' && e.title;
   }).slice(0, GUIDE_ARCHIVE_CAP);
-  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
+  if (_guideNum(g.startedDay) == null) g.startedDay = null; /* 没亲手开始就是还没开始 */
   if (_guideNum(g.lastDay) == null) g.lastDay = _guideDay();
   if (_guideNum(g.seq) == null) g.seq = 0;
   if (!Array.isArray(g.log)) g.log = [];
@@ -581,7 +644,8 @@ function guideHTML() {
     h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideStart()">' +
       '开始走这八步</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
-      '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。</div>';
+      '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。' +
+      '下面的大目标和成就不用等这八步，每天都会记上，够格了奖励进账，只发一次。</div>';
   } else if (ov.skipped && !ov.chainDone) {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       '这八步先放一放了，已经走了 ' + ov.doneCount + ' / ' + ov.stepTotal + ' 步。' +
@@ -627,7 +691,8 @@ function guideHTML() {
   ov.stages.forEach(function (stage) {
     h += '<div style="margin-top:10px"><div style="font-size:13px;font-weight:900">' +
       _guideEsc(stage.label) + ' · 奖励 ' + _guideMoney(stage.reward) +
-      (stage.paid ? ' <span style="color:#7BC98F">已达成，奖励进账了</span>'
+      (stage.paid ? ' <span style="color:#7BC98F">已达成，奖励进账了' +
+                      (stage.baselinePaid ? '（开局时已经够格）' : '') + '</span>'
                   : stage.met ? ' <span style="color:#E8C476">已经够格，查一查就发奖</span>' : '') +
       '</div><div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' +
       _guideEsc(stage.desc) + '</div>';
@@ -643,7 +708,8 @@ function guideHTML() {
   ov.achievements.forEach(function (a) {
     h += '<div class="kvR"><span>' + (a.unlocked ? '★ ' : '☆ ') + '<b>' + _guideEsc(a.label) + '</b> ' +
       '<small style="color:var(--mut)">' + _guideEsc(a.desc) + '</small></span>' +
-      (a.unlocked ? '<b style="color:#E8C476">' + _guideEsc(a.date || '已解锁') + '</b>'
+      (a.unlocked ? '<b style="color:#E8C476">' + _guideEsc(a.date || '已解锁') +
+                      (a.baseline ? '（开局时已经做到）' : '') + '</b>'
                   : '<span style="color:var(--mut);font-weight:700">还没解锁</span>') + '</div>';
   });
   /* 留下的记录 */
@@ -671,7 +737,8 @@ try {
     }
     if (GAME.mut && !GAME.mut.guide) {
       GAME.mut.guide = { start: guideStart, confirmStep: guideConfirmStep,
-        skip: guideSkip, restart: guideRestart, checkNow: guideCheckNow };
+        skip: guideSkip, restart: guideRestart, checkNow: guideCheckNow,
+        tick: guideV253Tick };
     }
   }
 } catch (e) {}
@@ -680,16 +747,18 @@ try {
  * 1) build-twin.mjs 加区块 sandbox/guide.js，建议放在 history/history.js
  *    区块之后（成就与奖励经 histRecord 进企业档案；守卫 typeof，缺了
  *    只留本域 archive）。全局名：GUIDE_STEPS / GUIDE_STAGES /
- *    GUIDE_ACHIEVEMENTS / guide* 函数 / guideV252Tick / guideRestore /
- *    guideHTML。
- * 2) 日界 tick：在日界推进处调 guideV252Tick(day)（幂等；玩家没开始
- *    过时零变化）。自动记步、大目标奖励、成就解锁都在 tick 里结算，
- *    奖励真进现金且只发一次。
+ *    GUIDE_ACHIEVEMENTS / guide* 函数 / guideV253Tick（guideV252Tick
+ *    为旧名兼容）/ guideRestore / guideHTML。
+ * 2) 日界 tick：把日界推进处的 guideV252Tick(day) 换成
+ *    guideV253Tick(day)，不要两个一起调（幂等；没点过开始引导也
+ *    结算成就与大目标，八步没亲手开始时不自动记步）。大目标奖励、
+ *    成就解锁都在 tick 里结算，奖励真进现金且只发一次。
  * 3) save.js 恢复段加一行（同 annual 手法，format 仍为 1）：
  *      if (g && g.guide) { try { GAME.state.guide = _saveClone(g.guide);
  *        if (typeof guideRestore === 'function') guideRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.guide 一个（doneSteps /
- *    chainRewardPaid / stagesPaid / achievements / archive / lastDay /
+ *    需持久化的状态键只有 GAME.state.guide 一个（chainStarted /
+ *    baselinePending / doneSteps / chainRewardPaid / stagesPaid /
+ *    stagesBaseline / achievements / archive / lastDay /
  *    log 全在里面）。不加这一行，进度只在本次打开期间有效，读档回
  *    开局样子（不丢档），但扶持金与奖励的「只发一次」也随之失效，
  *    务必接上。

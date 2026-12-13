@@ -137,6 +137,13 @@ var KITCHEN_PARAMS = {
     relExclusiveLine: 60,       // 关系到此线才肯签独家
     leadDays: 2, leadDaysExclusive: 1, // 下单到货天数（独家优先排产快 1 天）
     lateFeePerDay: 0.0005,      // 应付逾期罚息：每天万分之五
+    /* v2.53 早付折扣：跟供应商谈下条款后，下单起 windowDays 天内付清
+     * 享折扣（2/10 口径）；折扣档按供应商等级定，关系够铁再加一档，
+     * 封顶 rateCap。没谈条款 / 过了窗口提前付只付全额、不打折。 */
+    earlyPay: { windowDays: 10, rateByGrade: { A: 0.02, B: 0.015, C: 0.01 },
+      relBonusLine: 80, relBonus: 0.005, rateCap: 0.025, relRefuseLine: 45,
+      negoCooldownDays: 14, relGain: 2 },
+    
     exclusive: { 90: { disc: 0.04, deposit: 20000 }, 180: { disc: 0.06, deposit: 30000 } }, // 独家折扣与保证金
     exclusiveBreakForfeit: 0.5, // 提前解约没收保证金一半
     lockDays: [30, 60, 90],     // 锁价期限档位
@@ -1881,6 +1888,125 @@ function kitchenNegotiateTerms(supId, wantDays) {
   kitchenSupplyBump();
   return { ok: true, termsDays: agreed, effectiveTerms: kitchenEffectiveTerms(sup), counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
 }
+/* ================= v2.53 早付折扣：谈条款 + 应付提前付清 =================
+ * 条款口径：跟供应商谈下后，下单起 10 天内付清享折扣，折扣档按这家
+ * 现在的等级定（A 2% / B 1.5% / C 1%），关系到 80 再加 0.5 个百分点、
+ * 封顶 2.5%；关系太僵（<45）对方不谈。谈下时把档位定死记在供应商
+ * 身上（sup.earlyPay），之后等级关系变了不回改，想重谈隔 14 天。
+ * 提前付清口径：到期前任何一天都能亲手付清；只有谈了条款、且在下单
+ * 起 10 天内付的才打折，折扣直接少付（现金只出折后额、应付整笔销账，
+ * 省下的钱不另进账，不双计）。已付的不能重复付；已逾期的走到期自动
+ * 扣款与罚息口径，不从这里付。现金不够整笔拒绝，什么都不动。 */
+function kitchenEarlyPayTerms(sup) {
+  var t = sup && sup.earlyPay;
+  if (!t || typeof t !== 'object' || !(t.rate > 0)) return null;
+  return { rate: Math.min(t.rate, KITCHEN_PARAMS.supply.earlyPay.rateCap),
+    windowDays: (typeof t.windowDays === 'number' && t.windowDays > 0) ? t.windowDays : KITCHEN_PARAMS.supply.earlyPay.windowDays,
+    sinceDay: t.sinceDay || 0 };
+}
+function kitchenNegotiateEarlyPay(supId) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  var P = KITCHEN_PARAMS.supply.earlyPay;
+  var day = kitchenDay();
+  var cur = kitchenEarlyPayTerms(sup);
+  if (cur && day - cur.sinceDay < P.negoCooldownDays) {
+    return { ok: false, reason: '刚跟' + sup.name + '谈过早付折扣，现在是下单起 ' + cur.windowDays + ' 天内付清便宜 ' +
+      Math.round(cur.rate * 1000) / 10 + '%，隔 ' + P.negoCooldownDays + ' 天再开口重谈' };
+  }
+  if ((sup.rel || 0) < P.relRefuseLine) {
+    return { ok: false, reason: '跟' + sup.name + '关系太僵（' + kitchenRelWord(sup.rel) + '），对方不肯谈早付折扣，先把账期缩短、付款守时些' };
+  }
+  var grade = (kitchenGradeRec(sup) || {}).grade || 'B';
+  var rate = P.rateByGrade[grade] || P.rateByGrade.B;
+  if ((sup.rel || 0) >= P.relBonusLine) rate += P.relBonus;
+  rate = Math.round(Math.min(rate, P.rateCap) * 10000) / 10000;
+  sup.earlyPay = { rate: rate, windowDays: P.windowDays, sinceDay: day, grade: grade };
+  kitchenLedger(st, { kind: '早付折扣谈判', supplierId: sup.id, amount: 0,
+    note: sup.name + '早付折扣 → 下单起 ' + P.windowDays + ' 天内付清便宜 ' + Math.round(rate * 1000) / 10 + '%' });
+  kitchenFeed('跟' + sup.name + '谈妥了早付折扣：往后下单起 ' + P.windowDays + ' 天内付清货款，便宜 ' +
+    Math.round(rate * 1000) / 10 + '%（他是 ' + grade + ' 级' + ((sup.rel || 0) >= P.relBonusLine ? '，关系够铁又多让了半个点' : '') + '）。账上现金宽裕时提前付，省下的都是真金白银。');
+  kitchenSupplyBump();
+  return { ok: true, supId: sup.id, rate: rate, windowDays: P.windowDays, grade: grade };
+}
+function kitchenEndEarlyPay(supId) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  if (!kitchenEarlyPayTerms(sup)) return { ok: false, reason: sup.name + '还没谈下早付折扣，不用解' };
+  sup.earlyPay = null;
+  kitchenLedger(st, { kind: '早付折扣谈判', supplierId: sup.id, amount: 0, note: sup.name + '早付折扣条款解了' });
+  kitchenFeed('跟' + sup.name + '的早付折扣条款解了，往后货款照账期付，不再有提前付的便宜。');
+  kitchenSupplyBump();
+  return { ok: true, supId: sup.id };
+}
+/* 一笔应付现在提前付要出多少钱：只算账不动钱，界面与银行入口共用。
+ * 老应付没有下单日时，按到期日倒推这家现在的账期估下单日。 */
+function kitchenEarlyPayQuote(payableId) {
+  var st = kitchenState();
+  var p = null;
+  st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
+  if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  var day = kitchenDay();
+  var sup = p.supId ? kitchenSupplierById(p.supId) : null;
+  var terms = sup ? kitchenEarlyPayTerms(sup) : null;
+  var createdDay = (typeof p.createdDay === 'number') ? p.createdDay
+    : p.dueDay - (sup ? Math.max(1, kitchenEffectiveTerms(sup)) : KITCHEN_PARAMS.supply.baseTermsDays);
+  var ageDays = day - createdDay;
+  var inWindow = !!terms && ageDays <= terms.windowDays && day < p.dueDay;
+  var rate = inWindow ? terms.rate : 0;
+  var discount = Math.round(p.amount * rate);
+  return { ok: true, payableId: p.id, supId: p.supId, supName: p.supName, note: p.note,
+    amount: p.amount, lateFee: p.lateFee || 0, state: p.state, createdDay: createdDay,
+    dueDay: p.dueDay, ageDays: ageDays, hasTerms: !!terms,
+    windowDays: terms ? terms.windowDays : KITCHEN_PARAMS.supply.earlyPay.windowDays,
+    termsRate: terms ? terms.rate : 0, inWindow: inWindow, rate: rate,
+    discount: discount, payAmount: p.amount - discount,
+    canPay: p.state === '待付' && day < p.dueDay };
+}
+/* 提前付清一笔应付：现金真扣折后额、应付整笔销账、折扣真省不双计。
+ * opts.viaBankName 只是流水里记一句钱从哪家行出去，账还是同一本。 */
+function kitchenPayPayableEarly(payableId, opts) {
+  opts = opts || {};
+  var st = kitchenState();
+  var p = null;
+  st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
+  if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  if (p.state === '已付') return { ok: false, reason: '这笔货款已经付清了，不能重复付' };
+  var day = kitchenDay();
+  if (p.state === '逾期' || day >= p.dueDay) {
+    return { ok: false, reason: '这笔货款已经到期' + (p.state === '逾期' ? '逾期' : '') + '，到期自动扣款、逾期罚息照原口径走，不再走提前付' };
+  }
+  var q = kitchenEarlyPayQuote(payableId);
+  if (!kitchenSpend(q.payAmount, '提前付供应商货款 · ' + p.supName + '（' + p.note +
+      (q.discount ? '，早付折扣省 ' + q.discount : '') + '）', p.supId, 'food')) {
+    return { ok: false, reason: '账上现金不够提前付这笔（要 ' + kitchenMoney(q.payAmount) + '），先留着到期再付' };
+  }
+  var sup = p.supId ? kitchenSupplierById(p.supId) : null;
+  p.state = '已付'; p.paidDay = day; p.earlyDiscount = q.discount;
+  p.paidAmount = q.payAmount; p.earlyDays = p.dueDay - day;
+  if (sup) {
+    sup.totalPaid = (sup.totalPaid || 0) + q.payAmount;
+    sup.rel = kitchenClamp((sup.rel || 0) + KITCHEN_PARAMS.supply.earlyPay.relGain, 0, 100);
+  }
+  kitchenLedger(st, { kind: '提前付货款', supplierId: p.supId, amount: q.payAmount,
+    note: p.supName + ' ' + p.note + ' 提前 ' + p.earlyDays + ' 天付清' +
+      (opts.viaBankName ? '（经' + opts.viaBankName + '付）' : '') +
+      (q.discount ? '，早付折扣省 ' + kitchenMoney(q.discount) : '，没赶上折扣窗口付的全额') });
+  kitchenFeed('提前把欠' + p.supName + '的货款付清了：' + kitchenMoney(q.payAmount) +
+    (q.discount ? '，赶上下单起 ' + q.windowDays + ' 天的早付折扣，省了 ' + kitchenMoney(q.discount) : '') +
+    '，比账期早 ' + p.earlyDays + ' 天，对方很满意。');
+  kitchenSupplyBump();
+  return { ok: true, payableId: p.id, supName: p.supName, amount: p.amount,
+    discount: q.discount, paid: q.payAmount, rate: q.rate, earlyDays: p.earlyDays };
+}
+/* 还没付的应付清单（带提前付报价）：银行页与供应链页共用一份读口 */
+function kitchenPayablesView() {
+  var st = kitchenState();
+  return st.supply.payables.filter(function (p) { return p && p.state !== '已付'; })
+    .map(function (p) { return kitchenEarlyPayQuote(p.id); });
+}
 /* 到货进库存：中央仓库存行 + 菜品影子库存（与到货事件同口径） */
 function kitchenSupplyAddStock(inv, qty) {
   try {
@@ -1945,7 +2071,7 @@ function kitchenPlaceOrder(supId, qty) {
   sup.totalOrdered = (sup.totalOrdered || 0) + amount;
   if (effTerms > 0) {
     st.supply.payables.push({ id: 'pay' + st.seq, supId: sup.id, supName: sup.name, orderId: order.id, amount: amount,
-      dueDay: day + effTerms, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
+      createdDay: day, dueDay: day + effTerms, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
   }
   kitchenLedger(st, { kind: '采购下单', supplierId: sup.id, amount: amount, note: sup.name + ' ' + sup.inv + ' ×' + qty + ' @' + unit + (effTerms ? '，' + effTerms + ' 天账期' : '，现款已付') });
   kitchenFeed('向' + sup.name + '订了 ' + qty + ' ' + sup.inv + '，货款 ' + kitchenMoney(amount) + (effTerms ? '，' + effTerms + ' 天后付' : '，现款已付') + '，' + kitchenFmtDate(order.arriveDay) + '到货。');
@@ -2092,7 +2218,7 @@ function kitchenPayOrPayable(amount, why, sup, note) {
   if (amount <= 0) return { paid: 0, payable: 0 };
   if (kitchenSpend(amount, why, sup ? sup.id : '', 'food')) return { paid: amount, payable: 0 };
   st.supply.payables.push({ id: 'pay' + (++st.seq), supId: sup ? sup.id : '', supName: sup ? sup.name : '供应商',
-    orderId: '', amount: amount, dueDay: kitchenDay(), state: '待付', lateFee: 0, note: note || why });
+    orderId: '', amount: amount, createdDay: kitchenDay(), dueDay: kitchenDay(), state: '待付', lateFee: 0, note: note || why });
   return { paid: 0, payable: amount };
 }
 function kitchenFrameworkDisc(annualQty) {
@@ -2323,7 +2449,7 @@ function kitchenAwardBid(bidId, bidderIdx) {
   st.supply.deliveries.push(order);
   if (winner.termsDays > 0) {
     st.supply.payables.push({ id: 'pay' + st.seq, supId: winner.supId || '', supName: winner.name, orderId: order.id,
-      amount: amount, dueDay: day + winner.termsDays, state: '待付', lateFee: 0, note: tender.inv + ' ' + tender.qty + ' 竞标货款' });
+      amount: amount, createdDay: day, dueDay: day + winner.termsDays, state: '待付', lateFee: 0, note: tender.inv + ' ' + tender.qty + ' 竞标货款' });
   } else if (sup) sup.totalPaid = (sup.totalPaid || 0) + amount;
   if (sup) sup.totalOrdered = (sup.totalOrdered || 0) + amount;
   tender.state = '已定标'; tender.winner = idx; tender.awardDay = day; tender.orderId = order.id;
@@ -2782,6 +2908,7 @@ function kitchenSupplyOverview() {
         grade: (kitchenGradeRec(sup) || {}).grade || '', gradeScore: kitchenGradeScore(sup),
         outageRisk: kitchenOutageRisk(sup),
         outage: outage ? { id: outage.id, endDay: outage.endDay, handled: outage.handled, why: outage.why, claimed: !!outage.claimed } : null,
+        earlyPay: kitchenEarlyPayTerms(sup),
         totalOrdered: sup.totalOrdered || 0, totalPaid: sup.totalPaid || 0 };
     }),
     bids: st.supply.bids.filter(function (b) { return b && b.state === '竞标中'; }),
@@ -4440,6 +4567,9 @@ function kitchenInstall() {
       GAME.sel.kitchenScheduleStrategy = kitchenScheduleStrategy;
       /* v2.30 供应商合作读口（舞弊监控面板可直接读 kitchenFraudFlags） */
       GAME.sel.kitchenSupplyOverview = kitchenSupplyOverview;
+      /* v2.53 早付折扣读口：应付清单带提前付报价，银行页共用 */
+      GAME.sel.kitchenPayables = kitchenPayablesView;
+      GAME.sel.kitchenEarlyPayQuote = kitchenEarlyPayQuote;
       GAME.sel.kitchenFraudFlags = kitchenFraudFlags;
       GAME.sel.kitchenSupplyUnitPrice = function (supId) { return kitchenSupplyUnitPrice(kitchenSupplierById(supId)); };
       /* v2.40 谈判深化读口：涨价幅度 / 替代料 / 菜单调价建议 / 断供风险 */
@@ -4490,6 +4620,10 @@ function kitchenInstall() {
         setScheduleStrategy: function (strategy) { return kitchenSetScheduleStrategy(strategy); },
         /* v2.30 供应商合作：谈账期 / 下单 / 独家 / 锁价 / 断供应急 / 舞弊立案 */
         negotiateTerms: function (supId, days) { return kitchenNegotiateTerms(supId, days); },
+        /* v2.53 早付折扣：谈条款 / 解条款 / 提前付清一笔应付 */
+        negotiateEarlyPay: function (supId) { return kitchenNegotiateEarlyPay(supId); },
+        endEarlyPay: function (supId) { return kitchenEndEarlyPay(supId); },
+        payPayableEarly: function (payableId, opts) { return kitchenPayPayableEarly(payableId, opts); },
         placeOrder: function (supId, qty) { return kitchenPlaceOrder(supId, qty); },
         signExclusive: function (supId, days) { return kitchenSignExclusive(supId, days); },
         endExclusive: function (dealId) { return kitchenEndExclusive(dealId); },
@@ -4836,9 +4970,15 @@ function kitchenTabSupply(body, el, B, d) {
   var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
     '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
     (ov.payables.length ? ov.payables.map(function (p) {
-      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) + '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
-        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b></div>';
+      var q = kitchenEarlyPayQuote(p.id);
+      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) +
+        (q.canPay && q.discount ? '<br><small style="color:#7BC98F">现在付赶得上早付折扣，省 ' + kitchenMoney(q.discount) + '</small>'
+          : q.canPay && q.hasTerms ? '<br><small style="color:var(--mut)">早付折扣的 ' + q.windowDays + ' 天窗口过了，现在付是全额</small>' : '') +
+        '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
+        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b>' +
+        (q.canPay ? '<button class="actBtn" data-ksearlypay="' + p.id + '">现在付清（' + kitchenMoney(q.payAmount) + '）</button>' : '') + '</div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有欠款，账面干净。</div>') +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">跟供应商谈下早付折扣后，下单起 10 天内付清能便宜一截；现金宽裕时提前付，省下的都是真钱，关系也更铁。</div>' +
     (ov.deliveries.length ? '<div class="kvR"><span>在路上的货</span><b>' + ov.deliveries.map(function (x) { return kitchenEsc(x.supName) + ' ' + kitchenEsc(x.inv) + ' ×' + x.qty + '（' + kitchenFmtDate(x.arriveDay) + '到）'; }).join('；') + '</b></div>' : '') +
     '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">每次订多少</span>' +
     '<input id="ksQty" type="number" value="300" min="1" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
@@ -4851,6 +4991,9 @@ function kitchenTabSupply(body, el, B, d) {
       '<div class="kvR"><span>' + kitchenEsc(s.inv) + '今天市价 / 到手价</span><b>' + s.spot + ' 元 / ' + s.unitPrice + ' 元</b></div>' +
       '<div class="kvR"><span>账期</span><b>' + (s.termsDays === 0 ? '现款现货' : s.termsDays + ' 天') + '（平均 ' + P.baseTermsDays + ' 天）</b></div>' +
       '<div class="kvR"><span>关系</span><b>' + s.relWord + ' · 准时率 ' + s.onTime + '%</b></div>' +
+      '<div class="kvR"><span>早付折扣</span><b>' + (s.earlyPay
+        ? '下单起 ' + s.earlyPay.windowDays + ' 天内付清便宜 ' + Math.round(s.earlyPay.rate * 1000) / 10 + '%'
+        : '还没谈（等级越高、关系越铁，谈下的折扣越大）') + '</b></div>' +
       '<div class="kvR"><span>合作与质量</span><b>' + (s.partnerLevel === 2 ? '深度战略合作' : s.partnerLevel === 1 ? '战略合作' : '普通供货') +
         (s.partnerCat ? ' · ' + s.cat + '专供' : '') + ' · 质量分 ' + s.qualityScore + (s.strikes ? ' · 记过 ' + s.strikes + ' 次' : '') +
         (s.rectifyUntil ? ' · 整改到' + kitchenFmtDate(s.rectifyUntil) : '') + '</b></div>' +
@@ -4881,7 +5024,10 @@ function kitchenTabSupply(body, el, B, d) {
       '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;font-weight:700;color:var(--mut)">谈账期</span>' +
       P.termsOptions.filter(function (t) { return t !== s.termsDays; }).map(function (t) {
         return '<button class="actBtn blue" data-ksnego="' + s.id + ':' + t + '">' + (t === 0 ? '现款' : t + ' 天') + '</button>';
-      }).join('') + '</div>' +
+      }).join('') +
+      (s.earlyPay
+        ? '<button class="actBtn blue" data-ksearlynego="' + s.id + '">重谈早付折扣</button><button class="actBtn blue" data-ksearlyend="' + s.id + '">解早付折扣</button>'
+        : '<button class="actBtn" data-ksearlynego="' + s.id + '">谈早付折扣</button>') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">' +
       (s.outage
         ? '<button class="actBtn" data-ksemg="' + s.cat + ':0">找备选' + kitchenEsc(s.alt) + '应急（明天到，贵 ' + Math.round(P.emergencyPremium * 100) + '%）</button>' +
@@ -5023,6 +5169,9 @@ function kitchenTabSupply(body, el, B, d) {
   body.innerHTML = html;
   function qty() { var q = body.querySelector('#ksQty'); return q ? Math.max(1, Math.round(+q.value || 0)) : 300; }
   body.querySelectorAll('[data-ksnego]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksnego.split(':'); toast(kitchenNegotiateTerms(p[0], +p[1]), '✔ 账期谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlynego]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenNegotiateEarlyPay(b.dataset.ksearlynego), '✔ 早付折扣谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlyend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndEarlyPay(b.dataset.ksearlyend), '✔ 早付折扣解了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlypay]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPayPayableEarly(b.dataset.ksearlypay), '✔ 提前付清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPlaceOrder(b.dataset.ksorder, qty()), '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexcl]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksexcl.split(':'); toast(kitchenSignExclusive(p[0], +p[1]), '✔ 独家签好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexit]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndExclusive(b.dataset.ksexit), '✔ 独家解了'); kitchenCenterHome(el, B, d); }); });

@@ -14,9 +14,16 @@
  * 整数分），只读不种子；还没下达就如实说还没定预算，并告诉玩家去
  * 哪儿下达，不假装有数。
  * 状态挂 GAME.state.monthreport，玩家生成或日界生成才落键；只读与
- * 渲染不落键。日界推进走 monthreportV252Tick(day)，集成组挂载；
- * 跨月只生成上月那一份，重复调用不重复生成。界面文案只写游戏
- * 世界里的事（营收、花销、门店、现金、外卖），不写实现说法。
+ * 渲染不落键。日界推进走 monthreportV253Tick(day)（集成组挂载，
+ * 旧名 monthreportV252Tick 同实现保留兼容）；跨月只生成上月那一
+ * 份，重复调用不重复生成。
+ * v2.53 遗留收尾：报告生成后账目后来补齐/变化（月账后到等），
+ * 日界 tick、玩家再点补报告、或亲手调 monthreportRefresh(ym) 时
+ * 自动重算刷新同一份（不新增第二份、不动现金），并标记已更新、
+ * 账目截至日与最近更新日；关键数没变就不刷新、不留日志。月末
+ * 门店/现金一旦记下就定格，不随眼下数字漂移；重算读不到的数
+ * 不冲掉已记下的数（不把有数刷成暂无）。界面文案只写游戏世界
+ * 里的事（营收、花销、门店、现金、外卖），不写实现说法。
  * 加载位置建议：store.js 之后即可（其余全守卫）；想读月账就放在
  * hq.js 之后，想读企业档案月度留存就放在 history/history.js 之后。
  */
@@ -407,8 +414,121 @@ function monthreportBuild(ym, todayDay) {
     note: fin.note
   };
 }
-/* 生成并留档：同月已有报告就不重复生成（幂等），返回那一份。
- * source 'auto' 为日界自动、'manual' 为玩家亲手补。绝不动现金。 */
+/* ---- 自动刷新：比对关键数，没变不刷；月末数定格、读不到不冲掉有数 ---- */
+function _mrFingerprint(r) {
+  var costs = (Array.isArray(r.costs) ? r.costs : []).map(function (c) {
+    return [c.key || c.label, c.amountYuan];
+  });
+  var budgetRows = (r.budget && Array.isArray(r.budget.rows) ? r.budget.rows : []).map(function (x) {
+    return [x.key, x.budgetYuan, x.actualYuan, x.ratePct, x.light];
+  });
+  return JSON.stringify([
+    r.revYuan, r.profitYuan, r.costTotalYuan, r.dlvRevYuan, r.days, costs,
+    r.storesEnd, r.storesDelta, r.cashEndYuan, r.cashDeltaYuan,
+    r.mom && [r.mom.revPct, r.mom.profitPct, r.mom.revDeltaYuan, r.mom.profitDeltaYuan],
+    r.yoy && [r.yoy.revPct, r.yoy.profitPct, r.yoy.revDeltaYuan, r.yoy.profitDeltaYuan],
+    r.budget && r.budget.hasBudget, budgetRows, r.comment, r.note
+  ]);
+}
+/* 把现算结果并进已留档那份：身份字段（id/source/生成日）保留；
+ * 月末门店/现金已记下的定格不漂移，没记下的这次补上；营收等
+ * 重算读不到（null/空）时保留已记下的，不把有数刷成暂无。 */
+function _mrMergeRefresh(existing, built) {
+  var merged = {};
+  Object.keys(built).forEach(function (k) { merged[k] = built[k]; });
+  merged.id = existing.id || ('mr-' + existing.ym);
+  merged.source = existing.source === 'auto' ? 'auto' : 'manual';
+  merged.generatedDay = _mrNum(existing.generatedDay);
+  merged.generatedDate = existing.generatedDate || '';
+  merged.refreshedDay = _mrNum(existing.refreshedDay);
+  merged.refreshedDate = existing.refreshedDate || '';
+  merged.dataThroughDay = _mrNum(existing.dataThroughDay);
+  merged.dataThroughDate = existing.dataThroughDate || '';
+  merged.refreshCount = _mrNum(existing.refreshCount) || 0;
+  ['revYuan', 'profitYuan', 'costTotalYuan', 'dlvRevYuan'].forEach(function (k) {
+    if (_mrNum(merged[k]) == null && _mrNum(existing[k]) != null) merged[k] = existing[k];
+  });
+  if ((!merged.costs || !merged.costs.length) && Array.isArray(existing.costs) && existing.costs.length) {
+    merged.costs = existing.costs;
+    if (_mrNum(merged.costTotalYuan) == null) merged.costTotalYuan = _mrNum(existing.costTotalYuan);
+  }
+  if (_mrNum(merged.days) == null || (_mrNum(existing.days) != null && existing.days > merged.days)) {
+    merged.days = _mrNum(existing.days);
+  }
+  if (merged.revYuan != null && _mrNum(built.revYuan) == null) {
+    merged.comment = existing.comment || merged.comment;
+    merged.note = existing.note || merged.note;
+    /* 账读不到时对照也读不到，不把已算出的涨跌刷成暂无 */
+    if (existing.mom) merged.mom = existing.mom;
+    if (existing.yoy) merged.yoy = existing.yoy;
+  }
+  /* 本月账与对照都没变时点评/说明沿用已留档的：月末数定格后
+   * 现算点评可能少了门店变化那句，不该因此无谓刷新。 */
+  var financeSame = merged.revYuan === _mrNum(existing.revYuan) &&
+    merged.profitYuan === _mrNum(existing.profitYuan) &&
+    merged.costTotalYuan === _mrNum(existing.costTotalYuan) &&
+    merged.dlvRevYuan === _mrNum(existing.dlvRevYuan) &&
+    JSON.stringify(merged.costs || []) === JSON.stringify(existing.costs || []) &&
+    JSON.stringify(merged.mom || null) === JSON.stringify(existing.mom || null) &&
+    JSON.stringify(merged.yoy || null) === JSON.stringify(existing.yoy || null);
+  if (financeSame && existing.comment) {
+    merged.comment = existing.comment;
+    merged.note = existing.note || merged.note;
+  }
+  if ((!merged.budget || !merged.budget.hasBudget) && existing.budget && existing.budget.hasBudget) {
+    merged.budget = existing.budget;
+  }
+  /* 月末定格：已记下的门店/现金不随眼下数字漂移；变化数按定格的
+   * 月末数与现算对照倒推，保持与月末数对得上。 */
+  [['storesEnd', 'storesDelta'], ['cashEndYuan', 'cashDeltaYuan']].forEach(function (pair) {
+    var endKey = pair[0], deltaKey = pair[1];
+    if (_mrNum(existing[endKey]) != null) {
+      if (_mrNum(built[endKey]) != null && _mrNum(built[deltaKey]) != null) {
+        merged[deltaKey] = existing[endKey] - (built[endKey] - built[deltaKey]);
+      } else if (_mrNum(merged[deltaKey]) == null && _mrNum(existing[deltaKey]) != null) {
+        merged[deltaKey] = existing[deltaKey];
+      }
+      merged[endKey] = existing[endKey];
+    }
+  });
+  return merged;
+}
+/* 刷新已留档的某月报告：账目补齐/变化才重算替换同一份并标记，
+ * 关键数没变原样返回（refreshed=false）。不动现金、不新增份数。 */
+function monthreportRefresh(ym, todayDay) {
+  todayDay = _mrNum(todayDay) != null ? Math.round(todayDay) : _mrDay();
+  ym = _mrYmValid(ym) ? ym : _mrPrevYm(todayDay);
+  var m = _mrPeek();
+  if (!m || !Array.isArray(m.reports)) return { ok: false, refreshed: false, reason: '还没有留过这份报告。' };
+  var idx = -1;
+  m.reports.forEach(function (r, i) { if (r && r.ym === ym) idx = i; });
+  if (idx < 0) return { ok: false, refreshed: false, reason: '还没有留过这份报告。' };
+  var existing = m.reports[idx];
+  var merged = _mrMergeRefresh(existing, monthreportBuild(ym, todayDay));
+  if (_mrFingerprint(merged) === _mrFingerprint(existing)) {
+    return { ok: true, refreshed: false, report: existing };
+  }
+  var monthEndDay = _mrDayOfYmStart(ym) + _mrYmDays(ym) - 1;
+  merged.refreshedDay = todayDay;
+  merged.refreshedDate = _mrDateText(todayDay);
+  merged.dataThroughDay = Math.min(todayDay, monthEndDay);
+  merged.dataThroughDate = _mrDateText(merged.dataThroughDay);
+  merged.refreshCount = (_mrNum(existing.refreshCount) || 0) + 1;
+  m.reports[idx] = merged;
+  m.seq = (_mrNum(m.seq) || 0) + 1;
+  m.lastDay = Math.max(_mrNum(m.lastDay) || 0, todayDay);
+  var text = merged.label + '的经营报告按后来补齐的账目更新了：营收 ' +
+    _mrMoney(merged.revYuan) + '，利润 ' + _mrMoney(merged.profitYuan) + '。';
+  if (!Array.isArray(m.log)) m.log = [];
+  m.log.push({ day: todayDay, text: text });
+  if (m.log.length > 60) m.log.splice(0, m.log.length - 60);
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') SIM.say('财务管理中心', '月度经营报告', text, '经营'); } catch (e) {}
+  _mrBump();
+  return { ok: true, refreshed: true, report: merged, events: [text] };
+}
+/* 生成并留档：同月已有报告就不重复生成（幂等），返回那一份；
+ * 账目后来补齐的，顺手把那一份刷新。source 'auto' 为日界自动、
+ * 'manual' 为玩家亲手补。绝不动现金。 */
 function monthreportGenerate(ym, source, todayDay) {
   todayDay = _mrNum(todayDay) != null ? Math.round(todayDay) : _mrDay();
   ym = _mrYmValid(ym) ? ym : _mrPrevYm(todayDay);
@@ -417,12 +537,20 @@ function monthreportGenerate(ym, source, todayDay) {
   if (!m) return { ok: false, reason: '眼下还出不了报告。' };
   var existing = null;
   m.reports.forEach(function (r) { if (r && r.ym === ym) existing = r; });
-  if (existing) return { ok: true, already: true, report: existing };
+  if (existing) {
+    var rf = monthreportRefresh(ym, todayDay);
+    return { ok: true, already: true, refreshed: !!rf.refreshed, report: rf.report || existing };
+  }
   var report = monthreportBuild(ym, todayDay);
   report.id = 'mr-' + ym;
   report.source = source === 'auto' ? 'auto' : 'manual';
   report.generatedDay = todayDay;
   report.generatedDate = _mrDateText(todayDay);
+  report.refreshedDay = null;
+  report.refreshedDate = '';
+  report.dataThroughDay = Math.min(todayDay, _mrDayOfYmStart(ym) + _mrYmDays(ym) - 1);
+  report.dataThroughDate = _mrDateText(report.dataThroughDay);
+  report.refreshCount = 0;
   m.reports.unshift(report);
   m.reports.sort(function (a, b) { return a.ym < b.ym ? 1 : (a.ym > b.ym ? -1 : 0); });
   if (m.reports.length > MR_REPORT_CAP) m.reports.length = MR_REPORT_CAP;
@@ -440,24 +568,48 @@ function monthreportGenerate(ym, source, todayDay) {
 function monthreportGeneratePrev() { return monthreportGenerate(_mrPrevYm(), 'manual', _mrDay()); }
 
 /* ================= 日界推进 / 读档自愈 ================= */
-/* 日界推进（集成组在日界挂载）：跨进新月就把上月报告生成留档，
- * 只生成上月那一份；同月重复调用、日子倒退都不重复生成。没落键
- * 时若上月报告还没出，第一次 tick 就补上（只补上月，不追更早）。 */
-function monthreportV252Tick(day) {
+/* 日界推进（集成组在日界挂载 monthreportV253Tick）：跨进新月就把
+ * 上月报告生成留档，只生成上月那一份；已留档的每一份都对一遍
+ * 账，账目后来补齐/变化的自动刷新同一份，关键数没变不刷。日子
+ * 倒退不生成也不刷新。没落键时若上月报告还没出，第一次 tick 就
+ * 补上（只补上月，不追更早）。 */
+function monthreportV253Tick(day) {
   day = _mrNum(day) != null ? Math.round(day) : _mrDay();
   var m = _mrPeek();
   if (m && _mrNum(m.lastDay) != null && day < m.lastDay) return { changed: false, reason: 'already' };
   var prevYm = _mrPrevYm(day);
+  var events = [];
+  var generated = null;
   var exists = _mrReports().some(function (r) { return r.ym === prevYm; });
-  if (exists) {
-    if (m && (_mrNum(m.lastDay) == null || day > m.lastDay)) m.lastDay = day;
-    return { changed: false, reason: 'already', ym: prevYm };
+  if (!exists) {
+    var r = monthreportGenerate(prevYm, 'auto', day);
+    if (!r.ok) return { changed: false, reason: r.reason };
+    if (!r.already) {
+      generated = r.report;
+      events.push(r.report.label + '的经营报告出来了。');
+    }
   }
-  var r = monthreportGenerate(prevYm, 'auto', day);
-  if (!r.ok) return { changed: false, reason: r.reason };
-  return { changed: !r.already, ym: prevYm, report: r.report,
-    events: r.already ? [] : [r.report.label + '的经营报告出来了。'] };
+  /* 从旧到新逐份对账刷新：上月先刷好，下月的对照才跟得上 */
+  var refreshed = [];
+  _mrReports().slice().sort(function (a, b) { return a.ym < b.ym ? -1 : 1; })
+    .forEach(function (rep) {
+      if (generated && rep.ym === generated.ym) return; /* 刚生成的就是最新账 */
+      var rf = monthreportRefresh(rep.ym, day);
+      if (rf.ok && rf.refreshed) {
+        refreshed.push(rep.ym);
+        (rf.events || []).forEach(function (t) { events.push(t); });
+      }
+    });
+  m = _mrPeek();
+  if (m && (_mrNum(m.lastDay) == null || day > m.lastDay)) m.lastDay = day;
+  var latest = null;
+  _mrReports().forEach(function (rep) { if (rep.ym === prevYm) latest = rep; });
+  return { changed: !!generated || refreshed.length > 0, ym: prevYm,
+    report: latest, refreshed: refreshed, events: events,
+    reason: (!generated && !refreshed.length) ? 'already' : undefined };
 }
+/* 旧名兼容：与新 tick 同实现，集成组改挂新名即可，不要两个一起调。 */
+function monthreportV252Tick(day) { return monthreportV253Tick(day); }
 /* 读档后自愈：残缺字段清掉/补齐，合法报告原样保留；没这个键什么都不做。 */
 function monthreportRestore() {
   var st = _mrState();
@@ -474,9 +626,16 @@ function monthreportRestore() {
   m.reports.forEach(function (r) {
     r.label = _mrYmLabel(r.ym);
     ['revYuan', 'profitYuan', 'costTotalYuan', 'dlvRevYuan', 'storesEnd', 'storesDelta',
-     'cashEndYuan', 'cashDeltaYuan', 'days', 'generatedDay'].forEach(function (k) {
+     'cashEndYuan', 'cashDeltaYuan', 'days', 'generatedDay',
+     'refreshedDay', 'dataThroughDay'].forEach(function (k) {
       r[k] = _mrNum(r[k]);
     });
+    /* 刷新标记懒补齐：旧报告没刷过就是 0 次，不追溯编造更新记录 */
+    r.refreshCount = (_mrNum(r.refreshCount) != null && r.refreshCount > 0)
+      ? Math.round(r.refreshCount) : 0;
+    if (typeof r.generatedDate !== 'string') r.generatedDate = '';
+    if (typeof r.refreshedDate !== 'string') r.refreshedDate = '';
+    if (typeof r.dataThroughDate !== 'string') r.dataThroughDate = '';
     if (!Array.isArray(r.costs)) r.costs = [];
     r.costs = r.costs.filter(function (c) { return c && typeof c === 'object' && c.label && _mrNum(c.amountYuan) != null; });
     ['mom', 'yoy'].forEach(function (k) {
@@ -542,6 +701,12 @@ function _mrReportRows(r) {
   if (r.note) {
     h += '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' + _mrEsc(r.note) + '</div>';
   }
+  if (_mrNum(r.refreshCount) != null && r.refreshCount > 0) {
+    h += '<div style="font-size:12px;color:#7BC98F;font-weight:800;line-height:1.6;margin-top:4px">' +
+      '账目后来补齐，这份报告已经更新过' +
+      (r.dataThroughDate ? '，账目截至' + _mrEsc(r.dataThroughDate) : '') +
+      (r.refreshedDate ? '，最近更新于' + _mrEsc(r.refreshedDate) : '') + '。</div>';
+  }
   return h;
 }
 function _mrBudgetHTML(budget) {
@@ -603,7 +768,8 @@ try {
       GAME.sel.monthreportBudget = monthreportBudget;
     }
     if (GAME.mut && !GAME.mut.monthreport) {
-      GAME.mut.monthreport = { generate: monthreportGenerate, generatePrev: monthreportGeneratePrev };
+      GAME.mut.monthreport = { generate: monthreportGenerate, generatePrev: monthreportGeneratePrev,
+        refresh: monthreportRefresh, tick: monthreportV253Tick };
     }
   }
 } catch (e) {}
@@ -614,11 +780,14 @@ try {
  *    企业档案月度留存）；两者都 typeof 守卫，缺了改读每日总账 /
  *    每日营业留存，读不到标暂无。全局名：MR_REPORT_CAP /
  *    MR_COST_DEFS / monthreportBuild / monthreportGenerate /
- *    monthreportGeneratePrev / monthreportBudget / monthreportOverview /
- *    monthreportV252Tick / monthreportRestore / monthreportHTML。
- * 2) 日界 tick：在日界推进处调 monthreportV252Tick(day)（幂等；
- *    跨月只生成上月那一份，生成只留档、不动现金）。没落键时第一
- *    次 tick 会补上月那一份，不追更早的月份。
+ *    monthreportGeneratePrev / monthreportRefresh / monthreportBudget /
+ *    monthreportOverview / monthreportV253Tick（monthreportV252Tick
+ *    为旧名兼容）/ monthreportRestore / monthreportHTML。
+ * 2) 日界 tick：把日界推进处的 monthreportV252Tick(day) 换成
+ *    monthreportV253Tick(day)，不要两个一起调（幂等；跨月只生成
+ *    上月那一份，已留档的账目补齐后自动刷新同一份，生成与刷新
+ *    都只留档、不动现金）。没落键时第一次 tick 会补上月那一份，
+ *    不追更早的月份。
  * 3) save.js 恢复段加一行（同 annual 手法，format 仍为 1）：
  *      if (g && g.monthreport) { try { GAME.state.monthreport = _saveClone(g.monthreport);
  *        if (typeof monthreportRestore === 'function') monthreportRestore(); } catch (e) {} }

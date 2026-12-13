@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.52）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.53）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -5827,13 +5827,13 @@ try {
  * 5) 未开通桩评估（v2.52 D 组，逐项结论，不硬开假功能）：
  *    本文件与 replay 两文件内没有未开通桩；v2.51 提到的两项都在
  *    bank/bank.js（不在本组可改范围），评估如下——
- *    ① 早付折扣 bankPaySupplierEarly：暂不开放。应付台账在
+ *    ① 早付折扣 bankPaySupplierEarly：v2.53 已开放（供应商折扣条款+应付提前付清入口+界面触发点齐备）。v2.52 评估时暂不开放，原因是：应付台账在
  *       kitchen 域已有（账期挂应付、到期自动付、逾期罚息），但
  *       还差：供应商给的早付折扣条款（折扣率/折扣期）、提前
  *       付清一笔应付的入口（真扣折后金额、消应付、记省下的
  *       钱）、界面触发点；且该函数现为无参守卫。缺这些硬开
  *       只能编一个折扣数。开放须改 bank.js + kitchen 应付域。
- *    ② 收单签约 bankSignAcquire：暂不开放。还差：各行收单
+ *    ② 收单签约 bankSignAcquire：v2.53 已开放（各行费率表+收款方式拆分+每日手续费真扣齐备）。v2.52 评估时暂不开放，还差：各行收单
  *       费率、门店收款按支付方式拆分（现结账记录只有堂食/
  *       外卖之分，没有扫码/刷卡/现金之分）、每日手续费真扣与
  *       到账时滞、与日结算接线防双扣、界面触发点。缺这些硬开
@@ -5857,11 +5857,20 @@ try {
  *  3) 成就墙十二个：首店、十/五十/一百家店、单月营收破百万、
  *     口碑九十分、收购一家、加盟首店、上市筹备启动等。解锁时写进
  *     企业档案（histRecord，守卫 typeof），本域也留一份。
- * 状态挂 GAME.state.guide，玩家亲手开始才落键；只读与渲染不落键、
- * 不动现金；旧档没有这个键照常读（guideRestore 自愈残缺字段）。
- * 日界推进走 guideV252Tick(day)，集成组挂载；没落键时 tick 直接
- * 返回、零变化，同一天重复调不重复发奖。界面文案只写游戏世界里
- * 的事（门店、客人、账本、扶持金），不写实现说法。
+ * 状态挂 GAME.state.guide；只读与渲染不落键、不动现金；旧档没有
+ * 这个键照常读（guideRestore 自愈残缺字段）。
+ * v2.53 遗留收尾：成就与大目标不依赖八步开始。日界走
+ * guideV253Tick(day)（集成组挂载，替换旧 guideV252Tick 挂载点，
+ * 不要两个一起调）：没点过开始引导也照常结算——成就解锁进企业
+ * 档案、大目标达成发奖只发一次；八步本身仍须玩家亲手开始，
+ * 没开始时日界不自动记步、不发扶持金。口径：开局时已经满足的
+ * 成就照常解锁留档（成就本就没有奖金，不动现金）；开局时已经
+ * 够格的大目标照常发奖一次并在记录里明示「开局时已经够格」
+ * ——与亲手点开始时当场发奖同一口径，不让先后顺序决定有没有
+ * 奖；默认开局（八家店）够不着第一个大目标，现金零变化。
+ * guideV252Tick 保留旧行为作兼容（没落键直接返回），新挂载一律
+ * 用 guideV253Tick。同一天重复调不重复发奖。界面文案只写游戏
+ * 世界里的事（门店、客人、账本、扶持金），不写实现说法。
  * 加载位置建议：store.js 之后即可（其余全守卫）；想让成就进企业
  * 档案，就放在 history/history.js 之后。
  */
@@ -5958,15 +5967,25 @@ function _guideEnsure() {
   var st = _guideState();
   if (!st) return null;
   if (!st.guide || typeof st.guide !== 'object' || Array.isArray(st.guide)) {
-    st.guide = { startedDay: _guideDay(), skipped: false, doneSteps: [],
-      chainRewardPaid: false, chainRewardDay: null, stagesPaid: {},
+    /* 新落键：八步还没亲手开始（chainStarted=false、startedDay=null），
+     * 第一次结算记为开局基线（baselinePending），结算时明示。 */
+    st.guide = { startedDay: null, chainStarted: false, baselinePending: true,
+      skipped: false, doneSteps: [],
+      chainRewardPaid: false, chainRewardDay: null, stagesPaid: {}, stagesBaseline: {},
       achievements: {}, archive: [], lastDay: _guideDay(), seq: 0, log: [] };
   }
   var g = st.guide;
   if (!Array.isArray(g.doneSteps)) g.doneSteps = [];
+  /* 旧档没有 chainStarted：旧口径落键即玩家动过手，按已开始懒补齐，
+   * 不把老玩家的进度打回未开始；baselinePending 缺失按已结算过补，
+   * 不追溯改标老记录。 */
+  if (typeof g.chainStarted !== 'boolean') g.chainStarted = true;
+  if (typeof g.baselinePending !== 'boolean') g.baselinePending = false;
+  if (_guideNum(g.startedDay) == null) g.startedDay = null;
   if (typeof g.skipped !== 'boolean') g.skipped = !!g.skipped;
   if (typeof g.chainRewardPaid !== 'boolean') g.chainRewardPaid = !!g.chainRewardPaid;
   if (!g.stagesPaid || typeof g.stagesPaid !== 'object' || Array.isArray(g.stagesPaid)) g.stagesPaid = {};
+  if (!g.stagesBaseline || typeof g.stagesBaseline !== 'object' || Array.isArray(g.stagesBaseline)) g.stagesBaseline = {};
   if (!g.achievements || typeof g.achievements !== 'object' || Array.isArray(g.achievements)) g.achievements = {};
   if (!Array.isArray(g.archive)) g.archive = [];
   if (_guideNum(g.lastDay) == null) g.lastDay = _guideDay();
@@ -6222,16 +6241,20 @@ function guideOverview() {
     var paidDay = (g && g.stagesPaid && _guideNum(g.stagesPaid[stage.id]) != null) ? g.stagesPaid[stage.id] : null;
     return { id: stage.id, label: stage.label, desc: stage.desc, reward: stage.reward,
       items: items, met: items.every(function (it) { return it.met; }),
-      paid: paidDay != null, paidDay: paidDay };
+      paid: paidDay != null, paidDay: paidDay,
+      baselinePaid: !!(g && g.stagesBaseline && g.stagesBaseline[stage.id]) };
   });
   var achievements = GUIDE_ACHIEVEMENTS.map(function (ach) {
     var rec = (g && g.achievements && g.achievements[ach.id] && typeof g.achievements[ach.id] === 'object')
       ? g.achievements[ach.id] : null;
     return { id: ach.id, label: ach.label, desc: ach.desc, unlocked: !!rec,
-      day: rec ? _guideNum(rec.day) : null, date: rec ? (rec.date || '') : '' };
+      day: rec ? _guideNum(rec.day) : null, date: rec ? (rec.date || '') : '',
+      baseline: !!(rec && rec.baseline) };
   });
   return {
-    started: !!g,
+    /* started 只认八步亲手开始；settled 表示成就/大目标已经在记了 */
+    started: !!(g && (typeof g.chainStarted === 'boolean' ? g.chainStarted : true)),
+    settled: !!g,
     skipped: !!(g && g.skipped),
     steps: steps, doneCount: doneCount, stepTotal: GUIDE_STEPS.length,
     currentStep: current, chainDone: doneCount >= GUIDE_STEPS.length,
@@ -6247,10 +6270,14 @@ function guideOverview() {
 /* ================= 结算：自动记步 / 扶持金 / 大目标奖励 / 成就 ================= */
 /* 一次全查（玩家动手或日界时调）：新做到的记上，该发的钱真发、只发一次。
  * 钱进不去就不记已发，改天再查还会补发；已发过的绝不重发。 */
-function _guideCheckAll(g) {
+function _guideCheckAll(g, opts) {
   var events = [];
   var metrics = _guideMetrics();
-  if (!g.skipped) {
+  /* opts.steps===false：八步还没亲手开始，只结成就与大目标，不自动记步 */
+  var settleSteps = !opts || opts.steps !== false;
+  var baseline = !!g.baselinePending;
+  var baselineBlocked = false;
+  if (settleSteps && !g.skipped) {
     GUIDE_STEPS.forEach(function (s) {
       if (g.doneSteps.indexOf(s.id) < 0 && s.auto && _guideAutoDone(s.auto)) {
         g.doneSteps.push(s.id);
@@ -6274,9 +6301,15 @@ function _guideCheckAll(g) {
       metrics.monthRev != null && metrics.monthRev >= stage.monthRev &&
       metrics.reputation != null && metrics.reputation >= stage.reputation;
     if (!met) return;
-    if (!_guideEarn(stage.reward, '达成「' + stage.label + '」，奖励到账', 'stage-' + stage.id)) return;
+    if (!_guideEarn(stage.reward, '达成「' + stage.label + '」，奖励到账', 'stage-' + stage.id)) {
+      if (baseline) baselineBlocked = true; /* 钱没进去，基线标记留到补发那天再明示 */
+      return;
+    }
     g.stagesPaid[stage.id] = _guideToday();
-    var text = '「' + stage.label + '」达成了：门店 ' + metrics.stores + ' 家、单月营收 ' +
+    if (baseline) g.stagesBaseline[stage.id] = true;
+    var text = '「' + stage.label + '」达成了' +
+      (baseline ? '（开局时已经够格，奖励照常进账，只发这一次）' : '') +
+      '：门店 ' + metrics.stores + ' 家、单月营收 ' +
       _guideMoney(metrics.monthRev) + '、口碑 ' + metrics.reputation + ' 分，奖励 ' +
       _guideMoney(stage.reward) + ' 已经进账。';
     _guideArchive(g, '荣誉', '达成大目标：' + stage.label, text, stage.reward);
@@ -6285,12 +6318,14 @@ function _guideCheckAll(g) {
   GUIDE_ACHIEVEMENTS.forEach(function (ach) {
     if (g.achievements[ach.id]) return;
     if (!_guideAchievementMet(ach, metrics, g)) return;
-    var text = '成就「' + ach.label + '」解锁了：' + ach.desc;
+    var text = '成就「' + ach.label + '」解锁了' +
+      (baseline ? '（开局时已经做到）' : '') + '：' + ach.desc;
     var entry = _guideArchive(g, '荣誉', '达成成就：' + ach.label, text, null);
     g.achievements[ach.id] = { day: _guideToday(), date: _guideDateText(_guideToday()),
-      inHistory: entry.inHistory };
+      inHistory: entry.inHistory, baseline: baseline };
     events.push(text);
   });
+  if (baseline && !baselineBlocked) g.baselinePending = false;
   events.forEach(function (t) { _guideLog(g, t); });
   return events;
 }
@@ -6299,6 +6334,8 @@ function _guideCheckAll(g) {
 function guideStart() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  g.chainStarted = true;
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = false;
   g.lastDay = Math.max(_guideNum(g.lastDay) || 0, _guideDay());
   var events = _guideCheckAll(g);
@@ -6316,6 +6353,8 @@ function guideConfirmStep(stepId) {
     }
   }
   if (!step) return { ok: false, reason: '八步都走完了，不用再点了。' };
+  g.chainStarted = true; /* 亲手点确认，就是亲手开始走八步 */
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = false;
   var already = g.doneSteps.indexOf(step.id) >= 0;
   if (!already) {
@@ -6331,6 +6370,8 @@ function guideConfirmStep(stepId) {
 function guideSkip() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  g.chainStarted = true;
+  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
   g.skipped = true;
   _guideLog(g, '开局八步先放一放，想起来了随时接着走。');
   _guideBump();
@@ -6342,6 +6383,7 @@ function guideRestart() {
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
   g.doneSteps = [];
   g.skipped = false;
+  g.chainStarted = true;
   g.startedDay = _guideDay();
   _guideLog(g, '开局八步从头再走一遍' +
     (g.chainRewardPaid ? '，扶持金之前领过了，这回不再发。' : '。'));
@@ -6349,30 +6391,41 @@ function guideRestart() {
   _guideBump();
   return { ok: true, overview: guideOverview(), events: events };
 }
-/* 亲手查一查：把新做到的步、大目标、成就当场记上，该发的钱当场发。 */
+/* 亲手查一查：大目标、成就当场记上，该发的钱当场发；八步已经
+ * 亲手开始的，顺带记上做到的步，没开始的不替玩家开始。 */
 function guideCheckNow() {
   var g = _guideEnsure();
   if (!g) return { ok: false, reason: '眼下记不下，稍后再试。' };
   g.lastDay = Math.max(_guideNum(g.lastDay) || 0, _guideDay());
-  var events = _guideCheckAll(g);
+  var events = _guideCheckAll(g, { steps: !!g.chainStarted });
   _guideBump();
   return { ok: true, overview: guideOverview(), events: events };
 }
 
 /* ================= 日界推进 / 读档自愈 ================= */
-/* 日界推进（集成组在日界挂载）：查大目标与成就、自动记上做到的步。
- * 幂等：同一天重复调不重复结算；没落键（玩家从没开始过）直接
- * 返回，开局零变化。 */
-function guideV252Tick(day) {
-  var g = _guidePeek();
-  if (!g) return { changed: false, reason: 'not-started' };
+/* 日界推进（集成组在日界挂载 guideV253Tick，替换旧挂载点）：
+ * 成就与大目标不依赖八步开始——没落键也落键结算，解锁进企业
+ * 档案、达成发奖只发一次；八步没亲手开始时不自动记步。已开始
+ * 且没放一放的，顺带自动记上做到的步。幂等：同一天重复调不
+ * 重复结算（第一次基线结算例外，当天也要结清）；日子倒退不结。 */
+function guideV253Tick(day) {
   day = (_guideNum(day) != null) ? Math.round(day) : _guideDay();
+  var existed = !!_guidePeek();
+  var g = _guideEnsure();
+  if (!g) return { changed: false, reason: 'no-state' };
   var last = (_guideNum(g.lastDay) != null) ? Math.round(g.lastDay) : day;
-  if (day <= last) return { changed: false, reason: 'already' };
-  g.lastDay = day; /* 先推进「今天」，奖励与留档都记在这一天 */
-  var events = _guideCheckAll(g);
+  if (existed && day < last) return { changed: false, reason: 'already' };
+  if (existed && day <= last && !g.baselinePending) return { changed: false, reason: 'already' };
+  g.lastDay = Math.max(last, day); /* 先推进「今天」，奖励与留档都记在这一天 */
+  var events = _guideCheckAll(g, { steps: !!g.chainStarted });
   _guideBump();
-  return { changed: true, day: day, days: day - last, events: events };
+  return { changed: true, day: g.lastDay, days: Math.max(0, g.lastDay - last), events: events };
+}
+/* 旧名兼容：没落键时保持旧行为直接返回（v2.52 口径）；已落键的
+ * 按新口径结算。集成组请改挂 guideV253Tick，不要两个一起调。 */
+function guideV252Tick(day) {
+  if (!_guidePeek()) return { changed: false, reason: 'not-started' };
+  return guideV253Tick(day);
 }
 /* 读档后自愈：残缺字段清掉/补齐，合法记录原样保留；没这个键什么都不做。 */
 function guideRestore() {
@@ -6385,11 +6438,20 @@ function guideRestore() {
     return !!_guideStep(id) && g.doneSteps.indexOf(id) === idx;
   });
   if (typeof g.skipped !== 'boolean') g.skipped = !!g.skipped;
+  /* 新字段懒补齐防串档：旧档缺 chainStarted 按已开始（旧口径落键即
+   * 动过手），缺 baselinePending 按已结算，不追溯改标老记录。 */
+  if (typeof g.chainStarted !== 'boolean') g.chainStarted = true;
+  if (typeof g.baselinePending !== 'boolean') g.baselinePending = false;
   if (typeof g.chainRewardPaid !== 'boolean') g.chainRewardPaid = !!g.chainRewardPaid;
   if (_guideNum(g.chainRewardDay) == null) g.chainRewardDay = null;
   if (!g.stagesPaid || typeof g.stagesPaid !== 'object' || Array.isArray(g.stagesPaid)) g.stagesPaid = {};
   Object.keys(g.stagesPaid).forEach(function (id) {
     if (!_guideStage(id) || _guideNum(g.stagesPaid[id]) == null) delete g.stagesPaid[id];
+  });
+  if (!g.stagesBaseline || typeof g.stagesBaseline !== 'object' || Array.isArray(g.stagesBaseline)) g.stagesBaseline = {};
+  Object.keys(g.stagesBaseline).forEach(function (id) {
+    if (!_guideStage(id) || !g.stagesBaseline[id]) delete g.stagesBaseline[id];
+    else g.stagesBaseline[id] = true;
   });
   if (!g.achievements || typeof g.achievements !== 'object' || Array.isArray(g.achievements)) g.achievements = {};
   Object.keys(g.achievements).forEach(function (id) {
@@ -6397,12 +6459,13 @@ function guideRestore() {
     if (!_guideAchievement(id) || !rec || typeof rec !== 'object') { delete g.achievements[id]; return; }
     if (_guideNum(rec.day) == null) rec.day = _guideDay();
     if (typeof rec.date !== 'string') rec.date = _guideDateText(rec.day);
+    rec.baseline = !!rec.baseline;
   });
   if (!Array.isArray(g.archive)) g.archive = [];
   g.archive = g.archive.filter(function (e) {
     return e && typeof e === 'object' && e.title;
   }).slice(0, GUIDE_ARCHIVE_CAP);
-  if (_guideNum(g.startedDay) == null) g.startedDay = _guideDay();
+  if (_guideNum(g.startedDay) == null) g.startedDay = null; /* 没亲手开始就是还没开始 */
   if (_guideNum(g.lastDay) == null) g.lastDay = _guideDay();
   if (_guideNum(g.seq) == null) g.seq = 0;
   if (!Array.isArray(g.log)) g.log = [];
@@ -6426,7 +6489,8 @@ function guideHTML() {
     h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" onclick="guideStart()">' +
       '开始走这八步</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
-      '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。</div>';
+      '不开始也不耽误经营，店照常开、账照常走；想起来了再回来走也行。' +
+      '下面的大目标和成就不用等这八步，每天都会记上，够格了奖励进账，只发一次。</div>';
   } else if (ov.skipped && !ov.chainDone) {
     h += '<div style="font-size:12.5px;font-weight:800;line-height:1.7;margin-top:8px">' +
       '这八步先放一放了，已经走了 ' + ov.doneCount + ' / ' + ov.stepTotal + ' 步。' +
@@ -6472,7 +6536,8 @@ function guideHTML() {
   ov.stages.forEach(function (stage) {
     h += '<div style="margin-top:10px"><div style="font-size:13px;font-weight:900">' +
       _guideEsc(stage.label) + ' · 奖励 ' + _guideMoney(stage.reward) +
-      (stage.paid ? ' <span style="color:#7BC98F">已达成，奖励进账了</span>'
+      (stage.paid ? ' <span style="color:#7BC98F">已达成，奖励进账了' +
+                      (stage.baselinePaid ? '（开局时已经够格）' : '') + '</span>'
                   : stage.met ? ' <span style="color:#E8C476">已经够格，查一查就发奖</span>' : '') +
       '</div><div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6">' +
       _guideEsc(stage.desc) + '</div>';
@@ -6488,7 +6553,8 @@ function guideHTML() {
   ov.achievements.forEach(function (a) {
     h += '<div class="kvR"><span>' + (a.unlocked ? '★ ' : '☆ ') + '<b>' + _guideEsc(a.label) + '</b> ' +
       '<small style="color:var(--mut)">' + _guideEsc(a.desc) + '</small></span>' +
-      (a.unlocked ? '<b style="color:#E8C476">' + _guideEsc(a.date || '已解锁') + '</b>'
+      (a.unlocked ? '<b style="color:#E8C476">' + _guideEsc(a.date || '已解锁') +
+                      (a.baseline ? '（开局时已经做到）' : '') + '</b>'
                   : '<span style="color:var(--mut);font-weight:700">还没解锁</span>') + '</div>';
   });
   /* 留下的记录 */
@@ -6516,7 +6582,8 @@ try {
     }
     if (GAME.mut && !GAME.mut.guide) {
       GAME.mut.guide = { start: guideStart, confirmStep: guideConfirmStep,
-        skip: guideSkip, restart: guideRestart, checkNow: guideCheckNow };
+        skip: guideSkip, restart: guideRestart, checkNow: guideCheckNow,
+        tick: guideV253Tick };
     }
   }
 } catch (e) {}
@@ -6525,16 +6592,18 @@ try {
  * 1) build-twin.mjs 加区块 sandbox/guide.js，建议放在 history/history.js
  *    区块之后（成就与奖励经 histRecord 进企业档案；守卫 typeof，缺了
  *    只留本域 archive）。全局名：GUIDE_STEPS / GUIDE_STAGES /
- *    GUIDE_ACHIEVEMENTS / guide* 函数 / guideV252Tick / guideRestore /
- *    guideHTML。
- * 2) 日界 tick：在日界推进处调 guideV252Tick(day)（幂等；玩家没开始
- *    过时零变化）。自动记步、大目标奖励、成就解锁都在 tick 里结算，
- *    奖励真进现金且只发一次。
+ *    GUIDE_ACHIEVEMENTS / guide* 函数 / guideV253Tick（guideV252Tick
+ *    为旧名兼容）/ guideRestore / guideHTML。
+ * 2) 日界 tick：把日界推进处的 guideV252Tick(day) 换成
+ *    guideV253Tick(day)，不要两个一起调（幂等；没点过开始引导也
+ *    结算成就与大目标，八步没亲手开始时不自动记步）。大目标奖励、
+ *    成就解锁都在 tick 里结算，奖励真进现金且只发一次。
  * 3) save.js 恢复段加一行（同 annual 手法，format 仍为 1）：
  *      if (g && g.guide) { try { GAME.state.guide = _saveClone(g.guide);
  *        if (typeof guideRestore === 'function') guideRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.guide 一个（doneSteps /
- *    chainRewardPaid / stagesPaid / achievements / archive / lastDay /
+ *    需持久化的状态键只有 GAME.state.guide 一个（chainStarted /
+ *    baselinePending / doneSteps / chainRewardPaid / stagesPaid /
+ *    stagesBaseline / achievements / archive / lastDay /
  *    log 全在里面）。不加这一行，进度只在本次打开期间有效，读档回
  *    开局样子（不丢档），但扶持金与奖励的「只发一次」也随之失效，
  *    务必接上。
@@ -6553,8 +6622,14 @@ try {
  *  2) 日子过得快慢（慢 / 常 / 快 / 极快）：本文件只记老板选的档，
  *     paceSpeedFactor() 给出快慢（常 = 1），时钟那边读这个数走。
  *  3) 区域经理代管：老板开启后，经理每天替老板跑一趟——巡店是真巡
- *     （哪家店状态差记下来），补货、促销排期能找到现成入口就真办，
- *     找不到就如实记「这项还没人接」，不假装办了。代管费按天真扣，
+ *     （哪家店状态差记下来）；补货真办：库房里不够用四天的东西，
+ *     向对口的供应商下单补到约七天的量（走供应链那边的下单口，
+ *     货款按账期挂账、到货真进库房），一天下的单合计不超过
+ *     ¥20,000，账上现金不够付这笔货款就不下单并明说，已经在路上
+ *     的不重复下；促销排期真办：约每 14 天排一场（走品牌营销那边
+ *     的排期口，预算当场真扣），一场预算不超过 ¥20,000，已有促销
+ *     在办、风波正盛、推广正停着或现金不够时不硬排并明说。两边的
+ *     入口若没接上，如实记「这项还没人接」，不假装办了。代管费按天真扣，
  *     现金不够自动停并明说；老板关掉立即停。每天做了什么、花了多少，
  *     都记在托管日志里。
  * 状态挂 GAME.state.pace，玩家第一次动手才落键；只读与渲染不落键、
@@ -6588,6 +6663,13 @@ var PACE_SCOPES = [
   { id: 'promo',   label: '促销排期' }
 ];
 var PACE_LOG_CAP = 60;
+/* ---- 代管真办的规矩：补货补到约七天的量、单日封顶；促销约每 14 天
+ * 一场、单场预算封顶。经理只在这两条线里面花钱，超了就明说不办。 ---- */
+var PACE_RESTOCK_LOW_DAYS = 4;    // 不够用四天算快见底，要补
+var PACE_RESTOCK_TARGET_DAYS = 7; // 一次补到约七天的量
+var PACE_RESTOCK_DAY_CAP = 20000; // 一天补货下的单合计不超过这个数
+var PACE_PROMO_EVERY_DAYS = 14;   // 约每 14 天排一场促销
+var PACE_PROMO_BUDGET_CAP = 20000; // 一场促销预算不超过这个数
 
 function _paceState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -6663,6 +6745,7 @@ function _paceHeal(p) {
   if (!d.scopes || typeof d.scopes !== 'object' || Array.isArray(d.scopes)) d.scopes = _paceDefaultScopes();
   for (var i = 0; i < PACE_SCOPES.length; i++) d.scopes[PACE_SCOPES[i].id] = !!d.scopes[PACE_SCOPES[i].id];
   if (_paceNum(d.sinceDay) == null) d.sinceDay = null;
+  if (_paceNum(d.lastPromoDay) == null) d.lastPromoDay = null; /* 上回代管排促销的日子，老档没有就当没排过 */
   if (typeof d.stoppedReason !== 'string') d.stoppedReason = '';
   if (!Array.isArray(p.log)) p.log = [];
   p.log = p.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
@@ -6812,48 +6895,236 @@ function paceStopDelegate() {
   _paceBump();
   return { ok: true, text: '代管关了，往后不再扣服务费。' };
 }
-/* 找现成入口：找到就真办，找不到返回 null（调用方如实记「还没人接」）。 */
-function _paceTryEntry(paths) {
+/* ---- 代管真办：补货走供应链的下单口、促销走品牌营销的排期口，
+ * 都是只读调用别人家的入口，本文件不另造一套账。入口没接上时
+ * 如实记「这项还没人接」。每项返回 { text, cost }：cost 是这项
+ * 今天定下来的钱（补货是货款，账期到了才从现金里付；促销预算
+ * 当场付清），并进当天托管日志的「花了多少」。 ---- */
+function _paceMut(path) {
   try {
-    for (var i = 0; i < paths.length; i++) {
-      var parts = paths[i].split('.'), obj = (typeof GAME !== 'undefined') ? GAME : null;
-      for (var j = 0; j < parts.length && obj; j++) obj = obj[parts[j]];
-      if (typeof obj === 'function') return obj();
+    var parts = path.split('.'), obj = (typeof GAME !== 'undefined') ? GAME : null;
+    for (var i = 0; i < parts.length && obj; i++) obj = obj[parts[i]];
+    return (typeof obj === 'function') ? obj : null;
+  } catch (e) { return null; }
+}
+function _paceParseQty(v) {
+  if (typeof v === 'number' && isFinite(v)) return v;
+  var m = String(v == null ? '' : v).match(/[\d,]+(?:\.\d+)?/);
+  return m ? +m[0].replace(/,/g, '') : null;
+}
+function _paceQtyUnit(v) {
+  var m = String(v == null ? '' : v).replace(/^[\d,]+(?:\.\d+)?/, '').trim();
+  return m || '';
+}
+/* 库房现况：行是 [名字, 现有量, 一天用多少, 还够几天, 状态]，
+ * 也认对象行（qty / daily / min）。只读，不改库房。 */
+function _paceInvRows() {
+  var st = _paceState();
+  var items = (st && st.inventory && Array.isArray(st.inventory.items)) ? st.inventory.items : null;
+  if (!items) return null;
+  var rows = [];
+  items.forEach(function (it) {
+    if (Array.isArray(it) && it[0]) {
+      var qty = _paceParseQty(it[1]), daily = _paceParseQty(it[2]);
+      var days = _paceNum(it[3]);
+      if (days == null && qty != null && daily > 0) days = qty / daily;
+      rows.push({ name: String(it[0]), qty: qty, daily: daily, days: days,
+        unit: _paceQtyUnit(it[1]), status: String(it[4] || '') });
+    } else if (it && typeof it === 'object' && (it.name || it.inv)) {
+      var q2 = _paceNum(it.qty) != null ? it.qty : _paceNum(it.stock);
+      var d2 = _paceNum(it.daily);
+      var min2 = _paceNum(it.min) != null ? it.min : _paceNum(it.safeStock);
+      rows.push({ name: String(it.name || it.inv), qty: q2, daily: d2, min: min2,
+        days: (q2 != null && d2 > 0) ? q2 / d2 : null, unit: String(it.unit || ''), status: '' });
     }
-  } catch (e) { return { error: true }; }
+  });
+  return rows;
+}
+function _paceIsLow(row) {
+  if (row.days != null) return row.days < PACE_RESTOCK_LOW_DAYS;
+  if (row.qty != null && row.min != null) return row.qty < row.min;
+  return row.status === '告急' || row.status === '偏低';
+}
+/* 对口的供应商名册：读供应链那边的现成名册；那边还没开过张时
+ * 请它把名册摆出来（它自己的懒种子），本文件不另抄一份名单。 */
+function _paceSuppliers() {
+  var st = _paceState();
+  var list = (st && st.kitchen && Array.isArray(st.kitchen.suppliers)) ? st.kitchen.suppliers : null;
+  if ((!list || !list.length) && typeof kitchenState === 'function') {
+    try { var ks = kitchenState(); if (ks && Array.isArray(ks.suppliers)) list = ks.suppliers; } catch (e) {}
+  }
+  return list || [];
+}
+function _paceInTransit(inv) {
+  var st = _paceState();
+  var ds = (st && st.kitchen && st.kitchen.supply && Array.isArray(st.kitchen.supply.deliveries))
+    ? st.kitchen.supply.deliveries : [];
+  return ds.some(function (d) { return d && d.inv === inv && d.state === '在途'; });
+}
+/* 下单前先问清到手价，好算现金够不够、超没超单日封顶；
+ * 问不到价就不下单，不蒙着花钱。 */
+function _paceUnitPrice(sup) {
+  try {
+    if (typeof kitchenSupplyUnitPrice === 'function') {
+      var p = kitchenSupplyUnitPrice(sup);
+      if (p > 0) return p;
+    }
+  } catch (e) {}
+  try {
+    if (typeof dishInvUnitPrice === 'function') {
+      var p2 = dishInvUnitPrice(sup.inv, _paceDay());
+      if (p2 > 0) return p2;
+    }
+  } catch (e) {}
   return null;
 }
 function _paceDoRestock() {
-  var done = _paceTryEntry(['mut.inventory.restock', 'mut.supply.restock', 'mut.supply.handleRestockAlerts']);
-  if (done && !done.error) return '补货提醒处理过了。';
-  var st = _paceState(), items = (st && st.inventory && Array.isArray(st.inventory.items)) ? st.inventory.items : null;
-  if (items && items.length) {
-    var low = items.filter(function (it) {
-      if (!it || typeof it !== 'object') return false;
-      var qty = _paceNum(it.qty) != null ? it.qty : _paceNum(it.stock);
-      var min = _paceNum(it.min) != null ? it.min : _paceNum(it.safeStock);
-      return qty != null && min != null && qty < min;
-    });
-    if (low.length) return '库房里有 ' + low.length + ' 样东西快见底，补货这项还没人接，等老板拿主意。';
-    return '库房看过了，眼下没有快见底的东西。';
+  var rows = _paceInvRows();
+  var low = rows ? rows.filter(_paceIsLow) : [];
+  var placeOrder = _paceMut('mut.kitchen.placeOrder');
+  if (!placeOrder) {
+    if (low.length) return { text: '库房里有 ' + low.length + ' 样东西快见底，补货这项还没人接，等老板拿主意。', cost: 0 };
+    if (rows && rows.length) return { text: '库房看过了，眼下没有快见底的东西。', cost: 0 };
+    return { text: '补货提醒这项还没人接，经理没敢乱下单。', cost: 0 };
   }
-  return '补货提醒这项还没人接，经理没敢乱下单。';
+  if (!rows || !rows.length) return { text: '库房里眼下没记着东西，经理没敢乱下单。', cost: 0 };
+  if (!low.length) return { text: '库房看过了，眼下没有快见底的东西，不用补。', cost: 0 };
+  low.sort(function (a, b) { return (a.days == null ? 99 : a.days) - (b.days == null ? 99 : b.days); });
+  var suppliers = _paceSuppliers();
+  var notes = [], spent = 0, committed = 0;
+  for (var i = 0; i < low.length; i++) {
+    var row = low[i];
+    var sup = null;
+    for (var j = 0; j < suppliers.length; j++) {
+      if (suppliers[j] && suppliers[j].inv === row.name) { sup = suppliers[j]; break; }
+    }
+    if (!sup) {
+      notes.push(row.name + '快见底，可眼下没有对口的供应商，经理没敢乱下单，等老板拿主意。');
+      continue;
+    }
+    if (_paceInTransit(row.name)) {
+      notes.push(row.name + '已经在路上了，这回不重复下单。');
+      continue;
+    }
+    var target = row.daily > 0 ? row.daily * PACE_RESTOCK_TARGET_DAYS
+      : (row.min != null ? row.min * 3 : null);
+    var need = (target != null && row.qty != null) ? Math.ceil(target - row.qty) : null;
+    if (!(need > 0)) {
+      notes.push(row.name + '快见底，可一天用多少没记清，经理没敢乱下单。');
+      continue;
+    }
+    var unit = _paceUnitPrice(sup);
+    if (!(unit > 0)) {
+      notes.push(row.name + '快见底，可今天问不到价，经理没敢乱下单。');
+      continue;
+    }
+    var qty = need, amount = Math.round(unit * qty);
+    var room = PACE_RESTOCK_DAY_CAP - spent;
+    if (amount > room) {
+      qty = Math.floor(room / unit);
+      amount = Math.round(unit * qty);
+      if (!(qty > 0) || (row.daily > 0 && qty < row.daily)) {
+        notes.push(row.name + '也快见底，可今天补货已经下到 ' + _paceMoney(PACE_RESTOCK_DAY_CAP) +
+          ' 的上限了，剩下的明天再补。');
+        continue;
+      }
+    }
+    var cash = _paceCash();
+    if (cash == null || cash - committed < amount) {
+      notes.push(row.name + '快见底，补 ' + qty + (row.unit || '') + ' 要 ' + _paceMoney(amount) +
+        '，账上现金不够付这笔货款，今天先不下单，等现金宽裕了再补。');
+      continue;
+    }
+    var r = null;
+    try { r = placeOrder(sup.id, qty); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.order) {
+      notes.push(row.name + '的单没下成：' + ((r && r.reason) ? r.reason : '供应商那边没接') + '。');
+      continue;
+    }
+    var o = r.order;
+    spent += o.amount || amount;
+    committed += o.amount || amount;
+    notes.push('向' + (o.supName || sup.name) + '订了 ' + o.qty + (row.unit || '') + row.name +
+      '，货款 ' + _paceMoney(o.amount) +
+      (o.termsDays > 0 ? '，' + o.termsDays + ' 天账期，到期从账上付' : '，现款已付') +
+      '，第 ' + o.arriveDay + ' 天到货进库房。');
+  }
+  return { text: notes.join(''), cost: spent };
 }
 function _paceDoPatrol() {
   var st = _paceState();
   var list = (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list.filter(function (s) { return s && typeof s === 'object'; }) : [];
-  if (!list.length) return '巡店这项还没人接——眼下还没有开着的店可巡。';
+  if (!list.length) return { text: '巡店这项还没人接——眼下还没有开着的店可巡。', cost: 0 };
   var weak = list.filter(function (s) { var h = _paceNum(s.health); return h != null && h < 60; });
   if (weak.length) {
     var names = weak.slice(0, 3).map(function (s) { return s.name || '一家店'; }).join('、');
-    return '巡了 ' + list.length + ' 家店，' + names + (weak.length > 3 ? ' 等 ' + weak.length + ' 家' : '') + '状态不太好，记下来等老板看。';
+    return { text: '巡了 ' + list.length + ' 家店，' + names + (weak.length > 3 ? ' 等 ' + weak.length + ' 家' : '') + '状态不太好，记下来等老板看。', cost: 0 };
   }
-  return '巡了 ' + list.length + ' 家店，都还稳当。';
+  return { text: '巡了 ' + list.length + ' 家店，都还稳当。', cost: 0 };
 }
-function _paceDoPromo() {
-  var done = _paceTryEntry(['mut.promo.schedule', 'mut.marketing.schedulePromo', 'mut.brand.schedulePromo']);
-  if (done && !done.error) return '促销排期排好了。';
-  return '促销排期这项还没人接，经理没敢自己定。';
+/* 眼下有没有已经排上、还没办完的促销（只读品牌营销那边的排期）。 */
+function _paceRunningPromo(day) {
+  var st = _paceState();
+  var promos = (st && st.abtest && st.abtest.brand && Array.isArray(st.abtest.brand.promos))
+    ? st.abtest.brand.promos : [];
+  for (var i = 0; i < promos.length; i++) {
+    var x = promos[i];
+    if (x && x.status === '进行中' && (x.endDay == null || x.endDay >= day)) return x;
+  }
+  return null;
+}
+function _pacePromoPaused() {
+  var st = _paceState();
+  return !!(st && st.abtest && st.abtest.brand && st.abtest.brand.pausedAll);
+}
+/* 风波正盛时不排促销：有进行中且已传开的风波就避开（只读现况）。 */
+function _paceStormOn() {
+  var st = _paceState();
+  var active = (st && st.crisis && Array.isArray(st.crisis.active)) ? st.crisis.active : [];
+  return active.some(function (c) { return c && c.state === '进行中' && (c.level || 0) >= 2; });
+}
+function _paceDoPromo(p, day) {
+  var book = _paceMut('mut.brand.bookPromo');
+  var preview = _paceMut('mut.brand.promoPreview');
+  if (!book || !preview) return { text: '促销排期这项还没人接，经理没敢自己定。', cost: 0 };
+  var running = _paceRunningPromo(day);
+  if (running) {
+    return { text: '「' + (running.name || '促销') + '」已经排上了，这回不叠着办，等这一场办完再排下一场。', cost: 0 };
+  }
+  if (_pacePromoPaused()) return { text: '推广正停着，促销这回不排，等风波过去再说。', cost: 0 };
+  if (_paceStormOn()) return { text: '眼下风波正盛，促销先不排，免得客人看着别扭，等平息了再办。', cost: 0 };
+  var last = p && p.delegate ? p.delegate.lastPromoDay : null;
+  if (last != null && day - last < PACE_PROMO_EVERY_DAYS) {
+    return { text: '促销上一场是第 ' + last + ' 天排的，还没到排下一场的时候（约每 ' +
+      PACE_PROMO_EVERY_DAYS + ' 天一场）。', cost: 0 };
+  }
+  /* 先省着办、预算封顶内挑一场：七天的不行就三天，现金不够也不硬排。 */
+  var tries = [
+    { kind: 'setMeal', days: 7 }, { kind: 'memberDay', days: 7 },
+    { kind: 'setMeal', days: 3 }, { kind: 'memberDay', days: 3 }
+  ];
+  var firstReason = '', overCap = false;
+  for (var i = 0; i < tries.length; i++) {
+    var opts = { days: tries[i].days, startOffset: 1, tier: 'lean' };
+    var pre = null;
+    try { pre = preview(tries[i].kind, opts); } catch (e) { pre = null; }
+    if (!pre) continue;
+    if (!pre.ok) { if (!firstReason) firstReason = pre.reason || ''; continue; }
+    if (pre.cost > PACE_PROMO_BUDGET_CAP) { overCap = true; continue; }
+    var r = null;
+    try { r = book(tries[i].kind, opts); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.promo) {
+      return { text: '促销这回没排成：' + ((r && r.reason) ? r.reason : '品牌那边没接') + '，经理没敢硬排。', cost: 0 };
+    }
+    if (p && p.delegate) p.delegate.lastPromoDay = day;
+    return { text: '排上了「' + r.promo.name + '」：第 ' + r.promo.startDay + ' 天开始办 ' +
+      r.promo.days + ' 天，预算 ' + _paceMoney(r.cost) + ' 已付清。', cost: r.cost || 0 };
+  }
+  if (overCap && !firstReason) {
+    return { text: '促销这回没排：省着办一场也要超过 ' + _paceMoney(PACE_PROMO_BUDGET_CAP) +
+      ' 的预算上限，经理没敢超着花。', cost: 0 };
+  }
+  return { text: '促销这回没排：' + (firstReason || '眼下条件不合适') + '经理没敢硬排。', cost: 0 };
 }
 var _PACE_SCOPE_DO = { restock: _paceDoRestock, patrol: _paceDoPatrol, promo: _paceDoPromo };
 
@@ -6888,13 +7159,16 @@ function paceV252Tick(day) {
       break;
     }
     charged += PACE_DELEGATE_FEE;
-    var notes = [];
+    var notes = [], dayCost = PACE_DELEGATE_FEE;
     for (var i = 0; i < PACE_SCOPES.length; i++) {
       var sc = PACE_SCOPES[i];
-      if (p.delegate.scopes[sc.id]) notes.push(_PACE_SCOPE_DO[sc.id]());
+      if (!p.delegate.scopes[sc.id]) continue;
+      var done = _PACE_SCOPE_DO[sc.id](p, d);
+      notes.push(done.text);
+      dayCost += done.cost || 0;
     }
     _paceLog(p, d, '区域经理代管一天（服务费 ' + _paceMoney(PACE_DELEGATE_FEE) + '）：' +
-      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), PACE_DELEGATE_FEE);
+      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), dayCost);
     p.lastTickDay = d;
   }
   if (target > p.lastTickDay) p.lastTickDay = target;
@@ -6949,6 +7223,9 @@ function paceHTML() {
       _paceEsc(sc.label) + (on ? '（管）' : '（不管）') + '</button> ';
   });
   h += '</p>';
+  h += '<p>经理花钱有规矩：补货一天下的单合计不超过 ' + _paceMoney(PACE_RESTOCK_DAY_CAP) +
+    '，现金不够就不下单；促销约每 ' + PACE_PROMO_EVERY_DAYS + ' 天排一场，一场预算不超过 ' +
+    _paceMoney(PACE_PROMO_BUDGET_CAP) + '，已有促销在办或风波正盛时不硬排。办了什么、花了多少，都记在下面的日志里。</p>';
 
   var log = (p && Array.isArray(p.log)) ? p.log : [];
   h += '<h4>托管日志</h4>';
@@ -7005,11 +7282,18 @@ try {
  *    全局函数（paceSelectDifficulty / paceConfirmRestart / paceSetSpeed /
  *    paceStartDelegate / paceStopDelegate / paceSetDelegateScope），
  *    宿主在调用后重渲染本卡片，失败时把返回的 reason 显示给老板。
- * 7) 代管真办的入口：补货找 GAME.mut.inventory.restock /
- *    GAME.mut.supply.restock / .handleRestockAlerts，促销排期找
- *    GAME.mut.promo.schedule / GAME.mut.marketing.schedulePromo /
- *    GAME.mut.brand.schedulePromo；巡店是本文件真巡（读门店状态）。
- *    入口没接上时日志如实记「这项还没人接」，接上后自动真办。 */
+ * 7) 代管真办的入口（v2.53 起真办）：补货读 GAME.state.inventory.items
+ *    找不够用四天的东西，向对口供应商走 GAME.mut.kitchen.placeOrder
+ *    下单补到约七天的量（单价先问 kitchenSupplyUnitPrice 算现金与
+ *    单日 ¥20,000 封顶，现金不够不下单、在途不重复下，货款按账期
+ *    挂账、到货由供应链那边真进库房）；促销排期走
+ *    GAME.mut.brand.promoPreview 先算预算、GAME.mut.brand.bookPromo
+ *    真排（约每 14 天一场、省着办、单场预算封顶 ¥20,000，已有促销
+ *    在办 / 推广暂停 / 风波正盛 / 现金不够不硬排，上回排期日记在
+ *    delegate.lastPromoDay，老档没有当没排过）；巡店是本文件真巡
+ *    （读门店状态）。入口没接上时日志如实记「这项还没人接」。
+ *    加载顺序无新要求：两边入口都是运行时守卫读取，pace.js 在
+ *    store.js 之后即可。 */
 /* ================= 月度经营分析（sandbox/monthreport.js）v2.52 =================
  * 一个月过完，把这个月的账翻出来看看：挣了多少、花在哪儿、门店和
  * 现金比上个月是多是少。每月过完日界自动生成上月报告并留档（最多
@@ -7026,9 +7310,16 @@ try {
  * 整数分），只读不种子；还没下达就如实说还没定预算，并告诉玩家去
  * 哪儿下达，不假装有数。
  * 状态挂 GAME.state.monthreport，玩家生成或日界生成才落键；只读与
- * 渲染不落键。日界推进走 monthreportV252Tick(day)，集成组挂载；
- * 跨月只生成上月那一份，重复调用不重复生成。界面文案只写游戏
- * 世界里的事（营收、花销、门店、现金、外卖），不写实现说法。
+ * 渲染不落键。日界推进走 monthreportV253Tick(day)（集成组挂载，
+ * 旧名 monthreportV252Tick 同实现保留兼容）；跨月只生成上月那一
+ * 份，重复调用不重复生成。
+ * v2.53 遗留收尾：报告生成后账目后来补齐/变化（月账后到等），
+ * 日界 tick、玩家再点补报告、或亲手调 monthreportRefresh(ym) 时
+ * 自动重算刷新同一份（不新增第二份、不动现金），并标记已更新、
+ * 账目截至日与最近更新日；关键数没变就不刷新、不留日志。月末
+ * 门店/现金一旦记下就定格，不随眼下数字漂移；重算读不到的数
+ * 不冲掉已记下的数（不把有数刷成暂无）。界面文案只写游戏世界
+ * 里的事（营收、花销、门店、现金、外卖），不写实现说法。
  * 加载位置建议：store.js 之后即可（其余全守卫）；想读月账就放在
  * hq.js 之后，想读企业档案月度留存就放在 history/history.js 之后。
  */
@@ -7419,8 +7710,121 @@ function monthreportBuild(ym, todayDay) {
     note: fin.note
   };
 }
-/* 生成并留档：同月已有报告就不重复生成（幂等），返回那一份。
- * source 'auto' 为日界自动、'manual' 为玩家亲手补。绝不动现金。 */
+/* ---- 自动刷新：比对关键数，没变不刷；月末数定格、读不到不冲掉有数 ---- */
+function _mrFingerprint(r) {
+  var costs = (Array.isArray(r.costs) ? r.costs : []).map(function (c) {
+    return [c.key || c.label, c.amountYuan];
+  });
+  var budgetRows = (r.budget && Array.isArray(r.budget.rows) ? r.budget.rows : []).map(function (x) {
+    return [x.key, x.budgetYuan, x.actualYuan, x.ratePct, x.light];
+  });
+  return JSON.stringify([
+    r.revYuan, r.profitYuan, r.costTotalYuan, r.dlvRevYuan, r.days, costs,
+    r.storesEnd, r.storesDelta, r.cashEndYuan, r.cashDeltaYuan,
+    r.mom && [r.mom.revPct, r.mom.profitPct, r.mom.revDeltaYuan, r.mom.profitDeltaYuan],
+    r.yoy && [r.yoy.revPct, r.yoy.profitPct, r.yoy.revDeltaYuan, r.yoy.profitDeltaYuan],
+    r.budget && r.budget.hasBudget, budgetRows, r.comment, r.note
+  ]);
+}
+/* 把现算结果并进已留档那份：身份字段（id/source/生成日）保留；
+ * 月末门店/现金已记下的定格不漂移，没记下的这次补上；营收等
+ * 重算读不到（null/空）时保留已记下的，不把有数刷成暂无。 */
+function _mrMergeRefresh(existing, built) {
+  var merged = {};
+  Object.keys(built).forEach(function (k) { merged[k] = built[k]; });
+  merged.id = existing.id || ('mr-' + existing.ym);
+  merged.source = existing.source === 'auto' ? 'auto' : 'manual';
+  merged.generatedDay = _mrNum(existing.generatedDay);
+  merged.generatedDate = existing.generatedDate || '';
+  merged.refreshedDay = _mrNum(existing.refreshedDay);
+  merged.refreshedDate = existing.refreshedDate || '';
+  merged.dataThroughDay = _mrNum(existing.dataThroughDay);
+  merged.dataThroughDate = existing.dataThroughDate || '';
+  merged.refreshCount = _mrNum(existing.refreshCount) || 0;
+  ['revYuan', 'profitYuan', 'costTotalYuan', 'dlvRevYuan'].forEach(function (k) {
+    if (_mrNum(merged[k]) == null && _mrNum(existing[k]) != null) merged[k] = existing[k];
+  });
+  if ((!merged.costs || !merged.costs.length) && Array.isArray(existing.costs) && existing.costs.length) {
+    merged.costs = existing.costs;
+    if (_mrNum(merged.costTotalYuan) == null) merged.costTotalYuan = _mrNum(existing.costTotalYuan);
+  }
+  if (_mrNum(merged.days) == null || (_mrNum(existing.days) != null && existing.days > merged.days)) {
+    merged.days = _mrNum(existing.days);
+  }
+  if (merged.revYuan != null && _mrNum(built.revYuan) == null) {
+    merged.comment = existing.comment || merged.comment;
+    merged.note = existing.note || merged.note;
+    /* 账读不到时对照也读不到，不把已算出的涨跌刷成暂无 */
+    if (existing.mom) merged.mom = existing.mom;
+    if (existing.yoy) merged.yoy = existing.yoy;
+  }
+  /* 本月账与对照都没变时点评/说明沿用已留档的：月末数定格后
+   * 现算点评可能少了门店变化那句，不该因此无谓刷新。 */
+  var financeSame = merged.revYuan === _mrNum(existing.revYuan) &&
+    merged.profitYuan === _mrNum(existing.profitYuan) &&
+    merged.costTotalYuan === _mrNum(existing.costTotalYuan) &&
+    merged.dlvRevYuan === _mrNum(existing.dlvRevYuan) &&
+    JSON.stringify(merged.costs || []) === JSON.stringify(existing.costs || []) &&
+    JSON.stringify(merged.mom || null) === JSON.stringify(existing.mom || null) &&
+    JSON.stringify(merged.yoy || null) === JSON.stringify(existing.yoy || null);
+  if (financeSame && existing.comment) {
+    merged.comment = existing.comment;
+    merged.note = existing.note || merged.note;
+  }
+  if ((!merged.budget || !merged.budget.hasBudget) && existing.budget && existing.budget.hasBudget) {
+    merged.budget = existing.budget;
+  }
+  /* 月末定格：已记下的门店/现金不随眼下数字漂移；变化数按定格的
+   * 月末数与现算对照倒推，保持与月末数对得上。 */
+  [['storesEnd', 'storesDelta'], ['cashEndYuan', 'cashDeltaYuan']].forEach(function (pair) {
+    var endKey = pair[0], deltaKey = pair[1];
+    if (_mrNum(existing[endKey]) != null) {
+      if (_mrNum(built[endKey]) != null && _mrNum(built[deltaKey]) != null) {
+        merged[deltaKey] = existing[endKey] - (built[endKey] - built[deltaKey]);
+      } else if (_mrNum(merged[deltaKey]) == null && _mrNum(existing[deltaKey]) != null) {
+        merged[deltaKey] = existing[deltaKey];
+      }
+      merged[endKey] = existing[endKey];
+    }
+  });
+  return merged;
+}
+/* 刷新已留档的某月报告：账目补齐/变化才重算替换同一份并标记，
+ * 关键数没变原样返回（refreshed=false）。不动现金、不新增份数。 */
+function monthreportRefresh(ym, todayDay) {
+  todayDay = _mrNum(todayDay) != null ? Math.round(todayDay) : _mrDay();
+  ym = _mrYmValid(ym) ? ym : _mrPrevYm(todayDay);
+  var m = _mrPeek();
+  if (!m || !Array.isArray(m.reports)) return { ok: false, refreshed: false, reason: '还没有留过这份报告。' };
+  var idx = -1;
+  m.reports.forEach(function (r, i) { if (r && r.ym === ym) idx = i; });
+  if (idx < 0) return { ok: false, refreshed: false, reason: '还没有留过这份报告。' };
+  var existing = m.reports[idx];
+  var merged = _mrMergeRefresh(existing, monthreportBuild(ym, todayDay));
+  if (_mrFingerprint(merged) === _mrFingerprint(existing)) {
+    return { ok: true, refreshed: false, report: existing };
+  }
+  var monthEndDay = _mrDayOfYmStart(ym) + _mrYmDays(ym) - 1;
+  merged.refreshedDay = todayDay;
+  merged.refreshedDate = _mrDateText(todayDay);
+  merged.dataThroughDay = Math.min(todayDay, monthEndDay);
+  merged.dataThroughDate = _mrDateText(merged.dataThroughDay);
+  merged.refreshCount = (_mrNum(existing.refreshCount) || 0) + 1;
+  m.reports[idx] = merged;
+  m.seq = (_mrNum(m.seq) || 0) + 1;
+  m.lastDay = Math.max(_mrNum(m.lastDay) || 0, todayDay);
+  var text = merged.label + '的经营报告按后来补齐的账目更新了：营收 ' +
+    _mrMoney(merged.revYuan) + '，利润 ' + _mrMoney(merged.profitYuan) + '。';
+  if (!Array.isArray(m.log)) m.log = [];
+  m.log.push({ day: todayDay, text: text });
+  if (m.log.length > 60) m.log.splice(0, m.log.length - 60);
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') SIM.say('财务管理中心', '月度经营报告', text, '经营'); } catch (e) {}
+  _mrBump();
+  return { ok: true, refreshed: true, report: merged, events: [text] };
+}
+/* 生成并留档：同月已有报告就不重复生成（幂等），返回那一份；
+ * 账目后来补齐的，顺手把那一份刷新。source 'auto' 为日界自动、
+ * 'manual' 为玩家亲手补。绝不动现金。 */
 function monthreportGenerate(ym, source, todayDay) {
   todayDay = _mrNum(todayDay) != null ? Math.round(todayDay) : _mrDay();
   ym = _mrYmValid(ym) ? ym : _mrPrevYm(todayDay);
@@ -7429,12 +7833,20 @@ function monthreportGenerate(ym, source, todayDay) {
   if (!m) return { ok: false, reason: '眼下还出不了报告。' };
   var existing = null;
   m.reports.forEach(function (r) { if (r && r.ym === ym) existing = r; });
-  if (existing) return { ok: true, already: true, report: existing };
+  if (existing) {
+    var rf = monthreportRefresh(ym, todayDay);
+    return { ok: true, already: true, refreshed: !!rf.refreshed, report: rf.report || existing };
+  }
   var report = monthreportBuild(ym, todayDay);
   report.id = 'mr-' + ym;
   report.source = source === 'auto' ? 'auto' : 'manual';
   report.generatedDay = todayDay;
   report.generatedDate = _mrDateText(todayDay);
+  report.refreshedDay = null;
+  report.refreshedDate = '';
+  report.dataThroughDay = Math.min(todayDay, _mrDayOfYmStart(ym) + _mrYmDays(ym) - 1);
+  report.dataThroughDate = _mrDateText(report.dataThroughDay);
+  report.refreshCount = 0;
   m.reports.unshift(report);
   m.reports.sort(function (a, b) { return a.ym < b.ym ? 1 : (a.ym > b.ym ? -1 : 0); });
   if (m.reports.length > MR_REPORT_CAP) m.reports.length = MR_REPORT_CAP;
@@ -7452,24 +7864,48 @@ function monthreportGenerate(ym, source, todayDay) {
 function monthreportGeneratePrev() { return monthreportGenerate(_mrPrevYm(), 'manual', _mrDay()); }
 
 /* ================= 日界推进 / 读档自愈 ================= */
-/* 日界推进（集成组在日界挂载）：跨进新月就把上月报告生成留档，
- * 只生成上月那一份；同月重复调用、日子倒退都不重复生成。没落键
- * 时若上月报告还没出，第一次 tick 就补上（只补上月，不追更早）。 */
-function monthreportV252Tick(day) {
+/* 日界推进（集成组在日界挂载 monthreportV253Tick）：跨进新月就把
+ * 上月报告生成留档，只生成上月那一份；已留档的每一份都对一遍
+ * 账，账目后来补齐/变化的自动刷新同一份，关键数没变不刷。日子
+ * 倒退不生成也不刷新。没落键时若上月报告还没出，第一次 tick 就
+ * 补上（只补上月，不追更早）。 */
+function monthreportV253Tick(day) {
   day = _mrNum(day) != null ? Math.round(day) : _mrDay();
   var m = _mrPeek();
   if (m && _mrNum(m.lastDay) != null && day < m.lastDay) return { changed: false, reason: 'already' };
   var prevYm = _mrPrevYm(day);
+  var events = [];
+  var generated = null;
   var exists = _mrReports().some(function (r) { return r.ym === prevYm; });
-  if (exists) {
-    if (m && (_mrNum(m.lastDay) == null || day > m.lastDay)) m.lastDay = day;
-    return { changed: false, reason: 'already', ym: prevYm };
+  if (!exists) {
+    var r = monthreportGenerate(prevYm, 'auto', day);
+    if (!r.ok) return { changed: false, reason: r.reason };
+    if (!r.already) {
+      generated = r.report;
+      events.push(r.report.label + '的经营报告出来了。');
+    }
   }
-  var r = monthreportGenerate(prevYm, 'auto', day);
-  if (!r.ok) return { changed: false, reason: r.reason };
-  return { changed: !r.already, ym: prevYm, report: r.report,
-    events: r.already ? [] : [r.report.label + '的经营报告出来了。'] };
+  /* 从旧到新逐份对账刷新：上月先刷好，下月的对照才跟得上 */
+  var refreshed = [];
+  _mrReports().slice().sort(function (a, b) { return a.ym < b.ym ? -1 : 1; })
+    .forEach(function (rep) {
+      if (generated && rep.ym === generated.ym) return; /* 刚生成的就是最新账 */
+      var rf = monthreportRefresh(rep.ym, day);
+      if (rf.ok && rf.refreshed) {
+        refreshed.push(rep.ym);
+        (rf.events || []).forEach(function (t) { events.push(t); });
+      }
+    });
+  m = _mrPeek();
+  if (m && (_mrNum(m.lastDay) == null || day > m.lastDay)) m.lastDay = day;
+  var latest = null;
+  _mrReports().forEach(function (rep) { if (rep.ym === prevYm) latest = rep; });
+  return { changed: !!generated || refreshed.length > 0, ym: prevYm,
+    report: latest, refreshed: refreshed, events: events,
+    reason: (!generated && !refreshed.length) ? 'already' : undefined };
 }
+/* 旧名兼容：与新 tick 同实现，集成组改挂新名即可，不要两个一起调。 */
+function monthreportV252Tick(day) { return monthreportV253Tick(day); }
 /* 读档后自愈：残缺字段清掉/补齐，合法报告原样保留；没这个键什么都不做。 */
 function monthreportRestore() {
   var st = _mrState();
@@ -7486,9 +7922,16 @@ function monthreportRestore() {
   m.reports.forEach(function (r) {
     r.label = _mrYmLabel(r.ym);
     ['revYuan', 'profitYuan', 'costTotalYuan', 'dlvRevYuan', 'storesEnd', 'storesDelta',
-     'cashEndYuan', 'cashDeltaYuan', 'days', 'generatedDay'].forEach(function (k) {
+     'cashEndYuan', 'cashDeltaYuan', 'days', 'generatedDay',
+     'refreshedDay', 'dataThroughDay'].forEach(function (k) {
       r[k] = _mrNum(r[k]);
     });
+    /* 刷新标记懒补齐：旧报告没刷过就是 0 次，不追溯编造更新记录 */
+    r.refreshCount = (_mrNum(r.refreshCount) != null && r.refreshCount > 0)
+      ? Math.round(r.refreshCount) : 0;
+    if (typeof r.generatedDate !== 'string') r.generatedDate = '';
+    if (typeof r.refreshedDate !== 'string') r.refreshedDate = '';
+    if (typeof r.dataThroughDate !== 'string') r.dataThroughDate = '';
     if (!Array.isArray(r.costs)) r.costs = [];
     r.costs = r.costs.filter(function (c) { return c && typeof c === 'object' && c.label && _mrNum(c.amountYuan) != null; });
     ['mom', 'yoy'].forEach(function (k) {
@@ -7554,6 +7997,12 @@ function _mrReportRows(r) {
   if (r.note) {
     h += '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' + _mrEsc(r.note) + '</div>';
   }
+  if (_mrNum(r.refreshCount) != null && r.refreshCount > 0) {
+    h += '<div style="font-size:12px;color:#7BC98F;font-weight:800;line-height:1.6;margin-top:4px">' +
+      '账目后来补齐，这份报告已经更新过' +
+      (r.dataThroughDate ? '，账目截至' + _mrEsc(r.dataThroughDate) : '') +
+      (r.refreshedDate ? '，最近更新于' + _mrEsc(r.refreshedDate) : '') + '。</div>';
+  }
   return h;
 }
 function _mrBudgetHTML(budget) {
@@ -7615,7 +8064,8 @@ try {
       GAME.sel.monthreportBudget = monthreportBudget;
     }
     if (GAME.mut && !GAME.mut.monthreport) {
-      GAME.mut.monthreport = { generate: monthreportGenerate, generatePrev: monthreportGeneratePrev };
+      GAME.mut.monthreport = { generate: monthreportGenerate, generatePrev: monthreportGeneratePrev,
+        refresh: monthreportRefresh, tick: monthreportV253Tick };
     }
   }
 } catch (e) {}
@@ -7626,11 +8076,14 @@ try {
  *    企业档案月度留存）；两者都 typeof 守卫，缺了改读每日总账 /
  *    每日营业留存，读不到标暂无。全局名：MR_REPORT_CAP /
  *    MR_COST_DEFS / monthreportBuild / monthreportGenerate /
- *    monthreportGeneratePrev / monthreportBudget / monthreportOverview /
- *    monthreportV252Tick / monthreportRestore / monthreportHTML。
- * 2) 日界 tick：在日界推进处调 monthreportV252Tick(day)（幂等；
- *    跨月只生成上月那一份，生成只留档、不动现金）。没落键时第一
- *    次 tick 会补上月那一份，不追更早的月份。
+ *    monthreportGeneratePrev / monthreportRefresh / monthreportBudget /
+ *    monthreportOverview / monthreportV253Tick（monthreportV252Tick
+ *    为旧名兼容）/ monthreportRestore / monthreportHTML。
+ * 2) 日界 tick：把日界推进处的 monthreportV252Tick(day) 换成
+ *    monthreportV253Tick(day)，不要两个一起调（幂等；跨月只生成
+ *    上月那一份，已留档的账目补齐后自动刷新同一份，生成与刷新
+ *    都只留档、不动现金）。没落键时第一次 tick 会补上月那一份，
+ *    不追更早的月份。
  * 3) save.js 恢复段加一行（同 annual 手法，format 仍为 1）：
  *      if (g && g.monthreport) { try { GAME.state.monthreport = _saveClone(g.monthreport);
  *        if (typeof monthreportRestore === 'function') monthreportRestore(); } catch (e) {} }
@@ -7666,7 +8119,7 @@ setInterval(() => {
   const now = performance.now();
   const dtSec = Math.min(2.0, Math.max(0.05, (now - _lastSimAt) / 1000));
   _lastSimAt = now;
-  if (typeof SIM !== 'undefined') { SIM.speed = speed; if (speed > 0) SIM.tick(dtSec * speed); }
+  if (typeof SIM !== 'undefined') { SIM.speed = speed; if (speed > 0) { var _paceF = 1; try { if (typeof paceSpeedFactor === 'function') _paceF = paceSpeedFactor() || 1; } catch (e) {} SIM.tick(dtSec * Math.min(8, speed * _paceF)); } } /* v2.53 日子快慢倍率叠加顶栏速度、封顶 8，常速恒 1 零变化，暂停恒占优 */
   renderClock();
   if (window.CITYREAL && now - lastSync > 900) { lastSync = now; CITYREAL.syncClock(gDay, gMin / 60); }
   const curDay = gDay + gMin / 1440;
@@ -19261,9 +19714,9 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof governanceV250Tick === 'function') governanceV250Tick(day); } catch (e) {}
   try { if (typeof csrV250Tick === 'function') csrV250Tick(day); } catch (e) {}
   /* v2.52 新手引导/难度节奏托管/月度经营分析三线同挂日界（各自幂等、未动手不建键）。 */
-  try { if (typeof guideV252Tick === 'function') guideV252Tick(day); } catch (e) {}
+  try { if (typeof guideV253Tick === 'function') guideV253Tick(day); } catch (e) {}
   try { if (typeof paceV252Tick === 'function') paceV252Tick(day); } catch (e) {}
-  try { if (typeof monthreportV252Tick === 'function') monthreportV252Tick(day); } catch (e) {}
+  try { if (typeof monthreportV253Tick === 'function') monthreportV253Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */
@@ -22385,7 +22838,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.52</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.53</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -32008,7 +32461,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.52；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.53；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -32024,7 +32477,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.52',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.53',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -32096,7 +32549,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.52';
+var TWIN_GAME_VERSION = 'v2.53';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -35337,6 +35790,25 @@ var BANK_PARAMS = {
   eventsCap: 100,              // 信用事件流水上限（§2.1）
   ledgerCap: 300,              // 银行流水上限（一期参数化）
   marketSeedBase: 20261204,    // 行情种子基数（§6.6：与 SIM 同源的确定性口径，一期以固定种子+天数现算）
+
+  /* v2.53 门店收单（数值全集中于此）：签约后各店每日营收按收款方式拆分，
+   * 现金不收费，扫码 / 刷卡按签约行费率按日扣手续费。占比为全公司统一
+   * 口径（现金 15% / 扫码 60% / 刷卡 25%）；费率按各行定位定：零售与
+   * 本地行扫码便宜，大行居中。没签约不扣一分钱，开局零变化。 */
+  acquire: {
+    mix: { cash: 0.15, scan: 0.60, card: 0.25 },
+    rates: { // {scan: 扫码费率, card: 刷卡费率}（小数）
+      icbc:  { scan: 0.0030, card: 0.0050 }, ccb:   { scan: 0.0030, card: 0.0050 },
+      boc:   { scan: 0.0032, card: 0.0052 }, abc:   { scan: 0.0028, card: 0.0048 },
+      cmb:   { scan: 0.0025, card: 0.0045 }, bcom:  { scan: 0.0030, card: 0.0050 },
+      cib:   { scan: 0.0028, card: 0.0048 }, spdb:  { scan: 0.0029, card: 0.0049 },
+      citic: { scan: 0.0031, card: 0.0051 }, cmbc:  { scan: 0.0027, card: 0.0047 },
+      pab:   { scan: 0.0026, card: 0.0046 }, ceb:   { scan: 0.0029, card: 0.0049 },
+      psbc:  { scan: 0.0024, card: 0.0044 }, gzcb:  { scan: 0.0025, card: 0.0045 },
+      gzrcb: { scan: 0.0023, card: 0.0043 },
+    },
+    historyCap: 90,            // 收单日结留痕上限（天）
+  },
 };
 
 /* ================= 小工具（确定性、守卫） ================= */
@@ -35382,6 +35854,7 @@ function bankSeedState() {
     applications: [],          // 贷款申请（一期补充字段）：{id,bankId,kind,amount,rateType,termDays,collateralValue,rate,spread,applyDay,approveDay,status}
     payrollBankId: null,
     acquireBankId: null,
+    acquire: null,             // v2.53 收单签约：签约后才建（见 bankSignAcquire），没签恒 null、不扣费
     rel: {},
     ledger: [],                // 银行流水：{day,kind,text,amount?}（计息/结息/到期/重定价/逾期，只追加）
     demand: { lastDay: day, lastSettleDay: day, accrued: 0 }, // 活期计息进度（§4.1 按日计息、30 天结息）
@@ -35418,6 +35891,20 @@ function bankStateData() {
   if (!st.accounts.length) st.accounts.push({ id: 'acct-basic-' + st.mainBankId, bankId: st.mainBankId, type: 'basic', openDay: day });
   if (!st.rel[st.mainBankId]) st.rel[st.mainBankId] = { sinceDay: day, volume: 0, deals: 0 };
   if (typeof st._lastDailyDay !== 'number') st._lastDailyDay = day - 1;
+  /* v2.53 收单旧档懒补齐：只有真签过（acquireBankId 在）才补结算账，
+   * 结算基线对齐到今天不回放历史；没签过保持 null，零变化、防串档。 */
+  if (st.acquire && (typeof st.acquire !== 'object' || !bankById(st.acquire.bankId))) st.acquire = null;
+  if (!st.acquire && st.acquireBankId && bankById(st.acquireBankId)) {
+    st.acquire = { bankId: st.acquireBankId, sinceDay: day, lastSettleDay: day, feeDue: 0, totalFee: 0, totalVolume: 0, history: [] };
+  }
+  if (st.acquire) {
+    st.acquireBankId = st.acquire.bankId;
+    if (typeof st.acquire.lastSettleDay !== 'number') st.acquire.lastSettleDay = day;
+    if (typeof st.acquire.feeDue !== 'number') st.acquire.feeDue = 0;
+    if (typeof st.acquire.totalFee !== 'number') st.acquire.totalFee = 0;
+    if (typeof st.acquire.totalVolume !== 'number') st.acquire.totalVolume = 0;
+    if (!Array.isArray(st.acquire.history)) st.acquire.history = [];
+  } else st.acquireBankId = null;
   if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
   if (typeof _bankV249Heal === 'function') _bankV249Heal(st);
   return st;
@@ -36367,10 +36854,37 @@ function bankRepayLoan(loanId, amount) {
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
-/* 后期接口守卫：早付折扣、收单签约仍未开通，调用时明确返回未开通、
- * 不产生任何资金动作；供应链代付已由 bankSupplierPayFinance 落地，
- * 工资代发签约 v2.51 落地（见下）。 */
-function bankPaySupplierEarly() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 早付折扣（v2.53 落地）：经银行把一笔还没到期的供应商货款提前付清，
+ * 用的是公司自己的现金（不是借款）：折扣按与供应商谈下的条款算（供应
+ * 链那边谈，见 kitchenNegotiateEarlyPay），现金只出折后额、应付整笔
+ * 销账。须先在付款行有户。与供应商付款融资分清：那是银行先垫钱、
+ * 公司欠银行一笔贷款；这里付完不欠银行任何钱，绝不双扣。
+ * opts: { payableId, bankId }（bankId 缺省基本户行）。 */
+function bankPaySupplierEarly(opts) {
+  opts = (opts && typeof opts === 'object') ? opts : { payableId: opts };
+  var st = bankStateData();
+  var bankId = opts.bankId || st.mainBankId;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再经这家行付款' };
+  if (!opts.payableId) return { ok: false, reason: '先选一笔还没付的货款，银行才知道把钱付给哪家供应商' };
+  var payFn = null;
+  try {
+    if (typeof kitchenPayPayableEarly === 'function') payFn = kitchenPayPayableEarly;
+    else if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.payPayableEarly === 'function')
+      payFn = function (id, o) { return GAME.mut.kitchen.payPayableEarly(id, o); };
+  } catch (e) {}
+  if (!payFn) return { ok: false, reason: '供应链那边的应付账还没接上，先到供应链中心付这笔货款' };
+  var res = payFn(opts.payableId, { viaBankName: prof.name });
+  if (!res || !res.ok) return res || { ok: false, reason: '这笔货款没付成' };
+  var rel = _bankRel(st, bankId); rel.volume += res.paid; rel.deals++;
+  _bankLedger(st, '早付货款', '经' + prof.name + '提前付清' + res.supName + '货款 ' + _bankMoney(res.paid) +
+    (res.discount ? '，早付折扣省 ' + _bankMoney(res.discount) : '') + '，用的是公司自己的钱，不欠银行', res.paid);
+  _bankEmit('paySupplierEarly');
+  res.bankId = bankId; res.bankName = prof.name;
+  return res;
+}
 function bankAskBankPay(opts) { return (typeof bankSupplierPayFinance === 'function') ? bankSupplierPayFinance(opts || {}) : { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 /* 工资代发签约（v2.51 补入口）：工资改由签约行逐月代发到员工卡上。
  * 须先在这家行有户（基本户或一般户）；签约本身不收费、不动现金，
@@ -36390,7 +36904,113 @@ function bankSignPayroll(bankId) {
   _bankEmit('signPayroll');
   return { ok: true, payrollBankId: bankId };
 }
-function bankSignAcquire() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 门店收单签约（v2.53 落地）：各店收款改走签约行结算。须先在这家行
+ * 有户（仿工资代发）；签约本身不收费，往后按日扣手续费：各店当日
+ * 营收按现金 15% / 扫码 60% / 刷卡 25% 拆分，现金不收费，扫码与
+ * 刷卡按这家行的费率（BANK_PARAMS.acquire.rates）算。换行改签旧约
+ * 作废、从新行费率起算；没签约不扣一分钱。 */
+function bankAcquireRate(bankId) {
+  return BANK_PARAMS.acquire.rates[bankId] || null;
+}
+function bankSignAcquire(bankId) {
+  var st = bankStateData();
+  bankId = bankId || st.mainBankId;
+  var prof = bankById(bankId); if (!prof) return { ok: false, reason: '没有这家银行' };
+  var rate = bankAcquireRate(bankId);
+  if (!rate) return { ok: false, reason: prof.name + '还没给公司报收单费率' };
+  if (st.acquire && st.acquire.bankId === bankId) {
+    return { ok: true, reason: '门店收单已经签在' + prof.name, acquireBankId: bankId, rate: rate };
+  }
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再签收单' };
+  var old = st.acquire ? bankById(st.acquire.bankId) : null;
+  var day = _bankDay();
+  st.acquire = { bankId: bankId, sinceDay: day, lastSettleDay: day,
+    feeDue: st.acquire ? (st.acquire.feeDue || 0) : 0,
+    totalFee: st.acquire ? (st.acquire.totalFee || 0) : 0,
+    totalVolume: st.acquire ? (st.acquire.totalVolume || 0) : 0,
+    history: st.acquire ? (st.acquire.history || []) : [] };
+  st.acquireBankId = bankId;
+  _bankRel(st, bankId);
+  _bankLedger(st, '收单签约', (old ? '门店收单由' + old.name + '改签到' + prof.name + '，旧约作废' :
+    '与' + prof.name + '签下门店收单，往后各店扫码刷卡的钱经这家行结算') +
+    '：扫码费率 ' + _bankPct(rate.scan) + '、刷卡费率 ' + _bankPct(rate.card) + '，手续费按日扣');
+  _bankEmit('signAcquire');
+  return { ok: true, acquireBankId: bankId, rate: rate };
+}
+/* 各店当日营收合计（真实读数：门店今日营收之和，读不到为 0 不编数） */
+function _bankStoreRevenueToday() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeRevenueTotal === 'function') {
+      var t = +GAME.sel.storeRevenueTotal();
+      if (t > 0) return Math.round(t);
+    }
+  } catch (e) {}
+  try {
+    var list = (GAME.state.stores && GAME.state.stores.list) || [];
+    return Math.round(list.reduce(function (n, s) { return n + Math.max(0, (s && s.revenue) || 0); }, 0));
+  } catch (e) { return 0; }
+}
+/* 收单按日结算：只在签约后的日子扣；营收按结算当日各店今日营收算
+ * （快进补跑的每一天都按当日读数结算）。现金不够扣时手续费先记欠着，
+ * 往后日子连同新手续费一起扣，不丢账也不重复扣。 */
+function bankAcquireSettle(day) {
+  var st = bankStateData();
+  var acq = st.acquire;
+  if (!acq) return { ok: true, skipped: true, fee: 0 };
+  day = (typeof day === 'number') ? day : _bankDay();
+  if (day <= acq.lastSettleDay) return { ok: true, skipped: true, fee: 0 };
+  var rate = bankAcquireRate(acq.bankId);
+  var prof = bankById(acq.bankId);
+  var revenue = _bankStoreRevenueToday();
+  var mix = BANK_PARAMS.acquire.mix;
+  var scanAmt = Math.round(revenue * mix.scan);
+  var cardAmt = Math.round(revenue * mix.card);
+  var fee = rate ? Math.round(scanAmt * rate.scan + cardAmt * rate.card) : 0;
+  acq.lastSettleDay = day;
+  acq.totalVolume += scanAmt + cardAmt;
+  var due = (acq.feeDue || 0) + fee;
+  var paidFee = 0;
+  if (due > 0) {
+    var ok = false;
+    try { ok = GAME.mut.money.spend(due, '门店收单手续费 · ' + (prof ? prof.name : '')); } catch (e) { ok = false; }
+    if (ok) { paidFee = due; acq.feeDue = 0; acq.totalFee += due; }
+    else acq.feeDue = due;
+  }
+  acq.history.push({ day: day, bankId: acq.bankId, revenue: revenue,
+    cashAmt: Math.round(revenue * mix.cash), scanAmt: scanAmt, cardAmt: cardAmt,
+    fee: fee, paidFee: paidFee, feeDue: acq.feeDue });
+  if (acq.history.length > BANK_PARAMS.acquire.historyCap)
+    acq.history.splice(0, acq.history.length - BANK_PARAMS.acquire.historyCap);
+  if (fee > 0) {
+    var rel = _bankRel(st, acq.bankId); rel.volume += scanAmt + cardAmt;
+    _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算：各店营收 ' + _bankMoney(revenue) +
+      '（扫码 ' + _bankMoney(scanAmt) + '、刷卡 ' + _bankMoney(cardAmt) + '、现金不收费），手续费 ' + _bankMoney(fee) +
+      (paidFee >= due ? '已扣' : '账上现金不够，先记欠着，往后一起扣'), fee);
+  }
+  return { ok: true, day: day, revenue: revenue, scanAmt: scanAmt, cardAmt: cardAmt, fee: fee, paidFee: paidFee, feeDue: acq.feeDue };
+}
+function bankAcquireView() {
+  var st = bankStateData();
+  var acq = st.acquire;
+  return {
+    signed: !!acq,
+    bankId: acq ? acq.bankId : null,
+    bankName: acq ? (bankById(acq.bankId) || {}).name : null,
+    sinceDay: acq ? acq.sinceDay : null,
+    rate: acq ? bankAcquireRate(acq.bankId) : null,
+    mix: BANK_PARAMS.acquire.mix,
+    feeDue: acq ? (acq.feeDue || 0) : 0,
+    totalFee: acq ? (acq.totalFee || 0) : 0,
+    totalVolume: acq ? (acq.totalVolume || 0) : 0,
+    last: acq && acq.history.length ? acq.history[acq.history.length - 1] : null,
+    rates: BANK_PARAMS.banks.map(function (p) {
+      var r = bankAcquireRate(p.id);
+      return { bankId: p.id, bankName: p.name, scan: r ? r.scan : null, card: r ? r.card : null,
+        hasAccount: st.accounts.some(function (a) { return a.bankId === p.id; }) };
+    }),
+  };
+}
 
 /* ================= 日推进（自订阅 GAME.on('time')，按 day 去重） =================
  * 稿中「SIM 日界五步」翻译为本订阅（口径差异见 BANK-SPLICE.md）：
@@ -36411,6 +37031,8 @@ function _bankProcessDay(day) {
   /* 债券付息到期、借款约定定期复核（v2.33 银团与债券） */
   if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
+  /* 门店收单按日结算（v2.53：没签约直接跳过，不扣费） */
+  bankAcquireSettle(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
     if (dep.status === 'active' && day >= (dep.maturityDay || Infinity)) bankRedeemDeposit(dep.id, { day: day });
@@ -36488,9 +37110,13 @@ function bankInstall() {
           placeDeposit: bankPlaceDeposit, redeemDeposit: bankRedeemDeposit,
           applyLoan: bankApplyLoan, repayBankLoan: bankRepayLoan,
           signPayroll: bankSignPayroll, paySupplierEarly: bankPaySupplierEarly, askBankPay: bankAskBankPay,
+          signAcquire: bankSignAcquire,
         };
       }
       if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.applyAcqLoan) GAME.mut.bank.applyAcqLoan = bankApplyAcqLoan;
+      /* v2.53 收单 / 早付入口补挂（老存档恢复后 mut.bank 已在时也补齐） */
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.signAcquire) GAME.mut.bank.signAcquire = bankSignAcquire;
+      if (GAME.sel && !GAME.sel.bankAcquire) GAME.sel.bankAcquire = function () { return bankAcquireView(); };
       if (GAME.sel && !GAME.sel.bankBondBalance) {
         GAME.sel.bankBondBalance = function () { return bankBondBalance(); };
         GAME.sel.bankCovenant = function () { return bankCovenantView(); };
@@ -36746,7 +37372,24 @@ function bankFinanceHome(el, B, dept) {
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkPayrollBank" style="min-height:36px">' + bankOpts + '</select></label>' +
     '<button class="actBtn" id="bkPayrollGo">签工资代发</button></div>' +
     '<div id="bkAcctMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div>' +
+    (function () {
+      var acq = bankAcquireView();
+      var acqOpts = acq.rates.map(function (x) {
+        return '<option value="' + x.bankId + '"' + (x.bankId === (acq.bankId || r.mainBankId) ? ' selected' : '') + '>' +
+          _bankEsc(x.bankName) + '（扫码 ' + _bankPct(x.scan) + ' · 刷卡 ' + _bankPct(x.card) + (x.hasAccount ? '' : ' · 还没户') + '）</option>';
+      }).join('');
+      return '<h4 style="margin-top:14px">门店收单</h4>' +
+        '<div class="kvR"><span>现在签在哪家行</span><b>' + (acq.signed
+          ? _bankEsc(acq.bankName) + '（扫码 ' + _bankPct(acq.rate.scan) + ' · 刷卡 ' + _bankPct(acq.rate.card) + '）'
+          : '还没签，各店收款不走银行结算') + '</b></div>' +
+        (acq.signed && acq.last ? '<div class="kvR"><span>上次结算</span><b>各店营收 ' + _bankMoney(acq.last.revenue) +
+          '，手续费 ' + _bankMoney(acq.last.fee) + (acq.feeDue ? '（还欠着 ' + _bankMoney(acq.feeDue) + ' 没扣）' : '') +
+          ' · 累计手续费 ' + _bankMoney(acq.totalFee) + '</b></div>' : '') +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkAcquireBank" style="min-height:36px">' + acqOpts + '</select></label>' +
+        '<button class="actBtn" id="bkAcquireGo">签门店收单</button></div>' +
+        '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后各店扫码、刷卡的钱经这家行结算：营收里现金约占 15% 不收费，扫码约 60%、刷卡约 25% 按这家行的费率按日扣手续费。先在这家行有户才能签；换行改签旧约作废。本地行和零售强的行费率便宜些，签之前比一比。</div>';
+    })() + '</div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + tabs.map(function (t) { return '<button class="actBtn' + (bankFinTab === t[0] ? '' : ' blue') + '" data-bank-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="miniCard glass">' + body + '</div>';
   /* 绑定（DOM 守卫：沙箱桩元素没有真实行为时静默跳过） */
@@ -36771,6 +37414,13 @@ function bankFinanceHome(el, B, dept) {
       var sel = el.querySelector('#bkPayrollBank'); var msg = el.querySelector('#bkAcctMsg');
       var res = bankSignPayroll(sel ? sel.value : r.mainBankId);
       if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后工资由' + ((bankById(st.payrollBankId) || {}).name || '') + '发到员工卡上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
+    });
+    var acquireGo = el.querySelector('#bkAcquireGo');
+    if (acquireGo) acquireGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkAcquireBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankSignAcquire(sel ? sel.value : r.mainBankId);
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后各店扫码刷卡的钱经' + ((bankById(st.acquireBankId) || {}).name || '') + '结算，手续费按日扣。'; m2.style.color = '#7BC98F'; } }
       else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
     });
     var depGo = el.querySelector('#bkDepGo');
@@ -38361,6 +39011,23 @@ function bankFinanceSupplyHtml(r) {
     + '<label style="font-size:12px;color:var(--mut);font-weight:700">延期<br><select id="bkPayfinDays" style="min-height:36px"><option value="30">30 天</option><option value="60">60 天</option><option value="90" selected>90 天</option><option value="180">180 天</option></select></label>'
     + '<button class="actBtn" id="bkPayfinGo">请银行先付</button></div>'
     + (payfinRows ? payfinRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有请银行代付的货款。</div>')
+    + '<h4 style="margin-top:16px">提前付供应商货款</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">账上现金宽裕时，经银行把还没到期的货款提前付清，用的是公司自己的钱，不欠银行。跟供应商谈下早付折扣的，下单起 10 天内付清还能便宜一截，省下的直接少付。</div>'
+    + (function () {
+        var list = [];
+        try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.kitchenPayables === 'function') list = GAME.sel.kitchenPayables() || []; } catch (e) {}
+        var rows = list.filter(function (q) { return q && q.canPay; }).map(function (q) {
+          return '<div class="kvR"><span>' + _bankEsc(q.supName) + ' · ' + _bankEsc(q.note) +
+            '<br><small style="color:var(--mut)">' + _bankDateTxt(q.dueDay) + '到期' +
+            (q.discount ? '，现在付赶得上早付折扣省 ' + _bankMoney(q.discount)
+              : q.hasTerms ? '，早付折扣的窗口过了，现在付是全额' : '，还没跟这家谈早付折扣') + '</small></span>' +
+            '<b>' + _bankMoney(q.amount) + '</b>' +
+            '<button class="actBtn" data-bank-earlypay="' + _bankEsc(q.payableId) + '">经银行提前付（' + _bankMoney(q.payAmount) + '）</button></div>';
+        }).join('');
+        return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+          + '<label style="font-size:12px;color:var(--mut);font-weight:700">经哪家银行付<br><select id="bkEarlyBank" style="min-height:36px">' + bankOpts + '</select></label></div>'
+          + (rows || '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">眼下没有还没到期的供应商货款。到供应链中心下单订货、挂了账期，这里就能提前付。</div>');
+      })()
     + '<div id="bkSupplyMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
 }
 function bankFinanceEsgHtml(r) {
@@ -38434,6 +39101,14 @@ function _bankV249Bind(el, B, dept) {
     });
     if (res.ok) bankFinanceHome(el, B, dept);
     msg('#bkSupplyMsg', res.ok ? '✔ 银行已先付货款，公司 ' + _bankDateTxt(res.dueDay) + ' 连本带息还银行。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-earlypay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var res = bankPaySupplierEarly({ payableId: b.dataset.bankEarlypay, bankId: val('#bkEarlyBank') });
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg('#bkSupplyMsg', res.ok ? '✔ 已提前付清' + res.supName + '货款 ' + _bankMoney(res.paid) +
+        (res.discount ? '，早付折扣省了 ' + _bankMoney(res.discount) : '') + '。' : res.reason, res.ok);
+    });
   });
   var enroll = el.querySelector('#bkEsgEnroll');
   if (enroll) enroll.addEventListener('click', function () {
@@ -38733,6 +39408,28 @@ function rivalRand(day, brandId, salt) {
   return _rivalRng(base + _rivalHash(day + '|' + brandId + '|' + salt))();
 }
 function _rivalClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/* v2.53 难度消费：对手自主出手的轻重读 paceRivalFactor()（轻松 0.8 / 标准 1 /
+ * 挑战 1.25，pace.js 未加载或读不到时恒 1，标准档零变化）。只乘「要不要出手」
+ * 的发起概率（挖角/抢点/贴身开店/促销降价/上新/研发/扩张/收购/融资/品牌动作/
+ * 接空铺），不乘金额、时长、选名等结果量，也不改冷却、资金、观察期等硬闸门。
+ * 封顶防失衡：系数本身钳在 [0.5, 1.5]；乘完概率封顶 0.95，但原概率本就
+ * 高于 0.95 的（规划取向叠满时可超 1）挑战档不反降、只保持原值，轻松档照常
+ * 打折——保证难度越高手越勤、越低越收敛，且标准档逐字不变。 */
+function _rivalPaceFactor() {
+  try {
+    if (typeof paceRivalFactor === 'function') {
+      var f = paceRivalFactor();
+      if (typeof f === 'number' && isFinite(f) && f > 0) return _rivalClamp(f, 0.5, 1.5);
+    }
+  } catch (e) {}
+  return 1;
+}
+function _rivalPaceChance(base) {
+  if (!(typeof base === 'number' && isFinite(base) && base > 0)) return base;
+  var f = _rivalPaceFactor();
+  if (f === 1) return base;
+  return Math.min(base * f, Math.max(0.95, base));
+}
 function _rivalDistKm(aLat, aLng, bLat, bLng) {
   if (typeof aLat !== 'number' || typeof aLng !== 'number' || typeof bLat !== 'number' || typeof bLng !== 'number') return null;
   var dLat = (aLat - bLat) * 111.32, dLng = (aLng - bLng) * 111.32 * Math.cos(aLat * Math.PI / 180);
@@ -39459,7 +40156,7 @@ function rivalPoachStart(brandId, opts) {
   (st.poach || []).forEach(function (p) { if (p && p.state === '进行中') active++; });
   if (active >= RIVAL_POACH_MAX_ACTIVE) return null;
   if (day - (brand.lastPoachDay == null ? -999 : brand.lastPoachDay) < RIVAL_POACH_BRAND_COOLDOWN) return null;
-  if (rivalRand(day, brandId, 'poach') >= RIVAL_POACH_CHANCE) return null;
+  if (rivalRand(day, brandId, 'poach') >= _rivalPaceChance(RIVAL_POACH_CHANCE)) return null;
   var emp = null;
   if (opts.empId != null) emp = _rivalEmpById(opts.empId);
   else emp = _rivalPickPoachTarget(st, day, brandId);
@@ -39592,7 +40289,7 @@ function rivalWatchSite(siteIndex, brandId) {
     if (day - (b.lastSiteDay == null ? -999 : b.lastSiteDay) < RIVAL_SITE_BRAND_COOLDOWN) continue;
     if ((b.cash || 0) < RIVAL_OPEN_COST_MIN) continue; // 拿下后要立刻开店，钱不够不盯
     if (st.stores.some(function (rs) { return rs.brandId === b.id && rs.state === '筹备中'; })) continue; // 筹备位须空着
-    if (rivalRand(day, b.id, 'site') >= RIVAL_SITE_CHANCE) continue;
+    if (rivalRand(day, b.id, 'site') >= _rivalPaceChance(RIVAL_SITE_CHANCE)) continue;
     var w = { brandId: b.id, sinceDay: day, deadlineDay: day + RIVAL_SITE_DEADLINE_DAYS, state: '盯梢中', lockedUntil: 0 };
     st.siteWatch[siteIndex] = w;
     var text = b.name + '已经在跟' + row[0] + '的房东谈，10 天内可能签下来';
@@ -40809,13 +41506,13 @@ function rivalCompanyDecide(brandId, opts) {
       var r = _rivalCoReserveMonths(b);
       if ((r < 1.5 || (b.cash || 0) < 400000) && r < weakReserve) { weak = b; weakReserve = r; }
     });
-    if (weak && (opts.force || rivalRand(day, brandId, 'co-acquire') < 0.5)) {
+    if (weak && (opts.force || rivalRand(day, brandId, 'co-acquire') < _rivalPaceChance(0.5))) {
       var bought = rivalAcquireRivalStore(brandId, weak.id);
       if (bought.ok) return { ok: true, action: 'acquire', brandId: brandId, weakId: weak.id, price: bought.price, text: bought.text };
     }
   }
   /* ③ 钱宽裕扩张开店（全场开店节奏与自家动作间隔照旧守） */
-  var expandChance = (strategy === '扩张型' ? 0.65 : strategy === '价格型' ? 0.4 : strategy === '品质型' ? 0.25 : 0.1) * bias.expand; // v2.42 三年规划真影响开店取向
+  var expandChance = _rivalPaceChance((strategy === '扩张型' ? 0.65 : strategy === '价格型' ? 0.4 : strategy === '品质型' ? 0.25 : 0.1) * bias.expand); // v2.42 三年规划真影响开店取向
   if (reserve >= RIVAL_CO_EXPAND_RESERVE && brand.stance !== '守势' &&
       day - c.lastExpandDay >= RIVAL_CO_EXPAND_GAP_DAYS &&
       day - (st.lastOpenDay == null ? -999 : st.lastOpenDay) >= RIVAL_OPEN_GAP_DAYS &&
@@ -40855,7 +41552,7 @@ function rivalCompanyDecide(brandId, opts) {
   }
   /* ⑤ 品质型有钱先投研发：菜做得更好，顺带上一道新菜 */
   if (strategy === '品质型' && reserve >= 3.5 && day - c.lastRdDay >= RIVAL_CO_RD_GAP_DAYS &&
-      (brand.cash || 0) >= RIVAL_CO_RD_COST && (opts.force || rivalRand(day, brandId, 'co-rd') < 0.6 * bias.rd)) { // v2.42 转型路线更舍得投研发
+      (brand.cash || 0) >= RIVAL_CO_RD_COST && (opts.force || rivalRand(day, brandId, 'co-rd') < _rivalPaceChance(0.6 * bias.rd))) { // v2.42 转型路线更舍得投研发
     brand.cash -= RIVAL_CO_RD_COST;
     st.settleLog.push({ day: day, brandId: brand.id, kind: 'company-rd', amount: -RIVAL_CO_RD_COST, text: brand.name + '投钱研发新菜与出品' });
     c.lastRdDay = day;
@@ -40866,23 +41563,23 @@ function rivalCompanyDecide(brandId, opts) {
     return { ok: true, action: 'rd', brandId: brandId, quality: brand.quality, text: c.lastMove };
   }
   /* ⑥ 日常打法：价格型爱做活动，保守型外卖发力或守成，其余守着现有盘子 */
-  if (strategy === '价格型' && brand.stance !== '守势' && (opts.force || rivalRand(day, brandId, 'co-promo') < 0.35 * bias.promo * (0.6 + founder.priceWar))) { // v2.42 价格战路线与激进创始人更爱降价
+  if (strategy === '价格型' && brand.stance !== '守势' && (opts.force || rivalRand(day, brandId, 'co-promo') < _rivalPaceChance(0.35 * bias.promo * (0.6 + founder.priceWar)))) { // v2.42 价格战路线与激进创始人更爱降价
     var p2 = rivalStartPromo(brandId, { kind: '招牌套餐直降' });
     if (p2) { c.lastMove = p2.name + '又降价做活动了'; return { ok: true, action: 'promo', brandId: brandId, storeId: p2.id, text: c.lastMove }; }
   }
   if (strategy === '保守型' && (brand.delivFocus || 0) >= RIVAL_DELIV_FOCUS_MIN && brand.stance !== '守势' &&
-      (opts.force || rivalRand(day, brandId, 'co-deliv') < 0.35)) {
+      (opts.force || rivalRand(day, brandId, 'co-deliv') < _rivalPaceChance(0.35))) {
     var p3 = rivalStartPromo(brandId, { kind: '外卖满减活动', channel: 'deliv' });
     if (p3) { c.lastMove = brand.name + '在外卖上做满减，堂食这边安安静静'; return { ok: true, action: 'deliv-promo', brandId: brandId, storeId: p3.id, text: c.lastMove }; }
   }
-  if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < 0.3 * bias.rd)) {
+  if (strategy === '品质型' && (opts.force || rivalRand(day, brandId, 'co-dish') < _rivalPaceChance(0.3 * bias.rd))) {
     var d2 = _rivalCoLaunchDish(st, brand, day);
     if (d2) return { ok: true, action: 'dish', brandId: brandId, dishName: d2.dishName, text: c.lastMove };
   }
   /* ⑦ 品牌动作（v2.40）：手头不紧时办发布会 / 快闪抢注意力，烧自己的钱上图上榜 */
   if (brand.stance !== '守势' && reserve >= RIVAL_BRAND_MOVE_RESERVE &&
       day - (brand.lastBrandMoveDay == null ? -999 : brand.lastBrandMoveDay) >= RIVAL_BRAND_MOVE_COOLDOWN &&
-      (opts.force || rivalRand(day, brandId, 'co-brandmove') < RIVAL_BRAND_MOVE_CHANCE)) {
+      (opts.force || rivalRand(day, brandId, 'co-brandmove') < _rivalPaceChance(RIVAL_BRAND_MOVE_CHANCE))) {
     var move = rivalBrandMoveStart(brandId);
     if (move) return { ok: true, action: 'brand-move', brandId: brandId, moveName: move.name, cost: move.cost, text: c.lastMove };
   }
@@ -41299,7 +41996,7 @@ function _rivalVacancyDayStep(st, day) {
       var b = st.brands[i];
       if (b.id === v.fromBrandId || _rivalCoExited(b) || b.stance === '守势') continue;
       if ((b.cash || 0) < price || _rivalCoReserveMonths(b) < RIVAL_VACANCY_RIVAL_RESERVE) continue;
-      if (rivalRand(day, b.id, 'vacancy-take' + v.id) < RIVAL_VACANCY_RIVAL_CHANCE) {
+      if (rivalRand(day, b.id, 'vacancy-take' + v.id) < _rivalPaceChance(RIVAL_VACANCY_RIVAL_CHANCE)) {
         rivalTakeVacancyByRival(b.id, v.id);
         break;
       }
@@ -41347,7 +42044,7 @@ function _rivalFinanceStep(st, day) {
     if (day - (b.lastFinanceDay == null ? -999 : b.lastFinanceDay) < RIVAL_FIN_BRAND_COOLDOWN) continue;
     if (day - (st.lastFinanceDay == null ? -999 : st.lastFinanceDay) < RIVAL_FIN_GLOBAL_COOLDOWN) continue;
     if ((b.cash || 0) >= RIVAL_FIN_CASH_MAX) continue;
-    if (rivalRand(day, b.id, 'fin') >= RIVAL_FIN_CHANCE) continue;
+    if (rivalRand(day, b.id, 'fin') >= _rivalPaceChance(RIVAL_FIN_CHANCE)) continue;
     var amount = RIVAL_FIN_MIN + Math.floor(rivalRand(day, b.id, 'fin-amt' + st.seq) * (RIVAL_FIN_MAX - RIVAL_FIN_MIN + 1));
     var channel = rivalRand(day, b.id, 'fin-kind' + st.seq) < 0.5 ? '增发新股' : '发公司债';
     b.cash += amount;
@@ -41370,7 +42067,7 @@ function _rivalDishStep(st, day) {
   st.brands.forEach(function (b) {
     if (b.stance !== '进攻' || _rivalCoExited(b)) return;
     if (day - (b.lastDishDay == null ? -999 : b.lastDishDay) < RIVAL_DISH_COOLDOWN) return;
-    if (rivalRand(day, b.id, 'dish') >= RIVAL_DISH_CHANCE) return;
+    if (rivalRand(day, b.id, 'dish') >= _rivalPaceChance(RIVAL_DISH_CHANCE)) return;
     _rivalLaunchDish(st, b, day, {}); // v2.40 上市费真扣、旗舰店上图、热榜可见
   });
 }
@@ -41459,7 +42156,7 @@ function _rivalDayTickOne(st, day) {
     // v1.6 沉浸感 #14：回信缓和后该品牌促销概率 ×0.8（好感每天回落 1 点，不是永久的）
     var _immPromoChance = RIVAL_PROMO_CHANCE * rivalPlanBias('weixiansheng').promo * (0.6 + _rivalFounderEnsure(wei || rivalBrand('weixiansheng')).priceWar); // v2.42
     try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immRivalPromoChanceFactor === 'function') _immPromoChance = _immPromoChance * immRivalPromoChanceFactor('weixiansheng'); } catch (e) {}
-    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _immPromoChance) rivalStartPromo('weixiansheng');
+    if (wei && wei.stance !== '守势' && day >= (wei.nextActDay || 0) && rivalRand(day, 'weixiansheng', 'promo') < _rivalPaceChance(_immPromoChance)) rivalStartPromo('weixiansheng');
     st.brands.forEach(function (b) {
       if (b.id === 'weixiansheng' || b.id === 'diandou') return; // 点都德外卖促销二期
       var fresh = st.stores.some(function (s2) { return s2.brandId === b.id && s2.state === '营业中' && day - (s2.openDay || day) <= 7 && !s2._openPromoDone; });
@@ -41477,7 +42174,7 @@ function _rivalDayTickOne(st, day) {
       var _watching = false;
       Object.keys(st.siteWatch || {}).forEach(function (k) { var w = st.siteWatch[k]; if (w && w.brandId === bid && w.state === '盯梢中') _watching = true; });
       if (_watching) continue;
-      if (rivalRand(day, bid, 'open') < RIVAL_OPEN_CHANCE) { rivalOpenStore(bid); break; }
+      if (rivalRand(day, bid, 'open') < _rivalPaceChance(RIVAL_OPEN_CHANCE)) { rivalOpenStore(bid); break; }
     }
   }
   /* 4c) 挖角（v2.11）：各品牌按序尝试，rivalPoachStart 内含全部闸门与概率 */
@@ -74290,6 +74987,22 @@ function _wevHash(s) {
   return Math.abs(h | 0);
 }
 function _wevRoll(s) { return _wevHash(s) / 2147483648; } /* [0,1) 确定性抽查值 */
+/* v2.53 难度消费：麻烦事来得勤不勤读 paceEventFactor()（轻松 0.7 / 标准 1 /
+ * 挑战 1.4，pace.js 未加载或读不到时恒 1，标准档零变化）。只乘两处「会不会
+ * 发生」：七类日常事的每日抽查概率（wevTriggerChance，原有 0.5 封顶照旧）
+ * 与连锁反应成事机会（_wevChainPlanFor，原有 [0.05, 0.9] 钳制照旧、重档
+ * 硬扛的必然连锁不打折也不加码）。年度大事是确定性排期（wevAnnualPlan +
+ * 补办单），不乘系数、一天不挪；保护期、并行上限、同类在场、冷却期等
+ * 硬闸门照旧，系数再高也挤不进来。系数本身钳在 [0.5, 2] 防失衡。 */
+function _wevPaceFactor() {
+  try {
+    if (typeof paceEventFactor === 'function') {
+      var f = paceEventFactor();
+      if (typeof f === 'number' && isFinite(f) && f > 0) return Math.max(0.5, Math.min(2, f));
+    }
+  } catch (e) {}
+  return 1;
+}
 function _wevDay() {
   try { if (typeof gDay === 'number' && gDay > 0) return Math.round(gDay); } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
@@ -74921,7 +75634,7 @@ function _wevChainPlanFor(ev) {
   var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
   var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
   var guaranteed = sev >= 3 && intensity >= 1;
-  var p = def.p + (sev - 2) * 0.15 + (intensity >= 1 ? 0.2 : (intensity <= 0.45 ? -0.3 : 0));
+  var p = (def.p + (sev - 2) * 0.15 + (intensity >= 1 ? 0.2 : (intensity <= 0.45 ? -0.3 : 0))) * _wevPaceFactor();
   p = guaranteed ? 1 : Math.max(0.05, Math.min(0.9, p));
   var roll = _wevRoll('wev-chain|' + ev.id + '|' + ev.kind + '|' + def.to);
   return {
@@ -74955,7 +75668,7 @@ function wevTriggerChance(kind, day) {
   day = (_wevNum(day) != null && day > 0) ? Math.round(day) : _wevDay();
   if (!def) return { kind: kind, day: day, ok: false, reason: '没有这类事', wouldTrigger: false };
   var weight = _wevWeight(kind);
-  var p = Math.min(0.5, def.baseP * weight);
+  var p = Math.min(0.5, def.baseP * weight * _wevPaceFactor());
   var roll = _wevRoll('wev|' + day + '|' + kind);
   var st = _wevRawState();
   var active = _wevActiveRaw();
@@ -81685,6 +82398,13 @@ var KITCHEN_PARAMS = {
     relExclusiveLine: 60,       // 关系到此线才肯签独家
     leadDays: 2, leadDaysExclusive: 1, // 下单到货天数（独家优先排产快 1 天）
     lateFeePerDay: 0.0005,      // 应付逾期罚息：每天万分之五
+    /* v2.53 早付折扣：跟供应商谈下条款后，下单起 windowDays 天内付清
+     * 享折扣（2/10 口径）；折扣档按供应商等级定，关系够铁再加一档，
+     * 封顶 rateCap。没谈条款 / 过了窗口提前付只付全额、不打折。 */
+    earlyPay: { windowDays: 10, rateByGrade: { A: 0.02, B: 0.015, C: 0.01 },
+      relBonusLine: 80, relBonus: 0.005, rateCap: 0.025, relRefuseLine: 45,
+      negoCooldownDays: 14, relGain: 2 },
+    
     exclusive: { 90: { disc: 0.04, deposit: 20000 }, 180: { disc: 0.06, deposit: 30000 } }, // 独家折扣与保证金
     exclusiveBreakForfeit: 0.5, // 提前解约没收保证金一半
     lockDays: [30, 60, 90],     // 锁价期限档位
@@ -83429,6 +84149,125 @@ function kitchenNegotiateTerms(supId, wantDays) {
   kitchenSupplyBump();
   return { ok: true, termsDays: agreed, effectiveTerms: kitchenEffectiveTerms(sup), counter: counter, unitPrice: kitchenSupplyUnitPrice(sup), rel: sup.rel };
 }
+/* ================= v2.53 早付折扣：谈条款 + 应付提前付清 =================
+ * 条款口径：跟供应商谈下后，下单起 10 天内付清享折扣，折扣档按这家
+ * 现在的等级定（A 2% / B 1.5% / C 1%），关系到 80 再加 0.5 个百分点、
+ * 封顶 2.5%；关系太僵（<45）对方不谈。谈下时把档位定死记在供应商
+ * 身上（sup.earlyPay），之后等级关系变了不回改，想重谈隔 14 天。
+ * 提前付清口径：到期前任何一天都能亲手付清；只有谈了条款、且在下单
+ * 起 10 天内付的才打折，折扣直接少付（现金只出折后额、应付整笔销账，
+ * 省下的钱不另进账，不双计）。已付的不能重复付；已逾期的走到期自动
+ * 扣款与罚息口径，不从这里付。现金不够整笔拒绝，什么都不动。 */
+function kitchenEarlyPayTerms(sup) {
+  var t = sup && sup.earlyPay;
+  if (!t || typeof t !== 'object' || !(t.rate > 0)) return null;
+  return { rate: Math.min(t.rate, KITCHEN_PARAMS.supply.earlyPay.rateCap),
+    windowDays: (typeof t.windowDays === 'number' && t.windowDays > 0) ? t.windowDays : KITCHEN_PARAMS.supply.earlyPay.windowDays,
+    sinceDay: t.sinceDay || 0 };
+}
+function kitchenNegotiateEarlyPay(supId) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  var P = KITCHEN_PARAMS.supply.earlyPay;
+  var day = kitchenDay();
+  var cur = kitchenEarlyPayTerms(sup);
+  if (cur && day - cur.sinceDay < P.negoCooldownDays) {
+    return { ok: false, reason: '刚跟' + sup.name + '谈过早付折扣，现在是下单起 ' + cur.windowDays + ' 天内付清便宜 ' +
+      Math.round(cur.rate * 1000) / 10 + '%，隔 ' + P.negoCooldownDays + ' 天再开口重谈' };
+  }
+  if ((sup.rel || 0) < P.relRefuseLine) {
+    return { ok: false, reason: '跟' + sup.name + '关系太僵（' + kitchenRelWord(sup.rel) + '），对方不肯谈早付折扣，先把账期缩短、付款守时些' };
+  }
+  var grade = (kitchenGradeRec(sup) || {}).grade || 'B';
+  var rate = P.rateByGrade[grade] || P.rateByGrade.B;
+  if ((sup.rel || 0) >= P.relBonusLine) rate += P.relBonus;
+  rate = Math.round(Math.min(rate, P.rateCap) * 10000) / 10000;
+  sup.earlyPay = { rate: rate, windowDays: P.windowDays, sinceDay: day, grade: grade };
+  kitchenLedger(st, { kind: '早付折扣谈判', supplierId: sup.id, amount: 0,
+    note: sup.name + '早付折扣 → 下单起 ' + P.windowDays + ' 天内付清便宜 ' + Math.round(rate * 1000) / 10 + '%' });
+  kitchenFeed('跟' + sup.name + '谈妥了早付折扣：往后下单起 ' + P.windowDays + ' 天内付清货款，便宜 ' +
+    Math.round(rate * 1000) / 10 + '%（他是 ' + grade + ' 级' + ((sup.rel || 0) >= P.relBonusLine ? '，关系够铁又多让了半个点' : '') + '）。账上现金宽裕时提前付，省下的都是真金白银。');
+  kitchenSupplyBump();
+  return { ok: true, supId: sup.id, rate: rate, windowDays: P.windowDays, grade: grade };
+}
+function kitchenEndEarlyPay(supId) {
+  var st = kitchenState();
+  var sup = kitchenSupplierById(supId);
+  if (!sup) return { ok: false, reason: '没找到这家供应商' };
+  if (!kitchenEarlyPayTerms(sup)) return { ok: false, reason: sup.name + '还没谈下早付折扣，不用解' };
+  sup.earlyPay = null;
+  kitchenLedger(st, { kind: '早付折扣谈判', supplierId: sup.id, amount: 0, note: sup.name + '早付折扣条款解了' });
+  kitchenFeed('跟' + sup.name + '的早付折扣条款解了，往后货款照账期付，不再有提前付的便宜。');
+  kitchenSupplyBump();
+  return { ok: true, supId: sup.id };
+}
+/* 一笔应付现在提前付要出多少钱：只算账不动钱，界面与银行入口共用。
+ * 老应付没有下单日时，按到期日倒推这家现在的账期估下单日。 */
+function kitchenEarlyPayQuote(payableId) {
+  var st = kitchenState();
+  var p = null;
+  st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
+  if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  var day = kitchenDay();
+  var sup = p.supId ? kitchenSupplierById(p.supId) : null;
+  var terms = sup ? kitchenEarlyPayTerms(sup) : null;
+  var createdDay = (typeof p.createdDay === 'number') ? p.createdDay
+    : p.dueDay - (sup ? Math.max(1, kitchenEffectiveTerms(sup)) : KITCHEN_PARAMS.supply.baseTermsDays);
+  var ageDays = day - createdDay;
+  var inWindow = !!terms && ageDays <= terms.windowDays && day < p.dueDay;
+  var rate = inWindow ? terms.rate : 0;
+  var discount = Math.round(p.amount * rate);
+  return { ok: true, payableId: p.id, supId: p.supId, supName: p.supName, note: p.note,
+    amount: p.amount, lateFee: p.lateFee || 0, state: p.state, createdDay: createdDay,
+    dueDay: p.dueDay, ageDays: ageDays, hasTerms: !!terms,
+    windowDays: terms ? terms.windowDays : KITCHEN_PARAMS.supply.earlyPay.windowDays,
+    termsRate: terms ? terms.rate : 0, inWindow: inWindow, rate: rate,
+    discount: discount, payAmount: p.amount - discount,
+    canPay: p.state === '待付' && day < p.dueDay };
+}
+/* 提前付清一笔应付：现金真扣折后额、应付整笔销账、折扣真省不双计。
+ * opts.viaBankName 只是流水里记一句钱从哪家行出去，账还是同一本。 */
+function kitchenPayPayableEarly(payableId, opts) {
+  opts = opts || {};
+  var st = kitchenState();
+  var p = null;
+  st.supply.payables.forEach(function (x) { if (x && x.id === payableId) p = x; });
+  if (!p) return { ok: false, reason: '没找到这笔欠款' };
+  if (p.state === '已付') return { ok: false, reason: '这笔货款已经付清了，不能重复付' };
+  var day = kitchenDay();
+  if (p.state === '逾期' || day >= p.dueDay) {
+    return { ok: false, reason: '这笔货款已经到期' + (p.state === '逾期' ? '逾期' : '') + '，到期自动扣款、逾期罚息照原口径走，不再走提前付' };
+  }
+  var q = kitchenEarlyPayQuote(payableId);
+  if (!kitchenSpend(q.payAmount, '提前付供应商货款 · ' + p.supName + '（' + p.note +
+      (q.discount ? '，早付折扣省 ' + q.discount : '') + '）', p.supId, 'food')) {
+    return { ok: false, reason: '账上现金不够提前付这笔（要 ' + kitchenMoney(q.payAmount) + '），先留着到期再付' };
+  }
+  var sup = p.supId ? kitchenSupplierById(p.supId) : null;
+  p.state = '已付'; p.paidDay = day; p.earlyDiscount = q.discount;
+  p.paidAmount = q.payAmount; p.earlyDays = p.dueDay - day;
+  if (sup) {
+    sup.totalPaid = (sup.totalPaid || 0) + q.payAmount;
+    sup.rel = kitchenClamp((sup.rel || 0) + KITCHEN_PARAMS.supply.earlyPay.relGain, 0, 100);
+  }
+  kitchenLedger(st, { kind: '提前付货款', supplierId: p.supId, amount: q.payAmount,
+    note: p.supName + ' ' + p.note + ' 提前 ' + p.earlyDays + ' 天付清' +
+      (opts.viaBankName ? '（经' + opts.viaBankName + '付）' : '') +
+      (q.discount ? '，早付折扣省 ' + kitchenMoney(q.discount) : '，没赶上折扣窗口付的全额') });
+  kitchenFeed('提前把欠' + p.supName + '的货款付清了：' + kitchenMoney(q.payAmount) +
+    (q.discount ? '，赶上下单起 ' + q.windowDays + ' 天的早付折扣，省了 ' + kitchenMoney(q.discount) : '') +
+    '，比账期早 ' + p.earlyDays + ' 天，对方很满意。');
+  kitchenSupplyBump();
+  return { ok: true, payableId: p.id, supName: p.supName, amount: p.amount,
+    discount: q.discount, paid: q.payAmount, rate: q.rate, earlyDays: p.earlyDays };
+}
+/* 还没付的应付清单（带提前付报价）：银行页与供应链页共用一份读口 */
+function kitchenPayablesView() {
+  var st = kitchenState();
+  return st.supply.payables.filter(function (p) { return p && p.state !== '已付'; })
+    .map(function (p) { return kitchenEarlyPayQuote(p.id); });
+}
 /* 到货进库存：中央仓库存行 + 菜品影子库存（与到货事件同口径） */
 function kitchenSupplyAddStock(inv, qty) {
   try {
@@ -83493,7 +84332,7 @@ function kitchenPlaceOrder(supId, qty) {
   sup.totalOrdered = (sup.totalOrdered || 0) + amount;
   if (effTerms > 0) {
     st.supply.payables.push({ id: 'pay' + st.seq, supId: sup.id, supName: sup.name, orderId: order.id, amount: amount,
-      dueDay: day + effTerms, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
+      createdDay: day, dueDay: day + effTerms, state: '待付', lateFee: 0, note: sup.inv + ' ' + qty + ' 货款' });
   }
   kitchenLedger(st, { kind: '采购下单', supplierId: sup.id, amount: amount, note: sup.name + ' ' + sup.inv + ' ×' + qty + ' @' + unit + (effTerms ? '，' + effTerms + ' 天账期' : '，现款已付') });
   kitchenFeed('向' + sup.name + '订了 ' + qty + ' ' + sup.inv + '，货款 ' + kitchenMoney(amount) + (effTerms ? '，' + effTerms + ' 天后付' : '，现款已付') + '，' + kitchenFmtDate(order.arriveDay) + '到货。');
@@ -83640,7 +84479,7 @@ function kitchenPayOrPayable(amount, why, sup, note) {
   if (amount <= 0) return { paid: 0, payable: 0 };
   if (kitchenSpend(amount, why, sup ? sup.id : '', 'food')) return { paid: amount, payable: 0 };
   st.supply.payables.push({ id: 'pay' + (++st.seq), supId: sup ? sup.id : '', supName: sup ? sup.name : '供应商',
-    orderId: '', amount: amount, dueDay: kitchenDay(), state: '待付', lateFee: 0, note: note || why });
+    orderId: '', amount: amount, createdDay: kitchenDay(), dueDay: kitchenDay(), state: '待付', lateFee: 0, note: note || why });
   return { paid: 0, payable: amount };
 }
 function kitchenFrameworkDisc(annualQty) {
@@ -83871,7 +84710,7 @@ function kitchenAwardBid(bidId, bidderIdx) {
   st.supply.deliveries.push(order);
   if (winner.termsDays > 0) {
     st.supply.payables.push({ id: 'pay' + st.seq, supId: winner.supId || '', supName: winner.name, orderId: order.id,
-      amount: amount, dueDay: day + winner.termsDays, state: '待付', lateFee: 0, note: tender.inv + ' ' + tender.qty + ' 竞标货款' });
+      amount: amount, createdDay: day, dueDay: day + winner.termsDays, state: '待付', lateFee: 0, note: tender.inv + ' ' + tender.qty + ' 竞标货款' });
   } else if (sup) sup.totalPaid = (sup.totalPaid || 0) + amount;
   if (sup) sup.totalOrdered = (sup.totalOrdered || 0) + amount;
   tender.state = '已定标'; tender.winner = idx; tender.awardDay = day; tender.orderId = order.id;
@@ -84330,6 +85169,7 @@ function kitchenSupplyOverview() {
         grade: (kitchenGradeRec(sup) || {}).grade || '', gradeScore: kitchenGradeScore(sup),
         outageRisk: kitchenOutageRisk(sup),
         outage: outage ? { id: outage.id, endDay: outage.endDay, handled: outage.handled, why: outage.why, claimed: !!outage.claimed } : null,
+        earlyPay: kitchenEarlyPayTerms(sup),
         totalOrdered: sup.totalOrdered || 0, totalPaid: sup.totalPaid || 0 };
     }),
     bids: st.supply.bids.filter(function (b) { return b && b.state === '竞标中'; }),
@@ -85988,6 +86828,9 @@ function kitchenInstall() {
       GAME.sel.kitchenScheduleStrategy = kitchenScheduleStrategy;
       /* v2.30 供应商合作读口（舞弊监控面板可直接读 kitchenFraudFlags） */
       GAME.sel.kitchenSupplyOverview = kitchenSupplyOverview;
+      /* v2.53 早付折扣读口：应付清单带提前付报价，银行页共用 */
+      GAME.sel.kitchenPayables = kitchenPayablesView;
+      GAME.sel.kitchenEarlyPayQuote = kitchenEarlyPayQuote;
       GAME.sel.kitchenFraudFlags = kitchenFraudFlags;
       GAME.sel.kitchenSupplyUnitPrice = function (supId) { return kitchenSupplyUnitPrice(kitchenSupplierById(supId)); };
       /* v2.40 谈判深化读口：涨价幅度 / 替代料 / 菜单调价建议 / 断供风险 */
@@ -86038,6 +86881,10 @@ function kitchenInstall() {
         setScheduleStrategy: function (strategy) { return kitchenSetScheduleStrategy(strategy); },
         /* v2.30 供应商合作：谈账期 / 下单 / 独家 / 锁价 / 断供应急 / 舞弊立案 */
         negotiateTerms: function (supId, days) { return kitchenNegotiateTerms(supId, days); },
+        /* v2.53 早付折扣：谈条款 / 解条款 / 提前付清一笔应付 */
+        negotiateEarlyPay: function (supId) { return kitchenNegotiateEarlyPay(supId); },
+        endEarlyPay: function (supId) { return kitchenEndEarlyPay(supId); },
+        payPayableEarly: function (payableId, opts) { return kitchenPayPayableEarly(payableId, opts); },
         placeOrder: function (supId, qty) { return kitchenPlaceOrder(supId, qty); },
         signExclusive: function (supId, days) { return kitchenSignExclusive(supId, days); },
         endExclusive: function (dealId) { return kitchenEndExclusive(dealId); },
@@ -86384,9 +87231,15 @@ function kitchenTabSupply(body, el, B, d) {
   var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
     '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
     (ov.payables.length ? ov.payables.map(function (p) {
-      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) + '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
-        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b></div>';
+      var q = kitchenEarlyPayQuote(p.id);
+      return '<div class="kvR"><span>' + kitchenEsc(p.supName) + ' · ' + kitchenEsc(p.note) +
+        (q.canPay && q.discount ? '<br><small style="color:#7BC98F">现在付赶得上早付折扣，省 ' + kitchenMoney(q.discount) + '</small>'
+          : q.canPay && q.hasTerms ? '<br><small style="color:var(--mut)">早付折扣的 ' + q.windowDays + ' 天窗口过了，现在付是全额</small>' : '') +
+        '</span><b>' + kitchenMoney(p.amount + (p.lateFee || 0)) + ' · ' +
+        (p.state === '逾期' ? '已逾期，罚息 ' + kitchenMoney(p.lateFee || 0) : kitchenFmtDate(p.dueDay) + '付') + '</b>' +
+        (q.canPay ? '<button class="actBtn" data-ksearlypay="' + p.id + '">现在付清（' + kitchenMoney(q.payAmount) + '）</button>' : '') + '</div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">没有欠款，账面干净。</div>') +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">跟供应商谈下早付折扣后，下单起 10 天内付清能便宜一截；现金宽裕时提前付，省下的都是真钱，关系也更铁。</div>' +
     (ov.deliveries.length ? '<div class="kvR"><span>在路上的货</span><b>' + ov.deliveries.map(function (x) { return kitchenEsc(x.supName) + ' ' + kitchenEsc(x.inv) + ' ×' + x.qty + '（' + kitchenFmtDate(x.arriveDay) + '到）'; }).join('；') + '</b></div>' : '') +
     '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">每次订多少</span>' +
     '<input id="ksQty" type="number" value="300" min="1" style="width:90px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#fff;padding:6px 8px;font:inherit">' +
@@ -86399,6 +87252,9 @@ function kitchenTabSupply(body, el, B, d) {
       '<div class="kvR"><span>' + kitchenEsc(s.inv) + '今天市价 / 到手价</span><b>' + s.spot + ' 元 / ' + s.unitPrice + ' 元</b></div>' +
       '<div class="kvR"><span>账期</span><b>' + (s.termsDays === 0 ? '现款现货' : s.termsDays + ' 天') + '（平均 ' + P.baseTermsDays + ' 天）</b></div>' +
       '<div class="kvR"><span>关系</span><b>' + s.relWord + ' · 准时率 ' + s.onTime + '%</b></div>' +
+      '<div class="kvR"><span>早付折扣</span><b>' + (s.earlyPay
+        ? '下单起 ' + s.earlyPay.windowDays + ' 天内付清便宜 ' + Math.round(s.earlyPay.rate * 1000) / 10 + '%'
+        : '还没谈（等级越高、关系越铁，谈下的折扣越大）') + '</b></div>' +
       '<div class="kvR"><span>合作与质量</span><b>' + (s.partnerLevel === 2 ? '深度战略合作' : s.partnerLevel === 1 ? '战略合作' : '普通供货') +
         (s.partnerCat ? ' · ' + s.cat + '专供' : '') + ' · 质量分 ' + s.qualityScore + (s.strikes ? ' · 记过 ' + s.strikes + ' 次' : '') +
         (s.rectifyUntil ? ' · 整改到' + kitchenFmtDate(s.rectifyUntil) : '') + '</b></div>' +
@@ -86429,7 +87285,10 @@ function kitchenTabSupply(body, el, B, d) {
       '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;font-weight:700;color:var(--mut)">谈账期</span>' +
       P.termsOptions.filter(function (t) { return t !== s.termsDays; }).map(function (t) {
         return '<button class="actBtn blue" data-ksnego="' + s.id + ':' + t + '">' + (t === 0 ? '现款' : t + ' 天') + '</button>';
-      }).join('') + '</div>' +
+      }).join('') +
+      (s.earlyPay
+        ? '<button class="actBtn blue" data-ksearlynego="' + s.id + '">重谈早付折扣</button><button class="actBtn blue" data-ksearlyend="' + s.id + '">解早付折扣</button>'
+        : '<button class="actBtn" data-ksearlynego="' + s.id + '">谈早付折扣</button>') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">' +
       (s.outage
         ? '<button class="actBtn" data-ksemg="' + s.cat + ':0">找备选' + kitchenEsc(s.alt) + '应急（明天到，贵 ' + Math.round(P.emergencyPremium * 100) + '%）</button>' +
@@ -86571,6 +87430,9 @@ function kitchenTabSupply(body, el, B, d) {
   body.innerHTML = html;
   function qty() { var q = body.querySelector('#ksQty'); return q ? Math.max(1, Math.round(+q.value || 0)) : 300; }
   body.querySelectorAll('[data-ksnego]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksnego.split(':'); toast(kitchenNegotiateTerms(p[0], +p[1]), '✔ 账期谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlynego]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenNegotiateEarlyPay(b.dataset.ksearlynego), '✔ 早付折扣谈妥了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlyend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndEarlyPay(b.dataset.ksearlyend), '✔ 早付折扣解了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksearlypay]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPayPayableEarly(b.dataset.ksearlypay), '✔ 提前付清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPlaceOrder(b.dataset.ksorder, qty()), '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexcl]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksexcl.split(':'); toast(kitchenSignExclusive(p[0], +p[1]), '✔ 独家签好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexit]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndExclusive(b.dataset.ksexit), '✔ 独家解了'); kitchenCenterHome(el, B, d); }); });

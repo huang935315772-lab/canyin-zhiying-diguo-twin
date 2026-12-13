@@ -214,6 +214,22 @@ function _wevHash(s) {
   return Math.abs(h | 0);
 }
 function _wevRoll(s) { return _wevHash(s) / 2147483648; } /* [0,1) 确定性抽查值 */
+/* v2.53 难度消费：麻烦事来得勤不勤读 paceEventFactor()（轻松 0.7 / 标准 1 /
+ * 挑战 1.4，pace.js 未加载或读不到时恒 1，标准档零变化）。只乘两处「会不会
+ * 发生」：七类日常事的每日抽查概率（wevTriggerChance，原有 0.5 封顶照旧）
+ * 与连锁反应成事机会（_wevChainPlanFor，原有 [0.05, 0.9] 钳制照旧、重档
+ * 硬扛的必然连锁不打折也不加码）。年度大事是确定性排期（wevAnnualPlan +
+ * 补办单），不乘系数、一天不挪；保护期、并行上限、同类在场、冷却期等
+ * 硬闸门照旧，系数再高也挤不进来。系数本身钳在 [0.5, 2] 防失衡。 */
+function _wevPaceFactor() {
+  try {
+    if (typeof paceEventFactor === 'function') {
+      var f = paceEventFactor();
+      if (typeof f === 'number' && isFinite(f) && f > 0) return Math.max(0.5, Math.min(2, f));
+    }
+  } catch (e) {}
+  return 1;
+}
 function _wevDay() {
   try { if (typeof gDay === 'number' && gDay > 0) return Math.round(gDay); } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
@@ -845,7 +861,7 @@ function _wevChainPlanFor(ev) {
   var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
   var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
   var guaranteed = sev >= 3 && intensity >= 1;
-  var p = def.p + (sev - 2) * 0.15 + (intensity >= 1 ? 0.2 : (intensity <= 0.45 ? -0.3 : 0));
+  var p = (def.p + (sev - 2) * 0.15 + (intensity >= 1 ? 0.2 : (intensity <= 0.45 ? -0.3 : 0))) * _wevPaceFactor();
   p = guaranteed ? 1 : Math.max(0.05, Math.min(0.9, p));
   var roll = _wevRoll('wev-chain|' + ev.id + '|' + ev.kind + '|' + def.to);
   return {
@@ -879,7 +895,7 @@ function wevTriggerChance(kind, day) {
   day = (_wevNum(day) != null && day > 0) ? Math.round(day) : _wevDay();
   if (!def) return { kind: kind, day: day, ok: false, reason: '没有这类事', wouldTrigger: false };
   var weight = _wevWeight(kind);
-  var p = Math.min(0.5, def.baseP * weight);
+  var p = Math.min(0.5, def.baseP * weight * _wevPaceFactor());
   var roll = _wevRoll('wev|' + day + '|' + kind);
   var st = _wevRawState();
   var active = _wevActiveRaw();

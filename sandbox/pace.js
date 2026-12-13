@@ -9,8 +9,14 @@
  *  2) 日子过得快慢（慢 / 常 / 快 / 极快）：本文件只记老板选的档，
  *     paceSpeedFactor() 给出快慢（常 = 1），时钟那边读这个数走。
  *  3) 区域经理代管：老板开启后，经理每天替老板跑一趟——巡店是真巡
- *     （哪家店状态差记下来），补货、促销排期能找到现成入口就真办，
- *     找不到就如实记「这项还没人接」，不假装办了。代管费按天真扣，
+ *     （哪家店状态差记下来）；补货真办：库房里不够用四天的东西，
+ *     向对口的供应商下单补到约七天的量（走供应链那边的下单口，
+ *     货款按账期挂账、到货真进库房），一天下的单合计不超过
+ *     ¥20,000，账上现金不够付这笔货款就不下单并明说，已经在路上
+ *     的不重复下；促销排期真办：约每 14 天排一场（走品牌营销那边
+ *     的排期口，预算当场真扣），一场预算不超过 ¥20,000，已有促销
+ *     在办、风波正盛、推广正停着或现金不够时不硬排并明说。两边的
+ *     入口若没接上，如实记「这项还没人接」，不假装办了。代管费按天真扣，
  *     现金不够自动停并明说；老板关掉立即停。每天做了什么、花了多少，
  *     都记在托管日志里。
  * 状态挂 GAME.state.pace，玩家第一次动手才落键；只读与渲染不落键、
@@ -44,6 +50,13 @@ var PACE_SCOPES = [
   { id: 'promo',   label: '促销排期' }
 ];
 var PACE_LOG_CAP = 60;
+/* ---- 代管真办的规矩：补货补到约七天的量、单日封顶；促销约每 14 天
+ * 一场、单场预算封顶。经理只在这两条线里面花钱，超了就明说不办。 ---- */
+var PACE_RESTOCK_LOW_DAYS = 4;    // 不够用四天算快见底，要补
+var PACE_RESTOCK_TARGET_DAYS = 7; // 一次补到约七天的量
+var PACE_RESTOCK_DAY_CAP = 20000; // 一天补货下的单合计不超过这个数
+var PACE_PROMO_EVERY_DAYS = 14;   // 约每 14 天排一场促销
+var PACE_PROMO_BUDGET_CAP = 20000; // 一场促销预算不超过这个数
 
 function _paceState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -119,6 +132,7 @@ function _paceHeal(p) {
   if (!d.scopes || typeof d.scopes !== 'object' || Array.isArray(d.scopes)) d.scopes = _paceDefaultScopes();
   for (var i = 0; i < PACE_SCOPES.length; i++) d.scopes[PACE_SCOPES[i].id] = !!d.scopes[PACE_SCOPES[i].id];
   if (_paceNum(d.sinceDay) == null) d.sinceDay = null;
+  if (_paceNum(d.lastPromoDay) == null) d.lastPromoDay = null; /* 上回代管排促销的日子，老档没有就当没排过 */
   if (typeof d.stoppedReason !== 'string') d.stoppedReason = '';
   if (!Array.isArray(p.log)) p.log = [];
   p.log = p.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
@@ -268,48 +282,236 @@ function paceStopDelegate() {
   _paceBump();
   return { ok: true, text: '代管关了，往后不再扣服务费。' };
 }
-/* 找现成入口：找到就真办，找不到返回 null（调用方如实记「还没人接」）。 */
-function _paceTryEntry(paths) {
+/* ---- 代管真办：补货走供应链的下单口、促销走品牌营销的排期口，
+ * 都是只读调用别人家的入口，本文件不另造一套账。入口没接上时
+ * 如实记「这项还没人接」。每项返回 { text, cost }：cost 是这项
+ * 今天定下来的钱（补货是货款，账期到了才从现金里付；促销预算
+ * 当场付清），并进当天托管日志的「花了多少」。 ---- */
+function _paceMut(path) {
   try {
-    for (var i = 0; i < paths.length; i++) {
-      var parts = paths[i].split('.'), obj = (typeof GAME !== 'undefined') ? GAME : null;
-      for (var j = 0; j < parts.length && obj; j++) obj = obj[parts[j]];
-      if (typeof obj === 'function') return obj();
+    var parts = path.split('.'), obj = (typeof GAME !== 'undefined') ? GAME : null;
+    for (var i = 0; i < parts.length && obj; i++) obj = obj[parts[i]];
+    return (typeof obj === 'function') ? obj : null;
+  } catch (e) { return null; }
+}
+function _paceParseQty(v) {
+  if (typeof v === 'number' && isFinite(v)) return v;
+  var m = String(v == null ? '' : v).match(/[\d,]+(?:\.\d+)?/);
+  return m ? +m[0].replace(/,/g, '') : null;
+}
+function _paceQtyUnit(v) {
+  var m = String(v == null ? '' : v).replace(/^[\d,]+(?:\.\d+)?/, '').trim();
+  return m || '';
+}
+/* 库房现况：行是 [名字, 现有量, 一天用多少, 还够几天, 状态]，
+ * 也认对象行（qty / daily / min）。只读，不改库房。 */
+function _paceInvRows() {
+  var st = _paceState();
+  var items = (st && st.inventory && Array.isArray(st.inventory.items)) ? st.inventory.items : null;
+  if (!items) return null;
+  var rows = [];
+  items.forEach(function (it) {
+    if (Array.isArray(it) && it[0]) {
+      var qty = _paceParseQty(it[1]), daily = _paceParseQty(it[2]);
+      var days = _paceNum(it[3]);
+      if (days == null && qty != null && daily > 0) days = qty / daily;
+      rows.push({ name: String(it[0]), qty: qty, daily: daily, days: days,
+        unit: _paceQtyUnit(it[1]), status: String(it[4] || '') });
+    } else if (it && typeof it === 'object' && (it.name || it.inv)) {
+      var q2 = _paceNum(it.qty) != null ? it.qty : _paceNum(it.stock);
+      var d2 = _paceNum(it.daily);
+      var min2 = _paceNum(it.min) != null ? it.min : _paceNum(it.safeStock);
+      rows.push({ name: String(it.name || it.inv), qty: q2, daily: d2, min: min2,
+        days: (q2 != null && d2 > 0) ? q2 / d2 : null, unit: String(it.unit || ''), status: '' });
     }
-  } catch (e) { return { error: true }; }
+  });
+  return rows;
+}
+function _paceIsLow(row) {
+  if (row.days != null) return row.days < PACE_RESTOCK_LOW_DAYS;
+  if (row.qty != null && row.min != null) return row.qty < row.min;
+  return row.status === '告急' || row.status === '偏低';
+}
+/* 对口的供应商名册：读供应链那边的现成名册；那边还没开过张时
+ * 请它把名册摆出来（它自己的懒种子），本文件不另抄一份名单。 */
+function _paceSuppliers() {
+  var st = _paceState();
+  var list = (st && st.kitchen && Array.isArray(st.kitchen.suppliers)) ? st.kitchen.suppliers : null;
+  if ((!list || !list.length) && typeof kitchenState === 'function') {
+    try { var ks = kitchenState(); if (ks && Array.isArray(ks.suppliers)) list = ks.suppliers; } catch (e) {}
+  }
+  return list || [];
+}
+function _paceInTransit(inv) {
+  var st = _paceState();
+  var ds = (st && st.kitchen && st.kitchen.supply && Array.isArray(st.kitchen.supply.deliveries))
+    ? st.kitchen.supply.deliveries : [];
+  return ds.some(function (d) { return d && d.inv === inv && d.state === '在途'; });
+}
+/* 下单前先问清到手价，好算现金够不够、超没超单日封顶；
+ * 问不到价就不下单，不蒙着花钱。 */
+function _paceUnitPrice(sup) {
+  try {
+    if (typeof kitchenSupplyUnitPrice === 'function') {
+      var p = kitchenSupplyUnitPrice(sup);
+      if (p > 0) return p;
+    }
+  } catch (e) {}
+  try {
+    if (typeof dishInvUnitPrice === 'function') {
+      var p2 = dishInvUnitPrice(sup.inv, _paceDay());
+      if (p2 > 0) return p2;
+    }
+  } catch (e) {}
   return null;
 }
 function _paceDoRestock() {
-  var done = _paceTryEntry(['mut.inventory.restock', 'mut.supply.restock', 'mut.supply.handleRestockAlerts']);
-  if (done && !done.error) return '补货提醒处理过了。';
-  var st = _paceState(), items = (st && st.inventory && Array.isArray(st.inventory.items)) ? st.inventory.items : null;
-  if (items && items.length) {
-    var low = items.filter(function (it) {
-      if (!it || typeof it !== 'object') return false;
-      var qty = _paceNum(it.qty) != null ? it.qty : _paceNum(it.stock);
-      var min = _paceNum(it.min) != null ? it.min : _paceNum(it.safeStock);
-      return qty != null && min != null && qty < min;
-    });
-    if (low.length) return '库房里有 ' + low.length + ' 样东西快见底，补货这项还没人接，等老板拿主意。';
-    return '库房看过了，眼下没有快见底的东西。';
+  var rows = _paceInvRows();
+  var low = rows ? rows.filter(_paceIsLow) : [];
+  var placeOrder = _paceMut('mut.kitchen.placeOrder');
+  if (!placeOrder) {
+    if (low.length) return { text: '库房里有 ' + low.length + ' 样东西快见底，补货这项还没人接，等老板拿主意。', cost: 0 };
+    if (rows && rows.length) return { text: '库房看过了，眼下没有快见底的东西。', cost: 0 };
+    return { text: '补货提醒这项还没人接，经理没敢乱下单。', cost: 0 };
   }
-  return '补货提醒这项还没人接，经理没敢乱下单。';
+  if (!rows || !rows.length) return { text: '库房里眼下没记着东西，经理没敢乱下单。', cost: 0 };
+  if (!low.length) return { text: '库房看过了，眼下没有快见底的东西，不用补。', cost: 0 };
+  low.sort(function (a, b) { return (a.days == null ? 99 : a.days) - (b.days == null ? 99 : b.days); });
+  var suppliers = _paceSuppliers();
+  var notes = [], spent = 0, committed = 0;
+  for (var i = 0; i < low.length; i++) {
+    var row = low[i];
+    var sup = null;
+    for (var j = 0; j < suppliers.length; j++) {
+      if (suppliers[j] && suppliers[j].inv === row.name) { sup = suppliers[j]; break; }
+    }
+    if (!sup) {
+      notes.push(row.name + '快见底，可眼下没有对口的供应商，经理没敢乱下单，等老板拿主意。');
+      continue;
+    }
+    if (_paceInTransit(row.name)) {
+      notes.push(row.name + '已经在路上了，这回不重复下单。');
+      continue;
+    }
+    var target = row.daily > 0 ? row.daily * PACE_RESTOCK_TARGET_DAYS
+      : (row.min != null ? row.min * 3 : null);
+    var need = (target != null && row.qty != null) ? Math.ceil(target - row.qty) : null;
+    if (!(need > 0)) {
+      notes.push(row.name + '快见底，可一天用多少没记清，经理没敢乱下单。');
+      continue;
+    }
+    var unit = _paceUnitPrice(sup);
+    if (!(unit > 0)) {
+      notes.push(row.name + '快见底，可今天问不到价，经理没敢乱下单。');
+      continue;
+    }
+    var qty = need, amount = Math.round(unit * qty);
+    var room = PACE_RESTOCK_DAY_CAP - spent;
+    if (amount > room) {
+      qty = Math.floor(room / unit);
+      amount = Math.round(unit * qty);
+      if (!(qty > 0) || (row.daily > 0 && qty < row.daily)) {
+        notes.push(row.name + '也快见底，可今天补货已经下到 ' + _paceMoney(PACE_RESTOCK_DAY_CAP) +
+          ' 的上限了，剩下的明天再补。');
+        continue;
+      }
+    }
+    var cash = _paceCash();
+    if (cash == null || cash - committed < amount) {
+      notes.push(row.name + '快见底，补 ' + qty + (row.unit || '') + ' 要 ' + _paceMoney(amount) +
+        '，账上现金不够付这笔货款，今天先不下单，等现金宽裕了再补。');
+      continue;
+    }
+    var r = null;
+    try { r = placeOrder(sup.id, qty); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.order) {
+      notes.push(row.name + '的单没下成：' + ((r && r.reason) ? r.reason : '供应商那边没接') + '。');
+      continue;
+    }
+    var o = r.order;
+    spent += o.amount || amount;
+    committed += o.amount || amount;
+    notes.push('向' + (o.supName || sup.name) + '订了 ' + o.qty + (row.unit || '') + row.name +
+      '，货款 ' + _paceMoney(o.amount) +
+      (o.termsDays > 0 ? '，' + o.termsDays + ' 天账期，到期从账上付' : '，现款已付') +
+      '，第 ' + o.arriveDay + ' 天到货进库房。');
+  }
+  return { text: notes.join(''), cost: spent };
 }
 function _paceDoPatrol() {
   var st = _paceState();
   var list = (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list.filter(function (s) { return s && typeof s === 'object'; }) : [];
-  if (!list.length) return '巡店这项还没人接——眼下还没有开着的店可巡。';
+  if (!list.length) return { text: '巡店这项还没人接——眼下还没有开着的店可巡。', cost: 0 };
   var weak = list.filter(function (s) { var h = _paceNum(s.health); return h != null && h < 60; });
   if (weak.length) {
     var names = weak.slice(0, 3).map(function (s) { return s.name || '一家店'; }).join('、');
-    return '巡了 ' + list.length + ' 家店，' + names + (weak.length > 3 ? ' 等 ' + weak.length + ' 家' : '') + '状态不太好，记下来等老板看。';
+    return { text: '巡了 ' + list.length + ' 家店，' + names + (weak.length > 3 ? ' 等 ' + weak.length + ' 家' : '') + '状态不太好，记下来等老板看。', cost: 0 };
   }
-  return '巡了 ' + list.length + ' 家店，都还稳当。';
+  return { text: '巡了 ' + list.length + ' 家店，都还稳当。', cost: 0 };
 }
-function _paceDoPromo() {
-  var done = _paceTryEntry(['mut.promo.schedule', 'mut.marketing.schedulePromo', 'mut.brand.schedulePromo']);
-  if (done && !done.error) return '促销排期排好了。';
-  return '促销排期这项还没人接，经理没敢自己定。';
+/* 眼下有没有已经排上、还没办完的促销（只读品牌营销那边的排期）。 */
+function _paceRunningPromo(day) {
+  var st = _paceState();
+  var promos = (st && st.abtest && st.abtest.brand && Array.isArray(st.abtest.brand.promos))
+    ? st.abtest.brand.promos : [];
+  for (var i = 0; i < promos.length; i++) {
+    var x = promos[i];
+    if (x && x.status === '进行中' && (x.endDay == null || x.endDay >= day)) return x;
+  }
+  return null;
+}
+function _pacePromoPaused() {
+  var st = _paceState();
+  return !!(st && st.abtest && st.abtest.brand && st.abtest.brand.pausedAll);
+}
+/* 风波正盛时不排促销：有进行中且已传开的风波就避开（只读现况）。 */
+function _paceStormOn() {
+  var st = _paceState();
+  var active = (st && st.crisis && Array.isArray(st.crisis.active)) ? st.crisis.active : [];
+  return active.some(function (c) { return c && c.state === '进行中' && (c.level || 0) >= 2; });
+}
+function _paceDoPromo(p, day) {
+  var book = _paceMut('mut.brand.bookPromo');
+  var preview = _paceMut('mut.brand.promoPreview');
+  if (!book || !preview) return { text: '促销排期这项还没人接，经理没敢自己定。', cost: 0 };
+  var running = _paceRunningPromo(day);
+  if (running) {
+    return { text: '「' + (running.name || '促销') + '」已经排上了，这回不叠着办，等这一场办完再排下一场。', cost: 0 };
+  }
+  if (_pacePromoPaused()) return { text: '推广正停着，促销这回不排，等风波过去再说。', cost: 0 };
+  if (_paceStormOn()) return { text: '眼下风波正盛，促销先不排，免得客人看着别扭，等平息了再办。', cost: 0 };
+  var last = p && p.delegate ? p.delegate.lastPromoDay : null;
+  if (last != null && day - last < PACE_PROMO_EVERY_DAYS) {
+    return { text: '促销上一场是第 ' + last + ' 天排的，还没到排下一场的时候（约每 ' +
+      PACE_PROMO_EVERY_DAYS + ' 天一场）。', cost: 0 };
+  }
+  /* 先省着办、预算封顶内挑一场：七天的不行就三天，现金不够也不硬排。 */
+  var tries = [
+    { kind: 'setMeal', days: 7 }, { kind: 'memberDay', days: 7 },
+    { kind: 'setMeal', days: 3 }, { kind: 'memberDay', days: 3 }
+  ];
+  var firstReason = '', overCap = false;
+  for (var i = 0; i < tries.length; i++) {
+    var opts = { days: tries[i].days, startOffset: 1, tier: 'lean' };
+    var pre = null;
+    try { pre = preview(tries[i].kind, opts); } catch (e) { pre = null; }
+    if (!pre) continue;
+    if (!pre.ok) { if (!firstReason) firstReason = pre.reason || ''; continue; }
+    if (pre.cost > PACE_PROMO_BUDGET_CAP) { overCap = true; continue; }
+    var r = null;
+    try { r = book(tries[i].kind, opts); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.promo) {
+      return { text: '促销这回没排成：' + ((r && r.reason) ? r.reason : '品牌那边没接') + '，经理没敢硬排。', cost: 0 };
+    }
+    if (p && p.delegate) p.delegate.lastPromoDay = day;
+    return { text: '排上了「' + r.promo.name + '」：第 ' + r.promo.startDay + ' 天开始办 ' +
+      r.promo.days + ' 天，预算 ' + _paceMoney(r.cost) + ' 已付清。', cost: r.cost || 0 };
+  }
+  if (overCap && !firstReason) {
+    return { text: '促销这回没排：省着办一场也要超过 ' + _paceMoney(PACE_PROMO_BUDGET_CAP) +
+      ' 的预算上限，经理没敢超着花。', cost: 0 };
+  }
+  return { text: '促销这回没排：' + (firstReason || '眼下条件不合适') + '经理没敢硬排。', cost: 0 };
 }
 var _PACE_SCOPE_DO = { restock: _paceDoRestock, patrol: _paceDoPatrol, promo: _paceDoPromo };
 
@@ -344,13 +546,16 @@ function paceV252Tick(day) {
       break;
     }
     charged += PACE_DELEGATE_FEE;
-    var notes = [];
+    var notes = [], dayCost = PACE_DELEGATE_FEE;
     for (var i = 0; i < PACE_SCOPES.length; i++) {
       var sc = PACE_SCOPES[i];
-      if (p.delegate.scopes[sc.id]) notes.push(_PACE_SCOPE_DO[sc.id]());
+      if (!p.delegate.scopes[sc.id]) continue;
+      var done = _PACE_SCOPE_DO[sc.id](p, d);
+      notes.push(done.text);
+      dayCost += done.cost || 0;
     }
     _paceLog(p, d, '区域经理代管一天（服务费 ' + _paceMoney(PACE_DELEGATE_FEE) + '）：' +
-      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), PACE_DELEGATE_FEE);
+      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), dayCost);
     p.lastTickDay = d;
   }
   if (target > p.lastTickDay) p.lastTickDay = target;
@@ -405,6 +610,9 @@ function paceHTML() {
       _paceEsc(sc.label) + (on ? '（管）' : '（不管）') + '</button> ';
   });
   h += '</p>';
+  h += '<p>经理花钱有规矩：补货一天下的单合计不超过 ' + _paceMoney(PACE_RESTOCK_DAY_CAP) +
+    '，现金不够就不下单；促销约每 ' + PACE_PROMO_EVERY_DAYS + ' 天排一场，一场预算不超过 ' +
+    _paceMoney(PACE_PROMO_BUDGET_CAP) + '，已有促销在办或风波正盛时不硬排。办了什么、花了多少，都记在下面的日志里。</p>';
 
   var log = (p && Array.isArray(p.log)) ? p.log : [];
   h += '<h4>托管日志</h4>';
@@ -461,8 +669,15 @@ try {
  *    全局函数（paceSelectDifficulty / paceConfirmRestart / paceSetSpeed /
  *    paceStartDelegate / paceStopDelegate / paceSetDelegateScope），
  *    宿主在调用后重渲染本卡片，失败时把返回的 reason 显示给老板。
- * 7) 代管真办的入口：补货找 GAME.mut.inventory.restock /
- *    GAME.mut.supply.restock / .handleRestockAlerts，促销排期找
- *    GAME.mut.promo.schedule / GAME.mut.marketing.schedulePromo /
- *    GAME.mut.brand.schedulePromo；巡店是本文件真巡（读门店状态）。
- *    入口没接上时日志如实记「这项还没人接」，接上后自动真办。 */
+ * 7) 代管真办的入口（v2.53 起真办）：补货读 GAME.state.inventory.items
+ *    找不够用四天的东西，向对口供应商走 GAME.mut.kitchen.placeOrder
+ *    下单补到约七天的量（单价先问 kitchenSupplyUnitPrice 算现金与
+ *    单日 ¥20,000 封顶，现金不够不下单、在途不重复下，货款按账期
+ *    挂账、到货由供应链那边真进库房）；促销排期走
+ *    GAME.mut.brand.promoPreview 先算预算、GAME.mut.brand.bookPromo
+ *    真排（约每 14 天一场、省着办、单场预算封顶 ¥20,000，已有促销
+ *    在办 / 推广暂停 / 风波正盛 / 现金不够不硬排，上回排期日记在
+ *    delegate.lastPromoDay，老档没有当没排过）；巡店是本文件真巡
+ *    （读门店状态）。入口没接上时日志如实记「这项还没人接」。
+ *    加载顺序无新要求：两边入口都是运行时守卫读取，pace.js 在
+ *    store.js 之后即可。 */

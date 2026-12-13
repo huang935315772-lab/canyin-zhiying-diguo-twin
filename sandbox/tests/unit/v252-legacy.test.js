@@ -262,21 +262,23 @@ test('回看点开一条事在同一容器里，能回到那天、能挑日子',
   expect(html).toContain('data-replay-open="daylist"');
 });
 
-test('未开通桩评估有据：早付折扣/收单签约明确拒绝零副作用，代付已真落地', () => {
+test('未开通桩评估有据：早付折扣/收单签约 v2.53 已开放真落地，代付已真落地', () => {
   const g = createGameWithNewMods();
   const cash0 = ev(g, 'GAME.state.money.cash');
   ev(g, 'bankStateData()'); // 先懒种子，之后比对才干净
   const before = ev(g, `JSON.stringify({ a: bankStateData().accounts, l: bankStateData().ledger.length,
     loans: bankStateData().bankLoans.length })`);
   const early = J(g, 'bankPaySupplierEarly()');
-  const acquire = J(g, 'bankSignAcquire()');
+  // v2.53 已开放：没选应付被真校验拒绝（非未开通话术），零副作用
   expect(early.ok).toBe(false);
-  expect(early.reason).toContain('还没对公司开放');
-  expect(acquire.ok).toBe(false);
-  expect(acquire.reason).toContain('还没对公司开放');
+  expect(early.reason).not.toContain('还没对公司开放');
   expect(ev(g, 'GAME.state.money.cash')).toBe(cash0);
   expect(ev(g, `JSON.stringify({ a: bankStateData().accounts, l: bankStateData().ledger.length,
     loans: bankStateData().bankLoans.length })`)).toBe(before);
+  // 收单签约已开放：签约本身不动现金（手续费往后按日扣）
+  const acquire = J(g, 'bankSignAcquire()');
+  expect(acquire.reason || '').not.toContain('还没对公司开放');
+  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0);
   // 供应链代付不是桩：转发真实现，缺供应商名被真校验拒绝（非未开通话术）
   const ask = J(g, "bankAskBankPay({ amount: 100000, deferDays: 90 })");
   expect(ask.ok).toBe(false);
@@ -284,8 +286,8 @@ test('未开通桩评估有据：早付折扣/收单签约明确拒绝零副作�
   expect(ev(g, 'GAME.state.money.cash')).toBe(cash0);
   // 评估结论与还差什么已写进代码注释（csr.js 接线说明 5）
   const csrSrc = fs.readFileSync(path.join(SB, 'csr.js'), 'utf8');
-  expect(csrSrc).toContain('早付折扣 bankPaySupplierEarly：暂不开放');
-  expect(csrSrc).toContain('收单签约 bankSignAcquire：暂不开放');
+  expect(csrSrc).toContain('早付折扣 bankPaySupplierEarly：v2.53 已开放');
+  expect(csrSrc).toContain('收单签约 bankSignAcquire：v2.53 已开放');
   expect(csrSrc).toContain('不硬开假功能');
 });
 

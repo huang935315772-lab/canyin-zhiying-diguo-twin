@@ -126,6 +126,25 @@ var BANK_PARAMS = {
   eventsCap: 100,              // 信用事件流水上限（§2.1）
   ledgerCap: 300,              // 银行流水上限（一期参数化）
   marketSeedBase: 20261204,    // 行情种子基数（§6.6：与 SIM 同源的确定性口径，一期以固定种子+天数现算）
+
+  /* v2.53 门店收单（数值全集中于此）：签约后各店每日营收按收款方式拆分，
+   * 现金不收费，扫码 / 刷卡按签约行费率按日扣手续费。占比为全公司统一
+   * 口径（现金 15% / 扫码 60% / 刷卡 25%）；费率按各行定位定：零售与
+   * 本地行扫码便宜，大行居中。没签约不扣一分钱，开局零变化。 */
+  acquire: {
+    mix: { cash: 0.15, scan: 0.60, card: 0.25 },
+    rates: { // {scan: 扫码费率, card: 刷卡费率}（小数）
+      icbc:  { scan: 0.0030, card: 0.0050 }, ccb:   { scan: 0.0030, card: 0.0050 },
+      boc:   { scan: 0.0032, card: 0.0052 }, abc:   { scan: 0.0028, card: 0.0048 },
+      cmb:   { scan: 0.0025, card: 0.0045 }, bcom:  { scan: 0.0030, card: 0.0050 },
+      cib:   { scan: 0.0028, card: 0.0048 }, spdb:  { scan: 0.0029, card: 0.0049 },
+      citic: { scan: 0.0031, card: 0.0051 }, cmbc:  { scan: 0.0027, card: 0.0047 },
+      pab:   { scan: 0.0026, card: 0.0046 }, ceb:   { scan: 0.0029, card: 0.0049 },
+      psbc:  { scan: 0.0024, card: 0.0044 }, gzcb:  { scan: 0.0025, card: 0.0045 },
+      gzrcb: { scan: 0.0023, card: 0.0043 },
+    },
+    historyCap: 90,            // 收单日结留痕上限（天）
+  },
 };
 
 /* ================= 小工具（确定性、守卫） ================= */
@@ -171,6 +190,7 @@ function bankSeedState() {
     applications: [],          // 贷款申请（一期补充字段）：{id,bankId,kind,amount,rateType,termDays,collateralValue,rate,spread,applyDay,approveDay,status}
     payrollBankId: null,
     acquireBankId: null,
+    acquire: null,             // v2.53 收单签约：签约后才建（见 bankSignAcquire），没签恒 null、不扣费
     rel: {},
     ledger: [],                // 银行流水：{day,kind,text,amount?}（计息/结息/到期/重定价/逾期，只追加）
     demand: { lastDay: day, lastSettleDay: day, accrued: 0 }, // 活期计息进度（§4.1 按日计息、30 天结息）
@@ -207,6 +227,20 @@ function bankStateData() {
   if (!st.accounts.length) st.accounts.push({ id: 'acct-basic-' + st.mainBankId, bankId: st.mainBankId, type: 'basic', openDay: day });
   if (!st.rel[st.mainBankId]) st.rel[st.mainBankId] = { sinceDay: day, volume: 0, deals: 0 };
   if (typeof st._lastDailyDay !== 'number') st._lastDailyDay = day - 1;
+  /* v2.53 收单旧档懒补齐：只有真签过（acquireBankId 在）才补结算账，
+   * 结算基线对齐到今天不回放历史；没签过保持 null，零变化、防串档。 */
+  if (st.acquire && (typeof st.acquire !== 'object' || !bankById(st.acquire.bankId))) st.acquire = null;
+  if (!st.acquire && st.acquireBankId && bankById(st.acquireBankId)) {
+    st.acquire = { bankId: st.acquireBankId, sinceDay: day, lastSettleDay: day, feeDue: 0, totalFee: 0, totalVolume: 0, history: [] };
+  }
+  if (st.acquire) {
+    st.acquireBankId = st.acquire.bankId;
+    if (typeof st.acquire.lastSettleDay !== 'number') st.acquire.lastSettleDay = day;
+    if (typeof st.acquire.feeDue !== 'number') st.acquire.feeDue = 0;
+    if (typeof st.acquire.totalFee !== 'number') st.acquire.totalFee = 0;
+    if (typeof st.acquire.totalVolume !== 'number') st.acquire.totalVolume = 0;
+    if (!Array.isArray(st.acquire.history)) st.acquire.history = [];
+  } else st.acquireBankId = null;
   if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
   if (typeof _bankV249Heal === 'function') _bankV249Heal(st);
   return st;
@@ -1156,10 +1190,37 @@ function bankRepayLoan(loanId, amount) {
   _bankEmit('repayBankLoan');
   return { ok: true, paid: amount, fee: fee, closed: closed };
 }
-/* 后期接口守卫：早付折扣、收单签约仍未开通，调用时明确返回未开通、
- * 不产生任何资金动作；供应链代付已由 bankSupplierPayFinance 落地，
- * 工资代发签约 v2.51 落地（见下）。 */
-function bankPaySupplierEarly() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 早付折扣（v2.53 落地）：经银行把一笔还没到期的供应商货款提前付清，
+ * 用的是公司自己的现金（不是借款）：折扣按与供应商谈下的条款算（供应
+ * 链那边谈，见 kitchenNegotiateEarlyPay），现金只出折后额、应付整笔
+ * 销账。须先在付款行有户。与供应商付款融资分清：那是银行先垫钱、
+ * 公司欠银行一笔贷款；这里付完不欠银行任何钱，绝不双扣。
+ * opts: { payableId, bankId }（bankId 缺省基本户行）。 */
+function bankPaySupplierEarly(opts) {
+  opts = (opts && typeof opts === 'object') ? opts : { payableId: opts };
+  var st = bankStateData();
+  var bankId = opts.bankId || st.mainBankId;
+  var prof = bankById(bankId);
+  if (!prof) return { ok: false, reason: '没有这家银行' };
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再经这家行付款' };
+  if (!opts.payableId) return { ok: false, reason: '先选一笔还没付的货款，银行才知道把钱付给哪家供应商' };
+  var payFn = null;
+  try {
+    if (typeof kitchenPayPayableEarly === 'function') payFn = kitchenPayPayableEarly;
+    else if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.payPayableEarly === 'function')
+      payFn = function (id, o) { return GAME.mut.kitchen.payPayableEarly(id, o); };
+  } catch (e) {}
+  if (!payFn) return { ok: false, reason: '供应链那边的应付账还没接上，先到供应链中心付这笔货款' };
+  var res = payFn(opts.payableId, { viaBankName: prof.name });
+  if (!res || !res.ok) return res || { ok: false, reason: '这笔货款没付成' };
+  var rel = _bankRel(st, bankId); rel.volume += res.paid; rel.deals++;
+  _bankLedger(st, '早付货款', '经' + prof.name + '提前付清' + res.supName + '货款 ' + _bankMoney(res.paid) +
+    (res.discount ? '，早付折扣省 ' + _bankMoney(res.discount) : '') + '，用的是公司自己的钱，不欠银行', res.paid);
+  _bankEmit('paySupplierEarly');
+  res.bankId = bankId; res.bankName = prof.name;
+  return res;
+}
 function bankAskBankPay(opts) { return (typeof bankSupplierPayFinance === 'function') ? bankSupplierPayFinance(opts || {}) : { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
 /* 工资代发签约（v2.51 补入口）：工资改由签约行逐月代发到员工卡上。
  * 须先在这家行有户（基本户或一般户）；签约本身不收费、不动现金，
@@ -1179,7 +1240,113 @@ function bankSignPayroll(bankId) {
   _bankEmit('signPayroll');
   return { ok: true, payrollBankId: bankId };
 }
-function bankSignAcquire() { return { ok: false, reason: '这项业务这家银行还没对公司开放' }; }
+/* 门店收单签约（v2.53 落地）：各店收款改走签约行结算。须先在这家行
+ * 有户（仿工资代发）；签约本身不收费，往后按日扣手续费：各店当日
+ * 营收按现金 15% / 扫码 60% / 刷卡 25% 拆分，现金不收费，扫码与
+ * 刷卡按这家行的费率（BANK_PARAMS.acquire.rates）算。换行改签旧约
+ * 作废、从新行费率起算；没签约不扣一分钱。 */
+function bankAcquireRate(bankId) {
+  return BANK_PARAMS.acquire.rates[bankId] || null;
+}
+function bankSignAcquire(bankId) {
+  var st = bankStateData();
+  bankId = bankId || st.mainBankId;
+  var prof = bankById(bankId); if (!prof) return { ok: false, reason: '没有这家银行' };
+  var rate = bankAcquireRate(bankId);
+  if (!rate) return { ok: false, reason: prof.name + '还没给公司报收单费率' };
+  if (st.acquire && st.acquire.bankId === bankId) {
+    return { ok: true, reason: '门店收单已经签在' + prof.name, acquireBankId: bankId, rate: rate };
+  }
+  var hasAcct = st.accounts.some(function (a) { return a.bankId === bankId; });
+  if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再签收单' };
+  var old = st.acquire ? bankById(st.acquire.bankId) : null;
+  var day = _bankDay();
+  st.acquire = { bankId: bankId, sinceDay: day, lastSettleDay: day,
+    feeDue: st.acquire ? (st.acquire.feeDue || 0) : 0,
+    totalFee: st.acquire ? (st.acquire.totalFee || 0) : 0,
+    totalVolume: st.acquire ? (st.acquire.totalVolume || 0) : 0,
+    history: st.acquire ? (st.acquire.history || []) : [] };
+  st.acquireBankId = bankId;
+  _bankRel(st, bankId);
+  _bankLedger(st, '收单签约', (old ? '门店收单由' + old.name + '改签到' + prof.name + '，旧约作废' :
+    '与' + prof.name + '签下门店收单，往后各店扫码刷卡的钱经这家行结算') +
+    '：扫码费率 ' + _bankPct(rate.scan) + '、刷卡费率 ' + _bankPct(rate.card) + '，手续费按日扣');
+  _bankEmit('signAcquire');
+  return { ok: true, acquireBankId: bankId, rate: rate };
+}
+/* 各店当日营收合计（真实读数：门店今日营收之和，读不到为 0 不编数） */
+function _bankStoreRevenueToday() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeRevenueTotal === 'function') {
+      var t = +GAME.sel.storeRevenueTotal();
+      if (t > 0) return Math.round(t);
+    }
+  } catch (e) {}
+  try {
+    var list = (GAME.state.stores && GAME.state.stores.list) || [];
+    return Math.round(list.reduce(function (n, s) { return n + Math.max(0, (s && s.revenue) || 0); }, 0));
+  } catch (e) { return 0; }
+}
+/* 收单按日结算：只在签约后的日子扣；营收按结算当日各店今日营收算
+ * （快进补跑的每一天都按当日读数结算）。现金不够扣时手续费先记欠着，
+ * 往后日子连同新手续费一起扣，不丢账也不重复扣。 */
+function bankAcquireSettle(day) {
+  var st = bankStateData();
+  var acq = st.acquire;
+  if (!acq) return { ok: true, skipped: true, fee: 0 };
+  day = (typeof day === 'number') ? day : _bankDay();
+  if (day <= acq.lastSettleDay) return { ok: true, skipped: true, fee: 0 };
+  var rate = bankAcquireRate(acq.bankId);
+  var prof = bankById(acq.bankId);
+  var revenue = _bankStoreRevenueToday();
+  var mix = BANK_PARAMS.acquire.mix;
+  var scanAmt = Math.round(revenue * mix.scan);
+  var cardAmt = Math.round(revenue * mix.card);
+  var fee = rate ? Math.round(scanAmt * rate.scan + cardAmt * rate.card) : 0;
+  acq.lastSettleDay = day;
+  acq.totalVolume += scanAmt + cardAmt;
+  var due = (acq.feeDue || 0) + fee;
+  var paidFee = 0;
+  if (due > 0) {
+    var ok = false;
+    try { ok = GAME.mut.money.spend(due, '门店收单手续费 · ' + (prof ? prof.name : '')); } catch (e) { ok = false; }
+    if (ok) { paidFee = due; acq.feeDue = 0; acq.totalFee += due; }
+    else acq.feeDue = due;
+  }
+  acq.history.push({ day: day, bankId: acq.bankId, revenue: revenue,
+    cashAmt: Math.round(revenue * mix.cash), scanAmt: scanAmt, cardAmt: cardAmt,
+    fee: fee, paidFee: paidFee, feeDue: acq.feeDue });
+  if (acq.history.length > BANK_PARAMS.acquire.historyCap)
+    acq.history.splice(0, acq.history.length - BANK_PARAMS.acquire.historyCap);
+  if (fee > 0) {
+    var rel = _bankRel(st, acq.bankId); rel.volume += scanAmt + cardAmt;
+    _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算：各店营收 ' + _bankMoney(revenue) +
+      '（扫码 ' + _bankMoney(scanAmt) + '、刷卡 ' + _bankMoney(cardAmt) + '、现金不收费），手续费 ' + _bankMoney(fee) +
+      (paidFee >= due ? '已扣' : '账上现金不够，先记欠着，往后一起扣'), fee);
+  }
+  return { ok: true, day: day, revenue: revenue, scanAmt: scanAmt, cardAmt: cardAmt, fee: fee, paidFee: paidFee, feeDue: acq.feeDue };
+}
+function bankAcquireView() {
+  var st = bankStateData();
+  var acq = st.acquire;
+  return {
+    signed: !!acq,
+    bankId: acq ? acq.bankId : null,
+    bankName: acq ? (bankById(acq.bankId) || {}).name : null,
+    sinceDay: acq ? acq.sinceDay : null,
+    rate: acq ? bankAcquireRate(acq.bankId) : null,
+    mix: BANK_PARAMS.acquire.mix,
+    feeDue: acq ? (acq.feeDue || 0) : 0,
+    totalFee: acq ? (acq.totalFee || 0) : 0,
+    totalVolume: acq ? (acq.totalVolume || 0) : 0,
+    last: acq && acq.history.length ? acq.history[acq.history.length - 1] : null,
+    rates: BANK_PARAMS.banks.map(function (p) {
+      var r = bankAcquireRate(p.id);
+      return { bankId: p.id, bankName: p.name, scan: r ? r.scan : null, card: r ? r.card : null,
+        hasAccount: st.accounts.some(function (a) { return a.bankId === p.id; }) };
+    }),
+  };
+}
 
 /* ================= 日推进（自订阅 GAME.on('time')，按 day 去重） =================
  * 稿中「SIM 日界五步」翻译为本订阅（口径差异见 BANK-SPLICE.md）：
@@ -1200,6 +1367,8 @@ function _bankProcessDay(day) {
   /* 债券付息到期、借款约定定期复核（v2.33 银团与债券） */
   if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
+  /* 门店收单按日结算（v2.53：没签约直接跳过，不扣费） */
+  bankAcquireSettle(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
     if (dep.status === 'active' && day >= (dep.maturityDay || Infinity)) bankRedeemDeposit(dep.id, { day: day });
@@ -1277,9 +1446,13 @@ function bankInstall() {
           placeDeposit: bankPlaceDeposit, redeemDeposit: bankRedeemDeposit,
           applyLoan: bankApplyLoan, repayBankLoan: bankRepayLoan,
           signPayroll: bankSignPayroll, paySupplierEarly: bankPaySupplierEarly, askBankPay: bankAskBankPay,
+          signAcquire: bankSignAcquire,
         };
       }
       if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.applyAcqLoan) GAME.mut.bank.applyAcqLoan = bankApplyAcqLoan;
+      /* v2.53 收单 / 早付入口补挂（老存档恢复后 mut.bank 已在时也补齐） */
+      if (GAME.mut && GAME.mut.bank && !GAME.mut.bank.signAcquire) GAME.mut.bank.signAcquire = bankSignAcquire;
+      if (GAME.sel && !GAME.sel.bankAcquire) GAME.sel.bankAcquire = function () { return bankAcquireView(); };
       if (GAME.sel && !GAME.sel.bankBondBalance) {
         GAME.sel.bankBondBalance = function () { return bankBondBalance(); };
         GAME.sel.bankCovenant = function () { return bankCovenantView(); };
@@ -1535,7 +1708,24 @@ function bankFinanceHome(el, B, dept) {
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkPayrollBank" style="min-height:36px">' + bankOpts + '</select></label>' +
     '<button class="actBtn" id="bkPayrollGo">签工资代发</button></div>' +
     '<div id="bkAcctMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div>' +
-    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后每月工资由这家行直接发到员工卡上，财务少跑一趟；代发走基本户的银行，往来流水也沉淀在那儿，往后借钱时银行更看好公司。</div>' +
+    (function () {
+      var acq = bankAcquireView();
+      var acqOpts = acq.rates.map(function (x) {
+        return '<option value="' + x.bankId + '"' + (x.bankId === (acq.bankId || r.mainBankId) ? ' selected' : '') + '>' +
+          _bankEsc(x.bankName) + '（扫码 ' + _bankPct(x.scan) + ' · 刷卡 ' + _bankPct(x.card) + (x.hasAccount ? '' : ' · 还没户') + '）</option>';
+      }).join('');
+      return '<h4 style="margin-top:14px">门店收单</h4>' +
+        '<div class="kvR"><span>现在签在哪家行</span><b>' + (acq.signed
+          ? _bankEsc(acq.bankName) + '（扫码 ' + _bankPct(acq.rate.scan) + ' · 刷卡 ' + _bankPct(acq.rate.card) + '）'
+          : '还没签，各店收款不走银行结算') + '</b></div>' +
+        (acq.signed && acq.last ? '<div class="kvR"><span>上次结算</span><b>各店营收 ' + _bankMoney(acq.last.revenue) +
+          '，手续费 ' + _bankMoney(acq.last.fee) + (acq.feeDue ? '（还欠着 ' + _bankMoney(acq.feeDue) + ' 没扣）' : '') +
+          ' · 累计手续费 ' + _bankMoney(acq.totalFee) + '</b></div>' : '') +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkAcquireBank" style="min-height:36px">' + acqOpts + '</select></label>' +
+        '<button class="actBtn" id="bkAcquireGo">签门店收单</button></div>' +
+        '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后各店扫码、刷卡的钱经这家行结算：营收里现金约占 15% 不收费，扫码约 60%、刷卡约 25% 按这家行的费率按日扣手续费。先在这家行有户才能签；换行改签旧约作废。本地行和零售强的行费率便宜些，签之前比一比。</div>';
+    })() + '</div>' +
     '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + tabs.map(function (t) { return '<button class="actBtn' + (bankFinTab === t[0] ? '' : ' blue') + '" data-bank-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div class="miniCard glass">' + body + '</div>';
   /* 绑定（DOM 守卫：沙箱桩元素没有真实行为时静默跳过） */
@@ -1560,6 +1750,13 @@ function bankFinanceHome(el, B, dept) {
       var sel = el.querySelector('#bkPayrollBank'); var msg = el.querySelector('#bkAcctMsg');
       var res = bankSignPayroll(sel ? sel.value : r.mainBankId);
       if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后工资由' + ((bankById(st.payrollBankId) || {}).name || '') + '发到员工卡上。'; m2.style.color = '#7BC98F'; } }
+      else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
+    });
+    var acquireGo = el.querySelector('#bkAcquireGo');
+    if (acquireGo) acquireGo.addEventListener('click', function () {
+      var sel = el.querySelector('#bkAcquireBank'); var msg = el.querySelector('#bkAcctMsg');
+      var res = bankSignAcquire(sel ? sel.value : r.mainBankId);
+      if (res.ok && !res.reason) { bankFinanceHome(el, B, dept); var m2 = el.querySelector('#bkAcctMsg'); if (m2) { m2.textContent = '✔ 签好了，往后各店扫码刷卡的钱经' + ((bankById(st.acquireBankId) || {}).name || '') + '结算，手续费按日扣。'; m2.style.color = '#7BC98F'; } }
       else if (msg) { msg.textContent = res.reason; msg.style.color = res.ok ? '#7BC98F' : '#FF9D9D'; }
     });
     var depGo = el.querySelector('#bkDepGo');
@@ -3150,6 +3347,23 @@ function bankFinanceSupplyHtml(r) {
     + '<label style="font-size:12px;color:var(--mut);font-weight:700">延期<br><select id="bkPayfinDays" style="min-height:36px"><option value="30">30 天</option><option value="60">60 天</option><option value="90" selected>90 天</option><option value="180">180 天</option></select></label>'
     + '<button class="actBtn" id="bkPayfinGo">请银行先付</button></div>'
     + (payfinRows ? payfinRows : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">目前没有请银行代付的货款。</div>')
+    + '<h4 style="margin-top:16px">提前付供应商货款</h4>'
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:6px 0">账上现金宽裕时，经银行把还没到期的货款提前付清，用的是公司自己的钱，不欠银行。跟供应商谈下早付折扣的，下单起 10 天内付清还能便宜一截，省下的直接少付。</div>'
+    + (function () {
+        var list = [];
+        try { if (typeof GAME !== 'undefined' && GAME.sel && typeof GAME.sel.kitchenPayables === 'function') list = GAME.sel.kitchenPayables() || []; } catch (e) {}
+        var rows = list.filter(function (q) { return q && q.canPay; }).map(function (q) {
+          return '<div class="kvR"><span>' + _bankEsc(q.supName) + ' · ' + _bankEsc(q.note) +
+            '<br><small style="color:var(--mut)">' + _bankDateTxt(q.dueDay) + '到期' +
+            (q.discount ? '，现在付赶得上早付折扣省 ' + _bankMoney(q.discount)
+              : q.hasTerms ? '，早付折扣的窗口过了，现在付是全额' : '，还没跟这家谈早付折扣') + '</small></span>' +
+            '<b>' + _bankMoney(q.amount) + '</b>' +
+            '<button class="actBtn" data-bank-earlypay="' + _bankEsc(q.payableId) + '">经银行提前付（' + _bankMoney(q.payAmount) + '）</button></div>';
+        }).join('');
+        return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+          + '<label style="font-size:12px;color:var(--mut);font-weight:700">经哪家银行付<br><select id="bkEarlyBank" style="min-height:36px">' + bankOpts + '</select></label></div>'
+          + (rows || '<div style="font-size:12px;color:var(--mut);font-weight:700;margin:8px 0">眼下没有还没到期的供应商货款。到供应链中心下单订货、挂了账期，这里就能提前付。</div>');
+      })()
     + '<div id="bkSupplyMsg" style="font-size:12.5px;font-weight:800;margin-top:10px"></div>';
 }
 function bankFinanceEsgHtml(r) {
@@ -3223,6 +3437,14 @@ function _bankV249Bind(el, B, dept) {
     });
     if (res.ok) bankFinanceHome(el, B, dept);
     msg('#bkSupplyMsg', res.ok ? '✔ 银行已先付货款，公司 ' + _bankDateTxt(res.dueDay) + ' 连本带息还银行。' : res.reason, res.ok);
+  });
+  el.querySelectorAll('[data-bank-earlypay]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var res = bankPaySupplierEarly({ payableId: b.dataset.bankEarlypay, bankId: val('#bkEarlyBank') });
+      if (res.ok) bankFinanceHome(el, B, dept);
+      msg('#bkSupplyMsg', res.ok ? '✔ 已提前付清' + res.supName + '货款 ' + _bankMoney(res.paid) +
+        (res.discount ? '，早付折扣省了 ' + _bankMoney(res.discount) : '') + '。' : res.reason, res.ok);
+    });
   });
   var enroll = el.querySelector('#bkEsgEnroll');
   if (enroll) enroll.addEventListener('click', function () {
