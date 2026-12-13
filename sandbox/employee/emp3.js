@@ -1409,3 +1409,994 @@ EMP3_READY = true;
  * twinRunBootCatchUp），到这里 cust2 + emp3 皆已就绪，同步补跑 7:00 至今，
  * 走 cust2 + emp3 真实路径。已读档的启动不跑（pending 未置）。 */
 try { if (typeof window !== 'undefined' && window.__twinCatchUpPending && typeof twinRunBootCatchUp === 'function') twinRunBootCatchUp(); } catch (e) {}
+
+/* ================= 人才深化（v2.45）：管培生 / 内部竞聘 / 股权激励落地 =================
+ * 三件事都落在真实花名册（GAME.state.employees.list）与公司现金
+ * （GAME.mut.money 真账）上：
+ * ① 管培生：招募花招聘费+入职培训费，人真进花名册占编制；门店与总部
+ *    轮岗三段、每段 45 天，轮岗期间每月扣培养费；结业按轮岗表现定级
+ *    定岗、涨月薪，优秀者进晋升快车道（潜力高、培训次数记满三段）；
+ *    培养期间按月薪/负荷/满意度演算流失，走了编制收回、已花的钱沉没。
+ * ② 内部竞聘：岗位空缺发布后员工报名（也可自动圈人报名），按能力/
+ *    绩效/资历/培训/同部门经验真实评分，胜出者真调岗涨薪、原岗位空出，
+ *    落选者满意度受挫，老板可花钱安抚（谈话+培训名额）；外部招聘作
+ *    对照：猎头费按月薪 1.5 倍 + 入职培训，内部上岗只花评审交接费，
+ *    省下的钱明算账。无人报名或老板改主意可走外部招聘真招人。
+ * ③ 股权激励落地消费：只读消费 v2.43 capital 的期权授予
+ *    （GAME.state.capital.listingPrep.esop.grants 与 equityStruct），
+ *    不改 capital.js。归属到期发提醒；员工行权决策按行权价与公司
+ *    每股估值、本人月薪承受力演算，行权走 capital 既有入口
+ *    capEsopExercise（行权款真进公司现金、份额池转员工持股），本人
+ *    投入/持股/分红/回购记在个人台账；持股分红按已行权比例分到人
+ *    （代扣 20% 个税，若 capital 分红已把这份记进公司应付则冲应付、
+ *    不重复扣现金）；离职回购按行权价与每股估值孰高结算，份额回池。
+ *    capital 状态不可达时如实降级（reachable:false），不编持股数据。
+ * 状态挂 GAME.state.employees.talentDeep（同培训/组织调整的存档路子，
+ * 旧档无此键即全零）；读总览不建键、不花钱，默认开局零变化；动作与
+ * 日界 talentDeepTick 才建键。tick 幂等：培养费按已付月数、提醒按已
+ * 提醒归属股数、竞聘按状态、流失按上次检查日，重复跑不重复扣钱。
+ * 集成挂日界：talentDeepTick()（无参读 GAME.state.time.day）。 */
+var TALENT_DEEP_PARAMS = {
+  trainee: {
+    recruitYuan: 5000, onboardYuan: 3000, monthlyTrainYuan: 1500,
+    salaryYuan: 8000, rotationDays: 45, rotations: 3,
+    maxBatch: 20, maxActive: 40,
+    gradeExcellent: 82, gradeGood: 72, gradePass: 60,
+  },
+  vacancy: {
+    applyDays: 7, comfortYuan: 1000, internalCostYuan: 2000,
+    externalFeeRate: 1.5, externalTrainYuan: 8000, autoApplicants: 5,
+  },
+  esop: { divTaxRate: 0.20, exerciseRefMultiple: 1.5, deadlineWarnDays: 30 },
+};
+var _TD_LEVEL_RANK = { '初级': 1, '中级': 2, '高级': 3, '资深': 4, '主管': 5, '经理': 6, '副总监': 7, '办公室副主任': 7, '总监': 8 };
+var _TD_SURN = ['沈', '顾', '陆', '苏', '程', '傅', '谢', '韩', '唐', '冯', '董', '萧', '袁', '邓', '许', '彭', '吕', '卢', '蒋', '蔡', '贾', '丁', '魏', '薛', '叶', '阎', '余', '潘', '杜', '戴'];
+var _TD_GIVEN = ['子涵', '雨泽', '思远', '一诺', '浩然', '欣怡', '嘉琪', '梓航', '天宇', '雨萱', '俊杰', '婉婷', '子豪', '诗涵', '宇轩', '梦琪', '天翔', '雪儿', '博文', '思琪', '嘉豪', '晓彤', '志豪', '丽娟', '建华', '晓峰', '丽丽', '海涛', '春梅', '文杰'];
+
+function _tdDay() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _tdCash() {
+  try { return GAME.state.money.cash || 0; } catch (e) { return 0; }
+}
+function _tdSpend(yuan, why) {
+  yuan = Math.round(yuan);
+  if (yuan <= 0) return false;
+  try { return !!(GAME.mut && GAME.mut.money && GAME.mut.money.spend(yuan, why)); } catch (e) { return false; }
+}
+function _tdMoney(n) { return '¥' + Math.round(n || 0).toLocaleString(); }
+function _tdHash01(s) { return (_emp3Hash(String(s)) % 100000) / 100000; }
+function _tdBlank() {
+  return {
+    seq: 0, lastTickDay: -1, trainees: [], vacancies: [],
+    personal: {}, grantLedger: {}, notices: [], ledger: [],
+    stats: {
+      traineeRecruited: 0, traineeGraduated: 0, traineeLeft: 0, traineeSpentYuan: 0,
+      vacancyPosted: 0, vacancyInternal: 0, vacancyExternal: 0, comfortSpentYuan: 0,
+      exerciseYuan: 0, divGrossYuan: 0, divNetYuan: 0, buybackYuan: 0,
+    },
+  };
+}
+/* 状态：create=false 只读不建键（默认开局零变化）；已有状态做懒补齐，
+ * 残缺字段修正回可用形状，不丢已有记录。 */
+function _tdState(create) {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state || !GAME.state.employees) return null;
+    var t = GAME.state.employees.talentDeep;
+    if (!t || typeof t !== 'object') {
+      if (!create) return null;
+      t = GAME.state.employees.talentDeep = _tdBlank();
+      return t;
+    }
+    var b = _tdBlank();
+    if (typeof t.seq !== 'number') t.seq = 0;
+    if (typeof t.lastTickDay !== 'number') t.lastTickDay = -1;
+    if (!Array.isArray(t.trainees)) t.trainees = [];
+    if (!Array.isArray(t.vacancies)) t.vacancies = [];
+    if (!t.personal || typeof t.personal !== 'object') t.personal = {};
+    if (!t.grantLedger || typeof t.grantLedger !== 'object') t.grantLedger = {};
+    if (!Array.isArray(t.notices)) t.notices = [];
+    if (!Array.isArray(t.ledger)) t.ledger = [];
+    if (!t.stats || typeof t.stats !== 'object') t.stats = b.stats;
+    for (var k in b.stats) if (typeof t.stats[k] !== 'number') t.stats[k] = 0;
+    return t;
+  } catch (e) { return null; }
+}
+function _tdRoster(seed) {
+  try {
+    var list = GAME.state.employees.list;
+    if ((!list || !list.length) && seed && typeof seedTalent === 'function') { seedTalent(); list = GAME.state.employees.list; }
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+function _tdEmpById(id) {
+  var list = _tdRoster(false);
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
+  return null;
+}
+function _tdDept(deptId) {
+  try { if (typeof deptById === 'function') return deptById(deptId) || null; } catch (e) {}
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) {
+      for (var i = 0; i < DEPTS.length; i++) if (DEPTS[i].id === deptId) return DEPTS[i];
+    }
+  } catch (e) {}
+  return null;
+}
+function _tdDeptName(deptId) { var d = _tdDept(deptId); return d ? d.name : String(deptId || ''); }
+function _tdNotice(t, kind, text) {
+  t.notices.unshift({ day: _tdDay(), kind: kind, text: text });
+  if (t.notices.length > 30) t.notices.length = 30;
+}
+function _tdLog(kind, text) {
+  try { if (typeof logFlow === 'function') logFlow(kind, text); } catch (e) {}
+}
+function _tdFeed(deptName, actor, text) {
+  try { if (typeof feedAdd === 'function') feedAdd(deptName, actor, text, '人事'); } catch (e) {}
+}
+function _tdCareerLog(e, text) {
+  try { if (typeof careerLogAdd === 'function') careerLogAdd(e, text); } catch (err) {}
+  try { if (typeof memAdd === 'function' && e && Array.isArray(e.memory)) memAdd(e, text, '成长'); } catch (err2) {}
+}
+function _tdSat(e) { return (e && typeof e.satisfaction === 'number') ? e.satisfaction : 70; }
+function _tdStress(e) { return (e && typeof e.stress === 'number') ? e.stress : 50; }
+function _tdBumpSat(e, dSat, dStress) {
+  if (!e) return;
+  e.satisfaction = _emp3Clamp(_tdSat(e) + dSat, 5, 98);
+  e.stress = _emp3Clamp(_tdStress(e) + dStress, 5, 98);
+}
+function _tdNextEmpId() {
+  var list = _tdRoster(false), max = 0;
+  for (var i = 0; i < list.length; i++) if (+list[i].id > max) max = +list[i].id;
+  var id = max + 1;
+  try { if (typeof empSeq === 'number' && empSeq < id) empSeq = id; } catch (e) {}
+  return id;
+}
+function _tdUniqueName(seedKey) {
+  var used = {};
+  _tdRoster(false).forEach(function (e) { used[e.name] = true; });
+  for (var i = 0; i < 200; i++) {
+    var h = _emp3Hash(seedKey + '|' + i);
+    var name = _TD_SURN[h % _TD_SURN.length] + _TD_GIVEN[Math.floor(h / 31) % _TD_GIVEN.length];
+    if (!used[name]) return name;
+  }
+  return '新人' + (_emp3Hash(seedKey) % 1000);
+}
+function _tdLedger(t, kind, yuan, text, key) {
+  t.ledger.unshift({ day: _tdDay(), kind: kind, yuan: Math.round(yuan || 0), text: text, key: key || null });
+  if (t.ledger.length > 60) t.ledger.length = 60;
+}
+
+/* ================= ① 管培生计划 ================= */
+function talentDeepRecruitTrainees(count, opts) {
+  opts = opts || {};
+  var P = TALENT_DEEP_PARAMS.trainee;
+  count = Math.floor(+count || 0);
+  if (count < 1 || count > P.maxBatch) return { ok: false, reason: '一期管培生招 1–' + P.maxBatch + ' 人，这次要招 ' + count + ' 人不合规矩。' };
+  var deptId = opts.deptId || 'ops';
+  var dept = _tdDept(deptId);
+  if (!dept) return { ok: false, reason: '没找到要去的部门，先选一个部门再招管培生。' };
+  _tdRoster(true);
+  var t = _tdState(true);
+  if (!t) return { ok: false, reason: '员工名册还没准备好，招不了人。' };
+  talentDeepTick();
+  var active = t.trainees.filter(function (x) { return x.status === '轮岗中'; }).length;
+  if (active + count > P.maxActive) return { ok: false, reason: '眼下还有 ' + active + ' 名管培生在轮岗，一次带不了这么多（上限 ' + P.maxActive + ' 人），等这一期结业再招。' };
+  var salary = Math.max(4000, Math.round((+opts.salaryYuan || P.salaryYuan) / 100) * 100);
+  var perHead = P.recruitYuan + P.onboardYuan;
+  var cost = perHead * count;
+  if (_tdCash() < cost) return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，招 ' + count + ' 名管培生要先付招聘与入职培训费 ' + _tdMoney(cost) + '，还差 ' + _tdMoney(cost - _tdCash()) + '。' };
+  if (!_tdSpend(cost, '管培生招募（' + count + ' 人）')) return { ok: false, reason: '现金不够，管培生的钱没付出去，人没招成。' };
+  var day = _tdDay(), made = [];
+  for (var i = 0; i < count; i++) {
+    var seq = ++t.seq;
+    var id = _tdNextEmpId();
+    var name = _tdUniqueName('trainee|' + seq + '|' + day);
+    var ability = 62 + Math.floor(_tdHash01('ab|' + seq) * 24);
+    var perf = 65 + Math.floor(_tdHash01('pf|' + seq) * 25);
+    var e = {
+      id: id, name: name, dept: deptId, pos: '管培生（门店轮岗）', slot: '管培生',
+      level: '初级', ability: ability, yrs: 0, salary: salary, workload: 85,
+      perf: perf, skills: [], risk: '低', potential: ability >= 78 ? '高' : '中',
+      joinDay: day, status: '试用期', succ: '', satisfaction: 72, stress: 45,
+      trainCount: 0, careerLog: [],
+    };
+    _tdRoster(false).push(e);
+    dept.hc = (dept.hc || 0) + 1;
+    if ((dept.cap || dept.hc) < dept.hc) dept.cap = dept.hc;
+    dept._x = null;
+    var kinds = ['门店', '总部', '门店'];
+    var rotations = kinds.map(function (kind, ix) {
+      return {
+        kind: kind,
+        label: kind === '门店' ? (ix === 0 ? '门店轮岗' : '门店带班轮岗') : (dept.name + '轮岗'),
+        startDay: day + ix * P.rotationDays, endDay: day + (ix + 1) * P.rotationDays,
+        done: false, score: null,
+      };
+    });
+    var rec = {
+      id: 'TD' + seq, empId: id, name: name, deptId: deptId, targetPos: opts.pos || null,
+      startDay: day, status: '轮岗中', rotationIx: 0, rotations: rotations,
+      salaryYuan: salary, spentYuan: perHead, paidTrainMonths: 0, arrearsYuan: 0,
+      lastCheckDay: day, grade: null, gradDay: null, fastTrack: false, leaveDay: null,
+    };
+    t.trainees.push(rec);
+    made.push(rec);
+    _tdCareerLog(e, '以管培生身份入职，先去门店轮岗');
+  }
+  t.stats.traineeRecruited += count;
+  t.stats.traineeSpentYuan += cost;
+  _tdLedger(t, '管培生招募', -cost, '招募 ' + count + ' 名管培生去' + dept.name + '，招聘与入职培训费 ' + _tdMoney(cost));
+  _tdLog('管培生', '新招 ' + count + ' 名管培生（' + made.map(function (x) { return x.name; }).join('、') + '），先到门店轮岗，之后回' + dept.name + '轮岗');
+  _tdFeed('人力资源中心', '管培生计划', '新招 ' + count + ' 名管培生入职，先去门店轮岗 ' + P.rotationDays + ' 天');
+  _tdNotice(t, '管培生', count + ' 名管培生已入职，正在门店轮岗。');
+  return { ok: true, trainees: made, count: count, costYuan: cost, perHeadYuan: perHead, cashYuan: _tdCash() };
+}
+/* 管培生每日流失概率：月薪越低、负荷越高、越不满意，越容易走 */
+function _tdTraineeLeaveP(rec, e) {
+  var p = 0.0006;
+  if (rec.salaryYuan < 7000) p += 0.0008;
+  else if (rec.salaryYuan >= 10000) p -= 0.0004;
+  if (e && e.workload > 105) p += 0.001;
+  if (e && _tdSat(e) < 55) p += 0.001;
+  if (rec.arrearsYuan > 0) p += 0.0008;
+  return _emp3Clamp(p, 0.0001, 0.004);
+}
+function _tdTraineeLeave(t, rec, day, reason) {
+  var e = _tdEmpById(rec.empId);
+  rec.status = '已流失'; rec.leaveDay = day;
+  t.stats.traineeLeft++;
+  var dept = _tdDept(rec.deptId);
+  if (dept) { dept.hc = Math.max(0, (dept.hc || 1) - 1); dept._x = null; }
+  if (e) {
+    try {
+      if (typeof empLeave === 'function') empLeave(e, reason || '管培生培养期间离职');
+      else GAME.state.employees.list = _tdRoster(false).filter(function (x) { return x.id !== e.id; });
+    } catch (err) {
+      try { GAME.state.employees.list = _tdRoster(false).filter(function (x) { return x.id !== e.id; }); } catch (err2) {}
+    }
+  }
+  _tdLog('管培生', rec.name + ' 在轮岗期间离职，前后花在培养上的 ' + _tdMoney(rec.spentYuan) + ' 收不回来了');
+  _tdNotice(t, '管培生', rec.name + ' 轮岗期间离职，培养费 ' + _tdMoney(rec.spentYuan) + ' 已沉没。');
+}
+function _tdTraineeGraduate(t, rec, day) {
+  var P = TALENT_DEEP_PARAMS.trainee;
+  var e = _tdEmpById(rec.empId);
+  var scores = rec.rotations.map(function (r) { return r.score || 0; });
+  var avg = scores.reduce(function (n, x) { return n + x; }, 0) / Math.max(1, scores.length);
+  var finalScore = Math.round((avg * 0.7 + (e ? e.perf : 60) * 0.3) * 10) / 10;
+  rec.finalScore = finalScore;
+  rec.gradDay = day;
+  if (!e) { rec.status = '已流失'; rec.leaveDay = day; t.stats.traineeLeft++; return; }
+  if (finalScore < P.gradePass) {
+    rec.grade = '未通过';
+    _tdTraineeLeave(t, rec, day, '管培生结业考核未通过，离开公司');
+    rec.status = '结业未通过';
+    return;
+  }
+  var dept = _tdDept(rec.deptId);
+  var pos = rec.targetPos;
+  if (!pos) {
+    try {
+      var poss = (typeof DEPT_POS !== 'undefined' && DEPT_POS[rec.deptId]) || [];
+      pos = poss.length > 2 ? poss[2][0] : (poss.length ? poss[poss.length - 1][0] : '专员');
+    } catch (err) { pos = '专员'; }
+  }
+  var grade, level, rate;
+  if (finalScore >= P.gradeExcellent) { grade = '优秀'; level = '高级'; rate = 1.35; }
+  else if (finalScore >= P.gradeGood) { grade = '良好'; level = '中级'; rate = 1.20; }
+  else { grade = '合格'; level = '中级'; rate = 1.10; }
+  rec.grade = grade; rec.status = '已结业定岗';
+  rec.fastTrack = grade === '优秀';
+  var oldSalary = e.salary;
+  e.pos = pos; e.slot = pos; e.level = level; e.status = '在职';
+  e.salary = Math.round(oldSalary * rate / 100) * 100;
+  e.trainCount = (e.trainCount || 0) + P.rotations;
+  e.yrs = Math.max(e.yrs || 0, 1);
+  if (rec.fastTrack) { e.potential = '高'; e.fastTrack = true; }
+  else e.potential = e.ability >= 80 && e.perf >= 85 ? '高' : e.ability >= 65 ? '中' : '一般';
+  _tdBumpSat(e, rec.fastTrack ? 10 : 6, -4);
+  if (dept) dept._x = null;
+  t.stats.traineeGraduated++;
+  _tdCareerLog(e, '管培生结业考核' + grade + '（' + finalScore + ' 分），定岗' + _tdDeptName(rec.deptId) + ' · ' + pos + '，定为' + level + (rec.fastTrack ? '，进晋升快车道' : ''));
+  _tdLog('管培生', rec.name + ' 结业考核' + grade + '（' + finalScore + ' 分），定岗' + _tdDeptName(rec.deptId) + ' · ' + pos + '，' + level + '，月薪 ' + _tdMoney(oldSalary) + ' → ' + _tdMoney(e.salary) + (rec.fastTrack ? '，进晋升快车道' : ''));
+  _tdFeed('人力资源中心', rec.name, '管培生结业考核' + grade + '，定岗' + _tdDeptName(rec.deptId) + ' · ' + pos + (rec.fastTrack ? '，进晋升快车道' : ''));
+  _tdNotice(t, '管培生', rec.name + ' 结业' + grade + '，已定岗' + pos + '（' + level + '）。');
+}
+function _tdTickTrainees(t, day) {
+  var P = TALENT_DEEP_PARAMS.trainee, changed = 0;
+  t.trainees.forEach(function (rec) {
+    if (rec.status !== '轮岗中') return;
+    var e = _tdEmpById(rec.empId);
+    if (!e) { _tdTraineeLeave(t, rec, day, '管培生已不在名册'); changed++; return; }
+    /* 培养费：每满 30 天扣一笔，扣不出记欠费、士气受挫，下次再试 */
+    var dueMonths = Math.floor(Math.max(0, day - rec.startDay) / 30);
+    while (rec.paidTrainMonths < dueMonths) {
+      if (_tdSpend(P.monthlyTrainYuan, '管培生培养费（' + rec.name + '）')) {
+        rec.paidTrainMonths++;
+        rec.spentYuan += P.monthlyTrainYuan;
+        rec.arrearsYuan = 0;
+        t.stats.traineeSpentYuan += P.monthlyTrainYuan;
+        changed++;
+      } else {
+        rec.arrearsYuan = P.monthlyTrainYuan;
+        _tdBumpSat(e, -3, 3);
+        _tdNotice(t, '管培生', '现金不够，' + rec.name + ' 这个月的培养费 ' + _tdMoney(P.monthlyTrainYuan) + ' 没付出去，他有点不安。');
+        break;
+      }
+    }
+    /* 流失演算：按上次检查以来天数累计概率，一次判定 */
+    var elapsed = Math.max(0, day - (rec.lastCheckDay || rec.startDay));
+    if (elapsed > 0) {
+      var pDay = _tdTraineeLeaveP(rec, e);
+      var pCum = 1 - Math.pow(1 - pDay, elapsed);
+      var roll = _tdHash01('leave|' + rec.id + '|' + rec.lastCheckDay + '|' + day);
+      rec.lastCheckDay = day;
+      if (roll < pCum) { _tdTraineeLeave(t, rec, day); changed++; return; }
+    }
+    /* 轮岗推进：到期逐段结分，快进多天不丢段 */
+    var guard = 0;
+    while (rec.status === '轮岗中' && rec.rotationIx < rec.rotations.length &&
+           day >= rec.rotations[rec.rotationIx].endDay && guard++ < 6) {
+      var rot = rec.rotations[rec.rotationIx];
+      var jitter = Math.floor(_tdHash01('rot|' + rec.id + '|' + rec.rotationIx) * 11) - 5;
+      rot.score = _emp3Clamp(Math.round(e.ability * 0.5 + e.perf * 0.5 + jitter), 30, 99);
+      rot.done = true;
+      e.ability = Math.min(98, e.ability + 3);
+      e.perf = Math.min(98, e.perf + 2);
+      _tdCareerLog(e, '完成' + rot.label + '，这一段表现 ' + rot.score + ' 分');
+      rec.rotationIx++;
+      changed++;
+      if (rec.rotationIx >= rec.rotations.length) {
+        _tdTraineeGraduate(t, rec, rot.endDay);
+      } else {
+        var next = rec.rotations[rec.rotationIx];
+        e.pos = next.kind === '门店' ? '管培生（门店轮岗）' : '管培生（总部轮岗）';
+        _tdLog('管培生', rec.name + ' 完成' + rot.label + '（' + rot.score + ' 分），转到' + next.label);
+        _tdNotice(t, '管培生', rec.name + ' 完成' + rot.label + '，转到' + next.label + '。');
+      }
+    }
+  });
+  return changed;
+}
+
+/* ================= ② 内部竞聘 ================= */
+function _tdExternalCostYuan(salaryYuan) {
+  var P = TALENT_DEEP_PARAMS.vacancy;
+  return Math.round(salaryYuan * P.externalFeeRate) + P.externalTrainYuan;
+}
+function _tdVacancyScore(vac, e) {
+  var tenurePts = Math.min(10, (e.yrs || 0) * 1.2);
+  var trainPts = Math.min(6, (e.trainCount || 0) * 2);
+  var sameDeptPts = e.dept === vac.deptId ? 5 : 0;
+  var potPts = e.potential === '高' ? 3 : e.potential === '中' ? 1 : 0;
+  var gap = (_TD_LEVEL_RANK[vac.level] || 5) - (_TD_LEVEL_RANK[e.level] || 2);
+  var gapPenalty = Math.max(0, gap - 1) * 4;
+  var fastPts = e.fastTrack ? 4 : 0;
+  var score = Math.round(((e.ability || 0) * 0.35 + (e.perf || 0) * 0.40 +
+    tenurePts + trainPts + sameDeptPts + potPts + fastPts - gapPenalty) * 10) / 10;
+  return {
+    score: score, abilityPts: Math.round((e.ability || 0) * 0.35 * 10) / 10,
+    perfPts: Math.round((e.perf || 0) * 0.40 * 10) / 10,
+    tenurePts: Math.round(tenurePts * 10) / 10, trainPts: trainPts,
+    sameDeptPts: sameDeptPts, potentialPts: potPts, fastTrackPts: fastPts,
+    gapPenalty: gapPenalty,
+  };
+}
+function _tdVacancyById(t, vacId) {
+  for (var i = 0; i < t.vacancies.length; i++) if (t.vacancies[i].id === vacId) return t.vacancies[i];
+  return null;
+}
+function talentDeepPostVacancy(opts) {
+  opts = opts || {};
+  var P = TALENT_DEEP_PARAMS.vacancy;
+  var dept = _tdDept(opts.deptId);
+  if (!dept) return { ok: false, reason: '先选一个部门，再发布竞聘岗位。' };
+  var pos = String(opts.pos || '').trim();
+  if (!pos) return { ok: false, reason: '岗位名称还没填，员工不知道竞聘的是什么活。' };
+  var level = _TD_LEVEL_RANK[opts.level] ? opts.level : '主管';
+  var salary = Math.round((+opts.salaryYuan || 0) / 100) * 100;
+  if (!salary) {
+    try { salary = (typeof DEPT_AVG_SAL !== 'undefined' && DEPT_AVG_SAL[opts.deptId]) || 10000; } catch (e) { salary = 10000; }
+    if (level === '经理') salary = Math.round(salary * 1.5 / 100) * 100;
+    else if (level === '主管') salary = Math.round(salary * 1.2 / 100) * 100;
+  }
+  _tdRoster(true);
+  var t = _tdState(true);
+  if (!t) return { ok: false, reason: '员工名册还没准备好，发布不了竞聘。' };
+  talentDeepTick();
+  var day = _tdDay();
+  var vac = {
+    id: 'VAC' + (++t.seq), deptId: opts.deptId, deptName: dept.name, pos: pos,
+    level: level, salaryYuan: salary, postDay: day,
+    deadlineDay: day + Math.max(1, Math.floor(+opts.applyDays || P.applyDays)),
+    status: '报名中', applicants: [], winnerId: null, winnerName: null,
+    externalCostYuan: _tdExternalCostYuan(salary),
+    internalCostYuan: P.internalCostYuan, savedYuan: null,
+    moraleBefore: null, moraleAfter: null, closedDay: null,
+  };
+  t.vacancies.unshift(vac);
+  if (t.vacancies.length > 30) t.vacancies.length = 30;
+  t.stats.vacancyPosted++;
+  _tdLog('竞聘', dept.name + ' · ' + pos + '（' + level + '，月薪 ' + _tdMoney(salary) + '）发布内部竞聘，报名到第 ' + vac.deadlineDay + ' 天；从外面招这样的人大约要花 ' + _tdMoney(vac.externalCostYuan));
+  _tdFeed(dept.name, '内部竞聘', pos + '（' + level + '）岗位空出来了，内部员工可以报名竞聘');
+  _tdNotice(t, '竞聘', dept.name + ' · ' + pos + ' 已发布内部竞聘。');
+  if (opts.autoApply !== false) _tdVacancyAutoApply(t, vac);
+  return { ok: true, vacancy: vac, externalCostYuan: vac.externalCostYuan, internalCostYuan: vac.internalCostYuan };
+}
+/* 自动圈人报名：够格且有意愿的人自己报名（意愿按人确定性演算） */
+function _tdVacancyAutoApply(t, vac) {
+  var P = TALENT_DEEP_PARAMS.vacancy;
+  var cands = _tdRoster(false).filter(function (e) {
+    if (e.status !== '在职' || e.perf < 65) return false;
+    if ((_TD_LEVEL_RANK[e.level] || 2) > (_TD_LEVEL_RANK[vac.level] || 5)) return false;
+    if (e.dept === vac.deptId && e.pos === vac.pos) return false;
+    if (_tdDay() - (e.joinDay || _tdDay()) < 180) return false;
+    return _tdHash01('apply|' + vac.id + '|' + e.id) < 0.35;
+  }).sort(function (a, b) { return _tdVacancyScore(vac, b).score - _tdVacancyScore(vac, a).score; });
+  var added = 0;
+  for (var i = 0; i < cands.length && added < P.autoApplicants; i++) {
+    if (talentDeepApplyVacancy(vac.id, cands[i].id, { auto: true }).ok) added++;
+  }
+  return added;
+}
+function talentDeepApplyVacancy(vacId, empId, opts) {
+  opts = opts || {};
+  var t = _tdState(false);
+  if (!t) return { ok: false, reason: '还没有发布过竞聘岗位。' };
+  var vac = _tdVacancyById(t, vacId);
+  if (!vac) return { ok: false, reason: '没找到这个竞聘岗位。' };
+  if (vac.status !== '报名中') return { ok: false, reason: vac.deptName + ' · ' + vac.pos + ' 已经' + vac.status + '，不能再报名了。' };
+  var e = _tdEmpById(empId);
+  if (!e) return { ok: false, reason: '花名册里没有这个人。' };
+  if (vac.applicants.some(function (a) { return String(a.empId) === String(e.id); }))
+    return { ok: false, reason: e.name + ' 已经报过名了。' };
+  if (e.status !== '在职') return { ok: false, reason: e.name + ' 还在' + e.status + '，转正后再参加竞聘。' };
+  if ((_TD_LEVEL_RANK[e.level] || 2) > (_TD_LEVEL_RANK[vac.level] || 5))
+    return { ok: false, reason: e.name + ' 已经是' + e.level + '，这个' + vac.level + '岗位对他是降级，不合适。' };
+  if (e.dept === vac.deptId && e.pos === vac.pos)
+    return { ok: false, reason: e.name + ' 就在这个岗位上，不用竞聘自己。' };
+  if ((e.perf || 0) < 55) return { ok: false, reason: e.name + ' 绩效只有 ' + e.perf + ' 分，先把手头的活做好再竞聘。' };
+  var sc = _tdVacancyScore(vac, e);
+  var app = {
+    empId: e.id, name: e.name, fromDeptId: e.dept, fromDeptName: _tdDeptName(e.dept),
+    fromPos: e.pos, level: e.level, ability: e.ability, perf: e.perf,
+    score: sc.score, breakdown: sc, applyDay: _tdDay(), auto: !!opts.auto,
+    result: null, comforted: false, satBefore: _tdSat(e),
+  };
+  vac.applicants.push(app);
+  vac.applicants.sort(function (a, b) { return b.score - a.score || a.empId - b.empId; });
+  return { ok: true, vacancy: vac, applicant: app };
+}
+function talentDeepCloseVacancy(vacId) {
+  var t = _tdState(false);
+  if (!t) return { ok: false, reason: '还没有发布过竞聘岗位。' };
+  var vac = _tdVacancyById(t, vacId);
+  if (!vac) return { ok: false, reason: '没找到这个竞聘岗位。' };
+  if (vac.status !== '报名中' && vac.status !== '待评审')
+    return { ok: false, reason: vac.deptName + ' · ' + vac.pos + ' 已经' + vac.status + '，不用再评审了。' };
+  var day = _tdDay();
+  var live = vac.applicants.filter(function (a) { return !!_tdEmpById(a.empId); });
+  if (!live.length) {
+    vac.status = '无人报名'; vac.closedDay = day;
+    _tdLog('竞聘', vac.deptName + ' · ' + vac.pos + ' 内部竞聘无人报名，要么放宽条件再发，要么从外面招（大约 ' + _tdMoney(vac.externalCostYuan) + '）');
+    _tdNotice(t, '竞聘', vac.deptName + ' · ' + vac.pos + ' 无人报名，可以改走外部招聘。');
+    return { ok: true, vacancy: vac, winner: null, reason: '无人报名' };
+  }
+  if (_tdCash() < vac.internalCostYuan) {
+    vac.status = '待评审';
+    return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，竞聘评审与交接要 ' + _tdMoney(vac.internalCostYuan) + '，等现金宽裕了再定人。', vacancy: vac };
+  }
+  if (!_tdSpend(vac.internalCostYuan, '内部竞聘评审交接（' + vac.deptName + ' · ' + vac.pos + '）'))
+    return { ok: false, reason: '评审交接的钱没付出去，竞聘先不定人。', vacancy: vac };
+  live.forEach(function (a) { var e = _tdEmpById(a.empId); a.score = _tdVacancyScore(vac, e).score; a.breakdown = _tdVacancyScore(vac, e); });
+  live.sort(function (a, b) { return b.score - a.score || a.empId - b.empId; });
+  var winApp = live[0];
+  var winner = _tdEmpById(winApp.empId);
+  vac.moraleBefore = Math.round(live.reduce(function (n, a) { return n + _tdSat(_tdEmpById(a.empId)); }, 0) / live.length * 10) / 10;
+  var oldDept = _tdDept(winner.dept), newDept = _tdDept(vac.deptId);
+  var oldPos = winner.pos, oldLevel = winner.level, oldSalary = winner.salary;
+  winner.dept = vac.deptId; winner.pos = vac.pos; winner.slot = vac.pos; winner.level = vac.level;
+  winner.salary = Math.max(Math.round(oldSalary * 1.10 / 100) * 100, vac.salaryYuan);
+  winner.workload = Math.min(140, (winner.workload || 85) + 5);
+  _tdBumpSat(winner, 8, -3);
+  if (oldDept) oldDept._x = null;
+  if (newDept) newDept._x = null;
+  winApp.result = '胜出上岗';
+  var losers = [];
+  live.slice(1).forEach(function (a) {
+    a.result = '落选';
+    var e = _tdEmpById(a.empId);
+    _tdBumpSat(e, -4, 4);
+    losers.push(a);
+    _tdCareerLog(e, '竞聘' + vac.deptName + ' · ' + vac.pos + '落选（评分 ' + a.score + ' 分），心里有点失落');
+  });
+  vac.moraleAfter = Math.round(live.reduce(function (n, a) { return n + _tdSat(_tdEmpById(a.empId)); }, 0) / live.length * 10) / 10;
+  vac.status = '已内部竞聘上岗'; vac.closedDay = day;
+  vac.winnerId = winner.id; vac.winnerName = winner.name;
+  vac.savedYuan = vac.externalCostYuan - vac.internalCostYuan;
+  t.stats.vacancyInternal++;
+  _tdLedger(t, '内部竞聘', -vac.internalCostYuan, vac.deptName + ' · ' + vac.pos + ' 由' + winner.name + '竞聘上岗，比外部招聘省 ' + _tdMoney(vac.savedYuan));
+  _tdCareerLog(winner, '竞聘胜出，上岗' + vac.deptName + ' · ' + vac.pos + '（评分 ' + winApp.score + ' 分），月薪涨到 ' + _tdMoney(winner.salary));
+  _tdLog('竞聘', winner.name + ' 竞聘胜出（评分 ' + winApp.score + ' 分），从' + _tdDeptName(winApp.fromDeptId) + ' · ' + oldPos + '（' + oldLevel + '）上岗' + vac.deptName + ' · ' + vac.pos + '（' + vac.level + '），月薪 ' + _tdMoney(oldSalary) + ' → ' + _tdMoney(winner.salary) + '；原岗位空出来了' + (losers.length ? '，' + losers.length + ' 名落选者需要安抚' : ''));
+  _tdFeed(vac.deptName, winner.name, '竞聘胜出上岗' + vac.pos + '，原岗位空出来待补');
+  _tdNotice(t, '竞聘', winner.name + ' 竞聘上岗' + vac.deptName + ' · ' + vac.pos + '，比外招省 ' + _tdMoney(vac.savedYuan) + '。');
+  return { ok: true, vacancy: vac, winner: winner, winnerScore: winApp.score, losers: losers, savedYuan: vac.savedYuan, cashYuan: _tdCash() };
+}
+/* 落选安抚：逐个谈话 + 培训名额，花真钱，满意度回上来 */
+function talentDeepComfortLosers(vacId) {
+  var t = _tdState(false);
+  if (!t) return { ok: false, reason: '还没有发布过竞聘岗位。' };
+  var vac = _tdVacancyById(t, vacId);
+  if (!vac) return { ok: false, reason: '没找到这个竞聘岗位。' };
+  var P = TALENT_DEEP_PARAMS.vacancy;
+  var todo = vac.applicants.filter(function (a) { return a.result === '落选' && !a.comforted && _tdEmpById(a.empId); });
+  if (!todo.length) return { ok: false, reason: '这个岗位没有还没安抚的落选者。' };
+  var cost = P.comfortYuan * todo.length;
+  if (_tdCash() < cost) return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，安抚 ' + todo.length + ' 名落选者要 ' + _tdMoney(cost) + '，还差 ' + _tdMoney(cost - _tdCash()) + '。' };
+  if (!_tdSpend(cost, '竞聘落选安抚（' + vac.deptName + ' · ' + vac.pos + '）'))
+    return { ok: false, reason: '安抚的钱没付出去。' };
+  todo.forEach(function (a) {
+    var e = _tdEmpById(a.empId);
+    a.comforted = true;
+    _tdBumpSat(e, 6, -5);
+    e.trainCount = (e.trainCount || 0) + 1;
+    _tdCareerLog(e, '竞聘落选后部门找他谈了话，还给了培训名额，心里好受些了');
+  });
+  t.stats.comfortSpentYuan += cost;
+  _tdLedger(t, '落选安抚', -cost, '安抚' + vac.deptName + ' · ' + vac.pos + ' 的 ' + todo.length + ' 名落选者');
+  _tdLog('竞聘', vac.deptName + ' · ' + vac.pos + ' 的 ' + todo.length + ' 名落选者逐个谈了话并给了培训名额，花费 ' + _tdMoney(cost));
+  return { ok: true, vacancy: vac, comforted: todo.length, costYuan: cost, cashYuan: _tdCash() };
+}
+/* 外部招聘对照落地：真花猎头费与培训费，真招一个人进来 */
+function talentDeepExternalHire(vacId) {
+  var t = _tdState(false);
+  if (!t) return { ok: false, reason: '还没有发布过竞聘岗位。' };
+  var vac = _tdVacancyById(t, vacId);
+  if (!vac) return { ok: false, reason: '没找到这个竞聘岗位。' };
+  if (vac.status !== '报名中' && vac.status !== '无人报名' && vac.status !== '待评审')
+    return { ok: false, reason: vac.deptName + ' · ' + vac.pos + ' 已经' + vac.status + '，不用再招人了。' };
+  var cost = vac.externalCostYuan;
+  if (_tdCash() < cost) return { ok: false, reason: '现金只有 ' + _tdMoney(_tdCash()) + '，从外面招' + vac.pos + '要先付 ' + _tdMoney(cost) + '（猎头费加培训），还差 ' + _tdMoney(cost - _tdCash()) + '。' };
+  if (!_tdSpend(cost, '外部招聘（' + vac.deptName + ' · ' + vac.pos + '）'))
+    return { ok: false, reason: '招聘的钱没付出去，人没招成。' };
+  _tdRoster(true);
+  var day = _tdDay();
+  var id = _tdNextEmpId();
+  var name = _tdUniqueName('external|' + vac.id + '|' + day);
+  var ability = 60 + Math.floor(_tdHash01('extab|' + vac.id) * 25);
+  var e = {
+    id: id, name: name, dept: vac.deptId, pos: vac.pos, slot: vac.pos, level: vac.level,
+    ability: ability, yrs: 2 + Math.floor(_tdHash01('extyrs|' + vac.id) * 6),
+    salary: vac.salaryYuan, workload: 85, perf: 70 + Math.floor(_tdHash01('extpf|' + vac.id) * 20),
+    skills: [], risk: '低', potential: ability >= 78 ? '高' : '中',
+    joinDay: day, status: '试用期', succ: '', satisfaction: 70, stress: 45, trainCount: 0, careerLog: [],
+  };
+  _tdRoster(false).push(e);
+  var dept = _tdDept(vac.deptId);
+  if (dept) dept._x = null;
+  vac.status = '已外部招聘'; vac.closedDay = day;
+  vac.winnerId = e.id; vac.winnerName = e.name; vac.savedYuan = vac.internalCostYuan - cost;
+  t.stats.vacancyExternal++;
+  _tdLedger(t, '外部招聘', -cost, vac.deptName + ' · ' + vac.pos + ' 外部招聘' + e.name + '，猎头费与培训共 ' + _tdMoney(cost));
+  _tdLog('竞聘', vac.deptName + ' · ' + vac.pos + ' 改走外部招聘，' + e.name + ' 入职（试用期），猎头费与培训共花 ' + _tdMoney(cost) + '，比内部竞聘多花 ' + _tdMoney(cost - vac.internalCostYuan));
+  _tdFeed(vac.deptName, e.name, '外部招聘入职' + vac.pos + '，进入试用期');
+  return { ok: true, vacancy: vac, emp: e, costYuan: cost, extraVsInternalYuan: cost - vac.internalCostYuan, cashYuan: _tdCash() };
+}
+function _tdTickVacancies(t, day) {
+  var changed = 0;
+  t.vacancies.forEach(function (vac) {
+    if ((vac.status === '报名中' || vac.status === '待评审') && day >= vac.deadlineDay) {
+      var r = talentDeepCloseVacancy(vac.id);
+      if (r.ok) changed++;
+    }
+  });
+  return changed;
+}
+
+/* ================= ③ 股权激励与员工持股落地 =================
+ * 只读消费 capital 的授予记录；capital 状态不存在（还没设立期权池）
+ * 时 reachable:false、grants 空，如实降级，绝不编持股数据。 */
+function _tdCapState() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.state) return null;
+    return GAME.state.capital || null;
+  } catch (e) { return null; }
+}
+function _tdGrants() {
+  var cap = _tdCapState();
+  if (!cap || !cap.listingPrep || !cap.listingPrep.esop || !Array.isArray(cap.listingPrep.esop.grants)) return null;
+  return cap.listingPrep.esop.grants;
+}
+function _tdEquityStruct() {
+  var cap = _tdCapState();
+  return (cap && cap.equityStruct) ? cap.equityStruct : null;
+}
+function _tdFdShares() {
+  var eq = _tdEquityStruct();
+  if (!eq) return 0;
+  var existing = Math.max(1, Math.round((eq.regCapitalC || 0) / 100));
+  return Math.round(existing * 100 / Math.max(1, 100 - (eq.optionPoolPct || 0)));
+}
+/* 公司每股估值（分）：capital 集团估值 / 完全稀释股本，与授予行权价同口径 */
+function _tdRefPriceC() {
+  try {
+    if (typeof capGroupValuationC !== 'function') return null;
+    var fd = _tdFdShares();
+    if (!fd) return null;
+    var v = capGroupValuationC(_tdCapState() || undefined);
+    if (typeof v !== 'number' || !isFinite(v) || v <= 0) return null;
+    return Math.max(1, Math.round(v / fd));
+  } catch (e) { return null; }
+}
+function _tdVestedShares(g, day) {
+  try {
+    if (typeof _capEsopVestedShares === 'function') return _capEsopVestedShares(g, day);
+  } catch (e) {}
+  var elapsed = Math.max(0, (day == null ? _tdDay() : day) - (g.grantDay || 0));
+  if (elapsed < (g.cliffMonths || 0) * 30) return 0;
+  var frac = Math.min(1, elapsed / Math.max(1, (g.vestMonths || 48) * 30));
+  return Math.floor((g.shares || 0) * frac);
+}
+function _tdGrantById(grantId) {
+  var grants = _tdGrants();
+  if (!grants) return null;
+  for (var i = 0; i < grants.length; i++) if (grants[i].id === grantId) return grants[i];
+  return null;
+}
+/* 个人台账同步：把 capital 里已行权股数对到本人账上（老板此前在资本
+ * 页行过权的，这里补记投入，不重复算）；personal 由 grantLedger 汇总，
+ * 不另存一份会漂移的数。 */
+function _tdSyncGrantLedger(t) {
+  var grants = _tdGrants();
+  if (!grants || !t) return 0;
+  var changed = 0;
+  grants.forEach(function (g) {
+    var gl = t.grantLedger[g.id];
+    if (!gl) {
+      gl = t.grantLedger[g.id] = {
+        grantId: g.id, empId: g.empId, empName: g.empName, sharesHeld: 0,
+        boughtBackShares: 0, investedYuan: 0, divGrossYuan: 0, divNetYuan: 0,
+        buybackYuan: 0, lastRemindedVested: 0, lastExerciseSyncShares: 0,
+      };
+      changed++;
+    }
+    gl.empId = g.empId; gl.empName = g.empName;
+    var exercised = g.exercisedShares || 0;
+    var delta = exercised - (gl.lastExerciseSyncShares || 0);
+    if (delta > 0) {
+      gl.sharesHeld += delta;
+      gl.investedYuan += Math.floor(delta * (g.strikeC || 0) / 100);
+      gl.lastExerciseSyncShares = exercised;
+      changed++;
+    }
+  });
+  var personal = {};
+  Object.keys(t.grantLedger).forEach(function (gid) {
+    var gl = t.grantLedger[gid];
+    var key = String(gl.empId);
+    if (!personal[key]) personal[key] = {
+      empId: gl.empId, empName: gl.empName, sharesHeld: 0, investedYuan: 0,
+      divGrossYuan: 0, divNetYuan: 0, buybackYuan: 0, netCashYuan: 0,
+    };
+    var p = personal[key];
+    p.empName = gl.empName;
+    p.sharesHeld += gl.sharesHeld || 0;
+    p.investedYuan += gl.investedYuan || 0;
+    p.divGrossYuan += gl.divGrossYuan || 0;
+    p.divNetYuan += gl.divNetYuan || 0;
+    p.buybackYuan += gl.buybackYuan || 0;
+    p.netCashYuan = p.divNetYuan + p.buybackYuan - p.investedYuan;
+  });
+  t.personal = personal;
+  return changed;
+}
+/* 员工行权决策（只读演算，不建键）：值不值、掏不掏得起、还剩多久 */
+function talentDeepEsopDecision(grantId) {
+  var g = _tdGrantById(grantId);
+  if (!g) return { ok: false, reachable: !!_tdGrants(), reason: _tdGrants() ? '没有这份期权。' : '还没有员工期权记录，先设立期权池并授予核心员工。' };
+  var day = _tdDay();
+  var vested = _tdVestedShares(g, g.leaveDay != null ? g.leaveDay : day);
+  var exercisable = Math.max(0, vested - (g.exercisedShares || 0));
+  var remaining = Math.max(0, (g.shares || 0) - (g.exercisedShares || 0) - (g.forfeitedShares || 0));
+  var refC = _tdRefPriceC();
+  var costYuan = Math.floor(exercisable * (g.strikeC || 0) / 100);
+  var emp = _tdEmpById(g.empId);
+  var salary = emp ? emp.salary : null;
+  var affordable = salary ? costYuan <= salary * 18 : costYuan <= 200000;
+  var inMoney = refC != null && refC > (g.strikeC || 0);
+  var deadlineLeft = g.exerciseDeadlineDay != null ? g.exerciseDeadlineDay - day : null;
+  var advice, adviceText;
+  if (exercisable <= 0) {
+    advice = '还没到时候';
+    adviceText = remaining > 0
+      ? '还没归属到能行权的份额（' + (g.cliffMonths || 0) + ' 个月悬崖、' + (g.vestMonths || 48) + ' 个月归属），再等等。'
+      : '这份期权已经行权或收回完了，没有可行的份额。';
+  } else if (refC == null) {
+    advice = '先观望';
+    adviceText = '眼下算不出公司每股值多少，' + g.empName + ' 先观望，不急着掏钱行权。';
+  } else if (!inMoney) {
+    advice = '不划算';
+    adviceText = '行权价每股 ' + _tdMoney((g.strikeC || 0) / 100) + '，公司每股估值约 ' + _tdMoney(refC / 100) + '，现在行权是亏的，' + g.empName + ' 不会掏这个钱。';
+  } else if (!affordable) {
+    advice = '掏不起全额';
+    adviceText = '行权要掏 ' + _tdMoney(costYuan) + '，超过' + g.empName + ' 一年半的月薪，他最多行一部分。';
+  } else if (deadlineLeft != null && deadlineLeft <= TALENT_DEEP_PARAMS.esop.deadlineWarnDays) {
+    advice = '赶在截止前行权';
+    adviceText = g.empName + ' 已离职，行权窗还剩 ' + Math.max(0, deadlineLeft) + ' 天，每股估值高于行权价，他会赶在截止前行权。';
+  } else if (refC >= (g.strikeC || 0) * TALENT_DEEP_PARAMS.esop.exerciseRefMultiple) {
+    advice = '值得行权';
+    adviceText = '公司每股估值约 ' + _tdMoney(refC / 100) + '，是行权价的 ' + Math.round(refC / Math.max(1, g.strikeC) * 10) / 10 + ' 倍，' + g.empName + ' 掏 ' + _tdMoney(costYuan) + ' 行权划算。';
+  } else {
+    advice = '可以再等等';
+    adviceText = '每股估值略高于行权价，' + g.empName + ' 不急，等归属更多或估值再涨些。';
+  }
+  return {
+    ok: true, reachable: true, grantId: g.id, empId: g.empId, empName: g.empName,
+    status: g.status, shares: g.shares, vestedShares: vested,
+    exercisableShares: exercisable, exercisedShares: g.exercisedShares || 0,
+    forfeitedShares: g.forfeitedShares || 0, remainingShares: remaining,
+    strikeC: g.strikeC, refPriceC: refC, costYuan: costYuan,
+    inMoney: inMoney, affordable: affordable, salaryYuan: salary,
+    deadlineDay: g.exerciseDeadlineDay, deadlineLeftDays: deadlineLeft,
+    advice: advice, adviceText: adviceText,
+  };
+}
+/* 员工行权落地：走 capital 既有入口，行权款真进公司现金 */
+function talentDeepEsopExercise(grantId, sharesWanted) {
+  var g = _tdGrantById(grantId);
+  if (!g) return { ok: false, reachable: !!_tdGrants(), reason: _tdGrants() ? '没有这份期权。' : '还没有员工期权记录，先设立期权池并授予核心员工。' };
+  if (typeof capEsopExercise !== 'function')
+    return { ok: false, reachable: false, reason: '股权激励账目暂时打不开，行权先办不了。' };
+  var t = _tdState(true);
+  _tdSyncGrantLedger(t);
+  var beforeExercised = g.exercisedShares || 0;
+  var r;
+  try { r = capEsopExercise(grantId, sharesWanted); } catch (e) { r = null; }
+  if (!r || !r.ok) return { ok: false, reachable: true, reason: (r && r.reason) || '行权没办成。' };
+  var gl = t.grantLedger[g.id];
+  gl.sharesHeld += r.shares;
+  gl.investedYuan += r.paidYuan;
+  gl.lastExerciseSyncShares = g.exercisedShares || (beforeExercised + r.shares);
+  gl.lastRemindedVested = Math.max(gl.lastRemindedVested || 0, _tdVestedShares(g, g.leaveDay != null ? g.leaveDay : _tdDay()));
+  t.stats.exerciseYuan += r.paidYuan;
+  _tdSyncGrantLedger(t);
+  _tdLedger(t, '员工行权', r.paidYuan, g.empName + ' 行权 ' + r.shares.toLocaleString() + ' 股，自己掏 ' + _tdMoney(r.paidYuan) + ' 进了公司现金');
+  _tdLog('股权激励', g.empName + ' 行权 ' + r.shares.toLocaleString() + ' 股，自己掏 ' + _tdMoney(r.paidYuan) + ' 进公司现金，手里持有公司股份');
+  var emp = _tdEmpById(g.empId);
+  if (emp) { _tdBumpSat(emp, 5, -2); _tdCareerLog(emp, '行权 ' + r.shares.toLocaleString() + ' 股，成了公司股东'); }
+  _tdNotice(t, '股权激励', g.empName + ' 已行权 ' + r.shares.toLocaleString() + ' 股，行权款 ' + _tdMoney(r.paidYuan) + ' 进了公司现金。');
+  return {
+    ok: true, grant: g, shares: r.shares, paidYuan: r.paidYuan,
+    employeePct: r.employeePct, optionPoolPct: r.optionPoolPct,
+    personal: t.personal[String(g.empId)] || null, cashYuan: _tdCash(),
+  };
+}
+/* 持股分红到员工：poolYuan 是公司这次分红总额，员工按已行权比例拿
+ * 自己那份，代扣 20% 个税。若 capital 分红已把这份记进公司应付，
+ * 冲应付不重复扣现金；否则从公司现金真付。opts.key 防重复发放。 */
+function talentDeepEsopDividend(poolYuan, opts) {
+  opts = opts || {};
+  var grants = _tdGrants();
+  if (!grants) return { ok: false, reachable: false, reason: '还没有员工期权记录，没有员工持股可分红。' };
+  poolYuan = Math.floor(+poolYuan || 0);
+  if (poolYuan <= 0) return { ok: false, reachable: true, reason: '分红总额要大于零。' };
+  var t = _tdState(true);
+  if (opts.key && t.ledger.some(function (x) { return x.key === opts.key; }))
+    return { ok: false, reachable: true, duplicate: true, reason: '这笔分红已经发过了，不重复发。' };
+  _tdSyncGrantLedger(t);
+  var holders = grants.filter(function (g) {
+    var gl = t.grantLedger[g.id];
+    return gl && gl.sharesHeld > 0 && (g.exercisedPct || 0) > 0;
+  });
+  if (!holders.length) return { ok: false, reachable: true, reason: '还没有员工行权持股，分红到不了员工手里。' };
+  var employeePct = holders.reduce(function (n, g) { return n + (g.exercisedPct || 0); }, 0);
+  var grossTotal = Math.floor(poolYuan * employeePct / 100);
+  if (grossTotal <= 0) return { ok: false, reachable: true, reason: '员工持股比例太小，这次分红分到员工头上凑不满一元。' };
+  var cap = _tdCapState();
+  var fromPayable = !!(cap && typeof cap.payablesC === 'number' && cap.payablesC >= grossTotal * 100);
+  if (!fromPayable && _tdCash() < grossTotal)
+    return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，员工持股分红要付 ' + _tdMoney(grossTotal) + '，付不出。' };
+  if (fromPayable) cap.payablesC -= grossTotal * 100;
+  else if (!_tdSpend(grossTotal, '员工持股分红')) return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
+  var taxRate = TALENT_DEEP_PARAMS.esop.divTaxRate;
+  var paid = [], grossLeft = grossTotal, taxTotal = 0, netTotal = 0;
+  holders.forEach(function (g, ix) {
+    var gross = ix === holders.length - 1 ? grossLeft
+      : Math.min(grossLeft, Math.floor(poolYuan * (g.exercisedPct || 0) / 100));
+    grossLeft -= gross;
+    var tax = Math.round(gross * taxRate);
+    var net = gross - tax;
+    taxTotal += tax; netTotal += net;
+    var gl = t.grantLedger[g.id];
+    gl.divGrossYuan += gross; gl.divNetYuan += net;
+    paid.push({ grantId: g.id, empId: g.empId, empName: g.empName, pct: g.exercisedPct, grossYuan: gross, taxYuan: tax, netYuan: net });
+    var emp = _tdEmpById(g.empId);
+    if (emp) { _tdBumpSat(emp, 4, -2); _tdCareerLog(emp, '拿到持股分红 ' + _tdMoney(net) + '（已代扣个税 ' + _tdMoney(tax) + '）'); }
+  });
+  if (cap && typeof cap.taxPayableC === 'number') cap.taxPayableC += taxTotal * 100;
+  t.stats.divGrossYuan += grossTotal;
+  t.stats.divNetYuan += netTotal;
+  _tdSyncGrantLedger(t);
+  _tdLedger(t, '持股分红', -grossTotal, '公司分红 ' + _tdMoney(poolYuan) + '，员工持股那份 ' + _tdMoney(grossTotal) + ' 分到 ' + paid.length + ' 人（代扣个税 ' + _tdMoney(taxTotal) + '）' + (fromPayable ? '，从公司应付里冲' : ''), opts.key || null);
+  _tdLog('股权激励', '员工持股分红：' + paid.map(function (p) { return p.empName + ' 到账 ' + _tdMoney(p.netYuan); }).join('、') + '（已代扣个税）');
+  _tdNotice(t, '股权激励', '持股分红已发到 ' + paid.length + ' 名员工手里，共 ' + _tdMoney(netTotal) + '（税后）。');
+  return {
+    ok: true, poolYuan: poolYuan, employeePct: Math.round(employeePct * 10000) / 10000,
+    grossYuan: grossTotal, taxYuan: taxTotal, netYuan: netTotal,
+    fromPayable: fromPayable, paid: paid, cashYuan: _tdCash(),
+  };
+}
+/* 离职回购结算：公司按行权价与每股估值孰高买回已行权股份，份额回池 */
+function talentDeepEsopBuyback(grantId, opts) {
+  opts = opts || {};
+  var g = _tdGrantById(grantId);
+  if (!g) return { ok: false, reachable: !!_tdGrants(), reason: _tdGrants() ? '没有这份期权。' : '还没有员工期权记录。' };
+  var t = _tdState(true);
+  _tdSyncGrantLedger(t);
+  var gl = t.grantLedger[g.id];
+  if (!gl || gl.sharesHeld <= 0) return { ok: false, reachable: true, reason: g.empName + ' 手里没有已行权的股份，不用回购。' };
+  if (_tdEmpById(g.empId) && !opts.allowActive)
+    return { ok: false, reachable: true, reason: g.empName + ' 还在职，股份先留着；离职后再谈回购。' };
+  var refC = _tdRefPriceC();
+  var priceC = Math.max(g.strikeC || 0, refC || 0);
+  if (priceC <= 0) return { ok: false, reachable: true, reason: '算不出回购价，先办不了。' };
+  var shares = gl.sharesHeld;
+  var amountYuan = Math.floor(shares * priceC / 100);
+  if (amountYuan <= 0) return { ok: false, reachable: true, reason: '回购金额凑不满一元。' };
+  if (_tdCash() < amountYuan)
+    return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，回购' + g.empName + ' 的股份要 ' + _tdMoney(amountYuan) + '，付不出。' };
+  if (!_tdSpend(amountYuan, '离职回购员工股份（' + g.empName + '）'))
+    return { ok: false, reachable: true, reason: '回购的钱没付出去。' };
+  gl.sharesHeld = 0;
+  gl.boughtBackShares += shares;
+  gl.buybackYuan += amountYuan;
+  var pctPoints = g.shares ? Math.round((g.pct || 0) * shares / g.shares * 10000) / 10000 : 0;
+  var eq = _tdEquityStruct();
+  if (eq && pctPoints > 0) {
+    eq.employeePct = Math.round(Math.max(0, (eq.employeePct || 0) - pctPoints) * 10000) / 10000;
+    eq.optionPoolPct = Math.round(((eq.optionPoolPct || 0) + pctPoints) * 10000) / 10000;
+    if (Array.isArray(eq.history)) eq.history.push({ day: _tdDay(), kind: '离职回购', note: '回购' + g.empName + ' 已行权股份 ' + shares.toLocaleString() + ' 股（' + pctPoints + '%），份额回到期权池' });
+  }
+  t.stats.buybackYuan += amountYuan;
+  _tdSyncGrantLedger(t);
+  _tdLedger(t, '离职回购', -amountYuan, '回购' + g.empName + ' 的 ' + shares.toLocaleString() + ' 股，每股 ' + _tdMoney(priceC / 100) + '，共 ' + _tdMoney(amountYuan));
+  _tdLog('股权激励', g.empName + ' 离职回购结算：公司以每股 ' + _tdMoney(priceC / 100) + ' 买回 ' + shares.toLocaleString() + ' 股，付 ' + _tdMoney(amountYuan) + '，份额回到期权池');
+  _tdNotice(t, '股权激励', g.empName + ' 的股份已回购结算，付 ' + _tdMoney(amountYuan) + '。');
+  return {
+    ok: true, grantId: g.id, empName: g.empName, shares: shares, priceC: priceC,
+    refPriceC: refC, amountYuan: amountYuan, pctPoints: pctPoints,
+    personal: t.personal[String(g.empId)] || null, cashYuan: _tdCash(),
+  };
+}
+function _tdTickEsop(t, day) {
+  var grants = _tdGrants();
+  if (!grants) return 0;
+  var changed = _tdSyncGrantLedger(t);
+  grants.forEach(function (g) {
+    var gl = t.grantLedger[g.id];
+    if (!gl) return;
+    var vested = _tdVestedShares(g, g.leaveDay != null ? g.leaveDay : day);
+    if (vested > (gl.lastRemindedVested || 0)) {
+      var newly = vested - (gl.lastRemindedVested || 0);
+      gl.lastRemindedVested = vested;
+      changed++;
+      if ((g.exercisedShares || 0) < vested) {
+        _tdNotice(t, '股权激励', g.empName + ' 的期权又归属了 ' + newly.toLocaleString() + ' 股，累计可行权 ' +
+          Math.max(0, vested - (g.exercisedShares || 0)).toLocaleString() + ' 股。');
+        _tdLog('股权激励', g.empName + ' 的期权归属到 ' + vested.toLocaleString() + ' 股，可以行权了');
+      }
+    }
+    if (gl.sharesHeld > 0 && !_tdEmpById(g.empId) && !gl.buybackNoticed) {
+      gl.buybackNoticed = true;
+      _tdNotice(t, '股权激励', g.empName + ' 已离职，手里还有 ' + gl.sharesHeld.toLocaleString() + ' 股已行权股份，可以谈回购结算。');
+      changed++;
+    }
+    /* 员工自己的行权决策：离职行权窗快关且划算，或全部归属且估值
+     * 明显高于行权价、掏得起，就自己掏钱行权（真金进公司）。 */
+    var dec = talentDeepEsopDecision(g.id);
+    if (dec.ok && dec.exercisableShares > 0 && dec.inMoney) {
+      var deadlineSoon = dec.deadlineLeftDays != null && dec.deadlineLeftDays >= 0 &&
+        dec.deadlineLeftDays <= TALENT_DEEP_PARAMS.esop.deadlineWarnDays;
+      var fullyVested = dec.remainingShares > 0 && dec.exercisableShares >= dec.remainingShares;
+      var richEnough = dec.refPriceC != null &&
+        dec.refPriceC >= (g.strikeC || 0) * TALENT_DEEP_PARAMS.esop.exerciseRefMultiple;
+      if (deadlineSoon || (fullyVested && richEnough && dec.affordable)) {
+        var r = talentDeepEsopExercise(g.id);
+        if (r.ok) changed++;
+      }
+    }
+  });
+  return changed;
+}
+
+/* ================= 日界与总览 ================= */
+function talentDeepTick(dayOpt) {
+  var day = (typeof dayOpt === 'number') ? dayOpt : _tdDay();
+  var t = _tdState(false);
+  if (!t) {
+    if (!_tdGrants() || !_tdGrants().length) return { ok: true, noop: true, day: day };
+    t = _tdState(true); /* 有期权授予才建账，归属提醒与行权决策要落台账 */
+  }
+  var changed = 0;
+  changed += _tdTickTrainees(t, day);
+  changed += _tdTickVacancies(t, day);
+  changed += _tdTickEsop(t, day);
+  if (day > t.lastTickDay) t.lastTickDay = day;
+  return { ok: true, noop: false, day: day, changed: changed };
+}
+function talentDeepOverview() {
+  var t = _tdState(false);
+  if (t) talentDeepTick(); /* 读入口先懒结算，幂等 */
+  t = _tdState(false);
+  var stats = t ? t.stats : _tdBlank().stats;
+  var trainees = t ? t.trainees : [];
+  var recruited = stats.traineeRecruited || 0;
+  var retained = trainees.filter(function (x) { return x.status === '轮岗中' || x.status === '已结业定岗'; }).length;
+  var grants = _tdGrants();
+  var eq = _tdEquityStruct();
+  var grantRows = (grants || []).map(function (g) {
+    var gl = t && t.grantLedger[g.id] ? t.grantLedger[g.id] : null;
+    var dec = talentDeepEsopDecision(g.id);
+    return {
+      id: g.id, empId: g.empId, empName: g.empName, pos: g.pos, dept: g.dept,
+      pct: g.pct, shares: g.shares, strikeC: g.strikeC, status: g.status,
+      vestedShares: dec.ok ? dec.vestedShares : 0,
+      exercisableShares: dec.ok ? dec.exercisableShares : 0,
+      exercisedShares: g.exercisedShares || 0, exercisedPct: g.exercisedPct || 0,
+      forfeitedShares: g.forfeitedShares || 0,
+      sharesHeld: gl ? gl.sharesHeld : (g.exercisedShares || 0),
+      investedYuan: gl ? gl.investedYuan : 0,
+      divNetYuan: gl ? gl.divNetYuan : 0, buybackYuan: gl ? gl.buybackYuan : 0,
+      advice: dec.ok ? dec.advice : '', adviceText: dec.ok ? dec.adviceText : (dec.reason || ''),
+      deadlineDay: g.exerciseDeadlineDay,
+      inRoster: !!_tdEmpById(g.empId),
+    };
+  });
+  return {
+    day: _tdDay(), cashYuan: _tdCash(), hasState: !!t,
+    trainees: trainees,
+    traineeActive: trainees.filter(function (x) { return x.status === '轮岗中'; }).length,
+    traineeGraduated: stats.traineeGraduated || 0,
+    traineeLeft: stats.traineeLeft || 0,
+    traineeRecruited: recruited,
+    retentionRate: recruited ? Math.round(retained / recruited * 1000) / 10 : null,
+    vacancies: t ? t.vacancies : [],
+    esop: {
+      reachable: !!grants,
+      poolPct: eq ? (eq.optionPoolPct || 0) : 0,
+      employeePct: eq ? (eq.employeePct || 0) : 0,
+      refPriceC: grants ? _tdRefPriceC() : null,
+      grants: grantRows,
+      personal: t ? t.personal : {},
+    },
+    notices: t ? t.notices : [],
+    ledger: t ? t.ledger : [],
+    stats: stats,
+    params: TALENT_DEEP_PARAMS,
+  };
+}
+
+/* ---- 对外入口：GAME.mut.talentDeep / GAME.sel（守卫注册，不覆盖已有） ---- */
+try {
+  if (typeof GAME !== 'undefined' && GAME && GAME.mut && !GAME.mut.talentDeep) {
+    GAME.mut.talentDeep = {
+      recruitTrainees: talentDeepRecruitTrainees,
+      postVacancy: talentDeepPostVacancy,
+      applyVacancy: talentDeepApplyVacancy,
+      closeVacancy: talentDeepCloseVacancy,
+      comfortLosers: talentDeepComfortLosers,
+      externalHire: talentDeepExternalHire,
+      esopExercise: talentDeepEsopExercise,
+      esopDividend: talentDeepEsopDividend,
+      esopBuyback: talentDeepEsopBuyback,
+      tick: talentDeepTick,
+    };
+  }
+  if (typeof GAME !== 'undefined' && GAME && GAME.sel && !GAME.sel.talentDeepOverview) {
+    GAME.sel.talentDeepOverview = talentDeepOverview;
+    GAME.sel.talentDeepEsopDecision = talentDeepEsopDecision;
+  }
+} catch (e) {}

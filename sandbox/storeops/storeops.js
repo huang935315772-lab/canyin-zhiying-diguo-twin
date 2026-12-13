@@ -107,6 +107,30 @@ var STOREOPS_PARAMS = {
   },
   designDefault: { position: 'casual', style: 'warm', furniture: 'standard', kitchenGear: 'basic', flow: 'current', mode: 'full',
     layout: { dine: 55, kitchen: 25, room: 10, take: 10 } },
+  /* ===== v2.45 运营深化：门店分级 / 区域经理巡店 / 经营例会 =====
+   * 没定过级、没设区域经理、没开过例会的店与开局完全一样：不收费、
+   * 来客系数恒 1。定级后按月收运营投入，旗舰店资源倾斜来客略多，
+   * 培育店投入少、来客略少；三项影响合并封顶，只乘一次，不叠着算。 */
+  deepGrades: {
+    flagship: { name: '旗舰店', traffic: 1.03, fee30: 9000 },
+    standard: { name: '标准店', traffic: 1.00, fee30: 3000 },
+    nurture:  { name: '培育店', traffic: 0.99, fee30: 1200 },
+  },
+  deepFlagshipScore: 80, deepStandardScore: 58,   // 综合分门槛（营收/评分/健康/店龄）
+  deepManualFlagshipMin: 68,                      // 手动升旗舰的最低分，防硬抬
+  deepAdjustFee: 4000, deepAdjustCooldown: 30, deepManualLockDays: 60,
+  deepGradeCycleDays: 30, deepDowngradeGraceDays: 14, // 降级先预警、给整改期
+  deepRegionAppointFee: 8000, deepRegionAllowance30: 3000, // 任命费 + 每月区域津贴
+  deepRegionHireFee: 30000, deepRegionHireSalary30: 18000, // 新聘签约费 + 月薪
+  deepRegionSeveranceHire: 20000, deepRegionSeveranceAppoint: 5000,
+  deepInspectBaseCost: 800, deepInspectPerStore: 600, deepInspectMinGap: 3,
+  deepRectifyPerIssue: 2500, deepRectifyDays: 7, deepRecheckDays: 3,
+  deepMeeting: {
+    week:  { name: '周例会', base: 3000, perStore: 500, gap: 6, dueDays: 7, bonus: 5000 },
+    month: { name: '月例会', base: 8000, perStore: 1000, gap: 25, dueDays: 30, bonus: 15000 },
+  },
+  deepTrafficMin: 0.97, deepTrafficMax: 1.05,     // 分级+巡店+例会士气合并封顶
+  deepMeetingCap: 24, deepInspectionCap: 200,
 };
 
 /* ================= 工具 ================= */
@@ -189,6 +213,7 @@ function _soLog(kind, store, note) {
 function storeOpsRestore() {
   var st = storeOpsState();
   st._day = storeOpsDay();
+  if (st.deep) _soDeepState(); // v2.45：旧档没有 deep 就不建，照旧经营；有则补齐缺字段
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -830,6 +855,9 @@ function storeOpsTrafficFactor(storeOrId, day) {
   } catch (e) {}
   var ho = store.mgrHandover;
   if (ho && ho.status === '交接中' && d >= ho.startDay && d <= ho.endDay) f *= P.handoverTrafficFactor;
+  /* v2.45 运营深化：分级倾斜/巡店覆盖/例会士气合并封顶，只乘这一次；
+   * 没定级、没设区域经理、没开例会时恒 1。 */
+  try { f *= opsDeepTrafficFactor(store, d); } catch (e) {}
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -899,8 +927,10 @@ function storeOpsDayTick(day) {
       done.handover.push(s.id);
     }
   }
+  var deep = null;
+  try { deep = opsDeepTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep };
 }
 
 /* ================= 单店详情卡：装修 + 设计店面 + 换店长 ================= */
@@ -1071,6 +1101,9 @@ function storeOpsDetailHTML(storeOrId) {
       '<button id="sdMgrBtn" class="actBtn" style="min-height:44px">换店长 · 交接费 ' + _soMoney(P.mgrChangeFee) + '</button></div>';
   }
 
+  /* v2.45 运营深化：等级 / 区域经理巡店 / 例会 */
+  html += _soDeepHTML(store, day);
+
   /* v2.40 铺子与租金：续租谈判/签约/搬迁/买物业/进综合体（property.js 未拼入时不出现） */
   try {
     if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propDetailHTML === 'function') {
@@ -1225,6 +1258,752 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   }
+  _soDeepBind(root, store, say, refresh);
+}
+
+/* ================= v2.45 运营深化：分级 / 巡店 / 例会 =================
+ * 状态在 GAME.state.storeops.deep（懒种子）：没办过任何一件事就没有
+ * 这个字段，开局数字与旧档一模一样。钱只走 GAME.mut.money.spend；
+ * 预检不过一分不动。到期事项（月费/月薪/巡店/复查/降级/决议复盘）
+ * 全靠 dueDay + 状态翻转结算，opsDeepTick 重复调用不重复扣钱；
+ * 读与动作入口先懒结算，集成组也可把 opsDeepTick 挂日界
+ * （storeOpsDayTick 已顺带调用，time 事件订阅自动跑）。
+ * 来客影响只有一个出口 opsDeepTrafficFactor，乘进
+ * storeOpsTrafficFactor 一次并封顶，与装修/设计/物业各算各的、不重叠。 */
+function _soDeepPeek() {
+  var st = _soPeekState();
+  return (st && st.deep && typeof st.deep === 'object') ? st.deep : null;
+}
+function _soDeepState() {
+  var st = storeOpsState();
+  if (!st.deep || typeof st.deep !== 'object') {
+    st.deep = { seq: 0, grades: {}, regionMgrs: [], inspections: [], meetings: [],
+      nextGradeDay: null, morale: null, lastMeetingDay: {} };
+  }
+  var d = st.deep;
+  if (typeof d.seq !== 'number') d.seq = 0;
+  if (!d.grades || typeof d.grades !== 'object') d.grades = {};
+  if (!Array.isArray(d.regionMgrs)) d.regionMgrs = [];
+  if (!Array.isArray(d.inspections)) d.inspections = [];
+  if (!Array.isArray(d.meetings)) d.meetings = [];
+  if (!d.lastMeetingDay || typeof d.lastMeetingDay !== 'object') d.lastMeetingDay = {};
+  return d;
+}
+function _soDeepSpend(amount, why) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
+        typeof GAME.mut.money.spend === 'function') return !!GAME.mut.money.spend(amount, why);
+  } catch (e) {}
+  return false;
+}
+function _soDeepId(d, prefix) { d.seq++; return prefix + d.seq; }
+
+/* ---------- 门店分级 ---------- */
+/* 综合分只看店里真实近况：今日营收、评分、健康、店龄（没记开业日的
+ * 老店按开满一年算，与扩张那边同一口径）。 */
+function opsGradeScore(storeOrId) {
+  var store = _soResolveStore(storeOrId);
+  if (!store) return null;
+  var rev = _soNum(store.revenue, 0), rating = _soNum(store.rating, 0), health = _soNum(store.health, 0);
+  var age = (typeof store.openDay === 'number') ? Math.max(0, storeOpsDay() - store.openDay) : 365;
+  var ageScore = age >= 365 ? 10 : age >= 180 ? 7 : age >= 90 ? 4 : 2;
+  var score = _soClamp(rev / 9000, 0, 1) * 35 + _soClamp(rating / 5, 0, 1) * 25 +
+    _soClamp(health / 100, 0, 1) * 25 + ageScore;
+  return { score: Math.round(score * 10) / 10, revenue: rev, rating: rating, health: health, ageDays: age };
+}
+function _soGradeByScore(score) {
+  var P = STOREOPS_PARAMS;
+  return score >= P.deepFlagshipScore ? 'flagship' : score >= P.deepStandardScore ? 'standard' : 'nurture';
+}
+var _SO_GRADE_RANK = { nurture: 0, standard: 1, flagship: 2 };
+function _soGradeName(g) { return (STOREOPS_PARAMS.deepGrades[g] || {}).name || g; }
+function _soSetGrade(d, store, grade, day, via) {
+  var rec = d.grades[String(store.id)];
+  if (!rec) {
+    rec = { storeId: store.id, grade: grade, sinceDay: day, lastChangeDay: day,
+      manualUntil: 0, nextFeeDay: day + 30, warning: null, unpaid: false, history: [] };
+    d.grades[String(store.id)] = rec;
+  } else {
+    rec.history.push({ day: day, from: rec.grade, to: grade, via: via });
+    while (rec.history.length > 20) rec.history.shift();
+    rec.grade = grade; rec.sinceDay = day; rec.lastChangeDay = day; rec.warning = null;
+    /* 月费节奏不因换级重排：已排好的 nextFeeDay 照旧，到期按新等级收。 */
+    if (typeof rec.nextFeeDay !== 'number') rec.nextFeeDay = day + 30;
+  }
+  return rec;
+}
+/* 按近况给所有营业中的店定级（第一次定级免费，之后每 30 天自动复评；
+ * 手动定过的店在锁定期内不被自动改动。降级先预警、给整改期）。 */
+function opsGradeEvaluateAll() {
+  opsDeepTick();
+  var d = _soDeepState(), day = storeOpsDay(), rows = [];
+  var list = _soStoreList();
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s || _soStatus(s) === '停业整顿') continue;
+    var sc = opsGradeScore(s), want = _soGradeByScore(sc.score);
+    var rec = d.grades[String(s.id)];
+    if (!rec) { rec = _soSetGrade(d, s, want, day, '定级'); rows.push({ storeId: s.id, grade: want, score: sc.score, changed: true }); continue; }
+    if (rec.manualUntil > day) { rows.push({ storeId: s.id, grade: rec.grade, score: sc.score, changed: false, locked: true }); continue; }
+    if (_SO_GRADE_RANK[want] > _SO_GRADE_RANK[rec.grade]) {
+      _soSetGrade(d, s, want, day, '复评升级');
+      rows.push({ storeId: s.id, grade: want, score: sc.score, changed: true });
+    } else if (_SO_GRADE_RANK[want] < _SO_GRADE_RANK[rec.grade]) {
+      if (!rec.warning) {
+        rec.warning = { toGrade: want, sinceDay: day, dueDay: day + STOREOPS_PARAMS.deepDowngradeGraceDays, score: sc.score };
+        _soFeed((s.name || '门店') + '近况撑不住' + _soGradeName(rec.grade) + '了，先预警：' +
+          STOREOPS_PARAMS.deepDowngradeGraceDays + ' 天内把营收、评分和店面状态拉回来，不然降到' + _soGradeName(want) + '。');
+      }
+      rows.push({ storeId: s.id, grade: rec.grade, score: sc.score, changed: false, warning: rec.warning });
+    } else {
+      rec.warning = null;
+      rows.push({ storeId: s.id, grade: rec.grade, score: sc.score, changed: false });
+    }
+  }
+  d.nextGradeDay = day + STOREOPS_PARAMS.deepGradeCycleDays;
+  _soLog('gradeEval', null, '给 ' + rows.length + ' 家店按近况定级/复评。');
+  _soEmit('gradeEval', null);
+  return { ok: true, day: day, rows: rows, nextGradeDay: d.nextGradeDay };
+}
+/* 手动调整等级：真扣调整费，30 天内只能调一次，定下后 60 天自动复评
+ * 不改它；硬抬旗舰要综合分够格，防刷倾斜。 */
+function opsGradeAdjust(storeOrId, grade) {
+  opsDeepTick();
+  var P = STOREOPS_PARAMS, store = _soResolveStore(storeOrId), day = storeOpsDay();
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。' };
+  if (!P.deepGrades[grade]) return { ok: false, reason: '等级只能选旗舰店、标准店或培育店。' };
+  var d = _soDeepState(), rec = d.grades[String(store.id)];
+  if (rec && rec.grade === grade) return { ok: false, reason: (store.name || '这家店') + '已经是' + _soGradeName(grade) + '了，不用再调。' };
+  if (rec && day - rec.lastChangeDay < P.deepAdjustCooldown) {
+    return { ok: false, reason: (store.name || '这家店') + _soDate(rec.lastChangeDay) + '刚调过级，店里先按这个等级跑满 ' +
+      P.deepAdjustCooldown + ' 天，再过 ' + (P.deepAdjustCooldown - (day - rec.lastChangeDay)) + ' 天再调。' };
+  }
+  var sc = opsGradeScore(store);
+  if (grade === 'flagship' && sc.score < P.deepManualFlagshipMin) {
+    return { ok: false, reason: (store.name || '这家店') + '近况综合 ' + sc.score + ' 分，离旗舰店还差一截（至少 ' +
+      P.deepManualFlagshipMin + ' 分），先把营收、评分和店面状态做上去再抬。' };
+  }
+  if (_soCash() < P.deepAdjustFee) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，调整等级要 ' + _soMoney(P.deepAdjustFee) + '，等现金宽裕些再调。' };
+  }
+  if (!_soDeepSpend(P.deepAdjustFee, (store.name || '门店') + '调整等级')) {
+    return { ok: false, reason: '账上现金不够，没能调整等级。' };
+  }
+  var from = rec ? rec.grade : null;
+  rec = _soSetGrade(d, store, grade, day, '手动调整');
+  rec.manualUntil = day + P.deepManualLockDays;
+  var note = (store.name || '门店') + (from ? ('从' + _soGradeName(from) + '调到') : '定为') + _soGradeName(grade) +
+    '，调整费 ' + _soMoney(P.deepAdjustFee) + '；往后每月运营投入 ' + _soMoney(P.deepGrades[grade].fee30) + '。';
+  _soLog('gradeAdjust', store, note); _soFeed(note); _soEmit('gradeAdjust', store);
+  return { ok: true, storeId: store.id, from: from, grade: grade, fee: P.deepAdjustFee, note: note };
+}
+function opsGradeOf(storeOrId) {
+  opsDeepTick();
+  var store = _soResolveStore(storeOrId);
+  if (!store) return null;
+  var d = _soDeepPeek(), rec = d ? d.grades[String(store.id)] : null;
+  var sc = opsGradeScore(store);
+  if (!rec) return { storeId: store.id, grade: null, suggested: _soGradeByScore(sc.score), score: sc.score, detail: sc };
+  return { storeId: store.id, grade: rec.grade, gradeName: _soGradeName(rec.grade),
+    suggested: _soGradeByScore(sc.score), score: sc.score, detail: sc,
+    sinceDay: rec.sinceDay, manualUntil: rec.manualUntil, nextFeeDay: rec.nextFeeDay,
+    fee30: STOREOPS_PARAMS.deepGrades[rec.grade].fee30, warning: rec.warning || null,
+    unpaid: !!rec.unpaid, history: rec.history || [] };
+}
+
+/* ---------- 区域经理巡店 ---------- */
+function _soRegionMgrOf(city) {
+  var d = _soDeepPeek();
+  if (!d || !city) return null;
+  for (var i = 0; i < d.regionMgrs.length; i++) if (d.regionMgrs[i].city === city) return d.regionMgrs[i];
+  return null;
+}
+function _soCityStores(city) {
+  return _soStoreList().filter(function (s) { return s && s.city === city; });
+}
+/* 能任区域经理的人：运营管理中心骨干，或能力与绩效都 ≥75；现任店长、
+ * 已任区域经理的不入围。 */
+function opsRegionMgrCandidates(city) {
+  opsDeepTick();
+  var emps = _soEmpList(), out = [];
+  if (!emps) { out.note = '花名册还没备好，可以先新聘一位区域经理。'; return out; }
+  var mgrNames = {}, taken = {};
+  _soStoreList().forEach(function (s) { if (s && s.mgr) mgrNames[s.mgr] = true; });
+  var d = _soDeepPeek();
+  if (d) d.regionMgrs.forEach(function (r) { if (r.empId != null) taken[String(r.empId)] = true; });
+  emps.forEach(function (e) {
+    if (!e || e.id == null || !e.name) return;
+    if (e.status && e.status !== '在职') return;
+    if (mgrNames[e.name] || taken[String(e.id)]) return;
+    var ok = (e.dept === 'ops' && _soNum(e.ability, 0) >= 70) ||
+      (_soNum(e.ability, 0) >= 75 && _soNum(e.perf, 0) >= 75);
+    if (!ok) return;
+    out.push({ id: e.id, name: e.name, pos: _soEmpPos(e), dept: e.dept || '',
+      ability: _soNum(e.ability, 0), perf: _soNum(e.perf, 0), salary: _soNum(e.salary, 0) });
+  });
+  out.sort(function (a, b) { return (b.ability + b.perf) - (a.ability + a.perf); });
+  return out.slice(0, 12);
+}
+var _SO_HIRE_NAMES = ['周建军', '吴晓峰', '郑海涛', '孙丽华', '胡志强', '郭春梅', '何俊杰', '罗玉兰'];
+/* 任命或新聘区域经理（opts: {empId} 任命现有骨干 / {hire:true, name?}
+ * 新聘；cycleDays 巡店周期 7/14/30）。一座城市一位，真扣任命/签约费，
+ * 往后每月津贴或月薪在到期日真扣。 */
+function opsAppointRegionMgr(city, opts) {
+  opsDeepTick();
+  var P = STOREOPS_PARAMS, day = storeOpsDay();
+  opts = opts || {};
+  if (!city) return { ok: false, reason: '先选一座城市，再定谁管这一片。' };
+  if (!_soCityStores(city).length) return { ok: false, reason: city + '还没有咱们的店，先开店再设区域经理。' };
+  if (_soRegionMgrOf(city)) return { ok: false, reason: city + '已经有区域经理' + _soRegionMgrOf(city).name + '了，先撤换再任命新人。' };
+  var cycle = [7, 14, 30].indexOf(opts.cycleDays) >= 0 ? opts.cycleDays : 14;
+  var d = _soDeepState(), rec, fee, note;
+  if (opts.hire) {
+    fee = P.deepRegionHireFee;
+    if (_soCash() < fee) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，新聘区域经理签约费要 ' + _soMoney(fee) + '。' };
+    if (!_soDeepSpend(fee, city + '区域经理签约费')) return { ok: false, reason: '账上现金不够，没能聘成。' };
+    var name = opts.name || _SO_HIRE_NAMES[d.seq % _SO_HIRE_NAMES.length];
+    rec = { id: _soDeepId(d, 'RM'), city: city, name: name, empId: null, hired: true,
+      sinceDay: day, cycleDays: cycle, nextInspectDay: day + 3, lastInspectDay: null,
+      nextPayDay: day + 30, pay30: P.deepRegionHireSalary30, unpaid: false, inspectCount: 0 };
+    var emps = _soEmpList();
+    if (emps) {
+      var emp = { id: 'rm-' + rec.id, name: name, pos: '区域经理', slot: '区域经理', dept: 'ops',
+        ability: 78, perf: 75, salary: P.deepRegionHireSalary30, workload: 85, status: '在职' };
+      emps.push(emp); rec.empId = emp.id;
+    }
+    note = name + '新聘为' + city + '区域经理，签约费 ' + _soMoney(fee) + '，月薪 ' +
+      _soMoney(P.deepRegionHireSalary30) + '，每 ' + cycle + ' 天巡一轮店。';
+  } else {
+    var emp2 = _soEmpById(opts.empId);
+    if (!emp2) return { ok: false, reason: '先挑一位能管这一片的人，或直接新聘一位。' };
+    var cands = opsRegionMgrCandidates(city);
+    if (!cands.some(function (c) { return String(c.id) === String(emp2.id); })) {
+      return { ok: false, reason: emp2.name + '眼下接不了这一片（要运营管理中心骨干，或能力与绩效都到 75 以上，且不能正管着一家店）。' };
+    }
+    fee = P.deepRegionAppointFee;
+    if (_soCash() < fee) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，任命费要 ' + _soMoney(fee) + '。' };
+    if (!_soDeepSpend(fee, city + '区域经理任命费')) return { ok: false, reason: '账上现金不够，没能任命。' };
+    rec = { id: _soDeepId(d, 'RM'), city: city, name: emp2.name, empId: emp2.id, hired: false,
+      sinceDay: day, cycleDays: cycle, nextInspectDay: day + 3, lastInspectDay: null,
+      nextPayDay: day + 30, pay30: P.deepRegionAllowance30, unpaid: false, inspectCount: 0,
+      prevPos: _soEmpPos(emp2), prevDept: emp2.dept || '' };
+    emp2.pos = '区域经理'; if (emp2.slot !== undefined) emp2.slot = '区域经理';
+    emp2.dept = 'ops'; emp2.workload = Math.min(115, Math.max(_soNum(emp2.workload, 0), 90));
+    note = emp2.name + '任' + city + '区域经理，任命费 ' + _soMoney(fee) + '，每月区域津贴 ' +
+      _soMoney(P.deepRegionAllowance30) + '，每 ' + cycle + ' 天巡一轮店。';
+  }
+  d.regionMgrs.push(rec);
+  _soLog('regionMgr', null, note); _soFeed(note); _soEmit('regionMgr', null);
+  return { ok: true, mgr: rec, fee: fee, note: note };
+}
+function opsRemoveRegionMgr(city) {
+  opsDeepTick();
+  var P = STOREOPS_PARAMS, d = _soDeepPeek(), rec = _soRegionMgrOf(city);
+  if (!rec) return { ok: false, reason: city + '还没有区域经理。' };
+  var fee = rec.hired ? P.deepRegionSeveranceHire : P.deepRegionSeveranceAppoint;
+  if (_soCash() < fee) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，撤换要结清 ' + _soMoney(fee) + '，先缓一缓。' };
+  if (!_soDeepSpend(fee, city + '区域经理撤换结清')) return { ok: false, reason: '账上现金不够，没能撤换。' };
+  d.regionMgrs = d.regionMgrs.filter(function (r) { return r !== rec; });
+  var emp = rec.empId != null ? _soEmpById(rec.empId) : null;
+  if (emp && rec.hired) emp.status = '离职';
+  else if (emp) { emp.pos = rec.prevPos || '运营督导'; if (emp.slot !== undefined) emp.slot = emp.pos; emp.dept = rec.prevDept || 'ops'; }
+  var note = rec.name + '不再管' + city + '这一片，结清了 ' + _soMoney(fee) + '；没销项的整改还挂在店里，等新人接着盯。';
+  _soLog('regionMgrRemove', null, note); _soFeed(note); _soEmit('regionMgrRemove', null);
+  return { ok: true, fee: fee, note: note };
+}
+function _soInspectIssues(store) {
+  var issues = [];
+  if (_soNum(store.health, 0) < 75) issues.push('店面状态只有 ' + _soNum(store.health, 0) + ' 分，后厨和前厅都得收拾');
+  if (_soNum(store.rating, 0) < 4.2) issues.push('评分 ' + _soNum(store.rating, 0) + '，客人抱怨得盯着改');
+  if (_soNum(store.revenue, 0) < 4000) issues.push('今日营收 ' + _soMoney(_soNum(store.revenue, 0)) + '，进店的人太少');
+  if (store.cert && store.cert !== '齐全') issues.push('证照是「' + store.cert + '」，得补齐');
+  return issues;
+}
+/* 巡一轮：真扣差旅费，逐店看真实近况，有问题立整改（7 天期限），
+ * 没问题记通过、店里状态略好。现金不够整轮顺延，不白巡。 */
+function _soRunInspection(d, rec, day) {
+  var P = STOREOPS_PARAMS;
+  var stores = _soCityStores(rec.city).filter(function (s) { return _soStatus(s) === '营业中'; });
+  if (!stores.length) { rec.nextInspectDay = day + rec.cycleDays; return { ok: false, reason: rec.city + '眼下没有营业中的店，这一轮先跳过。', records: [] }; }
+  var cost = P.deepInspectBaseCost + P.deepInspectPerStore * stores.length;
+  if (_soCash() < cost) {
+    rec.nextInspectDay = day + 1; rec.pendingInspect = true;
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + rec.name + '巡' + rec.city +
+      '一轮差旅要 ' + _soMoney(cost) + '，顺延到明天再看。', cost: cost, records: [] };
+  }
+  if (!_soDeepSpend(cost, rec.city + '区域巡店差旅')) return { ok: false, reason: '账上现金不够，这一轮巡店没跑成。', cost: cost, records: [] };
+  rec.pendingInspect = false;
+  rec.lastInspectDay = day; rec.nextInspectDay = day + rec.cycleDays; rec.inspectCount++;
+  var records = [];
+  stores.forEach(function (s) {
+    var issues = _soInspectIssues(s);
+    var r = { id: _soDeepId(d, 'IN'), storeId: s.id, storeName: s.name || '', city: rec.city,
+      mgrName: rec.name, day: day, issues: issues,
+      status: issues.length ? '待整改' : '已通过',
+      dueDay: issues.length ? day + P.deepRectifyDays : null, recheckDay: null, failCount: 0 };
+    d.inspections.push(r); records.push(r);
+    if (!issues.length) s.health = Math.min(100, _soNum(s.health, 0) + 1);
+    else _soFeed(rec.name + '巡到' + (s.name || '门店') + '，查出 ' + issues.length + ' 处要改：' + issues.join('；') +
+      '。' + _soDate(r.dueDay) + '前整改完，区域经理再来复查。');
+  });
+  while (d.inspections.length > P.deepInspectionCap) {
+    var idx = d.inspections.findIndex(function (r) { return r.status === '已通过' || r.status === '已销项'; });
+    if (idx < 0) break;
+    d.inspections.splice(idx, 1);
+  }
+  var bad = records.filter(function (r) { return r.issues.length; }).length;
+  var note = rec.name + '巡完' + rec.city + ' ' + stores.length + ' 家店，差旅 ' + _soMoney(cost) +
+    (bad ? ('，' + bad + ' 家立了整改。') : '，家家都过关。');
+  _soLog('inspect', null, note); _soFeed(note); _soEmit('inspect', null);
+  return { ok: true, cost: cost, records: records, note: note };
+}
+function opsInspectNow(city) {
+  opsDeepTick();
+  var rec = _soRegionMgrOf(city), day = storeOpsDay();
+  if (!rec) return { ok: false, reason: city + '还没有区域经理，先任命或新聘一位再巡店。' };
+  if (rec.lastInspectDay != null && day - rec.lastInspectDay < STOREOPS_PARAMS.deepInspectMinGap) {
+    return { ok: false, reason: rec.name + _soDate(rec.lastInspectDay) + '刚巡过' + city + '，店里先改着，过 ' +
+      (STOREOPS_PARAMS.deepInspectMinGap - (day - rec.lastInspectDay)) + ' 天再巡。' };
+  }
+  return _soRunInspection(_soDeepState(), rec, day);
+}
+/* 整改：按问题条数真花钱收拾，店面状态和评分跟着好一点，
+ * 3 天后区域经理复查，过了才销项。 */
+function opsRectify(inspectionId) {
+  opsDeepTick();
+  var P = STOREOPS_PARAMS, d = _soDeepPeek(), day = storeOpsDay();
+  var r = d ? d.inspections.find(function (x) { return String(x.id) === String(inspectionId); }) : null;
+  if (!r) return { ok: false, reason: '没找到这条整改记录，先刷新再看。' };
+  if (r.status !== '待整改') return { ok: false, reason: '这条整改眼下是「' + r.status + '」，不用再办一遍。' };
+  var store = _soStoreById(r.storeId);
+  if (!store) return { ok: false, reason: '这家店已经不在门店表里了。' };
+  var cost = P.deepRectifyPerIssue * Math.max(1, r.issues.length);
+  if (_soCash() < cost) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，整改这 ' + r.issues.length + ' 处要 ' + _soMoney(cost) + '。' };
+  if (!_soDeepSpend(cost, (store.name || '门店') + '巡店整改')) return { ok: false, reason: '账上现金不够，整改没办成。' };
+  store.health = Math.min(100, _soNum(store.health, 0) + 4 * r.issues.length);
+  store.rating = Math.min(5, _soR2(_soNum(store.rating, 0) + 0.05 * r.issues.length));
+  if (r.issues.some(function (t) { return t.indexOf('证照') >= 0; })) store.cert = '齐全';
+  r.status = '待复查'; r.rectifyDay = day; r.rectifyCost = cost; r.recheckDay = day + P.deepRecheckDays;
+  var note = (store.name || '门店') + '把巡店查出的 ' + r.issues.length + ' 处都收拾了，花了 ' + _soMoney(cost) +
+    '，' + _soDate(r.recheckDay) + '等' + r.mgrName + '来复查。';
+  _soLog('rectify', store, note); _soFeed(note); _soEmit('rectify', store);
+  return { ok: true, cost: cost, inspection: r, note: note };
+}
+function opsInspections(storeOrId) {
+  opsDeepTick();
+  var d = _soDeepPeek();
+  if (!d) return [];
+  var store = storeOrId != null ? _soResolveStore(storeOrId) : null;
+  return d.inspections.filter(function (r) { return !store || String(r.storeId) === String(store.id); }).slice();
+}
+/* 巡店覆盖：近 30 天被巡过的店占这一片几成；覆盖高店里更稳，
+ * 有逾期没改的，客人也看得出店里乱。 */
+function _soCoverage(city, day) {
+  var d = _soDeepPeek(), stores = _soCityStores(city);
+  if (!d || !stores.length) return { covered: 0, total: stores.length, rate: 0 };
+  var seen = {};
+  d.inspections.forEach(function (r) { if (r.city === city && day - r.day < 30) seen[String(r.storeId)] = true; });
+  var covered = stores.filter(function (s) { return seen[String(s.id)]; }).length;
+  return { covered: covered, total: stores.length, rate: covered / stores.length };
+}
+
+/* ---------- 经营例会与复盘 ---------- */
+function _soMeetingAgenda(kind, day) {
+  var stores = _soStoreList().filter(function (s) { return s && _soStatus(s) === '营业中'; });
+  var agenda = [], resolutions = [];
+  if (!stores.length) return { agenda: agenda, resolutions: resolutions, stores: stores };
+  var byHealth = stores.slice().sort(function (a, b) { return _soNum(a.health, 0) - _soNum(b.health, 0); });
+  var byRating = stores.slice().sort(function (a, b) { return _soNum(a.rating, 0) - _soNum(b.rating, 0); });
+  var revTotal = stores.reduce(function (n, s) { return n + _soNum(s.revenue, 0); }, 0);
+  var revAvg = Math.round(revTotal / stores.length);
+  var weak = byHealth[0], lowRate = byRating[0];
+  agenda.push('全公司 ' + stores.length + ' 家营业中的店，今日营收共 ' + _soMoney(revTotal) + '，平均一家 ' + _soMoney(revAvg) + '。');
+  agenda.push('店面状态最弱的是' + (weak.name || '门店') + '（' + _soNum(weak.health, 0) + ' 分），评分最低的是' +
+    (lowRate.name || '门店') + '（' + _soNum(lowRate.rating, 0) + '）。');
+  var d = _soDeepPeek();
+  var open = d ? d.inspections.filter(function (r) { return r.status === '待整改' || r.status === '待复查'; }) : [];
+  if (open.length) agenda.push('巡店整改还有 ' + open.length + ' 条没销项，逐条对了期限。');
+  var warns = [];
+  if (d) Object.keys(d.grades).forEach(function (k) { if (d.grades[k].warning) warns.push(k); });
+  if (warns.length) agenda.push('有 ' + warns.length + ' 家店挂着降级预警，整改期内得把近况拉回来。');
+  var dueDays = STOREOPS_PARAMS.deepMeeting[kind].dueDays;
+  resolutions.push({ metric: 'health', storeId: weak.id, storeName: weak.name || '',
+    text: '把' + (weak.name || '门店') + '的店面状态从 ' + _soNum(weak.health, 0) + ' 分提到 ' +
+      Math.min(95, _soNum(weak.health, 0) + 5) + ' 分',
+    baseline: _soNum(weak.health, 0), target: Math.min(95, _soNum(weak.health, 0) + 5),
+    dueDay: day + dueDays, status: '待复盘' });
+  resolutions.push({ metric: 'revAvg', storeId: null, storeName: '',
+    text: '全公司平均一家店的今日营收从 ' + _soMoney(revAvg) + ' 提到 ' + _soMoney(Math.round(revAvg * 1.05)),
+    baseline: revAvg, target: Math.round(revAvg * 1.05), dueDay: day + dueDays, status: '待复盘' });
+  if (open.length) resolutions.push({ metric: 'rectify', storeId: null, storeName: '',
+    text: '巡店整改 ' + open.length + ' 条全部销项', baseline: open.length, target: 0,
+    dueDay: day + dueDays, status: '待复盘' });
+  return { agenda: agenda, resolutions: resolutions, stores: stores };
+}
+/* 开例会：真扣场地茶水与大家的时间成本，议题照当期真实近况排，
+ * 决议定下目标和期限，纪要留档，到期逐条复盘结算。 */
+function opsHoldMeeting(kind) {
+  opsDeepTick();
+  var P = STOREOPS_PARAMS, day = storeOpsDay();
+  kind = P.deepMeeting[kind] ? kind : 'week';
+  var cfg = P.deepMeeting[kind], d = _soDeepState();
+  var last = d.lastMeetingDay[kind];
+  if (typeof last === 'number' && day - last < cfg.gap) {
+    return { ok: false, reason: _soDate(last) + '刚开过' + cfg.name + '，决议还没到期复盘，再过 ' + (cfg.gap - (day - last)) + ' 天再开。' };
+  }
+  var built = _soMeetingAgenda(kind, day);
+  if (!built.stores.length) return { ok: false, reason: '眼下没有营业中的店，例会先不开。' };
+  var cost = cfg.base + cfg.perStore * built.stores.length;
+  if (_soCash() < cost) return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，开这次' + cfg.name + '要 ' + _soMoney(cost) + '。' };
+  if (!_soDeepSpend(cost, cfg.name + '费用')) return { ok: false, reason: '账上现金不够，例会没开成。' };
+  var m = { id: _soDeepId(d, 'MT'), kind: kind, name: cfg.name, day: day, cost: cost,
+    agenda: built.agenda, resolutions: built.resolutions, reviewedDay: null };
+  m.minutes = _soDate(day) + cfg.name + '纪要：' + built.agenda.join('') +
+    '会上定了 ' + built.resolutions.length + ' 件事：' +
+    built.resolutions.map(function (r) { return r.text + '（' + _soDate(r.dueDay) + '前）'; }).join('；') + '。';
+  d.meetings.push(m);
+  while (d.meetings.length > P.deepMeetingCap) d.meetings.shift();
+  d.lastMeetingDay[kind] = day;
+  _soLog('meeting', null, m.minutes); _soFeed(m.minutes); _soEmit('meeting', null);
+  return { ok: true, meeting: m, cost: cost, note: m.minutes };
+}
+function opsMeetings() {
+  opsDeepTick();
+  var d = _soDeepPeek();
+  return d ? d.meetings.slice().reverse() : [];
+}
+function _soResolutionValue(r) {
+  if (r.metric === 'health') {
+    var s = _soStoreById(r.storeId);
+    return s ? _soNum(s.health, 0) : 0;
+  }
+  if (r.metric === 'revAvg') {
+    var stores = _soStoreList().filter(function (x) { return x && _soStatus(x) === '营业中'; });
+    if (!stores.length) return 0;
+    return Math.round(stores.reduce(function (n, x) { return n + _soNum(x.revenue, 0); }, 0) / stores.length);
+  }
+  if (r.metric === 'rectify') {
+    var d = _soDeepPeek();
+    return d ? d.inspections.filter(function (x) { return x.status === '待整改' || x.status === '待复查'; }).length : 0;
+  }
+  return 0;
+}
+
+/* ---------- 来客影响（唯一出口，合并封顶） ---------- */
+function opsDeepTrafficFactor(storeOrId, day) {
+  var P = STOREOPS_PARAMS, store = _soResolveStore(storeOrId), d = _soDeepPeek();
+  if (!store || !d) return 1;
+  var dd = (typeof day === 'number') ? day : storeOpsDay();
+  var f = 1, rec = d.grades[String(store.id)];
+  if (rec && P.deepGrades[rec.grade] && !rec.unpaid) f *= P.deepGrades[rec.grade].traffic;
+  if (_soRegionMgrOf(store.city)) {
+    var cov = _soCoverage(store.city, dd);
+    if (cov.rate >= 0.8) f *= 1.01; else if (cov.rate >= 0.5) f *= 1.005;
+    var overdue = d.inspections.some(function (r) {
+      return String(r.storeId) === String(store.id) && r.status === '待整改' && r.dueDay != null && dd > r.dueDay;
+    });
+    if (overdue) f *= 0.99;
+  }
+  if (d.morale && typeof d.morale.untilDay === 'number' && dd <= d.morale.untilDay) f *= d.morale.factor;
+  return _soR2(_soClamp(f, P.deepTrafficMin, P.deepTrafficMax) * 10000) / 10000;
+}
+
+/* ---------- 到期结算（幂等） ---------- */
+function opsDeepTick(day) {
+  var d = _soDeepPeek();
+  var dd = (typeof day === 'number') ? Math.floor(day) : storeOpsDay();
+  var out = { ok: true, day: dd, fees: [], pays: [], inspected: [], rechecked: [],
+    downgraded: [], warningsCleared: [], reviewed: [], overdue: [] };
+  if (!d) return out;
+  _soDeepState(); // 补齐旧档缺的字段，不洗已有状态
+  var P = STOREOPS_PARAMS;
+  /* 分级月费：到期按当前等级收，补跑几期收几期；现金不够停在这一期，
+   * 倾斜先暂停，现金宽裕后下一次结算补上，只收一次。 */
+  Object.keys(d.grades).forEach(function (k) {
+    var rec = d.grades[k], store = _soStoreById(rec.storeId);
+    var guard = 0;
+    while (typeof rec.nextFeeDay === 'number' && rec.nextFeeDay <= dd && guard++ < 24) {
+      var fee = P.deepGrades[rec.grade] ? P.deepGrades[rec.grade].fee30 : 0;
+      if (fee > 0 && !_soDeepSpend(fee, ((store && store.name) || '门店') + _soGradeName(rec.grade) + '运营投入')) {
+        rec.unpaid = true; break;
+      }
+      rec.unpaid = false; rec.nextFeeDay += 30; out.fees.push({ storeId: rec.storeId, fee: fee });
+    }
+    /* 降级预警到期：近况拉回来就撤预警，还撑不住才真降。 */
+    if (rec.warning && dd >= rec.warning.dueDay && store) {
+      var want = _soGradeByScore(opsGradeScore(store).score);
+      if (_SO_GRADE_RANK[want] >= _SO_GRADE_RANK[rec.grade]) {
+        rec.warning = null; out.warningsCleared.push(rec.storeId);
+        _soFeed((store.name || '门店') + '把近况拉回来了，降级预警撤了，保住' + _soGradeName(rec.grade) + '。');
+      } else {
+        var from = rec.grade;
+        _soSetGrade(d, store, want, dd, '预警到期降级');
+        out.downgraded.push(rec.storeId);
+        _soFeed((store.name || '门店') + '整改期过了近况还是没拉回来，从' + _soGradeName(from) + '降到' + _soGradeName(want) + '，资源倾斜跟着收。');
+      }
+    }
+  });
+  /* 满 30 天自动复评（手动锁定的店跳过，降级仍走预警）。 */
+  if (typeof d.nextGradeDay === 'number' && dd >= d.nextGradeDay && Object.keys(d.grades).length) {
+    d.nextGradeDay = dd + P.deepGradeCycleDays;
+    _soStoreList().forEach(function (s) {
+      if (!s) return;
+      var rec = d.grades[String(s.id)];
+      if (!rec) { _soSetGrade(d, s, _soGradeByScore(opsGradeScore(s).score), dd, '定级'); return; }
+      if (rec.manualUntil > dd || rec.warning) return;
+      var want = _soGradeByScore(opsGradeScore(s).score);
+      if (_SO_GRADE_RANK[want] > _SO_GRADE_RANK[rec.grade]) _soSetGrade(d, s, want, dd, '复评升级');
+      else if (_SO_GRADE_RANK[want] < _SO_GRADE_RANK[rec.grade]) {
+        rec.warning = { toGrade: want, sinceDay: dd, dueDay: dd + P.deepDowngradeGraceDays, score: opsGradeScore(s).score };
+        _soFeed((s.name || '门店') + '近况撑不住' + _soGradeName(rec.grade) + '了，先预警：' +
+          P.deepDowngradeGraceDays + ' 天内拉回来，不然降到' + _soGradeName(want) + '。');
+      }
+    });
+  }
+  /* 区域经理月津贴/月薪与到期巡店。 */
+  d.regionMgrs.forEach(function (rec) {
+    var guard = 0;
+    while (typeof rec.nextPayDay === 'number' && rec.nextPayDay <= dd && guard++ < 24) {
+      if (!_soDeepSpend(rec.pay30, rec.city + '区域经理' + (rec.hired ? '月薪' : '区域津贴'))) { rec.unpaid = true; break; }
+      rec.unpaid = false; rec.nextPayDay += 30; out.pays.push({ city: rec.city, fee: rec.pay30 });
+    }
+    if (typeof rec.nextInspectDay === 'number' && dd >= rec.nextInspectDay && !rec.unpaid) {
+      var r = _soRunInspection(d, rec, dd);
+      if (r.ok) out.inspected.push(rec.city);
+    }
+  });
+  /* 整改复查与逾期。 */
+  d.inspections.forEach(function (r) {
+    var store = _soStoreById(r.storeId);
+    if (r.status === '待复查' && typeof r.recheckDay === 'number' && dd >= r.recheckDay && store) {
+      if (_soNum(store.health, 0) >= 75 && _soNum(store.rating, 0) >= 4.2) {
+        r.status = '已销项'; r.closedDay = dd;
+        store.health = Math.min(100, _soNum(store.health, 0) + 2);
+        _soFeed(r.mgrName + '复查' + (store.name || '门店') + '过关，这条整改销项了。');
+      } else {
+        r.status = '待整改'; r.failCount = (r.failCount || 0) + 1;
+        r.dueDay = dd + P.deepRectifyDays; r.recheckDay = null;
+        _soFeed(r.mgrName + '复查' + (store.name || '门店') + '没过关（店面状态 ' + _soNum(store.health, 0) +
+          ' 分、评分 ' + _soNum(store.rating, 0) + '），退回再改，' + _soDate(r.dueDay) + '前交。');
+      }
+      out.rechecked.push(r.id);
+    } else if (r.status === '待整改' && typeof r.dueDay === 'number' && dd > r.dueDay && store &&
+               r.penalizedDueDay !== r.dueDay) {
+      r.penalizedDueDay = r.dueDay;
+      store.health = Math.max(0, _soNum(store.health, 0) - 2);
+      out.overdue.push(r.id);
+      _soFeed((store.name || '门店') + '的巡店整改过了期限还没改，店里越拖越乱，店面状态又差了。');
+    }
+  });
+  /* 例会决议到期复盘：达成发奖金、大家士气好一阵；没达成不发，
+   * 士气低一阵。奖金现金不够先挂账，宽裕后补发、只发一次。 */
+  d.meetings.forEach(function (m) {
+    var cfg = P.deepMeeting[m.kind] || P.deepMeeting.week;
+    m.resolutions.forEach(function (r) {
+      if (r.status === '待复盘' && dd >= r.dueDay) {
+        var val = _soResolutionValue(r);
+        var hit = r.metric === 'rectify' ? val <= r.target : val >= r.target;
+        r.value = val; r.reviewedDay = dd;
+        r.status = hit ? '已达成' : '未达成';
+        if (hit) {
+          r.bonus = cfg.bonus; r.bonusPaid = false;
+          d.morale = { factor: 1.01, untilDay: dd + 14, note: m.name + '决议达成' };
+          var s2 = r.storeId != null ? _soStoreById(r.storeId) : null;
+          if (s2) s2.health = Math.min(100, _soNum(s2.health, 0) + 2);
+        } else {
+          d.morale = { factor: 0.995, untilDay: dd + 7, note: m.name + '决议未达成' };
+        }
+        out.reviewed.push({ meetingId: m.id, text: r.text, status: r.status, value: val });
+        _soFeed(m.name + '决议复盘：「' + r.text + '」' + (hit ? '做到了，奖金 ' + _soMoney(cfg.bonus) + ' 发下去，大家干劲足。' :
+          '没做到（实际 ' + val + '），奖金不发，这阵子士气有点低。'));
+      }
+      if (r.status === '已达成' && r.bonus && !r.bonusPaid) {
+        if (_soDeepSpend(r.bonus, m.name + '决议达成奖金')) r.bonusPaid = true;
+      }
+    });
+    if (!m.reviewedDay && m.resolutions.every(function (r) { return r.status !== '待复盘'; })) m.reviewedDay = dd;
+  });
+  return out;
+}
+function opsDeepOverview() {
+  opsDeepTick();
+  var day = storeOpsDay(), d = _soDeepPeek();
+  var cities = {};
+  _soStoreList().forEach(function (s) { if (s && s.city) cities[s.city] = true; });
+  return {
+    day: day,
+    grades: _soStoreList().map(function (s) { return opsGradeOf(s); }),
+    regionMgrs: (d ? d.regionMgrs : []).map(function (r) {
+      var cov = _soCoverage(r.city, day);
+      return { city: r.city, name: r.name, hired: r.hired, cycleDays: r.cycleDays,
+        nextInspectDay: r.nextInspectDay, lastInspectDay: r.lastInspectDay,
+        coverage: cov, unpaid: !!r.unpaid };
+    }),
+    citiesWithoutMgr: Object.keys(cities).filter(function (c) { return !_soRegionMgrOf(c); }),
+    openInspections: d ? d.inspections.filter(function (r) { return r.status === '待整改' || r.status === '待复查'; }) : [],
+    meetings: opsMeetings(),
+    morale: d ? d.morale : null,
+  };
+}
+
+/* ---------- 界面：接进单店详情卡 ---------- */
+function _soDeepHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var g = opsGradeOf(store);
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">这家店的等级</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (g.grade) {
+    html += '现在是<b>' + g.gradeName + '</b>（综合 ' + g.score + ' 分，看营收、评分、店面状态和开店年头），每月运营投入 ' +
+      _soMoney(g.fee30) + (g.grade === 'flagship' ? '，资源往这家店倾斜，来客多一截。' :
+        g.grade === 'nurture' ? '，先少投入、慢慢养，来客略少一点。' : '，照寻常节奏经营。');
+    if (g.warning) html += '<br><b>降级预警中</b>：' + _soDate(g.warning.dueDay) + '前把近况拉回来，不然降到' +
+      _soGradeName(g.warning.toGrade) + '。';
+    if (g.unpaid) html += '<br>这个月的运营投入还没付上，倾斜先停着，现金宽裕了自动补上。';
+  } else {
+    html += '还没给这家店定级。照近况看能定<b>' + _soGradeName(g.suggested) + '</b>（综合 ' + g.score +
+      ' 分）。定级后旗舰店每月投入 ' + _soMoney(P.deepGrades.flagship.fee30) + '、来客多一截，培育店每月 ' +
+      _soMoney(P.deepGrades.nurture.fee30) + '、来客略少。';
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">';
+  if (!g.grade) html += '<button id="sdGradeEvalBtn" class="actBtn" style="min-height:44px">给全公司门店定级</button>';
+  html += '<select id="sdGradeSelect" style="min-height:44px">' +
+    Object.keys(P.deepGrades).map(function (k) {
+      return '<option value="' + k + '"' + (k === (g.grade || g.suggested) ? ' selected' : '') + '>' +
+        P.deepGrades[k].name + ' · 每月 ' + _soMoney(P.deepGrades[k].fee30) + '</option>';
+    }).join('') + '</select>' +
+    '<button id="sdGradeBtn" class="actBtn" style="min-height:44px">调整等级 · ' + _soMoney(P.deepAdjustFee) + '</button></div>';
+  /* 区域经理与巡店 */
+  var city = store.city || '';
+  var rec = _soRegionMgrOf(city);
+  html += '<div style="margin-top:14px;font-size:13px;font-weight:800">' + _soEsc(city) + '这一片谁盯着</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (rec) {
+    var cov = _soCoverage(city, day);
+    html += '区域经理是<b>' + _soEsc(rec.name) + '</b>，每 ' + rec.cycleDays + ' 天巡一轮，' +
+      (rec.lastInspectDay != null ? ('上次巡店' + _soDate(rec.lastInspectDay) + '，') : '') +
+      '下次' + _soDate(rec.nextInspectDay) + '。近一个月巡过 ' + cov.covered + '/' + cov.total + ' 家店' +
+      (cov.rate >= 0.8 ? '，这一片盯得紧，店里稳当。' : '。') +
+      (rec.unpaid ? '这个月的' + (rec.hired ? '月薪' : '津贴') + '还没付上，巡店先停着。' : '');
+  } else {
+    html += _soEsc(city) + '还没有区域经理。设一位定期巡店，查出问题立整改、复查销项，店里不容易松劲。' +
+      '任命现有骨干 ' + _soMoney(P.deepRegionAppointFee) + '、每月津贴 ' + _soMoney(P.deepRegionAllowance30) +
+      '；新聘签约费 ' + _soMoney(P.deepRegionHireFee) + '、月薪 ' + _soMoney(P.deepRegionHireSalary30) + '。';
+  }
+  html += '</div>';
+  if (!rec) {
+    var cands = opsRegionMgrCandidates(city);
+    html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<select id="sdRegionSelect" style="min-height:44px;max-width:100%">' +
+      (cands.length ? cands.map(function (c) {
+        return '<option value="' + _soEsc(c.id) + '">' + _soEsc(c.name) + ' · ' + _soEsc(c.pos) +
+          ' · 能力 ' + c.ability + ' · 绩效 ' + c.perf + '</option>';
+      }).join('') : '<option value="">没有能接这一片的人</option>') + '</select>' +
+      '<button id="sdRegionBtn" class="actBtn" style="min-height:44px">任命区域经理</button>' +
+      '<button id="sdRegionHireBtn" class="actBtn" style="min-height:44px">新聘一位 · ' + _soMoney(P.deepRegionHireFee) + '</button></div>';
+  } else {
+    html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<button id="sdInspectBtn" class="actBtn" style="min-height:44px">现在巡一轮' + _soEsc(city) + '</button>' +
+      '<button id="sdRegionRemoveBtn" class="actBtn" style="min-height:44px">撤换区域经理</button></div>';
+  }
+  var mine = opsInspections(store).filter(function (r) { return r.status === '待整改' || r.status === '待复查'; });
+  mine.forEach(function (r) {
+    html += '<div style="margin-top:8px;font-size:12.5px;line-height:1.8"><b>巡店整改 · ' + r.status + '</b>：' +
+      _soEsc(r.issues.join('；')) + '。' +
+      (r.status === '待整改' ? (_soDate(r.dueDay) + '前改完，整改要 ' + _soMoney(P.deepRectifyPerIssue * r.issues.length) + '。') :
+        (_soDate(r.recheckDay) + '等' + _soEsc(r.mgrName) + '复查。')) + '</div>';
+    if (r.status === '待整改') {
+      html += '<div style="margin-top:6px"><button class="actBtn" data-sd-rectify="' + _soEsc(r.id) +
+        '" style="min-height:44px">现在整改 · ' + _soMoney(P.deepRectifyPerIssue * r.issues.length) + '</button></div>';
+    }
+  });
+  /* 例会 */
+  var meetings = opsMeetings();
+  html += '<div style="margin-top:14px;font-size:13px;font-weight:800">经营例会</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">' +
+    '把店长们叫到一起对近况、定下要做的事，到期逐条复盘：做到了发奖金，没做到不发。' +
+    (meetings.length ? ('上次' + meetings[0].name + '是' + _soDate(meetings[0].day) + '开的。') : '还没开过例会。') + '</div>';
+  html += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<button id="sdMeetingWeekBtn" class="actBtn" style="min-height:44px">开周例会</button>' +
+    '<button id="sdMeetingMonthBtn" class="actBtn" style="min-height:44px">开月例会</button></div>';
+  meetings.slice(0, 3).forEach(function (m) {
+    html += '<div style="margin-top:8px;font-size:12.5px;line-height:1.8">' + _soEsc(m.minutes) +
+      m.resolutions.map(function (r) {
+        return '<br>· ' + _soEsc(r.text) + ' —— ' + r.status +
+          (r.status !== '待复盘' ? ('（实际 ' + r.value + '）') : ('（' + _soDate(r.dueDay) + '复盘）'));
+      }).join('') + '</div>';
+  });
+  return html;
+}
+function _soDeepBind(root, store, say, refresh) {
+  function on(id, fn) {
+    var el = _soFind(root, id);
+    if (el && typeof el.addEventListener === 'function') el.addEventListener('click', fn);
+  }
+  on('#sdGradeEvalBtn', function () {
+    var r = opsGradeEvaluateAll();
+    say(r.ok, '全公司门店按近况定完级了，下次复评' + _soDate(r.nextGradeDay) + '。');
+    refresh();
+  });
+  on('#sdGradeBtn', function () {
+    var sel = _soFind(root, '#sdGradeSelect');
+    var grade = sel ? sel.value : '';
+    if (!_soConfirm('把' + (store.name || '这家店') + '调成' + _soGradeName(grade) + '？调整费 ' +
+      _soMoney(STOREOPS_PARAMS.deepAdjustFee) + '，定下后两个月内自动复评不改它。')) return;
+    var r = opsGradeAdjust(store.id, grade);
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdRegionBtn', function () {
+    var sel = _soFind(root, '#sdRegionSelect');
+    var r = opsAppointRegionMgr(store.city, { empId: sel ? sel.value : null });
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdRegionHireBtn', function () {
+    if (!_soConfirm('新聘一位区域经理管' + store.city + '这一片？签约费 ' +
+      _soMoney(STOREOPS_PARAMS.deepRegionHireFee) + '，月薪 ' + _soMoney(STOREOPS_PARAMS.deepRegionHireSalary30) + '。')) return;
+    var r = opsAppointRegionMgr(store.city, { hire: true });
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdInspectBtn', function () {
+    var r = opsInspectNow(store.city);
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdRegionRemoveBtn', function () {
+    if (!_soConfirm('撤换' + store.city + '的区域经理？要结清一笔钱，没销项的整改还挂在店里。')) return;
+    var r = opsRemoveRegionMgr(store.city);
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdMeetingWeekBtn', function () {
+    var r = opsHoldMeeting('week');
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  on('#sdMeetingMonthBtn', function () {
+    var r = opsHoldMeeting('month');
+    say(r.ok, r.ok ? r.note : r.reason);
+    if (r.ok) refresh();
+  });
+  try {
+    if (root && typeof root.querySelectorAll === 'function') {
+      var btns = root.querySelectorAll('[data-sd-rectify]');
+      for (var i = 0; i < btns.length; i++) {
+        (function (btn) {
+          if (typeof btn.addEventListener !== 'function') return;
+          btn.addEventListener('click', function () {
+            var id = btn.dataset ? btn.dataset.sdRectify : null;
+            if (!id && typeof btn.getAttribute === 'function') id = btn.getAttribute('data-sd-rectify');
+            var r = opsRectify(id);
+            say(r.ok, r.ok ? r.note : r.reason);
+            if (r.ok) refresh();
+          });
+        })(btns[i]);
+      }
+    }
+  } catch (e) {}
 }
 
 /* ================= 注册：GAME.mut.storeops / GAME.sel.storeOpsState ================= */
@@ -1248,7 +2027,24 @@ try {
       canToggle: storeOpsCanToggle,
       detailHTML: storeOpsDetailHTML,
       bindDetail: storeOpsBindDetail,
+      gradeEvaluateAll: opsGradeEvaluateAll,
+      gradeAdjust: opsGradeAdjust,
+      gradeOf: opsGradeOf,
+      gradeScore: opsGradeScore,
+      regionMgrCandidates: opsRegionMgrCandidates,
+      appointRegionMgr: opsAppointRegionMgr,
+      removeRegionMgr: opsRemoveRegionMgr,
+      inspectNow: opsInspectNow,
+      rectify: opsRectify,
+      inspections: opsInspections,
+      holdMeeting: opsHoldMeeting,
+      meetings: opsMeetings,
+      deepOverview: opsDeepOverview,
+      deepTrafficFactor: opsDeepTrafficFactor,
+      deepTick: opsDeepTick,
     };
+    GAME.sel.opsDeepOverview = function () { return opsDeepOverview(); };
+    GAME.sel.opsGradeOf = function (id) { return opsGradeOf(id); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */

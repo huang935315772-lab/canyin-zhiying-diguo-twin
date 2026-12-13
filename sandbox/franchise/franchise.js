@@ -38,6 +38,11 @@
  * 考核警告/退出与到期）、加盟店转让（估值挂牌、买家接手门店延续、撮合费
  * 与欠款结清真账、到期下架）。默认开局零变化：没办大会满意度停在 60、
  * 没设代理不分成、没挂牌不收费。
+ * v2.45 遗留收尾：大会筹备前玩家先选议程（四种议程偏重照旧真生效，
+ * 选不了时界面说清缘由）；设区域代理前玩家先选城市（只限已开店且有
+ * 中央厨房供货的城市，独占冲突照旧拦、代理费按城市档收）；转让挂牌后
+ * 可请买家逐轮出价、卖家还价，谈成按谈定价走原成交账（撮合费与欠款
+ * 结清只收一次），谈崩买家离场、挂牌还在。光选议程/城市不动钱。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -128,6 +133,11 @@ var FR_PARAMS = {
   /* v2.44 加盟店转让：估值按月报数与店况，撮合费成交才收 */
   transferFeeRate: 0.03, transferFeeMin: 10000, transferListDays: 90,
   transferValRevK: 3.6,         // 估值基数 = 加盟店月报数 × 此倍数（约两年经营收益）
+  /* v2.45 转让议价：最多谈这么多轮出价；卖家底线藏在挂牌价的
+   * floorMinRatio–floorMaxRatio 之间（按挂牌单定死，换买家不变），
+   * 出价到估值一半以下卖家直接谈崩离场（与原直接接手的下限同口径）。 */
+  transferNegotiateMaxRounds: 4,
+  transferFloorMinRatio: 0.84, transferFloorMaxRatio: 0.92,
   phase1Cities: ['广州'],       // 一期先行城市（§19 外埠三期）
 };
 var FR_T1 = ['北京', '上海', '广州', '深圳'];
@@ -272,6 +282,12 @@ function franchiseState() {
       });
       if (!s.rectifyDue) s.rectifyDue = s.rectifyTasks[0].dueDay;
     }
+  });
+  /* v2.45 旧档懒补齐：转让挂牌没有议价记录就是还没谈过，不动挂牌本身 */
+  st.transfers.forEach(function (tr) {
+    if (!tr.negotiation || typeof tr.negotiation !== 'object') tr.negotiation = null;
+    else if (!Array.isArray(tr.negotiation.history)) tr.negotiation.history = [];
+    if (typeof tr.negotiationCount !== 'number') tr.negotiationCount = 0;
   });
   return st;
 }
@@ -920,7 +936,7 @@ function franchiseOpenStore(partnerId) {
   var c = frCand(p.candId);
   var s = {
     id: 'FRS' + st.seq, partnerId: p.id, city: p.city, zone: p.zone,
-    name: '行无疆·' + p.zone + '加盟店', openDay: frDay(), state: '营业中',
+    name: '行无疆·' + (p.zone || p.city) + '加盟店', openDay: frDay(), state: '营业中',
     estRev: 0, lastRev: 0, lastInspectDay: 0, inspectAvg: 0, inspectCount: 0,
     superviseUntil: frDay() + FR_PARAMS.superviseDays, rectifyDue: 0, disposition: '',
     partnerName: c ? c.name : '', tier: p.tier,
@@ -1674,6 +1690,10 @@ function franchiseResolveRegionConflict(conflictId, action, opts) {
  * 钱的口径：大会花费公司出（spend，取消按日子退一部分）；代理费代理缴（earn），
  * 分成公司付（spend，从加盟费与权利金里出）；转让价买家付卖家、不进公司账，
  * 公司只收撮合费（earn）与卖家欠款结清（earn）。状态全挂 franchise 域，旧档懒补齐。 */
+/* v2.45 界面上的待选议程/城市：只记这一回打开页面时选了什么，
+ * 不进存档、不动钱；真正筹备大会/设代理时才按选定的走。 */
+var frConfAgendaSel = '经营分享';
+var frAgentCitySel = '广州';
 function frAgent(id) { var st = franchiseState(); for (var i = 0; i < st.agents.length; i++) if (st.agents[i].id === id) return st.agents[i]; return null; }
 function frActivePartners(st) {
   return st.partners.filter(function (p) { return p.state !== '已解约' && p.stage !== '已终止'; });
@@ -1684,7 +1704,8 @@ function frMakeLead(st, city, source, extra) {
   var rnd = frRand('lead|' + st.seq + '|' + source);
   var c = {
     id: 'FRC' + st.seq, quotaId: '', name: FR_NAMES[frHash('lead' + st.seq) % FR_NAMES.length],
-    city: city, zone: FR_ZONES_GZ[Math.floor(rnd() * FR_ZONES_GZ.length)],
+    /* 商圈名单只有广州的；外埠来的人先只记城市，选址时再定商圈 */
+    city: city, zone: city === '广州' ? FR_ZONES_GZ[Math.floor(rnd() * FR_ZONES_GZ.length)] : '',
     funds: Math.round(FR_PARAMS.invest[tier] * (1.25 + rnd() * 0.9) / 10000) * 10000,
     exp: Math.round(35 + rnd() * 55), local: Math.round(35 + rnd() * 60), discipline: Math.round(45 + rnd() * 50),
     hidden: { riskAppetite: Math.round(rnd() * 100), honesty: Math.round(45 + rnd() * 55) },
@@ -1698,13 +1719,57 @@ function frMakeLead(st, city, source, extra) {
   return c;
 }
 /* ---- 加盟商大会 ---- */
+/* v2.45 议程清单：四种议程各偏重什么、眼下能不能选，界面与校验共用。
+ * 选不了的缘由与筹备大会时拦下的缘由是同一套话。 */
+function frConferenceBlocker(st) {
+  if (!st.enabled) return '加盟还没有开放，先把加盟做起来再开大会';
+  if (!frActivePartners(st).length) return '还没有加盟商，大会开给谁听？先招到第一批加盟商';
+  var prep = null, last = null;
+  st.conferences.forEach(function (x) {
+    if (x.state === '筹备中') prep = x;
+    if (x.state === '已召开' && (!last || x.heldDay > last.heldDay)) last = x;
+  });
+  if (prep) return '这届' + prep.label + '已经在筹备了，议程定了「' + prep.agenda + '」，' + frFmtDate(prep.holdDay) + '召开；想换议程先取消这届';
+  if (last && frDay() - last.heldDay < FR_PARAMS.conferenceGapDays) {
+    return '上一届大会' + frFmtDate(last.heldDay) + '刚开过，年度大会一年一届，下一届最早' + frFmtDate(last.heldDay + FR_PARAMS.conferenceGapDays) + '筹备';
+  }
+  return '';
+}
+function franchiseConferenceAgendaOptions() {
+  var st = franchiseState();
+  var blocker = frConferenceBlocker(st);
+  var notes = {
+    '经营分享': '各店聊聊生意怎么越做越顺，到场的人心里更踏实，也更愿意把合同续下去',
+    '新品品鉴': '请加盟商先尝新品、提意见，人高兴了，现场还容易认识想加盟的新朋友',
+    '续约答疑': '把续约的账和规矩当面说清，临近到期的加盟商更愿意接着干',
+    '招商说明': '把加盟的账算给有意向的人听，现场留联系方式的人最多',
+  };
+  return Object.keys(FR_PARAMS.conferenceAgendas).map(function (agenda) {
+    var ag = FR_PARAMS.conferenceAgendas[agenda];
+    var gains = [];
+    if (ag.sat) gains.push('满意度再多涨 ' + ag.sat + ' 分');
+    if (ag.renew) gains.push('续约意愿再多涨 ' + ag.renew + ' 分');
+    if (ag.leads) gains.push('多认识 ' + ag.leads + ' 位有意向的加盟商');
+    return {
+      agenda: agenda, sat: ag.sat, renew: ag.renew, leads: ag.leads,
+      note: notes[agenda] + (gains.length ? '（' + gains.join('、') + '）' : ''),
+      available: !blocker, reason: blocker, selected: frConfAgendaSel === agenda,
+    };
+  });
+}
 function franchisePlanConference(opts) {
   opts = opts || {};
   var st = franchiseState();
   if (!st.enabled) return { ok: false, reason: '加盟还没有开放，先把加盟做起来再开大会' };
+  if (opts.scale != null && !FR_PARAMS.conference[opts.scale] && opts.scale !== '小型座谈会' && opts.scale !== '年度加盟商大会' && opts.scale !== '全国加盟商大会') {
+    return { ok: false, reason: '大会只能办小型座谈会、年度加盟商大会或全国加盟商大会' };
+  }
   var scale = FR_PARAMS.conference[opts.scale] ? opts.scale : (opts.scale === '小型座谈会' ? 'small' : opts.scale === '全国加盟商大会' ? 'large' : 'medium');
   var cfg = FR_PARAMS.conference[scale];
-  var agenda = FR_PARAMS.conferenceAgendas[opts.agenda] ? opts.agenda : '经营分享';
+  if (opts.agenda != null && !FR_PARAMS.conferenceAgendas[opts.agenda]) {
+    return { ok: false, reason: '议程只能选「' + Object.keys(FR_PARAMS.conferenceAgendas).join('」「') + '」里的一种，这届还没开始筹备，也没扣钱' };
+  }
+  var agenda = opts.agenda || '经营分享';
   var partners = frActivePartners(st);
   if (!partners.length) return { ok: false, reason: '还没有加盟商，大会开给谁听？先招到第一批加盟商' };
   var day = frDay();
@@ -1779,6 +1844,53 @@ function franchiseConferenceStatus() {
   return { conferences: st.conferences.slice(), partners: partners.length, avgSatisfaction: avg('satisfaction', 60), avgRenewIntent: avg('renewIntent', 50) };
 }
 /* ---- 区域代理 ---- */
+/* v2.45 能设代理的城市：已经开店（直营或加盟）且有中央厨房供货的城市，
+ * 代理谈成的店才签得了合同、吃得上半成品。代理费按城市档定死。 */
+function frAgentCityOption(st, city, exclusive, zone) {
+  var direct = 0;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') ? (GAME.sel.storeList() || []) : [];
+    list.forEach(function (s) { if (s && s.city === city) direct++; });
+    /* 广州有聚合店、详细档案只记一部分，按城计数口径更全，取两者大者 */
+    if (GAME && GAME.sel && typeof GAME.sel.ourStoreCounts === 'function') {
+      var counts = GAME.sel.ourStoreCounts() || {};
+      if (typeof counts[city] === 'number') direct = Math.max(direct, counts[city]);
+    }
+  } catch (e) {}
+  var frStores = st.stores.filter(function (s) { return s.city === city && s.state === '营业中'; }).length;
+  var opened = direct > 0 || frStores > 0 || FR_PARAMS.phase1Cities.indexOf(city) >= 0;
+  var kitchen = frKitchenCovered(city);
+  var clash = st.agents.filter(function (a) {
+    return a.state === '合作中' && a.city === city && (a.exclusive || exclusive) && (!a.zone || !zone || a.zone === zone);
+  });
+  var tier = frTierOf(city);
+  var reason = '';
+  if (!st.enabled || !st.filed) reason = '加盟备案办完、能正式签约了，再设区域代理';
+  else if (!opened) reason = '还没在' + city + '开店，先把店开过去再设代理';
+  else if (!kitchen) reason = city + '还没有中央厨房供货，代理谈成的加盟店签不了合同，先把供货跟上';
+  else if (clash.length) reason = city + (zone || '') + '已经有区域代理「' + clash[0].name + '」' + (clash[0].exclusive ? '（独占）' : '') + '，同一片地方不能再设一个';
+  return {
+    city: city, tier: tier, fee: FR_PARAMS.agentFee[tier], shareRate: FR_PARAMS.agentShareDefault,
+    directStores: direct, franchiseStores: frStores, kitchenCovered: kitchen,
+    available: !reason, reason: reason, clash: clash.length ? clash[0] : null,
+    selected: frAgentCitySel === city,
+  };
+}
+function franchiseAgentCityOptions(opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var exclusive = opts.exclusive !== false;
+  var cities = [];
+  var add = function (c) { if (c && cities.indexOf(c) < 0) cities.push(c); };
+  FR_PARAMS.phase1Cities.forEach(add);
+  try { if (typeof STORE_CITIES !== 'undefined' && Array.isArray(STORE_CITIES)) STORE_CITIES.forEach(add); } catch (e) {}
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.storeList === 'function') ? (GAME.sel.storeList() || []) : [];
+    list.forEach(function (s) { if (s) add(s.city); });
+  } catch (e) {}
+  st.stores.forEach(function (s) { add(s.city); });
+  return cities.map(function (city) { return frAgentCityOption(st, city, exclusive, opts.zone || ''); });
+}
 function franchiseAppointAgent(opts) {
   opts = opts || {};
   var st = franchiseState();
@@ -1788,12 +1900,9 @@ function franchiseAppointAgent(opts) {
   var exclusive = opts.exclusive !== false;
   var shareRate = (typeof opts.shareRate === 'number') ? opts.shareRate : FR_PARAMS.agentShareDefault;
   if (shareRate <= 0 || shareRate > FR_PARAMS.agentShareMax) return { ok: false, reason: '分成比例要在 0 到 ' + Math.round(FR_PARAMS.agentShareMax * 100) + '% 之间' };
-  var clash = st.agents.filter(function (a) {
-    return a.state === '合作中' && a.city === city && (a.exclusive || exclusive) && (!a.zone || !zone || a.zone === zone);
-  });
-  if (clash.length) return { ok: false, reason: city + (zone || '') + '已经有区域代理「' + clash[0].name + '」' + (clash[0].exclusive ? '（独占）' : '') + '，同一片地方不能再设一个' };
-  var tier = frTierOf(city);
-  var fee = (typeof opts.fee === 'number' && opts.fee > 0) ? Math.round(opts.fee) : FR_PARAMS.agentFee[tier];
+  var cityOpt = frAgentCityOption(st, city, exclusive, zone);
+  if (!cityOpt.available) return { ok: false, reason: cityOpt.reason };
+  var fee = cityOpt.fee;
   var years = (typeof opts.termYears === 'number' && opts.termYears > 0) ? Math.round(opts.termYears) : FR_PARAMS.agentTermYears;
   st.seq++;
   var agent = {
@@ -1906,26 +2015,27 @@ function franchiseListTransfer(storeId, opts) {
     id: 'FRTR' + st.seq, storeId: s.id, partnerId: p.id, storeName: s.name, sellerName: s.partnerName,
     valuation: val.value, askPrice: ask, listDay: frDay(), expireDay: frDay() + FR_PARAMS.transferListDays,
     state: '挂牌中', buyerName: '', dealPrice: 0, serviceFee: 0, dealDay: 0, note: val.note,
+    negotiation: null, negotiationCount: 0, // v2.45 议价记录，还没请买家来谈就是空的
   };
   st.transfers.push(tr);
   frFeed(s.name + '挂牌转让，挂牌价 ' + frMoney(ask), '估值 ' + frMoney(val.value) + '；成交后公司收撮合费 ' + frMoney(Math.max(FR_PARAMS.transferFeeMin, Math.round(ask * FR_PARAMS.transferFeeRate))) + '，挂 ' + FR_PARAMS.transferListDays + ' 天没人接就下架');
   frBump(); frEmit('transferList', { transfer: tr });
   return { ok: true, transfer: tr, valuation: val };
 }
-function franchiseBuyTransfer(transferId, opts) {
-  opts = opts || {};
-  var st = franchiseState();
+function frTransferById(st, transferId) {
   var tr = null; st.transfers.forEach(function (x) { if (x.id === transferId) tr = x; });
-  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  return tr;
+}
+function frTransferFee(price) { return Math.max(FR_PARAMS.transferFeeMin, Math.round(price * FR_PARAMS.transferFeeRate)); }
+/* 成交结算只此一处：按挂牌价直接接手、议价谈成，都走这里，
+ * 撮合费与卖家欠款结清只收一次，谈价过程本身不动钱。 */
+function frSettleTransfer(st, tr, price, buyerName, funds, opts) {
+  opts = opts || {};
   if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，接不了' };
   var r = frResolveStorePartner(tr.storeId);
   var s = r.store, oldP = r.partner;
   if (!s || !oldP || s.state !== '营业中') return { ok: false, reason: '这家店眼下不在营业，转让先停一停' };
-  var price = (typeof opts.price === 'number' && opts.price > 0) ? Math.round(opts.price) : tr.askPrice;
-  if (price < tr.valuation * 0.5) return { ok: false, reason: '出价 ' + frMoney(price) + ' 不到估值的一半，卖家不会答应' };
-  var buyerName = opts.buyerName || FR_NAMES[frHash(tr.id + '|buyer') % FR_NAMES.length];
-  var funds = (typeof opts.funds === 'number') ? opts.funds : price + (st.deposits[oldP.id] || 0);
-  var serviceFee = Math.max(FR_PARAMS.transferFeeMin, Math.round(price * FR_PARAMS.transferFeeRate));
+  var serviceFee = frTransferFee(price);
   if (funds < price + serviceFee) return { ok: false, reason: '买家能拿出的钱不够付转让价加撮合费（共 ' + frMoney(price + serviceFee) + '）' };
   /* 卖家欠款先从转让价里结清给公司，撮合费公司收；转让价余款归卖家，不进公司账 */
   var arrears = s.arrears || 0;
@@ -1958,16 +2068,153 @@ function franchiseBuyTransfer(transferId, opts) {
   s.partnerId = newP.id; s.partnerName = buyerName;
   s.estRev = frEstRevFor(newP, s); s.lastRev = s.estRev;
   tr.state = '已成交'; tr.buyerName = buyerName; tr.dealPrice = price; tr.serviceFee = serviceFee; tr.dealDay = frDay();
-  tr.note = buyerName + '接手，转让价 ' + frMoney(price) + (arrears ? '，其中 ' + frMoney(arrears) + ' 先结清了欠款' : '') + '；门店照常营业，合同期限和保证金一并转过去';
+  var negoRounds = (tr.negotiation && tr.negotiation.state === '议价中') ? tr.negotiation.round : 0;
+  if (negoRounds) { tr.negotiation.state = '已成交'; tr.negotiation.dealPrice = price; tr.negotiation.note = '谈了 ' + negoRounds + ' 轮，' + frMoney(price) + ' 成交'; }
+  tr.note = buyerName + '接手，转让价 ' + frMoney(price) + (negoRounds ? '（议价 ' + negoRounds + ' 轮谈定的，挂牌价 ' + frMoney(tr.askPrice) + '）' : '') + (arrears ? '，其中 ' + frMoney(arrears) + ' 先结清了欠款' : '') + '；门店照常营业，合同期限和保证金一并转过去';
   frFeed(s.name + '转让成交，' + buyerName + '接手', tr.note + '；公司收撮合费 ' + frMoney(serviceFee));
   frBump(); frEmit('transferDeal', { transfer: tr, partner: newP, serviceFee: serviceFee });
   return { ok: true, transfer: tr, store: s, partner: newP, price: price, serviceFee: serviceFee, arrearsSettled: arrears };
+}
+function franchiseBuyTransfer(transferId, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var tr = frTransferById(st, transferId);
+  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，接不了' };
+  if (tr.negotiation && tr.negotiation.state === '议价中') {
+    return { ok: false, reason: tr.negotiation.buyerName + '正在跟卖家谈价，先把这场谈完，或者让他离场再换买家' };
+  }
+  var r = frResolveStorePartner(tr.storeId);
+  var s = r.store, oldP = r.partner;
+  if (!s || !oldP || s.state !== '营业中') return { ok: false, reason: '这家店眼下不在营业，转让先停一停' };
+  var price = (typeof opts.price === 'number' && opts.price > 0) ? Math.round(opts.price) : tr.askPrice;
+  if (price < tr.valuation * 0.5) return { ok: false, reason: '出价 ' + frMoney(price) + ' 不到估值的一半，卖家不会答应' };
+  var buyerName = opts.buyerName || FR_NAMES[frHash(tr.id + '|buyer') % FR_NAMES.length];
+  var funds = (typeof opts.funds === 'number') ? opts.funds : price + (st.deposits[oldP.id] || 0);
+  return frSettleTransfer(st, tr, price, buyerName, funds, opts);
+}
+/* ---- v2.45 转让议价：请买家来看店，逐轮出价、卖家还价 ----
+ * 卖家心里有个底线（挂牌价的八成四到九成二之间，挂牌时就定死，
+ * 换买家也不变）；出价够到底线卖家就点头，不够就往中间让一步还价；
+ * 出价不到估值一半、或者谈满轮数还没谈拢，买家离场，挂牌还在，
+ * 店还是卖家的，公司一分钱不收。谈成才走 frSettleTransfer 真结算。 */
+function frSellerFloor(tr) {
+  var span = Math.round((FR_PARAMS.transferFloorMaxRatio - FR_PARAMS.transferFloorMinRatio) * 100);
+  var ratio = FR_PARAMS.transferFloorMinRatio + (frHash(tr.id + '|floor') % (span + 1)) / 100;
+  var floor = Math.round(tr.askPrice * ratio / 1000) * 1000;
+  return Math.max(Math.ceil(tr.valuation * 0.5 / 1000) * 1000, Math.min(tr.askPrice, floor));
+}
+function franchiseStartTransferNegotiation(transferId, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var tr = frTransferById(st, transferId);
+  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，没法再谈价' };
+  if (tr.negotiation && tr.negotiation.state === '议价中') {
+    return { ok: false, reason: tr.negotiation.buyerName + '正在跟卖家谈价，先把这场谈完' };
+  }
+  var r = frResolveStorePartner(tr.storeId);
+  if (!r.store || !r.partner || r.store.state !== '营业中') return { ok: false, reason: '这家店眼下不在营业，转让先停一停' };
+  tr.negotiationCount = (tr.negotiationCount || 0) + 1;
+  var buyerName = opts.buyerName || FR_NAMES[frHash(tr.id + '|buyer|' + tr.negotiationCount) % FR_NAMES.length];
+  var funds = (typeof opts.funds === 'number' && opts.funds > 0) ? Math.round(opts.funds)
+    : Math.round(tr.askPrice * 1.1 / 1000) * 1000 + frTransferFee(tr.askPrice);
+  tr.negotiation = {
+    state: '议价中', buyerName: buyerName, buyerFunds: funds,
+    abilityK: (typeof opts.abilityK === 'number') ? opts.abilityK : null,
+    floor: frSellerFloor(tr), currentAsk: tr.askPrice, lastOffer: 0, counter: 0,
+    round: 0, maxRounds: FR_PARAMS.transferNegotiateMaxRounds,
+    startDay: frDay(), dealPrice: 0, history: [],
+    note: buyerName + '来看过店了，卖家开价 ' + frMoney(tr.askPrice) + '，就等买家出价',
+  };
+  frFeed(tr.storeName + '有人来看店谈转让', tr.negotiation.note + '；谈成公司才收撮合费，谈崩不收费');
+  frBump(); frEmit('transferNegotiateStart', { transfer: tr, negotiation: tr.negotiation });
+  return { ok: true, transfer: tr, negotiation: tr.negotiation };
+}
+function frBreakNegotiation(st, tr, note) {
+  var nego = tr.negotiation;
+  nego.state = '已破裂'; nego.note = note;
+  frFeed(tr.storeName + '的转让没谈拢', note + '；挂牌还在，店还是' + tr.sellerName + '自己开，公司没收撮合费');
+  frBump(); frEmit('transferNegotiateBreak', { transfer: tr, negotiation: nego });
+  return { ok: true, transfer: tr, negotiation: nego, broken: true };
+}
+function franchiseTransferOffer(transferId, opts) {
+  opts = opts || {};
+  var st = franchiseState();
+  var tr = frTransferById(st, transferId);
+  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，没法再谈价' };
+  var nego = tr.negotiation;
+  if (!nego || nego.state !== '议价中') return { ok: false, reason: '还没请买家来谈价，先请一位买家来看店' };
+  var price = (typeof opts.price === 'number' && opts.price > 0) ? Math.round(opts.price) : 0;
+  if (!price) return { ok: false, reason: '买家得先报个价' };
+  if (nego.lastOffer && price <= nego.lastOffer) {
+    return { ok: false, reason: '买家上一轮已经出到 ' + frMoney(nego.lastOffer) + ' 了，这一轮得出得更高，卖家才肯接着谈' };
+  }
+  price = Math.min(price, nego.currentAsk); // 卖家已经开到这个价，买家不用多付
+  if (nego.buyerFunds < price + frTransferFee(price)) {
+    return { ok: false, reason: nego.buyerName + '能拿出的钱不够付 ' + frMoney(price) + ' 加撮合费，这一轮出价不算数' };
+  }
+  var prevOffer = nego.lastOffer;
+  nego.round++; nego.lastOffer = price;
+  if (price < tr.valuation * 0.5) {
+    nego.history.push({ round: nego.round, day: frDay(), offer: price, counter: 0, note: '出价不到估值的一半，卖家不谈了' });
+    return frBreakNegotiation(st, tr, nego.buyerName + '只出 ' + frMoney(price) + '，不到估值的一半，' + tr.sellerName + '不谈了，买家离场');
+  }
+  if (price >= nego.floor) {
+    nego.history.push({ round: nego.round, day: frDay(), offer: price, counter: 0, note: '卖家点头了' });
+    var deal = frSettleTransfer(st, tr, price, nego.buyerName, nego.buyerFunds, { abilityK: nego.abilityK });
+    if (!deal.ok) { nego.round--; nego.lastOffer = prevOffer; nego.history.pop(); return deal; }
+    deal.negotiation = nego; deal.rounds = nego.round;
+    return deal;
+  }
+  if (nego.round >= nego.maxRounds) {
+    nego.history.push({ round: nego.round, day: frDay(), offer: price, counter: 0, note: '谈满了轮数还没谈拢' });
+    return frBreakNegotiation(st, tr, '谈了 ' + nego.round + ' 轮，买家最高出到 ' + frMoney(price) + '，卖家还是不点头，' + nego.buyerName + '离场了');
+  }
+  var counter = Math.max(nego.floor, Math.ceil((price + nego.currentAsk) / 2 / 1000) * 1000);
+  nego.counter = counter; nego.currentAsk = counter;
+  nego.history.push({ round: nego.round, day: frDay(), offer: price, counter: counter, note: '卖家还价 ' + frMoney(counter) });
+  nego.note = '第 ' + nego.round + ' 轮：买家出 ' + frMoney(price) + '，卖家还价 ' + frMoney(counter) + '；还能谈 ' + (nego.maxRounds - nego.round) + ' 轮';
+  frFeed(tr.storeName + '转让议价第 ' + nego.round + ' 轮', nego.note);
+  frBump(); frEmit('transferOffer', { transfer: tr, negotiation: nego, offer: price, counter: counter });
+  return { ok: true, transfer: tr, negotiation: nego, offer: price, counter: counter, round: nego.round, roundsLeft: nego.maxRounds - nego.round };
+}
+function franchiseAcceptTransferCounter(transferId) {
+  var st = franchiseState();
+  var tr = frTransferById(st, transferId);
+  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，没法再谈价' };
+  var nego = tr.negotiation;
+  if (!nego || nego.state !== '议价中') return { ok: false, reason: '眼下没有正在谈的买家' };
+  if (!nego.counter) return { ok: false, reason: '卖家还没还过价，买家先出个价，或者按挂牌价 ' + frMoney(tr.askPrice) + ' 成交' };
+  var price = nego.counter;
+  if (nego.buyerFunds < price + frTransferFee(price)) {
+    return { ok: false, reason: nego.buyerName + '能拿出的钱不够付卖家的还价 ' + frMoney(price) + ' 加撮合费，谈不下去了' };
+  }
+  nego.history.push({ round: nego.round, day: frDay(), offer: price, counter: 0, note: '买家接受卖家的还价' });
+  var deal = frSettleTransfer(st, tr, price, nego.buyerName, nego.buyerFunds, { abilityK: nego.abilityK });
+  if (!deal.ok) { nego.history.pop(); return deal; }
+  deal.negotiation = nego; deal.rounds = nego.round;
+  return deal;
+}
+function franchiseBreakTransferNegotiation(transferId) {
+  var st = franchiseState();
+  var tr = frTransferById(st, transferId);
+  if (!tr) return { ok: false, reason: '这单转让不存在' };
+  var nego = tr.negotiation;
+  if (!nego || nego.state !== '议价中') return { ok: false, reason: '眼下没有正在谈的买家，不用送客' };
+  return frBreakNegotiation(st, tr, nego.buyerName + '先不谈了，离场再看看');
 }
 function franchiseCancelTransfer(transferId) {
   var st = franchiseState();
   var tr = null; st.transfers.forEach(function (x) { if (x.id === transferId) tr = x; });
   if (!tr) return { ok: false, reason: '这单转让不存在' };
   if (tr.state !== '挂牌中') return { ok: false, reason: '这单转让已经' + tr.state + '，不用下架' };
+  if (tr.negotiation && tr.negotiation.state === '议价中') {
+    tr.negotiation.state = '已破裂';
+    tr.negotiation.note = '卖家撤下挂牌，' + tr.negotiation.buyerName + '白谈了，离场了';
+  }
   tr.state = '已下架'; tr.note = '卖家撤下挂牌，店还是自己接着开，没收撮合费';
   frFeed(tr.storeName + '的转让挂牌撤下了', tr.note);
   frBump(); frEmit('transferCancel', { transfer: tr });
@@ -1981,6 +2228,10 @@ function frV244DayTick(st, cursor) {
   });
   st.transfers.forEach(function (tr) {
     if (tr.state === '挂牌中' && cursor > tr.expireDay) {
+      if (tr.negotiation && tr.negotiation.state === '议价中') {
+        tr.negotiation.state = '已破裂';
+        tr.negotiation.note = '挂牌到期下架，还没谈拢，' + tr.negotiation.buyerName + '离场了';
+      }
       tr.state = '已下架'; tr.note = '挂了 ' + FR_PARAMS.transferListDays + ' 天没人接，下架了；店还是卖家自己开，没收撮合费';
       frFeed(tr.storeName + '转让挂牌到期下架', tr.note);
       frEmit('transferExpire', { transfer: tr });
@@ -2113,6 +2364,9 @@ function franchiseInstall() {
       if (!GAME.sel.franchiseInspectHistory) GAME.sel.franchiseInspectHistory = franchiseInspectHistory;
       if (!GAME.sel.franchiseContractStatus) GAME.sel.franchiseContractStatus = franchiseContractStatus;
       if (!GAME.sel.franchiseRegionConflicts) GAME.sel.franchiseRegionConflicts = franchiseRegionConflicts;
+      /* v2.45 只读口：议程清单与能设代理的城市清单 */
+      if (!GAME.sel.franchiseConferenceAgendaOptions) GAME.sel.franchiseConferenceAgendaOptions = franchiseConferenceAgendaOptions;
+      if (!GAME.sel.franchiseAgentCityOptions) GAME.sel.franchiseAgentCityOptions = franchiseAgentCityOptions;
     }
     if (GAME.mut) {
       if (!GAME.mut.franchise) GAME.mut.franchise = {};
@@ -2141,6 +2395,13 @@ function franchiseInstall() {
         assessAgent: franchiseAssessAgent, exitAgent: franchiseExitAgent, agentList: franchiseAgentList,
         transferValuation: franchiseTransferValuation, listTransfer: franchiseListTransfer,
         buyTransfer: franchiseBuyTransfer, cancelTransfer: franchiseCancelTransfer, transferList: franchiseTransferList,
+        /* v2.45 议程/城市清单与转让议价 */
+        conferenceAgendaOptions: franchiseConferenceAgendaOptions,
+        agentCityOptions: franchiseAgentCityOptions,
+        startTransferNegotiation: franchiseStartTransferNegotiation,
+        transferOffer: franchiseTransferOffer,
+        acceptTransferCounter: franchiseAcceptTransferCounter,
+        breakTransferNegotiation: franchiseBreakTransferNegotiation,
       };
       Object.keys(actions).forEach(function (k) { if (!mf[k]) mf[k] = actions[k]; });
     }
@@ -2336,16 +2597,42 @@ function frHandleAct(act, id) {
     r = franchiseResolveRegionConflict(id, '拒绝开店');
     okMsg = r.ok ? '这家新店不开了' + (r.amount ? '，退还了 ' + frMoney(r.amount) : '，老加盟商的保护范围保住了') : '';
   }
+  else if (act === 'confAgenda') {
+    var agendaOpt = null;
+    franchiseConferenceAgendaOptions().forEach(function (x) { if (x.agenda === id) agendaOpt = x; });
+    if (!agendaOpt) { frToast('议程只能选「' + Object.keys(FR_PARAMS.conferenceAgendas).join('」「') + '」里的一种'); return; }
+    if (!agendaOpt.available) { frToast(agendaOpt.reason); return; }
+    frConfAgendaSel = id;
+    frToast('议程选好了：这届大会主打「' + id + '」，再选办多大的规模就开始筹备');
+    return;
+  }
   else if (act === 'confSmall' || act === 'confMedium' || act === 'confLarge') {
-    r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: '经营分享' });
-    okMsg = r.ok ? r.conference.label + '开始筹备，定在' + frFmtDate(r.holdDay) + '，预算 ' + frMoney(r.budget) : '';
+    r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: frConfAgendaSel });
+    okMsg = r.ok ? r.conference.label + '开始筹备，主打「' + r.conference.agenda + '」，定在' + frFmtDate(r.holdDay) + '，预算 ' + frMoney(r.budget) : '';
   }
   else if (act === 'confCancel') { r = franchiseCancelConference(id); okMsg = r.ok ? '大会取消了，退回 ' + frMoney(r.refund) : ''; }
-  else if (act === 'agentAppoint') { r = franchiseAppointAgent({ city: '广州', exclusive: true }); okMsg = r.ok ? '区域代理设好了，代理费 ' + frMoney(r.fee) + ' 已到账' : ''; }
+  else if (act === 'agentCity') {
+    var cityOpt = null;
+    franchiseAgentCityOptions().forEach(function (x) { if (x.city === id) cityOpt = x; });
+    if (!cityOpt) { frToast('还没在' + id + '开店，先把店开过去再设代理'); return; }
+    if (!cityOpt.available) { frToast(cityOpt.reason); return; }
+    frAgentCitySel = id;
+    frToast('城市选好了：在' + id + '设独占区域代理，代理费 ' + frMoney(cityOpt.fee));
+    return;
+  }
+  else if (act === 'agentAppoint') { r = franchiseAppointAgent({ city: frAgentCitySel, exclusive: true }); okMsg = r.ok ? r.agent.city + '的区域代理设好了，代理费 ' + frMoney(r.fee) + ' 已到账' : ''; }
   else if (act === 'agentRecruit') { r = franchiseAgentRecruit(id); okMsg = r.ok ? '代理带来了 ' + r.candidates.length + ' 位有意向的加盟商' : ''; }
   else if (act === 'agentAssess') { r = franchiseAssessAgent(id); okMsg = r.ok ? '考核 ' + r.score + ' 分（' + r.grade + '），发展了 ' + r.developed + ' 家、目标 ' + r.target + ' 家' : ''; }
   else if (act === 'agentExit') { r = franchiseExitAgent(id, {}); okMsg = r.ok ? '代理退出合作，他发展的店改由公司直管' : ''; }
   else if (act === 'listTransfer') { r = franchiseListTransfer(id, {}); okMsg = r.ok ? '挂牌了，挂牌价 ' + frMoney(r.transfer.askPrice) + '，成交才收撮合费' : ''; }
+  else if (act === 'transferNegotiateStart') { r = franchiseStartTransferNegotiation(id, {}); okMsg = r.ok ? r.negotiation.buyerName + '来看店了，卖家开价 ' + frMoney(r.transfer.askPrice) + '，等买家出价' : ''; }
+  else if (act === 'transferOffer') {
+    var offerParts = String(id).split(':');
+    r = franchiseTransferOffer(offerParts[0], { price: Number(offerParts[1]) });
+    okMsg = r.ok ? (r.broken ? r.negotiation.note : r.price ? r.transfer.buyerName + '接手了，转让价 ' + frMoney(r.price) + '，公司收撮合费 ' + frMoney(r.serviceFee) : '卖家还价 ' + frMoney(r.counter) + '，还能谈 ' + r.roundsLeft + ' 轮') : '';
+  }
+  else if (act === 'transferAcceptCounter') { r = franchiseAcceptTransferCounter(id); okMsg = r.ok ? r.transfer.buyerName + '按卖家的还价接手了，转让价 ' + frMoney(r.price) + '，公司收撮合费 ' + frMoney(r.serviceFee) : ''; }
+  else if (act === 'transferBreak') { r = franchiseBreakTransferNegotiation(id); okMsg = r.ok ? r.negotiation.note + '，挂牌还在' : ''; }
   else if (act === 'buyTransfer') { r = franchiseBuyTransfer(id, {}); okMsg = r.ok ? r.transfer.buyerName + '接手了，公司收撮合费 ' + frMoney(r.serviceFee) : ''; }
   else if (act === 'cancelTransfer') { r = franchiseCancelTransfer(id); okMsg = r.ok ? '挂牌撤下了，店还是卖家自己开' : ''; }
   else if (act === 'terminate') {
@@ -2357,6 +2644,65 @@ function frHandleAct(act, id) {
     okMsg = r.ok ? '已解约摘牌：保证金抵欠款 ' + frMoney(r.offset) + '、扣处置费 ' + frMoney(r.cost) + '、退还 ' + frMoney(r.refund) + (r.arrearsLeft > 0 ? '，还欠 ' + frMoney(r.arrearsLeft) + ' 继续追偿' : '') : '';
   }
   if (r) frToast(r.ok ? okMsg : (r.reason || '这一步没办成'));
+}
+/* v2.45 议程先选好再定规模：每种议程偏重什么写在明处，
+ * 眼下选不了就把缘由写在明处，不留点了没反应的按钮。 */
+function frAgendaHTML() {
+  var opts = franchiseConferenceAgendaOptions();
+  var h = '<div class="kvR"><span>这届大会主打什么，先选议程</span><b>选好了再定办多大的规模</b></div>';
+  if (!opts[0].available) h += '<div class="kvR"><span>眼下还选不了议程</span><b>' + opts[0].reason + '</b></div>';
+  h += opts.map(function (o) {
+    return '<div class="kvR"><span>' + (o.selected && o.available ? '已选 · ' : '') + '议程「' + o.agenda + '」</span><b>' + o.note + '</b></div>' +
+      (o.available ? '<div>' + frBtn('confAgenda', o.agenda, o.selected ? '已选这个议程' : '选「' + o.agenda + '」这个议程') + '</div>' : '');
+  }).join('');
+  return h;
+}
+function frAgentCityHTML() {
+  var opts = franchiseAgentCityOptions();
+  var sel = null;
+  opts.forEach(function (o) { if (o.selected) sel = o; });
+  var h = '<div class="kvR"><span>代理设在哪个城市，先选城市</span><b>代理费按城市大小定，谈成的店分他 ' + Math.round(FR_PARAMS.agentShareDefault * 100) + '%</b></div>';
+  h += opts.map(function (o) {
+    if (!o.available) return '<div class="kvR"><span>' + o.city + '还设不了代理</span><b>' + o.reason + '</b></div>';
+    return '<div class="kvR"><span>' + (o.selected ? '已选 · ' : '') + o.city + '</span><b>代理费 ' + frMoney(o.fee) + ' · 直营 ' + o.directStores + ' 家 · 加盟 ' + o.franchiseStores + ' 家</b></div>' +
+      '<div>' + frBtn('agentCity', o.city, o.selected ? '已选' + o.city : '选' + o.city + '（代理费 ' + frMoney(o.fee) + '）') + '</div>';
+  }).join('');
+  if (sel && sel.available) {
+    h += '<div>' + frBtn('agentAppoint', '', '在' + sel.city + '设独占区域代理（代理费 ' + frMoney(sel.fee) + '，分成 ' + Math.round(FR_PARAMS.agentShareDefault * 100) + '%）') + '</div>';
+  } else if (sel) {
+    h += '<div class="kvR"><span>' + sel.city + '的代理先设不了</span><b>' + sel.reason + '；换一个能设的城市再说</b></div>';
+  }
+  return h;
+}
+function frTransferRowHTML(x) {
+  var nego = x.negotiation;
+  var h = '<div class="kvR"><span>' + x.storeName + '（' + x.sellerName + '）挂牌转让</span><b>挂牌价 ' + frMoney(x.askPrice) + ' · 估值 ' + frMoney(x.valuation) + ' · ' + frFmtDate(x.expireDay) + '还没人接就下架</b></div>';
+  if (nego && nego.state === '议价中') {
+    h += '<div class="kvR"><span>' + nego.buyerName + '正在跟卖家谈价</span><b>卖家眼下开价 ' + frMoney(nego.currentAsk) +
+      (nego.lastOffer ? ' · 买家上一轮出到 ' + frMoney(nego.lastOffer) : ' · 买家还没出价') +
+      ' · 已谈 ' + nego.round + ' 轮，还能谈 ' + (nego.maxRounds - nego.round) + ' 轮；谈成公司才收撮合费</b></div>';
+    h += (nego.history || []).map(function (r) {
+      return '<div class="kvR"><span>第 ' + r.round + ' 轮，买家出价 ' + frMoney(r.offer) + '</span><b>' + r.note + '</b></div>';
+    }).join('');
+    h += '<div>';
+    [0.8, 0.9, 0.95].forEach(function (k) {
+      var offer = Math.round(x.askPrice * k / 1000) * 1000;
+      if (offer > nego.lastOffer && offer < nego.currentAsk) {
+        h += frBtn('transferOffer', x.id + ':' + offer, '买家出价 ' + frMoney(offer));
+      }
+    });
+    if (nego.counter) h += frBtn('transferAcceptCounter', x.id, '买家接受卖家的还价 ' + frMoney(nego.counter) + '，就此成交');
+    h += frBtn('transferBreak', x.id, '这场先不谈了，请买家离场');
+    h += frBtn('cancelTransfer', x.id, '撤下挂牌');
+    return h + '</div>';
+  }
+  if (nego && nego.state === '已破裂') {
+    h += '<div class="kvR"><span>上一场没谈拢</span><b>' + nego.note + '</b></div>';
+  }
+  h += '<div>' + frBtn('transferNegotiateStart', x.id, nego ? '请下一位买家来看店议价' : '请买家来看店议价') +
+    frBtn('buyTransfer', x.id, '撮合买家按挂牌价接手（公司收撮合费）') +
+    frBtn('cancelTransfer', x.id, '撤下挂牌') + '</div>';
+  return h;
 }
 function franchiseCenterHome(el, B, d) {
   if (!el) return;
@@ -2386,22 +2732,21 @@ function franchiseCenterHome(el, B, d) {
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>加盟商大会</h4>' +
       '<div class="kvR"><span>加盟商满意度（平均）</span><b>' + (confSt.avgSatisfaction == null ? '还没有加盟商' : confSt.avgSatisfaction + ' 分') + '</b></div>' +
       '<div class="kvR"><span>续约意愿（平均）</span><b>' + (confSt.avgRenewIntent == null ? '—' : confSt.avgRenewIntent + ' 分') + '</b></div>' +
-      (confPrep ? '<div class="kvR"><span>' + confPrep.label + '筹备中</span><b>' + frFmtDate(confPrep.holdDay) + '召开 · 议程「' + confPrep.agenda + '」· 预算 ' + frMoney(confPrep.budget) + '</b></div><div>' + frBtn('confCancel', confPrep.id, '取消这届大会（退一部分钱）') + '</div>'
+      (confPrep ? '<div class="kvR"><span>' + confPrep.label + '筹备中</span><b>' + frFmtDate(confPrep.holdDay) + '召开 · 议程「' + confPrep.agenda + '」· 预算 ' + frMoney(confPrep.budget) + '</b></div>' +
+        '<div class="kvR"><span>眼下还选不了议程</span><b>这届已经在筹备了，议程定了「' + confPrep.agenda + '」；想换议程先取消这届</b></div><div>' + frBtn('confCancel', confPrep.id, '取消这届大会（退一部分钱）') + '</div>'
         : (lastConf ? '<div class="kvR"><span>上一届' + lastConf.label + '</span><b>' + frFmtDate(lastConf.heldDay) + ' · ' + lastConf.note + '，其中已签约 ' + (lastConf.leadsConverted || 0) + ' 位</b></div>' : '<p>还没开过加盟商大会。把加盟商聚到一起聊经营、尝新品，关系暖了续约也顺，现场还能认识新朋友。</p>') +
-        '<div>' + frBtn('confSmall', '', '办小型座谈会') + frBtn('confMedium', '', '办年度加盟商大会') + frBtn('confLarge', '', '办全国加盟商大会') + '</div>') + '</div>';
+        frAgendaHTML() +
+        '<div>' + frBtn('confSmall', '', '办小型座谈会（议程「' + frConfAgendaSel + '」）') + frBtn('confMedium', '', '办年度加盟商大会（议程「' + frConfAgendaSel + '」）') + frBtn('confLarge', '', '办全国加盟商大会（议程「' + frConfAgendaSel + '」）') + '</div>') + '</div>';
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>区域代理</h4>' +
       (st.agents.length ? st.agents.map(function (a) {
         return '<div class="kvR"><span>' + a.name + ' · ' + a.city + (a.zone || '') + (a.exclusive ? '独占' : '') + ' · ' + a.state + '</span><b>分成 ' + Math.round(a.shareRate * 100) + '% · 已发展 ' + (a.developed || 0) + ' 家 · 已得分成 ' + frMoney(a.earnedShare || 0) + ' · 合作到' + frFmtDate(a.endDay) + (a.lastScore != null ? ' · 上次考核 ' + a.lastScore + ' 分' : '') + '</b></div>' +
           (a.state === '合作中' ? '<div>' + frBtn('agentRecruit', a.id, '让他带来一批有意向的加盟商') + frBtn('agentAssess', a.id, '考核他发展得怎么样') + frBtn('agentExit', a.id, '解除合作') + '</div>' : '');
       }).join('') : '<p>还没设区域代理。设一个代理，他负责在当地发展加盟店，代理费先到账，谈成的店分他一部分加盟费和权利金。</p>') +
-      '<div>' + frBtn('agentAppoint', '', '在广州设独占区域代理（代理费 ' + frMoney(FR_PARAMS.agentFee.T1) + '，分成 ' + Math.round(FR_PARAMS.agentShareDefault * 100) + '%）') + '</div></div>';
+      frAgentCityHTML() + '</div>';
     var openTr = st.transfers.filter(function (x) { return x.state === '挂牌中'; });
     var doneTr = st.transfers.filter(function (x) { return x.state !== '挂牌中'; }).slice(-3);
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>加盟店转让</h4>' +
-      (openTr.length ? openTr.map(function (x) {
-        return '<div class="kvR"><span>' + x.storeName + '（' + x.sellerName + '）挂牌转让</span><b>挂牌价 ' + frMoney(x.askPrice) + ' · 估值 ' + frMoney(x.valuation) + ' · ' + frFmtDate(x.expireDay) + '还没人接就下架</b></div><div>' +
-          frBtn('buyTransfer', x.id, '撮合买家接手（公司收撮合费）') + frBtn('cancelTransfer', x.id, '撤下挂牌') + '</div>';
-      }).join('') : '<p>眼下没有加盟店挂牌转让。哪位加盟商想退出，可以在下面的加盟台账里把店挂出来，买家接手后照常营业。</p>') +
+      (openTr.length ? openTr.map(frTransferRowHTML).join('') : '<p>眼下没有加盟店挂牌转让。哪位加盟商想退出，可以在下面的加盟台账里把店挂出来，买家接手后照常营业。</p>') +
       doneTr.map(function (x) { return '<div class="kvR"><span>' + x.storeName + ' · ' + x.state + '</span><b>' + (x.note || '') + '</b></div>'; }).join('') + '</div>';
     var income = franchiseMonthlyIncome();
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>加盟台账</h4>' +

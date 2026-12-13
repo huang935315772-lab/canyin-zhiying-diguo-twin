@@ -1230,6 +1230,11 @@ SIM._onDayBoundary = function (day) {
   /* v2.37 城里的动静：事件抽查/阶段流转/每日影响结算同挂日界，
    * wevTick 自带同日防重与跳天补齐上限，重复调用不重复扣钱。 */
   try { if (typeof wevTick === 'function') wevTick(day); } catch (e) {}
+  /* v2.45 运营/人才/财务深化同挂日界（各自按 dueDay 与状态幂等结算，
+   * 未开启时只读不建键，重复调用不重复扣钱）。 */
+  try { if (typeof opsDeepTick === 'function') opsDeepTick(day); } catch (e) {}
+  try { if (typeof talentDeepTick === 'function') talentDeepTick(day); } catch (e) {}
+  try { if (typeof finDeepTick === 'function') finDeepTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

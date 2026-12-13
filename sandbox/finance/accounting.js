@@ -976,7 +976,7 @@ function finBudgetHTML() {
         (w.status === '持有中' ? '<button class="actBtn blue" data-fb-redeem="' + w.id + '">提前赎回</button>' : '') + '</div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">还没有买理财，闲钱都在各账户里躺着。</div>') +
     '<div id="fbMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
-  return h;
+  return h + finDeepHTML();
 }
 function finBudgetRender(el) {
   if (!el) return null;
@@ -994,6 +994,7 @@ function _finbBind(root, rerender) {
     root.querySelectorAll('[data-fb-safety-save]').forEach(function (btn) { btn.addEventListener('click', function () { root.querySelectorAll('[data-fb-safety]').forEach(function (inp) { finPoolSetSafety(inp.dataset.fbSafety, +inp.value); }); rerender(); msg('各户安全垫已保存。', true); }); });
     root.querySelectorAll('[data-fb-buy]').forEach(function (btn) { btn.addEventListener('click', function () { var amt = root.querySelector('#fbWealthAmt'), term = root.querySelector('#fbWealthTerm'); var r = finWealthBuy(amt ? +amt.value : 0, term ? +term.value : 90); rerender(); msg(r.ok ? '已买入，到期本息自动入基本户，预计利息 ' + _valMoneyC(r.expectedInterest * 100) + '。' : r.reason, r.ok); }); });
     root.querySelectorAll('[data-fb-redeem]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finWealthRedeem(btn.dataset.fbRedeem); rerender(); msg(r.ok ? '已赎回，' + _valMoneyC(r.total * 100) + ' 入基本户。' : r.reason, r.ok); }); });
+    _finDeepBind(root, rerender);
   } catch (e) {}
 }
 /* 注册：读数/写操作入口 + 日推进 + 财务页挂接（同文件顺序加载，幂等） */
@@ -1030,6 +1031,622 @@ function _finbBind(root, rerender) {
       };
       wrapped._finBudgetWrapped = true;
       renderMod = wrapped;
+    }
+  } catch (e) {}
+})();
+
+/* ================= v2.45 财务深化：预算考核兑现 / 成本责任 / 审计轮换 =================
+ * 状态挂 GAME.state.valuation.finDeep，随存档整仓进出。三件事都由玩家
+ * 亲手开启：未开启时不种子、不动现金、不改任何人（默认开局零变化，
+ * 旧档照常读）。开启后按月结算，钱只走 GAME.mut.money.spend 真扣公司
+ * 现金；每一笔奖金逐人留档、逐分对平（行合计 = 实付 = 现金减少）。
+ * 预算数与 v2.31 同源（finBudgetState 的预算月与实际月），部门数读
+ * 部门月预算与已消耗，门店数读门店营收与月度账目逐店行；审计只读
+ * 现有内控的权限分离情况，不改内控那边的任何状态。
+ * 日界推进：finDeepTick(day) 供集成挂日界；读数入口与界面渲染也会先
+ * 懒结算一次，重复调用靠 settled 键幂等，绝不重复发奖。 */
+var FINDEEP_PARAMS = {
+  /* 考核奖金池：按当月实际营收计提，档位看考核分（营收完成占六成、
+   * 花钱守规矩占四成）。分不够 90 不发奖，还要扣负责人绩效。 */
+  assessPoolTiers: [ { minScoreBp: 10500, rateBp: 120 }, { minScoreBp: 10000, rateBp: 80 }, { minScoreBp: 9500, rateBp: 40 }, { minScoreBp: 9000, rateBp: 15 } ],
+  assessPenaltyScoreBp: 9000,   // 低于此分扣绩效
+  assessPenaltyPerf: 2,
+  assessDeptShareBp: 5000,      // 奖金池一半分部门、一半分门店
+  annualPoolTiers: [ { minScoreBp: 10000, rateBp: 50 }, { minScoreBp: 9500, rateBp: 25 } ], // 预算期满的年终兑现（按全年实际营收）
+  /* 成本责任：花掉预算的 70%–95% 才算既干了活又省了钱，节约额的 3%
+   * 发奖励（单家封顶）；超支 3% 以上扣负责人绩效，超支额的 5% 从
+   * 下个月能花的钱里先扣下。 */
+  costRewardRateBp: 300, costRewardCapDept: 3000, costRewardCapStore: 2000,
+  costRewardMinRatioBp: 7000, costRewardMaxRatioBp: 9500,
+  costOverBp: 10300, costFreezeRateBp: 500, costWarnRatioBp: 9000,
+  /* 审计轮换：每位审计每月查一家，半年内不重复查同一家；查一家出
+   * 差材料费 ¥800，查出问题立整改，整改要花钱、花日子，逾期扣绩效。 */
+  auditMonthsAhead: 3, auditNoRepeatMonths: 6, auditRunCost: 800,
+  auditRectifyDays: 14, auditRectifyCost: { '轻': 3000, '中': 8000, '重': 20000 },
+  recordCap: 120,
+};
+function _fdRaw() { try { var v = GAME.state.valuation; return (v && v.finDeep) || null; } catch (e) { return null; } }
+/* 状态懒种子 + 旧档补齐：只在玩家开启/操作时调用，读数与渲染不落键。 */
+function finDeepState() {
+  var st = vstate();
+  var fd = st.finDeep;
+  if (!fd || typeof fd !== 'object') fd = st.finDeep = {};
+  if (!fd.enabled || typeof fd.enabled !== 'object') fd.enabled = { assess: false, cost: false, audit: false };
+  ['assess', 'cost', 'audit'].forEach(function (k) { fd.enabled[k] = !!fd.enabled[k]; });
+  if (!fd.assess || typeof fd.assess !== 'object') fd.assess = {};
+  if (!Array.isArray(fd.assess.records)) fd.assess.records = [];
+  if (!fd.assess.settled || typeof fd.assess.settled !== 'object') fd.assess.settled = {};
+  if (!fd.cost || typeof fd.cost !== 'object') fd.cost = {};
+  if (!Array.isArray(fd.cost.reports)) fd.cost.reports = [];
+  if (!fd.cost.settled || typeof fd.cost.settled !== 'object') fd.cost.settled = {};
+  if (!fd.cost.frozen || typeof fd.cost.frozen !== 'object') fd.cost.frozen = {};
+  if (!fd.audit || typeof fd.audit !== 'object') fd.audit = {};
+  if (!Array.isArray(fd.audit.schedule)) fd.audit.schedule = [];
+  if (!Array.isArray(fd.audit.findings)) fd.audit.findings = [];
+  if (typeof fd.audit.seq !== 'number') fd.audit.seq = 0;
+  if (!fd.totals || typeof fd.totals !== 'object') fd.totals = {};
+  ['assessPaid', 'costRewardPaid', 'auditCostPaid', 'rectifyPaid'].forEach(function (k) { if (typeof fd.totals[k] !== 'number') fd.totals[k] = 0; });
+  if (typeof fd._lastTickDay !== 'number') fd._lastTickDay = -1;
+  return fd;
+}
+function _fdDepts() {
+  try { var l = GAME.state.depts && GAME.state.depts.list; if (Array.isArray(l) && l.length) return l; } catch (e) {}
+  try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {}
+  return [];
+}
+function _fdStores() { try { return (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { return []; } }
+function _fdEmployees() { try { return (GAME.state.employees && GAME.state.employees.list) || []; } catch (e) { return []; } }
+function _fdEmpByName(name) {
+  if (!name) return null;
+  var list = _fdEmployees();
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].name === name) return list[i];
+  return null;
+}
+/* 部门负责人姓名：lead 有「王建国 · 运营总监」也有「数据总监 · 沈亦舟」，
+ * 拿花名册对一对，认得出的人名才是负责人。 */
+function _fdDeptOwner(d) {
+  var parts = String((d && d.lead) || '').split('·').map(function (s) { return s.trim(); }).filter(Boolean);
+  for (var i = 0; i < parts.length; i++) if (_fdEmpByName(parts[i])) return parts[i];
+  return parts[0] || '';
+}
+function _fdStoreOwner(s) { return (s && (s.mgr || s.manager || s.lead)) || '店长'; }
+function _fdPerfDelta(name, delta) {
+  var emp = _fdEmpByName(name);
+  if (!emp || typeof emp.perf !== 'number') return { name: name || '', delta: 0, applied: false };
+  var before = emp.perf;
+  emp.perf = _valClamp(Math.round(emp.perf + delta), 0, 100);
+  return { name: name, delta: emp.perf - before, applied: emp.perf !== before };
+}
+function _fdFeed(text) { try { if (typeof feedAdd === 'function') feedAdd('财务管理中心', text, '财务'); } catch (e) {} }
+/* 把总额（元，整数）按权重分到各行，最大余数法逐元对平。 */
+function _fdDistribute(total, weights) {
+  var out = weights.map(function () { return 0; });
+  var sumW = weights.reduce(function (n, w) { return n + Math.max(0, w); }, 0);
+  if (!(total > 0) || !(sumW > 0)) return out;
+  var remainders = [];
+  var assigned = 0;
+  weights.forEach(function (w, i) {
+    var exact = total * Math.max(0, w) / sumW;
+    out[i] = Math.floor(exact); assigned += out[i];
+    remainders.push({ i: i, r: exact - out[i] });
+  });
+  remainders.sort(function (a, b) { return b.r - a.r; });
+  for (var k = 0; assigned < total && k < remainders.length; k++, assigned++) out[remainders[k].i]++;
+  return out;
+}
+function _fdTierRate(tiers, scoreBp) {
+  for (var i = 0; i < tiers.length; i++) if (scoreBp >= tiers[i].minScoreBp) return tiers[i].rateBp;
+  return 0;
+}
+
+/* ---------- 一、全面预算考核兑现 ---------- */
+function finAssessEnable(on) {
+  var fd = finDeepState();
+  fd.enabled.assess = on !== false;
+  if (fd.enabled.assess) finDeepTick(_finbDay());
+  return { ok: true, enabled: fd.enabled.assess };
+}
+/* 某月考核分：营收完成率占六成，花钱守规矩占四成（实际成本不超预算
+ * 成本得满分，超得越多分越低）。数全来自 v2.31 的预算月与实际月。 */
+function _fdAssessScore(bm, act) {
+  var revBp = bm.revC > 0 ? Math.round(act.revC / bm.revC * 10000) : 0;
+  var budCostC = bm.revC - bm.netC, actCostC = act.revC - act.netC;
+  var costBp = actCostC > 0 ? Math.round(budCostC / actCostC * 10000) : 10000;
+  costBp = _valClamp(costBp, 5000, 11000);
+  return { revBp: revBp, costBp: costBp, scoreBp: Math.round(revBp * 0.6 + costBp * 0.4), budCostC: budCostC, actCostC: actCostC };
+}
+/* 奖金分到部门与门店：部门按月预算大小分，花钱太猛的部门少分；
+ * 门店按当月营收分（有逐店账读逐店账，没有按现时营收）。 */
+function _fdAssessLines(poolYuan, ym) {
+  var deptPool = Math.round(poolYuan * FINDEEP_PARAMS.assessDeptShareBp / 10000);
+  var storePool = poolYuan - deptPool;
+  var depts = _fdDepts(), stores = _fdStores();
+  if (!stores.length) { deptPool = poolYuan; storePool = 0; }
+  if (!depts.length) { storePool = poolYuan; deptPool = 0; }
+  var lines = [];
+  var dWeights = depts.map(function (d) {
+    var w = Math.max(0, +d.budget || 0);
+    if ((+d.used || 0) > 100) w = 0; else if ((+d.used || 0) > 90) w = w / 2;
+    return w;
+  });
+  var dAmts = _fdDistribute(deptPool, dWeights);
+  depts.forEach(function (d, i) {
+    lines.push({ kind: 'dept', id: d.id, name: d.name, owner: _fdDeptOwner(d), amount: dAmts[i], note: '本月预算已消耗 ' + (+d.used || 0) + '%' });
+  });
+  var perStoreRev = {};
+  try {
+    var hist = vstate().finHistory || [];
+    hist.forEach(function (snap) { if (snap && snap.ym === ym) (snap.perStore || []).forEach(function (p) { perStoreRev[String(p.id)] = p.revC; perStoreRev['name:' + p.name] = p.revC; }); });
+  } catch (e) {}
+  var sWeights = stores.map(function (s) {
+    var r = perStoreRev[String(s.id)];
+    if (r == null) r = perStoreRev['name:' + s.name];
+    return r != null ? Math.max(0, r) : Math.max(0, +s.revenue || 0) * 100;
+  });
+  var sAmts = _fdDistribute(storePool, sWeights);
+  stores.forEach(function (s, i) {
+    lines.push({ kind: 'store', id: s.id, name: s.name, owner: _fdStoreOwner(s), amount: sAmts[i], note: '' });
+  });
+  return lines;
+}
+function _fdAssessSettleMonth(budget, bm, act, isAnnual, annualAgg) {
+  var fd = finDeepState();
+  var key = (isAnnual ? 'annual:' : 'month:') + budget.issuedDay + ':' + (isAnnual ? budget.startYm : bm.ym);
+  if (fd.assess.settled[key]) return null;
+  var sc = isAnnual ? annualAgg.score : _fdAssessScore(bm, act);
+  var actRevC = isAnnual ? annualAgg.actRevC : act.revC;
+  var rateBp = _fdTierRate(isAnnual ? FINDEEP_PARAMS.annualPoolTiers : FINDEEP_PARAMS.assessPoolTiers, sc.scoreBp);
+  var poolYuan = Math.round(actRevC / 100 * rateBp / 10000);
+  if (poolYuan > 0 && poolYuan > _finbCash()) return { deferred: true, ym: bm ? bm.ym : budget.startYm, poolYuan: poolYuan, reason: '公司现金不够发这笔考核奖金，先记着，现金宽裕了自动补发' };
+  var lines = poolYuan > 0 ? _fdAssessLines(poolYuan, isAnnual ? null : bm.ym) : [];
+  var paid = 0;
+  if (poolYuan > 0) {
+    var ok = false;
+    try { ok = GAME.mut.money.spend(poolYuan, (isAnnual ? '预算期满年终考核奖金' : _valYmLabel(bm.ym) + '预算考核奖金')); } catch (e) { ok = false; }
+    if (!ok) return { deferred: true, ym: bm ? bm.ym : budget.startYm, poolYuan: poolYuan, reason: '公司现金不够发这笔考核奖金，先记着，现金宽裕了自动补发' };
+    paid = poolYuan;
+  }
+  var penalties = [];
+  if (!isAnnual && sc.scoreBp < FINDEEP_PARAMS.assessPenaltyScoreBp) {
+    _fdDepts().forEach(function (d) { penalties.push(Object.assign({ unit: d.name }, _fdPerfDelta(_fdDeptOwner(d), -FINDEEP_PARAMS.assessPenaltyPerf))); });
+    _fdStores().forEach(function (s) { penalties.push(Object.assign({ unit: s.name }, _fdPerfDelta(_fdStoreOwner(s), -FINDEEP_PARAMS.assessPenaltyPerf))); });
+  }
+  var rec = {
+    key: key, kind: isAnnual ? 'annual' : 'month', ym: isAnnual ? budget.startYm : bm.ym,
+    label: isAnnual ? (_valYmLabel(budget.startYm) + '起这一年') : _valYmLabel(bm.ym),
+    settledDay: _finbDay(), revBp: sc.revBp, costBp: sc.costBp, scoreBp: sc.scoreBp,
+    budgetRevC: isAnnual ? annualAgg.budRevC : bm.revC, actualRevC: actRevC,
+    poolYuan: poolYuan, paidYuan: paid, lines: lines, penalties: penalties,
+    verdict: poolYuan > 0 ? '考核过关，奖金已发到各部门和门店负责人手里' : (penalties.length ? '没完成预算，不发奖金，负责人绩效各扣 ' + FINDEEP_PARAMS.assessPenaltyPerf + ' 分' : '离发奖线差一口气，这月不发奖金'),
+  };
+  fd.assess.settled[key] = rec.settledDay;
+  fd.assess.records.push(rec);
+  if (fd.assess.records.length > FINDEEP_PARAMS.recordCap) fd.assess.records.splice(0, fd.assess.records.length - FINDEEP_PARAMS.recordCap);
+  fd.totals.assessPaid += paid;
+  _fdFeed(rec.label + '预算考核定了：营收完成 ' + _valPctBp(sc.revBp) + (paid > 0 ? '，奖金 ' + _valMoneyC(paid * 100) + ' 已发下去' : '，这回不发奖金'));
+  return rec;
+}
+/* 结算所有已结束、还没考核的预算月；预算期满再结一次年终。幂等。 */
+function finAssessSettleDue() {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.assess) return { ok: false, reason: '还没有开启预算考核兑现', settled: [] };
+  fd = finDeepState();
+  var fb = _finbRaw();
+  if (!fb || !fb.budget) return { ok: false, reason: '还没有下达预算，先下达预算再谈考核', settled: [] };
+  var curYm = _valYmOf(_finbDay()), out = [], deferred = null;
+  var budRevC = 0, actRevC = 0, budCostC = 0, actCostC = 0, endedWithActual = 0;
+  fb.budget.months.forEach(function (bm) {
+    if (bm.ym >= curYm) return;
+    var act = finBudgetActual(bm.ym);
+    if (!act) return;
+    endedWithActual++;
+    budRevC += bm.revC; actRevC += act.revC;
+    budCostC += bm.revC - bm.netC; actCostC += act.revC - act.netC;
+    var rec = _fdAssessSettleMonth(fb.budget, bm, act, false, null);
+    if (rec && rec.deferred) deferred = rec; else if (rec) out.push(rec);
+  });
+  var lastYm = fb.budget.months.length ? fb.budget.months[fb.budget.months.length - 1].ym : null;
+  if (lastYm && lastYm < curYm && endedWithActual === fb.budget.months.length) {
+    var revBp = budRevC > 0 ? Math.round(actRevC / budRevC * 10000) : 0;
+    var costBp = actCostC > 0 ? _valClamp(Math.round(budCostC / actCostC * 10000), 5000, 11000) : 10000;
+    var agg = { budRevC: budRevC, actRevC: actRevC, score: { revBp: revBp, costBp: costBp, scoreBp: Math.round(revBp * 0.6 + costBp * 0.4) } };
+    var arec = _fdAssessSettleMonth(fb.budget, null, null, true, agg);
+    if (arec && arec.deferred) deferred = arec; else if (arec) out.push(arec);
+  }
+  return { ok: true, settled: out, deferred: deferred };
+}
+
+/* ---------- 二、成本中心责任制 ---------- */
+function finCostEnable(on) {
+  var fd = finDeepState();
+  fd.enabled.cost = on !== false;
+  /* 只从开启当月起结：部门已消耗比例是眼下的数，拿它回结旧月份是假账 */
+  if (fd.enabled.cost && !fd.cost.enabledYm) fd.cost.enabledYm = _valYmOf(_finbDay());
+  if (fd.enabled.cost) finDeepTick(_finbDay());
+  return { ok: true, enabled: fd.enabled.cost };
+}
+/* 各家本月能花的钱与已经花掉的钱。
+ * 部门：月预算（万元）是能花的，已消耗比例是花掉的；算在部门头上的是
+ * 人工、办公、差旅、招待这类部门自己做主的开支，房租税费不算。
+ * 门店：食材、人工、水电燃气算店里头上，按营收份额分预算月的这三项，
+ * 实际有逐店账读逐店账，没有按全公司实际同比例分。 */
+function finCostCenterReport(ym) {
+  ym = ym || _valYmOf(_finbDay());
+  var fd = _fdRaw();
+  var frozen = (fd && fd.cost && fd.cost.frozen) || {};
+  var rows = [];
+  _fdDepts().forEach(function (d) {
+    var targetC = Math.round((+d.budget || 0) * 10000 * 100);
+    var actualC = Math.round(targetC * (+d.used || 0) / 100);
+    var fr = frozen['dept:' + d.id] || 0;
+    rows.push(_fdCostRow({ kind: 'dept', id: d.id, name: d.name, owner: _fdDeptOwner(d), scope: '人工、办公、差旅、招待', targetC: targetC, actualC: actualC, frozenC: fr }));
+  });
+  var fb = _finbRaw(), bm = null;
+  if (fb && fb.budget) fb.budget.months.forEach(function (m) { if (m.ym === ym) bm = m; });
+  var stores = _fdStores();
+  if (bm && stores.length) {
+    var act = finBudgetActual(ym);
+    var perStore = {};
+    try { (vstate().finHistory || []).forEach(function (snap) { if (snap && snap.ym === ym) (snap.perStore || []).forEach(function (p) { perStore[String(p.id)] = p; perStore['name:' + p.name] = p; }); }); } catch (e) {}
+    var budCtrlC = bm.foodC + bm.laborC + bm.utilC;
+    var actCtrlC = act ? act.foodC + act.laborC + act.utilC : null;
+    var weights = stores.map(function (s) { var p = perStore[String(s.id)] || perStore['name:' + s.name]; return p ? Math.max(0, p.revC) : Math.max(0, +s.revenue || 0) * 100; });
+    var targets = _fdDistribute(Math.round(budCtrlC / 100), weights);
+    var actuals = actCtrlC != null ? _fdDistribute(Math.round(actCtrlC / 100), weights) : null;
+    stores.forEach(function (s, i) {
+      var p = perStore[String(s.id)] || perStore['name:' + s.name];
+      var actualC = p ? (p.foodC + p.laborC + Math.round(p.revC * FINB_PARAMS.utilRateBp / 10000)) : (actuals ? actuals[i] * 100 : null);
+      var fr = frozen['store:' + s.id] || 0;
+      rows.push(_fdCostRow({ kind: 'store', id: s.id, name: s.name, owner: _fdStoreOwner(s), scope: '食材、人工、水电燃气', targetC: targets[i] * 100, actualC: actualC, frozenC: fr }));
+    });
+  }
+  var over = rows.filter(function (r) { return r.status === '超支'; });
+  var warn = rows.filter(function (r) { return r.status === '快花超了'; });
+  return { ym: ym, label: _valYmLabel(ym), rows: rows, overCount: over.length, warnCount: warn.length, hasBudget: !!bm };
+}
+function _fdCostRow(r) {
+  r.effectiveTargetC = Math.max(0, r.targetC - (r.frozenC || 0));
+  r.ratioBp = (r.actualC != null && r.effectiveTargetC > 0) ? Math.round(r.actualC / r.effectiveTargetC * 10000) : null;
+  r.diffC = r.actualC != null ? r.effectiveTargetC - r.actualC : null;
+  r.status = r.ratioBp == null ? '还没有账' : r.ratioBp > 10000 ? '超支' : r.ratioBp >= FINDEEP_PARAMS.costWarnRatioBp ? '快花超了' : '花得稳当';
+  return r;
+}
+/* 月末结算：省下的发奖励，超支的扣绩效并从下月能花的钱里先扣一截。 */
+function finCostCenterSettle(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.cost) return { ok: false, reason: '还没有开启成本责任' };
+  fd = finDeepState();
+  ym = ym || _finbYmAdd(_valYmOf(_finbDay()), -1);
+  if (ym >= _valYmOf(_finbDay())) return { ok: false, reason: _valYmLabel(ym) + '还没过完，月末再结' };
+  if (fd.cost.enabledYm && ym < fd.cost.enabledYm) return { ok: false, reason: _valYmLabel(ym) + '在开启成本责任之前，不回头结旧账' };
+  if (fd.cost.settled[ym]) return { ok: true, already: true, ym: ym, report: fd.cost.reports.filter(function (r) { return r.ym === ym; })[0] || null };
+  var rep = finCostCenterReport(ym);
+  var lines = rep.rows.map(function (r) {
+    var line = { kind: r.kind, id: r.id, name: r.name, owner: r.owner, targetC: r.effectiveTargetC, actualC: r.actualC, ratioBp: r.ratioBp, reward: 0, freezeC: 0, perf: null, verdict: '' };
+    if (r.ratioBp == null) { line.verdict = '这个月没有账，先不结'; return line; }
+    if (r.ratioBp >= FINDEEP_PARAMS.costRewardMinRatioBp && r.ratioBp <= FINDEEP_PARAMS.costRewardMaxRatioBp && r.diffC > 0) {
+      var cap = r.kind === 'dept' ? FINDEEP_PARAMS.costRewardCapDept : FINDEEP_PARAMS.costRewardCapStore;
+      line.reward = Math.min(cap, Math.round(r.diffC / 100 * FINDEEP_PARAMS.costRewardRateBp / 10000));
+      line.verdict = '活干了、钱也省下了，节约奖励发给负责人';
+    } else if (r.ratioBp > FINDEEP_PARAMS.costOverBp) {
+      line.freezeC = Math.round(-r.diffC * FINDEEP_PARAMS.costFreezeRateBp / 10000);
+      line.verdict = '超支了，负责人绩效扣 1 分，下个月能花的钱先扣下 ' + _valMoneyC(line.freezeC);
+    } else if (r.ratioBp < FINDEEP_PARAMS.costRewardMinRatioBp) line.verdict = '钱花得太少，活干没干完要另看，这回不发节约奖励';
+    else line.verdict = '花得在数里，不奖不罚';
+    return line;
+  });
+  var totalReward = lines.reduce(function (n, l) { return n + l.reward; }, 0);
+  if (totalReward > 0 && totalReward > _finbCash()) return { ok: false, deferred: true, ym: ym, totalReward: totalReward, reason: '公司现金不够发节约奖励，先记着，现金宽裕了自动补发' };
+  if (totalReward > 0) {
+    var ok = false;
+    try { ok = GAME.mut.money.spend(totalReward, _valYmLabel(ym) + '节约奖励'); } catch (e) { ok = false; }
+    if (!ok) return { ok: false, deferred: true, ym: ym, totalReward: totalReward, reason: '公司现金不够发节约奖励，先记着，现金宽裕了自动补发' };
+  }
+  lines.forEach(function (l) {
+    if (l.reward > 0) l.perf = _fdPerfDelta(l.owner, 1);
+    if (l.freezeC > 0) { l.perf = _fdPerfDelta(l.owner, -1); fd.cost.frozen[l.kind + ':' + l.id] = (fd.cost.frozen[l.kind + ':' + l.id] || 0) + l.freezeC; }
+  });
+  var report = { ym: ym, label: _valYmLabel(ym), settledDay: _finbDay(), lines: lines, totalReward: totalReward, overCount: lines.filter(function (l) { return l.freezeC > 0; }).length };
+  fd.cost.settled[ym] = report.settledDay;
+  fd.cost.reports.push(report);
+  if (fd.cost.reports.length > FINDEEP_PARAMS.recordCap) fd.cost.reports.splice(0, fd.cost.reports.length - FINDEEP_PARAMS.recordCap);
+  fd.totals.costRewardPaid += totalReward;
+  _fdFeed(_valYmLabel(ym) + '各家花钱的账结了：节约奖励共发 ' + _valMoneyC(totalReward * 100) + (report.overCount ? '，' + report.overCount + ' 家超支被追责' : '，没有一家超支'));
+  return { ok: true, ym: ym, report: report, totalReward: totalReward };
+}
+function finCostSettleDue() {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.cost) return { ok: false, settled: [] };
+  var curYm = _valYmOf(_finbDay()), out = [], deferred = null;
+  /* 只补最近三个已结束的月份，免得开启当天把陈年旧账一并结了 */
+  for (var i = 3; i >= 1; i--) {
+    var ym = _finbYmAdd(curYm, -i);
+    if (finDeepState().cost.settled[ym]) continue;
+    var r = finCostCenterSettle(ym);
+    if (r.ok && !r.already) out.push(r);
+    else if (r.deferred) deferred = r;
+  }
+  return { ok: true, settled: out, deferred: deferred };
+}
+
+/* ---------- 三、内部审计轮换 ---------- */
+function finAuditEnable(on) {
+  var fd = finDeepState();
+  fd.enabled.audit = on !== false;
+  if (fd.enabled.audit) { finAuditRotationPlan(); finDeepTick(_finbDay()); }
+  return { ok: true, enabled: fd.enabled.audit };
+}
+function _fdAuditors() {
+  var list = _fdEmployees().filter(function (e) { return e && e.dept === 'aud' && e.status !== '离职'; });
+  if (list.length) return list.map(function (e) { return { id: e.id, name: e.name, pos: e.pos || '' }; });
+  var d = _fdDepts().filter(function (x) { return x.id === 'aud'; })[0];
+  return d ? [{ id: 'aud-lead', name: _fdDeptOwner(d), pos: '审计总监' }] : [];
+}
+function _fdAuditTargets() {
+  var out = _fdDepts().filter(function (d) { return d.id !== 'aud'; }).map(function (d) { return { kind: 'dept', id: d.id, name: d.name, owner: _fdDeptOwner(d) }; });
+  _fdStores().forEach(function (s) { out.push({ kind: 'store', id: s.id, name: s.name, owner: _fdStoreOwner(s) }); });
+  return out;
+}
+/* 排往后几个月的轮换表：每位审计每月查一家，挑自己最久没查过的，
+ * 半年内查过的尽量避开，免得熟人查熟人。 */
+function finAuditRotationPlan() {
+  var fd = finDeepState();
+  var auditors = _fdAuditors(), targets = _fdAuditTargets();
+  if (!auditors.length || !targets.length) return { ok: false, reason: '审计风控中心还没有人，排不了轮换表' };
+  var curYm = _valYmOf(_finbDay());
+  var have = {};
+  fd.audit.schedule.forEach(function (a) { have[a.ym + '|' + a.auditorId] = true; });
+  var lastSeen = {}; /* auditorId|targetKey -> 最近排到的月份序号 */
+  function ymIdx(ym) { var p = ym.split('-'); return (+p[0]) * 12 + (+p[1]); }
+  fd.audit.schedule.forEach(function (a) { lastSeen[a.auditorId + '|' + a.kind + ':' + a.targetId] = Math.max(lastSeen[a.auditorId + '|' + a.kind + ':' + a.targetId] || -9999, ymIdx(a.ym)); });
+  var added = [];
+  for (var m = 0; m < FINDEEP_PARAMS.auditMonthsAhead; m++) {
+    var ym = _finbYmAdd(curYm, m), taken = {};
+    fd.audit.schedule.forEach(function (a) { if (a.ym === ym) taken[a.kind + ':' + a.targetId] = true; });
+    auditors.forEach(function (au) {
+      if (have[ym + '|' + au.id]) return;
+      var best = null, bestScore = null;
+      targets.forEach(function (t, ti) {
+        if (taken[t.kind + ':' + t.id]) return;
+        var last = lastSeen[au.id + '|' + t.kind + ':' + t.id];
+        var gap = last == null ? 999 : ymIdx(ym) - last;
+        var score = gap * 1000 - ti;
+        if (bestScore == null || score > bestScore) { bestScore = score; best = t; }
+      });
+      if (!best) return;
+      fd.audit.seq++;
+      var entry = { id: 'audit-' + fd.audit.seq, ym: ym, auditorId: au.id, auditor: au.name, kind: best.kind, targetId: best.id, targetName: best.name, owner: best.owner, status: '待查', findingId: null };
+      fd.audit.schedule.push(entry); added.push(entry);
+      taken[best.kind + ':' + best.id] = true;
+      lastSeen[au.id + '|' + best.kind + ':' + best.id] = ymIdx(ym);
+    });
+  }
+  fd.audit.schedule.sort(function (a, b) { return a.ym < b.ym ? -1 : a.ym > b.ym ? 1 : 0; });
+  return { ok: true, added: added, schedule: fd.audit.schedule };
+}
+/* 查一家时看什么：部门看预算消耗与效率、钱路有没有同一个人包办；
+ * 门店看健康分。查出毛病立整改，没毛病就记一笔账目清楚。 */
+function _fdAuditInspect(entry) {
+  var issues = [];
+  if (entry.kind === 'dept') {
+    var d = _fdDepts().filter(function (x) { return x.id === entry.targetId; })[0];
+    if (d) {
+      if ((+d.used || 0) >= 90) issues.push({ severity: '重', text: d.name + '本月预算已消耗 ' + d.used + '%，钱花得太快，要把大额开支逐笔对一遍' });
+      else if ((+d.used || 0) >= 80) issues.push({ severity: '中', text: d.name + '本月预算已消耗 ' + d.used + '%，后半月的大额开支要提前报备' });
+      var eff = (+d.eff || 0);
+      try { if (typeof deptEffLive === 'function') eff = deptEffLive(d); } catch (e) {}
+      if (eff && eff < 85) issues.push({ severity: '中', text: d.name + '效率只有 ' + Math.round(eff) + ' 分，活压着没人推，要排个清理日子' });
+    }
+    try {
+      if (typeof ictrlSeparationView === 'function') {
+        ictrlSeparationView().forEach(function (p) {
+          if (p && !p.separated && p.dept === entry.targetName) issues.push({ severity: '中', text: entry.targetName + '里「' + p.a + '」和「' + p.b + '」还是同一个人包办，' + p.why });
+        });
+      }
+    } catch (e) {}
+  } else {
+    var s = _fdStores().filter(function (x) { return String(x.id) === String(entry.targetId); })[0];
+    if (s && typeof s.health === 'number') {
+      if (s.health < 75) issues.push({ severity: '重', text: s.name + '健康分只有 ' + s.health + ' 分，现金、库存、排班都要逐项翻一遍' });
+      else if (s.health < 85) issues.push({ severity: '轻', text: s.name + '健康分 ' + s.health + ' 分，日结对账和库存盘点要再紧一紧' });
+    }
+  }
+  return issues;
+}
+function finAuditRun(ym) {
+  var fd = _fdRaw();
+  if (!fd || !fd.enabled || !fd.enabled.audit) return { ok: false, reason: '还没有开启审计轮换' };
+  fd = finDeepState();
+  finAuditRotationPlan();
+  ym = ym || _valYmOf(_finbDay());
+  var due = fd.audit.schedule.filter(function (a) { return a.ym === ym && a.status === '待查'; });
+  if (!due.length) return { ok: true, ym: ym, ran: [], findings: [], reason: '这个月排的都查完了' };
+  var cost = due.length * FINDEEP_PARAMS.auditRunCost;
+  if (cost > _finbCash()) return { ok: false, deferred: true, ym: ym, cost: cost, reason: '公司现金不够审计出差，先记着，现金宽裕了再查' };
+  var ok = false;
+  try { ok = GAME.mut.money.spend(cost, _valYmLabel(ym) + '审计轮换出差'); } catch (e) { ok = false; }
+  if (!ok) return { ok: false, deferred: true, ym: ym, cost: cost, reason: '公司现金不够审计出差，先记着，现金宽裕了再查' };
+  fd.totals.auditCostPaid += cost;
+  var findings = [];
+  due.forEach(function (entry) {
+    entry.status = '已查'; entry.ranDay = _finbDay();
+    var issues = _fdAuditInspect(entry);
+    if (!issues.length) {
+      fd.audit.seq++;
+      var clean = { id: 'finding-' + fd.audit.seq, ym: ym, auditor: entry.auditor, targetName: entry.targetName, owner: entry.owner, severity: '无', text: entry.auditor + '查了' + entry.targetName + '，账目清楚，没查出毛病', status: '无需整改', cost: 0, dueDay: null };
+      fd.audit.findings.push(clean); entry.findingId = clean.id; findings.push(clean);
+    } else {
+      issues.forEach(function (iss) {
+        fd.audit.seq++;
+        var f = { id: 'finding-' + fd.audit.seq, ym: ym, auditor: entry.auditor, targetName: entry.targetName, owner: entry.owner, severity: iss.severity, text: iss.text, status: '待整改', cost: FINDEEP_PARAMS.auditRectifyCost[iss.severity] || 8000, dueDay: _finbDay() + FINDEEP_PARAMS.auditRectifyDays, overduePenalized: false };
+        fd.audit.findings.push(f); entry.findingId = f.id; findings.push(f);
+      });
+    }
+  });
+  if (fd.audit.findings.length > FINDEEP_PARAMS.recordCap) fd.audit.findings.splice(0, fd.audit.findings.length - FINDEEP_PARAMS.recordCap);
+  var bad = findings.filter(function (f) { return f.status === '待整改'; });
+  _fdFeed(_valYmLabel(ym) + '审计轮换查完了 ' + due.length + ' 家' + (bad.length ? '，查出 ' + bad.length + ' 处毛病，已立整改' : '，账目都清楚'));
+  return { ok: true, ym: ym, ran: due, findings: findings, cost: cost };
+}
+function finAuditRectify(findingId) {
+  var fd = finDeepState();
+  var f = null;
+  fd.audit.findings.forEach(function (x) { if (x.id === findingId) f = x; });
+  if (!f) return { ok: false, reason: '没有这一条整改' };
+  if (f.status !== '待整改' && f.status !== '已逾期') return { ok: false, reason: '这一条已经整改完了' };
+  if (f.cost > _finbCash()) return { ok: false, reason: '公司现金不够整改的钱' };
+  var ok = false;
+  try { ok = GAME.mut.money.spend(f.cost, f.targetName + '审计整改'); } catch (e) { ok = false; }
+  if (!ok) return { ok: false, reason: '公司现金不够整改的钱' };
+  fd.totals.rectifyPaid += f.cost;
+  f.status = '已整改'; f.rectifiedDay = _finbDay();
+  /* 整改见效：部门效率或门店健康分回一点 */
+  var d = _fdDepts().filter(function (x) { return x.name === f.targetName; })[0];
+  if (d && typeof d.eff === 'number') d.eff = Math.min(98, d.eff + 1);
+  var s = _fdStores().filter(function (x) { return x.name === f.targetName; })[0];
+  if (s && typeof s.health === 'number') s.health = Math.min(100, s.health + 1);
+  _fdFeed(f.targetName + '的审计整改做完了，花了 ' + _valMoneyC(f.cost * 100));
+  return { ok: true, finding: f, cost: f.cost };
+}
+/* 审计独立性：半年内同一个人重复查同一家扣分，整改逾期扣分，
+ * 钱路还同一个人包办的也扣分。分越高，审计越不看熟人面子。 */
+function finAuditIndependence() {
+  var fd = _fdRaw();
+  var schedule = (fd && fd.audit && fd.audit.schedule) || [];
+  var findings = (fd && fd.audit && fd.audit.findings) || [];
+  function ymIdx(ym) { var p = String(ym).split('-'); return (+p[0]) * 12 + (+p[1]); }
+  var repeats = 0, seen = {};
+  schedule.slice().sort(function (a, b) { return ymIdx(a.ym) - ymIdx(b.ym); }).forEach(function (a) {
+    var k = a.auditorId + '|' + a.kind + ':' + a.targetId;
+    if (seen[k] != null && ymIdx(a.ym) - seen[k] < FINDEEP_PARAMS.auditNoRepeatMonths) repeats++;
+    seen[k] = ymIdx(a.ym);
+  });
+  var overdue = findings.filter(function (f) { return f.status === '已逾期'; }).length;
+  var unseparated = 0;
+  try { if (typeof ictrlFraudExposure === 'function') unseparated = ictrlFraudExposure().unseparated || 0; } catch (e) {}
+  var score = _valClamp(100 - repeats * 10 - overdue * 5 - unseparated * 2, 0, 100);
+  return { score: score, repeats: repeats, overdue: overdue, unseparated: unseparated,
+    verdict: score >= 90 ? '审计不看熟人面子，查谁都一样' : score >= 75 ? '大体独立，个别地方还要避嫌' : '熟人查熟人的苗头不小，要盯紧轮换' };
+}
+function _fdAuditOverdueCheck(day) {
+  var fd = finDeepState(), hit = [];
+  fd.audit.findings.forEach(function (f) {
+    if (f.status === '待整改' && f.dueDay != null && day > f.dueDay) {
+      f.status = '已逾期';
+      if (!f.overduePenalized) { f.overduePenalized = true; f.perf = _fdPerfDelta(f.owner, -1); }
+      hit.push(f);
+      _fdFeed(f.targetName + '的审计整改逾期了，负责人绩效扣 1 分');
+    }
+  });
+  return hit;
+}
+
+/* ---------- 日推进与读数入口 ---------- */
+function finDeepTick(day) {
+  var fd = _fdRaw();
+  if (!fd) return false; /* 没开启过：零动作、零种子 */
+  day = (typeof day === 'number') ? day : _finbDay();
+  fd = finDeepState();
+  var changed = day > fd._lastTickDay;
+  fd._lastTickDay = Math.max(fd._lastTickDay, day);
+  try { finAssessSettleDue(); } catch (e) {}
+  try { finCostSettleDue(); } catch (e) {}
+  if (fd.enabled.audit) {
+    try { finAuditRotationPlan(); } catch (e) {}
+    try { finAuditRun(_valYmOf(day)); } catch (e) {}
+    try { _fdAuditOverdueCheck(day); } catch (e) {}
+  }
+  return changed;
+}
+function finDeepOverview() {
+  var fd = _fdRaw();
+  if (!fd) return { enabled: { assess: false, cost: false, audit: false }, started: false };
+  finDeepTick(_finbDay()); /* 读数前先懒结算，重复读不重复发奖 */
+  fd = finDeepState();
+  return {
+    started: true, enabled: fd.enabled, totals: fd.totals,
+    assessRecords: fd.assess.records.slice(-6).reverse(),
+    costReport: finCostCenterReport(),
+    costReports: fd.cost.reports.slice(-3).reverse(),
+    auditSchedule: fd.audit.schedule.filter(function (a) { return a.ym >= _valYmOf(_finbDay()); }).slice(0, 21),
+    auditFindings: fd.audit.findings.slice(-8).reverse(),
+    independence: finAuditIndependence(),
+  };
+}
+
+/* ---------- 界面：接在预算与资金池下方 ---------- */
+function finDeepHTML() {
+  var fd = _fdRaw();
+  if (fd) { try { finDeepTick(_finbDay()); } catch (e) {} fd = _fdRaw(); } /* 打开页面先懒结算，重复打开不重复发奖 */
+  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>考核兑现与成本责任</h4>';
+  if (!fd || !fd.enabled || !fd.enabled.assess) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">预算下达了，还没跟奖惩挂钩。开启后，每月按营收完成和花钱守不守规矩给各部门、门店发奖金；没完成预算不发奖，负责人绩效还要扣分。奖金从公司现金里真发，逐人留档。</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" style="min-height:44px" data-fd-assess-on="1">开启预算考核兑现</button></div>';
+  } else {
+    var ov = finDeepOverview();
+    h += '<div class="kvR"><span>预算考核兑现已开启，累计发奖</span><b>' + _valMoneyC(ov.totals.assessPaid * 100) + '</b></div>';
+    if (ov.assessRecords.length) h += ov.assessRecords.map(function (r) {
+      return '<div class="kvR"><span>' + _valEsc(r.label) + ' · 营收完成 ' + _valPctBp(r.revBp) + '<br><small style="color:var(--mut)">' + _valEsc(r.verdict) + '</small></span><b>' + (r.paidYuan > 0 ? _valMoneyC(r.paidYuan * 100) : '不发奖') + '</b></div>';
+    }).join('');
+    else h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">还没有结过一个月的考核，第一个预算月过完就结。</div>';
+  }
+  h += '<h4 style="margin-top:14px">各家花钱的责任</h4>';
+  if (!fd || !fd.enabled || !fd.enabled.cost) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">把每个部门、每家门店都当成一家小店管花钱：部门算人工、办公、差旅、招待，门店算食材、人工、水电燃气，房租和税费不算在他们头上。省下钱的发奖励，超支的扣负责人绩效，下个月能花的钱还要先扣一截。</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" style="min-height:44px" data-fd-cost-on="1">开启成本责任</button></div>';
+  } else {
+    var rep = finCostCenterReport();
+    h += '<div class="kvR"><span>' + _valEsc(rep.label) + ' · 超支 ' + rep.overCount + ' 家 · 快花超了 ' + rep.warnCount + ' 家</span><b>累计节约奖励 ' + _valMoneyC(finDeepState().totals.costRewardPaid * 100) + '</b></div>' +
+      '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>谁家</th><th>负责人</th><th>算在头上的开支</th><th>本月能花</th><th>已花</th><th>花掉几成</th><th>眼下</th></tr></thead><tbody>' +
+      rep.rows.map(function (r) {
+        return '<tr><td>' + _valEsc(r.name) + '</td><td>' + _valEsc(r.owner) + '</td><td>' + _valEsc(r.scope) + '</td><td>' + _valMoneyC(r.effectiveTargetC) + (r.frozenC ? '<br><small style="color:#FF9D9D">已先扣 ' + _valMoneyC(r.frozenC) + '</small>' : '') + '</td><td>' + (r.actualC != null ? _valMoneyC(r.actualC) : '—') + '</td><td>' + (r.ratioBp != null ? _valPctBp(r.ratioBp) : '—') + '</td><td style="color:' + (r.status === '超支' ? '#FF9D9D' : r.status === '快花超了' ? '#FFD98A' : '#7BC98F') + '">' + r.status + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  h += '<h4 style="margin-top:14px">审计轮换</h4>';
+  if (!fd || !fd.enabled || !fd.enabled.audit) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">审计的人轮着查各部门和门店，半年内不重复查同一家，免得熟人查熟人手软。查出毛病就立整改，整改要花钱、要在日子内做完，逾期扣负责人绩效。</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="actBtn" style="min-height:44px" data-fd-audit-on="1">开启审计轮换</button></div>';
+  } else {
+    var ov2 = finDeepOverview();
+    h += '<div class="kvR"><span>审计独立性 ' + ov2.independence.score + ' 分 · ' + _valEsc(ov2.independence.verdict) + '</span><b>累计出差与整改 ' + _valMoneyC((ov2.totals.auditCostPaid + ov2.totals.rectifyPaid) * 100) + '</b></div>' +
+      ov2.auditSchedule.slice(0, 14).map(function (a) {
+        return '<div class="kvR"><span>' + _valYmLabel(a.ym) + ' · ' + _valEsc(a.auditor) + ' 查 ' + _valEsc(a.targetName) + '</span><b>' + a.status + '</b></div>';
+      }).join('');
+    var open = ov2.auditFindings.filter(function (f) { return f.status === '待整改' || f.status === '已逾期'; });
+    if (open.length) h += open.map(function (f) {
+      return '<div class="kvR"><span>' + _valEsc(f.text) + '<br><small style="color:var(--mut)">' + f.status + ' · 整改要花 ' + _valMoneyC(f.cost * 100) + ' · 第 ' + f.dueDay + ' 天前做完</small></span>' +
+        '<button class="actBtn blue" style="min-height:44px" data-fd-rectify="' + f.id + '">花钱整改</button></div>';
+    }).join('');
+    else h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">眼下没有待整改的毛病。</div>';
+  }
+  h += '<div id="fdMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _finDeepBind(root, rerender) {
+  try {
+    var msg = function (t, ok) { var m = root.querySelector('#fdMsg'); if (m) { m.textContent = t; m.style.color = ok ? '#7BC98F' : '#F5C86B'; } };
+    root.querySelectorAll('[data-fd-assess-on]').forEach(function (btn) { btn.addEventListener('click', function () { finAssessEnable(true); rerender(); msg('预算考核兑现已开启，往后每月结一次账。', true); }); });
+    root.querySelectorAll('[data-fd-cost-on]').forEach(function (btn) { btn.addEventListener('click', function () { finCostEnable(true); rerender(); msg('成本责任已开启，各家花钱都有人担着。', true); }); });
+    root.querySelectorAll('[data-fd-audit-on]').forEach(function (btn) { btn.addEventListener('click', function () { finAuditEnable(true); rerender(); msg('审计轮换已开启，轮换表排好了。', true); }); });
+    root.querySelectorAll('[data-fd-rectify]').forEach(function (btn) { btn.addEventListener('click', function () { var r = finAuditRectify(btn.dataset.fdRectify); rerender(); msg(r.ok ? '整改做完了。' : r.reason, r.ok); }); });
+  } catch (e) {}
+}
+/* 注册：读数/写操作入口 + 日推进（幂等；集成也可另挂 finDeepTick） */
+(function finDeepInstall() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME) {
+      if (GAME.sel && !GAME.sel.finDeepOverview) {
+        GAME.sel.finDeepOverview = finDeepOverview;
+        GAME.sel.finCostCenterReport = finCostCenterReport;
+        GAME.sel.finAuditIndependence = finAuditIndependence;
+      }
+      if (GAME.mut && !GAME.mut.finDeep) {
+        GAME.mut.finDeep = { assessEnable: finAssessEnable, assessSettleDue: finAssessSettleDue, costEnable: finCostEnable, costSettle: finCostCenterSettle, auditEnable: finAuditEnable, auditRun: finAuditRun, auditRectify: finAuditRectify, tick: finDeepTick };
+      }
+      if (typeof GAME.on === 'function' && !GAME._finDeepSubscribed) {
+        GAME._finDeepSubscribed = true;
+        GAME.on('time', function (p) { try { finDeepTick(p && typeof p.day === 'number' ? p.day : _finbDay()); } catch (e) {} });
+      }
     }
   } catch (e) {}
 })();

@@ -383,3 +383,182 @@ EMP3_UI_READY = true;
  *      本卡只读前者；区域经理计划的步骤不进门店详情页（规格 §5.3：事件链本身
  *      不上界面，只展示完成时的结论——结论已由 life.js 的 feedAdd 发总部动态）。
  */
+
+/* ================= 人才深化界面（v2.45）：管培生 / 内部竞聘 / 员工持股 =================
+ * 接进现有员工/人才页面：集成组在人力资源中心页签里插入
+ * EMP3UI.talentDeepHTML() 并调 EMP3UI.talentDeepBind(B, 重渲染回调)。
+ * 只读总览拼卡片，按钮走 GAME.mut.talentDeep 的真实动作；文案只写
+ * 谁、多少钱、几天、什么影响。没有数据时写空态话，不编数字。 */
+function _e3uTdOverview() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.talentDeepOverview === 'function')
+      return GAME.sel.talentDeepOverview();
+  } catch (e) {}
+  try { if (typeof talentDeepOverview === 'function') return talentDeepOverview(); } catch (e2) {}
+  return null;
+}
+function _e3uTdMoney(n) { return '¥' + Math.round(n || 0).toLocaleString(); }
+function _e3uTdDeptOptions() {
+  var out = [];
+  try {
+    if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS))
+      out = DEPTS.map(function (d) { return '<option value="' + _e3uEsc(d.id) + '">' + _e3uEsc(d.name) + '</option>'; });
+  } catch (e) {}
+  return out.join('');
+}
+function emp3TalentDeepHTML() {
+  var o = _e3uTdOverview();
+  if (!o) return '';
+  var P = o.params || {};
+  var tp = P.trainee || {}, vp = P.vacancy || {};
+  var h = '';
+  /* ---- 管培生 ---- */
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>管培生</h4>';
+  if (!o.trainees.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8">还没有管培生。招进来先去门店轮岗，再回总部轮岗，三段走完结业考核定级定岗，优秀的进晋升快车道。每人先付招聘与入职培训费 ' +
+      _e3uTdMoney((tp.recruitYuan || 5000) + (tp.onboardYuan || 3000)) + '，轮岗期间每月培养费 ' + _e3uTdMoney(tp.monthlyTrainYuan || 1500) + '，月薪从现金的发薪里走。</div>';
+  } else {
+    h += '<div class="kvR"><span>在轮岗 / 已结业定岗 / 已流失</span><b>' + o.traineeActive + ' 人 / ' +
+      o.traineeGraduated + ' 人 / ' + o.traineeLeft + ' 人' +
+      (o.retentionRate != null ? ' · 留存率 ' + o.retentionRate + '%' : '') + '</b></div>';
+    o.trainees.slice(-8).forEach(function (rec) {
+      var rot = rec.rotations && rec.rotations[Math.min(rec.rotationIx, rec.rotations.length - 1)];
+      var line = rec.status === '轮岗中'
+        ? '正在' + (rot ? rot.label : '轮岗') + '，这一段到第 ' + (rot ? rot.endDay : '') + ' 天'
+        : rec.status === '已结业定岗'
+          ? '结业' + rec.grade + '，已定岗' + (rec.fastTrack ? '，在晋升快车道上' : '')
+          : rec.status;
+      h += '<div class="kvR"><span>' + _e3uEsc(rec.name) + '</span><b>' + _e3uEsc(line) +
+        ' · 已花培养费 ' + _e3uTdMoney(rec.spentYuan) + '</b></div>';
+    });
+  }
+  h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+    '<select id="tdTraineeDept" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px">' + _e3uTdDeptOptions() + '</select>' +
+    '<button class="actBtn" data-td-act="recruit3">招 3 名管培生（' + _e3uTdMoney(3 * ((tp.recruitYuan || 5000) + (tp.onboardYuan || 3000))) + '）</button>' +
+    '<button class="actBtn" data-td-act="recruit5">招 5 名管培生（' + _e3uTdMoney(5 * ((tp.recruitYuan || 5000) + (tp.onboardYuan || 3000))) + '）</button></div></div>';
+  /* ---- 内部竞聘 ---- */
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>内部竞聘</h4>';
+  if (!o.vacancies.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8">岗位空出来时，先让内部员工报名竞聘：按能力、绩效、资历和培训经历评分，胜出者调岗涨薪，原岗位空出来再补。从外面招人要付猎头费和培训费，内部上岗只花评审交接费 ' +
+      _e3uTdMoney(vp.internalCostYuan || 2000) + '，省下的钱明算账。</div>';
+  } else {
+    o.vacancies.slice(0, 6).forEach(function (vac) {
+      var line = vac.status;
+      if (vac.status === '报名中') line = vac.applicants.length + ' 人已报名，报名到第 ' + vac.deadlineDay + ' 天';
+      else if (vac.winnerName) line = vac.winnerName + ' 已上岗' +
+        (vac.savedYuan != null && vac.savedYuan > 0 ? '，比外招省 ' + _e3uTdMoney(vac.savedYuan) : '');
+      h += '<div class="kvR"><span>' + _e3uEsc(vac.deptName) + ' · ' + _e3uEsc(vac.pos) + '（' + _e3uEsc(vac.level) +
+        '，月薪 ' + _e3uTdMoney(vac.salaryYuan) + '）</span><b>' + _e3uEsc(line) +
+        ' · 外招约 ' + _e3uTdMoney(vac.externalCostYuan) + '</b></div>';
+      vac.applicants.slice(0, 5).forEach(function (a) {
+        h += '<div class="kvR"><span style="padding-left:14px">' + _e3uEsc(a.name) + '（' + _e3uEsc(a.fromDeptName) +
+          ' · ' + _e3uEsc(a.fromPos) + '）</span><b>竞聘评分 ' + a.score + ' 分' +
+          (a.result ? ' · ' + _e3uEsc(a.result) + (a.comforted ? '，已安抚' : '') : '') + '</b></div>';
+      });
+      var btns = '';
+      if (vac.status === '报名中' || vac.status === '待评审')
+        btns += '<button class="actBtn" data-td-act="closeVac" data-td-id="' + _e3uEsc(vac.id) + '">现在评审定人</button>';
+      if (vac.applicants.some(function (a) { return a.result === '落选' && !a.comforted; }))
+        btns += '<button class="actBtn" data-td-act="comfort" data-td-id="' + _e3uEsc(vac.id) + '">安抚落选者</button>';
+      if (vac.status === '报名中' || vac.status === '无人报名')
+        btns += '<button class="actBtn" data-td-act="external" data-td-id="' + _e3uEsc(vac.id) + '">改走外部招聘（' + _e3uTdMoney(vac.externalCostYuan) + '）</button>';
+      if (btns) h += '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' + btns + '</div>';
+    });
+  }
+  h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+    '<select id="tdVacDept" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px;font:inherit;font-size:12.5px">' + _e3uTdDeptOptions() + '</select>' +
+    '<input id="tdVacPos" placeholder="岗位名称，如 运营主管" style="background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px">' +
+    '<input id="tdVacSalary" type="number" placeholder="月薪" style="width:110px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px">' +
+    '<button class="actBtn" data-td-act="postVac">发布内部竞聘</button></div></div>';
+  /* ---- 股权激励与员工持股 ---- */
+  h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>员工持股</h4>';
+  if (!o.esop.reachable || !o.esop.grants.length) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.8">还没有员工拿到期权。先设立期权池、把期权授予核心员工，归属到期、行权、分红和离职回购都会在这里办。</div>';
+  } else {
+    h += '<div class="kvR"><span>期权池 / 员工已行权持股</span><b>' + o.esop.poolPct + '% / ' + o.esop.employeePct + '%' +
+      (o.esop.refPriceC != null ? ' · 公司每股估值约 ' + _e3uTdMoney(o.esop.refPriceC / 100) : '') + '</b></div>';
+    o.esop.grants.forEach(function (g) {
+      h += '<div class="kvR"><span>' + _e3uEsc(g.empName) + '（' + _e3uEsc(g.pos || '') + '）</span><b>' +
+        '授予 ' + g.shares.toLocaleString() + ' 股 · 已归属 ' + g.vestedShares.toLocaleString() +
+        ' 股 · 可行权 ' + g.exercisableShares.toLocaleString() + ' 股 · 手里持有 ' + g.sharesHeld.toLocaleString() + ' 股</b></div>';
+      if (g.investedYuan || g.divNetYuan || g.buybackYuan) {
+        h += '<div class="kvR"><span style="padding-left:14px">他自己的账</span><b>行权掏了 ' + _e3uTdMoney(g.investedYuan) +
+          ' · 分红到账 ' + _e3uTdMoney(g.divNetYuan) + ' · 回购拿回 ' + _e3uTdMoney(g.buybackYuan) + '</b></div>';
+      }
+      if (g.adviceText) h += '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.7;padding-left:14px">' + _e3uEsc(g.adviceText) + '</div>';
+      var btns2 = '';
+      if (g.exercisableShares > 0)
+        btns2 += '<button class="actBtn" data-td-act="exercise" data-td-id="' + _e3uEsc(g.id) + '">让他行权</button>';
+      if (g.sharesHeld > 0 && !g.inRoster)
+        btns2 += '<button class="actBtn" data-td-act="buyback" data-td-id="' + _e3uEsc(g.id) + '">离职回购结算</button>';
+      if (btns2) h += '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' + btns2 + '</div>';
+    });
+    h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
+      '<input id="tdDivPool" type="number" placeholder="公司分红总额" style="width:160px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px">' +
+      '<button class="actBtn" data-td-act="dividend">按持股分红到员工</button>' +
+      '<span style="font-size:12px;color:var(--mut);font-weight:700">员工按已行权比例拿自己那份，代扣个税后到账。</span></div>';
+  }
+  h += '</div>';
+  if (o.notices && o.notices.length) {
+    h += '<div class="miniCard glass" style="margin-bottom:12px"><h4>最近的人事消息</h4>' +
+      o.notices.slice(0, 5).map(function (n) {
+        return '<div class="kvR"><span>' + _e3uEsc(n.kind) + '</span><b>' + _e3uEsc(n.text) + '</b></div>';
+      }).join('') + '</div>';
+  }
+  return h;
+}
+function emp3TalentDeepBind(B, after) {
+  if (!B || !B.querySelectorAll) return;
+  var mut = null;
+  try { mut = GAME.mut.talentDeep; } catch (e) {}
+  if (!mut) return;
+  function val(id) {
+    var el = B.querySelector ? B.querySelector('#' + id) : null;
+    return el ? el.value : '';
+  }
+  function done(r, okText) {
+    try {
+      if (typeof toastMsg === 'function')
+        toastMsg(r && r.ok ? okText : ((r && r.reason) || '没办成。'));
+    } catch (e) {}
+    if (typeof after === 'function') after();
+  }
+  B.querySelectorAll('[data-td-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.getAttribute('data-td-act'), id = b.getAttribute('data-td-id');
+      if (act === 'recruit3' || act === 'recruit5') {
+        var n = act === 'recruit3' ? 3 : 5;
+        done(mut.recruitTrainees(n, { deptId: val('tdTraineeDept') || 'ops' }),
+          '✔ ' + n + ' 名管培生已入职，先去门店轮岗。');
+      } else if (act === 'postVac') {
+        done(mut.postVacancy({
+          deptId: val('tdVacDept') || 'ops', pos: val('tdVacPos'),
+          salaryYuan: +val('tdVacSalary') || 0,
+        }), '✔ 内部竞聘已发布，员工可以报名了。');
+      } else if (act === 'closeVac') {
+        var r1 = mut.closeVacancy(id);
+        done(r1, r1 && r1.winner ? '✔ ' + r1.winner.name + ' 竞聘胜出，已上岗。' : '✔ 评审完了。');
+      } else if (act === 'comfort') {
+        done(mut.comfortLosers(id), '✔ 落选者都谈过话了，还给了培训名额。');
+      } else if (act === 'external') {
+        var r2 = mut.externalHire(id);
+        done(r2, r2 && r2.emp ? '✔ ' + r2.emp.name + ' 已入职，进入试用期。' : '✔ 人招进来了。');
+      } else if (act === 'exercise') {
+        var r3 = mut.esopExercise(id);
+        done(r3, r3 && r3.ok ? '✔ 已行权 ' + r3.shares.toLocaleString() + ' 股，行权款进了公司现金。' : '没办成。');
+      } else if (act === 'buyback') {
+        var r4 = mut.esopBuyback(id);
+        done(r4, r4 && r4.ok ? '✔ 回购结算完成，付了 ' + _e3uTdMoney(r4.amountYuan) + '。' : '没办成。');
+      } else if (act === 'dividend') {
+        var r5 = mut.esopDividend(+val('tdDivPool') || 0);
+        done(r5, r5 && r5.ok ? '✔ 持股分红已发到员工手里，共 ' + _e3uTdMoney(r5.netYuan) + '（税后）。' : '没办成。');
+      }
+    });
+  });
+}
+try {
+  if (typeof EMP3UI !== 'undefined' && EMP3UI) {
+    EMP3UI.talentDeepHTML = emp3TalentDeepHTML;
+    EMP3UI.talentDeepBind = emp3TalentDeepBind;
+  }
+} catch (e) {}
