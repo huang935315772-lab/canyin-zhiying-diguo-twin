@@ -728,14 +728,30 @@ function _fdrTickMonthly(st, day, summary) {
     }
   });
   st.debts = st.debts.filter(function (d) { return d.balanceC > 0; });
-  var totalC = livingC + upkeepC + rentC + mortgageC;
+  /* 下半场（v2.37 私人生活/团队/传承）月度支出守卫并入：家庭开销、住宅档位
+   * 差额、私人团队月薪、信托管理费。founder2 缺席时与 v2.36 完全一致。 */
+  var lifeMonthlyC = 0, lifePartsTxt = '';
+  try {
+    if (typeof fdr2MonthlyC === 'function') {
+      var lifeMonthly = fdr2MonthlyC(st);
+      if (lifeMonthly && typeof lifeMonthly.totalC === 'number' && lifeMonthly.totalC > 0) {
+        lifeMonthlyC = Math.round(lifeMonthly.totalC);
+        lifePartsTxt = (Array.isArray(lifeMonthly.parts) ? lifeMonthly.parts : []).map(function (p) {
+          return '、' + p.label + ' ' + _fdrMoneyTxt(_fdrY(p.amountC));
+        }).join('');
+      }
+    }
+  } catch (e) { lifeMonthlyC = 0; lifePartsTxt = ''; }
+  var totalC = livingC + upkeepC + rentC + mortgageC + lifeMonthlyC;
   var pay = _fdrPayPersonal(st, day, totalC, '本月生活开销和月供');
   _fdrLedger(st, day, 'living', -totalC, '本月个人支出：生活开销 ' + _fdrMoneyTxt(_fdrY(livingC)) +
     (mortgageC ? '、房贷月供 ' + _fdrMoneyTxt(_fdrY(mortgageC)) : '') +
     (upkeepC ? '、养资产 ' + _fdrMoneyTxt(_fdrY(upkeepC)) : '') +
     (rentC ? '、租金 ' + _fdrMoneyTxt(_fdrY(rentC)) : '') +
+    lifePartsTxt +
     '，都从个人账户出' + (pay.borrowedC ? '（不够的记了消费贷）' : '') + '。');
   summary.monthlyChargedYuan = _fdrY(totalC);
+  if (lifeMonthlyC > 0) summary.monthlyLifeYuan = _fdrY(lifeMonthlyC);
   summary.monthlyBorrowedYuan = _fdrY(pay.borrowedC);
   /* 消费贷利息每月记一笔流水（利息本身按日并入本金） */
   st.debts.forEach(function (d) {
@@ -780,6 +796,14 @@ function fdrTick(day) {
         summary.interestYuan += _fdrY(interestC);
       }
     });
+    /* 下半场日界守卫推进：身心状态回落、人脉线索月结、信托年度分配（自带防重） */
+    try {
+      if (typeof fdr2Tick === 'function') {
+        var lifeTick = fdr2Tick(d);
+        if (lifeTick && lifeTick.lead) { if (!summary.lifeLeads) summary.lifeLeads = []; summary.lifeLeads.push(lifeTick.lead); }
+        if (lifeTick && lifeTick.trustDistribution) { if (!summary.trustDistributions) summary.trustDistributions = []; summary.trustDistributions.push(lifeTick.trustDistribution); }
+      }
+    } catch (e) {}
     if (_fdrDate(d).getDate() === 1) _fdrTickMonthly(st, d, summary);
     st.lastTickDay = d;
   }

@@ -416,14 +416,20 @@ SIM.expectedTraffic = function (store, day, f) {
    * 两条路径互斥、不会叠乘。 */
   try { if (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') _brandF = brandDailyFlowFactor(store); } catch (e) {}
   if (!(_brandF > 0) || !isFinite(_brandF)) _brandF = 1;
+  /* v2.37 城里的动静：对手低价/口味变化/商圈冷清/新商场开业改客流，
+   * wevFactors(store) 按店现算（商圈类只牵连那片商圈的店），与运营/品牌
+   * 同款不进子缓存，事件一变立刻生效；world/events.js 未拼入时恒 1。 */
+  var _wevF = 1;
+  try { if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevFactors === 'function') _wevF = wevFactors(store).traffic; } catch (e) {}
+  if (!(_wevF > 0) || !isFinite(_wevF)) _wevF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF);
 };
 
 /* ================= 连续时间推进 ================= */
@@ -1208,6 +1214,9 @@ SIM._onDayBoundary = function (day) {
    * 不重复入账。 */
   try { if (typeof fdrTick === 'function') fdrTick(day); } catch (e) {}
   try { if (typeof histTick === 'function') histTick(day); } catch (e) {}
+  /* v2.37 城里的动静：事件抽查/阶段流转/每日影响结算同挂日界，
+   * wevTick 自带同日防重与跳天补齐上限，重复调用不重复扣钱。 */
+  try { if (typeof wevTick === 'function') wevTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

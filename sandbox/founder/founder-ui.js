@@ -5,7 +5,8 @@
  *
  * 入口（集成组执行，本文件不改 twin.html）：左导航新增「创始人」，renderSection 里
  * 调 fdrHome(B, tab)，B 为 #sheetBody，tab 为空时默认「个人财务」。
- * 五个页签：个人财务 / 我的资产 / 消费商城 / 决策历史 / 企业档案。
+ * 八个页签：个人财务 / 我的资产 / 消费商城 / 私人生活 / 私人团队 / 财富传承 /
+ * 决策历史 / 企业档案（后三页签 v2.37 下半场，读 fdrLifeOverview、调 mut 追加动作）。
  *
  * 逻辑层契约（另一组实现，本文件按此调用）：
  *   fdrOverview() / fdrCatalog() / histArchive() / histDecisions(limit) 只读；
@@ -27,11 +28,14 @@
  */
 var FDRUI_READY = false;
 
-var FDR_TABS = ['个人财务', '我的资产', '消费商城', '决策历史', '企业档案'];
+var FDR_TABS = ['个人财务', '我的资产', '消费商城', '私人生活', '私人团队', '财富传承', '决策历史', '企业档案'];
 var FDR_SUBS = {
   '个人财务': '你自己的账户，和公司的钱分开',
   '我的资产': '房子、车和收藏，都在这儿',
   '消费商城': '花自己的钱，买自己喜欢的',
+  '私人生活': '家里过得怎么样，你说了算',
+  '私人团队': '身边这几个人，替你把日子打理好',
+  '财富传承': '挣下的家业，往后怎么安排',
   '决策历史': '这些年你拍过的大板',
   '企业档案': '公司一路走来的样子'
 };
@@ -74,6 +78,10 @@ function _fdrOverview() {
   try { if (typeof fdrOverview === 'function') return fdrOverview() || null; } catch (e) {}
   return null;
 }
+function _fdrLifeOverview() {
+  try { if (typeof fdrLifeOverview === 'function') return fdrLifeOverview() || null; } catch (e) {}
+  return null;
+}
 function _fdrMut() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.founder) return GAME.mut.founder;
@@ -101,7 +109,9 @@ function _fdrLedgerKindCn(kind) {
     salary: '工资', bonus: '年终奖', dividend: '股东分红', equity: '股权交易',
     buy: '购置', sell: '出售', rent: '租金', spend: '日常开销', living: '生活开销',
     tax: '个人所得税', invest: '个人投资', loan: '还贷', interest: '利息',
-    upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来'
+    upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来',
+    life: '家里安排', family: '家庭开销', travel: '旅行', social: '社交人脉',
+    hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股'
   };
   return m[kind] || (kind ? String(kind) : '往来');
 }
@@ -153,6 +163,9 @@ function fdrHome(B, tab) {
   } catch (e) {}
   if (tab === '我的资产') _fdrTabAssets(B, tab);
   else if (tab === '消费商城') _fdrTabShop(B, tab);
+  else if (tab === '私人生活') _fdrTabLife(B, tab);
+  else if (tab === '私人团队') _fdrTabTeam(B, tab);
+  else if (tab === '财富传承') _fdrTabLegacy(B, tab);
   else if (tab === '决策历史') _fdrTabDecisions(B, tab);
   else if (tab === '企业档案') _fdrTabArchive(B, tab);
   else _fdrTabFinance(B, tab);
@@ -484,6 +497,158 @@ function _fdrTabArchive(B, tab) {
   B.innerHTML = h;
 }
 
+/* ================= 页签四：私人生活 ================= */
+function _fdrLifeOptionCard(o, act, btnTxt, extraKv) {
+  var h = '<div class="miniCard glass" style="flex:1 1 280px;min-width:260px">';
+  h += '<h4>' + _fdrEsc(o.name) + (o.current ? ' <span class="pill">现在这样</span>' : '') + '</h4>';
+  if (o.desc) h += '<div class="cpNote">' + _fdrEsc(o.desc) + '</div>';
+  h += extraKv || '';
+  if (!o.current) {
+    h += '<div style="margin-top:8px"><button class="actBtn blue" data-fdr-act="' + act + '" data-fdr-id="' + _fdrEsc(o.id) +
+      '" data-fdr-name="' + _fdrEsc(o.name) + '">' + btnTxt + '</button></div>';
+  }
+  return h + '</div>';
+}
+function _fdrTabLife(B, tab) {
+  var o = _fdrLifeOverview();
+  if (!o) { B.innerHTML = _fdrPlaceholder('私人生活'); return; }
+  var fam = o.family || {};
+  var h = _fdrKpiRow([
+    ['生活品质', (o.qualityScore == null ? '—' : o.qualityScore), '住得怎么样、身边人齐不齐、精神好不好'],
+    ['身心状态', (o.energy == null ? '—' : o.energy), '累了就歇歇，旅行和爱好都能补回来'],
+    ['人脉', (o.network == null ? '—' : o.network), '圈子里说得上话的人越多，生意机会越多'],
+    ['每月家里要花', _fdrMoney(o.monthlyTotalYuan), '每月 1 日从个人账户扣']
+  ]);
+
+  h += '<div class="miniCard glass"><h4>住的地方</h4><div class="cpNote">现在是' + _fdrEsc(o.housingName || '自住现状') +
+    '。换个住法要花一笔自己的钱，往后每月的打理费也跟着变。</div></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:12px">' +
+    (o.housingOptions || []).map(function (x) {
+      return _fdrLifeOptionCard(x, 'set-housing', '换到这里',
+        _fdrKv('换过去要花', x.changeCostYuan ? _fdrMoney(x.changeCostYuan) : '不用额外花钱') +
+        _fdrKv('每月多花', x.extraMonthlyYuan ? _fdrMoney(x.extraMonthlyYuan) : '不多花'));
+    }).join('') + '</div>';
+
+  h += '<div class="miniCard glass"><h4>家里人</h4>' +
+    _fdrKv('家里构成', (fam.spouse ? '配偶' : '一个人') + ' · ' + (fam.children || 0) + ' 个孩子') +
+    _fdrKv('家庭每月开销', _fdrMoney(fam.monthlyYuan)) +
+    '<div class="cpNote">孩子上什么学校、家里医疗怎么安排，都在这里定，每月从个人账户出。</div>' +
+    '<div style="margin-top:8px">' +
+    (fam.educationOptions || []).map(function (x) {
+      return '<button class="actBtn' + (x.current ? ' blue' : '') + '" data-fdr-act="set-education" data-fdr-id="' + _fdrEsc(x.id) + '">' +
+        _fdrEsc(x.name) + ' · 每月 ' + _fdrMoney(x.monthlyYuan) + '</button> ';
+    }).join('') + '</div><div style="margin-top:8px">' +
+    (fam.medicalOptions || []).map(function (x) {
+      return '<button class="actBtn' + (x.current ? ' blue' : '') + '" data-fdr-act="set-medical" data-fdr-id="' + _fdrEsc(x.id) + '">' +
+        _fdrEsc(x.name) + ' · 每月 ' + _fdrMoney(x.monthlyYuan) + '</button> ';
+    }).join('') + '</div></div>';
+
+  h += '<div class="miniCard glass"><h4>出去走走</h4><div class="cpNote">带家人出去歇一歇，花的是自己的钱，回来精神好，谈生意都有劲。</div></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:12px">' +
+    (o.travelOptions || []).map(function (x) {
+      return _fdrLifeOptionCard(x, 'travel', '就去这个', _fdrKv('要花', _fdrMoney(x.costYuan)));
+    }).join('') + '</div>';
+
+  h += '<div class="miniCard glass"><h4>圈子里走动</h4><div class="cpNote">请客、打球、晚宴露脸，花的是自己的钱；人脉攒够了，团餐和加盟的生意会自己找上门，收入进公司账。</div></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:12px">' +
+    (o.socialOptions || []).map(function (x) {
+      return _fdrLifeOptionCard(x, 'social', '去一趟', _fdrKv('要花', _fdrMoney(x.costYuan)));
+    }).join('') + '</div>';
+
+  h += '<div class="miniCard glass"><h4>自己的爱好</h4><div class="cpNote">挣钱之外，也得有点自己的日子。</div></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:12px">' +
+    (o.hobbyOptions || []).map(function (x) {
+      return _fdrLifeOptionCard(x, 'hobby', '安排上', _fdrKv('要花', _fdrMoney(x.costYuan)));
+    }).join('') + '</div>';
+
+  B.innerHTML = h;
+}
+
+/* ================= 页签五：私人团队 ================= */
+function _fdrTabTeam(B, tab) {
+  var o = _fdrLifeOverview();
+  if (!o) { B.innerHTML = _fdrPlaceholder('私人团队'); return; }
+  var h = _fdrKpiRow([
+    ['团队每月工资', _fdrMoney(o.teamMonthlyYuan), '每月 1 日从个人账户扣'],
+    ['身边人齐整度', (o.teamScore == null ? '—' : o.teamScore), '人越齐、越得力，日子越省心'],
+    ['社交评价', (o.socialScore == null ? '—' : o.socialScore), '客人来了有人接待，面子上也过得去'],
+    ['个人银行余额', _fdrMoney(o.bankYuan), '工资都从这里出']
+  ]);
+  h += '<div style="display:flex;flex-wrap:wrap;gap:12px">' + (o.team || []).map(function (t) {
+    var c = '<div class="miniCard glass" style="flex:1 1 300px;min-width:280px">';
+    c += '<h4>' + _fdrEsc(t.roleName) + (t.member ? ' <span class="pill">' + _fdrEsc(t.member.name) + ' · ' + _fdrEsc(t.member.tierName) + '</span>' : ' <span class="pill warn">还没请</span>') + '</h4>';
+    if (t.desc) c += '<div class="cpNote">' + _fdrEsc(t.desc) + '</div>';
+    if (t.member) {
+      c += _fdrKv('每月工资', _fdrMoney(t.member.salaryYuan)) +
+        _fdrKv('请来的日子', _fdrUiDate(t.member.hireDay)) +
+        '<div style="margin-top:8px"><button class="actBtn" data-fdr-act="fire-team" data-fdr-id="' + _fdrEsc(t.roleId) +
+        '" data-fdr-name="' + _fdrEsc(t.roleName + t.member.name) + '">辞了，补偿一个月工资</button></div>';
+    } else {
+      c += '<div style="margin-top:8px">' + (t.salaryOptions || []).map(function (s) {
+        return '<button class="actBtn" data-fdr-act="hire-team" data-fdr-id="' + _fdrEsc(t.roleId) + '" data-fdr-tier="' + _fdrEsc(s.tier) +
+          '" data-fdr-name="' + _fdrEsc(s.tierName + t.roleName) + '">请' + _fdrEsc(s.tierName) + '的 · 月薪 ' + _fdrMoney(s.salaryYuan) + '</button> ';
+      }).join('') + '</div><div class="cpNote">请人要付一个月工资的中介费，往后每月工资从个人账户出。</div>';
+    }
+    return c + '</div>';
+  }).join('') + '</div>';
+  B.innerHTML = h;
+}
+
+/* ================= 页签六：财富传承 ================= */
+function _fdrTabLegacy(B, tab) {
+  var o = _fdrLifeOverview();
+  if (!o) { B.innerHTML = _fdrPlaceholder('财富传承'); return; }
+  var h = _fdrKpiRow([
+    ['你和家族的持股', (o.combinedPct == null ? '—' : o.combinedPct + '<small> %</small>'), '你 ' + o.founderPct + '% · 家族 ' + o.familyPct + '%，守住 51% 才算控股'],
+    ['信托里的钱', o.trust ? _fdrMoney(o.trust.balanceYuan) : '还没设立', o.trust ? '受保护着，每年分给家人' : '设立后不能随意取回'],
+    ['今年赠与免税额度还剩', _fdrMoney(o.giftExemptLeftYuan), '超出的部分按 3% 缴税'],
+    ['遗嘱', o.will ? '已立好' : '还没立', o.will ? '配偶 ' + o.will.spousePct + '% · 子女 ' + o.will.childrenPct + '% · 慈善 ' + o.will.charityPct + '%' : '身后事早点安排明白']
+  ]);
+
+  h += '<div class="miniCard glass"><h4>遗嘱</h4>' +
+    '<div class="cpNote">' + (o.will
+      ? '现在这份是' + _fdrUiDate(o.will.day) + '立的：配偶 ' + o.will.spousePct + '%、子女 ' + o.will.childrenPct + '%、慈善 ' + o.will.charityPct + '%。想改就重新写，律师费 ' + _fdrMoney(o.willFeeYuan) + '。'
+      : '把身后的家业怎么分写清楚，家里人才不会乱。配偶、子女、慈善三份加起来要正好 100%，律师费 ' + _fdrMoney(o.willFeeYuan) + ' 从个人账户出。') + '</div>' +
+    '<div style="margin-top:8px">配偶 <input id="fdrWillSpouse" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '子女 <input id="fdrWillChildren" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '慈善 <input id="fdrWillCharity" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '<button class="actBtn blue" data-fdr-act="set-will">' + (o.will ? '改遗嘱' : '立遗嘱') + '</button></div></div>';
+
+  var giftRows = (o.gifts || []).slice().reverse().map(function (g) {
+    return '<tr><td>' + _fdrUiDate(g.day) + '</td><td>赠与' + _fdrEsc(g.to) + '</td>' +
+      '<td class="r">' + _fdrMoney(-Math.abs(g.amountYuan || 0)) + '</td>' +
+      '<td>' + (g.taxYuan ? '缴税 ' + _fdrMoney(g.taxYuan) : '免税额度内') + '</td></tr>';
+  }).join('');
+  h += '<div class="miniCard glass"><h4>赠与家人</h4>' +
+    '<div class="cpNote">给子女或父母的钱，每年 ' + _fdrMoney(o.giftExemptYearYuan) + ' 以内免税，超出的部分按 3% 缴税，都从个人账户出。</div>' +
+    '<div style="margin-top:8px"><select id="fdrGiftTo" style="padding:6px;font-size:13px"><option value="children">给子女</option><option value="parents">给父母</option></select> ' +
+    '<input id="fdrGiftAmount" type="number" min="0" step="10000" placeholder="金额（元）" style="width:130px;padding:6px;font-size:13px"> ' +
+    '<button class="actBtn blue" data-fdr-act="gift">赠与</button></div>' +
+    (giftRows ? '<table class="pl"><tr><th>日期</th><th>给了谁</th><th class="r">金额</th><th>税</th></tr>' + giftRows + '</table>'
+      : '<div class="cpNote">还没赠与过家人什么。</div>') + '</div>';
+
+  h += '<div class="miniCard glass"><h4>家族信托</h4>' +
+    (o.trust
+      ? _fdrKv('信托里有', _fdrMoney(o.trust.balanceYuan)) +
+        _fdrKv('设立的日子', _fdrUiDate(o.trust.setupDay)) +
+        _fdrKv('每月管理费', _fdrMoney(o.trust.feeMonthlyYuan)) +
+        _fdrKv('已经分给家人', _fdrMoney(o.trust.distributedYuan)) +
+        '<div class="cpNote">这笔钱受保护，不能随意取回；每年按余额的 4% 分给家人，细水长流。</div>'
+      : '<div class="cpNote">把一笔钱放进家族信托，它就受保护了——不能随意取回，每年按余额的 4% 分给家人。至少划入 ' +
+        _fdrMoney(o.trustMinYuan) + '，设立费 ' + _fdrMoney(o.trustSetupFeeYuan) + '，都从个人账户出。</div>' +
+        '<div style="margin-top:8px"><input id="fdrTrustAmount" type="number" min="0" step="100000" placeholder="划入金额（元）" style="width:150px;padding:6px;font-size:13px"> ' +
+        '<button class="actBtn blue" data-fdr-act="setup-trust">设立家族信托</button></div>') +
+    '</div>';
+
+  h += '<div class="miniCard glass"><h4>家族持股</h4>' +
+    '<div class="cpNote">把你名下的一部分股份转到家族成员名下，家业慢慢交到自家人手里。你和家族合计守住 51%，公司就还是自家说了算。现在你 ' +
+    o.founderPct + '%、家族 ' + o.familyPct + '%。</div>' +
+    '<div style="margin-top:8px">转 <input id="fdrFamilyPct" type="number" min="0" step="1" placeholder="百分点" style="width:76px;padding:6px;font-size:13px"> 个百分点到家族名下 ' +
+    '<button class="actBtn" data-fdr-act="transfer-family-equity">划转</button></div></div>';
+
+  B.innerHTML = h;
+}
+
 /* ================= 按钮分发 =================
  * 每渲染一次给新按钮绑一次（按钮随 innerHTML 重建，不会叠绑）。
  * 大额难回头的事先 confirm 说清金额；其余直接执行，成败都 toast + 重渲染。 */
@@ -525,6 +690,53 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.upgrade(id); }, '升级好了');
       } else if (act === 'end-rent') {
         _fdrDo(B, tab, function () { return m.endRent(id); }, '退租了，往后不用再交这份租金');
+      } else if (act === 'set-housing') {
+        if (!_fdrConfirm('家里换成「' + name + '」？花的是个人账户的钱，往后每月的打理费也会变。')) return;
+        _fdrDo(B, tab, function () { return m.setHousing(id); }, '家里换好了');
+      } else if (act === 'set-education') {
+        _fdrDo(B, tab, function () { return m.setFamily({ education: id }); }, '孩子的学校安排好了');
+      } else if (act === 'set-medical') {
+        _fdrDo(B, tab, function () { return m.setFamily({ medical: id }); }, '家里的医疗安排好了');
+      } else if (act === 'travel') {
+        _fdrDo(B, tab, function () { return m.travel(id); }, '出去走走，回来精神好');
+      } else if (act === 'social') {
+        _fdrDo(B, tab, function () { return m.social(id); }, '圈子里又多了几个朋友');
+      } else if (act === 'hobby') {
+        _fdrDo(B, tab, function () { return m.hobby(id); }, '自己的日子也得过好');
+      } else if (act === 'hire-team') {
+        var tier = btn.getAttribute('data-fdr-tier') || 'normal';
+        _fdrDo(B, tab, function () { return m.hireTeam(id, tier); }, '人请来了');
+      } else if (act === 'fire-team') {
+        if (!_fdrConfirm('把' + name + '辞了？要付一个月工资的补偿金，从个人账户出。')) return;
+        _fdrDo(B, tab, function () { return m.fireTeam(id); }, '补偿金付清了');
+      } else if (act === 'set-will') {
+        var spInp = B.querySelector ? B.querySelector('#fdrWillSpouse') : null;
+        var chInp = B.querySelector ? B.querySelector('#fdrWillChildren') : null;
+        var caInp = B.querySelector ? B.querySelector('#fdrWillCharity') : null;
+        var sp = spInp ? _fdrNum(spInp.value) : null;
+        var ch = chInp ? _fdrNum(chInp.value) : null;
+        var ca = caInp ? _fdrNum(caInp.value) : null;
+        if (sp == null || ch == null || ca == null) { _fdrToast('配偶、子女、慈善三份比例都填上，加起来正好 100%'); return; }
+        _fdrDo(B, tab, function () { return m.setWill(sp, ch, ca); }, '遗嘱落笔了，身后事安排明白');
+      } else if (act === 'gift') {
+        var toSel = B.querySelector ? B.querySelector('#fdrGiftTo') : null;
+        var amtInp = B.querySelector ? B.querySelector('#fdrGiftAmount') : null;
+        var giftAmt = amtInp ? _fdrNum(amtInp.value) : null;
+        if (giftAmt == null || giftAmt <= 0) { _fdrToast('先填要赠与多少钱'); return; }
+        if (!_fdrConfirm('赠与家人 ' + _fdrMoney(giftAmt) + '？从个人账户出，超出今年免税额度的部分要缴 3% 的税。')) return;
+        _fdrDo(B, tab, function () { return m.gift(toSel ? toSel.value : 'children', giftAmt); }, '赠与家人了');
+      } else if (act === 'setup-trust') {
+        var trustInp = B.querySelector ? B.querySelector('#fdrTrustAmount') : null;
+        var trustAmt = trustInp ? _fdrNum(trustInp.value) : null;
+        if (trustAmt == null || trustAmt <= 0) { _fdrToast('先填要划入信托多少钱'); return; }
+        if (!_fdrConfirm('设立家族信托，划入 ' + _fdrMoney(trustAmt) + '？这笔钱从此受保护，不能随意取回，每年分给家人。')) return;
+        _fdrDo(B, tab, function () { return m.setupTrust(trustAmt); }, '家族信托设立好了');
+      } else if (act === 'transfer-family-equity') {
+        var famInp = B.querySelector ? B.querySelector('#fdrFamilyPct') : null;
+        var famPct = famInp ? _fdrNum(famInp.value) : null;
+        if (famPct == null || famPct <= 0) { _fdrToast('先填要转几个百分点到家族名下'); return; }
+        if (!_fdrConfirm('把 ' + famPct + ' 个百分点股份转到家族成员名下？你和家族合计守住 51%，公司还是自家说了算。')) return;
+        _fdrDo(B, tab, function () { return m.transferFamilyEquity(famPct); }, '股份转到家族名下了');
       }
     });
   });
