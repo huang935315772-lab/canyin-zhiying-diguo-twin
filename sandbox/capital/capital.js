@@ -970,6 +970,7 @@ function _capExecDividend(st, totalC, opts) {
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
   if (rec) rec.status = '已执行';
   capEmit('channel');
+  try { if (typeof histRecord === 'function') histRecord('分红', '公司分红 ¥' + yuan.toLocaleString(), '创始人按 ' + st.equityStruct.founderPct + '% 持股到账 ¥' + Math.round(founderNetC / 100).toLocaleString() + '（已代扣个税）', yuan); } catch (e) {}
   return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC, othersPayableC: totalPaidC - founderGrossC };
 }
 /* 通道二 · 薪酬：每月发薪日随公司发薪链发放（挂接点见 SPLICE）；月度去重，

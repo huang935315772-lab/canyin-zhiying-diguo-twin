@@ -391,6 +391,7 @@ const GAME = (function () {
         var entry = ledgerPostOrNull({ acct: 'loan_in', amountC: amount * 100, bizRef: { type: 'loan', id: ln.id }, memo: '经营贷借入' });
         if (!entry) { state.money.cash += amount; bump(); }
         emit('money', { type: 'borrowOp385', amount: amount, loanId: ln.id, entry: entry || undefined, cash: state.money.cash, loan: state.money.loan });
+        try { if (typeof histRecord === 'function') histRecord('融资', '借入经营贷 ¥' + amount.toLocaleString(), '年利率 3.85%，借入后公司现金 ¥' + Math.round(state.money.cash).toLocaleString(), amount); } catch (e) {}
         return amount;
       },
       /* 经营贷按日计息：对每笔余额 > 0 的 op385 贷款收利息 = 余额 × 3.85% / 365 × 自上次计息起的天数，

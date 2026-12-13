@@ -1203,6 +1203,11 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof ictrlTick === 'function') ictrlTick(day); } catch (e) {}
   try { if (typeof lawTick === 'function') lawTick(day); } catch (e) {}
   try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
+  /* v2.36 创始人财富（工资/持续支出/估值/出售成交/关联审查）与企业档案
+   * （月快照/跨年汇总）同挂日界；两者按月份键与 dueDay 防重，重复调用
+   * 不重复入账。 */
+  try { if (typeof fdrTick === 'function') fdrTick(day); } catch (e) {}
+  try { if (typeof histTick === 'function') histTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

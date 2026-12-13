@@ -71,6 +71,7 @@ function createPlan(city, count, brandId) {
   const firstArea = (typeof cityPreferredArea === 'function') ? cityPreferredArea(city) : null;
   const p = { id: ++planSeq, city, count, cost, perStore, pace, firstArea: firstArea || null, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
+  try { if (typeof histRecord === 'function') histRecord('扩张', city + '新开 ' + count + ' 家直营店立项', '总投资 ¥' + cost.toLocaleString() + '，预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天走完开业流程', cost); } catch (e) {}
   const region = checkPlanRegion(p);
   enterStage(p, 0);
   firePlanToast('📋', '扩张计划已立项：' + city + ' ' + count + ' 家直营店', '总投资 ' + fmt(cost) + ' · 预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天 · 首站 CEO 办公室审批' + (region.length ? ' · 有 ' + region.length + ' 处撞上加盟商保护范围，开业前先协商' : ''));
