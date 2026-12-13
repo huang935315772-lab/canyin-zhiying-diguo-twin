@@ -3,8 +3,14 @@
  * sandbox/REPLAY-UI-DRAFT.md（界面组草案，文案巡检零违规）。
  *
  * 只做界面：读 REPLAY 投影、拼 HTML 字符串，不算经营数、不写任何状态、不碰模拟。
- * 样式复用现有卡片（miniCard glass / kvR），不新增 CSS、不新增面板与页签；
- * 呈现容器复用现有弹层（从右侧滑出，与门店详情弹层一致）。
+ * 样式复用现有卡片（miniCard glass / kvR），不新增 CSS、不新增面板与页签。
+ * v2.52 容器合并：此前右侧小窗（#replayBox）里又套一张旧日视图卡片，
+ * 两套容器并存（逐条过旧时甚至两张卡片上下叠）。现合并为一套——
+ * 各视图只拼内层内容（bare），容器只由一处给出：小窗打开时由
+ * #replayBox 承托内层，独立调用旧入口（dayHTML/dayListHTML/
+ * eventsHTML/chainHTML/openDay/openEvents）时由 _replayUIWrap 包
+ * 一张卡片。挑日子、翻天、页签、分类、点开一条事与旧视图信息
+ * （总数/各店当天/当天大事）全保留，旧入口照常可达。
  *
  * 界面文案铁律（草案 §0 + SPEC §3.5）：只写游戏世界里的事（发生了什么、谁做的、
  * 有什么影响）。以下词一律不得出现在界面文案里：回放、重演、快照、事件、日志、
@@ -169,18 +175,26 @@ function _replayUITabs(day, storeId, tab) {
   return h;
 }
 
+/* ---- 唯一容器：内层内容只拼一次，卡片只包一层（v2.52 合并） ----
+ * bare=true 时只给内层（小窗 #replayBox 承托）；默认包一张卡片，
+ * 旧入口独立调用时样子不变。 */
+function _replayUIWrap(inner, bare) {
+  return bare ? inner : '<div class="miniCard glass" data-replay-view="1">' + inner + '</div>';
+}
+
 /* ---- 按天看：日视图（草案 §3） ---- */
-function replayUIDayHTML(proj, storeId) {
+function replayUIDayHTML(proj, storeId, bare, notice) {
   if (!proj) return '';
   var day = proj.day;
   var storeName = (storeId != null) ? _replayUIStoreName(storeId) : '';
-  var h = '<div class="miniCard glass">';
+  var h = '';
   h += _replayUINavBar(day, storeId);
   h += _replayUITabs(day, storeId, 'day');
+  if (notice) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">' + _replayUIEsc(notice) + '</div>';
   h += '<h4>' + _replayUIEsc(_replayUIShortDate(day)) + '那天' + (storeName ? ' · ' + _replayUIEsc(storeName) : '') + '</h4>';
   if (proj.isFuture) {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div></div>';
-    return h;
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div>';
+    return _replayUIWrap(h, bare);
   }
   /* 当天总数卡（一行六个数） */
   var t = proj.totals;
@@ -255,19 +269,18 @@ function replayUIDayHTML(proj, storeId) {
   } else {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:12px">这天过去太久了，只留了当天的总数，一件一件的经过没有了。</div>';
   }
-  h += '</div>';
-  return h;
+  return _replayUIWrap(h, bare);
 }
 
 /* ---- 近 30 天日期列表 ---- */
-function replayUIDayListHTML() {
+function replayUIDayListHTML(bare) {
   var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: 214, dayUntil: 185, eventUntil: 208 };
   /* 列表下界就是 30 天窗口下界（dayUntil = 当日 − 29）：近 30 天的日子全在列表里。
    * 快照锚点（anchorDay）只决定单日投影的估算口径，不截断列表——此前误用
    * Math.max(dayUntil, anchor)，世界跑满 30 天后列表只剩最近一个快照的几天，
    * 第 30 天进不了列表（SPEC §3.6 / R9）。 */
   var from = w.dayUntil;
-  var h = '<div class="miniCard glass"><h4>挑日子</h4>';
+  var h = '<h4>挑日子</h4>';
   h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">挑一天，看看那天店里发生了什么。</div>';
   for (var day = w.today; day >= from; day--) {
     var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(day) : null;
@@ -275,27 +288,26 @@ function replayUIDayListHTML() {
     var arr = (proj && proj.totals.arrived != null) ? proj.totals.arrived : 0;
     h += '<div class="kvR"><span>' + _replayUIEsc(_replayUIShortDate(day)) + '</span><b><a href="javascript:void(0)" data-replay-day="' + day + '">营收 ' + _replayUIMoney(rev) + ' · 来了 ' + arr + ' 位客人</a></b></div>';
   }
-  h += '</div>';
-  return h;
+  return _replayUIWrap(h, bare);
 }
 
 /* ---- 一件一件看：逐条经过（草案 §4） ---- */
-function replayUIEventsHTML(day, storeId, cat) {
+function replayUIEventsHTML(day, storeId, cat, bare) {
   var w = (typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows() : { today: day, dayUntil: day - 29, eventUntil: day - 6 };
-  var h = '<div class="miniCard glass">';
+  if (day < w.eventUntil && day <= w.today) {
+    /* 超出 7 天自动回到「按天看」，不留空白页；v2.52 合并为一张
+     * 容器：说明句进日视图内层，不再两张卡片上下叠、导航也不重复。 */
+    var projOld = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(day) : null;
+    return replayUIDayHTML(projOld, storeId, bare,
+      '一件一件的经过只留最近 7 天，这天只能看每天的总数。');
+  }
+  var h = '';
   h += _replayUINavBar(day, storeId);
   h += _replayUITabs(day, storeId, 'events');
   h += '<h4>那天店里发生的事</h4>';
   if (day > w.today) {
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div></div>';
-    return h;
-  }
-  if (day < w.eventUntil) {
-    /* 超出 7 天自动回到「按天看」，不留空白页 */
-    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">一件一件的经过只留最近 7 天，这天只能看每天的总数。</div>';
-    h += '</div>';
-    var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(day) : null;
-    return h + replayUIDayHTML(proj, storeId);
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">今天还没过完，等明天再来回看这一天。</div>';
+    return _replayUIWrap(h, bare);
   }
   /* 只看哪一类（一排筛选按钮，点一个只显示那一类，再点一下回到全部） */
   var cur = cat || '全部';
@@ -310,8 +322,7 @@ function replayUIEventsHTML(day, storeId, cat) {
   if (cur !== '全部') list = list.filter(function (ev) { return replayUIKindCat(ev.kind, ev.payload) === cur; });
   if (!list.length) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + (cur !== '全部' ? '这一类今天没有发生什么事。' : ((storeId != null) ? '这家店这一天没什么可记的事。' : '这一天风平浪静，没什么大事发生。')) + '</div>';
-    h += '</div>';
-    return h;
+    return _replayUIWrap(h, bare);
   }
   for (var i = 0; i < list.length; i++) {
     var ev = list[i];
@@ -319,14 +330,22 @@ function replayUIEventsHTML(day, storeId, cat) {
     var imp = _replayUIImpact(ev);
     h += '<div class="kvR"><span>' + _replayUITime(ev.min) + (name ? ' ' + _replayUIEsc(name) : '') + '</span><b><a href="javascript:void(0)" data-replay-chain="' + ev.seq + '">' + _replayUIEsc(replayUIKindText(ev.kind, ev.payload)) + '</a>' + (imp ? ' · ' + _replayUIEsc(imp) : '') + '</b></div>';
   }
-  h += '</div>';
-  return h;
+  return _replayUIWrap(h, bare);
 }
 
 /* ---- 点开一条事：之前发生了什么 / 之后怎么样了（草案 §4.1） ---- */
-function replayUIChainHTML(chain) {
+function replayUIChainHTML(chain, bare) {
   if (!chain || !chain.event) return '';
-  var h = '<div class="miniCard glass"><h4>因为……</h4>';
+  var h = '';
+  /* 合并后点开一条事仍在同一容器里，且能回到刚才那天、也能挑日子，
+   * 不再把人丢在一张孤卡里（旧入口可达）。 */
+  var view = (typeof REPLAYUI !== 'undefined' && REPLAYUI._view) ? REPLAYUI._view : null;
+  var backDay = view && typeof view.day === 'number' ? view.day : chain.event.day;
+  var backStore = view && view.storeId != null ? ' data-replay-store="' + _replayUIEsc(view.storeId) + '"' : '';
+  h += '<div style="display:flex;gap:8px;margin-bottom:12px">' +
+    '<button data-replay-day="' + backDay + '"' + backStore + '>← 回到那天</button>' +
+    '<button data-replay-open="daylist" style="margin-left:auto">挑日子</button></div>';
+  h += '<h4>因为……</h4>';
   h += '<div style="margin:6px 0;font-weight:800">之前发生了什么</div>';
   if (!chain.before.length) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">往前没什么跟这件事有关的了。</div>';
@@ -348,27 +367,28 @@ function replayUIChainHTML(chain) {
       h += '<div class="kvR"><span>' + _replayUITime(a.min) + (aName ? ' ' + _replayUIEsc(aName) : '') + '</span><b>' + _replayUIEsc(replayUIKindText(a.kind)) + '</b></div>';
     }
   }
-  h += '</div>';
-  return h;
+  return _replayUIWrap(h, bare);
 }
 
-/* ---- 打开入口（只读投影在打开那一刻一次算好，之后不再刷新） ---- */
-function replayUIOpenDay(day, storeId) {
+/* ---- 打开入口（只读投影在打开那一刻一次算好，之后不再刷新） ----
+ * bare=true 只给内层（小窗承托）；默认给完整一张卡，旧调用不变。 */
+function replayUIOpenDay(day, storeId, bare) {
   var d = (typeof day === 'number') ? day : ((typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows().today : 214);
   var proj = (typeof REPLAY !== 'undefined' && REPLAY.dayProjection) ? REPLAY.dayProjection(d) : null;
   REPLAYUI._view = { day: d, storeId: (storeId == null ? null : storeId), tab: 'day', cat: '全部' };
-  return replayUIDayHTML(proj, REPLAYUI._view.storeId);
+  return replayUIDayHTML(proj, REPLAYUI._view.storeId, bare);
 }
-function replayUIOpenEvents(day, storeId, cat) {
+function replayUIOpenEvents(day, storeId, cat, bare) {
   var d = (typeof day === 'number') ? day : ((typeof REPLAY !== 'undefined' && REPLAY.windows) ? REPLAY.windows().today : 214);
   REPLAYUI._view = { day: d, storeId: (storeId == null ? null : storeId), tab: 'events', cat: cat || '全部' };
-  return replayUIEventsHTML(d, REPLAYUI._view.storeId, REPLAYUI._view.cat);
+  return replayUIEventsHTML(d, REPLAYUI._view.storeId, REPLAYUI._view.cat, bare);
 }
 
 /* ---- 点击接线（v2.51 补：此前按钮只渲染、无人接点击） ----
  * 全页委托一次：财务页「翻看前几天」、门店卡「看看这家店前几天」、
  * 日期列表、翻天、页签、分类、点开一条事都走这里。回看内容放进
- * 右侧滑出的小窗，只看不改，关掉就回到刚才那页。 */
+ * 右侧滑出的小窗，只看不改，关掉就回到刚才那页。v2.52 起小窗
+ * 就是唯一容器：接线一律取内层（bare），不再往小窗里套旧卡片。 */
 function _replayUIShow(html) {
   if (typeof document === 'undefined' || !document.body) return null;
   var box = document.getElementById('replayBox');
@@ -405,20 +425,21 @@ function replayUIBind() {
     if (chain) {
       var seq = +chain.getAttribute('data-replay-chain');
       var ch = (typeof REPLAY !== 'undefined' && REPLAY.chain) ? REPLAY.chain(seq) : null;
-      _replayUIShow(ch ? replayUIChainHTML(ch)
-        : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这件事的来龙去脉已经归档，看不到了。</div>');
+      _replayUIShow(ch && ch.event ? replayUIChainHTML(ch, true)
+        : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这件事的来龙去脉已经归档，看不到了。</div>' +
+          '<div style="margin-top:12px"><button data-replay-open="daylist">挑日子</button></div>');
       return;
     }
     var open = t.closest('[data-replay-open]');
-    if (open) { _replayUIShow(replayUIDayListHTML()); return; }
+    if (open) { _replayUIShow(replayUIDayListHTML(true)); return; }
     var tab = t.closest('[data-replay-tab]');
     if (tab) {
       var tDay = +tab.getAttribute('data-replay-day');
       var tStore = tab.getAttribute('data-replay-store');
       if (tStore != null && tStore !== '' && !isNaN(+tStore)) tStore = +tStore;
       _replayUIShow(tab.getAttribute('data-replay-tab') === 'events'
-        ? replayUIOpenEvents(tDay, tStore)
-        : replayUIOpenDay(tDay, tStore));
+        ? replayUIOpenEvents(tDay, tStore, null, true)
+        : replayUIOpenDay(tDay, tStore, true));
       return;
     }
     var cat = t.closest('[data-replay-cat]');
@@ -426,14 +447,14 @@ function replayUIBind() {
       var cStore = cat.getAttribute('data-replay-store');
       if (cStore != null && cStore !== '' && !isNaN(+cStore)) cStore = +cStore;
       _replayUIShow(replayUIOpenEvents(+cat.getAttribute('data-replay-day'),
-        cStore, cat.getAttribute('data-replay-cat')));
+        cStore, cat.getAttribute('data-replay-cat'), true));
       return;
     }
     var dayEl = t.closest('[data-replay-day]');
     if (dayEl && !dayEl.disabled) {
       var dStore = dayEl.getAttribute('data-replay-store');
       if (dStore != null && dStore !== '' && !isNaN(+dStore)) dStore = +dStore;
-      _replayUIShow(replayUIOpenDay(+dayEl.getAttribute('data-replay-day'), dStore));
+      _replayUIShow(replayUIOpenDay(+dayEl.getAttribute('data-replay-day'), dStore, true));
     }
   });
   return true;
@@ -454,6 +475,8 @@ var REPLAYUI = {
   dayLinkHTML: replayUIDayLinkHTML,
   storeDayLinkHTML: replayUIStoreDayLinkHTML,
   bind: replayUIBind,
+  show: _replayUIShow,
+  hide: _replayUIHide,
   _view: null,
   _bound: false,
 };

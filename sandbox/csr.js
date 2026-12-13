@@ -772,7 +772,11 @@ function csrRestore() {
  * 卡片，其余点「展开全部」才渲染（省下大半字符串与逐店现算），展开
  * 状态记在本文件变量里，宿主重渲染本卡片后不丢；展开按钮自带
  * onclick，不用宿主新接线。折叠区里的逐店按钮由 _csrBindCard 按
- * 宿主同一口径接线（办成重渲染本卡片、办不成把原因写进 #csrMsg）。 */
+ * 宿主同一口径接线（办不成把原因写进 #csrMsg）。
+ * v2.52 遗留收尾：展开/收起与展开后办成的事改走 csrRefreshPanels
+ * 整页同步（守卫调宿主 renderMod，找不到才只换本卡），同页其他
+ * 面板当场跟上；展开状态不丢、入口由宿主重接、按钮只接一次防
+ * 重复扣费。 */
 var CSR_STORE_PAGE = 8;         /* 逐店卡片默认先显几家 */
 var _csrStoresExpanded = false; /* 展开状态只记在当次打开期间，不进存档 */
 function _csrStoreCardHTML(s) {
@@ -826,7 +830,9 @@ function _csrStoreCardHTML(s) {
     }).join('') + '</div>';
 }
 /* 本卡片自渲染后的按钮接线：与宿主 data-csr-* 同一口径，只在本卡片
- * 被展开/收起按钮换掉时用；宿主整页重渲染时仍由宿主接线。 */
+ * 被展开/收起按钮换掉时用；宿主整页重渲染时仍由宿主接线。
+ * 同一按钮只接一次（_csrBound 标记），免得重复接线一次点击扣两遍；
+ * 办成后走 csrRefreshPanels 让整页一起跟上，办不成只写原因、不刷新。 */
 function _csrBindCard(root) {
   if (!root || !root.querySelectorAll) return;
   var msg = function (r) {
@@ -836,7 +842,9 @@ function _csrBindCard(root) {
   };
   var bind = function (sel, fn) {
     root.querySelectorAll(sel).forEach(function (b) {
-      b.addEventListener('click', function () { if (msg(fn(b))) _csrRerenderCard(); });
+      if (!b || b._csrBound) return;
+      b._csrBound = true;
+      b.addEventListener('click', function () { if (msg(fn(b))) csrRefreshPanels('action'); });
     });
   };
   var mut = (typeof GAME !== 'undefined' && GAME && GAME.mut) ? GAME.mut.csr : null;
@@ -862,9 +870,52 @@ function _csrRerenderCard() {
     _csrBindCard(fresh);
   } catch (e) {}
 }
+/* v2.52 展开区刷新同步：展开/收起、以及展开后逐店办成的事（改造/
+ * 认证/社区/基金/补交欠费），都要让同页其他面板（现金、总览等）
+ * 当场跟上，不能只换本卡、等下次刷新。做法：先发通知（GAME.emit
+ * 'csr' + 页面事件 csr:changed，宿主或别的面板可订阅），再守卫调用
+ * 宿主现成的整页重渲染入口 renderMod(#modBody, curDept, 当前模块)
+ * ——hq.js 里宿主给 data-csr-* 接线后正是这么刷的；展开状态记在
+ * 模块变量里，整页重渲染后不丢，逐店入口由宿主重新接线、不重复。
+ * 找不到宿主入口时退回只换本卡（_csrRerenderCard 自接线）。
+ * 返回 'host'（整页已刷）或 'card'（只刷了本卡），供测试与排查。 */
+function csrRefreshPanels(reason) {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') {
+      GAME.emit('csr', { type: reason || 'change', expanded: _csrStoresExpanded });
+    }
+  } catch (e) {}
+  try {
+    if (typeof document !== 'undefined' && document && typeof document.dispatchEvent === 'function' &&
+        typeof CustomEvent === 'function') {
+      document.dispatchEvent(new CustomEvent('csr:changed',
+        { detail: { type: reason || 'change', expanded: _csrStoresExpanded } }));
+    }
+  } catch (e2) {}
+  try {
+    if (typeof document !== 'undefined' && document && document.getElementById &&
+        typeof renderMod === 'function' &&
+        typeof curDept !== 'undefined' && curDept && Array.isArray(curDept.mods)) {
+      var card = document.getElementById('csrCard');
+      var modBody = document.getElementById('modBody');
+      var inside = !modBody || typeof modBody.contains !== 'function' || !card || modBody.contains(card);
+      if (card && modBody && inside) {
+        var mod = null;
+        try { if (typeof wbMod === 'number') mod = curDept.mods[wbMod] || null; } catch (e3) {}
+        if (!mod || mod.sp !== 'ceohub') {
+          mod = curDept.mods.filter(function (m) { return m && m.sp === 'ceohub'; })[0] || mod;
+        }
+        if (mod) { renderMod(modBody, curDept, mod); return 'host'; }
+      }
+    }
+  } catch (e4) {}
+  _csrRerenderCard();
+  return 'card';
+}
 function csrToggleMoreStores() {
   _csrStoresExpanded = !_csrStoresExpanded;
-  _csrRerenderCard();
+  csrRefreshPanels('toggle');
+  return _csrStoresExpanded;
 }
 function csrHTML() {
   var stores = _csrStores();
@@ -1024,6 +1075,29 @@ try {
  *    .startKitchenBatch / .fundInject / .fundSetMonthly /
  *    .startCommunity / .applyCert / .payArrears，之后重渲染本卡片，
  *    失败时把 reason 写进 #csrMsg。逐店卡片默认只显前 8 家，
- *    「展开全部/收起」按钮自带 onclick 调 csrToggleMoreStores()
- *    并自渲染本卡片（#csrCard）+ 自接线，宿主不用新增接线；
- *    展开状态记在模块变量里，宿主重渲染后不丢、不进存档。 */
+ *    「展开全部/收起」按钮自带 onclick 调 csrToggleMoreStores()；
+ *    v2.52 起展开/收起与展开后办成的事都走 csrRefreshPanels：
+ *    发 GAME.emit('csr') 与页面事件 csr:changed，并守卫调用宿主
+ *    renderMod(#modBody, curDept, ceohub 模块) 整页重渲染，同页
+ *    其他面板当场跟上；宿主入口不在场时才退回只换 #csrCard
+ *    并自接线。展开状态记在模块变量里，整页重渲染后不丢、
+ *    不进存档；宿主不用新增接线。
+ * 5) 未开通桩评估（v2.52 D 组，逐项结论，不硬开假功能）：
+ *    本文件与 replay 两文件内没有未开通桩；v2.51 提到的两项都在
+ *    bank/bank.js（不在本组可改范围），评估如下——
+ *    ① 早付折扣 bankPaySupplierEarly：暂不开放。应付台账在
+ *       kitchen 域已有（账期挂应付、到期自动付、逾期罚息），但
+ *       还差：供应商给的早付折扣条款（折扣率/折扣期）、提前
+ *       付清一笔应付的入口（真扣折后金额、消应付、记省下的
+ *       钱）、界面触发点；且该函数现为无参守卫。缺这些硬开
+ *       只能编一个折扣数。开放须改 bank.js + kitchen 应付域。
+ *    ② 收单签约 bankSignAcquire：暂不开放。还差：各行收单
+ *       费率、门店收款按支付方式拆分（现结账记录只有堂食/
+ *       外卖之分，没有扫码/刷卡/现金之分）、每日手续费真扣与
+ *       到账时滞、与日结算接线防双扣、界面触发点。缺这些硬开
+ *       只能改个状态、不动真钱。开放须改 bank.js + sim 结算。
+ *    ③ 供应链代付 bankAskBankPay 已转发 bankSupplierPayFinance
+ *       真落地（银行先付供应商、公司延期还本付息），不是桩；
+ *       自营外卖渠道「未开通」是默认状态、platOpenOwnChannel
+ *       可真开通，也不是桩。两项桩在开放前继续明确拒绝、零
+ *       副作用，不产生任何资金动作。 */

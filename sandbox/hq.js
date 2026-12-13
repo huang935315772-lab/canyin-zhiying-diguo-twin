@@ -670,6 +670,12 @@ function renderMod(el, d, mod) {
     _csrBind('[data-csr-cert]', b => GAME.mut.csr.applyCert(b.dataset.csrCert));
     _csrBind('[data-csr-pay-arrears]', () => GAME.mut.csr.payArrears());
 
+    // v2.52 新手引导与大目标 / 难度与节奏 / 月度经营分析（guide.js / pace.js / monthreport.js）
+    if (typeof guideHTML === 'function') { try { el.innerHTML += '<div data-v252-card="guide">' + guideHTML() + '</div>'; } catch (e) {} }
+    if (typeof paceHTML === 'function') { try { el.innerHTML += '<div data-v252-card="pace">' + paceHTML() + '</div>'; } catch (e) {} }
+    if (typeof monthreportHTML === 'function') { try { el.innerHTML += '<div data-v252-card="monthreport">' + monthreportHTML() + '</div>'; } catch (e) {} }
+    el.querySelectorAll('[data-v252-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {

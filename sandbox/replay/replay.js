@@ -37,6 +37,9 @@
  *
  * 拼入顺序（见 REPLAY-SPLICE.md）：ledger.js → sim.js → replay.js → replay-ui.js。
  * 拼入时连同文件顶部常量块一起带上（AGENTS.md 拼接规矩）。
+ *
+ * v2.52 容器合并只动界面层（replay-ui.js：小窗与旧日视图合并为
+ * 一套容器）；本投影层数据口径一字不动，只读铁律照旧。
  */
 
 var REPLAY_READY = false; /* 就绪旗：var，仿 CUST2_READY 教训 */
