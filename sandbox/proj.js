@@ -701,3 +701,917 @@ function renderStrategyPlan(el, B, dept) {
     rerender(r.ok ? '✔ 已向董事会汇报。' + r.record.verdict : r.msg);
   });
 }
+
+/* ================= 法务深水区 v2.34 · 合同全生命周期 =================
+ * 吴律师带法务合规中心管全公司的合同：台账里租赁、供应商、加盟、外包、
+ * 保洁等合同带对方、金额、起止日与状态；老板可新建合同，走起草、法务
+ * 审查（花钱耗时）、签署用印（生成合同审批单关联）、履约、到期提醒、
+ * 续签、变更、提前终止（违约金真扣）。履约中可核查对方有没有违约，
+ * 查实后发函、协商、仲裁索赔，赔偿真入账，败诉费用沉没；我方延期付款
+ * 也要付滞纳金。商标「行无疆」续展、新商标/专利申请、仿冒店招牌维权
+ * 都在这里办。到期与在诉数字全部由台账算出，不另编一份。
+ * 状态挂 GAME.state.cross.law，随全量克隆进存档；只在老板动手时才建
+ * 这个键，渲染/查看只读不建（种子合同按当天锚定出只读视图），免得读档
+ * 前先建空键把存档里的法务状态挡掉（同内控 ictrl 的路子；恢复时集成组
+ * 须以存档为准强制覆盖 cross.law，旧档无此键则删掉 live 残留，可调
+ * lawRestore(saved)）。审查/协商/仲裁/续展/申请/取证投诉到期结算走
+ * lawTick(day)（集成组挂日界）+ 打开页面时懒结算，两条路都按 dueDay
+ * 与状态判，重复调用不重复入账。胜负与违约不用随机数：违约看合同风险
+ * （高风险合同核查必查出实锤），协商与仲裁看证据强弱，可复现可断言。
+ * 接线（集成组）：法务合规中心页签内调用 renderLawContracts(el, B, dept)
+ * 即可，el 为容器元素；日界调 lawTick()。本段不改 hq.js / appr.js。 */
+var LAW_PARAMS = {
+  reviewRate: 0.004, reviewFeeMin: 1500, reviewFeeMax: 12000, /* 法务审查费：合同额 0.4%，钳在 1500–12000 */
+  renewRate: 0.002, renewFeeMin: 1000, renewDays: 365,         /* 续签费：合同额 0.2% 起 1000，一续一年 */
+  amendRate: 0.003, amendFeeMin: 1200, amendAmountStep: 0.1, amendExtendDays: 180, /* 变更费 0.3% 起 1200；金额一档调一成，延期一档加半年 */
+  terminateRates: [[180, 0.15], [90, 0.1], [0, 0.05]],         /* 提前终止违约金：剩余超半年付合同额 15%，超三月 10%，否则 5% */
+  checkFee: 800, checkCooldownDays: 30, breachRiskLine: 60,    /* 核查履约一次 800，30 天内不重复查；风险到 60 的合同查必有实锤 */
+  claimRate: 0.18, letterFee: 2000,                            /* 索赔额为合同额 18%；律师函 2000 一封 */
+  negotiateDays: 7, negotiateSettleRate: 0.6, negotiateEvidenceLine: 75, /* 协商 7 天，证据够硬对方赔索赔额六成和解 */
+  arbitrationRate: 0.06, arbitrationFeeMin: 3000, arbitrationFeeMax: 30000, /* 仲裁费索赔额 6%，钳在 3000–30000 */
+  arbitrationWinRate: 0.9, arbitrationPartRate: 0.45,          /* 仲裁胜诉赔九成，只胜一半赔四成半，败诉一分没有 */
+  deferFeeRate: 0.03, lateFeeDailyRate: 0.001, lateFeeCapRate: 0.1, /* 延期付款滞纳金为当期款 3%；逾期按天加收当期款 0.1%，封顶一成 */
+  trademarkRenewFee: 6000, trademarkRenewDays: 30, trademarkTermDays: 3650, /* 商标续展代理加官费 6000，30 天办结，一续十年 */
+  applyFees: { trademark: 4500, patent: 12000 }, applyDays: { trademark: 60, patent: 90 }, /* 新商标申请 4500/60 天，专利 12000/90 天 */
+  evidenceFee: 3000, evidenceDays: 5, evidenceGain: 12,        /* 侵权取证 3000、5 天，证据补强 12 分 */
+  complainFee: 1500, complainDays: 10, complainPayRate: 0.4, complainEvidenceLine: 75, /* 投诉 1500、10 天，证据够硬对方下架并赔四成 */
+  sueRate: 0.08, sueFeeMin: 4000, sueDays: 21, sueWinRate: 0.9, /* 侵权诉讼费索赔额 8% 起 4000，21 天出结果，胜诉赔九成 */
+};
+var LAW_TYPES = {
+  lease:     { label: '商铺租赁', counterparty: '商场物业方', tiers: [240000, 480000, 720000], termDays: 1095, risk: 25 },
+  supplier:  { label: '供应商供货', counterparty: '食材供应商', tiers: [180000, 360000, 600000], termDays: 365, risk: 58 },
+  franchise: { label: '加盟合作', counterparty: '加盟商', tiers: [120000, 200000, 320000], termDays: 1095, risk: 48 },
+  outsource: { label: '外包服务', counterparty: '外包服务商', tiers: [96000, 180000, 300000], termDays: 365, risk: 52 },
+  cleaning:  { label: '保洁服务', counterparty: '保洁公司', tiers: [48000, 96000, 144000], termDays: 365, risk: 22 },
+};
+var LAW_CONTRACT_STATUS = ['草稿', '审查中', '待签署', '履约中', '已到期', '已终止'];
+var LAW_CLAIM_STATUS = ['已发现', '已发函', '协商中', '协商未果', '仲裁中', '已结案'];
+var LAW_IP_CASE_STATUS = ['已发现', '取证中', '待投诉', '投诉中', '待诉讼', '诉讼中', '已结案'];
+function _lawDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _lawMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+function _lawDate(day) { return (typeof fmtDate === 'function') ? fmtDate(day) : ('第 ' + day + ' 天'); }
+function _lawEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _lawCash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
+function _lawSpend(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _lawEarn(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _lawFeed(text) { if (typeof feedAdd === 'function') { try { feedAdd('法务合规中心', '吴律师', text, '法务'); } catch (e) {} } }
+function _lawToast(text) { if (typeof toastMsg === 'function') toastMsg(text); }
+function _lawRound100(n) { return Math.round(n / 100) * 100; }
+function _lawClampFee(n, lo, hi) { return Math.max(lo, Math.min(hi, _lawRound100(n))); }
+/* 对手只读：读得到 rivals 就借一家对手的名头当仿冒店来历，读不到用种子
+ * 事件；只读不写，绝不编造对手状态写回去。 */
+function _lawRivalName() {
+  try {
+    const r = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.rivals : null;
+    const brands = r && Array.isArray(r.brands) ? r.brands : [];
+    const b = brands.find(x => x && x.name);
+    if (b) return String(b.name);
+  } catch (e) {}
+  return null;
+}
+function _lawSeedContracts(today) {
+  const mk = (id, type, label, counterparty, amount, startAgo, endIn, risk) => ({
+    id: id, type: type, label: label, counterparty: counterparty, amount: amount,
+    startDay: today - startAgo, endDay: today + endIn, termDays: startAgo + endIn,
+    status: '履约中', risk: risk, reviewDue: null, signedDay: today - startAgo,
+    apprId: null, renewals: 0, changes: 0, breachCount: 0, lastCheckDay: null,
+    installment: _lawRound100(amount / 12), nextPayDay: today + 15, deferCount: 0,
+    penaltyPaid: 0, history: [],
+  });
+  return [
+    mk('seed-cleaning', 'cleaning', '八家店保洁服务', '洁净到家保洁', 96000, 345, 20, 22),
+    mk('seed-lease-gz', 'lease', '广州1店商铺租赁', '天河城物业', 480000, 1070, 25, 30),
+    mk('seed-supplier-dawang', 'supplier', '冻品食材供货', '大旺冻品', 360000, 310, 55, 72),
+    mk('seed-franchise-sz', 'franchise', '深圳加盟合作', '深圳加盟商陈老板', 200000, 1010, 85, 48),
+    mk('seed-outsource-delivery', 'outsource', '外卖配送外包', '迅达配送', 180000, 225, 140, 52),
+    mk('seed-lease-bj', 'lease', '北京1店商铺租赁', '朝阳商场物业', 420000, 795, 300, 20),
+  ];
+}
+function _lawDefaultState(today) {
+  const rival = _lawRivalName();
+  return {
+    v: 1, seq: 0,
+    contracts: _lawSeedContracts(today),
+    claims: [],
+    ip: {
+      trademark: { name: '行无疆', expiryDay: today + 75, status: '已注册', renewDue: null, renewals: 0 },
+      applications: [],
+      cases: [{
+        id: 'ip-seed-1', title: '客村仿冒「行无疆」招牌', shop: rival ? ('客村一家挂着仿冒招牌的店（巡店员说和' + rival + '的人走得近）') : '客村一家挂着仿冒招牌的店',
+        amount: 60000, evidence: 68, status: '已发现', dueDay: null, outcome: null, recovered: 0, costs: 0,
+      }],
+    },
+    log: [],
+  };
+}
+/* 旧档 / 坏档自愈：缺字段补缺省，坏记录丢掉，数字钳回合理范围。 */
+function lawNorm(st) {
+  const today = _lawDay();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return _lawDefaultState(today);
+  st.v = 1;
+  st.seq = Math.max(0, Math.floor(+st.seq) || 0);
+  const num = (v, lo, hi, dflt) => { const n = +v; return isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt; };
+  st.contracts = (Array.isArray(st.contracts) ? st.contracts : []).filter(c =>
+    c && typeof c === 'object' && c.id && LAW_TYPES[c.type] && LAW_CONTRACT_STATUS.indexOf(c.status) >= 0);
+  st.contracts.forEach(c => {
+    c.id = String(c.id);
+    c.label = String(c.label || LAW_TYPES[c.type].label);
+    c.counterparty = String(c.counterparty || LAW_TYPES[c.type].counterparty);
+    c.amount = Math.round(num(c.amount, 0, 100000000, 0));
+    c.startDay = Math.floor(num(c.startDay, 0, 100000, today));
+    c.endDay = Math.max(c.startDay, Math.floor(num(c.endDay, 0, 100000, today + 365)));
+    c.termDays = Math.max(1, Math.floor(num(c.termDays, 1, 10000, LAW_TYPES[c.type].termDays)));
+    c.risk = Math.round(num(c.risk, 0, 100, LAW_TYPES[c.type].risk));
+    c.reviewDue = (c.reviewDue == null) ? null : Math.floor(num(c.reviewDue, 0, 100000, today));
+    if (c.status === '审查中' && c.reviewDue == null) c.reviewDue = today; /* 审查中却没到期日：下一次结算就审完 */
+    c.signedDay = (c.signedDay == null) ? null : Math.floor(num(c.signedDay, 0, 100000, today));
+    c.renewals = Math.max(0, Math.floor(+c.renewals) || 0);
+    c.changes = Math.max(0, Math.floor(+c.changes) || 0);
+    c.breachCount = Math.max(0, Math.floor(+c.breachCount) || 0);
+    c.lastCheckDay = (c.lastCheckDay == null) ? null : Math.floor(num(c.lastCheckDay, 0, 100000, today));
+    c.installment = Math.round(num(c.installment, 0, 10000000, _lawRound100(c.amount / 12)));
+    c.nextPayDay = (c.nextPayDay == null) ? null : Math.floor(num(c.nextPayDay, 0, 100000, today + 30));
+    c.deferCount = Math.max(0, Math.floor(+c.deferCount) || 0);
+    c.penaltyPaid = Math.max(0, Math.round(+c.penaltyPaid) || 0);
+    if (!Array.isArray(c.history)) c.history = [];
+    c.history = c.history.filter(h => h && typeof h === 'object').slice(0, 20);
+  });
+  st.claims = (Array.isArray(st.claims) ? st.claims : []).filter(c =>
+    c && typeof c === 'object' && c.id && c.contractId && LAW_CLAIM_STATUS.indexOf(c.status) >= 0);
+  st.claims.forEach(c => {
+    c.id = String(c.id); c.contractId = String(c.contractId);
+    c.title = String(c.title || '对方违约索赔');
+    c.counterparty = String(c.counterparty || '对方');
+    c.amount = Math.round(num(c.amount, 0, 100000000, 0));
+    c.evidence = Math.round(num(c.evidence, 0, 100, 50));
+    c.dueDay = (c.dueDay == null) ? null : Math.floor(num(c.dueDay, 0, 100000, today));
+    if ((c.status === '协商中' || c.status === '仲裁中') && c.dueDay == null) c.dueDay = today;
+    c.recovered = Math.max(0, Math.round(+c.recovered) || 0);
+    c.costs = Math.max(0, Math.round(+c.costs) || 0);
+    c.outcome = c.outcome ? String(c.outcome) : null;
+  });
+  if (!st.ip || typeof st.ip !== 'object' || Array.isArray(st.ip)) st.ip = _lawDefaultState(today).ip;
+  const tm = st.ip.trademark;
+  if (!tm || typeof tm !== 'object') st.ip.trademark = _lawDefaultState(today).ip.trademark;
+  else {
+    tm.name = String(tm.name || '行无疆');
+    tm.expiryDay = Math.floor(num(tm.expiryDay, 0, 100000, today + 75));
+    tm.status = ['已注册', '续展中', '已过期'].indexOf(tm.status) >= 0 ? tm.status : '已注册';
+    tm.renewDue = (tm.renewDue == null) ? null : Math.floor(num(tm.renewDue, 0, 100000, today));
+    if (tm.status === '续展中' && tm.renewDue == null) tm.renewDue = today;
+    tm.renewals = Math.max(0, Math.floor(+tm.renewals) || 0);
+  }
+  st.ip.applications = (Array.isArray(st.ip.applications) ? st.ip.applications : []).filter(a =>
+    a && typeof a === 'object' && a.id && (a.kind === 'trademark' || a.kind === 'patent'));
+  st.ip.applications.forEach(a => {
+    a.id = String(a.id); a.name = String(a.name || (a.kind === 'patent' ? '新专利' : '新商标'));
+    a.status = ['申请中', '已注册', '已授权'].indexOf(a.status) >= 0 ? a.status : '申请中';
+    a.dueDay = (a.dueDay == null) ? null : Math.floor(num(a.dueDay, 0, 100000, today));
+    if (a.status === '申请中' && a.dueDay == null) a.dueDay = today;
+    a.expiryDay = (a.expiryDay == null) ? null : Math.floor(num(a.expiryDay, 0, 100000, today + 3650));
+    a.fee = Math.max(0, Math.round(+a.fee) || 0);
+  });
+  st.ip.cases = (Array.isArray(st.ip.cases) ? st.ip.cases : []).filter(c =>
+    c && typeof c === 'object' && c.id && LAW_IP_CASE_STATUS.indexOf(c.status) >= 0);
+  st.ip.cases.forEach(c => {
+    c.id = String(c.id); c.title = String(c.title || '仿冒招牌维权'); c.shop = String(c.shop || '仿冒店');
+    c.amount = Math.round(num(c.amount, 0, 100000000, 0));
+    c.evidence = Math.round(num(c.evidence, 0, 100, 50));
+    c.dueDay = (c.dueDay == null) ? null : Math.floor(num(c.dueDay, 0, 100000, today));
+    if (['取证中', '投诉中', '诉讼中'].indexOf(c.status) >= 0 && c.dueDay == null) c.dueDay = today;
+    c.recovered = Math.max(0, Math.round(+c.recovered) || 0);
+    c.costs = Math.max(0, Math.round(+c.costs) || 0);
+    c.outcome = c.outcome ? String(c.outcome) : null;
+  });
+  if (!Array.isArray(st.log)) st.log = [];
+  st.log = st.log.filter(x => x && typeof x === 'object' && x.text).slice(0, 40);
+  return st;
+}
+/* create=true 才落键（老板动手时）；只读时返回未落键的种子视图。 */
+function lawState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _lawDefaultState(_lawDay());
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  const cur = GAME.state.cross.law;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) return lawNorm(cur);
+  if (cur !== undefined && cur !== null) { /* 坏值：自愈替换 */
+    const healed = _lawDefaultState(_lawDay());
+    if (create) GAME.state.cross.law = healed;
+    return healed;
+  }
+  const fresh = _lawDefaultState(_lawDay());
+  if (create) GAME.state.cross.law = fresh;
+  return fresh;
+}
+function _lawHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.law && typeof GAME.state.cross.law === 'object'); } catch (e) { return false; }
+}
+/* 集成组读档后调用：传存档里的 law（或 undefined 表示旧档没有）以存档为准；
+ * 不传参则只把现有状态自愈一遍。 */
+function lawRestore(saved) {
+  if (arguments.length === 0) { if (_lawHasState()) lawNorm(GAME.state.cross.law); return lawState(false); }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _lawDefaultState(_lawDay());
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) GAME.state.cross.law = lawNorm(JSON.parse(JSON.stringify(saved)));
+  else delete GAME.state.cross.law;
+  return lawState(false);
+}
+function _lawLog(st, text) {
+  st.log.unshift({ id: ++st.seq, day: _lawDay(), text: text });
+  if (st.log.length > 40) st.log.length = 40;
+}
+function _lawFindContract(st, id) { return st.contracts.find(c => c.id === String(id)) || null; }
+function _lawContractView(c, today) {
+  const daysLeft = c.endDay - today;
+  const overdueDays = (c.status === '履约中' && c.nextPayDay != null) ? Math.max(0, today - c.nextPayDay) : 0;
+  const lateFee = overdueDays > 0 ? Math.min(Math.round(c.installment * LAW_PARAMS.lateFeeCapRate), Math.round(c.installment * LAW_PARAMS.lateFeeDailyRate * overdueDays)) : 0;
+  return Object.assign({}, c, {
+    typeLabel: LAW_TYPES[c.type].label, daysLeft: daysLeft,
+    expiringSoon: c.status === '履约中' && daysLeft >= 0 && daysLeft <= 90,
+    overdueDays: overdueDays, lateFee: lateFee,
+    reviewFee: _lawClampFee(c.amount * LAW_PARAMS.reviewRate, LAW_PARAMS.reviewFeeMin, LAW_PARAMS.reviewFeeMax),
+    reviewDays: Math.max(2, Math.min(6, 2 + Math.floor(c.amount / 200000))),
+    renewFee: Math.max(LAW_PARAMS.renewFeeMin, _lawRound100(c.amount * LAW_PARAMS.renewRate)),
+    amendFee: Math.max(LAW_PARAMS.amendFeeMin, _lawRound100(c.amount * LAW_PARAMS.amendRate)),
+    terminatePenalty: (c.status === '履约中' || c.status === '已到期')
+      ? Math.round(c.amount * (LAW_PARAMS.terminateRates.find(r => daysLeft > r[0]) || LAW_PARAMS.terminateRates[2])[1]) : 0,
+  });
+}
+function lawContracts() {
+  lawTick();
+  const today = _lawDay();
+  return lawState(false).contracts.map(c => _lawContractView(c, today))
+    .sort((a, b) => (a.status === '已终止') - (b.status === '已终止') || a.endDay - b.endDay);
+}
+function lawClaims() { lawTick(); return lawState(false).claims.slice(); }
+function lawIPView() {
+  lawTick();
+  const ip = lawState(false).ip, today = _lawDay();
+  return {
+    trademark: Object.assign({}, ip.trademark, { daysLeft: ip.trademark.expiryDay - today }),
+    applications: ip.applications.slice(),
+    cases: ip.cases.slice(),
+  };
+}
+/* 到期与风险总览：数字全部由台账算出。 */
+function lawOverview() {
+  lawTick();
+  const today = _lawDay();
+  const st = lawState(false);
+  const active = st.contracts.filter(c => c.status === '履约中');
+  const bucket = days => active.filter(c => c.endDay - today >= 0 && c.endDay - today <= days)
+    .map(c => _lawContractView(c, today)).sort((a, b) => a.endDay - b.endDay);
+  const openClaims = st.claims.filter(c => c.status !== '已结案');
+  const inSuit = openClaims.filter(c => c.status === '仲裁中').reduce((n, c) => n + c.amount, 0)
+    + st.ip.cases.filter(c => c.status === '诉讼中').reduce((n, c) => n + c.amount, 0);
+  let apprPending = 0;
+  try {
+    const list = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR
+      : (GAME.state.approvals && Array.isArray(GAME.state.approvals.list) ? GAME.state.approvals.list : []);
+    apprPending = list.filter(a => a && a.type === '合同审批' && a.status === '待审批').length;
+  } catch (e) {}
+  return {
+    today: today,
+    contractCount: st.contracts.filter(c => c.status !== '已终止').length,
+    activeCount: active.length,
+    activeAmount: active.reduce((n, c) => n + c.amount, 0),
+    expiring30: bucket(30), expiring60: bucket(60), expiring90: bucket(90),
+    expiredCount: st.contracts.filter(c => c.status === '已到期').length,
+    overduePayCount: active.filter(c => c.nextPayDay != null && c.nextPayDay < today).length,
+    openClaimCount: openClaims.length,
+    openClaimAmount: openClaims.reduce((n, c) => n + c.amount, 0),
+    inSuitAmount: inSuit,
+    recoveredTotal: st.claims.reduce((n, c) => n + (c.recovered || 0), 0) + st.ip.cases.reduce((n, c) => n + (c.recovered || 0), 0),
+    trademarkDaysLeft: st.ip.trademark.expiryDay - today,
+    trademarkStatus: st.ip.trademark.status,
+    apprPendingContracts: apprPending,
+  };
+}
+/* 付费动作的统一闸门：先看现金、先扣钱，扣成了才落键改状态；
+ * 现金不够拒绝且不落键、不动台账。 */
+function _lawPayFirst(fee, why, what) {
+  const cash = _lawCash();
+  if (cash == null || cash < fee) {
+    _lawToast('现金不够' + what + '：可用 ' + _lawMoney(cash || 0) + '，要 ' + _lawMoney(fee) + '。先把现金腾出来再办。');
+    return false;
+  }
+  if (!_lawSpend(fee, why)) {
+    _lawToast('现金不够' + what + '，要 ' + _lawMoney(fee) + '。');
+    return false;
+  }
+  return true;
+}
+function lawCreateContract(type, tier) {
+  const t = LAW_TYPES[type];
+  if (!t) return { ok: false, reason: 'type' };
+  const idx = Math.max(0, Math.min(t.tiers.length - 1, Math.floor(+tier) || 0));
+  const today = _lawDay();
+  const st = lawState(true);
+  const c = {
+    id: 'contract-' + (++st.seq), type: type,
+    label: t.label + '（新签）', counterparty: t.counterparty,
+    amount: t.tiers[idx], startDay: today, endDay: today + t.termDays, termDays: t.termDays,
+    status: '草稿', risk: Math.min(100, t.risk + idx * 7), reviewDue: null, signedDay: null,
+    apprId: null, renewals: 0, changes: 0, breachCount: 0, lastCheckDay: null,
+    installment: _lawRound100(t.tiers[idx] / 12), nextPayDay: null, deferCount: 0,
+    penaltyPaid: 0, history: [{ day: today, text: '起草' }],
+  };
+  st.contracts.unshift(c);
+  _lawLog(st, '新起草一份' + t.label + '合同（' + c.counterparty + '，' + _lawMoney(c.amount) + '），等法务审查。');
+  _lawToast('✔ 已起草' + t.label + '合同，金额 ' + _lawMoney(c.amount) + '。下一步送法务审查，审完才能用印签署。');
+  return { ok: true, contract: _lawContractView(c, today) };
+}
+function lawStartReview(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '草稿') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，不用再送审。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const view = _lawContractView(peek, _lawDay());
+  if (!_lawPayFirst(view.reviewFee, '合同法务审查：' + peek.label, '审查「' + peek.label + '」')) return { ok: false, reason: 'cash', cost: view.reviewFee };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.status = '审查中';
+  c.reviewDue = _lawDay() + view.reviewDays;
+  c.history.unshift({ day: _lawDay(), text: '送法务审查，花了 ' + _lawMoney(view.reviewFee) });
+  _lawLog(st, '「' + c.label + '」送法务审查，花了 ' + _lawMoney(view.reviewFee) + '，吴律师带人逐条看，' + view.reviewDays + ' 天后出意见。');
+  _lawFeed('「' + c.label + '」送审了，吴律师逐条核对条款，' + view.reviewDays + ' 天后出审查意见。');
+  _lawToast('✔ 「' + c.label + '」已送法务审查，花了 ' + _lawMoney(view.reviewFee) + '，' + view.reviewDays + ' 天后审完。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), cost: view.reviewFee, days: view.reviewDays, dueDay: c.reviewDue };
+}
+function lawSignContract(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '待签署') {
+    _lawToast(peek.status === '审查中' ? '「' + peek.label + '」还在法务审查，审完才能用印。' : '「' + peek.label + '」现在是' + peek.status + '，签不了。');
+    return { ok: false, reason: 'status', status: peek.status };
+  }
+  const today = _lawDay();
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.status = '履约中';
+  c.signedDay = today;
+  c.startDay = today;
+  c.endDay = today + c.termDays;
+  c.nextPayDay = today + 30;
+  c.history.unshift({ day: today, text: '用印签署，开始履约' });
+  /* 签署生成合同审批单关联留痕（审批链本身不动，单子进审批中心可查） */
+  let apprNo = null;
+  try {
+    if (typeof newAppr === 'function') {
+      const ap = newAppr('合同审批', '法务合规中心', '吴律师', c.amount, '签署合同：' + c.label, '与' + c.counterparty + '签署' + LAW_TYPES[c.type].label + '合同，金额 ' + _lawMoney(c.amount) + '，到 ' + _lawDate(c.endDay) + ' 为止。');
+      ap.lawContractId = c.id;
+      c.apprId = ap.id;
+      apprNo = ap.no;
+    }
+  } catch (e) {}
+  _lawLog(st, '「' + c.label + '」用印签署，与' + c.counterparty + '的合同开始履约，到 ' + _lawDate(c.endDay) + ' 为止' + (apprNo ? '，审批单 ' + apprNo + ' 已关联' : '') + '。');
+  _lawFeed('「' + c.label + '」签了：' + _lawMoney(c.amount) + '，对方是' + c.counterparty + '，合同到 ' + _lawDate(c.endDay) + '。');
+  _lawToast('✔ 「' + c.label + '」已用印签署，开始履约' + (apprNo ? '，审批单 ' + apprNo + ' 已生成关联' : '') + '。');
+  return { ok: true, contract: _lawContractView(c, today), apprId: c.apprId, apprNo: apprNo };
+}
+function lawRenewContract(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '履约中' && peek.status !== '已到期') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，续不了签。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const view = _lawContractView(peek, _lawDay());
+  if (!_lawPayFirst(view.renewFee, '合同续签：' + peek.label, '续签「' + peek.label + '」')) return { ok: false, reason: 'cash', cost: view.renewFee };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.endDay = Math.max(c.endDay, _lawDay()) + LAW_PARAMS.renewDays;
+  c.status = '履约中';
+  c.renewals += 1;
+  if (c.nextPayDay == null || c.nextPayDay < _lawDay()) c.nextPayDay = _lawDay() + 30;
+  c.history.unshift({ day: _lawDay(), text: '续签一年，花了 ' + _lawMoney(view.renewFee) });
+  _lawLog(st, '「' + c.label + '」续签一年，花了 ' + _lawMoney(view.renewFee) + '，新到期日 ' + _lawDate(c.endDay) + '。');
+  _lawFeed('「' + c.label + '」续签了，再续一年到 ' + _lawDate(c.endDay) + '，对方是' + c.counterparty + '。');
+  _lawToast('✔ 「' + c.label + '」已续签一年，花了 ' + _lawMoney(view.renewFee) + '，到 ' + _lawDate(c.endDay) + '。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), cost: view.renewFee };
+}
+/* 变更：mode = amount-up 金额加一成 / amount-down 减一成 / extend 期限加半年 */
+function lawAmendContract(id, mode) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (['amount-up', 'amount-down', 'extend'].indexOf(mode) < 0) return { ok: false, reason: 'mode' };
+  if (peek.status !== '履约中') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，变更不了。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const view = _lawContractView(peek, _lawDay());
+  if (!_lawPayFirst(view.amendFee, '合同变更：' + peek.label, '变更「' + peek.label + '」')) return { ok: false, reason: 'cash', cost: view.amendFee };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  let what;
+  if (mode === 'amount-up') { c.amount = Math.round(c.amount * (1 + LAW_PARAMS.amendAmountStep)); what = '金额加到 ' + _lawMoney(c.amount); }
+  else if (mode === 'amount-down') { c.amount = Math.round(c.amount * (1 - LAW_PARAMS.amendAmountStep)); what = '金额减到 ' + _lawMoney(c.amount); }
+  else { c.endDay += LAW_PARAMS.amendExtendDays; what = '期限延到 ' + _lawDate(c.endDay); }
+  c.installment = _lawRound100(c.amount / 12);
+  c.changes += 1;
+  c.history.unshift({ day: _lawDay(), text: '变更：' + what + '，花了 ' + _lawMoney(view.amendFee) });
+  _lawLog(st, '「' + c.label + '」签了变更补充协议：' + what + '，变更费 ' + _lawMoney(view.amendFee) + '。');
+  _lawFeed('「' + c.label + '」变更了：' + what + '，补充协议已用印。');
+  _lawToast('✔ 「' + c.label + '」已变更：' + what + '，花了 ' + _lawMoney(view.amendFee) + '。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), cost: view.amendFee };
+}
+function lawTerminateContract(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status === '已终止') return { ok: false, reason: 'status', status: peek.status };
+  const view = _lawContractView(peek, _lawDay());
+  const penalty = view.terminatePenalty;
+  if (penalty > 0 && !_lawPayFirst(penalty, '提前终止违约金：' + peek.label, '提前终止「' + peek.label + '」（违约金 ' + _lawMoney(penalty) + '）')) {
+    return { ok: false, reason: 'cash', cost: penalty };
+  }
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  const wasDraft = c.status === '草稿' || c.status === '审查中' || c.status === '待签署';
+  c.status = '已终止';
+  c.penaltyPaid += penalty;
+  c.nextPayDay = null;
+  c.history.unshift({ day: _lawDay(), text: wasDraft ? '撤回作废' : '提前终止，付违约金 ' + _lawMoney(penalty) });
+  _lawLog(st, wasDraft ? '「' + c.label + '」还没签就撤回作废了。' : '「' + c.label + '」提前终止，付了 ' + _lawMoney(penalty) + ' 违约金给' + c.counterparty + '，合同到此为止。');
+  if (!wasDraft) _lawFeed('「' + c.label + '」提前终止，违约金 ' + _lawMoney(penalty) + ' 已付给' + c.counterparty + '。');
+  _lawToast(wasDraft ? '「' + c.label + '」已撤回作废，没花钱。' : '「' + c.label + '」已提前终止，违约金 ' + _lawMoney(penalty) + ' 已付清。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), penalty: penalty };
+}
+/* 我方付款：按期付当期款，逾期连滞纳金一起付；主动延期也要付滞纳金。 */
+function lawPayInstallment(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '履约中') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，没有要付的款。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const view = _lawContractView(peek, _lawDay());
+  const total = peek.installment + view.lateFee;
+  if (!_lawPayFirst(total, '合同付款：' + peek.label + (view.lateFee ? '（含逾期滞纳金）' : ''), '付「' + peek.label + '」的款')) return { ok: false, reason: 'cash', cost: total };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.nextPayDay = Math.max(c.nextPayDay || _lawDay(), _lawDay()) + 30;
+  c.history.unshift({ day: _lawDay(), text: '付当期款 ' + _lawMoney(total) + (view.lateFee ? '（含滞纳金 ' + _lawMoney(view.lateFee) + '）' : '') });
+  _lawLog(st, '「' + c.label + '」付了当期款 ' + _lawMoney(total) + (view.lateFee ? '，其中逾期滞纳金 ' + _lawMoney(view.lateFee) + '，吴律师提醒下次别拖' : '') + '。');
+  _lawToast('✔ 「' + c.label + '」当期款 ' + _lawMoney(total) + ' 已付' + (view.lateFee ? '（含滞纳金 ' + _lawMoney(view.lateFee) + '）' : '') + '，下一期 ' + _lawDate(c.nextPayDay) + '。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), cost: total, lateFee: view.lateFee };
+}
+function lawDeferPayment(id) {
+  lawTick();
+  const peek = _lawFindContract(lawState(false), id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '履约中') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，没有可延期的款。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const fee = Math.max(100, Math.round(peek.installment * LAW_PARAMS.deferFeeRate));
+  if (!_lawPayFirst(fee, '延期付款滞纳金：' + peek.label, '延期付「' + peek.label + '」的款')) return { ok: false, reason: 'cash', cost: fee };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.nextPayDay = Math.max(c.nextPayDay || _lawDay(), _lawDay()) + 30;
+  c.deferCount += 1;
+  c.risk = Math.min(100, c.risk + 8);
+  c.history.unshift({ day: _lawDay(), text: '延期付款，付滞纳金 ' + _lawMoney(fee) });
+  _lawLog(st, '「' + c.label + '」这期款延期了，付了 ' + _lawMoney(fee) + ' 滞纳金给' + c.counterparty + '，对方嘴上答应，心里记了一笔。');
+  _lawFeed('「' + c.label + '」付款延期，滞纳金 ' + _lawMoney(fee) + ' 已付，' + c.counterparty + '那边脸色不太好。');
+  _lawToast('「' + c.label + '」已延期，滞纳金 ' + _lawMoney(fee) + ' 已付。拖得越多，对方越不信任我们。');
+  return { ok: true, contract: _lawContractView(c, _lawDay()), cost: fee };
+}
+/* 核查对方履约：风险到线的合同查必有实锤（迟交、以次充好、拖欠加盟费
+ * 之类），证据强弱随风险走；查清了就立索赔，查不出问题核查费沉没。 */
+function lawCheckBreach(id) {
+  lawTick();
+  const today = _lawDay();
+  const peekSt = lawState(false);
+  const peek = _lawFindContract(peekSt, id);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '履约中') { _lawToast('「' + peek.label + '」现在是' + peek.status + '，核查不了履约。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const open = peekSt.claims.find(c => c.contractId === peek.id && c.status !== '已结案');
+  if (open) { _lawToast('「' + peek.label + '」已经有一笔索赔在走了（' + open.status + '），先把那笔办完。'); return { ok: false, reason: 'dup', claimId: open.id }; }
+  if (peek.lastCheckDay != null && today - peek.lastCheckDay < LAW_PARAMS.checkCooldownDays) {
+    _lawToast('「' + peek.label + '」' + (today - peek.lastCheckDay) + ' 天前刚查过，吴律师说再等等，查太勤对方只会把尾巴藏得更深。');
+    return { ok: false, reason: 'cooldown' };
+  }
+  if (!_lawPayFirst(LAW_PARAMS.checkFee, '合同履约核查：' + peek.label, '核查「' + peek.label + '」')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.checkFee };
+  const st = lawState(true);
+  const c = _lawFindContract(st, id);
+  c.lastCheckDay = today;
+  const breached = c.risk >= LAW_PARAMS.breachRiskLine;
+  if (!breached) {
+    c.history.unshift({ day: today, text: '核查履约，未发现违约' });
+    _lawLog(st, '核查了「' + c.label + '」的履约，' + c.counterparty + '交货付款都对得上，没查出违约，核查费 ' + _lawMoney(LAW_PARAMS.checkFee) + ' 就当买个安心。');
+    _lawToast('查过了，「' + c.label + '」对方履约没问题。核查费 ' + _lawMoney(LAW_PARAMS.checkFee) + ' 花了，买个安心。');
+    return { ok: true, breached: false, contract: _lawContractView(c, today), cost: LAW_PARAMS.checkFee };
+  }
+  const breachWhat = { lease: '物业迟迟不修漏水，门店被迫停业整修', supplier: '送货迟到不说，还混了次品进来', franchise: '加盟费拖着不交，店里还私自改了菜单', outsource: '配送频频超时，餐送到客人手里都凉了', cleaning: '保洁缺勤成常态，店里卫生被客人投诉' }[c.type];
+  const claim = {
+    id: 'claim-' + (++st.seq), contractId: c.id,
+    title: c.label + '对方违约', counterparty: c.counterparty,
+    amount: Math.round(c.amount * LAW_PARAMS.claimRate),
+    evidence: Math.min(95, 35 + Math.round(c.risk * 0.6)),
+    status: '已发现', dueDay: null, outcome: null, recovered: 0, costs: LAW_PARAMS.checkFee,
+    breachWhat: breachWhat, openDay: today,
+  };
+  st.claims.unshift(claim);
+  c.breachCount += 1;
+  c.history.unshift({ day: today, text: '核查发现对方违约：' + breachWhat });
+  _lawLog(st, '核查「' + c.label + '」查出实锤：' + breachWhat + '。吴律师估了索赔 ' + _lawMoney(claim.amount) + '，证据' + (claim.evidence >= LAW_PARAMS.negotiateEvidenceLine ? '很硬' : '还算扎实') + '，下一步发律师函。');
+  _lawFeed('「' + c.label + '」对方违约了：' + breachWhat + '。法务已固定证据，准备索赔 ' + _lawMoney(claim.amount) + '。');
+  _lawToast('查出实锤了：「' + c.label + '」' + breachWhat + '。可索赔 ' + _lawMoney(claim.amount) + '，先发律师函。');
+  return { ok: true, breached: true, claim: claim, contract: _lawContractView(c, today), cost: LAW_PARAMS.checkFee };
+}
+function _lawFindClaim(st, id) { return st.claims.find(c => c.id === String(id)) || null; }
+function lawSendClaimLetter(claimId) {
+  lawTick();
+  const peek = _lawFindClaim(lawState(false), claimId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '已发现') { _lawToast('这笔索赔现在是' + peek.status + '，律师函不用再发。'); return { ok: false, reason: 'status', status: peek.status }; }
+  if (!_lawPayFirst(LAW_PARAMS.letterFee, '律师函：' + peek.title, '给' + peek.counterparty + '发律师函')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.letterFee };
+  const st = lawState(true);
+  const claim = _lawFindClaim(st, claimId);
+  claim.status = '已发函';
+  claim.costs += LAW_PARAMS.letterFee;
+  _lawLog(st, '律师函已发给' + claim.counterparty + '：限期赔偿 ' + _lawMoney(claim.amount) + '，函费 ' + _lawMoney(LAW_PARAMS.letterFee) + '。');
+  _lawFeed('律师函发给' + claim.counterparty + '了，就「' + claim.title + '」索赔 ' + _lawMoney(claim.amount) + '。');
+  _lawToast('✔ 律师函已发给' + claim.counterparty + '，花了 ' + _lawMoney(LAW_PARAMS.letterFee) + '。接下来可以坐下来协商，也可以直接仲裁。');
+  return { ok: true, claim: claim, cost: LAW_PARAMS.letterFee };
+}
+function lawNegotiateClaim(claimId) {
+  lawTick();
+  const peek = _lawFindClaim(lawState(false), claimId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '已发函') { _lawToast('这笔索赔现在是' + peek.status + '，协商的时机不对。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const st = lawState(true);
+  const claim = _lawFindClaim(st, claimId);
+  claim.status = '协商中';
+  claim.dueDay = _lawDay() + LAW_PARAMS.negotiateDays;
+  _lawLog(st, '和' + claim.counterparty + '坐下来谈「' + claim.title + '」的赔偿，' + LAW_PARAMS.negotiateDays + ' 天内见分晓。');
+  _lawToast('✔ 已约' + claim.counterparty + '协商赔偿，' + LAW_PARAMS.negotiateDays + ' 天内出结果。');
+  return { ok: true, claim: claim, days: LAW_PARAMS.negotiateDays, dueDay: claim.dueDay };
+}
+function lawStartArbitration(claimId) {
+  lawTick();
+  const peek = _lawFindClaim(lawState(false), claimId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '已发函' && peek.status !== '协商未果') { _lawToast('这笔索赔现在是' + peek.status + '，还到不了仲裁那一步。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const fee = _lawClampFee(peek.amount * LAW_PARAMS.arbitrationRate, LAW_PARAMS.arbitrationFeeMin, LAW_PARAMS.arbitrationFeeMax);
+  const days = Math.max(14, Math.min(35, 14 + Math.floor(peek.amount / 20000)));
+  if (!_lawPayFirst(fee, '仲裁费：' + peek.title, '就「' + peek.title + '」申请仲裁')) return { ok: false, reason: 'cash', cost: fee };
+  const st = lawState(true);
+  const claim = _lawFindClaim(st, claimId);
+  claim.status = '仲裁中';
+  claim.dueDay = _lawDay() + days;
+  claim.costs += fee;
+  _lawLog(st, '「' + claim.title + '」申请仲裁，仲裁费 ' + _lawMoney(fee) + '，' + days + ' 天后裁决。');
+  _lawFeed('「' + claim.title + '」进了仲裁，索赔 ' + _lawMoney(claim.amount) + '，' + days + ' 天后出裁决。');
+  _lawToast('✔ 已申请仲裁，花了 ' + _lawMoney(fee) + '，' + days + ' 天后裁决。');
+  return { ok: true, claim: claim, cost: fee, days: days, dueDay: claim.dueDay };
+}
+/* ---- 知识产权 ---- */
+function lawRenewTrademark() {
+  lawTick();
+  const peek = lawState(false).ip.trademark;
+  if (peek.status === '续展中') { _lawToast('「' + peek.name + '」商标正在续展，' + Math.max(0, (peek.renewDue || _lawDay()) - _lawDay()) + ' 天后办结。'); return { ok: false, reason: 'active' }; }
+  if (peek.expiryDay - _lawDay() > 365) { _lawToast('「' + peek.name + '」商标还早着呢，' + _lawDate(peek.expiryDay) + ' 才到期，提前一年内再续不迟。'); return { ok: false, reason: 'early' }; }
+  if (!_lawPayFirst(LAW_PARAMS.trademarkRenewFee, '商标续展：行无疆', '续展「行无疆」商标')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.trademarkRenewFee };
+  const st = lawState(true);
+  const tm = st.ip.trademark;
+  tm.status = '续展中';
+  tm.renewDue = _lawDay() + LAW_PARAMS.trademarkRenewDays;
+  _lawLog(st, '「行无疆」商标送续展了，代理加官费 ' + _lawMoney(LAW_PARAMS.trademarkRenewFee) + '，' + LAW_PARAMS.trademarkRenewDays + ' 天后办结，一续十年。');
+  _lawFeed('「行无疆」商标续展已递交，' + _lawDate(tm.expiryDay) + ' 到期之前办得完，招牌稳得住。');
+  _lawToast('✔ 「行无疆」商标已送续展，花了 ' + _lawMoney(LAW_PARAMS.trademarkRenewFee) + '，' + LAW_PARAMS.trademarkRenewDays + ' 天后办结。');
+  return { ok: true, trademark: tm, cost: LAW_PARAMS.trademarkRenewFee, days: LAW_PARAMS.trademarkRenewDays, dueDay: tm.renewDue };
+}
+var LAW_APPLY_NAMES = {
+  trademark: ['行无疆·甄选', '行无疆·小馆', '行无疆·夜宵', '行无疆·茶饮'],
+  patent: ['中央厨房分拣台', '门店保温取餐柜', '后厨油烟净化装置', '智能叫号取餐屏'],
+};
+function lawApplyIP(kind) {
+  lawTick();
+  if (kind !== 'trademark' && kind !== 'patent') return { ok: false, reason: 'kind' };
+  const fee = LAW_PARAMS.applyFees[kind], days = LAW_PARAMS.applyDays[kind];
+  const label = kind === 'patent' ? '专利' : '商标';
+  if (!_lawPayFirst(fee, label + '申请', '申请新' + label)) return { ok: false, reason: 'cash', cost: fee };
+  const st = lawState(true);
+  const names = LAW_APPLY_NAMES[kind];
+  const used = st.ip.applications.filter(a => a.kind === kind).length;
+  const app = {
+    id: 'ipapp-' + (++st.seq), kind: kind, name: names[used % names.length],
+    status: '申请中', dueDay: _lawDay() + days, expiryDay: null, fee: fee, applyDay: _lawDay(),
+  };
+  st.ip.applications.unshift(app);
+  _lawLog(st, '新' + label + '「' + app.name + '」递交申请，花了 ' + _lawMoney(fee) + '，约 ' + days + ' 天后出结果。');
+  _lawToast('✔ 「' + app.name + '」' + label + '申请已递交，花了 ' + _lawMoney(fee) + '，约 ' + days + ' 天后出结果。');
+  return { ok: true, application: app, cost: fee, days: days, dueDay: app.dueDay };
+}
+function _lawFindIPCase(st, id) { return st.ip.cases.find(c => c.id === String(id)) || null; }
+function lawCollectEvidence(caseId) {
+  lawTick();
+  const peek = _lawFindIPCase(lawState(false), caseId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '已发现') { _lawToast('这起仿冒现在是' + peek.status + '，取证这一步已经过了。'); return { ok: false, reason: 'status', status: peek.status }; }
+  if (!_lawPayFirst(LAW_PARAMS.evidenceFee, '侵权取证：' + peek.title, '给「' + peek.title + '」取证')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.evidenceFee };
+  const st = lawState(true);
+  const kase = _lawFindIPCase(st, caseId);
+  kase.status = '取证中';
+  kase.dueDay = _lawDay() + LAW_PARAMS.evidenceDays;
+  kase.costs += LAW_PARAMS.evidenceFee;
+  _lawLog(st, '派人去给「' + kase.title + '」取证：拍照、公证购买、留小票，花了 ' + _lawMoney(LAW_PARAMS.evidenceFee) + '，' + LAW_PARAMS.evidenceDays + ' 天后证据齐。');
+  _lawToast('✔ 已派人取证，花了 ' + _lawMoney(LAW_PARAMS.evidenceFee) + '，' + LAW_PARAMS.evidenceDays + ' 天后证据齐。');
+  return { ok: true, case: kase, cost: LAW_PARAMS.evidenceFee, days: LAW_PARAMS.evidenceDays, dueDay: kase.dueDay };
+}
+function lawComplainInfringement(caseId) {
+  lawTick();
+  const peek = _lawFindIPCase(lawState(false), caseId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '待投诉' && peek.status !== '已发现') { _lawToast('这起仿冒现在是' + peek.status + '，投诉的时机不对。'); return { ok: false, reason: 'status', status: peek.status }; }
+  if (!_lawPayFirst(LAW_PARAMS.complainFee, '侵权投诉：' + peek.title, '投诉「' + peek.title + '」')) return { ok: false, reason: 'cash', cost: LAW_PARAMS.complainFee };
+  const st = lawState(true);
+  const kase = _lawFindIPCase(st, caseId);
+  kase.status = '投诉中';
+  kase.dueDay = _lawDay() + LAW_PARAMS.complainDays;
+  kase.costs += LAW_PARAMS.complainFee;
+  _lawLog(st, '就「' + kase.title + '」向市场监管投诉了，花了 ' + _lawMoney(LAW_PARAMS.complainFee) + '，' + LAW_PARAMS.complainDays + ' 天后见结果。');
+  _lawToast('✔ 已投诉，花了 ' + _lawMoney(LAW_PARAMS.complainFee) + '，' + LAW_PARAMS.complainDays + ' 天后见结果。');
+  return { ok: true, case: kase, cost: LAW_PARAMS.complainFee, days: LAW_PARAMS.complainDays, dueDay: kase.dueDay };
+}
+function lawSueInfringement(caseId) {
+  lawTick();
+  const peek = _lawFindIPCase(lawState(false), caseId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (['待诉讼', '待投诉', '已发现'].indexOf(peek.status) < 0) { _lawToast('这起仿冒现在是' + peek.status + '，还到不了诉讼那一步。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const fee = Math.max(LAW_PARAMS.sueFeeMin, _lawRound100(peek.amount * LAW_PARAMS.sueRate));
+  if (!_lawPayFirst(fee, '侵权诉讼：' + peek.title, '起诉「' + peek.title + '」')) return { ok: false, reason: 'cash', cost: fee };
+  const st = lawState(true);
+  const kase = _lawFindIPCase(st, caseId);
+  kase.status = '诉讼中';
+  kase.dueDay = _lawDay() + LAW_PARAMS.sueDays;
+  kase.costs += fee;
+  _lawLog(st, '「' + kase.title + '」起诉了，诉讼费 ' + _lawMoney(fee) + '，索赔 ' + _lawMoney(kase.amount) + '，' + LAW_PARAMS.sueDays + ' 天后判决。');
+  _lawFeed('仿冒「行无疆」招牌的那家被起诉了，索赔 ' + _lawMoney(kase.amount) + '，' + LAW_PARAMS.sueDays + ' 天后判决。');
+  _lawToast('✔ 已起诉，花了 ' + _lawMoney(fee) + '，' + LAW_PARAMS.sueDays + ' 天后判决。');
+  return { ok: true, case: kase, cost: fee, days: LAW_PARAMS.sueDays, dueDay: kase.dueDay };
+}
+/* 日界结算：审查审完、合同到期、协商/仲裁出结果、商标续展与申请办结、
+ * 取证/投诉/诉讼落地。幂等：状态一变就不再重复结算、入账。无状态时
+ * 直接返回，绝不因结算把键建出来。 */
+function lawTick(day) {
+  const out = { reviewed: [], expired: [], claims: [], trademark: null, applications: [], ipCases: [] };
+  if (!_lawHasState()) return out;
+  const st = lawState(true);
+  const today = (day == null) ? _lawDay() : Math.floor(+day);
+  st.contracts.forEach(c => {
+    if (c.status === '审查中' && c.reviewDue != null && c.reviewDue <= today) {
+      c.status = '待签署';
+      c.reviewDue = null;
+      c.history.unshift({ day: today, text: '法务审查通过，等用印签署' });
+      _lawLog(st, '「' + c.label + '」法务审查通过，条款没大问题，等老板点头用印。');
+      _lawFeed('「' + c.label + '」审完了，吴律师说可以签，等用印。');
+      out.reviewed.push(c);
+    }
+    if (c.status === '履约中' && c.endDay < today) {
+      c.status = '已到期';
+      c.history.unshift({ day: today, text: '合同到期' });
+      _lawLog(st, '「' + c.label + '」到期了（' + _lawDate(c.endDay) + '），不续签的话和' + c.counterparty + '的合作就到此为止。');
+      _lawFeed('「' + c.label + '」到期了，要续签得抓紧，对方是' + c.counterparty + '。');
+      out.expired.push(c);
+    }
+  });
+  st.claims.forEach(claim => {
+    if (claim.status === '协商中' && claim.dueDay != null && claim.dueDay <= today) {
+      if (claim.evidence >= LAW_PARAMS.negotiateEvidenceLine) {
+        claim.recovered = Math.round(claim.amount * LAW_PARAMS.negotiateSettleRate);
+        claim.outcome = '协商赔付';
+        claim.status = '已结案';
+        if (claim.recovered > 0) _lawEarn(claim.recovered, '违约索赔协商赔付：' + claim.title);
+        const c = _lawFindContract(st, claim.contractId);
+        if (c) c.risk = Math.max(0, c.risk - 25);
+        _lawLog(st, '和' + claim.counterparty + '谈成了：「' + claim.title + '」赔 ' + _lawMoney(claim.recovered) + ' 和解，钱已入账。');
+        _lawFeed(claim.counterparty + '认赔了，' + _lawMoney(claim.recovered) + ' 已入账，「' + claim.title + '」和解结案。');
+      } else {
+        claim.status = '协商未果';
+        _lawLog(st, '和' + claim.counterparty + '没谈拢，对方只肯赔个零头。「' + claim.title + '」要么仲裁，要么认栽。');
+        _lawFeed('和' + claim.counterparty + '协商未果，吴律师建议走仲裁。');
+      }
+      claim.dueDay = null;
+      out.claims.push(claim);
+    }
+    if (claim.status === '仲裁中' && claim.dueDay != null && claim.dueDay <= today) {
+      if (claim.evidence >= 65) { claim.outcome = '仲裁胜诉'; claim.recovered = Math.round(claim.amount * LAW_PARAMS.arbitrationWinRate); }
+      else if (claim.evidence >= 50) { claim.outcome = '仲裁部分胜诉'; claim.recovered = Math.round(claim.amount * LAW_PARAMS.arbitrationPartRate); }
+      else { claim.outcome = '仲裁败诉'; claim.recovered = 0; }
+      claim.status = '已结案';
+      claim.dueDay = null;
+      if (claim.recovered > 0) _lawEarn(claim.recovered, '违约索赔仲裁赔付：' + claim.title);
+      const c = _lawFindContract(st, claim.contractId);
+      if (c && claim.recovered > 0) c.risk = Math.max(0, c.risk - 25);
+      _lawLog(st, '「' + claim.title + '」仲裁裁决：' + claim.outcome + (claim.recovered ? '，' + claim.counterparty + '赔 ' + _lawMoney(claim.recovered) + ' 已入账' : '，索赔的钱一分没拿到，前后花的 ' + _lawMoney(claim.costs) + ' 打了水漂') + '。');
+      _lawFeed('「' + claim.title + '」仲裁' + (claim.recovered ? '赢了，赔付 ' + _lawMoney(claim.recovered) + ' 已入账' : '输了，索赔没成') + '。');
+      out.claims.push(claim);
+    }
+  });
+  const tm = st.ip.trademark;
+  if (tm.status === '续展中' && tm.renewDue != null && tm.renewDue <= today) {
+    tm.status = '已注册';
+    tm.renewDue = null;
+    tm.renewals += 1;
+    tm.expiryDay = Math.max(tm.expiryDay, today) + LAW_PARAMS.trademarkTermDays;
+    _lawLog(st, '「行无疆」商标续展办结，又续了十年，到 ' + _lawDate(tm.expiryDay) + '。');
+    _lawFeed('「行无疆」商标续展办结，招牌再稳十年。');
+    out.trademark = tm;
+  } else if (tm.status === '已注册' && tm.expiryDay < today) {
+    tm.status = '已过期';
+    _lawLog(st, '「行无疆」商标过期了还没续，招牌眼下没人护着，得赶紧补续展。');
+    _lawFeed('「行无疆」商标过期了，吴律师催着赶紧补续展。');
+    out.trademark = tm;
+  }
+  st.ip.applications.forEach(app => {
+    if (app.status !== '申请中' || app.dueDay == null || app.dueDay > today) return;
+    app.status = app.kind === 'patent' ? '已授权' : '已注册';
+    app.expiryDay = today + LAW_PARAMS.trademarkTermDays;
+    app.dueDay = null;
+    _lawLog(st, (app.kind === 'patent' ? '专利' : '商标') + '「' + app.name + '」' + app.status + '了，有效期到 ' + _lawDate(app.expiryDay) + '。');
+    _lawFeed('「' + app.name + '」' + (app.kind === 'patent' ? '专利授权' : '商标注册') + '下来了。');
+    out.applications.push(app);
+  });
+  st.ip.cases.forEach(kase => {
+    if (kase.status === '取证中' && kase.dueDay != null && kase.dueDay <= today) {
+      kase.status = '待投诉';
+      kase.dueDay = null;
+      kase.evidence = Math.min(100, kase.evidence + LAW_PARAMS.evidenceGain);
+      _lawLog(st, '「' + kase.title + '」证据齐了：招牌照片、公证购买小票都在，证据够硬，可以投诉也可以起诉。');
+      out.ipCases.push(kase);
+    }
+    if (kase.status === '投诉中' && kase.dueDay != null && kase.dueDay <= today) {
+      kase.dueDay = null;
+      if (kase.evidence >= LAW_PARAMS.complainEvidenceLine) {
+        kase.recovered = Math.round(kase.amount * LAW_PARAMS.complainPayRate);
+        kase.outcome = '投诉成立，招牌下架';
+        kase.status = '已结案';
+        if (kase.recovered > 0) _lawEarn(kase.recovered, '仿冒招牌投诉赔付：' + kase.title);
+        _lawLog(st, '投诉成立：「' + kase.title + '」的仿冒招牌被摘了，对方赔了 ' + _lawMoney(kase.recovered) + '，钱已入账。');
+        _lawFeed('仿冒招牌摘下来了，对方赔了 ' + _lawMoney(kase.recovered) + '。');
+      } else {
+        kase.status = '待诉讼';
+        _lawLog(st, '投诉没压住「' + kase.title + '」，对方还在挂着仿冒招牌。吴律师说证据再补补，或者直接起诉。');
+        _lawFeed('投诉没压住仿冒招牌，吴律师建议起诉。');
+      }
+      out.ipCases.push(kase);
+    }
+    if (kase.status === '诉讼中' && kase.dueDay != null && kase.dueDay <= today) {
+      kase.dueDay = null;
+      if (kase.evidence >= 60) {
+        kase.recovered = Math.round(kase.amount * LAW_PARAMS.sueWinRate);
+        kase.outcome = '诉讼胜诉，招牌下架';
+        if (kase.recovered > 0) _lawEarn(kase.recovered, '仿冒招牌诉讼赔付：' + kase.title);
+        _lawLog(st, '「' + kase.title + '」官司赢了：仿冒招牌摘掉，对方赔 ' + _lawMoney(kase.recovered) + ' 已入账。');
+        _lawFeed('仿冒招牌官司赢了，赔付 ' + _lawMoney(kase.recovered) + ' 已入账，招牌也摘了。');
+      } else {
+        kase.recovered = 0;
+        kase.outcome = '诉讼败诉';
+        _lawLog(st, '「' + kase.title + '」官司输了，证据不够硬，前后花的 ' + _lawMoney(kase.costs) + ' 打了水漂，招牌还挂着。');
+        _lawFeed('仿冒招牌官司输了，证据不够硬，吴律师说下次先取证再动手。');
+      }
+      kase.status = '已结案';
+      out.ipCases.push(kase);
+    }
+  });
+  return out;
+}
+if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.law = {
+  state: lawState, contracts: lawContracts, claims: lawClaims, ip: lawIPView, overview: lawOverview,
+  createContract: lawCreateContract, startReview: lawStartReview, signContract: lawSignContract,
+  renewContract: lawRenewContract, amendContract: lawAmendContract, terminateContract: lawTerminateContract,
+  payInstallment: lawPayInstallment, deferPayment: lawDeferPayment, checkBreach: lawCheckBreach,
+  sendClaimLetter: lawSendClaimLetter, negotiateClaim: lawNegotiateClaim, startArbitration: lawStartArbitration,
+  renewTrademark: lawRenewTrademark, applyIP: lawApplyIP, collectEvidence: lawCollectEvidence,
+  complainInfringement: lawComplainInfringement, sueInfringement: lawSueInfringement,
+  tick: lawTick, restore: lawRestore,
+};
+
+/* ---------- 界面：renderLawContracts(el, B, dept) ----------
+ * el 为容器元素（集成组在法务合规中心页签内调用），B/dept 仅作上下文
+ * 兼容可不传。文案只写法务的事：合同、对方、到期、索赔、招牌。 */
+function renderLawContracts(el, B, dept) {
+  if (!el) return;
+  lawTick();
+  const ov = lawOverview();
+  const contracts = lawContracts();
+  const claims = lawClaims();
+  const ip = lawIPView();
+  const today = _lawDay();
+  const btn = (act, id, text, arg, red) => '<button class="actBtn' + (red ? ' red' : '') + '" data-law-act="' + act + '" data-law-id="' + _lawEsc(id) + '"' + (arg ? ' data-law-arg="' + _lawEsc(arg) + '"' : '') + '>' + text + '</button>';
+  let html = '<h4>合同与法务</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">吴律师盯着全公司的合同：哪份快到期、哪家对方不老实、招牌有没有被人仿冒，都摆在这儿。眼下履约中的合同 ' + ov.activeCount + ' 份、合计 ' + _lawMoney(ov.activeAmount) + '；90 天内到期的有 ' + ov.expiring90.length + ' 份' +
+    (ov.openClaimCount ? '；还有 ' + ov.openClaimCount + ' 笔索赔在走，涉案 ' + _lawMoney(ov.openClaimAmount) : '') +
+    (ov.inSuitAmount ? '，其中在仲裁诉讼里的 ' + _lawMoney(ov.inSuitAmount) : '') +
+    (ov.recoveredTotal ? '。到今天为止索赔和维权一共拿回 ' + _lawMoney(ov.recoveredTotal) + '，都进了账。' : '。') + '</div>';
+  html += '<div class="kpiRow">' + [
+    ['履约中合同', ov.activeCount + ' 份'],
+    ['合同总金额', _lawMoney(ov.activeAmount)],
+    ['30 天内到期', ov.expiring30.length + ' 份'],
+    ['60 天内到期', ov.expiring60.length + ' 份'],
+    ['90 天内到期', ov.expiring90.length + ' 份'],
+    ['在诉金额', _lawMoney(ov.inSuitAmount)],
+  ].map(k => '<div class="kpiS glass"><div class="l">' + k[0] + '</div><div class="v" style="font-size:17px">' + k[1] + '</div></div>').join('') + '</div>';
+  if (ov.expiring90.length) {
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>快到期的合同</h4>' +
+      ov.expiring90.map(c => '<div class="kvR"><span><b>' + _lawEsc(c.label) + '</b>（' + _lawEsc(c.counterparty) + '）</span><span style="color:' + (c.daysLeft <= 30 ? '#FF9D9D' : '#F5C86B') + ';font-weight:800">' + _lawDate(c.endDay) + ' 到期 · 还剩 ' + c.daysLeft + ' 天</span></div>').join('') +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">续签要花钱也要谈，拖到过期再谈，对方开价就硬了。</div></div>';
+  }
+  /* 新建合同 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>新签一份合同</h4><div class="formGrid">' +
+    '<div><label>合同类型</label><select id="lawNewType">' + Object.keys(LAW_TYPES).map(k => '<option value="' + k + '">' + LAW_TYPES[k].label + '</option>').join('') + '</select></div>' +
+    '<div><label>金额档位</label><select id="lawNewTier"><option value="0">小额</option><option value="1" selected>中额</option><option value="2">大额</option></select></div>' +
+    '<div><label>&nbsp;</label><button class="actBtn" data-law-act="create">起草合同</button></div></div>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">起草不花钱，送法务审查要花审查费、等几天，审完才能用印签署。金额越大，审查费越高、对方出幺蛾子的可能也越大。</div></div>';
+  /* 合同台账 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>合同台账</h4><table class="pl"><tr><th>合同</th><th>对方</th><th class="r">金额</th><th class="r">起止</th><th>状态</th><th></th></tr>' +
+    contracts.map(c => {
+      let actions = '';
+      if (c.status === '草稿') actions = btn('review', c.id, '送法务审查 · ' + _lawMoney(c.reviewFee) + ' / ' + c.reviewDays + ' 天') + ' ' + btn('terminate', c.id, '撤回作废');
+      else if (c.status === '审查中') actions = '<span style="color:#F5C86B;font-size:12px;font-weight:800">审查中 · 还剩 ' + Math.max(0, (c.reviewDue || today) - today) + ' 天</span>';
+      else if (c.status === '待签署') actions = btn('sign', c.id, '用印签署') + ' ' + btn('terminate', c.id, '撤回作废');
+      else if (c.status === '履约中' || c.status === '已到期') {
+        actions = btn('renew', c.id, '续签一年 · ' + _lawMoney(c.renewFee)) + ' ' +
+          (c.status === '履约中' ? btn('amend-up', c.id, '金额加一成') + ' ' + btn('amend-down', c.id, '金额减一成') + ' ' + btn('amend-extend', c.id, '期限加半年') + ' ' +
+            btn('pay', c.id, '付当期款 ' + _lawMoney(c.installment + c.lateFee)) + ' ' + btn('defer', c.id, '延期付款') + ' ' +
+            btn('check', c.id, '核查对方履约 · ' + _lawMoney(LAW_PARAMS.checkFee)) + ' ' : '') +
+          btn('terminate', c.id, '提前终止 · 违约金 ' + _lawMoney(c.terminatePenalty), null, true);
+      }
+      const payNote = c.status === '履约中' && c.nextPayDay != null
+        ? '<div style="font-size:11px;font-weight:700;color:' + (c.overdueDays ? '#FF9D9D' : 'var(--mut)') + '">' + (c.overdueDays ? '当期款已逾期 ' + c.overdueDays + ' 天，滞纳金 ' + _lawMoney(c.lateFee) : '下一期付款 ' + _lawDate(c.nextPayDay) + ' · ' + _lawMoney(c.installment)) + '</div>' : '';
+      return '<tr><td><b>' + _lawEsc(c.label) + '</b><div style="font-size:11px;color:var(--mut);font-weight:700">' + c.typeLabel + (c.renewals ? ' · 已续签 ' + c.renewals + ' 次' : '') + (c.changes ? ' · 变更 ' + c.changes + ' 次' : '') + (c.apprId ? ' · 审批单已关联' : '') + '</div>' + payNote + '</td>' +
+        '<td>' + _lawEsc(c.counterparty) + '</td><td class="r">' + _lawMoney(c.amount) + '</td>' +
+        '<td class="r">' + _lawDate(c.startDay) + '<br>到 ' + _lawDate(c.endDay) + (c.status === '履约中' ? '<br><span style="color:' + (c.daysLeft <= 30 ? '#FF9D9D' : 'var(--mut)') + '">还剩 ' + c.daysLeft + ' 天</span>' : '') + '</td>' +
+        '<td><span class="pill' + (c.status === '履约中' ? '' : c.status === '已终止' ? ' warn' : ' mid') + '">' + c.status + '</span></td>' +
+        '<td class="r">' + actions + '</td></tr>';
+    }).join('') + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">变更补充协议一档 ' + '花变更费' + '；提前终止要付违约金，剩余期限越长付得越多。付款拖了要付滞纳金，拖得越久对方越不信任我们。</div></div>';
+  /* 索赔 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>违约索赔</h4>';
+  if (!claims.length) html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有索赔在走。哪家对方不老实，在台账里点「核查对方履约」，查出实锤就能发函索赔。</div>';
+  html += claims.map(claim => {
+    let action = '';
+    if (claim.status === '已发现') action = btn('letter', claim.id, '发律师函 · ' + _lawMoney(LAW_PARAMS.letterFee), null, true);
+    else if (claim.status === '已发函') action = btn('negotiate', claim.id, '坐下来协商') + ' ' + btn('arbitrate', claim.id, '直接仲裁', null, true);
+    else if (claim.status === '协商中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">协商中 · 还剩 ' + Math.max(0, (claim.dueDay || today) - today) + ' 天</span>';
+    else if (claim.status === '协商未果') action = btn('arbitrate', claim.id, '申请仲裁', null, true);
+    else if (claim.status === '仲裁中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">仲裁中 · 还剩 ' + Math.max(0, (claim.dueDay || today) - today) + ' 天裁决</span>';
+    const detail = claim.status === '已结案'
+      ? _lawEsc(claim.outcome || '已结案') + (claim.recovered ? '，拿回 ' + _lawMoney(claim.recovered) + ' 已入账' : '，索赔的钱没拿到') + '；前后花了 ' + _lawMoney(claim.costs) + '。'
+      : _lawEsc(claim.breachWhat || '对方违约') + '。索赔 ' + _lawMoney(claim.amount) + '，证据' + (claim.evidence >= 75 ? '很硬，协商多半能谈成' : claim.evidence >= 65 ? '扎实，仲裁有把握' : '一般，硬打有风险') + '；已花 ' + _lawMoney(claim.costs) + '。';
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(claim.title) + ' · ' + _lawEsc(claim.counterparty) + '</span><span class="pill mid">' + claim.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
+  }).join('') + '</div>';
+  /* 知识产权 */
+  const tm = ip.trademark;
+  html += '<div class="miniCard glass"><h4>招牌与知识产权</h4>' +
+    '<div class="kvR"><span><b>「' + _lawEsc(tm.name) + '」商标</b><span style="color:var(--mut);font-size:11.5px"> — ' + _lawDate(tm.expiryDay) + ' 到期' + (tm.daysLeft >= 0 ? '，还剩 ' + tm.daysLeft + ' 天' : '，已经过期') + (tm.renewals ? '，已续展 ' + tm.renewals + ' 次' : '') + '</span></span>' +
+    (tm.status === '续展中'
+      ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">续展中 · 还剩 ' + Math.max(0, (tm.renewDue || today) - today) + ' 天办结</span>'
+      : '<span class="pill' + (tm.daysLeft <= 90 ? ' warn' : '') + '">' + tm.status + '</span>' + btn('tm-renew', '', '续展商标 · ' + _lawMoney(LAW_PARAMS.trademarkRenewFee))) + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+    btn('apply-tm', '', '申请新商标 · ' + _lawMoney(LAW_PARAMS.applyFees.trademark)) +
+    btn('apply-patent', '', '申请专利 · ' + _lawMoney(LAW_PARAMS.applyFees.patent)) + '</div>' +
+    (ip.applications.length ? ip.applications.map(a => '<div class="kvR"><span>' + (a.kind === 'patent' ? '专利' : '商标') + '「' + _lawEsc(a.name) + '」</span><span style="color:var(--mut);font-size:12px;font-weight:700">' + a.status + (a.status === '申请中' && a.dueDay != null ? ' · 还剩 ' + Math.max(0, a.dueDay - today) + ' 天出结果' : a.expiryDay ? ' · 有效期到 ' + _lawDate(a.expiryDay) : '') + '</span></div>').join('') : '') +
+    ip.cases.map(kase => {
+      let action = '';
+      if (kase.status === '已发现') action = btn('ip-evidence', kase.id, '先取证 · ' + _lawMoney(LAW_PARAMS.evidenceFee)) + ' ' + btn('ip-complain', kase.id, '直接投诉') + ' ' + btn('ip-sue', kase.id, '直接起诉', null, true);
+      else if (kase.status === '取证中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">取证中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天</span>';
+      else if (kase.status === '待投诉') action = btn('ip-complain', kase.id, '投诉摘招牌 · ' + _lawMoney(LAW_PARAMS.complainFee)) + ' ' + btn('ip-sue', kase.id, '起诉索赔', null, true);
+      else if (kase.status === '投诉中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">投诉处理中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天</span>';
+      else if (kase.status === '待诉讼') action = btn('ip-sue', kase.id, '起诉索赔', null, true);
+      else if (kase.status === '诉讼中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">诉讼中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天判决</span>';
+      const detail = kase.status === '已结案'
+        ? _lawEsc(kase.outcome || '已结案') + (kase.recovered ? '，拿回 ' + _lawMoney(kase.recovered) + ' 已入账' : '') + '；前后花了 ' + _lawMoney(kase.costs) + '。'
+        : _lawEsc(kase.shop) + '，招牌和我们家像得客人直犯迷糊。索赔 ' + _lawMoney(kase.amount) + '，证据' + (kase.evidence >= 75 ? '够硬' : '还差点，先取证更稳') + '。';
+      return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(kase.title) + '</span><span class="pill mid">' + kase.status + '</span><span style="margin-left:auto">' + action + '</span></div><div class="rc">' + detail + '</div></div>';
+    }).join('') +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:8px">商标到期不续，招牌就没人护着，仿冒的会越来越多。维权先取证再动手，证据够硬投诉就能摘招牌，证据薄硬打官司容易输。</div></div>';
+  el.innerHTML = html;
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  el.querySelectorAll('[data-law-act]').forEach(b => b.addEventListener('click', () => {
+    const act = b.dataset.lawAct, id = b.dataset.lawId;
+    if (act === 'create') {
+      const typeEl = el.querySelector ? el.querySelector('#lawNewType') : null;
+      const tierEl = el.querySelector ? el.querySelector('#lawNewTier') : null;
+      lawCreateContract(typeEl ? typeEl.value : 'supplier', tierEl ? +tierEl.value : 1);
+    }
+    else if (act === 'review') lawStartReview(id);
+    else if (act === 'sign') lawSignContract(id);
+    else if (act === 'renew') lawRenewContract(id);
+    else if (act === 'amend-up') lawAmendContract(id, 'amount-up');
+    else if (act === 'amend-down') lawAmendContract(id, 'amount-down');
+    else if (act === 'amend-extend') lawAmendContract(id, 'extend');
+    else if (act === 'pay') lawPayInstallment(id);
+    else if (act === 'defer') { if (ask('延期付款要付滞纳金，对方还会记一笔。确定延期？')) lawDeferPayment(id); else return; }
+    else if (act === 'check') lawCheckBreach(id);
+    else if (act === 'terminate') { if (ask('提前终止要付违约金，合同就此结束。确定终止？')) lawTerminateContract(id); else return; }
+    else if (act === 'letter') lawSendClaimLetter(id);
+    else if (act === 'negotiate') lawNegotiateClaim(id);
+    else if (act === 'arbitrate') lawStartArbitration(id);
+    else if (act === 'tm-renew') lawRenewTrademark();
+    else if (act === 'apply-tm') lawApplyIP('trademark');
+    else if (act === 'apply-patent') lawApplyIP('patent');
+    else if (act === 'ip-evidence') lawCollectEvidence(id);
+    else if (act === 'ip-complain') lawComplainInfringement(id);
+    else if (act === 'ip-sue') lawSueInfringement(id);
+    renderLawContracts(el, B, dept);
+  }));
+}

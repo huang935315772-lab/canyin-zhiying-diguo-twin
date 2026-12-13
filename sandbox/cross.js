@@ -775,3 +775,777 @@ function renderInternalControl(el, B, dept) {
     renderInternalControl(el, B, dept);
   }));
 }
+
+/* ================= 食品安全体系认证（v2.34 质量安全深水区） =================
+ * 周敏带质量安全中心把食品安全这件事做成真账：HACCP 与 ISO 22000 两条
+ * 认证线逐阶段花钱耗时推进，获证后团餐与加盟客户更愿意下单（每 30 天
+ * 一笔信任订单真入账）、监管抽检来得没那么勤；飞检与巡检按门店当下
+ * 卫生状况判分，查出重大问题直接停业整顿（与独立否决权同一口径，
+ * 改 store.status 并下整改任务），整改复查过了才恢复营业；召回演练
+ * 练得越好，真出批次问题时召回完成得越快、口碑掉得越少，真实召回的
+ * 下架、退款、赔偿当场真扣。
+ * 状态挂 GAME.state.cross.qa，随全量克隆进存档；只在老板动手时才建
+ * 这个键，渲染/查看只读不建，免得读档前先建空键把存档里的状态挡掉
+ * （同内控的路子；恢复时集成组须以存档为准强制覆盖 cross.qa，旧档无
+ * 此键则删掉 live 残留，入口 qaRestore）。
+ * 到期结算走 qaTick(day)（集成组挂日界）+ 打开页面时懒结算，两条路都
+ * 按 dueDay 与状态判，重复调用不重复入账。飞检结果由门店评分与天数
+ * 哈希确定性判定，不掷骰子：同一家店同一天查几次结果都一样。 */
+var QA_PARAMS = {
+  certValidDays: 365,        /* 证书有效期：获证后一年 */
+  survIntervalDays: 180,     /* 监督审核（年审）间隔：每半年审一次 */
+  survWarnDays: 30,          /* 监督审核到期前多少天开始提醒 */
+  survWindowDays: 60,        /* 距监督审核还有多少天时可以提前约审 */
+  benefitPeriodDays: 30,     /* 获证好处落账周期：每 30 天一笔信任订单 */
+  flyBaseIntervalDays: 30,   /* 没获证时监管飞检大约每 30 天来一次 */
+  auditPassScore: 60,        /* 外审过线分：到这个分才发证 */
+  flyDrillCost: 3000,        /* 老板主动请第三方来迎检演练的花费 */
+  patrolCostPerStore: 1200,  /* 巡检一家店的花费（巡检员差旅与抽样） */
+  patrolBatch: 3,            /* 一次巡检计划最多跑几家店 */
+  patrolCoverDays: 30,       /* 巡检覆盖率按最近 30 天算 */
+  recheckCost: 1000,         /* 整改后请人复查的花费 */
+  recallDeadlineDays: 3,     /* 真实召回要在几天内把货收回来 */
+  recallPassRate: 85,        /* 召回完成率到这个数才算按时收尾 */
+  fixByLevel: {              /* 问题单整改：花多少钱、改几天 */
+    '一般': { cost: 2000, days: 2 },
+    '较重': { cost: 6000, days: 4 },
+    '重大': { cost: 15000, days: 5 },
+  },
+};
+var QA_STAGES = ['体系文件建立', '人员培训', '内审', '整改', '外审'];
+var QA_CERTS = [
+  { id: 'haccp', name: 'HACCP', full: 'HACCP 危害分析与关键控制点',
+    stageCost: [12000, 9000, 8000, 10000, 15000], stageDays: [7, 5, 4, 6, 3],
+    survCost: 8000, survDays: 3,
+    trustIncome: 18000,      /* 获证后每 30 天多接的团餐/加盟信任订单 */
+    flyIntervalAdd: 15 },    /* 获证后飞检间隔拉长多少天 */
+  { id: 'iso', name: 'ISO 22000', full: 'ISO 22000 食品安全管理体系',
+    stageCost: [17000, 13000, 11000, 14000, 21000], stageDays: [9, 6, 5, 7, 4],
+    survCost: 11000, survDays: 4,
+    trustIncome: 26000,
+    flyIntervalAdd: 30 },
+];
+var QA_CATEGORIES = [
+  { id: 'shrimp', name: '冻品虾仁', units: 420, price: 38, drillCost: 4000, drillDays: 2 },
+  { id: 'beef', name: '预制牛腩', units: 300, price: 56, drillCost: 5000, drillDays: 2 },
+  { id: 'cold', name: '凉拌菜', units: 650, price: 16, drillCost: 3500, drillDays: 1 },
+  { id: 'bakery', name: '烘焙面团', units: 500, price: 22, drillCost: 3800, drillDays: 2 },
+];
+function _qaDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _qaMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+function _qaEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _qaStores() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list) && GAME.state.stores.list.length) return GAME.state.stores.list; } catch (e) {}
+  try { return (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX : []; } catch (e) { return []; }
+}
+function _qaStore(id) { return _qaStores().find(s => s && String(s.id) === String(id)) || null; }
+function _qaCash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
+function _qaSpend(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _qaEarn(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _qaFeed(text) { if (typeof feedAdd === 'function') { try { feedAdd('质量安全中心', '周敏', text, '品控'); } catch (e) {} } }
+function _qaToast(text) { if (typeof toastMsg === 'function') toastMsg(text); }
+function _qaTask(name, due, extra) {
+  try {
+    if (typeof seedCross === 'function') seedCross();
+    if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) XTASK.unshift(Object.assign({ name: name, dept: '质量安全中心', owner: '周敏', due: due, pr: 0 }, extra || {}));
+  } catch (e) {}
+}
+function _qaHash(str) {
+  let h = 2166136261;
+  const s = String(str);
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0);
+}
+function _qaCertDef(id) { return QA_CERTS.find(c => c.id === id) || null; }
+function _qaCat(id) { return QA_CATEGORIES.find(c => c.id === id) || null; }
+function _qaDefaultCert() {
+  return { status: '未启动', stageIdx: 0, busyStage: null, dueDay: null, paid: 0, attempts: 0,
+    certDay: null, expireDay: null, nextSurvDay: null, survBusyUntil: null, survWarnedFor: null, lastBenefitDay: null };
+}
+function _qaDefaultState() {
+  const certs = {};
+  QA_CERTS.forEach(c => { certs[c.id] = _qaDefaultCert(); });
+  return { v: 1, seq: 0, certs: certs, issues: [], inspections: [], recalls: [],
+    lastFlyDay: _qaDay(), repScore: 100, benefitEarned: 0 };
+}
+/* 旧档 / 坏档自愈：缺字段补缺省，坏记录丢掉，数字钳回合理范围。 */
+function qaNorm(st) {
+  const dflt = _qaDefaultState();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return dflt;
+  st.v = 1;
+  st.seq = Math.max(0, Math.floor(+st.seq) || 0);
+  if (!st.certs || typeof st.certs !== 'object' || Array.isArray(st.certs)) st.certs = {};
+  QA_CERTS.forEach(def => {
+    let c = st.certs[def.id];
+    if (!c || typeof c !== 'object' || Array.isArray(c)) { st.certs[def.id] = _qaDefaultCert(); return; }
+    if (['未启动', '推进中', '已获证', '已过期'].indexOf(c.status) < 0) c.status = '未启动';
+    c.stageIdx = Math.max(0, Math.min(QA_STAGES.length, Math.floor(+c.stageIdx) || 0));
+    c.busyStage = (c.busyStage != null && Math.floor(+c.busyStage) >= 0 && Math.floor(+c.busyStage) < QA_STAGES.length) ? Math.floor(+c.busyStage) : null;
+    c.dueDay = (c.dueDay == null || !isFinite(+c.dueDay)) ? null : Math.max(0, Math.floor(+c.dueDay));
+    if (c.busyStage == null) c.dueDay = null;
+    c.paid = Math.max(0, Math.round(+c.paid) || 0);
+    c.attempts = Math.max(0, Math.floor(+c.attempts) || 0);
+    ['certDay', 'expireDay', 'nextSurvDay', 'survBusyUntil', 'survWarnedFor', 'lastBenefitDay'].forEach(k => {
+      c[k] = (c[k] == null || !isFinite(+c[k])) ? null : Math.max(0, Math.floor(+c[k]));
+    });
+    if (c.status === '已获证') {
+      c.stageIdx = QA_STAGES.length; c.busyStage = null; c.dueDay = null;
+      if (c.certDay == null) c.certDay = _qaDay();
+      if (c.expireDay == null) c.expireDay = c.certDay + QA_PARAMS.certValidDays;
+      if (c.nextSurvDay == null) c.nextSurvDay = c.certDay + QA_PARAMS.survIntervalDays;
+      if (c.lastBenefitDay == null) c.lastBenefitDay = c.certDay;
+    } else if (c.status === '推进中' && c.busyStage == null) {
+      c.status = c.stageIdx > 0 ? '推进中' : '未启动';
+    }
+  });
+  Object.keys(st.certs).forEach(k => { if (!_qaCertDef(k)) delete st.certs[k]; });
+  st.issues = (Array.isArray(st.issues) ? st.issues : []).filter(x => x && typeof x === 'object' && x.id &&
+    ['一般', '较重', '重大'].indexOf(x.level) >= 0 && ['待整改', '整改中', '待复查', '已关闭'].indexOf(x.status) >= 0);
+  st.issues.forEach(x => {
+    x.source = String(x.source || '巡检'); x.storeName = String(x.storeName || '门店');
+    x.title = String(x.title || '食品安全问题');
+    x.score = Math.max(0, Math.min(100, Math.round(+x.score) || 0));
+    x.openDay = Math.max(0, Math.floor(+x.openDay) || 0);
+    x.dueDay = Math.max(x.openDay, Math.floor(+x.dueDay) || x.openDay);
+    x.fixDueDay = (x.fixDueDay == null || !isFinite(+x.fixDueDay)) ? null : Math.max(0, Math.floor(+x.fixDueDay));
+    x.closedDay = (x.closedDay == null || !isFinite(+x.closedDay)) ? null : Math.max(0, Math.floor(+x.closedDay));
+    x.findings = (Array.isArray(x.findings) ? x.findings : []).filter(f => typeof f === 'string');
+  });
+  st.inspections = (Array.isArray(st.inspections) ? st.inspections : []).filter(x => x && typeof x === 'object' && x.id &&
+    ['飞检', '迎检演练', '巡检'].indexOf(x.kind) >= 0);
+  st.inspections.forEach(x => {
+    x.day = Math.max(0, Math.floor(+x.day) || 0);
+    x.storeName = String(x.storeName || '门店');
+    x.score = Math.max(0, Math.min(100, Math.round(+x.score) || 0));
+    x.level = ['合格', '一般', '较重', '重大'].indexOf(x.level) >= 0 ? x.level : '合格';
+    x.findings = (Array.isArray(x.findings) ? x.findings : []).filter(f => typeof f === 'string');
+  });
+  st.recalls = (Array.isArray(st.recalls) ? st.recalls : []).filter(x => x && typeof x === 'object' && x.id && _qaCat(x.categoryId) &&
+    ['演练', '真实'].indexOf(x.kind) >= 0 && ['进行中', '已完成'].indexOf(x.status) >= 0);
+  st.recalls.forEach(x => {
+    x.startDay = Math.max(0, Math.floor(+x.startDay) || 0);
+    x.dueDay = Math.max(x.startDay, Math.floor(+x.dueDay) || x.startDay);
+    x.doneDay = (x.doneDay == null || !isFinite(+x.doneDay)) ? null : Math.max(0, Math.floor(+x.doneDay));
+    x.cost = Math.max(0, Math.round(+x.cost) || 0);
+    x.refund = Math.max(0, Math.round(+x.refund) || 0);
+    x.comp = Math.max(0, Math.round(+x.comp) || 0);
+    x.score = (x.score == null) ? null : Math.max(0, Math.min(100, Math.round(+x.score) || 0));
+    x.rate = (x.rate == null) ? null : Math.max(0, Math.min(100, Math.round(+x.rate) || 0));
+    x.onTime = (typeof x.onTime === 'boolean') ? x.onTime : null;
+  });
+  st.lastFlyDay = (st.lastFlyDay == null || !isFinite(+st.lastFlyDay)) ? _qaDay() : Math.max(0, Math.floor(+st.lastFlyDay));
+  st.repScore = Math.max(0, Math.min(100, Math.round(+st.repScore == null || isNaN(+st.repScore) ? 100 : +st.repScore)));
+  st.benefitEarned = Math.max(0, Math.round(+st.benefitEarned) || 0);
+  return st;
+}
+/* create=true 才落键（老板动手时）；只读时返回未落键的缺省视图。 */
+function qaState(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _qaDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  const cur = GAME.state.cross.qa;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) return qaNorm(cur);
+  if (cur !== undefined && cur !== null) { /* 坏值：自愈替换 */
+    const healed = _qaDefaultState();
+    if (create) GAME.state.cross.qa = healed;
+    return healed;
+  }
+  const fresh = _qaDefaultState();
+  if (create) GAME.state.cross.qa = fresh;
+  return fresh;
+}
+function _qaHasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.qa && typeof GAME.state.cross.qa === 'object' && !Array.isArray(GAME.state.cross.qa)); } catch (e) { return false; }
+}
+/* 集成组读档后调用：传存档里的 qa（或 undefined 表示旧档没有）以存档为准；
+ * 不传参则只把现有状态自愈一遍。 */
+function qaRestore(saved) {
+  if (arguments.length === 0) { if (_qaHasState()) qaNorm(GAME.state.cross.qa); return qaState(false); }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _qaDefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) GAME.state.cross.qa = qaNorm(JSON.parse(JSON.stringify(saved)));
+  else delete GAME.state.cross.qa;
+  return qaState(false);
+}
+/* 门店当下卫生分：优先用门店自己的卫生评分，没有就用健康度顶上，
+ * 再按店与天数哈希抖动几分——同一家店同一天查几次结果都一样。 */
+function qaStoreScore(store, day) {
+  if (!store) return 0;
+  const today = (day == null) ? _qaDay() : Math.floor(+day);
+  let base = 80;
+  if (typeof store.hygieneScore === 'number' && isFinite(store.hygieneScore)) base = store.hygieneScore;
+  else if (typeof store.health === 'number' && isFinite(store.health)) base = store.health;
+  const adj = (_qaHash(String(store.id) + '|' + (store.name || '') + '|' + today) % 9) - 4;
+  return Math.max(0, Math.min(100, Math.round(base + adj)));
+}
+function _qaLevelOf(score) { return score < 60 ? '重大' : score < 75 ? '较重' : score < 85 ? '一般' : '合格'; }
+function _qaFindings(store, score, day) {
+  const h = _qaHash('find|' + (store && store.id) + '|' + day);
+  const out = [];
+  if (score < 60) out.push('生熟混放，后厨分区形同虚设');
+  if (score < 70) out.push('食品留样缺了 ' + (1 + (h % 3)) + ' 天，查不到留样记录');
+  if (score < 78) out.push('冷藏温度超标 ' + (1 + ((h >> 3) % 3)) + ' 次，温度记录还有空缺');
+  if (score < 85) out.push('操作台面与地面油污未清，员工健康证有 ' + (1 + ((h >> 5) % 2)) + ' 人临近到期');
+  if (!out.length) out.push('留样、温度记录齐全，后厨分区清楚');
+  return out;
+}
+function _qaOpenIssues(st) { return st.issues.filter(x => x.status !== '已关闭'); }
+function _qaCertCount(st) { return QA_CERTS.filter(d => st.certs[d.id] && st.certs[d.id].status === '已获证').length; }
+function _qaBenefits(st) {
+  let trust = 0, flyAdd = 0;
+  QA_CERTS.forEach(d => {
+    if (st.certs[d.id] && st.certs[d.id].status === '已获证') { trust += d.trustIncome; flyAdd += d.flyIntervalAdd; }
+  });
+  return { certCount: _qaCertCount(st), trustIncome30d: trust,
+    flyIntervalDays: QA_PARAMS.flyBaseIntervalDays + flyAdd, benefitEarned: st.benefitEarned };
+}
+function qaCertBenefits() { qaTick(); return _qaBenefits(qaState(false)); }
+/* 外审能拿多少分：门店卫生越好、没改完的问题越少，分越高。 */
+function qaAuditScore(certId) {
+  const st = qaState(false);
+  const stores = _qaStores();
+  const avg = stores.length ? stores.reduce((n, s) => n + qaStoreScore(s), 0) / stores.length : 80;
+  const open = _qaOpenIssues(st);
+  const major = open.filter(x => x.level === '重大').length;
+  const serious = open.filter(x => x.level === '较重').length;
+  const minor = open.filter(x => x.level === '一般').length;
+  const recentMajorFly = st.inspections.filter(x => (x.kind === '飞检' || x.kind === '迎检演练') &&
+    x.level === '重大' && _qaDay() - x.day <= 30).length;
+  const otherCert = QA_CERTS.some(d => d.id !== certId && st.certs[d.id] && st.certs[d.id].status === '已获证') ? 8 : 0;
+  const score = 58 + (avg - 70) * 0.7 - major * 15 - serious * 6 - minor * 2 - recentMajorFly * 10 + otherCert;
+  return Math.max(5, Math.min(98, Math.round(score)));
+}
+function qaCertView() {
+  qaTick();
+  const st = qaState(false);
+  return QA_CERTS.map(def => {
+    const c = st.certs[def.id];
+    const busy = c.busyStage != null;
+    const nextIdx = busy ? c.busyStage : c.stageIdx;
+    return {
+      id: def.id, name: def.name, full: def.full, status: c.status,
+      stageIdx: c.stageIdx, stageName: c.status === '已获证' ? '已获证' : (QA_STAGES[Math.min(nextIdx, QA_STAGES.length - 1)] || ''),
+      busy: busy, dueDay: c.dueDay, daysLeft: busy && c.dueDay != null ? Math.max(0, c.dueDay - _qaDay()) : 0,
+      nextCost: c.status === '已获证' || busy ? 0 : def.stageCost[Math.min(c.stageIdx, QA_STAGES.length - 1)],
+      nextDays: c.status === '已获证' || busy ? 0 : def.stageDays[Math.min(c.stageIdx, QA_STAGES.length - 1)],
+      paid: c.paid, attempts: c.attempts, certDay: c.certDay, expireDay: c.expireDay,
+      nextSurvDay: c.nextSurvDay,
+      survDaysLeft: c.nextSurvDay != null ? c.nextSurvDay - _qaDay() : null,
+      survBusy: c.survBusyUntil != null, survCost: def.survCost, survDays: def.survDays,
+      trustIncome30d: c.status === '已获证' ? def.trustIncome : 0,
+      auditScore: qaAuditScore(def.id),
+    };
+  });
+}
+/* 推进一阶段：先报价验现金，钱够了才落键扣钱。 */
+function qaAdvanceCert(certId) {
+  qaTick();
+  const def = _qaCertDef(certId);
+  if (!def) return { ok: false, reason: 'none' };
+  const peek = qaState(false).certs[certId];
+  if (peek.status === '已获证') { _qaToast(def.name + ' 已经获证了，下一步是等监督审核，别重复花钱。'); return { ok: false, reason: 'certified' }; }
+  if (peek.busyStage != null) { _qaToast(def.name + ' 的「' + QA_STAGES[peek.busyStage] + '」正在做，还剩 ' + Math.max(0, peek.dueDay - _qaDay()) + ' 天，做完再推下一步。'); return { ok: false, reason: 'busy', dueDay: peek.dueDay }; }
+  const idx = Math.min(peek.stageIdx, QA_STAGES.length - 1);
+  const cost = def.stageCost[idx], days = def.stageDays[idx];
+  const cash = _qaCash();
+  if (cash == null || cash < cost) { _qaToast('现金不够推进 ' + def.name + '「' + QA_STAGES[idx] + '」：可用 ' + _qaMoney(cash || 0) + '，这一阶段要 ' + _qaMoney(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_qaSpend(cost, '食品安全认证：' + def.name + ' ' + QA_STAGES[idx])) { _qaToast('现金不够推进 ' + def.name + '，这一阶段要 ' + _qaMoney(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  const st = qaState(true);
+  const c = st.certs[certId];
+  if (c.status === '已过期') { c.stageIdx = 0; c.certDay = null; c.expireDay = null; c.nextSurvDay = null; c.lastBenefitDay = null; }
+  c.status = '推进中';
+  c.busyStage = Math.min(c.stageIdx, QA_STAGES.length - 1);
+  c.dueDay = _qaDay() + days;
+  c.paid += cost;
+  _qaFeed(def.name + ' 认证推进到「' + QA_STAGES[c.busyStage] + '」，花了 ' + _qaMoney(cost) + '，周敏盯着，' + days + ' 天后见结果。');
+  _qaToast('✔ ' + def.name + '「' + QA_STAGES[c.busyStage] + '」已开工，花了 ' + _qaMoney(cost) + '，' + days + ' 天后完成。');
+  return { ok: true, certId: certId, stage: QA_STAGES[c.busyStage], stageIdx: c.busyStage, cost: cost, days: days, dueDay: c.dueDay };
+}
+function qaStartSurveillance(certId) {
+  qaTick();
+  const def = _qaCertDef(certId);
+  if (!def) return { ok: false, reason: 'none' };
+  const peek = qaState(false).certs[certId];
+  if (peek.status !== '已获证') { _qaToast(def.name + ' 还没获证，谈不上监督审核，先把认证推完。'); return { ok: false, reason: 'not-certified' }; }
+  if (peek.survBusyUntil != null) { _qaToast(def.name + ' 的监督审核正在审，还剩 ' + Math.max(0, peek.survBusyUntil - _qaDay()) + ' 天出结果。'); return { ok: false, reason: 'busy', dueDay: peek.survBusyUntil }; }
+  if (peek.nextSurvDay != null && peek.nextSurvDay - _qaDay() > QA_PARAMS.survWindowDays) {
+    _qaToast(def.name + ' 的监督审核还有 ' + (peek.nextSurvDay - _qaDay()) + ' 天才到期，提前 ' + QA_PARAMS.survWindowDays + ' 天内再约审不迟。');
+    return { ok: false, reason: 'early', nextSurvDay: peek.nextSurvDay };
+  }
+  const cash = _qaCash();
+  if (cash == null || cash < def.survCost) { _qaToast('现金不够约 ' + def.name + ' 监督审核：可用 ' + _qaMoney(cash || 0) + '，审一次要 ' + _qaMoney(def.survCost) + '。'); return { ok: false, reason: 'cash', cost: def.survCost }; }
+  if (!_qaSpend(def.survCost, '食品安全认证监督审核：' + def.name)) { _qaToast('现金不够约监督审核，要 ' + _qaMoney(def.survCost) + '。'); return { ok: false, reason: 'cash', cost: def.survCost }; }
+  const st = qaState(true);
+  const c = st.certs[certId];
+  c.survBusyUntil = _qaDay() + def.survDays;
+  c.paid += def.survCost;
+  _qaFeed(def.name + ' 监督审核已约上，花了 ' + _qaMoney(def.survCost) + '，审核员 ' + def.survDays + ' 天后到店看现场。');
+  _qaToast('✔ ' + def.name + ' 监督审核已约上，花了 ' + _qaMoney(def.survCost) + '，' + def.survDays + ' 天后出结果。');
+  return { ok: true, certId: certId, cost: def.survCost, days: def.survDays, dueDay: c.survBusyUntil };
+}
+/* 查一家店并落记录：飞检/迎检演练/巡检共用，问题单也共用一张表。
+ * 重大问题直接停业整顿（独立否决权口径），并下整改任务。 */
+function _qaInspect(st, store, kind, day) {
+  const score = qaStoreScore(store, day);
+  const level = _qaLevelOf(score);
+  const findings = _qaFindings(store, score, day);
+  const rec = { id: 'insp-' + (++st.seq), kind: kind, day: day, storeId: store.id, storeName: store.name || '门店',
+    score: score, level: level, findings: findings };
+  st.inspections.unshift(rec);
+  let issue = null;
+  if (level !== '合格') {
+    issue = { id: 'issue-' + (++st.seq), source: kind, storeId: store.id, storeName: store.name || '门店',
+      level: level, title: (store.name || '门店') + ' ' + findings[0], score: score, findings: findings,
+      status: '待整改', openDay: day, dueDay: day + QA_PARAMS.fixByLevel[level].days + 2, fixDueDay: null, closedDay: null };
+    st.issues.unshift(issue);
+    _qaTask((store.name || '门店') + '食品安全整改（' + level + '）', issue.dueDay, { qaIssueId: issue.id });
+  }
+  if (level === '重大') {
+    store.status = '停业整顿';
+    _qaFeed(kind + '查到' + (store.name || '门店') + '卫生只有 ' + score + ' 分：' + findings.join('；') + '。周敏动用独立否决权，这家店停业整顿，整改复查过了才能开门。');
+  } else if (level === '合格') {
+    _qaFeed(kind + '去了' + (store.name || '门店') + '，卫生 ' + score + ' 分，留样和温度记录都齐全，没查出问题。');
+  } else {
+    _qaFeed(kind + '查到' + (store.name || '门店') + '卫生 ' + score + ' 分（' + level + '问题）：' + findings.join('；') + '。问题单已下，限期整改。');
+  }
+  return { record: rec, issue: issue };
+}
+/* 老板主动请第三方来迎检演练：花钱，查哪家由老板点。 */
+function qaFlyInspect(storeId) {
+  qaTick();
+  const store = _qaStore(storeId) || _qaStores()[0] || null;
+  if (!store) return { ok: false, reason: 'none' };
+  const today = _qaDay();
+  const dup = qaState(false).inspections.some(x => (x.kind === '飞检' || x.kind === '迎检演练') &&
+    String(x.storeId) === String(store.id) && x.day === today);
+  if (dup) { _qaToast((store.name || '这家店') + ' 今天已经查过了，结果摆在下面，明天再查才有新情况。'); return { ok: false, reason: 'dup' }; }
+  const cash = _qaCash();
+  if (cash == null || cash < QA_PARAMS.flyDrillCost) { _qaToast('现金不够请第三方迎检演练：可用 ' + _qaMoney(cash || 0) + '，请一次要 ' + _qaMoney(QA_PARAMS.flyDrillCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.flyDrillCost }; }
+  if (!_qaSpend(QA_PARAMS.flyDrillCost, '食品安全迎检演练：' + (store.name || '门店'))) { _qaToast('现金不够迎检演练，要 ' + _qaMoney(QA_PARAMS.flyDrillCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.flyDrillCost }; }
+  const st = qaState(true);
+  const r = _qaInspect(st, store, '迎检演练', today);
+  _qaToast(r.record.level === '重大'
+    ? '迎检演练查出大问题：' + r.record.storeName + ' 卫生 ' + r.record.score + ' 分，已停业整顿，先整改再复查。'
+    : '✔ 迎检演练查完 ' + r.record.storeName + '，卫生 ' + r.record.score + ' 分' + (r.issue ? '，' + r.record.level + '问题单已下。' : '，没查出问题。'));
+  return { ok: true, cost: QA_PARAMS.flyDrillCost, record: r.record, issue: r.issue };
+}
+/* 巡检计划：不点店就先跑最久没查过的几家，覆盖率与关闭率都按真记录算。 */
+function qaRunPatrol(storeId) {
+  qaTick();
+  const stores = _qaStores().filter(s => s && s.status !== '已关店');
+  if (!stores.length) return { ok: false, reason: 'none' };
+  const today = _qaDay();
+  const peek = qaState(false);
+  let targets;
+  if (storeId != null) {
+    const one = _qaStore(storeId);
+    if (!one) return { ok: false, reason: 'none' };
+    targets = [one];
+  } else {
+    const lastDay = {};
+    peek.inspections.filter(x => x.kind === '巡检').forEach(x => {
+      const k = String(x.storeId);
+      if (lastDay[k] == null || x.day > lastDay[k]) lastDay[k] = x.day;
+    });
+    targets = stores.slice().sort((a, b) => (lastDay[String(a.id)] == null ? -1 : lastDay[String(a.id)]) -
+      (lastDay[String(b.id)] == null ? -1 : lastDay[String(b.id)])).slice(0, QA_PARAMS.patrolBatch);
+  }
+  targets = targets.filter(s => !peek.inspections.some(x => x.kind === '巡检' && String(x.storeId) === String(s.id) && x.day === today));
+  if (!targets.length) { _qaToast('这几家店今天已经巡检过了，明天再跑才有新情况。'); return { ok: false, reason: 'dup' }; }
+  const cost = QA_PARAMS.patrolCostPerStore * targets.length;
+  const cash = _qaCash();
+  if (cash == null || cash < cost) { _qaToast('现金不够跑巡检：可用 ' + _qaMoney(cash || 0) + '，跑 ' + targets.length + ' 家店要 ' + _qaMoney(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_qaSpend(cost, '食品安全门店巡检（' + targets.length + ' 家）')) { _qaToast('现金不够跑巡检，要 ' + _qaMoney(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  const st = qaState(true);
+  const results = targets.map(s => _qaInspect(st, s, '巡检', today));
+  const bad = results.filter(r => r.issue).length;
+  _qaToast('✔ 巡检跑完 ' + targets.length + ' 家店，花了 ' + _qaMoney(cost) + (bad ? '，查出 ' + bad + ' 张问题单。' : '，都没查出问题。'));
+  return { ok: true, cost: cost, records: results.map(r => r.record), issues: results.map(r => r.issue).filter(Boolean) };
+}
+function qaStats() {
+  qaTick();
+  const st = qaState(false);
+  const stores = _qaStores().filter(s => s && s.status !== '已关店');
+  const today = _qaDay();
+  const covered = new Set(st.inspections.filter(x => x.kind === '巡检' && today - x.day < QA_PARAMS.patrolCoverDays)
+    .map(x => String(x.storeId)));
+  const closed = st.issues.filter(x => x.status === '已关闭').length;
+  return {
+    storeCount: stores.length,
+    patrolCoverage: stores.length ? Math.round(covered.size / stores.length * 100) : 0,
+    coveredStores: covered.size,
+    issueTotal: st.issues.length, issueOpen: _qaOpenIssues(st).length, issueClosed: closed,
+    closureRate: st.issues.length ? Math.round(closed / st.issues.length * 100) : 100,
+    flyCount: st.inspections.filter(x => x.kind === '飞检' || x.kind === '迎检演练').length,
+    patrolCount: st.inspections.filter(x => x.kind === '巡检').length,
+    repScore: st.repScore,
+    bestDrillScore: st.recalls.filter(r => r.kind === '演练' && r.score != null)
+      .reduce((m, r) => Math.max(m, r.score), 0),
+  };
+}
+function qaIssues() { qaTick(); return qaState(false).issues.slice(); }
+function qaFixIssue(issueId) {
+  qaTick();
+  const peek = qaState(false).issues.find(x => x.id === issueId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '待整改') { _qaToast('这张问题单现在是' + peek.status + '，不用再立一轮整改。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const quote = QA_PARAMS.fixByLevel[peek.level];
+  const cash = _qaCash();
+  if (cash == null || cash < quote.cost) { _qaToast('现金不够整改' + peek.storeName + '：可用 ' + _qaMoney(cash || 0) + '，' + peek.level + '问题整改要 ' + _qaMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  if (!_qaSpend(quote.cost, '食品安全整改：' + peek.storeName + '（' + peek.level + '）')) { _qaToast('现金不够整改，要 ' + _qaMoney(quote.cost) + '。'); return { ok: false, reason: 'cash', cost: quote.cost }; }
+  const st = qaState(true);
+  const issue = st.issues.find(x => x.id === issueId);
+  issue.status = '整改中';
+  issue.fixDueDay = _qaDay() + quote.days;
+  _qaFeed(peek.storeName + '开始整改（' + peek.level + '问题），花了 ' + _qaMoney(quote.cost) + '，' + quote.days + ' 天后复查。');
+  _qaToast('✔ ' + peek.storeName + ' 已开始整改，花了 ' + _qaMoney(quote.cost) + '，' + quote.days + ' 天后复查。');
+  return { ok: true, issue: issue, cost: quote.cost, days: quote.days, dueDay: issue.fixDueDay };
+}
+function qaRecheckIssue(issueId) {
+  qaTick();
+  const peek = qaState(false).issues.find(x => x.id === issueId);
+  if (!peek) return { ok: false, reason: 'none' };
+  if (peek.status !== '待复查') { _qaToast('这张问题单现在是' + peek.status + '，还没到复查这一步。'); return { ok: false, reason: 'status', status: peek.status }; }
+  const cash = _qaCash();
+  if (cash == null || cash < QA_PARAMS.recheckCost) { _qaToast('现金不够请人复查：可用 ' + _qaMoney(cash || 0) + '，复查一次要 ' + _qaMoney(QA_PARAMS.recheckCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.recheckCost }; }
+  if (!_qaSpend(QA_PARAMS.recheckCost, '食品安全整改复查：' + peek.storeName)) { _qaToast('现金不够复查，要 ' + _qaMoney(QA_PARAMS.recheckCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.recheckCost }; }
+  const st = qaState(true);
+  const issue = st.issues.find(x => x.id === issueId);
+  const store = _qaStore(issue.storeId);
+  /* 整改真改了现场：卫生分按整改力度回升，复查以回升后的分判。 */
+  const lift = issue.level === '重大' ? 28 : issue.level === '较重' ? 20 : 12;
+  const score = Math.min(100, issue.score + lift);
+  if (score >= 70) {
+    issue.status = '已关闭';
+    issue.closedDay = _qaDay();
+    issue.recheckScore = score;
+    let reopened = false;
+    if (store) {
+      if (typeof store.health === 'number') store.health = Math.max(store.health, Math.min(95, score));
+      if (typeof store.hygieneScore === 'number') store.hygieneScore = Math.max(store.hygieneScore, score);
+      const stillMajor = st.issues.some(x => String(x.storeId) === String(store.id) && x.level === '重大' && x.status !== '已关闭');
+      if (store.status === '停业整顿' && !stillMajor) { store.status = '营业中'; reopened = true; }
+    }
+    try {
+      if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+        const t = XTASK.find(x => x.qaIssueId === issue.id);
+        if (t) t.pr = 100;
+      }
+    } catch (e) {}
+    _qaFeed(issue.storeName + '整改复查通过，卫生回到 ' + score + ' 分，问题单关闭' + (reopened ? '，门店恢复营业' : '') + '。');
+    _qaToast('✔ ' + issue.storeName + ' 复查通过（' + score + ' 分），问题单关闭' + (reopened ? '，恢复营业。' : '。'));
+    return { ok: true, passed: true, score: score, reopened: reopened, issue: issue, cost: QA_PARAMS.recheckCost };
+  }
+  issue.status = '待整改';
+  issue.score = score;
+  _qaFeed(issue.storeName + '整改复查没过，卫生只回到 ' + score + ' 分，还得再改一轮' + (store && store.status === '停业整顿' ? '，门店继续停业' : '') + '。');
+  _qaToast(issue.storeName + ' 复查没过（' + score + ' 分），还得再整改一轮。');
+  return { ok: true, passed: false, score: score, reopened: false, issue: issue, cost: QA_PARAMS.recheckCost };
+}
+function qaRecallQuote(categoryId) {
+  const cat = _qaCat(categoryId);
+  if (!cat) return null;
+  const refund = cat.units * cat.price;
+  const comp = Math.round(refund * 0.5);
+  const logistics = 6000 + cat.units * 4;
+  return { categoryId: cat.id, name: cat.name, units: cat.units, price: cat.price,
+    refund: refund, comp: comp, logistics: logistics, total: refund + comp + logistics,
+    drillCost: cat.drillCost, drillDays: cat.drillDays, deadlineDays: QA_PARAMS.recallDeadlineDays };
+}
+function qaStartRecallDrill(categoryId) {
+  qaTick();
+  const cat = _qaCat(categoryId);
+  if (!cat) return { ok: false, reason: 'none' };
+  const busy = qaState(false).recalls.some(r => r.kind === '演练' && r.categoryId === categoryId && r.status === '进行中');
+  if (busy) { _qaToast(cat.name + ' 的召回演练正在练，练完再开下一轮。'); return { ok: false, reason: 'busy' }; }
+  const cash = _qaCash();
+  if (cash == null || cash < cat.drillCost) { _qaToast('现金不够练 ' + cat.name + ' 召回：可用 ' + _qaMoney(cash || 0) + '，演练一次要 ' + _qaMoney(cat.drillCost) + '。'); return { ok: false, reason: 'cash', cost: cat.drillCost }; }
+  if (!_qaSpend(cat.drillCost, '食品召回演练：' + cat.name)) { _qaToast('现金不够召回演练，要 ' + _qaMoney(cat.drillCost) + '。'); return { ok: false, reason: 'cash', cost: cat.drillCost }; }
+  const st = qaState(true);
+  const rec = { id: 'recall-' + (++st.seq), kind: '演练', categoryId: cat.id, categoryName: cat.name,
+    status: '进行中', startDay: _qaDay(), dueDay: _qaDay() + cat.drillDays, doneDay: null,
+    cost: cat.drillCost, refund: 0, comp: 0, score: null, rate: null, onTime: null };
+  st.recalls.unshift(rec);
+  _qaFeed('召回演练开练：假设一批' + cat.name + '出了问题，各店按批次追溯下架，周敏掐着表看多久能收干净。');
+  _qaToast('✔ ' + cat.name + ' 召回演练已开练，花了 ' + _qaMoney(cat.drillCost) + '，' + cat.drillDays + ' 天后出评分。');
+  return { ok: true, recall: rec, cost: cat.drillCost, days: cat.drillDays, dueDay: rec.dueDay };
+}
+/* 真实召回：下架、退款、赔偿当场真扣，口碑当场掉分，收尾快慢看演练底子。 */
+function qaStartRecall(categoryId) {
+  qaTick();
+  const quote = qaRecallQuote(categoryId);
+  if (!quote) return { ok: false, reason: 'none' };
+  const busy = qaState(false).recalls.some(r => r.kind === '真实' && r.categoryId === categoryId && r.status === '进行中');
+  if (busy) { _qaToast(quote.name + ' 正在召回中，先把这一批收干净。'); return { ok: false, reason: 'busy' }; }
+  const cash = _qaCash();
+  if (cash == null || cash < quote.total) { _qaToast('现金不够召回 ' + quote.name + '：可用 ' + _qaMoney(cash || 0) + '，下架退款赔偿一共要 ' + _qaMoney(quote.total) + '。'); return { ok: false, reason: 'cash', cost: quote.total, quote: quote }; }
+  if (!_qaSpend(quote.total, '食品召回：' + quote.name + '（退款 ' + _qaMoney(quote.refund) + ' + 赔偿 ' + _qaMoney(quote.comp) + ' + 物流 ' + _qaMoney(quote.logistics) + '）')) {
+    _qaToast('现金不够召回 ' + quote.name + '，一共要 ' + _qaMoney(quote.total) + '。');
+    return { ok: false, reason: 'cash', cost: quote.total, quote: quote };
+  }
+  const st = qaState(true);
+  const bestDrill = st.recalls.filter(r => r.kind === '演练' && r.score != null).reduce((m, r) => Math.max(m, r.score), 0);
+  const repHit = Math.max(2, 9 - Math.floor(bestDrill / 20) - _qaCertCount(st));
+  st.repScore = Math.max(0, st.repScore - repHit);
+  _qaStores().forEach(s => { if (s && typeof s.rating === 'number') s.rating = Math.max(2.5, +(s.rating - 0.1).toFixed(1)); });
+  const rec = { id: 'recall-' + (++st.seq), kind: '真实', categoryId: quote.categoryId, categoryName: quote.name,
+    status: '进行中', startDay: _qaDay(), dueDay: _qaDay() + QA_PARAMS.recallDeadlineDays, doneDay: null,
+    cost: quote.total, refund: quote.refund, comp: quote.comp, logistics: quote.logistics,
+    units: quote.units, score: null, rate: null, onTime: null, repHit: repHit };
+  st.recalls.unshift(rec);
+  _qaTask(quote.name + '批次召回收尾', rec.dueDay, { qaRecallId: rec.id });
+  _qaFeed('一批' + quote.name + '查出问题，周敏当场拍板召回：' + quote.units + ' 份全部下架，退款 ' + _qaMoney(quote.refund) + '、赔偿 ' + _qaMoney(quote.comp) + ' 已付出去。客人们有点慌，口碑掉了 ' + repHit + ' 分（现 ' + st.repScore + ' 分），' + QA_PARAMS.recallDeadlineDays + ' 天内要把货收干净。');
+  _qaToast('已召回 ' + quote.name + '：下架 ' + quote.units + ' 份，退款赔偿物流共花 ' + _qaMoney(quote.total) + '，口碑掉 ' + repHit + ' 分。' + QA_PARAMS.recallDeadlineDays + ' 天内收尾。');
+  return { ok: true, recall: rec, quote: quote, cost: quote.total, repHit: repHit, dueDay: rec.dueDay };
+}
+function qaRecalls() { qaTick(); return qaState(false).recalls.slice(); }
+/* 日界结算：认证阶段、监督审核、整改、召回、获证好处、到期提醒与
+ * 监管飞检都在这里落。没落过键就不结算（查看不建键）；重复调用幂等。 */
+function qaTick(day) {
+  const out = { certs: [], surveillance: [], issues: [], recalls: [], benefits: [], fly: null, expired: [], warnings: [] };
+  if (!_qaHasState()) return out;
+  const st = qaState(true);
+  const today = (day == null) ? _qaDay() : Math.floor(+day);
+  QA_CERTS.forEach(def => {
+    const c = st.certs[def.id];
+    if (c.busyStage != null && c.dueDay != null && c.dueDay <= today) {
+      const stage = c.busyStage;
+      c.busyStage = null; c.dueDay = null;
+      if (stage < QA_STAGES.length - 1) {
+        c.stageIdx = stage + 1;
+        _qaFeed(def.name + '「' + QA_STAGES[stage] + '」做完了，下一阶段是「' + QA_STAGES[c.stageIdx] + '」，等老板点头开工。');
+        out.certs.push({ certId: def.id, stage: QA_STAGES[stage], result: '完成', nextStage: QA_STAGES[c.stageIdx] });
+      } else {
+        const score = qaAuditScore(def.id);
+        c.attempts += 1;
+        if (score >= QA_PARAMS.auditPassScore) {
+          c.status = '已获证'; c.stageIdx = QA_STAGES.length;
+          c.certDay = today; c.expireDay = today + QA_PARAMS.certValidDays;
+          c.nextSurvDay = today + QA_PARAMS.survIntervalDays; c.survWarnedFor = null;
+          c.lastBenefitDay = today;
+          st.repScore = Math.min(100, st.repScore + 3);
+          _qaFeed(def.name + ' 外审过了（' + score + ' 分），证书到手，有效期到第 ' + c.expireDay + ' 天。团餐和加盟客户听说后更愿意下单，监管抽检也会来得没那么勤。');
+          out.certs.push({ certId: def.id, stage: '外审', result: '获证', score: score, expireDay: c.expireDay });
+        } else {
+          c.stageIdx = 3;
+          _qaFeed(def.name + ' 外审没过（' + score + ' 分，过线要 ' + QA_PARAMS.auditPassScore + ' 分），审核员把问题列了一页纸。先整改，再约外审。');
+          out.certs.push({ certId: def.id, stage: '外审', result: '未通过', score: score, nextStage: '整改' });
+        }
+      }
+    }
+    if (c.survBusyUntil != null && c.survBusyUntil <= today) {
+      c.survBusyUntil = null;
+      const majorOpen = _qaOpenIssues(st).filter(x => x.level === '重大').length;
+      if (majorOpen > 0) {
+        _qaFeed(def.name + ' 监督审核没过：还有 ' + majorOpen + ' 张重大问题单没改完，审核员说改完再约。证书先保留，监督审核还欠着。');
+        out.surveillance.push({ certId: def.id, result: '未通过', majorOpen: majorOpen });
+      } else {
+        c.nextSurvDay = Math.max(c.nextSurvDay || today, today) + QA_PARAMS.survIntervalDays;
+        c.survWarnedFor = null;
+        if (c.expireDay != null && c.expireDay - today < 60) c.expireDay += QA_PARAMS.certValidDays;
+        _qaFeed(def.name + ' 监督审核通过，证书继续有效，下一次监督审核在第 ' + c.nextSurvDay + ' 天。');
+        out.surveillance.push({ certId: def.id, result: '通过', nextSurvDay: c.nextSurvDay, expireDay: c.expireDay });
+      }
+    }
+    if (c.status === '已获证' && c.lastBenefitDay != null && Math.min(today, c.expireDay == null ? today : c.expireDay) - c.lastBenefitDay >= QA_PARAMS.benefitPeriodDays) {
+      const periods = Math.floor((Math.min(today, c.expireDay == null ? today : c.expireDay) - c.lastBenefitDay) / QA_PARAMS.benefitPeriodDays);
+      const amount = def.trustIncome * periods;
+      if (_qaEarn(amount, '团餐与加盟客户信任订单（' + def.name + ' 获证）')) {
+        c.lastBenefitDay += periods * QA_PARAMS.benefitPeriodDays;
+        st.benefitEarned += amount;
+        _qaFeed(def.name + ' 获证的好处落账了：团餐和加盟客户这阵子多下了 ' + _qaMoney(amount) + ' 的单，钱已入账。');
+        out.benefits.push({ certId: def.id, amount: amount, periods: periods });
+      }
+    }
+    if (c.status === '已获证' && c.expireDay != null && today > c.expireDay && c.survBusyUntil == null) {
+      c.status = '已过期'; c.stageIdx = 0;
+      _qaFeed(def.name + ' 证书到期了还没续上，团餐和加盟客户那边的好处先停了，监管抽检也会恢复原来的勤劲。想再拿证，得从头推进。');
+      out.expired.push({ certId: def.id });
+    }
+    if (c.status === '已获证' && c.nextSurvDay != null && c.survBusyUntil == null &&
+        c.nextSurvDay - today <= QA_PARAMS.survWarnDays && c.survWarnedFor !== c.nextSurvDay) {
+      c.survWarnedFor = c.nextSurvDay;
+      _qaFeed('提醒一句：' + def.name + ' 监督审核第 ' + c.nextSurvDay + ' 天到期' + (c.nextSurvDay < today ? '，已经逾期了' : '，还剩 ' + (c.nextSurvDay - today) + ' 天') + '，记得提前约审，拖久了证书要出问题。');
+      out.warnings.push({ certId: def.id, nextSurvDay: c.nextSurvDay });
+    }
+  });
+  st.issues.forEach(issue => {
+    if (issue.status === '整改中' && issue.fixDueDay != null && issue.fixDueDay <= today) {
+      issue.status = '待复查';
+      _qaFeed(issue.storeName + '整改做完了，等复查。复查过了' + (issue.level === '重大' ? '才能恢复营业' : '问题单才算关闭') + '。');
+      out.issues.push(issue);
+    }
+  });
+  st.recalls.forEach(rec => {
+    if (rec.status !== '进行中' || rec.dueDay > today) return;
+    rec.status = '已完成';
+    rec.doneDay = today;
+    if (rec.kind === '演练') {
+      const stats = qaStatsLite(st);
+      const adj = (_qaHash('drill|' + rec.categoryId + '|' + rec.startDay) % 11) - 5;
+      rec.score = Math.max(0, Math.min(100, Math.round(55 + _qaCertCount(st) * 10 +
+        stats.patrolCoverage * 0.15 - stats.majorOpen * 10 + adj)));
+      _qaFeed(rec.categoryName + '召回演练收尾，评分 ' + rec.score + ' 分。' +
+        (rec.score >= 80 ? '各店下架追溯都利索，真出事时心里有底。' : '还有几家店追溯慢半拍，真出事前得再练。'));
+    } else {
+      const bestDrill = st.recalls.filter(r => r.kind === '演练' && r.score != null)
+        .reduce((m, r) => Math.max(m, r.score), 0);
+      const majorOpen = _qaOpenIssues(st).filter(x => x.level === '重大').length;
+      rec.rate = Math.max(40, Math.min(99, Math.round(70 + bestDrill * 0.25 + _qaCertCount(st) * 5 - majorOpen * 8)));
+      rec.onTime = rec.rate >= QA_PARAMS.recallPassRate;
+      if (rec.onTime) st.repScore = Math.min(100, st.repScore + 2);
+      try {
+        if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) {
+          const t = XTASK.find(x => x.qaRecallId === rec.id);
+          if (t) t.pr = 100;
+        }
+      } catch (e) {}
+      _qaFeed(rec.categoryName + '召回收尾：' + rec.rate + '% 的货收回来了，' +
+        (rec.onTime ? '在时限内收干净，客人们看在眼里，口碑回了 2 分（现 ' + st.repScore + ' 分）。'
+          : '没赶上时限，还有货在外面，口碑一时半会儿回不来（现 ' + st.repScore + ' 分）。'));
+    }
+    out.recalls.push(rec);
+  });
+  /* 监管飞检：间隔到了就上门，查哪家由天数定，获证后间隔拉长。 */
+  const interval = _qaBenefits(st).flyIntervalDays;
+  if (today - st.lastFlyDay >= interval) {
+    const stores = _qaStores().filter(s => s && s.status !== '已关店' && s.status !== '停业整顿');
+    if (stores.length) {
+      const store = stores[_qaHash('fly|' + today) % stores.length];
+      st.lastFlyDay = today;
+      const r = _qaInspect(st, store, '飞检', today);
+      out.fly = r.record;
+    } else {
+      st.lastFlyDay = today;
+    }
+  }
+  return out;
+}
+/* qaTick 内部用的轻量统计，避免和 qaStats 互相调用打转。 */
+function qaStatsLite(st) {
+  const stores = _qaStores().filter(s => s && s.status !== '已关店');
+  const today = _qaDay();
+  const covered = new Set(st.inspections.filter(x => x.kind === '巡检' && today - x.day < QA_PARAMS.patrolCoverDays)
+    .map(x => String(x.storeId)));
+  return { patrolCoverage: stores.length ? Math.round(covered.size / stores.length * 100) : 0,
+    majorOpen: _qaOpenIssues(st).filter(x => x.level === '重大').length };
+}
+function _qaPill(level) {
+  if (level === '重大') return '<span class="pill warn">重大问题</span>';
+  if (level === '较重') return '<span class="pill warn">较重问题</span>';
+  if (level === '一般') return '<span class="pill mid">一般问题</span>';
+  return '<span class="pill">合格</span>';
+}
+/* 渲染入口：集成组在质量安全中心挂新页签时调用
+ * renderFoodSafety(el, B, dept)，el 是容器，后两参可省。 */
+function renderFoodSafety(el, B, dept) {
+  if (!el) return;
+  qaTick();
+  const certs = qaCertView();
+  const benefits = _qaBenefits(qaState(false));
+  const stats = qaStats();
+  const issues = qaIssues();
+  const recalls = qaRecalls();
+  const stores = _qaStores().filter(s => s && s.status !== '已关店');
+  let html = '<h4>食品安全体系认证</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">周敏说，食品安全不能只靠巡检员跑腿，得把规矩做成体系、把证拿到手。' +
+    (benefits.certCount
+      ? '现在手里有 ' + benefits.certCount + ' 张证，团餐和加盟客户每 30 天多下约 ' + _qaMoney(benefits.trustIncome30d) + ' 的单，监管飞检大约每 ' + benefits.flyIntervalDays + ' 天才来一次' + (benefits.benefitEarned ? '，到今天好处已落账 ' + _qaMoney(benefits.benefitEarned) : '') + '。'
+      : '还没拿到证，团餐和加盟客户总要多问几句，监管飞检大约每 ' + benefits.flyIntervalDays + ' 天就来一次。') +
+    '眼下口碑 ' + stats.repScore + ' 分，巡检覆盖了 ' + stats.coveredStores + ' / ' + stats.storeCount + ' 家店，问题单关闭率 ' + stats.closureRate + '%。</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>两条认证线</h4>' +
+    certs.map(v => {
+      let action = '';
+      if (v.busy) action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">「' + _qaEsc(v.stageName) + '」进行中 · 还剩 ' + v.daysLeft + ' 天</span>';
+      else if (v.status === '已获证') {
+        action = v.survBusy ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">监督审核中</span>'
+          : '<button class="actBtn" data-qa-act="surv" data-qa-id="' + v.id + '">约监督审核 · ' + _qaMoney(v.survCost) + ' / ' + v.survDays + ' 天</button>';
+      } else {
+        action = '<button class="actBtn" data-qa-act="cert" data-qa-id="' + v.id + '">' +
+          (v.status === '未启动' ? '启动认证 · ' : v.status === '已过期' ? '重新认证 · ' : '推进「' + _qaEsc(v.stageName) + '」 · ') +
+          _qaMoney(v.nextCost) + ' / ' + v.nextDays + ' 天</button>';
+      }
+      const detail = v.status === '已获证'
+        ? '证书有效期到第 ' + v.expireDay + ' 天，监督审核第 ' + v.nextSurvDay + ' 天到期' +
+          (v.survDaysLeft != null && v.survDaysLeft < 0 ? '（已逾期，赶紧约审）' : v.survDaysLeft != null && v.survDaysLeft <= QA_PARAMS.survWarnDays ? '（快到期了，记得约审）' : '') +
+          '。获证后每 30 天多接约 ' + _qaMoney(v.trustIncome30d) + ' 信任订单。'
+        : v.status === '已过期'
+          ? '证书已经到期，好处都停了。想再拿证，得从体系文件重新做起。'
+          : '已花 ' + _qaMoney(v.paid) + (v.attempts ? '，外审考过 ' + v.attempts + ' 次' : '') +
+            '。按门店现在的样子，外审大约能拿 ' + v.auditScore + ' 分（过线 ' + QA_PARAMS.auditPassScore + ' 分），没改完的问题单越多分越低。';
+      const steps = QA_STAGES.map((s, i) => {
+        const done = v.status === '已获证' || i < v.stageIdx;
+        const cur = v.busy && i === v.stageIdx || (!v.busy && v.status !== '已获证' && i === v.stageIdx);
+        return '<span style="color:' + (done ? '#7BC98F' : cur ? '#F5C86B' : 'var(--mut)') + ';font-weight:800">' + (done ? '✔ ' : '') + s + '</span>';
+      }).join(' <span style="color:var(--mut)">→</span> ') +
+        ' <span style="color:var(--mut)">→</span> <span style="color:' + (v.status === '已获证' ? '#7BC98F' : 'var(--mut)') + ';font-weight:800">' + (v.status === '已获证' ? '✔ ' : '') + '获证</span>';
+      return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _qaEsc(v.full) + '</span>' +
+        '<span class="pill' + (v.status === '已获证' ? '' : v.status === '已过期' ? ' warn' : ' mid') + '">' + v.status + '</span>' +
+        '<span style="margin-left:auto">' + action + '</span></div>' +
+        '<div class="rc"><div style="margin-bottom:4px">' + steps + '</div>' + detail + '</div></div>';
+    }).join('') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>飞检与巡检</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">监管飞检不打招呼，大约每 ' + benefits.flyIntervalDays + ' 天来一次，查到重大问题周敏会直接停业整顿。老板也可以先请第三方来迎检演练，提前看看哪家店要出事；巡检则是自己人跑，先跑最久没查过的店。</div>' +
+    '<div style="margin-bottom:8px"><button class="actBtn" data-qa-act="patrol">跑一轮巡检 · ' + _qaMoney(QA_PARAMS.patrolCostPerStore) + ' / 家</button></div>' +
+    stores.map(s => {
+      const score = qaStoreScore(s);
+      return '<div class="kvR"><span><b>' + _qaEsc(s.name || '门店') + '</b> <span style="color:var(--mut);font-size:11.5px">' +
+        _qaEsc(s.status || '营业中') + ' · 今天去查大约 ' + score + ' 分</span></span>' + _qaPill(_qaLevelOf(score)) +
+        '<button class="actBtn" data-qa-act="fly" data-qa-id="' + _qaEsc(s.id) + '" style="margin-left:8px">迎检演练 · ' + _qaMoney(QA_PARAMS.flyDrillCost) + '</button></div>';
+    }).join('') + '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>问题单</h4>';
+  const open = issues.filter(x => x.status !== '已关闭');
+  if (!open.length) html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有没改完的问题单，周敏说这才像个样子，继续保持。</div>';
+  html += open.map(x => {
+    const quote = QA_PARAMS.fixByLevel[x.level];
+    let action = '';
+    if (x.status === '待整改') action = '<button class="actBtn red" data-qa-act="fix" data-qa-id="' + x.id + '">开始整改 · ' + _qaMoney(quote.cost) + ' / ' + quote.days + ' 天</button>';
+    else if (x.status === '整改中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">整改中 · 还剩 ' + Math.max(0, (x.fixDueDay || _qaDay()) - _qaDay()) + ' 天</span>';
+    else if (x.status === '待复查') action = '<button class="actBtn" data-qa-act="recheck" data-qa-id="' + x.id + '">请人复查 · ' + _qaMoney(QA_PARAMS.recheckCost) + '</button>';
+    return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _qaEsc(x.storeName) + ' · ' + _qaEsc(x.source) + '查出</span>' + _qaPill(x.level) +
+      '<span class="pill mid">' + x.status + '</span><span style="margin-left:auto">' + action + '</span></div>' +
+      '<div class="rc">卫生 ' + x.score + ' 分：' + x.findings.map(_qaEsc).join('；') + '。' +
+      (x.level === '重大' ? '这家店已经停业整顿，复查过了才能开门。' : '限第 ' + x.dueDay + ' 天前改完。') + '</div></div>';
+  }).join('');
+  const closedN = issues.length - open.length;
+  if (closedN) html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">已经改完关闭 ' + closedN + ' 张问题单。</div>';
+  html += '</div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>召回演练与真实召回</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">平时练得越熟，真出批次问题时货收得越快、客人们慌得越少。' +
+    (stats.bestDrillScore ? '到今天演练最好成绩 ' + stats.bestDrillScore + ' 分。' : '还没练过，真出事只能硬着头皮上。') +
+    '真实召回下架、退款、赔偿都要真金白银，' + QA_PARAMS.recallDeadlineDays + ' 天内收不干净，口碑就难回来。</div>' +
+    QA_CATEGORIES.map(cat => {
+      const q = qaRecallQuote(cat.id);
+      const busyDrill = recalls.some(r => r.kind === '演练' && r.categoryId === cat.id && r.status === '进行中');
+      const busyReal = recalls.some(r => r.kind === '真实' && r.categoryId === cat.id && r.status === '进行中');
+      const last = recalls.find(r => r.categoryId === cat.id && r.status === '已完成');
+      return '<div class="kvR"><span><b>' + _qaEsc(cat.name) + '</b> <span style="color:var(--mut);font-size:11.5px">在售约 ' + cat.units + ' 份 · 真召回要花约 ' + _qaMoney(q.total) + '（退款 ' + _qaMoney(q.refund) + ' + 赔偿 ' + _qaMoney(q.comp) + '）' +
+        (last ? ' · 上次' + last.kind + (last.kind === '演练' ? '评分 ' + last.score + ' 分' : '收回 ' + last.rate + '%' + (last.onTime ? '，按时收尾' : '，没赶上时限')) : '') + '</span></span>' +
+        (busyDrill ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">演练中</span>'
+          : '<button class="actBtn" data-qa-act="drill" data-qa-id="' + cat.id + '">召回演练 · ' + _qaMoney(cat.drillCost) + ' / ' + cat.drillDays + ' 天</button>') +
+        (busyReal ? '<span style="color:#FF9D9D;font-size:12px;font-weight:800;margin-left:8px">召回中</span>'
+          : '<button class="actBtn red" data-qa-act="recall" data-qa-id="' + cat.id + '" style="margin-left:8px">发起召回</button>') +
+        '</div>';
+    }).join('') + '</div>';
+  el.innerHTML = html;
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  el.querySelectorAll('[data-qa-act]').forEach(btn => btn.addEventListener('click', () => {
+    const act = btn.dataset.qaAct, id = btn.dataset.qaId;
+    if (act === 'cert') qaAdvanceCert(id);
+    else if (act === 'surv') qaStartSurveillance(id);
+    else if (act === 'fly') qaFlyInspect(id);
+    else if (act === 'patrol') qaRunPatrol();
+    else if (act === 'fix') qaFixIssue(id);
+    else if (act === 'recheck') qaRecheckIssue(id);
+    else if (act === 'drill') qaStartRecallDrill(id);
+    else if (act === 'recall') {
+      const q = qaRecallQuote(id);
+      if (q && !ask('真要召回' + q.name + '？' + q.units + ' 份全部下架，退款 ' + _qaMoney(q.refund) + '、赔偿 ' + _qaMoney(q.comp) + '、物流 ' + _qaMoney(q.logistics) + '，一共 ' + _qaMoney(q.total) + ' 当场付出去，口碑还会掉分。')) return;
+      qaStartRecall(id);
+    }
+    renderFoodSafety(el, B, dept);
+  }));
+}

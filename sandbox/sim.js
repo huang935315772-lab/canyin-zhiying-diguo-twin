@@ -1197,6 +1197,12 @@ SIM._onDayBoundary = function (day) {
   if (SIM.cashHistory.length > 120) SIM.cashHistory.shift();
   // v1.6 沉浸感：日界总入口（晨报/请示/找老板/供应商/媒体扫描、过期结算、促销烧钱、声望重算）
   try { if (typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDayBoundary === 'function') immDayBoundary(day); } catch (e) {}
+  /* v2.34 遗留收尾：内控整改/调查到期结算挂日界自动推进，不再只靠打开内控页懒结算；
+   * 法务合同/诉讼与质安认证/整改/召回同挂日界。三者都按 dueDay 与状态判，
+   * 重复调用不重复入账；未动手建过键时 tick 内部只读不建，不挡读档。 */
+  try { if (typeof ictrlTick === 'function') ictrlTick(day); } catch (e) {}
+  try { if (typeof lawTick === 'function') lawTick(day); } catch (e) {}
+  try { if (typeof qaTick === 'function') qaTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

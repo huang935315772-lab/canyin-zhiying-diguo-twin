@@ -154,7 +154,7 @@
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
-  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量为街区示意；裙楼、屋顶、招牌与标线为近似示意，绿化带与行道树为绿化示意，不代表真实楼栋、路口与树木位置</div></div>`;
+  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量与远景楼群为街区示意；塔冠、桥梁拉索与江面倒影为近似示意，裙楼、屋顶、招牌、标线与绿化亦为示意，不代表真实楼栋与位置</div></div>`;
   document.body.appendChild(overlay);
   const sheet = overlay.querySelector('#crSheet');
   const clockEl = overlay.querySelector('#crClock');
@@ -242,6 +242,12 @@
   // 注意：zoom 只能作顶层 interpolate 的输入（乘法里嵌 zoom 会让整个样式被拒、地图黑屏），故夸张系数写进停靠点
   const HEXAG = h => ['interpolate', ['linear'], ['zoom'], 12.2, ['*', ['min', h, 360], 3.0], 13.0, ['*', ['min', h, 360], 2.2], 13.8, ['*', ['min', h, 360], 1.65], 14.6, ['*', ['min', h, 360], 1.35], 15.5, ['*', ['min', h, 360], 1.18], 16.5, ['*', ['min', h, 360], 1.08]]; // 360 米封顶：440 米级超高层再乘夸张系数会成尖刺
   const HGT = (def, jit) => HEXAG(['coalesce', ['get', 'height'], ['+', def, ['%', ['id'], jit]]]);
+  // v2.34 生成体量（塔冠/远景剪影/桥梁）的高度表达式：塔冠必须与楼体同一夸张系数
+  // 才能严丝合缝坐在屋顶上（HEXAGP 与 HEXAG 停靠点一致，只是读 GeoJSON 属性）；
+  // 远景剪影与桥梁用更温和的系数，免得远楼/桥塔在中缩放段冲得比近景还高。
+  const HEXAGP = p => ['interpolate', ['linear'], ['zoom'], 12.2, ['*', ['min', ['get', p], 380], 3.0], 13.0, ['*', ['min', ['get', p], 380], 2.2], 13.8, ['*', ['min', ['get', p], 380], 1.65], 14.6, ['*', ['min', ['get', p], 380], 1.35], 15.5, ['*', ['min', ['get', p], 380], 1.18], 16.5, ['*', ['min', ['get', p], 380], 1.08]];
+  const SKYH = ['interpolate', ['linear'], ['zoom'], 11.8, ['*', ['get', 'h'], 1.9], 12.6, ['*', ['get', 'h'], 1.7], 13.6, ['*', ['get', 'h'], 1.5], 14.6, ['*', ['get', 'h'], 1.35]];
+  const BRH = p => ['interpolate', ['linear'], ['zoom'], 12.3, ['*', ['get', p], 1.55], 13.6, ['*', ['get', p], 1.3], 14.6, ['*', ['get', p], 1.15], 15.5, ['*', ['get', p], 1.05]];
   // 多数建筑没有 kind_detail（瓦片实测），b3-base 按高度分色：低层暖米、高层蓝灰玻璃，再叠 id 三档明暗拉开楼间层次
   function baseRampExpr(C) {
     const ramp = f => ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 12],
@@ -341,6 +347,10 @@
         { id: 'water-line', type: 'line', source: 'basemap', 'source-layer': 'water', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': shadeOf(P.water, 0.62), 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.9, 13, 1.5, 15, 2.2] } },
         { id: 'buildings', type: 'fill', source: 'basemap', 'source-layer': 'buildings', minzoom: 13.2, filter: ['!=', ['get', 'kind'], 'address'], paint: { 'fill-color': P.building, 'fill-outline-color': P.buildingLine, 'fill-opacity': 0.9 } },
         { id: 'b3-shadow', type: 'fill', source: 'basemap', 'source-layer': 'buildings', minzoom: 12.4, filter: ['!=', ['get', 'kind'], 'address'], layout: { visibility: 'none' }, paint: { 'fill-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 14], 0, 'rgba(38,30,20,0.5)', 35, 'rgba(38,30,20,0.72)', 90, 'rgba(30,24,18,0.9)', 160, 'rgba(24,20,16,1)'], 'fill-opacity': 0.3, 'fill-translate': [-7, -4], 'fill-translate-anchor': 'map' } },
+        // v2.34 天际线层次①真实高层雾晕剪影：55 米以上楼体同轮廓再挤出一层高出
+        // 14 米的低对比雾色体量，顶部一截淡出在雾色里，与近景实楼拉开前后层次；
+        // 颜色随雾色走（applyCycle），14.4 级后淡出，贴近时不糊楼。近似示意，图例见 crBlockNote。
+        { id: 'b3-skyline-halo', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 12.0, maxzoom: 14.45, filter: ['all', ['!=', ['get', 'kind'], 'address'], ['>=', ['coalesce', ['get', 'height'], 0], 55]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#C7DCEC', 'fill-extrusion-height': HEXAG(['+', ['get', 'height'], 14]), 'fill-extrusion-base': 0, 'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 12.0, 0, 12.6, 0.3, 13.8, 0.22, 14.45, 0], 'fill-extrusion-vertical-gradient': true } },
         { id: 'b3-base', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 12.4, filter: ['all', ['!=', ['get', 'kind'], 'address'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['office', 'commercial', 'retail', 'hotel', 'residential', 'apartments', 'dormitory']]]], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': baseRampExpr({ extBase: '#D2C29E', extResi: '#C6B28E', extOffice: '#6E9CC8', extLandmark: '#4376B0' }), 'fill-extrusion-height': HGT(11, 9), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } },
         { id: 'b3-resi', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 12.4, filter: ['all', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'apartments', 'dormitory']]], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#C6B28E'), 'fill-extrusion-height': HGT(22, 12), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } },
         { id: 'b3-hotel', type: 'fill-extrusion', source: 'basemap', 'source-layer': 'buildings', minzoom: 12.3, filter: ['all', ['==', ['get', 'kind_detail'], 'hotel'], ['<', ['coalesce', ['get', 'height'], 0], 110]], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': shadeExpr('#C47A4E'), 'fill-extrusion-height': HGT(40, 15), 'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0], 'fill-extrusion-opacity': 0.97, 'fill-extrusion-vertical-gradient': true } },
@@ -508,6 +518,29 @@
     set('green-belt', 'line-color', shadeOf(P.park, 0.82)); set('green-belt', 'line-opacity', 0.75 - dk * 0.35);
     set('trees', 'circle-color', ['match', ['get', 's'], 0, lerpC('#4E7D3A', '#1E3320', dk), 1, lerpC('#5F8F46', '#243C26', dk), lerpC('#74A657', '#2B452C', dk)]);
     set('trees', 'circle-opacity', 0.92 - dk * 0.45);
+    // v2.34 天际线/塔冠/桥梁/倒影昼夜：远景剪影与高层雾晕始终向当前雾色靠
+    // （白天淡蓝、黄昏暖雾、夜间深蓝），低对比淡出；塔冠金顶在低太阳时吃暖光；
+    // 桥面/桥塔入夜转深蓝灰，拉索夜间留一线暖光（与「夜间灯光」开关同开同关）；
+    // 江面倒影带白天蓝灰、黄昏暖金、夜间沉金，透明度随暖度/暗度连续变化。
+    // 全部是近似示意（图例见 crBlockNote），paint 仍走本函数既有限频，不新增图层请求。
+    const fogTone = lerpC(lerpC('#C7DCEC', '#EBC9A0', warmSun * 0.7), '#132238', dk);
+    const skyFade = 1 - dk * 0.25;
+    set('b3-skyline-halo', 'fill-extrusion-color', fogTone);
+    set('b3-skyline-halo', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 12.0, 0, 12.6, 0.3 * skyFade, 13.8, 0.22 * skyFade, 14.45, 0]);
+    set('skyline', 'fill-extrusion-color', ['match', ['get', 's'], 0, lerpC(fogTone, '#7E97AC', 0.38), 1, lerpC(fogTone, '#93A9BC', 0.3), lerpC(fogTone, '#6E8698', 0.42)]);
+    set('skyline', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 11.8, 0, 12.4, 0.42 * skyFade, 13.8, 0.38 * skyFade, 14.95, 0]);
+    set('crowns', 'fill-extrusion-color', ['match', ['get', 'k'],
+      0, lerpC(lerpC('#D9A84E', '#F2B25C', warmSun * 0.65), '#6E5630', dk),
+      1, lerpC(lerpC('#7FA8CC', '#E8A85C', warmSun * 0.4), '#2C4258', dk),
+      2, lerpC(lerpC('#C49A72', '#E0A868', warmSun * 0.45), '#4A3A2E', dk),
+      lerpC(lerpC('#D8D2C2', '#EBC9A0', warmSun * 0.4), '#3E4A58', dk)]);
+    set('bridges', 'fill-extrusion-color', ['match', ['get', 't'],
+      0, lerpC('#D8D2C2', '#2E3E52', dk),
+      1, lerpC(lerpC('#EFE6D2', '#F2C894', warmSun * 0.35), '#46586E', dk),
+      lerpC(lerpC('#C9A86A', '#F2B25C', warmSun * 0.7), glowF ? '#FFC978' : '#8A6A3A', dk)]);
+    const reflC = lerpC(lerpC('#BFD9EA', '#F2B25C', warmSun * 0.85), '#8A6A3A', dk);
+    set('reflect', 'fill-color', reflC);
+    set('reflect', 'fill-opacity', ['*', ['get', 'o'], +(0.3 + warmSun * 0.34 * (1 - dk) + dk * 0.16).toFixed(3)]);
     // 地名/徽章文字夜间多一圈柔光描边，与灯光同开同关
     for (const id of ['labels-places', 'labels-pois', 'labels-civic']) set(id, 'text-halo-blur', dk2 * 1.1 * glowF);
     for (const [id, c] of [['labels-roads', P.lbRoad], ['labels-places', P.lbPlace], ['labels-pois', P.lbPoi], ['labels-water', P.lbWater], ['labels-civic', P.lbCivic]]) {
@@ -576,7 +609,7 @@
   // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
   let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
   function tierOf(z) { return z < 6.5 ? 'nation' : z < 10.5 ? 'region' : 'city'; }
-  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'traffic-glow', 'traffic-flow', 'streetglow', 'blockmass', 'trees', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
+  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'traffic-glow', 'traffic-flow', 'streetglow', 'blockmass', 'skyline', 'reflect', 'crowns', 'bridges', 'trees', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
   function applyTier() {
     if (!map) return;
     const t = tierOf(map.getZoom());
@@ -602,7 +635,7 @@
           let v = savedVis && savedVis[id] != null ? savedVis[id] : 'visible';
           if (id === 'heat') v = layers.heat ? 'visible' : 'none'; // 热力以图层开关为准，不强行打开玩家关掉的
           if (id === 'congestion' || id === 'traffic-glow' || id === 'traffic-flow') v = layers.traffic ? 'visible' : 'none';
-          if (id === 'blockmass') v = layers.d3 ? 'visible' : 'none';
+          if (id === 'blockmass' || id === 'skyline' || id === 'reflect' || id === 'crowns' || id === 'bridges') v = layers.d3 ? 'visible' : 'none';
           if ((id === 'delivery' || id === 'riders') && !layers.delivery) v = 'none';
           map.setLayoutProperty(id, 'visibility', v);
         } catch (e) {}
@@ -773,8 +806,14 @@
         segments = segs;
         buildCongestion();
         const cols = ['#C0452F', '#4A6B8A', '#E8E6DF', '#39424D', '#E8890C', '#7A8B6F'];
+        // v2.34 动态道路交通：车流实体沿真实道路移动，数量随高峰时段与门店客流增减。
+        // 每辆车带 tier 门槛（0–1），当前车流强度 trafficLevel() 决定上路几辆；
+        // 上限 96 辆、只在既有 vehStep 节奏里推进，性能门禁不放宽。
         cars = [];
-        for (let i = 0; i < 16; i++) cars.push({ seg: segments[i % segments.length], d: Math.random() * segments[i % segments.length].L, speed: 9 + Math.random() * 8, dir: i % 2 ? 1 : -1, rush: i >= 11, color: cols[i % cols.length] });
+        for (let i = 0; i < 96; i++) {
+          const seg = segments[Math.floor(Math.random() * segments.length)];
+          cars.push({ seg, d: Math.random() * seg.L, speed: 8 + Math.random() * 9, dir: i % 2 ? 1 : -1, tier: (i + 0.5) / 96, rush: i >= 64, color: cols[i % cols.length] });
+        }
         spawnRiders(true);
       }
       buildGreenery();
@@ -844,8 +883,37 @@
       src.setData({ type: 'FeatureCollection', features: feats });
     } catch (e) { /* 瓦片未就绪时保持上一批 */ }
   }
+  // 车流强度 0–1：时段曲线（早晚高峰满、午晚餐次高、深夜低）+ 门店客流联动
+  // （本市在营门店当前客流状态越旺，路上车越多；读不到经营数据时只走时段曲线）。
+  let _trafficCache = { at: 0, level: 0.4, cust: 0 };
+  function trafficLevel() {
+    const now = Date.now();
+    if (now - _trafficCache.at < 2000) return _trafficCache.level;
+    const h = hour;
+    let base;
+    if (h < 5.5) base = 0.10; else if (h < 7) base = 0.35;
+    else if (h < 9.5) base = 1.0; else if (h < 11) base = 0.55;
+    else if (h < 13.5) base = 0.78; else if (h < 16.5) base = 0.52;
+    else if (h < 19.5) base = 1.0; else if (h < 21.5) base = 0.62;
+    else if (h < 23) base = 0.34; else base = 0.16;
+    let cust = 0;
+    try {
+      const list = (window.GAME && window.GAME.state && window.GAME.state.stores && Array.isArray(window.GAME.state.stores.list)) ? window.GAME.state.stores.list : [];
+      const open = list.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭');
+      if (open.length && window.SIM && typeof window.SIM.flowState === 'function') {
+        let sum = 0, n = 0;
+        for (const st of open.slice(0, 12)) { const f = window.SIM.flowState(st); if (f && isFinite(f.rate)) { sum += Math.min(2, Math.max(0, f.rate)); n++; } }
+        if (n) cust = (sum / n - 1) * 0.18; // 客流比平常旺一倍，车流再加约两成
+      }
+    } catch (e) {}
+    const level = Math.min(1, Math.max(0.08, base * 0.88 + cust));
+    _trafficCache = { at: now, level, cust };
+    return level;
+  }
   function carsGeoJSON() {
-    return { type: 'FeatureCollection', features: cars.filter(c => layers.traffic && (!c.rush || rushNow())).map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(c.seg, c.d) }, properties: { color: c.color } })) };
+    if (!layers.traffic) return { type: 'FeatureCollection', features: [] };
+    const lv = trafficLevel();
+    return { type: 'FeatureCollection', features: cars.filter(c => c.tier <= lv).map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(c.seg, c.d) }, properties: { color: c.color } })) };
   }
   function rushNow() { return (hour >= 7 && hour < 9.5) || (hour >= 16.5 && hour < 19.5); }
 
@@ -1467,6 +1535,284 @@
       try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.traffic && curTier === 'city' ? 'visible' : 'none'); } catch (e) {}
     }
   }
+  // ===== v2.34 天际线层次②/塔冠/桥梁/江面倒影（同源派生示意，图例见 crBlockNote）=====
+  // 全部只读已加载瓦片（buildings/roads/water/landuse），不新增瓦片请求、不改 tileSize；
+  // 只在 collectAll / moveend 的既有节流节奏里重建，并按「中心 400 米格 + 缩放档 + 城市」
+  // 缓存，中心没挪出格就不重算；每层都有 zoom 门控与数量上限（远景 460 / 塔冠 190 /
+  // 倒影 80 栋×3 带 / 桥梁 10 座、体量 650）。形态全部由高度、类型与坐标哈希确定性
+  // 生成，同一栋楼每次重建长一个样，不随机闪烁。
+  let skylineCount = 0, crownCount = 0, bridgeCount = 0, reflectCount = 0, lastSceneryKey = '';
+  // 水体/公园多边形收集（bbox 预筛 + 点在环内），街区示意与本节共用
+  function avoidPolys(srcLayers, cap) {
+    const polys = [];
+    for (const layer of srcLayers) {
+      let feats = [];
+      try { feats = map.querySourceFeatures('basemap', { sourceLayer: layer }); } catch (e) {}
+      for (const f of feats) {
+        if (!f.geometry || polys.length >= cap) continue;
+        if (layer === 'landuse' && !['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow'].includes((f.properties || {}).kind)) continue;
+        const rings = f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates.map(poly => poly[0]) : [];
+        for (const ring of rings) {
+          if (!ring || ring.length < 4 || polys.length >= cap) continue;
+          let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+          for (const pt of ring) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
+          polys.push({ ring, x0, y0, x1, y1, water: layer === 'water' });
+        }
+      }
+    }
+    return polys;
+  }
+  function inPolys(polys, lng, lat) {
+    for (const p of polys) if (lng >= p.x0 && lng <= p.x1 && lat >= p.y0 && lat <= p.y1 && pointInRing([lng, lat], p.ring)) return true;
+    return false;
+  }
+  function buildScenery() {
+    if (!map) return;
+    const srcSky = map.getSource('skyline'), srcCrown = map.getSource('crowns'),
+      srcBridge = map.getSource('bridges'), srcRefl = map.getSource('reflect');
+    if (!srcSky || !srcCrown || !srcBridge || !srcRefl) return;
+    const empty = { type: 'FeatureCollection', features: [] };
+    const clearAll = () => {
+      if (skylineCount) { skylineCount = 0; srcSky.setData(empty); }
+      if (crownCount) { crownCount = 0; srcCrown.setData(empty); }
+      if (bridgeCount) { bridgeCount = 0; srcBridge.setData(empty); }
+      if (reflectCount) { reflectCount = 0; srcRefl.setData(empty); }
+    };
+    const z = map.getZoom();
+    if (curTier !== 'city' || z < 11.7) { clearAll(); lastSceneryKey = ''; syncBlockNote(); return; }
+    const ctr = map.getCenter().toArray();
+    const mPerLng = 111320 * Math.cos(ctr[1] * Math.PI / 180), mPerLat = 111320;
+    const zBand = z < 12.6 ? 0 : z < 13.6 ? 1 : z < 14.6 ? 2 : 3;
+    const key = Math.round(ctr[0] * mPerLng / 400) + ':' + Math.round(ctr[1] * mPerLat / 400) + ':' + zBand + ':' + (cfg ? cfg.city : '');
+    if (key === lastSceneryKey) return;
+    try {
+      const cityCtr = cityCfg ? cityCfg.center : ctr;
+      const polys = avoidPolys(['water', 'landuse'], 300);
+      const waterPolys = polys.filter(p => p.water);
+      const bFeats = map.querySourceFeatures('basemap', { sourceLayer: 'buildings' });
+      if (!bFeats.length && !waterPolys.length) return; // 瓦片还没到：不写缓存，下个节流点再试
+      lastSceneryKey = key;
+      // 真实建筑中心格（远景剪影避开真楼、塔冠/倒影去重共用）
+      const bCell = new Set(), bList = [], bSeen = new Set();
+      for (const f of bFeats) {
+        if (!f.geometry || (f.properties || {}).kind === 'address') continue;
+        const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0]
+          : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates[0][0] : null;
+        if (!ring || ring.length < 4) continue;
+        let cx = 0, cy = 0; const n = ring.length - 1 > 0 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.length - 1 : ring.length;
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (let i = 0; i < n; i++) { cx += ring[i][0]; cy += ring[i][1]; if (ring[i][0] < x0) x0 = ring[i][0]; if (ring[i][0] > x1) x1 = ring[i][0]; if (ring[i][1] < y0) y0 = ring[i][1]; if (ring[i][1] > y1) y1 = ring[i][1]; }
+        cx /= n; cy /= n;
+        bCell.add(Math.round(cx * mPerLng / 120) + ':' + Math.round(cy * mPerLat / 120));
+        const dk2 = cx.toFixed(4) + ',' + cy.toFixed(4);
+        if (bSeen.has(dk2)) continue; bSeen.add(dk2);
+        const pr = f.properties || {};
+        const h = pr.height || (pr.kind_detail === 'office' ? 62 : pr.kind_detail === 'hotel' ? 45 : pr.kind_detail === 'residential' || pr.kind_detail === 'apartments' ? 24 : 0);
+        bList.push({ ring, n, cx, cy, h, kd: pr.kind_detail || '', w: Math.max(12, (x1 - x0) * mPerLng), seed: hashN(dk2, 'crown') });
+      }
+      // ---- ① 远景建筑群剪影：中心外 2.35–5.4km 环带，成簇低对比体量补地平线 ----
+      // 中缩放段真实瓦片只有零星高层、街区示意只到 2.6km，环带把远景天际线补满；
+      // 越靠近市中心越密越高，粗格哈希成簇（不是均匀撒盐），避开水面/公园/真楼。
+      if (z <= 14.95) {
+        const stepM = z < 12.8 ? 230 : 190, R0 = 2350, R1 = 5400;
+        const lngStep = stepM / mPerLng, latStep = stepM / mPerLat;
+        const i0 = Math.floor((ctr[0] - R1 / mPerLng) / lngStep), i1 = Math.ceil((ctr[0] + R1 / mPerLng) / lngStep);
+        const j0 = Math.floor((ctr[1] - R1 / mPerLat) / latStep), j1 = Math.ceil((ctr[1] + R1 / mPerLat) / latStep);
+        const cands = [];
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+          const lng = (i + 0.5 + (bmRand(i, j, 'sx') - 0.5) * 0.4) * lngStep;
+          const lat = (j + 0.5 + (bmRand(i, j, 'sy') - 0.5) * 0.4) * latStep;
+          const dCtr = distM([lng, lat], ctr);
+          if (dCtr < R0 || dCtr > R1) continue;
+          const dCity = distM([lng, lat], cityCtr);
+          const cluster = bmRand(Math.floor(i / 4), Math.floor(j / 4), 'skyC');
+          const keepP = Math.min(0.72, (dCity < 2500 ? 0.5 : dCity < 4500 ? 0.38 : 0.26) * (0.45 + cluster));
+          if (bmRand(i, j, 'skyKeep') > keepP) continue;
+          if (bCell.has(Math.round(lng * mPerLng / 120) + ':' + Math.round(lat * mPerLat / 120))) continue;
+          if (inPolys(polys, lng, lat)) continue;
+          cands.push({ i, j, lng, lat, dCity, cluster, cap: bmRand(i, j, 'skyCap') });
+        }
+        cands.sort((a, b) => a.cap - b.cap);
+        const feats = [];
+        for (const c of cands.slice(0, 460)) {
+          const w = 32 + bmRand(c.i, c.j, 'sw') * 30, dep = 26 + bmRand(c.i, c.j, 'sd') * 24;
+          const rot = (Math.floor(bmRand(c.i, c.j, 'srot') * 5) - 2) * 0.21;
+          const cos = Math.cos(rot), sin = Math.sin(rot);
+          const ring = [[-w / 2, -dep / 2], [w / 2, -dep / 2], [w / 2, dep / 2], [-w / 2, dep / 2], [-w / 2, -dep / 2]]
+            .map(([x, y]) => [c.lng + (x * cos - y * sin) / mPerLng, c.lat + (x * sin + y * cos) / mPerLat]);
+          const centerBonus = Math.max(0, 42 - c.dCity / 110) * (0.4 + bmRand(c.i, c.j, 'sh2') * 0.6);
+          const h = Math.round(Math.min(105, 15 + bmRand(c.i, c.j, 'sh') * 30 + centerBonus + (c.cluster > 0.78 ? 18 * bmRand(c.i, c.j, 'sh3') : 0)));
+          feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: { h, s: Math.floor(bmRand(c.i, c.j, 'ss') * 3) } });
+        }
+        skylineCount = feats.length;
+        srcSky.setData({ type: 'FeatureCollection', features: feats });
+      } else if (skylineCount) { skylineCount = 0; srcSky.setData(empty); }
+      // ---- ② 高层顶部退台/塔冠：轮廓向中心收分后坐在屋顶盖上，形态按类型分 ----
+      // 写字楼收得狠、塔冠高（金/玻璃蓝两色）；酒店中等（暖石）；住宅收得浅、冠低；
+      // 135 米以上再叠第二级小塔冠。同一栋的收分与冠高只由坐标哈希与类型决定。
+      if (z >= 12.9) {
+        const tall = bList.filter(b => b.h >= 55 || ((b.kd === 'office' || b.kd === 'hotel') && b.h >= 42))
+          .sort((a, b) => b.h - a.h).slice(0, 150);
+        const feats = [];
+        const shrink = (b, s) => {
+          const ring = [];
+          for (let i = 0; i < b.n; i++) ring.push([b.cx + (b.ring[i][0] - b.cx) * s, b.cy + (b.ring[i][1] - b.cy) * s]);
+          ring.push(ring[0].slice());
+          return ring;
+        };
+        for (const b of tall) {
+          if (feats.length >= 190) break;
+          const r = (b.seed % 100) / 100;
+          const s = b.kd === 'office' ? 0.58 + r * 0.12 : b.kd === 'hotel' ? 0.66 + r * 0.12
+            : (b.kd === 'residential' || b.kd === 'apartments') ? 0.72 + r * 0.12 : 0.62 + r * 0.14;
+          const crownH = b.h >= 135 ? 12 + (b.seed % 11) : b.kd === 'office' ? 8 + (b.seed % 9)
+            : b.kd === 'hotel' ? 6 + (b.seed % 6) : 4 + (b.seed % 4);
+          const k = b.kd === 'office' ? b.seed % 2 : b.kd === 'hotel' ? 2 : b.seed % 4;
+          const base = b.h + 2.2, top = base + crownH;
+          feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [shrink(b, s)] }, properties: { base, top, k } });
+          if (b.h >= 135 && feats.length < 190) {
+            feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [shrink(b, s * 0.62)] }, properties: { base: top, top: top + 5 + (b.seed % 6), k } });
+          }
+        }
+        crownCount = feats.length;
+        srcCrown.setData({ type: 'FeatureCollection', features: feats });
+      } else if (crownCount) { crownCount = 0; srcCrown.setData(empty); }
+      // ---- ③ 江面建筑倒影近似：临水高层向水面投三段渐淡色带（非真实反射）----
+      // 只取距水面 420 米内、38 米以上的楼，色带自岸线向江心延伸、逐段变淡变窄，
+      // 段中点不在水里就截断（凹岸不把倒影画上陆地）；颜色随昼夜在 applyCycle 走。
+      if (z >= 12.5 && z <= 15.9 && waterPolys.length) {
+        const near = [];
+        for (const b of bList) {
+          if (b.h < 38 || inPolys(waterPolys, b.cx, b.cy)) continue;
+          let best = null, bestD = 421;
+          for (const p of waterPolys) {
+            const dx = Math.max(p.x0 - b.cx, 0, b.cx - p.x1) * mPerLng, dy = Math.max(p.y0 - b.cy, 0, b.cy - p.y1) * mPerLat;
+            if (Math.hypot(dx, dy) > bestD) continue;
+            const step = Math.max(1, Math.floor(p.ring.length / 70));
+            for (let i = 0; i < p.ring.length; i += step) {
+              const d = distM([b.cx, b.cy], p.ring[i]);
+              if (d < bestD) { bestD = d; best = p.ring[i]; }
+            }
+          }
+          if (best) near.push({ b, best, bestD, score: b.h / (60 + bestD) });
+        }
+        near.sort((a, b) => b.score - a.score);
+        const feats = [];
+        for (const { b, best } of near.slice(0, 80)) {
+          let vx = (best[0] - b.cx) * mPerLng, vy = (best[1] - b.cy) * mPerLat;
+          const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+          const sx = best[0] + vx * 14 / mPerLng, sy = best[1] + vy * 14 / mPerLat;
+          const len = Math.min(240, 50 + b.h * 0.9), wid = Math.max(14, Math.min(42, b.w * 0.55));
+          const oBase = Math.min(1, b.h / 90);
+          let done = 0;
+          const fracs = [0.42, 0.34, 0.24], os = [0.85, 0.5, 0.28];
+          for (let sIdx = 0; sIdx < 3; sIdx++) {
+            const segLenM = len * fracs[sIdx], w2 = wid * (1 - sIdx * 0.18) / 2;
+            const mx = sx + vx * (done + segLenM / 2) / mPerLng, my = sy + vy * (done + segLenM / 2) / mPerLat;
+            if (!inPolys(waterPolys, mx, my)) break;
+            const px = -vy, py = vx;
+            const quad = [[done, -w2], [done + segLenM, -w2], [done + segLenM, w2], [done, w2], [done, -w2]]
+              .map(([a, c]) => [sx + (vx * a + px * c) / mPerLng, sy + (vy * a + py * c) / mPerLat]);
+            feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [quad] }, properties: { o: +(os[sIdx] * oBase).toFixed(3) } });
+            done += segLenM;
+          }
+        }
+        reflectCount = feats.length;
+        srcRefl.setData({ type: 'FeatureCollection', features: feats });
+      } else if (reflectCount) { reflectCount = 0; srcRefl.setData(empty); }
+      // ---- ④ 跨江桥梁：主干道穿水段识别 → 桥面/桥塔/分段拉索示意 ----
+      // 沿路 35 米采样，落在水里的连续段 ≥110 米即认作一座桥（双向车道按桥心
+      // 180 米格合并）；桥面是抬升的带状体量，桥塔按跨长定高，拉索拆成 4 级
+      // 台阶小体量逼近斜线（平面线层贴地画不出斜拉索）。形态为示意，不代表
+      // 真实桥型；无水/无跨水路时本层为空。
+      if (z >= 12.3 && waterPolys.length) {
+        const rFeats = map.querySourceFeatures('basemap', { sourceLayer: 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]] });
+        const seenLine = new Set(), spans = [];
+        for (const f of rFeats) {
+          if (!f.geometry) continue;
+          const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+          for (const line of lines) {
+            if (line.length < 2) continue;
+            const lk = line[0].join(',') + '|' + line[line.length - 1].join(',') + '|' + line.length;
+            if (seenLine.has(lk)) continue; seenLine.add(lk);
+            const seg = segLen(line);
+            if (seg.L < 120) continue;
+            let runStart = -1;
+            for (let d = 0; d <= seg.L; d += 35) {
+              const p = pointAlongRaw(seg, Math.min(d, seg.L));
+              const inW = inPolys(waterPolys, p[0], p[1]);
+              if (inW && runStart < 0) runStart = d;
+              if ((!inW || d + 35 > seg.L) && runStart >= 0) {
+                const runEnd = inW ? Math.min(d + 35, seg.L) : d;
+                if (runEnd - runStart >= 110) {
+                  const a = Math.max(0, runStart - 30), bb = Math.min(seg.L, runEnd + 30);
+                  const coords = [];
+                  for (let dd = a; dd <= bb; dd += 40) coords.push(pointAlongRaw(seg, dd));
+                  coords.push(pointAlongRaw(seg, bb));
+                  spans.push({ coords, len: bb - a, kind: (f.properties || {}).kind });
+                }
+                runStart = -1;
+              }
+            }
+          }
+        }
+        spans.sort((a, b) => b.len - a.len);
+        const picked = [], pickedCell = new Set();
+        for (const sp of spans) {
+          if (picked.length >= 10) break;
+          const mid = sp.coords[Math.floor(sp.coords.length / 2)];
+          const ck = Math.round(mid[0] * mPerLng / 180) + ':' + Math.round(mid[1] * mPerLat / 180);
+          if (pickedCell.has(ck)) continue; pickedCell.add(ck);
+          picked.push(sp);
+        }
+        const bufferLine = (coords, widthM) => {
+          const left = [], right = [];
+          for (let i = 0; i < coords.length; i++) {
+            const a = coords[Math.max(0, i - 1)], b = coords[Math.min(coords.length - 1, i + 1)];
+            let vx = (b[0] - a[0]) * mPerLng, vy = (b[1] - a[1]) * mPerLat;
+            const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+            left.push([coords[i][0] - vy * widthM / 2 / mPerLng, coords[i][1] + vx * widthM / 2 / mPerLat]);
+            right.push([coords[i][0] + vy * widthM / 2 / mPerLng, coords[i][1] - vx * widthM / 2 / mPerLat]);
+          }
+          const ring = left.concat(right.reverse());
+          ring.push(ring[0].slice());
+          return ring;
+        };
+        const feats = [];
+        picked.forEach((sp, spIdx) => {
+          if (feats.length >= 650) return;
+          const deckW = sp.kind === 'highway' ? 17 : 13, deckTop = 8.6;
+          feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [bufferLine(sp.coords, deckW)] }, properties: { base: 5, top: deckTop, t: 0 } });
+          if (spIdx >= 8 || sp.len < 150) return; // 短桥/排位靠后的桥只给桥面，不立塔
+          const seg = segLen(sp.coords);
+          const towerTop = Math.max(40, Math.min(72, 34 + sp.len * 0.055));
+          const towerFracs = sp.len > 420 ? [0.33, 0.67] : [0.5];
+          for (const tf of towerFracs) {
+            const tp = pointAlongRaw(seg, seg.L * tf);
+            const hs = 3.6;
+            const sq = [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs], [-hs, -hs]]
+              .map(([x, y]) => [tp[0] + x / mPerLng, tp[1] + y / mPerLat]);
+            feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [sq] }, properties: { base: 0, top: towerTop, t: 1 } });
+            for (const off of [-0.27, -0.18, -0.09, 0.09, 0.18, 0.27]) {
+              const af = tf + off;
+              if (af < 0.03 || af > 0.97) continue;
+              const ap = pointAlongRaw(seg, seg.L * af);
+              for (let sIdx = 0; sIdx < 4 && feats.length < 650; sIdx++) {
+                const f0 = sIdx / 4, f1 = (sIdx + 1) / 4, fm = (f0 + f1) / 2;
+                const p0 = [tp[0] + (ap[0] - tp[0]) * f0, tp[1] + (ap[1] - tp[1]) * f0];
+                const p1 = [tp[0] + (ap[0] - tp[0]) * f1, tp[1] + (ap[1] - tp[1]) * f1];
+                const top = deckTop + (towerTop - deckTop) * (1 - fm);
+                feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [bufferLine([p0, p1], 1.7)] }, properties: { base: Math.max(deckTop, top - 1.5), top, t: 2 } });
+              }
+            }
+          }
+        });
+        bridgeCount = picked.length;
+        srcBridge.setData({ type: 'FeatureCollection', features: feats });
+      } else if (bridgeCount) { bridgeCount = 0; srcBridge.setData(empty); }
+    } catch (e) { /* 瓦片未就绪时保持上一批 */ }
+    syncBlockNote();
+  }
   // ===== 街区示意体量层：中距离补街区密度，明确不是真实楼栋 =====
   // 确定性网格（全球经纬网格对齐，平移不跳变）+ 哈希抖动/高度；避开真实建筑、道路、水体、公园；
   // 只在 zoom 12.2–14.65 出现（贴近后真实楼栋已密，自动淡出），上限 380 栋、半径 2.6km。
@@ -1484,7 +1830,7 @@
     const el = overlay.querySelector('#crBlockNote');
     if (!el) return;
     const z = map ? map.getZoom() : 0;
-    el.classList.toggle('on', layers.d3 && curTier === 'city' && ((blockMassCount > 0 && z >= 12.25 && z <= 14.65) || z >= 13.4));
+    el.classList.toggle('on', layers.d3 && curTier === 'city' && z >= 12.25 && (blockMassCount > 0 || skylineCount > 0 || crownCount > 0 || bridgeCount > 0 || reflectCount > 0 || z >= 13.4));
   }
   function buildBlockMass() {
     if (!map) return;
@@ -1519,22 +1865,7 @@
       }
       for (const sp of storePins) addBlocker(sp.coord[0], sp.coord[1], 75);
       for (const poi of poiList) if (poi.cls === 'mall') addBlocker(poi.coord[0], poi.coord[1], 65);
-      // 水体/公园多边形（bbox 预筛 + 点在环内）
-      const polys = [];
-      for (const layer of ['water', 'landuse']) {
-        const feats = map.querySourceFeatures('basemap', { sourceLayer: layer });
-        for (const f of feats) {
-          if (!f.geometry || polys.length >= 240) continue;
-          if (layer === 'landuse' && !['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow'].includes((f.properties || {}).kind)) continue;
-          const rings = f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates.map(poly => poly[0]) : [];
-          for (const ring of rings) {
-            if (!ring || ring.length < 4) continue;
-            let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-            for (const pt of ring) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
-            polys.push({ ring, x0, y0, x1, y1 });
-          }
-        }
-      }
+      const polys = avoidPolys(['water', 'landuse'], 240);
       const blocked = (lng, lat) => {
         const bx = Math.floor((lng - ctr[0]) * mPerLng / CELL), by = Math.floor((lat - ctr[1]) * mPerLat / CELL);
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
@@ -1638,7 +1969,7 @@
   function apply3D() {
     if (!map) return;
     try {
-      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'b3-podium', 'b3-roof', 'b3-sign', 'blockmass']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
+      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'b3-skyline-halo', 'b3-podium', 'b3-roof', 'b3-sign', 'blockmass', 'skyline', 'reflect', 'crowns', 'bridges']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
       syncBlockNote();
       if (window.LANDMARKS) window.LANDMARKS.setVisible(layers.d3);
       if (map.getLayer('buildings')) map.setLayoutProperty('buildings', 'visibility', layers.d3 ? 'none' : 'visible');
@@ -1829,6 +2160,12 @@
       // 街区示意体量（浅色半透明，与真实楼栋区分；压在真实楼栋与道路之下）
       map.addSource('blockmass', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'blockmass', type: 'fill-extrusion', source: 'blockmass', minzoom: 12.2, maxzoom: 14.65, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'h'], 8, '#E3DCC8', 28, '#C7D2DC', 46, '#A9BED2'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 12.2, 0, 12.7, 0.5, 14.15, 0.5, 14.65, 0], 'fill-extrusion-vertical-gradient': true } }, 'b3-shadow');
+      // v2.34 远景剪影（环带低对比体量，压在真实楼栋之下）+ 江面倒影带（贴水面，
+      // 在道路/桥面之下）；数据由 buildScenery 在既有节流节奏里生成，示意图例见 crBlockNote
+      map.addSource('skyline', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'skyline', type: 'fill-extrusion', source: 'skyline', minzoom: 11.8, maxzoom: 14.95, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['match', ['get', 's'], 0, '#B9C9D6', 1, '#A8BCCB', '#C4CFD8'], 'fill-extrusion-height': SKYH, 'fill-extrusion-base': 0, 'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 11.8, 0, 12.4, 0.42, 13.8, 0.38, 14.95, 0], 'fill-extrusion-vertical-gradient': true } }, 'b3-shadow');
+      map.addSource('reflect', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'reflect', type: 'fill', source: 'reflect', minzoom: 12.5, maxzoom: 15.9, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-color': '#BFD9EA', 'fill-opacity': ['*', ['get', 'o'], 0.3] } }, 'b3-shadow');
       // 行道树点阵（绿化示意，压在楼体之下；低 zoom 由 minzoom 与生成分级双重关闭）
       map.addSource('greenery', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'trees', type: 'circle', source: 'greenery', minzoom: 13.55, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.55, 2.6, 14.4, 3.6, 15.5, 5.2, 16.5, 6.8], 'circle-color': ['match', ['get', 's'], 0, '#4E7D3A', 1, '#5F8F46', '#74A657'], 'circle-opacity': 0.92, 'circle-stroke-color': 'rgba(46,74,38,0.55)', 'circle-stroke-width': 0.7 } }, 'b3-base');
@@ -1900,6 +2237,11 @@
         lastWinNight = null; // 新地图图层重建后，下一次昼夜调色重新决定用哪张窗格
         for (const id of ['b3-base', 'b3-office', 'b3-comm', 'b3-hotel', 'b3-resi', 'b3-landmark']) map.setPaintProperty(id, 'fill-extrusion-pattern', 'winpat');
       } catch (e) {}
+      // v2.34 塔冠退台（坐在屋顶盖上）+ 跨江桥梁（桥面/桥塔/拉索台阶体量）
+      map.addSource('crowns', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'crowns', type: 'fill-extrusion', source: 'crowns', minzoom: 12.9, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['match', ['get', 'k'], 0, '#D9A84E', 1, '#7FA8CC', 2, '#C49A72', '#D8D2C2'], 'fill-extrusion-height': HEXAGP('top'), 'fill-extrusion-base': HEXAGP('base'), 'fill-extrusion-opacity': 0.97, 'fill-extrusion-vertical-gradient': true } }, 'b3-sign');
+      map.addSource('bridges', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'bridges', type: 'fill-extrusion', source: 'bridges', minzoom: 12.3, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['match', ['get', 't'], 0, '#D8D2C2', 1, '#EFE6D2', '#C9A86A'], 'fill-extrusion-height': BRH('top'), 'fill-extrusion-base': BRH('base'), 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } }, 'b3-sign');
       // route highlight
       map.addSource('hiline', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'hiline-casing', type: 'line', source: 'hiline', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#FFFFFF', 'line-width': 9, 'line-opacity': 0.9 } }, 'labels-roads');
@@ -1949,7 +2291,7 @@
         collectRoads();
       }, 600);
       let lastCollectCtr = null, lastCollectZoom = -1, sdT = 0;
-      const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); buildBlockMass(); };
+      const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); buildBlockMass(); buildScenery(); };
       map.on('sourcedata', e => {
         if (e.sourceId !== 'basemap' || !e.isSourceLoaded) return;
         clearTimeout(sdT);
@@ -1963,7 +2305,7 @@
       });
       map.on('idle', () => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); });
       let mvT = 0;
-      map.on('moveend', () => { queuePoiLod(); queueTradeCardPos(); if (!lastBlockCtr || map.getCenter().distanceTo(lastBlockCtr) > 350) buildBlockMass(); clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
+      map.on('moveend', () => { queuePoiLod(); queueTradeCardPos(); if (!lastBlockCtr || map.getCenter().distanceTo(lastBlockCtr) > 350) { buildBlockMass(); buildScenery(); } clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
       setTimeout(() => { if (layers.d3) apply3D(); }, 700);
       applyLabelVis();
       // 切城重建后公交图层要跟着新城市走：之前只在平移/开关时重建，切城后图层一直是空的
@@ -2045,7 +2387,8 @@
       try { map.setPaintProperty('traffic-flow', 'line-dasharray', FLOW_DASH[flowDashIdx]); } catch (e) {}
     }
     if (map && segments.length && vehStep) {
-      for (const car of cars) car.d += car.speed * spdF * car.dir * vdt * 2;
+      const _cong = 1.18 - trafficLevel() * 0.58; // 越堵开得越慢：高峰约六成速、深夜畅通
+      for (const car of cars) car.d += car.speed * spdF * _cong * car.dir * vdt * 2;
       const src = map.getSource('cars');
       if (src) src.setData(carsGeoJSON());
     }
@@ -2380,7 +2723,7 @@
     },
     tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, trees: treeCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, trees: treeCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
