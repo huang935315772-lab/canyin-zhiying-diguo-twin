@@ -864,7 +864,7 @@ function immSignAct(id, action, opinion) {
   if (action === 'reject' || action === 'return') {
     if (!opinion || !String(opinion).trim()) return { ok: false, reason: '驳回要写一句话理由' };
   }
-  if (typeof apprAct !== 'function') return { ok: false, reason: '审批引擎未加载' };
+  if (typeof apprAct !== 'function') return { ok: false, reason: '审批单现在递不上去，稍后再试' };
   var before = null;
   try { var d0 = immSignData(id); before = d0 ? d0.status : null; } catch (e) {}
   apprAct(id, action, opinion || (action === 'approve' ? '同意' : ''));
@@ -1526,7 +1526,7 @@ function immPayEnqueueIfBig(a) {
   });
 }
 function immPayOne(apprId) {
-  if (typeof execAppr !== 'function') return { ok: false, reason: '审批引擎未加载' };
+  if (typeof execAppr !== 'function') return { ok: false, reason: '审批单现在递不上去，稍后再试' };
   var before = _immCash();
   execAppr(apprId);
   var a = null;
@@ -1627,7 +1627,7 @@ function immPayrollCeremony() {
 function immPayrollSign() {
   var st = immState();
   _immPayrollDropPreview();
-  if (typeof SIM === 'undefined' || typeof SIM.disbursePayroll !== 'function') return { ok: false, reason: '发薪引擎未加载' };
+  if (typeof SIM === 'undefined' || typeof SIM.disbursePayroll !== 'function') return { ok: false, reason: '工资现在发不出去，稍后再试' };
   var r = SIM.disbursePayroll();
   if (r && r.ok) st.payrollSignedDay = _immDay();
   _immLog('payroll-sign', '发薪签字：' + (r && r.ok ? '已发放' : '未发（' + ((r && r.reason) || '') + '）'), '');

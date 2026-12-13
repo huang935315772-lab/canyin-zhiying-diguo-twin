@@ -16,7 +16,10 @@ const checkOnly = process.argv.includes('--check');
 const BLOCKS = [
   { file: 'sandbox/store.js', start: '/* ================= 中央数据仓 GAME · 统一数据架构 =================', end: '/* ================= /中央数据仓 GAME ================= */' },
   { file: 'sandbox/databoard.js', start: '/* ================= 经营总览 · 数据深化（sandbox/databoard.js）v2.47 =================', end: '/* ================= 门店换新设备 · 账目汇聚 · 选址参谋（sandbox/digital.js）v2.49 =================' },
-  { file: 'sandbox/digital.js', start: '/* ================= 门店换新设备 · 账目汇聚 · 选址参谋（sandbox/digital.js）v2.49 =================', end: '/* ================= twin command center shell ================= */' },
+  { file: 'sandbox/digital.js', start: '/* ================= 门店换新设备 · 账目汇聚 · 选址参谋（sandbox/digital.js）v2.49 =================', end: '/* ================= 年度经营大会（sandbox/annual.js）v2.50 =================' },
+  { file: 'sandbox/annual.js', start: '/* ================= 年度经营大会（sandbox/annual.js）v2.50 =================', end: '/* ================= 董事会 · 监事会（sandbox/governance.js）v2.50 =================' },
+  { file: 'sandbox/governance.js', start: '/* ================= 董事会 · 监事会（sandbox/governance.js）v2.50 =================', end: '/* ================= 透明厨房 · 员工关怀基金 · 社区共建 · 绿色门店（sandbox/csr.js）v2.50 =================' },
+  { file: 'sandbox/csr.js', start: '/* ================= 透明厨房 · 员工关怀基金 · 社区共建 · 绿色门店（sandbox/csr.js）v2.50 =================', end: '/* ================= twin command center shell ================= */' },
   { file: 'sandbox/life.js', start: '/* ================= 员工自主生活与企业生态 · 三层架构 =================', end: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */' },
   { file: 'sandbox/ledger.js', start: '/* ================= SIM V2 阶段 0 · 资金总账（sandbox/ledger.js 拼入，务必与源文件同步改） ================= */', end: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */' },
   { file: 'sandbox/sim.js', start: '/* ================= 实时模拟引擎 SIM · 已并入 twin（集成见 SIM-DESIGN.md §8） ================= */', end: '/* ================= 回看 · 投影层（sandbox/replay/replay.js 拼入，务必与源文件同步改） ================= */' },

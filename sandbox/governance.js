@@ -1,0 +1,944 @@
+/* ================= 董事会 · 监事会（sandbox/governance.js）v2.50 =================
+ * 公司大了，拍板不能只靠一个人。两件事，全部玩家亲手开启、真扣真账，
+ * 默认开局零变化（没立董事会之前，重大事项不拦、融资估值不受影响）：
+ *  1) 董事会：创始人 / 投资人代表 / 员工代表先就座，独立董事从候选人里
+ *     任命、年薪按月摊扣；一届三年，到期改选。每季度开一次会（真扣
+ *     会议费），议案在会上表决——每席按自己的立场看账面说话：投资人
+ *     看钱够不够花，独立董事看风险与欠账，员工代表看会不会伤到门店
+ *     与工资，创始人是提议人。确定性演算，不掷骰子。
+ *     重大事项（大额投资 / 收购 / 分红 / 股权变动）在董事会立起来之后
+ *     须先表决通过才可执行：集成方执行前调 governanceMajorGate(kind,
+ *     amount) 只读核对、执行时调 gvConsumeMajor(kind, amount) 销掉
+ *     这份通过记录（一事一议，用过作废，90 天内有效）。没立董事会时
+ *     gate 一律放行，开局与旧玩法零变化。
+ *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
+ *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
+ *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
+ *     调查仍归审计风控中心，两边不重复立项、不重复收费——本文件只
+ *     只读引用欠费等现成账目，绝不改审计/内控的状态。
+ * 表决结果进决策历史：typeof 守卫调用 history 的 histRecord(kind, title,
+ * detail, amountYuan)（收购/分红/股权/投资四类），同时在本域 decisions
+ * 里留一份，接口不在场也不丢记录。
+ * 治理好坏对融资与估值的影响只经单一出口 governanceFinanceEffect()
+ * 读（rateBp 封顶 -30~+20、valuationMult 封顶 0.99~1.03），本文件
+ * 绝不直接改银行报价或估值数字。
+ * 状态挂 GAME.state.governance，玩家第一次动手才落键；只读与渲染不
+ * 落键；旧档没有这个键照常读（governanceRestore 自愈残缺字段）。
+ * 日界推进走 governanceV250Tick(day)：独董月薪与监事会运营费按月
+ * 摊扣、到期提醒；幂等、跨天补齐；没落键时直接返回、零变化。
+ * 界面文案只写游戏世界里的事（开会、表决、查账、整改），不写系统
+ * 怎么算。
+ * 加载位置建议：store.js / capital 之后（持股只读 GAME.state.capital
+ * .equityStruct，读不到如实标暂无、投资人席位空着）；history 在场时
+ * 表决自动进决策历史，缺席只存本域。全部 typeof 守卫。
+ */
+
+/* ---- 钱与节奏（集中放置，便于日后调） ---- */
+var GV_PARAMS = {
+  boardSetupCost: 60000,      /* 立董事会：章程、登记、第一次筹备会 */
+  boardTermDays: 1095,        /* 一届三年 */
+  reelectCost: 20000,         /* 到期改选开一次股东会 */
+  meetingCost: 30000,         /* 开一次董事会（与五年规划修编会同数） */
+  meetingEveryDays: 90,       /* 每季度开一次 */
+  majorInvestYuan: 500000,    /* 投资满这个数算重大事项（与审批链董事会级同线） */
+  approvalValidDays: 90,      /* 表决通过后多久内可执行 */
+  maxIndependent: 3,          /* 独立董事最多三席 */
+  supSetupCost: 80000,        /* 立监事会：章程、登记、三位监事到岗 */
+  supMonthlyCost: 12000,      /* 监事会每月运营费（监事津贴与查账人手） */
+  supCheckCost: 25000,        /* 监事会翻一次账 */
+  supCheckEveryDays: 90,      /* 每季度查一次 */
+  payEveryDays: 30            /* 独董年薪、监事运营费按月摊扣 */
+};
+/* 独立董事候选人：年薪按月摊扣（年薪须能被 12 整除，月薪不带零头） */
+var GV_CANDIDATES = [
+  { id: 'chen', name: '陈守正', from: '做了二十年审计，账目上的事瞒不过他', annualYuan: 180000 },
+  { id: 'zhou', name: '周明澜', from: '律所合伙人，合同与股权的事最拿手', annualYuan: 240000 },
+  { id: 'wu', name: '吴嘉树', from: '连锁餐饮老将，开过两百多家店', annualYuan: 156000 }
+];
+/* 议案种类：major 的种类无论金额都要上会；投资看金额线 */
+var GV_KINDS = {
+  invest:   { label: '大额投资', hist: '投资', alwaysMajor: false },
+  acquire:  { label: '收购',     hist: '收购', alwaysMajor: true },
+  dividend: { label: '分红',     hist: '分红', alwaysMajor: true },
+  equity:   { label: '股权变动', hist: '股权', alwaysMajor: true },
+  other:    { label: '其他事项', hist: '其他', alwaysMajor: false }
+};
+var GV_SEAT_LABEL = { founder: '创始人', investor: '投资人代表', independent: '独立董事', employee: '员工代表' };
+
+function _gvState() {
+  try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
+}
+function _gvDay() { var st = _gvState(); return (st && st.time && typeof st.time.day === 'number') ? st.time.day : 0; }
+function _gvNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _gvClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _gvMoney(yuan) {
+  if (yuan == null) return '暂无';
+  var n = Math.round(yuan);
+  return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('en-US');
+}
+function _gvEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _gvPeek() {
+  var st = _gvState();
+  return (st && st.governance && typeof st.governance === 'object' && !Array.isArray(st.governance)) ? st.governance : null;
+}
+function _gvToday() { var g = _gvPeek(); return Math.max(_gvDay(), (g && _gvNum(g.lastDay) != null) ? g.lastDay : 0); }
+function _gvFresh() {
+  return { board: null, supervisory: null, proposals: [], meetings: [], decisions: [],
+    arrears: 0, lastDay: _gvDay(), seq: 0, log: [] };
+}
+function _gvEnsure() {
+  var st = _gvState();
+  if (!st) return null;
+  if (!st.governance || typeof st.governance !== 'object' || Array.isArray(st.governance)) st.governance = _gvFresh();
+  var g = st.governance;
+  if (!Array.isArray(g.proposals)) g.proposals = [];
+  if (!Array.isArray(g.meetings)) g.meetings = [];
+  if (!Array.isArray(g.decisions)) g.decisions = [];
+  if (_gvNum(g.arrears) == null || g.arrears < 0) g.arrears = 0;
+  if (_gvNum(g.lastDay) == null) g.lastDay = _gvDay();
+  if (_gvNum(g.seq) == null) g.seq = 0;
+  if (!Array.isArray(g.log)) g.log = [];
+  return g;
+}
+function _gvLog(g, text) {
+  g.log.push({ day: _gvToday(), text: text });
+  if (g.log.length > 60) g.log.splice(0, g.log.length - 60);
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.say === 'function') SIM.say('CEO 办公室', '董事会', text, '经营'); } catch (e) {}
+}
+function _gvCash() { var st = _gvState(); return st && st.money ? _gvNum(st.money.cash) : null; }
+function _gvSpend(amount, why, bizId) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      return !!GAME.mut.money.spend(amount, why, { acct: 'misc', bizRef: { type: 'governance', id: bizId || '' }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+function _gvBump() { try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {} }
+/* 持股只读：capital 域 equityStruct（创始人/投资人/员工平台），读不到全为 null */
+function _gvEquity() {
+  var st = _gvState();
+  var eq = (st && st.capital && st.capital.equityStruct && typeof st.capital.equityStruct === 'object')
+    ? st.capital.equityStruct : null;
+  if (!eq) return { founderPct: null, investorPct: null, platformPct: null };
+  return { founderPct: _gvNum(eq.founderPct), investorPct: _gvNum(eq.investorPct), platformPct: _gvNum(eq.platformPct) };
+}
+function _gvCandidate(id) {
+  for (var i = 0; i < GV_CANDIDATES.length; i++) if (GV_CANDIDATES[i].id === id) return GV_CANDIDATES[i];
+  return null;
+}
+function _gvBoard() { var g = _gvPeek(); return (g && g.board && typeof g.board === 'object') ? g.board : null; }
+function _gvSup() { var g = _gvPeek(); return (g && g.supervisory && typeof g.supervisory === 'object') ? g.supervisory : null; }
+function _gvSeats() { var b = _gvBoard(); return (b && Array.isArray(b.seats)) ? b.seats : []; }
+function _gvOpenFindings() {
+  var s = _gvSup();
+  return (s && Array.isArray(s.findings)) ? s.findings.filter(function (f) { return f && f.status === 'open'; }) : [];
+}
+function gvIsMajor(kind, amount) {
+  var def = GV_KINDS[kind];
+  if (!def) return false;
+  if (def.alwaysMajor) return true;
+  return kind === 'invest' && (_gvNum(amount) || 0) >= GV_PARAMS.majorInvestYuan;
+}
+
+/* ================= 1) 董事会构成 ================= */
+/* 立董事会：创始人、员工代表就座；投资人持股读得到且大于 0，投资人
+ * 代表就座，读不到席位先空着（如实标暂无，不编持股）。真扣筹备费。 */
+function gvEstablishBoard() {
+  if (_gvBoard()) return { ok: false, reason: '董事会已经立起来了。' };
+  var cost = GV_PARAMS.boardSetupCost;
+  var cash = _gvCash();
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: '账上现金不够：立董事会要 ' + _gvMoney(cost) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(cost, '立董事会：章程、登记与筹备会', 'board-setup')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var day = _gvToday();
+  var eq = _gvEquity();
+  var seats = [
+    { id: 'founder', type: 'founder', name: '创始人（你）', sinceDay: day },
+    { id: 'investor', type: 'investor', name: '早期投资人代表', sinceDay: day,
+      vacant: !(eq.investorPct != null && eq.investorPct > 0) },
+    { id: 'employee', type: 'employee', name: '员工代表', sinceDay: day }
+  ];
+  g.board = { establishedDay: day, termStartDay: day, termEndDay: day + GV_PARAMS.boardTermDays,
+    seats: seats, nextMeetingDay: day + GV_PARAMS.meetingEveryDays, lastMeetingDay: null, meetingsHeld: 0 };
+  _gvLog(g, '董事会立起来了：创始人、员工代表就座' +
+    (seats[1].vacant ? '，投资人代表席位先空着' : '，投资人代表也到了') +
+    '。往后大额投资、收购、分红、股权变动都要先上会表决。');
+  _gvBump();
+  return { ok: true, cost: cost, termEndDay: g.board.termEndDay, nextMeetingDay: g.board.nextMeetingDay };
+}
+/* 任命独立董事：首月薪水当场真扣，之后每月摊扣；一人一席，最多三席。 */
+function gvAppointIndependent(candidateId) {
+  var b = _gvBoard();
+  if (!b) return { ok: false, reason: '先立董事会，才有独立董事的席位。' };
+  var cand = _gvCandidate(candidateId);
+  if (!cand) return { ok: false, reason: '候选人名单里没有这位。' };
+  var seats = _gvSeats();
+  if (seats.some(function (s) { return s && s.type === 'independent' && s.candidateId === cand.id; })) {
+    return { ok: false, reason: cand.name + '已经在董事会里了。' };
+  }
+  var indCount = seats.filter(function (s) { return s && s.type === 'independent'; }).length;
+  if (indCount >= GV_PARAMS.maxIndependent) return { ok: false, reason: '独立董事三席已经坐满了。' };
+  var monthly = Math.round(cand.annualYuan / 12);
+  var cash = _gvCash();
+  if (cash == null || cash < monthly) {
+    return { ok: false, reason: '账上现金不够：请' + cand.name + '来，首月薪水就要 ' + _gvMoney(monthly) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(monthly, '独立董事' + cand.name + '首月薪水', 'independent-' + cand.id)) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var day = _gvToday();
+  var seat = { id: 'ind-' + cand.id, type: 'independent', candidateId: cand.id, name: cand.name,
+    annualYuan: cand.annualYuan, monthlyYuan: monthly, sinceDay: day, nextPayDay: day + GV_PARAMS.payEveryDays };
+  g.board.seats.push(seat);
+  _gvLog(g, cand.name + '出任独立董事，年薪 ' + _gvMoney(cand.annualYuan) + ' 按月发，首月 ' + _gvMoney(monthly) + ' 已付。');
+  _gvBump();
+  return { ok: true, seatId: seat.id, name: cand.name, monthlyYuan: monthly, nextPayDay: seat.nextPayDay };
+}
+/* 请独立董事离席：补一个月薪水作交接，席位空出来。 */
+function gvRemoveIndependent(seatId) {
+  var b = _gvBoard();
+  if (!b) return { ok: false, reason: '还没有董事会。' };
+  var seat = _gvSeats().filter(function (s) { return s && s.id === seatId && s.type === 'independent'; })[0] || null;
+  if (!seat) return { ok: false, reason: '没有这位独立董事。' };
+  var cost = seat.monthlyYuan || Math.round((seat.annualYuan || 0) / 12);
+  var cash = _gvCash();
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: '账上现金不够：请' + seat.name + '离席要补一个月薪水 ' + _gvMoney(cost) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(cost, '独立董事' + seat.name + '离席交接', 'independent-out-' + seat.candidateId)) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  g.board.seats = g.board.seats.filter(function (s) { return s && s.id !== seatId; });
+  _gvLog(g, seat.name + '离开了董事会，补了一个月薪水作交接。');
+  _gvBump();
+  return { ok: true, seatId: seatId, cost: cost };
+}
+/* 任期满了改选：开一次股东会真扣，在任的人续一届。没到期不能提前改。 */
+function gvReelectBoard() {
+  var b = _gvBoard();
+  if (!b) return { ok: false, reason: '还没有董事会。' };
+  var day = _gvToday();
+  if (day < b.termEndDay) {
+    return { ok: false, reason: '这一届董事会还没到期（还剩 ' + (b.termEndDay - day) + ' 天），到期再改选。' };
+  }
+  var cost = GV_PARAMS.reelectCost;
+  var cash = _gvCash();
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: '账上现金不够：改选开股东会要 ' + _gvMoney(cost) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(cost, '董事会到期改选股东会', 'board-reelect')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  g.board.termStartDay = day;
+  g.board.termEndDay = day + GV_PARAMS.boardTermDays;
+  /* 改选时再看一次持股：投资人席位该坐人就坐人 */
+  var eq = _gvEquity();
+  g.board.seats.forEach(function (s) {
+    if (s && s.type === 'investor') s.vacant = !(eq.investorPct != null && eq.investorPct > 0);
+  });
+  _gvLog(g, '董事会改选完成，在任董事续一届，任期到第 ' + g.board.termEndDay + ' 天。');
+  _gvBump();
+  return { ok: true, cost: cost, termEndDay: g.board.termEndDay };
+}
+
+/* ================= 2) 议案与表决 ================= */
+function gvPropose(kind, title, amount) {
+  var b = _gvBoard();
+  if (!b) return { ok: false, reason: '先立董事会，议案才有地方上会。' };
+  if (!GV_KINDS[kind]) return { ok: false, reason: '议案种类不对：大额投资、收购、分红、股权变动或其他事项。' };
+  title = String(title == null ? '' : title).trim();
+  if (!title) return { ok: false, reason: '议案得有个说法，写清要办什么事。' };
+  amount = Math.round(_gvNum(amount) || 0);
+  if (amount < 0) return { ok: false, reason: '议案金额不能是负数。' };
+  var g = _gvEnsure();
+  g.seq += 1;
+  var p = { id: 'gvp-' + g.seq, kind: kind, title: title, amount: amount,
+    major: gvIsMajor(kind, amount), status: 'pending', proposedDay: _gvToday(),
+    decidedDay: null, votes: [], approve: 0, oppose: 0, validUntilDay: null, consumedDay: null };
+  g.proposals.push(p);
+  _gvLog(g, '议案上了桌：「' + title + '」（' + GV_KINDS[kind].label +
+    (amount ? '，' + _gvMoney(amount) : '') + '），等下次董事会表决。');
+  _gvBump();
+  return { ok: true, proposal: p };
+}
+/* 每席立场（确定性，看账面说话）：
+ * 创始人是提议人，赞成；投资人看这笔钱占现金多少、分红是否伤筋动骨；
+ * 独立董事更严，还看有没有欠费与未整改的问题；员工代表怕现金被抽干
+ * 伤门店与工资，分红最谨慎。理由写进表决记录，玩家看得懂。 */
+function _gvVote(seat, p, ctx) {
+  var amount = p.amount || 0;
+  var cash = ctx.cash;
+  var ratio = (cash != null && cash > 0) ? amount / cash : (amount > 0 ? 99 : 0);
+  var pctTxt = cash != null && cash > 0 ? '约占账上现金的 ' + Math.round(ratio * 100) + '%' : '账上现金暂无';
+  if (seat.type === 'founder') return { vote: 'approve', why: '提议人，赞成推进。' };
+  if (seat.type === 'investor') {
+    if (p.kind === 'dividend') {
+      return ratio <= 0.5
+        ? { vote: 'approve', why: '分红' + pctTxt + '，分完公司还转得动，赞成。' }
+        : { vote: 'oppose', why: '分红' + pctTxt + '，分完现金太紧，反对。' };
+    }
+    if (p.kind === 'equity') {
+      return ctx.openFindings === 0 && ctx.arrears === 0
+        ? { vote: 'approve', why: '账面干净，股权变动可以谈，赞成。' }
+        : { vote: 'oppose', why: '还有没整改完的问题，先理清再动股权，反对。' };
+    }
+    return ratio <= 0.5
+      ? { vote: 'approve', why: '这笔钱' + pctTxt + '，花得起，赞成。' }
+      : { vote: 'oppose', why: '这笔钱' + pctTxt + '，花完现金见底，反对。' };
+  }
+  if (seat.type === 'independent') {
+    if (ctx.arrears > 0) return { vote: 'oppose', why: '公司还欠着 ' + _gvMoney(ctx.arrears) + ' 没付，先把欠账清了再议大事，反对。' };
+    if (ctx.openFindings > 0) return { vote: 'oppose', why: '监事会查出的问题还没整改完，先整改再议大事，反对。' };
+    if (p.kind === 'dividend' || p.kind === 'equity') {
+      return ratio <= 0.35
+        ? { vote: 'approve', why: '金额' + pctTxt + '，不伤公司元气，赞成。' }
+        : { vote: 'oppose', why: '金额' + pctTxt + '，对股东与公司都太重，反对。' };
+    }
+    return ratio <= 0.4
+      ? { vote: 'approve', why: '金额' + pctTxt + '，风险可控，赞成。' }
+      : { vote: 'oppose', why: '金额' + pctTxt + '，一旦失手公司要伤筋动骨，反对。' };
+  }
+  /* 员工代表 */
+  if (p.kind === 'dividend') {
+    return ratio <= 0.2
+      ? { vote: 'approve', why: '分红不多，不影响门店与工资，赞成。' }
+      : { vote: 'oppose', why: '钱分走太多，怕门店周转与工资受影响，反对。' };
+  }
+  if (p.kind === 'equity') return { vote: 'approve', why: '股权的事不直接动门店，赞成。' };
+  return ratio <= 0.6
+    ? { vote: 'approve', why: '投下去门店有活干、大家有奔头，赞成。' }
+    : { vote: 'oppose', why: '这笔钱' + pctTxt + '，怕投完门店没钱周转，反对。' };
+}
+function _gvRecordDecision(p, passed) {
+  var g = _gvEnsure();
+  var def = GV_KINDS[p.kind] || GV_KINDS.other;
+  var title = '董事会表决「' + p.title + '」' + (passed ? '通过' : '未通过') + '（' + p.id + '）';
+  var detail = def.label + (p.amount ? ' ' + _gvMoney(p.amount) : '') + '，赞成 ' + p.approve +
+    ' 票、反对 ' + p.oppose + ' 票。' +
+    (passed ? '通过后 ' + GV_PARAMS.approvalValidDays + ' 天内可执行。' : '这件事先放下，条件变了再上会。');
+  g.decisions.push({ day: _gvToday(), proposalId: p.id, kind: p.kind, title: title,
+    detail: detail, amount: p.amount, passed: passed });
+  if (g.decisions.length > 100) g.decisions.splice(0, g.decisions.length - 100);
+  try {
+    if (typeof histRecord === 'function') histRecord(def.hist, title, detail, p.amount || null);
+  } catch (e) {}
+}
+/* 开董事会：真扣会议费，桌上待表决的议案逐个表决；没议案就开季度
+ * 例会听经营汇报。任期已满未改选的董事会不能表决。钱不够不开会、
+ * 议案原样留桌上，零副作用。 */
+function gvHoldBoardMeeting() {
+  var b = _gvBoard();
+  if (!b) return { ok: false, reason: '先立董事会，才有会可开。' };
+  var day = _gvToday();
+  if (day >= b.termEndDay) {
+    return { ok: false, reason: '这一届董事会任期已满，先改选再开会表决。' };
+  }
+  var cost = GV_PARAMS.meetingCost;
+  var cash = _gvCash();
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: '账上现金不够：开一次董事会要 ' + _gvMoney(cost) + '，账上只有 ' + _gvMoney(cash) + '，议案先留桌上。' };
+  }
+  if (!_gvSpend(cost, '召开董事会', 'board-meeting')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var ctx = { cash: _gvCash(), arrears: Math.round(g.arrears || 0), openFindings: _gvOpenFindings().length };
+  var voters = g.board.seats.filter(function (s) { return s && !s.vacant; });
+  var decided = [];
+  g.proposals.forEach(function (p) {
+    if (!p || p.status !== 'pending') return;
+    p.votes = voters.map(function (seat) {
+      var v = _gvVote(seat, p, ctx);
+      return { seatId: seat.id, seatType: seat.type, name: seat.name, vote: v.vote, why: v.why };
+    });
+    p.approve = p.votes.filter(function (v) { return v.vote === 'approve'; }).length;
+    p.oppose = p.votes.filter(function (v) { return v.vote === 'oppose'; }).length;
+    var passed = p.approve > p.oppose;
+    p.status = passed ? 'approved' : 'rejected';
+    p.decidedDay = day;
+    p.validUntilDay = passed ? day + GV_PARAMS.approvalValidDays : null;
+    decided.push(p);
+    _gvRecordDecision(p, passed);
+  });
+  g.board.lastMeetingDay = day;
+  g.board.meetingsHeld = (g.board.meetingsHeld || 0) + 1;
+  g.board.nextMeetingDay = day + GV_PARAMS.meetingEveryDays;
+  var meeting = { day: day, cost: cost, proposalIds: decided.map(function (p) { return p.id; }),
+    text: decided.length
+      ? '董事会开完：' + decided.map(function (p) {
+          return '「' + p.title + '」' + (p.status === 'approved' ? '通过' : '未通过') +
+            '（赞成 ' + p.approve + '、反对 ' + p.oppose + '）';
+        }).join('；') + '。'
+      : '董事会开完季度例会，听了经营汇报，桌上没有待表决的议案。' };
+  g.meetings.push(meeting);
+  if (g.meetings.length > 40) g.meetings.splice(0, g.meetings.length - 40);
+  _gvLog(g, meeting.text);
+  _gvBump();
+  return { ok: true, cost: cost, day: day, decided: decided, nextMeetingDay: g.board.nextMeetingDay, text: meeting.text };
+}
+/* 重大事项拦截口径（集成方执行前只读核对）：
+ * 没立董事会 / 不是重大事项 → 放行（开局零变化）；
+ * 立了董事会且是重大事项 → 须有一份已通过、未用过、未过期、金额
+ * 够覆盖的同类议案，否则拦下并说清下一步。 */
+function governanceMajorGate(kind, amount) {
+  amount = Math.round(_gvNum(amount) || 0);
+  var def = GV_KINDS[kind];
+  if (!def) return { allowed: false, required: true, reason: '事项种类不对，先说清是大额投资、收购、分红还是股权变动。' };
+  if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
+  if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
+  var day = _gvToday();
+  var g = _gvPeek();
+  var hit = (g && Array.isArray(g.proposals) ? g.proposals : []).filter(function (p) {
+    return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
+      p.validUntilDay != null && day <= p.validUntilDay && (p.amount || 0) >= amount;
+  })[0] || null;
+  if (hit) {
+    return { allowed: true, required: true, proposalId: hit.id,
+      reason: '董事会已通过「' + hit.title + '」（赞成 ' + hit.approve + '、反对 ' + hit.oppose + '），可以执行。' };
+  }
+  return { allowed: false, required: true,
+    reason: def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+}
+/* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。 */
+function gvConsumeMajor(kind, amount) {
+  var gate = governanceMajorGate(kind, amount);
+  if (!gate.allowed) return { ok: false, reason: gate.reason, required: gate.required };
+  if (!gate.required) return { ok: true, required: false, reason: gate.reason };
+  var g = _gvEnsure();
+  var p = g.proposals.filter(function (x) { return x && x.id === gate.proposalId; })[0];
+  if (p) p.consumedDay = _gvToday();
+  _gvLog(g, '按董事会通过的「' + (p ? p.title : '') + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
+  _gvBump();
+  return { ok: true, required: true, proposalId: gate.proposalId, reason: gate.reason };
+}
+
+/* ================= 3) 监事会 ================= */
+function gvEstablishSupervisory() {
+  if (_gvSup()) return { ok: false, reason: '监事会已经立起来了。' };
+  var total = GV_PARAMS.supSetupCost + GV_PARAMS.supMonthlyCost;
+  var cash = _gvCash();
+  if (cash == null || cash < total) {
+    return { ok: false, reason: '账上现金不够：立监事会连首月运营费要 ' + _gvMoney(total) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(total, '立监事会与首月运营费', 'supervisory-setup')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var day = _gvToday();
+  g.supervisory = { establishedDay: day, monthlyYuan: GV_PARAMS.supMonthlyCost,
+    nextPayDay: day + GV_PARAMS.payEveryDays, nextCheckDay: day, lastCheckDay: null,
+    checksHeld: 0, findings: [], reports: [] };
+  _gvLog(g, '监事会立起来了，三位监事到岗，往后定期翻财务与关联往来的账。');
+  _gvBump();
+  return { ok: true, cost: total, monthlyYuan: GV_PARAMS.supMonthlyCost };
+}
+/* 只读现查的问题（不编数）：关联往来未了结、欠费、借债压现金。
+ * 审计/内控那边的事不在这里重复立项。 */
+function _gvFindIssues() {
+  var st = _gvState();
+  var issues = [];
+  var founder = (st && st.founder && typeof st.founder === 'object') ? st.founder : null;
+  var related = [];
+  if (founder) {
+    ['related', 'relatedWarnings'].forEach(function (k) {
+      if (Array.isArray(founder[k])) related = related.concat(founder[k]);
+    });
+  }
+  var open = related.filter(function (r) {
+    if (!r || typeof r !== 'object') return false;
+    var s = String(r.status || '');
+    return !/已结|已处理|已整改|已关闭|已拦截/.test(s);
+  });
+  if (open.length) {
+    var amt = open.reduce(function (n, r) { return n + Math.abs(_gvNum(r.amountYuan) || 0); }, 0);
+    issues.push({ kind: 'related', title: '关联往来有 ' + open.length + ' 笔没了结',
+      detail: '创始人与公司之间的往来还有 ' + open.length + ' 笔没给说法' +
+        (amt ? '，涉及 ' + _gvMoney(amt) : '') + '，合同与定价要补齐。',
+      fixCost: _gvClamp(15000 + Math.round(amt * 0.02 / 100) * 100, 15000, 80000) });
+  }
+  var g = _gvPeek();
+  var digitalArrears = (st && st.digital && _gvNum(st.digital.arrears) > 0) ? Math.round(st.digital.arrears) : 0;
+  var arrears = Math.round((g && g.arrears) || 0) + digitalArrears;
+  if (arrears > 0) {
+    issues.push({ kind: 'arrears', title: '有 ' + _gvMoney(arrears) + ' 欠费没付',
+      detail: '欠费挂在账上，供应商与合作方都看得见。整改费是请人把欠账理清的钱，欠费本身另行补交，不重复算。',
+      fixCost: 5000 });
+  }
+  var cash = _gvCash();
+  var loan = (st && st.money) ? _gvNum(st.money.loan) : null;
+  if (cash != null && loan != null && loan > 0 && loan > cash * 2) {
+    issues.push({ kind: 'debt', title: '借款压得比现金还重',
+      detail: '账上现金 ' + _gvMoney(cash) + '，借款 ' + _gvMoney(loan) + '，还款安排要摆到桌面上说清。',
+      fixCost: 20000 });
+  }
+  return issues;
+}
+/* 监事会查账：真扣查账费，报告留档；查出的问题立整改（同类未整改的
+ * 不重复立）。没到定期查账的日子不能提前翻。 */
+function gvRunSupervisoryCheck() {
+  var s = _gvSup();
+  if (!s) return { ok: false, reason: '先立监事会，才有人翻账。' };
+  var day = _gvToday();
+  if (s.lastCheckDay != null && day < s.nextCheckDay) {
+    return { ok: false, reason: '上次查账刚过没多久，下次定期查账在第 ' + s.nextCheckDay + ' 天（还剩 ' + (s.nextCheckDay - day) + ' 天）。' };
+  }
+  var cost = GV_PARAMS.supCheckCost;
+  var cash = _gvCash();
+  if (cash == null || cash < cost) {
+    return { ok: false, reason: '账上现金不够：监事会翻一次账要 ' + _gvMoney(cost) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  var issues = _gvFindIssues();
+  if (!_gvSpend(cost, '监事会定期查账', 'supervisory-check')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var added = [];
+  issues.forEach(function (it) {
+    var dup = g.supervisory.findings.some(function (f) { return f && f.kind === it.kind && f.status === 'open'; });
+    if (dup) return;
+    g.seq += 1;
+    var f = { id: 'gvf-' + g.seq, kind: it.kind, title: it.title, detail: it.detail,
+      fixCost: it.fixCost, status: 'open', foundDay: day, fixedDay: null };
+    g.supervisory.findings.push(f);
+    added.push(f);
+  });
+  var openCount = _gvOpenFindings().length;
+  var report = { day: day, cost: cost, found: added.map(function (f) { return f.id; }),
+    text: added.length
+      ? '监事会查完账，查出 ' + added.length + ' 个问题：' + added.map(function (f) { return f.title; }).join('；') + '。整改一项项来。'
+      : (openCount
+        ? '监事会查完账，这次没添新问题，先前 ' + openCount + ' 个问题还等着整改。'
+        : '监事会查完账，财务与关联往来都干净，没有要整改的问题。') };
+  g.supervisory.reports.push(report);
+  if (g.supervisory.reports.length > 40) g.supervisory.reports.splice(0, g.supervisory.reports.length - 40);
+  g.supervisory.lastCheckDay = day;
+  g.supervisory.nextCheckDay = day + GV_PARAMS.supCheckEveryDays;
+  g.supervisory.checksHeld = (g.supervisory.checksHeld || 0) + 1;
+  _gvLog(g, report.text);
+  _gvBump();
+  return { ok: true, cost: cost, day: day, findings: added, openCount: openCount,
+    nextCheckDay: g.supervisory.nextCheckDay, text: report.text };
+}
+/* 整改：真扣整改费，问题销账；钱不够问题原样留着。 */
+function gvFixFinding(findingId) {
+  var s = _gvSup();
+  if (!s) return { ok: false, reason: '还没有监事会。' };
+  var f = (Array.isArray(s.findings) ? s.findings : []).filter(function (x) { return x && x.id === findingId; })[0] || null;
+  if (!f) return { ok: false, reason: '没有这个问题。' };
+  if (f.status !== 'open') return { ok: false, reason: '这个问题已经整改完了。' };
+  var cash = _gvCash();
+  if (cash == null || cash < f.fixCost) {
+    return { ok: false, reason: '账上现金不够：整改「' + f.title + '」要 ' + _gvMoney(f.fixCost) + '，账上只有 ' + _gvMoney(cash) + '。' };
+  }
+  if (!_gvSpend(f.fixCost, '监事会整改：' + f.title, 'fix-' + f.id)) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  var g = _gvEnsure();
+  var rec = g.supervisory.findings.filter(function (x) { return x && x.id === findingId; })[0];
+  rec.status = 'fixed';
+  rec.fixedDay = _gvToday();
+  _gvLog(g, '整改完了：「' + rec.title + '」，花了 ' + _gvMoney(rec.fixCost) + '，监事会销了账。');
+  _gvBump();
+  return { ok: true, findingId: findingId, cost: rec.fixCost, openCount: _gvOpenFindings().length };
+}
+
+/* ================= 4) 治理好坏 → 融资与估值（单一出口，封顶） ================= */
+function gvScore() {
+  var g = _gvPeek();
+  if (!g || (!g.board && !g.supervisory)) return { started: false, score: 0, parts: [] };
+  var day = _gvToday();
+  var parts = [];
+  var score = 0;
+  if (g.board) {
+    score += 25; parts.push('董事会立起来了');
+    var ind = _gvSeats().filter(function (s) { return s && s.type === 'independent'; }).length;
+    var indPts = [0, 15, 25, 30][Math.min(ind, 3)];
+    score += indPts;
+    if (ind) parts.push('独立董事 ' + ind + ' 位在座');
+    if (day >= g.board.termEndDay) { score -= 10; parts.push('董事会任期已满还没改选'); }
+    else if (g.board.lastMeetingDay != null && day <= g.board.nextMeetingDay) { score += 10; parts.push('董事会按季度开会'); }
+    else if (g.board.lastMeetingDay == null && day <= g.board.nextMeetingDay) { score += 5; parts.push('董事会还没开过会'); }
+    else parts.push('董事会开会拖过了季度');
+  }
+  if (g.supervisory) {
+    score += 20; parts.push('监事会立起来了');
+    if (g.supervisory.lastCheckDay != null && day <= g.supervisory.nextCheckDay + 30) { score += 5; parts.push('监事会按期查账'); }
+  }
+  var open = _gvOpenFindings().length;
+  if (open) { score -= Math.min(20, open * 10); parts.push('有 ' + open + ' 个问题等着整改'); }
+  if ((g.arrears || 0) > 0) { score -= 10; parts.push('独董薪水或监事会运营费欠着'); }
+  return { started: true, score: _gvClamp(Math.round(score), 0, 100), parts: parts };
+}
+/* 唯一出口：银行与投资人只读这里。没动手时 rateBp 0、倍率 1，零变化；
+ * 治理越齐整，借钱越便宜、估值越被看好，封顶不许过头。 */
+function governanceFinanceEffect() {
+  var s = gvScore();
+  if (!s.started) {
+    return { started: false, score: 0, rateBp: 0, valuationMult: 1,
+      text: '董事会与监事会还没立起来，银行与投资人照旧看账面说话。' };
+  }
+  var rateBp = _gvClamp(Math.round((55 - s.score) * 0.8), -30, 20);
+  var valuationMult = Math.round(_gvClamp(1 + (s.score - 55) * 0.0007, 0.99, 1.03) * 10000) / 10000;
+  var text = rateBp < 0
+    ? '公司治理齐整，银行与投资人看得放心：借钱利率有望低约 ' + (Math.abs(rateBp) / 100).toFixed(2) + ' 个百分点，估值也更被看好。'
+    : rateBp > 0
+      ? '公司治理还没齐整，银行与投资人心里没底：借钱利率可能高约 ' + (rateBp / 100).toFixed(2) + ' 个百分点。把独立董事请齐、监事会立起来、问题整改完，会好很多。'
+      : '公司治理中规中矩，银行与投资人照账面说话。';
+  return { started: true, score: s.score, rateBp: rateBp, valuationMult: valuationMult, text: text };
+}
+
+/* ================= 总览 / 欠费 / 日界推进 ================= */
+function gvOverview() {
+  var g = _gvPeek();
+  var b = _gvBoard();
+  var s = _gvSup();
+  var day = _gvToday();
+  var eq = _gvEquity();
+  var seats = _gvSeats().map(function (seat) {
+    return { id: seat.id, type: seat.type, typeLabel: GV_SEAT_LABEL[seat.type] || seat.type,
+      name: seat.name, vacant: !!seat.vacant,
+      annualYuan: seat.annualYuan || null, monthlyYuan: seat.monthlyYuan || null,
+      sinceDay: seat.sinceDay || null, nextPayDay: seat.nextPayDay || null };
+  });
+  var seatedIds = {};
+  seats.forEach(function (seat) { if (seat.type === 'independent') seatedIds[seat.id] = 1; });
+  var candidates = GV_CANDIDATES.filter(function (c) { return !seatedIds['ind-' + c.id]; })
+    .map(function (c) {
+      return { id: c.id, name: c.name, from: c.from, annualYuan: c.annualYuan,
+        monthlyYuan: Math.round(c.annualYuan / 12) };
+    });
+  var proposals = (g && Array.isArray(g.proposals)) ? g.proposals : [];
+  return {
+    started: !!g,
+    equity: eq,
+    board: b ? { establishedDay: b.establishedDay, termEndDay: b.termEndDay,
+      termExpired: day >= b.termEndDay, termDaysLeft: Math.max(0, b.termEndDay - day),
+      nextMeetingDay: b.nextMeetingDay, meetingOverdue: day > b.nextMeetingDay,
+      lastMeetingDay: b.lastMeetingDay, meetingsHeld: b.meetingsHeld || 0, seats: seats } : null,
+    candidates: b ? candidates : [],
+    pendingProposals: proposals.filter(function (p) { return p && p.status === 'pending'; }),
+    decidedProposals: proposals.filter(function (p) { return p && p.status !== 'pending'; }).slice(-8).reverse(),
+    meetings: (g && Array.isArray(g.meetings)) ? g.meetings.slice(-4).reverse() : [],
+    supervisory: s ? { establishedDay: s.establishedDay, monthlyYuan: s.monthlyYuan,
+      nextCheckDay: s.nextCheckDay, checkDue: day >= s.nextCheckDay,
+      lastCheckDay: s.lastCheckDay, checksHeld: s.checksHeld || 0,
+      openFindings: _gvOpenFindings(),
+      reports: (Array.isArray(s.reports) ? s.reports.slice(-4).reverse() : []) } : null,
+    arrears: g ? Math.round(g.arrears || 0) : 0,
+    finance: governanceFinanceEffect(),
+    scoreParts: gvScore().parts,
+    log: (g && Array.isArray(g.log)) ? g.log.slice(-6).reverse() : []
+  };
+}
+function gvPayArrears() {
+  var g = _gvPeek();
+  if (!g || !(g.arrears > 0)) return { ok: false, reason: '没有欠着的薪水与运营费。' };
+  var cash = _gvCash();
+  var pay = Math.min(Math.round(g.arrears), Math.max(0, Math.floor(cash || 0)));
+  if (pay <= 0) return { ok: false, reason: '账上没钱补交，先回款再说。' };
+  if (!_gvSpend(pay, '补交独立董事薪水与监事会运营费欠费', 'arrears')) {
+    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+  }
+  g.arrears = Math.round(g.arrears) - pay;
+  _gvLog(g, '补交了 ' + _gvMoney(pay) + ' 欠费' + (g.arrears > 0 ? '，还欠 ' + _gvMoney(g.arrears) + '。' : '，欠费清了。'));
+  _gvBump();
+  return { ok: true, paid: pay, arrears: g.arrears };
+}
+/* 日界推进：独董月薪、监事会运营费到月真扣（跨多月一次补齐，付不齐
+ * 记欠费）；会议、查账、改选到期只提醒不自动开（开会查账要玩家亲手
+ * 点）。幂等：同一天重复调不重复扣。没落键直接返回，零变化。 */
+function governanceV250Tick(day) {
+  var g = _gvPeek();
+  if (!g) return { changed: false, reason: 'not-started' };
+  day = (_gvNum(day) != null) ? Math.round(day) : _gvDay();
+  var last = (_gvNum(g.lastDay) != null) ? Math.round(g.lastDay) : day;
+  if (day <= last) return { changed: false, reason: 'already' };
+  var events = [];
+  var due = 0;
+  _gvSeats().forEach(function (seat) {
+    if (!seat || seat.type !== 'independent') return;
+    while (seat.nextPayDay != null && seat.nextPayDay <= day) {
+      due += seat.monthlyYuan || 0;
+      seat.nextPayDay += GV_PARAMS.payEveryDays;
+    }
+  });
+  if (g.supervisory) {
+    while (g.supervisory.nextPayDay != null && g.supervisory.nextPayDay <= day) {
+      due += g.supervisory.monthlyYuan || 0;
+      g.supervisory.nextPayDay += GV_PARAMS.payEveryDays;
+    }
+  }
+  due = Math.round(due);
+  var paid = 0;
+  if (due > 0) {
+    var cash = _gvCash();
+    paid = Math.min(due, Math.max(0, Math.floor(cash || 0)));
+    if (paid > 0 && !_gvSpend(paid, '独立董事薪水与监事会运营费', 'monthly')) paid = 0;
+    if (paid < due) {
+      g.arrears = Math.round(g.arrears || 0) + (due - paid);
+      events.push('独立董事薪水与监事会运营费没付齐，欠下 ' + _gvMoney(due - paid) + '，先补交再说。');
+    }
+  }
+  if (g.board && last < g.board.termEndDay && day >= g.board.termEndDay) {
+    events.push('这一届董事会任期满了，要开股东会改选，改选前不能表决。');
+  } else if (g.board && last <= g.board.nextMeetingDay && day > g.board.nextMeetingDay) {
+    events.push('董事会季度例会到期了，桌上' +
+      ((g.proposals || []).some(function (p) { return p && p.status === 'pending'; }) ? '还有议案等着表决。' : '没有议案，也该听听经营汇报。'));
+  }
+  if (g.supervisory && g.supervisory.lastCheckDay != null &&
+      last < g.supervisory.nextCheckDay && day >= g.supervisory.nextCheckDay) {
+    events.push('监事会到定期查账的日子了。');
+  }
+  g.lastDay = day;
+  events.forEach(function (t) { _gvLog(g, t); });
+  _gvBump();
+  return { changed: true, day: day, days: day - last, due: due, paid: paid,
+    arrears: Math.round(g.arrears || 0), events: events };
+}
+/* 读档后自愈：残缺字段清掉/补齐，合法记录原样保留；没这个键什么都不做。 */
+function governanceRestore() {
+  var st = _gvState();
+  if (!st || !st.governance) return false;
+  if (typeof st.governance !== 'object' || Array.isArray(st.governance)) { delete st.governance; return true; }
+  var g = st.governance;
+  if (g.board && (typeof g.board !== 'object' || Array.isArray(g.board) || !Array.isArray(g.board.seats))) g.board = null;
+  if (g.board) {
+    g.board.seats = g.board.seats.filter(function (s) {
+      return s && typeof s === 'object' && GV_SEAT_LABEL[s.type] && s.name;
+    }).map(function (s) {
+      if (s.type === 'independent') {
+        var cand = _gvCandidate(s.candidateId);
+        if (cand) { s.annualYuan = cand.annualYuan; s.monthlyYuan = Math.round(cand.annualYuan / 12); }
+        if (_gvNum(s.nextPayDay) == null) s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+      }
+      return s;
+    });
+    if (!g.board.seats.some(function (s) { return s.type === 'founder'; })) g.board = null;
+    else {
+      if (_gvNum(g.board.termEndDay) == null) g.board.termEndDay = _gvDay() + GV_PARAMS.boardTermDays;
+      if (_gvNum(g.board.nextMeetingDay) == null) g.board.nextMeetingDay = _gvDay() + GV_PARAMS.meetingEveryDays;
+      if (_gvNum(g.board.meetingsHeld) == null) g.board.meetingsHeld = 0;
+    }
+  }
+  if (g.supervisory && (typeof g.supervisory !== 'object' || Array.isArray(g.supervisory))) g.supervisory = null;
+  if (g.supervisory) {
+    var s = g.supervisory;
+    if (_gvNum(s.monthlyYuan) == null || s.monthlyYuan <= 0) s.monthlyYuan = GV_PARAMS.supMonthlyCost;
+    if (_gvNum(s.nextPayDay) == null) s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+    if (_gvNum(s.nextCheckDay) == null) s.nextCheckDay = _gvDay();
+    if (!Array.isArray(s.findings)) s.findings = [];
+    s.findings = s.findings.filter(function (f) {
+      return f && typeof f === 'object' && f.id && f.title && _gvNum(f.fixCost) > 0 &&
+        (f.status === 'open' || f.status === 'fixed');
+    });
+    if (!Array.isArray(s.reports)) s.reports = [];
+    s.reports = s.reports.filter(function (r) { return r && typeof r === 'object' && r.text; }).slice(-40);
+  }
+  if (!Array.isArray(g.proposals)) g.proposals = [];
+  g.proposals = g.proposals.filter(function (p) {
+    return p && typeof p === 'object' && p.id && GV_KINDS[p.kind] && p.title &&
+      ['pending', 'approved', 'rejected'].indexOf(p.status) >= 0;
+  }).map(function (p) {
+    p.amount = Math.max(0, Math.round(_gvNum(p.amount) || 0));
+    p.major = gvIsMajor(p.kind, p.amount);
+    if (!Array.isArray(p.votes)) p.votes = [];
+    if (_gvNum(p.approve) == null) p.approve = 0;
+    if (_gvNum(p.oppose) == null) p.oppose = 0;
+    return p;
+  });
+  if (!Array.isArray(g.meetings)) g.meetings = [];
+  g.meetings = g.meetings.filter(function (m) { return m && typeof m === 'object' && m.text; }).slice(-40);
+  if (!Array.isArray(g.decisions)) g.decisions = [];
+  g.decisions = g.decisions.filter(function (d) { return d && typeof d === 'object' && d.title; }).slice(-100);
+  if (_gvNum(g.arrears) == null || g.arrears < 0) g.arrears = 0;
+  if (_gvNum(g.lastDay) == null) g.lastDay = _gvDay();
+  if (_gvNum(g.seq) == null) g.seq = g.proposals.length;
+  if (!Array.isArray(g.log)) g.log = [];
+  return true;
+}
+
+/* ================= 界面（集成组挂载：按钮 data-gv-* 由宿主页面接线） ================= */
+function governanceHTML() {
+  var ov = gvOverview();
+  var h = '<div class="miniCard glass" style="margin-top:12px"><h4>董事会</h4>';
+  if (!ov.board) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '眼下公司的大事都由你一个人拍板。立起董事会，创始人、投资人代表、员工代表坐到一张桌上，' +
+      '再请独立董事把关；往后大额投资、收购、分红、股权变动都要先上会表决，通过了才能办。' +
+      '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
+      '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
+      '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
+  } else {
+    var b = ov.board;
+    var eq = ov.equity;
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '这一届董事会' + (b.termExpired ? '任期已满，要改选了，改选前不能表决。'
+        : '任期还剩 ' + b.termDaysLeft + ' 天。') +
+      (eq.founderPct != null
+        ? '持股：创始人 ' + eq.founderPct + '%、投资人 ' + (eq.investorPct == null ? '暂无' : eq.investorPct + '%') +
+          '、员工持股平台 ' + (eq.platformPct == null ? '暂无' : eq.platformPct + '%') + '。'
+        : '持股暂无记录。') +
+      '每季度开一次会，开会花 ' + _gvMoney(GV_PARAMS.meetingCost) + '；' +
+      (b.meetingOverdue ? '这季度的会已经拖过了。' : '下次例会最迟第 ' + b.nextMeetingDay + ' 天。') + '</div>';
+    h += b.seats.map(function (seat) {
+      var right = seat.vacant ? '席位空着'
+        : seat.type === 'independent'
+          ? '年薪 ' + _gvMoney(seat.annualYuan) + '，每月发 ' + _gvMoney(seat.monthlyYuan) +
+            ' <button class="actBtn" style="min-height:44px;margin-left:6px" data-gv-remove="' + _gvEsc(seat.id) + '">请他离席</button>'
+          : '在座';
+      return '<div class="kvR"><span><b>' + _gvEsc(seat.typeLabel) + '</b> ' + _gvEsc(seat.name) +
+        '</span><span>' + right + '</span></div>';
+    }).join('');
+    if (ov.candidates.length) {
+      h += '<div style="font-size:12.5px;font-weight:800;margin-top:8px">请独立董事</div>' +
+        ov.candidates.map(function (c) {
+          return '<div class="kvR"><span><b>' + _gvEsc(c.name) + '</b> <small style="color:var(--mut)">' +
+            _gvEsc(c.from) + '；年薪 ' + _gvMoney(c.annualYuan) + ' 按月发</small></span>' +
+            '<span><button class="actBtn" style="min-height:44px" data-gv-appoint="' + _gvEsc(c.id) + '">任命，首月 ' +
+            _gvMoney(c.monthlyYuan) + '</button></span></div>';
+        }).join('');
+    }
+    if (b.termExpired) {
+      h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-reelect="1">' +
+        '开股东会改选 ' + _gvMoney(GV_PARAMS.reelectCost) + '</button></div>';
+    }
+    /* 议案 */
+    h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">上会议案</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+      '<select id="gvKind" style="min-height:44px">' +
+      Object.keys(GV_KINDS).map(function (k) {
+        return '<option value="' + k + '">' + GV_KINDS[k].label + '</option>';
+      }).join('') + '</select>' +
+      '<input id="gvTitle" placeholder="要办什么事，如：收购邻街一家粉面馆" style="min-height:44px;flex:1;min-width:180px">' +
+      '<input id="gvAmount" type="number" min="0" value="0" style="min-height:44px;width:130px">' +
+      '<button class="actBtn" style="min-height:44px" data-gv-propose="1">把议案放上桌</button></div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
+      '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
+      _gvMoney(GV_PARAMS.majorInvestYuan) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
+      ' 天内可执行，用过一次就作废。</div>';
+    if (ov.pendingProposals.length) {
+      h += ov.pendingProposals.map(function (p) {
+        return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
+          (p.amount ? '，' + _gvMoney(p.amount) : '') + '）</span></div>';
+      }).join('');
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">桌上没有待表决的议案。</div>';
+    }
+    h += '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-meeting="1">' +
+      '开董事会' + (ov.pendingProposals.length ? '表决 ' + ov.pendingProposals.length + ' 项议案' : '听经营汇报') +
+      ' ' + _gvMoney(GV_PARAMS.meetingCost) + '</button></div>';
+    h += ov.decidedProposals.map(function (p) {
+      return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
+        '<div style="font-weight:900">「' + _gvEsc(p.title) + '」' +
+        (p.status === 'approved' ? '通过' : '未通过') +
+        ' <small style="color:var(--mut)">赞成 ' + p.approve + '、反对 ' + p.oppose +
+        (p.consumedDay ? ' · 已按此执行' : p.status === 'approved' ? ' · 第 ' + p.validUntilDay + ' 天前可执行' : '') +
+        '</small></div>' +
+        (p.votes || []).map(function (v) {
+          return '<div class="kvR"><span>' + _gvEsc(GV_SEAT_LABEL[v.seatType] || v.seatType) + ' ' +
+            _gvEsc(v.name) + '：' + (v.vote === 'approve' ? '赞成' : '反对') + '。' + _gvEsc(v.why) + '</span></div>';
+        }).join('') + '</div>';
+    }).join('');
+  }
+  /* 监事会 */
+  h += '<h4 style="margin-top:16px">监事会</h4>';
+  if (!ov.supervisory) {
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '请三位监事盯着财务与关联往来的账：你与公司之间的钱、欠着的费、借债压不压现金，' +
+      '每季度翻一次，查出问题立整改。门店日常查账仍归审计风控中心，两边各查各的，不重复花钱。</div>' +
+      '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-sup="1">' +
+      '立监事会 ' + _gvMoney(GV_PARAMS.supSetupCost + GV_PARAMS.supMonthlyCost) +
+      '（含首月运营费，之后每月 ' + _gvMoney(GV_PARAMS.supMonthlyCost) + '）</button></div>';
+  } else {
+    var s = ov.supervisory;
+    h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
+      '三位监事在岗，每月运营费 ' + _gvMoney(s.monthlyYuan) + '；每季度翻一次账，一次 ' +
+      _gvMoney(GV_PARAMS.supCheckCost) + '。' +
+      (s.lastCheckDay == null ? '还没查过账，随时可以请他们翻。'
+        : s.checkDue ? '到定期查账的日子了。' : '下次查账在第 ' + s.nextCheckDay + ' 天。') +
+      '门店日常查账仍归审计风控中心，两边各查各的。</div>' +
+      '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-check="1">' +
+      '请监事会查账 ' + _gvMoney(GV_PARAMS.supCheckCost) + '</button></div>';
+    if (s.openFindings.length) {
+      h += s.openFindings.map(function (f) {
+        return '<div style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;margin-top:8px">' +
+          '<div style="font-weight:900">' + _gvEsc(f.title) + '</div>' +
+          '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' + _gvEsc(f.detail) + '</div>' +
+          '<button class="actBtn" style="min-height:44px;margin-top:6px" data-gv-fix="' + _gvEsc(f.id) + '">' +
+          '整改 ' + _gvMoney(f.fixCost) + '</button></div>';
+      }).join('');
+    }
+    h += s.reports.map(function (r) {
+      return '<div class="kvR"><span>第 ' + r.day + ' 天查账：' + _gvEsc(r.text) + '</span></div>';
+    }).join('');
+  }
+  if (ov.arrears > 0) {
+    h += '<div style="font-size:12.5px;font-weight:800;color:#FF9D9D;line-height:1.7;margin-top:8px">' +
+      '欠着 ' + _gvMoney(ov.arrears) + ' 独立董事薪水与监事会运营费。' +
+      '<button class="actBtn" style="min-height:44px;margin-left:8px" data-gv-arrears="1">补交欠费</button></div>';
+  }
+  h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:10px">' +
+    _gvEsc(ov.finance.text) + '</div>';
+  h += '<div id="gvMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+
+/* ---------------- sel / mut 薄注册（同 digital.js 手法） ---------------- */
+try {
+  if (typeof GAME !== 'undefined' && GAME) {
+    if (GAME.sel && !GAME.sel.governanceOverview) {
+      GAME.sel.governanceOverview = gvOverview;
+      GAME.sel.governanceFinanceEffect = governanceFinanceEffect;
+      GAME.sel.governanceMajorGate = governanceMajorGate;
+    }
+    if (GAME.mut && !GAME.mut.governance) {
+      GAME.mut.governance = { establishBoard: gvEstablishBoard,
+        appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
+        reelectBoard: gvReelectBoard, propose: gvPropose, holdMeeting: gvHoldBoardMeeting,
+        consumeMajor: gvConsumeMajor, establishSupervisory: gvEstablishSupervisory,
+        runCheck: gvRunSupervisoryCheck, fixFinding: gvFixFinding, payArrears: gvPayArrears };
+    }
+  }
+} catch (e) {}
+
+/* 接线说明（集成组）：
+ * 1) build-twin.mjs 加区块 sandbox/governance.js，建议放在 capital 与
+ *    history 区块之后（只依赖 GAME，其余全守卫；持股只读
+ *    GAME.state.capital.equityStruct，表决守卫调用 histRecord）。
+ *    全局名：GV_PARAMS / GV_CANDIDATES / GV_KINDS / gv* 函数 /
+ *    governanceMajorGate / governanceFinanceEffect /
+ *    governanceV250Tick / governanceRestore / governanceHTML。
+ * 2) 日界 tick：在日界推进处调 governanceV250Tick(day)（幂等、跨天
+ *    补齐；玩家没动过时零变化）。
+ * 3) 重大事项拦截：收购交割 / 分红执行 / 股权变动 / 大额投资执行前
+ *    调 governanceMajorGate(kind, amount)（kind: invest/acquire/
+ *    dividend/equity），allowed 为 false 时把 reason 给玩家并拦下；
+ *    真正执行时调 GAME.mut.governance.consumeMajor(kind, amount)
+ *    销掉通过记录。没立董事会时 gate 一律放行，不影响旧玩法。
+ *    融资/估值只读 governanceFinanceEffect() 的 rateBp /
+ *    valuationMult（已封顶），不要在别处再叠一份。
+ * 4) save.js 恢复段加一行（同 digital 手法，format 仍为 1）：
+ *      if (g && g.governance) { try { GAME.state.governance = _saveClone(g.governance);
+ *        if (typeof governanceRestore === 'function') governanceRestore(); } catch (e) {} }
+ *    需持久化的状态键只有 GAME.state.governance 一个（board /
+ *    supervisory / proposals / meetings / decisions / arrears /
+ *    lastDay / seq / log 全在里面）。
+ * 5) 界面挂载：CEO 办公室工作台拼 governanceHTML()；宿主给
+ *    [data-gv-board] / [data-gv-appoint="候选人id"] /
+ *    [data-gv-remove="席位id"] / [data-gv-reelect] / [data-gv-propose]
+ *    （读 #gvKind / #gvTitle / #gvAmount）/ [data-gv-meeting] /
+ *    [data-gv-sup] / [data-gv-check] / [data-gv-fix="问题id"] /
+ *    [data-gv-arrears] 接点击，分别调 GAME.mut.governance.* 对应
+ *    方法，之后重渲染本卡片，失败时把 reason 写进 #gvMsg。 */

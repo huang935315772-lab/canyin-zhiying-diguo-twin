@@ -124,7 +124,7 @@ SIM.data = {
   appr(type, dept, applicant, amount, title, detail) {
     if (typeof seedAppr === 'function') seedAppr();
     if (typeof newAppr === 'function') return newAppr(type, dept, applicant, amount, title, detail);
-    SIM.log('审批', '发起 ' + type + ' 未执行（审批引擎未加载）：' + title + ' · ' + detail);
+    SIM.log('审批', '发起 ' + type + ' 未执行（审批单递不上去）：' + title + ' · ' + detail);
     return null;
   },
   addTask(task) {
@@ -1250,6 +1250,10 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof bankV249Tick === 'function') bankV249Tick(day); } catch (e) {}
   try { if (typeof hrV249Tick === 'function') hrV249Tick(day); } catch (e) {}
   try { if (typeof digitalV249Tick === 'function') digitalV249Tick(day); } catch (e) {}
+  /* v2.50 年度大会/董事会监事会/公司做的好事三线同挂日界（各自幂等、未动手不建键）。 */
+  try { if (typeof annualV250Tick === 'function') annualV250Tick(day); } catch (e) {}
+  try { if (typeof governanceV250Tick === 'function') governanceV250Tick(day); } catch (e) {}
+  try { if (typeof csrV250Tick === 'function') csrV250Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

@@ -4458,6 +4458,9 @@ function kitchenInstall() {
       GAME.sel.kitchenColdTraceStore = kitchenColdTraceStore;
       GAME.sel.kitchenSupplierGrades = kitchenSupplierGrades;
       GAME.sel.kitchenV246Overview = kitchenV246Overview;
+      /* v2.50 自检接线：银行评级读门店食安星级、危机读近况不合格批次（此前守卫口无人注册恒降级） */
+      GAME.sel.kitchenFoodSafetyStars = function () { return kitchenStoreStars().map(function (x) { return x.stars; }); };
+      GAME.sel.qaRecentFail = function (storeId) { return kitchenBadBatch().some(function (b) { return b.storeId == null || String(b.storeId) === String(storeId); }); };
       /* v2.48 供应商审核 / 门店食安星级 / 出品追溯读口 */
       GAME.sel.kitchenQualityOverview = kitchenQualityOverview;
       GAME.sel.kitchenSupplierAudits = kitchenSupplierAudits;

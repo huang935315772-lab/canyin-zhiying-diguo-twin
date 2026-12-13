@@ -630,6 +630,45 @@ function renderMod(el, d, mod) {
     const _dgCity = el.querySelector('#dgSiteCity');
     if (_dgCity) _dgCity.addEventListener('change', () => { const a = el.querySelector('#dgSiteArea'); if (a && typeof dgSiteCandidates === 'function') { try { a.innerHTML = dgSiteCandidates(_dgCity.value).map(x => '<option>' + x + '</option>').join(''); } catch (e) {} } });
 
+    // v2.50 年度经营大会（annual.js）
+    if (typeof annualHTML === 'function') { try { el.innerHTML += annualHTML(); } catch (e) {} }
+    const _anMsg = r => { const m = el.querySelector('#anMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
+    el.querySelectorAll('[data-an-act]').forEach(b => b.addEventListener('click', () => {
+      const a = String(b.dataset.anAct || ''); let r = null;
+      if (a.indexOf('prepare:') === 0) r = GAME.mut.annual.prepare(a.slice(8));
+      else if (a === 'hold') r = GAME.mut.annual.hold();
+      else if (a === 'hold-noawards') r = GAME.mut.annual.hold({ awards: false });
+      else if (a === 'cancel') r = GAME.mut.annual.cancel();
+      else if (a === 'party') r = GAME.mut.annual.party();
+      else if (a === 'goal') { const rv = el.querySelector('#anGoalRev'), st2 = el.querySelector('#anGoalStores'); r = GAME.mut.annual.setGoal(+(rv && rv.value), +(st2 && st2.value)); }
+      if (_anMsg(r)) renderMod(el, d, mod);
+    }));
+    // v2.50 董事会与监事会（governance.js）
+    if (typeof governanceHTML === 'function') { try { el.innerHTML += governanceHTML(); } catch (e) {} }
+    const _gvMsg = r => { const m = el.querySelector('#gvMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
+    const _gvBind = (sel, fn) => el.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (_gvMsg(fn(b))) renderMod(el, d, mod); }));
+    _gvBind('[data-gv-board]', () => GAME.mut.governance.establishBoard());
+    _gvBind('[data-gv-appoint]', b => GAME.mut.governance.appointIndependent(b.dataset.gvAppoint));
+    _gvBind('[data-gv-remove]', b => GAME.mut.governance.removeIndependent(b.dataset.gvRemove));
+    _gvBind('[data-gv-reelect]', () => GAME.mut.governance.reelectBoard());
+    _gvBind('[data-gv-meeting]', () => GAME.mut.governance.holdMeeting());
+    _gvBind('[data-gv-sup]', () => GAME.mut.governance.establishSupervisory());
+    _gvBind('[data-gv-check]', () => GAME.mut.governance.runCheck());
+    _gvBind('[data-gv-fix]', b => GAME.mut.governance.fixFinding(b.dataset.gvFix));
+    _gvBind('[data-gv-arrears]', () => GAME.mut.governance.payArrears());
+    _gvBind('[data-gv-propose]', () => { const k = el.querySelector('#gvKind'), t = el.querySelector('#gvTitle'), am = el.querySelector('#gvAmount'); return GAME.mut.governance.propose(k && k.value, t && t.value, +(am && am.value)); });
+    // v2.50 公司做的好事（csr.js）
+    if (typeof csrHTML === 'function') { try { el.innerHTML += csrHTML(); } catch (e) {} }
+    const _csrMsg = r => { const m = el.querySelector('#csrMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
+    const _csrBind = (sel, fn) => el.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (_csrMsg(fn(b))) renderMod(el, d, mod); }));
+    _csrBind('[data-csr-kitchen]', b => { const p = String(b.dataset.csrKitchen).split(':'); return GAME.mut.csr.startKitchen(p[0], p[1]); });
+    _csrBind('[data-csr-kitchen-batch]', b => GAME.mut.csr.startKitchenBatch(b.dataset.csrKitchenBatch));
+    _csrBind('[data-csr-fund-inject]', b => GAME.mut.csr.fundInject(+b.dataset.csrFundInject));
+    _csrBind('[data-csr-fund-monthly]', b => GAME.mut.csr.fundSetMonthly(+b.dataset.csrFundMonthly));
+    _csrBind('[data-csr-community]', b => { const p = String(b.dataset.csrCommunity).split(':'); return GAME.mut.csr.startCommunity(p[0], p[1], +p[2]); });
+    _csrBind('[data-csr-cert]', b => GAME.mut.csr.applyCert(b.dataset.csrCert));
+    _csrBind('[data-csr-pay-arrears]', () => GAME.mut.csr.payArrears());
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {
