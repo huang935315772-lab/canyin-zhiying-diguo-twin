@@ -138,3 +138,29 @@ acqMarketHome(document.querySelector('#内容容器'))  // 三页签可切换操
 - 二期：多轮谈判状态机（`counterOffer` 桩）、竞价截胡（`bids` 只追加报价/还价两类记录）、完整版尽调（`ddTier` 只用 `'basic'`）、分期（`terms.installments=null`）/对赌（`terms.earnout=null`、`payInstallment/settleEarnout` 桩）、并购贷、留牌（`chooseIntegMode 'keep'` 桩、交接字段已备）、店长留任判定。
 - 三期：对手单店/品牌整体接洽与品牌消亡连锁、反收购（`inbound` 数组与 `respondInbound` 桩、`acqInboundThreat` 读口已通）、整合协同爬坡全量（`holdings.synergy` 一期只按时间进度给读数）。
 - 已知简化：尽调费一期经公司账户直付（审批流挂接见 §4 注）；标的推估账面（trueRevC 等）存在 market 对象内、公开层函数已隔离不外漏，集成期如要更严可把真实值挪进 deal 侧私有结构；交易税费只按 1% 在 deal.taxReserveC 记字段，未实际划款（设计稿 §18 口径）。
+
+## 10. v2.27 增补：完整版尽调 + 对手品牌整体收购（给集成组）
+
+- 仍是整文件拼接 `acquire/acquire.js`，无新文件、无新拼接块；存档格式仍为 1。
+  新状态全挂已持久化对象：完整版报告/法务单号/出价上限挂 `acquire.deals[]`，
+  品牌标的快照挂 `deals[].brandSnapshot`，整合计划与报告挂 `acquire.holdings[]`，
+  品牌谈崩冷却挂 `acquire.brandCoolUntil`，对手退出标记挂 `rivals.brands[]`
+  （`exited/exitedDay/storesGZ=0/cash=0`）。旧档缺字段由 `acqState()` 按缺省补齐。
+- 新入口：`GAME.mut.acquire.startDD(targetId, 'basic'|'full')`（targetId 可为
+  市场标的 id / 交易 id / `rival:品牌id`）、`approveDD/rejectDD(dealId)`、
+  `demandRemediation(dealId, 'remediate'|'discount')`、`startBrandDeal(brandId)`；
+  `GAME.sel.acqBrandTargets()`、`GAME.sel.acqDDQuote(targetId, tier)`。
+  收购界面新增「整体收购」页签，转让市场与我方交易页有档位选择与法务批/驳按钮，
+  集成组无需改 hq.js 入口。
+- 法务链复用 appr 现行「合同审批」（法务合规中心）：下单审批与报告复核各一张单，
+  审批中心可见可批；收购界面「我方交易」也有批/驳按钮（法务核 1 天后可批）。
+  可选增强（非必需）：法务工作台待审清单目前只列加盟细查，如要把完整版尽调
+  待审单也列进去，需 hq/法务侧读 `acqState().deals` 中
+  `ddState='法务审批中'|'待法务复核'` 的交易并调 `approveDD/rejectDD`。
+- 品牌整体交割后对手品牌保留一行历史（`dynamic='已并入行无疆'`、广州 0 家），
+  竞争压力已重算；`rivals` 日推进会把其 stance 按现金重算为「守势」，
+  现金为 0 且无实体店，不会再发起开店/促销/挖角/融资/上新。
+  留牌交接 `brandId` 用 rivals 品牌 id（如 `diandou`），独立标的仍用 market id。
+- 冒烟：`GAME.sel.acqBrandTargets()` 应列 4 个品牌；现金充足且过开局保护期后
+  `GAME.mut.acquire.startBrandDeal('diandou')` → `startDD(dealId,'full')` →
+  次日 `approveDD` → 报告到期次日再 `approveDD` 后置信为「高」。

@@ -28,6 +28,13 @@
  * exclusiveDish*，本文件只留缺席兜底同值）；营收、食材、评分、
  * 配方成本差额与在售菜同路真账。位子的设/换/撤在 member.js，
  * 本文件的上架/下架动作会顺手把专享标记清掉，两边不打架。
+ * v2.27 黑金新品优先试吃 + 试卖分层（MEMBER §8.4）：试吃菜不进
+ * menu、不占专享位，销量只从黑金那份结账客流里分、按试吃价落
+ * 账；分层试卖菜占一个菜位、先只从金卡黑金那份客流分一周，之
+ * 后全员开卖；试吃反馈决定上市首周销量旺慢（boost 进权重）。
+ * 记录在 member 域 dishTastings，本文件只读记录做归属与落账，
+ * 开启/拍板/反馈演算在 member.js（数值口径见其参数区 tasting*，
+ * 本文件只留缺席兜底同值）。
  *
  * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 DISH_READY
  * （同 DELIV_READY 教训），本文件全部执行完才置 true。
@@ -144,6 +151,13 @@ var DISH_MEMBER_ONLY_SLOTS = 2;       // 全网专享位上限 2 道，不占菜
 var DISH_MEMBER_ONLY_W = 1.5;         // 专享菜在金卡黑金客流里的权重倍数
 var DISH_MEMBER_ONLY_TRAFFIC_EACH = 0.008, DISH_MEMBER_ONLY_TRAFFIC_CAP = 0.016; // 每道来客 +0.8%，封顶 +1.6%
 var DISH_MEMBER_ELIGIBLE_SHARE = 0.063; // 金卡黑金结账客占比兜底（member 在场时按真实人数算）
+/* v2.27 黑金试吃 / 试卖分层（MEMBER §8.4）：定案数值以 member.js
+ * 参数区 tasting* / presale* 为准（运行时读），以下只是 member
+ * 缺席时的同值兜底，改数值两处同改。黑金能点人群占比兜底 =
+ * 45% × 3%。 */
+var DISH_TASTING_W = 1.5;             // 试吃菜在黑金客流里的抢人劲头
+var DISH_PRESALE_W = 1.3;             // 分层试卖菜在金卡黑金客流里的抢人劲头
+var DISH_BLACK_ELIGIBLE_SHARE = 0.0135; // 黑金结账客占比兜底
 /* 种子配方（稿 §2.1：按菜名配死，只引用现有 10 种食材；qty = 每份用量，按库存单位） */
 var DISH_SEED_RECIPES = {
   '招牌麻辣烫（大份）': { cat: '招牌', quality: 82, recipe: [{ inv: '五花肉（冷鲜）', qty: 0.25, pre: 'semi-mala' }, { inv: '青菜（时令）', qty: 0.3, pre: 'semi-mala' }, { inv: '辣椒（干）', qty: 0.03, pre: 'semi-mala' }, { inv: '花椒', qty: 0.02, pre: 'semi-mala' }, { inv: '鸡精/调味包', qty: 1, pre: 'semi-mala' }] },
@@ -417,7 +431,7 @@ function dishStockUseOf(st, invName) {
   var exclIds = {};
   _dishMemberOnlyIds(st).forEach(function (id) { exclIds[id] = true; });
   st.library.forEach(function (d) {
-    if (st.menu.indexOf(d.id) < 0 && !exclIds[d.id]) return; // 专享菜也吃库存，一并算占用
+    if (st.menu.indexOf(d.id) < 0 && !exclIds[d.id] && !_dishRestrictedInfo(d)) return; // 专享/试吃菜也吃库存，一并算占用
     (d.recipe || []).forEach(function (r) { if (r.inv === invName && r.qty > 0) dishes.push({ dishId: d.id, name: d.name, perDay: Math.round(r.qty * (d.soldToday || 0)) }); });
   });
   var s = st.stock[invName];
@@ -516,6 +530,61 @@ function _dishMemberEligibleShare() {
     }
   } catch (e) {}
   return DISH_MEMBER_ELIGIBLE_SHARE;
+}
+/* v2.27 试吃/试卖记录读取：记录在 member 域（dishTastings），
+ * member 缺席时无试吃菜，行为与旧版一致。 */
+function _dishTastingRecord(dishId) {
+  try {
+    var mst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null;
+    if (mst && mst.dishTastings && mst.dishTastings.records) return mst.dishTastings.records[dishId] || null;
+  } catch (e) {}
+  return null;
+}
+function _dishBlackEligibleShare() {
+  try {
+    if (typeof membTastingEligibleShare === 'function') return membTastingEligibleShare();
+  } catch (e) {}
+  try {
+    var mst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null;
+    if (mst && mst.total > 0 && mst.byTier) {
+      return Math.max(0, Math.min(0.45, 0.45 * (mst.byTier.black || 0) / mst.total));
+    }
+  } catch (e) {}
+  return DISH_BLACK_ELIGIBLE_SHARE;
+}
+/* 这道菜在这一天是不是只给一部分会员点：试吃只给黑金（level 2，
+ * 按试吃价），分层试卖只给金卡黑金（level 1，按正式价）。窗口外
+ * 返回 null，照常卖。 */
+function _dishRestrictedInfo(dish, day) {
+  if (!dish) return null;
+  var d = day == null ? dishNowDay() : day;
+  var rec = _dishTastingRecord(dish.id);
+  if (!rec) return null;
+  if (rec.phase === 'tasting' && d >= rec.startDay && d <= rec.endDay) {
+    return {
+      kind: 'tasting', level: 2, rec: rec,
+      price: rec.tastePrice > 0 ? rec.tastePrice : dish.price,
+      attraction: _dishMemberParam('tastingAttraction', DISH_TASTING_W),
+    };
+  }
+  if (rec.phase === 'presale' && rec.presale && d >= rec.presale.startDay && d <= rec.presale.endDay) {
+    return {
+      kind: 'presale', level: 1, rec: rec, price: dish.price,
+      attraction: _dishMemberParam('presaleAttraction', DISH_PRESALE_W),
+    };
+  }
+  return null;
+}
+function _dishRestrictedDishes(st, day) {
+  return st.library.filter(function (d) { return d && d.price > 0 && _dishRestrictedInfo(d, day); });
+}
+/* 上市首周旺慢（试吃反馈落的 boost）：窗口内乘进销量权重。 */
+function _dishBoostMult(dish, day) {
+  var rec = _dishTastingRecord(dish.id);
+  if (!rec || !rec.boost || typeof rec.boost.mult !== 'number') return 1;
+  var d = day == null ? dishNowDay() : day;
+  if (d < rec.boost.fromDay || d > rec.boost.untilDay) return 1;
+  return Math.max(0.5, Math.min(1.5, rec.boost.mult));
 }
 /* 上架/下架顺手清专享：菜回到所有人能点、或彻底停卖时，位子
  * 同步收回，不留「菜单上卖着、位子还占着」的两头账。 */
@@ -687,6 +756,35 @@ function dishRework(id) {
   dish.rd.daysLeft = DISH_REWORK_DAYS; dish.rd.result = '回炉中'; dish.rd.step = '研发';
   return true;
 }
+/* v2.27 试吃反馈后回炉改配方：反馈待拍板时可回炉，+3 天、花
+ * 试制钱、品质提一截（同回炉口径），改完回到可试卖、可再试吃
+ * 一轮。member.js 的上市拍板调这里，现金与留痕同 dishRework。 */
+function dishTastingRework(id) {
+  var dish = dishById(id), st = dishState();
+  if (!dish) return false;
+  var rec = _dishTastingRecord(id);
+  if (!rec || rec.phase !== 'feedback') return false;
+  if (dish.onDay != null) return false;
+  if (!dish.rd) {
+    dish.rd = {
+      step: '试卖准备', startDay: dishNowDay(), cycleDays: DISH_REWORK_DAYS, daysLeft: 0,
+      leaderId: null, budgetTier: 'standard', budget: 0, spent: 0, topicBonus: 0,
+      topicLabel: '', difficulty: 2, rushDays: 0, reworkCount: 0,
+      qaVerdict: '通过', qaNote: '', result: '可试卖', localTasks: [],
+    };
+  }
+  if (dish.rd.reworkCount >= DISH_REWORK_MAX) return false;
+  var cost = DISH_REWORK_COST_MIN + ((dish.rd.difficulty || 2) - 1) * Math.floor((DISH_REWORK_COST_MAX - DISH_REWORK_COST_MIN) / 2);
+  if (!_dishSpend(cost, '菜品回炉改配方：' + dish.name)) return false;
+  dish.rd.spent += cost;
+  _dishLedger(st, { kind: 'rework', dishId: dish.id, amount: cost, paid: true, note: '试吃反馈后回炉改配方' });
+  dish.rd.reworkCount++;
+  dish.rd.reworkBoost = (dish.rd.reworkBoost || 0) + DISH_REWORK_Q_MIN + (_dishHash(dish.id + ':taste:' + dish.rd.reworkCount) % (DISH_REWORK_Q_MAX - DISH_REWORK_Q_MIN + 1));
+  dish.stage = '研发中';
+  dish.rd.daysLeft = DISH_REWORK_DAYS; dish.rd.result = '回炉中'; dish.rd.step = '研发';
+  _dishFeed('「' + dish.name + '」试吃反馈后回炉改配方，研发组再做 ' + DISH_REWORK_DAYS + ' 天。');
+  return true;
+}
 /* 回炉完成时品质上调（在 dishDayTick 里调用） */
 function _dishApplyReworkBoost(dish) {
   if (dish.rd && dish.rd.reworkBoost) {
@@ -700,6 +798,8 @@ function dishStartTrial(id, opts) {
   opts = opts || {};
   var st = dishState(), dish = dishById(id);
   if (!dish || !dish.rd) return null;
+  var _tasteRec = _dishTastingRecord(id);
+  if (_tasteRec && (_tasteRec.phase === 'tasting' || _tasteRec.phase === 'presale')) return null; // 正在黑金试吃/分层试卖，不叠开店里试卖
   if (dish.stage !== '研发中' || (dish.rd.result !== '可试卖' && !(opts.acceptUnstable && dish.rd.result === '口味不稳'))) return null;
   if (dish.rd.qaVerdict === '否决') return null; // 评审不过不能上架试卖（稿 §3②/§1）
   var storeIds = (Array.isArray(opts.storeIds) ? opts.storeIds : []).slice(0, DISH_TRIAL_STORES_MAX);
@@ -800,7 +900,9 @@ function dishLaunch(id, opts) {
   var _tr = st.trials[id];
   var _trialPassed = !!(_tr && (_tr.status === '待裁决' || _tr.status === '已上架'));
   var _wasLaunched = dish.stage === '已下架' && dish.onDay != null;
-  if (!_trialPassed && !_wasLaunched && !_isExclusive) return null;
+  /* v2.27：viaMember = 已走完黑金试吃/分层试卖这条上市路（member
+   * 侧预检把关），不再卡试卖裁决；食安否决/研发失败上面已拦。 */
+  if (!_trialPassed && !_wasLaunched && !_isExclusive && !opts.viaMember) return null;
   if (st.menu.length >= DISH_MENU_SLOTS) return null;               // §4：菜位满必须先下架一道
   if (dishCatOnMenuCount(st, dish.cat) >= DISH_CAT_MAX) return null; // §4：同品类 ≤ 4
   if (opts.price) dishSetPrice(id, opts.price);
@@ -813,6 +915,9 @@ function dishLaunch(id, opts) {
   if (dish.rd) dish.rd.result = '已上架';
   st.log.push({ day: day, text: '新菜「' + dish.name + '」上架开卖，定价 ¥' + dish.price + '。' });
   _dishFeed('新菜「' + dish.name + '」全网门店上架，定价 ¥' + dish.price + '。');
+  if (!opts.viaMember) {
+    try { if (typeof membNewDishOnDishAction === 'function') membNewDishOnDishAction(id, 'launch'); } catch (e) {}
+  }
   return dish;
 }
 function dishRetire(id) {
@@ -824,6 +929,7 @@ function dishRetire(id) {
   else if (wasExclusive) st.menuVer++;
   dish.stage = '已下架'; dish.limited = false;
   st.log.push({ day: dishNowDay(), text: '「' + dish.name + '」已下架。' });
+  try { if (typeof membNewDishOnDishAction === 'function') membNewDishOnDishAction(id, 'retire'); } catch (e) {}
   return true;
 }
 /* ================= 单菜经营（v2.22，审计修订版#11） =================
@@ -1089,7 +1195,8 @@ function dishPriceFactor(st, dish, storeId, day) {
   var pool = peers.length ? peers : st.menu.map(function (mid) { return dishById(mid); }).filter(function (d) { return d && d.id !== dish.id && onSale(d); });
   if (!pool.length) return 1;
   var avg = pool.reduce(function (s, d) { return s + priceOf(d); }, 0) / pool.length;
-  var mine = priceOf(dish);
+  var _restr = _dishRestrictedInfo(dish, day);
+  var mine = _restr ? _restr.price : priceOf(dish); // 试吃按试吃价比价
   if (!(avg > 0) || !(mine > 0)) return 1;
   return _dishClamp(Math.pow(mine / avg, DISH_PRICE_ELASTICITY), DISH_PRICE_EF_LO, DISH_PRICE_EF_HI);
 }
@@ -1104,8 +1211,9 @@ function dishWeight(st, dish, isTrial, storeId, day) {
   var q = dish.quality > 0 ? dish.quality : 70;
   var w = (q / 70) * dishPriceFactor(st, dish, storeId, day) * dishStageFactor(st, dish);
   if (isTrial) w *= 0.9; // 试卖菜刚上店，认知度略低
+  w *= _dishBoostMult(dish, day); // v2.27：试吃反馈落的上市首周旺慢
   /* v2.22 单菜经营：本店下架权重归零；招牌/折扣在本店多招揽（只作用于这家店） */
-  if (storeId != null && !isTrial && st.menu.indexOf(dish.id) >= 0) {
+  if (storeId != null && !isTrial && st.menu.indexOf(dish.id) >= 0 && !_dishRestrictedInfo(dish, day)) {
     var e = _dishStoreEntry(st, storeId, dish.id, false);
     if (e && e.off) return 0;
     if (e && e.hero) w *= DISH_STORE_HERO_W;
@@ -1165,99 +1273,154 @@ function _dishRatingFor(dish, store, day) {
  * v2.26 专享菜：先从结账人数里切出金卡黑金那份（eligiblePaid，
  * 口径见 member 参数区），专享菜只跟菜单菜抢这份人，其余客人
  * 一份都分不到专享菜——低等级与非会员点不到是结构保证。没有
- * 专享菜（或金卡黑金为零）时走原归属路径，数字与旧版逐份一致。 */
+ * 专享菜（或金卡黑金为零）时走原归属路径，数字与旧版逐份一致。
+ * v2.27 试吃/分层：试吃菜只跟菜单菜抢黑金那份人（level 2），
+ * 分层试卖菜与专享菜同池只抢金卡黑金那份（level 1）；三份人
+ * （普通/金卡/黑金）分开分、封顶余量也不许串池。没有试吃菜时
+ * 仍走两份人的原路径，专享菜数字与 v2.26 逐份一致。 */
 function dishAttributeStoreDay(st, store, paid, day) {
   var items = [];
+  var restricted = {}; // dishId -> info（试吃/分层试卖，窗口内）
+  _dishRestrictedDishes(st, day).forEach(function (d) { restricted[d.id] = _dishRestrictedInfo(d, day); });
   st.menu.forEach(function (mid) {
     var d = dishById(mid); if (!d) return;
+    if (restricted[mid]) return; // 分层试卖菜占菜位但只卖金卡黑金，下面单独进池
     var e = _dishStoreEntry(st, store.id, mid, false);
     if (e && e.off) return; // v2.22：本店下架的菜在这家店不卖、不进销量榜
-    items.push({ dish: d, w: dishWeight(st, d, false, store.id, day), trial: false, excl: false, sold: 0, eligSold: 0 });
+    items.push({ dish: d, w: dishWeight(st, d, false, store.id, day), trial: false, excl: false, level: 0, sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 });
   });
   Object.keys(st.trials).forEach(function (did) {
     var tr = st.trials[did];
     if (tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0) {
       var d = dishById(did);
-      if (d) items.push({ dish: d, w: dishWeight(st, d, true), trial: true, excl: false, sold: 0, eligSold: 0 });
+      if (d && !restricted[did]) items.push({ dish: d, w: dishWeight(st, d, true), trial: true, excl: false, level: 0, sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 });
     }
   });
   var exclDishes = _dishMemberOnlyDishes(st).filter(function (d) {
-    return !items.some(function (x) { return x.dish.id === d.id; }); // 已在菜单/试卖的不重复进池
+    return !restricted[d.id] && !items.some(function (x) { return x.dish.id === d.id; }); // 已在菜单/试卖的不重复进池
   });
+  var restrDishes = Object.keys(restricted).map(function (id) { return dishById(id); }).filter(Boolean)
+    .filter(function (d) { return exclDishes.indexOf(d) < 0; });
   if (!(paid > 0)) return {};
-  if (!items.length && !exclDishes.length) return {};
-  var share = exclDishes.length ? _dishMemberEligibleShare() : 0;
-  var eligiblePaid = Math.max(0, Math.min(paid, Math.round(paid * share)));
-  if (!exclDishes.length || eligiblePaid <= 0) {
-    /* 原路径：菜单菜分全部结账人数；专享菜在场但没人能点时记 0 */
-    if (items.length) _dishLargestRemainder(items, paid);
-    var out0 = {};
-    items.forEach(function (x) { out0[x.dish.id] = x.sold; });
-    exclDishes.forEach(function (d) { out0[d.id] = 0; });
-    return _dishCapAlloc(st, items, out0);
-  }
+  if (!items.length && !exclDishes.length && !restrDishes.length) return {};
   var attraction = _dishMemberParam('exclusiveDishAttraction', DISH_MEMBER_ONLY_W);
   var exclItems = exclDishes.map(function (d) {
-    return { dish: d, w: dishWeight(st, d, false, store.id, day) * attraction, trial: false, excl: true, sold: 0, eligSold: 0 };
+    return { dish: d, w: dishWeight(st, d, false, store.id, day) * attraction, trial: false, excl: true, level: 1, sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 };
   });
-  function allocInto(pool, total, eligible) {
+  var restrItems = restrDishes.map(function (d) {
+    var info = restricted[d.id];
+    return { dish: d, w: dishWeight(st, d, false, store.id, day) * info.attraction, trial: false, excl: false, level: info.level, kind: info.kind, sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 };
+  });
+  var limitedItems = exclItems.concat(restrItems);
+  function allocInto(pool, total, poolName) {
     if (!(total > 0) || !pool.length) return;
     var tmp = pool.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; });
     _dishLargestRemainder(tmp, total);
     tmp.forEach(function (y) {
       y.ref.sold += y.sold;
-      if (eligible) y.ref.eligSold += y.sold;
+      if (poolName === 'black') { y.ref.soldBlack += y.sold; y.ref.eligSold += y.sold; }
+      else if (poolName === 'gold') { y.ref.soldGold += y.sold; y.ref.eligSold += y.sold; }
+      else y.ref.soldRest += y.sold;
     });
   }
-  allocInto(items, paid - eligiblePaid, false);          // 普通客人只分菜单菜
-  allocInto(items.concat(exclItems), eligiblePaid, true); // 金卡黑金在菜单菜与专享菜之间选
-  var all = items.concat(exclItems);
-  var out = {};
-  all.forEach(function (x) { out[x.dish.id] = x.sold; });
-  return _dishCapAlloc(st, all, out);
+  var hasTasting = restrItems.some(function (x) { return x.level === 2; });
+  if (!limitedItems.length) {
+    if (items.length) _dishLargestRemainder(items, paid);
+    items.forEach(function (x) { x.soldRest = x.sold; });
+    var out0 = {};
+    items.forEach(function (x) { out0[x.dish.id] = x.sold; });
+    return _dishCapAlloc(st, items, out0);
+  }
+  if (!hasTasting) {
+    /* 两份人（v2.26 原路径）：普通客人只分菜单菜，金卡黑金在
+     * 菜单菜与专享/分层试卖菜之间选。 */
+    var share = _dishMemberEligibleShare();
+    var eligiblePaid = Math.max(0, Math.min(paid, Math.round(paid * share)));
+    if (eligiblePaid <= 0) {
+      if (items.length) _dishLargestRemainder(items, paid);
+      items.forEach(function (x) { x.soldRest = x.sold; });
+      var out1 = {};
+      items.forEach(function (x) { out1[x.dish.id] = x.sold; });
+      limitedItems.forEach(function (x) { out1[x.dish.id] = 0; });
+      return _dishCapAlloc(st, items.concat(limitedItems), out1);
+    }
+    allocInto(items, paid - eligiblePaid, 'rest');
+    allocInto(items.concat(limitedItems), eligiblePaid, 'gold');
+    var all1 = items.concat(limitedItems);
+    var out2 = {};
+    all1.forEach(function (x) { out2[x.dish.id] = x.sold; });
+    return _dishCapAlloc(st, all1, out2);
+  }
+  /* 三份人：普通客人只分菜单菜，金卡在菜单菜与专享/分层菜之间
+   * 选，黑金还能点试吃菜。金卡那份 = 金卡黑金占比 − 黑金占比。 */
+  var blackShare = _dishBlackEligibleShare();
+  var goldShare = Math.max(0, _dishMemberEligibleShare() - blackShare);
+  var blackPaid = Math.max(0, Math.min(paid, Math.round(paid * blackShare)));
+  var goldPaid = Math.max(0, Math.min(paid - blackPaid, Math.round(paid * goldShare)));
+  var restPaid = paid - blackPaid - goldPaid;
+  var goldPool = items.concat(limitedItems.filter(function (x) { return x.level <= 1; }));
+  allocInto(items, restPaid, 'rest');
+  allocInto(goldPool, goldPaid, 'gold');
+  allocInto(items.concat(limitedItems), blackPaid, 'black');
+  var all2 = items.concat(limitedItems);
+  var out3 = {};
+  all2.forEach(function (x) { out3[x.dish.id] = x.sold; });
+  return _dishCapAlloc(st, all2, out3);
 }
 /* 限量封顶（稿 §5）：可供份数不够分时封顶，余量转给其他菜；
- * 全封顶则余量即流失。专享菜的余量只能转给金卡黑金能点的菜
- * （菜单菜与另一道专享菜都行），菜单菜的普通客余量不许转进
- * 专享菜——封顶再分配也不许串池。 */
+ * 全封顶则余量即流失。余量按来的人分池：普通客的余量只能转
+ * 菜单菜，金卡的余量转菜单菜与专享/分层菜，黑金的余量哪道都
+ * 能转——封顶再分配也不许串池（试吃菜一份都接不到金卡的余量）。 */
 function _dishCapAlloc(st, items, out) {
   var capped = true, guard = 0;
   while (capped && guard++ < 4) {
     capped = false;
-    var overflowElig = 0, overflowNon = 0;
+    var overflow = { rest: 0, gold: 0, black: 0 };
     items.forEach(function (x) {
       if (x.trial) return;
       var cap = dishServingsLeft(st, x.dish);
       if (x.sold > cap) {
         var trim = x.sold - cap;
-        var eligTrim;
-        if (x.excl) eligTrim = trim;
-        else {
-          var nonSold = x.sold - (x.eligSold || 0);
-          eligTrim = Math.round(trim * ((x.eligSold || 0) / x.sold));
-          eligTrim = Math.max(Math.max(0, trim - nonSold), Math.min(trim, x.eligSold || 0, eligTrim));
-        }
+        var pools = [
+          { k: 'soldRest', name: 'rest', n: x.soldRest || 0 },
+          { k: 'soldGold', name: 'gold', n: x.soldGold || 0 },
+          { k: 'soldBlack', name: 'black', n: x.soldBlack || 0 },
+        ];
+        var leftTrim = trim;
+        pools.forEach(function (pl, i) {
+          var t = i === pools.length - 1 ? leftTrim
+            : Math.max(0, Math.min(pl.n, Math.round(trim * pl.n / x.sold)));
+          t = Math.max(0, Math.min(t, leftTrim, pl.n));
+          pl.trimmed = t;
+          leftTrim -= t;
+        });
+        pools.forEach(function (pl) { // 取整余数再从还有余量的池里扣，恒不扣成负数
+          if (leftTrim <= 0) return;
+          var t = Math.min(leftTrim, pl.n - pl.trimmed);
+          pl.trimmed += t; leftTrim -= t;
+        });
+        pools.forEach(function (pl) {
+          x[pl.k] = pl.n - pl.trimmed;
+          overflow[pl.name] += pl.trimmed;
+        });
         x.sold = cap;
-        x.eligSold = (x.eligSold || 0) - eligTrim;
-        overflowElig += eligTrim;
-        overflowNon += trim - eligTrim;
+        x.eligSold = (x.soldGold || 0) + (x.soldBlack || 0);
         x._capped = true; capped = true;
       }
     });
-    if (overflowNon > 0) {
-      var openBase = items.filter(function (x) { return !x._capped && !x.excl; });
-      if (openBase.length) {
-        _dishLargestRemainder(openBase.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; }), overflowNon)
-          .forEach(function (y) { y.ref.sold += y.sold; });
-      }
-    }
-    if (overflowElig > 0) {
-      var openAll = items.filter(function (x) { return !x._capped; });
-      if (openAll.length) {
-        _dishLargestRemainder(openAll.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; }), overflowElig)
-          .forEach(function (y) { y.ref.sold += y.sold; y.ref.eligSold = (y.ref.eligSold || 0) + y.sold; });
-      }
-    }
+    [['rest', 0], ['gold', 1], ['black', 2]].forEach(function (cfg) {
+      var amount = overflow[cfg[0]];
+      if (!(amount > 0)) return;
+      var open = items.filter(function (x) { return !x._capped && (x.level || 0) <= cfg[1]; });
+      if (!open.length) return;
+      _dishLargestRemainder(open.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; }), amount)
+        .forEach(function (y) {
+          y.ref.sold += y.sold;
+          if (cfg[0] === 'black') { y.ref.soldBlack = (y.ref.soldBlack || 0) + y.sold; y.ref.eligSold += y.sold; }
+          else if (cfg[0] === 'gold') { y.ref.soldGold = (y.ref.soldGold || 0) + y.sold; y.ref.eligSold += y.sold; }
+          else y.ref.soldRest = (y.ref.soldRest || 0) + y.sold;
+        });
+    });
   }
   items.forEach(function (x) { out[x.dish.id] = x.sold; delete x._capped; });
   return out;
@@ -1274,12 +1437,14 @@ function _dishBookStoreDay(st, store, alloc, day) {
     if (!dish || !(sold > 0)) return;
     var tr = st.trials[did];
     var isTrialSale = tr && tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0 && dish.stage === '试卖中';
+    /* v2.27：试吃按试吃价、分层试卖按正式价结账（不吃本店价/折扣） */
+    var restr = isTrialSale ? null : _dishRestrictedInfo(dish, day);
     /* v2.22：结账按本店价（折扣期折后价），配方成本差额随之真实增减；
      * 被单独经营过的店×菜另记本店销量/进账/折扣少收，可对账。 */
-    var price = isTrialSale ? tr.trialPrice : dishStorePrice(st, store.id, dish, day);
+    var price = isTrialSale ? tr.trialPrice : restr ? restr.price : dishStorePrice(st, store.id, dish, day);
     dish.soldToday += sold;
     dish.soldTotal += sold;
-    if (!isTrialSale) {
+    if (!isTrialSale && !restr) {
       var _se = _dishStoreEntry(st, store.id, did, false);
       if (_se) {
         _se.soldStore += sold; _se.revStore += sold * price;
@@ -1331,6 +1496,40 @@ function _dishBookStoreDay(st, store, alloc, day) {
           ex.costTotal = _dishRound2(((ex.costTotal || 0) + cost) * 100) / 100;
         }
       } catch (e) {}
+    }
+    /* v2.27 试吃/分层试卖归属账：份数、进账（试吃价/正式价）、
+     * 食材钱、打分逐店累进 member 域记录；进账已在门店结算现
+     * 金里，不重复进现金。上市首周的销量另记一份看旺慢。 */
+    var tasteRec = _dishTastingRecord(did);
+    if (tasteRec && restr) {
+      var rev2 = _dishRound2(sold * price * 100) / 100;
+      var cost2 = _dishRound2(sold * dishUnitCost(dish, day) * 100) / 100;
+      var bucket = restr.kind === 'tasting' ? tasteRec : tasteRec.presale;
+      if (bucket) {
+        if (bucket.lastDay !== day) { bucket.lastDay = day; bucket.lastSold = 0; bucket.lastRev = 0; }
+        bucket.sold = (bucket.sold || 0) + sold;
+        bucket.rev = _dishRound2(((bucket.rev || 0) + rev2) * 100) / 100;
+        bucket.cost = _dishRound2(((bucket.cost || 0) + cost2) * 100) / 100;
+        bucket.lastSold += sold;
+        bucket.lastRev = _dishRound2((bucket.lastRev + rev2) * 100) / 100;
+        bucket.ratingSum = (bucket.ratingSum || 0) + r * cnt;
+        bucket.ratingCnt = (bucket.ratingCnt || 0) + cnt;
+        if (!Array.isArray(bucket.bookedDays)) bucket.bookedDays = [];
+        if (bucket.bookedDays.indexOf(day) < 0) bucket.bookedDays.push(day);
+      }
+      if (restr.kind === 'tasting') {
+        try {
+          var mst2 = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null;
+          if (mst2 && mst2.dishTastings) {
+            mst2.dishTastings.soldTotal = (mst2.dishTastings.soldTotal || 0) + sold;
+            mst2.dishTastings.revTotal = _dishRound2(((mst2.dishTastings.revTotal || 0) + rev2) * 100) / 100;
+            mst2.dishTastings.costTotal = _dishRound2(((mst2.dishTastings.costTotal || 0) + cost2) * 100) / 100;
+          }
+        } catch (e) {}
+      }
+    } else if (tasteRec && tasteRec.boost && day >= tasteRec.boost.fromDay && day <= tasteRec.boost.untilDay) {
+      tasteRec.boostSold = (tasteRec.boostSold || 0) + sold;
+      tasteRec.boostRev = _dishRound2(((tasteRec.boostRev || 0) + sold * price) * 100) / 100;
     }
   });
 }
@@ -1428,6 +1627,8 @@ function _dishRefreshLimits(st, day) {
   /* 专享菜同查限量/售罄：食材不够时金卡黑金也点不到，界面标明 */
   var _scanIds = st.menu.slice();
   _dishMemberOnlyIds(st).forEach(function (id) { if (_scanIds.indexOf(id) < 0) _scanIds.push(id); });
+  /* v2.27：试吃/分层试卖菜同查限量/售罄，食材不够谁也点不到 */
+  _dishRestrictedDishes(st, day).forEach(function (d) { if (_scanIds.indexOf(d.id) < 0) _scanIds.push(d.id); });
   _scanIds.forEach(function (mid) {
     var d = dishById(mid);
     if (!d) return;
@@ -1612,6 +1813,13 @@ function _dishDayStep(day) {
   dishImitationScan(st, endDay);
   /* 7) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
   st._day = day;
+  /* v2.27 试吃反馈 / 分层试卖到期全员上市：归属账已结完 endDay
+   * 这一天（st._day 已越过它）才收口，最后一晚的销量算进去。 */
+  try {
+    if (typeof membTastingSettleDue === 'function' && typeof memberState === 'function') {
+      membTastingSettleDue(memberState(), day);
+    }
+  } catch (e) {}
   try { if (typeof GAME !== 'undefined' && GAME && typeof GAME.emit === 'function') GAME.emit('dishes', { type: 'day', day: day }); } catch (e) {}
   return st;
 }
@@ -1643,7 +1851,10 @@ function dishPipelineHTML() {
     var rd = d.rd || {};
     var pr = rd.cycleDays ? Math.round((1 - (rd.daysLeft || 0) / rd.cycleDays) * 100) : 100;
     if (d.stage === '试卖中') pr = 100;
-    return '<tr><td>' + _dishEsc(d.name) + '</td><td><span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + pr + '%"></i></span></span> ' + pr + '%</td><td class="r">¥' + (rd.budget || 0).toLocaleString() + '</td><td class="r">¥' + (rd.spent || 0).toLocaleString() + '</td><td>' + _dishEsc(d.stage === '试卖中' ? '正在店里试卖' : (rd.result || '在研')) + (rd.qaVerdict === '否决' ? ' · 食品安全没过审' : '') + '</td></tr>';
+    var tasteRec = _dishTastingRecord(d.id);
+    var tasteTxt = tasteRec && tasteRec.phase === 'tasting' ? ' · 正在给黑金会员试吃'
+      : tasteRec && tasteRec.phase === 'feedback' ? ' · 试吃反馈出来了，等你拍板上市' : '';
+    return '<tr><td>' + _dishEsc(d.name) + '</td><td><span style="display:inline-block;width:60px"><span class="bar2"><i style="width:' + pr + '%"></i></span></span> ' + pr + '%</td><td class="r">¥' + (rd.budget || 0).toLocaleString() + '</td><td class="r">¥' + (rd.spent || 0).toLocaleString() + '</td><td>' + _dishEsc(d.stage === '试卖中' ? '正在店里试卖' : (rd.result || '在研')) + (rd.qaVerdict === '否决' ? ' · 食品安全没过审' : '') + tasteTxt + '</td></tr>';
   }).join('') + '</table>';
 }
 function dishTrialReportHTML(id) {
@@ -1663,16 +1874,122 @@ function dishLibraryHTML() {
   _dishMemberOnlyIds(st).forEach(function (id) { exclIds[id] = true; });
   return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
     var thin = d.costRate > DISH_COSTRATE_THIN;
-    var stageTxt = exclIds[d.id] ? '金卡黑金专享' : (DISH_STAGE_LABEL[d.stage] || d.stage);
+    var restr = _dishRestrictedInfo(d);
+    var tasteRec = _dishTastingRecord(d.id);
+    var stageTxt = restr && restr.kind === 'tasting' ? '黑金试吃中'
+      : restr && restr.kind === 'presale' ? '金卡黑金先尝'
+      : tasteRec && tasteRec.phase === 'feedback' ? '等你拍板上市'
+      : exclIds[d.id] ? '金卡黑金专享' : (DISH_STAGE_LABEL[d.stage] || d.stage);
     return '<tr><td>' + _dishEsc(d.name) + (d.limited ? ' <span class="pill mid">限量</span>' : '') + (st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') + '</td><td>' + d.cat + '</td><td class="r">¥' + d.price + '</td><td class="r">' + (d.soldToday || 0) + ' 份</td><td class="r">' + (d.ratingCnt ? d.rating + ' 分' : '—') + '</td><td class="r"' + (thin ? ' style="color:#FF9D9D;font-weight:900"' : '') + '>¥' + dishUnitCost(d, dishNowDay()) + (thin ? ' · 毛利过薄' : '') + '</td><td><span class="pill' + (d.stage === '爆款' && !exclIds[d.id] ? '' : d.stage === '衰退' && !exclIds[d.id] ? ' warn' : d.stage === '新品' || d.stage === '试卖中' || exclIds[d.id] ? ' mid' : '') + '">' + stageTxt + '</span></td></tr>';
   }).join('') + '</table><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">全网菜单一共 ' + DISH_MENU_SLOTS + ' 个位子，现在占了 ' + st.menu.length + ' 个。' +
-    (Object.keys(exclIds).length ? '另有 ' + Object.keys(exclIds).length + ' 道金卡黑金专享菜，不占菜单位子。' : '') + '</div>';
+    (Object.keys(exclIds).length ? '另有 ' + Object.keys(exclIds).length + ' 道金卡黑金专享菜，不占菜单位子。' : '') +
+    (function () {
+      var n = _dishRestrictedDishes(st).filter(function (d) {
+        var i = _dishRestrictedInfo(d); return i && i.kind === 'tasting';
+      }).length;
+      return n ? '另有 ' + n + ' 道新菜正在给黑金会员试吃，不占菜单位子。' : '';
+    })() + '</div>';
+}
+/* v2.27 黑金试吃与新菜上市（菜品页入口）：定型新菜可开启黑金
+ * 试吃或先给金卡黑金卖一周；试吃反馈出来后在这里拍板上市。
+ * 账与拍板都在 member.js，本卡只摆出来、按钮走 dishNewDishClick。 */
+function dishTastingHTML() {
+  var view = null;
+  try { if (typeof membTastingView === 'function') view = membTastingView(); } catch (e) {}
+  if (!view) {
+    return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">会员那边还没就绪，黑金试吃先开不了。</div>';
+  }
+  function btn(dishId, action, label) {
+    return '<button class="actBtn" style="min-height:44px;padding:6px 10px;margin:2px 2px 2px 0" data-dish-new-id="' +
+      _dishEsc(dishId) + '" data-dish-new-action="' + action + '" onclick="dishNewDishClick(this)">' + label + '</button>';
+  }
+  var rows = '';
+  view.active.forEach(function (r) {
+    rows += '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) +
+      '</b> <span class="pill mid">黑金试吃中</span><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' +
+      '只有黑金会员能点，试吃价 ¥' + r.tastePrice + '，还剩 ' + r.daysLeft + ' 天；已卖出 ' + r.sold +
+      ' 份、进账 ¥' + r.rev.toLocaleString() + '。试吃完出反馈，再定怎么上市。</div></div>';
+  });
+  view.feedback.forEach(function (r) {
+    var fb = r.feedback || {};
+    rows += '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) +
+      '</b> <span class="pill mid">等你拍板上市</span><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' +
+      '黑金会员试吃反馈：' + _dishEsc(fb.gradeLabel || '') + '，约 ' + Math.round((fb.praise || 0) * 100) +
+      '% 说好、约 ' + Math.round((fb.repurchase || 0) * 100) + '% 想再来吃。</div>' +
+      btn(r.dishId, 'direct', '直接全员上市') + btn(r.dishId, 'presale', '先给金卡黑金卖一周') +
+      btn(r.dishId, 'discount', '降一成价上市') + btn(r.dishId, 'exclusive', '放进专享位') +
+      btn(r.dishId, 'rework', '回炉改配方') + btn(r.dishId, 'drop', '先不上') + '</div>';
+  });
+  view.presale.forEach(function (r) {
+    var ps = r.presale || {};
+    rows += '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(r.name) +
+      '</b> <span class="pill mid">金卡黑金先尝</span><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' +
+      '只有金卡和黑金会员能点，还剩 ' + (ps.daysLeft || 0) + ' 天，卖满一周自动全员开卖；已卖出 ' +
+      (ps.sold || 0) + ' 份、进账 ¥' + (ps.rev || 0).toLocaleString() + '。</div></div>';
+  });
+  view.candidates.forEach(function (c) {
+    rows += '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)"><b>' + _dishEsc(c.name) +
+      '</b> <span class="pill mid">定型待上市</span><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' +
+      '品质 ' + c.quality + ' 分，定价 ¥' + c.price + (c.unstable ? '，口味还不稳' : '') +
+      '。先让黑金会员尝尝，或先给金卡黑金卖一周再全员上市。</div>' +
+      btn(c.dishId, 'tasting', '开启黑金试吃（5 天 · 8 折）') +
+      btn(c.dishId, 'presale', '先给金卡黑金卖一周') + '</div>';
+  });
+  if (!rows) {
+    rows = '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有定型待上市的新菜。研发组做出新菜后，可以先给黑金会员试吃。</div>';
+  }
+  return rows + '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">' +
+    '试吃菜不占菜单位子，也不占金卡黑金专享菜的两个位子；天数与试吃价可以在会员运营里选。</div>';
+}
+function dishNewDishClick(el) {
+  function attr(n) {
+    try {
+      return el && el.getAttribute ? el.getAttribute(n)
+        : (el && el.dataset ? el.dataset[n.replace(/^data-/, '').replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); })] : null);
+    } catch (e) { return null; }
+  }
+  var dishId = attr('data-dish-new-id'), action = attr('data-dish-new-action');
+  function say(msg) {
+    try { if (typeof toastMsg === 'function') { toastMsg(msg); return; } } catch (e) {}
+    try { if (typeof window !== 'undefined' && window && typeof window.alert === 'function') window.alert(msg); } catch (e) {}
+  }
+  var pre = null, confirmText = '';
+  try {
+    if (action === 'tasting') {
+      pre = membTastingPreview(dishId, {});
+      confirmText = pre.ok ? membTastingConfirmText(dishId, {}) : '';
+    } else {
+      pre = membNewDishDecidePreview(dishId, action);
+      confirmText = pre.ok ? membNewDishDecideConfirmText(dishId, action) : '';
+    }
+  } catch (e) { pre = null; }
+  if (!pre || !pre.ok) { say(pre && pre.reason ? pre.reason : '这件事眼下办不了'); return pre; }
+  var sure = true;
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = !!window.confirm(confirmText);
+    else if (typeof confirm === 'function') sure = !!confirm(confirmText);
+  } catch (e) { sure = true; }
+  if (!sure) return { ok: false, cancelled: true, reason: '先不动它' };
+  var r = null;
+  try {
+    r = action === 'tasting' ? membTastingStart(dishId, {}) : membNewDishDecide(dishId, action);
+  } catch (e) { r = null; }
+  say(r && r.ok ? r.note : (r && r.reason ? r.reason : '没办成'));
+  if (r && r.ok) {
+    try {
+      var box = el && typeof el.closest === 'function' ? el.closest('[data-dish-panel]') : null;
+      if (box) box.outerHTML = dishPanelHTML();
+    } catch (e) {}
+  }
+  return r;
 }
 function dishPanelHTML() {
-  return '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品研发组</h4>' + dishTeamHTML() + '</div>' +
+  return '<div data-dish-panel>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品研发组</h4>' + dishTeamHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + dishTopicsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + dishPipelineHTML() + '</div>' +
-    '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div>';
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>黑金试吃与新菜上市</h4>' + dishTastingHTML() + '</div>' +
+    '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div></div>';
 }
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
 function dishStoreMenuHTML(store) {
@@ -1700,7 +2017,20 @@ function dishStoreMenuHTML(store) {
       '<span style="margin-left:auto;font-weight:800">' + (alloc[d.id] || 0) + ' 份 · ¥' + d.price + '</span></div>' +
       '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">只有金卡和黑金会员能点，不占菜单位子，去会员运营里换菜。</div></div>';
   }).join('');
-  if (!all.length && !exclRows) return '<div data-dish-store-menu="' + _dishEsc(store.id) + '"><div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn + '</div>';
+  /* v2.27 试吃菜不在菜单上，但这家店照常卖给黑金会员，摆在下面 */
+  var tasteRows = _dishRestrictedDishes(st, day).filter(function (d) {
+    var i = _dishRestrictedInfo(d, day); return i && i.kind === 'tasting';
+  }).map(function (d) {
+    var info = _dishRestrictedInfo(d, day);
+    return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)">' +
+      '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>' + _dishEsc(d.name) + '</b>' +
+      ' <span class="pill mid">黑金试吃中</span>' +
+      (d.limited ? ' <span class="pill mid">限量</span>' : '') +
+      (st._soldout[d.id] ? ' <span class="pill warn">今日售罄</span>' : '') +
+      '<span style="margin-left:auto;font-weight:800">' + (alloc[d.id] || 0) + ' 份 · ¥' + info.price + '</span></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">新菜先给黑金会员尝，只有黑金能点，不占菜单位子。</div></div>';
+  }).join('');
+  if (!all.length && !exclRows && !tasteRows) return '<div data-dish-store-menu="' + _dishEsc(store.id) + '"><div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn + '</div>';
   var onSale = all.filter(function (r) { return !r.off; }).sort(function (a, b) { return b.sold - a.sold; });
   var top = onSale.slice(0, 5), rest = onSale.slice(5).concat(all.filter(function (r) { return r.off; }));
   function btn(r, op, label) {
@@ -1714,6 +2044,8 @@ function dishStoreMenuHTML(store) {
     if (r.e && r.e.hero && !r.off) badges += ' <span class="pill">本店招牌</span>';
     if (promoOn) badges += ' <span class="pill mid">8 折到第 ' + r.e.promo.untilDay + ' 天</span>';
     if (r.off) badges += ' <span class="pill warn">本店已下架</span>';
+    var restr = _dishRestrictedInfo(r.d, day);
+    if (restr && restr.kind === 'presale') badges += ' <span class="pill mid">金卡黑金先尝</span>';
     if (r.d.limited && !r.off) badges += ' <span class="pill mid">限量</span>';
     if (st._soldout[r.d.id] && !r.off) badges += ' <span class="pill warn">今日售罄</span>';
     var priceTxt = '¥' + eff + (promoOn ? ' <span style="color:var(--mut)">原 ¥' + base + '</span>' : '') +
@@ -1737,7 +2069,7 @@ function dishStoreMenuHTML(store) {
   if (rest.length) {
     html += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0">本店其他菜品（' + rest.length + ' 道）</summary>' + rest.map(rowHTML).join('') + '</details>';
   }
-  return html + exclRows + goBtn + '</div>';
+  return html + exclRows + tasteRows + goBtn + '</div>';
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
@@ -1758,6 +2090,8 @@ var DISHES = {
   urgentBuy: dishUrgentBuy,
   menuFactor: dishMenuFactor, takeFoodDeltaC: dishTakeFoodDeltaC,
   memberOnlyDishes: function () { return _dishMemberOnlyDishes(dishState()); },
+  tastingRework: dishTastingRework,
+  tastingHTML: dishTastingHTML,
   memberEligibleShare: _dishMemberEligibleShare,
   attributeStoreDay: function (store, paid, day) { return dishAttributeStoreDay(dishState(), store, paid, day == null ? dishNowDay() : day); },
   dayTick: dishDayTick,
@@ -1793,6 +2127,7 @@ try {
       followRival: function (hitId) { return dishFollowRival(hitId); }, // 二期守卫：一期恒 null
       storeOp: function (storeId, dishId, op) { return dishStoreOpDo(storeId, dishId, op); }, // v2.22 单菜经营
       storeOpPreview: function (storeId, dishId, op) { return dishStoreOpPreview(storeId, dishId, op); },
+      tastingRework: function (id) { return dishTastingRework(id); },
     };
   }
 } catch (e) {}

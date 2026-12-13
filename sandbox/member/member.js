@@ -38,6 +38,13 @@
  *   不占十二个菜单位；专享菜是 dishes 域真菜品，销量只从金卡黑金
  *   那份结账客流里分，营收与食材成本走既有结账归属真账（口径与
  *   定案数值见参数区 exclusiveDish*）。
+ * v2.27 黑金新品优先试吃 + 试卖分层（稿 §8.4 遗留做实）：新菜定型
+ *   后、正式上市前可先给黑金会员试吃 3–7 天（试吃价可选档），销量
+ *   只从黑金那份结账客流里分；试吃结束出反馈（好评率/想再来吃），
+ *   反响热烈上市首周卖得更旺并落一笔口碑，反响平平首周卖得慢一
+ *   些、也可降价上市或回炉改配方；正式上市可先给金卡黑金卖一周
+ *   再全员开卖，试卖这一周的账进上市评估。试吃菜不占专享位两道
+ *   名额，试吃/试卖后可转入专享位候选（口径见参数区 tasting*）。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -164,6 +171,47 @@ var MEMB_PARAMS = {
   exclusiveDishTrafficEach: 0.008,  // 每道专享菜来客 +0.8%
   exclusiveDishTrafficCap: 0.016,   // 两道封顶 +1.6%
   exclusiveDishRepWeekly: { office: 0.35, student: 0.2, family: 0.5, tourist: 0.15 }, // 每道每周口碑
+  /* v2.27 黑金新品优先试吃 + 试卖分层定案数值（稿 §8.4，依据写在此处）：
+   * 试吃——新菜定型后、上市前先给黑金会员尝 3–7 天（玩家选天数与
+   *   试吃价档位：原价/9 折/8 折/7 折，默认 5 天 8 折）。只有黑金能
+   *   点：结账客里能点的人 = 会员生意 45% × 黑金人数占比（开局
+   *   45%×3%≈1.35%，与专享菜同口径、只把金卡黑金换成黑金一档），
+   *   试吃菜只跟菜单菜抢这份人，不串池、不重复进现金。同时最多
+   *   2 道在试吃（厨房与黑金会员的注意力都有限）；没有黑金会员时
+   *   开不了，界面明说。试吃菜在黑金客流里抢人劲头 ×1.5（同专享
+   *   菜限定款口径）。试吃不占专享位 2 道名额，也不占菜单位。
+   * 反馈——试吃结束按菜品品质与定价演算好评率与想再来吃的比例：
+   *   品质越高越讨喜，定价高于菜单均价越多越招怨，试吃打折让好
+   *   评略升、但想按原价再来吃的意愿略降；尝过的人打分也算进去。
+   *   带一小点按菜+轮次+开试日定的抖动（同菜同轮可复现，不掷随
+   *   机流，与菜品打分同口径）。好评率 ≥68% 反响热烈、≥50% 中规
+   *   中矩、其余反响平平。
+   * 上市——热烈：全员上市首周这道菜卖得旺两成半（×1.25），各店
+   *   按客层落一笔好口碑（家庭客最认）；中规中矩正常卖；平平：
+   *   首周慢两成（×0.8）并落一小笔怨言，玩家也可降一成价上市
+   *   （首周只慢一成）或回炉改配方再来。加成/打折封顶 ×1.3/×0.75，
+   *   只管上市首周 7 天，之后照常。
+   * 试卖分层——正式上市可先给金卡黑金卖一周（占一个菜位、只从
+   *   金卡黑金那份客流分，抢人劲头 ×1.3），一周后自动全员开卖；
+   *   也可直接全员上市。试卖周的销量/进账/打分记进上市评估：打
+   *   分 ≥4.4 首周再旺一点（+0.05）、<3.8 再慢一点（−0.05），
+   *   封顶同上。同时最多 2 道在分层试卖。 */
+  tastingMaxConcurrent: 2,          // 同时最多 2 道菜在黑金试吃
+  tastingDaysMin: 3, tastingDaysMax: 7, tastingDaysDefault: 5,
+  tastingDiscounts: [1, 0.9, 0.8, 0.7], tastingDiscountDefault: 0.8, // 试吃价档位
+  tastingAttraction: 1.5,           // 试吃菜在黑金客流里的抢人劲头
+  tastingHotPraise: 0.68, tastingMidPraise: 0.50, // 反馈分档线（好评率）
+  launchBoostHot: 1.25, launchBoostMid: 1, launchBoostFlat: 0.8, // 上市首周销量
+  launchBoostDays: 7, launchBoostCap: 1.3, launchBoostFloor: 0.75,
+  discountLaunchRate: 0.9,          // 反响平平降一成价上市
+  discountLaunchBoostFlat: 0.9,     // 降价后首周只慢一成
+  tastingRepHot: { office: 0.4, student: 0.3, family: 0.6, tourist: 0.2 },
+  tastingRepFlat: { office: -0.15, student: -0.1, family: -0.2, tourist: -0.05 },
+  presaleDays: 7,                   // 先给金卡黑金卖一周
+  presaleMaxConcurrent: 2,
+  presaleAttraction: 1.3,
+  presaleAssessAdj: 0.05,           // 试卖周打分好/差对首周的再调整
+  presaleAssessGoodRating: 4.4, presaleAssessBadRating: 3.8,
   /* v2.25 会员专享位（高峰留座）定案数值（依据写在此处，函数内不散写）：
    * 按店不定全网——各店座位数与客流差得多，全网一刀切会把小店的
    *   散客挤没、大店又留不够；玩家逐店选留几桌，账也逐店算。
@@ -408,6 +456,7 @@ function memberState() {
       ops: membOpsSeed(),                  // v2.19 运营台：四动词上次办理日与办理次数（冷却与存档）
       exclusive: membSeatSeed(),           // v2.25 高峰留座：按店档位与累计账（随存档走）
       exclusiveDishes: membExclusiveDishSeed(), // v2.26 专属菜专享位：两个位子与归属账（随存档走）
+      dishTastings: membTastingSeed(), // v2.27 黑金试吃/试卖分层/上市反馈账（随存档走）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -445,6 +494,7 @@ function memberState() {
   membChurnCalEnsure(st); // v2.24：预警池 / 工单 / 节日排期懒补齐（旧档可读）
   membSeatEnsure(st); // v2.25：高峰留座字段懒补齐（旧档可读）
   membExclusiveDishEnsure(st); // v2.26：专属菜位子懒补齐（旧档无此字段 = 两个空位）
+  membTastingEnsure(st); // v2.27：试吃账懒补齐（旧档无此字段 = 没试吃过）
   return st;
 }
 /* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
@@ -942,6 +992,7 @@ function memberDayTick(day) {
     membChurnCalDayTick(st, d); // v2.24：预警池演化/建单/工单到期 + 节日活动结算
     membSeatDayTick(st, d);    // v2.25：高峰留座逐日结账（只算留了位的店）
     membExclusiveDishDayTick(st, d); // v2.26：专属菜放满一周落一笔口碑
+    membTastingDayTick(st, d);       // v2.27：试吃出反馈 / 分层试卖到期全员上市（只认已结完账的日子）
     st._day = d;
   }
   membSyncCustomers(st);
@@ -2443,12 +2494,17 @@ function membExclusiveDishEligible(st, dst, dish) {
   if (!dish) return { ok: false, reason: '找不到这道菜，先看看菜品名单' };
   var inSlot = st.exclusiveDishes.slots.some(function (s) { return s.dishId === dish.id; });
   if (inSlot || dish.memberOnly) return { ok: false, reason: '「' + dish.name + '」已经在专享菜位子上了' };
-  if (dish.stage === '研发中') return { ok: false, reason: '「' + dish.name + '」还在研发、没定型，等它卖稳了再挑' };
+  var tasteRec = membTastingRecord(st, dish.id);
+  if (tasteRec && tasteRec.phase === 'tasting') return { ok: false, reason: '「' + dish.name + '」正在给黑金会员试吃，试吃完看反馈再挑' };
+  if (tasteRec && tasteRec.phase === 'presale') return { ok: false, reason: '「' + dish.name + '」正在先给金卡黑金卖，卖满一周就全员开卖了' };
+  /* v2.27：试吃出反馈的菜可转入专享位候选（还没正式上市也行） */
+  var tasteDone = !!(tasteRec && tasteRec.phase === 'feedback' && tasteRec.feedback);
+  if (dish.stage === '研发中' && !tasteDone) return { ok: false, reason: '「' + dish.name + '」还在研发、没定型，等它卖稳了再挑' };
   if (dish.stage === '试卖中') return { ok: false, reason: '「' + dish.name + '」还在试卖，等试卖有了结果再挑' };
   if (dish.rd && dish.rd.qaVerdict === '否决') return { ok: false, reason: '「' + dish.name + '」食品安全没过审，不能拿来当专享菜' };
   if (dish.rd && dish.rd.result === '研发失败') return { ok: false, reason: '「' + dish.name + '」研发没成，不能拿来当专享菜' };
-  if (dish.stage === '已下架' && dish.onDay == null) return { ok: false, reason: '「' + dish.name + '」还没真正卖过，先上菜单卖一阵再说' };
-  if (MEMB_EXCLUSIVE_DISH_STAGES.indexOf(dish.stage) < 0 && dish.stage !== '已下架') {
+  if (dish.stage === '已下架' && dish.onDay == null && !tasteDone) return { ok: false, reason: '「' + dish.name + '」还没真正卖过，先上菜单卖一阵再说' };
+  if (MEMB_EXCLUSIVE_DISH_STAGES.indexOf(dish.stage) < 0 && dish.stage !== '已下架' && !tasteDone) {
     return { ok: false, reason: '「' + dish.name + '」眼下还不能挑' };
   }
   if (!(dish.price > 0)) return { ok: false, reason: '「' + dish.name + '」还没定价，先把价定下来' };
@@ -2579,6 +2635,8 @@ function membExclusiveDishSet(dishId, replaceDishId) {
     ex.slots.forEach(function (s, i) { if (s.dishId === replaceDishId) idx = i; });
     var oldDish = membDishFind(dst, replaceDishId);
     if (oldDish) { oldDish.memberOnly = false; oldDish.stage = '已下架'; oldDish.limited = false; }
+    var oldRec = membTastingRecord(st, replaceDishId);
+    if (oldRec && oldRec.phase === 'exclusive') oldRec.phase = 'closed';
     ex.slots[idx] = { dishId: dish.id, sinceDay: day };
   } else {
     ex.slots.push({ dishId: dish.id, sinceDay: day });
@@ -2586,7 +2644,14 @@ function membExclusiveDishSet(dishId, replaceDishId) {
   var mi = dst.menu.indexOf(dish.id);
   if (mi >= 0) dst.menu.splice(mi, 1); // 不占菜单位：从菜单撤下，位子空出来
   dish.memberOnly = true;
-  if (dish.stage === '已下架') dish.stage = '稳定'; // 停卖的菜回来，只卖给金卡黑金
+  if (dish.stage === '已下架' || dish.stage === '研发中') dish.stage = '稳定'; // 停卖/试吃完的菜进来，只卖给金卡黑金
+  if (dish.onDay == null) dish.onDay = day;
+  if (dish.rd && dish.rd.result !== '已上架') dish.rd.result = '已上架';
+  var tasteRec2 = membTastingRecord(st, dish.id);
+  if (tasteRec2 && tasteRec2.phase === 'feedback') {
+    tasteRec2.phase = 'exclusive';
+    membTastingApplyLaunchEffects(st, tasteRec2, dish, day, 'exclusive');
+  }
   if (!ex.stats[dish.id]) ex.stats[dish.id] = { sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0 };
   dst.menuVer = (dst.menuVer || 0) + 1;
   ex.runs += 1;
@@ -2613,6 +2678,8 @@ function membExclusiveDishCancel(dishId) {
   var dish = membDishFind(dst, dishId);
   ex.slots.splice(idx, 1);
   if (dish) { dish.memberOnly = false; dish.stage = '已下架'; dish.limited = false; }
+  var cancelRec = membTastingRecord(st, dishId);
+  if (cancelRec && cancelRec.phase === 'exclusive') cancelRec.phase = 'closed';
   if (dst) dst.menuVer = (dst.menuVer || 0) + 1;
   ex.runs += 1;
   membLog(st, '会员专享菜', '「' + (dish ? dish.name : dishId) + '」从专享菜位子上撤下来，先停卖');
@@ -2640,6 +2707,618 @@ function membExclusiveDishDayTick(st, day) {
   return st;
 }
 
+/* ================= v2.27 黑金新品优先试吃 + 试卖分层（稿 §8.4） =================
+ * 新菜定型后、正式上市前，玩家可先给黑金会员试吃几天：只有黑金
+ * 能点，销量由 dishes 归属时只从黑金那份结账客流里分（会员生意
+ * 45% × 黑金人数占比），进账按试吃价、食材按配方真扣，账记在
+ * st.dishTastings.records[dishId]（随存档走，旧档无此字段 = 没试
+ * 吃过）。试吃结束出反馈（好评率/想再来吃，按品质与定价演算）；
+ * 反响热烈上市首周卖得更旺并落一笔口碑，平平首周慢一些、也可
+ * 降价上市或回炉改配方。正式上市可先给金卡黑金卖一周再全员开
+ * 卖，试卖周的账进上市评估。试吃菜不占专享位名额、不占菜单位；
+ * 试吃/试卖后可转入专享位候选（membExclusiveDishEligible 放行）。 */
+function membTastingSeed() {
+  return { records: {}, runs: 0, soldTotal: 0, revTotal: 0, costTotal: 0 };
+}
+var MEMB_TASTING_PHASES = ['tasting', 'feedback', 'presale', 'launched', 'exclusive', 'rework', 'dropped', 'stopped', 'closed'];
+function membTastingEnsure(st) {
+  if (!st.dishTastings || typeof st.dishTastings !== 'object') st.dishTastings = membTastingSeed();
+  var t = st.dishTastings;
+  if (!t.records || typeof t.records !== 'object') t.records = {};
+  Object.keys(t.records).forEach(function (id) {
+    var r = t.records[id];
+    if (!r || typeof r !== 'object') { delete t.records[id]; return; }
+    if (MEMB_TASTING_PHASES.indexOf(r.phase) < 0) r.phase = 'closed';
+    ['round', 'startDay', 'endDay', 'days', 'tastePrice', 'sold', 'rev', 'cost',
+     'lastSold', 'lastRev', 'lastDay', 'ratingSum', 'ratingCnt', 'launchDay'].forEach(function (k) {
+      if (typeof r[k] !== 'number' || !isFinite(r[k]) || r[k] < 0) r[k] = 0;
+    });
+    if (typeof r.discount !== 'number' || !(r.discount > 0) || r.discount > 1) r.discount = MEMB_PARAMS.tastingDiscountDefault;
+    if (!Array.isArray(r.bookedDays)) r.bookedDays = [];
+    if (r.feedback != null && typeof r.feedback !== 'object') r.feedback = null;
+    if (r.presale != null && typeof r.presale !== 'object') r.presale = null;
+    if (r.boost != null && typeof r.boost !== 'object') r.boost = null;
+    if (!Array.isArray(r.history)) r.history = [];
+  });
+  ['runs', 'soldTotal', 'revTotal', 'costTotal'].forEach(function (k) {
+    if (typeof t[k] !== 'number' || !isFinite(t[k]) || t[k] < 0) t[k] = 0;
+  });
+  return st;
+}
+function membTastingRecord(st, dishId) {
+  membTastingEnsure(st);
+  return st.dishTastings.records[dishId] || null;
+}
+/* 能点试吃菜的人占全店结账客的比例：会员生意 × 黑金人数占比
+ * （开局 45% × 3% ≈ 1.35%，与专享菜同口径、只算黑金一档）。 */
+function membTastingEligibleShare(st) {
+  st = st || memberState();
+  var black = st.byTier.black || 0;
+  var share = st.total > 0
+    ? MEMB_PARAMS.salesShareSeed * black / st.total
+    : MEMB_PARAMS.salesShareSeed * MEMB_PARAMS.tierSeedMix.black;
+  return Math.max(0, Math.min(MEMB_PARAMS.salesShareSeed, share));
+}
+function membTastingCanOrder(tier) { return tier === 'black'; }
+function membHash(s) {
+  s = String(s == null ? '' : s);
+  var h = 7;
+  for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+/* 这道菜定型了没有、能不能走试吃/分层试卖这条上市路。定型 =
+ * 品质已定格、食品安全过审、还没正式上市（在研可试卖/口味不稳/
+ * 试卖待裁决，或试卖没通过留在库里没卖过的菜）。 */
+function membNewDishReady(st, dst, dish) {
+  if (!dish) return { ok: false, reason: '找不到这道菜，先看看菜品名单' };
+  var rec = membTastingRecord(st, dish.id);
+  if (rec && rec.phase === 'tasting') return { ok: false, reason: '「' + dish.name + '」正在给黑金会员试吃，试吃完看反馈再定' };
+  if (rec && rec.phase === 'presale') return { ok: false, reason: '「' + dish.name + '」正在先给金卡黑金卖，卖满一周就全员开卖了' };
+  if (rec && rec.phase === 'feedback') return { ok: false, reason: '「' + dish.name + '」试吃反馈已经出来了，先定怎么上市' };
+  var inSlot = st.exclusiveDishes.slots.some(function (s) { return s.dishId === dish.id; });
+  if (inSlot || dish.memberOnly) return { ok: false, reason: '「' + dish.name + '」已经是金卡黑金专享菜了' };
+  if (dish.rd && dish.rd.qaVerdict === '否决') return { ok: false, reason: '「' + dish.name + '」食品安全没过审，不能拿出来卖' };
+  if (dish.rd && dish.rd.result === '研发失败') return { ok: false, reason: '「' + dish.name + '」研发没成，不能上市' };
+  if (!(dish.price > 0)) return { ok: false, reason: '「' + dish.name + '」还没定价，先把价定下来' };
+  if (!(dish.quality > 0)) return { ok: false, reason: '「' + dish.name + '」还没做出来、没定型，等研发完成再说' };
+  if (dish.stage === '试卖中') return { ok: false, reason: '「' + dish.name + '」正在店里试卖，等试卖有了结果再定' };
+  if (MEMB_EXCLUSIVE_DISH_STAGES.indexOf(dish.stage) >= 0) {
+    return { ok: false, reason: '「' + dish.name + '」已经上市在卖了，不是新菜' };
+  }
+  if (dish.stage === '研发中') {
+    var res = dish.rd ? dish.rd.result : '';
+    if (['可试卖', '口味不稳', '试卖待裁决'].indexOf(res) >= 0) return { ok: true, unstable: res === '口味不稳' };
+    return { ok: false, reason: '「' + dish.name + '」还在研发、没定型，等它做出来再说' };
+  }
+  if (dish.stage === '已下架') {
+    if (dish.onDay != null) return { ok: false, reason: '「' + dish.name + '」以前卖过、现在停卖，想卖回去菜单重新上架' };
+    return { ok: true, unstable: !!(dish.rd && dish.rd.result === '口味不稳') };
+  }
+  return { ok: false, reason: '「' + dish.name + '」眼下还不能走这条上市路' };
+}
+/* 记录与菜品现状对齐：菜没了、试吃中被直接上市/下架、反馈待定
+ * 时被上市的，记录跟着收口，不留两头账。只改不一致的。 */
+function membTastingSync(st) {
+  membTastingEnsure(st);
+  membExclusiveDishSync(st);
+  var dst = membDishDomain(false);
+  if (!dst) return st;
+  Object.keys(st.dishTastings.records).forEach(function (id) {
+    var rec = st.dishTastings.records[id];
+    var dish = membDishFind(dst, id);
+    if (!dish) {
+      if (['tasting', 'feedback', 'presale'].indexOf(rec.phase) >= 0) rec.phase = 'stopped';
+      return;
+    }
+    var inSlot = st.exclusiveDishes.slots.some(function (s) { return s.dishId === id; });
+    if (inSlot && rec.phase !== 'exclusive' && ['tasting', 'feedback', 'presale'].indexOf(rec.phase) >= 0) {
+      rec.phase = 'exclusive';
+      return;
+    }
+    if (rec.phase === 'exclusive' && !inSlot) { rec.phase = 'closed'; return; }
+    if (rec.phase === 'tasting' && (dst.menu.indexOf(id) >= 0 || dish.stage === '已下架')) {
+      rec.phase = dst.menu.indexOf(id) >= 0 ? 'launched' : 'stopped';
+      return;
+    }
+    if (rec.phase === 'feedback' && dst.menu.indexOf(id) >= 0) { rec.phase = 'launched'; return; }
+    if (rec.phase === 'presale' && dst.menu.indexOf(id) < 0) { rec.phase = 'stopped'; return; }
+  });
+  return st;
+}
+function membTastingActiveCount(st, phase) {
+  return Object.keys(st.dishTastings.records).filter(function (id) {
+    return st.dishTastings.records[id].phase === phase;
+  }).length;
+}
+function membTastingCandidates() {
+  var st = memberState();
+  membTastingSync(st);
+  var dst = membDishDomain(true);
+  if (!dst) return [];
+  return dst.library.filter(function (d) { return membNewDishReady(st, dst, d).ok; })
+    .map(function (d) {
+      var rec = membTastingRecord(st, d.id);
+      var tr = dst.trials[d.id];
+      return {
+        dishId: d.id, name: d.name, cat: d.cat, price: d.price, quality: d.quality,
+        stage: d.stage, unstable: !!(d.rd && d.rd.result === '口味不稳'),
+        trialDone: !!(tr && (tr.status === '待裁决' || tr.status === '已上架')),
+        rounds: rec ? (rec.round || 0) : 0,
+        lastGrade: rec && rec.feedback ? rec.feedback.grade : null,
+      };
+    })
+    .sort(function (a, b) { return b.quality - a.quality; });
+}
+/* 试吃一览（界面与派生共用）：在试吃的、等拍板的、正在分层试
+ * 卖的、刚上市首周的都摆出来，账与记录同一份。 */
+function membTastingView() {
+  var st = memberState();
+  membTastingSync(st);
+  membTastingSettleDue(st, membDay());
+  var dst = membDishDomain(true);
+  var day = membDay();
+  function row(rec) {
+    var d = membDishFind(dst, rec.dishId);
+    return {
+      dishId: rec.dishId, name: d ? d.name : rec.dishId, cat: d ? d.cat : '',
+      price: d ? d.price : 0, quality: d ? d.quality : 0, phase: rec.phase,
+      round: rec.round || 0, startDay: rec.startDay, endDay: rec.endDay,
+      days: rec.days, daysLeft: Math.max(0, rec.endDay - day + 1),
+      discount: rec.discount, tastePrice: rec.tastePrice,
+      sold: rec.sold, rev: rec.rev, cost: rec.cost,
+      lastSold: rec.lastSold, lastRev: rec.lastRev, lastDay: rec.lastDay,
+      ratingAvg: rec.ratingCnt > 0 ? Math.round(rec.ratingSum / rec.ratingCnt * 100) / 100 : 0,
+      feedback: rec.feedback || null,
+      presale: rec.presale ? {
+        startDay: rec.presale.startDay, endDay: rec.presale.endDay,
+        daysLeft: Math.max(0, rec.presale.endDay - day + 1),
+        sold: rec.presale.sold, rev: rec.presale.rev, cost: rec.presale.cost,
+        ratingAvg: rec.presale.ratingCnt > 0 ? Math.round(rec.presale.ratingSum / rec.presale.ratingCnt * 100) / 100 : 0,
+        assessment: rec.presale.assessment || null,
+      } : null,
+      boost: rec.boost || null, launchDay: rec.launchDay || 0, launchMode: rec.launchMode || '',
+    };
+  }
+  var recs = Object.keys(st.dishTastings.records).map(function (id) { return st.dishTastings.records[id]; });
+  return {
+    black: st.byTier.black || 0, goldBlack: (st.byTier.gold || 0) + (st.byTier.black || 0),
+    eligibleShare: membTastingEligibleShare(st),
+    cap: MEMB_PARAMS.tastingMaxConcurrent,
+    active: recs.filter(function (r) { return r.phase === 'tasting'; }).map(row),
+    feedback: recs.filter(function (r) { return r.phase === 'feedback'; }).map(row),
+    presale: recs.filter(function (r) { return r.phase === 'presale'; }).map(row),
+    launched: recs.filter(function (r) {
+      return (r.phase === 'launched' || r.phase === 'exclusive') && r.boost && day <= r.boost.untilDay;
+    }).map(row),
+    candidates: membTastingCandidates(),
+    soldTotal: st.dishTastings.soldTotal, revTotal: st.dishTastings.revTotal,
+    costTotal: st.dishTastings.costTotal,
+  };
+}
+/* 只读预检：没定型 / 没黑金会员 / 同时试吃满了 / 天数折扣不对，
+ * 拒绝零副作用。opts: {days, discount} */
+function membTastingPreview(dishId, opts) {
+  opts = opts || {};
+  var st = memberState();
+  membTastingSync(st);
+  var dst = membDishDomain(true);
+  if (!dst) return { ok: false, reason: '菜品还没就绪，等新菜做出来再试吃' };
+  var dish = membDishFind(dst, dishId);
+  var ready = membNewDishReady(st, dst, dish);
+  if (!ready.ok) return { ok: false, reason: ready.reason };
+  if (!((st.byTier.black || 0) > 0)) {
+    return { ok: false, reason: '眼下还没有黑金会员，没人能先尝这道菜。等有了黑金会员再开启试吃' };
+  }
+  if (membTastingActiveCount(st, 'tasting') >= MEMB_PARAMS.tastingMaxConcurrent) {
+    return { ok: false, reason: '同时最多给黑金会员试吃两道新菜，都排满了。等一道试吃完再开启下一道' };
+  }
+  var days = opts.days == null ? MEMB_PARAMS.tastingDaysDefault : Math.round(opts.days);
+  if (!(days >= MEMB_PARAMS.tastingDaysMin && days <= MEMB_PARAMS.tastingDaysMax)) {
+    return { ok: false, reason: '试吃天数选 ' + MEMB_PARAMS.tastingDaysMin + ' 到 ' + MEMB_PARAMS.tastingDaysMax + ' 天' };
+  }
+  var discount = opts.discount == null ? MEMB_PARAMS.tastingDiscountDefault : +opts.discount;
+  if (MEMB_PARAMS.tastingDiscounts.indexOf(discount) < 0) {
+    return { ok: false, reason: '试吃价选原价、9 折、8 折或 7 折' };
+  }
+  var tastePrice = Math.max(1, Math.round(dish.price * discount));
+  var paidEst = membStores().reduce(function (n, s) { return n + ((s.revenue || 0) / MEMB_PARAMS.seatTicketFallback); }, 0);
+  var denom = Math.max(1, dst.menu.length) + MEMB_PARAMS.tastingAttraction;
+  var estSold = paidEst > 0
+    ? Math.round(paidEst * membTastingEligibleShare(st) * MEMB_PARAMS.tastingAttraction / denom) : 0;
+  return {
+    ok: true,
+    plan: {
+      dishId: dish.id, name: dish.name, cat: dish.cat, price: dish.price,
+      quality: dish.quality, unstable: !!ready.unstable,
+      days: days, discount: discount, tastePrice: tastePrice,
+      startDay: membDay(), endDay: membDay() + days - 1,
+      black: st.byTier.black || 0, eligibleShare: membTastingEligibleShare(st),
+      estSoldPerDay: estSold,
+      active: membTastingActiveCount(st, 'tasting'), cap: MEMB_PARAMS.tastingMaxConcurrent,
+    },
+  };
+}
+function membDiscountLabel(discount) {
+  if (discount >= 1) return '原价';
+  return Math.round(discount * 10) + ' 折';
+}
+function membTastingConfirmText(dishId, opts) {
+  var pre = membTastingPreview(dishId, opts);
+  if (!pre.ok) return pre.reason;
+  var p = pre.plan;
+  return '让黑金会员先尝「' + p.name + '」？\n' +
+    '试吃 ' + p.days + ' 天（到' + membFmtDate(p.endDay) + '），只有黑金会员能点，金卡和普通客人点不到；' +
+    '试吃价 ' + membDiscountLabel(p.discount) + ' ' + membMoney(p.tastePrice) + '（正式价 ' + membMoney(p.price) + '），卖一份记一份账，食材照配方扣。' +
+    '这道菜不占菜单的十二个位子，也不占金卡黑金专享菜的两个位子。' +
+    (p.unstable ? '这道菜口味还不稳，黑金会员尝了可能会挑毛病。' : '') +
+    (p.estSoldPerDay > 0 ? '按眼下的生意估，全网每天约卖 ' + p.estSoldPerDay + ' 份。' : '') +
+    '\n试吃完会出反馈：反响热烈上市首周卖得更旺，反响平平可以降价上市或回炉改配方。';
+}
+/* 开启试吃：记录落 member 域，菜本身不动阶段、不进菜单，销量
+ * 由 dishes 归属只从黑金客流里分（见 dishes.js）。 */
+function membTastingStart(dishId, opts) {
+  var pre = membTastingPreview(dishId, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var st = memberState();
+  var dst = membDishDomain(true);
+  var dish = membDishFind(dst, dishId);
+  var p = pre.plan;
+  var old = membTastingRecord(st, dishId);
+  var rec = {
+    dishId: dish.id, phase: 'tasting', round: (old ? (old.round || 0) : 0) + 1,
+    startDay: p.startDay, endDay: p.endDay, days: p.days,
+    discount: p.discount, tastePrice: p.tastePrice, formalPrice: dish.price,
+    sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0,
+    ratingSum: 0, ratingCnt: 0, bookedDays: [],
+    feedback: null, presale: null, boost: null,
+    launchDay: 0, launchMode: '', effectsApplied: false,
+    history: old ? (old.history || []).concat([{ day: p.startDay, note: '第 ' + (((old.round || 0)) + 1) + ' 轮试吃开启' }]) : [],
+  };
+  st.dishTastings.records[dish.id] = rec;
+  st.dishTastings.runs += 1;
+  if (dst) dst.menuVer = (dst.menuVer || 0) + 1;
+  membLog(st, '黑金试吃', '「' + dish.name + '」开启黑金会员优先试吃，' + p.days + ' 天、试吃价 ' +
+    membMoney(p.tastePrice) + '，只有黑金会员能点');
+  return {
+    ok: true, plan: p, record: rec,
+    note: '「' + dish.name + '」开始给黑金会员试吃了，' + p.days + ' 天后看反馈',
+  };
+}
+/* 反馈演算：好评率与想再来吃的比例，按品质与定价算，尝过的人
+ * 打分算进去，抖动按菜+轮次+开试日定（可复现）。纯算不落账。 */
+function membTastingFeedbackCalc(dish, rec, dst) {
+  var q = dish.quality || 0;
+  var menu = dst ? dst.menu.map(function (mid) { return membDishFind(dst, mid); }).filter(Boolean) : [];
+  var avgPrice = menu.length
+    ? menu.reduce(function (s, d) { return s + d.price; }, 0) / menu.length : dish.price;
+  var valueAdj = Math.max(-0.12, Math.min(0.12, (avgPrice / Math.max(1, dish.price) - 1) * 0.12));
+  var ratingAvg = rec.ratingCnt > 0 ? rec.ratingSum / rec.ratingCnt : 0;
+  var ratingAdj = rec.ratingCnt > 0 ? Math.max(-0.08, Math.min(0.08, (ratingAvg - 4.0) * 0.08)) : 0;
+  var discountAdj = (1 - rec.discount) * 0.15;
+  var jitter = ((membHash(dish.id + ':' + (rec.round || 1) + ':' + rec.startDay) % 41) - 20) / 1000;
+  var praise = 0.18 + q / 100 * 0.62 + valueAdj + ratingAdj + discountAdj + jitter;
+  praise = Math.max(0.05, Math.min(0.97, praise));
+  var repurchase = praise * 0.85 + (q - 60) * 0.002 - (1 - rec.discount) * 0.1
+    + Math.max(-0.05, Math.min(0.05, valueAdj * 0.5));
+  repurchase = Math.max(0.03, Math.min(0.95, repurchase));
+  var grade = praise >= MEMB_PARAMS.tastingHotPraise ? 'hot'
+    : praise >= MEMB_PARAMS.tastingMidPraise ? 'mid' : 'flat';
+  return {
+    grade: grade,
+    gradeLabel: grade === 'hot' ? '反响热烈' : grade === 'mid' ? '中规中矩' : '反响平平',
+    praise: Math.round(praise * 1000) / 1000,
+    repurchase: Math.round(repurchase * 1000) / 1000,
+    ratingAvg: ratingAvg ? Math.round(ratingAvg * 100) / 100 : 0,
+    sampled: rec.sold || 0, sold: rec.sold || 0, rev: rec.rev || 0, cost: rec.cost || 0,
+    quality: q, price: dish.price, tastePrice: rec.tastePrice, discount: rec.discount,
+  };
+}
+function membTastingFinalize(st, rec, day) {
+  var dst = membDishDomain(false);
+  var dish = membDishFind(dst, rec.dishId);
+  if (!dish || rec.phase !== 'tasting') return null;
+  var fb = membTastingFeedbackCalc(dish, rec, dst);
+  fb.day = day;
+  rec.feedback = fb;
+  rec.phase = 'feedback';
+  rec.history = (rec.history || []).concat([{ day: day, note: '试吃反馈：' + fb.gradeLabel }]);
+  membLog(st, '黑金试吃', '「' + dish.name + '」试吃反馈出来了：' + fb.gradeLabel +
+    '，尝过的黑金会员里约 ' + Math.round(fb.praise * 100) + '% 说好、约 ' +
+    Math.round(fb.repurchase * 100) + '% 想再来吃');
+  return fb;
+}
+/* 上市首周的旺慢与口碑落账（只落一次）：热烈旺、平平慢，中规
+ * 中矩照常；分层试卖的评估在全员开卖时再微调一档。 */
+function membTastingApplyLaunchEffects(st, rec, dish, day, mode, boostMult) {
+  if (rec.effectsApplied) return rec.boost;
+  var grade = rec.feedback ? rec.feedback.grade : 'mid';
+  var mult = typeof boostMult === 'number' ? boostMult
+    : grade === 'hot' ? MEMB_PARAMS.launchBoostHot
+    : grade === 'flat' ? MEMB_PARAMS.launchBoostFlat : MEMB_PARAMS.launchBoostMid;
+  mult = Math.max(MEMB_PARAMS.launchBoostFloor, Math.min(MEMB_PARAMS.launchBoostCap, mult));
+  rec.boost = {
+    mult: Math.round(mult * 1000) / 1000, grade: grade,
+    fromDay: day, untilDay: day + MEMB_PARAMS.launchBoostDays - 1,
+  };
+  rec.launchDay = day;
+  rec.launchMode = mode;
+  rec.effectsApplied = true;
+  var rep = grade === 'hot' ? MEMB_PARAMS.tastingRepHot
+    : grade === 'flat' ? MEMB_PARAMS.tastingRepFlat : null;
+  if (rep) {
+    membStores().forEach(function (store) {
+      if (typeof store.crisisClosedUntil === 'number' && day <= store.crisisClosedUntil) return;
+      MEMB_SEGS.forEach(function (sg, i) {
+        if (rep[sg]) membImpulse(store.id, sg, rep[sg], [2, 1, 3, 2][i], 'memberTasting');
+      });
+    });
+  }
+  return rec.boost;
+}
+/* 分层试卖到期：全员开卖，试卖周账进上市评估并微调首周旺慢。 */
+function membPresaleSettle(st, rec, day) {
+  var dst = membDishDomain(false);
+  var dish = membDishFind(dst, rec.dishId);
+  if (!dish || rec.phase !== 'presale' || !rec.presale) return null;
+  var ps = rec.presale;
+  var ratingAvg = ps.ratingCnt > 0 ? ps.ratingSum / ps.ratingCnt : 0;
+  var grade = rec.feedback ? rec.feedback.grade : 'mid';
+  var mult = grade === 'hot' ? MEMB_PARAMS.launchBoostHot
+    : grade === 'flat' ? MEMB_PARAMS.launchBoostFlat : MEMB_PARAMS.launchBoostMid;
+  var adj = 0, label = '金卡黑金这一周卖得中规中矩';
+  if (ps.sold > 0 && ratingAvg >= MEMB_PARAMS.presaleAssessGoodRating) {
+    adj = MEMB_PARAMS.presaleAssessAdj; label = '金卡黑金这一周吃得很满意';
+  } else if (ps.sold > 0 && ratingAvg > 0 && ratingAvg < MEMB_PARAMS.presaleAssessBadRating) {
+    adj = -MEMB_PARAMS.presaleAssessAdj; label = '金卡黑金这一周评价一般';
+  } else if (!(ps.sold > 0)) {
+    label = '金卡黑金这一周没卖出几份';
+  }
+  ps.assessment = {
+    day: day, label: label, sold: ps.sold, rev: ps.rev, cost: ps.cost,
+    ratingAvg: ratingAvg ? Math.round(ratingAvg * 100) / 100 : 0, adj: adj,
+  };
+  rec.phase = 'launched';
+  membTastingApplyLaunchEffects(st, rec, dish, ps.endDay + 1, 'presale', mult + adj);
+  rec.history = (rec.history || []).concat([{ day: day, note: '分层试卖结束，全员开卖：' + label }]);
+  membLog(st, '新菜上市', '「' + dish.name + '」先给金卡黑金卖了一周，' + label +
+    '，现在全员都能点了');
+  if (dst) dst.menuVer = (dst.menuVer || 0) + 1;
+  return ps.assessment;
+}
+/* 到期收口：只认菜品那边已经结完账的日子（dishState()._day 已
+ * 越过结束日），免得最后一晚的销量还没记进来就出了反馈。 */
+function membTastingSettleDue(st, day) {
+  membTastingEnsure(st);
+  var dst = membDishDomain(false);
+  if (!dst) return st;
+  var bookedThrough = (typeof dst._day === 'number' ? dst._day - 1 : -1);
+  Object.keys(st.dishTastings.records).forEach(function (id) {
+    var rec = st.dishTastings.records[id];
+    if (rec.phase === 'tasting' && rec.endDay <= bookedThrough && rec.endDay < day) {
+      membTastingFinalize(st, rec, rec.endDay + 1);
+    } else if (rec.phase === 'presale' && rec.presale && rec.presale.endDay <= bookedThrough && rec.presale.endDay < day) {
+      membPresaleSettle(st, rec, rec.presale.endDay + 1);
+    }
+  });
+  return st;
+}
+function membTastingDayTick(st, day) {
+  membTastingSync(st);
+  membTastingSettleDue(st, day);
+  return st;
+}
+/* 新菜上市拍板：direct 直接全员上市 / presale 先金卡黑金一周 /
+ * discount 降一成价上市 / rework 回炉改配方 / exclusive 放进专享
+ * 位 / drop 先不上。反馈出来后六条路都可选；还没试吃过的定型菜
+ * 可选 presale（直接上市要先有试卖或试吃结果，不跳步）。 */
+var MEMB_NEW_DISH_ACTIONS = {
+  direct: '直接全员上市', presale: '先给金卡黑金卖一周', discount: '降一成价上市',
+  rework: '回炉改配方', exclusive: '放进金卡黑金专享位', drop: '先不上这道菜',
+};
+function membNewDishDecidePreview(dishId, action, opts) {
+  opts = opts || {};
+  var st = memberState();
+  membTastingSync(st);
+  membTastingSettleDue(st, membDay());
+  var dst = membDishDomain(true);
+  if (!dst) return { ok: false, reason: '菜品还没就绪，等新菜做出来再定' };
+  var dish = membDishFind(dst, dishId);
+  if (!dish) return { ok: false, reason: '找不到这道菜，先看看菜品名单' };
+  if (!MEMB_NEW_DISH_ACTIONS[action]) return { ok: false, reason: '没这条上市路子' };
+  var rec = membTastingRecord(st, dishId);
+  var hasFeedback = !!(rec && rec.phase === 'feedback' && rec.feedback);
+  var tr = dst.trials[dishId];
+  var trialDone = !!(tr && (tr.status === '待裁决' || tr.status === '已上架'));
+  if (rec && (rec.phase === 'tasting' || rec.phase === 'presale')) {
+    return { ok: false, reason: rec.phase === 'tasting'
+      ? '「' + dish.name + '」还在试吃，试吃完看反馈再定'
+      : '「' + dish.name + '」正在先给金卡黑金卖，卖满一周自动全员开卖' };
+  }
+  if (action === 'exclusive') {
+    var pre = membExclusiveDishPreview(dishId);
+    if (!pre.ok) return { ok: false, reason: pre.reason };
+    return { ok: true, plan: { dishId: dish.id, name: dish.name, action: action, price: dish.price, feedback: hasFeedback ? rec.feedback : null } };
+  }
+  if (action === 'rework' || action === 'drop') {
+    if (!hasFeedback) return { ok: false, reason: '「' + dish.name + '」还没试吃出反馈，先试吃或试卖再定' };
+    return { ok: true, plan: { dishId: dish.id, name: dish.name, action: action, price: dish.price, feedback: rec.feedback } };
+  }
+  /* direct / presale / discount */
+  if (!hasFeedback) {
+    var ready = membNewDishReady(st, dst, dish);
+    if (!ready.ok) return { ok: false, reason: ready.reason };
+    if (action !== 'presale' && !trialDone) {
+      return { ok: false, reason: '「' + dish.name + '」还没试吃或试卖过，先让黑金会员尝尝、或先给金卡黑金卖一周，再全员上市' };
+    }
+  }
+  if (action === 'presale') {
+    if (!((st.byTier.gold || 0) + (st.byTier.black || 0) > 0)) {
+      return { ok: false, reason: '眼下还没有金卡黑金会员，先给他们卖也卖不动。等有了再分层上市' };
+    }
+    if (membTastingActiveCount(st, 'presale') >= MEMB_PARAMS.presaleMaxConcurrent) {
+      return { ok: false, reason: '同时最多两道新菜先给金卡黑金卖，都排满了' };
+    }
+  }
+  if (dst.menu.indexOf(dish.id) < 0) {
+    if (dst.menu.length >= 12) {
+      return { ok: false, reason: '菜单的十二个位子都满了，先撤下一道菜再上「' + dish.name + '」' };
+    }
+    var catN = dst.menu.filter(function (mid) {
+      var d = membDishFind(dst, mid); return d && d.cat === dish.cat;
+    }).length;
+    if (catN >= 4) {
+      return { ok: false, reason: '菜单上' + dish.cat + '已经有四道了，先撤下一道同品类的菜' };
+    }
+  }
+  var newPrice = action === 'discount'
+    ? Math.max(1, Math.round(dish.price * MEMB_PARAMS.discountLaunchRate)) : dish.price;
+  return {
+    ok: true,
+    plan: {
+      dishId: dish.id, name: dish.name, cat: dish.cat, action: action,
+      price: dish.price, newPrice: newPrice, feedback: hasFeedback ? rec.feedback : null,
+      trialDone: trialDone,
+    },
+  };
+}
+function membNewDishDecideConfirmText(dishId, action, opts) {
+  var pre = membNewDishDecidePreview(dishId, action, opts);
+  if (!pre.ok) return pre.reason;
+  var p = pre.plan;
+  var fbTxt = p.feedback
+    ? '黑金会员试吃反馈：' + p.feedback.gradeLabel + '，约 ' + Math.round(p.feedback.praise * 100) +
+      '% 说好、约 ' + Math.round(p.feedback.repurchase * 100) + '% 想再来吃。'
+    : '';
+  if (action === 'direct') {
+    return '「' + p.name + '」直接全员上市？\n' + fbTxt +
+      '占菜单一个位子，定价 ' + membMoney(p.price) + '，所有客人都能点。' +
+      (p.feedback && p.feedback.grade === 'hot' ? '反响热烈，上市首周会卖得更旺，老会员也会念这份好。'
+        : p.feedback && p.feedback.grade === 'flat' ? '反响平平，上市首周会慢一些，口碑也会受点影响。' : '');
+  }
+  if (action === 'presale') {
+    return '「' + p.name + '」先给金卡黑金卖一周？\n' + fbTxt +
+      '这一周占菜单一个位子、定价 ' + membMoney(p.price) + '，只有金卡和黑金会员能点；' +
+      '卖满一周自动全员开卖，这一周卖得怎么样会算进上市评估。';
+  }
+  if (action === 'discount') {
+    return '「' + p.name + '」降一成价上市？\n' + fbTxt +
+      '定价从 ' + membMoney(p.price) + ' 降到 ' + membMoney(p.newPrice) +
+      '，占菜单一个位子，所有客人都能点。价降下来，首周慢得少一些，毛利也薄一些。';
+  }
+  if (action === 'rework') {
+    return '「' + p.name + '」回炉改配方？\n' + fbTxt +
+      '研发组再做 3 天、花一笔试制钱，品质能提一截；改完可以再给黑金会员试吃一轮。';
+  }
+  if (action === 'exclusive') return membExclusiveDishConfirmText(dishId);
+  return '「' + p.name + '」先不上？\n' + fbTxt + '配方留在菜品库里，以后改了主意还能再拿出来。';
+}
+function membNewDishLaunchDish(dst, dish) {
+  /* 走菜品自己的上架（占菜位/品类上限在预检已查，这里再兜底）；
+   * viaMember 表示已走完试吃/分层这条上市路，不再卡试卖裁决。 */
+  try {
+    if (typeof dishLaunch === 'function') return !!dishLaunch(dish.id, { viaMember: true });
+  } catch (e) {}
+  if (dst.menu.indexOf(dish.id) < 0) dst.menu.push(dish.id);
+  dst.menuVer = (dst.menuVer || 0) + 1;
+  dish.onDay = membDay();
+  dish.stage = dish.source === '跟学' ? '稳定' : '新品';
+  if (dish.rd) dish.rd.result = '已上架';
+  return true;
+}
+function membNewDishDecide(dishId, action, opts) {
+  var pre = membNewDishDecidePreview(dishId, action, opts);
+  if (!pre.ok) return { ok: false, reason: pre.reason };
+  var st = memberState();
+  var dst = membDishDomain(true);
+  var dish = membDishFind(dst, dishId);
+  var day = membDay();
+  var rec = membTastingRecord(st, dishId);
+  if (!rec) {
+    rec = {
+      dishId: dish.id, phase: 'feedback', round: 0, startDay: 0, endDay: 0, days: 0,
+      discount: 1, tastePrice: dish.price, formalPrice: dish.price,
+      sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0,
+      ratingSum: 0, ratingCnt: 0, bookedDays: [], feedback: null, presale: null,
+      boost: null, launchDay: 0, launchMode: '', effectsApplied: false, history: [],
+    };
+    st.dishTastings.records[dish.id] = rec;
+  }
+  if (action === 'exclusive') {
+    var r = membExclusiveDishSet(dishId);
+    if (!r.ok) return r;
+    rec.phase = 'exclusive';
+    membTastingApplyLaunchEffects(st, rec, dish, day, 'exclusive');
+    return { ok: true, plan: pre.plan, note: '「' + dish.name + '」放进金卡黑金专享位了，只给金卡黑金会员点' };
+  }
+  if (action === 'drop') {
+    rec.phase = 'dropped';
+    dish.stage = '已下架'; dish.limited = false;
+    if (dish.rd) dish.rd.result = '试吃未上市';
+    rec.history = (rec.history || []).concat([{ day: day, note: '试吃后先不上' }]);
+    membLog(st, '黑金试吃', '「' + dish.name + '」试吃后先不上，配方留在菜品库里');
+    return { ok: true, plan: pre.plan, note: '「' + dish.name + '」先不上了，配方留在菜品库里' };
+  }
+  if (action === 'rework') {
+    var done = false;
+    try { if (typeof dishTastingRework === 'function') done = dishTastingRework(dishId); } catch (e) {}
+    if (!done) return { ok: false, reason: '回炉没办成，看看现金够不够、这道菜还能不能再改' };
+    rec.phase = 'rework';
+    rec.history = (rec.history || []).concat([{ day: day, note: '回炉改配方' }]);
+    membLog(st, '黑金试吃', '「' + dish.name + '」回炉改配方，研发组再做 3 天');
+    return { ok: true, plan: pre.plan, note: '「' + dish.name + '」回炉改配方了，3 天后看新成品' };
+  }
+  if (action === 'discount') {
+    var newPrice = pre.plan.newPrice;
+    try {
+      if (typeof dishSetPrice === 'function') dishSetPrice(dish.id, newPrice);
+      else dish.price = newPrice;
+    } catch (e) { dish.price = newPrice; }
+  }
+  if (!membNewDishLaunchDish(dst, dish)) {
+    return { ok: false, reason: '「' + dish.name + '」没能上市，看看菜单位子是不是满了' };
+  }
+  if (action === 'presale') {
+    rec.phase = 'presale';
+    rec.presale = {
+      startDay: day, endDay: day + MEMB_PARAMS.presaleDays - 1,
+      sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0,
+      ratingSum: 0, ratingCnt: 0, bookedDays: [], assessment: null,
+    };
+    rec.history = (rec.history || []).concat([{ day: day, note: '先给金卡黑金卖一周' }]);
+    membLog(st, '新菜上市', '「' + dish.name + '」先给金卡黑金会员卖一周，卖满后全员开卖');
+    return { ok: true, plan: pre.plan, note: '「' + dish.name + '」先给金卡黑金卖一周，之后全员开卖' };
+  }
+  rec.phase = 'launched';
+  var grade = rec.feedback ? rec.feedback.grade : 'mid';
+  var mult = grade === 'hot' ? MEMB_PARAMS.launchBoostHot
+    : grade === 'flat'
+      ? (action === 'discount' ? MEMB_PARAMS.discountLaunchBoostFlat : MEMB_PARAMS.launchBoostFlat)
+      : MEMB_PARAMS.launchBoostMid;
+  membTastingApplyLaunchEffects(st, rec, dish, day, action, mult);
+  rec.history = (rec.history || []).concat([{ day: day, note: action === 'discount' ? '降价上市' : '直接全员上市' }]);
+  membLog(st, '新菜上市', '「' + dish.name + '」全员上市，定价 ' + membMoney(dish.price) +
+    (grade === 'hot' ? '，黑金会员试吃反响热烈，首周正旺' : grade === 'flat' ? '，试吃反响平平，首周先慢一些' : ''));
+  return {
+    ok: true, plan: pre.plan,
+    note: '「' + dish.name + '」上市了，定价 ' + membMoney(dish.price) + '，所有客人都能点',
+  };
+}
+/* 菜品侧动作同步收口（dishes.js 上架/下架时回调）：试吃中被直接
+ * 上市的按已上市记、被下架的停掉，反馈待定时上市的补首周账。 */
+function membNewDishOnDishAction(dishId, kind) {
+  var st = memberState();
+  var rec = membTastingRecord(st, dishId);
+  if (!rec) return;
+  var dst = membDishDomain(false);
+  var dish = membDishFind(dst, dishId);
+  if (kind === 'launch' && (rec.phase === 'tasting' || rec.phase === 'feedback')) {
+    rec.phase = 'launched';
+    if (dish) membTastingApplyLaunchEffects(st, rec, dish, membDay(), 'direct');
+  } else if (kind === 'retire' && ['tasting', 'presale', 'feedback'].indexOf(rec.phase) >= 0) {
+    rec.phase = 'stopped';
+  }
+}
+
 /* ================= 注册 GAME.sel / GAME.mut（不改 store.js） ================= */
 function memberInstall() {
   try {
@@ -2665,6 +3344,7 @@ function memberInstall() {
       GAME.sel.memberSeats = membSeatList;
       GAME.sel.memberSeatPlan = membSeatPlan;
       GAME.sel.memberExclusiveDishes = membExclusiveDishView;
+      GAME.sel.memberDishTastings = membTastingView;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -2698,6 +3378,10 @@ function memberInstall() {
         exclusiveDishSet: function (dishId, replaceDishId) { return membExclusiveDishSet(dishId, replaceDishId); },
         exclusiveDishRotate: function (oldDishId, newDishId) { return membExclusiveDishRotate(oldDishId, newDishId); },
         exclusiveDishCancel: function (dishId) { return membExclusiveDishCancel(dishId); },
+        tastingPreview: function (dishId, opts) { return membTastingPreview(dishId, opts); },
+        tastingStart: function (dishId, opts) { return membTastingStart(dishId, opts); },
+        newDishDecidePreview: function (dishId, action, opts) { return membNewDishDecidePreview(dishId, action, opts); },
+        newDishDecide: function (dishId, action, opts) { return membNewDishDecide(dishId, action, opts); },
       };
     }
     return true;
@@ -2972,10 +3656,99 @@ function memberCenterHome(el, B, d) {
       : '位子还空着，挑一道拿手的菜放进来试试。') + '</div>' +
     dishView.slots.map(dishSlotRow).join('') +
     '</div>';
+  /* v2.27 黑金新品优先试吃：定型的新菜先给黑金会员尝，试吃中/
+   * 反馈待拍板/先给金卡黑金卖一周/刚上市首周都摆出来，拍板按
+   * 钮与确认框同一份预检。 */
+  var tasteView = membTastingView();
+  function tasteOpts() {
+    if (!tasteView.candidates.length) return '<option value="">眼下没有定型待上市的新菜</option>';
+    return tasteView.candidates.map(function (c) {
+      return '<option value="' + membEsc(c.dishId) + '">' + membEsc(c.name) + ' · ' + membMoney(c.price) +
+        ' · 品质 ' + c.quality + ' 分' + (c.unstable ? ' · 口味还不稳' : '') + '</option>';
+    }).join('');
+  }
+  function tasteFeedbackTxt(fb) {
+    if (!fb) return '';
+    return '黑金会员试吃反馈：<b>' + fb.gradeLabel + '</b>，尝过的约 ' + Math.round(fb.praise * 100) +
+      '% 说好、约 ' + Math.round(fb.repurchase * 100) + '% 想再来吃' +
+      (fb.sampled > 0 ? '（试吃卖出 ' + fb.sampled.toLocaleString() + ' 份）' : '') + '。';
+  }
+  function tasteDecideBtns(dishId) {
+    return [['direct', '直接全员上市'], ['presale', '先给金卡黑金卖一周'], ['discount', '降一成价上市'],
+      ['exclusive', '放进专享位'], ['rework', '回炉改配方'], ['drop', '先不上']]
+      .map(function (a) {
+        return '<button class="actBtn" style="' + btnStyle + '" data-memb-taste-decide="' + membEsc(dishId) +
+          '" data-memb-taste-action="' + a[0] + '">' + a[1] + '</button>';
+      }).join(' ');
+  }
+  var tasteRows = '';
+  tasteView.active.forEach(function (r) {
+    tasteRows += '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="font-size:12px;line-height:1.7"><b style="font-size:13px">正在试吃 · ' + membEsc(r.name) + '</b> · 试吃价 ' +
+      membMoney(r.tastePrice) + '（正式价 ' + membMoney(r.price) + '）<br>' +
+      '<span style="color:var(--mut)">只有黑金会员能点，还剩 ' + r.daysLeft + ' 天。已卖出 ' + r.sold.toLocaleString() +
+      ' 份、进账 ' + membMoney(r.rev) + '、食材花了 ' + membMoney(r.cost) +
+      (r.ratingAvg > 0 ? '，尝过的人平均打 ' + r.ratingAvg + ' 分' : '') + '。试吃完出反馈，再定怎么上市。</span></div></div>';
+  });
+  tasteView.feedback.forEach(function (r) {
+    tasteRows += '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="font-size:12px;line-height:1.7"><b style="font-size:13px">等你拍板 · ' + membEsc(r.name) + '</b> · ' +
+      membMoney(r.price) + '<br><span style="color:var(--mut)">' + tasteFeedbackTxt(r.feedback) +
+      '试吃进账 ' + membMoney(r.rev) + '、食材花了 ' + membMoney(r.cost) + '。</span></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' + tasteDecideBtns(r.dishId) + '</div></div>';
+  });
+  tasteView.presale.forEach(function (r) {
+    var ps = r.presale || {};
+    tasteRows += '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="font-size:12px;line-height:1.7"><b style="font-size:13px">先给金卡黑金卖 · ' + membEsc(r.name) + '</b> · ' +
+      membMoney(r.price) + '<br><span style="color:var(--mut)">只有金卡和黑金会员能点，还剩 ' + (ps.daysLeft || 0) +
+      ' 天，卖满一周自动全员开卖。已卖出 ' + (ps.sold || 0).toLocaleString() + ' 份、进账 ' + membMoney(ps.rev || 0) +
+      (ps.ratingAvg > 0 ? '，平均打 ' + ps.ratingAvg + ' 分' : '') + '。这一周卖得怎么样，会算进上市评估。</span></div></div>';
+  });
+  tasteView.launched.forEach(function (r) {
+    var b = r.boost || {};
+    var assess = r.presale && r.presale.assessment ? r.presale.assessment.label + '。' : '';
+    tasteRows += '<div style="padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="font-size:12px;line-height:1.7"><b style="font-size:13px">刚上市 · ' + membEsc(r.name) + '</b><br>' +
+      '<span style="color:var(--mut)">' + tasteFeedbackTxt(r.feedback) + assess +
+      (b.mult > 1 ? '上市首周正旺，卖得比平常快。' : b.mult < 1 ? '上市首周慢一些，客人还在慢慢认这道菜。' : '上市首周照常卖。') +
+      '</span></div></div>';
+  });
+  var tasteStartRow = tasteView.black > 0
+    ? '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 0">' +
+      '<select data-memb-taste-pick style="min-height:44px;padding:8px 10px;font-size:13px;max-width:100%">' + tasteOpts() + '</select>' +
+      '<select data-memb-taste-days style="min-height:44px;padding:8px 10px;font-size:13px">' +
+      [3, 4, 5, 6, 7].map(function (n) {
+        return '<option value="' + n + '"' + (n === MEMB_PARAMS.tastingDaysDefault ? ' selected' : '') + '>试吃 ' + n + ' 天</option>';
+      }).join('') + '</select>' +
+      '<select data-memb-taste-discount style="min-height:44px;padding:8px 10px;font-size:13px">' +
+      MEMB_PARAMS.tastingDiscounts.map(function (dc) {
+        return '<option value="' + dc + '"' + (dc === MEMB_PARAMS.tastingDiscountDefault ? ' selected' : '') +
+          '>试吃价' + membDiscountLabel(dc) + '</option>';
+      }).join('') + '</select>' +
+      '<button class="actBtn" style="' + btnStyle + '" data-memb-taste-start>开启黑金试吃</button>' +
+      (tasteView.candidates.length
+        ? '<span style="font-size:12px;color:var(--mut)">也可以不试吃：先给金卡黑金卖一周再全员上市。</span>' +
+          tasteView.candidates.slice(0, 3).map(function (c) {
+            return '<button class="actBtn" style="' + btnStyle + '" data-memb-taste-decide="' + membEsc(c.dishId) +
+              '" data-memb-taste-action="presale">「' + membEsc(c.name) + '」先给金卡黑金卖一周</button>';
+          }).join(' ')
+        : '') +
+      '</div>'
+    : '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding:8px 0">眼下还没有黑金会员，没人能先尝新菜。等有了黑金会员，再开启试吃。</div>';
+  var tasteCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>黑金新品优先试吃</span></div>' +
+    '<div style="font-size:12px;line-height:1.7;color:var(--mut)">新菜定型后、正式上市前，先给黑金会员尝几天：只有黑金能点，' +
+    '不占菜单的十二个位子，也不占专享菜的两个位子。黑金会员有 ' + tasteView.black.toLocaleString() + ' 人。' +
+    '试吃反响热烈，上市首周卖得更旺；反响平平，可以降价上市或回炉改配方。' +
+    (tasteView.soldTotal > 0
+      ? '试吃至今一共卖出 ' + tasteView.soldTotal.toLocaleString() + ' 份、进账 ' + membMoney(tasteView.revTotal) +
+        '、食材花了 ' + membMoney(tasteView.costTotal) + '。'
+      : '还没开启过试吃，挑一道定型的新菜让黑金会员先尝尝。') + '</div>' +
+    tasteRows + tasteStartRow + '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard + seatCard + dishCard + churnCard + festCard + recallCard + groupCard +
+    opsCard + seatCard + dishCard + tasteCard + churnCard + festCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -3127,6 +3900,39 @@ function memberCenterHome(el, B, d) {
         var dishId = b.dataset.membDishCancel;
         if (!confirmed(membExclusiveDishCancelConfirmText(dishId))) return;
         var r = membExclusiveDishCancel(dishId);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.27 黑金试吃开启/上市拍板按钮：同范式——预检说清原因、
+     * 确认写清谁能点与后果、取消确认零副作用、办完重画本页。 */
+    el.querySelectorAll('[data-memb-taste-start]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var pick = null, daysSel = null, discSel = null;
+        el.querySelectorAll('[data-memb-taste-pick]').forEach(function (sel) { pick = sel; });
+        el.querySelectorAll('[data-memb-taste-days]').forEach(function (sel) { daysSel = sel; });
+        el.querySelectorAll('[data-memb-taste-discount]').forEach(function (sel) { discSel = sel; });
+        var dishId = pick ? pick.value : '';
+        if (!dishId) { say2('眼下没有定型待上市的新菜，等研发组做出新菜再来'); return; }
+        var opts = {
+          days: daysSel ? Number(daysSel.value) : MEMB_PARAMS.tastingDaysDefault,
+          discount: discSel ? Number(discSel.value) : MEMB_PARAMS.tastingDiscountDefault,
+        };
+        var pre = membTastingPreview(dishId, opts);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membTastingConfirmText(dishId, opts))) return;
+        var r = membTastingStart(dishId, opts);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    el.querySelectorAll('[data-memb-taste-decide]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var dishId = b.dataset.membTasteDecide, action = b.dataset.membTasteAction;
+        var pre = membNewDishDecidePreview(dishId, action);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membNewDishDecideConfirmText(dishId, action))) return;
+        var r = membNewDishDecide(dishId, action);
         say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });

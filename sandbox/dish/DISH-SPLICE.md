@@ -270,3 +270,23 @@ dishPanelHTML().length                        // > 500；打开运营中心工�
 - 存档往返：跟学菜 + 被模仿记录 JSON 往返等价，恢复后跟学菜仍能试卖（format 仍为 1）。
 - 回归：`dish-invariants.test.js` 44 项、`competition-invariants` / `save` / `twinsave` 81 项、
   `sim2-stage2` / `sim2-stage3`（顾客 Agent 与员工 Agent 套件）全过（见交付汇报）。
+
+## v2.27 黑金试吃 / 试卖分层（菜品侧，2026-12-13）
+
+> 与 MEMBER-SPLICE.md v2.27 节同批。只改 dishes.js，未碰
+> twin.html、未拼版、未改 dish-ui.js。
+
+- 归属三池：普通客只分菜单菜、金卡分菜单+专享/分层菜、黑金
+  还能点试吃菜；封顶余量按池回收不串池。无试吃菜时走 v2.26
+  两池原路径，专享菜数字逐份不变（v226 测试全过）。
+- 试吃按试吃价、分层试卖按正式价落账（销量/评分/库存/配方
+  成本差额同路），记录累进 member 域 `dishTastings`；上市首周
+  boost 乘进 `dishWeight`；`_dishDayStep` 结完账后回调
+  `membTastingSettleDue` 出反馈/分层到期全员上市。
+- `dishLaunch(id, {viaMember:true})`：已走完试吃/分层上市路的
+  菜不再卡试卖裁决（食安否决/研发失败仍拦）；外部直接上架/
+  下架回调 `membNewDishOnDishAction` 同步收口记录。
+- 新增 `dishTastingRework(id)`（反馈后回炉）、`dishTastingHTML()`
+  + `dishNewDishClick(el)`（菜品面板新卡按钮，inline onclick，
+  同 dishStoreOpClick 范式）；菜品库/门店菜单/在研列表加
+  「黑金试吃中 / 金卡黑金先尝 / 等你拍板上市」标记。

@@ -204,3 +204,27 @@ function _custPad(st, seg, delta) {
 2. 控制台 `GAME.mut.member.storedCharge(500, 60)` 在现金充足时返回 ok、现金 +500、储值余额 +560；现金不足覆盖时返回 `code:'coverage'`。
 3. `membReconcile()` 返回 `ok:true`。
 4. 存档 → 读档后会员台账不丢，`GAME.state.customers.members` 以 member 域回填。
+
+## v2.27 黑金新品优先试吃 + 试卖分层（2026-12-13，代码开发组交付）
+
+> 范围：只改 `member/member.js`、`dish/dishes.js` 与两份 SPLICE 说明，
+> 未碰 twin.html、未拼版。拼版时两文件全文同步即可，无新补丁点：
+> 入口在会员运营页新卡「黑金新品优先试吃」与菜品页
+> `dishPanelHTML()` 新卡「黑金试吃与新菜上市」（dish-ui.js 的
+> 在研与试卖按钮未动，试吃/上市拍板走会员页与菜品面板新卡）。
+
+- 新状态全挂已持久化对象：`GAME.state.member.dishTastings`
+  （records 按 dishId 记试吃/反馈/分层试卖/上市首周账），旧档无
+  此字段懒补齐 = 没试吃过；存档格式仍为 1，无 save.js 改动。
+- 新接口（自注册）：`GAME.sel.memberDishTastings`、
+  `GAME.mut.member.tastingPreview/tastingStart`、
+  `GAME.mut.member.newDishDecidePreview/newDishDecide`
+  （direct/presale/discount/rework/exclusive/drop）。
+- 口径：试吃只从黑金客流分（45% × 黑金占比）、分层试卖只从金卡
+  黑金客流分一周；反馈热烈上市首周 ×1.25 + 口碑、平平 ×0.8
+  （降价上市 ×0.9、回炉改配方再试吃）；数值全在 MEMB_PARAMS
+  `tasting* / presale* / launchBoost*`，dishes.js 只留同值兜底。
+- 拼完冒烟：会员运营页见试吃卡；定型新菜开启试吃后门店菜单标
+  「黑金试吃中」；试吃结完账出反馈；拍板上市后首周销量与口碑
+  落账；`membReconcile()` 仍 ok。测试
+  `tests/unit/v227-memberdish.test.js` 7 项。

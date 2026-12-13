@@ -21,6 +21,7 @@
   #crStage{flex:1;position:relative;overflow:hidden}
   #crMap{position:absolute;inset:0}
   #crWxCanvas{position:absolute;inset:0;pointer-events:none;z-index:3}
+  #crAtmo{position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity 1.2s}
   #crFog{position:absolute;inset:0;background:#E8ECEE;opacity:0;pointer-events:none;z-index:4;transition:opacity 1.2s}
   #crFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:5}
   #crLoad{position:absolute;inset:0;background:#0E141B;display:none;align-items:center;justify-content:center;z-index:7}
@@ -59,6 +60,9 @@
   .cr-poi.home{background:#7D8471;color:#fff}
   .cr-poi.life{background:#4E7A86;color:#fff}
   .cr-poi.civic{background:#46618A;color:#fff}
+  .cr-poi{border:1px solid rgba(255,255,255,.38);opacity:.94}
+  #crFull.cr-zoom-mid .cr-poi{font-size:9px;padding:0 5px;opacity:.9}
+  #crFull.cr-zoom-far .cr-poi{font-size:8.5px;padding:0 4px;opacity:.85}
   .cr-refchip{display:inline-block;background:#2E6DA4;color:#fff;border-radius:999px;padding:2px 9px;margin:2px 3px 2px 0;font-weight:800;font-size:11px;cursor:pointer}
   .cr-hibtn{display:inline-block;background:#E8890C;color:#fff;border:none;border-radius:999px;padding:3px 12px;margin-top:6px;font-weight:800;font-size:11.5px;cursor:pointer}
   .cr-station{display:flex;align-items:center;gap:4px;cursor:pointer;pointer-events:auto}
@@ -71,7 +75,7 @@
   .cr-pin .bdg.closed{background:#8A929C}
   .cr-pin{position:relative}
   .cr-pin.closed{opacity:.55;filter:grayscale(.6)}
-  #crSheet{position:absolute;left:10px;right:10px;bottom:12px;background:linear-gradient(160deg,rgba(15,28,48,.96),rgba(8,16,30,.96));color:#F2F7FD;border:1px solid rgba(125,195,255,.38);border-top:2px solid rgba(245,200,107,.65);border-radius:12px;padding:13px 15px;display:none;z-index:6;backdrop-filter:blur(10px);box-shadow:0 16px 36px rgba(1,4,10,.62);font-variant-numeric:tabular-nums}
+  #crSheet{position:absolute;left:10px;right:10px;bottom:12px;background:linear-gradient(160deg,rgba(15,28,48,.96),rgba(8,16,30,.96));color:#F2F7FD;border:1px solid rgba(245,200,107,.42);border-top:2px solid rgba(245,200,107,.75);border-radius:14px;padding:13px 15px;display:none;z-index:6;backdrop-filter:blur(10px);box-shadow:0 16px 36px rgba(1,4,10,.62);font-variant-numeric:tabular-nums}
   #crSheet.on{display:block}
   #crSheet h4{margin:0 0 6px;font-size:14.5px;font-weight:900;color:#FFF3D6;display:flex;align-items:center;gap:7px;padding-right:22px}
   #crSheet p{margin:3px 0;font-size:12px;color:#ACC7E2;line-height:1.65}
@@ -109,7 +113,7 @@
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
-  <div id="crStage"><div id="crMap"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div></div>`;
+  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div></div>`;
   document.body.appendChild(overlay);
   const sheet = overlay.querySelector('#crSheet');
   const clockEl = overlay.querySelector('#crClock');
@@ -117,6 +121,7 @@
   const seasonEl = overlay.querySelector('#crSeason');
   const wxCanvas = overlay.querySelector('#crWxCanvas');
   const fogEl = overlay.querySelector('#crFog');
+  const atmoEl = overlay.querySelector('#crAtmo');
   const flashEl = overlay.querySelector('#crFlash');
 
   const CITIES = {
@@ -253,6 +258,7 @@
     const natSrc = MAP_BASE ? { type: 'vector', url: 'pmtiles://' + MAP_BASE + 'maps/china.pmtiles', maxzoom: CHINA_MAXZOOM, attribution: ATTRIB } : { type: 'vector', tiles: [TILE_BASE + '/china/{z}/{x}/{y}.mvt'], maxzoom: CHINA_MAXZOOM, attribution: ATTRIB };
     return {
       version: 8,
+      sky: { 'sky-color': '#6FA8DC', 'horizon-color': '#D9E8F2', 'fog-color': '#C7DCEC', 'fog-ground-blend': 0.55, 'horizon-fog-blend': 0.65, 'atmosphere-blend': 0.7 },
       glyphs: MAP_BASE ? MAP_BASE + 'fonts/{fontstack}/{range}.pbf' : location.origin + '/assets/fonts/{fontstack}/{range}.pbf',
       sources: { basemap: src, natmap: natSrc },
       layers: [
@@ -285,7 +291,7 @@
         { id: 'roads-major', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'major_road'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadMajor, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.4, 12, 2.4, 13.5, 4.4, 15, 7.4, 16.5, 10.5] } },
         { id: 'roads-minor', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['!', ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]]], minzoom: 13.0, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.roadMinor, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.9, 14, 2.0, 15, 3.6, 16.5, 5.4] } },
         { id: 'roads-local', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'minor_road'], ['in', ['get', 'kind_detail'], ['literal', ['residential', 'unclassified', 'service', 'living_street', 'road']]]], minzoom: 14.2, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#E2DAC6', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.2, 0.6, 15.5, 1.4, 16.5, 2.3] } },
-        { id: 'streetglow', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F2B25C', 'line-width': 8, 'line-blur': 6, 'line-opacity': 0 } },
+        { id: 'streetglow', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F2B25C', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 14, 9, 16, 15], 'line-blur': 6, 'line-opacity': 0 } },
         { id: 'labels-water', type: 'symbol', source: 'basemap', 'source-layer': 'water', minzoom: 11, filter: ['has', 'name'], layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 13, 12, 15, 13], 'text-letter-spacing': 0.08, 'text-padding': 3 }, paint: { 'text-color': '#4E7CA6', 'text-halo-color': '#EAF2F9', 'text-halo-width': 1.2 } },
         { id: 'transit-casing', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['==', ['get', 'kind'], 'rail'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#F7F3E8', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.4, 15, 4.4], 'line-opacity': 0.9 } },
         { id: 'transit-subway', type: 'line', source: 'basemap', 'source-layer': 'roads', filter: ['all', ['==', ['get', 'kind'], 'rail'], ['==', ['get', 'kind_detail'], 'subway']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['in', '18号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '13号线', ['coalesce', ['get', 'name'], '']], '#808000', ['in', '14号线', ['coalesce', ['get', 'name'], '']], '#B8860B', ['in', '21号线', ['coalesce', ['get', 'name'], '']], '#7D55C7', ['in', '22号线', ['coalesce', ['get', 'name'], '']], '#004B8D', ['in', '11号线', ['coalesce', ['get', 'name'], '']], '#E8B400', ['in', '10号线', ['coalesce', ['get', 'name'], '']], '#C3A6E0', ['in', '12号线', ['coalesce', ['get', 'name'], '']], '#7BA05B', ['in', '1号线', ['coalesce', ['get', 'name'], '']], '#F3D03E', ['in', '2号线', ['coalesce', ['get', 'name'], '']], '#00629B', ['in', '3号线', ['coalesce', ['get', 'name'], '']], '#ED8B16', ['in', '4号线', ['coalesce', ['get', 'name'], '']], '#008C4C', ['in', '5号线', ['coalesce', ['get', 'name'], '']], '#D2232A', ['in', '6号线', ['coalesce', ['get', 'name'], '']], '#80225F', ['in', '7号线', ['coalesce', ['get', 'name'], '']], '#97C941', ['in', '8号线', ['coalesce', ['get', 'name'], '']], '#009E96', ['in', '9号线', ['coalesce', ['get', 'name'], '']], '#7EC8E3', ['in', '广佛', ['coalesce', ['get', 'name'], '']], '#8CC63E', ['in', '旅客自动输送', ['coalesce', ['get', 'name'], '']], '#A8B8C8', '#3E6FA8'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 3.2] } },
@@ -326,11 +332,30 @@
     set('b3-base', 'fill-extrusion-color', baseRampExpr(P)); set('b3-resi', 'fill-extrusion-color', shadeExpr(P.extResi));
     set('b3-hotel', 'fill-extrusion-color', shadeExpr(P.extHotel)); set('b3-comm', 'fill-extrusion-color', shadeExpr(P.extComm));
     set('b3-office', 'fill-extrusion-color', shadeExpr(P.extOffice)); set('b3-landmark', 'fill-extrusion-color', shadeExpr(P.extLandmark));
-    try { if (P.dark > 0.5) map.setLight({ anchor: 'viewport', color: '#54678C', intensity: 0.32, position: [1.5, 305, 42] });
-      else { const fr = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise))); const az = 95 + fr * 170; const pol = Math.max(20, 90 - Math.sin(fr * Math.PI) * curSun.maxElev * 0.85); map.setLight({ anchor: 'viewport', color: lerpC('#FFD9A3', '#FFF6E8', Math.sin(fr * Math.PI)), intensity: 0.72, position: [1.5, az, pol] }); } } catch (e) {}
-    set('streetglow', 'line-opacity', P.dark * 0.38);
+    try { if (P.dark > 0.5) map.setLight({ anchor: 'viewport', color: '#54678C', intensity: 0.38, position: [1.5, 305, 42] });
+      else { const fr = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise))); const az = 95 + fr * 170; const pol = Math.max(20, 90 - Math.sin(fr * Math.PI) * curSun.maxElev * 0.85); map.setLight({ anchor: 'viewport', color: lerpC('#FFD9A3', '#FFF6E8', Math.sin(fr * Math.PI)), intensity: 0.85, position: [1.5, az, pol] }); } } catch (e) {}
+    // 大气透视：天空/地平线/雾色随游戏时间走（白天远楼淡入天色、黄昏转暖、夜间深蓝），
+    // 再叠一层顶部雾渐变压远景；只改天空参数与一个 div 的透明度，不新增图层、不掉帧。
+    try {
+      const fr2 = Math.max(0, Math.min(1, (hour - curSun.sunrise) / Math.max(0.5, curSun.sunset - curSun.sunrise)));
+      const warm = P.dark >= 1 ? 0 : Math.max(0, 1 - Math.sin(fr2 * Math.PI) * 1.6);
+      const skyC = lerpC(lerpC('#6FA8DC', '#E8B27D', warm * 0.75), '#0B1626', P.dark);
+      const horC = lerpC(lerpC('#D9E8F2', '#F2C894', warm * 0.8), '#1B2C44', P.dark);
+      const fogC = lerpC(lerpC('#C7DCEC', '#EBC9A0', warm * 0.7), '#132238', P.dark);
+      if (map.setSky) map.setSky({ 'sky-color': skyC, 'horizon-color': horC, 'fog-color': fogC, 'fog-ground-blend': 0.55, 'horizon-fog-blend': 0.65, 'atmosphere-blend': 0.7 - P.dark * 0.35 });
+      if (atmoEl) {
+        atmoEl.style.background = 'linear-gradient(180deg,' + fogC + '59 0%,' + fogC + '26 30%,transparent 54%),radial-gradient(120% 90% at 50% 42%,transparent 62%,rgba(4,10,20,' + (0.10 + P.dark * 0.22).toFixed(2) + ') 100%)';
+        atmoEl.style.opacity = (0.85 - P.dark * 0.35).toFixed(2);
+      }
+      const winNight = P.dark > 0.55;
+      if (winNight !== lastWinNight && map.hasImage && map.hasImage('winpatNight')) {
+        lastWinNight = winNight;
+        for (const id of ['b3-base', 'b3-office', 'b3-comm', 'b3-hotel', 'b3-resi', 'b3-landmark']) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-extrusion-pattern', winNight ? 'winpatNight' : 'winpat');
+      }
+    } catch (e) {}
+    set('streetglow', 'line-opacity', P.dark * 0.5);
     set('winlights', 'circle-opacity', P.dark * 0.95);
-    set('mallglow', 'circle-opacity', 0.07 + P.dark * 0.10);
+    set('mallglow', 'circle-opacity', 0.07 + P.dark * 0.16);
     set('cars-glow', 'circle-opacity', P.dark * 0.5);
     for (const [id, c] of [['labels-roads', P.lbRoad], ['labels-places', P.lbPlace], ['labels-pois', P.lbPoi], ['labels-water', P.lbWater], ['labels-civic', P.lbCivic]]) {
       set(id, 'text-color', c); set(id, 'text-halo-color', P.lbHalo);
@@ -430,7 +455,7 @@
       savedVis = null;
       for (const m of markers) { try { const el = m.getElement(); const grp = el.dataset.grp; el.style.display = grp ? (layers[grp] ? '' : 'none') : ''; } catch (e) {} }
       for (const sp of storePins) { try { sp.mk.getElement().style.display = ''; } catch (e) {} }
-      for (const m of poiMarkers) { try { m.getElement().style.display = ''; } catch (e) {} }
+      applyPoiLod(); // 回到城市档按当前缩放重新抽稀，不把徽章全放出来
       applyStationVis();
     }
   }
@@ -614,6 +639,42 @@
     for (let i = 0; i < n; i++) { cx += ring[i][0]; cy += ring[i][1]; }
     return [cx / n, cy / n];
   }
+  // 名称徽章分级：商场/地铁/车站/片区最重要，其次医院学校公园等公共点，
+  // 餐饮零售再次，住宅与生活杂项最后。中缩放段按级放行并做屏幕碰撞抽稀，
+  // 建筑不被徽章埋住；14.4 级以上恢复全密度（只留轻微防重叠）。
+  const POI_PRIO = { mall: 0, metro: 0, station: 0, area: 0, hospital: 1, school: 1, park: 1, fun: 1, hotel: 1, civic: 1, bank: 2, food: 2, shop: 2, home: 3, life: 3 };
+  let poiVisCount = 0, lastWinNight = null, poiLodQueued = false;
+  function applyPoiLod() {
+    if (!map || !poiMarkers.length) return;
+    const z = map.getZoom();
+    overlay.classList.toggle('cr-zoom-mid', z >= 12 && z < 14.4);
+    if (curTier !== 'city' || !layers.poi) { poiVisCount = 0; return; }
+    const band = z < 12 ? { maxP: 0, cap: 40, pad: 14 } : z < 12.8 ? { maxP: 1, cap: 70, pad: 12 }
+      : z < 13.6 ? { maxP: 2, cap: 95, pad: 10 } : z < 14.4 ? { maxP: 3, cap: 170, pad: 7 }
+      : { maxP: 3, cap: 9999, pad: 2 };
+    const items = poiMarkers.filter(mk => mk._poi).sort((a, b) =>
+      (POI_PRIO[a._poi.cls] - POI_PRIO[b._poi.cls]) || (a._poi.d - b._poi.d));
+    const taken = [];
+    let shown = 0;
+    for (const mk of items) {
+      const el = mk.getElement(), poi = mk._poi;
+      let ok = POI_PRIO[poi.cls] <= band.maxP && shown < band.cap;
+      if (ok) {
+        const p = map.project(poi.coord);
+        const w = (el.textContent.length * 9.5 + 14) / 2, h = 9;
+        const r = [p.x - w - band.pad, p.y - h - band.pad, p.x + w + band.pad, p.y + h + band.pad];
+        for (const t of taken) { if (r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]) { ok = false; break; } }
+        if (ok) taken.push(r);
+      }
+      el.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    }
+    poiVisCount = shown;
+  }
+  function queuePoiLod() {
+    if (poiLodQueued) return; poiLodQueued = true;
+    requestAnimationFrame(() => { poiLodQueued = false; applyPoiLod(); });
+  }
   function collectPOIs() {
     if (!map) return;
     try {
@@ -679,8 +740,11 @@
         el.className = 'cr-poi ' + poi.cls;
         el.textContent = (poi.cls === 'mall' ? '商场 · ' : poi.cls === 'metro' ? '地铁 · ' : poi.cls === 'station' ? '车站 · ' : '') + poi.name;
         if (curTier !== 'city') el.style.display = 'none'; // 非 city 档后建的标记也要服从档位隐藏
-        poiMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(poi.coord).addTo(map));
+        const mk = new maplibregl.Marker({ element: el }).setLngLat(poi.coord).addTo(map);
+        mk._poi = poi;
+        poiMarkers.push(mk);
       }
+      applyPoiLod();
     } catch (e) {}
   }
   const LINE_COLORS = [['18号线', '#004B8D'], ['13号线', '#808000'], ['14号线', '#B8860B'], ['21号线', '#7D55C7'], ['22号线', '#004B8D'], ['11号线', '#E8B400'], ['10号线', '#C3A6E0'], ['12号线', '#7BA05B'], ['1号线', '#F3D03E'], ['2号线', '#00629B'], ['3号线', '#ED8B16'], ['4号线', '#008C4C'], ['5号线', '#D2232A'], ['6号线', '#80225F'], ['7号线', '#97C941'], ['8号线', '#009E96'], ['9号线', '#7EC8E3'], ['广佛', '#8CC63E'], ['旅客自动输送', '#A8B8C8']];
@@ -1298,7 +1362,7 @@
       map.addSource('mallglow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'mallglow', type: 'circle', source: 'mallglow', paint: { 'circle-radius': 30, 'circle-color': '#F6A821', 'circle-opacity': 0.07, 'circle-blur': 1 } });
       map.addSource('winlights', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({ id: 'winlights', type: 'circle', source: 'winlights', paint: { 'circle-radius': 1.7, 'circle-color': '#FFD9A0', 'circle-opacity': 0 } });
+      map.addLayer({ id: 'winlights', type: 'circle', source: 'winlights', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 14, 2.4, 16, 3.4], 'circle-color': '#FFC978', 'circle-blur': 0.45, 'circle-opacity': 0 } });
       // cars
       map.addSource('cars', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'cars-glow', type: 'circle', source: 'cars', paint: { 'circle-radius': 8, 'circle-color': '#FFD9A0', 'circle-opacity': 0 } });
@@ -1322,6 +1386,16 @@
           g2.fillRect(x, y, 5, 5);
         }
         if (!map.hasImage('winpat')) map.addImage('winpat', g2.getImageData(0, 0, 128, 128));
+        const cvN = document.createElement('canvas'); cvN.width = 128; cvN.height = 128;
+        const gN = cvN.getContext('2d'); let seedN = 11;
+        const rndN = () => { seedN = (seedN * 16807) % 2147483647; return seedN / 2147483647; };
+        for (let y = 4; y < 124; y += 8) for (let x = 4; x < 124; x += 8) {
+          const r = rndN();
+          gN.fillStyle = r < 0.34 ? 'rgba(255,196,110,0.55)' : r < 0.42 ? 'rgba(255,226,170,0.38)' : 'rgba(16,24,38,0.30)';
+          gN.fillRect(x, y, 5, 5);
+        }
+        if (!map.hasImage('winpatNight')) map.addImage('winpatNight', gN.getImageData(0, 0, 128, 128));
+        lastWinNight = null; // 新地图图层重建后，下一次昼夜调色重新决定用哪张窗格
         for (const id of ['b3-base', 'b3-office', 'b3-comm', 'b3-hotel', 'b3-resi', 'b3-landmark']) map.setPaintProperty(id, 'fill-extrusion-pattern', 'winpat');
       } catch (e) {}
       // route highlight
@@ -1386,7 +1460,7 @@
       });
       map.on('idle', () => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); });
       let mvT = 0;
-      map.on('moveend', () => { clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
+      map.on('moveend', () => { queuePoiLod(); clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
       setTimeout(() => { if (layers.d3) apply3D(); }, 700);
       applyLabelVis();
       // 切城重建后公交图层要跟着新城市走：之前只在平移/开关时重建，切城后图层一直是空的
@@ -1397,7 +1471,7 @@
       map.once('idle', () => { if (layers.bus && busData) buildBus(); });
       setTimeout(() => { if (layers.bus && busData) buildBus(); }, 4000);
     }
-    const syncZoomLod = () => { if (map) overlay.classList.toggle('cr-zoom-far', map.getZoom() < 12.6); };
+    const syncZoomLod = () => { if (map) { overlay.classList.toggle('cr-zoom-far', map.getZoom() < 13.0); queuePoiLod(); } };
     syncZoomLod();
     map.on('zoom', syncZoomLod);
     map.on('zoom', applyTier); // 档位变化时才真正动作（applyTier 内部按 tier 比对）
@@ -1550,7 +1624,7 @@
     setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
     setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
