@@ -355,7 +355,20 @@ SIM._dayFactor = function (day) {
 SIM.trafficFactor = function (day, health) {
   const hf = 0.6 + (_clamp(health, 0, 100) / 100) * 0.6; // 健康 100→1.2，80→1.08，60→0.96，40→0.84
   const mkt = (SIM._mktBoostUntil && day <= SIM._mktBoostUntil) ? 1.08 : 1.0;
-  return hf * SIM._dayFactor(day).all * mkt;
+  /* v2.44 节日装饰与夜景灯光招来的人（dyncity 演算，成本已在那边真扣）；
+     按天+小时缓存，DynCity 未就绪时为 1。 */
+  let dynF = 1;
+  if (typeof DynCity !== 'undefined' && DynCity.festFlowFactor) {
+    const hour = Math.floor((SIM.min || 0) / 60) % 24;
+    const key = day + ':' + hour;
+    if (SIM._dynFlowKey !== key) {
+      SIM._dynFlowKey = key;
+      try { SIM._dynFlowVal = DynCity.festFlowFactor(day) * DynCity.lightFlowFactor(day, hour); }
+      catch (e) { SIM._dynFlowVal = 1; }
+    }
+    dynF = SIM._dynFlowVal || 1;
+  }
+  return hf * SIM._dayFactor(day).all * mkt * dynF;
 };
 SIM.expectedTraffic = function (store, day, f) {
   // 按店+天+健康+三系数缓存：一天内同店同健康同系数只算一次。

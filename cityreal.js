@@ -506,7 +506,17 @@
     // 的 blur/半径/宽度随暗度连续放大，亮核外多一层柔边；白天 dark=0 时全部收回
     // 原基线（克制、不糊楼）。「夜间灯光」开关（layers.glow）只关泛光增量，
     // 关掉后回到 v2.30 的灯光强度，不灭灯。paint 设置仍走本函数既有限频。
-    const dk = P.dark, dk2 = dk * dk, glowF = layers.glow ? 1 : 0;
+    const dk = P.dark, dk2 = dk * dk;
+    /* v2.44 夜景灯光秀：今晚开秀时泛光增量按编排强度放大，节日招牌染庆典色；
+       编排与电费在 DynCity 演算，这里只上色。 */
+    let showF = 1, festName = null;
+    try {
+      if (typeof DynCity !== 'undefined' && DynCity.lightShowPlan && DynCity.lightOnTonight && DynCity.lightOnTonight(day)) {
+        const plan = DynCity.lightShowPlan({ day: day, hour: 20 });
+        showF = 1 + 0.9 * (plan.intensity || 0); festName = plan.festival;
+      }
+    } catch (e) {}
+    const glowF = layers.glow ? showF : 0;
     set('traffic-flow', 'line-blur', dk2 * 1.1 * glowF);
     set('traffic-glow', 'line-opacity', 0.06 + dk * 0.26 + dk2 * 0.08 * glowF);
     set('traffic-glow', 'line-blur', 4 + dk * 3 * glowF);
@@ -525,6 +535,7 @@
     // v2.32 新图层昼夜：招牌夜间提亮+辉光（与「夜间灯光」开关同开同关辉光增量），
     // 裙楼/屋顶转深蓝灰，标线夜间靠反光提亮，人行道转暗
     set('b3-sign', 'line-opacity', 0.55 + dk * 0.43);
+    set('b3-sign', 'line-color', festName ? '#E8452C' : ['match', ['%', ['coalesce', ['id'], 0], 5], 0, '#F5A83D', 1, '#E85D4A', 2, '#3EC6D8', 3, '#E87AB0', '#7BC98F']);
     set('b3-sign', 'line-blur', dk2 * 1.7 * glowF);
     set('b3-podium', 'line-color', ['match', ['get', 'kind_detail'], ['commercial', 'retail'], lerpC('#8A6A4A', '#4A3E30', dk), 'office', lerpC('#4E6E8E', '#2A3E52', dk), 'hotel', lerpC('#7A5A44', '#3E322A', dk), lerpC('#6E6250', '#33302A', dk)]);
     set('b3-roof', 'fill-extrusion-color', ['match', ['%', ['coalesce', ['id'], 0], 4], 0, lerpC('#8B8F94', '#39434F', dk), 1, lerpC('#767C84', '#313A46', dk), 2, lerpC('#9AA0A4', '#424C58', dk), lerpC('#6B7280', '#2C343F', dk)]);

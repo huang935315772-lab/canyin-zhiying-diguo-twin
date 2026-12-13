@@ -184,6 +184,14 @@
     if (!d.settled || typeof d.settled !== 'object') d.settled = {};
     if (typeof d.wxLat !== 'number') d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
     if (typeof d.lastDay !== 'number') d.lastDay = null;
+    /* v2.44：夜景灯光秀与节假日装饰（旧档懒补齐，不编造历史） */
+    if (!d.v244 || typeof d.v244 !== 'object') d.v244 = {};
+    if (!d.v244.light || typeof d.v244.light !== 'object') d.v244.light = { mode: 'auto', charged: {}, log: [] };
+    if (!d.v244.light.charged || typeof d.v244.light.charged !== 'object') d.v244.light.charged = {};
+    if (!Array.isArray(d.v244.light.log)) d.v244.light.log = [];
+    if (!d.v244.fest || typeof d.v244.fest !== 'object') d.v244.fest = { decor: {}, log: [] };
+    if (!d.v244.fest.decor || typeof d.v244.fest.decor !== 'object') d.v244.fest.decor = {};
+    if (!Array.isArray(d.v244.fest.log)) d.v244.fest.log = [];
     return d;
   }
   function nowDay() {
@@ -472,7 +480,7 @@
     today = Math.round(num(today, nowDay()));
     if (d.lastDay != null && today <= d.lastDay) return d;
     var from = d.lastDay == null ? today : d.lastDay + 1;
-    for (var day = Math.max(from, today - 2); day <= today; day++) wxSettle(day);
+    for (var day = Math.max(from, today - 2); day <= today; day++) { wxSettle(day); lightSettle(day); }
     /* 繁荣度只记今天的真实门店面貌，过去的日子不补编 */
     var groups = {};
     openStores().forEach(function (s) {
@@ -495,6 +503,274 @@
     return d;
   }
 
+
+  /* ================= v2.44 地图深化 =================
+     五动态联动总览 / 城市夜景灯光秀 / 节假日街区氛围。
+     数字全部同源：总览只读前面五动态的演算与真实门店、订单、天气；
+     灯光与装饰花真钱走公司现金账，客流增量只给系数供经营侧读取，
+     不在这里另造客人（防与到店双计）。画面编排在地图侧
+     （twin-repo/cityreal.js）：集成组按 lightShowPlan 的 scene/palette
+     与 festivalOf 的 decor 给地标和街区上色，本文件不画图。 */
+
+  function dateOfDay(day) { return new Date(Date.UTC(2026, 4, 4) + (Math.round(num(day, nowDay())) - 1) * 864e5); }
+
+  /* ---- 节假日历（真实日期；农历节日按当年实际日子） ---- */
+  var FESTIVALS = [
+    { name: '元旦', md: '01-01', before: 0, after: 2, decor: '跨年灯牌与新年橱窗', perStore: 220, boost: 1.03 },
+    { name: '春节', dates: { 2026: '02-17', 2027: '02-06', 2028: '01-26' }, before: 2, after: 6, decor: '红灯笼、春联与年货街摊位', perStore: 680, boost: 1.06 },
+    { name: '五一', md: '05-01', before: 0, after: 4, decor: '假日花坛与户外市集', perStore: 320, boost: 1.04 },
+    { name: '端午', dates: { 2026: '06-19', 2027: '06-09', 2028: '05-28' }, before: 1, after: 2, decor: '艾草香囊与龙舟主题橱窗', perStore: 260, boost: 1.03 },
+    { name: '中秋', dates: { 2026: '09-25', 2027: '09-15', 2028: '10-03' }, before: 1, after: 2, decor: '月亮灯组与团圆主题橱窗', perStore: 380, boost: 1.05 },
+    { name: '国庆', md: '10-01', before: 0, after: 6, decor: '红旗街景与庆典花坛', perStore: 460, boost: 1.05 }
+  ];
+  function festivalOf(day) {
+    day = Math.round(num(day, nowDay()));
+    var dt = dateOfDay(day), y = dt.getUTCFullYear();
+    for (var i = 0; i < FESTIVALS.length; i++) {
+      var f = FESTIVALS[i];
+      for (var yy = y - 1; yy <= y + 1; yy++) {
+        var md = f.md || (f.dates && f.dates[yy]);
+        if (!md) continue;
+        var parts = md.split('-');
+        var start = Date.UTC(yy, +parts[0] - 1, +parts[1]);
+        var diff = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) - start) / 864e5);
+        if (diff >= -f.before && diff <= f.after) {
+          return { name: f.name, year: yy, key: f.name + '-' + yy, offset: diff,
+            phase: diff < 0 ? '临近' : diff === 0 ? '当天' : '假期中',
+            decor: f.decor, perStore: f.perStore, boost: f.boost,
+            daysLeft: f.after - diff };
+        }
+      }
+    }
+    return null;
+  }
+  function nextFestival(day) {
+    day = Math.round(num(day, nowDay()));
+    for (var d = day; d < day + 370; d++) {
+      var f = festivalOf(d);
+      if (f && f.offset <= 0) return { name: f.name, inDays: d - day, decor: f.decor, perStore: f.perStore, boost: f.boost };
+    }
+    return null;
+  }
+  /* 装饰真账：一次节日只布置一次，按在营门店收费；增量系数只在
+     节日期间且布置过才生效，过期自动失效（装饰撤场不另收费）。 */
+  function festDecorState(day) {
+    var f = festivalOf(day);
+    if (!f) return { festival: null, decorated: false, cost: 0, boost: 1 };
+    var d = dynState();
+    var rec = d ? d.v244.fest.decor[f.key] : null;
+    var stores = Math.max(1, openStores().length);
+    return { festival: f, decorated: !!rec, cost: rec ? rec.cost : f.perStore * stores,
+      stores: stores, boost: rec ? f.boost : 1, boughtDay: rec ? rec.day : null };
+  }
+  function festDecorBuy(opts) {
+    opts = opts || {};
+    var d = dynState(); var G = gameRef();
+    var st = festDecorState(opts.day);
+    if (!d || !G) return { ok: false, reason: '现在布置不了。' };
+    if (!st.festival) return { ok: false, reason: '这几天没有节日，不用布置。' };
+    if (st.decorated) return { ok: false, reason: st.festival.name + '的装饰已经布置过了。' };
+    if (!G.mut || !G.mut.money || !G.mut.money.spend(st.cost,
+      st.festival.name + '街区装饰（' + st.stores + ' 家店：' + st.festival.decor + '）')) {
+      return { ok: false, reason: '现金不够布置' + st.festival.name + '装饰（要 ¥' + st.cost.toLocaleString() + '）。', cost: st.cost };
+    }
+    var rec = { key: st.festival.key, name: st.festival.name, cost: st.cost, stores: st.stores,
+      day: nowDay(), boost: st.festival.boost };
+    d.v244.fest.decor[st.festival.key] = rec;
+    d.v244.fest.log.unshift(rec); while (d.v244.fest.log.length > 20) d.v244.fest.log.pop();
+    return { ok: true, festival: st.festival.name, cost: st.cost, stores: st.stores, boost: st.festival.boost };
+  }
+  /* 经营侧读这个系数乘到店客流（节日本身的假期效应已在别处计，
+     这里只是自家装饰多招来的人，不重复算假期）。 */
+  function festFlowFactor(day) { return festDecorState(day).boost; }
+
+  /* ---- 城市夜景灯光秀 ---- */
+  var LIGHT_SCENES = {
+    '平日夜景': ['暖金', '月白'],
+    '节日庆典': ['中国红', '暖金', '琥珀'],
+    '跨年倒数': ['深蓝', '银白', '暖金'],
+    '雨夜倒影': ['青蓝', '暖金']
+  };
+  function lightShowPlan(o) {
+    o = o || {};
+    var day = Math.round(num(o.day, nowDay()));
+    var hour = num(o.hour, 20);
+    var fest = o.festival !== undefined ? o.festival : festivalOf(day);
+    var wx = o.weather || wxOfDay(day, o).weather;
+    var night = hour >= 18.5 || hour < 5.5;
+    var scene = '平日夜景';
+    if (fest && fest.name === '元旦' && fest.offset === 0) scene = '跨年倒数';
+    else if (fest) scene = '节日庆典';
+    else if (wx === 'rain' || wx === 'storm') scene = '雨夜倒影';
+    var intensity = !night ? 0 : fest ? 1 : (wx === 'storm' || wx === 'fog') ? 0.55 : 0.72;
+    var stores = Math.max(1, o.stores != null ? Math.round(num(o.stores, 1)) : openStores().length);
+    /* 能耗真账：地标与街区灯组一晚的电费，按店面街区数摊，强度越高越费电 */
+    var kwh = Math.round(stores * 46 * intensity);
+    var cost = Math.round(kwh * 0.82); /* 工商业电价约 ¥0.82/度 */
+    return { day: day, night: night, scene: scene, palette: LIGHT_SCENES[scene].slice(),
+      intensity: intensity, festival: fest ? fest.name : null, weather: wx,
+      stores: stores, kwh: kwh, costPerNight: cost,
+      flowBoost: night && intensity > 0 ? +(1 + 0.05 * intensity).toFixed(3) : 1 };
+  }
+  function lightMode() { var d = dynState(); return d ? d.v244.light.mode : 'auto'; }
+  function lightSetMode(mode) {
+    var d = dynState(); if (!d) return { ok: false, reason: '现在调不了灯光。' };
+    if (['auto', 'on', 'off'].indexOf(mode) < 0) return { ok: false, reason: '灯光只有自动、每晚开、关三种。' };
+    d.v244.light.mode = mode;
+    return { ok: true, mode: mode };
+  }
+  /* 今晚开不开：自动=节日期间开，on=每晚开，off=不开。 */
+  function lightOnTonight(day) {
+    var mode = lightMode();
+    if (mode === 'off') return false;
+    if (mode === 'on') return true;
+    return !!festivalOf(day);
+  }
+  /* 每晚结一次电费（走公司现金账）；现金不够扣到账上有的为止并记差额。 */
+  function lightSettle(day, opts) {
+    opts = opts || {};
+    var d = dynState(); var G = gameRef();
+    day = Math.round(num(day, nowDay()));
+    if (!d || !G || d.v244.light.charged[String(day)]) return null;
+    if (!lightOnTonight(day)) { d.v244.light.charged[String(day)] = { day: day, charged: 0, scene: null }; return null; }
+    var plan = lightShowPlan({ day: day, hour: 20, lat: opts.lat });
+    var charged = 0;
+    if (plan.costPerNight > 0 && G.mut && G.mut.money && typeof G.mut.money.spend === 'function') {
+      var why = '夜景灯光秀电费（' + plan.scene + '，约 ' + plan.kwh + ' 度）';
+      if (G.mut.money.spend(plan.costPerNight, why)) charged = plan.costPerNight;
+      else {
+        var cash = (G.sel && typeof G.sel.cash === 'function') ? G.sel.cash() : 0;
+        if (cash > 0 && G.mut.money.spend(cash, why)) charged = cash;
+      }
+    }
+    var rec = { day: day, scene: plan.scene, festival: plan.festival, kwh: plan.kwh,
+      cost: plan.costPerNight, charged: charged, unpaid: plan.costPerNight - charged,
+      flowBoost: plan.flowBoost };
+    d.v244.light.charged[String(day)] = rec;
+    d.v244.light.log.unshift(rec); while (d.v244.light.log.length > 30) d.v244.light.log.pop();
+    return rec;
+  }
+  /* 晚市客流系数：今晚开了灯才有，经营侧读它乘晚市到店。 */
+  function lightFlowFactor(day, hour) {
+    day = Math.round(num(day, nowDay()));
+    if (!lightOnTonight(day)) return 1;
+    return lightShowPlan({ day: day, hour: hour == null ? 20 : hour }).flowBoost;
+  }
+
+  /* ---- 五动态联动总览：一屏看清强度、走势与对经营的影响 ---- */
+  function trendOf(now, next, eps) {
+    var d = next - now;
+    return Math.abs(d) <= (eps || 0.03) ? 'flat' : d > 0 ? 'up' : 'down';
+  }
+  function dynOverview(o) {
+    o = o || {};
+    var day = Math.round(num(o.day, nowDay()));
+    var hour = num(o.hour, 12);
+    var stores = openStores();
+    var rev = stores.reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
+    var flow = o.flow != null ? clamp(num(o.flow, 1), 0.2, 2.2)
+      : clamp(stores.length ? (rev / stores.length) / 6000 : 1, 0.2, 2.2);
+    var wx = o.weather || wxOfDay(day, o).weather;
+    var fest = festivalOf(day);
+    var holiday = o.holiday != null ? !!o.holiday : !!fest;
+    var orders = o.orders;
+    if (orders == null) {
+      var G = gameRef();
+      var list = (G && G.state.delivery && Array.isArray(G.state.delivery.orders)) ? G.state.delivery.orders : [];
+      orders = list.filter(function (x) { return x && x.day === day; }).length;
+    }
+    /* 交通 */
+    var cong = congestionIndex({ hour: hour, flow: flow, weather: wx, holiday: holiday });
+    var congNext = congestionIndex({ hour: hour + 1, flow: flow, weather: wx, holiday: holiday });
+    var dtf = deliveryTimeFactor({ congestion: cong, prepSpeed: wxPrepFactors(day).riderSpeedMul });
+    /* 行人 */
+    var ped = pedLevel({ hour: hour, flow: flow, weather: wx, holiday: holiday });
+    var pedNext = pedLevel({ hour: hour + 1, flow: flow, weather: wx, holiday: holiday });
+    var split = pedSplit(o);
+    /* 街区：优先读按日记录的走势，没有记录就用当前门店面貌现算 */
+    var series = prosperitySeries(o.district);
+    var streetScore, streetTrend;
+    if (series.length) {
+      streetScore = series[series.length - 1].score;
+      var prev = series.length > 1 ? series[series.length - 2].score : streetScore;
+      streetTrend = trendOf(prev, streetScore, 1);
+    } else {
+      streetScore = streetProsperity({ own: stores.length, rivals: num(o.rivals, 0), flow: flow, vacant: num(o.vacant, 0.12) }).score;
+      streetTrend = 'flat';
+    }
+    /* 配送 */
+    var riders = riderDemand({ hour: hour, orders: orders, weather: wx });
+    var traj = trajList();
+    var lateN = traj.filter(function (r) { return r.late; }).length;
+    /* 环境 */
+    var env = envFactors({ weather: wx, season: o.season });
+    var wxTomorrow = wxOfDay(day + 1, o);
+    var items = [
+      { key: 'traffic', name: '道路交通', level: Math.round(cong * 100), label: congestionLabel(cong),
+        trend: trendOf(cong, congNext), trendText: congNext > cong + 0.03 ? '接下来一小时更堵' : congNext < cong - 0.03 ? '接下来一小时渐松' : '接下来一小时差不多',
+        impact: '外卖预计用时约为平时的 ' + dtf + ' 倍' + (detourShare(cong) > 0 ? '，约 ' + Math.round(detourShare(cong) * 100) + '% 的车改走次干道' : '') },
+      { key: 'ped', name: '街上行人', level: Math.round(ped * 100),
+        label: ped > 0.75 ? '人流如织' : ped > 0.45 ? '人来人往' : ped > 0.2 ? '三三两两' : '街上冷清',
+        trend: trendOf(ped, pedNext), trendText: pedNext > ped + 0.03 ? '接下来一小时人更多' : pedNext < ped - 0.03 ? '接下来一小时人渐少' : '接下来一小时差不多',
+        impact: split.entered > 0 ? '今天进店 ' + split.entered.toLocaleString() + ' 人，约占路过客人的 ' + Math.round(split.rate * 100) + '%' : '路过客人约 ' + Math.round(split.rate * 100) + '% 会进店' },
+      { key: 'street', name: '商业街区', level: streetScore,
+        label: streetScore >= 70 ? '街区红火' : streetScore >= 45 ? '街区平稳' : '街区冷清',
+        trend: streetTrend, trendText: series.length > 1 ? (streetTrend === 'up' ? '比昨天更热闹' : streetTrend === 'down' ? '比昨天冷清了些' : '和昨天差不多') : '从今天起按日记录走势',
+        impact: fest ? fest.name + '期间，街区是' + fest.decor : '招牌亮度与空铺多少随街区热度走' },
+      { key: 'delivery', name: '外卖配送', level: Math.round(riders / 6 * 100),
+        label: riders >= 5 ? '骑手满街跑' : riders >= 3 ? '骑手忙碌' : riders >= 1 ? '骑手在路上' : '暂无骑手出车',
+        trend: trendOf(riders, riderDemand({ hour: hour + 1, orders: orders, weather: wx }), 0),
+        trendText: '今天已下 ' + orders + ' 单外卖',
+        impact: traj.length ? '最近 ' + traj.length + ' 单里 ' + lateN + ' 单超时' : '送完第一单后这里会记准时情况' },
+      { key: 'env', name: '城市环境', level: Math.round(clamp((env.dine + env.takeout) / 2, 0.5, 1.3) / 1.3 * 100),
+        label: '今天' + WX_NAME[wx],
+        trend: wxTomorrow.severe ? 'down' : 'flat',
+        trendText: '明天' + wxTomorrow.name + (wxTomorrow.severe ? '，要提前安排' : ''),
+        impact: '到店客流约为平时的 ' + env.dine + ' 倍，外卖约为 ' + env.takeout + ' 倍' }
+    ];
+    return { day: day, hour: hour, weather: wx, festival: fest ? fest.name : null,
+      flow: +flow.toFixed(3), orders: orders, items: items,
+      light: lightShowPlan({ day: day, hour: Math.max(hour, 20), weather: wx }),
+      lightOn: lightOnTonight(day), lightMode: lightMode(),
+      festDecor: festDecorState(day) };
+  }
+  var TREND_MARK = { up: '↑', down: '↓', flat: '→' };
+  function overviewHTML(o) {
+    var ov = dynOverview(o);
+    var html = '<div class="dyn-overview"><h4>城市五动态' +
+      (ov.festival ? ' · ' + esc(ov.festival) + '期间' : '') + '</h4>';
+    html += ov.items.map(function (it) {
+      return '<p><b>' + esc(it.name) + '</b> ' + it.level + ' ' + TREND_MARK[it.trend] + ' ' +
+        esc(it.label) + '；' + esc(it.trendText) + '。' + esc(it.impact) + '。</p>';
+    }).join('');
+    /* 夜景灯光秀 */
+    var lp = ov.light;
+    html += '<div class="dyn-sec"><h4>夜景灯光秀</h4><p>今晚' +
+      (ov.lightOn ? '开灯：「' + esc(lp.scene) + '」（' + lp.palette.join('、') + '），约耗电 ' + lp.kwh +
+        ' 度、电费约 ¥' + lp.costPerNight.toLocaleString() + '，晚市客流预计多约 ' +
+        Math.round((lp.flowBoost - 1) * 100) + '%。'
+        : '不开灯（' + (ov.lightMode === 'off' ? '已关' : '自动档只在节日期间开') + '）。') + '</p>' +
+      '<p>' + ['auto', 'on', 'off'].map(function (m) {
+        var label = m === 'auto' ? '自动（节日开）' : m === 'on' ? '每晚开' : '关';
+        return '<button data-dyn-light="' + m + '"' + (ov.lightMode === m ? ' disabled' : '') + '>' + label + '</button>';
+      }).join(' ') + '</p></div>';
+    /* 节假日街区氛围 */
+    var fd = ov.festDecor;
+    html += '<div class="dyn-sec"><h4>节假日街区</h4>';
+    if (fd.festival) {
+      html += '<p>' + esc(fd.festival.name) + esc(fd.festival.phase) + '，街区是' + esc(fd.festival.decor) + '。' +
+        (fd.decorated ? '自家门店已布置，节日期间到店客流预计多约 ' + Math.round((fd.boost - 1) * 100) + '%。'
+          : '自家门店还没布置。</p><p><button data-dyn-fest="buy">布置' + esc(fd.festival.name) +
+            '装饰 ¥' + fd.cost.toLocaleString() + '（' + fd.stores + ' 家店）</button> 布置后节日期间到店客流预计多约 ' +
+            Math.round((fd.festival.boost - 1) * 100) + '%。') + '</p>';
+    } else {
+      var nf = nextFestival(ov.day);
+      html += '<p>这几天没有节日' + (nf ? '，下一个是' + esc(nf.name) + '（还有 ' + nf.inDays + ' 天），到时街区会换上' + esc(nf.decor) : '') + '。</p>';
+    }
+    html += '</div></div>';
+    return html;
+  }
+
   /* ---- 面板：路上 / 进店 / 街区 / 配送 / 明天天气 ---- */
   function dynPanelHTML(o) {
     o = o || {};
@@ -505,7 +781,7 @@
     var split = pedSplit(o);
     var warn = wxWarning(o.forDay, o);
     var traj = trajList().slice(0, 5);
-    var html = '<div class="dyn-panel">';
+    var html = '<div class="dyn-panel">' + overviewHTML(o);
     html += '<div class="dyn-sec"><h4>路上</h4><p>' + congestionLabel(cong) + '，拥堵指数 ' + Math.round(cong * 100) +
       '。' + (detourShare(cong) > 0 ? '约 ' + Math.round(detourShare(cong) * 100) + '% 的车改走次干道，' : '') +
       '外卖预计用时约为平时的 ' + deliveryTimeFactor({ congestion: cong, prepSpeed: wxPrepFactors(nowDay()).riderSpeedMul }) + ' 倍。</p></div>';
@@ -547,8 +823,18 @@
     el.addEventListener('click', function (ev) {
       var t = ev.target;
       var wxBtn = t && t.closest ? t.closest('[data-dyn-wx]') : null;
+      var lightBtn = t && t.closest ? t.closest('[data-dyn-light]') : null;
+      var festBtn = t && t.closest ? t.closest('[data-dyn-fest]') : null;
       var trajBtn = t && t.closest ? t.closest('[data-dyn-traj]') : null;
-      if (wxBtn && !wxBtn.disabled) {
+      if (lightBtn && !lightBtn.disabled) {
+        var lr = lightSetMode(lightBtn.getAttribute('data-dyn-light'));
+        if (typeof opts.onRespond === 'function') opts.onRespond(lr);
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (festBtn && !festBtn.disabled) {
+        var fr = festDecorBuy(opts);
+        if (typeof opts.onRespond === 'function') opts.onRespond(fr);
+        if (typeof opts.rerender === 'function') opts.rerender();
+      } else if (wxBtn && !wxBtn.disabled) {
         var r = wxRespond(wxBtn.getAttribute('data-dyn-wx'), opts);
         if (typeof opts.onRespond === 'function') opts.onRespond(r);
         if (typeof opts.rerender === 'function') opts.rerender();
@@ -569,7 +855,12 @@
     wxForecast: wxForecast, wxOfDay: wxOfDay, wxToday: wxToday, WX_NAME: WX_NAME,
     wxWarning: wxWarning, wxRespond: wxRespond, wxPrepFactors: wxPrepFactors,
     wxSettle: wxSettle, WX_ACTIONS: WX_ACTIONS, dynDayTick: dynDayTick,
-    dynPanelHTML: dynPanelHTML, dynBindPanel: dynBindPanel };
+    dynPanelHTML: dynPanelHTML, dynBindPanel: dynBindPanel,
+    festivalOf: festivalOf, nextFestival: nextFestival, festDecorState: festDecorState,
+    festDecorBuy: festDecorBuy, festFlowFactor: festFlowFactor,
+    lightShowPlan: lightShowPlan, lightMode: lightMode, lightSetMode: lightSetMode,
+    lightOnTonight: lightOnTonight, lightSettle: lightSettle, lightFlowFactor: lightFlowFactor,
+    dynOverview: dynOverview, overviewHTML: overviewHTML };
   root.DynCity = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* 日推进自订阅（与其它系统同一通道）；GAME 不在场时只留纯演算。 */
