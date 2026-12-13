@@ -99,18 +99,36 @@ var MAPTABS = (function () {
     if (_cityKey(city) !== '广州' || !trade) return null;
     return TRADES_GZ[trade] || null;
   }
-  /* 商圈卡片填充/隐藏（twin.html 原 setTrade 同款行为：无数据时隐藏） */
-  function setTrade(name, city) {
+  function _tradeCenter(name, city, center) {
+    if (center && isFinite(center[0]) && isFinite(center[1])) return center;
+    var dists = _districts(city);
+    for (var i = 0; i < dists.length; i++) {
+      if (dists[i].trade === name && dists[i].center) return dists[i].center;
+    }
+    if (name === '科学城商圈') return [113.443, 23.172];
+    return _cityCenter(city);
+  }
+  /* 商圈卡片填充/隐藏：有数据时把卡片锚到商圈位置，随地图移动。 */
+  function setTrade(name, city, center) {
     try {
       if (typeof document === 'undefined') return false;
       var card = document.getElementById('tradeCard');
-      var t = tradeFor(city == null ? _currentCity() : city, name);
-      if (!t) { if (card) card.style.display = 'none'; return false; }
+      var k = city == null ? _currentCity() : city;
+      var t = tradeFor(k, name);
+      if (!t) {
+        if (card) card.style.display = 'none';
+        try { if (typeof CITYREAL !== 'undefined' && CITYREAL && CITYREAL.clearTradeAnchor) CITYREAL.clearTradeAnchor(); } catch (e) {}
+        return false;
+      }
       var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
       set('tcName', name); set('tcFlow', t.flow); set('tcSpend', t.spend); set('tcGrade', t.grade);
       var c = document.getElementById('tcComp');
       if (c) { c.textContent = t.comp; c.className = t.hot ? 'hot' : ''; }
       if (card) card.style.display = 'block';
+      try {
+        var anchor = _tradeCenter(name, k, center);
+        if (typeof CITYREAL !== 'undefined' && CITYREAL && CITYREAL.setTradeAnchor) CITYREAL.setTradeAnchor(anchor[0], anchor[1]);
+      } catch (e) {}
       return true;
     } catch (e) { return false; }
   }
@@ -184,7 +202,7 @@ var MAPTABS = (function () {
             }
           } catch (e) {}
           try { if (typeof CITYREAL !== 'undefined' && CITYREAL && typeof CITYREAL.flyTo === 'function') CITYREAL.flyTo(t.center[0], t.center[1], t.zoom, 52); } catch (e) {}
-          setTrade(t.trade, k);
+          setTrade(t.trade, k, t.center);
           filterPins(t.id, k);
         });
         host.appendChild(b);

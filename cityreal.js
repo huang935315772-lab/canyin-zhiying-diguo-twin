@@ -93,6 +93,8 @@
   #crSheet .cr-pill.warn{background:rgba(229,72,77,.18);color:#FF9D9D;border-color:rgba(229,72,77,.38)}
   #crSheet .cr-pill.mid{background:rgba(245,200,107,.16);color:#FFD98A;border-color:rgba(245,200,107,.38)}
   #crSheet .x{position:absolute;right:10px;top:9px;background:none;border:none;color:#9AA3AD;font-size:15px;cursor:pointer}
+  #crBlockNote{position:absolute;left:108px;bottom:292px;z-index:6;pointer-events:none;display:none;font-size:10.5px;font-weight:700;color:#D8E6F2;background:rgba(10,22,40,.62);border:1px solid rgba(245,200,107,.35);border-radius:999px;padding:3px 10px;backdrop-filter:blur(6px)}
+  #crBlockNote.on{display:block}
   .maplibregl-ctrl-attrib{font-size:9px!important}
   `;
   document.head.appendChild(style);
@@ -113,7 +115,7 @@
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
-  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div></div>`;
+  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量为街区示意，不代表真实楼栋</div></div>`;
   document.body.appendChild(overlay);
   const sheet = overlay.querySelector('#crSheet');
   const clockEl = overlay.querySelector('#crClock');
@@ -382,6 +384,15 @@
         for (const id of ['b3-base', 'b3-office', 'b3-comm', 'b3-hotel', 'b3-resi', 'b3-landmark']) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-extrusion-pattern', winNight ? 'winpatNight' : 'winpat');
       }
     } catch (e) {}
+    // 街区示意体量：始终比真实楼栋更浅、更透（真实楼栋不透明度 .96–.99），夜间转深蓝灰
+    const bmBase = 0.5 * (1 - P.dark * 0.3);
+    set('blockmass', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 12.2, 0, 12.7, bmBase, 14.15, bmBase, 14.65, 0]);
+    set('blockmass', 'fill-extrusion-color', ['interpolate', ['linear'], ['get', 'h'], 8, lerpC('#E3DCC8', '#2C3E55', P.dark), 28, lerpC('#C7D2DC', '#364A63', P.dark), 46, lerpC('#A9BED2', '#42597A', P.dark)]);
+    // 道路车流光带：白天淡金、夜间亮金
+    const flBase = 0.6 + P.dark * 0.35;
+    set('traffic-flow', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 11.6, 0, 12.2, flBase, 14.5, flBase, 16, flBase * 0.7]);
+    set('traffic-flow', 'line-color', lerpC('#FFE9B8', '#FFC978', P.dark));
+    set('traffic-glow', 'line-opacity', 0.06 + P.dark * 0.34);
     set('streetglow', 'line-opacity', P.dark * 0.5);
     set('winlights', 'circle-opacity', P.dark * 0.95);
     set('mallglow', 'circle-opacity', 0.07 + P.dark * 0.16);
@@ -452,7 +463,7 @@
   // ===== 全国档位：zoom<6.5 nation / <10.5 region / 其余 city；非 city 档隐藏全部玩法覆盖物 =====
   let natMarkers = [], curTier = 'city', savedVis = null, lastNatVis = null;
   function tierOf(z) { return z < 6.5 ? 'nation' : z < 10.5 ? 'region' : 'city'; }
-  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
+  const GAMEPLAY_LAYER_IDS = ['trade-fill', 'trade-line', 'heat', 'congestion', 'traffic-glow', 'traffic-flow', 'blockmass', 'peds', 'mallglow', 'winlights', 'cars', 'cars-glow', 'trains', 'trains-label', 'busmove', 'busmove-label', 'hiline-casing', 'hiline', 'hiterm-dot', 'hiterm-label', 'delivery', 'riders', 'fest', 'activity'];
   function applyTier() {
     if (!map) return;
     const t = tierOf(map.getZoom());
@@ -477,6 +488,8 @@
           if (!map.getLayer(id)) continue;
           let v = savedVis && savedVis[id] != null ? savedVis[id] : 'visible';
           if (id === 'heat') v = layers.heat ? 'visible' : 'none'; // 热力以图层开关为准，不强行打开玩家关掉的
+          if (id === 'congestion' || id === 'traffic-glow' || id === 'traffic-flow') v = layers.traffic ? 'visible' : 'none';
+          if (id === 'blockmass') v = layers.d3 ? 'visible' : 'none';
           if ((id === 'delivery' || id === 'riders') && !layers.delivery) v = 'none';
           map.setLayoutProperty(id, 'visibility', v);
         } catch (e) {}
@@ -1160,6 +1173,7 @@
     const ctr = cityCfg ? cityCfg.center : [0, 0];
     congestionSegs = segments.map(s => ({ s, d: distM(s.coords[0], ctr) })).sort((a, b) => a.d - b.d).slice(0, 110).map(o => o.s);
     updateCongestion();
+    buildTrafficFlow();
   }
   function updateCongestion() {
     if (!map || !congestionSegs.length) return;
@@ -1172,6 +1186,183 @@
     });
     const src = map.getSource('congestion');
     if (src) src.setData({ type: 'FeatureCollection', features: layers.traffic ? feats : [] });
+  }
+  // ===== 道路车流光带：沿真实主干道（congestionSegs 同源同序）的虚线光点流动 =====
+  // MapLibre 无 dash-offset，靠周期性切换 dasharray 相位模拟流动；相位序列总长恒定 3.2（线宽倍数）
+  const FLOW_DASH = (() => {
+    const seq = [], DASH = 1.2, PERIOD = 3.2, STEPS = 16;
+    for (let k = 0; k < STEPS; k++) {
+      const o = PERIOD * k / STEPS;
+      if (o === 0) seq.push([DASH, PERIOD - DASH]);
+      else if (o + DASH <= PERIOD) seq.push([0.01, o - 0.01, DASH, PERIOD - o - DASH]);
+      else seq.push([o + DASH - PERIOD, PERIOD - DASH, PERIOD - o]);
+    }
+    return seq;
+  })();
+  let flowDashIdx = 0, flowSegCount = 0;
+  function buildTrafficFlow() {
+    if (!map) return;
+    const src = map.getSource('trafficflow');
+    if (!src) return;
+    const feats = congestionSegs.slice(0, 80).map((s, i) => {
+      const base = (hashN('cg' + i, cfg ? cfg.city : '') % 100) / 100;
+      return { type: 'Feature', geometry: { type: 'LineString', coordinates: s.coords }, properties: { lv: Math.round(base * 100) } };
+    });
+    flowSegCount = feats.length;
+    src.setData({ type: 'FeatureCollection', features: feats });
+    syncTrafficFlowVis();
+  }
+  function syncTrafficFlowVis() {
+    if (!map) return;
+    for (const id of ['traffic-glow', 'traffic-flow']) {
+      try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.traffic && curTier === 'city' ? 'visible' : 'none'); } catch (e) {}
+    }
+  }
+  // ===== 街区示意体量层：中距离补街区密度，明确不是真实楼栋 =====
+  // 确定性网格（全球经纬网格对齐，平移不跳变）+ 哈希抖动/高度；避开真实建筑、道路、水体、公园；
+  // 只在 zoom 12.2–14.65 出现（贴近后真实楼栋已密，自动淡出），上限 380 栋、半径 2.6km。
+  let blockMassCount = 0, lastBlockCtr = null;
+  function bmRand(i, j, salt) { return (hashN(i + ':' + j, salt) % 10000) / 10000; }
+  function pointInRing(pt, ring) {
+    let inside = false;
+    for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+      const xa = ring[a][0], ya = ring[a][1], xb = ring[b][0], yb = ring[b][1];
+      if ((ya > pt[1]) !== (yb > pt[1]) && pt[0] < (xb - xa) * (pt[1] - ya) / (yb - ya) + xa) inside = !inside;
+    }
+    return inside;
+  }
+  function syncBlockNote() {
+    const el = overlay.querySelector('#crBlockNote');
+    if (!el) return;
+    const z = map ? map.getZoom() : 0;
+    el.classList.toggle('on', blockMassCount > 0 && layers.d3 && curTier === 'city' && z >= 12.25 && z <= 14.65);
+  }
+  function buildBlockMass() {
+    if (!map) return;
+    const src = map.getSource('blockmass');
+    if (!src) return;
+    const z = map.getZoom();
+    if (z < 12.15 || z > 14.7 || curTier !== 'city') { blockMassCount = 0; src.setData({ type: 'FeatureCollection', features: [] }); syncBlockNote(); return; }
+    try {
+      const ctr = map.getCenter().toArray();
+      lastBlockCtr = ctr;
+      const cityCtr = cityCfg ? cityCfg.center : ctr;
+      const mPerLng = 111320 * Math.cos(ctr[1] * Math.PI / 180), mPerLat = 111320;
+      // 阻挡点空间哈希：真实建筑中心 + 道路折点 + 门店图钉
+      const CELL = 160, buckets = new Map();
+      const addBlocker = (lng, lat, r) => {
+        const bx = Math.floor((lng - ctr[0]) * mPerLng / CELL), by = Math.floor((lat - ctr[1]) * mPerLat / CELL);
+        const key = bx + ':' + by;
+        if (!buckets.has(key)) buckets.set(key, []);
+        const arr = buckets.get(key);
+        if (arr.length < 60) arr.push([lng, lat, r]);
+      };
+      let blockerTotal = 0;
+      const bFeats = map.querySourceFeatures('basemap', { sourceLayer: 'buildings' });
+      for (const f of bFeats) {
+        if (blockerTotal >= 5000) break;
+        const c = featCoord(f);
+        if (c) { addBlocker(c[0], c[1], 58); blockerTotal++; }
+      }
+      for (const seg of segments.concat(minorSegs)) {
+        for (let k = 0; k < seg.coords.length; k += 2) { addBlocker(seg.coords[k][0], seg.coords[k][1], 40); if (++blockerTotal >= 9000) break; }
+        if (blockerTotal >= 9000) break;
+      }
+      for (const sp of storePins) addBlocker(sp.coord[0], sp.coord[1], 75);
+      for (const poi of poiList) if (poi.cls === 'mall') addBlocker(poi.coord[0], poi.coord[1], 65);
+      // 水体/公园多边形（bbox 预筛 + 点在环内）
+      const polys = [];
+      for (const layer of ['water', 'landuse']) {
+        const feats = map.querySourceFeatures('basemap', { sourceLayer: layer });
+        for (const f of feats) {
+          if (!f.geometry || polys.length >= 240) continue;
+          if (layer === 'landuse' && !['park', 'pitch', 'cemetery', 'nature_reserve', 'forest', 'grass', 'meadow'].includes((f.properties || {}).kind)) continue;
+          const rings = f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates.map(poly => poly[0]) : [];
+          for (const ring of rings) {
+            if (!ring || ring.length < 4) continue;
+            let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+            for (const pt of ring) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
+            polys.push({ ring, x0, y0, x1, y1 });
+          }
+        }
+      }
+      const blocked = (lng, lat) => {
+        const bx = Math.floor((lng - ctr[0]) * mPerLng / CELL), by = Math.floor((lat - ctr[1]) * mPerLat / CELL);
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          const arr = buckets.get((bx + dx) + ':' + (by + dy));
+          if (!arr) continue;
+          for (const b of arr) if (distM([lng, lat], b) < b[2]) return true;
+        }
+        for (const p of polys) if (lng >= p.x0 && lng <= p.x1 && lat >= p.y0 && lat <= p.y1 && pointInRing([lng, lat], p.ring)) return true;
+        return false;
+      };
+      const stepM = z < 12.8 ? 175 : z < 13.6 ? 135 : 110;
+      const lngStep = stepM / mPerLng, latStep = stepM / mPerLat, R = 2600;
+      const i0 = Math.floor((ctr[0] - R / mPerLng) / lngStep), i1 = Math.ceil((ctr[0] + R / mPerLng) / lngStep);
+      const j0 = Math.floor((ctr[1] - R / mPerLat) / latStep), j1 = Math.ceil((ctr[1] + R / mPerLat) / latStep);
+      const cands = [];
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const lng = (i + 0.5 + (bmRand(i, j, 'jx') - 0.5) * 0.44) * lngStep;
+        const lat = (j + 0.5 + (bmRand(i, j, 'jy') - 0.5) * 0.44) * latStep;
+        const dCtr = distM([lng, lat], ctr);
+        if (dCtr > R) continue;
+        const dCity = distM([lng, lat], cityCtr);
+        const keepP = dCity < 1500 ? 0.62 : dCity < 3000 ? 0.48 : 0.32;
+        if (bmRand(i, j, 'keep') > keepP) continue;
+        cands.push({ i, j, lng, lat, dCtr, dCity });
+      }
+      cands.sort((a, b) => a.dCtr - b.dCtr);
+      const feats = [];
+      for (const c of cands.slice(0, 1400)) {
+        if (feats.length >= 380) break;
+        if (blocked(c.lng, c.lat)) continue;
+        const w = 30 + bmRand(c.i, c.j, 'w') * 24, dep = 24 + bmRand(c.i, c.j, 'd') * 20;
+        const rot = (Math.floor(bmRand(c.i, c.j, 'rot') * 5) - 2) * 0.21; // 0/±12°/±24°
+        const cos = Math.cos(rot), sin = Math.sin(rot);
+        const ring = [[-w / 2, -dep / 2], [w / 2, -dep / 2], [w / 2, dep / 2], [-w / 2, dep / 2], [-w / 2, -dep / 2]]
+          .map(([x, y]) => [c.lng + (x * cos - y * sin) / mPerLng, c.lat + (x * sin + y * cos) / mPerLat]);
+        const centerBonus = Math.max(0, 14 - c.dCity / 220);
+        const h = Math.round(Math.min(46, 10 + bmRand(c.i, c.j, 'h') * 24 + centerBonus * bmRand(c.i, c.j, 'h2')));
+        feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: { h } });
+      }
+      blockMassCount = feats.length;
+      src.setData({ type: 'FeatureCollection', features: feats });
+    } catch (e) { blockMassCount = 0; }
+    syncBlockNote();
+  }
+  // ===== 商圈浮窗锚点：#tradeCard（twin.html DOM）跟随所选商圈经纬度投影 =====
+  // 显示/隐藏/内容归 map-tabs 与 twin.html；这里只负责定位与边缘避让，不碰 display。
+  let tradeAnchor = null, tradePosQueued = false;
+  function positionTradeCard() {
+    if (!tradeAnchor || !map) return;
+    const card = document.getElementById('tradeCard');
+    if (!card) return;
+    try {
+      const parent = card.offsetParent || document.body;
+      const pRect = parent.getBoundingClientRect();
+      const mRect = map.getContainer().getBoundingClientRect();
+      const pt = map.project(tradeAnchor);
+      const ax = mRect.left - pRect.left + pt.x, ay = mRect.top - pRect.top + pt.y;
+      const w = card.offsetWidth || 244, h = card.offsetHeight || 176;
+      const pw = parent.clientWidth || pRect.width, ph = parent.clientHeight || pRect.height;
+      const gap = 18, margin = 10, topSafe = 54; // 顶部区县 tabs 行下方
+      let side = 'right';
+      let left = ax + gap, top = ay - h - gap * 0.6; // 默认锚点右上方（参考图式）
+      if (left + w > pw - margin) { left = ax - gap - w; side = 'left'; }
+      if (top < topSafe) { top = ay + gap; side += '-below'; }
+      left = Math.max(margin, Math.min(left, Math.max(margin, pw - w - margin)));
+      top = Math.max(Math.min(topSafe, Math.max(8, ph - h - margin)), Math.min(top, Math.max(8, ph - h - margin)));
+      card.style.left = Math.round(left) + 'px';
+      card.style.top = Math.round(top) + 'px';
+      card.style.right = 'auto';
+      card.style.bottom = 'auto';
+      card.dataset.crSide = side;
+    } catch (e) {}
+  }
+  function queueTradeCardPos() {
+    if (!tradeAnchor || tradePosQueued) return;
+    tradePosQueued = true;
+    requestAnimationFrame(() => { tradePosQueued = false; positionTradeCard(); });
   }
   function phaseOf(h) { return h < 5 ? '打烊' : h < 10.5 ? '早市' : h < 14 ? '午市' : h < 17 ? '下午茶' : h < 21 ? '晚市' : h < 23 ? '夜宵' : '打烊'; }
   function storeStatus() {
@@ -1198,7 +1389,8 @@
   function apply3D() {
     if (!map) return;
     try {
-      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
+      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'blockmass']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
+      syncBlockNote();
       if (window.LANDMARKS) window.LANDMARKS.setVisible(layers.d3);
       if (map.getLayer('buildings')) map.setLayoutProperty('buildings', 'visibility', layers.d3 ? 'none' : 'visible');
       map.easeTo({ pitch: layers.d3 ? 52 : 0, bearing: layers.d3 ? -16 : 0, duration: 900 });
@@ -1384,6 +1576,13 @@
       // congestion overlay (under the 3D buildings)
       map.addSource('congestion', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'congestion', type: 'line', source: 'congestion', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 } }, 'b3-base');
+      // 街区示意体量（浅色半透明，与真实楼栋区分；压在真实楼栋与道路之下）
+      map.addSource('blockmass', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'blockmass', type: 'fill-extrusion', source: 'blockmass', minzoom: 12.2, maxzoom: 14.65, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'h'], 8, '#E3DCC8', 28, '#C7D2DC', 46, '#A9BED2'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 12.2, 0, 12.7, 0.5, 14.15, 0.5, 14.65, 0], 'fill-extrusion-vertical-gradient': true } }, 'b3-shadow');
+      // 道路车流光带（辉光底 + 虚线光点，虚线相位在动画循环里节流推进）
+      map.addSource('trafficflow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'traffic-glow', type: 'line', source: 'trafficflow', minzoom: 11.6, layout: { 'line-cap': 'round', 'line-join': 'round', visibility: layers.traffic ? 'visible' : 'none' }, paint: { 'line-color': '#FFC978', 'line-width': ['interpolate', ['linear'], ['zoom'], 11.6, 3, 13, 5, 15, 8], 'line-blur': 4, 'line-opacity': 0.06 } }, 'b3-base');
+      map.addLayer({ id: 'traffic-flow', type: 'line', source: 'trafficflow', minzoom: 11.6, layout: { 'line-cap': 'round', 'line-join': 'round', visibility: layers.traffic ? 'visible' : 'none' }, paint: { 'line-color': '#FFE9B8', 'line-width': ['interpolate', ['linear'], ['zoom'], 11.6, 1.6, 13, 2.4, 15, 3.4], 'line-dasharray': FLOW_DASH[0], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 11.6, 0, 12.2, 0.6, 14.5, 0.6, 16, 0.42] } }, 'b3-base');
     // pedestrians
       map.addSource('peds', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'peds', type: 'circle', source: 'peds', paint: { 'circle-radius': 2.1, 'circle-color': '#B96A00', 'circle-stroke-color': '#FFF3D6', 'circle-stroke-width': 0.7, 'circle-opacity': 0.9 } });
@@ -1475,7 +1674,7 @@
         collectRoads();
       }, 600);
       let lastCollectCtr = null, lastCollectZoom = -1, sdT = 0;
-      const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); };
+      const collectAll = () => { lastCollectCtr = map.getCenter(); lastCollectZoom = map.getZoom(); collectRoads(); collectPOIs(); collectLights(); collectStations(); buildBlockMass(); };
       map.on('sourcedata', e => {
         if (e.sourceId !== 'basemap' || !e.isSourceLoaded) return;
         clearTimeout(sdT);
@@ -1489,7 +1688,7 @@
       });
       map.on('idle', () => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700) collectAll(); });
       let mvT = 0;
-      map.on('moveend', () => { queuePoiLod(); clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
+      map.on('moveend', () => { queuePoiLod(); queueTradeCardPos(); if (!lastBlockCtr || map.getCenter().distanceTo(lastBlockCtr) > 350) buildBlockMass(); clearTimeout(mvT); mvT = setTimeout(() => { if (!lastCollectCtr || map.getCenter().distanceTo(lastCollectCtr) > 700 || Math.abs(map.getZoom() - lastCollectZoom) > 0.7) { collectAll(); if (layers.bus && busData) buildBus(); if (metroData) buildMetroStations(); } }, 1200); });
       setTimeout(() => { if (layers.d3) apply3D(); }, 700);
       applyLabelVis();
       // 切城重建后公交图层要跟着新城市走：之前只在平移/开关时重建，切城后图层一直是空的
@@ -1500,9 +1699,13 @@
       map.once('idle', () => { if (layers.bus && busData) buildBus(); });
       setTimeout(() => { if (layers.bus && busData) buildBus(); }, 4000);
     }
-    const syncZoomLod = () => { if (map) { overlay.classList.toggle('cr-zoom-far', map.getZoom() < 13.0); queuePoiLod(); } };
+    const syncZoomLod = () => { if (map) { overlay.classList.toggle('cr-zoom-far', map.getZoom() < 13.0); queuePoiLod(); syncBlockNote(); } };
     syncZoomLod();
     map.on('zoom', syncZoomLod);
+    map.on('move', queueTradeCardPos); // 商圈浮窗跟随投影（move 含平移/缩放/俯仰/旋转）
+    map.on('zoom', queueTradeCardPos);
+    map.on('resize', () => { queueTradeCardPos(); syncBlockNote(); });
+    queueTradeCardPos();
     map.on('zoom', applyTier); // 档位变化时才真正动作（applyTier 内部按 tier 比对）
     map.on('click', () => { sheet.classList.remove('on'); if (hiOn) clearHi(); });
   }
@@ -1519,6 +1722,7 @@
   }
   let lastT = 0, frame = 0;
   let extClock = false, vehT = 0;
+  window.addEventListener('resize', () => { queueTradeCardPos(); syncBlockNote(); });
   document.addEventListener('visibilitychange', () => {
     if (!isOpen) return;
     if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
@@ -1543,6 +1747,10 @@
     if (map && segments.length && !stationsDone && frame % 200 === 0) collectStations();
     if (map && !lmAttached && cfg.city === '广州市' && window.LANDMARKS) { window.LANDMARKS.attach(map); lmAttached = true; }
     const spdF = wx.k === 'rain' ? 0.6 : wx.k === 'storm' ? 0.5 : wx.k === 'snow' ? 0.55 : wx.k === 'fog' ? 0.7 : 1;
+    if (map && vehStep && layers.traffic && curTier === 'city' && map.getZoom() >= 11.8 && map.getLayer('traffic-flow')) {
+      flowDashIdx = (flowDashIdx + (rushNow() ? 2 : 1)) % FLOW_DASH.length; // 高峰光带流速翻倍
+      try { map.setPaintProperty('traffic-flow', 'line-dasharray', FLOW_DASH[flowDashIdx]); } catch (e) {}
+    }
     if (map && segments.length && vehStep) {
       for (const car of cars) car.d += car.speed * spdF * car.dir * vdt * 2;
       const src = map.getSource('cars');
@@ -1627,7 +1835,7 @@
     if (l === 'delivery') { try { if (map.getLayer('delivery')) map.setLayoutProperty('delivery', 'visibility', layers.delivery ? 'visible' : 'none'); if (map.getLayer('riders')) map.setLayoutProperty('riders', 'visibility', layers.delivery ? 'visible' : 'none'); } catch (e) {} if (!layers.delivery) riders = []; }
     if (l === 'd3') apply3D();
     if (l === 'poi') { if (layers.poi) collectPOIs(); else { poiMarkers.forEach(m => m.remove()); poiMarkers = []; } applyLabelVis(); }
-    if (l === 'traffic') updateCongestion();
+    if (l === 'traffic') { updateCongestion(); buildTrafficFlow(); }
     if (l === 'labels') { for (const id of ['labels-roads', 'labels-water']) { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.labels ? 'visible' : 'none'); } catch (e) {} } applyLabelVis(); }
     if (l === 'routes') { for (const id of ['casing-highway', 'casing-major', 'casing-minor', 'paths-green', 'transit-casing', 'transit-subway', 'transit-rail']) { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.routes ? 'visible' : 'none'); } catch (e) {} } applyStationVis(); }
     if (l === 'bus') { if (layers.bus) { loadBus(); buildBus(); setBusVis(); } else setBusVis(); }
@@ -1652,8 +1860,21 @@
     syncClock(d, h) { extClock = true; if (d && d !== day) { day = d; refreshCalendar(); refreshHeat(); } if (typeof h === 'number' && isFinite(h)) hour = ((h % 24) + 24) % 24; },
     setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
     setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
+    setTradeAnchor(lng, lat) {
+      if (typeof lng !== 'number' || typeof lat !== 'number' || !isFinite(lng) || !isFinite(lat)) return false;
+      tradeAnchor = [lng, lat];
+      positionTradeCard();
+      queueTradeCardPos(); // 卡片刚 display:block 时下一帧按真实尺寸再校一次
+      return true;
+    },
+    clearTradeAnchor() {
+      tradeAnchor = null;
+      const card = document.getElementById('tradeCard');
+      if (card) { card.style.left = ''; card.style.top = ''; card.style.right = ''; card.style.bottom = ''; delete card.dataset.crSide; }
+    },
+    tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

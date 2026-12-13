@@ -63,9 +63,54 @@ function createPlan(city, count, brandId) {
   });
   const p = { id: ++planSeq, city, count, cost, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
+  const region = checkPlanRegion(p);
   enterStage(p, 0);
-  firePlanToast('📋', '扩张计划已立项：' + city + ' ' + count + ' 家直营店', '总投资 ' + fmt(cost) + ' · 预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天 · 首站 CEO 办公室审批');
+  firePlanToast('📋', '扩张计划已立项：' + city + ' ' + count + ' 家直营店', '总投资 ' + fmt(cost) + ' · 预计 ' + p.stages.reduce((n, s) => n + s.effDays, 0).toFixed(1) + ' 天 · 首站 CEO 办公室审批' + (region.length ? ' · 有 ' + region.length + ' 处撞上加盟商保护范围，开业前先协商' : ''));
   return p;
+}
+
+/* 直营新店也要过加盟区域保护：立项先查、开业再查。商圈名归到所在区，
+ * 与加盟合同的保护范围同口径；协商没完不开业，协商定下不开的那家不再开。 */
+function planAreas(p) {
+  const areas = PLAN_CITIES[p.city] || [];
+  return Array.from({ length: p.count }, (_, i) => areas[(p.id * 3 + i) % areas.length]);
+}
+function planZone(area) {
+  const zones = ['天河', '海珠', '越秀', '番禺', '白云', '黄埔', '荔湾', '增城'];
+  if (area === '科学城') return '黄埔';
+  const z = zones.find(x => String(area || '').indexOf(x) === 0);
+  return z || area || '';
+}
+function planStoreName(p, i, area) { return '直营计划' + p.id + '·' + p.city + area + '店'; }
+function checkPlanRegion(p) {
+  const out = [];
+  try {
+    const fr = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.franchise) ? GAME.mut.franchise : null;
+    if (!fr || typeof fr.checkRegionConflict !== 'function') return out;
+    const refusedNames = new Set((typeof fr.regionConflicts === 'function' ? fr.regionConflicts(false) : [])
+      .filter(c => c.state === '已拒绝开店').map(c => c.incomingName));
+    planAreas(p).forEach((area, i) => {
+      if (refusedNames.has(planStoreName(p, i, area))) return;
+      const r = fr.checkRegionConflict({ kind: '直营', city: p.city, zone: planZone(area), name: planStoreName(p, i, area) });
+      if (r && r.conflicts) out.push(...r.conflicts.filter(c => c.state === '待协商'));
+    });
+  } catch (e) {}
+  return out;
+}
+function planRegionState(p) {
+  const pending = [], refused = new Set();
+  try {
+    const fr = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.franchise) ? GAME.mut.franchise : null;
+    if (!fr || typeof fr.regionConflicts !== 'function') return { pending, refused };
+    const names = planAreas(p).map((area, i) => planStoreName(p, i, area));
+    fr.regionConflicts(false).forEach(c => {
+      const idx = names.indexOf(c.incomingName);
+      if (idx < 0) return;
+      if (c.state === '待协商') pending.push(c);
+      if (c.state === '已拒绝开店') refused.add(idx);
+    });
+  } catch (e) {}
+  return { pending, refused };
 }
 function enterStage(p, i) {
   const s = p.stages[i];
@@ -120,12 +165,29 @@ for (const _ccCity of Object.keys(CITY_CENTER_FALLBACK)) {
 }
 function cityCoord(city, seed) { const c = CITY_CENTER[city]; if (!c) throw new Error('未知城市坐标：' + city); const jLa = (((seed * 37) % 81) - 40) / 1000, jLn = (((seed * 53) % 81) - 40) / 1000; return [+(c[0] + jLa).toFixed(4), +(c[1] + jLn).toFixed(4)]; }
 function completePlan(p) {
+  checkPlanRegion(p);
+  const region = planRegionState(p);
+  if (region.pending.length) {
+    p.status = 'active'; p.cur = p.stages.length - 1;
+    const last = p.stages[p.cur];
+    last.status = 'gate'; last.note = '有 ' + region.pending.length + ' 处加盟区域保护还没协商完，先到加盟事业里谈妥再开业';
+    firePlanToast('⚠', p.city + '新店先缓一缓', last.note);
+    refreshPlansUI();
+    return false;
+  }
+  if (region.refused.size >= p.count) {
+    p.status = 'cancelled'; p.doneDay = gDay;
+    firePlanToast('📋', p.city + '直营计划已取消', '协商定下这些位置不开，计划就此了结');
+    refreshPlansUI();
+    return false;
+  }
   p.status = 'done'; p.doneDay = gDay;
   const areas = PLAN_CITIES[p.city];
   if (!areas) throw new Error('未知城市商圈：' + p.city); /* 未知城市直接抛错，禁止悄悄回退广州（与 cityCoord 同口径） */
   const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
   for (let i = 0; i < p.count; i++) {
+    if (region.refused.has(i)) continue;
     const area = areas[(p.id * 3 + i) % areas.length];
     const kind = STORE_KINDS[(p.id * 3 + i) % STORE_KINDS.length];
     const coord = cityCoord(p.city, p.id * 3 + i);
@@ -138,7 +200,7 @@ function completePlan(p) {
    * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
    * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
   try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
-  firePlanToast('🏪', p.city + ' ' + p.count + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家');
+  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
   refreshPlansUI();
 }
 function ffDays(n) {

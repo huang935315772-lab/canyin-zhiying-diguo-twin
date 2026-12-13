@@ -41,6 +41,16 @@
  *   · 负责人任命校验在职与一人一牌，headHistory 记去向；候选人
  *     brandHeadCandidates 从真实花名册选运营/战略/品牌相关在职者。
  *   · 并购接纳 mut.brands.acceptHandover(h)（组长定案①）。
+ *   · v2.29 多品牌深水区：每牌知名度/美誉度按日积累（门店数、城市、
+ *     营收、评分与口碑、危机与差评、营销投入都进账，旧档按当下
+ *     门店与评分补齐起点）；牌子攒下的名气真实影响再开一家的预计
+ *     客流，并给出加盟吸引、来客、成交的只读读数供其他页面取用；
+ *     跨牌子会员互通（总开关、每牌加入/退出、等级互认档位、积分
+ *     互通比例，权益成本按各牌子营收分摊真付、积分真核销真发放、
+ *     多回来的客人带来的增量营收与食材钱真进真出）；几个牌子摆
+ *     在一起的互相帮衬与互相抢客（同城同类抢客、不同类顺带、
+ *     共用中央厨房、会员互通）出组合近况与每牌净影响，选址时
+ *     按点位所在城市再算一遍进预计客流。
  * 红线：钱只走 GAME.mut.money.*；不新增总部部门；界面文案只写游戏世界的事。
  * 就绪旗 BRANDS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 BRAND_PARAMS 参数区，可调数值集中于此。
@@ -108,6 +118,88 @@ var BRAND_PARAMS = {
   menuSlots: { pilot: 4, store: 8, main: 12 }, // 菜单位预留
   mainBrandId: 'main',
   mainBrandName: '行无疆',
+  /* 品牌资产（v2.29）：知名度/美誉度都是 0–100 的牌子家底，
+   * 55 分算不功不过（各读数以此为中性点）。知名度看露脸多少：
+   * 门店越多、城市越多、营收越大，知道这个牌子的人越多，但
+   * 边际递减（第 8 家店新增的露脸远不如第 1 家）；收购来的牌子
+   * 在当地本来就有名气，起点与天花板都高一截；档口试点还没
+   * 独立门店，知道的人有限。美誉度看客人满不满意：评分 4.6
+   * 大约对应 83 分、4.0 对应 60 分、3.6 对应 45 分，健康度
+   * 高低再微调；有口碑读数时两者各占一半。危机闹起来时
+   * 知名度反而涨一点（出名了）、美誉度天天往下掉，差评店
+   * （评分不到 3.8）也拖美誉度。营销投入攒成一股劲（每
+   * ¥4,000 攒 1 点、最多攒 36 点），每天散掉一成，散的时候
+   * 把知名度往上推；店里口碑本来就好（评分 4.2 以上）时
+   * 宣传顺带抬一点美誉度，口碑不行时光宣传抬不动美誉度。 */
+  assetNeutral: 55,           // 不功不过的家底分
+  assetAwareBase: 22,         // 有独立门店的牌子知名度底盘
+  assetAwareStores: 34,       // 门店数带来的知名度上限（边际递减）
+  assetAwareCity: 2.5,        // 每多进一座城市知名度天花板 +2.5（封顶 10）
+  assetAwareCityCap: 10,
+  assetAwareRevenueCap: 12,   // 日营收带来的知名度上限（约 ¥48,000/天封顶）
+  assetAwareAcquired: 8,      // 收购牌子在当地原有的名气
+  assetAwarePilot: 16,        // 档口试点知名度天花板
+  assetAwareRate: 0.025,      // 知名度每天朝天花板挪的比例（慢工）
+  assetRepRate: 0.035,        // 美誉度每天朝客人满意程度挪的比例
+  assetCrisisRepPerLevel: 0.22, // 危机每级每天掉的美誉度（封顶 1.2/天）
+  assetCrisisAwarePerLevel: 0.08, // 危机每级每天涨的知名度（封顶 0.5/天，出名但不好听）
+  assetBadRating: 3.8,        // 评分低于此数算差评店，拖美誉度
+  assetBadStoreRep: 0.06,     // 每家差评店每天拖的美誉度（封顶 0.3/天）
+  assetMktPerYuan: 4000,      // 营销每花 ¥4,000 攒 1 点劲
+  assetMktStockCap: 36,       // 营销劲头最多攒 36 点（约 ¥144,000 的量）
+  assetMktDecay: 0.90,        // 营销劲头每天剩九成
+  assetMktAwareGain: 0.035,   // 每点劲头每天推的知名度（封顶 0.9/天）
+  assetMktRepGain: 0.006,     // 口碑好时每点劲头每天顺带抬的美誉度（封顶 0.15/天）
+  assetMktMin: 1000,          // 一笔营销最少投 ¥1,000
+  assetMktMax: 200000,        // 一笔营销最多投 ¥200,000（再多分几笔）
+  assetHistoryCap: 120,       // 家底走势留最近 120 天
+  assetCatchupCap: 120,       // 一次快进最多补算 120 天家底
+  /* 家底换算成生意上的影响（中性 55 分为 1.00）：加盟商最看
+   * 牌子（摆动最大，0.78–1.32），再开一家次之（0.85–1.20），
+   * 日常来客与成交摆动最小，免得名气压过门店本身的经营。 */
+  assetCopySlope: 0.0035, assetCopyMin: 0.85, assetCopyMax: 1.20,
+  assetFranchiseSlope: 0.005, assetFranchiseMin: 0.78, assetFranchiseMax: 1.32,
+  assetTrafficSlope: 0.0022, assetTrafficMin: 0.90, assetTrafficMax: 1.12,
+  assetConvRepSlope: 0.0018, assetConvAwareSlope: 0.0008,
+  assetConvMin: 0.92, assetConvMax: 1.10,
+  /* 跨牌子会员互通（v2.29）：互通后会员生意里约 5% 是拿着
+   * 这张卡去另一块招牌消费的（牌子家底越厚去得越多，0.7–1.25
+   * 倍浮动）；会员生意占营收的比例读会员账（开局 45%）。
+   * 权益成本 = 互通消费按互认等级折扣让掉的钱 + 用掉的积分
+   * 值多少钱（100 分 = ¥1，与会员账同口径，单日用分不超过
+   * 互通消费的一成、也不超过未用积分的 5%）；新攒的积分按
+   * 互通比例入账（默认 1 分不打折，可调 0.5–1）。多回来的
+   * 客人：互通让复购多 2% 起、每多一个牌子加入再多 1%
+   * （封顶 6%），等级互认降一档时效果打七折，牌子美誉度
+   * 越高客人越愿意多跑一趟。这部分增量营收真进现金、食材
+   * 钱按三成二真出（与会员召回同口径），不跟门店日结重复：
+   * 互通消费本身只是归属估算，不入账，入账的只有多回来的
+   * 那一截。权益成本按各牌子营收分摊，副牌走自己的品牌账、
+   * 行无疆与兜底走集团现金。 */
+  memberLinkCrossRate: 0.05,  // 会员生意里跨牌子消费的占比
+  memberLinkShareFallback: 0.45, // 会员账没接上时会员生意占比兜底
+  memberLinkPointsValueCap: 0.10, // 单日用分价值不超过互通消费的一成
+  memberLinkPointsOutCap: 0.05,   // 单日用分不超过未用积分的 5%
+  memberLinkFoodRate: 0.32,   // 增量营收的食材钱占比（与会员召回同口径）
+  memberLinkRepurchaseBase: 0.02, // 互通带来的复购增幅起步
+  memberLinkRepurchaseEach: 0.01, // 每多一个牌子加入再多
+  memberLinkRepurchaseCap: 0.06,  // 复购增幅封顶
+  memberLinkDownTierEffect: 0.7,  // 等级降一档互认时复购效果打七折
+  memberLinkPointsRateMin: 0.5, memberLinkPointsRateMax: 1,
+  memberLinkSettleCap: 31,    // 一次快进最多补结 31 天互通账
+  memberLinkLedgerCap: 365,   // 互通日账留最近 365 笔
+  /* 牌子组合（v2.29）：同城同类直接抢客（一对店 -1%、封顶
+   * -6%），同城不同类顺带帮衬（每座共同城市 +0.8%、封顶
+   * +3%），两块招牌的店都吃中央厨房的货 +1%（真覆盖才算，
+   * 厨房没接上不算），会员互通的两个牌子 +1.2%。每牌净
+   * 影响钳在 0.88–1.10，选址时按点位城市再算：新店所在
+   * 城市已有自家同类牌子 -2%、有不同类牌子 +1%。 */
+  portfolioCannibalEach: 0.01, portfolioCannibalCap: 0.06,
+  portfolioSynergyCity: 0.008, portfolioSynergyCap: 0.03,
+  portfolioKitchenBonus: 0.01,
+  portfolioMemberBonus: 0.012,
+  portfolioMin: 0.88, portfolioMax: 1.10,
+  portfolioSiteCannibal: 0.02, portfolioSiteSynergy: 0.01,
 };
 /* 能做的新牌子四种：哪类客人更买账、客单多少、食材成本率大概多少 */
 var BRAND_KIND_POOL = [
@@ -242,6 +334,8 @@ function brandMainSeed(day) {
     tmStatus: 'registered', tmApplyDay: day, tmDueDays: 0,
     approvalStatus: '已批准', apprId: null, projId: null,
     storeIds: [], handover: null, subRef: null, ipoRef: null,
+    asset: null, /* 知名度/美誉度家底，brandNormalize 按当下门店补齐起点 */
+    memberLink: { joined: true, joinedDay: null }, /* 行无疆默认参加会员互通，总开关另算 */
   };
 }
 function brandNormalize(b, day) {
@@ -308,6 +402,15 @@ function brandNormalize(b, day) {
   if (b.handover === undefined) b.handover = null;
   if (b.subRef === undefined) b.subRef = null;
   if (b.ipoRef === undefined) b.ipoRef = null;
+  /* v2.29 旧档补齐：没有家底的牌子按当下门店数/评分/阶段补一个
+   * 起点（不回溯造历史走势）；有家底的只修缺字段、不动已攒的数。
+   * 会员互通参加标记同理：行无疆默认参加，副牌默认不参加。 */
+  brandAssetEnsure(b, day);
+  if (!b.memberLink || typeof b.memberLink !== 'object' || Array.isArray(b.memberLink)) {
+    b.memberLink = { joined: b.id === 'main', joinedDay: null };
+  }
+  if (typeof b.memberLink.joined !== 'boolean') b.memberLink.joined = b.id === 'main';
+  if (b.memberLink.joinedDay === undefined) b.memberLink.joinedDay = null;
   return b;
 }
 /* 同名牌子去重（v2.25）：同一块招牌只留一个牌子。收购同名标的再
@@ -334,6 +437,21 @@ function brandMergeInto(keep, dup) {
   keep.closedStores = (keep.closedStores || []).concat(dup.closedStores || []);
   keep.headHistory = (keep.headHistory || []).concat(dup.headHistory || []);
   if (!keep.headEmpId && dup.headEmpId) { keep.headEmpId = dup.headEmpId; keep.headSinceDay = dup.headSinceDay; }
+  /* 同名合并时家底取两边更厚的（同一块招牌的名气不因合并变薄），
+   * 营销劲头与累计投入相加；会员互通任一边参加过就继续参加。 */
+  if (dup.asset) {
+    if (!keep.asset) keep.asset = dup.asset;
+    else {
+      keep.asset.awareness = Math.max(keep.asset.awareness || 0, dup.asset.awareness || 0);
+      keep.asset.reputation = Math.max(keep.asset.reputation || 0, dup.asset.reputation || 0);
+      keep.asset.mktStock = Math.min(BRAND_PARAMS.assetMktStockCap, (keep.asset.mktStock || 0) + (dup.asset.mktStock || 0));
+      keep.asset.marketingTotal = (keep.asset.marketingTotal || 0) + (dup.asset.marketingTotal || 0);
+    }
+  }
+  if (dup.memberLink && dup.memberLink.joined && keep.memberLink && !keep.memberLink.joined) {
+    keep.memberLink.joined = true;
+    keep.memberLink.joinedDay = dup.memberLink.joinedDay;
+  }
   if (typeof dup.bornDay === 'number' && (typeof keep.bornDay !== 'number' || dup.bornDay < keep.bornDay)) keep.bornDay = dup.bornDay;
   var dead = function (b) { return b.stage === 'closed' || b.stage === 'shelved'; };
   if (dead(keep) && !dead(dup)) { keep.stage = dup.stage; }
@@ -374,6 +492,11 @@ function brandState() {
   if (!Array.isArray(st.list)) st.list = [];
   if (typeof st.seq !== 'number') st.seq = st.list.length;
   if (typeof st._day !== 'number') st._day = -1;
+  /* v2.29 会员互通总账（旧档没有就补关着的，不凭空开互通） */
+  if (!st.memberLink || typeof st.memberLink !== 'object' || Array.isArray(st.memberLink)) {
+    st.memberLink = brandMemberLinkSeed();
+  }
+  brandMemberLinkRepair(st.memberLink);
   var hasMain = false;
   st.list.forEach(function (b) { brandNormalize(b, day); if (b.id === 'main') hasMain = true; });
   if (!hasMain) st.list.unshift(brandMainSeed(day));
@@ -1088,7 +1211,14 @@ function brandFirstStoreSites(brandId) {
       rentMonthly: rentMonthly, deposit: deposit,
       fitOut: BRAND_PARAMS.firstStoreFitOut, equipment: BRAND_PARAMS.firstStoreEquipment,
       prep: prep, totalCost: BRAND_PARAMS.firstStoreBudget,
-      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)),
+      /* 预计客流含牌子家底、会员互通复购与点位城市的组合影响（v2.29） */
+      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)
+        * brandAssetFactors(b.id).copyFactor
+        * brandMemberRepurchaseFactor(b.id)
+        * brandSitePortfolioFactor(b.id, city)),
+      assetFactor: brandAssetFactors(b.id).copyFactor,
+      memberFactor: brandMemberRepurchaseFactor(b.id),
+      portfolioFactor: brandSitePortfolioFactor(b.id, city),
     };
   });
   sites.sort(function (x, y) { return y.score - x.score; });
@@ -1338,6 +1468,12 @@ function brandCopyGate(brandId) {
     gate.lines.push('再开一家要 ' + brandMoney(BRAND_PARAMS.copyBudget) + '，这个牌子的账上还能花 ' + brandMoney(available)
       + '、集团现金 ' + brandMoney(brandCash()) + '，还差 ' + brandMoney(gate.shortfall) + '，等账上有钱再开。');
   }
+  /* 牌子家底对新店的影响写明（v2.29）：名气厚的新店开业客流
+   * 预计多一些，家底薄的少一些，点位的预计客流已按此算。 */
+  var assetF = brandAssetFactors(b.id);
+  gate.asset = assetF;
+  gate.lines.push('「' + b.name + '」现在知名度 ' + Math.round(assetF.awareness) + '、美誉度 ' + Math.round(assetF.reputation)
+    + '，新店开业客流预计比寻常' + brandPctText(assetF.copyFactor) + '。');
   gate.ok = !blocked;
   if (gate.ok) {
     gate.lines.push('已开的 ' + stores.length + ' 家店站稳了（平均健康 ' + gate.health + '、评分 ' + gate.rating + '），可以再开一家。');
@@ -1425,7 +1561,14 @@ function brandCopySites(brandId) {
       rentMonthly: rentMonthly, deposit: deposit,
       fitOut: BRAND_PARAMS.firstStoreFitOut, equipment: BRAND_PARAMS.firstStoreEquipment,
       prep: prep, totalCost: BRAND_PARAMS.copyBudget, seq: seq,
-      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)),
+      /* 预计客流含牌子家底、会员互通复购与点位城市的组合影响（v2.29） */
+      expectedFlow: Math.round(seats * 4.5 * (0.6 + health / 100 * 0.6)
+        * brandAssetFactors(b.id).copyFactor
+        * brandMemberRepurchaseFactor(b.id)
+        * brandSitePortfolioFactor(b.id, spot.city)),
+      assetFactor: brandAssetFactors(b.id).copyFactor,
+      memberFactor: brandMemberRepurchaseFactor(b.id),
+      portfolioFactor: brandSitePortfolioFactor(b.id, spot.city),
     };
   });
   sites.sort(function (x, y) { return y.score - x.score; });
@@ -1920,7 +2063,8 @@ function brandAllocateBudget(brandId, amount, stage, opts) {
  * 先花品牌账上已经到账的，不重复扣集团现金；账上不够的差额
  * 才从集团现金补付。现金不够补差额时一分不动。
  * 花的钱超批的上限一成，钱先停住等评审。 */
-function brandSpendBudget(brandId, amount, why) {
+function brandSpendBudget(brandId, amount, why, opts) {
+  opts = opts || {};
   var b = brandById(brandId);
   if (!b || b.id === 'main') return { ok: false, reason: '没找到这个牌子。' };
   if (b.frozen) return { ok: false, reason: '「' + b.name + '」的钱先停住了，等评审结论再花。' };
@@ -1938,7 +2082,7 @@ function brandSpendBudget(brandId, amount, why) {
     if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
   }
   b.budget.spent += amount;
-  brandLedgerPush(b, { type: '花费', amount: amount, fromBrandAccount: fromBrandAccount, fromCash: fromCash, why: why || ('「' + b.name + '」的花费') });
+  brandLedgerPush(b, { type: opts.type || '花费', amount: amount, fromBrandAccount: fromBrandAccount, fromCash: fromCash, why: why || ('「' + b.name + '」的花费') });
   var frozenNow = brandFreezeCheck(b);
   brandBump();
   return { ok: true, brand: b, spent: b.budget.spent, available: brandBudgetView(b).available, fromBrandAccount: fromBrandAccount, fromCash: fromCash, frozen: frozenNow };
@@ -2012,6 +2156,12 @@ function brandAcceptHandover(h) {
     },
   }, day);
   st.list.push(b);
+  /* 接手时交接材料里的成色算进美誉度起点（v2.29）：材料说成色
+   * 好，客人原先的印象就好；没给成色就按接手店评分补的起点走。 */
+  if (typeof h.quality === 'number' && b.asset) {
+    b.asset.reputation = brandClamp(Math.round((b.asset.reputation + brandClamp(h.quality, 35, 90)) / 2 * 10) / 10, 0, 100);
+    if (b.asset.history.length) b.asset.history[b.asset.history.length - 1].reputation = b.asset.reputation;
+  }
   /* 接手的店补上品牌归属（翻牌时没打 brandId 的），之后健康/评分/达标都按这个牌子算 */
   b.storeIds.forEach(function (sid) {
     var s = brandStoreById(sid);
@@ -2022,6 +2172,825 @@ function brandAcceptHandover(h) {
   return { ok: true, brand: b };
 }
 
+/* ================= 品牌家底：知名度 / 美誉度（v2.29） =================
+ * 每块招牌攒自己的家底：知道的人多不多（知名度）、知道的人
+ * 觉得好不好（美誉度），各 0–100。按日积累：门店与城市越多、
+ * 营收越大，知名度天花板越高；评分与口碑决定美誉度往哪走；
+ * 危机闹起来知名度涨、美誉度掉；差评店拖美誉度；营销投入
+ * 攒成一股劲慢慢推知名度。旧档没有家底时按当下门店与评分
+ * 补一个起点，不回溯造历史。家底换算成生意影响的读数见
+ * brandAssetFactors，再开一家/首店的预计客流已真实乘上。 */
+function brandStoresRaw(b) {
+  var list = [];
+  try { list = (GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { list = []; }
+  var ids = (b && Array.isArray(b.storeIds)) ? b.storeIds : [];
+  return list.filter(function (s) {
+    if (!s) return false;
+    if (brandStoreBrandId(s) === b.id) return true;
+    return ids.some(function (id) { return String(id) === String(s.id); });
+  });
+}
+function brandPctText(factor) {
+  var pct = Math.round((factor - 1) * 1000) / 10;
+  if (Math.abs(pct) < 0.05) return '差不多';
+  return (pct > 0 ? '多约 ' : '少约 ') + Math.abs(pct) + '%';
+}
+function brandAssetInputs(b) {
+  var stores = brandStoresRaw(b);
+  var cities = {}, revenue = 0, ratingSum = 0, healthSum = 0, badStores = 0, repSum = 0, repCount = 0;
+  stores.forEach(function (s) {
+    if (s.city) cities[s.city] = true;
+    revenue += (typeof s.revenue === 'number' ? s.revenue : 0);
+    var rating = (typeof s.rating === 'number' ? s.rating : 4.2);
+    ratingSum += rating;
+    healthSum += (typeof s.health === 'number' ? s.health : 80);
+    if (rating < BRAND_PARAMS.assetBadRating) badStores++;
+    try {
+      if (GAME && GAME.sel && typeof GAME.sel.storeRep === 'function') {
+        var r = GAME.sel.storeRep(s);
+        if (typeof r === 'number' && r > 0) { repSum += r; repCount++; }
+      }
+    } catch (e) {}
+  });
+  var n = stores.length;
+  var storeIds = {};
+  stores.forEach(function (s) { storeIds[String(s.id)] = true; });
+  var crisisLevel = 0, crisisCount = 0;
+  try {
+    var cases = null;
+    if (GAME && GAME.sel && typeof GAME.sel.crisisActive === 'function') cases = GAME.sel.crisisActive();
+    if (!Array.isArray(cases) && GAME && GAME.state && GAME.state.crisis && Array.isArray(GAME.state.crisis.active)) {
+      cases = GAME.state.crisis.active.filter(function (c) { return c && c.state === '进行中'; });
+    }
+    (cases || []).forEach(function (c) {
+      if (!c) return;
+      if (c.brandId === b.id || (c.storeId != null && storeIds[String(c.storeId)])) {
+        crisisCount++;
+        crisisLevel += (typeof c.level === 'number' ? c.level : 2);
+      }
+    });
+  } catch (e) {}
+  var pilotComplaints = 0, pilotOrders = 0;
+  if (b.pilot && Array.isArray(b.pilot.samples) && b.pilot.samples.length) {
+    b.pilot.samples.slice(-7).forEach(function (s) { pilotComplaints += s.foodComplaints || 0; });
+    pilotOrders = b.pilot.samples[b.pilot.samples.length - 1].orders || 0;
+  }
+  return {
+    stores: stores, storeCount: n, cityCount: Object.keys(cities).length,
+    revenue: revenue,
+    avgRating: n ? ratingSum / n : null,
+    avgHealth: n ? healthSum / n : null,
+    repRead: repCount ? repSum / repCount : null,
+    badStores: badStores, crisisLevel: crisisLevel, crisisCount: crisisCount,
+    pilotComplaints: pilotComplaints, pilotOrders: pilotOrders,
+  };
+}
+function brandAssetTargets(b, inp) {
+  var P = BRAND_PARAMS;
+  var awareTarget;
+  if (b.stage === 'closed' || b.stage === 'shelved') {
+    awareTarget = 10;
+  } else if (inp.storeCount > 0) {
+    awareTarget = P.assetAwareBase
+      + P.assetAwareStores * (1 - Math.exp(-inp.storeCount / 5))
+      + Math.min(P.assetAwareCityCap, inp.cityCount * P.assetAwareCity)
+      + Math.min(P.assetAwareRevenueCap, inp.revenue / 4000)
+      + (b.source === 'acquired' ? P.assetAwareAcquired : 0);
+  } else if (b.pilot) {
+    awareTarget = P.assetAwarePilot + Math.min(6, inp.pilotOrders / 20);
+  } else {
+    awareTarget = 14;
+  }
+  var repTarget;
+  if (b.stage === 'closed' || b.stage === 'shelved') {
+    repTarget = 40;
+  } else if (inp.storeCount > 0) {
+    var byRating = 30 + ((inp.avgRating || 4.2) - 3.2) * 38;
+    repTarget = (inp.repRead != null) ? (byRating + inp.repRead) / 2 : byRating;
+    repTarget += ((inp.avgHealth || 80) - 80) * 0.15;
+  } else if (b.pilot) {
+    repTarget = 56 - inp.pilotComplaints * 4;
+  } else {
+    repTarget = 55;
+  }
+  return {
+    awareTarget: brandClamp(awareTarget, 5, 95),
+    repTarget: brandClamp(repTarget, 20, 95),
+  };
+}
+function brandAssetSeed(b, day) {
+  var inp = brandAssetInputs(b);
+  var t = brandAssetTargets(b, inp);
+  var awareness;
+  if (b.id === 'main') awareness = 62 + Math.min(10, inp.storeCount);
+  else if (b.source === 'acquired') awareness = Math.min(58, 34 + inp.storeCount * 4);
+  else if (inp.storeCount > 0) awareness = Math.min(60, 24 + inp.storeCount * 5);
+  else awareness = 14;
+  if (b.stage === 'closed' || b.stage === 'shelved') awareness = Math.min(awareness, 20);
+  /* 起点贴着当下近况：知名度取种子与天花板的中间，美誉度取
+   * 评分/口碑算出的满意程度，之后按日慢慢挪，不一夜变脸。 */
+  awareness = Math.round((awareness + t.awareTarget) / 2 * 10) / 10;
+  var reputation = Math.round(t.repTarget * 10) / 10;
+  return {
+    awareness: brandClamp(awareness, 0, 100),
+    reputation: brandClamp(reputation, 0, 100),
+    lastDay: day, mktStock: 0, marketingTotal: 0, lastMarketingDay: null,
+    history: [{ day: day, awareness: brandClamp(awareness, 0, 100), reputation: brandClamp(reputation, 0, 100) }],
+  };
+}
+function brandAssetEnsure(b, day) {
+  if (!b) return null;
+  if (typeof day !== 'number') day = brandDay();
+  if (!b.asset || typeof b.asset !== 'object' || Array.isArray(b.asset)) {
+    b.asset = brandAssetSeed(b, day);
+    return b.asset;
+  }
+  var a = b.asset;
+  if (typeof a.awareness !== 'number') a.awareness = brandAssetSeed(b, day).awareness;
+  if (typeof a.reputation !== 'number') a.reputation = brandAssetSeed(b, day).reputation;
+  a.awareness = brandClamp(a.awareness, 0, 100);
+  a.reputation = brandClamp(a.reputation, 0, 100);
+  if (typeof a.lastDay !== 'number') a.lastDay = day;
+  if (typeof a.mktStock !== 'number') a.mktStock = 0;
+  if (typeof a.marketingTotal !== 'number') a.marketingTotal = 0;
+  if (a.lastMarketingDay === undefined) a.lastMarketingDay = null;
+  if (!Array.isArray(a.history)) a.history = [{ day: a.lastDay, awareness: a.awareness, reputation: a.reputation }];
+  return a;
+}
+function brandAssetEvolveDay(b, day, inp) {
+  var P = BRAND_PARAMS;
+  var a = b.asset;
+  var t = brandAssetTargets(b, inp);
+  var aware = a.awareness + (t.awareTarget - a.awareness) * P.assetAwareRate;
+  aware += Math.min(0.9, a.mktStock * P.assetMktAwareGain) * (1 - a.awareness / 140);
+  aware += Math.min(0.5, inp.crisisLevel * P.assetCrisisAwarePerLevel);
+  var rep = a.reputation + (t.repTarget - a.reputation) * P.assetRepRate;
+  rep -= Math.min(1.2, inp.crisisLevel * P.assetCrisisRepPerLevel);
+  rep -= Math.min(0.3, inp.badStores * P.assetBadStoreRep);
+  if (inp.avgRating != null && inp.avgRating >= 4.2) {
+    rep += Math.min(0.15, a.mktStock * P.assetMktRepGain);
+  }
+  a.awareness = Math.round(brandClamp(aware, 0, 100) * 100) / 100;
+  a.reputation = Math.round(brandClamp(rep, 0, 100) * 100) / 100;
+  a.mktStock = Math.round(a.mktStock * P.assetMktDecay * 1000) / 1000;
+  if (a.mktStock < 0.01) a.mktStock = 0;
+  a.lastDay = day;
+  a.history.push({ day: day, awareness: a.awareness, reputation: a.reputation });
+  if (a.history.length > P.assetHistoryCap) a.history.splice(0, a.history.length - P.assetHistoryCap);
+}
+/* 按日积累：同一天重复推进不重算；一次快进很多天按当下近况
+ * 逐日补算（与各店达标天数同口径），补算封顶防快进过大卡顿。 */
+function brandAssetTick(b, day) {
+  brandAssetEnsure(b, day);
+  var a = b.asset;
+  if (typeof day !== 'number' || day <= a.lastDay) return a;
+  var inp = brandAssetInputs(b);
+  var from = Math.max(a.lastDay + 1, day - BRAND_PARAMS.assetCatchupCap + 1);
+  for (var d = from; d <= day; d++) brandAssetEvolveDay(b, d, inp);
+  a.lastDay = day;
+  return a;
+}
+function brandAssetScore(b) {
+  var a = brandAssetEnsure(b, brandDay());
+  return Math.round((a.awareness * 0.45 + a.reputation * 0.55) * 10) / 10;
+}
+function brandAssetView(brandId) {
+  var b = brandById(brandId);
+  if (!b) return null;
+  var a = brandAssetEnsure(b, brandDay());
+  var inp = brandAssetInputs(b);
+  var score = brandAssetScore(b);
+  var weekAgo = null;
+  a.history.forEach(function (h) { if (h.day <= brandDay() - 7) weekAgo = h; });
+  var label = score >= 75 ? '家喻户晓' : score >= 62 ? '小有名气' : score >= 50 ? '有人认得' : score >= 38 ? '刚露脸' : '还没什么人知道';
+  var lines = [
+    '「' + b.name + '」知名度 ' + Math.round(a.awareness) + '、美誉度 ' + Math.round(a.reputation) + '（' + label + '），'
+      + inp.storeCount + ' 家店' + (inp.cityCount ? '、在 ' + inp.cityCount + ' 座城市' : '') + '。',
+  ];
+  if (weekAgo) {
+    var da = Math.round((a.awareness - weekAgo.awareness) * 10) / 10;
+    var dr = Math.round((a.reputation - weekAgo.reputation) * 10) / 10;
+    lines.push('近一周知名度' + (da >= 0 ? '涨了 ' : '跌了 ') + Math.abs(da) + '、美誉度' + (dr >= 0 ? '涨了 ' : '跌了 ') + Math.abs(dr) + '。');
+  }
+  if (inp.crisisCount) lines.push('眼下有 ' + inp.crisisCount + ' 件事闹着，知道这个牌子的人多了，可美誉度天天往下掉，先把事平了。');
+  if (inp.badStores) lines.push('有 ' + inp.badStores + ' 家店评分不到 ' + BRAND_PARAMS.assetBadRating + '，差评拖着美誉度。');
+  if (a.mktStock > 0) lines.push('最近投的营销还在使劲，知名度还会接着涨几天。');
+  return {
+    brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation,
+    score: score, label: label, storeCount: inp.storeCount, cityCount: inp.cityCount,
+    revenue: inp.revenue, avgRating: inp.avgRating, crisisCount: inp.crisisCount,
+    badStores: inp.badStores, mktStock: a.mktStock, marketingTotal: a.marketingTotal,
+    history: a.history.slice(), lines: lines,
+  };
+}
+/* 家底换算成生意影响（只读）：再开一家客流、加盟吸引、日常
+ * 来客、成交、会员复购、组合净影响都在这里查；选址预计客流
+ * 用 copyFactor × 复购 × 点位城市组合影响，不与组合净影响叠加。 */
+function brandAssetFactors(brandId) {
+  var b = brandById(brandId);
+  var P = BRAND_PARAMS;
+  if (!b) {
+    return { brandId: brandId, awareness: P.assetNeutral, reputation: P.assetNeutral, score: P.assetNeutral,
+      copyFactor: 1, franchiseFactor: 1, trafficFactor: 1, conversionFactor: 1,
+      repurchaseFactor: 1, portfolioFactor: 1, combinedFlowFactor: 1, lines: [] };
+  }
+  var a = brandAssetEnsure(b, brandDay());
+  var score = brandAssetScore(b);
+  var d = score - P.assetNeutral;
+  var copyFactor = brandClamp(1 + d * P.assetCopySlope, P.assetCopyMin, P.assetCopyMax);
+  var franchiseFactor = brandClamp(1 + d * P.assetFranchiseSlope, P.assetFranchiseMin, P.assetFranchiseMax);
+  var trafficFactor = brandClamp(1 + d * P.assetTrafficSlope, P.assetTrafficMin, P.assetTrafficMax);
+  var conversionFactor = brandClamp(
+    1 + (a.reputation - P.assetNeutral) * P.assetConvRepSlope + (a.awareness - P.assetNeutral) * P.assetConvAwareSlope,
+    P.assetConvMin, P.assetConvMax);
+  var repurchaseFactor = brandMemberRepurchaseFactor(b.id);
+  var portfolioFactor = brandPortfolioFactor(b.id);
+  var lines = [
+    '再开一家店，开业客流预计比寻常' + brandPctText(copyFactor) + '。',
+    '想加盟的人对这个牌子的兴趣比寻常' + brandPctText(franchiseFactor) + '。',
+    '日常来客比寻常' + brandPctText(trafficFactor) + '，进店的人掏钱的意愿比寻常' + brandPctText(conversionFactor) + '。',
+  ];
+  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来，来客再多约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%。');
+  if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(portfolioFactor) + '。');
+  return {
+    brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation, score: score,
+    copyFactor: Math.round(copyFactor * 10000) / 10000,
+    franchiseFactor: Math.round(franchiseFactor * 10000) / 10000,
+    trafficFactor: Math.round(trafficFactor * 10000) / 10000,
+    conversionFactor: Math.round(conversionFactor * 10000) / 10000,
+    repurchaseFactor: repurchaseFactor, portfolioFactor: portfolioFactor,
+    combinedFlowFactor: Math.round(copyFactor * repurchaseFactor * portfolioFactor * 10000) / 10000,
+    lines: lines,
+  };
+}
+/* 投一笔营销：副牌走自己的品牌账（账上先出、差额现金补，与
+ * 其他花费同口径，不重复扣），行无疆走集团现金。钱真花掉，
+ * 劲头攒进家底，当天先涨一点、之后几天接着涨。 */
+function brandInvestMarketing(brandId, amount) {
+  var b = brandById(brandId);
+  if (!b) return { ok: false, reason: '没找到这个牌子。' };
+  if (b.stage === 'closed' || b.stage === 'shelved') return { ok: false, reason: '「' + b.name + '」已经收起来了，不再投营销。' };
+  amount = Math.round(+amount || 0);
+  if (amount < BRAND_PARAMS.assetMktMin) return { ok: false, reason: '一笔营销最少投 ' + brandMoney(BRAND_PARAMS.assetMktMin) + '，太少了没人看得见。' };
+  if (amount > BRAND_PARAMS.assetMktMax) return { ok: false, reason: '一笔营销最多投 ' + brandMoney(BRAND_PARAMS.assetMktMax) + '，再多就分几笔慢慢投。' };
+  var paid;
+  if (b.id === 'main') {
+    if (brandCash() < amount) return { ok: false, reason: '集团账上现金不够，要投 ' + brandMoney(amount) + '，账上只有 ' + brandMoney(brandCash()) + '。' };
+    var okCash = false;
+    try { okCash = GAME.mut.money.spend(amount, '「' + b.name + '」营销投入'); } catch (e) { okCash = false; }
+    if (!okCash) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
+    paid = { ok: true, fromBrandAccount: 0, fromCash: amount };
+  } else {
+    paid = brandSpendBudget(b.id, amount, '「' + b.name + '」营销投入', { type: '营销投入' });
+    if (!paid.ok) return paid;
+  }
+  var a = brandAssetEnsure(b, brandDay());
+  a.mktStock = Math.min(BRAND_PARAMS.assetMktStockCap, a.mktStock + amount / BRAND_PARAMS.assetMktPerYuan);
+  a.marketingTotal += amount;
+  a.lastMarketingDay = brandDay();
+  var bump = Math.min(2.5, amount / 30000) * (1 - a.awareness / 140);
+  a.awareness = Math.round(brandClamp(a.awareness + bump, 0, 100) * 100) / 100;
+  var lastH = a.history[a.history.length - 1];
+  if (lastH && lastH.day === brandDay()) lastH.awareness = a.awareness;
+  brandBump();
+  brandFeed('给「' + b.name + '」投了 ' + brandMoney(amount) + ' 做营销，接下来几天知道这个牌子的人会多起来。');
+  return {
+    ok: true, brand: b, amount: amount, fromBrandAccount: paid.fromBrandAccount, fromCash: paid.fromCash,
+    awareness: a.awareness, reputation: a.reputation, mktStock: a.mktStock,
+    factors: brandAssetFactors(b.id),
+  };
+}
+
+/* ================= 跨牌子会员互通（v2.29） =================
+ * 一张卡几个牌子通用：总开关 + 每牌参加/退出 + 等级互认档位
+ * （同级互认 / 到副牌降一档认 / 自定义）+ 积分互通比例。
+ * 每日结账：互通消费按会员账的人数等级与折扣算权益成本，
+ * 按各牌子营收分摊真付（副牌走品牌账、行无疆走现金）；积分
+ * 真核销真发放（会员账接上时）；多回来的客人那截增量营收
+ * 真进现金、食材钱真出。互通消费本身只是归属估算不入账，
+ * 免得跟门店日结重复。 */
+var BRAND_MEMBER_TIERS = ['normal', 'silver', 'gold', 'black'];
+var BRAND_MEMBER_TIER_NAMES = { normal: '注册会员', silver: '银卡', gold: '金卡', black: '黑金' };
+var BRAND_MEMBER_TIER_MAPS = {
+  same: { normal: 'normal', silver: 'silver', gold: 'gold', black: 'black' },
+  down1: { normal: 'normal', silver: 'normal', gold: 'silver', black: 'gold' },
+};
+function brandMemberLinkSeed() {
+  return {
+    enabled: false, sinceDay: null, tierMapMode: 'same',
+    tierMap: { normal: 'normal', silver: 'silver', gold: 'gold', black: 'black' },
+    pointsRate: 1, lastDay: -1, ledger: [],
+    totals: { crossRevenue: 0, benefitCost: 0, pointsIssued: 0, pointsRedeemed: 0, incrementalRevenue: 0, settleDays: 0 },
+  };
+}
+function brandMemberLinkRepair(ml) {
+  var seed = brandMemberLinkSeed();
+  if (typeof ml.enabled !== 'boolean') ml.enabled = false;
+  if (ml.sinceDay === undefined) ml.sinceDay = null;
+  if (!ml.tierMap || typeof ml.tierMap !== 'object') ml.tierMap = seed.tierMap;
+  BRAND_MEMBER_TIERS.forEach(function (t) {
+    if (BRAND_MEMBER_TIERS.indexOf(ml.tierMap[t]) < 0) ml.tierMap[t] = t;
+  });
+  if (!ml.tierMapMode) ml.tierMapMode = 'same';
+  if (typeof ml.pointsRate !== 'number') ml.pointsRate = 1;
+  ml.pointsRate = brandClamp(ml.pointsRate, BRAND_PARAMS.memberLinkPointsRateMin, BRAND_PARAMS.memberLinkPointsRateMax);
+  if (typeof ml.lastDay !== 'number') ml.lastDay = -1;
+  if (!Array.isArray(ml.ledger)) ml.ledger = [];
+  if (!ml.totals || typeof ml.totals !== 'object') ml.totals = seed.totals;
+  ['crossRevenue', 'benefitCost', 'pointsIssued', 'pointsRedeemed', 'incrementalRevenue', 'settleDays'].forEach(function (k) {
+    if (typeof ml.totals[k] !== 'number') ml.totals[k] = 0;
+  });
+  return ml;
+}
+function brandMemberLinkState() { return brandState().memberLink; }
+function brandMemberJoinedBrands() {
+  return brandState().list.filter(function (b) {
+    return b.memberLink && b.memberLink.joined
+      && b.stage !== 'closed' && b.stage !== 'shelved'
+      && brandStoresRaw(b).length > 0;
+  });
+}
+function brandMemberLinkEffective() {
+  var ml = brandMemberLinkState();
+  return !!(ml.enabled && brandMemberJoinedBrands().length >= 2);
+}
+function brandMemberTierDiscounts() {
+  var out = { normal: 1, silver: 0.95, gold: 0.92, black: 0.88 };
+  try {
+    var tiers = GAME && GAME.state && GAME.state.member && GAME.state.member.tiers;
+    if (Array.isArray(tiers)) tiers.forEach(function (t) {
+      if (t && typeof t.discount === 'number' && out[t.id] !== undefined) out[t.id] = t.discount;
+    });
+  } catch (e) {}
+  return out;
+}
+function brandMemberTierMix() {
+  var byTier = null;
+  try {
+    if (GAME && GAME.sel && typeof GAME.sel.memberByTier === 'function') byTier = GAME.sel.memberByTier();
+  } catch (e) {}
+  if (!byTier) {
+    try { byTier = (GAME && GAME.state && GAME.state.member) ? GAME.state.member.byTier : null; } catch (e) {}
+  }
+  if (!byTier) return { mix: { normal: 0.62, silver: 0.24, gold: 0.11, black: 0.03 }, total: 0, fromMemberLedger: false };
+  var total = 0;
+  BRAND_MEMBER_TIERS.forEach(function (t) { total += (byTier[t] || 0); });
+  if (!(total > 0)) return { mix: { normal: 0.62, silver: 0.24, gold: 0.11, black: 0.03 }, total: 0, fromMemberLedger: false };
+  var mix = {};
+  BRAND_MEMBER_TIERS.forEach(function (t) { mix[t] = (byTier[t] || 0) / total; });
+  return { mix: mix, total: total, fromMemberLedger: true };
+}
+function brandMemberShareOfRevenue() {
+  try {
+    if (GAME && GAME.sel && typeof GAME.sel.memberFreqGap === 'function') {
+      var v = GAME.sel.memberFreqGap();
+      if (v && typeof v.salesShare === 'number' && v.salesShare > 0) return v.salesShare;
+    }
+  } catch (e) {}
+  return BRAND_PARAMS.memberLinkShareFallback;
+}
+function brandMemberPointsOutstanding() {
+  try {
+    if (GAME && GAME.sel && typeof GAME.sel.pointsLiability === 'function') {
+      return Math.floor(GAME.sel.pointsLiability() * 100);
+    }
+  } catch (e) {}
+  try {
+    var p = GAME && GAME.state && GAME.state.member && GAME.state.member.points;
+    if (p) return Math.max(0, (p.issued || 0) - (p.redeemed || 0) - (p.expired || 0));
+  } catch (e) {}
+  return null;
+}
+function brandMemberLinkGenerosity() {
+  var ml = brandMemberLinkState();
+  if (ml.tierMapMode === 'down1') return BRAND_PARAMS.memberLinkDownTierEffect;
+  var diff = 0, n = 0;
+  ['silver', 'gold', 'black'].forEach(function (t) {
+    diff += BRAND_MEMBER_TIERS.indexOf(ml.tierMap[t]) - BRAND_MEMBER_TIERS.indexOf(t);
+    n++;
+  });
+  return brandClamp(1 + (diff / n) * 0.15, 0.7, 1.15);
+}
+/* 互通让老客人多回来的程度（只读）：没开互通或这个牌子没
+ * 参加就是 1，不多不少。 */
+function brandMemberRepurchaseGain(joined) {
+  var P = BRAND_PARAMS;
+  var gain = Math.min(P.memberLinkRepurchaseCap,
+    P.memberLinkRepurchaseBase + P.memberLinkRepurchaseEach * Math.max(0, joined.length - 2));
+  var avgRep = 0;
+  joined.forEach(function (x) { avgRep += brandAssetEnsure(x, brandDay()).reputation; });
+  avgRep /= joined.length;
+  gain *= brandClamp(avgRep / 70, 0.6, 1.2) * brandMemberLinkGenerosity();
+  return Math.round((1 + gain) * 10000) / 10000;
+}
+function brandMemberRepurchaseFactor(brandId) {
+  var b = brandById(brandId);
+  if (!b || !brandMemberLinkEffective()) return 1;
+  if (!b.memberLink || !b.memberLink.joined) return 1;
+  var joined = brandMemberJoinedBrands();
+  if (!joined.some(function (x) { return x.id === b.id; })) return 1;
+  return brandMemberRepurchaseGain(joined);
+}
+/* 互通一天的账先算出来看（纯读不花钱）：确认框与每日结账
+ * 共用同一份数，看到多少结多少。 */
+function brandMemberLinkPlan() {
+  var ml = brandMemberLinkState();
+  var joined = brandMemberJoinedBrands();
+  var plan = {
+    enabled: ml.enabled, effective: brandMemberLinkEffective(),
+    joined: joined.map(function (b) { return b.id; }),
+    tierMapMode: ml.tierMapMode, tierMap: Object.assign({}, ml.tierMap),
+    pointsRate: ml.pointsRate, crossRevenue: 0, benefitCost: 0,
+    discountCost: 0, pointsRedeemed: 0, pointsValue: 0, pointsIssued: 0,
+    incrementalRevenue: 0, foodCost: 0, repurchaseFactor: 1,
+    perBrand: [], lines: [],
+  };
+  if (!joined.length) { plan.lines.push('还没有牌子参加会员互通。'); return plan; }
+  var revenues = joined.map(function (b) { return brandAssetInputs(b).revenue; });
+  var totalRevenue = revenues.reduce(function (s, v) { return s + v; }, 0);
+  var avgScore = 0;
+  joined.forEach(function (b) { avgScore += brandAssetScore(b); });
+  avgScore /= joined.length;
+  var share = brandMemberShareOfRevenue();
+  var cross = totalRevenue * share * BRAND_PARAMS.memberLinkCrossRate
+    * brandClamp(avgScore / BRAND_PARAMS.assetNeutral, 0.7, 1.25);
+  plan.crossRevenue = Math.round(cross);
+  var tierInfo = brandMemberTierMix();
+  plan.memberTotal = tierInfo.total;
+  plan.fromMemberLedger = tierInfo.fromMemberLedger;
+  var discounts = brandMemberTierDiscounts();
+  var concessionRate = 0;
+  BRAND_MEMBER_TIERS.forEach(function (t) {
+    concessionRate += tierInfo.mix[t] * (1 - (discounts[ml.tierMap[t]] || 1));
+  });
+  plan.concessionRate = Math.round(concessionRate * 10000) / 10000;
+  plan.discountCost = Math.round(plan.crossRevenue * concessionRate);
+  var outstanding = brandMemberPointsOutstanding();
+  if (outstanding != null && plan.crossRevenue > 0) {
+    var byValue = Math.floor(plan.crossRevenue * BRAND_PARAMS.memberLinkPointsValueCap * 100);
+    var byOut = Math.floor(outstanding * BRAND_PARAMS.memberLinkPointsOutCap);
+    plan.pointsRedeemed = Math.max(0, Math.min(byValue, byOut));
+    plan.pointsValue = Math.round(plan.pointsRedeemed) / 100;
+  }
+  plan.benefitCost = Math.round(plan.discountCost + plan.pointsValue);
+  plan.pointsIssued = Math.floor(plan.crossRevenue * ml.pointsRate);
+  /* 预览按开起来之后估（确认框里要看得见增量），结账时开关已开、数一致 */
+  plan.repurchaseFactor = joined.length >= 2 ? brandMemberRepurchaseGain(joined) : 1;
+  plan.incrementalRevenue = Math.round(plan.crossRevenue * (plan.repurchaseFactor - 1));
+  plan.foodCost = Math.round(plan.incrementalRevenue * BRAND_PARAMS.memberLinkFoodRate);
+  plan.perBrand = joined.map(function (b, i) {
+    var w = totalRevenue > 0 ? revenues[i] / totalRevenue : 1 / joined.length;
+    return {
+      brandId: b.id, name: b.name, revenue: revenues[i],
+      share: Math.round(w * 10000) / 10000,
+      benefitShare: Math.round(plan.benefitCost * w),
+    };
+  });
+  /* 分摊取整差归营收最大的牌子，合计与权益成本对得上 */
+  var shareSum = plan.perBrand.reduce(function (s, x) { return s + x.benefitShare; }, 0);
+  if (plan.perBrand.length && shareSum !== plan.benefitCost) {
+    var big = plan.perBrand.slice().sort(function (x, y) { return y.revenue - x.revenue; })[0];
+    big.benefitShare += plan.benefitCost - shareSum;
+  }
+  var names = joined.map(function (b) { return '「' + b.name + '」'; }).join('、');
+  plan.lines.push(names + (ml.enabled ? '的会员卡互通' : '开起会员互通后')
+    + '，每天大约有 ' + brandMoney(plan.crossRevenue) + ' 的消费是拿着卡去另一块招牌花的。');
+  plan.lines.push('权益成本每天大约 ' + brandMoney(plan.benefitCost) + '（等级折扣让掉 ' + brandMoney(plan.discountCost)
+    + (plan.pointsRedeemed ? '、用掉的积分值 ' + brandMoney(plan.pointsValue) : '') + '），按各牌子营收分摊。');
+  if (plan.incrementalRevenue > 0) {
+    plan.lines.push('老客人多回来带来的增量营收每天大约 ' + brandMoney(plan.incrementalRevenue)
+      + '，食材钱约 ' + brandMoney(plan.foodCost) + '。');
+  }
+  if (!tierInfo.fromMemberLedger) plan.lines.push('会员账还没接上，人数等级先按开局的构成估，积分先不算。');
+  return plan;
+}
+function brandMemberLinkView() {
+  var ml = brandMemberLinkState();
+  var plan = brandMemberLinkPlan();
+  return {
+    enabled: ml.enabled, effective: plan.effective, sinceDay: ml.sinceDay,
+    tierMapMode: ml.tierMapMode, tierMap: Object.assign({}, ml.tierMap),
+    pointsRate: ml.pointsRate, joined: plan.joined,
+    brands: brandState().list.map(function (b) {
+      return {
+        brandId: b.id, name: b.name, joined: !!(b.memberLink && b.memberLink.joined),
+        storeCount: brandStoresRaw(b).length, stage: b.stage,
+        repurchaseFactor: brandMemberRepurchaseFactor(b.id),
+      };
+    }),
+    plan: plan, totals: Object.assign({}, ml.totals),
+    ledger: ml.ledger.slice(-10).reverse(),
+    lines: plan.lines,
+  };
+}
+function brandSetBrandMemberLink(brandId, joined) {
+  var b = brandById(brandId);
+  if (!b) return { ok: false, reason: '没找到这个牌子。' };
+  joined = !!joined;
+  if (joined) {
+    if (b.stage === 'closed' || b.stage === 'shelved') return { ok: false, reason: '「' + b.name + '」已经收起来了，会员没处去，先不参加互通。' };
+    if (!brandStoresRaw(b).length) return { ok: false, reason: '「' + b.name + '」还没开店，会员拿着卡没处消费，等开店了再参加互通。' };
+    if (b.memberLink.joined) return { ok: true, brand: b, already: true, view: brandMemberLinkView() };
+    b.memberLink.joined = true;
+    b.memberLink.joinedDay = brandDay();
+    brandBump();
+    brandFeed('「' + b.name + '」加入会员互通，几个牌子的会员卡能通用了。');
+    return { ok: true, brand: b, view: brandMemberLinkView() };
+  }
+  if (!b.memberLink.joined) return { ok: true, brand: b, already: true, view: brandMemberLinkView() };
+  b.memberLink.joined = false;
+  b.memberLink.joinedDay = null;
+  brandBump();
+  brandFeed('「' + b.name + '」退出会员互通，这个牌子不再认其他牌子的会员卡。');
+  return { ok: true, brand: b, view: brandMemberLinkView() };
+}
+/* 总开关与互认档位：opts = {enabled, tierMapMode|tierMap, pointsRate}
+ * 全部先验后改，任一项不对整笔不动。 */
+function brandSetMemberLink(opts) {
+  opts = opts || {};
+  var ml = brandMemberLinkState();
+  var nextMap = null, nextMode = null;
+  if (opts.tierMapMode != null) {
+    if (!BRAND_MEMBER_TIER_MAPS[opts.tierMapMode]) return { ok: false, reason: '等级互认只能选同级互认或降一档认。' };
+    nextMode = opts.tierMapMode;
+    nextMap = Object.assign({}, BRAND_MEMBER_TIER_MAPS[nextMode]);
+  }
+  if (opts.tierMap != null) {
+    nextMap = {};
+    for (var i = 0; i < BRAND_MEMBER_TIERS.length; i++) {
+      var t = BRAND_MEMBER_TIERS[i];
+      if (BRAND_MEMBER_TIERS.indexOf(opts.tierMap[t]) < 0) {
+        return { ok: false, reason: BRAND_MEMBER_TIER_NAMES[t] + '到其他牌子按哪一级认还没定好。' };
+      }
+      nextMap[t] = opts.tierMap[t];
+    }
+    nextMode = 'custom';
+    BRAND_MEMBER_TIERS.forEach(function (k) {
+      if (BRAND_MEMBER_TIER_MAPS.same[k] === nextMap[k]) { /* 与同级一致的项不影响判定 */ }
+    });
+    if (BRAND_MEMBER_TIERS.every(function (k) { return nextMap[k] === k; })) nextMode = 'same';
+    else if (BRAND_MEMBER_TIERS.every(function (k) { return nextMap[k] === BRAND_MEMBER_TIER_MAPS.down1[k]; })) nextMode = 'down1';
+  }
+  var nextRate = null;
+  if (opts.pointsRate != null) {
+    nextRate = +opts.pointsRate;
+    if (!(nextRate >= BRAND_PARAMS.memberLinkPointsRateMin && nextRate <= BRAND_PARAMS.memberLinkPointsRateMax)) {
+      return { ok: false, reason: '积分互通比例要在 ' + BRAND_PARAMS.memberLinkPointsRateMin + ' 到 ' + BRAND_PARAMS.memberLinkPointsRateMax + ' 之间。' };
+    }
+  }
+  var wantEnabled = (opts.enabled != null) ? !!opts.enabled : ml.enabled;
+  if (wantEnabled && !ml.enabled && brandMemberJoinedBrands().length < 2) {
+    return { ok: false, reason: '会员互通至少要有两个开了店的牌子参加，先让另一个牌子加入再开。' };
+  }
+  if (nextMap) { ml.tierMap = nextMap; ml.tierMapMode = nextMode; }
+  if (nextRate != null) ml.pointsRate = nextRate;
+  var changed = false;
+  if (wantEnabled !== ml.enabled) {
+    ml.enabled = wantEnabled;
+    changed = true;
+    if (wantEnabled) {
+      ml.sinceDay = brandDay();
+      ml.lastDay = brandDay(); /* 从明天起按日结账，今天先让客人知道 */
+      brandFeed('会员互通开起来了，参加的几个牌子会员卡通用、积分通用。');
+    } else {
+      brandFeed('会员互通先停了，各牌子的会员卡回到各认各的。');
+    }
+  }
+  brandBump();
+  return { ok: true, changed: changed, view: brandMemberLinkView() };
+}
+/* 结一天互通账：钱与积分都真动，同一天只结一次。现金不够
+ * 付权益成本与食材钱时整天不结、记一笔没结成的账，不半结。 */
+function brandMemberLinkSettleDay(day) {
+  var ml = brandMemberLinkState();
+  if (typeof day !== 'number') day = brandDay();
+  if (!ml.enabled) return { ok: false, reason: '会员互通没开。' };
+  if (day <= ml.lastDay) return { ok: true, already: true, day: day };
+  if (!brandMemberLinkEffective()) { ml.lastDay = day; return { ok: false, reason: '参加互通的牌子不够两个，这天先不结。' }; }
+  var plan = brandMemberLinkPlan();
+  if (!(plan.crossRevenue > 0)) { ml.lastDay = day; return { ok: true, day: day, plan: plan, settled: false }; }
+  /* 先算清每份从哪出、现金一共要出多少，不够就整天不结 */
+  var pays = plan.perBrand.map(function (x) {
+    var b = brandById(x.brandId);
+    var viaBrand = false;
+    if (b && b.id !== 'main' && !b.frozen && x.benefitShare > 0) {
+      var cap = b.budget.stageCap || 0;
+      var wouldFreeze = cap > 0 && (b.budget.spent + x.benefitShare) > cap * BRAND_PARAMS.freezeRatio;
+      viaBrand = !wouldFreeze;
+    }
+    var cashPart = 0;
+    if (x.benefitShare > 0) {
+      cashPart = viaBrand ? Math.max(0, x.benefitShare - brandBudgetView(b).available) : x.benefitShare;
+    }
+    return { brandId: x.brandId, name: x.name, amount: x.benefitShare, viaBrand: viaBrand, cashPart: cashPart };
+  });
+  var cashOut = pays.reduce(function (s, x) { return s + x.cashPart; }, 0) + plan.foodCost;
+  if (brandCash() + plan.incrementalRevenue < cashOut) {
+    ml.lastDay = day;
+    ml.ledger.push({ day: day, type: '没结成', crossRevenue: plan.crossRevenue, benefitCost: plan.benefitCost,
+      why: '集团现金不够付这天的权益成本与食材钱，互通账先欠着一天' });
+    if (ml.ledger.length > BRAND_PARAMS.memberLinkLedgerCap) ml.ledger.splice(0, ml.ledger.length - BRAND_PARAMS.memberLinkLedgerCap);
+    brandFeed('会员互通这天的账没结成，集团现金不够付权益成本，先欠着。');
+    return { ok: false, reason: '集团现金不够付这天的权益成本与食材钱。', plan: plan };
+  }
+  /* 积分真核销真发放（会员账接上时）；核销不成则这笔不算成本 */
+  var pointsRedeemed = 0, pointsValue = 0, pointsIssued = 0;
+  try {
+    if (plan.pointsRedeemed > 0 && GAME && GAME.mut && GAME.mut.member && typeof GAME.mut.member.pointsRedeem === 'function') {
+      var rd = GAME.mut.member.pointsRedeem(plan.pointsRedeemed, { billYuan: plan.crossRevenue });
+      if (rd && rd.ok) { pointsRedeemed = plan.pointsRedeemed; pointsValue = plan.pointsValue; }
+    }
+  } catch (e) {}
+  var benefitCost = Math.round(plan.discountCost + pointsValue);
+  /* 积分没核销成时分摊按实际成本等比缩，合计对得上 */
+  if (benefitCost !== plan.benefitCost && plan.benefitCost > 0) {
+    var scaled = 0;
+    pays.forEach(function (x) { x.amount = Math.round(x.amount * benefitCost / plan.benefitCost); scaled += x.amount; });
+    if (pays.length && scaled !== benefitCost) pays[0].amount += benefitCost - scaled;
+  }
+  if (plan.incrementalRevenue > 0) {
+    try { GAME.mut.money.earn(plan.incrementalRevenue, '会员互通多回来的客人消费'); } catch (e) {}
+  }
+  if (plan.foodCost > 0) {
+    try { GAME.mut.money.spend(plan.foodCost, '会员互通增量消费的食材钱'); } catch (e) {}
+  }
+  var fromBrandAccounts = 0, fromCash = 0, paidTotal = 0;
+  pays.forEach(function (x) {
+    if (!(x.amount > 0)) { x.paid = 0; return; }
+    if (x.viaBrand) {
+      var r = brandSpendBudget(x.brandId, x.amount, '会员互通权益分摊', { type: '会员互通权益分摊' });
+      if (r.ok) {
+        x.paid = x.amount;
+        fromBrandAccounts += r.fromBrandAccount;
+        fromCash += r.fromCash;
+        paidTotal += x.amount;
+        return;
+      }
+    }
+    var okCash = false;
+    try { okCash = GAME.mut.money.spend(x.amount, '会员互通权益分摊（' + x.name + '）'); } catch (e) { okCash = false; }
+    x.paid = okCash ? x.amount : 0;
+    if (okCash) { fromCash += x.amount; paidTotal += x.amount; }
+  });
+  try {
+    if (plan.pointsIssued > 0 && GAME && GAME.mut && GAME.mut.member && typeof GAME.mut.member.pointsIssue === 'function') {
+      if (GAME.mut.member.pointsIssue(plan.pointsIssued, {})) pointsIssued = plan.pointsIssued;
+    }
+  } catch (e) {}
+  ml.lastDay = day;
+  var entry = {
+    day: day, type: '互通日结', crossRevenue: plan.crossRevenue,
+    discountCost: plan.discountCost, pointsRedeemed: pointsRedeemed, pointsValue: pointsValue,
+    pointsIssued: pointsIssued, benefitCost: benefitCost, paidTotal: paidTotal,
+    fromBrandAccounts: fromBrandAccounts, fromCash: fromCash,
+    incrementalRevenue: plan.incrementalRevenue, foodCost: plan.foodCost,
+    repurchaseFactor: plan.repurchaseFactor,
+    perBrand: pays.map(function (x) { return { brandId: x.brandId, amount: x.amount, paid: x.paid || 0, viaBrand: x.viaBrand }; }),
+  };
+  ml.ledger.push(entry);
+  if (ml.ledger.length > BRAND_PARAMS.memberLinkLedgerCap) ml.ledger.splice(0, ml.ledger.length - BRAND_PARAMS.memberLinkLedgerCap);
+  ml.totals.crossRevenue += plan.crossRevenue;
+  ml.totals.benefitCost += paidTotal;
+  ml.totals.pointsIssued += pointsIssued;
+  ml.totals.pointsRedeemed += pointsRedeemed;
+  ml.totals.incrementalRevenue += plan.incrementalRevenue;
+  ml.totals.settleDays += 1;
+  brandBump();
+  return { ok: true, day: day, settled: true, entry: entry, plan: plan };
+}
+function brandMemberLinkTick(day) {
+  var ml = brandMemberLinkState();
+  if (!ml.enabled || typeof day !== 'number' || day <= ml.lastDay) return null;
+  var from = Math.max(ml.lastDay + 1, day - BRAND_PARAMS.memberLinkSettleCap + 1);
+  var last = null;
+  for (var d = from; d <= day; d++) last = brandMemberLinkSettleDay(d);
+  return last;
+}
+
+/* ================= 牌子组合：互相帮衬与互相抢客（v2.29） =================
+ * 几个牌子摆在一起不是各干各的：同城同类直接抢客，同城
+ * 不同类逛街顺带帮衬，都吃中央厨房的货省事，会员互通的
+ * 牌子客人串着来。每牌一个净影响，组合一份近况。 */
+function brandCategoryOf(kind) {
+  if (!kind) return '正餐';
+  if (kind === '粉面小馆' || kind === '粉面' || kind === '面馆') return '粉面';
+  if (kind === '快餐' || kind === '粤菜' || kind === '川菜' || kind === '湘菜' || kind === '正餐') return '正餐';
+  return kind;
+}
+function brandKitchenCoveredStores(b) {
+  var covered = 0, known = false;
+  try {
+    if (GAME && GAME.sel && typeof GAME.sel.kitchenCoverage === 'function') {
+      known = true;
+      brandStoresRaw(b).forEach(function (s) { if (GAME.sel.kitchenCoverage(s.id)) covered++; });
+    }
+  } catch (e) {}
+  return { covered: covered, known: known };
+}
+function brandPortfolioReport() {
+  var P = BRAND_PARAMS;
+  var brands = brandState().list.filter(function (b) {
+    return b.stage !== 'closed' && b.stage !== 'shelved' && brandStoresRaw(b).length > 0;
+  });
+  var info = brands.map(function (b) {
+    var stores = brandStoresRaw(b);
+    var byCity = {}, revenue = 0;
+    stores.forEach(function (s) {
+      if (s.city) byCity[s.city] = (byCity[s.city] || 0) + 1;
+      revenue += (typeof s.revenue === 'number' ? s.revenue : 0);
+    });
+    return {
+      brandId: b.id, name: b.name, kind: b.kind || '正餐', category: brandCategoryOf(b.kind),
+      storeCount: stores.length, cities: Object.keys(byCity), byCity: byCity,
+      revenue: revenue, effect: 0, lines: [],
+      kitchenCovered: brandKitchenCoveredStores(b).covered,
+      joined: !!(b.memberLink && b.memberLink.joined),
+    };
+  });
+  var pairs = [];
+  var linkOn = brandMemberLinkState().enabled;
+  for (var i = 0; i < info.length; i++) {
+    for (var j = i + 1; j < info.length; j++) {
+      var A = info[i], B = info[j];
+      var sharedCities = A.cities.filter(function (c) { return B.byCity[c]; });
+      var pair = { a: A.brandId, b: B.brandId, aName: A.name, bName: B.name, effect: 0, lines: [] };
+      if (A.category === B.category) {
+        var overlap = 0;
+        sharedCities.forEach(function (c) { overlap += Math.min(A.byCity[c], B.byCity[c]); });
+        if (overlap > 0) {
+          var cannibal = Math.min(P.portfolioCannibalCap, overlap * P.portfolioCannibalEach);
+          pair.effect -= cannibal;
+          pair.lines.push('「' + A.name + '」和「' + B.name + '」都是' + A.category + '，在' + sharedCities.join('、')
+            + '同城抢客，来客各少约 ' + Math.round(cannibal * 1000) / 10 + '%。');
+        } else {
+          pair.lines.push('「' + A.name + '」和「' + B.name + '」都是' + A.category + '，但不在同一座城市，暂时不抢客。');
+        }
+      } else if (sharedCities.length) {
+        var synergy = Math.min(P.portfolioSynergyCap, sharedCities.length * P.portfolioSynergyCity);
+        pair.effect += synergy;
+        pair.lines.push('「' + A.name + '」和「' + B.name + '」在' + sharedCities.join('、')
+          + '同城又不重样，客人逛着顺带两边都去，来客各多约 ' + Math.round(synergy * 1000) / 10 + '%。');
+      }
+      if (A.kitchenCovered > 0 && B.kitchenCovered > 0) {
+        pair.effect += P.portfolioKitchenBonus;
+        pair.lines.push('「' + A.name + '」和「' + B.name + '」的店都吃中央厨房的货，备货省事，来客各多约 '
+          + Math.round(P.portfolioKitchenBonus * 1000) / 10 + '%。');
+      }
+      if (linkOn && A.joined && B.joined) {
+        pair.effect += P.portfolioMemberBonus;
+        pair.lines.push('「' + A.name + '」和「' + B.name + '」会员卡互通，客人串着来，来客各多约 '
+          + Math.round(P.portfolioMemberBonus * 1000) / 10 + '%。');
+      }
+      pair.effect = Math.round(pair.effect * 10000) / 10000;
+      A.effect += pair.effect;
+      B.effect += pair.effect;
+      pair.lines.forEach(function (l) { A.lines.push(l); B.lines.push(l); });
+      pairs.push(pair);
+    }
+  }
+  var totalRevenue = info.reduce(function (s, x) { return s + x.revenue; }, 0);
+  var groupEffect = 0;
+  info.forEach(function (x) {
+    x.factor = Math.round(brandClamp(1 + x.effect, P.portfolioMin, P.portfolioMax) * 10000) / 10000;
+    x.effect = Math.round(x.effect * 10000) / 10000;
+    var w = totalRevenue > 0 ? x.revenue / totalRevenue : (info.length ? 1 / info.length : 0);
+    groupEffect += (x.factor - 1) * w;
+    delete x.byCity;
+  });
+  var groupFactor = Math.round(brandClamp(1 + groupEffect, P.portfolioMin, P.portfolioMax) * 10000) / 10000;
+  var lines = [];
+  if (info.length < 2) lines.push('眼下只有一个牌子在开店，还谈不上几个牌子互相帮衬或抢客。');
+  else {
+    lines.push(info.length + ' 个牌子摆在一起，整体来客比各干各的' + brandPctText(groupFactor) + '。');
+    pairs.forEach(function (p) { p.lines.forEach(function (l) { lines.push(l); }); });
+  }
+  return { brands: info, pairs: pairs, groupFactor: groupFactor, lines: lines };
+}
+function brandPortfolioFactor(brandId) {
+  var rep = brandPortfolioReport();
+  for (var i = 0; i < rep.brands.length; i++) {
+    if (rep.brands[i].brandId === brandId) return rep.brands[i].factor;
+  }
+  return 1;
+}
+/* 新店点位所在城市的组合影响（选址时用）：同城已有自家同类
+ * 牌子抢客，有不同类牌子顺带帮衬。 */
+function brandSitePortfolioFactor(brandId, city) {
+  var b = brandById(brandId);
+  if (!b || !city) return 1;
+  var cat = brandCategoryOf(b.kind);
+  var sameCat = false, diffCat = false;
+  brandState().list.forEach(function (o) {
+    if (o.id === b.id || o.stage === 'closed' || o.stage === 'shelved') return;
+    var inCity = brandStoresRaw(o).some(function (s) { return s.city === city; });
+    if (!inCity) return;
+    if (brandCategoryOf(o.kind) === cat) sameCat = true;
+    else diffCat = true;
+  });
+  var f = 1 + (diffCat ? BRAND_PARAMS.portfolioSiteSynergy : 0) - (sameCat ? BRAND_PARAMS.portfolioSiteCannibal : 0);
+  return Math.round(brandClamp(f, 0.95, 1.03) * 10000) / 10000;
+}
+
 /* ================= 日推进：订阅 GAME 'time' =================
  * 每项都按状态本身幂等：试点日账按 sample.day 去重、商标只转一次、
  * 首店只在筹备中转待选址。同一天重复推进、一次快进很多天都不重记。 */
@@ -2030,6 +2999,8 @@ function brandDayTick(day) {
   if (typeof day !== 'number') day = brandDay();
   st._day = day;
   st.list.forEach(function (b) {
+    /* 家底按日积累，行无疆也攒（v2.29） */
+    brandAssetTick(b, day);
     if (b.id === 'main') return;
     /* 商标：申请满 30–60 天批下来 */
     if (b.tmStatus === 'pending' && b.tmDueDays > 0 && day - (b.tmApplyDay || day) >= b.tmDueDays) {
@@ -2053,6 +3024,8 @@ function brandDayTick(day) {
       brandFeed('「' + b.name + '」的负责人离任了，牌子先停一停，等新负责人到任。');
     }
   });
+  /* 会员互通按日结账（v2.29，同一天只结一次） */
+  brandMemberLinkTick(day);
   brandBump();
   return st;
 }
@@ -2080,6 +3053,21 @@ function brandsInstall() {
       GAME.sel.brandStoreReport = brandStoreReport;
       GAME.sel.brandClosePreview = brandClosePreview;
       GAME.sel.brandRectifyPreview = brandRectifyPreview;
+      /* v2.29 家底 / 会员互通 / 组合只读读数 */
+      GAME.sel.brandAsset = brandAssetView;
+      GAME.sel.brandAssetFactors = brandAssetFactors;
+      GAME.sel.brandFranchiseFactor = function (brandId) { return brandAssetFactors(brandId).franchiseFactor; };
+      GAME.sel.brandTrafficFactor = function (brandIdOrStore) {
+        var id = (brandIdOrStore && typeof brandIdOrStore === 'object')
+          ? brandStoreBrandId(brandIdOrStore) : brandIdOrStore;
+        return brandAssetFactors(id).trafficFactor;
+      };
+      GAME.sel.brandConversionFactor = function (brandId) { return brandAssetFactors(brandId).conversionFactor; };
+      GAME.sel.brandMemberLink = brandMemberLinkView;
+      GAME.sel.brandMemberLinkPreview = brandMemberLinkPlan;
+      GAME.sel.brandMemberRepurchaseFactor = brandMemberRepurchaseFactor;
+      GAME.sel.brandPortfolio = brandPortfolioReport;
+      GAME.sel.brandPortfolioFactor = brandPortfolioFactor;
     }
     if (GAME.mut) {
       if (!GAME.mut.brands) GAME.mut.brands = {};
@@ -2107,6 +3095,16 @@ function brandsInstall() {
       GAME.mut.brands.spendBudget = brandSpendBudget;
       GAME.mut.brands.acceptHandover = brandAcceptHandover;
       GAME.mut.brands.dayTick = brandDayTick;
+      /* v2.29 家底 / 会员互通 / 组合动作与读数 */
+      GAME.mut.brands.assetView = brandAssetView;
+      GAME.mut.brands.assetFactors = brandAssetFactors;
+      GAME.mut.brands.investMarketing = brandInvestMarketing;
+      GAME.mut.brands.memberLinkView = brandMemberLinkView;
+      GAME.mut.brands.memberLinkPreview = brandMemberLinkPlan;
+      GAME.mut.brands.setMemberLink = brandSetMemberLink;
+      GAME.mut.brands.setBrandMemberLink = brandSetBrandMemberLink;
+      GAME.mut.brands.settleMemberLink = brandMemberLinkSettleDay;
+      GAME.mut.brands.portfolioReport = brandPortfolioReport;
     }
     return true;
   } catch (e) { return false; }
@@ -2164,8 +3162,10 @@ function brandsMatrixHTML() {
     var storeCell = brandStoreCount(b.id) > 0 ? brandStoreCount(b.id) + ' 家'
       : host ? ('档口在' + (host.name || '自家门店')) : '还没开店';
     var moneyCell = b.budget.approved > 0 ? (brandMoney(b.budget.spent) + ' / ' + brandMoney(b.budget.approved)) : '还没批钱';
+    var asset = brandAssetView(b.id);
     return '<tr' + (b.awaitingVerdict || b.frozen ? ' style="color:#FF9D9D"' : '') + '><td>' + b.name + '</td><td>' + (b.kind || '—') + '</td><td>' + status + '</td>' +
       '<td class="r">' + storeCell + '</td>' +
+      '<td class="r">' + Math.round(asset.awareness) + ' / ' + Math.round(asset.reputation) + '</td>' +
       '<td>' + (b.id === 'main' ? '集团直管' : (head ? head.name : '还没定')) + '</td>' +
       '<td>' + (b.id === 'main' ? '—' : (b.tmStatus === 'registered' ? '商标批下来了' : b.tmStatus === 'shelved' ? '商标留着' : '商标申请中')) + '</td>' +
       '<td class="r">' + moneyCell + '</td>' +
@@ -2174,7 +3174,7 @@ function brandsMatrixHTML() {
   var onlyMain = st.list.length <= 1;
   return '<h4>集团的品牌</h4>' +
     (onlyMain ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">集团现在只有行无疆一个牌子，想做新牌子，从下面开始。</div>' : '') +
-    '<table class="pl"><tr><th>品牌</th><th>做什么</th><th>现在到哪一步了</th><th class="r">门店</th><th>谁负责</th><th>商标</th><th class="r">花了多少 / 批了多少</th><th>近况</th></tr>' + rows + '</table>' +
+    '<table class="pl"><tr><th>品牌</th><th>做什么</th><th>现在到哪一步了</th><th class="r">门店</th><th class="r">知名度 / 美誉度</th><th>谁负责</th><th>商标</th><th class="r">花了多少 / 批了多少</th><th>近况</th></tr>' + rows + '</table>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">集团同时能管的牌子最多 ' + BRAND_PARAMS.maxBrands + ' 个（含行无疆），战略数据中心的人手就这么多。</div>';
 }
 /* 每个新牌子一张近况卡：到哪一步了、谁负责、档口在哪、钱还剩多少，
@@ -2201,6 +3201,12 @@ function brandsCardHTML(b) {
     if (shortDays) lines.push('有 ' + shortDays + ' 天食材钱没付够，账上钱紧。');
   }
   lines.push('钱：批了 ' + brandMoney(view.approved) + '，到账 ' + brandMoney(view.funded) + '，花了 ' + brandMoney(view.spent) + '，还能花 ' + brandMoney(view.available));
+  /* 家底近况（v2.29）：知名度/美誉度、走势、对生意的影响 */
+  brandAssetView(b.id).lines.forEach(function (l) { lines.push(l); });
+  brandAssetFactors(b.id).lines.forEach(function (l) { lines.push(l); });
+  lines.push(b.memberLink && b.memberLink.joined
+    ? '会员互通：这个牌子参加了，几个牌子的会员卡通用。'
+    : '会员互通：这个牌子还没参加，会员卡只认自己家。');
   if (b.firstStore) {
     if (b.firstStore.status === '已开业') {
       var fs = b.firstStore;
@@ -2290,6 +3296,16 @@ function brandsCardHTML(b) {
         if (cp.ok) controls += '<button class="actBtn red" data-brand-act="close-store" data-brand-id="' + b.id + '" data-brand-store="' + r.storeId + '" style="min-height:44px;padding:10px 18px">关店回炉' + r.name + '</button>';
       });
     }
+    /* 投营销与会员互通参加/退出（v2.29） */
+    if (!b.frozen) {
+      controls += '<input type="number" min="' + BRAND_PARAMS.assetMktMin + '" step="5000" value="20000" data-brand-mkt="' + b.id + '" style="width:110px;min-height:44px">'
+        + '<button class="actBtn" data-brand-act="invest-mkt" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">投一笔营销</button>';
+    }
+    if (brandStoresRaw(b).length > 0) {
+      controls += (b.memberLink && b.memberLink.joined)
+        ? '<button class="actBtn" data-brand-act="link-leave" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">退出会员互通</button>'
+        : '<button class="actBtn" data-brand-act="link-join" data-brand-id="' + b.id + '" style="min-height:44px;padding:10px 18px">加入会员互通</button>';
+    }
     if (!b.frozen) {
       var remainCap = (b.stage === 'pilot' || (b.stage === 'watch' && (!b._watchFrom || b._watchFrom === 'pilot'))) ? Math.max(0, BRAND_PARAMS.stageCaps.pilot - view.approved) : 50000;
       controls += '<input type="number" min="1" step="1000" value="' + (remainCap > 0 ? remainCap : 10000) + '" data-brand-amount="' + b.id + '" style="width:110px">' + btn('allocate', '再批一笔钱');
@@ -2327,9 +3343,73 @@ function brandsWizardHTML() {
     (row ? '<div style="font-size:12px;color:var(--mut);font-weight:700">' + row.kind + '：客人一单大约花 ' + row.ticket[0] + '–' + row.ticket[1] + ' 元，食材钱大约占 ' + row.cost[0] + '%–' + row.cost[1] + '%。好处：' + row.synergy + '；要小心：' + row.conflict + '。先批最多 ' + brandMoney(BRAND_PARAMS.stageCaps.pilot) + '，在店里开档口试 ' + BRAND_PARAMS.pilotDays + ' 天，试好了再谈开店。</div>' : '') +
     '<div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="actBtn" id="bwCheck">查这个名字能不能用</button><button class="actBtn" id="bwGo">提交立项</button><span id="bwMsg" style="font-size:12.5px;font-weight:800">' + (brandsWizard.msg || '') + '</span></div>';
 }
+/* 几个牌子摆在一起的近况 + 会员互通总开关（v2.29） */
+function brandsPortfolioHTML() {
+  var rep = brandPortfolioReport();
+  var rows = rep.brands.map(function (x) {
+    return '<tr><td>' + x.name + '</td><td>' + x.kind + '</td><td class="r">' + x.storeCount + ' 家</td>'
+      + '<td>' + (x.cities.join('、') || '—') + '</td>'
+      + '<td class="r">来客' + brandPctText(x.factor) + '</td></tr>';
+  }).join('');
+  return '<h4 style="margin-top:14px">几个牌子摆在一起</h4>'
+    + (rows ? '<table class="pl"><tr><th>品牌</th><th>做什么</th><th class="r">门店</th><th>在哪些城市</th><th class="r">互相影响后</th></tr>' + rows + '</table>' : '')
+    + '<div style="font-size:12.5px;font-weight:700;line-height:1.8;margin-top:6px">' + rep.lines.join('<br>') + '</div>';
+}
+function brandsMemberLinkHTML() {
+  var view = brandMemberLinkView();
+  var main = brandById('main');
+  var mainAsset = brandAssetView('main');
+  var tierOpts = [['same', '同级互认（黑金到哪家都是黑金）'], ['down1', '到副牌降一档认（黑金按金卡认）']].map(function (o) {
+    return '<option value="' + o[0] + '"' + (view.tierMapMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+  }).join('');
+  var rateOpts = [1, 0.9, 0.8, 0.5].map(function (r) {
+    return '<option value="' + r + '"' + (Math.abs(view.pointsRate - r) < 0.001 ? ' selected' : '') + '>积分按 ' + r + ' 入账</option>';
+  }).join('');
+  var brandRows = view.brands.map(function (x) {
+    return '<div style="font-size:12.5px;font-weight:700;padding:3px 0">「' + x.name + '」' + x.storeCount + ' 家店 · '
+      + (x.joined ? '参加互通' : '没参加')
+      + (x.repurchaseFactor > 1 ? ' · 老客人多回来约 ' + Math.round((x.repurchaseFactor - 1) * 1000) / 10 + '%' : '')
+      + '</div>';
+  }).join('');
+  var recent = view.ledger.slice(0, 5).map(function (e) {
+    return '<div style="font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line,#2a3444)">'
+      + brandDateText(e.day) + ' · ' + (e.type === '没结成'
+        ? '互通账没结成：' + (e.why || '')
+        : '互通消费 ' + brandMoney(e.crossRevenue) + '，权益成本 ' + brandMoney(e.paidTotal)
+          + '，增量营收 ' + brandMoney(e.incrementalRevenue)) + '</div>';
+  }).join('');
+  var btn = function (act, label) {
+    return '<button class="actBtn" data-brand-act="' + act + '" data-brand-id="main" style="min-height:44px;padding:10px 18px">' + label + '</button>';
+  };
+  return '<h4 style="margin-top:14px">会员卡几个牌子通用</h4>'
+    + '<div style="font-size:12.5px;font-weight:700;line-height:1.8">'
+    + '行无疆知名度 ' + Math.round(mainAsset.awareness) + '、美誉度 ' + Math.round(mainAsset.reputation) + '。'
+    + brandAssetFactors('main').lines.join('') + '<br>'
+    + (view.enabled
+      ? (view.effective ? '互通开着，参加的牌子会员卡通用、积分通用，每天结一笔账。' : '互通开关开着，但参加的牌子还不够两个，先让另一个开了店的牌子加入。')
+      : '互通还没开，各牌子的会员卡各认各的。开起来后老客人会多跑几家，权益成本按各牌子营收分摊。')
+    + '</div>' + brandRows
+    + '<div style="font-size:12.5px;font-weight:700;line-height:1.8;margin-top:6px">' + view.plan.lines.join('<br>') + '</div>'
+    + (view.totals.settleDays ? '<div style="font-size:12.5px;font-weight:700;line-height:1.8">互通以来结了 ' + view.totals.settleDays
+      + ' 天账：互通消费共 ' + brandMoney(view.totals.crossRevenue) + '，权益成本共 ' + brandMoney(view.totals.benefitCost)
+      + '，增量营收共 ' + brandMoney(view.totals.incrementalRevenue) + '。</div>' : '')
+    + recent
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">'
+    + (view.enabled ? btn('link-off', '停掉会员互通') : btn('link-on', '开会员互通'))
+    + '<select id="bwTierMap" style="min-height:44px">' + tierOpts + '</select>'
+    + '<select id="bwPointsRate" style="min-height:44px">' + rateOpts + '</select>'
+    + btn('link-rules', '就按这个认')
+    + (main && main.memberLink && main.memberLink.joined ? btn('link-leave', '行无疆退出互通') : btn('link-join', '行无疆加入互通'))
+    + '<input type="number" min="' + BRAND_PARAMS.assetMktMin + '" step="10000" value="50000" data-brand-mkt="main" style="width:110px;min-height:44px">'
+    + btn('invest-mkt', '给行无疆投一笔营销')
+    + '</div>'
+    + '<div data-brand-msg="main" style="font-size:12.5px;font-weight:800;margin-top:6px">' + (brandsCardMsg.main || '') + '</div>';
+}
 function brandsCenterHome(el, B, d) {
   if (!el) return;
-  el.innerHTML = brandsMatrixHTML() + brandsCardsHTML() + '<div class="miniCard glass" style="margin-top:10px">' + brandsWizardHTML() + '</div>';
+  el.innerHTML = brandsMatrixHTML() + brandsCardsHTML()
+    + '<div class="miniCard glass" style="margin-top:10px">' + brandsPortfolioHTML() + brandsMemberLinkHTML() + '</div>'
+    + '<div class="miniCard glass" style="margin-top:10px">' + brandsWizardHTML() + '</div>';
   /* 近况卡上的事：先看能不能办，再把金额和后果说清请老板点头，
    * 办成办不成都有回话，办完重画本页看新账。 */
   try {
@@ -2480,6 +3560,41 @@ function brandsCenterHome(el, B, d) {
             if (!brandsConfirm(closeConfirm)) return;
             var closedR = brandCloseStore(id, cStoreId);
             done(closedR, closedR.ok ? '✔ ' + cp2.store.name + '关店回炉了，这个牌子现在 ' + closedR.storeCount + ' 家店。' : '没能办成。');
+          } else if (act === 'invest-mkt') {
+            var mktEl = pick('[data-brand-mkt="' + id + '"]');
+            var mktAmt = Math.round(+((mktEl && mktEl.value) || 0));
+            if (mktAmt < BRAND_PARAMS.assetMktMin || mktAmt > BRAND_PARAMS.assetMktMax) {
+              say('一笔营销要在 ' + brandMoney(BRAND_PARAMS.assetMktMin) + ' 到 ' + brandMoney(BRAND_PARAMS.assetMktMax) + ' 之间。'); return;
+            }
+            var mktFrom = id === 'main'
+              ? '从集团现金里出'
+              : '先花这个牌子账上的钱（还能花 ' + brandMoney(view.available) + '），差额从集团现金补';
+            if (!brandsConfirm('给「' + b.name + '」投 ' + brandMoney(mktAmt) + ' 做营销，' + mktFrom
+              + '。接下来几天知道这个牌子的人会多起来，知名度慢慢涨；店里口碑本来就好时，美誉度也顺带涨一点。投吗？')) return;
+            var mktR = brandInvestMarketing(id, mktAmt);
+            done(mktR, mktR.ok ? '✔ ' + brandMoney(mktAmt) + ' 已经投给「' + b.name + '」做营销，知名度现在 ' + Math.round(mktR.awareness) + '。' : '没能办成。');
+          } else if (act === 'link-join' || act === 'link-leave') {
+            var joining = act === 'link-join';
+            if (!brandsConfirm(joining
+              ? '让「' + b.name + '」加入会员互通：其他牌子的会员卡在这个牌子也能用，权益成本按营收分摊，老客人会多回来。定吗？'
+              : '让「' + b.name + '」退出会员互通：这个牌子不再认其他牌子的会员卡。定吗？')) return;
+            var linkR = brandSetBrandMemberLink(id, joining);
+            done(linkR, linkR.ok ? (joining ? '✔ 「' + b.name + '」加入会员互通了。' : '「' + b.name + '」退出会员互通了。') : '没能办成。');
+          } else if (act === 'link-on' || act === 'link-off') {
+            var plan0 = brandMemberLinkPlan();
+            if (act === 'link-on') {
+              if (plan0.joined.length < 2) { say('会员互通至少要有两个开了店的牌子参加，先让另一个牌子加入再开。'); return; }
+              if (!brandsConfirm('开会员互通：' + plan0.lines.join('') + '从明天起每天结一笔账。开吗？')) return;
+            } else if (!brandsConfirm('停掉会员互通，各牌子的会员卡回到各认各的。已经结过的账不动。停吗？')) return;
+            var swR = brandSetMemberLink({ enabled: act === 'link-on' });
+            done(swR, swR.ok ? (act === 'link-on' ? '✔ 会员互通开起来了，从明天起每天结账。' : '会员互通停了。') : '没能办成。');
+          } else if (act === 'link-rules') {
+            var tmSel = pick('#bwTierMap'), prSel = pick('#bwPointsRate');
+            var rulesR = brandSetMemberLink({
+              tierMapMode: tmSel ? tmSel.value : 'same',
+              pointsRate: prSel ? +prSel.value : 1,
+            });
+            done(rulesR, rulesR.ok ? '✔ 等级互认与积分比例就按这个办。' : '没能办成。');
           }
         });
       });
