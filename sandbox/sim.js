@@ -1236,6 +1236,11 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof talentDeepTick === 'function') talentDeepTick(day); } catch (e) {}
   try { if (typeof finDeepTick === 'function') finDeepTick(day); } catch (e) {}
   try { if (typeof custDeepDayTick === 'function') custDeepDayTick(day); } catch (e) {}
+  /* v2.48 战略/组织/质量/遗留四线同挂日界（各自幂等、未动手不建键）。 */
+  try { if (typeof strategyV248Tick === 'function') strategyV248Tick(day); } catch (e) {}
+  try { if (typeof org248Tick === 'function') org248Tick(day); } catch (e) {}
+  try { if (typeof qualityV248Tick === 'function') qualityV248Tick(day); } catch (e) {}
+  try { if (typeof legacyV248Tick === 'function') legacyV248Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

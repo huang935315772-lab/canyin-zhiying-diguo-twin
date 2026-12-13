@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.47；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.48；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.47',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.48',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.47';
+var TWIN_GAME_VERSION = 'v2.48';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -629,6 +629,8 @@ function twinSaveRestorePayload(payload) {
     try { if (g.cross && g.cross.ictrl) GAME.state.cross.ictrl = _saveClone(g.cross.ictrl); else delete GAME.state.cross.ictrl; } catch (e) {}
     try { if (g.cross && g.cross.law) GAME.state.cross.law = _saveClone(g.cross.law); else delete GAME.state.cross.law; } catch (e) {}
     try { if (g.cross && g.cross.qa) GAME.state.cross.qa = _saveClone(g.cross.qa); else delete GAME.state.cross.qa; } catch (e) {}
+    /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
+    try { if (typeof org248Restore === 'function') org248Restore(g.cross ? _saveClone(g.cross.org248) : undefined); else if (g.cross && g.cross.org248) GAME.state.cross.org248 = _saveClone(g.cross.org248); else delete GAME.state.cross.org248; } catch (e) {}
     _saveOverlayNewKeys(GAME.state.eco, g.eco);
     /* v2.42 街区繁荣度/天气应对状态以存档为准强制覆盖，旧档无键清残留防串档。 */
     try { if (g.eco && g.eco.dyn242) GAME.state.eco.dyn242 = _saveClone(g.eco.dyn242); else delete GAME.state.eco.dyn242; } catch (e) {}

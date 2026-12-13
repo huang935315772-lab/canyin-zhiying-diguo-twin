@@ -47,6 +47,10 @@
  * 中央厨房供货的城市，独占冲突照旧拦、代理费按城市档收）；转让挂牌后
  * 可请买家逐轮出价、卖家还价，谈成按谈定价走原成交账（撮合费与欠款
  * 结清只收一次），谈崩买家离场、挂牌还在。光选议程/城市不动钱。
+ * v2.48 遗留收尾：大会与区域代理带来的线索也能选挂哪块招牌——
+ * 筹备大会时选、设区域代理时选、线索登记后签约前还能改；归属
+ * 一路带到合同与加盟店，与招商选牌同一口径，选了不存在或已收
+ * 起来的招牌当场拦下、一分钱不动。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -223,7 +227,6 @@ function frResolveBrandOpt(opts) {
       return { ok: true, brandId: brandId, brandName: brands[i].name };
     }
   }
-  if (opts.brandName) return { ok: true, brandId: brandId, brandName: opts.brandName };
   return { ok: false, reason: '没找到这块招牌，先确认牌子还在不在' };
 }
 function frInferStoreBrand(st, s) {
@@ -352,6 +355,15 @@ function franchiseState() {
       });
       if (!s.rectifyDue) s.rectifyDue = s.rectifyTasks[0].dueDay;
     }
+  });
+  /* v2.48 旧档懒补齐：大会/区域代理没记招牌的，都是行无疆 */
+  st.conferences.forEach(function (conf) {
+    if (typeof conf.brandId !== 'string' || !conf.brandId) conf.brandId = 'main';
+    if (typeof conf.brandName !== 'string' || !conf.brandName) conf.brandName = frBrandNameOf(conf.brandId) || '行无疆';
+  });
+  st.agents.forEach(function (ag) {
+    if (typeof ag.brandId !== 'string' || !ag.brandId) ag.brandId = 'main';
+    if (typeof ag.brandName !== 'string' || !ag.brandName) ag.brandName = frBrandNameOf(ag.brandId) || '行无疆';
   });
   /* v2.45 旧档懒补齐：转让挂牌没有议价记录就是还没谈过，不动挂牌本身 */
   st.transfers.forEach(function (tr) {
@@ -490,7 +502,7 @@ function franchiseOpen(opts) {
 function franchiseOpenQuota(city, slots, opts) {
   var st = franchiseState();
   city = city || FR_PARAMS.phase1Cities[0];
-  var brandOpt = frResolveBrandOpt(opts); // 这一期挂哪块招牌招人，默认行无疆
+  var brandOpt = frResolveBrandOpt({ brandId: (opts || {}).brandId }); // 这一期挂哪块招牌招人，默认行无疆
   if (!brandOpt.ok) return { ok: false, reason: brandOpt.reason };
   if (!st.enabled) return { ok: false, reason: '加盟还没有开放' };
   if (st.paused) return { ok: false, reason: st.pauseNote || '招商已暂停' };
@@ -870,7 +882,7 @@ function franchiseSignContract(candId, opts) {
   if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: rep ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
   if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '一期只按如实披露签约' };
   /* 挂哪块招牌：签约时定的优先，没定就按候选人登记时想挂的 */
-  var brandOpt = frResolveBrandOpt(opts.brandId ? opts : { brandId: c.brandId, brandName: c.brandName });
+  var brandOpt = frResolveBrandOpt({ brandId: opts.brandId || c.brandId });
   if (!brandOpt.ok) return { ok: false, reason: brandOpt.reason };
   var fee = FR_PARAMS.fee[tier] - (rep ? (rep.feeDiscount || 0) : 0);
   var dep = FR_PARAMS.deposit[tier] + (rep ? (rep.depositExtra || 0) : 0);
@@ -1775,6 +1787,31 @@ function franchiseResolveRegionConflict(conflictId, action, opts) {
 var frConfAgendaSel = '经营分享';
 var frAgentCitySel = '广州';
 var frQuotaBrandSel = 'main'; // 这一期招商挂哪块招牌（界面上选的，不进存档）
+var frConfBrandSel = 'main';  // 这届大会带来的线索挂哪块招牌（界面上选的，不进存档）
+var frAgentBrandSel = 'main'; // 新设代理发展的加盟店挂哪块招牌（界面上选的，不进存档）
+/* v2.48 线索选招牌：大会/区域代理带来的人，签约前能定挂哪块
+ * 招牌。能选的只有集团现有的、还在开的牌子；选错了当场拦下，
+ * 不扣钱、不改人。定好后签约、开业一路带下去，与招商选牌同口径。 */
+function franchiseLeadBrandOptions(candId) {
+  var c = candId ? frCand(candId) : null;
+  return frKnownBrands().filter(function (b) { return b.stage !== 'closed' && b.stage !== 'shelved'; })
+    .map(function (b) {
+      return { brandId: b.id, brandName: b.name, selected: c ? c.brandId === b.id : b.id === 'main' };
+    });
+}
+function franchiseSetLeadBrand(candId, brandId) {
+  var c = frCand(candId);
+  if (!c) return { ok: false, reason: '这位有意向的加盟商不存在' };
+  if (c.state === '已签约') return { ok: false, reason: c.name + '已经签约了，挂哪块招牌合同里已经定了' };
+  if (c.state === '已淘汰') return { ok: false, reason: c.name + '已经退出洽谈了' };
+  var brandOpt = frResolveBrandOpt({ brandId: brandId || 'main' });
+  if (!brandOpt.ok) return { ok: false, reason: brandOpt.reason + '，' + c.name + '想挂的招牌没改，也没扣钱' };
+  c.brandId = brandOpt.brandId;
+  c.brandName = brandOpt.brandName;
+  frBump();
+  return { ok: true, cand: c, brandId: c.brandId, brandName: c.brandName,
+    note: c.name + '定好了挂「' + c.brandName + '」的招牌，签约开业都按这块招牌走' };
+}
 function frAgent(id) { var st = franchiseState(); for (var i = 0; i < st.agents.length; i++) if (st.agents[i].id === id) return st.agents[i]; return null; }
 function frActivePartners(st) {
   return st.partners.filter(function (p) { return p.state !== '已解约' && p.stage !== '已终止'; });
@@ -1853,6 +1890,8 @@ function franchisePlanConference(opts) {
     return { ok: false, reason: '议程只能选「' + Object.keys(FR_PARAMS.conferenceAgendas).join('」「') + '」里的一种，这届还没开始筹备，也没扣钱' };
   }
   var agenda = opts.agenda || '经营分享';
+  var confBrand = frResolveBrandOpt({ brandId: opts.brandId });
+  if (!confBrand.ok) return { ok: false, reason: confBrand.reason + '，这届大会还没开始筹备，也没扣钱' };
   var partners = frActivePartners(st);
   if (!partners.length) return { ok: false, reason: '还没有加盟商，大会开给谁听？先招到第一批加盟商' };
   var day = frDay();
@@ -1873,10 +1912,12 @@ function franchisePlanConference(opts) {
     id: 'FRCONF' + st.seq, scale: scale, label: cfg.label, agenda: agenda,
     planDay: day, holdDay: day + cfg.prepDays, heldDay: 0, budget: budget, cost: cost,
     invited: partners.length, attendees: 0, leads: 0, leadsConverted: 0, state: '筹备中', note: '',
+    brandId: confBrand.brandId, brandName: confBrand.brandName,
   };
   st.conferences.push(conf);
   frLedger(st, '加盟商大会', -budget, null, null, cfg.label + '·' + agenda + '·邀 ' + partners.length + ' 位加盟商');
-  frFeed(cfg.label + '开始筹备，定在' + frFmtDate(conf.holdDay), '议程主打「' + agenda + '」，预算 ' + frMoney(budget) + ' 已花出去订场地和物料');
+  frFeed(cfg.label + '开始筹备，定在' + frFmtDate(conf.holdDay), '议程主打「' + agenda + '」，预算 ' + frMoney(budget) + ' 已花出去订场地和物料'
+    + (confBrand.brandId !== 'main' ? '；现场认识的新朋友，挂「' + confBrand.brandName + '」的招牌谈加盟' : ''));
   frBump(); frEmit('conferencePlan', { conference: conf });
   return { ok: true, conference: conf, budget: budget, holdDay: conf.holdDay };
 }
@@ -1912,7 +1953,7 @@ function frHoldConference(st, conf, day) {
   });
   var leadCount = cfg.leads + ag.leads + Math.round(extraK * 4);
   var made = [];
-  for (var i = 0; i < leadCount; i++) made.push(frMakeLead(st, FR_PARAMS.phase1Cities[0], '加盟商大会', { conferenceId: conf.id }));
+  for (var i = 0; i < leadCount; i++) made.push(frMakeLead(st, FR_PARAMS.phase1Cities[0], '加盟商大会', { conferenceId: conf.id, brandId: conf.brandId || 'main', brandName: conf.brandName || '行无疆' }));
   conf.state = '已召开'; conf.heldDay = day; conf.attendees = attendees; conf.leads = made.length;
   conf.satGain = satGain; conf.renewGain = renewGain;
   conf.note = attendees + ' 位加盟商到场，满意度人均涨 ' + satGain + ' 分、续约意愿涨 ' + renewGain + ' 分；现场有 ' + made.length + ' 位有意向的人留了联系方式';
@@ -1983,6 +2024,8 @@ function franchiseAppointAgent(opts) {
   var exclusive = opts.exclusive !== false;
   var shareRate = (typeof opts.shareRate === 'number') ? opts.shareRate : FR_PARAMS.agentShareDefault;
   if (shareRate <= 0 || shareRate > FR_PARAMS.agentShareMax) return { ok: false, reason: '分成比例要在 0 到 ' + Math.round(FR_PARAMS.agentShareMax * 100) + '% 之间' };
+  var agentBrand = frResolveBrandOpt({ brandId: opts.brandId });
+  if (!agentBrand.ok) return { ok: false, reason: agentBrand.reason + '，代理还没设，也没收代理费' };
   var cityOpt = frAgentCityOption(st, city, exclusive, zone);
   if (!cityOpt.available) return { ok: false, reason: cityOpt.reason };
   var fee = cityOpt.fee;
@@ -1993,21 +2036,26 @@ function franchiseAppointAgent(opts) {
     city: city, zone: zone, exclusive: exclusive, fee: fee, shareRate: shareRate,
     termYears: years, startDay: frDay(), endDay: frDay() + years * 365,
     state: '合作中', developed: 0, recruited: 0, earnedShare: 0, shareOwed: 0,
+    brandId: agentBrand.brandId, brandName: agentBrand.brandName,
     lastRecruitDay: 0, assessCount: 0, warnCount: 0, lastAssessDay: 0, lastScore: null, exitDay: 0, exitNote: '',
   };
   try { GAME.mut.money.earn(fee, '区域代理费收入'); } catch (e) {}
   frLedger(st, '区域代理费', fee, null, null, agent.name + '·' + city + zone + (exclusive ? '独占' : '非独占') + '·分成' + Math.round(shareRate * 100) + '%');
   st.agents.push(agent);
-  frFeed('设了区域代理：' + agent.name, city + zone + (exclusive ? '独占' : '') + '，代理费 ' + frMoney(fee) + ' 已到账；他发展的加盟店，加盟费和权利金分他 ' + Math.round(shareRate * 100) + '%');
+  frFeed('设了区域代理：' + agent.name, city + zone + (exclusive ? '独占' : '') + '，代理费 ' + frMoney(fee) + ' 已到账；他发展的加盟店'
+    + (agentBrand.brandId !== 'main' ? '挂「' + agentBrand.brandName + '」的招牌，' : '') + '加盟费和权利金分他 ' + Math.round(shareRate * 100) + '%');
   frBump(); frEmit('agentAppoint', { agent: agent });
   return { ok: true, agent: agent, fee: fee };
 }
-function franchiseAgentRecruit(agentId) {
+function franchiseAgentRecruit(agentId, opts) {
+  opts = opts || {};
   var st = franchiseState();
   var agent = frAgent(agentId);
   if (!agent) return { ok: false, reason: '这位区域代理不存在' };
   if (agent.state !== '合作中') return { ok: false, reason: agent.name + '已经' + agent.state + '，不能再发展加盟店了' };
   if (st.paused) return { ok: false, reason: st.pauseNote || '招商已暂停' };
+  var recruitBrand = frResolveBrandOpt({ brandId: opts.brandId || agent.brandId || 'main' });
+  if (!recruitBrand.ok) return { ok: false, reason: recruitBrand.reason + '，这批人还没带来，也没扣钱' };
   var day = frDay();
   if (agent.lastRecruitDay && day - agent.lastRecruitDay < FR_PARAMS.agentRecruitGapDays) {
     return { ok: false, reason: agent.name + '刚带来一批人，先把这批谈完，' + (FR_PARAMS.agentRecruitGapDays - (day - agent.lastRecruitDay)) + ' 天后再带来下一批' };
@@ -2015,12 +2063,13 @@ function franchiseAgentRecruit(agentId) {
   var count = 2 + (frHash(agent.id + '|' + day) % 2);
   var made = [];
   for (var i = 0; i < count; i++) {
-    var c = frMakeLead(st, agent.city, '区域代理', { agentId: agent.id });
+    var c = frMakeLead(st, agent.city, '区域代理', { agentId: agent.id, brandId: recruitBrand.brandId, brandName: recruitBrand.brandName });
     if (agent.zone) c.zone = agent.zone;
     made.push(c);
   }
   agent.lastRecruitDay = day; agent.recruited = (agent.recruited || 0) + made.length;
-  frFeed(agent.name + '带来了 ' + made.length + ' 位有意向的加盟商', '谈成签约的，加盟费分他 ' + Math.round(agent.shareRate * 100) + '%');
+  frFeed(agent.name + '带来了 ' + made.length + ' 位有意向的加盟商', '谈成签约的'
+    + (recruitBrand.brandId !== 'main' ? '挂「' + recruitBrand.brandName + '」的招牌，' : '') + '加盟费分他 ' + Math.round(agent.shareRate * 100) + '%');
   frBump(); frEmit('agentRecruit', { agent: agent, candidates: made });
   return { ok: true, agent: agent, candidates: made };
 }
@@ -2455,6 +2504,7 @@ function franchiseInstall() {
       /* v2.45 只读口：议程清单与能设代理的城市清单 */
       if (!GAME.sel.franchiseConferenceAgendaOptions) GAME.sel.franchiseConferenceAgendaOptions = franchiseConferenceAgendaOptions;
       if (!GAME.sel.franchiseAgentCityOptions) GAME.sel.franchiseAgentCityOptions = franchiseAgentCityOptions;
+      if (!GAME.sel.franchiseLeadBrandOptions) GAME.sel.franchiseLeadBrandOptions = franchiseLeadBrandOptions;
     }
     if (GAME.mut) {
       if (!GAME.mut.franchise) GAME.mut.franchise = {};
@@ -2490,6 +2540,8 @@ function franchiseInstall() {
         transferOffer: franchiseTransferOffer,
         acceptTransferCounter: franchiseAcceptTransferCounter,
         breakTransferNegotiation: franchiseBreakTransferNegotiation,
+        /* v2.48 线索选招牌 */
+        setLeadBrand: franchiseSetLeadBrand, leadBrandOptions: franchiseLeadBrandOptions,
       };
       Object.keys(actions).forEach(function (k) { if (!mf[k]) mf[k] = actions[k]; });
     }
@@ -2532,7 +2584,8 @@ function frCandRowHTML(c, st) {
         ? ' · 细查报告到了，法务正在复核，预计 ' + frFmtDate(c.deepReviewReadyDay) + ' 起能在法务合规中心批复核，复核过之前结论不算数、先不签约'
         : (c.deepNote ? ' · ' + c.deepNote : '');
   var h = '<div class="kvR"><span>' + c.name + ' · ' + c.city + c.zone + ' · ' + c.state +
-    (c.brandId && c.brandId !== 'main' ? ' · 想挂「' + c.brandName + '」的招牌' : '') + '</span><b>能投 ' + frMoney(c.funds) +
+    (c.source ? ' · ' + c.source + '带来的' : '') +
+    ' · 想挂「' + (c.brandName || '行无疆') + '」的招牌' + '</span><b>能投 ' + frMoney(c.funds) +
     ' · 做过 ' + c.exp + ' 分经验 · 本地熟 ' + c.local + ' 分 · 守规矩 ' + c.discipline + ' 分' +
     (c.checked ? ' · 已核验：' + c.checkNote : ' · 还没核验') +
     deepText +
@@ -2555,6 +2608,15 @@ function frCandRowHTML(c, st) {
       (rep && rep.feeDiscount ? '（已优惠 ' + frMoney(rep.feeDiscount) + '）' : ''));
   }
   if (rep) h += frBtn('reject', c.id, '婉拒他，这个风险不接');
+  var leadBrands = franchiseLeadBrandOptions(c.id);
+  if (leadBrands.length > 1) {
+    h += '<div style="margin-top:4px"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">他签约挂哪块招牌</span> ' +
+      leadBrands.map(function (b) {
+        return b.selected
+          ? '<button class="actBtn" disabled style="min-height:44px;opacity:.65">已选「' + b.brandName + '」</button>'
+          : frBtn('leadBrand', c.id + ':' + b.brandId, '改挂「' + b.brandName + '」的招牌');
+      }).join('') + '</div>';
+  }
   return h + '</div>';
 }
 function frPartnerRowHTML(p) {
@@ -2651,6 +2713,11 @@ function frHandleAct(act, id) {
   }
   else if (act === 'interview') { r = franchiseInterview(id); okMsg = r.ok ? '面谈完了，评级 ' + r.grade : ''; }
   else if (act === 'disclose') { r = franchiseSetDisclosure(id, '如实'); okMsg = '谈好了：单店投资和回本周期都照实说清'; }
+  else if (act === 'leadBrand') {
+    var lbParts = String(id).split(':');
+    r = franchiseSetLeadBrand(lbParts[0], lbParts.slice(1).join(':'));
+    okMsg = r.ok ? r.note : '';
+  }
   else if (act === 'sign') { r = franchiseSignContract(id, {}); okMsg = r.ok ? '合同签了，加盟费到账，保证金进专户，接下来审选址' : ''; }
   else if (act === 'site') { r = franchiseApproveSite(id); okMsg = r.ok ? '选址 ' + r.score + ' 分，' + r.verdict + '，开始装修' : ''; }
   else if (act === 'fitoutPass') { r = franchiseAcceptFitout(id, true); okMsg = '装修验收通过，人送去培训了'; }
@@ -2697,7 +2764,7 @@ function frHandleAct(act, id) {
     return;
   }
   else if (act === 'confSmall' || act === 'confMedium' || act === 'confLarge') {
-    r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: frConfAgendaSel });
+    r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: frConfAgendaSel, brandId: frConfBrandSel });
     okMsg = r.ok ? r.conference.label + '开始筹备，主打「' + r.conference.agenda + '」，定在' + frFmtDate(r.holdDay) + '，预算 ' + frMoney(r.budget) : '';
   }
   else if (act === 'confCancel') { r = franchiseCancelConference(id); okMsg = r.ok ? '大会取消了，退回 ' + frMoney(r.refund) : ''; }
@@ -2710,7 +2777,7 @@ function frHandleAct(act, id) {
     frToast('城市选好了：在' + id + '设独占区域代理，代理费 ' + frMoney(cityOpt.fee));
     return;
   }
-  else if (act === 'agentAppoint') { r = franchiseAppointAgent({ city: frAgentCitySel, exclusive: true }); okMsg = r.ok ? r.agent.city + '的区域代理设好了，代理费 ' + frMoney(r.fee) + ' 已到账' : ''; }
+  else if (act === 'agentAppoint') { r = franchiseAppointAgent({ city: frAgentCitySel, exclusive: true, brandId: frAgentBrandSel }); okMsg = r.ok ? r.agent.city + '的区域代理设好了，代理费 ' + frMoney(r.fee) + ' 已到账' : ''; }
   else if (act === 'agentRecruit') { r = franchiseAgentRecruit(id); okMsg = r.ok ? '代理带来了 ' + r.candidates.length + ' 位有意向的加盟商' : ''; }
   else if (act === 'agentAssess') { r = franchiseAssessAgent(id); okMsg = r.ok ? '考核 ' + r.score + ' 分（' + r.grade + '），发展了 ' + r.developed + ' 家、目标 ' + r.target + ' 家' : ''; }
   else if (act === 'agentExit') { r = franchiseExitAgent(id, {}); okMsg = r.ok ? '代理退出合作，他发展的店改由公司直管' : ''; }
@@ -2737,6 +2804,14 @@ function frHandleAct(act, id) {
 }
 /* v2.45 议程先选好再定规模：每种议程偏重什么写在明处，
  * 眼下选不了就把缘由写在明处，不留点了没反应的按钮。 */
+function frLeadBrandSelHTML(kind, sel, label) {
+  var brands = franchiseLeadBrandOptions(null);
+  if (brands.length <= 1) return '';
+  return '<div style="margin-top:8px"><span style="font-size:12.5px;font-weight:700;color:var(--mut)">' + label + '</span> ' +
+    brands.map(function (b) {
+      return '<button class="actBtn' + (sel === b.brandId ? '' : ' blue') + '" data-fr-' + kind + '-brand="' + b.brandId + '" style="min-height:44px;padding:10px 18px">' + b.brandName + '</button>';
+    }).join('') + '</div>';
+}
 function frAgendaHTML() {
   var opts = franchiseConferenceAgendaOptions();
   var h = '<div class="kvR"><span>这届大会主打什么，先选议程</span><b>选好了再定办多大的规模</b></div>';
@@ -2833,12 +2908,15 @@ function franchiseCenterHome(el, B, d) {
         '<div class="kvR"><span>眼下还选不了议程</span><b>这届已经在筹备了，议程定了「' + confPrep.agenda + '」；想换议程先取消这届</b></div><div>' + frBtn('confCancel', confPrep.id, '取消这届大会（退一部分钱）') + '</div>'
         : (lastConf ? '<div class="kvR"><span>上一届' + lastConf.label + '</span><b>' + frFmtDate(lastConf.heldDay) + ' · ' + lastConf.note + '，其中已签约 ' + (lastConf.leadsConverted || 0) + ' 位</b></div>' : '<p>还没开过加盟商大会。把加盟商聚到一起聊经营、尝新品，关系暖了续约也顺，现场还能认识新朋友。</p>') +
         frAgendaHTML() +
+        frLeadBrandSelHTML('conf', frConfBrandSel, '现场认识的新朋友挂哪块招牌谈加盟') +
         '<div>' + frBtn('confSmall', '', '办小型座谈会（议程「' + frConfAgendaSel + '」）') + frBtn('confMedium', '', '办年度加盟商大会（议程「' + frConfAgendaSel + '」）') + frBtn('confLarge', '', '办全国加盟商大会（议程「' + frConfAgendaSel + '」）') + '</div>') + '</div>';
     html += '<div class="miniCard glass" style="margin-top:10px"><h4>区域代理</h4>' +
       (st.agents.length ? st.agents.map(function (a) {
-        return '<div class="kvR"><span>' + a.name + ' · ' + a.city + (a.zone || '') + (a.exclusive ? '独占' : '') + ' · ' + a.state + '</span><b>分成 ' + Math.round(a.shareRate * 100) + '% · 已发展 ' + (a.developed || 0) + ' 家 · 已得分成 ' + frMoney(a.earnedShare || 0) + ' · 合作到' + frFmtDate(a.endDay) + (a.lastScore != null ? ' · 上次考核 ' + a.lastScore + ' 分' : '') + '</b></div>' +
+        return '<div class="kvR"><span>' + a.name + ' · ' + a.city + (a.zone || '') + (a.exclusive ? '独占' : '') + ' · ' + a.state +
+          (a.brandId && a.brandId !== 'main' ? ' · 发展的店挂「' + a.brandName + '」招牌' : '') + '</span><b>分成 ' + Math.round(a.shareRate * 100) + '% · 已发展 ' + (a.developed || 0) + ' 家 · 已得分成 ' + frMoney(a.earnedShare || 0) + ' · 合作到' + frFmtDate(a.endDay) + (a.lastScore != null ? ' · 上次考核 ' + a.lastScore + ' 分' : '') + '</b></div>' +
           (a.state === '合作中' ? '<div>' + frBtn('agentRecruit', a.id, '让他带来一批有意向的加盟商') + frBtn('agentAssess', a.id, '考核他发展得怎么样') + frBtn('agentExit', a.id, '解除合作') + '</div>' : '');
       }).join('') : '<p>还没设区域代理。设一个代理，他负责在当地发展加盟店，代理费先到账，谈成的店分他一部分加盟费和权利金。</p>') +
+      frLeadBrandSelHTML('agent', frAgentBrandSel, '新设代理发展的加盟店挂哪块招牌') +
       frAgentCityHTML() + '</div>';
     var openTr = st.transfers.filter(function (x) { return x.state === '挂牌中'; });
     var doneTr = st.transfers.filter(function (x) { return x.state !== '挂牌中'; }).slice(-3);
@@ -2858,6 +2936,12 @@ function franchiseCenterHome(el, B, d) {
     var qb = el.querySelector('#frQuotaBtn'); if (qb) qb.addEventListener('click', function () { var r = franchiseOpenQuota('广州', 3, { brandId: frQuotaBrandSel }); frToast(r.ok ? '新一期招商开了，来了 ' + r.candidates.length + ' 位有意向的加盟商' : r.reason); franchiseCenterHome(el, B, d); });
     el.querySelectorAll('[data-fr-brand]').forEach(function (b) {
       b.addEventListener('click', function () { frQuotaBrandSel = b.getAttribute('data-fr-brand'); franchiseCenterHome(el, B, d); });
+    });
+    el.querySelectorAll('[data-fr-conf-brand]').forEach(function (b) {
+      b.addEventListener('click', function () { frConfBrandSel = b.getAttribute('data-fr-conf-brand'); franchiseCenterHome(el, B, d); });
+    });
+    el.querySelectorAll('[data-fr-agent-brand]').forEach(function (b) {
+      b.addEventListener('click', function () { frAgentBrandSel = b.getAttribute('data-fr-agent-brand'); franchiseCenterHome(el, B, d); });
     });
     el.querySelectorAll('[data-fr-act]').forEach(function (b) {
       b.addEventListener('click', function () { frHandleAct(b.getAttribute('data-fr-act'), b.getAttribute('data-fr-id')); franchiseCenterHome(el, B, d); });

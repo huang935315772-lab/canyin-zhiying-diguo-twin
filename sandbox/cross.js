@@ -10,6 +10,7 @@ const CROSS = [
   { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '跨部门任务分配 · 责任人 · 截止日期 · 逾期提醒', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
   { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '部门 KPI · 员工绩效 · 目标完成率 · 奖金与考核周期', stat: () => '本月考核进行中' },
   { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '哪家店不对劲、哪件事快出问题，提前给老板提个醒', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
+  { id: 'org248', name: '组织与事业部', ic: 'users', desc: '后台的活集中起来办，一摊生意先试点着单算账', stat: () => (typeof org248Overview === 'function' ? (() => { const o = org248Overview(); return (o.ssc.active ? '共享中心运转中' : '共享中心未设立') + ' · 事业部 ' + o.divisions.filter(d => d.status !== '已叫停').length + ' 个 · 健康度 ' + (o.health.score == null ? '暂无' : o.health.score + ' 分'); })() : '待打开') },
 ];
 /* XPROJ / XMEET / XREG / XARCH / XTASK / XWARN 已迁入 GAME.state.cross（store.js 代理） */
 function seedCross() {
@@ -77,7 +78,7 @@ function lvPill(lv) { return ['<span class="pill">低</span>', '<span class="pil
 function renderCrossHub(B) {
   seedCross();
   B.innerHTML = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' + CROSS.map(c => '<div class="miniCard glass" style="margin:0;display:flex;gap:12px;align-items:center"><div style="color:var(--gold2);display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:9px;background:rgba(18,40,68,.6);flex:none">' + ic(c.ic, 20) + '</div><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:900;color:#FFF3D6">' + c.name + '</div><div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' + c.desc + '</div><div style="font-size:12px;color:#E8A94C;font-weight:800;margin-top:3px">' + c.stat() + '</div></div><button class="actBtn" data-sys="' + c.id + '">进入</button></div>').join('') + '</div>' +
-    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:12px">这 8 个系统横贯 13 个部门：审批、项目、会议、制度、档案、任务、绩效、风险的数据互相流通——会议决议会变成督办任务，扩张计划会变成项目，现金告警会变成风险预警。</div>';
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:12px">这些事横贯各个部门：会议决议会变成督办任务，扩张计划会变成项目，现金告警会变成风险预警，后台的活集中办了，各部门的账也跟着变。</div>';
   B.querySelectorAll('[data-sys]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.sys;
     if (id === 'appr') { renderSection('hq', '审批中心'); return; }
@@ -98,6 +99,7 @@ function crossSys(B, id) {
   if (id === 'task') return crossTask(B);
   if (id === 'perf') return crossPerf(B);
   if (id === 'risk') return crossRisk(B);
+  if (id === 'org248') return crossOrg248(B);
 }
 function crossMeet(B) {
   B.innerHTML = crossBack(B) + kvCard('会议总览', [['本月会议', XMEET.length + ' 场'], ['待召开', XMEET.filter(m => m.st === '待召开').length + ' 场'], ['已归档纪要', XMEET.filter(m => m.st === '已归档').length + ' 份'], ['决议任务', XMEET.reduce((n, m) => n + m.res, 0) + ' 项']]) +
@@ -1549,3 +1551,1001 @@ function renderFoodSafety(el, B, dept) {
     renderFoodSafety(el, B, dept);
   }));
 }
+
+/* ================= 组织深化二期（v2.48） =================
+ * 三件事，都是老板真能拍板、真花钱、真有后果的：
+ * ① 共享服务中心：财务、人力、信息技术等后台的日常活集中到一处办。
+ *    设立与每月运营真扣集团现金；纳入的部门日常开支真省下一笔（按部门
+ *    月预算里日常事务那一截折算，省下的钱在月结时入账并写明来路）；
+ *    服务档次太抠，单据串部门、工单派错店这类差错就会冒出来，补救
+ *    赔偿真扣钱，各部门对服务的满意度也随之涨落。撤销则付交接费，
+ *    各部门的活搬回自己手里，恢复原状。
+ * ② 事业部制试点：按品类或城市划一摊生意先试点，试点部有自己的一本
+ *    损益账（每天按门店真实日账累计营收、利润，再按内部结算价扣一笔
+ *    总部服务费——内部结算只记事业部账，不动集团现金），负责人从花名册
+ *    里真任命；试点期满出评估，老板决定推广（真改组织：门店挂上事业部
+ *    名牌、负责人挂牌，推广费真扣）还是叫停（收尾费真扣，试点账封存）。
+ * ③ 组织健康度诊断：按当下真实数据算分——管理跨度、岗位空缺、层级、
+ *    离职与离职风险、审批积压、员工负荷、部门效率；哪项读不到数据就
+ *    如实标暂无，不编数。花钱请人诊断出报告，问题逐项整改：整改费真
+ *    扣、到期真改善分数，负荷与满意度也真动一动。
+ * 状态挂 GAME.state.cross.org248，随全量克隆进存档；只在老板动手时才
+ * 建这个键，渲染与查看只读不建，免得读档前先建空键把存档里的状态挡掉
+ * （同内控 ictrl 的路子；恢复时集成组须以存档为准强制覆盖 cross.org248，
+ * 旧档无此键则删掉 live 残留，org248Restore 已备好）。
+ * 月结、试点日账、整改到期、欠款补付走 org248Tick(day)（集成组挂日界）
+ * + 打开页面时懒结算；都按日期与状态判，重复调用不重复扣钱入账。
+ * 现金不够一律拒绝且零副作用：先验现金、扣款成功才落状态。 */
+var ORG248_PARAMS = {
+  sscBaseSetup: 30000,          /* 共享中心搭台子：场地、工位、流程梳理 */
+  sscDeptSetupBase: 15000,      /* 每纳入一个部门的搬家交接底价 */
+  sscDeptSetupPerHead: 1000,    /* 再按部门编制加 */
+  sscFixedMonthly: 20000,       /* 中心每月固定开销（负责人与场地） */
+  sscPerDeptMonthly: 6000,      /* 每服务一个部门每月的人手钱 */
+  sscRoutineShare: 0.08,        /* 部门月预算里日常事务开支约占这一截 */
+  sscTierChangeCost: 5000,      /* 换服务档次：重新排班与交接 */
+  sscRevokeBase: 12000,         /* 撤销中心：活搬回去的交接费底价 */
+  sscRevokePerDept: 4000,
+  sscRemoveDeptCost: 6000,      /* 单个部门退出中心的交接费 */
+  divSetupBase: 40000,          /* 事业部试点立项：划账、定责、开会定规矩 */
+  divSetupPerStore: 8000,
+  divMonthlyFee: 12000,         /* 试点部每月运营费（专职核算与例会） */
+  divLeaderCost: 5000,          /* 换负责人交接费（首任随立项，不另收） */
+  divPromoteBase: 60000,        /* 推广：全摊生意正式挂牌的调整费 */
+  divPromotePerStore: 5000,
+  divStopBase: 25000,           /* 叫停收尾：账目并回、人员安置 */
+  divStopPerStore: 3000,
+  divDefaultDays: 60,
+  healthDiagnoseBase: 25000,    /* 请外面的人来诊断的底价 */
+  healthDiagnosePerDept: 1000,
+  healthCooldownDays: 14,
+};
+/* 能纳入共享中心的后台部门（前线部门的活离门店太近，不集中） */
+var ORG248_SSC_DEPTS = ['fin', 'hr', 'it', 'law', 'str', 'cs'];
+var ORG248_SSC_TIERS = {
+  lean: { name: '省钱档', opsRate: 0.7, saveRate: 0.32, satBase: 55, errRisk: 45 },
+  standard: { name: '标准档', opsRate: 1, saveRate: 0.25, satBase: 75, errRisk: 12 },
+  premium: { name: '精细档', opsRate: 1.5, saveRate: 0.18, satBase: 90, errRisk: 3 },
+};
+var ORG248_SSC_ERRORS = {
+  fin: '报销单据串了部门，有两笔钱付错了对象，追回来之前先垫付了',
+  hr: '新员工的社保增员晚报了两天，补缴滞纳金和加班赶材料',
+  it: '门店工单派错了店，工程师白跑一趟，收银机晚修了半天',
+  law: '合同归档编号重了号，翻箱倒柜核对原件，请人加班整理',
+  str: '经营报表用了上个月的口径，几个部门按错数排了班，返工重做',
+  cs: '客诉回访漏了一批，客人等急了在网上发了帖，补偿安抚',
+};
+function _o248Day() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _o248Money(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+function _o248Esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _o248Dept(id) { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? (DEPTS.find(d => d.id === id) || null) : null; } catch (e) { return null; } }
+function _o248Depts() { try { return (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) ? DEPTS : []; } catch (e) { return []; } }
+function _o248Emps() { try { return (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { return []; } }
+function _o248Stores() {
+  try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list)) return GAME.state.stores.list; } catch (e) {}
+  return [];
+}
+function _o248Cash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
+function _o248Spend(amount, why) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _o248Earn(amount, why) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _o248Feed(text) { if (typeof feedAdd === 'function') { try { feedAdd('CEO 办公室', '林静姝', text, '组织'); } catch (e) {} } }
+function _o248Toast(text) { if (typeof toastMsg === 'function') toastMsg(text); }
+function _o248Hash(str) { let h = 2166136261; const s = String(str); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15; return h >>> 0; }
+function _o248Round100(n) { return Math.round(n / 100) * 100; }
+function _o248DefaultState() {
+  return { v: 1, seq: 0, ssc: null, divisions: [], health: { report: null, bonuses: {}, history: [] }, arrears: [] };
+}
+/* 旧档 / 坏档自愈：缺字段补缺省，坏记录丢掉，数字钳回合理范围。 */
+function org248Norm(st) {
+  const dflt = _o248DefaultState();
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return dflt;
+  st.v = 1;
+  st.seq = Math.max(0, Math.floor(+st.seq) || 0);
+  if (st.ssc && typeof st.ssc === 'object' && !Array.isArray(st.ssc)) {
+    const s = st.ssc;
+    s.tier = ORG248_SSC_TIERS[s.tier] ? s.tier : 'standard';
+    s.depts = (Array.isArray(s.depts) ? s.depts : []).filter(id => ORG248_SSC_DEPTS.indexOf(id) >= 0);
+    s.sinceDay = Math.max(0, Math.floor(+s.sinceDay) || 0);
+    s.lastSettleDay = Math.max(s.sinceDay, Math.floor(+s.lastSettleDay) || s.sinceDay);
+    s.periods = Math.max(0, Math.floor(+s.periods) || 0);
+    if (!s.satisfaction || typeof s.satisfaction !== 'object' || Array.isArray(s.satisfaction)) s.satisfaction = {};
+    Object.keys(s.satisfaction).forEach(k => {
+      if (s.depts.indexOf(k) < 0) delete s.satisfaction[k];
+      else s.satisfaction[k] = Math.max(5, Math.min(99, Math.round(+s.satisfaction[k]) || ORG248_SSC_TIERS[s.tier].satBase));
+    });
+    s.depts.forEach(id => { if (s.satisfaction[id] == null) s.satisfaction[id] = ORG248_SSC_TIERS[s.tier].satBase; });
+    s.totalOps = Math.max(0, Math.round(+s.totalOps) || 0);
+    s.totalSaved = Math.max(0, Math.round(+s.totalSaved) || 0);
+    s.totalErrorCost = Math.max(0, Math.round(+s.totalErrorCost) || 0);
+    s.errors = (Array.isArray(s.errors) ? s.errors : []).filter(e => e && typeof e === 'object').slice(0, 30);
+    if (!s.depts.length) st.ssc = null;
+  } else st.ssc = null;
+  st.divisions = (Array.isArray(st.divisions) ? st.divisions : []).filter(d => d && typeof d === 'object' && d.id && ['试点中', '待评估', '已推广', '已叫停'].indexOf(d.status) >= 0);
+  st.divisions.forEach(d => {
+    d.name = String(d.name || '事业部');
+    d.scopeType = d.scopeType === 'city' ? 'city' : 'kind';
+    d.scopeValue = String(d.scopeValue || '');
+    d.storeIds = Array.isArray(d.storeIds) ? d.storeIds.slice() : [];
+    d.leaderId = (d.leaderId == null) ? null : d.leaderId;
+    d.leaderName = String(d.leaderName || '');
+    d.settleRate = Math.max(0, Math.min(0.08, +d.settleRate || 0));
+    d.startDay = Math.max(0, Math.floor(+d.startDay) || 0);
+    d.dueDay = Math.max(d.startDay, Math.floor(+d.dueDay) || d.startDay);
+    d.lastLedgerDay = Math.max(d.startDay, Math.floor(+d.lastLedgerDay) || d.startDay);
+    d.lastFeeDay = Math.max(d.startDay, Math.floor(+d.lastFeeDay) || d.startDay);
+    if (!d.ledger || typeof d.ledger !== 'object') d.ledger = { days: 0, revenue: 0, profit: 0, charge: 0, net: 0 };
+    ['days', 'revenue', 'profit', 'charge', 'net'].forEach(k => { d.ledger[k] = Math.round(+d.ledger[k]) || 0; });
+    if (!d.base || typeof d.base !== 'object') d.base = { dailyRev: 0, dailyProfit: 0, health: null };
+    d.totalFees = Math.max(0, Math.round(+d.totalFees) || 0);
+  });
+  if (!st.health || typeof st.health !== 'object' || Array.isArray(st.health)) st.health = { report: null, bonuses: {}, history: [] };
+  if (!st.health.bonuses || typeof st.health.bonuses !== 'object' || Array.isArray(st.health.bonuses)) st.health.bonuses = {};
+  Object.keys(st.health.bonuses).forEach(k => { st.health.bonuses[k] = Math.max(0, Math.min(24, Math.round(+st.health.bonuses[k]) || 0)); });
+  if (!Array.isArray(st.health.history)) st.health.history = [];
+  if (st.health.report && typeof st.health.report === 'object') {
+    const r = st.health.report;
+    r.day = Math.max(0, Math.floor(+r.day) || 0);
+    r.score = (r.score == null) ? null : Math.max(0, Math.min(100, Math.round(+r.score) || 0));
+    r.issues = (Array.isArray(r.issues) ? r.issues : []).filter(x => x && typeof x === 'object' && x.id && x.dim);
+    r.issues.forEach(x => {
+      x.title = String(x.title || '组织问题'); x.detail = String(x.detail || '');
+      x.fixCost = Math.max(0, Math.round(+x.fixCost) || 0);
+      x.fixDays = Math.max(1, Math.floor(+x.fixDays) || 7);
+      x.gain = Math.max(0, Math.min(12, Math.round(+x.gain) || 0));
+      if (['待整改', '整改中', '已整改'].indexOf(x.status) < 0) x.status = '待整改';
+      x.dueDay = (x.dueDay == null) ? null : Math.max(0, Math.floor(+x.dueDay) || 0);
+    });
+  } else st.health.report = null;
+  st.arrears = (Array.isArray(st.arrears) ? st.arrears : []).filter(a => a && typeof a === 'object' && (+a.amount || 0) > 0);
+  st.arrears.forEach(a => { a.amount = Math.round(+a.amount); a.why = String(a.why || '组织事项欠款'); a.day = Math.max(0, Math.floor(+a.day) || 0); });
+  return st;
+}
+/* create=true 才落键（老板动手时）；只读时返回未落键的缺省视图。 */
+function org248State(create) {
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _o248DefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  const cur = GAME.state.cross.org248;
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) return org248Norm(cur);
+  if (cur !== undefined && cur !== null) { /* 坏值：自愈替换 */
+    const healed = _o248DefaultState();
+    if (create) GAME.state.cross.org248 = healed;
+    return healed;
+  }
+  const fresh = _o248DefaultState();
+  if (create) GAME.state.cross.org248 = fresh;
+  return fresh;
+}
+function _o248HasState() {
+  try { return !!(typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && GAME.state.cross.org248 && typeof GAME.state.cross.org248 === 'object'); } catch (e) { return false; }
+}
+/* 集成组读档后调用：传存档里的 org248（或 undefined 表示旧档没有）以存档为准；
+ * 不传参则只把现有状态自愈一遍。 */
+function org248Restore(saved) {
+  if (arguments.length === 0) { if (_o248HasState()) org248Norm(GAME.state.cross.org248); return org248State(false); }
+  if (typeof GAME === 'undefined' || !GAME || !GAME.state) return _o248DefaultState();
+  if (!GAME.state.cross || typeof GAME.state.cross !== 'object') GAME.state.cross = { proj: null, meet: null, reg: null, arch: null, task: null, warn: null };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) GAME.state.cross.org248 = org248Norm(JSON.parse(JSON.stringify(saved)));
+  else delete GAME.state.cross.org248;
+  return org248State(false);
+}
+function _o248Arrear(st, amount, why, day) {
+  st.arrears.push({ id: 'arr-' + (++st.seq), amount: Math.round(amount), why: why, day: day });
+}
+
+/* ---------- ① 共享服务中心 ---------- */
+function _sscDeptSetupCost(dept) { return ORG248_PARAMS.sscDeptSetupBase + (dept.hc || 0) * ORG248_PARAMS.sscDeptSetupPerHead; }
+function _sscMonthlyOps(deptIds, tier) {
+  const t = ORG248_SSC_TIERS[tier] || ORG248_SSC_TIERS.standard;
+  return _o248Round100((ORG248_PARAMS.sscFixedMonthly + ORG248_PARAMS.sscPerDeptMonthly * deptIds.length) * t.opsRate);
+}
+function _sscMonthlySaved(deptIds, tier) {
+  const t = ORG248_SSC_TIERS[tier] || ORG248_SSC_TIERS.standard;
+  let sum = 0;
+  deptIds.forEach(id => {
+    const d = _o248Dept(id);
+    if (d) sum += (d.budget || 0) * 10000 * ORG248_PARAMS.sscRoutineShare * t.saveRate;
+  });
+  return _o248Round100(sum);
+}
+function sscView() {
+  org248Tick();
+  const st = org248State(false);
+  const s = st.ssc;
+  const eligible = ORG248_SSC_DEPTS.map(id => _o248Dept(id)).filter(Boolean).map(d => ({
+    id: d.id, name: d.name, hc: d.hc, budgetWan: d.budget,
+    setupCost: _sscDeptSetupCost(d),
+    monthlySavedStd: _sscMonthlySaved([d.id], 'standard'),
+    included: !!(s && s.depts.indexOf(d.id) >= 0),
+    satisfaction: s && s.satisfaction[d.id] != null ? s.satisfaction[d.id] : null,
+  }));
+  if (!s) return { active: false, eligible: eligible, tiers: ORG248_SSC_TIERS, baseSetup: ORG248_PARAMS.sscBaseSetup, arrears: st.arrears.slice() };
+  const ops = _sscMonthlyOps(s.depts, s.tier);
+  const saved = _sscMonthlySaved(s.depts, s.tier);
+  const sats = s.depts.map(id => s.satisfaction[id]);
+  return {
+    active: true, tier: s.tier, tierName: ORG248_SSC_TIERS[s.tier].name,
+    depts: s.depts.slice(), eligible: eligible, sinceDay: s.sinceDay,
+    nextSettleDay: s.lastSettleDay + 30, periods: s.periods,
+    monthlyOps: ops, monthlySaved: saved, monthlyNet: saved - ops,
+    satisfaction: s.satisfaction, overallSat: sats.length ? Math.round(sats.reduce((a, b) => a + b, 0) / sats.length) : null,
+    totalOps: s.totalOps, totalSaved: s.totalSaved, totalErrorCost: s.totalErrorCost,
+    errors: s.errors.slice(), arrears: st.arrears.slice(),
+    revokeCost: ORG248_PARAMS.sscRevokeBase + ORG248_PARAMS.sscRevokePerDept * s.depts.length,
+  };
+}
+function sscSetup(deptIds, tier) {
+  const st0 = org248State(false);
+  if (st0.ssc) return { ok: false, reason: 'active' };
+  const ids = (Array.isArray(deptIds) ? deptIds : []).filter((id, i, a) => ORG248_SSC_DEPTS.indexOf(id) >= 0 && a.indexOf(id) === i && _o248Dept(id));
+  if (!ids.length) { _o248Toast('先选至少一个部门的后台活纳入共享中心。'); return { ok: false, reason: 'none' }; }
+  const t = ORG248_SSC_TIERS[tier] ? tier : 'standard';
+  const cost = ORG248_PARAMS.sscBaseSetup + ids.reduce((n, id) => n + _sscDeptSetupCost(_o248Dept(id)), 0);
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够设立共享服务中心：可用 ' + _o248Money(cash || 0) + '，设立要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, '设立共享服务中心（' + ids.map(id => _o248Dept(id).name).join('、') + '）')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const satisfaction = {};
+  ids.forEach(id => { satisfaction[id] = ORG248_SSC_TIERS[t].satBase; });
+  st.ssc = {
+    tier: t, depts: ids.slice(), sinceDay: _o248Day(), lastSettleDay: _o248Day(), periods: 0,
+    satisfaction: satisfaction, totalOps: 0, totalSaved: 0, totalErrorCost: 0, errors: [],
+  };
+  const names = ids.map(id => _o248Dept(id).name).join('、');
+  _o248Feed('共享服务中心挂牌了：' + names + '的日常活从今天起集中到一处办（' + ORG248_SSC_TIERS[t].name + '），设立花了 ' + _o248Money(cost) + '。每月运营约 ' + _o248Money(_sscMonthlyOps(ids, t)) + '，各部门日常开支预计每月省约 ' + _o248Money(_sscMonthlySaved(ids, t)) + '。');
+  _o248Toast('✔ 共享服务中心已设立，花了 ' + _o248Money(cost) + '。' + names + '的后台活集中办理，30 天后第一次月结。');
+  return { ok: true, cost: cost, depts: ids.slice(), tier: t, monthlyOps: _sscMonthlyOps(ids, t), monthlySaved: _sscMonthlySaved(ids, t) };
+}
+function sscAddDept(deptId) {
+  const st0 = org248State(false);
+  if (!st0.ssc) return { ok: false, reason: 'inactive' };
+  const d = _o248Dept(deptId);
+  if (!d || ORG248_SSC_DEPTS.indexOf(deptId) < 0) return { ok: false, reason: 'ineligible' };
+  if (st0.ssc.depts.indexOf(deptId) >= 0) return { ok: false, reason: 'same' };
+  const cost = _sscDeptSetupCost(d);
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够把' + d.name + '纳入共享中心：可用 ' + _o248Money(cash || 0) + '，搬家交接要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, '共享服务中心纳入' + d.name)) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  st.ssc.depts.push(deptId);
+  st.ssc.satisfaction[deptId] = ORG248_SSC_TIERS[st.ssc.tier].satBase;
+  _o248Feed(d.name + '的后台活也搬进了共享服务中心，交接花了 ' + _o248Money(cost) + '。');
+  _o248Toast('✔ ' + d.name + '已纳入共享服务中心，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, depts: st.ssc.depts.slice() };
+}
+function sscRemoveDept(deptId) {
+  const st0 = org248State(false);
+  if (!st0.ssc) return { ok: false, reason: 'inactive' };
+  if (st0.ssc.depts.indexOf(deptId) < 0) return { ok: false, reason: 'not-included' };
+  if (st0.ssc.depts.length <= 1) { _o248Toast('中心只剩这一个部门了，要撤就整中心撤销。'); return { ok: false, reason: 'last' }; }
+  const d = _o248Dept(deptId);
+  const cost = ORG248_PARAMS.sscRemoveDeptCost;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够办退出交接：可用 ' + _o248Money(cash || 0) + '，要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, (d ? d.name : deptId) + '退出共享服务中心交接')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  st.ssc.depts = st.ssc.depts.filter(id => id !== deptId);
+  delete st.ssc.satisfaction[deptId];
+  _o248Feed((d ? d.name : deptId) + '的后台活搬回了自己部门，交接花了 ' + _o248Money(cost) + '，共享中心继续服务其余部门。');
+  _o248Toast('✔ ' + (d ? d.name : deptId) + '已退出共享服务中心，恢复自己办，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, depts: st.ssc.depts.slice() };
+}
+function sscSetTier(tier) {
+  const st0 = org248State(false);
+  if (!st0.ssc) return { ok: false, reason: 'inactive' };
+  if (!ORG248_SSC_TIERS[tier]) return { ok: false, reason: 'none' };
+  if (st0.ssc.tier === tier) return { ok: false, reason: 'same' };
+  const cost = ORG248_PARAMS.sscTierChangeCost;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够调整服务档次：可用 ' + _o248Money(cash || 0) + '，重新排班交接要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, '共享服务中心调整为' + ORG248_SSC_TIERS[tier].name)) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  st.ssc.tier = tier;
+  _o248Feed('共享服务中心改成' + ORG248_SSC_TIERS[tier].name + '了，重新排班花了 ' + _o248Money(cost) + '。' +
+    (tier === 'lean' ? '林静姝提醒：人手压得太紧，单据工单容易出错。' : tier === 'premium' ? '各部门说这下心里踏实多了。' : ''));
+  _o248Toast('✔ 共享服务中心已调整为' + ORG248_SSC_TIERS[tier].name + '，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, tier: tier };
+}
+function sscRevoke() {
+  const st0 = org248State(false);
+  if (!st0.ssc) return { ok: false, reason: 'inactive' };
+  const cost = ORG248_PARAMS.sscRevokeBase + ORG248_PARAMS.sscRevokePerDept * st0.ssc.depts.length;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够撤销共享中心：可用 ' + _o248Money(cash || 0) + '，把活搬回去交接要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, '撤销共享服务中心，各部门后台活搬回')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const names = st.ssc.depts.map(id => { const d = _o248Dept(id); return d ? d.name : id; }).join('、');
+  const summary = { periods: st.ssc.periods, totalOps: st.ssc.totalOps, totalSaved: st.ssc.totalSaved, totalErrorCost: st.ssc.totalErrorCost };
+  st.ssc = null;
+  _o248Feed('共享服务中心撤销了：' + names + '的后台活搬回各部门自己办，交接花了 ' + _o248Money(cost) + '。中心存续期间月结 ' + summary.periods + ' 次，运营共花 ' + _o248Money(summary.totalOps) + '，日常开支共省 ' + _o248Money(summary.totalSaved) + (summary.totalErrorCost ? '，差错补救共花 ' + _o248Money(summary.totalErrorCost) : '') + '。');
+  _o248Toast('✔ 共享服务中心已撤销，各部门恢复原状，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, summary: summary };
+}
+/* 月结一期：运营费真扣、省下的日常开支真入账、差错真扣、满意度演算。
+ * 现金不够付运营费：这一期不省钱、满意度大跌、运营费记欠款待补付。 */
+function _sscSettlePeriod(st, periodEndDay, out) {
+  const s = st.ssc;
+  const tier = ORG248_SSC_TIERS[s.tier];
+  const ops = _sscMonthlyOps(s.depts, s.tier);
+  const saved = _sscMonthlySaved(s.depts, s.tier);
+  s.periods += 1;
+  s.lastSettleDay = periodEndDay;
+  const paid = _o248Spend(ops, '共享服务中心月度运营（' + tier.name + '）');
+  if (!paid) {
+    _o248Arrear(st, ops, '共享服务中心月度运营欠款', periodEndDay);
+    s.depts.forEach(id => { s.satisfaction[id] = Math.max(5, s.satisfaction[id] - 12); });
+    _o248Feed('共享服务中心这个月运营费 ' + _o248Money(ops) + ' 没付上，账上现金不够。中心先欠着，各部门的活拖拖拉拉，满意度掉了一截，这一期也没省下钱。');
+    out.ssc.push({ periodEndDay: periodEndDay, ops: ops, saved: 0, paid: false, errors: [] });
+    return;
+  }
+  s.totalOps += ops;
+  _o248Earn(saved, '共享服务中心省下的部门日常开支');
+  s.totalSaved += saved;
+  const errs = [];
+  s.depts.forEach(id => {
+    const d = _o248Dept(id);
+    const h = _o248Hash('ssc|' + periodEndDay + '|' + id + '|' + s.tier);
+    let errCost = 0;
+    if (h % 100 < tier.errRisk) {
+      errCost = _o248Round100((2500 + (h % 7000)) * (0.7 + ((d && d.budget) || 60) / 200));
+      const text = (d ? d.name : id) + '：' + (ORG248_SSC_ERRORS[id] || '后台活出了差错，补救花钱');
+      const errPaid = _o248Spend(errCost, '共享服务中心差错补救（' + (d ? d.name : id) + '）');
+      if (!errPaid) _o248Arrear(st, errCost, '共享服务中心差错补救欠款（' + (d ? d.name : id) + '）', periodEndDay);
+      s.totalErrorCost += errCost;
+      const rec = { day: periodEndDay, deptId: id, text: text, cost: errCost, paid: errPaid };
+      s.errors.unshift(rec);
+      errs.push(rec);
+    }
+    const eff = d ? ((typeof deptEffLive === 'function') ? deptEffLive(d) : (d.eff || 85)) : 85;
+    const target = tier.satBase + (eff - 85) * 0.3 - (errCost ? 10 : 0);
+    s.satisfaction[id] = Math.max(5, Math.min(99, Math.round(s.satisfaction[id] + (target - s.satisfaction[id]) / 2)));
+    /* 服务太抠或太精细，部门里的人真有感觉 */
+    if (s.tier !== 'standard') {
+      _o248Emps().filter(e => e.dept === id).forEach(e => {
+        if (typeof e.satisfaction === 'number') e.satisfaction = Math.max(5, Math.min(98, e.satisfaction + (s.tier === 'premium' ? 1 : -1)));
+      });
+    }
+  });
+  if (s.errors.length > 30) s.errors.length = 30;
+  _o248Feed('共享服务中心月结：运营花了 ' + _o248Money(ops) + '，各部门日常开支省下 ' + _o248Money(saved) + '，这一期净' + (saved - ops >= 0 ? '省 ' + _o248Money(saved - ops) : '亏 ' + _o248Money(ops - saved)) + '。' +
+    (errs.length ? '出了 ' + errs.length + ' 起差错，补救共花 ' + _o248Money(errs.reduce((n, e) => n + e.cost, 0)) + '：' + errs.map(e => e.text).join('；') + '。' : '这个月没出差错。'));
+  out.ssc.push({ periodEndDay: periodEndDay, ops: ops, saved: saved, paid: true, errors: errs });
+}
+
+/* ---------- ② 事业部制试点 ---------- */
+function _divStoresOf(div) {
+  const ids = {};
+  (div.storeIds || []).forEach(id => { ids[String(id)] = true; });
+  return _o248Stores().filter(s => s && ids[String(s.id)]);
+}
+function _divMatchStores(scopeType, scopeValue) {
+  return _o248Stores().filter(s => s && s.status !== '已关店' &&
+    (scopeType === 'city' ? s.city === scopeValue : s.kind === scopeValue));
+}
+function divCandidates() {
+  const stores = _o248Stores().filter(s => s && s.status !== '已关店');
+  const byKind = {}, byCity = {};
+  stores.forEach(s => {
+    if (s.kind) { byKind[s.kind] = byKind[s.kind] || []; byKind[s.kind].push(s); }
+    if (s.city) { byCity[s.city] = byCity[s.city] || []; byCity[s.city].push(s); }
+  });
+  const pack = (type, map) => Object.keys(map).sort().map(v => ({
+    scopeType: type, scopeValue: v, storeCount: map[v].length,
+    dailyRev: map[v].reduce((n, s) => n + (+s.revenue || 0), 0),
+    dailyProfit: map[v].reduce((n, s) => n + (+s.profit || 0), 0),
+    setupCost: ORG248_PARAMS.divSetupBase + ORG248_PARAMS.divSetupPerStore * map[v].length,
+  }));
+  return { kinds: pack('kind', byKind), cities: pack('city', byCity), storeTotal: stores.length };
+}
+function _divDaily(div) {
+  const stores = _divStoresOf(div).filter(s => s.status !== '已关店');
+  const rev = stores.reduce((n, s) => n + (+s.revenue || 0), 0);
+  const profit = stores.reduce((n, s) => n + (+s.profit || 0), 0);
+  const charge = Math.round(rev * div.settleRate);
+  const healths = stores.map(s => +s.health).filter(h => isFinite(h) && h > 0);
+  return {
+    storeCount: stores.length, dailyRev: rev, dailyProfit: profit, dailyCharge: charge,
+    dailyNet: profit - charge,
+    health: healths.length ? Math.round(healths.reduce((a, b) => a + b, 0) / healths.length * 10) / 10 : null,
+  };
+}
+function divView() {
+  org248Tick();
+  const st = org248State(false);
+  return {
+    candidates: divCandidates(),
+    divisions: st.divisions.map(d => {
+      const daily = _divDaily(d);
+      return {
+        id: d.id, name: d.name, scopeType: d.scopeType, scopeValue: d.scopeValue,
+        storeIds: d.storeIds.slice(), storeCount: daily.storeCount,
+        leaderId: d.leaderId, leaderName: d.leaderName, settleRate: d.settleRate,
+        startDay: d.startDay, dueDay: d.dueDay, status: d.status,
+        daysLeft: Math.max(0, d.dueDay - _o248Day()),
+        ledger: Object.assign({}, d.ledger), daily: daily, base: Object.assign({}, d.base),
+        eval: d.eval || null, totalFees: d.totalFees,
+        promoteCost: ORG248_PARAMS.divPromoteBase + ORG248_PARAMS.divPromotePerStore * d.storeIds.length,
+        stopCost: ORG248_PARAMS.divStopBase + ORG248_PARAMS.divStopPerStore * d.storeIds.length,
+      };
+    }),
+    arrears: st.arrears.slice(),
+  };
+}
+function divStartPilot(opts) {
+  opts = opts || {};
+  const scopeType = opts.scopeType === 'city' ? 'city' : 'kind';
+  const scopeValue = String(opts.scopeValue || '');
+  const stores = _divMatchStores(scopeType, scopeValue);
+  if (!scopeValue || !stores.length) { _o248Toast('这一摊没有门店，划不出事业部试点。'); return { ok: false, reason: 'no-stores' }; }
+  const st0 = org248State(false);
+  const busy = {};
+  st0.divisions.filter(d => d.status !== '已叫停').forEach(d => d.storeIds.forEach(id => { busy[String(id)] = d.name; }));
+  const clash = stores.filter(s => busy[String(s.id)]);
+  if (clash.length) { _o248Toast(clash[0].name + '已经在「' + busy[String(clash[0].id)] + '」里了，一家店不能同时归两个事业部。'); return { ok: false, reason: 'overlap', store: clash[0].name }; }
+  let emps = _o248Emps();
+  if (!emps.length && typeof seedTalent === 'function') { try { seedTalent(); emps = _o248Emps(); } catch (e) {} }
+  const leader = emps.find(e => String(e.id) === String(opts.leaderId)) || null;
+  if (!leader) { _o248Toast('事业部试点得先定负责人，从花名册里选一个人。'); return { ok: false, reason: 'no-leader' }; }
+  const settleRate = Math.max(0, Math.min(0.08, opts.settleRate == null ? 0.03 : +opts.settleRate || 0));
+  const pilotDays = Math.max(30, Math.min(90, Math.floor(+opts.pilotDays) || ORG248_PARAMS.divDefaultDays));
+  const cost = ORG248_PARAMS.divSetupBase + ORG248_PARAMS.divSetupPerStore * stores.length;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够立项试点：可用 ' + _o248Money(cash || 0) + '，划账定责要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, scopeValue + '事业部试点立项（' + stores.length + ' 家店）')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const today = _o248Day();
+  const div = {
+    id: 'div-' + (++st.seq), name: scopeValue + '事业部', scopeType: scopeType, scopeValue: scopeValue,
+    storeIds: stores.map(s => s.id), leaderId: leader.id, leaderName: leader.name,
+    settleRate: settleRate, startDay: today, dueDay: today + pilotDays, status: '试点中',
+    ledger: { days: 0, revenue: 0, profit: 0, charge: 0, net: 0 },
+    lastLedgerDay: today, lastFeeDay: today, totalFees: cost, eval: null,
+    base: {
+      dailyRev: stores.reduce((n, s) => n + (+s.revenue || 0), 0),
+      dailyProfit: stores.reduce((n, s) => n + (+s.profit || 0), 0),
+      health: (() => { const hs = stores.map(s => +s.health).filter(h => isFinite(h) && h > 0); return hs.length ? Math.round(hs.reduce((a, b) => a + b, 0) / hs.length * 10) / 10 : null; })(),
+    },
+  };
+  st.divisions.push(div);
+  leader.workload = Math.min(140, (leader.workload || 85) + 5);
+  _o248Feed('「' + div.name + '」试点立项：' + stores.length + ' 家店先划出来单算一本账，' + leader.name + '牵头，内部结算价按营收的 ' + Math.round(settleRate * 1000) / 10 + '% 扣总部服务费，试点 ' + pilotDays + ' 天，立项花了 ' + _o248Money(cost) + '。期满出评估，再定推广还是叫停。');
+  _o248Toast('✔ 「' + div.name + '」试点已立项，' + leader.name + '牵头，花了 ' + _o248Money(cost) + '，' + pilotDays + ' 天后评估。');
+  return { ok: true, cost: cost, division: div };
+}
+function _divFind(st, id) { return st.divisions.find(d => d.id === id) || null; }
+function divAppointLeader(id, empId) {
+  const st0 = org248State(false);
+  const div0 = _divFind(st0, id);
+  if (!div0) return { ok: false, reason: 'none' };
+  if (div0.status === '已叫停') return { ok: false, reason: 'stopped' };
+  let emps = _o248Emps();
+  if (!emps.length && typeof seedTalent === 'function') { try { seedTalent(); emps = _o248Emps(); } catch (e) {} }
+  const leader = emps.find(e => String(e.id) === String(empId)) || null;
+  if (!leader) { _o248Toast('花名册里没这个人，负责人任命不了。'); return { ok: false, reason: 'no-leader' }; }
+  if (String(div0.leaderId) === String(leader.id)) return { ok: false, reason: 'same' };
+  const cost = ORG248_PARAMS.divLeaderCost;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够办负责人交接：可用 ' + _o248Money(cash || 0) + '，要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, div0.name + '负责人交接（' + leader.name + '接任）')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const div = _divFind(st, id);
+  const old = div.leaderName;
+  div.leaderId = leader.id; div.leaderName = leader.name; div.totalFees += cost;
+  leader.workload = Math.min(140, (leader.workload || 85) + 5);
+  if (div.status === '已推广') leader.divisionLead = div.name;
+  _o248Feed('「' + div.name + '」换了负责人：' + leader.name + '接替' + old + '，交接花了 ' + _o248Money(cost) + '。');
+  _o248Toast('✔ ' + leader.name + '已接任「' + div.name + '」负责人，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, leaderName: leader.name };
+}
+function divSetSettleRate(id, rate) {
+  const st0 = org248State(false);
+  const div0 = _divFind(st0, id);
+  if (!div0) return { ok: false, reason: 'none' };
+  if (div0.status === '已叫停') return { ok: false, reason: 'stopped' };
+  const r = Math.max(0, Math.min(0.08, +rate || 0));
+  const st = org248State(true);
+  const div = _divFind(st, id);
+  div.settleRate = r;
+  _o248Feed('「' + div.name + '」内部结算价改成营收的 ' + Math.round(r * 1000) / 10 + '%：总部给它做的后台活，按这个价记在事业部账上（只记事业部账，不动集团现金）。');
+  _o248Toast('✔ 「' + div.name + '」内部结算价已改成营收的 ' + Math.round(r * 1000) / 10 + '%，从明天起按新价记账。');
+  return { ok: true, settleRate: r };
+}
+function _divEvaluate(st, div, today) {
+  const L = div.ledger;
+  const margin = L.revenue > 0 ? L.net / L.revenue : null;
+  const daily = _divDaily(div);
+  let verdict, text;
+  if (L.days < 7) { verdict = '账还太薄'; text = '试点账只记了 ' + L.days + ' 天，看不出好坏，再跑一阵子。'; }
+  else if (L.net > 0 && margin >= 0.02) { verdict = '建议推广'; text = '试点 ' + L.days + ' 天，扣完内部结算还净赚 ' + _o248Money(L.net) + '（净利率 ' + Math.round(margin * 1000) / 10 + '%），这摊生意自己养得活自己，建议推广。'; }
+  else if (L.net < 0) { verdict = '建议叫停'; text = '试点 ' + L.days + ' 天，扣完内部结算净亏 ' + _o248Money(-L.net) + '，单算一本账反而把问题照得更清楚，建议叫停并回总部管。'; }
+  else { verdict = '勉强打平'; text = '试点 ' + L.days + ' 天，扣完内部结算净赚 ' + _o248Money(L.net) + '，勉强打平。推广还是叫停，看老板想不想再给它机会。'; }
+  if (div.base.health != null && daily.health != null) {
+    text += '门店健康度从试点前的 ' + div.base.health + ' 分到现在的 ' + daily.health + ' 分。';
+  }
+  div.eval = { day: today, verdict: verdict, text: text, margin: margin };
+  if (div.status === '试点中') div.status = '待评估';
+  return div.eval;
+}
+function divEvaluate(id) {
+  org248Tick();
+  const st0 = org248State(false);
+  const div0 = _divFind(st0, id);
+  if (!div0) return { ok: false, reason: 'none' };
+  if (div0.status === '已推广' || div0.status === '已叫停') return { ok: false, reason: 'decided', eval: div0.eval };
+  if (_o248Day() < div0.dueDay) { _o248Toast('「' + div0.name + '」试点还没期满，还剩 ' + (div0.dueDay - _o248Day()) + ' 天，期满再评估。'); return { ok: false, reason: 'early', daysLeft: div0.dueDay - _o248Day() }; }
+  const st = org248State(true);
+  const div = _divFind(st, id);
+  const ev = _divEvaluate(st, div, _o248Day());
+  _o248Feed('「' + div.name + '」试点评估出来了：' + ev.text + '等老板拍板推广还是叫停。');
+  return { ok: true, eval: ev };
+}
+function divPromote(id) {
+  org248Tick();
+  const st0 = org248State(false);
+  const div0 = _divFind(st0, id);
+  if (!div0) return { ok: false, reason: 'none' };
+  if (div0.status === '已推广') return { ok: false, reason: 'same' };
+  if (div0.status === '已叫停') return { ok: false, reason: 'stopped' };
+  if (_o248Day() < div0.dueDay) { _o248Toast('「' + div0.name + '」试点还没期满，还剩 ' + (div0.dueDay - _o248Day()) + ' 天，评估完再推广。'); return { ok: false, reason: 'early', daysLeft: div0.dueDay - _o248Day() }; }
+  const cost = ORG248_PARAMS.divPromoteBase + ORG248_PARAMS.divPromotePerStore * div0.storeIds.length;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够推广「' + div0.name + '」：可用 ' + _o248Money(cash || 0) + '，正式挂牌调整要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, div0.name + '试点推广，正式挂牌')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const div = _divFind(st, id);
+  if (!div.eval) _divEvaluate(st, div, _o248Day());
+  div.status = '已推广';
+  div.promotedDay = _o248Day();
+  div.totalFees += cost;
+  _divStoresOf(div).forEach(s => { s.division = div.name; s.divisionId = div.id; });
+  const leader = _o248Emps().find(e => String(e.id) === String(div.leaderId));
+  if (leader) leader.divisionLead = div.name;
+  _o248Feed('「' + div.name + '」正式挂牌了：' + div.storeIds.length + ' 家店从今天起归事业部管，' + div.leaderName + '任负责人，推广调整花了 ' + _o248Money(cost) + '。它自己的损益账继续单算，内部结算价营收的 ' + Math.round(div.settleRate * 1000) / 10 + '%。');
+  _o248Toast('✔ 「' + div.name + '」已推广挂牌，' + div.storeIds.length + ' 家店归它管，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, division: div };
+}
+function divStop(id) {
+  org248Tick();
+  const st0 = org248State(false);
+  const div0 = _divFind(st0, id);
+  if (!div0) return { ok: false, reason: 'none' };
+  if (div0.status === '已叫停') return { ok: false, reason: 'same' };
+  const cost = ORG248_PARAMS.divStopBase + ORG248_PARAMS.divStopPerStore * div0.storeIds.length;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够叫停「' + div0.name + '」：可用 ' + _o248Money(cash || 0) + '，收尾安置要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, div0.name + '叫停收尾')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const div = _divFind(st, id);
+  const wasPromoted = div.status === '已推广';
+  div.status = '已叫停';
+  div.stoppedDay = _o248Day();
+  div.totalFees += cost;
+  _divStoresOf(div).forEach(s => { if (s.divisionId === div.id) { delete s.division; delete s.divisionId; } });
+  const leader = _o248Emps().find(e => String(e.id) === String(div.leaderId));
+  if (leader && leader.divisionLead === div.name) delete leader.divisionLead;
+  _o248Feed('「' + div.name + '」' + (wasPromoted ? '撤销了' : '试点叫停了') + '：' + div.storeIds.length + ' 家店并回总部管，账目封存（试点账累计净' + (div.ledger.net >= 0 ? '赚 ' + _o248Money(div.ledger.net) : '亏 ' + _o248Money(-div.ledger.net)) + '），收尾花了 ' + _o248Money(cost) + '。');
+  _o248Toast('✔ 「' + div.name + '」已叫停，门店并回总部，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, division: div };
+}
+
+/* ---------- ③ 组织健康度诊断 ---------- */
+function _healthDims() {
+  const depts = _o248Depts();
+  const emps = _o248Emps();
+  const dims = [];
+  const mgrLevels = ['总监', '副总监', '经理', '主管', '办公室副主任'];
+  /* 管理跨度 */
+  if (emps.length && depts.length) {
+    let spans = [], worst = null;
+    depts.forEach(d => {
+      const es = emps.filter(e => e.dept === d.id);
+      const mgrs = es.filter(e => mgrLevels.indexOf(e.level) >= 0).length;
+      if (es.length && mgrs) {
+        const span = es.length / mgrs;
+        spans.push(span);
+        if (!worst || span > worst.span) worst = { name: d.name, span: span, staff: es.length, mgrs: mgrs };
+      }
+    });
+    if (spans.length) {
+      const avg = spans.reduce((a, b) => a + b, 0) / spans.length;
+      const score = Math.max(5, Math.min(99, Math.round(96 - Math.max(0, avg - 6) * 7 - Math.max(0, (worst ? worst.span : 0) - 8) * 3)));
+      dims.push({ id: 'span', name: '管理跨度', score: score, detail: '平均一个管理者带 ' + Math.round(avg * 10) / 10 + ' 个人，最宽的是' + worst.name + '（' + worst.mgrs + ' 个管理者带 ' + worst.staff + ' 人）' });
+    } else dims.push({ id: 'span', name: '管理跨度', score: null, detail: '暂无：花名册里读不到各部门的管理者' });
+  } else dims.push({ id: 'span', name: '管理跨度', score: null, detail: '暂无：员工名单还没打开，读不到谁带谁' });
+  /* 岗位空缺 */
+  if (emps.length && depts.length) {
+    const hcTotal = depts.reduce((n, d) => n + (d.hc || 0), 0);
+    const staffed = depts.reduce((n, d) => n + emps.filter(e => e.dept === d.id).length, 0);
+    const thin = depts.filter(d => d.hc && emps.filter(e => e.dept === d.id).length / d.hc < 0.8);
+    let vacNote = '';
+    try {
+      const org = GAME.state.employees && GAME.state.employees.org;
+      const vacs = org && org.vacancies ? Object.keys(org.vacancies).length : 0;
+      if (vacs) vacNote = '，还有 ' + vacs + ' 个总监岗位空着没人拍板';
+    } catch (e) {}
+    const ratio = hcTotal ? staffed / hcTotal : 1;
+    const score = Math.max(5, Math.min(99, Math.round(55 + ratio * 45 - thin.length * 3 - (vacNote ? 8 : 0))));
+    dims.push({ id: 'vacancy', name: '岗位空缺', score: score, detail: '总部编制 ' + hcTotal + ' 人、在岗 ' + staffed + ' 人' + (thin.length ? '，' + thin.map(d => d.name).join('、') + '人手不到编制的八成' : '，各部门人手大体齐整') + vacNote });
+  } else dims.push({ id: 'vacancy', name: '岗位空缺', score: null, detail: '暂无：员工名单还没打开，数不清编制空缺' });
+  /* 层级 */
+  if (emps.length) {
+    const levels = {};
+    emps.forEach(e => { if (e.level) levels[e.level] = (levels[e.level] || 0) + 1; });
+    const tierCount = Object.keys(levels).length;
+    let layerNote = '';
+    try {
+      const org = GAME.state.employees && GAME.state.employees.org;
+      if (org && org.layers && Object.keys(org.layers).length) {
+        const vals = Object.values(org.layers);
+        layerNote = '，各中心层级平均 ' + Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 + ' 层';
+      }
+    } catch (e) {}
+    const score = Math.max(5, Math.min(99, Math.round(104 - tierCount * 4)));
+    dims.push({ id: 'layers', name: '层级多少', score: score, detail: '从总监到初级员工共 ' + tierCount + ' 个层级' + layerNote + (tierCount >= 8 ? '，话传到一线要过好几道手' : '') });
+  } else dims.push({ id: 'layers', name: '层级多少', score: null, detail: '暂无：员工名单还没打开，读不到层级' });
+  /* 离职 */
+  let flows = [];
+  try { flows = (typeof XFLOWS !== 'undefined' && Array.isArray(XFLOWS)) ? XFLOWS : (GAME.state.employees.flows || []); } catch (e) { flows = []; }
+  if (flows.length && emps.length) {
+    const left90 = flows.filter(f => f && f.kind === '离职' && _o248Day() - (f.day || 0) <= 90).length;
+    const rate = left90 / emps.length;
+    const score = Math.max(5, Math.min(99, Math.round(97 - rate * 320)));
+    dims.push({ id: 'turnover', name: '人员离职', score: score, detail: '近 90 天离职 ' + left90 + ' 人（在岗 ' + emps.length + ' 人）' + (left90 >= 8 ? '，走得有点勤，新人还没捂热就走' : '') });
+  } else dims.push({ id: 'turnover', name: '人员离职', score: null, detail: '暂无离职记录，没法判断走得勤不勤' });
+  /* 离职风险 */
+  if (emps.length) {
+    const high = emps.filter(e => e.risk === '高').length;
+    const score = Math.max(5, Math.min(99, Math.round(98 - high / emps.length * 260)));
+    dims.push({ id: 'risk', name: '离职风险', score: score, detail: high + ' 个人被标了离职高风险' + (high >= 10 ? '，再不谈谈心怕是要走一批' : '') });
+  } else dims.push({ id: 'risk', name: '离职风险', score: null, detail: '暂无：员工名单还没打开' });
+  /* 审批积压 */
+  let apprs = null;
+  try { apprs = (typeof APPR !== 'undefined' && Array.isArray(APPR)) ? APPR : null; } catch (e) { apprs = null; }
+  if (apprs) {
+    const pend = apprs.filter(a => a && a.status === '待审批');
+    const big = pend.filter(a => (+a.amount || 0) >= 100000).length;
+    let overdueTasks = 0;
+    try { if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) overdueTasks = XTASK.filter(t => t.due < _o248Day() && t.pr < 100).length; } catch (e) {}
+    const score = Math.max(5, Math.min(99, Math.round(99 - pend.length * 0.7 - big * 1 - overdueTasks * 3)));
+    dims.push({ id: 'appr', name: '审批积压', score: score, detail: pend.length + ' 件审批压着没批' + (big ? '，其中 ' + big + ' 件金额在十万以上' : '') + (overdueTasks ? '，另有 ' + overdueTasks + ' 件跨部门任务已逾期' : '') });
+  } else dims.push({ id: 'appr', name: '审批积压', score: null, detail: '暂无：审批单还没打开，数不清积压' });
+  /* 员工负荷 */
+  if (emps.length) {
+    const avgWl = emps.reduce((n, e) => n + (+e.workload || 0), 0) / emps.length;
+    const over = emps.filter(e => (+e.workload || 0) >= 120).length;
+    const score = Math.max(5, Math.min(99, Math.round(108 - Math.max(0, avgWl - 85) * 1.1 - over / emps.length * 90)));
+    dims.push({ id: 'workload', name: '员工负荷', score: score, detail: '平均负荷 ' + Math.round(avgWl) + '%，' + over + ' 个人压到 120% 以上' + (over >= 15 ? '，这么压下去迟早有人倒下或走人' : '') });
+  } else dims.push({ id: 'workload', name: '员工负荷', score: null, detail: '暂无：员工名单还没打开' });
+  /* 部门效率 */
+  if (depts.length && emps.length) {
+    const effs = depts.map(d => ({ name: d.name, eff: (typeof deptEffLive === 'function' && emps.length) ? deptEffLive(d) : (d.eff || 0) }));
+    const avg = effs.reduce((n, x) => n + x.eff, 0) / effs.length;
+    const worst = effs.slice().sort((a, b) => a.eff - b.eff)[0];
+    const score = Math.max(5, Math.min(99, Math.round(avg + 8 - Math.max(0, avg - worst.eff - 6) * 1.5)));
+    dims.push({ id: 'eff', name: '部门效率', score: score, detail: depts.length + ' 个部门平均效率 ' + Math.round(avg) + ' 分，最拖后腿的是' + worst.name + '（' + worst.eff + ' 分）' });
+  } else dims.push({ id: 'eff', name: '部门效率', score: null, detail: '暂无：员工名单还没打开，算不出各部门当下的效率' });
+  return dims;
+}
+function healthView() {
+  org248Tick();
+  const st = org248State(false);
+  const bonuses = st.health.bonuses;
+  const dims = _healthDims().map(d => {
+    const bonus = bonuses[d.id] || 0;
+    return {
+      id: d.id, name: d.name, detail: d.detail,
+      rawScore: d.score, bonus: bonus,
+      score: d.score == null ? null : Math.max(5, Math.min(99, d.score + bonus)),
+    };
+  });
+  const avail = dims.filter(d => d.score != null);
+  const score = avail.length ? Math.round(avail.reduce((n, d) => n + d.score, 0) / avail.length) : null;
+  const report = st.health.report;
+  return {
+    score: score, dims: dims, available: avail.length, total: dims.length,
+    report: report ? { day: report.day, score: report.score, issues: report.issues.map(x => Object.assign({}, x)) } : null,
+    diagnoseCost: ORG248_PARAMS.healthDiagnoseBase + ORG248_PARAMS.healthDiagnosePerDept * _o248Depts().length,
+    cooldownLeft: report ? Math.max(0, report.day + ORG248_PARAMS.healthCooldownDays - _o248Day()) : 0,
+    history: st.health.history.slice(),
+  };
+}
+function healthDiagnose() {
+  const view = healthView();
+  if (view.score == null) { _o248Toast('眼下什么数据都读不到，请人来也诊不出东西，先把员工名单和审批打开再说。'); return { ok: false, reason: 'no-data' }; }
+  if (view.cooldownLeft > 0) { _o248Toast('上一份诊断报告才出 ' + (ORG248_PARAMS.healthCooldownDays - view.cooldownLeft) + ' 天，整改还没见效，' + view.cooldownLeft + ' 天后再请人复诊。'); return { ok: false, reason: 'cooldown', daysLeft: view.cooldownLeft }; }
+  const cost = view.diagnoseCost;
+  const cash = _o248Cash();
+  if (cash == null || cash < cost) { _o248Toast('现金不够请人诊断：可用 ' + _o248Money(cash || 0) + '，诊断要 ' + _o248Money(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
+  if (!_o248Spend(cost, '组织健康度诊断（请外面的人来把脉）')) return { ok: false, reason: 'cash', cost: cost };
+  const st = org248State(true);
+  const issues = view.dims.filter(d => d.score != null && d.score < 78).sort((a, b) => a.score - b.score).map((d, i) => ({
+    id: 'hi-' + _o248Day() + '-' + d.id, dim: d.id, title: d.name + '拖后腿（' + d.score + ' 分）', detail: d.detail,
+    severity: d.score < 55 ? '严重' : d.score < 68 ? '较重' : '一般',
+    fixCost: _o248Round100(12000 + (78 - d.score) * 600),
+    fixDays: 7 + Math.floor((78 - d.score) / 4),
+    gain: Math.max(2, Math.min(12, Math.ceil((85 - d.score) / 2))),
+    status: '待整改', dueDay: null,
+  }));
+  st.health.report = { day: _o248Day(), score: view.score, issues: issues };
+  st.health.history.unshift({ day: _o248Day(), score: view.score, issueCount: issues.length });
+  if (st.health.history.length > 12) st.health.history.length = 12;
+  _o248Feed('组织诊断报告出来了：健康度 ' + view.score + ' 分（' + view.available + ' 项有数据' + (view.available < view.total ? '，' + (view.total - view.available) + ' 项暂无数据没算进去' : '') + '），诊断花了 ' + _o248Money(cost) + '。' +
+    (issues.length ? '查出 ' + issues.length + ' 个问题，最要紧的是「' + issues[0].title + '」，逐项整改的价钱都列在报告里。' : '没查出大毛病，组织大体健康。'));
+  _o248Toast('✔ 诊断报告已出：健康度 ' + view.score + ' 分，' + issues.length + ' 个问题待整改，花了 ' + _o248Money(cost) + '。');
+  return { ok: true, cost: cost, score: view.score, issues: issues };
+}
+function healthFix(issueId) {
+  org248Tick();
+  const st0 = org248State(false);
+  const report0 = st0.health.report;
+  const issue0 = report0 ? report0.issues.find(x => x.id === issueId) : null;
+  if (!issue0) return { ok: false, reason: 'none' };
+  if (issue0.status === '整改中') { _o248Toast('「' + issue0.title + '」正在整改，还剩 ' + Math.max(0, (issue0.dueDay || _o248Day()) - _o248Day()) + ' 天。'); return { ok: false, reason: 'active' }; }
+  if (issue0.status === '已整改') return { ok: false, reason: 'done' };
+  const cash = _o248Cash();
+  if (cash == null || cash < issue0.fixCost) { _o248Toast('现金不够整改「' + issue0.title + '」：可用 ' + _o248Money(cash || 0) + '，整改要 ' + _o248Money(issue0.fixCost) + '。'); return { ok: false, reason: 'cash', cost: issue0.fixCost }; }
+  if (!_o248Spend(issue0.fixCost, '组织整改：' + issue0.title)) return { ok: false, reason: 'cash', cost: issue0.fixCost };
+  const st = org248State(true);
+  const issue = st.health.report.issues.find(x => x.id === issueId);
+  issue.status = '整改中';
+  issue.dueDay = _o248Day() + issue.fixDays;
+  _o248Feed('「' + issue.title + '」开始整改，花了 ' + _o248Money(issue.fixCost) + '，' + issue.fixDays + ' 天后见效。');
+  _o248Toast('✔ 「' + issue.title + '」已开始整改，花了 ' + _o248Money(issue.fixCost) + '，' + issue.fixDays + ' 天后分数见涨。');
+  return { ok: true, cost: issue.fixCost, days: issue.fixDays, gain: issue.gain };
+}
+function _healthFixComplete(st, issue) {
+  issue.status = '已整改';
+  st.health.bonuses[issue.dim] = Math.min(24, (st.health.bonuses[issue.dim] || 0) + issue.gain);
+  const emps = _o248Emps();
+  const depts = _o248Depts();
+  const worstDeptEmps = () => {
+    let worst = null, worstEff = 999;
+    depts.forEach(d => {
+      const eff = (typeof deptEffLive === 'function' && emps.length) ? deptEffLive(d) : (d.eff || 85);
+      if (eff < worstEff) { worstEff = eff; worst = d; }
+    });
+    return worst ? emps.filter(e => e.dept === worst.id) : [];
+  };
+  if (issue.dim === 'workload' || issue.dim === 'span' || issue.dim === 'vacancy') {
+    worstDeptEmps().forEach(e => {
+      e.workload = Math.max(45, (e.workload || 85) - 3);
+      if (typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + 2);
+    });
+  } else if (issue.dim === 'risk' || issue.dim === 'turnover') {
+    emps.filter(e => e.risk === '高').forEach(e => {
+      if (typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + 3);
+      e.stress = Math.max(5, (typeof e.stress === 'number' ? e.stress : 50) - 3);
+    });
+  } else if (issue.dim === 'eff') {
+    worstDeptEmps().forEach(e => { if (typeof e.satisfaction === 'number') e.satisfaction = Math.min(98, e.satisfaction + 2); });
+  }
+  _o248Feed('「' + issue.title + '」整改完了，这一项预计回升约 ' + issue.gain + ' 分，组织健康度跟着往上走。');
+}
+
+/* ---------- 日界结算（幂等） ---------- */
+function org248Tick(day) {
+  const out = { noop: false, ssc: [], divisions: [], healthFixes: [], arrearsPaid: [] };
+  if (!_o248HasState()) { out.noop = true; return out; }
+  const st = org248State(true);
+  const today = (day == null) ? _o248Day() : Math.floor(+day);
+  /* 欠款补付：账上有钱了就先把欠的付掉 */
+  if (st.arrears.length) {
+    const remain = [];
+    st.arrears.forEach(a => {
+      if (_o248Spend(a.amount, a.why + '（补付）')) {
+        out.arrearsPaid.push(a);
+        _o248Feed('欠款补上了：' + a.why + ' ' + _o248Money(a.amount) + ' 已付清。');
+      } else remain.push(a);
+    });
+    st.arrears = remain;
+  }
+  /* 共享中心月结 */
+  if (st.ssc) {
+    let guard = 0;
+    while (st.ssc && st.ssc.lastSettleDay + 30 <= today && guard++ < 12) {
+      _sscSettlePeriod(st, st.ssc.lastSettleDay + 30, out);
+    }
+  }
+  /* 事业部：日账累计、每月运营费、期满评估 */
+  st.divisions.forEach(div => {
+    if (div.status === '已叫停') return;
+    if (div.lastLedgerDay < today) {
+      const daily = _divDaily(div);
+      let steps = 0;
+      while (div.lastLedgerDay < today && steps++ < 365) {
+        div.ledger.days += 1;
+        div.ledger.revenue += daily.dailyRev;
+        div.ledger.profit += daily.dailyProfit;
+        div.ledger.charge += daily.dailyCharge;
+        div.ledger.net += daily.dailyNet;
+        div.lastLedgerDay += 1;
+      }
+      if (div.lastLedgerDay < today) div.lastLedgerDay = today;
+    }
+    if (div.status === '试点中' || div.status === '待评估') {
+      let guard = 0;
+      while (div.lastFeeDay + 30 <= today && guard++ < 12) {
+        const feeDay = div.lastFeeDay + 30;
+        div.lastFeeDay = feeDay;
+        if (_o248Spend(ORG248_PARAMS.divMonthlyFee, div.name + '试点月度运营费')) {
+          div.totalFees += ORG248_PARAMS.divMonthlyFee;
+          out.divisions.push({ id: div.id, fee: ORG248_PARAMS.divMonthlyFee, feeDay: feeDay, paid: true });
+        } else {
+          _o248Arrear(st, ORG248_PARAMS.divMonthlyFee, div.name + '试点月度运营费欠款', feeDay);
+          out.divisions.push({ id: div.id, fee: ORG248_PARAMS.divMonthlyFee, feeDay: feeDay, paid: false });
+          _o248Feed('「' + div.name + '」这个月运营费 ' + _o248Money(ORG248_PARAMS.divMonthlyFee) + ' 没付上，账上现金不够，先欠着。');
+        }
+      }
+      if (div.status === '试点中' && today >= div.dueDay) {
+        const ev = _divEvaluate(st, div, today);
+        out.divisions.push({ id: div.id, evaluated: true, verdict: ev.verdict });
+        _o248Feed('「' + div.name + '」试点期满，评估出来了：' + ev.text + '等老板拍板推广还是叫停。');
+      }
+    }
+  });
+  /* 健康整改到期 */
+  if (st.health.report) {
+    st.health.report.issues.forEach(issue => {
+      if (issue.status === '整改中' && issue.dueDay != null && issue.dueDay <= today) {
+        _healthFixComplete(st, issue);
+        out.healthFixes.push(issue);
+      }
+    });
+  }
+  return out;
+}
+function org248Overview() {
+  const ssc = sscView();
+  const div = divView();
+  const health = healthView();
+  return {
+    hasState: _o248HasState(),
+    ssc: ssc, divisions: div.divisions, candidates: div.candidates, health: health,
+    arrears: org248State(false).arrears.slice(),
+  };
+}
+
+/* ---------- 界面 ---------- */
+function org248HTML() {
+  const ov = org248Overview();
+  const ssc = ov.ssc, health = ov.health;
+  let html = '<h4>组织与事业部</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">林静姝说，公司大了，后台的活各办各的又贵又慢，一摊生意到底赚不赚钱也得单算一本账才看得清。先把后台活集中起来办，再拿一摊生意试点事业部，顺带请人给组织把把脉。</div>';
+  /* 共享服务中心 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>共享服务中心</h4>';
+  if (!ssc.active) {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">还没设立。把财务、人力、信息技术这些后台的日常活集中到一处办，各部门就不用各养一套人手。设立先花一笔搭台子与搬家交接的钱，之后每月付运营费，各部门日常开支每月省下一截。档次越省钱省得越多，但人手压太紧，单据工单就容易出错，补救的钱照样得掏。</div>' +
+      ssc.eligible.map(e => '<div class="kvR"><span><label style="cursor:pointer"><input type="checkbox" data-o248-ssc-dept="' + e.id + '"' + (['fin', 'hr', 'it'].indexOf(e.id) >= 0 ? ' checked' : '') + '> <b>' + _o248Esc(e.name) + '</b></label> <span style="color:var(--mut);font-size:11.5px">编制 ' + e.hc + ' 人 · 纳入交接 ' + _o248Money(e.setupCost) + ' · 标准档每月约省 ' + _o248Money(e.monthlySavedStd) + '</span></span></div>').join('') +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="o248SscTier">' +
+      Object.keys(ORG248_SSC_TIERS).map(k => '<option value="' + k + '"' + (k === 'standard' ? ' selected' : '') + '>' + ORG248_SSC_TIERS[k].name + '</option>').join('') +
+      '</select><button class="actBtn" data-o248-act="ssc-setup">设立共享服务中心</button>' +
+      '<span style="font-size:11.5px;color:var(--mut);font-weight:700">搭台子先花 ' + _o248Money(ssc.baseSetup) + '，再加各部门交接费</span></div>';
+  } else {
+    html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">' + ssc.depts.map(id => { const d = _o248Dept(id); return d ? d.name : id; }).join('、') + '的后台活集中在中心办（' + ssc.tierName + '）。每月运营 ' + _o248Money(ssc.monthlyOps) + '，日常开支每月约省 ' + _o248Money(ssc.monthlySaved) + '，净' + (ssc.monthlyNet >= 0 ? '省 ' + _o248Money(ssc.monthlyNet) : '亏 ' + _o248Money(-ssc.monthlyNet)) + '。已月结 ' + ssc.periods + ' 次，下次月结在第 ' + ssc.nextSettleDay + ' 天。各部门对服务的满意度平均 ' + ssc.overallSat + ' 分' + (ssc.totalErrorCost ? '，至今差错补救共花 ' + _o248Money(ssc.totalErrorCost) : '，至今没出过差错') + '。</div>' +
+      ssc.eligible.map(e => '<div class="kvR"><span><b>' + _o248Esc(e.name) + '</b> <span style="color:var(--mut);font-size:11.5px">' +
+        (e.included ? '已纳入 · 满意度 ' + e.satisfaction + ' 分' : '未纳入 · 纳入交接 ' + _o248Money(e.setupCost)) + '</span></span>' +
+        (e.included
+          ? (ssc.depts.length > 1 ? '<button class="actBtn" data-o248-act="ssc-remove" data-o248-id="' + e.id + '">退出中心 · ' + _o248Money(ORG248_PARAMS.sscRemoveDeptCost) + '</button>' : '')
+          : '<button class="actBtn" data-o248-act="ssc-add" data-o248-id="' + e.id + '">纳入 · ' + _o248Money(e.setupCost) + '</button>') + '</div>').join('') +
+      (ssc.errors.length ? '<div style="font-size:12px;color:#FF9D9D;font-weight:700;margin-top:8px">最近的差错：' + ssc.errors.slice(0, 3).map(e => e.text + '（补救 ' + _o248Money(e.cost) + '）').join('；') + '</div>' : '') +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="o248SscTier">' +
+      Object.keys(ORG248_SSC_TIERS).map(k => '<option value="' + k + '"' + (k === ssc.tier ? ' selected' : '') + '>' + ORG248_SSC_TIERS[k].name + '</option>').join('') +
+      '</select><button class="actBtn" data-o248-act="ssc-tier">调整档次 · ' + _o248Money(ORG248_PARAMS.sscTierChangeCost) + '</button>' +
+      '<button class="actBtn red" data-o248-act="ssc-revoke">撤销中心 · ' + _o248Money(ssc.revokeCost) + '</button></div>';
+  }
+  html += '</div>';
+  /* 事业部试点 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>事业部制试点</h4>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">按品类或城市划一摊生意先试点：它有自己的一本损益账，每天按门店真实日账记营收与利润，再按内部结算价扣一笔总部服务费（只记事业部账，不动集团现金）。试点期满出评估，推广就正式挂牌归它管，叫停就并回总部。</div>';
+  ov.divisions.forEach(d => {
+    html += '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _o248Esc(d.name) + '（' + d.storeCount + ' 家店）</span>' +
+      '<span class="pill' + (d.status === '已叫停' ? ' warn' : d.status === '待评估' ? ' mid' : '') + '">' + d.status + '</span>' +
+      '<span style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:800">负责人 ' + _o248Esc(d.leaderName || '未定') + '</span></div>' +
+      '<div class="rc">试点账记了 ' + d.ledger.days + ' 天：营收 ' + _o248Money(d.ledger.revenue) + '，门店利润 ' + _o248Money(d.ledger.profit) + '，内部结算扣 ' + _o248Money(d.ledger.charge) + '（营收的 ' + Math.round(d.settleRate * 1000) / 10 + '%），净' + (d.ledger.net >= 0 ? '赚 ' + _o248Money(d.ledger.net) : '亏 ' + _o248Money(-d.ledger.net)) + '。眼下每天营收约 ' + _o248Money(d.daily.dailyRev) + '、净赚约 ' + _o248Money(d.daily.dailyNet) + '。' +
+      (d.status === '试点中' ? '试点还剩 ' + d.daysLeft + ' 天，每月运营费 ' + _o248Money(ORG248_PARAMS.divMonthlyFee) + '。' : '') +
+      (d.eval ? '<br>评估（第 ' + d.eval.day + ' 天）：' + _o248Esc(d.eval.text) : '') +
+      (d.status !== '已叫停'
+        ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">' +
+          (d.status === '待评估' ? '<button class="actBtn" data-o248-act="div-promote" data-o248-id="' + d.id + '">推广挂牌 · ' + _o248Money(d.promoteCost) + '</button>' : '') +
+          '<button class="actBtn red" data-o248-act="div-stop" data-o248-id="' + d.id + '">' + (d.status === '已推广' ? '撤销事业部' : '叫停试点') + ' · ' + _o248Money(d.stopCost) + '</button></div>'
+        : '') +
+      '</div></div>';
+  });
+  const candOpts = ov.candidates.kinds.map(c => '<option value="kind|' + _o248Esc(c.scopeValue) + '">' + _o248Esc(c.scopeValue) + '品类 · ' + c.storeCount + ' 家店 · 立项 ' + _o248Money(c.setupCost) + '</option>').join('') +
+    ov.candidates.cities.map(c => '<option value="city|' + _o248Esc(c.scopeValue) + '">' + _o248Esc(c.scopeValue) + '城市 · ' + c.storeCount + ' 家店 · 立项 ' + _o248Money(c.setupCost) + '</option>').join('');
+  let emps = _o248Emps();
+  const leaderOpts = emps.slice().sort((a, b) => (b.ability || 0) - (a.ability || 0)).slice(0, 30)
+    .map(e => '<option value="' + _o248Esc(e.id) + '">' + _o248Esc(e.name) + '（' + _o248Esc(e.pos || '') + ' · 能力 ' + (e.ability || '—') + '）</option>').join('');
+  if (candOpts && leaderOpts) {
+    html += '<div class="formGrid"><div><label>划哪一摊</label><select id="o248DivScope">' + candOpts + '</select></div>' +
+      '<div><label>负责人</label><select id="o248DivLeader">' + leaderOpts + '</select></div>' +
+      '<div><label>内部结算价</label><select id="o248DivRate"><option value="0">不扣</option><option value="0.02">营收的 2%</option><option value="0.03" selected>营收的 3%</option><option value="0.05">营收的 5%</option></select></div>' +
+      '<div><label>试点天数</label><select id="o248DivDays"><option value="30">30 天</option><option value="60" selected>60 天</option><option value="90">90 天</option></select></div>' +
+      '<div><label>&nbsp;</label><button class="actBtn" data-o248-act="div-start">立项试点</button></div></div>';
+  } else {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700">' + (!candOpts ? '眼下没有可划的门店，试点先放一放。' : '员工名单还没打开，定不了负责人，先去人力那边看看。') + '</div>';
+  }
+  html += '</div>';
+  /* 组织健康度 */
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>组织健康度诊断</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">' +
+    (health.score == null
+      ? '眼下读不到足够的数据，健康度暂无。把员工名单和审批打开，这里就能算出分来。'
+      : '眼下健康度 <b style="color:#FFD98A">' + health.score + ' 分</b>（' + health.available + ' 项有数据' + (health.available < health.total ? '，' + (health.total - health.available) + ' 项暂无数据没算进去' : '') + '）。花钱请外面的人来把脉，会把问题逐项列出来，整改一项、分数涨一项。') +
+    '</div>' +
+    health.dims.map(d => '<div class="kvR"><span><b>' + _o248Esc(d.name) + '</b> <span style="color:var(--mut);font-size:11.5px">' + _o248Esc(d.detail) + (d.bonus ? '（整改已回升 ' + d.bonus + ' 分）' : '') + '</span></span>' +
+      (d.score == null ? '<span class="pill mid">暂无</span>' : '<span class="pill' + (d.score < 55 ? ' warn' : d.score < 72 ? ' mid' : '') + '">' + d.score + ' 分</span>') + '</div>').join('');
+  if (health.report) {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">最近一次诊断在第 ' + health.report.day + ' 天，当时 ' + health.report.score + ' 分。</div>' +
+      health.report.issues.map(x => '<div class="kvR"><span><b>' + _o248Esc(x.title) + '</b> <span style="color:var(--mut);font-size:11.5px">' + _o248Esc(x.detail) + ' · 整改约回升 ' + x.gain + ' 分</span></span>' +
+        (x.status === '待整改' ? '<button class="actBtn" data-o248-act="health-fix" data-o248-id="' + _o248Esc(x.id) + '">开始整改 · ' + _o248Money(x.fixCost) + ' / ' + x.fixDays + ' 天</button>'
+          : x.status === '整改中' ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">整改中 · 还剩 ' + Math.max(0, (x.dueDay || _o248Day()) - _o248Day()) + ' 天</span>'
+          : '<span class="pill">已整改</span>') + '</div>').join('');
+  }
+  html += '<div style="margin-top:8px"><button class="actBtn" data-o248-act="health-diagnose"' + (health.cooldownLeft > 0 || health.score == null ? ' disabled style="opacity:.55"' : '') + '>' +
+    (health.cooldownLeft > 0 ? '复诊还要等 ' + health.cooldownLeft + ' 天' : '请人诊断 · ' + _o248Money(health.diagnoseCost)) + '</button></div></div>';
+  if (ov.arrears.length) {
+    html += '<div style="font-size:12px;color:#FF9D9D;font-weight:700;margin-bottom:12px">还有欠款没付：' + ov.arrears.map(a => _o248Esc(a.why) + ' ' + _o248Money(a.amount)).join('；') + '。账上有钱了会自动补付。</div>';
+  }
+  return html;
+}
+/* 渲染入口：跨部门枢纽「组织与事业部」卡片点进来走 crossOrg248；
+ * 集成组也可在总部页签里直接调用 renderOrg248(el, B, dept)。 */
+function renderOrg248(el, B, dept) {
+  if (!el) return;
+  org248Tick();
+  el.innerHTML = org248HTML();
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  el.querySelectorAll('[data-o248-act]').forEach(btn => btn.addEventListener('click', () => {
+    const act = btn.dataset.o248Act, id = btn.dataset.o248Id;
+    if (act === 'ssc-setup') {
+      const ids = [];
+      el.querySelectorAll('[data-o248-ssc-dept]').forEach(c => { if (c.checked) ids.push(c.dataset.o248SscDept); });
+      const tierEl = el.querySelector('#o248SscTier');
+      sscSetup(ids, tierEl ? tierEl.value : 'standard');
+    } else if (act === 'ssc-add') sscAddDept(id);
+    else if (act === 'ssc-remove') { if (!ask('把这个部门的后台活搬回自己办？交接要花 ' + _o248Money(ORG248_PARAMS.sscRemoveDeptCost) + '。')) return; sscRemoveDept(id); }
+    else if (act === 'ssc-tier') { const tierEl = el.querySelector('#o248SscTier'); sscSetTier(tierEl ? tierEl.value : 'standard'); }
+    else if (act === 'ssc-revoke') { if (!ask('撤销共享服务中心？各部门的后台活搬回去自己办，交接要花钱。')) return; sscRevoke(); }
+    else if (act === 'div-start') {
+      const scopeEl = el.querySelector('#o248DivScope'), leaderEl = el.querySelector('#o248DivLeader');
+      const rateEl = el.querySelector('#o248DivRate'), daysEl = el.querySelector('#o248DivDays');
+      const parts = scopeEl ? String(scopeEl.value).split('|') : [];
+      divStartPilot({ scopeType: parts[0], scopeValue: parts.slice(1).join('|'), leaderId: leaderEl ? leaderEl.value : null, settleRate: rateEl ? +rateEl.value : 0.03, pilotDays: daysEl ? +daysEl.value : 60 });
+    } else if (act === 'div-promote') { if (!ask('把这个事业部正式推广挂牌？门店从此归它管，推广调整要花钱。')) return; divPromote(id); }
+    else if (act === 'div-stop') { if (!ask('叫停这个事业部？门店并回总部管，收尾要花钱。')) return; divStop(id); }
+    else if (act === 'health-diagnose') healthDiagnose();
+    else if (act === 'health-fix') healthFix(id);
+    renderOrg248(el, B, dept);
+  }));
+}
+function crossOrg248(B) {
+  B.innerHTML = crossBack(B) + '<div id="org248Box"></div>';
+  $('#bkCross').addEventListener('click', () => renderCrossHub(B));
+  renderOrg248(B.querySelector('#org248Box'), B, null);
+}
+/* 挂进既有命名空间（与全局函数同一套，集成组任选其一接线） */
+try {
+  if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.sel) {
+    GAME.mut.org248 = {
+      sscSetup: sscSetup, sscAddDept: sscAddDept, sscRemoveDept: sscRemoveDept,
+      sscSetTier: sscSetTier, sscRevoke: sscRevoke,
+      divStartPilot: divStartPilot, divAppointLeader: divAppointLeader,
+      divSetSettleRate: divSetSettleRate, divEvaluate: divEvaluate,
+      divPromote: divPromote, divStop: divStop,
+      healthDiagnose: healthDiagnose, healthFix: healthFix,
+      tick: org248Tick, restore: org248Restore,
+    };
+    GAME.sel.org248Overview = org248Overview;
+    GAME.sel.org248Ssc = sscView;
+    GAME.sel.org248Divisions = divView;
+    GAME.sel.org248Health = healthView;
+  }
+} catch (e) {}

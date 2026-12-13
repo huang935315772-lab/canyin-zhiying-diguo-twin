@@ -620,7 +620,7 @@ function renderStrategyPlan(el, B, dept) {
     '<div><label>自定年营收（万元）</label><input id="stgRevWan" type="number" min="0" value="' + Math.round((plan ? plan.targets.annualRev : strategyBaseOf(actual).annualRev * 2.8) / 10000) + '"></div>' +
     '<div><label>自定净利率（%）</label><input id="stgMargin" type="number" step="0.1" value="' + (plan ? plan.targets.marginRate : +(strategyBaseOf(actual).marginRate + 2.5).toFixed(1)) + '"></div>' +
     '<div><label>自定覆盖城市（座）</label><input id="stgCities" type="number" min="1" max="6" value="' + (plan ? plan.targets.cities : Math.min(6, actual.cities + 2)) + '"></div></div>' +
-    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgCustom">' + (plan ? '按自定数修订目标' : '按自定数定目标') + '</button>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="actBtn" id="stgCustom">' + (plan ? '按自定数滚动修编（开会 ¥30,000）' : '按自定数定目标') + '</button>' +
     (plan ? '<input id="stgReason" placeholder="修订原因，如：租金涨得比预期快" style="flex:1;min-width:180px">' : '<span style="font-size:12px;color:var(--mut);font-weight:700">覆盖城市以现有六城版图为限。</span>') + '</div></div>';
   /* 里程碑与进度 */
   if (plan) {
@@ -654,6 +654,7 @@ function renderStrategyPlan(el, B, dept) {
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9">当前扩张审批额度约 ' + quota.quotaStores + ' 家/年（里程碑 ' + quota.baseStores + ' 家 × ' + quota.mult + '），融资' + quota.financing + '。汇报后董事会按达成度调整额度与融资态度。</div>' +
     (plan ? '<div style="margin-top:8px"><button class="actBtn" id="stgBoard">生成汇报并提交董事会</button></div>' : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">定下五年目标后才能向董事会汇报。</div>') +
     (lastBoard ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9;margin-top:8px">' + fmtDate(lastBoard.day) + ' 董事会意见（综合达成 ' + (lastBoard.score == null ? '—' : lastBoard.score + '%') + '）：' + strategyEsc(lastBoard.verdict) + '<br>汇报要点：' + lastBoard.matters.map(m => strategyEsc(m)).join(' ') + '</div>' : '') + '</div>';
+  html += strategyV248HTML(); /* v2.48：滚动修编 / 战略投资组合 / 门店去留 */
   el.innerHTML = html;
   const rerender = msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyPlan(el, B, dept); };
   el.querySelectorAll('[data-stg-amb]').forEach(b => b.addEventListener('click', () => {
@@ -670,8 +671,8 @@ function renderStrategyPlan(el, B, dept) {
     };
     if (plan) {
       const reason = (el.querySelector('#stgReason') || {}).value || '';
-      const r = strategyReviseTargets(custom, reason);
-      rerender(r.ok ? '✔ 目标已修订并留痕，剩余年份里程碑已重新分解。' : r.msg);
+      const r = strategyRollingRevise(custom, reason);
+      rerender(r.ok ? '✔ 滚动修编完成，开会花了 ' + fmt(r.cost) + '，与旧目标偏差 ' + r.deviation.score + '%，董事会' + r.board.attitude + '，剩余年份里程碑已重新分解。' : r.msg);
     } else {
       const r = strategySetPlan('custom', custom);
       rerender('✔ 五年目标已定：门店冲 ' + r.plan.targets.stores + ' 家，逐年里程碑已分解。');
@@ -700,6 +701,7 @@ function renderStrategyPlan(el, B, dept) {
     const r = strategyBoardSubmit();
     rerender(r.ok ? '✔ 已向董事会汇报。' + r.record.verdict : r.msg);
   });
+  strategyV248Bind(el, B, dept, rerender); /* v2.48 三张卡的按钮 */
 }
 
 /* ================= 法务深水区 v2.34 · 合同全生命周期 =================
@@ -2276,4 +2278,883 @@ function renderLawContracts(el, B, dept) {
     else if (act === 'cu-escalate') lawConsumerEscalate(id);
     renderLawContracts(el, B, dept);
   }));
+}
+
+/* ================= 战略深化二期 v2.48 · 滚动修编—投资组合—门店去留 =================
+ * 状态挂 GAME.state.projects.strategy.v248（随 strategy 全量克隆进存档，
+ * format 仍为 1；旧档没有 v248 时查看/评估/tick 一律只读不落键、不扣钱，
+ * 老板真动手才懒补齐）。三件事全是真账：
+ * ① 五年规划滚动修编：距定目标或上次修编满 180 天才能再修编，开董事会
+ *    要花开会钱，新旧目标对比留痕，董事会按偏差大小调整扩张额度与融资
+ *    态度；已走完年份的里程碑不动，剩余年份重分解，逐年单调、末年恰达
+ *    新目标（新目标低于已走到的里程碑直接拒绝，免得里程碑倒着走）。
+ * ② 战略投资组合：老板定年度总额与各方向占比（合计须为 100%），逐月
+ *    真扣现金划进各方向；品牌方向接既有营销投入（brandInvestMarketing
+ *    在场时由它真花钱并涨声量，不重复扣），其余方向记战略投入账并攒
+ *    进度，已投的钱按各方向年回报率逐月回一笔现金回报。现金不够整月
+ *    拦截不硬扣，拖满一个月记一次落空，不攒欠账；一年划满总额封顶。
+ * ③ 门店去留：关店/售店/整城退出先免费评估（持续亏损、租约、员工安置
+ *    费、回收/售价全按门店真数据算，缺的数据明示估算），执行不可逆，
+ *    须带 confirm:true 二次确认；真关真卖（门店名单/总数/按城数、现金、
+ *    员工转店或解除、外卖店面与配送清理一起动）。整城退出执行复用
+ *    expand.js 的 exitCity 真账（聚合店、口碑影响都在那边），本段只做
+ *    逐店评估汇总与确认闸门，评估总数与 cityExitPreview 同口径。
+ * 接线（集成组）：日界调 strategyV248Tick(day)（幂等，没设组合时零变化）；
+ * 界面已并入 renderStrategyPlan（战略数据中心既有入口），也可单独调
+ * renderStrategyV248(el, B, dept)。旧的 strategyReviseTargets 保留兼容，
+ * 界面上的自定修订已改走滚动修编。 */
+var STRAT248_PARAMS = {
+  reviseCooldownDays: 180,   /* 滚动修编间隔：满 180 天（约半年）才能再修编一次 */
+  reviseMeetingCost: 30000,  /* 开一次董事会修编会：场地、材料、各中心加班做数 */
+  portfolioCycleDays: 30,    /* 投资组合逐月划拨：一月按 30 天算 */
+  portfolioMaxAnnual: 50000000, /* 年度投入总额上限 ¥5,000 万，再多董事会不批 */
+  severWage: 4800,           /* 员工安置金基数 元/人（同整城撤出、关差店回炉口径） */
+  penaltyMonths: 2,          /* 提前解约违约金 = 月租 × 2 个月，押金不退（同关店口径） */
+  rentPerSqm: 120,           /* 月租口径 ¥/㎡（同扩张、整城撤出口径） */
+  recoveryBase: 12000,       /* 设备回收基数（设备首批 ¥30,000 的四成，按店龄折） */
+  aggStaff: 12,              /* 无员工数时的门店编制口径（新店编制 12 人） */
+  aggArea: 120,              /* 无面积时的租金基数 ㎡ */
+  sellBrokerRate: 0.03,      /* 售店中介费：售价 3% */
+  sellHandoverFee: 20000,    /* 售店交接费：证照变更、盘点、法务过户 */
+  sellStaffRate: 0.25,       /* 售店员工留任安置：安置金基数的四分之一（人随店走） */
+};
+/* 可投方向：unitCost 是攒满一档进度要投的钱，returnRate 是已投的钱
+ * 一年能回来的比例（逐月按十二分之一回现金，记在投入账上）。 */
+var STRAT248_DIRECTIONS = {
+  expand:  { label: '新开门店', dept: '拓展建设中心', unitCost: 116000, unitLabel: '家新店的投入', returnRate: 0.10 },
+  acquire: { label: '收购并购', dept: '财务管理中心', unitCost: 500000, unitLabel: '个收购标的的储备', returnRate: 0.08 },
+  kitchen: { label: '中央厨房', dept: '供应链中心', unitCost: 150000, unitLabel: '档产能与冷链', returnRate: 0.09 },
+  brand:   { label: '品牌营销', dept: '品牌营销中心', unitCost: 50000, unitLabel: '轮声量投放', returnRate: 0.06 },
+  digital: { label: '数字化', dept: '信息技术中心', unitCost: 80000, unitLabel: '套门店系统上线', returnRate: 0.11 },
+};
+function _s248Day() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
+function _s248Cash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : 0; } catch (e) { return 0; } }
+function _s248Spend(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function' && GAME.mut.money.spend(amount, why)); } catch (e) { return false; }
+}
+function _s248Earn(amount, why) {
+  try { return !!(typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function' && GAME.mut.money.earn(amount, why)); } catch (e) { return false; }
+}
+function _s248Feed(text) { if (typeof feedAdd === 'function') { try { feedAdd('战略数据中心', '沈亦舟', text, '经营'); } catch (e) {} } }
+function _s248Default() {
+  return { v: 1, lastReviseDay: null, reviseCount: 0, boardAttitude: null, portfolio: null, ledger: [], exits: [], lastTickDay: null };
+}
+function _s248Norm(v) {
+  const d = _s248Default();
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return d;
+  d.lastReviseDay = (v.lastReviseDay == null || !isFinite(+v.lastReviseDay)) ? null : Math.floor(+v.lastReviseDay);
+  d.reviseCount = Math.max(0, Math.floor(+v.reviseCount) || 0);
+  d.boardAttitude = (v.boardAttitude && typeof v.boardAttitude === 'object') ? v.boardAttitude : null;
+  d.ledger = Array.isArray(v.ledger) ? v.ledger.filter(x => x && typeof x === 'object').slice(0, 120) : [];
+  d.exits = Array.isArray(v.exits) ? v.exits.filter(x => x && typeof x === 'object').slice(0, 60) : [];
+  d.lastTickDay = (v.lastTickDay == null || !isFinite(+v.lastTickDay)) ? null : Math.floor(+v.lastTickDay);
+  const p = v.portfolio;
+  if (p && typeof p === 'object' && !Array.isArray(p) && +p.annualTotal > 0 && p.shares && typeof p.shares === 'object') {
+    const shares = {}, invested = {}, returns = {};
+    let sum = 0;
+    Object.keys(STRAT248_DIRECTIONS).forEach(k => {
+      shares[k] = Math.max(0, Math.min(100, +p.shares[k] || 0)); sum += shares[k];
+      invested[k] = Math.max(0, Math.round(+(p.invested && p.invested[k]) || 0));
+      returns[k] = Math.max(0, Math.round(+(p.returns && p.returns[k]) || 0));
+    });
+    if (Math.abs(sum - 100) <= 0.51) {
+      d.portfolio = {
+        annualTotal: Math.round(+p.annualTotal), shares, invested, returns,
+        setDay: isFinite(+p.setDay) ? Math.floor(+p.setDay) : _s248Day(),
+        yearStartDay: isFinite(+p.yearStartDay) ? Math.floor(+p.yearStartDay) : _s248Day(),
+        yearIndex: Math.max(1, Math.floor(+p.yearIndex) || 1),
+        cyclesDone: Math.max(0, Math.min(12, Math.floor(+p.cyclesDone) || 0)),
+        spentYear: Math.max(0, Math.round(+p.spentYear) || 0),
+        nextDueDay: isFinite(+p.nextDueDay) ? Math.floor(+p.nextDueDay) : _s248Day() + STRAT248_PARAMS.portfolioCycleDays,
+        lastAllocDay: (p.lastAllocDay == null || !isFinite(+p.lastAllocDay)) ? null : Math.floor(+p.lastAllocDay),
+        blockedForDueDay: (p.blockedForDueDay == null || !isFinite(+p.blockedForDueDay)) ? null : Math.floor(+p.blockedForDueDay),
+        blockedCount: Math.max(0, Math.floor(+p.blockedCount) || 0),
+        missedCount: Math.max(0, Math.floor(+p.missedCount) || 0),
+        active: p.active !== false,
+      };
+    }
+  }
+  return d;
+}
+/* 只读窥看：不建 strategy、不建 v248，旧档/默认开局查看零变化 */
+function _s248Peek() {
+  try {
+    const st = (typeof GAME !== 'undefined' && GAME.state && GAME.state.projects) ? GAME.state.projects.strategy : null;
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return _s248Default();
+    return _s248Norm(st.v248);
+  } catch (e) { return _s248Default(); }
+}
+function _s248Has() {
+  try {
+    const st = GAME.state.projects.strategy;
+    return !!(st && typeof st === 'object' && st.v248 && typeof st.v248 === 'object');
+  } catch (e) { return false; }
+}
+/* 真动手时才落键：strategy 走既有懒种子，v248 归一后写回 */
+function _s248State() {
+  const st = strategyState();
+  st.v248 = _s248Norm(st.v248);
+  return st.v248;
+}
+function _s248Ledger(v, entry) {
+  v.ledger.unshift(Object.assign({ day: _s248Day() }, entry));
+  if (v.ledger.length > 120) v.ledger.length = 120;
+}
+
+/* ---- ① 五年规划滚动修编 ---- */
+function strategyReviseEligibility() {
+  const raw = (typeof GAME !== 'undefined' && GAME.state && GAME.state.projects) ? GAME.state.projects.strategy : null;
+  const plan = (raw && typeof raw === 'object' && raw.plan && Array.isArray(raw.plan.milestones)) ? raw.plan : null;
+  const v = _s248Peek();
+  const cost = STRAT248_PARAMS.reviseMeetingCost;
+  if (!plan) return { ok: false, canRevise: false, cost, reason: '还没有定下五年目标，先选一档野心再谈修编。', nextDay: null, daysLeft: null, lastReviseDay: v.lastReviseDay, reviseCount: v.reviseCount };
+  const anchor = v.lastReviseDay != null ? v.lastReviseDay : plan.startDay;
+  const nextDay = anchor + STRAT248_PARAMS.reviseCooldownDays;
+  const daysLeft = Math.max(0, nextDay - _s248Day());
+  return {
+    ok: daysLeft === 0, canRevise: daysLeft === 0, cost, anchorDay: anchor, nextDay, daysLeft,
+    lastReviseDay: v.lastReviseDay, reviseCount: v.reviseCount, boardAttitude: v.boardAttitude,
+    reason: daysLeft === 0 ? '可以开董事会修编了，开会要花 ' + fmt(cost) + '。'
+      : '距上次定目标/修编还没满 ' + STRAT248_PARAMS.reviseCooldownDays + ' 天，还差 ' + daysLeft + ' 天（' + fmtDate(nextDay) + ' 才能再修编），先按现目标走。',
+  };
+}
+/* 新旧目标偏差：门店/营收/城市按相对变化、净利率按百分点折算，加权成一个数 */
+function _s248Deviation(from, to) {
+  const rel = (a, b) => (a > 0) ? Math.abs(b - a) / a * 100 : (b === a ? 0 : 100);
+  const parts = {
+    stores: +rel(from.stores, to.stores).toFixed(1),
+    annualRev: +rel(from.annualRev, to.annualRev).toFixed(1),
+    cities: +rel(from.cities, to.cities).toFixed(1),
+    marginRate: +(Math.abs(to.marginRate - from.marginRate) * 5).toFixed(1),
+  };
+  const score = +(parts.stores * 0.4 + parts.annualRev * 0.4 + parts.cities * 0.1 + parts.marginRate * 0.1).toFixed(1);
+  return { score, parts };
+}
+function strategyRollingRevise(custom, reason) {
+  const elig = strategyReviseEligibility();
+  if (!elig.canRevise) return { ok: false, msg: elig.reason, reason: elig.reason, eligibility: elig };
+  const st = strategyState();
+  const plan = st.plan;
+  if (!plan) return { ok: false, msg: '还没有五年目标可修编。', reason: '还没有五年目标可修编。' };
+  const targets = strategyTargetsFor('custom', plan.base, custom || {});
+  const doneYears = Math.min(STRAT_PARAMS.years - 1, Math.max(0, Math.floor((_s248Day() - plan.startDay) / 365)));
+  const keep = plan.milestones.filter(m => m.idx <= doneYears);
+  const fromPoint = keep.length ? keep[keep.length - 1] : plan.base;
+  /* 里程碑逐年单调的底线：新目标不能低于已经走到的那一年 */
+  if (targets.stores < fromPoint.stores || targets.annualRev < fromPoint.annualRev || targets.cities < fromPoint.cities) {
+    const msg = '新目标比已经走到的里程碑还低（门店 ' + fromPoint.stores + ' 家、年营收 ' + fmt(fromPoint.annualRev) + '、城市 ' + fromPoint.cities + ' 座），里程碑不能倒着走。把目标定在这条线以上，或者先关店售店把盘子真缩下来再修编。';
+    return { ok: false, msg, reason: msg };
+  }
+  const cost = STRAT248_PARAMS.reviseMeetingCost;
+  if (_s248Cash() < cost) {
+    const msg = '开董事会修编会要 ' + fmt(cost) + '，账上现金只有 ' + fmt(_s248Cash()) + '，等回款到账再开会。';
+    return { ok: false, msg, reason: msg };
+  }
+  if (!_s248Spend(cost, '五年规划滚动修编董事会')) {
+    const msg = '账上现金不够，这笔开会钱付不出去，目标没动。';
+    return { ok: false, msg, reason: msg };
+  }
+  const deviation = _s248Deviation(plan.targets, targets);
+  const v = _s248State();
+  let attitude, verdict, dMult, financing;
+  if (deviation.score <= 10) { attitude = '认可'; verdict = '董事会认可这次微调，目标基本没变样，扩张额度放宽一档，融资上给予支持。'; dMult = 0.1; financing = '支持'; }
+  else if (deviation.score <= 25) { attitude = '谨慎同意'; verdict = '董事会谨慎同意修编，扩张额度与融资维持不变，半年后再看走得怎么样。'; dMult = 0; financing = '维持'; }
+  else if (deviation.score <= 50) { attitude = '有保留'; verdict = '董事会保留意见：目标改动不小，扩张额度收紧一档，先证明新目标走得通再谈加码。'; dMult = -0.1; financing = '维持'; }
+  else { attitude = '强烈质疑'; verdict = '董事会强烈质疑这次大改：扩张额度收紧、融资从严，各中心先把新目标的账算清楚再上会。'; dMult = -0.2; financing = '收紧'; }
+  st.quotaMult = Math.max(0.6, Math.min(1.4, +(st.quotaMult + dMult).toFixed(2)));
+  st.financing = financing;
+  let repTouched = 0;
+  if (deviation.score > 50) {
+    try {
+      const rep = GAME.state.customers && GAME.state.customers.rep;
+      if (rep) Object.keys(rep).forEach(id => {
+        const segs = rep[id]; if (!segs || typeof segs !== 'object') return;
+        Object.keys(segs).forEach(k => { if (typeof segs[k] === 'number') { segs[k] = Math.max(0, Math.min(100, segs[k] - 1)); repTouched++; } });
+      });
+    } catch (e) {}
+  }
+  const from = plan.targets;
+  const why = String(reason || '').trim() || '滚动修编';
+  plan.revisions.unshift({
+    day: _s248Day(), kind: '滚动修编', from, to: targets, reason: why, cost,
+    deviation: deviation.score, board: { attitude, verdict, quotaMult: st.quotaMult, financing },
+  });
+  plan.targets = targets;
+  plan.ambition = 'custom';
+  plan.milestones = keep.concat(strategyMilestones(plan.base, targets, plan.startYear, doneYears, fromPoint));
+  st.scenario = null;
+  v.lastReviseDay = _s248Day();
+  v.reviseCount += 1;
+  v.boardAttitude = { day: _s248Day(), attitude, verdict, deviation: deviation.score, quotaMult: st.quotaMult, financing };
+  _s248Ledger(v, { kind: '滚动修编', amount: -cost, text: '开董事会修编五年目标：门店 ' + from.stores + ' → ' + targets.stores + ' 家，年营收 ' + fmt(from.annualRev) + ' → ' + fmt(targets.annualRev) + '，偏差 ' + deviation.score + '%，董事会' + attitude + '。' });
+  strategyLog('滚动修编五年目标（' + why + '）：门店冲 ' + targets.stores + ' 家、年营收 ' + fmt(targets.annualRev) + '，开会花了 ' + fmt(cost) + '，与旧目标偏差 ' + deviation.score + '%，董事会' + attitude + '，已走完的 ' + doneYears + ' 年里程碑保持不变。');
+  _s248Feed('董事会开完修编会：五年目标门店冲 ' + targets.stores + ' 家、覆盖 ' + targets.cities + ' 座城市。' + verdict);
+  return {
+    ok: true, plan, cost, deviation, from, to: targets,
+    board: { attitude, verdict, quotaMult: st.quotaMult, financing, repTouched },
+    nextReviseDay: _s248Day() + STRAT248_PARAMS.reviseCooldownDays,
+  };
+}
+
+/* ---- ② 战略投资组合 ---- */
+function _s248MonthlyTotal(p) {
+  if (!p) return 0;
+  if (p.cyclesDone >= 11) return Math.max(0, p.annualTotal - p.spentYear); /* 末月补齐到年度总额，一分不超 */
+  return Math.round(p.annualTotal / 12);
+}
+function _s248DirectionAmounts(p, monthlyTotal) {
+  const keys = Object.keys(STRAT248_DIRECTIONS);
+  const out = {};
+  let used = 0, bigKey = keys[0], bigShare = -1;
+  keys.forEach(k => {
+    out[k] = Math.floor(monthlyTotal * (p.shares[k] || 0) / 100);
+    used += out[k];
+    if ((p.shares[k] || 0) > bigShare) { bigShare = p.shares[k] || 0; bigKey = k; }
+  });
+  out[bigKey] += monthlyTotal - used; /* 取整余数进占比最大的方向，合计恰等于月划拨 */
+  return out;
+}
+function strategyPortfolioView() {
+  const v = _s248Peek();
+  const p = v.portfolio;
+  const monthlyTotal = p && p.active ? _s248MonthlyTotal(p) : 0;
+  const amounts = p ? _s248DirectionAmounts(p, monthlyTotal) : {};
+  const directions = Object.keys(STRAT248_DIRECTIONS).map(k => {
+    const d = STRAT248_DIRECTIONS[k];
+    const invested = p ? (p.invested[k] || 0) : 0;
+    const levels = Math.floor(invested / d.unitCost);
+    return {
+      key: k, label: d.label, dept: d.dept, unitCost: d.unitCost, unitLabel: d.unitLabel, returnRate: d.returnRate,
+      share: p ? (p.shares[k] || 0) : 0,
+      annualAmount: p ? Math.round(p.annualTotal * (p.shares[k] || 0) / 100) : 0,
+      monthlyAmount: p && p.active ? (amounts[k] || 0) : 0,
+      invested, returnsEarned: p ? (p.returns[k] || 0) : 0,
+      progressLevels: levels,
+      progressText: invested > 0 ? ('已攒满 ' + levels + ' 档（' + d.unitLabel + '），下一档还差 ' + fmt((levels + 1) * d.unitCost - invested)) : '还没投过钱',
+      expectedAnnualReturn: Math.round(invested * d.returnRate),
+    };
+  });
+  return {
+    hasPortfolio: !!p, active: !!(p && p.active),
+    annualTotal: p ? p.annualTotal : 0, monthlyTotal,
+    spentYear: p ? p.spentYear : 0, remainingYear: p ? Math.max(0, p.annualTotal - p.spentYear) : 0,
+    cyclesDone: p ? p.cyclesDone : 0, yearIndex: p ? p.yearIndex : 1,
+    nextDueDay: p && p.active ? p.nextDueDay : null,
+    lastAllocDay: p ? p.lastAllocDay : null,
+    blockedCount: p ? p.blockedCount : 0, missedCount: p ? p.missedCount : 0,
+    totalInvested: directions.reduce((n, d) => n + d.invested, 0),
+    totalReturns: directions.reduce((n, d) => n + d.returnsEarned, 0),
+    directions, ledger: v.ledger.filter(x => x.kind === '投资划拨' || x.kind === '投资回报' || x.kind === '划拨拦截').slice(0, 12),
+  };
+}
+function strategySetPortfolio(input) {
+  const annualTotal = Math.round(+(input && input.annualTotal) || 0);
+  const sharesIn = (input && input.shares && typeof input.shares === 'object') ? input.shares : {};
+  const keys = Object.keys(STRAT248_DIRECTIONS);
+  const unknown = Object.keys(sharesIn).filter(k => keys.indexOf(k) < 0);
+  if (unknown.length) return { ok: false, msg: '没有「' + unknown[0] + '」这个投向，能投的是：' + keys.map(k => STRAT248_DIRECTIONS[k].label).join('、') + '。', reason: '投向不对' };
+  if (!(annualTotal > 0)) return { ok: false, msg: '年度投入总额要填一个正数。', reason: '总额不对' };
+  if (annualTotal > STRAT248_PARAMS.portfolioMaxAnnual) return { ok: false, msg: '年度投入最多 ' + fmt(STRAT248_PARAMS.portfolioMaxAnnual) + '，再多董事会不批。', reason: '超上限' };
+  const shares = {};
+  let sum = 0;
+  for (const k of keys) {
+    const s = sharesIn[k] == null ? 0 : +sharesIn[k];
+    if (!isFinite(s) || s < 0 || s > 100) return { ok: false, msg: STRAT248_DIRECTIONS[k].label + '的占比要在 0 到 100 之间。', reason: '占比不对' };
+    shares[k] = Math.round(s * 10) / 10;
+    sum += shares[k];
+  }
+  if (Math.abs(sum - 100) > 0.51) return { ok: false, msg: '各方向占比合计是 ' + (+sum.toFixed(1)) + '%，要凑满 100% 才能定。', reason: '占比合计不对' };
+  /* 校验全过才落键；改组合不清已投的账，首笔划拨不早于上次划拨满一个月 */
+  const v = _s248State();
+  const old = v.portfolio;
+  const today = _s248Day();
+  const nextDueDay = (old && old.lastAllocDay != null && old.lastAllocDay + STRAT248_PARAMS.portfolioCycleDays > today)
+    ? old.lastAllocDay + STRAT248_PARAMS.portfolioCycleDays : today;
+  v.portfolio = {
+    annualTotal, shares,
+    invested: old ? old.invested : {}, returns: old ? old.returns : {},
+    setDay: today, yearStartDay: old ? old.yearStartDay : today,
+    yearIndex: old ? old.yearIndex : 1,
+    cyclesDone: old ? old.cyclesDone : 0, spentYear: old ? old.spentYear : 0,
+    nextDueDay, lastAllocDay: old ? old.lastAllocDay : null,
+    blockedForDueDay: null, blockedCount: old ? old.blockedCount : 0, missedCount: old ? old.missedCount : 0,
+    active: true,
+  };
+  keys.forEach(k => {
+    if (typeof v.portfolio.invested[k] !== 'number') v.portfolio.invested[k] = 0;
+    if (typeof v.portfolio.returns[k] !== 'number') v.portfolio.returns[k] = 0;
+  });
+  const view = strategyPortfolioView();
+  strategyLog('定下战略投资组合：一年投 ' + fmt(annualTotal) + '，' + view.directions.filter(d => d.share > 0).map(d => d.label + ' ' + d.share + '%').join('、') + '，逐月划拨 ' + fmt(view.monthlyTotal) + '。');
+  _s248Feed('今年的钱往哪儿投定下来了：一年 ' + fmt(annualTotal) + '，逐月划进各方向，投出去的钱会慢慢回本。');
+  return { ok: true, portfolio: view, nextDueDay };
+}
+function strategyStopPortfolio() {
+  if (!_s248Has() || !_s248Peek().portfolio) return { ok: false, msg: '还没定投资组合，没什么可停的。', reason: '没有组合' };
+  const v = _s248State();
+  if (!v.portfolio || !v.portfolio.active) return { ok: false, msg: '投资组合已经停了。', reason: '已经停了' };
+  v.portfolio.active = false;
+  strategyLog('停下战略投资组合逐月划拨，已投的 ' + fmt(strategyPortfolioView().totalInvested) + ' 还在各方向里，回报照常回。');
+  return { ok: true, portfolio: strategyPortfolioView() };
+}
+/* 品牌方向接既有营销投入：它自己真花钱涨声量，这里只记账不重复扣；
+ * 接不上（没加载/金额太小/牌子收起来了）就退回自己扣钱记投入账。 */
+function _s248BrandInvest(amount) {
+  if (typeof brandInvestMarketing !== 'function' || amount < 1000) return 0;
+  let left = amount, paid = 0;
+  while (left >= 1000) {
+    let chunk = Math.min(left, 200000);
+    if (left - chunk > 0 && left - chunk < 1000) chunk = left - 1000;
+    let r = null;
+    try { r = brandInvestMarketing('main', chunk); } catch (e) { r = null; }
+    if (!r || !r.ok) break;
+    paid += chunk;
+    left -= chunk;
+  }
+  return paid;
+}
+function _s248AllocateMonth(v, p, day) {
+  const monthlyTotal = _s248MonthlyTotal(p);
+  if (!(monthlyTotal > 0)) return { allocated: 0, blocked: false };
+  if (p.spentYear + monthlyTotal > p.annualTotal) { /* 年度封顶：超了整月拦截，不偷偷超支 */
+    return { allocated: 0, blocked: true, reason: '今年已经投满 ' + fmt(p.annualTotal) + '，这一笔再划就超了，先停一停。' };
+  }
+  if (_s248Cash() < monthlyTotal) {
+    return { allocated: 0, blocked: true, reason: '本月要划 ' + fmt(monthlyTotal) + '，账上现金只有 ' + fmt(_s248Cash()) + '，这一笔先拦下，等回款到账再划。' };
+  }
+  const amounts = _s248DirectionAmounts(p, monthlyTotal);
+  /* 先回上月以前已投的钱的回报，再划本月的钱，账目顺序不含糊 */
+  let returnTotal = 0;
+  const returnParts = [];
+  Object.keys(STRAT248_DIRECTIONS).forEach(k => {
+    const gain = Math.round((p.invested[k] || 0) * STRAT248_DIRECTIONS[k].returnRate / 12);
+    if (gain > 0) { returnParts.push({ key: k, amount: gain }); returnTotal += gain; }
+  });
+  if (returnTotal > 0 && _s248Earn(returnTotal, '战略投资回报')) {
+    returnParts.forEach(x => { p.returns[x.key] = (p.returns[x.key] || 0) + x.amount; });
+    _s248Ledger(v, { kind: '投资回报', amount: returnTotal, text: '已投的钱这个月回了 ' + fmt(returnTotal) + '（' + returnParts.map(x => STRAT248_DIRECTIONS[x.key].label + ' ' + fmt(x.amount)).join('、') + '）。' });
+  } else returnTotal = 0;
+  const lines = [];
+  Object.keys(STRAT248_DIRECTIONS).forEach(k => {
+    const amt = amounts[k] || 0;
+    if (!(amt > 0)) return;
+    let connected = 0;
+    if (k === 'brand') connected = _s248BrandInvest(amt);
+    const rest = amt - connected;
+    if (rest > 0 && !_s248Spend(rest, '战略投资·' + STRAT248_DIRECTIONS[k].label)) {
+      /* 现金已预检够整月，走到这里只可能是账目被别的支出抢先占了：
+       * 已划的方向照记，剩下的方向本月少投，账上写清楚，不硬扣成负数。 */
+      lines.push({ key: k, amount: connected, short: rest });
+      if (connected > 0) p.invested[k] = (p.invested[k] || 0) + connected;
+      return;
+    }
+    p.invested[k] = (p.invested[k] || 0) + amt;
+    lines.push({ key: k, amount: amt, connected });
+  });
+  const allocated = lines.reduce((n, x) => n + x.amount, 0);
+  p.spentYear += allocated;
+  p.cyclesDone += 1;
+  p.lastAllocDay = day;
+  p.blockedForDueDay = null;
+  if (p.cyclesDone >= 12) { /* 一年划满，自动滚进下一年同组合继续 */
+    p.cyclesDone = 0;
+    p.spentYear = 0;
+    p.yearIndex += 1;
+    p.yearStartDay = day;
+  }
+  p.nextDueDay = day + STRAT248_PARAMS.portfolioCycleDays;
+  _s248Ledger(v, {
+    kind: '投资划拨', amount: -allocated,
+    text: '逐月划拨 ' + fmt(allocated) + '：' + lines.map(x => STRAT248_DIRECTIONS[x.key].label + ' ' + fmt(x.amount) + (x.connected ? '（已投进品牌营销）' : '') + (x.short ? '（少投 ' + fmt(x.short) + '，现金被别的支出占了）' : '')).join('、') + '。',
+  });
+  strategyLog('战略投资逐月划拨 ' + fmt(allocated) + (returnTotal ? '，已投的钱回了 ' + fmt(returnTotal) : '') + '，今年累计投了 ' + fmt(p.spentYear) + ' / ' + fmt(p.annualTotal) + '。');
+  return { allocated, returnTotal, lines, blocked: false };
+}
+
+/* ---- ③ 门店去留：关店 / 售店 / 整城退出 ---- */
+function _s248Stores() {
+  try {
+    const list = (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores) ? GAME.state.stores.list : null;
+    return Array.isArray(list) ? list.filter(s => s && s.id != null) : [];
+  } catch (e) { return []; }
+}
+function _s248StoreStaffRecords(storeId) {
+  let n = 0;
+  try {
+    const emp3 = GAME.state.sim2 && GAME.state.sim2.emp3;
+    if (emp3 && emp3.staff && Array.isArray(emp3.staff[storeId])) n += emp3.staff[storeId].length;
+  } catch (e) {}
+  try {
+    const emps = GAME.state.employees && GAME.state.employees.list;
+    if (Array.isArray(emps)) n += emps.filter(e => e && e.storeId != null && String(e.storeId) === String(storeId) && e.status !== '离职').length;
+  } catch (e) {}
+  return n;
+}
+function _s248StoreAgeDays(s) {
+  if (typeof s.openDay === 'number') return Math.max(0, _s248Day() - s.openDay);
+  if (typeof s.open === 'string') {
+    const m = s.open.match(/(\d{4})-(\d{1,2})/);
+    if (m) {
+      const now = gameDate(_s248Day());
+      const months = (now.getFullYear() - +m[1]) * 12 + (now.getMonth() + 1 - +m[2]);
+      if (months >= 0) return months * 30;
+    }
+  }
+  return 365;
+}
+function _s248LeaseDaysLeft(s) {
+  if (typeof s.leaseDaysLeft === 'number' && isFinite(s.leaseDaysLeft)) return Math.round(s.leaseDaysLeft);
+  if (typeof s.leaseEndDay === 'number' && isFinite(s.leaseEndDay)) return Math.round(s.leaseEndDay - _s248Day());
+  if (typeof s.lease === 'string') {
+    const m = s.lease.match(/(\d{4})-(\d{1,2})/);
+    if (m) {
+      const now = gameDate(_s248Day());
+      return ((+m[1] - now.getFullYear()) * 12 + (+m[2] - (now.getMonth() + 1))) * 30;
+    }
+  }
+  return null;
+}
+/* 单店去留评估（免费、只读、不落键）：亏损看月利润，租约看剩余天数，
+ * 安置费按编制人数，回收按设备折旧，售价按月营收倍数随健康/评分/亏损打折；
+ * 门店没记营收利润时退回全公司口径摊算并明示估算。 */
+function strategyExitAssess(storeId) {
+  const s = _s248Stores().find(x => String(x.id) === String(storeId));
+  if (!s) return { ok: false, reason: '没找到这家店，可能已经关了或卖了。', msg: '没找到这家店，可能已经关了或卖了。' };
+  const P = STRAT248_PARAMS;
+  const staff = (typeof s.staff === 'number' && s.staff > 0) ? Math.round(s.staff) : P.aggStaff;
+  const staffEstimated = !(typeof s.staff === 'number' && s.staff > 0);
+  const rentMonthly = (typeof s.rentMonthly === 'number' && s.rentMonthly > 0) ? Math.round(s.rentMonthly)
+    : (typeof s.dailyRent === 'number' && s.dailyRent > 0) ? Math.round(s.dailyRent * 30)
+    : Math.round(((typeof s.area === 'number' && s.area > 0) ? s.area : P.aggArea) * P.rentPerSqm);
+  const rentEstimated = !(typeof s.rentMonthly === 'number' && s.rentMonthly > 0) && !(typeof s.dailyRent === 'number' && s.dailyRent > 0);
+  let dailyRev = (typeof s.revenue === 'number' && s.revenue > 0) ? s.revenue
+    : (typeof s.monthRev === 'number' && s.monthRev > 0) ? s.monthRev / 30 : null;
+  let dailyProfit = (typeof s.profit === 'number') ? s.profit
+    : (typeof s.monthProfit === 'number') ? s.monthProfit / 30 : null;
+  let revEstimated = false;
+  if (dailyRev == null || dailyProfit == null) {
+    revEstimated = true;
+    const actual = strategyActuals();
+    const base = strategyBaseOf(actual);
+    const perStoreMonthly = base.annualRev / Math.max(1, actual.stores) / 12;
+    if (dailyRev == null) dailyRev = perStoreMonthly / 30;
+    if (dailyProfit == null) dailyProfit = dailyRev * base.marginRate / 100;
+  }
+  const monthlyRev = Math.round(dailyRev * 30);
+  const monthlyProfit = Math.round(dailyProfit * 30);
+  const losing = monthlyProfit < 0;
+  const leaseDaysLeft = _s248LeaseDaysLeft(s);
+  const penalty = rentMonthly * P.penaltyMonths;
+  const severance = staff * P.severWage;
+  const ageDays = _s248StoreAgeDays(s);
+  const recovery = Math.round(P.recoveryBase * Math.max(0.3, 1 - Math.floor(ageDays / 365) * 0.25) / 100) * 100;
+  const closeGross = penalty + severance;
+  const closeNetCost = closeGross - recovery;
+  const health = (typeof s.health === 'number') ? s.health : null;
+  const rating = (typeof s.rating === 'number') ? s.rating : null;
+  let sellFactor = 1;
+  if (health != null) sellFactor += (health - 80) / 200;        /* 健康 80 为中位，上下浮动一成 */
+  if (rating != null) sellFactor += (rating - 4.2) * 0.15;
+  if (losing) sellFactor *= 0.55;                               /* 亏损店买家压价 */
+  sellFactor = Math.max(0.35, Math.min(1.2, sellFactor));
+  const salePrice = Math.max(recovery, Math.round(monthlyRev * 6 * sellFactor / 100) * 100);
+  const brokerFee = Math.round(salePrice * P.sellBrokerRate);
+  const sellStaffSettle = Math.round(severance * P.sellStaffRate);
+  const sellCosts = brokerFee + P.sellHandoverFee + sellStaffSettle;
+  const sellNetGain = salePrice - sellCosts;
+  const remaining = _s248Stores().filter(x => String(x.id) !== String(s.id));
+  const transferred = remaining.length ? Math.ceil(staff / 2) : 0;
+  let recommendation, advice;
+  if (!losing && monthlyProfit >= monthlyRev * 0.05 && (health == null || health >= 70)) {
+    recommendation = '留着经营';
+    advice = '这家店一个月还能赚 ' + fmt(monthlyProfit) + '，关了卖了都不划算，先留着把口碑做上去。';
+  } else if (sellNetGain > 0 && sellNetGain + closeNetCost > monthlyRev * 2) {
+    recommendation = '建议售店';
+    advice = '卖掉能净回 ' + fmt(sellNetGain) + '，比关店净花 ' + fmt(closeNetCost) + ' 强得多，员工随店走、租约一起转给买家。';
+  } else if (losing) {
+    recommendation = '建议关店';
+    advice = '这家店一个月亏 ' + fmt(-monthlyProfit) + '，拖下去亏得比关店处置还多；关掉净花 ' + fmt(closeNetCost) + '，约 ' + Math.max(1, Math.round(closeNetCost / Math.max(1, -monthlyProfit))) + ' 个月的亏损就回本。';
+  } else {
+    recommendation = '再观察一阵';
+    advice = '这家店不赚不亏，先盯一个季度，健康分和评分再往下掉就动手。';
+  }
+  if (leaseDaysLeft != null && leaseDaysLeft >= 0 && leaseDaysLeft <= 90 && recommendation !== '留着经营') {
+    advice += '租约只剩约 ' + leaseDaysLeft + ' 天，等到期再走能省下违约金 ' + fmt(penalty) + '，不急就等一等。';
+  }
+  const lines = [
+    s.name + '（' + (s.city || '') + '）：月营收约 ' + fmt(monthlyRev) + '，月利润约 ' + fmt(monthlyProfit) + (losing ? '，在持续亏损' : '') + (revEstimated ? '（这家店没记细账，按全公司口径摊算）' : '') + '。',
+    '租约：月租 ' + fmt(rentMonthly) + (rentEstimated ? '（按面积估算）' : '') + (leaseDaysLeft == null ? '，到期日没记在册' : leaseDaysLeft < 0 ? '，已经到期约 ' + (-leaseDaysLeft) + ' 天' : '，还剩约 ' + leaseDaysLeft + ' 天') + '；提前解约违约金 ' + fmt(penalty) + '，押金不退。',
+    '员工：编制 ' + staff + ' 人' + (staffEstimated ? '（按新店编制估算）' : '') + '，关店安置费 ' + fmt(severance) + '（约 ' + transferred + ' 人转其他店、' + (staff - transferred) + ' 人协商解除）；售店人随店走，留任安置 ' + fmt(sellStaffSettle) + '。',
+    '关店：先付 ' + fmt(closeGross) + '，设备回收 ' + fmt(recovery) + '，净花 ' + fmt(closeNetCost) + '。',
+    '售店：估价 ' + fmt(salePrice) + '，中介与交接等费用 ' + fmt(sellCosts) + '，净回 ' + fmt(sellNetGain) + '。',
+    advice,
+  ];
+  return {
+    ok: true, storeId: s.id, name: s.name, city: s.city || null, day: _s248Day(),
+    staff, staffEstimated, staffRecords: _s248StoreStaffRecords(s.id),
+    rentMonthly, rentEstimated, leaseDaysLeft, health, rating,
+    monthlyRev, monthlyProfit, losing, revEstimated,
+    close: { penalty, severance, recovery, gross: closeGross, netCost: closeNetCost, transferred, released: staff - transferred },
+    sell: { salePrice, brokerFee, handoverFee: P.sellHandoverFee, staffSettle: sellStaffSettle, costs: sellCosts, netGain: sellNetGain },
+    recommendation, advice, lines, cash: _s248Cash(),
+  };
+}
+/* 员工去向真处置：关店一半转其他店、其余解除；售店人随店走 */
+function _s248DisposeStaff(store, mode, remaining) {
+  let transferred = 0, released = 0, followedBuyer = 0;
+  try {
+    const emp3 = GAME.state.sim2 && GAME.state.sim2.emp3;
+    const staffList = (emp3 && emp3.staff && Array.isArray(emp3.staff[store.id])) ? emp3.staff[store.id] : null;
+    if (staffList) {
+      staffList.forEach((e, i) => {
+        if (mode === 'sell') { followedBuyer++; return; }
+        if (i % 2 === 0 && remaining.length) {
+          const dest = remaining[transferred % remaining.length];
+          if (!Array.isArray(emp3.staff[dest.id])) emp3.staff[dest.id] = [];
+          emp3.staff[dest.id].push(e);
+          if (typeof dest.staff === 'number') dest.staff += 1;
+          transferred++;
+        } else released++;
+      });
+      delete emp3.staff[store.id];
+    }
+  } catch (e) {}
+  try {
+    const emps = GAME.state.employees && GAME.state.employees.list;
+    if (Array.isArray(emps)) {
+      let seen = 0;
+      emps.forEach(e => {
+        if (e && e.storeId != null && String(e.storeId) === String(store.id) && e.status !== '离职') {
+          seen++;
+          if (mode === 'sell') { e.status = '随店转让'; followedBuyer++; }
+          else if (seen % 2 === 1 && remaining.length) { e.storeId = remaining[0].id; transferred++; }
+          else { e.status = '离职'; released++; }
+        }
+      });
+    }
+  } catch (e) {}
+  return { transferred, released, followedBuyer };
+}
+/* 关店孤儿清理（同整城撤出口径）：外卖店面下线、在途单退款取消、
+ * 自营骑手转其他店、配送范围撤下、口碑记录随店走 */
+function _s248StoreOrphanCleanup(store, remaining) {
+  try {
+    const plats = GAME.state.platforms;
+    if (plats && Array.isArray(plats.storefronts)) plats.storefronts.forEach(f => {
+      if (f && String(f.storeId) === String(store.id) && f.status === '营业中') { f.status = '已关店'; f.closedDay = _s248Day(); }
+    });
+  } catch (e) {}
+  try {
+    const deliv = GAME.state.delivery;
+    if (deliv) {
+      if (Array.isArray(deliv.orders) && typeof delivCancelOrder === 'function') {
+        deliv.orders.filter(o => o && String(o.storeId) === String(store.id) && ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0)
+          .forEach(o => { try { delivCancelOrder(o.id, 'refused'); } catch (e) {} });
+      }
+      if (Array.isArray(deliv.riders)) deliv.riders.forEach(r => {
+        if (r && r.provider === 'self' && String(r.storeId) === String(store.id)) r.storeId = remaining.length ? remaining[0].id : null;
+      });
+      if (Array.isArray(deliv.zones)) deliv.zones = deliv.zones.filter(z => !z || String(z.storeId) !== String(store.id));
+    }
+  } catch (e) {}
+  try {
+    const cust = GAME.state.customers;
+    if (cust) { if (cust.mix) delete cust.mix[store.id]; if (cust.rep) delete cust.rep[store.id]; }
+  } catch (e) {}
+}
+function _s248RemoveStore(store) {
+  const list = GAME.state.stores.list;
+  for (let i = list.length - 1; i >= 0; i--) if (String(list[i].id) === String(store.id)) list.splice(i, 1);
+  GAME.state.stores.total = Math.max(0, (GAME.state.stores.total || 0) - 1);
+  if (store.city === '广州') GAME.state.stores.gz = Math.max(0, (GAME.state.stores.gz || 0) - 1);
+  if (GAME.mut.stores && typeof GAME.mut.stores.rebuildByCity === 'function') GAME.mut.stores.rebuildByCity();
+  try { if (GAME._bump) GAME._bump(); } catch (e) {}
+}
+function strategyExitStore(storeId, mode, opts) {
+  mode = mode === 'sell' ? 'sell' : mode === 'close' ? 'close' : null;
+  if (!mode) return { ok: false, reason: '去留只有两条路：关店（close）或售店（sell）。', msg: '去留只有两条路：关店或售店。' };
+  const assess = strategyExitAssess(storeId);
+  if (!assess.ok) return assess;
+  if (!opts || opts.confirm !== true) {
+    const msg = (mode === 'close' ? '关掉' : '卖掉') + assess.name + '不可逆，' + (mode === 'close'
+      ? '先付 ' + fmt(assess.close.gross) + '、设备回收 ' + fmt(assess.close.recovery) + '、净花 ' + fmt(assess.close.netCost)
+      : '估价 ' + fmt(assess.sell.salePrice) + '、费用 ' + fmt(assess.sell.costs) + '、净回 ' + fmt(assess.sell.netGain))
+      + '，员工' + (mode === 'close' ? '约 ' + assess.close.transferred + ' 人转店、' + assess.close.released + ' 人解除' : '随店走')
+      + '。想好了带 confirm:true 再执行。';
+    return { ok: false, needConfirm: true, reason: msg, msg, assess };
+  }
+  const total = (typeof GAME_STORES !== 'undefined') ? GAME_STORES : _s248Stores().length;
+  if (total <= 1) return { ok: false, reason: '这是公司最后一家店，关了卖了就没生意了，先开新店再谈去留。', msg: '这是公司最后一家店，先开新店再谈去留。', assess };
+  const store = _s248Stores().find(x => String(x.id) === String(storeId));
+  const remaining = _s248Stores().filter(x => String(x.id) !== String(storeId));
+  let cashDelta;
+  if (mode === 'close') {
+    if (_s248Cash() < assess.close.gross) {
+      const msg = '关' + assess.name + '要先付 ' + fmt(assess.close.gross) + '（违约金 ' + fmt(assess.close.penalty) + ' + 员工安置 ' + fmt(assess.close.severance) + '），账上现金还差 ' + fmt(assess.close.gross - _s248Cash()) + '，等回款或贷款到账再关。';
+      return { ok: false, reason: msg, msg, assess };
+    }
+    if (!_s248Spend(assess.close.gross, assess.name + '关店处置')) return { ok: false, reason: '账上现金不够，这笔钱付不出去，店没动。', msg: '账上现金不够，店没动。', assess };
+    if (assess.close.recovery > 0) _s248Earn(assess.close.recovery, assess.name + '关店设备回收');
+    cashDelta = -assess.close.netCost;
+  } else {
+    if (_s248Cash() + assess.sell.salePrice < assess.sell.costs) {
+      const msg = '卖' + assess.name + '的费用 ' + fmt(assess.sell.costs) + ' 比售价加现金还多，这笔买卖做不成。';
+      return { ok: false, reason: msg, msg, assess };
+    }
+    _s248Earn(assess.sell.salePrice, assess.name + '售店款');
+    if (assess.sell.costs > 0 && !_s248Spend(assess.sell.costs, assess.name + '售店费用')) {
+      return { ok: false, reason: '售店费用付不出去，交易先停下。', msg: '售店费用付不出去。', assess };
+    }
+    cashDelta = assess.sell.netGain;
+  }
+  const staffResult = _s248DisposeStaff(store, mode, remaining);
+  _s248RemoveStore(store);
+  _s248StoreOrphanCleanup(store, remaining);
+  const v = _s248State();
+  const rec = {
+    day: _s248Day(), mode, storeId: store.id, name: assess.name, city: assess.city,
+    cashDelta, penalty: assess.close.penalty, severance: assess.close.severance, recovery: assess.close.recovery,
+    salePrice: mode === 'sell' ? assess.sell.salePrice : 0, sellCosts: mode === 'sell' ? assess.sell.costs : 0,
+    staff: assess.staff, transferred: staffResult.transferred, released: staffResult.released, followedBuyer: staffResult.followedBuyer,
+    monthlyProfit: assess.monthlyProfit,
+  };
+  v.exits.unshift(rec);
+  if (v.exits.length > 60) v.exits.length = 60;
+  _s248Ledger(v, { kind: mode === 'close' ? '关店' : '售店', amount: cashDelta, text: (mode === 'close'
+    ? assess.name + '关店：违约金 ' + fmt(assess.close.penalty) + '、员工安置 ' + fmt(assess.close.severance) + '、设备回收 ' + fmt(assess.close.recovery) + '，净花 ' + fmt(assess.close.netCost) + '。'
+    : assess.name + '售店：售价 ' + fmt(assess.sell.salePrice) + '、费用 ' + fmt(assess.sell.costs) + '，净回 ' + fmt(assess.sell.netGain) + '，员工随店走。') });
+  strategyLog((mode === 'close' ? '关掉' : '卖掉') + assess.name + '（' + (assess.city || '') + '），全国门店还剩 ' + GAME_STORES + ' 家。');
+  _s248Feed(mode === 'close'
+    ? assess.name + '关门了，员工该转的转、该安置的安置，设备回收了 ' + fmt(assess.close.recovery) + '。'
+    : assess.name + '卖给了同行，净回 ' + fmt(assess.sell.netGain) + '，店里的人随店走，客人那边换了招牌。');
+  return { ok: true, mode, exit: rec, assess, storesLeft: (typeof GAME_STORES !== 'undefined') ? GAME_STORES : _s248Stores().length, cash: _s248Cash() };
+}
+/* 整城退出评估（免费、只读）：逐店处置清单 + 汇总，汇总与整城撤出
+ * 既有口径一致（cityExitPreview 在场时以它为准，含广州聚合店）。 */
+function strategyExitCityAssess(city) {
+  const rows = _s248Stores().filter(s => s.city === city).map(s => strategyExitAssess(s.id)).filter(r => r.ok);
+  let preview = null;
+  try { if (typeof cityExitPreview === 'function') preview = cityExitPreview(city); } catch (e) { preview = null; }
+  const aggCount = preview ? (preview.aggCount || 0) : 0;
+  const totals = preview ? {
+    storeCount: preview.storeCount, staff: preview.staff, penalty: preview.penalty,
+    severance: preview.severance, recovery: preview.recovery, gross: preview.gross,
+    netCost: preview.netCost, shortfall: preview.shortfall, franchiseStores: preview.franchiseStores || 0,
+  } : {
+    storeCount: rows.length, staff: rows.reduce((n, r) => n + r.staff, 0),
+    penalty: rows.reduce((n, r) => n + r.close.penalty, 0),
+    severance: rows.reduce((n, r) => n + r.close.severance, 0),
+    recovery: rows.reduce((n, r) => n + r.close.recovery, 0),
+    gross: rows.reduce((n, r) => n + r.close.gross, 0),
+    netCost: rows.reduce((n, r) => n + r.close.netCost, 0),
+    shortfall: Math.max(0, rows.reduce((n, r) => n + r.close.gross, 0) - _s248Cash()),
+    franchiseStores: 0,
+  };
+  const reasons = preview ? (preview.reasons || []).slice() : (rows.length ? [] : ['我们在' + city + '还没有店，谈不上撤出。']);
+  const losingRows = rows.filter(r => r.losing);
+  return {
+    ok: reasons.length === 0, city, day: _s248Day(), rows, aggCount, totals, reasons,
+    losingCount: losingRows.length, monthlyProfit: rows.reduce((n, r) => n + r.monthlyProfit, 0),
+    sellNetGainTotal: rows.reduce((n, r) => n + r.sell.netGain, 0),
+    cash: _s248Cash(),
+    lines: [
+      '我们在' + city + '有 ' + totals.storeCount + ' 家店' + (aggCount ? '（含 ' + aggCount + ' 家不在明细册上的聚合店）' : '') + '，其中 ' + losingRows.length + ' 家在亏损，明细店月利润合计 ' + fmt(rows.reduce((n, r) => n + r.monthlyProfit, 0)) + '。',
+      '整城撤出要先付 ' + fmt(totals.gross) + '（违约金 ' + fmt(totals.penalty) + ' + 员工安置 ' + fmt(totals.severance) + '，共 ' + totals.staff + ' 人），设备回收 ' + fmt(totals.recovery) + '，净花 ' + fmt(totals.netCost) + '。',
+      totals.franchiseStores ? city + '的 ' + totals.franchiseStores + ' 家加盟店不受撤出影响，照常营业。' : '逐店卖掉的话，明细店估价净回合计约 ' + fmt(rows.reduce((n, r) => n + r.sell.netGain, 0)) + '，可以和整城关店比一比。',
+    ].concat(reasons),
+  };
+}
+function strategyExitCity(city, opts) {
+  const assess = strategyExitCityAssess(city);
+  if (!assess.rows.length && !assess.aggCount) return { ok: false, reason: '我们在' + city + '还没有店，谈不上撤出。', msg: '我们在' + city + '还没有店。', assess };
+  if (!opts || opts.confirm !== true) {
+    const msg = '整城撤出' + city + '不可逆：关 ' + assess.totals.storeCount + ' 家店，先付 ' + fmt(assess.totals.gross) + '、设备回收 ' + fmt(assess.totals.recovery) + '、净花 ' + fmt(assess.totals.netCost) + '，其余城市门店口碑会受点影响。想好了带 confirm:true 再执行。';
+    return { ok: false, needConfirm: true, reason: msg, msg, assess };
+  }
+  if (typeof exitCity !== 'function') return { ok: false, reason: '整城撤出的处置通道还没接上，先逐店关店或售店。', msg: '整城撤出通道未接上。', assess };
+  const r = exitCity(city);
+  if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || '整城撤出没执行成。', msg: (r && r.reason) || '整城撤出没执行成。', assess, preview: r && r.preview };
+  const v = _s248State();
+  const rec = {
+    day: _s248Day(), mode: 'city', city, storeCount: r.exit.storeCount, staff: r.exit.staff,
+    transferred: r.exit.transferred, released: r.exit.released,
+    penalty: r.exit.penalty, severance: r.exit.severance, recovery: r.exit.recovery,
+    cashDelta: -r.exit.netCost, franchiseStores: r.exit.franchiseStores || 0,
+  };
+  v.exits.unshift(rec);
+  if (v.exits.length > 60) v.exits.length = 60;
+  _s248Ledger(v, { kind: '整城退出', amount: rec.cashDelta, text: '整城撤出' + city + '：关 ' + rec.storeCount + ' 家店，净花 ' + fmt(r.exit.netCost) + '（' + rec.transferred + ' 人转其他城市、' + rec.released + ' 人协商解除）。' });
+  strategyLog('整城撤出' + city + '：关了 ' + rec.storeCount + ' 家店，净花 ' + fmt(r.exit.netCost) + '，全国门店还剩 ' + GAME_STORES + ' 家。');
+  return { ok: true, mode: 'city', city, exit: rec, assess, storesLeft: (typeof GAME_STORES !== 'undefined') ? GAME_STORES : _s248Stores().length, cash: _s248Cash() };
+}
+
+/* ---- 日界 tick（集成组挂 sim 日界）：幂等，没设组合时零变化不落键 ---- */
+function strategyV248Tick(day) {
+  const today = (day != null && isFinite(+day)) ? Math.floor(+day) : _s248Day();
+  if (!_s248Has()) return { ok: true, idle: true, allocated: 0, reason: '还没定战略投资组合，今天没什么要划的。' };
+  const v = _s248State();
+  const p = v.portfolio;
+  v.lastTickDay = today;
+  if (!p || !p.active) return { ok: true, idle: true, allocated: 0, reason: '投资组合停着，今天不划钱。' };
+  let allocated = 0, returnTotal = 0, cycles = 0, blocked = null;
+  while (today >= p.nextDueDay && cycles < 12) {
+    const dueDay = p.nextDueDay;
+    const r = _s248AllocateMonth(v, p, dueDay);
+    if (r.blocked) {
+      if (today - dueDay >= STRAT248_PARAMS.portfolioCycleDays) {
+        /* 拖满一个月还没钱划：这一笔落空，不攒欠账，下一笔照常 */
+        p.missedCount += 1;
+        p.blockedForDueDay = null;
+        p.nextDueDay = dueDay + STRAT248_PARAMS.portfolioCycleDays;
+        _s248Ledger(v, { kind: '划拨拦截', amount: 0, text: '这一笔逐月划拨拖满一个月现金还没够，落空了，不欠账。' + (r.reason || '') });
+        strategyLog('战略投资这一笔划拨落空：现金一直不够，不欠账，下个月照常。');
+        blocked = r.reason;
+        cycles++;
+        continue;
+      }
+      if (p.blockedForDueDay !== dueDay) {
+        p.blockedForDueDay = dueDay;
+        p.blockedCount += 1;
+        _s248Ledger(v, { kind: '划拨拦截', amount: 0, text: r.reason || '本月划拨被现金拦下。' });
+        strategyLog('战略投资本月划拨被拦下：' + (r.reason || '现金不够。'));
+        _s248Feed('这个月的战略投资先拦下了，账上现金不够，等回款到账再划，不硬撑。');
+      }
+      blocked = r.reason;
+      break;
+    }
+    allocated += r.allocated;
+    returnTotal += r.returnTotal || 0;
+    cycles++;
+  }
+  return { ok: true, idle: cycles === 0 && !blocked, allocated, returnTotal, cycles, blocked, nextDueDay: p.nextDueDay, portfolio: strategyPortfolioView() };
+}
+if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.strategy) {
+  Object.assign(GAME.mut.strategy, {
+    rollingRevise: strategyRollingRevise, reviseEligibility: strategyReviseEligibility,
+    setPortfolio: strategySetPortfolio, portfolioView: strategyPortfolioView, stopPortfolio: strategyStopPortfolio,
+    exitAssess: strategyExitAssess, exitStore: strategyExitStore,
+    exitCityAssess: strategyExitCityAssess, exitCity: strategyExitCity,
+    tick248: strategyV248Tick,
+  });
+}
+
+/* ---------- 界面：并入 renderStrategyPlan 的三张卡 ----------
+ * 文案只写经营的事：修编要等多久、开会花多少、钱投到哪、店去留算多少账。 */
+var _strat248View = { assess: null, cityAssess: null };
+function strategyV248HTML() {
+  const elig = strategyReviseEligibility();
+  const pf = strategyPortfolioView();
+  const stores = _s248Stores();
+  const cities = [];
+  stores.forEach(s => { if (s.city && cities.indexOf(s.city) < 0) cities.push(s.city); });
+  const muted = 'font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.9';
+  let html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>滚动修编</h4>' +
+    '<div style="' + muted + '">' + strategyEsc(elig.reason) +
+    (elig.reviseCount ? '已经修编过 ' + elig.reviseCount + ' 次' + (elig.boardAttitude ? '，上次董事会' + strategyEsc(elig.boardAttitude.attitude) + '（偏差 ' + elig.boardAttitude.deviation + '%）' : '') + '。' : '') +
+    '修编时用上面填的自定数和原因，新旧目标对比留痕，董事会按改动大小调整扩张额度与融资态度；已经走完的年份不动，剩下的年份重新分解。</div>' +
+    '<div style="margin-top:8px"><button class="actBtn" id="stgRollRevise"' + (elig.canRevise ? '' : ' disabled style="opacity:.5"') + '>开董事会滚动修编（' + fmt(elig.cost) + '）</button></div></div>';
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>战略投资组合</h4>' +
+    '<div style="' + muted + '">' + (pf.hasPortfolio
+      ? '一年投 ' + fmt(pf.annualTotal) + '，逐月划 ' + fmt(pf.monthlyTotal) + '，今年已投 ' + fmt(pf.spentYear) + '、还剩 ' + fmt(pf.remainingYear) + '；累计投出 ' + fmt(pf.totalInvested) + '，已回回报 ' + fmt(pf.totalReturns) + '。' + (pf.active ? '下一笔 ' + fmtDate(pf.nextDueDay) + ' 划。' : '现在停着，不再逐月划钱，已投的回报照常回。') + (pf.blockedCount ? '有 ' + pf.blockedCount + ' 次被现金拦下' + (pf.missedCount ? '、' + pf.missedCount + ' 笔落空' : '') + '。' : '')
+      : '把一年的钱分到几个方向上，逐月真划过去：投出去的钱攒进度，也会慢慢回本。现金不够的那一笔会拦下，不硬撑。') + '</div>' +
+    '<div class="formGrid" style="margin-top:10px"><div><label>年度投入总额（万元）</label><input id="stgPfTotal" type="number" min="0" value="' + (pf.hasPortfolio ? Math.round(pf.annualTotal / 10000) : 240) + '"></div>' +
+    pf.directions.map(d => '<div><label>' + d.label + '占比（%）</label><input id="stgPf-' + d.key + '" type="number" min="0" max="100" value="' + (pf.hasPortfolio ? d.share : { expand: 40, acquire: 15, kitchen: 15, brand: 15, digital: 15 }[d.key]) + '"></div>').join('') + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="actBtn" id="stgPfSet">' + (pf.hasPortfolio ? '按新占比调整组合' : '定下组合，首笔立即划') + '</button>' +
+    (pf.active ? '<button class="actBtn blue" id="stgPfStop">停下逐月划拨</button>' : '') +
+    '<span style="font-size:12px;color:var(--mut);font-weight:700">各方向占比要凑满 100%。</span></div>' +
+    (pf.hasPortfolio ? '<table class="pl" style="margin-top:10px"><tr><th>方向</th><th class="r">占比</th><th class="r">每月划</th><th class="r">累计投出</th><th class="r">已回回报</th><th>进度</th></tr>' +
+      pf.directions.map(d => '<tr><td>' + d.label + '<small style="color:var(--mut)"> · ' + d.dept + '</small></td><td class="r">' + d.share + '%</td><td class="r">' + fmt(d.monthlyAmount) + '</td><td class="r">' + fmt(d.invested) + '</td><td class="r">' + fmt(d.returnsEarned) + '</td><td>' + strategyEsc(d.progressText) + '</td></tr>').join('') + '</table>' +
+      (pf.ledger.length ? '<div style="' + muted + ';margin-top:8px">' + pf.ledger.slice(0, 4).map(x => fmtDate(x.day) + ' ' + strategyEsc(x.text)).join('<br>') + '</div>' : '') : '') + '</div>';
+  const assess = _strat248View.assess;
+  const cityAssess = _strat248View.cityAssess;
+  html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>门店去留</h4>' +
+    '<div style="' + muted + '">哪家店持续亏损、租约还剩多久、关掉卖掉各算多少账，先免费评估看清楚再拍板。真关真卖不可逆，动手前会再确认一次。</div>' +
+    (stores.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="stgExitStore">' +
+      stores.map(s => '<option value="' + strategyEsc(s.id) + '"' + (assess && String(assess.storeId) === String(s.id) ? ' selected' : '') + '>' + strategyEsc(s.name) + '（' + strategyEsc(s.city || '') + '）</option>').join('') + '</select>' +
+      '<button class="actBtn" id="stgExitAssess">免费评估这家店</button>' +
+      (assess && assess.ok ? '<button class="actBtn red" id="stgExitClose">关掉这家店</button><button class="actBtn" id="stgExitSell">卖掉这家店</button>' : '') + '</div>' +
+      (assess && assess.ok ? '<div style="' + muted + ';margin-top:8px"><b style="color:#FFD98A">' + strategyEsc(assess.recommendation) + '</b><br>' + assess.lines.map(l => strategyEsc(l)).join('<br>') + '</div>' : '')
+      : '<div style="' + muted + ';margin-top:8px">明细册上还没有门店可评估。</div>') +
+    (cities.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><select id="stgExitCity">' +
+      cities.map(c => '<option value="' + strategyEsc(c) + '"' + (cityAssess && cityAssess.city === c ? ' selected' : '') + '>' + strategyEsc(c) + '</option>').join('') + '</select>' +
+      '<button class="actBtn" id="stgExitCityAssess">评估整城退出</button>' +
+      (cityAssess ? '<button class="actBtn red" id="stgExitCityGo">整城撤出' + strategyEsc(cityAssess.city) + '</button>' : '') + '</div>' +
+      (cityAssess ? '<div style="' + muted + ';margin-top:8px">' + cityAssess.lines.map(l => strategyEsc(l)).join('<br>') +
+        (cityAssess.rows.length ? '<br>' + cityAssess.rows.map(r => strategyEsc(r.name) + '：月利润 ' + fmt(r.monthlyProfit) + '，关店净花 ' + fmt(r.close.netCost) + '，售店净回 ' + fmt(r.sell.netGain) + '（' + strategyEsc(r.recommendation) + '）').join('<br>') : '') + '</div>' : '') : '') +
+    '</div>';
+  return html;
+}
+function strategyV248Bind(el, B, dept, rerender) {
+  if (!el || typeof el.querySelector !== 'function') return;
+  const ask = text => { try { if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return !!window.confirm(text); } catch (e) {} return true; };
+  const rollBtn = el.querySelector('#stgRollRevise');
+  if (rollBtn) rollBtn.addEventListener('click', () => {
+    const custom = {
+      stores: +(el.querySelector('#stgStores') || {}).value,
+      annualRev: Math.round((+(el.querySelector('#stgRevWan') || {}).value || 0) * 10000),
+      marginRate: +(el.querySelector('#stgMargin') || {}).value,
+      cities: +(el.querySelector('#stgCities') || {}).value,
+    };
+    const reason = (el.querySelector('#stgReason') || {}).value || '';
+    const r = strategyRollingRevise(custom, reason);
+    rerender(r.ok ? '✔ 滚动修编完成，开会花了 ' + fmt(r.cost) + '，与旧目标偏差 ' + r.deviation.score + '%，董事会' + r.board.attitude + '。' : r.msg);
+  });
+  const pfSet = el.querySelector('#stgPfSet');
+  if (pfSet) pfSet.addEventListener('click', () => {
+    const shares = {};
+    Object.keys(STRAT248_DIRECTIONS).forEach(k => { shares[k] = +(el.querySelector('#stgPf-' + k) || {}).value || 0; });
+    const r = strategySetPortfolio({ annualTotal: Math.round((+(el.querySelector('#stgPfTotal') || {}).value || 0) * 10000), shares });
+    if (!r.ok) { rerender(r.msg); return; }
+    const t = strategyV248Tick(_s248Day());
+    rerender(t.allocated > 0 ? '✔ 组合定下，首笔 ' + fmt(t.allocated) + ' 已划进各方向，往后逐月划。' : '✔ 组合定下。' + (t.blocked || '首笔到日子再划。'));
+  });
+  const pfStop = el.querySelector('#stgPfStop');
+  if (pfStop) pfStop.addEventListener('click', () => {
+    const r = strategyStopPortfolio();
+    rerender(r.ok ? '✔ 已停下逐月划拨，已投的钱回报照常回。' : r.msg);
+  });
+  const assessBtn = el.querySelector('#stgExitAssess');
+  if (assessBtn) assessBtn.addEventListener('click', () => {
+    const sel = el.querySelector('#stgExitStore');
+    _strat248View.assess = strategyExitAssess(sel ? sel.value : null);
+    rerender(_strat248View.assess.ok ? '✔ 评估出来了：' + _strat248View.assess.recommendation + '，账都在下面。' : _strat248View.assess.reason);
+  });
+  const closeBtn = el.querySelector('#stgExitClose');
+  if (closeBtn) closeBtn.addEventListener('click', () => {
+    const a = _strat248View.assess;
+    if (!a) return;
+    if (!ask('关掉' + a.name + '不可逆：先付 ' + fmt(a.close.gross) + '，设备回收 ' + fmt(a.close.recovery) + '，净花 ' + fmt(a.close.netCost) + '。确定关？')) return;
+    const r = strategyExitStore(a.storeId, 'close', { confirm: true });
+    if (r.ok) _strat248View.assess = null;
+    rerender(r.ok ? '✔ ' + a.name + '已关，全国门店还剩 ' + r.storesLeft + ' 家。' : r.reason);
+  });
+  const sellBtn = el.querySelector('#stgExitSell');
+  if (sellBtn) sellBtn.addEventListener('click', () => {
+    const a = _strat248View.assess;
+    if (!a) return;
+    if (!ask('卖掉' + a.name + '不可逆：估价 ' + fmt(a.sell.salePrice) + '，费用 ' + fmt(a.sell.costs) + '，净回 ' + fmt(a.sell.netGain) + '，员工随店走。确定卖？')) return;
+    const r = strategyExitStore(a.storeId, 'sell', { confirm: true });
+    if (r.ok) _strat248View.assess = null;
+    rerender(r.ok ? '✔ ' + a.name + '已卖，净回 ' + fmt(r.exit.cashDelta) + '，全国门店还剩 ' + r.storesLeft + ' 家。' : r.reason);
+  });
+  const cityAssessBtn = el.querySelector('#stgExitCityAssess');
+  if (cityAssessBtn) cityAssessBtn.addEventListener('click', () => {
+    const sel = el.querySelector('#stgExitCity');
+    _strat248View.cityAssess = strategyExitCityAssess(sel ? sel.value : '');
+    rerender('✔ ' + _strat248View.cityAssess.city + '整城退出账算出来了，逐店处置都在下面。');
+  });
+  const cityGoBtn = el.querySelector('#stgExitCityGo');
+  if (cityGoBtn) cityGoBtn.addEventListener('click', () => {
+    const a = _strat248View.cityAssess;
+    if (!a) return;
+    if (!ask('整城撤出' + a.city + '不可逆：关 ' + a.totals.storeCount + ' 家店，净花 ' + fmt(a.totals.netCost) + '。确定撤？')) return;
+    const r = strategyExitCity(a.city, { confirm: true });
+    if (r.ok) { _strat248View.cityAssess = null; _strat248View.assess = null; }
+    rerender(r.ok ? '✔ 已撤出' + a.city + '，全国门店还剩 ' + r.storesLeft + ' 家。' : r.reason);
+  });
+}
+function renderStrategyV248(el, B, dept) {
+  if (!el) return;
+  el.innerHTML = strategyV248HTML();
+  strategyV248Bind(el, B, dept, msg => { if (msg && typeof toastMsg === 'function') toastMsg(msg); renderStrategyV248(el, B, dept); });
 }

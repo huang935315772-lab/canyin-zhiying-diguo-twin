@@ -13,6 +13,10 @@
  * 客流口径 storeOpsTrafficFactor 供经营结算乘入：装修中 0、交接期 0.96、
  * 完工后 30 天 1.06、其余 1。
  * 界面文案只写店里世界的事（谁接店、关门几天、花多少钱），不写实现口径。
+ * v2.48 遗留收尾：详细档案之外的门店（开局 60 家）证照按城市
+ * 抽查——派人花钱抽若干家，查出过期/缺证真罚款真补办，覆盖率
+ * 与没查过的城市摆在明处；详细门店仍走法务证照日历，不双计。
+ * 日界入口 legacyV248Tick(day) 幂等结算补办办结。
  * 就绪旗 STOREOPS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 STOREOPS_PARAMS 参数区，定案数值集中于此。
  */
@@ -131,6 +135,11 @@ var STOREOPS_PARAMS = {
   },
   deepTrafficMin: 0.97, deepTrafficMax: 1.05,     // 分级+巡店+例会士气合并封顶
   deepMeetingCap: 24, deepInspectionCap: 200,
+  /* v2.48 聚合门店证照抽查：派人一趟基础 ¥3,000 + 每家 ¥600；
+   * 罚款与补办费与详细门店证照日历同口径（过期补办加收五成），
+   * 三证价钱/天数/罚款见 SO_AGG_LICENSE_TYPES。默认一趟抽 5 家。 */
+  aggLicenseInspectBase: 3000, aggLicenseInspectPerStore: 600,
+  aggLicenseDefaultCount: 5, aggLicenseLateRate: 0.5,
 };
 
 /* ================= 工具 ================= */
@@ -214,6 +223,7 @@ function storeOpsRestore() {
   var st = storeOpsState();
   st._day = storeOpsDay();
   if (st.deep) _soDeepState(); // v2.45：旧档没有 deep 就不建，照旧经营；有则补齐缺字段
+  if (st.aggLicense) _soAggLicenseState(); // v2.48：旧档没抽查过就不建，有则补齐缺字段
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -858,6 +868,14 @@ function storeOpsTrafficFactor(storeOrId, day) {
   /* v2.45 运营深化：分级倾斜/巡店覆盖/例会士气合并封顶，只乘这一次；
    * 没定级、没设区域经理、没开例会时恒 1。 */
   try { f *= opsDeepTrafficFactor(store, d); } catch (e) {}
+  /* v2.48 门店食安星级：公示星相对开局每差一星 ±2% 封顶 ±6%，只乘这一次；
+   * 开局恒 1，kitchen 未拼入时同样恒 1。 */
+  try {
+    if (typeof kitchenStoreStarFactor === 'function') {
+      var _starF = kitchenStoreStarFactor(store.id);
+      if (typeof _starF === 'number' && isFinite(_starF) && _starF > 0) f *= _starF;
+    }
+  } catch (e) {}
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -929,8 +947,299 @@ function storeOpsDayTick(day) {
   }
   var deep = null;
   try { deep = opsDeepTick(d); } catch (e) {}
+  var legacy = null;
+  try { legacy = legacyV248Tick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy };
+}
+
+
+/* ================= 聚合门店证照抽查（v2.48） =================
+ * 详细档案的门店一家三证进法务那边的证照日历；其余门店（开局
+ * 60 家）没有逐家档案，老板派人按城市抽查：抽哪几家花多少钱，
+ * 查出过期/缺证当场交罚款、送补办（补办加收五成，与详细门店
+ * 同口径），补办到日子办结。抽查覆盖率与没查过的城市摆在明
+ * 处提醒。抽查状态挂 GAME.state.storeops.aggLicense 随档走；
+ * 没抽查过就不建、不扣钱，开局零变化；详细门店不在抽查名单
+ * 里，两边不双计。 */
+var SO_AGG_LICENSE_TYPES = {
+  food:   { label: '食品经营许可证', fee: 2500, days: 7, termDays: 1825, fine: 5000 },
+  fire:   { label: '消防年检',       fee: 1800, days: 5, termDays: 365,  fine: 3000 },
+  health: { label: '员工健康证',     fee: 600,  days: 3, termDays: 365,  fine: 1000 },
+};
+function _soAggHash(str) {
+  var h = 2166136261; str = String(str);
+  for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = (h * 16777619) >>> 0; }
+  return h >>> 0;
+}
+/* 聚合门店名单：有现成名单就用现成的（城市/店名照旧）；没有就
+ * 按总数减详细档案、城市照详细门店轮着分，与平时经营的口径
+ * 一致，id 固定 agg_1…，同城抽查每次对得上同一批店。 */
+function _soAggStores() {
+  try {
+    var agg = GAME && GAME.state && GAME.state.sim2 && GAME.state.sim2.aggStores;
+    if (Array.isArray(agg) && agg.length) {
+      return agg.filter(function (a) { return a && a.id != null; }).map(function (a) {
+        return { id: String(a.id), city: a.city || '广州', name: a.name || ('行无疆·' + (a.city || '') + '门店') };
+      });
+    }
+  } catch (e) {}
+  var detailed = _soStoreList();
+  var total = 0;
+  try { total = (GAME.state.stores && typeof GAME.state.stores.total === 'number') ? GAME.state.stores.total : detailed.length; } catch (e) { total = detailed.length; }
+  var n = Math.max(0, total - detailed.length);
+  var cities = ['广州', '上海', '北京', '深圳', '杭州', '成都'];
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    var tpl = detailed.length ? detailed[i % detailed.length] : null;
+    var city = tpl ? (tpl.city || cities[i % cities.length]) : cities[i % cities.length];
+    out.push({ id: 'agg_' + (i + 1), city: city, name: '行无疆·' + city + '第' + (i + 1) + '家店' });
+  }
+  return out;
+}
+function _soAggLicensePeek() {
+  var st = _soPeekState();
+  return (st && st.aggLicense && typeof st.aggLicense === 'object') ? st.aggLicense : null;
+}
+function _soAggLicenseState() {
+  var st = storeOpsState();
+  if (!st.aggLicense || typeof st.aggLicense !== 'object') {
+    st.aggLicense = { seq: 0, _day: storeOpsDay(), checked: {}, rounds: [],
+      totals: { inspectCost: 0, finePaid: 0, renewPaid: 0, checkedTimes: 0, issueCount: 0 } };
+  }
+  var al = st.aggLicense;
+  if (typeof al.seq !== 'number') al.seq = 0;
+  if (typeof al._day !== 'number') al._day = storeOpsDay();
+  if (!al.checked || typeof al.checked !== 'object') al.checked = {};
+  if (!Array.isArray(al.rounds)) al.rounds = [];
+  if (!al.totals || typeof al.totals !== 'object') al.totals = {};
+  ['inspectCost', 'finePaid', 'renewPaid', 'checkedTimes', 'issueCount'].forEach(function (k) {
+    if (typeof al.totals[k] !== 'number') al.totals[k] = 0;
+  });
+  return al;
+}
+/* 一家聚合店某张证眼下的真样子：补办办结过的认新到期日；没查
+ * 过的按这家店的底子定格——多数齐全，少数过期或缺证，拖得越
+ * 久过期越多。查之前不摆出来，抽查到了才见分晓。 */
+function _soAggCertTruth(aggStore, type, checkedEntry, day) {
+  var t = SO_AGG_LICENSE_TYPES[type];
+  var saved = checkedEntry && checkedEntry.certs ? checkedEntry.certs[type] : null;
+  if (saved && typeof saved.expiryDay === 'number') {
+    if (saved.status === '补办中') {
+      return { type: type, label: t.label, status: '补办中', expiryDay: saved.expiryDay, dueDay: saved.dueDay };
+    }
+    return { type: type, label: t.label, status: saved.expiryDay < day ? '已过期' : '有效', expiryDay: saved.expiryDay };
+  }
+  var h = _soAggHash(aggStore.id + ':' + type);
+  var roll = h % 100;
+  if (roll < 7) return { type: type, label: t.label, status: '缺证', expiryDay: null };
+  if (roll < 15) return { type: type, label: t.label, status: '已过期', expiryDay: 214 - (h % 180) };
+  var span = type === 'food' ? 660 : type === 'fire' ? 330 : 320;
+  var base = type === 'food' ? 45 : type === 'fire' ? 12 : 8;
+  var expiryDay = 214 + base + (h % span);
+  return { type: type, label: t.label, status: expiryDay < day ? '已过期' : '有效', expiryDay: expiryDay };
+}
+function aggLicenseView() {
+  var day = storeOpsDay();
+  var agg = _soAggStores();
+  var al = _soAggLicensePeek();
+  var checked = (al && al.checked) || {};
+  var byCityMap = {}, cityOrder = [];
+  agg.forEach(function (a) {
+    if (!byCityMap[a.city]) {
+      byCityMap[a.city] = { city: a.city, total: 0, checked: 0, openIssues: 0, lastDay: 0 };
+      cityOrder.push(a.city);
+    }
+    var row = byCityMap[a.city];
+    row.total++;
+    var entry = checked[a.id];
+    if (entry) {
+      row.checked++;
+      if (entry.day > row.lastDay) row.lastDay = entry.day;
+      Object.keys(entry.certs || {}).forEach(function (type) {
+        if (entry.certs[type] && entry.certs[type].status === '补办中') row.openIssues++;
+      });
+    }
+  });
+  var byCity = cityOrder.map(function (city) {
+    var row = byCityMap[city];
+    row.coveragePct = row.total ? Math.round(row.checked / row.total * 100) : 0;
+    row.unchecked = row.total - row.checked;
+    row.risk = row.openIssues ? '有证照在补办'
+      : row.checked === 0 ? '还没抽查过，证照齐不齐心里没底'
+      : row.coveragePct < 50 ? '抽查还没过半，没查到的店可能有过期证照'
+      : row.coveragePct < 100 ? '还有店没查到'
+      : '都抽查过了';
+    return row;
+  });
+  var checkedCount = byCity.reduce(function (n, r) { return n + r.checked; }, 0);
+  var openIssues = byCity.reduce(function (n, r) { return n + r.openIssues; }, 0);
+  var coveragePct = agg.length ? Math.round(checkedCount / agg.length * 100) : 0;
+  var lines = [];
+  if (!agg.length) lines.push('眼下没有需要抽查的门店，详细档案的门店证照在法务那边的日历里盯着。');
+  else {
+    lines.push('详细档案之外的 ' + agg.length + ' 家门店没有逐家证照档案，靠派人按城市抽查。已经抽查过 ' + checkedCount
+      + ' 家，覆盖 ' + coveragePct + '%。');
+    var neverCities = byCity.filter(function (r) { return r.checked === 0; }).map(function (r) { return r.city; });
+    if (neverCities.length) lines.push(neverCities.join('、') + '的店还没抽查过，证照齐不齐心里没底，先派人去看看。');
+    if (openIssues) lines.push('有 ' + openIssues + ' 张证照查出问题正在补办，办结了会在这里销掉。');
+    if (al && al.totals && (al.totals.finePaid || al.totals.renewPaid)) {
+      lines.push('抽查以来交罚款 ' + _soMoney(al.totals.finePaid) + '、补办花了 ' + _soMoney(al.totals.renewPaid) + '。');
+    }
+  }
+  return {
+    day: day, totalAgg: agg.length, detailedCount: _soStoreList().length,
+    checkedCount: checkedCount, coveragePct: coveragePct, openIssues: openIssues,
+    byCity: byCity, rounds: al ? al.rounds.slice(-8) : [],
+    totals: al ? Object.assign({}, al.totals) : { inspectCost: 0, finePaid: 0, renewPaid: 0, checkedTimes: 0, issueCount: 0 },
+    lines: lines,
+  };
+}
+/* 派人抽查一个城市的若干家：先把这趟的账全算清（派人钱 + 查
+ * 出问题的罚款与补办钱），现金够才出发；不够整趟不去、一分
+ * 不动。先查没查过的，再查最久没查的。 */
+function aggLicenseInspect(city, count, opts) {
+  opts = opts || {};
+  var P = STOREOPS_PARAMS;
+  var day = storeOpsDay();
+  var agg = _soAggStores().filter(function (a) { return a.city === city; });
+  if (!agg.length) return { ok: false, reason: city + '没有需要抽查的门店，详细档案的门店证照在法务那边的日历里盯着。' };
+  var want = (typeof count === 'number' && count > 0) ? Math.round(count) : P.aggLicenseDefaultCount;
+  want = Math.max(1, Math.min(agg.length, want));
+  var peek = _soAggLicensePeek();
+  var checkedPeek = (peek && peek.checked) || {};
+  var picked = agg.slice().sort(function (a, b) {
+    var da = checkedPeek[a.id] ? checkedPeek[a.id].day : -1;
+    var db = checkedPeek[b.id] ? checkedPeek[b.id].day : -1;
+    return da - db || String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+  }).slice(0, want);
+  var inspectCost = P.aggLicenseInspectBase + P.aggLicenseInspectPerStore * picked.length;
+  var findings = picked.map(function (a) {
+    var entry = checkedPeek[a.id] || null;
+    var certs = Object.keys(SO_AGG_LICENSE_TYPES).map(function (type) {
+      return _soAggCertTruth(a, type, entry, day);
+    });
+    var issues = certs.filter(function (c) { return c.status === '已过期' || c.status === '缺证'; }).map(function (c) {
+      var t = SO_AGG_LICENSE_TYPES[c.type];
+      return { type: c.type, label: c.label, status: c.status, expiryDay: c.expiryDay,
+        fine: t.fine, renewFee: Math.round(t.fee * (1 + P.aggLicenseLateRate)), dueDay: day + t.days };
+    });
+    return { store: a, certs: certs, issues: issues };
+  });
+  var fineTotal = 0, renewTotal = 0;
+  findings.forEach(function (f) { f.issues.forEach(function (x) { fineTotal += x.fine; renewTotal += x.renewFee; }); });
+  var totalCost = inspectCost + fineTotal + renewTotal;
+  if (_soCash() < totalCost) {
+    return { ok: false, reason: '派人抽查' + city + ' ' + picked.length + ' 家要花 ' + _soMoney(inspectCost)
+      + (fineTotal ? '，查出的问题罚款 ' + _soMoney(fineTotal) + '、补办 ' + _soMoney(renewTotal) : '')
+      + '，一共 ' + _soMoney(totalCost) + '，账上现金只有 ' + _soMoney(_soCash()) + '。先凑齐钱，这趟还没出发，也没扣钱。',
+      cost: totalCost, inspectCost: inspectCost, fineTotal: fineTotal, renewTotal: renewTotal };
+  }
+  var spend = function (amount, why) {
+    if (amount <= 0) return true;
+    try { return GAME.mut.money.spend(amount, why) !== false; } catch (e) { return false; }
+  };
+  if (!spend(inspectCost, '派人抽查' + city + '门店证照')) {
+    return { ok: false, reason: '账上现金不够派人抽查，这趟没出发，也没扣钱。', cost: totalCost };
+  }
+  if (!spend(fineTotal, city + '门店证照过期罚款')) {
+    return { ok: false, reason: '罚款没交出去，抽查先停一停。', cost: totalCost };
+  }
+  if (!spend(renewTotal, city + '门店证照补办')) {
+    return { ok: false, reason: '补办的钱没付出去，抽查先停一停。', cost: totalCost };
+  }
+  var al = _soAggLicenseState();
+  al.seq++;
+  var issueCount = 0;
+  var rows = findings.map(function (f) {
+    var entry = al.checked[f.store.id] || { certs: {} };
+    if (!entry.certs) entry.certs = {};
+    f.certs.forEach(function (c) {
+      var issue = null;
+      f.issues.forEach(function (x) { if (x.type === c.type) issue = x; });
+      if (issue) {
+        issueCount++;
+        entry.certs[c.type] = { status: '补办中', expiryDay: c.expiryDay, dueDay: issue.dueDay,
+          finePaid: issue.fine, renewFee: issue.renewFee, foundDay: day };
+      } else if (c.status === '有效') {
+        entry.certs[c.type] = { status: '有效', expiryDay: c.expiryDay, dueDay: null };
+      }
+    });
+    entry.day = day;
+    entry.city = f.store.city;
+    entry.name = f.store.name;
+    entry.issueCount = f.issues.length;
+    al.checked[f.store.id] = entry;
+    return { storeId: f.store.id, name: f.store.name, city: f.store.city,
+      issues: f.issues, ok: f.issues.length === 0 };
+  });
+  al.totals.inspectCost += inspectCost;
+  al.totals.finePaid += fineTotal;
+  al.totals.renewPaid += renewTotal;
+  al.totals.checkedTimes += picked.length;
+  al.totals.issueCount += issueCount;
+  var round = { id: 'agglic-' + al.seq, day: day, city: city, count: picked.length,
+    inspectCost: inspectCost, fineTotal: fineTotal, renewTotal: renewTotal, issueCount: issueCount };
+  al.rounds.push(round);
+  if (al.rounds.length > 60) al.rounds.splice(0, al.rounds.length - 60);
+  _soLog('aggLicenseInspect', null, '抽查' + city + ' ' + picked.length + ' 家门店证照，花 ' + _soMoney(inspectCost)
+    + (issueCount ? '，查出 ' + issueCount + ' 张过期/缺证，罚款 ' + _soMoney(fineTotal) + '、补办 ' + _soMoney(renewTotal) : '，证照都齐全'));
+  var view = aggLicenseView();
+  _soFeed('派人抽查了' + city + ' ' + picked.length + ' 家门店的证照，'
+    + (issueCount ? '查出 ' + issueCount + ' 张过期或缺证，罚款 ' + _soMoney(fineTotal) + ' 已交、补办 ' + _soMoney(renewTotal) + ' 已送，办结了销掉。'
+      : '证照都齐全。')
+    + '抽查覆盖 ' + view.coveragePct + '%。');
+  _soEmit('aggLicenseInspect', null);
+  return { ok: true, city: city, count: picked.length, rows: rows, issueCount: issueCount,
+    inspectCost: inspectCost, fineTotal: fineTotal, renewTotal: renewTotal, totalCost: totalCost,
+    coveragePct: view.coveragePct, checkedCount: view.checkedCount, totalAgg: view.totalAgg, round: round };
+}
+/* 日界结算：补办到日子办结、换上新到期日。幂等——状态翻转只
+ * 办一次，同日重复调、跳天补跑都不会重复办。没抽查过不建状态。 */
+function legacyV248Tick(day) {
+  var d = (typeof day === 'number') ? Math.floor(day) : storeOpsDay();
+  var al = _soAggLicensePeek();
+  if (!al) return { ok: true, day: d, fixed: [] };
+  var fixed = [];
+  Object.keys(al.checked || {}).forEach(function (storeId) {
+    var entry = al.checked[storeId];
+    Object.keys((entry && entry.certs) || {}).forEach(function (type) {
+      var cert = entry.certs[type];
+      if (!cert || cert.status !== '补办中' || typeof cert.dueDay !== 'number' || cert.dueDay > d) return;
+      var t = SO_AGG_LICENSE_TYPES[type];
+      cert.status = '有效';
+      cert.expiryDay = Math.max(cert.expiryDay || 0, d) + t.termDays;
+      cert.doneDay = d;
+      cert.dueDay = null;
+      fixed.push({ storeId: storeId, name: entry.name || storeId, type: type, label: t.label, expiryDay: cert.expiryDay });
+    });
+  });
+  if (fixed.length) {
+    _soLog('aggLicenseFixed', null, fixed.map(function (x) { return x.name + '的' + x.label; }).join('、') + '补办办结，证照齐全了');
+    _soFeed(fixed.map(function (x) { return x.name + '的' + x.label; }).join('、') + '补办办结，证照齐全了。');
+    _soEmit('aggLicenseFixed', null);
+  }
+  if (d > (al._day || 0)) al._day = d;
+  return { ok: true, day: d, fixed: fixed };
+}
+function _soAggLicenseHTML() {
+  var view = aggLicenseView();
+  if (!view.totalAgg) return '';
+  var P = STOREOPS_PARAMS;
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">其他门店的证照抽查</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">' + view.lines.map(_soEsc).join('<br>') + '</div>';
+  html += view.byCity.map(function (r) {
+    var n = Math.min(P.aggLicenseDefaultCount, r.total);
+    var cost = P.aggLicenseInspectBase + P.aggLicenseInspectPerStore * n;
+    return '<div style="margin-top:6px;font-size:12.5px;line-height:1.8">' + _soEsc(r.city) + ' ' + r.total
+      + ' 家，已抽查 ' + r.checked + ' 家（覆盖 ' + r.coveragePct + '%）'
+      + (r.lastDay ? '，上次抽查' + _soDate(r.lastDay) : '')
+      + '。' + _soEsc(r.risk) + '。</div>'
+      + '<div style="margin-top:4px"><button class="actBtn" data-so-agg-city="' + _soEsc(r.city)
+      + '" data-so-agg-count="' + n + '" style="min-height:44px">派人抽查' + _soEsc(r.city) + ' ' + n
+      + ' 家 · 派人花 ' + _soMoney(cost) + '，查出问题罚款补办另算</button></div>';
+  }).join('');
+  return html;
 }
 
 /* ================= 单店详情卡：装修 + 设计店面 + 换店长 ================= */
@@ -1104,6 +1413,9 @@ function storeOpsDetailHTML(storeOrId) {
   /* v2.45 运营深化：等级 / 区域经理巡店 / 例会 */
   html += _soDeepHTML(store, day);
 
+  /* v2.48 其他门店证照抽查 */
+  html += _soAggLicenseHTML();
+
   /* v2.40 铺子与租金：续租谈判/签约/搬迁/买物业/进综合体（property.js 未拼入时不出现） */
   try {
     if (typeof PROPERTY_READY !== 'undefined' && PROPERTY_READY && typeof propDetailHTML === 'function') {
@@ -1233,6 +1545,28 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       refresh();
     });
   }
+  try {
+    var aggBtns = (root && typeof root.querySelectorAll === 'function') ? root.querySelectorAll('[data-so-agg-city]') : [];
+    aggBtns.forEach(function (btn) {
+      if (!btn || typeof btn.addEventListener !== 'function') return;
+      btn.addEventListener('click', function () {
+        var city = btn.getAttribute ? btn.getAttribute('data-so-agg-city') : '';
+        var cnt = btn.getAttribute ? Number(btn.getAttribute('data-so-agg-count')) : 5;
+        var P2 = STOREOPS_PARAMS;
+        var cost = P2.aggLicenseInspectBase + P2.aggLicenseInspectPerStore * cnt;
+        var sure = _soConfirm('派人抽查' + city + ' ' + cnt + ' 家门店的证照？派人花 ' + _soMoney(cost)
+          + '；查出过期或缺证，罚款和补办钱当场交清（补办加收五成）。');
+        if (!sure) return;
+        var r = aggLicenseInspect(city, cnt);
+        if (!r.ok) { say(false, r.reason); return; }
+        say(true, '抽查了' + city + ' ' + r.count + ' 家：'
+          + (r.issueCount ? '查出 ' + r.issueCount + ' 张过期或缺证，罚款 ' + _soMoney(r.fineTotal)
+            + '、补办 ' + _soMoney(r.renewTotal) + ' 已交，补办办结了销掉。' : '证照都齐全。')
+          + '抽查覆盖 ' + r.coveragePct + '%。');
+        refresh();
+      });
+    });
+  } catch (e) {}
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -2172,7 +2506,11 @@ try {
       deepOverview: opsDeepOverview,
       deepTrafficFactor: opsDeepTrafficFactor,
       deepTick: opsDeepTick,
+      aggLicenseView: aggLicenseView,
+      inspectAggLicense: aggLicenseInspect,
+      legacyV248Tick: legacyV248Tick,
     };
+    GAME.sel.aggLicenseView = function () { return aggLicenseView(); };
     GAME.sel.opsDeepOverview = function () { return opsDeepOverview(); };
     GAME.sel.opsGradeOf = function (id) { return opsGradeOf(id); };
   }
