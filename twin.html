@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.31）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.32）</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
@@ -787,6 +787,28 @@
   #tradeCard[data-cr-side^="left"]::after { left: auto; right: -6px; transform: rotate(-45deg); }
   #tradeCard[data-cr-side$="below"]::after { bottom: auto; top: -6px; transform: rotate(225deg); }
   #tradeCard[data-cr-side="left-below"]::after { transform: rotate(135deg); }
+  /* ===== v2.32 HUD 向参考图靠拢第七步（左导航/顶栏版式，只改壳层样式） ===== */
+  /* 顶栏：品牌与日期天气在左、现金/营收/门店与按钮在右，组间留白拉开、金色分隔 */
+  #top { gap: 16px; padding: 0 16px; }
+  .brand { padding-right: 16px; border-right-color: rgba(245,200,107,.28); }
+  .tchip { font-size: 13.5px; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+  .tstat { padding: 5px 14px; border-radius: 11px; }
+  .tstat .v { font-variant-numeric: tabular-nums; }
+  .tbtn { width: 36px; height: 36px; border-radius: 10px; }
+  .tbtn:hover { background: rgba(240,154,31,.16); }
+  /* 左导航：图标在上文字在下、层级拉开；选中态金底金边+左侧金条（参考图），未选压暗 */
+  #rail { padding: 12px 8px; gap: 5px; }
+  #rail button { position: relative; gap: 5px; padding: 11px 2px 9px; font-size: 12px; letter-spacing: .04em; color: #93AECB; }
+  #rail button .ic { height: 22px; }
+  #rail button .ic svg { width: 21px; height: 21px; }
+  #rail button .sub { font-size: 9px; letter-spacing: .08em; opacity: .75; }
+  #rail button:hover { background: rgba(125,195,255,.10); }
+  #rail button.on { background: linear-gradient(160deg, rgba(240,154,31,.34), rgba(240,154,31,.12)); border-color: rgba(255,217,138,.75); color: #FFF3D6; box-shadow: 0 5px 16px rgba(240,154,31,.30), inset 3px 0 0 var(--gold); }
+  #rail button.on .sub { color: #FFD98A; opacity: 1; }
+  /* 顶栏防挤压：品牌/数据卡/按钮不收缩，中段声望条可收缩省略，品牌名不再折行 */
+  .brand, .tstat, .tbtn { flex: none; }
+  .brand .bt, .brand .bm, .brand .bs { white-space: nowrap; }
+  #immPrestige { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -12390,7 +12412,12 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
         c.t += rem; rem = 0;
       } else if (c.state === 'eating') {
-        const need = 35 - c.t;
+        /* v2.32 桌台布局：小桌拼桌一桌坐 29 分钟、大桌分区 42 分钟，
+         * 照旧摆桌恒 35 分钟与旧版逐分一致（customers.js custJourneyMealMin，
+         * 未加载/未动过的店回退 35）。座位早腾出来，排队的人就早入座。 */
+        let mealMin = 35;
+        try { if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyMealMin === 'function') mealMin = custJourneyMealMin(store) || 35; } catch (e) {}
+        const need = mealMin - c.t;
         if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
         c.t += rem; rem = 0;
       } else if (c.state === 'paying') {
@@ -14553,7 +14580,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.31</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.32</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -14720,13 +14747,21 @@ function firePlanToast(icn, tx, sub) {
 }
 function createPlan(city, count, brandId) {
   count = Math.max(1, Math.min(20, +count || 1));
-  const cost = count * PER_STORE;
+  /* 城市扩张节奏（v2.32）：暂停的城不立新计划；加速档单店多花 15% 赶工钱，
+   * 选址建设与招聘培训两站快 25%。档位在立项时定格进计划，中途改档只影响
+   * 之后的计划（暂停除外：暂停立刻冻住在跑的计划，见 advancePlan）。 */
+  const pace = (typeof cityPace === 'function') ? cityPace(city) : 'steady';
+  if (pace === 'paused') { firePlanToast('⏸', city + '先停一停', '这座城现在定的是暂停扩张，想再开店先把节奏改回来'); return null; }
+  const perStore = pace === 'fast' ? Math.round(PER_STORE * CITY_ENTRY_PARAMS.fastCostMul) : PER_STORE;
+  const cost = count * perStore;
   const stages = EXP_STAGES.map(s => {
     const base = s.dyn ? s.dyn(count) : s.days;
     const fc = stageFactor(s.dept);
-    return { ...s, base, effDays: Math.max(0.5, +(base * fc.f).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
+    const paceMul = (pace === 'fast' && s.dyn) ? CITY_ENTRY_PARAMS.fastDaysMul : 1;
+    return { ...s, base, effDays: Math.max(0.5, +(base * fc.f * paceMul).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
   });
-  const p = { id: ++planSeq, city, count, cost, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
+  const firstArea = (typeof cityPreferredArea === 'function') ? cityPreferredArea(city) : null;
+  const p = { id: ++planSeq, city, count, cost, perStore, pace, firstArea: firstArea || null, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
   const region = checkPlanRegion(p);
   enterStage(p, 0);
@@ -14738,7 +14773,15 @@ function createPlan(city, count, brandId) {
  * 与加盟合同的保护范围同口径；协商没完不开业，协商定下不开的那家不再开。 */
 function planAreas(p) {
   const areas = PLAN_CITIES[p.city] || [];
-  return Array.from({ length: p.count }, (_, i) => areas[(p.id * 3 + i) % areas.length]);
+  const rotated = Array.from({ length: p.count }, (_, i) => areas[(p.id * 3 + i) % areas.length]);
+  /* 首店位置是选址评估后定下的（v2.32）：第一家落在定好的商圈，其余照旧轮换且不与首店重名 */
+  if (p.firstArea && areas.indexOf(p.firstArea) >= 0 && rotated.length) {
+    const rest = rotated.filter(a => a !== p.firstArea);
+    let j = 0;
+    while (rest.length < p.count - 1) { const a = areas[(p.id * 3 + p.count + j) % areas.length]; j++; if (a !== p.firstArea && rest.indexOf(a) < 0) rest.push(a); if (j > areas.length * 2) break; }
+    return [p.firstArea].concat(rest.slice(0, p.count - 1));
+  }
+  return rotated;
 }
 function planZone(area) {
   const zones = ['天河', '海珠', '越秀', '番禺', '白云', '黄埔', '荔湾', '增城'];
@@ -14784,6 +14827,8 @@ function enterStage(p, i) {
   s.status = 'active'; s.remain = s.effDays; s.note = '';
 }
 function advancePlan(p, days) {
+  /* 这座城定了暂停：在跑的计划也先停住，改回稳扎或加速再继续（v2.32） */
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') return false;
   let changed = false;
   while (days > 0 && p.status === 'active') {
     const s = p.stages[p.cur];
@@ -14805,6 +14850,7 @@ function advancePlan(p, days) {
 function approvePlanStage(p) {
   const s = p.stages[p.cur];
   if (!s || s.status !== 'gate') return;
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') { toastMsg(p.city + '现在是暂停扩张，先把节奏改回来再批。'); return; }
   if (p.cur === 3) { if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { toastMsg('现金不足，无法支付预算。'); return; } p.spent = p.cost; }
   s.status = 'done'; s.note = '已审批通过';
   firePlanToast('✔', '「' + s.name + '」审批通过', p.city + ' ' + p.count + ' 家计划继续推进');
@@ -14851,9 +14897,10 @@ function completePlan(p) {
   if (!areas) throw new Error('未知城市商圈：' + p.city); /* 未知城市直接抛错，禁止悄悄回退广州（与 cityCoord 同口径） */
   const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
+  const chosenAreas = planAreas(p);
   for (let i = 0; i < p.count; i++) {
     if (region.refused.has(i)) continue;
-    const area = areas[(p.id * 3 + i) % areas.length];
+    const area = chosenAreas[i];
     const kind = STORE_KINDS[(p.id * 3 + i) % STORE_KINDS.length];
     const coord = cityCoord(p.city, p.id * 3 + i);
     const _pb = (p.brandId && p.brandId !== 'main' && typeof GAME !== 'undefined' && GAME.sel && GAME.sel.brandById) ? GAME.sel.brandById(p.brandId) : null;
@@ -14914,11 +14961,11 @@ function renderPlanList() {
 function renderPipelineTab(B) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建门店计划 · 跨部门协作流程</h4><div class="formGrid"><div><label>城市</label><select id="npCity"><option>广州</option><option>深圳</option><option>上海</option><option>北京</option><option>杭州</option><option>成都</option></select></div><div><label>新建门店数</label><input id="npCount" type="number" value="10" min="1" max="20"></div><div><label>单店投资</label><input value="¥116,000（装修 8.6 万 + 设备 3 万）" disabled></div><div><label>总投资 / 预计周期</label><input id="npSum" value="" disabled></div></div>' +
     '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">流程：CEO 审批 → 市场分析 → 选址建设 → 预算审核 → 供应确认 → 招聘培训 → 开业验收 → 安全检查 → 正式营业。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
-    '<div id="planList"></div>' +
+    '<div id="planList"></div>' + renderCityEntryCard() +
     '<div class="miniCard glass"><h4>在建项目（既有）</h4><div class="kanban" style="grid-template-columns:repeat(5,1fr)">' + Object.entries(BIZ.pipe).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + '</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small></div>').join('') + '</div>').join('') + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">全周期平均 74 天：选址 12 天 → 签约 15 天 → 装修 32 天 → 招聘培训 10 天 → 筹备 5 天。</div></div>';
-  const upd = () => { const n = Math.max(1, Math.min(20, +$('#npCount').value || 1)); const cost = n * PER_STORE; let days = 0; EXP_STAGES.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; days += Math.max(0.5, base * stageFactor(s.dept).f); }); $('#npSum').value = fmt(cost) + ' · 约 ' + days.toFixed(1) + ' 天'; };
+  const upd = () => { const n = Math.max(1, Math.min(20, +$('#npCount').value || 1)); const pace = cityPace($('#npCity').value); const per = pace === 'fast' ? Math.round(PER_STORE * CITY_ENTRY_PARAMS.fastCostMul) : PER_STORE; const cost = n * per; let days = 0; EXP_STAGES.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; days += Math.max(0.5, base * stageFactor(s.dept).f * ((pace === 'fast' && s.dyn) ? CITY_ENTRY_PARAMS.fastDaysMul : 1)); }); $('#npSum').value = pace === 'paused' ? '这座城暂停扩张中' : fmt(cost) + ' · 约 ' + days.toFixed(1) + ' 天' + (pace === 'fast' ? '（加速赶工）' : ''); };
   ['npCity', 'npCount'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
-  $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。'; renderPlanList(); });
+  $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = p ? '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。' : '这座城现在是暂停扩张，先在下面把节奏改回来。'; renderPlanList(); });
   renderPlanList();
 }
 /* 扩张贷款按钮走公司经营贷 op385：缺口向上取整到万，借多少到手多少（不扣手续费），
@@ -14952,8 +14999,9 @@ document.addEventListener('click', e => {
   else if (act === 'cancel') { p.status = 'cancelled'; firePlanToast('✘', '扩张计划已取消', p.city + ' ' + p.count + ' 家 · 未产生费用'); refreshPlansUI(); }
   else if (act === 'loan') { takeOp385Loan(p); }
   else if (act === 'reduce') {
-    const n = Math.max(1, Math.floor(GAME_CASH / PER_STORE));
-    p.count = n; p.cost = n * PER_STORE;
+    const per = p.perStore || PER_STORE;
+    const n = Math.max(1, Math.floor(GAME_CASH / per));
+    p.count = n; p.cost = n * per;
     p.stages.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; s.effDays = Math.max(0.5, +(base * s.factor.f).toFixed(1)); if (s.status === 'active') s.remain = s.effDays; });
     p.stages[p.cur].status = 'gate'; p.stages[p.cur].note = '已缩减至 ' + n + ' 家 · 等待审批';
     firePlanToast('✂', '计划已缩减至 ' + n + ' 家', '总投资 ' + fmt(p.cost) + ' · 现金可承受'); refreshPlansUI();
@@ -14966,6 +15014,496 @@ document.addEventListener('click', e => {
   else if (act === 'ff1') ffDays(1);
   else if (act === 'ff3') ffDays(3);
 });
+
+/* ================= 城市进入策略（v2.32 扩张深水区） =================
+ * 进一座城之前先调研、首店先评估选址、每座城定扩张节奏、站不住整城撤出。
+ * 状态挂 GAME.state.stores.cityEntry：存档整体克隆 GAME.state 时自动进
+ * twin_save_v1，恢复时 stores 整体覆盖（含新键），format 仍为 1；旧档没有
+ * 这个键，cityEntryState() 懒种子补齐，不丢档。
+ * 城市数字只读 citystats.js 的 cityEntryFacts（已核实口径）；查不到的城
+ * （上海 / 北京 / 杭州）与查不到的项（深圳 / 成都餐饮规模）一律 null，
+ * 界面写「暂无」，不编造。租金按自家门店现行口径 ¥120/㎡/月（与 sim 日
+ * 租金、brands 月租同数），不是各城市场租金。 */
+const CITY_ENTRY_PARAMS = {
+  researchCost: 25000,     // 一趟调研：派人跑城、买数据、请当地同行吃饭
+  researchDays: 5,         // 调研队在外天数；第 2 天先回人口与规模，第 4 天回租金与竞争
+  researchFreshDays: 180,  // 报告半年后过期，选址评估要重新调研
+  researchRedoDays: 90,    // 报告做完 90 天内不重复派队（撤出后重进除外）
+  fastCostMul: 1.15,       // 加速档单店投资 ×1.15（赶工溢价，预算审核真扣）
+  fastDaysMul: 0.75,       // 加速档选址建设 / 招聘培训两站天数 ×0.75
+  rentPerSqm: 120,         // 月租口径 ¥/㎡（sim RENT_PER_SQM / brands rentPerSqm 同数）
+  severWage: 4800,         // 员工安置金基数 元/人（与关差店回炉、收购遣散同口径）
+  penaltyMonths: 2,        // 提前解约违约金 = 月租 × 2 个月，押金不退（同关店口径）
+  recoveryBase: 12000,     // 设备回收基数（设备首批 ¥30,000 的四成，按店龄折）
+  aggStaff: 12,            // 广州聚合店员工数（新店编制 12 人口径）
+  aggArea: 120,            // 聚合店面积口径 ㎡（无明细时的租金基数，同 brands 兜底）
+  repHit: 3,               // 整城撤出后其余门店口碑各扣 3 分（客人会念叨）
+  ratingHit: 0.1,          // 其余门店评分各降 0.1，下限 3.0
+};
+const CITY_PACE_LABEL = { steady: '稳扎', fast: '加速', paused: '暂停' };
+
+function cityEntryState() {
+  const stores = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.stores : null;
+  if (!stores) return { seq: 0, cities: {}, log: [] };
+  let st = stores.cityEntry;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) st = stores.cityEntry = { seq: 0, cities: {}, log: [] };
+  if (!st.cities || typeof st.cities !== 'object') st.cities = {};
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  return st;
+}
+function cityEntryOf(city) {
+  const st = cityEntryState();
+  let c = st.cities[city];
+  if (!c || typeof c !== 'object') c = st.cities[city] = { pace: 'steady', research: null, preferredArea: null, siteEvals: [], exitedDay: null };
+  if (!CITY_PACE_LABEL[c.pace]) c.pace = 'steady';
+  if (!Array.isArray(c.siteEvals)) c.siteEvals = [];
+  return c;
+}
+function cityPace(city) { return PLAN_CITIES[city] ? cityEntryOf(city).pace : 'steady'; }
+function cityPreferredArea(city) { return PLAN_CITIES[city] ? (cityEntryOf(city).preferredArea || null) : null; }
+function cityEntryLog(city, text) {
+  const st = cityEntryState();
+  st.log.unshift({ id: ++st.seq, day: gDay, city, text });
+  if (st.log.length > 40) st.log.length = 40;
+}
+function cityEntryFeed(text) { try { if (typeof feedAdd === 'function') feedAdd('拓展建设中心', '拓展总监', text, '经营'); } catch (e) {} }
+function cityOurStoreCount(city) {
+  try { if (GAME.sel && typeof GAME.sel.ourStoreCountByCity === 'function') return GAME.sel.ourStoreCountByCity(city); } catch (e) {}
+  return (GAME.state.stores.list || []).filter(s => s && s.city === city).length;
+}
+function cityFactsOf(city) {
+  if (typeof cityEntryFacts === 'function') return cityEntryFacts(city);
+  return { city, hasReal: false, population: null, gdp: null, gdpPerCapita: null, retailSales: null, cateringTurnover: null, cateringStores: null, cateringPerCapita: null, compPer10k: null, districts: [] };
+}
+
+/* ---- 新城市调研：花钱派队，报告分三段回来 ---- */
+function cityResearchStatus(city) {
+  const c = cityEntryOf(city), r = c.research;
+  if (!r) return { state: 'none', city };
+  const elapsed = gDay - r.startedDay;
+  if (elapsed >= CITY_ENTRY_PARAMS.researchDays) return { state: 'done', city, research: r, elapsed, stale: elapsed > CITY_ENTRY_PARAMS.researchFreshDays };
+  return { state: 'running', city, research: r, elapsed, remainDays: CITY_ENTRY_PARAMS.researchDays - elapsed };
+}
+function startCityResearch(city) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  const c = cityEntryOf(city);
+  const cur = cityResearchStatus(city);
+  const reentry = c.exitedDay != null && (!c.research || c.research.startedDay <= c.exitedDay);
+  if (cur.state === 'running') return { ok: false, reason: city + '的调研队还在外头，第 ' + (cur.elapsed + 1) + ' 天了，再等 ' + cur.remainDays + ' 天报告就齐了。' };
+  if (cur.state === 'done' && !reentry && cur.elapsed <= CITY_ENTRY_PARAMS.researchRedoDays) return { ok: false, reason: city + '的报告才做完 ' + cur.elapsed + ' 天，先按这份报告走，过一阵子再复核。' };
+  if (!GAME.mut.money.spend(CITY_ENTRY_PARAMS.researchCost, city + '入城调研')) return { ok: false, reason: '现金不够派调研队去' + city + '（要 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '）。' };
+  c.research = { startedDay: gDay, dueDay: gDay + CITY_ENTRY_PARAMS.researchDays, cost: CITY_ENTRY_PARAMS.researchCost, notified: false };
+  cityEntryLog(city, '派调研队去' + city + '摸底，花了 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '，' + CITY_ENTRY_PARAMS.researchDays + ' 天后报告齐全。');
+  cityEntryFeed('调研队出发去' + city + '了，先看人多不多、餐饮盘子大不大，再看租金和对手。');
+  firePlanToast('🧭', '调研队出发去' + city, '花了 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + ' · 报告分段回来，' + CITY_ENTRY_PARAMS.researchDays + ' 天齐全');
+  refreshPlansUI();
+  return { ok: true, city, cost: CITY_ENTRY_PARAMS.researchCost, dueDay: c.research.dueDay };
+}
+/* 报告：没回来的段落 revealed=false、数字不给；查不到的数字为 null 写暂无 */
+function cityResearchReport(city) {
+  const c = cityEntryOf(city), r = c.research, f = cityFactsOf(city);
+  const elapsed = r ? gDay - r.startedDay : -1;
+  const seg1 = !!r && elapsed >= 2;   // 人口与城市规模
+  const seg2 = !!r && elapsed >= 4;   // 餐饮盘子、竞争、租金
+  const done = !!r && elapsed >= CITY_ENTRY_PARAMS.researchDays;
+  const rent120 = CITY_ENTRY_PARAMS.aggArea * CITY_ENTRY_PARAMS.rentPerSqm;
+  let conclusion = null;
+  if (done) {
+    const ours = cityOurStoreCount(city);
+    const bits = [];
+    if (!f.hasReal) bits.push(city + '的公开数字我们手里暂无，这趟主要看商圈和铺位，首店更要小步试水');
+    else {
+      if (f.cateringPerCapita) bits.push('当地人一年在外头吃掉约 ' + fmt(f.cateringPerCapita) + '，盘子不小');
+      if (f.compPer10k != null) bits.push(f.compPer10k >= 80 ? '每万人就有 ' + f.compPer10k + ' 家餐饮店，竞争很挤，位置选不好容易被淹没' : '每万人 ' + f.compPer10k + ' 家餐饮店，竞争还没到贴身肉搏的地步');
+      if (f.cateringStores == null) bits.push('全市餐饮门店数暂无可信数字，竞争强弱只能到商圈里实地看');
+    }
+    bits.push(ours > 0 ? '我们在' + city + '已经有 ' + ours + ' 家店，这份报告主要帮下一家店选位置' : '我们在' + city + '还没有店，首店位置先评估再立项，别一上来铺太多');
+    conclusion = bits.join('；') + '。';
+  }
+  return {
+    city, started: !!r, elapsed: r ? elapsed : null, done,
+    stale: done && elapsed > CITY_ENTRY_PARAMS.researchFreshDays,
+    ourStores: cityOurStoreCount(city), pace: c.pace, exitedDay: c.exitedDay,
+    scale: { revealed: seg1, population: seg1 ? f.population : null, gdp: seg1 ? f.gdp : null, gdpPerCapita: seg1 ? f.gdpPerCapita : null, retailSales: seg1 ? f.retailSales : null, tag: seg1 ? f.tag : null, source: seg1 ? (f.sourceShort || f.source) : null },
+    market: { revealed: seg2, cateringTurnover: seg2 ? f.cateringTurnover : null, cateringStores: seg2 ? f.cateringStores : null, cateringPerCapita: seg2 ? f.cateringPerCapita : null, compPer10k: seg2 ? f.compPer10k : null, rentPerSqm: seg2 ? CITY_ENTRY_PARAMS.rentPerSqm : null, rentExample120: seg2 ? rent120 : null },
+    conclusion,
+  };
+}
+function cityResearchValid(city) {
+  const c = cityEntryOf(city), r = c.research;
+  if (!r || gDay - r.startedDay < CITY_ENTRY_PARAMS.researchDays) return false;
+  if (gDay - r.startedDay > CITY_ENTRY_PARAMS.researchFreshDays) return false;
+  if (c.exitedDay != null && r.startedDay <= c.exitedDay) return false;
+  return true;
+}
+/* 报告齐全那天提醒一次（时钟推进时查；旧档读入不补发过期的） */
+function cityEntryCheckResearch() {
+  const st = cityEntryState();
+  Object.keys(st.cities).forEach(city => {
+    const r = st.cities[city] && st.cities[city].research;
+    if (r && !r.notified && gDay - r.startedDay >= CITY_ENTRY_PARAMS.researchDays) {
+      r.notified = true;
+      if (gDay - r.startedDay <= CITY_ENTRY_PARAMS.researchDays + 1) {
+        firePlanToast('📄', city + '的调研报告齐了', '人口、餐饮盘子、租金与竞争都回来了，可以评估首店位置了');
+        cityEntryFeed(city + '的调研报告齐了，首店开在哪儿可以定下来了。');
+      }
+    }
+  });
+}
+if (typeof GAME !== 'undefined' && GAME.on) GAME.on('time', cityEntryCheckResearch);
+
+/* ---- 首店选址评估：商圈客流 / 竞对 / 租金 / 与自家店距离 ---- */
+function cityAreaFacts(city, area) {
+  /* 广州商圈有客流与竞品基数（citystats 五区 + 科学城）；深圳 / 成都区表
+   * 只有商圈名，客流竞品暂无；上海 / 北京 / 杭州连区表都没有，同样暂无。 */
+  let flow = null, comp = null, spend = null, trade = null;
+  try {
+    if (typeof CITY_TRADE_EXTRA !== 'undefined' && city === '广州' && area === '科学城') {
+      const x = CITY_TRADE_EXTRA['科学城商圈']; flow = x.flow; comp = x.comp; spend = x.spend; trade = '科学城商圈';
+    } else if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY[city]) {
+      const maps = { '广州': (typeof CITY_TRADE_DISTRICT !== 'undefined' ? CITY_TRADE_DISTRICT : {}), '深圳': (typeof CITY_TRADE_DISTRICT_SHENZHEN !== 'undefined' ? CITY_TRADE_DISTRICT_SHENZHEN : {}), '成都': (typeof CITY_TRADE_DISTRICT_CHENGDU !== 'undefined' ? CITY_TRADE_DISTRICT_CHENGDU : {}) };
+      const map = maps[city] || {};
+      let distId = null;
+      Object.keys(map).forEach(k => { if (area.indexOf(k) >= 0) distId = map[k]; });
+      const d = CITY_DISTRICTS_BY_CITY[city].find(x => x.id === distId);
+      if (d) { flow = d.flow; comp = d.comp; spend = d.spend; trade = d.trade; }
+    }
+  } catch (e) {}
+  return { flow, comp, spend, trade };
+}
+function cityDistKm(a, b) {
+  const R = 6371, rad = x => x * Math.PI / 180;
+  const dLa = rad(b[0] - a[0]), dLn = rad(b[1] - a[1]);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLn / 2) ** 2;
+  return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(2);
+}
+function evaluateCitySite(city, area, kind) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
+  if (!cityResearchValid(city)) {
+    const s = cityResearchStatus(city);
+    return { ok: false, reason: s.state === 'running' ? city + '的调研还没回来，先等报告齐了再评估位置。' : '先派调研队去' + city + '摸底，报告齐了再评估首店位置。' };
+  }
+  kind = STORE_KINDS.indexOf(kind) >= 0 ? kind : '快餐';
+  const idx = PLAN_CITIES[city].indexOf(area);
+  const areaSqm = kindArea(kind, idx);
+  const rentMonthly = areaSqm * CITY_ENTRY_PARAMS.rentPerSqm;
+  const af = cityAreaFacts(city, area);
+  const coord = cityCoord(city, idx * 7 + 3);
+  const ownInCity = (GAME.state.stores.list || []).filter(s => s && s.city === city && isFinite(+s.lat) && isFinite(+s.lng));
+  let nearestOwnKm = null, nearestOwnName = null;
+  ownInCity.forEach(s => { const d = cityDistKm(coord, [+s.lat, +s.lng]); if (nearestOwnKm == null || d < nearestOwnKm) { nearestOwnKm = d; nearestOwnName = s.name; } });
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const parts = [];
+  if (af.flow != null) parts.push({ key: 'flow', label: '商圈客流', score: Math.round(clamp(af.flow / 128000 * 100, 5, 100)), weight: 35 });
+  if (af.comp != null) parts.push({ key: 'comp', label: '竞对多少', score: Math.round(clamp(100 - af.comp * 0.35, 5, 100)), weight: 25 });
+  const rentBurden = rentMonthly / (6500 * 30); /* 新店日营收按开店口径中位 ¥6,500 粗算 */
+  parts.push({ key: 'rent', label: '租金压力', score: Math.round(clamp(110 - rentBurden * 400, 5, 100)), weight: 20 });
+  const distScore = nearestOwnKm == null ? 85 : nearestOwnKm >= 3 ? 90 : nearestOwnKm >= 1.5 ? 75 : nearestOwnKm >= 0.8 ? 55 : 35;
+  parts.push({ key: 'dist', label: '与自家店距离', score: distScore, weight: 20 });
+  const wSum = parts.reduce((n, p) => n + p.weight, 0);
+  const score = Math.round(parts.reduce((n, p) => n + p.score * p.weight, 0) / wSum);
+  const partial = af.flow == null || af.comp == null;
+  const grade = score >= 80 ? '值得先看' : score >= 65 ? '可以谈' : score >= 50 ? '谨慎' : '先放一放';
+  const risks = [];
+  if (af.comp != null && af.comp >= 150) risks.push('这个商圈里同行有 ' + af.comp + ' 家，客人选择太多，新店容易被淹没');
+  if (af.flow != null && af.flow < 50000) risks.push('商圈日客流约 ' + (af.flow / 10000).toFixed(1) + ' 万，不算热闹，靠回头客撑');
+  if (nearestOwnKm != null && nearestOwnKm < 1.5) risks.push('离自家' + nearestOwnName + '只有约 ' + nearestOwnKm + ' 公里，两家店会互相分客人');
+  if (rentBurden > 0.12) risks.push('月租 ' + fmt(rentMonthly) + ' 不低，营收跟不上时租金先把利润吃掉');
+  if (partial) risks.push('这个商圈的客流与竞对数暂无，分数只算了租金和距离，签约前要实地蹲点数人头');
+  if (cityPace(city) === 'paused') risks.push(city + '现在是暂停扩张，位置看好了也先别立项');
+  const advice = (score >= 80 ? area + '可以作为' + city + '的首选位置，先去谈铺位。' : score >= 65 ? area + '能谈，但租金和租期要压一压再签。' : score >= 50 ? area + '先别急着定，再看看同城其他商圈。' : area + '暂时不建议，换个商圈再评估。') + (partial ? '（客流竞对暂无，这个分数仅供参考。）' : '');
+  const rec = { day: gDay, city, area, kind, areaSqm, rentMonthly, flow: af.flow, comp: af.comp, spend: af.spend, trade: af.trade, nearestOwnKm, nearestOwnName, score, grade, partial, risks, advice, parts };
+  const c = cityEntryOf(city);
+  c.siteEvals.unshift(rec);
+  if (c.siteEvals.length > 12) c.siteEvals.length = 12;
+  return { ok: true, eval: rec };
+}
+function setCityPreferredArea(city, area) {
+  if (!PLAN_CITIES[city] || PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: '这个位置不在' + city + '的候选商圈里。' };
+  if (!cityResearchValid(city)) return { ok: false, reason: '先把' + city + '的调研做完，再定首店位置。' };
+  const c = cityEntryOf(city);
+  c.preferredArea = area;
+  cityEntryLog(city, city + '首店位置定在' + area + '，下一次立项第一家就开在那里。');
+  firePlanToast('📍', city + '首店定在' + area, '下一次在' + city + '立项，第一家店就落在这个商圈');
+  refreshPlansUI();
+  return { ok: true, city, area };
+}
+
+/* ---- 城市扩张节奏：稳扎 / 加速 / 暂停 ---- */
+function setCityPace(city, pace) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!CITY_PACE_LABEL[pace]) return { ok: false, reason: '节奏只有稳扎、加速、暂停三档。' };
+  const c = cityEntryOf(city);
+  if (c.pace === pace) return { ok: true, city, pace, unchanged: true };
+  c.pace = pace;
+  const say = pace === 'fast' ? city + '改成加速扩张：新计划单店多花 15% 赶工钱，选址建设和招聘培训快一截。'
+    : pace === 'paused' ? city + '暂停扩张：不再立新计划，在跑的计划也先停住。'
+    : city + '回到稳扎稳打：按正常速度和正常投资开店。';
+  cityEntryLog(city, say);
+  cityEntryFeed(say);
+  firePlanToast(pace === 'paused' ? '⏸' : pace === 'fast' ? '⚡' : '🧭', city + '扩张节奏：' + CITY_PACE_LABEL[pace], say);
+  refreshPlansUI();
+  return { ok: true, city, pace };
+}
+
+/* ---- 整城撤出：关店处置、员工安置、品牌影响，全是真账 ---- */
+function cityExitPreview(city) {
+  const pv = { ok: false, city, reasons: [] };
+  if (!PLAN_CITIES[city]) { pv.reasons.push('这座城还不在我们的版图打算里。'); return pv; }
+  const list = GAME.state.stores.list || [];
+  const detailed = list.filter(s => s && s.city === city);
+  /* 广州有 6 家聚合店不在明细表里：撤广州要连聚合店一起算，员工与面积
+   * 按新店编制口径估（每店 12 人、120㎡），其余城市明细即全部。 */
+  const aggCount = city === '广州' ? Math.max(0, (GAME.state.stores.gz || 0) - detailed.length) : 0;
+  pv.detailed = detailed; pv.aggCount = aggCount;
+  pv.storeCount = detailed.length + aggCount;
+  if (!pv.storeCount) { pv.reasons.push('我们在' + city + '还没有店，谈不上撤出。'); return pv; }
+  const active = PLANS.filter(p => p.city === city && p.status === 'active');
+  if (active.length) pv.reasons.push(city + '还有 ' + active.length + ' 个扩张计划在跑，先把计划了结（开业或取消）再撤城。');
+  let staff = 0, penalty = 0, recovery = 0;
+  detailed.forEach(s => {
+    const rent = (typeof s.rentMonthly === 'number' && s.rentMonthly > 0) ? s.rentMonthly
+      : ((typeof s.area === 'number' && s.area > 0) ? s.area : CITY_ENTRY_PARAMS.aggArea) * CITY_ENTRY_PARAMS.rentPerSqm;
+    penalty += rent * CITY_ENTRY_PARAMS.penaltyMonths;
+    staff += (typeof s.staff === 'number' && s.staff > 0) ? s.staff : CITY_ENTRY_PARAMS.aggStaff;
+    const ageDays = (typeof s.openDay === 'number') ? Math.max(0, gDay - s.openDay) : 365;
+    recovery += Math.round(CITY_ENTRY_PARAMS.recoveryBase * Math.max(0.3, 1 - Math.floor(ageDays / 365) * 0.25) / 100) * 100;
+  });
+  if (aggCount) {
+    penalty += aggCount * CITY_ENTRY_PARAMS.aggArea * CITY_ENTRY_PARAMS.rentPerSqm * CITY_ENTRY_PARAMS.penaltyMonths;
+    staff += aggCount * CITY_ENTRY_PARAMS.aggStaff;
+    recovery += aggCount * Math.round(CITY_ENTRY_PARAMS.recoveryBase * 0.75 / 100) * 100;
+  }
+  pv.staff = staff;
+  pv.penalty = Math.round(penalty);
+  pv.severance = staff * CITY_ENTRY_PARAMS.severWage;
+  pv.recovery = recovery;
+  pv.gross = pv.penalty + pv.severance;
+  pv.netCost = pv.gross - pv.recovery;
+  pv.cash = GAME_CASH;
+  pv.shortfall = Math.max(0, pv.gross - GAME_CASH);
+  if (pv.shortfall > 0) pv.reasons.push('撤出' + city + '要先付 ' + fmt(pv.gross) + '（违约金 ' + fmt(pv.penalty) + ' + 员工安置 ' + fmt(pv.severance) + '），账上现金还差 ' + fmt(pv.shortfall) + '，等回款或贷款到账再撤。');
+  try {
+    const fr = GAME.state.franchise;
+    pv.franchiseStores = (fr && Array.isArray(fr.stores)) ? fr.stores.filter(s => s && s.city === city && s.status !== '已关店').length : 0;
+  } catch (e) { pv.franchiseStores = 0; }
+  pv.ok = pv.reasons.length === 0;
+  return pv;
+}
+function exitCity(city) {
+  const pv = cityExitPreview(city);
+  if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
+  /* 先付后收：违约金与安置费一次付清，设备回收随后入账；付不出去零副作用 */
+  if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv };
+  if (pv.recovery > 0) GAME.mut.money.earn(pv.recovery, city + '撤出设备回收');
+  const closing = pv.detailed.slice();
+  const closingIds = new Set(closing.map(s => String(s.id)));
+  const remaining = (GAME.state.stores.list || []).filter(s => s && !closingIds.has(String(s.id)));
+  /* 员工去向：一半转到其他城市的店，其余协商解除；没有店可转就全部解除 */
+  let transferred = 0, released = 0;
+  try {
+    const emp3 = GAME.state.sim2 && GAME.state.sim2.emp3;
+    if (emp3 && emp3.staff) {
+      closing.forEach(s => {
+        const staffList = Array.isArray(emp3.staff[s.id]) ? emp3.staff[s.id] : null;
+        if (!staffList) return;
+        staffList.forEach((e, i) => {
+          if (i % 2 === 0 && remaining.length) {
+            const dest = remaining[transferred % remaining.length];
+            if (!Array.isArray(emp3.staff[dest.id])) emp3.staff[dest.id] = [];
+            emp3.staff[dest.id].push(e); transferred++;
+          } else released++;
+        });
+        delete emp3.staff[s.id];
+      });
+    }
+  } catch (e) {}
+  if (!transferred && !released) {
+    transferred = remaining.length ? Math.ceil(pv.staff / 2) : 0;
+    released = pv.staff - transferred;
+  }
+  try {
+    const emps = GAME.state.employees && GAME.state.employees.list;
+    if (Array.isArray(emps)) {
+      let seen = 0;
+      emps.forEach(e => {
+        if (e && e.storeId != null && closingIds.has(String(e.storeId))) {
+          seen++;
+          if (seen % 2 === 1 && remaining.length) e.storeId = remaining[0].id;
+          else e.status = '离职';
+        }
+      });
+    }
+  } catch (e) {}
+  /* 门店真实退出：明细表、总数、广州数、按城数一起减 */
+  const list = GAME.state.stores.list;
+  for (let i = list.length - 1; i >= 0; i--) if (closingIds.has(String(list[i].id))) list.splice(i, 1);
+  GAME.state.stores.total = Math.max(0, (GAME.state.stores.total || 0) - pv.storeCount);
+  if (city === '广州') GAME.state.stores.gz = Math.max(0, (GAME.state.stores.gz || 0) - pv.storeCount);
+  else if (GAME.state.stores.byCity) GAME.state.stores.byCity[city] = 0;
+  if (GAME.mut.stores && typeof GAME.mut.stores.rebuildByCity === 'function') GAME.mut.stores.rebuildByCity();
+  /* 关店孤儿清理（与关差店回炉同口径）：外卖店面下线、在途单退款取消、
+   * 自营骑手转其他店、配送范围撤下、口碑记录随店走 */
+  try {
+    const plats = GAME.state.platforms;
+    if (plats && Array.isArray(plats.storefronts)) plats.storefronts.forEach(f => {
+      if (f && closingIds.has(String(f.storeId)) && f.status === '营业中') { f.status = '已关店'; f.closedDay = gDay; }
+    });
+  } catch (e) {}
+  try {
+    const deliv = GAME.state.delivery;
+    if (deliv) {
+      if (Array.isArray(deliv.orders) && typeof delivCancelOrder === 'function') {
+        deliv.orders.filter(o => o && closingIds.has(String(o.storeId)) && ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0)
+          .forEach(o => { try { delivCancelOrder(o.id, 'refused'); } catch (e) {} });
+      }
+      if (Array.isArray(deliv.riders)) deliv.riders.forEach(r => {
+        if (r && r.provider === 'self' && closingIds.has(String(r.storeId))) r.storeId = remaining.length ? remaining[0].id : null;
+      });
+      if (Array.isArray(deliv.zones)) deliv.zones = deliv.zones.filter(z => !z || !closingIds.has(String(z.storeId)));
+    }
+  } catch (e) {}
+  /* 品牌影响：客人会念叨一阵，其余门店口碑与评分各降一截 */
+  let repStores = 0;
+  try {
+    const cust = GAME.state.customers;
+    if (cust) {
+      closing.forEach(s => { if (cust.mix) delete cust.mix[s.id]; if (cust.rep) delete cust.rep[s.id]; });
+      if (cust.rep) remaining.forEach(s => {
+        const rep = cust.rep[s.id];
+        if (rep && typeof rep === 'object') { Object.keys(rep).forEach(k => { if (typeof rep[k] === 'number') rep[k] = Math.max(25, Math.min(95, rep[k] - CITY_ENTRY_PARAMS.repHit)); }); repStores++; }
+      });
+    }
+  } catch (e) {}
+  remaining.forEach(s => { if (typeof s.rating === 'number') s.rating = Math.max(3.0, +(s.rating - CITY_ENTRY_PARAMS.ratingHit).toFixed(1)); });
+  const c = cityEntryOf(city);
+  c.exitedDay = gDay; c.pace = 'paused'; c.preferredArea = null;
+  const rec = { day: gDay, city, storeCount: pv.storeCount, staff: pv.staff, transferred, released, penalty: pv.penalty, severance: pv.severance, recovery: pv.recovery, netCost: pv.netCost, franchiseStores: pv.franchiseStores || 0 };
+  if (!Array.isArray(c.exitLog)) c.exitLog = [];
+  c.exitLog.unshift(rec);
+  cityEntryLog(city, '整城撤出' + city + '：关了 ' + pv.storeCount + ' 家店，违约金 ' + fmt(pv.penalty) + '、员工安置 ' + fmt(pv.severance) + '（' + transferred + ' 人转其他城市、' + released + ' 人协商解除），设备回收 ' + fmt(pv.recovery) + '，净花 ' + fmt(pv.netCost) + '。');
+  cityEntryFeed('我们从' + city + '撤出来了，' + pv.storeCount + ' 家店关门，员工该转的转、该安置的安置。客人多少会念叨一阵，其余门店更得把口碑守住。' + (pv.franchiseStores ? city + '的加盟店还在照常营业，不受这次撤出影响。' : ''));
+  firePlanToast('🏳', '已撤出' + city, pv.storeCount + ' 家店关门 · 净花 ' + fmt(pv.netCost) + ' · 全国门店 ' + GAME_STORES + ' 家');
+  if (typeof GAME !== 'undefined' && GAME._bump) GAME._bump();
+  refreshPlansUI();
+  return { ok: true, city, exit: rec, preview: pv, repStores };
+}
+
+/* ---- 界面：扩张页里的「城市进退」卡片 ---- */
+function _ceNum(v, render) { return v == null ? '暂无' : render(v); }
+function renderCityResearchReport(city) {
+  const r = cityResearchReport(city);
+  if (!r.started) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + city + '还没派过调研队。进一座新城之前，先花 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '、' + CITY_ENTRY_PARAMS.researchDays + ' 天把底摸清。</div>';
+  const row = (k, v) => '<div class="kvR"><span>' + k + '</span><b>' + v + '</b></div>';
+  let h = '<div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:6px">' + city + '调研报告' + (r.done ? (r.stale ? '（半年前的了，该复核了）' : '') : '（第 ' + (r.elapsed + 1) + ' 天，报告还没齐）') + '</div>';
+  if (!r.scale.revealed) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">调研队刚到' + city + '，人口和盘子大小要到第 2 天才回来。</div>';
+  else {
+    h += row('常住人口', _ceNum(r.scale.population, v => (v / 10000).toFixed(1) + ' 万人'));
+    h += row('全市生产总值', _ceNum(r.scale.gdp, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    h += row('人均生产总值', _ceNum(r.scale.gdpPerCapita, v => fmt(v)));
+    h += row('社会消费品零售', _ceNum(r.scale.retailSales, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    if (r.scale.source) h += '<div style="font-size:11px;color:var(--mut);font-weight:700;margin:4px 0 8px">数字出处：' + r.scale.source + '</div>';
+  }
+  if (r.scale.revealed && !r.market.revealed) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">餐饮盘子、竞争和租金要到第 4 天才回来。</div>';
+  if (r.market.revealed) {
+    h += row('全年餐饮营业额', _ceNum(r.market.cateringTurnover, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    h += row('全市餐饮门店', _ceNum(r.market.cateringStores, v => (v / 10000).toFixed(1) + ' 万家'));
+    h += row('每万人餐饮店', _ceNum(r.market.compPer10k, v => v + ' 家'));
+    h += row('人均年餐饮消费', _ceNum(r.market.cateringPerCapita, v => fmt(v)));
+    h += row('参考月租', '120㎡ 店约 ' + fmt(r.market.rentExample120) + '（按自家现行 ' + fmt(r.market.rentPerSqm) + '/㎡）');
+  }
+  if (r.conclusion) h += '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">' + r.conclusion + '</div>';
+  return h;
+}
+function renderCitySiteEval(rec) {
+  if (!rec) return '';
+  const row = (k, v) => '<div class="kvR"><span>' + k + '</span><b>' + v + '</b></div>';
+  let h = '<div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:6px">' + rec.city + '·' + rec.area + '（' + rec.kind + ' ' + rec.areaSqm + '㎡）综合 ' + rec.score + ' 分 · ' + rec.grade + '</div>';
+  h += row('商圈日客流', _ceNum(rec.flow, v => (v / 10000).toFixed(1) + ' 万人'));
+  h += row('商圈同行', _ceNum(rec.comp, v => v + ' 家'));
+  h += row('预计月租', fmt(rec.rentMonthly));
+  h += row('离自家最近店', rec.nearestOwnKm == null ? '同城还没有自家店' : rec.nearestOwnName + ' 约 ' + rec.nearestOwnKm + ' 公里');
+  h += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">' + rec.parts.map(p => p.label + ' ' + p.score + ' 分').join(' · ') + '</div>';
+  if (rec.risks.length) h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">要当心：' + rec.risks.join('；') + '。</div>';
+  h += '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:6px">' + rec.advice + '</div>';
+  h += '<button class="actBtn" data-ce-act="prefer" data-city="' + rec.city + '" data-area="' + rec.area + '" style="margin-top:8px">首店就定在这里</button>';
+  return h;
+}
+var _ceView = { city: '成都', area: null, kind: '快餐', lastEval: null };
+function renderCityEntryCard() {
+  const cities = Object.keys(PLAN_CITIES);
+  if (!PLAN_CITIES[_ceView.city]) _ceView.city = '成都';
+  if (!_ceView.area || PLAN_CITIES[_ceView.city].indexOf(_ceView.area) < 0) _ceView.area = PLAN_CITIES[_ceView.city][0];
+  const rows = cities.map(city => {
+    const c = cityEntryOf(city), ours = cityOurStoreCount(city);
+    const rs = cityResearchStatus(city);
+    const rsTxt = rs.state === 'none' ? '没调研过' : rs.state === 'running' ? '调研中 · 还剩 ' + rs.remainDays + ' 天' : rs.stale ? '报告过期了' : '报告已齐';
+    const paceBtns = ['steady', 'fast', 'paused'].map(p => '<button class="actBtn' + (c.pace === p ? '' : ' blue') + '" data-ce-act="pace" data-city="' + city + '" data-pace="' + p + '" style="padding:4px 10px;min-height:32px">' + CITY_PACE_LABEL[p] + '</button>').join(' ');
+    const exitBtn = ours > 0 ? '<button class="actBtn red" data-ce-act="exit" data-city="' + city + '" style="padding:4px 10px;min-height:32px">撤出' + city + '</button>' : '';
+    return '<tr><td><b style="color:#FFF3D6">' + city + '</b>' + (c.exitedDay != null && ours === 0 ? '<br><small style="color:var(--mut)">已撤出</small>' : '') + '</td>'
+      + '<td class="r">' + (ours > 0 ? ours + ' 家' : '还没进') + '</td>'
+      + '<td>' + rsTxt + (c.preferredArea ? '<br><small style="color:var(--mut)">首店定在' + c.preferredArea + '</small>' : '') + '</td>'
+      + '<td><button class="actBtn blue" data-ce-act="research" data-city="' + city + '" style="padding:4px 10px;min-height:32px">派调研队 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '</button> '
+      + '<button class="actBtn blue" data-ce-act="report" data-city="' + city + '" style="padding:4px 10px;min-height:32px">看报告</button></td>'
+      + '<td>' + paceBtns + '</td><td>' + exitBtn + '</td></tr>';
+  }).join('');
+  const areaOpts = PLAN_CITIES[_ceView.city].map(a => '<option' + (a === _ceView.area ? ' selected' : '') + '>' + a + '</option>').join('');
+  const cityOpts = cities.map(c => '<option' + (c === _ceView.city ? ' selected' : '') + '>' + c + '</option>').join('');
+  const kindOpts = STORE_KINDS.map(k => '<option' + (k === _ceView.kind ? ' selected' : '') + '>' + k + '</option>').join('');
+  return '<div class="miniCard glass" style="margin-bottom:12px" id="cityEntryCard"><h4>城市进退</h4>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">进一座新城之前，先派人去摸底，首店位置评估好了再立项；站不住的城，撤出来也要把违约金和员工安置算清。加速扩张单店多花 15% 赶工钱，选址建设和招聘培训快一截；暂停的城不再立新计划，在跑的也先停住。</div>'
+    + '<table class="pl"><tr><th>城市</th><th class="r">我们的店</th><th>调研</th><th></th><th>扩张节奏</th><th></th></tr>' + rows + '</table>'
+    + '<div id="ceReport" style="margin-top:12px">' + renderCityResearchReport(_ceView.city) + '</div>'
+    + '<div style="border-top:1px solid rgba(255,255,255,.08);margin-top:12px;padding-top:12px"><div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:8px">首店开在哪儿</div>'
+    + '<div class="formGrid"><div><label>城市</label><select id="ceCity">' + cityOpts + '</select></div><div><label>商圈</label><select id="ceArea">' + areaOpts + '</select></div><div><label>业态</label><select id="ceKind">' + kindOpts + '</select></div></div>'
+    + '<button class="actBtn" data-ce-act="eval">评估这个位置</button>'
+    + '<div id="ceEval" style="margin-top:10px">' + renderCitySiteEval(_ceView.lastEval) + '</div>'
+    + '<div id="ceMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div></div>';
+}
+function _ceRerender(msg) {
+  const card = document.getElementById('cityEntryCard');
+  if (card && card.parentNode) { const tmp = document.createElement('div'); tmp.innerHTML = renderCityEntryCard(); card.parentNode.replaceChild(tmp.firstChild, card); }
+  if (msg) { const m = document.getElementById('ceMsg'); if (m) m.textContent = msg; }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-ce-act]');
+  if (!b) return;
+  const act = b.dataset.ceAct, city = b.dataset.city;
+  if (act === 'research') { const r = startCityResearch(city); _ceView.city = city; _ceRerender(r.ok ? '✔ 调研队已出发去' + city + '，报告分段回来。' : r.reason); }
+  else if (act === 'report') { _ceView.city = city; _ceView.area = PLAN_CITIES[city][0]; _ceRerender(); }
+  else if (act === 'pace') { const r = setCityPace(city, b.dataset.pace); _ceRerender(r.ok ? '✔ ' + city + '扩张节奏：' + CITY_PACE_LABEL[b.dataset.pace] : r.reason); }
+  else if (act === 'prefer') { const r = setCityPreferredArea(city, b.dataset.area); _ceRerender(r.ok ? '✔ ' + city + '首店定在' + b.dataset.area + '，下一次立项第一家就开在那里。' : r.reason); }
+  else if (act === 'eval') {
+    const cs = document.getElementById('ceCity'), as = document.getElementById('ceArea'), ks = document.getElementById('ceKind');
+    _ceView.city = cs ? cs.value : _ceView.city; _ceView.area = as ? as.value : _ceView.area; _ceView.kind = ks ? ks.value : _ceView.kind;
+    const r = evaluateCitySite(_ceView.city, _ceView.area, _ceView.kind);
+    _ceView.lastEval = r.ok ? r.eval : null;
+    _ceRerender(r.ok ? '' : r.reason);
+  }
+  else if (act === 'exit') {
+    if (b.dataset.armed !== '1') {
+      const pv = cityExitPreview(city);
+      b.dataset.armed = '1'; b.textContent = '确认撤出' + city;
+      const m = document.getElementById('ceMsg');
+      if (m) m.textContent = pv.ok
+        ? '撤出' + city + '要关 ' + pv.storeCount + ' 家店：违约金 ' + fmt(pv.penalty) + '、员工安置 ' + fmt(pv.severance) + '（' + pv.staff + ' 人），设备回收 ' + fmt(pv.recovery) + '，净花 ' + fmt(pv.netCost) + '。其余门店口碑会受点影响。想好了再点一次确认。'
+        : pv.reasons.join('');
+      return;
+    }
+    const r = exitCity(city);
+    _ceView.city = city;
+    _ceRerender(r.ok ? '✔ 已撤出' + city + '，净花 ' + fmt(r.exit.netCost) + '。想再回去，先重新调研。' : r.reason);
+  }
+});
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'ceCity') { _ceView.city = e.target.value; _ceView.area = PLAN_CITIES[_ceView.city][0]; _ceView.lastEval = null; _ceRerender(); }
+});
+/* 对外入口（与 brands 等域同款挂法，方便其他页面调用） */
+try {
+  if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.cityEntry = { research: startCityResearch, report: cityResearchReport, evaluateSite: evaluateCitySite, preferArea: setCityPreferredArea, setPace: setCityPace, exitPreview: cityExitPreview, exit: exitCity };
+} catch (e) {}
 /* ================= 总部 · 8 大跨部门管理系统 ================= */
 /* v2.4：城市面板订阅（原在扩张计划块内，expand.js 纳入 BLOCKS 前移到块外，行为不变） */
 if (typeof GAME !== 'undefined' && GAME.on && typeof refreshCityPanel === 'function') { GAME.on('stores', refreshCityPanel); GAME.on('time', refreshCityPanel); }
@@ -16383,6 +16921,40 @@ function cityDrawCurve(ctx, W, H, day, min, city) {
   ctx.arc(nx, py(c.hours[c.nowHour] || 0), 3.5, 0, 6.29); ctx.fill();
 }
 
+/* ---- 入城调研事实（v2.32 城市进入策略） ----
+ * 与 cityReal 不同：这里绝不回退广州。上海 / 北京 / 杭州没有已核实的
+ * 城市数据，hasReal=false、各项为 null，调研报告显示「暂无」，不编造；
+ * 深圳 / 成都只有人口 / GDP / 社零，餐饮规模与门店数同样保持 null。
+ * compPer10k = 餐饮门店数 / 常住人口（每万人），两数都有才算。 */
+function cityEntryFacts(city) {
+  var k = _cityKey(city);
+  var dists = k ? (CITY_DISTRICTS_BY_CITY[k] || []) : [];
+  if (!k) {
+    return {
+      city: city || null, hasReal: false, name: null, tag: null, source: null,
+      population: null, gdp: null, gdpPerCapita: null, retailSales: null,
+      cateringTurnover: null, cateringStores: null, cateringPerCapita: null,
+      compPer10k: null, districts: [],
+    };
+  }
+  var R = CITY_REAL_BY_CITY[k];
+  var meta = CITY_META[k] || {};
+  return {
+    city: k, hasReal: true, name: R.name, tag: meta.tag || null,
+    source: R.source, sourceShort: meta.sourceShort || null, year: R.year,
+    population: R.population, gdp: R.gdp, gdpPerCapita: R.gdpPerCapita,
+    retailSales: R.retailSales,
+    cateringTurnover: (R.cateringTurnover == null ? null : R.cateringTurnover),
+    cateringStores: (R.cateringStores == null ? null : R.cateringStores),
+    cateringPerCapita: (R.cateringPerCapita == null ? null : R.cateringPerCapita),
+    compPer10k: (R.cateringStores > 0 && R.population > 0)
+      ? +(R.cateringStores / R.population * 10000).toFixed(1) : null,
+    districts: dists.map(function (d) {
+      return { id: d.id, name: d.name, trade: d.trade, flow: d.flow, spend: d.spend, comp: d.comp };
+    }),
+  };
+}
+
 var CITYSTATS = {
   REAL: CITY_REAL, REAL_SHENZHEN: CITY_REAL_SHENZHEN, REAL_CHENGDU: CITY_REAL_CHENGDU,
   REAL_BY_CITY: CITY_REAL_BY_CITY, META: CITY_META,
@@ -16399,7 +16971,7 @@ var CITYSTATS = {
   storeDistrict: cityStoreDistrict, rivals: cityRivals, categoryHeat: cityCategoryHeat,
   prices: cityPrices, eventsToday: cityEventsToday, holidayToday: cityHolidayToday,
   histLoad: cityHistLoad, histRecord: cityHistRecord, shareTrend: cityShareTrend,
-  delivery: cityDelivery, panelValues: cityPanelValues,
+  delivery: cityDelivery, panelValues: cityPanelValues, entryFacts: cityEntryFacts,
   drawHeat: cityDrawHeat, drawCurve: cityDrawCurve,
 };
 /* ================= twin 本地存档 v1.0：twinsave.js 快照/恢复 + save.js 存档系统 ================= */
@@ -16942,7 +17514,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.31；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.32；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -16958,7 +17530,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.31',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.32',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -17030,7 +17602,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.31';
+var TWIN_GAME_VERSION = 'v2.32';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -24316,6 +24888,51 @@ var CUST_COUPON_MIN = 15, CUST_COUPON_MAX = 30, CUST_COUPON_DEFAULT = 20;
 var CUST_REVIEW_CAP = 30;
 var CUST_REVIEW_SIGNAL_MIN = 4;                        // 当日最强信号绝对值达此线才生成评价（暂定）
 
+/* ================= v2.32 顾客旅程参数（排队叫号 / 桌台周转 / 五处照面 / 熟客） =================
+ * 真账口径（不双计）：叫号只改客人愿意等多久（cust2 耐心）与选店时对排队的
+ * 顾虑（cust2 queueRatio），流失仍由逐客推进真产生、没结账就没营收；
+ * 桌台增减直接改 store.seats（座位容量与需求基数同源）；布局只改平均用餐
+ * 时长（sim.js eating 站读取，默认 35 分钟与旧版逐分一致）与口碑目标里的
+ * 客层好恶；五处照面分只进口碑目标（custTargetOf），不另乘客流；
+ * 熟客招呼只乘需求基数里熟客那一份（cust2 custDemandBase），不进口碑。
+ * 默认全零变化：未动过的店耐心/排队顾虑/需求三项均为 1、用餐 35 分钟、
+ * 照面分 70（目标修正 0）、无日费。状态挂 GAME.state.customers.journey，
+ * 随存档整体克隆，格式仍为 1，旧档缺字段自愈。 */
+var CUSTJ_QUEUE = [ /* 排队档位：0 现场排队 / 1 取号叫号 / 2 手机取号到号提醒 */
+  { name: '现场排队', setup: 0, daily: 0, patience: 1, queueRatio: 1 },
+  { name: '取号叫号', setup: 9000, daily: 80, patience: 1.3, queueRatio: 0.85 },
+  { name: '手机取号 · 到号提醒', setup: 16000, daily: 150, patience: 1.5, queueRatio: 0.7 },
+];
+var CUSTJ_SEATS_PER_TABLE = 4;        // 一张桌按 4 个座位增减
+var CUSTJ_TABLE_ADD_COST = 2800;      // 加一张桌（桌椅 + 摆位）
+var CUSTJ_TABLE_REMOVE_REFUND = 700;  // 撤一张桌，旧桌椅折价回收
+var CUSTJ_SEATS_MIN = 20;
+var CUSTJ_SEATS_MAX = 160;
+var CUSTJ_SEATS_GROWTH = 1.5;         // 座位最多加到原有的一倍半（铺面就这么大）
+var CUSTJ_LAYOUTS = {
+  standard: { name: '照旧摆桌', mealMin: 35, cost: 0, adj: { office: 0, student: 0, family: 0, tourist: 0 } },
+  compact: { name: '小桌拼桌 · 快进快出', mealMin: 29, cost: 4500, adj: { office: 1.5, student: 1, family: -2, tourist: 0 } },
+  family: { name: '大桌分区 · 慢慢吃', mealMin: 42, cost: 4500, adj: { office: -1, student: 0, family: 2.5, tourist: 1 } },
+};
+var CUSTJ_LAYOUT_COOLDOWN = 14;       // 改布局后 14 天内不再折腾
+var CUSTJ_TOUCHES = ['welcome', 'order', 'serve', 'pay', 'farewell'];
+var CUSTJ_TOUCH_LABEL = { welcome: '迎宾', order: '点单', serve: '上菜', pay: '结账', farewell: '送客' };
+var CUSTJ_TOUCH_BASE = 70;            // 照面分常态线，目标修正以此为零点
+var CUSTJ_TOUCH_GAIN = 7;             // 练一次涨多少分
+var CUSTJ_TOUCH_CAP = 95;
+var CUSTJ_TOUCH_COOLDOWN = 7;
+var CUSTJ_TOUCH_COST_BASE = 1800, CUSTJ_TOUCH_COST_SEAT = 20;
+var CUSTJ_TOUCH_TARGET_W = 0.18;      // 平均照面分每高常态 1 分，口碑目标抬多少
+var CUSTJ_TOUCH_TARGET_CAP = 4.5;
+var CUSTJ_TOUCH_SEG_W = { office: 0.8, student: 0.9, family: 1.15, tourist: 1 };
+var CUSTJ_TOUCH_DRIFT = 0.2;          // 每日向当日实况靠拢两成（练出来的慢慢回落）
+var CUSTJ_GREET_SETUP = 6000, CUSTJ_GREET_DAILY = 120;
+var CUSTJ_GREET_LIFT = 0.08;          // 熟客那一份客人多来 8%
+var CUSTJ_TREAT_SEAT_COST = 35;       // 赠小菜一期按座位算钱
+var CUSTJ_TREAT_GAIN = 4;             // 迎宾 / 送客各涨 4 分
+var CUSTJ_TREAT_COOLDOWN = 7;
+var CUSTJ_HISTORY_CAP = 14;
+
 var CUST_READY = false; // 就绪旗：函数声明会提升、var 不会，守卫只认它（同 DELIV_READY 教训）
 
 /* ================= 小工具 ================= */
@@ -24420,6 +25037,7 @@ function custState() {
   if (typeof st._delivSeen !== 'number') st._delivSeen = 0;
   if (!st.priceFx) st.priceFx = {};
   if (!st.freshFx) st.freshFx = {};
+  _custJourneyEnsure(st); // v2.32 顾客旅程：旧档无 journey 时补空壳，不造历史
   return st;
 }
 /* 只读窥视（纯函数用）：不触发懒种子 */
@@ -24672,6 +25290,9 @@ function custTargetOf(st, store, seg, sig) {
   }
   var ff = st.freshFx[store.id];
   if (ff && custNowDay() <= ff.until && typeof CUST_FRESH_TARGET[seg] === 'number') t += CUST_FRESH_TARGET[seg];
+  /* v2.32：五处照面分与桌台布局的好恶只进目标值这一处（不另乘客流，防双计）；
+   * 未动过的店照面分恒 70、布局照旧，本项为 0，旧口径逐分不变。 */
+  t += custJourneyTargetAdj(store, seg);
   return _custClamp(t, CUST_TARGET_MIN, CUST_TARGET_MAX);
 }
 
@@ -24829,6 +25450,10 @@ function _custDayStep(st, endedDay, newDay) {
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }
     }
     sigByStore[s.id] = sig;
+    /* v2.32 顾客旅程日结：照面分向当日实况靠拢、昨日排队/翻台落账、叫号与
+     * 熟客招呼的日费真扣（扣不出就停掉该项，不欠账）。在目标靠拢之前跑，
+     * 当日照面分即影响当日口碑目标。 */
+    _custJourneyDayStep(st, s, endedDay, sig);
     /* v2.5 监管触发源最小前置：居民区门店油烟 / 噪音投诉、新菜宣传期宣传不符投诉。
      * 只补产生条件：每店每日每类至多 1 条，种子判定，快进与逐日一致。 */
     if (custZoneCat(s.zone) === '居民区' && typeof s.health === 'number' && s.health < CUST_SMOKE_HEALTH_LINE) {
@@ -24901,10 +25526,398 @@ function _custDayStep(st, endedDay, newDay) {
   st.stats._day = newDay;
 }
 
+/* ================= v2.32 顾客旅程：排队叫号 / 桌台周转 / 五处照面 / 熟客 =================
+ * 状态挂 st.journey.stores[storeId]（随 customers 域整体进存档，格式仍为 1）。
+ * 条目懒建：排队峰值观测（cust2 每切片报数）或玩家第一次动手时建；
+ * 只读展示（custJourneyData）不建条目、不写状态。
+ * 真账通道各走一处（见参数区注释），流失/结账/营收仍由逐客推进产生，
+ * 本节不另记一笔客人、不另发一笔钱（费用走 money.spend/earn 真扣真退）。 */
+function _custJourneyBlank(store) {
+  var touch = {}, touchLast = {};
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) { touch[CUSTJ_TOUCHES[i]] = CUSTJ_TOUCH_BASE; touchLast[CUSTJ_TOUCHES[i]] = -10000; }
+  return {
+    queueLevel: 0, layout: 'standard',
+    baseSeats: (store && typeof store.seats === 'number' && store.seats > 0) ? store.seats : 40,
+    tablesNet: 0, touch: touch, touchLast: touchLast,
+    layoutLast: -10000, treatLast: -10000, greet: false,
+    regularShare: null, regularDay: -1,
+    peakQueue: 0, peakDay: -1, spentTotal: 0, dailyCostLast: 0, note: '', history: [],
+  };
+}
+function _custJourneyEnsure(st) {
+  if (!st.journey || typeof st.journey !== 'object') st.journey = { stores: {} };
+  if (!st.journey.stores || typeof st.journey.stores !== 'object') st.journey.stores = {};
+  for (var id in st.journey.stores) {
+    var j = st.journey.stores[id];
+    if (!j || typeof j !== 'object') { st.journey.stores[id] = _custJourneyBlank(custStoreById(isNaN(+id) ? id : +id)); continue; }
+    var blank = _custJourneyBlank(custStoreById(isNaN(+id) ? id : +id));
+    for (var k in blank) if (j[k] === undefined) j[k] = blank[k];
+    if (!j.touch || typeof j.touch !== 'object') j.touch = blank.touch;
+    if (!j.touchLast || typeof j.touchLast !== 'object') j.touchLast = blank.touchLast;
+    for (var t = 0; t < CUSTJ_TOUCHES.length; t++) {
+      if (typeof j.touch[CUSTJ_TOUCHES[t]] !== 'number') j.touch[CUSTJ_TOUCHES[t]] = CUSTJ_TOUCH_BASE;
+      if (typeof j.touchLast[CUSTJ_TOUCHES[t]] !== 'number') j.touchLast[CUSTJ_TOUCHES[t]] = -10000;
+    }
+    if (!CUSTJ_QUEUE[j.queueLevel]) j.queueLevel = 0;
+    if (!CUSTJ_LAYOUTS[j.layout]) j.layout = 'standard';
+    if (!Array.isArray(j.history)) j.history = [];
+  }
+  return st.journey;
+}
+/* 只读窥视（热路径用）：不建条目、不触发懒种子 */
+function _custJourneyPeek(storeId) {
+  var st = _custPeek();
+  if (!st || !st.journey || !st.journey.stores) return null;
+  return st.journey.stores[storeId] || null;
+}
+function custJourneyOf(store) {
+  if (!store || store.id == null) return null;
+  var st = custState();
+  if (!st.journey.stores[store.id]) st.journey.stores[store.id] = _custJourneyBlank(store);
+  return st.journey.stores[store.id];
+}
+/* 熟客占比：会员在客人中的份量，按这家店的客层构成加权会员占比
+ * （member 域 sel.memberShare 优先，未加载时回退 customers.members.bySeg，
+ * 与宽容垫同一数据源）。只在展示/动作/日结时算，热路径读缓存值。 */
+function custJourneyRegularShare(store) {
+  if (!store) return 0;
+  var st = _custPeek();
+  var mix = custMixOfStore(store, st);
+  var sum = 0;
+  for (var i = 0; i < CUST_SEGS.length; i++) {
+    var seg = CUST_SEGS[i], share = null;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberShare === 'function') share = GAME.sel.memberShare(store.id, seg); } catch (e) { share = null; }
+    if (typeof share !== 'number') share = (st && st.members && st.members.bySeg && typeof st.members.bySeg[seg] === 'number') ? st.members.bySeg[seg] : CUST_MEMBER_BY_SEG[seg];
+    sum += (mix[seg] || 0) * share;
+  }
+  return _custClamp(sum, 0, 1);
+}
+/* ---- 热路径因子（cust2 / sim 调用，只读窥视，未动过的店恒为中性值） ---- */
+function custJourneyPatienceFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_QUEUE[j.queueLevel].patience : 1;
+}
+function custJourneyQueueRatioFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_QUEUE[j.queueLevel].queueRatio : 1;
+}
+function custJourneyDemandFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  if (!j || !j.greet || typeof j.regularShare !== 'number') return 1;
+  return 1 + j.regularShare * CUSTJ_GREET_LIFT;
+}
+function custJourneyMealMin(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_LAYOUTS[j.layout].mealMin : CUSTJ_LAYOUTS.standard.mealMin;
+}
+/* 口碑目标修正：照面平均分（常态 70 为零点）+ 布局客层好恶，只进目标一处 */
+function custJourneyTargetAdj(store, seg) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  if (!j) return 0;
+  var sum = 0;
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
+  var avg = sum / CUSTJ_TOUCHES.length;
+  var adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
+  adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
+  adj += (CUSTJ_LAYOUTS[j.layout].adj[seg] || 0);
+  return adj;
+}
+/* 排队峰值观测：cust2 建候选集时每切片报一次门口人数（真观测，不估算） */
+function custJourneyNoteQueue(store, queue, day) {
+  if (!store || store.id == null || typeof queue !== 'number') return;
+  if (typeof day !== 'number') day = custNowDay();
+  /* 热路径：条目已在就直接更新，不走 custState 全量补齐（每店每切片一次） */
+  var j = _custJourneyPeek(store.id) || custJourneyOf(store);
+  if (!j) return;
+  if (j.peakDay !== day) { j.peakDay = day; j.peakQueue = queue; }
+  else if (queue > j.peakQueue) j.peakQueue = queue;
+}
+function _custJourneySpend(j, amount, why) {
+  if (!(amount > 0)) return true;
+  var ok = false;
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') ok = GAME.mut.money.spend(amount, why); } catch (e) { ok = false; }
+  if (ok && j) j.spentTotal += amount;
+  return ok;
+}
+function _custJourneyFail(reason) { return { ok: false, reason: reason }; }
+function _custJourneyStore(storeId) {
+  var s = custStoreById(storeId);
+  if (!s && typeof storeId === 'string' && !isNaN(+storeId)) s = custStoreById(+storeId);
+  return s;
+}
+/* ---- 动作（全部真扣钱，扣不出不生效） ---- */
+function custJourneySetQueue(storeId, level) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  level = Math.round(+level || 0);
+  if (!CUSTJ_QUEUE[level]) return _custJourneyFail('这个排队法子店里用不了。');
+  var j = custJourneyOf(s);
+  if (level === j.queueLevel) return _custJourneyFail('店里已经是这个排队法子了。');
+  var cost = Math.max(0, CUSTJ_QUEUE[level].setup - CUSTJ_QUEUE[j.queueLevel].setup);
+  if (cost > 0 && !_custJourneySpend(j, cost, '门店排队叫号 ' + s.name)) return _custJourneyFail('现金不够，叫号的事先放一放。');
+  j.queueLevel = level; j.note = '';
+  return { ok: true, cost: cost, level: level, daily: CUSTJ_QUEUE[level].daily };
+}
+function custJourneyTables(storeId, delta) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  delta = Math.round(+delta || 0);
+  if (!delta || Math.abs(delta) > 3) return _custJourneyFail('一次最多增减三张桌。');
+  var j = custJourneyOf(s);
+  var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
+  var after = seats + delta * CUSTJ_SEATS_PER_TABLE;
+  var cap = Math.min(CUSTJ_SEATS_MAX, Math.ceil(j.baseSeats * CUSTJ_SEATS_GROWTH));
+  if (delta > 0 && after > cap) return _custJourneyFail('铺面就这么大，桌子再加就转不开身了。');
+  if (delta < 0 && after < CUSTJ_SEATS_MIN) return _custJourneyFail('桌子再撤，客人来了没地方坐。');
+  var cost = 0, refund = 0;
+  if (delta > 0) {
+    cost = delta * CUSTJ_TABLE_ADD_COST;
+    if (!_custJourneySpend(j, cost, '门店加桌 ' + s.name)) return _custJourneyFail('现金不够，加桌的事先放一放。');
+  } else {
+    refund = -delta * CUSTJ_TABLE_REMOVE_REFUND;
+    try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') GAME.mut.money.earn(refund, '门店撤桌回收 ' + s.name); } catch (e) {}
+    j.spentTotal -= refund;
+  }
+  s.seats = after; /* 座位容量与需求基数同源，改一处两处都真 */
+  j.tablesNet += delta; j.note = '';
+  return { ok: true, cost: cost, refund: refund, seats: after, tables: Math.round(after / CUSTJ_SEATS_PER_TABLE) };
+}
+function custJourneyLayoutCost(store) { return CUSTJ_LAYOUTS.compact.cost + Math.round((store.seats || 40) * 10); }
+function custJourneySetLayout(storeId, layout) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  if (!CUSTJ_LAYOUTS[layout]) return _custJourneyFail('这个摆法店里摆不下。');
+  var j = custJourneyOf(s);
+  if (layout === j.layout) return _custJourneyFail('店里已经是这个摆法了。');
+  var left = CUSTJ_LAYOUT_COOLDOWN - (custNowDay() - j.layoutLast);
+  if (left > 0) return _custJourneyFail('刚折腾过摆桌，店员还没顺手，再等 ' + left + ' 天。');
+  var cost = custJourneyLayoutCost(s);
+  if (!_custJourneySpend(j, cost, '门店改摆桌 ' + s.name)) return _custJourneyFail('现金不够，改摆桌的事先放一放。');
+  j.layout = layout; j.layoutLast = custNowDay(); j.note = '';
+  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin };
+}
+function custJourneyTouchCost(store) { return CUSTJ_TOUCH_COST_BASE + Math.round((store.seats || 40) * CUSTJ_TOUCH_COST_SEAT); }
+function custJourneyTrainTouch(storeId, touch) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  if (CUSTJ_TOUCHES.indexOf(touch) < 0) return _custJourneyFail('没这一处照面。');
+  var j = custJourneyOf(s);
+  var left = CUSTJ_TOUCH_COOLDOWN - (custNowDay() - j.touchLast[touch]);
+  if (left > 0) return _custJourneyFail('这处刚练过，再等 ' + left + ' 天再练。');
+  if (j.touch[touch] >= CUSTJ_TOUCH_CAP) return _custJourneyFail('这处已经练到头了，客人挑不出毛病。');
+  var cost = custJourneyTouchCost(s);
+  if (!_custJourneySpend(j, cost, '门店练服务 ' + s.name)) return _custJourneyFail('现金不够，练服务的事先放一放。');
+  j.touch[touch] = Math.min(CUSTJ_TOUCH_CAP, j.touch[touch] + CUSTJ_TOUCH_GAIN);
+  j.touchLast[touch] = custNowDay(); j.note = '';
+  return { ok: true, cost: cost, touch: touch, score: j.touch[touch] };
+}
+function custJourneySetGreet(storeId, on) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  var j = custJourneyOf(s);
+  on = !!on;
+  if (on === !!j.greet) return _custJourneyFail(on ? '店员已经在认熟客了。' : '店里本来就没在认熟客。');
+  var cost = 0;
+  if (on) {
+    cost = CUSTJ_GREET_SETUP;
+    if (!_custJourneySpend(j, cost, '门店认熟客 ' + s.name)) return _custJourneyFail('现金不够，认熟客的事先放一放。');
+    j.regularShare = custJourneyRegularShare(s);
+    j.regularDay = custNowDay();
+  }
+  j.greet = on; j.note = '';
+  return { ok: true, cost: cost, greet: on, daily: on ? CUSTJ_GREET_DAILY : 0, regularShare: j.regularShare };
+}
+function custJourneyTreat(storeId) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  var j = custJourneyOf(s);
+  var left = CUSTJ_TREAT_COOLDOWN - (custNowDay() - j.treatLast);
+  if (left > 0) return _custJourneyFail('小菜刚赠过一轮，再等 ' + left + ' 天。');
+  var cost = Math.round((s.seats || 40) * CUSTJ_TREAT_SEAT_COST);
+  if (!_custJourneySpend(j, cost, '熟客赠小菜 ' + s.name)) return _custJourneyFail('现金不够，赠小菜的事先放一放。');
+  j.touch.welcome = Math.min(CUSTJ_TOUCH_CAP, j.touch.welcome + CUSTJ_TREAT_GAIN);
+  j.touch.farewell = Math.min(CUSTJ_TOUCH_CAP, j.touch.farewell + CUSTJ_TREAT_GAIN);
+  j.treatLast = custNowDay(); j.note = '';
+  return { ok: true, cost: cost };
+}
+/* ---- 日结（_custDayStep 内调用）：照面回落、昨日账落历史、日费真扣 ---- */
+function _custJourneyDayStats(day, storeId) {
+  try {
+    var c2 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2) ? GAME.state.sim2.cust : null;
+    var ds = c2 && c2.dayStats && c2.dayStats[day] && c2.dayStats[day][storeId];
+    return ds || null;
+  } catch (e) { return null; }
+}
+function _custJourneySnapshot(j, store, day) {
+  var ds = _custJourneyDayStats(day, store.id);
+  if (!ds) return null;
+  var tables = Math.max(1, Math.round((store.seats || 40) / CUSTJ_SEATS_PER_TABLE));
+  var dinePaid = (ds.paidByChannel && typeof ds.paidByChannel.dine === 'number') ? ds.paidByChannel.dine : null;
+  var row = {
+    day: day, arrived: ds.arrived || 0, paid: ds.paid || 0, dinePaid: dinePaid,
+    lost: ds.lost || 0,
+    lostWait: (ds.lostReason && ds.lostReason.wait_timeout) || 0,
+    lostFull: (ds.lostReason && ds.lostReason.queue_full) || 0,
+    waitAvg: (ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
+    turnover: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
+    peakQueue: (j.peakDay === day) ? j.peakQueue : null,
+  };
+  j.history = j.history.filter(function (h) { return h.day !== day; });
+  j.history.push(row);
+  if (j.history.length > CUSTJ_HISTORY_CAP) j.history = j.history.slice(j.history.length - CUSTJ_HISTORY_CAP);
+  return row;
+}
+function _custJourneyDayStep(st, store, endedDay, sig) {
+  var j = _custJourneyPeek(store.id);
+  if (!j) return; /* 没观测到排队、玩家也没动过的店：不建条目、不扣钱 */
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) {
+    var k = CUSTJ_TOUCHES[i];
+    j.touch[k] = Math.round((j.touch[k] + (CUSTJ_TOUCH_BASE - j.touch[k]) * 0.08) * 10) / 10;
+  }
+  _custJourneySnapshot(j, store, endedDay);
+  var daily = 0;
+  if (j.queueLevel > 0) {
+    var qd = CUSTJ_QUEUE[j.queueLevel].daily;
+    if (_custJourneySpend(j, qd, '门店排队叫号日费 ' + store.name)) daily += qd;
+    else { j.queueLevel = 0; j.note = '现金不够，取号叫号先停了，门口又回到现场排队。'; }
+  }
+  if (j.greet) {
+    if (_custJourneySpend(j, CUSTJ_GREET_DAILY, '门店认熟客日费 ' + store.name)) {
+      daily += CUSTJ_GREET_DAILY;
+      j.regularShare = custJourneyRegularShare(store);
+      j.regularDay = endedDay;
+    } else { j.greet = false; j.note = '现金不够，认熟客先停了，熟客进门没人招呼了。'; }
+  }
+  j.dailyCostLast = daily;
+}
+/* ---- 展示读数（只读，不建条目）：排队/桌台/照面/熟客一店全貌 ---- */
+function custJourneyData(storeId) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return null;
+  var day = custNowDay();
+  var j = _custJourneyPeek(s.id) || _custJourneyBlank(s);
+  var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
+  var tables = Math.max(1, Math.round(seats / CUSTJ_SEATS_PER_TABLE));
+  var mealMin = CUSTJ_LAYOUTS[j.layout].mealMin;
+  var f = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') f = SIM.flowState(s); } catch (e) { f = null; }
+  var queue = f ? (f.queue || 0) : 0;
+  var inStore = f ? ((f.seated || 0) + (f.toCook || 0) + (f.cooking || 0) + (f.ready || 0) + (f.served || 0) + (f.paying || 0)) : 0;
+  var ds = _custJourneyDayStats(day, s.id);
+  var dinePaid = (ds && ds.paidByChannel && typeof ds.paidByChannel.dine === 'number') ? ds.paidByChannel.dine : null;
+  var y = null;
+  for (var i = j.history.length - 1; i >= 0; i--) if (j.history[i].day < day) { y = j.history[i]; break; }
+  if (!y) {
+    var yds = _custJourneyDayStats(day - 1, s.id);
+    if (yds) {
+      var yDine = (yds.paidByChannel && typeof yds.paidByChannel.dine === 'number') ? yds.paidByChannel.dine : null;
+      y = { day: day - 1, arrived: yds.arrived || 0, paid: yds.paid || 0, dinePaid: yDine, lost: yds.lost || 0,
+        lostWait: (yds.lostReason && yds.lostReason.wait_timeout) || 0,
+        lostFull: (yds.lostReason && yds.lostReason.queue_full) || 0,
+        waitAvg: (yds.waitN > 0) ? Math.round(yds.waitSumMin / yds.waitN * 10) / 10 : null,
+        turnover: (yDine != null) ? Math.round(yDine / tables * 100) / 100 : null, peakQueue: null };
+    }
+  }
+  var touchAvg = 0;
+  for (var t = 0; t < CUSTJ_TOUCHES.length; t++) touchAvg += j.touch[CUSTJ_TOUCHES[t]];
+  touchAvg = Math.round(touchAvg / CUSTJ_TOUCHES.length * 10) / 10;
+  return {
+    storeId: s.id, storeName: s.name, day: day,
+    queueLevel: j.queueLevel, queueName: CUSTJ_QUEUE[j.queueLevel].name,
+    queue: queue, peakQueue: (j.peakDay === day) ? Math.max(j.peakQueue, queue) : queue,
+    waitEstMin: queue > 0 ? Math.max(1, Math.round(queue * mealMin / seats)) : 0,
+    calledToday: (dinePaid != null ? dinePaid : (ds ? (ds.paid || 0) : 0)) + inStore,
+    missedToday: (ds && ds.lostReason) ? (ds.lostReason.wait_timeout || 0) : 0,
+    fullToday: (ds && ds.lostReason) ? (ds.lostReason.queue_full || 0) : 0,
+    lostToday: ds ? (ds.lost || 0) : 0, arrivedToday: ds ? (ds.arrived || 0) : 0,
+    waitAvgToday: (ds && ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
+    seats: seats, tables: tables, tablesNet: j.tablesNet, baseSeats: j.baseSeats,
+    layout: j.layout, layoutName: CUSTJ_LAYOUTS[j.layout].name, mealMin: mealMin,
+    turnoverToday: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
+    yesterday: y,
+    touch: { welcome: j.touch.welcome, order: j.touch.order, serve: j.touch.serve, pay: j.touch.pay, farewell: j.touch.farewell },
+    touchAvg: touchAvg,
+    regularShare: (typeof j.regularShare === 'number' && j.regularDay >= day - 1) ? j.regularShare : custJourneyRegularShare(s),
+    greet: !!j.greet, note: j.note || '', spentTotal: j.spentTotal, dailyCostLast: j.dailyCostLast,
+    costs: {
+      queueNext: j.queueLevel < 2 ? Math.max(0, CUSTJ_QUEUE[j.queueLevel + 1].setup - CUSTJ_QUEUE[j.queueLevel].setup) : null,
+      queueDaily: CUSTJ_QUEUE[j.queueLevel].daily,
+      tableAdd: CUSTJ_TABLE_ADD_COST, tableRemoveRefund: CUSTJ_TABLE_REMOVE_REFUND,
+      layout: custJourneyLayoutCost(s), touch: custJourneyTouchCost(s),
+      greetSetup: CUSTJ_GREET_SETUP, greetDaily: CUSTJ_GREET_DAILY,
+      treat: Math.round(seats * CUSTJ_TREAT_SEAT_COST),
+    },
+  };
+}
+
 /* ================= 界面：口碑评价页签深化（读真实状态，稿 §3.2 / §6.4） =================
  * 只产 HTML 字符串与绑定函数，挂接方式见 CUSTOMER-SPLICE.md；
  * 文案只写店里客人的事：哪类客人怎么看这家店、哪条投诉还没跟进。 */
 function custSegWord(v) { return v >= 75 ? '口碑很好' : v >= 65 ? '口碑不错' : v >= 55 ? '口碑一般' : v >= 45 ? '口碑偏弱' : '口碑告急'; }
+/* v2.32 顾客旅程面板（口碑评价页内，矩阵下方）：一店一页，选店后看这家店
+ * 门口排队、桌子、五处照面与熟客，并可当场动手。文案只写店里的事。 */
+var _custJourneySelId = null; /* 界面运行时选择，不进存档 */
+function _custJourneyEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function custJourneyHTML() {
+  var list = custStoreList().filter(function (s) { return s && s.id != null; });
+  if (!list.length) return '';
+  var sel = null;
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(_custJourneySelId)) { sel = list[i]; break; }
+  if (!sel) sel = list[0];
+  var d = custJourneyData(sel.id);
+  if (!d) return '';
+  var opts = list.map(function (s) {
+    return '<option value="' + _custJourneyEsc(s.id) + '"' + (String(s.id) === String(sel.id) ? ' selected' : '') + '>' + _custJourneyEsc(s.name) + '</option>';
+  }).join('');
+  function btn(act, arg, label) {
+    return '<button class="actBtn" data-jact="' + _custJourneyEsc(sel.id) + ':' + act + ':' + arg + '" style="margin:2px 4px 2px 0">' + label + '</button>';
+  }
+  var h = '<div class="glass" style="padding:12px 14px;margin:12px 0"><div style="font-weight:800;margin-bottom:6px">客人进店这一趟顺不顺</div>' +
+    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">挑一家店，看看门口、桌子和熟客，再决定要不要动手。</div>' +
+    '<select data-jstore="1" style="margin-bottom:10px">' + opts + '</select>';
+  if (d.note) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:700;margin-bottom:8px">' + _custJourneyEsc(d.note) + '</div>';
+  /* 门口排队 */
+  h += '<div style="font-weight:800;margin:6px 0 4px">门口排队</div>';
+  h += '<div class="kvR"><span>现在门口</span><b>' + (d.queue > 0 ? '排着 ' + d.queue + ' 人，新来的大概要等 ' + d.waitEstMin + ' 分钟' : '没人排队') + '</b></div>';
+  h += '<div class="kvR"><span>今天最挤的时候</span><b>门口排到 ' + d.peakQueue + ' 人</b></div>';
+  h += '<div class="kvR"><span>今天叫号</span><b>已经叫到约第 ' + d.calledToday + ' 位' +
+    (d.missedToday > 0 ? '，有 ' + d.missedToday + ' 位等不及先走了' : '') +
+    (d.fullToday > 0 ? '，还有 ' + d.fullToday + ' 位见队太长没进来' : '') + '</b></div>';
+  if (d.waitAvgToday != null) h += '<div class="kvR"><span>今天客人平均等了</span><b>' + d.waitAvgToday + ' 分钟</b></div>';
+  h += '<div class="kvR"><span>排队法子</span><b>' + _custJourneyEsc(d.queueName) + (d.costs.queueDaily > 0 ? '，每天花 ¥' + d.costs.queueDaily : '') + '</b></div><div>';
+  if (d.queueLevel < 2) h += btn('queue', d.queueLevel + 1, (d.queueLevel === 0 ? '上取号叫号' : '改手机取号提醒') + ' ¥' + d.costs.queueNext.toLocaleString());
+  if (d.queueLevel > 0) h += btn('queue', d.queueLevel - 1, '退回上一档');
+  h += '</div><div style="font-size:12px;color:var(--mut)">客人知道前面还有几桌、过号还能顺延，就更愿意等，半路走的人会少。</div>';
+  /* 桌子 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">桌子</div>';
+  h += '<div class="kvR"><span>店里摆着</span><b>' + d.tables + ' 张桌 · ' + d.seats + ' 个座位</b></div>';
+  h += '<div class="kvR"><span>摆法</span><b>' + _custJourneyEsc(d.layoutName) + '，一桌大概坐 ' + d.mealMin + ' 分钟</b></div>';
+  if (d.turnoverToday != null) h += '<div class="kvR"><span>今天翻台</span><b>每张桌已经翻了 ' + d.turnoverToday + ' 轮</b></div>';
+  if (d.yesterday && d.yesterday.turnover != null) h += '<div class="kvR"><span>昨天翻台</span><b>每张桌翻了 ' + d.yesterday.turnover + ' 轮，走了 ' + d.yesterday.lost + ' 位客人</b></div>';
+  h += '<div>' + btn('table', 1, '加一张桌 ¥' + d.costs.tableAdd.toLocaleString()) + btn('table', -1, '撤一张桌，回收 ¥' + d.costs.tableRemoveRefund) + '</div><div>';
+  if (d.layout !== 'compact') h += btn('layout', 'compact', '改小桌拼桌 ¥' + d.costs.layout.toLocaleString());
+  if (d.layout !== 'family') h += btn('layout', 'family', '改大桌分区 ¥' + d.costs.layout.toLocaleString());
+  if (d.layout !== 'standard') h += btn('layout', 'standard', '摆回照旧 ¥' + d.costs.layout.toLocaleString());
+  h += '</div><div style="font-size:12px;color:var(--mut)">小桌翻得快，上班族和学生喜欢，带孩子的家庭客坐着挤；大桌坐得久，家庭客舒坦，午市翻台慢。</div>';
+  /* 五处照面 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">进门到离店的五处照面</div>';
+  for (var t = 0; t < CUSTJ_TOUCHES.length; t++) {
+    var k = CUSTJ_TOUCHES[t];
+    h += '<div class="kvR"><span>' + CUSTJ_TOUCH_LABEL[k] + '</span><b>' + Math.round(d.touch[k]) + ' 分</b>' +
+      btn('touch', k, '练一练 ¥' + d.costs.touch.toLocaleString()) + '</div>';
+  }
+  h += '<div style="font-size:12px;color:var(--mut)">练过的地方客人当场就感觉得到，日子久了不练又会慢慢生疏。</div>';
+  /* 熟客 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">熟客</div>';
+  h += '<div class="kvR"><span>来店的客人里</span><b>约 ' + Math.round(d.regularShare * 100) + '% 是常来的熟客</b></div>';
+  h += '<div class="kvR"><span>认熟客</span><b>' + (d.greet ? '店员认得人、记得口味，每天花 ¥' + d.costs.greetDaily : '还没安排，熟客进门和生客一个样') + '</b></div><div>';
+  h += d.greet ? btn('greet', 0, '先停下认熟客') : btn('greet', 1, '安排店员认熟客 ¥' + d.costs.greetSetup.toLocaleString());
+  h += btn('treat', 1, '给熟客赠一轮小菜 ¥' + d.costs.treat.toLocaleString());
+  h += '</div><div style="font-size:12px;color:var(--mut)">被认出来、被记得口味的熟客，来得更勤；赠一轮小菜，迎门和送客时客人的脸色都会好看些。</div>';
+  return h + '</div>';
+}
 function custMatrixHTML() {
   var st = custState();
   var list = custStoreList();
@@ -24939,7 +25952,8 @@ function custMatrixHTML() {
     '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' +
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
     repToday +
-    '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    custJourneyHTML(); /* v2.32：矩阵下方加一店旅程面板（排队/桌子/照面/熟客） */
 }
 function custComplaintsHTML() {
   var st = custState();
@@ -24963,6 +25977,25 @@ function custBindComplaints(el) {
   if (!el || typeof el.querySelectorAll !== 'function') return;
   el.querySelectorAll('[data-cust-reply]').forEach(function (b) { b.addEventListener('click', function () { custHandleComplaint(b.dataset.custReply, 'reply'); if (typeof renderSection === 'function') renderSection('market', '口碑评价'); }); });
   el.querySelectorAll('[data-cust-coupon]').forEach(function (b) { b.addEventListener('click', function () { custHandleComplaint(b.dataset.custCoupon, 'coupon'); if (typeof renderSection === 'function') renderSection('market', '口碑评价'); }); });
+  /* v2.32 顾客旅程面板：选店 + 动作按钮（与投诉按钮同容器绑定，页签侧零改动） */
+  el.querySelectorAll('[data-jstore]').forEach(function (sel) {
+    sel.addEventListener('change', function () { _custJourneySelId = sel.value; if (typeof renderSection === 'function') renderSection('market', '口碑评价'); });
+  });
+  el.querySelectorAll('[data-jact]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var p = String(b.dataset.jact).split(':');
+      var storeId = isNaN(+p[0]) ? p[0] : +p[0], act = p[1], arg = p[2];
+      var r = null;
+      if (act === 'queue') r = custJourneySetQueue(storeId, +arg);
+      else if (act === 'table') r = custJourneyTables(storeId, +arg);
+      else if (act === 'layout') r = custJourneySetLayout(storeId, arg);
+      else if (act === 'touch') r = custJourneyTrainTouch(storeId, arg);
+      else if (act === 'greet') r = custJourneySetGreet(storeId, arg === '1');
+      else if (act === 'treat') r = custJourneyTreat(storeId);
+      try { if (typeof toastMsg === 'function') toastMsg(r && r.ok ? '✔ 办好了，店里已经照新法子走了。' : ('✖ ' + ((r && r.reason) || '这事没办成。'))); } catch (e) {}
+      if (typeof renderSection === 'function') renderSection('market', '口碑评价');
+    });
+  });
 }
 
 /* ================= 全局契约对象 + GAME 扩展（稿 §3.2） ================= */
@@ -24973,6 +26006,13 @@ var CUST = {
   notePriceChange: custNotePriceChange, noteNewDish: custNoteNewDish,
   applyCampaign: custApplyCampaign, segCurve: custSegCurve,   // 二期守卫
   dayTick: custDayTick, seedNewStores: custSeedNewStores, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
+  /* v2.32 顾客旅程 */
+  journeyData: custJourneyData, journeyHTML: custJourneyHTML, journeyOf: custJourneyOf,
+  journeySetQueue: custJourneySetQueue, journeyTables: custJourneyTables, journeySetLayout: custJourneySetLayout,
+  journeyTrainTouch: custJourneyTrainTouch, journeySetGreet: custJourneySetGreet, journeyTreat: custJourneyTreat,
+  journeyPatienceFactor: custJourneyPatienceFactor, journeyQueueRatioFactor: custJourneyQueueRatioFactor,
+  journeyDemandFactor: custJourneyDemandFactor, journeyMealMin: custJourneyMealMin,
+  journeyRegularShare: custJourneyRegularShare, journeyNoteQueue: custJourneyNoteQueue,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
@@ -24981,10 +26021,15 @@ try {
     GAME.sel.brandRep = function (seg) { return custBrandRep(seg); };
     GAME.sel.repFactor = function (store) { return custRepFactor(store); };
     GAME.sel.segCurve = custSegCurve; // 二期（稿 §5.2）
+    GAME.sel.journeyData = function (storeId) { return custJourneyData(storeId); };
     GAME.mut.customers = {
       addImpulse: function (storeId, seg, delta, lagDays, kind) { return custAddImpulse(storeId, seg, delta, lagDays, kind); },
       handleComplaint: function (id, action) { return custHandleComplaint(id, action); },
       applyCampaign: custApplyCampaign, // 二期（稿 §6.1）
+      /* v2.32 顾客旅程动作 */
+      journeySetQueue: custJourneySetQueue, journeyTables: custJourneyTables,
+      journeySetLayout: custJourneySetLayout, journeyTrainTouch: custJourneyTrainTouch,
+      journeySetGreet: custJourneySetGreet, journeyTreat: custJourneyTreat,
     };
   }
 } catch (e) {}
@@ -29121,6 +30166,32 @@ var DISH_SEED_RECIPES = {
   '时令小炒拼盘': { cat: '热菜', quality: 72, recipe: [{ inv: '青菜（时令）', qty: 0.4, pre: 'semi-veg' }, { inv: '鸡蛋', qty: 2 }, { inv: '五花肉（冷鲜）', qty: 0.15, pre: 'semi-pork' }, { inv: '食用油（大豆）', qty: 0.05 }] },
 };
 var DISH_STAGE_LABEL = { '研发中': '在研', '试卖中': '试卖中', '新品': '刚上架', '爆款': '卖爆了', '稳定': '在售', '衰退': '卖不动了', '已下架': '已下架' }; // §9：界面只写店里的话
+/* 菜品组合工程（v2.32）：菜单矩阵 / 价格带 / 套餐 / 四季菜单。
+ * 状态挂 st.combo（随 dishes 域整仓进存档，格式仍 1，旧档缺字段自愈）；
+ * 套餐进每日结账客流分配、按套餐价一次并账，组件销量与食材展开记，
+ * 进账已在门店结算现金里，不重复进现金。 */
+var DISH_PRICE_BANDS = [
+  { key: 'b0', label: '¥20 以下', lo: 0, hi: 19, mid: 18 },
+  { key: 'b1', label: '¥20–29', lo: 20, hi: 29, mid: 25 },
+  { key: 'b2', label: '¥30–39', lo: 30, hi: 39, mid: 35 },
+  { key: 'b3', label: '¥40–59', lo: 40, hi: 59, mid: 48 },
+  { key: 'b4', label: '¥60–89', lo: 60, hi: 89, mid: 68 },
+  { key: 'b5', label: '¥90 以上', lo: 90, hi: 99999, mid: 98 },
+];
+var DISH_COMBO_MAX = 8;              // 套餐最多同时摆 8 个，菜单别摆成套餐墙
+var DISH_COMBO_ITEMS_MIN = 2, DISH_COMBO_ITEMS_MAX = 4;
+var DISH_COMBO_PRICE_LO = 0.6;       // 套餐价不得低于单买合计的六成（再低就是白送）
+var DISH_COMBO_TRAFFIC_EACH = 0.006, DISH_COMBO_TRAFFIC_CAP = 0.018; // 有套餐可选，每店来客略多
+var DISH_SEASONS = [
+  { key: 'spring', label: '春', menuLabel: '春季菜单' },
+  { key: 'summer', label: '夏', menuLabel: '夏季菜单' },
+  { key: 'autumn', label: '秋', menuLabel: '秋季菜单' },
+  { key: 'winter', label: '冬', menuLabel: '冬季菜单' },
+];
+var DISH_SEASON_IN_W = 1.18;         // 应季菜这阵子更好卖
+var DISH_SEASON_NEAR_W = 0.96;       // 相邻季节的菜稍慢一点
+var DISH_SEASON_OFF_W = 0.88;        // 正过季的菜明显慢下来
+var DISH_SEASON_TRAFFIC_EACH = 0.004, DISH_SEASON_TRAFFIC_CAP = 0.012;
 
 /* ---- 小工具（与 delivery.js 同风格） ---- */
 function _dishClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -29173,6 +30244,7 @@ function dishState() {
       _soldout: {},          // 当日售罄标记 {dishId: true}（每日重算）
       _soldoutCause: {},       // 售罄成因 {dishId: '库存不足'|'厨房产能不足'|'批次封存'}（KITCHEN §8.2，三路分开记）
       storeOps: {},            // v2.22 单菜经营 {storeId: {dishId: {price,off,hero,promo,...}}}，随域进存档
+      combo: null,             // v2.32 菜品组合工程（套餐/四季菜单），_dishHealCombo 补齐
       log: [],               // 域内大事记（上架/爆款/售罄/失败，界面动态读）
     };
     try { GAME.state.dishes = st; } catch (e) {}
@@ -29193,6 +30265,7 @@ function dishState() {
   if (!st._soldout) st._soldout = {};
   if (!st._soldoutCause) st._soldoutCause = {};
   _dishHealStoreOps(st); // v2.22：旧档缺 storeOps 补 {}，坏记录逐项修（招牌唯一/下架无招牌）
+  _dishHealCombo(st); // v2.32：旧档缺 combo 补空套餐/四季菜单，坏记录逐项修
   if (!Array.isArray(st.log)) st.log = [];
   if (typeof st.seq !== 'number') st.seq = st.library.length;
   if (typeof st.menuVer !== 'number') st.menuVer = 0;
@@ -29298,6 +30371,39 @@ function _dishHealStoreOps(st) {
     });
   });
   return st.storeOps;
+}
+/* v2.32 组合工程状态自愈：旧档没有 combo、或记录被改坏时逐项修回合法形状。
+ * 只在 dishState 完整检查时跑（新档/读档换对象），运行中不反复扫。 */
+function _dishHealCombo(st) {
+  if (!st.combo || typeof st.combo !== 'object' || Array.isArray(st.combo)) st.combo = {};
+  var c = st.combo;
+  if (!Array.isArray(c.combos)) c.combos = [];
+  c.combos = c.combos.filter(function (x) {
+    return x && typeof x === 'object' && x.id && Array.isArray(x.items) && x.items.length >= DISH_COMBO_ITEMS_MIN && x.price > 0;
+  }).slice(0, DISH_COMBO_MAX);
+  c.combos.forEach(function (x) {
+    x.name = String(x.name || '套餐').slice(0, 16);
+    x.price = Math.round(x.price);
+    x.active = x.active !== false;
+    x.items = x.items.filter(function (it) { return it && it.dishId; }).map(function (it) {
+      return { dishId: it.dishId, qty: _dishClamp(Math.round(+it.qty || 1), 1, 2) };
+    });
+    ['soldTotal', 'soldToday', 'revTotal', 'revToday', 'costTotal'].forEach(function (k) {
+      if (typeof x[k] !== 'number' || !isFinite(x[k]) || x[k] < 0) x[k] = 0;
+    });
+    if (typeof x.createdDay !== 'number') x.createdDay = dishNowDay();
+    if (typeof x.lastDay !== 'number') x.lastDay = 0;
+  });
+  if (!c.seasonMenus || typeof c.seasonMenus !== 'object' || Array.isArray(c.seasonMenus)) c.seasonMenus = {};
+  DISH_SEASONS.forEach(function (s) {
+    if (!Array.isArray(c.seasonMenus[s.key])) c.seasonMenus[s.key] = [];
+    c.seasonMenus[s.key] = c.seasonMenus[s.key].filter(function (id) { return typeof id === 'string'; }).slice(0, DISH_MENU_SLOTS);
+  });
+  if (typeof c.seq !== 'number' || !(c.seq >= 0)) c.seq = c.combos.length;
+  if (!DISH_SEASONS.some(function (s) { return s.key === c.lastSeason; })) c.lastSeason = dishSeasonOfDay(dishNowDay());
+  if (!DISH_SEASONS.some(function (s) { return s.key === c.seasonApplied; })) c.seasonApplied = '';
+  if (!DISH_SEASONS.some(function (s) { return s.key === c.seasonPending; })) c.seasonPending = '';
+  return c;
 }
 /* 存档恢复后调用（save.js restore 行见 SPLICE）：只补齐与重建影子库存，不凭空造数据 */
 function dishRestore() {
@@ -29886,6 +30992,345 @@ function dishRetire(id) {
   try { if (typeof membNewDishOnDishAction === 'function') membNewDishOnDishAction(id, 'retire'); } catch (e) {}
   return true;
 }
+/* ================= 菜品组合工程（v2.32） =================
+ * 菜单矩阵与价格带只读真实销量/毛利给建议，不改账；套餐作为一个
+ * 选择进每日结账客流分配（一位客人点套餐仍算一位），按套餐价一次
+ * 并账，组件菜的销量、食材、评分展开记；四季菜单靠给菜标季节、
+ * 存四份菜单、一键轮换，应季菜在销量分配里更好卖、过季菜更慢。 */
+function _dishDateOf(day) {
+  try { if (typeof gameDate === 'function') return gameDate(day); } catch (e) {}
+  return new Date(2026, 11, 3 + (day - 214)); // 与 store.js 锚点同口径：第 214 天 = 2026-12-03
+}
+function dishSeasonOfDay(day) {
+  var m = _dishDateOf(day == null ? dishNowDay() : day).getMonth() + 1;
+  return m >= 3 && m <= 5 ? 'spring' : m >= 6 && m <= 8 ? 'summer' : m >= 9 && m <= 11 ? 'autumn' : 'winter';
+}
+function _dishSeasonLabel(key) {
+  var s = DISH_SEASONS.filter(function (x) { return x.key === key; })[0];
+  return s ? s.label : '';
+}
+function _dishSeasonW(dish, day) {
+  var tag = dish && dish.seasonTag;
+  if (!tag || !DISH_SEASONS.some(function (s) { return s.key === tag; })) return 1;
+  var cur = dishSeasonOfDay(day == null ? dishNowDay() : day);
+  if (tag === cur) return DISH_SEASON_IN_W;
+  var order = DISH_SEASONS.map(function (s) { return s.key; });
+  var diff = Math.abs(order.indexOf(tag) - order.indexOf(cur));
+  return diff === 2 ? DISH_SEASON_OFF_W : DISH_SEASON_NEAR_W;
+}
+/* 一道菜的日均销量口径：有近 7 天记录用记录均值，没有用今日卖出
+ * （种子菜首日即原销量；专享菜不在菜单上、无逐日记录，用今日）。 */
+function _dishAvgSold(dish) {
+  var hist = (dish.hist || []).slice(-7);
+  if (hist.length >= 3) return hist.reduce(function (s, h) { return s + (h.sold || 0); }, 0) / hist.length;
+  return dish.soldToday || 0;
+}
+function _dishComboState(st) { return (st || dishState()).combo; }
+function dishComboById(id) {
+  var c = _dishComboState();
+  for (var i = 0; i < c.combos.length; i++) if (String(c.combos[i].id) === String(id)) return c.combos[i];
+  return null;
+}
+function _dishComboSumPrice(combo, storeId, st, day) {
+  st = st || dishState();
+  return (combo.items || []).reduce(function (s, it) {
+    var d = dishById(it.dishId);
+    if (!d) return s;
+    var p = (storeId != null && st.menu.indexOf(d.id) >= 0) ? dishStorePrice(st, storeId, d, day) : d.price;
+    return s + p * (it.qty || 1);
+  }, 0);
+}
+function _dishComboUnitCost(combo, day) {
+  return _dishRound2((combo.items || []).reduce(function (s, it) {
+    var d = dishById(it.dishId);
+    return s + (d ? dishUnitCost(d, day) * (it.qty || 1) : 0);
+  }, 0) * 100) / 100;
+}
+/* 套餐里有没有金卡黑金专享菜：有则整份套餐只有金卡黑金能点。 */
+function _dishComboLevel(st, combo) {
+  var excl = _dishMemberOnlyIds(st);
+  return (combo.items || []).some(function (it) { return excl.indexOf(it.dishId) >= 0; }) ? 1 : 0;
+}
+/* 套餐在这家店今天能不能卖：组件菜都在卖（菜单或专享位）、本店
+ * 没下架、没售罄、不是试吃/试卖菜。 */
+function _dishComboAvailable(st, combo, storeId, day) {
+  if (!combo.active) return false;
+  var excl = _dishMemberOnlyIds(st);
+  return (combo.items || []).every(function (it) {
+    var d = dishById(it.dishId);
+    if (!d || st._soldout[d.id]) return false;
+    if (_dishRestrictedInfo(d, day)) return false;
+    if (st.menu.indexOf(d.id) >= 0) {
+      var e = storeId != null ? _dishStoreEntry(st, storeId, d.id, false) : null;
+      return !(e && e.off);
+    }
+    return excl.indexOf(d.id) >= 0;
+  });
+}
+function _dishComboRecipe(combo) {
+  var byInv = {};
+  (combo.items || []).forEach(function (it) {
+    var d = dishById(it.dishId);
+    if (!d) return;
+    (d.recipe || []).forEach(function (r) { byInv[r.inv] = (byInv[r.inv] || 0) + r.qty * (it.qty || 1); });
+  });
+  return Object.keys(byInv).map(function (inv) { return { inv: inv, qty: byInv[inv] }; });
+}
+function dishComboCreate(opts) {
+  opts = opts || {};
+  var st = dishState(), c = st.combo, day = dishNowDay();
+  var name = String(opts.name || '').trim().slice(0, 16);
+  var raw = Array.isArray(opts.items) ? opts.items : (Array.isArray(opts.dishIds) ? opts.dishIds.map(function (id) { return { dishId: id, qty: 1 }; }) : []);
+  var seen = {}, items = [];
+  raw.forEach(function (it) {
+    var id = it && (it.dishId || it.id);
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    items.push({ dishId: id, qty: _dishClamp(Math.round(+it.qty || 1), 1, 2) });
+  });
+  if (!name) return { ok: false, reason: '先给套餐起个名字' };
+  if (items.length < DISH_COMBO_ITEMS_MIN || items.length > DISH_COMBO_ITEMS_MAX)
+    return { ok: false, reason: '套餐里放 ' + DISH_COMBO_ITEMS_MIN + '–' + DISH_COMBO_ITEMS_MAX + ' 道菜' };
+  if (c.combos.length >= DISH_COMBO_MAX) return { ok: false, reason: '套餐已经摆了 ' + DISH_COMBO_MAX + ' 个，先撤下一个' };
+  var excl = _dishMemberOnlyIds(st);
+  for (var i = 0; i < items.length; i++) {
+    var d = dishById(items[i].dishId);
+    if (!d) return { ok: false, reason: '有一道菜找不到了' };
+    if (st.menu.indexOf(d.id) < 0 && excl.indexOf(d.id) < 0)
+      return { ok: false, reason: '「' + d.name + '」现在没在卖，不能放进套餐' };
+    if (_dishRestrictedInfo(d, day)) return { ok: false, reason: '「' + d.name + '」还在试吃试卖，先别放进套餐' };
+  }
+  var combo = { id: '', name: name, items: items, price: 0, active: true,
+    createdDay: day, soldTotal: 0, soldToday: 0, revTotal: 0, revToday: 0, costTotal: 0, lastDay: 0 };
+  var sum = _dishComboSumPrice(combo, null, st, day);
+  var price = Math.round(+opts.price || 0);
+  if (!(price > 0)) price = Math.max(1, Math.round(sum * 0.85)); // 没填价按单买八五折摆
+  var cost = _dishComboUnitCost(combo, day);
+  if (price >= sum) return { ok: false, reason: '套餐价得比单买便宜，单买一共 ¥' + sum };
+  if (price < Math.ceil(sum * DISH_COMBO_PRICE_LO)) return { ok: false, reason: '套餐价太低了，单买一共 ¥' + sum + '，至少卖 ¥' + Math.ceil(sum * DISH_COMBO_PRICE_LO) };
+  if (price <= cost) return { ok: false, reason: '套餐价 ¥' + price + ' 还不够食材钱 ¥' + cost };
+  combo.price = price;
+  combo.id = 'combo' + (++c.seq);
+  c.combos.push(combo);
+  st.menuVer++;
+  st.log.push({ day: day, text: '新套餐「' + name + '」摆上菜单，¥' + price + ' 一份（单买 ¥' + sum + '）。' });
+  _dishFeed('新套餐「' + name + '」摆上菜单了，¥' + price + ' 一份，单买要 ¥' + sum + '。');
+  return { ok: true, combo: combo, sumPrice: sum, unitCost: cost };
+}
+function dishComboSetPrice(id, price) {
+  var st = dishState(), combo = dishComboById(id), day = dishNowDay();
+  if (!combo) return { ok: false, reason: '这个套餐找不到了' };
+  price = Math.round(+price || 0);
+  var sum = _dishComboSumPrice(combo, null, st, day), cost = _dishComboUnitCost(combo, day);
+  if (!(price > 0)) return { ok: false, reason: '套餐价得是个正数' };
+  if (price >= sum) return { ok: false, reason: '套餐价得比单买便宜，单买一共 ¥' + sum };
+  if (price < Math.ceil(sum * DISH_COMBO_PRICE_LO)) return { ok: false, reason: '套餐价太低了，至少卖 ¥' + Math.ceil(sum * DISH_COMBO_PRICE_LO) };
+  if (price <= cost) return { ok: false, reason: '套餐价 ¥' + price + ' 还不够食材钱 ¥' + cost };
+  combo.price = price;
+  st.menuVer++;
+  return { ok: true, combo: combo };
+}
+function dishComboToggle(id) {
+  var st = dishState(), combo = dishComboById(id);
+  if (!combo) return { ok: false, reason: '这个套餐找不到了' };
+  combo.active = !combo.active;
+  st.menuVer++;
+  return { ok: true, combo: combo };
+}
+function dishComboRemove(id) {
+  var st = dishState(), c = st.combo;
+  var i = c.combos.findIndex(function (x) { return String(x.id) === String(id); });
+  if (i < 0) return { ok: false, reason: '这个套餐找不到了' };
+  var gone = c.combos.splice(i, 1)[0];
+  st.menuVer++;
+  st.log.push({ day: dishNowDay(), text: '套餐「' + gone.name + '」撤下来了。' });
+  return { ok: true, combo: gone };
+}
+function dishComboView() {
+  var st = dishState(), day = dishNowDay();
+  return st.combo.combos.map(function (combo) {
+    var sum = _dishComboSumPrice(combo, null, st, day), cost = _dishComboUnitCost(combo, day);
+    return {
+      id: combo.id, name: combo.name, price: combo.price, active: combo.active,
+      items: combo.items.map(function (it) {
+        var d = dishById(it.dishId);
+        return { dishId: it.dishId, name: d ? d.name : '（已下架）', qty: it.qty,
+          onSale: !!d && (st.menu.indexOf(d.id) >= 0 || _dishMemberOnlyIds(st).indexOf(d.id) >= 0) };
+      }),
+      sumPrice: sum, save: sum - combo.price, unitCost: cost,
+      unitMargin: _dishRound2((combo.price - cost) * 100) / 100,
+      memberOnly: _dishComboLevel(st, combo) === 1,
+      available: _dishComboAvailable(st, combo, null, day),
+      soldToday: combo.soldToday || 0, revToday: combo.revToday || 0,
+      soldTotal: combo.soldTotal || 0, revTotal: combo.revTotal || 0,
+    };
+  });
+}
+/* 菜单矩阵：按真实日均销量与每份毛利分四类（在售菜 + 专享菜）。 */
+function dishMenuMatrix() {
+  var st = dishState(), day = dishNowDay();
+  var excl = _dishMemberOnlyIds(st);
+  var ids = st.menu.slice();
+  excl.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+  var rows = ids.map(function (id) {
+    var d = dishById(id);
+    if (!d) return null;
+    var cost = dishUnitCost(d, day);
+    var avgSold = _dishAvgSold(d);
+    return { dishId: d.id, name: d.name, cat: d.cat, price: d.price, memberOnly: excl.indexOf(d.id) >= 0,
+      seasonTag: d.seasonTag || '', avgSold: Math.round(avgSold * 10) / 10, soldToday: d.soldToday || 0,
+      unitCost: cost, unitMargin: _dishRound2((d.price - cost) * 100) / 100,
+      marginRate: d.price > 0 ? _dishRound2((d.price - cost) / d.price * 1000) / 1000 : 0,
+      dayMargin: Math.round(avgSold * (d.price - cost)) };
+  }).filter(Boolean);
+  if (!rows.length) return { rows: [], avgSoldLine: 0, marginLine: 0 };
+  var totalSold = rows.reduce(function (s, r) { return s + r.avgSold; }, 0);
+  var soldLine = totalSold / rows.length * 0.7; // 卖到平均七成算卖得多
+  var marginLine = totalSold > 0
+    ? rows.reduce(function (s, r) { return s + r.avgSold * r.unitMargin; }, 0) / totalSold : 0;
+  var advice = {
+    '明星菜': '卖得多、赚得也多，守住它，别乱改价',
+    '金牛菜': '靠走量进账，每份赚得少，看看能不能少放点贵料或小涨一点',
+    '问题菜': '每份赚得多，就是点的人少，值得主推一把或降一点价试试',
+    '瘦狗菜': '卖得少、赚得也少，考虑下架腾个位子给新菜',
+  };
+  rows.forEach(function (r) {
+    var hot = r.avgSold >= soldLine, rich = r.unitMargin >= marginLine;
+    r.kind = hot && rich ? '明星菜' : hot ? '金牛菜' : rich ? '问题菜' : '瘦狗菜';
+    r.advice = advice[r.kind];
+  });
+  rows.sort(function (a, b) { return b.dayMargin - a.dayMargin; });
+  return { rows: rows, avgSoldLine: Math.round(soldLine * 10) / 10, marginLine: _dishRound2(marginLine * 100) / 100 };
+}
+/* 价格带布局：各价位有几道菜、卖出与进账各占多少，空着的价位
+ * 给一道最接近的菜做调价建议（点按钮才真改价，走既有改价路）。 */
+function dishPriceBands() {
+  var st = dishState();
+  var excl = _dishMemberOnlyIds(st);
+  var ids = st.menu.slice();
+  excl.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+  var dishes = ids.map(function (id) { return dishById(id); }).filter(Boolean);
+  var totalSold = dishes.reduce(function (s, d) { return s + _dishAvgSold(d); }, 0);
+  var totalRev = dishes.reduce(function (s, d) { return s + _dishAvgSold(d) * d.price; }, 0);
+  var bands = DISH_PRICE_BANDS.map(function (b) {
+    var inBand = dishes.filter(function (d) { return d.price >= b.lo && d.price <= b.hi; });
+    var sold = inBand.reduce(function (s, d) { return s + _dishAvgSold(d); }, 0);
+    var rev = inBand.reduce(function (s, d) { return s + _dishAvgSold(d) * d.price; }, 0);
+    var out = { key: b.key, label: b.label, mid: b.mid, count: inBand.length,
+      names: inBand.map(function (d) { return d.name; }),
+      soldShare: totalSold > 0 ? _dishRound2(sold / totalSold * 1000) / 1000 : 0,
+      revShare: totalRev > 0 ? _dishRound2(rev / totalRev * 1000) / 1000 : 0,
+      empty: inBand.length === 0, suggestion: null };
+    if (out.empty && dishes.length) {
+      var near = dishes.slice().sort(function (a, z) {
+        return Math.abs(a.price - b.mid) - Math.abs(z.price - b.mid);
+      })[0];
+      out.suggestion = { dishId: near.id, name: near.name, fromPrice: near.price, toPrice: b.mid };
+    }
+    return out;
+  });
+  return { bands: bands, dishCount: dishes.length };
+}
+/* 四季菜单：给菜标季节、存四份菜单、一键轮换到当季。 */
+function dishSetSeasonTag(id, tag) {
+  var st = dishState(), d = dishById(id);
+  if (!d) return { ok: false, reason: '这道菜找不到了' };
+  if (tag && !DISH_SEASONS.some(function (s) { return s.key === tag; })) return { ok: false, reason: '季节不对' };
+  d.seasonTag = tag || '';
+  if (st.menu.indexOf(d.id) >= 0 || _dishMemberOnlyIds(st).indexOf(d.id) >= 0) st.menuVer++;
+  return { ok: true, dish: d };
+}
+function dishSeasonMenuSave(season) {
+  var st = dishState();
+  if (!DISH_SEASONS.some(function (s) { return s.key === season; })) return { ok: false, reason: '季节不对' };
+  st.combo.seasonMenus[season] = st.menu.slice();
+  return { ok: true, season: season, count: st.menu.length };
+}
+function dishSeasonView(day) {
+  var st = dishState();
+  day = day == null ? dishNowDay() : day;
+  var cur = dishSeasonOfDay(day);
+  var dt = _dishDateOf(day);
+  var starts = { spring: [2, 1], summer: [5, 1], autumn: [8, 1], winter: [11, 1] }; // 月份下标
+  var order = DISH_SEASONS.map(function (s) { return s.key; });
+  var next = order[(order.indexOf(cur) + 1) % 4];
+  var nextDate = new Date(dt.getFullYear(), starts[next][0], starts[next][1]);
+  if (nextDate <= dt) nextDate = new Date(dt.getFullYear() + 1, starts[next][0], starts[next][1]);
+  var excl = _dishMemberOnlyIds(st);
+  return {
+    season: cur, seasonLabel: _dishSeasonLabel(cur), nextSeason: next, nextLabel: _dishSeasonLabel(next),
+    daysToNext: Math.round((nextDate - new Date(dt.getFullYear(), dt.getMonth(), dt.getDate())) / 86400000),
+    pending: st.combo.seasonPending || '', applied: st.combo.seasonApplied || '',
+    menus: DISH_SEASONS.map(function (s) {
+      return { key: s.key, label: s.label, menuLabel: s.menuLabel,
+        count: (st.combo.seasonMenus[s.key] || []).length,
+        names: (st.combo.seasonMenus[s.key] || []).map(function (id) { var d = dishById(id); return d ? d.name : ''; }).filter(Boolean) };
+    }),
+    onMenu: st.menu.map(function (id) { return dishById(id); }).filter(Boolean).map(function (d) {
+      return { dishId: d.id, name: d.name, seasonTag: d.seasonTag || '', memberOnly: false };
+    }).concat(excl.filter(function (id) { return st.menu.indexOf(id) < 0; }).map(function (id) {
+      var d = dishById(id);
+      return d ? { dishId: d.id, name: d.name, seasonTag: d.seasonTag || '', memberOnly: true } : null;
+    }).filter(Boolean)),
+  };
+}
+function dishSeasonRotate(opts) {
+  opts = opts || {};
+  var st = dishState(), day = dishNowDay();
+  var season = opts.season || dishSeasonOfDay(day);
+  if (!DISH_SEASONS.some(function (s) { return s.key === season; })) return { ok: false, reason: '季节不对' };
+  var excl = _dishMemberOnlyIds(st);
+  function launchable(d) {
+    if (!d || excl.indexOf(d.id) >= 0 || _dishRestrictedInfo(d, day)) return false;
+    if (st.menu.indexOf(d.id) >= 0) return true;
+    return d.stage === '已下架' && d.onDay != null && !(d.rd && (d.rd.qaVerdict === '否决' || d.rd.result === '研发失败'));
+  }
+  var saved = (st.combo.seasonMenus[season] || []).filter(function (id, i, a) { return a.indexOf(id) === i; });
+  var target;
+  if (saved.length) {
+    target = saved.map(function (id) { return dishById(id); }).filter(launchable);
+    if (!target.length) return { ok: false, reason: _dishSeasonLabel(season) + '季菜单里的菜现在都上不了，先看看菜品库' };
+  } else {
+    /* 没存过当季菜单：把正过季的撤下、把应季的旧菜请回来，其余不动 */
+    var offSeason = st.menu.map(function (id) { return dishById(id); }).filter(function (d) {
+      return d && d.seasonTag && _dishSeasonW(d, day) === DISH_SEASON_OFF_W && dishSeasonOfDay(day) === season;
+    });
+    var inSeason = st.library.filter(function (d) {
+      return d.seasonTag === season && st.menu.indexOf(d.id) < 0 && launchable(d);
+    }).sort(function (a, b) { return (b.quality || 0) - (a.quality || 0); });
+    if (!offSeason.length && !inSeason.length)
+      return { ok: false, reason: '先给菜标上适合哪个季节，或者把现在的菜单存成' + _dishSeasonLabel(season) + '季菜单' };
+    var keep = st.menu.filter(function (id) { return !offSeason.some(function (d) { return d.id === id; }); });
+    target = keep.map(function (id) { return dishById(id); }).filter(Boolean).concat(inSeason);
+  }
+  /* 守菜位与同品类上限，超出的先不请回来 */
+  var picked = [], catCount = {};
+  target.forEach(function (d) {
+    if (picked.length >= DISH_MENU_SLOTS) return;
+    if ((catCount[d.cat] || 0) >= DISH_CAT_MAX) return;
+    catCount[d.cat] = (catCount[d.cat] || 0) + 1;
+    picked.push(d);
+  });
+  if (!picked.length) return { ok: false, reason: '这一季的菜单现在摆不出来' };
+  var pickedIds = picked.map(function (d) { return d.id; });
+  var removed = st.menu.filter(function (id) { return pickedIds.indexOf(id) < 0; });
+  var added = pickedIds.filter(function (id) { return st.menu.indexOf(id) < 0; });
+  removed.forEach(function (id) { dishRetire(id); });
+  var addedOk = [];
+  added.forEach(function (id) { if (dishLaunch(id)) addedOk.push(id); });
+  st.combo.seasonApplied = season;
+  if (st.combo.seasonPending === season) st.combo.seasonPending = '';
+  st.menuVer++;
+  var nameOf = function (id) { var d = dishById(id); return d ? d.name : id; };
+  st.log.push({ day: day, text: '菜单换成' + _dishSeasonLabel(season) + '季的了' +
+    (addedOk.length ? '，请回「' + addedOk.map(nameOf).join('」「') + '」' : '') +
+    (removed.length ? '，撤下「' + removed.map(nameOf).join('」「') + '」' : '') + '。' });
+  _dishFeed('菜单换成' + _dishSeasonLabel(season) + '季的了' +
+    (addedOk.length ? '，「' + addedOk.map(nameOf).join('」「') + '」回来了' : '') +
+    (removed.length ? '，「' + removed.map(nameOf).join('」「') + '」先撤下' : '') + '。');
+  return { ok: true, season: season, added: addedOk.map(nameOf), removed: removed.map(nameOf), menu: st.menu.slice() };
+}
+
 /* ================= 单菜经营（v2.22，审计修订版#11） =================
  * 同一道菜在每家店单独经营：本店价 / 本店下架 / 本店招牌（每店至多一道）/
  * 滞销 8 折 3 天。渲染与点击处理都在本文件（手机端只加载 dishes.js、
@@ -30163,7 +31608,7 @@ function dishStageFactor(st, dish) {
 function dishWeight(st, dish, isTrial, storeId, day) {
   if (st._soldout[dish.id]) return 0;
   var q = dish.quality > 0 ? dish.quality : 70;
-  var w = (q / 70) * dishPriceFactor(st, dish, storeId, day) * dishStageFactor(st, dish);
+  var w = (q / 70) * dishPriceFactor(st, dish, storeId, day) * dishStageFactor(st, dish) * _dishSeasonW(dish, day); // v2.32：应季更好卖、过季更慢（没标季节的菜不变）
   if (isTrial) w *= 0.9; // 试卖菜刚上店，认知度略低
   w *= _dishBoostMult(dish, day); // v2.27：试吃反馈落的上市首周旺慢
   /* v2.22 单菜经营：本店下架权重归零；招牌/折扣在本店多招揽（只作用于这家店） */
@@ -30265,7 +31710,25 @@ function dishAttributeStoreDay(st, store, paid, day) {
     var info = restricted[d.id];
     return { dish: d, w: dishWeight(st, d, false, store.id, day) * info.attraction, trial: false, excl: false, level: info.level, kind: info.kind, sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 };
   });
-  var limitedItems = exclItems.concat(restrItems);
+  /* v2.32 套餐：作为一个选择跟单菜抢同一份结账客流（点套餐仍算
+   * 一位客人，总人数守恒）；含专享菜的套餐只进金卡黑金那份人。
+   * 伪菜品带合并配方，限量封顶与单菜同路。 */
+  var comboItems = (st.combo ? st.combo.combos : []).filter(function (combo) {
+    return _dishComboAvailable(st, combo, store.id, day);
+  }).map(function (combo) {
+    var sum = _dishComboSumPrice(combo, store.id, st, day);
+    var discount = sum > 0 ? Math.max(0, 1 - combo.price / sum) : 0;
+    var wSum = combo.items.reduce(function (s, it) {
+      var d = dishById(it.dishId);
+      return s + (d ? dishWeight(st, d, false, store.id, day) : 0);
+    }, 0);
+    var w = (combo.items.length ? wSum / combo.items.length : 0) * _dishClamp(1 + discount * 1.2, 0.8, 1.35);
+    return { dish: { id: combo.id, name: combo.name, price: combo.price, recipe: _dishComboRecipe(combo) },
+      combo: combo, w: Math.max(0.05, w), trial: false, excl: false,
+      level: _dishComboLevel(st, combo), sold: 0, eligSold: 0, soldRest: 0, soldGold: 0, soldBlack: 0 };
+  });
+  comboItems.forEach(function (x) { if (x.level === 0) items.push(x); });
+  var limitedItems = exclItems.concat(restrItems).concat(comboItems.filter(function (x) { return x.level > 0; }));
   function allocInto(pool, total, poolName) {
     if (!(total > 0) || !pool.length) return;
     var tmp = pool.map(function (x) { return { dish: x.dish, w: x.w, ref: x }; });
@@ -30383,11 +31846,75 @@ function _dishCapAlloc(st, items, out) {
  * v2.26 专享菜同路落账，另在 member 域记一份归属账（卖出/进账/
  * 食材钱），会员页展示的就是这份账；进账已在门店结算现金里，
  * 这里不重复进现金。 */
+/* 专享菜归属账：份数、进账、食材钱逐店累进 member 域；最近一天
+ * 单独记，跨天清零重记。单菜与套餐里的专享组件同走这里。 */
+function _dishBookExclusiveStat(st, dish, sold, revYuan, day) {
+  try {
+    var mst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null;
+    if (!mst) return;
+    if (!mst.exclusiveDishes || typeof mst.exclusiveDishes !== 'object') {
+      mst.exclusiveDishes = { slots: [], stats: {}, runs: 0, soldTotal: 0, revTotal: 0, costTotal: 0 };
+    }
+    var ex = mst.exclusiveDishes;
+    if (!ex.stats || typeof ex.stats !== 'object') ex.stats = {};
+    var rec = ex.stats[dish.id] || (ex.stats[dish.id] = { sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0 });
+    var rev = _dishRound2(revYuan * 100) / 100;
+    var cost = _dishRound2(sold * dishUnitCost(dish, day) * 100) / 100;
+    if (rec.lastDay !== day) { rec.lastDay = day; rec.lastSold = 0; rec.lastRev = 0; }
+    rec.sold += sold; rec.rev = _dishRound2((rec.rev + rev) * 100) / 100;
+    rec.cost = _dishRound2((rec.cost + cost) * 100) / 100;
+    rec.lastSold += sold; rec.lastRev = _dishRound2((rec.lastRev + rev) * 100) / 100;
+    ex.soldTotal = (ex.soldTotal || 0) + sold;
+    ex.revTotal = _dishRound2(((ex.revTotal || 0) + rev) * 100) / 100;
+    ex.costTotal = _dishRound2(((ex.costTotal || 0) + cost) * 100) / 100;
+  } catch (e) {}
+}
 function _dishBookStoreDay(st, store, alloc, day) {
   var exclIds = {};
   _dishMemberOnlyIds(st).forEach(function (id) { exclIds[id] = true; });
   Object.keys(alloc).forEach(function (did) {
-    var dish = dishById(did), sold = alloc[did];
+    var sold = alloc[did];
+    /* v2.32 套餐落账：按套餐价一次并账（进账已在门店结算现金里，
+     * 不重复进现金）；组件菜销量/食材/评分展开记，专享组件另记
+     * 会员归属账。套餐份数不另算进任何一道菜的单菜销量之外——
+     * 组件销量就是这份套餐吃掉的份数。 */
+    var combo = dishComboById(did);
+    if (combo) {
+      if (!(sold > 0)) return;
+      var sumGlobal = _dishComboSumPrice(combo, null, st, day) || combo.price;
+      var comboCost = _dishComboUnitCost(combo, day);
+      if (combo.lastDay !== day) { combo.lastDay = day; combo.soldToday = 0; combo.revToday = 0; }
+      combo.soldToday += sold; combo.soldTotal += sold;
+      combo.revToday += sold * combo.price; combo.revTotal += sold * combo.price;
+      combo.costTotal = _dishRound2((combo.costTotal + sold * comboCost) * 100) / 100;
+      var revCC = Math.round(sold * combo.price * 100);
+      var actualCC = Math.round(sold * comboCost * 100);
+      st._foodDelta[store.id] = (st._foodDelta[store.id] || 0) + (actualCC - Math.round(revCC * 38 / 100));
+      combo.items.forEach(function (it) {
+        var cd = dishById(it.dishId);
+        if (!cd) return;
+        var n = sold * (it.qty || 1);
+        var sharePrice = combo.price * (cd.price * (it.qty || 1)) / sumGlobal; // 套餐价按单买价占比摊到组件
+        cd.soldToday += n; cd.soldTotal += n;
+        var _se2 = _dishStoreEntry(st, store.id, cd.id, false);
+        if (_se2 && st.menu.indexOf(cd.id) >= 0) {
+          _se2.soldStore += n; _se2.revStore += Math.round(sold * sharePrice);
+          _se2.lastSold = n; _se2.lastRev = Math.round(sold * sharePrice); _se2.lastDay = day;
+        }
+        var r2 = _dishRatingFor(cd, store, day);
+        var cnt2 = Math.max(1, Math.round(n * 0.1));
+        cd.rating = cd.ratingCnt > 0 ? _dishRound2(((cd.rating * cd.ratingCnt + r2 * cnt2) / (cd.ratingCnt + cnt2)) * 100) / 100 : r2;
+        cd.ratingCnt += cnt2;
+        (cd.recipe || []).forEach(function (rp) {
+          var use2 = _dishRound2(n * rp.qty * 100) / 100;
+          st.stockUse[rp.inv] = _dishRound2(((st.stockUse[rp.inv] || 0) + use2) * 100) / 100;
+          if (st.stock[rp.inv]) st.stock[rp.inv].qty = Math.max(0, _dishRound2((st.stock[rp.inv].qty - use2) * 100) / 100);
+        });
+        if (exclIds[cd.id]) _dishBookExclusiveStat(st, cd, n, sold * sharePrice, day);
+      });
+      return;
+    }
+    var dish = dishById(did);
     if (!dish || !(sold > 0)) return;
     var tr = st.trials[did];
     var isTrialSale = tr && tr.status === '进行中' && tr.storeIds.indexOf(store.id) >= 0 && dish.stage === '试卖中';
@@ -30427,30 +31954,7 @@ function _dishBookStoreDay(st, store, alloc, day) {
     var actualC = Math.round(sold * dishUnitCost(dish, day) * 100);
     var baseC = Math.round(revC * 38 / 100);
     st._foodDelta[store.id] = (st._foodDelta[store.id] || 0) + (actualC - baseC);
-    /* 专享菜归属账：份数、进账（售价×份数）、食材钱（配方成本
-     * ×份数）逐店累进 member 域；最近一天单独记，跨天清零重记。 */
-    if (exclIds[did] && !isTrialSale) {
-      try {
-        var mst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null;
-        if (mst) {
-          if (!mst.exclusiveDishes || typeof mst.exclusiveDishes !== 'object') {
-            mst.exclusiveDishes = { slots: [], stats: {}, runs: 0, soldTotal: 0, revTotal: 0, costTotal: 0 };
-          }
-          var ex = mst.exclusiveDishes;
-          if (!ex.stats || typeof ex.stats !== 'object') ex.stats = {};
-          var rec = ex.stats[did] || (ex.stats[did] = { sold: 0, rev: 0, cost: 0, lastSold: 0, lastRev: 0, lastDay: 0 });
-          var rev = _dishRound2(sold * price * 100) / 100;
-          var cost = _dishRound2(sold * dishUnitCost(dish, day) * 100) / 100;
-          if (rec.lastDay !== day) { rec.lastDay = day; rec.lastSold = 0; rec.lastRev = 0; }
-          rec.sold += sold; rec.rev = _dishRound2((rec.rev + rev) * 100) / 100;
-          rec.cost = _dishRound2((rec.cost + cost) * 100) / 100;
-          rec.lastSold += sold; rec.lastRev = _dishRound2((rec.lastRev + rev) * 100) / 100;
-          ex.soldTotal = (ex.soldTotal || 0) + sold;
-          ex.revTotal = _dishRound2(((ex.revTotal || 0) + rev) * 100) / 100;
-          ex.costTotal = _dishRound2(((ex.costTotal || 0) + cost) * 100) / 100;
-        }
-      } catch (e) {}
-    }
+    if (exclIds[did] && !isTrialSale) _dishBookExclusiveStat(st, dish, sold, sold * price, day);
     /* v2.27 试吃/分层试卖归属账：份数、进账（试吃价/正式价）、
      * 食材钱、打分逐店累进 member 域记录；进账已在门店结算现
      * 金里，不重复进现金。上市首周的销量另记一份看旺慢。 */
@@ -30559,6 +32063,25 @@ function dishMenuFactor(store, day) {
       _dishMemberParam('exclusiveDishTrafficCap', DISH_MEMBER_ONLY_TRAFFIC_CAP),
       _exclOn * _dishMemberParam('exclusiveDishTrafficEach', DISH_MEMBER_ONLY_TRAFFIC_EACH));
   }
+  /* v2.32 套餐与应季菜进来客：有套餐可选、菜单应季，来的人略多；
+   * 菜单正过季，来的人略少。无套餐、无季节标记时本项为 0。只读。 */
+  if (st.combo && st.combo.combos.length) {
+    var _comboOn = st.combo.combos.filter(function (combo) {
+      return _dishComboAvailable(st, combo, store && store.id != null ? store.id : null, day);
+    }).length;
+    if (_comboOn > 0) f += Math.min(DISH_COMBO_TRAFFIC_CAP, _comboOn * DISH_COMBO_TRAFFIC_EACH);
+  }
+  var _seasonDay = day == null ? dishNowDay() : day;
+  var _inN = 0, _offN2 = 0;
+  st.menu.forEach(function (mid) {
+    var d = _libById[mid];
+    if (!d || !d.seasonTag || st._soldout[mid]) return;
+    var wgt = _dishSeasonW(d, _seasonDay);
+    if (wgt === DISH_SEASON_IN_W) _inN++;
+    else if (wgt === DISH_SEASON_OFF_W) _offN2++;
+  });
+  f += Math.min(DISH_SEASON_TRAFFIC_CAP, _inN * DISH_SEASON_TRAFFIC_EACH);
+  f -= Math.min(DISH_SEASON_TRAFFIC_CAP, _offN2 * DISH_SEASON_TRAFFIC_EACH);
   if (DISH_PHASE2_TRAFFIC) {
     var hots = st.menu.map(function (mid) { return _libById[mid]; }).filter(function (d) { return d && d.stage === '爆款'; });
     if (hots.length && store) {
@@ -30722,6 +32245,7 @@ function _dishDayStep(day) {
    * （修复前在 tick 末尾清零，落账即清空，域外永远读到空对象）。 */
   st.stockUse = {};
   st.library.forEach(function (d) { d.soldToday = 0; });
+  if (st.combo) st.combo.combos.forEach(function (x) { x.soldToday = 0; x.revToday = 0; });
   var stores = [];
   try { stores = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { stores = []; }
   stores.forEach(function (store) {
@@ -30767,6 +32291,17 @@ function _dishDayStep(day) {
   dishImitationScan(st, endDay);
   /* 7) stockUse 不在此清零：它记的是刚结束那天的消耗，下一次归属开始前才重置（见步骤 2） */
   st._day = day;
+  /* 8) v2.32 换季提醒：入了新季节就提醒换菜单（只提醒，不自动换，
+   * 换不换、换哪份由玩家在菜品研发页一键轮换时定）。 */
+  if (st.combo) {
+    var _seasonNow = dishSeasonOfDay(day);
+    if (st.combo.lastSeason && st.combo.lastSeason !== _seasonNow) {
+      st.combo.seasonPending = _seasonNow;
+      st.log.push({ day: day, text: '入' + _dishSeasonLabel(_seasonNow) + '了，菜单该换季了。' });
+      _dishFeed('入' + _dishSeasonLabel(_seasonNow) + '了，应季的菜更好卖、过季的会慢下来，去菜品研发页把菜单换成' + _dishSeasonLabel(_seasonNow) + '季的吧。');
+    }
+    st.combo.lastSeason = _seasonNow;
+  }
   /* v2.27 试吃反馈 / 分层试卖到期全员上市：归属账已结完 endDay
    * 这一天（st._day 已越过它）才收口，最后一晚的销量算进去。 */
   try {
@@ -30937,12 +32472,127 @@ function dishNewDishClick(el) {
   }
   return r;
 }
+/* v2.32 组合工程界面卡：矩阵 / 价格带 / 套餐 / 四季菜单。
+ * interactive 时按钮走 dish-ui 的 data-dish-act 分发；只读版摆在
+ * 旧面板里。文案只写店里的话。 */
+function dishMatrixHTML() {
+  var m = dishMenuMatrix();
+  if (!m.rows.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜单上还没有菜。</div>';
+  var kindPill = { '明星菜': '', '金牛菜': ' mid', '问题菜': ' mid', '瘦狗菜': ' warn' };
+  return '<table class="pl"><tr><th>菜品</th><th>是哪一类</th><th class="r">日均卖出</th><th class="r">每份赚</th><th class="r">一天约赚</th><th>接下来怎么办</th></tr>' +
+    m.rows.map(function (r) {
+      return '<tr><td>' + _dishEsc(r.name) + (r.memberOnly ? ' <span class="pill mid">金卡黑金专享</span>' : '') + '</td>' +
+        '<td><span class="pill' + kindPill[r.kind] + '">' + r.kind + '</span></td>' +
+        '<td class="r">' + r.avgSold + ' 份</td><td class="r">¥' + r.unitMargin + '</td>' +
+        '<td class="r">¥' + r.dayMargin.toLocaleString() + '</td>' +
+        '<td style="font-size:12px">' + r.advice + '</td></tr>';
+    }).join('') + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">按最近卖出的份数和每份剩下的钱排的：明星菜两头都好，金牛菜靠走量，问题菜赚得多但点的人少，瘦狗菜两头都弱。</div>';
+}
+function dishPriceBandsHTML(interactive) {
+  var v = dishPriceBands();
+  if (!v.dishCount) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜单上还没有菜。</div>';
+  return '<table class="pl"><tr><th>价位</th><th class="r">几道菜</th><th>都是哪些</th><th class="r">卖出占</th><th class="r">进账占</th><th></th></tr>' +
+    v.bands.map(function (b) {
+      var act = '';
+      if (b.empty && b.suggestion) {
+        act = interactive
+          ? '<button class="actBtn" data-dish-act="band-price" data-dish-id="' + _dishEsc(b.suggestion.dishId) + '" data-price="' + b.suggestion.toPrice + '">把「' + _dishEsc(b.suggestion.name) + '」调到 ¥' + b.suggestion.toPrice + '</button>'
+          : '<span style="font-size:12px;color:var(--mut);font-weight:700">这个价位空着，客人想花这个钱没得点</span>';
+      }
+      return '<tr><td>' + b.label + '</td><td class="r">' + b.count + ' 道</td>' +
+        '<td style="font-size:12px">' + (b.names.length ? b.names.map(_dishEsc).join('、') : '—') + '</td>' +
+        '<td class="r">' + Math.round(b.soldShare * 100) + '%</td><td class="r">' + Math.round(b.revShare * 100) + '%</td>' +
+        '<td class="r">' + act + '</td></tr>';
+    }).join('') + '</table>' +
+    '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">便宜的菜招人来，贵的菜撑进账，中间别断档。调价走菜品库那条路，改太勤客人会嫌价格不稳。</div>';
+}
+function dishComboHTML(interactive) {
+  var st = dishState(), day = dishNowDay();
+  var list = dishComboView();
+  var rows = list.map(function (x) {
+    var btns = '';
+    if (interactive) {
+      btns = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
+        '<label style="font-size:12.5px;font-weight:700">套餐价 ¥<input data-dui-combo-price type="number" value="' + x.price + '" min="1" style="width:64px;padding:6px;font-size:13px"></label>' +
+        '<button class="actBtn" data-dish-act="combo-price" data-combo-id="' + _dishEsc(x.id) + '">改套餐价</button>' +
+        '<button class="actBtn" data-dish-act="combo-toggle" data-combo-id="' + _dishEsc(x.id) + '">' + (x.active ? '先停卖' : '恢复开卖') + '</button>' +
+        '<button class="actBtn" data-dish-act="combo-remove" data-combo-id="' + _dishEsc(x.id) + '">撤下套餐</button></div>';
+    }
+    return '<div data-dui-combo="' + _dishEsc(x.id) + '" style="padding:8px 0;border-top:1px solid rgba(125,195,255,.14)">' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + _dishEsc(x.name) + '</b>' +
+      (x.memberOnly ? '<span class="pill mid">只有金卡黑金能点</span>' : '') +
+      (!x.active ? '<span class="pill warn">停卖中</span>' : !x.available ? '<span class="pill warn">有菜没在卖，先卖不了</span>' : '<span class="pill">开卖中</span>') +
+      '<span style="margin-left:auto;font-weight:800">¥' + x.price + ' <span style="color:var(--mut);font-weight:700">单买 ¥' + x.sumPrice + '，省 ¥' + x.save + '</span></span></div>' +
+      '<div style="font-size:12.5px;font-weight:700;margin-top:4px">' +
+      x.items.map(function (it) { return _dishEsc(it.name) + (it.qty > 1 ? ' ×' + it.qty : ''); }).join(' + ') +
+      ' · 每份食材钱 ¥' + x.unitCost + '，卖一份剩 ¥' + x.unitMargin +
+      ' · 今日卖出 ' + x.soldToday + ' 份、进账 ¥' + x.revToday.toLocaleString() +
+      ' · 一共卖了 ' + x.soldTotal + ' 份</div>' + btns + '</div>';
+  }).join('');
+  if (!rows) rows = '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有套餐。把一道招牌菜和一道走量的菜搭在一起卖，客人省一点，店里多卖一份。</div>';
+  var form = '';
+  if (interactive) {
+    var excl = _dishMemberOnlyIds(st);
+    var pickIds = st.menu.slice();
+    excl.forEach(function (id) { if (pickIds.indexOf(id) < 0) pickIds.push(id); });
+    var boxes = pickIds.map(function (id) {
+      var d = dishById(id);
+      if (!d || _dishRestrictedInfo(d, day)) return '';
+      return '<label style="font-size:12.5px;font-weight:700;margin-right:10px;white-space:nowrap"><input type="checkbox" data-dui-combo-dish value="' + _dishEsc(d.id) + '"> ' +
+        _dishEsc(d.name) + ' ¥' + d.price + (excl.indexOf(d.id) >= 0 ? '（专享）' : '') + '</label>';
+    }).join('');
+    form = '<div style="margin-top:10px;padding:8px;background:rgba(10,20,36,.35);border-radius:8px">' +
+      '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">搭一个新套餐（挑 2–4 道菜）</div>' +
+      '<div style="margin-bottom:6px">' + boxes + '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<input data-dui-combo-name placeholder="套餐名字，比如：双人招牌套餐" maxlength="16" style="flex:1;min-width:160px;padding:7px 9px;font-size:13px">' +
+      '<label style="font-size:12.5px;font-weight:700">套餐价 ¥<input data-dui-combo-new-price type="number" placeholder="不填按八五折" min="1" style="width:110px;padding:7px 6px;font-size:13px"></label>' +
+      '<button class="actBtn" data-dish-act="combo-create">摆上菜单</button></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">套餐价得比单买便宜，又不能低过单买的六成；搭了金卡黑金专享菜的套餐，只有金卡黑金能点。</div></div>';
+  }
+  return rows + form;
+}
+function dishSeasonHTML(interactive) {
+  var v = dishSeasonView();
+  var head = '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">现在是' + v.seasonLabel + '季，离入' + v.nextLabel + '还有 ' + v.daysToNext + ' 天。' +
+    (v.pending ? '已经换季了，菜单还没跟上。' : '') +
+    '应季的菜这阵子更好卖，正过季的会明显慢下来。</div>';
+  var cards = v.menus.map(function (m) {
+    var btns = '';
+    if (interactive) {
+      btns = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+        '<button class="actBtn" data-dish-act="season-save" data-season="' + m.key + '">把现在的菜单存成' + m.menuLabel + '</button>' +
+        (m.key === v.season ? '<button class="actBtn" data-dish-act="season-rotate">一键换成' + m.menuLabel + '</button>' : '') + '</div>';
+    }
+    return '<div style="padding:8px 0;border-top:1px solid rgba(125,195,255,.14)">' +
+      '<b>' + m.menuLabel + '</b>' + (m.key === v.season ? ' <span class="pill">正是这一季</span>' : '') +
+      '<span style="font-size:12.5px;font-weight:700"> · ' + (m.count ? m.count + ' 道：' + m.names.map(_dishEsc).join('、') : '还没存过') + '</span>' + btns + '</div>';
+  }).join('');
+  var tagRows = '';
+  if (interactive && v.onMenu.length) {
+    tagRows = '<div style="margin-top:10px"><div style="font-size:12.5px;font-weight:800;margin-bottom:4px">每道菜适合哪个季节</div>' +
+      v.onMenu.map(function (r) {
+        var opts = '<option value="">四季都行</option>' + DISH_SEASONS.map(function (s) {
+          return '<option value="' + s.key + '"' + (r.seasonTag === s.key ? ' selected' : '') + '>' + s.label + '季的菜</option>';
+        }).join('');
+        return '<div class="kvR"><span>' + _dishEsc(r.name) + (r.memberOnly ? '（金卡黑金专享）' : '') + '</span><b>' +
+          '<select data-dui-season-tag style="padding:6px;font-size:13px">' + opts + '</select> ' +
+          '<button class="actBtn" data-dish-act="season-tag" data-dish-id="' + _dishEsc(r.dishId) + '">就这么定</button></b></div>';
+      }).join('') + '</div>';
+  }
+  return head + cards + tagRows;
+}
 function dishPanelHTML() {
   return '<div data-dish-panel>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品研发组</h4>' + dishTeamHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + dishTopicsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + dishPipelineHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>黑金试吃与新菜上市</h4>' + dishTastingHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单搭配</h4>' + dishMatrixHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + dishPriceBandsHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + dishComboHTML(false) + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + dishSeasonHTML(false) + '</div>' +
     '<div class="miniCard glass"><h4>菜品库</h4>' + dishLibraryHTML() + '</div></div>';
 }
 /* 门店详情「本店菜单」卡（稿 §9）：本店今日各菜销量前五 + 限量/售罄标记 */
@@ -30984,7 +32634,19 @@ function dishStoreMenuHTML(store) {
       '<span style="margin-left:auto;font-weight:800">' + (alloc[d.id] || 0) + ' 份 · ¥' + info.price + '</span></div>' +
       '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">新菜先给黑金会员尝，只有黑金能点，不占菜单位子。</div></div>';
   }).join('');
-  if (!all.length && !exclRows && !tasteRows) return '<div data-dish-store-menu="' + _dishEsc(store.id) + '"><div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn + '</div>';
+  /* v2.32 套餐摆在本店菜单下面，今日卖出几份照实显示 */
+  var comboRows = dishComboView().filter(function (x) {
+    var combo = dishComboById(x.id);
+    return combo && _dishComboAvailable(st, combo, store.id, day);
+  }).map(function (x) {
+    return '<div style="padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.08)">' +
+      '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>' + _dishEsc(x.name) + '</b>' +
+      ' <span class="pill">套餐</span>' + (x.memberOnly ? ' <span class="pill mid">只有金卡黑金能点</span>' : '') +
+      '<span style="margin-left:auto;font-weight:800">' + (alloc[x.id] || 0) + ' 份 · ¥' + x.price + '</span></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:2px">' +
+      x.items.map(function (it) { return _dishEsc(it.name); }).join(' + ') + '，单买 ¥' + x.sumPrice + '，套餐省 ¥' + x.save + '。</div></div>';
+  }).join('');
+  if (!all.length && !exclRows && !tasteRows && !comboRows) return '<div data-dish-store-menu="' + _dishEsc(store.id) + '"><div style="font-size:12.5px;color:var(--mut);font-weight:700">本店菜单还没有菜。</div>' + goBtn + '</div>';
   var onSale = all.filter(function (r) { return !r.off; }).sort(function (a, b) { return b.sold - a.sold; });
   var top = onSale.slice(0, 5), rest = onSale.slice(5).concat(all.filter(function (r) { return r.off; }));
   function btn(r, op, label) {
@@ -31023,7 +32685,7 @@ function dishStoreMenuHTML(store) {
   if (rest.length) {
     html += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0">本店其他菜品（' + rest.length + ' 道）</summary>' + rest.map(rowHTML).join('') + '</details>';
   }
-  return html + exclRows + tasteRows + goBtn + '</div>';
+  return html + exclRows + tasteRows + comboRows + goBtn + '</div>';
 }
 
 /* ================= 全局命名空间 + GAME.sel / GAME.mut 扩展（稿 §2） ================= */
@@ -31049,6 +32711,13 @@ var DISHES = {
   memberEligibleShare: _dishMemberEligibleShare,
   attributeStoreDay: function (store, paid, day) { return dishAttributeStoreDay(dishState(), store, paid, day == null ? dishNowDay() : day); },
   dayTick: dishDayTick,
+  menuMatrix: dishMenuMatrix, priceBands: dishPriceBands,
+  comboCreate: dishComboCreate, comboSetPrice: dishComboSetPrice, comboToggle: dishComboToggle,
+  comboRemove: dishComboRemove, comboView: dishComboView, comboById: dishComboById,
+  seasonOfDay: dishSeasonOfDay, seasonView: dishSeasonView, setSeasonTag: dishSetSeasonTag,
+  seasonMenuSave: dishSeasonMenuSave, seasonRotate: dishSeasonRotate,
+  matrixHTML: dishMatrixHTML, priceBandsHTML: dishPriceBandsHTML,
+  comboHTML: dishComboHTML, seasonHTML: dishSeasonHTML,
   panelHTML: dishPanelHTML, teamHTML: dishTeamHTML, topicsHTML: dishTopicsHTML,
   pipelineHTML: dishPipelineHTML, libraryHTML: dishLibraryHTML,
   trialReportHTML: dishTrialReportHTML, storeMenuHTML: dishStoreMenuHTML,
@@ -31065,6 +32734,10 @@ try {
     GAME.sel.dishStockUse = function (inv) { return dishStockUseOf(dishState(), inv); };
     GAME.sel.dishStorePrice = function (storeId, dishId) { return dishStorePriceOf(storeId, dishId); };
     GAME.sel.dishMemberOnlyList = function () { return _dishMemberOnlyDishes(dishState()); };
+    GAME.sel.dishMenuMatrix = function () { return dishMenuMatrix(); };
+    GAME.sel.dishPriceBands = function () { return dishPriceBands(); };
+    GAME.sel.dishCombos = function () { return dishComboView(); };
+    GAME.sel.dishSeason = function () { return dishSeasonView(); };
     GAME.mut.dishes = {
       startResearch: function (opts) { var d = dishStartResearch(opts); if (d) { try { GAME._bump(); GAME.emit('dishes', { type: 'startResearch', id: d.id }); } catch (e) {} } return d; },
       finishResearch: function (id) { var d = dishById(id); return d ? dishFinishResearch(d) : null; },
@@ -31082,6 +32755,13 @@ try {
       storeOp: function (storeId, dishId, op) { return dishStoreOpDo(storeId, dishId, op); }, // v2.22 单菜经营
       storeOpPreview: function (storeId, dishId, op) { return dishStoreOpPreview(storeId, dishId, op); },
       tastingRework: function (id) { return dishTastingRework(id); },
+      comboCreate: function (opts) { var r = dishComboCreate(opts); if (r.ok) { try { GAME._bump(); GAME.emit('dishes', { type: 'comboCreate', id: r.combo.id }); } catch (e) {} } return r; },
+      comboSetPrice: function (id, price) { return dishComboSetPrice(id, price); },
+      comboToggle: function (id) { return dishComboToggle(id); },
+      comboRemove: function (id) { return dishComboRemove(id); },
+      setSeasonTag: function (id, tag) { return dishSetSeasonTag(id, tag); },
+      seasonMenuSave: function (season) { return dishSeasonMenuSave(season); },
+      seasonRotate: function (opts) { var r = dishSeasonRotate(opts); if (r.ok) { try { GAME._bump(); GAME.emit('dishes', { type: 'seasonRotate', season: r.season }); } catch (e) {} } return r; },
     };
   }
 } catch (e) {}
@@ -31260,6 +32940,43 @@ function dishUIAction(action, p) {
     if (action === 'follow-rival') {
       var d3 = m.followRival(p.hitId);
       return d3 ? { ok: true, id: d3.id } : { ok: false, reason: '这道菜现在还学不了（可能刚听说，还没打听清楚）' };
+    }
+    /* v2.32 菜品组合工程：套餐 / 价格带调价 / 四季菜单，账与闸门
+     * 都在 dishes.js，这里只转交并把结果原话带回界面。 */
+    if (action === 'combo-create') {
+      var ids = Array.isArray(p.dishIds) ? p.dishIds : [];
+      if (ids.length < 2) return { ok: false, reason: '先挑 2–4 道菜搭套餐' };
+      var cr = m.comboCreate({ name: p.name, dishIds: ids, price: p.price });
+      return cr.ok ? { ok: true, id: cr.combo.id, note: '套餐「' + cr.combo.name + '」摆上菜单了，¥' + cr.combo.price + ' 一份。' } : { ok: false, reason: cr.reason };
+    }
+    if (action === 'combo-price') {
+      var cp = m.comboSetPrice(p.id, p.price);
+      return cp.ok ? { ok: true, note: '套餐价改成 ¥' + cp.combo.price + ' 了。' } : { ok: false, reason: cp.reason };
+    }
+    if (action === 'combo-toggle') {
+      var ct = m.comboToggle(p.id);
+      return ct.ok ? { ok: true, note: ct.combo.active ? '套餐恢复开卖了。' : '套餐先停卖了。' } : { ok: false, reason: ct.reason };
+    }
+    if (action === 'combo-remove') {
+      var cm = m.comboRemove(p.id);
+      return cm.ok ? { ok: true, note: '套餐「' + cm.combo.name + '」撤下来了。' } : { ok: false, reason: cm.reason };
+    }
+    if (action === 'band-price') {
+      var bp = Math.round(+p.price || 0);
+      if (!(bp > 0)) return { ok: false, reason: '售价得是个正数' };
+      return m.setPrice(p.id, bp) ? { ok: true, note: '价格调好了，这个价位有人点了。' } : { ok: false, reason: '这道菜现在改不了价' };
+    }
+    if (action === 'season-tag') {
+      var sg = m.setSeasonTag(p.id, p.tag || '');
+      return sg.ok ? { ok: true, note: '记下了。' } : { ok: false, reason: sg.reason };
+    }
+    if (action === 'season-save') {
+      var ss = m.seasonMenuSave(p.season);
+      return ss.ok ? { ok: true, note: '现在的菜单存好了，换季时一键就能换回来。' } : { ok: false, reason: ss.reason };
+    }
+    if (action === 'season-rotate') {
+      var sr = m.seasonRotate({});
+      return sr.ok ? { ok: true, note: '菜单换成这一季的了。' } : { ok: false, reason: sr.reason };
     }
     return { ok: false, reason: '不认识的操作' };
   } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
@@ -31498,6 +33215,10 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + _duiTopicsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>对手在卖</h4>' + _duiRivalHitsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + _duiPipelineHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单搭配</h4>' + (typeof dishMatrixHTML === 'function' ? dishMatrixHTML() : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + (typeof dishPriceBandsHTML === 'function' ? dishPriceBandsHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + (typeof dishComboHTML === 'function' ? dishComboHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + (typeof dishSeasonHTML === 'function' ? dishSeasonHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -31614,6 +33335,37 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('retire', { id: id });
       } else if (act === 'follow-rival') {
         res = dishUIAction('follow-rival', { hitId: t.getAttribute('data-hit-id') });
+      } else if (act === 'combo-create') {
+        var cids = [];
+        try {
+          var cbs2 = el.querySelectorAll ? el.querySelectorAll('[data-dui-combo-dish]') : [];
+          for (var ci = 0; ci < cbs2.length; ci++) if (cbs2[ci].checked) cids.push(cbs2[ci].value);
+        } catch (e) {}
+        var cname = '', cprice = 0;
+        try { var cn = el.querySelector ? el.querySelector('[data-dui-combo-name]') : null; if (cn) cname = cn.value; } catch (e) {}
+        try { var cpr = el.querySelector ? el.querySelector('[data-dui-combo-new-price]') : null; if (cpr) cprice = +cpr.value || 0; } catch (e) {}
+        res = dishUIAction('combo-create', { name: cname, dishIds: cids, price: cprice });
+      } else if (act === 'combo-price') {
+        var cbox = (typeof t.closest === 'function') ? t.closest('[data-dui-combo]') : null;
+        var cpv = 0;
+        try { var cpEl = cbox && cbox.querySelector ? cbox.querySelector('[data-dui-combo-price]') : null; if (cpEl) cpv = +cpEl.value || 0; } catch (e) {}
+        res = dishUIAction('combo-price', { id: t.getAttribute('data-combo-id'), price: cpv });
+      } else if (act === 'combo-toggle' || act === 'combo-remove') {
+        res = dishUIAction(act, { id: t.getAttribute('data-combo-id') });
+      } else if (act === 'band-price') {
+        res = dishUIAction('band-price', { id: id, price: +t.getAttribute('data-price') || 0 });
+      } else if (act === 'season-tag') {
+        var stag = '';
+        try {
+          var srow = (typeof t.closest === 'function') ? t.closest('.kvR') : null;
+          var sEl = srow && srow.querySelector ? srow.querySelector('[data-dui-season-tag]') : null;
+          if (sEl) stag = sEl.value;
+        } catch (e) {}
+        res = dishUIAction('season-tag', { id: id, tag: stag });
+      } else if (act === 'season-save') {
+        res = dishUIAction('season-save', { season: t.getAttribute('data-season') });
+      } else if (act === 'season-rotate') {
+        res = dishUIAction('season-rotate', {});
       } else if (act === 'tasting-start' || act === 'tasting-decide') {
         /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
          * 预检不过直接把原因摆在界面上，不弹确认。 */
@@ -32042,7 +33794,14 @@ function custDemandBase(store, day) {
   if (typeof tf !== 'number' || !isFinite(tf) || tf < 0) tf = 1;
   if (typeof menuF !== 'number' || !isFinite(menuF) || menuF < 0) menuF = 1;
   if (typeof brandF !== 'number' || !isFinite(brandF) || brandF <= 0) brandF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF);
+  /* v2.32 熟客招呼：店员认人记口味，熟客那一份客人来得更勤。
+   * 只乘需求基数这一处（口碑目标不重复计），未安排的店恒为 1。 */
+  var greetF = 1;
+  try {
+    if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyDemandFactor === 'function') greetF = custJourneyDemandFactor(store);
+  } catch (e) {}
+  if (typeof greetF !== 'number' || !isFinite(greetF) || greetF <= 0) greetF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -32270,6 +34029,13 @@ function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
       var cfg = (typeof SIM._storeCfg === 'function') ? SIM._storeCfg(st2, f) : null;
       var qcap = cfg ? cfg.qcap : Math.max(4, Math.round((st2.seats || 40) * 0.5));
       q = (f.queue || 0) / qcap;
+      /* v2.32 取号叫号：客人看得到前面还有几桌，选店时对排队的顾虑打折；
+       * 顺手报一次门口人数给旅程域记今日峰值（真观测）。未上叫号的店
+       * 顾虑系数恒为 1，选店数值与旧版逐位一致。 */
+      try {
+        if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyQueueRatioFactor === 'function') q *= custJourneyQueueRatioFactor(st2);
+        if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyNoteQueue === 'function') custJourneyNoteQueue(st2, f.queue || 0, day);
+      } catch (e) {}
     } catch (e) {}
     out.push({ kind: 'own', store: st2, distKm: _cust2StoreDistKm(st2, zone.center), price: price, rep: rep, brandAdj: brandAdjBySeg, queueRatio: q, dishTrial: _cust2HasTrial(st2, day), affin: null });
   }
@@ -32516,6 +34282,12 @@ function cust2DemandSlice(abs, minutes) {
       if (pc.kind === 'own') {
         var chEv = _cust2EvB('cust.choose', pc.store.id, { seg: seg, storeId: pc.store.id, uTop2: uTop2 }, dSeq);
         var patience = CUST2_PATIENCE_MIN[seg] * (0.8 + 0.4 * rng());
+        /* v2.32 取号叫号：知道前面还有几桌、过号顺延，客人愿意多等一会儿；
+         * 流失仍由逐客推进按耐心真产生。未上叫号的店系数恒为 1，
+         * 随机流与旧版逐位一致（本行不抽 rng）。 */
+        try {
+          if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyPatienceFactor === 'function') patience *= custJourneyPatienceFactor(pc.store);
+        } catch (e) {}
         var channel = _cust2ChannelFor(seg, rng, _cust2Rt.curDelivF);
         var dishId = _cust2PickDish(rng);
         _cust2PendPush(pc.store.id, { seg: seg, channel: channel, patienceMin: patience, causeSeq: chEv ? chEv.seq : 0, dishId: dishId, arriveAbs: abs });

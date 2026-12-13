@@ -55,13 +55,21 @@ function firePlanToast(icn, tx, sub) {
 }
 function createPlan(city, count, brandId) {
   count = Math.max(1, Math.min(20, +count || 1));
-  const cost = count * PER_STORE;
+  /* 城市扩张节奏（v2.32）：暂停的城不立新计划；加速档单店多花 15% 赶工钱，
+   * 选址建设与招聘培训两站快 25%。档位在立项时定格进计划，中途改档只影响
+   * 之后的计划（暂停除外：暂停立刻冻住在跑的计划，见 advancePlan）。 */
+  const pace = (typeof cityPace === 'function') ? cityPace(city) : 'steady';
+  if (pace === 'paused') { firePlanToast('⏸', city + '先停一停', '这座城现在定的是暂停扩张，想再开店先把节奏改回来'); return null; }
+  const perStore = pace === 'fast' ? Math.round(PER_STORE * CITY_ENTRY_PARAMS.fastCostMul) : PER_STORE;
+  const cost = count * perStore;
   const stages = EXP_STAGES.map(s => {
     const base = s.dyn ? s.dyn(count) : s.days;
     const fc = stageFactor(s.dept);
-    return { ...s, base, effDays: Math.max(0.5, +(base * fc.f).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
+    const paceMul = (pace === 'fast' && s.dyn) ? CITY_ENTRY_PARAMS.fastDaysMul : 1;
+    return { ...s, base, effDays: Math.max(0.5, +(base * fc.f * paceMul).toFixed(1)), factor: fc, status: 'wait', remain: 0, note: '' };
   });
-  const p = { id: ++planSeq, city, count, cost, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
+  const firstArea = (typeof cityPreferredArea === 'function') ? cityPreferredArea(city) : null;
+  const p = { id: ++planSeq, city, count, cost, perStore, pace, firstArea: firstArea || null, status: 'active', cur: 0, stages, createdDay: gDay, spent: 0, brandId: brandId || 'main' };
   PLANS.unshift(p);
   const region = checkPlanRegion(p);
   enterStage(p, 0);
@@ -73,7 +81,15 @@ function createPlan(city, count, brandId) {
  * 与加盟合同的保护范围同口径；协商没完不开业，协商定下不开的那家不再开。 */
 function planAreas(p) {
   const areas = PLAN_CITIES[p.city] || [];
-  return Array.from({ length: p.count }, (_, i) => areas[(p.id * 3 + i) % areas.length]);
+  const rotated = Array.from({ length: p.count }, (_, i) => areas[(p.id * 3 + i) % areas.length]);
+  /* 首店位置是选址评估后定下的（v2.32）：第一家落在定好的商圈，其余照旧轮换且不与首店重名 */
+  if (p.firstArea && areas.indexOf(p.firstArea) >= 0 && rotated.length) {
+    const rest = rotated.filter(a => a !== p.firstArea);
+    let j = 0;
+    while (rest.length < p.count - 1) { const a = areas[(p.id * 3 + p.count + j) % areas.length]; j++; if (a !== p.firstArea && rest.indexOf(a) < 0) rest.push(a); if (j > areas.length * 2) break; }
+    return [p.firstArea].concat(rest.slice(0, p.count - 1));
+  }
+  return rotated;
 }
 function planZone(area) {
   const zones = ['天河', '海珠', '越秀', '番禺', '白云', '黄埔', '荔湾', '增城'];
@@ -119,6 +135,8 @@ function enterStage(p, i) {
   s.status = 'active'; s.remain = s.effDays; s.note = '';
 }
 function advancePlan(p, days) {
+  /* 这座城定了暂停：在跑的计划也先停住，改回稳扎或加速再继续（v2.32） */
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') return false;
   let changed = false;
   while (days > 0 && p.status === 'active') {
     const s = p.stages[p.cur];
@@ -140,6 +158,7 @@ function advancePlan(p, days) {
 function approvePlanStage(p) {
   const s = p.stages[p.cur];
   if (!s || s.status !== 'gate') return;
+  if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') { toastMsg(p.city + '现在是暂停扩张，先把节奏改回来再批。'); return; }
   if (p.cur === 3) { if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { toastMsg('现金不足，无法支付预算。'); return; } p.spent = p.cost; }
   s.status = 'done'; s.note = '已审批通过';
   firePlanToast('✔', '「' + s.name + '」审批通过', p.city + ' ' + p.count + ' 家计划继续推进');
@@ -186,9 +205,10 @@ function completePlan(p) {
   if (!areas) throw new Error('未知城市商圈：' + p.city); /* 未知城市直接抛错，禁止悄悄回退广州（与 cityCoord 同口径） */
   const mgrPool = ['赵明轩', '何丽娜', '马俊杰', '朱晓燕', '胡文斌', '郭雪梅', '林志鹏', '罗美玲'];
   const newStores = [];
+  const chosenAreas = planAreas(p);
   for (let i = 0; i < p.count; i++) {
     if (region.refused.has(i)) continue;
-    const area = areas[(p.id * 3 + i) % areas.length];
+    const area = chosenAreas[i];
     const kind = STORE_KINDS[(p.id * 3 + i) % STORE_KINDS.length];
     const coord = cityCoord(p.city, p.id * 3 + i);
     const _pb = (p.brandId && p.brandId !== 'main' && typeof GAME !== 'undefined' && GAME.sel && GAME.sel.brandById) ? GAME.sel.brandById(p.brandId) : null;
@@ -249,11 +269,11 @@ function renderPlanList() {
 function renderPipelineTab(B) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建门店计划 · 跨部门协作流程</h4><div class="formGrid"><div><label>城市</label><select id="npCity"><option>广州</option><option>深圳</option><option>上海</option><option>北京</option><option>杭州</option><option>成都</option></select></div><div><label>新建门店数</label><input id="npCount" type="number" value="10" min="1" max="20"></div><div><label>单店投资</label><input value="¥116,000（装修 8.6 万 + 设备 3 万）" disabled></div><div><label>总投资 / 预计周期</label><input id="npSum" value="" disabled></div></div>' +
     '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">流程：CEO 审批 → 市场分析 → 选址建设 → 预算审核 → 供应确认 → 招聘培训 → 开业验收 → 安全检查 → 正式营业。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
-    '<div id="planList"></div>' +
+    '<div id="planList"></div>' + renderCityEntryCard() +
     '<div class="miniCard glass"><h4>在建项目（既有）</h4><div class="kanban" style="grid-template-columns:repeat(5,1fr)">' + Object.entries(BIZ.pipe).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + '</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small></div>').join('') + '</div>').join('') + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">全周期平均 74 天：选址 12 天 → 签约 15 天 → 装修 32 天 → 招聘培训 10 天 → 筹备 5 天。</div></div>';
-  const upd = () => { const n = Math.max(1, Math.min(20, +$('#npCount').value || 1)); const cost = n * PER_STORE; let days = 0; EXP_STAGES.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; days += Math.max(0.5, base * stageFactor(s.dept).f); }); $('#npSum').value = fmt(cost) + ' · 约 ' + days.toFixed(1) + ' 天'; };
+  const upd = () => { const n = Math.max(1, Math.min(20, +$('#npCount').value || 1)); const pace = cityPace($('#npCity').value); const per = pace === 'fast' ? Math.round(PER_STORE * CITY_ENTRY_PARAMS.fastCostMul) : PER_STORE; const cost = n * per; let days = 0; EXP_STAGES.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; days += Math.max(0.5, base * stageFactor(s.dept).f * ((pace === 'fast' && s.dyn) ? CITY_ENTRY_PARAMS.fastDaysMul : 1)); }); $('#npSum').value = pace === 'paused' ? '这座城暂停扩张中' : fmt(cost) + ' · 约 ' + days.toFixed(1) + ' 天' + (pace === 'fast' ? '（加速赶工）' : ''); };
   ['npCity', 'npCount'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
-  $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。'; renderPlanList(); });
+  $('#npGo').addEventListener('click', () => { const p = createPlan($('#npCity').value, $('#npCount').value); $('#npMsg').textContent = p ? '✔ 计划已立项：' + p.city + ' ' + p.count + ' 家 · 总投资 ' + fmt(p.cost) + '，首站 CEO 办公室审批。' : '这座城现在是暂停扩张，先在下面把节奏改回来。'; renderPlanList(); });
   renderPlanList();
 }
 /* 扩张贷款按钮走公司经营贷 op385：缺口向上取整到万，借多少到手多少（不扣手续费），
@@ -287,8 +307,9 @@ document.addEventListener('click', e => {
   else if (act === 'cancel') { p.status = 'cancelled'; firePlanToast('✘', '扩张计划已取消', p.city + ' ' + p.count + ' 家 · 未产生费用'); refreshPlansUI(); }
   else if (act === 'loan') { takeOp385Loan(p); }
   else if (act === 'reduce') {
-    const n = Math.max(1, Math.floor(GAME_CASH / PER_STORE));
-    p.count = n; p.cost = n * PER_STORE;
+    const per = p.perStore || PER_STORE;
+    const n = Math.max(1, Math.floor(GAME_CASH / per));
+    p.count = n; p.cost = n * per;
     p.stages.forEach(s => { const base = s.dyn ? s.dyn(n) : s.days; s.effDays = Math.max(0.5, +(base * s.factor.f).toFixed(1)); if (s.status === 'active') s.remain = s.effDays; });
     p.stages[p.cur].status = 'gate'; p.stages[p.cur].note = '已缩减至 ' + n + ' 家 · 等待审批';
     firePlanToast('✂', '计划已缩减至 ' + n + ' 家', '总投资 ' + fmt(p.cost) + ' · 现金可承受'); refreshPlansUI();
@@ -301,3 +322,493 @@ document.addEventListener('click', e => {
   else if (act === 'ff1') ffDays(1);
   else if (act === 'ff3') ffDays(3);
 });
+
+/* ================= 城市进入策略（v2.32 扩张深水区） =================
+ * 进一座城之前先调研、首店先评估选址、每座城定扩张节奏、站不住整城撤出。
+ * 状态挂 GAME.state.stores.cityEntry：存档整体克隆 GAME.state 时自动进
+ * twin_save_v1，恢复时 stores 整体覆盖（含新键），format 仍为 1；旧档没有
+ * 这个键，cityEntryState() 懒种子补齐，不丢档。
+ * 城市数字只读 citystats.js 的 cityEntryFacts（已核实口径）；查不到的城
+ * （上海 / 北京 / 杭州）与查不到的项（深圳 / 成都餐饮规模）一律 null，
+ * 界面写「暂无」，不编造。租金按自家门店现行口径 ¥120/㎡/月（与 sim 日
+ * 租金、brands 月租同数），不是各城市场租金。 */
+const CITY_ENTRY_PARAMS = {
+  researchCost: 25000,     // 一趟调研：派人跑城、买数据、请当地同行吃饭
+  researchDays: 5,         // 调研队在外天数；第 2 天先回人口与规模，第 4 天回租金与竞争
+  researchFreshDays: 180,  // 报告半年后过期，选址评估要重新调研
+  researchRedoDays: 90,    // 报告做完 90 天内不重复派队（撤出后重进除外）
+  fastCostMul: 1.15,       // 加速档单店投资 ×1.15（赶工溢价，预算审核真扣）
+  fastDaysMul: 0.75,       // 加速档选址建设 / 招聘培训两站天数 ×0.75
+  rentPerSqm: 120,         // 月租口径 ¥/㎡（sim RENT_PER_SQM / brands rentPerSqm 同数）
+  severWage: 4800,         // 员工安置金基数 元/人（与关差店回炉、收购遣散同口径）
+  penaltyMonths: 2,        // 提前解约违约金 = 月租 × 2 个月，押金不退（同关店口径）
+  recoveryBase: 12000,     // 设备回收基数（设备首批 ¥30,000 的四成，按店龄折）
+  aggStaff: 12,            // 广州聚合店员工数（新店编制 12 人口径）
+  aggArea: 120,            // 聚合店面积口径 ㎡（无明细时的租金基数，同 brands 兜底）
+  repHit: 3,               // 整城撤出后其余门店口碑各扣 3 分（客人会念叨）
+  ratingHit: 0.1,          // 其余门店评分各降 0.1，下限 3.0
+};
+const CITY_PACE_LABEL = { steady: '稳扎', fast: '加速', paused: '暂停' };
+
+function cityEntryState() {
+  const stores = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state.stores : null;
+  if (!stores) return { seq: 0, cities: {}, log: [] };
+  let st = stores.cityEntry;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) st = stores.cityEntry = { seq: 0, cities: {}, log: [] };
+  if (!st.cities || typeof st.cities !== 'object') st.cities = {};
+  if (!Array.isArray(st.log)) st.log = [];
+  if (typeof st.seq !== 'number') st.seq = 0;
+  return st;
+}
+function cityEntryOf(city) {
+  const st = cityEntryState();
+  let c = st.cities[city];
+  if (!c || typeof c !== 'object') c = st.cities[city] = { pace: 'steady', research: null, preferredArea: null, siteEvals: [], exitedDay: null };
+  if (!CITY_PACE_LABEL[c.pace]) c.pace = 'steady';
+  if (!Array.isArray(c.siteEvals)) c.siteEvals = [];
+  return c;
+}
+function cityPace(city) { return PLAN_CITIES[city] ? cityEntryOf(city).pace : 'steady'; }
+function cityPreferredArea(city) { return PLAN_CITIES[city] ? (cityEntryOf(city).preferredArea || null) : null; }
+function cityEntryLog(city, text) {
+  const st = cityEntryState();
+  st.log.unshift({ id: ++st.seq, day: gDay, city, text });
+  if (st.log.length > 40) st.log.length = 40;
+}
+function cityEntryFeed(text) { try { if (typeof feedAdd === 'function') feedAdd('拓展建设中心', '拓展总监', text, '经营'); } catch (e) {} }
+function cityOurStoreCount(city) {
+  try { if (GAME.sel && typeof GAME.sel.ourStoreCountByCity === 'function') return GAME.sel.ourStoreCountByCity(city); } catch (e) {}
+  return (GAME.state.stores.list || []).filter(s => s && s.city === city).length;
+}
+function cityFactsOf(city) {
+  if (typeof cityEntryFacts === 'function') return cityEntryFacts(city);
+  return { city, hasReal: false, population: null, gdp: null, gdpPerCapita: null, retailSales: null, cateringTurnover: null, cateringStores: null, cateringPerCapita: null, compPer10k: null, districts: [] };
+}
+
+/* ---- 新城市调研：花钱派队，报告分三段回来 ---- */
+function cityResearchStatus(city) {
+  const c = cityEntryOf(city), r = c.research;
+  if (!r) return { state: 'none', city };
+  const elapsed = gDay - r.startedDay;
+  if (elapsed >= CITY_ENTRY_PARAMS.researchDays) return { state: 'done', city, research: r, elapsed, stale: elapsed > CITY_ENTRY_PARAMS.researchFreshDays };
+  return { state: 'running', city, research: r, elapsed, remainDays: CITY_ENTRY_PARAMS.researchDays - elapsed };
+}
+function startCityResearch(city) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  const c = cityEntryOf(city);
+  const cur = cityResearchStatus(city);
+  const reentry = c.exitedDay != null && (!c.research || c.research.startedDay <= c.exitedDay);
+  if (cur.state === 'running') return { ok: false, reason: city + '的调研队还在外头，第 ' + (cur.elapsed + 1) + ' 天了，再等 ' + cur.remainDays + ' 天报告就齐了。' };
+  if (cur.state === 'done' && !reentry && cur.elapsed <= CITY_ENTRY_PARAMS.researchRedoDays) return { ok: false, reason: city + '的报告才做完 ' + cur.elapsed + ' 天，先按这份报告走，过一阵子再复核。' };
+  if (!GAME.mut.money.spend(CITY_ENTRY_PARAMS.researchCost, city + '入城调研')) return { ok: false, reason: '现金不够派调研队去' + city + '（要 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '）。' };
+  c.research = { startedDay: gDay, dueDay: gDay + CITY_ENTRY_PARAMS.researchDays, cost: CITY_ENTRY_PARAMS.researchCost, notified: false };
+  cityEntryLog(city, '派调研队去' + city + '摸底，花了 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '，' + CITY_ENTRY_PARAMS.researchDays + ' 天后报告齐全。');
+  cityEntryFeed('调研队出发去' + city + '了，先看人多不多、餐饮盘子大不大，再看租金和对手。');
+  firePlanToast('🧭', '调研队出发去' + city, '花了 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + ' · 报告分段回来，' + CITY_ENTRY_PARAMS.researchDays + ' 天齐全');
+  refreshPlansUI();
+  return { ok: true, city, cost: CITY_ENTRY_PARAMS.researchCost, dueDay: c.research.dueDay };
+}
+/* 报告：没回来的段落 revealed=false、数字不给；查不到的数字为 null 写暂无 */
+function cityResearchReport(city) {
+  const c = cityEntryOf(city), r = c.research, f = cityFactsOf(city);
+  const elapsed = r ? gDay - r.startedDay : -1;
+  const seg1 = !!r && elapsed >= 2;   // 人口与城市规模
+  const seg2 = !!r && elapsed >= 4;   // 餐饮盘子、竞争、租金
+  const done = !!r && elapsed >= CITY_ENTRY_PARAMS.researchDays;
+  const rent120 = CITY_ENTRY_PARAMS.aggArea * CITY_ENTRY_PARAMS.rentPerSqm;
+  let conclusion = null;
+  if (done) {
+    const ours = cityOurStoreCount(city);
+    const bits = [];
+    if (!f.hasReal) bits.push(city + '的公开数字我们手里暂无，这趟主要看商圈和铺位，首店更要小步试水');
+    else {
+      if (f.cateringPerCapita) bits.push('当地人一年在外头吃掉约 ' + fmt(f.cateringPerCapita) + '，盘子不小');
+      if (f.compPer10k != null) bits.push(f.compPer10k >= 80 ? '每万人就有 ' + f.compPer10k + ' 家餐饮店，竞争很挤，位置选不好容易被淹没' : '每万人 ' + f.compPer10k + ' 家餐饮店，竞争还没到贴身肉搏的地步');
+      if (f.cateringStores == null) bits.push('全市餐饮门店数暂无可信数字，竞争强弱只能到商圈里实地看');
+    }
+    bits.push(ours > 0 ? '我们在' + city + '已经有 ' + ours + ' 家店，这份报告主要帮下一家店选位置' : '我们在' + city + '还没有店，首店位置先评估再立项，别一上来铺太多');
+    conclusion = bits.join('；') + '。';
+  }
+  return {
+    city, started: !!r, elapsed: r ? elapsed : null, done,
+    stale: done && elapsed > CITY_ENTRY_PARAMS.researchFreshDays,
+    ourStores: cityOurStoreCount(city), pace: c.pace, exitedDay: c.exitedDay,
+    scale: { revealed: seg1, population: seg1 ? f.population : null, gdp: seg1 ? f.gdp : null, gdpPerCapita: seg1 ? f.gdpPerCapita : null, retailSales: seg1 ? f.retailSales : null, tag: seg1 ? f.tag : null, source: seg1 ? (f.sourceShort || f.source) : null },
+    market: { revealed: seg2, cateringTurnover: seg2 ? f.cateringTurnover : null, cateringStores: seg2 ? f.cateringStores : null, cateringPerCapita: seg2 ? f.cateringPerCapita : null, compPer10k: seg2 ? f.compPer10k : null, rentPerSqm: seg2 ? CITY_ENTRY_PARAMS.rentPerSqm : null, rentExample120: seg2 ? rent120 : null },
+    conclusion,
+  };
+}
+function cityResearchValid(city) {
+  const c = cityEntryOf(city), r = c.research;
+  if (!r || gDay - r.startedDay < CITY_ENTRY_PARAMS.researchDays) return false;
+  if (gDay - r.startedDay > CITY_ENTRY_PARAMS.researchFreshDays) return false;
+  if (c.exitedDay != null && r.startedDay <= c.exitedDay) return false;
+  return true;
+}
+/* 报告齐全那天提醒一次（时钟推进时查；旧档读入不补发过期的） */
+function cityEntryCheckResearch() {
+  const st = cityEntryState();
+  Object.keys(st.cities).forEach(city => {
+    const r = st.cities[city] && st.cities[city].research;
+    if (r && !r.notified && gDay - r.startedDay >= CITY_ENTRY_PARAMS.researchDays) {
+      r.notified = true;
+      if (gDay - r.startedDay <= CITY_ENTRY_PARAMS.researchDays + 1) {
+        firePlanToast('📄', city + '的调研报告齐了', '人口、餐饮盘子、租金与竞争都回来了，可以评估首店位置了');
+        cityEntryFeed(city + '的调研报告齐了，首店开在哪儿可以定下来了。');
+      }
+    }
+  });
+}
+if (typeof GAME !== 'undefined' && GAME.on) GAME.on('time', cityEntryCheckResearch);
+
+/* ---- 首店选址评估：商圈客流 / 竞对 / 租金 / 与自家店距离 ---- */
+function cityAreaFacts(city, area) {
+  /* 广州商圈有客流与竞品基数（citystats 五区 + 科学城）；深圳 / 成都区表
+   * 只有商圈名，客流竞品暂无；上海 / 北京 / 杭州连区表都没有，同样暂无。 */
+  let flow = null, comp = null, spend = null, trade = null;
+  try {
+    if (typeof CITY_TRADE_EXTRA !== 'undefined' && city === '广州' && area === '科学城') {
+      const x = CITY_TRADE_EXTRA['科学城商圈']; flow = x.flow; comp = x.comp; spend = x.spend; trade = '科学城商圈';
+    } else if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY[city]) {
+      const maps = { '广州': (typeof CITY_TRADE_DISTRICT !== 'undefined' ? CITY_TRADE_DISTRICT : {}), '深圳': (typeof CITY_TRADE_DISTRICT_SHENZHEN !== 'undefined' ? CITY_TRADE_DISTRICT_SHENZHEN : {}), '成都': (typeof CITY_TRADE_DISTRICT_CHENGDU !== 'undefined' ? CITY_TRADE_DISTRICT_CHENGDU : {}) };
+      const map = maps[city] || {};
+      let distId = null;
+      Object.keys(map).forEach(k => { if (area.indexOf(k) >= 0) distId = map[k]; });
+      const d = CITY_DISTRICTS_BY_CITY[city].find(x => x.id === distId);
+      if (d) { flow = d.flow; comp = d.comp; spend = d.spend; trade = d.trade; }
+    }
+  } catch (e) {}
+  return { flow, comp, spend, trade };
+}
+function cityDistKm(a, b) {
+  const R = 6371, rad = x => x * Math.PI / 180;
+  const dLa = rad(b[0] - a[0]), dLn = rad(b[1] - a[1]);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLn / 2) ** 2;
+  return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(2);
+}
+function evaluateCitySite(city, area, kind) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: area + '不在' + city + '的候选商圈里。' };
+  if (!cityResearchValid(city)) {
+    const s = cityResearchStatus(city);
+    return { ok: false, reason: s.state === 'running' ? city + '的调研还没回来，先等报告齐了再评估位置。' : '先派调研队去' + city + '摸底，报告齐了再评估首店位置。' };
+  }
+  kind = STORE_KINDS.indexOf(kind) >= 0 ? kind : '快餐';
+  const idx = PLAN_CITIES[city].indexOf(area);
+  const areaSqm = kindArea(kind, idx);
+  const rentMonthly = areaSqm * CITY_ENTRY_PARAMS.rentPerSqm;
+  const af = cityAreaFacts(city, area);
+  const coord = cityCoord(city, idx * 7 + 3);
+  const ownInCity = (GAME.state.stores.list || []).filter(s => s && s.city === city && isFinite(+s.lat) && isFinite(+s.lng));
+  let nearestOwnKm = null, nearestOwnName = null;
+  ownInCity.forEach(s => { const d = cityDistKm(coord, [+s.lat, +s.lng]); if (nearestOwnKm == null || d < nearestOwnKm) { nearestOwnKm = d; nearestOwnName = s.name; } });
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const parts = [];
+  if (af.flow != null) parts.push({ key: 'flow', label: '商圈客流', score: Math.round(clamp(af.flow / 128000 * 100, 5, 100)), weight: 35 });
+  if (af.comp != null) parts.push({ key: 'comp', label: '竞对多少', score: Math.round(clamp(100 - af.comp * 0.35, 5, 100)), weight: 25 });
+  const rentBurden = rentMonthly / (6500 * 30); /* 新店日营收按开店口径中位 ¥6,500 粗算 */
+  parts.push({ key: 'rent', label: '租金压力', score: Math.round(clamp(110 - rentBurden * 400, 5, 100)), weight: 20 });
+  const distScore = nearestOwnKm == null ? 85 : nearestOwnKm >= 3 ? 90 : nearestOwnKm >= 1.5 ? 75 : nearestOwnKm >= 0.8 ? 55 : 35;
+  parts.push({ key: 'dist', label: '与自家店距离', score: distScore, weight: 20 });
+  const wSum = parts.reduce((n, p) => n + p.weight, 0);
+  const score = Math.round(parts.reduce((n, p) => n + p.score * p.weight, 0) / wSum);
+  const partial = af.flow == null || af.comp == null;
+  const grade = score >= 80 ? '值得先看' : score >= 65 ? '可以谈' : score >= 50 ? '谨慎' : '先放一放';
+  const risks = [];
+  if (af.comp != null && af.comp >= 150) risks.push('这个商圈里同行有 ' + af.comp + ' 家，客人选择太多，新店容易被淹没');
+  if (af.flow != null && af.flow < 50000) risks.push('商圈日客流约 ' + (af.flow / 10000).toFixed(1) + ' 万，不算热闹，靠回头客撑');
+  if (nearestOwnKm != null && nearestOwnKm < 1.5) risks.push('离自家' + nearestOwnName + '只有约 ' + nearestOwnKm + ' 公里，两家店会互相分客人');
+  if (rentBurden > 0.12) risks.push('月租 ' + fmt(rentMonthly) + ' 不低，营收跟不上时租金先把利润吃掉');
+  if (partial) risks.push('这个商圈的客流与竞对数暂无，分数只算了租金和距离，签约前要实地蹲点数人头');
+  if (cityPace(city) === 'paused') risks.push(city + '现在是暂停扩张，位置看好了也先别立项');
+  const advice = (score >= 80 ? area + '可以作为' + city + '的首选位置，先去谈铺位。' : score >= 65 ? area + '能谈，但租金和租期要压一压再签。' : score >= 50 ? area + '先别急着定，再看看同城其他商圈。' : area + '暂时不建议，换个商圈再评估。') + (partial ? '（客流竞对暂无，这个分数仅供参考。）' : '');
+  const rec = { day: gDay, city, area, kind, areaSqm, rentMonthly, flow: af.flow, comp: af.comp, spend: af.spend, trade: af.trade, nearestOwnKm, nearestOwnName, score, grade, partial, risks, advice, parts };
+  const c = cityEntryOf(city);
+  c.siteEvals.unshift(rec);
+  if (c.siteEvals.length > 12) c.siteEvals.length = 12;
+  return { ok: true, eval: rec };
+}
+function setCityPreferredArea(city, area) {
+  if (!PLAN_CITIES[city] || PLAN_CITIES[city].indexOf(area) < 0) return { ok: false, reason: '这个位置不在' + city + '的候选商圈里。' };
+  if (!cityResearchValid(city)) return { ok: false, reason: '先把' + city + '的调研做完，再定首店位置。' };
+  const c = cityEntryOf(city);
+  c.preferredArea = area;
+  cityEntryLog(city, city + '首店位置定在' + area + '，下一次立项第一家就开在那里。');
+  firePlanToast('📍', city + '首店定在' + area, '下一次在' + city + '立项，第一家店就落在这个商圈');
+  refreshPlansUI();
+  return { ok: true, city, area };
+}
+
+/* ---- 城市扩张节奏：稳扎 / 加速 / 暂停 ---- */
+function setCityPace(city, pace) {
+  if (!PLAN_CITIES[city]) return { ok: false, reason: '这座城还不在我们的版图打算里。' };
+  if (!CITY_PACE_LABEL[pace]) return { ok: false, reason: '节奏只有稳扎、加速、暂停三档。' };
+  const c = cityEntryOf(city);
+  if (c.pace === pace) return { ok: true, city, pace, unchanged: true };
+  c.pace = pace;
+  const say = pace === 'fast' ? city + '改成加速扩张：新计划单店多花 15% 赶工钱，选址建设和招聘培训快一截。'
+    : pace === 'paused' ? city + '暂停扩张：不再立新计划，在跑的计划也先停住。'
+    : city + '回到稳扎稳打：按正常速度和正常投资开店。';
+  cityEntryLog(city, say);
+  cityEntryFeed(say);
+  firePlanToast(pace === 'paused' ? '⏸' : pace === 'fast' ? '⚡' : '🧭', city + '扩张节奏：' + CITY_PACE_LABEL[pace], say);
+  refreshPlansUI();
+  return { ok: true, city, pace };
+}
+
+/* ---- 整城撤出：关店处置、员工安置、品牌影响，全是真账 ---- */
+function cityExitPreview(city) {
+  const pv = { ok: false, city, reasons: [] };
+  if (!PLAN_CITIES[city]) { pv.reasons.push('这座城还不在我们的版图打算里。'); return pv; }
+  const list = GAME.state.stores.list || [];
+  const detailed = list.filter(s => s && s.city === city);
+  /* 广州有 6 家聚合店不在明细表里：撤广州要连聚合店一起算，员工与面积
+   * 按新店编制口径估（每店 12 人、120㎡），其余城市明细即全部。 */
+  const aggCount = city === '广州' ? Math.max(0, (GAME.state.stores.gz || 0) - detailed.length) : 0;
+  pv.detailed = detailed; pv.aggCount = aggCount;
+  pv.storeCount = detailed.length + aggCount;
+  if (!pv.storeCount) { pv.reasons.push('我们在' + city + '还没有店，谈不上撤出。'); return pv; }
+  const active = PLANS.filter(p => p.city === city && p.status === 'active');
+  if (active.length) pv.reasons.push(city + '还有 ' + active.length + ' 个扩张计划在跑，先把计划了结（开业或取消）再撤城。');
+  let staff = 0, penalty = 0, recovery = 0;
+  detailed.forEach(s => {
+    const rent = (typeof s.rentMonthly === 'number' && s.rentMonthly > 0) ? s.rentMonthly
+      : ((typeof s.area === 'number' && s.area > 0) ? s.area : CITY_ENTRY_PARAMS.aggArea) * CITY_ENTRY_PARAMS.rentPerSqm;
+    penalty += rent * CITY_ENTRY_PARAMS.penaltyMonths;
+    staff += (typeof s.staff === 'number' && s.staff > 0) ? s.staff : CITY_ENTRY_PARAMS.aggStaff;
+    const ageDays = (typeof s.openDay === 'number') ? Math.max(0, gDay - s.openDay) : 365;
+    recovery += Math.round(CITY_ENTRY_PARAMS.recoveryBase * Math.max(0.3, 1 - Math.floor(ageDays / 365) * 0.25) / 100) * 100;
+  });
+  if (aggCount) {
+    penalty += aggCount * CITY_ENTRY_PARAMS.aggArea * CITY_ENTRY_PARAMS.rentPerSqm * CITY_ENTRY_PARAMS.penaltyMonths;
+    staff += aggCount * CITY_ENTRY_PARAMS.aggStaff;
+    recovery += aggCount * Math.round(CITY_ENTRY_PARAMS.recoveryBase * 0.75 / 100) * 100;
+  }
+  pv.staff = staff;
+  pv.penalty = Math.round(penalty);
+  pv.severance = staff * CITY_ENTRY_PARAMS.severWage;
+  pv.recovery = recovery;
+  pv.gross = pv.penalty + pv.severance;
+  pv.netCost = pv.gross - pv.recovery;
+  pv.cash = GAME_CASH;
+  pv.shortfall = Math.max(0, pv.gross - GAME_CASH);
+  if (pv.shortfall > 0) pv.reasons.push('撤出' + city + '要先付 ' + fmt(pv.gross) + '（违约金 ' + fmt(pv.penalty) + ' + 员工安置 ' + fmt(pv.severance) + '），账上现金还差 ' + fmt(pv.shortfall) + '，等回款或贷款到账再撤。');
+  try {
+    const fr = GAME.state.franchise;
+    pv.franchiseStores = (fr && Array.isArray(fr.stores)) ? fr.stores.filter(s => s && s.city === city && s.status !== '已关店').length : 0;
+  } catch (e) { pv.franchiseStores = 0; }
+  pv.ok = pv.reasons.length === 0;
+  return pv;
+}
+function exitCity(city) {
+  const pv = cityExitPreview(city);
+  if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
+  /* 先付后收：违约金与安置费一次付清，设备回收随后入账；付不出去零副作用 */
+  if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv };
+  if (pv.recovery > 0) GAME.mut.money.earn(pv.recovery, city + '撤出设备回收');
+  const closing = pv.detailed.slice();
+  const closingIds = new Set(closing.map(s => String(s.id)));
+  const remaining = (GAME.state.stores.list || []).filter(s => s && !closingIds.has(String(s.id)));
+  /* 员工去向：一半转到其他城市的店，其余协商解除；没有店可转就全部解除 */
+  let transferred = 0, released = 0;
+  try {
+    const emp3 = GAME.state.sim2 && GAME.state.sim2.emp3;
+    if (emp3 && emp3.staff) {
+      closing.forEach(s => {
+        const staffList = Array.isArray(emp3.staff[s.id]) ? emp3.staff[s.id] : null;
+        if (!staffList) return;
+        staffList.forEach((e, i) => {
+          if (i % 2 === 0 && remaining.length) {
+            const dest = remaining[transferred % remaining.length];
+            if (!Array.isArray(emp3.staff[dest.id])) emp3.staff[dest.id] = [];
+            emp3.staff[dest.id].push(e); transferred++;
+          } else released++;
+        });
+        delete emp3.staff[s.id];
+      });
+    }
+  } catch (e) {}
+  if (!transferred && !released) {
+    transferred = remaining.length ? Math.ceil(pv.staff / 2) : 0;
+    released = pv.staff - transferred;
+  }
+  try {
+    const emps = GAME.state.employees && GAME.state.employees.list;
+    if (Array.isArray(emps)) {
+      let seen = 0;
+      emps.forEach(e => {
+        if (e && e.storeId != null && closingIds.has(String(e.storeId))) {
+          seen++;
+          if (seen % 2 === 1 && remaining.length) e.storeId = remaining[0].id;
+          else e.status = '离职';
+        }
+      });
+    }
+  } catch (e) {}
+  /* 门店真实退出：明细表、总数、广州数、按城数一起减 */
+  const list = GAME.state.stores.list;
+  for (let i = list.length - 1; i >= 0; i--) if (closingIds.has(String(list[i].id))) list.splice(i, 1);
+  GAME.state.stores.total = Math.max(0, (GAME.state.stores.total || 0) - pv.storeCount);
+  if (city === '广州') GAME.state.stores.gz = Math.max(0, (GAME.state.stores.gz || 0) - pv.storeCount);
+  else if (GAME.state.stores.byCity) GAME.state.stores.byCity[city] = 0;
+  if (GAME.mut.stores && typeof GAME.mut.stores.rebuildByCity === 'function') GAME.mut.stores.rebuildByCity();
+  /* 关店孤儿清理（与关差店回炉同口径）：外卖店面下线、在途单退款取消、
+   * 自营骑手转其他店、配送范围撤下、口碑记录随店走 */
+  try {
+    const plats = GAME.state.platforms;
+    if (plats && Array.isArray(plats.storefronts)) plats.storefronts.forEach(f => {
+      if (f && closingIds.has(String(f.storeId)) && f.status === '营业中') { f.status = '已关店'; f.closedDay = gDay; }
+    });
+  } catch (e) {}
+  try {
+    const deliv = GAME.state.delivery;
+    if (deliv) {
+      if (Array.isArray(deliv.orders) && typeof delivCancelOrder === 'function') {
+        deliv.orders.filter(o => o && closingIds.has(String(o.storeId)) && ['placed', 'accepted', 'cooking', 'ready', 'dispatched', 'picked', 'delivering'].indexOf(o.state) >= 0)
+          .forEach(o => { try { delivCancelOrder(o.id, 'refused'); } catch (e) {} });
+      }
+      if (Array.isArray(deliv.riders)) deliv.riders.forEach(r => {
+        if (r && r.provider === 'self' && closingIds.has(String(r.storeId))) r.storeId = remaining.length ? remaining[0].id : null;
+      });
+      if (Array.isArray(deliv.zones)) deliv.zones = deliv.zones.filter(z => !z || !closingIds.has(String(z.storeId)));
+    }
+  } catch (e) {}
+  /* 品牌影响：客人会念叨一阵，其余门店口碑与评分各降一截 */
+  let repStores = 0;
+  try {
+    const cust = GAME.state.customers;
+    if (cust) {
+      closing.forEach(s => { if (cust.mix) delete cust.mix[s.id]; if (cust.rep) delete cust.rep[s.id]; });
+      if (cust.rep) remaining.forEach(s => {
+        const rep = cust.rep[s.id];
+        if (rep && typeof rep === 'object') { Object.keys(rep).forEach(k => { if (typeof rep[k] === 'number') rep[k] = Math.max(25, Math.min(95, rep[k] - CITY_ENTRY_PARAMS.repHit)); }); repStores++; }
+      });
+    }
+  } catch (e) {}
+  remaining.forEach(s => { if (typeof s.rating === 'number') s.rating = Math.max(3.0, +(s.rating - CITY_ENTRY_PARAMS.ratingHit).toFixed(1)); });
+  const c = cityEntryOf(city);
+  c.exitedDay = gDay; c.pace = 'paused'; c.preferredArea = null;
+  const rec = { day: gDay, city, storeCount: pv.storeCount, staff: pv.staff, transferred, released, penalty: pv.penalty, severance: pv.severance, recovery: pv.recovery, netCost: pv.netCost, franchiseStores: pv.franchiseStores || 0 };
+  if (!Array.isArray(c.exitLog)) c.exitLog = [];
+  c.exitLog.unshift(rec);
+  cityEntryLog(city, '整城撤出' + city + '：关了 ' + pv.storeCount + ' 家店，违约金 ' + fmt(pv.penalty) + '、员工安置 ' + fmt(pv.severance) + '（' + transferred + ' 人转其他城市、' + released + ' 人协商解除），设备回收 ' + fmt(pv.recovery) + '，净花 ' + fmt(pv.netCost) + '。');
+  cityEntryFeed('我们从' + city + '撤出来了，' + pv.storeCount + ' 家店关门，员工该转的转、该安置的安置。客人多少会念叨一阵，其余门店更得把口碑守住。' + (pv.franchiseStores ? city + '的加盟店还在照常营业，不受这次撤出影响。' : ''));
+  firePlanToast('🏳', '已撤出' + city, pv.storeCount + ' 家店关门 · 净花 ' + fmt(pv.netCost) + ' · 全国门店 ' + GAME_STORES + ' 家');
+  if (typeof GAME !== 'undefined' && GAME._bump) GAME._bump();
+  refreshPlansUI();
+  return { ok: true, city, exit: rec, preview: pv, repStores };
+}
+
+/* ---- 界面：扩张页里的「城市进退」卡片 ---- */
+function _ceNum(v, render) { return v == null ? '暂无' : render(v); }
+function renderCityResearchReport(city) {
+  const r = cityResearchReport(city);
+  if (!r.started) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">' + city + '还没派过调研队。进一座新城之前，先花 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '、' + CITY_ENTRY_PARAMS.researchDays + ' 天把底摸清。</div>';
+  const row = (k, v) => '<div class="kvR"><span>' + k + '</span><b>' + v + '</b></div>';
+  let h = '<div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:6px">' + city + '调研报告' + (r.done ? (r.stale ? '（半年前的了，该复核了）' : '') : '（第 ' + (r.elapsed + 1) + ' 天，报告还没齐）') + '</div>';
+  if (!r.scale.revealed) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">调研队刚到' + city + '，人口和盘子大小要到第 2 天才回来。</div>';
+  else {
+    h += row('常住人口', _ceNum(r.scale.population, v => (v / 10000).toFixed(1) + ' 万人'));
+    h += row('全市生产总值', _ceNum(r.scale.gdp, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    h += row('人均生产总值', _ceNum(r.scale.gdpPerCapita, v => fmt(v)));
+    h += row('社会消费品零售', _ceNum(r.scale.retailSales, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    if (r.scale.source) h += '<div style="font-size:11px;color:var(--mut);font-weight:700;margin:4px 0 8px">数字出处：' + r.scale.source + '</div>';
+  }
+  if (r.scale.revealed && !r.market.revealed) h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">餐饮盘子、竞争和租金要到第 4 天才回来。</div>';
+  if (r.market.revealed) {
+    h += row('全年餐饮营业额', _ceNum(r.market.cateringTurnover, v => '¥' + (v / 1e8).toLocaleString() + ' 亿'));
+    h += row('全市餐饮门店', _ceNum(r.market.cateringStores, v => (v / 10000).toFixed(1) + ' 万家'));
+    h += row('每万人餐饮店', _ceNum(r.market.compPer10k, v => v + ' 家'));
+    h += row('人均年餐饮消费', _ceNum(r.market.cateringPerCapita, v => fmt(v)));
+    h += row('参考月租', '120㎡ 店约 ' + fmt(r.market.rentExample120) + '（按自家现行 ' + fmt(r.market.rentPerSqm) + '/㎡）');
+  }
+  if (r.conclusion) h += '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">' + r.conclusion + '</div>';
+  return h;
+}
+function renderCitySiteEval(rec) {
+  if (!rec) return '';
+  const row = (k, v) => '<div class="kvR"><span>' + k + '</span><b>' + v + '</b></div>';
+  let h = '<div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:6px">' + rec.city + '·' + rec.area + '（' + rec.kind + ' ' + rec.areaSqm + '㎡）综合 ' + rec.score + ' 分 · ' + rec.grade + '</div>';
+  h += row('商圈日客流', _ceNum(rec.flow, v => (v / 10000).toFixed(1) + ' 万人'));
+  h += row('商圈同行', _ceNum(rec.comp, v => v + ' 家'));
+  h += row('预计月租', fmt(rec.rentMonthly));
+  h += row('离自家最近店', rec.nearestOwnKm == null ? '同城还没有自家店' : rec.nearestOwnName + ' 约 ' + rec.nearestOwnKm + ' 公里');
+  h += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">' + rec.parts.map(p => p.label + ' ' + p.score + ' 分').join(' · ') + '</div>';
+  if (rec.risks.length) h += '<div style="font-size:12.5px;color:#FF9D9D;font-weight:800;margin-top:6px">要当心：' + rec.risks.join('；') + '。</div>';
+  h += '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:6px">' + rec.advice + '</div>';
+  h += '<button class="actBtn" data-ce-act="prefer" data-city="' + rec.city + '" data-area="' + rec.area + '" style="margin-top:8px">首店就定在这里</button>';
+  return h;
+}
+var _ceView = { city: '成都', area: null, kind: '快餐', lastEval: null };
+function renderCityEntryCard() {
+  const cities = Object.keys(PLAN_CITIES);
+  if (!PLAN_CITIES[_ceView.city]) _ceView.city = '成都';
+  if (!_ceView.area || PLAN_CITIES[_ceView.city].indexOf(_ceView.area) < 0) _ceView.area = PLAN_CITIES[_ceView.city][0];
+  const rows = cities.map(city => {
+    const c = cityEntryOf(city), ours = cityOurStoreCount(city);
+    const rs = cityResearchStatus(city);
+    const rsTxt = rs.state === 'none' ? '没调研过' : rs.state === 'running' ? '调研中 · 还剩 ' + rs.remainDays + ' 天' : rs.stale ? '报告过期了' : '报告已齐';
+    const paceBtns = ['steady', 'fast', 'paused'].map(p => '<button class="actBtn' + (c.pace === p ? '' : ' blue') + '" data-ce-act="pace" data-city="' + city + '" data-pace="' + p + '" style="padding:4px 10px;min-height:32px">' + CITY_PACE_LABEL[p] + '</button>').join(' ');
+    const exitBtn = ours > 0 ? '<button class="actBtn red" data-ce-act="exit" data-city="' + city + '" style="padding:4px 10px;min-height:32px">撤出' + city + '</button>' : '';
+    return '<tr><td><b style="color:#FFF3D6">' + city + '</b>' + (c.exitedDay != null && ours === 0 ? '<br><small style="color:var(--mut)">已撤出</small>' : '') + '</td>'
+      + '<td class="r">' + (ours > 0 ? ours + ' 家' : '还没进') + '</td>'
+      + '<td>' + rsTxt + (c.preferredArea ? '<br><small style="color:var(--mut)">首店定在' + c.preferredArea + '</small>' : '') + '</td>'
+      + '<td><button class="actBtn blue" data-ce-act="research" data-city="' + city + '" style="padding:4px 10px;min-height:32px">派调研队 ' + fmt(CITY_ENTRY_PARAMS.researchCost) + '</button> '
+      + '<button class="actBtn blue" data-ce-act="report" data-city="' + city + '" style="padding:4px 10px;min-height:32px">看报告</button></td>'
+      + '<td>' + paceBtns + '</td><td>' + exitBtn + '</td></tr>';
+  }).join('');
+  const areaOpts = PLAN_CITIES[_ceView.city].map(a => '<option' + (a === _ceView.area ? ' selected' : '') + '>' + a + '</option>').join('');
+  const cityOpts = cities.map(c => '<option' + (c === _ceView.city ? ' selected' : '') + '>' + c + '</option>').join('');
+  const kindOpts = STORE_KINDS.map(k => '<option' + (k === _ceView.kind ? ' selected' : '') + '>' + k + '</option>').join('');
+  return '<div class="miniCard glass" style="margin-bottom:12px" id="cityEntryCard"><h4>城市进退</h4>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">进一座新城之前，先派人去摸底，首店位置评估好了再立项；站不住的城，撤出来也要把违约金和员工安置算清。加速扩张单店多花 15% 赶工钱，选址建设和招聘培训快一截；暂停的城不再立新计划，在跑的也先停住。</div>'
+    + '<table class="pl"><tr><th>城市</th><th class="r">我们的店</th><th>调研</th><th></th><th>扩张节奏</th><th></th></tr>' + rows + '</table>'
+    + '<div id="ceReport" style="margin-top:12px">' + renderCityResearchReport(_ceView.city) + '</div>'
+    + '<div style="border-top:1px solid rgba(255,255,255,.08);margin-top:12px;padding-top:12px"><div style="font-size:13px;font-weight:900;color:#FFF3D6;margin-bottom:8px">首店开在哪儿</div>'
+    + '<div class="formGrid"><div><label>城市</label><select id="ceCity">' + cityOpts + '</select></div><div><label>商圈</label><select id="ceArea">' + areaOpts + '</select></div><div><label>业态</label><select id="ceKind">' + kindOpts + '</select></div></div>'
+    + '<button class="actBtn" data-ce-act="eval">评估这个位置</button>'
+    + '<div id="ceEval" style="margin-top:10px">' + renderCitySiteEval(_ceView.lastEval) + '</div>'
+    + '<div id="ceMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div></div>';
+}
+function _ceRerender(msg) {
+  const card = document.getElementById('cityEntryCard');
+  if (card && card.parentNode) { const tmp = document.createElement('div'); tmp.innerHTML = renderCityEntryCard(); card.parentNode.replaceChild(tmp.firstChild, card); }
+  if (msg) { const m = document.getElementById('ceMsg'); if (m) m.textContent = msg; }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-ce-act]');
+  if (!b) return;
+  const act = b.dataset.ceAct, city = b.dataset.city;
+  if (act === 'research') { const r = startCityResearch(city); _ceView.city = city; _ceRerender(r.ok ? '✔ 调研队已出发去' + city + '，报告分段回来。' : r.reason); }
+  else if (act === 'report') { _ceView.city = city; _ceView.area = PLAN_CITIES[city][0]; _ceRerender(); }
+  else if (act === 'pace') { const r = setCityPace(city, b.dataset.pace); _ceRerender(r.ok ? '✔ ' + city + '扩张节奏：' + CITY_PACE_LABEL[b.dataset.pace] : r.reason); }
+  else if (act === 'prefer') { const r = setCityPreferredArea(city, b.dataset.area); _ceRerender(r.ok ? '✔ ' + city + '首店定在' + b.dataset.area + '，下一次立项第一家就开在那里。' : r.reason); }
+  else if (act === 'eval') {
+    const cs = document.getElementById('ceCity'), as = document.getElementById('ceArea'), ks = document.getElementById('ceKind');
+    _ceView.city = cs ? cs.value : _ceView.city; _ceView.area = as ? as.value : _ceView.area; _ceView.kind = ks ? ks.value : _ceView.kind;
+    const r = evaluateCitySite(_ceView.city, _ceView.area, _ceView.kind);
+    _ceView.lastEval = r.ok ? r.eval : null;
+    _ceRerender(r.ok ? '' : r.reason);
+  }
+  else if (act === 'exit') {
+    if (b.dataset.armed !== '1') {
+      const pv = cityExitPreview(city);
+      b.dataset.armed = '1'; b.textContent = '确认撤出' + city;
+      const m = document.getElementById('ceMsg');
+      if (m) m.textContent = pv.ok
+        ? '撤出' + city + '要关 ' + pv.storeCount + ' 家店：违约金 ' + fmt(pv.penalty) + '、员工安置 ' + fmt(pv.severance) + '（' + pv.staff + ' 人），设备回收 ' + fmt(pv.recovery) + '，净花 ' + fmt(pv.netCost) + '。其余门店口碑会受点影响。想好了再点一次确认。'
+        : pv.reasons.join('');
+      return;
+    }
+    const r = exitCity(city);
+    _ceView.city = city;
+    _ceRerender(r.ok ? '✔ 已撤出' + city + '，净花 ' + fmt(r.exit.netCost) + '。想再回去，先重新调研。' : r.reason);
+  }
+});
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'ceCity') { _ceView.city = e.target.value; _ceView.area = PLAN_CITIES[_ceView.city][0]; _ceView.lastEval = null; _ceRerender(); }
+});
+/* 对外入口（与 brands 等域同款挂法，方便其他页面调用） */
+try {
+  if (typeof GAME !== 'undefined' && GAME.mut) GAME.mut.cityEntry = { research: startCityResearch, report: cityResearchReport, evaluateSite: evaluateCitySite, preferArea: setCityPreferredArea, setPace: setCityPace, exitPreview: cityExitPreview, exit: exitCity };
+} catch (e) {}

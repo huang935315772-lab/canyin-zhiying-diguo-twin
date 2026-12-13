@@ -158,6 +158,51 @@ var CUST_COUPON_MIN = 15, CUST_COUPON_MAX = 30, CUST_COUPON_DEFAULT = 20;
 var CUST_REVIEW_CAP = 30;
 var CUST_REVIEW_SIGNAL_MIN = 4;                        // 当日最强信号绝对值达此线才生成评价（暂定）
 
+/* ================= v2.32 顾客旅程参数（排队叫号 / 桌台周转 / 五处照面 / 熟客） =================
+ * 真账口径（不双计）：叫号只改客人愿意等多久（cust2 耐心）与选店时对排队的
+ * 顾虑（cust2 queueRatio），流失仍由逐客推进真产生、没结账就没营收；
+ * 桌台增减直接改 store.seats（座位容量与需求基数同源）；布局只改平均用餐
+ * 时长（sim.js eating 站读取，默认 35 分钟与旧版逐分一致）与口碑目标里的
+ * 客层好恶；五处照面分只进口碑目标（custTargetOf），不另乘客流；
+ * 熟客招呼只乘需求基数里熟客那一份（cust2 custDemandBase），不进口碑。
+ * 默认全零变化：未动过的店耐心/排队顾虑/需求三项均为 1、用餐 35 分钟、
+ * 照面分 70（目标修正 0）、无日费。状态挂 GAME.state.customers.journey，
+ * 随存档整体克隆，格式仍为 1，旧档缺字段自愈。 */
+var CUSTJ_QUEUE = [ /* 排队档位：0 现场排队 / 1 取号叫号 / 2 手机取号到号提醒 */
+  { name: '现场排队', setup: 0, daily: 0, patience: 1, queueRatio: 1 },
+  { name: '取号叫号', setup: 9000, daily: 80, patience: 1.3, queueRatio: 0.85 },
+  { name: '手机取号 · 到号提醒', setup: 16000, daily: 150, patience: 1.5, queueRatio: 0.7 },
+];
+var CUSTJ_SEATS_PER_TABLE = 4;        // 一张桌按 4 个座位增减
+var CUSTJ_TABLE_ADD_COST = 2800;      // 加一张桌（桌椅 + 摆位）
+var CUSTJ_TABLE_REMOVE_REFUND = 700;  // 撤一张桌，旧桌椅折价回收
+var CUSTJ_SEATS_MIN = 20;
+var CUSTJ_SEATS_MAX = 160;
+var CUSTJ_SEATS_GROWTH = 1.5;         // 座位最多加到原有的一倍半（铺面就这么大）
+var CUSTJ_LAYOUTS = {
+  standard: { name: '照旧摆桌', mealMin: 35, cost: 0, adj: { office: 0, student: 0, family: 0, tourist: 0 } },
+  compact: { name: '小桌拼桌 · 快进快出', mealMin: 29, cost: 4500, adj: { office: 1.5, student: 1, family: -2, tourist: 0 } },
+  family: { name: '大桌分区 · 慢慢吃', mealMin: 42, cost: 4500, adj: { office: -1, student: 0, family: 2.5, tourist: 1 } },
+};
+var CUSTJ_LAYOUT_COOLDOWN = 14;       // 改布局后 14 天内不再折腾
+var CUSTJ_TOUCHES = ['welcome', 'order', 'serve', 'pay', 'farewell'];
+var CUSTJ_TOUCH_LABEL = { welcome: '迎宾', order: '点单', serve: '上菜', pay: '结账', farewell: '送客' };
+var CUSTJ_TOUCH_BASE = 70;            // 照面分常态线，目标修正以此为零点
+var CUSTJ_TOUCH_GAIN = 7;             // 练一次涨多少分
+var CUSTJ_TOUCH_CAP = 95;
+var CUSTJ_TOUCH_COOLDOWN = 7;
+var CUSTJ_TOUCH_COST_BASE = 1800, CUSTJ_TOUCH_COST_SEAT = 20;
+var CUSTJ_TOUCH_TARGET_W = 0.18;      // 平均照面分每高常态 1 分，口碑目标抬多少
+var CUSTJ_TOUCH_TARGET_CAP = 4.5;
+var CUSTJ_TOUCH_SEG_W = { office: 0.8, student: 0.9, family: 1.15, tourist: 1 };
+var CUSTJ_TOUCH_DRIFT = 0.2;          // 每日向当日实况靠拢两成（练出来的慢慢回落）
+var CUSTJ_GREET_SETUP = 6000, CUSTJ_GREET_DAILY = 120;
+var CUSTJ_GREET_LIFT = 0.08;          // 熟客那一份客人多来 8%
+var CUSTJ_TREAT_SEAT_COST = 35;       // 赠小菜一期按座位算钱
+var CUSTJ_TREAT_GAIN = 4;             // 迎宾 / 送客各涨 4 分
+var CUSTJ_TREAT_COOLDOWN = 7;
+var CUSTJ_HISTORY_CAP = 14;
+
 var CUST_READY = false; // 就绪旗：函数声明会提升、var 不会，守卫只认它（同 DELIV_READY 教训）
 
 /* ================= 小工具 ================= */
@@ -262,6 +307,7 @@ function custState() {
   if (typeof st._delivSeen !== 'number') st._delivSeen = 0;
   if (!st.priceFx) st.priceFx = {};
   if (!st.freshFx) st.freshFx = {};
+  _custJourneyEnsure(st); // v2.32 顾客旅程：旧档无 journey 时补空壳，不造历史
   return st;
 }
 /* 只读窥视（纯函数用）：不触发懒种子 */
@@ -514,6 +560,9 @@ function custTargetOf(st, store, seg, sig) {
   }
   var ff = st.freshFx[store.id];
   if (ff && custNowDay() <= ff.until && typeof CUST_FRESH_TARGET[seg] === 'number') t += CUST_FRESH_TARGET[seg];
+  /* v2.32：五处照面分与桌台布局的好恶只进目标值这一处（不另乘客流，防双计）；
+   * 未动过的店照面分恒 70、布局照旧，本项为 0，旧口径逐分不变。 */
+  t += custJourneyTargetAdj(store, seg);
   return _custClamp(t, CUST_TARGET_MIN, CUST_TARGET_MAX);
 }
 
@@ -671,6 +720,10 @@ function _custDayStep(st, endedDay, newDay) {
       if (hc.storeId === s.id && hc.day === endedDay && (hc.kind === '卫生投诉' || hc.kind === '食安投诉')) { sig.hygieneToday = true; break; }
     }
     sigByStore[s.id] = sig;
+    /* v2.32 顾客旅程日结：照面分向当日实况靠拢、昨日排队/翻台落账、叫号与
+     * 熟客招呼的日费真扣（扣不出就停掉该项，不欠账）。在目标靠拢之前跑，
+     * 当日照面分即影响当日口碑目标。 */
+    _custJourneyDayStep(st, s, endedDay, sig);
     /* v2.5 监管触发源最小前置：居民区门店油烟 / 噪音投诉、新菜宣传期宣传不符投诉。
      * 只补产生条件：每店每日每类至多 1 条，种子判定，快进与逐日一致。 */
     if (custZoneCat(s.zone) === '居民区' && typeof s.health === 'number' && s.health < CUST_SMOKE_HEALTH_LINE) {
@@ -743,10 +796,398 @@ function _custDayStep(st, endedDay, newDay) {
   st.stats._day = newDay;
 }
 
+/* ================= v2.32 顾客旅程：排队叫号 / 桌台周转 / 五处照面 / 熟客 =================
+ * 状态挂 st.journey.stores[storeId]（随 customers 域整体进存档，格式仍为 1）。
+ * 条目懒建：排队峰值观测（cust2 每切片报数）或玩家第一次动手时建；
+ * 只读展示（custJourneyData）不建条目、不写状态。
+ * 真账通道各走一处（见参数区注释），流失/结账/营收仍由逐客推进产生，
+ * 本节不另记一笔客人、不另发一笔钱（费用走 money.spend/earn 真扣真退）。 */
+function _custJourneyBlank(store) {
+  var touch = {}, touchLast = {};
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) { touch[CUSTJ_TOUCHES[i]] = CUSTJ_TOUCH_BASE; touchLast[CUSTJ_TOUCHES[i]] = -10000; }
+  return {
+    queueLevel: 0, layout: 'standard',
+    baseSeats: (store && typeof store.seats === 'number' && store.seats > 0) ? store.seats : 40,
+    tablesNet: 0, touch: touch, touchLast: touchLast,
+    layoutLast: -10000, treatLast: -10000, greet: false,
+    regularShare: null, regularDay: -1,
+    peakQueue: 0, peakDay: -1, spentTotal: 0, dailyCostLast: 0, note: '', history: [],
+  };
+}
+function _custJourneyEnsure(st) {
+  if (!st.journey || typeof st.journey !== 'object') st.journey = { stores: {} };
+  if (!st.journey.stores || typeof st.journey.stores !== 'object') st.journey.stores = {};
+  for (var id in st.journey.stores) {
+    var j = st.journey.stores[id];
+    if (!j || typeof j !== 'object') { st.journey.stores[id] = _custJourneyBlank(custStoreById(isNaN(+id) ? id : +id)); continue; }
+    var blank = _custJourneyBlank(custStoreById(isNaN(+id) ? id : +id));
+    for (var k in blank) if (j[k] === undefined) j[k] = blank[k];
+    if (!j.touch || typeof j.touch !== 'object') j.touch = blank.touch;
+    if (!j.touchLast || typeof j.touchLast !== 'object') j.touchLast = blank.touchLast;
+    for (var t = 0; t < CUSTJ_TOUCHES.length; t++) {
+      if (typeof j.touch[CUSTJ_TOUCHES[t]] !== 'number') j.touch[CUSTJ_TOUCHES[t]] = CUSTJ_TOUCH_BASE;
+      if (typeof j.touchLast[CUSTJ_TOUCHES[t]] !== 'number') j.touchLast[CUSTJ_TOUCHES[t]] = -10000;
+    }
+    if (!CUSTJ_QUEUE[j.queueLevel]) j.queueLevel = 0;
+    if (!CUSTJ_LAYOUTS[j.layout]) j.layout = 'standard';
+    if (!Array.isArray(j.history)) j.history = [];
+  }
+  return st.journey;
+}
+/* 只读窥视（热路径用）：不建条目、不触发懒种子 */
+function _custJourneyPeek(storeId) {
+  var st = _custPeek();
+  if (!st || !st.journey || !st.journey.stores) return null;
+  return st.journey.stores[storeId] || null;
+}
+function custJourneyOf(store) {
+  if (!store || store.id == null) return null;
+  var st = custState();
+  if (!st.journey.stores[store.id]) st.journey.stores[store.id] = _custJourneyBlank(store);
+  return st.journey.stores[store.id];
+}
+/* 熟客占比：会员在客人中的份量，按这家店的客层构成加权会员占比
+ * （member 域 sel.memberShare 优先，未加载时回退 customers.members.bySeg，
+ * 与宽容垫同一数据源）。只在展示/动作/日结时算，热路径读缓存值。 */
+function custJourneyRegularShare(store) {
+  if (!store) return 0;
+  var st = _custPeek();
+  var mix = custMixOfStore(store, st);
+  var sum = 0;
+  for (var i = 0; i < CUST_SEGS.length; i++) {
+    var seg = CUST_SEGS[i], share = null;
+    try { if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberShare === 'function') share = GAME.sel.memberShare(store.id, seg); } catch (e) { share = null; }
+    if (typeof share !== 'number') share = (st && st.members && st.members.bySeg && typeof st.members.bySeg[seg] === 'number') ? st.members.bySeg[seg] : CUST_MEMBER_BY_SEG[seg];
+    sum += (mix[seg] || 0) * share;
+  }
+  return _custClamp(sum, 0, 1);
+}
+/* ---- 热路径因子（cust2 / sim 调用，只读窥视，未动过的店恒为中性值） ---- */
+function custJourneyPatienceFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_QUEUE[j.queueLevel].patience : 1;
+}
+function custJourneyQueueRatioFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_QUEUE[j.queueLevel].queueRatio : 1;
+}
+function custJourneyDemandFactor(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  if (!j || !j.greet || typeof j.regularShare !== 'number') return 1;
+  return 1 + j.regularShare * CUSTJ_GREET_LIFT;
+}
+function custJourneyMealMin(store) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  return j ? CUSTJ_LAYOUTS[j.layout].mealMin : CUSTJ_LAYOUTS.standard.mealMin;
+}
+/* 口碑目标修正：照面平均分（常态 70 为零点）+ 布局客层好恶，只进目标一处 */
+function custJourneyTargetAdj(store, seg) {
+  var j = store ? _custJourneyPeek(store.id) : null;
+  if (!j) return 0;
+  var sum = 0;
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) sum += (typeof j.touch[CUSTJ_TOUCHES[i]] === 'number' ? j.touch[CUSTJ_TOUCHES[i]] : CUSTJ_TOUCH_BASE);
+  var avg = sum / CUSTJ_TOUCHES.length;
+  var adj = _custClamp((avg - CUSTJ_TOUCH_BASE) * CUSTJ_TOUCH_TARGET_W, -CUSTJ_TOUCH_TARGET_CAP, CUSTJ_TOUCH_TARGET_CAP);
+  adj *= (CUSTJ_TOUCH_SEG_W[seg] || 1);
+  adj += (CUSTJ_LAYOUTS[j.layout].adj[seg] || 0);
+  return adj;
+}
+/* 排队峰值观测：cust2 建候选集时每切片报一次门口人数（真观测，不估算） */
+function custJourneyNoteQueue(store, queue, day) {
+  if (!store || store.id == null || typeof queue !== 'number') return;
+  if (typeof day !== 'number') day = custNowDay();
+  /* 热路径：条目已在就直接更新，不走 custState 全量补齐（每店每切片一次） */
+  var j = _custJourneyPeek(store.id) || custJourneyOf(store);
+  if (!j) return;
+  if (j.peakDay !== day) { j.peakDay = day; j.peakQueue = queue; }
+  else if (queue > j.peakQueue) j.peakQueue = queue;
+}
+function _custJourneySpend(j, amount, why) {
+  if (!(amount > 0)) return true;
+  var ok = false;
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') ok = GAME.mut.money.spend(amount, why); } catch (e) { ok = false; }
+  if (ok && j) j.spentTotal += amount;
+  return ok;
+}
+function _custJourneyFail(reason) { return { ok: false, reason: reason }; }
+function _custJourneyStore(storeId) {
+  var s = custStoreById(storeId);
+  if (!s && typeof storeId === 'string' && !isNaN(+storeId)) s = custStoreById(+storeId);
+  return s;
+}
+/* ---- 动作（全部真扣钱，扣不出不生效） ---- */
+function custJourneySetQueue(storeId, level) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  level = Math.round(+level || 0);
+  if (!CUSTJ_QUEUE[level]) return _custJourneyFail('这个排队法子店里用不了。');
+  var j = custJourneyOf(s);
+  if (level === j.queueLevel) return _custJourneyFail('店里已经是这个排队法子了。');
+  var cost = Math.max(0, CUSTJ_QUEUE[level].setup - CUSTJ_QUEUE[j.queueLevel].setup);
+  if (cost > 0 && !_custJourneySpend(j, cost, '门店排队叫号 ' + s.name)) return _custJourneyFail('现金不够，叫号的事先放一放。');
+  j.queueLevel = level; j.note = '';
+  return { ok: true, cost: cost, level: level, daily: CUSTJ_QUEUE[level].daily };
+}
+function custJourneyTables(storeId, delta) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  delta = Math.round(+delta || 0);
+  if (!delta || Math.abs(delta) > 3) return _custJourneyFail('一次最多增减三张桌。');
+  var j = custJourneyOf(s);
+  var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
+  var after = seats + delta * CUSTJ_SEATS_PER_TABLE;
+  var cap = Math.min(CUSTJ_SEATS_MAX, Math.ceil(j.baseSeats * CUSTJ_SEATS_GROWTH));
+  if (delta > 0 && after > cap) return _custJourneyFail('铺面就这么大，桌子再加就转不开身了。');
+  if (delta < 0 && after < CUSTJ_SEATS_MIN) return _custJourneyFail('桌子再撤，客人来了没地方坐。');
+  var cost = 0, refund = 0;
+  if (delta > 0) {
+    cost = delta * CUSTJ_TABLE_ADD_COST;
+    if (!_custJourneySpend(j, cost, '门店加桌 ' + s.name)) return _custJourneyFail('现金不够，加桌的事先放一放。');
+  } else {
+    refund = -delta * CUSTJ_TABLE_REMOVE_REFUND;
+    try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') GAME.mut.money.earn(refund, '门店撤桌回收 ' + s.name); } catch (e) {}
+    j.spentTotal -= refund;
+  }
+  s.seats = after; /* 座位容量与需求基数同源，改一处两处都真 */
+  j.tablesNet += delta; j.note = '';
+  return { ok: true, cost: cost, refund: refund, seats: after, tables: Math.round(after / CUSTJ_SEATS_PER_TABLE) };
+}
+function custJourneyLayoutCost(store) { return CUSTJ_LAYOUTS.compact.cost + Math.round((store.seats || 40) * 10); }
+function custJourneySetLayout(storeId, layout) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  if (!CUSTJ_LAYOUTS[layout]) return _custJourneyFail('这个摆法店里摆不下。');
+  var j = custJourneyOf(s);
+  if (layout === j.layout) return _custJourneyFail('店里已经是这个摆法了。');
+  var left = CUSTJ_LAYOUT_COOLDOWN - (custNowDay() - j.layoutLast);
+  if (left > 0) return _custJourneyFail('刚折腾过摆桌，店员还没顺手，再等 ' + left + ' 天。');
+  var cost = custJourneyLayoutCost(s);
+  if (!_custJourneySpend(j, cost, '门店改摆桌 ' + s.name)) return _custJourneyFail('现金不够，改摆桌的事先放一放。');
+  j.layout = layout; j.layoutLast = custNowDay(); j.note = '';
+  return { ok: true, cost: cost, layout: layout, mealMin: CUSTJ_LAYOUTS[layout].mealMin };
+}
+function custJourneyTouchCost(store) { return CUSTJ_TOUCH_COST_BASE + Math.round((store.seats || 40) * CUSTJ_TOUCH_COST_SEAT); }
+function custJourneyTrainTouch(storeId, touch) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  if (CUSTJ_TOUCHES.indexOf(touch) < 0) return _custJourneyFail('没这一处照面。');
+  var j = custJourneyOf(s);
+  var left = CUSTJ_TOUCH_COOLDOWN - (custNowDay() - j.touchLast[touch]);
+  if (left > 0) return _custJourneyFail('这处刚练过，再等 ' + left + ' 天再练。');
+  if (j.touch[touch] >= CUSTJ_TOUCH_CAP) return _custJourneyFail('这处已经练到头了，客人挑不出毛病。');
+  var cost = custJourneyTouchCost(s);
+  if (!_custJourneySpend(j, cost, '门店练服务 ' + s.name)) return _custJourneyFail('现金不够，练服务的事先放一放。');
+  j.touch[touch] = Math.min(CUSTJ_TOUCH_CAP, j.touch[touch] + CUSTJ_TOUCH_GAIN);
+  j.touchLast[touch] = custNowDay(); j.note = '';
+  return { ok: true, cost: cost, touch: touch, score: j.touch[touch] };
+}
+function custJourneySetGreet(storeId, on) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  var j = custJourneyOf(s);
+  on = !!on;
+  if (on === !!j.greet) return _custJourneyFail(on ? '店员已经在认熟客了。' : '店里本来就没在认熟客。');
+  var cost = 0;
+  if (on) {
+    cost = CUSTJ_GREET_SETUP;
+    if (!_custJourneySpend(j, cost, '门店认熟客 ' + s.name)) return _custJourneyFail('现金不够，认熟客的事先放一放。');
+    j.regularShare = custJourneyRegularShare(s);
+    j.regularDay = custNowDay();
+  }
+  j.greet = on; j.note = '';
+  return { ok: true, cost: cost, greet: on, daily: on ? CUSTJ_GREET_DAILY : 0, regularShare: j.regularShare };
+}
+function custJourneyTreat(storeId) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return _custJourneyFail('没找到这家店。');
+  var j = custJourneyOf(s);
+  var left = CUSTJ_TREAT_COOLDOWN - (custNowDay() - j.treatLast);
+  if (left > 0) return _custJourneyFail('小菜刚赠过一轮，再等 ' + left + ' 天。');
+  var cost = Math.round((s.seats || 40) * CUSTJ_TREAT_SEAT_COST);
+  if (!_custJourneySpend(j, cost, '熟客赠小菜 ' + s.name)) return _custJourneyFail('现金不够，赠小菜的事先放一放。');
+  j.touch.welcome = Math.min(CUSTJ_TOUCH_CAP, j.touch.welcome + CUSTJ_TREAT_GAIN);
+  j.touch.farewell = Math.min(CUSTJ_TOUCH_CAP, j.touch.farewell + CUSTJ_TREAT_GAIN);
+  j.treatLast = custNowDay(); j.note = '';
+  return { ok: true, cost: cost };
+}
+/* ---- 日结（_custDayStep 内调用）：照面回落、昨日账落历史、日费真扣 ---- */
+function _custJourneyDayStats(day, storeId) {
+  try {
+    var c2 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2) ? GAME.state.sim2.cust : null;
+    var ds = c2 && c2.dayStats && c2.dayStats[day] && c2.dayStats[day][storeId];
+    return ds || null;
+  } catch (e) { return null; }
+}
+function _custJourneySnapshot(j, store, day) {
+  var ds = _custJourneyDayStats(day, store.id);
+  if (!ds) return null;
+  var tables = Math.max(1, Math.round((store.seats || 40) / CUSTJ_SEATS_PER_TABLE));
+  var dinePaid = (ds.paidByChannel && typeof ds.paidByChannel.dine === 'number') ? ds.paidByChannel.dine : null;
+  var row = {
+    day: day, arrived: ds.arrived || 0, paid: ds.paid || 0, dinePaid: dinePaid,
+    lost: ds.lost || 0,
+    lostWait: (ds.lostReason && ds.lostReason.wait_timeout) || 0,
+    lostFull: (ds.lostReason && ds.lostReason.queue_full) || 0,
+    waitAvg: (ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
+    turnover: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
+    peakQueue: (j.peakDay === day) ? j.peakQueue : null,
+  };
+  j.history = j.history.filter(function (h) { return h.day !== day; });
+  j.history.push(row);
+  if (j.history.length > CUSTJ_HISTORY_CAP) j.history = j.history.slice(j.history.length - CUSTJ_HISTORY_CAP);
+  return row;
+}
+function _custJourneyDayStep(st, store, endedDay, sig) {
+  var j = _custJourneyPeek(store.id);
+  if (!j) return; /* 没观测到排队、玩家也没动过的店：不建条目、不扣钱 */
+  for (var i = 0; i < CUSTJ_TOUCHES.length; i++) {
+    var k = CUSTJ_TOUCHES[i];
+    j.touch[k] = Math.round((j.touch[k] + (CUSTJ_TOUCH_BASE - j.touch[k]) * 0.08) * 10) / 10;
+  }
+  _custJourneySnapshot(j, store, endedDay);
+  var daily = 0;
+  if (j.queueLevel > 0) {
+    var qd = CUSTJ_QUEUE[j.queueLevel].daily;
+    if (_custJourneySpend(j, qd, '门店排队叫号日费 ' + store.name)) daily += qd;
+    else { j.queueLevel = 0; j.note = '现金不够，取号叫号先停了，门口又回到现场排队。'; }
+  }
+  if (j.greet) {
+    if (_custJourneySpend(j, CUSTJ_GREET_DAILY, '门店认熟客日费 ' + store.name)) {
+      daily += CUSTJ_GREET_DAILY;
+      j.regularShare = custJourneyRegularShare(store);
+      j.regularDay = endedDay;
+    } else { j.greet = false; j.note = '现金不够，认熟客先停了，熟客进门没人招呼了。'; }
+  }
+  j.dailyCostLast = daily;
+}
+/* ---- 展示读数（只读，不建条目）：排队/桌台/照面/熟客一店全貌 ---- */
+function custJourneyData(storeId) {
+  var s = _custJourneyStore(storeId);
+  if (!s) return null;
+  var day = custNowDay();
+  var j = _custJourneyPeek(s.id) || _custJourneyBlank(s);
+  var seats = (typeof s.seats === 'number' && s.seats > 0) ? s.seats : 40;
+  var tables = Math.max(1, Math.round(seats / CUSTJ_SEATS_PER_TABLE));
+  var mealMin = CUSTJ_LAYOUTS[j.layout].mealMin;
+  var f = null;
+  try { if (typeof SIM !== 'undefined' && SIM && typeof SIM.flowState === 'function') f = SIM.flowState(s); } catch (e) { f = null; }
+  var queue = f ? (f.queue || 0) : 0;
+  var inStore = f ? ((f.seated || 0) + (f.toCook || 0) + (f.cooking || 0) + (f.ready || 0) + (f.served || 0) + (f.paying || 0)) : 0;
+  var ds = _custJourneyDayStats(day, s.id);
+  var dinePaid = (ds && ds.paidByChannel && typeof ds.paidByChannel.dine === 'number') ? ds.paidByChannel.dine : null;
+  var y = null;
+  for (var i = j.history.length - 1; i >= 0; i--) if (j.history[i].day < day) { y = j.history[i]; break; }
+  if (!y) {
+    var yds = _custJourneyDayStats(day - 1, s.id);
+    if (yds) {
+      var yDine = (yds.paidByChannel && typeof yds.paidByChannel.dine === 'number') ? yds.paidByChannel.dine : null;
+      y = { day: day - 1, arrived: yds.arrived || 0, paid: yds.paid || 0, dinePaid: yDine, lost: yds.lost || 0,
+        lostWait: (yds.lostReason && yds.lostReason.wait_timeout) || 0,
+        lostFull: (yds.lostReason && yds.lostReason.queue_full) || 0,
+        waitAvg: (yds.waitN > 0) ? Math.round(yds.waitSumMin / yds.waitN * 10) / 10 : null,
+        turnover: (yDine != null) ? Math.round(yDine / tables * 100) / 100 : null, peakQueue: null };
+    }
+  }
+  var touchAvg = 0;
+  for (var t = 0; t < CUSTJ_TOUCHES.length; t++) touchAvg += j.touch[CUSTJ_TOUCHES[t]];
+  touchAvg = Math.round(touchAvg / CUSTJ_TOUCHES.length * 10) / 10;
+  return {
+    storeId: s.id, storeName: s.name, day: day,
+    queueLevel: j.queueLevel, queueName: CUSTJ_QUEUE[j.queueLevel].name,
+    queue: queue, peakQueue: (j.peakDay === day) ? Math.max(j.peakQueue, queue) : queue,
+    waitEstMin: queue > 0 ? Math.max(1, Math.round(queue * mealMin / seats)) : 0,
+    calledToday: (dinePaid != null ? dinePaid : (ds ? (ds.paid || 0) : 0)) + inStore,
+    missedToday: (ds && ds.lostReason) ? (ds.lostReason.wait_timeout || 0) : 0,
+    fullToday: (ds && ds.lostReason) ? (ds.lostReason.queue_full || 0) : 0,
+    lostToday: ds ? (ds.lost || 0) : 0, arrivedToday: ds ? (ds.arrived || 0) : 0,
+    waitAvgToday: (ds && ds.waitN > 0) ? Math.round(ds.waitSumMin / ds.waitN * 10) / 10 : null,
+    seats: seats, tables: tables, tablesNet: j.tablesNet, baseSeats: j.baseSeats,
+    layout: j.layout, layoutName: CUSTJ_LAYOUTS[j.layout].name, mealMin: mealMin,
+    turnoverToday: (dinePaid != null) ? Math.round(dinePaid / tables * 100) / 100 : null,
+    yesterday: y,
+    touch: { welcome: j.touch.welcome, order: j.touch.order, serve: j.touch.serve, pay: j.touch.pay, farewell: j.touch.farewell },
+    touchAvg: touchAvg,
+    regularShare: (typeof j.regularShare === 'number' && j.regularDay >= day - 1) ? j.regularShare : custJourneyRegularShare(s),
+    greet: !!j.greet, note: j.note || '', spentTotal: j.spentTotal, dailyCostLast: j.dailyCostLast,
+    costs: {
+      queueNext: j.queueLevel < 2 ? Math.max(0, CUSTJ_QUEUE[j.queueLevel + 1].setup - CUSTJ_QUEUE[j.queueLevel].setup) : null,
+      queueDaily: CUSTJ_QUEUE[j.queueLevel].daily,
+      tableAdd: CUSTJ_TABLE_ADD_COST, tableRemoveRefund: CUSTJ_TABLE_REMOVE_REFUND,
+      layout: custJourneyLayoutCost(s), touch: custJourneyTouchCost(s),
+      greetSetup: CUSTJ_GREET_SETUP, greetDaily: CUSTJ_GREET_DAILY,
+      treat: Math.round(seats * CUSTJ_TREAT_SEAT_COST),
+    },
+  };
+}
+
 /* ================= 界面：口碑评价页签深化（读真实状态，稿 §3.2 / §6.4） =================
  * 只产 HTML 字符串与绑定函数，挂接方式见 CUSTOMER-SPLICE.md；
  * 文案只写店里客人的事：哪类客人怎么看这家店、哪条投诉还没跟进。 */
 function custSegWord(v) { return v >= 75 ? '口碑很好' : v >= 65 ? '口碑不错' : v >= 55 ? '口碑一般' : v >= 45 ? '口碑偏弱' : '口碑告急'; }
+/* v2.32 顾客旅程面板（口碑评价页内，矩阵下方）：一店一页，选店后看这家店
+ * 门口排队、桌子、五处照面与熟客，并可当场动手。文案只写店里的事。 */
+var _custJourneySelId = null; /* 界面运行时选择，不进存档 */
+function _custJourneyEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function custJourneyHTML() {
+  var list = custStoreList().filter(function (s) { return s && s.id != null; });
+  if (!list.length) return '';
+  var sel = null;
+  for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(_custJourneySelId)) { sel = list[i]; break; }
+  if (!sel) sel = list[0];
+  var d = custJourneyData(sel.id);
+  if (!d) return '';
+  var opts = list.map(function (s) {
+    return '<option value="' + _custJourneyEsc(s.id) + '"' + (String(s.id) === String(sel.id) ? ' selected' : '') + '>' + _custJourneyEsc(s.name) + '</option>';
+  }).join('');
+  function btn(act, arg, label) {
+    return '<button class="actBtn" data-jact="' + _custJourneyEsc(sel.id) + ':' + act + ':' + arg + '" style="margin:2px 4px 2px 0">' + label + '</button>';
+  }
+  var h = '<div class="glass" style="padding:12px 14px;margin:12px 0"><div style="font-weight:800;margin-bottom:6px">客人进店这一趟顺不顺</div>' +
+    '<div style="font-size:12.5px;color:var(--mut);margin-bottom:8px">挑一家店，看看门口、桌子和熟客，再决定要不要动手。</div>' +
+    '<select data-jstore="1" style="margin-bottom:10px">' + opts + '</select>';
+  if (d.note) h += '<div style="font-size:12.5px;color:#F5C86B;font-weight:700;margin-bottom:8px">' + _custJourneyEsc(d.note) + '</div>';
+  /* 门口排队 */
+  h += '<div style="font-weight:800;margin:6px 0 4px">门口排队</div>';
+  h += '<div class="kvR"><span>现在门口</span><b>' + (d.queue > 0 ? '排着 ' + d.queue + ' 人，新来的大概要等 ' + d.waitEstMin + ' 分钟' : '没人排队') + '</b></div>';
+  h += '<div class="kvR"><span>今天最挤的时候</span><b>门口排到 ' + d.peakQueue + ' 人</b></div>';
+  h += '<div class="kvR"><span>今天叫号</span><b>已经叫到约第 ' + d.calledToday + ' 位' +
+    (d.missedToday > 0 ? '，有 ' + d.missedToday + ' 位等不及先走了' : '') +
+    (d.fullToday > 0 ? '，还有 ' + d.fullToday + ' 位见队太长没进来' : '') + '</b></div>';
+  if (d.waitAvgToday != null) h += '<div class="kvR"><span>今天客人平均等了</span><b>' + d.waitAvgToday + ' 分钟</b></div>';
+  h += '<div class="kvR"><span>排队法子</span><b>' + _custJourneyEsc(d.queueName) + (d.costs.queueDaily > 0 ? '，每天花 ¥' + d.costs.queueDaily : '') + '</b></div><div>';
+  if (d.queueLevel < 2) h += btn('queue', d.queueLevel + 1, (d.queueLevel === 0 ? '上取号叫号' : '改手机取号提醒') + ' ¥' + d.costs.queueNext.toLocaleString());
+  if (d.queueLevel > 0) h += btn('queue', d.queueLevel - 1, '退回上一档');
+  h += '</div><div style="font-size:12px;color:var(--mut)">客人知道前面还有几桌、过号还能顺延，就更愿意等，半路走的人会少。</div>';
+  /* 桌子 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">桌子</div>';
+  h += '<div class="kvR"><span>店里摆着</span><b>' + d.tables + ' 张桌 · ' + d.seats + ' 个座位</b></div>';
+  h += '<div class="kvR"><span>摆法</span><b>' + _custJourneyEsc(d.layoutName) + '，一桌大概坐 ' + d.mealMin + ' 分钟</b></div>';
+  if (d.turnoverToday != null) h += '<div class="kvR"><span>今天翻台</span><b>每张桌已经翻了 ' + d.turnoverToday + ' 轮</b></div>';
+  if (d.yesterday && d.yesterday.turnover != null) h += '<div class="kvR"><span>昨天翻台</span><b>每张桌翻了 ' + d.yesterday.turnover + ' 轮，走了 ' + d.yesterday.lost + ' 位客人</b></div>';
+  h += '<div>' + btn('table', 1, '加一张桌 ¥' + d.costs.tableAdd.toLocaleString()) + btn('table', -1, '撤一张桌，回收 ¥' + d.costs.tableRemoveRefund) + '</div><div>';
+  if (d.layout !== 'compact') h += btn('layout', 'compact', '改小桌拼桌 ¥' + d.costs.layout.toLocaleString());
+  if (d.layout !== 'family') h += btn('layout', 'family', '改大桌分区 ¥' + d.costs.layout.toLocaleString());
+  if (d.layout !== 'standard') h += btn('layout', 'standard', '摆回照旧 ¥' + d.costs.layout.toLocaleString());
+  h += '</div><div style="font-size:12px;color:var(--mut)">小桌翻得快，上班族和学生喜欢，带孩子的家庭客坐着挤；大桌坐得久，家庭客舒坦，午市翻台慢。</div>';
+  /* 五处照面 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">进门到离店的五处照面</div>';
+  for (var t = 0; t < CUSTJ_TOUCHES.length; t++) {
+    var k = CUSTJ_TOUCHES[t];
+    h += '<div class="kvR"><span>' + CUSTJ_TOUCH_LABEL[k] + '</span><b>' + Math.round(d.touch[k]) + ' 分</b>' +
+      btn('touch', k, '练一练 ¥' + d.costs.touch.toLocaleString()) + '</div>';
+  }
+  h += '<div style="font-size:12px;color:var(--mut)">练过的地方客人当场就感觉得到，日子久了不练又会慢慢生疏。</div>';
+  /* 熟客 */
+  h += '<div style="font-weight:800;margin:12px 0 4px">熟客</div>';
+  h += '<div class="kvR"><span>来店的客人里</span><b>约 ' + Math.round(d.regularShare * 100) + '% 是常来的熟客</b></div>';
+  h += '<div class="kvR"><span>认熟客</span><b>' + (d.greet ? '店员认得人、记得口味，每天花 ¥' + d.costs.greetDaily : '还没安排，熟客进门和生客一个样') + '</b></div><div>';
+  h += d.greet ? btn('greet', 0, '先停下认熟客') : btn('greet', 1, '安排店员认熟客 ¥' + d.costs.greetSetup.toLocaleString());
+  h += btn('treat', 1, '给熟客赠一轮小菜 ¥' + d.costs.treat.toLocaleString());
+  h += '</div><div style="font-size:12px;color:var(--mut)">被认出来、被记得口味的熟客，来得更勤；赠一轮小菜，迎门和送客时客人的脸色都会好看些。</div>';
+  return h + '</div>';
+}
 function custMatrixHTML() {
   var st = custState();
   var list = custStoreList();
@@ -781,7 +1222,8 @@ function custMatrixHTML() {
     '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' +
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
     repToday +
-    '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    custJourneyHTML(); /* v2.32：矩阵下方加一店旅程面板（排队/桌子/照面/熟客） */
 }
 function custComplaintsHTML() {
   var st = custState();
@@ -805,6 +1247,25 @@ function custBindComplaints(el) {
   if (!el || typeof el.querySelectorAll !== 'function') return;
   el.querySelectorAll('[data-cust-reply]').forEach(function (b) { b.addEventListener('click', function () { custHandleComplaint(b.dataset.custReply, 'reply'); if (typeof renderSection === 'function') renderSection('market', '口碑评价'); }); });
   el.querySelectorAll('[data-cust-coupon]').forEach(function (b) { b.addEventListener('click', function () { custHandleComplaint(b.dataset.custCoupon, 'coupon'); if (typeof renderSection === 'function') renderSection('market', '口碑评价'); }); });
+  /* v2.32 顾客旅程面板：选店 + 动作按钮（与投诉按钮同容器绑定，页签侧零改动） */
+  el.querySelectorAll('[data-jstore]').forEach(function (sel) {
+    sel.addEventListener('change', function () { _custJourneySelId = sel.value; if (typeof renderSection === 'function') renderSection('market', '口碑评价'); });
+  });
+  el.querySelectorAll('[data-jact]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var p = String(b.dataset.jact).split(':');
+      var storeId = isNaN(+p[0]) ? p[0] : +p[0], act = p[1], arg = p[2];
+      var r = null;
+      if (act === 'queue') r = custJourneySetQueue(storeId, +arg);
+      else if (act === 'table') r = custJourneyTables(storeId, +arg);
+      else if (act === 'layout') r = custJourneySetLayout(storeId, arg);
+      else if (act === 'touch') r = custJourneyTrainTouch(storeId, arg);
+      else if (act === 'greet') r = custJourneySetGreet(storeId, arg === '1');
+      else if (act === 'treat') r = custJourneyTreat(storeId);
+      try { if (typeof toastMsg === 'function') toastMsg(r && r.ok ? '✔ 办好了，店里已经照新法子走了。' : ('✖ ' + ((r && r.reason) || '这事没办成。'))); } catch (e) {}
+      if (typeof renderSection === 'function') renderSection('market', '口碑评价');
+    });
+  });
 }
 
 /* ================= 全局契约对象 + GAME 扩展（稿 §3.2） ================= */
@@ -815,6 +1276,13 @@ var CUST = {
   notePriceChange: custNotePriceChange, noteNewDish: custNoteNewDish,
   applyCampaign: custApplyCampaign, segCurve: custSegCurve,   // 二期守卫
   dayTick: custDayTick, seedNewStores: custSeedNewStores, matrixHTML: custMatrixHTML, complaintsHTML: custComplaintsHTML, bindComplaints: custBindComplaints,
+  /* v2.32 顾客旅程 */
+  journeyData: custJourneyData, journeyHTML: custJourneyHTML, journeyOf: custJourneyOf,
+  journeySetQueue: custJourneySetQueue, journeyTables: custJourneyTables, journeySetLayout: custJourneySetLayout,
+  journeyTrainTouch: custJourneyTrainTouch, journeySetGreet: custJourneySetGreet, journeyTreat: custJourneyTreat,
+  journeyPatienceFactor: custJourneyPatienceFactor, journeyQueueRatioFactor: custJourneyQueueRatioFactor,
+  journeyDemandFactor: custJourneyDemandFactor, journeyMealMin: custJourneyMealMin,
+  journeyRegularShare: custJourneyRegularShare, journeyNoteQueue: custJourneyNoteQueue,
 };
 try {
   if (typeof GAME !== 'undefined' && GAME && GAME.sel && GAME.mut) {
@@ -823,10 +1291,15 @@ try {
     GAME.sel.brandRep = function (seg) { return custBrandRep(seg); };
     GAME.sel.repFactor = function (store) { return custRepFactor(store); };
     GAME.sel.segCurve = custSegCurve; // 二期（稿 §5.2）
+    GAME.sel.journeyData = function (storeId) { return custJourneyData(storeId); };
     GAME.mut.customers = {
       addImpulse: function (storeId, seg, delta, lagDays, kind) { return custAddImpulse(storeId, seg, delta, lagDays, kind); },
       handleComplaint: function (id, action) { return custHandleComplaint(id, action); },
       applyCampaign: custApplyCampaign, // 二期（稿 §6.1）
+      /* v2.32 顾客旅程动作 */
+      journeySetQueue: custJourneySetQueue, journeyTables: custJourneyTables,
+      journeySetLayout: custJourneySetLayout, journeyTrainTouch: custJourneyTrainTouch,
+      journeySetGreet: custJourneySetGreet, journeyTreat: custJourneyTreat,
     };
   }
 } catch (e) {}

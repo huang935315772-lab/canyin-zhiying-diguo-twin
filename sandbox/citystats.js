@@ -718,6 +718,40 @@ function cityDrawCurve(ctx, W, H, day, min, city) {
   ctx.arc(nx, py(c.hours[c.nowHour] || 0), 3.5, 0, 6.29); ctx.fill();
 }
 
+/* ---- 入城调研事实（v2.32 城市进入策略） ----
+ * 与 cityReal 不同：这里绝不回退广州。上海 / 北京 / 杭州没有已核实的
+ * 城市数据，hasReal=false、各项为 null，调研报告显示「暂无」，不编造；
+ * 深圳 / 成都只有人口 / GDP / 社零，餐饮规模与门店数同样保持 null。
+ * compPer10k = 餐饮门店数 / 常住人口（每万人），两数都有才算。 */
+function cityEntryFacts(city) {
+  var k = _cityKey(city);
+  var dists = k ? (CITY_DISTRICTS_BY_CITY[k] || []) : [];
+  if (!k) {
+    return {
+      city: city || null, hasReal: false, name: null, tag: null, source: null,
+      population: null, gdp: null, gdpPerCapita: null, retailSales: null,
+      cateringTurnover: null, cateringStores: null, cateringPerCapita: null,
+      compPer10k: null, districts: [],
+    };
+  }
+  var R = CITY_REAL_BY_CITY[k];
+  var meta = CITY_META[k] || {};
+  return {
+    city: k, hasReal: true, name: R.name, tag: meta.tag || null,
+    source: R.source, sourceShort: meta.sourceShort || null, year: R.year,
+    population: R.population, gdp: R.gdp, gdpPerCapita: R.gdpPerCapita,
+    retailSales: R.retailSales,
+    cateringTurnover: (R.cateringTurnover == null ? null : R.cateringTurnover),
+    cateringStores: (R.cateringStores == null ? null : R.cateringStores),
+    cateringPerCapita: (R.cateringPerCapita == null ? null : R.cateringPerCapita),
+    compPer10k: (R.cateringStores > 0 && R.population > 0)
+      ? +(R.cateringStores / R.population * 10000).toFixed(1) : null,
+    districts: dists.map(function (d) {
+      return { id: d.id, name: d.name, trade: d.trade, flow: d.flow, spend: d.spend, comp: d.comp };
+    }),
+  };
+}
+
 var CITYSTATS = {
   REAL: CITY_REAL, REAL_SHENZHEN: CITY_REAL_SHENZHEN, REAL_CHENGDU: CITY_REAL_CHENGDU,
   REAL_BY_CITY: CITY_REAL_BY_CITY, META: CITY_META,
@@ -734,6 +768,6 @@ var CITYSTATS = {
   storeDistrict: cityStoreDistrict, rivals: cityRivals, categoryHeat: cityCategoryHeat,
   prices: cityPrices, eventsToday: cityEventsToday, holidayToday: cityHolidayToday,
   histLoad: cityHistLoad, histRecord: cityHistRecord, shareTrend: cityShareTrend,
-  delivery: cityDelivery, panelValues: cityPanelValues,
+  delivery: cityDelivery, panelValues: cityPanelValues, entryFacts: cityEntryFacts,
   drawHeat: cityDrawHeat, drawCurve: cityDrawCurve,
 };

@@ -165,6 +165,43 @@ function dishUIAction(action, p) {
       var d3 = m.followRival(p.hitId);
       return d3 ? { ok: true, id: d3.id } : { ok: false, reason: '这道菜现在还学不了（可能刚听说，还没打听清楚）' };
     }
+    /* v2.32 菜品组合工程：套餐 / 价格带调价 / 四季菜单，账与闸门
+     * 都在 dishes.js，这里只转交并把结果原话带回界面。 */
+    if (action === 'combo-create') {
+      var ids = Array.isArray(p.dishIds) ? p.dishIds : [];
+      if (ids.length < 2) return { ok: false, reason: '先挑 2–4 道菜搭套餐' };
+      var cr = m.comboCreate({ name: p.name, dishIds: ids, price: p.price });
+      return cr.ok ? { ok: true, id: cr.combo.id, note: '套餐「' + cr.combo.name + '」摆上菜单了，¥' + cr.combo.price + ' 一份。' } : { ok: false, reason: cr.reason };
+    }
+    if (action === 'combo-price') {
+      var cp = m.comboSetPrice(p.id, p.price);
+      return cp.ok ? { ok: true, note: '套餐价改成 ¥' + cp.combo.price + ' 了。' } : { ok: false, reason: cp.reason };
+    }
+    if (action === 'combo-toggle') {
+      var ct = m.comboToggle(p.id);
+      return ct.ok ? { ok: true, note: ct.combo.active ? '套餐恢复开卖了。' : '套餐先停卖了。' } : { ok: false, reason: ct.reason };
+    }
+    if (action === 'combo-remove') {
+      var cm = m.comboRemove(p.id);
+      return cm.ok ? { ok: true, note: '套餐「' + cm.combo.name + '」撤下来了。' } : { ok: false, reason: cm.reason };
+    }
+    if (action === 'band-price') {
+      var bp = Math.round(+p.price || 0);
+      if (!(bp > 0)) return { ok: false, reason: '售价得是个正数' };
+      return m.setPrice(p.id, bp) ? { ok: true, note: '价格调好了，这个价位有人点了。' } : { ok: false, reason: '这道菜现在改不了价' };
+    }
+    if (action === 'season-tag') {
+      var sg = m.setSeasonTag(p.id, p.tag || '');
+      return sg.ok ? { ok: true, note: '记下了。' } : { ok: false, reason: sg.reason };
+    }
+    if (action === 'season-save') {
+      var ss = m.seasonMenuSave(p.season);
+      return ss.ok ? { ok: true, note: '现在的菜单存好了，换季时一键就能换回来。' } : { ok: false, reason: ss.reason };
+    }
+    if (action === 'season-rotate') {
+      var sr = m.seasonRotate({});
+      return sr.ok ? { ok: true, note: '菜单换成这一季的了。' } : { ok: false, reason: sr.reason };
+    }
     return { ok: false, reason: '不认识的操作' };
   } catch (e) { return { ok: false, reason: '出了点问题，稍后再试' }; }
 }
@@ -402,6 +439,10 @@ function dishWorkbenchHTML() {
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>选题池</h4>' + _duiTopicsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>对手在卖</h4>' + _duiRivalHitsHTML() + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>在研与试卖</h4>' + _duiPipelineHTML() + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜单搭配</h4>' + (typeof dishMatrixHTML === 'function' ? dishMatrixHTML() : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>价位摆得匀不匀</h4>' + (typeof dishPriceBandsHTML === 'function' ? dishPriceBandsHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>套餐</h4>' + (typeof dishComboHTML === 'function' ? dishComboHTML(true) : '') + '</div>' +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>四季菜单</h4>' + (typeof dishSeasonHTML === 'function' ? dishSeasonHTML(true) : '') + '</div>' +
     '<div class="miniCard glass" style="margin-bottom:12px"><h4>菜品库</h4>' + _duiLibraryHTML() + '</div>' +
     '<div class="miniCard glass"><h4>研发组</h4>' + teamHtml + '</div>';
 }
@@ -518,6 +559,37 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('retire', { id: id });
       } else if (act === 'follow-rival') {
         res = dishUIAction('follow-rival', { hitId: t.getAttribute('data-hit-id') });
+      } else if (act === 'combo-create') {
+        var cids = [];
+        try {
+          var cbs2 = el.querySelectorAll ? el.querySelectorAll('[data-dui-combo-dish]') : [];
+          for (var ci = 0; ci < cbs2.length; ci++) if (cbs2[ci].checked) cids.push(cbs2[ci].value);
+        } catch (e) {}
+        var cname = '', cprice = 0;
+        try { var cn = el.querySelector ? el.querySelector('[data-dui-combo-name]') : null; if (cn) cname = cn.value; } catch (e) {}
+        try { var cpr = el.querySelector ? el.querySelector('[data-dui-combo-new-price]') : null; if (cpr) cprice = +cpr.value || 0; } catch (e) {}
+        res = dishUIAction('combo-create', { name: cname, dishIds: cids, price: cprice });
+      } else if (act === 'combo-price') {
+        var cbox = (typeof t.closest === 'function') ? t.closest('[data-dui-combo]') : null;
+        var cpv = 0;
+        try { var cpEl = cbox && cbox.querySelector ? cbox.querySelector('[data-dui-combo-price]') : null; if (cpEl) cpv = +cpEl.value || 0; } catch (e) {}
+        res = dishUIAction('combo-price', { id: t.getAttribute('data-combo-id'), price: cpv });
+      } else if (act === 'combo-toggle' || act === 'combo-remove') {
+        res = dishUIAction(act, { id: t.getAttribute('data-combo-id') });
+      } else if (act === 'band-price') {
+        res = dishUIAction('band-price', { id: id, price: +t.getAttribute('data-price') || 0 });
+      } else if (act === 'season-tag') {
+        var stag = '';
+        try {
+          var srow = (typeof t.closest === 'function') ? t.closest('.kvR') : null;
+          var sEl = srow && srow.querySelector ? srow.querySelector('[data-dui-season-tag]') : null;
+          if (sEl) stag = sEl.value;
+        } catch (e) {}
+        res = dishUIAction('season-tag', { id: id, tag: stag });
+      } else if (act === 'season-save') {
+        res = dishUIAction('season-save', { season: t.getAttribute('data-season') });
+      } else if (act === 'season-rotate') {
+        res = dishUIAction('season-rotate', {});
       } else if (act === 'tasting-start' || act === 'tasting-decide') {
         /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
          * 预检不过直接把原因摆在界面上，不弹确认。 */

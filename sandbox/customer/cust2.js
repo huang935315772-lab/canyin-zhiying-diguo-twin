@@ -326,7 +326,14 @@ function custDemandBase(store, day) {
   if (typeof tf !== 'number' || !isFinite(tf) || tf < 0) tf = 1;
   if (typeof menuF !== 'number' || !isFinite(menuF) || menuF < 0) menuF = 1;
   if (typeof brandF !== 'number' || !isFinite(brandF) || brandF <= 0) brandF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF);
+  /* v2.32 熟客招呼：店员认人记口味，熟客那一份客人来得更勤。
+   * 只乘需求基数这一处（口碑目标不重复计），未安排的店恒为 1。 */
+  var greetF = 1;
+  try {
+    if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyDemandFactor === 'function') greetF = custJourneyDemandFactor(store);
+  } catch (e) {}
+  if (typeof greetF !== 'number' || !isFinite(greetF) || greetF <= 0) greetF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */
@@ -554,6 +561,13 @@ function _cust2BuildZoneCands(zoneKey, day, brandAdjBySeg, stores, byId) {
       var cfg = (typeof SIM._storeCfg === 'function') ? SIM._storeCfg(st2, f) : null;
       var qcap = cfg ? cfg.qcap : Math.max(4, Math.round((st2.seats || 40) * 0.5));
       q = (f.queue || 0) / qcap;
+      /* v2.32 取号叫号：客人看得到前面还有几桌，选店时对排队的顾虑打折；
+       * 顺手报一次门口人数给旅程域记今日峰值（真观测）。未上叫号的店
+       * 顾虑系数恒为 1，选店数值与旧版逐位一致。 */
+      try {
+        if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyQueueRatioFactor === 'function') q *= custJourneyQueueRatioFactor(st2);
+        if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyNoteQueue === 'function') custJourneyNoteQueue(st2, f.queue || 0, day);
+      } catch (e) {}
     } catch (e) {}
     out.push({ kind: 'own', store: st2, distKm: _cust2StoreDistKm(st2, zone.center), price: price, rep: rep, brandAdj: brandAdjBySeg, queueRatio: q, dishTrial: _cust2HasTrial(st2, day), affin: null });
   }
@@ -800,6 +814,12 @@ function cust2DemandSlice(abs, minutes) {
       if (pc.kind === 'own') {
         var chEv = _cust2EvB('cust.choose', pc.store.id, { seg: seg, storeId: pc.store.id, uTop2: uTop2 }, dSeq);
         var patience = CUST2_PATIENCE_MIN[seg] * (0.8 + 0.4 * rng());
+        /* v2.32 取号叫号：知道前面还有几桌、过号顺延，客人愿意多等一会儿；
+         * 流失仍由逐客推进按耐心真产生。未上叫号的店系数恒为 1，
+         * 随机流与旧版逐位一致（本行不抽 rng）。 */
+        try {
+          if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyPatienceFactor === 'function') patience *= custJourneyPatienceFactor(pc.store);
+        } catch (e) {}
         var channel = _cust2ChannelFor(seg, rng, _cust2Rt.curDelivF);
         var dishId = _cust2PickDish(rng);
         _cust2PendPush(pc.store.id, { seg: seg, channel: channel, patienceMin: patience, causeSeq: chEv ? chEv.seq : 0, dishId: dishId, arriveAbs: abs });

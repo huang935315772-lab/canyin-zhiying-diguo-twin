@@ -1826,7 +1826,12 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
         c.t += rem; rem = 0;
       } else if (c.state === 'eating') {
-        const need = 35 - c.t;
+        /* v2.32 桌台布局：小桌拼桌一桌坐 29 分钟、大桌分区 42 分钟，
+         * 照旧摆桌恒 35 分钟与旧版逐分一致（customers.js custJourneyMealMin，
+         * 未加载/未动过的店回退 35）。座位早腾出来，排队的人就早入座。 */
+        let mealMin = 35;
+        try { if (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyMealMin === 'function') mealMin = custJourneyMealMin(store) || 35; } catch (e) {}
+        const need = mealMin - c.t;
         if (rem >= need) { rem -= need; move(c, 'paying'); continue; }
         c.t += rem; rem = 0;
       } else if (c.state === 'paying') {
