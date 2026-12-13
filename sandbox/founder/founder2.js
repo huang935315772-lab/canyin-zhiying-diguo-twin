@@ -119,6 +119,18 @@ var FDR2_PARAMS = {
   trustFeeAnnualRate: 0.008, trustFeeMinMonthlyYuan: 1000,
   trustDistAnnualRate: 0.04,    // 每年按信托余额 4% 分给受益人
   familyKeepPct: 51,            // 创始人 + 家族合计持股不得低于 51%
+  /* v2.42 个人声誉真影响（有界、防双计）：以 50 分为中性点。
+   * 牌子在客人心里最多抬高/压低 2 分（只进口碑那一处，customers.js
+   * custRepFactor 消费 brandDelta）；银行新贷款报价最多便宜/贵 30 个
+   * 基点、可借额度最多多/少 6%（只进 bank.js 报价与额度各一处，
+   * 抵押贷款看抵押物不吃这一条）。加盟引荐那一单沿用 franchiseFactor，
+   * 三处各算各的、互不叠乘。 */
+  reputationImpact: {
+    neutral: 50, brandDeltaMax: 2, brandDeltaPerPoint: 0.04,
+    financingBpMax: 30, financingBpPerPoint: 0.6,
+    lineFactorMax: 0.06, lineFactorPerPoint: 0.0012,
+    franchiseMax: 0.05, franchisePerPoint: 0.001,
+  },
 };
 var FDR2_TEAM_NAMES = ['陈师傅', '刘姐', '周师傅', '吴姐', '郑师傅', '王姐', '冯师傅', '许姐', '何师傅', '罗姐'];
 
@@ -384,20 +396,70 @@ function _fdr2Reputation(life, st) {
   } catch (e) {}
   var hit = (st && typeof st.reputationHit === 'number') ? st.reputationHit : 0;
   var score = Math.max(0, Math.min(100, Math.round((50 + charityPts + circlePts + perfPts - hit - (life.scandalPoints || 0)) * 10) / 10));
+  /* v2.42 影响幅度全部有界：声誉再好/再差也只到封顶那一截。
+   * 每个数只给一个消费方（口碑 / 银行报价 / 银行额度 / 引荐单），
+   * 同一份名声不在同一笔账上算两遍。 */
+  var P = FDR2_PARAMS.reputationImpact;
+  var dev = score - P.neutral;
+  function clamp(v, m) { return Math.max(-m, Math.min(m, v)); }
+  var brandDelta = Math.round(clamp(dev * P.brandDeltaPerPoint, P.brandDeltaMax) * 10) / 10;
+  var financingBp = -Math.round(clamp(dev * P.financingBpPerPoint, P.financingBpMax));
+  var lineFactor = Math.round((1 + clamp(dev * P.lineFactorPerPoint, P.lineFactorMax)) * 10000) / 10000;
+  var franchiseFactor = Math.round((1 + clamp(dev * P.franchisePerPoint, P.franchiseMax)) * 10000) / 10000;
+  var linePct = Math.round((lineFactor - 1) * 1000) / 10;
+  var brandText = brandDelta > 0
+    ? '外面提起你都竖大拇指，客人心里把行无疆的牌子约莫抬高了 ' + brandDelta + ' 分，进店更愿意来。'
+    : (brandDelta < 0
+      ? '外面提起你总要多议论两句，客人心里把行无疆的牌子约莫压低了 ' + Math.abs(brandDelta) + ' 分，进店要多犹豫一下。'
+      : '你的名声不显山不露水，客人对牌子的印象不受你个人影响。');
+  var bankText = financingBp < 0
+    ? '银行谈条件时也看你的名声：新贷款报价约低 ' + (Math.abs(financingBp) / 100) + ' 个百分点，可借额度约多 ' + linePct + '%（抵押贷款看抵押物，不吃这一条）。'
+    : (financingBp > 0
+      ? '银行谈条件时也看你的名声：新贷款报价约高 ' + (financingBp / 100) + ' 个百分点，可借额度约少 ' + Math.abs(linePct) + '%（抵押贷款看抵押物，不吃这一条）。'
+      : '银行谈条件时，你的名声既不加分也不扣分，报价和额度都按平常走。');
   return {
     score: score,
     charityYuan: _fdrY(life.charityTotalC || 0),
     perfTxt: perfTxt,
-    /* 小幅、可解释：以 50 分为中性，品牌口碑 ±2 分、加盟招商 ±5%、融资利率 ∓30 个基点封顶 */
-    brandDelta: Math.round((score - 50) / 25 * 10) / 10,
-    franchiseFactor: Math.round((1 + (score - 50) * 0.001) * 10000) / 10000,
-    financingBp: -Math.round((score - 50) * 0.6),
+    brandDelta: brandDelta,
+    franchiseFactor: franchiseFactor,
+    financingBp: financingBp,
+    lineFactor: lineFactor,
+    brandText: brandText,
+    bankText: bankText,
+    impactText: brandText + bankText,
   };
 }
+/* 声誉影响的只读口（口碑与银行域消费）。按日 + 声誉原料签名缓存：
+ * 捐款、圈层、审查落定当天就生效，又不用每家店、每家银行都重算一遍；
+ * 公司经营那一截随日子走。查看不落键、不动个人与公司两本账。 */
+var _fdr2RepImpactCache = { key: '', value: null };
 function fdr2ReputationImpact() {
+  var key = '';
+  try {
+    var raw = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.founderLife : null;
+    var life = raw && typeof raw === 'object' ? raw.life : null;
+    var circles = life && life.circles && typeof life.circles === 'object' ? life.circles : {};
+    key = [_fdrDay(),
+      life ? (life.charityTotalC || 0) : 0,
+      life ? (life.scandalPoints || 0) : 0,
+      raw ? (raw.reputationHit || 0) : 0,
+      FDR2_PARAMS.circles.map(function (c) { return circles[c.id] || 0; }).join(','),
+    ].join('|');
+  } catch (e) { key = ''; }
+  if (key && _fdr2RepImpactCache.key === key && _fdr2RepImpactCache.value) {
+    return _fdr2RepImpactCache.value;
+  }
   var v = _fdr2Peek();
   var r = _fdr2Reputation(v.life, v.st);
-  return { score: r.score, brandDelta: r.brandDelta, franchiseFactor: r.franchiseFactor, financingBp: r.financingBp };
+  var out = {
+    score: r.score, charityYuan: r.charityYuan, perfTxt: r.perfTxt,
+    brandDelta: r.brandDelta, franchiseFactor: r.franchiseFactor,
+    financingBp: r.financingBp, lineFactor: r.lineFactor,
+    brandText: r.brandText, bankText: r.bankText, impactText: r.impactText,
+  };
+  if (key) _fdr2RepImpactCache = { key: key, value: out };
+  return out;
 }
 /* 你今天能使上几分劲：作息、健康、生病共同决定，1 是如常。
  * 圈层引荐的生意按这个折算（你躺医院里，客人也谈不成），别处要用的读这个口。 */

@@ -436,7 +436,8 @@ function immStoreVisitUI(store, report, cbs) {
       '<button class="actBtn" data-imm-visit="praise"' + praiseDis + '>表扬店长' + praiseWhy + '</button>' +
       '<button class="actBtn" data-imm-visit="scold">训话</button>' +
       '<button class="actBtn" data-imm-visit="rectify">下令整改</button></div>' +
-    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。推门进店可以看看前厅、后厨和收银台的实时动静。</div></div>';
+    '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。推门进店可以看看前厅、后厨和收银台的实时动静。</div>' +
+      (storeId !== '' && typeof immStoreOpsUI === 'function' ? immStoreOpsUI(storeId) : '') + '</div>';
 }
 function immWireStoreVisit(container, cbs) {
   if (!container) return;
@@ -1130,4 +1131,58 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var _immApi = ImmUI.resolveApi();
     if (_immApi) window.IMMERSION = _immApi;
   } catch (e) {}
+}
+
+/* ---------- 门店深化（v2.42）：单店诊断 / 店长授权 / 神秘顾客 ----------
+ * 只写店里的事：这家店赚亏多少、亏在哪、整改花多少钱、店长能自己
+ * 定多大的事、暗访报告说了什么。按钮走 immStoreOpsClick 真执行。 */
+function immStoreOpsUI(storeId) {
+  if (typeof immStoreDiag !== 'function') return '';
+  var d = null;
+  try { d = immStoreDiag(storeId); } catch (e) {}
+  if (!d) return '';
+  var pl = d.pl;
+  var btn = function (action, arg, label) {
+    return '<button class="actBtn" style="margin:2px 6px 2px 0" onclick="immStoreOpsClick(\'' + action + '\',\'' + storeId + '\',\'' + (arg || '') + '\')">' + label + '</button>';
+  };
+  var causes = d.causes.length ? d.causes.map(function (c) {
+    var doing = d.activeFixes.some(function (f) { return f.kind === c.kind; });
+    return '<div class="imm-fact"><span class="imm-fk">' + immUIEsc(c.text) + '</span><span class="imm-fv">' +
+      (doing ? '整改中' : btn('fix', c.kind, c.fix.name + ' · ¥' + c.fix.cost.toLocaleString())) + '</span></div>';
+  }).join('') : '<div class="imm-fact"><span class="imm-fk">账面上没看出大毛病，照常经营就好</span><span class="imm-fv"></span></div>';
+  var authBtns = [0, 1, 2].map(function (lv) {
+    var names = ['收紧', '标准', '放手'];
+    return btn('auth', String(lv), (d.auth.level === lv ? '● ' : '') + names[lv]);
+  }).join('');
+  var pending = (d.auth.pending || []).map(function (inc) {
+    return '<div class="imm-fact"><span class="imm-fk">⚠️ ' + immUIEsc(inc.text) + '，多花了 ¥' + inc.amount.toLocaleString() + '</span><span class="imm-fv">' +
+      btn('incident-warn', inc.id, '训诫并收授权') + btn('incident-fine', inc.id, '罚款追回') + btn('incident-forgive', inc.id, '不追究') + '</span></div>';
+  }).join('');
+  var mys = d.lastMystery
+    ? '上次暗访 ' + d.lastMystery.total + ' 分（' + d.lastMystery.grade + '）：' + immUIEsc(d.lastMystery.findings[0] || '')
+    : '还没派过神秘顾客去这家店';
+  return '<div class="imm-visit-note" style="margin-top:10px"><b>这家店的账</b>：' + immUIEsc(d.verdict) +
+    '。' + (pl.settled ? '昨日' : '眼下估算') + '营收 ' + immUIFmt(pl.rev) + '，扣完食材、房租和人工' +
+    (pl.profit >= 0 ? '还剩 ' + immUIFmt(pl.profit) : '亏 ' + immUIFmt(-pl.profit)) + '。</div>' +
+    '<div class="imm-facts">' + causes + pending + '</div>' +
+    '<div class="imm-visit-note">店长授权眼下是「' + d.auth.name + '」：' + immUIEsc(d.auth.priceBand) + '，' + immUIEsc(d.auth.schedule) +
+    '，每月活动钱 ¥' + d.auth.promoBudget.toLocaleString() + '。放得越开店里越有劲，越权的事也越容易出。</div>' +
+    '<div class="imm-visit-btns">' + authBtns + btn('mystery', '', '派神秘顾客暗访 · ¥3,000') + '</div>' +
+    '<div class="imm-visit-note">' + mys + '</div>';
+}
+function immStoreOpsClick(action, storeId, arg) {
+  var r = null;
+  try {
+    if (action === 'fix' && typeof immStoreFixStart === 'function') r = immStoreFixStart(storeId, arg);
+    else if (action === 'auth' && typeof immMgrAuthSet === 'function') r = immMgrAuthSet(storeId, +arg);
+    else if (action === 'mystery' && typeof immMysterySend === 'function') r = immMysterySend(storeId);
+    else if (action.indexOf('incident-') === 0 && typeof immAuthIncidentAct === 'function') r = immAuthIncidentAct(arg, action.slice(9));
+  } catch (e) { r = { ok: false, reason: '没办成，再试一次' }; }
+  var msg = r && r.ok
+    ? (r.report ? '暗访报告回来了：' + r.report.grade + '（' + r.report.total + ' 分），' + (r.report.findings[0] || '')
+      : r.text || (r.fix ? '整改开始了，' + r.fix.name + '，到期验收' : '办好了'))
+    : ((r && r.reason) || '没办成');
+  try { if (typeof toastMsg === 'function') toastMsg(msg); } catch (e) {}
+  try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
+  return r;
 }

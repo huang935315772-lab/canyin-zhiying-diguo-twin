@@ -808,7 +808,9 @@
           // 其余是逛街人流。只在既有 vehStep 节奏里推进，性能门禁不放宽。
           peds = [];
           const pedCols = ['#B96A00', '#7A5C9E', '#2E7D6B', '#A8435F', '#4A6B8A'];
-          for (let i = 0; i < 140; i++) peds.push({ seg: minorSegs[Math.floor(Math.random() * minorSegs.length)], d: 0, speed: 1.1 + Math.random() * 0.9, dir: i % 2 ? 1 : -1, tier: (i + 0.5) / 140, shopper: i % 10 < 3, pause: 0, color: pedCols[i % pedCols.length] });
+          // v2.42 进店转化：shopTier 是「会不会进店」的门槛，当下转化率
+          // （口碑/排队/天气）决定几成路人分流入店，进店的人停留时变金色。
+          for (let i = 0; i < 140; i++) peds.push({ seg: minorSegs[Math.floor(Math.random() * minorSegs.length)], d: 0, speed: 1.1 + Math.random() * 0.9, dir: i % 2 ? 1 : -1, tier: (i + 0.5) / 140, shopTier: ((i * 37) % 140 + 0.5) / 140, pause: 0, color: pedCols[i % pedCols.length] });
           peds.forEach(pd => pd.d = Math.random() * pd.seg.L);
         }
       } catch (e) {}
@@ -822,7 +824,9 @@
         cars = [];
         for (let i = 0; i < 96; i++) {
           const seg = segments[Math.floor(Math.random() * segments.length)];
-          cars.push({ seg, d: Math.random() * seg.L, speed: 8 + Math.random() * 9, dir: i % 2 ? 1 : -1, tier: (i + 0.5) / 96, rush: i >= 64, color: cols[i % cols.length] });
+          // v2.42 绕行：每辆车备一条次干道，拥堵时按绕行比例改走小路（青色）
+          const minor = minorSegs.length ? minorSegs[Math.floor(Math.random() * minorSegs.length)] : null;
+          cars.push({ seg, minor, curSeg: seg, detourTier: ((i * 53) % 96 + 0.5) / 96, onMinor: false, d: Math.random() * seg.L, speed: 8 + Math.random() * 9, dir: i % 2 ? 1 : -1, tier: (i + 0.5) / 96, rush: i >= 64, color: cols[i % cols.length] });
         }
         spawnRiders(true);
       }
@@ -916,14 +920,23 @@
         if (n) cust = (sum / n - 1) * 0.18; // 客流比平常旺一倍，车流再加约两成
       }
     } catch (e) {}
-    const level = Math.min(1, Math.max(0.08, base * 0.88 + cust));
+    let level = Math.min(1, Math.max(0.08, base * 0.88 + cust));
+    // v2.42 拥堵指数与配送侧同口径：时段+门店客流+天气（DynCity 在场时）
+    try {
+      const D = dyn();
+      if (D && typeof D.congestionIndex === 'function') {
+        level = Math.max(0.08, D.congestionIndex({ hour, flow: flowRate(), weather: WXS[wxIdx].k, holiday: !!curHoliday }));
+      }
+    } catch (e) {}
     _trafficCache = { at: now, level, cust };
     return level;
   }
+  function congestionNow() { return trafficLevel(); }
+  function detourCarsOn() { return cars.filter(c => c.onMinor && c.tier <= trafficLevel()).length; }
   function carsGeoJSON() {
     if (!layers.traffic) return { type: 'FeatureCollection', features: [] };
     const lv = trafficLevel();
-    return { type: 'FeatureCollection', features: cars.filter(c => c.tier <= lv).map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(c.seg, c.d) }, properties: { color: c.color } })) };
+    return { type: 'FeatureCollection', features: cars.filter(c => c.tier <= lv).map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pointAlong(c.curSeg || c.seg, c.d) }, properties: { color: c.onMinor ? '#2E9E8B' : c.color } })) };
   }
   function rushNow() { return (hour >= 7 && hour < 9.5) || (hour >= 16.5 && hour < 19.5); }
   // ===== v2.35 四动态：行人 / 配送 / 商业街区 / 城市环境 =====
@@ -952,6 +965,35 @@
     const D = dyn(); if (!D) return 0.5;
     return D.pedLevel({ hour, flow: flowRate(), weather: WXS[wxIdx].k, holiday: !!curHoliday });
   }
+  // v2.42 进店转化率：本市门店平均评分 + 门口排队 + 天气；进店人数与
+  // 真实到店对账（todayArrived），图上金色的人就是真实客人的样子，不另造。
+  let _convCache = { at: 0, rate: 0.18, arrived: 0 };
+  function pedConvNow() {
+    const now = Date.now();
+    if (now - _convCache.at < 3000) return _convCache;
+    let rating = 4.3, queue = 0, seats = 60, arrived = 0;
+    try {
+      const list = (G() && G().state && G().state.stores && Array.isArray(G().state.stores.list)) ? G().state.stores.list : [];
+      const open = list.filter(st => st && st.status !== '停业整顿' && st.status !== '已关闭').slice(0, 12);
+      if (open.length) {
+        rating = open.reduce((a, st) => a + (typeof st.rating === 'number' ? st.rating : 4.3), 0) / open.length;
+        seats = Math.max(10, open.reduce((a, st) => a + (st.seats || 60), 0) / open.length);
+        if (S() && typeof S().flowState === 'function') {
+          for (const st of open) { const f = S().flowState(st); if (f) { queue += f.queue || 0; arrived += f.todayArrived || 0; } }
+          queue = queue / open.length;
+        }
+      }
+    } catch (e) {}
+    const D = dyn();
+    const rate = (D && typeof D.pedConversion === 'function')
+      ? D.pedConversion({ rating, queue, seats, weather: WXS[wxIdx].k }) : 0.18;
+    _convCache = { at: now, rate, arrived: Math.round(arrived) };
+    return _convCache;
+  }
+  function pedsEnteredOn() {
+    const lv = pedLevelNow(), rate = pedConvNow().rate;
+    return peds.filter(p => p.tier <= lv && p.shopTier <= rate && p.pause > 0).length;
+  }
   function envNow() {
     const D = dyn();
     return D ? D.envFactors({ weather: WXS[wxIdx].k, season: curSeason }) : { dine: 1, takeout: 1, ped: 1, riderSpeed: 1, fog: WXS[wxIdx].k === 'fog' ? 0.85 : 0 };
@@ -972,9 +1014,21 @@
   }
   // 街区招牌与空铺：招牌点沿支路排布，亮度随繁荣度与时段；空铺是灰点，
   // 繁荣度越低空铺越多。位置为街区示意，不代表真实铺面。
+  let _histDay = -1;
   function refreshStreet() {
     if (!map || !minorSegs.length) return;
     const st = streetNow();
+    // v2.42 繁荣度按日留痕（同日只记一次，走势在商圈浮窗里看）
+    if (day !== _histDay) {
+      _histDay = day;
+      try {
+        const D = dyn();
+        if (D && typeof D.recordProsperity === 'function' && cfg) {
+          D.recordProsperity(day, { [cfg.city.replace(/市$/, '')]: st.score });
+        }
+        if (D && typeof D.dynDayTick === 'function') D.dynDayTick(day);
+      } catch (e) {}
+    }
     const signSrc = map.getSource('streetsign'), vacSrc = map.getSource('streetvacant');
     if (!signSrc || !vacSrc) return;
     if (!layers.street) { signSrc.setData({ type: 'FeatureCollection', features: [] }); vacSrc.setData({ type: 'FeatureCollection', features: [] }); return; }
@@ -1473,7 +1527,10 @@
   }
   function stepRiders(dt) {
     const D = dyn();
-    const spdF = D ? D.riderSpeedFactor({ weather: WXS[wxIdx].k, traffic: trafficLevel() }) : (rushNow() ? 0.6 : 1);
+    // v2.42 骑手速度吃拥堵指数；提前安排了天气补贴的，骑手愿意多跑、快一截
+    let prepMul = 1;
+    try { if (D && typeof D.wxPrepFactors === 'function') prepMul = D.wxPrepFactors(day).riderSpeedMul; } catch (e) {}
+    const spdF = (D ? D.riderSpeedFactor({ weather: WXS[wxIdx].k, traffic: congestionNow() }) : (rushNow() ? 0.6 : 1)) * prepMul;
     for (const r of riders) {
       if (r.phase === 'pickup' || r.phase === 'drop') {
         r.pause -= dt;
@@ -1511,7 +1568,20 @@
     const base = Math.min(100, 26 + n * 3);
     const live = Math.round(base * (0.3 + 0.7 * actF()));
     const st = streetNow();
-    return `<br>商圈活跃度 <b>${live}</b>（${phaseOf(hour)} · 周边 ${n} 个商业点）<br>街区繁荣度 <b>${st.score}</b> · 招牌${st.sign > 0.75 ? '亮堂' : st.sign > 0.5 ? '寻常' : '冷清'} · 空铺 ${st.vacantShown} 间`;
+    // v2.42 路上堵不堵、路过的人进店几成、街区这阵子的走势
+    let extra = '';
+    try {
+      const D = dyn(), cong = congestionNow(), conv = pedConvNow();
+      const split = (D && typeof D.pedSplit === 'function')
+        ? D.pedSplit({ arrived: conv.arrived, rate: conv.rate }) : null;
+      extra = `<br>路上${D && D.congestionLabel ? D.congestionLabel(cong) : ''}（拥堵 ${Math.round(cong * 100)}）` +
+        (detourCarsOn() ? ` · ${detourCarsOn()} 辆车改走次干道` : '') +
+        (split && split.entered ? `<br>今天路过约 ${split.passersby.toLocaleString()} 人，进店 ${split.entered.toLocaleString()} 人（约 ${Math.round(split.rate * 100)}%）` : `<br>路过的人约 ${Math.round(conv.rate * 100)}% 会进店`);
+      if (D && typeof D.prosperityHTML === 'function' && cfg) {
+        extra += '<br>' + D.prosperityHTML(cfg.city.replace(/市$/, ''));
+      }
+    } catch (e) {}
+    return `<br>商圈活跃度 <b>${live}</b>（${phaseOf(hour)} · 周边 ${n} 个商业点）<br>街区繁荣度 <b>${st.score}</b> · 招牌${st.sign > 0.75 ? '亮堂' : st.sign > 0.5 ? '寻常' : '冷清'} · 空铺 ${st.vacantShown} 间${extra}`;
   }
   function setBusVis() { for (const id of ['bus-lines', 'bus-stops']) { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.bus ? 'visible' : 'none'); } catch (e) {} } }
   let trains = [], busVehicles = [], trainsBuilt = false;
@@ -2506,8 +2576,21 @@
       try { map.setPaintProperty('traffic-flow', 'line-dasharray', FLOW_DASH[flowDashIdx]); } catch (e) {}
     }
     if (map && segments.length && vehStep) {
-      const _cong = 1.18 - trafficLevel() * 0.58; // 越堵开得越慢：高峰约六成速、深夜畅通
-      for (const car of cars) car.d += car.speed * spdF * _cong * car.dir * vdt * 2;
+      // v2.42 车速随拥堵指数掉，堵起来一部分车改走次干道（青色，稍快一点）
+      const D = dyn(), cong = congestionNow();
+      const carF = (D && typeof D.carSpeedFactor === 'function')
+        ? D.carSpeedFactor({ congestion: cong, weather: WXS[wxIdx].k })
+        : 1.18 - cong * 0.58;
+      const detour = (D && typeof D.detourShare === 'function') ? D.detourShare(cong) : 0;
+      for (const car of cars) {
+        const wantMinor = !!(car.minor && car.detourTier <= detour);
+        if (wantMinor !== car.onMinor) {
+          car.onMinor = wantMinor;
+          car.curSeg = wantMinor ? car.minor : car.seg;
+          car.d = Math.min(car.d, car.curSeg.L * 0.95);
+        }
+        car.d += car.speed * spdF * carF * (car.onMinor ? 1.18 : 1) * car.dir * vdt * 2;
+      }
       const src = map.getSource('cars');
       if (src) src.setData(carsGeoJSON());
     }
@@ -2534,13 +2617,15 @@
     if (map && peds.length && vehStep && (frame & 1) === 0) {
       const lv = pedLevelNow();
       const walkF = envNow().ped < 0.8 ? 0.82 : 1; // 雨雪天脚步放慢
+      const convRate = pedConvNow().rate; // v2.42 几成路人分流入店
       const onStreet = [];
       for (const pd of peds) {
         if (pd.tier > lv) continue;
-        if (pd.pause > 0) { pd.pause -= vdt; onStreet.push(pd); continue; } // 在店里挑东西/吃饭
+        const shopper = pd.shopTier <= convRate;
+        if (pd.pause > 0) { pd.pause -= vdt; onStreet.push(pd); continue; } // 在店里挑东西/吃饭（金色）
         pd.d += pd.speed * pd.dir * vdt * 6 * walkF;
-        if (pd.d > pd.seg.L) { pd.d = pd.seg.L; pd.dir = -1; if (pd.shopper) pd.pause = 2 + (hashN('in', Math.round(pd.d)) % 4); }
-        if (pd.d < 0) { pd.d = 0; pd.dir = 1; if (pd.shopper) pd.pause = 2 + (hashN('out', Math.round(pd.seg.L)) % 4); }
+        if (pd.d > pd.seg.L) { pd.d = pd.seg.L; pd.dir = -1; if (shopper) pd.pause = 2 + (hashN('in', Math.round(pd.d)) % 4); }
+        if (pd.d < 0) { pd.d = 0; pd.dir = 1; if (shopper) pd.pause = 2 + (hashN('out', Math.round(pd.seg.L)) % 4); }
         onStreet.push(pd);
       }
       const src = map.getSource('peds');
@@ -2775,8 +2860,25 @@
       }
     }
   }
-  let lastAlertWx = -1, lastAlertHoliday = '';
+  let lastAlertWx = -1, lastAlertHoliday = '', lastWxWarnDay = -1;
   function scanStateAlerts() {
+    // v2.42 明天严重天气提前预警（一天只报一次），应对在城市面板里安排
+    if (isOpen && day !== lastWxWarnDay) {
+      lastWxWarnDay = day;
+      try {
+        const D = dyn();
+        const warn = (D && typeof D.wxWarning === 'function') ? D.wxWarning(day + 1, { lat: curLat }) : null;
+        if (warn) {
+          pushAlert({
+            id: 'wxwarn:' + warn.forDay + ':' + warn.weather,
+            kind: 'weather', level: warn.level,
+            title: warn.title,
+            text: warn.text + '可提前给骑手加补贴、备货，或调整营业安排。',
+            coord: cityCfg ? cityCfg.center : null
+          });
+        }
+      } catch (e) {}
+    }
     if (!isOpen || !map) return;
     if (wxIdx !== lastAlertWx) {
       const first = lastAlertWx === -1;
@@ -2851,7 +2953,7 @@
     },
     tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
     flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 52, bearing: -16, duration: 1900, essential: true }); },
-    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, pedLevel: +pedLevelNow().toFixed(3), pedsOn: peds.filter(p => p.tier <= pedLevelNow()).length, ridersByPhase: riders.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + 1; return a; }, {}), riderDelivered: riderStats.delivered, riderOnTime: riderStats.delivered ? +(riderStats.onTime / riderStats.delivered).toFixed(3) : null, streetScore: streetNow().score, streetSign: +streetNow().sign.toFixed(3), vacantShown: streetNow().vacantShown, env: envNow(), trees: treeCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
+    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), congestion: +congestionNow().toFixed(3), detourCars: detourCarsOn(), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, pedLevel: +pedLevelNow().toFixed(3), pedsOn: peds.filter(p => p.tier <= pedLevelNow()).length, pedConvRate: pedConvNow().rate, pedsEntered: pedsEnteredOn(), arrivedToday: pedConvNow().arrived, wxWarnTomorrow: (() => { try { const D = dyn(); const w = D && D.wxWarning ? D.wxWarning(day + 1, { lat: curLat }) : null; return w ? w.weather : null; } catch (e) { return null; } })(), ridersByPhase: riders.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + 1; return a; }, {}), riderDelivered: riderStats.delivered, riderOnTime: riderStats.delivered ? +(riderStats.onTime / riderStats.delivered).toFixed(3) : null, streetScore: streetNow().score, streetSign: +streetNow().sign.toFixed(3), vacantShown: streetNow().vacantShown, env: envNow(), trees: treeCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },

@@ -349,12 +349,40 @@ function custWeightedRep(store, st) {
   for (var k = 0; k < CUST_SEGS.length; k++) { var seg = CUST_SEGS[k]; sum += (mix[seg] || 0) * custRepOf(store, seg, st); }
   return sum;
 }
+/* v2.42 创始人个人声誉进牌子印象：只在这一处消费（brandDelta，±2 分封顶），
+ * 品牌口碑 custBrandRep 与选店那边的印象分都不再叠加，同一份名声不算两遍。
+ * 创始人域未拼入时恒为 0，口碑数字与旧版逐位一致。 */
+function custFounderBrandDelta() {
+  try {
+    if (typeof fdr2ReputationImpact === 'function') {
+      var d = fdr2ReputationImpact().brandDelta;
+      if (typeof d === 'number' && isFinite(d)) return Math.max(-2, Math.min(2, d));
+    }
+  } catch (e) {}
+  return 0;
+}
 /* 因果出口（稿 §5.1）：单店需求参考值，纯函数——不写状态、不触发懒种子。
- * customers 未种子时按初值公式现算，数值与种子后一致；SIM 侧乘入由拼接方完成。 */
+ * customers 未种子时按初值公式现算，数值与种子后一致；SIM 侧乘入由拼接方完成。
+ * v2.42：综合口碑先加上创始人名声那一截（±2 分），再走原公式与原钳制。 */
 function custRepFactor(store) {
   if (!store) return 1;
-  var w = custWeightedRep(store, _custPeek());
+  var w = custWeightedRep(store, _custPeek()) + custFounderBrandDelta();
   return _custClamp(CUST_FACTOR_BASE + w * CUST_FACTOR_SLOPE, CUST_FACTOR_MIN, CUST_FACTOR_MAX);
+}
+/* 口碑来历说明（界面/测试共用，只读）：店里客人给的分、老板名声那一截各多少。 */
+function custRepFactorParts(store) {
+  if (!store) return { weightedRep: null, founderDelta: 0, factor: 1, note: '' };
+  var w = custWeightedRep(store, _custPeek());
+  var d = custFounderBrandDelta();
+  var note = d > 0
+    ? '老板在外面的名声好，客人心里把这家店约莫抬高了 ' + d + ' 分。'
+    : (d < 0 ? '老板在外面的名声受了影响，客人心里把这家店约莫压低了 ' + Math.abs(d) + ' 分。' : '');
+  return {
+    weightedRep: Math.round(w * 10) / 10,
+    founderDelta: d,
+    factor: custRepFactor(store),
+    note: note,
+  };
 }
 /* 品牌口碑（稿 §4.3）：只派生不另存——明细店按当日客流加权（无 SIM 时用座位 / 营收兜底），
  * 聚合店用全市平均构成 × 全网平均口碑，权重按总店数与明细店数之差。
@@ -1301,8 +1329,17 @@ function custMatrixHTML() {
    * （typeof 守卫），cust2-ui.js 未拼入或日统计未到时与旧版一字不差。 */
   var repToday = '';
   try { if (typeof CUST2UI !== 'undefined' && CUST2UI && typeof CUST2UI.repTodayHTML === 'function') repToday = CUST2UI.repTodayHTML() || ''; } catch (e) { repToday = ''; }
+  var founderNote = (function () {
+    var d = custFounderBrandDelta();
+    if (!d) return '';
+    return '<div style="font-size:12px;color:var(--mut);margin-top:4px">'
+      + (d > 0
+        ? '老板在外面的名声好，客人心里把行无疆的牌子约莫抬高了 ' + d + ' 分，进店更愿意来；名声要是受损，这截好处也会跟着没。'
+        : '老板在外面的名声受了影响，客人心里把行无疆的牌子约莫压低了 ' + Math.abs(d) + ' 分，进店要多犹豫一下；名声养回来，这截亏欠就补上了。')
+      + '</div>';
+  })();
   return '<div class="glass" style="padding:12px 14px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:6px">行无疆在各类客人心里的印象</div>' +
-    '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' +
+    '<div style="font-size:12.5px;color:#DCE9F7">' + brand + '</div>' + founderNote +
     '<div style="font-size:12px;color:var(--mut);margin-top:4px">会员共 ' + st.members.total.toLocaleString() + ' 人，储值 ¥' + Math.round(st.members.stored / 10000) + ' 万；老会员对小问题更宽容。待跟进投诉 ' + un + ' 条。</div></div>' +
     repToday +
     '<table class="dtable" style="width:100%"><thead><tr><th>门店</th><th style="text-align:right">上班族</th><th style="text-align:right">学生</th><th style="text-align:right">家庭客</th><th style="text-align:right">游客</th><th style="text-align:right">综合</th></tr></thead><tbody>' + rows + '</tbody></table>' +
@@ -1354,7 +1391,8 @@ function custBindComplaints(el) {
 /* ================= 全局契约对象 + GAME 扩展（稿 §3.2） ================= */
 var CUST = {
   state: custState, mixOf: custMixOfStore, repOf: custRepOf, weightedRep: custWeightedRep,
-  repFactor: custRepFactor, brandRep: custBrandRep, targetOf: custTargetOf,
+  repFactor: custRepFactor, repFactorParts: custRepFactorParts, founderBrandDelta: custFounderBrandDelta,
+  brandRep: custBrandRep, targetOf: custTargetOf,
   addImpulse: custAddImpulse, addComplaint: custAddComplaint, handleComplaint: custHandleComplaint,
   notePriceChange: custNotePriceChange, noteNewDish: custNoteNewDish,
   applyCampaign: custApplyCampaign, segCurve: custSegCurve,   // 二期守卫

@@ -52,7 +52,21 @@ var WEV_PARAMS = {
   chainMaxDepth: 3,       // 连锁最多牵出三层，免得一件事没完没了
   pendingChainCap: 20,
   annualMinDay: 394,      // 接手满约半年后才迎来年度大事（此前数字与旧版一致）
-  annualWindowDays: 14,   // 年度大事的苗头窗口，错过今年就等明年
+  annualWindowDays: 14,   // 年度大事的苗头窗口
+  /* v2.42 年度大事错过补偿排期：窗口里没冒头（别的事占满、跳天越过等）
+   * 不再永久错过——生成一张补办单，玩家花真钱二选一：
+   *   补办延期：大事迟到发生，持续期只剩四分之三（迟到的机会成本），
+   *             苗头期缩短，来得急；
+   *   补偿活动：不硬凑大事，花少一点办一场补救/趁势活动，劲头减半、
+   *             只持续三周；
+   *   放过今年：不花钱，今年就没有这件大事（玩家自己的选择）。
+   * 补办单在窗口结束后 75 天内有效；离线跳天回来才发现的，至少再留
+   * 30 天拿主意，不因没上线就永久损失。费用按日营收基数定死在补办单上。 */
+  annualMakeup: {
+    offerDays: 75, graceDays: 30,
+    rescheduleCostRevPct: 0.45, rescheduleEffectMul: 0.75, rescheduleWarnDays: 2,
+    compensateCostRevPct: 0.3, compensateEffectDays: 21, compensateDevMul: 0.5,
+  },
 };
 
 /* ================= 七类事件定义 =================
@@ -376,13 +390,15 @@ function _wevHealEvent(ev, day) {
   if (!ev.causedBy || typeof ev.causedBy !== 'object' || !ev.causedBy.id) ev.causedBy = null;
   if (_wevNum(ev.chainDepth) == null || ev.chainDepth < 0) ev.chainDepth = 0;
   ev.annual = !!def.annual || !!ev.annual;
+  if (['reschedule', 'compensate'].indexOf(ev.makeup) < 0) ev.makeup = null;
+  if (_wevNum(ev.makeupYear) == null) ev.makeupYear = null;
   return ev;
 }
 function _wevState(create) {
   var st = _wevRawState();
   if (!st) {
     if (!create) return null;
-    st = { seq: 0, active: [], history: [], lastTickDay: null, cooldowns: {}, ledger: [], pendingChains: [], annualYears: {} };
+    st = { seq: 0, active: [], history: [], lastTickDay: null, cooldowns: {}, ledger: [], pendingChains: [], annualYears: {}, annualMakeup: null };
     try { GAME.state.worldEvents = st; } catch (e) { return st; }
     return st;
   }
@@ -403,6 +419,7 @@ function _wevState(create) {
       return c && typeof c === 'object' && WEV_KINDS[c.toKind] && _wevNum(c.dueDay) != null;
     });
     if (!st.annualYears || typeof st.annualYears !== 'object' || Array.isArray(st.annualYears)) st.annualYears = {};
+    st.annualMakeup = _wevSanitizeMakeup(st.annualMakeup);
   }
   return st;
 }
@@ -600,12 +617,226 @@ function wevAnnualPlan(year, refDay) {
   if (already) reason = year + ' 年的大事已经发生过了，今年不会再有第二件。';
   else if (scheduledDay < WEV_PARAMS.annualMinDay) reason = '刚接手不久，先站稳脚跟，年度大事从下一年起算。';
   else if (day > scheduledDay + WEV_PARAMS.annualWindowDays) reason = year + ' 年的苗头已经过去了，今年的大事没有落到咱们头上。';
+  var makeup = st ? _wevSanitizeMakeup(st.annualMakeup) : null;
   return {
     year: year, kind: kind, kindName: WEV_KINDS[kind].name,
     scheduledDay: scheduledDay, scheduledDate: _wevDate(scheduledDay),
     already: already, eligible: !reason, reason: reason,
+    makeup: (makeup && makeup.year === year) ? _wevMakeupView(makeup, day) : null,
   };
 }
+/* ================= v2.42 年度大事错过补偿排期 =================
+ * 补办单挂 st.annualMakeup（单槽）：{year, kind, scheduledDay, detectedDay,
+ * deadlineDay, status: pending|queued|done|skipped|expired, revBaseYuan,
+ * rescheduleCostYuan, compensateCostYuan, choice, paidYuan, eventId}。
+ * 旧档没有这一键就是没有错过的大事，查看不落键。 */
+function _wevSanitizeMakeup(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!WEV_KINDS[raw.kind] || !WEV_KINDS[raw.kind].annual) return null;
+  if (_wevNum(raw.year) == null || _wevNum(raw.scheduledDay) == null) return null;
+  var status = ['pending', 'queued', 'done', 'skipped', 'expired'].indexOf(raw.status) >= 0
+    ? raw.status : 'pending';
+  return {
+    year: Math.round(raw.year), kind: raw.kind,
+    scheduledDay: Math.round(raw.scheduledDay),
+    detectedDay: _wevNum(raw.detectedDay) != null ? Math.round(raw.detectedDay) : Math.round(raw.scheduledDay),
+    deadlineDay: _wevNum(raw.deadlineDay) != null ? Math.round(raw.deadlineDay)
+      : Math.round(raw.scheduledDay) + WEV_PARAMS.annualWindowDays + WEV_PARAMS.annualMakeup.offerDays,
+    status: status,
+    revBaseYuan: _wevNum(raw.revBaseYuan) > 0 ? Math.round(raw.revBaseYuan) : _wevRevBase(),
+    rescheduleCostYuan: Math.max(0, Math.round(+raw.rescheduleCostYuan || 0)),
+    compensateCostYuan: Math.max(0, Math.round(+raw.compensateCostYuan || 0)),
+    choice: ['reschedule', 'compensate', 'skip'].indexOf(raw.choice) >= 0 ? raw.choice : null,
+    paidYuan: Math.max(0, Math.round(+raw.paidYuan || 0)),
+    eventId: raw.eventId ? String(raw.eventId) : null,
+  };
+}
+function _wevMakeupView(m, day) {
+  if (!m) return null;
+  var def = WEV_KINDS[m.kind];
+  var cash = _wevCash();
+  var text = '';
+  if (m.status === 'pending') {
+    text = m.year + ' 年的「' + def.name + '」错过了苗头窗口，还没落到咱们头上。'
+      + _wevDate(m.deadlineDay) + ' 前还能补：花 ' + _wevMoney(m.rescheduleCostYuan)
+      + ' 补办延期（大事迟到发生，持续期只剩四分之三），或花 ' + _wevMoney(m.compensateCostYuan)
+      + ' 办一场补偿活动（劲头减半、持续三周）；也可以放过今年，不花钱，今年就没有这件大事了。';
+  } else if (m.status === 'queued') {
+    text = '「' + def.name + '」的补办已经付了钱，眼下城里的事太多，等腾出空来就排上，不会白花。';
+  } else if (m.status === 'done') {
+    text = m.year + ' 年的「' + def.name + '」已经补办排上了。';
+  } else if (m.status === 'skipped') {
+    text = m.year + ' 年的「' + def.name + '」你决定放过了，今年不再补。';
+  } else if (m.status === 'expired') {
+    text = m.year + ' 年的「' + def.name + '」补办期限也过了，今年就这么错过了。';
+  }
+  return {
+    year: m.year, kind: m.kind, kindName: def.name, status: m.status,
+    scheduledDay: m.scheduledDay, scheduledDate: _wevDate(m.scheduledDay),
+    detectedDay: m.detectedDay, deadlineDay: m.deadlineDay, deadlineDate: _wevDate(m.deadlineDay),
+    daysLeft: Math.max(0, m.deadlineDay - day + 1),
+    choice: m.choice, paidYuan: m.paidYuan, eventId: m.eventId,
+    text: text,
+    choices: m.status === 'pending' ? [
+      { id: 'reschedule', label: '补办延期', costYuan: m.rescheduleCostYuan, affordable: cash >= m.rescheduleCostYuan,
+        desc: '花钱把这件大事补排上：迟到发生，持续期只剩四分之三，苗头来得急，提前准备的时间也短了。' },
+      { id: 'compensate', label: '办补偿活动', costYuan: m.compensateCostYuan, affordable: cash >= m.compensateCostYuan,
+        desc: '不硬凑大事，花少一点办一场补救活动，劲头减半、持续三周，先把这一年的空缺补上一截。' },
+      { id: 'skip', label: '放过今年', costYuan: 0, affordable: true,
+        desc: '不花钱，今年就没有这件大事了，明年再看。' },
+    ] : [],
+  };
+}
+/* wevAnnualMakeup()：当前补办单只读视图，没有错过的大事返回 null，不落键。 */
+function wevAnnualMakeup() {
+  var st = _wevRawState();
+  var m = st ? _wevSanitizeMakeup(st.annualMakeup) : null;
+  return m ? _wevMakeupView(m, _wevDay()) : null;
+}
+/* 错过检测（日界调用）：窗口已过、今年大事没发生、还没生成过补办单，
+ * 就生成一张。离线跳天回来才发现的，期限至少再留 graceDays 天。 */
+function _wevDetectAnnualMiss(st, day) {
+  var existing = _wevSanitizeMakeup(st.annualMakeup);
+  if (existing && (existing.status === 'pending' || existing.status === 'queued')) return null;
+  var years = [_wevYearOfDay(day) - 1, _wevYearOfDay(day)];
+  for (var i = 0; i < years.length; i++) {
+    var year = years[i];
+    if (existing && existing.year === year) continue; /* 这一年已经补过/放过/过期，不再生成 */
+    var plan = wevAnnualPlan(year, day);
+    if (plan.scheduledDay < WEV_PARAMS.annualMinDay) continue; /* 接手头半年不排，也不补 */
+    if (st.annualYears && st.annualYears[year]) continue;
+    if (day <= plan.scheduledDay + WEV_PARAMS.annualWindowDays) continue;
+    var revBase = _wevRevBase();
+    var m = {
+      year: year, kind: plan.kind, scheduledDay: plan.scheduledDay,
+      detectedDay: day,
+      deadlineDay: Math.max(
+        plan.scheduledDay + WEV_PARAMS.annualWindowDays + WEV_PARAMS.annualMakeup.offerDays,
+        day + WEV_PARAMS.annualMakeup.graceDays),
+      status: 'pending', revBaseYuan: revBase,
+      rescheduleCostYuan: Math.round(revBase * WEV_PARAMS.annualMakeup.rescheduleCostRevPct),
+      compensateCostYuan: Math.round(revBase * WEV_PARAMS.annualMakeup.compensateCostRevPct),
+      choice: null, paidYuan: 0, eventId: null,
+    };
+    st.annualMakeup = m;
+    _wevFeed(year + ' 年的「' + plan.kindName + '」错过了苗头窗口。' + _wevDate(m.deadlineDay)
+      + ' 前还能花钱补办延期或办补偿活动，不补就只能等明年。');
+    _wevHist('战略', '今年的大事错过了苗头',
+      year + ' 年的「' + plan.kindName + '」没在窗口里落到咱们头上，补办单已排好：'
+      + _wevDate(m.deadlineDay) + ' 前可花 ' + _wevMoney(m.rescheduleCostYuan) + ' 补办延期，'
+      + '或花 ' + _wevMoney(m.compensateCostYuan) + ' 办补偿活动，也可以放过今年。', null);
+    return _wevMakeupView(m, day);
+  }
+  return null;
+}
+function _wevExpireMakeup(st, day) {
+  var m = _wevSanitizeMakeup(st.annualMakeup);
+  if (!m || m.status !== 'pending' || day <= m.deadlineDay) return false;
+  m.status = 'expired';
+  st.annualMakeup = m;
+  _wevFeed(m.year + ' 年的「' + WEV_KINDS[m.kind].name + '」补办期限过了，今年就这么错过了，明年再看。');
+  return true;
+}
+/* 把已付钱的补办真正排上：大事迟到发生（持续期打折）或补偿活动（减半三周）。 */
+function _wevSpawnMakeupEvent(st, m, day) {
+  var def = WEV_KINDS[m.kind];
+  var P = WEV_PARAMS.annualMakeup;
+  var opts = {
+    day: day, force: true, crossCity: true, annualYear: m.year,
+    makeup: m.choice, makeupYear: m.year,
+  };
+  if (m.choice === 'compensate') {
+    opts.effectDays = P.compensateEffectDays;
+    opts.warnDays = 2;
+    opts.fermentDays = 2;
+    opts.trafficBase = Math.round((1 + (def.traffic - 1) * P.compensateDevMul) * 1000) / 1000;
+    opts.dailyMul = P.compensateDevMul;
+    opts.titlePrefix = '补偿活动：';
+    opts.detailPrefix = '今年的「' + def.name + '」错过了苗头，咱们花钱办了这场补偿活动先补上一截，劲头比正经大事小一半，持续三周。';
+  } else {
+    opts.effectDays = Math.max(7, Math.round(def.effectDays * P.rescheduleEffectMul));
+    opts.warnDays = P.rescheduleWarnDays;
+    opts.fermentDays = Math.max(2, def.fermentDays - 2);
+    opts.titlePrefix = '补办：';
+    opts.detailPrefix = '今年的「' + def.name + '」错过了苗头窗口，咱们花钱补办延期，它迟到了：持续期只剩四分之三，准备的时间也比别人短。';
+  }
+  var r = wevSpawn(m.kind, opts);
+  if (r.ok) {
+    m.status = 'done';
+    m.eventId = r.event.id;
+    st.annualMakeup = m;
+  }
+  return r;
+}
+/* wevAnnualMakeupRespond(choiceId)：对补办单拍板。花钱的先验现金，
+ * 不够明确拒绝、零副作用；付了钱但城里事太多排不上就排队等空，
+ * 钱不白花、补办不丢。 */
+function wevAnnualMakeupRespond(choiceId) {
+  var st = _wevState(true);
+  var day = _wevDay();
+  _wevExpireMakeup(st, day);
+  var m = _wevSanitizeMakeup(st.annualMakeup);
+  if (!m || m.status !== 'pending') {
+    return { ok: false, reason: m && m.status === 'expired'
+      ? '补办期限已经过了，今年这件大事就这么错过了'
+      : '眼下没有错过的年度大事要补' };
+  }
+  if (['reschedule', 'compensate', 'skip'].indexOf(choiceId) < 0) {
+    return { ok: false, reason: '没有这个补法' };
+  }
+  if (choiceId === 'skip') {
+    m.status = 'skipped'; m.choice = 'skip';
+    st.annualMakeup = m;
+    _wevFeed(m.year + ' 年的「' + WEV_KINDS[m.kind].name + '」你决定放过了，今年不再补。');
+    _wevHist('战略', '放过今年的大事',
+      m.year + ' 年的「' + WEV_KINDS[m.kind].name + '」错过苗头后决定不补，省下补办的钱，今年就没有这件大事了。', null);
+    _wevEmit();
+    return { ok: true, makeup: _wevMakeupView(m, day), costYuan: 0, note: '放过今年，不花钱' };
+  }
+  var cost = choiceId === 'reschedule' ? m.rescheduleCostYuan : m.compensateCostYuan;
+  if (_wevCash() < cost) {
+    return { ok: false, reason: '账上现金 ' + _wevMoney(_wevCash()) + '，不够'
+      + (choiceId === 'reschedule' ? '补办延期' : '办补偿活动') + '的 ' + _wevMoney(cost)
+      + '，补办单还在，' + _wevDate(m.deadlineDay) + ' 前凑够钱还能补' };
+  }
+  var pay = _wevSpend(cost, (choiceId === 'reschedule' ? '补办延期' : '补偿活动')
+    + '：「' + WEV_KINDS[m.kind].name + '」错过苗头后的补排');
+  if (pay.paid < cost) {
+    if (pay.paid > 0) _wevEarn(pay.paid, '补办没排上，退回刚付的钱');
+    return { ok: false, reason: '这笔钱暂时付不出去，补办单还在，稍后再试' };
+  }
+  m.choice = choiceId;
+  m.paidYuan = cost;
+  st.annualMakeup = m;
+  _wevLedger(st, day, { id: 'annual-makeup-' + m.year, kind: m.kind }, -cost,
+    (choiceId === 'reschedule' ? '补办延期' : '补偿活动') + '：「' + WEV_KINDS[m.kind].name + '」');
+  var busy = st.active.length >= WEV_PARAMS.maxActive
+    || st.active.some(function (x) { return x.kind === m.kind; });
+  if (busy) {
+    m.status = 'queued';
+    st.annualMakeup = m;
+    _wevFeed('「' + WEV_KINDS[m.kind].name + '」的补办钱已经付了，眼下城里的事太多，等腾出空来就排上。');
+    _wevEmit();
+    return { ok: true, makeup: _wevMakeupView(m, day), costYuan: cost, queued: true,
+      note: '钱付了，城里事太多先排队，腾出空就补上' };
+  }
+  var r = _wevSpawnMakeupEvent(st, m, day);
+  if (!r.ok) {
+    m.status = 'queued';
+    st.annualMakeup = m;
+    _wevEmit();
+    return { ok: true, makeup: _wevMakeupView(m, day), costYuan: cost, queued: true,
+      note: '钱付了，先排队，腾出空就补上' };
+  }
+  _wevHist('战略', (choiceId === 'reschedule' ? '补办今年的大事' : '办补偿活动'),
+    m.year + ' 年的「' + WEV_KINDS[m.kind].name + '」错过苗头后花了 ' + _wevMoney(cost)
+    + (choiceId === 'reschedule' ? '补办延期，大事迟到发生、持续期只剩四分之三。'
+      : '办补偿活动，劲头减半、持续三周。'), -cost);
+  _wevEmit();
+  return { ok: true, makeup: _wevMakeupView(m, day), event: r.event, costYuan: cost,
+    note: choiceId === 'reschedule' ? '补办排上了，大事迟到发生' : '补偿活动办起来了' };
+}
+
 /* 连锁展望（只读）：这件事收尾后可能牵出什么、隔几天、成事机会多大。 */
 function _wevChainPlanFor(ev) {
   if (!ev || !WEV_CHAINS[ev.kind]) return null;
@@ -728,11 +959,15 @@ function _wevBuildEvent(st, kind, day, opts) {
   var ev = {
     id: 'wev' + st.seq, kind: kind, severity: severity,
     startDay: day,
-    warnDays: def.warnDays, fermentDays: def.fermentDays,
-    effectDays: def.effectDays + (severity - 1) * 3,
+    warnDays: _wevNum(opts.warnDays) != null ? Math.max(0, Math.round(opts.warnDays)) : def.warnDays,
+    fermentDays: _wevNum(opts.fermentDays) != null ? Math.max(0, Math.round(opts.fermentDays)) : def.fermentDays,
+    effectDays: _wevNum(opts.effectDays) != null ? Math.max(1, Math.round(opts.effectDays))
+      : def.effectDays + (severity - 1) * 3,
     revBaseYuan: revBase,
-    dailyYuan: Math.round(revBase * def.dailyPct * WEV_PARAMS.severityMul[severity - 1]),
-    intensity: 1, trafficBase: def.traffic,
+    dailyYuan: Math.round(revBase * def.dailyPct * WEV_PARAMS.severityMul[severity - 1]
+      * (_wevNum(opts.dailyMul) != null ? opts.dailyMul : 1)),
+    intensity: 1,
+    trafficBase: _wevNum(opts.trafficBase) != null ? opts.trafficBase : def.traffic,
     choice: null, totalCostYuan: 0, totalGainYuan: 0, unpaidYuan: 0,
     lastSettledDay: day - 1, title: def.name, detail: '',
   };
@@ -812,6 +1047,10 @@ function _wevBuildEvent(st, kind, day, opts) {
     ? { id: String(opts.causedBy.id), title: String(opts.causedBy.title || ''), kind: opts.causedBy.kind || null, reason: String(opts.causedBy.reason || '') }
     : null;
   ev.chainDepth = _wevNum(opts.chainDepth) != null ? Math.max(0, Math.round(opts.chainDepth)) : 0;
+  ev.makeup = ['reschedule', 'compensate'].indexOf(opts.makeup) >= 0 ? opts.makeup : null;
+  ev.makeupYear = _wevNum(opts.makeupYear) != null ? Math.round(opts.makeupYear) : null;
+  if (opts.titlePrefix) ev.title = String(opts.titlePrefix) + ev.title;
+  if (opts.detailPrefix) ev.detail = String(opts.detailPrefix) + ev.detail;
   if (ev.causedBy) {
     ev.detail += '这事的由头，是前阵子「' + ev.causedBy.title + '」闹出来的'
       + (ev.causedBy.reason ? '：' + ev.causedBy.reason + '。' : '。');
@@ -837,14 +1076,14 @@ function wevSpawn(kind, opts) {
       return { ok: false, reason: '这类事刚过去不久，街面上还没缓过来' };
     }
   }
+  var annualYear = _wevNum(opts.annualYear) != null ? Math.round(opts.annualYear) : _wevYearOfDay(day);
   if (WEV_KINDS[kind].annual && !opts.allowRepeat) {
-    var yr = _wevYearOfDay(day);
-    if (st.annualYears[yr]) {
-      return { ok: false, reason: yr + ' 年的大事已经发生过了，今年不会再有第二件' };
+    if (st.annualYears[annualYear]) {
+      return { ok: false, reason: annualYear + ' 年的大事已经发生过了，今年不会再有第二件' };
     }
   }
   var ev = _wevBuildEvent(st, kind, day, opts);
-  if (ev.annual) st.annualYears[_wevYearOfDay(day)] = ev.id;
+  if (ev.annual) st.annualYears[annualYear] = ev.id;
   st.active.push(ev);
   _wevFeed(ev.title + '：' + ev.detail);
   _wevHist(WEV_KINDS[kind].histKind, ev.title, ev.detail + '（' + _wevDate(day) + '先有了苗头）', null);
@@ -1193,6 +1432,7 @@ function wevTick(day) {
   var result = {
     day: day, skipped: false, fromDay: day, truncated: false,
     spawned: [], ended: [], costYuan: 0, gainYuan: 0, chains: [], annual: null,
+    annualMakeup: null, annualMakeupOffer: null, annualMakeupExpired: false,
   };
   if (st.lastTickDay != null && day <= st.lastTickDay) {
     result.skipped = true;
@@ -1223,9 +1463,22 @@ function wevTick(day) {
         result.gainYuan += s.gainYuan;
       }
     }
+    /* 已付钱的年度大事补办排队中：腾出空先把它排上，不让钱白花 */
+    var makeupSpawned = false;
+    var queuedMakeup = _wevSanitizeMakeup(st.annualMakeup);
+    if (queuedMakeup && queuedMakeup.status === 'queued'
+        && st.active.length < WEV_PARAMS.maxActive
+        && !st.active.some(function (x) { return x.kind === queuedMakeup.kind; })) {
+      var mr = _wevSpawnMakeupEvent(st, queuedMakeup, d);
+      if (mr.ok) {
+        result.spawned.push(mr.event.id);
+        result.annualMakeup = mr.event.id;
+        makeupSpawned = true;
+      }
+    }
     /* 连锁反应到日子先冒头（带由头）；同类还在闹/冷却没过/并行已满就顺延，
      * 不硬挤、不丢线。这一天牵出了新事，就不再随机抽查，免得一天砸两件。 */
-    var chainSpawned = false;
+    var chainSpawned = makeupSpawned;
     if (Array.isArray(st.pendingChains) && st.pendingChains.length) {
       var due = st.pendingChains.filter(function (c) { return c.dueDay <= d; });
       for (var ci = 0; ci < due.length && !chainSpawned; ci++) {
@@ -1269,6 +1522,10 @@ function wevTick(day) {
       }
     }
   }
+  /* 年度大事错过补偿排期：补办单过期先处理，再检测有没有新错过的大事；
+   * 跳天越过窗口回来才发现的，期限至少再留 30 天，不因离线永久损失。 */
+  result.annualMakeupExpired = _wevExpireMakeup(st, day);
+  result.annualMakeupOffer = _wevDetectAnnualMiss(st, day);
   st.lastTickDay = day;
   _wevEmit();
   return result;
@@ -1328,6 +1585,8 @@ function _wevView(ev, day) {
     reserveYuan: ev.reserveYuan || 0,
     endedDay: ev.endedDay || null, review: ev.review || null,
     annual: !!ev.annual,
+    effectDays: ev.effectDays || null, trafficBase: (_wevNum(ev.trafficBase) != null) ? ev.trafficBase : null,
+    makeup: ev.makeup || null, makeupYear: ev.makeupYear || null,
     cities: _wevSanitizeCities(ev.cities),
     cityText: _wevCityText(_wevSanitizeCities(ev.cities)),
     causedBy: ev.causedBy || null,
@@ -1382,6 +1641,7 @@ function wevOverview() {
     day: day, active: active, activeCount: active.length, history: history,
     factors: wevFactors(), loanPenalty: wevLoanPenalty(), ledger: ledger,
     pendingChains: pendingChains, annualPlan: wevAnnualPlan(_wevYearOfDay(day), day),
+    annualMakeup: wevAnnualMakeup(),
   };
 }
 /* 只读视图用的浅补齐：复制一份补默认字段，不写回状态（查看不落键/不改档） */
@@ -1418,6 +1678,22 @@ function wevRespondUI(eventId, choiceId) {
   try {
     r = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.worldEvents)
       ? GAME.mut.worldEvents.respond(eventId, choiceId) : wevRespond(eventId, choiceId);
+  } catch (e) { r = { ok: false, reason: '这事暂时办不了' }; }
+  _wevToast(r && r.ok ? (r.note || '已经拍板') : ((r && r.reason) || '这事暂时办不了'));
+  if (_wevBox) wevHome(_wevBox);
+  return !!(r && r.ok);
+}
+function wevAnnualMakeupUI(choiceId) {
+  var mk = wevAnnualMakeup();
+  var choice = mk ? mk.choices.filter(function (c) { return c.id === choiceId; })[0] : null;
+  if (choice && choice.costYuan >= 50000
+    && !_wevConfirm('「' + choice.label + '」要花 ' + _wevMoney(choice.costYuan) + ' 公司现金，拍板之后不能反悔，确定吗？')) {
+    return false;
+  }
+  var r = null;
+  try {
+    r = (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.worldEvents && GAME.mut.worldEvents.annualMakeupRespond)
+      ? GAME.mut.worldEvents.annualMakeupRespond(choiceId) : wevAnnualMakeupRespond(choiceId);
   } catch (e) { r = { ok: false, reason: '这事暂时办不了' }; }
   _wevToast(r && r.ok ? (r.note || '已经拍板') : ((r && r.reason) || '这事暂时办不了'));
   if (_wevBox) wevHome(_wevBox);
@@ -1496,6 +1772,24 @@ function wevHome(B) {
     });
     h += '</div>';
   }
+  if (ov.annualMakeup && (ov.annualMakeup.status === 'pending' || ov.annualMakeup.status === 'queued')) {
+    var mk = ov.annualMakeup;
+    h += '<div class="miniCard glass"><h4>今年的大事错过了苗头 <span class="pill">还能补</span></h4>'
+      + '<div style="font-size:12.5px;line-height:1.7">' + _wevEsc(mk.text) + '</div>';
+    if (mk.status === 'pending') {
+      h += '<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">';
+      mk.choices.forEach(function (c) {
+        h += '<div><button class="actBtn' + (c.costYuan > 0 ? ' blue' : '') + '" '
+          + 'onclick="wevAnnualMakeupUI(\'' + _wevEsc(c.id) + '\')">'
+          + _wevEsc(c.label)
+          + (c.costYuan > 0 ? ' · ' + _wevMoney(c.costYuan) : ' · 不花钱')
+          + '</button> <span style="font-size:12px;color:var(--mut)">' + _wevEsc(c.desc)
+          + (c.affordable ? '' : '（账上现金暂时不够）') + '</span></div>';
+      });
+      h += '</div>';
+    }
+    h += '</div>';
+  }
   h += '<div class="miniCard glass"><h4>过去的事</h4>';
   if (!ov.history.length) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">'
@@ -1532,12 +1826,13 @@ function wevRestore(saved) {
 try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.mut && !GAME.mut.worldEvents) {
-      GAME.mut.worldEvents = { respond: wevRespond, spawn: wevSpawn, tick: wevTick, spawnAnnual: wevSpawnAnnual };
+      GAME.mut.worldEvents = { respond: wevRespond, spawn: wevSpawn, tick: wevTick, spawnAnnual: wevSpawnAnnual, annualMakeupRespond: wevAnnualMakeupRespond };
     }
     if (GAME.sel) {
       if (!GAME.sel.wevOverview) GAME.sel.wevOverview = wevOverview;
       if (!GAME.sel.wevAnnualPlan) GAME.sel.wevAnnualPlan = wevAnnualPlan;
       if (!GAME.sel.wevChainOutlook) GAME.sel.wevChainOutlook = wevChainOutlook;
+      if (!GAME.sel.wevAnnualMakeup) GAME.sel.wevAnnualMakeup = wevAnnualMakeup;
     }
   }
 } catch (e) {}

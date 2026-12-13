@@ -38,7 +38,24 @@ var IMM_PROMO_BURN_PER_DAY = 4500;   /* 促销烧钱中值 ¥/日（RIVAL_PROMO_
 var IMM_PROMO_BURN_DAYS = 10;        /* 促销时长（取中值） */
 var IMM_TALK_BONUS = 2000;           /* 邀功奖金 */
 var IMM_COUPON_DEFAULT = 20;         /* 投诉信补券默认 ¥20 */
-var IMM_REFUND_FALLBACK = 33;        /* 无订单引用时的退款额（客单价） */
+var IMM_REFUND_FALLBACK = 33;
+/* 门店深化（v2.42）：单店诊断整改 / 店长授权 / 神秘顾客。状态挂
+ * immersion.storeOps 随存档走；没拍板整改、没给授权、没派暗访时，
+ * 日界不产生任何新数字（开局与 v2.41 一致）。 */
+var IMM_FIX_CATALOG = {
+  traffic: { name: '商圈引流，招牌和门口一起焕新', cost: 30000, days: 5 },
+  ticket:  { name: '菜单搭售培训，把招牌菜卖出组合价', cost: 18000, days: 4 },
+  food:    { name: '后厨损耗盘点，边角料和备货量重排', cost: 15000, days: 4 },
+  labor:   { name: '排班重排，闲时少排、忙时补满', cost: 12000, days: 3 },
+  rent:    { name: '跟房东谈续租，争取免租期', cost: 20000, days: 6 },
+  health:  { name: '全店大扫除加服务再培训', cost: 16000, days: 3 },
+};
+var IMM_AUTH_LEVELS = [
+  { level: 0, name: '收紧', priceBand: '定价听总部的', promoBudget: 0, schedule: '排班报总部批' },
+  { level: 1, name: '标准', priceBand: '小幅调价自己定', promoBudget: 15000, schedule: '排班自己排，报备即可' },
+  { level: 2, name: '放手', priceBand: '定价自己拍板', promoBudget: 40000, schedule: '排班用工自己定' },
+];
+var IMM_MYSTERY_COST = 3000, IMM_MYSTERY_COOLDOWN = 14;        /* 无订单引用时的退款额（客单价） */
 var IMM_DIRECTORS = {                /* 周例会总监 pid 表（DEPTS 总监，按设计稿 §3 #15） */
   ops: 8, scm: 51, mkt: 78, fin: 98, hr: 111, exp: 129, qa: 140, dlv: 189,
 };
@@ -214,6 +231,7 @@ function immState() {
       payrollCeremony: true, payrollSignedDay: -1, payrollSlipPreview: null,
       promoBurn: {}, promoActive: {}, meetingLog: { lastWeek: -1, lastDay: -1, queuedWeek: -1, extraWeek: -1 },
       toastBuffer: [], seq: 0, delisted: {}, mgrs: {},
+      storeOps: { diag: {}, fixes: [], auth: {}, incidents: [], mystery: {}, reports: [], lastTickDay: -1, seq: 0 }, // v2.42
     };
     for (var c = 0; c < IMM_SUPPLIER_CATS.length; c++) { st.supplier.index[IMM_SUPPLIER_CATS[c]] = IMM_SUPPLIER_SEED[IMM_SUPPLIER_CATS[c]]; st.supplier.hist[IMM_SUPPLIER_CATS[c]] = []; }
     try { if (typeof GAME !== 'undefined' && GAME && GAME.state) GAME.state.immersion = st; } catch (e) {}
@@ -247,6 +265,12 @@ function immState() {
   if (typeof st.pressDeclined !== 'number') st.pressDeclined = 0;
   if (typeof st.pressCooldownUntil !== 'number') st.pressCooldownUntil = 0;
   if (typeof st.pressLastDay !== 'number') st.pressLastDay = -999;
+  if (!st.storeOps || typeof st.storeOps !== 'object') st.storeOps = { diag: {}, fixes: [], auth: {}, incidents: [], mystery: {}, reports: [], lastTickDay: -1, seq: 0 };
+  var so = st.storeOps;
+  ['diag', 'auth', 'mystery'].forEach(function (k) { if (!so[k] || typeof so[k] !== 'object') so[k] = {}; });
+  ['fixes', 'incidents', 'reports'].forEach(function (k) { if (!Array.isArray(so[k])) so[k] = []; });
+  if (typeof so.lastTickDay !== 'number') so.lastTickDay = -1;
+  if (typeof so.seq !== 'number') so.seq = 0;
   return st;
 }
 function immEnsure() { return immState(); }
@@ -2243,6 +2267,227 @@ function immChoose(id, optionId, opts) {
   return r;
 }
 
+
+/* ---------- 门店深化（v2.42）：单店诊断整改 / 店长授权 / 神秘顾客 ----------
+ * 单店损益读昨日结算逐店实数（SIM.lastSettle.perStore，与财务页单店
+ * 损益表同一份账，hq.js 只读引用不改）；没有结算时读门店当下营收与
+ * 面积/人数按结算同口径估房租人工，界面写明是估算、不编精确数。
+ * 整改花真钱、到期真改善（健康/评分/人数/免租到账）；授权影响门店
+ * 日常与越权风险；暗访真扣费、出报告、进店长考核。 */
+function _immStoreOps() { return immState().storeOps; }
+function _immEarn(amount, why) {
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') return GAME.mut.money.earn(amount, why); } catch (e) {}
+  return false;
+}
+function _immStorePL(s) {
+  var ps = null;
+  try {
+    if (typeof SIM !== 'undefined' && SIM && SIM.lastSettle && Array.isArray(SIM.lastSettle.perStore)) {
+      ps = SIM.lastSettle.perStore.filter(function (x) { return String(x.storeId) === String(s.id) || x.store === s.name; })[0] || null;
+    }
+  } catch (e) {}
+  var rentPer = 120, laborPer = 150;
+  try { if (typeof SIM !== 'undefined' && SIM) { rentPer = SIM.RENT_PER_SQM || rentPer; laborPer = SIM.LABOR_PER_DAY || laborPer; } } catch (e) {}
+  var rev = ps ? ps.rev : (s.revenue || 0);
+  var traffic = ps ? (ps.traffic || 0) : (s.todayCust || 0);
+  var food = ps ? ps.food : Math.round(rev * 0.38);
+  var rent = ps ? ps.rent : Math.round((s.area || 200) * rentPer / 30);
+  var labor = ps ? ps.labor : (s.staff || 10) * laborPer;
+  return { rev: Math.round(rev), traffic: traffic, food: Math.round(food), rent: Math.round(rent), labor: Math.round(labor),
+    profit: Math.round(rev - food - rent - labor), settled: !!ps,
+    ticket: traffic > 0 ? Math.round(rev / traffic * 10) / 10 : null };
+}
+function immStoreDiag(storeId) {
+  var s = _immStoreById(storeId); if (!s) return null;
+  var pl = _immStorePL(s), day = _immDay();
+  var causes = [];
+  function add(kind, sev, text) { causes.push({ kind: kind, severity: sev, text: text, fix: IMM_FIX_CATALOG[kind] }); }
+  var seats = s.seats || 40;
+  if (pl.traffic > 0 && pl.traffic / seats < 2.2) add('traffic', Math.round((2.2 - pl.traffic / seats) * 30), '客人来得少：昨天 ' + pl.traffic + ' 单，' + seats + ' 个座位没坐满几轮');
+  if (pl.ticket != null && pl.ticket < 28) add('ticket', Math.round((28 - pl.ticket) * 4), '客人花得少：每单约 ¥' + pl.ticket + '，招牌菜没卖出组合价');
+  if (pl.rev > 0 && pl.food / pl.rev > 0.42) add('food', Math.round((pl.food / pl.rev - 0.42) * 300), '食材吃掉的钱偏多：占营收 ' + Math.round(pl.food / pl.rev * 100) + '%，后厨损耗要盘一盘');
+  if (pl.rev > 0 && pl.labor / pl.rev > 0.30) add('labor', Math.round((pl.labor / pl.rev - 0.30) * 300), '人工偏重：占营收 ' + Math.round(pl.labor / pl.rev * 100) + '%，闲时排的人多了');
+  if (pl.rev > 0 && pl.rent / pl.rev > 0.22) add('rent', Math.round((pl.rent / pl.rev - 0.22) * 300), '房租压得重：占营收 ' + Math.round(pl.rent / pl.rev * 100) + '%，该跟房东谈一谈了');
+  if ((s.health || 80) < 75) add('health', 75 - (s.health || 80), '店里状态不稳：健康分 ' + (s.health || 80) + '，卫生和服务都得再盯紧');
+  if (!causes.length && pl.profit < 0) add('traffic', 10, '账面上是亏的，先把客人引进来，营收上去账才转得过来');
+  causes.sort(function (a, b) { return b.severity - a.severity; });
+  var so = _immStoreOps();
+  var active = so.fixes.filter(function (f) { return String(f.storeId) === String(storeId) && f.state === '整改中'; });
+  var diag = { storeId: s.id, storeName: s.name, day: day, pl: pl, health: s.health || 80,
+    verdict: pl.profit < 0 ? '这家店眼下是亏的' : pl.profit < pl.rev * 0.05 ? '这家店勉强打平，赚得薄' : '这家店是赚钱的',
+    causes: causes, activeFixes: active,
+    auth: immMgrAuthData(storeId), lastMystery: (so.reports.filter(function (r) { return String(r.storeId) === String(storeId); })[0] || null) };
+  so.diag[String(storeId)] = { day: day, profit: pl.profit, rev: pl.rev, topCause: causes.length ? causes[0].kind : '' };
+  return diag;
+}
+/* 拍板整改：真扣钱，days 天后在日界结算改善；同一家店同一项同时只做一轮。 */
+function immStoreFixStart(storeId, kind) {
+  var s = _immStoreById(storeId); if (!s) return { ok: false, reason: '找不到这家店' };
+  var def = IMM_FIX_CATALOG[kind]; if (!def) return { ok: false, reason: '没有这一项整改' };
+  var so = _immStoreOps(), day = _immDay();
+  if (so.fixes.some(function (f) { return String(f.storeId) === String(storeId) && f.kind === kind && f.state === '整改中'; }))
+    return { ok: false, reason: '这一项正在整改，还没到验收的日子' };
+  if (!_immSpend(def.cost, s.name + '整改：' + def.name)) return { ok: false, reason: '现金不够，先想办法', cost: def.cost };
+  so.seq++;
+  var fix = { id: 'fix' + so.seq, storeId: s.id, storeName: s.name, kind: kind, name: def.name, cost: def.cost,
+    startDay: day, dueDay: day + def.days, state: '整改中', before: { health: s.health || 80, profit: _immStorePL(s).profit } };
+  so.fixes.push(fix);
+  _immFeed('运营管理中心', _immMgrNameForStore(s) || '店长', s.name + '开始整改：' + def.name + '，' + def.days + ' 天后验收', '经营');
+  _immLog('store-fix-start', s.name + '整改「' + def.name + '」花 ¥' + def.cost, String(storeId));
+  return { ok: true, fix: fix, cost: def.cost, dueDay: fix.dueDay };
+}
+function _immStoreFixSettle(fix, day) {
+  var s = _immStoreById(fix.storeId); if (!s) { fix.state = '已验收'; return fix; }
+  var note = '';
+  if (fix.kind === 'traffic') { s.health = _immClamp((s.health || 80) + 4, 0, 100); if (typeof s.rating === 'number') s.rating = Math.min(5, Math.round((s.rating + 0.1) * 10) / 10); _immImpulse(s.id, null, 1.5, 2, 'store-fix'); note = '门口亮堂了，进店的人眼看着多了'; }
+  else if (fix.kind === 'ticket') { s.health = _immClamp((s.health || 80) + 2, 0, 100); if (typeof s.rating === 'number') s.rating = Math.min(5, Math.round((s.rating + 0.1) * 10) / 10); note = '店员学会了搭售招牌菜，每单多卖一点'; }
+  else if (fix.kind === 'food') { s.health = _immClamp((s.health || 80) + 3, 0, 100); note = '后厨损耗盘清了，备货不再拍脑袋'; }
+  else if (fix.kind === 'labor') { if ((s.staff || 10) > 8) s.staff = (s.staff || 10) - 1; s.health = _immClamp((s.health || 80) + 1, 0, 100); note = '排班重排好了，闲时少一个人，忙时照样顶得住'; }
+  else if (fix.kind === 'rent') {
+    var win = ((_immHash(fix.id + s.name) + day) % 10) < 7;
+    if (win) { var rebate = Math.round(_immStorePL(s).rent * 7); _immEarn(rebate, s.name + '房东给了免租期'); fix.rebate = rebate; note = '房东松了口，给了一周免租，¥' + rebate.toLocaleString() + ' 已经落账'; }
+    else note = '房东没松口，免租没谈下来，钱花在了请人吃饭和做方案上';
+  }
+  else { s.health = _immClamp((s.health || 80) + 5, 0, 100); note = '全店大扫除加再培训，店里看着利索多了'; }
+  fix.state = '已验收'; fix.doneDay = day; fix.note = note;
+  fix.after = { health: s.health || 80, profit: _immStorePL(s).profit };
+  _immFeed('运营管理中心', _immMgrNameForStore(s) || '店长', s.name + '整改验收：' + note, '经营');
+  _immLog('store-fix-done', s.name + '整改验收：' + note, String(fix.storeId));
+  return fix;
+}
+/* —— 店长授权：档位真影响日常表现与越权风险 —— */
+function immMgrAuthData(storeId) {
+  var so = _immStoreOps(), a = so.auth[String(storeId)];
+  var level = a ? a.level : 1;
+  var def = IMM_AUTH_LEVELS[level] || IMM_AUTH_LEVELS[1];
+  return { storeId: storeId, level: level, name: def.name, priceBand: def.priceBand, promoBudget: def.promoBudget,
+    schedule: def.schedule, setDay: a ? a.setDay : null, incidents: a ? (a.incidentCount || 0) : 0,
+    pending: so.incidents.filter(function (x) { return String(x.storeId) === String(storeId) && x.state === '待处置'; }) };
+}
+function immMgrAuthSet(storeId, level) {
+  var s = _immStoreById(storeId); if (!s) return { ok: false, reason: '找不到这家店' };
+  level = Math.max(0, Math.min(2, Math.round(level || 0)));
+  var so = _immStoreOps(), day = _immDay(), prev = so.auth[String(storeId)];
+  so.auth[String(storeId)] = { level: level, setDay: day, incidentCount: prev ? (prev.incidentCount || 0) : 0, goodDays: prev ? (prev.goodDays || 0) : 0 };
+  var rec = _immMgrRecord(storeId);
+  if (rec) {
+    if (level === 2) { rec.satisfaction = _immClamp((rec.satisfaction || 70) + 4, 15, 98); rec.stress = _immClamp((rec.stress || 40) - 3, 5, 98); }
+    if (level === 0) { rec.satisfaction = _immClamp((rec.satisfaction || 70) - 4, 15, 98); rec.stress = _immClamp((rec.stress || 40) + 4, 5, 98); }
+  }
+  var def = IMM_AUTH_LEVELS[level];
+  _immFeed('运营管理中心', _immMgrNameForStore(s) || '店长', s.name + '店长授权调到「' + def.name + '」：' + def.priceBand + '，每月活动钱 ¥' + def.promoBudget.toLocaleString(), '经营');
+  _immLog('mgr-auth', s.name + '店长授权 → ' + def.name, String(storeId));
+  return { ok: true, auth: immMgrAuthData(storeId) };
+}
+function immAuthIncidentAct(incidentId, mode) {
+  var so = _immStoreOps();
+  var inc = so.incidents.filter(function (x) { return x.id === incidentId; })[0];
+  if (!inc || inc.state !== '待处置') return { ok: false, reason: '这件事已经处置过了' };
+  var s = _immStoreById(inc.storeId), rec = s ? _immMgrRecord(inc.storeId) : null, day = _immDay();
+  var text = '';
+  if (mode === 'fine') {
+    var back = Math.round((inc.amount || 0) * 0.5);
+    if (back > 0) _immEarn(back, (s ? s.name : '门店') + '店长越权追回');
+    if (rec) { rec.satisfaction = _immClamp((rec.satisfaction || 70) - 6, 15, 98); rec.stress = _immClamp((rec.stress || 40) + 5, 5, 98); }
+    text = '罚了店长，追回 ¥' + back.toLocaleString() + '，店里都知道规矩不是摆设了';
+    inc.state = '已处罚'; inc.recovered = back;
+  } else if (mode === 'forgive') {
+    if (rec) rec.satisfaction = _immClamp((rec.satisfaction || 70) + 3, 15, 98);
+    text = '这次不追究，店长松了口气，往后胆子怕是更大了';
+    inc.state = '不追究';
+  } else {
+    if (rec) { rec.satisfaction = _immClamp((rec.satisfaction || 70) - 4, 15, 98); rec.stress = _immClamp((rec.stress || 40) + 5, 5, 98); }
+    var a = so.auth[String(inc.storeId)];
+    if (a && a.level > 1) a.level = 1;
+    text = '当面训诫了一顿，授权先收回一档，店长点头记下了';
+    inc.state = '已训诫';
+  }
+  inc.doneDay = day;
+  _immFeed('运营管理中心', s ? (_immMgrNameForStore(s) || '店长') : '店长', (s ? s.name : '门店') + '越权的事处置了：' + text, '经营');
+  _immLog('mgr-auth-incident', (s ? s.name : '') + '越权处置：' + text, String(inc.storeId));
+  return { ok: true, incident: inc, text: text };
+}
+/* —— 神秘顾客暗访：真扣费、出报告、进店长考核 —— */
+function immMysterySend(storeId) {
+  var s = _immStoreById(storeId); if (!s) return { ok: false, reason: '找不到这家店' };
+  var so = _immStoreOps(), day = _immDay(), last = so.mystery[String(storeId)];
+  if (last && day - last.day < IMM_MYSTERY_COOLDOWN) return { ok: false, reason: '这家店刚暗访过，' + (IMM_MYSTERY_COOLDOWN - (day - last.day)) + ' 天后再派人去' };
+  if (!_immSpend(IMM_MYSTERY_COST, s.name + '神秘顾客暗访')) return { ok: false, reason: '现金不够，先想办法', cost: IMM_MYSTERY_COST };
+  var badToday = 0;
+  try { if (typeof custState === 'function') custState().complaints.forEach(function (c) { if (String(c.storeId) === String(storeId) && day - c.day <= 3) badToday++; }); } catch (e) {}
+  function score(base, salt) { return Math.round(_immClamp(base + ((_immHash(s.name + salt + day) % 17) - 8), 30, 98)); }
+  var health = s.health || 80, ratingScore = (typeof s.rating === 'number' ? s.rating * 20 : health);
+  var service = score((health + ratingScore) / 2 - badToday * 3, 'service');
+  var hygiene = score(health, 'hygiene');
+  var dish = score(ratingScore, 'dish');
+  var total = Math.round((service + hygiene + dish) / 3);
+  var findings = [];
+  if (service < 70) findings.push('进门没人招呼，等了好一会儿才有人来点单');
+  if (hygiene < 70) findings.push('桌面和洗手间收拾得不勤，看着有点脏');
+  if (dish < 70) findings.push('招牌菜出品不稳，味道和上次来不一样');
+  if (!findings.length) findings.push('进门有人招呼，出品稳，店里收拾得利索');
+  so.seq++;
+  var report = { id: 'mys' + so.seq, storeId: s.id, storeName: s.name, day: day, cost: IMM_MYSTERY_COST,
+    service: service, hygiene: hygiene, dish: dish, total: total,
+    grade: total >= 85 ? '优秀' : total >= 70 ? '合格' : total >= 55 ? '待改进' : '不合格', findings: findings };
+  so.reports.unshift(report); if (so.reports.length > 40) so.reports.length = 40;
+  so.mystery[String(storeId)] = { day: day, total: total };
+  var rec = _immMgrRecord(storeId);
+  if (rec) {
+    rec.assessScore = total; rec.assessDay = day;
+    if (total >= 85) { rec.satisfaction = _immClamp((rec.satisfaction || 70) + 3, 15, 98); s.health = _immClamp(health + 1, 0, 100); }
+    else if (total < 55) { rec.satisfaction = _immClamp((rec.satisfaction || 70) - 5, 15, 98); rec.stress = _immClamp((rec.stress || 40) + 6, 5, 98); s.health = _immClamp(health - 1, 0, 100); }
+    else if (total < 70) { rec.stress = _immClamp((rec.stress || 40) + 3, 5, 98); }
+  }
+  if (total < 60) _immAddTask({ name: '暗访整改：' + s.name, dept: '质量安全中心', owner: '孙丽', due: day + 3, pr: 0 });
+  _immFeed('质量安全中心', '孙丽', s.name + '神秘顾客报告回来了：' + report.grade + '（' + total + ' 分），' + findings[0], '经营');
+  _immLog('mystery', s.name + '暗访 ' + total + ' 分（服务 ' + service + ' / 卫生 ' + hygiene + ' / 出品 ' + dish + '）', String(storeId));
+  return { ok: true, report: report, cost: IMM_MYSTERY_COST };
+}
+function immMysteryReports(storeId) {
+  return _immStoreOps().reports.filter(function (r) { return storeId == null || String(r.storeId) === String(storeId); });
+}
+/* 日界推进：整改验收 + 授权门店日常（没设授权/没整改的店一律不动）。 */
+function immStoreOpsTick(day) {
+  if (typeof day !== 'number') day = _immDay();
+  var so = _immStoreOps();
+  if (so.lastTickDay >= day) return { fixes: 0, incidents: 0 };
+  so.lastTickDay = day;
+  var doneFixes = 0, newIncidents = 0;
+  so.fixes.forEach(function (f) { if (f.state === '整改中' && day >= f.dueDay) { _immStoreFixSettle(f, day); doneFixes++; } });
+  Object.keys(so.auth).forEach(function (sid) {
+    var a = so.auth[sid], s = _immStoreById(sid);
+    if (!s || !a || a.level <= 0) return;
+    var rec = _immMgrRecord(sid);
+    var roll = _immRng(_immHash(sid + '|' + day + '|auth'))();
+    var incidentP = a.level === 2 ? 0.16 : 0.05;
+    if (rec && (rec.stress || 40) > 75) incidentP += 0.06;
+    if (roll < incidentP) {
+      var kinds = [
+        { kind: '超额促销', amount: 6000 + (_immHash(sid + day) % 5) * 2000, text: '店长没报备就把活动做大了，券发超了额度' },
+        { kind: '私自降价', amount: 4000 + (_immHash(sid + day) % 4) * 1500, text: '店长私自把招牌菜降了价，客人是多了，账薄了' },
+        { kind: '排班过松', amount: 3000 + (_immHash(sid + day) % 3) * 1000, text: '店长排班排得太松，闲时店里站了一排人' },
+      ];
+      var k = kinds[_immHash(sid + 'k' + day) % kinds.length];
+      if (_immSpend(k.amount, s.name + '店长越权：' + k.kind)) {
+        so.seq++;
+        so.incidents.unshift({ id: 'inc' + so.seq, storeId: s.id, storeName: s.name, day: day, kind: k.kind, amount: k.amount, text: k.text, state: '待处置' });
+        if (so.incidents.length > 40) so.incidents.length = 40;
+        a.incidentCount = (a.incidentCount || 0) + 1; newIncidents++;
+        _immFeed('运营管理中心', _immMgrNameForStore(s) || '店长', s.name + '出了越权的事：' + k.text + '，多花了 ¥' + k.amount.toLocaleString() + '，等董事长处置', '经营');
+        _immLog('mgr-auth-incident-new', s.name + '越权「' + k.kind + '」¥' + k.amount, String(sid));
+      }
+      return;
+    }
+    /* 放手/标准授权的日常好处：店长自己拿主意，店里状态慢慢往上走；
+     * 放手档还会自己花活动钱引流（真扣，额度内）。 */
+    a.goodDays = (a.goodDays || 0) + 1;
+    if ((s.health || 80) < 92 && roll < 0.55) s.health = _immClamp((s.health || 80) + 1, 0, 100);
+    if (a.level === 2 && roll >= 0.55 && roll < 0.8 && _immSpend(800, s.name + '店长自主活动')) _immImpulse(s.id, null, 0.8, 2, 'mgr-auth-promo');
+  });
+  return { fixes: doneFixes, incidents: newIncidents };
+}
+
 /* ---------- 日界总入口（sim.js _onDayBoundary 调） ---------- */
 function immDayBoundary(day) {
   if (typeof day !== 'number') day = _immDay();
@@ -2255,6 +2500,7 @@ function immDayBoundary(day) {
   immMorningBrief(day);
   immPromoBurnTick(day);
   immRectifySettle(day);
+  immStoreOpsTick(day); // v2.42 整改验收 + 店长授权日常
   immPrestige(true);
   /* 对手好感每天自然回落 1 点（回信缓和一阵子，不是永久的） */
   for (var b in st.rivalRapport) if (st.rivalRapport[b] > 0) st.rivalRapport[b]--;
@@ -2291,5 +2537,9 @@ function immBudgetHoldActive(deptId, day) {
  * immPriceFor(cat)           供应商品类结算价系数（采购单创建处读它）
  * immToastGuard() / immToastBuffer(text) / immFlushToastBuffer()  弹窗期间 toast 缓冲
  * immRestore()               读档恢复；immDayBoundary(day) 日界总入口
+ * immStoreDiag(storeId)      单店诊断（昨日结算逐店账 + 亏损原因 + 整改项）
+ * immStoreFixStart(storeId, kind) 拍板整改（真扣钱，到期验收真改善）
+ * immMgrAuthData/Set(storeId, level) 店长授权档位；immAuthIncidentAct(id, mode) 处置越权
+ * immMysterySend(storeId)    神秘顾客暗访（真扣费出报告）；immMysteryReports(storeId)
  */
 IMMERSION_READY = true;

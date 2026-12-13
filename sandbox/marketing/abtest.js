@@ -792,6 +792,7 @@ var BRAND_PARAMS = {
   collabOwedLimit: 20000,   // 分成欠账超过这个数，对方提前收摊
   collabSettleCycleDays: 7, // 分成逐单记账，每 7 天出一张对账单核对
   collabLedgerCap: 3000,    // 逐单明细保留上限（够一轮联名逐笔查）
+  collabRealPriceTol: 0.02, // 真单价认账容差：结账流水单数/金额与门店实账差在 2% 内才认
   endorsers: {
     blogger: { key: 'blogger', name: '阿哲探店', role: '本地美食博主', fee30: 60000, traffic: 0.07, seg: 'student', segDelta: 2, riskDaily: 0.004,
       riskLabel: '粉丝多、嘴也快，偶尔跟人吵起来上热搜', desc: '探店视频一条接一条，年轻人跟着他找吃的' },
@@ -1156,6 +1157,7 @@ function brandSignCollab(partnerKey, opts) {
     traffic: p.traffic, attachRate: p.attachRate, shareRate: p.shareRate,
     sharePaid: 0, shareOwed: 0, shareDue: 0, status: '进行中', baseline: brandBaseline(), daily: [], summary: null,
     orderLedger: [], statements: [], orderSeq: 0, lastOrderDay: null,
+    shareRoundingC: 0, settleDayCount: 0, ledgerTrimmedOrders: 0, ledgerTrimmedShareC: 0, ledgerTrimmedPaidShareC: 0,
     settleCycleDays: BRAND_PARAMS.collabSettleCycleDays, cycleStartDay: pre.startDay };
   b.collabs.push(item); _brandTrim(b.collabs);
   brandImpulse(p.seg, p.segDelta);
@@ -1182,6 +1184,12 @@ function _brandCollabHeal(item) {
   if (typeof item.orderSeq !== 'number') item.orderSeq = item.orderLedger.length;
   if (typeof item.shareDue !== 'number') item.shareDue = (item.sharePaid || 0) + (item.shareOwed || 0);
   if (item.lastOrderDay === undefined) item.lastOrderDay = null;
+  /* v2.42 对账字段：旧档没有就从 0 记起，不回头改旧账 */
+  if (typeof item.shareRoundingC !== 'number') item.shareRoundingC = 0;
+  if (typeof item.settleDayCount !== 'number') item.settleDayCount = 0;
+  if (typeof item.ledgerTrimmedOrders !== 'number') item.ledgerTrimmedOrders = 0;
+  if (typeof item.ledgerTrimmedShareC !== 'number') item.ledgerTrimmedShareC = 0;
+  if (typeof item.ledgerTrimmedPaidShareC !== 'number') item.ledgerTrimmedPaidShareC = 0;
   return item;
 }
 function _brandCollabMarkPaid(item, day) {
@@ -1189,36 +1197,123 @@ function _brandCollabMarkPaid(item, day) {
     if (e && e.paidDay == null) e.paidDay = day;
   });
 }
+/* v2.42 联名逐单真单价：每单真实成交价在结账流水里（cust.pay，逐客结账
+ * 时记下的那一单金额）。只读那份流水、绝不改它；按店按日归拢后缓存，
+ * 同一天两轮联名共用一次扫描。流水不在场（旧档/没拼入）返回空表，
+ * 调用方退回均价口径并在明细里标明，不冒充真单价。 */
+var _brandPayCache = { key: '', byStore: null };
+function _brandDayPayOrders(day) {
+  var buf = null;
+  try {
+    if (typeof SIM2 !== 'undefined' && SIM2 && Array.isArray(SIM2.tierB)) buf = SIM2.tierB;
+  } catch (e) {}
+  if (!buf) return {};
+  var key = day + '|' + buf.length + '|' + (buf.length && buf[buf.length - 1] ? (buf[buf.length - 1].seq || 0) : 0);
+  if (_brandPayCache.key === key && _brandPayCache.byStore) return _brandPayCache.byStore;
+  var byStore = {};
+  for (var i = 0; i < buf.length; i++) {
+    var ev = buf[i];
+    if (!ev || ev.kind !== 'cust.pay' || ev.day !== day || ev.storeId == null) continue;
+    var amt = ev.payload && typeof ev.payload.amountC === 'number' ? Math.round(ev.payload.amountC) : 0;
+    if (!(amt > 0)) continue;
+    var k = String(ev.storeId);
+    if (!byStore[k]) byStore[k] = [];
+    byStore[k].push({
+      amountC: amt,
+      seq: (typeof ev.seq === 'number' && ev.seq > 0) ? ev.seq : null,
+      seg: (ev.payload && ev.payload.seg) || null,
+      channel: (ev.payload && ev.payload.channel) || null,
+    });
+  }
+  _brandPayCache = { key: key, byStore: byStore };
+  return byStore;
+}
+/* 从一天的真实订单里均匀挑出联名那几单：按结账先后等距取，不挑贵的、
+ * 不挑便宜的，挑中哪单就按哪单的真实成交价分成。 */
+function _brandCollabPickOrders(list, target) {
+  var n = list.length;
+  if (!(target > 0) || !n) return [];
+  if (target >= n) return list.slice();
+  var out = [];
+  for (var i = 0; i < n && out.length < target; i++) {
+    if (Math.floor((i + 1) * target / n) > Math.floor(i * target / n)) out.push(list[i]);
+  }
+  return out;
+}
 function _brandCollabSettleDay(item, day) {
   _brandCollabHeal(item);
   if (typeof day !== 'number') day = abDay() - 1;
   if (item.lastOrderDay != null && day <= item.lastOrderDay) return 0; /* 同一天不重复记单 */
   item.lastOrderDay = day;
+  item.settleDayCount = (item.settleDayCount || 0) + 1;
   var dueC = 0;
+  var payByStore = _brandDayPayOrders(day);
   brandDayStoreActuals(day).forEach(function (sa) {
-    var collabOrders = Math.round(sa.orders * item.attachRate);
+    if (!(sa.orders > 0) || !(sa.revenueC > 0)) return;
+    var collabOrders = Math.max(1, Math.round(sa.orders * item.attachRate));
+    /* 真单价认账：结账流水的单数与金额都对得上门店实账，才按每单
+     * 真实成交价算；对不上（流水丢了/还没记全）退均价并标明。 */
+    var real = payByStore[String(sa.storeId)] || null;
+    var realOk = false;
+    if (sa.source === '实账' && real && real.length) {
+      var sumC = 0;
+      real.forEach(function (o) { sumC += o.amountC; });
+      var tolN = Math.max(2, sa.orders * BRAND_PARAMS.collabRealPriceTol);
+      var tolC = Math.max(100, sa.revenueC * BRAND_PARAMS.collabRealPriceTol);
+      realOk = Math.abs(real.length - sa.orders) <= tolN && Math.abs(sumC - sa.revenueC) <= tolC;
+    }
+    if (realOk) {
+      /* 防重复扣：同一笔结账只能被一轮联名认领。另一轮联名当天已认领的
+       * 单子先剔掉，再从剩下的真实订单里均匀挑；池子不够就少记，不重认。 */
+      var claimed = {};
+      try {
+        (brandPeek().collabs || []).forEach(function (other) {
+          if (!other || other === item) return;
+          (other.orderLedger || []).forEach(function (e) {
+            if (e && e.day === day && e.priceKind === '真单价' && e.paySeq != null) claimed[e.paySeq] = true;
+          });
+        });
+      } catch (e) {}
+      var pool = real.filter(function (o) { return o.seq == null || !claimed[o.seq]; });
+      _brandCollabPickOrders(pool, Math.min(collabOrders, pool.length)).forEach(function (o) {
+        var shareC = Math.round(o.amountC * item.shareRate);
+        dueC += shareC;
+        item.orderLedger.push({
+          id: item.id + '-' + (++item.orderSeq), day: day,
+          storeId: sa.storeId, storeName: sa.storeName,
+          amountC: o.amountC, shareC: shareC, source: '实账', priceKind: '真单价',
+          paySeq: o.seq, seg: o.seg, channel: o.channel, paidDay: null,
+        });
+      });
+      return;
+    }
+    /* 均价兜底：联名销售额按占比估、逐单均分，明细标「均价」不冒充 */
     var collabSalesC = Math.round(sa.revenueC * item.attachRate);
     if (collabSalesC <= 0) return;
-    if (collabOrders <= 0) collabOrders = 1;
     var baseC = Math.floor(collabSalesC / collabOrders);
     var remC = collabSalesC - baseC * collabOrders;
-    var shareTargetC = Math.round(collabSalesC * item.shareRate);
-    var shareSumC = 0;
     for (var i = 0; i < collabOrders; i++) {
       var amountC = baseC + (i < remC ? 1 : 0);
       var shareC = Math.round(amountC * item.shareRate);
-      if (i === collabOrders - 1) shareC = Math.max(0, shareTargetC - shareSumC);
-      shareSumC += shareC;
+      dueC += shareC;
       item.orderLedger.push({
         id: item.id + '-' + (++item.orderSeq), day: day,
         storeId: sa.storeId, storeName: sa.storeName,
-        amountC: amountC, shareC: shareC, source: sa.source, paidDay: null,
+        amountC: amountC, shareC: shareC, source: sa.source, priceKind: '均价', paidDay: null,
       });
     }
-    dueC += shareTargetC;
   });
-  while (item.orderLedger.length > BRAND_PARAMS.collabLedgerCap) item.orderLedger.shift();
+  /* 明细超上限裁旧单时，把裁掉的单数与分成记在账上，对账仍对得齐 */
+  while (item.orderLedger.length > BRAND_PARAMS.collabLedgerCap) {
+    var dropped = item.orderLedger.shift();
+    item.ledgerTrimmedOrders = (item.ledgerTrimmedOrders || 0) + 1;
+    item.ledgerTrimmedShareC = (item.ledgerTrimmedShareC || 0) + (dropped.shareC || 0);
+    if (dropped.paidDay != null) {
+      item.ledgerTrimmedPaidShareC = (item.ledgerTrimmedPaidShareC || 0) + (dropped.shareC || 0);
+    }
+  }
   var due = Math.round(dueC / 100);
+  item.shareRoundingC = (item.shareRoundingC || 0) + (due * 100 - dueC); /* 分→元取整差，记账可查 */
   item.shareDue = (item.shareDue || 0) + due;
   var owed = (item.shareOwed || 0) + due;
   if (owed > 0 && abSpend(owed, '联名分成付给「' + item.name + '」（逐单分成，联名套餐销售额的 ' +
@@ -1233,6 +1328,7 @@ function _brandCollabSettleDay(item, day) {
 }
 function _brandCollabTotals(item, fromDay, toDay) {
   var orders = 0, salesC = 0, shareC = 0, paidShareC = 0, realOrders = 0;
+  var realPriceOrders = 0, avgPriceOrders = 0;
   (item.orderLedger || []).forEach(function (e) {
     if (!e || e.day < fromDay || e.day > toDay) return;
     orders++;
@@ -1240,13 +1336,71 @@ function _brandCollabTotals(item, fromDay, toDay) {
     shareC += e.shareC || 0;
     if (e.paidDay != null) paidShareC += e.shareC || 0;
     if (e.source === '实账') realOrders++;
+    if (e.priceKind === '真单价') realPriceOrders++; else avgPriceOrders++;
   });
   return {
     orders: orders, realOrders: realOrders,
+    realPriceOrders: realPriceOrders, avgPriceOrders: avgPriceOrders,
     collabSales: abR2(salesC / 100),
     shareDue: abR2(shareC / 100),
     sharePaid: abR2(paidShareC / 100),
     shareOwed: abR2((shareC - paidShareC) / 100),
+  };
+}
+/* 联名对账核对（防重复扣/漏记）：现金账、逐单明细、每单分成公式、
+ * 真单价单不重复认领同一笔结账，四处都对得上才算账清。只读。 */
+function brandCollabReconcile(collabId) {
+  var b = brandPeek();
+  var item = collabId ? _brandFind(b.collabs, collabId)
+    : b.collabs.filter(function (x) { return x && x.status === '进行中'; })[0] ||
+      b.collabs[b.collabs.length - 1];
+  if (!item) return { ok: false, reason: '还没有联名，没有账可对。' };
+  _brandCollabHeal(item);
+  var ledgerShareC = 0, paidShareC = 0, formulaBad = 0, dupPaySeq = 0;
+  var seenSeq = {};
+  (item.orderLedger || []).forEach(function (e) {
+    if (!e) return;
+    ledgerShareC += e.shareC || 0;
+    if (e.paidDay != null) paidShareC += e.shareC || 0;
+    if (e.shareC !== Math.round((e.amountC || 0) * item.shareRate)) formulaBad++;
+    if (e.priceKind === '真单价' && e.paySeq != null) {
+      if (seenSeq[e.paySeq]) dupPaySeq++;
+      seenSeq[e.paySeq] = true;
+    }
+  });
+  var totals = _brandCollabTotals(item, item.startDay, item.endDay);
+  var checks = {
+    /* 现金账：已付 + 欠账 = 应付（元，精确） */
+    cashIdentity: (item.sharePaid || 0) + (item.shareOwed || 0) === (item.shareDue || 0),
+    /* 明细账：逐单分成 + 裁掉的旧单 + 分元取整差 = 应付（分，精确） */
+    ledgerIdentity: ledgerShareC + (item.ledgerTrimmedShareC || 0) + (item.shareRoundingC || 0)
+      === (item.shareDue || 0) * 100,
+    /* 每单分成 = 这单成交价 × 约定比例（逐单取整到分） */
+    perOrderFormula: formulaBad === 0,
+    /* 同一笔结账不被两单联名重复认领 */
+    noDuplicatePaySeq: dupPaySeq === 0,
+  };
+  /* 跨轮核对：本轮认领的结账不与另一轮联名重叠 */
+  var crossDup = 0;
+  try {
+    (b.collabs || []).forEach(function (other) {
+      if (!other || other === item) return;
+      (other.orderLedger || []).forEach(function (e) {
+        if (e && e.priceKind === '真单价' && e.paySeq != null && seenSeq[e.paySeq]) crossDup++;
+      });
+    });
+  } catch (e) {}
+  checks.noCrossDuplicatePaySeq = crossDup === 0;
+  var ok = checks.cashIdentity && checks.ledgerIdentity && checks.perOrderFormula && checks.noDuplicatePaySeq && checks.noCrossDuplicatePaySeq;
+  return {
+    ok: ok, collabId: item.id, name: item.name, checks: checks,
+    orders: totals.orders, realPriceOrders: totals.realPriceOrders, avgPriceOrders: totals.avgPriceOrders,
+    trimmedOrders: item.ledgerTrimmedOrders || 0,
+    shareDueYuan: item.shareDue || 0, sharePaidYuan: item.sharePaid || 0, shareOwedYuan: item.shareOwed || 0,
+    ledgerShareYuan: abR2(ledgerShareC / 100),
+    note: ok
+      ? '账对得上：逐单分成加起来就是应付的数，已付与欠账也分得清，没有一单重复算。'
+      : '账有对不上的地方，先别付下一笔，把逐单明细核一遍。',
   };
 }
 /* 出对账单：把一个结算期核对清楚。到期自动出，联名结束出最后一张。 */
@@ -1265,6 +1419,7 @@ function _brandCollabCloseCycle(item, throughDay, final) {
     var stmt = {
       seq: item.statements.length + 1, fromDay: from, toDay: to,
       orders: t.orders, realOrders: t.realOrders, collabSales: t.collabSales,
+      realPriceOrders: t.realPriceOrders, avgPriceOrders: t.avgPriceOrders,
       shareRate: item.shareRate, shareDue: t.shareDue,
       sharePaid: t.sharePaid, shareOwed: t.shareOwed,
       issuedDay: Math.max(throughDay, to), final: !!final,
@@ -1295,6 +1450,7 @@ function brandCollabStatement(collabId) {
     currentCycle: Object.assign({ fromDay: curFrom, toDay: curTo, nextStatementDay: curTo + 1 },
       _brandCollabTotals(item, curFrom, curTo)),
     totals: totals,
+    reconcile: brandCollabReconcile(item.id),
     sharePaidCash: item.sharePaid || 0, shareOwedCash: item.shareOwed || 0,
     recentOrders: item.orderLedger.slice(-20).reverse(),
   };
@@ -1941,7 +2097,10 @@ function brandCenterHTML() {
     h += _brandItemLine(x, (x.shareOwed || 0) > 0
       ? ' <span style="color:#FF9D9D;font-weight:800">分成欠着 ' + abMoney(x.shareOwed) + ' 没付上</span>' : '');
     h += '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">联名套餐已卖 ' + ct.orders +
-      ' 单、' + abMoney(ct.collabSales) + '，逐单分成应付 ' + abMoney(ct.shareDue) +
+      ' 单、' + abMoney(ct.collabSales) +
+      (ct.realPriceOrders ? '（其中 ' + ct.realPriceOrders + ' 单按每单真实成交价算分成' +
+        (ct.avgPriceOrders ? '，另 ' + ct.avgPriceOrders + ' 单结账流水没对上、按均价算' : '') + '）' : '') +
+      '，逐单分成应付 ' + abMoney(ct.shareDue) +
       '，已付 ' + abMoney(x.sharePaid || 0) +
       (x.shareOwed ? '，欠 ' + abMoney(x.shareOwed) : '') +
       '；每 ' + x.settleCycleDays + ' 天对一回账，下一张对账单 ' +
@@ -2121,7 +2280,7 @@ function brandInstall() {
         trafficFactor: brandTrafficFactor,
         promoPreview: brandPromoPreview, bookPromo: brandBookPromo, cancelPromo: brandCancelPromo,
         collabPreview: brandCollabPreview, signCollab: brandSignCollab,
-        collabStatement: brandCollabStatement,
+        collabStatement: brandCollabStatement, collabReconcile: brandCollabReconcile,
         endorserPreview: brandEndorserPreview, signEndorser: brandSignEndorser,
         scandal: brandEndorserScandal, terminateEndorser: brandTerminateEndorser,
         standByEndorser: brandStandByEndorser,

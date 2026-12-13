@@ -172,6 +172,31 @@ function dmCongestion(hour, wxKey, holiday) {
 function dmCongestionColor(f) {
   return f < 0.35 ? '#57A773' : f < 0.65 ? '#E8890C' : '#D64533';
 }
+/* v2.42 拥堵指数：优先读 DynCity.congestionIndex（时段+门店客流+天气同口径），
+ * 它不在场时回退上面的 dmCongestion。flow 为门店客流倍率，读不到按 1。 */
+function dmDynCongestion(hour, wxKey, holiday, flow) {
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.congestionIndex === 'function') {
+      return DynCity.congestionIndex({ hour: hour, flow: flow == null ? 1 : flow, weather: wxKey, holiday: !!holiday });
+    }
+  } catch (e) {}
+  return dmCongestion(hour, wxKey, holiday);
+}
+/* v2.42 预计送达：道路时间 × DynCity.deliveryTimeFactor（拥堵拖慢、天气应对提速），
+ * DynCity 不在场时走 dmEtaMin 的拥堵口径。 */
+function dmDynEtaMin(a, b, hour, wxKey, holiday, flow) {
+  var r = dmRoadKm(a, b);
+  var cong = dmDynCongestion(hour, wxKey, holiday, flow);
+  var factor = null;
+  try {
+    if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.deliveryTimeFactor === 'function') {
+      var prep = (typeof DynCity.wxPrepFactors === 'function') ? DynCity.wxPrepFactors().riderSpeedMul : 1;
+      factor = DynCity.deliveryTimeFactor({ congestion: cong, prepSpeed: prep });
+    }
+  } catch (e) {}
+  if (factor == null) factor = 1 + cong;
+  return { min: Math.max(1, Math.round(r.min * factor)), km: r.km, src: r.src, congestion: cong, factor: factor };
+}
 /* 圆圈多边形（配送区用）：中心 [lng,lat]，半径公里。 */
 function dmCirclePoly(c, rKm, n) {
   var pts = [], steps = n || 48;
@@ -352,7 +377,7 @@ var DeliveryMap = (function () {
   var currentCity = '广州';
   var show = { riders: true, routes: true, zones: true, congestion: true };
   var bindTimer = null;
-  var SRC = { routes: 'dm-routes', riders: 'dm-riders', zones: 'dm-zones', congestion: 'dm-congestion', franchise: 'dm-franchise' };
+  var SRC = { routes: 'dm-routes', riders: 'dm-riders', zones: 'dm-zones', congestion: 'dm-congestion', franchise: 'dm-franchise', replay: 'dm-replay', replayPt: 'dm-replay-pt' };
 
   function getMap() {
     try {
@@ -381,7 +406,10 @@ var DeliveryMap = (function () {
       [SRC.riders, 'circle', { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 1.8 }],
       [SRC.zones, 'fill', { 'fill-color': '#E8890C', 'fill-opacity': 0.14 }],
       [SRC.congestion, 'line', { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.5 }],
-      [SRC.franchise, 'circle', { 'circle-radius': 8, 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 2.2 }]
+      [SRC.franchise, 'circle', { 'circle-radius': 8, 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 2.2 }],
+      /* v2.42 轨迹回放：金色实线画走过的路，白点是回放走到的位置 */
+      [SRC.replay, 'line', { 'line-color': '#F3C26B', 'line-width': 4, 'line-opacity': 0.95 }],
+      [SRC.replayPt, 'circle', { 'circle-radius': 6, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#C9A227', 'circle-stroke-width': 2.5 }]
     ];
     for (var i = 0; i < defs.length; i++) {
       var id = defs[i][0];
@@ -456,7 +484,9 @@ var DeliveryMap = (function () {
         if (typeof CITYREAL !== 'undefined' && CITYREAL.state) { var cs = CITYREAL.state(); hour = cs.hour; holiday = !!cs.holiday; wxKey = { '晴': 'sun', '多云': 'cloud', '小雨': 'rain', '暴雨': 'storm', '雪': 'snow', '雾': 'fog' }[cs.wx] || 'sun'; }
         if (typeof GAME !== 'undefined' && GAME.sel) { hour = (GAME.sel.min() || 630) / 60; }
       } catch (e) {}
-      var cong = dmCongestion(hour, wxKey, holiday);
+      /* v2.42 拥堵指数与地图车流同口径；在途单越多，门店周边越堵 */
+      var activeN = st.orders.filter(function (o) { return DM_ACTIVE_ORDER_STATES.indexOf(o.state) >= 0; }).length;
+      var cong = dmDynCongestion(hour, wxKey, holiday, Math.min(2, 0.8 + activeN / 40));
       /* 路线：进行中实线、已完成淡出、超时标红；超出配送区的订单路线标红并记一条。 */
       var routeFeats = [];
       for (var i = 0; i < st.orders.length; i++) {
@@ -469,11 +499,20 @@ var DeliveryMap = (function () {
         var chk = dmZoneOfOrder(o, st.zones, from);
         var late = dmOrderLate(o);
         var done = o.state === 'signed';
+        var routeCoords = dmRouteCoords(from, to, roadSegs);
         routeFeats.push({
           type: 'Feature',
-          geometry: { type: 'LineString', coordinates: dmRouteCoords(from, to, roadSegs) },
+          geometry: { type: 'LineString', coordinates: routeCoords },
           properties: { color: (late || !chk.inside) ? '#D64533' : '#E8890C', opacity: done ? 0.2 : 0.7, late: late, out: !chk.inside }
         });
+        /* v2.42 轨迹回放留痕：送完的单把实际画过的路线存下来（上限在 DynCity 内） */
+        if (done) {
+          try {
+            if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.trajRecord === 'function') {
+              DynCity.trajRecord(o, routeCoords, { city: currentCity });
+            }
+          } catch (e) {}
+        }
       }
       setData(m, SRC.routes, routeFeats);
       /* 骑手：地图上的移动标记，位置由 delivery.js 的 deliveryTick 推进，这里只画当前位置。 */
@@ -631,6 +670,29 @@ var DeliveryMap = (function () {
         });
         return box;
       } catch (e) { return null; }
+    },
+    /* v2.42 轨迹回放：在地图上画某单走过的路，frac 决定白点走到哪；
+     * 没有记录时返回 null 并清掉回放线（不编路线）。 */
+    replayTraj: function (id, frac) {
+      var m = getMap();
+      var rep = null;
+      try {
+        if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.trajReplay === 'function') {
+          rep = DynCity.trajReplay(id, frac == null ? 1 : frac);
+        }
+      } catch (e) {}
+      if (m) {
+        ensureSources(m);
+        setData(m, SRC.replay, rep ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: rep.pts }, properties: {} }] : []);
+        setData(m, SRC.replayPt, rep ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: rep.point }, properties: {} }] : []);
+      }
+      return rep;
+    },
+    trajList: function () {
+      try {
+        if (typeof DynCity !== 'undefined' && DynCity && typeof DynCity.trajList === 'function') return DynCity.trajList();
+      } catch (e) {}
+      return [];
     },
     summary: dmCitySummary
   };
