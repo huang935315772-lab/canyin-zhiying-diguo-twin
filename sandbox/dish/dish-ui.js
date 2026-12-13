@@ -103,6 +103,28 @@ function _duiPreviewText(form) {
 function dishUIAction(action, p) {
   p = p || {};
   try {
+    /* 黑金试吃与上市拍板（v2.28）：账与闸门都在会员那边，这里只
+     * 转交并把结果原话带回界面；没定型/没黑金会员/排满了等拒绝
+     * 原因直接显示，不吞。 */
+    if (action === 'tasting-start' || action === 'tasting-decide') {
+      var mm = (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.member) ? GAME.mut.member : null;
+      var r = null;
+      if (action === 'tasting-start') {
+        var opts = {};
+        if (p.days != null) opts.days = p.days;
+        if (p.discount != null) opts.discount = p.discount;
+        if (mm && typeof mm.tastingStart === 'function') r = mm.tastingStart(p.id, opts);
+        else if (typeof membTastingStart === 'function') r = membTastingStart(p.id, opts);
+        else return { ok: false, reason: '会员那边还没就绪，黑金试吃先开不了' };
+      } else {
+        if (!p.decision) return { ok: false, reason: '先定这道菜怎么上市' };
+        if (mm && typeof mm.newDishDecide === 'function') r = mm.newDishDecide(p.id, p.decision);
+        else if (typeof membNewDishDecide === 'function') r = membNewDishDecide(p.id, p.decision);
+        else return { ok: false, reason: '会员那边还没就绪，先定不了上市' };
+      }
+      if (!r) return { ok: false, reason: '这一步现在做不了' };
+      return r.ok ? { ok: true, note: r.note || '' } : { ok: false, reason: r.reason || '这一步现在做不了' };
+    }
     if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.dishes) return { ok: false, reason: '研发组还没就绪，稍后再试' };
     var m = GAME.mut.dishes;
     if (action === 'start-research') {
@@ -225,6 +247,67 @@ function _duiTrialFormHTML(dish) {
     '<label style="font-size:12.5px;font-weight:700">试卖价 ¥<input data-dui-trial-price type="number" value="' + dish.price + '" min="1" style="width:64px;padding:6px;font-size:13px"></label>' +
     '<button class="actBtn" data-dish-act="start-trial" data-dish-id="' + dish.id + '"' + accept + '>开始试卖</button></div></div>';
 }
+/* 黑金试吃入口（v2.28）：定型待上市的在研菜在这里就能开启试吃
+ * 或先给金卡黑金卖一周；试吃中显示卖了多少，反馈出来在这里
+ * 拍板上市。能不能开、开几天、试吃价多少都由会员那边说了算，
+ * 这里只摆按钮与现状。 */
+function _duiTastingView() {
+  var view = null;
+  try { if (typeof membTastingView === 'function') view = membTastingView(); } catch (e) {}
+  if (!view) {
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.memberDishTastings === 'function')
+        view = GAME.sel.memberDishTastings();
+    } catch (e) {}
+  }
+  return view;
+}
+function _duiTastingBlockHTML(dish, view) {
+  if (!view) return '';
+  var id = String(dish.id);
+  function findRow(rows) {
+    var found = null;
+    (rows || []).forEach(function (r) { if (String(r.dishId) === id) found = r; });
+    return found;
+  }
+  function btn(decision, label) {
+    return '<button class="actBtn" data-dish-act="tasting-decide" data-decision="' + decision +
+      '" data-dish-id="' + _duiEsc(dish.id) + '" style="min-height:44px">' + label + '</button>';
+  }
+  var active = findRow(view.active);
+  if (active) {
+    return '<div style="font-size:12.5px;font-weight:700;margin:6px 0">正在给黑金会员试吃：只有黑金会员能点，试吃价 ¥' +
+      active.tastePrice + '，还剩 ' + active.daysLeft + ' 天；已卖出 ' + active.sold +
+      ' 份、进账 ¥' + (active.rev || 0).toLocaleString() + '。试吃完出反馈，再定怎么上市。</div>';
+  }
+  var fb = findRow(view.feedback);
+  if (fb) {
+    var f = fb.feedback || {};
+    return '<div style="font-size:12.5px;font-weight:700;margin:6px 0">黑金会员试吃反馈：' +
+      _duiEsc(f.gradeLabel || '') + '，约 ' + Math.round((f.praise || 0) * 100) +
+      '% 说好、约 ' + Math.round((f.repurchase || 0) * 100) + '% 想再来吃。定一下这道菜怎么上市：</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      btn('direct', '直接全员上市') + btn('presale', '先给金卡黑金卖一周') +
+      btn('discount', '降一成价上市') + btn('exclusive', '放进专享位') +
+      btn('rework', '回炉改配方') + btn('drop', '先不上') + '</div>';
+  }
+  var pre = findRow(view.presale);
+  if (pre) {
+    var ps = pre.presale || {};
+    return '<div style="font-size:12.5px;font-weight:700;margin:6px 0">正在先给金卡和黑金会员卖，还剩 ' +
+      (ps.daysLeft || 0) + ' 天，卖满一周自动全员开卖；已卖出 ' + (ps.sold || 0) +
+      ' 份、进账 ¥' + (ps.rev || 0).toLocaleString() + '。</div>';
+  }
+  var cand = findRow(view.candidates);
+  if (cand) {
+    return '<div style="font-size:12.5px;font-weight:700;margin:6px 0">这道菜定型了，也可以先让黑金会员尝尝再上市（不占菜单位子）：</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="actBtn" data-dish-act="tasting-start" data-dish-id="' + _duiEsc(dish.id) +
+      '" style="min-height:44px">开启黑金试吃（5 天 · 8 折）</button>' +
+      btn('presale', '先给金卡黑金卖一周') + '</div>';
+  }
+  return '';
+}
 function _duiPipelineHTML() {
   var st = null;
   try { st = (typeof dishState === 'function') ? dishState() : null; } catch (e) {}
@@ -234,6 +317,7 @@ function _duiPipelineHTML() {
     return d.stage === '研发中' || d.stage === '试卖中' || (d.rd && d.rd.result === '试卖待裁决');
   });
   if (!doing.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">研发组手头没有在研的菜，去选题池挑一道。</div>';
+  var tasteView = _duiTastingView();
   return doing.map(function (d) {
     var rd = d.rd || {};
     var pr = rd.cycleDays ? Math.round((1 - (rd.daysLeft || 0) / rd.cycleDays) * 100) : 100;
@@ -274,6 +358,7 @@ function _duiPipelineHTML() {
     } else if (d.stage === '研发中') {
       body = '<div style="font-size:12.5px;font-weight:700;margin:4px 0">还剩 ' + (rd.daysLeft || 0) + ' 天出成品。</div>';
     }
+    body += _duiTastingBlockHTML(d, tasteView);
     return '<div data-dui-dish="' + d.id + '" style="padding:10px 0;border-top:1px solid rgba(125,195,255,.14)">' + head + bar + body + '</div>';
   }).join('');
 }
@@ -433,12 +518,38 @@ function dishWorkbenchBind(el, d, mod) {
         res = dishUIAction('retire', { id: id });
       } else if (act === 'follow-rival') {
         res = dishUIAction('follow-rival', { hitId: t.getAttribute('data-hit-id') });
+      } else if (act === 'tasting-start' || act === 'tasting-decide') {
+        /* 先把要发生的事说清楚再动手（同菜品页试吃入口口径）；
+         * 预检不过直接把原因摆在界面上，不弹确认。 */
+        var dec = t.getAttribute('data-decision');
+        var pre = null, confirmText = '';
+        try {
+          if (act === 'tasting-start' && typeof membTastingPreview === 'function') {
+            pre = membTastingPreview(id, {});
+            confirmText = pre.ok && typeof membTastingConfirmText === 'function' ? membTastingConfirmText(id, {}) : '';
+          } else if (act === 'tasting-decide' && typeof membNewDishDecidePreview === 'function') {
+            pre = membNewDishDecidePreview(id, dec);
+            confirmText = pre.ok && typeof membNewDishDecideConfirmText === 'function' ? membNewDishDecideConfirmText(id, dec) : '';
+          }
+        } catch (e) { pre = null; }
+        if (pre && !pre.ok) {
+          res = { ok: false, reason: pre.reason || '这一步现在做不了' };
+        } else {
+          var sure = true;
+          try {
+            if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') sure = !!window.confirm(confirmText);
+            else if (typeof confirm === 'function') sure = !!confirm(confirmText);
+          } catch (e) { sure = true; }
+          res = sure
+            ? dishUIAction(act, { id: id, decision: dec })
+            : { ok: false, reason: '先不动它' };
+        }
       } else {
         return;
       }
     } catch (e) { res = { ok: false, reason: '出了点问题，稍后再试' }; }
     if (!res) return;
-    if (res.ok) rerender();
+    if (res.ok) { rerender(); if (res.note) msg(res.note); }
     else if (res.reason) msg(res.reason);
   });
   /* 表单联动：改主料 / 售价 / 预算档 / 组长时刷新预估文案 */
@@ -480,6 +591,7 @@ var DISHUI = {
   topicsHTML: _duiTopicsHTML,
   rivalHitsHTML: _duiRivalHitsHTML,
   pipelineHTML: _duiPipelineHTML,
+  tastingBlockHTML: _duiTastingBlockHTML,
   libraryHTML: _duiLibraryHTML,
 };
 DISHUI_READY = true; // 本文件全部执行完（常量与函数都已赋值），守卫从此放行

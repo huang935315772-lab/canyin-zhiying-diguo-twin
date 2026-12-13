@@ -75,6 +75,28 @@ var KITCHEN_PARAMS = {
   idleUseWarn: 0.5, idleDaysWarn: 30, // 闲置提示：占用 <50%（连续天数判定三期细化，一期按当日）
   approvalDept: '供应链中心',      // 立项发起部门
   approvalType: '重大投资',        // 建设金额 ≥¥50 万走现行多级审批（§3.2）
+  /* v2.28 产能规划：负荷预警线 + 产线产能份额（净菜 / 调理包 / 酱料包三条线） */
+  capWarnLoad: 0.85, capCritLoad: 0.95,       // 负荷到 85% 预警、95% 告急
+  capLineWarnLoad: 0.90,                       // 单条产线负荷到 90% 即点名瓶颈
+  capForecastDays: [7, 14, 30],                // 订货预计看往后 7 / 14 / 30 天
+  capSlopeCapRate: 0.03,                       // 订货增速按日记录推算，每日变化封顶为当日订货的 3%
+  lineShare: { '净菜': 0.45, '调理包': 0.40, '酱料包': 0.15 }, // 三条产线各占全厂产能的份额
+  lineNames: { '净菜': '净菜线', '调理包': '调理包线', '酱料包': '酱料包线' },
+  /* v2.28 扩产：加产线（§3.3 扩线 +50% / 20 天）/ 扩车间（多租 1000㎡）/ 新开厂走立项 */
+  expandLinePct: 0.50, expandLineDays: 20, expandLineCostPerPortion: 300, // 加产线造价：每多出 1 份/日产能 ¥300 设备钱
+  expandShopArea: 1000, expandShopPct: 0.80, expandShopDays: 35, expandShopEquipPerPortion: 150, // 扩车间：装修按 buildCostPerM2 + 设备
+  expandUpfrontPct: 0.30,                      // 扩产开工先付三成，余款按工期摊付
+  /* v2.28 送货排班：三档排法（出发时刻 / 一趟串几家店 / 车速 / 运费倍率 / 卸货分钟） */
+  scheduleStrategies: {
+    '时效优先': { departMin: 330, maxStops: 2, speedKmh: 42, costMult: 1.35, unloadMin: 10 },
+    '均衡': { departMin: 360, maxStops: 4, speedKmh: 35, costMult: 1.00, unloadMin: 12 },
+    '成本优先': { departMin: 405, maxStops: 8, speedKmh: 30, costMult: 0.82, unloadMin: 15 },
+  },
+  truckCapacityPortions: 3000,                 // 一车最多装 3,000 份，装满就分下一趟
+  deliveryDueMin: 540,                         // 门店 9:00 前要收到货备午市，晚于此算迟到
+  deliveryStockoutMin: 600,                    // 10:00 后才到，午市已经开卖，算缺货
+  lateLossPer10Min: 0.004, lateLossCap: 0.12,  // 迟到每 10 分钟损耗率 +0.4 个百分点，封顶 +12 个百分点
+  transitFreeMin: 240, transitLossPerHour: 0.01, // 在路上超过 4 小时，每多 1 小时损耗率 +1 个百分点
   /* 候选园区（§3.1 / §14）：租金 / 车程锚点 / 可租面积上限三项真变量，不给推荐指数。
    * 坐标为园区锚点固定值（不用随机数）；area = 本次立项租用面积（㎡）。 */
   parks: [
@@ -178,6 +200,8 @@ function kitchenState() {
       recalls: [],       // v2.5 召回流水：{day, batchId, kind, stores, dishes, scrappedValue, reverseFee}
       sealedDishes: {},  // v2.5 封存牵连菜品：{dishId: {batchId, day}}（封存留痕，供日推进重贴缺料标记）
       log: [],           // 域内大事记（界面动态读）
+      expansions: [],    // v2.28 扩产单：加产线 / 扩车间（审批、工期、造价、完工后产能变化）
+      schedule: { strategy: '均衡' }, // v2.28 送货排法：时效优先 / 均衡 / 成本优先
       franchiseCommitted: {}, // 加盟已承诺量（份/日，§8.4 只留口）
       seq: 0, _day: -1,  // _day = 上次日推进的游戏日，日推进幂等
     };
@@ -201,6 +225,8 @@ function kitchenState() {
   if (!Array.isArray(st.recalls)) st.recalls = []; // v2.5 召回流水（老档补空数组，不造历史）
   if (!st.sealedDishes || typeof st.sealedDishes !== 'object') st.sealedDishes = {}; // v2.5 封存牵连菜品留痕
   if (!Array.isArray(st.log)) st.log = [];
+  if (!Array.isArray(st.expansions)) st.expansions = []; // v2.28 老档补空，不造扩产历史
+  if (!st.schedule || typeof st.schedule !== 'object' || !KITCHEN_PARAMS.scheduleStrategies[st.schedule.strategy]) st.schedule = { strategy: '均衡' };
   if (!st.franchiseCommitted || typeof st.franchiseCommitted !== 'object') st.franchiseCommitted = {};
   if (typeof st.seq !== 'number') st.seq = st.kitchens.length;
   if (typeof st._day !== 'number') st._day = -1;
@@ -817,6 +843,386 @@ function kitchenSemiById(id) {
   return null;
 }
 
+/* ================= v2.28 产能规划：负荷 / 订货预计 / 产线瓶颈 =================
+ * 订货量只来自在供门店的真实需求（kitchenKitchenDemand，与销量同源）；
+ * 往后预计按本厂 usage 日记录的实际走势推（记录不够就按今天的量平推，
+ * 不编增速）。三条产线（净菜 / 调理包 / 酱料包）各占产能一份额，订货按
+ * 菜单销量落到各半成品再归到产线，负荷最高的那条就是卡点。 */
+function kitchenCoveredStores(k) {
+  var list = [];
+  try { list = (GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
+  var out = [];
+  list.forEach(function (s) {
+    if (!s) return;
+    var cov = kitchenCoverage(s.id);
+    if (cov && cov.kitchenId === k.id) out.push({ store: s, distKm: cov.distKm, demand: kitchenStoreDemand(s) });
+  });
+  return out;
+}
+/* 各品类订货（份/日）：菜单有销量时按半成品对应菜的销量分，没有就均分到目录。 */
+function kitchenCategoryDemand(k, totalDemand) {
+  var st = kitchenState();
+  var weights = {};
+  var wTotal = 0;
+  try {
+    var dst = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.dishes : null;
+    if (dst && Array.isArray(dst.library)) {
+      st.semis.forEach(function (semi) {
+        var w = 0;
+        dst.library.forEach(function (d) {
+          if (!d || !(d.soldToday > 0)) return;
+          var hit = (Array.isArray(d.recipe) && d.recipe.some(function (r) { return r && r.pre === semi.id; })) ||
+            (semi.dishLinks || []).indexOf(d.name) >= 0;
+          if (hit) w += d.soldToday;
+        });
+        weights[semi.id] = w; wTotal += w;
+      });
+    }
+  } catch (e) { wTotal = 0; }
+  var byKind = {};
+  Object.keys(KITCHEN_PARAMS.lineShare).forEach(function (kind) { byKind[kind] = 0; });
+  st.semis.forEach(function (semi) {
+    var share = wTotal > 0 ? (weights[semi.id] || 0) / wTotal : 1 / Math.max(1, st.semis.length);
+    if (byKind[semi.kind] == null) byKind[semi.kind] = 0;
+    byKind[semi.kind] += totalDemand * share;
+  });
+  Object.keys(byKind).forEach(function (kind) { byKind[kind] = Math.round(byKind[kind]); });
+  return byKind;
+}
+/* 订货走势（份/日增减）：本厂最近的日记录做直线推算，变化封顶防一条记录带偏。 */
+function kitchenDemandSlope(k, currentDemand) {
+  var st = kitchenState();
+  var recs = st.usage.filter(function (u) { return u && u.kitchenId === k.id; })
+    .sort(function (a, b) { return a.day - b.day; }).slice(-14);
+  if (recs.length < 3 || recs[recs.length - 1].day - recs[0].day < 2) return 0;
+  var n = recs.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  recs.forEach(function (u) { sx += u.day; sy += u.demand; sxx += u.day * u.day; sxy += u.day * u.demand; });
+  var den = n * sxx - sx * sx;
+  if (!den) return 0;
+  var slope = (n * sxy - sx * sy) / den;
+  var cap = Math.max(1, currentDemand * KITCHEN_PARAMS.capSlopeCapRate);
+  return kitchenClamp(slope, -cap, cap);
+}
+function kitchenCapacityPlan(kitchenId) {
+  var k = kitchenById(kitchenId);
+  if (!k) return null;
+  var covered = k.state === '投产' ? kitchenCoveredStores(k) : [];
+  var demand = covered.reduce(function (n, x) { return n + x.demand; }, 0);
+  var capacity = kitchenEffectiveCapacity(k);
+  var load = capacity > 0 ? demand / capacity : 0;
+  var slope = kitchenDemandSlope(k, demand);
+  var forecast = KITCHEN_PARAMS.capForecastDays.map(function (days) {
+    var d = Math.max(0, Math.round(demand + slope * days));
+    return { days: days, demand: d, load: capacity > 0 ? d / capacity : 0 };
+  });
+  var byKind = kitchenCategoryDemand(k, demand);
+  var lines = Object.keys(KITCHEN_PARAMS.lineShare).map(function (kind) {
+    var lineCap = Math.round(capacity * KITCHEN_PARAMS.lineShare[kind]);
+    var lineDemand = byKind[kind] || 0;
+    return {
+      kind: kind, name: KITCHEN_PARAMS.lineNames[kind] || kind,
+      demand: lineDemand, capacity: lineCap,
+      load: lineCap > 0 ? lineDemand / lineCap : 0,
+    };
+  }).sort(function (a, b) { return b.load - a.load; });
+  var bottleneck = lines.length ? lines[0] : null;
+  var f14 = forecast.filter(function (f) { return f.days === 14; })[0] || forecast[0];
+  var level = 'ok';
+  if (k.state === '投产' && capacity > 0) {
+    if (load >= KITCHEN_PARAMS.capCritLoad || (bottleneck && bottleneck.load >= 1)) level = 'crit';
+    else if (load >= KITCHEN_PARAMS.capWarnLoad || (bottleneck && bottleneck.load >= KITCHEN_PARAMS.capLineWarnLoad)) level = 'warn';
+    else if (f14 && f14.load >= KITCHEN_PARAMS.capLineWarnLoad) level = 'watch';
+  }
+  var daysToWarn = null;
+  if (slope > 0 && capacity > 0 && demand < capacity * KITCHEN_PARAMS.capLineWarnLoad) {
+    daysToWarn = Math.ceil((capacity * KITCHEN_PARAMS.capLineWarnLoad - demand) / slope);
+  }
+  var warnText = '';
+  if (level === 'crit') warnText = k.name + '订货已经排满了，' + (bottleneck ? bottleneck.name + '最紧（订了 ' + bottleneck.demand + ' 份，一天最多出 ' + bottleneck.capacity + ' 份）' : '') + '，再接店就得加班次、加产线或者新开一座厂。';
+  else if (level === 'warn') warnText = k.name + '快忙不过来了，卡在' + (bottleneck ? bottleneck.name : '产线') + '上（订了 ' + (bottleneck ? bottleneck.demand : demand) + ' 份，一天最多出 ' + (bottleneck ? bottleneck.capacity : capacity) + ' 份），该考虑扩产了。';
+  else if (level === 'watch') warnText = k.name + '照现在订货涨下去，约 ' + (daysToWarn == null ? '两周内' : daysToWarn + ' 天后') + '就排满了，先把扩产的事排上日程。';
+  return {
+    kitchenId: k.id, state: k.state, coveredStores: covered.length,
+    demand: demand, capacity: capacity, load: load,
+    demandPerStore: covered.length ? Math.round(demand / covered.length) : 0,
+    slopePerDay: Math.round(slope * 10) / 10, forecast: forecast,
+    lines: lines, bottleneck: bottleneck, level: level, warnText: warnText,
+    daysToWarn: daysToWarn, headroom: Math.max(0, capacity - demand),
+  };
+}
+
+/* ================= v2.28 扩产：加产线 / 扩车间 / 新开厂 =================
+ * 加产线与扩车间走现行审批（同立项口径），批了才能开工；开工付三成、
+ * 余款按工期摊付，钱断了当天停工顺延；完工当天产能（扩车间还有面积
+ * 与月租）真实变化。新开厂就是候选园区立项那条现成路，报价一并摆出。 */
+function kitchenExpandOptions(kitchenId) {
+  var st = kitchenState();
+  var k = kitchenById(kitchenId);
+  if (!k) return null;
+  var park = kitchenParkById(k.parkId);
+  var lineDelta = Math.round((k.capacityPerDay || 0) * KITCHEN_PARAMS.expandLinePct);
+  var shopDelta = Math.round((k.capacityPerDay || 0) * KITCHEN_PARAMS.expandShopPct);
+  var rentPerM2 = park ? park.rentPerM2 : (k.area > 0 ? k.rentMonthly / k.area : 0);
+  var shopRentDelta = Math.round(rentPerM2 * KITCHEN_PARAMS.expandShopArea);
+  var shopRoom = !park || (k.area + KITCHEN_PARAMS.expandShopArea) <= park.maxArea;
+  function after(delta, rentDelta) {
+    var capAfter = Math.round(((k.capacityPerDay || 0) + delta) * (KITCHEN_PARAMS.shiftMult[(k.shifts || 1) - 1] || 1));
+    return {
+      capacityAfter: capAfter,
+      rentMonthlyAfter: k.rentMonthly + rentDelta,
+      rentPerPortionBefore: kitchenEffectiveCapacity(k) > 0 ? Math.round(k.rentMonthly / kitchenEffectiveCapacity(k) * 100) / 100 : 0,
+      rentPerPortionAfter: capAfter > 0 ? Math.round((k.rentMonthly + rentDelta) / capAfter * 100) / 100 : 0,
+    };
+  }
+  return {
+    kitchenId: k.id,
+    line: Object.assign({
+      kind: 'line', label: '加一条产线', cost: lineDelta * KITCHEN_PARAMS.expandLineCostPerPortion,
+      days: KITCHEN_PARAMS.expandLineDays, capacityDelta: lineDelta, areaDelta: 0, rentDeltaMonthly: 0,
+      available: k.state === '投产',
+    }, after(lineDelta, 0)),
+    workshop: Object.assign({
+      kind: 'workshop', label: '扩车间', days: KITCHEN_PARAMS.expandShopDays,
+      cost: KITCHEN_PARAMS.expandShopArea * KITCHEN_PARAMS.buildCostPerM2 + shopDelta * KITCHEN_PARAMS.expandShopEquipPerPortion,
+      capacityDelta: shopDelta, areaDelta: KITCHEN_PARAMS.expandShopArea, rentDeltaMonthly: shopRentDelta,
+      available: k.state === '投产' && shopRoom,
+      unavailableReason: shopRoom ? '' : '园区里没有空厂房了，扩不了车间',
+    }, after(shopDelta, shopRentDelta)),
+    newKitchen: {
+      kind: 'new', label: '新开一座中央厨房',
+      parks: st.parks.map(function (p) {
+        var budget = kitchenClamp(Math.round(p.area * KITCHEN_PARAMS.buildCostPerM2), KITCHEN_PARAMS.buildBudgetLo, KITCHEN_PARAMS.buildBudgetHi);
+        return {
+          parkId: p.id, parkName: p.name, buildBudget: budget,
+          deposit: Math.round(p.rentPerM2 * p.area) * (KITCHEN_PARAMS.depositMonths + KITCHEN_PARAMS.advanceMonths),
+          rentMonthly: Math.round(p.rentPerM2 * p.area), capacityPerDay: KITCHEN_PARAMS.baseCapacityPerDay,
+        };
+      }),
+    },
+  };
+}
+function kitchenExpansionById(id) {
+  var st = kitchenState();
+  for (var i = 0; i < st.expansions.length; i++) if (st.expansions[i].id === id) return st.expansions[i];
+  return null;
+}
+function kitchenActiveExpansion(kitchenId) {
+  var st = kitchenState();
+  for (var i = 0; i < st.expansions.length; i++) {
+    var e = st.expansions[i];
+    if (e.kitchenId === kitchenId && (e.state === '待审批' || e.state === '已批准' || e.state === '施工中')) return e;
+  }
+  return null;
+}
+function kitchenSyncExpansionApproval(e) {
+  if (!e || e.approvalId == null) return e;
+  try {
+    if (typeof APPR === 'undefined' || !Array.isArray(APPR)) return e;
+    var a = null;
+    APPR.forEach(function (x) { if (x && x.id === e.approvalId) a = x; });
+    if (!a) return e;
+    if (a.status === '已驳回' && e.state === '待审批') { e.state = '已驳回'; e.approvalStatus = '已驳回'; kitchenFeed(e.label + '没批下来，先放一放。'); }
+    else if ((a.status === '已批准' || a.status === '已执行' || a.status === '已付款') && e.state === '待审批') { e.state = '已批准'; e.approvalStatus = '已批准'; }
+    else if (a.status) e.approvalStatus = a.status;
+  } catch (err) {}
+  return e;
+}
+function kitchenProposeExpansion(kitchenId, kind) {
+  var st = kitchenState();
+  var k = kitchenById(kitchenId);
+  if (!k) return { ok: false, reason: '找不到这座厂' };
+  if (k.state !== '投产') return { ok: false, reason: '这座厂还没投产，先等它出货' };
+  if (kind !== 'line' && kind !== 'workshop') return { ok: false, reason: '新开厂去候选园区立项' };
+  if (kitchenActiveExpansion(kitchenId)) return { ok: false, reason: '这座厂已经有一件扩产的事在办了' };
+  var opt = kitchenExpandOptions(kitchenId)[kind];
+  if (!opt.available) return { ok: false, reason: opt.unavailableReason || '现在办不了' };
+  st.seq++;
+  var e = {
+    id: 'exp' + st.seq, kitchenId: k.id, kind: kind,
+    label: k.name + opt.label, cost: opt.cost, days: opt.days,
+    capacityDelta: opt.capacityDelta, areaDelta: opt.areaDelta, rentDeltaMonthly: opt.rentDeltaMonthly,
+    state: '待审批', approvalId: null, approvalStatus: '待审批',
+    proposeDay: kitchenDay(), startDay: 0, daysDone: 0, paid: 0, doneDay: 0,
+  };
+  var appr = null;
+  try {
+    if (typeof seedAppr === 'function') seedAppr();
+    if (typeof newAppr === 'function' && typeof APPR !== 'undefined' && Array.isArray(APPR)) {
+      var applicant = '供应链中心';
+      try { if (typeof DEPTS !== 'undefined' && DEPTS) { var sd = DEPTS.filter(function (d) { return d.id === 'scm'; })[0]; if (sd && typeof leadName === 'function') applicant = leadName(sd); } } catch (err) {}
+      appr = newAppr(KITCHEN_PARAMS.approvalType, KITCHEN_PARAMS.approvalDept, applicant, opt.cost,
+        e.label, k.name + opt.label + '，花 ' + kitchenMoney(opt.cost) + '，工期约 ' + opt.days + ' 天，完工后一天能多出 ' + opt.capacityDelta + ' 份' +
+        (opt.rentDeltaMonthly ? '，月租多 ' + kitchenMoney(opt.rentDeltaMonthly) : '') + '。');
+    }
+  } catch (err) { appr = null; }
+  if (appr && appr.id != null) { e.approvalId = appr.id; e.approvalStatus = appr.status || '待审批'; }
+  else { e.state = '已批准'; e.approvalStatus = '已批准'; } // 审批宿主不在场（沙箱）：内部放行，真实宿主不走此路
+  st.expansions.unshift(e);
+  kitchenLedger(st, { kind: '扩产立项', kitchenId: k.id, expansionId: e.id, amount: 0, note: opt.label + ' · 造价 ' + opt.cost + ' · 工期 ' + opt.days + ' 天' });
+  kitchenFeed(e.label + '报上去了，花 ' + kitchenMoney(opt.cost) + '，' + opt.days + ' 天能完工，批了就能开工。');
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('kitchen', { type: 'expand-propose', expansion: e }); } catch (err) {}
+  return e;
+}
+function kitchenStartExpansion(expansionId) {
+  var st = kitchenState();
+  var e = kitchenExpansionById(expansionId);
+  if (!e) return { ok: false, reason: '找不到这件扩产的事' };
+  kitchenSyncExpansionApproval(e);
+  if (e.state !== '已批准') return { ok: false, reason: '还没批下来，开不了工' };
+  var upfront = Math.round(e.cost * KITCHEN_PARAMS.expandUpfrontPct);
+  if (!kitchenSpend(upfront, '中央厨房扩产首款·' + e.label, e.kitchenId)) return { ok: false, reason: '现金不够付首款' };
+  e.state = '施工中'; e.startDay = kitchenDay(); e.daysDone = 0; e.paid = upfront;
+  kitchenLedger(st, { kind: '扩产首款', kitchenId: e.kitchenId, expansionId: e.id, amount: upfront, note: e.label + '首款三成' });
+  kitchenFeed(e.label + '开工了，' + e.days + ' 天后完工。');
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (err) {}
+  return e;
+}
+function kitchenAdvanceExpansions(st, day) {
+  st.expansions.forEach(function (e) {
+    if (!e) return;
+    if (e.state === '待审批') kitchenSyncExpansionApproval(e);
+    if (e.state !== '施工中') return;
+    var remain = e.cost - (e.paid || 0);
+    var daysLeft = Math.max(1, e.days - (e.daysDone || 0));
+    var due = Math.min(remain, Math.ceil(remain / daysLeft));
+    if (due > 0) {
+      if (!kitchenSpend(due, '中央厨房扩产款·' + e.label, e.kitchenId)) return; // 钱断了当天停工，工期顺延
+      e.paid = (e.paid || 0) + due;
+      kitchenLedger(st, { kind: '扩产款', kitchenId: e.kitchenId, expansionId: e.id, amount: due, note: '扩产进度 ' + (e.daysDone + 1) + '/' + e.days, day: day });
+    }
+    e.daysDone = (e.daysDone || 0) + 1;
+    if (e.daysDone >= e.days) {
+      var k = kitchenById(e.kitchenId);
+      e.state = '已完工'; e.doneDay = day;
+      if (k) {
+        k.capacityPerDay = (k.capacityPerDay || 0) + e.capacityDelta;
+        if (e.areaDelta) k.area = (k.area || 0) + e.areaDelta;
+        if (e.rentDeltaMonthly) k.rentMonthly = (k.rentMonthly || 0) + e.rentDeltaMonthly;
+        kitchenFeed(e.label + '完工了，' + k.name + '一天能出 ' + kitchenEffectiveCapacity(k) + ' 份了。');
+      }
+    }
+  });
+}
+
+/* ================= v2.28 送货排班：分线路 / 分时段 / 迟到损耗 =================
+ * 在供门店按方位和远近分线路，一趟串几家、几点出发由排法决定：赶早的
+ * 排法车次多运费贵但到店早，省钱的排法拼车串线运费低但排在后面的店
+ * 到得晚。迟到与在路太久都会抬高损耗，晚过午市开卖还缺货——日结时
+ * 损耗钱与运费一起走现金账，迟到严重的店口碑受损。 */
+function kitchenScheduleStrategy() { return kitchenState().schedule.strategy; }
+function kitchenSetScheduleStrategy(strategy) {
+  if (!KITCHEN_PARAMS.scheduleStrategies[strategy]) return false;
+  var st = kitchenState();
+  st.schedule.strategy = strategy;
+  kitchenFeed(strategy === '时效优先' ? '送货改成赶早了：车次加多、远店先送，运费贵一些，货到得早。'
+    : strategy === '成本优先' ? '送货改成省钱拼车了：一趟串好几家店，运费省下来，排在后面的店到得晚些。'
+    : '送货照常排：不赶早也不拼车。');
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('kitchen', { type: 'schedule', strategy: strategy }); } catch (e) {}
+  return true;
+}
+/* 一份半成品值多少钱（损耗计价）：原料行情价折算，读不到价时按加工费 + 冷链分摊。 */
+function kitchenPortionValue() {
+  var st = kitchenState();
+  var sum = 0, n = 0;
+  st.semis.forEach(function (semi) {
+    var v = kitchenBatchUnitPrice({ kind: 'PROC', sku: semi.id }, kitchenDay());
+    if (v > 0) { sum += v; n++; }
+  });
+  if (n > 0) return sum / n;
+  return KITCHEN_PARAMS.processFeePerPortion + KITCHEN_PARAMS.coldSharePerPortion;
+}
+function kitchenLossRate(lateMin, transitMin) {
+  var rate = KITCHEN_PARAMS.semiLossRate;
+  if (lateMin > 0) rate += Math.min(KITCHEN_PARAMS.lateLossCap, lateMin / 10 * KITCHEN_PARAMS.lateLossPer10Min);
+  if (transitMin > KITCHEN_PARAMS.transitFreeMin) rate += (transitMin - KITCHEN_PARAMS.transitFreeMin) / 60 * KITCHEN_PARAMS.transitLossPerHour;
+  return Math.round(rate * 10000) / 10000;
+}
+function kitchenDeliveryPlan(kitchenId, strategy) {
+  var k = kitchenById(kitchenId);
+  if (!k) return null;
+  strategy = KITCHEN_PARAMS.scheduleStrategies[strategy] ? strategy : kitchenScheduleStrategy();
+  var cfg = KITCHEN_PARAMS.scheduleStrategies[strategy];
+  var covered = k.state === '投产' ? kitchenCoveredStores(k) : [];
+  /* 分线路：先按方位（东南西北）归堆，堆里按远近排，再按一趟几家 / 一车几份切分 */
+  covered.forEach(function (x) {
+    var c = kitchenStoreCoord(x.store);
+    x.bearing = c ? Math.atan2(c.lng - k.lng, c.lat - k.lat) : 0;
+    x.quadrant = Math.floor(((x.bearing + Math.PI) / (Math.PI / 2)) % 4);
+  });
+  covered.sort(function (a, b) { return (a.quadrant - b.quadrant) || (a.distKm - b.distKm); });
+  var groups = [];
+  var cur = [], curLoad = 0;
+  covered.forEach(function (x) {
+    if (cur.length && (cur.length >= cfg.maxStops || curLoad + x.demand > KITCHEN_PARAMS.truckCapacityPortions)) {
+      groups.push(cur); cur = []; curLoad = 0;
+    }
+    cur.push(x); curLoad += x.demand;
+  });
+  if (cur.length) groups.push(cur);
+  var mode = kitchenFleetMode(k);
+  var portionValue = kitchenPortionValue();
+  var routes = groups.map(function (group, gi) {
+    /* 赶早的排法远店先送，省钱/照常顺路串（近的先卸） */
+    var stops = group.slice().sort(function (a, b) {
+      return strategy === '时效优先' ? b.distKm - a.distKm : a.distKm - b.distKm;
+    });
+    var clock = cfg.departMin, prev = null, routeKm = 0;
+    var stopRows = stops.map(function (x, si) {
+      var legKm;
+      if (si === 0) legKm = x.distKm;
+      else {
+        var c1 = kitchenStoreCoord(prev.store), c2 = kitchenStoreCoord(x.store);
+        legKm = (c1 && c2) ? kitchenDistKm(c1.lat, c1.lng, c2.lat, c2.lng) : Math.abs(x.distKm - prev.distKm) + 3;
+      }
+      routeKm += legKm;
+      clock += legKm / cfg.speedKmh * 60;
+      var arriveMin = Math.round(clock);
+      var lateMin = Math.max(0, arriveMin - KITCHEN_PARAMS.deliveryDueMin);
+      var transitMin = arriveMin - cfg.departMin;
+      var lossRate = kitchenLossRate(lateMin, transitMin);
+      var wastePortions = Math.round(x.demand * lossRate);
+      var stockoutPortions = arriveMin > KITCHEN_PARAMS.deliveryStockoutMin
+        ? Math.round(x.demand * Math.min(0.25, (arriveMin - KITCHEN_PARAMS.deliveryStockoutMin) / 480)) : 0;
+      clock += cfg.unloadMin;
+      prev = x;
+      return {
+        storeId: x.store.id, storeName: x.store.name || ('店 ' + x.store.id),
+        distKm: x.distKm, demand: x.demand, arriveMin: arriveMin, lateMin: lateMin,
+        transitMin: transitMin, lossRate: lossRate, wastePortions: wastePortions,
+        wasteCost: Math.round(wastePortions * portionValue), stockoutPortions: stockoutPortions,
+      };
+    });
+    routeKm += stops.length ? stops[stops.length - 1].distKm : 0; // 回厂
+    var routeDemand = stopRows.reduce(function (n, s) { return n + s.demand; }, 0);
+    var cost = mode === '自营'
+      ? Math.round(routeKm * KITCHEN_PARAMS.selfVarPerKm * cfg.costMult)
+      : Math.round(routeDemand * KITCHEN_PARAMS.portionKg * KITCHEN_PARAMS.thirdPerKg * cfg.costMult);
+    return {
+      routeNo: gi + 1, name: '第 ' + (gi + 1) + ' 线', departMin: cfg.departMin,
+      stops: stopRows, demand: routeDemand, routeKm: Math.round(routeKm * 10) / 10, cost: cost,
+      wastePortions: stopRows.reduce(function (n, s) { return n + s.wastePortions; }, 0),
+      wasteCost: stopRows.reduce(function (n, s) { return n + s.wasteCost; }, 0),
+      stockoutPortions: stopRows.reduce(function (n, s) { return n + s.stockoutPortions; }, 0),
+      lateStores: stopRows.filter(function (s) { return s.lateMin > 0; }).length,
+    };
+  });
+  var totals = {
+    trips: routes.length,
+    freight: routes.reduce(function (n, r) { return n + r.cost; }, 0),
+    wastePortions: routes.reduce(function (n, r) { return n + r.wastePortions; }, 0),
+    wasteCost: routes.reduce(function (n, r) { return n + r.wasteCost; }, 0),
+    stockoutPortions: routes.reduce(function (n, r) { return n + r.stockoutPortions; }, 0),
+    lateStores: routes.reduce(function (n, r) { return n + r.lateStores; }, 0),
+    demand: routes.reduce(function (n, r) { return n + r.demand; }, 0),
+  };
+  totals.totalCost = totals.freight + totals.wasteCost;
+  return { kitchenId: k.id, strategy: strategy, mode: mode, routes: routes, totals: totals };
+}
+function kitchenFmtMin(min) {
+  var h = Math.floor(min / 60), m = Math.round(min % 60);
+  return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+}
+
 /* ================= 写操作（GAME.mut.kitchen.*） ================= */
 /* 立项：选园区 → 建厨房实体（状态 立项）+ 走现行审批（newAppr 在场时）。
  * 审批宿主不在场时内部记 approvalStatus='已批准' 兜底（沙箱自检路径），
@@ -1011,38 +1417,91 @@ function kitchenAdvanceOneDay(st, day) {
       kitchenLedger(st, { kind: '月租', kitchenId: k.id, amount: rent, note: '月租（第 ' + Math.round((day - (k.openDay || day)) / 30) + ' 期）', day: day });
     }
   });
-  /* 3) 配送计划 + 趟次成本日结 + 产能对账日记录 */
+  /* 2b) v2.28 扩产施工推进（审批同步 + 摊付 + 完工产能落地） */
+  kitchenAdvanceExpansions(st, day);
+  /* 3) 配送排班 + 趟次与损耗日结 + 产能对账日记录（v2.28 排班结算）
+   * 运费与迟到损耗钱同一笔走现金账、同一行台账（freight / wasteCost 分列），
+   * 现金差与台账额恒等；产出封顶产能，超订部分记缺货，损耗进 usage.waste。 */
   st.routes = st.routes.filter(function (r) { return r && r.nextDay >= day - 1; });
   st.kitchens.forEach(function (k) {
     if (!k || k.state !== '投产') return;
-    var stores = [];
-    try { stores = (GAME && GAME.state && GAME.state.stores && GAME.state.stores.list) || []; } catch (e) {}
-    var demand = 0, trips = 0, tripCostTotal = 0;
-    var mode = kitchenFleetMode(k);
-    stores.forEach(function (s) {
-      var cov = kitchenCoverage(s.id);
-      if (!cov || cov.kitchenId !== k.id) return;
-      var d = kitchenStoreDemand(s);
-      demand += d;
-      var perTripCost = mode === '自营'
-        ? Math.round(cov.distKm * 2 * KITCHEN_PARAMS.selfVarPerKm)
-        : Math.round(d * KITCHEN_PARAMS.portionKg * KITCHEN_PARAMS.thirdPerKg);
-      var nTrips = KITCHEN_PARAMS.tripsPerStorePerDay;
-      trips += nTrips; tripCostTotal += perTripCost * nTrips;
-      st.routes.push({ kitchenId: k.id, storeId: s.id, freqPerWeek: 7 * nTrips, lastDay: day, nextDay: day + 1, costPerTrip: perTripCost });
-    });
+    var plan = kitchenDeliveryPlan(k.id);
+    var capPlan = kitchenCapacityPlan(k.id);
+    var demand = plan.totals.demand;
     var cap = kitchenEffectiveCapacity(k);
-    st.usage.push({ day: day, kitchenId: k.id, demand: demand, output: demand, waste: 0, capacity: cap });
-    /* v2.5 最小批次台账（§2.3①）：当日有配送即按 SKU 生成 PROC，原料从在库 LOT
-     * 先进先出扣减；当日无配送（demand 为 0）不生成。 */
-    var _covered = stores.filter(function (s) { var c = kitchenCoverage(s.id); return c && c.kitchenId === k.id; });
-    kitchenRecordBatches(st, k, day, _covered, demand);
-    if (tripCostTotal > 0) {
-      var paid = kitchenSpend(tripCostTotal, '中央厨房冷链配送·' + k.name + ' ' + kitchenFmtDate(day) + ' ' + trips + ' 趟', k.id);
-      kitchenLedger(st, { kind: '趟次成本', kitchenId: k.id, amount: tripCostTotal, trips: trips, mode: mode, paid: paid, note: '覆盖 ' + stores.filter(function (s) { var c = kitchenCoverage(s.id); return c && c.kitchenId === k.id; }).length + ' 家店', day: day });
+    var output = Math.min(demand, cap);
+    var fillRate = demand > 0 ? output / demand : 1; // 超订时各店按比例少送
+    var waste = Math.min(output, Math.round(plan.totals.wastePortions * fillRate));
+    var wasteCost = Math.round(plan.totals.wasteCost * fillRate);
+    var stockout = Math.round(plan.totals.stockoutPortions * fillRate) + Math.max(0, demand - cap);
+    var freight = plan.totals.freight;
+    var dayCost = freight + wasteCost;
+    plan.routes.forEach(function (r) {
+      r.stops.forEach(function (s) {
+        st.routes.push({
+          kitchenId: k.id, storeId: s.storeId, routeNo: r.routeNo, strategy: plan.strategy,
+          freqPerWeek: 7 * KITCHEN_PARAMS.tripsPerStorePerDay, lastDay: day, nextDay: day + 1,
+          costPerTrip: r.cost, departMin: r.departMin, arriveMin: s.arriveMin, lateMin: s.lateMin,
+          lossRate: s.lossRate, wastePortions: s.wastePortions, stockoutPortions: s.stockoutPortions,
+        });
+        /* 迟到严重伤口碑：顾客侧在场走口碑冲击，门店评分同步小降（下限 2.5） */
+        if (s.lateMin >= 45 || s.stockoutPortions > 0) {
+          try {
+            if (typeof CUST !== 'undefined' && typeof CUST_READY !== 'undefined' && CUST_READY && typeof CUST.addImpulse === 'function') {
+              CUST.addImpulse(s.storeId, null, s.stockoutPortions > 0 ? -2 : -1, null, 'lateDelivery');
+            }
+          } catch (e) {}
+          var storeObj = kitchenStoreById(s.storeId);
+          if (storeObj && typeof storeObj.rating === 'number' && s.lateMin >= 45) {
+            storeObj.rating = Math.max(2.5, Math.round((storeObj.rating - 0.1) * 10) / 10);
+          }
+        }
+      });
+    });
+    st.usage.push({ day: day, kitchenId: k.id, demand: demand, output: output, waste: waste, capacity: cap, stockout: stockout, strategy: plan.strategy });
+    /* v2.5 最小批次台账（§2.3①）：当日有配送即按 SKU 生成 PROC（量按实际产出），
+     * 原料从在库 LOT 先进先出扣减；当日无配送不生成。 */
+    var _covered = kitchenCoveredStores(k).map(function (x) { return x.store; });
+    kitchenRecordBatches(st, k, day, _covered, output);
+    if (dayCost > 0) {
+      var paid = kitchenSpend(dayCost, '中央厨房冷链配送·' + k.name + ' ' + kitchenFmtDate(day) + ' ' + plan.totals.trips + ' 趟（运费 ' + freight + ' + 损耗 ' + wasteCost + '）', k.id);
+      kitchenLedger(st, {
+        kind: '趟次成本', kitchenId: k.id, amount: dayCost, freight: freight, wasteCost: wasteCost,
+        wastePortions: waste, stockoutPortions: stockout, lateStores: plan.totals.lateStores,
+        trips: plan.totals.trips, mode: plan.mode, strategy: plan.strategy, paid: paid,
+        note: '送 ' + _covered.length + ' 家店 · 运费 ' + freight + ' · 损耗 ' + waste + ' 份 ' + wasteCost + ' 元' +
+          (plan.totals.lateStores ? ' · ' + plan.totals.lateStores + ' 家店迟到' : '') +
+          (stockout ? ' · 缺货 ' + stockout + ' 份' : ''),
+        day: day,
+      });
+    }
+    if (plan.totals.lateStores > 0) {
+      var worst = null;
+      plan.routes.forEach(function (r) { r.stops.forEach(function (s) { if (!worst || s.lateMin > worst.lateMin) worst = s; }); });
+      if (worst && worst.lateMin >= 60) {
+        st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '送货迟到', kitchenId: k.id, storeId: worst.storeId, state: '已记录', note: worst.storeName + '的货 ' + kitchenFmtMin(worst.arriveMin) + ' 才到，迟到 ' + worst.lateMin + ' 分钟，损耗 ' + worst.wastePortions + ' 份' });
+        if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
+        kitchenFeed(worst.storeName + '的货今天迟到了 ' + worst.lateMin + ' 分钟，店里备午市手忙脚乱，损耗也上去了。');
+      }
+    }
+    /* v2.28 产能预警：负荷或产线卡点到线、或照走势两周内排满，提前报一次
+     * （同级 7 天内不重复喊，升级立刻报），点名卡在哪条产线。 */
+    if (capPlan && capPlan.level !== 'ok') {
+      var rank = { watch: 1, warn: 2, crit: 3 };
+      var lastDay = k._capWarnDay || -999, lastRank = rank[k._capWarnLevel] || 0;
+      if (day - lastDay >= 7 || (rank[capPlan.level] || 0) > lastRank) {
+        k._capWarnDay = day; k._capWarnLevel = capPlan.level;
+        st.incidents.push({
+          id: 'ki' + (++st.seq), day: day, kind: '产能预警', kitchenId: k.id, state: '已记录',
+          level: capPlan.level, bottleneck: capPlan.bottleneck ? capPlan.bottleneck.kind : '',
+          note: capPlan.warnText,
+        });
+        if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
+        kitchenFeed(capPlan.warnText);
+      }
     }
     if (cap > 0 && demand >= cap) {
-      st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '产能不足', kitchenId: k.id, state: '已记录', note: '当日订单 ' + demand + ' 份，超过能出的 ' + cap + ' 份' });
+      st.incidents.push({ id: 'ki' + (++st.seq), day: day, kind: '产能不足', kitchenId: k.id, state: '已记录', note: '当日订单 ' + demand + ' 份，超过能出的 ' + cap + ' 份，缺货 ' + Math.max(0, demand - cap) + ' 份' });
       if (st.incidents.length > KITCHEN_PARAMS.incidentCap) st.incidents.splice(0, st.incidents.length - KITCHEN_PARAMS.incidentCap);
     }
   });
@@ -1072,6 +1531,11 @@ function kitchenInstall() {
       GAME.sel.kitchenBatchTrace = kitchenBatchTrace;
       GAME.sel.kitchenExpiredCount = kitchenExpiredCount;
       GAME.sel.kitchenBadBatch = kitchenBadBatch;
+      /* v2.28 产能规划 / 扩产报价 / 送货排班读口 */
+      GAME.sel.kitchenCapacityPlan = kitchenCapacityPlan;
+      GAME.sel.kitchenExpandOptions = kitchenExpandOptions;
+      GAME.sel.kitchenDeliveryPlan = kitchenDeliveryPlan;
+      GAME.sel.kitchenScheduleStrategy = kitchenScheduleStrategy;
     }
     if (GAME.mut && !GAME.mut.kitchen) {
       GAME.mut.kitchen = {
@@ -1087,6 +1551,10 @@ function kitchenInstall() {
         recallBatch: function (batchId) { return kitchenRecallBatch(batchId); },
         setBatchQa: function (batchId, qa) { return kitchenSetBatchQa(batchId, qa); },
         ensureDirectLot: function (storeId, day) { return kitchenEnsureDirectLot(storeId, day); },
+        /* v2.28 扩产决策（加产线 / 扩车间走审批，新开厂走 proposeSite）与送货排法 */
+        proposeExpansion: function (kitchenId, kind) { return kitchenProposeExpansion(kitchenId, kind); },
+        startExpansion: function (expansionId) { return kitchenStartExpansion(expansionId); },
+        setScheduleStrategy: function (strategy) { return kitchenSetScheduleStrategy(strategy); },
         /* 二期 signDeal / renewDeal / dropSupplier、三期 createBatch / dispatchBatch /
          * sealBatch / recallBatch：本轮不注册假动作，字段已预留，见 SPLICE 遗留项。 */
       };
@@ -1129,14 +1597,49 @@ function kitchenCenterHome(el, B, d) {
       ['今天要出的货', outToday + ' 份', running.length ? '按各店今天的菜单销量算' : '—'],
     ]) +
     '<div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap">' +
-      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      [['plants', '厂房与园区'], ['semis', '半成品目录'], ['fleet', '冷链车队'], ['schedule', '送货排班']].map(function (t) { return '<button class="actBtn' + (kitchenTab === t[0] ? '' : ' blue') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>' +
     '<div id="kitchenBody"></div>';
   el.querySelectorAll('[data-ktab]').forEach(function (b) { b.addEventListener('click', function () { kitchenTab = b.dataset.ktab; kitchenCenterHome(el, B, d); }); });
   var body = el.querySelector('#kitchenBody');
   if (!body) return;
   if (kitchenTab === 'semis') return kitchenTabSemis(body, el, B, d);
   if (kitchenTab === 'fleet') return kitchenTabFleet(body, el, B, d);
+  if (kitchenTab === 'schedule') return kitchenTabSchedule(body, el, B, d);
   return kitchenTabPlants(body, el, B, d);
+}
+/* v2.28 厂房卡里的订货与扩产一段：负荷、往后订货、三条产线、扩产报价与按钮 */
+function kitchenPlanHtml(k) {
+  var plan = kitchenCapacityPlan(k.id);
+  var opts = kitchenExpandOptions(k.id);
+  var active = kitchenActiveExpansion(k.id);
+  if (active) kitchenSyncExpansionApproval(active);
+  var f = {};
+  plan.forecast.forEach(function (x) { f[x.days] = x; });
+  var html = '<div class="kvR"><span>在供的店订货</span><b>' + plan.coveredStores + ' 家店 · 每家约 ' + plan.demandPerStore + ' 份 · 还能再接 ' + plan.headroom + ' 份</b></div>' +
+    '<div class="kvR"><span>往后订货</span><b>7 天后约 ' + f[7].demand + ' 份 · 14 天后约 ' + f[14].demand + ' 份 · 30 天后约 ' + f[30].demand + ' 份</b></div>' +
+    plan.lines.map(function (l) {
+      var pct = Math.round(l.load * 100);
+      return '<div style="font-size:12px;font-weight:700;color:var(--mut);margin-top:6px">' + l.name + '订了 ' + l.demand + ' 份，一天最多出 ' + l.capacity + ' 份，占 ' + pct + '%' +
+        (plan.bottleneck && l.kind === plan.bottleneck.kind && l.load >= KITCHEN_PARAMS.capLineWarnLoad ? '，这条线最紧' : '') +
+        '</div><div class="bar2" style="margin-top:4px"><i style="width:' + Math.min(100, pct) + '%"></i></div>';
+    }).join('') +
+    (plan.warnText ? '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:6px">' + kitchenEsc(plan.warnText) + '</div>' : '');
+  if (active) {
+    html += '<div class="kvR"><span>正在办的扩产</span><b>' + kitchenEsc(active.label) + ' · ' +
+      (active.state === '施工中' ? '施工中，第 ' + active.daysDone + ' / ' + active.days + ' 天'
+        : active.state === '已批准' ? '已经批了，等你点头开工（先付首款 ' + kitchenMoney(Math.round(active.cost * KITCHEN_PARAMS.expandUpfrontPct)) + '）'
+        : '等审批') + '</b></div>' +
+      (active.state === '施工中' ? '<div class="bar2" style="margin-top:4px"><i style="width:' + Math.round(active.daysDone / Math.max(1, active.days) * 100) + '%"></i></div>' : '') +
+      (active.state === '已批准' ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="actBtn" data-kexpstart="' + active.id + '">付首款开工</button></div>' : '');
+  } else {
+    html += '<div class="kvR"><span>加一条产线</span><b>花 ' + kitchenMoney(opts.line.cost) + ' · ' + opts.line.days + ' 天完工 · 完工后一天能出 ' + opts.line.capacityAfter + ' 份 · 月租不变</b><button class="actBtn" data-kexp="' + k.id + ':line">报批加产线</button></div>' +
+      '<div class="kvR"><span>扩车间</span><b>' + (opts.workshop.available
+        ? '多租 ' + opts.workshop.areaDelta + '㎡ · 花 ' + kitchenMoney(opts.workshop.cost) + ' · ' + opts.workshop.days + ' 天完工 · 完工后一天能出 ' + opts.workshop.capacityAfter + ' 份 · 月租多 ' + kitchenMoney(opts.workshop.rentDeltaMonthly)
+        : kitchenEsc(opts.workshop.unavailableReason)) + '</b>' +
+      (opts.workshop.available ? '<button class="actBtn" data-kexp="' + k.id + ':workshop">报批扩车间</button>' : '') + '</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">想新开一座厂，去下面的候选园区立项，建设与月租都摆在园区卡上。</div>';
+  }
+  return html;
 }
 function kitchenTabPlants(body, el, B, d) {
   var st = kitchenState();
@@ -1161,6 +1664,7 @@ function kitchenTabPlants(body, el, B, d) {
         (use >= 0.9 ? '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:6px">订货快排满了，再接新店得先加班次或者扩线。</div>' : '') +
         (use < KITCHEN_PARAMS.idleUseWarn ? '<div style="font-size:12px;color:#F5C86B;font-weight:800;margin-top:6px">活儿不满，月租 ' + kitchenMoney(k.rentMonthly) + ' 照付，闲着也是钱。</div>' : '') +
         '<div class="kvR"><span>在供的店</span><b>' + (covered.length ? kitchenEsc(covered.join('、')) : '还没有店归这座厂供') + '</b></div>' +
+        kitchenPlanHtml(k) +
         '<div style="display:flex;gap:8px;margin-top:8px">' + ((k.shifts || 1) < 3 ? '<button class="actBtn" data-kshift="' + k.id + '">加一班</button>' : '') + '</div>'
       : k.state === '立项' && k.approvalStatus === '已批准' ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="actBtn" data-kbuild="' + k.id + '">签约开工</button></div>'
       : k.state === '建设中' ? '<div class="bar2" style="margin-top:8px"><i style="width:' + Math.round((k.buildDaysDone || 0) / Math.max(1, k.buildDays) * 100) + '%"></i></div>'
@@ -1175,6 +1679,8 @@ function kitchenTabPlants(body, el, B, d) {
   body.querySelectorAll('[data-kpark]').forEach(function (b) { b.addEventListener('click', function () { var k = kitchenProposeSite(b.dataset.kpark); if (k && typeof toastMsg === 'function') toastMsg('✔ ' + k.name + '已立项，审批通过后回来签约开工。'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kbuild]').forEach(function (b) { b.addEventListener('click', function () { var k = kitchenStartBuild(b.dataset.kbuild); if (k && typeof toastMsg === 'function') toastMsg('✔ 已签约动工，' + k.buildDays + ' 天后投产。'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kshift]').forEach(function (b) { b.addEventListener('click', function () { kitchenExpandShift(b.dataset.kshift); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kexp]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kexp.split(':'); var r = kitchenProposeExpansion(p[0], p[1]); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 已经报上去了，批了回来付首款开工。'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kexpstart]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenStartExpansion(b.dataset.kexpstart); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 已开工，完工当天就能多出货。'); kitchenCenterHome(el, B, d); }); });
 }
 function kitchenTabSemis(body) {
   var st = kitchenState();
@@ -1197,4 +1703,38 @@ function kitchenTabFleet(body, el, B, d) {
       ['自营', '第三方', '混合'].map(function (m) { return '<button class="actBtn' + (mode === m ? '' : ' blue') + '" data-kfleet="' + m + '">改成' + (m === '自营' ? '自家车队' : m === '第三方' ? '外面的冷链公司' : '两边一起跑') + '</button>'; }).join('') + '</div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">自家车队要先买车：一辆 ' + kitchenMoney(KITCHEN_PARAMS.vehiclePrice) + '，司机月薪 ' + kitchenMoney(KITCHEN_PARAMS.driverSalary) + '；外面的冷链公司按重量收钱，一公斤 ' + KITCHEN_PARAMS.thirdPerKg + ' 元。</div></div>';
   body.querySelectorAll('[data-kfleet]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetFleetMode(b.dataset.kfleet); kitchenCenterHome(el, B, d); }); });
+}
+/* v2.28 送货排班：三档排法同屏比运费、损耗与迟到，线路与到店时刻逐店摆出 */
+function kitchenTabSchedule(body, el, B, d) {
+  var st = kitchenState();
+  var running = st.kitchens.filter(function (k) { return k.state === '投产'; });
+  var strategy = kitchenScheduleStrategy();
+  var labels = { '时效优先': '赶早送到', '均衡': '照常送', '成本优先': '省钱拼车' };
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>货怎么排着送</h4>' +
+    '<div class="kvR"><span>现在用的排法</span><b>' + labels[strategy] + '</b></div>' +
+    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+    Object.keys(labels).map(function (s) { return '<button class="actBtn' + (strategy === s ? '' : ' blue') + '" data-ksched="' + s + '">' + labels[s] + '</button>'; }).join('') + '</div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">赶早送到：车次多、远店先送，运费贵，货到得早，损耗低。省钱拼车：一趟串好几家，运费省，排在后面的店到得晚，迟到损耗和缺货都跟着涨，店里口碑也受影响。门店 9:00 前要收到货备午市。</div></div>';
+  if (!running.length) {
+    html += '<div class="miniCard glass"><h4>还没有厂投产</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有厂投产，没有货要排着送——先去厂房与园区把厂建起来。</div></div>';
+  }
+  running.forEach(function (k) {
+    var plans = Object.keys(labels).map(function (s) { return kitchenDeliveryPlan(k.id, s); });
+    var cur = plans.filter(function (p) { return p.strategy === strategy; })[0];
+    html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + kitchenEsc(k.name) + '今天的送货</h4>' +
+      '<table class="pl"><tr><th>排法</th><th class="r">几趟车</th><th class="r">运费</th><th class="r">损耗</th><th class="r">迟到的店</th><th class="r">缺货</th><th class="r">一共花</th></tr>' +
+      plans.map(function (p) {
+        return '<tr><td>' + labels[p.strategy] + (p.strategy === strategy ? '（在用）' : '') + '</td><td class="r">' + p.totals.trips + ' 趟</td><td class="r">' + kitchenMoney(p.totals.freight) + '</td><td class="r">' + p.totals.wastePortions + ' 份 · ' + kitchenMoney(p.totals.wasteCost) + '</td><td class="r">' + p.totals.lateStores + ' 家</td><td class="r">' + p.totals.stockoutPortions + ' 份</td><td class="r">' + kitchenMoney(p.totals.totalCost) + '</td></tr>';
+      }).join('') + '</table>' +
+      (cur.routes.length ? cur.routes.map(function (r) {
+        return '<div class="kvR"><span>' + r.name + ' · ' + kitchenFmtMin(r.departMin) + ' 出发 · ' + r.demand + ' 份</span><b>' +
+          r.stops.map(function (s) {
+            return kitchenEsc(s.storeName) + ' ' + kitchenFmtMin(s.arriveMin) + ' 到' +
+              (s.lateMin ? '（迟到 ' + s.lateMin + ' 分钟，损耗 ' + s.wastePortions + ' 份' + (s.stockoutPortions ? '，缺货 ' + s.stockoutPortions + ' 份' : '') + '）' : '');
+          }).join(' → ') + '</b></div>';
+      }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700">这座厂还没有在供的店，今天没有货要送。</div>') +
+      '</div>';
+  });
+  body.innerHTML = html;
+  body.querySelectorAll('[data-ksched]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetScheduleStrategy(b.dataset.ksched); kitchenCenterHome(el, B, d); }); });
 }

@@ -56,6 +56,15 @@
  *   进行中/苗头/最近结案/大事记/风险店提示，无事也不留白）；④ 结案小结
  *   crisisOutcome（罚款 + 处置花费 + 分客层口碑冲击汇总）。
  *   本轮只改本文件，不碰任何共享文件；宿主挂点见 CRISIS-SPLICE.md P8–P11。
+ * v2.28 危机公关深水区（本轮，只改本文件）：① 舆情监测——每案记议论走势
+ *   （heatCurve 逐日落点）、议论档位与波及门店/客层、照现状推后三天的走势，
+ *   详情页以柱形走势呈现（不贴数值）；② 媒体关系——记者来访事件（接受采访 /
+ *   婉拒 / 安排探店三选，过期不答复报道照发），媒体关系值（st.media.relation）
+ *   影响报道倾向与议论涨落；③ 声明三档——强硬澄清 / 诚恳致歉整改 / 低调冷处理，
+ *   各档真实成本、时效与后果，选错档反噬（强硬而自家真有问题、致歉而实为抹黑、
+ *   冷处理压不住已传开的事态）；④ 对手落井下石——危机期间对手趁机抢客（走竞争域
+ *   startPromo）/ 散播（走 externalSpend，议论升温 + 客层冲击）/ 挖角（走
+ *   poachStart），只读对手状态、只经竞争域写口，不直改 rivals。
  * 界面文案红线：渲染函数只写店里出了什么事、还剩几天、要花多少钱；
  *   不出现热度数值、权重、系数、质量分等实现表述（稿 §12）。
  * 就绪旗 CRISIS_READY：函数声明会提升、var 不会，守卫只认它。
@@ -201,6 +210,35 @@ var CRISIS_PARAMS = {
   smearClaimMultMax: 2.0,       // 上限 ×2
   smearBacklashDays: 14,        // 对手反噬：贴身门店竞争压力减半天数
   smearBacklashMult: 0.5,       // 压力减半倍率（走竞争域压力重算）
+  /* v2.28 · 舆情监测：议论档位线（内部计量分档，界面只出档位说法不贴数值） */
+  sentimentLines: [25, 45, 65, 85], // <25 平稳 / <45 有人议论 / <65 传得挺开 / <85 闹得很大 / ≥85 全网都在说
+  sentimentSpillHeat: 60,       // 议论到这个程度开始波及同城其他店（与食安连带口径呼应）
+  sentimentViralHeat: 85,       // 上热搜线（同 heatHotline）：此后每日议论额外升温
+  /* v2.28 · 媒体关系 */
+  mediaRelationStart: 50,       // 与本地媒体的关系起点（0–100，内部计量，界面只出说法）
+  mediaVisitHeat: 65,           // 议论到这个程度（或事态已传开）记者会上门
+  mediaVisitChance: 0.55,       // 合条件时单日记者来访概率（种子判定）
+  mediaVisitWindowDays: 2,      // 记者等答复的天数，过期报道照发
+  mediaVisitCooldownDays: 7,    // 同一案子两次来访最小间隔
+  mediaAcceptCost: 5000,        // 接受采访的筹备接待费
+  mediaTourCost: 30000,         // 安排记者探店的接待与备餐费
+  mediaOutlets: ['本地晚报', '城市生活号', '餐饮观察', '民生频道'],
+  /* v2.28 · 对手落井下石（只读对手状态、只经竞争域写口） */
+  rivalPileChance: 0.16,        // 单日单对手趁机出手的基础概率（种子判定，按事态放大）
+  rivalPileAggrMin: 60,         // 只有进攻性够的对手才会落井下石
+  rivalPileCooldownDays: 3,     // 同一案子两次落井下石最小间隔
+  rivalPileMaxMoves: 3,         // 同一案子最多被落井下石的次数
+  rivalSpreadCostMin: 15000,    // 对手散播一轮的花费下限
+  rivalSpreadCostMax: 30000,    // 上限
+};
+/* v2.28 · 声明三档（成本/时效/后果照真实公关口径；quality/heat 为内部结算不进界面）。
+ * 强硬澄清：律师审稿费，见效快，但自家真有问题时结论一出反噬加倍；
+ * 诚恳致歉整改：拿出整改与补偿的真金白银，议论降温最稳，实为抹黑时白认错；
+ * 低调冷处理：不花钱、慢慢拖，议论不大时能拖过去，已传开时压不住。 */
+var CRISIS_STATEMENT_TIERS = {
+  hard:    { label: '强硬澄清', cost: 8000, quality: 30, heat: -10, hint: '请律师审稿后公开澄清，见效快；自家真有问题的话，查清后会被人抓住不放' },
+  apology: { label: '诚恳致歉整改', cost: 20000, quality: 35, heat: -12, hint: '公开致歉并拿出整改和补偿，议论降温最稳；若本是对手抹黑，等于白认错' },
+  lowkey:  { label: '低调冷处理', cost: 0, quality: 15, heat: 0, hint: '不公开回应，慢慢拖；议论不大能拖过去，已经传开的压不住' },
 };
 var CRISIS_SEGS = ['office', 'student', 'family', 'tourist'];
 var CRISIS_SEG_NAME = { office: '上班族', student: '学生', family: '家庭', tourist: '游客' };
@@ -232,7 +270,11 @@ var CRISIS_ACTIONS = {
   batchDispose:   { label: '处理临期批次', center: 'qa', cost: 5000, quality: 30, heat: -10, note: '稿 §4.2 预防动作；只引用批次台账的处置口，不自造批次' },
   staffTalk:      { label: '找员工谈话并调薪', center: 'hr', cost: 0, quality: 30, heat: -10, note: '稿 §4.2 预防动作（人才系统现行调薪/谈话）' },
   /* —— 品牌营销中心（稿 §6.1） —— */
-  statement:      { label: '发布公开声明', center: 'brand', cost: 0, quality: 30, heat: -5, note: '3 级止升必要条件' },
+  statement:      { label: '发布公开声明', center: 'brand', cost: 0, quality: 30, heat: -5, note: '3 级止升必要条件；v2.28 分三档（opts.tier：hard/apology/lowkey），成本与后果见 CRISIS_STATEMENT_TIERS，未给档位的旧调用保持旧口径' },
+  /* v2.28 · 记者来访三选（只在有记者等答复时出现，见 crisisActAvailable） */
+  mediaAccept:    { label: '接受记者采访', center: 'brand', cost: 5000, quality: 15, heat: -5, note: 'v2.28：当面把话说清楚；报道倾向看与媒体的关系和处置是否实在' },
+  mediaDecline:   { label: '婉拒记者采访', center: 'brand', cost: 0, quality: 0, heat: 10, note: 'v2.28：不见记者，报道照发，还容易写得难听' },
+  mediaTour:      { label: '安排记者探店', center: 'brand', cost: 30000, quality: 20, heat: -10, note: 'v2.28：请记者进店里看；店里真干净是加分，卫生不过关当场翻车' },
   mediaMeeting:   { label: '媒体沟通会', center: 'brand', cost: 50000, quality: 20, heat: -25, note: '稿价 ¥3–8 万取 ¥5 万；需声明已发' },
   revisit:        { label: '探店达人复访', center: 'brand', cost: 40000, quality: 10, heat: 0, note: '稿价 ¥2–6 万取 ¥4 万；仅平息后可用，3 级及以上禁用（稿 §6.1）' },
   /* —— 法务合规中心（稿 §6.2） —— */
@@ -312,6 +354,7 @@ function crisisState() {
       openedDays: [],        // 近 30 天成案日（一般危机频率闸门现算用）
       graceUntil: day + CRISIS_PARAMS.readGraceDays, // 新档/老档首次建域同样给宽限（与信用稿同口径）
       lastTurnDay: -999,     // 转机冷却（二期/三期预留，稿 §8.2）
+      media: { relation: CRISIS_PARAMS.mediaRelationStart, visits: 0, lastVisitDay: -999 }, // v2.28 媒体关系（挂已持久化的 crisis 域，旧档补缺省）
       _seedDay: day,
     };
     try { GAME.state.crisis = st; } catch (e) {}
@@ -329,6 +372,11 @@ function crisisState() {
   if (!Array.isArray(st.openedDays)) st.openedDays = [];
   if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
   if (typeof st.lastTurnDay !== 'number') st.lastTurnDay = -999;
+  /* v2.28 媒体关系补齐（旧档无此字段时按起点补，不凭空造来访历史） */
+  if (!st.media || typeof st.media !== 'object') st.media = { relation: CRISIS_PARAMS.mediaRelationStart, visits: 0, lastVisitDay: -999 };
+  if (typeof st.media.relation !== 'number') st.media.relation = CRISIS_PARAMS.mediaRelationStart;
+  if (typeof st.media.visits !== 'number') st.media.visits = 0;
+  if (typeof st.media.lastVisitDay !== 'number') st.media.lastVisitDay = -999;
   /* v2.2 追责线字段补齐（v2.1 老档的 case 没有这些字段，读入时按缺省补，
    * 结论按 id 种子现算、与新档同值，不凭空造历史）： */
   st.active.forEach(function (c) {
@@ -361,6 +409,15 @@ function crisisState() {
     if (typeof c.litigateResolved !== 'boolean') c.litigateResolved = false; // 应诉期满已结算胜负
     if (typeof c.concealEscalated !== 'boolean') c.concealEscalated = false; // 检出隐瞒已升 4 级（只触发一次）
     if (typeof c.testDay !== 'number') c.testDay = -1;                // 第三方检测当日（批次检出隐瞒规则用）
+    /* v2.28 深水区字段补齐（旧档按缺省补：走势只记当前一笔，不凭空造历史曲线） */
+    if (!Array.isArray(c.heatCurve)) c.heatCurve = [{ day: (typeof c.startDay === 'number' ? c.startDay : crisisDay()), heat: (typeof c.heat === 'number' ? c.heat : 45) }];
+    if (typeof c.statementTier !== 'string') c.statementTier = '';
+    if (typeof c.statementDay !== 'number') c.statementDay = -1;
+    if (typeof c.statementUntil !== 'number') c.statementUntil = -1;
+    if (!c.mediaVisit || typeof c.mediaVisit !== 'object') c.mediaVisit = null;
+    if (typeof c.lastMediaDay !== 'number') c.lastMediaDay = -999;
+    if (!Array.isArray(c.rivalMoves)) c.rivalMoves = [];
+    if (typeof c.lastRivalMoveDay !== 'number') c.lastRivalMoveDay = -999;
   });
   return st;
 }
@@ -864,6 +921,9 @@ function crisisOpenCase(omenId) {
     batchSealed: false, recallDone: false, litigateUntil: 0,
     fakeSettled: false, litigateWon: false, litigateLost: false, fakeDropped: false,
     testDay: -1,
+    /* v2.28 深水区：议论走势 / 声明档位 / 记者来访 / 对手落井下石记录 */
+    heatCurve: [{ day: day, heat: 45 }], statementTier: '', statementDay: -1, statementUntil: -1,
+    mediaVisit: null, lastMediaDay: -999, rivalMoves: [], lastRivalMoveDay: -999,
   };
   /* 二期 · 抹黑案接苗头的定性（对手品牌、本轮花费、真伪、特征一次带过） */
   if (omen.kind === '抹黑') {
@@ -903,6 +963,7 @@ function crisisEscalate(caseId) {
   if (next === 3) c.l3Day = day; // v2.5：食安升 3 级之日（监管市监/消防 30 天联动窗口用）
   c.deadlineDay = crisisWindowFor(next, c.id, day);
   c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + (next === 3 ? 25 : 15));
+  crisisRecordHeat(c, day); // v2.28：事态扩大当天的议论落点进走势
   if (next >= 3 && !c.countedMajor) {
     c.countedMajor = true;
     st.counters.major++;
@@ -1019,12 +1080,16 @@ function crisisFileCreditRecord(c, day) {
 function crisisCheckStatementBacklash(c, day) {
   if (!c || c.backlash) return false;
   if (c.kind === '抹黑' && c.smearReal) return false;
-  var stated = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && typeof x.day === 'number' && x.day < day; });
+  /* v2.28：低调冷处理没公开说过话，不存在与事实对不上；强硬澄清而自家真有问题，
+   * 反噬更重（议论再 +10、与媒体的关系也伤） */
+  var stated = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && x.tier !== 'lowkey' && typeof x.day === 'number' && x.day < day; });
   if (!stated) return false;
   var st = crisisState();
   c.backlash = true;
   c.backlashDay = day;
-  c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + CRISIS_PARAMS.backlashHeat);
+  var hardline = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && x.tier === 'hard'; });
+  c.heat = Math.min(CRISIS_PARAMS.heatMax, c.heat + CRISIS_PARAMS.backlashHeat + (hardline ? 10 : 0));
+  if (hardline) crisisMediaRelationDelta(-6);
   if (c.impulseL3) crisisApplyImpulse(c, 'l3', 1);
   else if (c.impulseL2) crisisApplyImpulse(c, 'l2', 1);
   crisisLog(st, day, '声明与查明的事实对不上，议论又热起来了：' + (c.sub || c.kind), c.id);
@@ -1152,6 +1217,8 @@ function crisisActAvailable(c, actId) {
   /* v2.5 · 动作适用范围：封存/召回只对批次污染案；私了/应诉只对职业打假案 */
   if (c && (actId === 'batchSeal' || actId === 'batchRecall') && !(c.kind === '食安' && c.sub === '批次污染')) return false;
   if (c && (actId === 'fakeSettle' || actId === 'fakeLitigate') && !(c.kind === '监管' && c.sub === '职业打假')) return false;
+  /* v2.28：记者答复三选只在有记者等答复时出现 */
+  if (actId === 'mediaAccept' || actId === 'mediaDecline' || actId === 'mediaTour') return !!(c && c.mediaVisit && c.mediaVisit.state === '待答复');
   if (!c || c.kind !== '抹黑') return true;
   if ((actId === 'notarize' || actId === 'takedown' || actId === 'counterClaim') && !c.verifiedSmear) return false;
   if (actId === 'lawyerLetter' && !c.notarized) return false;
@@ -1206,6 +1273,7 @@ function crisisActCost(actId, c, opts) {
     return CRISIS_PARAMS.compensatePerPerson * n;
   }
   if (actId === 'lawsuitSettle' && opts && typeof opts.amount === 'number') return Math.round(opts.amount);
+  if (actId === 'statement') { if (!(opts && opts.tier)) return 0; var tier = CRISIS_STATEMENT_TIERS[opts.tier] || CRISIS_STATEMENT_TIERS.apology; return tier.cost; } // v2.28 三档各有真实成本；未给档位的旧调用保持旧口径不收费
   return a.cost || 0;
 }
 function crisisHasAct(c, actId) { return c.actions.some(function (x) { return x.actId === actId; }); }
@@ -1214,20 +1282,20 @@ function crisisComboMet(c) {
   /* v2.5 · 监管分支（规格 §1.7）：监管类无「涉事顾客」，安抚赔偿不适用。
    * L2：(声明或律师函或私了或应诉) 且监管沟通；私了成功即视为 L2 达标。 */
   if (c.kind === '监管') {
-    if (c.level === 2) return !!c.fakeSettled || ((crisisHasAct(c, 'statement') || crisisHasAct(c, 'lawyerLetter') || crisisHasAct(c, 'fakeSettle') || crisisHasAct(c, 'fakeLitigate')) && crisisHasAct(c, 'regulatorComm'));
-    if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'regulatorComm');
+    if (c.level === 2) return !!c.fakeSettled || ((crisisStatementCounts(c) || crisisHasAct(c, 'lawyerLetter') || crisisHasAct(c, 'fakeSettle') || crisisHasAct(c, 'fakeLitigate')) && crisisHasAct(c, 'regulatorComm'));
+    if (c.level === 3) return crisisStatementCounts(c) && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'regulatorComm');
     if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle'));
     return false;
   }
   /* v2.5 · 批次污染 sub 分支（规格 §2.5，kind='食安'、sub='批次污染'） */
   if (c.kind === '食安' && c.sub === '批次污染') {
-    if (c.level === 2) return !!c.batchSealed || (crisisHasAct(c, 'statement') && crisisHasAct(c, 'thirdTest'));
-    if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && !!c.batchSealed && !!c.recallDone;
+    if (c.level === 2) return !!c.batchSealed || (crisisStatementCounts(c) && crisisHasAct(c, 'thirdTest'));
+    if (c.level === 3) return crisisStatementCounts(c) && crisisHasAct(c, 'investigation') && !!c.batchSealed && !!c.recallDone;
     if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle')) && !!c.recallDone;
     return false;
   }
-  if (c.level === 2) return crisisHasAct(c, 'compensate') && (crisisHasAct(c, 'statement') || crisisHasAct(c, 'verify'));
-  if (c.level === 3) return crisisHasAct(c, 'statement') && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'compensate');
+  if (c.level === 2) return crisisHasAct(c, 'compensate') && (crisisStatementCounts(c) || crisisHasAct(c, 'verify'));
+  if (c.level === 3) return crisisStatementCounts(c) && crisisHasAct(c, 'investigation') && crisisHasAct(c, 'compensate');
   if (c.level === 4) return crisisHasAct(c, 'regulatorComm') && crisisHasAct(c, 'rectify') && (!c.hasSuit || crisisHasAct(c, 'lawsuitSettle'));
   return false;
 }
@@ -1299,7 +1367,10 @@ function crisisAct(targetId, actId, opts) {
   if (actId === 'batchSeal' && c.batchSealed) return { ok: false, reason: '这批货已经封存了' };
   if (actId === 'batchRecall' && c.recallDone) return { ok: false, reason: '已经召回过了' };
   if (actId === 'revisit' && c.level >= 3) return { ok: false, reason: '事态未平息前不能请达人复访' };
-  if (actId === 'mediaMeeting' && !crisisHasAct(c, 'statement')) return { ok: false, reason: '先发公开声明再开沟通会' };
+  if (actId === 'mediaMeeting' && !crisisStatementCounts(c)) return { ok: false, reason: '先发公开声明再开沟通会' };
+  /* v2.28：记者答复须有记者在等；声明档位须是三档之一 */
+  if ((actId === 'mediaAccept' || actId === 'mediaDecline' || actId === 'mediaTour') && !(c.mediaVisit && c.mediaVisit.state === '待答复')) return { ok: false, reason: '眼下没有记者在等答复' };
+  if (actId === 'statement' && opts.tier && !CRISIS_STATEMENT_TIERS[opts.tier]) return { ok: false, reason: '声明只能选强硬澄清、诚恳致歉整改或低调冷处理' };
   /* v2.2 追责线前置：须内部调查已立项且结论已出；只追一次 */
   if (actId === 'holdAccountable') {
     if (!crisisHasAct(c, 'investigation') || !c.findingReady) return { ok: false, reason: '先立项调查，等查清楚了再追究责任' };
@@ -1424,9 +1495,77 @@ function crisisAct(targetId, actId, opts) {
     var _claim = crisisCounterClaim(c, day);
     if (!_claim.ok) return { ok: false, reason: _claim.reason || '没能索赔' };
   }
-  c.actions.push({ day: day, actId: actId, by: a.center, cost: cost });
+  /* v2.28 · 声明三档结算：选对档议论降温、选错档反噬（后果走口碑/现金/媒体关系真账） */
+  if (actId === 'statement' && opts.tier) {
+    var _tierId = opts.tier;
+    var _tier = CRISIS_STATEMENT_TIERS[_tierId];
+    var _firstStatement = !crisisHasAct(c, 'statement');
+    quality = _firstStatement ? _tier.quality : 0; /* 改口重发不再重复计处置分量 */
+    heatDelta = _tier.heat;
+    var _truth = crisisCaseTruth(c);
+    if (_tierId === 'hard') {
+      if (_truth !== 'ours') { heatDelta = -15; quality = _firstStatement ? 35 : 0; crisisMediaRelationDelta(2); crisisLog(st, day, '强硬澄清站得住脚，议论明显降温：' + (c.sub || c.kind), c.id); }
+      else if (c.findingReady && !c.backlash) { /* 结论已出还强硬：当场反噬 */
+        c.backlash = true; c.backlashDay = day; heatDelta = 20; crisisMediaRelationDelta(-6);
+        if (c.impulseL3) crisisApplyImpulse(c, 'l3', 1); else if (c.impulseL2) crisisApplyImpulse(c, 'l2', 1);
+        crisisLog(st, day, '明明查清是自家的问题还强硬澄清，议论一下子炸了：' + (c.sub || c.kind), c.id);
+        crisisFeed('强硬澄清和查清的事实对不上，' + ((crisisStoreById(c.storeId) || {}).name || '门店') + '的议论又热起来了。', '预警');
+      } else crisisLog(st, day, '发了强硬澄清，话说得很满，就看查清后对不对得上：' + (c.sub || c.kind), c.id);
+    } else if (_tierId === 'apology') {
+      if (_truth === 'theirs') { /* 实为抹黑却公开认错：白认错，客人当真 */
+        heatDelta = 8; quality = _firstStatement ? 15 : 0; crisisMediaRelationDelta(-2);
+        crisisApplyImpulseDelta(c, { student: -1, family: -1 });
+        crisisLog(st, day, '本是对手抹黑，却公开致歉认了错，不少客人当了真：' + (c.sub || c.kind), c.id);
+      } else {
+        crisisMediaRelationDelta(4);
+        if (_firstStatement && c.level >= 3) crisisApplyImpulseDelta(c, { family: 1, office: 1 }); /* 致歉整改实在，老客愿意再给机会 */
+        crisisLog(st, day, '公开致歉并拿出整改和补偿，议论开始降温：' + (c.sub || c.kind), c.id);
+      }
+    } else if (_tierId === 'lowkey') {
+      if (c.level >= 3 || c.heat >= 55) { heatDelta = 10; crisisLog(st, day, '事态已经传开还低调冷处理，议论压不住，反而更热了：' + (c.sub || c.kind), c.id); }
+      else { heatDelta = -6; quality = _firstStatement ? 20 : 0; crisisLog(st, day, '低调冷处理，议论不大，慢慢凉了下来：' + (c.sub || c.kind), c.id); }
+    }
+    c.statementTier = _tierId;
+    c.statementDay = day;
+    c.statementUntil = day + 3; /* 档位后续影响持续三天（见 crisisHeatDailyDelta） */
+  }
+  /* v2.28 · 记者答复结算：报道倾向看媒体关系与处置是否实在，后果落议论/口碑/关系 */
+  if (actId === 'mediaAccept' || actId === 'mediaDecline' || actId === 'mediaTour') {
+    var _visit = c.mediaVisit;
+    var _tone = crisisMediaTone(c, actId);
+    if (actId === 'mediaTour') {
+      var _store = crisisStoreById(c.storeId);
+      var _health = (_store && typeof _store.health === 'number') ? _store.health : 80;
+      if (_health < 60 || c.backlash) _tone = '负面'; /* 店里不过关，请记者进来等于自曝 */
+      else if (_health >= 75 && _tone !== '负面') _tone = '正面';
+    }
+    _visit.state = '已答复'; _visit.choice = actId; _visit.tone = _tone; _visit.reportDay = day;
+    if (actId === 'mediaAccept') {
+      crisisMediaRelationDelta(5);
+      if (_tone === '正面') { heatDelta = -15; quality = 20; crisisApplyImpulseDelta(c, { office: 1, tourist: 1 }); }
+      else if (_tone === '中性') { heatDelta = -5; quality = 15; }
+      else { heatDelta = 12; quality = 5; crisisApplyImpulseDelta(c, { student: -1, tourist: -1 }); }
+      crisisLog(st, day, '接受了' + _visit.outlet + '的采访，报道' + (_tone === '正面' ? '写得还算公道，帮着把话说清了' : _tone === '中性' ? '不偏不倚' : '写得很难听') + '：' + (c.sub || c.kind), c.id);
+    } else if (actId === 'mediaDecline') {
+      crisisMediaRelationDelta(-8);
+      heatDelta = crisisMediaRelation() >= 65 ? 4 : 10; /* 关系够好，婉拒也不至于被写死 */
+      quality = 0;
+      crisisApplyImpulseDelta(c, { tourist: -1 });
+      crisisLog(st, day, '婉拒了' + _visit.outlet + '的采访，报道照发，话说得不太好听：' + (c.sub || c.kind), c.id);
+    } else {
+      crisisMediaRelationDelta(8);
+      if (_tone === '正面') { heatDelta = -18; quality = 25; crisisApplyImpulseDelta(c, { family: 1, tourist: 1 }); crisisLog(st, day, '请' + _visit.outlet + '的记者进店看了，店里干干净净，报道帮了大忙：' + (c.sub || c.kind), c.id); }
+      else if (_tone === '中性') { heatDelta = -8; quality = 18; crisisLog(st, day, '请' + _visit.outlet + '的记者探了店，报道不偏不倚：' + (c.sub || c.kind), c.id); }
+      else { heatDelta = 20; quality = 0; crisisApplyImpulseDelta(c, { family: -1, tourist: -1 }); crisisLog(st, day, '请' + _visit.outlet + '的记者探店，店里的问题被当场看见，报道更难看了：' + (c.sub || c.kind), c.id); }
+    }
+    crisisFeed(_visit.outlet + '关于' + ((crisisStoreById(c.storeId) || {}).name || '门店') + '的报道出来了。', _tone === '负面' ? '预警' : '经营');
+    crisisBumpEmit('mediaReport', { id: c.id, choice: actId, tone: _tone });
+  }
+  if (actId === 'mediaMeeting') crisisMediaRelationDelta(6); /* v2.28：开沟通会也是在养媒体关系 */
+  c.actions.push({ day: day, actId: actId, by: a.center, cost: cost, tier: actId === 'statement' ? (opts.tier || 'apology') : undefined });
   c.quality += quality;
   c.heat = _crisisClamp(c.heat + heatDelta, 0, CRISIS_PARAMS.heatMax);
+  crisisRecordHeat(c, day); /* v2.28：处置当天的议论落点进走势 */
   crisisLog(st, day, '处置：' + a.label + (cost ? '（' + crisisMoney(cost) + '）' : '') + ' · ' + (c.sub || c.kind), c.id);
   crisisBumpEmit('act', { id: c.id, actId: actId, cost: cost });
   var resolved = crisisTryResolve(c, day);
@@ -1446,6 +1585,247 @@ function crisisMarkStoreClosure(c, days, day) {
   if (!s) return;
   s.crisisClosedUntil = Math.max(s.crisisClosedUntil || 0, day + days);
   c.closureUntil = s.crisisClosedUntil;
+}
+
+/* ================= v2.28 危机公关深水区：舆情监测 / 媒体关系 / 声明三档 / 对手落井下石 =================
+ * 全部挂在已持久化的 crisis 域与案子对象上，存档格式不变、旧档补缺省可读；
+ * 后果只走真实账本：现金走 money、口碑走 customers.addImpulse、抢客/挖角走竞争域写口。 */
+
+/* —— 舆情监测 —— */
+var CRISIS_SENTIMENT_LABEL = ['还算平稳', '有人在议论', '传得挺开', '闹得很大', '全网都在说'];
+function crisisSentimentLevel(heat) {
+  var lines = CRISIS_PARAMS.sentimentLines;
+  for (var i = 0; i < lines.length; i++) if (heat < lines[i]) return i;
+  return lines.length;
+}
+function crisisRecordHeat(c, day) {
+  if (!c) return;
+  if (!Array.isArray(c.heatCurve)) c.heatCurve = [];
+  var heat = Math.round(_crisisClamp(c.heat || 0, 0, CRISIS_PARAMS.heatMax));
+  var last = c.heatCurve[c.heatCurve.length - 1];
+  if (last && last.day === day) last.heat = heat;
+  else c.heatCurve.push({ day: day, heat: heat });
+  if (c.heatCurve.length > 60) c.heatCurve.splice(0, c.heatCurve.length - 60);
+}
+/* 波及范围：涉事店必在内；议论够热时同城其他店也被带上。客层按冲击矩阵
+ * 当前级别行从重到轻排（只列真受影响的层）。 */
+function crisisSentimentScope(c) {
+  var stores = [];
+  var me = crisisStoreById(c.storeId);
+  if (me) stores.push(me);
+  if ((c.heat || 0) >= CRISIS_PARAMS.sentimentSpillHeat && me && me.city) {
+    crisisStoreList().forEach(function (s) { if (s && s.id !== c.storeId && s.city === me.city) stores.push(s); });
+  }
+  var table = CRISIS_PARAMS.impulse[c.kind];
+  var row = table ? (c.level >= 3 ? table.l3 : table.l2) : null;
+  var segs = row ? CRISIS_SEGS.filter(function (sg) { return row[sg] < 0; }).sort(function (a, b) { return row[a] - row[b]; }) : [];
+  return { stores: stores, segs: segs };
+}
+/* 每日议论涨落（内部计量）：无处置时基础升温照旧（heatDailyRise）；议论上热搜
+ * 后发酵更快，主管部门处理中慢慢降温；与媒体关系好报道口径缓、关系差更苛刻；
+ * 声明档位的后续影响在这里兑现（致歉持续降温、冷处理压不住已传开的事态、
+ * 强硬而自家有问题议论不降反升）。当天有处置则不再升温，组合已齐时开始降温。 */
+function crisisHeatDailyDelta(c, day, actedToday) {
+  var P = CRISIS_PARAMS;
+  if (actedToday) return crisisComboMet(c) ? -3 : 0;
+  var delta = P.heatDailyRise;
+  if ((c.heat || 0) >= P.sentimentViralHeat) delta += 3 + Math.floor(crisisSeedRand(day, 'heat|' + c.id) * 3);
+  if (c.level >= 4) delta -= 2;
+  var rel = crisisMediaRelation();
+  if (rel >= 65) delta -= 1;
+  else if (rel <= 35) delta += 2;
+  if (c.statementTier && day <= (c.statementUntil || -1)) {
+    if (c.statementTier === 'apology') delta -= 3;
+    else if (c.statementTier === 'lowkey') delta += (c.level >= 3 || (c.heat || 0) >= 55) ? 6 : -4;
+    else if (c.statementTier === 'hard') delta += crisisCaseTruth(c) === 'ours' ? 2 : -2;
+  }
+  return delta;
+}
+/* 照现状推后三天（玩家提前干预的依据）：假定不再处置、级别不变 */
+function crisisSentimentForecast(c, day) {
+  var heat = c.heat || 0;
+  var probe = { id: c.id, kind: c.kind, level: c.level, heat: heat, statementTier: c.statementTier, statementUntil: c.statementUntil, actions: c.actions || [], smearReal: c.smearReal, sub: c.sub, testDone: c.testDone, testResult: c.testResult };
+  var out = [];
+  for (var i = 1; i <= 3; i++) {
+    probe.heat = heat;
+    heat = _crisisClamp(heat + crisisHeatDailyDelta(probe, day + i, false), 0, CRISIS_PARAMS.heatMax);
+    out.push({ day: day + i, heat: Math.round(heat), level: crisisSentimentLevel(heat) });
+  }
+  return out;
+}
+function crisisSentiment(c) {
+  if (!c) return null;
+  var day = crisisDay();
+  var lv = crisisSentimentLevel(c.heat || 0);
+  var scope = crisisSentimentScope(c);
+  var fc = crisisSentimentForecast(c, day);
+  var trend = fc[2].heat > (c.heat || 0) + 3 ? '照这样下去，议论还会更热' : fc[2].heat < (c.heat || 0) - 3 ? '议论在慢慢凉下来' : '议论大体稳住了';
+  return {
+    level: lv, label: CRISIS_SENTIMENT_LABEL[lv], heat: Math.round(c.heat || 0),
+    curve: (c.heatCurve || []).slice(), forecast: fc, trend: trend,
+    stores: scope.stores.map(function (s) { return s.name; }),
+    segs: scope.segs.map(function (sg) { return CRISIS_SEG_NAME[sg]; }),
+  };
+}
+
+/* —— 媒体关系 —— */
+function crisisMediaRelation() {
+  var st = crisisState();
+  return _crisisClamp(Math.round(st.media.relation), 0, 100);
+}
+function crisisMediaRelationDelta(n) {
+  var st = crisisState();
+  st.media.relation = _crisisClamp(st.media.relation + n, 0, 100);
+  return st.media.relation;
+}
+function crisisMediaRelationLabel() {
+  var rel = crisisMediaRelation();
+  return rel >= 65 ? '和本地媒体处得不错' : rel >= 45 ? '和本地媒体关系平平' : rel >= 30 ? '和本地媒体有点生疏' : '和本地媒体关系紧张';
+}
+/* 这件事到底是谁的问题（生成时已定性，处置只是揭晓）：ours 自家问题 /
+ * theirs 对手抹黑 / notours 查过没问题。声明选档对不对、报道倾向都看它。 */
+function crisisCaseTruth(c) {
+  if (!c) return 'ours';
+  if (c.kind === '抹黑') return c.smearReal ? 'theirs' : 'ours';
+  if (c.kind === '食安' && c.sub === '批次污染' && c.testDone && c.testResult === '未检出') return 'notours';
+  return 'ours';
+}
+/* 报道倾向：关系越好、处置越实在，报道越留情面；反噬与婉拒最伤 */
+function crisisMediaTone(c, choice) {
+  var score = crisisMediaRelation();
+  if (c.statementTier === 'apology') score += 15;
+  if (c.statementTier === 'hard') score += crisisCaseTruth(c) === 'ours' ? -15 : 10;
+  if (crisisHasAct(c, 'compensate')) score += 10;
+  if (c.backlash) score -= 25;
+  if (choice === 'mediaTour') score += 10;
+  if (choice === 'mediaDecline') score -= 20;
+  return score >= 70 ? '正面' : score >= 45 ? '中性' : '负面';
+}
+/* 记者来访触发：事态已传开或议论够热时，本地媒体会上门；同一案子有间隔 */
+function crisisMediaVisitStep(st, day) {
+  st.active.forEach(function (c) {
+    if (!c || c.state !== '进行中' || c.observing) return;
+    if (c.mediaVisit && c.mediaVisit.state === '待答复') return;
+    if (c.level < 3 && (c.heat || 0) < CRISIS_PARAMS.mediaVisitHeat) return;
+    if (day - (c.lastMediaDay || -999) < CRISIS_PARAMS.mediaVisitCooldownDays) return;
+    if (crisisSeedRand(day, 'media|' + c.id) >= CRISIS_PARAMS.mediaVisitChance) return;
+    var outlets = CRISIS_PARAMS.mediaOutlets;
+    var outlet = outlets[Math.floor(crisisSeedRand(0, 'outlet|' + c.id + '|' + day) * outlets.length) % outlets.length];
+    c.mediaVisit = { state: '待答复', day: day, deadlineDay: day + CRISIS_PARAMS.mediaVisitWindowDays, outlet: outlet, choice: '', tone: '' };
+    c.lastMediaDay = day;
+    st.media.visits++;
+    st.media.lastVisitDay = day;
+    crisisLog(st, day, outlet + '的记者找上门来，想就「' + (c.sub || c.kind) + '」做个采访，' + CRISIS_PARAMS.mediaVisitWindowDays + ' 天内要答复', c.id);
+    crisisFeed(outlet + '的记者想采访' + ((crisisStoreById(c.storeId) || {}).name || '门店') + '这件事，答不答应、怎么答，都得尽快拿主意。', '预警');
+    crisisBumpEmit('mediaVisit', { id: c.id, outlet: outlet });
+  });
+}
+/* 记者等不到答复：报道照发，关系也伤 */
+function crisisMediaExpireStep(st, day) {
+  st.active.forEach(function (c) {
+    if (!c || c.state !== '进行中' || !c.mediaVisit || c.mediaVisit.state !== '待答复') return;
+    if (day < c.mediaVisit.deadlineDay) return;
+    c.mediaVisit.state = '已过期';
+    c.mediaVisit.tone = '负面';
+    crisisMediaRelationDelta(-5);
+    c.heat = _crisisClamp(c.heat + 8, 0, CRISIS_PARAMS.heatMax);
+    crisisLog(st, day, c.mediaVisit.outlet + '等不到答复，报道照发了，话说得不太好听：' + (c.sub || c.kind), c.id);
+    crisisFeed(c.mediaVisit.outlet + '没等到我们的答复，报道已经发出来了。', '预警');
+    crisisBumpEmit('mediaExpire', { id: c.id });
+  });
+}
+
+/* —— 声明三档：算不算公开回应（低调冷处理在事态已传开时不算数） —— */
+function crisisStatementCounts(c) {
+  return (c.actions || []).some(function (x) {
+    if (!x || x.actId !== 'statement') return false;
+    if (x.tier === 'lowkey' && c.level >= 3) return false;
+    return true;
+  });
+}
+/* 客层冲击小额落账（媒体报道 / 声明选错档 / 对手散播用）：走 addImpulse，
+ * 与矩阵冲击同一本账（impulseBy 累计、单层封顶 −12；回补最多把净冲击拉回 +2） */
+function crisisApplyImpulseDelta(c, segMap) {
+  if (!c || c.storeId == null) return;
+  if (!c.impulseBy) c.impulseBy = {};
+  CRISIS_SEGS.forEach(function (seg) {
+    var delta = segMap[seg];
+    if (!delta) return;
+    var key = c.storeId + '|' + seg;
+    var already = c.impulseBy[key] || 0;
+    var total = _crisisClamp(already + delta, CRISIS_PARAMS.capPerStoreSeg, 2);
+    var eff = Math.round((total - already) * 100) / 100;
+    if (!eff) return;
+    c.impulseBy[key] = total;
+    var pendBefore = -1;
+    try { pendBefore = ((GAME.state.customers && GAME.state.customers.pending) || []).length; } catch (e) {}
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers && typeof GAME.mut.customers.addImpulse === 'function') {
+        GAME.mut.customers.addImpulse(c.storeId, seg, eff, CRISIS_PARAMS.segLag[seg], 'crisis');
+      }
+    } catch (e) {}
+    if (pendBefore >= 0) {
+      try {
+        var pend = (GAME.state.customers && GAME.state.customers.pending) || [];
+        var got = 0;
+        for (var i = pendBefore; i < pend.length; i++) if (pend[i] && pend[i].storeId === c.storeId && pend[i].seg === seg) got += pend[i].delta;
+        if (got) { if (!c.impulseActualBy) c.impulseActualBy = {}; c.impulseActualBy[key] = Math.round(((c.impulseActualBy[key] || 0) + got) * 100) / 100; }
+      } catch (e) {}
+    }
+  });
+}
+
+/* —— 对手落井下石：危机期间趁机抢客 / 散播 / 挖角（只经竞争域写口） —— */
+function crisisRivalMove(c, brand, kind, day) {
+  var st = crisisState();
+  var storeName = (crisisStoreById(c.storeId) || {}).name || '门店';
+  var move = null;
+  if (kind === 'promo') {
+    var rs = null;
+    try { if (GAME.mut && GAME.mut.rivals && typeof GAME.mut.rivals.startPromo === 'function') rs = GAME.mut.rivals.startPromo(brand.id, { days: 4, kind: '限时活动' }); } catch (e) {}
+    if (rs) move = { day: day, brandId: brand.id, kind: 'promo', text: brand.name + '趁这阵子议论，在附近门店推了限时活动，摆明了抢' + storeName + '的客人' };
+  } else if (kind === 'poach') {
+    var entry = null;
+    try { if (GAME.mut && GAME.mut.rivals && typeof GAME.mut.rivals.poachStart === 'function') entry = GAME.mut.rivals.poachStart(brand.id); } catch (e) {}
+    if (entry) move = { day: day, brandId: brand.id, kind: 'poach', text: brand.name + '趁乱找上了我们的员工，开价挖人' };
+  }
+  if (!move) { /* 抢客/挖角没成（对手自有闸门），退到散播：花钱把议论再炒热 */
+    var spend = Math.round(CRISIS_PARAMS.rivalSpreadCostMin + crisisSeedRand(day, 'spread|' + c.id + '|' + brand.id) * (CRISIS_PARAMS.rivalSpreadCostMax - CRISIS_PARAMS.rivalSpreadCostMin));
+    var paid = false;
+    try { if (GAME.mut && GAME.mut.rivals && typeof GAME.mut.rivals.externalSpend === 'function') paid = GAME.mut.rivals.externalSpend(brand.id, spend, 'crisis-spread', brand.name + '趁机散播' + storeName + '的负面说法'); } catch (e) {}
+    if (!paid) return null;
+    var softened = crisisMediaRelation() >= 65; /* 与媒体关系好，散播的话有人帮着澄清 */
+    c.heat = _crisisClamp(c.heat + (softened ? 6 : 12), 0, CRISIS_PARAMS.heatMax);
+    if (!softened) crisisApplyImpulseDelta(c, { student: -1, tourist: -1 });
+    move = { day: day, brandId: brand.id, kind: 'spread', spend: spend, text: brand.name + '花了 ' + crisisMoney(spend) + ' 趁机散播' + storeName + '的负面说法，议论又热了' };
+  }
+  if (!Array.isArray(c.rivalMoves)) c.rivalMoves = [];
+  c.rivalMoves.push(move);
+  c.lastRivalMoveDay = day;
+  crisisLog(st, day, '对手落井下石：' + move.text, c.id);
+  crisisFeed(move.text + '。', '预警');
+  crisisBumpEmit('rivalPile', { id: c.id, brandId: brand.id, kind: move.kind });
+  return move;
+}
+function crisisRivalPileStep(st, day) {
+  var brands = crisisRivalBrands().filter(function (b) { return b && (b.aggr || 0) >= CRISIS_PARAMS.rivalPileAggrMin && (b.cash || 0) >= CRISIS_PARAMS.rivalSpreadCostMin; })
+    .sort(function (a, b) { return (b.aggr || 0) - (a.aggr || 0); });
+  if (!brands.length) return;
+  st.active.forEach(function (c) {
+    if (!c || c.state !== '进行中' || c.observing || c.level < 2) return;
+    if ((c.rivalMoves || []).length >= CRISIS_PARAMS.rivalPileMaxMoves) return;
+    if (day - (c.lastRivalMoveDay || -999) < CRISIS_PARAMS.rivalPileCooldownDays) return;
+    var chance = CRISIS_PARAMS.rivalPileChance * (c.level >= 3 ? 1.6 : 1) * ((c.heat || 0) >= 65 ? 1.4 : 1);
+    if (c.statementTier === 'apology' && crisisHasAct(c, 'compensate')) chance *= 0.5; /* 处置得实在，对手无从下手 */
+    for (var i = 0; i < brands.length; i++) {
+      var b = brands[i];
+      if (c.kind === '抹黑' && b.id === c.rivalBrandId) continue; /* 抹黑的正主已经在出手，不重复叠 */
+      if (crisisSeedRand(day, 'pile|' + c.id + '|' + b.id) >= chance) continue;
+      var kinds = ['promo', 'spread', 'poach'];
+      var kind = kinds[Math.floor(crisisSeedRand(day, 'pileKind|' + c.id + '|' + b.id) * kinds.length) % kinds.length];
+      if (crisisRivalMove(c, b, kind, day)) return; /* 一天至多一家落井下石 */
+    }
+  });
 }
 
 /* ================= 日推进（稿 §9）：权重判定 → 苗头；窗口到期 → 升级 ================= */
@@ -1506,6 +1886,7 @@ function crisisDayStep(st, day) {
       crisisCheckStatementBacklash(c, day); // 二期 · 声明与结论矛盾时反噬（热度 +20、冲击加倍）
     }
     if (c.observing && c.level === 1) {
+      crisisRecordHeat(c, day); /* v2.28：观察期议论走势照记，议论本身不再升温 */
       if (day >= c.deadlineDay) crisisClose(c.id, '已平息');
       return;
     }
@@ -1520,7 +1901,7 @@ function crisisDayStep(st, day) {
     }
     /* v2.5 · 批次检出隐瞒规则（稿 §6.4）：检出后未在当日发声明或封存，次日日界直接升 4 级 */
     if (c.kind === '食安' && c.sub === '批次污染' && c.testDone && c.testResult === '检出' && !c.batchSealed && !c.concealEscalated && typeof c.testDay === 'number' && day > c.testDay) {
-      var _stated = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && typeof x.day === 'number' && x.day <= c.testDay; });
+      var _stated = (c.actions || []).some(function (x) { return x && x.actId === 'statement' && x.tier !== 'lowkey' && typeof x.day === 'number' && x.day <= c.testDay; }); // v2.28：冷处理不算公开检出结果
       if (!_stated) {
         c.concealEscalated = true;
         while (c.level < 4 && c.state === '进行中') { var _up2 = crisisEscalate(c.id); if (!_up2) break; }
@@ -1530,13 +1911,19 @@ function crisisDayStep(st, day) {
       }
     }
     var actedToday = c.actions.some(function (x) { return x.day === day; });
-    if (!actedToday) c.heat = Math.min(P.heatMax, c.heat + P.heatDailyRise);
+    /* v2.28：议论涨落按舆情监测口径（声明档位/媒体关系/发酵程度共同作用） */
+    c.heat = _crisisClamp(c.heat + crisisHeatDailyDelta(c, day, actedToday), 0, P.heatMax);
     if (day >= c.deadlineDay) {
-      if (crisisComboMet(c) && crisisQualityMet(c)) { crisisTryResolve(c, day); return; }
+      if (crisisComboMet(c) && crisisQualityMet(c)) { crisisTryResolve(c, day); crisisRecordHeat(c, day); return; }
       var up = crisisEscalate(c.id);
       if (!up && c.state === '进行中') c.deadlineDay = day + 1; // 保护期/频率闸门：留在本级，明日再判
     }
+    crisisRecordHeat(c, day); /* v2.28：逐日议论落点 */
   });
+  /* ②·五 v2.28 深水区日推进：记者过期答复 → 对手落井下石 → 记者来访触发 */
+  crisisMediaExpireStep(st, day);
+  crisisRivalPileStep(st, day);
+  crisisMediaVisitStep(st, day);
   /* ③ 信号现算 → 新苗头（种子确定性：按 日 + 事件 id 判定） */
   var list = crisisStoreList();
   var laborTarget = null, laborWorst = -1;
@@ -1629,7 +2016,13 @@ function crisisCenterItems(center) {
       if (id === 'revisit') return false; // 进行中不推复访（稿 §6.1 禁用条件）
       if (!crisisActAvailable(c, id)) return false; // 二期 · 反制链只给当前可做的动作
       return !crisisHasAct(c, id) || id === 'compensate' || id === 'rectify';
-    }).map(function (id) { return { actId: id, label: CRISIS_ACTIONS[id].label, cost: crisisActCost(id, c, {}) }; });
+    }).flatMap(function (id) {
+      /* v2.28：声明在工作台直接给三档选择，不藏进详情 */
+      if (id === 'statement') return Object.keys(CRISIS_STATEMENT_TIERS).map(function (tier) {
+        return { actId: 'statement', tier: tier, label: '声明·' + CRISIS_STATEMENT_TIERS[tier].label, cost: CRISIS_STATEMENT_TIERS[tier].cost };
+      });
+      return [{ actId: id, label: CRISIS_ACTIONS[id].label, cost: crisisActCost(id, c, {}) }];
+    });
     items.push({ caseId: c.id, title: crisisCaseTitle(c), levelLabel: CRISIS_LEVEL_LABEL[c.level], daysLeft: crisisDaysLeft(c, day), actions: acts, closedUntil: c.closureUntil || 0 });
   });
   crisisState().omens.forEach(function (o) {
@@ -1655,7 +2048,7 @@ function crisisWorkbenchHTML(center) {
       '<span style="color:var(--mut);font-weight:600">还剩 ' + it.daysLeft + ' 天</span>' +
       (it.closedUntil ? '<span class="pill">整顿中</span>' : '') +
       '<span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + (it.caseId || it.omenId) + '">看看详情</button>' + it.actions.map(function (a) {
-        return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + (it.caseId || it.omenId) + '" style="margin-left:6px">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
+        return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + (it.caseId || it.omenId) + '"' + (a.tier ? ' data-crisis-tier="' + a.tier + '"' : '') + ' style="margin-left:6px">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + '</button>';
       }).join('') + '</span></div></div>';
   }).join('');
 }
@@ -1663,7 +2056,7 @@ function crisisBindWorkbench(el, rerender) {
   if (!el || typeof el.querySelectorAll !== 'function') return;
   el.querySelectorAll('[data-crisis-act]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
+      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, b.dataset.crisisTier ? { tier: b.dataset.crisisTier } : {});
       try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
       if (typeof rerender === 'function') rerender();
     });
@@ -1708,11 +2101,11 @@ function crisisMissingActs(c) {
   if (c.kind === '监管') {
     if (c.level === 2) {
       if (!c.fakeSettled) {
-        if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'lawyerLetter') && !crisisHasAct(c, 'fakeSettle') && !crisisHasAct(c, 'fakeLitigate')) missing.push('发一份公开声明，或发律师函，或跟打假人了结');
+        if (!crisisStatementCounts(c) && !crisisHasAct(c, 'lawyerLetter') && !crisisHasAct(c, 'fakeSettle') && !crisisHasAct(c, 'fakeLitigate')) missing.push('发一份公开声明，或发律师函，或跟打假人了结');
         if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
       }
     } else if (c.level === 3) {
-      if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+      if (!crisisStatementCounts(c)) missing.push('发一份公开声明');
       if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
       if (!crisisHasAct(c, 'regulatorComm')) missing.push('跟主管部门沟通并报备整改');
     } else if (c.level === 4) {
@@ -1725,9 +2118,9 @@ function crisisMissingActs(c) {
   }
   if (c.kind === '食安' && c.sub === '批次污染') {
     if (c.level === 2) {
-      if (!c.batchSealed && !(crisisHasAct(c, 'statement') && crisisHasAct(c, 'thirdTest'))) missing.push('把有问题的那批货封存起来，或先发声明并做第三方检测');
+      if (!c.batchSealed && !(crisisStatementCounts(c) && crisisHasAct(c, 'thirdTest'))) missing.push('把有问题的那批货封存起来，或先发声明并做第三方检测');
     } else if (c.level === 3) {
-      if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+      if (!crisisStatementCounts(c)) missing.push('发一份公开声明');
       if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
       if (!c.batchSealed) missing.push('把有问题的那批货封存起来');
       if (!c.recallDone) missing.push('发起召回，把涉事的货都收回来');
@@ -1742,9 +2135,9 @@ function crisisMissingActs(c) {
   }
   if (c.level === 2) {
     if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
-    if (!crisisHasAct(c, 'statement') && !crisisHasAct(c, 'verify')) missing.push('发一份公开声明，或先把差评核查一遍');
+    if (!crisisStatementCounts(c) && !crisisHasAct(c, 'verify')) missing.push('发一份公开声明，或先把差评核查一遍');
   } else if (c.level === 3) {
-    if (!crisisHasAct(c, 'statement')) missing.push('发一份公开声明');
+    if (!crisisStatementCounts(c)) missing.push('发一份公开声明');
     if (!crisisHasAct(c, 'investigation')) missing.push('立项内部调查');
     if (!crisisHasAct(c, 'compensate')) missing.push('安抚涉事顾客');
   } else if (c.level === 4) {
@@ -1808,14 +2201,19 @@ function crisisDetailActs(c) {
     if (!crisisActAvailable(c, id)) return false; // 二期 · 反制链只给当前可做的动作
     if (crisisHasAct(c, id) && id !== 'compensate' && id !== 'rectify') return false; // 做过的隐藏（赔偿与整改可重复）
     return true;
-  }).map(function (id) {
+  }).flatMap(function (id) {
     var a = CRISIS_ACTIONS[id];
-    if (id === 'holdAccountable' && !c.findingReady) return null; // 结论未出时不给按钮，调查行另作提示
+    if (id === 'holdAccountable' && !c.findingReady) return []; // 结论未出时不给按钮，调查行另作提示
+    /* v2.28：声明三档并排给选，每档一句话说清代价与风险（游戏世界说法） */
+    if (id === 'statement') return Object.keys(CRISIS_STATEMENT_TIERS).map(function (tier) {
+      var t = CRISIS_STATEMENT_TIERS[tier];
+      return { actId: 'statement', tier: tier, label: '声明·' + t.label, cost: t.cost, disabled: '', hint: '（' + t.hint + '）' };
+    });
     var label = id === 'holdAccountable' ? crisisAccountabilityLabel(c) : a.label;
     var disabled = '', hint = '';
-    if (id === 'mediaMeeting' && !crisisHasAct(c, 'statement')) { disabled = ' disabled'; hint = '（先发公开声明）'; }
-    return { actId: id, label: label, cost: crisisActCost(id, c, {}), disabled: disabled, hint: hint };
-  }).filter(Boolean);
+    if (id === 'mediaMeeting' && !crisisStatementCounts(c)) { disabled = ' disabled'; hint = '（先发公开声明）'; }
+    return [{ actId: id, label: label, cost: crisisActCost(id, c, {}), disabled: disabled, hint: hint }];
+  });
 }
 /* 一条危机/苗头的全貌（统一处置详情入口）：出了什么事、还剩几天、已做了什么、
  * 还差什么、已花多少钱；已结案的给结案小结。宿主挂点见 SPLICE P8–P11。 */
@@ -1851,7 +2249,7 @@ function crisisDetailHTML(targetId) {
     if (c.actions.length) {
       h += '<div style="font-size:12.5px;margin-top:6px">已经做了：' + c.actions.map(function (x) {
         var a = CRISIS_ACTIONS[x.actId];
-        var label = x.actId === 'holdAccountable' ? crisisAccountabilityLabel(c) : (a ? a.label : x.actId);
+        var label = x.actId === 'holdAccountable' ? crisisAccountabilityLabel(c) : x.actId === 'statement' && x.tier && CRISIS_STATEMENT_TIERS[x.tier] ? '声明·' + CRISIS_STATEMENT_TIERS[x.tier].label : (a ? a.label : x.actId);
         return label + (x.cost ? ' ' + crisisMoney(x.cost) : '');
       }).join('、') + '。</div>';
     } else {
@@ -1879,11 +2277,31 @@ function crisisDetailHTML(targetId) {
       }
     }
     if (c.backlash) h += '<div style="font-size:12.5px;margin-top:6px">之前那份声明和查出来的情况对不上，议论又热起来了。</div>';
+    /* v2.28 · 舆情监测：议论档位 + 最近走势（柱子越高议论越热，不贴数值）+ 波及门店/客层 + 照现状的走向 */
+    var _sent = crisisSentiment(c);
+    var _bars = _sent.curve.slice(-10).map(function (pt) {
+      var bh = Math.max(4, Math.round(pt.heat * 0.4));
+      return '<span title="第 ' + pt.day + ' 天" style="display:inline-block;width:10px;height:' + bh + 'px;margin-right:3px;vertical-align:bottom;background:var(--warn,#e0a030);border-radius:2px 2px 0 0"></span>';
+    }).join('');
+    h += '<div style="font-size:12.5px;margin-top:6px">外面的议论：' + _sent.label + '。' + _sent.trend + '，现在处置还来得及。</div>';
+    h += '<div style="margin-top:4px">' + _bars + '<span style="font-size:11.5px;color:var(--mut);margin-left:6px">最近几天的议论走势，柱子越高议论越热</span></div>';
+    h += '<div style="font-size:12.5px;margin-top:4px">波及的店：' + _sent.stores.join('、') + (_sent.segs.length ? '；最在意这事的客人是' + _sent.segs.slice(0, 2).join('和') : '') + '。</div>';
+    /* v2.28 · 媒体关系与记者来访 */
+    h += '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">' + crisisMediaRelationLabel() + '。</div>';
+    if (c.mediaVisit && c.mediaVisit.state === '待答复') {
+      h += '<div style="font-size:12.5px;margin-top:6px">' + c.mediaVisit.outlet + '的记者找上门来想做采访，还剩 ' + Math.max(0, c.mediaVisit.deadlineDay - day) + ' 天要答复，拖着不答报道照发。</div>';
+    } else if (c.mediaVisit && c.mediaVisit.state === '已答复') {
+      h += '<div style="font-size:12.5px;margin-top:6px">' + c.mediaVisit.outlet + '的报道已经出来了，' + (c.mediaVisit.tone === '正面' ? '写得还算公道' : c.mediaVisit.tone === '中性' ? '不偏不倚' : '写得很难听') + '。</div>';
+    }
+    /* v2.28 · 对手落井下石记录 */
+    (c.rivalMoves || []).forEach(function (mv) {
+      h += '<div style="font-size:12.5px;margin-top:4px">第 ' + mv.day + ' 天，' + mv.text + '。</div>';
+    });
     var missing = crisisMissingActs(c);
     h += '<div style="font-size:12.5px;margin-top:6px">' + (missing.length ? '要把事态压回去，还差：' + missing.join('、') + '。' : '该做的都做了，等事态平息。') + '</div>';
     var acts = crisisDetailActs(c);
     h += '<div style="margin-top:8px">' + acts.map(function (a) {
-      return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + c.id + '"' + a.disabled + ' style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + a.hint + '</button>';
+      return '<button class="actBtn" data-crisis-act="' + a.actId + '" data-crisis-target="' + c.id + '"' + (a.tier ? ' data-crisis-tier="' + a.tier + '"' : '') + a.disabled + ' style="margin:0 6px 6px 0">' + a.label + (a.cost ? ' ' + crisisMoney(a.cost) : '') + a.hint + '</button>';
     }).join('') + '</div>';
     h += '<div style="font-size:12.5px;color:var(--mut);margin-top:4px">到现在一共花了 ' + crisisMoney(crisisSpent(c)) + '。</div>';
   } else {
@@ -1897,7 +2315,7 @@ function crisisDetailHTML(targetId) {
 function crisisOverviewHTML() {
   var day = crisisDay();
   var st = crisisState();
-  var h = '';
+  var h = '<div style="font-size:12.5px;color:var(--mut);padding:4px 0">' + crisisMediaRelationLabel() + '。</div>'; // v2.28 媒体关系常驻可见
   var act = crisisActive();
   act.slice().sort(function (a, b) { return (b.level - a.level) || (crisisDaysLeft(a, day) - crisisDaysLeft(b, day)); }).forEach(function (c) {
     h += '<div class="revCard glass" style="margin-bottom:8px"><div class="rh"><span class="pill warn">' + CRISIS_LEVEL_LABEL[c.level] + '</span><span>' + crisisCaseTitle(c) + '</span><span style="color:var(--mut);font-weight:600">还剩 ' + crisisDaysLeft(c, day) + ' 天</span><span style="margin-left:auto"><button class="actBtn" data-crisis-detail="' + c.id + '">去处理</button></span></div></div>';
@@ -1964,7 +2382,7 @@ function crisisBindDetail(el, rerender, onBack) {
   if (!el || typeof el.querySelectorAll !== 'function') return;
   el.querySelectorAll('[data-crisis-act]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, {});
+      var r = crisisAct(b.dataset.crisisTarget, b.dataset.crisisAct, b.dataset.crisisTier ? { tier: b.dataset.crisisTier } : {});
       try { if (typeof toastMsg === 'function') toastMsg(r.ok ? '✔ 已处理。' : (r.reason || '没能处理')); } catch (e) {}
       if (typeof rerender === 'function') rerender();
     });
@@ -1994,6 +2412,9 @@ try {
     GAME.sel.crisisTopAlert = crisisTopAlert;
     GAME.sel.crisisOutcome = function (caseId) { var c = crisisFindCase(caseId); return c ? crisisOutcome(c) : null; };
     /* 二期读口：估值报告风险提示清单 / 银行危机加点 / 上市状态 */
+    /* v2.28 深水区读口：议论走势/波及/走向、媒体关系 */
+    GAME.sel.crisisSentiment = function (caseId) { var c = crisisFindCase(caseId); return c ? crisisSentiment(c) : null; };
+    GAME.sel.crisisMediaRelation = crisisMediaRelation;
     GAME.sel.crisisMajorRecent = crisisMajorRecent;
     GAME.sel.crisisBankSurchargeBp = function () { return CRISIS_PARAMS.bankCrisisSurchargeBp; };
     GAME.sel.crisisIsListed = crisisIsListed;
@@ -2005,6 +2426,9 @@ try {
       close: function (caseId, how) { return crisisClose(caseId, how); },
       /* 二期：抹黑查证属实后的反制索赔（稿 §8.1），走 crisisAct('counterClaim') 全流程 */
       counterClaim: function (caseId) { var r = crisisAct(caseId, 'counterClaim', {}); return r.ok ? r : false; },
+      /* v2.28：声明三档与记者答复的直达口（与 act 同一结算） */
+      statement: function (caseId, tier) { return crisisAct(caseId, 'statement', { tier: tier }); },
+      mediaChoice: function (caseId, choice) { return crisisAct(caseId, choice, {}); },
     };
   }
 } catch (e) {}
@@ -2030,5 +2454,10 @@ var CRISIS = {
   isListed: crisisIsListed, shareShock: crisisApplyShareShock,
   majorRecent: crisisMajorRecent, counterClaim: crisisCounterClaim,
   actAvailable: crisisActAvailable, smearStep: crisisSmearStep,
+  /* v2.28 深水区 */
+  sentiment: crisisSentiment, sentimentLevel: crisisSentimentLevel,
+  mediaRelation: crisisMediaRelation, mediaRelationLabel: crisisMediaRelationLabel,
+  mediaTone: crisisMediaTone, statementTiers: CRISIS_STATEMENT_TIERS,
+  caseTruth: crisisCaseTruth, rivalMove: crisisRivalMove,
 };
 CRISIS_READY = true;

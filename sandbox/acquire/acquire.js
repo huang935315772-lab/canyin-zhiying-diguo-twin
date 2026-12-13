@@ -115,6 +115,11 @@ var ACQ_PARAMS = {
   brandIntegCostPerStoreYuan: 18000,
   brandIntegRampStart: 0.7,
   brandChurnRateKeep: 0.05, brandChurnRateRebrand: 0.12,
+  /* 被收购品牌员工逐人进花名册（v2.28）：岗位配比与门店在岗个体
+   * 同口径（店长 1、厨师约三成、收银约一成半、其余服务员）；
+   * 月薪带以遣散月工资基数 severWageYuan（门店员工月均）为锚，
+   * 按岗位拉开，全店均值落在基数附近，不另编一套工资数。 */
+  staffSalaryYuan: { manager: [8000, 10000], chef: [5000, 6500], cashier: [4000, 4700], server: [3800, 4500] },
   depositPctMin: 5, depositPctMax: 10, depositPctDefault: 8, // 定金比例（§6.3/§13）
   exclusiveDays: 20,          // 排他期（§6.3 取 15–30 天中值）
   closeDueDays: 3,            // 签约后交割准备天数（证照过户任务）
@@ -816,6 +821,107 @@ function acqRejectDD(dealId, opinion) {
     return { ok: true, dealId: deal.id, note: '复核驳回了，报告不采纳，完整版尽调费已付退不回来' };
   }
   return { ok: false, reason: '这笔交易眼下没有等着批的完整版尽调单' };
+}
+/* 法务工作台待审清单（v2.28，同 v2.25 加盟细查口径）：完整版尽调
+ * 下单审批 + 报告复核都在这里列出，界面与只读口共用；批/驳走
+ * acqApproveDD / acqRejectDD（法务没核完批不了、批下来才扣费
+ * 下单、复核过结论才生效），不走通用审批按钮绕开日子闸门。
+ * 查证中的单子一并列出进度，等报告到了自动进待复核。 */
+function acqLegalPending() {
+  var st = acqState();
+  var out = [];
+  st.deals.forEach(function (deal) {
+    if (!deal) return;
+    acqPollLegalDD(deal);
+    if (deal.stage === '尽调中' && deal.ddState === '查证中' && deal.ddDoneDay && acqDay() >= deal.ddDoneDay) {
+      acqFinishDD(deal);
+      acqPollLegalDD(deal);
+    }
+    var t = acqDealTarget(deal);
+    var name = deal.targetName || (t && t.name) || deal.targetRef || '';
+    if (deal.ddState === '法务审批中') {
+      out.push({
+        dealId: deal.id, targetName: name, kind: '下单审批',
+        readyDay: deal.ddApprReadyDay || 0, approvalId: deal.ddApprId || null,
+        amountYuan: Math.round((deal.ddQuoteFeeC || 0) / 100),
+        days: deal.ddQuoteDays || 0, storeCount: t ? t.storeCount : 0,
+        note: deal.ddNote || '',
+      });
+    } else if (deal.ddState === '待法务复核') {
+      var rep = deal.ddPendingReport || null;
+      out.push({
+        dealId: deal.id, targetName: name, kind: '报告复核',
+        readyDay: deal.ddReviewReadyDay || 0, approvalId: deal.ddReviewApprId || null,
+        amountYuan: 0, grade: rep ? rep.overallGrade : '',
+        findings: rep ? rep.findings.length : 0,
+        fixC: rep ? rep.fixTotalC : 0,
+        storeCount: t ? t.storeCount : 0, note: deal.ddNote || '',
+      });
+    }
+  });
+  return out;
+}
+function acqLegalChecking() {
+  var st = acqState();
+  var out = [];
+  st.deals.forEach(function (deal) {
+    if (deal && deal.stage === '尽调中' && deal.ddState === '查证中' && deal.ddTier === 'full') {
+      var t = acqDealTarget(deal);
+      out.push({
+        dealId: deal.id, targetName: deal.targetName || (t && t.name) || deal.targetRef || '',
+        doneDay: deal.ddDoneDay || 0,
+      });
+    }
+  });
+  return out;
+}
+function acqLegalPendingHTML() {
+  var pend = acqLegalPending();
+  var checking = acqLegalChecking();
+  var html = '<h4>等着批的完整版尽调单</h4>';
+  if (pend.length) {
+    html += pend.map(function (x) {
+      var ready = acqDay() >= x.readyDay;
+      var line = x.kind === '下单审批'
+        ? '「' + acqEsc(x.targetName) + '」' + (x.storeCount ? '（' + x.storeCount + ' 家店）' : '') +
+          '· 请做完整版尽职调查，尽调费 ' + acqMoneyC(x.amountYuan * 100) + '，批下来才下单扣费，预计 ' + x.days + ' 天出报告'
+        : '「' + acqEsc(x.targetName) + '」· 完整版尽调报告复核，结论「' + acqEsc(x.grade) + '」，查实问题 ' +
+          x.findings + ' 项、修复成本约 ' + acqMoneyC(x.fixC) + '；批过结论才算数，驳回报告不采纳、尽调费退不回来';
+      var when = ready ? '法务已经看完，可以批了' : '法务正在看，预计 ' + acqFmtDate(x.readyDay) + ' 起能批';
+      return '<div class="kvR"><span>' + line + '</span><b>' + when + (x.note ? ' · ' + acqEsc(x.note) : '') + '</b></div><div>' +
+        '<button class="actBtn" data-acq-legal-ok="' + acqEsc(x.dealId) + '" style="margin:4px 6px 0 0;min-height:44px">' +
+        (x.kind === '下单审批' ? '批了，做完整版尽调' : '复核通过，结论生效') + '</button>' +
+        '<button class="actBtn red" data-acq-legal-no="' + acqEsc(x.dealId) + '" style="margin:4px 6px 0 0;min-height:44px">' +
+        (x.kind === '下单审批' ? '驳回，不查了（不扣钱）' : '复核驳回，报告不采纳') + '</button></div>';
+    }).join('');
+  } else {
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700">眼下没有等着批的完整版尽调单。</div>';
+  }
+  if (checking.length) {
+    html += checking.map(function (x) {
+      return '<div class="kvR"><span>「' + acqEsc(x.targetName) + '」· 完整版尽调进行中</span><b>预计 ' +
+        acqFmtDate(x.doneDay) + ' 出报告，报告到后还要法务复核</b></div>';
+    }).join('');
+  }
+  return html;
+}
+function acqBindLegalPending(el, redraw) {
+  if (!el || typeof el.querySelectorAll !== 'function') return false;
+  function done(r) {
+    try { if (typeof toastMsg === 'function') toastMsg(r && r.ok ? r.note : ((r && r.reason) || '这单还没办成')); } catch (e) {}
+    if (typeof redraw === 'function') redraw();
+    else {
+      el.innerHTML = acqLegalPendingHTML();
+      acqBindLegalPending(el, redraw);
+    }
+  }
+  el.querySelectorAll('[data-acq-legal-ok]').forEach(function (b) {
+    b.addEventListener('click', function () { done(acqApproveDD(b.getAttribute('data-acq-legal-ok'))); });
+  });
+  el.querySelectorAll('[data-acq-legal-no]').forEach(function (b) {
+    b.addEventListener('click', function () { done(acqRejectDD(b.getAttribute('data-acq-legal-no'))); });
+  });
+  return true;
 }
 function acqStartDD(targetId, tierOrOpts) {
   var tier = 'basic';
@@ -1828,6 +1934,8 @@ function acqChooseIntegMode(dealId, mode, opts) {
   var st = acqState();
   var holding = null;
   st.holdings.forEach(function (h) { if (h.dealId === deal.id) holding = h; });
+  /* 交割后员工逐人进花名册（v2.28），再启动整合期流失计划 */
+  r.staffRoster = acqSyncAcquiredStaff(deal, t, mode, r.storeIds || [], holding);
   if (holding) acqSetupBrandIntegration(deal, t, mode, r.storeIds || [], holding);
   var exit = acqBrandExitRival(deal, t, mode);
   /* 外卖/平台孤儿清理：对手实体店若在平台或配送里留有记录，一并摘除；
@@ -2807,6 +2915,229 @@ function acqBrandExitRival(deal, t, mode) {
   acqFeed(t.name + '整体并入行无疆，广州 ' + t.storeCount + ' 家店换了主人，这个牌子退出竞争。');
   return { brandId: deal.brandId, removedRivalStores: removedStores, mode: mode };
 }
+/* 被收购品牌员工逐人进花名册（v2.28）：交割并入的每家店，按店里
+ * 真实人数逐人生成记录，两处同人同账——
+ * ① 员工花名册（GAME.state.employees.list，与总部员工同字段：
+ *    姓名/岗位/薪资/能力/绩效/风险等，另带门店与原品牌标记，
+ *    部门归运营管理中心管辖，岗位槽位用门店岗位本身、不占总部
+ *    编制槽位）；人才总览、员工档案、面谈挽留、加薪审批都能
+ *    作用到这些人。
+ * ② 门店在岗个体（GAME.state.sim2.emp3.staff[storeId]，与既有
+ *    门店员工同形状：role/skill/shift 等，另带姓名/岗位/薪资），
+ *    店里排班与出餐照常用这些人；岗位配比与既有补齐口径一致，
+ *    之后 emp3EnsureStore 幂等补齐不会重复生成。
+ * 人数以交割时门店 staff 计数为准逐店对齐；整合期流失时两处
+ * 同步减人（见 acqChurnAcquiredStaff），计数与花名册始终一致。
+ * 旧档（v2.27 已交割、只有计数）由整合推进时按当前人数补齐一次，
+ * holding.staffRosterSynced 标记防重复。关店处置的人不进花名册
+ * （遣散口径不变）。 */
+var ACQ_STAFF_SURN = ['王', '李', '张', '刘', '陈', '杨', '黄', '周', '吴', '徐', '孙', '胡', '朱', '高', '林', '何', '郭', '马', '罗', '梁', '宋', '郑', '谢', '韩', '唐', '冯', '于', '董', '萧', '程', '曹', '袁', '邓', '许', '傅', '沈', '曾', '彭', '吕', '苏', '卢', '蒋', '蔡', '贾', '丁', '魏', '薛', '叶', '阎', '余'];
+var ACQ_STAFF_GIVEN = ['伟', '芳', '娜', '敏', '静', '磊', '洋', '艳', '勇', '杰', '涛', '明', '超', '雪', '晨', '阳', '志强', '晓东', '丽华', '建国', '小红', '建军', '玉兰', '志远', '文博', '子涵', '雨泽', '思远', '一诺', '浩然', '欣怡', '嘉琪', '梓航', '天宇', '雨萱', '俊杰', '婉婷', '子豪', '诗涵', '宇轩', '梦琪', '天翔', '雪儿', '博文', '思琪', '嘉豪', '晓彤', '志豪', '丽娟', '建华', '晓峰', '丽丽', '海涛', '春梅', '文杰', '慧敏', '志刚', '玉梅', '立军', '晓燕'];
+var ACQ_STAFF_ROLES = [
+  { role: 'manager', pos: '店长', level: '经理', skillLo: 70, skillSpan: 26 },
+  { role: 'chef', pos: '厨师', level: '主管', skillLo: 45, skillSpan: 46 },
+  { role: 'cashier', pos: '收银员', level: '中级', skillLo: 40, skillSpan: 51 },
+  { role: 'server', pos: '服务员', level: '中级', skillLo: 40, skillSpan: 51 },
+];
+function acqStaffRoleCounts(staffN) {
+  var chefs = Math.max(1, Math.round(staffN * 0.3));
+  var cashiers = Math.max(1, Math.round(staffN * 0.15));
+  if (1 + chefs + cashiers > staffN) cashiers = Math.max(0, staffN - 1 - chefs);
+  var servers = Math.max(0, staffN - 1 - chefs - cashiers);
+  return { manager: staffN > 0 ? 1 : 0, chef: staffN > 0 ? chefs : 0, cashier: cashiers, server: servers };
+}
+function acqEmpRosterList() {
+  try {
+    if (typeof GAME === 'undefined' || !GAME.state || !GAME.state.employees) return null;
+    if (!Array.isArray(GAME.state.employees.list)) {
+      /* 花名册还没种子时先让总部花名册正常生成，再往里加人；
+       * 直接把收购员工塞成第一批会挡住总部种子（seedTalent 见
+       * list 非空就跳过）。种子函数不在场时宁可只同步门店个体。 */
+      try { if (typeof seedTalent === 'function') seedTalent(); } catch (e) {}
+    }
+    return Array.isArray(GAME.state.employees.list) ? GAME.state.employees.list : null;
+  } catch (e) { return null; }
+}
+function acqSyncAcquiredStaff(deal, t, mode, storeIds, holding) {
+  var result = { people: 0, stores: 0, managers: [] };
+  if (!deal || mode === 'close' || !storeIds || !storeIds.length) return result;
+  if (holding && holding.staffRosterSynced) return result;
+  var day = acqDay();
+  var list = acqOwnStores();
+  var roster = acqEmpRosterList();
+  var usedNames = {};
+  if (roster) roster.forEach(function (e) { if (e && e.name) usedNames[e.name] = 1; });
+  var maxEmpId = 0;
+  if (roster) roster.forEach(function (e) { if (e && typeof e.id === 'number' && e.id > maxEmpId) maxEmpId = e.id; });
+  var emp3Staff = null;
+  try {
+    if (GAME.state.sim2) {
+      if (!GAME.state.sim2.emp3 || typeof GAME.state.sim2.emp3 !== 'object') GAME.state.sim2.emp3 = { staff: {} };
+      if (!GAME.state.sim2.emp3.staff || typeof GAME.state.sim2.emp3.staff !== 'object') GAME.state.sim2.emp3.staff = {};
+      emp3Staff = GAME.state.sim2.emp3.staff;
+    }
+  } catch (e) { emp3Staff = null; }
+  var brandName = String((t && t.name) || deal.targetName || '').replace(/（\d+ 家店）$/, '');
+  storeIds.forEach(function (sid, storeIx) {
+    var store = null;
+    list.forEach(function (x) { if (String(x.id) === String(sid)) store = x; });
+    if (!store) return;
+    var src = (t && t.stores && t.stores[storeIx]) || {};
+    var staffN = Math.max(0, Math.round(store.staff || 0));
+    if (!staffN) return;
+    /* 已有逐人记录（重复调用/旧档已补过）只对齐缺口，不重复生成 */
+    var existing = roster ? roster.filter(function (e) {
+      return e && e.acqDealId === deal.id && String(e.storeId) === String(sid) && e.status !== '离职';
+    }).length : 0;
+    var existing3 = (emp3Staff && Array.isArray(emp3Staff[sid])) ? emp3Staff[sid].length : 0;
+    if (existing >= staffN && existing3 >= staffN) { result.stores++; return; }
+    var counts = acqStaffRoleCounts(staffN);
+    var rng = acqRng(acqHash('acqstaff|' + deal.id + '|' + sid));
+    var seq = 0;
+    var perRole = { manager: 0, chef: 0, cashier: 0, server: 0 };
+    var shiftFlip = 0;
+    ACQ_STAFF_ROLES.forEach(function (rd) {
+      for (var k = 0; k < (counts[rd.role] || 0); k++) {
+        perRole[rd.role]++;
+        seq++;
+        var name = '';
+        for (var tries = 0; tries < 60; tries++) {
+          name = ACQ_STAFF_SURN[Math.floor(rng() * ACQ_STAFF_SURN.length)] +
+            ACQ_STAFF_GIVEN[Math.floor(rng() * ACQ_STAFF_GIVEN.length)];
+          if (!usedNames[name]) break;
+        }
+        usedNames[name] = 1;
+        var ability = rd.skillLo + Math.floor(rng() * rd.skillSpan);
+        var band = ACQ_PARAMS.staffSalaryYuan[rd.role] || [4000, 5000];
+        var salary = Math.round((band[0] + rng() * (band[1] - band[0])) / 100) * 100;
+        var yrs = Math.max(0, (src.staffYears || 1) + Math.floor(rng() * 3) - 1);
+        var perf = Math.max(45, Math.min(99, Math.round(ability * 0.68 + rng() * 24 + 6)));
+        var workload = Math.max(55, Math.min(125, Math.round(80 + rng() * 35)));
+        var risk = workload >= 112 ? '高' : workload >= 100 ? '中' : '低';
+        var empId = null;
+        if (roster && existing < staffN) {
+          empId = ++maxEmpId;
+          roster.push({
+            id: empId, name: name, dept: 'ops', pos: rd.pos, slot: rd.pos,
+            level: rd.level, ability: ability, yrs: yrs, salary: salary,
+            workload: workload, perf: perf,
+            skills: [rd.pos === '店长' ? '门店运营·熟练' : rd.pos === '厨师' ? '出品稳定·熟练' : '顾客服务·熟练'],
+            risk: risk, potential: ability >= 80 && perf >= 85 ? '高' : ability >= 65 ? '中' : '一般',
+            joinDay: day, status: '在职', succ: '',
+            storeId: store.id, storeName: store.name,
+            brandId: deal.brandId || store.brandId || null, brandName: brandName,
+            acqDealId: deal.id, source: '收购并入',
+          });
+          existing++;
+        }
+        if (emp3Staff && existing3 < staffN) {
+          if (!Array.isArray(emp3Staff[sid])) emp3Staff[sid] = [];
+          var nn = (perRole[rd.role] < 10 ? '0' : '') + perRole[rd.role];
+          emp3Staff[sid].push({
+            id: 'emp3_' + sid + '_' + rd.role + nn, storeId: store.id, role: rd.role,
+            name: name, pos: rd.pos, salary: salary, storeName: store.name,
+            skill: ability, fatigue: 25 + Math.floor(rng() * 16), state: 'idle',
+            activeOrders: 0, dishesDone: 0, seq: seq - 1, restAfter: false,
+            shift: rd.role === 'manager' ? 'early' : ((shiftFlip++ % 2) ? 'late' : 'early'),
+            empId: empId, acqDealId: deal.id,
+          });
+          existing3++;
+        }
+        if (rd.role === 'manager') {
+          store.mgr = name;
+          result.managers.push(name);
+        }
+        result.people++;
+      }
+    });
+    result.stores++;
+  });
+  /* 花名册 id 序列同步抬高，后续招聘入职不撞 id */
+  try {
+    if (typeof empSeq === 'number' && empSeq < maxEmpId) empSeq = maxEmpId;
+  } catch (e) {}
+  try {
+    var ops = (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS))
+      ? DEPTS.find(function (d) { return d.id === 'ops'; }) : null;
+    if (ops) ops._x = null;
+  } catch (e) {}
+  if (holding) {
+    holding.staffRosterSynced = true;
+    holding.staffRosterPeople = (holding.staffRosterPeople || 0) + result.people;
+    if (result.managers.length && holding.brandHandover) {
+      holding.brandHandover.keyPeople = result.managers.slice();
+    }
+  }
+  if (result.people > 0) {
+    acqFeed(brandName + '的 ' + result.people + ' 名员工已逐人登记进花名册，' +
+      result.stores + ' 家店的店长与员工照常在岗。');
+    acqEmit('staffRoster', { dealId: deal.id, people: result.people, stores: result.stores });
+  }
+  return result;
+}
+/* 整合期流失落到人：先走服务员/收银员（离职风险高、绩效低的先走），
+ * 再厨师，店长不走。花名册与门店个体同步减，离职名单记在 holding
+ * 上随存档走，整合报告的人数与名单对得上。 */
+function acqChurnAcquiredStaff(holding, store, n, day) {
+  var left = [];
+  if (!store || !(n > 0)) return left;
+  var roster = null;
+  try { roster = (GAME.state.employees && GAME.state.employees.list) || null; } catch (e) {}
+  var emp3List = null;
+  try {
+    var e3 = GAME.state.sim2 && GAME.state.sim2.emp3;
+    emp3List = (e3 && e3.staff && Array.isArray(e3.staff[store.id])) ? e3.staff[store.id] : null;
+  } catch (e) {}
+  var roleRank = { server: 0, cashier: 1, chef: 2, manager: 3 };
+  var posRank = { '服务员': 0, '收银员': 1, '厨师': 2, '店长': 3 };
+  var candidates = [];
+  if (roster) {
+    roster.forEach(function (e) {
+      if (e && String(e.storeId) === String(store.id) && e.acqDealId &&
+        holding && e.acqDealId === holding.dealId && e.status !== '离职') candidates.push(e);
+    });
+  }
+  candidates.sort(function (a, b) {
+    var d = (posRank[a.pos] != null ? posRank[a.pos] : 1) - (posRank[b.pos] != null ? posRank[b.pos] : 1);
+    if (d) return d;
+    var ra = a.risk === '高' ? 0 : a.risk === '中' ? 1 : 2;
+    var rb = b.risk === '高' ? 0 : b.risk === '中' ? 1 : 2;
+    if (ra !== rb) return ra - rb;
+    return (a.perf || 0) - (b.perf || 0);
+  });
+  var victims = candidates.slice(0, n);
+  /* 花名册没同步到的旧档：按门店个体减人，名单照记 */
+  if (!victims.length && emp3List && emp3List.length) {
+    var sorted3 = emp3List.slice().sort(function (a, b) {
+      var d = (roleRank[a.role] != null ? roleRank[a.role] : 1) - (roleRank[b.role] != null ? roleRank[b.role] : 1);
+      if (d) return d;
+      return (a.skill || 0) - (b.skill || 0);
+    });
+    victims = sorted3.slice(0, n).map(function (e) {
+      return { id: e.empId, name: e.name, pos: e.pos || e.role, storeId: store.id, _emp3Id: e.id };
+    });
+  }
+  victims.forEach(function (v) {
+    if (roster && v.id != null) {
+      for (var i = roster.length - 1; i >= 0; i--) {
+        if (roster[i] && roster[i].id === v.id) roster.splice(i, 1);
+      }
+    }
+    if (emp3List) {
+      for (var j = emp3List.length - 1; j >= 0; j--) {
+        var e3e = emp3List[j];
+        if (e3e && ((v.id != null && e3e.empId === v.id) || (v._emp3Id && e3e.id === v._emp3Id) ||
+          (!v.id && e3e.name === v.name))) emp3List.splice(j, 1);
+      }
+    }
+    left.push({ name: v.name, pos: v.pos, storeId: store.id, storeName: store.name, day: day });
+  });
+  if (left.length && holding) {
+    if (!Array.isArray(holding.churnedStaff)) holding.churnedStaff = [];
+    holding.churnedStaff = holding.churnedStaff.concat(left);
+  }
+  return left;
+}
 /* 整合期（品牌整体）：整合成本真扣、营收从七成爬回全额、员工流失
  * 按计划逐步发生，期满出整合报告。状态全挂 holding，随存档走。 */
 function acqSetupBrandIntegration(deal, t, mode, storeIds, holding) {
@@ -2848,8 +3179,16 @@ function acqSetupBrandIntegration(deal, t, mode, storeIds, holding) {
 }
 function acqBrandIntegrationStep(st, day) {
   st.holdings.forEach(function (h) {
-    if (!h || !Array.isArray(h.integStores) || h.integReport) return;
+    if (!h || !Array.isArray(h.integStores)) return;
     var deal = acqDealById(h.dealId);
+    /* 旧档补齐（v2.28）：v2.27 已交割的品牌只有 staff 计数、没逐人
+     * 进花名册，按当前在岗人数补齐一次；整合已结束的也补。 */
+    if (!h.staffRosterSynced && deal && acqIsBrandDeal(deal) && h.mode !== 'close') {
+      try {
+        acqSyncAcquiredStaff(deal, acqDealTarget(deal), h.mode || 'keep', h.storeIds || [], h);
+      } catch (e) { h.staffRosterSynced = true; }
+    }
+    if (h.integReport) return;
     /* 整合成本欠付重试 */
     if (h.integCostPendingC > 0 && deal) {
       var pay = acqCompanyPayC(h.integCostPendingC, '品牌整合成本（补付）：' + (deal.targetName || ''), deal.id);
@@ -2872,7 +3211,10 @@ function acqBrandIntegrationStep(st, day) {
       s.profit = Math.round(rec.fullProfit * ramp);
       var shouldChurn = Math.round(rec.churnStaff * p);
       if (shouldChurn > rec.churnApplied) {
-        s.staff = Math.max(1, (s.staff || 0) - (shouldChurn - rec.churnApplied));
+        var churnDelta = shouldChurn - rec.churnApplied;
+        s.staff = Math.max(1, (s.staff || 0) - churnDelta);
+        /* 流失落到人（v2.28）：花名册与门店个体同步减，计数对齐 */
+        acqChurnAcquiredStaff(h, s, churnDelta, day);
         rec.churnApplied = shouldChurn;
       }
       churnTotal += rec.churnApplied;
@@ -2887,6 +3229,7 @@ function acqBrandIntegrationStep(st, day) {
       h.integReport = {
         day: day, storeCount: h.integStores.length, spanDays: span,
         integCostC: h.integCostPaidC || 0, churnStaff: churnTotal,
+        churnedStaff: Array.isArray(h.churnedStaff) ? h.churnedStaff.slice() : [],
         monthlyRevenueYuan: revNow,
         note: '整合完成：' + h.integStores.length + ' 家店营收爬回全额（月营收约 ' + acqMoneyC(revNow * 100) +
           '），整合花了 ' + acqMoneyC(h.integCostPaidC || 0) + '，期间流失员工 ' + churnTotal + ' 人，剩下的团队稳定下来了。',
@@ -2930,6 +3273,9 @@ function acqInstall() {
         }
         return t ? acqDDQuote(t, tier, deal || acqOpenDealFor(t.id)) : null;
       };
+    }
+    if (GAME.sel && !GAME.sel.acqLegalPending) {
+      GAME.sel.acqLegalPending = acqLegalPending;
     }
     if (GAME.mut && !GAME.mut.acquire) {
       GAME.mut.acquire = {

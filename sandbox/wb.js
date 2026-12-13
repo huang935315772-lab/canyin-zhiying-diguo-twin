@@ -111,10 +111,25 @@ function renderWb(el, B, d, x) {
   if (nav === '工作报告') return wbReports(el, d);
   if (nav === '部门设置') return wbSettings(el, B, d, x);
 }
+/* 法务工作台待审卡（v2.28）：完整版尽调下单审批/报告复核在这里
+ * 批/驳（acquire 提供的清单与按钮，同加盟细查口径）；通用待审批
+ * 列表不再重复列尽调单，免得绕开法务核材料的日子闸门。 */
+function wbLawLegalCard(el, B, d) {
+  if (d.id !== 'law' || typeof acqLegalPendingHTML !== 'function') return;
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px" id="acqLegalCard"></div>';
+  el.insertBefore(card, el.firstChild);
+  var box = card.querySelector('#acqLegalCard');
+  var draw = function () {
+    box.innerHTML = acqLegalPendingHTML();
+    if (typeof acqBindLegalPending === 'function') acqBindLegalPending(box, draw);
+  };
+  draw();
+}
 function wbHome(el, B, d) {
   if (d.id === 'dlv' && typeof dlvCenterHome === 'function') return dlvCenterHome(el, B, d);
   const mod = d.mods[wbMod] || d.mods[0];
-  seedAppr(); const myAppr = APPR.filter(a => a.dept === d.name && a.status === '待审批');
+  seedAppr(); const myAppr = APPR.filter(a => a.dept === d.name && a.status === '待审批' && !a.acqDealId);
   el.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' + d.mods.map((m, i) => '<button class="actBtn' + (i === wbMod ? '' : ' blue') + '" data-mod="' + i + '">' + m.t + '</button>').join('') + '</div>' +
     '<div class="grid2" style="grid-template-columns:1.9fr 1fr;align-items:start"><div class="miniCard glass" id="modBody"></div>' +
     '<div><div class="miniCard glass" style="margin-bottom:12px"><h4>本部门待审批（' + myAppr.length + '）</h4><div id="dAppr">' + (myAppr.length ? myAppr.map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + ' · 当前：' + (curLevel(a) ? curLevel(a).role + ' ' + curLevel(a).name : '') + '</small></span><button class="actBtn" data-dap="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批 · 可到审批中心发起</div>') + '</div></div>' +
@@ -140,6 +155,7 @@ function wbHome(el, B, d) {
     var _drawBench = function () { _bench.innerHTML = CRISIS.workbenchHTML(_crisisCenterByDept[d.id]); CRISIS.bindWorkbench(_bench, _drawBench); };
     _drawBench();
   }
+  wbLawLegalCard(el, B, d);
   renderMod($('#modBody'), d, mod);
 }
 function wbOrg(el, d, x) {
@@ -171,10 +187,11 @@ function wbProjects(el, B, d) {
   const gp = $('#goPlan'); if (gp) gp.addEventListener('click', () => { closeSheet(); openSheet('develop', '城市发展'); renderSection('develop', '开店管线'); });
 }
 function wbApprovals(el, B, d) {
-  seedAppr(); const myA = APPR.filter(a => a.dept === d.name);
+  seedAppr(); const myA = APPR.filter(a => a.dept === d.name && !a.acqDealId);
   el.innerHTML = kvCard('审批管理', [['待审批', myA.filter(a => a.status === '待审批').length + ' 件'], ['已批准', myA.filter(a => ['已批准', '已执行', '已付款'].includes(a.status)).length + ' 件'], ['已驳回', myA.filter(a => a.status === '已驳回').length + ' 件'], ['预算占用', fmt(BUDGET_HELD[d.id] || 0)]]) +
     '<div class="miniCard glass"><h4>待审批事项</h4>' + (myA.filter(a => a.status === '待审批').length ? myA.filter(a => a.status === '待审批').map(a => '<div class="kvR"><span>' + a.no + ' · ' + a.type + ' · ' + a.title + '<br><small style="color:var(--mut)">申请人 ' + a.applicant + (a.amount ? ' · ' + fmt(a.amount) : '') + '</small></span><button class="actBtn" data-ap2="' + a.id + '">批准</button></div>').join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">暂无待审批</div>') + '</div>';
   el.querySelectorAll('[data-ap2]').forEach(b => b.addEventListener('click', () => { apprAct(+b.dataset.ap2, 'approve', '同意'); deptWorkbench(B, d, 5); }));
+  wbLawLegalCard(el, B, d);
 }
 
 function wbTrain(el, d) {
