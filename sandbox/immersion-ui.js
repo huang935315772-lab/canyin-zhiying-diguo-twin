@@ -1323,6 +1323,187 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.88 界面手感：记住你的排版 ----------
+ * 疏密与列宽的遗留收尾：选好的样子会记住，刷新、关掉
+ * 再打开，还是你摆的样子。疏密记一档（紧凑/舒展），列
+ * 宽按这张表的样子（表头几列写的是什么）加列序记，双
+ * 击恢复原样就把记住的宽一并忘掉。两样各记各的、与存
+ * 档分开，不动经营数字；记不住的地方（这台机器不让记、
+ * 记下的字坏了）就静默回到舒展与原样，不报错、不挡看
+ * 账。列宽记下的数再离谱也钳回 56–480 之间摆。左导航
+ * 小钮与细金边的提示都明说会记住。减少动态照旧：本块
+ * 不添样式、不带动效，疏密与列宽原来的静止规矩不变。
+ * 本块放在 v2.87 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。做法是包住疏密、列宽原来的几个动
+ * 作：切换/拖动照旧走原路，走完再把样子记下来；恢复
+ * 等整页装好后才摆，免得跟原来的初始化抢先后。 */
+var UI_PREF_DENSITY_KEY = 'twin_ui_density_v1';
+var UI_PREF_COLS_KEY = 'twin_ui_col_widths_v1';
+var UI_PREF_GRIP_TITLE = '拖动改这一列的宽，双击恢复原样；拖好的宽会记住，下次打开还是这样';
+var _uiPrefInstalled = false;
+var _uiPrefRestoring = false; /* 恢复时只摆样子，不回写记下的字 */
+var _uiPrefReady = false; /* 恢复过一次后，新挂的细金边提示才换新说法 */
+function uiPrefStorage() {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage &&
+        typeof localStorage.getItem === 'function' &&
+        typeof localStorage.setItem === 'function') return localStorage;
+  } catch (e) {}
+  try {
+    if (typeof window !== 'undefined' && window && window.localStorage &&
+        typeof window.localStorage.getItem === 'function' &&
+        typeof window.localStorage.setItem === 'function') return window.localStorage;
+  } catch (e) {}
+  return null;
+}
+function uiPrefPersistDensity(compact) {
+  var st = uiPrefStorage();
+  if (!st) return false;
+  try { st.setItem(UI_PREF_DENSITY_KEY, compact ? 'compact' : 'roomy'); return true; }
+  catch (e) { return false; }
+}
+/* 记下的列宽逐样验：表样子得是写了字的、列序得是正经
+ * 列号、宽得是数；宽钳回 56–480，验不过的样直接丢，
+ * 不连累别的表。 */
+function uiPrefSanitizeCols(raw) {
+  var out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.keys(raw).forEach(function (sig) {
+    if (!sig || Object.keys(out).length >= 40) return;
+    var cols = raw[sig];
+    if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return;
+    var clean = {};
+    Object.keys(cols).forEach(function (k) {
+      var col = Number(k);
+      var w = Number(cols[k]);
+      if (!isFinite(col) || Math.floor(col) !== col || col < 0 || col >= 64) return;
+      if (!isFinite(w)) return;
+      clean[col] = uiColClamp(w);
+    });
+    if (Object.keys(clean).length) out[sig] = clean;
+  });
+  return out;
+}
+function uiPrefPersistCols() {
+  var st = uiPrefStorage();
+  if (!st) return false;
+  try {
+    var clean = uiPrefSanitizeCols(_uiColWidths);
+    if (!Object.keys(clean).length) {
+      if (typeof st.removeItem === 'function') st.removeItem(UI_PREF_COLS_KEY);
+      else st.setItem(UI_PREF_COLS_KEY, '{}');
+    } else st.setItem(UI_PREF_COLS_KEY, JSON.stringify(clean));
+    return true;
+  } catch (e) { return false; }
+}
+function uiPrefPaintGrips(table) {
+  try {
+    var info = uiColTableInfo(table);
+    if (!info) return;
+    info.heads.forEach(function (th) {
+      var grip = uiColGripOf(th);
+      if (grip) grip.title = UI_PREF_GRIP_TITLE;
+    });
+  } catch (e) {}
+}
+/* 把记住的样子摆回来：疏密没记过就不动眼下（免得抢在
+ * 人手前头），记坏了回舒展；列宽并进这一页的记性再扫
+ * 一遍表摆上，之后新画的表照旧按记性摆。 */
+function uiLayoutPrefRestore() {
+  var density = null, colTables = 0;
+  _uiPrefRestoring = true;
+  _uiPrefReady = true;
+  try {
+    var st = uiPrefStorage();
+    var raw = null;
+    if (st) { try { raw = st.getItem(UI_PREF_DENSITY_KEY); } catch (e) { raw = null; } }
+    if (raw === 'compact' || raw === 'roomy') {
+      uiDensityToggle(raw === 'compact');
+      density = raw;
+    } else if (raw != null && raw !== '') {
+      uiDensityToggle(false); /* 记下的字认不出：静默回舒展 */
+      density = 'roomy';
+    } else {
+      density = (typeof uiDensityState === 'function') ? uiDensityState() : 'roomy';
+    }
+    var saved = {};
+    if (st) {
+      try {
+        var txt = st.getItem(UI_PREF_COLS_KEY);
+        if (txt) saved = uiPrefSanitizeCols(JSON.parse(txt));
+      } catch (e) { saved = {}; }
+    }
+    Object.keys(saved).forEach(function (sig) {
+      if (!_uiColWidths[sig] && Object.keys(_uiColWidths).length >= 40) return;
+      if (!_uiColWidths[sig]) _uiColWidths[sig] = {};
+      Object.keys(saved[sig]).forEach(function (col) {
+        _uiColWidths[sig][col] = saved[sig][col];
+      });
+      colTables++;
+    });
+    try { uiColScan(); } catch (e) {}
+    try {
+      if (typeof document !== 'undefined' && document &&
+          typeof document.querySelectorAll === 'function') {
+        var list = document.querySelectorAll('table.pl') || [];
+        for (var i = 0; i < list.length; i++) uiPrefPaintGrips(list[i]);
+      }
+    } catch (e) {}
+  } catch (e) {
+    if (density == null) density = 'roomy';
+  }
+  _uiPrefRestoring = false;
+  return { density: density, colTables: colTables };
+}
+function uiInstallLayoutPref() {
+  if (_uiPrefInstalled) return false;
+  _uiPrefInstalled = true;
+  /* 包住原来的动作：样子照旧摆，走完再记；小钮提示明说
+   * 会记住。原函数都在本文件里，声明先于执行，包得住。 */
+  var origPaintChip = uiDensityPaintChip;
+  uiDensityPaintChip = function (chip) {
+    origPaintChip(chip);
+    if (!chip) return;
+    chip.title = _uiDensityCompact
+      ? '账表正紧凑着，一屏多看几行；点一下恢复舒展，选好的样子会记住，下次打开还是这样'
+      : '点一下把账表收紧，一屏多看几行；再点恢复舒展，选好的样子会记住，下次打开还是这样';
+  };
+  var origToggle = uiDensityToggle;
+  uiDensityToggle = function (force) {
+    var r = origToggle(force);
+    if (r != null && !_uiPrefRestoring) uiPrefPersistDensity(r === 'density-compact');
+    return r;
+  };
+  var origColApply = uiColApply;
+  uiColApply = function (table, col, width) {
+    var r = origColApply(table, col, width);
+    if (r != null) {
+      if (_uiPrefReady) uiPrefPaintGrips(table);
+      if (!_uiPrefRestoring) uiPrefPersistCols();
+    }
+    return r;
+  };
+  var origColMark = uiColMark;
+  uiColMark = function (table) {
+    var n = origColMark(table);
+    if (_uiPrefReady) uiPrefPaintGrips(table);
+    return n;
+  };
+  /* 恢复等整页装好：还在装就等装好那一下，已经装好就
+   * 排到这一轮末尾——疏密小钮、列宽记性都已就位再摆。 */
+  try {
+    if (typeof document !== 'undefined' && document &&
+        document.readyState === 'loading' &&
+        typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', function () { uiLayoutPrefRestore(); });
+    } else if (typeof setTimeout === 'function') {
+      setTimeout(function () { uiLayoutPrefRestore(); }, 0);
+    }
+  } catch (e) {}
+  return true;
+}
+try { uiInstallLayoutPref(); } catch (e) {}
+
 /* ---------- v2.87 界面手感：账表钉住这一行 ----------
  * 纯排版层，只上色、不改字不改数、不绑按键：账目、门店
  * 这类表，每行头一格添一颗小钉钮，点一下就把这一行钉住

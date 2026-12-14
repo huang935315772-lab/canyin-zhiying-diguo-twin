@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.87）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.88）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -42866,6 +42866,187 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.88 界面手感：记住你的排版 ----------
+ * 疏密与列宽的遗留收尾：选好的样子会记住，刷新、关掉
+ * 再打开，还是你摆的样子。疏密记一档（紧凑/舒展），列
+ * 宽按这张表的样子（表头几列写的是什么）加列序记，双
+ * 击恢复原样就把记住的宽一并忘掉。两样各记各的、与存
+ * 档分开，不动经营数字；记不住的地方（这台机器不让记、
+ * 记下的字坏了）就静默回到舒展与原样，不报错、不挡看
+ * 账。列宽记下的数再离谱也钳回 56–480 之间摆。左导航
+ * 小钮与细金边的提示都明说会记住。减少动态照旧：本块
+ * 不添样式、不带动效，疏密与列宽原来的静止规矩不变。
+ * 本块放在 v2.87 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。做法是包住疏密、列宽原来的几个动
+ * 作：切换/拖动照旧走原路，走完再把样子记下来；恢复
+ * 等整页装好后才摆，免得跟原来的初始化抢先后。 */
+var UI_PREF_DENSITY_KEY = 'twin_ui_density_v1';
+var UI_PREF_COLS_KEY = 'twin_ui_col_widths_v1';
+var UI_PREF_GRIP_TITLE = '拖动改这一列的宽，双击恢复原样；拖好的宽会记住，下次打开还是这样';
+var _uiPrefInstalled = false;
+var _uiPrefRestoring = false; /* 恢复时只摆样子，不回写记下的字 */
+var _uiPrefReady = false; /* 恢复过一次后，新挂的细金边提示才换新说法 */
+function uiPrefStorage() {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage &&
+        typeof localStorage.getItem === 'function' &&
+        typeof localStorage.setItem === 'function') return localStorage;
+  } catch (e) {}
+  try {
+    if (typeof window !== 'undefined' && window && window.localStorage &&
+        typeof window.localStorage.getItem === 'function' &&
+        typeof window.localStorage.setItem === 'function') return window.localStorage;
+  } catch (e) {}
+  return null;
+}
+function uiPrefPersistDensity(compact) {
+  var st = uiPrefStorage();
+  if (!st) return false;
+  try { st.setItem(UI_PREF_DENSITY_KEY, compact ? 'compact' : 'roomy'); return true; }
+  catch (e) { return false; }
+}
+/* 记下的列宽逐样验：表样子得是写了字的、列序得是正经
+ * 列号、宽得是数；宽钳回 56–480，验不过的样直接丢，
+ * 不连累别的表。 */
+function uiPrefSanitizeCols(raw) {
+  var out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.keys(raw).forEach(function (sig) {
+    if (!sig || Object.keys(out).length >= 40) return;
+    var cols = raw[sig];
+    if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return;
+    var clean = {};
+    Object.keys(cols).forEach(function (k) {
+      var col = Number(k);
+      var w = Number(cols[k]);
+      if (!isFinite(col) || Math.floor(col) !== col || col < 0 || col >= 64) return;
+      if (!isFinite(w)) return;
+      clean[col] = uiColClamp(w);
+    });
+    if (Object.keys(clean).length) out[sig] = clean;
+  });
+  return out;
+}
+function uiPrefPersistCols() {
+  var st = uiPrefStorage();
+  if (!st) return false;
+  try {
+    var clean = uiPrefSanitizeCols(_uiColWidths);
+    if (!Object.keys(clean).length) {
+      if (typeof st.removeItem === 'function') st.removeItem(UI_PREF_COLS_KEY);
+      else st.setItem(UI_PREF_COLS_KEY, '{}');
+    } else st.setItem(UI_PREF_COLS_KEY, JSON.stringify(clean));
+    return true;
+  } catch (e) { return false; }
+}
+function uiPrefPaintGrips(table) {
+  try {
+    var info = uiColTableInfo(table);
+    if (!info) return;
+    info.heads.forEach(function (th) {
+      var grip = uiColGripOf(th);
+      if (grip) grip.title = UI_PREF_GRIP_TITLE;
+    });
+  } catch (e) {}
+}
+/* 把记住的样子摆回来：疏密没记过就不动眼下（免得抢在
+ * 人手前头），记坏了回舒展；列宽并进这一页的记性再扫
+ * 一遍表摆上，之后新画的表照旧按记性摆。 */
+function uiLayoutPrefRestore() {
+  var density = null, colTables = 0;
+  _uiPrefRestoring = true;
+  _uiPrefReady = true;
+  try {
+    var st = uiPrefStorage();
+    var raw = null;
+    if (st) { try { raw = st.getItem(UI_PREF_DENSITY_KEY); } catch (e) { raw = null; } }
+    if (raw === 'compact' || raw === 'roomy') {
+      uiDensityToggle(raw === 'compact');
+      density = raw;
+    } else if (raw != null && raw !== '') {
+      uiDensityToggle(false); /* 记下的字认不出：静默回舒展 */
+      density = 'roomy';
+    } else {
+      density = (typeof uiDensityState === 'function') ? uiDensityState() : 'roomy';
+    }
+    var saved = {};
+    if (st) {
+      try {
+        var txt = st.getItem(UI_PREF_COLS_KEY);
+        if (txt) saved = uiPrefSanitizeCols(JSON.parse(txt));
+      } catch (e) { saved = {}; }
+    }
+    Object.keys(saved).forEach(function (sig) {
+      if (!_uiColWidths[sig] && Object.keys(_uiColWidths).length >= 40) return;
+      if (!_uiColWidths[sig]) _uiColWidths[sig] = {};
+      Object.keys(saved[sig]).forEach(function (col) {
+        _uiColWidths[sig][col] = saved[sig][col];
+      });
+      colTables++;
+    });
+    try { uiColScan(); } catch (e) {}
+    try {
+      if (typeof document !== 'undefined' && document &&
+          typeof document.querySelectorAll === 'function') {
+        var list = document.querySelectorAll('table.pl') || [];
+        for (var i = 0; i < list.length; i++) uiPrefPaintGrips(list[i]);
+      }
+    } catch (e) {}
+  } catch (e) {
+    if (density == null) density = 'roomy';
+  }
+  _uiPrefRestoring = false;
+  return { density: density, colTables: colTables };
+}
+function uiInstallLayoutPref() {
+  if (_uiPrefInstalled) return false;
+  _uiPrefInstalled = true;
+  /* 包住原来的动作：样子照旧摆，走完再记；小钮提示明说
+   * 会记住。原函数都在本文件里，声明先于执行，包得住。 */
+  var origPaintChip = uiDensityPaintChip;
+  uiDensityPaintChip = function (chip) {
+    origPaintChip(chip);
+    if (!chip) return;
+    chip.title = _uiDensityCompact
+      ? '账表正紧凑着，一屏多看几行；点一下恢复舒展，选好的样子会记住，下次打开还是这样'
+      : '点一下把账表收紧，一屏多看几行；再点恢复舒展，选好的样子会记住，下次打开还是这样';
+  };
+  var origToggle = uiDensityToggle;
+  uiDensityToggle = function (force) {
+    var r = origToggle(force);
+    if (r != null && !_uiPrefRestoring) uiPrefPersistDensity(r === 'density-compact');
+    return r;
+  };
+  var origColApply = uiColApply;
+  uiColApply = function (table, col, width) {
+    var r = origColApply(table, col, width);
+    if (r != null) {
+      if (_uiPrefReady) uiPrefPaintGrips(table);
+      if (!_uiPrefRestoring) uiPrefPersistCols();
+    }
+    return r;
+  };
+  var origColMark = uiColMark;
+  uiColMark = function (table) {
+    var n = origColMark(table);
+    if (_uiPrefReady) uiPrefPaintGrips(table);
+    return n;
+  };
+  /* 恢复等整页装好：还在装就等装好那一下，已经装好就
+   * 排到这一轮末尾——疏密小钮、列宽记性都已就位再摆。 */
+  try {
+    if (typeof document !== 'undefined' && document &&
+        document.readyState === 'loading' &&
+        typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', function () { uiLayoutPrefRestore(); });
+    } else if (typeof setTimeout === 'function') {
+      setTimeout(function () { uiLayoutPrefRestore(); }, 0);
+    }
+  } catch (e) {}
+  return true;
+}
+try { uiInstallLayoutPref(); } catch (e) {}
+
 /* ---------- v2.87 界面手感：账表钉住这一行 ----------
  * 纯排版层，只上色、不改字不改数、不绑按键：账目、门店
  * 这类表，每行头一格添一颗小钉钮，点一下就把这一行钉住
@@ -52623,7 +52804,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.87</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.88</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -62982,7 +63163,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.87';
+var TWIN_GAME_VERSION = 'v2.88';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -135535,6 +135716,32 @@ var STOREOPS_PARAMS = {
   kinSatMin: 5, kinSatMax: 98,    // 与店员满意度同一钳制口径
   kinWeakSatLine: 55,             // 店员平均满意度低于此线，家属来了提振减半
   kinWeakGainMul: 0.5,            // 心气低时来客增益与满意度回升只兑现一半
+  /* ===== v2.88 单店社区试吃日 =====
+   * 老板给一家店办社区试吃：简单办/热闹办两档，价钱按座位
+   * 数算（店越大请的街坊越多、花得越多），向上取整到 ¥500，
+   * 真扣现金。连办 5 天，街坊邻居尝完顺路进店，来客多一截
+   * （只乘 storeOpsTrafficFactor 这一处、封顶 +4%），到期
+   * 回落；店里人这几天招呼街坊忙，在岗店员满意度按天小幅
+   * 承压，忙完慢慢缓回来。因果联动只走口碑一口：办完按
+   * 店里健康分与评分结口碑（custAddImpulse，封顶 ±1 分）
+   * ——店况好街坊尝完记着好、往后口碑涨，店况差还请街坊
+   * 来尝反而砸口碑，预检与确认框先把风险说清。来客是这
+   * 几天尝鲜进店、口碑是往后的记性，同一笔好处不算两遍。
+   * 一家店 60 天才能再办，全公司同时至多 3 家，防全店齐
+   * 开。没办过的店一切照旧。 */
+  tasteTiers: {
+    simple: { name: '简单办', desc: '门口支个小摊，招牌菜切小份请街坊邻居尝',
+      base: 1000, perSeat: 15, days: 5, traffic: 1.02, satDropPerDay: 0.2, repScale: 0.6 },
+    lively: { name: '热闹办', desc: '大厅摆开试吃台，新菜老菜都上，街坊邻居边尝边聊',
+      base: 2500, perSeat: 30, days: 5, traffic: 1.04, satDropPerDay: 0.4, repScale: 1.0 },
+  },
+  tasteCostRound: 500,            // 试吃花费向上取整到 ¥500
+  tasteTrafficCap: 1.04,          // 试吃日来客封顶 +4%，只乘一次
+  tasteCooldownDays: 60,          // 同一家店两次试吃日至少隔 60 天（按开办日算）
+  tasteMaxConcurrent: 3,          // 全公司同时办试吃日至多 3 家
+  tasteRepCap: 1,                 // 办完口碑封顶 ±1 分（四层客人同分）
+  tasteHistoryCap: 60,            // 办过的试吃日至多留 60 条
+  tasteSatMin: 5, tasteSatMax: 98, // 与店员满意度同一钳制口径
 };
 
 /* ================= 工具 ================= */
@@ -135567,6 +135774,7 @@ function _soBanquetTier(tier) { return (tier === 'half' || tier === 'full') ? ti
 function _soNightTier(tier) { return (tier === 'late' || tier === 'night') ? tier : null; }
 function _soThanksTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soKinTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
+function _soTasteTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 /* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
 function _soSeatsCapped(store) {
   return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
@@ -135662,6 +135870,7 @@ function storeOpsRestore() {
   if (st.night) _soNightClean(true); // v2.84：旧档没开过晚档就不建，有则洗净坏字段、防串档
   if (st.thanks) _soThanksClean(true); // v2.86：旧档没办过答谢周就不建，有则洗净坏字段、防串档
   if (st.kin) _soKinClean(true); // v2.87：旧档没办过家属日就不建，有则洗净坏字段、防串档
+  if (st.taste) _soTasteClean(true); // v2.88：旧档没办过试吃日就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -135766,6 +135975,13 @@ function storeRenoPlan(storeOrId) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending.endDay) + '才过这一周，' +
       '先把这一周的热乎劲用在招呼客人上，再关门装修。';
+    return plan;
+  }
+  var tastePending = _soTastePendingOf(store.id);
+  if (tastePending && tastePending.endDay >= day) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日，' + _soDate(tastePending.endDay) + '才尝完，' +
+      '街坊邻居正往店里来，先把这一场办好，再关门装修。';
     return plan;
   }
   if (plan.lastDoneDay != null && day - plan.lastDoneDay < P.renoCooldownDays) {
@@ -136020,6 +136236,13 @@ function storeDesignPlan(storeOrId, sel) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending2.endDay) + '才过这一周，' +
       '先把这一周的热乎劲用在招呼客人上，再动工改样子。';
+    return plan;
+  }
+  var tastePending2 = _soTastePendingOf(store.id);
+  if (tastePending2 && tastePending2.endDay >= day) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日，' + _soDate(tastePending2.endDay) + '才尝完，' +
+      '街坊邻居正往店里来，先把这一场办好，再动工改样子。';
     return plan;
   }
   if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
@@ -136448,6 +136671,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 更勤，来客多一截，只乘这一次并封顶；没办家属日恒 1。
    * 满意度回升走店员那条链，不在这里另算。 */
   f *= _soKinTrafficFactor(store, d);
+  /* v2.88 社区试吃日：办着的那几天街坊尝完顺路进店，来客
+   * 多一截，只乘这一次并封顶；没办试吃日恒 1。口碑办完
+   * 才结，不在这里另算。 */
+  f *= _soTasteTrafficFactor(store, d);
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -136532,8 +136759,10 @@ function storeOpsDayTick(day) {
   try { thanksDone = _soThanksTick(d); } catch (e) {}
   var kinDone = [];
   try { kinDone = _soKinTick(d); } catch (e) {}
+  var tasteDone = [];
+  try { tasteDone = _soTasteTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone, tasteDone: tasteDone };
 }
 
 
@@ -137133,6 +137362,13 @@ function storeAnnivPlan(storeOrId, tier) {
       '店庆和家属日叠在一起店里人转不开身，等这一周过完再办店庆。';
     return plan;
   }
+  var tasteClash = _soTastePendingOf(store.id);
+  if (tasteClash && tasteClash.endDay >= day && tasteClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日到' + _soDate(tasteClash.endDay) + '，街坊邻居正往店里来，' +
+      '店庆和试吃日叠在一起两头都招呼不好，等试吃办完再办店庆。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，办店庆客人也进不来，等重新开业稳下来再办。';
@@ -137532,6 +137768,13 @@ function storeBanquetPlan(storeOrId, tier) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
       _soDate(plan.eventDay) + '包场那天店里人转不开身，等这一周过完再接。';
+    return plan;
+  }
+  var tasteClash = _soTastePendingOf(store.id);
+  if (tasteClash && plan.eventDay >= tasteClash.startDay && plan.eventDay <= tasteClash.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日到' + _soDate(tasteClash.endDay) + '，' +
+      _soDate(plan.eventDay) + '包场那天街坊邻居正往店里来，座位都留给团餐客人了对不住街坊，等试吃办完再接。';
     return plan;
   }
   if (lastBook != null && day - lastBook < P.banquetCooldownDays) {
@@ -137935,6 +138178,13 @@ function storeNightPlan(storeOrId, tier) {
       '家属日和晚档叠在一起，夜里熬着反而把心气熬散了，等这一周过完再开晚档。';
     return plan;
   }
+  var tasteClash = _soTastePendingOf(store.id);
+  if (tasteClash && tasteClash.endDay >= day && tasteClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日到' + _soDate(tasteClash.endDay) + '，店里人招呼街坊已经够忙了，' +
+      '试吃日和晚档叠在一起两头都招呼不好，等试吃办完再开晚档。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，夜里开档客人也进不来，等重新开业稳下来再开晚档。';
@@ -138303,6 +138553,13 @@ function storeThanksPlan(storeOrId, tier) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
       '答谢周和家属日叠在一起两头都招呼不好，等这一周过完再办答谢周。';
+    return plan;
+  }
+  var tasteClash = _soTastePendingOf(store.id);
+  if (tasteClash && tasteClash.endDay >= day && tasteClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日到' + _soDate(tasteClash.endDay) + '，街坊邻居正往店里来，' +
+      '答谢周和试吃日叠在一起两头都招呼不好，等试吃办完再办答谢周。';
     return plan;
   }
   if (_soRenoing(store) || store.designProject) {
@@ -138690,6 +138947,13 @@ function storeKinPlan(storeOrId, tier) {
       '家属日和答谢周叠在一起两头都招呼不好，等答谢周办完再请家属来。';
     return plan;
   }
+  var tastePending = _soTastePendingOf(store.id);
+  if (tastePending && tastePending.endDay >= day && tastePending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日到' + _soDate(tastePending.endDay) + '，街坊邻居正往店里来，' +
+      '家属日和试吃日叠在一起两头都招呼不好，等试吃办完再请家属来。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，请家属来也没地方坐，等重新开业稳下来再办。';
@@ -138849,6 +139113,422 @@ function _soKinHTML(store, day) {
   return html;
 }
 
+/* ================= v2.88 单店社区试吃日 =================
+ * 老板在单店详情里给一家店办社区试吃：简单办/热闹办两档，
+ * 花费按座位数算、真扣现金（GAME.mut.money.spend，与店庆/
+ * 答谢周同一现金出口）。连办 5 天，街坊邻居尝完顺路进店，
+ * 来客多一截（只乘 storeOpsTrafficFactor 一处、封顶 +4%），
+ * 到期回落；店里人招呼街坊忙，满意度按天小幅承压。因果
+ * 联动只走口碑一口：办完按店里健康分与评分结口碑（封顶
+ * ±1 分）——店况好街坊记着好，店况差还请街坊来尝反而
+ * 砸口碑，预检先把风险说清。来客是这几天尝鲜进店、口碑
+ * 是往后的记性，不重复记同一笔。状态挂
+ * GAME.state.storeops.taste（懒种子）：没办过就没有这个
+ * 字段，预检/看详情/算来客都不替它建档，开局数字逐位
+ * 不变；旧档缺字段自愈，坏记录洗掉，记录有界。60 天冷却
+ * + 全公司同时至多 3 家；与店庆、团餐包场、晚档、答谢
+ * 周、家属日、施工撞期都办不了（双向互斥）。 */
+function _soTastePeek() {
+  var st = _soPeekState();
+  return (st && st.taste && typeof st.taste === 'object') ? st.taste : null;
+}
+function _soTasteRecOk(rec) {
+  return !!(_soIsObj(rec) && rec.storeId != null && _soTasteTier(rec.tier) &&
+    typeof rec.startDay === 'number' && isFinite(rec.startDay) &&
+    typeof rec.endDay === 'number' && isFinite(rec.endDay) && rec.endDay >= rec.startDay);
+}
+/* 未尝完的试吃日记录（装修/设计/店庆/团餐/晚档/答谢周/家属日预检互斥用，只读不建档） */
+function _soTastePendingOf(storeId) {
+  var a = _soTastePeek();
+  if (!a || !_soIsObj(a.active)) return null;
+  var rec = a.active[String(storeId)];
+  return (_soTasteRecOk(rec) && rec.startDay <= storeOpsDay()) ? rec : null; /* 未来在途不拦装修（同 v2.85 B3） */
+}
+function _soTasteCost(store, tier) {
+  var P = STOREOPS_PARAMS;
+  if (!_soTasteTier(tier)) return 0;
+  var t = P.tasteTiers[tier];
+  return Math.ceil((t.base + _soSeatsCapped(store) * t.perSeat) / P.tasteCostRound) * P.tasteCostRound;
+}
+/* 办完口碑看店里样子：健康分占六成、评分占四成，健康 72 分、
+ * 评分 3.9 为不涨不跌的中间线；店况好热闹办封顶 +1 分、
+ * 简单办记性浅一些（×0.6），店况差同样封顶 −1 分。读不到
+ * 健康/评分时按中间线算，不编店况。 */
+function _soTasteRepDelta(store, tier) {
+  var P = STOREOPS_PARAMS;
+  if (!_soTasteTier(tier)) return 0;
+  var t = P.tasteTiers[tier];
+  var health = _soClamp(_soNum(store && store.health, 72), 0, 100);
+  var rating = _soClamp(_soNum(store && store.rating, 3.9), 0, 5);
+  var raw = _soClamp((health - 72) / 18, -1, 1) * 0.6 +
+    _soClamp((rating - 3.9) / 0.7, -1, 1) * 0.4;
+  return Math.round(_soClamp(raw * t.repScale, -P.tasteRepCap, P.tasteRepCap) * 100) / 100;
+}
+function _soTasteRepText(repEst) {
+  if (repEst > 0) return '涨约 ' + repEst + ' 分';
+  if (repEst < 0) return '降约 ' + Math.abs(repEst) + ' 分';
+  return '没什么变化';
+}
+/* 口碑说法摆明处：店况差时先说清风险，不等办完才知道砸了口碑 */
+function _soTasteRepNote(repEst, health, rating) {
+  var where = '按眼下店况（健康 ' + health + ' 分、评分 ' + rating + '）';
+  if (repEst < 0) {
+    return '先说清风险：' + where + '，店里状态没跟上还请街坊来尝，街坊尝完容易失望，' +
+      '办完往后口碑预计' + _soTasteRepText(repEst) + '，先把店里稳下来再办更划算。';
+  }
+  if (repEst > 0) {
+    return where + '，街坊尝完记着这份好，办完往后口碑预计' + _soTasteRepText(repEst) + '。';
+  }
+  return where + '，街坊尝完多半照常散了，办完口碑预计' + _soTasteRepText(repEst) + '。';
+}
+/* 洗净试吃日状态（会写回）：坏记录丢弃、数值钳制、历史有界；
+ * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
+function _soTasteClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!_soIsObj(st.taste)) {
+    st.taste = { seq: 0, active: {}, lastStart: {}, history: [] };
+  }
+  var a = st.taste;
+  a.seq = _soSeqClean(a.seq);
+  if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
+  if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
+  if (!Array.isArray(a.history)) a.history = [];
+  var known = null;
+  if (prune) {
+    var list = _soStoreList();
+    if (list.length) {
+      known = {};
+      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
+    }
+  }
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (!_soTasteRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
+        rec.startDay < 0 || rec.startDay > storeOpsDay()) { /* 开办日在将来是串档（同 v2.85 B3） */
+      delete a.active[k]; return;
+    }
+    var t = P.tasteTiers[rec.tier];
+    /* 时长与花费按档位/座位复算：改坏的 endDay 不能尝十年、
+     * 改坏的 cost 不能冒充真花过、改坏的增益不能超档位 */
+    rec.startDay = Math.floor(rec.startDay);
+    rec.endDay = rec.startDay + t.days - 1;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
+    rec.repEst = _soClamp(_soNum(rec.repEst, 0), -P.tasteRepCap, P.tasteRepCap);
+    var store = _soStoreById(rec.storeId);
+    rec.cost = store ? _soTasteCost(store, rec.tier)
+      : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
+          Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.tasteCostRound) * P.tasteCostRound);
+    if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
+    rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0, t.days);
+  });
+  /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
+  var keys = Object.keys(a.active);
+  if (keys.length > P.tasteMaxConcurrent) {
+    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
+    keys.slice(P.tasteMaxConcurrent).forEach(function (k) { delete a.active[k]; });
+  }
+  Object.keys(a.lastStart).forEach(function (k) {
+    if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
+        a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
+      delete a.lastStart[k]; /* 冷却起点在将来是串档，不等 9.99 亿天（同 v2.85 B3） */
+    } else a.lastStart[k] = Math.floor(a.lastStart[k]);
+  });
+  var lk = Object.keys(a.lastStart);
+  if (lk.length > 200) {
+    lk.sort(function (x, y) { return a.lastStart[x] - a.lastStart[y]; });
+    lk.slice(0, lk.length - 200).forEach(function (k) { delete a.lastStart[k]; });
+  }
+  a.history = _soCleanHistory(a.history, P.tasteHistoryCap);
+  return a;
+}
+function _soTasteState() { return _soTasteClean(false); }
+/* 招呼街坊忙，店员满意度承压：同一口径（5–98 分）真扣到人头上。 */
+function _soTasteApplySat(storeId, drop) {
+  if (!(drop > 0)) return 0;
+  var P = STOREOPS_PARAMS, crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    e.satisfaction = _soClamp(Math.round((e.satisfaction - drop) * 10) / 10,
+      P.tasteSatMin, P.tasteSatMax);
+  });
+  return crew.length;
+}
+/* 眼下正办着试吃日的店数（只读，不建档）：过期的记录不占名额。 */
+function _soTasteActiveCount(day) {
+  var a = _soTastePeek();
+  if (!a || !a.active || typeof a.active !== 'object') return 0;
+  var n = 0;
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (_soTasteRecOk(rec) && day >= rec.startDay && day <= rec.endDay) n++;
+  });
+  return n;
+}
+function _soTasteActiveOf(storeId, day) {
+  var a = _soTastePeek();
+  if (!a || !a.active || typeof a.active !== 'object') return null;
+  var rec = a.active[String(storeId)];
+  return (_soTasteRecOk(rec) && day >= rec.startDay && day <= rec.endDay) ? rec : null;
+}
+/* 试吃日来客系数：只供 storeOpsTrafficFactor 乘入这一处，封顶 +4%；
+ * 没办/不在办着的日子里恒 1（只读，不建档）。店没在营业街坊也进不来。 */
+function _soTasteTrafficFactor(store, day) {
+  if (!store) return 1;
+  if (_soStatus(store) !== '营业中') return 1;
+  var rec = _soTasteActiveOf(store.id, day);
+  if (!rec) return 1;
+  return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.tasteTiers[rec.tier].traffic),
+    1, STOREOPS_PARAMS.tasteTrafficCap);
+}
+/* 试吃日预检（纯读，不动钱不动店不建档）：花费/办几天/预计
+ * 来客/店员要忙到什么程度/口碑涨跌与风险一次算清，界面与
+ * 真办理共用同一份 plan。 */
+function storeTastePlan(storeOrId, tier) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  var t = _soTasteTier(tier) ? P.tasteTiers[tier] : null;
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
+  if (!t) {
+    return { ok: false, reason: '先定个办法：简单办还是热闹办。', day: day,
+      storeId: store.id, storeName: store.name || '', tier: tier || '' };
+  }
+  var cost = _soTasteCost(store, tier);
+  var a = _soTastePeek();
+  var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number' &&
+      isFinite(a.lastStart[String(store.id)]) && a.lastStart[String(store.id)] <= day)
+    ? a.lastStart[String(store.id)] : null; /* 未来冷却起点不认（同 v2.85 B3） */
+  var health = _soClamp(_soNum(store.health, 72), 0, 100);
+  var rating = _soClamp(_soNum(store.rating, 3.9), 0, 5);
+  var repEst = _soTasteRepDelta(store, tier);
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
+    startDay: day, endDay: day + t.days - 1,
+    traffic: t.traffic, trafficPct: Math.round((t.traffic - 1) * 100),
+    satDropPerDay: t.satDropPerDay, satDropTotal: Math.round(t.satDropPerDay * t.days * 10) / 10,
+    crewCount: _soAnnivCrew(store.id).length,
+    health: health, rating: rating, repEst: repEst, repRisk: repEst < 0,
+    repNote: _soTasteRepNote(repEst, health, rating),
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastStartDay: lastStart, cooldownLeft: 0,
+    activeCount: _soTasteActiveCount(day), maxConcurrent: P.tasteMaxConcurrent,
+    active: _soTasteActiveOf(store.id, day),
+  };
+  if (plan.active) {
+    plan.ok = false;
+    plan.reason = '这家店正办着社区试吃日（' + P.tasteTiers[plan.active.tier].name + '），' +
+      _soDate(plan.active.endDay) + '尝完，先把这一场办好，不重复收费。';
+    return plan;
+  }
+  var annivPending = _soAnnivPendingOf(store.id);
+  if (annivPending && annivPending.endDay >= day && annivPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆到' + _soDate(annivPending.endDay) + '，店里人已经够忙了，' +
+      '试吃日和店庆叠在一起两头都招呼不好，等店庆热闹完再请街坊来尝。';
+    return plan;
+  }
+  var banquetClash = _soBanquetClashDay(store.id, day, plan.endDay);
+  if (banquetClash != null) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetClash) + '订了团餐包场，那天座位都留给团餐客人了，' +
+      '试吃日和包场撞在一起对不住街坊，等这单办完再请街坊来尝。';
+    return plan;
+  }
+  var nightPending = _soNightPendingOf(store.id);
+  if (nightPending && nightPending.endDay >= day && nightPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightPending.endDay) + '，店里人夜里已经够熬了，' +
+      '试吃日和晚档叠在一起两头都招呼不好，等晚档收档再请街坊来尝。';
+    return plan;
+  }
+  var thanksPending = _soThanksPendingOf(store.id);
+  if (thanksPending && thanksPending.endDay >= day && thanksPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着老客答谢周到' + _soDate(thanksPending.endDay) + '，老客人正往店里来，' +
+      '试吃日和答谢周叠在一起两头都招呼不好，等答谢周办完再请街坊来尝。';
+    return plan;
+  }
+  var kinPending = _soKinPendingOf(store.id);
+  if (kinPending && kinPending.endDay >= day && kinPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinPending.endDay) + '，' +
+      '试吃日和家属日叠在一起店里人转不开身，等这一周过完再请街坊来尝。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，门口围着，请街坊来尝也没地方坐，等重新开业稳下来再办。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再请街坊来尝。';
+    return plan;
+  }
+  if (lastStart != null && day - lastStart < P.tasteCooldownDays) {
+    plan.cooldownLeft = P.tasteCooldownDays - (day - lastStart);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastStart) + '刚办过社区试吃日，街坊的尝鲜劲还没散，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.tasteCooldownDays + ' 天）再办下一场。';
+    return plan;
+  }
+  if (plan.activeCount >= P.tasteMaxConcurrent) {
+    plan.ok = false;
+    plan.reason = '眼下已有 ' + plan.activeCount + ' 家店在办社区试吃日，人手和场面都铺不开；' +
+      '全公司同时至多办 ' + P.tasteMaxConcurrent + ' 家，等一家尝完再轮这家。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，' + t.name + '要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再办。';
+    return plan;
+  }
+  return plan;
+}
+/* 开办：预检通过才真扣现金、挂上试吃日子；扣钱失败整笔拒绝、
+ * 什么都不改（连试吃日状态都不建）。重复点在预检就被拦下。 */
+function storeTasteStart(storeOrId, tier) {
+  var plan = storeTastePlan(storeOrId, tier);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '社区试吃日（' + plan.tierName + '）');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
+      '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
+  }
+  var a = _soTasteState();
+  a.seq++;
+  var rec = {
+    id: a.seq, storeId: store.id, tier: plan.tier, status: '办着',
+    startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
+    traffic: plan.traffic, repEst: plan.repEst,
+    satThrough: plan.startDay - 1, satDays: 0,
+  };
+  a.active[String(store.id)] = rec;
+  a.lastStart[String(store.id)] = plan.startDay;
+  /* 开办当天街坊就来了：满意度先承压一天，余下日子日推进补 */
+  _soTasteApplySat(store.id, plan.satDropPerDay);
+  rec.satThrough = plan.startDay;
+  rec.satDays = 1;
+  var note = (store.name || '门店') + '办起社区试吃日了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
+    _soMoney(plan.cost) + '，连办 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
+    '，这几天街坊尝完顺路进店，来客预计多约 ' + plan.trafficPct + '%，店里人招呼街坊也忙一些。' +
+    plan.repNote;
+  _soLog('tasteStart', store, note);
+  _soFeed(note);
+  _soEmit('tasteStart', store);
+  return { ok: true, plan: plan, taste: rec, note: note };
+}
+/* 日推进结算试吃日：忙碌日满意度按天承压（跳天补齐、封顶总
+ * 天数），尝完按店里健康分与评分结口碑后收场。状态翻转保证
+ * 只结算一次，重复 tick/读档补跑不重复扣分不重复结口碑。
+ * 店没在营业的日子不扣满意度，日子照常走过，复业后不补记
+ * 停业那截；收场时店没开着，街坊没尝上，口碑不涨也不跌。 */
+function _soTasteTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soTastePeek()) return done;
+  var a = _soTasteState();
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    var t = P.tasteTiers[rec.tier];
+    if (day < rec.startDay) return;
+    var store = _soStoreById(rec.storeId);
+    var open = !!(store && _soStatus(store) === '营业中');
+    var satTo = Math.min(day, rec.endDay);
+    if (satTo > rec.satThrough) {
+      if (open) {
+        _soTasteApplySat(rec.storeId, t.satDropPerDay * (satTo - rec.satThrough));
+        rec.satDays += satTo - rec.satThrough;
+      }
+      rec.satThrough = satTo;
+    }
+    if (day <= rec.endDay) return;
+    /* 收场：先摘下在办记录再结口碑，防重复结算。办完日固定
+     * 为尝完次日，跳天不落快进终点。 */
+    delete a.active[k];
+    var doneDay = rec.endDay + 1;
+    var repDelta = open ? _soTasteRepDelta(store, rec.tier) : 0;
+    var hist = {
+      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
+      startDay: rec.startDay, endDay: rec.endDay, doneDay: doneDay, cost: rec.cost,
+      repDelta: repDelta,
+      satDropTotal: Math.round(t.satDropPerDay * rec.satDays * 10) / 10,
+    };
+    a.history.push(hist);
+    if (a.history.length > P.tasteHistoryCap) a.history.splice(0, a.history.length - P.tasteHistoryCap);
+    if (repDelta !== 0) {
+      try {
+        if (typeof custAddImpulse === 'function') custAddImpulse(rec.storeId, null, repDelta, null, 'tasteDay');
+        else if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+                 typeof GAME.mut.customers.addImpulse === 'function') {
+          GAME.mut.customers.addImpulse(rec.storeId, null, repDelta, null, 'tasteDay');
+        }
+      } catch (e) {}
+    }
+    var name = (store && store.name) || '门店';
+    var note = name + '的社区试吃日办完了（' + t.name + '，花了 ' + _soMoney(rec.cost) + '）。' +
+      (!open
+        ? '这几天店里没怎么开门，街坊没尝上，照常经营；先把店恢复营业稳下来，再请街坊来尝。'
+        : repDelta > 0
+          ? '街坊尝完记着这份好，往后口碑好一点；店里人忙了几天，慢慢缓回来。'
+          : repDelta < 0
+            ? '店里状态没跟上，街坊尝完有些失望，往后口碑受一点影响；先把店里稳下来再请街坊来尝。'
+            : '街坊尝完照常散了；店里人忙了几天，慢慢缓回来。');
+    _soLog('tasteDone', store || { id: rec.storeId, name: name }, note, doneDay);
+    _soFeed(note);
+    _soEmit('tasteDone', store || { id: rec.storeId });
+    done.push(rec.storeId);
+  });
+  return done;
+}
+/* 单店详情里的试吃日一节：办着/冷却/可办三种样子，价钱与
+ * 预计来客、口碑涨跌和店况差的风险摆明处。 */
+function _soTasteHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var simple = storeTastePlan(store, 'simple');
+  var lively = storeTastePlan(store, 'lively');
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">给' +
+    _soEsc(store.name || '这家店') + '办社区试吃日</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (simple.active) {
+    var rec = simple.active, t = P.tasteTiers[rec.tier];
+    var left = Math.max(0, rec.endDay - day + 1);
+    html += '<b>社区试吃日正办着 · 还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
+      '），' + _soDate(rec.endDay) + '尝完。这几天街坊尝完顺路进店，来客多约 ' +
+      Math.round((rec.traffic - 1) * 100) + '%，店里人招呼街坊忙一些，大家满意度会小幅承压，忙完慢慢缓回来。' +
+      '办完按店里样子结口碑，开办时预计口碑' + _soTasteRepText(_soNum(rec.repEst, 0)) + '。' +
+      '这次花了 ' + _soMoney(rec.cost) + '。';
+  } else {
+    html += '简单办 ' + _soMoney(simple.cost) + '（' + _soEsc(P.tasteTiers.simple.desc) +
+      '），热闹办 ' + _soMoney(lively.cost) + '（' + _soEsc(P.tasteTiers.lively.desc) +
+      '），都是连办 ' + simple.days + ' 天。简单办来客预计多约 ' + simple.trafficPct +
+      '%，热闹办多约 ' + lively.trafficPct + '%；店里人这几天招呼街坊会忙一些，满意度小幅承压。' +
+      '办完按店里样子结口碑：按眼下店况（健康 ' + simple.health + ' 分、评分 ' + simple.rating +
+      '），简单办口碑预计' + _soTasteRepText(simple.repEst) +
+      '，热闹办预计' + _soTasteRepText(lively.repEst) + '。' +
+      (lively.repRisk
+        ? '店里状态没跟上还请街坊来尝，街坊尝完容易失望、反而砸口碑，先把店里稳下来再办更划算。'
+        : '店况跟得上，街坊尝完记着好，往后还愿意常来。') +
+      '一家店 ' + P.tasteCooldownDays + ' 天办一场，全公司同时至多 ' + P.tasteMaxConcurrent + ' 家。';
+    if (!simple.ok && simple.reason) html += '<br>' + _soEsc(simple.reason);
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button id="sdTasteSimpleBtn" class="actBtn" style="min-height:44px">简单办试吃日 · 花 ' +
+    _soMoney(simple.cost) + ' · 连办 ' + simple.days + ' 天</button>' +
+    '<button id="sdTasteLivelyBtn" class="actBtn" style="min-height:44px">热闹办试吃日 · 花 ' +
+    _soMoney(lively.cost) + ' · 连办 ' + lively.days + ' 天</button></div>';
+  return html;
+}
+
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -138909,6 +139589,9 @@ function storeOpsDetailHTML(storeOrId) {
 
   /* --- v2.87 单店员工家属日 --- */
   html += _soKinHTML(store, day);
+
+  /* --- v2.88 单店社区试吃日 --- */
+  html += _soTasteHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -139218,6 +139901,29 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
           : '店里人心气跟得上，家里人来一趟，提振能足额兑现。'));
       if (!sure) return;
       var r = storeKinStart(store.id, pair[1]);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  });
+  /* v2.88 社区试吃日：两档按钮，确认前摆清花费、连办几天、
+   * 预计来客、店员忙碌与口碑涨跌（店况差先说清砸口碑的风险） */
+  [['#sdTasteSimpleBtn', 'simple'], ['#sdTasteLivelyBtn', 'lively']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      var plan = storeTastePlan(store, pair[1]);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '办社区试吃日（' + plan.tierName + '）？\n' +
+        plan.tierDesc + '，连办 ' + plan.days + ' 天，到' + _soDate(plan.endDay) + '。\n' +
+        '这次花 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。\n' +
+        '这几天街坊尝完顺路进店，来客预计多约 ' + plan.trafficPct + '%。店里人招呼街坊会忙一些' +
+        (plan.crewCount ? '，大家满意度合计约降 ' + plan.satDropTotal + ' 分，忙完慢慢缓回来' : '') + '。\n' +
+        plan.repNote);
+      if (!sure) return;
+      var r = storeTasteStart(store.id, pair[1]);
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -140177,6 +140883,9 @@ try {
       kinPlan: storeKinPlan,
       startKin: storeKinStart,
       kinTrafficFactor: _soKinTrafficFactor,
+      tastePlan: storeTastePlan,
+      startTaste: storeTasteStart,
+      tasteTrafficFactor: _soTasteTrafficFactor,
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
@@ -140187,6 +140896,7 @@ try {
     GAME.sel.storeNightPlan = function (id, tier) { return storeNightPlan(id, tier); };
     GAME.sel.storeThanksPlan = function (id, tier) { return storeThanksPlan(id, tier); };
     GAME.sel.storeKinPlan = function (id, tier) { return storeKinPlan(id, tier); };
+    GAME.sel.storeTastePlan = function (id, tier) { return storeTastePlan(id, tier); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */
