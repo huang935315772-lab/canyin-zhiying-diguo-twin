@@ -156,17 +156,17 @@ test('归档 40 轮逐轮日子全留：走完/作罢/没走完标注口径不�
     expectedEndDay: null, status: 'interrupted' });
   expect(view.ranges[39]).toMatchObject({ startDay: 400, endDay: null,
     expectedEndDay: 407, status: 'unfinished' });
-  expect(view.text).toContain('最早第 10 天开始、最晚第 397 天结束');
-  expect(view.text).toContain('逐轮起止是第 10 天开始、第 17 天走完');
-  expect(view.text).toContain('第 20 天开始、第 23 天作罢');
-  expect(view.text).toContain('第 390 天开始、第 397 天走完');
+  expect(view.text).toContain('最早2026年5月13日开始、最晚2027年6月4日结束');
+  expect(view.text).toContain('逐轮起止是2026年5月13日开始、2026年5月20日走完');
+  expect(view.text).toContain('2026年5月23日开始、2026年5月26日作罢');
+  expect(view.text).toContain('2027年5月28日开始、2027年6月4日走完');
   expect(view.text).toContain(
-    '第 400 天开始、没走完（原定第 407 天回到平常，结束日子暂无）');
-  expect(view.text).not.toContain('第 407 天走完');
+    '2027年6月7日开始、没走完（原定2027年6月14日回到平常，结束日子暂无）');
+  expect(view.text).not.toContain('2027年6月14日走完');
   expect(view.text).not.toContain('不再逐轮列');
   const html = ev(g, 'overseasHTML()');
   expect(html).toContain('前面几轮赶信誉，点开回头看');
-  expect(html).toContain('第 400 天开始、没走完');
+  expect(html).toContain('2027年6月7日开始、没走完');
   review(g); ev(g, 'overseasHTML()');
   expect(snap(g)).toBe(s0);
   expect(cash(g)).toBe(cash0);
@@ -201,8 +201,8 @@ test('恰好 48 轮全留，第 49 轮起更早的折总区间', () => {
   const view48 = review(g48).episodeArchive;
   expect(view48).toMatchObject({ rangeCount: 48,
     knownRangeCount: 48, unknownRangeCount: 0, olderRange: null });
-  expect(view48.text).toContain('逐轮起止是第 10 天开始、第 17 天走完');
-  expect(view48.text).toContain('第 480 天开始、第 487 天走完');
+  expect(view48.text).toContain('逐轮起止是2026年5月13日开始、2026年5月20日走完');
+  expect(view48.text).toContain('2027年8月26日开始、2027年9月2日走完');
   expect(view48.text).not.toContain('不再逐轮列');
 
   // 73 轮：归档 49 轮，最近 48 轮逐轮留、最旧 1 轮折总区间
@@ -220,10 +220,10 @@ test('恰好 48 轮全留，第 49 轮起更早的折总区间', () => {
     unknownRangeCount: 0, olderRangeCount: 1,
     olderRange: { count: 1, earliestStartDay: 10, latestEndDay: 17 } });
   expect(view49.text).toContain('记下日子的最近 48 轮逐轮起止是');
-  expect(view49.text).toContain('第 20 天开始、第 27 天走完');
-  expect(view49.text).toContain('第 490 天开始、第 497 天走完');
+  expect(view49.text).toContain('2026年5月23日开始、2026年5月30日走完');
+  expect(view49.text).toContain('2027年9月5日开始、2027年9月12日走完');
   expect(view49.text).toContain(
-    '更早的 1 轮只留合起来的日子：从第 10 天开始、到第 17 天结束，不再逐轮列');
+    '更早的 1 轮只留合起来的日子：从2026年5月13日开始、到2026年5月20日结束，不再逐轮列');
   expect(ev(g49, 'overseasHTML()'))
     .toContain('记下日子的最近 48 轮逐轮起止是');
 });
@@ -270,9 +270,9 @@ test('旧档 v2.68 归档读档不丢不重号，总区间不展开，接着折�
   // 已折总区间的轮次不展开成逐轮日子
   expect(view.text).toContain('记下日子的最近 24 轮逐轮起止是');
   expect(view.text).not.toContain('最近 48 轮');
-  expect(view.text).not.toContain('第 520 天开始、第 527 天走完');
+  expect(view.text).not.toContain('2027年10月5日开始、2027年10月12日走完');
   expect(view.text).toContain(
-    '更早的 52 轮只留合起来的日子：从第 10 天开始、到第 527 天结束，不再逐轮列');
+    '更早的 52 轮只留合起来的日子：从2026年5月13日开始、到2027年10月12日结束，不再逐轮列');
 
   // 接着折进 24 轮：逐轮日子由 24 长到 48 轮，
   // 总区间的 52 轮一轮不涨，编号接着往下数不重号
@@ -337,7 +337,7 @@ test('更旧归档没记下日子仍暂无不反推；逐轮超 48 轮读档折�
     latestEndDay: null, ranges: [], rangeCount: 0,
     knownRangeCount: 0, unknownRangeCount: 2, daysKnown: false });
   expect(view.text).toContain(
-    '只记下是第 10 天到第 20 天开始的那几轮，结束日子当时没记下，暂无');
+    '只记下是2026年5月13日到2026年5月23日开始的那几轮，结束日子当时没记下，暂无');
 
   // 接着折进一轮记下日子的：新轮起止记下，旧的 2 轮仍暂无
   const g2 = overseasGame();
@@ -350,7 +350,7 @@ test('更旧归档没记下日子仍暂无不反推；逐轮超 48 轮读档折�
   expect(view2).toMatchObject({ count: 3, earliestStartDay: 10,
     latestEndDay: null, latestKnownEndDay: 107,
     knownRangeCount: 1, unknownRangeCount: 2, daysKnown: false });
-  expect(view2.text).toContain('第 100 天开始、第 107 天走完');
+  expect(view2.text).toContain('2026年8月11日开始、2026年8月18日走完');
   expect(view2.text).toContain(
     '另有 2 轮是早先收进来的，当时没记下起止日子，暂无');
 
@@ -412,7 +412,7 @@ test('动手做活动挤出最旧一轮：归档逐轮由 47 长到 48 轮不折
   expect(rev.episodeArchive).toMatchObject({ rangeCount: 48,
     knownRangeCount: 48, unknownRangeCount: 0, olderRange: null });
   expect(rev.episodeArchive.text)
-    .toContain('第 600 天开始、第 607 天走完');
+    .toContain('2027年12月24日开始、2027年12月31日走完');
   expect(rev.episodeArchive.text).not.toContain('不再逐轮列');
 });
 
@@ -462,12 +462,12 @@ test('归档体积有界：挤出 76 轮与 976 轮逐轮都封顶 48 轮、键�
     olderRangeCount: 28,
     olderRange: { count: 28, earliestStartDay: 10,
       latestEndDay: 287 } });
-  expect(view.text).toContain('最早第 10 天开始、最晚第 767 天结束');
+  expect(view.text).toContain('最早2026年5月13日开始、最晚2028年6月8日结束');
   expect(view.text).toContain('记下日子的最近 48 轮逐轮起止是');
-  expect(view.text).toContain('第 290 天开始、第 297 天走完');
-  expect(view.text).toContain('第 760 天开始、第 767 天走完');
+  expect(view.text).toContain('2027年2月17日开始、2027年2月24日走完');
+  expect(view.text).toContain('2028年6月1日开始、2028年6月8日走完');
   expect(view.text).toContain(
-    '更早的 28 轮只留合起来的日子：从第 10 天开始、到第 287 天结束，不再逐轮列');
+    '更早的 28 轮只留合起来的日子：从2026年5月13日开始、到2027年2月14日结束，不再逐轮列');
 
   // 挤出多得多（归档 976 轮）：逐轮条数、键数与体积
   // 仍封顶，只总区间轮数与累计数涨
@@ -488,5 +488,5 @@ test('归档体积有界：挤出 76 轮与 976 轮逐轮都封顶 48 轮、键�
     unknownRangeCount: 0, rangeCount: 48, olderRangeCount: 928 });
   expect(view2.text).toContain('记下日子的最近 48 轮逐轮起止是');
   expect(view2.text).toContain(
-    '更早的 928 轮只留合起来的日子：从第 10 天开始、到第 9287 天结束，不再逐轮列');
+    '更早的 928 轮只留合起来的日子：从2026年5月13日开始、到2051年10月6日结束，不再逐轮列');
 });

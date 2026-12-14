@@ -89,7 +89,7 @@ test('空档复制导出可达：点导出摆出空表，收起照旧，不落�
   ev(g, 'var __toasts = []; var toastMsg = function (m) { __toasts.push(m); };');
   let html = clickAct(g, 'succ-major-export', 'csv');
   expect(html).toContain('<textarea');
-  expect(html).toContain('天,类别,金额（元）,当时情形,说明');
+  expect(html).toContain('日期,类别,金额（元）,当时情形,说明');
   expect(html).toContain('succ-major-export-hide');
   expect(html).toContain('下载确认记录（表格）');
   expect(J(g, '__toasts').join('；')).toContain('只有表头');
@@ -108,7 +108,7 @@ test('空档下载照常可用：表格只有表头，文字明说空着，记�
   const csv = J(g, 'GAME.sel.fdrMajorConfirmDownloadFile("csv", "2026-12-14")');
   expect(csv).toMatchObject({ ok: true, count: 0,
     filename: '确认记录-2026-12-14.csv' });
-  expect(csv.content).toBe('\ufeff天,类别,金额（元）,当时情形,说明');
+  expect(csv.content).toBe('\ufeff日期,类别,金额（元）,当时情形,说明');
   expect(csv.note).toContain('还没有留档的大事');
   expect(csv.note).toContain('只有表头');
   const txt = J(g, 'GAME.sel.fdrMajorConfirmDownloadFile("text", "2026-12-14")');
@@ -125,7 +125,7 @@ test('空档下载照常可用：表格只有表头，文字明说空着，记�
   const dl = J(g, '__dl');
   expect(dl.link.clicked).toBe(true);
   expect(dl.link.download).toMatch(/^确认记录-\d{4}-\d{2}-\d{2}\.csv$/);
-  expect(dl.blobParts[0]).toBe('\ufeff天,类别,金额（元）,当时情形,说明');
+  expect(dl.blobParts[0]).toBe('\ufeff日期,类别,金额（元）,当时情形,说明');
   expect(J(g, '__toasts').join('；')).toContain('存好了');
   expect(J(g, '__toasts').join('；')).toContain('只有表头');
   expect(html).toContain('下载确认记录（表格）');

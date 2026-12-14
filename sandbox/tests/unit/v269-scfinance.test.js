@@ -17,6 +17,8 @@ const load = (g, f) => runInContext(fs.readFileSync(path.join(SB, f), 'utf8'), g
 const J = (g, code) => JSON.parse(ev(g, `JSON.stringify(${code})`));
 const cash = g => ev(g, 'GAME.state.money.cash');
 const day = g => ev(g, 'GAME.state.time.day');
+const fmtDay = n => { const d = new Date(Date.UTC(2026, 4, 4) + (n - 1) * 864e5);
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`; };
 const ARCH = /状态机|决策引擎|规则引擎|模型口径|内部模型|工作台皮肤|LLM|GOAP/;
 
 function newGame() {
@@ -198,7 +200,7 @@ test('敞口预览进确认文案：开票面额/敞口/到期日/或有承诺�
   for (const text of [r.reason, r.confirmText, r.exposurePreview.text]) {
     expect(text).toContain('票面 ¥600,000');
     expect(text).toContain('敞口 ¥600,000');
-    expect(text).toContain('第 ' + due + ' 天');
+    expect(text).toContain(fmtDay(due));
     expect(text).toContain('或有承诺');
     expect(text).toContain('将来可能真要从账上出钱');
     expect(text).not.toMatch(ARCH);
@@ -231,7 +233,7 @@ test('敞口预览进确认文案：担保额/敞口/每季担保费/到期日/�
     expect(text).toContain('担保额 ¥750,000');
     expect(text).toContain('敞口 ¥750,000');
     expect(text).toContain('每季担保费 ¥2,813');
-    expect(text).toContain('担保到第 ' + end + ' 天');
+    expect(text).toContain('担保到' + fmtDay(end));
     expect(text).toContain('或有承诺');
     expect(text).toContain('将来可能真要从账上出钱');
     expect(text).not.toMatch(ARCH);
@@ -266,7 +268,7 @@ test('界面按钮真点：确认弹窗带敞口预览，取消后草稿保留�
   expect(cancelled.needFounderConfirm).toBe(true);
   expect(J(g, '__confirms')[0]).toContain('票面 ¥600,000');
   expect(J(g, '__confirms')[0]).toContain('敞口 ¥600,000');
-  expect(J(g, '__confirms')[0]).toContain('第 ' + due + ' 天');
+  expect(J(g, '__confirms')[0]).toContain(fmtDay(due));
   expect(J(g, '__confirms')[0]).toContain('或有承诺');
   expect(J(g, '__confirms')[0]).toContain('你确认亲手拍板开这张承兑票据吗？');
   expect(J(g, '__alerts')).toEqual([]);

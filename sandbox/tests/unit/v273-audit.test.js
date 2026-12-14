@@ -262,7 +262,7 @@ test('海外合并导出不漏特殊店号留档店；表格文字格不当公�
   const merged = J(g, `overseasStoresArchiveExport('csv')`);
   expect(merged.segmentCount).toBe(2);
   expect(merged.historyCount).toBe(1);
-  expect(merged.content).toContain('早先已经关了，账留档，第 180 天关店');
+  expect(merged.content).toContain('早先已经关了，账留档，2026年10月30日关店');
   /* 反复导出不改档 */
   J(g, `overseasStoresArchiveExport('text')`);
   J(g, `overseasStoreArchiveExport('constructor', 'csv')`);

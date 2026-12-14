@@ -130,7 +130,7 @@ test('留档上限：整家只留最近12家，更早合起来留底，导出逐
   expect(html).toContain('整家账只留最近 12 家');
   expect(html).toContain('更早关了的 3 家整家账没再逐家留着，已经合起来留底');
   expect(html).toContain('不会悄悄没掉');
-  expect(html).toContain('新加坡首店（新加坡，已经关店，更早合起来留底，第 101 天关店）');
+  expect(html).toContain('新加坡首店（新加坡，已经关店，更早合起来留底，2026年8月12日关店）');
   expect(html).toContain('有 3 家早先留档的店，本地口碑分记下的对不上');
 
   // 合并导出：留底 3 家算在里面，轮数逐家加总对平
@@ -158,7 +158,7 @@ test('留档上限：整家只留最近12家，更早合起来留底，导出逐
     rowCount: 1, standingStatus: 'corrected', standingScore: 100 });
   expect(one.note).toContain('整家账已经合起来留底');
   expect(one.content).toContain('本地口碑分已修正为 100 分');
-  expect(one.content).toContain('第 102 天关店');
+  expect(one.content).toContain('2026年8月13日关店');
   // 文字版同样明说
   const txt = allText(g).content;
   expect(txt).toContain('共 16 家、合起来 96 轮');

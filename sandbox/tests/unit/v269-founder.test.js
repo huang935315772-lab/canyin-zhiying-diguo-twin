@@ -111,7 +111,7 @@ test('默认开局零变化：没拼董事会时金额线回退 ¥500,000，自�
   expect(file).toMatchObject({ ok: true, format: 'csv', count: 0,
     filename: '确认记录-2026-12-14.csv',
     mimeType: 'text/csv;charset=utf-8' });
-  expect(file.content).toBe('\ufeff天,类别,金额（元）,当时情形,说明');
+  expect(file.content).toBe('\ufeff日期,类别,金额（元）,当时情形,说明');
   expect(file.note).toContain('还没有留档的大事');
   expect(ev(g, 'GAME.state.founderLife')).toBeUndefined();
   expect(cash(g)).toBe(1000000);
@@ -128,7 +128,7 @@ test('确认记录存文件：文件名带日子，表格转义逗号引号换�
   const csv = J(g, 'fdr2MajorConfirmDownloadFile("csv", "2026-12-14")');
   expect(csv).toMatchObject({ ok: true, count: 2,
     filename: '确认记录-2026-12-14.csv' });
-  expect(csv.content.startsWith('\ufeff天,类别,金额（元）,当时情形,说明\n')).toBe(true);
+  expect(csv.content.startsWith('\ufeff日期,类别,金额（元）,当时情形,说明\n')).toBe(true);
   expect(csv.content).toContain(',收购,9000000,亲政时办的,');
   // 引号翻倍、逗号与换行整格包住，贴进表格软件不串列
   expect(csv.content).toContain('"买下""客村""小馆,含设备。\n第二行也记下。"');
@@ -170,7 +170,7 @@ test('真存一份文件：点下载存成带日子的文件，存不了时明�
   expect(r.note).toContain('确认记录-2026-12-14.csv');
   const dl = J(g, '__dl');
   expect(dl.blobType).toBe('text/csv;charset=utf-8');
-  expect(dl.blobParts[0]).toContain('天,类别,金额（元）,当时情形,说明');
+  expect(dl.blobParts[0]).toContain('日期,类别,金额（元）,当时情形,说明');
   expect(dl.blobParts[0]).toContain('收购,9000000');
   expect(dl.link).toMatchObject({ tag: 'a', href: 'blob:mock-1',
     download: '确认记录-2026-12-14.csv', clicked: true });

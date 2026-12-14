@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.88）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.89）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -42866,6 +42866,40 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.89 界面手感：账表十字对数格 ----------
+ * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
+ * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列
+ * 交汇的那一格最亮、带一圈金边，眼睛顺着钉住的行横过去、
+ * 顺着亮着的列竖下来，正好落在要对的那个数上，不用在
+ * 两层淡金底里猜哪格是交汇。放开钉子、恢复整表、恢复
+ * 原序，金格跟着收起；只钉行或只看列时样子照旧。系统
+ * 开了「减少动态」也静止：本块不带动效，直接上色。
+ * 本块放在 v2.88 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_CROSS_CSS = [
+  'table.pl tbody tr.ui-row-pin td.ui-sort-col,table.pl tr.ui-row-pin>td.ui-sort-col{background:rgba(245,200,107,.26);box-shadow:inset 0 0 0 1px rgba(245,200,107,.55)}',
+  'table.pl tbody tr.ui-row-pin td.ui-focus-col,table.pl tr.ui-row-pin>td.ui-focus-col{background:rgba(245,200,107,.34);box-shadow:inset 0 0 0 1px rgba(245,200,107,.75);color:#FFF3D6}',
+  'table.pl th.ui-focus-col.ui-sort-asc,table.pl th.ui-focus-col.ui-sort-desc{color:#FFF3D6}'
+].join('\n');
+var _uiCrossInstalled = false;
+function uiInstallCrosshair() {
+  if (_uiCrossInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiCrossStyle')) {
+      _uiCrossInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiCrossStyle';
+    style.textContent = UI_CROSS_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiCrossInstalled = true;
+  return true;
+}
+try { uiInstallCrosshair(); } catch (e) {}
+
 /* ---------- v2.88 界面手感：记住你的排版 ----------
  * 疏密与列宽的遗留收尾：选好的样子会记住，刷新、关掉
  * 再打开，还是你摆的样子。疏密记一档（紧凑/舒展），列
@@ -42886,6 +42920,7 @@ var UI_PREF_GRIP_TITLE = '拖动改这一列的宽，双击恢复原样；拖好
 var _uiPrefInstalled = false;
 var _uiPrefRestoring = false; /* 恢复时只摆样子，不回写记下的字 */
 var _uiPrefReady = false; /* 恢复过一次后，新挂的细金边提示才换新说法 */
+var _uiPrefDragDirty = false; /* 拖着改过宽：松手时才记一次，不逐下写 */
 function uiPrefStorage() {
   try {
     if (typeof localStorage !== 'undefined' && localStorage &&
@@ -42905,14 +42940,18 @@ function uiPrefPersistDensity(compact) {
   try { st.setItem(UI_PREF_DENSITY_KEY, compact ? 'compact' : 'roomy'); return true; }
   catch (e) { return false; }
 }
+var UI_PREF_SIG_MAX = 512; /* 表样子再长也不是正经表头拼出来的 */
+var UI_PREF_TXT_MAX = 32768; /* 整份记下的字长得离谱就整份回原样 */
 /* 记下的列宽逐样验：表样子得是写了字的、列序得是正经
  * 列号、宽得是数；宽钳回 56–480，验不过的样直接丢，
- * 不连累别的表。 */
+ * 不连累别的表。样子过长、或是 __proto__ 这类怪名字
+ * （正经表头拼不出、留着会串到别处）一律丢。 */
 function uiPrefSanitizeCols(raw) {
   var out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   Object.keys(raw).forEach(function (sig) {
-    if (!sig || Object.keys(out).length >= 40) return;
+    if (!sig || sig.length > UI_PREF_SIG_MAX || Object.keys(out).length >= 40) return;
+    if (sig === '__proto__' || sig === 'constructor' || sig === 'prototype') return;
     var cols = raw[sig];
     if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return;
     var clean = {};
@@ -42945,7 +42984,7 @@ function uiPrefPaintGrips(table) {
     if (!info) return;
     info.heads.forEach(function (th) {
       var grip = uiColGripOf(th);
-      if (grip) grip.title = UI_PREF_GRIP_TITLE;
+      if (grip && grip.title !== UI_PREF_GRIP_TITLE) grip.title = UI_PREF_GRIP_TITLE;
     });
   } catch (e) {}
 }
@@ -42973,7 +43012,9 @@ function uiLayoutPrefRestore() {
     if (st) {
       try {
         var txt = st.getItem(UI_PREF_COLS_KEY);
-        if (txt) saved = uiPrefSanitizeCols(JSON.parse(txt));
+        if (txt && txt.length <= UI_PREF_TXT_MAX) {
+          saved = uiPrefSanitizeCols(JSON.parse(txt));
+        }
       } catch (e) { saved = {}; }
     }
     Object.keys(saved).forEach(function (sig) {
@@ -43019,9 +43060,30 @@ function uiInstallLayoutPref() {
   };
   var origColApply = uiColApply;
   uiColApply = function (table, col, width) {
+    /* 样子真变了才记：重画/扫描把记住的宽摆回去、或同一个
+     * 宽再摆一遍，都不重复写记事本；拖着的时候先不写，
+     * 松手那一下记最后的样子（逐个 mousemove 写会拖慢手感）。 */
+    var before = null;
+    try { before = JSON.stringify(uiPrefSanitizeCols(_uiColWidths)); } catch (e) {}
     var r = origColApply(table, col, width);
     if (r != null) {
       if (_uiPrefReady) uiPrefPaintGrips(table);
+      var changed = true;
+      try {
+        changed = before !== JSON.stringify(uiPrefSanitizeCols(_uiColWidths));
+      } catch (e) {}
+      if (changed && !_uiPrefRestoring) {
+        if (typeof _uiColDrag !== 'undefined' && _uiColDrag) _uiPrefDragDirty = true;
+        else uiPrefPersistCols();
+      }
+    }
+    return r;
+  };
+  var origColOnUp = uiColOnUp;
+  uiColOnUp = function () {
+    var r = origColOnUp();
+    if (r != null && _uiPrefDragDirty) {
+      _uiPrefDragDirty = false;
       if (!_uiPrefRestoring) uiPrefPersistCols();
     }
     return r;
@@ -52804,7 +52866,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.88</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.89</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -63163,7 +63225,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.88';
+var TWIN_GAME_VERSION = 'v2.89';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -135687,6 +135749,8 @@ var STOREOPS_PARAMS = {
   thanksRepPerUplift: 10,         // 营收比办之前每涨 1%，口碑约 +0.1 分
   thanksHistoryCap: 60,           // 办过的答谢周至多留 60 条
   thanksSatMin: 5, thanksSatMax: 98, // 与店员满意度同一钳制口径
+  thanksWeakSatLine: 55,          // 店员平均满意度低于此线，招呼老客不过来（v2.89 因果链）
+  thanksWeakGainMul: 0.5,         // 心气低时来客增益只兑现一半，承压照旧
   /* ===== v2.87 单店员工家属日 =====
    * 老板请一家店的店员家属来店里坐坐：简单办/热闹办两档，
    * 价钱按座位数算（店越大来的人越多、花得越多），向上取整
@@ -135742,6 +135806,8 @@ var STOREOPS_PARAMS = {
   tasteRepCap: 1,                 // 办完口碑封顶 ±1 分（四层客人同分）
   tasteHistoryCap: 60,            // 办过的试吃日至多留 60 条
   tasteSatMin: 5, tasteSatMax: 98, // 与店员满意度同一钳制口径
+  tasteWeakSatLine: 55,           // 店员平均满意度低于此线，招呼街坊不过来（v2.89 因果链）
+  tasteWeakGainMul: 0.5,          // 心气低时来客增益只兑现一半，承压照旧
 };
 
 /* ================= 工具 ================= */
@@ -135754,13 +135820,114 @@ function _soNum(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : df
 function _soIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 /* v2.85 B3 历史先截最近若干条再清洗，说明文字限长，不让超长
  * note 原样进档；序号封顶，1e308 不原样保留。 */
+/* v2.89 B 组：历史只留办完记录的正经字段，未知大字段丢弃、
+ * 数值封顶、日子在将来（串了别局的账）整条丢弃（同 v2.85 B3
+ * 未来日期口径）；先截最近若干条再洗，超长历史不逐条洗。 */
 function _soCleanHistory(hist, cap) {
   if (!Array.isArray(hist)) return [];
-  var out = hist.slice(-cap).filter(_soIsObj);
-  out.forEach(function (h) {
-    ['note', 'label', 'text'].forEach(function (k) {
-      if (typeof h[k] === 'string' && h[k].length > 256) h[k] = h[k].slice(0, 256);
+  var today = storeOpsDay();
+  var money = { cost: 1, revenue: 1, refund: 1, baselineRev: 1, avgRev: 1 };
+  var out = [];
+  hist.slice(-cap).forEach(function (h) {
+    if (!_soIsObj(h)) return;
+    var bad = false;
+    ['startDay', 'endDay', 'doneDay', 'bookDay', 'eventDay'].forEach(function (k) {
+      /* 跳天结算的历史 doneDay 可以晚于眼下日子（快进先结算、
+       * 日历后走），只丢离谱到串档量级的日子，不误删刚办完的 */
+      if (h[k] != null && (typeof h[k] !== 'number' || !isFinite(h[k]) ||
+          h[k] < 0 || h[k] > today + 3660)) bad = true;
     });
+    if (bad) return;
+    var clean = {};
+    Object.keys(h).forEach(function (k) {
+      var v = h[k];
+      if (k === 'id') clean.id = _soSeqClean(v);
+      else if (k === 'storeId') {
+        if ((typeof v === 'number' && isFinite(v)) ||
+            (typeof v === 'string' && v.length <= 64)) clean.storeId = v;
+      } else if (k === 'tier' || k === 'status') {
+        clean[k] = (typeof v === 'string') ? v.slice(0, 32) : '';
+      } else if (k === 'startDay' || k === 'endDay' || k === 'doneDay' ||
+                 k === 'bookDay' || k === 'eventDay') {
+        clean[k] = Math.floor(v);
+      } else if (money[k]) clean[k] = _soClamp(Math.max(0, _soNum(v, 0)), 0, 1e12);
+      else if (k === 'repDelta' || k === 'ratingDelta') {
+        clean[k] = _soClamp(_soNum(v, 0), -2, 2);
+      } else if (k === 'satGainTotal' || k === 'satDropTotal') {
+        clean[k] = _soClamp(Math.max(0, _soNum(v, 0)), 0, 10);
+      } else if (k === 'traffic') clean[k] = _soClamp(_soNum(v, 1), 0, 1.2);
+      else if (k === 'guests') clean[k] = _soClamp(Math.floor(_soNum(v, 0)), 0, 10000);
+      else if (k === 'revDays') clean[k] = _soClamp(Math.floor(_soNum(v, 0)), 0, 366);
+      else if (k === 'weak') clean[k] = !!v;
+      else if (k === 'note' || k === 'label' || k === 'text') {
+        if (typeof v === 'string') clean[k] = v.slice(0, 256);
+      }
+      /* 其余未知字段不进档：残缺档塞的大字段原样写回会把存档撑爆 */
+    });
+    out.push(clean);
+  });
+  return out;
+}
+/* 店号是 __proto__ 这类怪名字时，普通赋值会把记录挂到原型上、
+ * 存档里消失（冷却也跟着没了）；一律用 defineProperty 落真键。 */
+function _soSetKey(obj, k, v) {
+  Object.defineProperty(obj, k, { value: v, writable: true,
+    enumerable: true, configurable: true });
+}
+/* 当前门店表（读档恢复时防串档用）：无原型对象，constructor/
+ * toString 这类假店号不会借原型链冒充真店。 */
+function _soKnownStores(prune) {
+  if (!prune) return null;
+  var list = _soStoreList();
+  if (!list.length) return null;
+  var known = Object.create(null);
+  for (var i = 0; i < list.length; i++) {
+    if (list[i]) known[String(list[i].id)] = true;
+  }
+  return known;
+}
+/* 残缺档塞十万假键时先收界再逐条洗：有门店表只留表里的店，
+ * 没有就只留最先一千个键，一次清洗不卡几百毫秒（同 v2.85 B6
+ * 先截断后清洗口径）。正常档键数远不到这个量，不受影响。 */
+function _soBoundKeys(obj, known) {
+  var keys = Object.keys(obj);
+  if (keys.length <= 1000) return obj;
+  var out = {};
+  if (known) {
+    Object.keys(known).forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(obj, k)) _soSetKey(out, k, obj[k]);
+    });
+  } else {
+    keys.slice(0, 1000).forEach(function (k) { _soSetKey(out, k, obj[k]); });
+  }
+  return out;
+}
+/* 同时在办有界，但过期未结算的另留一份等日推进收场：只按
+ * 开办日截最早几家，会把刚付了钱的新活动当超额截掉、钱花了
+ * 活动没了。正在办的留最早 max 家、过期的留最早 max 家。 */
+function _soTrimActive(active, max, startKey, endKey) {
+  var keys = Object.keys(active);
+  if (keys.length <= max) return;
+  var today = storeOpsDay(), live = [], done = [];
+  keys.forEach(function (k) {
+    (active[k][endKey] >= today ? live : done).push(k);
+  });
+  var byStart = function (x, y) { return active[x][startKey] - active[y][startKey]; };
+  live.sort(byStart); done.sort(byStart);
+  live.slice(max).concat(done.slice(max)).forEach(function (k) {
+    delete active[k];
+  });
+}
+/* 在办记录只留正经字段：未知大字段丢弃、序号与状态收界，
+ * 残缺档塞的东西不原样进档。 */
+function _soPickRec(rec, fields) {
+  var out = {};
+  fields.forEach(function (k) {
+    if (rec[k] === undefined) return;
+    if (k === 'id') out.id = _soSeqClean(rec.id);
+    else if (k === 'status') {
+      out.status = (typeof rec.status === 'string') ? rec.status.slice(0, 16) : '';
+    } else out[k] = rec[k];
   });
   return out;
 }
@@ -135816,6 +135983,27 @@ function _soStoreById(id) {
 function _soResolveStore(storeOrId) {
   if (storeOrId && typeof storeOrId === 'object') return storeOrId;
   return _soStoreById(storeOrId);
+}
+/* v2.89 A1：答谢周/家属日/试吃日认门店表里的真店——传进来的
+ * 对象只认 id，座位/状态/营收一律读真店那份；表里没有这家店
+ * 就当没找到，不给不存在的店真扣钱挂记录，也不让同 id 的
+ * 零座位对象把价钱算便宜、已关店靠假对象冒充营业中。 */
+function _soResolveListedStore(storeOrId) {
+  if (storeOrId && typeof storeOrId === 'object') return _soStoreById(storeOrId.id);
+  return _soStoreById(storeOrId);
+}
+/* v2.89 A5：开办防重入——扣钱会同步发 money 事件，事件里再
+ * 点同一家店同一活动不能双扣双承压；记录挂上之后预检的
+ * 「正办着」自然接管，守卫只罩住扣钱到挂记录这一段。 */
+var _soStartGuard = {};
+function _soStartEnter(kind, storeId) {
+  var k = kind + ':' + String(storeId);
+  if (_soStartGuard[k]) return false;
+  _soStartGuard[k] = true;
+  return true;
+}
+function _soStartLeave(kind, storeId) {
+  delete _soStartGuard[kind + ':' + String(storeId)];
 }
 function _soStatus(store) { return (store && store.status) || '营业中'; }
 function _soRenoing(store) {
@@ -135943,35 +136131,35 @@ function storeRenoPlan(storeOrId) {
   /* 订了团餐/办着店庆先办完再施工：包场那天散客受压的代价与客人
    * 真来吃的前提都得成立，不能订完就关门躲掉（v2.81 A3） */
   var banquetPending = _soBanquetPendingOf(store.id);
-  if (banquetPending) {
+  if (banquetPending && banquetPending.eventDay >= day) { /* 过期未结算不拦（v2.89 A2） */
     plan.ok = false;
     plan.reason = '这家店' + _soDate(banquetPending.eventDay) + '订了团餐包场，座位都留给团餐客人了，' +
       '先把这单办完、结了款，再关门装修。';
     return plan;
   }
   var annivPending = _soAnnivPendingOf(store.id);
-  if (annivPending) {
+  if (annivPending && annivPending.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正办着店庆，' + _soDate(annivPending.endDay) + '才热闹完，' +
       '先把这一场办好，再关门装修。';
     return plan;
   }
   var nightPending = _soNightPendingOf(store.id);
-  if (nightPending) {
+  if (nightPending && nightPending.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正开着晚档到' + _soDate(nightPending.endDay) + '，夜里还有客人来，' +
       '先把这一轮晚档开完，再关门装修。';
     return plan;
   }
   var thanksPending = _soThanksPendingOf(store.id);
-  if (thanksPending) {
+  if (thanksPending && thanksPending.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正办着老客答谢周，' + _soDate(thanksPending.endDay) + '才答谢完，' +
       '老客人正往店里来，先把这一周办好，再关门装修。';
     return plan;
   }
   var kinPending = _soKinPendingOf(store.id);
-  if (kinPending) {
+  if (kinPending && kinPending.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending.endDay) + '才过这一周，' +
       '先把这一周的热乎劲用在招呼客人上，再关门装修。';
@@ -136204,35 +136392,35 @@ function storeDesignPlan(storeOrId, sel) {
     return plan;
   }
   var banquetPending2 = _soBanquetPendingOf(store.id);
-  if (banquetPending2) {
+  if (banquetPending2 && banquetPending2.eventDay >= day) { /* 过期未结算不拦（v2.89 A2） */
     plan.ok = false;
     plan.reason = '这家店' + _soDate(banquetPending2.eventDay) + '订了团餐包场，座位都留给团餐客人了，' +
       '先把这单办完、结了款，再动工改样子。';
     return plan;
   }
   var annivPending2 = _soAnnivPendingOf(store.id);
-  if (annivPending2) {
+  if (annivPending2 && annivPending2.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正办着店庆，' + _soDate(annivPending2.endDay) + '才热闹完，' +
       '先把这一场办好，再动工改样子。';
     return plan;
   }
   var nightPending2 = _soNightPendingOf(store.id);
-  if (nightPending2) {
+  if (nightPending2 && nightPending2.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正开着晚档到' + _soDate(nightPending2.endDay) + '，夜里还有客人来，' +
       '先把这一轮晚档开完，再动工改样子。';
     return plan;
   }
   var thanksPending2 = _soThanksPendingOf(store.id);
-  if (thanksPending2) {
+  if (thanksPending2 && thanksPending2.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店正办着老客答谢周，' + _soDate(thanksPending2.endDay) + '才答谢完，' +
       '老客人正往店里来，先把这一周办好，再动工改样子。';
     return plan;
   }
   var kinPending2 = _soKinPendingOf(store.id);
-  if (kinPending2) {
+  if (kinPending2 && kinPending2.endDay >= day) {
     plan.ok = false;
     plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending2.endDay) + '才过这一周，' +
       '先把这一周的热乎劲用在招呼客人上，再动工改样子。';
@@ -137188,14 +137376,9 @@ function _soAnnivClean(prune) {
   if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
   if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
   if (!Array.isArray(a.history)) a.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  a.active = _soBoundKeys(a.active, known);
+  a.lastStart = _soBoundKeys(a.lastStart, known);
   Object.keys(a.active).forEach(function (k) {
     var rec = a.active[k];
     if (!_soAnnivRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -137212,23 +137395,23 @@ function _soAnnivClean(prune) {
     rec.cost = store ? _soAnnivCost(store, rec.tier)
       : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
           Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.annivCostRound) * P.annivCostRound);
-    rec.baselineRev = Math.max(0, _soNum(rec.baselineRev, 0));
+    rec.baselineRev = _soClamp(Math.max(0, _soNum(rec.baselineRev, 0)), 0, 1e9);
     rec.revDays = _soClamp(Math.floor(_soNum(rec.revDays, 0)), 0,
       Math.min(t.days, Math.max(0, storeOpsDay() - rec.startDay)));
-    rec.revSum = rec.revDays > 0 ? Math.max(0, _soNum(rec.revSum, 0)) : 0;
+    rec.revSum = rec.revDays > 0
+      ? _soClamp(Math.max(0, _soNum(rec.revSum, 0)), 0,
+          rec.revDays * (rec.baselineRev * 3 + 100000))
+      : 0;
     if (typeof rec.lastRevDay !== 'number' || !isFinite(rec.lastRevDay)) {
       rec.lastRevDay = rec.startDay + rec.revDays;
     }
     rec.lastRevDay = _soClamp(Math.floor(rec.lastRevDay), rec.startDay, rec.endDay + 1);
     if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
     rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+    a.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'startDay', 'endDay', 'cost', 'traffic', 'baselineRev', 'revSum', 'revDays', 'lastRevDay', 'satThrough']);
   });
   /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
-  var keys = Object.keys(a.active);
-  if (keys.length > P.annivMaxConcurrent) {
-    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
-    keys.slice(P.annivMaxConcurrent).forEach(function (k) { delete a.active[k]; });
-  }
+  _soTrimActive(a.active, P.annivMaxConcurrent, 'startDay', 'endDay');
   Object.keys(a.lastStart).forEach(function (k) {
     if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
         a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
@@ -137292,6 +137475,7 @@ function _soAnnivActiveOf(storeId, day) {
  * 没办店庆/不在热闹日子里恒 1（只读，不建档）。 */
 function _soAnnivTrafficFactor(store, day) {
   if (!store) return 1;
+  if (_soStatus(store) !== '营业中') return 1; /* 店没开门热闹也用不上（v2.89 A3） */
   var rec = _soAnnivActiveOf(store.id, day);
   if (!rec) return 1;
   return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.annivTiers[rec.tier].traffic),
@@ -137405,6 +137589,9 @@ function storeAnnivPlan(storeOrId, tier) {
 function storeAnnivStart(storeOrId, tier) {
   var plan = storeAnnivPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  if (!_soStartEnter('anniv', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
   var store = _soResolveStore(storeOrId);
   var spent = false;
   try {
@@ -137413,6 +137600,7 @@ function storeAnnivStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('anniv', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
@@ -137424,8 +137612,9 @@ function storeAnnivStart(storeOrId, tier) {
     traffic: plan.traffic, baselineRev: Math.max(0, _soNum(store.revenue, 0)),
     revSum: 0, revDays: 0, lastRevDay: plan.startDay, satThrough: plan.startDay - 1,
   };
-  a.active[String(store.id)] = rec;
-  a.lastStart[String(store.id)] = plan.startDay;
+  _soSetKey(a.active, String(store.id), rec);
+  _soSetKey(a.lastStart, String(store.id), plan.startDay);
+  _soStartLeave('anniv', plan.storeId); /* 记录挂上，预检接管防重复 */
   /* 开办当天店里人就忙起来了：满意度先承压一天，余下日子日推进补 */
   _soAnnivApplySat(store.id, plan.satDropPerDay);
   rec.satThrough = plan.startDay;
@@ -137450,19 +137639,26 @@ function _soAnnivTick(day) {
     var t = P.annivTiers[rec.tier];
     if (day < rec.startDay) return;
     var store = _soStoreById(rec.storeId);
-    /* 忙碌承压：补齐 satThrough 之后、到今天或收场日为止的日子 */
+    var open = !!(store && _soStatus(store) === '营业中');
+    /* 忙碌承压：补齐 satThrough 之后、到今天或收场日为止的日子；
+     * 店没在营业的日子不扣，日子照常走过不补扣（v2.89 A3，
+     * 与答谢周/家属日/试吃日/晚档同一口径） */
     var satTo = Math.min(day, rec.endDay);
     if (satTo > rec.satThrough) {
-      _soAnnivApplySat(rec.storeId, t.satDropPerDay * (satTo - rec.satThrough));
+      if (open) _soAnnivApplySat(rec.storeId, t.satDropPerDay * (satTo - rec.satThrough));
       rec.satThrough = satTo;
     }
     /* 真实营收：热闹日子里每天记一笔（至多记满天数）。跳天一次
-     * 补齐缺的采样天数，revDays 与逐日一致，不因快进少采（v2.81 B7） */
+     * 补齐缺的采样天数，revDays 与逐日一致，不因快进少采（v2.81 B7）；
+     * 停业日子不采旧营收冒充热闹生意。 */
     var targetRevDays = _soClamp(day - rec.startDay, 0, t.days);
-    if (store && targetRevDays > rec.revDays) {
-      rec.revSum += Math.max(0, _soNum(store.revenue, 0)) * (targetRevDays - rec.revDays);
-      rec.revDays = targetRevDays;
-      rec.lastRevDay = rec.startDay + rec.revDays;
+    var revThrough = _soClamp(Math.floor(_soNum(rec.lastRevDay, rec.startDay)) - rec.startDay, 0, t.days);
+    if (store && targetRevDays > revThrough) {
+      if (open) {
+        rec.revSum += Math.max(0, _soNum(store.revenue, 0)) * (targetRevDays - revThrough);
+        rec.revDays += targetRevDays - revThrough;
+      }
+      rec.lastRevDay = rec.startDay + targetRevDays;
     }
     if (day <= rec.endDay) return;
     /* 收场：先翻状态摘下在办记录，再给口碑，防重复结算。
@@ -137471,7 +137667,9 @@ function _soAnnivTick(day) {
     var doneDay = rec.endDay + 1;
     var avgRev = rec.revDays > 0 ? rec.revSum / rec.revDays : 0;
     var uplift = (rec.baselineRev > 0 && rec.revDays > 0) ? (avgRev / rec.baselineRev - 1) : 0;
-    var repDelta = Math.round(_soClamp(uplift * P.annivRepPerUplift, 0, P.annivRepCap) * 100) / 100;
+    var repDelta = open
+      ? Math.round(_soClamp(uplift * P.annivRepPerUplift, 0, P.annivRepCap) * 100) / 100
+      : 0; /* 收场时店没开着，热闹没办成，口碑不硬涨（v2.89 A3） */
     var hist = {
       id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
       startDay: rec.startDay, endDay: rec.endDay, doneDay: doneDay, cost: rec.cost,
@@ -137491,9 +137689,11 @@ function _soAnnivTick(day) {
     }
     var name = (store && store.name) || '门店';
     var note = name + '的店庆热闹完了（' + t.name + '，花了 ' + _soMoney(rec.cost) + '）。' +
-      (repDelta > 0
-        ? '这几天生意比办之前旺，客人记着这份热闹，往后口碑好一点；店里人忙了几天，慢慢缓回来。'
-        : '这几天生意没比平常旺多少，热闹过后照常经营；店里人忙了几天，慢慢缓回来。');
+      (!open
+        ? '这几天店里没怎么开门，热闹没办成，照常经营；先把店恢复营业稳下来，再办店庆。'
+        : repDelta > 0
+          ? '这几天生意比办之前旺，客人记着这份热闹，往后口碑好一点；店里人忙了几天，慢慢缓回来。'
+          : '这几天生意没比平常旺多少，热闹过后照常经营；店里人忙了几天，慢慢缓回来。');
     _soLog('annivDone', store || { id: rec.storeId, name: name }, note, doneDay);
     _soFeed(note);
     _soEmit('annivDone', store || { id: rec.storeId });
@@ -137576,14 +137776,9 @@ function _soBanquetClean(prune) {
   if (!b.active || typeof b.active !== 'object' || Array.isArray(b.active)) b.active = {};
   if (!b.lastBook || typeof b.lastBook !== 'object' || Array.isArray(b.lastBook)) b.lastBook = {};
   if (!Array.isArray(b.history)) b.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  b.active = _soBoundKeys(b.active, known);
+  b.lastBook = _soBoundKeys(b.lastBook, known);
   Object.keys(b.active).forEach(function (k) {
     var rec = b.active[k];
     if (!_soBanquetRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -137613,13 +137808,10 @@ function _soBanquetClean(prune) {
     rec.served = (rec.served === undefined && rec.satApplied && !rec.cancelled)
       ? true : !!rec.served;
     rec.cancelled = !!rec.cancelled;
+    b.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'bookDay', 'eventDay', 'cost', 'guests', 'revenue', 'walkin', 'satApplied', 'served', 'cancelled']);
   });
   /* 同时在订的单数有界：残缺档塞再多也只留预订最早的几单 */
-  var keys = Object.keys(b.active);
-  if (keys.length > P.banquetMaxActive) {
-    keys.sort(function (x, y) { return b.active[x].bookDay - b.active[y].bookDay; });
-    keys.slice(P.banquetMaxActive).forEach(function (k) { delete b.active[k]; });
-  }
+  _soTrimActive(b.active, P.banquetMaxActive, 'bookDay', 'eventDay');
   Object.keys(b.lastBook).forEach(function (k) {
     if (typeof b.lastBook[k] !== 'number' || !isFinite(b.lastBook[k]) || (known && !known[k]) ||
         b.lastBook[k] < 0 || b.lastBook[k] > storeOpsDay()) {
@@ -137685,6 +137877,7 @@ function _soBanquetClashDay(storeId, fromDay, toDay) {
  * 占座压散客有下限；没订团餐/不是包场那天恒 1（只读，不建档）。 */
 function _soBanquetWalkinFactor(store, day) {
   if (!store) return 1;
+  if (_soStatus(store) !== '营业中') return 1; /* 店没开门没有散客可压（v2.89 A3） */
   var b = _soBanquetPeek();
   if (!b || !b.active || typeof b.active !== 'object') return 1;
   var rec = b.active[String(store.id)];
@@ -137803,6 +137996,9 @@ function storeBanquetPlan(storeOrId, tier) {
 function storeBanquetStart(storeOrId, tier) {
   var plan = storeBanquetPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  if (!_soStartEnter('banquet', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
   var store = _soResolveStore(storeOrId);
   var spent = false;
   try {
@@ -137811,6 +138007,7 @@ function storeBanquetStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('banquet', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '备菜要 ' + _soMoney(plan.cost) + '，没能订成。', plan: plan };
   }
@@ -137822,8 +138019,9 @@ function storeBanquetStart(storeOrId, tier) {
     guests: plan.guests, revenue: plan.revenue, walkin: plan.walkin,
     satApplied: false, served: false, cancelled: false,
   };
-  b.active[String(store.id)] = rec;
-  b.lastBook[String(store.id)] = plan.day;
+  _soSetKey(b.active, String(store.id), rec);
+  _soSetKey(b.lastBook, String(store.id), plan.day);
+  _soStartLeave('banquet', plan.storeId); /* 记录挂上，预检接管防重复 */
   var note = (store.name || '门店') + '订下团餐包场了（' + plan.tierName + '：' + plan.tierDesc + '），' +
     _soDate(plan.eventDay) + '办，团餐客人占 ' + plan.occupySeats + ' 个座位，备菜花了 ' +
     _soMoney(plan.cost) + '，团餐款 ' + _soMoney(plan.revenue) + ' 办完次日到账。那天散客预计少约 ' +
@@ -138000,14 +138198,9 @@ function _soNightClean(prune) {
   if (!n.active || typeof n.active !== 'object' || Array.isArray(n.active)) n.active = {};
   if (!n.lastStart || typeof n.lastStart !== 'object' || Array.isArray(n.lastStart)) n.lastStart = {};
   if (!Array.isArray(n.history)) n.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  n.active = _soBoundKeys(n.active, known);
+  n.lastStart = _soBoundKeys(n.lastStart, known);
   Object.keys(n.active).forEach(function (k) {
     var rec = n.active[k];
     if (!_soNightRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -138019,21 +138212,20 @@ function _soNightClean(prune) {
      * 改坏的 cost 不能冒充真花过、改坏的来客增益不能超档位 */
     rec.startDay = Math.floor(rec.startDay);
     rec.endDay = rec.startDay + t.days - 1;
-    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
+    rec.weak = rec.weak === true;
+    /* 弱状态减半清洗时落实：改坏记录不能 weak 标着、增益全额（v2.89 A4） */
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1,
+      rec.weak ? 1 + (t.traffic - 1) * P.nightWeakGainMul : t.traffic);
     var store = _soStoreById(rec.storeId);
     rec.cost = store ? _soNightCost(store, rec.tier)
       : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
           Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.nightCostRound) * P.nightCostRound);
-    rec.weak = rec.weak === true;
     if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
     rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+    n.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'startDay', 'endDay', 'cost', 'traffic', 'weak', 'satThrough']);
   });
   /* 同时开着晚档的店数有界：残缺档塞再多也只留开档最早的几家 */
-  var keys = Object.keys(n.active);
-  if (keys.length > P.nightMaxConcurrent) {
-    keys.sort(function (x, y) { return n.active[x].startDay - n.active[y].startDay; });
-    keys.slice(P.nightMaxConcurrent).forEach(function (k) { delete n.active[k]; });
-  }
+  _soTrimActive(n.active, P.nightMaxConcurrent, 'startDay', 'endDay');
   Object.keys(n.lastStart).forEach(function (k) {
     if (typeof n.lastStart[k] !== 'number' || !isFinite(n.lastStart[k]) || (known && !known[k]) ||
         n.lastStart[k] < 0 || n.lastStart[k] > storeOpsDay()) {
@@ -138221,6 +138413,9 @@ function storeNightPlan(storeOrId, tier) {
 function storeNightStart(storeOrId, tier) {
   var plan = storeNightPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  if (!_soStartEnter('night', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
   var store = _soResolveStore(storeOrId);
   var spent = false;
   try {
@@ -138229,6 +138424,7 @@ function storeNightStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('night', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能开成。', plan: plan };
   }
@@ -138239,8 +138435,9 @@ function storeNightStart(storeOrId, tier) {
     startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
     traffic: plan.traffic, weak: plan.weak, satThrough: plan.startDay - 1,
   };
-  n.active[String(store.id)] = rec;
-  n.lastStart[String(store.id)] = plan.startDay;
+  _soSetKey(n.active, String(store.id), rec);
+  _soSetKey(n.lastStart, String(store.id), plan.startDay);
+  _soStartLeave('night', plan.storeId); /* 记录挂上，预检接管防重复 */
   /* 开档当天夜里就熬上了：满意度与疲劳先落一天，余下日子日推进补 */
   _soNightApplyCrew(store.id, plan.satDropPerDay, plan.fatiguePerDay);
   rec.satThrough = plan.startDay;
@@ -138396,14 +138593,9 @@ function _soThanksClean(prune) {
   if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
   if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
   if (!Array.isArray(a.history)) a.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  a.active = _soBoundKeys(a.active, known);
+  a.lastStart = _soBoundKeys(a.lastStart, known);
   Object.keys(a.active).forEach(function (k) {
     var rec = a.active[k];
     if (!_soThanksRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -138415,12 +138607,17 @@ function _soThanksClean(prune) {
      * 改坏的 cost 不能冒充真花过、改坏的来客增益不能超档位 */
     rec.startDay = Math.floor(rec.startDay);
     rec.endDay = rec.startDay + t.days - 1;
-    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
+    rec.avgSat = (typeof rec.avgSat === 'number' && isFinite(rec.avgSat))
+      ? _soClamp(rec.avgSat, 0, 100) : null;
+    /* 弱状态以开办时平均满意度为准，减半清洗时落实（v2.89 A4） */
+    rec.weak = rec.avgSat != null ? rec.avgSat < P.thanksWeakSatLine : !!rec.weak;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1,
+      rec.weak ? 1 + (t.traffic - 1) * P.thanksWeakGainMul : t.traffic);
     var store = _soStoreById(rec.storeId);
     rec.cost = store ? _soThanksCost(store, rec.tier)
       : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
           Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.thanksCostRound) * P.thanksCostRound);
-    rec.baselineRev = Math.max(0, _soNum(rec.baselineRev, 0));
+    rec.baselineRev = _soClamp(Math.max(0, _soNum(rec.baselineRev, 0)), 0, 1e9);
     /* 营收采样水位与已采天数分开钳：水位不超已走过的日子，
      * 已采天数不超水位，改坏的 revSum 不能刷出口碑来 */
     rec.revThrough = _soClamp(Math.floor(_soNum(rec.revThrough, 0)), 0,
@@ -138432,13 +138629,10 @@ function _soThanksClean(prune) {
       : 0;
     if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
     rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+    a.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'startDay', 'endDay', 'cost', 'traffic', 'avgSat', 'weak', 'baselineRev', 'revSum', 'revDays', 'revThrough', 'satThrough']);
   });
   /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
-  var keys = Object.keys(a.active);
-  if (keys.length > P.thanksMaxConcurrent) {
-    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
-    keys.slice(P.thanksMaxConcurrent).forEach(function (k) { delete a.active[k]; });
-  }
+  _soTrimActive(a.active, P.thanksMaxConcurrent, 'startDay', 'endDay');
   Object.keys(a.lastStart).forEach(function (k) {
     if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
         a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
@@ -138495,7 +138689,7 @@ function _soThanksTrafficFactor(store, day) {
  * 回访/店员要忙到什么程度/口碑说法一次算清，界面与真办理共用。 */
 function storeThanksPlan(storeOrId, tier) {
   var P = STOREOPS_PARAMS;
-  var store = _soResolveStore(storeOrId);
+  var store = _soResolveListedStore(storeOrId); /* 认门店表真店（v2.89 A1） */
   var day = storeOpsDay();
   var t = _soThanksTier(tier) ? P.thanksTiers[tier] : null;
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
@@ -138508,13 +138702,19 @@ function storeThanksPlan(storeOrId, tier) {
   var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number' &&
       isFinite(a.lastStart[String(store.id)]) && a.lastStart[String(store.id)] <= day)
     ? a.lastStart[String(store.id)] : null; /* 未来冷却起点不认（同 v2.85 B3） */
+  /* 因果链（v2.89）：店里人眼下心气低，招呼老客不过来，来客
+   * 增益只兑现一半（与家属日/晚档同一口径）；忙还是照样忙，
+   * 满意度承压不打折。读不到店员名单不编心气，照旧足额。 */
+  var avgSat = _soNightAvgSat(store.id);
+  var weak = avgSat != null && avgSat < P.thanksWeakSatLine;
+  var traffic = Math.round((1 + (t.traffic - 1) * (weak ? P.thanksWeakGainMul : 1)) * 10000) / 10000;
   var plan = {
     ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
     tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
     startDay: day, endDay: day + t.days - 1,
-    traffic: t.traffic, trafficPct: Math.round((t.traffic - 1) * 100),
+    traffic: traffic, trafficPct: Math.round((traffic - 1) * 100),
     satDropPerDay: t.satDropPerDay, satDropTotal: Math.round(t.satDropPerDay * t.days * 10) / 10,
-    crewCount: _soAnnivCrew(store.id).length,
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat, weak: weak,
     baselineRev: Math.max(0, _soNum(store.revenue, 0)), repMax: P.thanksRepCap,
     cash: _soCash(), cashAfter: _soCash() - cost,
     lastStartDay: lastStart, cooldownLeft: 0,
@@ -138598,7 +138798,10 @@ function storeThanksPlan(storeOrId, tier) {
 function storeThanksStart(storeOrId, tier) {
   var plan = storeThanksPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
-  var store = _soResolveStore(storeOrId);
+  if (!_soStartEnter('thanks', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var store = _soResolveListedStore(storeOrId);
   var spent = false;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
@@ -138606,6 +138809,7 @@ function storeThanksStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('thanks', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
@@ -138614,17 +138818,22 @@ function storeThanksStart(storeOrId, tier) {
   var rec = {
     id: a.seq, storeId: store.id, tier: plan.tier, status: '办着',
     startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
-    traffic: plan.traffic, baselineRev: plan.baselineRev,
+    traffic: plan.traffic, avgSat: plan.avgSat, weak: plan.weak,
+    baselineRev: plan.baselineRev,
     revSum: 0, revDays: 0, revThrough: 0, satThrough: plan.startDay - 1,
   };
-  a.active[String(store.id)] = rec;
-  a.lastStart[String(store.id)] = plan.startDay;
+  _soSetKey(a.active, String(store.id), rec);
+  _soSetKey(a.lastStart, String(store.id), plan.startDay);
+  _soStartLeave('thanks', plan.storeId); /* 记录挂上，预检接管防重复 */
   /* 开办当天店里人就招呼起来了：满意度先承压一天，余下日子日推进补 */
   _soThanksApplySat(store.id, plan.satDropPerDay);
   rec.satThrough = plan.startDay;
   var note = (store.name || '门店') + '办起老客答谢周了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
     _soMoney(plan.cost) + '，连办 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
     '，这几天老客人回访预计多约 ' + plan.trafficPct + '%，店里人招呼老客也忙一些。' +
+    (plan.weak
+      ? '店里人眼下心气低，招呼老客不过来，这次回访增益只兑现一半，先把大家的状态养回来。'
+      : '') +
     '办完看这周真实生意：老客回来得热络，往后口碑好一点；生意没起来，口碑也不硬涨。';
   _soLog('thanksStart', store, note);
   _soFeed(note);
@@ -138716,6 +138925,7 @@ function _soThanksHTML(store, day) {
     html += '<b>老客答谢周正办着 · 还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
       '），' + _soDate(rec.endDay) + '答谢完。这几天老客人回访多约 ' +
       Math.round((rec.traffic - 1) * 100) + '%，店里人招呼老客忙一些，大家满意度会小幅承压，忙完慢慢缓回来。' +
+      (rec.weak ? '开办时店里人眼下心气低，招呼老客不过来，这次回访增益只兑现一半。' : '') +
       '办完看这周真实生意：老客回来得热络，往后口碑好一点；生意没起来，口碑也不硬涨。' +
       '这次花了 ' + _soMoney(rec.cost) + '。';
   } else {
@@ -138723,6 +138933,9 @@ function _soThanksHTML(store, day) {
       '），热闹办 ' + _soMoney(lively.cost) + '（' + _soEsc(P.thanksTiers.lively.desc) +
       '），都是连办 ' + simple.days + ' 天。简单办老客人回访预计多约 ' + simple.trafficPct +
       '%，热闹办多约 ' + lively.trafficPct + '%；店里人这几天招呼老客会忙一些，满意度小幅承压。' +
+      (simple.weak
+        ? '店里人眼下心气低（平均满意度 ' + simple.avgSat + ' 分），招呼老客不过来，这次回访增益只兑现一半，先把大家的状态养回来更划算。'
+        : '') +
       '办完看这周真实生意：老客回来得热络、生意比办之前旺，往后口碑好一点；生意没起来，口碑也不硬涨。' +
       '一家店 ' + P.thanksCooldownDays + ' 天办一周，全公司同时至多 ' + P.thanksMaxConcurrent + ' 家。';
     if (!simple.ok && simple.reason) html += '<br>' + _soEsc(simple.reason);
@@ -138786,14 +138999,9 @@ function _soKinClean(prune) {
   if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
   if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
   if (!Array.isArray(a.history)) a.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  a.active = _soBoundKeys(a.active, known);
+  a.lastStart = _soBoundKeys(a.lastStart, known);
   Object.keys(a.active).forEach(function (k) {
     var rec = a.active[k];
     if (!_soKinRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -138805,25 +139013,29 @@ function _soKinClean(prune) {
      * 改坏的 cost 不能冒充真花过、改坏的增益不能超档位 */
     rec.startDay = Math.floor(rec.startDay);
     rec.endDay = rec.startDay + t.days - 1;
-    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
-    rec.satGainPerDay = _soClamp(_soNum(rec.satGainPerDay, t.satGainPerDay), 0, t.satGainPerDay);
-    rec.weak = !!rec.weak;
     rec.avgSat = (typeof rec.avgSat === 'number' && isFinite(rec.avgSat))
       ? _soClamp(rec.avgSat, 0, 100) : null;
+    /* 弱状态以开办时平均满意度为准（读不到才认记录标记），减半
+     * 清洗时落实：改坏记录不能心气低还全额提振（v2.89 A4） */
+    rec.weak = rec.avgSat != null ? rec.avgSat < P.kinWeakSatLine : !!rec.weak;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1,
+      rec.weak ? 1 + (t.traffic - 1) * P.kinWeakGainMul : t.traffic);
+    rec.satGainPerDay = _soClamp(_soNum(rec.satGainPerDay, t.satGainPerDay), 0,
+      rec.weak ? t.satGainPerDay * P.kinWeakGainMul : t.satGainPerDay);
     var store = _soStoreById(rec.storeId);
     rec.cost = store ? _soKinCost(store, rec.tier)
       : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
           Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.kinCostRound) * P.kinCostRound);
     if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
     rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
-    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0, t.days);
+    /* 已记的满意度天数不能超过已走到的日子，预填满格会让
+     * 历史总量翻倍（v2.89 B 组） */
+    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0,
+      Math.max(0, rec.satThrough - rec.startDay + 1));
+    a.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'startDay', 'endDay', 'cost', 'traffic', 'satGainPerDay', 'avgSat', 'weak', 'satThrough', 'satDays']);
   });
   /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
-  var keys = Object.keys(a.active);
-  if (keys.length > P.kinMaxConcurrent) {
-    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
-    keys.slice(P.kinMaxConcurrent).forEach(function (k) { delete a.active[k]; });
-  }
+  _soTrimActive(a.active, P.kinMaxConcurrent, 'startDay', 'endDay');
   Object.keys(a.lastStart).forEach(function (k) {
     if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
         a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
@@ -138881,7 +139093,7 @@ function _soKinTrafficFactor(store, day) {
  * 真办理共用同一份 plan。 */
 function storeKinPlan(storeOrId, tier) {
   var P = STOREOPS_PARAMS;
-  var store = _soResolveStore(storeOrId);
+  var store = _soResolveListedStore(storeOrId); /* 认门店表真店（v2.89 A1） */
   var day = storeOpsDay();
   var t = _soKinTier(tier) ? P.kinTiers[tier] : null;
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
@@ -138990,7 +139202,10 @@ function storeKinPlan(storeOrId, tier) {
 function storeKinStart(storeOrId, tier) {
   var plan = storeKinPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
-  var store = _soResolveStore(storeOrId);
+  if (!_soStartEnter('kin', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var store = _soResolveListedStore(storeOrId);
   var spent = false;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
@@ -138998,6 +139213,7 @@ function storeKinStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('kin', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
@@ -139010,8 +139226,9 @@ function storeKinStart(storeOrId, tier) {
     avgSat: plan.avgSat, weak: plan.weak,
     satThrough: plan.startDay - 1, satDays: 0,
   };
-  a.active[String(store.id)] = rec;
-  a.lastStart[String(store.id)] = plan.startDay;
+  _soSetKey(a.active, String(store.id), rec);
+  _soSetKey(a.lastStart, String(store.id), plan.startDay);
+  _soStartLeave('kin', plan.storeId); /* 记录挂上，预检接管防重复 */
   /* 家属当天就来：心气先回升一天，余下日子日推进补 */
   _soKinApplySat(store.id, plan.satGainPerDay);
   rec.satThrough = plan.startDay;
@@ -139194,14 +139411,9 @@ function _soTasteClean(prune) {
   if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
   if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
   if (!Array.isArray(a.history)) a.history = [];
-  var known = null;
-  if (prune) {
-    var list = _soStoreList();
-    if (list.length) {
-      known = {};
-      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
-    }
-  }
+  var known = _soKnownStores(prune);
+  a.active = _soBoundKeys(a.active, known);
+  a.lastStart = _soBoundKeys(a.lastStart, known);
   Object.keys(a.active).forEach(function (k) {
     var rec = a.active[k];
     if (!_soTasteRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
@@ -139213,22 +139425,29 @@ function _soTasteClean(prune) {
      * 改坏的 cost 不能冒充真花过、改坏的增益不能超档位 */
     rec.startDay = Math.floor(rec.startDay);
     rec.endDay = rec.startDay + t.days - 1;
-    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
-    rec.repEst = _soClamp(_soNum(rec.repEst, 0), -P.tasteRepCap, P.tasteRepCap);
+    rec.avgSat = (typeof rec.avgSat === 'number' && isFinite(rec.avgSat))
+      ? _soClamp(rec.avgSat, 0, 100) : null;
+    /* 弱状态以开办时平均满意度为准，减半清洗时落实（v2.89 A4） */
+    rec.weak = rec.avgSat != null ? rec.avgSat < P.tasteWeakSatLine : !!rec.weak;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1,
+      rec.weak ? 1 + (t.traffic - 1) * P.tasteWeakGainMul : t.traffic);
+    /* 口碑预估按档位封顶：简单办记性浅，洗不出热闹办的 ±1（v2.89 A4） */
+    rec.repEst = _soClamp(_soNum(rec.repEst, 0),
+      -P.tasteRepCap * t.repScale, P.tasteRepCap * t.repScale);
     var store = _soStoreById(rec.storeId);
     rec.cost = store ? _soTasteCost(store, rec.tier)
       : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
           Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.tasteCostRound) * P.tasteCostRound);
     if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
     rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
-    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0, t.days);
+    /* 已记的满意度天数不能超过已走到的日子，预填满格会让
+     * 历史总量翻倍（v2.89 B 组） */
+    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0,
+      Math.max(0, rec.satThrough - rec.startDay + 1));
+    a.active[k] = _soPickRec(rec, ['id', 'storeId', 'tier', 'status', 'startDay', 'endDay', 'cost', 'traffic', 'avgSat', 'weak', 'repEst', 'satThrough', 'satDays']);
   });
   /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
-  var keys = Object.keys(a.active);
-  if (keys.length > P.tasteMaxConcurrent) {
-    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
-    keys.slice(P.tasteMaxConcurrent).forEach(function (k) { delete a.active[k]; });
-  }
+  _soTrimActive(a.active, P.tasteMaxConcurrent, 'startDay', 'endDay');
   Object.keys(a.lastStart).forEach(function (k) {
     if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
         a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
@@ -139286,7 +139505,7 @@ function _soTasteTrafficFactor(store, day) {
  * 真办理共用同一份 plan。 */
 function storeTastePlan(storeOrId, tier) {
   var P = STOREOPS_PARAMS;
-  var store = _soResolveStore(storeOrId);
+  var store = _soResolveListedStore(storeOrId); /* 认门店表真店（v2.89 A1） */
   var day = storeOpsDay();
   var t = _soTasteTier(tier) ? P.tasteTiers[tier] : null;
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
@@ -139302,13 +139521,19 @@ function storeTastePlan(storeOrId, tier) {
   var health = _soClamp(_soNum(store.health, 72), 0, 100);
   var rating = _soClamp(_soNum(store.rating, 3.9), 0, 5);
   var repEst = _soTasteRepDelta(store, tier);
+  /* 因果链（v2.89）：店里人眼下心气低，招呼街坊不过来，来客
+   * 增益只兑现一半（与家属日/晚档同一口径）；忙还是照样忙，
+   * 满意度承压不打折。读不到店员名单不编心气，照旧足额。 */
+  var avgSat = _soNightAvgSat(store.id);
+  var weak = avgSat != null && avgSat < P.tasteWeakSatLine;
+  var traffic = Math.round((1 + (t.traffic - 1) * (weak ? P.tasteWeakGainMul : 1)) * 10000) / 10000;
   var plan = {
     ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
     tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
     startDay: day, endDay: day + t.days - 1,
-    traffic: t.traffic, trafficPct: Math.round((t.traffic - 1) * 100),
+    traffic: traffic, trafficPct: Math.round((traffic - 1) * 100),
     satDropPerDay: t.satDropPerDay, satDropTotal: Math.round(t.satDropPerDay * t.days * 10) / 10,
-    crewCount: _soAnnivCrew(store.id).length,
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat, weak: weak,
     health: health, rating: rating, repEst: repEst, repRisk: repEst < 0,
     repNote: _soTasteRepNote(repEst, health, rating),
     cash: _soCash(), cashAfter: _soCash() - cost,
@@ -139393,7 +139618,10 @@ function storeTastePlan(storeOrId, tier) {
 function storeTasteStart(storeOrId, tier) {
   var plan = storeTastePlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
-  var store = _soResolveStore(storeOrId);
+  if (!_soStartEnter('taste', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
+    return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var store = _soResolveListedStore(storeOrId);
   var spent = false;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
@@ -139401,6 +139629,7 @@ function storeTasteStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soStartLeave('taste', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
@@ -139409,11 +139638,12 @@ function storeTasteStart(storeOrId, tier) {
   var rec = {
     id: a.seq, storeId: store.id, tier: plan.tier, status: '办着',
     startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
-    traffic: plan.traffic, repEst: plan.repEst,
+    traffic: plan.traffic, avgSat: plan.avgSat, weak: plan.weak, repEst: plan.repEst,
     satThrough: plan.startDay - 1, satDays: 0,
   };
-  a.active[String(store.id)] = rec;
-  a.lastStart[String(store.id)] = plan.startDay;
+  _soSetKey(a.active, String(store.id), rec);
+  _soSetKey(a.lastStart, String(store.id), plan.startDay);
+  _soStartLeave('taste', plan.storeId); /* 记录挂上，预检接管防重复 */
   /* 开办当天街坊就来了：满意度先承压一天，余下日子日推进补 */
   _soTasteApplySat(store.id, plan.satDropPerDay);
   rec.satThrough = plan.startDay;
@@ -139421,6 +139651,9 @@ function storeTasteStart(storeOrId, tier) {
   var note = (store.name || '门店') + '办起社区试吃日了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
     _soMoney(plan.cost) + '，连办 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
     '，这几天街坊尝完顺路进店，来客预计多约 ' + plan.trafficPct + '%，店里人招呼街坊也忙一些。' +
+    (plan.weak
+      ? '店里人眼下心气低，招呼街坊不过来，这次来客增益只兑现一半，先把大家的状态养回来。'
+      : '') +
     plan.repNote;
   _soLog('tasteStart', store, note);
   _soFeed(note);
@@ -139505,6 +139738,7 @@ function _soTasteHTML(store, day) {
     html += '<b>社区试吃日正办着 · 还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
       '），' + _soDate(rec.endDay) + '尝完。这几天街坊尝完顺路进店，来客多约 ' +
       Math.round((rec.traffic - 1) * 100) + '%，店里人招呼街坊忙一些，大家满意度会小幅承压，忙完慢慢缓回来。' +
+      (rec.weak ? '开办时店里人眼下心气低，招呼街坊不过来，这次来客增益只兑现一半。' : '') +
       '办完按店里样子结口碑，开办时预计口碑' + _soTasteRepText(_soNum(rec.repEst, 0)) + '。' +
       '这次花了 ' + _soMoney(rec.cost) + '。';
   } else {
@@ -139512,6 +139746,9 @@ function _soTasteHTML(store, day) {
       '），热闹办 ' + _soMoney(lively.cost) + '（' + _soEsc(P.tasteTiers.lively.desc) +
       '），都是连办 ' + simple.days + ' 天。简单办来客预计多约 ' + simple.trafficPct +
       '%，热闹办多约 ' + lively.trafficPct + '%；店里人这几天招呼街坊会忙一些，满意度小幅承压。' +
+      (simple.weak
+        ? '店里人眼下心气低（平均满意度 ' + simple.avgSat + ' 分），招呼街坊不过来，这次来客增益只兑现一半，先把大家的状态养回来更划算。'
+        : '') +
       '办完按店里样子结口碑：按眼下店况（健康 ' + simple.health + ' 分、评分 ' + simple.rating +
       '），简单办口碑预计' + _soTasteRepText(simple.repEst) +
       '，热闹办预计' + _soTasteRepText(lively.repEst) + '。' +
@@ -139873,6 +140110,9 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         _soMoney(plan.cashAfter) + '）。\n' +
         '这几天老客人回访预计多约 ' + plan.trafficPct + '%。店里人招呼老客会忙一些' +
         (plan.crewCount ? '，大家满意度合计约降 ' + plan.satDropTotal + ' 分，忙完慢慢缓回来' : '') + '。\n' +
+        (plan.weak
+          ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），招呼老客不过来，这次回访增益只兑现一半，先把大家的状态养回来更划算。\n'
+          : '') +
         '办完看这周真实生意：老客回来得热络、生意比办之前旺，往后口碑会好一点；生意没起来，口碑也不硬涨。');
       if (!sure) return;
       var r = storeThanksStart(store.id, pair[1]);
@@ -139921,6 +140161,9 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         _soMoney(plan.cashAfter) + '）。\n' +
         '这几天街坊尝完顺路进店，来客预计多约 ' + plan.trafficPct + '%。店里人招呼街坊会忙一些' +
         (plan.crewCount ? '，大家满意度合计约降 ' + plan.satDropTotal + ' 分，忙完慢慢缓回来' : '') + '。\n' +
+        (plan.weak
+          ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），招呼街坊不过来，这次来客增益只兑现一半，先把大家的状态养回来更划算。\n'
+          : '') +
         plan.repNote);
       if (!sure) return;
       var r = storeTasteStart(store.id, pair[1]);

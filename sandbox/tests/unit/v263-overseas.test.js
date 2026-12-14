@@ -166,7 +166,7 @@ test('品控与口碑按天数提前，不同类同一天可叠，同类冷却�
   const s0 = snap(g), cash0 = cash(g);
   const again = boost(g, 'quality');
   expect(again).toMatchObject({ ok: false, cooldown: true });
-  expect(again.reason).toContain('第 221 天之后再做');
+  expect(again.reason).toContain('2026年12月10日之后再做');
   expect(snap(g)).toBe(s0);
   expect(cash(g)).toBe(cash0);
   // 公益还没做过，同一天照样能做；三类叠完提前 14 天
@@ -318,15 +318,15 @@ test('店卡界面：恢复期三入口带预计，欠账期拦截，缓完明�
   expect(html).toContain('做本地公益投入（花 ¥30,000，公司现金）');
   expect(html).toContain('预计完全恢复提前 7 天');
   expect(html).toContain('做完本地信誉收得紧，来客约少 10%');
-  expect(html).toContain('还差 14 天，到第 228 天完全回到平常');
+  expect(html).toContain('还差 14 天，到2026年12月17日完全回到平常');
   expect(html).toContain('做品控投入（花 ¥20,000，公司现金）');
   expect(html).toContain('做本地口碑活动（花 ¥15,000，公司现金）');
   expect(html).toContain('钱从公司现金出，不动店里口袋');
   // 做完公益后同类冷却在界面明示，按钮收起
   boost(g, 'charity');
   const html2 = ev(g, 'overseasHTML()');
-  expect(html2).toContain('本地公益投入第 214 天刚做过');
-  expect(html2).toContain('第 228 天之后再做');
+  expect(html2).toContain('本地公益投入2026年12月3日刚做过');
+  expect(html2).toContain('2026年12月17日之后再做');
   expect(html2).not.toContain(`boostReputation('ov-store-1','charity')`);
   expect(html2).toContain(`boostReputation('ov-store-1','quality')`);
   expect(html2).toContain('赶信誉已经一共花过 ¥30,000');

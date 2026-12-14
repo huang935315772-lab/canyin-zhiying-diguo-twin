@@ -1323,6 +1323,40 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.89 界面手感：账表十字对数格 ----------
+ * 纯样式层，只上色、不改字不改数、不绑按键、不落存档键：
+ * 钉住一行、只看一列（或按一列排顺序）一起用时，行与列
+ * 交汇的那一格最亮、带一圈金边，眼睛顺着钉住的行横过去、
+ * 顺着亮着的列竖下来，正好落在要对的那个数上，不用在
+ * 两层淡金底里猜哪格是交汇。放开钉子、恢复整表、恢复
+ * 原序，金格跟着收起；只钉行或只看列时样子照旧。系统
+ * 开了「减少动态」也静止：本块不带动效，直接上色。
+ * 本块放在 v2.88 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_CROSS_CSS = [
+  'table.pl tbody tr.ui-row-pin td.ui-sort-col,table.pl tr.ui-row-pin>td.ui-sort-col{background:rgba(245,200,107,.26);box-shadow:inset 0 0 0 1px rgba(245,200,107,.55)}',
+  'table.pl tbody tr.ui-row-pin td.ui-focus-col,table.pl tr.ui-row-pin>td.ui-focus-col{background:rgba(245,200,107,.34);box-shadow:inset 0 0 0 1px rgba(245,200,107,.75);color:#FFF3D6}',
+  'table.pl th.ui-focus-col.ui-sort-asc,table.pl th.ui-focus-col.ui-sort-desc{color:#FFF3D6}'
+].join('\n');
+var _uiCrossInstalled = false;
+function uiInstallCrosshair() {
+  if (_uiCrossInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiCrossStyle')) {
+      _uiCrossInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiCrossStyle';
+    style.textContent = UI_CROSS_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiCrossInstalled = true;
+  return true;
+}
+try { uiInstallCrosshair(); } catch (e) {}
+
 /* ---------- v2.88 界面手感：记住你的排版 ----------
  * 疏密与列宽的遗留收尾：选好的样子会记住，刷新、关掉
  * 再打开，还是你摆的样子。疏密记一档（紧凑/舒展），列
@@ -1343,6 +1377,7 @@ var UI_PREF_GRIP_TITLE = '拖动改这一列的宽，双击恢复原样；拖好
 var _uiPrefInstalled = false;
 var _uiPrefRestoring = false; /* 恢复时只摆样子，不回写记下的字 */
 var _uiPrefReady = false; /* 恢复过一次后，新挂的细金边提示才换新说法 */
+var _uiPrefDragDirty = false; /* 拖着改过宽：松手时才记一次，不逐下写 */
 function uiPrefStorage() {
   try {
     if (typeof localStorage !== 'undefined' && localStorage &&
@@ -1362,14 +1397,18 @@ function uiPrefPersistDensity(compact) {
   try { st.setItem(UI_PREF_DENSITY_KEY, compact ? 'compact' : 'roomy'); return true; }
   catch (e) { return false; }
 }
+var UI_PREF_SIG_MAX = 512; /* 表样子再长也不是正经表头拼出来的 */
+var UI_PREF_TXT_MAX = 32768; /* 整份记下的字长得离谱就整份回原样 */
 /* 记下的列宽逐样验：表样子得是写了字的、列序得是正经
  * 列号、宽得是数；宽钳回 56–480，验不过的样直接丢，
- * 不连累别的表。 */
+ * 不连累别的表。样子过长、或是 __proto__ 这类怪名字
+ * （正经表头拼不出、留着会串到别处）一律丢。 */
 function uiPrefSanitizeCols(raw) {
   var out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   Object.keys(raw).forEach(function (sig) {
-    if (!sig || Object.keys(out).length >= 40) return;
+    if (!sig || sig.length > UI_PREF_SIG_MAX || Object.keys(out).length >= 40) return;
+    if (sig === '__proto__' || sig === 'constructor' || sig === 'prototype') return;
     var cols = raw[sig];
     if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return;
     var clean = {};
@@ -1402,7 +1441,7 @@ function uiPrefPaintGrips(table) {
     if (!info) return;
     info.heads.forEach(function (th) {
       var grip = uiColGripOf(th);
-      if (grip) grip.title = UI_PREF_GRIP_TITLE;
+      if (grip && grip.title !== UI_PREF_GRIP_TITLE) grip.title = UI_PREF_GRIP_TITLE;
     });
   } catch (e) {}
 }
@@ -1430,7 +1469,9 @@ function uiLayoutPrefRestore() {
     if (st) {
       try {
         var txt = st.getItem(UI_PREF_COLS_KEY);
-        if (txt) saved = uiPrefSanitizeCols(JSON.parse(txt));
+        if (txt && txt.length <= UI_PREF_TXT_MAX) {
+          saved = uiPrefSanitizeCols(JSON.parse(txt));
+        }
       } catch (e) { saved = {}; }
     }
     Object.keys(saved).forEach(function (sig) {
@@ -1476,9 +1517,30 @@ function uiInstallLayoutPref() {
   };
   var origColApply = uiColApply;
   uiColApply = function (table, col, width) {
+    /* 样子真变了才记：重画/扫描把记住的宽摆回去、或同一个
+     * 宽再摆一遍，都不重复写记事本；拖着的时候先不写，
+     * 松手那一下记最后的样子（逐个 mousemove 写会拖慢手感）。 */
+    var before = null;
+    try { before = JSON.stringify(uiPrefSanitizeCols(_uiColWidths)); } catch (e) {}
     var r = origColApply(table, col, width);
     if (r != null) {
       if (_uiPrefReady) uiPrefPaintGrips(table);
+      var changed = true;
+      try {
+        changed = before !== JSON.stringify(uiPrefSanitizeCols(_uiColWidths));
+      } catch (e) {}
+      if (changed && !_uiPrefRestoring) {
+        if (typeof _uiColDrag !== 'undefined' && _uiColDrag) _uiPrefDragDirty = true;
+        else uiPrefPersistCols();
+      }
+    }
+    return r;
+  };
+  var origColOnUp = uiColOnUp;
+  uiColOnUp = function () {
+    var r = origColOnUp();
+    if (r != null && _uiPrefDragDirty) {
+      _uiPrefDragDirty = false;
       if (!_uiPrefRestoring) uiPrefPersistCols();
     }
     return r;

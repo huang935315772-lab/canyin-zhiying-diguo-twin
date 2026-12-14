@@ -57,7 +57,7 @@ test('自动登记待审：损失/类别/日期/来源齐全，审核 7 天后�
   expect(r.savedYuan).toBe(0);
   expect(r.payoutYuan).toBe(50000); // 53000 − 免赔 3000
   expect(r.dueDay).toBe(221); // 第 214 天登记，审核 7 天
-  expect(r.text).toContain('第 221 天进账');
+  expect(r.text).toContain('2026年12月10日进账');
   expect(cash(g)).toBe(988000); // 待审期间现金不动，明示先按没这笔钱算
   const ov = J(g, 'riskmgmtOverview()');
   expect(ov.claims[0]).toMatchObject({ eventId: 'EV-AUTO-1', kind: 'public',

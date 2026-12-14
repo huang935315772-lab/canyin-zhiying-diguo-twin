@@ -104,7 +104,7 @@ test('敞口预览：面额/担保额、大事线、退居确认、到期日与�
     reachesMajorLine: true, feePerQuarterYuan: 2250, endDay: 574 });
   expect(gua.text).toContain('这笔担保 ¥600,000');
   expect(gua.text).toContain('担保费每季 ¥2,250');
-  expect(gua.text).toContain('担保到第 574 天');
+  expect(gua.text).toContain('担保到2027年11月28日');
 
   /* 家底兜不住也在预览里说清 */
   ev(g, 'GAME.state.money.cash = 1000000;');

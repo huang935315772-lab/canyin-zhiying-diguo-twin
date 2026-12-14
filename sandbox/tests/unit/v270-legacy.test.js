@@ -284,7 +284,7 @@ test('总区间明细记全：轮数/起止/总花费/总提前/对照汇总，�
     counterfactualShortfallPctMin: 2.5,
     counterfactualShortfallPctMax: 2.5 });
   expect(view.text).toContain(
-    '更早的 28 轮只留合起来的日子：从第 10 天开始、到第 287 天结束，不再逐轮列。');
+    '更早的 28 轮只留合起来的日子：从2026年5月13日开始、到2027年2月14日结束，不再逐轮列。');
   expect(view.text).toContain(
     '这更早的 28 轮一共花了 ¥840,000，完全恢复一共提前了 196 天，其中28 轮走完了。');
   expect(view.text).toContain('这更早的 28 轮里，有 28 轮记下了来客对照');

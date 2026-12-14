@@ -138,7 +138,7 @@ describe('v2.13 工作台深链（wb.js targetSp / hq.js openWorkbenchMod）', (
     runInContext(SIM_SRC, g, { filename: 'sim.js' });
     runInContext(TWIN_SRC, g, { filename: 'twinsave.js' });
     runInContext(SAVE_LIB_SRC, g, { filename: 'save.js' });
-    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v2.84');
+    expect(ev(g, 'TWIN_GAME_VERSION')).toBe('v2.89');
     expect(ev(g, 'TWIN_SAVE_FORMAT')).toBe(1);
   });
 });

@@ -90,7 +90,7 @@ test('还清后信誉每 7 天缓一档：来客与采购差价同步，界面�
   expect(html).toContain('本地信誉还在慢慢缓过来');
   expect(html).toContain('本地信誉收得很紧');
   expect(html).toContain('来客约少 15%');
-  expect(html).toContain('还差 21 天，到第 235 天完全回到平常');
+  expect(html).toContain('还差 21 天，到2026年12月24日完全回到平常');
   expect(html).not.toContain('欠账催收');
   expect(J(g, `overseasStoreContribution('ov-store-1')`).balanced).toBe(true);
 });

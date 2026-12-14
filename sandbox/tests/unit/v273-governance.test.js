@@ -19,6 +19,8 @@ const SB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'
 const load = (g, f) => runInContext(fs.readFileSync(path.join(SB, f), 'utf8'), g, { filename: f });
 const J = (g, code) => JSON.parse(ev(g, `JSON.stringify(${code})`));
 const review = g => J(g, 'governanceMajorLineReview()');
+const fmtDay = n => { const d = new Date(Date.UTC(2026, 4, 4) + (n - 1) * 864e5);
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`; };
 const ARCH = /状态机|决策引擎|规则引擎|模型口径|内部模型|工作台皮肤|LLM|GOAP|单一出口|懒结算|防串档|判定口/;
 
 function fresh(cashYuan = 3000000) {
@@ -94,8 +96,8 @@ test('空档：没改过线只有表头/明说暂无，旧档没记下不补造�
   const rows = parseCsv(csv.content);
   expect(rows).toHaveLength(1); // 只有表头
   expect(rows[0]).toHaveLength(29);
-  expect(rows[0].slice(0, 8)).toEqual(['第几次改线', '改线日子（第几天）',
-    '记到哪天（第几天）', '旧线（元）', '新线（元）', '赞成票', '反对票', '记账情形']);
+  expect(rows[0].slice(0, 8)).toEqual(['第几次改线', '改线日子',
+    '记到哪天', '旧线（元）', '新线（元）', '赞成票', '反对票', '记账情形']);
   expect(csv.note).toContain('只有表头');
   const txt = J(g, `governanceMajorLineReviewExport('text')`);
   expect(txt.content).toContain('共 0 次');
@@ -159,7 +161,7 @@ test('空档：没改过线只有表头/明说暂无，旧档没记下不补造�
     governanceRestore();`);
   const rows4 = parseCsv(J(g4, `governanceMajorLineReviewExport('csv')`).content);
   expect(rows4).toHaveLength(2);
-  expect(rows4[1].slice(0, 8)).toEqual(['1', '214', '眼下这条线',
+  expect(rows4[1].slice(0, 8)).toEqual(['1', '2026年12月3日', '眼下这条线',
     '500000', '800000', '4', '0', '当时没记下，暂无']);
   expect(rows4[1].slice(8, 28)).toEqual(Array(20).fill('暂无'));
   expect(rows4[1][28]).toContain('当时没记下，暂无');
@@ -181,11 +183,11 @@ test('空档：没改过线只有表头/明说暂无，旧档没记下不补造�
     governanceRestore();`);
   const rows6 = parseCsv(J(g6, `governanceMajorLineReviewExport('csv')`).content);
   expect(rows6[1].slice(5, 8)).toEqual(['暂无', '暂无',
-    '第 220 天才开始记，只算那天起']);
+    '2026年12月9日才开始记，只算那天起']);
   expect(J(g6, `governanceMajorLineReviewExport('text')`).content)
     .toContain('（票数暂无）');
   expect(J(g6, `governanceMajorLineReviewExport('text')`).content)
-    .toContain('这笔账第 220 天才开始记，只算那天起的');
+    .toContain('这笔账2026年12月9日才开始记，只算那天起的');
 });
 
 test('导出对平：历次含最近一次逐格对上复盘账，真存文件与整段复制退路齐全', () => {
@@ -222,8 +224,8 @@ test('导出对平：历次含最近一次逐格对上复盘账，真存文件�
   r.history.forEach((e, i) => {
     const row = rows[i + 1];
     expect(row).toHaveLength(29);
-    expect(row.slice(0, 13)).toEqual([String(i + 1), String(e.day),
-      e.untilDay != null ? String(e.untilDay) : '眼下这条线',
+    expect(row.slice(0, 13)).toEqual([String(i + 1), fmtDay(e.day),
+      e.untilDay != null ? fmtDay(e.untilDay) : '眼下这条线',
       String(e.oldLineYuan), String(e.newLineYuan),
       String(e.approve), String(e.oppose), '改线后一直记着',
       String(e.stats.blocked.total), String(e.stats.confirmed.total),
@@ -239,11 +241,11 @@ test('导出对平：历次含最近一次逐格对上复盘账，真存文件�
   // 文字逐次念清，三笔数与旧线对照都在
   const txt = J(g, `governanceMajorLineReviewExport('text')`);
   expect(txt.content).toContain('董事会历次改线复盘（共 3 次，含最近一次）');
-  expect(txt.content).toContain('第 1 次：第 228 天董事会把大事金额线从 ¥500,000 调到 ¥800,000（赞成 4、反对 0），记到第 238 天。');
+  expect(txt.content).toContain('第 1 次：2026年12月17日董事会把大事金额线从 ¥500,000 调到 ¥800,000（赞成 4、反对 0），记到2026年12月27日。');
   expect(txt.content).toContain('拦到你面前 2 件（收购 1 件、大额投资 1 件）');
   expect(txt.content).toContain('没到新线当日常事代行 1 件（大额投资 1 件）');
   expect(txt.content).toContain('若还按旧线 ¥500,000，有 1 件本会被拦下。');
-  expect(txt.content).toContain('第 3 次：第 248 天');
+  expect(txt.content).toContain('第 3 次：2027年1月6日');
   expect(txt.content).toContain('是眼下这条线。');
 
   // 存成文件：防乱码头、带日子文件名、内容与抄的那份一字不差
@@ -378,7 +380,7 @@ test('上限提示：剩 3 次起明示还剩几次与顶掉，记满明说下�
   expect(r.history).toHaveLength(20);
   const rows = parseCsv(J(g, `governanceMajorLineReviewExport('csv')`).content);
   expect(rows).toHaveLength(21);
-  expect(rows[1][1]).toBe(String(r.history[0].day));
+  expect(rows[1][1]).toBe(fmtDay(r.history[0].day));
   expect(rows[1][3]).toBe(String(r.history[0].oldLineYuan));
   expect(rows[20][2]).toBe('眼下这条线');
   expect(J(g, `governanceMajorLineReviewExport('csv')`).count).toBe(20);

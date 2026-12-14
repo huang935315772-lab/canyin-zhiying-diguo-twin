@@ -118,7 +118,7 @@ test('历史关店纳入合并：排在前面逐店分段，行数与单店逐�
     historyCount: 2, count: 8, archiveRowCount: 9, rowCount: 11 });
   expect(csv.stores.map(s => [s.storeLabel, s.marketName, s.statusText,
     s.history, s.closedDay, s.count, s.archiveRowCount])).toEqual([
-    ['新加坡首店', '新加坡', '已经关店，账留档，第 180 天关店',
+    ['新加坡首店', '新加坡', '已经关店，账留档，2026年10月30日关店',
       true, 180, 6, 7],
     ['曼谷第2家店', '曼谷', '已经关店，账留档，关店日子暂无',
       true, null, 2, 2],
@@ -153,7 +153,7 @@ test('历史关店纳入合并：排在前面逐店分段，行数与单店逐�
   expect(txt).toContain(
     '海外店赶信誉收进累计的明细（共 4 家、合起来 8 轮）');
   expect(txt).toContain(
-    '新加坡首店（新加坡，已经关店，账留档，第 180 天关店）' +
+    '新加坡首店（新加坡，已经关店，账留档，2026年10月30日关店）' +
     '赶信誉收进累计的明细（共 6 轮）');
   expect(txt).toContain(
     '曼谷第2家店（曼谷，已经关店，账留档，关店日子暂无）' +
@@ -164,7 +164,7 @@ test('历史关店纳入合并：排在前面逐店分段，行数与单店逐�
   const html = ev(g, 'overseasHTML()');
   expect(html).toContain('4家海外店的归档明细合起来带走');
   expect(html).toContain(
-    '新加坡首店（新加坡，已经关店，账留档，第 180 天关店）');
+    '新加坡首店（新加坡，已经关店，账留档，2026年10月30日关店）');
   expect(html).toContain(
     '曼谷第2家店（曼谷，已经关店，账留档，关店日子暂无）');
   expect(html).toContain('早先关了留档的 2 家也算在里面，已关店的逐家写明');
@@ -248,7 +248,7 @@ test('移入历史前后行数不变、重号不双计、存不了整段复制�
     .toEqual(rowsBefore);
   expect(after.stores[0]).toMatchObject({ storeLabel: '新加坡首店',
     history: true, closedDay: 200,
-    statusText: '已经关店，账留档，第 200 天关店' });
+    statusText: '已经关店，账留档，2026年11月19日关店' });
 
   // 存成文件的样子与存不了退路：回话明示留档的算在里面
   const file = J(g, `overseasStoresArchiveDownloadFile('csv', '2026-12-14')`);

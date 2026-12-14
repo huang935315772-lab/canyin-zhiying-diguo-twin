@@ -86,7 +86,7 @@ test('默认开局零变化：亲政留档关着，亲政大事不记，导出�
   // 还没留过档也能导出，抄出来是空表，不落键不动钱
   const exp = J(g, 'GAME.sel.fdrMajorConfirmExport("csv")');
   expect(exp).toMatchObject({ ok: true, format: 'csv', count: 0 });
-  expect(exp.content).toBe('天,类别,金额（元）,当时情形,说明');
+  expect(exp.content).toBe('日期,类别,金额（元）,当时情形,说明');
   expect(exp.note).toContain('还没有留档的大事');
   expect(J(g, 'fdr2MajorConfirmExport("pdf")').ok).toBe(false);
   expect(ev(g, 'GAME.state.founderLife')).toBeUndefined();
@@ -209,7 +209,7 @@ test('确认记录导出：表格与文字整段可复制，导出不扣钱不�
   expect(csv).toMatchObject({ ok: true, format: 'csv', count: 2,
     filename: '大事确认记录.csv' });
   const lines = csv.content.split('\n');
-  expect(lines[0]).toBe('天,类别,金额（元）,当时情形,说明');
+  expect(lines[0]).toBe('日期,类别,金额（元）,当时情形,说明');
   expect(lines[1]).toContain(',收购,9000000,亲政时办的,');
   expect(lines[1]).toContain('"买下""客村""小馆,含设备。"'); // 引号与逗号妥善包住
   expect(lines[2]).toContain(',大额投资,500000,亲政时办的,投中央厨房。');
@@ -227,7 +227,7 @@ test('确认记录导出：表格与文字整段可复制，导出不扣钱不�
   // 界面层点导出：卡上摆出可复制的一份，收起后不再摆，记录不动
   let html = clickAct(g, 'succ-major-export', 'csv');
   expect(html).toContain('<textarea readonly');
-  expect(html).toContain('天,类别,金额（元）,当时情形,说明');
+  expect(html).toContain('日期,类别,金额（元）,当时情形,说明');
   expect(html).toContain('整段复制就能留底');
   expect(html).toContain('succ-major-export-hide');
   html = clickAct(g, 'succ-major-export-hide');
@@ -306,8 +306,8 @@ test('旧档可读：旧记录认作退居确认、开关缺省关，开关与�
   expect(o.majorConfirmLog[1]).toMatchObject({
     mode: 'reign', modeLabel: '亲政时办的', amountYuan: null });
   const csv = J(g, 'fdr2MajorConfirmExport("csv")');
-  expect(csv.content).toContain('200,分红,100000,退居二线时确认放行');
-  expect(csv.content).toContain('201,收购,,亲政时办的');
+  expect(csv.content).toContain('2026年11月19日,分红,100000,退居二线时确认放行');
+  expect(csv.content).toContain('2026年11月20日,收购,,亲政时办的');
 
   // 打开开关后存档往返：开关与记录原样回来
   expect(J(g, 'fdr2SetFounderBackstage(false)').ok).toBe(true);
