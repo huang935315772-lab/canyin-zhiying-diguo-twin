@@ -607,7 +607,8 @@ try {
  *    直调 GAME.mut.region.setupHQ / closeHQ / payArrears /
  *    setSynergy，并带 data-region-action 与 data-cluster 属性，
  *    宿主调用后统一重渲染本卡片，失败时把返回的 reason 显示
- *    给老板。
+ *    给老板。（v2.61 孤儿清理判定保留：两属性是本卡片对宿主的
+ *    标记契约，按钮本身靠 onclick 直调，不靠属性绑定。）
  * 5) 钱的口径只此一处：设立费 ¥300,000、运营费 ¥40,000/月、
  *    协同每店每月省 ¥12,000 封顶 ¥96,000，全走 GAME.mut.money
  *    真扣真进，别处不要再叠一份区域收益或费用。 */

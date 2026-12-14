@@ -1993,13 +1993,9 @@ function platCenterHome(el, B, d) {
   el.querySelectorAll('[data-platendcamp]').forEach(function (b) {
     b.addEventListener('click', function () { platAct(platEndCampaign(b.dataset.platendcamp), '活动已提前结束。'); });
   });
-  el.querySelectorAll('[data-platbid]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var parts = b.dataset.platbid.split(':');
-      var r = platPlaceBid(parts[0], +parts[1]);
-      platAct(r, r && r.ok ? '✔ 已出价 ' + platMoney(r.cost) + '，排名靠前 3 天，逐日变弱。' : null);
-    });
-  });
+  /* v2.61 孤儿清理：旧 data-platbid 绑定已删（界面早已改走流量位竞价
+   * data-platslotbid / data-platbidcustom）；platPlaceBid 本体与
+   * GAME.mut.platforms.placeBid 保留，旧档里的竞价排名照常结算。 */
   el.querySelectorAll('[data-platdual]').forEach(function (b) {
     b.addEventListener('click', function () {
       var parts = b.dataset.platdual.split(':');
@@ -2007,12 +2003,9 @@ function platCenterHome(el, B, d) {
       platAct(r, r && r.ok ? (r.pct ? '✔ 外卖价已改高 ' + r.pct + '%，每单多赚、单量会少一些。' : '✔ 外卖价已改回与堂食同价。') : null);
     });
   });
-  el.querySelectorAll('[data-platreneg]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var r = platRenegotiate(b.dataset.platreneg);
-      platAct(r, r && r.ok ? (r.success ? '✔ 谈成了，技术服务费降到 ' + r.commission + '%。' : '没谈下来，费率还是 ' + r.commission + '%，商务费用已花。') : null);
-    });
-  });
+  /* v2.61 孤儿清理：旧 data-platreneg 绑定已删（界面早已改走多轮谈判桌
+   * data-platnegstart 一组）；platRenegotiate 本体与
+   * GAME.mut.platforms.renegotiate 保留，与谈判桌共用冷却照旧。 */
   el.querySelectorAll('[data-platnegstart]').forEach(function (b) {
     b.addEventListener('click', function () { platAct(platStartCommissionNegotiation(b.dataset.platnegstart), '✔ 已约上平台谈抽成，出个价试试。'); });
   });

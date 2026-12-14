@@ -1006,6 +1006,18 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.setSuccessionPlanB(whoSel.value, trig); }, '接班预案落纸了');
       } else if (act === 'succ-charter-review') {
         _fdrDo(B, tab, function () { return m.charterReview(); }, '今年的宪章复盘做完了');
+      } else if (act === 'succ-pilot-start') {
+        var pilotWho = B.querySelector ? B.querySelector('#fdrPilotWho') : null;
+        var pilotTarget = B.querySelector ? B.querySelector('#fdrPilotTarget') : null;
+        if (!pilotWho || !pilotWho.value) { _fdrToast('先挑派去代管的人'); return; }
+        if (!pilotTarget || !pilotTarget.value) { _fdrToast('先挑代管的摊子'); return; }
+        _fdrDo(B, tab, function () { return m.startSuccessionPilot(pilotWho.value, pilotTarget.value); }, '代管试点开始了');
+      } else if (act === 'succ-pilot-stop') {
+        _fdrDo(B, tab, function () { return m.stopSuccessionPilot(id); }, '代管试点叫停了');
+      } else if (act === 'succ-board-eval') {
+        _fdrDo(B, tab, function () { return m.boardEvalSuccessor(id); }, '评估结论出来了');
+      } else if (act === 'succ-family-meeting') {
+        _fdrDo(B, tab, function () { return m.holdFamilyMeeting(); }, '家族会议开完了');
       } else if (act === 'succ-alloc-target') {
         var acInp = B.querySelector ? B.querySelector('#fdrAllocCash') : null;
         var asInp = B.querySelector ? B.querySelector('#fdrAllocSteady') : null;

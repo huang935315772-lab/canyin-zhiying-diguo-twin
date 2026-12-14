@@ -275,46 +275,46 @@ function crisisCreditKindFor(c) {
 
 /* ================= 处置动作表（稿 §6 全量；价目与效果照稿，范围取定值见注） =================
  * cost 为定值（稿给区间者取中值/整值，标注原区间）；quality/heat 为内部结算，
- * 不进界面。center 为挂靠工作台：brand 品牌营销 / legal 法务合规 /
+ * 不进界面。note 虽不上屏也只写老板能看懂的话（v2.61 孤儿清理）。center 为挂靠工作台：brand 品牌营销 / legal 法务合规 /
  * service 客户服务 / audit 审计风控 / qa 质量安全 / ops 运营（苗头预防） / hr 人力（苗头预防）。 */
 var CRISIS_ACTIONS = {
   /* —— 苗头期预防（稿 §4.2，任一达标即消解苗头） —— */
-  qaInspect:      { label: '派巡检并整改', center: 'qa', cost: 3000, quality: 30, heat: -10, note: '稿 §4.2 预防动作' },
-  diagnosis:      { label: '经营诊断派单', center: 'ops', cost: 2000, quality: 25, heat: -5, note: '稿 §4.2 预防动作' },
-  batchDispose:   { label: '处理临期批次', center: 'qa', cost: 5000, quality: 30, heat: -10, note: '稿 §4.2 预防动作；只引用批次台账的处置口，不自造批次' },
-  staffTalk:      { label: '找员工谈话并调薪', center: 'hr', cost: 0, quality: 30, heat: -10, note: '稿 §4.2 预防动作（人才系统现行调薪/谈话）' },
+  qaInspect:      { label: '派巡检并整改', center: 'qa', cost: 3000, quality: 30, heat: -10, note: '苗头刚冒头时派人去店里查一遍、该改的当场改，事情多半就压下去了' },
+  diagnosis:      { label: '经营诊断派单', center: 'ops', cost: 2000, quality: 25, heat: -5, note: '请运营的人去店里把毛病找出来，苗头期办妥就不往大里闹' },
+  batchDispose:   { label: '处理临期批次', center: 'qa', cost: 5000, quality: 30, heat: -10, note: '把快到期的那批货先处理掉，免得真端上桌惹出事' },
+  staffTalk:      { label: '找员工谈话并调薪', center: 'hr', cost: 0, quality: 30, heat: -10, note: '找涉事员工坐下来谈，该调的工资调到位，人心稳了苗头就散' },
   /* —— 品牌营销中心（稿 §6.1） —— */
-  statement:      { label: '发布公开声明', center: 'brand', cost: 0, quality: 30, heat: -5, note: '3 级止升必要条件；v2.28 分三档（opts.tier：hard/apology/lowkey），成本与后果见 CRISIS_STATEMENT_TIERS，未给档位的旧调用保持旧口径' },
+  statement:      { label: '发布公开声明', center: 'brand', cost: 0, quality: 30, heat: -5, note: '事情闹到第 3 级必须公开表态；强硬澄清、诚恳致歉、低调冷处理三档，价钱和后果各不一样' },
   /* v2.28 · 记者来访三选（只在有记者等答复时出现，见 crisisActAvailable） */
-  mediaAccept:    { label: '接受记者采访', center: 'brand', cost: 5000, quality: 15, heat: -5, note: 'v2.28：当面把话说清楚；报道倾向看与媒体的关系和处置是否实在' },
-  mediaDecline:   { label: '婉拒记者采访', center: 'brand', cost: 0, quality: 0, heat: 10, note: 'v2.28：不见记者，报道照发，还容易写得难听' },
-  mediaTour:      { label: '安排记者探店', center: 'brand', cost: 30000, quality: 20, heat: -10, note: 'v2.28：请记者进店里看；店里真干净是加分，卫生不过关当场翻车' },
-  mediaMeeting:   { label: '媒体沟通会', center: 'brand', cost: 50000, quality: 20, heat: -25, note: '稿价 ¥3–8 万取 ¥5 万；需声明已发' },
-  revisit:        { label: '探店达人复访', center: 'brand', cost: 40000, quality: 10, heat: 0, note: '稿价 ¥2–6 万取 ¥4 万；仅平息后可用，3 级及以上禁用（稿 §6.1）' },
+  mediaAccept:    { label: '接受记者采访', center: 'brand', cost: 5000, quality: 15, heat: -5, note: '当面把话说清楚；报道写得好不好，看平时和媒体处得怎么样、处置实不实在' },
+  mediaDecline:   { label: '婉拒记者采访', center: 'brand', cost: 0, quality: 0, heat: 10, note: '不见记者，报道照样发，还容易写得难听' },
+  mediaTour:      { label: '安排记者探店', center: 'brand', cost: 30000, quality: 20, heat: -10, note: '请记者进店里看；店里真干净是加分，卫生不过关当场翻车' },
+  mediaMeeting:   { label: '媒体沟通会', center: 'brand', cost: 50000, quality: 20, heat: -25, note: '把各家媒体请到一块儿说明情况；得先发过公开声明' },
+  revisit:        { label: '探店达人复访', center: 'brand', cost: 40000, quality: 10, heat: 0, note: '请探店达人再来吃一回、替我们说句公道话；只在事情平息后能请，闹得正凶时请不动' },
   /* —— 法务合规中心（稿 §6.2） —— */
-  lawyerLetter:   { label: '发律师函', center: 'legal', cost: 10000, quality: 15, heat: -20, note: '稿价 ¥0.5–1.5 万/函取 ¥1 万；对真实投诉者发函反噬（二期抹黑线细化）' },
+  lawyerLetter:   { label: '发律师函', center: 'legal', cost: 10000, quality: 15, heat: -20, note: '每封函 ¥1 万；要是冲着真投诉的客人发函，反而会把事情闹大' },
   /* —— 二期 · 抹黑反制链（稿 §8.1）：固定证据 → 律师函 → 平台投诉下架 → 向对手索赔 —— */
-  notarize:       { label: '固定证据', center: 'legal', cost: 5000, quality: 15, heat: 0, note: '稿 §8.1 反制链第一步：公证费 ¥0.5 万；须先核查确认是水军' },
-  takedown:       { label: '投诉平台下架', center: 'legal', cost: 0, quality: 20, heat: -40, note: '稿 §8.1 反制链第三步：热度 −40；须先发律师函' },
-  counterClaim:   { label: '向对手索赔', center: 'legal', cost: 0, quality: 20, heat: 0, note: '稿 §8.1 反制链最后一步：按对手本轮花费 1.5–2 倍索赔' },
-  regulatorComm:  { label: '监管沟通与整改报备', center: 'legal', cost: 0, quality: 30, heat: -5, note: '4 级降档/结案前置' },
-  lawsuitSettle:  { label: '应诉或和解', center: 'legal', cost: 30000, quality: 20, heat: -5, note: '和解金按标的，opts.amount 可覆盖；走审批口径见 SPLICE' },
-  fakeSettle:     { label: '打假人私了', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥1–3 万取 ¥2 万（v2.5 启用：快速了结，L2 达标；留「被打假成功」事实，信用不落账）' },
-  fakeLitigate:   { label: '打假人应诉', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '稿价 ¥2 万+7 天（v2.5 启用：应诉后 7 天见分晓，胜诉免索赔，败诉按索赔定额扣款落账）' },
+  notarize:       { label: '固定证据', center: 'legal', cost: 5000, quality: 15, heat: 0, note: '先把证据公证固定下来，公证费 ¥5,000；得先核查确认是有人雇水军抹黑' },
+  takedown:       { label: '投诉平台下架', center: 'legal', cost: 0, quality: 20, heat: -40, note: '拿着律师函去平台投诉，把抹黑的帖子下架，议论一下子就降下来；得先发过律师函' },
+  counterClaim:   { label: '向对手索赔', center: 'legal', cost: 0, quality: 20, heat: 0, note: '向抹黑的对手索赔，按他这轮花的钱一倍半到两倍要' },
+  regulatorComm:  { label: '监管沟通与整改报备', center: 'legal', cost: 0, quality: 30, heat: -5, note: '事情闹到第 4 级，先跟监管把整改情况报备清楚，才谈得上降档结案' },
+  lawsuitSettle:  { label: '应诉或和解', center: 'legal', cost: 30000, quality: 20, heat: -5, note: '和解金按涉案金额算，谈妥了就此了结' },
+  fakeSettle:     { label: '打假人私了', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '花 ¥2 万跟打假人私了，事情了结得快；只是这笔「被打假成功」会记在公司头上' },
+  fakeLitigate:   { label: '打假人应诉', center: 'legal', cost: 20000, quality: 15, heat: -10, note: '花 ¥2 万应诉，7 天后见分晓；赢了不用赔，输了按索赔额扣款' },
   /* —— 客户服务中心（稿 §6.3） —— */
-  compensate:     { label: '涉事顾客安抚赔偿', center: 'service', cost: 0, quality: 30, heat: -10, note: '成本按人数现算：CRISIS_PARAMS.compensatePerPerson × 人数' },
-  backlogClear:   { label: '投诉积压清零专项', center: 'service', cost: 5000, quality: 20, heat: -10, note: '稿价加班费 ¥3–8 千取 ¥5 千；苗头期即 §4.2 的处理积压投诉' },
-  verify:         { label: '差评核查', center: 'service', cost: 0, quality: 15, heat: 0, note: '稿 §6.3 抹黑查证的人力动作；一期作 L2 达标的「查证」一支' },
+  compensate:     { label: '涉事顾客安抚赔偿', center: 'service', cost: 0, quality: 30, heat: -10, note: '按涉事顾客人数现算赔多少，人越多花得越多' },
+  backlogClear:   { label: '投诉积压清零专项', center: 'service', cost: 5000, quality: 20, heat: -10, note: '加班把积压的投诉一条条回完、处理完，¥5,000 加班费' },
+  verify:         { label: '差评核查', center: 'service', cost: 0, quality: 15, heat: 0, note: '派人核查差评是真是假，是客人真不满意还是有人刷的' },
   /* —— 审计风控中心 + 质量安全否决（稿 §6.4） —— */
-  investigation:  { label: '内部调查立项', center: 'audit', cost: 20000, quality: 30, heat: -5, note: '稿价 ¥1–3 万取 ¥2 万；3 级达标必要项' },
-  thirdTest:      { label: '第三方检测', center: 'audit', cost: 35000, quality: 25, heat: -30, note: '稿价 ¥2–5 万/批次取 ¥3.5 万；检出与否按危机 id 种子预定（case.testResult）' },
-  holdAccountable: { label: '追究责任', center: 'audit', cost: 0, quality: 25, heat: -10, note: 'v2.2 追责线：须内部调查出结论后可用；按结论定具体做法（见 crisisAccountabilityLabel）；追责后该店同类信号 30 天权重减半' },
-  closureSuggest: { label: '门店停业整顿', center: 'audit', cost: 0, quality: 35, heat: -20, note: '停业天数 opts.days（默认 5）；不足 3 天效果减半（稿 §6.4）' },
-  qaVeto:         { label: '质量安全封店整顿', center: 'qa', cost: 0, quality: 40, heat: -25, note: '现行否决权，即时生效，至少停满 3 天（稿 §6.4）' },
-  rectify:        { label: '按整改单逐项整改', center: 'audit', cost: 0, quality: 30, heat: -5, note: '4 级达标必要项（督办跟踪）' },
+  investigation:  { label: '内部调查立项', center: 'audit', cost: 20000, quality: 30, heat: -5, note: '事情闹到第 3 级必须查清来龙去脉，调查费 ¥2 万' },
+  thirdTest:      { label: '第三方检测', center: 'audit', cost: 35000, quality: 25, heat: -30, note: '请第三方机构检测涉事批次，每批 ¥3.5 万；查出问题还是没问题，报告说了算' },
+  holdAccountable: { label: '追究责任', center: 'audit', cost: 0, quality: 25, heat: -10, note: '内部调查出了结论才能追责，按结论定怎么处置；追责之后，这家店同类毛病 30 天内不容易再犯' },
+  closureSuggest: { label: '门店停业整顿', center: 'audit', cost: 0, quality: 35, heat: -20, note: '先关门整顿几天（默认 5 天）；关不够 3 天，整顿效果打折' },
+  qaVeto:         { label: '质量安全封店整顿', center: 'qa', cost: 0, quality: 40, heat: -25, note: '质量安全这边有权直接封店整顿，马上生效，至少停满 3 天' },
+  rectify:        { label: '按整改单逐项整改', center: 'audit', cost: 0, quality: 30, heat: -5, note: '事情闹到第 4 级，整改单上的每一条都得办完，有人盯着进度' },
   /* —— v2.5 · 批次污染处置（质量安全中心；只对 kind='食安'、sub='批次污染' 的案子出现） —— */
-  batchSeal:      { label: '封存批次', center: 'qa', cost: 0, quality: 25, heat: -15, note: 'v2.5：调 kitchen.sealBatch 封存涉事 LOT/PROC，相关菜品按缺料口径停售' },
-  batchRecall:    { label: '发起召回', center: 'qa', cost: 0, quality: 30, heat: -10, note: 'v2.5：调 kitchen.recallBatch 精确召回，损失 = 报废批值 + 逆向物流费（批值 × 8%），现算扣款' },
+  batchSeal:      { label: '封存批次', center: 'qa', cost: 0, quality: 25, heat: -15, note: '把涉事那批货封存起来，用到这批货的菜先停售' },
+  batchRecall:    { label: '发起召回', center: 'qa', cost: 0, quality: 30, heat: -10, note: '把涉事那批货召回来报废，损失是这批货的钱再加退回来的运费，当场扣账' },
 };
 /* 每级最低动作组合（稿 §6.4 达标线）：omen 任一预防动作；其余见 crisisComboMet。 */
 var CRISIS_PREVENT_ACTS = ['qaInspect', 'diagnosis', 'batchDispose', 'staffTalk', 'backlogClear'];

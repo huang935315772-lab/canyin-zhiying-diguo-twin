@@ -264,7 +264,7 @@ function immQueueListUI(items) {
   }
   var rows = list.map(function (it) {
     var sp = it.speaker || {};
-    return '<div class="imm-qrow" data-imm-q="' + immUIEsc(it.id) + '">' +
+    return '<div class="imm-qrow">' +
       immUIAvatar(sp.pid != null ? sp.pid : sp.name, 36) +
       '<div class="imm-q-main"><div class="imm-q-title">' + immUIEsc(it.title || '') + '</div>' +
       '<div class="imm-q-sub">' + immUIEsc((sp.name || '') + (sp.role ? ' · ' + sp.role : '')) +

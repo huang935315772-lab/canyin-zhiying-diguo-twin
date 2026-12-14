@@ -152,12 +152,14 @@ function valEnsureParamSet() {
   var ps = {
     ver: 1, effectiveDay: _valNowDay(),
     values: JSON.parse(JSON.stringify(VAL_PARAMS)),
+    /* v2.61 孤儿清理：sources/note 虽不上屏，也改成老板能看懂的说法，
+     * 日后真要摆到报告里也不带开发口径。旧档里已存的旧说法不回写。 */
     sources: {
-      rf: '参数表过渡值（银行利率锚未接入时）', beta: '参数口径：餐饮行业带 0.8–1.2 取中值',
-      erp: '参数表：A 股长期带 5%–6%', kd: '实际有息债务加权（经营贷台账 + 旧贷补录参数）',
-      oldLoanRate: '拍板题 ④ 补录参数，仅估值口径使用',
+      rf: '按眼下银行存款利率估的无风险收益', beta: '餐饮同行股价波动 0.8–1.2 倍，取中间',
+      erp: 'A 股长期多赚的 5%–6%', kd: '按实际借款的加权利率（经营贷台账加旧贷）',
+      oldLoanRate: '旧贷利率，只在算公司值多少钱时用',
     },
-    note: '一期初始参数版本（出厂默认冻结）',
+    note: '开局定下的第一版算法，之后改动都另记一版',
   };
   st.paramSets.push(ps);
   return ps;

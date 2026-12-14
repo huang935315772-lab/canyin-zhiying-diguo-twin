@@ -5127,7 +5127,7 @@ function brandsCardHTML(b) {
     + (b.awaitingVerdict ? ' · 等评审' : '') + (b.frozen ? ' · 钱停住了' : '') + '</h4>'
     + '<div style="font-size:12.5px;font-weight:700;line-height:1.8">' + lines.join('<br>') + '</div>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' + controls + '</div>'
-    + '<div data-brand-msg="' + b.id + '" style="font-size:12.5px;font-weight:800;margin-top:6px">' + msg + '</div></div>';
+    + '<div style="font-size:12.5px;font-weight:800;margin-top:6px">' + msg + '</div></div>';
 }
 function brandsCardsHTML() {
   var list = brandState().list.filter(function (b) { return b.id !== 'main'; });
@@ -5212,7 +5212,7 @@ function brandsMemberLinkHTML() {
     + '<input type="number" min="' + BRAND_PARAMS.assetMktMin + '" step="10000" value="50000" data-brand-mkt="main" style="width:110px;min-height:44px">'
     + btn('invest-mkt', '给行无疆投一笔营销')
     + '</div>'
-    + '<div data-brand-msg="main" style="font-size:12.5px;font-weight:800;margin-top:6px">' + (brandsCardMsg.main || '') + '</div>';
+    + '<div style="font-size:12.5px;font-weight:800;margin-top:6px">' + (brandsCardMsg.main || '') + '</div>';
 }
 /* 招牌值多少钱 + 子品牌一览 + 把招牌授权给别人用（v2.46） */
 function brandsValueHTML() {

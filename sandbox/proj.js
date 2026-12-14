@@ -2095,7 +2095,9 @@ function renderLawContracts(el, B, dept) {
   const claims = lawClaims();
   const ip = lawIPView();
   const today = _lawDay();
-  const btn = (act, id, text, arg, red) => '<button class="actBtn' + (red ? ' red' : '') + '" data-law-act="' + act + '" data-law-id="' + _lawEsc(id) + '"' + (arg ? ' data-law-arg="' + _lawEsc(arg) + '"' : '') + '>' + text + '</button>';
+  /* v2.61 孤儿清理：btn 原有 arg 参数从无调用方传非空值、handler 也不读，
+   * data-law-arg 属性与 arg 参数一并删除，red 提前为第四参。 */
+  const btn = (act, id, text, red) => '<button class="actBtn' + (red ? ' red' : '') + '" data-law-act="' + act + '" data-law-id="' + _lawEsc(id) + '">' + text + '</button>';
   let html = '<h4>合同与法务</h4>' +
     '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:12px">吴律师盯着全公司的合同：哪份快到期、哪家对方不老实、招牌有没有被人仿冒，都摆在这儿。眼下履约中的合同 ' + ov.activeCount + ' 份、合计 ' + _lawMoney(ov.activeAmount) + '；90 天内到期的有 ' + ov.expiring90.length + ' 份' +
     (ov.openClaimCount ? '；还有 ' + ov.openClaimCount + ' 笔索赔在走，涉案 ' + _lawMoney(ov.openClaimAmount) : '') +
@@ -2132,7 +2134,7 @@ function renderLawContracts(el, B, dept) {
           (c.status === '履约中' ? btn('amend-up', c.id, '金额加一成') + ' ' + btn('amend-down', c.id, '金额减一成') + ' ' + btn('amend-extend', c.id, '期限加半年') + ' ' +
             btn('pay', c.id, '付当期款 ' + _lawMoney(c.installment + c.lateFee)) + ' ' + btn('defer', c.id, '延期付款') + ' ' +
             btn('check', c.id, '核查对方履约 · ' + _lawMoney(LAW_PARAMS.checkFee)) + ' ' : '') +
-          btn('terminate', c.id, '提前终止 · 违约金 ' + _lawMoney(c.terminatePenalty), null, true);
+          btn('terminate', c.id, '提前终止 · 违约金 ' + _lawMoney(c.terminatePenalty), true);
       }
       const payNote = c.status === '履约中' && c.nextPayDay != null
         ? '<div style="font-size:11px;font-weight:700;color:' + (c.overdueDays ? '#FF9D9D' : 'var(--mut)') + '">' + (c.overdueDays ? '当期款已逾期 ' + c.overdueDays + ' 天，滞纳金 ' + _lawMoney(c.lateFee) : '下一期付款 ' + _lawDate(c.nextPayDay) + ' · ' + _lawMoney(c.installment)) + '</div>' : '';
@@ -2148,10 +2150,10 @@ function renderLawContracts(el, B, dept) {
   if (!claims.length) html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700">眼下没有索赔在走。哪家对方不老实，在台账里点「核查对方履约」，查出实锤就能发函索赔。</div>';
   html += claims.map(claim => {
     let action = '';
-    if (claim.status === '已发现') action = btn('letter', claim.id, '发律师函 · ' + _lawMoney(LAW_PARAMS.letterFee), null, true);
-    else if (claim.status === '已发函') action = btn('negotiate', claim.id, '坐下来协商') + ' ' + btn('arbitrate', claim.id, '直接仲裁', null, true);
+    if (claim.status === '已发现') action = btn('letter', claim.id, '发律师函 · ' + _lawMoney(LAW_PARAMS.letterFee), true);
+    else if (claim.status === '已发函') action = btn('negotiate', claim.id, '坐下来协商') + ' ' + btn('arbitrate', claim.id, '直接仲裁', true);
     else if (claim.status === '协商中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">协商中 · 还剩 ' + Math.max(0, (claim.dueDay || today) - today) + ' 天</span>';
-    else if (claim.status === '协商未果') action = btn('arbitrate', claim.id, '申请仲裁', null, true);
+    else if (claim.status === '协商未果') action = btn('arbitrate', claim.id, '申请仲裁', true);
     else if (claim.status === '仲裁中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">仲裁中 · 还剩 ' + Math.max(0, (claim.dueDay || today) - today) + ' 天裁决</span>';
     const detail = claim.status === '已结案'
       ? _lawEsc(claim.outcome || '已结案') + (claim.recovered ? '，拿回 ' + _lawMoney(claim.recovered) + ' 已入账' : '，索赔的钱没拿到') + '；前后花了 ' + _lawMoney(claim.costs) + '。'
@@ -2171,11 +2173,11 @@ function renderLawContracts(el, B, dept) {
     (ip.applications.length ? ip.applications.map(a => '<div class="kvR"><span>' + (a.kind === 'patent' ? '专利' : '商标') + '「' + _lawEsc(a.name) + '」</span><span style="color:var(--mut);font-size:12px;font-weight:700">' + a.status + (a.status === '申请中' && a.dueDay != null ? ' · 还剩 ' + Math.max(0, a.dueDay - today) + ' 天出结果' : a.expiryDay ? ' · 有效期到 ' + _lawDate(a.expiryDay) : '') + '</span></div>').join('') : '') +
     ip.cases.map(kase => {
       let action = '';
-      if (kase.status === '已发现') action = btn('ip-evidence', kase.id, '先取证 · ' + _lawMoney(LAW_PARAMS.evidenceFee)) + ' ' + btn('ip-complain', kase.id, '直接投诉') + ' ' + btn('ip-sue', kase.id, '直接起诉', null, true);
+      if (kase.status === '已发现') action = btn('ip-evidence', kase.id, '先取证 · ' + _lawMoney(LAW_PARAMS.evidenceFee)) + ' ' + btn('ip-complain', kase.id, '直接投诉') + ' ' + btn('ip-sue', kase.id, '直接起诉', true);
       else if (kase.status === '取证中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">取证中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天</span>';
-      else if (kase.status === '待投诉') action = btn('ip-complain', kase.id, '投诉摘招牌 · ' + _lawMoney(LAW_PARAMS.complainFee)) + ' ' + btn('ip-sue', kase.id, '起诉索赔', null, true);
+      else if (kase.status === '待投诉') action = btn('ip-complain', kase.id, '投诉摘招牌 · ' + _lawMoney(LAW_PARAMS.complainFee)) + ' ' + btn('ip-sue', kase.id, '起诉索赔', true);
       else if (kase.status === '投诉中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">投诉处理中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天</span>';
-      else if (kase.status === '待诉讼') action = btn('ip-sue', kase.id, '起诉索赔', null, true);
+      else if (kase.status === '待诉讼') action = btn('ip-sue', kase.id, '起诉索赔', true);
       else if (kase.status === '诉讼中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">诉讼中 · 还剩 ' + Math.max(0, (kase.dueDay || today) - today) + ' 天判决</span>';
       const detail = kase.status === '已结案'
         ? _lawEsc(kase.outcome || '已结案') + (kase.recovered ? '，拿回 ' + _lawMoney(kase.recovered) + ' 已入账' : '') + '；前后花了 ' + _lawMoney(kase.costs) + '。'
@@ -2198,7 +2200,7 @@ function renderLawContracts(el, B, dept) {
       licSoon.map(l => {
         let action = '';
         if (l.status === '年检中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">年检中 · 还剩 ' + Math.max(0, (l.dueDay || today) - today) + ' 天办结</span>';
-        else action = btn('lic-renew', l.id, (l.status === '已过期' ? '过期补办 · ' : '办年检续期 · ') + _lawMoney(l.fee) + ' / ' + l.days + ' 天', null, l.status === '已过期');
+        else action = btn('lic-renew', l.id, (l.status === '已过期' ? '过期补办 · ' : '办年检续期 · ') + _lawMoney(l.fee) + ' / ' + l.days + ' 天', l.status === '已过期');
         return '<tr><td><b>' + _lawEsc(l.storeName) + '</b></td><td>' + l.typeLabel + (l.renewals ? '<div style="font-size:11px;color:var(--mut);font-weight:700">已年检续期 ' + l.renewals + ' 次</div>' : '') + '</td>' +
           '<td class="r">' + _lawDate(l.expiryDay) + '<br><span style="color:' + (l.daysLeft < 0 ? '#FF9D9D' : l.daysLeft <= 30 ? '#F5C86B' : 'var(--mut)') + '">' + (l.daysLeft < 0 ? '已过期 ' + (-l.daysLeft) + ' 天' : '还剩 ' + l.daysLeft + ' 天') + '</span></td>' +
           '<td><span class="pill' + (l.status === '已过期' ? ' warn' : l.status === '年检中' ? ' mid' : '') + '">' + l.status + '</span>' + (l.fineDue ? '<div style="font-size:11px;color:#FF9D9D;font-weight:800">罚款 ' + _lawMoney(l.fineDue) + ' 待交</div>' : '') + '</td>' +
@@ -2220,7 +2222,7 @@ function renderLawContracts(el, B, dept) {
     let action = '';
     if (ad.status === '待审查') action = btn('ad-review', ad.id, '送审查 · ' + _lawMoney(LAW_PARAMS.adReviewFee) + ' / ' + LAW_PARAMS.adReviewDays + ' 天');
     else if (ad.status === '审查中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">审查中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
-    else if (ad.status === '已拦截') action = btn('ad-fix', ad.id, '改文案 · ' + _lawMoney(LAW_PARAMS.adFixFee) + ' / ' + LAW_PARAMS.adFixDays + ' 天', null, true);
+    else if (ad.status === '已拦截') action = btn('ad-fix', ad.id, '改文案 · ' + _lawMoney(LAW_PARAMS.adFixFee) + ' / ' + LAW_PARAMS.adFixDays + ' 天', true);
     else if (ad.status === '改文案中') action = '<span style="color:#F5C86B;font-size:12px;font-weight:800">改文案中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
     else if (ad.status === '审查通过') action = btn('ad-launch', ad.id, '投放 ' + LAW_PARAMS.adLaunchDays + ' 天 · ' + _lawMoney(LAW_PARAMS.adLaunchFee));
     else if (ad.status === '投放中') action = '<span style="color:#7BC98F;font-size:12px;font-weight:800">投放中 · 还剩 ' + Math.max(0, (ad.dueDay || today) - today) + ' 天</span>';
@@ -2241,7 +2243,7 @@ function renderLawContracts(el, B, dept) {
     (cu.fund > cu.target ? btn('cu-withdraw', String(cu.fund - cu.target), '抽回超出部分 ' + _lawMoney(cu.fund - cu.target)) : '') + '</div>';
   if (cu.urgentList.length) {
     html += cu.urgentList.map(c => '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _lawEsc(c.storeName) + ' · ' + _lawEsc(c.kind) + '</span><span class="pill mid">' + (c.grade >= 3 ? '很要紧' : c.grade === 2 ? '要紧' : '拖过了期限') + '</span>' +
-      '<span style="margin-left:auto">' + (c.paid ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已经赔过了</span>' : btn('cu-advance', c.id, '先行赔付 ' + _lawMoney(c.advanceAmount)) + ' ' + btn('cu-escalate', c.id, '升级法务盯办', null, true)) + '</span></div>' +
+      '<span style="margin-left:auto">' + (c.paid ? '<span style="color:#7BC98F;font-size:12px;font-weight:800">已经赔过了</span>' : btn('cu-advance', c.id, '先行赔付 ' + _lawMoney(c.advanceAmount)) + ' ' + btn('cu-escalate', c.id, '升级法务盯办', true)) + '</span></div>' +
       '<div class="rc">客人还在等说法。先行赔付从保障金出，不够的从现金补，赔完两天后回访；升级到法务盯办，' + LAW_PARAMS.consumerEscalateDays + ' 天内给客人结清。</div></div>').join('');
   }
   if (cu.cases.length) {

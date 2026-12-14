@@ -177,7 +177,8 @@ function _replayUITabs(day, storeId, tab) {
 
 /* ---- 唯一容器：内层内容只拼一次，卡片只包一层（v2.52 合并） ----
  * bare=true 时只给内层（小窗 #replayBox 承托）；默认包一张卡片，
- * 旧入口独立调用时样子不变。 */
+ * 旧入口独立调用时样子不变。data-replay-view 是这层卡片的标记属性
+ * （v2.61 孤儿清理判定保留：区分独立卡片与 bare 内层，旧测试按此认卡）。 */
 function _replayUIWrap(inner, bare) {
   return bare ? inner : '<div class="miniCard glass" data-replay-view="1">' + inner + '</div>';
 }

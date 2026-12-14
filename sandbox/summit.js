@@ -1,7 +1,7 @@
-/* ================= 集团战略峰会（sandbox/summit.js）v2.60 =================
- * 老板亲手办三件事，默认开局零变化：没办过就不落键
+/* ================= 集团战略峰会（sandbox/summit.js）v2.61 =================
+ * 老板亲手办四件事，默认开局零变化：没办过就不落键
  * （GAME.state.summit），只读与渲染不落键、不动现金；第一次
- * 成功召开复盘 / 定规划 / 梳理牌子才落键。
+ * 成功召开复盘 / 定规划 / 梳理牌子 / 立决议才落键。
  *
  *  1) 年度战略复盘：一年一场，筹备真扣。会上摆的是真实账目：
  *     年度营收与利润读企业档案年度账目 → 月账 → 每日总账 →
@@ -25,11 +25,19 @@
  *     真扣，给出招牌分工建议并落成执行台账，办完一项亲手
  *     勾掉一项。名册与门店都读不到就不收费、不梳理。
  *
+ *  4) 战略执行追踪：决议与三年规划目标定责任人（只从真实
+ *     部门负责人与副职里选，读不到标暂无），每 90 天一个
+ *     季度节点对真实账目算完成进度与偏差，分正常 / 留意 /
+ *     严重偏离并明示依据数字；严重偏离亲手追加投入（真扣）、
+ *     调整目标（留痕）、更换责任人（留痕）。季度评分留档，
+ *     达标奖金真扣、现金不够记待发，未达标记本域考核台账
+ *     并明示不与既有奖金、绩效重复计算。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 summitV260Tick(day)，
  * 幂等；没这个键时直接返回、零变化，tick 只提醒（今年复盘
  * 还没开、规划年份到复盘时候、修编窗口开了、台账事项拖
- * 久了），不替老板开会、不自动扣钱。旧档残缺字段由
+ * 久了、季度追踪到日子、严重偏离、奖金待发），不替老板开会、不自动扣钱。旧档残缺字段由
  * summitRestore() 自愈，只修自己的键，换档不会把旧纪要
  * 重放到新档上。界面文案只写游戏世界里的事。
  * 加载位置建议：store.js 之后即可，其余全守卫；想让纪要进
@@ -44,6 +52,10 @@ var SUMMIT_PARAMS = {
   brandAuditCostYuan: 60000, // 集团牌子梳理一场
   brandAuditCooldownDays: 90, // 两次梳理至少隔这么多天
   brandTaskOverdueDays: 90,   // 台账事项拖过这么多天提醒
+  quarterDays: 90,            // 战略执行追踪一个季度节点
+  trackBonusYuan: 50000,      // 季度考核达标奖金（责任人一份）
+  trackNormalDev: -0.05,      // 完成进度落后应到进度不超过 5 个百分点为正常
+  trackWatchDev: -0.20,       // 落后 5—20 个百分点为留意，超过为严重偏离
   maxStoreTarget: 1000,
   logCap: 80,
   recordCap: 40
@@ -110,6 +122,7 @@ function _smEnsure() {
   if (!st) return null;
   if (!st.summit || typeof st.summit !== 'object' || Array.isArray(st.summit)) {
     st.summit = { reviews: [], plan: null, planHistory: [], brandAudits: [],
+      tracking: _smEmptyTracking(),
       archive: [], notices: {}, log: [], lastDay: _smDay(),
       lastTickDay: _smDay(), seq: 0 };
   }
@@ -141,6 +154,38 @@ function _smHealPlan(p) {
   }).slice(-SUMMIT_PARAMS.recordCap);
   if (typeof p.note !== 'string') p.note = '';
   return p;
+}
+function _smEmptyTracking() {
+  return { owners: {}, resolutions: [], checkpoints: [],
+    assessments: [], disposals: [], adjustments: [] };
+}
+function _smHealTracking(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return _smEmptyTracking();
+  if (!t.owners || typeof t.owners !== 'object' || Array.isArray(t.owners)) t.owners = {};
+  Object.keys(t.owners).forEach(function (k) {
+    var o = t.owners[k];
+    if (!o || typeof o !== 'object' || typeof o.name !== 'string' || !o.name) delete t.owners[k];
+  });
+  if (!Array.isArray(t.resolutions)) t.resolutions = [];
+  t.resolutions = t.resolutions.filter(function (r) {
+    return r && typeof r === 'object' && typeof r.id === 'string' && r.id &&
+      typeof r.title === 'string' && r.title &&
+      ['rev', 'profit', 'stores', 'reputation'].indexOf(r.metric) >= 0 &&
+      _smNum(r.target) != null && r.target > 0;
+  }).slice(-SUMMIT_PARAMS.recordCap);
+  t.resolutions.forEach(function (r) {
+    if (_smNum(r.createdDay) == null) r.createdDay = _smDay();
+    if (_smNum(r.dueDay) == null || r.dueDay <= r.createdDay) r.dueDay = r.createdDay + 360;
+    if (r.status !== '已了结') r.status = '推进中';
+  });
+  ['checkpoints', 'assessments', 'disposals', 'adjustments'].forEach(function (k) {
+    if (!Array.isArray(t[k])) t[k] = [];
+    t[k] = t[k].filter(function (e) {
+      return e && typeof e === 'object' && typeof e.itemId === 'string' && e.itemId &&
+        _smNum(e.day) != null;
+    }).slice(-SUMMIT_PARAMS.recordCap * 3);
+  });
+  return t;
 }
 function _smHeal(s) {
   if (!Array.isArray(s.reviews)) s.reviews = [];
@@ -176,6 +221,7 @@ function _smHeal(s) {
     });
     if (typeof a.note !== 'string') a.note = '';
   });
+  s.tracking = _smHealTracking(s.tracking);
   if (!Array.isArray(s.archive)) s.archive = [];
   s.archive = s.archive.filter(function (e) {
     return e && typeof e === 'object' && typeof e.title === 'string' && e.title;
@@ -876,6 +922,480 @@ function summitCompleteBrandTask(taskId) {
   return { ok: true, task: found, text: text };
 }
 
+/* ================= 4) 战略执行追踪 =================
+ * 决议与三年规划目标逐季追踪：责任人只从真实部门负责人与
+ * 副职里选，名单读不到就标暂无、不编人；进度读真实账目
+ * （营收 / 利润 / 门店数 / 口碑），读不到标暂无、不编数。
+ * 完成进度 = 实际 ÷ 目标，应到进度 = 时间走过的份额，
+ * 两者差多少个百分点定正常 / 留意 / 严重偏离。季度节点
+ * 每 90 天一个，老板亲手追踪一次才落档；达标奖金真扣，
+ * 现金不够先记待发；未达标只记本域考核台账，明示不与
+ * 既有奖金、绩效重复计算。严重偏离可亲手追加投入（真扣）、
+ * 调整目标（留痕）、更换责任人（留痕）。 */
+function _smTrackingPeek() {
+  var s = _smPeek();
+  var t = s && s.tracking;
+  return (t && typeof t === 'object' && !Array.isArray(t)) ? t : null;
+}
+function _smParseLead(lead) {
+  if (typeof lead !== 'string' || !lead.trim()) return { name: null, role: null };
+  var parts = lead.split('·').map(function (x) { return x.trim(); }).filter(Boolean);
+  if (parts.length < 2) return { name: parts[0] || null, role: null };
+  if (/总监|总裁|秘书|主任|总$/.test(parts[0])) return { role: parts[0], name: parts[1] };
+  return { name: parts[0], role: parts[1] };
+}
+/* 可指定的责任人：真实部门负责人与副职。读不到就空名单。 */
+function summitTrackOwners() {
+  var st = _smState();
+  var depts = [];
+  try {
+    if (st && st.depts && Array.isArray(st.depts.list)) depts = st.depts.list;
+  } catch (e) {}
+  var out = [];
+  depts.forEach(function (d) {
+    if (!d || typeof d !== 'object' || d.id == null) return;
+    var deptName = d.name ? String(d.name) : String(d.id);
+    var lead = _smParseLead(d.lead);
+    if (lead.name) {
+      out.push({ id: 'dept:' + d.id, name: lead.name, deptId: String(d.id),
+        deptName: deptName, role: lead.role || (deptName + '负责人') });
+    }
+    var vp = null;
+    try {
+      if (typeof DEPT_VP !== 'undefined' && DEPT_VP && DEPT_VP[d.id]) vp = String(DEPT_VP[d.id]);
+    } catch (e) {}
+    if (vp && vp !== lead.name) {
+      out.push({ id: 'dept:' + d.id + ':vp', name: vp, deptId: String(d.id),
+        deptName: deptName, role: deptName + '副职' });
+    }
+  });
+  return out;
+}
+function _smFindOwner(ownerId) {
+  var hit = null;
+  summitTrackOwners().forEach(function (o) { if (o.id === ownerId) hit = o; });
+  return hit;
+}
+function _smOwnerText(owner) {
+  if (!owner || !owner.name) return '责任人暂无';
+  return owner.name + (owner.deptName ? '（' + owner.deptName +
+    (owner.role ? '，' + owner.role : '') + '）' : '');
+}
+/* 追踪条目：三年规划逐年目标 + 亲手立下的决议。只读现算。 */
+function _smTrackItems() {
+  var s = _smPeek();
+  var t = _smTrackingPeek();
+  var items = [];
+  if (s && s.plan && Array.isArray(s.plan.years)) {
+    s.plan.years.forEach(function (y) {
+      items.push({ id: 'plan-' + y.year, kind: 'plan', year: y.year,
+        title: y.year + ' 年三年规划目标', anchorDay: s.plan.setDay,
+        targets: { revYuan: y.revTargetYuan, profitYuan: y.profitTargetYuan,
+          stores: y.storeTarget, reputation: null },
+        reviewedDay: y.reviewedDay || null });
+    });
+  }
+  if (t && Array.isArray(t.resolutions)) {
+    t.resolutions.forEach(function (r) {
+      var targets = { revYuan: null, profitYuan: null, stores: null, reputation: null };
+      if (r.metric === 'rev') targets.revYuan = r.target;
+      if (r.metric === 'profit') targets.profitYuan = r.target;
+      if (r.metric === 'stores') targets.stores = r.target;
+      if (r.metric === 'reputation') targets.reputation = r.target;
+      items.push({ id: r.id, kind: 'resolution', year: null, title: r.title,
+        metric: r.metric, anchorDay: r.createdDay, dueDay: r.dueDay,
+        status: r.status, targets: targets, reviewedDay: null });
+    });
+  }
+  items.forEach(function (it) {
+    it.owner = (t && t.owners && t.owners[it.id]) ? t.owners[it.id] : null;
+  });
+  return items;
+}
+function _smFindTrackItem(itemId) {
+  var hit = null;
+  _smTrackItems().forEach(function (it) { if (it.id === itemId) hit = it; });
+  return hit;
+}
+function _smPct(v) { return v == null ? '暂无' : Math.round(v * 100) + '%'; }
+function _smDevText(dev) {
+  if (dev == null) return '暂无';
+  var pp = Math.round(dev * 100);
+  return (pp > 0 ? '领先 ' + pp : pp < 0 ? '落后 ' + Math.abs(pp) : '正好跟上') + ' 个百分点';
+}
+function _smBandOf(dev) {
+  if (dev == null) return '账目暂无';
+  if (dev >= SUMMIT_PARAMS.trackNormalDev) return '正常';
+  if (dev >= SUMMIT_PARAMS.trackWatchDev) return '留意';
+  return '严重偏离';
+}
+/* 一条目标眼下的进度：实际读真实账目，应到进度按时间份额。
+ * 规划年份看那一年的账（今年就是今年以来），决议看今年以来
+ * 的账与眼下的门店、口碑；哪样读不到哪样标暂无、不参与判定。 */
+function summitTrackProgress(itemId, atDay) {
+  var item = _smFindTrackItem(itemId);
+  if (!item) return null;
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  var year = item.kind === 'plan' ? item.year : _smYearOfDay(day);
+  var fin = _smYearFinance(year);
+  var rep = _smReputation();
+  var actuals = { revYuan: fin.revYuan, profitYuan: fin.profitYuan,
+    stores: item.kind === 'plan' && year < _smYearOfDay(day)
+      ? _smStoresEndOf(year) : _smStoreTotal(),
+    reputation: rep.score };
+  var expected;
+  if (item.kind === 'plan') {
+    var jan1 = _smDateOfDay(day);
+    var start = new Date(year, 0, 1), end = new Date(year + 1, 0, 1);
+    var now = new Date(jan1.getFullYear(), jan1.getMonth(), jan1.getDate());
+    expected = Math.min(1, Math.max(0, (now - start) / (end - start)));
+  } else {
+    var span = Math.max(1, (item.dueDay || item.anchorDay + 360) - item.anchorDay);
+    expected = Math.min(1, Math.max(0, (day - item.anchorDay) / span));
+  }
+  var parts = [];
+  function part(key, label, target, actual, money) {
+    if (target == null || !(target > 0)) return;
+    var done = actual == null ? null : actual / target;
+    parts.push({ key: key, label: label, target: target, actual: actual,
+      done: done, dev: done == null ? null : done - expected,
+      text: label + '目标 ' + (money ? _smMoney(target)
+          : key === 'stores' ? target + ' 家' : target + ' 分') +
+        '，实际 ' + (actual == null ? '暂无' : money ? _smMoney(actual)
+          : key === 'stores' ? actual + ' 家' : actual + ' 分') +
+        (done == null ? '，完成进度暂无'
+          : '，完成 ' + _smPct(done) + '，' + _smDevText(done - expected)) });
+  }
+  part('rev', '营收', item.targets.revYuan, actuals.revYuan, true);
+  part('profit', '利润', item.targets.profitYuan, actuals.profitYuan, true);
+  part('stores', '门店', item.targets.stores, actuals.stores, false);
+  part('reputation', '口碑', item.targets.reputation, actuals.reputation, false);
+  var scored = parts.filter(function (p) { return p.dev != null; });
+  var doneAvg = scored.length
+    ? scored.reduce(function (n, p) { return n + p.done; }, 0) / scored.length : null;
+  var dev = doneAvg == null ? null : doneAvg - expected;
+  var t = _smTrackingPeek();
+  var checks = t && Array.isArray(t.checkpoints)
+    ? t.checkpoints.filter(function (c) { return c.itemId === item.id; }) : [];
+  var nextDueDay = item.anchorDay + SUMMIT_PARAMS.quarterDays * (checks.length + 1);
+  var band = _smBandOf(dev);
+  var text = item.title + '，' + _smOwnerText(item.owner) + '。' +
+    (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
+      : '这条还没有定下能对着账看的目标。') +
+    '眼下应到进度 ' + _smPct(expected) +
+    (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
+      : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
+  return { itemId: item.id, kind: item.kind, title: item.title, year: item.year,
+    owner: item.owner, targets: item.targets, actuals: actuals, parts: parts,
+    expected: Math.round(expected * 1000) / 1000,
+    done: doneAvg == null ? null : Math.round(doneAvg * 1000) / 1000,
+    dev: dev == null ? null : Math.round(dev * 1000) / 1000, band: band,
+    checkpointCount: checks.length, nextDueDay: nextDueDay,
+    quarterDue: day >= nextDueDay, text: text };
+}
+/* 指定责任人：只能从真实名单里选，名单暂无就明说。 */
+function summitAssignTrackOwner(itemId, ownerId) {
+  var item = _smFindTrackItem(itemId);
+  if (!item) return { ok: false, reason: '没有这一条决议或目标，先定规划或立决议。' };
+  var owners = summitTrackOwners();
+  if (!owners.length) {
+    return { ok: false, reason: '各中心负责人名单暂无，眼下指定不了责任人，先标暂无。' };
+  }
+  var owner = _smFindOwner(ownerId);
+  if (!owner) return { ok: false, reason: '名单里没有这个人，责任人只能从各中心负责人里选。' };
+  var s = _smEnsure();
+  if (!s) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  var before = s.tracking.owners[itemId] || null;
+  s.tracking.owners[itemId] = owner;
+  var day = _smDay();
+  s.lastDay = day;
+  var text = '「' + item.title + '」的责任人定为 ' + _smOwnerText(owner) +
+    (before && before.id !== owner.id ? '，接替 ' + _smOwnerText(before) : '') + '。';
+  _smLog(s, day, text, 0);
+  _smBump();
+  return { ok: true, itemId: itemId, owner: owner, before: before, text: text };
+}
+/* 亲手立一条决议：定下看哪样账、目标多少、多久了结。 */
+function summitAddResolution(input) {
+  input = (input && typeof input === 'object') ? input : {};
+  var title = String(input.title == null ? '' : input.title).trim().slice(0, 60);
+  var metric = ['rev', 'profit', 'stores', 'reputation'].indexOf(input.metric) >= 0
+    ? input.metric : null;
+  var target = _smNum(+input.target) > 0 ? Math.round(+input.target * 10) / 10 : null;
+  if (!title) return { ok: false, reason: '决议得有个说法，先把要办的事写清。' };
+  if (!metric) return { ok: false, reason: '决议要定下看哪样账：营收、利润、门店数还是口碑。' };
+  if (target == null) return { ok: false, reason: '决议目标要定个大于零的数。' };
+  if (metric === 'stores' && target > SUMMIT_PARAMS.maxStoreTarget) {
+    return { ok: false, reason: '门店目标定得太离谱，先定个够得着的数。' };
+  }
+  var owner = null;
+  if (input.ownerId) {
+    owner = _smFindOwner(input.ownerId);
+    if (!owner) return { ok: false, reason: '名单里没有这个人，责任人只能从各中心负责人里选。' };
+  }
+  var days = _smNum(+input.dueInDays) > 0
+    ? Math.min(1440, Math.max(30, Math.round(+input.dueInDays))) : 360;
+  var s = _smEnsure();
+  if (!s) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  var day = _smDay();
+  s.seq += 1;
+  var rec = { id: 'res-' + s.seq, title: title, metric: metric, target: target,
+    createdDay: day, dueDay: day + days, status: '推进中' };
+  s.tracking.resolutions.push(rec);
+  if (owner) s.tracking.owners[rec.id] = owner;
+  s.lastDay = day;
+  var label = { rev: '营收', profit: '利润', stores: '门店', reputation: '口碑' }[metric];
+  var text = '峰会决议立下了：「' + title + '」，' + label + '目标 ' +
+    (metric === 'rev' || metric === 'profit' ? _smMoney(target)
+      : metric === 'stores' ? target + ' 家' : target + ' 分') +
+    '，' + _smDateText(rec.dueDay) + ' 前了结，' + _smOwnerText(owner) +
+    '。往后每 90 天追踪一次进度。';
+  _smArchive(s, '战略', '峰会决议：' + title, text, null);
+  _smLog(s, day, text, 0);
+  _smBump();
+  return { ok: true, resolution: rec, owner: owner, text: text };
+}
+/* 季度追踪一次：节点没到不提前算，账读不到不下判定；
+ * 落档后给责任人评分，达标奖金真扣、现金不够记待发，
+ * 未达标记入本域考核台账并明示影响。 */
+function summitRunQuarterCheck(itemId) {
+  var item = _smFindTrackItem(itemId);
+  if (!item) return { ok: false, reason: '没有这一条决议或目标，先定规划或立决议。' };
+  if (item.kind === 'plan' && item.year > _smYearOfDay(_smDay())) {
+    return { ok: false, reason: item.year + ' 年还没到，这条目标等到了那一年再逐季追踪。' };
+  }
+  var prog = summitTrackProgress(itemId);
+  if (!prog.quarterDue) {
+    return { ok: false, reason: '这一季的追踪节点在第 ' + prog.nextDueDay +
+      ' 天，还差 ' + (prog.nextDueDay - _smDay()) + ' 天，到了日子再对账。' };
+  }
+  if (prog.done == null) {
+    return { ok: false, reason: '这一条的实际账目暂无，先不下判定，等账齐了再追踪这一季。' };
+  }
+  var s = _smEnsure();
+  if (!s) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  var day = _smDay();
+  var quarterNo = prog.checkpointCount + 1;
+  var score = Math.max(0, Math.min(100, Math.round(80 + prog.dev * 100)));
+  var met = prog.band === '正常';
+  s.seq += 1;
+  var check = { id: 'chk-' + s.seq, itemId: itemId, title: item.title,
+    quarterNo: quarterNo, day: day, date: _smDateText(day),
+    expected: prog.expected, done: prog.done, dev: prog.dev, band: prog.band,
+    targets: prog.targets, actuals: prog.actuals, owner: item.owner,
+    score: score, text: prog.text };
+  var bonusYuan = met && item.owner ? SUMMIT_PARAMS.trackBonusYuan : 0;
+  var bonusStatus = !item.owner ? '无责任人' : !met ? '不发' : '待发';
+  var paid = 0;
+  if (bonusYuan > 0 && _smCash() != null && _smCash() >= bonusYuan &&
+      _smSpend(bonusYuan, '战略执行季度考核奖金：' + item.title)) {
+    paid = bonusYuan;
+    bonusStatus = '已发';
+  }
+  var perfNote = !item.owner
+    ? '这一条还没有责任人，评分先记在台账上，奖金无处发；指定责任人后往后季度照常考核。'
+    : met
+      ? _smOwnerText(item.owner) + '这一季达标，评分 ' + score + ' 分记入峰会考核台账' +
+        (bonusStatus === '已发' ? '，奖金 ' + _smMoney(paid) + ' 已真扣发放。'
+          : '，奖金 ' + _smMoney(bonusYuan) + ' 因账上现金不够先记待发，现金宽裕时亲手补发。')
+      : _smOwnerText(item.owner) + '这一季未达标，评分 ' + score +
+        ' 分记入峰会考核台账，这一季不发奖金；这笔记录只留在峰会台账里，' +
+        '不与既有奖金、绩效重复计算，年底复盘时一并摆出来讲。';
+  var assessment = { id: 'asm-' + s.seq, itemId: itemId, title: item.title,
+    checkpointId: check.id, quarterNo: quarterNo, day: day,
+    owner: item.owner, score: score, band: prog.band, met: met,
+    bonusYuan: bonusYuan, bonusStatus: bonusStatus, perfNote: perfNote };
+  check.assessmentId = assessment.id;
+  s.tracking.checkpoints.push(check);
+  s.tracking.assessments.push(assessment);
+  s.lastDay = day;
+  var text = '第 ' + quarterNo + ' 季追踪「' + item.title + '」：' + prog.text + perfNote;
+  _smArchive(s, met ? '荣誉' : '战略',
+    item.title + '第 ' + quarterNo + ' 季追踪：' + prog.band, text, paid ? -paid : null);
+  _smLog(s, day, text, paid ? -paid : 0);
+  _smBump();
+  return { ok: true, checkpoint: check, assessment: assessment,
+    bonusPaidYuan: paid, text: text };
+}
+/* 补发待发奖金：真扣，现金不够整笔拒绝、什么都不动。 */
+function summitPayTrackBonus(assessmentId) {
+  var t = _smTrackingPeek();
+  var asm = null;
+  if (t && Array.isArray(t.assessments)) {
+    t.assessments.forEach(function (a) { if (a.id === assessmentId) asm = a; });
+  }
+  if (!asm) return { ok: false, reason: '考核台账上没有这一笔。' };
+  if (asm.bonusStatus !== '待发' || !(asm.bonusYuan > 0)) {
+    return { ok: false, already: asm.bonusStatus === '已发',
+      reason: '这一笔奖金眼下是「' + asm.bonusStatus + '」，不用再发。' };
+  }
+  var gate = _smCashGate(asm.bonusYuan, '补发「' + asm.title + '」的考核奖金');
+  if (gate) return { ok: false, reason: gate };
+  if (!_smSpend(asm.bonusYuan, '战略执行季度考核奖金补发：' + asm.title)) {
+    return { ok: false, reason: '这笔钱没付出去，奖金先记着待发。' };
+  }
+  var s = _smEnsure();
+  var day = _smDay();
+  asm.bonusStatus = '已发';
+  asm.paidDay = day;
+  s.lastDay = day;
+  var text = '「' + asm.title + '」第 ' + asm.quarterNo + ' 季考核奖金 ' +
+    _smMoney(asm.bonusYuan) + ' 已补发给 ' + _smOwnerText(asm.owner) + '，现金已真扣。';
+  _smLog(s, day, text, -asm.bonusYuan);
+  _smBump();
+  return { ok: true, assessment: asm, paidYuan: asm.bonusYuan, text: text };
+}
+/* 严重偏离才轮到亲手处置；判定看眼下真实账目现算。 */
+function _smSevereGate(itemId) {
+  var item = _smFindTrackItem(itemId);
+  if (!item) return { ok: false, reason: '没有这一条决议或目标，先定规划或立决议。' };
+  var prog = summitTrackProgress(itemId);
+  if (prog.band !== '严重偏离') {
+    return { ok: false, reason: '「' + item.title + '」眼下判定是「' + prog.band +
+      '」，还没到严重偏离，先按季追踪盯着，不必急着处置。' };
+  }
+  return { ok: true, item: item, prog: prog };
+}
+/* 追加投入：真扣现金，现金不够整笔拒绝、零副作用。 */
+function summitTrackInvest(itemId, amountYuan, note) {
+  var gate0 = _smSevereGate(itemId);
+  if (!gate0.ok) return gate0;
+  var amount = _smNum(+amountYuan) > 0 ? Math.round(+amountYuan) : null;
+  if (amount == null) return { ok: false, reason: '追加投入要定个大于零的数。' };
+  var gate = _smCashGate(amount, '给「' + gate0.item.title + '」追加投入');
+  if (gate) return { ok: false, reason: gate };
+  if (!_smSpend(amount, '战略执行严重偏离追加投入：' + gate0.item.title)) {
+    return { ok: false, reason: '这笔钱没付出去，投入先缓一缓。' };
+  }
+  var s = _smEnsure();
+  var day = _smDay();
+  s.seq += 1;
+  var why = String(note == null ? '' : note).trim().slice(0, 80);
+  var rec = { id: 'dsp-' + s.seq, itemId: itemId, title: gate0.item.title,
+    kind: '追加投入', day: day, amountYuan: amount, note: why,
+    band: gate0.prog.band, dev: gate0.prog.dev };
+  s.tracking.disposals.push(rec);
+  s.lastDay = day;
+  var text = '「' + gate0.item.title + '」严重偏离，老板亲手追加投入 ' +
+    _smMoney(amount) + (why ? '（' + why + '）' : '') +
+    '，现金已真扣，往后季度继续对着账追踪。依据：' + gate0.prog.text;
+  _smArchive(s, '战略', gate0.item.title + '严重偏离追加投入', text, -amount);
+  _smLog(s, day, text, -amount);
+  _smBump();
+  return { ok: true, disposal: rec, paidYuan: amount, text: text };
+}
+/* 调整目标：旧目标留痕，不抹掉；规划年份改的是规划本身。 */
+function summitTrackAdjustTarget(itemId, newTargets, reason) {
+  var gate0 = _smSevereGate(itemId);
+  if (!gate0.ok) return gate0;
+  newTargets = (newTargets && typeof newTargets === 'object') ? newTargets : {};
+  var item = gate0.item;
+  var changes = [];
+  function pick(key, label, val) {
+    if (val == null || val === '') return true;
+    var n = _smNum(+val) > 0 ? Math.round(+val * 10) / 10 : null;
+    if (n == null) return false;
+    changes.push({ key: key, label: label, from: item.targets[key], to: n });
+    return true;
+  }
+  var okAll = true;
+  if (item.kind === 'plan') {
+    okAll = pick('revYuan', '营收目标', newTargets.revYuan) &&
+      pick('profitYuan', '利润目标', newTargets.profitYuan) &&
+      pick('stores', '门店目标', newTargets.stores);
+  } else {
+    var key = { rev: 'revYuan', profit: 'profitYuan',
+      stores: 'stores', reputation: 'reputation' }[item.metric];
+    okAll = pick(key, '决议目标', newTargets.target != null ? newTargets.target : newTargets[key]);
+  }
+  if (!okAll) return { ok: false, reason: '新目标要定大于零的数。' };
+  if (!changes.length) return { ok: false, reason: '新目标还没填，调整不了。' };
+  var storeChange = changes.filter(function (c) { return c.key === 'stores'; })[0];
+  if (storeChange && storeChange.to > SUMMIT_PARAMS.maxStoreTarget) {
+    return { ok: false, reason: '门店目标定得太离谱，先定个够得着的数。' };
+  }
+  var s = _smEnsure();
+  if (!s) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  var day = _smDay();
+  if (item.kind === 'plan') {
+    s.plan.years.forEach(function (y) {
+      if (y.year !== item.year) return;
+      changes.forEach(function (c) {
+        if (c.key === 'revYuan') y.revTargetYuan = Math.round(c.to);
+        if (c.key === 'profitYuan') y.profitTargetYuan = Math.round(c.to);
+        if (c.key === 'stores') y.storeTarget = Math.round(c.to);
+      });
+    });
+  } else {
+    s.tracking.resolutions.forEach(function (r) {
+      if (r.id === itemId) r.target = changes[0].to;
+    });
+  }
+  s.seq += 1;
+  var why = String(reason == null ? '' : reason).trim().slice(0, 80);
+  var rec = { id: 'adj-' + s.seq, itemId: itemId, title: item.title,
+    day: day, changes: changes, reason: why, band: gate0.prog.band, dev: gate0.prog.dev };
+  s.tracking.adjustments.push(rec);
+  s.tracking.disposals.push({ id: 'dsp-' + s.seq, itemId: itemId,
+    title: item.title, kind: '调整目标', day: day, amountYuan: 0, note: why });
+  s.lastDay = day;
+  var text = '「' + item.title + '」严重偏离，老板亲手调整目标：' +
+    changes.map(function (c) {
+      return c.label + '由 ' + (c.from == null ? '暂无' : c.from) + ' 改为 ' + c.to;
+    }).join('，') + (why ? '。缘由：' + why : '') +
+    '。旧目标留痕不抹，往后季度按新目标对账。依据：' + gate0.prog.text;
+  _smArchive(s, '战略', item.title + '严重偏离调整目标', text, null);
+  _smLog(s, day, text, 0);
+  _smBump();
+  return { ok: true, adjustment: rec, text: text };
+}
+/* 更换责任人：旧人留痕，新人只能从真实名单里选。 */
+function summitTrackReplaceOwner(itemId, ownerId, reason) {
+  var gate0 = _smSevereGate(itemId);
+  if (!gate0.ok) return gate0;
+  var owner = _smFindOwner(ownerId);
+  if (!owner) {
+    return { ok: false, reason: summitTrackOwners().length
+      ? '名单里没有这个人，责任人只能从各中心负责人里选。'
+      : '各中心负责人名单暂无，眼下换不了责任人。' };
+  }
+  var before = gate0.item.owner;
+  if (before && before.id === owner.id) {
+    return { ok: false, reason: '责任人已经是 ' + _smOwnerText(owner) + ' 了，不用再换。' };
+  }
+  var s = _smEnsure();
+  if (!s) return { ok: false, reason: '眼下记不下，稍后再试。' };
+  var day = _smDay();
+  s.tracking.owners[itemId] = owner;
+  s.seq += 1;
+  var why = String(reason == null ? '' : reason).trim().slice(0, 80);
+  var rec = { id: 'dsp-' + s.seq, itemId: itemId, title: gate0.item.title,
+    kind: '更换责任人', day: day, amountYuan: 0, note: why,
+    fromOwner: before, toOwner: owner };
+  s.tracking.disposals.push(rec);
+  s.lastDay = day;
+  var text = '「' + gate0.item.title + '」严重偏离，责任人由 ' + _smOwnerText(before) +
+    ' 换为 ' + _smOwnerText(owner) + (why ? '。缘由：' + why : '') +
+    '。旧责任人的考核记录留痕不抹。依据：' + gate0.prog.text;
+  _smArchive(s, '战略', gate0.item.title + '严重偏离更换责任人', text, null);
+  _smLog(s, day, text, 0);
+  _smBump();
+  return { ok: true, disposal: rec, owner: owner, before: before, text: text };
+}
+/* 追踪总览（只读现算，不落键、不动现金）。 */
+function summitTrackingOverview() {
+  var t = _smTrackingPeek();
+  var items = _smTrackItems().map(function (it) { return summitTrackProgress(it.id); });
+  return { owners: summitTrackOwners(), items: items,
+    checkpoints: t && Array.isArray(t.checkpoints) ? t.checkpoints.slice() : [],
+    assessments: t && Array.isArray(t.assessments) ? t.assessments.slice() : [],
+    disposals: t && Array.isArray(t.disposals) ? t.disposals.slice() : [],
+    adjustments: t && Array.isArray(t.adjustments) ? t.adjustments.slice() : [],
+    pendingBonuses: t && Array.isArray(t.assessments)
+      ? t.assessments.filter(function (a) { return a.bonusStatus === '待发'; }) : [],
+    bonusYuan: SUMMIT_PARAMS.trackBonusYuan, quarterDays: SUMMIT_PARAMS.quarterDays };
+}
+
 /* ================= 日界推进（幂等，只提醒） ================= */
 function summitV260Tick(day) {
   var s = _smPeek();
@@ -907,6 +1427,30 @@ function summitV260Tick(day) {
       notice('plan-revise:' + year,
         '新的一年到了，三年规划可以滚动修编一次：窗口往后滚一年，定新的第三年目标。');
     }
+  }
+  _smTrackItems().forEach(function (it) {
+    if (it.kind === 'plan' && it.year > year) return;
+    var prog = summitTrackProgress(it.id, target);
+    if (prog && target >= prog.nextDueDay) {
+      notice('track-quarter:' + it.id + ':' + (prog.checkpointCount + 1),
+        '「' + it.title + '」到季度追踪的日子了，' + _smOwnerText(it.owner) +
+        '，把这一季的账摆出来对一对。');
+    }
+    if (prog && prog.band === '严重偏离') {
+      notice('track-severe:' + it.id + ':' + prog.checkpointCount + ':' + Math.floor(target / SUMMIT_PARAMS.quarterDays),
+        '「' + it.title + '」严重偏离：' + prog.text +
+        '老板可以亲手追加投入、调整目标或更换责任人。');
+    }
+  });
+  if (s.tracking && Array.isArray(s.tracking.assessments)) {
+    s.tracking.assessments.forEach(function (a) {
+      if (a.bonusStatus === '待发') {
+        notice('track-bonus:' + a.id,
+          '「' + a.title + '」第 ' + a.quarterNo + ' 季考核奖金 ' +
+          _smMoney(a.bonusYuan) + ' 还记着待发，现金宽裕时记得补发给 ' +
+          _smOwnerText(a.owner) + '。');
+      }
+    });
   }
   s.brandAudits.forEach(function (a) {
     (a.tasks || []).forEach(function (t) {
@@ -942,6 +1486,7 @@ function summitOverview() {
           .map(function (y) { return y.year; })
       : [],
     canRevisePlan: !!(s && s.plan && year > s.plan.lastReviseYear),
+    tracking: summitTrackingOverview(),
     brandMap: map,
     brandSuggestions: _smBrandSuggestions(map),
     brandAudits: s && Array.isArray(s.brandAudits) ? s.brandAudits.slice() : [],
@@ -954,6 +1499,114 @@ function summitOverview() {
       reviseYuan: SUMMIT_PARAMS.reviseCostYuan,
       brandAuditYuan: SUMMIT_PARAMS.brandAuditCostYuan }
   };
+}
+
+function _smTrackDomId(id) { return String(id).replace(/[^a-zA-Z0-9]/g, '-'); }
+function _smOwnerOptions(owners, selectedId) {
+  return owners.map(function (o) {
+    return '<option value="' + _smEsc(o.id) + '"' +
+      (o.id === selectedId ? ' selected' : '') + '>' +
+      _smEsc(_smOwnerText(o)) + '</option>';
+  }).join('');
+}
+function _smTrackingHTML(ov) {
+  var tr = ov.tracking;
+  var h = '<h4>决议与目标追踪</h4>';
+  h += '<p>会上定下的事不能散会就忘：每条决议、每个规划年份都定个责任人，' +
+    '每 90 天把真实账目摆出来对一对进度。落后不多是正常，落后一截要留意，' +
+    '落后太多就是严重偏离，老板可以亲手追加投入、调整目标或更换责任人。' +
+    '季度达标给责任人发奖金 ' + _smMoney(tr.bonusYuan) + '，未达标记入考核台账，' +
+    '不与既有奖金、绩效重复计算。</p>';
+  if (!tr.owners.length) {
+    h += '<p>各中心负责人名单暂无，责任人先标暂无，等名单齐了再指定。</p>';
+  }
+  if (!tr.items.length) {
+    h += '<p>眼下还没有要追踪的决议或规划目标。定下三年规划后，逐年目标会自动摆到这里逐季对账；' +
+      '也可以先在下面立一条决议。</p>';
+  } else {
+    h += '<ul>';
+    tr.items.forEach(function (p) {
+      var dom = _smTrackDomId(p.itemId);
+      h += '<li>' + _smEsc(p.text) +
+        '下一季追踪在第 ' + p.nextDueDay + ' 天' +
+        (p.quarterDue ? '，已经到日子了。' : '。');
+      if (tr.owners.length) {
+        h += ' <label>责任人<select id="summitTrackOwner-' + dom + '">' +
+          _smOwnerOptions(tr.owners, p.owner && p.owner.id) + '</select></label>' +
+          ' <button onclick="GAME.mut.summit.assignTrackOwner(\'' + _smJsId(p.itemId) +
+          '\',document.getElementById(\'summitTrackOwner-' + dom + '\').value)">定责任人</button>';
+      }
+      if (p.quarterDue) {
+        h += ' <button onclick="GAME.mut.summit.runQuarterCheck(\'' + _smJsId(p.itemId) +
+          '\')">追踪这一季</button>';
+      }
+      if (p.band === '严重偏离') {
+        h += '<br>这一条严重偏离，老板亲手处置：' +
+          '<label>追加投入（元）<input id="summitTrackInvest-' + dom +
+          '" type="number" min="0" placeholder="如 200000"></label>' +
+          ' <button onclick="GAME.mut.summit.trackInvest(\'' + _smJsId(p.itemId) +
+          '\',+document.getElementById(\'summitTrackInvest-' + dom + '\').value)">追加投入</button> ' +
+          '<label>新营收目标或决议目标<input id="summitTrackTarget-' + dom +
+          '" type="number" min="0"></label>' +
+          ' <button onclick="GAME.mut.summit.trackAdjustTarget(\'' + _smJsId(p.itemId) +
+          '\',{revYuan:+document.getElementById(\'summitTrackTarget-' + dom + '\').value,' +
+          'target:+document.getElementById(\'summitTrackTarget-' + dom + '\').value},' +
+          '\'严重偏离，亲手调整\')">调整目标并留痕</button>';
+        if (tr.owners.length) {
+          h += ' <label>换责任人<select id="summitTrackReplace-' + dom + '">' +
+            _smOwnerOptions(tr.owners, null) + '</select></label>' +
+            ' <button onclick="GAME.mut.summit.trackReplaceOwner(\'' + _smJsId(p.itemId) +
+            '\',document.getElementById(\'summitTrackReplace-' + dom + '\').value,' +
+            '\'严重偏离，亲手更换\')">更换责任人</button>';
+        }
+      }
+      h += '</li>';
+    });
+    h += '</ul>';
+  }
+  h += '<p>立一条新决议：' +
+    '<label>要办的事<input id="summitResTitle" type="text" placeholder="如把口碑做回 80 分"></label> ' +
+    '<label>看哪样账<select id="summitResMetric">' +
+    '<option value="rev">营收</option><option value="profit">利润</option>' +
+    '<option value="stores">门店数</option><option value="reputation">口碑</option></select></label> ' +
+    '<label>目标<input id="summitResTarget" type="number" min="0"></label> ' +
+    '<label>多久了结（天）<input id="summitResDays" type="number" min="30" placeholder="360"></label>';
+  if (tr.owners.length) {
+    h += ' <label>责任人<select id="summitResOwner">' +
+      _smOwnerOptions(tr.owners, null) + '</select></label>';
+  }
+  h += ' <button onclick="GAME.mut.summit.addResolution({title:document.getElementById(\'summitResTitle\').value,' +
+    'metric:document.getElementById(\'summitResMetric\').value,' +
+    'target:+document.getElementById(\'summitResTarget\').value,' +
+    'dueInDays:+document.getElementById(\'summitResDays\').value' +
+    (tr.owners.length ? ',ownerId:document.getElementById(\'summitResOwner\').value' : '') +
+    '})">立决议</button></p>';
+  if (tr.assessments.length) {
+    h += '<h4>季度考核台账</h4><ul>';
+    tr.assessments.slice(-5).reverse().forEach(function (a) {
+      h += '<li>「' + _smEsc(a.title) + '」第 ' + a.quarterNo + ' 季，' +
+        _smEsc(_smOwnerText(a.owner)) + '，评分 ' + a.score + ' 分，判定 ' +
+        _smEsc(a.band) + '，奖金 ' + _smEsc(a.bonusStatus) +
+        (a.bonusYuan ? '（' + _smMoney(a.bonusYuan) + '）' : '') + '。' +
+        _smEsc(a.perfNote || '');
+      if (a.bonusStatus === '待发') {
+        h += ' <button onclick="GAME.mut.summit.payTrackBonus(\'' + _smJsId(a.id) +
+          '\')">补发奖金</button>';
+      }
+      h += '</li>';
+    });
+    h += '</ul>';
+  }
+  if (tr.disposals.length) {
+    h += '<ul>';
+    tr.disposals.slice(-3).reverse().forEach(function (d) {
+      h += '<li>第 ' + d.day + ' 天处置「' + _smEsc(d.title) + '」：' +
+        _smEsc(d.kind) + (d.amountYuan ? ' ' + _smMoney(d.amountYuan) : '') +
+        (d.note ? '，' + _smEsc(d.note) : '') + '。</li>';
+    });
+    h += '</ul>';
+  }
+  return h;
 }
 
 /* ================= 界面 ================= */
@@ -1029,6 +1682,8 @@ function summitHTML() {
     }
   }
 
+  h += _smTrackingHTML(ov);
+
   h += '<h4>集团牌子梳理</h4>';
   if (!ov.brandMap.available) {
     h += '<p>' + _smEsc(ov.brandMap.note) + '</p>';
@@ -1088,6 +1743,9 @@ try {
       GAME.sel.summitOverview = summitOverview;
       GAME.sel.summitReviewMaterial = summitReviewMaterial;
       GAME.sel.summitBrandMap = summitBrandMap;
+      GAME.sel.summitTrackingOverview = summitTrackingOverview;
+      GAME.sel.summitTrackProgress = summitTrackProgress;
+      GAME.sel.summitTrackOwners = summitTrackOwners;
     }
     if (GAME.mut) {
       if (!GAME.mut.summit) GAME.mut.summit = {};
@@ -1097,6 +1755,13 @@ try {
       GAME.mut.summit.reviewPlanYear = summitReviewPlanYear;
       GAME.mut.summit.brandAudit = summitBrandAudit;
       GAME.mut.summit.completeBrandTask = summitCompleteBrandTask;
+      GAME.mut.summit.assignTrackOwner = summitAssignTrackOwner;
+      GAME.mut.summit.addResolution = summitAddResolution;
+      GAME.mut.summit.runQuarterCheck = summitRunQuarterCheck;
+      GAME.mut.summit.payTrackBonus = summitPayTrackBonus;
+      GAME.mut.summit.trackInvest = summitTrackInvest;
+      GAME.mut.summit.trackAdjustTarget = summitTrackAdjustTarget;
+      GAME.mut.summit.trackReplaceOwner = summitTrackReplaceOwner;
       GAME.mut.summit.tick = summitV260Tick;
     }
   }
@@ -1114,16 +1779,26 @@ try {
  *    summitReviewPlanYear / summitBrandAudit /
  *    summitCompleteBrandTask / summitV260Tick / summitRestore /
  *    summitOverview / summitReviewMaterial / summitBrandMap /
- *    summitHTML。
+ *    summitTrackingOverview / summitTrackProgress /
+ *    summitTrackOwners / summitAssignTrackOwner /
+ *    summitAddResolution / summitRunQuarterCheck /
+ *    summitPayTrackBonus / summitTrackInvest /
+ *    summitTrackAdjustTarget / summitTrackReplaceOwner /
+ *    summitHTML。追踪状态挂 state.summit.tracking，旧档
+ *    由 summitRestore() 懒补齐，format 不用升。
  * 2) 日界 tick：在日界推进处调 summitV260Tick(day)（幂等；
  *    没办过时零变化，只提醒复盘未开、规划年份到复盘时候、
- *    修编窗口开了、台账事项拖久了，不自动开会不自动扣钱）。
+ *    修编窗口开了、台账事项拖久了、季度追踪到日子、
+ *    严重偏离与奖金待发，不自动开会不自动扣钱）。
  * 3) save.js：白名单加 summit 一键，恢复段调 summitRestore()
  *    （没这个键不落键；只自愈自己的台账，不重放纪要进企业
  *    档案，防串档）。format 不用升。
  * 4) 界面挂载：CEO 总览拼 summitHTML()；按钮 onclick 直调
  *    GAME.mut.summit.*（holdReview / setPlan / revisePlan /
- *    reviewPlanYear / brandAudit / completeBrandTask，规划
+ *    reviewPlanYear / brandAudit / completeBrandTask /
+ *    assignTrackOwner / addResolution / runQuarterCheck /
+ *    payTrackBonus / trackInvest / trackAdjustTarget /
+ *    trackReplaceOwner，规划
  *    目标读 #summitRevTarget / #summitStoreTarget /
  *    #summitProfitTarget，修编读 #summitReviseRev /
  *    #summitReviseStores / #summitReviseReason），宿主在调用
