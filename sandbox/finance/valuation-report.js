@@ -34,14 +34,27 @@ function _valPctTxt(pct) {
 }
 /* 股权拆分逐股东单列：转股进来的新股东、员工持股计划二期都
  * 有自己一行（名称/份额/占比/每份价/所值金额），余项只剩
- * 归属不到具体股东的部分并明说，合计与股权价值对平。拆分按
- * 眼下登记的持股算；持股账读不到标暂无，不拿旧拆分冒充。 */
-function _valEquitySplitHTML(br) {
+ * 归属不到具体股东的部分并明说，合计与股权价值对平。报告
+ * 生成时留了基准日持股记录（rep.holderSnapshot）的，拆分按
+ * 基准日持股算、之后持股变动不改这张表，界面明示基准日；
+ * 旧报告没留这份记录的，按眼下登记的持股算并如实标注；
+ * 持股账读不到标暂无，不拿旧拆分冒充。 */
+function valAttachHolderSnapshot(rep) {
+  if (!rep || rep.holderSnapshot) return rep ? (rep.holderSnapshot || null) : null;
+  if (typeof capopsEquitySnapshot !== 'function') return null;
+  var snap = null;
+  try { snap = capopsEquitySnapshot(); } catch (e) { snap = null; }
+  if (!snap) return null;
+  snap.dateLabel = rep.dateLabel || null;
+  rep.holderSnapshot = snap;
+  return snap;
+}
+function _valEquitySplitHTML(br, rep) {
   if (typeof capopsEquitySplit !== 'function') {
     return br.split ? _valTable(['股东', '股权价值'], [['创始人', _valMoneyC(br.split.founderC)], ['员工持股平台', _valMoneyC(br.split.platformC)], ['早期投资人', _valMoneyC(br.split.investorC)]]) : '';
   }
   var split = null;
-  try { split = capopsEquitySplit(br.equityC); } catch (e) { split = null; }
+  try { split = capopsEquitySplit(br.equityC, rep ? rep.holderSnapshot : undefined); } catch (e) { split = null; }
   if (!split || !split.available) {
     return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">股权拆分暂无：' +
       _valEsc(split && split.note ? split.note : '持股账眼下读不到，各股东所值金额先标暂无，不编数。') + '</div>';
@@ -59,8 +72,9 @@ function _valEquitySplitHTML(br) {
   rows.push(['<b>合计</b>', '<b>' + split.totalShares.toLocaleString('en-US') + ' 份</b>',
     '<b>100%</b>', '', '<b>' + _valMoneyC(split.totalC) + '</b>']);
   return _valTable(['股东', '份额', '占比', '每份价', '股权价值'], rows) +
-    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">按眼下登记的持股逐股东拆分，新股东单列，合计与股权价值对平。库存股是公司自己持有的份额，不占股权价值，每份价按扣除库存股后的份额折算。' +
-    _valEsc(split.note || '') + '</div>';
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">' +
+    _valEsc(split.note || '') +
+    '新股东单列，合计与股权价值对平。库存股是公司自己持有的份额，不占股权价值，每份价按扣除库存股后的份额折算。</div>';
 }
 function valReportHTML(rep) {
   if (!rep) return '<h4>企业估值</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">尚未估值。完成一次估值后，这里会生成完整的估值报告。</div>';
@@ -124,7 +138,7 @@ function valReportHTML(rep) {
       ['股权价值', '<b>' + _valMoneyC(br.equityC) + '</b>'],
     ]);
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">' + _valEsc(br.leaseNote) + (br.splitNote ? '；' + _valEsc(br.splitNote) : '') + '</div>';
-    h += _valEquitySplitHTML(br);
+    h += _valEquitySplitHTML(br, rep);
   }
   /* 敏感性矩阵 */
   if (rep.sens) {
@@ -202,7 +216,7 @@ function valRenderReportPage(el, d, mod) {
   if (body) valRenderReport(body, latest);
   else el.innerHTML += valReportHTML(latest);
   try {
-    el.querySelectorAll('[data-valrun]').forEach(function (b) { b.addEventListener('click', function () { var rep = valRunValuation({ trigger: '手动' }); valRenderReportPage(el, d, mod); return rep; }); });
+    el.querySelectorAll('[data-valrun]').forEach(function (b) { b.addEventListener('click', function () { var rep = valRunValuation({ trigger: '手动' }); valAttachHolderSnapshot(rep); valRenderReportPage(el, d, mod); return rep; }); });
     el.querySelectorAll('[data-valrecheck]').forEach(function (b) { b.addEventListener('click', function () { var r = valRecomputeReport(b.dataset.valrecheck); var msg = el.querySelector('#valRecheckMsg'); if (msg) { msg.textContent = r.ok ? (r.consistent ? '复算一致：结果与报告原文逐分相符。' : '复算有差异：经营数据在报告生成后已有变化。') : ('无法复算：' + (r.reason || '')); msg.style.color = r.ok && r.consistent ? '#7BC98F' : '#F5C86B'; } }); });
   } catch (e) {}
   return latest;

@@ -362,7 +362,12 @@ function custDemandBase(store, day) {
   var v251F = 1;
   try { if (typeof v251StoreEffectParts === 'function') v251F = v251StoreEffectParts(store.id).guestFactor; } catch (e) { v251F = 1; }
   if (typeof v251F !== 'number' || !isFinite(v251F) || v251F <= 0) v251F = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F);
+  /* v2.58 门店出险停业：停业期来客真变少，只乘需求基数这一处，与 sim.js
+   * expectedTraffic 同口径、两条路径互斥不叠乘；没出过事的店恒 1。 */
+  var riskF = 1;
+  try { if (typeof riskmgmtStoreTrafficFactor === 'function') riskF = riskmgmtStoreTrafficFactor(store.id, day); } catch (e) { riskF = 1; }
+  if (typeof riskF !== 'number' || !isFinite(riskF) || riskF < 0) riskF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

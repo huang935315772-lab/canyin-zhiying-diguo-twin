@@ -47,6 +47,30 @@
  *     同一事件防重复。受影响天数如实记录并明示，但不假装停了
  *     客流——停业损失以真扣现金的方式结算。没出事不落键。
  *
+ *  6) 保费与赔付校准（v2.58）：v2.57 的出险概率太高，按每店每年
+ *     测算财产险期望赔付约为保费的七倍。校准后财产险保费每店每年
+ *     ¥2,100、营业中断险 ¥700 且免赔额降到 ¥3,000，三类出险概率
+ *     大幅下调；按日营收 ¥6,000 的门店测算，两份保单各自的期望
+ *     赔付约为保费的六到七成（riskmgmtExpectedPayout 可复算，
+ *     参数全在顶部 RISK_PARAMS）。界面逐份明示每店保费、每店保额、
+ *     免赔额与保障范围。
+ *
+ *  7) 出险停客流（v2.58）：单一出口
+ *     riskmgmtStoreTrafficFactor(storeId, day)——停业期内返回小于 1
+ *     的来客比例（火灾最重、停水停电次之、设备故障最轻，同一类里
+ *     损失越大来客越少），无出险恒 1，只读不落键。分工防双计：
+ *     出事当下真扣的停业损失只算停业期间照付的房租、人工等固定
+ *     开支；来客变少而少卖的钱由客流出口体现在那家店的营业额里，
+ *     本文件不再另扣一遍。营业中断险赔的也是这笔固定开支（扣免赔）。
+ *
+ *  8) 聚合门店抽查（v2.58）：聚合门店名册只读守卫读取
+ *     GAME.state.sim2.aggStores（sim.js 维护，含城市），名册不在
+ *     就不抽查、不编店。每家聚合店每周轮到抽查一次，抽查那天按
+ *     七天累计的出险机会演算，折回每天与详细店同一口径；出事
+ *     真扣、按城市逐笔列示、理赔走既有台账，客流出口对聚合店
+ *     同样有效。跳天不补抽查，同一天详细店与聚合店合计出事
+ *     不超过 incidentMaxPerDay 家。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 riskmgmtV255Tick(day)，
  * 幂等（保单到期与续保提醒、演练完成、能力衰减）；没这个键时
@@ -58,39 +82,49 @@
 /* ---- 数值集中于此 ---- */
 var RISK_PARAMS = {
   insurance: {
-    property:    { name: '财产险',     premiumPerStoreYuan: 1800, coverPerStoreYuan: 500000, deductibleYuan: 5000,
+    property:    { name: '财产险',     premiumPerStoreYuan: 2100, coverPerStoreYuan: 500000, deductibleYuan: 5000,
                    covers: ['火灾', '水损', '设备损坏', '盗抢'], desc: '店里着火、漏水、设备坏了、东西被盗，修缮与重置的钱走这份保单。' },
     public:      { name: '公众责任险', premiumPerStoreYuan: 1200, coverPerStoreYuan: 300000, deductibleYuan: 3000,
                    covers: ['食安', '顾客受伤', '顾客财产损失'], desc: '顾客吃出问题、店里摔伤、财物受损，要赔给顾客的钱走这份保单。' },
-    interruption:{ name: '营业中断险', premiumPerStoreYuan: 1500, coverPerStoreYuan: 200000, deductibleYuan: 10000,
+    interruption:{ name: '营业中断险', premiumPerStoreYuan: 700, coverPerStoreYuan: 200000, deductibleYuan: 3000,
                    covers: ['停业', '断供停业', '封路停业', '断供'], desc: '被迫关门停业期间少赚的钱与固定开支、断供时多花的钱，走这份保单补一截。' }
   },
   policyTermDays: 365,         // 一年期
   renewRemindDays: 30,         // 到期前多少天提醒续保
   claimReviewDays: 7,          // 理赔审核期（自动登记与手动登记同一口径）：登记后 7 天赔款进账
-  /* 门店真出事（v2.57）：概率为每店每天，乘 paceEventFactor。
-   * propertyLoss 为修缮/报废的财产损失区间（元）；affectedDays 为
-   * 受影响天数区间；停业损失 = 受影响天数 × 门店日营收（读不到
-   * 日营收时用 fallbackDailyRevenueYuan）× interruptionRevenueRate。
+  /* 门店真出事（v2.57，v2.58 校准）：概率为每店每天，乘
+   * paceEventFactor。校准前后（每店每年、日营收 ¥6,000 测算）：
+   * 财产险期望赔付 ¥12,496→¥1,456，保费 ¥1,800→¥2,100，赔付
+   * 约为保费的 694%→69%；营业中断险期望赔付 ¥987→¥440，保费
+   * ¥1,500→¥700、免赔 ¥10,000→¥3,000，赔付约为保费的
+   * 66%→63%。两份合算约为保费的 68%。复算见
+   * riskmgmtExpectedPayout。propertyLoss 为修缮/报废的财产损失
+   * 区间（元）；affectedDays 为受影响天数区间；停业损失只算
+   * 停业期间照付的固定开支 = 受影响天数 × 门店日营收（读不到
+   * 日营收时用 fallbackDailyRevenueYuan）× interruptionRevenueRate
+   * （固定开支占日营收的比例）；来客变少而少卖的钱走客流出口
+   * riskmgmtStoreTrafficFactor，不在这里重复扣。trafficFactor
+   * 为停业期来客比例区间（损失越大越靠下限）。
    * propertyCover / interruptionCover 是两笔理赔各自走的保障名。 */
   incidents: {
-    fire:      { label: '火灾',     dailyProbPerStore: 0.0001,
+    fire:      { label: '火灾',     dailyProbPerStore: 0.000012, trafficFactorMin: 0, trafficFactorMax: 0.15,
                  propertyLossMinYuan: 40000, propertyLossMaxYuan: 160000,
                  affectedDaysMin: 3, affectedDaysMax: 10, interruptionRevenueRate: 0.65,
                  propertyCover: '火灾', interruptionCover: '停业',
                  desc: '后厨起火，灶台、排烟与装修烧坏一片，店里要停下来修缮。' },
-    utility:   { label: '停水停电', dailyProbPerStore: 0.0006,
+    utility:   { label: '停水停电', dailyProbPerStore: 0.00008, trafficFactorMin: 0, trafficFactorMax: 0.3,
                  propertyLossMinYuan: 5000, propertyLossMaxYuan: 20000,
                  affectedDaysMin: 1, affectedDaysMax: 2, interruptionRevenueRate: 0.8,
                  propertyCover: '设备损坏', interruptionCover: '停业',
                  desc: '停水又停电，冷柜里的食材报废一批，店里只能关门等恢复。' },
-    equipment: { label: '设备故障', dailyProbPerStore: 0.0009,
+    equipment: { label: '设备故障', dailyProbPerStore: 0.0001, trafficFactorMin: 0.35, trafficFactorMax: 0.7,
                  propertyLossMinYuan: 10000, propertyLossMaxYuan: 45000,
                  affectedDaysMin: 1, affectedDaysMax: 4, interruptionRevenueRate: 0.6,
                  propertyCover: '设备损坏', interruptionCover: '停业',
                  desc: '主力设备突然趴窝，维修与换件都要花钱，出餐也跟着受影响。' }
   },
-  incidentFallbackDailyRevenueYuan: 6000, // 门店日营收读不到时停业损失的折算基数
+  incidentFallbackDailyRevenueYuan: 6000, // 门店日营收读不到时停业损失的折算基数，也是期望赔付测算的基准日营收
+  aggregateCheckIntervalDays: 7, // 聚合门店抽查轮次：每家每周轮到一次，抽查日按七天累计机会演算
   incidentMaxPerDay: 3,        // 同一天最多几家店出事，免得一天塌一片
   incidentLogCap: 60,          // 出事记录留最近多少笔
   drills: {
@@ -356,6 +390,7 @@ function _riskHealClaim(c) {
   }
   /* 门店出事登记的理赔多带这几项（旧档没有就补空，不影响原记录）。 */
   if (typeof c.storeName !== 'string') c.storeName = '';
+  if (typeof c.city !== 'string') c.city = '';
   if (typeof c.incidentType !== 'string') c.incidentType = '';
   if (_riskNum(c.affectedDays) == null || c.affectedDays < 0) c.affectedDays = null;
   return c;
@@ -376,6 +411,13 @@ function _riskHealIncident(x) {
   if (_riskNum(x.arrearsLeftYuan) == null || x.arrearsLeftYuan < 0 ||
       x.arrearsLeftYuan > x.arrearsYuan) x.arrearsLeftYuan = x.arrearsYuan;
   x.arrearsLeftYuan = Math.round(x.arrearsLeftYuan);
+  if (typeof x.storeKey !== 'string') x.storeKey = '';
+  if (typeof x.city !== 'string') x.city = '';
+  x.aggregate = !!x.aggregate;
+  var tfCfg = RISK_PARAMS.incidents[x.type];
+  if (_riskNum(x.trafficFactor) == null || x.trafficFactor < 0 || x.trafficFactor > 1) {
+    x.trafficFactor = (tfCfg.trafficFactorMin + tfCfg.trafficFactorMax) / 2;
+  }
   if (!Array.isArray(x.claimEventIds)) x.claimEventIds = [];
   x.claimEventIds = x.claimEventIds.filter(function (v) { return typeof v === 'string' && v; });
   if (typeof x.text !== 'string') x.text = '';
@@ -823,6 +865,7 @@ function _riskAutoClaimInner(opts) {
     status: status, reason: reason, dueDay: dueDay, paidDay: null,
     deductibleYuan: deductible, policyEndDay: policyEndDay,
     storeName: typeof opts.storeName === 'string' ? opts.storeName : '',
+    city: typeof opts.city === 'string' ? opts.city : '',
     incidentType: typeof opts.incidentType === 'string' ? opts.incidentType : '',
     affectedDays: _riskNum(opts.affectedDays) != null ? Math.round(opts.affectedDays) : null };
   s.claims.push(claim);
@@ -1013,6 +1056,8 @@ function riskmgmtIncidentsForDay(day) {
       out.push({ id: 'INC-' + at + '-' + type + '-' + _riskHashHex(key),
         day: at, type: type, label: cfg.label, desc: cfg.desc,
         storeKey: key, storeName: store.name,
+        city: typeof store.city === 'string' ? store.city : '', aggregate: false,
+        trafficFactor: _riskTrafficFactorFor(cfg, sev),
         propertyLossYuan: propertyLoss, interruptionLossYuan: interruptionLoss,
         totalLossYuan: propertyLoss + interruptionLoss,
         affectedDays: affectedDays, untilDay: at + affectedDays,
@@ -1022,6 +1067,160 @@ function riskmgmtIncidentsForDay(day) {
   }
   return out;
 }
+/* 停业期来客比例：同一类事里损失越大（sev 越高）来客越少。 */
+function _riskTrafficFactorFor(cfg, sev) {
+  var f = cfg.trafficFactorMax - sev * (cfg.trafficFactorMax - cfg.trafficFactorMin);
+  return Math.round(Math.max(0, Math.min(1, f)) * 100) / 100;
+}
+function _riskTrafficText(factor) {
+  if (!(factor > 0)) return '几乎没有来客';
+  return '来客大约只剩平时的 ' + (Math.round(factor * 100) / 10) + ' 成';
+}
+/* 聚合门店名册：只读守卫读取 sim.js 维护的 sim2.aggStores
+ * （每家含 id / name / city）。名册不在或为空就不抽查——聚合店
+ * 的城市与名单以那份名册为准，这里不另编一份。 */
+function _riskAggregateStores() {
+  var st = _riskState();
+  var list = (st && st.sim2 && Array.isArray(st.sim2.aggStores)) ? st.sim2.aggStores : null;
+  if (!list || !list.length) return null;
+  return list;
+}
+/* 聚合门店抽查纯演算（不落键不动现金）：每家聚合店按名册次序
+ * 每 aggregateCheckIntervalDays 天轮到抽查一次，抽查日按这段
+ * 时间累计的出险机会演算（1-(1-每日机会)^天数，乘难度倍率），
+ * 折回每天与详细店同一口径，不双计也不漏算。只算当天轮到的
+ * 店，跳天不补抽。同一天最多 incidentMaxPerDay 家。 */
+function riskmgmtAggregateIncidentsForDay(day) {
+  var at = _riskNum(day) != null ? Math.floor(day) : _riskDay();
+  var list = _riskAggregateStores();
+  if (!list) return [];
+  var interval = Math.max(1, Math.round(RISK_PARAMS.aggregateCheckIntervalDays) || 7);
+  var slot = ((at % interval) + interval) % interval;
+  var factor = _riskPaceEventFactor();
+  var out = [];
+  var types = Object.keys(RISK_PARAMS.incidents);
+  for (var i = 0; i < list.length && out.length < RISK_PARAMS.incidentMaxPerDay; i++) {
+    if (i % interval !== slot) continue;
+    var store = list[i];
+    if (!store || typeof store.name !== 'string' || !store.name) continue;
+    if (store.status === '已关闭' || store.status === '关闭') continue;
+    var key = _riskStoreKey(store, i);
+    for (var t = 0; t < types.length; t++) {
+      var type = types[t], cfg = RISK_PARAMS.incidents[type];
+      var daily = Math.min(1, cfg.dailyProbPerStore * factor);
+      var checkProb = 1 - Math.pow(1 - daily, interval);
+      var roll = _riskHash01('risk258-agg|' + at + '|' + key + '|' + type);
+      if (!(roll < checkProb)) continue;
+      var sev = _riskHash01('risk258-agg-sev|' + at + '|' + key + '|' + type);
+      var propertyLoss = Math.round((cfg.propertyLossMinYuan +
+        sev * (cfg.propertyLossMaxYuan - cfg.propertyLossMinYuan)) / 100) * 100;
+      var daysRoll = _riskHash01('risk258-agg-days|' + at + '|' + key + '|' + type);
+      var affectedDays = cfg.affectedDaysMin + Math.floor(daysRoll *
+        (cfg.affectedDaysMax - cfg.affectedDaysMin + 1));
+      var dailyRevenue = (_riskNum(store.revenue) != null && store.revenue > 0)
+        ? store.revenue : RISK_PARAMS.incidentFallbackDailyRevenueYuan;
+      var interruptionLoss = Math.round(affectedDays * dailyRevenue *
+        cfg.interruptionRevenueRate / 100) * 100;
+      out.push({ id: 'INCAGG-' + at + '-' + type + '-' + _riskHashHex(key),
+        day: at, type: type, label: cfg.label, desc: cfg.desc,
+        storeKey: key, storeName: store.name,
+        city: typeof store.city === 'string' ? store.city : '', aggregate: true,
+        trafficFactor: _riskTrafficFactorFor(cfg, sev),
+        propertyLossYuan: propertyLoss, interruptionLossYuan: interruptionLoss,
+        totalLossYuan: propertyLoss + interruptionLoss,
+        affectedDays: affectedDays, untilDay: at + affectedDays,
+        dailyRevenueYuan: Math.round(dailyRevenue) });
+      break; /* 一家店一次抽查最多出一件事 */
+    }
+  }
+  return out;
+}
+/* 单一出口：某家店某天的来客比例。停业期内（出事日到恢复日
+ * 前一天，共 affectedDays 天）返回小于 1 的比例，严重程度分档
+ * 见 RISK_PARAMS.incidents 的 trafficFactor 区间；无出险、查无
+ * 此店、没出过事恒 1。storeId 认详细店 id、聚合店 id（如
+ * agg_3）或店名；day 省略为当天。只读，不落键不动现金。
+ * 分工防双计：出事真扣的停业损失只算照付的固定开支，来客变少
+ * 而少卖的钱由调用方把本出口乘进客流后体现在营业额里。 */
+function riskmgmtStoreTrafficFactor(storeId, day) {
+  var peek = _riskPeek();
+  if (!peek || !Array.isArray(peek.incidents) || !peek.incidents.length) return 1;
+  if (storeId == null || storeId === '') return 1;
+  var at = _riskNum(day) != null ? Math.floor(day) : _riskDay();
+  var wanted = String(storeId);
+  var wantedName = null;
+  var list = _riskStoreList();
+  if (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id != null && String(list[i].id) === wanted) {
+        wantedName = list[i].name;
+        break;
+      }
+    }
+  }
+  var factor = 1;
+  peek.incidents.forEach(function (x) {
+    if (!x || !(at >= x.day && at < x.untilDay)) return;
+    var match = (x.storeKey && (x.storeKey === wanted || x.storeKey === 'id' + wanted)) ||
+      x.storeName === wanted || (wantedName && x.storeName === wantedName);
+    if (!match) return;
+    var f = _riskNum(x.trafficFactor);
+    if (f == null) {
+      var cfg = RISK_PARAMS.incidents[x.type];
+      f = cfg ? (cfg.trafficFactorMin + cfg.trafficFactorMax) / 2 : 1;
+    }
+    if (f < factor) factor = Math.max(0, Math.min(1, f));
+  });
+  return factor;
+}
+/* 期望赔付测算（纯演算，不落键）：按顶部参数算每店每年财产险与
+ * 营业中断险的期望赔付与保费之比，供校准复算。损失在区间内
+ * 均匀、受影响天数在区间内等可能、一家店一天最多出一件事
+ * （按火灾→停水停电→设备故障的先后折算机会）；保额封顶只在
+ * 一年赔很多次时才碰得到，测算里不计。dailyRevenueYuan 省略时
+ * 用基准日营收 incidentFallbackDailyRevenueYuan。聚合店抽查
+ * 折回每天与详细店同口径，测算同样适用。 */
+function riskmgmtExpectedPayout(dailyRevenueYuan) {
+  var rev = (_riskNum(dailyRevenueYuan) != null && dailyRevenueYuan > 0)
+    ? dailyRevenueYuan : RISK_PARAMS.incidentFallbackDailyRevenueYuan;
+  var propCfg = RISK_PARAMS.insurance.property;
+  var intCfg = RISK_PARAMS.insurance.interruption;
+  var survive = 1, propYear = 0, intYear = 0, byType = [];
+  Object.keys(RISK_PARAMS.incidents).forEach(function (type) {
+    var cfg = RISK_PARAMS.incidents[type];
+    var annualProb = 365 * cfg.dailyProbPerStore * survive;
+    survive *= (1 - cfg.dailyProbPerStore);
+    var lo = cfg.propertyLossMinYuan, hi = cfg.propertyLossMaxYuan;
+    var ded = propCfg.deductibleYuan, propPerEvent;
+    if (hi <= ded) propPerEvent = 0;
+    else if (lo >= ded) propPerEvent = (lo + hi) / 2 - ded;
+    else propPerEvent = Math.pow(hi - ded, 2) / (2 * (hi - lo));
+    var intPerEvent = 0, dayCount = cfg.affectedDaysMax - cfg.affectedDaysMin + 1;
+    for (var d = cfg.affectedDaysMin; d <= cfg.affectedDaysMax; d++) {
+      intPerEvent += Math.max(0, d * rev * cfg.interruptionRevenueRate -
+        intCfg.deductibleYuan) / dayCount;
+    }
+    propYear += annualProb * propPerEvent;
+    intYear += annualProb * intPerEvent;
+    byType.push({ type: type, label: cfg.label,
+      annualProbPerStore: annualProb,
+      propertyExpectedYuan: annualProb * propPerEvent,
+      interruptionExpectedYuan: annualProb * intPerEvent });
+  });
+  return { dailyRevenueYuan: rev, byType: byType,
+    property: { premiumPerStoreYuan: propCfg.premiumPerStoreYuan,
+      deductibleYuan: propCfg.deductibleYuan,
+      expectedPayoutPerStoreYuan: propYear,
+      payoutRatio: propYear / propCfg.premiumPerStoreYuan },
+    interruption: { premiumPerStoreYuan: intCfg.premiumPerStoreYuan,
+      deductibleYuan: intCfg.deductibleYuan,
+      expectedPayoutPerStoreYuan: intYear,
+      payoutRatio: intYear / intCfg.premiumPerStoreYuan },
+    combined: { premiumPerStoreYuan: propCfg.premiumPerStoreYuan + intCfg.premiumPerStoreYuan,
+      expectedPayoutPerStoreYuan: propYear + intYear,
+      payoutRatio: (propYear + intYear) /
+        (propCfg.premiumPerStoreYuan + intCfg.premiumPerStoreYuan) } };
+}
 function _riskIncidentClaimText(name, r) {
   if (!r || !r.registered) return name + '这次没有登记上理赔。';
   if (r.status === '待审') {
@@ -1030,7 +1229,10 @@ function _riskIncidentClaimText(name, r) {
   return name + '拒赔：' + r.reason;
 }
 function _riskApplyIncidents(day) {
-  var planned = riskmgmtIncidentsForDay(day);
+  /* 详细店逐家演算 + 聚合店轮抽，同一天合计不超过上限，
+   * 详细店优先；只算日界当天，跳天不补中间日也不补抽查。 */
+  var planned = riskmgmtIncidentsForDay(day)
+    .concat(riskmgmtAggregateIncidentsForDay(day));
   if (!planned.length) return [];
   var peek = _riskPeek();
   var known = {};
@@ -1044,7 +1246,7 @@ function _riskApplyIncidents(day) {
   }
   var fresh = planned.filter(function (x) {
     return !known[x.id] && !known[x.id + '-property'] && !known[x.id + '-interruption'];
-  });
+  }).slice(0, RISK_PARAMS.incidentMaxPerDay);
   if (!fresh.length) return []; /* 同一件事只结算一次 */
   var applied = [];
   fresh.forEach(function (x) {
@@ -1055,12 +1257,14 @@ function _riskApplyIncidents(day) {
     var propClaim = riskmgmtAutoClaim({ eventKind: cfg.propertyCover,
       eventId: x.id + '-property', lossYuan: x.propertyLossYuan,
       source: x.storeName + x.label + '财产损失', day: x.day,
-      requireCash: false, storeName: x.storeName, incidentType: x.type,
+      requireCash: false, storeName: x.storeName, city: x.city || '',
+      incidentType: x.type,
       affectedDays: x.affectedDays });
     var intClaim = riskmgmtAutoClaim({ eventKind: cfg.interruptionCover,
       eventId: x.id + '-interruption', lossYuan: x.interruptionLossYuan,
       source: x.storeName + x.label + '停业损失', day: x.day,
-      requireCash: false, storeName: x.storeName, incidentType: x.type,
+      requireCash: false, storeName: x.storeName, city: x.city || '',
+      incidentType: x.type,
       affectedDays: x.affectedDays });
     var s = _riskEnsure();
     if (!s) return;
@@ -1073,16 +1277,22 @@ function _riskApplyIncidents(day) {
         day: x.day, storeName: x.storeName,
         why: x.storeName + x.label + '损失欠款' });
     }
-    var text = '第 ' + x.day + ' 天，' + x.storeName + '出了' + x.label + '：' + cfg.desc +
+    var text = '第 ' + x.day + ' 天，' + (x.city ? x.city + '的' : '') +
+      x.storeName + '出了' + x.label + '：' + cfg.desc +
       '财产损失 ' + _riskMoney(x.propertyLossYuan) + '，停业损失 ' +
       _riskMoney(x.interruptionLossYuan) + '（这家店受影响 ' + x.affectedDays +
-      ' 天，到第 ' + x.untilDay + ' 天），合计 ' + _riskMoney(x.totalLossYuan) + '，' +
+      ' 天，到第 ' + x.untilDay + ' 天；这几天' + _riskTrafficText(x.trafficFactor) +
+      '，少卖的钱体现在这家店的营业额里，这里扣的停业损失是房租、人工这些' +
+      '照付的开支，两笔不重复算），合计 ' + _riskMoney(x.totalLossYuan) + '，' +
       (pay > 0 ? '已从公司账上扣 ' + _riskMoney(pay) : '账上现金一分没扣动') +
       (arrears > 0 ? '，还欠 ' + _riskMoney(arrears) + ' 没付，记在欠账里，账上有钱了记得补付' : '') +
       '。' + _riskIncidentClaimText('财产险', propClaim) +
       _riskIncidentClaimText('营业中断险', intClaim);
     var rec = { id: x.id, day: x.day, type: x.type, label: x.label,
-      storeName: x.storeName, propertyLossYuan: x.propertyLossYuan,
+      storeKey: x.storeKey || '', storeName: x.storeName,
+      city: x.city || '', aggregate: !!x.aggregate,
+      trafficFactor: _riskNum(x.trafficFactor) != null ? x.trafficFactor : 1,
+      propertyLossYuan: x.propertyLossYuan,
       interruptionLossYuan: x.interruptionLossYuan, totalLossYuan: x.totalLossYuan,
       paidYuan: pay, arrearsYuan: arrears, arrearsLeftYuan: arrears,
       affectedDays: x.affectedDays,
@@ -1094,7 +1304,8 @@ function _riskApplyIncidents(day) {
     }
     s.lastDay = Math.max(s.lastDay || x.day, x.day);
     _riskLog(s, x.day, text, -pay);
-    _riskFeed(x.storeName + x.label, '财产损失 ' + _riskMoney(x.propertyLossYuan) +
+    _riskFeed((x.city ? x.city + '的' : '') + x.storeName + x.label,
+      '财产损失 ' + _riskMoney(x.propertyLossYuan) +
       '，停业损失 ' + _riskMoney(x.interruptionLossYuan) + '，受影响 ' +
       x.affectedDays + ' 天。' +
       (arrears > 0 ? '账上现金不够，还欠 ' + _riskMoney(arrears) + '。' : ''));
@@ -1235,7 +1446,8 @@ function riskmgmtOverview() {
     policies: {}, claims: [], drills: {}, log: [],
     incidents: [], incidentArrears: [], incidentArrearsYuan: 0,
     claimSummary: { pendingCount: 0, pendingYuan: 0, paidCount: 0,
-      paidYuan: 0, rejectedCount: 0, nextDueDay: null }
+      paidYuan: 0, rejectedCount: 0, nextDueDay: null },
+    expectedPayout: riskmgmtExpectedPayout()
   };
   Object.keys(RISK_PARAMS.insurance).forEach(function (k) {
     var cfg = RISK_PARAMS.insurance[k];
@@ -1281,6 +1493,7 @@ function riskmgmtOverview() {
         paidDay: _riskNum(c.paidDay) != null ? c.paidDay : null,
         deductibleYuan: _riskNum(c.deductibleYuan) != null ? c.deductibleYuan : 0,
         storeName: typeof c.storeName === 'string' ? c.storeName : '',
+        city: typeof c.city === 'string' ? c.city : '',
         incidentType: typeof c.incidentType === 'string' ? c.incidentType : '',
         affectedDays: _riskNum(c.affectedDays) != null ? c.affectedDays : null };
     });
@@ -1303,7 +1516,12 @@ function riskmgmtOverview() {
     ov.incidents = (Array.isArray(s.incidents) ? s.incidents : []).map(function (x) {
       return { id: x.id, day: x.day, type: x.type,
         label: RISK_PARAMS.incidents[x.type] ? RISK_PARAMS.incidents[x.type].label : x.type,
-        storeName: x.storeName, propertyLossYuan: x.propertyLossYuan,
+        storeKey: typeof x.storeKey === 'string' ? x.storeKey : '',
+        storeName: x.storeName,
+        city: typeof x.city === 'string' ? x.city : '',
+        aggregate: !!x.aggregate,
+        trafficFactor: _riskNum(x.trafficFactor) != null ? x.trafficFactor : 1,
+        propertyLossYuan: x.propertyLossYuan,
         interruptionLossYuan: x.interruptionLossYuan,
         totalLossYuan: x.totalLossYuan, paidYuan: x.paidYuan,
         arrearsYuan: x.arrearsYuan,
@@ -1347,7 +1565,10 @@ function riskmgmtHTML() {
   h += '<h4>保险组合</h4>';
   Object.keys(ov.policies).forEach(function (k) {
     var e = ov.policies[k], q = e.quote, p = e.policy;
-    h += '<div><b>' + _riskEsc(e.name) + '</b>：' + _riskEsc(e.desc) + '保的是' + _riskEsc(e.covers.join('、')) + '。';
+    h += '<div><b>' + _riskEsc(e.name) + '</b>：' + _riskEsc(e.desc) + '保的是' + _riskEsc(e.covers.join('、')) +
+      '。每店每年保费 ' + _riskMoney(RISK_PARAMS.insurance[k].premiumPerStoreYuan) +
+      '，每店保额 ' + _riskMoney(RISK_PARAMS.insurance[k].coverPerStoreYuan) +
+      '，每次出险先自己承担免赔额 ' + _riskMoney(RISK_PARAMS.insurance[k].deductibleYuan) + '。';
     if (p && p.status === '生效中') {
       h += '眼下在保：保额 ' + _riskMoney(p.coverYuan) + '（还剩 ' + _riskMoney(p.coverLeftYuan) +
         (p.pendingYuan > 0 ? '，其中 ' + _riskMoney(p.pendingYuan) + ' 已留给待审理赔' : '') +
@@ -1387,7 +1608,8 @@ function riskmgmtHTML() {
       h += '<div><b>' + status + '</b>' +
         (rows.length > 8 ? '（最近 8 笔）' : '') + '</div><ul>';
       rows.slice(-8).reverse().forEach(function (c) {
-        h += '<li>第 ' + c.day + ' 天 · ' + _riskEsc(c.source) + '（' + _riskEsc(c.eventKind) +
+        h += '<li>第 ' + c.day + ' 天 · ' + (c.city ? _riskEsc(c.city) + ' · ' : '') +
+          _riskEsc(c.source) + '（' + _riskEsc(c.eventKind) +
           (c.affectedDays != null ? '，受影响 ' + c.affectedDays + ' 天' : '') +
           '）损失 ' + _riskMoney(c.lossYuan) +
           (c.savedYuan > 0 ? '（原 ' + _riskMoney(c.rawLossYuan) + '，演练处置少花 ' +
@@ -1409,6 +1631,9 @@ function riskmgmtHTML() {
   }
 
   h += '<h4>门店出事记录</h4>';
+  h += '<p>店里出事停业的几天，来客会明显变少，少卖的钱体现在那家店的营业额里；' +
+    '记录里扣的停业损失是房租、人工这些照付的开支，两笔不重复算。' +
+    '财产损失是修缮与报废的钱。各地门店出事都会记在这里，写清城市与损失。</p>';
   if (!ov.incidents.length) {
     h += '<p>还没有门店出事的记录。店里真着火、停水停电或设备坏了，这里会记下损失与理赔的下文。</p>';
   } else {
@@ -1470,6 +1695,12 @@ try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.sel && !GAME.sel.riskmgmtOverview) GAME.sel.riskmgmtOverview = riskmgmtOverview;
     if (GAME.sel && !GAME.sel.riskmgmtMap) GAME.sel.riskmgmtMap = riskmgmtMap;
+    if (GAME.sel && !GAME.sel.riskmgmtStoreTrafficFactor) {
+      GAME.sel.riskmgmtStoreTrafficFactor = riskmgmtStoreTrafficFactor;
+    }
+    if (GAME.sel && !GAME.sel.riskmgmtExpectedPayout) {
+      GAME.sel.riskmgmtExpectedPayout = riskmgmtExpectedPayout;
+    }
     if (GAME.mut && !GAME.mut.riskmgmt) {
       GAME.mut.riskmgmt = { buyInsurance: riskBuyInsurance, fileClaim: riskFileClaim,
         autoClaim: riskmgmtAutoClaim, payIncidentArrears: riskPayIncidentArrears,
@@ -1517,4 +1748,32 @@ try {
  *    （cash/loan/loans）、供应商 GAME.state.kitchen.suppliers
  *    （没有时请 kitchenState() 摆名册）、口碑 GAME.state.customers
  *    内的 rep/reputation 读数、对手 GAME.state.rivals 的
- *    brands/stores 家数。读不到逐项标暂无或拒绝动手，不编数。 */
+ *    brands/stores 家数。读不到逐项标暂无或拒绝动手，不编数。
+ * 8) v2.58 校准：财产险保费每店每年 ¥1,800→¥2,100，营业中断险
+ *    ¥1,500→¥700、免赔 ¥10,000→¥3,000，出险概率火灾
+ *    0.0001→0.000012、停水停电 0.0006→0.00008、设备故障
+ *    0.0009→0.0001（每店每天）。期望赔付约为保费的财产险 69%、
+ *    营业中断险 63%、合算 68%（日营收 ¥6,000 基准，
+ *    riskmgmtExpectedPayout() 复算，亦挂
+ *    GAME.sel.riskmgmtExpectedPayout 与 riskmgmtOverview()
+ *    .expectedPayout）。旧测试里写死的保费/免赔/现金断言
+ *    （v255/v257）需按新数同步。已投保的旧保单保费与免赔按
+ *    投保时记下的数走，不受校准影响。
+ * 9) 停客流接线（集成组）：客流演算处乘单一出口
+ *      客流 *= (typeof riskmgmtStoreTrafficFactor === 'function')
+ *        ? riskmgmtStoreTrafficFactor(store.id, day) : 1;
+ *    storeId 认详细店 id、聚合店 id（agg_N）或店名，day 省略为
+ *    当天；停业期（出事日到恢复日前一天）返回 0–0.7 的来客
+ *    比例（火灾 0–0.15、停水停电 0–0.3、设备故障 0.35–0.7，
+ *    损失越大越低），无出险恒 1，只读不落键。分工防双计：
+ *    riskmgmt 真扣的停业损失只算照付的固定开支，少卖的钱由
+ *    本出口乘进客流后体现在营业额里，不要再另扣一笔停业损失。
+ * 10) 聚合抽查（v2.58）：只读 GAME.state.sim2.aggStores 名册
+ *    （sim.js 维护，含城市），每家每周轮抽一次、抽查日按七天
+ *    累计机会演算，日界内自动结算，集成组无需新增接线；但须
+ *    确保名册在日界 tick 前已被 sim 种子（SIM.aggStores() 已被
+ *    调用过），名册不在时当天不抽查、不编店。纯演算出口
+ *    riskmgmtAggregateIncidentsForDay(day) 不落键，勿在界面
+ *    预告未来。出事记录新增 city / aggregate / storeKey /
+ *    trafficFactor 字段，理赔单新增 city，均挂既有
+ *    GAME.state.riskmgmt，save.js 不用改，存档格式仍为 1。 */

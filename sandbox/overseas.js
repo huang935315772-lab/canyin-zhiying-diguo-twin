@@ -57,6 +57,13 @@
  *     真扣，开业后第三家独立记账、独立暂停/关店，净额折人民币不
  *     双计。同时最多三家未关的海外店，第四家明确拦截并说明先把
  *     这三家安顿好。已有两家的旧档照常读、照常评估第三家。
+ *  9) 集团账配合（v2.58）：每家店筹备四步花费、开业费、区域
+ *     办公室设立费分摊、逐日净额累计与欠账都有只读出口
+ *     （overseasStoreContribution），本月营收/成本/净额/现金变化
+ *     另有单列出口（overseasStoreMonth），供集团合并账逐家对平；
+ *     旧档缺哪笔记录哪笔标暂无，不拿估算顶替。母公司下拨补欠账、
+ *     上划盈利待收的现金在集团账那边进出，这边只记店里的往来
+ *     （overseasRecordTransfer），不重复动现金、不与逐日净额双计。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -198,6 +205,28 @@ function _ovFindStore(o, storeId) {
   }
   var live = _ovLiveStores(o);
   return live.length ? live[0] : (list.length ? list[0] : null);
+}
+/* 这家店开业前那份筹备记录：先认开业时记下的店号对上号的，
+ * 旧档没记店号的，只认同序号、同市场、筹备完成在开业之前的。 */
+function _ovPrepRecordFor(o, store) {
+  if (!o || !store) return null;
+  var list = [];
+  if (o.prep && typeof o.prep === 'object') list.push(o.prep);
+  if (Array.isArray(o.prepHistory)) list = list.concat(o.prepHistory);
+  var i, p;
+  for (i = 0; i < list.length; i++) {
+    p = list[i];
+    if (p && store.id && p.openedStoreId === store.id) return p;
+  }
+  for (i = 0; i < list.length; i++) {
+    p = list[i];
+    if (p && !p.openedStoreId && p.status === 'ready' &&
+        p.marketId === store.marketId &&
+        (_ovNum(p.ordinal) || 1) === (_ovNum(store.storeNo) || 1) &&
+        (_ovNum(p.readyDay) == null || _ovNum(store.openedDay) == null ||
+         p.readyDay <= store.openedDay)) return p;
+  }
+  return null;
 }
 /* 家数说法：两家/三家照中文习惯，其余用数字。 */
 function _ovCountWord(n) { return n === 2 ? '两' : n === 3 ? '三' : String(n); }
@@ -461,18 +490,78 @@ function _ovHeal(o) {
     }
     if (!st2.totals || typeof st2.totals !== 'object' || Array.isArray(st2.totals) ||
         _ovNum(st2.totals.days) == null) {
-      st2.totals = { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 };
+      st2.totals = { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0,
+        revenueFx: 0, costFx: 0, netFx: 0 };
+      var _fxKnown = true;
       st2.ledger.forEach(function (e) {
         st2.totals.days += 1;
         st2.totals.revenueCny += Math.round(+e.revenueCny || 0);
         st2.totals.netCny += Math.round(+e.netCny || 0);
         st2.totals.cashDeltaCny += Math.round(+e.cashDeltaCny || 0);
+        if (_ovNum(e.revenueFx) == null || _ovNum(e.totalCostFx) == null ||
+            _ovNum(e.netFx) == null) _fxKnown = false;
+        else {
+          st2.totals.revenueFx += e.revenueFx;
+          st2.totals.costFx += e.totalCostFx;
+          st2.totals.netFx += e.netFx;
+        }
       });
       st2.totals.costCny = st2.totals.revenueCny - st2.totals.netCny;
+      /* 外币累计只在逐日账一笔不缺时才算得出，缺了标暂无不编数。 */
+      if (!_fxKnown) {
+        st2.totals.revenueFx = null; st2.totals.costFx = null; st2.totals.netFx = null;
+      } else {
+        ['revenueFx', 'costFx', 'netFx'].forEach(function (k) {
+          st2.totals[k] = Math.round(st2.totals[k] * 100) / 100;
+        });
+      }
     } else {
       ['revenueCny', 'costCny', 'netCny', 'cashDeltaCny'].forEach(function (k) {
         if (_ovNum(st2.totals[k]) == null) st2.totals[k] = 0;
       });
+      /* 旧档没记外币累计：标暂无（null），往后结算也不拿半截数冒充累计。 */
+      ['revenueFx', 'costFx', 'netFx'].forEach(function (k) {
+        if (_ovNum(st2.totals[k]) == null) st2.totals[k] = null;
+      });
+    }
+    /* 筹备花费留档（v2.58）：开业时已抄进店账的照旧；旧档从筹备
+     * 记录里对上号补抄，对不上就留暂无，不按现价估算顶替。 */
+    if (_ovNum(st2.prepSpentCny) == null) {
+      var _prepRec = _ovPrepRecordFor(o, st2);
+      if (_prepRec) {
+        st2.prepSpentCny = _ovNum(_prepRec.spent) != null ? Math.round(_prepRec.spent)
+          : _prepRec.history.reduce(function (a, e) { return a + (Math.round(+e.cost) || 0); }, 0);
+        st2.prepStages = _prepRec.history.map(function (e) {
+          return { stageId: e.stageId, label: e.label || (_ovStage(e.stageId) || {}).label || '',
+            cost: Math.round(+e.cost) || 0,
+            startedDay: _ovNum(e.startedDay), doneDay: _ovNum(e.doneDay) };
+        });
+        if (_ovNum(st2.prepStartedDay) == null) st2.prepStartedDay = _ovNum(_prepRec.startedDay);
+        if (_ovNum(st2.prepReadyDay) == null) st2.prepReadyDay = _ovNum(_prepRec.readyDay);
+      } else {
+        st2.prepSpentCny = null;
+        if (!Array.isArray(st2.prepStages)) st2.prepStages = null;
+      }
+    } else if (!Array.isArray(st2.prepStages)) {
+      st2.prepStages = null;
+    }
+    if (_ovNum(st2.regionSetupAllocCny) == null) st2.regionSetupAllocCny = null;
+    /* 母公司往来（v2.58）：旧档没有这本账是真没有发生过，累计为零；
+     * 有逐笔记录没累计的，按逐笔加出来。 */
+    if (!Array.isArray(st2.transfers)) st2.transfers = [];
+    st2.transfers = st2.transfers.filter(function (e) {
+      return e && typeof e === 'object' && (e.direction === 'in' || e.direction === 'out') &&
+        _ovNum(e.amountCny) != null && e.amountCny > 0;
+    });
+    if (_ovNum(st2.transferInCny) == null || st2.transferInCny < 0) {
+      st2.transferInCny = st2.transfers.reduce(function (a, e) {
+        return a + (e.direction === 'in' ? Math.round(e.amountCny) : 0);
+      }, 0);
+    }
+    if (_ovNum(st2.transferOutCny) == null || st2.transferOutCny < 0) {
+      st2.transferOutCny = st2.transfers.reduce(function (a, e) {
+        return a + (e.direction === 'out' ? Math.round(e.amountCny) : 0);
+      }, 0);
     }
     var loc = st2.localization;
     if (!loc || typeof loc !== 'object' || Array.isArray(loc)) {
@@ -535,6 +624,13 @@ function _ovHeal(o) {
       if (_ovNum(ro.totalPaid) == null || ro.totalPaid < 0) ro.totalPaid = ro.setupCost;
       if (_ovNum(ro.debtCny) == null || ro.debtCny < 0) ro.debtCny = 0;
       if (_ovNum(ro.closedDay) == null) ro.closedDay = null;
+      /* 设立费分摊（v2.58）：设立时记下分给哪几家各多少；
+       * 旧办公室没这笔记录就留暂无，不事后平摊编数。 */
+      if (!Array.isArray(ro.allocations)) ro.allocations = null;
+      else ro.allocations = ro.allocations.filter(function (a) {
+        return a && typeof a === 'object' && typeof a.storeId === 'string' &&
+          _ovNum(a.amountCny) != null && a.amountCny >= 0;
+      });
     }
   } else {
     o.regionOffice = null;
@@ -543,6 +639,27 @@ function _ovHeal(o) {
   o.regionHistory = o.regionHistory.filter(function (e) {
     return e && typeof e === 'object' && !Array.isArray(e);
   });
+  o.regionHistory.forEach(function (ro2) {
+    if (!Array.isArray(ro2.allocations)) ro2.allocations = null;
+    else ro2.allocations = ro2.allocations.filter(function (a) {
+      return a && typeof a === 'object' && typeof a.storeId === 'string' &&
+        _ovNum(a.amountCny) != null && a.amountCny >= 0;
+    });
+  });
+  /* 店账上没记分摊、但历次办公室都留了分摊记录的，照记录加出来；
+   * 有一次没留记录就仍是暂无。 */
+  var _offices = (o.regionOffice ? [o.regionOffice] : []).concat(o.regionHistory);
+  if (_offices.length && _offices.every(function (ro3) { return Array.isArray(ro3.allocations); })) {
+    o.stores.forEach(function (st4) {
+      if (_ovNum(st4.regionSetupAllocCny) == null) {
+        st4.regionSetupAllocCny = _offices.reduce(function (a, ro3) {
+          return a + ro3.allocations.reduce(function (x, al) {
+            return x + (al.storeId === st4.id ? Math.round(al.amountCny) : 0);
+          }, 0);
+        }, 0);
+      }
+    });
+  }
   if (!Array.isArray(o.storeHistory)) o.storeHistory = [];
   o.storeHistory = o.storeHistory.filter(function (e) {
     return e && typeof e === 'object' && _ovMarket(e.marketId);
@@ -1125,11 +1242,22 @@ function overseasOpenStore() {
     sizeYi: report && _ovNum(report.sizeYi) != null ? report.sizeYi : m.sizeYi,
     teamSize: m.teamSize, wageMonth: Math.round(laborMonth / m.teamSize),
     openCost: OVERSEAS_OPEN_COST, debtCny: 0, receivableCny: 0,
+    /* 筹备四步花费开业时抄进店账，往后筹备记录留档腾挪也不丢；
+     * 区域办公室设立费还没分到这家，先记零，设立时再添。 */
+    prepSpentCny: Math.round(p.spent || 0),
+    prepStages: (Array.isArray(p.history) ? p.history : []).map(function (e) {
+      return { stageId: e.stageId, label: e.label, cost: Math.round(+e.cost) || 0,
+        startedDay: _ovNum(e.startedDay), doneDay: _ovNum(e.doneDay) };
+    }),
+    prepStartedDay: _ovNum(p.startedDay), prepReadyDay: _ovNum(p.readyDay),
+    regionSetupAllocCny: 0,
+    transfers: [], transferInCny: 0, transferOutCny: 0,
     lastSettledDay: day, pausedDay: null, closedDay: null, closeCost: 0,
     localization: { tier: 'original', pendingTier: null, fromTier: null,
       transitionStartDay: null, effectiveDay: null, lastAdjustCost: 0 },
     localSupply: null,
-    ledger: [], totals: { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 }
+    ledger: [], totals: { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0,
+      revenueFx: 0, costFx: 0, netFx: 0 }
   };
   o.stores.push(store);
   o.store = o.stores[0];
@@ -1273,10 +1401,26 @@ function overseasSetupRegionOffice() {
     o.regionHistory.push(o.regionOffice);
     o.regionOffice = null;
   }
+  /* 设立费按眼下未关的店平摊记账（零头分给排前面的店，一分不差
+   * 对回设立费），各店账上同步添一笔，集团账逐家对平用。 */
+  var allocBase = Math.floor(OVERSEAS_REGION_SETUP_COST / live.length);
+  var allocRest = OVERSEAS_REGION_SETUP_COST - allocBase * live.length;
+  var allocations = live.map(function (st5, idx) {
+    return { storeId: st5.id, label: _ovStoreLabel(st5),
+      amountCny: allocBase + (idx < allocRest ? 1 : 0), day: day };
+  });
+  allocations.forEach(function (al) {
+    var st6 = _ovFindStore(o, al.storeId);
+    if (st6 && _ovNum(st6.regionSetupAllocCny) != null) {
+      st6.regionSetupAllocCny += al.amountCny;
+    }
+    /* 旧店账上分摊是暂无的仍留暂无：这次分了多少在办公室记录里，
+     * 但早先那次没记录，累计仍算不全，不拿这次的数冒充累计。 */
+  });
   o.regionOffice = { status: 'active', openedDay: day,
     setupCost: OVERSEAS_REGION_SETUP_COST, monthlyFee: OVERSEAS_REGION_MONTHLY_FEE,
     nextChargeDay: day + 30, totalPaid: OVERSEAS_REGION_SETUP_COST,
-    debtCny: carriedDebt, closedDay: null };
+    debtCny: carriedDebt, closedDay: null, allocations: allocations };
   _ovLog(o, day, '海外区域办公室设立了，设立费 ' + _ovMoney(OVERSEAS_REGION_SETUP_COST) +
     ' 已付，往后每 30 天运营费 ' + _ovMoney(OVERSEAS_REGION_MONTHLY_FEE) +
     '，下回第 ' + (day + 30) + ' 天扣。' + _ovCountWord(live.length) +
@@ -1290,7 +1434,7 @@ function overseasSetupRegionOffice() {
   _ovBump();
   return { ok: true, openedDay: day, setupCost: OVERSEAS_REGION_SETUP_COST,
     monthlyFee: OVERSEAS_REGION_MONTHLY_FEE, nextChargeDay: day + 30,
-    debtCny: carriedDebt,
+    debtCny: carriedDebt, allocations: allocations,
     text: '海外区域办公室设立了，设立费 ' + _ovMoney(OVERSEAS_REGION_SETUP_COST) + ' 已付。' };
 }
 function overseasCloseRegionOffice() {
@@ -1626,6 +1770,12 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
   s.totals.costCny += entry.costCny;
   s.totals.netCny += netCny;
   s.totals.cashDeltaCny += applied.cashDeltaCny;
+  /* 外币累计：旧档没记全的留暂无，不从半截日子接着冒充累计。 */
+  if (_ovNum(s.totals.revenueFx) != null) {
+    s.totals.revenueFx = Math.round((s.totals.revenueFx + entry.revenueFx) * 100) / 100;
+    s.totals.costFx = Math.round((s.totals.costFx + entry.totalCostFx) * 100) / 100;
+    s.totals.netFx = Math.round((s.totals.netFx + entry.netFx) * 100) / 100;
+  }
   s.lastSettledDay = day;
   if (applied.debtAddedCny > 0) {
     _ovLog(o, day, label + '这天亏了 ' + _ovMoney(-netCny) +
@@ -1803,6 +1953,432 @@ function overseasV256Tick(day) {
 var overseasV255Tick = overseasV256Tick;
 var overseasV254Tick = overseasV256Tick;
 
+/* ================= 集团账配合：累计贡献 / 本月单列 / 往来记账（v2.58） =================
+ * 只读出口不落键、不动现金、不改店账；哪笔旧记录缺了哪笔标暂无
+ * （null），不拿现价或平摊估算顶替。累计贡献一笔对平：
+ *   贡献 = 经营净额累计 − 筹备花费 − 开业费 − 区域办公室设立费
+ *          分摊 − 关店花费（没关店为零）
+ *   已进出现金 = 净额里已进出公司现金的那截 − 筹备 − 开业费
+ *          − 设立费分摊 − 关店已付 − 母公司下拨 + 上划盈利待收
+ *   尚未结清 = 贡献 − 已进出现金（应等于盈利待收 − 欠账）
+ * 区域办公室月运营费、跨境线路与本地供应链的钱不在这家店的
+ * 贡献里扣（那些钱另有账），设立费只扣分到这家的那份。 */
+function _ovAllStores(o) {
+  var out = [], seen = {};
+  _ovStores(o).concat(o && Array.isArray(o.storeHistory) ? o.storeHistory : [])
+    .forEach(function (s) {
+      if (!s || typeof s !== 'object' || !_ovMarket(s.marketId)) return;
+      var key = s.id || ('no-' + (s.storeNo || '') + '-' + s.marketId);
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(s);
+    });
+  return out;
+}
+function _ovFindAnyStore(o, storeId) {
+  var list = _ovAllStores(o);
+  if (storeId) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === storeId) return list[i];
+    return null;
+  }
+  var live = list.filter(function (s) { return s.status === 'open' || s.status === 'paused'; });
+  return live.length ? live[0] : (list.length ? list[0] : null);
+}
+/* 游戏日历换年月：先借现成的换算，缺了按锚点（第 1 天 =
+ * 2026-05-04）现算，与店里逐日账的日子对得上。 */
+function _ovYmOfDay(day) {
+  if (_ovNum(day) == null) return null;
+  try {
+    if (typeof finYmOfDay === 'function') {
+      var ym = finYmOfDay(Math.floor(day));
+      if (typeof ym === 'string' && /^\d{4}-\d{2}$/.test(ym)) return ym;
+    }
+  } catch (e) {}
+  var dt = new Date(Date.UTC(2026, 4, 4) + (Math.floor(day) - 1) * 864e5);
+  return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0');
+}
+function _ovYmRange(ym) {
+  if (typeof ym !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return null;
+  var y = +ym.slice(0, 4), m = +ym.slice(5, 7);
+  var anchor = Date.UTC(2026, 4, 4);
+  return { ym: ym,
+    startDay: Math.round((Date.UTC(y, m - 1, 1) - anchor) / 864e5) + 1,
+    endDay: Math.round((Date.UTC(y, m, 1) - anchor) / 864e5) };
+}
+function _ovPrepFor(o, store) {
+  var stages = Array.isArray(store.prepStages) ? store.prepStages : null;
+  var spent = _ovNum(store.prepSpentCny);
+  var startedDay = _ovNum(store.prepStartedDay), readyDay = _ovNum(store.prepReadyDay);
+  if (spent == null || !stages) {
+    var rec = _ovPrepRecordFor(o, store);
+    if (rec) {
+      if (!stages && Array.isArray(rec.history)) {
+        stages = rec.history.map(function (e) {
+          return { stageId: e.stageId,
+            label: e.label || (_ovStage(e.stageId) || {}).label || '',
+            cost: _ovNum(e.cost) == null ? null : Math.round(e.cost),
+            startedDay: _ovNum(e.startedDay), doneDay: _ovNum(e.doneDay) };
+        });
+      }
+      if (spent == null && _ovNum(rec.spent) != null) spent = Math.round(rec.spent);
+      if (startedDay == null) startedDay = _ovNum(rec.startedDay);
+      if (readyDay == null) readyDay = _ovNum(rec.readyDay);
+    }
+  }
+  if (spent == null && stages && stages.length &&
+      stages.every(function (e) { return _ovNum(e.cost) != null; })) {
+    spent = stages.reduce(function (a, e) { return a + Math.round(e.cost); }, 0);
+  }
+  return { available: spent != null, spentCny: spent == null ? null : Math.round(spent),
+    stages: stages, startedDay: startedDay, readyDay: readyDay,
+    note: spent == null ? '开业前筹备花了多少，旧记录暂无，眼下算不出，不拿估算顶替。' : '' };
+}
+function _ovRegionAllocFor(o, store) {
+  var offices = ((o && o.regionOffice && typeof o.regionOffice === 'object')
+    ? [o.regionOffice] : [])
+    .concat(o && Array.isArray(o.regionHistory) ? o.regionHistory : [])
+    .filter(function (ro) { return ro && typeof ro === 'object'; });
+  var relevant = offices.filter(function (ro) {
+    if (_ovNum(ro.openedDay) == null || _ovNum(store.openedDay) == null) return true;
+    if (ro.openedDay < store.openedDay) return false; /* 设立时这家还没开业 */
+    if (_ovNum(store.closedDay) != null && ro.openedDay > store.closedDay) return false;
+    return true;
+  });
+  var entries = [];
+  relevant.forEach(function (ro) {
+    if (Array.isArray(ro.allocations)) {
+      ro.allocations.forEach(function (al) {
+        if (al && al.storeId === store.id && _ovNum(al.amountCny) != null) {
+          entries.push({ day: _ovNum(al.day) == null ? _ovNum(ro.openedDay) : al.day,
+            amountCny: Math.round(al.amountCny),
+            officeOpenedDay: _ovNum(ro.openedDay),
+            officeSetupCostCny: _ovNum(ro.setupCost) == null ? null : Math.round(ro.setupCost) });
+        }
+      });
+    }
+  });
+  var alloc = _ovNum(store.regionSetupAllocCny);
+  if (alloc == null) {
+    if (!relevant.length) alloc = 0;
+    else if (relevant.every(function (ro) { return Array.isArray(ro.allocations); })) {
+      alloc = entries.reduce(function (a, e) { return a + e.amountCny; }, 0);
+    }
+  }
+  return { available: alloc != null, allocCny: alloc == null ? null : Math.round(alloc),
+    allocations: entries,
+    officeCount: relevant.length,
+    note: alloc == null
+      ? '区域办公室设立费分到这家多少，旧记录暂无，眼下算不出，不事后平摊编数。' : '' };
+}
+function _ovTransfersFor(store) {
+  var records = Array.isArray(store.transfers) ? store.transfers.filter(function (e) {
+    return e && (e.direction === 'in' || e.direction === 'out') &&
+      _ovNum(e.amountCny) != null && e.amountCny > 0;
+  }).map(function (e) {
+    return { id: e.id || null, day: _ovNum(e.day), direction: e.direction,
+      amountCny: Math.round(e.amountCny),
+      debtAfterCny: _ovNum(e.debtAfterCny), receivableAfterCny: _ovNum(e.receivableAfterCny),
+      note: typeof e.note === 'string' ? e.note : '' };
+  }) : [];
+  var inCny = _ovNum(store.transferInCny), outCny = _ovNum(store.transferOutCny);
+  if (inCny == null) inCny = records.reduce(function (a, e) {
+    return a + (e.direction === 'in' ? e.amountCny : 0);
+  }, 0);
+  if (outCny == null) outCny = records.reduce(function (a, e) {
+    return a + (e.direction === 'out' ? e.amountCny : 0);
+  }, 0);
+  /* 旧档没有往来账是真没有发生过（这本账 v2.58 才有），累计为零。 */
+  return { inCny: Math.round(inCny), outCny: Math.round(outCny),
+    count: records.length, records: records };
+}
+function _ovContribution(o, store) {
+  var label = _ovStoreLabel(store);
+  var prep = _ovPrepFor(o, store);
+  var region = _ovRegionAllocFor(o, store);
+  var openCost = _ovNum(store.openCost);
+  var t = (store.totals && typeof store.totals === 'object' && !Array.isArray(store.totals))
+    ? store.totals : null;
+  var num = function (v) { return _ovNum(v) == null ? null : Math.round(v); };
+  var fx = function (v) { return _ovNum(v) == null ? null : Math.round(v * 100) / 100; };
+  var operating = {
+    days: t ? num(t.days) : null,
+    revenueCny: t ? num(t.revenueCny) : null,
+    costCny: t ? num(t.costCny) : null,
+    netCny: t ? num(t.netCny) : null,
+    cashDeltaCny: t ? num(t.cashDeltaCny) : null,
+    revenueFx: t ? fx(t.revenueFx) : null,
+    costFx: t ? fx(t.costFx) : null,
+    netFx: t ? fx(t.netFx) : null
+  };
+  var debt = num(store.debtCny), receivable = num(store.receivableCny);
+  var transfers = _ovTransfersFor(store);
+  var closed = store.status === 'closed';
+  var closeCost = closed ? num(store.closeCost) : 0;
+  var closePaid = closed ? num(store.closePaidCny) : 0;
+  var invested = (prep.spentCny != null && openCost != null && region.allocCny != null)
+    ? prep.spentCny + Math.round(openCost) + region.allocCny : null;
+  var contribution = (operating.netCny != null && invested != null && closeCost != null)
+    ? operating.netCny - invested - closeCost : null;
+  var settled = (operating.cashDeltaCny != null && invested != null && closePaid != null)
+    ? operating.cashDeltaCny - invested - closePaid - transfers.inCny + transfers.outCny
+    : null;
+  var unsettled = (contribution != null && settled != null) ? contribution - settled : null;
+  var unsettledCheck = (receivable != null && debt != null) ? receivable - debt : null;
+  var notes = [];
+  if (prep.note) notes.push(prep.note);
+  if (openCost == null) notes.push('开业费花了多少，旧记录暂无。');
+  if (region.note) notes.push(region.note);
+  if (!t || operating.netCny == null || operating.cashDeltaCny == null) {
+    notes.push('这家店经营累计的账不全，暂无。');
+  }
+  if (operating.revenueFx == null && operating.days > 0) {
+    notes.push('外币营收累计旧记录暂无，人民币累计照常可查。');
+  }
+  if (debt == null) notes.push('这家店欠账多少，旧记录暂无。');
+  if (receivable == null) notes.push('这家店盈利待收多少，旧记录暂无。');
+  if (closed && (closeCost == null || closePaid == null)) {
+    notes.push('关店花费旧记录暂无。');
+  }
+  return {
+    available: true, complete: contribution != null && settled != null,
+    storeId: store.id || null, label: label, marketId: store.marketId,
+    status: store.status || null, openedDay: _ovNum(store.openedDay),
+    closedDay: _ovNum(store.closedDay),
+    lastSettledDay: _ovNum(store.lastSettledDay),
+    currency: store.currency || (_ovMarket(store.marketId) || {}).currency || null,
+    currencyLabel: store.currencyLabel ||
+      (_ovMarket(store.marketId) || {}).currencyLabel || null,
+    prep: prep,
+    openCostCny: openCost == null ? null : Math.round(openCost),
+    regionSetup: region,
+    investedCny: invested,
+    operating: operating,
+    debtCny: debt, receivableCny: receivable,
+    close: { closed: closed, closeCostCny: closeCost, closePaidCny: closePaid,
+      closeDebtCny: closed ? num(store.closeDebtCny) : 0 },
+    transfers: transfers,
+    contributionCny: contribution,
+    settledCashCny: settled,
+    unsettledCny: unsettled,
+    unsettledCheckCny: unsettledCheck,
+    balanced: (unsettled != null && unsettledCheck != null)
+      ? unsettled === unsettledCheck : null,
+    notes: notes
+  };
+}
+function overseasStoreContribution(storeId) {
+  var o = _ovPeek();
+  var store = o ? _ovFindAnyStore(o, storeId) : null;
+  if (!store) {
+    return { available: false, complete: false, storeId: storeId || null,
+      label: null, investedCny: null, contributionCny: null,
+      settledCashCny: null, unsettledCny: null, balanced: null,
+      notes: ['这家海外店的账暂无。'] };
+  }
+  return _ovContribution(o, store);
+}
+function overseasStoresContribution() {
+  var o = _ovPeek();
+  if (!o) return [];
+  return _ovAllStores(o).map(function (s) { return _ovContribution(o, s); });
+}
+/* 本月单列：只算这个月已经逐日结算过的日子（营收外币与折人民币、
+ * 花费、净额、现金进出），筹备/开业/设立费与母公司往来另列，
+ * 不混进经营数。逐日账缺天或缺数时整月标暂无，不拿半截月顶替。 */
+function _ovMonth(o, store, ym) {
+  var label = _ovStoreLabel(store);
+  var range = _ovYmRange(ym);
+  var base = { available: false, complete: false, storeId: store.id || null,
+    label: label, marketId: store.marketId, status: store.status || null,
+    currency: store.currency || (_ovMarket(store.marketId) || {}).currency || null,
+    currencyLabel: store.currencyLabel ||
+      (_ovMarket(store.marketId) || {}).currencyLabel || null,
+    ym: range ? range.ym : (ym || null), days: null, foundDays: 0,
+    lastSettledDay: _ovNum(store.lastSettledDay),
+    revenueFx: null, revenueCny: null, costFx: null, costCny: null,
+    netFx: null, netCny: null, cashDeltaCny: null,
+    debtAddedCny: null, debtRepaidCny: null, receivableAddedCny: null,
+    transferInCny: null, transferOutCny: null,
+    cashChangeWithTransfersCny: null, setupPaidCny: null, notes: [] };
+  if (!range) { base.notes.push('这个月的账暂无。'); return base; }
+  if (range.ym > _ovYmOfDay(_ovDay())) {
+    base.notes.push('这个月还没到，账暂无。');
+    return base;
+  }
+  var openedDay = _ovNum(store.openedDay), lastSettled = _ovNum(store.lastSettledDay);
+  if (openedDay == null || lastSettled == null) {
+    base.notes.push('这家店本月的逐日账暂无。');
+    return base;
+  }
+  var ledger = Array.isArray(store.ledger) ? store.ledger : [];
+  var entries = ledger.filter(function (e) {
+    return e && _ovNum(e.day) != null && e.day >= range.startDay && e.day <= range.endDay;
+  });
+  base.foundDays = entries.length;
+  var firstDay = Math.max(range.startDay, openedDay + 1);
+  var lastDay = Math.min(range.endDay, lastSettled);
+  var expected = lastDay >= firstDay ? lastDay - firstDay + 1 : 0;
+  var seenDays = {};
+  var fieldsOk = entries.every(function (e) {
+    if (seenDays[e.day]) return false;
+    seenDays[e.day] = true;
+    return ['revenueFx', 'totalCostFx', 'netFx', 'revenueCny', 'costCny',
+      'netCny', 'cashDeltaCny'].every(function (k) { return _ovNum(e[k]) != null; });
+  });
+  if (!fieldsOk || entries.length !== expected) {
+    base.notes.push(label + '本月的逐日账不全（应有 ' + expected + ' 天、眼下 ' +
+      entries.length + ' 天），本月单列暂无，不拿半截月顶替。');
+    return base;
+  }
+  var sum = function (k) {
+    return entries.reduce(function (a, e) { return a + e[k]; }, 0);
+  };
+  var sumOrNull = function (k) {
+    return entries.every(function (e) { return _ovNum(e[k]) != null; })
+      ? Math.round(sum(k)) : null;
+  };
+  var r2 = function (v) { return Math.round(v * 100) / 100; };
+  var transfers = _ovTransfersFor(store);
+  var inMonth = function (d) {
+    return _ovNum(d) != null && d >= range.startDay && d <= range.endDay;
+  };
+  base.transferInCny = transfers.records.reduce(function (a, e) {
+    return a + (e.direction === 'in' && inMonth(e.day) ? e.amountCny : 0);
+  }, 0);
+  base.transferOutCny = transfers.records.reduce(function (a, e) {
+    return a + (e.direction === 'out' && inMonth(e.day) ? e.amountCny : 0);
+  }, 0);
+  var prep = _ovPrepFor(o, store), region = _ovRegionAllocFor(o, store);
+  if (prep.available && _ovNum(store.openCost) != null && region.available &&
+      (!prep.stages || prep.stages.every(function (e) {
+        return _ovNum(e.cost) != null && _ovNum(e.startedDay) != null;
+      }))) {
+    base.setupPaidCny = (prep.stages || []).reduce(function (a, e) {
+        return a + (inMonth(e.startedDay) ? Math.round(e.cost) : 0);
+      }, 0) +
+      (inMonth(openedDay) ? Math.round(store.openCost) : 0) +
+      region.allocations.reduce(function (a, e) {
+        return a + (inMonth(e.day) ? e.amountCny : 0);
+      }, 0);
+  } else {
+    base.notes.push('本月筹备、开业与区域办公室设立费的旧记录不全，这笔暂无。');
+  }
+  base.available = true;
+  base.complete = true;
+  base.days = expected;
+  base.revenueFx = r2(sum('revenueFx'));
+  base.revenueCny = Math.round(sum('revenueCny'));
+  base.costFx = r2(sum('totalCostFx'));
+  base.costCny = Math.round(sum('costCny'));
+  base.netFx = r2(sum('netFx'));
+  base.netCny = Math.round(sum('netCny'));
+  base.cashDeltaCny = Math.round(sum('cashDeltaCny'));
+  base.debtAddedCny = sumOrNull('debtAddedCny');
+  base.debtRepaidCny = sumOrNull('debtRepaidCny');
+  base.receivableAddedCny = sumOrNull('receivableAddedCny');
+  base.cashChangeWithTransfersCny =
+    base.cashDeltaCny - base.transferInCny + base.transferOutCny;
+  return base;
+}
+function overseasStoreMonth(storeId, ym) {
+  var o = _ovPeek();
+  var store = o ? _ovFindAnyStore(o, storeId) : null;
+  var useYm = ym || _ovYmOfDay(_ovDay());
+  if (!store) {
+    return { available: false, complete: false, storeId: storeId || null,
+      label: null, ym: useYm, days: null, revenueFx: null, revenueCny: null,
+      costFx: null, costCny: null, netFx: null, netCny: null,
+      cashDeltaCny: null, notes: ['这家海外店本月的账暂无。'] };
+  }
+  return _ovMonth(o, store, useYm);
+}
+function overseasStoresMonth(ym) {
+  var o = _ovPeek();
+  if (!o) return [];
+  var useYm = ym || _ovYmOfDay(_ovDay());
+  return _ovAllStores(o).map(function (s) { return _ovMonth(o, s, useYm); });
+}
+/* 母公司往来记账（集团账那边现金已经进出后调用）：这边只记店里
+ * 的欠账/盈利待收少了多少，不再动公司现金、不改逐日净额累计，
+ * 免得同一笔钱算两遍。下拨（direction 'in'，也认 'down'）只补
+ * 眼下欠账，上划（'out'，也认 'up'）只结眼下盈利待收——盈利
+ * 本来就逐日进了公司现金，上划不能再进一遍。带 transferId 时
+ * 同一单号只记一次，集团账那边重试不会重复记。 */
+function overseasRecordTransfer(storeId, direction, amountCny, opts) {
+  var dir = direction === 'down' ? 'in' : direction === 'up' ? 'out' : direction;
+  if (dir !== 'in' && dir !== 'out') {
+    return { ok: false, cashMoved: false,
+      reason: '这笔往来是母公司拨下来、还是店里上划回去，先说清再记。' };
+  }
+  var amount = _ovNum(amountCny) == null ? null : Math.round(amountCny);
+  if (amount == null || amount <= 0) {
+    return { ok: false, cashMoved: false, reason: '这笔往来金额不对，先不记。' };
+  }
+  var o = _ovPeek();
+  if (!o) return { ok: false, cashMoved: false, reason: '眼下没有海外门店，这笔往来暂无处记。' };
+  _ovHeal(o);
+  var store = _ovFindAnyStore(o, storeId);
+  if (!store) {
+    return { ok: false, cashMoved: false,
+      reason: storeId ? '没有这家海外店，这笔往来先不记。' : '眼下没有海外门店，这笔往来暂无处记。' };
+  }
+  var label = _ovStoreLabel(store);
+  var transferId = (opts && typeof opts.transferId === 'string' && opts.transferId)
+    ? opts.transferId : (opts && typeof opts.refId === 'string' && opts.refId)
+      ? opts.refId : null;
+  if (transferId) {
+    var dup = store.transfers.filter(function (e) { return e.id === transferId; })[0];
+    if (dup) {
+      return { ok: true, already: true, cashMoved: false, storeId: store.id,
+        transferId: transferId, direction: dup.direction,
+        amountCny: Math.round(dup.amountCny),
+        debtCny: store.debtCny, receivableCny: store.receivableCny,
+        transferInCny: store.transferInCny, transferOutCny: store.transferOutCny,
+        text: '这笔往来已经记过了，不重复记。' };
+    }
+  }
+  if (dir === 'in' && amount > store.debtCny) {
+    return { ok: false, cashMoved: false,
+      reason: label + '眼下欠账只有 ' + _ovMoney(store.debtCny) + '，母公司下拨 ' +
+        _ovMoney(amount) + ' 超过了欠账，这笔先不记，什么都没动。' };
+  }
+  if (dir === 'out' && amount > store.receivableCny) {
+    return { ok: false, cashMoved: false,
+      reason: label + '眼下盈利待收只有 ' + _ovMoney(store.receivableCny) +
+        '（其余盈利已经逐日进了公司现金），上划 ' + _ovMoney(amount) +
+        ' 超过了待收，这笔先不记，什么都没动。' };
+  }
+  var day = _ovDay();
+  if (dir === 'in') {
+    store.debtCny -= amount;
+    store.transferInCny += amount;
+  } else {
+    store.receivableCny -= amount;
+    store.transferOutCny += amount;
+  }
+  var rec = { id: transferId || ('ov-transfer-' + (store.transfers.length + 1) +
+      '-' + day), day: day, direction: dir, amountCny: amount,
+    debtAfterCny: store.debtCny, receivableAfterCny: store.receivableCny,
+    note: (opts && typeof opts.note === 'string') ? opts.note.slice(0, 120) : '' };
+  store.transfers.push(rec);
+  _ovLog(o, day, dir === 'in'
+    ? '母公司往' + label + '拨了 ' + _ovMoney(amount) + ' 补欠账，店里还欠 ' +
+      _ovMoney(store.debtCny) + '。现金在集团账那边已经出去，这边只记店里的账，不重复扣。'
+    : label + '把盈利待收 ' + _ovMoney(amount) + ' 上划母公司，还剩待收 ' +
+      _ovMoney(store.receivableCny) + '。现金在集团账那边已经进来，这边只记店里的账，不重复进。',
+    0);
+  _ovBump();
+  return { ok: true, cashMoved: false, storeId: store.id, label: label,
+    transferId: rec.id, direction: dir, amountCny: amount, day: day,
+    debtCny: store.debtCny, receivableCny: store.receivableCny,
+    transferInCny: store.transferInCny, transferOutCny: store.transferOutCny,
+    text: dir === 'in'
+      ? '母公司下拨 ' + _ovMoney(amount) + ' 已记在' + label + '账上，欠账还剩 ' +
+        _ovMoney(store.debtCny) + '。'
+      : label + '上划 ' + _ovMoney(amount) + ' 已记账，盈利待收还剩 ' +
+        _ovMoney(store.receivableCny) + '。' };
+}
+
 /* ================= 只读总览（不落键、不动现金） ================= */
 function _ovStoreOverview(o, st3, day) {
   var stm = _ovMarket(st3.marketId);
@@ -1847,7 +2423,16 @@ function _ovStoreOverview(o, st3, day) {
       revenueCny: (st3.totals && st3.totals.revenueCny) || 0,
       costCny: (st3.totals && st3.totals.costCny) || 0,
       netCny: (st3.totals && st3.totals.netCny) || 0,
-      cashDeltaCny: (st3.totals && st3.totals.cashDeltaCny) || 0 },
+      cashDeltaCny: (st3.totals && st3.totals.cashDeltaCny) || 0,
+      revenueFx: st3.totals && _ovNum(st3.totals.revenueFx) != null
+        ? st3.totals.revenueFx : null,
+      costFx: st3.totals && _ovNum(st3.totals.costFx) != null
+        ? st3.totals.costFx : null,
+      netFx: st3.totals && _ovNum(st3.totals.netFx) != null
+        ? st3.totals.netFx : null },
+    /* 集团账逐家对平与本月单列（只读现算，缺旧记录标暂无）。 */
+    contribution: _ovContribution(o, st3),
+    month: _ovMonth(o, st3, _ovYmOfDay(day)),
     ledger: Array.isArray(st3.ledger) ? st3.ledger.slice() : []
   };
 }
@@ -1947,6 +2532,7 @@ function overseasOverview() {
     setupCost: ro.setupCost, monthlyFee: ro.monthlyFee,
     nextChargeDay: ro.nextChargeDay, totalPaid: ro.totalPaid,
     debtCny: ro.debtCny || 0,
+    allocations: Array.isArray(ro.allocations) ? ro.allocations.slice() : null,
     savingActive: ro.status === 'active' && !(ro.debtCny > 0) && liveStores.length >= 2
   } : null;
   return {
@@ -2182,6 +2768,41 @@ function overseasHTML() {
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
+    }
+    var contrib = so.contribution, month = so.month;
+    if (contrib && contrib.complete) {
+      h += '<p>这家店开业前筹备花了 ' + _ovMoney(contrib.prep.spentCny) +
+        '，开业费 ' + _ovMoney(contrib.openCostCny) +
+        '，区域办公室设立费分到这家 ' + _ovMoney(contrib.regionSetup.allocCny) +
+        '，一共投入 ' + _ovMoney(contrib.investedCny) +
+        '；经营净额累计 ' + _ovMoney(contrib.operating.netCny) +
+        (contrib.close.closed ? '，关店花了 ' + _ovMoney(contrib.close.closeCostCny) : '') +
+        '，扣掉投入后这家店一共' +
+        (contrib.contributionCny >= 0
+          ? '给公司添了 ' + _ovMoney(contrib.contributionCny)
+          : '还差 ' + _ovMoney(-contrib.contributionCny) + ' 没赚回来') +
+        '。其中已经进出公司现金 ' + _ovMoney(contrib.settledCashCny) +
+        '，还没结清 ' + _ovMoney(contrib.unsettledCny) + '。</p>';
+    } else if (contrib) {
+      h += '<p>这家店一共投入多少眼下算不全：' +
+        _ovEsc(contrib.notes.join('')) + '</p>';
+    }
+    if (contrib && (contrib.transfers.inCny > 0 || contrib.transfers.outCny > 0)) {
+      h += '<p>母公司往这家店拨过 ' + _ovMoney(contrib.transfers.inCny) +
+        ' 补欠账，这家店上划过盈利待收 ' + _ovMoney(contrib.transfers.outCny) +
+        '，这两笔与逐日净额分开记，没有算两遍。</p>';
+    }
+    if (month && month.available) {
+      h += '<p>本月（' + _ovEsc(month.ym) + '）到眼下结算了 ' + month.days +
+        ' 天：营收 ' + _ovFxText(smk, month.revenueFx) + '（折人民币 ' +
+        _ovMoney(month.revenueCny) + '），花费 ' + _ovFxText(smk, month.costFx) +
+        '（折人民币 ' + _ovMoney(month.costCny) + '），净额 ' +
+        _ovFxText(smk, month.netFx) + '（折人民币 ' + _ovMoney(month.netCny) +
+        '），现金' + (month.cashDeltaCny > 0 ? '进了 ' + _ovMoney(month.cashDeltaCny)
+          : month.cashDeltaCny < 0 ? '付了 ' + _ovMoney(-month.cashDeltaCny)
+            : '没进没出') + '。</p>';
+    } else if (month) {
+      h += '<p>这家店本月的账暂无：' + _ovEsc(month.notes.join('')) + '</p>';
     }
     if (!so.totals.days) {
       h += '<p>还没有结算过的日子，明日起逐日记账：外币营收、租金、工资、食材、' +
@@ -2431,8 +3052,16 @@ function overseasHTML() {
 /* ---------------- sel / mut 薄注册（同 pace.js 手法） ---------------- */
 try {
   if (typeof GAME !== 'undefined' && GAME) {
-    if (GAME.sel && !GAME.sel.overseasOverview) {
-      GAME.sel.overseasOverview = overseasOverview;
+    if (GAME.sel) {
+      if (!GAME.sel.overseasOverview) GAME.sel.overseasOverview = overseasOverview;
+      if (!GAME.sel.overseasStoreContribution) {
+        GAME.sel.overseasStoreContribution = overseasStoreContribution;
+      }
+      if (!GAME.sel.overseasStoresContribution) {
+        GAME.sel.overseasStoresContribution = overseasStoresContribution;
+      }
+      if (!GAME.sel.overseasStoreMonth) GAME.sel.overseasStoreMonth = overseasStoreMonth;
+      if (!GAME.sel.overseasStoresMonth) GAME.sel.overseasStoresMonth = overseasStoresMonth;
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -2452,6 +3081,7 @@ try {
         buildLocalSupply: overseasBuildLocalSupply,
         stopLocalSupply: overseasStopLocalSupply,
         resumeLocalSupply: overseasResumeLocalSupply,
+        recordTransfer: overseasRecordTransfer,
         tick: overseasV256Tick };
       Object.keys(_ovMut).forEach(function (k) {
         if (typeof GAME.mut.overseas[k] !== 'function') GAME.mut.overseas[k] = _ovMut[k];
@@ -2470,8 +3100,14 @@ try {
  *    overseasCloseRegionOffice / overseasRepayRegionDebt /
  *    overseasSetLocalization / overseasBuildLocalSupply /
  *    overseasStopLocalSupply / overseasResumeLocalSupply /
- *    overseasFxRate）/ overseasV256Tick / overseasRestore /
- *    overseasHTML / overseasOverview；GAME.mut.overseas.*（含
+ *    overseasFxRate / overseasStoreContribution(storeId) /
+ *    overseasStoresContribution() / overseasStoreMonth(storeId, ym?) /
+ *    overseasStoresMonth(ym?) /
+ *    overseasRecordTransfer(storeId, 'in'|'out', amountCny, {transferId})
+ *    ——往来记账只记店账不动现金，现金由集团账那边进出后调用，
+ *    同一 transferId 只记一次）/ overseasV256Tick / overseasRestore /
+ *    overseasHTML / overseasOverview（每家店带 contribution 与
+ *    month 本月单列）；GAME.mut.overseas.*（含 recordTransfer，含
  *    startSecondPrep / startThirdPrep / setupRegionOffice /
  *    closeRegionOffice /
  *    repayRegionDebt / setLocalization / buildLocalSupply /

@@ -440,14 +440,21 @@ SIM.expectedTraffic = function (store, day, f) {
   var _dgF = 1;
   try { if (typeof digitalStoreEffect === 'function') _dgF = 1 + (digitalStoreEffect(store.id).speedPct || 0) * 0.002; } catch (e) {}
   if (!(_dgF > 0) || !isFinite(_dgF)) _dgF = 1;
+  /* v2.58 门店出险停业：停业期来客真变少，只乘这一截；停业期间照付的
+   * 房租人工已在出险时真扣（riskmgmt），少卖的钱体现在这里的客流里，
+   * 两边分工不双计；与 cust2 需求基数同口径、两条路径互斥不叠乘；
+   * 没出过事的店恒 1。 */
+  var _riskF = 1;
+  try { if (typeof riskmgmtStoreTrafficFactor === 'function') _riskF = riskmgmtStoreTrafficFactor(store.id, day); } catch (e) {}
+  if (!(_riskF >= 0) || !isFinite(_riskF)) _riskF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF);
 };
 
 /* ================= 连续时间推进 ================= */
