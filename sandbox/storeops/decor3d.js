@@ -1,0 +1,1362 @@
+/* ================= 3D门店装修与动线布局（sandbox/storeops/decor3d.js 拼入，务必与源文件同步改） =================
+ * 老板亲手摆店面：在 14×10 的店堂地面上放卡座、桌椅、后厨设备、收银吧台、
+ * 绿植与灯光墙面，摆成什么样，店里就照什么样营业。
+ * 状态挂门店对象本身（store.decor3d，随门店表进档）：没应用过的店没有这个
+ * 字段，来客系数恒 1，开局数字与旧档一模一样；应用过的店按摆法算出的
+ * 来客系数走 decor3dTrafficFactor 一个出口，供经营结算乘入。
+ * 钱只走 GAME.mut.money.spend：应用时按「整店造价 − 上次已付造价」的差额
+ * 真扣现金（摆得更便宜不退钱，差额为 0 不扣）；预检不过一分钱不动、
+ * 店里什么都不改。摆法模板存在 GAME.state.decorTemplates，随档走。
+ * 界面文案只写店里世界的事（摆什么、花多少钱、客人走得顺不顺），
+ * 不写实现口径。就绪旗 DECOR3D_READY：函数声明会提升、var 初始化不会，
+ * 守卫只认它。
+ */
+var DECOR3D_READY = false;
+
+/* ================= 参数区（v2.90 定案，函数内不散写） ================= */
+var DECOR3D_COLS = 14;                 // 店堂地面横向格数
+var DECOR3D_ROWS = 10;                 // 店堂地面纵向格数（z=0 后厨一侧，z=9 店门一侧）
+var DECOR3D_PARAMS = {
+  /* 预算限额 = 150000 + 面积×600，取整到千。160㎡ → ¥246,000。 */
+  budgetBase: 150000, budgetPerSqm: 600, budgetRound: 1000, areaDefault: 160,
+  /* 动线通畅度：占地率、从店门出发走得到多少地面、窄口多少，三样合算。
+   * 空店 100；默认摆法 87；摆满堵死显著低。 */
+  flowOccStart: 0.45, flowOccPow: 1.2, flowOccK: 72,
+  flowReachK: 55, flowNarrowK: 25,
+  flowEntranceOne: 8, flowEntranceBoth: 18, flowKitchenCut: 12,
+  /* 翻台率加成：动线越顺、座位疏密越接近每格 0.34 座，翻台越快。 */
+  turnFlowBase: 62, turnFlowK: 0.0042, turnDensityIdeal: 0.34, turnDensityK: 0.18,
+  turnMin: -0.05, turnMax: 0.20,
+  /* 环境舒适度：空店 3 分，软装绿植灯光越到位越往 5 分靠，边际递减。 */
+  comfortBase: 3, comfortSpan: 2, comfortScale: 1.15,
+  /* 日客流上限：每座每天约 5.8 人次，翻台快慢再乘一截。 */
+  dailyPerSeat: 5.8,
+  /* 来客系数：以默认摆法为原点校准（默认摆法恒约 1.00，开局不突变），
+   * 动线/舒适/翻台比默认好就来客多一截，反之少一截，钳 0.92–1.10。 */
+  trafficFlow0: 87, trafficComfort0: 4.68, trafficTurn0: 0.1032,
+  trafficFlowK: 0.0022, trafficComfortK: 0.03, trafficTurnK: 0.35,
+  trafficMin: 0.92, trafficMax: 1.10,
+  templateCap: 12,                     // 摆法模板最多存 12 套
+};
+
+/* 家具与设备库：cat 五类 seats 桌椅卡座 / kitchen 后厨设备 /
+ * counter 收银吧台 / green 软装绿植 / light 灯光墙面。
+ * w/d 为占地格数（rot 90/270 时互换）；comfort 为舒适加分；
+ * price 为单件造价（元），seats 为座位数。 */
+var DECOR3D_CATALOG = [
+  { id: 'booth4',     cat: 'seats',   name: '原木四人卡座',   price: 2400,  seats: 4, w: 2, d: 2, comfort: 0.12, desc: '靠墙一格一格坐，聊天不吵' },
+  { id: 'table2',     cat: 'seats',   name: '原木双人桌椅',   price: 1200,  seats: 2, w: 2, d: 1, comfort: 0.05, desc: '占地小，翻台快' },
+  { id: 'boothRound', cat: 'seats',   name: '半圆合围桌卡座', price: 3800,  seats: 6, w: 3, d: 2, comfort: 0.15, desc: '一家人围坐，私密性好' },
+  { id: 'stool',      cat: 'seats',   name: '高脚吧台椅',     price: 450,   seats: 1, w: 1, d: 1, comfort: 0.02, desc: '一人食不占桌' },
+  { id: 'booth6',     cat: 'seats',   name: '六人长卡座',     price: 4600,  seats: 6, w: 3, d: 2, comfort: 0.14, desc: '聚餐拼桌，坐得开' },
+  { id: 'table4',     cat: 'seats',   name: '四人方桌',       price: 2600,  seats: 4, w: 2, d: 2, comfort: 0.08, desc: '正餐家常，摆盘宽敞' },
+  { id: 'stove',      cat: 'kitchen', name: '商用猛火灶台',   price: 12800, seats: 0, w: 3, d: 1, comfort: 0.00, desc: '火力足，出餐快' },
+  { id: 'fridge',     cat: 'kitchen', name: '双门冷藏柜',     price: 9600,  seats: 0, w: 2, d: 1, comfort: 0.00, desc: '食材保鲜，取用顺手' },
+  { id: 'prep',       cat: 'kitchen', name: '切配工作台',     price: 5200,  seats: 0, w: 2, d: 1, comfort: 0.01, desc: '切配摆盘一条线' },
+  { id: 'sink',       cat: 'kitchen', name: '双槽洗碗池',     price: 4800,  seats: 0, w: 2, d: 1, comfort: 0.00, desc: '洗消分区，干净利落' },
+  { id: 'oven',       cat: 'kitchen', name: '商用烤箱',       price: 11800, seats: 0, w: 2, d: 1, comfort: 0.01, desc: '烘烤出品，香气招客' },
+  { id: 'cashier',    cat: 'counter', name: '智能收银主吧台', price: 8800,  seats: 0, w: 3, d: 1, comfort: 0.03, desc: '点单结账快，队伍不堵门' },
+  { id: 'bar',        cat: 'counter', name: '酒水吧台',       price: 7600,  seats: 0, w: 3, d: 1, comfort: 0.06, desc: '现调饮品，配高脚椅' },
+  { id: 'display',    cat: 'counter', name: '冷藏展示柜',     price: 6800,  seats: 0, w: 2, d: 1, comfort: 0.04, desc: '甜品凉菜看得见，顺手加单' },
+  { id: 'pickup',     cat: 'counter', name: '外卖取餐台',     price: 4200,  seats: 0, w: 2, d: 1, comfort: 0.02, desc: '骑手取餐不进堂食区' },
+  { id: 'shelf',      cat: 'green',   name: '隔断绿植书架',   price: 1600,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '隔出小天地，隐私更好' },
+  { id: 'plant',      cat: 'green',   name: '落地绿植',       price: 650,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '角落添生气' },
+  { id: 'planter',    cat: 'green',   name: '花槽隔断',       price: 1900,  seats: 0, w: 2, d: 1, comfort: 0.10, desc: '分区又养眼' },
+  { id: 'sofa',       cat: 'green',   name: '等位沙发',       price: 3600,  seats: 2, w: 2, d: 1, comfort: 0.12, desc: '等位坐得住，不流失' },
+  { id: 'pendant',    cat: 'light',   name: '吊灯',           price: 950,   seats: 0, w: 1, d: 1, comfort: 0.08, desc: '暖光打在桌面上，菜更香' },
+  { id: 'brandwall',  cat: 'light',   name: '品牌形象墙',     price: 6800,  seats: 0, w: 3, d: 1, comfort: 0.10, desc: '进门第一眼就认出招牌' },
+  { id: 'neon',       cat: 'light',   name: '霓虹灯牌',       price: 2900,  seats: 0, w: 2, d: 1, comfort: 0.06, desc: '夜里老远看得见' },
+];
+var DECOR3D_CATS = [
+  { id: 'seats', name: '桌椅卡座' },
+  { id: 'kitchen', name: '后厨设备' },
+  { id: 'counter', name: '收银吧台' },
+  { id: 'green', name: '软装绿植' },
+  { id: 'light', name: '灯光墙面' },
+];
+
+var _d3ById = Object.create(null);
+DECOR3D_CATALOG.forEach(function (c) { _d3ById[c.id] = c; });
+var _d3UidSeq = 0;
+
+function _d3Clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+function _d3Num(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : dft; }
+function _d3R2(v) { return Math.round(v * 100) / 100; }
+function _d3R4(v) { return Math.round(v * 10000) / 10000; }
+function _d3Day() {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
+  try { if (typeof gDay === 'number') return gDay; } catch (e) {}
+  return 214;
+}
+function _d3Money(n) {
+  try { if (typeof fmt === 'function') return fmt(n); } catch (e) {}
+  return '¥' + Math.round(n || 0).toLocaleString();
+}
+function _d3Esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+/* 现金读数：known=false 表示账本还没接上，此时不预检、交给扣款那一步判。 */
+function _d3CashInfo() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel && typeof GAME.sel.cash === 'function') {
+      return { known: true, cash: GAME.sel.cash() || 0 };
+    }
+  } catch (e) {}
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.money &&
+        typeof GAME.state.money.cash === 'number') {
+      return { known: true, cash: GAME.state.money.cash };
+    }
+  } catch (e) {}
+  return { known: false, cash: 0 };
+}
+function _d3Feed(text) {
+  try { if (typeof feedAdd === 'function') feedAdd('运营管理中心', '门店', text, '经营'); } catch (e) {}
+}
+function _d3Emit(store) {
+  try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('storeops', { type: 'decor3d', storeId: store && store.id }); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('stores', { type: 'decor3d', storeId: store && store.id }); } catch (e) {}
+}
+function _d3NewUid(items) {
+  var taken = {};
+  (items || []).forEach(function (it) { if (it && it.uid != null) taken[String(it.uid)] = true; });
+  var uid;
+  do {
+    _d3UidSeq += 1;
+    uid = 'd3_' + Date.now().toString(36) + '_' + _d3UidSeq;
+  } while (taken[uid]);
+  return uid;
+}
+function _d3CloneItems(items) {
+  return (items || []).map(function (it) {
+    return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
+  });
+}
+/* 一件家具实际占的格子尺寸：rot 90/270 时宽深互换。 */
+function _d3Foot(item) {
+  var c = item && _d3ById[item.id];
+  if (!c) return null;
+  var rot = ((item.rot || 0) % 360 + 360) % 360;
+  return (rot === 90 || rot === 270) ? { w: c.d, d: c.w } : { w: c.w, d: c.d };
+}
+function _d3BudgetLimit(store) {
+  var P = DECOR3D_PARAMS;
+  var area = _d3Num(store && store.area, 0);
+  if (!(area > 0)) area = P.areaDefault;
+  var raw = P.budgetBase + area * P.budgetPerSqm;
+  return Math.round(raw / P.budgetRound) * P.budgetRound;
+}
+
+/* ================= 默认摆法 =================
+ * 后厨一排靠后墙，收银台靠店门右侧，卡座桌椅分区摆，绿植点缀，
+ * 店门（底边中部两格）留空，进门一路能走到后厨。总座位 49。 */
+function decor3dDefaultLayout(store) {
+  var spec = [
+    /* 后厨一排（z=0）+ 品牌墙 */
+    ['stove', 0, 0], ['prep', 3, 0], ['sink', 5, 0], ['oven', 7, 0],
+    ['fridge', 9, 0], ['brandwall', 11, 0],
+    /* 出品与吧台一排（z=1） */
+    ['display', 0, 1], ['pickup', 2, 1], ['bar', 5, 1], ['shelf', 9, 1],
+    ['plant', 12, 1], ['pendant', 13, 1],
+    /* 通道两侧花槽 + 吧台高脚椅（z=2） */
+    ['planter', 0, 2], ['stool', 5, 2], ['stool', 6, 2], ['stool', 7, 2],
+    ['planter', 12, 2],
+    /* 堂食上半区 */
+    ['booth4', 0, 3], ['table4', 3, 3], ['boothRound', 6, 3], ['table2', 10, 3],
+    ['booth4', 12, 4], ['table2', 10, 5],
+    /* 堂食下半区 */
+    ['booth6', 0, 6], ['table2', 4, 6], ['booth4', 8, 6], ['plant', 13, 6],
+    ['table2', 11, 7],
+    ['booth4', 0, 8], ['table2', 4, 8], ['table2', 8, 8], ['sofa', 11, 8],
+    /* 收银台靠店门右侧，店门两格（x=6,7 / z=9）留空 */
+    ['cashier', 11, 9],
+  ];
+  return spec.map(function (s, i) {
+    return { uid: 'd3_def_' + (i + 1), id: s[0], x: s[1], z: s[2], rot: 0 };
+  });
+}
+
+/* ================= 摆法校验 =================
+ * 查：不是数组、件数异常、未知家具、坐标/朝向不对、越界、重叠、uid 重复。
+ * 纯函数，不动任何状态。 */
+function decor3dValidate(items) {
+  if (!Array.isArray(items)) return { ok: false, reason: '这套摆法读不出来，请重新摆一次。' };
+  if (items.length > DECOR3D_COLS * DECOR3D_ROWS) {
+    return { ok: false, reason: '店里摆得太满了，先撤掉几件再说。' };
+  }
+  var grid = Object.create(null), uids = Object.create(null);
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (!it || typeof it !== 'object') return { ok: false, reason: '有一件家具摆得不对劲，请重新摆一次。' };
+    var c = _d3ById[it.id];
+    if (!c) return { ok: false, reason: '有一件家具不在店里的家具库里，请把它撤掉。' };
+    if (it.uid != null) {
+      if (uids[String(it.uid)]) return { ok: false, reason: '有两件家具重了号，请重新摆一次。' };
+      uids[String(it.uid)] = true;
+    }
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) {
+      return { ok: false, reason: '「' + c.name + '」的朝向不对，只能横着或竖着摆。' };
+    }
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) {
+      return { ok: false, reason: '「' + c.name + '」没落在格子上，请挪正了再放。' };
+    }
+    var f = _d3Foot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > DECOR3D_COLS || it.z + f.d > DECOR3D_ROWS) {
+      return { ok: false, reason: '「' + c.name + '」摆到店外去了，请往里挪一挪。' };
+    }
+    for (var dz = 0; dz < f.d; dz++) {
+      for (var dx = 0; dx < f.w; dx++) {
+        var k = (it.x + dx) + ',' + (it.z + dz);
+        if (grid[k]) return { ok: false, reason: '「' + c.name + '」和别的家具叠在一起了，请换个位置。' };
+        grid[k] = true;
+      }
+    }
+  }
+  return { ok: true, reason: '' };
+}
+
+/* ================= 摆法测算（纯函数） =================
+ * 动线通畅度：占地率 + 从店门出发能走到的地面占比（走不到的角落扣分）
+ * + 窄口占比（四邻三面被堵的格子，通道宽度的近似）+ 店门/后厨被堵扣分。
+ * 其余口径见参数区注释。未知家具不计价、不占地。 */
+function decor3dMetrics(items, store) {
+  var P = DECOR3D_PARAMS;
+  var list = Array.isArray(items) ? items : [];
+  var cost = 0, seats = 0, comfortSum = 0;
+  var occ = [], x, z, i;
+  for (z = 0; z < DECOR3D_ROWS; z++) { occ.push([]); for (x = 0; x < DECOR3D_COLS; x++) occ[z].push(false); }
+  var occCells = 0;
+  for (i = 0; i < list.length; i++) {
+    var it = list[i], c = it && _d3ById[it.id];
+    if (!c) continue;
+    cost += c.price;
+    seats += c.seats;
+    comfortSum += c.comfort;
+    var f = _d3Foot(it);
+    for (var dz = 0; dz < f.d; dz++) {
+      for (var dx = 0; dx < f.w; dx++) {
+        var cx = it.x + dx, cz = it.z + dz;
+        if (cx >= 0 && cx < DECOR3D_COLS && cz >= 0 && cz < DECOR3D_ROWS && !occ[cz][cx]) {
+          occ[cz][cx] = true;
+          occCells += 1;
+        }
+      }
+    }
+  }
+  var totalCells = DECOR3D_COLS * DECOR3D_ROWS;
+  var freeCells = totalCells - occCells;
+  var occRate = occCells / totalCells;
+
+  /* 从店门两格出发走地面；店门被堵时改从底边任意空位出发并扣分。 */
+  var doorX = [DECOR3D_COLS / 2 - 1, DECOR3D_COLS / 2], doorZ = DECOR3D_ROWS - 1;
+  var doorBlocked = (occ[doorZ][doorX[0]] ? 1 : 0) + (occ[doorZ][doorX[1]] ? 1 : 0);
+  var seen = [], queue = [];
+  for (z = 0; z < DECOR3D_ROWS; z++) { seen.push([]); for (x = 0; x < DECOR3D_COLS; x++) seen[z].push(false); }
+  function seed(sx, sz) {
+    if (sx >= 0 && sx < DECOR3D_COLS && sz >= 0 && sz < DECOR3D_ROWS && !occ[sz][sx] && !seen[sz][sx]) {
+      seen[sz][sx] = true;
+      queue.push([sx, sz]);
+    }
+  }
+  seed(doorX[0], doorZ); seed(doorX[1], doorZ);
+  if (!queue.length) { for (x = 0; x < DECOR3D_COLS; x++) seed(x, doorZ); }
+  var reached = 0, kitchenReached = false;
+  while (queue.length) {
+    var cur = queue.shift();
+    reached += 1;
+    if (cur[1] <= 1) kitchenReached = true;
+    seed(cur[0] + 1, cur[1]); seed(cur[0] - 1, cur[1]);
+    seed(cur[0], cur[1] + 1); seed(cur[0], cur[1] - 1);
+  }
+  var reachFrac = freeCells > 0 ? reached / freeCells : 0;
+
+  /* 窄口：空地四邻里三面以上被家具堵住，走过去要侧身。 */
+  var narrow = 0;
+  for (z = 0; z < DECOR3D_ROWS; z++) {
+    for (x = 0; x < DECOR3D_COLS; x++) {
+      if (occ[z][x]) continue;
+      var blocked = 0;
+      if (x + 1 < DECOR3D_COLS && occ[z][x + 1]) blocked += 1;
+      if (x - 1 >= 0 && occ[z][x - 1]) blocked += 1;
+      if (z + 1 < DECOR3D_ROWS && occ[z + 1][x]) blocked += 1;
+      if (z - 1 >= 0 && occ[z - 1][x]) blocked += 1;
+      if (blocked >= 3) narrow += 1;
+    }
+  }
+  var narrowFrac = freeCells > 0 ? narrow / freeCells : 1;
+
+  var flow;
+  if (freeCells === 0) {
+    flow = 4;
+  } else {
+    flow = 100
+      - Math.pow(Math.max(0, occRate - P.flowOccStart), P.flowOccPow) * P.flowOccK
+      - (1 - reachFrac) * P.flowReachK
+      - narrowFrac * P.flowNarrowK
+      - (doorBlocked === 2 ? P.flowEntranceBoth : doorBlocked === 1 ? P.flowEntranceOne : 0)
+      - (kitchenReached ? 0 : P.flowKitchenCut);
+    flow = Math.round(_d3Clamp(flow, 0, 100));
+  }
+
+  var turnover = 0;
+  if (seats > 0) {
+    var density = seats / totalCells;
+    turnover = _d3Clamp(
+      (flow - P.turnFlowBase) * P.turnFlowK - Math.abs(density - P.turnDensityIdeal) * P.turnDensityK,
+      P.turnMin, P.turnMax);
+  }
+  var comfort = _d3Clamp(
+    P.comfortBase + P.comfortSpan * (1 - Math.exp(-comfortSum / P.comfortScale)), 0, 5);
+  var dailyCap = seats > 0 ? Math.round(seats * P.dailyPerSeat * (1 + turnover)) : 0;
+  var trafficFactor = _d3Clamp(
+    1 + (flow - P.trafficFlow0) * P.trafficFlowK
+      + (comfort - P.trafficComfort0) * P.trafficComfortK
+      + (turnover - P.trafficTurn0) * P.trafficTurnK,
+    P.trafficMin, P.trafficMax);
+
+  return {
+    cost: cost,
+    seats: seats,
+    flow: flow,
+    turnover: _d3R4(turnover),
+    comfort: _d3R2(comfort),
+    dailyCap: dailyCap,
+    budgetLimit: _d3BudgetLimit(store),
+    trafficFactor: _d3R4(trafficFactor),
+  };
+}
+
+/* ================= 应用摆法 =================
+ * 预检全过才动钱：摆法合法 → 整店造价不超预算限额 → 差额不超过账上现金。
+ * charged = max(0, 整店造价 − 上次已付造价)，真扣现金；摆得比上次便宜
+ * 不退钱。失败零副作用：不扣钱、不改店。 */
+function decor3dApply(store, items) {
+  if (!store || typeof store !== 'object') {
+    return { ok: false, reason: '没找到这家店，请回门店列表重新进来。' };
+  }
+  var v = decor3dValidate(items);
+  if (!v.ok) return { ok: false, reason: v.reason };
+  var metrics = decor3dMetrics(items, store);
+  if (metrics.cost > metrics.budgetLimit) {
+    return { ok: false, reason: '这套摆法造价 ' + _d3Money(metrics.cost) + '，超过这家店 ' +
+      _d3Money(metrics.budgetLimit) + ' 的装修预算，先撤掉几件贵的再应用。' };
+  }
+  var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
+    isFinite(store.decor3d.appliedCost)) ? Math.max(0, store.decor3d.appliedCost) : 0;
+  var charged = Math.max(0, metrics.cost - prevCost);
+  if (charged > 0) {
+    var cash = _d3CashInfo();
+    if (cash.known && cash.cash < charged) {
+      return { ok: false, reason: '账上现金只有 ' + _d3Money(cash.cash) + '，这次应用要补 ' +
+        _d3Money(charged) + '，还差 ' + _d3Money(charged - cash.cash) + '，等现金宽裕些再摆。' };
+    }
+    var spent = false;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
+          typeof GAME.mut.money.spend === 'function') {
+        spent = GAME.mut.money.spend(charged, (store.name || '门店') + '3D装修');
+      }
+    } catch (e) { spent = false; }
+    if (!spent) {
+      return { ok: false, reason: '账上现金不够补这次的 ' + _d3Money(charged) + '，摆法还没应用，店里照旧营业。' };
+    }
+  }
+  var savedItems = _d3CloneItems(items);
+  savedItems.forEach(function (it) { if (it.uid == null) it.uid = _d3NewUid(savedItems); });
+  store.decor3d = {
+    items: savedItems,
+    appliedCost: metrics.cost,
+    metrics: {
+      cost: metrics.cost, seats: metrics.seats, flow: metrics.flow,
+      turnover: metrics.turnover, comfort: metrics.comfort,
+      dailyCap: metrics.dailyCap, budgetLimit: metrics.budgetLimit,
+      trafficFactor: metrics.trafficFactor,
+    },
+    appliedDay: _d3Day(),
+  };
+  _d3Feed((store.name || '门店') + '照新摆法重新布置了店堂，' + metrics.seats + ' 个座位，动线通畅度 ' +
+    metrics.flow + (charged > 0 ? '，这次补了 ' + _d3Money(charged) + '。' : '，没再花钱。'));
+  _d3Emit(store);
+  return { ok: true, charged: charged, metrics: metrics };
+}
+
+/* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按快照钳 0.92–1.10。 */
+function decor3dTrafficFactor(store) {
+  if (!store || !store.decor3d || typeof store.decor3d !== 'object') return 1;
+  var m = store.decor3d.metrics;
+  var tf = (m && typeof m.trafficFactor === 'number' && isFinite(m.trafficFactor))
+    ? m.trafficFactor
+    : decor3dMetrics(store.decor3d.items, store).trafficFactor;
+  return _d3Clamp(tf, DECOR3D_PARAMS.trafficMin, DECOR3D_PARAMS.trafficMax);
+}
+
+/* 懒种子清洗：旧档没有 decor3d 就不写（保持未应用、来客恒 1）；
+ * 有则把坏数据洗干净——不认识的家具、越界重叠的件逐件剔除，
+ * 已付造价与测算快照按清洗后的摆法对齐，不凭空造钱。 */
+function decor3dEnsure(store) {
+  if (!store || typeof store !== 'object') return store;
+  if (!store.decor3d) return store;
+  if (typeof store.decor3d !== 'object' || Array.isArray(store.decor3d)) {
+    delete store.decor3d;
+    return store;
+  }
+  var d = store.decor3d;
+  var raw = Array.isArray(d.items) ? d.items : [];
+  var clean = [], uids = {};
+  for (var i = 0; i < raw.length; i++) {
+    var it = raw[i];
+    if (!it || typeof it !== 'object' || !_d3ById[it.id]) continue;
+    var rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    var cand = {
+      uid: (it.uid != null && !uids[String(it.uid)]) ? it.uid : _d3NewUid(clean),
+      id: it.id,
+      x: Math.floor(_d3Num(it.x, -99)),
+      z: Math.floor(_d3Num(it.z, -99)),
+      rot: rot,
+    };
+    if (!decor3dValidate(clean.concat([cand])).ok) continue;
+    uids[String(cand.uid)] = true;
+    clean.push(cand);
+  }
+  var metrics = decor3dMetrics(clean, store);
+  var appliedCost = _d3Num(d.appliedCost, NaN);
+  d.items = clean;
+  /* 已付造价认原数（摆便宜了不退钱），但封顶到预算限额，坏档写出天价也不占便宜 */
+  d.appliedCost = (isFinite(appliedCost) && appliedCost >= 0)
+    ? Math.min(appliedCost, Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
+  d.metrics = metrics;
+  d.appliedDay = (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) && d.appliedDay > 0)
+    ? Math.floor(d.appliedDay) : _d3Day();
+  return store;
+}
+
+/* ================= 界面：全屏摆店 =================
+ * 顶部标题与工具条、右侧家具库、底部数据条，照参考图的样子。
+ * 编辑中的摆法是副本，点「应用装修」之前不动店里一分一毫。
+ * 左键拖动转视角、滚轮缩放、右键拖动挪视角；点家具卡再点地面放下，
+ * 点已摆的家具浮出旋转/拆除。关掉界面就停下画面，不拖慢经营。 */
+var _d3CatColor = { seats: '#2e8b6e', kitchen: '#7a8699', counter: '#b07a3f', green: '#4c9a4c', light: '#c9a227' };
+
+function _d3Templates() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state) {
+      if (!Array.isArray(GAME.state.decorTemplates)) GAME.state.decorTemplates = [];
+      return GAME.state.decorTemplates;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function openDecor3D(store) {
+  if (!store || typeof store !== 'object') return false;
+  if (typeof document === 'undefined') return false;
+  decor3dEnsure(store);
+  var old = document.getElementById('decor3dRoot');
+  if (old) { if (old._d3Close) old._d3Close(); else old.remove(); }
+
+  var S = {
+    store: store,
+    items: (store.decor3d && Array.isArray(store.decor3d.items))
+      ? _d3CloneItems(store.decor3d.items) : decor3dDefaultLayout(store),
+    appliedCost: (store.decor3d && typeof store.decor3d.appliedCost === 'number')
+      ? store.decor3d.appliedCost : 0,
+    cat: 'seats',
+    placingId: null, placingRot: 0, ghostCell: null, ghostOk: false,
+    selectedUid: null,
+    snap: true, heat: false, roam: false,
+    undoStack: [], redoStack: [],
+    closed: false,
+  };
+
+  var root = document.createElement('div');
+  root.id = 'decor3dRoot';
+  root.innerHTML =
+    '<style>' +
+    '#decor3dRoot{position:fixed;inset:0;z-index:1200;background:#081426;color:#dcebf7;' +
+    'font-family:"PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}' +
+    '#decor3dRoot *{box-sizing:border-box}' +
+    '.d3-top{display:flex;align-items:center;gap:14px;padding:10px 16px;background:linear-gradient(180deg,#10263f,#0b1c30);border-bottom:1px solid #1e3a56;flex-wrap:wrap}' +
+    '.d3-title{font-size:19px;font-weight:700;letter-spacing:.5px}' +
+    '.d3-store{color:#8fd8f2;font-size:13px;border:1px solid #24506e;border-radius:14px;padding:3px 10px}' +
+    '.d3-tools{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}' +
+    '.d3-btn{background:#14304c;color:#cfe6f5;border:1px solid #26506f;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}' +
+    '.d3-btn:hover{background:#1a3f61}.d3-btn.on{background:#0e6d8c;border-color:#35c4e8;color:#fff}' +
+    '.d3-btn:disabled{opacity:.4;cursor:default}' +
+    '.d3-main{flex:1;display:flex;min-height:0}' +
+    '.d3-stage{flex:1;position:relative;min-width:0;background:radial-gradient(120% 100% at 50% 0%,#123152 0%,#081426 70%)}' +
+    '.d3-stage canvas{display:block}' +
+    '.d3-hint{position:absolute;z-index:5;left:50%;top:12px;transform:translateX(-50%);background:rgba(8,24,42,.88);' +
+    'border:1px solid #2b5a7d;border-radius:16px;padding:6px 14px;font-size:13px;display:none;align-items:center;gap:10px;white-space:nowrap}' +
+    '.d3-selbar{position:absolute;background:rgba(8,24,42,.92);border:1px solid #35c4e8;border-radius:10px;' +
+    'padding:6px 8px;display:none;align-items:center;gap:8px;font-size:13px;transform:translate(-50%,-130%);white-space:nowrap;z-index:5}' +
+    '.d3-loading{position:absolute;z-index:4;inset:0;display:flex;align-items:center;justify-content:center;color:#9fc6dd;font-size:15px;text-align:center;padding:20px}' +
+    '.d3-side{width:318px;flex:none;background:#0d2138;border-left:1px solid #1e3a56;display:flex;flex-direction:column;min-height:0}' +
+    '.d3-side h3{margin:12px 14px 8px;font-size:16px}' +
+    '.d3-tabs{display:flex;gap:4px;padding:0 10px;flex-wrap:wrap}' +
+    '.d3-tab{background:transparent;color:#9fc6dd;border:none;border-bottom:2px solid transparent;padding:6px 7px;cursor:pointer;font-size:13px}' +
+    '.d3-tab.on{color:#35c4e8;border-bottom-color:#35c4e8;font-weight:700}' +
+    '.d3-cards{flex:1;overflow-y:auto;padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}' +
+    '.d3-card{background:#122c47;border:1px solid #234a6b;border-radius:10px;padding:10px;cursor:pointer;text-align:left;color:#dcebf7;width:100%}' +
+    '.d3-card:hover{border-color:#35c4e8}.d3-card.on{border-color:#35c4e8;background:#0e3a54;box-shadow:0 0 0 1px #35c4e8 inset}' +
+    '.d3-swatch{height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700;color:rgba(255,255,255,.92);margin-bottom:8px}' +
+    '.d3-card .nm{font-size:14px;font-weight:700;line-height:1.3}' +
+    '.d3-card .pr{color:#f2c14e;font-size:13px;margin-top:3px}' +
+    '.d3-card .ds{color:#9fc6dd;font-size:12px;margin-top:2px;line-height:1.45}' +
+    '.d3-tpl{border-top:1px solid #1e3a56;padding:10px 14px;max-height:150px;overflow-y:auto}' +
+    '.d3-tpl h4{margin:0 0 8px;font-size:13px;color:#9fc6dd}' +
+    '.d3-tplrow{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px}' +
+    '.d3-tplrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.d3-bottom{display:flex;align-items:center;gap:18px;padding:10px 16px;background:#0b1c30;border-top:1px solid #1e3a56;flex-wrap:wrap}' +
+    '.d3-stats{display:flex;gap:20px;flex-wrap:wrap;font-size:13px;color:#9fc6dd}' +
+    '.d3-stats b{color:#fff;font-size:15px}' +
+    '.d3-stats .gold{color:#f2c14e}.d3-stats .bad{color:#ff7a6b}' +
+    '.d3-bar{width:150px;height:6px;background:#1c3a57;border-radius:3px;overflow:hidden;display:inline-block;vertical-align:middle;margin-left:6px}' +
+    '.d3-bar i{display:block;height:100%;background:#35c4e8}' +
+    '.d3-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}' +
+    '.d3-apply{background:linear-gradient(180deg,#f6c453,#e09a1f);color:#3a2703;border:none;border-radius:8px;padding:8px 18px;font-weight:700;cursor:pointer;font-size:14px}' +
+    '.d3-save{background:#0e6d8c;color:#fff;border:1px solid #35c4e8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}' +
+    '.d3-toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(8,24,42,.94);' +
+    'border:1px solid #35c4e8;border-radius:10px;padding:9px 16px;font-size:14px;display:none;max-width:86%;text-align:center;z-index:6}' +
+    '@media (max-width:900px){.d3-side{width:240px}.d3-title{font-size:16px}}' +
+    '</style>' +
+    '<div class="d3-top">' +
+      '<div class="d3-title">门店管理 · 3D门店装修与动线布局 · ' + _d3Esc(store.name || '门店') + '</div>' +
+      '<span class="d3-store">' + _d3Esc(store.name || '门店') +
+        (store.area ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
+      '<div class="d3-tools">' +
+        '<button class="d3-btn" data-act="iso">等轴视角</button>' +
+        '<button class="d3-btn" data-act="top">俯视动线</button>' +
+        '<button class="d3-btn" data-act="heat">客流热力</button>' +
+        '<button class="d3-btn on" data-act="snap">网格吸附：开</button>' +
+        '<button class="d3-btn" data-act="roam">3D漫游</button>' +
+        '<button class="d3-btn" data-act="close">关闭 ✕</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="d3-main">' +
+      '<div class="d3-stage" id="d3Stage">' +
+        '<div class="d3-loading" id="d3Loading">正在把店堂搬进来…</div>' +
+        '<div class="d3-hint" id="d3Hint"></div>' +
+        '<div class="d3-selbar" id="d3Selbar"></div>' +
+        '<div class="d3-toast" id="d3Toast"></div>' +
+      '</div>' +
+      '<div class="d3-side">' +
+        '<h3>装修家具与设备库</h3>' +
+        '<div class="d3-tabs" id="d3Tabs"></div>' +
+        '<div class="d3-cards" id="d3Cards"></div>' +
+        '<div class="d3-tpl"><h4>已存摆法模板（点名字套用到这家店）</h4><div id="d3Tpls"></div></div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="d3-bottom">' +
+      '<div class="d3-stats" id="d3Stats"></div>' +
+      '<div class="d3-actions">' +
+        '<button class="d3-btn" data-act="undo">撤销</button>' +
+        '<button class="d3-btn" data-act="redo">重做</button>' +
+        '<button class="d3-save" data-act="template">保存模板</button>' +
+        '<button class="d3-apply" data-act="apply">应用装修</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(root);
+
+  function $(id) { return root.querySelector('#' + id); }
+  var toastTimer = null;
+  function toast(text) {
+    var el = $('d3Toast');
+    el.textContent = text;
+    el.style.display = 'block';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = 'none'; }, 4200);
+  }
+  function metrics() { return decor3dMetrics(S.items, S.store); }
+  function pushUndo() {
+    S.undoStack.push(JSON.stringify(S.items));
+    if (S.undoStack.length > 50) S.undoStack.shift();
+    S.redoStack.length = 0;
+  }
+  function selectedItem() {
+    for (var i = 0; i < S.items.length; i++) if (String(S.items[i].uid) === String(S.selectedUid)) return S.items[i];
+    return null;
+  }
+
+  /* ---- 右侧家具库 ---- */
+  function renderTabs() {
+    $('d3Tabs').innerHTML = DECOR3D_CATS.map(function (c) {
+      return '<button class="d3-tab' + (S.cat === c.id ? ' on' : '') + '" data-cat="' + c.id + '">' + c.name + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('.d3-tab'), function (b) {
+      b.onclick = function () { S.cat = b.getAttribute('data-cat'); renderTabs(); renderCards(); };
+    });
+  }
+  function renderCards() {
+    var list = DECOR3D_CATALOG.filter(function (c) { return c.cat === S.cat; });
+    $('d3Cards').innerHTML = list.map(function (c) {
+      var attr = c.seats > 0 ? ('座位 ' + c.seats + ' 座') : c.desc;
+      return '<button class="d3-card' + (S.placingId === c.id ? ' on' : '') + '" data-id="' + c.id + '">' +
+        '<div class="d3-swatch" style="background:linear-gradient(145deg,' + _d3CatColor[c.cat] + ',#122c47)">' +
+          _d3Esc(c.name.charAt(0)) + '</div>' +
+        '<div class="nm">' + _d3Esc(c.name) + '</div>' +
+        '<div class="pr">造价 ' + _d3Money(c.price) + '</div>' +
+        '<div class="ds">' + _d3Esc(attr) + ' · 占地 ' + c.w + '×' + c.d + '</div>' +
+        (c.seats > 0 ? '<div class="ds">' + _d3Esc(c.desc) + '</div>' : '') +
+      '</button>';
+    }).join('');
+    Array.prototype.forEach.call(root.querySelectorAll('.d3-card'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-id');
+        if (S.placingId === id) { cancelPlacing(); return; }
+        S.placingId = id;
+        S.placingRot = 0;
+        S.selectedUid = null;
+        renderCards(); refreshHint(); refreshSelbar();
+        if (sceneApi) sceneApi.updateGhost();
+      };
+    });
+  }
+  function renderTemplates() {
+    var tpls = _d3Templates() || [];
+    $('d3Tpls').innerHTML = tpls.length ? tpls.map(function (t, i) {
+      return '<div class="d3-tplrow"><span class="nm">' + _d3Esc(t.name || ('模板' + (i + 1))) + '</span>' +
+        '<button class="d3-btn" data-tpl="' + i + '">套用</button>' +
+        '<button class="d3-btn" data-tpldel="' + i + '">删</button></div>';
+    }).join('') : '<div style="color:#9fc6dd;font-size:13px">还没存过模板，摆好一套点「保存模板」就能留着下次用。</div>';
+    Array.prototype.forEach.call(root.querySelectorAll('[data-tpl]'), function (b) {
+      b.onclick = function () {
+        var t = (_d3Templates() || [])[+b.getAttribute('data-tpl')];
+        if (!t || !Array.isArray(t.items)) return;
+        var v = decor3dValidate(t.items);
+        if (!v.ok) { toast('这套模板摆不进这家店：' + v.reason); return; }
+        pushUndo();
+        S.items = _d3CloneItems(t.items);
+        S.selectedUid = null; S.placingId = null;
+        afterItemsChange();
+        toast('已套用模板「' + (t.name || '') + '」，看着顺眼再点「应用装修」。');
+      };
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-tpldel]'), function (b) {
+      b.onclick = function () {
+        var arr = _d3Templates();
+        if (arr) arr.splice(+b.getAttribute('data-tpldel'), 1);
+        renderTemplates();
+      };
+    });
+  }
+
+  /* ---- 底部数据条 ---- */
+  function refreshStats() {
+    var m = metrics();
+    var charged = Math.max(0, m.cost - S.appliedCost);
+    var pct = m.budgetLimit > 0 ? Math.min(100, Math.round(m.cost / m.budgetLimit * 100)) : 0;
+    var flowWord = m.flow >= 90 ? '极佳' : m.flow >= 80 ? '顺畅' : m.flow >= 65 ? '略挤' : '拥堵';
+    var turnTxt = (m.turnover >= 0 ? '+' : '') + Math.round(m.turnover * 100) + '%';
+    $('d3Stats').innerHTML =
+      '<span>装修预算消耗 <b class="' + (m.cost > m.budgetLimit ? 'bad' : 'gold') + '">' + _d3Money(m.cost) +
+        '</b> / 限额 ' + _d3Money(m.budgetLimit) +
+        '<span class="d3-bar"><i style="width:' + pct + '%"></i></span> ' + pct + '%</span>' +
+      '<span>总座位数 <b>' + m.seats + '座</b></span>' +
+      '<span>动线通畅度 <b>' + m.flow + '（' + flowWord + '）</b></span>' +
+      '<span>预计翻台率加成 <b>' + turnTxt + '</b></span>' +
+      '<span>环境舒适度 <b>' + m.comfort.toFixed(1) + ' ★</b></span>' +
+      '<span>日均客流上限 <b>' + m.dailyCap + '人/日</b></span>' +
+      '<span>本次应用需补 <b class="gold">' + _d3Money(charged) + '</b></span>';
+    root.querySelector('[data-act="undo"]').disabled = !S.undoStack.length;
+    root.querySelector('[data-act="redo"]').disabled = !S.redoStack.length;
+  }
+  function refreshHint() {
+    var el = $('d3Hint');
+    if (!S.placingId) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    var c = _d3ById[S.placingId];
+    el.style.display = 'flex';
+    el.innerHTML = '<span>正在摆放「' + _d3Esc(c.name) + '」：点地面放下，拖动转视角</span>' +
+      '<button class="d3-btn" id="d3HintRot">旋转90°</button>' +
+      '<button class="d3-btn" id="d3HintCancel">取消</button>';
+    $('d3HintRot').onclick = function () {
+      S.placingRot = (S.placingRot + 90) % 360;
+      if (sceneApi) sceneApi.updateGhost();
+    };
+    $('d3HintCancel').onclick = cancelPlacing;
+  }
+  function refreshSelbar() {
+    var el = $('d3Selbar');
+    var it = selectedItem();
+    if (!it) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    var c = _d3ById[it.id];
+    el.style.display = 'flex';
+    el.innerHTML = '<span>' + _d3Esc(c.name) + '</span>' +
+      '<button class="d3-btn" id="d3SelRot">旋转90°</button>' +
+      '<button class="d3-btn" id="d3SelDel">拆除</button>' +
+      '<button class="d3-btn" id="d3SelOff">取消选中</button>';
+    $('d3SelRot').onclick = rotateSelected;
+    $('d3SelDel').onclick = removeSelected;
+    $('d3SelOff').onclick = function () { S.selectedUid = null; refreshSelbar(); if (sceneApi) sceneApi.refreshSelection(); };
+    if (sceneApi) sceneApi.positionSelbar();
+  }
+  function cancelPlacing() {
+    S.placingId = null; S.ghostCell = null;
+    renderCards(); refreshHint();
+    if (sceneApi) sceneApi.updateGhost();
+  }
+  function rotateSelected() {
+    var it = selectedItem();
+    if (!it) return;
+    var trial = _d3CloneItems(S.items);
+    for (var i = 0; i < trial.length; i++) {
+      if (String(trial[i].uid) === String(it.uid)) trial[i].rot = ((trial[i].rot || 0) + 90) % 360;
+    }
+    var v = decor3dValidate(trial);
+    if (!v.ok) { toast('转不过来：' + v.reason); return; }
+    pushUndo();
+    S.items = trial;
+    afterItemsChange();
+  }
+  function removeSelected() {
+    var it = selectedItem();
+    if (!it) return;
+    pushUndo();
+    S.items = S.items.filter(function (x) { return String(x.uid) !== String(it.uid); });
+    S.selectedUid = null;
+    afterItemsChange();
+    toast('已拆除「' + _d3ById[it.id].name + '」。');
+  }
+  function afterItemsChange() {
+    refreshStats(); refreshSelbar(); renderCards(); refreshHint();
+    if (sceneApi) sceneApi.rebuild();
+  }
+
+  /* ---- 顶部工具条与底部按钮 ---- */
+  var sceneApi = null;
+  Array.prototype.forEach.call(root.querySelectorAll('[data-act]'), function (b) {
+    b.onclick = function () {
+      var act = b.getAttribute('data-act');
+      if (act === 'close') closeDecor();
+      else if (act === 'iso') { if (sceneApi) sceneApi.viewIso(); }
+      else if (act === 'top') { if (sceneApi) sceneApi.viewTop(); }
+      else if (act === 'heat') {
+        S.heat = !S.heat;
+        b.classList.toggle('on', S.heat);
+        if (sceneApi) sceneApi.setHeat(S.heat);
+        toast(S.heat ? '热力图开着：越红的地方客人越爱往那儿走。' : '热力图关了。');
+      } else if (act === 'snap') {
+        S.snap = !S.snap;
+        b.textContent = '网格吸附：' + (S.snap ? '开' : '关');
+        b.classList.toggle('on', S.snap);
+        if (sceneApi) sceneApi.updateGhost();
+      } else if (act === 'roam') {
+        S.roam = !S.roam;
+        b.classList.toggle('on', S.roam);
+        if (sceneApi) sceneApi.setRoam(S.roam);
+      } else if (act === 'undo') {
+        if (!S.undoStack.length) return;
+        S.redoStack.push(JSON.stringify(S.items));
+        S.items = JSON.parse(S.undoStack.pop());
+        S.selectedUid = null;
+        afterItemsChange();
+      } else if (act === 'redo') {
+        if (!S.redoStack.length) return;
+        S.undoStack.push(JSON.stringify(S.items));
+        S.items = JSON.parse(S.redoStack.pop());
+        S.selectedUid = null;
+        afterItemsChange();
+      } else if (act === 'template') {
+        var arr = _d3Templates();
+        if (!arr) { toast('模板暂时存不了，请稍后再试。'); return; }
+        if (arr.length >= DECOR3D_PARAMS.templateCap) {
+          toast('模板已经存满 ' + DECOR3D_PARAMS.templateCap + ' 套，先删掉一套旧的再存。');
+          return;
+        }
+        var dft = (S.store.name || '门店') + '摆法' + (arr.length + 1);
+        var name = dft;
+        try {
+          var asked = window.prompt('给这套摆法起个名字', dft);
+          if (asked === null) return;
+          if (String(asked).trim()) name = String(asked).trim().slice(0, 24);
+        } catch (e) {}
+        arr.push({ name: name, items: _d3CloneItems(S.items), savedDay: _d3Day() });
+        renderTemplates();
+        toast('模板「' + name + '」存好了，下次开新店能直接套用。');
+      } else if (act === 'apply') {
+        var r = decor3dApply(S.store, S.items);
+        if (r.ok) {
+          S.appliedCost = r.metrics.cost;
+          refreshStats();
+          toast('装修已应用，店里照新样子营业。' +
+            (r.charged > 0 ? '这次补了 ' + _d3Money(r.charged) + '。' : '这次没再花钱。') +
+            '总座位 ' + r.metrics.seats + '，动线通畅度 ' + r.metrics.flow + '。');
+        } else {
+          toast('还没应用上：' + r.reason);
+        }
+      }
+    };
+  });
+  function onKey(e) {
+    if (S.closed) return;
+    if (e.key === 'Escape') {
+      if (S.placingId) cancelPlacing();
+      else if (S.selectedUid) { S.selectedUid = null; refreshSelbar(); if (sceneApi) sceneApi.refreshSelection(); }
+      else closeDecor();
+    } else if ((e.key === 'r' || e.key === 'R') && S.placingId) {
+      S.placingRot = (S.placingRot + 90) % 360;
+      if (sceneApi) sceneApi.updateGhost();
+    } else if ((e.key === 'r' || e.key === 'R') && S.selectedUid) {
+      rotateSelected();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && S.selectedUid) {
+      removeSelected();
+    }
+  }
+  document.addEventListener('keydown', onKey);
+
+  function closeDecor() {
+    if (S.closed) return;
+    S.closed = true;
+    document.removeEventListener('keydown', onKey);
+    if (toastTimer) clearTimeout(toastTimer);
+    if (sceneApi) sceneApi.dispose();
+    if (root.parentNode) root.parentNode.removeChild(root);
+  }
+  root._d3Close = closeDecor;
+
+  renderTabs(); renderCards(); renderTemplates(); refreshStats();
+
+  /* ---- 店堂画面：按需画，拖动/漫游时才动 ---- */
+  var stage = $('d3Stage');
+  import('three').then(function (THREE) {
+    if (S.closed) return;
+    sceneApi = _d3BuildScene(THREE, stage, S, {
+      toast: toast,
+      onPlace: function (cell) {
+        var c = _d3ById[S.placingId];
+        var cand = { uid: _d3NewUid(S.items), id: S.placingId, x: cell.x, z: cell.z, rot: S.placingRot };
+        var v = decor3dValidate(S.items.concat([cand]));
+        if (!v.ok) { toast('放不下：' + v.reason); return; }
+        pushUndo();
+        S.items.push(cand);
+        S.placingId = null;
+        S.selectedUid = cand.uid;
+        afterItemsChange();
+        toast('「' + c.name + '」摆好了，造价 ' + _d3Money(c.price) + '。');
+      },
+      onPick: function (uid) {
+        S.selectedUid = uid;
+        refreshSelbar();
+        if (sceneApi) sceneApi.refreshSelection();
+      },
+      selbarEl: $('d3Selbar'),
+    });
+    var loading = $('d3Loading');
+    if (loading) loading.style.display = 'none';
+  }).catch(function () {
+    var loading = $('d3Loading');
+    if (loading) loading.textContent = '店堂画面没能打开，家具库和数据还在。可以先关掉，稍后再进来摆。';
+  });
+
+  return true;
+}
+
+/* 店堂画面本体：轨道视角自己实现（左键转、滚轮缩放、右键挪），
+ * 家具样子优先用建模组备好的，缺了就用带颜色的盒体兜底，
+ * 保证摆店这件事永远能办。 */
+function _d3BuildScene(THREE, stage, S, hooks) {
+  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stage.appendChild(renderer.domElement);
+  renderer.domElement.style.position = 'absolute';
+  renderer.domElement.style.inset = '0';
+
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b1d33);
+  scene.fog = new THREE.Fog(0x0b1d33, 34, 70);
+  var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
+
+  var cam = { theta: 0.62, phi: 0.92, radius: 19, tx: 0, tz: 0.4 };
+  function applyCam() {
+    var sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
+    camera.position.set(
+      cam.tx + cam.radius * sp * Math.sin(cam.theta),
+      Math.max(1.2, cam.radius * cp),
+      cam.tz + cam.radius * sp * Math.cos(cam.theta));
+    camera.lookAt(cam.tx, 0, cam.tz);
+  }
+
+  scene.add(new THREE.HemisphereLight(0xfff2dd, 0x2a4a66, 0.95));
+  var sun = new THREE.DirectionalLight(0xffe8c4, 1.6);
+  sun.position.set(9, 15, 7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -12; sun.shadow.camera.right = 12;
+  sun.shadow.camera.top = 12; sun.shadow.camera.bottom = -12;
+  scene.add(sun);
+  var fill = new THREE.DirectionalLight(0xbfe3ff, 0.35);
+  fill.position.set(-8, 10, -6);
+  scene.add(fill);
+
+  function tryBuildRoom() {
+    var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
+    if (!M || typeof M.buildRoom !== 'function') return null;
+    var opt = { cols: DECOR3D_COLS, rows: DECOR3D_ROWS, THREE: THREE };
+    var tries = [
+      function () { return M.buildRoom(THREE, opt); },
+      function () { return M.buildRoom(opt); },
+      function () { return M.buildRoom(THREE); },
+      function () { return M.buildRoom(); },
+    ];
+    for (var i = 0; i < tries.length; i++) {
+      try {
+        var g = tries[i]();
+        if (g && g.isObject3D) return g;
+      } catch (e) {}
+    }
+    return null;
+  }
+  function fallbackRoom() {
+    var g = new THREE.Group();
+    var floor = new THREE.Mesh(
+      new THREE.BoxGeometry(DECOR3D_COLS, 0.3, DECOR3D_ROWS),
+      new THREE.MeshStandardMaterial({ color: 0xc79a63, roughness: 0.85 }));
+    floor.position.y = -0.15;
+    floor.receiveShadow = true;
+    g.add(floor);
+    var wallMat = new THREE.MeshStandardMaterial({ color: 0xf2e7d5, roughness: 0.95 });
+    var back = new THREE.Mesh(new THREE.BoxGeometry(DECOR3D_COLS, 3.1, 0.25), wallMat);
+    back.position.set(0, 1.55, -DECOR3D_ROWS / 2 - 0.12);
+    back.receiveShadow = true;
+    g.add(back);
+    var left = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.1, DECOR3D_ROWS), wallMat);
+    left.position.set(-DECOR3D_COLS / 2 - 0.12, 1.55, 0);
+    left.receiveShadow = true;
+    g.add(left);
+    var right = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.1, DECOR3D_ROWS), wallMat);
+    right.position.set(DECOR3D_COLS / 2 + 0.12, 0.55, 0);
+    g.add(right);
+    /* 店门一侧：玻璃矮墙，中间留门洞 */
+    var glass = new THREE.MeshStandardMaterial({ color: 0x9fd4e8, transparent: true, opacity: 0.35, roughness: 0.2 });
+    [-4.5, 4.5].forEach(function (cx) {
+      var pane = new THREE.Mesh(new THREE.BoxGeometry(5, 1.5, 0.12), glass);
+      pane.position.set(cx, 0.75, DECOR3D_ROWS / 2 + 0.06);
+      g.add(pane);
+    });
+    var mat = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 1),
+      new THREE.MeshStandardMaterial({ color: 0x2e8b6e, roughness: 0.9 }));
+    mat.rotation.x = -Math.PI / 2;
+    mat.position.set(0, 0.012, DECOR3D_ROWS / 2 - 0.5);
+    mat.receiveShadow = true;
+    g.add(mat);
+    return g;
+  }
+  var room = tryBuildRoom() || fallbackRoom();
+  scene.add(room);
+
+  /* 地面格线 */
+  var gridPts = [];
+  for (var gx = 0; gx <= DECOR3D_COLS; gx++) {
+    gridPts.push(gx - DECOR3D_COLS / 2, 0.02, -DECOR3D_ROWS / 2, gx - DECOR3D_COLS / 2, 0.02, DECOR3D_ROWS / 2);
+  }
+  for (var gz = 0; gz <= DECOR3D_ROWS; gz++) {
+    gridPts.push(-DECOR3D_COLS / 2, 0.02, gz - DECOR3D_ROWS / 2, DECOR3D_COLS / 2, 0.02, gz - DECOR3D_ROWS / 2);
+  }
+  var gridGeo = new THREE.BufferGeometry();
+  gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPts, 3));
+  var grid = new THREE.LineSegments(gridGeo,
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14 }));
+  scene.add(grid);
+
+  var furniture = new THREE.Group();
+  scene.add(furniture);
+  var heatGroup = new THREE.Group();
+  heatGroup.visible = false;
+  scene.add(heatGroup);
+
+  function disposeObj(o) {
+    o.traverse(function (n) {
+      if (n.geometry) n.geometry.dispose();
+      if (n.material) {
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(function (m) {
+          if (m.map) m.map.dispose();
+          m.dispose();
+        });
+      }
+    });
+  }
+  function clearGroup(g) {
+    while (g.children.length) {
+      var c = g.children.pop();
+      g.remove(c);
+      disposeObj(c);
+    }
+  }
+
+  var _d3Heights = { seats: 0.85, kitchen: 1.05, counter: 1.05, green: 0.9, light: 1.6 };
+  function fallbackPiece(c) {
+    var g = new THREE.Group();
+    var h = _d3Heights[c.cat] || 0.9;
+    if (c.id === 'pendant') {
+      var cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7),
+        new THREE.MeshStandardMaterial({ color: 0x333333 }));
+      cord.position.y = 2.65;
+      var shade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 20),
+        new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x664d00 }));
+      shade.position.y = 2.2;
+      g.add(cord); g.add(shade);
+      return g;
+    }
+    var body = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.3, c.w - 0.12), h, Math.max(0.3, c.d - 0.12)),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(_d3CatColor[c.cat]), roughness: 0.7 }));
+    body.position.y = h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+    var top = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.34, c.w - 0.04), 0.07, Math.max(0.34, c.d - 0.04)),
+      new THREE.MeshStandardMaterial({ color: 0xf5ead6, roughness: 0.6 }));
+    top.position.y = h + 0.035;
+    top.castShadow = true;
+    g.add(top);
+    if (c.cat === 'green' && c.id !== 'sofa') {
+      var ball = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12),
+        new THREE.MeshStandardMaterial({ color: 0x3f9e4d, roughness: 0.9 }));
+      ball.position.y = h + 0.35;
+      ball.castShadow = true;
+      g.add(ball);
+    }
+    return g;
+  }
+  function buildPiece(item) {
+    var c = _d3ById[item.id];
+    var M = (typeof Decor3DModels !== 'undefined') ? Decor3DModels : null;
+    if (M && typeof M.build === 'function') {
+      /* 建模组约定 build(THREE, 家具库条目)，原点在占地中心、地面 y=0 */
+      var tries = [
+        function () { return M.build(THREE, c); },
+        function () { return M.build(THREE, item); },
+        function () { return M.build(item.id, THREE); },
+        function () { return M.build(item.id); },
+      ];
+      for (var i = 0; i < tries.length; i++) {
+        try {
+          var g = tries[i]();
+          if (g && g.isObject3D && !(g.name && g.name.indexOf('unknown') >= 0)) {
+            /* 尺寸差太远时按占地缩放，免得一件家具盖住半个店 */
+            var box = new THREE.Box3().setFromObject(g);
+            var size = new THREE.Vector3();
+            box.getSize(size);
+            var fit = Math.max(size.x / c.w, size.z / c.d);
+            if (isFinite(fit) && fit > 0 && (fit > 1.8 || fit < 0.35)) {
+              var s = 1 / fit;
+              g.scale.set(s, s, s);
+            }
+            return g;
+          }
+        } catch (e) {}
+      }
+    }
+    return fallbackPiece(c);
+  }
+  function cellCenter(item) {
+    var f = _d3Foot(item);
+    return {
+      x: item.x + f.w / 2 - DECOR3D_COLS / 2,
+      z: item.z + f.d / 2 - DECOR3D_ROWS / 2,
+      w: f.w, d: f.d,
+    };
+  }
+  function rebuild() {
+    clearGroup(furniture);
+    S.items.forEach(function (item) {
+      var piece = buildPiece(item);
+      var ctr = cellCenter(item);
+      piece.position.set(ctr.x, 0, ctr.z);
+      piece.rotation.y = -((item.rot || 0) * Math.PI / 180);
+      piece.traverse(function (n) {
+        n.userData._d3Uid = item.uid;
+        if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; }
+      });
+      furniture.add(piece);
+    });
+    refreshSelection();
+    if (heatGroup.visible) buildHeat();
+    requestRender();
+  }
+
+  /* 选中框 + 摆放预览 */
+  var selBox = null, ghost = null;
+  function refreshSelection() {
+    if (selBox) { scene.remove(selBox); disposeObj(selBox); selBox = null; }
+    var it = null;
+    for (var i = 0; i < S.items.length; i++) if (String(S.items[i].uid) === String(S.selectedUid)) it = S.items[i];
+    if (it) {
+      var ctr = cellCenter(it);
+      selBox = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(ctr.w + 0.06, 1.35, ctr.d + 0.06)),
+        new THREE.LineBasicMaterial({ color: 0x35c4e8 }));
+      selBox.position.set(ctr.x, 0.68, ctr.z);
+      scene.add(selBox);
+    }
+    positionSelbar();
+    requestRender();
+  }
+  function updateGhost() {
+    if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
+    if (S.placingId && S.ghostCell) {
+      var probe = { id: S.placingId, x: S.ghostCell.x, z: S.ghostCell.z, rot: S.placingRot };
+      var ctr = cellCenter(probe);
+      ghost = new THREE.Mesh(
+        new THREE.BoxGeometry(ctr.w - 0.04, 0.9, ctr.d - 0.04),
+        new THREE.MeshStandardMaterial({
+          color: S.ghostOk ? 0x35e0a1 : 0xff5a4e, transparent: true, opacity: 0.45, depthWrite: false,
+        }));
+      ghost.position.set(ctr.x, 0.45, ctr.z);
+      scene.add(ghost);
+    }
+    requestRender();
+  }
+  function positionSelbar() {
+    var el = hooks.selbarEl;
+    if (!el || el.style.display === 'none') return;
+    var it = null;
+    for (var i = 0; i < S.items.length; i++) if (String(S.items[i].uid) === String(S.selectedUid)) it = S.items[i];
+    if (!it) return;
+    var ctr = cellCenter(it);
+    var v = new THREE.Vector3(ctr.x, 1.5, ctr.z).project(camera);
+    var w = stage.clientWidth, h = stage.clientHeight;
+    el.style.left = ((v.x * 0.5 + 0.5) * w) + 'px';
+    el.style.top = ((-v.y * 0.5 + 0.5) * h) + 'px';
+  }
+
+  /* 客流热力：离店门越近、挨着座位越多的地面越热 */
+  function buildHeat() {
+    clearGroup(heatGroup);
+    var occ = [], dist = [], x, z;
+    for (z = 0; z < DECOR3D_ROWS; z++) {
+      occ.push([]); dist.push([]);
+      for (x = 0; x < DECOR3D_COLS; x++) { occ[z].push(false); dist[z].push(-1); }
+    }
+    S.items.forEach(function (item) {
+      var f = _d3Foot(item);
+      for (var dz = 0; dz < f.d; dz++) for (var dx = 0; dx < f.w; dx++) {
+        var cx = item.x + dx, cz = item.z + dz;
+        if (cx >= 0 && cx < DECOR3D_COLS && cz >= 0 && cz < DECOR3D_ROWS) occ[cz][cx] = true;
+      }
+    });
+    var q = [];
+    [[DECOR3D_COLS / 2 - 1, DECOR3D_ROWS - 1], [DECOR3D_COLS / 2, DECOR3D_ROWS - 1]].forEach(function (p) {
+      if (!occ[p[1]][p[0]]) { dist[p[1]][p[0]] = 0; q.push(p); }
+    });
+    while (q.length) {
+      var cur = q.shift();
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        var nx = cur[0] + d[0], nz = cur[1] + d[1];
+        if (nx >= 0 && nx < DECOR3D_COLS && nz >= 0 && nz < DECOR3D_ROWS &&
+            !occ[nz][nx] && dist[nz][nx] < 0) {
+          dist[nz][nx] = dist[cur[1]][cur[0]] + 1;
+          q.push([nx, nz]);
+        }
+      });
+    }
+    var cold = new THREE.Color(0x1c5f9e), warm = new THREE.Color(0xf2c14e), hot = new THREE.Color(0xe84e2e);
+    for (z = 0; z < DECOR3D_ROWS; z++) {
+      for (x = 0; x < DECOR3D_COLS; x++) {
+        if (occ[z][x] || dist[z][x] < 0) continue;
+        var seatNear = 0;
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+          var nx = x + d[0], nz = z + d[1];
+          if (nx >= 0 && nx < DECOR3D_COLS && nz >= 0 && nz < DECOR3D_ROWS && occ[nz][nx]) seatNear += 1;
+        });
+        var t = _d3Clamp(1 - dist[z][x] / 17 + seatNear * 0.09, 0, 1);
+        var col = t < 0.5 ? cold.clone().lerp(warm, t * 2) : warm.clone().lerp(hot, (t - 0.5) * 2);
+        var tile = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.96),
+          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, depthWrite: false }));
+        tile.rotation.x = -Math.PI / 2;
+        tile.position.set(x + 0.5 - DECOR3D_COLS / 2, 0.035, z + 0.5 - DECOR3D_ROWS / 2);
+        heatGroup.add(tile);
+      }
+    }
+  }
+
+  /* ---- 指针：左键转视角 / 右键挪视角 / 滚轮缩放 / 点选与摆放 ---- */
+  var ray = new THREE.Raycaster();
+  var floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function pointerCell(e) {
+    var rect = renderer.domElement.getBoundingClientRect();
+    var ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    var pt = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(floorPlane, pt)) return null;
+    var fx = pt.x + DECOR3D_COLS / 2, fz = pt.z + DECOR3D_ROWS / 2;
+    var c = _d3ById[S.placingId];
+    var f = c ? _d3Foot({ id: S.placingId, rot: S.placingRot }) : { w: 1, d: 1 };
+    var cx = S.snap ? Math.floor(fx) : Math.round(fx - f.w / 2);
+    var cz = S.snap ? Math.floor(fz) : Math.round(fz - f.d / 2);
+    return { x: cx, z: cz };
+  }
+  function pickUid(e) {
+    var rect = renderer.domElement.getBoundingClientRect();
+    var ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    var hits = ray.intersectObjects(furniture.children, true);
+    for (var i = 0; i < hits.length; i++) {
+      var o = hits[i].object;
+      while (o) {
+        if (o.userData && o.userData._d3Uid != null) return o.userData._d3Uid;
+        o = o.parent;
+      }
+    }
+    return null;
+  }
+  var drag = null, pointers = {}, pinchDist = 0;
+  var el = renderer.domElement;
+  el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  el.addEventListener('pointerdown', function (e) {
+    el.setPointerCapture(e.pointerId);
+    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var ids = Object.keys(pointers);
+    if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      drag = null;
+      return;
+    }
+    drag = {
+      button: e.button, x: e.clientX, y: e.clientY,
+      moved: 0, t: Date.now(),
+      theta: cam.theta, phi: cam.phi, tx: cam.tx, tz: cam.tz,
+    };
+  });
+  el.addEventListener('pointermove', function (e) {
+    if (pointers[e.pointerId]) pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var ids = Object.keys(pointers);
+    if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      var d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0 && d > 0) {
+        cam.radius = _d3Clamp(cam.radius * pinchDist / d, 8, 34);
+        pinchDist = d;
+        applyCam(); requestRender();
+      }
+      return;
+    }
+    if (S.placingId && !drag) {
+      var cell = pointerCell(e);
+      S.ghostCell = cell;
+      S.ghostOk = !!cell && decor3dValidate(S.items.concat([
+        { uid: '__ghost', id: S.placingId, x: cell.x, z: cell.z, rot: S.placingRot }])).ok;
+      updateGhost();
+    }
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
+    if (drag.moved < 4) return;
+    if (drag.button === 2 || drag.button === 1) {
+      var scale = cam.radius / Math.max(320, stage.clientHeight) * 1.15;
+      var sinT = Math.sin(cam.theta), cosT = Math.cos(cam.theta);
+      cam.tx = _d3Clamp(drag.tx - (dx * cosT - dy * sinT) * scale, -8, 8);
+      cam.tz = _d3Clamp(drag.tz - (-dx * sinT - dy * cosT) * scale, -6, 6);
+    } else {
+      cam.theta = drag.theta - dx * 0.005;
+      cam.phi = _d3Clamp(drag.phi - dy * 0.004, 0.14, 1.32);
+    }
+    applyCam();
+    positionSelbar();
+    requestRender();
+  });
+  function endPointer(e) {
+    delete pointers[e.pointerId];
+    if (!drag) return;
+    var wasClick = drag.moved < 5 && Date.now() - drag.t < 1000 && drag.button === 0;
+    drag = null;
+    if (!wasClick) return;
+    if (S.placingId) {
+      var cell = pointerCell(e);
+      if (cell) hooks.onPlace(cell);
+      return;
+    }
+    hooks.onPick(pickUid(e));
+  }
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', function (e) { delete pointers[e.pointerId]; drag = null; });
+  el.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    cam.radius = _d3Clamp(cam.radius * (e.deltaY > 0 ? 1.09 : 0.92), 8, 34);
+    applyCam();
+    positionSelbar();
+    requestRender();
+  }, { passive: false });
+
+  /* ---- 尺寸与按需绘制 ---- */
+  var rafId = null, disposed = false;
+  function resize() {
+    var w = stage.clientWidth || 800, h = stage.clientHeight || 600;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    requestRender();
+  }
+  var ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(resize) : null;
+  if (ro) ro.observe(stage);
+  window.addEventListener('resize', resize);
+  function renderOnce() {
+    rafId = null;
+    if (disposed) return;
+    renderer.render(scene, camera);
+    positionSelbar();
+    if (S.roam) {
+      cam.theta += 0.0035;
+      applyCam();
+      rafId = requestAnimationFrame(renderOnce);
+    }
+  }
+  function requestRender() {
+    if (disposed || rafId != null) return;
+    rafId = requestAnimationFrame(renderOnce);
+  }
+
+  applyCam();
+  resize();
+  rebuild();
+
+  return {
+    rebuild: rebuild,
+    refreshSelection: refreshSelection,
+    updateGhost: updateGhost,
+    positionSelbar: positionSelbar,
+    viewIso: function () {
+      cam.theta = 0.62; cam.phi = 0.92; cam.radius = 19; cam.tx = 0; cam.tz = 0.4;
+      applyCam(); requestRender();
+    },
+    viewTop: function () {
+      cam.theta = 0; cam.phi = 0.14; cam.radius = 20; cam.tx = 0; cam.tz = 0;
+      applyCam(); requestRender();
+    },
+    setHeat: function (on) {
+      heatGroup.visible = !!on;
+      if (on) buildHeat();
+      requestRender();
+    },
+    setRoam: function (on) { if (on) requestRender(); },
+    dispose: function () {
+      disposed = true;
+      S.roam = false;
+      if (rafId != null) cancelAnimationFrame(rafId);
+      rafId = null;
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', resize);
+      clearGroup(furniture);
+      clearGroup(heatGroup);
+      if (selBox) disposeObj(selBox);
+      if (ghost) disposeObj(ghost);
+      disposeObj(room);
+      disposeObj(grid);
+      renderer.dispose();
+      if (el.parentNode) el.parentNode.removeChild(el);
+    },
+  };
+}
+
+DECOR3D_READY = true;

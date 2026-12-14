@@ -1364,6 +1364,15 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 多一截，只乘这一次并封顶；没办试吃日恒 1。口碑办完
    * 才结，不在这里另算。 */
   f *= _soTasteTrafficFactor(store, d);
+  /* v2.90 3D装修布局：应用过的摆法按动线/座位/舒适度进来到客里，
+   * 只乘这一次并封顶（decor3d.js 未拼入或没应用过恒 1，默认摆法
+   * 校准约 1.00 不扰动开局）。 */
+  try {
+    if (typeof decor3dTrafficFactor === 'function') {
+      var _d3F = decor3dTrafficFactor(store);
+      if (typeof _d3F === 'number' && isFinite(_d3F) && _d3F > 0) f *= _d3F;
+    }
+  } catch (e) {}
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;

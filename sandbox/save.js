@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.89';
+var TWIN_GAME_VERSION = 'v2.90';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -218,7 +218,7 @@ var _SAVE_KNOWN_KEYS = [
   'brands', 'storeops', 'databoard', 'digital', 'annual',
   'governance', 'csr', 'guide', 'pace', 'monthreport', 'region',
   'scfinance', 'overseas', 'capops', 'riskmgmt', 'groupfin',
-  'taxfile', 'summit', 'abtest', 'immersion',
+  'taxfile', 'summit', 'abtest', 'immersion', 'decorTemplates',
 ];
 function _saveStripUnknownKeys(obj) {
   if (!obj || typeof obj !== 'object') return 0;
