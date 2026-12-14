@@ -1005,7 +1005,11 @@ function _capExecDividend(st, totalC, opts) {
   /* 重大事项（v2.51）：立了董事会，分红须先表决通过；拦下时一分不动。 */
   var _divGate = _capMajorGate('dividend', yuan);
   if (_divGate) return _divGate;
-  if (!_capCompanySpendYuan(yuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
+  /* 新股东分红单独账户（v2.57）：转股股东/二期那份先计提不划现金，
+   * 支付时再真扣；没有新股东时计划为 null，与从前完全一致。 */
+  var _nhPlan = (typeof capopsNewHolderDividendPlan === 'function') ? capopsNewHolderDividendPlan(yuan * 100) : null;
+  var _divSpendYuan = yuan - (_nhPlan ? _nhPlan.amountYuan : 0);
+  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
   /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
@@ -1048,6 +1052,7 @@ function _capExecDividend(st, totalC, opts) {
     } catch (e) {}
   }
   st.payablesC += (totalPaidC - founderGrossC - familyGrossC); // 其余股东份额记公司应付
+  var _nhDiv = (_nhPlan && typeof capopsRecordNewHolderDividend === 'function') ? capopsRecordNewHolderDividend(_nhPlan, st) : null; // 新股东那份摘进单独账户，不混其他股东应付
   st.taxPayableC += taxC + familyTaxC;
   _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
@@ -1064,7 +1069,8 @@ function _capExecDividend(st, totalC, opts) {
   return { ok: true, founderGrossC: founderGrossC, taxC: taxC, founderNetC: founderNetC,
     familyPct: familyPct, familyGrossC: familyGrossC, familyTaxC: familyTaxC,
     familyNetC: familyNetC, familyToTrust: familyToTrust,
-    othersPayableC: totalPaidC - founderGrossC - familyGrossC };
+    newHolderDividend: _nhDiv,
+    othersPayableC: totalPaidC - founderGrossC - familyGrossC - (_nhDiv ? _nhDiv.amountC : 0) };
 }
 /* 通道二 · 薪酬：每月发薪日随公司发薪链发放（挂接点见 SPLICE）；月度去重，
  * 年度预算一次立规（opts 由发薪链/界面传入），个税月度预扣，公司代扣（稿 §3.2/§11.3）。 */

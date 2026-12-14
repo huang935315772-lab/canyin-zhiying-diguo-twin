@@ -28,6 +28,40 @@ function _valMatrixTable(m, rowHead, colHead, fmtCell) {
   });
   return _valTable(head, rows);
 }
+function _valPctTxt(pct) {
+  if (pct == null || !isFinite(pct)) return '暂无';
+  return pct.toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + '%';
+}
+/* 股权拆分逐股东单列：转股进来的新股东、员工持股计划二期都
+ * 有自己一行（名称/份额/占比/每份价/所值金额），余项只剩
+ * 归属不到具体股东的部分并明说，合计与股权价值对平。拆分按
+ * 眼下登记的持股算；持股账读不到标暂无，不拿旧拆分冒充。 */
+function _valEquitySplitHTML(br) {
+  if (typeof capopsEquitySplit !== 'function') {
+    return br.split ? _valTable(['股东', '股权价值'], [['创始人', _valMoneyC(br.split.founderC)], ['员工持股平台', _valMoneyC(br.split.platformC)], ['早期投资人', _valMoneyC(br.split.investorC)]]) : '';
+  }
+  var split = null;
+  try { split = capopsEquitySplit(br.equityC); } catch (e) { split = null; }
+  if (!split || !split.available) {
+    return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">股权拆分暂无：' +
+      _valEsc(split && split.note ? split.note : '持股账眼下读不到，各股东所值金额先标暂无，不编数。') + '</div>';
+  }
+  var rows = split.rows.filter(function (r) { return r.shares > 0; }).map(function (r) {
+    return [_valEsc(r.label) + (r.isNewHolder ? '（新股东）' : ''),
+      r.shares.toLocaleString('en-US') + ' 份', _valPctTxt(r.pct),
+      r.perShareC == null ? '—' : _valMoneyC(r.perShareC), _valMoneyC(r.valueC)];
+  });
+  if (split.remainderShares > 0 || split.remainderC !== 0) {
+    rows.push(['尚未归属到具体股东的部分（余项）',
+      split.remainderShares.toLocaleString('en-US') + ' 份', _valPctTxt(split.remainderPct),
+      split.perShareC == null ? '—' : _valMoneyC(split.perShareC), _valMoneyC(split.remainderC)]);
+  }
+  rows.push(['<b>合计</b>', '<b>' + split.totalShares.toLocaleString('en-US') + ' 份</b>',
+    '<b>100%</b>', '', '<b>' + _valMoneyC(split.totalC) + '</b>']);
+  return _valTable(['股东', '份额', '占比', '每份价', '股权价值'], rows) +
+    '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">按眼下登记的持股逐股东拆分，新股东单列，合计与股权价值对平。库存股是公司自己持有的份额，不占股权价值，每份价按扣除库存股后的份额折算。' +
+    _valEsc(split.note || '') + '</div>';
+}
 function valReportHTML(rep) {
   if (!rep) return '<h4>企业估值</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">尚未估值。完成一次估值后，这里会生成完整的估值报告。</div>';
   var s = rep.synth || {};
@@ -90,7 +124,7 @@ function valReportHTML(rep) {
       ['股权价值', '<b>' + _valMoneyC(br.equityC) + '</b>'],
     ]);
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:4px">' + _valEsc(br.leaseNote) + (br.splitNote ? '；' + _valEsc(br.splitNote) : '') + '</div>';
-    if (br.split) h += _valTable(['股东', '股权价值'], [['创始人', _valMoneyC(br.split.founderC)], ['员工持股平台', _valMoneyC(br.split.platformC)], ['早期投资人', _valMoneyC(br.split.investorC)]]);
+    h += _valEquitySplitHTML(br);
   }
   /* 敏感性矩阵 */
   if (rep.sens) {

@@ -40,6 +40,16 @@
  *     与员工持股信托（信托持有、按信托份额分红）是三笔不同的账，
  *     界面明示，互不重复计算。
  *
+ *  4) 新股东单列（v2.57）：估值报告拆股权价值时逐股东单列，
+ *     转股进来的新股东、员工持股计划二期都在表里有自己一行
+ *     （名称/份额/占比/每份价/所值金额），余项只剩真正归属
+ *     不到具体股东的部分并明说，合计与股权价值对平、不双计；
+ *     持股账读不到就标暂无，不编数。分红时新股东那份单独记
+ *     进新股东分红账户（应付余额、逐笔记录），不再混进其他
+ *     股东应付；计提时现金先留公司，支付时真扣现金，现金不
+ *     够记欠账明说、日界重试。与员工持股信托、期权的分红是
+ *     不同的账，互不重复。没有新股东时分红与从前完全一致。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 capopsV255Tick(day)，
  * 幂等；没这个键时直接返回、零变化。旧档残缺字段由
@@ -132,7 +142,8 @@ function _coEnsure() {
       cancelledShares: 0, totalBoughtShares: 0, convertedShares: 0,
       esop2IssuedShares: 0,
       equityApplied: { converted: 0, bought: 0, cancelled: 0, allocated: 0, esopIssued: 0 },
-      esop2: null, log: [], lastDay: _coDay(), lastTickDay: _coDay(), seq: 0 };
+      esop2: null, newHolderDiv: { payableYuan: 0, paidYuan: 0, owedNotedYuan: 0, entries: [] },
+      log: [], lastDay: _coDay(), lastTickDay: _coDay(), seq: 0 };
   }
   _coHeal(st.capops);
   return st.capops;
@@ -196,6 +207,31 @@ function _coHealEsop2(e) {
   }, 0);
   return e;
 }
+function _coHealNewHolderDiv(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) {
+    return { payableYuan: 0, paidYuan: 0, owedNotedYuan: 0, entries: [] };
+  }
+  ['payableYuan', 'paidYuan', 'owedNotedYuan'].forEach(function (k) {
+    if (_coNum(d[k]) == null || d[k] < 0) d[k] = 0;
+    d[k] = Math.round(d[k]);
+  });
+  if (!Array.isArray(d.entries)) d.entries = [];
+  d.entries = d.entries.filter(function (e) {
+    return e && typeof e === 'object' && ['计提', '支付', '欠账'].indexOf(e.kind) >= 0;
+  });
+  d.entries.forEach(function (e) {
+    if (_coNum(e.day) == null) e.day = _coDay();
+    ['amountYuan', 'balanceAfterYuan'].forEach(function (k) {
+      if (_coNum(e[k]) == null || e[k] < 0) e[k] = 0;
+      e[k] = Math.round(e[k]);
+    });
+    if (!Array.isArray(e.holders)) e.holders = [];
+    e.holders = e.holders.filter(function (h) { return h && typeof h === 'object' && typeof h.label === 'string'; });
+    if (typeof e.note !== 'string') e.note = '';
+  });
+  if (d.entries.length > 120) d.entries = d.entries.slice(d.entries.length - 120);
+  return d;
+}
 function _coHeal(s) {
   if (!Array.isArray(s.bonds)) s.bonds = [];
   s.bonds = s.bonds.map(_coHealBond).filter(Boolean);
@@ -206,6 +242,7 @@ function _coHeal(s) {
     s[k] = Math.round(s[k]);
   });
   s.esop2 = _coHealEsop2(s.esop2);
+  s.newHolderDiv = _coHealNewHolderDiv(s.newHolderDiv); /* 旧档无此键按零补，不动别处 */
   /* 持股回写补记账：equityApplied 记已写回持股结构的量。旧档没有
    * 这个键时全按 0，restore 时把此前转股/回购/注销/划转一次性
    * 补记进持股结构；补记过就不再重复（防双计、防串档重放）。 */
@@ -1092,6 +1129,248 @@ function _coEsop2Day(s, day) {
   return changed;
 }
 
+/* ================= 4) 新股东单列：估值拆分与分红账户 =================
+ * 后进股东指可转债转股股东与员工持股计划二期：他们不是开局
+ * 就在的股东，估值拆分与分红都给他们单列一行、单独一本账。
+ * 员工持股平台（信托持有）与员工行权持股（期权行权）不在此
+ * 列，他们的分红走各自的账，不重复计算。 */
+var CO_NEW_HOLDER_KEYS = ['bondholder', 'esop2'];
+function _coIsNewHolder(key) { return CO_NEW_HOLDER_KEYS.indexOf(key) >= 0; }
+
+/* 估值报告股权拆分（只读，不落键）：逐股东单列名称/份额/占比/
+ * 每份价/所值金额，新股东在列；余项只剩登记占比归属不到具体
+ * 股东的部分并明说；各行加余项与股权价值逐分对平。库存股是
+ * 公司自己持有的份额，不占股权价值，每份价按扣除库存股后的
+ * 份额折算。持股账读不到返回 available:false，调用方标暂无。 */
+function capopsEquitySplit(equityC) {
+  if (_coNum(equityC) == null) {
+    return { available: false, equityC: null, rows: [], remainderC: null,
+      remainderShares: null, remainderPct: null, perShareC: null,
+      totalShares: null, outstandingShares: null, totalC: null,
+      note: '股权价值眼下暂无，拆分先标暂无。' };
+  }
+  equityC = Math.round(equityC);
+  var eq = _coEqRaw();
+  var regC = eq ? _coNum(eq.regCapitalC) : null;
+  if (!eq || regC == null || regC <= 0 || Math.round(regC / 100) <= 0) {
+    return { available: false, equityC: equityC, rows: [], remainderC: null,
+      remainderShares: null, remainderPct: null, perShareC: null,
+      totalShares: null, outstandingShares: null, totalC: null,
+      note: '持股账眼下读不到（暂无），股权拆分先标暂无，不编数。' };
+  }
+  var total0 = Math.round(regC / 100);
+  var base = null, remainderShares = 0, note = '';
+  /* 整数份额账与占比对得上就用它；对不上按登记占比折份额，
+   * 登记占比没占满 100% 的那截就是余项，不摊给别人冒充。 */
+  if (eq.shares && typeof eq.shares === 'object' && !Array.isArray(eq.shares)) {
+    var sh = {}, sum = 0, ok = true;
+    CO_HOLDERS.forEach(function (h) {
+      var v = eq.shares[h.key];
+      if (_coNum(v) == null || v < 0 || Math.round(v) !== v) { if (v != null) ok = false; v = 0; }
+      sh[h.key] = v; sum += v;
+    });
+    if (ok && sum === total0) {
+      var pcts0 = _coPctOf(sh, total0), consistent = true;
+      CO_HOLDERS.forEach(function (h) {
+        var pv = _coNum(eq[h.pct]);
+        if (pv != null && Math.abs(pv - pcts0[h.key]) > 0.00011) consistent = false;
+      });
+      if (consistent) base = sh;
+    }
+  }
+  if (!base) {
+    var weights = CO_HOLDERS.map(function (h) {
+      var pv = _coNum(eq[h.pct]);
+      return pv == null ? 0 : Math.max(0, pv);
+    });
+    var sumPct = weights.reduce(function (a, b) { return a + b; }, 0);
+    if (sumPct <= 0) {
+      return { available: false, equityC: equityC, rows: [], remainderC: null,
+        remainderShares: null, remainderPct: null, perShareC: null,
+        totalShares: null, outstandingShares: null, totalC: null,
+        note: '持股账里各股东占比眼下暂无，股权拆分先标暂无，不编数。' };
+    }
+    var attributed = Math.min(total0, Math.round(total0 * sumPct / 100));
+    var parts = _coLargestRemainder(weights, attributed);
+    base = {};
+    CO_HOLDERS.forEach(function (h, i) { base[h.key] = parts[i]; });
+    remainderShares = total0 - attributed;
+    if (sumPct > 100.0001) {
+      note = '登记的各股东占比合计超过 100%，份额已按登记占比折算，合计仍与总份额对平。';
+    }
+  }
+  var s = _coPeek();
+  var d = s ? _coPendingDeltas(s) : _coPendingDeltas(null);
+  var applied = _coHasPending(d) ? _coApplyDeltas(base, total0, d)
+    : { shares: base, total: total0 };
+  var shares = applied.shares, total = applied.total;
+  var attributedShares = CO_HOLDERS.reduce(function (a, h) { return a + (shares[h.key] || 0); }, 0);
+  remainderShares = Math.max(0, total - attributedShares);
+  var outstanding = attributedShares - (shares.treasury || 0) + remainderShares;
+  /* 占比（含余项）分 1,000,000 个 0.0001% 单位，合计恒 100 */
+  var pctWeights = CO_HOLDERS.map(function (h) { return shares[h.key] || 0; }).concat([remainderShares]);
+  var pctUnits = _coLargestRemainder(pctWeights, 1000000) || pctWeights.map(function () { return 0; });
+  /* 金额按份额分（库存股不占），余项按其份额分，逐分对平 */
+  var sign = equityC < 0 ? -1 : 1;
+  var valueWeights = CO_HOLDERS.map(function (h) {
+    return h.key === 'treasury' ? 0 : (shares[h.key] || 0);
+  }).concat([remainderShares]);
+  var valueParts = outstanding > 0
+    ? (_coLargestRemainder(valueWeights, Math.abs(equityC)) || valueWeights.map(function () { return 0; }))
+    : valueWeights.map(function () { return 0; });
+  var perShareC = outstanding > 0 ? Math.round(equityC / outstanding) : null;
+  var rows = CO_HOLDERS.map(function (h, i) {
+    return { key: h.key, label: h.label, isNewHolder: _coIsNewHolder(h.key),
+      shares: shares[h.key] || 0, pct: pctUnits[i] / 10000,
+      perShareC: h.key === 'treasury' ? null : perShareC,
+      valueC: sign * valueParts[i] };
+  });
+  var remainderC = outstanding > 0 ? sign * valueParts[valueParts.length - 1] : equityC;
+  var totalC = rows.reduce(function (a, r) { return a + r.valueC; }, 0) + remainderC;
+  return { available: true, equityC: equityC, rows: rows,
+    remainderC: remainderC, remainderShares: remainderShares,
+    remainderPct: pctUnits[pctUnits.length - 1] / 10000,
+    perShareC: perShareC, totalShares: total, outstandingShares: outstanding,
+    totalC: totalC,
+    note: note || (remainderShares > 0
+      ? '余项是登记占比里归属不到具体股东的那部分，单列明示，没有摊进任何一位股东名下。'
+      : '各股东逐一单列，余项为零，合计与股权价值对平。') };
+}
+
+/* 分红计划（只读，不落键）：新股东按眼下占比应得多少。创始人、
+ * 家族那两份先按分红执行处的同一算法扣掉，新股东那份不得
+ * 超过剩下的部分，免得占比登记有出入时把总额分超。没有新
+ * 股东或应得为零返回 null，分红与从前完全一致。 */
+function capopsNewHolderDividendPlan(totalPaidC) {
+  totalPaidC = Math.round(+totalPaidC || 0);
+  var totalYuan = Math.floor(totalPaidC / 100);
+  if (totalYuan <= 0) return null;
+  var proj = _coProjectedEquity();
+  var eq = _coEqRaw();
+  if (!proj || !eq) return null;
+  var founderGrossC = Math.round(totalPaidC * Math.max(0, +eq.founderPct || 0) / 100);
+  var familyPct = Math.max(0, Math.min(100, +eq.familyPct || 0));
+  var familyGrossC = Math.min(Math.max(0, totalPaidC - founderGrossC),
+    Math.round(totalPaidC * familyPct / 100));
+  var remainderC = Math.max(0, totalPaidC - founderGrossC - familyGrossC);
+  var holders = CO_NEW_HOLDER_KEYS.map(function (key) {
+    var meta = null;
+    CO_HOLDERS.forEach(function (h) { if (h.key === key) meta = h; });
+    return { key: key, label: meta.label, pct: proj.pcts[key] || 0,
+      shares: proj.shares[key] || 0, amountYuan: 0 };
+  }).filter(function (h) { return h.pct > 0 && h.shares > 0; });
+  var newPct = holders.reduce(function (a, h) { return a + h.pct; }, 0);
+  if (!holders.length || newPct <= 0) return null;
+  var amountYuan = Math.min(Math.round(totalYuan * newPct / 100),
+    Math.floor(remainderC / 100));
+  if (amountYuan <= 0) return null;
+  var parts = _coLargestRemainder(holders.map(function (h) { return h.pct; }), amountYuan);
+  holders.forEach(function (h, i) { h.amountYuan = parts[i]; });
+  return { amountYuan: amountYuan, amountC: amountYuan * 100, holders: holders };
+}
+/* 计提：把新股东那份从其他股东应付里摘出来，单独记进新股东
+ * 分红账户。现金在计提时还没付出去（分红执行处少划这一截），
+ * 支付时再真扣。capSt 是分红执行处的账，摘出后其应付同步减。 */
+function capopsRecordNewHolderDividend(plan, capSt) {
+  if (!plan || _coNum(plan.amountYuan) == null || plan.amountYuan <= 0) return null;
+  var amountYuan = Math.round(plan.amountYuan);
+  var holders = (Array.isArray(plan.holders) ? plan.holders : []).map(function (h) {
+    return { key: h.key, label: h.label, pct: h.pct, shares: h.shares,
+      amountYuan: Math.round(+h.amountYuan || 0) };
+  });
+  var s = _coEnsure();
+  if (!s) return null;
+  if (capSt && _coNum(capSt.payablesC) != null) {
+    capSt.payablesC = Math.max(0, Math.round(capSt.payablesC) - amountYuan * 100);
+  }
+  var div = s.newHolderDiv, day = _coDay();
+  div.payableYuan += amountYuan;
+  div.owedNotedYuan = 0;
+  var who = holders.map(function (h) {
+    return h.label + '（' + _coPctTxt(h.pct) + '%）应得 ' + _coMoney(h.amountYuan);
+  }).join('、');
+  div.entries.push({ day: day, kind: '计提', amountYuan: amountYuan,
+    balanceAfterYuan: div.payableYuan, holders: holders,
+    note: '公司分红里新股东那份单独计提：' + who + '。' });
+  if (div.entries.length > 120) div.entries = div.entries.slice(div.entries.length - 120);
+  s.lastDay = day;
+  _coLog(s, day, '公司分红里新股东应得的 ' + _coMoney(amountYuan) + '（' + who +
+    '）单独记进了新股东分红账户，应付余额 ' + _coMoney(div.payableYuan) +
+    '，不再混进其他股东应付。这笔现金先留公司，支付时再真扣；员工持股信托与期权的分红不在这个账户里，不重复计算。', 0);
+  _coBump();
+  return { ok: true, amountYuan: amountYuan, amountC: amountYuan * 100,
+    payableYuan: div.payableYuan, holders: holders,
+    text: '新股东分红 ' + _coMoney(amountYuan) + ' 已单独计提，应付余额 ' + _coMoney(div.payableYuan) + '。' };
+}
+function _coPayNewHolderDiv(s, wantedYuan, day, quietOwed) {
+  var div = s.newHolderDiv;
+  var wanted = Math.min(Math.round(+wantedYuan || 0), div.payableYuan);
+  if (wanted <= 0) return { paidYuan: 0, shortfallYuan: 0, changed: false };
+  var cash = _coCash();
+  var payAmt = cash == null ? 0 : Math.min(wanted, Math.floor(cash));
+  var paid = 0, changed = false;
+  if (payAmt > 0 && _coSpend(payAmt, '支付新股东分红')) {
+    paid = payAmt;
+    div.payableYuan -= paid;
+    div.paidYuan += paid;
+    if (div.payableYuan <= 0) div.owedNotedYuan = 0;
+    div.entries.push({ day: day, kind: '支付', amountYuan: paid,
+      balanceAfterYuan: div.payableYuan, holders: [],
+      note: '支付新股东分红 ' + _coMoney(paid) + '，现金已真扣。' });
+    _coLog(s, day, '支付了新股东分红 ' + _coMoney(paid) + '，现金已真扣，新股东分红账户应付余额 ' +
+      _coMoney(div.payableYuan) + '，累计已付 ' + _coMoney(div.paidYuan) + '。', -paid);
+    changed = true;
+  }
+  var shortfall = wanted - paid;
+  if (shortfall > 0 && !(quietOwed && div.owedNotedYuan === shortfall)) {
+    div.owedNotedYuan = shortfall;
+    div.entries.push({ day: day, kind: '欠账', amountYuan: shortfall,
+      balanceAfterYuan: div.payableYuan, holders: [],
+      note: '现金不够支付新股东分红，仍欠 ' + _coMoney(shortfall) + '。' });
+    _coLog(s, day, '新股东分红要付 ' + _coMoney(wanted) + '，可账上现金不够' +
+      (paid > 0 ? '，先付了 ' + _coMoney(paid) : '') + '，仍欠 ' + _coMoney(shortfall) +
+      '，记欠账明说，不假装付清了。现金宽裕了会在日界自动重试支付。', 0);
+    _coFeed('新股东分红欠账', '新股东分红仍欠 ' + _coMoney(shortfall) + '，等现金宽裕在日界自动重试支付。');
+    changed = true;
+  }
+  if (div.entries.length > 120) div.entries = div.entries.slice(div.entries.length - 120);
+  if (changed) s.lastDay = Math.max(s.lastDay, day);
+  return { paidYuan: paid, shortfallYuan: shortfall, changed: changed };
+}
+/* 亲手支付新股东分红：不填金额就付清全部应付；现金不够能付
+ * 多少付多少，剩下的记欠账明说。 */
+function capopsPayNewHolderDividend(amountYuan) {
+  var peek = _coPeek();
+  if (!peek || !peek.newHolderDiv || !(peek.newHolderDiv.payableYuan > 0)) {
+    return { ok: false, reason: '新股东分红账户眼下没有应付余额，没有要付的。' };
+  }
+  var s = _coEnsure();
+  var wanted = (_coNum(amountYuan) != null && amountYuan > 0)
+    ? Math.min(Math.round(amountYuan), s.newHolderDiv.payableYuan)
+    : s.newHolderDiv.payableYuan;
+  var r = _coPayNewHolderDiv(s, wanted, _coDay(), false);
+  _coBump();
+  return { ok: r.paidYuan > 0, paidYuan: r.paidYuan, shortfallYuan: r.shortfallYuan,
+    payableYuan: s.newHolderDiv.payableYuan, totalPaidYuan: s.newHolderDiv.paidYuan,
+    text: r.shortfallYuan > 0
+      ? '新股东分红付了 ' + _coMoney(r.paidYuan) + '，现金不够，仍欠 ' + _coMoney(r.shortfallYuan) + '，已记欠账。'
+      : '新股东分红付了 ' + _coMoney(r.paidYuan) + '，应付余额 ' + _coMoney(s.newHolderDiv.payableYuan) + '。' };
+}
+function _coNewHolderDivView() {
+  var s = _coPeek();
+  var div = (s && s.newHolderDiv && typeof s.newHolderDiv === 'object') ? s.newHolderDiv : null;
+  if (!div) return { payableYuan: 0, paidYuan: 0, entries: [] };
+  return { payableYuan: Math.max(0, Math.round(+div.payableYuan || 0)),
+    paidYuan: Math.max(0, Math.round(+div.paidYuan || 0)),
+    entries: (Array.isArray(div.entries) ? div.entries : []).map(function (e) {
+      return { day: e.day, kind: e.kind, amountYuan: e.amountYuan,
+        balanceAfterYuan: e.balanceAfterYuan, note: e.note,
+        holders: (Array.isArray(e.holders) ? e.holders : []).map(function (h) {
+          return { key: h.key, label: h.label, pct: h.pct, shares: h.shares, amountYuan: h.amountYuan };
+        }) };
+    }) };
+}
+
 /* ================= 日界推进（幂等） ================= */
 function capopsV255Tick(day) {
   var s = _coPeek();
@@ -1105,6 +1384,8 @@ function capopsV255Tick(day) {
     var d = s.lastTickDay + 1;
     s.bonds.forEach(function (b) { if (_coBondDay(s, b, d)) changed = true; });
     if (_coEsop2Day(s, d)) changed = true;
+    if (s.newHolderDiv.payableYuan > 0 &&
+        _coPayNewHolderDiv(s, s.newHolderDiv.payableYuan, d, true).changed) changed = true;
     s.lastTickDay = d;
   }
   s.lastDay = Math.max(s.lastDay, target);
@@ -1132,7 +1413,7 @@ function capopsOverview() {
     bonds: [], bondsOutstandingYuan: 0,
     buybacks: [], treasuryShares: 0, treasuryCostYuan: 0,
     cancelledShares: 0, totalBoughtShares: 0, convertedShares: 0,
-    esop2: null, log: []
+    esop2: null, newHolderDiv: _coNewHolderDivView(), log: []
   };
   if (s) {
     ov.bonds = s.bonds.map(function (b) {
@@ -1323,6 +1604,24 @@ function capopsHTML() {
     }
   }
 
+  h += '<h4>新股东分红账户</h4>';
+  h += '<p>转股进来的新股东、员工持股计划二期应得的分红单独记在这个账户，不混进其他股东应付。分红时先计提、现金先留公司，支付时真扣现金；应付余额会在日界自动支付，现金不够记欠账明说、等现金宽裕重试，也可以亲手提前支付。员工持股信托与期权的分红不在这个账户里，不重复计算。</p>';
+  var nhd = ov.newHolderDiv || { payableYuan: 0, paidYuan: 0, entries: [] };
+  h += '<p>应付余额 ' + _coMoney(nhd.payableYuan) + '，累计已付 ' + _coMoney(nhd.paidYuan) + '。</p>';
+  if (nhd.payableYuan > 0) {
+    h += '<p><button onclick="GAME.mut.capops.payNewHolderDividend()">支付新股东分红 ' + _coMoney(nhd.payableYuan) + '</button></p>';
+  }
+  if (nhd.entries.length) {
+    h += '<ul>';
+    nhd.entries.slice(-8).reverse().forEach(function (e) {
+      h += '<li>第 ' + _coEsc(e.day) + ' 天 · ' + _coEsc(e.kind) + ' ' + _coMoney(e.amountYuan) +
+        '，应付余额 ' + _coMoney(e.balanceAfterYuan) + '。' + _coEsc(e.note) + '</li>';
+    });
+    h += '</ul>';
+  } else {
+    h += '<p>还没有新股东分红的记录。转股或二期认购之后再分红，新股东那份会单列在这里。</p>';
+  }
+
   h += '<h4>往来记录</h4>';
   if (!ov.log.length) {
     h += '<p>还没有记录。发行、付息、转股、回购、认购的每一笔都会记在这里。</p>';
@@ -1342,13 +1641,16 @@ try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.sel && !GAME.sel.capopsOverview) GAME.sel.capopsOverview = capopsOverview;
     if (GAME.sel && !GAME.sel.capopsEquityView) GAME.sel.capopsEquityView = _coEquityView;
+    if (GAME.sel && !GAME.sel.capopsEquitySplit) GAME.sel.capopsEquitySplit = capopsEquitySplit;
+    if (GAME.sel && !GAME.sel.capopsNewHolderDivView) GAME.sel.capopsNewHolderDivView = _coNewHolderDivView;
     if (GAME.mut && !GAME.mut.capops) {
       GAME.mut.capops = { issueBond: capopsIssueBond, convertBond: capopsConvertBond,
         repayBond: capopsRepayBond, redeemBond: capopsRedeemBond,
         buyback: capopsBuyback, cancelTreasury: capopsCancelTreasury,
         allocateTreasuryToEsop2: capopsAllocateTreasuryToEsop2,
         setupEsop2: capopsSetupEsop2, subscribeEsop2: capopsSubscribeEsop2,
-        esop2Leave: capopsEsop2Leave, tick: capopsV255Tick };
+        esop2Leave: capopsEsop2Leave, payNewHolderDividend: capopsPayNewHolderDividend,
+        tick: capopsV255Tick };
     }
   }
 } catch (e) {}
@@ -1380,7 +1682,13 @@ try {
  *    注销/划转/二期认购新发都真实写回它（整数份额 eq.shares
  *    + 各占比 + regCapitalC + history 留痕），分红读新
  *    founderPct、估值每份价读新总份额（扣库存股），全账
- *    一致不双计。估值读 valuation.reports 最近一份股权价值
+ *    一致不双计。v2.57 新股东单列：估值报告拆分读
+ *    capopsEquitySplit(equityC)（逐股东单列、余项明示、合计
+ *    对平，读不到标暂无）；分红执行处守卫调
+ *    capopsNewHolderDividendPlan + capopsRecordNewHolderDividend
+ *    把新股东那份摘进 capops.newHolderDiv 单独账户，支付走
+ *    GAME.mut.capops.payNewHolderDividend / 日界自动重试，
+ *    现金不够记欠账。估值读 valuation.reports 最近一份股权价值
  *    （没有报告时才请 capGroupValuationC）、员工名单读
  *    employees.list；读不到分别拒绝/标暂无，持股账读不到时
  *    变动先记本域、读得到时补记。与期权池/已行权持股、员工

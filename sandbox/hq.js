@@ -687,6 +687,10 @@ function renderMod(el, d, mod) {
     if (typeof riskmgmtHTML === 'function') { try { el.innerHTML += '<div data-v255-card="riskmgmt">' + riskmgmtHTML() + '</div>'; } catch (e) {} }
     el.querySelectorAll('[data-v255-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
 
+    // v2.57 集团财务（groupfin.js）
+    if (typeof groupfinHTML === 'function') { try { el.innerHTML += '<div data-v257-card="groupfin">' + groupfinHTML() + '</div>'; } catch (e) {} }
+    el.querySelectorAll('[data-v257-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {

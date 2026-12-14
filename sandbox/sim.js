@@ -1265,6 +1265,8 @@ SIM._onDayBoundary = function (day) {
   /* v2.55 资本运作/风险管理同挂日界（各自幂等、未动手不建键）。 */
   try { if (typeof capopsV255Tick === 'function') capopsV255Tick(day); } catch (e) {}
   try { if (typeof riskmgmtV255Tick === 'function') riskmgmtV255Tick(day); } catch (e) {}
+  /* v2.57 集团财务同挂日界（幂等、未登记不建键）。 */
+  try { if (typeof groupfinV257Tick === 'function') groupfinV257Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

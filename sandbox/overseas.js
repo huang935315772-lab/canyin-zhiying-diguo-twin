@@ -32,16 +32,16 @@
  *     记录留档，想再来得重新筹备）。
  *  5) 海外扩张二期（v2.56）：第一家开业满 60 天、累计净额为正、
  *     没欠账且正在营业，才可筹备第二家（同一市场或已调研的新市场
- *     都行，仍是四步亲手点开、逐步真扣；同时最多两家未关的海外
- *     店）。两家逐日各自记账、各自暂停/关店，净额分别折人民币进
- *     出公司现金，不合并、不双计；同一市场的跨境线路两家共用一条，
- *     月维护费只扣一次，关税运费按各店自己的货量进各店的账。
+ *     都行，仍是四步亲手点开、逐步真扣）。各家逐日各自记账、各自
+ *     暂停/关店，净额分别折人民币进出公司现金，不合并、不双计；
+ *     同一市场的跨境线路各家共用一条，月维护费只扣一次，关税运费
+ *     按各店自己的货量进各店的账。
  *  6) 海外区域办公室：未关的海外店满两家可设立，设立费真扣、现金
  *     不够整笔拒绝；月运营费每 30 天真扣，现金不够能付多少付多少、
  *     余下记欠账明示，欠账没还清前区域协同先停，老板亲手还账。
- *     协同省的是各店租金与工资的一小部分（4%），两家合计每天封顶
- *     ¥1,500、只算一次，逐日进各店账。可以撤销，撤销不退费，
- *     欠账仍留着要还。
+ *     协同省的是各店租金与工资的一小部分（4%），各家合计每天封顶
+ *     ¥1,500、只算一次，逐日进各店账（三家时同样封顶、不双计）。
+ *     可以撤销，撤销不退费，欠账仍留着要还。
  *  7) 本地化菜单与本地供应链：每家店可选原味/融合/本地化三档，
  *     档位越高越合当地客人口味（客流估算明示）、在当地买的食材
  *     占比越高；改档真扣调整费，14 天慢慢过渡到新档，过渡中不能
@@ -49,6 +49,14 @@
  *     当地买的那部分食材价钱不再高 25%（本地仓高 8%、本地供应商
  *     高 15%），跨境那部分才算关税运费，两边分开记、不双计；
  *     本地供应链月费付不起就先停下并明示，恢复先付一个月。
+ *  8) 海外第三家：门槛比第二家更严，先评估、达标才开放筹备——
+ *     两家未关的店都在营业（没暂停）、较新一家开业满 90 天、两家
+ *     各自累计净额为正且合计满 ¥500,000、两家都没欠账、区域办公
+ *     室已经设立且运营费没欠账，五样全达标才可筹备第三家，界面逐
+ *     项明示达标/还没达标、还差多少；筹备仍是四步亲手点开、逐步
+ *     真扣，开业后第三家独立记账、独立暂停/关店，净额折人民币不
+ *     双计。同时最多三家未关的海外店，第四家明确拦截并说明先把
+ *     这三家安顿好。已有两家的旧档照常读、照常评估第三家。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -112,13 +120,15 @@ var OVERSEAS_LOCAL_PREMIUM = 0.25;    // 没走跨境线路时本地采购价高
 var OVERSEAS_LEDGER_CAP = 90;         // 经营账逐日留痕封顶天数
 var OVERSEAS_CLOSE_SEVERANCE_MONTHS = 2; // 关店遣散：两个月团队工资
 var OVERSEAS_CLOSE_LEASE_MONTHS = 1;     // 关店退租：一个月租金
-/* ---- 海外扩张二期（v2.56） ---- */
+/* ---- 海外扩张二期（v2.56）与第三家 ---- */
 var OVERSEAS_SECOND_STORE_MIN_DAYS = 60; // 第一家开业满这么多天才谈第二家
-var OVERSEAS_MAX_STORES = 2;             // 同时最多这么多家未关的海外店
+var OVERSEAS_THIRD_STORE_MIN_DAYS = 90;  // 较新一家开业满这么多天才谈第三家
+var OVERSEAS_THIRD_STORE_MIN_NET_CNY = 500000; // 两家累计净额合计满这么多才谈第三家
+var OVERSEAS_MAX_STORES = 3;             // 同时最多这么多家未关的海外店，第四家拦截
 var OVERSEAS_REGION_SETUP_COST = 300000; // 海外区域办公室设立费
 var OVERSEAS_REGION_MONTHLY_FEE = 45000; // 区域办公室每 30 天运营费
 var OVERSEAS_REGION_SAVING_RATE = 0.04;  // 协同省各店租金工资的这个比例
-var OVERSEAS_REGION_SAVING_CAP_DAY = 1500; // 两家合计每天最多省这么多，只算一次
+var OVERSEAS_REGION_SAVING_CAP_DAY = 1500; // 各家合计每天最多省这么多，只算一次
 /* 本地化三档：guestFactor 是客流估算（明示估算，不是真实统计），
  * localShare 是食材在当地买的占比；原味档与 v2.55 完全一样。 */
 var OVERSEAS_LOCALIZATION_TIERS = [
@@ -189,6 +199,8 @@ function _ovFindStore(o, storeId) {
   var live = _ovLiveStores(o);
   return live.length ? live[0] : (list.length ? list[0] : null);
 }
+/* 家数说法：两家/三家照中文习惯，其余用数字。 */
+function _ovCountWord(n) { return n === 2 ? '两' : n === 3 ? '三' : String(n); }
 function _ovStoreLabel(store) {
   var m = _ovMarket(store.marketId);
   var name = m ? m.name : '';
@@ -590,7 +602,7 @@ function overseasStartResearch(marketId) {
       '，第 ' + (day + OVERSEAS_RESEARCH_DAYS) + ' 天出报告。' };
 }
 
-/* ================= 门店筹备（首店与第二家同一套四步） ================= */
+/* ================= 门店筹备（首店、第二家、第三家同一套四步） ================= */
 function _ovPrepActive(o) {
   return !!(o && o.prep && o.prep.status !== 'abandoned' && !o.prep.openedStoreId);
 }
@@ -598,41 +610,144 @@ function _ovPrepLabel(prep) {
   var m = _ovMarket(prep.marketId);
   return (m ? m.name : '') + ((prep.ordinal || 1) === 1 ? '首店' : '第' + prep.ordinal + '家店');
 }
-/* 第二家筹备的门槛：眼下正好一家未关的海外店，且它开业满 60 天、
- * 正在营业、累计净额为正、没欠账。达不到就把差在哪明说。 */
+/* 下一家筹备的门槛评估（只看不改）：
+ * 第二家：眼下正好一家未关的海外店，且它开业满 60 天、正在营业、
+ * 累计净额为正、没欠账。
+ * 第三家（更严）：两家都在营业、较新一家开业满 90 天、两家各自
+ * 累计净额为正且合计满 ¥500,000、两家都没欠账、区域办公室已经
+ * 设立且运营费没欠账。五样逐项列出达标/还没达标与还差多少，
+ * 全达标才放行筹备；三家满了，第四家直接拦截并说明。 */
 function _ovNextStoreGate(o, day) {
   var live = _ovLiveStores(o);
   if (live.length >= OVERSEAS_MAX_STORES) {
-    return { eligible: false, liveCount: live.length,
-      reason: '海外已经有 ' + live.length + ' 家店在开着，先把这两家安顿好，眼下不再筹备新的。' };
+    return { eligible: false, liveCount: live.length, targetOrdinal: live.length + 1,
+      checks: [{ id: 'cap', label: '海外同时最多开三家店', ok: false,
+        detail: '海外已经有三家店在开着（' +
+          live.map(function (s) { return _ovStoreLabel(s); }).join('、') +
+          '），先把这三家安顿好，眼下不再筹备第四家；真想再开，得先关掉一家。' }],
+      reason: '海外已经有三家店在开着，先把这三家安顿好，眼下不再筹备第四家；' +
+        '真想再开，得先关掉一家。' };
   }
-  if (!live.length) return { eligible: true, liveCount: 0, reason: '' };
-  var base = live[0];
-  var ageDays = day - base.openedDay;
-  var gate = { eligible: false, liveCount: 1, baseStoreId: base.id,
-    baseLabel: _ovStoreLabel(base), ageDays: ageDays,
-    needDays: OVERSEAS_SECOND_STORE_MIN_DAYS,
-    earliestDay: base.openedDay + OVERSEAS_SECOND_STORE_MIN_DAYS,
-    settledDays: (base.totals && base.totals.days) || 0,
-    netCny: (base.totals && base.totals.netCny) || 0, debtCny: base.debtCny || 0,
-    reason: '' };
-  if (base.status !== 'open') {
-    gate.reason = _ovStoreLabel(base) + '眼下暂停营业，先恢复营业、把生意做稳，再谈第二家。';
-  } else if (ageDays < OVERSEAS_SECOND_STORE_MIN_DAYS) {
-    gate.reason = _ovStoreLabel(base) + '第 ' + base.openedDay + ' 天开业，开业满 ' +
-      OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天（第 ' + gate.earliestDay +
-      ' 天）且经营达标后，才能筹备第二家；眼下开了 ' + ageDays + ' 天，还差 ' +
-      (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天。';
-  } else if (gate.debtCny > 0) {
-    gate.reason = _ovStoreLabel(base) + '还欠着 ' + _ovMoney(gate.debtCny) +
-      '，先把欠账还清，再谈第二家。';
-  } else if (gate.netCny <= 0) {
-    gate.reason = _ovStoreLabel(base) + '开业以来累计净额还是 ' + _ovMoney(gate.netCny) +
-      '，没赚到钱，先把这一家做盈利，再谈第二家。';
-  } else {
-    gate.eligible = true;
+  if (!live.length) {
+    return { eligible: true, liveCount: 0, targetOrdinal: 1, checks: [], reason: '' };
   }
-  return gate;
+  if (live.length === 1) {
+    var base = live[0];
+    var ageDays = day - base.openedDay;
+    var netCny = (base.totals && base.totals.netCny) || 0;
+    var gate = { eligible: false, liveCount: 1, targetOrdinal: 2,
+      baseStoreId: base.id, baseLabel: _ovStoreLabel(base), ageDays: ageDays,
+      needDays: OVERSEAS_SECOND_STORE_MIN_DAYS,
+      earliestDay: base.openedDay + OVERSEAS_SECOND_STORE_MIN_DAYS,
+      settledDays: (base.totals && base.totals.days) || 0,
+      netCny: netCny, debtCny: base.debtCny || 0, reason: '' };
+    gate.checks = [
+      { id: 'open', label: _ovStoreLabel(base) + '正在营业',
+        ok: base.status === 'open',
+        detail: base.status === 'open' ? '正在营业。'
+          : '眼下暂停营业，先恢复营业、把生意做稳。' },
+      { id: 'age', label: '开业满 ' + OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天',
+        ok: ageDays >= OVERSEAS_SECOND_STORE_MIN_DAYS,
+        detail: ageDays >= OVERSEAS_SECOND_STORE_MIN_DAYS
+          ? '第 ' + base.openedDay + ' 天开业，已经开了 ' + ageDays + ' 天。'
+          : '第 ' + base.openedDay + ' 天开业，眼下开了 ' + ageDays + ' 天，还差 ' +
+            (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天（第 ' +
+            gate.earliestDay + ' 天满）。' },
+      { id: 'net', label: '累计净额为正', ok: netCny > 0,
+        detail: netCny > 0
+          ? '开业以来累计净额 ' + _ovMoney(netCny) + '，赚到钱了。'
+          : '开业以来累计净额还是 ' + _ovMoney(netCny) + '，没赚到钱，先把这一家做盈利。' },
+      { id: 'debt', label: '没有欠账', ok: !(base.debtCny > 0),
+        detail: base.debtCny > 0
+          ? '还欠着 ' + _ovMoney(base.debtCny) + '，先把欠账还清。'
+          : '没有欠账。' }
+    ];
+    gate.eligible = gate.checks.every(function (c) { return c.ok; });
+    if (!gate.eligible) {
+      if (base.status !== 'open') {
+        gate.reason = _ovStoreLabel(base) + '眼下暂停营业，先恢复营业、把生意做稳，再谈第二家。';
+      } else if (ageDays < OVERSEAS_SECOND_STORE_MIN_DAYS) {
+        gate.reason = _ovStoreLabel(base) + '第 ' + base.openedDay + ' 天开业，开业满 ' +
+          OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天（第 ' + gate.earliestDay +
+          ' 天）且经营达标后，才能筹备第二家；眼下开了 ' + ageDays + ' 天，还差 ' +
+          (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天。';
+      } else if (gate.debtCny > 0) {
+        gate.reason = _ovStoreLabel(base) + '还欠着 ' + _ovMoney(gate.debtCny) +
+          '，先把欠账还清，再谈第二家。';
+      } else {
+        gate.reason = _ovStoreLabel(base) + '开业以来累计净额还是 ' + _ovMoney(netCny) +
+          '，没赚到钱，先把这一家做盈利，再谈第二家。';
+      }
+    }
+    return gate;
+  }
+  /* 两家未关：评估第三家，五样逐项看。 */
+  var newer = live[0].openedDay >= live[1].openedDay ? live[0] : live[1];
+  var newerAge = day - newer.openedDay;
+  var combinedNet = live.reduce(function (a, s) {
+    return a + ((s.totals && s.totals.netCny) || 0);
+  }, 0);
+  var eachNetOk = live.every(function (s) {
+    return ((s.totals && s.totals.netCny) || 0) > 0;
+  });
+  var totalDebt = live.reduce(function (a, s) { return a + (s.debtCny || 0); }, 0);
+  var ro = o && o.regionOffice && typeof o.regionOffice === 'object' ? o.regionOffice : null;
+  var regionOk = !!(ro && ro.status === 'active' && !(ro.debtCny > 0));
+  var pausedLabels = live.filter(function (s) { return s.status !== 'open'; })
+    .map(function (s) { return _ovStoreLabel(s); });
+  var checks = [
+    { id: 'bothOpen', label: '两家店都在营业', ok: !pausedLabels.length,
+      detail: !pausedLabels.length
+        ? live.map(function (s) { return _ovStoreLabel(s); }).join('、') + '都在营业。'
+        : pausedLabels.join('、') + '眼下暂停营业，先恢复营业、把生意做稳。' },
+    { id: 'age', label: '较新一家开业满 ' + OVERSEAS_THIRD_STORE_MIN_DAYS + ' 天',
+      ok: newerAge >= OVERSEAS_THIRD_STORE_MIN_DAYS,
+      detail: newerAge >= OVERSEAS_THIRD_STORE_MIN_DAYS
+        ? _ovStoreLabel(newer) + '第 ' + newer.openedDay + ' 天开业，已经开了 ' +
+          newerAge + ' 天。'
+        : _ovStoreLabel(newer) + '第 ' + newer.openedDay + ' 天开业，眼下开了 ' +
+          newerAge + ' 天，还差 ' + (OVERSEAS_THIRD_STORE_MIN_DAYS - newerAge) +
+          ' 天（第 ' + (newer.openedDay + OVERSEAS_THIRD_STORE_MIN_DAYS) + ' 天满）。' },
+    { id: 'net', label: '两家各自累计净额为正、合计满 ' +
+        _ovMoney(OVERSEAS_THIRD_STORE_MIN_NET_CNY),
+      ok: eachNetOk && combinedNet >= OVERSEAS_THIRD_STORE_MIN_NET_CNY,
+      detail: live.map(function (s) {
+          return _ovStoreLabel(s) + '累计净额 ' +
+            _ovMoney((s.totals && s.totals.netCny) || 0);
+        }).join('，') + '，两家合计 ' + _ovMoney(combinedNet) +
+        (eachNetOk && combinedNet >= OVERSEAS_THIRD_STORE_MIN_NET_CNY
+          ? '，够了。'
+          : !eachNetOk
+            ? '；有一家还没赚到钱，先把那一家做盈利。'
+            : '，还差 ' + _ovMoney(OVERSEAS_THIRD_STORE_MIN_NET_CNY - combinedNet) + '。') },
+    { id: 'debt', label: '两家店都没有欠账', ok: !(totalDebt > 0),
+      detail: totalDebt > 0
+        ? live.filter(function (s) { return s.debtCny > 0; }).map(function (s) {
+            return _ovStoreLabel(s) + '还欠着 ' + _ovMoney(s.debtCny);
+          }).join('，') + '，先把欠账还清。'
+        : '两家都没有欠账。' },
+    { id: 'regionOffice', label: '区域办公室已经设立、运营费没有欠账', ok: regionOk,
+      detail: regionOk
+        ? '区域办公室第 ' + ro.openedDay + ' 天设立，运营费没有欠账。'
+        : !ro || ro.status !== 'active'
+          ? '区域办公室还没设立，先设立起来统筹两家店，再谈第三家。'
+          : '区域办公室还欠着运营费 ' + _ovMoney(ro.debtCny) + '，先还清再谈第三家。' }
+  ];
+  var unmet = checks.filter(function (c) { return !c.ok; });
+  return { eligible: !unmet.length, liveCount: 2, targetOrdinal: 3,
+    checks: checks,
+    newerStoreId: newer.id, newerLabel: _ovStoreLabel(newer),
+    ageDays: newerAge, needDays: OVERSEAS_THIRD_STORE_MIN_DAYS,
+    earliestDay: newer.openedDay + OVERSEAS_THIRD_STORE_MIN_DAYS,
+    combinedNetCny: combinedNet, needCombinedNetCny: OVERSEAS_THIRD_STORE_MIN_NET_CNY,
+    debtCny: totalDebt,
+    regionOfficeActive: !!(ro && ro.status === 'active'),
+    regionDebtCny: ro ? (ro.debtCny || 0) : 0,
+    reason: unmet.length
+      ? '筹备第三家还差：' + unmet.map(function (c) {
+          return c.label + '（' + c.detail + '）';
+        }).join('；')
+      : '' };
 }
 /* 点开筹备的下一步（含第一步）：先验钱、真扣，再记状态。 */
 function _ovBeginStage(o, day) {
@@ -717,10 +832,27 @@ function overseasStartSecondPrep(marketId) {
   if (o) _ovHeal(o);
   var live = _ovLiveStores(o);
   if (live.length !== 1) {
-    return { ok: false, reason: live.length
-      ? '海外已经有 ' + live.length + ' 家店在开着，眼下不再筹备新的。'
-      : '海外还没有开业的店，先把首店开起来、做满 ' + OVERSEAS_SECOND_STORE_MIN_DAYS +
-        ' 天且经营达标，再谈第二家。' };
+    return { ok: false, reason: live.length >= OVERSEAS_MAX_STORES
+      ? '海外已经有三家店在开着，先把这三家安顿好，眼下不再筹备第四家；真想再开，得先关掉一家。'
+      : live.length === 2
+        ? '海外已经有两家店在开着，下一家是第三家，门槛更严，先看评估够不够再筹备。'
+        : '海外还没有开业的店，先把首店开起来、做满 ' + OVERSEAS_SECOND_STORE_MIN_DAYS +
+          ' 天且经营达标，再谈第二家。' };
+  }
+  return overseasStartPrep(marketId);
+}
+/* 第三家入口：先评估五样门槛，全达标才进同一套四步筹备；
+ * 没达标把还差哪样逐项说清，什么都不动。 */
+function overseasStartThirdPrep(marketId) {
+  var o = _ovPeek();
+  if (o) _ovHeal(o);
+  var live = _ovLiveStores(o);
+  if (live.length !== 2) {
+    return { ok: false, reason: live.length >= OVERSEAS_MAX_STORES
+      ? '海外已经有三家店在开着，先把这三家安顿好，眼下不再筹备第四家；真想再开，得先关掉一家。'
+      : live.length === 1
+        ? '海外眼下只有一家店，先把第二家开起来、做稳，再谈第三家。'
+        : '海外还没有开业的店，先把首店开起来，再一步步往后走。' };
   }
   return overseasStartPrep(marketId);
 }
@@ -804,7 +936,7 @@ function overseasAbandonPrep() {
     text: label + '的筹备放弃了，已经花掉的 ' + _ovMoney(p.spent) + ' 不退。' + supplyNote };
 }
 
-/* ================= 跨境供应链（按市场一条，同市场两家共用） ================= */
+/* ================= 跨境供应链（按市场一条，同市场各家共用） ================= */
 function overseasBuildSupply(modeId, marketId) {
   var mode = _ovMode(modeId);
   if (!mode) return { ok: false, reason: '没有这一档线路。' };
@@ -849,11 +981,12 @@ function overseasBuildSupply(modeId, marketId) {
   o.supplies.push(line);
   o.supply = o.supplies[0];
   var est = _ovSupplyEstimate(m, mode);
-  var shared = _ovLiveStores(o).filter(function (st) { return st.marketId === m.id; }).length > 1;
+  var sharedCount = _ovLiveStores(o).filter(function (st) { return st.marketId === m.id; }).length;
   _ovLog(o, day, '给' + m.name + '搭好了' + mode.label + '线路，搭建花了 ' +
     _ovMoney(mode.buildCost) + '，往后每 30 天维护费 ' + _ovMoney(mode.monthlyFee) +
     '，下回第 ' + (day + 30) + ' 天扣。' +
-    (shared ? '这条线路两家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。' : ''),
+    (sharedCount > 1 ? '这条线路' + _ovCountWord(sharedCount) +
+      '家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。' : ''),
     mode.buildCost);
   _ovBump();
   return { ok: true, marketId: m.id, mode: mode.id, buildCost: mode.buildCost,
@@ -958,7 +1091,7 @@ function _ovApplyNetCny(store, netCny, why) {
 /* 筹备完成、待择日开业时老板亲手开业：开业费真扣，现金不够整笔
  * 拒绝、什么都不改。租金/工资/口味/竞争按最新调研报告定下来，
  * 本地团队人数与月薪一并定下，往后逐日结算照这个底数走。
- * 第二家同样走这里，开出来是独立一家店、独立一本账。 */
+ * 第二家、第三家同样走这里，开出来是独立一家店、独立一本账。 */
 function overseasOpenStore() {
   var o = _ovPeek();
   if (!o || !o.prep) return { ok: false, reason: '眼下没有筹备好的海外门店，先把筹备走完再谈开业。' };
@@ -971,7 +1104,8 @@ function overseasOpenStore() {
     return { ok: false, reason: label + '还没筹备完（四步走完才行），眼下开不了业。' };
   }
   if (_ovLiveStores(o).length >= OVERSEAS_MAX_STORES) {
-    return { ok: false, reason: '海外已经有 ' + OVERSEAS_MAX_STORES + ' 家店在开着，眼下不再开新的。' };
+    return { ok: false, reason: '海外已经有三家店在开着，先把这三家安顿好，' +
+      '眼下不再开第四家；真想再开，得先关掉一家。' };
   }
   if (!_ovCanPay(OVERSEAS_OPEN_COST)) return _ovNoCash(OVERSEAS_OPEN_COST, label + '的开业费');
   if (!_ovSpend(OVERSEAS_OPEN_COST, '海外门店开业：' + label)) {
@@ -1145,9 +1279,11 @@ function overseasSetupRegionOffice() {
     debtCny: carriedDebt, closedDay: null };
   _ovLog(o, day, '海外区域办公室设立了，设立费 ' + _ovMoney(OVERSEAS_REGION_SETUP_COST) +
     ' 已付，往后每 30 天运营费 ' + _ovMoney(OVERSEAS_REGION_MONTHLY_FEE) +
-    '，下回第 ' + (day + 30) + ' 天扣。两家店的采买、排班和账目由区域办公室统筹，' +
-    '每天省下两家租金工资的约 ' + Math.round(OVERSEAS_REGION_SAVING_RATE * 100) +
-    '%，两家合计封顶 ' + _ovMoney(OVERSEAS_REGION_SAVING_CAP_DAY) +
+    '，下回第 ' + (day + 30) + ' 天扣。' + _ovCountWord(live.length) +
+    '家店的采买、排班和账目由区域办公室统筹，每天省下' + _ovCountWord(live.length) +
+    '家租金工资的约 ' + Math.round(OVERSEAS_REGION_SAVING_RATE * 100) +
+    '%，' + _ovCountWord(live.length) + '家合计封顶 ' +
+    _ovMoney(OVERSEAS_REGION_SAVING_CAP_DAY) +
     '，逐日进各店的账。' + (carriedDebt > 0
       ? '上回撤销时还欠着运营费 ' + _ovMoney(carriedDebt) +
         '，这笔账带过来了，还清前协同先停着。' : ''), OVERSEAS_REGION_SETUP_COST);
@@ -1167,7 +1303,7 @@ function overseasCloseRegionOffice() {
   ro.status = 'closed';
   ro.closedDay = day;
   _ovLog(o, day, '海外区域办公室撤销了，设立费和已经付过的运营费不退，往后不再扣运营费，' +
-    '两家店的协同节省也停了。' +
+    '各家店的协同节省也停了。' +
     (ro.debtCny > 0 ? '还欠着运营费 ' + _ovMoney(ro.debtCny) + '，记在账上，撤销了也得还。' : ''),
     0);
   _ovBump();
@@ -1201,8 +1337,9 @@ function overseasRepayRegionDebt(amount) {
     text: '还了 ' + _ovMoney(paid) + (ro.debtCny > 0
       ? '，还欠 ' + _ovMoney(ro.debtCny) + '。' : '，欠账还清了。') };
 }
-/* 区域协同当天各店省多少（人民币）：租金工资的 4%，两家合计
- * 封顶 ¥1,500、只算一次，超了按各店原数比例摊。办公室没设立、
+/* 区域协同当天各店省多少（人民币）：租金工资的 4%，各家合计
+ * 封顶 ¥1,500、只算一次（三家时同样封顶），超了按各店原数比例摊。
+ * 办公室没设立、
  * 已撤销、欠着运营费、或未关的店不到两家时，一分不省。 */
 function _ovRegionSavingCnyByStore(o, day) {
   var out = {};
@@ -1635,7 +1772,7 @@ function overseasV256Tick(day) {
           _ovLog(o, rDay, '海外区域办公室运营费到了日子（每 30 天 ' +
             _ovMoney(ro.monthlyFee) + '），账上现金只够付 ' + _ovMoney(paid) +
             '，还欠 ' + _ovMoney(owed) + ' 记在账上，一共欠 ' + _ovMoney(ro.debtCny) +
-            '；欠账没还清前，两家店的协同节省先停了，老板有钱了亲手还账。', paid);
+            '；欠账没还清前，各家店的协同节省先停了，老板有钱了亲手还账。', paid);
         } else {
           _ovLog(o, rDay, '海外区域办公室运营费 ' + _ovMoney(ro.monthlyFee) +
             ' 已付，下回第 ' + ro.nextChargeDay + ' 天扣。', ro.monthlyFee);
@@ -1802,8 +1939,8 @@ function overseasOverview() {
     ? (supplies.filter(function (s) { return s.status !== 'stopped'; })[0] || supplies[0])
     : null;
   var gate = o ? _ovNextStoreGate(
-    { stores: rawStores, storeHistory: o.storeHistory }, day)
-    : { eligible: true, liveCount: 0, reason: '' };
+    { stores: rawStores, storeHistory: o.storeHistory, regionOffice: o.regionOffice }, day)
+    : { eligible: true, liveCount: 0, targetOrdinal: 1, checks: [], reason: '' };
   var ro = o && o.regionOffice && typeof o.regionOffice === 'object' ? o.regionOffice : null;
   var regionOffice = ro ? {
     status: ro.status, openedDay: ro.openedDay, closedDay: ro.closedDay || null,
@@ -1818,6 +1955,8 @@ function overseasOverview() {
     store: stores.length ? stores[0] : null, stores: stores,
     liveStoreCount: liveStores.length, maxStores: OVERSEAS_MAX_STORES,
     nextStoreGate: gate,
+    thirdStoreMinDays: OVERSEAS_THIRD_STORE_MIN_DAYS,
+    thirdStoreMinNetCny: OVERSEAS_THIRD_STORE_MIN_NET_CNY,
     regionOffice: regionOffice,
     regionSetupCost: OVERSEAS_REGION_SETUP_COST,
     regionMonthlyFee: OVERSEAS_REGION_MONTHLY_FEE,
@@ -1848,6 +1987,16 @@ function overseasOverview() {
 }
 
 /* ================= 界面 ================= */
+/* 下一家门槛逐项明示：哪样达标、哪样还没达标、还差多少。 */
+function _ovGateChecksHTML(gate, heading) {
+  if (!gate || !gate.checks || !gate.checks.length) return '';
+  var h = '<p>' + _ovEsc(heading) + '</p><ul>';
+  gate.checks.forEach(function (c) {
+    h += '<li>' + (c.ok ? '达标' : '还没达标') + '：' + _ovEsc(c.label) +
+      '——' + _ovEsc(c.detail) + '</li>';
+  });
+  return h + '</ul>';
+}
 function overseasHTML() {
   var ov = overseasOverview();
   var live = ov.stores.filter(function (st) {
@@ -1856,7 +2005,7 @@ function overseasHTML() {
   var h = '<div class="overseas-card">';
   h += '<h3>品牌出海预备</h3>';
   if (live.length >= 2) {
-    h += '<p>海外已经有两家店在开着：' +
+    h += '<p>海外已经有' + _ovCountWord(live.length) + '家店在开着：' +
       live.map(function (st) { return _ovEsc(st.label); }).join('、') +
       '。每家店收当地的钱、单独记一本账，每日的账按当日汇率折成人民币进出公司现金。</p>';
   } else if (live.length === 1) {
@@ -1958,17 +2107,34 @@ function overseasHTML() {
     }
     var ready = ov.markets.filter(function (m) { return m.status === 'done'; });
     if (live.length >= OVERSEAS_MAX_STORES) {
-      h += '<p>海外两家店都在开着，先把这两家安顿好，眼下不再筹备新的。</p>';
+      h += '<p>海外三家店都在开着，先把这三家安顿好，眼下不再筹备第四家；' +
+        '真想再开，得先关掉一家。</p>';
+    } else if (live.length === 2 && !ov.nextStoreGate.eligible) {
+      h += _ovGateChecksHTML(ov.nextStoreGate,
+        '筹备第三家店的门槛比第二家更严，先看看这几样够不够：');
+      h += '<p>还没全达标，眼下先不筹备第三家，把上面还没达标的补齐再说。</p>';
     } else if (live.length === 1 && !ov.nextStoreGate.eligible) {
       h += '<p>' + _ovEsc(ov.nextStoreGate.reason) + '</p>';
+      h += _ovGateChecksHTML(ov.nextStoreGate, '筹备第二家店，先看看这几样够不够：');
     } else if (!ready.length) {
+      if (live.length === 2) {
+        h += _ovGateChecksHTML(ov.nextStoreGate,
+          '筹备第三家店的门槛比第二家更严，先看看这几样够不够：');
+      }
       h += '<p>还没有调研完的市场。先完成一家调研，再谈筹备开店。</p>';
     } else {
       var isSecond = live.length === 1;
-      h += '<p>' + (isSecond
-        ? '选一个已经调研完的市场，筹备第二家店——开在' + _ovEsc(live[0].marketName) +
-          '也行，开到新市场也行。'
-        : '选一个已经调研完的市场，开始筹备首店。') +
+      var isThird = live.length === 2;
+      if (isThird) {
+        h += _ovGateChecksHTML(ov.nextStoreGate,
+          '筹备第三家店的门槛比第二家更严，这几样都达标了：');
+      }
+      h += '<p>' + (isThird
+        ? '选一个已经调研完的市场，筹备第三家店——开在已经有店的市场也行，开到新市场也行。'
+        : isSecond
+          ? '选一个已经调研完的市场，筹备第二家店——开在' + _ovEsc(live[0].marketName) +
+            '也行，开到新市场也行。'
+          : '选一个已经调研完的市场，开始筹备首店。') +
         '第一步「' + _ovEsc(OVERSEAS_STAGES[0].label) + '」花 ' +
         _ovMoney(OVERSEAS_STAGES[0].cost) + '、约 ' + OVERSEAS_STAGES[0].days +
         ' 天；四步一共约 ' +
@@ -1976,8 +2142,9 @@ function overseasHTML() {
         '，每一步都由你亲手点开才扣费。中途可以暂停，也可以放弃，放弃后已经花掉的钱不退。</p>';
       ready.forEach(function (m) {
         h += '<p><button onclick="GAME.mut.overseas.' +
-          (isSecond ? 'startSecondPrep' : 'startPrep') + '(\'' + m.id + '\')">在' +
-          _ovEsc(m.name) + '筹备' + (isSecond ? '第二家店' : '首店') + '</button></p>';
+          (isThird ? 'startThirdPrep' : isSecond ? 'startSecondPrep' : 'startPrep') +
+          '(\'' + m.id + '\')">在' + _ovEsc(m.name) + '筹备' +
+          (isThird ? '第三家店' : isSecond ? '第二家店' : '首店') + '</button></p>';
       });
     }
   }
@@ -2134,8 +2301,10 @@ function overseasHTML() {
         _ovMoney(ro.setupCost) + ' 已付，运营费每 30 天 ' + _ovMoney(ro.monthlyFee) +
         '，下回第 ' + ro.nextChargeDay + ' 天扣，一共花了 ' + _ovMoney(ro.totalPaid) + '。' +
         (ro.savingActive
-          ? '两家店的采买、排班和账目由它统筹，每天省下两家租金工资的约 ' +
-            Math.round(ov.regionSavingRate * 100) + '%，两家合计封顶 ' +
+          ? _ovCountWord(live.length) + '家店的采买、排班和账目由它统筹，每天省下' +
+            _ovCountWord(live.length) + '家租金工资的约 ' +
+            Math.round(ov.regionSavingRate * 100) + '%，' + _ovCountWord(live.length) +
+            '家合计封顶 ' +
             _ovMoney(ov.regionSavingCapDay) + '，逐日进各店的账。'
           : live.length < 2
             ? '海外只剩一家店，协同先停了，运营费照扣；不想留着可以撤销。'
@@ -2158,10 +2327,13 @@ function overseasHTML() {
         }
       }
       if (ov.canSetupRegion) {
-        h += '<p>海外两家店都在开着，可以设立区域办公室统筹两家的采买、排班和账目：' +
-          '设立费 ' + _ovMoney(ov.regionSetupCost) + '，运营费每 30 天 ' +
-          _ovMoney(ov.regionMonthlyFee) + '，都真从账上扣；每天省下两家租金工资的约 ' +
-          Math.round(ov.regionSavingRate * 100) + '%，两家合计封顶 ' +
+        h += '<p>海外' + _ovCountWord(live.length) +
+          '家店都在开着，可以设立区域办公室统筹' + _ovCountWord(live.length) +
+          '家的采买、排班和账目：设立费 ' + _ovMoney(ov.regionSetupCost) +
+          '，运营费每 30 天 ' + _ovMoney(ov.regionMonthlyFee) +
+          '，都真从账上扣；每天省下' + _ovCountWord(live.length) +
+          '家租金工资的约 ' + Math.round(ov.regionSavingRate * 100) + '%，' +
+          _ovCountWord(live.length) + '家合计封顶 ' +
           _ovMoney(ov.regionSavingCapDay) + '，逐日进各店的账。设立后可以撤销，撤销不退费。</p>';
         h += '<p><button onclick="GAME.mut.overseas.setupRegionOffice()">设立海外区域办公室（设立费 ' +
           _ovMoney(ov.regionSetupCost) + '）</button></p>';
@@ -2218,7 +2390,8 @@ function overseasHTML() {
             _ovMoney(line.monthlyFee) + '。') +
         '这条线路一共花了 ' + _ovMoney(line.totalPaid) + '。' +
         (storesHere.length > 1
-          ? '这条线路两家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。'
+          ? '这条线路' + _ovCountWord(storesHere.length) +
+            '家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。'
           : '') + '</p>';
       if (line.estimate) {
         h += '<p>路上约 ' + line.estimate.transitDays + ' 天。' +
@@ -2265,6 +2438,7 @@ try {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
       var _ovMut = { startResearch: overseasStartResearch, startPrep: overseasStartPrep,
         startSecondPrep: overseasStartSecondPrep,
+        startThirdPrep: overseasStartThirdPrep,
         startNextStage: overseasStartNextStage, pausePrep: overseasPausePrep,
         resumePrep: overseasResumePrep, abandonPrep: overseasAbandonPrep,
         buildSupply: overseasBuildSupply, stopSupply: overseasStopSupply,
@@ -2289,7 +2463,8 @@ try {
 /* 接线说明（集成组）：
  * 1) build-twin.mjs 已有区块 sandbox/overseas.js，store.js 之后即可
  *    （全守卫）。全局名：OVERSEAS_* 常量 / overseas* 函数（含
- *    overseasStartSecondPrep / overseasOpenStore / overseasPauseStore /
+ *    overseasStartSecondPrep / overseasStartThirdPrep /
+ *    overseasOpenStore / overseasPauseStore /
  *    overseasResumeStore / overseasCloseStore（均可带 storeId 逐店操作，
  *    不带默认第一家未关的店）/ overseasSetupRegionOffice /
  *    overseasCloseRegionOffice / overseasRepayRegionDebt /
@@ -2297,7 +2472,8 @@ try {
  *    overseasStopLocalSupply / overseasResumeLocalSupply /
  *    overseasFxRate）/ overseasV256Tick / overseasRestore /
  *    overseasHTML / overseasOverview；GAME.mut.overseas.*（含
- *    startSecondPrep / setupRegionOffice / closeRegionOffice /
+ *    startSecondPrep / startThirdPrep / setupRegionOffice /
+ *    closeRegionOffice /
  *    repayRegionDebt / setLocalization / buildLocalSupply /
  *    stopLocalSupply / resumeLocalSupply，tick 指向
  *    overseasV256Tick）与 GAME.sel.overseasOverview 已薄注册，
@@ -2320,7 +2496,7 @@ try {
  *    显示给老板。
  * 5) 铁律提醒：没开业就零营收零结算；开业后每家海外店在本文件
  *    里单独记账，不往国内门店名单里加店（国内经营账不被它污染，
- *    海外净额只以人民币真进/真出公司现金，两家汇总不双计）。
+ *    海外净额只以人民币真进/真出公司现金，各家汇总不双计）。
  *    跨境供应链是往外送货的账，与进口原料分开，不双计；当地买
  *    的食材付本地采购差价、跨境送的才算关税运费，两边分开记。
  *    开业前关税运费只是估算展示不扣账，开业后按实际货量进账。 */
