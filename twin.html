@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.71）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.72）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -4091,7 +4091,10 @@ try {
  *     分布，只记次数与金额档（两条线之下 / 两条线之间 / 两条
  *     线之上 / 不论金额），不改变拦不拦；没改过线不落这笔账，
  *     评估只读现算（governanceMajorLineReview），数据不够标
- *     暂无不编数。
+ *     暂无不编数。多次改线时，先前每一次的复盘账收进历次
+ *     账（majorLineReviewPast，连同眼下这笔至多留最近 20
+ *     次），日子、旧线、新线、票数与当时的拦下 / 放行 /
+ *     日常事都留着可回看；没通过的改线不添历次。
  *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
  *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
  *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
@@ -4563,11 +4566,16 @@ function gvHoldBoardMeeting() {
        * 动。生效后各处读 governanceMajorLineYuan() 自动
        * 跟新线。 */
       if (passed) {
+        /* 先把上一笔复盘账收进历次账（日子、两条线、票
+         * 数与当时的拦下 / 放行 / 日常事原样留着），再让
+         * 新线生效、开一笔新账：往后退居二线时大事拦到
+         * 面前、亲手放行都记在新账上（见
+         * gvNoteMajorLineGateEvent）；没通过不换账、也不
+         * 添历次。 */
+        _gvReviewArchiveCurrent(g, day);
         g.majorLineYuan = p.newLineYuan; p.consumedDay = day;
-        /* 改线生效当场开一笔新的复盘账：往后退居二线时
-         * 大事拦到面前、亲手放行都记在这笔账上（见
-         * gvNoteMajorLineGateEvent）；没通过不换账。 */
-        g.majorLineReview = _gvReviewFresh(day, p.oldLineYuan, p.newLineYuan, false, day);
+        g.majorLineReview = _gvReviewFresh(day, p.oldLineYuan, p.newLineYuan, false, day,
+          { approve: p.approve, oppose: p.oppose });
       }
       if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
       g.majorLineHist.push({ day: day, proposalId: p.id, oldLineYuan: p.oldLineYuan,
@@ -4649,14 +4657,31 @@ function gvConsumeMajor(kind, amount) {
  * 线、没退居二线一概不记、不落键；旧档改过线却没这笔
  * 账的，评估明说暂无，往后头一件事送来核对时才懒补齐
  * 并标明只算那天起的（partial），不把没记下的编出来。
- * 每次改线通过都换一笔新账（只复盘最近一次改线），没
- * 通过旧账照旧接着记。 */
+ * 每次改线通过都换一笔新账接着记，眼下这笔仍是
+ * majorLineReview（最近一次的看法不变）；换账前，上一
+ * 笔连同日子、旧线、新线、表决票数、拦下 / 放行 /
+ * 日常事三笔数与类别分布收进历次账 majorLineReviewPast，
+ * 连同眼下这笔至多留最近 GV_REVIEW_HIST_MAX 次改线，
+ * 更早的自然顶掉，账不会越攒越大。没通过不换账、也
+ * 不添历次。旧档只有最近一笔（没有历次账）的，评估与
+ * 界面就只摆这一笔，不拿改线留档把更早几次的拦下 /
+ * 放行数编出来；下一次改线通过时，这一笔才收进历次。
+ * 旧档改过线却连最近一笔都没记下的，下一次改线时只
+ * 把那一次的日子、两条线与票数收进历次，拦下 / 放行
+ * 明说当时没记下、暂无。 */
 var GV_REVIEW_KINDS = { acquire: '收购', dividend: '分红', equity: '股权变动',
   invest: '大额投资', contingent: '或有承诺' };
 var GV_REVIEW_BANDS = ['always', 'belowBoth', 'between', 'aboveBoth', 'unknownAmount'];
+var GV_REVIEW_HIST_MAX = 20; /* 历次复盘连同眼下这笔至多留最近 20 次改线 */
 function _gvReviewBucket() { return { total: 0, byKind: {}, byBand: {} }; }
-function _gvReviewFresh(day, oldLineYuan, newLineYuan, partial, sinceDay) {
+function _gvReviewVotes(v) {
+  var n = _gvNum(v);
+  return (n != null && n >= 0) ? Math.min(1000, Math.round(n)) : null;
+}
+function _gvReviewFresh(day, oldLineYuan, newLineYuan, partial, sinceDay, votes) {
   return { day: day, oldLineYuan: oldLineYuan, newLineYuan: newLineYuan,
+    approve: votes ? _gvReviewVotes(votes.approve) : null,
+    oppose: votes ? _gvReviewVotes(votes.oppose) : null,
     sinceDay: sinceDay, partial: !!partial,
     blocked: _gvReviewBucket(), confirmed: _gvReviewBucket(),
     passedDaily: _gvReviewBucket() };
@@ -4679,22 +4704,97 @@ function _gvReviewBucketClean(raw) {
   return out;
 }
 /* 复盘账自愈（纯读构造，不写状态）：日子与两条线对不上
- * 眼下这条线的整笔不认（防串档），次数只认非负整数、
- * 类别与金额档只认清单里的，总数按类别重算。 */
-function _gvReviewClean(raw) {
+ * 的整笔不认，次数只认非负整数、类别与金额档只认清单
+ * 里的，总数按类别重算。眼下这笔的新线须与现行线对得
+ * 上（防串档）；历次账的新线是当时的线、与现行线不同
+ * 是常态，只验两条线本身合不合规矩，串不串档另由历
+ * 次账与眼下这笔接不接得上把关（见 _gvReviewPastClean）。
+ * recorded 为 false 的是旧档没记下拦下 / 放行的那一次，
+ * 只留日子、两条线与票数，三笔数不认、评估标暂无。 */
+function _gvReviewClean(raw, isCurrent) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var day = _gvNum(raw.day), sinceDay = _gvNum(raw.sinceDay);
   var oldLine = _gvNum(raw.oldLineYuan);
   var newLine = _gvMajorLineValid(raw.newLineYuan);
-  if (day == null || oldLine == null || oldLine <= 0 || newLine == null) return null;
+  if (day == null || day < 0 || oldLine == null || oldLine <= 0 || newLine == null) return null;
   oldLine = Math.round(oldLine);
-  if (oldLine === newLine || newLine !== governanceMajorLineYuan()) return null;
+  if (oldLine === newLine) return null;
+  if (isCurrent !== false && newLine !== governanceMajorLineYuan()) return null;
   var out = _gvReviewFresh(Math.round(day), oldLine, newLine, raw.partial === true,
-    sinceDay == null ? Math.round(day) : Math.round(sinceDay));
+    sinceDay == null ? Math.round(day) : Math.round(sinceDay),
+    { approve: raw.approve, oppose: raw.oppose });
+  var untilDay = _gvNum(raw.untilDay);
+  if (untilDay != null && untilDay >= out.day) out.untilDay = Math.round(untilDay);
+  if (raw.recorded === false) { out.recorded = false; return out; }
   out.blocked = _gvReviewBucketClean(raw.blocked);
   out.confirmed = _gvReviewBucketClean(raw.confirmed);
   out.passedDaily = _gvReviewBucketClean(raw.passedDaily);
   return out;
+}
+/* 一笔复盘账没记票数时（旧档），按日子与两条线去改线
+ * 留档里找同一次表决的票数补上——那是当时真留下的数；
+ * 找不到就留空，评估与界面明说票数暂无，不编。 */
+function _gvReviewFillVotes(g, review) {
+  if (!review || (review.approve != null && review.oppose != null)) return review;
+  var hist = (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist : [];
+  for (var i = hist.length - 1; i >= 0; i--) {
+    var r = hist[i];
+    if (r && r.passed && Math.round(_gvNum(r.day) || -1) === review.day &&
+        Math.round(_gvNum(r.oldLineYuan) || -1) === review.oldLineYuan &&
+        r.newLineYuan === review.newLineYuan) {
+      if (review.approve == null) review.approve = _gvReviewVotes(r.approve);
+      if (review.oppose == null) review.oppose = _gvReviewVotes(r.oppose);
+      break;
+    }
+  }
+  return review;
+}
+/* 历次账自愈（纯读构造）：逐笔验过，再看接不接得上眼
+ * 下这笔——历次的线须一笔接一笔（上一笔的新线是下一
+ * 笔的旧线，最后一笔的新线是眼下这笔的旧线），日子须
+ * 往前走；接不上的从断处往前整段不认（防串档，宁可少
+ * 摆也不摆别局的账）。眼下这笔不在场时历次账无从对
+ * 照，整份不认。至多留最近 GV_REVIEW_HIST_MAX-1 笔历
+ * 次（连同眼下这笔凑满上限）。 */
+function _gvReviewPastClean(g, current) {
+  if (!g || !current || !Array.isArray(g.majorLineReviewPast)) return [];
+  var rows = [];
+  g.majorLineReviewPast.forEach(function (raw) {
+    var r = _gvReviewClean(raw, false);
+    if (r) rows.push(_gvReviewFillVotes(g, r));
+  });
+  var chain = [current];
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var head = chain[0], r = rows[i];
+    if (r.newLineYuan !== head.oldLineYuan || r.day > head.day) break;
+    if (r.day === head.day && r.oldLineYuan === head.oldLineYuan) break; /* 与下一笔重复 */
+    chain.unshift(r);
+  }
+  chain.pop(); /* 去掉眼下这笔，只留历次 */
+  return chain.slice(-(GV_REVIEW_HIST_MAX - 1));
+}
+/* 改线通过、换新账之前，把上一笔收进历次账：上一笔在
+ * 场就原样收（补上到哪天为止）；上一笔没记下（旧档改
+ * 过线没这笔账）就只收那一次的日子、两条线与票数，
+ * 拦下 / 放行标没记下。从没改过线、或上一笔与眼下这
+ * 条线对不上（串档的账），什么都不收。收完按上限顶掉
+ * 最早的。 */
+function _gvReviewArchiveCurrent(g, untilDay) {
+  var prev = _gvReviewClean(g.majorLineReview);
+  if (!prev) {
+    var last = _gvLatestPassedMajorLine(g);
+    if (!last || last.newLineYuan !== governanceMajorLineYuan() ||
+        last.oldLineYuan === last.newLineYuan) return;
+    prev = _gvReviewFresh(last.day, last.oldLineYuan, last.newLineYuan, true, last.day,
+      { approve: last.approve, oppose: last.oppose });
+    prev.recorded = false;
+  } else {
+    prev = _gvReviewFillVotes(g, prev);
+  }
+  prev.untilDay = untilDay;
+  var past = _gvReviewPastClean(g, prev);
+  past.push(prev);
+  g.majorLineReviewPast = past.slice(-(GV_REVIEW_HIST_MAX - 1));
 }
 function _gvLatestPassedMajorLine(g) {
   var hist = (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist : [];
@@ -4735,7 +4835,10 @@ function gvNoteMajorLineGateEvent(outcome, kind, amountYuan) {
     var last = _gvLatestPassedMajorLine(g);
     if (!last || last.newLineYuan !== governanceMajorLineYuan() ||
         last.oldLineYuan === last.newLineYuan) return false;
-    review = _gvReviewFresh(last.day, last.oldLineYuan, last.newLineYuan, true, _gvToday());
+    review = _gvReviewFresh(last.day, last.oldLineYuan, last.newLineYuan, true, _gvToday(),
+      { approve: last.approve, oppose: last.oppose });
+  } else {
+    review = _gvReviewFillVotes(g, review);
   }
   var bucket = review[outcome];
   var band = _gvReviewBand(review, kind, amountYuan);
@@ -4749,49 +4852,39 @@ function _gvReviewKindText(bucket) {
   return Object.keys(GV_REVIEW_KINDS).filter(function (k) { return bucket.byKind[k]; })
     .map(function (k) { return GV_REVIEW_KINDS[k] + ' ' + bucket.byKind[k] + ' 件'; }).join('、');
 }
-/* 改线影响评估（只读现算，不落键）：改线前后线值、改线
- * 日子、改线后被拦与亲手放行数及类别分布、若仍按旧线
- * 会有多少笔本会被拦 / 本不会被拦（只算退居二线时送到
- * 创始人跟前核对过的投资与或有承诺，没送来核对的日常
- * 投入不在里面，明说不硬凑）。没改过线明示；改过线却
- * 没记下这笔账的，被拦 / 放行 / 旧线对照一律暂无。 */
-function governanceMajorLineReview() {
-  var g = _gvPeek();
-  var cur = governanceMajorLineYuan();
-  var review = g ? _gvReviewClean(g.majorLineReview) : null;
-  var last = g ? _gvLatestPassedMajorLine(g) : null;
-  if (!review && !last) {
-    var saved = g ? _gvMajorLineValid(g.majorLineYuan) : null;
-    if (saved != null && saved !== GV_PARAMS.majorInvestYuan) {
-      return { changed: true, currentLineYuan: cur, lastChange: null,
-        stats: null, counterfactual: null,
-        note: '这条线调过，眼下是满 ' + _gvMoney(cur) + ' 算大事；哪天从多少调过来的、' +
-          '改线后有几件大事拦到你面前，眼下暂无记录，不硬凑。往后拦到你面前的大事会逐件记在这里。' };
-    }
-    return { changed: false, currentLineYuan: cur, lastChange: null,
-      stats: null, counterfactual: null,
-      note: '这条线还没调过，一直是满 ' + _gvMoney(cur) + ' 算大事，没有改线后的事可复盘。' };
-  }
-  var change = last && (!review || last.day >= review.day) ? last
-    : { day: review.day, oldLineYuan: review.oldLineYuan,
-        newLineYuan: review.newLineYuan, approve: null, oppose: null };
-  var head = '第 ' + change.day + ' 天董事会把大事金额线从 ' + _gvMoney(change.oldLineYuan) +
-    ' 调到 ' + _gvMoney(change.newLineYuan) + '。';
-  if (!review) {
-    return { changed: true, currentLineYuan: cur, lastChange: change,
-      stats: null, counterfactual: null,
-      note: head + '改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无；' +
-        '往后拦到你面前的大事会逐件记在这里，再回头看这条线调得合不合用。' };
+/* 一次改线的复盘条目（眼下这笔与历次共用同一副样子）：
+ * 日子、旧线、新线、票数、拦下 / 放行 / 日常事三笔数
+ * 与类别分布、若仍按旧线的对照，以及一句说清的话。
+ * 当时没记下拦下 / 放行的那一次（recorded 为 false），
+ * 三笔数与对照一律暂无，不拿零冒充没发生过。 */
+function _gvReviewEntry(review, isCurrent) {
+  var head = '第 ' + review.day + ' 天董事会把大事金额线从 ' + _gvMoney(review.oldLineYuan) +
+    ' 调到 ' + _gvMoney(review.newLineYuan) + '。';
+  var entry = { day: review.day, untilDay: review.untilDay != null ? review.untilDay : null,
+    oldLineYuan: review.oldLineYuan, newLineYuan: review.newLineYuan,
+    approve: review.approve, oppose: review.oppose,
+    current: !!isCurrent, recorded: review.recorded !== false,
+    stats: null, counterfactual: null, note: '' };
+  if (!entry.recorded) {
+    entry.note = head + '改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无。';
+    return entry;
   }
   var raised = review.newLineYuan > review.oldLineYuan;
   var wouldBlock = raised ? (review.passedDaily.byBand.between || 0) : 0;
   var wouldNotBlock = raised ? 0 : (review.blocked.byBand.between || 0);
-  var byKind = Object.keys(GV_REVIEW_KINDS).map(function (k) {
-    return { kind: k, label: GV_REVIEW_KINDS[k],
-      blocked: review.blocked.byKind[k] || 0,
-      confirmed: review.confirmed.byKind[k] || 0,
-      passedDaily: review.passedDaily.byKind[k] || 0 };
-  });
+  entry.stats = { sinceDay: review.sinceDay, partial: review.partial,
+    blocked: review.blocked, confirmed: review.confirmed,
+    passedDaily: review.passedDaily,
+    byKind: Object.keys(GV_REVIEW_KINDS).map(function (k) {
+      return { kind: k, label: GV_REVIEW_KINDS[k],
+        blocked: review.blocked.byKind[k] || 0,
+        confirmed: review.confirmed.byKind[k] || 0,
+        passedDaily: review.passedDaily.byKind[k] || 0 };
+    }) };
+  entry.counterfactual = { raised: raised,
+    wouldHaveBlockedUnderOld: wouldBlock,
+    wouldNotHaveBlockedUnderOld: wouldNotBlock,
+    confirmedInBetween: review.confirmed.byBand.between || 0 };
   var note = head;
   if (review.partial) {
     note += '这笔账是第 ' + review.sinceDay + ' 天才开始记的，改线后到那之前拦下、放行多少暂无，下面只算第 ' +
@@ -4820,15 +4913,65 @@ function governanceMajorLineReview() {
       : '若还按旧线 ' + _gvMoney(review.oldLineYuan) +
         '，拦下的这些照样会拦到你面前，还没有哪件是线压低后才多拦下的。';
   }
+  entry.note = note;
+  return entry;
+}
+/* 改线影响评估（只读现算，不落键）：改线前后线值、改线
+ * 日子、改线后被拦与亲手放行数及类别分布、若仍按旧线
+ * 会有多少笔本会被拦 / 本不会被拦（只算退居二线时送到
+ * 创始人跟前核对过的投资与或有承诺，没送来核对的日常
+ * 投入不在里面，明说不硬凑）。没改过线明示；改过线却
+ * 没记下这笔账的，被拦 / 放行 / 旧线对照一律暂无。历
+ * 次改线挂在 history 里（从早到晚，最后一笔是最近一
+ * 次），每一笔的样子与最近一次相同；没改过线为空表，
+ * 旧档只有最近一笔就只有一笔。 */
+function governanceMajorLineReview() {
+  var g = _gvPeek();
+  var cur = governanceMajorLineYuan();
+  var review = g ? _gvReviewFillVotes(g, _gvReviewClean(g.majorLineReview)) : null;
+  var last = g ? _gvLatestPassedMajorLine(g) : null;
+  if (!review && !last) {
+    var saved = g ? _gvMajorLineValid(g.majorLineYuan) : null;
+    if (saved != null && saved !== GV_PARAMS.majorInvestYuan) {
+      return { changed: true, currentLineYuan: cur, lastChange: null,
+        stats: null, counterfactual: null, history: [],
+        note: '这条线调过，眼下是满 ' + _gvMoney(cur) + ' 算大事；哪天从多少调过来的、' +
+          '改线后有几件大事拦到你面前，眼下暂无记录，不硬凑。往后拦到你面前的大事会逐件记在这里。' };
+    }
+    return { changed: false, currentLineYuan: cur, lastChange: null,
+      stats: null, counterfactual: null, history: [],
+      note: '这条线还没调过，一直是满 ' + _gvMoney(cur) + ' 算大事，没有改线后的事可复盘。' };
+  }
+  var change = last && (!review || last.day >= review.day) ? last
+    : { day: review.day, oldLineYuan: review.oldLineYuan,
+        newLineYuan: review.newLineYuan,
+        approve: review.approve, oppose: review.oppose };
+  var head = '第 ' + change.day + ' 天董事会把大事金额线从 ' + _gvMoney(change.oldLineYuan) +
+    ' 调到 ' + _gvMoney(change.newLineYuan) + '。';
+  if (!review) {
+    /* 旧档改过线没记下这笔账：历次只摆最近这一次的
+     * 日子、两条线与票数，拦下 / 放行暂无，更早几次
+     * 不补造。 */
+    var only = (last && last.newLineYuan === cur && last.oldLineYuan !== last.newLineYuan)
+      ? [_gvReviewEntry({ day: last.day, oldLineYuan: last.oldLineYuan,
+          newLineYuan: last.newLineYuan, approve: last.approve,
+          oppose: last.oppose, recorded: false }, true)]
+      : [];
+    return { changed: true, currentLineYuan: cur, lastChange: change,
+      stats: null, counterfactual: null, history: only,
+      note: head + '改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无；' +
+        '往后拦到你面前的大事会逐件记在这里，再回头看这条线调得合不合用。' };
+  }
+  /* 最近一次的看法与先前一字不变（lastChange / stats /
+   * counterfactual / note），历次账另挂 history。 */
+  var current = _gvReviewEntry(review, true);
+  var history = _gvReviewPastClean(g, review).map(function (r) {
+    return _gvReviewEntry(r, false);
+  });
+  history.push(current);
   return { changed: true, currentLineYuan: cur, lastChange: change,
-    stats: { sinceDay: review.sinceDay, partial: review.partial,
-      blocked: review.blocked, confirmed: review.confirmed,
-      passedDaily: review.passedDaily, byKind: byKind },
-    counterfactual: { raised: raised,
-      wouldHaveBlockedUnderOld: wouldBlock,
-      wouldNotHaveBlockedUnderOld: wouldNotBlock,
-      confirmedInBetween: review.confirmed.byBand.between || 0 },
-    note: note };
+    stats: current.stats, counterfactual: current.counterfactual,
+    history: history, note: current.note };
 }
 
 /* ================= 3) 监事会 ================= */
@@ -5177,11 +5320,20 @@ function governanceRestore() {
     return r;
   }).slice(-40);
   /* 改线复盘账同样自愈：与眼下这条线对不上的整笔清掉
-   * （防串档），旧档没这笔账不补、不编，评估那边明说暂无。 */
+   * （防串档），旧档没这笔账不补、不编，评估那边明说暂无。
+   * 历次账逐笔验、须与眼下这笔接得上才留（接不上的整
+   * 段清掉），按上限留最近的；旧档只有最近一笔、没有
+   * 历次账的，不在这里补键，评估只摆那一笔。 */
   if (g.majorLineReview != null) {
     var cleanReview = _gvReviewClean(g.majorLineReview);
-    if (cleanReview) g.majorLineReview = cleanReview;
+    if (cleanReview) g.majorLineReview = _gvReviewFillVotes(g, cleanReview);
     else delete g.majorLineReview;
+  }
+  if (g.majorLineReviewPast != null) {
+    var cleanPast = g.majorLineReview
+      ? _gvReviewPastClean(g, g.majorLineReview) : [];
+    if (cleanPast.length) g.majorLineReviewPast = cleanPast;
+    else delete g.majorLineReviewPast;
   }
   if (!Array.isArray(g.proposals)) g.proposals = [];
   g.proposals = g.proposals.filter(function (p) {
@@ -5215,6 +5367,51 @@ function governanceRestore() {
 }
 
 /* ================= 界面（集成组挂载：按钮 data-gv-* 由宿主页面接线） ================= */
+/* 更早几次改线的复盘（最近一次已在上面摆着，这里只摆
+ * 更早的，从近到远；只有最近一次时什么都不加）。文案
+ * 只写那天董事会定了什么、后来几件大事拦到面前、放行
+ * 了几件。 */
+function _gvReviewPastHTML(review) {
+  var past = (review && Array.isArray(review.history) ? review.history : [])
+    .filter(function (e) { return e && !e.current; }).reverse();
+  if (!past.length) return '';
+  var row = function (e) {
+    var h = '<div class="kvR"><span>第 ' + e.day + ' 天：金额线 ' +
+      _gvMoney(e.oldLineYuan) + ' → ' + _gvMoney(e.newLineYuan) +
+      (e.approve != null && e.oppose != null
+        ? '（赞成 ' + e.approve + '、反对 ' + e.oppose + '）' : '（票数暂无）');
+    if (!e.recorded || !e.stats) {
+      return h + '。改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无。</span></div>';
+    }
+    var s = e.stats, cf = e.counterfactual;
+    h += '。' + (s.partial
+        ? '这笔账第 ' + s.sinceDay + ' 天才开始记，只算那天起的：' : '改线后') +
+      '拦到你面前 ' + s.blocked.total + ' 件' +
+      (s.blocked.total ? '（' + _gvReviewKindText(s.blocked) + '）' : '') +
+      '，你亲手确认放行 ' + s.confirmed.total + ' 件' +
+      (s.confirmed.total ? '（' + _gvReviewKindText(s.confirmed) + '）' : '') +
+      '，没到新线当日常事代行 ' + s.passedDaily.total + ' 件。';
+    if (cf && cf.raised) {
+      h += cf.wouldHaveBlockedUnderOld
+        ? '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，有 ' + cf.wouldHaveBlockedUnderOld + ' 件本会被拦下。'
+        : '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，还没有哪件是旧线会拦、新线放过去的。';
+    } else if (cf) {
+      h += cf.wouldNotHaveBlockedUnderOld
+        ? '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，拦下的里面有 ' +
+          cf.wouldNotHaveBlockedUnderOld + ' 件本不会拦到你面前，是线压低后才拦下的。'
+        : '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，还没有哪件是线压低后才多拦下的。';
+    }
+    return h + '</span></div>';
+  };
+  var h = '<div style="font-size:12.5px;font-weight:800;margin-top:8px">更早的改线</div>' +
+    past.slice(0, 3).map(row).join('');
+  if (past.length > 3) {
+    h += '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:800;padding:10px 0;min-height:44px">' +
+      '再早的改线（' + (past.length - 3) + ' 次，点开看，再点收起）</summary>' +
+      past.slice(3).map(row).join('') + '</details>';
+  }
+  return h;
+}
 function governanceHTML() {
   var ov = gvOverview();
   var h = '<div class="miniCard glass" style="margin-top:12px"><h4>董事会</h4>';
@@ -5226,6 +5423,7 @@ function governanceHTML() {
       '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
       '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>' +
+      _gvReviewPastHTML(ov.majorLine.review) +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
       '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
   } else {
@@ -5299,7 +5497,8 @@ function governanceHTML() {
           '（赞成 ' + r.approve + '、反对 ' + r.oppose + '）</span></div>';
       }).join('') +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
-      '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>';
+      '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>' +
+      _gvReviewPastHTML(ov.majorLine.review);
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
@@ -5443,7 +5642,10 @@ try {
  *    majorLineYuan 与改线留档 majorLineHist 也在里面，
  *    governanceRestore 自愈，旧档没这两个字段照常读；
  *    改线复盘账 majorLineReview 同样在里面，没改过线
- *    不落这个字段，旧档改过线没这笔账评估明说暂无）。
+ *    不落这个字段，旧档改过线没这笔账评估明说暂无；
+ *    历次复盘账 majorLineReviewPast 也在里面，连同眼
+ *    下这笔至多留最近 20 次，旧档没有这个字段照常读、
+ *    只摆最近一笔，不补造更早几次）。
  * 5) 界面挂载：CEO 办公室工作台拼 governanceHTML()；宿主给
  *    [data-gv-board] / [data-gv-appoint="候选人id"] /
  *    [data-gv-remove="席位id"] / [data-gv-reelect] / [data-gv-propose]
@@ -12623,9 +12825,11 @@ function _ovStandingArchiveView(archive) {
     text: text, summaryText: text };
 }
 
-/* ---- 海外归档明细存成一份文件带走（v2.71） ----
+/* ---- 海外归档明细存成一份文件带走（v2.71，v2.72 扩围） ----
  * 按店抄：店卡本来就是一家店一张卡、归档也是一家店
- * 一本账，抄哪家就只抄哪家，不把几家混在一份里。
+ * 一本账，抄哪家就只抄哪家；v2.72 另可把现有几家店
+ * 合起来抄一份，逐家分段、带店名与市场，数走单店同
+ * 一支对平，空店与还没开业的也逐家列明，不混账。
  * 抄的内容只读归档里已经记下的数，与店卡归档那段
  * 话同一口径对平：记下日子的最近几轮逐轮列（起止
  * 日子、走完/作罢/没走完、花费、提前天数、来客对
@@ -12896,6 +13100,7 @@ function overseasShowStoreArchiveExport(storeId, format) {
   var exp = overseasStoreArchiveExport(storeId, format);
   if (!exp.ok) return exp;
   _ovArchiveExportShown = { storeId: exp.storeId, format: exp.format };
+  _ovStoresArchiveExportShown = null;
   return exp;
 }
 function _ovArchiveFileDate(dateStr) {
@@ -12961,30 +13166,20 @@ function _ovDownloadPick(opts, name) {
   } catch (e) {}
   return null;
 }
-/* 真存成一份文件带走：存不了就明说、请整段复制留
- * 底，不崩，记录本身不动。 */
-function overseasDownloadStoreArchive(storeId, format, opts) {
-  var file = overseasStoreArchiveDownloadFile(storeId, format,
-    opts && opts.date);
-  if (!file.ok) return file;
-  var fail = {
-    ok: false, format: file.format,
-    storeId: file.storeId, storeLabel: file.storeLabel,
-    count: file.count, rowCount: file.rowCount,
-    filename: file.filename, content: file.content,
-    reason: '眼下这台机器存不了文件，先把这份归档明细整段复制留底，记录本身不动。',
-  };
+/* 真存成一份文件带走：单店与几家合起来共用这一支，
+ * 存不了返回 false，由上头明说、请整段复制留底，
+ * 不崩，记录本身不动。 */
+function _ovTryDownloadFile(file, opts) {
   var url = null;
   var link = null;
-  var doc = null;
   try {
-    doc = _ovDownloadPick(opts, 'document');
+    var doc = _ovDownloadPick(opts, 'document');
     var BlobCtor = _ovDownloadPick(opts, 'Blob');
     var urlApi = _ovDownloadPick(opts, 'URL');
     if (!doc || typeof doc.createElement !== 'function' ||
         typeof BlobCtor !== 'function' || !urlApi ||
         typeof urlApi.createObjectURL !== 'function') {
-      return fail;
+      return false;
     }
     url = urlApi.createObjectURL(
       new BlobCtor([file.content], { type: file.mimeType }));
@@ -13010,23 +13205,7 @@ function overseasDownloadStoreArchive(storeId, format, opts) {
       if (typeof setTimeout === 'function') setTimeout(revoke, 1000);
       else revoke();
     }
-    return {
-      ok: true, format: file.format,
-      storeId: file.storeId, storeLabel: file.storeLabel,
-      count: file.count, rowCount: file.rowCount,
-      filename: file.filename, content: file.content,
-      note: file.rowCount
-        ? '存好了：' + file.storeLabel + '收进累计的' +
-          (file.count ? ' ' + file.count + ' 轮' : '账') +
-          '已经存成「' + file.filename +
-          '」带走。存文件不花钱，记录本身不动。'
-        : '存好了：' + (file.storeId
-            ? '这家店还没有收进累计的赶信誉轮次，'
-            : '眼下还没有海外店，') +
-          '「' + file.filename + '」' +
-          (file.format === 'csv' ? '只有表头' : '是空的') +
-          '。存文件不花钱，记录本身不动。',
-    };
+    return true;
   } catch (e) {
     try {
       if (link && link.parentNode &&
@@ -13034,8 +13213,279 @@ function overseasDownloadStoreArchive(storeId, format, opts) {
         link.parentNode.removeChild(link);
       }
     } catch (e2) {}
-    return fail;
+    return false;
   }
+}
+function overseasDownloadStoreArchive(storeId, format, opts) {
+  var file = overseasStoreArchiveDownloadFile(storeId, format,
+    opts && opts.date);
+  if (!file.ok) return file;
+  var out = {
+    format: file.format,
+    storeId: file.storeId, storeLabel: file.storeLabel,
+    count: file.count, rowCount: file.rowCount,
+    filename: file.filename, content: file.content,
+  };
+  if (!_ovTryDownloadFile(file, opts)) {
+    out.ok = false;
+    out.reason = '眼下这台机器存不了文件，先把这份归档明细' +
+      '整段复制留底，记录本身不动。';
+    return out;
+  }
+  out.ok = true;
+  out.note = file.rowCount
+    ? '存好了：' + file.storeLabel + '收进累计的' +
+      (file.count ? ' ' + file.count + ' 轮' : '账') +
+      '已经存成「' + file.filename +
+      '」带走。存文件不花钱，记录本身不动。'
+    : '存好了：' + (file.storeId
+        ? '这家店还没有收进累计的赶信誉轮次，'
+        : '眼下还没有海外店，') +
+      '「' + file.filename + '」' +
+      (file.format === 'csv' ? '只有表头' : '是空的') +
+      '。存文件不花钱，记录本身不动。';
+  return out;
+}
+
+/* ---- 几家海外店归档明细合起来带走（v2.72） ----
+ * 现有海外店（至多三家在开着，关了留档的也在里面）
+ * 加上正在筹备、还没开业的那一家，逐家分段抄成一
+ * 份：每家的行与话都走单店同一支，数与逐家下载的
+ * 那份逐行对平，只在表格里多一列市场、文字里每段
+ * 抬头带店名、市场与眼下怎么样。还没收进累计的店
+ * 与还没开业的那家不跳过，表格里占一行、文字里占
+ * 一段明说空着；旧档当时没记下的照单店口径标暂
+ * 无，不往回推。一家都没有时表格只有表头、文字明
+ * 说是空的。只读：不花钱、不改记录、不落新键；存
+ * 不了文件明说，请整段复制留底。 */
+function _ovStoresArchiveSegments(o) {
+  var segments = [];
+  _ovStores(o).forEach(function (store) {
+    if (!store || typeof store !== 'object' ||
+        Array.isArray(store)) return;
+    var market = _ovMarket(store.marketId);
+    var data = _ovStoreArchiveExportData(store);
+    segments.push({
+      storeId: store.id || null, label: data.label,
+      marketName: market ? market.name : null,
+      status: store.status || null,
+      statusText: store.status === 'open' ? '正在营业'
+        : store.status === 'paused' ? '暂停营业'
+        : store.status === 'closed' ? '已经关店，账留档'
+        : '眼下怎么样暂无',
+      unopened: false, empty: !data.view, data: data });
+  });
+  if (o && o.prep && typeof o.prep === 'object' &&
+      _ovPrepActive(o)) {
+    var prep = o.prep;
+    var pm = _ovMarket(prep.marketId);
+    segments.push({
+      storeId: null, label: _ovPrepLabel(prep),
+      marketName: pm ? pm.name : null,
+      status: prep.status || null,
+      statusText: prep.status === 'ready'
+        ? '筹备完成，待择日开业'
+        : prep.status === 'paused' ? '筹备暂停着，还没开业'
+        : '正在筹备，还没开业',
+      unopened: true, empty: true,
+      data: _ovStoreArchiveExportData(null) });
+  }
+  return segments;
+}
+function _ovStoresArchiveEmptyNote(seg) {
+  if (seg.unopened) {
+    return seg.statusText + '，没有赶信誉的轮次，这一段是空的。';
+  }
+  return (seg.status === 'closed' ? '这家店已经关了，' : '这家店') +
+    '还没有收进累计的赶信誉轮次，这一段是空的。';
+}
+/* 把几家店收进累计的明细合起来抄成一份可以整段复
+ * 制的内容：表格逐家逐行列清（多一列市场），文字
+ * 逐家分段念清。只读，不落键。 */
+function overseasStoresArchiveExport(format) {
+  var fmt = format == null ? 'csv' : String(format);
+  if (fmt !== 'csv' && fmt !== 'text') {
+    return { ok: false,
+      reason: '导出要说清抄成表格还是文字，眼下这两种都能抄，记录本身不动。' };
+  }
+  var segments = _ovStoresArchiveSegments(_ovPeek());
+  var baseHeader = segments.length
+    ? segments[0].data.header
+    : _ovStoreArchiveExportData(null).header;
+  var header = ['店', '市场'].concat(baseHeader.slice(1));
+  var rows = [];
+  var count = 0, archiveRowCount = 0;
+  var emptyCount = 0, unopenedCount = 0, storeCount = 0;
+  segments.forEach(function (seg) {
+    count += seg.data.count;
+    archiveRowCount += seg.data.rows.length;
+    if (seg.empty) emptyCount += 1;
+    if (seg.unopened) unopenedCount += 1;
+    else storeCount += 1;
+    if (seg.data.rows.length) {
+      seg.data.rows.forEach(function (row) {
+        rows.push([row[0], seg.marketName || '暂无']
+          .concat(row.slice(1)));
+      });
+    } else {
+      rows.push([seg.label, seg.marketName || '暂无',
+        seg.unopened ? '还没开业' : '还没有收进累计',
+        '暂无', '暂无', '暂无', '', '暂无', '暂无', '暂无']
+        .concat(_ovArchiveComparisonCells(null),
+          [_ovStoresArchiveEmptyNote(seg)]));
+    }
+  });
+  var content;
+  if (fmt === 'csv') {
+    var lines = [header.map(_ovCsvCell).join(',')];
+    if (segments.length) {
+      rows.forEach(function (row) {
+        lines.push(row.map(_ovCsvCell).join(','));
+      });
+    }
+    content = lines.join('\n');
+  } else {
+    var textLines = ['海外店赶信誉收进累计的明细（共 ' +
+      segments.length + ' 家' +
+      (count ? '、合起来 ' + count + ' 轮' : '') + '）'];
+    if (!segments.length) {
+      textLines.push('眼下还没有海外店，也没有正在筹备的' +
+        '海外店，这份是空的。');
+    }
+    segments.forEach(function (seg) {
+      textLines.push('');
+      textLines.push(seg.label + '（' +
+        (seg.marketName || '市场暂无') + '，' + seg.statusText +
+        '）赶信誉收进累计的明细' +
+        (seg.data.view
+          ? (seg.data.count ? '（共 ' + seg.data.count + ' 轮）'
+            : '（更早的账已经收进累计里）')
+          : ''));
+      if (seg.empty) {
+        textLines.push(_ovStoresArchiveEmptyNote(seg));
+      } else {
+        textLines = textLines.concat(seg.data.textLines);
+      }
+    });
+    content = textLines.join('\n');
+  }
+  var segWord = _ovCountWord(segments.length) + '家店';
+  return {
+    ok: true, format: fmt,
+    storeCount: storeCount, segmentCount: segments.length,
+    unopenedCount: unopenedCount, emptyCount: emptyCount,
+    count: count,
+    rowCount: segments.length ? rows.length : 0,
+    archiveRowCount: archiveRowCount,
+    content: content,
+    filename: '海外店-赶信誉归档明细' +
+      (fmt === 'csv' ? '.csv' : '.txt'),
+    stores: segments.map(function (seg) {
+      return { storeId: seg.storeId, storeLabel: seg.label,
+        marketName: seg.marketName, status: seg.status,
+        statusText: seg.statusText, unopened: seg.unopened,
+        empty: seg.empty, count: seg.data.count,
+        archiveRowCount: seg.data.rows.length };
+    }),
+    note: !segments.length
+      ? '眼下还没有海外店，也没有正在筹备的海外店，这份' +
+        (fmt === 'csv' ? '只有表头' : '是空的') +
+        '。抄这份不花钱，记录本身不动。'
+      : !archiveRowCount
+        ? '抄好了：这' + segWord +
+          '还没有收进累计的赶信誉轮次，逐家列明了哪家还空着' +
+          (unopenedCount ? '、哪家还没开业' : '') +
+          '，整段复制就能留底。抄这份不花钱，记录本身不动。'
+        : '抄好了：这' + segWord + '收进累计的' +
+          (count ? '共 ' + count + ' 轮' : '账') +
+          '都在里面，逐家分开列' +
+          (emptyCount
+            ? '，其中 ' + emptyCount +
+              ' 家还没有收进累计或还没开业，也逐家列明了'
+            : '') +
+          '，整段复制就能留底。抄这份不花钱，记录本身不动。',
+  };
+}
+/* 合起来抄好的那一份眼下摆不摆：只换这一页的看
+ * 法，不进存档、不动账；与单店那一份只摆一份。 */
+var _ovStoresArchiveExportShown = null;
+function overseasShowStoresArchiveExport(format) {
+  if (format == null || format === '' || format === 'hide') {
+    _ovStoresArchiveExportShown = null;
+    return { ok: true, format: null,
+      note: '合起来抄好的那一份收起来了，记录照旧留着。' };
+  }
+  var exp = overseasStoresArchiveExport(format);
+  if (!exp.ok) return exp;
+  _ovStoresArchiveExportShown = { format: exp.format };
+  _ovArchiveExportShown = null;
+  return exp;
+}
+/* 合起来存成一份文件的样子：抄内容走上面同一支导
+ * 出，这里只管起名（带上今天的日子）与防乱码记号。 */
+function overseasStoresArchiveDownloadFile(format, dateStr) {
+  var exp = overseasStoresArchiveExport(format);
+  if (!exp.ok) return exp;
+  var isCsv = exp.format === 'csv';
+  return {
+    ok: true, format: exp.format,
+    storeCount: exp.storeCount, segmentCount: exp.segmentCount,
+    unopenedCount: exp.unopenedCount, emptyCount: exp.emptyCount,
+    count: exp.count, rowCount: exp.rowCount,
+    archiveRowCount: exp.archiveRowCount,
+    filename: '海外店-赶信誉归档明细-' +
+      _ovArchiveFileDate(dateStr) + (isCsv ? '.csv' : '.txt'),
+    /* 表格文件打头带个记号，表格软件打开时中文不乱 */
+    content: isCsv ? '\ufeff' + exp.content : exp.content,
+    mimeType: isCsv ? 'text/csv;charset=utf-8'
+      : 'text/plain;charset=utf-8',
+    stores: exp.stores,
+    note: exp.segmentCount
+      ? '这' + _ovCountWord(exp.segmentCount) + '家店收进累计的' +
+        (exp.count ? '共 ' + exp.count + ' 轮' : '明细') +
+        '合起来存成一份文件带走，逐家分开列' +
+        (exp.emptyCount
+          ? '，还没有收进累计的、还没开业的也逐家列明'
+          : '') +
+        '；存文件不花钱，记录本身不动。'
+      : '眼下还没有海外店，也没有正在筹备的海外店，这份文件' +
+        (isCsv ? '只有表头' : '是空的') +
+        '；存文件不花钱，记录本身不动。',
+  };
+}
+/* 几家合起来真存成一份文件带走：存不了就明说、请
+ * 整段复制留底，不崩，记录本身不动。 */
+function overseasDownloadStoresArchive(format, opts) {
+  var file = overseasStoresArchiveDownloadFile(format,
+    opts && opts.date);
+  if (!file.ok) return file;
+  var out = {
+    format: file.format,
+    storeCount: file.storeCount, segmentCount: file.segmentCount,
+    unopenedCount: file.unopenedCount, emptyCount: file.emptyCount,
+    count: file.count, rowCount: file.rowCount,
+    archiveRowCount: file.archiveRowCount,
+    filename: file.filename, content: file.content,
+    stores: file.stores,
+  };
+  if (!_ovTryDownloadFile(file, opts)) {
+    out.ok = false;
+    out.reason = '眼下这台机器存不了文件，先把这份几家店' +
+      '合起来的归档明细整段复制留底，记录本身不动。';
+    return out;
+  }
+  out.ok = true;
+  out.note = file.segmentCount
+    ? '存好了：这' + _ovCountWord(file.segmentCount) +
+      '家店收进累计的' +
+      (file.count ? '共 ' + file.count + ' 轮' : '明细') +
+      '已经合起来存成「' + file.filename +
+      '」带走，逐家分开列。存文件不花钱，记录本身不动。'
+    : '存好了：眼下还没有海外店，也没有正在筹备的海外店，' +
+      '「' + file.filename + '」' +
+      (file.format === 'csv' ? '只有表头' : '是空的') +
+      '。存文件不花钱，记录本身不动。';
+  return out;
 }
 
 function _ovState() {
@@ -17964,6 +18414,58 @@ function overseasHTML() {
     }
   }
 
+  /* 几家店的归档明细合起来带走（v2.72）：两家以上
+   * （含正在筹备还没开业的那家）才摆这一段，逐家分
+   * 开列，还没收进累计的、还没开业的也逐家列明。存
+   * 文件不花钱、记录本身不动，存不了明说整段复制。 */
+  var _segAll = _ovStoresArchiveSegments(_ovPeek());
+  if (_segAll.length >= 2) {
+    var _segRows = 0, _segEmpty = 0, _segUnopened = 0;
+    _segAll.forEach(function (seg) {
+      _segRows += seg.data.rows.length;
+      if (seg.empty) _segEmpty += 1;
+      if (seg.unopened) _segUnopened += 1;
+    });
+    h += '<h4>' + _ovCountWord(_segAll.length) +
+      '家海外店的归档明细合起来带走</h4>';
+    h += '<p>' + _segAll.map(function (seg) {
+        return _ovEsc(seg.label) + '（' +
+          _ovEsc(seg.marketName || '市场暂无') + '，' +
+          _ovEsc(seg.statusText) + '）';
+      }).join('、') +
+      (_segRows
+        ? '收进累计的赶信誉明细可以合起来存成一份文件，' +
+          '逐家分开列，数与逐家下载的那份对得上。'
+        : '眼下都还没有收进累计的赶信誉轮次，合起来存出来' +
+          '会逐家列明哪家还空着' +
+          (_segUnopened ? '、哪家还没开业' : '') + '。') +
+      (_segRows && _segEmpty
+        ? '其中还没有收进累计的、还没开业的也逐家列明，不会漏掉。'
+        : '') +
+      '存文件不花钱，记录本身不动，存不了会明说请整段复制。</p>';
+    h += '<p><button onclick="GAME.mut.overseas.' +
+      'downloadStoresArchive(\'csv\')">下载几家店归档明细（表格）</button> ' +
+      '<button onclick="GAME.mut.overseas.' +
+      'downloadStoresArchive(\'text\')">下载几家店归档明细（文字）</button> ' +
+      '<button onclick="GAME.mut.overseas.' +
+      'showStoresArchiveExport(\'csv\')">导出几家店归档明细（表格）</button> ' +
+      '<button onclick="GAME.mut.overseas.' +
+      'showStoresArchiveExport(\'text\')">导出几家店归档明细（文字）</button></p>';
+    if (_ovStoresArchiveExportShown) {
+      var _segExp = overseasStoresArchiveExport(
+        _ovStoresArchiveExportShown.format);
+      if (_segExp.ok) {
+        h += '<p>' + _ovEsc(_segExp.note) +
+          '下面这份整段复制就能留底。</p>' +
+          '<textarea readonly rows="8" style="width:100%;' +
+          'box-sizing:border-box;padding:6px;font-size:13px">' +
+          _ovEsc(_segExp.content) + '</textarea>' +
+          '<p><button onclick="GAME.mut.overseas.' +
+          'showStoresArchiveExport(\'hide\')">收起这一份</button></p>';
+      }
+    }
+  }
+
   ov.stores.forEach(function (so) {
     var smk = _ovMarket(so.marketId);
     var isFirstLive = live.length && live[0].id === so.id;
@@ -18556,6 +19058,18 @@ try {
         GAME.sel.overseasDownloadStoreArchive =
           overseasDownloadStoreArchive;
       }
+      if (!GAME.sel.overseasStoresArchiveExport) {
+        GAME.sel.overseasStoresArchiveExport =
+          overseasStoresArchiveExport;
+      }
+      if (!GAME.sel.overseasStoresArchiveDownloadFile) {
+        GAME.sel.overseasStoresArchiveDownloadFile =
+          overseasStoresArchiveDownloadFile;
+      }
+      if (!GAME.sel.overseasDownloadStoresArchive) {
+        GAME.sel.overseasDownloadStoresArchive =
+          overseasDownloadStoresArchive;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -18586,6 +19100,8 @@ try {
          * 把明说的话显示给老板。 */
         showStoreArchiveExport: overseasShowStoreArchiveExport,
         downloadStoreArchive: overseasDownloadStoreArchive,
+        showStoresArchiveExport: overseasShowStoresArchiveExport,
+        downloadStoresArchive: overseasDownloadStoresArchive,
         tick: overseasV256Tick };
       Object.keys(_ovMut).forEach(function (k) {
         if (typeof GAME.mut.overseas[k] !== 'function') GAME.mut.overseas[k] = _ovMut[k];
@@ -18844,7 +19360,24 @@ try {
  *    义，文件名带店名与游戏内日子；存不了明说请整
  *    段复制（店卡导出按钮摆出来复制），记录不动。
  *    无新增落键字段、不扣钱、不改档，集成组无需新
- *    增接线，save.js 不用改，存档格式仍为 1。 */
+ *    增接线，save.js 不用改，存档格式仍为 1。
+ * 18) 海外归档导出扩围（v2.72）：几家店合起来抄一
+ *    份、只读，新增全局 overseasStoresArchiveExport
+ *    (format) / overseasStoresArchiveDownloadFile
+ *    (format, dateStr?) / overseasDownloadStoresArchive
+ *    (format, opts?)（亦挂 GAME.sel 同名；界面按钮走
+ *    GAME.mut.overseas.downloadStoresArchive /
+ *    showStoresArchiveExport，只读不动账）。现有海外
+ *    店（至多三家在开着，关了留档的也在里面）加正在
+ *    筹备还没开业的那家，逐家分段、带店名与市场，
+ *    每家行与话走单店同一支、数逐行对平，表格只多
+ *    一列市场；还没收进累计的店与还没开业的那家占
+ *    一行/一段明说空着，旧档没记下的标暂无不反推；
+ *    一家都没有时表格只有表头、文字明说空着。文件
+ *    名带游戏内日子，表格带防乱码头，存不了明说请
+ *    整段复制。无新增落键字段、不扣钱、不改档，集
+ *    成组无需新增接线，save.js 不用改，存档格式仍
+ *    为 1。 */
 /* ================= 资本运作深化（sandbox/capops.js）v2.55 =================
  * 老板亲手开的三件事，默认开局零变化，玩家第一次动手才落键
  * （GAME.state.capops），只读与渲染不落键、不动现金：
@@ -40716,8 +41249,10 @@ function _clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
  * 字符串 id 取确定性哈希，保证同店同日抖动稳定、数值 id 行为与旧版一致。 */
 function _simIdNum(id) { if (typeof id === 'number' && isFinite(id)) return id; var s = String(id == null ? '' : id), h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function _hasGame() { return typeof GAME !== 'undefined' && GAME && typeof GAME === 'object'; }
+/* v2.72：GAME 对象单次解析（data.* 原每方法调 _gs + _hasGame 两轮全局检查） */
+function _gameObj() { return (typeof GAME !== 'undefined' && GAME && typeof GAME === 'object') ? GAME : null; }
 /* GAME 的两种可读形状：集成后 GAME.state（store.js：state.time/money/stores.list/depts.list/employees.list/inventory.items/orders + GAME.sel）与文档约定的扁平 GAME.time/GAME.stores；state 优先，扁平其次，最后回退全局量。写操作仍走全局量代理（gDay/gMin/GAME_CASH），代理会写回 GAME.state 并发事件。 */
-function _gs() { return (_hasGame() && GAME.state && typeof GAME.state === 'object') ? GAME.state : null; }
+function _gs() { const g = _gameObj(); return (g && g.state && typeof g.state === 'object') ? g.state : null; }
 function _gNum(name) { return undefined; } // 保留桩：数值全局量一律用 typeof 直接读（见 SIM.data），不用 eval
 
 /* SIM V2 阶段 5 整切：V1 固定规则回退开关（模块级 var，不被 SIM.reset() 清）。
@@ -40785,11 +41320,11 @@ SIM._custFree = function (c) { if (SIM._custPool.length < 500) SIM._custPool.pus
 
 /* ================= 适配层：读 GAME，否则读全局量 ================= */
 SIM.data = {
-  day() { const s = _gs(); if (s && s.time && typeof s.time.day === 'number') return s.time.day; if (_hasGame() && GAME.time && typeof GAME.time.day === 'number') return GAME.time.day; return (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : SIM.day; },
-  min() { const s = _gs(); if (s && s.time && typeof s.time.min === 'number') return s.time.min; if (_hasGame() && GAME.time && typeof GAME.time.min === 'number') return GAME.time.min; return (typeof gMin !== 'undefined' && typeof gMin === 'number') ? gMin : SIM.min; },
+  day() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.time && typeof s.time.day === 'number') return s.time.day; if (g && g.time && typeof g.time.day === 'number') return g.time.day; return (typeof gDay !== 'undefined' && typeof gDay === 'number') ? gDay : SIM.day; },
+  min() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.time && typeof s.time.min === 'number') return s.time.min; if (g && g.time && typeof g.time.min === 'number') return g.time.min; return (typeof gMin !== 'undefined' && typeof gMin === 'number') ? gMin : SIM.min; },
   setDay(d) { if (_hasGame() && GAME.time) GAME.time.day = d; else if (typeof gDay !== 'undefined') gDay = d; SIM.day = d; },
   setMin(m) { if (_hasGame() && GAME.time) GAME.time.min = m; else if (typeof gMin !== 'undefined') gMin = m; SIM.min = m; },
-  cash() { const s = _gs(); if (s && s.money && typeof s.money.cash === 'number') return s.money.cash; if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') return GAME.money.cash; return (typeof GAME_CASH !== 'undefined' && typeof GAME_CASH === 'number') ? GAME_CASH : 0; },
+  cash() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.money && typeof s.money.cash === 'number') return s.money.cash; if (g && g.money && typeof g.money.cash === 'number') return g.money.cash; return (typeof GAME_CASH !== 'undefined' && typeof GAME_CASH === 'number') ? GAME_CASH : 0; },
   /* 阶段1：addCash 保留函数名，新增 acct/bizRef 形参登记科目（S0 本体负责转发 LEDGER；
    * 本文件的主链调用点一律带科目调用，不再裸调）。
    * S0 转发实现：本体已转 LEDGER.post（直写清零，ledger.js 未加载时回退旧直写）。
@@ -40804,12 +41339,12 @@ SIM.data = {
     if (_hasGame() && GAME.money && typeof GAME.money.cash === 'number') GAME.money.cash += amt; else if (typeof GAME_CASH !== 'undefined') GAME_CASH += amt;
     return amt;
   },
-  loan() { const s = _gs(); if (s && s.money && typeof s.money.loan === 'number') return s.money.loan; if (_hasGame() && GAME.money && typeof GAME.money.loan === 'number') return GAME.money.loan; return (typeof GAME_LOAN !== 'undefined' && typeof GAME_LOAN === 'number') ? GAME_LOAN : 0; },
-  stores() { const s = _gs(); if (s && s.stores && Array.isArray(s.stores.list)) return s.stores.list; if (_hasGame() && Array.isArray(GAME.stores)) return GAME.stores; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {} return []; },
-  depts() { const s = _gs(); if (s && s.depts && Array.isArray(s.depts.list)) return s.depts.list; if (_hasGame() && Array.isArray(GAME.depts)) return GAME.depts; try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {} return []; },
-  emps() { const s = _gs(); if (s && s.employees && Array.isArray(s.employees.list)) return s.employees.list; if (_hasGame() && Array.isArray(GAME.employees)) return GAME.employees; try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) return EMP; } catch (e) {} return []; },
-  inv() { const s = _gs(); if (s && s.inventory && Array.isArray(s.inventory.items)) return s.inventory.items; if (_hasGame() && Array.isArray(GAME.inventory)) return GAME.inventory; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.inv)) return BIZ.inv; } catch (e) {} return []; },
-  pos() { const s = _gs(); if (s && s.inventory && Array.isArray(s.inventory.orders)) return s.inventory.orders; if (_hasGame() && Array.isArray(GAME.pos)) return GAME.pos; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.pos)) return BIZ.pos; } catch (e) {} return []; },
+  loan() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.money && typeof s.money.loan === 'number') return s.money.loan; if (g && g.money && typeof g.money.loan === 'number') return g.money.loan; return (typeof GAME_LOAN !== 'undefined' && typeof GAME_LOAN === 'number') ? GAME_LOAN : 0; },
+  stores() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.stores && Array.isArray(s.stores.list)) return s.stores.list; if (g && Array.isArray(g.stores)) return g.stores; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) return BIZ.storesX; } catch (e) {} return []; },
+  depts() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.depts && Array.isArray(s.depts.list)) return s.depts.list; if (g && Array.isArray(g.depts)) return g.depts; try { if (typeof DEPTS !== 'undefined' && Array.isArray(DEPTS)) return DEPTS; } catch (e) {} return []; },
+  emps() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.employees && Array.isArray(s.employees.list)) return s.employees.list; if (g && Array.isArray(g.employees)) return g.employees; try { if (typeof EMP !== 'undefined' && Array.isArray(EMP)) return EMP; } catch (e) {} return []; },
+  inv() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.inventory && Array.isArray(s.inventory.items)) return s.inventory.items; if (g && Array.isArray(g.inventory)) return g.inventory; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.inv)) return BIZ.inv; } catch (e) {} return []; },
+  pos() { const g = _gameObj(), s = (g && g.state && typeof g.state === 'object') ? g.state : null; if (s && s.inventory && Array.isArray(s.inventory.orders)) return s.inventory.orders; if (g && Array.isArray(g.pos)) return g.pos; try { if (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.pos)) return BIZ.pos; } catch (e) {} return []; },
   eff(d) { if (_hasGame() && GAME.select && typeof GAME.select.deptEff === 'function') return GAME.select.deptEff(d); if (typeof deptEffLive === 'function') return deptEffLive(d); return d.eff || 85; },
   feed(dept, actor, text, kind) {
     if (typeof feedAdd === 'function') { feedAdd(dept, actor, text, kind); return true; }
@@ -40858,16 +41393,22 @@ SIM._mkSliceEnv = function () {
   const game = (typeof GAME !== 'undefined' && GAME) ? GAME : null;
   const evlog = (typeof EVLOG !== 'undefined' && EVLOG) ? EVLOG : null;
   const sim2 = (typeof SIM2 !== 'undefined' && SIM2) ? SIM2 : null;
+  /* v2.72：同一就绪旗只查一次（缺失全局的 typeof 在 vm 沙箱里尤其贵） */
+  const c2ready = (typeof CUST2_READY !== 'undefined' && !!CUST2_READY);
+  const storeopsReady = (typeof STOREOPS_READY !== 'undefined' && !!STOREOPS_READY);
+  const emp3Ready = (typeof EMP3_READY !== 'undefined' && !!EMP3_READY);
+  const evTierB = (evlog && typeof evlog.recordTierB === 'function') ? evlog.recordTierB : null;
+  const tierBArr = (sim2 && Array.isArray(sim2.tierB)) ? sim2.tierB : null;
   return {
-    c2ready: (typeof CUST2_READY !== 'undefined' && !!CUST2_READY),
+    c2ready: c2ready,
     v1fb: (typeof SIM_V1_FALLBACK !== 'undefined' && SIM_V1_FALLBACK === true),
     game: game,
     verFn: (game && typeof game.version === 'function') ? game.version : null,
     dishReady: (typeof DISH_READY !== 'undefined' && !!DISH_READY),
     priceFn: (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor : null,
-    designFn: (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor : null,
+    designFn: (storeopsReady && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor : null,
     platFn: (typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof platFromFlow === 'function') ? platFromFlow : null,
-    opsFn: (typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeOpsTrafficFactor === 'function') ? storeOpsTrafficFactor : null,
+    opsFn: (storeopsReady && typeof storeOpsTrafficFactor === 'function') ? storeOpsTrafficFactor : null,
     abFn: (typeof ABTEST_READY !== 'undefined' && ABTEST_READY && typeof abTrafficFactor === 'function') ? abTrafficFactor : null,
     brandFn: (typeof BRANDS_READY !== 'undefined' && BRANDS_READY && typeof brandDailyFlowFactor === 'function') ? brandDailyFlowFactor : null,
     wevFn: (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevFactors === 'function') ? wevFactors : null,
@@ -40877,10 +41418,36 @@ SIM._mkSliceEnv = function () {
     mealFn: (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyMealMin === 'function') ? custJourneyMealMin : null,
     evObj: evlog,
     evRecord: (evlog && typeof evlog.record === 'function') ? evlog.record : null,
-    evTierB: (evlog && typeof evlog.recordTierB === 'function') ? evlog.recordTierB : null,
+    evTierB: evTierB,
     sim2Obj: sim2,
     nextSeqFn: (sim2 && typeof sim2.nextSeq === 'function') ? sim2.nextSeq : null,
-    tierBArr: (sim2 && Array.isArray(sim2.tierB)) ? sim2.tierB : null,
+    tierBArr: tierBArr,
+    /* v2.72：Tier B 最终落点数组按切片解析一次（无 EVLOG.recordTierB 时
+     * 才有值；SIM._tierB 尚不存在时为 null，首条事件时由 _ev/_evB 建好
+     * 并回填本环境，后续事件不再逐条查 SIM._tierB）。 */
+    tierBFinal: evTierB ? null : (tierBArr || SIM._tierB || null),
+    /* v2.72 性能二期：逐客/配送/员工钩子的就绪检查同款提到每切片一次
+     * （原 _custTick 内每客每事件重复 typeof 全局检查，全栈一天数万次）。
+     * 捕获口径与各调用点原守卫逐字一致：cust2 通知函数只看函数在不在
+     * （无就绪旗），emp3 钩子看 EMP3_READY 旗 + 函数，配送看 DELIV_READY
+     * 旗；函数本体仍逐客现调，旗帜切片间翻转下一切片即生效。 */
+    delivReady: (typeof DELIV_READY !== 'undefined' && !!DELIV_READY),
+    delivSignFn: (typeof delivSignFromFlow === 'function') ? delivSignFromFlow : null,
+    cust2DemandFn: (c2ready && typeof cust2DemandSlice === 'function') ? cust2DemandSlice : null,
+    takePendingFn: (typeof _cust2TakePending === 'function') ? _cust2TakePending : null,
+    noteLostFn: (typeof _cust2NoteLost === 'function') ? _cust2NoteLost : null,
+    noteArrivedFn: (typeof _cust2NoteArrived === 'function') ? _cust2NoteArrived : null,
+    noteWaitFn: (typeof _cust2NoteWait === 'function') ? _cust2NoteWait : null,
+    notePaidFn: (typeof _cust2NotePaid === 'function') ? _cust2NotePaid : null,
+    noteReviewFn: (typeof _cust2NoteReview === 'function') ? _cust2NoteReview : null,
+    reviewStarsFn: (typeof _cust2ReviewStarsFor === 'function') ? _cust2ReviewStarsFor : null,
+    emp3NoteLostFn: (emp3Ready && typeof emp3NoteLost === 'function') ? emp3NoteLost : null,
+    emp3AssignFn: (emp3Ready && typeof emp3AssignCook === 'function') ? emp3AssignCook : null,
+    emp3CookDoneFn: (emp3Ready && typeof emp3CookDone === 'function') ? emp3CookDone : null,
+    emp3ServeStartFn: (emp3Ready && typeof emp3ServeStart === 'function') ? emp3ServeStart : null,
+    emp3ServeDoneFn: (emp3Ready && typeof emp3ServeDone === 'function') ? emp3ServeDone : null,
+    emp3PayDoneFn: (emp3Ready && typeof emp3PayDone === 'function') ? emp3PayDone : null,
+    emp3RestFn: (emp3Ready && typeof emp3RestTick === 'function') ? emp3RestTick : null,
   };
 };
 SIM._ev = function (kind, storeId, payload, causeSeq) {
@@ -40889,8 +41456,10 @@ SIM._ev = function (kind, storeId, payload, causeSeq) {
   if (_env) {
     if (_env.evRecord) { try { _env.evRecord.call(_env.evObj, ev); } catch (e) {} }
     if (_env.evTierB) { try { _env.evTierB.call(_env.evObj, ev); } catch (e) {} }
-    else if (_env.tierBArr) { _env.tierBArr.push(ev); if (_env.tierBArr.length > 21000) _env.tierBArr.splice(0, _env.tierBArr.length - 20000); }
-    else { (SIM._tierB = SIM._tierB || []).push(ev); if (SIM._tierB.length > 21000) SIM._tierB.splice(0, SIM._tierB.length - 20000); }
+    else {
+      const _tb = _env.tierBFinal || (_env.tierBFinal = (SIM._tierB = SIM._tierB || []));
+      _tb.push(ev); if (_tb.length > 21000) _tb.splice(0, _tb.length - 20000);
+    }
     return ev;
   }
   if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') { try { EVLOG.record(ev); } catch (e) {} }
@@ -40913,8 +41482,10 @@ SIM._evB = function (kind, storeId, payload, causeSeq) {
   if (_env) {
     if (_env.nextSeqFn) { try { ev.seq = _env.nextSeqFn.call(_env.sim2Obj); } catch (e) {} }
     if (_env.evTierB) { try { _env.evTierB.call(_env.evObj, ev); } catch (e) {} }
-    else if (_env.tierBArr) { _env.tierBArr.push(ev); if (_env.tierBArr.length > 21000) _env.tierBArr.splice(0, _env.tierBArr.length - 20000); }
-    else { (SIM._tierB = SIM._tierB || []).push(ev); if (SIM._tierB.length > 21000) SIM._tierB.splice(0, SIM._tierB.length - 20000); }
+    else {
+      const _tb = _env.tierBFinal || (_env.tierBFinal = (SIM._tierB = SIM._tierB || []));
+      _tb.push(ev); if (_tb.length > 21000) _tb.splice(0, _tb.length - 20000);
+    }
     return ev;
   }
   if (typeof SIM2 !== 'undefined' && SIM2 && typeof SIM2.nextSeq === 'function') { try { ev.seq = SIM2.nextSeq(); } catch (e) {} }
@@ -40947,13 +41518,13 @@ SIM.delivSettledC = function (day, storeId) { const d = SIM._delivSettledC[day] 
 SIM._payEvents = []; // 原始结账事件（保留近 3 天供对账/自检）
 SIM._emitPay = function (store, count, amountC, min) {
   if (!(count > 0) || !amountC) return;
-  const day = SIM.day;
+  const day = SIM.day, sid = store.id;
   const byStore = SIM._payAgg[day] || (SIM._payAgg[day] = {});
-  const a = byStore[store.id] || (byStore[store.id] = { n: 0, amtC: 0 });
+  const a = byStore[sid] || (byStore[sid] = { n: 0, amtC: 0 });
   a.n += count; a.amtC += amountC;
-  const ev = { day: day, min: (min != null ? min : SIM.min), kind: 'store.pay', storeId: store.id, payload: { count: count, amountC: amountC } };
-  SIM._payEvents.push(ev);
-  SIM._ev('store.pay', store.id, ev.payload);
+  const payload = { count: count, amountC: amountC };
+  SIM._payEvents.push({ day: day, min: (min != null ? min : SIM.min), kind: 'store.pay', storeId: sid, payload: payload });
+  SIM._ev('store.pay', sid, payload);
 };
 SIM.payEventsFor = function (day, storeId) { return SIM._payEvents.filter(e => e.day === day && e.storeId === storeId); };
 SIM.paySumC = function (day, storeId) { const a = (SIM._payAgg[day] || {})[storeId]; return a ? a.amtC : 0; };
@@ -40999,32 +41570,52 @@ SIM._aggGenDay = function (day) {
   if (SIM._aggGenDays[day]) return;
   SIM._aggGenDays[day] = true;
   const aggs = SIM.aggStores();
-  const pfOf = st => (typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(st) : 1;
-  for (let i = 0; i < aggs.length; i++) {
-    const st = aggs[i];
-    if (st.status === '停业整顿' || st.status === '装修中') continue;
-    const expDay = SIM.expectedTraffic(st, day); // 系数快照走 expectedTraffic 现有口径（竞争/口碑/菜品同点）
-    const f = SIM.flowState(st);
-    const snap = { health: st.health, comp: (f && f._expCompV != null) ? f._expCompV : 1, repF: (f && f._expRepV != null) ? f._expRepV : 1, menuF: (f && f._expMenuFV != null) ? f._expMenuFV : 1, weather: SIM.weatherFactor(day) };
-    for (let h = 0; h < SIM.AGG_HOURS.length; h++) {
-      const hour = SIM.AGG_HOURS[h];
-      const rng = _simRng((SIM.seed >>> 0) * 31 + _simIdNum(st.id) * 131 + day * 1441 + hour * 17 + 7);
-      const expH = expDay * SIM._curveNorm[hour];
-      const orders = Math.max(0, Math.round(expH * (0.85 + rng() * 0.3)));
-      const amountC = Math.round(orders * SIM.AVG_TICKET * 100 * pfOf(st) * ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(st) : 1)); // v2.38 设计定位改每桌花费
-      const lost = Math.round(orders * rng() * 0.08);
-      const bad = orders > 0 ? Math.round(orders * rng() * 0.03) : 0;
-      const ev = { day: day, min: hour * 60, kind: 'agg.batch', storeId: st.id, payload: { orders: orders, amountC: amountC, lost: lost, bad: bad, snap: snap } };
-      SIM._aggBatches.push(ev);
-      const idx = (SIM._aggDayIndex || (SIM._aggDayIndex = {}))[day] || ((SIM._aggDayIndex)[day] = {});
+  /* v2.72 性能二期：整日批次生成共用一份切片环境（价格/设计系数函数与
+   * _evB 路由只解析一次，原每批 840 次重复 typeof 全局检查）；expectedTraffic
+   * 与 _evB 在环境内走与切片内同款路径，函数本体仍逐店逐批现调。结束恢复
+   * 旧环境（可重入，日界外直调时恢复为 null）。 */
+  const _prevEnv = SIM._sliceEnv;
+  const _myEnv = SIM._mkSliceEnv();
+  SIM._sliceEnv = _myEnv;
+  try {
+    const priceFn = _myEnv.priceFn, designFn = _myEnv.designFn;
+    const weather = SIM.weatherFactor(day);
+    const curveNorm = SIM._curveNorm, aggHours = SIM.AGG_HOURS, avgTicket = SIM.AVG_TICKET;
+    const idx = (SIM._aggDayIndex || (SIM._aggDayIndex = {}))[day] || ((SIM._aggDayIndex)[day] = {});
+    const seed31 = (SIM.seed >>> 0) * 31 + day * 1441 + 7;
+    for (let i = 0; i < aggs.length; i++) {
+      const st = aggs[i];
+      if (st.status === '停业整顿' || st.status === '装修中') continue;
+      const expDay = SIM.expectedTraffic(st, day); // 系数快照走 expectedTraffic 现有口径（竞争/口碑/菜品同点）
+      const f = SIM.flowState(st);
+      const snap = { health: st.health, comp: (f && f._expCompV != null) ? f._expCompV : 1, repF: (f && f._expRepV != null) ? f._expRepV : 1, menuF: (f && f._expMenuFV != null) ? f._expMenuFV : 1, weather: weather };
       const ia = idx[st.id] || (idx[st.id] = { n: 0, amtC: 0 });
-      ia.n += orders; ia.amtC += amountC;
-      /* 阶段 5：批次事件只进 Tier B（_evB），不再进 Tier A——60 家聚合店每小时 1 批、
-       * 每天约 840 条 × 30 天会把主存档撑爆（ledger.js 设计稿：批次事件只进 Tier B）；
-       * 对账仍走 SIM._aggBatches（aggBatchesFor），不受影响。 */
-      SIM._evB('agg.batch', st.id, ev.payload);
+      const idBase = seed31 + _simIdNum(st.id) * 131;
+      for (let h = 0; h < aggHours.length; h++) {
+        const hour = aggHours[h];
+        /* _simRng 内联展开（与闭包版逐位同序：orders 取第 1 个、lost 第 2 个、
+         * bad 仅 orders>0 时取第 3 个；省每批一个闭包分配 + 三次调用）。 */
+        let _ra = (idBase + hour * 17) >>> 0, _rt, _r;
+        _ra |= 0; _ra = _ra + 0x6D2B79F5 | 0; _rt = Math.imul(_ra ^ _ra >>> 15, 1 | _ra); _rt = _rt + Math.imul(_rt ^ _rt >>> 7, 61 | _rt) ^ _rt; _r = ((_rt ^ _rt >>> 14) >>> 0) / 4294967296;
+        const orders = Math.max(0, Math.round(expDay * curveNorm[hour] * (0.85 + _r * 0.3)));
+        const amountC = Math.round(orders * avgTicket * 100 * (priceFn ? priceFn.call(undefined, st) : 1) * (designFn ? designFn.call(undefined, st) : 1)); // v2.38 设计定位改每桌花费
+        _ra |= 0; _ra = _ra + 0x6D2B79F5 | 0; _rt = Math.imul(_ra ^ _ra >>> 15, 1 | _ra); _rt = _rt + Math.imul(_rt ^ _rt >>> 7, 61 | _rt) ^ _rt; _r = ((_rt ^ _rt >>> 14) >>> 0) / 4294967296;
+        const lost = Math.round(orders * _r * 0.08);
+        let bad = 0;
+        if (orders > 0) {
+          _ra |= 0; _ra = _ra + 0x6D2B79F5 | 0; _rt = Math.imul(_ra ^ _ra >>> 15, 1 | _ra); _rt = _rt + Math.imul(_rt ^ _rt >>> 7, 61 | _rt) ^ _rt; _r = ((_rt ^ _rt >>> 14) >>> 0) / 4294967296;
+          bad = Math.round(orders * _r * 0.03);
+        }
+        const payload = { orders: orders, amountC: amountC, lost: lost, bad: bad, snap: snap };
+        SIM._aggBatches.push({ day: day, min: hour * 60, kind: 'agg.batch', storeId: st.id, payload: payload });
+        ia.n += orders; ia.amtC += amountC;
+        /* 阶段 5：批次事件只进 Tier B（_evB），不再进 Tier A——60 家聚合店每小时 1 批、
+         * 每天约 840 条 × 30 天会把主存档撑爆（ledger.js 设计稿：批次事件只进 Tier B）；
+         * 对账仍走 SIM._aggBatches（aggBatchesFor），不受影响。 */
+        SIM._evB('agg.batch', st.id, payload);
+      }
     }
-  }
+  } finally { if (SIM._sliceEnv === _myEnv) SIM._sliceEnv = _prevEnv; }
   if (SIM._aggDayIndex) { const cut2 = day - 7; Object.keys(SIM._aggDayIndex).forEach(d => { if (+d <= cut2) delete SIM._aggDayIndex[d]; }); }
   const cut = day - 7;
   SIM._aggBatches = SIM._aggBatches.filter(e => e.day > cut);
@@ -41792,10 +42383,17 @@ SIM._avgRecipe = function () {
   return out;
 };
 SIM._invEvents = []; // {day, storeId, inv, qty}
-SIM._deductInvQty = function (day, storeId, invName, qty, syncShadow) {
+SIM._deductInvQty = function (day, storeId, invName, qty, syncShadow, _cache) {
   if (!(qty > 0)) return;
-  const inv = SIM.data.inv();
-  const row = inv.find(r => r[0] === invName);
+  /* v2.72：_consumeByEvents 批量扣料时传 _cache（库存表 + 按名行缓存），
+   * 省每笔 data.inv() 全局检查链与线性 find；直调不传走原路径。行对象
+   * 本身仍逐笔现读现写（row[1] 字符串口径不变），只缓存行引用。 */
+  const inv = _cache ? _cache.inv : SIM.data.inv();
+  let row = _cache ? _cache.rows[invName] : undefined;
+  if (!row) {
+    row = inv.find(r => r[0] === invName);
+    if (_cache && row) _cache.rows[invName] = row;
+  }
   if (row) {
     const qm = String(row[1]).match(/[\d,]+(?:\.\d+)?/);
     const dm = String(row[2]).match(/[\d,]+(?:\.\d+)?/);
@@ -41825,18 +42423,28 @@ SIM._consumeByEvents = function (day, settled) {
   const avg = SIM._avgRecipe();
   let dishUse = null;
   try { if (typeof DISH_READY !== 'undefined' && DISH_READY && typeof dishState === 'function') { const su = dishState().stockUse; if (su && Object.keys(su).length) dishUse = su; } } catch (e) {}
+  /* v2.72：键表/分摊分母/库存行缓存提到循环外（原每店重复 Object.keys，
+   * dishUse 分支每店重复 filter+reduce 算 totPaid，200 店日界 O(n²)）。 */
+  const avgKeys = Object.keys(avg);
+  const dishKeys = dishUse ? Object.keys(dishUse) : null;
+  let totPaid = 1;
+  if (dishUse) {
+    totPaid = 0;
+    for (let i = 0; i < settled.length; i++) if (!settled[i].agg) totPaid += settled[i].traffic || 0;
+    totPaid = totPaid || 1;
+  }
+  const _cache = { inv: SIM.data.inv(), rows: {} };
   for (let i = 0; i < settled.length; i++) {
     const x = settled[i];
     const orders = x.traffic || 0;
     if (!(orders > 0)) continue;
     if (x.agg) {
-      Object.keys(avg).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, orders * avg[invName], true));
+      for (let k = 0; k < avgKeys.length; k++) SIM._deductInvQty(day, x.storeId, avgKeys[k], orders * avg[avgKeys[k]], true, _cache);
     } else if (dishUse) {
       /* 详细店：dish 归属是全网口径，按该店结账占比分摊当日配方扣料到共享池（影子已扣，不重复） */
-      const totPaid = settled.filter(y => !y.agg).reduce((n, y) => n + (y.traffic || 0), 0) || 1;
-      Object.keys(dishUse).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, dishUse[invName] * orders / totPaid, false));
+      for (let k = 0; k < dishKeys.length; k++) SIM._deductInvQty(day, x.storeId, dishKeys[k], dishUse[dishKeys[k]] * orders / totPaid, false, _cache);
     } else {
-      Object.keys(avg).forEach(invName => SIM._deductInvQty(day, x.storeId, invName, orders * avg[invName], false));
+      for (let k = 0; k < avgKeys.length; k++) SIM._deductInvQty(day, x.storeId, avgKeys[k], orders * avg[avgKeys[k]], false, _cache);
     }
     SIM._ev('store.inv', x.storeId, { orders: orders, agg: !!x.agg });
   }
@@ -42347,9 +42955,22 @@ SIM.reset = function (opts) {
 };
 SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
   if (minutes <= 0) return;
-  const stores = SIM.data.stores();
+  /* v2.71 性能：本切片就绪检查只解析一次（见 _mkSliceEnv），结束恢复旧值。
+   * v2.72：环境解析提到入口，门店表/配送就绪/需求生成函数都走环境一份，
+   * 不再每切片走 SIM.data.stores() 的 _gs/_hasGame 缺失全局检查链
+   * （lean 世界 GAME 未加载时该链在 vm 沙箱里尤其贵）；门店表解析口径
+   * 与 SIM.data.stores() 逐支一致（state.list → GAME.stores → BIZ.storesX）。 */
+  const _prevEnv = SIM._sliceEnv;
+  const _myEnv = SIM._mkSliceEnv();
+  SIM._sliceEnv = _myEnv;
+  try {
+  let stores;
+  const _g = _myEnv.game;
+  if (_g && typeof _g === 'object' && _g.state && typeof _g.state === 'object' && _g.state.stores && Array.isArray(_g.state.stores.list)) stores = _g.state.stores.list;
+  else if (_g && typeof _g === 'object' && Array.isArray(_g.stores)) stores = _g.stores;
+  else { try { stores = (typeof BIZ !== 'undefined' && BIZ && Array.isArray(BIZ.storesX)) ? BIZ.storesX : []; } catch (e) { stores = []; } }
   const hour = (sliceHour !== undefined) ? sliceHour : Math.floor(SIM.min / 60) % 24;
-  const hasDeliv = (typeof DELIV_READY !== 'undefined' && DELIV_READY);
+  const hasDeliv = _myEnv.delivReady;
   if (SIM._wxDelivDay !== SIM.day) {
     SIM._wxDelivDay = SIM.day;
     const wf = SIM.weatherFactor(SIM.day);
@@ -42360,16 +42981,10 @@ SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
     const curveStep = SIM._curvePerMin[hour] * minutes;
     const d3 = minutes / 3, d8 = minutes / 8, d20 = minutes / 20, d35 = minutes / 35;
     /* 阶段 2：先按商圈生成本切片需求（幂等，_custTick 内另有兜底），再逐店推进。 */
-    /* v2.71 性能：本切片就绪检查只解析一次（见 _mkSliceEnv），结束恢复旧值。 */
-    const _prevEnv = SIM._sliceEnv;
-    const _myEnv = SIM._mkSliceEnv();
-    SIM._sliceEnv = _myEnv;
-    try {
-      if (typeof CUST2_READY !== 'undefined' && CUST2_READY && typeof cust2DemandSlice === 'function') {
-        try { cust2DemandSlice((sliceAbs !== undefined) ? sliceAbs : undefined, minutes); } catch (e) {}
-      }
-      for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35);
-    } finally { if (SIM._sliceEnv === _myEnv) SIM._sliceEnv = _prevEnv; }
+    if (_myEnv.cust2DemandFn) {
+      try { _myEnv.cust2DemandFn.call(undefined, (sliceAbs !== undefined) ? sliceAbs : undefined, minutes); } catch (e) {}
+    }
+    for (let i = 0; i < stores.length; i++) SIM._flowStep(stores[i], minutes, hour, hasDeliv, delivF, curveStep, d3, d8, d20, d35);
     return;
   }
   /* 大步长：拆成 5 分钟切片逐片推进（需求/选店按切片走，与 _advance 同口径）；
@@ -42382,6 +42997,7 @@ SIM._flowAll = function (minutes, sliceHour, sliceAbs) {
     SIM._flowAll(step, h, baseAbs + off);
     left -= step; off += step;
   }
+  } finally { if (SIM._sliceEnv === _myEnv) SIM._sliceEnv = _prevEnv; }
 };
 /* 流量按 5 分钟步进：各环节的累积器数学假设步长远小于环节时长（点单 3 / 制作 8 分钟），
    大步长会让厨房等环节的吞吐被步长卡住（每步最多只出 capCook 道菜）。包装层切小步，单步逻辑不变。 */
@@ -42461,49 +43077,73 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
    * 早退与下方分流共用这一份，不再每店重复 typeof DELIV_READY。 */
   const _hasDeliv = hasDeliv !== undefined ? hasDeliv : (typeof DELIV_READY !== 'undefined' && DELIV_READY);
   if (n === 0 && f.queue === 0 && f.seated === 0 && f.toCook === 0 && f.cooking === 0 && f.ready === 0 && f.delivering === 0 && f.served === 0 && !_hasDeliv) return;
+  /* v2.72 性能二期：管道状态先读进本地变量算完整步、再一次性写回 f
+   * （原每环节对 f 做多次属性读/写，200 店 × 288 切片/天是 lean 世界
+   * 第一热点）。算术顺序与原逐字段版逐位一致；凡要调外部函数处
+   * （配送分流、价格/设计系数、_emitPay）都先写回，外部看到的 f 状态
+   * 与原版同一时刻的值一致。 */
+  let _queue = f.queue, _seated = f.seated, _toCook = f.toCook, _cooking = f.cooking,
+    _ready = f.ready, _delivering = f.delivering, _served = f.served, _paid = f.paid;
+  let _accOrder = f.accOrder, _accCook = f.accCook, _accServe = f.accServe,
+    _accDeliver = f.accDeliver, _accEat = f.accEat, _accDelivFrac = f.accDelivFrac;
   // 入座（空位即入座）
-  let m = Math.min(f.queue, Math.max(0, seats - f.seated)); f.queue -= m; f.seated += m;
+  let m = Math.min(_queue, Math.max(0, seats - _seated)); _queue -= m; _seated += m;
   // 下单：入座后平均 3 分钟下单
-  f.accOrder += f.seated * (d3 !== undefined ? d3 : minutes / 3);
-  m = Math.min(f.seated, Math.floor(f.accOrder)); f.accOrder -= m; f.seated -= m; f.toCook += m;
+  _accOrder += _seated * (d3 !== undefined ? d3 : minutes / 3);
+  m = Math.min(_seated, Math.floor(_accOrder)); _accOrder -= m; _seated -= m; _toCook += m;
   // 进厨房：厨师并行上限 chefs×2
-  m = Math.min(f.toCook, Math.max(0, capCook - f.cooking)); f.toCook -= m; f.cooking += m;
+  m = Math.min(_toCook, Math.max(0, capCook - _cooking)); _toCook -= m; _cooking += m;
   // 出菜：平均 8 分钟做好
-  f.accCook += f.cooking * (d8 !== undefined ? d8 : minutes / 8);
-  m = Math.min(f.cooking, Math.floor(f.accCook)); f.accCook -= m; f.cooking -= m; f.ready += m;
+  _accCook += _cooking * (d8 !== undefined ? d8 : minutes / 8);
+  m = Math.min(_cooking, Math.floor(_accCook)); _accCook -= m; _cooking -= m; _ready += m;
   // 上菜/出餐：70% 堂食上桌，30% 外卖待配送
-  f.accServe += f.ready * minutes;
-  m = Math.min(f.ready, Math.floor(f.accServe)); f.accServe -= m; f.ready -= m;
+  _accServe += _ready * minutes;
+  m = Math.min(_ready, Math.floor(_accServe)); _accServe -= m; _ready -= m;
   /* 配送分流：个体订单是唯一来源（delivery.js 在场时）。需求率 0.3 × 复购因子
    * （复购降则以后外卖单量跟着降）；delivery.js 未加载（旧测试沙箱）时
    * 走旧聚合计数，不改旧行为。用小数进位累加（accDelivFrac），不直接
    * floor(m*0.3)——每步 m 只有 1–3 单时 floor 恒为 0，聚合门店永远 0 外卖 */
   var _delivF = delivF !== undefined ? delivF : (_hasDeliv ? delivDemandFactor() : 1);
-  f.accDelivFrac = (f.accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(f.accDelivFrac); f.accDelivFrac -= d;
+  _accDelivFrac = (_accDelivFrac || 0) + m * 0.3 * _delivF; const d = Math.floor(_accDelivFrac); _accDelivFrac -= d;
   if (_hasDeliv) {
+    /* 调外部配送前先写回（served 尚未加 m-d，与原版调用时刻一致） */
+    f.queue = _queue; f.seated = _seated; f.toCook = _toCook; f.cooking = _cooking;
+    f.ready = _ready; f.delivering = _delivering; f.served = _served; f.paid = _paid;
+    f.accOrder = _accOrder; f.accCook = _accCook; f.accServe = _accServe;
+    f.accDeliver = _accDeliver; f.accEat = _accEat; f.accDelivFrac = _accDelivFrac;
     const _platFn = _env ? _env.platFn
       : ((typeof PLATFORM_READY !== 'undefined' && PLATFORM_READY && typeof platFromFlow === 'function') ? platFromFlow : null);
     if (_platFn) _platFn(store, d);
     else delivFromFlow(store, d);
-    f.served += (m - d);
+    /* 外部若改了 f 字段以改后为准（原版逐字段写天然保留外部修改） */
+    _queue = f.queue; _seated = f.seated; _toCook = f.toCook; _cooking = f.cooking;
+    _ready = f.ready; _delivering = f.delivering; _served = f.served; _paid = f.paid;
+    _accOrder = f.accOrder; _accCook = f.accCook; _accServe = f.accServe;
+    _accDeliver = f.accDeliver; _accEat = f.accEat; _accDelivFrac = f.accDelivFrac;
+    _served += (m - d);
   }
-  else { f.delivering += d; f.served += (m - d); }
+  else { _delivering += d; _served += (m - d); }
   // 配送完成结账：平均 20 分钟（只在 delivery.js 未加载时走聚合计数；
   // 个体订单在场时，配送顾客在出餐时已变成个体订单，这里不再结账、不重复计）
   let paidStep = 0, paidDeliv = 0;
   if (!_hasDeliv) {
-    f.accDeliver += f.delivering * (d20 !== undefined ? d20 : minutes / 20);
-    m = Math.min(f.delivering, Math.floor(f.accDeliver)); f.accDeliver -= m; f.delivering -= m; f.paid += m; paidStep += m; paidDeliv += m;
+    _accDeliver += _delivering * (d20 !== undefined ? d20 : minutes / 20);
+    m = Math.min(_delivering, Math.floor(_accDeliver)); _accDeliver -= m; _delivering -= m; _paid += m; paidStep += m; paidDeliv += m;
   }
   // 堂食用餐后结账：平均 35 分钟
-  f.accEat += f.served * (d35 !== undefined ? d35 : minutes / 35);
-  m = Math.min(f.served, Math.floor(f.accEat)); f.accEat -= m; f.served -= m; f.paid += m; paidStep += m;
+  _accEat += _served * (d35 !== undefined ? d35 : minutes / 35);
+  m = Math.min(_served, Math.floor(_accEat)); _accEat -= m; _served -= m; _paid += m; paidStep += m;
+  f.queue = _queue; f.seated = _seated; f.toCook = _toCook; f.cooking = _cooking;
+  f.ready = _ready; f.delivering = _delivering; f.served = _served; f.paid = _paid;
+  f.accOrder = _accOrder; f.accCook = _accCook; f.accServe = _accServe;
+  f.accDeliver = _accDeliver; f.accEat = _accEat; f.accDelivFrac = _accDelivFrac;
   if (paidStep > 0) {
     const rev = paidStep * SIM.AVG_TICKET
       * (_env ? (_env.priceFn ? _env.priceFn.call(undefined, store) : 1) : ((typeof RIVALS_READY !== 'undefined' && RIVALS_READY && typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(store) : 1))
       * (_env ? (_env.designFn ? _env.designFn.call(undefined, store) : 1) : ((typeof STOREOPS_READY !== 'undefined' && STOREOPS_READY && typeof storeDesignTicketFactor === 'function') ? storeDesignTicketFactor(store) : 1)); // v2.38 设计定位改每桌花费
     f.todayPaid += paidStep; f.todayRev += rev; f.todayDeliv = (f.todayDeliv || 0) + paidDeliv;
-    SIM.today.orders += paidStep; SIM.today.rev += rev; SIM.today.deliv = (SIM.today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
+    const _today = SIM.today;
+    _today.orders += paidStep; _today.rev += rev; _today.deliv = (_today.deliv || 0) + paidDeliv; // 利润在日结算时扣成本
     SIM._emitPay(store, paidStep, Math.round(rev * 100)); // 结账点产出 store.pay 事件：日结营收只汇总它
   }
 };
@@ -42512,13 +43152,36 @@ SIM._flowStep = function (store, minutes, hour, hasDeliv, delivF, curveStep, d3,
  * - CUST2 就绪时：到店来自 cust2.js 的切片需求（待入店队列），排队/耐心/渠道/评价/
  *   日统计全走 cust2 域；结账按 5 分钟切片汇总一次调 _emitPay（外卖走 delivSignFromFlow）。
  * - CUST2 未就绪时：旧旗舰店回退（旧客流到店 + 逐人结账），行为与旧 _flagshipTick 一致。 */
+/* v2.72：占座状态表提到模块级（只读，原每店每切片新建一个对象）。 */
+const _SIM_SEAT_STATES = { seated: 1, ordered: 1, cooking: 1, ready: 1, eating: 1 };
 SIM._custTick = function (store, minutes, f, hour) {
-  const cfg = SIM._storeCfg(store, f);
+  /* v2.72：_storeCfg 缓存命中内联（与 _flowStep 同款），未命中走原函数。 */
+  let cfg = f._cfg;
+  if (!cfg || f._cfgSeats !== (store.seats || 40) || f._cfgStaff !== (store.staff || 10)) cfg = SIM._storeCfg(store, f);
   const seats = cfg.seats, riders = cfg.riders, capCook = cfg.capCook;
   if (!f.customers) f.customers = [];
   if (hour === undefined) hour = Math.floor(SIM.min / 60) % 24;
   const day = SIM.day;
   const _env = SIM._sliceEnv;
+  /* v2.72 性能二期：逐客钩子函数在入口解析一次（切片内走环境、切片外走
+   * 原 typeof 守卫，捕获口径与各调用点原守卫一致），逐客只查本地变量。 */
+  const _noteLostFn = _env ? _env.noteLostFn : ((typeof _cust2NoteLost === 'function') ? _cust2NoteLost : null);
+  const _noteArrivedFn = _env ? _env.noteArrivedFn : ((typeof _cust2NoteArrived === 'function') ? _cust2NoteArrived : null);
+  const _noteWaitFn = _env ? _env.noteWaitFn : ((typeof _cust2NoteWait === 'function') ? _cust2NoteWait : null);
+  const _notePaidFn = _env ? _env.notePaidFn : ((typeof _cust2NotePaid === 'function') ? _cust2NotePaid : null);
+  const _noteReviewFn = _env ? _env.noteReviewFn : ((typeof _cust2NoteReview === 'function') ? _cust2NoteReview : null);
+  const _reviewStarsFn = _env ? _env.reviewStarsFn : ((typeof _cust2ReviewStarsFor === 'function') ? _cust2ReviewStarsFor : null);
+  const _cust2DemandFn = _env ? _env.cust2DemandFn : ((typeof cust2DemandSlice === 'function') ? cust2DemandSlice : null);
+  const _takePendingFn = _env ? _env.takePendingFn : ((typeof _cust2TakePending === 'function') ? _cust2TakePending : null);
+  const _emp3NoteLostFn = _env ? _env.emp3NoteLostFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3NoteLost === 'function') ? emp3NoteLost : null);
+  const _emp3AssignFn = _env ? _env.emp3AssignFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3AssignCook === 'function') ? emp3AssignCook : null);
+  const _emp3CookDoneFn = _env ? _env.emp3CookDoneFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3CookDone === 'function') ? emp3CookDone : null);
+  const _emp3ServeStartFn = _env ? _env.emp3ServeStartFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3ServeStart === 'function') ? emp3ServeStart : null);
+  const _emp3ServeDoneFn = _env ? _env.emp3ServeDoneFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3ServeDone === 'function') ? emp3ServeDone : null);
+  const _emp3PayDoneFn = _env ? _env.emp3PayDoneFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3PayDone === 'function') ? emp3PayDone : null);
+  const _emp3RestFn = _env ? _env.emp3RestFn : ((typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3RestTick === 'function') ? emp3RestTick : null);
+  const _delivReady = _env ? _env.delivReady : (typeof DELIV_READY !== 'undefined' && !!DELIV_READY);
+  const _delivSignFn = _env ? _env.delivSignFn : ((typeof delivSignFromFlow === 'function') ? delivSignFromFlow : null);
   const ready = _env ? _env.c2ready : (typeof CUST2_READY !== 'undefined' && CUST2_READY);
   /* 阶段 5 整切：互斥守卫（与 _flowStep 入口同款）——就绪且回退开关同时开时
    * 只走 V2 并计数，不双跑；R2/R3 旧回退只在开关开且未就绪时可跑。 */
@@ -42532,7 +43195,7 @@ SIM._custTick = function (store, minutes, f, hour) {
   const qcap = cfg.qcap;
   // 阶段计数增量维护（过站只改两个数字，不全量 filter）；occ 仅堂食在座位态时占座
   const cnt = { queued: 0, seated: 0, ordered: 0, cooking: 0, ready: 0, delivering: 0, eating: 0, takeaway: 0, paying: 0, left: 0, occ: 0 };
-  const seatStates = { seated: 1, ordered: 1, cooking: 1, ready: 1, eating: 1 };
+  const seatStates = _SIM_SEAT_STATES;
   for (const c of f.customers) { cnt[c.state] = (cnt[c.state] || 0) + 1; if (c.channel === 'dine' && seatStates[c.state]) cnt.occ++; }
   const move = (c, to) => {
     cnt[c.state]--;
@@ -42542,28 +43205,28 @@ SIM._custTick = function (store, minutes, f, hour) {
     cnt[to] = (cnt[to] || 0) + 1;
   };
   const lose = (c, reason) => {
-    if (typeof _cust2NoteLost === 'function') { try { _cust2NoteLost(day, store.id, c.seg, reason, hour); } catch (e) {} }
+    if (_noteLostFn) { try { _noteLostFn.call(undefined, day, store.id, c.seg, reason, hour); } catch (e) {} }
     /* 阶段 3：lostByWait（emp3NoteLost 内只计 queue_full / wait_timeout，SPEC §2.1） */
-    if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3NoteLost === 'function') { try { emp3NoteLost(store.id, reason); } catch (e) {} }
+    if (_emp3NoteLostFn) { try { _emp3NoteLostFn.call(undefined, store.id, reason); } catch (e) {} }
     f.lost++;
-    if (typeof SIM._evB === 'function') { try { SIM._evB('cust.leave', store.id, { seg: c.seg, reason: reason, waitMin: Math.round(c.waitMin * 10) / 10, channel: c.channel }, c.seq || 0); } catch (e) {} }
+    try { SIM._evB('cust.leave', store.id, { seg: c.seg, reason: reason, waitMin: Math.round(c.waitMin * 10) / 10, channel: c.channel }, c.seq || 0); } catch (e) {}
     move(c, 'left');
   };
   // ---- 到店 ----
   if (ready) {
     /* 需求切片兜底：直接调 _flowStep（flowTick 路径）时也先生成本切片需求（幂等）。 */
-    if (typeof cust2DemandSlice === 'function') { try { cust2DemandSlice(); } catch (e) {} }
+    if (_cust2DemandFn) { try { _cust2DemandFn.call(undefined); } catch (e) {} }
     let pend = null;
-    if (typeof _cust2TakePending === 'function') { try { pend = _cust2TakePending(store.id); } catch (e) {} }
+    if (_takePendingFn) { try { pend = _takePendingFn.call(undefined, store.id); } catch (e) {} }
     if (pend && pend.length) {
       for (let i = 0; i < pend.length; i++) {
         const d = pend[i];
         if (d.channel === 'dine' && cnt.queued >= qcap) {
           /* 队满：当场走，不建个体（流失原因 queue_full） */
           f.lost++;
-          if (typeof _cust2NoteLost === 'function') { try { _cust2NoteLost(day, store.id, d.seg, 'queue_full', hour); } catch (e) {} }
-          if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3NoteLost === 'function') { try { emp3NoteLost(store.id, 'queue_full'); } catch (e) {} }
-          if (typeof SIM._evB === 'function') { try { SIM._evB('cust.leave', store.id, { seg: d.seg, reason: 'queue_full', waitMin: 0, channel: 'dine' }, d.causeSeq || 0); } catch (e) {} }
+          if (_noteLostFn) { try { _noteLostFn.call(undefined, day, store.id, d.seg, 'queue_full', hour); } catch (e) {} }
+          if (_emp3NoteLostFn) { try { _emp3NoteLostFn.call(undefined, store.id, 'queue_full'); } catch (e) {} }
+          try { SIM._evB('cust.leave', store.id, { seg: d.seg, reason: 'queue_full', waitMin: 0, channel: 'dine' }, d.causeSeq || 0); } catch (e) {}
           continue;
         }
         const c = SIM._custNew();
@@ -42576,17 +43239,17 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (d.channel === 'dine') {
           c.state = 'queued'; c.t = 0;
           f.customers.push(c); cnt.queued++;
-          if (typeof SIM._evB === 'function') { try { const qev = SIM._evB('cust.queue', store.id, { seg: c.seg, channel: 'dine' }, c.causeSeq); if (qev) c.seq = qev.seq; } catch (e) {} }
+          try { const qev = SIM._evB('cust.queue', store.id, { seg: c.seg, channel: 'dine' }, c.causeSeq); if (qev) c.seq = qev.seq; } catch (e) {}
         } else {
           /* 外卖/自提不占座、不排队，直接点单；自提也不经过用餐 */
           c.state = 'ordered'; c.t = 0;
           f.customers.push(c); cnt.ordered++;
-          if (typeof SIM._evB === 'function') { try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.causeSeq); if (oev) { c.seq = oev.seq; c._orderEv = oev; } } catch (e) {} }
+          try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.causeSeq); if (oev) { c.seq = oev.seq; c._orderEv = oev; } } catch (e) {}
           /* 阶段 3：queueWaitMin 起点 = 下单时刻（外卖/自提下单即到店，SPEC §2.3） */
           c._emp3OrderAbs = day * 1440 + SIM.min;
         }
         f.todayArrived++; f.arrived++; SIM.today.customers++;
-        if (typeof _cust2NoteArrived === 'function') { try { _cust2NoteArrived(day, store.id, d.seg, hour); } catch (e) {} }
+        if (_noteArrivedFn) { try { _noteArrivedFn.call(undefined, day, store.id, d.seg, hour); } catch (e) {} }
       }
     }
   } else if (_v1fb) {
@@ -42619,7 +43282,7 @@ SIM._custTick = function (store, minutes, f, hour) {
       if (c.state === 'queued') {
         if (cnt.occ < seats) {
           move(c, 'seated');
-          if (ready && typeof _cust2NoteWait === 'function') { try { _cust2NoteWait(day, store.id, c.waitMin); } catch (e) {} }
+          if (ready && _noteWaitFn) { try { _noteWaitFn.call(undefined, day, store.id, c.waitMin); } catch (e) {} }
           continue;
         }
         c.waitMin += rem; c.t += rem;
@@ -42629,7 +43292,7 @@ SIM._custTick = function (store, minutes, f, hour) {
         const need = 3 - c.t;
         if (rem >= need) {
           rem -= need; move(c, 'ordered');
-          if (ready && typeof SIM._evB === 'function') { try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.seq); if (oev) { c.seq = oev.seq; c._orderEv = oev; } } catch (e) {} }
+          if (ready) { try { const oev = SIM._evB('cust.order', store.id, { seg: c.seg, channel: c.channel }, c.seq); if (oev) { c.seq = oev.seq; c._orderEv = oev; } } catch (e) {} }
           /* 阶段 3：queueWaitMin 起点 = 下单时刻（堂食：坐下点单 3 分钟后，SPEC §2.3） */
           c._emp3OrderAbs = day * 1440 + SIM.min;
           continue;
@@ -42639,9 +43302,9 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (cnt.cooking < capCook) {
           /* 阶段 3：派单（EMP3_READY 时调 emp3AssignCook；无厨师可用时留在 ordered，
            * 不凭空进 cooking；未就绪时回退旧行为 cookMin=8，SPEC §2.3） */
-          if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3AssignCook === 'function') {
+          if (_emp3AssignFn) {
             let _as = null;
-            try { _as = emp3AssignCook(store, c); } catch (e) { _as = null; }
+            try { _as = _emp3AssignFn.call(undefined, store, c); } catch (e) { _as = null; }
             if (!_as) { c.t += rem; rem = 0; }
             else {
               /* 接单信息写进已有 cust.order 事件的 payload（SPEC §2.5，不新增事件种） */
@@ -42663,7 +43326,7 @@ SIM._custTick = function (store, minutes, f, hour) {
         if (rem >= need) {
           rem -= need;
           /* 阶段 3：制作完成：厨师归队 / 疲劳结算 / 慢单信号 / 轮休（emp3CookDone 内） */
-          if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3CookDone === 'function') { try { emp3CookDone(store, c); } catch (e) {} }
+          if (_emp3CookDoneFn) { try { _emp3CookDoneFn.call(undefined, store, c); } catch (e) {} }
           move(c, 'ready'); continue;
         }
         c.t += rem; rem = 0;
@@ -42671,9 +43334,9 @@ SIM._custTick = function (store, minutes, f, hour) {
         /* 阶段 3：堂食上菜走服务员（serveMin = 1 + fatigue/100）；无空闲服务员时
          * 在 ready 等待（不累 c.t，上菜时长从服务员接手起算）；外卖/自提不走服务员。 */
         let serveMin = 1;
-        if (typeof EMP3_READY !== 'undefined' && EMP3_READY && !c.delivery && c.channel !== 'takeaway' && typeof emp3ServeStart === 'function') {
+        if (_emp3ServeStartFn && !c.delivery && c.channel !== 'takeaway') {
           if (typeof c._emp3ServeMin !== 'number') {
-            try { const _sm = emp3ServeStart(store, c); if (typeof _sm === 'number') c._emp3ServeMin = _sm; } catch (e) {}
+            try { const _sm = _emp3ServeStartFn.call(undefined, store, c); if (typeof _sm === 'number') c._emp3ServeMin = _sm; } catch (e) {}
           }
           if (typeof c._emp3ServeMin !== 'number') { rem = 0; } // 等服务员：本切片不推进，c.t 不累
           else serveMin = c._emp3ServeMin;
@@ -42682,7 +43345,7 @@ SIM._custTick = function (store, minutes, f, hour) {
           const need = serveMin - c.t;
           if (rem >= need) {
             rem -= need;
-            if (typeof EMP3_READY !== 'undefined' && EMP3_READY && c._emp3ServerId != null && typeof emp3ServeDone === 'function') { try { emp3ServeDone(store, c); } catch (e) {} }
+            if (_emp3ServeDoneFn && c._emp3ServerId != null) { try { _emp3ServeDoneFn.call(undefined, store, c); } catch (e) {} }
             if (c.delivery) { if (cnt.delivering < riders) { move(c, 'delivering'); continue; } c.t = 1; rem = 0; }
             else if (c.channel === 'takeaway') { move(c, 'takeaway'); continue; }
             else { move(c, 'eating'); continue; }
@@ -42713,34 +43376,34 @@ SIM._custTick = function (store, minutes, f, hour) {
           move(c, 'left');
           f.paid++;
           /* 阶段 3：收银记账（payMin 恒 1 分钟，不阻塞；疲劳 +0.3，SPEC §2.3） */
-          if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3PayDone === 'function') { try { emp3PayDone(store, c); } catch (e) {} }
+          if (_emp3PayDoneFn) { try { _emp3PayDoneFn.call(undefined, store, c); } catch (e) {} }
           if (ready) {
             let paySeq = 0;
-            if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) {
+            if (c.delivery && _delivReady) {
               /* 外卖（2026-12-10 口径裁决）：现金只走 delivSignFromFlow 单点入账
                * （_delivSettle 内 earn，不另调 _emitPay）；但 cust.pay 包含外卖单，
                * store.pay/_payAgg 汇总堂食 + 外卖签收金额——外卖单计入 cust.pay 事件
                * 与切片 _emitPay 汇总数（切片末一次汇总），一单一记一笔，防双算。 */
-              try { delivSignFromFlow(store, c.ticket); } catch (e) {}
+              try { _delivSignFn.call(undefined, store, c.ticket); } catch (e) {}
               delivN++; delivC += ticketC;
-              if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {} }
+              try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {}
             } else {
               f.todayPaid++; f.todayRev += c.ticket;
               if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
               SIM.today.orders++; SIM.today.rev += c.ticket;
               payN++; payC += ticketC;
-              if (typeof SIM._evB === 'function') { try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {} }
+              try { const pev = SIM._evB('cust.pay', store.id, { seg: c.seg, channel: c.channel, amountC: ticketC }, c.seq); if (pev) { paySeq = pev.seq; c.seq = pev.seq; /* 阶段 3：结账事件扩字段（SPEC §2.5，不新增事件种） */ if (typeof c._emp3FulfilMin === 'number') { pev.payload.fulfilMin = c._emp3FulfilMin; pev.payload.cookMin = c._emp3CookMin; pev.payload.chefId = c._emp3ChefId; } } } catch (e) {}
             }
-            if (typeof _cust2NotePaid === 'function') { try { _cust2NotePaid(day, store.id, c.seg, ticketC, c.channel); } catch (e) {} }
+            if (_notePaidFn) { try { _notePaidFn.call(undefined, day, store.id, c.seg, ticketC, c.channel); } catch (e) {} }
             /* 每位结账顾客 1 条评价（外卖也有；causeSeq 指向上环结账/点单事件） */
             let stars = 4;
-            if (typeof _cust2ReviewStarsFor === 'function') { try { stars = _cust2ReviewStarsFor(c.id, c.waitMin, priceF, c.seg); } catch (e) {} }
-            if (typeof _cust2NoteReview === 'function') { try { _cust2NoteReview(day, store.id, stars); } catch (e) {} }
-            if (typeof SIM._evB === 'function') { try { SIM._evB('cust.review', store.id, { seg: c.seg, stars: stars, waitMin: Math.round(c.waitMin * 10) / 10, priceFactor: priceF }, paySeq || c.seq); } catch (e) {} }
+            if (_reviewStarsFn) { try { stars = _reviewStarsFn.call(undefined, c.id, c.waitMin, priceF, c.seg); } catch (e) {} }
+            if (_noteReviewFn) { try { _noteReviewFn.call(undefined, day, store.id, stars); } catch (e) {} }
+            try { SIM._evB('cust.review', store.id, { seg: c.seg, stars: stars, waitMin: Math.round(c.waitMin * 10) / 10, priceFactor: priceF }, paySeq || c.seq); } catch (e) {}
           } else if (_v1fb) {
             /* R3 已退役的逐客结账分支：与 R2 同一回退的结算一半，只许成对出现；
              * 仅回退开关开时可跑；ready 为真时只走切片末一次 _emitPay。 */
-            if (c.delivery && typeof DELIV_READY !== 'undefined' && DELIV_READY) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
+            if (c.delivery && _delivReady) { delivSignFromFlow(store, c.ticket); } // 外卖顾客：变成个体订单再结算（现金与 SIM.today 只在那里动一次）
             else {
               f.todayPaid++; f.todayRev += c.ticket;
               if (c.delivery) { f.todayDeliv = (f.todayDeliv || 0) + 1; SIM.today.deliv = (SIM.today.deliv || 0) + 1; }
@@ -42765,7 +43428,7 @@ SIM._custTick = function (store, minutes, f, hour) {
     }
   }
   /* 阶段 3：轮休恢复（每切片一次；resting −1.2/分钟，idle 不恢复，SPEC §2.3） */
-  if (typeof EMP3_READY !== 'undefined' && EMP3_READY && typeof emp3RestTick === 'function') { try { emp3RestTick(store, minutes); } catch (e) {} }
+  if (_emp3RestFn) { try { _emp3RestFn.call(undefined, store, minutes); } catch (e) {} }
   // 离店顾客移出列表（保留最近 20 条用于展示）：只在离店数超限时做一次单遍压缩，
   // 旧版每步都 filter 两次；移出的对象回收进对象池
   if (cnt.left > 20) {
@@ -45180,6 +45843,60 @@ function renderSlotBox() {
     b.addEventListener('click', function () { twinSaveSlotLoad(+b.getAttribute('data-slot-load')); renderSlotBox(); });
   });
 }
+/* v2.72 票据/担保金额草稿状态进设置页：只读看一眼眼下记没记住、
+ * 两个数眼下是多少。只读 scfinance 的两个现成读口
+ * （scfAmountDraftUI 拿副本、scfAmountDraftRememberUI 看勾没勾），
+ * 不调同步/勾选/重置，摆这张卡绝不改草稿、不落键；改数与勾选
+ * 仍在票据、担保那一页。集成拼版时本函数须与 secSettings 的
+ * 调用一同带上，只带调用会找不到函数。 */
+function suiteScfDraftEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+/* 眼下填的数摆法：没填（空）明说暂无，不拿预设数冒充；填的是
+ * 正经数字就带千分位摆金额（小数原样留着）；填错的原样摆出
+ * （转义后），老板一眼能认出自己填了什么。 */
+function suiteScfDraftAmountText(v) {
+  var s = String(v == null ? '' : v).trim();
+  if (!s) return '暂无';
+  var m = /^(-?)(\d+)(\.\d+)?$/.exec(s);
+  if (!m) return suiteScfDraftEsc(s);
+  var intPart = m[2].replace(/^0+(?=\d)/, '')
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (m[1] ? '-¥' : '¥') + intPart + (m[3] || '');
+}
+function suiteScfDraftSettingsHTML() {
+  var head = '<div class="miniCard glass" style="max-width:640px;margin-top:12px">' +
+    '<h4>票据与担保金额</h4>';
+  var draft = null, remembered = null;
+  try {
+    if (typeof scfAmountDraftUI === 'function' &&
+        typeof scfAmountDraftRememberUI === 'function') {
+      draft = scfAmountDraftUI();
+      remembered = !!scfAmountDraftRememberUI();
+    }
+  } catch (e) { draft = null; remembered = null; }
+  if (!draft || typeof draft !== 'object') {
+    return head +
+      '<div class="kvR"><span>记住我填的数</span><b>暂无</b></div>' +
+      '<div class="kvR"><span>票面金额（眼下填的数）</span><b>暂无</b></div>' +
+      '<div class="kvR"><span>担保金额（眼下填的数）</span><b>暂无</b></div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' +
+      '票据与担保的金额眼下暂无，等那一页摆出来再看。</div></div>';
+  }
+  return head +
+    '<div class="kvR"><span>记住我填的数</span><b>' +
+      (remembered ? '已记住' : '未记住') + '</b></div>' +
+    '<div class="kvR"><span>票面金额（眼下填的数）</span><b>' +
+      suiteScfDraftAmountText(draft.noteAmount) + '</b></div>' +
+    '<div class="kvR"><span>担保金额（眼下填的数）</span><b>' +
+      suiteScfDraftAmountText(draft.guaranteeAmount) + '</b></div>' +
+    '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' +
+    (remembered
+      ? '刷新或读档后，票面金额和担保金额还是上面这两个数。要忘掉，去票据、担保那一页取消勾选「记住我填的数」。'
+      : '这两个数只在本次游玩里留着，刷新或读档后回到预设数。要记住，去票据、担保那一页勾上「记住我填的数」。') +
+    '这里只能看，改数和勾选都在那一页。</div></div>';
+}
 function secSettings(B) {
   setTabs([], '');
   $('#sheetSub').textContent = '';
@@ -45188,7 +45905,8 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.71</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.72</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -54967,7 +55685,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.69；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.72；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -54983,7 +55701,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.71',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.72',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -55055,7 +55773,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.71';
+var TWIN_GAME_VERSION = 'v2.72';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
