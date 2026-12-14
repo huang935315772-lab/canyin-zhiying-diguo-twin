@@ -588,7 +588,7 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   _scfLog(s, day, '向' + note.supName + '开了一张 ' + _scfMoney(amount) + ' 的承兑票据，' + term +
     ' 天后到期（第 ' + note.dueDay + ' 天）从账上兑付；这笔货款先延期，' + note.supName + '那边的关系也热络了些。', 0);
   _scfBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, note: note, amountYuan: amount, exposureYuan: amount,
     discountPreviewYuan: _scfDiscountPreview(amount, term),
     text: '票开出去了：' + note.supName + ' ' + _scfMoney(amount) + '，第 ' + note.dueDay +
@@ -699,7 +699,7 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
   _scfLog(s, day, '替' + g.storeName + '担保了一笔 ' + _scfMoney(amount) + ' 的贷款，担保期到第 ' + g.endDay +
     ' 天。担保费年化 1.5%，每季收 ' + _scfMoney(feeQ) + '；它要是还不上，公司要整笔代偿再向它追偿。', 0);
   _scfBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, guarantee: g, amountYuan: amount, exposureYuan: amount,
     feePerQuarterYuan: feeQ,
     text: '担保签了：' + g.storeName + ' ' + _scfMoney(amount) + '，每季担保费 ' + _scfMoney(feeQ) +
@@ -893,7 +893,25 @@ function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _scfFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -902,16 +920,21 @@ function _scfFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -1000,7 +1023,9 @@ function _scfMajorLineInfo(kind, amountYuan) {
       var g = fn(kind, Math.round(amountYuan || 0), { probe: true });
       if (g && _scfNum(g.investLineYuan) != null) {
         return { lineYuan: Math.round(g.investLineYuan), backstageOn: !!g.backstageOn,
-          founderMustDecide: !!g.founderMustDecide };
+          founderMustDecide: !!g.founderMustDecide,
+          aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan || 0,
+          totalYuan: g.totalYuan || 0 };
       }
     } catch (e) {}
   }
@@ -1008,6 +1033,11 @@ function _scfMajorLineInfo(kind, amountYuan) {
     founderMustDecide: null };
 }
 function _scfMajorPreviewText(info, amount) {
+  if (amount < info.lineYuan && info.aggregated && info.founderMustDecide) {
+    return '这笔单看没到 ' + _scfMoney(info.lineYuan) + ' 那条大事线，可这阵子同类承诺已经许了 ' +
+      _scfMoney(info.windowSumYuan) + '，加上这一笔近 30 天同类事加起来已满线（共 ' +
+      _scfMoney(info.totalYuan) + '），你退居二线了，这笔须你亲手拍板，确认之前什么都不签。';
+  }
   if (amount < info.lineYuan) {
     return '没到 ' + _scfMoney(info.lineYuan) + ' 那条大事线，退居二线后也是日常事，不用你亲手拍板。';
   }

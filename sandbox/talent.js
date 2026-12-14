@@ -85,28 +85,43 @@ function deptEffLive(d) {
   const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
   return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
 }
-/* v2.73 员工满意度 → 门店来客（单一出口）：大家平均满意度在
- * 65–80 分之间是寻常日子，来客不动（开局平均约 72 分，数字
- * 与旧版逐位一致）；跌破 65 分，店里人手提不起劲、招呼客人
- * 慢半拍，来客按每低 1 分少约 0.25% 往下走，最多压到九成五
- * 五；涨过 80 分，大家干劲足、客人更愿意常来，每高 1 分多
- * 约 0.2%，最多多 3%。部门效率里满意度那一截算的是总部各
- * 中心办事快慢，这里算的是门店招呼客人，两件事各算一次。
- * 只读名册现有满意度，不落新键；没人登记满意度时恒为 1。 */
+/* v2.73 员工满意度 → 门店来客（单一出口）；v2.74 细到单店：
+ * 传门店（对象或 id）时只算这家店读得到的人——店长（巡店
+ * 表扬/训话留下的店长记录优先，与进店视察看到的店长满意
+ * 度同一个数；没有记录时读换店长后在总部名册里的本人，
+ * 再没有读在岗名单里的店长个体，三处是同一个人只算一
+ * 次）+ 在岗店员里登记了满意度的人，能读到多少算多少；
+ * 这家店一个人都读不到时回退全公司平均并在说法里明示。
+ * 不传门店时仍是全公司平均（人才总览那一行）。
+ * 口径不变：平均 65–80 分是寻常日子，来客不动（开局各店
+ * 读不到单店记录、回退的全公司平均约 72 分，逐店恒 1，来
+ * 客与旧版逐位一致；巡店后店长记录初值 70 分也在死区内）；
+ * 跌破 65 分，店里人手提不起劲、招呼客人慢半拍，来客按每
+ * 低 1 分少约 0.25% 往下走，最多压到九成五五；涨过 80 分，
+ * 干劲足、客人更愿意常来，每高 1 分多约 0.2%，最多多 3%。
+ * 部门效率里满意度那一截算的是总部各中心办事快慢，这里算
+ * 的是门店招呼客人，两件事各算一次。只读现有记录，不落新
+ * 键（查看/算来客都不替店长建记录）；没人登记时恒为 1。 */
 var STAFF_SERVICE_PARAMS = { calmLo: 65, calmHi: 80, downSlope: 0.0025, upSlope: 0.002, floor: 0.955, ceil: 1.03 };
-function staffServiceView() {
+function _staffSatNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _staffSatFactorFor(avg) {
+  var P = STAFF_SERVICE_PARAMS, f = 1;
+  if (avg == null) return 1;
+  if (avg < P.calmLo) f = Math.max(P.floor, 1 - (P.calmLo - avg) * P.downSlope);
+  else if (avg > P.calmHi) f = Math.min(P.ceil, 1 + (avg - P.calmHi) * P.upSlope);
+  return Math.round(f * 1000) / 1000;
+}
+function _staffCompanyView() {
   var list = [];
   try { seedTalent(); list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { list = []; }
   var sum = 0, n = 0;
   list.forEach(function (e) {
-    if (e && typeof e.satisfaction === 'number' && isFinite(e.satisfaction)) { sum += e.satisfaction; n++; }
+    var v = e ? _staffSatNum(e.satisfaction) : null;
+    if (v != null) { sum += v; n++; }
   });
   if (!n) return { avg: null, count: 0, factor: 1, text: '' };
   var avg = Math.round(sum / n * 10) / 10;
-  var P = STAFF_SERVICE_PARAMS, f = 1;
-  if (avg < P.calmLo) f = Math.max(P.floor, 1 - (P.calmLo - avg) * P.downSlope);
-  else if (avg > P.calmHi) f = Math.min(P.ceil, 1 + (avg - P.calmHi) * P.upSlope);
-  f = Math.round(f * 1000) / 1000;
+  var f = _staffSatFactorFor(avg);
   var text = f < 1
     ? '大家平均满意度 ' + avg + ' 分，店里招呼客人慢了半拍，来客比平常少约 ' + Math.round((1 - f) * 100) + '%；把负荷与待遇理顺，满意度回来，来客也回来。'
     : f > 1
@@ -114,7 +129,106 @@ function staffServiceView() {
       : '大家平均满意度 ' + avg + ' 分，日子过得寻常，招呼客人没受影响。';
   return { avg: avg, count: n, factor: f, text: text };
 }
-function staffServiceFactor() { return staffServiceView().factor; }
+function _staffStoreOf(store) {
+  if (store && typeof store === 'object') return store;
+  if (store == null) return null;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores
+      && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && String(list[i].id) === String(store)) return list[i];
+    }
+  } catch (e) {}
+  return { id: store };
+}
+function staffServiceView(store) {
+  if (store == null) return _staffCompanyView();
+  var s = _staffStoreOf(store);
+  var storeId = s ? s.id : null;
+  var sum = 0, mgrCount = 0, crewCount = 0, crewTotal = 0;
+  /* 店员：在岗名单里登记了满意度的人（店长个体不在此重复算） */
+  var crew = null, crewMgrSat = null;
+  try {
+    var emp3 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2)
+      ? GAME.state.sim2.emp3 : null;
+    if (emp3 && emp3.staff && Array.isArray(emp3.staff[storeId])) crew = emp3.staff[storeId];
+  } catch (e) { crew = null; }
+  if (crew) {
+    crew.forEach(function (e) {
+      if (!e) return;
+      var v = _staffSatNum(e.satisfaction);
+      if (e.role === 'manager') { if (v != null) crewMgrSat = v; return; }
+      crewTotal++;
+      if (v != null) { sum += v; crewCount++; }
+    });
+  }
+  /* 店长：巡店留下的店长记录 → 名册里的本人 → 在岗名单里的店长 */
+  var mgrSat = null;
+  try {
+    var imm = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.immersion : null;
+    var rec = (imm && imm.mgrs) ? imm.mgrs[String(storeId)] : null;
+    if (rec) mgrSat = _staffSatNum(rec.satisfaction);
+  } catch (e) { mgrSat = null; }
+  if (mgrSat == null) {
+    try {
+      seedTalent();
+      var list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : [];
+      var emp = null;
+      if (s && s.mgrEmpId != null) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && String(list[i].id) === String(s.mgrEmpId)) { emp = list[i]; break; }
+        }
+      }
+      if (!emp && s && s.mgr) {
+        for (var j = 0; j < list.length; j++) {
+          if (list[j] && list[j].name === s.mgr) { emp = list[j]; break; }
+        }
+      }
+      if (emp) mgrSat = _staffSatNum(emp.satisfaction);
+    } catch (e) { mgrSat = null; }
+  }
+  if (mgrSat == null) mgrSat = crewMgrSat;
+  if (mgrSat != null) { sum += mgrSat; mgrCount = 1; }
+  var count = mgrCount + crewCount;
+  if (!count) {
+    var co = _staffCompanyView();
+    if (co.avg == null) {
+      return { storeId: storeId, avg: null, count: 0, mgrCount: 0, crewCount: 0, crewTotal: crewTotal, fallback: true, companyAvg: null, companyCount: 0, factor: 1, text: '' };
+    }
+    var ff = co.factor;
+    var ftext = '本店员工还没逐个登记满意度，先按全公司平均 ' + co.avg + ' 分看，'
+      + (ff < 1
+        ? '店里招呼客人慢了半拍，本店来客比平常少约 ' + Math.round((1 - ff) * 100) + '%。'
+        : ff > 1
+          ? '大家干劲足，客人更愿意常来，本店来客比平常多约 ' + Math.round((ff - 1) * 100) + '%。'
+          : '招呼客人没受影响。');
+    return { storeId: storeId, avg: co.avg, count: 0, mgrCount: 0, crewCount: 0, crewTotal: crewTotal, fallback: true, companyAvg: co.avg, companyCount: co.count, factor: ff, text: ftext };
+  }
+  var avg = Math.round(sum / count * 10) / 10;
+  var f = _staffSatFactorFor(avg);
+  var who = mgrCount && crewCount
+    ? '（店长和 ' + crewCount + ' 名登记了的店员）'
+    : mgrCount
+      ? '（眼下只有店长一人有记录，店员还没逐个登记）'
+      : '（' + crewCount + ' 名登记了的店员）';
+  var text = '本店员工满意度 ' + avg + ' 分' + who + '，'
+    + (f < 1
+      ? '店里招呼客人慢了半拍，本店来客比平常少约 ' + Math.round((1 - f) * 100) + '%；把负荷与待遇理顺，满意度回来，来客也回来。'
+      : f > 1
+        ? '干劲足，客人更愿意常来，本店来客比平常多约 ' + Math.round((f - 1) * 100) + '%。'
+        : '日子过得寻常，招呼客人没受影响。');
+  return { storeId: storeId, avg: avg, count: count, mgrCount: mgrCount, crewCount: crewCount, crewTotal: crewTotal, fallback: false, companyAvg: null, companyCount: 0, factor: f, text: text };
+}
+function staffServiceFactor(store) { return staffServiceView(store).factor; }
+/* 单店详情里的一行：本店员工满意度 + 对来客的影响说法。
+ * 说法里只有数字与固定话术，不拼店名等外部文字。 */
+function storeStaffServiceHTML(store) {
+  var v = staffServiceView(store);
+  if (v.avg == null) return '';
+  return '<div class="kvR"><span>本店员工满意度</span><b>' + v.avg + ' 分'
+    + (v.fallback ? '（按全公司平均）' : '') + '</b></div>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin:4px 0 8px">' + v.text + '</div>';
+}
 function collabScore(a, b) {
   if (a === b) return 100;
   seedTalent(); seedProj();

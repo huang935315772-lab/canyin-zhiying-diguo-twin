@@ -471,6 +471,7 @@ function _dishHealDeep(st) {
     DISH_DEEP_COST_TARGET_LO, DISH_DEEP_COST_TARGET_HI);
   if (typeof dp.costTargetSetDay !== 'number') dp.costTargetSetDay = 0;
   if (typeof dp.costAlertDay !== 'number') dp.costAlertDay = 0;
+  if (typeof dp.ingredientAlertDay !== 'number') dp.ingredientAlertDay = 0; // v2.74 涨价挤薄毛利提醒日
   if (!Array.isArray(dp.feedbackReports)) dp.feedbackReports = [];
   dp.feedbackReports = dp.feedbackReports.filter(function (r) { return r && r.dishId && typeof r.day === 'number'; }).slice(-30);
   if (typeof dp.feedbackSeq !== 'number' || !(dp.feedbackSeq >= 0)) dp.feedbackSeq = dp.feedbackReports.length;
@@ -550,12 +551,40 @@ function dishInvUnitPrice(invName, day) {
   }
   return DISH_STD_COST[invName] || 0;
 }
+/* v2.74 食材涨价 → 菜品成本：城里食材涨价那阵子，每道菜的食材钱按
+ * wevIngredientCostMul()（world/events.js 唯一出口，封顶贵两成半）真实
+ * 上浮，事件过去回落到 1。只乘在 dishUnitCost 这一处：菜单上的每份
+ * 食材钱、成本率、套餐与矩阵的毛利、销量归属的配方成本差额（进门店
+ * 结算的真账）读的都是它，一处涨、处处一致。dishInvUnitPrice（供应商
+ * 进价）不乘——进货的钱和卖菜的食材钱是两笔，乘两处就双计；事件侧
+ * 原先的每日扣款也已停掉（见 events.js _wevSettleDay），涨价钱只在
+ * 这里算一遍。无事件恒 1，开局零变化；按成本所属那天判断涨没涨
+ * （含已收尾进历史的事件），不把今天的涨价安到别的日子。 */
+function _dishIngredientMul(day) {
+  try {
+    if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevIngredientCostMul === 'function') {
+      /* 按成本所属那天算涨没涨：销量归属在次日清晨结算刚结束那天，
+       * 传 endDay 进去才不会把昨天的涨价漏掉或把今天的安到昨天。 */
+      var m = wevIngredientCostMul(null, day == null ? dishNowDay() : day);
+      if (typeof m === 'number' && isFinite(m) && m > 1) return Math.min(1.25, m);
+    }
+  } catch (e) {}
+  return 1;
+}
+function _dishIngredientNote() {
+  try {
+    if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevIngredientCostNote === 'function') {
+      return wevIngredientCostNote();
+    }
+  } catch (e) {}
+  return null;
+}
 /* 单份食材成本（元）与成本率（稿 §3④ / §7） */
 function dishUnitCost(dish, day) {
   if (!dish || !dish.recipe) return 0;
   var sum = 0;
   dish.recipe.forEach(function (r) { sum += (r.qty || 0) * dishInvUnitPrice(r.inv, day); });
-  return _dishRound2(sum);
+  return _dishRound2(sum * _dishIngredientMul(day));
 }
 function dishCostRate(dish, day) {
   if (!dish || !(dish.price > 0)) return 0;
@@ -1664,10 +1693,13 @@ function dishCostControlView() {
     chk.substitute = chk.level === '守得住' ? null : (dishSubstituteSuggestions(id)[0] || null);
     return chk;
   }).filter(Boolean).sort(function (a, z) { return z.costRate - a.costRate; });
+  var ingNote = _dishIngredientNote();
   return {
     target: dp.costTarget, rows: rows,
     over: rows.filter(function (r) { return r.level === '超标'; }),
     warn: rows.filter(function (r) { return r.level === '贴线'; }),
+    ingredientMul: ingNote ? ingNote.mul : 1,
+    ingredientNote: ingNote ? ingNote.text : '',
   };
 }
 
@@ -2090,6 +2122,26 @@ function _dishDeepDayStep(st, day, endDay) {
       _dishFeed('有 ' + view.over.length + ' 道菜食材钱超了老板定的线：' +
         view.over.map(function (r) { return '「' + r.name + '」占售价 ' + Math.round(r.costRate * 100) + '%'; }).join('、') +
         '。去菜品研发页看看换料或调价。');
+    }
+  }
+  /* v2.74 自选因果联动：食材涨价把毛利挤薄 → 预警待办。只认「平常守得
+   * 住、这阵子被涨价挤过建议线（食材钱占售价四成二）」的在售菜，涨价
+   * 前就超线的菜不算在这笔账上（那是老问题，上面超标提醒管）；同一阵
+   * 涨价隔七天才再提一次，不刷屏。只提醒、不改价、不动账，拍板在老板。 */
+  var ingMul = _dishIngredientMul(day);
+  if (ingMul > 1.03 && day - (dp.ingredientAlertDay || 0) >= 7) {
+    var squeezed = st.menu.map(function (id) { return dishById(id); }).filter(Boolean)
+      .map(function (d) {
+        var rate = dishCostRate(d, day);
+        return { name: d.name, rate: rate, baseRate: rate / ingMul };
+      })
+      .filter(function (r) { return r.rate > DISH_COSTRATE_BAND_HI && r.baseRate <= DISH_COSTRATE_BAND_HI; });
+    if (squeezed.length) {
+      dp.ingredientAlertDay = day;
+      _dishFeed('食材涨价把毛利挤薄了：' + squeezed.map(function (r) {
+        return '「' + r.name + '」食材钱占售价从约 ' + Math.round(r.baseRate * 100)
+          + '% 涨到 ' + Math.round(r.rate * 100) + '%';
+      }).join('、') + '。去菜品研发页看看调价或换料；行情回落，成本会跟着落回来。');
     }
   }
 }
@@ -3143,7 +3195,10 @@ function dishLibraryHTML() {
   if (!st.library.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜品库是空的。</div>';
   var exclIds = {};
   _dishMemberOnlyIds(st).forEach(function (id) { exclIds[id] = true; });
-  return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
+  var ingNote = _dishIngredientNote();
+  return (ingNote ? '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">'
+      + _dishEsc(ingNote.text) + '下面每份食材钱已经按涨价后的价钱算了。</div>' : '')
+    + '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
     var thin = d.costRate > DISH_COSTRATE_THIN;
     var restr = _dishRestrictedInfo(d);
     var tasteRec = _dishTastingRecord(d.id);
@@ -3427,7 +3482,8 @@ function dishCostHTML(interactive) {
   var v = dishCostControlView();
   var head = '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">老板定的线：每道菜的食材钱别超过售价的 ' +
     Math.round(v.target * 100) + '%。' +
-    (v.over.length ? '现在有 ' + v.over.length + ' 道超了线。' : '现在没有菜超线。') + '</div>';
+    (v.over.length ? '现在有 ' + v.over.length + ' 道超了线。' : '现在没有菜超线。') +
+    (v.ingredientNote ? '<br>' + _dishEsc(v.ingredientNote) : '') + '</div>';
   var rows = v.rows.map(function (r) {
     var pill = r.level === '超标' ? '<span class="pill warn">超标</span>' : r.level === '贴线' ? '<span class="pill mid">贴线</span>' : '<span class="pill">守得住</span>';
     var fix = '';

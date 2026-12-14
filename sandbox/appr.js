@@ -33,7 +33,7 @@ function apprLevels(type, amount, deptName) {
 }
 function newAppr(type, dept, applicant, amount, title, detail) {
   const t = APPR_TYPES.find(x => x.type === type);
-  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
+  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
   a.levels.forEach(l => { if (l.name === applicant) { l.status = 'done'; l.opinion = '申请人回避 · 自动通过'; l.time = gameTimeStr(); } });
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
   APPR.unshift(a);
@@ -43,8 +43,36 @@ function newAppr(type, dept, applicant, amount, title, detail) {
 function curLevel(a) { return a.levels.find(l => l.status === 'current'); }
 function holdBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = (BUDGET_HELD[d.id] || 0) + a.amount; }
 function releaseBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = Math.max(0, (BUDGET_HELD[d.id] || 0) - a.amount); }
+/* v2.74 审批单类别防换：提交时是什么类别、多少钱，
+ * 之后不许悄悄换掉——把「重大投资」换成日常类别、
+ * 或把金额改小，都能绕过大事那道门。类别或金额与
+ * 提交时对不上，一律拦下明说，须重新提交一张新单
+ * 走审批。旧档单子没留提交记号的照旧认眼下的。 */
+function _apprCategoryBlock(a) {
+  if (!a) return null;
+  if (a.submittedType != null && a.type !== a.submittedType) {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子提交时是「' + a.submittedType + '」，眼下却成了「' + a.type +
+        '」。审批单的类别提交后不能换，换了类别须重新提交一张新单走审批，这张先不办。' };
+  }
+  if (a.submittedAmount != null &&
+      Math.round(a.amount || 0) !== Math.round(a.submittedAmount || 0)) {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子提交时金额是 ' + fmt(a.submittedAmount) + '，眼下却成了 ' +
+        fmt(a.amount) + '。金额改了须重新提交一张新单走审批，这张先不办。' };
+  }
+  if (a.capitalChannelId && a.type !== '重大投资') {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子挂着资本事项，类别却不是「重大投资」，对不上。须重新提交一张新单走审批，这张先不办。' };
+  }
+  return null;
+}
 function apprAct(id, action, opinion) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '待审批') return;
+  if (action === 'approve') {
+    const _catBlock = _apprCategoryBlock(a);
+    if (_catBlock) { toastMsg('⚠ ' + _catBlock.reason); return _catBlock; }
+  }
   const cur = curLevel(a); if (!cur) return;
   const t = gameTimeStr();
   if (action === 'approve') {
@@ -71,6 +99,8 @@ function apprAct(id, action, opinion) {
 }
 function resubmitAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '退回修改') return;
+  const _catBlock = _apprCategoryBlock(a);
+  if (_catBlock) { toastMsg('⚠ ' + _catBlock.reason); return _catBlock; }
   a.levels.forEach(l => { if (l.opinion !== '申请人回避 · 自动通过') { l.status = 'wait'; l.opinion = ''; l.time = ''; } });
   a.status = '待审批';
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
@@ -87,7 +117,25 @@ function resubmitAppr(id) {
  * 要等划款时才拦、单子却已标成执行完；现在提前到划款前，
  * 两边都拦时两条原因都写明）。 */
 function _apprFounderGate(kind, amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: false, boardConsume: false }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -96,16 +144,21 @@ function _apprFounderGate(kind, amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -114,6 +167,8 @@ function execAppr(id, opts) {
   const a = APPR.find(x => x.id === id);
   if (!a || a.status !== '已批准' || a.execDone) return { ok: false, reason: '这张单子眼下不能执行' };
   const _blocks = [];
+  const _catBlock = _apprCategoryBlock(a);
+  if (_catBlock) _blocks.push({ by: 'category', reason: _catBlock.reason });
   /* 这张单子算哪类大事：资本通道看通道种类（分红/注资），
    * 其余「重大投资」单按大额投资看金额线。 */
   let _majorKind = null, _majorAmt = Math.round(a.amount || 0), _chanRec = null;
@@ -126,6 +181,21 @@ function execAppr(id, opts) {
       _majorKind = _chanRec.kind === 'dividend' ? 'dividend'
         : _chanRec.kind === 'inject' ? 'equity' : null;
       _majorAmt = Math.round((_chanRec.amountC || 0) / 100);
+      /* 通道提交时是什么事、多少钱，之后换掉同样不认：
+       * 把分红换成内部调拨、或把金额改小，都绕得过大事门。 */
+      if (a.capitalChannelKind != null && _chanRec.kind !== a.capitalChannelKind) {
+        _blocks.push({ by: 'category',
+          reason: '这张单子提交时办的是另一件资本事项，眼下却换了样。类别换了须重新提交一张新单走审批，这张先不办。' });
+      }
+      if (a.capitalChannelAmountYuan != null &&
+          _majorAmt !== Math.round(a.capitalChannelAmountYuan || 0)) {
+        _blocks.push({ by: 'category',
+          reason: '这张单子提交时金额是 ' + fmt(a.capitalChannelAmountYuan) +
+            '，眼下却成了 ' + fmt(_majorAmt) + '。金额改了须重新提交一张新单走审批，这张先不办。' });
+      }
+    } else {
+      _blocks.push({ by: 'category',
+        reason: '这张单子挂着的资本事项眼下找不到了，先放一放，核对清楚再办。' });
     }
   } else if (a.type === '重大投资') {
     _majorKind = 'invest';
@@ -148,17 +218,35 @@ function execAppr(id, opts) {
         reason: '新股东那边还没核对清楚，这笔投资先放一放，核对完再办。' });
     }
   }
-  /* 资本通道单：董事会那道门提前并排核对，拦下时单子留着待执行 */
-  if (_chanRec && _majorKind && typeof governanceMajorGate === 'function') {
+  /* 董事会那道门并排核对：资本通道的分红/注资、以及
+   * 「重大投资」单的大额投资（单笔满线、或近 30 天同
+   * 类加起来满线）都要先表决通过，拦下时单子留着待
+   * 执行。投资单通过记录在划款成功后销账，资本通道
+   * 的在资本账那边销，不重复。 */
+  let _boardGate = null;
+  if (_majorKind && typeof governanceMajorGate === 'function') {
     try {
-      const _bg = governanceMajorGate(_majorKind, _majorAmt);
-      if (_bg && !_bg.allowed) _blocks.push({ by: 'board',
-        reason: _bg.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
+      _boardGate = governanceMajorGate(_majorKind, _majorAmt);
+      if (_boardGate && !_boardGate.allowed) _blocks.push({ by: 'board',
+        reason: _boardGate.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
     } catch (e) {
       _blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
     }
   }
-  const _fg = _majorKind ? _apprFounderGate(_majorKind, _majorAmt, opts) : null;
+  /* 创始人那道先只核对不记账：划款真成功后才记这一笔，
+   * 现金不够没划成、或被别的门拦下，都不往同类累计
+   * 的账上记，免得没办成的事也算一笔。 */
+  const _fgOpts = {}; Object.keys(opts).forEach(function (k) { _fgOpts[k] = opts[k]; });
+  _fgOpts.probe = true;
+  const _fg = _majorKind ? _apprFounderGate(_majorKind, _majorAmt, _fgOpts) : null;
+  let _dailyPass = false;
+  try {
+    if (_majorKind && !opts.founderConfirmed &&
+        typeof fdr2BackstageMajorGate === 'function') {
+      var _dg = fdr2BackstageMajorGate(_majorKind, _majorAmt, { probe: true });
+      _dailyPass = !!(_dg && _dg.backstageOn && !_dg.major);
+    }
+  } catch (e) {}
   if (_fg) _blocks.push({ by: 'founder', reason: _fg.reason });
   if (_blocks.length) {
     const _out = { ok: false, blockedBy: _blocks.map(function (b) { return b.by; }),
@@ -168,6 +256,11 @@ function execAppr(id, opts) {
       _out.needFounderConfirm = true;
       _out.founderMustDecide = true;
     }
+    /* 真去办被大事门拦下，改线复盘账上记一次（上面核
+     * 对时走的是只看不记，这里补记被拦这一次，不重复）。 */
+    if (_fg && _fg.needFounderConfirm && typeof gvNoteMajorLineGateEvent === 'function') {
+      try { gvNoteMajorLineGateEvent('blocked', _majorKind, _majorAmt); } catch (e) {}
+    }
     toastMsg('⚠ ' + _out.reason);
     return _out;
   }
@@ -176,6 +269,20 @@ function execAppr(id, opts) {
   let _immAmt = a.amount;
   try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
   if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return { ok: false, reason: '现金不足' }; }
+  /* 划款真成功了：投资单的董事会通过记录一事一议销
+   * 掉，这一笔记进近 30 天同类累计（拆小了也躲不过
+   * 大事线）。资本通道单不在这里销账/记账，分红注资
+   * 不论金额本来就是大事，销账在资本账那边。 */
+  if (_majorKind === 'invest' && !a.capitalChannelId) {
+    if (_boardGate && _boardGate.required && typeof gvConsumeMajor === 'function') {
+      try { gvConsumeMajor('invest', _majorAmt); } catch (e) {}
+    }
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', _majorAmt); } catch (e) {}
+    /* 退居二线时没到线当日常事办成的，改线复盘账记一次 */
+    if (_dailyPass && typeof gvNoteMajorLineGateEvent === 'function') {
+      try { gvNoteMajorLineGateEvent('passedDaily', 'invest', _majorAmt); } catch (e) {}
+    }
+  }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);

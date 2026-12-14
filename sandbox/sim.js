@@ -575,11 +575,12 @@ SIM.expectedTraffic = function (store, day, f) {
   var _dlgF = 1;
   try { if (_env) { if (_env.dlgFn) _dlgF = _env.dlgFn.call(undefined, day); } else if (typeof fdr2DelegatedOpsFactor === 'function') _dlgF = fdr2DelegatedOpsFactor(day); } catch (e) {}
   if (!(_dlgF > 0) || !isFinite(_dlgF)) _dlgF = 1;
-  /* v2.73 员工满意度进门店来客：只乘 staffServiceFactor() 这一
-   * 截（平均 65–80 分寻常日子恒 1，开局不变；封顶见 talent.js）。
-   * 与 cust2 需求基数乘同一个值，两条路径互斥不叠乘。 */
+  /* v2.73 员工满意度进门店来客，v2.74 细到单店：只乘
+   * staffServiceFactor(store) 这一截（本店平均 65–80 分寻常
+   * 日子恒 1，开局各店回退全公司平均不变；封顶见 talent.js）。
+   * 与 cust2 需求基数乘同一个单店值，两条路径互斥不叠乘。 */
   var _staffF = 1;
-  try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(); } catch (e) {}
+  try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined, store); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(store); } catch (e) {}
   if (!(_staffF > 0) || !isFinite(_staffF)) _staffF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);

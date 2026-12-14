@@ -645,6 +645,12 @@ function immStoreSceneUI(scene, zone) {
   var z = zone || 'hall';
   var praiseDis = s.canPraise ? '' : ' disabled';
   var praiseWhy = s.canPraise ? '' : '（这家店 7 天内已经表扬过一次了）';
+  var staffNote = '';
+  try {
+    if (typeof staffServiceView === 'function' && s.storeId != null) {
+      staffNote = staffServiceView({ id: s.storeId, mgr: s.mgrName }).text || '';
+    }
+  } catch (e) { staffNote = ''; }
   return '<div class="imm-scene">' +
     '<div class="imm-scene-head">' + immUIAvatar(s.mgrName || (s.mgrPid ? s.mgrPid : '店长'), 48) +
       '<div><div class="imm-visit-title">推门进店 · ' + immUIEsc(s.storeName || '') + '</div>' +
@@ -659,6 +665,7 @@ function immStoreSceneUI(scene, zone) {
       '<button class="actBtn" data-imm-scene-act="scold">训话</button>' +
       '<button class="actBtn" data-imm-scene-act="rectify">下令整改</button></div>' +
     '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div>' +
+    (staffNote ? '<div class="imm-visit-note">' + immUIEsc(staffNote) + '</div>' : '') +
     '<div class="imm-scene-msg" data-imm-scene-msg></div></div>';
 }
 ImmUI.openStoreScene = function (storeId, zone) {
@@ -1284,6 +1291,143 @@ function immStoreOpsClick(action, storeId, arg) {
   try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
   return r;
 }
+
+/* ---------- v2.74 界面手感：弹窗入场 · Esc 关窗 · 键盘小卡 ----------
+ * 纯视觉与按键层，不读不写经营状态、不落存档键：
+ *  1) 递事/视察弹窗打开时遮罩淡入、卡片轻轻浮起，不再硬切；
+ *  2) Esc 先关最上面那扇窗：键盘小卡 > 弹窗 > 底下的页面，
+ *     关弹窗走遮罩原有的点击路子，原本不让关的弹窗照样关不掉；
+ *  3) 左导航末尾添一颗「快捷键」小钮，按 ? 或点它打开键盘小卡，
+ *     把已有的空格/1·2·3/M/Esc 写在一处，不新增速度与导航键位
+ *     （数字键已被速度占用，不抢）。系统开了「减少动态」就全部静止。
+ * 本块放在 v2.73 块之前：v273 测试按其标记切到文件尾断言无点击绑定，
+ * 新块的绑定不该算进那一段。 */
+var UI_KEYS_CSS = [
+  '@keyframes uiOverlayIn{from{opacity:0}to{opacity:1}}',
+  '@keyframes uiDialogIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}',
+  '.imm-overlay{animation:uiOverlayIn .18s ease both}',
+  '.imm-dialog{animation:uiDialogIn .22s cubic-bezier(.2,.9,.3,1) both}',
+  '#rail button.uiKeysChip{margin-top:6px;border:1px dashed rgba(245,200,107,.35);color:#FFD98A;font-size:10.5px}',
+  '#rail button.uiKeysChip .ic{color:#F5C86B;font-weight:900}',
+  '#rail button.uiKeysChip:hover{background:rgba(232,137,12,.14);border-color:rgba(245,200,107,.6)}',
+  '#uiKeysHelp{position:fixed;inset:0;z-index:1050;background:rgba(2,6,14,.6);display:flex;align-items:center;justify-content:center;padding:18px;animation:uiOverlayIn .18s ease both}',
+  '.uiKeysCard{width:340px;max-width:calc(100vw - 24px);background:rgba(10,24,44,.97);border:1px solid rgba(245,200,107,.55);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.6);padding:16px 18px 14px;color:#EAF2FB;animation:uiDialogIn .22s cubic-bezier(.2,.9,.3,1) both}',
+  '.uiKeysCard h3{margin:0 0 4px;font-size:16px;font-weight:900;color:#FFF3D6}',
+  '.uiKeysCard .uiKeysSub{font-size:12px;color:#8FA6BE;font-weight:700;margin-bottom:10px}',
+  '.uiKeysRow{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.08);font-size:13px;font-weight:700}',
+  '.uiKbd{flex:none;min-width:52px;text-align:center;padding:3px 8px;border-radius:6px;border:1px solid rgba(245,200,107,.5);border-bottom-width:2px;background:rgba(232,137,12,.14);color:#FFD98A;font-size:12px;font-weight:900;font-variant-numeric:tabular-nums}',
+  '.uiKeysCard .uiKeysOk{width:100%;margin-top:12px;min-height:40px;border-radius:9px;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:900;color:#FFD98A;background:rgba(232,137,12,.18);border:1px solid rgba(245,200,107,.5)}',
+  '.uiKeysCard .uiKeysOk:hover{background:rgba(232,137,12,.32)}',
+  '@media (prefers-reduced-motion:reduce){.imm-overlay,.imm-dialog,#uiKeysHelp,.uiKeysCard{animation:none}}'
+].join('\n');
+
+/* 键盘小卡的条目：只写已有的键位，速度三档与顶栏按钮一一对应。 */
+var UI_KEYS_ROWS = [
+  ['空格', '暂停 / 继续'],
+  ['1 / 2 / 3', '一倍速 / 两倍速 / 四倍速'],
+  ['M', '回到地图'],
+  ['Esc', '关掉眼前的窗口'],
+  ['?', '打开或收起这张小卡']
+];
+function uiKeysHelpHtml() {
+  var rows = UI_KEYS_ROWS.map(function (r) {
+    return '<div class="uiKeysRow"><span class="uiKbd">' + r[0] + '</span><span>' + r[1] + '</span></div>';
+  }).join('');
+  return '<div class="uiKeysCard" role="dialog" aria-label="键盘小卡">' +
+    '<h3>键盘小卡</h3><div class="uiKeysSub">手不离键盘，也能把店看住。</div>' +
+    rows +
+    '<button class="uiKeysOk" id="uiKeysOk" type="button">知道了</button></div>';
+}
+function uiKeysHelpOpen() {
+  return !!(typeof document !== 'undefined' && document && document.getElementById &&
+    document.getElementById('uiKeysHelp'));
+}
+/* 开/收小卡：返回动作名供测试与调用方判断；重复开不叠第二张。 */
+function uiToggleKeysHelp(force) {
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return null;
+  var old = document.getElementById ? document.getElementById('uiKeysHelp') : null;
+  if (old && force !== true) {
+    if (old.parentNode && old.parentNode.removeChild) old.parentNode.removeChild(old);
+    else if (old.remove) old.remove();
+    return 'help-close';
+  }
+  if (old) return 'help-open';
+  if (force === false) return null;
+  var host = document.createElement('div');
+  host.id = 'uiKeysHelp';
+  host.innerHTML = uiKeysHelpHtml();
+  if (host.addEventListener) host.addEventListener('click', function (e) {
+    var t = e && e.target;
+    if (t === host || (t && t.className && String(t.className).indexOf('uiKeysOk') >= 0)) uiToggleKeysHelp(false);
+  });
+  (document.body || document.documentElement).appendChild(host);
+  return 'help-open';
+}
+/* 按键处理：打字时不抢键，带 Ctrl/Alt/⌘ 的组合不碰。
+ * Esc 关弹窗走遮罩点击原路（不让关的弹窗点遮罩也关不掉，口径不变），
+ * 并拦下这一按，免得底下的页面跟着一起关。 */
+function uiKeysOnKey(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  var t = e.target || {};
+  var tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
+  if (e.key === '?') {
+    if (e.preventDefault) e.preventDefault();
+    return uiToggleKeysHelp();
+  }
+  if (e.key === 'Escape') {
+    if (uiKeysHelpOpen()) {
+      if (e.stopPropagation) e.stopPropagation();
+      return uiToggleKeysHelp(false);
+    }
+    var ov = (typeof document !== 'undefined' && document && document.querySelector)
+      ? document.querySelector('.imm-overlay') : null;
+    if (ov) {
+      if (e.stopPropagation) e.stopPropagation();
+      if (ov.click) ov.click();
+      return 'dialog-close';
+    }
+  }
+  return null;
+}
+
+var _uiKeysInstalled = false;
+function uiInstallKeys() {
+  if (_uiKeysInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiKeysStyle')) { _uiKeysInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiKeysStyle';
+    style.textContent = UI_KEYS_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiKeysInstalled = true;
+  try {
+    if (document.addEventListener) document.addEventListener('keydown', uiKeysOnKey, true);
+  } catch (e) {}
+  function armChip() {
+    try {
+      var rail = document.getElementById ? document.getElementById('rail') : null;
+      if (!rail || !rail.appendChild) return;
+      if (document.getElementById('uiKeysChip')) return;
+      var chip = document.createElement('button');
+      chip.id = 'uiKeysChip';
+      chip.className = 'uiKeysChip';
+      chip.title = '键盘快捷键（按 ? 打开）';
+      chip.innerHTML = '<span class="ic">?</span>快捷键';
+      if (chip.addEventListener) chip.addEventListener('click', function () { uiToggleKeysHelp(); });
+      rail.appendChild(chip);
+    } catch (e) {}
+  }
+  try {
+    if (document.readyState === 'loading' && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', armChip);
+    } else armChip();
+  } catch (e) {}
+  return true;
+}
+try { uiInstallKeys(); } catch (e) {}
 
 /* ---------- v2.73 界面手感：按压反馈 · 待办角标 · 数字变化 ----------
  * 纯视觉层，不读不写经营状态、不改任何入口与绑定：

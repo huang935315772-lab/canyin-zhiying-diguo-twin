@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.73）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.74）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -2635,7 +2635,25 @@ function dgStartEquip(storeId, equipId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _dgFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -2644,16 +2662,21 @@ function _dgFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -4379,6 +4402,7 @@ function gvPropose(kind, title, amount) {
   var g = _gvEnsure();
   g.seq += 1;
   var p = { id: 'gvp-' + g.seq, kind: kind, title: title, amount: amount,
+    submittedKind: kind, submittedAmount: amount,
     major: gvIsMajor(kind, amount), status: 'pending', proposedDay: _gvToday(),
     decidedDay: null, votes: [], approve: 0, oppose: 0, validUntilDay: null, consumedDay: null };
   g.proposals.push(p);
@@ -4416,7 +4440,8 @@ function gvProposeMajorLine(newLineYuan) {
   }
   var g = _gvEnsure();
   g.seq += 1;
-  var p = { id: 'gvp-' + g.seq, kind: 'majorline',
+  var p = { id: 'gvp-' + g.seq, kind: 'majorline', submittedKind: 'majorline',
+    submittedAmount: valid,
     title: '把大事金额线从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(valid),
     amount: valid, oldLineYuan: oldLine, newLineYuan: valid,
     major: true, status: 'pending', proposedDay: _gvToday(),
@@ -4620,9 +4645,31 @@ function _gvMajorGateHit(kind, amount) {
   var day = _gvToday();
   var g = _gvPeek();
   return (g && Array.isArray(g.proposals) ? g.proposals : []).filter(function (p) {
+    /* 议案提交时是什么类别、多少钱，表决通过后不许换：
+     * 类别或金额被改过的通过记录不认，免得拿一份小事
+     * 的通过去办大事。旧档议案没留这个记号的照旧认。 */
     return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
+      (p.submittedKind == null || p.submittedKind === p.kind) &&
+      (p.submittedAmount == null ||
+        Math.round(_gvNum(p.submittedAmount) || 0) === Math.round(_gvNum(p.amount) || 0)) &&
       p.validUntilDay != null && day <= p.validUntilDay && (p.amount || 0) >= amount;
   })[0] || null;
+}
+/* 近 30 天同类已办多少：账记在创始人那边（退居二线
+ * 与董事会共用一本），这里只读核对、绝不记账；那份
+ * 不在场时按零算，单笔口径照旧。 */
+function _gvMajorSpendWindow(kind) {
+  try {
+    if (typeof fdr2MajorSpendWindow === 'function') {
+      var w = fdr2MajorSpendWindow(kind);
+      if (w && _gvNum(w.sumYuan) != null) {
+        return { sumYuan: Math.max(0, Math.round(w.sumYuan)),
+          count: Math.max(0, Math.round(_gvNum(w.count) || 0)),
+          windowDays: Math.round(_gvNum(w.windowDays) || 30) };
+      }
+    }
+  } catch (e) {}
+  return { sumYuan: 0, count: 0, windowDays: 30 };
 }
 function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
@@ -4631,14 +4678,40 @@ function governanceMajorGate(kind, amount) {
   if (kind === 'majorline') return { allowed: false, required: true,
     reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
-  if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
-  var hit = _gvMajorGateHit(kind, amount);
+  /* 反拆分：大额投资单笔没到线，近 30 天同类已办的
+   * 加上这一笔满线，也按重大事项上会；议案金额须盖
+   * 住这阵子同类事的总数，拆小了也躲不过去。 */
+  var line = governanceMajorLineYuan();
+  var win = kind === 'invest' ? _gvMajorSpendWindow(kind)
+    : { sumYuan: 0, count: 0, windowDays: 30 };
+  var aggregated = kind === 'invest' && amount > 0 && amount < line &&
+    win.sumYuan > 0 && win.sumYuan + amount >= line;
+  if (!gvIsMajor(kind, amount) && !aggregated) {
+    return { allowed: true, required: false, aggregated: false,
+      windowSumYuan: win.sumYuan, windowCount: win.count,
+      reason: '这笔数没到上董事会的那条线，照常推进。' };
+  }
+  var needYuan = aggregated ? win.sumYuan + amount : amount;
+  var hit = _gvMajorGateHit(kind, needYuan);
   if (hit) {
     return { allowed: true, required: true, proposalId: hit.id,
+      aggregated: aggregated, windowSumYuan: win.sumYuan,
+      windowCount: win.count, windowDays: win.windowDays,
+      totalYuan: win.sumYuan + amount, needYuan: needYuan,
       reason: '董事会已通过「' + hit.title + '」（赞成 ' + hit.approve + '、反对 ' + hit.oppose + '），可以执行。' };
   }
-  return { allowed: false, required: true,
-    reason: def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+  return { allowed: false, required: true, aggregated: aggregated,
+    windowSumYuan: win.sumYuan, windowCount: win.count,
+    windowDays: win.windowDays, totalYuan: win.sumYuan + amount,
+    needYuan: needYuan,
+    reason: aggregated
+      ? '这笔大额投资单看只有 ' + _gvMoney(amount) + '，可这阵子同类事已经办了 ' +
+        win.count + ' 笔、共 ' + _gvMoney(win.sumYuan) + '，加上这一笔，近 ' +
+        win.windowDays + ' 天同类事加起来已满线（共 ' + _gvMoney(needYuan) +
+        '），拆成几笔办也算重大事项，须先上董事会表决通过才能执行：' +
+        '先提议案（金额写清这阵子同类事的总数 ' + _gvMoney(needYuan) +
+        '），再开董事会表决。'
+      : def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
 }
 /* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。
  * 销的就是核对时命中的那一份本身，不按议案号再找一遍——旧档
@@ -4650,13 +4723,119 @@ function gvConsumeMajor(kind, amount) {
   if (!gate.allowed) return { ok: false, reason: gate.reason, required: gate.required };
   if (!gate.required) return { ok: true, required: false, reason: gate.reason };
   var g = _gvEnsure();
-  var p = _gvMajorGateHit(kind, amount);
+  var p = _gvMajorGateHit(kind, gate.needYuan != null ? gate.needYuan : amount);
   if (!p) return { ok: false, required: true,
     reason: '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
   p.consumedDay = _gvToday();
   _gvLog(g, '按董事会通过的「' + p.title + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
   _gvBump();
   return { ok: true, required: true, proposalId: p.id, reason: gate.reason };
+}
+
+/* ---- v2.74 大事执行门（各处执行前统一过这一道） ----
+ * 收购、分红、股权变动、大额投资立了董事会须先表决
+ * 通过；退居二线时大事须创始人亲手拍板；大额投资与
+ * 或有承诺拆成几笔、近 30 天同类加起来满线，同样
+ * 拦。两道门并排核对、原因都写明；被拦下时一分不
+ * 动、什么都不记。放行时：董事会通过记录一事一议
+ * 销掉（cfg.boardConsume 为 false 的执行处——收购交
+ * 割、分红注资等——成功后自己销账，这里不重复销；
+ * cfg.boardCheck 为 false 时董事会那道已在别处核对，
+ * 这里只管创始人那道），这一笔记进同类累计的账（只
+ * 有真去办才记，预览走 probe 只看不记、不销账）。
+ * 没立董事会、没退居二线、没到线，照旧放行。 */
+var GV_BOARD_GATE_KINDS = { invest: true, acquire: true, dividend: true, equity: true };
+function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
+  opts = opts || {};
+  cfg = cfg || {};
+  var amount = Math.round(_gvNum(amountYuan) || 0);
+  var probe = !!opts.probe;
+  var blocks = [];
+  var boardGate = null;
+  if (cfg.boardCheck !== false && GV_BOARD_GATE_KINDS[kind]) {
+    try {
+      boardGate = governanceMajorGate(kind, amount);
+      if (boardGate && !boardGate.allowed) {
+        blocks.push({ by: 'board', reason: boardGate.reason ||
+          '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
+      }
+    } catch (e) {
+      blocks.push({ by: 'board',
+        reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
+    }
+  }
+  var founderBlock = null;
+  if (!opts.founderConfirmed) {
+    var fn = null;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+          typeof GAME.sel.fdrBackstageMajorGate === 'function') {
+        fn = GAME.sel.fdrBackstageMajorGate;
+      }
+    } catch (e) {}
+    if (!fn && typeof fdr2BackstageMajorGate === 'function') {
+      fn = fdr2BackstageMajorGate;
+    }
+    if (fn) {
+      var g = null;
+      try { g = fn(kind, amount, probe ? { probe: true } : undefined); }
+      catch (e) {
+        founderBlock = { by: 'founder',
+          reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+      }
+      if (!founderBlock && g && g.founderMustDecide) {
+        founderBlock = { by: 'founder', aggregated: !!g.aggregated,
+          windowSumYuan: g.windowSumYuan, windowCount: g.windowCount,
+          totalYuan: g.totalYuan,
+          reason: (g.reason || '这件大事须你亲手拍板') +
+            '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+      }
+    }
+  }
+  if (founderBlock) blocks.push(founderBlock);
+  if (blocks.length) {
+    var out = { ok: false,
+      blockedBy: blocks.map(function (b) { return b.by; }),
+      majorKind: kind, amountYuan: amount,
+      reason: blocks.map(function (b) { return b.reason; }).join('另外，') };
+    if (founderBlock) {
+      out.needFounderConfirm = true;
+      out.founderMustDecide = true;
+      if (founderBlock.aggregated) {
+        out.aggregated = true;
+        out.windowSumYuan = founderBlock.windowSumYuan;
+        out.windowCount = founderBlock.windowCount;
+        out.totalYuan = founderBlock.totalYuan;
+      }
+    }
+    if (boardGate && boardGate.aggregated) {
+      out.aggregated = true;
+      out.windowSumYuan = boardGate.windowSumYuan;
+      out.windowCount = boardGate.windowCount;
+      out.totalYuan = boardGate.totalYuan;
+    }
+    return out;
+  }
+  if (probe) return null;
+  if (cfg.boardConsume !== false && boardGate && boardGate.required) {
+    var consumed = gvConsumeMajor(kind, amount);
+    if (!consumed.ok) {
+      return { ok: false, blockedBy: ['board'], majorKind: kind,
+        amountYuan: amount,
+        reason: consumed.reason ||
+          '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
+    }
+  }
+  try {
+    if (typeof fdr2NoteMajorSpend === 'function') {
+      fdr2NoteMajorSpend(kind, amount);
+    } else if (typeof GAME !== 'undefined' && GAME && GAME.mut &&
+        GAME.mut.founder &&
+        typeof GAME.mut.founder.noteMajorSpend === 'function') {
+      GAME.mut.founder.noteMajorSpend(kind, amount);
+    }
+  } catch (e) {}
+  return null;
 }
 
 /* ================= 2b) 改线复盘 =================
@@ -5853,7 +6032,7 @@ function governanceHTML() {
       '<button class="actBtn" style="min-height:44px" data-gv-propose="1">把议案放上桌</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
       '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
-      _gvMoney(governanceMajorLineYuan()) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
+      _gvMoney(governanceMajorLineYuan()) + ' 也要表决，拆成几笔、近 30 天同类投资加起来满线同样要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
     /* 大事金额线：现行线摆明，提议调整走同样的上会表决 */
     h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">大事金额线</div>' +
@@ -5974,6 +6153,7 @@ try {
       GAME.sel.governanceOverview = gvOverview;
       GAME.sel.governanceFinanceEffect = governanceFinanceEffect;
       GAME.sel.governanceMajorGate = governanceMajorGate;
+      GAME.sel.governanceMajorExecuteGate = governanceMajorExecuteGate;
     }
     if (GAME.sel && !GAME.sel.governanceMajorLine) {
       GAME.sel.governanceMajorLine = governanceMajorLineYuan;
@@ -6297,7 +6477,25 @@ function csrStartKitchen(storeId, itemId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _csrFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -6306,16 +6504,21 @@ function _csrFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -10888,7 +11091,7 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   _scfLog(s, day, '向' + note.supName + '开了一张 ' + _scfMoney(amount) + ' 的承兑票据，' + term +
     ' 天后到期（第 ' + note.dueDay + ' 天）从账上兑付；这笔货款先延期，' + note.supName + '那边的关系也热络了些。', 0);
   _scfBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, note: note, amountYuan: amount, exposureYuan: amount,
     discountPreviewYuan: _scfDiscountPreview(amount, term),
     text: '票开出去了：' + note.supName + ' ' + _scfMoney(amount) + '，第 ' + note.dueDay +
@@ -10999,7 +11202,7 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
   _scfLog(s, day, '替' + g.storeName + '担保了一笔 ' + _scfMoney(amount) + ' 的贷款，担保期到第 ' + g.endDay +
     ' 天。担保费年化 1.5%，每季收 ' + _scfMoney(feeQ) + '；它要是还不上，公司要整笔代偿再向它追偿。', 0);
   _scfBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, guarantee: g, amountYuan: amount, exposureYuan: amount,
     feePerQuarterYuan: feeQ,
     text: '担保签了：' + g.storeName + ' ' + _scfMoney(amount) + '，每季担保费 ' + _scfMoney(feeQ) +
@@ -11193,7 +11396,25 @@ function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _scfFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -11202,16 +11423,21 @@ function _scfFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -11300,7 +11526,9 @@ function _scfMajorLineInfo(kind, amountYuan) {
       var g = fn(kind, Math.round(amountYuan || 0), { probe: true });
       if (g && _scfNum(g.investLineYuan) != null) {
         return { lineYuan: Math.round(g.investLineYuan), backstageOn: !!g.backstageOn,
-          founderMustDecide: !!g.founderMustDecide };
+          founderMustDecide: !!g.founderMustDecide,
+          aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan || 0,
+          totalYuan: g.totalYuan || 0 };
       }
     } catch (e) {}
   }
@@ -11308,6 +11536,11 @@ function _scfMajorLineInfo(kind, amountYuan) {
     founderMustDecide: null };
 }
 function _scfMajorPreviewText(info, amount) {
+  if (amount < info.lineYuan && info.aggregated && info.founderMustDecide) {
+    return '这笔单看没到 ' + _scfMoney(info.lineYuan) + ' 那条大事线，可这阵子同类承诺已经许了 ' +
+      _scfMoney(info.windowSumYuan) + '，加上这一笔近 30 天同类事加起来已满线（共 ' +
+      _scfMoney(info.totalYuan) + '），你退居二线了，这笔须你亲手拍板，确认之前什么都不签。';
+  }
   if (amount < info.lineYuan) {
     return '没到 ' + _scfMoney(info.lineYuan) + ' 那条大事线，退居二线后也是日常事，不用你亲手拍板。';
   }
@@ -22022,7 +22255,25 @@ function capopsHolderSupport() {
  * 自己核对走 probe，不算真拦到老板面前、不往改线复盘账
  * 上逐日记数，亲手支付被拦才记。 */
 function _coFounderGate(kind, amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -22031,19 +22282,21 @@ function _coFounderGate(kind, amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try {
-    g = fn(kind, Math.round(amountYuan || 0),
-      (opts && opts.probe) ? { probe: true } : undefined);
-  } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -26483,7 +26736,25 @@ function _gfOverseasRecord(sub, dir, amt) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _gfFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -26492,16 +26763,21 @@ function _gfFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -26795,7 +27071,7 @@ function groupfinApplyCredit(idOrSource, guaranteed, opts) {
     (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
     ' 天到期）。' + risk + '提款进它自己账上、记它自己的借款，与母公司贷款分开。', 0);
   _gfBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('credit', limit, '给' + sub.name + '申请独立授信'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('credit', limit, '给' + sub.name + '申请独立授信', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, sub: sub, credit: sub.credit, limitYuan: limit,
     guaranteed: wantGuarantee, annualRate: sub.credit.annualRate,
     dueDay: sub.credit.dueDay, standaloneYuan: cons.standaloneYuan,
@@ -30596,7 +30872,25 @@ function _smSevereGate(itemId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _smFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -30605,16 +30899,21 @@ function _smFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -32285,7 +32584,7 @@ function storeDetail(B, s) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + storeSel + '<span class="pill' + (isClosed ? ' warn' : '') + '">' + (s.status || '营业中') + '</span></div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:5px">店长 ' + portraitImg(s, 56) + ' ' + s.mgr + ' · ' + s.city + ' ' + s.zone + ' · ' + s.area + '㎡ / ' + (s.seats || 40) + ' 座 · 在店员工 <b>' + staffCnt + ' 人</b> · 证照 <b style="color:' + (s.cert === '齐全' ? '#7BC98F' : '#FF9D9D') + '">' + s.cert + '</b></div></div>' +
     '<div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="actBtn blue" id="sdLocate">地图定位</button><button class="actBtn blue" id="sdInspect">派巡店</button>' + (s.cert !== '齐全' ? '<button class="actBtn" id="sdCert">续期证照</button>' : '') + '<button class="actBtn" id="sdUpgrade">装修升级</button><button class="actBtn ' + (isClosed ? '' : 'red') + '" id="sdToggleOpen">' + (isClosed ? '恢复营业' : '停业整顿') + '</button></div></div>' +
     '<div id="sdMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>' +
-    '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:200px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div><div class="kvR"><span>实时客流（排队 / 在座 / 做菜）</span><b>' + (flow ? (flow.queue + ' / ' + flow.seated + ' / ' + flow.cooking) : '0 / 0 / 0') + ' 人</b></div><div class="kvR"><span>人手</span><span><button class="actBtn" id="sdStaffSub" style="padding:2px 9px">-1 人</button> <b style="margin:0 8px">' + staffCnt + ' 人</b> <button class="actBtn" id="sdStaffAdd" style="padding:2px 9px">+1 人</button></span></div></div>' +
+    '<div class="grid2"><div class="miniCard glass"><h4>近 14 天营收</h4><div id="chStore" style="height:200px"></div><div class="kvR"><span>今日营收 / 净利润</span><b>' + fmt(s.revenue) + ' / ' + fmt(s.profit) + '</b></div><div class="kvR"><span>健康度 / 评分</span><b>' + s.health + ' 分 · ' + s.rating + ' 分</b></div>' + (typeof storeStaffServiceHTML === 'function' ? storeStaffServiceHTML(s) : '') + '<div class="kvR"><span>实时客流（排队 / 在座 / 做菜）</span><b>' + (flow ? (flow.queue + ' / ' + flow.seated + ' / ' + flow.cooking) : '0 / 0 / 0') + ' 人</b></div><div class="kvR"><span>人手</span><span><button class="actBtn" id="sdStaffSub" style="padding:2px 9px">-1 人</button> <b style="margin:0 8px">' + staffCnt + ' 人</b> <button class="actBtn" id="sdStaffAdd" style="padding:2px 9px">+1 人</button></span></div></div>' +
     '<div class="miniCard glass"><h4>本店菜单 · 今日销量前五</h4>' + ((typeof dishStoreMenuHTML === 'function') ? dishStoreMenuHTML(s) : '<table class="pl"><tr><th>菜品</th><th class="r">日均销量</th><th class="r">售价</th></tr>' + BIZ.menuTop.map(m => '<tr><td>' + m[0] + '</td><td class="r">' + m[1] + ' 份</td><td class="r">' + m[2] + '</td></tr>').join('') + '</table>') +
     '<h4 style="margin-top:13px">本店售价</h4><div style="display:flex;gap:7px;flex-wrap:wrap">' + [[0.85, '降两档价：来的人多约 12%，每单少收 15%'], [0.9, '降一档价：来的人多约 6%，每单少收 10%'], [1.0, '按平常价卖'], [1.1, '涨一档价：每单多收 10%，来的人会少一些']].map(function (p) { var _pf = (typeof rivalGetPriceFactor === 'function') ? rivalGetPriceFactor(s) : 1.0; return '<button class="actBtn' + (_pf === p[0] ? '' : ' blue') + '" data-pf="' + p[0] + '" title="' + p[1] + '">' + (p[0] === 1 ? '平常价' : p[0] === 0.85 ? '降两档' : p[0] === 0.9 ? '降一档' : '涨一档') + '</button>'; }).join('') + '</div>' +
     '<h4 style="margin-top:13px">最新评价</h4>' + BIZ.reviews.filter(r => r[0].slice(0, 3) === s.name.slice(0, 3)).concat(BIZ.reviews.slice(0, 1)).slice(0, 2).map((r, idx) => '<div style="font-size:12px;line-height:1.6;color:#DCE9F7;font-weight:600;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.08);display:flex;align-items:center;gap:8px"><span style="flex:1"><span class="stars">' + '★'.repeat(r[1]) + '☆'.repeat(5 - r[1]) + '</span> ' + r[2] + '</span>' + (r[4] ? '<span style="color:#7BC98F;font-size:11px">已回</span>' : '<button class="actBtn" data-sd-rev="' + idx + '" style="padding:2px 8px">致歉补券</button>') + '</div>').join('') + '</div></div>';
@@ -34062,28 +34361,43 @@ function deptEffLive(d) {
   const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
   return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
 }
-/* v2.73 员工满意度 → 门店来客（单一出口）：大家平均满意度在
- * 65–80 分之间是寻常日子，来客不动（开局平均约 72 分，数字
- * 与旧版逐位一致）；跌破 65 分，店里人手提不起劲、招呼客人
- * 慢半拍，来客按每低 1 分少约 0.25% 往下走，最多压到九成五
- * 五；涨过 80 分，大家干劲足、客人更愿意常来，每高 1 分多
- * 约 0.2%，最多多 3%。部门效率里满意度那一截算的是总部各
- * 中心办事快慢，这里算的是门店招呼客人，两件事各算一次。
- * 只读名册现有满意度，不落新键；没人登记满意度时恒为 1。 */
+/* v2.73 员工满意度 → 门店来客（单一出口）；v2.74 细到单店：
+ * 传门店（对象或 id）时只算这家店读得到的人——店长（巡店
+ * 表扬/训话留下的店长记录优先，与进店视察看到的店长满意
+ * 度同一个数；没有记录时读换店长后在总部名册里的本人，
+ * 再没有读在岗名单里的店长个体，三处是同一个人只算一
+ * 次）+ 在岗店员里登记了满意度的人，能读到多少算多少；
+ * 这家店一个人都读不到时回退全公司平均并在说法里明示。
+ * 不传门店时仍是全公司平均（人才总览那一行）。
+ * 口径不变：平均 65–80 分是寻常日子，来客不动（开局各店
+ * 读不到单店记录、回退的全公司平均约 72 分，逐店恒 1，来
+ * 客与旧版逐位一致；巡店后店长记录初值 70 分也在死区内）；
+ * 跌破 65 分，店里人手提不起劲、招呼客人慢半拍，来客按每
+ * 低 1 分少约 0.25% 往下走，最多压到九成五五；涨过 80 分，
+ * 干劲足、客人更愿意常来，每高 1 分多约 0.2%，最多多 3%。
+ * 部门效率里满意度那一截算的是总部各中心办事快慢，这里算
+ * 的是门店招呼客人，两件事各算一次。只读现有记录，不落新
+ * 键（查看/算来客都不替店长建记录）；没人登记时恒为 1。 */
 var STAFF_SERVICE_PARAMS = { calmLo: 65, calmHi: 80, downSlope: 0.0025, upSlope: 0.002, floor: 0.955, ceil: 1.03 };
-function staffServiceView() {
+function _staffSatNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _staffSatFactorFor(avg) {
+  var P = STAFF_SERVICE_PARAMS, f = 1;
+  if (avg == null) return 1;
+  if (avg < P.calmLo) f = Math.max(P.floor, 1 - (P.calmLo - avg) * P.downSlope);
+  else if (avg > P.calmHi) f = Math.min(P.ceil, 1 + (avg - P.calmHi) * P.upSlope);
+  return Math.round(f * 1000) / 1000;
+}
+function _staffCompanyView() {
   var list = [];
   try { seedTalent(); list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { list = []; }
   var sum = 0, n = 0;
   list.forEach(function (e) {
-    if (e && typeof e.satisfaction === 'number' && isFinite(e.satisfaction)) { sum += e.satisfaction; n++; }
+    var v = e ? _staffSatNum(e.satisfaction) : null;
+    if (v != null) { sum += v; n++; }
   });
   if (!n) return { avg: null, count: 0, factor: 1, text: '' };
   var avg = Math.round(sum / n * 10) / 10;
-  var P = STAFF_SERVICE_PARAMS, f = 1;
-  if (avg < P.calmLo) f = Math.max(P.floor, 1 - (P.calmLo - avg) * P.downSlope);
-  else if (avg > P.calmHi) f = Math.min(P.ceil, 1 + (avg - P.calmHi) * P.upSlope);
-  f = Math.round(f * 1000) / 1000;
+  var f = _staffSatFactorFor(avg);
   var text = f < 1
     ? '大家平均满意度 ' + avg + ' 分，店里招呼客人慢了半拍，来客比平常少约 ' + Math.round((1 - f) * 100) + '%；把负荷与待遇理顺，满意度回来，来客也回来。'
     : f > 1
@@ -34091,7 +34405,106 @@ function staffServiceView() {
       : '大家平均满意度 ' + avg + ' 分，日子过得寻常，招呼客人没受影响。';
   return { avg: avg, count: n, factor: f, text: text };
 }
-function staffServiceFactor() { return staffServiceView().factor; }
+function _staffStoreOf(store) {
+  if (store && typeof store === 'object') return store;
+  if (store == null) return null;
+  try {
+    var list = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores
+      && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && String(list[i].id) === String(store)) return list[i];
+    }
+  } catch (e) {}
+  return { id: store };
+}
+function staffServiceView(store) {
+  if (store == null) return _staffCompanyView();
+  var s = _staffStoreOf(store);
+  var storeId = s ? s.id : null;
+  var sum = 0, mgrCount = 0, crewCount = 0, crewTotal = 0;
+  /* 店员：在岗名单里登记了满意度的人（店长个体不在此重复算） */
+  var crew = null, crewMgrSat = null;
+  try {
+    var emp3 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2)
+      ? GAME.state.sim2.emp3 : null;
+    if (emp3 && emp3.staff && Array.isArray(emp3.staff[storeId])) crew = emp3.staff[storeId];
+  } catch (e) { crew = null; }
+  if (crew) {
+    crew.forEach(function (e) {
+      if (!e) return;
+      var v = _staffSatNum(e.satisfaction);
+      if (e.role === 'manager') { if (v != null) crewMgrSat = v; return; }
+      crewTotal++;
+      if (v != null) { sum += v; crewCount++; }
+    });
+  }
+  /* 店长：巡店留下的店长记录 → 名册里的本人 → 在岗名单里的店长 */
+  var mgrSat = null;
+  try {
+    var imm = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.immersion : null;
+    var rec = (imm && imm.mgrs) ? imm.mgrs[String(storeId)] : null;
+    if (rec) mgrSat = _staffSatNum(rec.satisfaction);
+  } catch (e) { mgrSat = null; }
+  if (mgrSat == null) {
+    try {
+      seedTalent();
+      var list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : [];
+      var emp = null;
+      if (s && s.mgrEmpId != null) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && String(list[i].id) === String(s.mgrEmpId)) { emp = list[i]; break; }
+        }
+      }
+      if (!emp && s && s.mgr) {
+        for (var j = 0; j < list.length; j++) {
+          if (list[j] && list[j].name === s.mgr) { emp = list[j]; break; }
+        }
+      }
+      if (emp) mgrSat = _staffSatNum(emp.satisfaction);
+    } catch (e) { mgrSat = null; }
+  }
+  if (mgrSat == null) mgrSat = crewMgrSat;
+  if (mgrSat != null) { sum += mgrSat; mgrCount = 1; }
+  var count = mgrCount + crewCount;
+  if (!count) {
+    var co = _staffCompanyView();
+    if (co.avg == null) {
+      return { storeId: storeId, avg: null, count: 0, mgrCount: 0, crewCount: 0, crewTotal: crewTotal, fallback: true, companyAvg: null, companyCount: 0, factor: 1, text: '' };
+    }
+    var ff = co.factor;
+    var ftext = '本店员工还没逐个登记满意度，先按全公司平均 ' + co.avg + ' 分看，'
+      + (ff < 1
+        ? '店里招呼客人慢了半拍，本店来客比平常少约 ' + Math.round((1 - ff) * 100) + '%。'
+        : ff > 1
+          ? '大家干劲足，客人更愿意常来，本店来客比平常多约 ' + Math.round((ff - 1) * 100) + '%。'
+          : '招呼客人没受影响。');
+    return { storeId: storeId, avg: co.avg, count: 0, mgrCount: 0, crewCount: 0, crewTotal: crewTotal, fallback: true, companyAvg: co.avg, companyCount: co.count, factor: ff, text: ftext };
+  }
+  var avg = Math.round(sum / count * 10) / 10;
+  var f = _staffSatFactorFor(avg);
+  var who = mgrCount && crewCount
+    ? '（店长和 ' + crewCount + ' 名登记了的店员）'
+    : mgrCount
+      ? '（眼下只有店长一人有记录，店员还没逐个登记）'
+      : '（' + crewCount + ' 名登记了的店员）';
+  var text = '本店员工满意度 ' + avg + ' 分' + who + '，'
+    + (f < 1
+      ? '店里招呼客人慢了半拍，本店来客比平常少约 ' + Math.round((1 - f) * 100) + '%；把负荷与待遇理顺，满意度回来，来客也回来。'
+      : f > 1
+        ? '干劲足，客人更愿意常来，本店来客比平常多约 ' + Math.round((f - 1) * 100) + '%。'
+        : '日子过得寻常，招呼客人没受影响。');
+  return { storeId: storeId, avg: avg, count: count, mgrCount: mgrCount, crewCount: crewCount, crewTotal: crewTotal, fallback: false, companyAvg: null, companyCount: 0, factor: f, text: text };
+}
+function staffServiceFactor(store) { return staffServiceView(store).factor; }
+/* 单店详情里的一行：本店员工满意度 + 对来客的影响说法。
+ * 说法里只有数字与固定话术，不拼店名等外部文字。 */
+function storeStaffServiceHTML(store) {
+  var v = staffServiceView(store);
+  if (v.avg == null) return '';
+  return '<div class="kvR"><span>本店员工满意度</span><b>' + v.avg + ' 分'
+    + (v.fallback ? '（按全公司平均）' : '') + '</b></div>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin:4px 0 8px">' + v.text + '</div>';
+}
 function collabScore(a, b) {
   if (a === b) return 100;
   seedTalent(); seedProj();
@@ -39079,6 +39492,12 @@ function immStoreSceneUI(scene, zone) {
   var z = zone || 'hall';
   var praiseDis = s.canPraise ? '' : ' disabled';
   var praiseWhy = s.canPraise ? '' : '（这家店 7 天内已经表扬过一次了）';
+  var staffNote = '';
+  try {
+    if (typeof staffServiceView === 'function' && s.storeId != null) {
+      staffNote = staffServiceView({ id: s.storeId, mgr: s.mgrName }).text || '';
+    }
+  } catch (e) { staffNote = ''; }
   return '<div class="imm-scene">' +
     '<div class="imm-scene-head">' + immUIAvatar(s.mgrName || (s.mgrPid ? s.mgrPid : '店长'), 48) +
       '<div><div class="imm-visit-title">推门进店 · ' + immUIEsc(s.storeName || '') + '</div>' +
@@ -39093,6 +39512,7 @@ function immStoreSceneUI(scene, zone) {
       '<button class="actBtn" data-imm-scene-act="scold">训话</button>' +
       '<button class="actBtn" data-imm-scene-act="rectify">下令整改</button></div>' +
     '<div class="imm-visit-note">表扬提士气，训话压担子，整改要三天后见分晓。</div>' +
+    (staffNote ? '<div class="imm-visit-note">' + immUIEsc(staffNote) + '</div>' : '') +
     '<div class="imm-scene-msg" data-imm-scene-msg></div></div>';
 }
 ImmUI.openStoreScene = function (storeId, zone) {
@@ -39718,6 +40138,143 @@ function immStoreOpsClick(action, storeId, arg) {
   try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
   return r;
 }
+
+/* ---------- v2.74 界面手感：弹窗入场 · Esc 关窗 · 键盘小卡 ----------
+ * 纯视觉与按键层，不读不写经营状态、不落存档键：
+ *  1) 递事/视察弹窗打开时遮罩淡入、卡片轻轻浮起，不再硬切；
+ *  2) Esc 先关最上面那扇窗：键盘小卡 > 弹窗 > 底下的页面，
+ *     关弹窗走遮罩原有的点击路子，原本不让关的弹窗照样关不掉；
+ *  3) 左导航末尾添一颗「快捷键」小钮，按 ? 或点它打开键盘小卡，
+ *     把已有的空格/1·2·3/M/Esc 写在一处，不新增速度与导航键位
+ *     （数字键已被速度占用，不抢）。系统开了「减少动态」就全部静止。
+ * 本块放在 v2.73 块之前：v273 测试按其标记切到文件尾断言无点击绑定，
+ * 新块的绑定不该算进那一段。 */
+var UI_KEYS_CSS = [
+  '@keyframes uiOverlayIn{from{opacity:0}to{opacity:1}}',
+  '@keyframes uiDialogIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}',
+  '.imm-overlay{animation:uiOverlayIn .18s ease both}',
+  '.imm-dialog{animation:uiDialogIn .22s cubic-bezier(.2,.9,.3,1) both}',
+  '#rail button.uiKeysChip{margin-top:6px;border:1px dashed rgba(245,200,107,.35);color:#FFD98A;font-size:10.5px}',
+  '#rail button.uiKeysChip .ic{color:#F5C86B;font-weight:900}',
+  '#rail button.uiKeysChip:hover{background:rgba(232,137,12,.14);border-color:rgba(245,200,107,.6)}',
+  '#uiKeysHelp{position:fixed;inset:0;z-index:1050;background:rgba(2,6,14,.6);display:flex;align-items:center;justify-content:center;padding:18px;animation:uiOverlayIn .18s ease both}',
+  '.uiKeysCard{width:340px;max-width:calc(100vw - 24px);background:rgba(10,24,44,.97);border:1px solid rgba(245,200,107,.55);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.6);padding:16px 18px 14px;color:#EAF2FB;animation:uiDialogIn .22s cubic-bezier(.2,.9,.3,1) both}',
+  '.uiKeysCard h3{margin:0 0 4px;font-size:16px;font-weight:900;color:#FFF3D6}',
+  '.uiKeysCard .uiKeysSub{font-size:12px;color:#8FA6BE;font-weight:700;margin-bottom:10px}',
+  '.uiKeysRow{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.08);font-size:13px;font-weight:700}',
+  '.uiKbd{flex:none;min-width:52px;text-align:center;padding:3px 8px;border-radius:6px;border:1px solid rgba(245,200,107,.5);border-bottom-width:2px;background:rgba(232,137,12,.14);color:#FFD98A;font-size:12px;font-weight:900;font-variant-numeric:tabular-nums}',
+  '.uiKeysCard .uiKeysOk{width:100%;margin-top:12px;min-height:40px;border-radius:9px;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:900;color:#FFD98A;background:rgba(232,137,12,.18);border:1px solid rgba(245,200,107,.5)}',
+  '.uiKeysCard .uiKeysOk:hover{background:rgba(232,137,12,.32)}',
+  '@media (prefers-reduced-motion:reduce){.imm-overlay,.imm-dialog,#uiKeysHelp,.uiKeysCard{animation:none}}'
+].join('\n');
+
+/* 键盘小卡的条目：只写已有的键位，速度三档与顶栏按钮一一对应。 */
+var UI_KEYS_ROWS = [
+  ['空格', '暂停 / 继续'],
+  ['1 / 2 / 3', '一倍速 / 两倍速 / 四倍速'],
+  ['M', '回到地图'],
+  ['Esc', '关掉眼前的窗口'],
+  ['?', '打开或收起这张小卡']
+];
+function uiKeysHelpHtml() {
+  var rows = UI_KEYS_ROWS.map(function (r) {
+    return '<div class="uiKeysRow"><span class="uiKbd">' + r[0] + '</span><span>' + r[1] + '</span></div>';
+  }).join('');
+  return '<div class="uiKeysCard" role="dialog" aria-label="键盘小卡">' +
+    '<h3>键盘小卡</h3><div class="uiKeysSub">手不离键盘，也能把店看住。</div>' +
+    rows +
+    '<button class="uiKeysOk" id="uiKeysOk" type="button">知道了</button></div>';
+}
+function uiKeysHelpOpen() {
+  return !!(typeof document !== 'undefined' && document && document.getElementById &&
+    document.getElementById('uiKeysHelp'));
+}
+/* 开/收小卡：返回动作名供测试与调用方判断；重复开不叠第二张。 */
+function uiToggleKeysHelp(force) {
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return null;
+  var old = document.getElementById ? document.getElementById('uiKeysHelp') : null;
+  if (old && force !== true) {
+    if (old.parentNode && old.parentNode.removeChild) old.parentNode.removeChild(old);
+    else if (old.remove) old.remove();
+    return 'help-close';
+  }
+  if (old) return 'help-open';
+  if (force === false) return null;
+  var host = document.createElement('div');
+  host.id = 'uiKeysHelp';
+  host.innerHTML = uiKeysHelpHtml();
+  if (host.addEventListener) host.addEventListener('click', function (e) {
+    var t = e && e.target;
+    if (t === host || (t && t.className && String(t.className).indexOf('uiKeysOk') >= 0)) uiToggleKeysHelp(false);
+  });
+  (document.body || document.documentElement).appendChild(host);
+  return 'help-open';
+}
+/* 按键处理：打字时不抢键，带 Ctrl/Alt/⌘ 的组合不碰。
+ * Esc 关弹窗走遮罩点击原路（不让关的弹窗点遮罩也关不掉，口径不变），
+ * 并拦下这一按，免得底下的页面跟着一起关。 */
+function uiKeysOnKey(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  var t = e.target || {};
+  var tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
+  if (e.key === '?') {
+    if (e.preventDefault) e.preventDefault();
+    return uiToggleKeysHelp();
+  }
+  if (e.key === 'Escape') {
+    if (uiKeysHelpOpen()) {
+      if (e.stopPropagation) e.stopPropagation();
+      return uiToggleKeysHelp(false);
+    }
+    var ov = (typeof document !== 'undefined' && document && document.querySelector)
+      ? document.querySelector('.imm-overlay') : null;
+    if (ov) {
+      if (e.stopPropagation) e.stopPropagation();
+      if (ov.click) ov.click();
+      return 'dialog-close';
+    }
+  }
+  return null;
+}
+
+var _uiKeysInstalled = false;
+function uiInstallKeys() {
+  if (_uiKeysInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiKeysStyle')) { _uiKeysInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiKeysStyle';
+    style.textContent = UI_KEYS_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiKeysInstalled = true;
+  try {
+    if (document.addEventListener) document.addEventListener('keydown', uiKeysOnKey, true);
+  } catch (e) {}
+  function armChip() {
+    try {
+      var rail = document.getElementById ? document.getElementById('rail') : null;
+      if (!rail || !rail.appendChild) return;
+      if (document.getElementById('uiKeysChip')) return;
+      var chip = document.createElement('button');
+      chip.id = 'uiKeysChip';
+      chip.className = 'uiKeysChip';
+      chip.title = '键盘快捷键（按 ? 打开）';
+      chip.innerHTML = '<span class="ic">?</span>快捷键';
+      if (chip.addEventListener) chip.addEventListener('click', function () { uiToggleKeysHelp(); });
+      rail.appendChild(chip);
+    } catch (e) {}
+  }
+  try {
+    if (document.readyState === 'loading' && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', armChip);
+    } else armChip();
+  } catch (e) {}
+  return true;
+}
+try { uiInstallKeys(); } catch (e) {}
 
 /* ---------- v2.73 界面手感：按压反馈 · 待办角标 · 数字变化 ----------
  * 纯视觉层，不读不写经营状态、不改任何入口与绑定：
@@ -42596,11 +43153,12 @@ SIM.expectedTraffic = function (store, day, f) {
   var _dlgF = 1;
   try { if (_env) { if (_env.dlgFn) _dlgF = _env.dlgFn.call(undefined, day); } else if (typeof fdr2DelegatedOpsFactor === 'function') _dlgF = fdr2DelegatedOpsFactor(day); } catch (e) {}
   if (!(_dlgF > 0) || !isFinite(_dlgF)) _dlgF = 1;
-  /* v2.73 员工满意度进门店来客：只乘 staffServiceFactor() 这一
-   * 截（平均 65–80 分寻常日子恒 1，开局不变；封顶见 talent.js）。
-   * 与 cust2 需求基数乘同一个值，两条路径互斥不叠乘。 */
+  /* v2.73 员工满意度进门店来客，v2.74 细到单店：只乘
+   * staffServiceFactor(store) 这一截（本店平均 65–80 分寻常
+   * 日子恒 1，开局各店回退全公司平均不变；封顶见 talent.js）。
+   * 与 cust2 需求基数乘同一个单店值，两条路径互斥不叠乘。 */
   var _staffF = 1;
-  try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(); } catch (e) {}
+  try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined, store); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(store); } catch (e) {}
   if (!(_staffF > 0) || !isFinite(_staffF)) _staffF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
@@ -46706,7 +47264,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.73</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.74</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -46983,7 +47541,25 @@ function advancePlan(p, days) {
  * { founderConfirmed: true } 再批才放行。没退居二线、没到那
  * 条线、判定口未拼入，一律照旧。 */
 function _expandFounderGate(amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = 'invest';
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这笔投资' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -46992,16 +47568,21 @@ function _expandFounderGate(amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn('invest', Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这笔投资先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这笔投资' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: 'invest', amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这笔大额投资须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -53782,7 +54363,7 @@ function apprLevels(type, amount, deptName) {
 }
 function newAppr(type, dept, applicant, amount, title, detail) {
   const t = APPR_TYPES.find(x => x.type === type);
-  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
+  const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
   a.levels.forEach(l => { if (l.name === applicant) { l.status = 'done'; l.opinion = '申请人回避 · 自动通过'; l.time = gameTimeStr(); } });
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
   APPR.unshift(a);
@@ -53792,8 +54373,36 @@ function newAppr(type, dept, applicant, amount, title, detail) {
 function curLevel(a) { return a.levels.find(l => l.status === 'current'); }
 function holdBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = (BUDGET_HELD[d.id] || 0) + a.amount; }
 function releaseBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = Math.max(0, (BUDGET_HELD[d.id] || 0) - a.amount); }
+/* v2.74 审批单类别防换：提交时是什么类别、多少钱，
+ * 之后不许悄悄换掉——把「重大投资」换成日常类别、
+ * 或把金额改小，都能绕过大事那道门。类别或金额与
+ * 提交时对不上，一律拦下明说，须重新提交一张新单
+ * 走审批。旧档单子没留提交记号的照旧认眼下的。 */
+function _apprCategoryBlock(a) {
+  if (!a) return null;
+  if (a.submittedType != null && a.type !== a.submittedType) {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子提交时是「' + a.submittedType + '」，眼下却成了「' + a.type +
+        '」。审批单的类别提交后不能换，换了类别须重新提交一张新单走审批，这张先不办。' };
+  }
+  if (a.submittedAmount != null &&
+      Math.round(a.amount || 0) !== Math.round(a.submittedAmount || 0)) {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子提交时金额是 ' + fmt(a.submittedAmount) + '，眼下却成了 ' +
+        fmt(a.amount) + '。金额改了须重新提交一张新单走审批，这张先不办。' };
+  }
+  if (a.capitalChannelId && a.type !== '重大投资') {
+    return { ok: false, blockedBy: ['category'],
+      reason: '这张单子挂着资本事项，类别却不是「重大投资」，对不上。须重新提交一张新单走审批，这张先不办。' };
+  }
+  return null;
+}
 function apprAct(id, action, opinion) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '待审批') return;
+  if (action === 'approve') {
+    const _catBlock = _apprCategoryBlock(a);
+    if (_catBlock) { toastMsg('⚠ ' + _catBlock.reason); return _catBlock; }
+  }
   const cur = curLevel(a); if (!cur) return;
   const t = gameTimeStr();
   if (action === 'approve') {
@@ -53820,6 +54429,8 @@ function apprAct(id, action, opinion) {
 }
 function resubmitAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '退回修改') return;
+  const _catBlock = _apprCategoryBlock(a);
+  if (_catBlock) { toastMsg('⚠ ' + _catBlock.reason); return _catBlock; }
   a.levels.forEach(l => { if (l.opinion !== '申请人回避 · 自动通过') { l.status = 'wait'; l.opinion = ''; l.time = ''; } });
   a.status = '待审批';
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
@@ -53836,7 +54447,25 @@ function resubmitAppr(id) {
  * 要等划款时才拦、单子却已标成执行完；现在提前到划款前，
  * 两边都拦时两条原因都写明）。 */
 function _apprFounderGate(kind, amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: false, boardConsume: false }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -53845,16 +54474,21 @@ function _apprFounderGate(kind, amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -53863,6 +54497,8 @@ function execAppr(id, opts) {
   const a = APPR.find(x => x.id === id);
   if (!a || a.status !== '已批准' || a.execDone) return { ok: false, reason: '这张单子眼下不能执行' };
   const _blocks = [];
+  const _catBlock = _apprCategoryBlock(a);
+  if (_catBlock) _blocks.push({ by: 'category', reason: _catBlock.reason });
   /* 这张单子算哪类大事：资本通道看通道种类（分红/注资），
    * 其余「重大投资」单按大额投资看金额线。 */
   let _majorKind = null, _majorAmt = Math.round(a.amount || 0), _chanRec = null;
@@ -53875,6 +54511,21 @@ function execAppr(id, opts) {
       _majorKind = _chanRec.kind === 'dividend' ? 'dividend'
         : _chanRec.kind === 'inject' ? 'equity' : null;
       _majorAmt = Math.round((_chanRec.amountC || 0) / 100);
+      /* 通道提交时是什么事、多少钱，之后换掉同样不认：
+       * 把分红换成内部调拨、或把金额改小，都绕得过大事门。 */
+      if (a.capitalChannelKind != null && _chanRec.kind !== a.capitalChannelKind) {
+        _blocks.push({ by: 'category',
+          reason: '这张单子提交时办的是另一件资本事项，眼下却换了样。类别换了须重新提交一张新单走审批，这张先不办。' });
+      }
+      if (a.capitalChannelAmountYuan != null &&
+          _majorAmt !== Math.round(a.capitalChannelAmountYuan || 0)) {
+        _blocks.push({ by: 'category',
+          reason: '这张单子提交时金额是 ' + fmt(a.capitalChannelAmountYuan) +
+            '，眼下却成了 ' + fmt(_majorAmt) + '。金额改了须重新提交一张新单走审批，这张先不办。' });
+      }
+    } else {
+      _blocks.push({ by: 'category',
+        reason: '这张单子挂着的资本事项眼下找不到了，先放一放，核对清楚再办。' });
     }
   } else if (a.type === '重大投资') {
     _majorKind = 'invest';
@@ -53897,17 +54548,35 @@ function execAppr(id, opts) {
         reason: '新股东那边还没核对清楚，这笔投资先放一放，核对完再办。' });
     }
   }
-  /* 资本通道单：董事会那道门提前并排核对，拦下时单子留着待执行 */
-  if (_chanRec && _majorKind && typeof governanceMajorGate === 'function') {
+  /* 董事会那道门并排核对：资本通道的分红/注资、以及
+   * 「重大投资」单的大额投资（单笔满线、或近 30 天同
+   * 类加起来满线）都要先表决通过，拦下时单子留着待
+   * 执行。投资单通过记录在划款成功后销账，资本通道
+   * 的在资本账那边销，不重复。 */
+  let _boardGate = null;
+  if (_majorKind && typeof governanceMajorGate === 'function') {
     try {
-      const _bg = governanceMajorGate(_majorKind, _majorAmt);
-      if (_bg && !_bg.allowed) _blocks.push({ by: 'board',
-        reason: _bg.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
+      _boardGate = governanceMajorGate(_majorKind, _majorAmt);
+      if (_boardGate && !_boardGate.allowed) _blocks.push({ by: 'board',
+        reason: _boardGate.reason || '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
     } catch (e) {
       _blocks.push({ by: 'board', reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
     }
   }
-  const _fg = _majorKind ? _apprFounderGate(_majorKind, _majorAmt, opts) : null;
+  /* 创始人那道先只核对不记账：划款真成功后才记这一笔，
+   * 现金不够没划成、或被别的门拦下，都不往同类累计
+   * 的账上记，免得没办成的事也算一笔。 */
+  const _fgOpts = {}; Object.keys(opts).forEach(function (k) { _fgOpts[k] = opts[k]; });
+  _fgOpts.probe = true;
+  const _fg = _majorKind ? _apprFounderGate(_majorKind, _majorAmt, _fgOpts) : null;
+  let _dailyPass = false;
+  try {
+    if (_majorKind && !opts.founderConfirmed &&
+        typeof fdr2BackstageMajorGate === 'function') {
+      var _dg = fdr2BackstageMajorGate(_majorKind, _majorAmt, { probe: true });
+      _dailyPass = !!(_dg && _dg.backstageOn && !_dg.major);
+    }
+  } catch (e) {}
   if (_fg) _blocks.push({ by: 'founder', reason: _fg.reason });
   if (_blocks.length) {
     const _out = { ok: false, blockedBy: _blocks.map(function (b) { return b.by; }),
@@ -53917,6 +54586,11 @@ function execAppr(id, opts) {
       _out.needFounderConfirm = true;
       _out.founderMustDecide = true;
     }
+    /* 真去办被大事门拦下，改线复盘账上记一次（上面核
+     * 对时走的是只看不记，这里补记被拦这一次，不重复）。 */
+    if (_fg && _fg.needFounderConfirm && typeof gvNoteMajorLineGateEvent === 'function') {
+      try { gvNoteMajorLineGateEvent('blocked', _majorKind, _majorAmt); } catch (e) {}
+    }
     toastMsg('⚠ ' + _out.reason);
     return _out;
   }
@@ -53925,6 +54599,20 @@ function execAppr(id, opts) {
   let _immAmt = a.amount;
   try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
   if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return { ok: false, reason: '现金不足' }; }
+  /* 划款真成功了：投资单的董事会通过记录一事一议销
+   * 掉，这一笔记进近 30 天同类累计（拆小了也躲不过
+   * 大事线）。资本通道单不在这里销账/记账，分红注资
+   * 不论金额本来就是大事，销账在资本账那边。 */
+  if (_majorKind === 'invest' && !a.capitalChannelId) {
+    if (_boardGate && _boardGate.required && typeof gvConsumeMajor === 'function') {
+      try { gvConsumeMajor('invest', _majorAmt); } catch (e) {}
+    }
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', _majorAmt); } catch (e) {}
+    /* 退居二线时没到线当日常事办成的，改线复盘账记一次 */
+    if (_dailyPass && typeof gvNoteMajorLineGateEvent === 'function') {
+      try { gvNoteMajorLineGateEvent('passedDaily', 'invest', _majorAmt); } catch (e) {}
+    }
+  }
   if (typeof seedCross === 'function') seedCross();
   a.execDone = true; a.status = a.money ? '已付款' : '已执行';
   releaseBudget(a);
@@ -56512,7 +57200,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.73；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.74；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -56528,7 +57216,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.73',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.74',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -56600,7 +57288,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.73';
+var TWIN_GAME_VERSION = 'v2.74';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -74871,6 +75559,7 @@ function _dishHealDeep(st) {
     DISH_DEEP_COST_TARGET_LO, DISH_DEEP_COST_TARGET_HI);
   if (typeof dp.costTargetSetDay !== 'number') dp.costTargetSetDay = 0;
   if (typeof dp.costAlertDay !== 'number') dp.costAlertDay = 0;
+  if (typeof dp.ingredientAlertDay !== 'number') dp.ingredientAlertDay = 0; // v2.74 涨价挤薄毛利提醒日
   if (!Array.isArray(dp.feedbackReports)) dp.feedbackReports = [];
   dp.feedbackReports = dp.feedbackReports.filter(function (r) { return r && r.dishId && typeof r.day === 'number'; }).slice(-30);
   if (typeof dp.feedbackSeq !== 'number' || !(dp.feedbackSeq >= 0)) dp.feedbackSeq = dp.feedbackReports.length;
@@ -74950,12 +75639,40 @@ function dishInvUnitPrice(invName, day) {
   }
   return DISH_STD_COST[invName] || 0;
 }
+/* v2.74 食材涨价 → 菜品成本：城里食材涨价那阵子，每道菜的食材钱按
+ * wevIngredientCostMul()（world/events.js 唯一出口，封顶贵两成半）真实
+ * 上浮，事件过去回落到 1。只乘在 dishUnitCost 这一处：菜单上的每份
+ * 食材钱、成本率、套餐与矩阵的毛利、销量归属的配方成本差额（进门店
+ * 结算的真账）读的都是它，一处涨、处处一致。dishInvUnitPrice（供应商
+ * 进价）不乘——进货的钱和卖菜的食材钱是两笔，乘两处就双计；事件侧
+ * 原先的每日扣款也已停掉（见 events.js _wevSettleDay），涨价钱只在
+ * 这里算一遍。无事件恒 1，开局零变化；按成本所属那天判断涨没涨
+ * （含已收尾进历史的事件），不把今天的涨价安到别的日子。 */
+function _dishIngredientMul(day) {
+  try {
+    if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevIngredientCostMul === 'function') {
+      /* 按成本所属那天算涨没涨：销量归属在次日清晨结算刚结束那天，
+       * 传 endDay 进去才不会把昨天的涨价漏掉或把今天的安到昨天。 */
+      var m = wevIngredientCostMul(null, day == null ? dishNowDay() : day);
+      if (typeof m === 'number' && isFinite(m) && m > 1) return Math.min(1.25, m);
+    }
+  } catch (e) {}
+  return 1;
+}
+function _dishIngredientNote() {
+  try {
+    if (typeof WEV_READY !== 'undefined' && WEV_READY && typeof wevIngredientCostNote === 'function') {
+      return wevIngredientCostNote();
+    }
+  } catch (e) {}
+  return null;
+}
 /* 单份食材成本（元）与成本率（稿 §3④ / §7） */
 function dishUnitCost(dish, day) {
   if (!dish || !dish.recipe) return 0;
   var sum = 0;
   dish.recipe.forEach(function (r) { sum += (r.qty || 0) * dishInvUnitPrice(r.inv, day); });
-  return _dishRound2(sum);
+  return _dishRound2(sum * _dishIngredientMul(day));
 }
 function dishCostRate(dish, day) {
   if (!dish || !(dish.price > 0)) return 0;
@@ -76064,10 +76781,13 @@ function dishCostControlView() {
     chk.substitute = chk.level === '守得住' ? null : (dishSubstituteSuggestions(id)[0] || null);
     return chk;
   }).filter(Boolean).sort(function (a, z) { return z.costRate - a.costRate; });
+  var ingNote = _dishIngredientNote();
   return {
     target: dp.costTarget, rows: rows,
     over: rows.filter(function (r) { return r.level === '超标'; }),
     warn: rows.filter(function (r) { return r.level === '贴线'; }),
+    ingredientMul: ingNote ? ingNote.mul : 1,
+    ingredientNote: ingNote ? ingNote.text : '',
   };
 }
 
@@ -76490,6 +77210,26 @@ function _dishDeepDayStep(st, day, endDay) {
       _dishFeed('有 ' + view.over.length + ' 道菜食材钱超了老板定的线：' +
         view.over.map(function (r) { return '「' + r.name + '」占售价 ' + Math.round(r.costRate * 100) + '%'; }).join('、') +
         '。去菜品研发页看看换料或调价。');
+    }
+  }
+  /* v2.74 自选因果联动：食材涨价把毛利挤薄 → 预警待办。只认「平常守得
+   * 住、这阵子被涨价挤过建议线（食材钱占售价四成二）」的在售菜，涨价
+   * 前就超线的菜不算在这笔账上（那是老问题，上面超标提醒管）；同一阵
+   * 涨价隔七天才再提一次，不刷屏。只提醒、不改价、不动账，拍板在老板。 */
+  var ingMul = _dishIngredientMul(day);
+  if (ingMul > 1.03 && day - (dp.ingredientAlertDay || 0) >= 7) {
+    var squeezed = st.menu.map(function (id) { return dishById(id); }).filter(Boolean)
+      .map(function (d) {
+        var rate = dishCostRate(d, day);
+        return { name: d.name, rate: rate, baseRate: rate / ingMul };
+      })
+      .filter(function (r) { return r.rate > DISH_COSTRATE_BAND_HI && r.baseRate <= DISH_COSTRATE_BAND_HI; });
+    if (squeezed.length) {
+      dp.ingredientAlertDay = day;
+      _dishFeed('食材涨价把毛利挤薄了：' + squeezed.map(function (r) {
+        return '「' + r.name + '」食材钱占售价从约 ' + Math.round(r.baseRate * 100)
+          + '% 涨到 ' + Math.round(r.rate * 100) + '%';
+      }).join('、') + '。去菜品研发页看看调价或换料；行情回落，成本会跟着落回来。');
     }
   }
 }
@@ -77543,7 +78283,10 @@ function dishLibraryHTML() {
   if (!st.library.length) return '<div style="font-size:12.5px;color:var(--mut);font-weight:700">菜品库是空的。</div>';
   var exclIds = {};
   _dishMemberOnlyIds(st).forEach(function (id) { exclIds[id] = true; });
-  return '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
+  var ingNote = _dishIngredientNote();
+  return (ingNote ? '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">'
+      + _dishEsc(ingNote.text) + '下面每份食材钱已经按涨价后的价钱算了。</div>' : '')
+    + '<table class="pl"><tr><th>菜品</th><th>品类</th><th class="r">售价</th><th class="r">今日卖出</th><th class="r">顾客打分</th><th class="r">每份食材钱</th><th>卖得怎么样</th></tr>' + st.library.map(function (d) {
     var thin = d.costRate > DISH_COSTRATE_THIN;
     var restr = _dishRestrictedInfo(d);
     var tasteRec = _dishTastingRecord(d.id);
@@ -77827,7 +78570,8 @@ function dishCostHTML(interactive) {
   var v = dishCostControlView();
   var head = '<div style="font-size:12.5px;font-weight:800;margin-bottom:6px">老板定的线：每道菜的食材钱别超过售价的 ' +
     Math.round(v.target * 100) + '%。' +
-    (v.over.length ? '现在有 ' + v.over.length + ' 道超了线。' : '现在没有菜超线。') + '</div>';
+    (v.over.length ? '现在有 ' + v.over.length + ' 道超了线。' : '现在没有菜超线。') +
+    (v.ingredientNote ? '<br>' + _dishEsc(v.ingredientNote) : '') + '</div>';
   var rows = v.rows.map(function (r) {
     var pill = r.level === '超标' ? '<span class="pill warn">超标</span>' : r.level === '贴线' ? '<span class="pill mid">贴线</span>' : '<span class="pill">守得住</span>';
     var fix = '';
@@ -79291,11 +80035,11 @@ function custDemandBase(store, day) {
   var dlgF = 1;
   try { if (typeof fdr2DelegatedOpsFactor === 'function') dlgF = fdr2DelegatedOpsFactor(day); } catch (e) { dlgF = 1; }
   if (typeof dlgF !== 'number' || !isFinite(dlgF) || dlgF <= 0) dlgF = 1;
-  /* v2.73 员工满意度进门店来客：需求基数乘与 sim.js
-   * expectedTraffic 同一个 staffServiceFactor() 值（平均
-   * 65–80 分恒 1），两条路径互斥不叠乘。 */
+  /* v2.73 员工满意度进门店来客，v2.74 细到单店：需求基数乘
+   * 与 sim.js expectedTraffic 同一个 staffServiceFactor(store)
+   * 单店值（本店平均 65–80 分恒 1），两条路径互斥不叠乘。 */
   var staffF = 1;
-  try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(); } catch (e) { staffF = 1; }
+  try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(store); } catch (e) { staffF = 1; }
   if (typeof staffF !== 'number' || !isFinite(staffF) || staffF <= 0) staffF = 1;
   return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF);
 }
@@ -86050,7 +86794,25 @@ function acqFinishClosing(st, deal, t, outcome) {
  * { founderConfirmed: true } 再交割才放行。没退居二线照旧。
  * 与董事会、新股东异议并排：都过才交割，都拦时原因都写明。 */
 function _acqFounderGate(amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = 'acquire';
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: false, boardConsume: false }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这笔交割' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -86059,16 +86821,21 @@ function _acqFounderGate(amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn('acquire', Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: 'acquire',
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这笔交割' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: 'acquire', amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '收购须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -89914,7 +90681,25 @@ function franchiseConferenceAgendaOptions() {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _frFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -89923,16 +90708,21 @@ function _frFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -92016,7 +92806,9 @@ function capRequestChannel(kind, amountC, note) {
   try {
     if (typeof newAppr === 'function' && typeof APPR !== 'undefined') {
       var a = newAppr('重大投资', '财务管理中心', '创始人', Math.round((amountC || 0) / 100), titles[kind] || kind, (note || '') + '（资本市场事项，批准后由资本账户执行）');
-      if (a) { rec.apprId = a.id; a.capitalChannelId = rec.id; }
+      if (a) { rec.apprId = a.id; a.capitalChannelId = rec.id;
+        a.capitalChannelKind = rec.kind;
+        a.capitalChannelAmountYuan = Math.round((amountC || 0) / 100); }
     }
   } catch (e) {}
   st.pendingChannels.push(rec);
@@ -92037,7 +92829,25 @@ function capRequestChannel(kind, amountC, note) {
  * 未拼入，一律照旧放行零变化。与董事会那道门并排：两道都过
  * 才执行，两边都拦时两条原因都写明。 */
 function _capFounderGate(kind, amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: kind === 'invest', boardConsume: kind === 'invest' }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -92046,16 +92856,21 @@ function _capFounderGate(kind, amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件大事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -95022,7 +95837,25 @@ function _fdrCompanyValuation() {
  * { founderConfirmed: true } 再执行才放行。没退居二线照旧。
  * 与董事会那道门并排：都过才执行，都拦时两条原因都写明。 */
 function _fdrFounderGate(amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = 'equity';
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: false, boardConsume: false }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -95031,16 +95864,21 @@ function _fdrFounderGate(amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn('equity', Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: 'equity',
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: 'equity', amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '股权变动须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -95567,6 +96405,11 @@ var FDR2_PARAMS = {
     /* v2.67 你亲手拍板放行的大事留档：只留最近这么多笔，
      * 更早的自然顶掉；没确认过就是空表，不编记录。 */
     majorConfirmLogMax: 50,
+    /* v2.74 反拆分：大额投资与或有承诺拆成几笔小额、每笔
+     * 都没到大事线，30 天内同类加起来满线也算大事。只记
+     * 最近这么多笔，窗口外的自然不算。 */
+    majorSpendWindowDays: 30,
+    majorSpendLogMax: 200,
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
       { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
@@ -97544,6 +98387,7 @@ function _fdr2SeedSuccession() {
     delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note,dismissedDay}；v2.67 你亲手收起后记 dismissedDay，卡上不再摆，留档本身还在
     majorConfirmLog: [], // v2.67 你亲手拍板放行的大事 {day,kind,label,amountYuan,note,mode}，有界保留；没确认过是空表
     majorConfirmReignRecord: false, // v2.68 亲政时办的大事也逐笔留档，默认关；关着时亲政办的不记，与旧口径一致
+    majorSpendLog: [], // v2.74 近 30 天同类大笔支出/承诺 {day,kind,amountYuan}，拆分聚合判定用；没退居、没立董事会不记
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -97837,6 +98681,10 @@ function _fdr2NormSuccession(raw) {
     }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
   }
   out.majorConfirmReignRecord = raw.majorConfirmReignRecord === true;
+  /* v2.74 聚合账自愈：旧档没有就是空表、从眼下起记，不
+   * 把以前办过的编进来；写坏的、日子在将来（串了别局
+   * 的账）、类别认不出的整条丢弃，只留最近若干笔。 */
+  out.majorSpendLog = _fdr2MajorSpendClean(raw.majorSpendLog);
   var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
   var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
   if (rawBs.on === true && out.appointment && out.appointment.status === '在任') {
@@ -99543,6 +100391,95 @@ function _fdr2MajorMattersView(succ) {
       : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
   };
 }
+/* ---- v2.74 反拆分：同类事拆小了也躲不过大事线 ----
+ * 大额投资、或有承诺（开承兑票据、签担保、给子公司
+ * 授信、跟供应商签框架协议四种说法归同一类）单笔没
+ * 到大事线，但近 30 天内同类已经办过的加上这一笔满
+ * 线，就按大事看：退居二线时拦到创始人面前亲手拍
+ * 板，立了董事会时也要先上会表决。聚合账只记日子、
+ * 类别、金额，有界保留；旧档没有这笔账就从眼下起
+ * 记，不把以前的编进来。判定只读这笔账、绝不写；
+ * 只有真去办（执行处过门放行、或亲手确认后放行）才
+ * 由 fdr2NoteMajorSpend 记一笔，被拦下没确认的不记、
+ * 先看一眼的预览不记，免得看一眼就把账刷花。没退
+ * 居二线、也没立董事会时一概不记，开局零变化。 */
+function _fdr2MajorSpendClean(raw) {
+  if (!Array.isArray(raw)) return [];
+  var today = _fdrDay();
+  var out = [];
+  raw.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var def = _fdr2MajorDef(e.kind);
+    if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return;
+    var day = (typeof e.day === 'number' && isFinite(e.day)) ? Math.round(e.day) : null;
+    var amt = (typeof e.amountYuan === 'number' && isFinite(e.amountYuan))
+      ? Math.round(e.amountYuan) : null;
+    if (day == null || day < 0 || day > today) return;
+    if (amt == null || amt <= 0 || amt > 100000000) return;
+    out.push({ day: day, kind: def.kind, amountYuan: amt });
+  });
+  out.sort(function (a, b) { return a.day - b.day; });
+  return out.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+}
+/* 近 30 天同类已办多少（只读现算，不落键）：日子在
+ * 窗口外（满 30 天以前）的不算，过期自然掉出。 */
+function fdr2MajorSpendWindow(kind) {
+  var def = _fdr2MajorDef(kind);
+  var win = { kind: def ? def.kind : null, sumYuan: 0, count: 0,
+    windowDays: FDR2_PARAMS.succession.majorSpendWindowDays };
+  if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return win;
+  var today = _fdrDay();
+  var log = _fdr2MajorSpendClean(_fdr2Peek().legacy.succession.majorSpendLog);
+  log.forEach(function (e) {
+    if (e.kind === def.kind && today - e.day < win.windowDays) {
+      win.sumYuan += e.amountYuan;
+      win.count += 1;
+    }
+  });
+  return win;
+}
+function _fdr2BoardEstablished() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME && GAME.state &&
+      GAME.state.governance && GAME.state.governance.board);
+  } catch (e) { return false; }
+}
+/* 真去办一笔才记：执行处过门放行后调这里。没退居二
+ * 线、也没立董事会时不记（这两道门都不在，记了也没
+ * 人看，开局与旧玩法零变化）；收购、分红、股权变动
+ * 不论金额本来就是大事，不进这笔账。记完顺手把窗口
+ * 外的旧笔清掉，账不会越攒越大。 */
+function fdr2NoteMajorSpend(kind, amountYuan) {
+  var def = _fdr2MajorDef(kind);
+  if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) {
+    return { ok: false, recorded: false, reason: '这类事不论金额都是大事，不进同类累计的账。' };
+  }
+  var amount = (typeof amountYuan === 'number' && isFinite(amountYuan))
+    ? Math.round(amountYuan) : null;
+  if (amount == null || amount <= 0) {
+    return { ok: false, recorded: false, reason: '金额没说清，这笔先不记。' };
+  }
+  var succ = _fdr2Peek().legacy.succession;
+  var on = !!(succ.backstage && succ.backstage.on &&
+    succ.appointment && succ.appointment.status === '在任');
+  if (!on && !_fdr2BoardEstablished()) {
+    return { ok: false, recorded: false,
+      reason: '你还在亲政、董事会也没立起来，这笔照旧过你的手，不用记同类累计。' };
+  }
+  var today = _fdrDay();
+  var winDays = FDR2_PARAMS.succession.majorSpendWindowDays;
+  var v = _fdr2Ensure();
+  var log = _fdr2MajorSpendClean(v.legacy.succession.majorSpendLog)
+    .filter(function (e) { return today - e.day < winDays; });
+  log.push({ day: today, kind: def.kind, amountYuan: amount });
+  v.legacy.succession.majorSpendLog =
+    log.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+  _fdrEmit();
+  var win = fdr2MajorSpendWindow(def.kind);
+  return { ok: true, recorded: true, kind: def.kind, amountYuan: amount,
+    windowSumYuan: win.sumYuan, windowCount: win.count,
+    windowDays: win.windowDays };
+}
 /* 改线复盘记账：董事会改过大事金额线之后，退居二线时
  * 大事真拦到你面前（真去办被拦下）、送来核对没到新线
  * 当日常事代行，都往董事会那笔复盘账上记一次（只记次
@@ -99564,6 +100501,13 @@ function _fdr2NoteMajorLineEvent(outcome, kind, amountYuan) {
 function _fdr2MajorGateProbe(kind, amountYuan) {
   _fdr2MajorGateProbeDepth += 1;
   try { return fdr2BackstageMajorGate(kind, amountYuan); }
+  finally { _fdr2MajorGateProbeDepth -= 1; }
+}
+/* 清单自检只核单笔口径：近 30 天同类累计满线是另一
+ * 层拦法，不算清单与判定口对不上。 */
+function _fdr2MajorGateSingleProbe(kind, amountYuan) {
+  _fdr2MajorGateProbeDepth += 1;
+  try { return fdr2BackstageMajorGate(kind, amountYuan, { probe: true, singleOnly: true }); }
   finally { _fdr2MajorGateProbeDepth -= 1; }
 }
 /* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
@@ -99598,26 +100542,48 @@ function fdr2BackstageMajorGate(kind, amountYuan, opts) {
         ? '这笔或有承诺先说清敞口：开承兑票据、签担保、给子公司授信、跟供应商签框架协议，敞口满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手')
         : '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
   }
-  var major = def.always || amount >= line;
+  /* 反拆分：单笔没到线，近 30 天同类已办的加上这一
+   * 笔满线，也按大事看（只读聚合账，不在这里记账）。 */
+  var win = (!def.always && !(opts && opts.singleOnly))
+    ? fdr2MajorSpendWindow(kind)
+    : { sumYuan: 0, count: 0, windowDays: FDR2_PARAMS.succession.majorSpendWindowDays };
+  var aggregated = !def.always && amount > 0 && amount < line && win.sumYuan > 0 &&
+    win.sumYuan + amount >= line;
+  var major = def.always || amount >= line || aggregated;
+  var aggFields = { aggregated: aggregated, windowSumYuan: win.sumYuan,
+    windowCount: win.count, windowDays: win.windowDays,
+    totalYuan: win.sumYuan + amount };
   if (!on) {
-    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
+    return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
       canDelegate: false, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
-      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
+      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') }, aggFields);
   }
   if (major) {
     if (!probe) _fdr2NoteMajorLineEvent('blocked', kind, amount);
-    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
+    return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
       canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
-      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
-          : def.kind === 'contingent' ? '敞口满 ' + _fdrMoneyTxt(line) + ' 是大事'
-          : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
-        '，不由' + who + '代行，须你亲手拍板' };
+      reason: aggregated
+        ? '你退居二线了，这笔' + def.label + '单看没到 ' + _fdrMoneyTxt(line) +
+          ' 那条线，可这阵子同类事已经办了 ' + win.count + ' 笔、共 ' +
+          _fdrMoneyTxt(win.sumYuan) + '，加上这一笔 ' + _fdrMoneyTxt(amount) +
+          '，近 ' + win.windowDays + ' 天同类事加起来已满线（共 ' +
+          _fdrMoneyTxt(win.sumYuan + amount) + '），拆成几笔办也算大事，不由' +
+          who + '代行，须你亲手拍板'
+        : '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
+            : def.kind === 'contingent' ? '敞口满 ' + _fdrMoneyTxt(line) + ' 是大事'
+            : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
+          '，不由' + who + '代行，须你亲手拍板' }, aggFields);
   }
   if (!probe) _fdr2NoteMajorLineEvent('passedDaily', kind, amount);
-  return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
+  return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
     canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
     reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
-      _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+      _fdrMoneyTxt(line) + ' 那条线' +
+      (win.sumYuan > 0
+        ? '，这阵子同类事已办了 ' + _fdrMoneyTxt(win.sumYuan) + '，加上这一笔共 ' +
+          _fdrMoneyTxt(win.sumYuan + amount) + '，还没满线'
+        : '') +
+      '，是日常事，由' + who + '代行，你不用出面' }, aggFields);
 }
 /* ---- v2.68 大事清单与判定口对不对得上，自己先核一遍 ----
  * 任命卡上摆的五条，与办大事时拦不拦的那道判定，类别
@@ -99693,7 +100659,7 @@ function fdr2MajorMattersSelfCheck(candidate) {
       : [expectedLine - 1, expectedLine,
          expectedLine + 1];
     probes.forEach(function (amt) {
-      var gate = _fdr2MajorGateProbe(exp.kind, amt);
+      var gate = _fdr2MajorGateSingleProbe(exp.kind, amt);
       var wantMajor = exp.always || amt >= expectedLine;
       if (!gate.ok || gate.kind !== exp.kind ||
           gate.label !== exp.label || gate.major !== wantMajor ||
@@ -99707,13 +100673,13 @@ function fdr2MajorMattersSelfCheck(candidate) {
   });
   /* 或有承诺的四种说法都归到同一条，认不出的不硬猜 */
   ['acceptance', 'guarantee', 'credit', 'framework'].forEach(function (alias) {
-    var gate = _fdr2MajorGateProbe(alias, expectedLine);
+    var gate = _fdr2MajorGateSingleProbe(alias, expectedLine);
     if (!gate.ok || gate.kind !== 'contingent' || !gate.major) {
       problems.push('判定口对不上：「' + alias +
         '」满线时没归到或有承诺那一条大事');
     }
   });
-  var unknown = _fdr2MajorGateProbe('party', expectedLine);
+  var unknown = _fdr2MajorGateSingleProbe('party', expectedLine);
   if (unknown.ok) {
     problems.push('判定口对不上：认不出的类别也放行了，该先说清是哪一类大事');
   }
@@ -99775,14 +100741,33 @@ function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day, mode) {
  * 对象里传。退居二线时确认放行的照常记；亲政时办的
  * 满线大事，只在你打开亲政留档后才记，关着时一概不
  * 记。记上了返回那条记录，没记上明说为什么。 */
-function fdr2RecordMajorConfirm(kind, amountYuan, note) {
+function fdr2RecordMajorConfirm(kind, amountYuan, note, opts) {
   if (kind && typeof kind === 'object') {
+    opts = kind.opts || opts;
     note = kind.note;
     amountYuan = kind.amountYuan;
     kind = kind.kind;
   }
-  var gate = _fdr2MajorGateProbe(kind, amountYuan);
+  /* 单笔口径先核；拆分聚合另算：执行处过门放行时这
+   * 一笔已经记进同类累计（opts.alreadyCounted），核的
+   * 是记之前同类已办的加上这一笔满没满线，不能把这
+   * 一笔算两遍——不然没到线的日常事办完也会被误当
+   * 大事留档。没走执行门的直接记账，累计里还没有这
+   * 一笔，就按已办的加上这一笔算。 */
+  var gate = _fdr2MajorGateSingleProbe(kind, amountYuan);
   if (!gate.ok) return { ok: false, reason: gate.reason };
+  if (!gate.major && gate.amountYuan != null && gate.amountYuan > 0) {
+    var win = fdr2MajorSpendWindow(gate.kind);
+    var beforeYuan = (opts && opts.alreadyCounted)
+      ? Math.max(0, win.sumYuan - gate.amountYuan) : win.sumYuan;
+    if (beforeYuan > 0 && beforeYuan + gate.amountYuan >= gate.investLineYuan) {
+      gate.major = true;
+      gate.aggregated = true;
+      gate.windowSumYuan = beforeYuan;
+      gate.totalYuan = beforeYuan + gate.amountYuan;
+      if (gate.backstageOn) gate.founderMustDecide = true;
+    }
+  }
   var mode = null;
   if (gate.founderMustDecide) {
     mode = 'backstage';
@@ -100869,6 +101854,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
     if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
+    if (GAME.sel && !GAME.sel.fdrMajorSpendWindow) GAME.sel.fdrMajorSpendWindow = fdr2MajorSpendWindow;
     if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
     if (GAME.sel && !GAME.sel.fdrDelegateLogView) GAME.sel.fdrDelegateLogView = fdr2DelegateLogView;
     if (GAME.sel && !GAME.sel.fdrMajorConfirmLog) GAME.sel.fdrMajorConfirmLog = fdr2MajorConfirmLogView;
@@ -100926,8 +101912,9 @@ function fdr2Install() {
       if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
       if (!m.setDelegateLimit) m.setDelegateLimit = function (limit) { return fdr2SetDelegateLimit(limit); };
       if (!m.dismissDelegateLimitNotice) m.dismissDelegateLimitNotice = function () { return fdr2DismissDelegateLimitNotice(); };
-      if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note) { return fdr2RecordMajorConfirm(kind, amountYuan, note); };
+      if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note, opts) { return fdr2RecordMajorConfirm(kind, amountYuan, note, opts); };
       if (!m.setMajorConfirmReignRecord) m.setMajorConfirmReignRecord = function (on) { return fdr2SetMajorConfirmReignRecord(on); };
+      if (!m.noteMajorSpend) m.noteMajorSpend = function (kind, amountYuan) { return fdr2NoteMajorSpend(kind, amountYuan); };
     }
     return true;
   } catch (e) { return false; }
@@ -103030,7 +104017,13 @@ FDRUI_READY = true;
  * 有冷却期，开局前 30 天（第 214 天接手起算）不触发，免得一上来就挨打。
  *
  * 影响落账（不做样子货）：
- *   - 食材涨价 / 店长动荡：发酵起每日额外开支真扣公司现金，流水写清缘由；
+ *   - 食材涨价（v2.74 改走菜品成本，防双计）：发酵起每道菜的食材钱按
+ *     wevIngredientCostMul() 真实上浮，dishUnitCost 是唯一消费处，卖一份
+ *     多花的钱随配方成本差额进门店结算；原先「每日额外开支真扣现金」
+ *     （dailyYuan 那笔）对食材涨价停扣——同一笔涨价钱只能算一处。dailyYuan
+ *     只留作应对选项定价的分量（如囤货价），不再是每日扣款。事件结束
+ *     系数回 1，菜的成本跟着回落。没卖菜就不多花钱，不再凭空扣一笔。
+ *   - 店长动荡：发酵起每日额外开支真扣公司现金，流水写清缘由；
  *     现金不够扣时能扣多少扣多少，差额记在事件的未付账上，复盘时明说。
  *   - 对手低价 / 口味变化 / 商圈冷清 / 新商场：改客流，wevFactors(store)
  *     给出 {traffic, costMul}，sim.js 在 expectedTraffic 里守卫式乘入，
@@ -103066,6 +104059,7 @@ var WEV_PARAMS = {
   revBaseMaxYuan: 2000000,
   severityMul: [0.7, 1, 1.45], // 轻 / 中 / 重三档分量
   trafficMin: 0.7, trafficMax: 1.15,
+  ingredientCostCap: 1.25, // v2.74 食材涨价落到菜品成本的封顶：再凶也只贵两成半
   chainMaxDepth: 3,       // 连锁最多牵出三层，免得一件事没完没了
   pendingChainCap: 20,
   annualMinDay: 394,      // 接手满约半年后才迎来年度大事（此前数字与旧版一致）
@@ -103100,7 +104094,7 @@ var WEV_KINDS = {
     warnDays: 3, fermentDays: 3, effectDays: 14,
     dailyPct: 0.015, traffic: 1, costMulAdd: 0.12, histKind: '危机',
     choices: [
-      { id: 'stockpile', label: '提前囤货', desc: '趁还没涨透，把耐放的原料先囤一批，后面每天的额外开支能压到四分之一。', costDailyMul: 8, intensity: 0.25 },
+      { id: 'stockpile', label: '提前囤货', desc: '趁还没涨透，把耐放的原料先囤一批，后面每道菜多花的食材钱能压到四分之一。', costDailyMul: 8, intensity: 0.25 },
       { id: 'raise-price', label: '菜单涨价转嫁', desc: '招牌菜小涨一档，成本大半转给客人，代价是进店的人会少一点。', costDailyMul: 0, intensity: 0.45, traffic: 0.97 },
       { id: 'endure', label: '硬扛', desc: '不囤货也不涨价，涨多少吃多少，等行情自己回落。', costDailyMul: 0, intensity: 1 },
     ],
@@ -104309,10 +105303,63 @@ function wevFactors(store) {
     }
     dev = dev * _wevCityFactor(ev, store); /* 跨城波及逐城轻重不同 */
     traffic *= (1 + dev);
-    if (def.costMulAdd > 0) costMul *= (1 + def.costMulAdd * intensity * f * _wevCityFactor(ev, store));
+    if (def.costMulAdd > 0) costMul *= _wevCostMulOne(ev, def, f, store);
   });
   traffic = Math.max(WEV_PARAMS.trafficMin, Math.min(WEV_PARAMS.trafficMax, traffic));
+  costMul = Math.max(1, Math.min(WEV_PARAMS.ingredientCostCap, costMul));
   return { traffic: Math.round(traffic * 1000) / 1000, costMul: Math.round(costMul * 1000) / 1000 };
+}
+/* 一件事把食材钱抬高多少（v2.74）：涨幅 × 应对后的轻重 × 阶段劲头
+ * （发酵一半、后果全额）× 轻重档 × 波及城市轻重。wevFactors 的展示
+ * 合力与 wevIngredientCostMul 的真账出口共用这一条公式，不许两套数。 */
+function _wevCostMulOne(ev, def, f, store) {
+  var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
+  var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
+  return 1 + def.costMulAdd * intensity * f * WEV_PARAMS.severityMul[sev - 1] * _wevCityFactor(ev, store);
+}
+/* wevIngredientCostMul(store)：食材涨价落到菜品成本的唯一出口（v2.74）。
+ * 只认食材涨价这一类事（新规整改那类额外开支仍走每日扣款，不混进菜价
+ * 成本，免得一笔钱算两遍）；无事件 / 预警期 / 事件已过去恒为 1，开局
+ * 零变化；多件叠加也封顶 ingredientCostCap。只读，不落键。消费处只有
+ * dishUnitCost 一处（见 dish/dishes.js），供应商进价 dishInvUnitPrice
+ * 不乘它——进货的钱与卖菜的食材钱是两笔账，乘两处就双计了。 */
+function wevIngredientCostMul(store, day) {
+  /* day 给了就按那一天算：菜品销量归属在次日清晨结算「刚结束那天」，
+   * 那时事件可能已经收尾进历史，所以历史里的涨价事件也一并查，
+   * 按阶段天数判断那天涨没涨，不让结算错过、也不重复算。 */
+  day = (_wevNum(day) != null && day > 0) ? Math.round(day) : _wevDay();
+  var mul = 1;
+  var st = _wevRawState();
+  var pool = _wevActiveRaw().concat(
+    (st && Array.isArray(st.history)) ? st.history.filter(function (ev) {
+      return ev && typeof ev === 'object' && ev.kind === 'ingredient';
+    }) : []);
+  var seen = {};
+  pool.forEach(function (ev) {
+    if (ev.kind !== 'ingredient' || seen[ev.id]) return;
+    seen[ev.id] = true;
+    var f = _wevPhaseFactorRaw(ev, WEV_KINDS.ingredient, day);
+    if (f <= 0) return;
+    mul *= _wevCostMulOne(ev, WEV_KINDS.ingredient, f, store);
+  });
+  mul = Math.max(1, Math.min(WEV_PARAMS.ingredientCostCap, mul));
+  return Math.round(mul * 1000) / 1000;
+}
+/* 眼下食材涨价的说法（只读）：给菜品页 / 事件页明说因果用。
+ * 没在涨返回 null，界面就不多这句话。 */
+function wevIngredientCostNote() {
+  var mul = wevIngredientCostMul();
+  if (mul <= 1) return null;
+  var pct = Math.round((mul - 1) * 100);
+  var item = null;
+  _wevActiveRaw().forEach(function (ev) {
+    if (ev.kind === 'ingredient' && ev.item && !item) item = ev.item;
+  });
+  return {
+    mul: mul, pct: pct, item: item,
+    text: '这阵子' + (item || '食材') + '涨价，每道菜的食材钱跟着贵约 ' + pct
+      + '%，卖一份多花一份；行情回落，成本也跟着落回来。',
+  };
 }
 /* wevLoanPenalty()：银行收紧期间新贷款的条件（供银行域读，只读）。
  * 没有收紧事件时 active=false、各项为平常值。 */
@@ -104351,11 +105398,17 @@ function _wevSettleDay(st, ev, day) {
   dev = dev * _wevCityFactor(ev, null);
   if (dev !== 0) ev.estTrafficYuan = Math.round((ev.estTrafficYuan || 0) + ev.revBaseYuan * dev);
   var amount = 0, note = '';
-  if (def.dailyPct > 0 && ev.dailyYuan > 0) {
+  if (ev.kind === 'ingredient') {
+    /* v2.74 防双计：食材涨价的钱改走菜品成本（wevIngredientCostMul →
+     * dishUnitCost → 配方成本差额进门店结算），这里不再每日扣一笔。
+     * 只记一笔估算供复盘说法（按日营收基数 × 平常食材钱占比三成八
+     * × 今日涨幅估），估算不落现金、不进 totalCostYuan。 */
+    var mulToday = _wevCostMulOne(ev, def, f, null);
+    ev.estIngredientYuan = Math.round((ev.estIngredientYuan || 0)
+      + ev.revBaseYuan * 0.38 * (mulToday - 1));
+  } else if (def.dailyPct > 0 && ev.dailyYuan > 0) {
     amount = Math.round(ev.dailyYuan * ev.intensity * f);
-    note = ev.kind === 'ingredient'
-      ? (ev.item || '食材') + '涨价，今日多花食材钱'
-      : '店长动荡，今日门店效率损失';
+    note = '店长动荡，今日门店效率损失';
   } else if (ev.kind === 'bank') {
     var reserve = Math.round((ev.reserveYuan || 0) * ev.intensity);
     var shortfall = Math.max(0, reserve - _wevCash());
@@ -104407,6 +105460,10 @@ function _wevFinalize(st, ev, day) {
   var parts = [];
   parts.push(ev.choice ? '你当时拍板「' + ev.choice.label + '」' : '你一直没拍板，硬扛到底');
   if (ev.totalCostYuan > 0) parts.push('前后共花了 ' + _wevMoney(ev.totalCostYuan));
+  if (ev.kind === 'ingredient' && ev.estIngredientYuan > 0) {
+    parts.push('涨价那阵子每道菜的食材钱都跟着贵，估算一共多花约 '
+      + _wevMoney(ev.estIngredientYuan) + '，都算在卖出的菜的成本里了');
+  }
   if (ev.totalGainYuan > 0) parts.push('进账 ' + _wevMoney(ev.totalGainYuan));
   if (ev.unpaidYuan > 0) parts.push('还有 ' + _wevMoney(ev.unpaidYuan) + ' 没付上，记在未付账上');
   if (ev.estTrafficYuan) {
@@ -104451,8 +105508,11 @@ function _wevFinalize(st, ev, day) {
   var reviewDetail = '应对复盘：' + ev.review
     + (ev.causedBy ? '这件事的由头是前阵子「' + ev.causedBy.title + '」。' : '')
     + (ev.cities ? _wevCityText(ev.cities) : '');
+  /* 决策历史的金额：食材涨价多花的钱走菜品成本、不进 totalCostYuan，
+   * 这里按估算一并记负，免得复盘看起来像没花钱（正文已写明是估算）。 */
   _wevHist(def.histKind, '「' + ev.title + '」告一段落', reviewDetail,
-    (ev.totalGainYuan - ev.totalCostYuan) || null);
+    (ev.totalGainYuan - ev.totalCostYuan
+      - (ev.kind === 'ingredient' ? (ev.estIngredientYuan || 0) : 0)) || null);
   ev.reviewRecorded = true;
   return ev;
 }
@@ -104574,7 +105634,13 @@ function _wevImpactText(ev, day) {
     : (phase === '发酵' ? '已经开始发酵，影响先来一半。' : '影响正在全劲头上。');
   var what = '';
   if (ev.kind === 'ingredient') {
-    what = '食材开支每天多花约 ' + _wevMoney(Math.round(ev.dailyYuan * ev.intensity)) + '。';
+    if (f <= 0) {
+      what = (ev.item || '食材') + '有涨价的苗头，还没涨到菜上；真涨起来，每道菜的食材钱会跟着贵。';
+    } else {
+      var pctNow = Math.round((_wevCostMulOne(ev, WEV_KINDS.ingredient, f, null) - 1) * 100);
+      what = '这阵子' + (ev.item || '食材') + '涨价，每道菜的食材钱跟着贵约 ' + pctNow
+        + '%，卖一份多花一份，账都算在菜的成本里；行情回落，成本也跟着落回来。';
+    }
   } else if (ev.kind === 'manager') {
     what = '店里人心浮动，每天效率损失约 ' + _wevMoney(Math.round(ev.dailyYuan * ev.intensity)) + '。';
   } else if (ev.kind === 'bank') {
@@ -104608,6 +105674,7 @@ function _wevView(ev, day) {
     impactText: _wevImpactText(ev, day),
     choice: ev.choice || null,
     dailyYuan: ev.dailyYuan || 0,
+    estIngredientYuan: ev.estIngredientYuan || 0,
     totalCostYuan: ev.totalCostYuan || 0,
     totalGainYuan: ev.totalGainYuan || 0,
     unpaidYuan: ev.unpaidYuan || 0,
@@ -104748,7 +105815,8 @@ function wevHome(B) {
     var bits = [];
     if (f.traffic < 1) bits.push('进店的客人比平常少约 ' + Math.round((1 - f.traffic) * 100) + '%');
     if (f.traffic > 1) bits.push('进店的客人比平常多约 ' + Math.round((f.traffic - 1) * 100) + '%');
-    if (f.costMul > 1) bits.push('食材进价比平常高约 ' + Math.round((f.costMul - 1) * 100) + '%');
+    var ingNote = wevIngredientCostNote();
+    if (ingNote) bits.push(ingNote.text);
     if (ov.loanPenalty.active) bits.push(ov.loanPenalty.note);
     if (bits.length) {
       h += '<div class="alertStrip"><span class="alertChip">眼下城里的动静：'
@@ -112115,7 +113183,25 @@ function kitchenStartBuild(kitchenId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _kitchenFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -112124,16 +113210,21 @@ function _kitchenFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -112874,7 +113965,7 @@ function kitchenSignFramework(supId, annualQty, opts) {
   kitchenLedger(st, { kind: '年框签约', supplierId: sup.id, amount: deposit, note: sup.name + '年框一年承诺 ' + annualQty + '，量价便宜 ' + Math.round(disc * 1000) / 10 + '%，保证金 ' + deposit });
   kitchenFeed('跟' + sup.name + '签了年框：一年承诺订 ' + annualQty + ' ' + sup.inv + '，到手价便宜 ' + Math.round(disc * 1000) / 10 + '%，保证金 ' + kitchenMoney(deposit) + ' 已交。订不到八成要赔违约金，订满了有返利。');
   kitchenSupplyBump();
-  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('framework', commitValue, '跟' + sup.name + '签年框'); } catch (e) {}
+  try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('framework', commitValue, '跟' + sup.name + '签年框', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, deal: deal };
 }
 function kitchenSettleFramework(deal, early) {
@@ -118734,7 +119825,25 @@ function brandRectifyStore(brandId, storeId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _brandFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -118743,16 +119852,21 @@ function _brandFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }
@@ -127626,7 +128740,25 @@ function _propMortgageOf(kind, refId) {
  * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
  * 判定口未拼入，一律照旧。 */
 function _propFounderGate(kind, amountYuan, opts, what) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = kind;
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -127635,16 +128767,21 @@ function _propFounderGate(kind, amountYuan, opts, what) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: kind,
-      amountYuan: Math.round(amountYuan || 0),
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
       reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '这件大事须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }

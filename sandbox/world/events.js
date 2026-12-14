@@ -13,7 +13,13 @@
  * 有冷却期，开局前 30 天（第 214 天接手起算）不触发，免得一上来就挨打。
  *
  * 影响落账（不做样子货）：
- *   - 食材涨价 / 店长动荡：发酵起每日额外开支真扣公司现金，流水写清缘由；
+ *   - 食材涨价（v2.74 改走菜品成本，防双计）：发酵起每道菜的食材钱按
+ *     wevIngredientCostMul() 真实上浮，dishUnitCost 是唯一消费处，卖一份
+ *     多花的钱随配方成本差额进门店结算；原先「每日额外开支真扣现金」
+ *     （dailyYuan 那笔）对食材涨价停扣——同一笔涨价钱只能算一处。dailyYuan
+ *     只留作应对选项定价的分量（如囤货价），不再是每日扣款。事件结束
+ *     系数回 1，菜的成本跟着回落。没卖菜就不多花钱，不再凭空扣一笔。
+ *   - 店长动荡：发酵起每日额外开支真扣公司现金，流水写清缘由；
  *     现金不够扣时能扣多少扣多少，差额记在事件的未付账上，复盘时明说。
  *   - 对手低价 / 口味变化 / 商圈冷清 / 新商场：改客流，wevFactors(store)
  *     给出 {traffic, costMul}，sim.js 在 expectedTraffic 里守卫式乘入，
@@ -49,6 +55,7 @@ var WEV_PARAMS = {
   revBaseMaxYuan: 2000000,
   severityMul: [0.7, 1, 1.45], // 轻 / 中 / 重三档分量
   trafficMin: 0.7, trafficMax: 1.15,
+  ingredientCostCap: 1.25, // v2.74 食材涨价落到菜品成本的封顶：再凶也只贵两成半
   chainMaxDepth: 3,       // 连锁最多牵出三层，免得一件事没完没了
   pendingChainCap: 20,
   annualMinDay: 394,      // 接手满约半年后才迎来年度大事（此前数字与旧版一致）
@@ -83,7 +90,7 @@ var WEV_KINDS = {
     warnDays: 3, fermentDays: 3, effectDays: 14,
     dailyPct: 0.015, traffic: 1, costMulAdd: 0.12, histKind: '危机',
     choices: [
-      { id: 'stockpile', label: '提前囤货', desc: '趁还没涨透，把耐放的原料先囤一批，后面每天的额外开支能压到四分之一。', costDailyMul: 8, intensity: 0.25 },
+      { id: 'stockpile', label: '提前囤货', desc: '趁还没涨透，把耐放的原料先囤一批，后面每道菜多花的食材钱能压到四分之一。', costDailyMul: 8, intensity: 0.25 },
       { id: 'raise-price', label: '菜单涨价转嫁', desc: '招牌菜小涨一档，成本大半转给客人，代价是进店的人会少一点。', costDailyMul: 0, intensity: 0.45, traffic: 0.97 },
       { id: 'endure', label: '硬扛', desc: '不囤货也不涨价，涨多少吃多少，等行情自己回落。', costDailyMul: 0, intensity: 1 },
     ],
@@ -1292,10 +1299,63 @@ function wevFactors(store) {
     }
     dev = dev * _wevCityFactor(ev, store); /* 跨城波及逐城轻重不同 */
     traffic *= (1 + dev);
-    if (def.costMulAdd > 0) costMul *= (1 + def.costMulAdd * intensity * f * _wevCityFactor(ev, store));
+    if (def.costMulAdd > 0) costMul *= _wevCostMulOne(ev, def, f, store);
   });
   traffic = Math.max(WEV_PARAMS.trafficMin, Math.min(WEV_PARAMS.trafficMax, traffic));
+  costMul = Math.max(1, Math.min(WEV_PARAMS.ingredientCostCap, costMul));
   return { traffic: Math.round(traffic * 1000) / 1000, costMul: Math.round(costMul * 1000) / 1000 };
+}
+/* 一件事把食材钱抬高多少（v2.74）：涨幅 × 应对后的轻重 × 阶段劲头
+ * （发酵一半、后果全额）× 轻重档 × 波及城市轻重。wevFactors 的展示
+ * 合力与 wevIngredientCostMul 的真账出口共用这一条公式，不许两套数。 */
+function _wevCostMulOne(ev, def, f, store) {
+  var intensity = _wevNum(ev.intensity) != null ? ev.intensity : 1;
+  var sev = [1, 2, 3].indexOf(ev.severity) >= 0 ? ev.severity : 2;
+  return 1 + def.costMulAdd * intensity * f * WEV_PARAMS.severityMul[sev - 1] * _wevCityFactor(ev, store);
+}
+/* wevIngredientCostMul(store)：食材涨价落到菜品成本的唯一出口（v2.74）。
+ * 只认食材涨价这一类事（新规整改那类额外开支仍走每日扣款，不混进菜价
+ * 成本，免得一笔钱算两遍）；无事件 / 预警期 / 事件已过去恒为 1，开局
+ * 零变化；多件叠加也封顶 ingredientCostCap。只读，不落键。消费处只有
+ * dishUnitCost 一处（见 dish/dishes.js），供应商进价 dishInvUnitPrice
+ * 不乘它——进货的钱与卖菜的食材钱是两笔账，乘两处就双计了。 */
+function wevIngredientCostMul(store, day) {
+  /* day 给了就按那一天算：菜品销量归属在次日清晨结算「刚结束那天」，
+   * 那时事件可能已经收尾进历史，所以历史里的涨价事件也一并查，
+   * 按阶段天数判断那天涨没涨，不让结算错过、也不重复算。 */
+  day = (_wevNum(day) != null && day > 0) ? Math.round(day) : _wevDay();
+  var mul = 1;
+  var st = _wevRawState();
+  var pool = _wevActiveRaw().concat(
+    (st && Array.isArray(st.history)) ? st.history.filter(function (ev) {
+      return ev && typeof ev === 'object' && ev.kind === 'ingredient';
+    }) : []);
+  var seen = {};
+  pool.forEach(function (ev) {
+    if (ev.kind !== 'ingredient' || seen[ev.id]) return;
+    seen[ev.id] = true;
+    var f = _wevPhaseFactorRaw(ev, WEV_KINDS.ingredient, day);
+    if (f <= 0) return;
+    mul *= _wevCostMulOne(ev, WEV_KINDS.ingredient, f, store);
+  });
+  mul = Math.max(1, Math.min(WEV_PARAMS.ingredientCostCap, mul));
+  return Math.round(mul * 1000) / 1000;
+}
+/* 眼下食材涨价的说法（只读）：给菜品页 / 事件页明说因果用。
+ * 没在涨返回 null，界面就不多这句话。 */
+function wevIngredientCostNote() {
+  var mul = wevIngredientCostMul();
+  if (mul <= 1) return null;
+  var pct = Math.round((mul - 1) * 100);
+  var item = null;
+  _wevActiveRaw().forEach(function (ev) {
+    if (ev.kind === 'ingredient' && ev.item && !item) item = ev.item;
+  });
+  return {
+    mul: mul, pct: pct, item: item,
+    text: '这阵子' + (item || '食材') + '涨价，每道菜的食材钱跟着贵约 ' + pct
+      + '%，卖一份多花一份；行情回落，成本也跟着落回来。',
+  };
 }
 /* wevLoanPenalty()：银行收紧期间新贷款的条件（供银行域读，只读）。
  * 没有收紧事件时 active=false、各项为平常值。 */
@@ -1334,11 +1394,17 @@ function _wevSettleDay(st, ev, day) {
   dev = dev * _wevCityFactor(ev, null);
   if (dev !== 0) ev.estTrafficYuan = Math.round((ev.estTrafficYuan || 0) + ev.revBaseYuan * dev);
   var amount = 0, note = '';
-  if (def.dailyPct > 0 && ev.dailyYuan > 0) {
+  if (ev.kind === 'ingredient') {
+    /* v2.74 防双计：食材涨价的钱改走菜品成本（wevIngredientCostMul →
+     * dishUnitCost → 配方成本差额进门店结算），这里不再每日扣一笔。
+     * 只记一笔估算供复盘说法（按日营收基数 × 平常食材钱占比三成八
+     * × 今日涨幅估），估算不落现金、不进 totalCostYuan。 */
+    var mulToday = _wevCostMulOne(ev, def, f, null);
+    ev.estIngredientYuan = Math.round((ev.estIngredientYuan || 0)
+      + ev.revBaseYuan * 0.38 * (mulToday - 1));
+  } else if (def.dailyPct > 0 && ev.dailyYuan > 0) {
     amount = Math.round(ev.dailyYuan * ev.intensity * f);
-    note = ev.kind === 'ingredient'
-      ? (ev.item || '食材') + '涨价，今日多花食材钱'
-      : '店长动荡，今日门店效率损失';
+    note = '店长动荡，今日门店效率损失';
   } else if (ev.kind === 'bank') {
     var reserve = Math.round((ev.reserveYuan || 0) * ev.intensity);
     var shortfall = Math.max(0, reserve - _wevCash());
@@ -1390,6 +1456,10 @@ function _wevFinalize(st, ev, day) {
   var parts = [];
   parts.push(ev.choice ? '你当时拍板「' + ev.choice.label + '」' : '你一直没拍板，硬扛到底');
   if (ev.totalCostYuan > 0) parts.push('前后共花了 ' + _wevMoney(ev.totalCostYuan));
+  if (ev.kind === 'ingredient' && ev.estIngredientYuan > 0) {
+    parts.push('涨价那阵子每道菜的食材钱都跟着贵，估算一共多花约 '
+      + _wevMoney(ev.estIngredientYuan) + '，都算在卖出的菜的成本里了');
+  }
   if (ev.totalGainYuan > 0) parts.push('进账 ' + _wevMoney(ev.totalGainYuan));
   if (ev.unpaidYuan > 0) parts.push('还有 ' + _wevMoney(ev.unpaidYuan) + ' 没付上，记在未付账上');
   if (ev.estTrafficYuan) {
@@ -1434,8 +1504,11 @@ function _wevFinalize(st, ev, day) {
   var reviewDetail = '应对复盘：' + ev.review
     + (ev.causedBy ? '这件事的由头是前阵子「' + ev.causedBy.title + '」。' : '')
     + (ev.cities ? _wevCityText(ev.cities) : '');
+  /* 决策历史的金额：食材涨价多花的钱走菜品成本、不进 totalCostYuan，
+   * 这里按估算一并记负，免得复盘看起来像没花钱（正文已写明是估算）。 */
   _wevHist(def.histKind, '「' + ev.title + '」告一段落', reviewDetail,
-    (ev.totalGainYuan - ev.totalCostYuan) || null);
+    (ev.totalGainYuan - ev.totalCostYuan
+      - (ev.kind === 'ingredient' ? (ev.estIngredientYuan || 0) : 0)) || null);
   ev.reviewRecorded = true;
   return ev;
 }
@@ -1557,7 +1630,13 @@ function _wevImpactText(ev, day) {
     : (phase === '发酵' ? '已经开始发酵，影响先来一半。' : '影响正在全劲头上。');
   var what = '';
   if (ev.kind === 'ingredient') {
-    what = '食材开支每天多花约 ' + _wevMoney(Math.round(ev.dailyYuan * ev.intensity)) + '。';
+    if (f <= 0) {
+      what = (ev.item || '食材') + '有涨价的苗头，还没涨到菜上；真涨起来，每道菜的食材钱会跟着贵。';
+    } else {
+      var pctNow = Math.round((_wevCostMulOne(ev, WEV_KINDS.ingredient, f, null) - 1) * 100);
+      what = '这阵子' + (ev.item || '食材') + '涨价，每道菜的食材钱跟着贵约 ' + pctNow
+        + '%，卖一份多花一份，账都算在菜的成本里；行情回落，成本也跟着落回来。';
+    }
   } else if (ev.kind === 'manager') {
     what = '店里人心浮动，每天效率损失约 ' + _wevMoney(Math.round(ev.dailyYuan * ev.intensity)) + '。';
   } else if (ev.kind === 'bank') {
@@ -1591,6 +1670,7 @@ function _wevView(ev, day) {
     impactText: _wevImpactText(ev, day),
     choice: ev.choice || null,
     dailyYuan: ev.dailyYuan || 0,
+    estIngredientYuan: ev.estIngredientYuan || 0,
     totalCostYuan: ev.totalCostYuan || 0,
     totalGainYuan: ev.totalGainYuan || 0,
     unpaidYuan: ev.unpaidYuan || 0,
@@ -1731,7 +1811,8 @@ function wevHome(B) {
     var bits = [];
     if (f.traffic < 1) bits.push('进店的客人比平常少约 ' + Math.round((1 - f.traffic) * 100) + '%');
     if (f.traffic > 1) bits.push('进店的客人比平常多约 ' + Math.round((f.traffic - 1) * 100) + '%');
-    if (f.costMul > 1) bits.push('食材进价比平常高约 ' + Math.round((f.costMul - 1) * 100) + '%');
+    var ingNote = wevIngredientCostNote();
+    if (ingNote) bits.push(ingNote.text);
     if (ov.loanPenalty.active) bits.push(ov.loanPenalty.note);
     if (bits.length) {
       h += '<div class="alertStrip"><span class="alertChip">眼下城里的动静：'

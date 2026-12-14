@@ -639,7 +639,25 @@ function _fdrCompanyValuation() {
  * { founderConfirmed: true } 再执行才放行。没退居二线照旧。
  * 与董事会那道门并排：都过才执行，都拦时两条原因都写明。 */
 function _fdrFounderGate(amountYuan, opts) {
-  if (opts && opts.founderConfirmed) return null;
+  /* v2.74 大事门补全：董事会表决、退居二线亲手拍板、
+   * 近 30 天同类事加起来满线，三样在执行前一并核对
+   * （governanceMajorExecuteGate）；被拦一分不动、不
+   * 记账，放行才记这一笔。董事会那份不在场时退回只
+   * 核创始人那道，口径照旧。 */
+  var _kind = 'equity';
+  var _amt = Math.round(amountYuan || 0);
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate(_kind, _amt, opts, { boardCheck: false, boardConsume: false }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+        amountYuan: _amt,
+        reason: '老板那边还没核对清楚，' + '这件事' + '先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    return null;
+  }
   var fn = null;
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
@@ -648,16 +666,21 @@ function _fdrFounderGate(amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn('equity', Math.round(amountYuan || 0)); } catch (e) {
-    return { ok: false, blockedBy: ['founder'], majorKind: 'equity',
-      amountYuan: Math.round(amountYuan || 0),
-      reason: '老板那边还没核对清楚，这件事先放一放，核对完再办。' };
+  try { g = fn(_kind, _amt, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: _kind,
+      amountYuan: _amt,
+      reason: '老板那边还没核对清楚，' + '这件事' + '先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
-      blockedBy: ['founder'], majorKind: 'equity', amountYuan: Math.round(amountYuan || 0),
+      blockedBy: ['founder'], majorKind: _kind, amountYuan: _amt,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan,
+      totalYuan: g.totalYuan,
       reason: (g.reason || '股权变动须你亲手拍板') +
         '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
 }

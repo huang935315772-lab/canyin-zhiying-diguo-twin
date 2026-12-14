@@ -306,6 +306,7 @@ function gvPropose(kind, title, amount) {
   var g = _gvEnsure();
   g.seq += 1;
   var p = { id: 'gvp-' + g.seq, kind: kind, title: title, amount: amount,
+    submittedKind: kind, submittedAmount: amount,
     major: gvIsMajor(kind, amount), status: 'pending', proposedDay: _gvToday(),
     decidedDay: null, votes: [], approve: 0, oppose: 0, validUntilDay: null, consumedDay: null };
   g.proposals.push(p);
@@ -343,7 +344,8 @@ function gvProposeMajorLine(newLineYuan) {
   }
   var g = _gvEnsure();
   g.seq += 1;
-  var p = { id: 'gvp-' + g.seq, kind: 'majorline',
+  var p = { id: 'gvp-' + g.seq, kind: 'majorline', submittedKind: 'majorline',
+    submittedAmount: valid,
     title: '把大事金额线从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(valid),
     amount: valid, oldLineYuan: oldLine, newLineYuan: valid,
     major: true, status: 'pending', proposedDay: _gvToday(),
@@ -547,9 +549,31 @@ function _gvMajorGateHit(kind, amount) {
   var day = _gvToday();
   var g = _gvPeek();
   return (g && Array.isArray(g.proposals) ? g.proposals : []).filter(function (p) {
+    /* 议案提交时是什么类别、多少钱，表决通过后不许换：
+     * 类别或金额被改过的通过记录不认，免得拿一份小事
+     * 的通过去办大事。旧档议案没留这个记号的照旧认。 */
     return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
+      (p.submittedKind == null || p.submittedKind === p.kind) &&
+      (p.submittedAmount == null ||
+        Math.round(_gvNum(p.submittedAmount) || 0) === Math.round(_gvNum(p.amount) || 0)) &&
       p.validUntilDay != null && day <= p.validUntilDay && (p.amount || 0) >= amount;
   })[0] || null;
+}
+/* 近 30 天同类已办多少：账记在创始人那边（退居二线
+ * 与董事会共用一本），这里只读核对、绝不记账；那份
+ * 不在场时按零算，单笔口径照旧。 */
+function _gvMajorSpendWindow(kind) {
+  try {
+    if (typeof fdr2MajorSpendWindow === 'function') {
+      var w = fdr2MajorSpendWindow(kind);
+      if (w && _gvNum(w.sumYuan) != null) {
+        return { sumYuan: Math.max(0, Math.round(w.sumYuan)),
+          count: Math.max(0, Math.round(_gvNum(w.count) || 0)),
+          windowDays: Math.round(_gvNum(w.windowDays) || 30) };
+      }
+    }
+  } catch (e) {}
+  return { sumYuan: 0, count: 0, windowDays: 30 };
 }
 function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
@@ -558,14 +582,40 @@ function governanceMajorGate(kind, amount) {
   if (kind === 'majorline') return { allowed: false, required: true,
     reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
-  if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
-  var hit = _gvMajorGateHit(kind, amount);
+  /* 反拆分：大额投资单笔没到线，近 30 天同类已办的
+   * 加上这一笔满线，也按重大事项上会；议案金额须盖
+   * 住这阵子同类事的总数，拆小了也躲不过去。 */
+  var line = governanceMajorLineYuan();
+  var win = kind === 'invest' ? _gvMajorSpendWindow(kind)
+    : { sumYuan: 0, count: 0, windowDays: 30 };
+  var aggregated = kind === 'invest' && amount > 0 && amount < line &&
+    win.sumYuan > 0 && win.sumYuan + amount >= line;
+  if (!gvIsMajor(kind, amount) && !aggregated) {
+    return { allowed: true, required: false, aggregated: false,
+      windowSumYuan: win.sumYuan, windowCount: win.count,
+      reason: '这笔数没到上董事会的那条线，照常推进。' };
+  }
+  var needYuan = aggregated ? win.sumYuan + amount : amount;
+  var hit = _gvMajorGateHit(kind, needYuan);
   if (hit) {
     return { allowed: true, required: true, proposalId: hit.id,
+      aggregated: aggregated, windowSumYuan: win.sumYuan,
+      windowCount: win.count, windowDays: win.windowDays,
+      totalYuan: win.sumYuan + amount, needYuan: needYuan,
       reason: '董事会已通过「' + hit.title + '」（赞成 ' + hit.approve + '、反对 ' + hit.oppose + '），可以执行。' };
   }
-  return { allowed: false, required: true,
-    reason: def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
+  return { allowed: false, required: true, aggregated: aggregated,
+    windowSumYuan: win.sumYuan, windowCount: win.count,
+    windowDays: win.windowDays, totalYuan: win.sumYuan + amount,
+    needYuan: needYuan,
+    reason: aggregated
+      ? '这笔大额投资单看只有 ' + _gvMoney(amount) + '，可这阵子同类事已经办了 ' +
+        win.count + ' 笔、共 ' + _gvMoney(win.sumYuan) + '，加上这一笔，近 ' +
+        win.windowDays + ' 天同类事加起来已满线（共 ' + _gvMoney(needYuan) +
+        '），拆成几笔办也算重大事项，须先上董事会表决通过才能执行：' +
+        '先提议案（金额写清这阵子同类事的总数 ' + _gvMoney(needYuan) +
+        '），再开董事会表决。'
+      : def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
 }
 /* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。
  * 销的就是核对时命中的那一份本身，不按议案号再找一遍——旧档
@@ -577,13 +627,119 @@ function gvConsumeMajor(kind, amount) {
   if (!gate.allowed) return { ok: false, reason: gate.reason, required: gate.required };
   if (!gate.required) return { ok: true, required: false, reason: gate.reason };
   var g = _gvEnsure();
-  var p = _gvMajorGateHit(kind, amount);
+  var p = _gvMajorGateHit(kind, gate.needYuan != null ? gate.needYuan : amount);
   if (!p) return { ok: false, required: true,
     reason: '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
   p.consumedDay = _gvToday();
   _gvLog(g, '按董事会通过的「' + p.title + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
   _gvBump();
   return { ok: true, required: true, proposalId: p.id, reason: gate.reason };
+}
+
+/* ---- v2.74 大事执行门（各处执行前统一过这一道） ----
+ * 收购、分红、股权变动、大额投资立了董事会须先表决
+ * 通过；退居二线时大事须创始人亲手拍板；大额投资与
+ * 或有承诺拆成几笔、近 30 天同类加起来满线，同样
+ * 拦。两道门并排核对、原因都写明；被拦下时一分不
+ * 动、什么都不记。放行时：董事会通过记录一事一议
+ * 销掉（cfg.boardConsume 为 false 的执行处——收购交
+ * 割、分红注资等——成功后自己销账，这里不重复销；
+ * cfg.boardCheck 为 false 时董事会那道已在别处核对，
+ * 这里只管创始人那道），这一笔记进同类累计的账（只
+ * 有真去办才记，预览走 probe 只看不记、不销账）。
+ * 没立董事会、没退居二线、没到线，照旧放行。 */
+var GV_BOARD_GATE_KINDS = { invest: true, acquire: true, dividend: true, equity: true };
+function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
+  opts = opts || {};
+  cfg = cfg || {};
+  var amount = Math.round(_gvNum(amountYuan) || 0);
+  var probe = !!opts.probe;
+  var blocks = [];
+  var boardGate = null;
+  if (cfg.boardCheck !== false && GV_BOARD_GATE_KINDS[kind]) {
+    try {
+      boardGate = governanceMajorGate(kind, amount);
+      if (boardGate && !boardGate.allowed) {
+        blocks.push({ by: 'board', reason: boardGate.reason ||
+          '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' });
+      }
+    } catch (e) {
+      blocks.push({ by: 'board',
+        reason: '董事会那边还没核对清楚，这件事先放一放，核对完再办。' });
+    }
+  }
+  var founderBlock = null;
+  if (!opts.founderConfirmed) {
+    var fn = null;
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+          typeof GAME.sel.fdrBackstageMajorGate === 'function') {
+        fn = GAME.sel.fdrBackstageMajorGate;
+      }
+    } catch (e) {}
+    if (!fn && typeof fdr2BackstageMajorGate === 'function') {
+      fn = fdr2BackstageMajorGate;
+    }
+    if (fn) {
+      var g = null;
+      try { g = fn(kind, amount, probe ? { probe: true } : undefined); }
+      catch (e) {
+        founderBlock = { by: 'founder',
+          reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
+      }
+      if (!founderBlock && g && g.founderMustDecide) {
+        founderBlock = { by: 'founder', aggregated: !!g.aggregated,
+          windowSumYuan: g.windowSumYuan, windowCount: g.windowCount,
+          totalYuan: g.totalYuan,
+          reason: (g.reason || '这件大事须你亲手拍板') +
+            '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+      }
+    }
+  }
+  if (founderBlock) blocks.push(founderBlock);
+  if (blocks.length) {
+    var out = { ok: false,
+      blockedBy: blocks.map(function (b) { return b.by; }),
+      majorKind: kind, amountYuan: amount,
+      reason: blocks.map(function (b) { return b.reason; }).join('另外，') };
+    if (founderBlock) {
+      out.needFounderConfirm = true;
+      out.founderMustDecide = true;
+      if (founderBlock.aggregated) {
+        out.aggregated = true;
+        out.windowSumYuan = founderBlock.windowSumYuan;
+        out.windowCount = founderBlock.windowCount;
+        out.totalYuan = founderBlock.totalYuan;
+      }
+    }
+    if (boardGate && boardGate.aggregated) {
+      out.aggregated = true;
+      out.windowSumYuan = boardGate.windowSumYuan;
+      out.windowCount = boardGate.windowCount;
+      out.totalYuan = boardGate.totalYuan;
+    }
+    return out;
+  }
+  if (probe) return null;
+  if (cfg.boardConsume !== false && boardGate && boardGate.required) {
+    var consumed = gvConsumeMajor(kind, amount);
+    if (!consumed.ok) {
+      return { ok: false, blockedBy: ['board'], majorKind: kind,
+        amountYuan: amount,
+        reason: consumed.reason ||
+          '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
+    }
+  }
+  try {
+    if (typeof fdr2NoteMajorSpend === 'function') {
+      fdr2NoteMajorSpend(kind, amount);
+    } else if (typeof GAME !== 'undefined' && GAME && GAME.mut &&
+        GAME.mut.founder &&
+        typeof GAME.mut.founder.noteMajorSpend === 'function') {
+      GAME.mut.founder.noteMajorSpend(kind, amount);
+    }
+  } catch (e) {}
+  return null;
 }
 
 /* ================= 2b) 改线复盘 =================
@@ -1780,7 +1936,7 @@ function governanceHTML() {
       '<button class="actBtn" style="min-height:44px" data-gv-propose="1">把议案放上桌</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
       '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
-      _gvMoney(governanceMajorLineYuan()) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
+      _gvMoney(governanceMajorLineYuan()) + ' 也要表决，拆成几笔、近 30 天同类投资加起来满线同样要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
     /* 大事金额线：现行线摆明，提议调整走同样的上会表决 */
     h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">大事金额线</div>' +
@@ -1901,6 +2057,7 @@ try {
       GAME.sel.governanceOverview = gvOverview;
       GAME.sel.governanceFinanceEffect = governanceFinanceEffect;
       GAME.sel.governanceMajorGate = governanceMajorGate;
+      GAME.sel.governanceMajorExecuteGate = governanceMajorExecuteGate;
     }
     if (GAME.sel && !GAME.sel.governanceMajorLine) {
       GAME.sel.governanceMajorLine = governanceMajorLineYuan;

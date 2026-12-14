@@ -375,11 +375,11 @@ function custDemandBase(store, day) {
   var dlgF = 1;
   try { if (typeof fdr2DelegatedOpsFactor === 'function') dlgF = fdr2DelegatedOpsFactor(day); } catch (e) { dlgF = 1; }
   if (typeof dlgF !== 'number' || !isFinite(dlgF) || dlgF <= 0) dlgF = 1;
-  /* v2.73 员工满意度进门店来客：需求基数乘与 sim.js
-   * expectedTraffic 同一个 staffServiceFactor() 值（平均
-   * 65–80 分恒 1），两条路径互斥不叠乘。 */
+  /* v2.73 员工满意度进门店来客，v2.74 细到单店：需求基数乘
+   * 与 sim.js expectedTraffic 同一个 staffServiceFactor(store)
+   * 单店值（本店平均 65–80 分恒 1），两条路径互斥不叠乘。 */
   var staffF = 1;
-  try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(); } catch (e) { staffF = 1; }
+  try { if (typeof staffServiceFactor === 'function') staffF = staffServiceFactor(store); } catch (e) { staffF = 1; }
   if (typeof staffF !== 'number' || !isFinite(staffF) || staffF <= 0) staffF = 1;
   return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF * staffF);
 }

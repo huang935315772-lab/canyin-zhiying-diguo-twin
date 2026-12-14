@@ -247,6 +247,11 @@ var FDR2_PARAMS = {
     /* v2.67 你亲手拍板放行的大事留档：只留最近这么多笔，
      * 更早的自然顶掉；没确认过就是空表，不编记录。 */
     majorConfirmLogMax: 50,
+    /* v2.74 反拆分：大额投资与或有承诺拆成几笔小额、每笔
+     * 都没到大事线，30 天内同类加起来满线也算大事。只记
+     * 最近这么多笔，窗口外的自然不算。 */
+    majorSpendWindowDays: 30,
+    majorSpendLogMax: 200,
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
       { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
@@ -2224,6 +2229,7 @@ function _fdr2SeedSuccession() {
     delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note,dismissedDay}；v2.67 你亲手收起后记 dismissedDay，卡上不再摆，留档本身还在
     majorConfirmLog: [], // v2.67 你亲手拍板放行的大事 {day,kind,label,amountYuan,note,mode}，有界保留；没确认过是空表
     majorConfirmReignRecord: false, // v2.68 亲政时办的大事也逐笔留档，默认关；关着时亲政办的不记，与旧口径一致
+    majorSpendLog: [], // v2.74 近 30 天同类大笔支出/承诺 {day,kind,amountYuan}，拆分聚合判定用；没退居、没立董事会不记
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -2517,6 +2523,10 @@ function _fdr2NormSuccession(raw) {
     }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
   }
   out.majorConfirmReignRecord = raw.majorConfirmReignRecord === true;
+  /* v2.74 聚合账自愈：旧档没有就是空表、从眼下起记，不
+   * 把以前办过的编进来；写坏的、日子在将来（串了别局
+   * 的账）、类别认不出的整条丢弃，只留最近若干笔。 */
+  out.majorSpendLog = _fdr2MajorSpendClean(raw.majorSpendLog);
   var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
   var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
   if (rawBs.on === true && out.appointment && out.appointment.status === '在任') {
@@ -4223,6 +4233,95 @@ function _fdr2MajorMattersView(succ) {
       : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
   };
 }
+/* ---- v2.74 反拆分：同类事拆小了也躲不过大事线 ----
+ * 大额投资、或有承诺（开承兑票据、签担保、给子公司
+ * 授信、跟供应商签框架协议四种说法归同一类）单笔没
+ * 到大事线，但近 30 天内同类已经办过的加上这一笔满
+ * 线，就按大事看：退居二线时拦到创始人面前亲手拍
+ * 板，立了董事会时也要先上会表决。聚合账只记日子、
+ * 类别、金额，有界保留；旧档没有这笔账就从眼下起
+ * 记，不把以前的编进来。判定只读这笔账、绝不写；
+ * 只有真去办（执行处过门放行、或亲手确认后放行）才
+ * 由 fdr2NoteMajorSpend 记一笔，被拦下没确认的不记、
+ * 先看一眼的预览不记，免得看一眼就把账刷花。没退
+ * 居二线、也没立董事会时一概不记，开局零变化。 */
+function _fdr2MajorSpendClean(raw) {
+  if (!Array.isArray(raw)) return [];
+  var today = _fdrDay();
+  var out = [];
+  raw.forEach(function (e) {
+    if (!e || typeof e !== 'object') return;
+    var def = _fdr2MajorDef(e.kind);
+    if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return;
+    var day = (typeof e.day === 'number' && isFinite(e.day)) ? Math.round(e.day) : null;
+    var amt = (typeof e.amountYuan === 'number' && isFinite(e.amountYuan))
+      ? Math.round(e.amountYuan) : null;
+    if (day == null || day < 0 || day > today) return;
+    if (amt == null || amt <= 0 || amt > 100000000) return;
+    out.push({ day: day, kind: def.kind, amountYuan: amt });
+  });
+  out.sort(function (a, b) { return a.day - b.day; });
+  return out.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+}
+/* 近 30 天同类已办多少（只读现算，不落键）：日子在
+ * 窗口外（满 30 天以前）的不算，过期自然掉出。 */
+function fdr2MajorSpendWindow(kind) {
+  var def = _fdr2MajorDef(kind);
+  var win = { kind: def ? def.kind : null, sumYuan: 0, count: 0,
+    windowDays: FDR2_PARAMS.succession.majorSpendWindowDays };
+  if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return win;
+  var today = _fdrDay();
+  var log = _fdr2MajorSpendClean(_fdr2Peek().legacy.succession.majorSpendLog);
+  log.forEach(function (e) {
+    if (e.kind === def.kind && today - e.day < win.windowDays) {
+      win.sumYuan += e.amountYuan;
+      win.count += 1;
+    }
+  });
+  return win;
+}
+function _fdr2BoardEstablished() {
+  try {
+    return !!(typeof GAME !== 'undefined' && GAME && GAME.state &&
+      GAME.state.governance && GAME.state.governance.board);
+  } catch (e) { return false; }
+}
+/* 真去办一笔才记：执行处过门放行后调这里。没退居二
+ * 线、也没立董事会时不记（这两道门都不在，记了也没
+ * 人看，开局与旧玩法零变化）；收购、分红、股权变动
+ * 不论金额本来就是大事，不进这笔账。记完顺手把窗口
+ * 外的旧笔清掉，账不会越攒越大。 */
+function fdr2NoteMajorSpend(kind, amountYuan) {
+  var def = _fdr2MajorDef(kind);
+  if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) {
+    return { ok: false, recorded: false, reason: '这类事不论金额都是大事，不进同类累计的账。' };
+  }
+  var amount = (typeof amountYuan === 'number' && isFinite(amountYuan))
+    ? Math.round(amountYuan) : null;
+  if (amount == null || amount <= 0) {
+    return { ok: false, recorded: false, reason: '金额没说清，这笔先不记。' };
+  }
+  var succ = _fdr2Peek().legacy.succession;
+  var on = !!(succ.backstage && succ.backstage.on &&
+    succ.appointment && succ.appointment.status === '在任');
+  if (!on && !_fdr2BoardEstablished()) {
+    return { ok: false, recorded: false,
+      reason: '你还在亲政、董事会也没立起来，这笔照旧过你的手，不用记同类累计。' };
+  }
+  var today = _fdrDay();
+  var winDays = FDR2_PARAMS.succession.majorSpendWindowDays;
+  var v = _fdr2Ensure();
+  var log = _fdr2MajorSpendClean(v.legacy.succession.majorSpendLog)
+    .filter(function (e) { return today - e.day < winDays; });
+  log.push({ day: today, kind: def.kind, amountYuan: amount });
+  v.legacy.succession.majorSpendLog =
+    log.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+  _fdrEmit();
+  var win = fdr2MajorSpendWindow(def.kind);
+  return { ok: true, recorded: true, kind: def.kind, amountYuan: amount,
+    windowSumYuan: win.sumYuan, windowCount: win.count,
+    windowDays: win.windowDays };
+}
 /* 改线复盘记账：董事会改过大事金额线之后，退居二线时
  * 大事真拦到你面前（真去办被拦下）、送来核对没到新线
  * 当日常事代行，都往董事会那笔复盘账上记一次（只记次
@@ -4244,6 +4343,13 @@ function _fdr2NoteMajorLineEvent(outcome, kind, amountYuan) {
 function _fdr2MajorGateProbe(kind, amountYuan) {
   _fdr2MajorGateProbeDepth += 1;
   try { return fdr2BackstageMajorGate(kind, amountYuan); }
+  finally { _fdr2MajorGateProbeDepth -= 1; }
+}
+/* 清单自检只核单笔口径：近 30 天同类累计满线是另一
+ * 层拦法，不算清单与判定口对不上。 */
+function _fdr2MajorGateSingleProbe(kind, amountYuan) {
+  _fdr2MajorGateProbeDepth += 1;
+  try { return fdr2BackstageMajorGate(kind, amountYuan, { probe: true, singleOnly: true }); }
   finally { _fdr2MajorGateProbeDepth -= 1; }
 }
 /* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
@@ -4278,26 +4384,48 @@ function fdr2BackstageMajorGate(kind, amountYuan, opts) {
         ? '这笔或有承诺先说清敞口：开承兑票据、签担保、给子公司授信、跟供应商签框架协议，敞口满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手')
         : '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
   }
-  var major = def.always || amount >= line;
+  /* 反拆分：单笔没到线，近 30 天同类已办的加上这一
+   * 笔满线，也按大事看（只读聚合账，不在这里记账）。 */
+  var win = (!def.always && !(opts && opts.singleOnly))
+    ? fdr2MajorSpendWindow(kind)
+    : { sumYuan: 0, count: 0, windowDays: FDR2_PARAMS.succession.majorSpendWindowDays };
+  var aggregated = !def.always && amount > 0 && amount < line && win.sumYuan > 0 &&
+    win.sumYuan + amount >= line;
+  var major = def.always || amount >= line || aggregated;
+  var aggFields = { aggregated: aggregated, windowSumYuan: win.sumYuan,
+    windowCount: win.count, windowDays: win.windowDays,
+    totalYuan: win.sumYuan + amount };
   if (!on) {
-    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
+    return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
       canDelegate: false, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
-      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
+      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') }, aggFields);
   }
   if (major) {
     if (!probe) _fdr2NoteMajorLineEvent('blocked', kind, amount);
-    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
+    return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
       canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
-      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
-          : def.kind === 'contingent' ? '敞口满 ' + _fdrMoneyTxt(line) + ' 是大事'
-          : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
-        '，不由' + who + '代行，须你亲手拍板' };
+      reason: aggregated
+        ? '你退居二线了，这笔' + def.label + '单看没到 ' + _fdrMoneyTxt(line) +
+          ' 那条线，可这阵子同类事已经办了 ' + win.count + ' 笔、共 ' +
+          _fdrMoneyTxt(win.sumYuan) + '，加上这一笔 ' + _fdrMoneyTxt(amount) +
+          '，近 ' + win.windowDays + ' 天同类事加起来已满线（共 ' +
+          _fdrMoneyTxt(win.sumYuan + amount) + '），拆成几笔办也算大事，不由' +
+          who + '代行，须你亲手拍板'
+        : '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
+            : def.kind === 'contingent' ? '敞口满 ' + _fdrMoneyTxt(line) + ' 是大事'
+            : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
+          '，不由' + who + '代行，须你亲手拍板' }, aggFields);
   }
   if (!probe) _fdr2NoteMajorLineEvent('passedDaily', kind, amount);
-  return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
+  return Object.assign({ ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
     canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
     reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
-      _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+      _fdrMoneyTxt(line) + ' 那条线' +
+      (win.sumYuan > 0
+        ? '，这阵子同类事已办了 ' + _fdrMoneyTxt(win.sumYuan) + '，加上这一笔共 ' +
+          _fdrMoneyTxt(win.sumYuan + amount) + '，还没满线'
+        : '') +
+      '，是日常事，由' + who + '代行，你不用出面' }, aggFields);
 }
 /* ---- v2.68 大事清单与判定口对不对得上，自己先核一遍 ----
  * 任命卡上摆的五条，与办大事时拦不拦的那道判定，类别
@@ -4373,7 +4501,7 @@ function fdr2MajorMattersSelfCheck(candidate) {
       : [expectedLine - 1, expectedLine,
          expectedLine + 1];
     probes.forEach(function (amt) {
-      var gate = _fdr2MajorGateProbe(exp.kind, amt);
+      var gate = _fdr2MajorGateSingleProbe(exp.kind, amt);
       var wantMajor = exp.always || amt >= expectedLine;
       if (!gate.ok || gate.kind !== exp.kind ||
           gate.label !== exp.label || gate.major !== wantMajor ||
@@ -4387,13 +4515,13 @@ function fdr2MajorMattersSelfCheck(candidate) {
   });
   /* 或有承诺的四种说法都归到同一条，认不出的不硬猜 */
   ['acceptance', 'guarantee', 'credit', 'framework'].forEach(function (alias) {
-    var gate = _fdr2MajorGateProbe(alias, expectedLine);
+    var gate = _fdr2MajorGateSingleProbe(alias, expectedLine);
     if (!gate.ok || gate.kind !== 'contingent' || !gate.major) {
       problems.push('判定口对不上：「' + alias +
         '」满线时没归到或有承诺那一条大事');
     }
   });
-  var unknown = _fdr2MajorGateProbe('party', expectedLine);
+  var unknown = _fdr2MajorGateSingleProbe('party', expectedLine);
   if (unknown.ok) {
     problems.push('判定口对不上：认不出的类别也放行了，该先说清是哪一类大事');
   }
@@ -4455,14 +4583,33 @@ function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day, mode) {
  * 对象里传。退居二线时确认放行的照常记；亲政时办的
  * 满线大事，只在你打开亲政留档后才记，关着时一概不
  * 记。记上了返回那条记录，没记上明说为什么。 */
-function fdr2RecordMajorConfirm(kind, amountYuan, note) {
+function fdr2RecordMajorConfirm(kind, amountYuan, note, opts) {
   if (kind && typeof kind === 'object') {
+    opts = kind.opts || opts;
     note = kind.note;
     amountYuan = kind.amountYuan;
     kind = kind.kind;
   }
-  var gate = _fdr2MajorGateProbe(kind, amountYuan);
+  /* 单笔口径先核；拆分聚合另算：执行处过门放行时这
+   * 一笔已经记进同类累计（opts.alreadyCounted），核的
+   * 是记之前同类已办的加上这一笔满没满线，不能把这
+   * 一笔算两遍——不然没到线的日常事办完也会被误当
+   * 大事留档。没走执行门的直接记账，累计里还没有这
+   * 一笔，就按已办的加上这一笔算。 */
+  var gate = _fdr2MajorGateSingleProbe(kind, amountYuan);
   if (!gate.ok) return { ok: false, reason: gate.reason };
+  if (!gate.major && gate.amountYuan != null && gate.amountYuan > 0) {
+    var win = fdr2MajorSpendWindow(gate.kind);
+    var beforeYuan = (opts && opts.alreadyCounted)
+      ? Math.max(0, win.sumYuan - gate.amountYuan) : win.sumYuan;
+    if (beforeYuan > 0 && beforeYuan + gate.amountYuan >= gate.investLineYuan) {
+      gate.major = true;
+      gate.aggregated = true;
+      gate.windowSumYuan = beforeYuan;
+      gate.totalYuan = beforeYuan + gate.amountYuan;
+      if (gate.backstageOn) gate.founderMustDecide = true;
+    }
+  }
   var mode = null;
   if (gate.founderMustDecide) {
     mode = 'backstage';
@@ -5549,6 +5696,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
     if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
+    if (GAME.sel && !GAME.sel.fdrMajorSpendWindow) GAME.sel.fdrMajorSpendWindow = fdr2MajorSpendWindow;
     if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
     if (GAME.sel && !GAME.sel.fdrDelegateLogView) GAME.sel.fdrDelegateLogView = fdr2DelegateLogView;
     if (GAME.sel && !GAME.sel.fdrMajorConfirmLog) GAME.sel.fdrMajorConfirmLog = fdr2MajorConfirmLogView;
@@ -5606,8 +5754,9 @@ function fdr2Install() {
       if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
       if (!m.setDelegateLimit) m.setDelegateLimit = function (limit) { return fdr2SetDelegateLimit(limit); };
       if (!m.dismissDelegateLimitNotice) m.dismissDelegateLimitNotice = function () { return fdr2DismissDelegateLimitNotice(); };
-      if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note) { return fdr2RecordMajorConfirm(kind, amountYuan, note); };
+      if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note, opts) { return fdr2RecordMajorConfirm(kind, amountYuan, note, opts); };
       if (!m.setMajorConfirmReignRecord) m.setMajorConfirmReignRecord = function (on) { return fdr2SetMajorConfirmReignRecord(on); };
+      if (!m.noteMajorSpend) m.noteMajorSpend = function (kind, amountYuan) { return fdr2NoteMajorSpend(kind, amountYuan); };
     }
     return true;
   } catch (e) { return false; }
