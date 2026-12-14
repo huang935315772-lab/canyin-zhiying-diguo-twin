@@ -451,16 +451,31 @@ function brandDeptName(emp) {
   } catch (e) {}
   return emp.deptName || emp.dept || '';
 }
+/* 品牌账清洗（v2.77）：负数/NaN/天文数字一律收回界内——
+ * 到账的钱不会超过批过的（旧账结转时至多与已花齐平），
+ * 花掉的不会是负数，免得残缺档凭空变出能花的钱。 */
+function _brandMoneyNum(v) {
+  return (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0;
+}
+function brandBudgetClean(bg) {
+  var src = (bg && typeof bg === 'object' && !Array.isArray(bg)) ? bg : {};
+  var approved = _brandMoneyNum(src.approved);
+  var spent = _brandMoneyNum(src.spent);
+  var funded = Math.min(_brandMoneyNum(src.funded), Math.max(approved, spent));
+  return {
+    approved: approved, funded: funded, spent: spent,
+    stageCap: _brandMoneyNum(src.stageCap),
+    ledger: Array.isArray(src.ledger) ? src.ledger : [],
+  };
+}
 /* 品牌账一览：批了多少、到账多少、花了多少、还能花多少 */
 function brandBudgetView(b) {
   if (!b) return null;
-  var bg = b.budget || {};
-  var funded = (typeof bg.funded === 'number') ? bg.funded : 0;
-  var spent = (typeof bg.spent === 'number') ? bg.spent : 0;
+  var bg = brandBudgetClean(b.budget);
   return {
-    approved: bg.approved || 0, funded: funded, spent: spent,
-    available: Math.max(0, funded - spent), stageCap: bg.stageCap || 0,
-    ledger: Array.isArray(bg.ledger) ? bg.ledger : [],
+    approved: bg.approved, funded: bg.funded, spent: bg.spent,
+    available: Math.max(0, bg.funded - bg.spent), stageCap: bg.stageCap,
+    ledger: bg.ledger,
   };
 }
 function brandLedgerPush(b, entry) {
@@ -493,23 +508,37 @@ function brandClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 /* 品牌定位（v2.76）：只读现算，不改状态（每日来客的热路径
  * 也走这里）。旧档没有 stance、或字段被改坏了，一律按照旧
  * 读，来客与开局一模一样；数值逐项钳住，改档也刷不出格。 */
+/* 走法只认这三样（白名单，不走原型链：__proto__ 之类不算走法） */
+function brandStanceKeyOk(k) {
+  return k === 'value' || k === 'steady' || k === 'premium';
+}
 function brandStanceOf(b) {
   var s = (b && b.stance && typeof b.stance === 'object' && !Array.isArray(b.stance)) ? b.stance : null;
-  var key = (s && BRAND_STANCES[s.key]) ? s.key : 'steady';
+  var key = (s && brandStanceKeyOk(s.key)) ? s.key : 'steady';
+  if (s && !brandStanceKeyOk(s.key)) s = null; /* 走法对不上，整套按照旧，不留半截红利 */
   var num = function (v, dflt, lo, hi) {
     return (typeof v === 'number' && isFinite(v)) ? brandClamp(v, lo, hi) : dflt;
   };
   var P = BRAND_PARAMS;
+  /* 走法记了、后果没记下（残缺档）：整套按照旧读，不白抬价 */
+  if (key !== 'steady' && !(typeof s.targetFactor === 'number' && isFinite(s.targetFactor))) {
+    key = 'steady';
+    s = null;
+  }
+  var sinceDay = (s && typeof s.sinceDay === 'number' && isFinite(s.sinceDay))
+    ? brandClamp(Math.floor(s.sinceDay), 0, brandDay()) : null;
   return {
     key: key, label: BRAND_STANCES[key].label,
-    sinceDay: (s && typeof s.sinceDay === 'number' && isFinite(s.sinceDay)) ? s.sinceDay : null,
+    sinceDay: sinceDay,
     fromFactor: num(s && s.fromFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
     targetFactor: key === 'steady' ? 1
       : num(s && s.targetFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
     repDelta: key === 'steady' ? 0
       : num(s && s.repDelta, 0, -P.stanceRepDeltaCap, P.stanceRepDeltaCap),
     ticketFactor: BRAND_STANCES[key].ticketFactor,
-    history: (s && Array.isArray(s.history)) ? s.history : [],
+    history: (s && Array.isArray(s.history)) ? s.history.filter(function (h) {
+      return h && typeof h.day === 'number' && isFinite(h.day) && brandStanceKeyOk(h.to);
+    }) : [],
   };
 }
 /* 眼下定位让来客多多少：拍板后两周从旧走法慢慢爬到新走法，
@@ -541,23 +570,26 @@ function brandMainSeed(day) {
     stance: { key: 'steady', sinceDay: null, fromFactor: 1, targetFactor: 1, repDelta: 0, history: [] }, /* v2.76 定位走法，默认照旧 */
   };
 }
+function _brandFin(v) { return typeof v === 'number' && isFinite(v); }
 function brandNormalize(b, day) {
-  if (!b) return b;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
   if (b.kind === undefined) b.kind = null;
   if (!b.source) b.source = (b.id === 'main') ? 'main' : 'incubated';
   if (!b.stage) b.stage = (b.id === 'main') ? 'mature' : 'pilot';
   if (b.headEmpId === undefined) b.headEmpId = null;
-  if (typeof b.bornDay !== 'number') b.bornDay = (b.source === 'acquired') ? day - BRAND_PARAMS.acqCopyWaitDays : day; /* 旧档收购牌子没记接手日：按已接手满观察期算，不为缺字段干等 */
+  if (!_brandFin(b.bornDay)) b.bornDay = (b.source === 'acquired') ? day - BRAND_PARAMS.acqCopyWaitDays : day; /* 旧档收购牌子没记接手日：按已接手满观察期算，不为缺字段干等 */
   if (b.pilot === undefined) b.pilot = null;
-  if (typeof b.pilotRetries !== 'number') b.pilotRetries = 0;
+  if (!_brandFin(b.pilotRetries) || b.pilotRetries < 0) b.pilotRetries = 0;
   if (typeof b.canPromote !== 'boolean') b.canPromote = false;
   if (typeof b.awaitingVerdict !== 'boolean') b.awaitingVerdict = false;
-  if (!b.budget) b.budget = { approved: 0, funded: 0, spent: 0, stageCap: 0, ledger: [] };
-  if (typeof b.budget.approved !== 'number') b.budget.approved = 0;
-  if (typeof b.budget.spent !== 'number') b.budget.spent = 0;
-  if (typeof b.budget.stageCap !== 'number') b.budget.stageCap = 0;
+  if (!b.budget || typeof b.budget !== 'object' || Array.isArray(b.budget)) {
+    b.budget = { approved: 0, funded: 0, spent: 0, stageCap: 0, ledger: [] };
+  }
+  b.budget.approved = _brandMoneyNum(b.budget.approved);
+  b.budget.spent = _brandMoneyNum(b.budget.spent);
+  b.budget.stageCap = _brandMoneyNum(b.budget.stageCap);
   if (!Array.isArray(b.budget.ledger)) b.budget.ledger = [];
-  if (typeof b.budget.funded !== 'number') {
+  if (!_brandFin(b.budget.funded)) {
     /* 旧档没有品牌账：早先批的钱算已经到账，花掉的算已经花掉，
      * 还能花的就是批了没花完的那部分，不重复扣集团现金。 */
     b.budget.funded = Math.max(b.budget.approved, b.budget.spent);
@@ -565,19 +597,22 @@ function brandNormalize(b, day) {
       b.budget.ledger.push({ day: day, type: '旧账结转', amount: b.budget.funded, why: '早先批的钱结转到这个牌子的账上', availableAfter: Math.max(0, b.budget.funded - b.budget.spent) });
     }
   }
+  /* 到账的钱不超批过的（旧账结转至多与已花齐平），负数/天文数收回 */
+  b.budget.funded = Math.min(_brandMoneyNum(b.budget.funded),
+    Math.max(b.budget.approved, b.budget.spent));
   if (!Array.isArray(b.headHistory)) b.headHistory = [];
-  if (b.headSinceDay === undefined) b.headSinceDay = null;
+  if (!_brandFin(b.headSinceDay)) b.headSinceDay = null;
   if (b.firstStore === undefined) b.firstStore = null;
   if (b.firstStore && typeof b.firstStore === 'object') {
     /* 旧档停在待选址开业：缺的字段补齐，选址入口照常能用，不丢档 */
     if (!b.firstStore.status) b.firstStore.status = '待选址开业';
-    if (typeof b.firstStore.budget !== 'number') b.firstStore.budget = BRAND_PARAMS.firstStoreBudget;
+    if (!_brandFin(b.firstStore.budget) || b.firstStore.budget < 0) b.firstStore.budget = BRAND_PARAMS.firstStoreBudget;
     if (b.firstStore.hostStoreId === undefined) b.firstStore.hostStoreId = (b.pilot ? b.pilot.hostStoreId : (b.pilotHostStoreId || null));
-    if (typeof b.firstStore.startDay !== 'number') b.firstStore.startDay = day;
-    if (typeof b.firstStore.readyDay !== 'number') b.firstStore.readyDay = b.firstStore.startDay;
+    if (!_brandFin(b.firstStore.startDay)) b.firstStore.startDay = day;
+    if (!_brandFin(b.firstStore.readyDay)) b.firstStore.readyDay = b.firstStore.startDay;
     /* 旧档首店已开业但没记开业日：按已经开满复制等待期算，
      * 加载后能接着走复制，不让玩家为缺字段再干等 30 天 */
-    if (b.firstStore.status === '已开业' && typeof b.firstStore.openDay !== 'number') {
+    if (b.firstStore.status === '已开业' && !_brandFin(b.firstStore.openDay)) {
       b.firstStore.openDay = day - BRAND_PARAMS.copyFirstWaitDays;
     }
   }
@@ -593,11 +628,11 @@ function brandNormalize(b, day) {
   if (typeof b.frozen !== 'boolean') b.frozen = false;
   if (!b.reviewMark) b.reviewMark = '';
   if (!b.subsidy) b.subsidy = { totalIn: 0, months: 0 };
-  if (typeof b.cashWatch !== 'number') b.cashWatch = 0;
-  if (typeof b.repSeed !== 'number') b.repSeed = 0;
+  if (!_brandFin(b.cashWatch)) b.cashWatch = 0;
+  if (!_brandFin(b.repSeed)) b.repSeed = 0;
   if (!b.tmStatus) b.tmStatus = (b.id === 'main') ? 'registered' : 'pending';
-  if (typeof b.tmApplyDay !== 'number') b.tmApplyDay = day;
-  if (typeof b.tmDueDays !== 'number') b.tmDueDays = 0;
+  if (!_brandFin(b.tmApplyDay)) b.tmApplyDay = day;
+  if (!_brandFin(b.tmDueDays) || b.tmDueDays < 0) b.tmDueDays = 0;
   if (!b.approvalStatus) b.approvalStatus = '';
   if (b.apprId === undefined) b.apprId = null;
   if (b.projId === undefined) b.projId = null;
@@ -617,14 +652,14 @@ function brandNormalize(b, day) {
   /* v2.46 旧档补齐：招牌价钱走势只补今天一个点，不造历史；
    * 合并/关停记录旧档没有就是没发生过。 */
   if (!Array.isArray(b.valueHistory)) b.valueHistory = [];
-  b.valueHistory = b.valueHistory.filter(function (h) { return h && typeof h.day === 'number' && typeof h.value === 'number'; });
+  b.valueHistory = b.valueHistory.filter(function (h) { return h && _brandFin(h.day) && _brandFin(h.value); });
   if (!b.valueHistory.length) {
     var _v = brandValueCalc(b);
     b.valueHistory.push({ day: day, value: _v.value, score: _v.score, storeCount: _v.storeCount, franchiseCount: _v.franchiseCount });
   }
   if (b.mergedInto === undefined) b.mergedInto = null;
-  if (typeof b.mergedDay !== 'number') b.mergedDay = null;
-  if (typeof b.closedDay !== 'number') b.closedDay = null;
+  if (!_brandFin(b.mergedDay)) b.mergedDay = null;
+  if (!_brandFin(b.closedDay)) b.closedDay = null;
   /* v2.76 旧档补齐：没有定位记录的牌子按照旧补（开局零
    * 变化）；有记录的逐项修好、数值钳住、历史只留最近几回，
    * 不串到别的牌子头上（每块招牌各记各的）。 */
@@ -635,9 +670,7 @@ function brandNormalize(b, day) {
       : (_st.key === 'steady' ? null : day - BRAND_PARAMS.stanceRampDays),
     fromFactor: _st.fromFactor, targetFactor: _st.targetFactor,
     repDelta: _st.repDelta,
-    history: _st.history.filter(function (h) {
-      return h && typeof h.day === 'number' && BRAND_STANCES[h.to];
-    }).slice(-BRAND_PARAMS.stanceHistoryCap),
+    history: _st.history.slice(-BRAND_PARAMS.stanceHistoryCap),
   };
   return b;
 }
@@ -720,14 +753,18 @@ function brandState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.brands : null; } catch (e) { st = null; }
   var day = brandDay();
-  if (!st) {
-    /* 懒种子：只建主品牌一条，不回溯历史账、不凭空造新牌子 */
+  if (!st || typeof st !== 'object' || Array.isArray(st)) {
+    /* 懒种子（整域残缺也一样重建）：只建主品牌一条，不回溯历史账、不凭空造新牌子 */
     st = { list: [brandMainSeed(day)], seq: 1, _day: -1 };
     try { GAME.state.brands = st; } catch (e) {}
   }
   if (!Array.isArray(st.list)) st.list = [];
-  if (typeof st.seq !== 'number') st.seq = st.list.length;
-  if (typeof st._day !== 'number') st._day = -1;
+  /* 名单里的空条目/残缺条目先清掉，免得后面读 id 撞墙 */
+  st.list = st.list.filter(function (b) {
+    return b && typeof b === 'object' && !Array.isArray(b) && b.id != null;
+  });
+  if (!_brandFin(st.seq) || st.seq < 0) st.seq = st.list.length;
+  if (!_brandFin(st._day)) st._day = -1;
   /* v2.29 会员互通总账（旧档没有就补关着的，不凭空开互通） */
   if (!st.memberLink || typeof st.memberLink !== 'object' || Array.isArray(st.memberLink)) {
     st.memberLink = brandMemberLinkSeed();
@@ -2605,15 +2642,22 @@ function brandAssetEnsure(b, day) {
     return b.asset;
   }
   var a = b.asset;
-  if (typeof a.awareness !== 'number') a.awareness = brandAssetSeed(b, day).awareness;
-  if (typeof a.reputation !== 'number') a.reputation = brandAssetSeed(b, day).reputation;
+  if (!_brandFin(a.awareness)) a.awareness = brandAssetSeed(b, day).awareness;
+  if (!_brandFin(a.reputation)) a.reputation = brandAssetSeed(b, day).reputation;
   a.awareness = brandClamp(a.awareness, 0, 100);
   a.reputation = brandClamp(a.reputation, 0, 100);
-  if (typeof a.lastDay !== 'number') a.lastDay = day;
-  if (typeof a.mktStock !== 'number') a.mktStock = 0;
-  if (typeof a.marketingTotal !== 'number') a.marketingTotal = 0;
-  if (a.lastMarketingDay === undefined) a.lastMarketingDay = null;
-  if (!Array.isArray(a.history)) a.history = [{ day: a.lastDay, awareness: a.awareness, reputation: a.reputation }];
+  if (!_brandFin(a.lastDay)) a.lastDay = day;
+  if (!_brandFin(a.mktStock) || a.mktStock < 0) a.mktStock = 0;
+  a.mktStock = Math.min(BRAND_PARAMS.assetMktStockCap, a.mktStock);
+  if (!_brandFin(a.marketingTotal) || a.marketingTotal < 0) a.marketingTotal = 0;
+  if (!_brandFin(a.lastMarketingDay)) a.lastMarketingDay = null;
+  if (!Array.isArray(a.history)) a.history = [];
+  a.history = a.history.filter(function (h) {
+    return h && _brandFin(h.day) && _brandFin(h.awareness) && _brandFin(h.reputation);
+  });
+  if (!a.history.length) {
+    a.history = [{ day: a.lastDay, awareness: a.awareness, reputation: a.reputation }];
+  }
   return a;
 }
 function brandAssetEvolveDay(b, day, inp) {
@@ -2710,8 +2754,8 @@ function brandAssetFactors(brandId) {
     '想加盟的人对这个牌子的兴趣比寻常' + brandPctText(franchiseFactor) + '。',
     '日常来客比寻常' + brandPctText(trafficFactor) + '，进店的人掏钱的意愿比寻常' + brandPctText(conversionFactor) + '。',
   ];
-  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%，这截在互通账里单独结，店里日常来客不重复算。');
-  if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(portfolioFactor) + '。');
+  if (repurchaseFactor > 1) lines.push('会员互通让老客人多回来约 ' + Math.round((repurchaseFactor - 1) * 1000) / 10 + '%，');
+  if (Math.abs(portfolioFactor - 1) >= 0.0005) lines.push('几个牌子摆在一起互相影响，这个牌子来客比寻常' + brandPctText(portfolioFactor) + '。');
   /* v2.76 定位的来客一项：与家底来客相乘、整体封顶，只在
    * 每日来客这一处算，营收随来客进门店日结、不另记一笔。 */
   var stance = brandStanceOf(b);
@@ -2719,8 +2763,7 @@ function brandAssetFactors(brandId) {
   var dailyFlowFactor = Math.round(brandClamp(trafficFactor * stanceFactor,
     P.stanceDailyMin, P.stanceDailyMax) * 10000) / 10000;
   if (stance.key !== 'steady' || Math.abs(stanceFactor - 1) >= 0.0005) {
-    lines.push('眼下走' + stance.label + '，这个打法让日常来客比寻常' + brandPctText(stanceFactor)
-      + '，和家底相抵后日常来客净' + brandPctText(dailyFlowFactor) + '，每天来客已经按这个算。');
+    lines.push('眼下走' + stance.label + '，日常来客比寻常' + brandPctText(dailyFlowFactor) + '。');
   }
   return {
     brandId: b.id, name: b.name, awareness: a.awareness, reputation: a.reputation, score: score,
@@ -2763,22 +2806,22 @@ function brandDailyFlowBrandOf(storeOrBrandId) {
   if (!Array.isArray(list) || !list.length) return null;
   var i, b;
   if (typeof storeOrBrandId === 'string') {
-    for (i = 0; i < list.length; i++) if (list[i].id === storeOrBrandId) return list[i];
+    for (i = 0; i < list.length; i++) if (list[i] && list[i].id === storeOrBrandId) return list[i];
     return null;
   }
   var store = storeOrBrandId;
   if (store && store.brandId) {
-    for (i = 0; i < list.length; i++) if (list[i].id === store.brandId) return list[i];
+    for (i = 0; i < list.length; i++) if (list[i] && list[i].id === store.brandId) return list[i];
     return null;
   }
   if (store && store.id != null) {
     /* 收购接手的店翻牌时没打 brandId，按接纳清单 storeIds 归属 */
     for (i = 0; i < list.length; i++) {
       b = list[i];
-      if (Array.isArray(b.storeIds) && b.storeIds.some(function (id) { return String(id) === String(store.id); })) return b;
+      if (b && Array.isArray(b.storeIds) && b.storeIds.some(function (id) { return String(id) === String(store.id); })) return b;
     }
   }
-  for (i = 0; i < list.length; i++) if (list[i].id === BRAND_PARAMS.mainBrandId) return list[i];
+  for (i = 0; i < list.length; i++) if (list[i] && list[i].id === BRAND_PARAMS.mainBrandId) return list[i];
   return null;
 }
 function brandDailyFlowFactor(storeOrBrandId) {
@@ -2795,7 +2838,7 @@ function brandDailyFlowFactor(storeOrBrandId) {
    * 时这一项为 1，与改版前一模一样。 */
   f = brandClamp(f * brandStanceFactor(b, brandDay()),
     BRAND_PARAMS.stanceDailyMin, BRAND_PARAMS.stanceDailyMax);
-  return Math.round(f * 10000) / 10000;
+  return isFinite(f) ? Math.round(f * 10000) / 10000 : 1;
 }
 /* 每日客流拆开看（只读）：家底、会员互通、组合各占多少，
  * 哪一截进了日常来客、哪一截在互通账里结，写明不含糊。 */
@@ -2804,22 +2847,21 @@ function brandDailyFlowBreakdown(storeOrBrandId) {
   if (!b) {
     return { brandId: null, name: '', assetFactor: 1, dailyFlowFactor: 1, stanceFactor: 1,
       memberRepurchaseFactor: 1, portfolioFactor: 1, memberIncrementInDaily: false,
-      lines: ['这家店还没挂上牌子，日常来客按寻常算。'] };
+      lines: ['这家店还没挂上牌子，日常来客照寻常。'] };
   }
   var f = brandAssetFactors(b.id);
   var lines = ['「' + b.name + '」家底让店里日常来客比寻常' + brandPctText(f.trafficFactor) + '。'];
   if (f.stanceKey !== 'steady' || Math.abs(f.stanceFactor - 1) >= 0.0005) {
-    lines.push('眼下走' + f.stanceLabel + '，这个打法让来客比寻常' + brandPctText(f.stanceFactor)
-      + '，两边相抵日常来客净' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算，营收随来客走、不另算一笔。');
+    lines.push('眼下走' + f.stanceLabel + '，日常来客比寻常' + brandPctText(f.dailyFlowFactor) + '。');
   } else {
-    lines.push('打法照旧，日常来客净' + brandPctText(f.dailyFlowFactor) + '，每天来客已经按这个算。');
+    lines.push('打法照旧，日常来客比寻常' + brandPctText(f.dailyFlowFactor) + '。');
   }
   if (f.repurchaseFactor > 1) {
     lines.push('会员互通让老客人多回来约 ' + Math.round((f.repurchaseFactor - 1) * 1000) / 10
       + '%，这截只在互通账里结一次，日常来客不重复算。');
   }
   if (Math.abs(f.portfolioFactor - 1) >= 0.0005) {
-    lines.push('几个牌子摆在一起互相影响，这个牌子净' + brandPctText(f.portfolioFactor) + '，选新店位置时才算进预计客流。');
+    lines.push('几个牌子摆在一起互相影响，这个牌子来客比寻常' + brandPctText(f.portfolioFactor) + '。');
   }
   return {
     brandId: b.id, name: b.name,
@@ -2936,19 +2978,19 @@ function brandMemberLinkSeed() {
 function brandMemberLinkRepair(ml) {
   var seed = brandMemberLinkSeed();
   if (typeof ml.enabled !== 'boolean') ml.enabled = false;
-  if (ml.sinceDay === undefined) ml.sinceDay = null;
+  if (!_brandFin(ml.sinceDay)) ml.sinceDay = null;
   if (!ml.tierMap || typeof ml.tierMap !== 'object') ml.tierMap = seed.tierMap;
   BRAND_MEMBER_TIERS.forEach(function (t) {
     if (BRAND_MEMBER_TIERS.indexOf(ml.tierMap[t]) < 0) ml.tierMap[t] = t;
   });
   if (!ml.tierMapMode) ml.tierMapMode = 'same';
-  if (typeof ml.pointsRate !== 'number') ml.pointsRate = 1;
+  if (!_brandFin(ml.pointsRate)) ml.pointsRate = 1;
   ml.pointsRate = brandClamp(ml.pointsRate, BRAND_PARAMS.memberLinkPointsRateMin, BRAND_PARAMS.memberLinkPointsRateMax);
-  if (typeof ml.lastDay !== 'number') ml.lastDay = -1;
+  if (!_brandFin(ml.lastDay)) ml.lastDay = -1;
   if (!Array.isArray(ml.ledger)) ml.ledger = [];
   if (!ml.totals || typeof ml.totals !== 'object') ml.totals = seed.totals;
   ['crossRevenue', 'benefitCost', 'pointsIssued', 'pointsRedeemed', 'incrementalRevenue', 'settleDays'].forEach(function (k) {
-    if (typeof ml.totals[k] !== 'number') ml.totals[k] = 0;
+    if (!_brandFin(ml.totals[k])) ml.totals[k] = 0;
   });
   return ml;
 }
@@ -3715,7 +3757,7 @@ function brandMatrixReport() {
           + (Object.keys(cities).length ? '在' + Object.keys(cities).join('、') : '') + '。',
         (sp.cannibal < 0 ? '跟自家其他牌子同城同类，来客被抢走约 ' + Math.round(-sp.cannibal * 1000) / 10 + '%；' : '跟自家其他牌子不抢客；')
           + (sp.synergy > 0 ? '互相顺带，来客多约 ' + Math.round(sp.synergy * 1000) / 10 + '%；' : '暂时没什么顺带帮衬；')
-          + '两边相抵，来客净' + brandPctText(factor) + '。',
+          + '合起来看，来客比寻常' + brandPctText(factor) + '。',
       ],
     };
   });
@@ -3742,7 +3784,7 @@ function brandStancePreview(brandId, toKey) {
   var cur = brandStanceOf(b);
   out.fromKey = cur.key; out.fromLabel = cur.label;
   out.trafficNow = brandStanceFactor(b, day);
-  if (!BRAND_STANCES[toKey]) { out.reasons.push('这个走法没听过，先在亲民走量、照旧、品质升级里挑一个。'); return out; }
+  if (!brandStanceKeyOk(toKey)) { out.reasons.push('这个走法没听过，先在亲民走量、照旧、品质升级里挑一个。'); return out; }
   out.toLabel = BRAND_STANCES[toKey].label;
   if (b.id === 'main') { out.reasons.push('行无疆是集团当家招牌，打法不动；要试新打法，拿子品牌试。'); return out; }
   if (b.stage === 'closed' || b.stage === 'shelved') { out.reasons.push('「' + b.name + '」已经收起来了，不再换打法。'); return out; }
@@ -3790,7 +3832,7 @@ function brandStancePreview(brandId, toKey) {
   out.repDelta = brandClamp(repDelta, -BRAND_PARAMS.stanceRepDeltaCap, BRAND_PARAMS.stanceRepDeltaCap);
   out.ticketFactor = BRAND_STANCES[toKey].ticketFactor;
   out.priceBandNow = brandPriceBand(b);
-  out.priceBandAfter = brandPriceBand(Object.assign({}, b, { stance: { key: toKey } }));
+  out.priceBandAfter = brandPriceBand(Object.assign({}, b, { stance: { key: toKey, targetFactor: out.trafficTarget } }));
   var fullCost = BRAND_PARAMS.stanceBaseCost + BRAND_PARAMS.stancePerStoreCost * stores.length;
   out.cost = toKey === 'steady' ? Math.round(fullCost / 2) : fullCost;
   var available = brandBudgetView(b).available;
@@ -3833,6 +3875,9 @@ function brandStancePreview(brandId, toKey) {
     + '（这个牌子的账上出 ' + brandMoney(out.fromBrandAccount)
     + (out.fromCash > 0 ? '，差的 ' + brandMoney(out.fromCash) + ' 从集团现金补' : '，不动集团现金')
     + '）。客人两周慢慢适应，调完四周内不再换打法。没拍板之前什么都不改、一分钱不动。');
+  if (out.fromCash >= 500000) {
+    lines.push('从集团现金补的这笔不小，要先上会定下来（老板退居二线时要他亲手拍板），定不下来一分不动。');
+  }
   out.lines = lines;
   out.ok = true;
   return out;
@@ -3843,18 +3888,33 @@ function brandSetStance(brandId, toKey, opts) {
   if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), reasons: pv.reasons, preview: pv };
   var b = brandById(brandId);
   var day = brandDay();
+  /* 现金补差额与批钱/花钱同一道大事门：满线先上会、退居
+   * 二线亲手拍板、近 30 天同类事一起算；品牌账上已批到账
+   * 的钱花时不再过一遍（批的时候已经过过）。 */
+  if (pv.fromCash > 0) {
+    var _fgStance = _brandFounderGate('invest', pv.fromCash, opts,
+      '「' + b.name + '」改走' + pv.toLabel + '这笔花费');
+    if (_fgStance) {
+      _fgStance.preview = pv;
+      return _fgStance;
+    }
+  }
   var paid = brandPayBill(b, [{
     type: '定位调整', amount: pv.cost,
     why: '「' + b.name + '」改走' + pv.toLabel + '：换菜单、门头价签、再培训（' + pv.storeCount + ' 家店）',
   }], '「' + b.name + '」改走' + pv.toLabel);
   if (!paid.ok) {
-    /* 钱付不出去：打法不换、账不动，零副作用 */
+    /* 钱付不出去：打法不换、账不动，大事门凭据一并撤回 */
+    if (typeof governanceMajorGateRollback === 'function') {
+      try { governanceMajorGateRollback(opts); } catch (e) {}
+    }
     return { ok: false, reason: paid.reason + '这回什么都不改、一分钱不动。', preview: pv };
   }
+  if (pv.fromCash > 0 && typeof governanceMajorGateCommit === 'function') {
+    try { governanceMajorGateCommit(opts); } catch (e) {}
+  }
   var cur = brandStanceOf(b);
-  var history = cur.history.filter(function (h) {
-    return h && typeof h.day === 'number' && BRAND_STANCES[h.to];
-  }).slice(-(BRAND_PARAMS.stanceHistoryCap - 1));
+  var history = cur.history.slice(-(BRAND_PARAMS.stanceHistoryCap - 1));
   history.push({ day: day, from: cur.key, to: toKey, cost: pv.cost });
   b.stance = {
     key: toKey, sinceDay: day,
@@ -3893,6 +3953,13 @@ function brandStoreCloseCost(b, store) {
 }
 /* 付一笔多行账：品牌账先出、差额现金补；现金不够整笔不动 */
 function brandPayBill(b, lines, cashWhy) {
+  if (!b || !Array.isArray(lines) || !lines.length ||
+      lines.some(function (x) { return !x || !_brandFin(x.amount) || x.amount < 0; })) {
+    return { ok: false, total: 0, fromBrandAccount: 0, fromCash: 0,
+      reason: '这笔账的数对不上，先不付。' };
+  }
+  /* 账先清洗再付：残缺账不凭空变出能花的钱 */
+  b.budget = brandBudgetClean(b.budget);
   var total = lines.reduce(function (s, x) { return s + x.amount; }, 0);
   var available = brandBudgetView(b).available;
   var fromBrandAccount = Math.min(total, available);
@@ -4518,7 +4585,7 @@ function brandMergeBrand(fromId, toId) {
     brandLedgerPush(to, { type: '合并并入', amount: 0, why: '「' + from.name + '」并进「' + to.name + '」，账目一并过来' });
   } else {
     /* 并进集团当家招牌：账上还没花完的钱回到集团现金，已花的留痕 */
-    var back = Math.max(0, from.budget.funded - from.budget.spent);
+    var back = brandBudgetView(from).available;
     if (back > 0) {
       try { GAME.mut.money.earn(back, '「' + from.name + '」并进行无疆，账上余钱回集团'); } catch (e) {}
     }
@@ -4604,12 +4671,15 @@ function brandMergeBrand(fromId, toId) {
  * 分成不进加盟账，两边不双计。 */
 function brandLicenseDomainRepair(st) {
   if (!Array.isArray(st.licenses)) st.licenses = [];
-  if (typeof st.licenseSeq !== 'number') st.licenseSeq = st.licenses.length;
+  st.licenses = st.licenses.filter(function (lic) {
+    return lic && typeof lic === 'object' && !Array.isArray(lic);
+  });
+  if (!_brandFin(st.licenseSeq) || st.licenseSeq < 0) st.licenseSeq = st.licenses.length;
   if (!Array.isArray(st.licenseLedger)) st.licenseLedger = [];
   /* v2.47 名单换批：旧档从读档这天起算一批，眼下这批人不变，
    * 90 天后换下一批；退出过的人记个日子，隔一批才再来谈。 */
-  if (typeof st.licenseCandGen !== 'number') st.licenseCandGen = 0;
-  if (typeof st.licenseCandRefreshDay !== 'number') {
+  if (!_brandFin(st.licenseCandGen) || st.licenseCandGen < 0) st.licenseCandGen = 0;
+  if (!_brandFin(st.licenseCandRefreshDay)) {
     st.licenseCandRefreshDay = brandDay() + BRAND_PARAMS.licenseCandRefreshDays;
   }
   if (!st.licenseCandCooldown || typeof st.licenseCandCooldown !== 'object' || Array.isArray(st.licenseCandCooldown)) {
@@ -4618,22 +4688,22 @@ function brandLicenseDomainRepair(st) {
   st.licenses.forEach(function (lic) {
     if (!lic || typeof lic !== 'object') return;
     if (!lic.state) lic.state = '营业中';
-    if (typeof lic.depositHeld !== 'number') lic.depositHeld = 0;
-    if (typeof lic.accruedRoyalty !== 'number') lic.accruedRoyalty = 0;
-    if (typeof lic.accruedRevenue !== 'number') lic.accruedRevenue = 0;
-    if (typeof lic.quality !== 'number') lic.quality = 70;
-    if (typeof lic.diligence !== 'number') lic.diligence = 70;
-    if (typeof lic.warnings !== 'number') lic.warnings = 0;
-    if (typeof lic.lastDay !== 'number') lic.lastDay = (typeof lic.startDay === 'number' ? lic.startDay : brandDay());
-    if (typeof lic.nextSettleDay !== 'number') lic.nextSettleDay = lic.lastDay + BRAND_PARAMS.licenseSettleDays;
-    if (typeof lic.nextInspectDay !== 'number') lic.nextInspectDay = lic.lastDay + BRAND_PARAMS.licenseInspectDays;
-    if (lic.lastInspectDay === undefined) lic.lastInspectDay = null;
+    if (!_brandFin(lic.depositHeld)) lic.depositHeld = 0;
+    if (!_brandFin(lic.accruedRoyalty)) lic.accruedRoyalty = 0;
+    if (!_brandFin(lic.accruedRevenue)) lic.accruedRevenue = 0;
+    if (!_brandFin(lic.quality)) lic.quality = 70;
+    if (!_brandFin(lic.diligence)) lic.diligence = 70;
+    if (!_brandFin(lic.warnings)) lic.warnings = 0;
+    if (!_brandFin(lic.lastDay)) lic.lastDay = (_brandFin(lic.startDay) ? lic.startDay : brandDay());
+    if (!_brandFin(lic.nextSettleDay)) lic.nextSettleDay = lic.lastDay + BRAND_PARAMS.licenseSettleDays;
+    if (!_brandFin(lic.nextInspectDay)) lic.nextInspectDay = lic.lastDay + BRAND_PARAMS.licenseInspectDays;
+    if (!_brandFin(lic.lastInspectDay)) lic.lastInspectDay = null;
     if (!Array.isArray(lic.inspectHistory)) lic.inspectHistory = [];
     if (!Array.isArray(lic.ledger)) lic.ledger = [];
     if (!lic.totals || typeof lic.totals !== 'object') {
       lic.totals = { fee: lic.upfrontFee || 0, royalty: 0, fines: 0, penalties: 0, revenue: 0 };
     }
-    if (typeof lic.refundDue !== 'number') lic.refundDue = 0;
+    if (!_brandFin(lic.refundDue)) lic.refundDue = 0;
   });
   return st;
 }
@@ -5609,7 +5679,7 @@ function brandsSubMatrixHTML() {
       + '<td class="r">' + x.storeCount + ' 家</td><td>' + (x.cities.join('、') || '—') + '</td>'
       + '<td class="r">' + (x.cannibalEffect < 0 ? '抢客约 ' + Math.round(-x.cannibalEffect * 1000) / 10 + '%' : '不抢客') + '</td>'
       + '<td class="r">' + (x.synergyEffect > 0 ? '顺带约 ' + Math.round(x.synergyEffect * 1000) / 10 + '%' : '—') + '</td>'
-      + '<td class="r">来客净' + brandPctText(x.factor) + '</td></tr>';
+      + '<td class="r">来客' + brandPctText(x.factor) + '</td></tr>';
   }).join('');
   var storeLines = rep.brands.filter(function (x) { return x.stores.length; }).map(function (x) {
     return '「' + x.name + '」的店：' + x.stores.map(function (s) { return s.name; }).join('、') + '。';
@@ -5647,7 +5717,7 @@ function brandsSubMatrixHTML() {
       + '</div>' + frRows;
   }).join('');
   return '<h4 style="margin-top:14px">子品牌一览</h4>'
-    + '<table class="pl"><tr><th>品牌</th><th>定位</th><th>价位</th><th class="r">门店</th><th>在哪些城市</th><th class="r">互相抢客</th><th class="r">互相顺带</th><th class="r">相抵后</th></tr>' + rows + '</table>'
+    + '<table class="pl"><tr><th>品牌</th><th>定位</th><th>价位</th><th class="r">门店</th><th>在哪些城市</th><th class="r">互相抢客</th><th class="r">互相顺带</th><th class="r">合起来</th></tr>' + rows + '</table>'
     + (storeLines ? '<div style="font-size:12.5px;font-weight:700;line-height:1.8;margin-top:6px">' + storeLines + '</div>' : '')
     + controls;
 }
@@ -5943,6 +6013,10 @@ function brandsCenterHome(el, B, d) {
               return;
             }
             var stanceR = brandSetStance(id, toKey);
+            if (stanceR && !stanceR.ok && stanceR.needFounderConfirm
+                && brandsConfirm(stanceR.reason + '\n\n你确认亲手拍板改这个打法吗？')) {
+              stanceR = brandSetStance(id, toKey, { founderConfirmed: true });
+            }
             done(stanceR, stanceR.ok
               ? '✔ 「' + b.name + '」改走' + stancePv.toLabel + '了，花了 ' + brandMoney(stanceR.cost)
                 + '，客人两周慢慢适应，日常来客与美誉会跟着慢慢变。'

@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.76；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.77；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,7 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.76',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.77',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +89,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.76';
+var TWIN_GAME_VERSION = 'v2.77';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -157,9 +157,24 @@ function _saveSimSnapshot() {
   };
 }
 
+/* 税务/五险一金默认（与 sim.js SIM.tax / SIM.benefits 初始值一致）：
+ * 旧档没存这两项时重置为默认，不保留上一局的待申报/累计。 */
+function _saveDefaultTax() {
+  return { taxpayerType: 'general', invoiceRatio: 0.80, smallMicroCit: true,
+    surtaxHalf: true, carryoverCredit: 0, lastCalKey: '',
+    accruedMonth: { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 },
+    accruedQuarter: { rev: 0, food: 0, rent: 0, labor: 0, util: 0, days: 0 },
+    pendingReturns: [], paidTotal: 0, history: [] };
+}
+function _saveDefaultBenefits() {
+  return { fundRate: 0.08, annuityCorpRate: 0.02, annuityEmpRate: 0.01,
+    paidTotal: 0, lastDisburseDay: -1, history: [] };
+}
 function _saveRestoreSim(snap) {
   if (typeof SIM === 'undefined' || !SIM) return { ok: false, reason: 'no SIM' };
-  if (!snap || typeof snap !== 'object') {
+  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
+    SIM.tax = _saveDefaultTax();
+    SIM.benefits = _saveDefaultBenefits();
     /* 无 sim 快照的旧档：仍走读档路径——sim2 已在上游恢复，reset 不洗
      * emp3 当日统计（v2.0 问题 ①）与 cust2 当日统计（v2.1 同款修复），随后清掉无在途单的僵尸厨师。 */
     try { SIM.reset({ keepEmp3DayStats: true, keepCust2DayStats: true }); SIM.bind(); } catch (e) {}
@@ -180,10 +195,10 @@ function _saveRestoreSim(snap) {
   if (_saveIsObj(snap.flags)) SIM.flags = _saveClone(snap.flags);
   if (_saveIsObj(snap.settled)) SIM.settled = _saveClone(snap.settled);
   /* 税务/五险一金：有快照就整体恢复（pendingReturns、累计额、防重标记都在内）；
-   * 老存档无此字段时保留脚本默认值，不覆盖。SIM.reset() 不碰 tax/benefits，
-   * 所以恢复必须显式写回，不能只依赖 reset。 */
-  if (_saveIsObj(snap.tax)) SIM.tax = _saveClone(snap.tax);
-  if (_saveIsObj(snap.benefits)) SIM.benefits = _saveClone(snap.benefits);
+   * 老存档无此字段时重置为默认（同会话读另一档不串上一局的税单）。
+   * SIM.reset() 不碰 tax/benefits，所以恢复必须显式写回。 */
+  SIM.tax = _saveIsObj(snap.tax) ? _saveClone(snap.tax) : _saveDefaultTax();
+  SIM.benefits = _saveIsObj(snap.benefits) ? _saveClone(snap.benefits) : _saveDefaultBenefits();
   SIM.queue = [];
   if (Array.isArray(snap.queue)) {
     snap.queue.forEach(function (e) {
@@ -332,7 +347,10 @@ function twinSaveParse(raw) {
   if (!raw || typeof raw !== 'string') return { ok: false, reason: 'empty' };
   var p = null;
   try { p = JSON.parse(raw); } catch (e) { return { ok: false, reason: 'bad json' }; }
-  if (!p || typeof p !== 'object') return { ok: false, reason: 'bad shape' };
+  if (!_saveIsObj(p)) return { ok: false, reason: 'bad shape' };
+  if (!_saveIsObj(p.game) && !_saveIsObj(p.twin)) {
+    return { ok: false, reason: 'bad shape: no game/twin' };
+  }
   return { ok: true, payload: p };
 }
 
@@ -389,7 +407,7 @@ function _saveTwinFromGame(game) {
     },
     eco: eco,
     plans: plans,
-    loans: (g.money && Array.isArray(g.money.loans)) ? g.money.loans : ((live.money && live.money.loans) || []),
+    loans: (g.money && Array.isArray(g.money.loans)) ? g.money.loans : [],
     depts: deptList.map(function (d) {
       return { id: d.id, hc: d.hc, cap: d.cap || d.hc, budget: d.budget, used: d.used, lead: d.lead };
     }),
@@ -407,9 +425,20 @@ function _saveTwinFromGame(game) {
  * time / money / stores / inventory 用它整体覆盖：money.loans 等
  * 未来字段自动进来；depts / plans 不走这里（getter 代理数组，
  * 由 twin 恢复函数合并）。 */
+var _SAVE_BAD_KEYS = { '__proto__': 1, 'constructor': 1, 'prototype': 1 };
 function _saveApplyScalar(target, src) {
   if (!target || !_saveIsObj(src)) return;
-  Object.keys(src).forEach(function (k) { target[k] = _saveClone(src[k]); });
+  /* 以存档为准：存档里没有的键清掉上一局残留（loans 等），
+   * 原型键不写，免得换掉对象的原型。 */
+  Object.keys(target).forEach(function (k) {
+    if (!Object.prototype.hasOwnProperty.call(src, k)) {
+      try { delete target[k]; } catch (e) {}
+    }
+  });
+  Object.keys(src).forEach(function (k) {
+    if (_SAVE_BAD_KEYS[k]) return;
+    target[k] = _saveClone(src[k]);
+  });
 }
 
 /* game 克隆里企业域的「新键」兜底：twin 快照不知道的顶层键
@@ -417,12 +446,24 @@ function _saveApplyScalar(target, src) {
 function _saveOverlayNewKeys(liveObj, savedObj) {
   if (!liveObj || !_saveIsObj(savedObj)) return;
   Object.keys(savedObj).forEach(function (k) {
+    if (_SAVE_BAD_KEYS[k]) return;
     if (!(k in liveObj)) liveObj[k] = _saveClone(savedObj[k]);
   });
 }
 
+/* 企业域子域以存档为准：有键强制覆盖、无键清残留（防串档）。 */
+function _saveForceSubkey(liveObj, savedObj, key) {
+  if (!liveObj || typeof liveObj !== 'object') return;
+  try {
+    if (savedObj && savedObj[key]) liveObj[key] = _saveClone(savedObj[key]);
+    else delete liveObj[key];
+  } catch (e) {}
+}
 function twinSaveRestorePayload(payload) {
-  if (!payload || typeof payload !== 'object') return { ok: false, seeded: false, reason: 'no payload' };
+  if (!_saveIsObj(payload)) return { ok: false, seeded: false, reason: 'no payload' };
+  if (!_saveIsObj(payload.game) && !_saveIsObj(payload.twin)) {
+    return { ok: false, seeded: false, reason: 'bad shape: no game/twin' };
+  }
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return { ok: false, seeded: false, reason: 'no GAME' };
   var g = _saveIsObj(payload.game) ? payload.game : null;
   var savedDay = (g && g.time && Number.isFinite(g.time.day)) ? g.time.day : 214;
@@ -449,44 +490,44 @@ function twinSaveRestorePayload(payload) {
   }
   /* ②b 配送域：game 克隆整体恢复（订单 / 台账 / 统计）；骑手实时位置
    * 不存，恢复后由 delivRestore() 重建为待命，进行中的订单重新挂回骑手。
-   * 旧档没有 delivery 时保持懒种子值，不凭空造订单。 */
+   * 旧档没有 delivery 时清残留、懒种子重建，不凭空造订单。 */
   if (g && g.delivery) {
     try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.delivery; } catch (e) {} }
   /* ②c 企业信用域：game 克隆整体恢复（事实流水 / 纳税等级 / 公共记录）；
    * 恢复后 creditRestore() 对齐巡查基线并给 7 天读档宽限（CREDIT-SPLICE §2.2 确切代码）。
-   * 旧档没有 credit 时保持懒种子值，不编造历史。 */
+   * 旧档没有 credit 时清残留、懒种子重建，不编造历史。 */
   if (g && g.credit) {
     try { GAME.state.credit = _saveClone(g.credit); if (typeof creditRestore === 'function') creditRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.credit; } catch (e) {} }
   /* ②d 银行域：game 克隆整体恢复（存款 / 银行贷款 / LPR / 基本户）；
    * 无专用 restore 函数，bankStateData() 访问时逐字段补齐缺省（BANK-SPLICE §2.1 确切代码）。
-   * 旧档没有 bank 时保持懒种子值。 */
-  if (g && g.bank) { try { GAME.state.bank = _saveClone(g.bank); } catch (e) {} }
+   * 旧档没有 bank 时清残留、懒种子重建。 */
+  if (g && g.bank) { try { GAME.state.bank = _saveClone(g.bank); } catch (e) {} } else { try { delete GAME.state.bank; } catch (e) {} }
   /* ②e 竞争域：game 克隆整体恢复（品牌 / 对手门店 / 压力缓存 / 大事记）；
    * 恢复后 rivalSyncBIZ() 按品牌名把动态字段回写 BIZ.rivals（COMPETITION-SPLICE §C 确切代码）。
-   * 旧档没有 rivals 时保持懒种子值；压力缓存不调也会在下一次日推进时重算。 */
+   * 旧档没有 rivals 时清残留、懒种子重建；压力缓存不调也会在下一次日推进时重算。 */
   if (g && g.rivals) {
     try { GAME.state.rivals = _saveClone(g.rivals); if (typeof rivalSyncBIZ === 'function') rivalSyncBIZ(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.rivals; } catch (e) {} }
   /* ②f 顾客口碑域：game 克隆整体恢复（客层构成 / 口碑 / 投诉 / 会员）；
    * 无 restore 回调，custState() 访问时按缺省补齐缺失字段（CUSTOMER-SPLICE §B 确切代码）。
-   * 旧档没有 customers 时保持懒种子值，绝不凭空造历史投诉。 */
+   * 旧档没有 customers 时清残留、懒种子重建，绝不凭空造历史投诉。 */
   if (g && g.customers) {
     try { GAME.state.customers = _saveClone(g.customers); } catch (e) {}
-  }
+  } else { try { delete GAME.state.customers; } catch (e) {} }
   /* ②g 菜品域：game 克隆整体恢复（菜品库 / 菜单 / 研发组 / 影子库存 / 台账）；
    * 恢复后 dishRestore() 走 dishState() 补齐缺失字段（DISH-SPLICE §D 确切代码）。
-   * 旧档没有 dishes 时保持懒种子值。 */
+   * 旧档没有 dishes 时清残留、懒种子重建。 */
   if (g && g.dishes) {
     try { GAME.state.dishes = _saveClone(g.dishes); if (typeof dishRestore === 'function') dishRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.dishes; } catch (e) {} }
   /* ②h 资本市场域：game 克隆整体恢复（双账户/持仓/订单/流水/股权结构）；
    * 恢复后 capRestore() 清行情运行时缓存并按 T+1 口径重对齐可卖股数
-   * （CAPITAL-SPLICE §2.1 确切代码）。旧档没有 capital 时保持懒种子值，不凭空造账户流水。 */
+   * （CAPITAL-SPLICE §2.1 确切代码）。旧档没有 capital 时清残留、懒种子重建，不凭空造账户流水。 */
   if (g && g.capital) {
     try { GAME.state.capital = _saveClone(g.capital); if (typeof capRestore === 'function') capRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.capital; } catch (e) {} }
   /* ②h2 v2.36 创始人财富与企业档案：整体恢复；旧档没有时清掉 live 残留
    * （同会话先动过再读旧档防串档，同 cross.ictrl 路子），保持懒种子。 */
   try { if (g && g.founderLife) GAME.state.founderLife = _saveClone(g.founderLife); else delete GAME.state.founderLife; } catch (e) {}
@@ -495,51 +536,51 @@ function twinSaveRestorePayload(payload) {
   try { if (g && g.worldEvents) { GAME.state.worldEvents = _saveClone(g.worldEvents); if (typeof wevRestore === 'function') wevRestore(GAME.state.worldEvents); } else delete GAME.state.worldEvents; } catch (e) {}
   /* ②i 估值域：game 克隆整体恢复（快照/调整/参数版本/报告/可比交易/期初表）；
    * 恢复后 valRestore() 清掉日采集累加器与去重位，避免半月数据跨档接错
-   * （VALUATION-SPLICE ②-2 确切代码）。旧档没有 valuation 时保持懒种子值，不凭空造快照。 */
+   * （VALUATION-SPLICE ②-2 确切代码）。旧档没有 valuation 时清残留、懒种子重建，不凭空造快照。 */
   if (g && g.valuation) {
     try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.valuation; } catch (e) {} }
   /* ②j SIM V2 阶段 0：事件日志 Tier A 与 V2 引擎状态随 money 一并恢复
-   * （ledger.js 文件头规格 2）；旧档缺失时保持懒种子，sim2Ensure() 首次调用时接管。 */
+   * （ledger.js 文件头规格 2）；旧档缺失时清残留，sim2Ensure() 首次调用时懒种子接管。 */
   if (g && Array.isArray(g.evlog)) {
     try { GAME.state.evlog = _saveClone(g.evlog); } catch (e) {}
-  }
-  if (g && g.sim2 && typeof g.sim2 === 'object') {
+  } else { try { delete GAME.state.evlog; } catch (e) {} }
+  if (g && g.sim2 && typeof g.sim2 === 'object' && !Array.isArray(g.sim2)) {
     try { GAME.state.sim2 = _saveClone(g.sim2); } catch (e) {}
     /* v2.7 O2：恢复入口清 sim2Ensure 快路径标志——存档可能来自旧版（无 sim2
      * 时活状态的 money 已被上文原地覆盖），下次 sim2Ensure 走完整初始化补齐，
      * 不跳过修复。 */
     try { if (GAME.state.sim2) GAME.state.sim2._ensured = false; } catch (e) {}
-  }
+  } else { try { delete GAME.state.sim2; } catch (e) {} }
   /* ②k v1.5 七系统 + 会员域：game 克隆整体恢复；各域恢复函数只补齐缺失字段并
-   * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时保持懒种子值，不凭空造历史。 */
+   * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时清残留、懒种子重建，不凭空造历史。 */
   if (g && g.kitchen) {
     try { GAME.state.kitchen = _saveClone(g.kitchen); if (typeof kitchenRestore === 'function') kitchenRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.kitchen; } catch (e) {} }
   if (g && g.crisis) {
     try { GAME.state.crisis = _saveClone(g.crisis); if (typeof crisisRestore === 'function') crisisRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.crisis; } catch (e) {} }
   if (g && g.acquire) {
     try { GAME.state.acquire = _saveClone(g.acquire); if (typeof acqRestore === 'function') acqRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.acquire; } catch (e) {} }
   if (g && g.franchise) {
     try { GAME.state.franchise = _saveClone(g.franchise); if (typeof franchiseRestore === 'function') franchiseRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.franchise; } catch (e) {} }
   if (g && g.platforms) {
     try { GAME.state.platforms = _saveClone(g.platforms); if (typeof platformRestore === 'function') platformRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.platforms; } catch (e) {} }
   if (g && g.member) {
     try { GAME.state.member = _saveClone(g.member); if (typeof memberRestore === 'function') memberRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.member; } catch (e) {} }
   if (g && g.brands) {
     try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.brands; } catch (e) {} }
   if (g && g.storeops) {
     try { GAME.state.storeops = _saveClone(g.storeops); if (typeof storeOpsRestore === 'function') storeOpsRestore(); if (typeof propRestore === 'function') propRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.storeops; } catch (e) {} }
   if (g && g.databoard) {
     try { GAME.state.databoard = _saveClone(g.databoard); if (typeof dbRestore === 'function') dbRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.databoard; } catch (e) {} }
   /* v2.49 换新设备/账目汇聚/选址报告以存档为准，旧档无键清残留防串档。 */
   if (g && g.digital) {
     try { GAME.state.digital = _saveClone(g.digital); if (typeof digitalRestore === 'function') digitalRestore(); } catch (e) {}
@@ -598,12 +639,12 @@ function twinSaveRestorePayload(payload) {
   } else if (GAME.state && GAME.state.summit) { try { delete GAME.state.summit; } catch (e) {} }
   if (g && g.abtest) {
     try { GAME.state.abtest = _saveClone(g.abtest); if (typeof abRestore === 'function') abRestore(); } catch (e) {}
-  }
-  /* ②k-2 v1.6 沉浸感域：game 克隆整体恢复；旧档缺失时保持懒种子值，
+  } else { try { delete GAME.state.abtest; } catch (e) {} }
+  /* ②k-2 v1.6 沉浸感域：game 克隆整体恢复；旧档缺失时清残留、懒种子重建，
    * 读档调 immRestore()（进行中事项改回排队、过期结算一次），format 仍为 1。 */
   if (g && g.immersion) {
     try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) {}
-  }
+  } else { try { delete GAME.state.immersion; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -670,27 +711,31 @@ function twinSaveRestorePayload(payload) {
   if (!gameLoans && Array.isArray(tw.loans)) {
     try { GAME.state.money.loans = _saveClone(tw.loans); } catch (e) {}
   }
+  if (!Array.isArray(GAME.state.money.loans)) {
+    try { GAME.state.money.loans = []; } catch (e) {}
+  }
   /* ④ 新键兜底：game 克隆里 twin 不知道的企业域顶层键补写回去。 */
   if (g) {
     _saveOverlayNewKeys(GAME.state.employees, g.employees);
-    /* v2.21 培训在训状态以存档为准强制覆盖：同一会话先开过课再读旧档时，live 已有 training 键、兜底不覆盖会串档。 */
-    if (g.employees && g.employees.training) { try { GAME.state.employees.training = _saveClone(g.employees.training); } catch (e) {} }
-    /* v2.30 组织架构调整状态以存档为准强制覆盖：同培训，防同会话读旧档串档；旧档无 org 键则清掉 live 残留。 */
-    try { if (g.employees && g.employees.org) GAME.state.employees.org = _saveClone(g.employees.org); else delete GAME.state.employees.org; } catch (e) {}
     _saveOverlayNewKeys(GAME.state.approvals, g.approvals);
     _saveOverlayNewKeys(GAME.state.projects, g.projects);
     _saveOverlayNewKeys(GAME.state.cross, g.cross);
-    /* v2.34 内控/法务/质安状态以存档为准强制覆盖：同会话先动过再读旧档时，
-     * live 已有键、兜底不覆盖会串档；旧档无键则清掉 live 残留（同 org 路子）。 */
-    try { if (g.cross && g.cross.ictrl) GAME.state.cross.ictrl = _saveClone(g.cross.ictrl); else delete GAME.state.cross.ictrl; } catch (e) {}
-    try { if (g.cross && g.cross.law) GAME.state.cross.law = _saveClone(g.cross.law); else delete GAME.state.cross.law; } catch (e) {}
-    try { if (g.cross && g.cross.qa) GAME.state.cross.qa = _saveClone(g.cross.qa); else delete GAME.state.cross.qa; } catch (e) {}
-    /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
-    try { if (typeof org248Restore === 'function') org248Restore(g.cross ? _saveClone(g.cross.org248) : undefined); else if (g.cross && g.cross.org248) GAME.state.cross.org248 = _saveClone(g.cross.org248); else delete GAME.state.cross.org248; } catch (e) {}
     _saveOverlayNewKeys(GAME.state.eco, g.eco);
-    /* v2.42 街区繁荣度/天气应对状态以存档为准强制覆盖，旧档无键清残留防串档。 */
-    try { if (g.eco && g.eco.dyn242) GAME.state.eco.dyn242 = _saveClone(g.eco.dyn242); else delete GAME.state.eco.dyn242; } catch (e) {}
   }
+  /* 已知子域一律以存档为准（培训/人才深耕/人力/组织/战略组合/
+   * 内控/法务/质安/街区天气）：有键覆盖、无键清残留，
+   * 同会话先玩一局再读旧档不串档。 */
+  _saveForceSubkey(GAME.state.employees, g && g.employees, 'training');
+  _saveForceSubkey(GAME.state.employees, g && g.employees, 'talentDeep');
+  _saveForceSubkey(GAME.state.employees, g && g.employees, 'hrV249');
+  _saveForceSubkey(GAME.state.employees, g && g.employees, 'org');
+  _saveForceSubkey(GAME.state.projects, g && g.projects, 'strategy');
+  _saveForceSubkey(GAME.state.cross, g && g.cross, 'ictrl');
+  _saveForceSubkey(GAME.state.cross, g && g.cross, 'law');
+  _saveForceSubkey(GAME.state.cross, g && g.cross, 'qa');
+  /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
+  try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) {}
+  _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ⑤ SIM。 */
   var simR = _saveRestoreSim(payload.sim);
   return {

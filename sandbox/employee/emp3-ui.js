@@ -363,6 +363,9 @@ function emp3RecruitHTML(store) {
     h += '<div style="' + note + '">现在在岗 ' + o.onDuty + ' 人，满员 ' + o.staffN +
       ' 人，缺 ' + o.gap + ' 人（' + _e3uEsc(roles) + '）。人手不够，忙时出餐和招呼客人都吃紧，' +
       '在岗的人顶班也更累。位置不会自己来人，要发布招聘补。</div>';
+    if (o.overtimeNote) {
+      h += '<div style="' + note + '">' + _e3uEsc(o.overtimeNote) + '</div>';
+    }
   }
   var p = o.posting;
   if (!p && o.gap) {
@@ -654,11 +657,16 @@ function emp3TalentDeepBind(B, after) {
         done(r4, r4 && r4.ok ? '✔ 回购结算完成，付了 ' + _e3uTdMoney(r4.amountYuan) + '。' : '没办成。');
       } else if (act === 'dividend') {
         var pool5 = +val('tdDivPool') || 0;
-        var r5 = mut.esopDividend(pool5);
+        /* 同日同总额只发一次（防连点重复发放）；亲手确认
+         * 重试带同一把钥匙，被拦那次没记账、照常能发。 */
+        var day5 = 0;
+        try { day5 = GAME.state.time.day || 0; } catch (e5) {}
+        var key5 = 'esopdiv-ui-' + pool5 + '-' + day5;
+        var r5 = mut.esopDividend(pool5, { key: key5 });
         if (r5 && !r5.ok && r5.needFounderConfirm &&
             typeof confirm === 'function' &&
             confirm(r5.reason + '\n\n你确认亲手拍板发这笔持股分红吗？')) {
-          r5 = mut.esopDividend(pool5, { founderConfirmed: true });
+          r5 = mut.esopDividend(pool5, { key: key5, founderConfirmed: true });
         }
         done(r5, r5 && r5.ok
           ? '✔ 持股分红已发到员工手里，共 ' + _e3uTdMoney(r5.netYuan) + '（税后）。' +

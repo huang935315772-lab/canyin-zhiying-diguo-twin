@@ -322,7 +322,7 @@ function secMarket(B, tab) {
 /* ================= 城市发展 ================= */
 function secDevelop(B, tab) {
   setTabs(['全国版图', '选址评估', '开店管线'], tab);
-  $('#sheetSub').textContent = '扩张战略 · 选址模型 v3（客流/租金/竞品/回本）';
+  $('#sheetSub').textContent = '扩张战略 · 下一家店开在哪儿，先看清再拍板';
   if (tab === '选址评估') {
     B.innerHTML = '<div class="miniCard glass"><h4>候选铺位评估（广州 · 本期 5 个）</h4><table class="pl"><tr><th>候选点</th><th>商圈</th><th class="r">面积</th><th class="r">月租</th><th class="r">日客流</th><th class="r">竞品</th><th class="r">综合评分</th><th class="r">预计回本</th><th></th></tr>' +
       BIZ.sites.map((s, i) => '<tr><td>' + s[0] + '</td><td>' + s[1] + '</td><td class="r">' + s[2] + '</td><td class="r">' + s[3] + '</td><td class="r">' + s[4] + '</td><td class="r">' + s[5] + ' 家</td><td class="r"><b style="color:' + (s[6] >= 85 ? '#7BC98F' : s[6] >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + s[6] + '</b></td><td class="r">' + s[7] + '</td><td class="r"><span id="siteSt' + i + '"><button class="actBtn" data-site="' + i + '">立项</button></span></td></tr>').join('') + '</table><div id="siteMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:9px"></div></div>';

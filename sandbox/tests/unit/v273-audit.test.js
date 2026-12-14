@@ -103,6 +103,10 @@ test('金额预览/总览/改草稿只读：不刷改线复盘计数，真尝试
   expect(blocked.reason).not.toMatch(ARCH);
   expect(reviewTotals(g)).toEqual(
     { blocked: 1, confirmed: 0, passedDaily: 0 });
+  /* v2.77：或有承诺满线同样先上董事会表决，通过后再由
+   * 老板亲手确认放行。 */
+  ev(g, `gvPropose('contingent', '开承兑票给供应商甲', 900000);
+         gvHoldBoardMeeting();`);
   expect(J(g,
     `scfIssueNote('s1', '900000', 90, { founderConfirmed: true })`).ok)
     .toBe(true);

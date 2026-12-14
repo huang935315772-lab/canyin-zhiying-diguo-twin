@@ -1140,6 +1140,21 @@ function _capExecDividend(st, totalC, opts) {
     } catch (e) {}
   }
   st.payablesC += (totalPaidC - founderGrossC - familyGrossC); // 其余股东份额记公司应付
+  /* 员工持股那份单独记一笔待发（v2.77）：冲应付发放只认
+   * 这笔已定分红里员工那份、发一次销一次，应付里其他股
+   * 东的钱不能拿去发给员工、更不能连点发空。 */
+  var _esopPct = Math.max(0, Math.min(100, +st.equityStruct.employeePct || 0));
+  var _esopGrossC = Math.min(totalPaidC - founderGrossC - familyGrossC,
+    Math.round(totalPaidC * _esopPct / 100));
+  if (_esopGrossC > 0) {
+    if (!Array.isArray(st.esopDivPayable)) st.esopDivPayable = [];
+    st.esopDivPayable = st.esopDivPayable.filter(function (x) {
+      return x && x.remainingC > 0;
+    }).slice(-99);
+    st.esopDivPayable.push({ id: 'esopdiv-' + (st.ledgerSeq + 1) + '-' + capDay(),
+      poolYuan: yuan, grossC: _esopGrossC, remainingC: _esopGrossC,
+      day: capDay() });
+  }
   var _nhDiv = (_nhPlan && typeof capopsRecordNewHolderDividend === 'function') ? capopsRecordNewHolderDividend(_nhPlan, st) : null; // 新股东那份摘进单独账户，不混其他股东应付
   st.taxPayableC += taxC + familyTaxC;
   _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
@@ -2928,6 +2943,7 @@ function capMafundOverview() {
     ourNavC: f ? Math.round(_capFundNavC(f) * f.ourPct / 100) : 0, cashYuan: capCompanyCashYuan() };
 }
 function capMafundSetup(partnerId, sizeYuan, ourPct, opts) {
+  opts = opts || {};
   var st = capState(), prep = capListingPrepNormalize(st);
   capPrepDaily(st, capDay());
   if (prep.mafund.active) return { ok: false, reason: '已经有一支并购基金在运作了，先清算完再设新的' };
@@ -2969,6 +2985,7 @@ function capMafundSetup(partnerId, sizeYuan, ourPct, opts) {
   var payOur = _capPrepSpend(st, ourYuan, '并购基金出资（我们占 ' + ourPct + '%，与' + partner.name + '合设）', null);
   if (!payOur.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return payOur; } // 现金已预检，正常不会走到
   prep.mafund.active = f;
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   _capFundLedger(st, f, '基金成立', f.cashC, '我们出资 ' + capMoneyC(f.ourContribC) + '，' + partner.name + '出资 ' + capMoneyC(f.extContribC) + '（外部出资进基金账户，不进公司现金）');
   capNews(st, '行无疆与' + partner.name + '合设并购基金，规模 ' + capMoneyC(f.sizeC) + '，我们占 ' + ourPct + '%，为上市后并购做准备');
   capEmit('listing-prep');

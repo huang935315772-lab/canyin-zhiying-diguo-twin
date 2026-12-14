@@ -328,12 +328,14 @@ function immQueueListUI(items, categoryId) {
           : ' style="opacity:.65"') + '>' +
       immUIEsc(c.label) + ' · ' + c.count + '</button>';
   }).join('');
-  var head = '<h4>待办' +
+  var head = '<div style="display:flex;align-items:center;gap:8px">' +
+    '<h4 style="flex:1;margin:0">待办' +
     (list.length
       ? (cat.id === 'all' ? ' · ' + list.length + ' 件'
         : ' · ' + immUIEsc(cat.label) + ' ' + shown.length +
           ' 件（共 ' + list.length + ' 件）')
       : '') + '</h4>' +
+    '<button class="actBtn" data-imm-qclose="1">收起</button></div>' +
     '<div class="imm-q-cats" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px">' +
     tabs + '</div>';
   if (!shown.length) {
@@ -352,9 +354,27 @@ function immQueueListUI(items, categoryId) {
   }).join('');
   return '<div class="imm-queue glass">' + head +
     '<div class="imm-q-list">' + rows + '</div>' +
-    '<div class="imm-q-note">一件一件来，急的排在前面。↑↓ 选一件，回车打开。</div></div>';
+    '<div class="imm-q-note">一件一件来，急的排在前面。↑↓ 选一件，回车打开，Esc 收起。</div></div>';
+}
+function immQueueIsOpen() {
+  try {
+    var host = document.getElementById('immQueueHost');
+    return !!(host && host.innerHTML);
+  } catch (e) { return false; }
+}
+function immCloseQueue() {
+  try {
+    var host = document.getElementById('immQueueHost');
+    if (!host || !host.innerHTML) return null;
+    host.innerHTML = '';
+    var bell = document.getElementById('immBell');
+    if (bell && bell.setAttribute) bell.setAttribute('aria-expanded', 'false');
+    return 'queue-close';
+  } catch (e) { return null; }
 }
 function immOpenQueue(categoryId) {
+  /* 铃铛再点收起（没带类别 = 开关）；带类别是换一类看，不收 */
+  if (categoryId == null && immQueueIsOpen()) return immCloseQueue();
   var api = ImmUI.resolveApi();
   var items = (api && typeof api.queueList === 'function') ? api.queueList() : [];
   /* 从铃铛打开（没带类别）先看全部；点类别页签才换一类看 */
@@ -362,6 +382,11 @@ function immOpenQueue(categoryId) {
   var host = document.getElementById('immQueueHost');
   if (!host) { host = document.createElement('div'); host.id = 'immQueueHost'; document.body.appendChild(host); }
   host.innerHTML = immQueueListUI(items, ImmUI._todoCat);
+  var bell = document.getElementById('immBell');
+  if (bell && bell.setAttribute) bell.setAttribute('aria-expanded', 'true');
+  host.querySelectorAll('[data-imm-qclose]').forEach(function (b) {
+    b.addEventListener('click', function () { immCloseQueue(); });
+  });
   host.querySelectorAll('[data-imm-qcat]').forEach(function (b) {
     b.addEventListener('click', function () { immOpenQueue(b.dataset.immQcat); });
   });
@@ -1292,6 +1317,91 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.77 界面手感：执行按钮防连点 ----------
+ * 纯按键与按钮状态层，不读不写经营数字、不落存档键：
+ * 办事情的按钮（actBtn）点下后短暂禁用、字改「办理中…」，
+ * 一秒不到自己恢复原样；这段时间里再点同一颗不算数，
+ * 免得手快连点把同一件事办两遍。页签、收起、快速跳转行
+ * 这类只是换看法的按钮不拦。系统开了「减少动态」就静止，
+ * 只换字与禁用，不闪不动。 */
+var UI_BUSY_CSS = [
+  'button.ui-busy{opacity:.65;cursor:wait}',
+  '@media (prefers-reduced-motion:reduce){button.ui-busy{transition:none;animation:none}}'
+].join('\n');
+var UI_BUSY_MS = 900;
+function uiBusyButtonOf(e) {
+  var t = e && e.target;
+  while (t && t !== (typeof document !== 'undefined' ? document : null)) {
+    if (t.tagName && String(t.tagName).toUpperCase() === 'BUTTON') return t;
+    t = t.parentNode;
+  }
+  return null;
+}
+function uiBusyEligible(btn) {
+  if (!btn || btn.disabled) return false;
+  if (btn.type && String(btn.type).toLowerCase() === 'submit') return false;
+  var cls = String(btn.className || '');
+  if (cls.indexOf('actBtn') < 0) return false;
+  if (btn.dataset && (btn.dataset.immQcat != null ||
+      btn.dataset.immQclose != null)) return false;
+  return true;
+}
+/* 捕获阶段先拦：已经在办理中的按钮，再点不进原处理 */
+function uiBusyGuard(e) {
+  var btn = uiBusyButtonOf(e);
+  if (!btn || !btn.dataset || btn.dataset.uiBusy == null) return null;
+  if (e.preventDefault) e.preventDefault();
+  if (e.stopPropagation) e.stopPropagation();
+  if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  return 'busy-block';
+}
+/* 冒泡阶段收尾：原处理已经办完，再把按钮按住一小会儿 */
+function uiBusyMark(e) {
+  var btn = uiBusyButtonOf(e);
+  if (!uiBusyEligible(btn)) return null;
+  if (btn.dataset && btn.dataset.uiBusy != null) return null;
+  var oldHtml = btn.innerHTML;
+  if (btn.dataset) btn.dataset.uiBusy = '1';
+  btn.disabled = true;
+  if (btn.classList) btn.classList.add('ui-busy');
+  if (btn.setAttribute) btn.setAttribute('aria-disabled', 'true');
+  btn.innerHTML = '办理中…';
+  setTimeout(function () {
+    try {
+      if (btn.dataset) delete btn.dataset.uiBusy;
+      btn.disabled = false;
+      if (btn.classList) btn.classList.remove('ui-busy');
+      if (btn.removeAttribute) btn.removeAttribute('aria-disabled');
+      btn.innerHTML = oldHtml;
+    } catch (err) {}
+  }, UI_BUSY_MS);
+  return 'busy-mark';
+}
+var _uiBusyInstalled = false;
+function uiInstallBusyGuard() {
+  if (_uiBusyInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiBusyStyle')) {
+      _uiBusyInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiBusyStyle';
+    style.textContent = UI_BUSY_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiBusyInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('click', uiBusyGuard, true);
+      document.addEventListener('click', uiBusyMark, false);
+    }
+  } catch (e) {}
+  return true;
+}
+try { uiInstallBusyGuard(); } catch (e) {}
+
 /* ---------- v2.76 界面手感：快速跳转 ---------- 
  * 纯按键与选单层，不读不写经营数字、不落存档键：
  *  1) Ctrl/⌘+K 打开小窗，报个地名就能去：常去的地方、各家门店、
@@ -1396,7 +1506,7 @@ function uiQuickDests() {
     { id: 'todo', kind: '常去', label: '待办清单', sub: '等着你拿主意的事',
       keys: '待办 铃铛 todo',
       go: function () {
-        try { if (typeof immOpenQueue === 'function') { immOpenQueue(); return true; } } catch (e) {}
+        try { if (typeof immOpenQueue === 'function') { immOpenQueue('all'); return true; } } catch (e) {}
         return false;
       } }
   ];
@@ -1738,6 +1848,9 @@ function uiQueueOnKey(e) {
   var tag = String(t.tagName || '').toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
   if (k === 'Enter' && tag === 'BUTTON') return null; /* 焦点在按钮上，回车归按钮自己 */
+  /* 快速跳转小窗开着时键全归小窗（焦点不在输入框也一样） */
+  if (typeof document !== 'undefined' && document && document.getElementById &&
+      document.getElementById('uiQuickGo')) return null;
   var rows = uiQueueRows();
   if (!rows.length) return null;
   /* 眼前有递事弹窗或键盘小卡时，键归它们，清单在底下不抢 */
@@ -1872,6 +1985,9 @@ function uiToggleKeysHelp(force) {
  * 并拦下这一按，免得底下的页面跟着一起关。 */
 function uiKeysOnKey(e) {
   if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  /* 快速跳转小窗开着时 ?/Esc 归小窗，不叠开小卡、不双关 */
+  if (typeof document !== 'undefined' && document && document.getElementById &&
+      document.getElementById('uiQuickGo')) return null;
   var t = e.target || {};
   var tag = String(t.tagName || '').toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
@@ -1890,6 +2006,11 @@ function uiKeysOnKey(e) {
       if (e.stopPropagation) e.stopPropagation();
       if (ov.click) ov.click();
       return 'dialog-close';
+    }
+    /* 再往下是待办清单：Esc 收起，底下的页面不动 */
+    if (typeof immCloseQueue === 'function' && immQueueIsOpen()) {
+      if (e.stopPropagation) e.stopPropagation();
+      return immCloseQueue();
     }
   }
   return null;

@@ -193,7 +193,7 @@ test('打字/组合键/弹窗小卡在前/焦点在按钮/清单没开时不抢�
 test('清单文案带按键说法；不落键、不动既有入口、新增文案无架构词', () => {
   const g = load();
   const html = ev(g, `immQueueListUI([{ id: 'x', kind: 'ask', title: '店长来请示', speaker: { name: '何丽娜', role: '店长' } }])`);
-  expect(html).toContain('一件一件来，急的排在前面。↑↓ 选一件，回车打开。');
+  expect(html).toContain('一件一件来，急的排在前面。↑↓ 选一件，回车打开，Esc 收起。');
   expect(ev(g, 'IMMERSION_UI_READY')).toBe(true);
   expect(ev(g, 'typeof immOpenQueue')).toBe('function');
   expect(ev(g, 'typeof uiInstallKeys')).toBe('function'); // v2.74 手感照常

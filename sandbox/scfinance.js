@@ -565,6 +565,17 @@ function _scfHeal(s) {
   if (_scfNum(s.lastDay) == null) s.lastDay = _scfDay();
   if (_scfNum(s.lastTickDay) == null) s.lastTickDay = _scfDay();
   if (_scfNum(s.seq) == null) s.seq = 0;
+  /* 序号接续（v2.77）：seq 落后于已有票据/担保/日志号时
+   * 抬到最大后缀，新开的票不与旧票重号。 */
+  var maxSeq = 0;
+  var scanSeq = function (id) {
+    var m = /^(?:note-|guarantee-|scf)(\d+)$/.exec(String(id || ''));
+    if (m) maxSeq = Math.max(maxSeq, +m[1]);
+  };
+  s.notes.forEach(function (n) { scanSeq(n && n.id); });
+  s.guarantees.forEach(function (g) { scanSeq(g && g.id); });
+  s.log.forEach(function (e) { scanSeq(e && e.id); });
+  if (s.seq < maxSeq) s.seq = maxSeq;
   _scfHealAmountDraft(s); /* v2.70 记下的草稿残缺就清掉按没勾 */
   return s;
 }
@@ -693,6 +704,7 @@ function _scfDiscountPreview(amount, termDays) {
   return Math.round(amount * (1 - SCF_PARAMS.noteDiscountRate * termDays / 365));
 }
 function scfIssueNote(supplierId, amountYuan, termDays, opts) {
+  opts = opts || {};
   var suppliers = _scfSuppliers();
   if (!suppliers || !suppliers.length) {
     return { ok: false, reason: '供应商名单眼下读不到，这张票先不开。等供应链那边的名册摆出来再开。' };
@@ -735,6 +747,7 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   _scfLog(s, day, '向' + note.supName + '开了一张 ' + _scfMoney(amount) + ' 的承兑票据，' + term +
     ' 天后到期（第 ' + note.dueDay + ' 天）从账上兑付；这笔货款先延期，' + note.supName + '那边的关系也热络了些。', 0);
   _scfBump();
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, note: note, amountYuan: amount, exposureYuan: amount,
     discountPreviewYuan: _scfDiscountPreview(amount, term),
@@ -799,6 +812,7 @@ function _scfGuaranteesActive(s) {
   }, 0);
 }
 function scfSignGuarantee(storeId, amountYuan, opts) {
+  opts = opts || {};
   var stores = _scfFranchiseStores();
   if (!stores) return { ok: false, reason: '加盟店名单眼下读不到（暂无），担保先不签。' };
   var store = null;
@@ -846,6 +860,7 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
   _scfLog(s, day, '替' + g.storeName + '担保了一笔 ' + _scfMoney(amount) + ' 的贷款，担保期到第 ' + g.endDay +
     ' 天。担保费年化 1.5%，每季收 ' + _scfMoney(feeQ) + '；它要是还不上，公司要整笔代偿再向它追偿。', 0);
   _scfBump();
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, guarantee: g, amountYuan: amount, exposureYuan: amount,
     feePerQuarterYuan: feeQ,
@@ -1383,6 +1398,7 @@ function scfTrustDividendUI(totalDividendYuan) {
   return r;
 }
 function scfTrustDividend(totalDividendYuan, opts) {
+  opts = opts || {};
   var peek = _scfPeek();
   if (!peek || !peek.trust) return { ok: false, reason: '员工持股信托还没设立，没有份额可分红。' };
   var eq = _scfEquityStruct();
@@ -1435,6 +1451,7 @@ function scfTrustDividend(totalDividendYuan, opts) {
     t.divBaselineDay = Math.max(_scfNum(t.divBaselineDay) || 0, _scfDay());
   }
   _scfBump();
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   return { ok: true, trustShareYuan: res.trustShareYuan, paidOutYuan: res.paidOutYuan, poolYuan: res.poolYuan,
     matchedDividendDay: matched ? matched.day : null,
     text: '信托分红到账 ' + _scfMoney(res.trustShareYuan) + ' 进池，已分到员工手里 ' + _scfMoney(res.paidOutYuan) +

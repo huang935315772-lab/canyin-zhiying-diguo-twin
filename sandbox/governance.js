@@ -97,6 +97,7 @@ var GV_CANDIDATES = [
 /* 议案种类：major 的种类无论金额都要上会；投资看金额线 */
 var GV_KINDS = {
   invest:   { label: '大额投资', hist: '投资', alwaysMajor: false },
+  contingent: { label: '或有承诺', hist: '承诺', alwaysMajor: false },
   acquire:  { label: '收购',     hist: '收购', alwaysMajor: true },
   dividend: { label: '分红',     hist: '分红', alwaysMajor: true },
   equity:   { label: '股权变动', hist: '股权', alwaysMajor: true },
@@ -139,6 +140,18 @@ function _gvEnsure() {
   if (_gvNum(g.arrears) == null || g.arrears < 0) g.arrears = 0;
   if (_gvNum(g.lastDay) == null) g.lastDay = _gvDay();
   if (_gvNum(g.seq) == null) g.seq = 0;
+  /* 序号接续（v2.77）：seq 落后于已有议案/整改单号时抬
+   * 到最大后缀，新单号不与旧的撞号（读档恢复同口径）。 */
+  var maxSeq = 0;
+  var scanSeq = function (id) {
+    var m = /^gv[pf]-(\d+)$/.exec(String(id || ''));
+    if (m) maxSeq = Math.max(maxSeq, +m[1]);
+  };
+  g.proposals.forEach(function (p) { scanSeq(p && p.id); });
+  if (g.supervisory && Array.isArray(g.supervisory.findings)) {
+    g.supervisory.findings.forEach(function (f) { scanSeq(f && f.id); });
+  }
+  if (g.seq < maxSeq) g.seq = maxSeq;
   if (!Array.isArray(g.log)) g.log = [];
   return g;
 }
@@ -182,7 +195,8 @@ function gvIsMajor(kind, amount) {
   var def = GV_KINDS[kind];
   if (!def) return false;
   if (def.alwaysMajor) return true;
-  return kind === 'invest' && (_gvNum(amount) || 0) >= governanceMajorLineYuan();
+  return (kind === 'invest' || kind === 'contingent') &&
+    (_gvNum(amount) || 0) >= governanceMajorLineYuan();
 }
 
 /* ================= 1) 董事会构成 ================= */
@@ -211,7 +225,7 @@ function gvEstablishBoard() {
     seats: seats, nextMeetingDay: day + GV_PARAMS.meetingEveryDays, lastMeetingDay: null, meetingsHeld: 0 };
   _gvLog(g, '董事会立起来了：创始人、员工代表就座' +
     (seats[1].vacant ? '，投资人代表席位先空着' : '，投资人代表也到了') +
-    '。往后大额投资、收购、分红、股权变动都要先上会表决。');
+    '。往后大额投资、或有承诺、收购、分红、股权变动都要先上会表决。');
   _gvBump();
   return { ok: true, cost: cost, termEndDay: g.board.termEndDay, nextMeetingDay: g.board.nextMeetingDay };
 }
@@ -297,7 +311,7 @@ function gvReelectBoard() {
 function gvPropose(kind, title, amount) {
   var b = _gvBoard();
   if (!b) return { ok: false, reason: '先立董事会，议案才有地方上会。' };
-  if (!GV_KINDS[kind]) return { ok: false, reason: '议案种类不对：大额投资、收购、分红、股权变动或其他事项。' };
+  if (!GV_KINDS[kind]) return { ok: false, reason: '议案种类不对：大额投资、或有承诺、收购、分红、股权变动或其他事项。' };
   if (kind === 'majorline') return { ok: false, reason: '调整大事金额线单独提议：说清想把线调到多少，董事会表决通过才算数。' };
   title = String(title == null ? '' : title).trim();
   if (!title) return { ok: false, reason: '议案得有个说法，写清要办什么事。' };
@@ -545,6 +559,15 @@ function gvHoldBoardMeeting() {
  * 没立董事会 / 不是重大事项 → 放行（开局零变化）；
  * 立了董事会且是重大事项 → 须有一份已通过、未用过、未过期、金额
  * 够覆盖的同类议案，否则拦下并说清下一步。 */
+/* 或有承诺的四种说法（开承兑票据/签担保/给子公司授信/
+ * 跟供应商签框架协议）归同一类，与退居二线那道门同口径
+ * （v2.77：此前董事会这道认不出这四种说法，满线担保/承
+ * 兑没上会就办了）。 */
+function _gvMajorKind(kind) {
+  if (kind === 'acceptance' || kind === 'guarantee' ||
+      kind === 'credit' || kind === 'framework') return 'contingent';
+  return kind;
+}
 function _gvMajorGateHit(kind, amount) {
   var day = _gvToday();
   var g = _gvPeek();
@@ -552,7 +575,7 @@ function _gvMajorGateHit(kind, amount) {
     /* 议案提交时是什么类别、多少钱，表决通过后不许换：
      * 类别或金额被改过的通过记录不认，免得拿一份小事
      * 的通过去办大事。旧档议案没留这个记号的照旧认。 */
-    return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
+    return p && p.kind === kind && p.status === 'approved' && p.consumedDay == null &&
       (p.submittedKind == null || p.submittedKind === p.kind) &&
       (p.submittedAmount == null ||
         Math.round(_gvNum(p.submittedAmount) || 0) === Math.round(_gvNum(p.amount) || 0)) &&
@@ -577,8 +600,9 @@ function _gvMajorSpendWindow(kind) {
 }
 function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
+  kind = _gvMajorKind(kind);
   var def = GV_KINDS[kind];
-  if (!def) return { allowed: false, required: true, reason: '事项种类不对，先说清是大额投资、收购、分红还是股权变动。' };
+  if (!def) return { allowed: false, required: true, reason: '事项种类不对，先说清是大额投资、或有承诺、收购、分红还是股权变动。' };
   if (kind === 'majorline') return { allowed: false, required: true,
     reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
@@ -586,9 +610,11 @@ function governanceMajorGate(kind, amount) {
    * 加上这一笔满线，也按重大事项上会；议案金额须盖
    * 住这阵子同类事的总数，拆小了也躲不过去。 */
   var line = governanceMajorLineYuan();
-  var win = kind === 'invest' ? _gvMajorSpendWindow(kind)
+  var win = (kind === 'invest' || kind === 'contingent')
+    ? _gvMajorSpendWindow(kind)
     : { sumYuan: 0, count: 0, windowDays: 30 };
-  var aggregated = kind === 'invest' && amount > 0 && amount < line &&
+  var aggregated = (kind === 'invest' || kind === 'contingent') &&
+    amount > 0 && amount < line &&
     win.sumYuan > 0 && win.sumYuan + amount >= line;
   if (!gvIsMajor(kind, amount) && !aggregated) {
     return { allowed: true, required: false, aggregated: false,
@@ -609,7 +635,7 @@ function governanceMajorGate(kind, amount) {
     windowDays: win.windowDays, totalYuan: win.sumYuan + amount,
     needYuan: needYuan,
     reason: aggregated
-      ? '这笔大额投资单看只有 ' + _gvMoney(amount) + '，可这阵子同类事已经办了 ' +
+      ? '这笔' + def.label + '单看只有 ' + _gvMoney(amount) + '，可这阵子同类事已经办了 ' +
         win.count + ' 笔、共 ' + _gvMoney(win.sumYuan) + '，加上这一笔，近 ' +
         win.windowDays + ' 天同类事加起来已满线（共 ' + _gvMoney(needYuan) +
         '），拆成几笔办也算重大事项，须先上董事会表决通过才能执行：' +
@@ -641,32 +667,73 @@ function _gvGateTicketNew(kind, amount, awaitingConsume) {
     kind: kind, amountYuan: amount, day: _gvToday(),
     status: 'pending', awaitingConsume: !!awaitingConsume,
     proposal: null, proposalId: null, consumedDay: null,
-    spendRecorded: false };
+    spendRecorded: false, unattached: false };
   _gvGateTickets.push(t);
   if (_gvGateTickets.length > 200) {
     _gvGateTickets.splice(0, _gvGateTickets.length - 200);
   }
+  /* 办完这一轮就落定（v2.77）：执行处没办成时在同一次
+   * 办事里同步回滚，赶在这之前；办事结束还没回滚的，
+   * 不论执行处有没有主动落账，这笔账都算数——事后拿
+   * 着 opts 再撤、或不带凭据撤最近一笔，都撤不回已办
+   * 成的事，通过记录不能重用。 */
+  var settle = function () {
+    if (t.status === 'pending') {
+      t.status = 'committed';
+      t.awaitingConsume = false;
+    }
+  };
+  try {
+    if (typeof queueMicrotask === 'function') queueMicrotask(settle);
+    else if (typeof setTimeout === 'function') setTimeout(settle, 0);
+  } catch (e) {}
   return t;
 }
-function _gvGateTicketFind(ref) {
-  var id = null;
-  if (typeof ref === 'string') id = ref;
-  else if (ref && typeof ref === 'object') {
-    id = ref.gateTicket || ref.id || null;
+function _gvGateTicketById(id) {
+  for (var i = _gvGateTickets.length - 1; i >= 0; i--) {
+    if (_gvGateTickets[i].id === id) return _gvGateTickets[i];
   }
-  if (id) {
-    for (var i = _gvGateTickets.length - 1; i >= 0; i--) {
-      if (_gvGateTickets[i].id === id) return _gvGateTickets[i];
+  return null;
+}
+/* 从 opts 的凭据栈里摘掉这一张，栈顶恢复成外层那张
+ * （嵌套过门共用一份 opts 时内层不覆盖外层，v2.77）。 */
+function _gvGateTicketDetach(ref, t) {
+  if (!ref || typeof ref !== 'object' || !t) return;
+  if (Array.isArray(ref._gateTicketStack)) {
+    var ix = ref._gateTicketStack.indexOf(t.id);
+    if (ix >= 0) ref._gateTicketStack.splice(ix, 1);
+    ref.gateTicket = ref._gateTicketStack.length
+      ? ref._gateTicketStack[ref._gateTicketStack.length - 1] : null;
+  } else if (ref.gateTicket === t.id) {
+    ref.gateTicket = null;
+  }
+}
+function _gvGateTicketFind(ref) {
+  if (typeof ref === 'string') return _gvGateTicketById(ref);
+  if (ref && typeof ref === 'object') {
+    /* 凭据栈：嵌套过门时认栈顶还没落定的那张（内层先
+     * 撤/先落定，外层那张还在栈里）。 */
+    if (Array.isArray(ref._gateTicketStack) && ref._gateTicketStack.length) {
+      for (var i = ref._gateTicketStack.length - 1; i >= 0; i--) {
+        var t = _gvGateTicketById(ref._gateTicketStack[i]);
+        if (t && t.status === 'pending') return t;
+      }
+      return _gvGateTicketById(
+        ref._gateTicketStack[ref._gateTicketStack.length - 1]);
     }
+    var id = ref.gateTicket || ref.id || null;
+    if (id) return _gvGateTicketById(id);
+    /* opts 上凭据已被清掉（撤过/落定过/被拦下）：不再
+     * 退回去认别张凭据，防重复回滚误撤别笔。 */
     return null;
   }
-  /* opts 上凭据已被清掉（撤过/落定过/被拦下）：不再
-   * 退回去认别张凭据，防重复回滚误撤别笔。 */
-  if (ref && typeof ref === 'object' && 'gateTicket' in ref) return null;
-  /* 没带凭据时认最近一张还没落定的：执行处没把 opts
-   * 传进来时也撤得掉刚过门这一笔。 */
+  /* 没带凭据（v2.77）：只认执行处根本没把 opts 传进来
+   * 的那张（凭据没挂到任何人手里，失败回滚只能这样
+   * 撤）；挂在 opts 上的凭据不带凭据撤不动，免得事后
+   * 误撤/重用别笔已办成的账。 */
   for (var j = _gvGateTickets.length - 1; j >= 0; j--) {
-    if (_gvGateTickets[j].status === 'pending') return _gvGateTickets[j];
+    if (_gvGateTickets[j].status === 'pending' &&
+        _gvGateTickets[j].unattached) return _gvGateTickets[j];
   }
   return null;
 }
@@ -679,9 +746,7 @@ function governanceMajorGateCommit(ref) {
   }
   t.status = 'committed';
   t.awaitingConsume = false;
-  if (ref && typeof ref === 'object' && ref.gateTicket === t.id) {
-    ref.gateTicket = null;
-  }
+  _gvGateTicketDetach(ref, t);
   return { ok: true, committed: true, kind: t.kind, amountYuan: t.amountYuan };
 }
 /* 没办成撤账：通过记录恢复、同类累计撤这一笔。只撤
@@ -689,9 +754,7 @@ function governanceMajorGateCommit(ref) {
 function governanceMajorGateRollback(ref) {
   var t = _gvGateTicketFind(ref);
   if (!t) return { ok: true, rolledBack: false, already: true };
-  if (ref && typeof ref === 'object' && ref.gateTicket === t.id) {
-    ref.gateTicket = null;
-  }
+  _gvGateTicketDetach(ref, t);
   if (t.status !== 'pending') {
     return { ok: true, rolledBack: false, already: true, status: t.status };
   }
@@ -736,6 +799,7 @@ function governanceMajorGateRollback(ref) {
  * 反而能拿去用第二遍。 */
 function gvConsumeMajor(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
+  kind = _gvMajorKind(kind);
   var gate = governanceMajorGate(kind, amount);
   if (!gate.allowed) return { ok: false, reason: gate.reason, required: gate.required };
   if (!gate.required) return { ok: true, required: false, reason: gate.reason };
@@ -775,9 +839,11 @@ function gvConsumeMajor(kind, amount) {
  * 这里只管创始人那道），这一笔记进同类累计的账（只
  * 有真去办才记，预览走 probe 只看不记、不销账）。
  * 没立董事会、没退居二线、没到线，照旧放行。 */
-var GV_BOARD_GATE_KINDS = { invest: true, acquire: true, dividend: true, equity: true };
+var GV_BOARD_GATE_KINDS = { invest: true, contingent: true, acquire: true, dividend: true, equity: true };
 function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
-  opts = opts || {};
+  kind = _gvMajorKind(kind);
+  var optsGiven = !!(opts && typeof opts === 'object');
+  opts = optsGiven ? opts : {};
   cfg = cfg || {};
   var amount = Math.round(_gvNum(amountYuan) || 0);
   var probe = !!opts.probe;
@@ -825,7 +891,11 @@ function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
   }
   if (founderBlock) blocks.push(founderBlock);
   if (blocks.length) {
-    if (!probe) { try { opts.gateTicket = null; } catch (e) {} }
+    /* 被拦不发凭据，也不清 opts 上外层那张（嵌套时外层
+     * 还没办完）；没挂过凭据的 opts 标空，防事后误认。 */
+    if (!probe && optsGiven && !Array.isArray(opts._gateTicketStack)) {
+      try { opts.gateTicket = null; } catch (e) {}
+    }
     var out = { ok: false,
       blockedBy: blocks.map(function (b) { return b.by; }),
       majorKind: kind, amountYuan: amount,
@@ -858,13 +928,18 @@ function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
    * 销、原样留着。 */
   var ticket = _gvGateTicketNew(kind, amount,
     cfg.boardConsume === false);
-  try { opts.gateTicket = ticket.id; } catch (e) {}
+  ticket.unattached = !optsGiven;
+  try {
+    if (!Array.isArray(opts._gateTicketStack)) opts._gateTicketStack = [];
+    opts._gateTicketStack.push(ticket.id);
+    opts.gateTicket = ticket.id;
+  } catch (e) { ticket.unattached = true; }
   if (cfg.boardConsume !== false && boardGate && boardGate.required) {
     _gvLastConsumedProposal = null;
     var consumed = gvConsumeMajor(kind, amount);
     if (!consumed.ok) {
       ticket.status = 'rolledBack';
-      try { opts.gateTicket = null; } catch (e) {}
+      _gvGateTicketDetach(opts, ticket);
       return { ok: false, blockedBy: ['board'], majorKind: kind,
         amountYuan: amount,
         reason: consumed.reason ||
@@ -2025,7 +2100,7 @@ function governanceHTML() {
   if (!ov.board) {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
       '眼下公司的大事都由你一个人拍板。立起董事会，创始人、投资人代表、员工代表坐到一张桌上，' +
-      '再请独立董事把关；往后大额投资、收购、分红、股权变动都要先上会表决，通过了才能办。' +
+      '再请独立董事把关；往后大额投资、或有承诺、收购、分红、股权变动都要先上会表决，通过了才能办。' +
       '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，这条线也得等董事会立起来、表决通过才能调。' +
       '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +

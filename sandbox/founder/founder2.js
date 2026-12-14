@@ -4245,6 +4245,10 @@ function _fdr2MajorMattersView(succ) {
  * 由 fdr2NoteMajorSpend 记一笔，被拦下没确认的不记、
  * 先看一眼的预览不记，免得看一眼就把账刷花。没退
  * 居二线、也没立董事会时一概不记，开局零变化。 */
+/* 单笔记账上限只钳不丢（v2.77）：超大额真办了就得进账，
+ * 钳到这个数仍远满大事线，下一笔拆分照样拦得住；记账
+ * 与读账同一口径。 */
+var FDR2_MAJOR_SPEND_AMT_MAX = 1000000000000;
 function _fdr2MajorSpendClean(raw) {
   if (!Array.isArray(raw)) return [];
   var today = _fdrDay();
@@ -4257,18 +4261,74 @@ function _fdr2MajorSpendClean(raw) {
     var amt = (typeof e.amountYuan === 'number' && isFinite(e.amountYuan))
       ? Math.round(e.amountYuan) : null;
     if (day == null || day < 0 || day > today) return;
-    if (amt == null || amt <= 0 || amt > 100000000) return;
-    var entry = { day: day, kind: def.kind, amountYuan: amt };
+    if (amt == null || amt <= 0) return;
+    var entry = { day: day, kind: def.kind,
+      amountYuan: Math.min(amt, FDR2_MAJOR_SPEND_AMT_MAX) };
+    /* 折叠条目（v2.77）：条数超上限时旧笔折进一条，金额
+     * 与笔数都留着（folded = 折了几笔），不静默丢金额。 */
+    if (typeof e.folded === 'number' && isFinite(e.folded) && e.folded > 1) {
+      entry.folded = Math.min(1000000, Math.round(e.folded));
+    }
     /* v2.75 过门先记的这一笔带个记号：事后没办成时凭记号
      * 只撤这一笔，同日同类同金额的别笔不动。旧档没有记号
-     * 照旧认，记号写坏的只丢记号、这笔账照记。 */
+     * 照旧认，记号写坏的只丢记号、这笔账照记。折叠条目
+     * 带记号清单（每张记号各自的金额），撤哪张减哪张。 */
     if (typeof e.ticket === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(e.ticket)) {
       entry.ticket = e.ticket;
+    }
+    if (Array.isArray(e.tickets)) {
+      var tks = [];
+      e.tickets.forEach(function (tk) {
+        if (!tk || typeof tk !== 'object') return;
+        if (typeof tk.ticket !== 'string' ||
+            !/^[A-Za-z0-9_-]{1,64}$/.test(tk.ticket)) return;
+        var ta = (typeof tk.amountYuan === 'number' && isFinite(tk.amountYuan))
+          ? Math.round(tk.amountYuan) : null;
+        if (ta == null || ta <= 0) return;
+        tks.push({ ticket: tk.ticket,
+          amountYuan: Math.min(ta, FDR2_MAJOR_SPEND_AMT_MAX) });
+      });
+      if (tks.length) entry.tickets = tks.slice(-200);
     }
     out.push(entry);
   });
   out.sort(function (a, b) { return a.day - b.day; });
-  return out.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+  /* 条数超上限不截断丢金额（v2.77）：先把同日同类的旧笔
+   * 折成一条（日子不变、金额笔数相加）；还超就把最旧的
+   * 同类两笔折一条，日子取较晚那天——金额在窗口里只会
+   * 多留几天、不会提前掉出，刷小额挤不掉大额那笔。 */
+  var max = FDR2_PARAMS.succession.majorSpendLogMax;
+  var foldPair = function (i, j) {
+    var a = out[i], b = out[j];
+    var tks = [];
+    [a, b].forEach(function (e) {
+      if (e.tickets) tks = tks.concat(e.tickets);
+      else if (e.ticket) tks.push({ ticket: e.ticket, amountYuan: e.amountYuan });
+    });
+    var merged = { day: Math.max(a.day, b.day), kind: a.kind,
+      amountYuan: Math.min(FDR2_MAJOR_SPEND_AMT_MAX,
+        a.amountYuan + b.amountYuan),
+      folded: (a.folded || 1) + (b.folded || 1) };
+    if (tks.length) merged.tickets = tks.slice(-200);
+    out.splice(j, 1);
+    out[i] = merged;
+  };
+  while (out.length > max) {
+    var done = false;
+    for (var i = 0; i < out.length && !done; i++) {
+      for (var j = i + 1; j < out.length; j++) {
+        if (out[j].kind === out[i].kind && out[j].day === out[i].day) {
+          foldPair(i, j); done = true; break;
+        }
+      }
+    }
+    if (done) continue;
+    for (var k = 1; k < out.length; k++) {
+      if (out[k].kind === out[0].kind) { foldPair(0, k); done = true; break; }
+    }
+    if (!done) foldPair(0, 1); /* 两类各一条还超上限不会发生，兜底折最旧两笔 */
+  }
+  return out;
 }
 /* 近 30 天同类已办多少（只读现算，不落键）：日子在
  * 窗口外（满 30 天以前）的不算，过期自然掉出。 */
@@ -4282,7 +4342,7 @@ function fdr2MajorSpendWindow(kind) {
   log.forEach(function (e) {
     if (e.kind === def.kind && today - e.day < win.windowDays) {
       win.sumYuan += e.amountYuan;
-      win.count += 1;
+      win.count += (e.folded || 1);
     }
   });
   return win;
@@ -4320,13 +4380,14 @@ function fdr2NoteMajorSpend(kind, amountYuan, ticketId) {
   var v = _fdr2Ensure();
   var log = _fdr2MajorSpendClean(v.legacy.succession.majorSpendLog)
     .filter(function (e) { return today - e.day < winDays; });
+  amount = Math.min(amount, FDR2_MAJOR_SPEND_AMT_MAX);
   var entry = { day: today, kind: def.kind, amountYuan: amount };
   if (typeof ticketId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(ticketId)) {
     entry.ticket = ticketId;
   }
   log.push(entry);
-  v.legacy.succession.majorSpendLog =
-    log.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
+  /* 超条数上限走清洗折叠，金额不丢（v2.77） */
+  v.legacy.succession.majorSpendLog = _fdr2MajorSpendClean(log);
   _fdrEmit();
   var win = fdr2MajorSpendWindow(def.kind);
   return { ok: true, recorded: true, kind: def.kind, amountYuan: amount,
@@ -4348,22 +4409,40 @@ function fdr2RollbackMajorSpend(ticketId) {
   var peek = _fdr2Peek();
   var log = _fdr2MajorSpendClean(
     peek.legacy.succession.majorSpendLog);
-  var idx = -1;
-  for (var i = log.length - 1; i >= 0; i--) {
+  var idx = -1, tkAmt = null;
+  for (var i = log.length - 1; i >= 0 && idx < 0; i--) {
     if (log[i].ticket === ticketId) { idx = i; break; }
+    var tks = log[i].tickets || [];
+    for (var j = tks.length - 1; j >= 0; j--) {
+      if (tks[j].ticket === ticketId) {
+        idx = i; tkAmt = tks[j].amountYuan;
+        tks.splice(j, 1);
+        break;
+      }
+    }
   }
   if (idx < 0) {
     return { ok: true, removed: false, already: true,
       reason: '这一笔不在同类累计账上，不用再撤。' };
   }
   var removed = log[idx];
-  log.splice(idx, 1);
+  var removedAmt = removed.amountYuan;
+  if (tkAmt != null && (removed.folded || 1) > 1) {
+    /* 折叠条目只减这一张记号那笔，余下的账照留（v2.77） */
+    removedAmt = tkAmt;
+    removed.amountYuan -= tkAmt;
+    removed.folded -= 1;
+    if (removed.amountYuan <= 0 || removed.folded <= 0) log.splice(idx, 1);
+    else if (removed.folded === 1) delete removed.folded;
+  } else {
+    log.splice(idx, 1);
+  }
   var v = _fdr2Ensure();
   v.legacy.succession.majorSpendLog = log;
   _fdrEmit();
   var win = fdr2MajorSpendWindow(removed.kind);
   return { ok: true, removed: true, kind: removed.kind,
-    amountYuan: removed.amountYuan,
+    amountYuan: removedAmt,
     windowSumYuan: win.sumYuan, windowCount: win.count,
     windowDays: win.windowDays };
 }

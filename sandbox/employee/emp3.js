@@ -162,6 +162,14 @@ var EMP3_RECRUIT_RAMP_DAYS = 7;
 var EMP3_RECRUIT_RAMP_START = 0.7;
 var EMP3_RECRUIT_SALARY_BASE = { chef: 6500, cashier: 4500, server: 4500 };
 var EMP3_RECRUIT_LOG_MAX = 12;
+var EMP3_RECRUIT_VAC_MAX = 30;        // 一家店最多记这么多缺口
+var EMP3_RECRUIT_TARGET_MAX = 200;    // 编制人数清洗上限（残缺档大数不挂死）
+/* 缺口顶班加班费（v2.77 因果联动）：缺口持续未补，在岗的
+ * 人顶班，按缺口人数×每人每天这么多真扣现金；一家店一天
+ * 封顶这么多。只扣现金这一处，不另乘来客——人累招呼慢
+ * 已经走满意度那一条链，这里不双计。没缺口一分不扣。 */
+var EMP3_OVERTIME_PER_GAP_YUAN = 120;
+var EMP3_OVERTIME_STORE_DAY_MAX_YUAN = 600;
 var EMP3_READY = false;
 
 /* ---- 运行时缓冲（模块级，不进存档） ---- */
@@ -271,7 +279,8 @@ function emp3State() {
     /* 招聘（v2.76）：老档没有这一块时补空形状，缺口由在岗名单与
      * 编制的差推出（见 _recruitReconcile），不丢档、不凭空补人。 */
     if (!e.recruit || typeof e.recruit !== 'object') e.recruit = { seq: 0, stores: {} };
-    if (typeof e.recruit.seq !== 'number') e.recruit.seq = 0;
+    if (typeof e.recruit.seq !== 'number' || !isFinite(e.recruit.seq) || e.recruit.seq < 0) e.recruit.seq = 0;
+    else e.recruit.seq = Math.floor(e.recruit.seq);
     if (!e.recruit.stores || typeof e.recruit.stores !== 'object') e.recruit.stores = {};
   }
   return s2.emp3;
@@ -369,7 +378,7 @@ function _emp3StaffOf(storeId) {
 function _emp3FindEmp(storeId, empId) {
   var l = _emp3StaffOf(storeId);
   if (!l) return null;
-  for (var i = 0; i < l.length; i++) if (l[i].id === empId) return l[i];
+  for (var i = 0; i < l.length; i++) if (l[i] && l[i].id === empId) return l[i];
   return null;
 }
 
@@ -475,11 +484,15 @@ function _emp3SatInit(storeId, seq) {
 }
 function _emp3SatValid(v) { return typeof v === 'number' && isFinite(v); }
 function _emp3SatEnsureOne(storeId, e, fallbackSeq) {
-  if (!e) return null;
+  if (!e || typeof e !== 'object') return null;
   if (!_emp3SatValid(e.satisfaction)) {
-    var seq = (typeof e.seq === 'number') ? e.seq
+    var seq = (typeof e.seq === 'number' && isFinite(e.seq)) ? e.seq
       : (typeof fallbackSeq === 'number' ? fallbackSeq : 0);
     e.satisfaction = _emp3SatInit(storeId != null ? storeId : e.storeId, seq);
+  } else {
+    /* 越界收回（v2.77）：9999/-999 这类残缺值钳回 5–98，
+     * 平均分不念天价、走人线也不被越界值骗过。 */
+    e.satisfaction = _emp3Clamp(e.satisfaction, EMP3_SAT_MIN, EMP3_SAT_MAX);
   }
   return e.satisfaction;
 }
@@ -537,7 +550,10 @@ function _emp3TargetCounts(staffN) {
 }
 function _emp3CountRoles(list) {
   var c = { manager: 0, chef: 0, cashier: 0, server: 0 };
-  for (var i = 0; i < list.length; i++) if (c[list[i].role] != null) c[list[i].role]++;
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
+    if (e && typeof e === 'object' && c[e.role] != null) c[e.role]++;
+  }
   return c;
 }
 
@@ -547,21 +563,109 @@ function _emp3CountRoles(list) {
  * （没有为 null），log = 最近几条招聘消息（有上限）。
  * 缺口只由三件事关闭：录用新人、编制调低到与在岗齐平、老档推导
  * 时发现其实不缺。打开详情 / emp3EnsureStore 只对账、不补人。 */
+/* 能招的岗位只有这三种：店长缺了不算招聘缺口（ensure 直
+ * 接补齐），其余写法一律不是缺口（v2.77）。 */
+function _recruitRoleValid(role) {
+  return role === 'chef' || role === 'cashier' || role === 'server';
+}
+/* 候选人数值清洗（v2.77）：手艺钳回生成区间、期望月薪钳
+ * 回该岗位寻常范围、培训费按月薪一半重算下限——改坏的
+ * 候选人不能以手艺 99999、月薪负数、培训费 ¥1 入职。
+ * 岗位/店号对不上的候选人整位丢弃。 */
+function _recruitCleanCandidate(c, storeId) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  if (!_recruitRoleValid(c.role)) return null;
+  if (c.storeId != null && String(c.storeId) !== String(storeId)) return null;
+  if (typeof c.id !== 'string' || !c.id) return null;
+  var skillLo = c.role === 'chef' ? EMP3_SKILL_CHEF_LO : EMP3_SKILL_FRONT_LO;
+  var skillHi = skillLo + (c.role === 'chef'
+    ? EMP3_SKILL_CHEF_SPAN : EMP3_SKILL_FRONT_SPAN) - 1;
+  c.skill = (typeof c.skill === 'number' && isFinite(c.skill))
+    ? Math.round(_emp3Clamp(c.skill, skillLo, skillHi)) : skillLo;
+  c.expYears = (typeof c.expYears === 'number' && isFinite(c.expYears))
+    ? Math.round(_emp3Clamp(c.expYears, 0, 8)) : 0;
+  var base = EMP3_RECRUIT_SALARY_BASE[c.role];
+  var salLo = Math.round(base * 0.7 / 100) * 100;
+  var salHi = Math.round(base * 1.4 / 100) * 100;
+  c.salaryYuan = (typeof c.salaryYuan === 'number' && isFinite(c.salaryYuan))
+    ? Math.round(_emp3Clamp(c.salaryYuan, salLo, salHi) / 100) * 100 : base;
+  var feeFloor = Math.round(c.salaryYuan / 2);
+  c.trainFeeYuan = (typeof c.trainFeeYuan === 'number' &&
+      isFinite(c.trainFeeYuan) && c.trainFeeYuan >= feeFloor)
+    ? Math.round(c.trainFeeYuan) : feeFloor;
+  if (typeof c.name !== 'string' || !c.name) c.name = '候选人';
+  c.roleName = _emp3RoleName(c.role);
+  if (c.storeId == null) c.storeId = storeId;
+  if (typeof c.vacIx !== 'number' || !isFinite(c.vacIx) || c.vacIx < 0) c.vacIx = 0;
+  else c.vacIx = Math.floor(c.vacIx);
+  return c;
+}
+/* 招聘状态清洗集中一处（v2.77）：残缺旧档打开不崩、不软
+ * 锁、不挂死——编制大数钳住、缺口只留能招的岗位、发布
+ * 状态/到店日写坏的整轮清掉可重发（缺口保留）、候选人
+ * 逐位清洗、序号写坏回 0。正常档逐字不变。 */
 function _recruitStoreState(e3, storeId, create) {
   if (!e3 || storeId == null) return null;
+  if (!e3.recruit || typeof e3.recruit !== 'object') {
+    e3.recruit = { seq: 0, stores: {} };
+  }
+  if (typeof e3.recruit.seq !== 'number' || !isFinite(e3.recruit.seq) ||
+      e3.recruit.seq < 0) e3.recruit.seq = 0;
+  if (!e3.recruit.stores || typeof e3.recruit.stores !== 'object') {
+    e3.recruit.stores = {};
+  }
   var rs = e3.recruit.stores[storeId];
-  if (!rs || typeof rs !== 'object') {
+  if (!rs || typeof rs !== 'object' || Array.isArray(rs)) {
     if (!create) return null;
     rs = e3.recruit.stores[storeId] = {
       seededTarget: null, vacancies: [], posting: null, log: [], hireSeq: 0,
     };
   }
+  /* 编制：有限整数钳 [0, 上限]，写坏置 null 走老档推导 */
+  if (typeof rs.seededTarget === 'number' && isFinite(rs.seededTarget)) {
+    rs.seededTarget = Math.round(_emp3Clamp(rs.seededTarget, 0,
+      EMP3_RECRUIT_TARGET_MAX));
+  } else {
+    rs.seededTarget = null;
+  }
   if (!Array.isArray(rs.vacancies)) rs.vacancies = [];
+  rs.vacancies = rs.vacancies.filter(function (v) {
+    return v && typeof v === 'object' && _recruitRoleValid(v.role);
+  }).slice(0, EMP3_RECRUIT_VAC_MAX);
+  rs.vacancies.forEach(function (v) {
+    if (typeof v.sinceDay !== 'number' || !isFinite(v.sinceDay)) {
+      v.sinceDay = _emp3Day();
+    }
+  });
   if (!Array.isArray(rs.log)) rs.log = [];
-  if (rs.posting != null && typeof rs.posting !== 'object') rs.posting = null;
-  if (typeof rs.hireSeq !== 'number') rs.hireSeq = 0;
-  if (rs.vacancies.length > 30) rs.vacancies.length = 30;
+  rs.log = rs.log.filter(function (e) {
+    return e && typeof e === 'object' && typeof e.text === 'string';
+  });
   if (rs.log.length > EMP3_RECRUIT_LOG_MAX) rs.log.splice(0, rs.log.length - EMP3_RECRUIT_LOG_MAX);
+  if (typeof rs.hireSeq !== 'number' || !isFinite(rs.hireSeq) || rs.hireSeq < 0) {
+    rs.hireSeq = 0;
+  } else {
+    rs.hireSeq = Math.floor(rs.hireSeq);
+  }
+  var p = rs.posting;
+  if (p != null) {
+    if (typeof p !== 'object' || Array.isArray(p) ||
+        (p.status !== 'waiting' && p.status !== 'arrived') ||
+        typeof p.arriveDay !== 'number' || !isFinite(p.arriveDay)) {
+      rs.posting = null; /* 状态对不上整轮清掉，缺口还在可重发 */
+    } else {
+      if (!Array.isArray(p.candidates)) p.candidates = [];
+      p.candidates = p.candidates.map(function (c) {
+        return _recruitCleanCandidate(c, storeId);
+      }).filter(Boolean).slice(0, EMP3_RECRUIT_VAC_MAX * EMP3_RECRUIT_CAND_PER_VAC);
+      if (typeof p.feeYuan !== 'number' || !isFinite(p.feeYuan) || p.feeYuan < 0) {
+        p.feeYuan = 0;
+      }
+      if (typeof p.publishedDay !== 'number' || !isFinite(p.publishedDay)) {
+        p.publishedDay = p.arriveDay;
+      }
+    }
+  }
   return rs;
 }
 function _recruitLog(rs, day, text) {
@@ -572,6 +676,10 @@ function _recruitLog(rs, day, text) {
 /* 按岗位差推缺口角色（厨师→收银→服务员；店长缺了不算招聘缺口，
  * 由 emp3EnsureStore 直接补齐——店长去留不走走人这条路）。 */
 function _recruitInferRoles(list, staffN, want) {
+  want = (typeof want === 'number' && isFinite(want))
+    ? Math.max(0, Math.min(EMP3_RECRUIT_VAC_MAX, Math.floor(want))) : 0;
+  staffN = (typeof staffN === 'number' && isFinite(staffN))
+    ? Math.max(0, Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(staffN))) : 0;
   var target = _emp3TargetCounts(staffN);
   var counts = _emp3CountRoles(list);
   var roles = [];
@@ -592,6 +700,8 @@ function _recruitInferRoles(list, staffN, want) {
  *   缺口）：少的几人按岗位差补记成缺口，同样不自动补人；
  * - 编制调低到与在岗齐平或更低：多记的缺口划掉。 */
 function _recruitReconcile(e3, store, list, staffN) {
+  staffN = (typeof staffN === 'number' && isFinite(staffN) && staffN > 0)
+    ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(staffN)) : list.length;
   var rs = _recruitStoreState(e3, store.id, true);
   if (!list.length) {
     rs.seededTarget = staffN;
@@ -607,13 +717,13 @@ function _recruitReconcile(e3, store, list, staffN) {
     var gap0 = Math.max(0, staffN - list.length - mgrDeficit);
     if (gap0 > rs.vacancies.length) {
       var roles0 = _recruitInferRoles(list, staffN, gap0 - rs.vacancies.length);
-      for (var i0 = 0; i0 < roles0.length; i0++) rs.vacancies.push({ role: roles0[i0], sinceDay: day });
+      for (var i0 = 0; i0 < roles0.length && rs.vacancies.length < EMP3_RECRUIT_VAC_MAX; i0++) rs.vacancies.push({ role: roles0[i0], sinceDay: day });
     }
   } else {
     var expected = rs.seededTarget - rs.vacancies.length - mgrDeficit;
     if (list.length < expected) {
       var roles1 = _recruitInferRoles(list, rs.seededTarget, expected - list.length);
-      for (var i1 = 0; i1 < roles1.length; i1++) rs.vacancies.push({ role: roles1[i1], sinceDay: day });
+      for (var i1 = 0; i1 < roles1.length && rs.vacancies.length < EMP3_RECRUIT_VAC_MAX; i1++) rs.vacancies.push({ role: roles1[i1], sinceDay: day });
     }
     rs.seededTarget = staffN;
   }
@@ -625,7 +735,7 @@ function _recruitNoteVacancy(storeId, role, day) {
   var e3 = emp3State();
   if (!e3 || storeId == null) return;
   var rs = _recruitStoreState(e3, storeId, true);
-  if (rs.vacancies.length < 30) rs.vacancies.push({ role: role, sinceDay: day });
+  if (_recruitRoleValid(role) && rs.vacancies.length < EMP3_RECRUIT_VAC_MAX) rs.vacancies.push({ role: role, sinceDay: day });
 }
 /* 新人上手期：到岗头 7 天手艺有效值从七成渐进到十成；老员工与
  * 播种生成的员工没有 hireDay，有效值就是本人手艺（开局零变化）。 */
@@ -639,13 +749,41 @@ function emp3EffectiveSkill(e, day) {
     + (1 - EMP3_RECRUIT_RAMP_START) * _emp3Clamp(age, 0, EMP3_RECRUIT_RAMP_DAYS) / EMP3_RECRUIT_RAMP_DAYS;
   return Math.round(e.skill * f * 10) / 10;
 }
+/* 个体数值清洗（v2.77）：在手单数钳 [0, 每人上限] 整数
+ * （负数不能超接单）、疲劳/手艺有限钳 [0,100]（NaN 不
+ * 让全店厨师永不接单）、序号写坏回 0。正常个体不变。 */
+function _emp3CleanEmp(e) {
+  if (!e || typeof e !== 'object') return e;
+  e.activeOrders = (typeof e.activeOrders === 'number' && isFinite(e.activeOrders))
+    ? Math.round(_emp3Clamp(e.activeOrders, 0, EMP3_MAX_ORDERS_PER_CHEF)) : 0;
+  e.fatigue = (typeof e.fatigue === 'number' && isFinite(e.fatigue))
+    ? _emp3Clamp(e.fatigue, 0, 100) : EMP3_FATIGUE_INIT_LO;
+  e.skill = (typeof e.skill === 'number' && isFinite(e.skill))
+    ? _emp3Clamp(e.skill, 0, 100) : 50;
+  if (typeof e.seq !== 'number' || !isFinite(e.seq) || e.seq < 0) e.seq = 0;
+  if (typeof e.dishesDone !== 'number' || !isFinite(e.dishesDone) || e.dishesDone < 0) {
+    e.dishesDone = 0;
+  }
+  return e;
+}
 function emp3EnsureStore(store) {
   if (!store || store.id == null) return null;
   var e3 = emp3State();
   if (!e3) return null;
-  var staffN = (typeof store.staff === 'number' && store.staff > 0) ? Math.floor(store.staff) : 10;
+  var staffN = (typeof store.staff === 'number' && isFinite(store.staff) && store.staff > 0)
+    ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(store.staff)) : 10;
   var list = e3.staff[store.id];
   if (!Array.isArray(list)) list = e3.staff[store.id] = [];
+  /* 名单空条目/岗位写坏的条目清掉（v2.77），其余逐人清洗 */
+  for (var ci = list.length - 1; ci >= 0; ci--) {
+    var ce = list[ci];
+    if (!ce || typeof ce !== 'object' || Array.isArray(ce) ||
+        (ce.role !== 'manager' && !_recruitRoleValid(ce.role))) {
+      list.splice(ci, 1);
+    } else {
+      _emp3CleanEmp(ce);
+    }
+  }
   var target = _emp3TargetCounts(staffN);
   /* 班次：先给老档个体幂等补齐（已有不动），再据此给新个体选班。
    * 店里还没有店长时预留一个早班名额计数（店长在本轮补齐末尾生成，
@@ -740,7 +878,8 @@ function _emp3CoverExists(list, exceptId) {
   if (!list) return false;
   for (var i = 0; i < list.length; i++) {
     var c = list[i];
-    if (c.role !== 'chef' || c.id === exceptId) continue;
+    if (!c || c.role !== 'chef' || c.id === exceptId) continue;
+    _emp3CleanEmp(c);
     if ((c.state === 'idle' || c.state === 'cooking') && c.activeOrders < EMP3_MAX_ORDERS_PER_CHEF) return true;
   }
   return false;
@@ -766,7 +905,8 @@ function emp3AssignCook(store, order) {
     var best = null, bestScore = -Infinity;
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
-      if (c.role !== 'chef') continue;
+      if (!c || c.role !== 'chef') continue;
+      _emp3CleanEmp(c);
       if (c.state !== 'idle' && c.state !== 'cooking') continue;
       if (c.activeOrders >= EMP3_MAX_ORDERS_PER_CHEF) continue;
       var score = (left > 0) ? emp3EffectiveSkill(c) : (emp3EffectiveSkill(c) - 0.5 * c.fatigue);
@@ -853,7 +993,8 @@ function _emp3BestIdle(list, role) {
   var best = null, bestScore = -Infinity;
   for (var i = 0; i < list.length; i++) {
     var e = list[i];
-    if (e.role !== role) continue;
+    if (!e || e.role !== role) continue;
+    _emp3CleanEmp(e);
     if (e.state !== 'idle' || e.activeOrders > 0) continue;
     var score = emp3EffectiveSkill(e) - 0.5 * e.fatigue;
     if (score > bestScore || (score === bestScore && best && e.seq < best.seq)) { best = e; bestScore = score; }
@@ -1359,9 +1500,42 @@ function emp3DayClose(day) {
        * 出口，人走了不再另乘来客。 */
       var satList = _emp3StaffOf(st.id);
       if (satList && satList.length) {
-        var satTarget = (typeof st.staff === 'number' && st.staff > 0)
-          ? Math.floor(st.staff) : satList.length;
+        var satTarget = (typeof st.staff === 'number' && isFinite(st.staff) && st.staff > 0)
+          ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(st.staff)) : satList.length;
         var understaffed = satList.length < satTarget;
+        /* 缺口顶班加班费（v2.77 因果联动）：今天店里就缺着
+         * 人（走人是今晚的事，不算今天的缺口），在岗的人顶
+         * 班，按缺口人数真扣现金、一天封顶；只扣现金这一
+         * 处，人累招呼慢已走满意度链，不另乘来客、不双计。
+         * 没缺口一分不扣（开局零变化）；现金不够付多少记
+         * 多少、欠的在日汇总里明说，不把现金扣成负数。 */
+        var mgrDef = _emp3CountRoles(satList).manager < 1 ? 1 : 0;
+        var gapToday = Math.max(0, satTarget - satList.length - mgrDef);
+        var overtimeDue = _recruitOvertimeYuan(gapToday);
+        if (overtimeDue > 0) {
+          var overtimePay = Math.min(overtimeDue,
+            Math.max(0, Math.floor(_recruitCash())));
+          var overtimePaid = 0;
+          if (overtimePay > 0 && _recruitSpend(overtimePay,
+              '缺口顶班加班费（' + (st.name || '门店') + '缺 ' + gapToday + ' 人）')) {
+            overtimePaid = overtimePay;
+          }
+          if (ds) {
+            ds.overtimeGap = gapToday;
+            ds.overtimeDueYuan = overtimeDue;
+            ds.overtimeYuan = overtimePaid;
+          }
+          var rsOt = _recruitStoreState(e3, st.id, false);
+          if (rsOt) {
+            _recruitLog(rsOt, day, '店里缺 ' + gapToday +
+              ' 人，在岗的人顶班，今天加班费 ¥' +
+              overtimePaid.toLocaleString() + ' 已从账上扣' +
+              (overtimePaid < overtimeDue
+                ? '（应付 ¥' + overtimeDue.toLocaleString() +
+                  '，账上现金不够，余下的先欠着）' : '') +
+              '；人补齐就停。');
+          }
+        }
         for (var sj = 0; sj < satList.length; sj++) {
           _emp3SatDayDrift(satList[sj], understaffed);
         }
@@ -1651,15 +1825,27 @@ function _recruitSpend(yuan, why) {
 }
 function _recruitFee(vacancies) {
   var fee = 0;
-  for (var i = 0; i < vacancies.length; i++) fee += EMP3_RECRUIT_FEE_YUAN[vacancies[i].role] || 800;
+  for (var i = 0; i < vacancies.length; i++) {
+    var v = vacancies[i];
+    if (v && _recruitRoleValid(v.role)) fee += EMP3_RECRUIT_FEE_YUAN[v.role];
+  }
   return fee;
 }
 function _recruitWaitDays(vacancies) {
   var wait = 0;
   for (var i = 0; i < vacancies.length; i++) {
-    wait = Math.max(wait, EMP3_RECRUIT_WAIT_DAYS[vacancies[i].role] || 2);
+    var v = vacancies[i];
+    if (v && _recruitRoleValid(v.role)) {
+      wait = Math.max(wait, EMP3_RECRUIT_WAIT_DAYS[v.role]);
+    }
   }
   return wait;
+}
+/* 缺口顶班加班费一天多少（封顶）：总览明说、日界真扣同数 */
+function _recruitOvertimeYuan(gap) {
+  gap = (typeof gap === 'number' && isFinite(gap) && gap > 0) ? Math.floor(gap) : 0;
+  return Math.min(EMP3_OVERTIME_STORE_DAY_MAX_YUAN,
+    gap * EMP3_OVERTIME_PER_GAP_YUAN);
 }
 function _recruitMakeCandidate(storeId, postingSeq, vacIx, role, slot) {
   var rng = _emp3Rng(_emp3Hash(_emp3Seed() + '|recruit|' + storeId + '|' + postingSeq + '|' + vacIx + '|' + slot));
@@ -1681,9 +1867,11 @@ function _recruitMakeCandidate(storeId, postingSeq, vacIx, role, slot) {
 /* 日界推进：到日子候选人到店；到店后等满 7 天没录用的去别家，
  * 候选人走光了这一条招聘就结束（缺口还在，可重新发布）。 */
 function _recruitTick(e3, day) {
-  if (!e3 || typeof day !== 'number') return;
+  if (!e3 || typeof day !== 'number' || !isFinite(day)) return;
+  if (!e3.recruit || typeof e3.recruit !== 'object' ||
+      !e3.recruit.stores || typeof e3.recruit.stores !== 'object') return;
   for (var storeId in e3.recruit.stores) {
-    var rs = e3.recruit.stores[storeId];
+    var rs = _recruitStoreState(e3, storeId, false);
     if (!rs || !rs.posting) continue;
     var p = rs.posting;
     if (p.status === 'waiting' && day >= p.arriveDay) {
@@ -1697,7 +1885,8 @@ function _recruitTick(e3, day) {
   }
 }
 function _recruitCloseIfEmpty(rs, day) {
-  if (rs.posting && rs.posting.status === 'arrived' && !rs.posting.candidates.length) {
+  if (rs.posting && rs.posting.status === 'arrived' &&
+      Array.isArray(rs.posting.candidates) && !rs.posting.candidates.length) {
     rs.posting = null;
     if (rs.vacancies.length) _recruitLog(rs, day, '这一轮候选人都定完了，店里还缺 ' + rs.vacancies.length + ' 人，要补还得再发布招聘。');
   }
@@ -1712,8 +1901,12 @@ function emp3RecruitOverview(storeId) {
   if (!store || !list || !list.length) return null;
   var day = _emp3Day();
   _recruitTick(e3, day);
-  var staffN = (typeof store.staff === 'number' && store.staff > 0) ? Math.floor(store.staff) : list.length;
+  var staffN = (typeof store.staff === 'number' && isFinite(store.staff) && store.staff > 0)
+    ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(store.staff)) : list.length;
   var rs = _recruitStoreState(e3, storeId, false);
+  /* 先对账（v2.77）：编制调低后缺口当场消失，总览不报旧缺口 */
+  if (rs) _recruitReconcile(e3, store, list, staffN);
+  rs = _recruitStoreState(e3, storeId, false);
   var vacancies = rs ? rs.vacancies.slice() : [];
   if (!rs) {
     var gap0 = Math.max(0, staffN - list.length - (_emp3CountRoles(list).manager < 1 ? 1 : 0));
@@ -1741,6 +1934,16 @@ function emp3RecruitOverview(storeId) {
     posting: posting, cashYuan: _recruitCash(),
     log: rs ? rs.log.slice(-4) : [],
     rampDays: EMP3_RECRUIT_RAMP_DAYS,
+    /* 缺口顶班加班费（v2.77）：缺口没补上，在岗的人顶班，
+     * 每天真扣这么多（封顶），补上人就停。 */
+    overtimePerDayYuan: _recruitOvertimeYuan(vacancies.length),
+    overtimeNote: vacancies.length
+      ? '缺口没补上，在岗的人顶班，每天加班费 ¥' +
+        _recruitOvertimeYuan(vacancies.length).toLocaleString() +
+        ' 从账上真扣（一天封顶 ¥' +
+        EMP3_OVERTIME_STORE_DAY_MAX_YUAN.toLocaleString() +
+        '），人补齐就停。'
+      : '',
   };
 }
 function emp3RecruitPublish(storeId) {
@@ -1751,7 +1954,8 @@ function emp3RecruitPublish(storeId) {
   if (!store || !list || !list.length) return { ok: false, reason: '这家店还没排上班，先等店长把人排好。' };
   var day = _emp3Day();
   _recruitTick(e3, day);
-  var staffN = (typeof store.staff === 'number' && store.staff > 0) ? Math.floor(store.staff) : list.length;
+  var staffN = (typeof store.staff === 'number' && isFinite(store.staff) && store.staff > 0)
+    ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(store.staff)) : list.length;
   /* 先对账把缺口记准（只记账不补人），再逐项校验，最后才扣钱 */
   _recruitReconcile(e3, store, list, staffN);
   var rs = _recruitStoreState(e3, storeId, true);
@@ -1787,9 +1991,9 @@ function emp3RecruitPublish(storeId) {
 }
 function _recruitFindCandidate(rs, storeId, candId) {
   if (!rs || !rs.posting) return null;
-  var cs = rs.posting.candidates;
+  var cs = Array.isArray(rs.posting.candidates) ? rs.posting.candidates : [];
   for (var i = 0; i < cs.length; i++) {
-    if (cs[i].id === candId && String(cs[i].storeId) === String(storeId)) return cs[i];
+    if (cs[i] && cs[i].id === candId && String(cs[i].storeId) === String(storeId)) return cs[i];
   }
   return null;
 }
@@ -1801,10 +2005,20 @@ function emp3RecruitHire(storeId, candId) {
   if (!store || !list || !list.length) return { ok: false, reason: '这家店还没排上班。' };
   var day = _emp3Day();
   _recruitTick(e3, day);
+  /* 先对账（v2.77）：编制调低到与在岗齐平，缺口已关闭，
+   * 不能再录用超编、白付培训费。 */
+  var staffN = (typeof store.staff === 'number' && isFinite(store.staff) && store.staff > 0)
+    ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(store.staff)) : list.length;
+  if (_recruitStoreState(e3, storeId, false)) {
+    _recruitReconcile(e3, store, list, staffN);
+  }
   var rs = _recruitStoreState(e3, storeId, false);
   if (!rs || !rs.posting) return { ok: false, reason: '现在没有在招的人，先发布招聘。' };
   if (rs.posting.status !== 'arrived') {
     return { ok: false, reason: '候选人还没到店，要等到第 ' + rs.posting.arriveDay + ' 天。' };
+  }
+  if (!rs.vacancies.length || list.length >= staffN) {
+    return { ok: false, reason: '店里编制已经满了，缺口没了，这位先不录用，也不用付培训费。' };
   }
   var cand = _recruitFindCandidate(rs, storeId, candId);
   if (!cand) return { ok: false, reason: '这位候选人已经不在等了，换一位看看。' };
@@ -1822,7 +2036,9 @@ function emp3RecruitHire(storeId, candId) {
   /* 新人到岗：手艺、期望月薪按候选人本人的，班次往人少的一边排 */
   var seqNext = 0, perRoleMax = 0;
   for (var j = 0; j < list.length; j++) {
-    if (list[j].seq >= seqNext) seqNext = list[j].seq + 1;
+    if (!list[j] || typeof list[j] !== 'object') continue;
+    if (typeof list[j].seq === 'number' && isFinite(list[j].seq) &&
+        list[j].seq >= seqNext) seqNext = Math.floor(list[j].seq) + 1;
     if (list[j].role === cand.role) {
       var n = parseInt(String(list[j].id).slice(-2), 10);
       if (!isNaN(n) && n > perRoleMax) perRoleMax = n;
@@ -1854,6 +2070,13 @@ function emp3RecruitAbandon(storeId, candId) {
   if (!e3 || storeId == null) return { ok: false, reason: '这家店还没排上班。' };
   var day = _emp3Day();
   _recruitTick(e3, day);
+  var store = _emp3StoreById(storeId);
+  var list = _emp3StaffOf(storeId);
+  if (store && list && list.length && _recruitStoreState(e3, storeId, false)) {
+    var staffN = (typeof store.staff === 'number' && isFinite(store.staff) && store.staff > 0)
+      ? Math.min(EMP3_RECRUIT_TARGET_MAX, Math.floor(store.staff)) : list.length;
+    _recruitReconcile(e3, store, list, staffN);
+  }
   var rs = _recruitStoreState(e3, storeId, false);
   if (!rs || !rs.posting) return { ok: false, reason: '现在没有在招的人。' };
   if (rs.posting.status !== 'arrived') {
@@ -2706,7 +2929,32 @@ function talentDeepEsopDividend(poolYuan, opts) {
   var grossTotal = Math.floor(poolYuan * employeePct / 100);
   if (grossTotal <= 0) return { ok: false, reachable: true, reason: '员工持股比例太小，这次分红分到员工头上凑不满一元。' };
   var cap = _tdCapState();
-  var fromPayable = !!(cap && typeof cap.payablesC === 'number' && cap.payablesC >= grossTotal * 100);
+  /* 冲应付豁免绑定已定分红（v2.77）：只认公司分红定下时
+   * 单独记的员工那份待发（同分红总额、剩余额够），发一
+   * 次销一次；应付里其他股东的钱不冲。旧档没有这笔待
+   * 发记录时，应付够数只认领一次（记下认领，同总额同
+   * 份额连点不再冲应付，改走现金真付的大事门）。 */
+  var payableEntry = null, legacyClaim = false;
+  if (cap && typeof cap.payablesC === 'number' &&
+      isFinite(cap.payablesC) && cap.payablesC >= grossTotal * 100) {
+    var queue = Array.isArray(cap.esopDivPayable) ? cap.esopDivPayable : [];
+    for (var qi = 0; qi < queue.length; qi++) {
+      var qe = queue[qi];
+      if (!qe || typeof qe !== 'object') continue;
+      if (typeof qe.remainingC !== 'number' || !isFinite(qe.remainingC) ||
+          qe.remainingC < grossTotal * 100) continue;
+      if (opts.dividendId ? qe.id === opts.dividendId
+          : qe.poolYuan === poolYuan) { payableEntry = qe; break; }
+    }
+    if (!payableEntry && !queue.length) {
+      if (!Array.isArray(t.esopDivPayableClaims)) t.esopDivPayableClaims = [];
+      var claimed = t.esopDivPayableClaims.some(function (x) {
+        return x && x.poolYuan === poolYuan && x.grossYuan === grossTotal;
+      });
+      if (!claimed) legacyClaim = true;
+    }
+  }
+  var fromPayable = !!(payableEntry || legacyClaim);
   if (!fromPayable && _tdCash() < grossTotal)
     return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，员工持股分红要付 ' + _tdMoney(grossTotal) + '，付不出。' };
   var gateOpts = { founderConfirmed: !!opts.founderConfirmed };
@@ -2726,8 +2974,17 @@ function talentDeepEsopDividend(poolYuan, opts) {
       return gateBlock;
     }
   }
-  if (fromPayable) cap.payablesC -= grossTotal * 100;
-  else if (!_tdSpend(grossTotal, '员工持股分红')) {
+  if (fromPayable) {
+    cap.payablesC -= grossTotal * 100;
+    if (payableEntry) payableEntry.remainingC -= grossTotal * 100;
+    if (legacyClaim) {
+      t.esopDivPayableClaims.push({ poolYuan: poolYuan,
+        grossYuan: grossTotal, day: _tdDay() });
+      if (t.esopDivPayableClaims.length > 50) {
+        t.esopDivPayableClaims.splice(0, t.esopDivPayableClaims.length - 50);
+      }
+    }
+  } else if (!_tdSpend(grossTotal, '员工持股分红')) {
     if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(gateOpts);
     return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
   }

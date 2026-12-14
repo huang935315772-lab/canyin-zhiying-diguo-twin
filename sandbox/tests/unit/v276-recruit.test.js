@@ -165,12 +165,14 @@ test('招聘全流程：发布扣费→等候选人→录用关缺口→上手�
   const ab = J(g, `GAME.mut.recruit.abandon(1, '${cA.id}')`);
   expect(ab.ok).toBe(true);
   expect(ov(g, 1).posting.candidates.map((c) => c.id)).toEqual([cB.id]);
-  expect(cash(g)).toBe(c0 - 1200);
+  /* v2.77：等候选人这 3 天缺口没补上，在岗顶班加班费
+   * 每天 ¥120 真扣现金，发布费之外另扣 ¥360。 */
+  expect(cash(g)).toBe(c0 - 1200 - 360);
   /* 录用另一位：付入职培训费，新人到岗，缺口关闭 */
   const hire = J(g, `GAME.mut.recruit.hire(1, '${cB.id}')`);
   expect(hire.ok).toBe(true);
   expect(hire.gapLeft).toBe(0);
-  expect(cash(g)).toBe(c0 - 1200 - cB.trainFeeYuan);
+  expect(cash(g)).toBe(c0 - 1200 - 360 - cB.trainFeeYuan);
   const list = staffOf(g, 1);
   expect(list.length).toBe(10);
   const emp = list.find((e) => e.id === hire.emp.id);

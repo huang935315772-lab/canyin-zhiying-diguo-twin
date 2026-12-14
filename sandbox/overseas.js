@@ -483,8 +483,9 @@ function _ovEpisodeArchiveRollRanges(out) {
   if (!out.olderDetail || typeof out.olderDetail !== 'object') {
     out.olderDetail = _ovOlderDetailBlank(out.olderRangeCount === 0);
   }
-  while (out.ranges.length > cap) {
-    var r = out.ranges.shift();
+  var _rollN = Math.max(0, out.ranges.length - cap);
+  for (var _rollI = 0; _rollI < _rollN; _rollI++) {
+    var r = out.ranges[_rollI];
     out.olderRangeCount += 1;
     if (out.olderFirstStartDay == null || r[0] < out.olderFirstStartDay) {
       out.olderFirstStartDay = r[0];
@@ -528,6 +529,7 @@ function _ovEpisodeArchiveRollRanges(out) {
       d.known = false; /* 这一轮当时没记下花费，整段标暂无 */
     }
   }
+  if (_rollN) out.ranges = out.ranges.slice(_rollN);
   return out;
 }
 function _ovArchiveNum(v) {
@@ -765,6 +767,57 @@ function _ovEpisodeArchiveNorm(raw) {
     }
   }
   _ovEpisodeArchiveRollRanges(out);
+  /* 对账闭合（v2.77）：总区间起止倒置标暂无；总区间明细
+   * 超过全部总数就整段标暂无，不念对不上的数；走完/作罢/
+   * 没走完合起来超过总轮数时，按逐轮与总区间记下的样子
+   * 收回，没记下的那截不编；逐轮实账超过总数时总数跟上
+   * 逐轮，免得导出念出比逐轮还小的总数。 */
+  if (out.olderFirstStartDay != null && out.olderLastEndDay != null &&
+      out.olderLastEndDay < out.olderFirstStartDay) {
+    out.olderFirstStartDay = null;
+    out.olderLastEndDay = null;
+  }
+  var _rangeDetailCny = 0, _rangeDetailDays = 0, _rangeDetailCmp = 0;
+  var _segStatus = { completed: 0, interrupted: 0, unfinished: 0 };
+  out.ranges.forEach(function (r) {
+    if (r[2] === 1) _segStatus.interrupted += 1;
+    else if (r[2] === 2) _segStatus.unfinished += 1;
+    else _segStatus.completed += 1;
+    if (r.length >= 11) {
+      _rangeDetailCny += r[3];
+      _rangeDetailDays += r[4];
+      if (r[5] >= 0) _rangeDetailCmp += 1;
+    }
+  });
+  var _od2 = out.olderDetail;
+  if (_od2 && _od2.known &&
+      (_od2.totalCny > out.totalCny ||
+       _od2.advancedDays > out.advancedDays ||
+       _od2.comparisonCount > out.comparisonCount ||
+       _rangeDetailCny + _od2.totalCny > out.totalCny ||
+       _rangeDetailDays + _od2.advancedDays > out.advancedDays ||
+       _rangeDetailCmp + _od2.comparisonCount > out.comparisonCount)) {
+    _od2.known = false;
+  }
+  if (out.totalCny < _rangeDetailCny) out.totalCny = _rangeDetailCny;
+  if (out.advancedDays < _rangeDetailDays) {
+    out.advancedDays = _rangeDetailDays;
+  }
+  if (out.completedCount + out.interruptedCount +
+      out.unfinishedCount > out.count) {
+    if (_od2 && _od2.completedCount + _od2.interruptedCount +
+        _od2.unfinishedCount === out.olderRangeCount) {
+      _segStatus.completed += _od2.completedCount;
+      _segStatus.interrupted += _od2.interruptedCount;
+      _segStatus.unfinished += _od2.unfinishedCount;
+    }
+    out.completedCount = _segStatus.completed;
+    out.interruptedCount = _segStatus.interrupted;
+    out.unfinishedCount = _segStatus.unfinished;
+    if (out.comparisonCount > out.completedCount) {
+      out.comparisonCount = out.completedCount;
+    }
+  }
   /* 最早/最晚开始与最晚结束拿记下的日子对平：存着的数
    * 与逐轮、总区间取最外侧的；一轮日子都没记下时结束
    * 日留暂无，不拿开始日子往回推。 */
@@ -802,6 +855,10 @@ function _ovEpisodeArchiveNorm(raw) {
         amountCny: Math.round(b.amountCny),
         advanceDays: Math.max(0, Math.floor(_ovNum(b.advanceDays) || 0)) };
     });
+  /* 体积有界：对子只留最近 128 笔 */
+  if (out.coveredBoosts.length > 128) {
+    out.coveredBoosts = out.coveredBoosts.slice(-128);
+  }
   return out;
 }
 function _ovEpisodeArchiveHas(archive) {
@@ -1646,10 +1703,12 @@ function _ovStoreHistorySummaryEntryNorm(raw) {
     boostTotalCny: _ovNonNegInt(raw.boostTotalCny),
     boostCount: _ovNonNegInt(raw.boostCount),
     episodeCount: _ovNonNegInt(raw.episodeCount),
-    archiveCount: _ovNonNegInt(raw.archiveCount),
+    archiveCount: Math.min(_ovNonNegInt(raw.episodeCount),
+      _ovNonNegInt(raw.archiveCount)),
     archiveTotalCny: _ovNonNegInt(raw.archiveTotalCny),
     archiveAdvancedDays: _ovNonNegInt(raw.archiveAdvancedDays),
-    archiveBoostCount: _ovNonNegInt(raw.archiveBoostCount),
+    archiveBoostCount: Math.min(_ovNonNegInt(raw.boostCount),
+      _ovNonNegInt(raw.archiveBoostCount)),
     standingScore: score, standingStatus: status
   };
 }
@@ -1690,6 +1749,26 @@ function _ovStoreHistorySummaryOlderNorm(raw) {
   out.earliestOpenedDay = _ovDayOrNull(raw.earliestOpenedDay);
   out.latestClosedDay = _ovDayOrNull(raw.latestClosedDay);
   if (!out.count) return _ovStoreHistorySummaryOlderBlank();
+  /* 计数不超家数（v2.77）：暂无/口碑各样合起来至多 count 家，
+   * 收进累计的轮次不超全部轮次。 */
+  out.totalsUnknownCount = Math.min(out.count, out.totalsUnknownCount);
+  out.unknownClosedDayCount = Math.min(out.count, out.unknownClosedDayCount);
+  var _standingOver = out.standingUnknownCount +
+    out.standingCorrectedCount + out.standingNoneCount - out.count;
+  if (_standingOver > 0) {
+    var _cutNone = Math.min(out.standingNoneCount, _standingOver);
+    out.standingNoneCount -= _cutNone; _standingOver -= _cutNone;
+    var _cutCorr = Math.min(out.standingCorrectedCount, _standingOver);
+    out.standingCorrectedCount -= _cutCorr; _standingOver -= _cutCorr;
+    out.standingUnknownCount = Math.max(0,
+      out.standingUnknownCount - _standingOver);
+  }
+  out.archiveCount = Math.min(out.episodeCount, out.archiveCount);
+  out.archiveBoostCount = Math.min(out.boostCount, out.archiveBoostCount);
+  if (out.earliestOpenedDay != null && out.latestClosedDay != null &&
+      out.latestClosedDay < out.earliestOpenedDay) {
+    out.latestClosedDay = null;
+  }
   return out;
 }
 function _ovStoreHistorySummaryOlderAdd(older, entry) {
@@ -1743,8 +1822,12 @@ function _ovStoreHistorySummaryNorm(raw) {
     .filter(function (e) { return !!e; });
   var older = _ovStoreHistorySummaryOlderNorm(raw.older);
   var cap = _ovStoreHistorySummaryEntryCap();
-  while (entries.length > cap) {
-    older = _ovStoreHistorySummaryOlderAdd(older, entries.shift());
+  if (entries.length > cap) {
+    var _foldN = entries.length - cap;
+    for (var _foldI = 0; _foldI < _foldN; _foldI++) {
+      older = _ovStoreHistorySummaryOlderAdd(older, entries[_foldI]);
+    }
+    entries = entries.slice(_foldN);
   }
   if (!entries.length && !older.count) return null;
   return { entries: entries, older: older };

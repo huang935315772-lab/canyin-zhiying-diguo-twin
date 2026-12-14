@@ -210,6 +210,7 @@ function _expandFounderGate(amountYuan, opts) {
   return null;
 }
 function approvePlanStage(p, opts) {
+  opts = opts || {};
   const s = p.stages[p.cur];
   if (!s || s.status !== 'gate') return { ok: false, reason: '这一站眼下不用审批' };
   if (typeof cityPace === 'function' && cityPace(p.city) === 'paused') { toastMsg(p.city + '现在是暂停扩张，先把节奏改回来再批。'); return { ok: false, reason: p.city + '现在是暂停扩张' }; }
@@ -217,6 +218,8 @@ function approvePlanStage(p, opts) {
     const _fg = _expandFounderGate(p.cost, opts);
     if (_fg) { toastMsg('⚠ ' + _fg.reason); return _fg; }
     if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); toastMsg('现金不足，无法支付预算。'); return { ok: false, reason: '现金不足，无法支付预算' }; }
+    /* 钱真付了、事办成了：过门那笔账落定，事后撤不回（v2.77） */
+    if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
     p.spent = p.cost;
   }
   s.status = 'done'; s.note = '已审批通过';
@@ -671,6 +674,7 @@ function cityExitPreview(city) {
   return pv;
 }
 function exitCity(city, opts) {
+  opts = opts || {};
   const pv = cityExitPreview(city);
   if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
   /* v2.66 大事拦截扩围：整城撤出处置款满 ¥500,000 是大笔投入，
@@ -679,6 +683,7 @@ function exitCity(city, opts) {
   if (_fgExit) { _fgExit.preview = pv; return _fgExit; }
   /* 先付后收：违约金与安置费一次付清，设备回收随后入账；付不出去零副作用 */
   if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv }; }
+  if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   if (pv.recovery > 0) GAME.mut.money.earn(pv.recovery, city + '撤出设备回收');
   const closing = pv.detailed.slice();
   const closingIds = new Set(closing.map(s => String(s.id)));

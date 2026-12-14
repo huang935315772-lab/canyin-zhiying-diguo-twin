@@ -110,7 +110,11 @@ function deptEffLive(d) {
  * 的是门店招呼客人，两件事各算一次。只读现有记录，不落新
  * 键（查看/算来客都不替店长建记录）；没人登记时恒为 1。 */
 var STAFF_SERVICE_PARAMS = { calmLo: 65, calmHi: 80, downSlope: 0.0025, upSlope: 0.002, floor: 0.955, ceil: 1.03, quitWarn: 50 };
-function _staffSatNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _staffSatNum(v) {
+  /* 读数同钳 5–98（v2.77）：残缺档越界值不进平均分。 */
+  return (typeof v === 'number' && isFinite(v))
+    ? Math.max(5, Math.min(98, v)) : null;
+}
 function _staffSatFactorFor(avg) {
   var P = STAFF_SERVICE_PARAMS, f = 1;
   if (avg == null) return 1;

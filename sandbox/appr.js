@@ -32,7 +32,21 @@ function apprLevels(type, amount, deptName) {
   return chain.map(c => ({ ...c, status: 'wait', opinion: '', time: '' }));
 }
 function newAppr(type, dept, applicant, amount, title, detail) {
-  const t = APPR_TYPES.find(x => x.type === type);
+  const t = APPR_TYPES.find(x => x.type === type) || APPR_TYPES[0];
+  /* 金额只认非负有限数（v2.77）：负数/写坏的按无金额
+   * 0 算，预算占用不被冲成负数；界面提交处另行明说。 */
+  amount = (typeof amount === 'number' && isFinite(amount) && amount > 0)
+    ? Math.round(amount) : 0;
+  /* 序号接续（v2.77）：apprSeq 落后于已有单号时先抬到
+   * 最大 id/单号后缀，新单不与旧单重号。 */
+  if (Array.isArray(APPR)) {
+    APPR.forEach(x => {
+      if (!x) return;
+      if (typeof x.id === 'number' && isFinite(x.id) && x.id > apprSeq) apprSeq = Math.floor(x.id);
+      const m = /^SP-2026-(\d+)$/.exec(String(x.no || ''));
+      if (m && +m[1] - 100 > apprSeq) apprSeq = +m[1] - 100;
+    });
+  }
   const a = { id: ++apprSeq, no: 'SP-2026-' + String(100 + apprSeq), type, dept, applicant, amount, title, detail, status: '待审批', levels: apprLevels(type, amount, dept), execLabel: t.exec, money: t.money, execDone: false, submittedType: type, submittedAmount: amount, history: [{ time: gameTimeStr(), who: applicant + '（' + dept + '）', action: '提交申请', opinion: detail }] };
   a.levels.forEach(l => { if (l.name === applicant) { l.status = 'done'; l.opinion = '申请人回避 · 自动通过'; l.time = gameTimeStr(); } });
   const cur = a.levels.find(l => l.status === 'wait'); if (cur) cur.status = 'current';
@@ -41,8 +55,8 @@ function newAppr(type, dept, applicant, amount, title, detail) {
   return a;
 }
 function curLevel(a) { return a.levels.find(l => l.status === 'current'); }
-function holdBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = (BUDGET_HELD[d.id] || 0) + a.amount; }
-function releaseBudget(a) { if (!a.money || !a.amount) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = Math.max(0, (BUDGET_HELD[d.id] || 0) - a.amount); }
+function holdBudget(a) { if (!a.money || !(a.amount > 0) || !isFinite(a.amount)) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = (BUDGET_HELD[d.id] || 0) + a.amount; }
+function releaseBudget(a) { if (!a.money || !(a.amount > 0) || !isFinite(a.amount)) return; const d = deptByName(a.dept); BUDGET_HELD[d.id] = Math.max(0, (BUDGET_HELD[d.id] || 0) - a.amount); }
 /* v2.74 审批单类别防换：提交时是什么类别、多少钱，
  * 之后不许悄悄换掉——把「重大投资」换成日常类别、
  * 或把金额改小，都能绕过大事那道门。类别或金额与
@@ -268,6 +282,31 @@ function execAppr(id, opts) {
   // 指数未偏离 100 时系数为 1，结算额与原口径完全一致
   let _immAmt = a.amount;
   try { if ((a.type === '采购申请' || a.type === '设备采购') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immPriceFor === 'function') { const _f = immPriceFor(a.type === '采购申请' ? '肉类' : '设备'); if (typeof _f === 'number' && _f > 0 && _f !== 1) _immAmt = Math.round(a.amount * _f); } } catch (e) {}
+  /* 资本通道单先划款、划成才落「已付款」（v2.77）：划款
+   * 没成明说失败，审批单留「已批准」待执行、预算占用不
+   * 释放，条件够了可以原样重试，不标已付作废。董事会
+   * 通过记录的销账在资本账划款成功那一刻才发生。 */
+  if (a.capitalChannelId) {
+    if (typeof capState !== 'function' || typeof capTransfer !== 'function') {
+      return { ok: false, reason: '资本账眼下打不开，这笔先不划，单子留着待执行。' };
+    }
+    var cst = capState(); var crec = null;
+    (cst.pendingChannels || []).forEach(function (r) { if (r.id === a.capitalChannelId) crec = r; });
+    if (!crec) return { ok: false, reason: '这张单子挂着的资本事项眼下找不到了，先放一放，核对清楚再办。' };
+    if (crec.status !== '已执行') {
+      crec.status = '已批准';
+      var cr = capTransfer(crec.kind, crec.amountC, { channelId: crec.id, approved: true, founderConfirmed: !!opts.founderConfirmed, profitC: (typeof a.capitalProfitC === 'number') ? a.capitalProfitC : undefined });
+      if (!cr || !cr.ok) {
+        crec.status = '已批准';
+        crec.failReason = (cr && cr.reason) || '';
+        const _failReason = '这笔没划成：' + ((cr && cr.reason) || '资本账那边没办成') +
+          '。审批单还留着待执行，条件够了再执行一次。';
+        toastMsg('⚠ ' + _failReason);
+        return { ok: false, reason: _failReason, capitalReason: (cr && cr.reason) || '' };
+      }
+      crec.failReason = '';
+    }
+  }
   if (a.money && !a.capitalChannelId && !GAME.mut.money.spend(_immAmt, a.title)) { toastMsg('现金不足：可用 ' + fmt(GAME_CASH) + '，需 ' + fmt(_immAmt) + '。请先贷款或缩减。'); return { ok: false, reason: '现金不足' }; }
   /* 划款真成功了：投资单的董事会通过记录一事一议销
    * 掉，这一笔记进近 30 天同类累计（拆小了也躲不过
@@ -312,15 +351,6 @@ function execAppr(id, opts) {
   a.history.push({ time: gameTimeStr(), who: '执行人 ' + a.applicant, action: a.money ? '执行付款 ' + fmt(a.execAmount) : '执行业务', opinion: a.execLabel + '已完成' });
   firePlanToast(a.money ? '💰' : '✔', '已' + (a.money ? '付款' : '执行') + '：' + a.title, a.money ? '已支付 ' + fmt(a.execAmount) + ' · 可用现金 ' + fmt(GAME_CASH) : a.execLabel + '已完成');
   refreshApprUI();
-  if (a.capitalChannelId && typeof capState === 'function' && typeof capTransfer === 'function') {
-    var cst = capState(); var crec = null;
-    (cst.pendingChannels || []).forEach(function (r) { if (r.id === a.capitalChannelId) crec = r; });
-    if (crec && crec.status !== '已执行') {
-      crec.status = '已批准';
-      var cr = capTransfer(crec.kind, crec.amountC, { channelId: crec.id, approved: true, founderConfirmed: !!opts.founderConfirmed, profitC: (typeof a.capitalProfitC === 'number') ? a.capitalProfitC : undefined });
-      if (!cr.ok) { crec.status = '已批准 · 执行失败'; crec.failReason = cr.reason || ''; }
-    }
-  }
   return { ok: true, id: a.id, execAmount: a.execAmount };
 }
 function seedAppr() {
@@ -383,6 +413,13 @@ function renderAppr(B) {
   $('#naType').addEventListener('change', e => { const t = APPR_TYPES.find(x => x.type === e.target.value); $('#naDept').value = t.dept === '各业务部门' ? '运营管理中心' : t.dept; });
   $('#naGo').addEventListener('click', () => {
     const type = $('#naType').value, dept = $('#naDept').value, who = $('#naWho').value.trim(), amt = +$('#naAmt').value || 0, title = $('#naTitle').value.trim();
+    if (!(amt >= 0) || !isFinite(amt)) {
+      _naMsgState = { text: '申请金额不能是负数：无金额的类型填 0，这张单没提交。', color: '#FF9D9D' };
+      const mNeg = $('#naMsg'); if (mNeg) { mNeg.textContent = _naMsgState.text; mNeg.style.color = _naMsgState.color; }
+      toastMsg('申请金额不能是负数，无金额填 0。');
+      renderAppr(B);
+      return;
+    }
     if (!who || !title) {
       _naMsgState = { text: '请先填申请人与具体事项。', color: '#FF9D9D' };
       const m0 = $('#naMsg'); if (m0) { m0.textContent = _naMsgState.text; m0.style.color = _naMsgState.color; }
