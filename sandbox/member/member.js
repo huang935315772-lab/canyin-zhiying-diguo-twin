@@ -50,6 +50,9 @@
  *   的分真冲账，三周后约三成多还会再来一趟），也可花钱给这批分
  *   延期三个月（欠账还在，只是晚点作废）；都不办就照旧作废。
  *   同一批分只提醒一次、只延期一次，办一回歇 14 天。
+ * v2.79 积分作废快进对齐：多日快进时每批分在各自到期那天作废、
+ *   日志落在到期日，提醒回来用分的结算赶在作废前按结算日结，
+ *   与一天一天推进逐位一致；都不办作废总额不变。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -483,11 +486,14 @@ function membCash() {
   try { return (GAME.state.money && GAME.state.money.cash) || 0; } catch (e) {}
   return 0;
 }
-function membLog(st, kind, note) {
+/* dayOpt：快进补跑中间日子时传事情真正发生的那天，日志落在那天；
+ * 不传按今天记，旧调用一字不变。 */
+function membLog(st, kind, note, dayOpt) {
+  var logDay = (typeof dayOpt === 'number') ? dayOpt : membDay();
   st.seq++;
-  st.log.push({ day: membDay(), kind: kind, note: note });
+  st.log.push({ day: logDay, kind: kind, note: note });
   while (st.log.length > MEMB_PARAMS.logCap) st.log.shift();
-  try { if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') EVLOG.record({ day: membDay(), type: 'member', kind: kind, note: note }); } catch (e) {}
+  try { if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') EVLOG.record({ day: logDay, type: 'member', kind: kind, note: note }); } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('会员', note); } catch (e) {}
 }
 function membCreditSignal(note) {
@@ -833,11 +839,13 @@ function membPointsSyncLiability(st) {
   return st.points.liabilityYuan;
 }
 function membPointsIssue(points, opts) {
+  opts = opts || {};
   points = Math.floor(+points || 0);
   if (points <= 0) return false;
   var st = memberState();
   st.points.issued += points;
-  st.pointsLots.push({ day: membDay(), points: points, left: points });
+  /* 批次发放日决定它哪天作废：快进补跑时传 opts.day 落在消费那天 */
+  st.pointsLots.push({ day: (typeof opts.day === 'number') ? opts.day : membDay(), points: points, left: points });
   membPointsSyncLiability(st);
   return true;
 }
@@ -866,17 +874,20 @@ function membPointsRedeem(points, opts) {
   return { ok: true, valueYuan: membR2(value) };
 }
 /* 过期：发放满 24 个月（730 天）的批次余量失效，冲减负债（稿 §4.3）。
- * dayTick 每日调用；也可由自检 / 集成直接调用强制结算一次。 */
-function membPointsExpire() {
+ * dayTick 逐日传 d 调用——快进多日时每批分在各自到期那天作废，
+ * 不提前、不合并到终点日；不传日子时按今天算，外部直接调用
+ * （GAME.mut.member.pointsExpire）行为照旧。延期过的批次 lot.day
+ * 已往后挪，跨过原作废日自然不作废。 */
+function membPointsExpire(dayOpt) {
   var st = memberState();
-  var day = membDay(), n = 0;
+  var day = (typeof dayOpt === 'number') ? dayOpt : membDay(), n = 0;
   st.pointsLots.forEach(function (lot) {
     if (lot.left > 0 && day - lot.day >= MEMB_PARAMS.pointsExpireDays) { n += lot.left; lot.left = 0; }
   });
   if (n > 0) {
     st.points.expired += n;
     membPointsSyncLiability(st);
-    membLog(st, '积分过期', '有 ' + n.toLocaleString() + ' 积分放满两年没用，已失效');
+    membLog(st, '积分过期', '有 ' + n.toLocaleString() + ' 积分放满两年没用，已失效', day);
   }
   return n;
 }
@@ -891,15 +902,18 @@ function membSettleSpend(seg, tier, paidYuan, opts) {
   var pointsPart = Math.min(paidYuan - giftPart, membR2(opts.pointsYuan || 0));
   var realPaid = membR2(paidYuan - giftPart - pointsPart);   // 只认实付（稿 §3.2）
   var st = memberState();
+  /* opts.day：快进补跑中间日子时，消费发生在哪天就记哪天——新发
+   * 积分的作废日与让利的月份都跟着走；不传按今天，旧调用不变。 */
+  var spendDay = (typeof opts.day === 'number') ? opts.day : membDay();
   if (realPaid > 0) {
     membAddGrowth(seg, tier, realPaid);
-    membPointsIssue(Math.floor(realPaid * MEMB_PARAMS.pointsPerYuan * MEMB_PARAMS.pointsMult[tier]), {});
+    membPointsIssue(Math.floor(realPaid * MEMB_PARAMS.pointsPerYuan * MEMB_PARAMS.pointsMult[tier]), { day: spendDay });
   }
   /* 让利：按折前应收还原——实付 ÷ 折扣 = 应收，让利 = 应收 − 实付（稿 §3.4） */
   var disc = MEMB_PARAMS.discount[tier] || 1;
   var concession = disc < 1 ? membR2((paidYuan / disc) - paidYuan) : 0;
   if (concession > 0) {
-    var mk = membMonthKey(membDay());
+    var mk = membMonthKey(spendDay);
     if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
     st.concession.monthYuan = membR2(st.concession.monthYuan + concession);
     st.concession.totalYuan = membR2(st.concession.totalYuan + concession);
@@ -1085,7 +1099,7 @@ function membDeriveDaySpend(st, day) {
       if (st.total <= 0 || cell.n <= 0) return;
       var spend = memberSpend * (cell.n / st.total);
       if (!(spend > 0)) return;
-      membSettleSpend(sg, t, membR2(spend), {});
+      membSettleSpend(sg, t, membR2(spend), { day: day }); // 新发积分批次日落在消费那天，作废日才对得上
     });
   });
   /* 会员消费中经储值支付的部分：只动储值台账转收入，不动现金（现金已随
@@ -1103,7 +1117,7 @@ function memberDayTick(day) {
   for (var d = from; d <= day; d++) {
     membFlowTouch(st, d);
     membDeriveDaySpend(st, d);
-    membPointsExpire();
+    membPointsExpire(d); // 按补跑的这一天作废，快进与逐日一致（v2.79）
     membProcessRefunds(st, d);
     membEvalTiers(st, d);
     membSleepDayTick(st, d);   // v2.23：沉睡池逐日演化 + 召回窗口到期结算 + 店群凉热
@@ -1638,9 +1652,9 @@ function membImpulse(storeId, seg, delta, lag, kind) {
     }
   } catch (e) {}
 }
-function membAddConcession(st, amount) {
+function membAddConcession(st, amount, dayOpt) {
   if (!(amount > 0)) return;
-  var mk = membMonthKey(membDay());
+  var mk = membMonthKey((typeof dayOpt === 'number') ? dayOpt : membDay()); // 快进结算时让利记在结算那个月
   if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
   st.concession.monthYuan = membR2(st.concession.monthYuan + amount);
   st.concession.totalYuan = membR2(st.concession.totalYuan + amount);
@@ -3572,22 +3586,22 @@ function membDeepActiveTier(st, tier) {
 }
 /* 多花的钱按等级内各批活跃人数拆开记成长积分（扣掉券的实付），
  * 余数归人数最多的一批，合计与进现金的数对得上。 */
-function membDeepBookSpendTier(st, tier, spend, coupon) {
+function membDeepBookSpendTier(st, tier, spend, coupon, dayOpt) {
   var real = Math.max(0, Math.round(spend || 0) - Math.round(coupon || 0));
   if (!(real > 0)) return 0;
   var weights = MEMB_SEGS.map(function (sg) { return { sg: sg, n: membActiveCount(st, sg, tier) }; });
   var tot = weights.reduce(function (n, w) { return n + w.n; }, 0);
-  if (!(tot > 0)) { membSettleSpend('family', tier, real, {}); return real; }
+  if (!(tot > 0)) { membSettleSpend('family', tier, real, { day: dayOpt }); return real; }
   var left = real;
   weights.slice().sort(function (a, b) { return b.n - a.n; }).forEach(function (w, i, arr) {
     var share = (i === arr.length - 1) ? left : Math.round(real * w.n / tot);
     share = Math.max(0, Math.min(left, share));
-    if (share > 0) membSettleSpend(w.sg, tier, share, {});
+    if (share > 0) membSettleSpend(w.sg, tier, share, { day: dayOpt });
     left -= share;
   });
   return real;
 }
-function membDeepBookSpendAll(st, spend, coupon) {
+function membDeepBookSpendAll(st, spend, coupon, dayOpt) {
   var real = Math.max(0, Math.round(spend || 0) - Math.round(coupon || 0));
   if (!(real > 0)) return 0;
   var left = real;
@@ -3596,7 +3610,7 @@ function membDeepBookSpendAll(st, spend, coupon) {
       var share = (i === arr.length - 1) ? left
         : Math.round(real * ((st.byTier[t] || 0) / Math.max(1, st.total)));
       share = Math.max(0, Math.min(left, share));
-      if (share > 0) membDeepBookSpendTier(st, t, share, 0);
+      if (share > 0) membDeepBookSpendTier(st, t, share, 0, dayOpt);
       left -= share;
     });
   return real;
@@ -4494,12 +4508,12 @@ function membPointsDueSettleRemind(st, camp, day) {
   if (redeem > 0) {
     st.points.redeemed += redeem;
     membPointsSyncLiability(st);
-    membAddConcession(st, redeemYuan);
+    membAddConcession(st, redeemYuan, day);
   }
   var cashIn = Math.max(0, Math.round(camp.spend - redeemYuan));
   membDeepEarn(cashIn, '会员回来用积分消费');
   if (camp.food > 0) membDeepPay(camp.food, '会员回来用积分的食材');
-  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, redeemYuan);
+  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, redeemYuan, day);
   membPointsDueImpulse(MEMB_PARAMS.pointsDueRepRemind, Math.min(1, camp.returned / 600));
   camp.redeemedPoints = redeem;
   camp.cashIn = cashIn;
@@ -4516,7 +4530,7 @@ function membPointsDueSettleRemind(st, camp, day) {
     });
     while (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.shift();
   }
-  membLog(st, '会员回来用积分', '被提醒的会员里约 ' + camp.returned.toLocaleString() + ' 人回来了，一共花了 ' + membMoney(camp.spend) + '，用掉 ' + redeem.toLocaleString() + ' 分抵账，没白攒');
+  membLog(st, '会员回来用积分', '被提醒的会员里约 ' + camp.returned.toLocaleString() + ' 人回来了，一共花了 ' + membMoney(camp.spend) + '，用掉 ' + redeem.toLocaleString() + ' 分抵账，没白攒', day);
   membSyncCustomers(st);
   return camp;
 }
@@ -4527,9 +4541,9 @@ function membPointsDueSettleRepeat(st, camp, day) {
   camp.settledDay = day;
   membDeepEarn(camp.spend, '用积分的会员又来了一趟');
   if (camp.food > 0) membDeepPay(camp.food, '用积分的会员再来一趟的食材');
-  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, 0);
+  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, 0, day);
   membPointsDueAddTotals(st, { spend: camp.spend, cashIn: camp.spend, food: camp.food, repeatReturned: camp.people });
-  membLog(st, '会员又来了一趟', '上回回来用积分的会员里约 ' + camp.people.toLocaleString() + ' 人又来了一趟，一共花了 ' + membMoney(camp.spend));
+  membLog(st, '会员又来了一趟', '上回回来用积分的会员里约 ' + camp.people.toLocaleString() + ' 人又来了一趟，一共花了 ' + membMoney(camp.spend), day);
   membSyncCustomers(st);
   return camp;
 }

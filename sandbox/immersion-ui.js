@@ -1317,6 +1317,269 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.79 界面手感：搜索筛选一键清空 ----------
+ * 纯输入框小钮层，不读不写经营数字、不落存档键、不绑任何按键：
+ * 搜索/筛选这类文字框里有字时，框内右侧浮一颗深蓝金小「✕」，
+ * 点它把字清掉、让筛选马上刷新，焦点还留在框里；没字自己收起。
+ * 金额草稿这类清掉会误事的框不挂：数字键盘、金额味的名字、
+ * 明确标了不要清的，一律绕开，宁可少挂不可误挂。
+ * 输入法组字时不闪不动；系统开了「减少动态」就静止出现。
+ * 页面切换、框被摘掉后小钮跟着清理，不残留。
+ * 本块放在 v2.78 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_CLEAR_CSS = [
+  '.uiClearBtn{position:absolute;z-index:30;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(245,200,107,.55);background:rgba(10,24,44,.94);color:#F5C86B;font:inherit;font-size:11px;font-weight:900;line-height:18px;text-align:center;cursor:pointer;opacity:0;visibility:hidden;transform:scale(.8);pointer-events:none;transition:opacity .15s ease,transform .15s ease,visibility 0s linear .15s}',
+  '.uiClearBtn.ui-clear-show{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .15s ease,transform .15s ease}',
+  '.uiClearBtn:hover{border-color:#F5C86B;background:rgba(18,40,68,.96);color:#FFF3D6}',
+  '.uiClearBtn:focus-visible{outline:2px solid #F5C86B;outline-offset:1px}',
+  'input.ui-clear-host{padding-right:30px!important}',
+  'input.ui-clear-host::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}',
+  '@media (prefers-reduced-motion:reduce){.uiClearBtn{transition:none;transform:none}}'
+].join('\n');
+function uiClearAttr(el, name) {
+  try { if (el && el.getAttribute) return el.getAttribute(name); } catch (e) {}
+  return null;
+}
+/* 哪些框挂小钮：只挂能打字的文字框/搜索框。密码、数字、日期、
+ * 邮箱这类不挂；金额草稿（数字键盘、名字带金额味、提示语写着
+ * 金额）不挂；标了 data-no-clear / ui-no-clear 的不挂；
+ * 关着、只读的框也不挂。拿不准就绕开。 */
+function uiClearEligible(el) {
+  if (!el || !el.tagName || String(el.tagName).toUpperCase() !== 'INPUT') return false;
+  var type = String(el.type || '').toLowerCase();
+  if (type && type !== 'text' && type !== 'search') return false;
+  if (el.disabled || el.readOnly) return false;
+  var mode = String(el.inputMode || uiClearAttr(el, 'inputmode') || '').toLowerCase();
+  if (mode === 'numeric' || mode === 'decimal' || mode === 'tel') return false;
+  if (el.dataset && (el.dataset.noClear != null || el.dataset.uiNoClear != null)) return false;
+  if (uiClearAttr(el, 'data-no-clear') != null) return false;
+  var cls = ' ' + String(el.className || '') + ' ';
+  if (/ (ui-no-clear|no-clear) /.test(cls)) return false;
+  var pat = String(uiClearAttr(el, 'pattern') || '');
+  if (pat && /\[0-9\]|\\d/.test(pat)) return false;
+  var ac = String(el.autocomplete || uiClearAttr(el, 'autocomplete') || '').toLowerCase();
+  if (/one-time-code|cc-|password/.test(ac)) return false;
+  var name = String(el.id || '') + ' ' + String(el.name || '') + ' ' + String(el.className || '');
+  if (/(^|[^a-zA-Z])(amt|amount|money|price|budget|salary|wage|qty|fee|cost)([^a-zA-Z]|$)/i.test(name)) return false;
+  if (/(Amt|Amount|Money|Price|Budget|Salary)(?![a-z])/.test(name)) return false;
+  var ph = String(el.placeholder || '');
+  if (/金额|票面|单价|售价|工资|薪资/.test(ph)) return false;
+  return true;
+}
+var _uiClearMounted = []; /* {input, btn} 一框一钮，重复扫描不叠钮 */
+function uiClearEntry(el) {
+  for (var i = 0; i < _uiClearMounted.length; i++) {
+    if (_uiClearMounted[i].input === el) return _uiClearMounted[i];
+  }
+  return null;
+}
+/* 小钮贴在框内右侧：以框的父层为参照，父层没定位就补上，
+ * 绝对定位不占排版位置，页面滚动时跟着框一起走。 */
+function uiClearPlace(entry) {
+  var el = entry.input, btn = entry.btn, parent = el.parentNode;
+  if (!parent || !btn) return;
+  try {
+    if (parent.style) {
+      if (typeof getComputedStyle === 'function') {
+        var pos = getComputedStyle(parent).position;
+        if (!pos || pos === 'static') parent.style.position = 'relative';
+      } else if (!parent.style.position) parent.style.position = 'relative';
+    }
+  } catch (e) {}
+  var w = +el.offsetWidth || 0, h = +el.offsetHeight || 0;
+  if (w > 0 && btn.style) {
+    btn.style.left = ((+el.offsetLeft || 0) + w - 26) + 'px';
+    btn.style.top = ((+el.offsetTop || 0) + Math.max(0, (h - 20) / 2)) + 'px';
+  }
+}
+/* 有字出钮、没字收起；组字期间保持原样不闪；
+ * 框太窄或整页藏起来（宽高归零）时也不露面。 */
+function uiClearSync(el) {
+  var entry = uiClearEntry(el);
+  if (!entry || !entry.btn) return null;
+  if (el.dataset && el.dataset.uiComposing != null) return null;
+  var show = uiClearEligible(el) &&
+    String(el.value == null ? '' : el.value).length > 0;
+  var w = +el.offsetWidth || 0;
+  if (show && (w === 0 || w < 64)) show = false;
+  if (show) uiClearPlace(entry);
+  var btn = entry.btn;
+  var was = !!(btn.classList && btn.classList.contains('ui-clear-show'));
+  if (btn.classList) {
+    if (show) btn.classList.add('ui-clear-show');
+    else btn.classList.remove('ui-clear-show');
+  }
+  return show ? (was ? null : 'clear-show') : (was ? 'clear-hide' : null);
+}
+function uiClearMount(el) {
+  if (!uiClearEligible(el) || !el.parentNode) return null;
+  var entry = uiClearEntry(el);
+  if (entry && entry.btn && entry.btn.parentNode) {
+    uiClearSync(el);
+    return entry.btn;
+  }
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return null;
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'uiClearBtn';
+  btn.textContent = '✕';
+  btn.title = '清掉填的字';
+  btn.tabIndex = -1; /* 不抢键盘次序，点它才清 */
+  if (btn.setAttribute) btn.setAttribute('aria-label', '清掉填的字');
+  if (btn.addEventListener) {
+    /* 按下时先稳住焦点，免得框先失焦把别的东西关掉 */
+    btn.addEventListener('mousedown', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+    });
+    btn.addEventListener('click', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      uiClearDo(el);
+    });
+  }
+  el.parentNode.appendChild(btn);
+  if (el.classList) el.classList.add('ui-clear-host');
+  if (el.dataset) el.dataset.uiClear = '1';
+  if (entry) entry.btn = btn;
+  else { entry = { input: el, btn: btn }; _uiClearMounted.push(entry); }
+  uiClearSync(el);
+  return btn;
+}
+/* 点钮清字：清完派发 input 让筛选即时刷新，焦点留回框里。 */
+function uiClearDo(el) {
+  if (!el || !uiClearEligible(el)) return null;
+  if (!String(el.value == null ? '' : el.value).length) {
+    uiClearSync(el);
+    return null;
+  }
+  el.value = '';
+  try {
+    var ev = null;
+    if (typeof Event === 'function') ev = new Event('input', { bubbles: true });
+    else if (typeof document !== 'undefined' && document && document.createEvent) {
+      ev = document.createEvent('Event');
+      ev.initEvent('input', true, false);
+    }
+    if (el.dispatchEvent) {
+      el.dispatchEvent(ev || { type: 'input', bubbles: true, target: el });
+    }
+  } catch (e) {}
+  uiClearSync(el);
+  try { if (el.focus) el.focus(); } catch (e) {}
+  return 'clear-do';
+}
+function uiClearAlive(el) {
+  try {
+    if (typeof document !== 'undefined' && document && document.contains) {
+      return !!document.contains(el);
+    }
+  } catch (e) {}
+  var n = el;
+  while (n && n.parentNode) n = n.parentNode;
+  return n !== el;
+}
+/* 框被摘掉（换页、关窗）后把它的钮一并收走，不残留。 */
+function uiClearCleanup() {
+  var removed = 0;
+  for (var i = _uiClearMounted.length - 1; i >= 0; i--) {
+    var entry = _uiClearMounted[i];
+    if (!uiClearAlive(entry.input)) {
+      try {
+        if (entry.btn && entry.btn.parentNode) {
+          entry.btn.parentNode.removeChild(entry.btn);
+        } else if (entry.btn && entry.btn.remove) entry.btn.remove();
+      } catch (e) {}
+      if (entry.input.dataset) delete entry.input.dataset.uiClear;
+      if (entry.input.classList) entry.input.classList.remove('ui-clear-host');
+      _uiClearMounted.splice(i, 1);
+      removed++;
+    }
+  }
+  return removed;
+}
+function uiClearScan() {
+  uiClearCleanup();
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('input') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) {
+    if (uiClearMount(list[i])) n++;
+  }
+  return n;
+}
+/* 页面有增删时合并成一次扫描，免得频繁重排时反复扫。 */
+var _uiClearScanTimer = null;
+function uiClearSchedule() {
+  if (_uiClearScanTimer != null) return;
+  try {
+    _uiClearScanTimer = setTimeout(function () {
+      _uiClearScanTimer = null;
+      uiClearScan();
+    }, 120);
+  } catch (e) { uiClearScan(); }
+}
+function uiClearOnEvent(e) {
+  var el = e && e.target;
+  if (!el || !el.tagName || String(el.tagName).toUpperCase() !== 'INPUT') return null;
+  if (e.isComposing) return null; /* 组字中不闪不动 */
+  if (!uiClearEntry(el)) return uiClearMount(el) ? 'clear-mount' : null;
+  return uiClearSync(el);
+}
+function uiClearOnComposeStart(e) {
+  var el = e && e.target;
+  if (el && el.dataset) el.dataset.uiComposing = '1';
+  return null;
+}
+function uiClearOnComposeEnd(e) {
+  var el = e && e.target;
+  if (!el) return null;
+  if (el.dataset) delete el.dataset.uiComposing;
+  if (!uiClearEntry(el)) uiClearMount(el);
+  return uiClearSync(el);
+}
+var _uiClearInstalled = false;
+function uiInstallClearBtn() {
+  if (_uiClearInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiClearStyle')) {
+      _uiClearInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiClearStyle';
+    style.textContent = UI_CLEAR_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiClearInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('input', uiClearOnEvent, true);
+      document.addEventListener('focusin', uiClearOnEvent, true);
+      document.addEventListener('compositionstart', uiClearOnComposeStart, true);
+      document.addEventListener('compositionend', uiClearOnComposeEnd, true);
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiClearSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try {
+    if (typeof addEventListener === 'function') {
+      addEventListener('resize', function () {
+        _uiClearMounted.forEach(function (en) { uiClearSync(en.input); });
+      });
+    }
+  } catch (e) {}
+  try { uiClearScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallClearBtn(); } catch (e) {}
+
 /* ---------- v2.78 界面手感：长页回到页首 ----------
  * 纯滚动位置层，不读不写经营数字、不落存档键、不抢任何按键：
  * 长页往下翻过一段，右下角浮出一颗「回到页首」，还标着这一页

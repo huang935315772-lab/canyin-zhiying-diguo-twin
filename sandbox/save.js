@@ -1,7 +1,7 @@
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.78；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.79；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -17,7 +17,15 @@
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.78',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.79',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     saveId: <字符串>,           // v2.79 这一局的稳定身份：新开局生成、随档
+ *                                //   走，同一局后续保存沿用（savedAt 变了
+ *                                //   身份不变），新开局换新；旧档没有此字段
+ *                                //   照常读，身份退化为 savedAt+槽位拼串，
+ *                                //   首次保存把退化身份写回此字段后稳定；
+ *                                //   连 savedAt 都没有则身份为空。只读口
+ *                                //   twinSaveIdentity() 给 {saveId, savedAt,
+ *                                //   slot}，金额草稿记号认它分辨是不是同一局。
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -89,7 +97,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.78';
+var TWIN_GAME_VERSION = 'v2.79';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -100,6 +108,59 @@ var TWIN_SLOT_KEYS = ['twin_slot_1_v1', 'twin_slot_2_v1', 'twin_slot_3_v1'];
 var _saveLast = null;      // 最近一次成功保存 / 恢复读到的存档信息
 var _saveAutoDay = null;   // 自动保存上次存过的游戏天数
 var _saveAutoInstalled = false;
+/* v2.79 这一局的稳定身份：{ saveId, savedAt, slot }。saveId 是分辨
+ * 「是不是同一局」的记号本身——新开局生成、读档随档走、同一局后续
+ * 自动/手动/槽位保存沿用（savedAt 变了身份不变）；旧档无 saveId 时
+ * 退化为 'legacy:'+savedAt+'|'+槽位 拼串并冻结（后续保存 savedAt
+ * 变了拼串不变，首次保存写回 payload.saveId）；连 savedAt 都没有
+ * 时 saveId 为空串，认身份分辨的草稿不接回。slot 能确定才给
+ * （主槽 'main'、手动槽 1/2/3），确定不了给空串。 */
+var _saveIdentity = null;
+var _saveIdSeq = 0;
+function _saveMintId() {
+  _saveIdSeq += 1;
+  return 'g' + Date.now().toString(36) + '-' +
+    Math.floor(Math.random() * 1e12).toString(36) + '-' +
+    _saveIdSeq.toString(36);
+}
+function _saveValidId(v) {
+  return (typeof v === 'string' && v && v.length <= 128) ? v : '';
+}
+function _saveValidSavedAt(v) {
+  return (typeof v === 'string' && v && v.length <= 64) ? v : '';
+}
+function _saveNormSlot(slot) {
+  if (slot === 'main') return 'main';
+  if (slot === 1 || slot === 2 || slot === 3) return slot;
+  return '';
+}
+/* 只读口：眼下这一局的身份副本（改副本不动真身份）；还没定下
+ * 身份（没读过档、没开过新局）时三项都给空串。 */
+function twinSaveIdentity() {
+  if (!_saveIdentity) return { saveId: '', savedAt: '', slot: '' };
+  return { saveId: _saveIdentity.saveId, savedAt: _saveIdentity.savedAt,
+    slot: _saveIdentity.slot };
+}
+/* 读档定身份：payload 自带 saveId 就随档走；没有则退化为
+ * savedAt+槽位拼串；连 savedAt 都没有身份为空。须在恢复各域
+ * 之前定下，恢复途中认身份分辨的草稿才对得上这份档。 */
+function _saveSetIdentityFromPayload(payload, slot) {
+  var sl = _saveNormSlot(slot);
+  var savedAt = _saveValidSavedAt(payload && payload.savedAt);
+  var id = _saveValidId(payload && payload.saveId);
+  if (!id && savedAt) id = 'legacy:' + savedAt + '|' + sl;
+  _saveIdentity = { saveId: id, savedAt: savedAt, slot: sl };
+  return _saveIdentity;
+}
+/* 保存成功后记下：身份沿用 payload 里那份（同一局不变），
+ * savedAt 与槽位更新为这次保存的。 */
+function _saveNoteSaved(payload, slot) {
+  var id = _saveValidId(payload && payload.saveId) ||
+    (_saveIdentity ? _saveIdentity.saveId : '');
+  _saveIdentity = { saveId: id,
+    savedAt: _saveValidSavedAt(payload && payload.savedAt),
+    slot: _saveNormSlot(slot) };
+}
 
 function _saveClone(v) {
   if (v === undefined || v === null) return v;
@@ -247,6 +308,11 @@ function twinSaveBuildPayload() {
   return {
     format: TWIN_SAVE_FORMAT,
     gameVersion: TWIN_GAME_VERSION,
+    /* v2.79 这一局的身份随档写：已有身份沿用（含旧档退化拼串，
+     * 写回后稳定）；还没有身份（没读过档也没开过新局、或旧档连
+     * savedAt 都没有）这次保存生成一份，写盘成功后由保存入口记
+     * 为眼下身份，往后同一局沿用。 */
+    saveId: (_saveIdentity && _saveIdentity.saveId) || _saveMintId(),
     savedAt: _saveNowISO(),
     savedDay: day,
     game: game,
@@ -339,7 +405,8 @@ function twinSaveNow(storage) {
   if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed', compacted: compacted };
   try { twinEvlogSidecarWrite(st, payload.savedDay); } catch (e) {}
   try { if (typeof twinCloudNoteLocalSaved === 'function') twinCloudNoteLocalSaved('twin-main', st); } catch (e) {}
-  _saveLast = { format: payload.format, gameVersion: payload.gameVersion, savedAt: payload.savedAt, savedDay: payload.savedDay, bytes: json.length };
+  _saveNoteSaved(payload, 'main'); /* v2.79 身份沿用，savedAt 更新 */
+  _saveLast = { format: payload.format, gameVersion: payload.gameVersion, saveId: payload.saveId, savedAt: payload.savedAt, savedDay: payload.savedDay, bytes: json.length };
   return { ok: true, bytes: json.length, savedAt: payload.savedAt, day: payload.savedDay, format: payload.format, gameVersion: payload.gameVersion, compacted: compacted };
 }
 
@@ -367,7 +434,7 @@ function twinSaveLoad(storage) {
 
 function twinSaveLastInfo() {
   if (!_saveLast) return null;
-  return { format: _saveLast.format, gameVersion: _saveLast.gameVersion, savedAt: _saveLast.savedAt, savedDay: _saveLast.savedDay, bytes: _saveLast.bytes };
+  return { format: _saveLast.format, gameVersion: _saveLast.gameVersion, saveId: _saveLast.saveId || '', savedAt: _saveLast.savedAt, savedDay: _saveLast.savedDay, bytes: _saveLast.bytes };
 }
 
 /* ---------------- 恢复 ---------------- */
@@ -459,12 +526,18 @@ function _saveForceSubkey(liveObj, savedObj, key) {
     else delete liveObj[key];
   } catch (e) {}
 }
-function twinSaveRestorePayload(payload) {
+/* opts.slot：这份档从哪个槽读的（主槽 'main'、手动槽 1/2/3），
+ * 调用方能确定就传，确定不了不传（身份 slot 给空，旧档退化
+ * 拼串也按空槽算）。 */
+function twinSaveRestorePayload(payload, opts) {
   if (!_saveIsObj(payload)) return { ok: false, seeded: false, reason: 'no payload' };
   if (!_saveIsObj(payload.game) && !_saveIsObj(payload.twin)) {
     return { ok: false, seeded: false, reason: 'bad shape: no game/twin' };
   }
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return { ok: false, seeded: false, reason: 'no GAME' };
+  /* v2.79 身份随档走：恢复各域之前先定下，恢复途中供应链金融
+   * 草稿认身份分辨时对的就是这份档，不是上一局的。 */
+  _saveSetIdentityFromPayload(payload, opts && opts.slot);
   var g = _saveIsObj(payload.game) ? payload.game : null;
   var savedDay = (g && g.time && Number.isFinite(g.time.day)) ? g.time.day : 214;
   var partial = false;
@@ -809,12 +882,13 @@ function twinSaveBoot(storage) {
         if (raw0) { var br = _saveWriteKey(st, TWIN_SAVE_BAK_KEY, raw0); backup = !!br.ok; }
       } catch (e) { backup = false; }
     }
-    var r = twinSaveRestorePayload(loaded.payload);
+    var r = twinSaveRestorePayload(loaded.payload, { slot: 'main' });
     if (r.ok) {
       try { twinEvlogSidecarRestore(storage || twinSaveStorage()); } catch (e) {}
       _saveMarkCutover();
       _saveLast = {
         format: loaded.payload.format, gameVersion: loaded.payload.gameVersion,
+        saveId: _saveIdentity ? _saveIdentity.saveId : '',
         savedAt: loaded.payload.savedAt, savedDay: loaded.payload.savedDay, bytes: loaded.bytes || -1
       };
       try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
@@ -845,6 +919,9 @@ function twinRunBootCatchUp() {
 
 function twinSaveBootFresh(storage, reason) {
   if (typeof GAME === 'undefined' || !GAME || !GAME.state) return { ok: false, restored: false, seeded: false, reason: 'no GAME' };
+  /* v2.79 新开局换新身份：上一局的草稿记号与新身份对不上，
+   * 下面的草稿清理由此明说清掉，保存时新身份随档写。 */
+  _saveIdentity = { saveId: _saveMintId(), savedAt: '', slot: '' };
   var day = GAME.state.time.day;
   if (typeof twinSaveSync === 'function') {
     try { twinSaveSync({ day: day }); } catch (e) {}
@@ -927,6 +1004,7 @@ function twinSaveSlotSave(n, storage) {
     r = _saveWriteKey(st, key, json);
   }
   if (!r.ok) return { ok: false, quota: !!r.quota, reason: r.reason || 'write failed' };
+  _saveNoteSaved(payload, n); /* v2.79 同一局存进槽，身份不变、槽位更新 */
   try {
     if (typeof twinCloudNoteLocalSaved === 'function') twinCloudNoteLocalSaved('twin-slot-' + n, st);
   } catch (e) {}
@@ -957,7 +1035,7 @@ function twinSaveSlotLoad(n, storage) {
   if (!raw) return { ok: false, reason: '这个存档槽还是空的' };
   var pr = twinSaveParse(raw);
   if (!pr.ok) return pr;
-  var r = twinSaveRestorePayload(pr.payload);
+  var r = twinSaveRestorePayload(pr.payload, { slot: n });
   if (r.ok) {
     try { _saveAutoDay = GAME.state.time.day; } catch (e) {}
     if (typeof toastMsg === 'function') { try { toastMsg('✔ 已读取存档槽 ' + n); } catch (e) {} }

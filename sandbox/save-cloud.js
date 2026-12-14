@@ -770,7 +770,7 @@ function twinCloudApplyCloud(packed, storage, opts) {
   if (slot === TWIN_CLOUD_SLOT && typeof twinSaveRestorePayload === 'function') {
     restored = 'reload';
     try {
-      var r = twinSaveRestorePayload(chk);
+      var r = twinSaveRestorePayload(chk, { slot: 'main' }); /* v2.79 云端主槽身份槽位与本地主槽一致 */
       if (r && r.ok) {
         restored = 'in-page';
         try { if (typeof updateTopCounters === 'function') updateTopCounters(); } catch (e) {}

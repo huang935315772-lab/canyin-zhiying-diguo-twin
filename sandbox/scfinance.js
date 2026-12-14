@@ -123,6 +123,19 @@
  * 填的数没带过来，不串档。经营中天数现金变了，草稿记
  * 号随日界与看总览跟上眼下这局，刷新续玩仍接得回。勾
  * 选「记住我填的数」的口径与 v2.70 一字不变。
+ *
+ * v2.79 金额草稿记号认存档身份：v2.78 的四数记号（天
+ * 数、现金、欠款、门店数）两份存档四数恰好相同时分不
+ * 清，经营漂移后没看总览没过日界就刷新还会回预设。现
+ * 改认 save.js 给每局的稳定身份（twinSaveIdentity 只读
+ * 口）：填数时草稿带上眼下这局的身份，刷新读档先对身
+ * 份，对得上接回、对不上回预设并明说没带过来；身份不
+ * 随天数现金漂移，经营中不必再靠日界/看总览跟记号
+ * （跟记号的调用保留为无害兼容）。旧档无身份字段时
+ * save.js 退化为保存时刻+槽位拼串，仍比四数可靠；连
+ * 保存时刻都没有则身份为空、草稿不接回并明说。没有
+ * 存档层的页面（认不到身份口）才退回 v2.78 四数记号。
+ * 勾选「记住我填的数」的口径与 v2.70 一字不变。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -197,11 +210,28 @@ var _scfSessionOk = null; /* 这一页留不留得住数，探一次记下 */
 /* v2.78 刷新后读的档与填数时不是同一局、草稿没接回时
  * 记下，状态话明说；老板再填数或勾选记住就清掉。 */
 var _scfDraftDropped = false;
-/* 眼下这局的记号（v2.78）：第几天、账上现金、欠款、门
- * 店数拼成一串，都是存档里现成的数。读档时这几个数已
- * 换成那份存档的，记号对得上才是同一局；天数或现金读
- * 不到就没记号（返回空），宁可不接草稿也不猜。 */
+/* 眼下这局的记号（v2.79）：认 save.js 给每局的稳定身份
+ * （twinSaveIdentity 只读口的 saveId，代码里的叫法，不
+ * 上界面）。身份新开局生成、随档走、保存时刻变了也不
+ * 变，天数现金经营漂移更不影响——填数时带上它，刷新
+ * 读档对得上就是接着玩同一局；旧档退化身份（保存时
+ * 刻+槽位拼串）同样走这个口。身份为空（旧档连保存时
+ * 刻都没有）返回空串，草稿不接回、状态话明说，宁可
+ * 不接也不猜。没有存档层的页面认不到这个口，才退回
+ * v2.78 四数记号（天数、现金、欠款、门店数）。 */
 function _scfDraftSaveMark() {
+  if (typeof twinSaveIdentity === 'function') {
+    try {
+      var id = twinSaveIdentity();
+      var sid = (id && typeof id.saveId === 'string') ? id.saveId : '';
+      return (sid && sid.length <= 128) ? sid : '';
+    } catch (e) { return ''; }
+  }
+  return _scfDraftLegacyMark();
+}
+/* v2.78 四数记号，仅作无存档层时的退回：天数或现金读不
+ * 到就没记号（返回空），宁可不接草稿也不猜。 */
+function _scfDraftLegacyMark() {
   var st = _scfState();
   if (!st) return '';
   var day = (st.time && typeof st.time === 'object') ? _scfNum(st.time.day) : null;
@@ -287,10 +317,11 @@ function _scfSessionDraftClear() {
   catch (e) { return false; }
 }
 /* 刷新后把这一页留着的草稿接回来（没勾选、填错原样）。
- * 先对存档记号（v2.78）：记号与眼下这局对得上才是刷新
- * 后接着玩同一局；对不上、缺失或眼下这局读不出记号，
- * 就是读了另一份存档（或分不清），草稿整份清掉不接回、
- * 记下没带过来让状态话明说，返回假，调用方回预设数。 */
+ * 先对存档身份记号（v2.79）：与眼下这局对得上才是刷新
+ * 后接着玩同一局（天数现金漂移了也认）；对不上、缺失
+ * 或眼下这局身份为空，就是读了另一份存档（或分不
+ * 清），草稿整份清掉不接回、记下没带过来让状态话明
+ * 说，返回假，调用方回预设数。 */
 function _scfSessionDraftAdopt() {
   var d = _scfSessionDraftRead();
   if (!d) return false;
@@ -308,12 +339,13 @@ function _scfSessionDraftAdopt() {
   _scfUiApplyDraft();
   return true;
 }
-/* 经营中天数现金变了，草稿记号跟上眼下这局（v2.78）：
- * 这一页已经填过/接过草稿、没勾记住、这一页还留着草稿
- * 时，日界与看总览把记号刷新成眼下的，之后刷新续玩仍
- * 对得上。刷新后还没读档的第一声不跟（草稿还没归到眼
- * 下这局，跟了就分不清是不是另一份档）。不动存档、不动
- * 现金，只改这一页留的那份记号。 */
+/* 草稿记号跟上眼下这局（v2.78 引入，v2.79 降为无害兼
+ * 容）：身份记号不随经营漂移，日界与看总览再跟一次写
+ * 回的还是同一串；只在填数时身份还没定下（记号为空）、
+ * 之后保存定下身份时，这一跟才把草稿记号补成眼下的。
+ * 这一页已经填过/接过草稿、没勾记住、还留着草稿时才
+ * 跟；刷新后还没读档的第一声不跟（草稿还没归到眼下
+ * 这局，跟了就分不清是不是另一份档）。不动存档现金。 */
 function _scfSessionDraftRebind() {
   if (!_scfDraftBound || _scfUiDraftRemember) return false;
   if (!_scfSessionDraftRead()) return false;
@@ -1633,7 +1665,7 @@ function _scfTrustDay(s, day) {
 
 /* ================= 日界推进（幂等） ================= */
 function scfinanceV254Tick(day) {
-  _scfSessionDraftRebind(); /* v2.78 草稿记号跟上眼下这局 */
+  _scfSessionDraftRebind(); /* v2.79 身份记号不漂移，跟一次无害兼容 */
   var s = _scfPeek();
   if (!s) return { ok: true, changed: false }; /* 没动过就零变化 */
   _scfHeal(s);
@@ -1654,7 +1686,7 @@ function scfinanceV254Tick(day) {
 
 /* ================= 只读总览（不落键） ================= */
 function scfinanceOverview() {
-  _scfSessionDraftRebind(); /* v2.78 草稿记号跟上眼下这局（不动存档现金） */
+  _scfSessionDraftRebind(); /* v2.79 身份记号不漂移，跟一次无害兼容（不动存档现金） */
   var s = _scfPeek();
   var suppliers = _scfSuppliers();
   var stores = _scfFranchiseStores();
@@ -1896,10 +1928,12 @@ try {
  *    把它接回来（存档里没有 scfinance 键时 save.js 调的
  *    scfResetAmountDraftUI() 也走这一套，刷新不丢数）；同
  *    一页里再读另一份档或新开局则清掉回预设数，不串档。
- *    v2.78 起草稿带填数时那局的记号（天数/现金/欠款/门
- *    店数，读档时这几个数已换成存档的）：刷新后第一声先
- *    对记号，对得上才接回，对不上回预设数并明说没带过
- *    来，save.js 无需为此改动、存档格式仍为 1。
+ *    v2.78 起草稿带填数时那局的记号：刷新后第一声先对
+ *    记号，对得上才接回，对不上回预设数并明说没带过
+ *    来。v2.79 起记号认 save.js 的存档身份只读口
+ *    twinSaveIdentity()（每局稳定身份随档走，旧档退化
+ *    为保存时刻+槽位），不再认天数/现金/欠款/门店数四
+ *    数；存档格式仍为 1，save.js 恢复段无需为此再改。
  *    集成组请把新开局那声改传 scfResetAmountDraftUI(
  *    { newGame: true }) 明说清掉（删档后刷新开新局时才不
  *    会把上一局没勾选的草稿接进新局）；不传时同页新开局

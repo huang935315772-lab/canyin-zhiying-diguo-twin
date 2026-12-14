@@ -140,6 +140,30 @@ var STOREOPS_PARAMS = {
    * 三证价钱/天数/罚款见 SO_AGG_LICENSE_TYPES。默认一趟抽 5 家。 */
   aggLicenseInspectBase: 3000, aggLicenseInspectPerStore: 600,
   aggLicenseDefaultCount: 5, aggLicenseLateRate: 0.5,
+  /* ===== v2.79 门店店庆日 =====
+   * 老板给一家店办店庆：两档，价钱按座位数算（店越大摆得越开、
+   * 花得越多），向上取整到 ¥500。热闹 3 天，来客只乘
+   * storeOpsTrafficFactor 这一处、封顶 +8%；店里人这几天忙，
+   * 在岗店员满意度（emp3 个体分，5–98 分同一口径）按天小幅承压，
+   * 忙完靠日常漂移慢慢缓回来。办完按这几天真实营收比办之前
+   * 涨了多少给口碑回馈（custAddImpulse，封顶 +2 分，生意没
+   * 起来就不硬涨）——来客是当下的热闹、口碑是往后的记性，
+   * 同一笔好处不算两遍。一家店 90 天才能再办，全公司同时
+   * 至多 3 家在办，防全店齐开。没办过店庆的店一切照旧。 */
+  annivTiers: {
+    simple: { name: '简单办', desc: '门口挂横幅，熟客进门送一碟小菜',
+      base: 3000, perSeat: 30, days: 3, traffic: 1.04, satDropPerDay: 0.5 },
+    lively: { name: '热闹办', desc: '请舞狮、门口试吃、进门抽奖',
+      base: 9000, perSeat: 60, days: 3, traffic: 1.08, satDropPerDay: 0.8 },
+  },
+  annivCostRound: 500,
+  annivTrafficCap: 1.08,          // 店庆来客封顶 +8%，只乘一次
+  annivCooldownDays: 90,          // 同一家店两次店庆至少隔 90 天（按开办日算）
+  annivMaxConcurrent: 3,          // 全公司同时办店庆至多 3 家
+  annivRepCap: 2,                 // 办完口碑回馈封顶 +2 分（四层客人同分）
+  annivRepPerUplift: 12,          // 营收比办之前每涨 1%，口碑约 +0.12 分
+  annivHistoryCap: 60,            // 办过的店庆至多留 60 条
+  annivSatMin: 5, annivSatMax: 98, // 与店员满意度同一钳制口径
 };
 
 /* ================= 工具 ================= */
@@ -224,6 +248,7 @@ function storeOpsRestore() {
   st._day = storeOpsDay();
   if (st.deep) _soDeepState(); // v2.45：旧档没有 deep 就不建，照旧经营；有则补齐缺字段
   if (st.aggLicense) _soAggLicenseState(); // v2.48：旧档没抽查过就不建，有则补齐缺字段
+  if (st.anniv) _soAnnivClean(true); // v2.79：旧档没办过店庆就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -920,6 +945,9 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * v251StoreEffectParts）；顾客需求基数乘同一系数、两路径互斥。
    * 没开过大会、没做过这些事的店恒 1。 */
   try { f *= v251StoreEffectParts(store.id).guestFactor; } catch (e) {}
+  /* v2.79 店庆日：办着的那几天来客多一截，只乘这一次并封顶；
+   * 没办店庆恒 1。员工忙碌的代价走满意度那条链，不在这里另扣。 */
+  f *= _soAnnivTrafficFactor(store, d);
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -993,8 +1021,10 @@ function storeOpsDayTick(day) {
   try { deep = opsDeepTick(d); } catch (e) {}
   var legacy = null;
   try { legacy = legacyV248Tick(d); } catch (e) {}
+  var annivDone = [];
+  try { annivDone = _soAnnivTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone };
 }
 
 
@@ -1378,6 +1408,331 @@ function _soDesignQuoteText(store, plan) {
   if (!plan.ok) text += plan.reason;
   return text;
 }
+/* ================= v2.79 门店店庆日 =================
+ * 老板在单店详情里给一家店办店庆：简单办/热闹办两档，花费按座位
+ * 数算、真扣现金（GAME.mut.money.spend），热闹 3 天来客多一截
+ * （只乘 storeOpsTrafficFactor 一处、封顶 +8%）。因果双向咬合：
+ * 办着的日子店里人忙，在岗店员满意度按天小幅承压（emp3 个体分，
+ * 与巡店/排班看到的是同一个数，忙完靠日常漂移缓回来，满意度
+ * 跌多了招呼慢、来客那条链自己会说话）；办完按这几天真实营收
+ * 比开办前涨了多少给口碑回馈（custAddImpulse 封顶 +2 分），
+ * 生意没起来就不硬涨，来客与口碑不重复记同一笔。
+ * 状态挂 GAME.state.storeops.anniv（懒种子）：没办过就没有这个
+ * 字段，预检/看详情/算来客都不替它建档，开局数字逐位不变；
+ * 旧档缺字段自愈，坏记录洗掉，记录有界。90 天冷却 + 全公司
+ * 同时至多 3 家，防连办刷来客、防全店齐开叠爆。 */
+function _soAnnivPeek() {
+  var st = _soPeekState();
+  return (st && st.anniv && typeof st.anniv === 'object') ? st.anniv : null;
+}
+function _soAnnivRecOk(rec) {
+  return !!(rec && typeof rec === 'object' && rec.storeId != null &&
+    STOREOPS_PARAMS.annivTiers[rec.tier] &&
+    typeof rec.startDay === 'number' && isFinite(rec.startDay) &&
+    typeof rec.endDay === 'number' && isFinite(rec.endDay) && rec.endDay >= rec.startDay);
+}
+/* 洗净店庆状态（会写回）：坏记录丢弃、数值钳制、历史有界；
+ * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
+function _soAnnivClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!st.anniv || typeof st.anniv !== 'object') {
+    st.anniv = { seq: 0, active: {}, lastStart: {}, history: [] };
+  }
+  var a = st.anniv;
+  if (typeof a.seq !== 'number' || !isFinite(a.seq)) a.seq = 0;
+  if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
+  if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
+  if (!Array.isArray(a.history)) a.history = [];
+  var known = null;
+  if (prune) {
+    var list = _soStoreList();
+    if (list.length) {
+      known = {};
+      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
+    }
+  }
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (!_soAnnivRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+      delete a.active[k]; return;
+    }
+    rec.traffic = _soClamp(_soNum(rec.traffic, P.annivTiers[rec.tier].traffic), 1, P.annivTrafficCap);
+    rec.cost = Math.max(0, _soNum(rec.cost, 0));
+    rec.baselineRev = Math.max(0, _soNum(rec.baselineRev, 0));
+    rec.revSum = Math.max(0, _soNum(rec.revSum, 0));
+    rec.revDays = _soClamp(Math.floor(_soNum(rec.revDays, 0)), 0, P.annivTiers[rec.tier].days);
+    if (typeof rec.lastRevDay !== 'number') rec.lastRevDay = rec.startDay;
+    if (typeof rec.satThrough !== 'number') rec.satThrough = rec.startDay - 1;
+    rec.satThrough = _soClamp(rec.satThrough, rec.startDay - 1, rec.endDay);
+  });
+  /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
+  var keys = Object.keys(a.active);
+  if (keys.length > P.annivMaxConcurrent) {
+    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
+    keys.slice(P.annivMaxConcurrent).forEach(function (k) { delete a.active[k]; });
+  }
+  Object.keys(a.lastStart).forEach(function (k) {
+    if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k])) {
+      delete a.lastStart[k];
+    }
+  });
+  var lk = Object.keys(a.lastStart);
+  if (lk.length > 200) {
+    lk.sort(function (x, y) { return a.lastStart[x] - a.lastStart[y]; });
+    lk.slice(0, lk.length - 200).forEach(function (k) { delete a.lastStart[k]; });
+  }
+  a.history = a.history.filter(function (h) { return h && typeof h === 'object'; });
+  while (a.history.length > P.annivHistoryCap) a.history.shift();
+  return a;
+}
+function _soAnnivState() { return _soAnnivClean(false); }
+/* 在岗店员名单（emp3 个体满意度那一份）：读不到就返回空，不编人。 */
+function _soAnnivCrew(storeId) {
+  try {
+    var emp3 = (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.sim2)
+      ? GAME.state.sim2.emp3 : null;
+    var crew = (emp3 && emp3.staff && Array.isArray(emp3.staff[storeId])) ? emp3.staff[storeId] : null;
+    if (!crew) return [];
+    return crew.filter(function (e) {
+      return e && typeof e.satisfaction === 'number' && isFinite(e.satisfaction);
+    });
+  } catch (e) { return []; }
+}
+/* 店庆这几天忙，店员满意度承压：同一口径（5–98 分）真扣到人头上。 */
+function _soAnnivApplySat(storeId, drop) {
+  if (!(drop > 0)) return 0;
+  var P = STOREOPS_PARAMS, crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    e.satisfaction = _soClamp(Math.round((e.satisfaction - drop) * 10) / 10, P.annivSatMin, P.annivSatMax);
+  });
+  return crew.length;
+}
+function _soAnnivCost(store, tier) {
+  var P = STOREOPS_PARAMS, t = P.annivTiers[tier];
+  var seats = Math.max(0, _soNum(store && store.seats, 0));
+  return Math.ceil((t.base + seats * t.perSeat) / P.annivCostRound) * P.annivCostRound;
+}
+/* 眼下正办着店庆的店数（只读，不建档）：过期的记录不占名额。 */
+function _soAnnivActiveCount(day) {
+  var a = _soAnnivPeek();
+  if (!a || !a.active || typeof a.active !== 'object') return 0;
+  var n = 0;
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (_soAnnivRecOk(rec) && day >= rec.startDay && day <= rec.endDay) n++;
+  });
+  return n;
+}
+function _soAnnivActiveOf(storeId, day) {
+  var a = _soAnnivPeek();
+  if (!a || !a.active || typeof a.active !== 'object') return null;
+  var rec = a.active[String(storeId)];
+  return (_soAnnivRecOk(rec) && day >= rec.startDay && day <= rec.endDay) ? rec : null;
+}
+/* 店庆来客系数：只供 storeOpsTrafficFactor 乘入这一处，封顶 +8%；
+ * 没办店庆/不在热闹日子里恒 1（只读，不建档）。 */
+function _soAnnivTrafficFactor(store, day) {
+  if (!store) return 1;
+  var rec = _soAnnivActiveOf(store.id, day);
+  if (!rec) return 1;
+  return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.annivTiers[rec.tier].traffic),
+    1, STOREOPS_PARAMS.annivTrafficCap);
+}
+/* 店庆预检（纯读，不动钱不动店不建档）：花费/热闹几天/预计来客/
+ * 员工要忙到什么程度一次算清，界面与真办理共用同一份 plan。 */
+function storeAnnivPlan(storeOrId, tier) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  var t = P.annivTiers[tier];
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
+  if (!t) {
+    return { ok: false, reason: '先定个办法：简单办还是热闹办。', day: day,
+      storeId: store.id, storeName: store.name || '', tier: tier || '' };
+  }
+  var cost = _soAnnivCost(store, tier);
+  var a = _soAnnivPeek();
+  var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number')
+    ? a.lastStart[String(store.id)] : null;
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
+    startDay: day, endDay: day + t.days - 1,
+    traffic: t.traffic, trafficPct: Math.round((t.traffic - 1) * 100),
+    satDropPerDay: t.satDropPerDay, satDropTotal: Math.round(t.satDropPerDay * t.days * 10) / 10,
+    crewCount: _soAnnivCrew(store.id).length,
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastStartDay: lastStart, cooldownLeft: 0,
+    activeCount: _soAnnivActiveCount(day), maxConcurrent: P.annivMaxConcurrent,
+    active: _soAnnivActiveOf(store.id, day),
+  };
+  if (plan.active) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆（' + P.annivTiers[plan.active.tier].name + '），' +
+      _soDate(plan.active.endDay) + '热闹完，先把这一场办好。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，门口围着，办店庆客人也进不来，等重新开业稳下来再办。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再办店庆。';
+    return plan;
+  }
+  if (lastStart != null && day - lastStart < P.annivCooldownDays) {
+    plan.cooldownLeft = P.annivCooldownDays - (day - lastStart);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastStart) + '刚办过店庆，熟客的热闹劲还没散，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.annivCooldownDays + ' 天）再办下一场。';
+    return plan;
+  }
+  if (plan.activeCount >= P.annivMaxConcurrent) {
+    plan.ok = false;
+    plan.reason = '眼下已有 ' + plan.activeCount + ' 家店在办店庆，人手和场面都铺不开；' +
+      '全公司同时至多办 ' + P.annivMaxConcurrent + ' 家，等一家热闹完再轮这家。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，' + t.name + '要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再办。';
+    return plan;
+  }
+  return plan;
+}
+/* 开办：预检通过才真扣现金、挂上热闹日子；扣钱失败整笔拒绝、
+ * 什么都不改（连店庆状态都不建）。重复点在预检就被拦下。 */
+function storeAnnivStart(storeOrId, tier) {
+  var plan = storeAnnivPlan(storeOrId, tier);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '店庆日（' + plan.tierName + '）');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
+      '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
+  }
+  var a = _soAnnivState();
+  a.seq++;
+  var rec = {
+    id: a.seq, storeId: store.id, tier: plan.tier, status: '办着',
+    startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
+    traffic: plan.traffic, baselineRev: Math.max(0, _soNum(store.revenue, 0)),
+    revSum: 0, revDays: 0, lastRevDay: plan.startDay, satThrough: plan.startDay - 1,
+  };
+  a.active[String(store.id)] = rec;
+  a.lastStart[String(store.id)] = plan.startDay;
+  /* 开办当天店里人就忙起来了：满意度先承压一天，余下日子日推进补 */
+  _soAnnivApplySat(store.id, plan.satDropPerDay);
+  rec.satThrough = plan.startDay;
+  var note = (store.name || '门店') + '办起店庆了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
+    _soMoney(plan.cost) + '，热闹 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
+    '，这几天来客预计多约 ' + plan.trafficPct + '%，店里人也忙一些。';
+  _soLog('annivStart', store, note);
+  _soFeed(note);
+  _soEmit('annivStart', store);
+  return { ok: true, plan: plan, anniv: rec, note: note };
+}
+/* 日推进结算店庆：忙碌日满意度按天承压（跳天补齐、封顶总天数）、
+ * 真实营收按天记一笔，热闹完按营收涨幅给口碑回馈后收场。
+ * 状态翻转保证只结算一次，重复 tick/读档补跑不重复扣分不重复涨口碑。 */
+function _soAnnivTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soAnnivPeek()) return done;
+  var a = _soAnnivState();
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    var t = P.annivTiers[rec.tier];
+    if (day < rec.startDay) return;
+    var store = _soStoreById(rec.storeId);
+    /* 忙碌承压：补齐 satThrough 之后、到今天或收场日为止的日子 */
+    var satTo = Math.min(day, rec.endDay);
+    if (satTo > rec.satThrough) {
+      _soAnnivApplySat(rec.storeId, t.satDropPerDay * (satTo - rec.satThrough));
+      rec.satThrough = satTo;
+    }
+    /* 真实营收：热闹日子里每天记一笔店里当天的营收（至多记满天数） */
+    if (store && day > rec.lastRevDay && rec.revDays < t.days) {
+      rec.revSum += Math.max(0, _soNum(store.revenue, 0));
+      rec.revDays++;
+      rec.lastRevDay = day;
+    }
+    if (day <= rec.endDay) return;
+    /* 收场：先翻状态摘下在办记录，再给口碑，防重复结算 */
+    delete a.active[k];
+    var avgRev = rec.revDays > 0 ? rec.revSum / rec.revDays : 0;
+    var uplift = (rec.baselineRev > 0 && rec.revDays > 0) ? (avgRev / rec.baselineRev - 1) : 0;
+    var repDelta = Math.round(_soClamp(uplift * P.annivRepPerUplift, 0, P.annivRepCap) * 100) / 100;
+    var hist = {
+      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
+      startDay: rec.startDay, endDay: rec.endDay, doneDay: day, cost: rec.cost,
+      baselineRev: rec.baselineRev, avgRev: Math.round(avgRev), revDays: rec.revDays,
+      repDelta: repDelta,
+    };
+    a.history.push(hist);
+    while (a.history.length > P.annivHistoryCap) a.history.shift();
+    if (repDelta > 0) {
+      try {
+        if (typeof custAddImpulse === 'function') custAddImpulse(rec.storeId, null, repDelta, null, 'anniv');
+        else if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+                 typeof GAME.mut.customers.addImpulse === 'function') {
+          GAME.mut.customers.addImpulse(rec.storeId, null, repDelta, null, 'anniv');
+        }
+      } catch (e) {}
+    }
+    var name = (store && store.name) || '门店';
+    var note = name + '的店庆热闹完了（' + t.name + '，花了 ' + _soMoney(rec.cost) + '）。' +
+      (repDelta > 0
+        ? '这几天生意比办之前旺，客人记着这份热闹，往后口碑好一点；店里人忙了几天，慢慢缓回来。'
+        : '这几天生意没比平常旺多少，热闹过后照常经营；店里人忙了几天，慢慢缓回来。');
+    _soLog('annivDone', store || { id: rec.storeId, name: name }, note);
+    _soFeed(note);
+    _soEmit('annivDone', store || { id: rec.storeId });
+    done.push(rec.storeId);
+  });
+  return done;
+}
+/* 单店详情里的店庆一节：办着/冷却/可办三种样子，价钱与预计好处摆明处。 */
+function _soAnnivHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var simple = storeAnnivPlan(store, 'simple');
+  var lively = storeAnnivPlan(store, 'lively');
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">给' +
+    _soEsc(store.name || '这家店') + '办个店庆</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (simple.active) {
+    var rec = simple.active, t = P.annivTiers[rec.tier];
+    var left = Math.max(0, rec.endDay - day + 1);
+    html += '<b>店庆正热闹着 · 还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
+      '），' + _soDate(rec.endDay) + '热闹完。这几天来客多约 ' +
+      Math.round((rec.traffic - 1) * 100) + '%，店里人忙一些，大家满意度会小幅承压，忙完慢慢缓回来。' +
+      '这次花了 ' + _soMoney(rec.cost) + '。';
+  } else {
+    html += '简单办 ' + _soMoney(simple.cost) + '（' + _soEsc(P.annivTiers.simple.desc) +
+      '），热闹办 ' + _soMoney(lively.cost) + '（' + _soEsc(P.annivTiers.lively.desc) +
+      '），都是热闹 ' + simple.days + ' 天。简单办来客预计多约 ' + simple.trafficPct +
+      '%，热闹办多约 ' + lively.trafficPct + '%；店里人这几天会忙一些，满意度小幅承压。' +
+      '办完看这几天真实生意，客人记着好，往后口碑会好一点。' +
+      '一家店 ' + P.annivCooldownDays + ' 天办一场，全公司同时至多 ' + P.annivMaxConcurrent + ' 家。';
+    if (!simple.ok && simple.reason) html += '<br>' + _soEsc(simple.reason);
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button id="sdAnnivSimpleBtn" class="actBtn" style="min-height:44px">简单办店庆 · 花 ' +
+    _soMoney(simple.cost) + ' · 热闹 ' + simple.days + ' 天</button>' +
+    '<button id="sdAnnivLivelyBtn" class="actBtn" style="min-height:44px">热闹办店庆 · 花 ' +
+    _soMoney(lively.cost) + ' · 热闹 ' + lively.days + ' 天</button></div>';
+  return html;
+}
+
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -1423,6 +1778,9 @@ function storeOpsDetailHTML(storeOrId) {
 
   /* --- v2.38 设计店面 --- */
   html += _soDesignHTML(store, day);
+
+  /* --- v2.79 门店店庆日 --- */
+  html += _soAnnivHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -1611,6 +1969,28 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
       });
     });
   } catch (e) {}
+  /* v2.79 店庆日：两档按钮，确认前摆清花费、热闹几天、员工忙碌与口碑说法 */
+  [['#sdAnnivSimpleBtn', 'simple'], ['#sdAnnivLivelyBtn', 'lively']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      var plan = storeAnnivPlan(store, pair[1]);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '办店庆（' + plan.tierName + '）？\n' +
+        plan.tierDesc + '，热闹 ' + plan.days + ' 天，到' + _soDate(plan.endDay) + '。\n' +
+        '这次花 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。\n' +
+        '这几天来客预计多约 ' + plan.trafficPct + '%。店里人会忙一些' +
+        (plan.crewCount ? '，大家满意度合计约降 ' + plan.satDropTotal + ' 分，忙完慢慢缓回来' : '') + '。\n' +
+        '办完看这几天真实生意：客人记着好，往后口碑会好一点；生意没起来，口碑也不硬涨。');
+      if (!sure) return;
+      var r = storeAnnivStart(store.id, pair[1]);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  });
   var mgrBtn = _soFind(root, '#sdMgrBtn');
   if (mgrBtn && typeof mgrBtn.addEventListener === 'function') {
     mgrBtn.addEventListener('click', function () {
@@ -2550,6 +2930,9 @@ try {
       deepOverview: opsDeepOverview,
       deepTrafficFactor: opsDeepTrafficFactor,
       deepTick: opsDeepTick,
+      annivPlan: storeAnnivPlan,
+      startAnniv: storeAnnivStart,
+      annivTrafficFactor: _soAnnivTrafficFactor,
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
