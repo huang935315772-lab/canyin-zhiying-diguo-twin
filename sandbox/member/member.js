@@ -53,6 +53,10 @@
  * v2.79 积分作废快进对齐：多日快进时每批分在各自到期那天作废、
  *   日志落在到期日，提醒回来用分的结算赶在作废前按结算日结，
  *   与一天一天推进逐位一致；都不办作废总额不变。
+ * v2.80 会员快进日子统一：召回/流失工单/节日/留座/深化四件事/
+ *   升降级/日结推导等逐日结算，快进时都在事情真正发生的那天
+ *   结账——新发积分批次日、让利月份、日志天数各落各天，
+ *   与一天一天推进逐位一致；玩家当场办的事仍按今天记。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -762,7 +766,7 @@ function membAddGrowth(seg, tier, yuan) {
   return true;
 }
 /* 升降级批次移动：只动批次人数与 log（稿 §3.3） */
-function membTierMove(seg, from, to, n) {
+function membTierMove(seg, from, to, n, dayOpt) { /* dayOpt：日结补跑中间日子时日志落发生日，不传按今天 */
   n = Math.floor(+n || 0);
   if (n <= 0 || MEMB_TIERS.indexOf(from) < 0 || MEMB_TIERS.indexOf(to) < 0 || from === to) return false;
   var st = memberState();
@@ -775,7 +779,7 @@ function membTierMove(seg, from, to, n) {
   ct.n += n; ct.growth12 += gMove;
   if (MEMB_TIERS.indexOf(to) > MEMB_TIERS.indexOf(from)) ct.probationSince = 0;
   membRecountTiers(st);
-  membLog(st, '升降级', MEMB_SEG_NAMES[seg] + ' ' + n + ' 人由' + MEMB_TIER_NAMES[from] + (MEMB_TIERS.indexOf(to) > MEMB_TIERS.indexOf(from) ? '升为' : '降为') + MEMB_TIER_NAMES[to]);
+  membLog(st, '升降级', MEMB_SEG_NAMES[seg] + ' ' + n + ' 人由' + MEMB_TIER_NAMES[from] + (MEMB_TIERS.indexOf(to) > MEMB_TIERS.indexOf(from) ? '升为' : '降为') + MEMB_TIER_NAMES[to], dayOpt);
   membSyncCustomers(st);
   return true;
 }
@@ -791,7 +795,7 @@ function membEvalTiers(st, day) {
       var per = c.growth12 / c.n;
       if (thr > 0 && per >= thr) {
         var movers = Math.max(1, Math.floor(c.n * Math.min(1, (per - thr) / thr)));
-        membTierMove(sg, MEMB_TIERS[i], MEMB_TIERS[i + 1], movers);
+        membTierMove(sg, MEMB_TIERS[i], MEMB_TIERS[i + 1], movers, day);
       }
     }
   });
@@ -822,7 +826,7 @@ function membEvalTiers(st, day) {
            * 落入低一级后要再过一轮年检才会再降） */
           var movers = Math.max(1, Math.floor(c.n * 0.1));
           c.probationSince = 0;
-          membTierMove(sg, MEMB_TIERS[i], MEMB_TIERS[i - 1], movers);
+          membTierMove(sg, MEMB_TIERS[i], MEMB_TIERS[i - 1], movers, day);
           var left = membCell(st, sg, MEMB_TIERS[i]);
           if (left.n > 0) left.probationSince = day; // 剩余批次重新进观察，不连降
         }
@@ -1002,7 +1006,7 @@ function membPrincipalShare(st) {
 /* 消费转收入：负债 − 消费额；收入 = 消费额 × 本金占比；赠额分摊单列
  * 「赠额核销」不计现金收入（稿 §5.4）。耗减按先进先出：估算余额先耗，
  * 再按本金 / 赠额比例耗新账。现金已在门店结算时入账，本函数只动台账。 */
-function membStoredConsume(yuan) {
+function membStoredConsume(yuan, dayOpt) { /* dayOpt：日结推导补跑时流水落消费那天，不传按今天 */
   yuan = membR2(yuan);
   if (!(yuan > 0)) return { ok: false, reason: '消费金额不对' };
   var st = memberState();
@@ -1023,7 +1027,7 @@ function membStoredConsume(yuan) {
   if (st.stored.balance - (st.stored.seedEstimated + st.stored.principal + st.stored.gift) !== 0) {
     st.stored.balance = membR2(st.stored.seedEstimated + st.stored.principal + st.stored.gift); // 分位残差归正，恒等优先
   }
-  var f = membFlowTouch(st, membDay());
+  var f = membFlowTouch(st, (typeof dayOpt === 'number') ? dayOpt : membDay());
   f.consumed = membR2(f.consumed + yuan);
   st.stored.flowTotal.consumed = membR2(st.stored.flowTotal.consumed + yuan);
   st.stored.flowTotal.consumedRevenue = membR2(st.stored.flowTotal.consumedRevenue + revenue);
@@ -1104,7 +1108,7 @@ function membDeriveDaySpend(st, day) {
   });
   /* 会员消费中经储值支付的部分：只动储值台账转收入，不动现金（现金已随
    * 门店结算入账），占比口径集中在 MEMB_PARAMS.storedPayShareSeed。 */
-  if (memberSpend > 0 && st.stored.balance > 0) membStoredConsume(membR2(memberSpend * MEMB_PARAMS.storedPayShareSeed));
+  if (memberSpend > 0 && st.stored.balance > 0) membStoredConsume(membR2(memberSpend * MEMB_PARAMS.storedPayShareSeed), day);
   st.concession.lastDayYuan = membR2(st.concession.totalYuan - concessionBefore);
   return memberSpend;
 }
@@ -1517,7 +1521,7 @@ function membRecallSettleCampaign(st, camp, day) {
       b.returnedTotal += back;
     }
     var realPaid = Math.max(0, r.spend - r.coupon); // 券抵掉的部分不攒成长、不发积分
-    if (realPaid > 0) membSettleSpend(r.seg, r.tier, realPaid, {});
+    if (realPaid > 0) membSettleSpend(r.seg, r.tier, realPaid, { day: day }); // 批次日与让利月落结算日，快进不落终点
   });
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money) {
@@ -1528,7 +1532,7 @@ function membRecallSettleCampaign(st, camp, day) {
   st.recall.returnedTotal += camp.returned;
   st.recall.spendTotal += camp.spend;
   st.recall.couponTotal += camp.coupon;
-  membLog(st, '老会员回来', '这一期找的' + camp.scopeName + '里，' + camp.returned.toLocaleString() + ' 人真回来了，一共花了 ' + membMoney(camp.spend) + '，人又热乎起来了');
+  membLog(st, '老会员回来', '这一期找的' + camp.scopeName + '里，' + camp.returned.toLocaleString() + ' 人真回来了，一共花了 ' + membMoney(camp.spend) + '，人又热乎起来了', day);
   membSyncCustomers(st);
   return camp;
 }
@@ -1966,7 +1970,7 @@ function membChurnCloseTicket(st, t, day, rescued, spend, food, coupon) {
       }
     } catch (e) {}
     var realPaid = Math.max(0, spend - (coupon || 0));
-    if (realPaid > 0) membSettleSpend(t.seg, t.tier, realPaid, {});
+    if (realPaid > 0) membSettleSpend(t.seg, t.tier, realPaid, { day: day });
   }
   membSyncCustomers(st);
   return t;
@@ -1976,7 +1980,7 @@ function membChurnSettleTicket(st, t, day) {
   membChurnCloseTicket(st, t, day, t.rescued || 0, t.spend || 0, t.food || 0, t.coupon || 0);
   membLog(st, '回访老会员', MEMB_SEG_NAMES[t.seg] + '里那批' + MEMB_TIER_NAMES[t.tier] + '招呼完了，' +
     t.rescued.toLocaleString() + ' 人回来了' + (t.spend > 0 ? '，花了 ' + membMoney(t.spend) : '') +
-    (t.unrescued > 0 ? '，另有 ' + t.unrescued.toLocaleString() + ' 人没回来，成了久没来的老会员' : ''));
+    (t.unrescued > 0 ? '，另有 ' + t.unrescued.toLocaleString() + ' 人没回来，成了久没来的老会员' : ''), day);
   return t;
 }
 function membChurnExpireTicket(st, t, day) {
@@ -1984,7 +1988,7 @@ function membChurnExpireTicket(st, t, day) {
   t.targeted = t.count;
   membChurnCloseTicket(st, t, day, 0, 0, 0, 0);
   membLog(st, '回访老会员', MEMB_SEG_NAMES[t.seg] + '里 ' + t.unrescued.toLocaleString() + ' 位' + MEMB_TIER_NAMES[t.tier] +
-    '一个多月没来、又没人招呼，真成了久没来的老会员');
+    '一个多月没来、又没人招呼，真成了久没来的老会员', day);
   return t;
 }
 
@@ -2223,10 +2227,10 @@ function membFestSettle(st, entry, day) {
   if (entry.spend > 0) {
     MEMB_TIERS.forEach(function (t) {
       var share = st.total > 0 ? Math.round(entry.spend * ((st.byTier[t] || 0) / st.total)) : 0;
-      if (share > 0) membSettleSpend(segs[0], t, share, {});
+      if (share > 0) membSettleSpend(segs[0], t, share, { day: day });
     });
   }
-  if (entry.concession > 0) membAddConcession(st, entry.concession);
+  if (entry.concession > 0) membAddConcession(st, entry.concession, day);
   membEnrollBySeg(st, entry.enroll || 0);
   membStores().forEach(function (s) {
     segs.forEach(function (sg) { membImpulse(s.id, sg, def.impulse, 1); });
@@ -2236,7 +2240,7 @@ function membFestSettle(st, entry, day) {
     concession: entry.concession || 0, sleepBack: back,
   };
   membLog(st, '节日活动', entry.name + '活动办完了，新来约 ' + (entry.enroll || 0).toLocaleString() + ' 位会员，' +
-    '会员节日消费 ' + membMoney(entry.spend || 0) + (back > 0 ? '，久没来的老会员回来 ' + back.toLocaleString() + ' 人' : ''));
+    '会员节日消费 ' + membMoney(entry.spend || 0) + (back > 0 ? '，久没来的老会员回来 ' + back.toLocaleString() + ' 人' : ''), day);
   membSyncCustomers(st);
   return entry;
 }
@@ -2520,7 +2524,7 @@ function membSeatDayTick(st, day) {
       ['silver', 'gold', 'black'].forEach(function (t) {
         var share = silverUp > 0
           ? Math.round(benefit * (st.bySeg[sg] || 0) * ((st.byTier[t] || 0) / silverUp)) : 0;
-        if (share > 0) membSettleSpend(sg, t, share, {});
+        if (share > 0) membSettleSpend(sg, t, share, { day: day }); // 每天多花的钱批次各落各天
       });
     });
   }
@@ -3168,7 +3172,7 @@ function membTastingFinalize(st, rec, day) {
   rec.history = (rec.history || []).concat([{ day: day, note: '试吃反馈：' + fb.gradeLabel }]);
   membLog(st, '黑金试吃', '「' + dish.name + '」试吃反馈出来了：' + fb.gradeLabel +
     '，尝过的黑金会员里约 ' + Math.round(fb.praise * 100) + '% 说好、约 ' +
-    Math.round(fb.repurchase * 100) + '% 想再来吃');
+    Math.round(fb.repurchase * 100) + '% 想再来吃', day);
   return fb;
 }
 /* 上市首周的旺慢与口碑落账（只落一次）：热烈旺、平平慢，中规
@@ -3225,7 +3229,7 @@ function membPresaleSettle(st, rec, day) {
   membTastingApplyLaunchEffects(st, rec, dish, ps.endDay + 1, 'presale', mult + adj);
   rec.history = (rec.history || []).concat([{ day: day, note: '分层试卖结束，全员开卖：' + label }]);
   membLog(st, '新菜上市', '「' + dish.name + '」先给金卡黑金卖了一周，' + label +
-    '，现在全员都能点了');
+    '，现在全员都能点了', day);
   if (dst) dst.menuVer = (dst.menuVer || 0) + 1;
   return ps.assessment;
 }
@@ -3615,10 +3619,10 @@ function membDeepBookSpendAll(st, spend, coupon, dayOpt) {
     });
   return real;
 }
-function membDeepAddConcessionTier(st, amount, tier) {
+function membDeepAddConcessionTier(st, amount, tier, dayOpt) { /* dayOpt：会员日补跑时让利落会员日那个月 */
   amount = Math.round(amount || 0);
   if (!(amount > 0)) return;
-  var mk = membMonthKey(membDay());
+  var mk = membMonthKey((typeof dayOpt === 'number') ? dayOpt : membDay());
   if (st.concession.monthKey !== mk) { st.concession.monthKey = mk; st.concession.monthYuan = 0; }
   st.concession.monthYuan = membR2(st.concession.monthYuan + amount);
   st.concession.totalYuan = membR2(st.concession.totalYuan + amount);
@@ -3748,7 +3752,7 @@ function membAutoRunDay(st, day) {
     }
     membDeepEarn(plan.spend, MEMB_TIER_NAMES[tier] + '被招呼回来消费');
     membDeepPay(plan.food, MEMB_TIER_NAMES[tier] + '回来消费食材');
-    membDeepBookSpendTier(st, tier, plan.spend, plan.coupon);
+    membDeepBookSpendTier(st, tier, plan.spend, plan.coupon, day);
     if (rule.trigger === 'quiet' && tier !== 'normal') {
       /* 回来的人离开「快要不来」那批；招呼过的人从还没派的回访
        * 单上同步减掉，同一批人不两头招呼。按各批人数占比分摊。 */
@@ -3786,7 +3790,7 @@ function membAutoRunDay(st, day) {
     var tN = ran.reduce(function (n, p) { return n + p.targeted; }, 0);
     var rN = ran.reduce(function (n, p) { return n + p.returned; }, 0);
     var sN = ran.reduce(function (n, p) { return n + p.spend; }, 0);
-    membLog(st, '会员招呼', '按规矩招呼了 ' + tN.toLocaleString() + ' 位会员，' + rN.toLocaleString() + ' 人回来花了 ' + membMoney(sN));
+    membLog(st, '会员招呼', '按规矩招呼了 ' + tN.toLocaleString() + ' 位会员，' + rN.toLocaleString() + ' 人回来花了 ' + membMoney(sN), day);
   }
   return ran;
 }
@@ -3979,7 +3983,7 @@ function membPrivGroupDaily(st, day, skipOrganic) {
     g.unpaidYuan = due - paid;
     /* 账按应付记（欠下的记在群上，明天先还），现金没付足时净现金
      * 与现金差额就是 unpaidYuan，不藏账。 */
-    if (spend > 0) membDeepBookSpendAll(st, spend, coupon);
+    if (spend > 0) membDeepBookSpendAll(st, spend, coupon, day);
     g.ordersTotal += orders;
     g.costTotal += upkeep; g.spendTotal += spend; g.foodTotal += food; g.couponTotal += coupon;
     membDeepAdd(st, 'groups', { spend: spend, cost: upkeep, coupon: coupon, food: food, returned: orders, runs: 0 });
@@ -4096,16 +4100,16 @@ function membMemberDaySettle(st, day) {
     var skipped = { day: day, monthKey: mk, skipped: true, people: 0, gross: 0, paid: 0, prep: 0, food: 0, concession: 0, extraPoints: 0, net: 0 };
     md.history.push(skipped);
     while (md.history.length > 24) md.history.shift();
-    membLog(st, '会员日', '这个月会员日手头现金不够备货，先不办了');
+    membLog(st, '会员日', '这个月会员日手头现金不够备货，先不办了', day);
     return skipped;
   }
   membDeepEarn(plan.paid, '会员日多回来的会员消费');
   membDeepPay(plan.food, '会员日食材');
   plan.rows.forEach(function (r) {
-    if (r.paid > 0) membDeepBookSpendTier(st, r.tier, r.paid, 0);
-    if (r.concession > 0) membDeepAddConcessionTier(st, r.concession, r.tier);
+    if (r.paid > 0) membDeepBookSpendTier(st, r.tier, r.paid, 0, day);
+    if (r.concession > 0) membDeepAddConcessionTier(st, r.concession, r.tier, day);
   });
-  if (plan.extraPoints > 0) membPointsIssue(plan.extraPoints, {});
+  if (plan.extraPoints > 0) membPointsIssue(plan.extraPoints, { day: day }); // 双倍积分批次落会员日那天
   var entry = {
     day: day, monthKey: mk, skipped: false, people: plan.people,
     gross: plan.gross, paid: plan.paid, prep: plan.prep, food: plan.food,
@@ -4118,7 +4122,7 @@ function membMemberDaySettle(st, day) {
   membStores().forEach(function (s) { membImpulse(s.id, 'family', 0.8, 1); });
   membLog(st, '会员日', '会员日办完了，多回来约 ' + plan.people.toLocaleString() + ' 位会员，多花约 ' + membMoney(plan.gross) +
     (plan.concession > 0 ? '，多打折让掉 ' + membMoney(plan.concession) : '') +
-    (plan.extraPoints > 0 ? '，多发了 ' + plan.extraPoints.toLocaleString() + ' 积分' : ''));
+    (plan.extraPoints > 0 ? '，多发了 ' + plan.extraPoints.toLocaleString() + ' 积分' : ''), day);
   return entry;
 }
 /* ---- 久没来的老会员，认真请一回 ---- */
@@ -4270,7 +4274,7 @@ function membWinbackSettleCampaign(st, camp, day) {
     var rowSpend = back * MEMB_PARAMS.recallTicket[r.tier];
     var rowCoupon = back * r.couponEach;
     var rowFood = Math.round(rowSpend * MEMB_PARAMS.foodCostRate);
-    if (rowSpend > 0) membDeepBookSpendTier(st, r.tier, rowSpend, rowCoupon);
+    if (rowSpend > 0) membDeepBookSpendTier(st, r.tier, rowSpend, rowCoupon, day);
     returned += back; spend += rowSpend; coupon += rowCoupon; food += rowFood;
     r.actualReturned = back; r.actualSpend = rowSpend; r.actualCoupon = rowCoupon; r.actualFood = rowFood;
   });
@@ -4291,7 +4295,7 @@ function membWinbackSettleCampaign(st, camp, day) {
   };
   membDeepAdd(st, 'winback', { spend: spend, coupon: coupon, food: food, returned: returned, runs: 0 });
   membLog(st, '请老会员回来', '这一期认真请的老会员里，' + returned.toLocaleString() + ' 人真回来了，一共花了 ' +
-    membMoney(spend) + '，净约 ' + (net >= 0 ? '多赚 ' + membMoney(net) : '亏 ' + membMoney(-net)));
+    membMoney(spend) + '，净约 ' + (net >= 0 ? '多赚 ' + membMoney(net) : '亏 ' + membMoney(-net)), day);
   membSyncCustomers(st);
   return camp;
 }
@@ -4610,7 +4614,7 @@ function memberInstall() {
         pointsExpire: function () { return membPointsExpire(); },
         settleSpend: function (seg, tier, paidYuan, opts) { return membSettleSpend(seg, tier, paidYuan, opts); },
         storedCharge: function (yuan, giftYuan, opts) { return membStoredCharge(yuan, giftYuan, opts); },
-        storedConsume: function (yuan) { return membStoredConsume(yuan); },
+        storedConsume: function (yuan, dayOpt) { return membStoredConsume(yuan, dayOpt); },
         storedRefund: function (yuan) { return membStoredRefund(yuan); },
         storedCampaignCheck: function (giftRate, opts) { return membStoredCampaignCheck(giftRate, opts); },
         opsPreview: function (kind) { return membOpPreview(kind); },

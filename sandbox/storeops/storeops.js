@@ -164,6 +164,34 @@ var STOREOPS_PARAMS = {
   annivRepPerUplift: 12,          // 营收比办之前每涨 1%，口碑约 +0.12 分
   annivHistoryCap: 60,            // 办过的店庆至多留 60 条
   annivSatMin: 5, annivSatMax: 98, // 与店员满意度同一钳制口径
+  /* ===== v2.80 企业团餐包场预订 =====
+   * 老板给一家店接一单企业团餐：半场/整店两档，今天预订、
+   * 后天办，备菜钱预订时真扣（按座位数算、取整 ¥500），
+   * 团餐款按到场人数×每人餐标、办完次日到账。因果咬合：
+   * 包场那天团餐客人占座，散客来得少一截（只乘
+   * storeOpsTrafficFactor 一处、下限 ×0.80，界面明说占座
+   * 压散客）；店里人那天忙，在岗店员满意度承压一次；办完
+   * 口碑看店里状态——健康分高客人吃得满意往后记着好，
+   * 状态差还接大单容易砸口碑（封顶 ±1 分）。团餐款是这单
+   * 的进账、散客少是那天的代价，两边各算一次不双计。
+   * 一家店 14 天接一单，全公司同时在订至多 4 单；与店庆
+   * 撞期、施工、停业都接不了。没订过团餐的店一切照旧。 */
+  banquetTiers: {
+    half: { name: '半场包场', desc: '大厅一侧围起来给团餐客人，另一侧照常接散客',
+      occupyPct: 40, base: 1000, perSeat: 20, perGuest: 168,
+      walkin: 0.92, satDrop: 0.6, repScale: 0.6 },
+    full: { name: '整店包场', desc: '大半个店留给团餐客人，散客只剩边上几桌',
+      occupyPct: 75, base: 2500, perSeat: 40, perGuest: 188,
+      walkin: 0.82, satDrop: 1.0, repScale: 1.0 },
+  },
+  banquetLeadDays: 2,             // 今天预订、后天办，留一天备菜排班
+  banquetCostRound: 500,          // 备菜钱向上取整到 ¥500
+  banquetWalkinFloor: 0.80,       // 占座压散客下限 ×0.80，再满也不压过头
+  banquetCooldownDays: 14,        // 同一家店两单团餐至少隔 14 天（按预订日算）
+  banquetMaxActive: 4,            // 全公司同时在订至多 4 单
+  banquetRepCap: 1,               // 办完口碑封顶 ±1 分（四层客人同分）
+  banquetHistoryCap: 60,          // 办过的团餐至多留 60 条
+  banquetSatMin: 5, banquetSatMax: 98, // 与店员满意度同一钳制口径
 };
 
 /* ================= 工具 ================= */
@@ -249,6 +277,7 @@ function storeOpsRestore() {
   if (st.deep) _soDeepState(); // v2.45：旧档没有 deep 就不建，照旧经营；有则补齐缺字段
   if (st.aggLicense) _soAggLicenseState(); // v2.48：旧档没抽查过就不建，有则补齐缺字段
   if (st.anniv) _soAnnivClean(true); // v2.79：旧档没办过店庆就不建，有则洗净坏字段、防串档
+  if (st.banquet) _soBanquetClean(true); // v2.80：旧档没订过团餐就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -948,6 +977,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
   /* v2.79 店庆日：办着的那几天来客多一截，只乘这一次并封顶；
    * 没办店庆恒 1。员工忙碌的代价走满意度那条链，不在这里另扣。 */
   f *= _soAnnivTrafficFactor(store, d);
+  /* v2.80 团餐包场：包场那天团餐客人占座，散客少一截，只乘这一次
+   * 并有下限；没订团餐/不是包场那天恒 1。团餐款走次日到账那条链，
+   * 不在这里另算。 */
+  f *= _soBanquetWalkinFactor(store, d);
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -1023,8 +1056,10 @@ function storeOpsDayTick(day) {
   try { legacy = legacyV248Tick(d); } catch (e) {}
   var annivDone = [];
   try { annivDone = _soAnnivTick(d); } catch (e) {}
+  var banquetDone = [];
+  try { banquetDone = _soBanquetTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone };
 }
 
 
@@ -1573,6 +1608,13 @@ function storeAnnivPlan(storeOrId, tier) {
       _soDate(plan.active.endDay) + '热闹完，先把这一场办好。';
     return plan;
   }
+  var banquetClash = _soBanquetClashDay(store.id, day, plan.endDay);
+  if (banquetClash != null) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetClash) + '订了团餐包场，座位都留给团餐客人了，' +
+      '店庆和团餐撞在一起两头都招呼不好，等这单办完再办店庆。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，办店庆客人也进不来，等重新开业稳下来再办。';
@@ -1733,6 +1775,345 @@ function _soAnnivHTML(store, day) {
   return html;
 }
 
+/* ================= v2.80 企业团餐包场预订 =================
+ * 老板在单店详情里给一家店接一单企业团餐：半场/整店两档，
+ * 今天预订、后天办。备菜钱预订时真扣现金（GAME.mut.money.spend，
+ * 按座位数算），团餐款按占座人数×每人餐标，办完次日到账
+ * （GAME.mut.money.earn）。因果咬合三条：包场那天团餐客人
+ * 占座，散客来得少一截（只乘 storeOpsTrafficFactor 一处、
+ * 下限 ×0.80）；店里人那天忙，在岗店员满意度承压一次
+ * （emp3 个体分同一口径）；办完口碑看店里状态，健康分高
+ * 客人记着好、状态差容易砸口碑（custAddImpulse 封顶 ±1）。
+ * 团餐款是这单的进账，散客少与店员忙是那天的代价，各算
+ * 一次不双计。状态挂 GAME.state.storeops.banquet（懒种子）：
+ * 没订过就没有这个字段，预检/看详情/算来客都不替它建档，
+ * 开局数字逐位不变；旧档缺字段自愈，坏记录洗掉，记录有界。
+ * 14 天冷却 + 全公司在订至多 4 单，防天天包场刷进账。 */
+function _soBanquetPeek() {
+  var st = _soPeekState();
+  return (st && st.banquet && typeof st.banquet === 'object') ? st.banquet : null;
+}
+function _soBanquetRecOk(rec) {
+  return !!(rec && typeof rec === 'object' && rec.storeId != null &&
+    STOREOPS_PARAMS.banquetTiers[rec.tier] &&
+    typeof rec.bookDay === 'number' && isFinite(rec.bookDay) &&
+    typeof rec.eventDay === 'number' && isFinite(rec.eventDay) && rec.eventDay >= rec.bookDay);
+}
+/* 洗净团餐状态（会写回）：坏记录丢弃、数值钳制、历史有界；
+ * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
+function _soBanquetClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!st.banquet || typeof st.banquet !== 'object') {
+    st.banquet = { seq: 0, active: {}, lastBook: {}, history: [] };
+  }
+  var b = st.banquet;
+  if (typeof b.seq !== 'number' || !isFinite(b.seq)) b.seq = 0;
+  if (!b.active || typeof b.active !== 'object' || Array.isArray(b.active)) b.active = {};
+  if (!b.lastBook || typeof b.lastBook !== 'object' || Array.isArray(b.lastBook)) b.lastBook = {};
+  if (!Array.isArray(b.history)) b.history = [];
+  var known = null;
+  if (prune) {
+    var list = _soStoreList();
+    if (list.length) {
+      known = {};
+      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
+    }
+  }
+  Object.keys(b.active).forEach(function (k) {
+    var rec = b.active[k];
+    if (!_soBanquetRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+      delete b.active[k]; return;
+    }
+    var t = P.banquetTiers[rec.tier];
+    rec.walkin = _soClamp(_soNum(rec.walkin, t.walkin), P.banquetWalkinFloor, 1);
+    rec.cost = Math.max(0, _soNum(rec.cost, 0));
+    rec.revenue = Math.max(0, _soNum(rec.revenue, 0));
+    rec.guests = Math.max(0, Math.floor(_soNum(rec.guests, 0)));
+    rec.satApplied = !!rec.satApplied;
+  });
+  /* 同时在订的单数有界：残缺档塞再多也只留预订最早的几单 */
+  var keys = Object.keys(b.active);
+  if (keys.length > P.banquetMaxActive) {
+    keys.sort(function (x, y) { return b.active[x].bookDay - b.active[y].bookDay; });
+    keys.slice(P.banquetMaxActive).forEach(function (k) { delete b.active[k]; });
+  }
+  Object.keys(b.lastBook).forEach(function (k) {
+    if (typeof b.lastBook[k] !== 'number' || !isFinite(b.lastBook[k]) || (known && !known[k])) {
+      delete b.lastBook[k];
+    }
+  });
+  var lk = Object.keys(b.lastBook);
+  if (lk.length > 200) {
+    lk.sort(function (x, y) { return b.lastBook[x] - b.lastBook[y]; });
+    lk.slice(0, lk.length - 200).forEach(function (k) { delete b.lastBook[k]; });
+  }
+  b.history = b.history.filter(function (h) { return h && typeof h === 'object'; });
+  while (b.history.length > P.banquetHistoryCap) b.history.shift();
+  return b;
+}
+function _soBanquetState() { return _soBanquetClean(false); }
+function _soBanquetGuests(store, tier) {
+  var t = STOREOPS_PARAMS.banquetTiers[tier];
+  var seats = Math.max(0, _soNum(store && store.seats, 0));
+  return Math.floor(seats * t.occupyPct / 100);
+}
+function _soBanquetCost(store, tier) {
+  var P = STOREOPS_PARAMS, t = P.banquetTiers[tier];
+  var seats = Math.max(0, _soNum(store && store.seats, 0));
+  return Math.ceil((t.base + seats * t.perSeat) / P.banquetCostRound) * P.banquetCostRound;
+}
+/* 办完口碑看店里状态：健康 75 分为界，高了客人记着好、低了
+ * 容易砸口碑，整店包场记性更深，封顶 ±1 分。 */
+function _soBanquetRepDelta(store, tier) {
+  var P = STOREOPS_PARAMS, t = P.banquetTiers[tier];
+  var health = _soNum(store && store.health, 75);
+  var raw = _soClamp((health - 75) / 25, -1, 1) * t.repScale;
+  return Math.round(_soClamp(raw, -P.banquetRepCap, P.banquetRepCap) * 100) / 100;
+}
+/* 眼下在订的单数（只读，不建档）：包场日已过的记录不占名额。 */
+function _soBanquetActiveCount(day) {
+  var b = _soBanquetPeek();
+  if (!b || !b.active || typeof b.active !== 'object') return 0;
+  var n = 0;
+  Object.keys(b.active).forEach(function (k) {
+    var rec = b.active[k];
+    if (_soBanquetRecOk(rec) && rec.eventDay >= day) n++;
+  });
+  return n;
+}
+function _soBanquetActiveOf(storeId, day) {
+  var b = _soBanquetPeek();
+  if (!b || !b.active || typeof b.active !== 'object') return null;
+  var rec = b.active[String(storeId)];
+  return (_soBanquetRecOk(rec) && rec.eventDay >= day) ? rec : null;
+}
+/* 这家店在某段日子里有没有团餐包场撞期（只读）：有则返回包场日。 */
+function _soBanquetClashDay(storeId, fromDay, toDay) {
+  var b = _soBanquetPeek();
+  if (!b || !b.active || typeof b.active !== 'object') return null;
+  var rec = b.active[String(storeId)];
+  if (!_soBanquetRecOk(rec)) return null;
+  return (rec.eventDay >= fromDay && rec.eventDay <= toDay) ? rec.eventDay : null;
+}
+/* 包场那天散客系数：只供 storeOpsTrafficFactor 乘入这一处，
+ * 占座压散客有下限；没订团餐/不是包场那天恒 1（只读，不建档）。 */
+function _soBanquetWalkinFactor(store, day) {
+  if (!store) return 1;
+  var b = _soBanquetPeek();
+  if (!b || !b.active || typeof b.active !== 'object') return 1;
+  var rec = b.active[String(store.id)];
+  if (!_soBanquetRecOk(rec) || rec.eventDay !== day) return 1;
+  return _soClamp(_soNum(rec.walkin, STOREOPS_PARAMS.banquetTiers[rec.tier].walkin),
+    STOREOPS_PARAMS.banquetWalkinFloor, 1);
+}
+/* 团餐预检（纯读，不动钱不动店不建档）：备菜钱/团餐款/占座/
+ * 散客受压/口碑风险一次算清，界面与真预订共用同一份 plan。 */
+function storeBanquetPlan(storeOrId, tier) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  var t = P.banquetTiers[tier];
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
+  if (!t) {
+    return { ok: false, reason: '先定个接法：半场包场还是整店包场。', day: day,
+      storeId: store.id, storeName: store.name || '', tier: tier || '' };
+  }
+  var cost = _soBanquetCost(store, tier);
+  var guests = _soBanquetGuests(store, tier);
+  var revenue = guests * t.perGuest;
+  var b = _soBanquetPeek();
+  var lastBook = (b && b.lastBook && typeof b.lastBook[String(store.id)] === 'number')
+    ? b.lastBook[String(store.id)] : null;
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost,
+    guests: guests, occupySeats: guests, occupyPct: t.occupyPct,
+    perGuest: t.perGuest, revenue: revenue,
+    eventDay: day + P.banquetLeadDays, settleDay: day + P.banquetLeadDays + 1,
+    walkin: t.walkin, walkinPct: Math.round((1 - t.walkin) * 100),
+    satDrop: t.satDrop, crewCount: _soAnnivCrew(store.id).length,
+    repEst: _soBanquetRepDelta(store, tier),
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastBookDay: lastBook, cooldownLeft: 0,
+    activeCount: _soBanquetActiveCount(day), maxActive: P.banquetMaxActive,
+    active: _soBanquetActiveOf(store.id, day),
+  };
+  if (plan.active) {
+    plan.ok = false;
+    plan.reason = '这家店已订了团餐（' + P.banquetTiers[plan.active.tier].name + '），' +
+      _soDate(plan.active.eventDay) + '包场，先把这一单办好。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，座位都围起来了，团餐客人来了也没地方坐，等重新开业稳下来再接。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再接团餐。';
+    return plan;
+  }
+  if (_soAnnivActiveOf(store.id, plan.eventDay)) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(plan.eventDay) + '正办店庆，店里热闹得转不开身，' +
+      '团餐和店庆撞在一起两头都招呼不好，等店庆热闹完再接。';
+    return plan;
+  }
+  if (lastBook != null && day - lastBook < P.banquetCooldownDays) {
+    plan.cooldownLeft = P.banquetCooldownDays - (day - lastBook);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastBook) + '刚接过团餐，店里人刚缓过来，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.banquetCooldownDays + ' 天）再接下一单。';
+    return plan;
+  }
+  if (plan.activeCount >= P.banquetMaxActive) {
+    plan.ok = false;
+    plan.reason = '眼下已有 ' + plan.activeCount + ' 单团餐在订，后厨和人手都排满了；' +
+      '全公司同时至多订 ' + P.banquetMaxActive + ' 单，等一单办完再轮这家。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，' + t.name + '备菜要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再接。';
+    return plan;
+  }
+  return plan;
+}
+/* 预订：预检通过才真扣备菜钱、挂上包场日；扣钱失败整笔拒绝、
+ * 什么都不改（连团餐状态都不建）。重复点在预检就被拦下。 */
+function storeBanquetStart(storeOrId, tier) {
+  var plan = storeBanquetPlan(storeOrId, tier);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '团餐包场备菜（' + plan.tierName + '）');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
+      '备菜要 ' + _soMoney(plan.cost) + '，没能订成。', plan: plan };
+  }
+  var b = _soBanquetState();
+  b.seq++;
+  var rec = {
+    id: b.seq, storeId: store.id, tier: plan.tier, status: '已订',
+    bookDay: plan.day, eventDay: plan.eventDay, cost: plan.cost,
+    guests: plan.guests, revenue: plan.revenue, walkin: plan.walkin,
+    satApplied: false,
+  };
+  b.active[String(store.id)] = rec;
+  b.lastBook[String(store.id)] = plan.day;
+  var note = (store.name || '门店') + '订下团餐包场了（' + plan.tierName + '：' + plan.tierDesc + '），' +
+    _soDate(plan.eventDay) + '办，团餐客人占 ' + plan.occupySeats + ' 个座位，备菜花了 ' +
+    _soMoney(plan.cost) + '，团餐款 ' + _soMoney(plan.revenue) + ' 办完次日到账。那天散客预计少约 ' +
+    plan.walkinPct + '%，店里人也忙一些。';
+  _soLog('banquetBook', store, note);
+  _soFeed(note);
+  _soEmit('banquetBook', store);
+  return { ok: true, plan: plan, banquet: rec, note: note };
+}
+/* 日推进结算团餐：包场那天店员满意度承压一次（跳天补齐、不重复），
+ * 办完次日团餐款到账、按店里状态给口碑后收场。状态翻转保证
+ * 只结算一次，重复 tick/读档补跑不重复扣分不重复到账。 */
+function _soBanquetTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soBanquetPeek()) return done;
+  var b = _soBanquetState();
+  Object.keys(b.active).forEach(function (k) {
+    var rec = b.active[k];
+    var t = P.banquetTiers[rec.tier];
+    if (day < rec.eventDay) return;
+    var store = _soStoreById(rec.storeId);
+    if (!rec.satApplied) {
+      var crew = _soAnnivCrew(rec.storeId);
+      crew.forEach(function (e) {
+        e.satisfaction = _soClamp(Math.round((e.satisfaction - t.satDrop) * 10) / 10,
+          P.banquetSatMin, P.banquetSatMax);
+      });
+      rec.satApplied = true;
+    }
+    if (day <= rec.eventDay) return;
+    /* 收场：先翻状态摘下在订记录，再到账给口碑，防重复结算 */
+    delete b.active[k];
+    var repDelta = store ? _soBanquetRepDelta(store, rec.tier) : 0;
+    var hist = {
+      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
+      bookDay: rec.bookDay, eventDay: rec.eventDay, doneDay: day,
+      cost: rec.cost, guests: rec.guests, revenue: rec.revenue, repDelta: repDelta,
+    };
+    b.history.push(hist);
+    while (b.history.length > P.banquetHistoryCap) b.history.shift();
+    try {
+      if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
+          typeof GAME.mut.money.earn === 'function' && rec.revenue > 0) {
+        GAME.mut.money.earn(rec.revenue, ((store && store.name) || '门店') + '团餐包场款（' + t.name + '）');
+      }
+    } catch (e) {}
+    if (repDelta !== 0) {
+      try {
+        if (typeof custAddImpulse === 'function') custAddImpulse(rec.storeId, null, repDelta, null, 'banquet');
+        else if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.customers &&
+                 typeof GAME.mut.customers.addImpulse === 'function') {
+          GAME.mut.customers.addImpulse(rec.storeId, null, repDelta, null, 'banquet');
+        }
+      } catch (e) {}
+    }
+    var name = (store && store.name) || '门店';
+    var note = name + '的团餐包场办完了（' + t.name + '，' + rec.guests + ' 位客人），团餐款 ' +
+      _soMoney(rec.revenue) + ' 已到账，备菜花了 ' + _soMoney(rec.cost) + '。' +
+      (repDelta > 0
+        ? '客人吃得满意，往后口碑好一点；店里人忙了一天，慢慢缓回来。'
+        : repDelta < 0
+          ? '店里状态没跟上，客人有些不满意，往后口碑受一点影响；先把店里稳下来再接大单。'
+          : '客人吃完照常散了；店里人忙了一天，慢慢缓回来。');
+    _soLog('banquetDone', store || { id: rec.storeId, name: name }, note);
+    _soFeed(note);
+    _soEmit('banquetDone', store || { id: rec.storeId });
+    done.push(rec.storeId);
+  });
+  return done;
+}
+/* 单店详情里的团餐一节：订着/冷却/可订三种样子，备菜钱、团餐款
+ * 与占座压散客的代价摆明处。 */
+function _soBanquetHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var half = storeBanquetPlan(store, 'half');
+  var full = storeBanquetPlan(store, 'full');
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">给' +
+    _soEsc(store.name || '这家店') + '接一单企业团餐</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (half.active) {
+    var rec = half.active, t = P.banquetTiers[rec.tier];
+    html += '<b>团餐已订下</b>（' + t.name + '：' + _soEsc(t.desc) + '），' +
+      _soDate(rec.eventDay) + '办，团餐客人占 ' + rec.guests + ' 个座位，备菜花了 ' +
+      _soMoney(rec.cost) + '，团餐款 ' + _soMoney(rec.revenue) + ' 办完次日到账。' +
+      '那天座位被团餐客人占着，散客预计少约 ' + Math.round((1 - rec.walkin) * 100) +
+      '%，店里人也忙一些。';
+  } else {
+    html += '今天预订、' + _soDate(half.eventDay) + '办。半场包场备菜 ' + _soMoney(half.cost) +
+      '、团餐客人占 ' + half.occupySeats + ' 个座位、团餐款 ' + _soMoney(half.revenue) +
+      '；整店包场备菜 ' + _soMoney(full.cost) + '、占 ' + full.occupySeats +
+      ' 个座位、团餐款 ' + _soMoney(full.revenue) + '，办完次日到账。' +
+      '包场那天团餐客人占座，半场散客预计少约 ' + half.walkinPct +
+      '%，整店散客预计少约 ' + full.walkinPct + '%，店里人那天也忙一些。' +
+      '店里状态好，团餐客人吃得满意、往后口碑好一点；状态差还接大单，容易砸口碑。' +
+      '一家店 ' + P.banquetCooldownDays + ' 天接一单，全公司同时至多订 ' + P.banquetMaxActive + ' 单。';
+    if (!half.ok && half.reason) html += '<br>' + _soEsc(half.reason);
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button id="sdBanquetHalfBtn" class="actBtn" style="min-height:44px">半场包场 · 备菜花 ' +
+    _soMoney(half.cost) + ' · 团餐款 ' + _soMoney(half.revenue) + '</button>' +
+    '<button id="sdBanquetFullBtn" class="actBtn" style="min-height:44px">整店包场 · 备菜花 ' +
+    _soMoney(full.cost) + ' · 团餐款 ' + _soMoney(full.revenue) + '</button></div>';
+  return html;
+}
+
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -1781,6 +2162,9 @@ function storeOpsDetailHTML(storeOrId) {
 
   /* --- v2.79 门店店庆日 --- */
   html += _soAnnivHTML(store, day);
+
+  /* --- v2.80 企业团餐包场 --- */
+  html += _soBanquetHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -1986,6 +2370,32 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         '办完看这几天真实生意：客人记着好，往后口碑会好一点；生意没起来，口碑也不硬涨。');
       if (!sure) return;
       var r = storeAnnivStart(store.id, pair[1]);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  });
+  /* v2.80 团餐包场：两档按钮，确认前摆清备菜钱、团餐款、占座压散客与口碑说法 */
+  [['#sdBanquetHalfBtn', 'half'], ['#sdBanquetFullBtn', 'full']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      var plan = storeBanquetPlan(store, pair[1]);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '接团餐包场（' + plan.tierName + '）？\n' +
+        plan.tierDesc + '，' + _soDate(plan.eventDay) + '办，团餐客人占 ' + plan.occupySeats + ' 个座位。\n' +
+        '备菜先花 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '），团餐款 ' + _soMoney(plan.revenue) + ' 办完次日到账。\n' +
+        '包场那天座位被团餐客人占着，散客预计少约 ' + plan.walkinPct + '%。店里人那天会忙一些' +
+        (plan.crewCount ? '，大家满意度约降 ' + plan.satDrop + ' 分，忙完慢慢缓回来' : '') + '。\n' +
+        (plan.repEst > 0
+          ? '店里状态不错，客人吃得满意，往后口碑会好一点。'
+          : plan.repEst < 0
+            ? '店里状态眼下一般，客人要是不满意，往后口碑会受一点影响。'
+            : '办完看客人吃得怎么样，口碑照实走。'));
+      if (!sure) return;
+      var r = storeBanquetStart(store.id, pair[1]);
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -2933,6 +3343,9 @@ try {
       annivPlan: storeAnnivPlan,
       startAnniv: storeAnnivStart,
       annivTrafficFactor: _soAnnivTrafficFactor,
+      banquetPlan: storeBanquetPlan,
+      bookBanquet: storeBanquetStart,
+      banquetWalkinFactor: _soBanquetWalkinFactor,
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,

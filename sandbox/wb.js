@@ -156,7 +156,69 @@ function wbHome(el, B, d) {
     _drawBench();
   }
   wbLawLegalCard(el, B, d);
+  wb280MemberCard(el, d);
+  wb280RiskCard(el, d);
   renderMod($('#modBody'), d, mod);
+}
+/* v2.80 入口盘点补挂：此前有数没处看的几处，摆回对应部门眼前。
+ * 只读现成的数，不新算口径；读不到就不摆卡，不拿空数糊弄。 */
+function wb280Pct(v) {
+  if (typeof v !== 'number' || !isFinite(v)) return '还没数';
+  return Math.round((v <= 1 ? v * 100 : v)) + '%';
+}
+function wb280Card(el, title, rowsHtml) {
+  var card = document.createElement('div');
+  card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>' + title + '</h4>' + rowsHtml + '</div>';
+  el.insertBefore(card, el.firstChild);
+}
+function wb280MemberCard(el, d) {
+  if (!d || d.id !== 'mkt') return;
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.sel) return;
+    if (typeof GAME.sel.memberBySeg !== 'function') return;
+    var seg = GAME.sel.memberBySeg() || {};
+    var sleep = (typeof GAME.sel.sleepCount === 'function') ? GAME.sel.sleepCount() : null;
+    var churn = (typeof GAME.sel.churnCount === 'function') ? GAME.sel.churnCount() : null;
+    var row = function (label, val) { return '<div class="kvR"><span>' + label + '</span><b>' + val + '</b></div>'; };
+    wb280Card(el, '会员都是谁',
+      row('上班族', wb280Pct(seg.office)) + row('学生', wb280Pct(seg.student)) +
+      row('家庭客', wb280Pct(seg.family)) + row('游客', wb280Pct(seg.tourist)) +
+      row('久没来的会员', sleep == null ? '还没数' : Number(sleep).toLocaleString('zh-CN') + ' 人') +
+      row('有流失苗头、正在跟进的人', churn == null ? '还没数' : Number(churn).toLocaleString('zh-CN') + ' 人'));
+  } catch (e) {}
+}
+function wb280RiskCard(el, d) {
+  if (!d || d.id !== 'aud') return;
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.sel || typeof GAME.sel.dbRiskReadings !== 'function') return;
+    var r = GAME.sel.dbRiskReadings() || {};
+    var row = function (label, val) { return '<div class="kvR"><span>' + label + '</span><b>' + val + '</b></div>'; };
+    var fs = r.foodSafety, rep = r.reputation, sup = r.suppliers, riv = r.rivals;
+    var fsLabel = fs && fs.source === 'health' ? '门店健康' : (fs && fs.source === 'rating' ? '门店评分' : '食安星级');
+    wb280Card(el, '店里最近的风险',
+      row(fsLabel, fs ? ('平均 ' + fs.avg + ' / ' + fs.scale + '，最低 ' + fs.min + '（' + fs.count + ' 家店）') : '还没数') +
+      row('顾客口碑', rep ? ('平均 ' + rep.avg + ' / ' + rep.scale + '，最低 ' + rep.min + '（' + rep.storeCount + ' 家店）') : '还没数') +
+      row('供应商关系', sup ? ('共 ' + sup.count + ' 家' + (sup.avgRel == null ? '' : '，平均 ' + Math.round(sup.avgRel) + ' 分，最低 ' + Math.round(sup.minRel) + ' 分')) : '还没数') +
+      row('对手', riv ? ((riv.brands == null ? '品牌数还没数' : riv.brands + ' 个品牌') + '，' + (riv.stores == null ? '门店数还没数' : riv.stores + ' 家店')) : '还没数'));
+  } catch (e) {}
+}
+function wb280GoalCard(el, d) {
+  if (!d || d.id !== 'ceo') return;
+  try {
+    if (typeof GAME === 'undefined' || !GAME || !GAME.sel || typeof GAME.sel.annualGoals !== 'function') return;
+    var goals = GAME.sel.annualGoals() || [];
+    var money = function (v) { return '¥' + Number(v).toLocaleString('zh-CN'); };
+    var body = goals.length ? goals.map(function (g) {
+      var parts = [];
+      if (g.revenueTarget != null) parts.push('营收 ' + money(g.revenueTarget));
+      if (g.storeTarget != null) parts.push('门店达到 ' + g.storeTarget + ' 家');
+      var tail = g.reviewedDay ? ('已复盘：' + (g.verdict || '结论待补')) : '还没到复盘的时候';
+      return '<div class="kvR"><span>' + g.forYear + ' 年：' + (parts.join('，') || '没定下具体数') + '</span><b>' + tail + '</b></div>';
+    }).join('') : '<div style="font-size:12px;color:var(--mut);font-weight:700">还没当众定过明年的目标。下一场年度大会开完，趁大家都在，把营收和门店数当众说定。</div>';
+    var card = document.createElement('div');
+    card.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>当众定下的目标</h4>' + body + '</div>';
+    el.insertBefore(card, el.firstChild);
+  } catch (e) {}
 }
 function wbOrg(el, d, x) {
   const groups = {};
@@ -221,18 +283,34 @@ function wbSalary(el, d, x) {
 function wbPerf(el, d, x) {
   let rows;
   if (typeof EMP !== 'undefined' && EMP) {
-    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0')]);
+    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0'), '<span data-wb280-sal="' + e.id + '">¥' + Number(e.salary || 0).toLocaleString('zh-CN') + '</span>', '<button class="actBtn" data-wb280-raise="' + e.id + '">涨薪 ¥500</button>']);
   } else {
     const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁'];
-    rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0')]; });
+    rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0'), '—', '']; });
   }
   const rank = DEPTS.map(dd => [dd.name, (typeof deptEffLive === 'function') ? deptEffLive(dd) : dd.eff]).sort((a, b) => b[1] - a[1]);
   const myRank = rank.findIndex(r => r[0] === d.name) + 1;
   const myEff = (typeof deptEffLive === 'function') ? deptEffLive(d) : d.eff;
   el.innerHTML = kvCard('部门绩效', [['本部门绩效评分', myEff + ' 分'], ['部门绩效排名', '第 ' + myRank + ' / 14 名'], ['优秀员工占比', '31%'], ['绩效奖金系数', '1.15×']]) +
-    plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }], rows) +
+    plCard('员工绩效（节选）', [{ t: '员工' }, { t: '岗位' }, { t: '绩效分', r: 1 }, { t: '等级' }, { t: '奖金系数', r: 1 }, { t: '月薪', r: 1 }, { t: '' }], rows) +
+    '<div id="wb280RaiseMsg" style="font-size:12.5px;font-weight:800;margin-bottom:12px"></div>' +
     '<div class="miniCard glass"><h4>14 部门绩效排名</h4>' + rank.slice(0, 6).map((r, i) => '<div class="staffBar"><span class="sn" style="width:130px">' + (i + 1) + '. ' + r[0] + '</span><span class="bar2"><i style="width:' + r[1] + '%"></i></span><b style="width:34px;text-align:right">' + r[1] + '</b></div>').join('') + '</div>';
   el.querySelectorAll('[data-prof]').forEach(sp => sp.addEventListener('click', () => { if (typeof openProfile === 'function') openProfile(+sp.dataset.prof); }));
+  /* v2.80：绩效够格的人当场涨薪，钱从工资里真出；不够格明说，不假装办了。 */
+  el.querySelectorAll('[data-wb280-raise]').forEach(b => b.addEventListener('click', () => {
+    const msg = el.querySelector('#wb280RaiseMsg');
+    const emp = (typeof EMP !== 'undefined' && EMP) ? EMP.find(e => String(e.id) === String(b.dataset.wb280Raise)) : null;
+    if (!emp) { if (msg) msg.textContent = '没找到这个人，这次先不涨。'; return; }
+    if (b.disabled) { if (msg) msg.textContent = emp.name + '这次已经涨过了。'; return; }
+    if (!(emp.perf >= 88)) { if (msg) msg.textContent = emp.name + '绩效 ' + emp.perf + ' 分，还没到 A（88 分），这次先不涨。'; return; }
+    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.employees || typeof GAME.mut.employees.raise !== 'function') { if (msg) msg.textContent = '涨薪这事现在办不了，稍后再试。'; return; }
+    const before = emp.salary || 0;
+    if (GAME.mut.employees.raise(emp, 500) !== true) { if (msg) msg.textContent = emp.name + '这次没涨成，工资没动。'; return; }
+    b.disabled = true; b.textContent = '已涨薪';
+    const sal = el.querySelector('[data-wb280-sal="' + emp.id + '"]');
+    if (sal) sal.textContent = '¥' + Number(emp.salary || 0).toLocaleString('zh-CN');
+    if (msg) msg.textContent = '✔ ' + emp.name + '月薪 ¥' + Number(before).toLocaleString('zh-CN') + ' → ¥' + Number(emp.salary).toLocaleString('zh-CN') + '，从下个月工资起算。';
+  }));
 }
 function wbTasks(el, d) {
   const tasks = [['完成 Q3 预算执行复盘', '本周五', leadName(d), false], ['组织部门周例会', '周一 10:00', deptX(d).vp, false], ['推进「' + d.proj[0][0] + '」', '本月', leadName(d), true], ['更新部门制度文件', '本月底', deptX(d).vp, false]];
@@ -249,6 +327,7 @@ function wbReports(el, d) {
   el.innerHTML = plCard('工作报告', [{ t: '报告' }, { t: '状态' }, { t: '提交时间', r: 1 }], reps.map(r => [r[0], r[1] === '已提交' ? '<span style="color:#7BC98F">已提交</span>' : '<span class="pill mid">草稿</span>', r[2]])) +
     '<button class="actBtn" id="rpBtn">提交本周报告</button><div id="rpMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div>';
   $('#rpBtn').addEventListener('click', () => { $('#rpMsg').textContent = '✔ 本周报告已提交至 CEO 办公室，抄送人力资源中心。'; });
+  wb280GoalCard(el, d);
 }
 function wbSettings(el, B, d, x) {
   const others = DEPTS.filter(dd => dd.id !== d.id);

@@ -1317,6 +1317,288 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.80 界面手感：数字框大步进钮 ----------
+ * 纯数字框小钮层，不读不写经营数字、不落存档键、不绑任何按键：
+ * 数字框内右侧浮一对深蓝金「− / ＋」大钮（浏览器自带的小箭头
+ * 又小又难戳，换成看得清、点得准的），点它按框自己的步长
+ * 增减、守住框的上下限，页面马上跟着刷新，焦点还留在框里；
+ * 挂上钮不动框里原有的数，到限那颗钮自己变淡。
+ * 关着、只读、标了不要步进的框不挂；框太窄不露面，免得压住
+ * 数字。系统开了「减少动态」就静止出现。页面切换、框被摘掉
+ * 后小钮跟着清理，不残留。
+ * 本块放在 v2.79 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_STEP_CSS = [
+  '.uiStepBtn{position:absolute;z-index:30;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(245,200,107,.55);background:rgba(10,24,44,.94);color:#F5C86B;font:inherit;font-size:12px;font-weight:900;line-height:18px;text-align:center;cursor:pointer;opacity:0;visibility:hidden;transform:scale(.8);pointer-events:none;transition:opacity .15s ease,transform .15s ease,visibility 0s linear .15s}',
+  '.uiStepBtn.ui-step-show{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .15s ease,transform .15s ease}',
+  '.uiStepBtn.ui-step-off{opacity:.35;pointer-events:none}',
+  '.uiStepBtn:hover{border-color:#F5C86B;background:rgba(18,40,68,.96);color:#FFF3D6}',
+  '.uiStepBtn:focus-visible{outline:2px solid #F5C86B;outline-offset:1px}',
+  'input.ui-step-host{padding-right:52px!important;-moz-appearance:textfield;appearance:textfield}',
+  'input.ui-step-host::-webkit-outer-spin-button,input.ui-step-host::-webkit-inner-spin-button{-webkit-appearance:none;appearance:none;margin:0}',
+  '@media (prefers-reduced-motion:reduce){.uiStepBtn{transition:none;transform:none}}'
+].join('\n');
+function uiStepAttr(el, name) {
+  try { if (el && el.getAttribute) return el.getAttribute(name); } catch (e) {}
+  return null;
+}
+/* 哪些框挂步进钮：只挂数字框。文字、搜索、密码、日期这类
+ * 不挂；关着、只读的框不挂；标了 data-no-step / ui-no-step
+ * 的不挂；银行卡号这类敏感框也不挂。拿不准就绕开。 */
+function uiStepEligible(el) {
+  if (!el || !el.tagName || String(el.tagName).toUpperCase() !== 'INPUT') return false;
+  if (String(el.type || '').toLowerCase() !== 'number') return false;
+  if (el.disabled || el.readOnly) return false;
+  if (el.dataset && (el.dataset.noStep != null || el.dataset.uiNoStep != null)) return false;
+  if (uiStepAttr(el, 'data-no-step') != null) return false;
+  var cls = ' ' + String(el.className || '') + ' ';
+  if (/ (ui-no-step|no-step) /.test(cls)) return false;
+  var ac = String(el.autocomplete || uiStepAttr(el, 'autocomplete') || '').toLowerCase();
+  if (/one-time-code|cc-|password/.test(ac)) return false;
+  return true;
+}
+/* 框自己的步长与上下限：没写步长按 1，没写上下限就不封顶。 */
+function uiStepSpec(el) {
+  function num(v) {
+    var n = parseFloat(v);
+    return isFinite(n) ? n : null;
+  }
+  var step = num(el.step != null && el.step !== '' ? el.step : uiStepAttr(el, 'step'));
+  if (step == null || step <= 0) step = 1;
+  return {
+    step: step,
+    min: num(el.min != null && el.min !== '' ? el.min : uiStepAttr(el, 'min')),
+    max: num(el.max != null && el.max !== '' ? el.max : uiStepAttr(el, 'max')),
+  };
+}
+var _uiStepMounted = []; /* {input, minus, plus} 一框一对钮，重复扫描不叠钮 */
+function uiStepEntry(el) {
+  for (var i = 0; i < _uiStepMounted.length; i++) {
+    if (_uiStepMounted[i].input === el) return _uiStepMounted[i];
+  }
+  return null;
+}
+/* 一对钮贴在框内右侧：以框的父层为参照，父层没定位就补上，
+ * 绝对定位不占排版位置，页面滚动时跟着框一起走。 */
+function uiStepPlace(entry) {
+  var el = entry.input, parent = el.parentNode;
+  if (!parent) return;
+  try {
+    if (parent.style) {
+      if (typeof getComputedStyle === 'function') {
+        var pos = getComputedStyle(parent).position;
+        if (!pos || pos === 'static') parent.style.position = 'relative';
+      } else if (!parent.style.position) parent.style.position = 'relative';
+    }
+  } catch (e) {}
+  var w = +el.offsetWidth || 0, h = +el.offsetHeight || 0;
+  if (w > 0) {
+    var top = ((+el.offsetTop || 0) + Math.max(0, (h - 20) / 2)) + 'px';
+    if (entry.minus && entry.minus.style) {
+      entry.minus.style.left = ((+el.offsetLeft || 0) + w - 48) + 'px';
+      entry.minus.style.top = top;
+    }
+    if (entry.plus && entry.plus.style) {
+      entry.plus.style.left = ((+el.offsetLeft || 0) + w - 24) + 'px';
+      entry.plus.style.top = top;
+    }
+  }
+}
+/* 露面与到限变淡：框太窄或整页藏起来（宽归零）时不露面；
+ * 数已到下限「−」变淡、到上限「＋」变淡。 */
+function uiStepSync(el) {
+  var entry = uiStepEntry(el);
+  if (!entry || !entry.minus || !entry.plus) return null;
+  var show = uiStepEligible(el);
+  var w = +el.offsetWidth || 0;
+  if (show && (w === 0 || w < 96)) show = false;
+  if (show) uiStepPlace(entry);
+  var spec = uiStepSpec(el);
+  var val = parseFloat(el.value);
+  var atMin = spec.min != null && isFinite(val) && val <= spec.min;
+  var atMax = spec.max != null && isFinite(val) && val >= spec.max;
+  [[entry.minus, atMin], [entry.plus, atMax]].forEach(function (pair) {
+    var btn = pair[0];
+    if (!btn.classList) return;
+    if (show) btn.classList.add('ui-step-show'); else btn.classList.remove('ui-step-show');
+    if (pair[1]) btn.classList.add('ui-step-off'); else btn.classList.remove('ui-step-off');
+  });
+  return show ? 'step-show' : 'step-hide';
+}
+function uiStepMakeBtn(el, dir, label, title) {
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'uiStepBtn';
+  btn.textContent = label;
+  btn.title = title;
+  btn.tabIndex = -1; /* 不抢键盘次序，点它才增减 */
+  if (btn.setAttribute) btn.setAttribute('aria-label', title);
+  if (btn.addEventListener) {
+    /* 按下时先稳住焦点，免得框先失焦把别的东西关掉 */
+    btn.addEventListener('mousedown', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+    });
+    btn.addEventListener('click', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      uiStepDo(el, dir);
+    });
+  }
+  return btn;
+}
+function uiStepMount(el) {
+  if (!uiStepEligible(el) || !el.parentNode) return null;
+  var entry = uiStepEntry(el);
+  if (entry && entry.minus && entry.minus.parentNode &&
+      entry.plus && entry.plus.parentNode) {
+    uiStepSync(el);
+    return entry.plus;
+  }
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return null;
+  var minus = uiStepMakeBtn(el, -1, '−', '少填一点');
+  var plus = uiStepMakeBtn(el, 1, '＋', '多填一点');
+  el.parentNode.appendChild(minus);
+  el.parentNode.appendChild(plus);
+  if (el.classList) el.classList.add('ui-step-host');
+  if (el.dataset) el.dataset.uiStep = '1';
+  if (entry) { entry.minus = minus; entry.plus = plus; }
+  else { entry = { input: el, minus: minus, plus: plus }; _uiStepMounted.push(entry); }
+  uiStepSync(el); /* 只贴钮，不动框里原有的数 */
+  return plus;
+}
+/* 点钮增减：按步长走、守住上下限、小数不带浮点尾巴；
+ * 数没变（已到限）就不派发。改完派发 input 与 change
+ * 让页面即时刷新，焦点留回框里。 */
+function uiStepDo(el, dir) {
+  if (!el || !uiStepEligible(el) || (dir !== 1 && dir !== -1)) return null;
+  var spec = uiStepSpec(el);
+  var val = parseFloat(el.value);
+  if (!isFinite(val)) val = (spec.min != null ? spec.min : 0) + dir * spec.step;
+  else val = val + dir * spec.step;
+  if (spec.min != null && val < spec.min) val = spec.min;
+  if (spec.max != null && val > spec.max) val = spec.max;
+  var decimals = (String(spec.step).split('.')[1] || '').length;
+  val = parseFloat(val.toFixed(Math.min(decimals, 10)));
+  if (String(el.value == null ? '' : el.value) === String(val)) {
+    uiStepSync(el);
+    return null;
+  }
+  el.value = String(val);
+  ['input', 'change'].forEach(function (type) {
+    try {
+      var ev = null;
+      if (typeof Event === 'function') ev = new Event(type, { bubbles: true });
+      else if (typeof document !== 'undefined' && document && document.createEvent) {
+        ev = document.createEvent('Event');
+        ev.initEvent(type, true, false);
+      }
+      if (el.dispatchEvent) {
+        el.dispatchEvent(ev || { type: type, bubbles: true, target: el });
+      }
+    } catch (e) {}
+  });
+  uiStepSync(el);
+  try { if (el.focus) el.focus(); } catch (e) {}
+  return dir > 0 ? 'step-up' : 'step-down';
+}
+function uiStepAlive(el) {
+  try {
+    if (typeof document !== 'undefined' && document && document.contains) {
+      return !!document.contains(el);
+    }
+  } catch (e) {}
+  var n = el;
+  while (n && n.parentNode) n = n.parentNode;
+  return n !== el;
+}
+/* 框被摘掉（换页、关窗）后把它的一对钮一并收走，不残留。 */
+function uiStepCleanup() {
+  var removed = 0;
+  for (var i = _uiStepMounted.length - 1; i >= 0; i--) {
+    var entry = _uiStepMounted[i];
+    if (!uiStepAlive(entry.input)) {
+      [entry.minus, entry.plus].forEach(function (btn) {
+        try {
+          if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+          else if (btn && btn.remove) btn.remove();
+        } catch (e) {}
+      });
+      if (entry.input.dataset) delete entry.input.dataset.uiStep;
+      if (entry.input.classList) entry.input.classList.remove('ui-step-host');
+      _uiStepMounted.splice(i, 1);
+      removed++;
+    }
+  }
+  return removed;
+}
+function uiStepScan() {
+  uiStepCleanup();
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('input') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) {
+    if (uiStepMount(list[i])) n++;
+  }
+  return n;
+}
+/* 页面有增删时合并成一次扫描，免得频繁重排时反复扫。 */
+var _uiStepScanTimer = null;
+function uiStepSchedule() {
+  if (_uiStepScanTimer != null) return;
+  try {
+    _uiStepScanTimer = setTimeout(function () {
+      _uiStepScanTimer = null;
+      uiStepScan();
+    }, 120);
+  } catch (e) { uiStepScan(); }
+}
+function uiStepOnEvent(e) {
+  var el = e && e.target;
+  if (!el || !el.tagName || String(el.tagName).toUpperCase() !== 'INPUT') return null;
+  if (!uiStepEntry(el)) return uiStepMount(el) ? 'step-mount' : null;
+  return uiStepSync(el);
+}
+var _uiStepInstalled = false;
+function uiInstallStepBtn() {
+  if (_uiStepInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiStepStyle')) {
+      _uiStepInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiStepStyle';
+    style.textContent = UI_STEP_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiStepInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('focusin', uiStepOnEvent, true);
+      document.addEventListener('input', uiStepOnEvent, true);
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiStepSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try {
+    if (typeof addEventListener === 'function') {
+      addEventListener('resize', function () {
+        _uiStepMounted.forEach(function (en) { uiStepSync(en.input); });
+      });
+    }
+  } catch (e) {}
+  try { uiStepScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallStepBtn(); } catch (e) {}
+
 /* ---------- v2.79 界面手感：搜索筛选一键清空 ----------
  * 纯输入框小钮层，不读不写经营数字、不落存档键、不绑任何按键：
  * 搜索/筛选这类文字框里有字时，框内右侧浮一颗深蓝金小「✕」，
