@@ -1550,13 +1550,44 @@ function kitchenStartBuild(kitchenId) {
 }
 /* 车队模式：自营 / 第三方 / 混合，可按厨房分别选（kitchenId 省略 = 全网默认）。
  * 切自营且尚无车时按 defaultVehicles 购车走账，钱不够则不切换。 */
-function kitchenSetFleetMode(mode, kitchenId) {
+/* v2.66 大事拦截扩围：买冷藏车、大额采购这类大笔投入满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _kitchenFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function kitchenSetFleetMode(mode, kitchenId, opts) {
   if (['自营', '第三方', '混合'].indexOf(mode) < 0) return false;
   var st = kitchenState();
   var k = kitchenId ? kitchenById(kitchenId) : null;
   if (kitchenId && !k) return false;
   if (mode === '自营' && !st.fleet.vehicles.length) {
     var cost = KITCHEN_PARAMS.vehiclePrice * KITCHEN_PARAMS.defaultVehicles;
+    var _fgFleet = _kitchenFounderGate('invest', cost, opts, '买这批冷藏车');
+    if (_fgFleet) return _fgFleet;
     if (!kitchenSpend(cost, '购置冷藏车 ' + KITCHEN_PARAMS.defaultVehicles + ' 辆（中央厨房自营车队）', k ? k.id : 'fleet')) return false;
     for (var i = 0; i < KITCHEN_PARAMS.defaultVehicles; i++) {
       st.seq++;
@@ -2035,7 +2066,7 @@ function kitchenSupplyAddStock(inv, qty) {
 /* 下单采购：按到手单价算货款。现款当场付；有账期挂应付、到期自动付。
  * 货按 leadDays 到（独家快 1 天）。断供中 / 关系太僵 / 该品类已独家给
  * 别人时下不了单，理由摆明。 */
-function kitchenPlaceOrder(supId, qty) {
+function kitchenPlaceOrder(supId, qty, opts) {
   var st = kitchenState();
   var sup = kitchenSupplierById(supId);
   if (!sup) return { ok: false, reason: '没找到这家供应商' };
@@ -2058,6 +2089,8 @@ function kitchenPlaceOrder(supId, qty) {
   var amount = Math.round(unit * qty);
   var lead = kitchenLeadDays(sup); // 按当前等级排产：A 级优先、C 级靠后（开局都是 2 天）
   var effTerms = kitchenEffectiveTerms(sup);
+  var _fgOrder = _kitchenFounderGate('invest', amount, opts, '这笔采购');
+  if (_fgOrder) return _fgOrder;
   if (effTerms === 0) {
     if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
       return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
@@ -2128,7 +2161,7 @@ function kitchenEndExclusive(dealId) {
 }
 /* 原料锁价：按今天市价上浮一点锁住，预付两成保证金；到期拿当日市价
  * 比锁价，涨了对方补差价、跌了我们补。保证金到期退回。 */
-function kitchenLockPrice(inv, qty, days) {
+function kitchenLockPrice(inv, qty, days, opts) {
   var st = kitchenState();
   qty = Math.round(+qty || 0);
   days = Math.round(+days || 0);
@@ -2138,6 +2171,8 @@ function kitchenLockPrice(inv, qty, days) {
   if (!(spot > 0)) return { ok: false, reason: inv + '今天没行情价，锁不了' };
   var lock = Math.round(spot * (1 + KITCHEN_PARAMS.supply.lockCarryPer30 * days / 30) * 100) / 100;
   var margin = Math.round(qty * lock * KITCHEN_PARAMS.supply.lockMarginPct);
+  var _fgLock = _kitchenFounderGate('invest', margin, opts, '这笔锁价保证金');
+  if (_fgLock) return _fgLock;
   if (!kitchenSpend(margin, '原料锁价保证金 · ' + inv + ' ' + qty + ' 锁 ' + days + ' 天 @' + lock, 'lock-' + inv, 'food')) {
     return { ok: false, reason: '账上现金不够交锁价保证金（' + kitchenMoney(margin) + '）' };
   }
@@ -2176,7 +2211,7 @@ function kitchenTriggerOutage(supId, days, why, opts) {
 }
 /* 断供应急替代：备选供应商现款供货，明天到溢价 8%、今天到溢价 15%。
  * 溢价部分单独记账，贵多少一目了然。 */
-function kitchenEmergencyBuy(cat, qty, fast) {
+function kitchenEmergencyBuy(cat, qty, fast, opts) {
   var st = kitchenState();
   var sup = kitchenSupplierByCat(cat);
   if (!sup) return { ok: false, reason: '没找到' + cat + '的供应商' };
@@ -2189,6 +2224,8 @@ function kitchenEmergencyBuy(cat, qty, fast) {
   var unit = Math.round(spot * (1 + premium) * 100) / 100;
   var amount = Math.round(unit * qty);
   var premiumAmt = Math.round(spot * premium * qty);
+  var _fgEmg = _kitchenFounderGate('invest', amount, opts, '这笔应急采购');
+  if (_fgEmg) return _fgEmg;
   if (premiumAmt > 0) amount -= globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '断供', eventId: 'kitchen-emg-' + (st.seq + 1) + '-' + kitchenDay(), lossYuan: premiumAmt, source: sup.name + '断供应急采购溢价', guardCashBaseYuan: amount - premiumAmt }).savedYuan : 0;
   if (!kitchenSpend(amount, '应急采购 ' + sup.inv + ' ' + qty + ' · 备选' + sup.alt + '（溢价 ' + Math.round(premium * 100) + '%）', sup.id, 'food')) {
     return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
@@ -2426,7 +2463,7 @@ function kitchenOpenBid(cat, qty) {
   kitchenSupplyBump();
   return { ok: true, tender: tender };
 }
-function kitchenAwardBid(bidId, bidderIdx) {
+function kitchenAwardBid(bidId, bidderIdx, opts) {
   var st = kitchenState();
   var tender = null;
   st.supply.bids.forEach(function (b) { if (b && b.id === bidId) tender = b; });
@@ -2438,6 +2475,8 @@ function kitchenAwardBid(bidId, bidderIdx) {
   var winner = tender.bidders[idx];
   if (!winner) return { ok: false, reason: '没找到这家报价' };
   var amount = Math.round(winner.unitPrice * tender.qty);
+  var _fgBid = _kitchenFounderGate('invest', amount, opts, '这笔竞标采购');
+  if (_fgBid) return _fgBid;
   var sup = winner.supId ? kitchenSupplierById(winner.supId) : null;
   if (winner.termsDays === 0 && !kitchenSpend(amount, '竞标定标现款 ' + tender.inv + ' ' + tender.qty + ' · ' + winner.name, winner.supId || tender.id, 'food')) {
     return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
@@ -3257,6 +3296,8 @@ function kitchenPlaceImportOrder(itemId, qty, opts) {
   var hedgeFee = fxMode === '锁汇' ? Math.round(goodsCny * G.hedgeFeePct) : 0;
   var deposit = fxMode === '敞口' ? Math.round(goodsCny * G.openDepositPct) : 0;
   var upfront = (fxMode === '锁汇' ? goodsCny + hedgeFee : deposit) + freight;
+  var _fgImp = _kitchenFounderGate('invest', quote.landedTotal, opts, '这笔进口采购');
+  if (_fgImp) return _fgImp;
   var why = '进口采购 ' + item.name + ' ' + qty + ' · ' + item.supplier + '（' +
     (fxMode === '锁汇' ? '锁汇付清货款' : '敞口付两成定金') + '，含运费 ' + freight + '）';
   if (!kitchenSpend(upfront, why, item.id, 'food')) {
@@ -4608,7 +4649,7 @@ function kitchenInstall() {
         proposeSite: function (parkId, opts) { return kitchenProposeSite(parkId, opts); },
         startBuild: function (kitchenId) { return kitchenStartBuild(kitchenId); },
         expandShift: function (kitchenId) { return kitchenExpandShift(kitchenId); },
-        setFleetMode: function (mode, kitchenId) { return kitchenSetFleetMode(mode, kitchenId); },
+        setFleetMode: function (mode, kitchenId, opts) { return kitchenSetFleetMode(mode, kitchenId, opts); },
         reserveFranchise: function (kitchenId, pct) { return kitchenReserveFranchise(kitchenId, pct); },
         /* v2.5 批次写口：封存 / 解封 / 销毁只认 qa（供应链无权解封，见各函数） */
         sealBatch: function (batchId, opts) { return kitchenSealBatch(batchId, opts); },
@@ -4627,18 +4668,18 @@ function kitchenInstall() {
         negotiateEarlyPay: function (supId) { return kitchenNegotiateEarlyPay(supId); },
         endEarlyPay: function (supId) { return kitchenEndEarlyPay(supId); },
         payPayableEarly: function (payableId, opts) { return kitchenPayPayableEarly(payableId, opts); },
-        placeOrder: function (supId, qty) { return kitchenPlaceOrder(supId, qty); },
+        placeOrder: function (supId, qty, opts) { return kitchenPlaceOrder(supId, qty, opts); },
         signExclusive: function (supId, days) { return kitchenSignExclusive(supId, days); },
         endExclusive: function (dealId) { return kitchenEndExclusive(dealId); },
-        lockPrice: function (inv, qty, days) { return kitchenLockPrice(inv, qty, days); },
-        emergencyBuy: function (cat, qty, fast) { return kitchenEmergencyBuy(cat, qty, fast); },
+        lockPrice: function (inv, qty, days, opts) { return kitchenLockPrice(inv, qty, days, opts); },
+        emergencyBuy: function (cat, qty, fast, opts) { return kitchenEmergencyBuy(cat, qty, fast, opts); },
         triggerOutage: function (supId, days, why) { return kitchenTriggerOutage(supId, days, why); },
         fileFraud: function (key) { return kitchenFileFraud(key); },
         /* v2.40 谈判深化：年框 / 竞价 / 战略合作 / 涨价应对 / 断供索赔 / 质量处置 */
         signFramework: function (supId, annualQty) { return kitchenSignFramework(supId, annualQty); },
         endFramework: function (dealId) { return kitchenEndFramework(dealId); },
         openBid: function (cat, qty) { return kitchenOpenBid(cat, qty); },
-        awardBid: function (bidId, bidderIdx) { return kitchenAwardBid(bidId, bidderIdx); },
+        awardBid: function (bidId, bidderIdx, opts) { return kitchenAwardBid(bidId, bidderIdx, opts); },
         cancelBid: function (bidId) { return kitchenCancelBid(bidId); },
         upgradePartner: function (supId) { return kitchenUpgradePartner(supId); },
         setPartnerCategory: function (supId, on) { return kitchenSetPartnerCategory(supId, on); },
@@ -4847,7 +4888,7 @@ function kitchenTabFleet(body, el, B, d) {
       ['自营', '第三方', '混合'].map(function (m) { return '<button class="actBtn' + (mode === m ? '' : ' blue') + '" data-kfleet="' + m + '">改成' + (m === '自营' ? '自家车队' : m === '第三方' ? '外面的冷链公司' : '两边一起跑') + '</button>'; }).join('') + '</div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">自家车队要先买车：一辆 ' + kitchenMoney(KITCHEN_PARAMS.vehiclePrice) + '，司机月薪 ' + kitchenMoney(KITCHEN_PARAMS.driverSalary) + '；外面的冷链公司按重量收钱，一公斤 ' + KITCHEN_PARAMS.thirdPerKg + ' 元。</div></div>' +
     kitchenColdHtml();
-  body.querySelectorAll('[data-kfleet]').forEach(function (b) { b.addEventListener('click', function () { kitchenSetFleetMode(b.dataset.kfleet); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kfleet]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenSetFleetMode(b.dataset.kfleet); if (r && r.ok === false && r.needFounderConfirm && typeof confirm === 'function' && confirm(r.reason + '\n\n你确认亲手拍板买这批冷藏车吗？')) kitchenSetFleetMode(b.dataset.kfleet, null, { founderConfirmed: true }); else if (r && r.ok === false && typeof toastMsg === 'function') toastMsg(r.reason); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ktraceup]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenInvestTrace(); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 追溯升级了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kcold]').forEach(function (b) { b.addEventListener('click', function () { var r = kitchenInvestColdEquip(); if (typeof toastMsg === 'function') toastMsg(r && r.ok === false ? r.reason : '✔ 温控设备上车了'); kitchenCenterHome(el, B, d); }); });
 }
@@ -4969,6 +5010,13 @@ function kitchenTabSupply(body, el, B, d) {
   function toast(r, okText) {
     if (typeof toastMsg !== 'function') return;
     toastMsg(r && r.ok === false ? r.reason : okText);
+  }
+  /* v2.66：大额采购先拦下请老板确认，亲手点确认才下单 */
+  function act(fn, okText) {
+    var r = fn(null);
+    if (r && r.ok === false && r.needFounderConfirm && typeof confirm === 'function' &&
+        confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？')) r = fn({ founderConfirmed: true });
+    toast(r, okText);
   }
   var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
     '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
@@ -5175,17 +5223,17 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-ksearlynego]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenNegotiateEarlyPay(b.dataset.ksearlynego), '✔ 早付折扣谈妥了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksearlyend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndEarlyPay(b.dataset.ksearlyend), '✔ 早付折扣解了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksearlypay]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPayPayableEarly(b.dataset.ksearlypay), '✔ 提前付清了'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenPlaceOrder(b.dataset.ksorder, qty()), '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksorder]').forEach(function (b) { b.addEventListener('click', function () { act(function (o) { return kitchenPlaceOrder(b.dataset.ksorder, qty(), o); }, '✔ 单下好了，等到货'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexcl]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksexcl.split(':'); toast(kitchenSignExclusive(p[0], +p[1]), '✔ 独家签好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksexit]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndExclusive(b.dataset.ksexit), '✔ 独家解了'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-kslock]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kslock.split(':'); toast(kitchenLockPrice(p[0], qty(), +p[1]), '✔ 价锁住了'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-ksemg]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksemg.split(':'); toast(kitchenEmergencyBuy(p[0], qty(), p[1] === '1'), '✔ 应急单接了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-kslock]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kslock.split(':'); act(function (o) { return kitchenLockPrice(p[0], qty(), +p[1], o); }, '✔ 价锁住了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksemg]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksemg.split(':'); act(function (o) { return kitchenEmergencyBuy(p[0], qty(), p[1] === '1', o); }, '✔ 应急单接了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksfraud]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenFileFraud(b.dataset.ksfraud), '✔ 已立案，审计风控中心接手'); kitchenCenterHome(el, B, d); }); });
   function annualQty() { var q = body.querySelector('#ksAnnual'); return q ? Math.max(1, Math.round(+q.value || 0)) : 12000; }
   body.querySelectorAll('[data-ksfw]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSignFramework(b.dataset.ksfw, annualQty()), '✔ 年框签好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksfwend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndFramework(b.dataset.ksfwend), '✔ 年框解了，账算清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksbid]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenOpenBid(b.dataset.ksbid, qty()), '✔ 竞标开了，看报价定标'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-ksaward]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaward.split(':'); toast(kitchenAwardBid(p[0], +p[1]), '✔ 定标了，等到货'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksaward]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaward.split(':'); act(function (o) { return kitchenAwardBid(p[0], +p[1], o); }, '✔ 定标了，等到货'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksbidcancel]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenCancelBid(b.dataset.ksbidcancel), '✔ 竞标取消了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kspartner]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenUpgradePartner(b.dataset.kspartner), '✔ 合作升档了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksjoint]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenStartJointRd(b.dataset.ksjoint), '✔ 联合研发开工了'); kitchenCenterHome(el, B, d); }); });
@@ -5200,7 +5248,7 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-kssub]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kssub.split(':'); toast(kitchenApplySubstitute(p[0], p[1], p[2]), '✔ 替代料换上了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksqreturn]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSettleQualityCase(b.dataset.ksqreturn, 'return'), '✔ 退货索赔算清了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksqkeep]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenSettleQualityCase(b.dataset.ksqkeep, 'keep'), '✔ 折价赔偿到账'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-ksimp]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksimp.split(':'); var dest = body.querySelector('#ksDest'); toast(kitchenPlaceImportOrder(p[0], qty(), { fxMode: p[1], warehouseId: dest ? dest.value : '' }), '✔ 进口单下好了，等船到'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksimp]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksimp.split(':'); var dest = body.querySelector('#ksDest'); act(function (o) { return kitchenPlaceImportOrder(p[0], qty(), { fxMode: p[1], warehouseId: dest ? dest.value : '', founderConfirmed: !!(o && o.founderConfirmed) }); }, '✔ 进口单下好了，等船到'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kswhrent]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenRentWarehouse(b.dataset.kswhrent), '✔ 仓租下来了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kswhend]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEndWarehouse(b.dataset.kswhend), '✔ 仓退了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kswhwd]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kswhwd.split(':'); toast(kitchenWithdrawWarehouse(p[0], p[1], qty()), '✔ 提货安排好了'); kitchenCenterHome(el, B, d); }); });

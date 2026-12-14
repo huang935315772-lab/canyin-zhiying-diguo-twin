@@ -234,6 +234,15 @@ var FDR2_PARAMS = {
       { id: 'small', name: '只代行小事', desc: '他只处理小事，稍大一点的日常事等你过目。' },
       { id: 'paused', name: '暂停代行', desc: '日常事都不由他代行，等你过目，他先歇着。' },
     ],
+    /* v2.66 代行日志按种类翻看：代行日常、暂停跳过的那
+     * 几周、代行范围定过又解除的留档。只管界面上看哪一
+     * 类，不进存档、不动账。 */
+    delegateLogFilters: [
+      { id: 'all', name: '全部' },
+      { id: 'routine', name: '代行日常' },
+      { id: 'skipped', name: '暂停跳过' },
+      { id: 'limit', name: '限制相关' },
+    ],
     majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
@@ -2187,6 +2196,7 @@ function _fdr2SeedSuccession() {
     backstageLog: [],    // v2.64 退居二线期间接班人代行的日常事 {day,title,detail,impact,...}
     advisorLog: [],      // v2.64 创始人顾问会议留档 {day,feeYuan,note,...}
     appointmentAlert: null, // v2.64 任命后定级掉到「可接班」以下的预警，待处置/观察期
+    delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note}，失效那一回留档明示
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -2430,6 +2440,24 @@ function _fdr2NormSuccession(raw) {
       /* v2.65 代行限制档随预警走；旧档没有就是照常代行，写坏的也回照常 */
       delegateLimit: _fdr2InList(FDR2_PARAMS.succession.delegateLimits, al.delegateLimit) ? al.delegateLimit : 'normal',
       note: String(al.note || ''),
+    };
+  }
+  /* v2.66 代行限制自动失效的提示：只认眼下这位任命者的，
+   * 串到别人头上或写坏的整条丢弃；旧档没有就是没失效过。 */
+  if (raw.delegateLimitNotice && typeof raw.delegateLimitNotice === 'object' &&
+      out.appointment &&
+      String(raw.delegateLimitNotice.candidateId || '') === out.appointment.candidateId &&
+      ['observe-expired', 'alert-cleared'].indexOf(raw.delegateLimitNotice.reason) >= 0 &&
+      raw.delegateLimitNotice.note) {
+    var dn = raw.delegateLimitNotice;
+    out.delegateLimitNotice = {
+      day: (typeof dn.day === 'number') ? dn.day : _fdrDay(),
+      candidateId: out.appointment.candidateId,
+      candidateName: String(dn.candidateName || out.appointment.candidateName),
+      previousLimit: _fdr2InList(FDR2_PARAMS.succession.delegateLimits, dn.previousLimit) &&
+        dn.previousLimit !== 'normal' ? dn.previousLimit : 'small',
+      reason: dn.reason,
+      note: String(dn.note),
     };
   }
   var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
@@ -2698,6 +2726,18 @@ function _fdr2SuccessionView(v) {
       }),
     } : null,
     backstageLog: succ.backstageLog.slice(-8),
+    /* v2.66 代行日志按种类翻看（只管展示）与限制自动
+     * 失效的提示（失效那一回留下的，界面明示）。 */
+    delegateLog: _fdr2DelegateLogView(succ),
+    delegateLimitNotice: succ.delegateLimitNotice ? {
+      day: succ.delegateLimitNotice.day,
+      candidateId: succ.delegateLimitNotice.candidateId,
+      candidateName: succ.delegateLimitNotice.candidateName,
+      previousLimit: succ.delegateLimitNotice.previousLimit,
+      previousLimitName: _fdr2DelegateLimitName(succ.delegateLimitNotice.previousLimit),
+      reason: succ.delegateLimitNotice.reason,
+      note: succ.delegateLimitNotice.note,
+    } : null,
     advisor: {
       feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
       energyRecoverDaysPerPoint: P.advisorEnergyRecoverDaysPerPoint,
@@ -3732,6 +3772,111 @@ function _fdr2EffectiveDelegateLimit(succ) {
   if (!al || !succ.appointment || String(al.candidateId || '') !== succ.appointment.candidateId) return 'normal';
   return _fdr2InList(FDR2_PARAMS.succession.delegateLimits, al.delegateLimit) ? al.delegateLimit : 'normal';
 }
+/* ---- v2.66 代行限制自动失效提示 / 代行日志筛选 ----
+ * 限制随预警解除或观察期满自动失效时，那一回就把提示
+ * 留档并在界面明示：提示记在传承账上（随档保存），同
+ * 一回失效不重复记；下回再定限制、再起预警或任命了结
+ * 时旧提示作废。日志筛选只管界面上看哪一类，筛选选
+ * 择只记在这一页的翻看状态里，不进存档、不动现金。 */
+var _fdr2DelegateLogFilter = 'all';
+function _fdr2DelegateLogFilterDef(filter) {
+  return _fdr2InList(FDR2_PARAMS.succession.delegateLogFilters, filter) ||
+    FDR2_PARAMS.succession.delegateLogFilters[0];
+}
+function _fdr2SetDelegateLimitNotice(succ, day, appt, previousLimit, reason) {
+  if (!succ || !appt || !previousLimit || previousLimit === 'normal') {
+    return null;
+  }
+  var prevName = _fdr2DelegateLimitName(previousLimit);
+  var note = reason === 'observe-expired'
+    ? '观察期满了，之前给' + appt.candidateName + '定的代行限制「' +
+      prevName + '」已经自动失效，代行范围恢复照常：日常事照旧由他' +
+      '代行，你只看大事。要再限，等下回定级预警再定。'
+    : appt.candidateName + '定级回到「可接班」，预警解除，之前定的' +
+      '代行限制「' + prevName + '」随之解除，代行范围恢复照常：' +
+      '日常事照旧由他代行，你只看大事。';
+  var old = succ.delegateLimitNotice;
+  if (old && old.day === day && old.candidateId === appt.candidateId &&
+      old.reason === reason && old.previousLimit === previousLimit) {
+    return old; // 同一回失效已经提示过，不重复留档
+  }
+  var notice = { day: day, candidateId: appt.candidateId,
+    candidateName: appt.candidateName, previousLimit: previousLimit,
+    reason: reason, note: note };
+  succ.delegateLimitNotice = notice;
+  _fdr2AppointmentHist(succ, day, '代行限制解除', appt, 0, note);
+  try {
+    if (typeof histRecord === 'function') {
+      histRecord('组织', appt.candidateName + '的代行范围恢复照常',
+        note, 0);
+    }
+  } catch (e) {}
+  return notice;
+}
+/* 代行日志的全部条目：每周代行/暂停跳过，加上代行范围
+ * 定过、解除过的留档。只代行小事与暂停的那几周也算限
+ * 制相关，翻到那一类时一并看得到。 */
+function _fdr2DelegateLogEntries(succ) {
+  var entries = [];
+  (succ.backstageLog || []).forEach(function (e) {
+    var tags = [e.skipped ? 'skipped' : 'routine'];
+    if (e.delegateLimit && e.delegateLimit !== 'normal') {
+      tags.push('limit');
+    }
+    entries.push({ day: e.day, kind: tags[0], tags: tags,
+      candidateId: e.candidateId, candidateName: e.candidateName,
+      title: e.title, detail: e.detail, impact: e.impact,
+      delegateLimit: e.delegateLimit || 'normal',
+      delegateLimitName: _fdr2DelegateLimitName(e.delegateLimit),
+      skipped: !!e.skipped, opsDelta: e.opsDelta,
+      abilityGain: e.abilityGain });
+  });
+  (succ.appointmentHist || []).forEach(function (e) {
+    if (e.action !== '代行限制' && e.action !== '代行限制解除') return;
+    entries.push({ day: e.day, kind: 'limit', tags: ['limit'],
+      candidateId: e.candidateId, candidateName: e.candidateName,
+      title: e.action, detail: e.note, impact: '',
+      delegateLimit: null, delegateLimitName: null,
+      skipped: false, opsDelta: null, abilityGain: 0 });
+  });
+  entries.sort(function (a, b) { return a.day - b.day; });
+  return entries;
+}
+var _FDR2_DELEGATE_LOG_EMPTY = {
+  all: '还没有代行留档，退居二线后他每周代行的日常事会逐件留在这里。',
+  routine: '这阵子还没有他代行日常事的留档，日常事照旧等你过目。',
+  skipped: '没有哪一周暂停过代行，日常事都照旧由他盯着。',
+  limit: '还没定过代行范围的限制，日常事照旧由他代行，你只看大事。',
+};
+function _fdr2DelegateLogView(succ, filter) {
+  var def = _fdr2DelegateLogFilterDef(
+    filter != null ? filter : _fdr2DelegateLogFilter);
+  var all = _fdr2DelegateLogEntries(succ || {});
+  var counts = { all: all.length, routine: 0, skipped: 0, limit: 0 };
+  all.forEach(function (e) {
+    e.tags.forEach(function (t) { counts[t] += 1; });
+  });
+  var entries = def.id === 'all' ? all
+    : all.filter(function (e) { return e.tags.indexOf(def.id) >= 0; });
+  return { filter: def.id, filterName: def.name,
+    options: FDR2_PARAMS.succession.delegateLogFilters.map(function (f) {
+      return { id: f.id, name: f.name, count: counts[f.id],
+        current: f.id === def.id };
+    }),
+    totalCount: all.length, counts: counts,
+    entries: entries,
+    emptyText: entries.length ? '' : _FDR2_DELEGATE_LOG_EMPTY[def.id] };
+}
+/* 翻看哪一类代行日志：只换这一页的看法，不落键、不动账。 */
+function fdr2SetDelegateLogFilter(filter) {
+  var def = _fdr2DelegateLogFilterDef(filter);
+  _fdr2DelegateLogFilter = def.id;
+  return { ok: true, filter: def.id, filterName: def.name,
+    delegateLog: _fdr2DelegateLogView(_fdr2Peek().legacy.succession) };
+}
+function fdr2DelegateLogView(filter) {
+  return _fdr2DelegateLogView(_fdr2Peek().legacy.succession, filter);
+}
 /* 路子 + 本事 -> 来客浮动（封顶）；暂停代行为零，只代行小事减半 */
 function _fdr2DelegatedOpsDelta(styleId, ability, limit) {
   if (limit === 'paused') return 0;
@@ -4010,6 +4155,7 @@ function _fdr2AutoDisposeAppointment(v, day, reason) {
   var lastAdvisorDay = succ.backstage ? succ.backstage.lastAdvisorDay : null;
   succ.appointment = null;
   succ.appointmentAlert = null;
+  succ.delegateLimitNotice = null;
   succ.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   var note = reason + '，他的' + gone.roleName + '任命自动撤销，职位空出来了' +
     (wasBackstage ? '；没人代行日常决策，你随之恢复亲政' : '') +
@@ -4033,17 +4179,25 @@ function _fdr2SyncAppointmentAlert(v, day) {
   var existing = succ.appointmentAlert;
   if (cand.grade === '可接班') {
     if (!existing) return null;
-    var wasLimited = _fdr2EffectiveDelegateLimit(succ) !== 'normal';
+    var prevLimit = _fdr2EffectiveDelegateLimit(succ);
+    var wasLimited = prevLimit !== 'normal';
     succ.appointmentAlert = null;
     var clearNote = appt.candidateName + '的定级回到「可接班」了，先前的预警解除，' + appt.roleName + '任命照旧' +
       (wasLimited ? '；代行限制也随之解除，恢复照常代行' : '') + '。';
     _fdr2AppointmentHist(succ, day, '预警解除', appt, 0, clearNote);
     _fdrLedger(v.st, day, 'succession', 0, clearNote);
-    return { cleared: true, candidateId: appt.candidateId, name: appt.candidateName, note: clearNote };
+    /* 限制随预警解除自动失效：这一回留档提示，界面明示，
+     * 往后重复查看不再重复记（v2.66）。 */
+    var clearNotice = wasLimited
+      ? _fdr2SetDelegateLimitNotice(succ, day, appt, prevLimit,
+          'alert-cleared') : null;
+    return { cleared: true, candidateId: appt.candidateId, name: appt.candidateName, note: clearNote,
+      delegateLimitNotice: clearNotice };
   }
   if (existing && existing.candidateId === appt.candidateId && existing.gradeAfter === gradeLabel) {
     if (existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay) {
-      var wasLimited2 = _fdr2EffectiveDelegateLimit(succ) !== 'normal';
+      var prevLimit2 = _fdr2EffectiveDelegateLimit(succ);
+      var wasLimited2 = prevLimit2 !== 'normal';
       existing.status = '待处置';
       existing.observeUntilDay = null;
       existing.day = day;
@@ -4052,23 +4206,47 @@ function _fdr2SyncAppointmentAlert(v, day) {
         (wasLimited2 ? '；观察期间定的代行限制已自动失效，恢复照常代行，要限再重新定' : '') + '。';
       _fdr2AppointmentHist(succ, day, '观察期满', appt, 0, existing.note);
       _fdrLedger(v.st, day, 'succession', 0, existing.note);
+      /* 限制随观察期满自动失效：这一回留档提示，界面明
+       * 示，往后重复查看不再重复记（v2.66）。 */
+      if (wasLimited2) {
+        _fdr2SetDelegateLimitNotice(succ, day, appt, prevLimit2,
+          'observe-expired');
+      }
       return existing;
     }
     return null; // 同一档已经预警过，不刷屏
   }
+  /* 观察期已经满了、定级又变一档：限制照样到期失效并
+   * 提示，不因为换了新预警就一直限下去（v2.66）。 */
+  var observeExpired = !!(existing &&
+    existing.candidateId === appt.candidateId &&
+    existing.status === '观察期' && existing.observeUntilDay != null &&
+    day > existing.observeUntilDay);
+  var prevLimit3 = observeExpired
+    ? _fdr2EffectiveDelegateLimit(succ) : 'normal';
   var alert = {
     day: day, candidateId: appt.candidateId, candidateName: appt.candidateName,
     gradeBefore: existing && existing.candidateId === appt.candidateId ? existing.gradeAfter : '可接班',
     gradeAfter: gradeLabel, status: '待处置', observeUntilDay: null,
-    /* 定级又变一档、预警还在：你定的代行限制不悄悄丢掉 */
-    delegateLimit: existing && existing.candidateId === appt.candidateId
-      ? _fdr2EffectiveDelegateLimit(succ) : 'normal',
+    /* 定级又变一档、预警还在：你定的代行限制不悄悄丢掉；
+     * 观察期满了的除外，限制到期失效恢复照常。 */
+    delegateLimit: observeExpired ? 'normal'
+      : existing && existing.candidateId === appt.candidateId
+        ? _fdr2EffectiveDelegateLimit(succ) : 'normal',
     note: appt.candidateName + '身上有' + appt.roleName + '的正式任命，眼下定级是「' + gradeLabel +
       '」，够不上任命时的「可接班」门槛了。任命先留着不静默撤销，等你处置：定 ' +
-      FDR2_PARAMS.succession.alertObserveDays + ' 天观察期看他能不能回到门槛，还是撤销任命。',
+      FDR2_PARAMS.succession.alertObserveDays + ' 天观察期看他能不能回到门槛，还是撤销任命。' +
+      (observeExpired && prevLimit3 !== 'normal'
+        ? '先前观察期间定的代行限制已经期满失效，恢复照常代行，要限再重新定。'
+        : ''),
   };
   succ.appointmentAlert = alert;
+  succ.delegateLimitNotice = null; // 新预警起来，旧的恢复提示作废
   _fdr2AppointmentHist(succ, day, '定级预警', appt, 0, alert.note);
+  if (observeExpired && prevLimit3 !== 'normal') {
+    _fdr2SetDelegateLimitNotice(succ, day, appt, prevLimit3,
+      'observe-expired');
+  }
   _fdrLedger(v.st, day, 'succession', 0, alert.note);
   try { if (typeof histRecord === 'function') histRecord('组织', appt.candidateName + '定级降到「' + gradeLabel + '」，任命待处置', alert.note, 0); } catch (e) {}
   return alert;
@@ -4242,6 +4420,7 @@ function fdr2SetDelegateLimit(limit) {
   var live = v.legacy.succession.appointmentAlert;
   var appt = v.legacy.succession.appointment;
   live.delegateLimit = limit;
+  v.legacy.succession.delegateLimitNotice = null; // 重新定了范围，旧的恢复提示作废
   var note = alert.candidateName + '定级「' + alert.gradeAfter + '」预警期间，代行范围定为「' + def.name + '」：' +
     def.desc + (alert.status === '观察期'
       ? '观察期到 ' + alert.observeUntilDay + ' 天那天，期满限制自动失效；定级回到「可接班」预警解除，限制也随之解除。'
@@ -4416,6 +4595,7 @@ function fdr2RevokeSuccessorAppointment() {
   var lastAdvisorDay = v.legacy.succession.backstage ? v.legacy.succession.backstage.lastAdvisorDay : null;
   v.legacy.succession.appointment = null;
   v.legacy.succession.appointmentAlert = null; // 任命撤销，预警一并了结
+  v.legacy.succession.delegateLimitNotice = null;
   v.legacy.succession.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   v.legacy.succession.lastRevokeDay = today;
   var note = '撤销了' + gone.candidateName + '的' + gone.roleName + '任命' + (gone.status === '交接中' ? '（交接还没办完就叫停）' : '') +
@@ -4574,6 +4754,16 @@ function fdr2SuccessionHTML() {
       : '已经正式出任' + _fdr2SuccEsc(ap.roleName) + '，各中心先向他汇报，大事再到你这里。') + '</div>' +
       '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.note) + '</div>' +
       (o.backstage.opsNote ? '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.opsNote) + '</div>' : '') +
+      /* 代行限制自动失效的提示（v2.66）：失效那一回留档，
+       * 这里明示恢复照常，免得玩家还以为限着。 */
+      (o.delegateLimitNotice
+        ? '<div class="alertStrip"><span class="alertChip info">' +
+          '代行范围已恢复照常：第 ' + o.delegateLimitNotice.day +
+          ' 天起，之前定的「' +
+          _fdr2SuccEsc(o.delegateLimitNotice.previousLimitName) +
+          '」不再限着' + _fdr2SuccEsc(o.delegateLimitNotice.candidateName) +
+          '，日常事照旧由他代行，你只看大事。</span></div>'
+        : '') +
       (o.successorStyle
         ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '做事的路子：' + _fdr2SuccEsc(o.successorStyle.name) +
           (o.successorStyle.desc ? '。' + _fdr2SuccEsc(o.successorStyle.desc) : '。') +
@@ -4601,11 +4791,31 @@ function fdr2SuccessionHTML() {
         return '<div class="kvR"><span>' + _fdr2SuccEsc(m.label) + '</span><span>' + _fdr2SuccEsc(m.note) + '，须你亲手拍板</span></div>';
       }).join('') +
       '<div class="cpNote">' + _fdr2SuccEsc(o.majorMatters.note) + '</div>' +
-      (o.backstageLog.length
-        ? o.backstageLog.slice().reverse().map(function (e) {
-            return '<div class="cpNote">' + _fdr2SuccEsc(e.candidateName) + '代行：' + _fdr2SuccEsc(e.title) +
-              '。' + _fdr2SuccEsc(e.detail) + _fdr2SuccEsc(e.impact) + '</div>';
-          }).join('')
+      /* 代行日志按种类翻看（v2.66）：只换看哪一类，留档
+       * 本身不动；每一类没有时明示那一类的空样子。 */
+      (o.delegateLog && o.delegateLog.totalCount
+        ? '<div class="cpNote">代行留档，翻看哪一类：</div>' +
+          '<div style="margin-top:8px">' +
+          o.delegateLog.options.map(function (f) {
+            return '<button class="actBtn' + (f.current ? ' blue' : '') +
+              '" data-fdr-act="succ-delegate-log-filter" data-fdr-id="' +
+              _fdr2SuccEsc(f.id) + '">' + _fdr2SuccEsc(f.name) +
+              '（' + f.count + '）' + (f.current ? '（眼下）' : '') +
+              '</button> ';
+          }).join('') + '</div>' +
+          (o.delegateLog.entries.length
+            ? o.delegateLog.entries.slice(-8).reverse().map(function (e) {
+                return e.kind === 'limit'
+                  ? '<div class="cpNote">' + _fdr2SuccEsc(e.title) +
+                    '：' + _fdr2SuccEsc(e.detail) + '</div>'
+                  : '<div class="cpNote">' +
+                    _fdr2SuccEsc(e.candidateName) + '代行：' +
+                    _fdr2SuccEsc(e.title) + '。' +
+                    _fdr2SuccEsc(e.detail) + _fdr2SuccEsc(e.impact) +
+                    '</div>';
+              }).join('')
+            : '<div class="cpNote">' +
+              _fdr2SuccEsc(o.delegateLog.emptyText) + '</div>')
         : (o.backstage.on
           ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '代行的日常事会逐件留在这里，一周一件。</div>' : '')) +
       (o.advisor.log.length
@@ -4645,7 +4855,12 @@ function fdr2SuccessionHTML() {
     }
   }
   if (o.appointmentHist.length) {
-    h += o.appointmentHist.slice().reverse().map(function (e) {
+    /* 代行范围定过、解除过的留档已经在上面的代行日志里
+     * 按种类翻看，这里不再重复列；没任命时照旧全列。 */
+    h += o.appointmentHist.filter(function (e) {
+      return !o.appointment ||
+        (e.action !== '代行限制' && e.action !== '代行限制解除');
+    }).slice().reverse().map(function (e) {
       return '<div class="cpNote">' + _fdr2SuccEsc(e.action) + '：' + _fdr2SuccEsc(e.note) + '</div>';
     }).join('');
   }
@@ -4678,6 +4893,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
     if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
     if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
+    if (GAME.sel && !GAME.sel.fdrDelegateLogView) GAME.sel.fdrDelegateLogView = fdr2DelegateLogView;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;

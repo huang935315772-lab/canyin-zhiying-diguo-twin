@@ -1673,13 +1673,52 @@ function _smSevereGate(itemId) {
   return { ok: true, item: item, prog: prog };
 }
 /* 追加投入：真扣现金，现金不够整笔拒绝、零副作用。 */
-function summitTrackInvest(itemId, amountYuan, note) {
+/* v2.66 大事拦截扩围：给严重偏离的目标追加大笔投入满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _smFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+/* 界面按钮入口：大额追加先拦下请老板确认，亲手点确认才投入 */
+function summitTrackInvestUI(itemId, amountYuan) {
+  var r = summitTrackInvest(itemId, amountYuan);
+  if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' &&
+      confirm(r.reason + '\n\n你确认亲手拍板追加这笔投入吗？'))
+    r = summitTrackInvest(itemId, amountYuan, null, { founderConfirmed: true });
+  return r;
+}
+function summitTrackInvest(itemId, amountYuan, note, opts) {
   var gate0 = _smSevereGate(itemId);
   if (!gate0.ok) return gate0;
   var amount = _smNum(+amountYuan) > 0 ? Math.round(+amountYuan) : null;
   if (amount == null) return { ok: false, reason: '追加投入要定个大于零的数。' };
   var gate = _smCashGate(amount, '给「' + gate0.item.title + '」追加投入');
   if (gate) return { ok: false, reason: gate };
+  var _fgTrack = _smFounderGate('invest', amount, opts, '给「' + gate0.item.title + '」追加这笔投入');
+  if (_fgTrack) return _fgTrack;
   if (!_smSpend(amount, '战略执行严重偏离追加投入：' + gate0.item.title)) {
     return { ok: false, reason: '这笔钱没付出去，投入先缓一缓。' };
   }
@@ -2026,7 +2065,7 @@ function _smTrackingHTML(ov) {
         h += '<br>这一条严重偏离，老板亲手处置：' +
           '<label>追加投入（元）<input id="summitTrackInvest-' + dom +
           '" type="number" min="0" placeholder="如 200000"></label>' +
-          ' <button onclick="GAME.mut.summit.trackInvest(\'' + _smJsId(p.itemId) +
+          ' <button onclick="summitTrackInvestUI(\'' + _smJsId(p.itemId) +
           '\',+document.getElementById(\'summitTrackInvest-' + dom + '\').value)">追加投入</button> ' +
           '<label>新营收目标或决议目标<input id="summitTrackTarget-' + dom +
           '" type="number" min="0"></label>' +

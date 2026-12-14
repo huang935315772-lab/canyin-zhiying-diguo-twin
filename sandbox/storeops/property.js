@@ -716,11 +716,42 @@ function _propMortgageOf(kind, refId) {
   }
   return null;
 }
+/* v2.66 大事拦截扩围：买铺子、拿地盖楼这类大笔投入满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _propFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
 function propBuyStore(storeOrId, opts) {
   var plan = propBuyPlan(storeOrId, opts);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   var store = _propResolveStore(storeOrId);
   var day = plan.day;
+  var _fgBuy = _propFounderGate('invest', plan.price + plan.fees, opts, '买下这间铺子');
+  if (_fgBuy) { _fgBuy.plan = plan; return _fgBuy; }
   if (!_propSpend(plan.downPayment + plan.fees, '买下' + (store.name || '门店') + '物业（首付+税费）', 'capex', { type: 'store', id: store.id })) {
     return { ok: false, reason: '买房钱没能付出去，铺子先没买成。', plan: plan };
   }
@@ -1496,9 +1527,11 @@ function propDevPlan(city, area, scaleKey) {
   }
   return plan;
 }
-function propDevStart(city, area, scaleKey) {
+function propDevStart(city, area, scaleKey, opts) {
   var plan = propDevPlan(city, area, scaleKey);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var _fgDev = _propFounderGate('invest', plan.totalCost, opts, '拿这块地盖楼');
+  if (_fgDev) { _fgDev.plan = plan; return _fgDev; }
   var P = PROPERTY_PARAMS, day = plan.day;
   var st = propState();
   var name = city + area + plan.scaleName;
@@ -2315,7 +2348,10 @@ try {
           _propMoney(bPlan.downPayment + bPlan.fees) + '，贷款 ' + _propMoney(bPlan.loanAmount) +
           ' 每月还 ' + _propMoney(bPlan.monthlyPayment) + '。以后不用交租，每月物业费和房产税 ' +
           _propMoney(bPlan.monthlyOwnedCost) + '。')) return;
-        done(propBuyStore(store.id, { mortgage: true }), 'store-' + store.id);
+        var _buyR = propBuyStore(store.id, { mortgage: true });
+        if (_buyR && !_buyR.ok && _buyR.needFounderConfirm && _propConfirm(_buyR.reason + '\n\n你确认亲手拍板买下这间铺子吗？'))
+          _buyR = propBuyStore(store.id, { mortgage: true, founderConfirmed: true });
+        done(_buyR, 'store-' + store.id);
       }
       else if (act === 'mortgageStore' && store) {
         var mPlan = propMortgagePlan('store', store.id);
@@ -2388,7 +2424,10 @@ try {
         if (dPlan.ok && !_propConfirm('拿地开工？\n' + _propDevView.city + _propDevView.area + dPlan.scaleName +
           '：地价 ' + _propMoney(dPlan.landCost) + '、建设约 ' + _propMoney(dPlan.buildCost) +
           '，先付 ' + _propMoney(dPlan.firstPayment) + '，工期约 ' + dPlan.buildDays + ' 天。建成收租，空置风险自担。')) return;
-        done(propDevStart(_propDevView.city, _propDevView.area, _propDevView.scale), 'portfolio');
+        var _devR = propDevStart(_propDevView.city, _propDevView.area, _propDevView.scale);
+        if (_devR && !_devR.ok && _devR.needFounderConfirm && _propConfirm(_devR.reason + '\n\n你确认亲手拍板拿这块地吗？'))
+          _devR = propDevStart(_propDevView.city, _propDevView.area, _propDevView.scale, { founderConfirmed: true });
+        done(_devR, 'portfolio');
       }
       else if (act === 'devPromo') done(propDevPromo(b.dataset.project), 'portfolio');
       else if (act === 'devMortgage') {

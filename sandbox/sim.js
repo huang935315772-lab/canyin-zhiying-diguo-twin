@@ -449,7 +449,9 @@ SIM.expectedTraffic = function (store, day, f) {
   if (!(_riskF >= 0) || !isFinite(_riskF)) _riskF = 1;
   /* v2.65 退居二线代行：接班人代行日常事，来客随他的路子与本事
    * 小幅浮动（封顶 ±2%，founder2 单一出口）；与运营/品牌/出险
-   * 等系数同排在这一处合并，亲政/没代行/暂停代行恒 1。 */
+   * 等系数同排在这一处合并，亲政/没代行/暂停代行恒 1。v2.66 起
+   * 顾客需求基数（customer/cust2.js custDemandBase）乘同一个值，
+   * 两条路径互斥不叠乘，一笔来客只进一条。 */
   var _dlgF = 1;
   try { if (typeof fdr2DelegatedOpsFactor === 'function') _dlgF = fdr2DelegatedOpsFactor(day); } catch (e) {}
   if (!(_dlgF > 0) || !isFinite(_dlgF)) _dlgF = 1;

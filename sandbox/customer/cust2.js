@@ -367,7 +367,15 @@ function custDemandBase(store, day) {
   var riskF = 1;
   try { if (typeof riskmgmtStoreTrafficFactor === 'function') riskF = riskmgmtStoreTrafficFactor(store.id, day); } catch (e) { riskF = 1; }
   if (typeof riskF !== 'number' || !isFinite(riskF) || riskF < 0) riskF = 1;
-  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF);
+  /* v2.66 退居二线代行：接班人代行日常事，各店来客随他的路子与
+   * 本事小幅浮动（封顶 ±2%），需求基数乘与 sim.js expectedTraffic
+   * 同一个 fdr2DelegatedOpsFactor(day) 值，两条路径互斥不叠乘
+   * （顾客需求就绪走需求基数、未就绪才走 sim 来客合并，一笔来客
+   * 只进一条）；亲政/没代行/暂停代行/函数缺失恒 1，不落新键。 */
+  var dlgF = 1;
+  try { if (typeof fdr2DelegatedOpsFactor === 'function') dlgF = fdr2DelegatedOpsFactor(day); } catch (e) { dlgF = 1; }
+  if (typeof dlgF !== 'number' || !isFinite(dlgF) || dlgF <= 0) dlgF = 1;
+  return Math.max(0, seats * 4.5 * tf * menuF * brandF * greetF * designF * propF * dgF * v251F * riskF * dlgF);
 }
 
 /* ---- 商圈客层构成：各店 custMixOf 按需求基数加权 ---- */

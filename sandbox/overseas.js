@@ -154,6 +154,15 @@
  *     期分不叠加（高分也洗不掉收紧），回到平常后长期分
  *     影响封顶约多/少 3%，不双计。没做过活动的店长期分
  *     恒中性、走势为空、零变化。
+ * 17) 海外历轮扩容（v2.66）：每一轮恢复的小账每家店留
+ *     最近 24 轮、本地口碑分涨跌来历留最近 60 笔，店卡
+ *     往轮与走势照旧收起来点开看，不刷屏。更早被挤出去
+ *     的轮次与来历不再只剩一个总数：折进累计归档里——
+ *     归档了几轮、花了多少、提前了多少天、走完几轮作罢
+ *     几轮，来历归档了几笔、净涨跌多少，都在店卡与只读
+ *     出口明示，轮次编号接着往下数不重号。旧档早先已经
+ *     挤掉的明细不回头反推，旧档记下的累计花费与回数照
+ *     旧保留；没做过活动的店照旧不落键、恒中性。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -291,7 +300,7 @@ var OVERSEAS_DEBT_PARAMS = {
       desc: '请老客人试吃、给街坊发些小礼，慢慢把口碑捡回来。' }
   ],
   reputationBoostRecordCap: 30,        // 每家店留多少笔加速恢复记录
-  reputationEpisodeCap: 12,            // 每家店留多少轮恢复的小账（复盘用）
+  reputationEpisodeCap: 24,            // 每家店留多少轮恢复的小账（复盘用，v2.66 由 12 扩到 24，更早的折进累计归档）
   /* 本地口碑长期分（v2.64）：中性 50 分，没做过活动的店
    * 恒中性、来客零变化。做活动涨分（公益涨得最多），欠账
    * 拖进档位后还清/谈妥展期时按档位跌分，恢复期再欠新账
@@ -305,9 +314,206 @@ var OVERSEAS_DEBT_PARAMS = {
     debtDropPerBand: 4, relapseDrop: 4,
     decayDaysPerPoint: 30,
     guestDeltaPerPoint: 0.001, guestDeltaCap: 0.03,
-    historyCap: 30
+    historyCap: 60                     // 每家店留多少笔涨跌来历（v2.66 由 30 扩到 60，更早的折进累计归档）
   }
 };
+
+/* ---- 历轮与来历的累计归档（v2.66） ----
+ * 小账与来历都只留最近若干轮/笔，被挤出去的不再整段
+ * 丢掉：折进归档累计里（几轮、总花费、总提前天数、
+ * 走完/作罢各几轮；来历几笔、净涨跌、最高最低到过
+ * 多少分），店卡与只读出口明示。归档只在真有轮次/来
+ * 历被挤出去时才落键，没挤过的店不补键；旧档没有归
+ * 档就是早先挤掉的没记下，不拿累计花费反推轮数。 */
+function _ovArchiveNum(v) {
+  return (_ovNum(v) == null || v < 0) ? 0 : Math.floor(v);
+}
+function _ovEpisodeArchiveNorm(raw) {
+  var out = { count: 0, totalCny: 0, advancedDays: 0, boostCount: 0,
+    completedCount: 0, interruptedCount: 0, unfinishedCount: 0,
+    firstStartDay: null, lastStartDay: null, coveredBoosts: [] };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  out.count = _ovArchiveNum(raw.count);
+  out.totalCny = _ovArchiveNum(raw.totalCny);
+  out.advancedDays = _ovArchiveNum(raw.advancedDays);
+  out.boostCount = _ovArchiveNum(raw.boostCount);
+  out.completedCount = _ovArchiveNum(raw.completedCount);
+  out.interruptedCount = _ovArchiveNum(raw.interruptedCount);
+  out.unfinishedCount = _ovArchiveNum(raw.unfinishedCount);
+  out.firstStartDay = _ovNum(raw.firstStartDay) == null ? null
+    : Math.floor(raw.firstStartDay);
+  out.lastStartDay = _ovNum(raw.lastStartDay) == null ? null
+    : Math.floor(raw.lastStartDay);
+  /* 被归档轮次里做过的活动，逐笔记录里可能还留着；记下
+   * 这几笔的对子，免得回头看时把它们当成没记进小账的
+   * 早先活动重复算。只留还对得上逐笔记录的那几笔。 */
+  out.coveredBoosts = (Array.isArray(raw.coveredBoosts)
+    ? raw.coveredBoosts : []).filter(function (b) {
+      return b && typeof b === 'object' &&
+        _ovReputationBoostKind(b.kind) && _ovNum(b.day) != null &&
+        _ovNum(b.amountCny) != null && b.amountCny > 0;
+    }).map(function (b) {
+      return { day: Math.floor(b.day), kind: b.kind,
+        amountCny: Math.round(b.amountCny),
+        advanceDays: Math.max(0, Math.floor(_ovNum(b.advanceDays) || 0)) };
+    });
+  return out;
+}
+function _ovEpisodeArchiveHas(archive) {
+  return !!(archive && (archive.count > 0 || archive.totalCny > 0 ||
+    archive.advancedDays > 0 || archive.boostCount > 0));
+}
+/* 归档对子只留逐笔记录里还留着的，记录挤掉了对子跟着走。 */
+function _ovEpisodeArchivePrune(archive, records) {
+  if (!archive || !archive.coveredBoosts.length) return archive;
+  var left = {};
+  (records || []).forEach(function (r) {
+    var k = r.day + '|' + r.kind + '|' + r.amountCny + '|' + r.advanceDays;
+    left[k] = (left[k] || 0) + 1;
+  });
+  archive.coveredBoosts = archive.coveredBoosts.filter(function (b) {
+    var k = b.day + '|' + b.kind + '|' + b.amountCny + '|' + b.advanceDays;
+    if (left[k] > 0) { left[k] -= 1; return true; }
+    return false;
+  });
+  return archive;
+}
+/* 把被挤出去的轮次折进归档。day/status 用来定这一轮算
+ * 走完、作罢还是没走完；轮次本身的起止花费照记下的算。 */
+function _ovEpisodeArchiveFold(archive, folded, day, status) {
+  var out = _ovEpisodeArchiveNorm(archive);
+  (folded || []).forEach(function (ep) {
+    out.count += 1;
+    out.totalCny += Math.max(0, Math.round(_ovNum(ep.totalCny) || 0));
+    out.advancedDays += Math.max(0, Math.floor(_ovNum(ep.advancedDays) || 0));
+    out.boostCount += Math.max(0, Math.floor(_ovNum(ep.boostCount) || 0));
+    if (ep.interruptedDay != null) out.interruptedCount += 1;
+    else if (ep.completedDay != null ||
+        (_ovNum(day) != null && _ovNum(ep.currentFullDay) != null &&
+         day >= ep.currentFullDay)) out.completedCount += 1;
+    else out.unfinishedCount += 1;
+    if (_ovNum(ep.startDay) != null) {
+      var sd = Math.floor(ep.startDay);
+      if (out.firstStartDay == null || sd < out.firstStartDay) {
+        out.firstStartDay = sd;
+      }
+      if (out.lastStartDay == null || sd > out.lastStartDay) {
+        out.lastStartDay = sd;
+      }
+    }
+    (Array.isArray(ep.boosts) ? ep.boosts : []).forEach(function (b) {
+      out.coveredBoosts.push({ day: Math.floor(b.day), kind: b.kind,
+        amountCny: Math.round(b.amountCny),
+        advanceDays: Math.max(0, Math.floor(_ovNum(b.advanceDays) || 0)) });
+    });
+  });
+  return out;
+}
+function _ovEpisodeArchiveView(archive) {
+  if (!_ovEpisodeArchiveHas(archive)) return null;
+  var a = archive;
+  var text = a.count > 0
+    ? '更早的 ' + a.count + ' 轮赶信誉已经收进累计里'
+    : '更早赶信誉的账已经收进累计里';
+  if (a.firstStartDay != null && a.lastStartDay != null) {
+    text += '（第 ' + a.firstStartDay + ' 天到第 ' + a.lastStartDay +
+      ' 天开始的那几轮）';
+  }
+  text += '：一共做了 ' + a.boostCount + ' 回、一共花了 ' +
+    _ovMoney(a.totalCny) + '，完全恢复一共提前了 ' + a.advancedDays +
+    ' 天';
+  var parts = [];
+  if (a.completedCount) parts.push(a.completedCount + ' 轮走完了');
+  if (a.interruptedCount) parts.push(a.interruptedCount + ' 轮作罢');
+  if (a.unfinishedCount) parts.push(a.unfinishedCount + ' 轮没走完');
+  if (parts.length) text += '，其中' + parts.join('、');
+  text += '。这几轮的逐轮日子不再逐条列，累计数留在这里。';
+  return { count: a.count, totalCny: a.totalCny,
+    advancedDays: a.advancedDays, boostCount: a.boostCount,
+    completedCount: a.completedCount,
+    interruptedCount: a.interruptedCount,
+    unfinishedCount: a.unfinishedCount,
+    firstStartDay: a.firstStartDay, lastStartDay: a.lastStartDay,
+    text: text, summaryText: text };
+}
+function _ovStandingArchiveNorm(raw) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var out = { count: 0, netDelta: 0, gainPoints: 0, dropPoints: 0,
+    firstDay: null, lastDay: null, lastScoreAfter: null,
+    peakScore: null, troughScore: null };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  out.count = _ovArchiveNum(raw.count);
+  out.netDelta = _ovNum(raw.netDelta) == null ? 0 : Math.round(raw.netDelta);
+  out.gainPoints = _ovArchiveNum(raw.gainPoints);
+  out.dropPoints = _ovArchiveNum(raw.dropPoints);
+  out.firstDay = _ovNum(raw.firstDay) == null ? null
+    : Math.floor(raw.firstDay);
+  out.lastDay = _ovNum(raw.lastDay) == null ? null : Math.floor(raw.lastDay);
+  var scoreOrNull = function (v) {
+    return _ovNum(v) == null ? null
+      : Math.max(p.minScore, Math.min(p.maxScore, Math.round(v)));
+  };
+  out.lastScoreAfter = scoreOrNull(raw.lastScoreAfter);
+  out.peakScore = scoreOrNull(raw.peakScore);
+  out.troughScore = scoreOrNull(raw.troughScore);
+  return out;
+}
+function _ovStandingArchiveHas(archive) {
+  return !!(archive && (archive.count > 0 || archive.netDelta !== 0 ||
+    archive.gainPoints > 0 || archive.dropPoints > 0));
+}
+function _ovStandingArchiveFold(archive, folded) {
+  var out = _ovStandingArchiveNorm(archive);
+  (folded || []).forEach(function (e) {
+    var delta = Math.round(_ovNum(e.delta) || 0);
+    out.count += 1;
+    out.netDelta += delta;
+    if (delta > 0) out.gainPoints += delta;
+    else if (delta < 0) out.dropPoints += -delta;
+    if (_ovNum(e.day) != null) {
+      var d = Math.floor(e.day);
+      if (out.firstDay == null || d < out.firstDay) out.firstDay = d;
+      if (out.lastDay == null || d >= out.lastDay) {
+        out.lastDay = d;
+        if (_ovNum(e.scoreAfter) != null) {
+          out.lastScoreAfter = Math.round(e.scoreAfter);
+        }
+      }
+    }
+    if (_ovNum(e.scoreAfter) != null) {
+      var s = Math.round(e.scoreAfter);
+      if (out.peakScore == null || s > out.peakScore) out.peakScore = s;
+      if (out.troughScore == null || s < out.troughScore) {
+        out.troughScore = s;
+      }
+    }
+  });
+  return out;
+}
+function _ovStandingArchiveView(archive) {
+  if (!_ovStandingArchiveHas(archive)) return null;
+  var a = archive;
+  var text = a.count > 0
+    ? '更早的 ' + a.count + ' 笔涨跌已经收进累计里'
+    : '更早涨跌的账已经收进累计里';
+  if (a.firstDay != null && a.lastDay != null) {
+    text += '（第 ' + a.firstDay + ' 天到第 ' + a.lastDay + ' 天）';
+  }
+  text += '：一共涨过 ' + a.gainPoints + ' 分、跌过 ' + a.dropPoints +
+    ' 分，净' + (a.netDelta > 0 ? '涨 ' + a.netDelta
+      : a.netDelta < 0 ? '跌 ' + (-a.netDelta) : '没涨没跌') + ' 分';
+  if (a.peakScore != null && a.troughScore != null) {
+    text += '，那段日子最高到过 ' + a.peakScore + ' 分、最低到过 ' +
+      a.troughScore + ' 分';
+  }
+  text += '。这几笔不再逐条列，累计数留在这里。';
+  return { count: a.count, netDelta: a.netDelta,
+    gainPoints: a.gainPoints, dropPoints: a.dropPoints,
+    firstDay: a.firstDay, lastDay: a.lastDay,
+    lastScoreAfter: a.lastScoreAfter,
+    peakScore: a.peakScore, troughScore: a.troughScore,
+    text: text, summaryText: text };
+}
 
 function _ovState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -893,7 +1099,20 @@ function _ovHeal(o) {
               interruptedDay: _ovNum(e.interruptedDay) == null ? null
                 : Math.floor(e.interruptedDay),
               boosts: _eBoosts };
-          }).slice(-OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
+          });
+        /* 历轮扩容（v2.66）：留最近 24 轮，更早的折进累计
+         * 归档不丢数；旧档已有归档照旧保留接着折，没有归
+         * 档的不拿累计花费反推早先挤掉的轮数。 */
+        var _bArchive = _ovEpisodeArchiveNorm(_bst.episodeArchive);
+        if (_bEpisodes.length >
+            OVERSEAS_DEBT_PARAMS.reputationEpisodeCap) {
+          var _foldedEps = _bEpisodes.slice(0, _bEpisodes.length -
+            OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
+          _bArchive = _ovEpisodeArchiveFold(_bArchive, _foldedEps,
+            _ovDay(), st2.status);
+          _bEpisodes = _bEpisodes.slice(_foldedEps.length);
+        }
+        _bArchive = _ovEpisodeArchivePrune(_bArchive, _bRecords);
         var _bLast = {};
         if (_bst.lastDayByKind && typeof _bst.lastDayByKind === 'object' &&
             !Array.isArray(_bst.lastDayByKind)) {
@@ -923,6 +1142,10 @@ function _ovHeal(o) {
           records: _bRecords,
           episodes: _bEpisodes
         };
+        /* 没归档过的不补键，免得没挤过的店平白多一本账。 */
+        if (_ovEpisodeArchiveHas(_bArchive)) {
+          st2.debtReputationBoosts.episodeArchive = _bArchive;
+        }
       }
     }
     /* 本地口碑长期分（v2.64）：只在真做过活动后才落这个键
@@ -941,23 +1164,36 @@ function _ovHeal(o) {
         OVERSEAS_DEBT_PARAMS.reputationBoosts.forEach(function (b) {
           _knownStandingKind[b.id] = true;
         });
+        var _lsHistory = (Array.isArray(_ls.history) ? _ls.history : [])
+          .filter(function (e) {
+            return e && typeof e === 'object' &&
+              _knownStandingKind[e.kind] && _ovNum(e.day) != null &&
+              _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+          }).map(function (e) {
+            return { day: Math.floor(e.day), kind: e.kind,
+              label: typeof e.label === 'string' ? e.label : '',
+              delta: Math.round(e.delta),
+              scoreAfter: Math.max(_sp.minScore,
+                Math.min(_sp.maxScore, Math.round(e.scoreAfter))) };
+          });
+        /* 来历扩容（v2.66）：留最近 60 笔，更早的折进累计
+         * 归档；旧档已有归档保留接着折，没有的不反推。 */
+        var _lsArchive = _ovStandingArchiveNorm(_ls.historyArchive);
+        if (_lsHistory.length > _sp.historyCap) {
+          _lsArchive = _ovStandingArchiveFold(_lsArchive,
+            _lsHistory.slice(0, _lsHistory.length - _sp.historyCap));
+          _lsHistory = _lsHistory.slice(
+            _lsHistory.length - _sp.historyCap);
+        }
         st2.localStanding = {
           score: Math.max(_sp.minScore,
             Math.min(_sp.maxScore, Math.round(_ls.score))),
           updatedDay: Math.floor(_ls.updatedDay),
-          history: (Array.isArray(_ls.history) ? _ls.history : [])
-            .filter(function (e) {
-              return e && typeof e === 'object' &&
-                _knownStandingKind[e.kind] && _ovNum(e.day) != null &&
-                _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
-            }).map(function (e) {
-              return { day: Math.floor(e.day), kind: e.kind,
-                label: typeof e.label === 'string' ? e.label : '',
-                delta: Math.round(e.delta),
-                scoreAfter: Math.max(_sp.minScore,
-                  Math.min(_sp.maxScore, Math.round(e.scoreAfter))) };
-            }).slice(-_sp.historyCap)
+          history: _lsHistory
         };
+        if (_ovStandingArchiveHas(_lsArchive)) {
+          st2.localStanding.historyArchive = _lsArchive;
+        }
       }
     }
     ['workingCashCny', 'advanceOutstandingCny', 'advanceGivenCny',
@@ -1749,7 +1985,7 @@ function _ovReputationBoostState(store) {
   var b = store && store.debtReputationBoosts;
   if (!b || typeof b !== 'object' || Array.isArray(b)) {
     return { totalCny: 0, count: 0, lastDayByKind: {}, records: [],
-      episodes: [] };
+      episodes: [], episodeArchive: _ovEpisodeArchiveNorm(null) };
   }
   var last = {};
   if (b.lastDayByKind && typeof b.lastDayByKind === 'object' &&
@@ -1837,7 +2073,9 @@ function _ovReputationBoostState(store) {
   var count = _ovNum(b.count);
   if (count == null || count < 0) count = records.length;
   return { totalCny: Math.round(total), count: Math.floor(count),
-    lastDayByKind: last, records: records, episodes: episodes };
+    lastDayByKind: last, records: records, episodes: episodes,
+    episodeArchive: _ovEpisodeArchivePrune(
+      _ovEpisodeArchiveNorm(b.episodeArchive), records) };
 }
 /* ---- 本地口碑长期分（v2.64） ----
  * 与恢复档位分开记：档位管欠账后这段日子收紧多少，长期分
@@ -1877,24 +2115,35 @@ function _ovStandingGuestDelta(score) {
  * 分之后久不维护的回落）。没记过分的店走势为空、恒中
  * 性；只记了分却没留下涨跌来历的，只报眼下分数与回落，
  * 不反推来历。 */
-function _ovStandingTrend(raw, history, score, at) {
+function _ovStandingTrend(raw, history, score, at, archiveRaw) {
   var p = OVERSEAS_DEBT_PARAMS.standing;
   var distance = score - p.neutralScore;
   var distanceText = distance > 0
     ? '高出中性 ' + distance + ' 分'
     : distance < 0 ? '低于中性 ' + (-distance) + ' 分' : '正好中性';
+  /* 更早来历的累计归档（v2.66）：逐笔只列留下的，归档
+   * 的笔数与净涨跌明示，最高最低接着归档算。 */
+  var archive = _ovStandingArchiveNorm(
+    archiveRaw != null ? archiveRaw
+      : (raw ? raw.historyArchive : null));
+  var archiveView = _ovStandingArchiveView(archive);
   if (!raw) {
     return { tracked: false, score: p.neutralScore,
       neutralScore: p.neutralScore, distanceFromNeutral: 0,
       distanceText: distanceText, direction: 'neutral',
       points: [], recentEvents: [], recentNetDelta: 0, recentText: '',
       decaySinceLastEvent: null, peakScore: null, troughScore: null,
+      historyArchive: null, archivedHistoryCount: 0,
+      retainedHistoryCount: 0,
       text: '本地口碑分 ' + p.neutralScore + ' 分（中性）：' +
         '还没做过本地公益、品控投入或本地口碑活动，分数没动过。' };
   }
   var events = history.filter(function (e) { return e.day <= at; });
   var points = [];
-  var prevAfter = null;
+  /* 归档最后一笔落在哪分，留下的第一笔之前回落多少照
+   * 着对，免得扩容后走势在归档处断一截。 */
+  var prevAfter = archiveView && archive.lastScoreAfter != null
+    ? archive.lastScoreAfter : null;
   events.forEach(function (e) {
     var scoreBefore = Math.max(p.minScore,
       Math.min(p.maxScore, e.scoreAfter - e.delta));
@@ -1945,6 +2194,12 @@ function _ovStandingTrend(raw, history, score, at) {
     return a + e.delta; }, 0);
   var scores = points.map(function (x) { return x.scoreAfter; });
   scores.push(score);
+  if (archiveView && archive.peakScore != null) {
+    scores.push(archive.peakScore);
+  }
+  if (archiveView && archive.troughScore != null) {
+    scores.push(archive.troughScore);
+  }
   var recentText = recent.length
     ? '近来' + recent.map(function (e) {
         return '第 ' + e.day + ' 天' + (e.label || '本地口碑分动了一笔') +
@@ -1952,7 +2207,9 @@ function _ovStandingTrend(raw, history, score, at) {
             : e.delta < 0 ? '跌 ' + (-e.delta) : '没涨没跌') +
           ' 分（到 ' + e.scoreAfter + ' 分）';
       }).join('；') + '。'
-    : '早先涨跌的来历没记下，只看得到眼下分数。';
+    : archiveView
+      ? '留下的逐笔来历都看完了，更早的收在累计里。'
+      : '早先涨跌的来历没记下，只看得到眼下分数。';
   return { tracked: true, score: score, neutralScore: p.neutralScore,
     distanceFromNeutral: distance, distanceText: distanceText,
     direction: distance > 0 ? 'above' : distance < 0 ? 'below' : 'neutral',
@@ -1965,9 +2222,13 @@ function _ovStandingTrend(raw, history, score, at) {
     decaySinceLastEvent: decaySince,
     peakScore: Math.max.apply(null, scores),
     troughScore: Math.min.apply(null, scores),
+    historyArchive: archiveView,
+    archivedHistoryCount: archiveView ? archive.count : 0,
+    retainedHistoryCount: events.length,
     text: '本地口碑分眼下 ' + score + ' 分，' + distanceText +
       '（中性 ' + p.neutralScore + ' 分）。' + recentText +
-      (decaySince ? decaySince.text : '') };
+      (decaySince ? decaySince.text : '') +
+      (archiveView ? archiveView.text : '') };
 }
 /* 长期分眼下什么样、来历是什么。reputationBand 为眼下信誉
  * 档位：还在收紧/慢慢缓时长期分先不叠加（免得同一回欠账
@@ -2019,6 +2280,9 @@ function _ovStandingView(store, day, reputationBand) {
     distanceFromNeutral: trend.distanceFromNeutral,
     distanceText: trend.distanceText,
     trend: trend,
+    historyArchive: trend.historyArchive,
+    archivedHistoryCount: trend.archivedHistoryCount,
+    retainedHistoryCount: trend.retainedHistoryCount,
     history: history, lastEvent: last, text: text };
 }
 /* 涨跌一笔分（动手时才调用）：先按久不维护回落到这天，
@@ -2034,11 +2298,19 @@ function _ovStandingApply(store, day, delta, kind, label, create) {
   var history = raw && Array.isArray(raw.history) ? raw.history.slice() : [];
   history.push({ day: Math.floor(day), kind: kind, label: label,
     delta: after - before, scoreAfter: after });
+  /* 留最近 60 笔，更早的折进累计归档（v2.66），旧归档
+   * 接着折不丢；没挤过的店不落归档键。 */
+  var archive = _ovStandingArchiveNorm(raw ? raw.historyArchive : null);
   if (history.length > p.historyCap) {
+    archive = _ovStandingArchiveFold(archive,
+      history.slice(0, history.length - p.historyCap));
     history = history.slice(history.length - p.historyCap);
   }
   store.localStanding = { score: after, updatedDay: Math.floor(day),
     history: history };
+  if (_ovStandingArchiveHas(archive)) {
+    store.localStanding.historyArchive = archive;
+  }
   return { scoreBefore: before, scoreAfter: after, delta: after - before };
 }
 /* 欠账拖进档位后还清/谈妥展期：按当时档位跌一笔分，一轮
@@ -2097,6 +2369,11 @@ function _ovEpisodeComparison(ep, completedDay) {
 function _ovReputationReview(store, day) {
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
   var state = _ovReputationBoostState(store);
+  /* 更早轮次的累计归档（v2.66）：轮次编号接着归档往下
+   * 数，归档的轮数与提前天数进总数，不重号不丢数。 */
+  var archive = state.episodeArchive;
+  var archiveView = _ovEpisodeArchiveView(archive);
+  var archivedCount = archiveView ? archive.count : 0;
   var episodes = state.episodes.map(function (ep, epIdx) {
     var status = _ovEpisodeStatus(ep, store, at);
     var completedDay = status === 'completed'
@@ -2110,7 +2387,8 @@ function _ovReputationReview(store, day) {
     var endDay = status === 'completed' ? completedDay
       : status === 'interrupted' ? ep.interruptedDay
       : ep.currentFullDay;
-    var summaryText = '第 ' + (epIdx + 1) + ' 轮：第 ' + ep.startDay +
+    var summaryText = '第 ' + (archivedCount + epIdx + 1) +
+      ' 轮：第 ' + ep.startDay +
       ' 天信誉开始慢慢缓（当时' + _ovReputationLabel(ep.fromBand) + '），' +
       (status === 'completed'
         ? '第 ' + completedDay + ' 天完全回到平常'
@@ -2153,7 +2431,7 @@ function _ovReputationReview(store, day) {
       text += '，眼下还没完全恢复，到第 ' + ep.currentFullDay +
         ' 天回到平常后，再回头看这笔钱花得值不值。';
     }
-    return { id: ep.id, roundNo: epIdx + 1,
+    return { id: ep.id, roundNo: archivedCount + epIdx + 1,
       isLatest: epIdx === state.episodes.length - 1,
       startDay: ep.startDay, endDay: endDay,
       fromBand: ep.fromBand,
@@ -2181,6 +2459,12 @@ function _ovReputationReview(store, day) {
       var k = b.day + '|' + b.kind + '|' + b.amountCny + '|' + b.advanceDays;
       covered[k] = (covered[k] || 0) + 1;
     });
+  });
+  /* 归档轮次做过的活动也算记进过小账，逐笔记录里还留
+   * 着的那几笔不再当早先活动重复算（v2.66）。 */
+  (archive.coveredBoosts || []).forEach(function (b) {
+    var k = b.day + '|' + b.kind + '|' + b.amountCny + '|' + b.advanceDays;
+    covered[k] = (covered[k] || 0) + 1;
   });
   var legacyRecords = state.records.filter(function (r) {
     var k = r.day + '|' + r.kind + '|' + r.amountCny + '|' + r.advanceDays;
@@ -2216,11 +2500,17 @@ function _ovReputationReview(store, day) {
      * （最近的往轮排最前），店卡照着展开/收起。 */
     rounds: episodes.slice().reverse(),
     earlier: episodes.slice(0, -1).reverse(),
-    episodeCount: episodes.length,
-    completedCount: countBy('completed'),
-    interruptedCount: countBy('interrupted'),
+    episodeCount: archivedCount + episodes.length,
+    retainedEpisodeCount: episodes.length,
+    archivedEpisodeCount: archivedCount,
+    episodeArchive: archiveView,
+    completedCount: countBy('completed') +
+      (archiveView ? archive.completedCount : 0),
+    interruptedCount: countBy('interrupted') +
+      (archiveView ? archive.interruptedCount : 0),
     recoveringCount: countBy('recovering'),
-    totalAdvancedDays: episodes.reduce(function (a, e) {
+    totalAdvancedDays: (archiveView ? archive.advancedDays : 0) +
+      episodes.reduce(function (a, e) {
         return a + e.advancedDays; }, 0) +
       (legacy ? legacy.advancedDays : 0),
     legacy: legacy,
@@ -2418,6 +2708,9 @@ function _ovDebtInfo(store, day) {
     standingDistanceFromNeutral: standing.distanceFromNeutral,
     standingDistanceText: standing.distanceText,
     standingTrend: standing.trend,
+    standingHistoryArchive: standing.historyArchive,
+    standingArchivedHistoryCount: standing.archivedHistoryCount,
+    standingRetainedHistoryCount: standing.retainedHistoryCount,
     standingText: standing.text,
     guestFactor: guestFactor,
     reputationReview: review,
@@ -2438,6 +2731,8 @@ function overseasDebtTrafficFactor(storeId, day) {
 /* 查无此店时历轮复盘的空样子（v2.65 字段齐全，不编记录）。 */
 function _ovEmptyReputationReview() {
   return { episodes: [], rounds: [], earlier: [], episodeCount: 0,
+    retainedEpisodeCount: 0, archivedEpisodeCount: 0,
+    episodeArchive: null,
     completedCount: 0, interruptedCount: 0, recoveringCount: 0,
     totalAdvancedDays: 0, legacy: null, totalCny: 0, count: 0,
     latest: null };
@@ -2460,6 +2755,8 @@ function overseasStoreDebt(storeId, day) {
       standingDistanceFromNeutral: 0, standingDistanceText: '正好中性',
       standingTrend: _ovStandingTrend(null, [],
         OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      standingHistoryArchive: null, standingArchivedHistoryCount: 0,
+      standingRetainedHistoryCount: 0,
       standingText: '',
       guestFactor: 1,
       reputationReview: _ovEmptyReputationReview(),
@@ -2491,6 +2788,8 @@ function overseasStoreReputation(storeId, day) {
       standingDistanceFromNeutral: 0, standingDistanceText: '正好中性',
       standingTrend: _ovStandingTrend(null, [],
         OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      standingHistoryArchive: null, standingArchivedHistoryCount: 0,
+      standingRetainedHistoryCount: 0,
       standingText: '', guestFactor: 1,
       reputationReview: _ovEmptyReputationReview(),
       text: '', notes: ['这家海外店的本地信誉暂无。'] };
@@ -2524,6 +2823,9 @@ function overseasStoreReputation(storeId, day) {
     standingDistanceFromNeutral: info.standingDistanceFromNeutral,
     standingDistanceText: info.standingDistanceText,
     standingTrend: info.standingTrend,
+    standingHistoryArchive: info.standingHistoryArchive,
+    standingArchivedHistoryCount: info.standingArchivedHistoryCount,
+    standingRetainedHistoryCount: info.standingRetainedHistoryCount,
     standingText: info.standingText,
     guestFactor: info.guestFactor,
     reputationReview: info.reputationReview,
@@ -2545,6 +2847,8 @@ function overseasStoreStanding(storeId, day) {
       distanceFromNeutral: 0, distanceText: '正好中性',
       trend: _ovStandingTrend(null, [],
         OVERSEAS_DEBT_PARAMS.standing.neutralScore, 0),
+      historyArchive: null, archivedHistoryCount: 0,
+      retainedHistoryCount: 0,
       history: [], lastEvent: null,
       text: '', notes: ['这家海外店的本地口碑分暂无。'] };
   }
@@ -2559,6 +2863,9 @@ function overseasStoreStanding(storeId, day) {
     distanceFromNeutral: info.standingDistanceFromNeutral,
     distanceText: info.standingDistanceText,
     trend: info.standingTrend,
+    historyArchive: info.standingHistoryArchive,
+    archivedHistoryCount: info.standingArchivedHistoryCount,
+    retainedHistoryCount: info.standingRetainedHistoryCount,
     history: info.standingHistory, lastEvent: info.standingLastEvent,
     text: info.standingText };
 }
@@ -2594,6 +2901,9 @@ function overseasStoreReputationReview(storeId, day) {
     status: info.status, episodes: review.episodes,
     rounds: review.rounds, earlier: review.earlier,
     episodeCount: review.episodeCount,
+    retainedEpisodeCount: review.retainedEpisodeCount,
+    archivedEpisodeCount: review.archivedEpisodeCount,
+    episodeArchive: review.episodeArchive,
     completedCount: review.completedCount,
     interruptedCount: review.interruptedCount,
     recoveringCount: review.recoveringCount,
@@ -3005,7 +3315,9 @@ function overseasBoostReputation(storeId, kind) {
       return r.day >= info.recoveryStartDay;
     });
     episode = { id: 'ep-' + info.recoveryStartDay + '-' +
-        info.recoveryFromBand + '-' + (state.episodes.length + 1),
+        info.recoveryFromBand + '-' +
+        ((state.episodeArchive ? state.episodeArchive.count : 0) +
+          state.episodes.length + 1),
       startDay: info.recoveryStartDay, fromBand: info.recoveryFromBand,
       reason: info.recoveryReason || 'cleared',
       snapshotKnown: !_priorThisRound,
@@ -3014,11 +3326,15 @@ function overseasBoostReputation(storeId, kind) {
       totalCny: 0, advancedDays: 0, boostCount: 0,
       completedDay: null, interruptedDay: null, boosts: [] };
     state.episodes.push(episode);
+    /* 留最近 24 轮，更早的折进累计归档（v2.66）。 */
     if (state.episodes.length >
         OVERSEAS_DEBT_PARAMS.reputationEpisodeCap) {
-      state.episodes = state.episodes.slice(
+      var _foldedNow = state.episodes.slice(0,
         state.episodes.length -
         OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
+      state.episodeArchive = _ovEpisodeArchiveFold(
+        state.episodeArchive, _foldedNow, day, store.status);
+      state.episodes = state.episodes.slice(_foldedNow.length);
     }
   }
   episode.totalCny += def.costCny;
@@ -3028,6 +3344,12 @@ function overseasBoostReputation(storeId, kind) {
   episode.boosts.push({ day: day, kind: kind, amountCny: def.costCny,
     advanceDays: effective, bandBefore: info.reputationBand,
     bandAfter: bandAfter });
+  /* 归档对子只留逐笔记录里还留着的；没归档过的不落键。 */
+  state.episodeArchive = _ovEpisodeArchivePrune(
+    state.episodeArchive, state.records);
+  if (!_ovEpisodeArchiveHas(state.episodeArchive)) {
+    delete state.episodeArchive;
+  }
   store.debtReputationBoosts = state;
   var infoAfter = _ovDebtInfo(store, day);
   var completed = !infoAfter.recoveryActive &&
@@ -4763,6 +5085,7 @@ function _ovStoreOverview(o, st3, day) {
     reputationBoostTotalCny: _ovReputationBoostState(st3).totalCny,
     standingScore: debtInfo.standingScore,
     standingTrend: debtInfo.standingTrend,
+    standingHistoryArchive: debtInfo.standingHistoryArchive,
     guestFactor: debtInfo.guestFactor,
     reputationReview: debtInfo.reputationReview,
     monthlyFeesCny: Math.max(0, Math.round(_ovNum(st3.monthlyFeesCny) || 0)),
@@ -5241,15 +5564,22 @@ function overseasHTML() {
           _ovEsc(_trend.recentText) +
           (_trend.decaySinceLastEvent
             ? _ovEsc(_trend.decaySinceLastEvent.text) : '') + '</p>';
-        if (_trend.points.length) {
+        if (_trend.points.length || _trend.historyArchive) {
           h += '<details style="margin-top:6px">' +
             '<summary style="cursor:pointer;font-weight:800;' +
             'padding:10px 0;min-height:44px">本地口碑分这些日子' +
             '怎么走的，点开看（共 ' + _trend.points.length +
-            ' 笔）</summary><ul>';
+            ' 笔' + (_trend.historyArchive &&
+                _trend.historyArchive.count > 0
+              ? '，更早 ' + _trend.historyArchive.count +
+                ' 笔收在累计里' : '') +
+            '）</summary><ul>';
           _trend.points.slice().reverse().forEach(function (pt) {
             h += '<li>' + _ovEsc(pt.text) + '</li>';
           });
+          if (_trend.historyArchive) {
+            h += '<li>' + _ovEsc(_trend.historyArchive.text) + '</li>';
+          }
           h += '</ul></details>';
         }
       }
@@ -5259,7 +5589,8 @@ function overseasHTML() {
       if (_rev.latest) {
         h += '<p><b>回头看这回赶信誉：</b>' +
           _ovEsc(_rev.latest.text) + '</p>';
-        if ((_rev.earlier && _rev.earlier.length) || _rev.legacy) {
+        if ((_rev.earlier && _rev.earlier.length) || _rev.legacy ||
+            _rev.episodeArchive) {
           h += '<details style="margin-top:6px">' +
             '<summary style="cursor:pointer;font-weight:800;' +
             'padding:10px 0;min-height:44px">前面几轮赶信誉，' +
@@ -5268,13 +5599,21 @@ function overseasHTML() {
           (_rev.earlier || []).forEach(function (ep) {
             h += '<li>' + _ovEsc(ep.summaryText) + '</li>';
           });
+          if (_rev.episodeArchive) {
+            h += '<li>' + _ovEsc(_rev.episodeArchive.text) + '</li>';
+          }
           if (_rev.legacy) {
             h += '<li>' + _ovEsc(_rev.legacy.summaryText) + '</li>';
           }
           h += '</ul></details>';
         }
-      } else if (_rev.legacy) {
-        h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
+      } else if (_rev.episodeArchive || _rev.legacy) {
+        if (_rev.episodeArchive) {
+          h += '<p>' + _ovEsc(_rev.episodeArchive.text) + '</p>';
+        }
+        if (_rev.legacy) {
+          h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
+        }
       }
     }
     if (so.receivableCny > 0) {
@@ -5815,4 +6154,23 @@ try {
  *    涨跌来历直接念。来客口径不变（guestFactor 单一出口，
  *    收紧/恢复期只按档位、平常后长期分封顶约 ±3%），
  *    没做过活动的店恒中性、走势为空、不落键。集成组无需
- *    新增接线，save.js 不用改，存档格式仍为 1。 */
+ *    新增接线，save.js 不用改，存档格式仍为 1。
+ * 12) 海外历轮扩容（v2.66）：reputationEpisodeCap 12→24、
+ *    standing.historyCap 30→60。被挤出去的轮次折进店账
+ *    debtReputationBoosts.episodeArchive（count/totalCny/
+ *    advancedDays/boostCount/completedCount/
+ *    interruptedCount/unfinishedCount/firstStartDay/
+ *    lastStartDay，另 coveredBoosts 只留还对得上逐笔记录
+ *    的对子防重复算），来历折进 localStanding
+ *    .historyArchive（count/netDelta/gainPoints/dropPoints/
+ *    firstDay/lastDay/lastScoreAfter/peakScore/troughScore）；
+ *    两处都只在真挤出去时落键，旧档已有累计照旧保留、
+ *    早先挤掉的不反推。只读出口增补：reputationReview 带
+ *    retainedEpisodeCount/archivedEpisodeCount/
+ *    episodeArchive（无归档为 null），episodeCount 与
+ *    completed/interruptedCount、totalAdvancedDays 含归档，
+ *    roundNo 接着归档编号；standing/trend 带
+ *    historyArchive/archivedHistoryCount/
+ *    retainedHistoryCount，peak/trough 含归档。店卡往轮与
+ *    走势折叠区末尾明示归档累计。来客口径与现金账不变，
+ *    集成组无需新增接线，save.js 不用改，存档格式仍为 1。 */

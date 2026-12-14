@@ -1877,6 +1877,35 @@ function franchiseConferenceAgendaOptions() {
     };
   });
 }
+/* v2.66 大事拦截扩围：办加盟商大会这类大笔投入满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _frFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
 function franchisePlanConference(opts) {
   opts = opts || {};
   var st = franchiseState();
@@ -1904,6 +1933,8 @@ function franchisePlanConference(opts) {
   var cost = cfg.baseCost + cfg.perPartner * partners.length;
   var budget = (typeof opts.budget === 'number' && opts.budget > 0) ? Math.round(opts.budget) : cost;
   if (budget < cost) return { ok: false, reason: cfg.label + '至少要花 ' + frMoney(cost) + '（场地、物料、招待 ' + partners.length + ' 位加盟商），预算 ' + frMoney(budget) + ' 不够' };
+  var _fgConf = _frFounderGate('invest', budget, opts, '办这届加盟商大会');
+  if (_fgConf) return _fgConf;
   var paid = false;
   try { paid = GAME.mut.money.spend(budget, '加盟商大会筹备') !== false; } catch (e) { paid = false; }
   if (!paid) return { ok: false, reason: '现金不够办这届大会（要 ' + frMoney(budget) + '），先不筹备，也没扣钱' };
@@ -2765,6 +2796,8 @@ function frHandleAct(act, id) {
   }
   else if (act === 'confSmall' || act === 'confMedium' || act === 'confLarge') {
     r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: frConfAgendaSel, brandId: frConfBrandSel });
+    if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' && confirm(r.reason + '\n\n你确认亲手拍板办这届大会吗？'))
+      r = franchisePlanConference({ scale: act === 'confSmall' ? 'small' : act === 'confLarge' ? 'large' : 'medium', agenda: frConfAgendaSel, brandId: frConfBrandSel, founderConfirmed: true });
     okMsg = r.ok ? r.conference.label + '开始筹备，主打「' + r.conference.agenda + '」，定在' + frFmtDate(r.holdDay) + '，预算 ' + frMoney(r.budget) : '';
   }
   else if (act === 'confCancel') { r = franchiseCancelConference(id); okMsg = r.ok ? '大会取消了，退回 ' + frMoney(r.refund) : ''; }

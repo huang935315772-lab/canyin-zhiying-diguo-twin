@@ -861,6 +861,17 @@ function _fdrBind(B, tab) {
       var act = btn.getAttribute('data-fdr-act');
       var id = btn.getAttribute('data-fdr-id');
       var name = btn.getAttribute('data-fdr-name') || '';
+      /* 代行日志翻看哪一类（v2.66）：只换这一页的看法，
+       * 不动手、不动账，逻辑层没拼入时也只是重看一遍。 */
+      if (act === 'succ-delegate-log-filter') {
+        try {
+          if (typeof fdr2SetDelegateLogFilter === 'function') {
+            fdr2SetDelegateLogFilter(id);
+          }
+        } catch (e) {}
+        fdrHome(B, tab);
+        return;
+      }
       if (!_fdrNeedMut(B, tab)) return;
       var m = _fdrMut();
 

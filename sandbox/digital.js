@@ -207,7 +207,36 @@ function dgStartEquip(storeId, equipId) {
 }
 /* 整批投入：给名单就装名单里的，不给就装所有还没装的店；总价先算清，
  * 钱不够整批不动（一分不扣），已装/在装的跳过并报出来。 */
-function dgStartEquipBatch(equipId, storeIds) {
+/* v2.66 大事拦截扩围：整批换设备、把账目汇到最细一档这类大笔投入满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _dgFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function dgStartEquipBatch(equipId, storeIds, opts) {
   var def = _dgEquipDef(equipId);
   if (!def) return { ok: false, reason: '没有这样设备。' };
   var stores = _dgStores();
@@ -228,6 +257,8 @@ function dgStartEquipBatch(equipId, storeIds) {
   if (cash == null || cash < total) {
     return { ok: false, reason: '账上现金不够：' + todo.length + ' 家店一起装' + def.label + '要 ' + _dgMoney(total) + '，账上只有 ' + _dgMoney(cash) + '。可以先挑几家装。', total: total, skipped: skipped };
   }
+  var _fgBatch = _dgFounderGate('invest', total, opts, '这批设备');
+  if (_fgBatch) { _fgBatch.total = total; _fgBatch.skipped = skipped; return _fgBatch; }
   if (!_dgSpend(total, todo.length + ' 家店一起装' + def.label, 'equip-batch-' + equipId, 'capex')) {
     return { ok: false, reason: '这笔钱没付出去，先看看账上现金。', total: total, skipped: skipped };
   }
@@ -260,7 +291,7 @@ function dgPlatform() {
       cost: next.cost, buildDays: next.buildDays, govPerDay: next.govPerDay } : null
   };
 }
-function dgUpgradePlatform() {
+function dgUpgradePlatform(opts) {
   var pf = dgPlatform();
   if (pf.building) return { ok: false, reason: '正在往「' + pf.building.label + '」走，还剩 ' + pf.building.daysLeft + ' 天，先等这一档落定。' };
   if (!pf.next) return { ok: false, reason: '账目已经汇到最细一档了。' };
@@ -268,6 +299,8 @@ function dgUpgradePlatform() {
   if (cash == null || cash < pf.next.cost) {
     return { ok: false, reason: '账上现金不够：走到「' + pf.next.label + '」要 ' + _dgMoney(pf.next.cost) + '，账上只有 ' + _dgMoney(cash) + '。' };
   }
+  var _fgPf = _dgFounderGate('invest', pf.next.cost, opts, '把账目汇到「' + pf.next.label + '」');
+  if (_fgPf) return _fgPf;
   if (!_dgSpend(pf.next.cost, '账目汇聚走到「' + pf.next.label + '」', 'platform-' + pf.next.level, 'capex')) {
     return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
   }

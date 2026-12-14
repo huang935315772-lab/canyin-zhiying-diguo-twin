@@ -750,7 +750,36 @@ function _gfOverseasRecord(sub, dir, amt) {
     }
   } catch (e) {}
 }
-function groupfinTransfer(idOrSource, dir, amount) {
+/* v2.66 大事拦截扩围：往子公司下拨大笔钱满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _gfFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+function groupfinTransfer(idOrSource, dir, amount, opts) {
   var s = _gfPeek();
   var sub = _gfFindSub(s, idOrSource);
   if (!sub) return { ok: false, reason: '眼下没有这家子公司，先登记了再调拨。' };
@@ -769,6 +798,8 @@ function groupfinTransfer(idOrSource, dir, amount) {
       return { ok: false, reason: '往' + sub.name + '下拨 ' + _gfMoney(amt) +
         '，母公司账上现金不够，这回整笔先不拨，什么都没动。' };
     }
+    var _fgDown = _gfFounderGate('invest', amt, opts, '往' + sub.name + '下拨这笔钱');
+    if (_fgDown) return _fgDown;
     if (!_gfSpend(amt, '母公司下拨给' + sub.name)) {
       return { ok: false, reason: '下拨没办成，钱没动。' };
     }

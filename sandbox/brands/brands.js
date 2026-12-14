@@ -2175,6 +2175,35 @@ function brandRectifyStore(brandId, storeId) {
 /* allocateBudget(brandId, amount, stage, opts)：批一笔钱到这个牌子的账上。
  * 默认真扣集团现金；opts.fromApproval=true 时审批执行已经扣过现金，
  * 这里只入账不双扣。预检不过一分不动。 */
+/* v2.66 大事拦截扩围：往新牌子批大笔钱满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _brandFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
 function brandAllocateBudget(brandId, amount, stage, opts) {
   if (stage && typeof stage === 'object') { opts = stage; stage = null; }
   opts = opts || {};
@@ -2201,6 +2230,8 @@ function brandAllocateBudget(brandId, amount, stage, opts) {
   }
   if (!opts.fromApproval) {
     if (brandCash() < amount) return { ok: false, reason: '集团账上现金不够，要批 ' + brandMoney(amount) + '，账上只有 ' + brandMoney(brandCash()) + '。' };
+    var _fgAlloc = _brandFounderGate('invest', amount, opts, '往「' + b.name + '」批这笔钱');
+    if (_fgAlloc) return _fgAlloc;
     var paid = false;
     try { paid = GAME.mut.money.spend(amount, opts.why || ('批给「' + b.name + '」的钱')); } catch (e) { paid = false; }
     if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
@@ -2228,6 +2259,8 @@ function brandSpendBudget(brandId, amount, why, opts) {
   var fromBrandAccount = Math.min(amount, available);
   var fromCash = amount - fromBrandAccount;
   if (fromCash > 0) {
+    var _fgSpend = _brandFounderGate('invest', fromCash, opts, '「' + b.name + '」这笔花费');
+    if (_fgSpend) return _fgSpend;
     if (brandCash() < fromCash) {
       return { ok: false, reason: '这个牌子账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。' };
     }
@@ -5364,7 +5397,10 @@ function brandsCenterHome(el, B, d) {
             }
             if (brandCash() < amount) { say('集团账上现金不够，要批 ' + brandMoney(amount) + '，账上只有 ' + brandMoney(brandCash()) + '。'); return; }
             if (!brandsConfirm('从集团现金里再批 ' + brandMoney(amount) + ' 给「' + b.name + '」，钱到账后这个牌子的账上能花 ' + brandMoney(view.available + amount) + '。批吗？')) return;
-            done(brandAllocateBudget(id, amount, b.stage), '✔ ' + brandMoney(amount) + ' 已经到「' + b.name + '」的账上。');
+            var _allocR = brandAllocateBudget(id, amount, b.stage);
+            if (_allocR && !_allocR.ok && _allocR.needFounderConfirm && brandsConfirm(_allocR.reason + '\n\n你确认亲手拍板批这笔钱吗？'))
+              _allocR = brandAllocateBudget(id, amount, b.stage, { founderConfirmed: true });
+            done(_allocR, '✔ ' + brandMoney(amount) + ' 已经到「' + b.name + '」的账上。');
           } else if (act === 'head') {
             var headSel2 = pick('[data-brand-head="' + id + '"]');
             var empId = headSel2 ? headSel2.value : null;

@@ -647,9 +647,13 @@ function cityExitPreview(city) {
   pv.ok = pv.reasons.length === 0;
   return pv;
 }
-function exitCity(city) {
+function exitCity(city, opts) {
   const pv = cityExitPreview(city);
   if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
+  /* v2.66 大事拦截扩围：整城撤出处置款满 ¥500,000 是大笔投入，
+   * 退居二线时须创始人亲手拍板（同扩张预算那道门）。 */
+  const _fgExit = _expandFounderGate(pv.gross, opts);
+  if (_fgExit) { _fgExit.preview = pv; return _fgExit; }
   /* 先付后收：违约金与安置费一次付清，设备回收随后入账；付不出去零副作用 */
   if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv };
   if (pv.recovery > 0) GAME.mut.money.earn(pv.recovery, city + '撤出设备回收');
@@ -847,7 +851,13 @@ document.addEventListener('click', e => {
         : pv.reasons.join('');
       return;
     }
-    const r = exitCity(city);
+    let r = exitCity(city);
+    if (r && !r.ok && r.needFounderConfirm) {
+      let yes = false;
+      try { yes = typeof window !== 'undefined' && window && typeof window.confirm === 'function'
+        ? !!window.confirm(r.reason + '\n\n你确认亲手拍板撤出' + city + '吗？') : false; } catch (e) {}
+      if (yes) r = exitCity(city, { founderConfirmed: true });
+    }
     _ceView.city = city;
     _ceRerender(r.ok ? '✔ 已撤出' + city + '，净花 ' + fmt(r.exit.netCost) + '。想再回去，先重新调研。' : r.reason);
   }

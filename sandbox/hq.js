@@ -622,9 +622,10 @@ function renderMod(el, d, mod) {
     // v2.49 门店换新设备/全公司账目汇到一处/选址参谋（digital.js）
     if (typeof digitalHTML === 'function') { try { el.innerHTML += digitalHTML(); } catch (e) {} }
     const _dgMsg = r => { const m = el.querySelector('#dgMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
+    const _founderRetry = fn => { let r = fn(null); if (r && r.ok === false && r.needFounderConfirm && typeof window !== 'undefined' && window && typeof window.confirm === 'function' && window.confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？')) r = fn({ founderConfirmed: true }); return r; };
     el.querySelectorAll('[data-dg-equip]').forEach(b => b.addEventListener('click', () => { const p = String(b.dataset.dgEquip).split(':'); if (_dgMsg(GAME.mut.digital.startEquip(p[0], p[1]))) renderMod(el, d, mod); }));
-    el.querySelectorAll('[data-dg-batch]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.startEquipBatch(b.dataset.dgBatch))) renderMod(el, d, mod); }));
-    el.querySelectorAll('[data-dg-platform]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.upgradePlatform())) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-batch]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(_founderRetry(o => GAME.mut.digital.startEquipBatch(b.dataset.dgBatch, null, o)))) renderMod(el, d, mod); }));
+    el.querySelectorAll('[data-dg-platform]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(_founderRetry(o => GAME.mut.digital.upgradePlatform(o)))) renderMod(el, d, mod); }));
     el.querySelectorAll('[data-dg-pay-arrears]').forEach(b => b.addEventListener('click', () => { if (_dgMsg(GAME.mut.digital.payArrears())) renderMod(el, d, mod); }));
     el.querySelectorAll('[data-dg-site]').forEach(b => b.addEventListener('click', () => { const c = el.querySelector('#dgSiteCity'), a = el.querySelector('#dgSiteArea'); if (_dgMsg(GAME.mut.digital.assessSite(c && c.value, a && a.value))) renderMod(el, d, mod); }));
     el.querySelectorAll('[data-dg-handoff]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.digital.siteHandoff(b.dataset.dgHandoff); const m = el.querySelector('#dgMsg'); if (m) m.textContent = (r && r.ok) ? ('已记下：' + r.city + ' · ' + r.area + '，去扩张立项时照这个商圈选。') : ((r && r.reason) || '这份报告暂时递不过去'); }));
@@ -663,10 +664,10 @@ function renderMod(el, d, mod) {
     const _csrMsg = r => { const m = el.querySelector('#csrMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
     const _csrBind = (sel, fn) => el.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (_csrMsg(fn(b))) renderMod(el, d, mod); }));
     _csrBind('[data-csr-kitchen]', b => { const p = String(b.dataset.csrKitchen).split(':'); return GAME.mut.csr.startKitchen(p[0], p[1]); });
-    _csrBind('[data-csr-kitchen-batch]', b => GAME.mut.csr.startKitchenBatch(b.dataset.csrKitchenBatch));
-    _csrBind('[data-csr-fund-inject]', b => GAME.mut.csr.fundInject(+b.dataset.csrFundInject));
+    _csrBind('[data-csr-kitchen-batch]', b => _founderRetry(o => GAME.mut.csr.startKitchenBatch(b.dataset.csrKitchenBatch, null, o)));
+    _csrBind('[data-csr-fund-inject]', b => _founderRetry(o => GAME.mut.csr.fundInject(+b.dataset.csrFundInject, o)));
     _csrBind('[data-csr-fund-monthly]', b => GAME.mut.csr.fundSetMonthly(+b.dataset.csrFundMonthly));
-    _csrBind('[data-csr-community]', b => { const p = String(b.dataset.csrCommunity).split(':'); return GAME.mut.csr.startCommunity(p[0], p[1], +p[2]); });
+    _csrBind('[data-csr-community]', b => { const p = String(b.dataset.csrCommunity).split(':'); return _founderRetry(o => GAME.mut.csr.startCommunity(p[0], p[1], +p[2], o)); });
     _csrBind('[data-csr-cert]', b => GAME.mut.csr.applyCert(b.dataset.csrCert));
     _csrBind('[data-csr-pay-arrears]', () => GAME.mut.csr.payArrears());
 

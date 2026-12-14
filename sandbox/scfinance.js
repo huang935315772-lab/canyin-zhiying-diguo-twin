@@ -652,7 +652,44 @@ function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
  * 自己那份。分红来源读不到就拒绝，只展示池内余额，不编数。
  * 手填数与一笔还没自动发的真实分红记录对上时，那笔记为已发，
  * 日界不会再自动发第二遍。 */
-function scfTrustDividend(totalDividendYuan) {
+/* v2.66 大事拦截扩围：分红满 ¥500,000 是大额投资；退居二线时
+ * 不由接班人代行，须创始人亲手拍板（判定口
+ * GAME.sel.fdrBackstageMajorGate，只读）。首次整笔拦下、零副作用，
+ * 返回 needFounderConfirm；玩家亲手点确认后带
+ * { founderConfirmed: true } 再办才放行。没退居二线、没到那条线、
+ * 判定口未拼入，一律照旧。 */
+function _scfFounderGate(kind, amountYuan, opts, what) {
+  if (opts && opts.founderConfirmed) return null;
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: kind,
+      amountYuan: Math.round(amountYuan || 0),
+      reason: '老板那边还没核对清楚，' + (what || '这件大事') + '先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: kind, amountYuan: Math.round(amountYuan || 0),
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  return null;
+}
+/* 界面按钮入口：分红先拦下请老板确认，亲手点确认才发 */
+function scfTrustDividendUI(totalDividendYuan) {
+  var r = scfTrustDividend(totalDividendYuan);
+  if (r && !r.ok && r.needFounderConfirm && typeof confirm === 'function' &&
+      confirm(r.reason + '\n\n你确认亲手拍板发这笔分红吗？'))
+    r = scfTrustDividend(totalDividendYuan, { founderConfirmed: true });
+  return r;
+}
+function scfTrustDividend(totalDividendYuan, opts) {
   var peek = _scfPeek();
   if (!peek || !peek.trust) return { ok: false, reason: '员工持股信托还没设立，没有份额可分红。' };
   var eq = _scfEquityStruct();
@@ -672,6 +709,8 @@ function scfTrustDividend(totalDividendYuan) {
   }
   var unitsTotal = t.members.reduce(function (sum, m) { return sum + m.units; }, 0);
   if (unitsTotal <= 0) return { ok: false, reason: '信托份额眼下没记在任何员工头上，分红先不发。' };
+  var _fgDiv = _scfFounderGate('dividend', total, opts, '这笔分红');
+  if (_fgDiv) return _fgDiv;
   var s = _scfEnsure();
   t = s.trust;
   /* 先与真实分红记录对账：对上还没自动发的那笔，付完就记为已发 */
@@ -965,7 +1004,7 @@ function scfinanceHTML() {
           '）信托那份还没发到，现金宽裕了自动补发'
         : '') + '。</p>';
     if (ov.dividendSourceReadable) {
-      h += '<p><button onclick="GAME.mut.scfinance.trustDividend(1000000)">补记一笔公司分红 ¥1,000,000，信托那份进池分配</button></p>';
+      h += '<p><button onclick="scfTrustDividendUI(1000000)">补记一笔公司分红 ¥1,000,000，信托那份进池分配</button></p>';
     } else if (ov.dividendRecordsReadable) {
       h += '<p>公司分红信托那份照常自动进池；手填补记眼下暂无，先不用填。</p>';
     } else {
