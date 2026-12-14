@@ -84,6 +84,11 @@
  *     家底来客在 brandDailyFlowFactor 里相乘、整体封顶，营收随
  *     来客进门店既有日结，本文件不另记一笔；美誉一项进家底的
  *     美誉走向，仍由家底一处换算来客。照旧为默认，开局零变化。
+ *   · v2.83 手动巡检费进聚合口径：老板亲手派的授权品控
+ *     巡检（¥6,000）与品牌现金出口同走大事门（满线先上会、
+ *     退居二线亲手拍板、近 30 天同类投入聚合，拆着巡也
+ *     累计），被拦整笔零副作用；按合同到期自动巡检照旧
+ *     不入门、不卡日推进。
  * 红线：钱只走 GAME.mut.money.*；不新增总部部门；界面文案只写游戏世界的事。
  * 就绪旗 BRANDS_READY：函数声明会提升、var 初始化不会，守卫只认它。
  * 参数区位置：本文件头注释之后即 BRAND_PARAMS 参数区，可调数值集中于此。
@@ -2517,7 +2522,9 @@ function _brandFounderGate(kind, amountYuan, opts, what) {
  * 批到账的钱花时不再过一遍（批的时候已经过过）。被拦
  * 返回拦截结果、放行返回 null；付款失败回滚凭据、付款
  * 成功 commit，拆单也进聚合账、绕不过去。日结/到期退
- * 还/巡检这类按合同自动走的账不是拍板投入，不在此门。 */
+ * 还/到期自动巡检这类按合同自动走的账不是拍板投入，不
+ * 在此门；老板亲手派的手动巡检是拍板投入，走同一道门
+ * （v2.83）。 */
 function _brandGateCash(opts, fromCash, what) {
   if (!(fromCash > 0)) return null;
   return _brandFounderGate('invest', fromCash, opts, what);
@@ -5234,7 +5241,7 @@ function brandLicenseRevokeInternal(lic, day, why) {
     + '保证金抵违约金 ' + brandMoney(penaltyTaken) + (refund ? '，余款 ' + brandMoney(refund) + ' 退还' : '') + '。');
   return { settledRoyalty: settled, penaltyTaken: penaltyTaken, refund: refund, refunded: refunded };
 }
-function brandLicenseInspectInternal(lic, day, manual) {
+function brandLicenseInspectInternal(lic, day, manual, opts) {
   var P = BRAND_PARAMS;
   if (brandCash() < P.licenseInspectCost) {
     if (!manual) {
@@ -5243,10 +5250,27 @@ function brandLicenseInspectInternal(lic, day, manual) {
     }
     return { ok: false, postponed: !manual, reason: '集团账上现金不够派人巡检（要 ' + brandMoney(P.licenseInspectCost) + '，账上只有 ' + brandMoney(brandCash()) + '）。' };
   }
+  /* 手动巡检费进聚合口径（v2.83）：老板亲手派人巡检是
+   * 拍板投入，与品牌现金出口同走 'invest' 一类大事门
+   * ——满线先上会、退居二线亲手拍板、近 30 天同类投入
+   * 加起来满线也一样，拆着一家一家巡也累计。被拦整笔
+   * 零副作用：不扣钱、不落巡检记录、不改下次巡检日与
+   * 警告。按合同到期自动巡检（manual=false）照旧不入
+   * 门，现金紧推迟一周的路子不变，不卡日推进。付款失
+   * 败回滚凭据、成功 commit 进聚合账。 */
+  var gateOpts = opts || {};
+  if (manual) {
+    var _fgInspect = _brandGateCash(gateOpts, P.licenseInspectCost, '派人巡检这笔钱');
+    if (_fgInspect) return _fgInspect;
+  }
   var paid = false;
   var b = brandById(lic.brandId);
   try { paid = GAME.mut.money.spend(P.licenseInspectCost, '「' + (b ? b.name : '') + '」授权品控巡检（' + lic.licensee + '）'); } catch (e) { paid = false; }
-  if (!paid) return { ok: false, reason: '集团账上现金不够派人巡检。' };
+  if (!paid) {
+    if (manual) _brandGateRollback(gateOpts, P.licenseInspectCost);
+    return { ok: false, reason: '集团账上现金不够派人巡检。' };
+  }
+  if (manual) _brandGateCommit(gateOpts, P.licenseInspectCost);
   var score = Math.round(brandClamp(lic.quality + (brandHash01(lic.id + '|inspect|' + day) - 0.5) * 16, 5, 99));
   var pass = score >= P.licenseInspectPass;
   lic.lastInspectDay = day;
@@ -5285,7 +5309,7 @@ function brandLicenseInspectInternal(lic, day, manual) {
   brandBump();
   return result;
 }
-function brandLicenseInspect(licenseId) {
+function brandLicenseInspect(licenseId, opts) {
   var lic = brandLicenseById(licenseId);
   if (!lic) return { ok: false, reason: '没找到这份授权合同。' };
   if (lic.state !== '营业中' && lic.state !== '整改中') return { ok: false, reason: '这份授权已经结束了，不用再巡检。' };
@@ -5294,7 +5318,7 @@ function brandLicenseInspect(licenseId) {
   if (since < BRAND_PARAMS.licenseInspectMinGap) {
     return { ok: false, reason: '刚巡检过不久，隔 ' + BRAND_PARAMS.licenseInspectMinGap + ' 天再去才看得出变化。' };
   }
-  var r = brandLicenseInspectInternal(lic, day, true);
+  var r = brandLicenseInspectInternal(lic, day, true, opts || {});
   r.license = lic;
   return r;
 }
@@ -6381,8 +6405,12 @@ function brandsCenterHome(el, B, d) {
           } else if (act === 'license-inspect') {
             var licId1 = btn.dataset.licenseId;
             if (!brandsConfirm('派人去巡检一回，花 ' + brandMoney(BRAND_PARAMS.licenseInspectCost) + '。巡检不过先警告并从保证金扣 '
-              + brandMoney(BRAND_PARAMS.licenseFine) + '，再不过就收回招牌。去吗？')) return;
+              + brandMoney(BRAND_PARAMS.licenseFine) + '，再不过就收回招牌。'
+              + brandsMajorLineText(BRAND_PARAMS.licenseInspectCost) + '去吗？')) return;
             var inspR = brandLicenseInspect(licId1);
+            if (inspR && !inspR.ok && inspR.needFounderConfirm
+                && brandsConfirm(inspR.reason + '\n\n你确认亲手拍板派人巡检吗？'))
+              inspR = brandLicenseInspect(licId1, { founderConfirmed: true });
             done(inspR, inspR.ok ? (inspR.revoked ? '巡检 ' + inspR.score + ' 分，又没过，招牌已经收回来了。'
               : inspR.pass ? '✔ 巡检 ' + inspR.score + ' 分，做得还算像样。'
               : '巡检 ' + inspR.score + ' 分，没过：警告一回、扣保证金 ' + brandMoney(inspR.fine) + '，给 ' + BRAND_PARAMS.licenseRectifyDays + ' 天整改。') : '没能办成。');

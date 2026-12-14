@@ -51,6 +51,11 @@
  * 筹备大会时选、设区域代理时选、线索登记后签约前还能改；归属
  * 一路带到合同与加盟店，与招商选牌同一口径，选了不存在或已收
  * 起来的招牌当场拦下、一分钱不动。
+ * v2.83 加盟店临时帮扶：公司花钱派临时人手并在周边发券带客
+ * 10 天，帮扶期内加盟店月报数与巡店表现变好（与经营辅导共用
+ * 同一封顶，不叠加刷数），期满加盟商满意度与续约意愿涨一点
+ * 并留痕、月报数回落；每家店 75 天才能帮扶一回，全公司同时
+ * 至多帮扶 2 家，现金不够整笔拒绝、一分钱不动。
  * 红线：钱只走 GAME.mut.money.*；信用事实只走 GAME.mut.credit.record（守卫）；
  * 口碑只读 GAME.sel.brandRep（customers 域派生，不另存品牌分）；
  * 厨房覆盖只读 GAME.sel.kitchenCoverage（KITCHEN 未就绪/无厨房时门槛不达标，守卫降级）；
@@ -108,6 +113,15 @@ var FR_PARAMS = {
     remote:   { label: '远程辅导',     days: 14, fee: 6000,  revK: 1.03, inspectAdj: 3,  abilityBonus: 0.01 },
     resident: { label: '驻店辅导',     days: 30, fee: 18000, revK: 1.06, inspectAdj: 6,  abilityBonus: 0.02 },
     special:  { label: '专项整改辅导', days: 45, fee: 30000, revK: 1.09, inspectAdj: 10, abilityBonus: 0.03 },
+  },
+  /* v2.83 临时帮扶：派临时人手+周边发券带客，短平快救急，不教本事
+   * （与经营辅导分工：辅导涨本事，帮扶涨人气与加盟商的信心）。
+   * 与辅导同时在店时，月报数加成与巡店加分共用同一封顶（单一出口，
+   * 防叠加刷数）；期满满意度/续约意愿各涨一点（封顶 100）并留痕。 */
+  help: {
+    label: '临时帮扶', days: 10, fee: 5000, revK: 1.05, inspectAdj: 4,
+    satGain: 3, renewGain: 2, cooldownDays: 75, maxActive: 2,
+    combinedRevCap: 1.09, combinedInspectCap: 10, historyCap: 24,
   },
   rectifyTaskPassPct: 70,       // 巡店某一维低于此线就立一项整改任务
   rectifyOverdueFinePerTask: 5000, // 整改逾期每项罚金（记欠款待缴，不当场进现金）
@@ -341,6 +355,23 @@ function franchiseState() {
     if (!Array.isArray(s.coachHistory)) s.coachHistory = [];
     if (!Array.isArray(s.inspectHistory)) s.inspectHistory = [];
     if (!Array.isArray(s.rectifyTasks)) s.rectifyTasks = [];
+    /* v2.83 旧档懒补齐：临时帮扶没记过就是没帮扶过，开局零变化；
+     * 记坏了的帮扶单洗掉、加成钳回参数内，不让坏档刷出天价月报数。 */
+    if (!s.help || typeof s.help !== 'object' || Array.isArray(s.help)
+      || typeof s.help.endDay !== 'number' || !isFinite(s.help.endDay)) s.help = null;
+    else {
+      if (typeof s.help.state !== 'string') s.help.state = '进行中';
+      s.help.revK = Math.max(1, Math.min(FR_PARAMS.help.revK, typeof s.help.revK === 'number' && isFinite(s.help.revK) ? s.help.revK : FR_PARAMS.help.revK));
+      s.help.inspectAdj = Math.max(0, Math.min(FR_PARAMS.help.inspectAdj, typeof s.help.inspectAdj === 'number' && isFinite(s.help.inspectAdj) ? s.help.inspectAdj : FR_PARAMS.help.inspectAdj));
+      if (typeof s.help.startDay !== 'number' || !isFinite(s.help.startDay)) s.help.startDay = Math.max(0, s.help.endDay - FR_PARAMS.help.days);
+      if (typeof s.help.label !== 'string' || !s.help.label) s.help.label = FR_PARAMS.help.label;
+    }
+    if (!Array.isArray(s.helpHistory)) s.helpHistory = [];
+    if (s.helpHistory.length > FR_PARAMS.help.historyCap) s.helpHistory.splice(0, s.helpHistory.length - FR_PARAMS.help.historyCap);
+    if (typeof s.lastHelpDay !== 'number' || !isFinite(s.lastHelpDay) || s.lastHelpDay < 0) {
+      s.lastHelpDay = s.help ? (s.help.startDay || 0) : 0;
+      s.helpHistory.forEach(function (x) { if (x && typeof x.startDay === 'number' && x.startDay > s.lastHelpDay) s.lastHelpDay = x.startDay; });
+    }
     if (typeof s.rectifyOverdueCount !== 'number') s.rectifyOverdueCount = 0;
     if (typeof s.lastFineDay !== 'number') s.lastFineDay = 0;
     if (typeof s.rectifyEscalatedFor !== 'number') s.rectifyEscalatedFor = 0;
@@ -1023,10 +1054,17 @@ function frCoachActive(s, day) {
   if (!s || !s.coach || s.coach.state !== '进行中') return null;
   return (typeof day === 'number' ? day : frDay()) < s.coach.endDay ? s.coach : null;
 }
+function frHelpActive(s, day) {
+  if (!s || !s.help || s.help.state !== '进行中') return null;
+  return (typeof day === 'number' ? day : frDay()) < s.help.endDay ? s.help : null;
+}
 function frEstRevFor(p, s) {
   var coach = frCoachActive(s);
+  var help = frHelpActive(s);
+  /* 辅导与帮扶同店时月报数加成共用一个封顶（单一出口，不叠加刷数） */
+  var boostK = Math.min(FR_PARAMS.help.combinedRevCap, (coach ? coach.revK : 1) * (help ? help.revK : 1));
   var satK = 1 + Math.max(-0.03, Math.min(0.04, (((typeof p.satisfaction === 'number' ? p.satisfaction : 60) - 60) * 0.001)));
-  return Math.round(FR_PARAMS.baseRev[p.tier] * (p.abilityK || 1) * frRepK() * (coach ? coach.revK : 1) * satK);
+  return Math.round(FR_PARAMS.baseRev[p.tier] * (p.abilityK || 1) * frRepK() * boostK * satK);
 }
 function franchiseOpenStore(partnerId) {
   var st = franchiseState();
@@ -1053,7 +1091,8 @@ function franchiseOpenStore(partnerId) {
     superviseUntil: frDay() + FR_PARAMS.superviseDays, rectifyDue: 0, disposition: '',
     partnerName: c ? c.name : '', tier: p.tier,
     arrears: 0, arrearsSinceDay: 0, suspendUntil: 0, suspendCount: 0, terminatedDay: 0,
-    coach: null, coachHistory: [], inspectHistory: [], rectifyTasks: [],
+    coach: null, coachHistory: [], help: null, helpHistory: [], lastHelpDay: 0,
+    inspectHistory: [], rectifyTasks: [],
     rectifyOverdueCount: 0, lastFineDay: 0, rectifyEscalatedFor: 0,
   };
   s.estRev = frEstRevFor(p, s); s.lastRev = s.estRev;
@@ -1104,6 +1143,7 @@ function franchiseSuspendStore(storeId, opts) {
   s.disposition = '停业整顿';
   s.suspendUntil = frDay() + days;
   if (frCoachActive(s)) s.coach.endDay += days; // 停业期间辅导顺延，不白花辅导费
+  if (frHelpActive(s)) s.help.endDay += days; // 停业期间帮扶同样顺延，人手和券等复业再上
   s.suspendCount = (s.suspendCount || 0) + 1;
   if (p) p.state = '停业整顿';
   frFeed(s.name + '被下令停业整顿 ' + days + ' 天', '整顿期间不营业，' + frFmtDate(s.suspendUntil) + '复业');
@@ -1130,6 +1170,7 @@ function franchiseTerminate(id, opts) {
     if (!arrearsLeft) { s.arrearsSinceDay = 0; frCloseDisputes(st, s.id); }
     s.state = '已摘牌'; s.disposition = opts.naturalExpiry ? '合同到期' : '解约'; s.suspendUntil = 0; s.terminatedDay = frDay();
     if (s.coach && s.coach.state === '进行中') { s.coach.state = '已终止'; s.coachHistory.push(s.coach); }
+    if (s.help && s.help.state === '进行中') { s.help.state = '已终止'; if (s.helpHistory.indexOf(s.help) < 0) s.helpHistory.push(s.help); }
     (s.rectifyTasks || []).forEach(function (t) { if (t.state === '待整改' || t.state === '已逾期') t.state = '已取消'; });
     s.rectifyDue = 0;
   }
@@ -1292,7 +1333,9 @@ function franchiseInspect(storeId, opts) {
       var ip = frPartner(s.partnerId); /* 深调结论挂钩日常守规矩程度：高风险的店巡店更容易查出问题 */
       if (ip && FR_PARAMS.deepInspectAdj[ip.deepVerdict]) score += FR_PARAMS.deepInspectAdj[ip.deepVerdict];
       var coach = frCoachActive(s); /* 辅导期内有人盯着带，巡店表现真实变好（v2.29） */
-      if (coach) score += coach.inspectAdj;
+      var help = frHelpActive(s); /* 帮扶期店里人手足、客人多，巡店也看得出来（v2.83） */
+      /* 两样同店时巡店加分共用一个封顶，不叠加刷分 */
+      score += Math.min(FR_PARAMS.help.combinedInspectCap, (coach ? coach.inspectAdj : 0) + (help ? help.inspectAdj : 0));
       score = Math.max(0, Math.min(100, score));
     }
     var assigned = 0;
@@ -1401,6 +1444,107 @@ function frCompleteCoachIfDue(st, s, cursor) {
   }
   frFeed(s.name + '的' + s.coach.label + '结束了', '带店的人撤了，店长自己上手，学到的东西留在了店里');
   frEmit('coachDone', { storeId: s.id, tier: s.coach.tier });
+  return true;
+}
+
+/* ---- v2.83 临时帮扶：派临时人手+周边发券，救急带客 ----
+ * 与经营辅导分工：辅导教本事（期满本事留一点），帮扶涨人气与
+ * 加盟商信心（期满满意度/续约意愿涨一点，不涨本事）。两样同店
+ * 时月报数与巡店加分共用封顶（见 frEstRevFor / franchiseInspect），
+ * 单一出口防叠加。预检只读、不动钱；执行先过预检再整笔扣费，
+ * 现金不够整笔拒绝、零副作用；每家店 75 天一回、全公司同时
+ * 至多 2 家防刷。 */
+function franchiseHelpPlan(storeId) {
+  var st = franchiseState();
+  var r = frResolveStorePartner(storeId);
+  var s = r.store, p = r.partner;
+  var cfg = FR_PARAMS.help;
+  var day = frDay();
+  var activeCount = st.stores.filter(function (x) { return !!frHelpActive(x, day); }).length;
+  var base = {
+    fee: cfg.fee, days: cfg.days, endDay: day + cfg.days,
+    satGain: cfg.satGain, renewGain: cfg.renewGain,
+    cooldownDays: cfg.cooldownDays, cooldownLeft: 0,
+    activeCount: activeCount, maxActive: cfg.maxActive,
+    storeId: s ? s.id : null, storeName: s ? s.name : '',
+  };
+  if (!s) return Object.assign(base, { ok: false, reason: '加盟店不存在' });
+  if (s.state === '停业整顿') return Object.assign(base, { ok: false, reason: s.name + '停业整顿中，' + frFmtDate(s.suspendUntil) + '复业后再派帮扶' });
+  if (s.state !== '营业中') return Object.assign(base, { ok: false, reason: s.name + '已经摘牌，不用再帮扶了' });
+  var active = frHelpActive(s, day);
+  if (active) return Object.assign(base, { ok: false, endDay: active.endDay, reason: s.name + '正在临时帮扶中，到' + frFmtDate(active.endDay) + '才结束，结束后再说，不重复收费' });
+  if (s.lastHelpDay && day - s.lastHelpDay < cfg.cooldownDays) {
+    base.cooldownLeft = cfg.cooldownDays - (day - s.lastHelpDay);
+    return Object.assign(base, { ok: false, reason: s.name + '上一回帮扶还没隔够日子，还要等 ' + base.cooldownLeft + ' 天（' + frFmtDate(s.lastHelpDay + cfg.cooldownDays) + '起）才能再派，不能靠帮扶把生意一直撑着' });
+  }
+  if (activeCount >= cfg.maxActive) return Object.assign(base, { ok: false, reason: '眼下已有 ' + activeCount + ' 家加盟店在帮扶中，公司同时至多帮扶 ' + cfg.maxActive + ' 家，等一家结束再派这家' });
+  var cash = frCash();
+  if (typeof cash === 'number' && cash < cfg.fee) {
+    return Object.assign(base, { ok: false, reason: '现金不够付临时帮扶的 ' + frMoney(cfg.fee) + '（手头 ' + frMoney(cash) + '），先不派人，也没扣钱' });
+  }
+  var revBefore = p ? frEstRevFor(p, s) : (s.estRev || 0);
+  var revDuring = revBefore;
+  if (p) {
+    var probe = Object.assign({}, s, { help: { state: '进行中', endDay: day + cfg.days, revK: cfg.revK, inspectAdj: cfg.inspectAdj } });
+    revDuring = frEstRevFor(p, probe);
+  }
+  return Object.assign(base, {
+    ok: true, revBefore: revBefore, revDuring: revDuring,
+    inspectAdj: cfg.inspectAdj,
+    note: '花 ' + frMoney(cfg.fee) + ' 给' + s.name + '派临时人手、周边发券带客 ' + cfg.days + ' 天（到' + frFmtDate(day + cfg.days) + '结束）：这段时间加盟店月报数预计从 ' + frMoney(revBefore) + ' 涨到约 ' + frMoney(revDuring) + '，巡店表现也会好一些；帮扶结束加盟商满意度涨 ' + cfg.satGain + ' 分、续约意愿涨 ' + cfg.renewGain + ' 分（最高 100 分），月报数回到平常。同一家店 ' + cfg.cooldownDays + ' 天才能帮扶一回，公司同时至多帮扶 ' + cfg.maxActive + ' 家。',
+  });
+}
+function franchiseHelpStore(storeId) {
+  var st = franchiseState();
+  var r = frResolveStorePartner(storeId);
+  var s = r.store, p = r.partner;
+  /* 到期没结算的上一回先结算（满意度只涨一次），再谈新的一回 */
+  if (s) frCompleteHelpIfDue(st, s, frDay());
+  var plan = franchiseHelpPlan(storeId);
+  if (!plan.ok) return plan;
+  var cfg = FR_PARAMS.help;
+  var paid = false;
+  try { paid = GAME.mut.money.spend(cfg.fee, '加盟店临时帮扶') !== false; } catch (e) { paid = false; }
+  if (!paid) return Object.assign(plan, { ok: false, reason: '现金不够付临时帮扶的 ' + frMoney(cfg.fee) + '，先不派人，也没扣钱' });
+  frLedger(st, '临时帮扶费', -cfg.fee, s.partnerId, s.id, cfg.label + ' ' + cfg.days + ' 天');
+  if (s.help && s.help.state !== '进行中' && s.helpHistory.indexOf(s.help) < 0) s.helpHistory.push(s.help);
+  if (s.helpHistory.length > cfg.historyCap) s.helpHistory.splice(0, s.helpHistory.length - cfg.historyCap);
+  s.help = {
+    label: cfg.label, fee: cfg.fee, days: cfg.days,
+    startDay: frDay(), endDay: frDay() + cfg.days,
+    revK: cfg.revK, inspectAdj: cfg.inspectAdj,
+    satGain: cfg.satGain, renewGain: cfg.renewGain, state: '进行中',
+  };
+  s.lastHelpDay = frDay();
+  if (p) { s.estRev = frEstRevFor(p, s); s.lastRev = s.estRev; }
+  frFeed('给' + s.name + '派了临时帮扶', '临时人手进店、周边发券带客 ' + cfg.days + ' 天，到' + frFmtDate(s.help.endDay) + '结束；这段时间店里客人会多一些，巡店也看得出来');
+  frBump(); frEmit('help', { storeId: s.id, endDay: s.help.endDay, fee: cfg.fee });
+  return Object.assign(plan, { ok: true, store: s, help: s.help, revDuring: s.estRev, note: plan.note });
+}
+/* 帮扶到期结算（日推进里逐日跑）：人手撤了、券发完了，月报数
+ * 回落；加盟商记着公司的好，满意度与续约意愿各涨一点（封顶
+ * 100，实际涨了多少留痕），只结算一次。 */
+function frCompleteHelpIfDue(st, s, cursor) {
+  if (!s.help || s.help.state !== '进行中' || cursor < s.help.endDay) return false;
+  s.help.state = '已完成';
+  s.help.doneDay = cursor;
+  if (s.helpHistory.indexOf(s.help) < 0) s.helpHistory.push(s.help);
+  if (s.helpHistory.length > FR_PARAMS.help.historyCap) s.helpHistory.splice(0, s.helpHistory.length - FR_PARAMS.help.historyCap);
+  var p = frPartner(s.partnerId);
+  var satApplied = 0, renewApplied = 0;
+  if (p) {
+    var sat0 = typeof p.satisfaction === 'number' ? p.satisfaction : 60;
+    var renew0 = typeof p.renewIntent === 'number' ? p.renewIntent : 50;
+    p.satisfaction = Math.min(100, sat0 + (s.help.satGain || FR_PARAMS.help.satGain));
+    p.renewIntent = Math.min(100, renew0 + (s.help.renewGain || FR_PARAMS.help.renewGain));
+    satApplied = p.satisfaction - sat0;
+    renewApplied = p.renewIntent - renew0;
+    if (s.state === '营业中') { s.estRev = frEstRevFor(p, s); s.lastRev = s.estRev; }
+  }
+  s.help.satGainApplied = satApplied;
+  s.help.renewGainApplied = renewApplied;
+  frFeed(s.name + '的临时帮扶结束了', '临时人手撤了、券也发完了，店里回到平常；加盟商记着这一回，往后更愿意跟着公司干');
+  frEmit('helpDone', { storeId: s.id, satGain: satApplied, renewGain: renewApplied });
   return true;
 }
 
@@ -2539,7 +2683,7 @@ function franchiseDayTick(day) {
       }
     });
     /* v2.29：辅导到期、整改逾期、合同到期窗口与自然退出，逐日推进 */
-    st.stores.slice().forEach(function (s) { frCompleteCoachIfDue(st, s, cursor); frRectifyDayTick(st, s, cursor); });
+    st.stores.slice().forEach(function (s) { frCompleteCoachIfDue(st, s, cursor); frCompleteHelpIfDue(st, s, cursor); frRectifyDayTick(st, s, cursor); });
     st.partners.slice().forEach(function (p) { frContractDayTick(st, p, cursor); });
     frV244DayTick(st, cursor); // v2.44 大会召开/转让到期下架/代理到期
     var mk = frMonthKey(cursor);
@@ -2581,6 +2725,7 @@ function franchiseInstall() {
       if (!GAME.sel.franchiseConferenceAgendaOptions) GAME.sel.franchiseConferenceAgendaOptions = franchiseConferenceAgendaOptions;
       if (!GAME.sel.franchiseAgentCityOptions) GAME.sel.franchiseAgentCityOptions = franchiseAgentCityOptions;
       if (!GAME.sel.franchiseLeadBrandOptions) GAME.sel.franchiseLeadBrandOptions = franchiseLeadBrandOptions;
+      if (!GAME.sel.franchiseHelpPlan) GAME.sel.franchiseHelpPlan = franchiseHelpPlan; // v2.83 帮扶预检只读口
     }
     if (GAME.mut) {
       if (!GAME.mut.franchise) GAME.mut.franchise = {};
@@ -2596,6 +2741,7 @@ function franchiseInstall() {
         settleMonth: franchiseSettleMonth,
         /* v2.29 深水区动作 */
         coachStore: franchiseCoachStore, reinspect: franchiseReinspect,
+        helpStore: franchiseHelpStore, helpPlan: franchiseHelpPlan, // v2.83 临时帮扶
         inspectHistory: franchiseInspectHistory, renewContract: franchiseRenewContract,
         settleUnopenedExpiry: function (id) { return franchiseSettleUnopenedExpiry(frPartner(id), frDay()); },
         contractStatus: franchiseContractStatus,
@@ -2724,11 +2870,13 @@ function frStoreRowHTML(s) {
   var lastInsp = (s.inspectHistory && s.inspectHistory.length) ? s.inspectHistory[s.inspectHistory.length - 1] : null;
   var openTasks = frOpenRectifyTasks(s);
   var coach = frCoachActive(s);
+  var help = frHelpActive(s);
   var h = '<div class="kvR"><span>' + s.name + '（' + s.partnerName + '）· ' + stateText + '</span><b>加盟店月报数 ' + frMoney(s.lastRev) +
     (s.inspectCount ? ' · 最近巡店均分 ' + s.inspectAvg : ' · 还没巡过店') +
     (lastInsp ? ' · 上次巡店 ' + lastInsp.score + ' 分（' + lastInsp.dimensions.map(function (d) { return d.label + ' ' + d.score + '/' + d.max; }).join('、') + '）' : '') +
     (s.disposition && s.state === '营业中' ? ' · 上次处置：' + s.disposition : '') +
     (coach ? ' · ' + coach.label + '进行中，到' + frFmtDate(coach.endDay) + '结束' : '') +
+    (help ? ' · 临时帮扶进行中，临时人手在店里、周边在发券，到' + frFmtDate(help.endDay) + '结束' : '') +
     (p ? ' · 合同到' + frFmtDate(p.contractEndDay) + '到期' + (p.contractState === '宽限期' ? '（已到期，在宽限期里）' : '') + ' · 保护范围「' + p.protectionScope + '」' : '') +
     (s.arrears > 0 ? ' · 欠款 ' + frMoney(s.arrears) + '（自 ' + frFmtDate(s.arrearsSinceDay) + ' 起）' : '') +
     (p ? ' · 加盟商满意度 ' + p.satisfaction + ' 分 · 续约意愿 ' + p.renewIntent + ' 分' : '') + '</b></div>';
@@ -2745,6 +2893,12 @@ function frStoreRowHTML(s) {
       h += frBtn('coachRemote', s.id, '远程辅导 ' + FR_PARAMS.coach.remote.days + ' 天，花 ' + frMoney(FR_PARAMS.coach.remote.fee));
       h += frBtn('coachResident', s.id, '驻店辅导 ' + FR_PARAMS.coach.resident.days + ' 天，花 ' + frMoney(FR_PARAMS.coach.resident.fee) + '，有人驻店带着做');
       h += frBtn('coachSpecial', s.id, '专项整改辅导 ' + FR_PARAMS.coach.special.days + ' 天，花 ' + frMoney(FR_PARAMS.coach.special.fee));
+    }
+    if (!help) {
+      var helpPlan = franchiseHelpPlan(s.id);
+      h += frBtn('help', s.id, helpPlan.cooldownLeft > 0
+        ? '临时帮扶还要等 ' + helpPlan.cooldownLeft + ' 天（上一回还没隔够日子）'
+        : '临时帮扶 ' + FR_PARAMS.help.days + ' 天，花 ' + frMoney(FR_PARAMS.help.fee) + '，派临时人手、周边发券带客');
     }
     h += frBtn('penalize', s.id, '罚款 ' + frMoney(FR_PARAMS.fineRectify) + '（记欠款待缴）');
     h += frBtn('suspend', s.id, '下令停业整顿 ' + FR_PARAMS.suspendDays + ' 天');
@@ -2810,6 +2964,15 @@ function frHandleAct(act, id) {
     var tierKey = act === 'coachRemote' ? 'remote' : act === 'coachResident' ? 'resident' : 'special';
     r = franchiseCoachStore(id, tierKey);
     okMsg = r.ok ? r.coach.label + '安排上了，到' + frFmtDate(r.endDay) + '结束，这段时间有人盯着带店' : '';
+  }
+  else if (act === 'help') {
+    var helpPlan = franchiseHelpPlan(id);
+    if (!helpPlan.ok) { frToast(helpPlan.reason || '这回帮扶派不了'); return; }
+    var goHelp = true;
+    try { if (typeof confirm === 'function') goHelp = confirm(helpPlan.note + '\n\n确定派帮扶吗？取消不会花钱。'); } catch (e) { goHelp = true; }
+    if (!goHelp) return;
+    r = franchiseHelpStore(id);
+    okMsg = r.ok ? '临时帮扶派上了，临时人手进店、周边开始发券，到' + frFmtDate(r.endDay) + '结束，这段时间加盟店月报数预计约 ' + frMoney(r.revDuring) : '';
   }
   else if (act === 'renew3' || act === 'renew5') {
     r = franchiseRenewContract(id, { years: act === 'renew3' ? 3 : 5 });

@@ -1317,6 +1317,87 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.83 界面手感：账表疏密一键切换 ----------
+ * 纯排版层，只收放行距、不改字不改数、不落存档键、不绑按键：
+ * 左导航添一颗「疏密」小钮，点一下账目、门店这类表行距收紧、
+ * 字略小，一屏多看几行，钮上亮起写着「紧凑」；再点一下恢复
+ * 舒展。只给页面挂/摘一个记号，表里每一行、每一个数原地不
+ * 动，排序与表头粘住照常。刷新页面回到舒展——这是看账的
+ * 习惯，不进存档。系统开了「减少动态」就直接变、不带过渡。 */
+var UI_DENSITY_CSS = [
+  '#rail button.uiDensityChip{margin-top:6px;border:1px dashed rgba(245,200,107,.35);color:#FFD98A;font-size:10.5px}',
+  '#rail button.uiDensityChip .ic{color:#F5C86B;font-weight:900}',
+  '#rail button.uiDensityChip:hover{background:rgba(232,137,12,.14);border-color:rgba(245,200,107,.6)}',
+  '#rail button.uiDensityChip.ui-density-on{background:rgba(232,137,12,.22);border-style:solid;color:#FFF3D6}',
+  'table.pl th,table.pl td{transition:padding .15s ease}',
+  'body.ui-density-compact table.pl th,body.ui-density-compact table.pl td{padding-top:2px;padding-bottom:2px;font-size:11.5px;line-height:1.35}',
+  '@media (prefers-reduced-motion:reduce){table.pl th,table.pl td{transition:none}}'
+].join('\n');
+var _uiDensityCompact = false;
+function uiDensityState() {
+  return _uiDensityCompact ? 'compact' : 'roomy';
+}
+function uiDensityPaintChip(chip) {
+  if (!chip) return;
+  if (chip.classList) {
+    if (_uiDensityCompact) chip.classList.add('ui-density-on');
+    else chip.classList.remove('ui-density-on');
+  }
+  chip.innerHTML = '<span class="ic">≡</span>' + (_uiDensityCompact ? '紧凑' : '疏密');
+  chip.title = _uiDensityCompact
+    ? '账表正紧凑着，一屏多看几行；点一下恢复舒展'
+    : '点一下把账表收紧，一屏多看几行；再点恢复舒展';
+  if (chip.setAttribute) chip.setAttribute('aria-pressed', _uiDensityCompact ? 'true' : 'false');
+}
+/* 点一下收紧、再点恢复；force 给定就按给定来（重复同档不动）。
+ * 只挂/摘页面记号与钮的样子，经营数字零变化。 */
+function uiDensityToggle(force) {
+  if (typeof document === 'undefined' || !document || !document.body) return null;
+  var next = (typeof force === 'boolean') ? force : !_uiDensityCompact;
+  _uiDensityCompact = next;
+  if (document.body.classList) {
+    if (next) document.body.classList.add('ui-density-compact');
+    else document.body.classList.remove('ui-density-compact');
+  }
+  try {
+    uiDensityPaintChip(document.getElementById ? document.getElementById('uiDensityChip') : null);
+  } catch (e) {}
+  return next ? 'density-compact' : 'density-roomy';
+}
+var _uiDensityInstalled = false;
+function uiInstallDensity() {
+  if (_uiDensityInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiDensityStyle')) { _uiDensityInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiDensityStyle';
+    style.textContent = UI_DENSITY_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiDensityInstalled = true;
+  function armChip() {
+    try {
+      var rail = document.getElementById ? document.getElementById('rail') : null;
+      if (!rail || !rail.appendChild) return;
+      if (document.getElementById('uiDensityChip')) return;
+      var chip = document.createElement('button');
+      chip.id = 'uiDensityChip';
+      chip.className = 'uiDensityChip';
+      uiDensityPaintChip(chip);
+      if (chip.addEventListener) chip.addEventListener('click', function () { uiDensityToggle(); });
+      rail.appendChild(chip);
+    } catch (e) {}
+  }
+  try {
+    if (document.readyState === 'loading' && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', armChip);
+    } else armChip();
+  } catch (e) {}
+  return true;
+}
+try { uiInstallDensity(); } catch (e) {}
+
 /* ---------- v2.82 界面手感：账表点表头排顺序 ----------
  * 纯排版层，只挪行不改数、不落存档键、不绑任何按键：
  * 账目、门店这类表，点一下表头就按这一列排——钱和分数这类

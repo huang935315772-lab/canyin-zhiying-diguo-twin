@@ -57,6 +57,10 @@
  *   升降级/日结推导等逐日结算，快进时都在事情真正发生的那天
  *   结账——新发积分批次日、让利月份、日志天数各落各天，
  *   与一天一天推进逐位一致；玩家当场办的事仍按今天记。
+ * v2.83 积分白攒伤感情：没提醒过就整批作废的积分够一笔时，
+ *   攒分的人心里不痛快，口碑落一笔、接下来一阵子来得少些；
+ *   提醒过没回来的不算（人家知道，是自己没来），延期过的
+ *   不作废自然不算。处置与不处置从此真有差别，见参数区。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -452,6 +456,17 @@ var MEMB_PARAMS = {
   pointsDueCooldownDays: 14,
   pointsDueRepRemind: { office: 0.7, student: 0.4, family: 1.0, tourist: 0.2 },
   pointsDueRepExtend: { office: 0.35, student: 0.2, family: 0.5, tourist: 0.1 },
+  /* v2.83 积分白攒伤感情定案数值：没提醒过就作废的积分攒够
+   * 5 万分（同处置门槛，值 ¥500）才伤感情——零头作废没人
+   * 惦记。伤的程度略低于提醒回来用掉的讨喜（家庭客 -0.8 对
+   * +1.0）：白攒两年是真失望，但分本来就是白送的，不至于
+   * 翻脸。按攒分人数缩放、3,000 人封顶（同延期口径）；一个
+   * 月最多伤一回，免得几批分连着作废把口碑砸穿。接管/读档
+   * 宽限期内不伤（只演化不惩罚的老规矩）。口碑只走既有
+   * addImpulse 一口，来客多少由口碑那条既有链算，本处不另
+   * 补营收、不另扣钱，防双计。 */
+  pointsExpireHurtMin: 50000, pointsExpireHurtCooldownDays: 30,
+  pointsExpireRepHurt: { office: -0.55, student: -0.3, family: -0.8, tourist: -0.15 },
   graceDays: 30,                    // 稿 §11：接管 / 读档后 30 天只演化不惩罚
   storedPayShareSeed: 0.25,         // 日结推导口径：会员消费中经储值支付的种子占比（推导用，集中于此）
   logCap: 120,                      // 会员大事记上限（稿 §2.1）
@@ -1296,11 +1311,17 @@ function membPointsRedeem(points, opts) {
  * 已往后挪，跨过原作废日自然不作废。 */
 function membPointsExpire(dayOpt) {
   var st = memberState();
-  var day = (typeof dayOpt === 'number' && isFinite(dayOpt)) ? dayOpt : membDay(), n = 0;
+  var day = (typeof dayOpt === 'number' && isFinite(dayOpt)) ? dayOpt : membDay(), n = 0, unreminded = 0;
   st.pointsLots.forEach(function (lot) {
     if (_membIsObj(lot) && typeof lot.day === 'number' && isFinite(lot.day) &&
         typeof lot.left === 'number' && isFinite(lot.left) && lot.left > 0 &&
-        day - lot.day >= MEMB_PARAMS.pointsExpireDays) { n += lot.left; lot.left = 0; }
+        day - lot.day >= MEMB_PARAMS.pointsExpireDays) {
+      n += lot.left;
+      /* v2.83：没提醒过就作废的分单独记——提醒过没回来的是
+       * 人家自己没来，不算白攒的账（防与提醒那笔好感双计）。 */
+      if (!(typeof lot.dueRemindedDay === 'number' && isFinite(lot.dueRemindedDay))) unreminded += lot.left;
+      lot.left = 0;
+    }
   });
   /* 已作废且余量为 0 的批次超量回收，批次表有界、存档不线性膨胀（v2.81 B3） */
   if (st.pointsLots.length > 1000) {
@@ -1313,6 +1334,7 @@ function membPointsExpire(dayOpt) {
     st.points.expired += n;
     membPointsSyncLiability(st);
     membLog(st, '积分过期', '有 ' + n.toLocaleString() + ' 积分放满两年没用，已失效', day);
+    membPointsExpireHurt(st, unreminded, day); /* v2.83 白攒伤感情，口径见参数区 */
   }
   return n;
 }
@@ -4759,10 +4781,10 @@ function membDeepDayTick(st, day) {
  * 出账，用掉的分只从这批快作废的分里扣（不吃还早的分），积分账
  * 与让利账同额动；同一批分只提醒一次、只延期一次，防重复算。 */
 function membPointsDueTotals() {
-  return { runs: 0, cost: 0, spend: 0, cashIn: 0, food: 0, redeemedPoints: 0, concession: 0, returned: 0, repeatReturned: 0, extendedPoints: 0, netCash: 0 };
+  return { runs: 0, cost: 0, spend: 0, cashIn: 0, food: 0, redeemedPoints: 0, concession: 0, returned: 0, repeatReturned: 0, extendedPoints: 0, expireHurtRuns: 0, expireHurtPoints: 0, netCash: 0 };
 }
 function membPointsDueSeed() {
-  return { lastDay: -10000, seq: 0, campaigns: [], totals: membPointsDueTotals() };
+  return { lastDay: -10000, lastExpireHurtDay: -10000, seq: 0, campaigns: [], totals: membPointsDueTotals() };
 }
 /* 积分处置账清洗（v2.81 A7）：活动逐字段按计划公式封顶——
  * 负数核销不反增积分、超大 spend 不直变现金、null 活动丢弃。 */
@@ -4771,6 +4793,7 @@ function membPointsDueClean(st) {
   if (!_membIsObj(st.pointsDue)) st.pointsDue = membPointsDueSeed();
   var pd = st.pointsDue;
   pd.lastDay = Math.floor(_membFin(pd.lastDay, -10000));
+  pd.lastExpireHurtDay = Math.floor(_membFin(pd.lastExpireHurtDay, -10000)); /* v2.83 旧档无此字段 = 没伤过 */
   pd.campaigns = _membFilterTable(pd.campaigns, function (c) {
     return _membIsObj(c) && (c.kind === 'remind' || c.kind === 'repeat') &&
       typeof c.startDay === 'number' && isFinite(c.startDay) &&
@@ -4926,9 +4949,37 @@ function membPointsDueImpulse(repMap, scale) {
     });
   });
 }
+/* v2.83 积分白攒伤感情：没提醒过就整批作废、够一笔时才落。
+ * 单一出口——只走 membImpulse（addImpulse）一口，客层轻重与
+ * 封顶见参数区；一个月最多一回；宽限期内不伤；没门店时不
+ * 记冷却（等开店了再说，不白白把这一回用掉）。返回约摸伤了
+ * 多少位会员的心，没落返回 0。 */
+function membPointsExpireHurt(st, points, day) {
+  var P = MEMB_PARAMS;
+  if (!(typeof points === 'number' && isFinite(points) && points >= P.pointsExpireHurtMin)) return 0;
+  if (typeof day !== 'number' || !isFinite(day)) return 0;
+  if (day <= (typeof st.graceUntil === 'number' && isFinite(st.graceUntil) ? st.graceUntil : 0)) return 0;
+  membPointsDueEnsure(st);
+  if (day - st.pointsDue.lastExpireHurtDay < P.pointsExpireHurtCooldownDays) return 0;
+  var stores = membStores();
+  if (!stores.length) return 0;
+  var holders = Math.max(1, Math.min(st.total || 1, Math.round(points / P.pointsDueHolderPoints)));
+  var scale = Math.min(1, holders / 3000);
+  st.pointsDue.lastExpireHurtDay = day;
+  stores.forEach(function (s) {
+    MEMB_SEGS.forEach(function (sg, i) {
+      var d = (P.pointsExpireRepHurt[sg] || 0) * scale;
+      if (d < 0) membImpulse(s.id, sg, d, [2, 1, 3, 2][i], 'campaign');
+    });
+  });
+  membPointsDueAddTotals(st, { expireHurtRuns: 1, expireHurtPoints: points });
+  membLog(st, '积分白攒了', '有 ' + points.toLocaleString() + ' 分没等到一句提醒就作废了，约 ' + holders.toLocaleString() +
+    ' 位会员白攒了两年，心里不痛快，接下来一阵子来得会少些。下回积分快作废时提醒一句、或给它延期，就不至于这样', day);
+  return holders;
+}
 function membPointsDueAddTotals(st, d) {
   var t = st.pointsDue.totals;
-  ['runs', 'cost', 'spend', 'cashIn', 'food', 'redeemedPoints', 'concession', 'returned', 'repeatReturned', 'extendedPoints'].forEach(function (k) {
+  ['runs', 'cost', 'spend', 'cashIn', 'food', 'redeemedPoints', 'concession', 'returned', 'repeatReturned', 'extendedPoints', 'expireHurtRuns', 'expireHurtPoints'].forEach(function (k) {
     t[k] = _membNonNeg(t[k], 0) + _membNonNeg(d[k], 0);
   });
   t.concession = membR2(t.concession);
@@ -5642,7 +5693,7 @@ function memberCenterHome(el, B, d) {
     pdBody = '<div style="font-size:12px;color:var(--mut);line-height:1.7">有 ' + pdDuePoints.toLocaleString() + ' 分' + pdMinDays + ' 天内就要作废，还不值得专门招呼，等攒成一笔再说。</div>';
   } else {
     pdBody = '<div style="font-size:12px;color:var(--mut);line-height:1.7">有 <b>' + pdDuePoints.toLocaleString() + ' 分</b>（值 ' + membMoney(Math.max(pdRemind.valueYuan, pdExtend.valueYuan)) + '）' +
-      pdMinDays + ' 天内就要作废，约 ' + Math.max(pdRemind.holders, pdExtend.holders).toLocaleString() + ' 位会员攒着。不管它，到日子就作废，会员白攒了两年。</div>' +
+      pdMinDays + ' 天内就要作废，约 ' + Math.max(pdRemind.holders, pdExtend.holders).toLocaleString() + ' 位会员攒着。不管它，到日子就作废，会员白攒了两年、心里不痛快，接下来一阵子来得会少些；提醒或延期就能避开。</div>' +
       '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
       '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">提醒他们回来用掉</b><br><span style="color:var(--mut)">挨个提醒先花 ' + membMoney(pdRemind.touch) +
       '，预计约 ' + pdRemind.returned.toLocaleString() + ' 人回来吃一顿、花约 ' + membMoney(pdRemind.spend) + '，用掉约 ' + pdRemind.redeemPoints.toLocaleString() +
@@ -5659,6 +5710,10 @@ function memberCenterHome(el, B, d) {
   }
   if (pdRepeat) {
     pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">上回回来用分的会员里，约 ' + pdRepeat.people.toLocaleString() + ' 人这阵子还会再来一趟。</div>';
+  }
+  if (pdView.totals.expireHurtRuns > 0) {
+    pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">此前有 ' + pdView.totals.expireHurtPoints.toLocaleString() +
+      ' 分没等到提醒就作废了，会员心里不痛快过一阵子。</div>';
   }
   if (pdView.totals.runs > 0) {
     pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">到现在办过 ' + pdView.totals.runs + ' 回：回来用分约 ' + pdView.totals.returned.toLocaleString() +

@@ -789,6 +789,35 @@ function histDecisionReviews(limit) {
 
 /* ================= 界面：企业历史档案 ================= */
 var _histBox = null;
+var _histDrillSel = null; // 眼下点开看细账的月份 {year, month}，只记在页面上不落账
+/* 某个月的细账：数走 histMonthDrill，缺的科目标暂缺，不拿别的月份顶 */
+function histMonthDrillHtml(year, month) {
+  if (year == null || month == null) {
+    return '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">点上面某个月，能把那个月的细账一项一项看清。</div>';
+  }
+  var d = histMonthDrill(year, month);
+  var title = d.year + ' 年 ' + d.month + ' 月细账';
+  if (!d.found) {
+    return '<div style="margin-top:8px"><b>' + title + '</b>'
+      + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">这个月的账没有留全，营收和各科目的数暂缺，不拿别的月份顶。</div></div>';
+  }
+  var byKey = {};
+  d.subjects.forEach(function (s) { byKey[s.key] = s; });
+  var rows = HIST_SUBJECTS.map(function (pair) {
+    var s = byKey[pair[0]];
+    return '<div class="kvR"><span>' + pair[1] + '</span><b>' + (s ? histMoney(s.yuan) : '暂缺') + '</b></div>';
+  }).join('');
+  return '<div style="margin-top:8px"><b>' + title + '</b>'
+    + '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">这个月记了 '
+    + (d.days != null ? d.days + ' 天的账' : '几天的账暂缺') + '。' + _histEsc(d.yearNote || '') + '</div>'
+    + rows + '</div>';
+}
+/* 点开某个月看细账（只读：换个看法，不动账目） */
+function histMonthDrillPick(year, month) {
+  _histDrillSel = { year: Math.round(year), month: Math.round(month) };
+  if (_histBox) histArchiveHome(_histBox);
+  return histMonthDrill(_histDrillSel.year, _histDrillSel.month);
+}
 function histArchiveHome(B) {
   if (!B) return false;
   _histBox = B;
@@ -818,13 +847,11 @@ function histArchiveHome(B) {
         + '<br><span style="color:var(--mut)">' + _histEsc(d.note) + '</span>';
       d.months.forEach(function (mo) {
         h += '<br>' + _histEsc(mo.label) + '：营收 ' + histMoney(mo.revYuan) + '，净利润 ' + histMoney(mo.profitYuan)
-          + (mo.subjects.length > 2
-            ? '（' + mo.subjects.filter(function (s) { return s.key !== 'revC' && s.key !== 'netC'; })
-                .map(function (s) { return s.name + ' ' + histMoney(s.yuan); }).join('、') + '）'
-            : '');
+          + ' <button class="actBtn blue" data-histmonth="' + d.year + ':' + mo.month + '">看' + mo.month + '月细账</button>';
       });
       h += '</div>';
     });
+    h += histMonthDrillHtml(_histDrillSel ? _histDrillSel.year : null, _histDrillSel ? _histDrillSel.month : null);
   }
   h += '</div>';
   h += '<div class="miniCard glass"><h4>当初的决定，后来怎样</h4>';
@@ -839,6 +866,16 @@ function histArchiveHome(B) {
   }
   h += '</div>';
   B.innerHTML = h;
+  try {
+    if (B.querySelectorAll) {
+      B.querySelectorAll('[data-histmonth]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = String(b.dataset.histmonth).split(':');
+          histMonthDrillPick(+p[0], +p[1]);
+        });
+      });
+    }
+  } catch (e) {}
   return true;
 }
 

@@ -4860,6 +4860,91 @@ function kitchenPlanHtml(k) {
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">均衡排产各店按订货比例少分；重点门店优先先保重点店。缺口开自制补，门店自己洗切、多花的钱真扣；不开就缺货，午市少卖。</div>';
   return html;
 }
+/* v2.83 遗留收尾：此前只有账、没上屏的几笔真数挂回厂房页与供应商页。
+ * 节日备货与出货对账此前完全没露面；排产 / 温控 / 分级、供应商审核 /
+ * 门店星级 / 出品追溯都已在各页摆着，这里只补没露面的那部分——产能
+ * 不够那几天的留痕、定期审核到期是自动派人还是只提醒——不重复摆。
+ * 全部只读：看一眼不动现金、不动账。 */
+/* 过节备货：提前几天备、哪路客人多备多少，数走 kitchenFestStock */
+function kitchenFestStockHtml() {
+  var nodes = Object.keys(KITCHEN_PARAMS.FEST_STOCK || {});
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>过节前多备多少货</h4>';
+  if (!nodes.length) {
+    return html + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没排过节备货的打算，到了节前再提前备也来得及。</div></div>';
+  }
+  html += nodes.map(function (node) {
+    var cfg = KITCHEN_PARAMS.FEST_STOCK[node] || {};
+    var parts = Object.keys(cfg.seg || {}).map(function (seg) {
+      var pct = Math.round(kitchenFestStock(node, seg) * 100);
+      return (seg === '*' ? '各路客人都' : seg + '客人') + '多备 ' + pct + '%';
+    });
+    return '<div class="kvR"><span>' + kitchenEsc(node) + '</span><b>提前 ' + (cfg.daysBefore || 0) + ' 天备货'
+      + (parts.length ? '，' + parts.join('、') : '') + '</b></div>';
+  }).join('')
+    + '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">节前客人扎堆，厂里照这个数提前把半成品备足，店里午市才不至于断货。</div></div>';
+  return html;
+}
+/* 出货对账：每座厂最近一次出货，出了多少、卖到店里多少、报废多少 */
+function kitchenReconcileHtml() {
+  var st = kitchenState();
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>出货对得上账吗</h4>';
+  if (!st.kitchens.length) {
+    return html + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有中央厨房，没有出货的账可对。</div></div>';
+  }
+  var rows = st.kitchens.map(function (k) {
+    var lastDay = null;
+    (st.usage || []).forEach(function (u) {
+      if (u && u.kitchenId === k.id && (lastDay == null || u.day > lastDay)) lastDay = u.day;
+    });
+    if (lastDay == null) {
+      return '<div class="kvR"><span>' + kitchenEsc(k.name) + '</span><b>还没出过货，没账可对</b></div>';
+    }
+    var rec = kitchenReconcile(k.id, lastDay);
+    if (!rec) return '<div class="kvR"><span>' + kitchenEsc(k.name) + '</span><b>最近一次出货的账没留全</b></div>';
+    return '<div class="kvR"><span>' + kitchenEsc(k.name) + ' · ' + kitchenFmtDate(rec.day) + '</span><b>出了 '
+      + rec.output + ' 份，卖到店里 ' + rec.sold + ' 份，报废 ' + rec.waste + ' 份，'
+      + (rec.ok ? '对得上' : '差 ' + rec.diff + ' 份对不上') + '</b></div>';
+  });
+  return html + rows.join('') + '</div>';
+}
+/* 产能不够的那几天：订了多少、能出多少、缺口补没补上（排产留痕） */
+function kitchenProdRecordsHtml() {
+  var st = kitchenState();
+  var ov = kitchenV246Overview();
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>产能不够的那几天</h4>';
+  if (!ov.prod.length) {
+    return html + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有厂投产，谈不上产能够不够。</div></div>';
+  }
+  if (!ov.prodRecords.length) {
+    return html + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">最近产能都够用，没有哪天订货超过厂里能出的量。</div></div>';
+  }
+  html += ov.prodRecords.slice(-6).reverse().map(function (r) {
+    var k = st.kitchens.filter(function (x) { return x.id === r.kitchenId; })[0];
+    return '<div class="kvR"><span>' + kitchenFmtDate(r.day) + ' · ' + kitchenEsc(k ? k.name : '中央厨房') + '</span><b>订了 '
+      + r.demand + ' 份，能出 ' + r.capacity + ' 份，差 ' + r.shortfall + ' 份，'
+      + (r.selfMade ? '门店自己补了 ' + r.selfMade + ' 份，多花 ' + kitchenMoney(r.selfMakeCost)
+        : '缺口没补上，店里那天少卖了') + '</b></div>';
+  }).join('') + '</div>';
+  return html;
+}
+/* 供应商审核眼下怎样：到期自动派人还是只提醒、几家在整改几家暂停供货。
+ * 每家的细账在下面各供应商卡上，这里只说眼下要不要操心。 */
+function kitchenQualitySummaryHtml() {
+  var ov = kitchenQualityOverview();
+  var fixing = ov.audits.filter(function (a) { return a.finding; }).length;
+  var paused = ov.audits.filter(function (a) { return a.suspended; }).length;
+  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>供应商审核眼下怎样</h4>';
+  if (!ov.audits.length) {
+    return html + '<div style="font-size:12.5px;color:var(--mut);font-weight:700">还没有供应商，没有审核要操心。</div></div>';
+  }
+  return html
+    + '<div class="kvR"><span>定期审核到期</span><b>' + (ov.autoAudit
+      ? '自动派人去厂里查，费用照实扣，不用每次点'
+      : '只提醒你，派不派人你说了算') + '</b></div>'
+    + '<div class="kvR"><span>眼下的麻烦</span><b>' + (fixing || paused
+      ? fixing + ' 家在整改' + (paused ? '，' + paused + ' 家暂停供货' : '')
+      : '没有供应商在整改，也没有暂停供货的') + '</b></div></div>';
+}
 function kitchenTabPlants(body, el, B, d) {
   var st = kitchenState();
   var html = '';
@@ -4890,6 +4975,7 @@ function kitchenTabPlants(body, el, B, d) {
       : '') +
       '</div>';
   });
+  html += kitchenReconcileHtml() + kitchenProdRecordsHtml() + kitchenFestStockHtml();
   html += '<div class="miniCard glass"><h4>候选园区</h4>' +
     st.parks.map(function (p) {
       return '<div class="kvR"><span>' + kitchenEsc(p.name) + '<br><small style="color:var(--mut)">' + kitchenEsc(p.note) + ' · 还能租到 ' + p.maxArea + '㎡</small></span><b>月租 ¥' + p.rentPerM2 + '/㎡ · 租 ' + p.area + '㎡ 约 ' + kitchenMoney(p.rentPerM2 * p.area) + '/月</b><button class="actBtn" data-kpark="' + p.id + '">在这里立项</button></div>';
@@ -4913,9 +4999,13 @@ function kitchenTabPlants(body, el, B, d) {
   }); });
 }
 function kitchenTabSemis(body) {
-  var st = kitchenState();
+  var semis = kitchenSemis();
+  if (!semis.length) {
+    body.innerHTML = '<div class="miniCard glass"><h4>厂里在做的半成品</h4><div style="font-size:12.5px;color:var(--mut);font-weight:700">厂里还没定下做哪些半成品，各店先自己洗自己切。</div></div>';
+    return;
+  }
   body.innerHTML = '<div class="miniCard glass"><h4>厂里在做的半成品</h4><table class="pl"><tr><th>半成品</th><th>类别</th><th>用的原料</th><th class="r">出成率</th><th class="r">能放几天</th><th>用在哪道菜上</th></tr>' +
-    st.semis.map(function (s) {
+    semis.map(function (s) {
       return '<tr><td>' + kitchenEsc(s.name) + '</td><td>' + kitchenEsc(s.kind) + '</td><td>' + kitchenEsc((s.invs || [s.inv]).join('、')) + '</td><td class="r">' + Math.round((s.yieldRate || 0) * 100) + '%</td><td class="r">' + s.shelfDays + ' 天</td><td>' + kitchenEsc((s.dishLinks || []).join('、') || '还没对上菜') + '</td></tr>';
     }).join('') + '</table><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">菜谱里标了由厂里先做好的段，店里领的就是这些半成品；没标的段还是毛菜到店、店里自己处理。</div></div>';
 }
@@ -5063,7 +5153,8 @@ function kitchenTabSupply(body, el, B, d) {
         confirm(r.reason + '\n\n你确认亲手拍板办这件事吗？')) r = fn({ founderConfirmed: true });
     toast(r, okText);
   }
-  var html = '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
+  var html = kitchenQualitySummaryHtml() +
+    '<div class="miniCard glass" style="margin-bottom:12px"><h4>这阵子欠供应商的钱</h4>' +
     '<div class="kvR"><span>还没付的货款</span><b>' + kitchenMoney(ov.payableSum) + '（' + ov.payables.length + ' 笔）</b></div>' +
     (ov.payables.length ? ov.payables.map(function (p) {
       var q = kitchenEarlyPayQuote(p.id);
