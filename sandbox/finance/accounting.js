@@ -92,6 +92,11 @@ function _valDateOf(day) { // 游戏日 → Date（store.js gameDate 为唯一�
   try { if (typeof gameDate === 'function') return gameDate(day); } catch (e) {}
   return new Date(2026, 4, 4 + (day - 1));
 }
+function _valDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = _valDateOf(day);
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _valYmOf(day) { var dt = _valDateOf(day); return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0'); }
 function _valYmLabel(ym) { var p = String(ym || '').split('-'); return p.length === 2 ? (p[0] + '年' + (+p[1]) + '月') : String(ym || ''); }
 function _valMonthsBetween(ymA, ymB) { // ymB - ymA 的月数差
@@ -980,7 +985,7 @@ function finBudgetHTML() {
     '<select id="fbWealthTerm">' + FINB_PARAMS.wealthTerms.map(function (t) { var q = finWealthQuote(null, t); return '<option value="' + t + '"' + (t === 90 ? ' selected' : '') + '>' + t + ' 天 · 年化 ' + _valPctBp(q.rateBp) + '</option>'; }).join('') + '</select>' +
     '<button class="actBtn" data-fb-buy="1">买入理财</button></div>' +
     (ov.wealth.length ? ov.wealth.slice().reverse().map(function (w) {
-      return '<div class="kvR"><span>' + _valEsc(w.bankName || '理财') + ' ' + w.termDays + ' 天 · 年化 ' + _valPctBp(w.rateBp) + '<br><small style="color:var(--mut)">' + (w.status === '持有中' ? ('到期日 第 ' + w.maturityDay + ' 天') : (w.status + ' · 利息 ' + _valMoneyC((w.interestPaid || 0) * 100) + (w.feePaid ? ' · 扣费 ' + _valMoneyC(w.feePaid * 100) : ''))) + '</small></span><b>' + _valMoneyC(w.principal * 100) + '</b>' +
+      return '<div class="kvR"><span>' + _valEsc(w.bankName || '理财') + ' ' + w.termDays + ' 天 · 年化 ' + _valPctBp(w.rateBp) + '<br><small style="color:var(--mut)">' + (w.status === '持有中' ? ('到期日 ' + _valDateTxt(w.maturityDay)) : (w.status + ' · 利息 ' + _valMoneyC((w.interestPaid || 0) * 100) + (w.feePaid ? ' · 扣费 ' + _valMoneyC(w.feePaid * 100) : ''))) + '</small></span><b>' + _valMoneyC(w.principal * 100) + '</b>' +
         (w.status === '持有中' ? '<button class="actBtn blue" data-fb-redeem="' + w.id + '">提前赎回</button>' : '') + '</div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">还没有买理财，闲钱都在各账户里躺着。</div>') +
     '<div id="fbMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
@@ -1813,7 +1818,7 @@ function finDeepHTML() {
       }).join('');
     var open = ov2.auditFindings.filter(function (f) { return f.status === '待整改' || f.status === '已逾期'; });
     if (open.length) h += open.map(function (f) {
-      return '<div class="kvR"><span>' + _valEsc(f.text) + '<br><small style="color:var(--mut)">' + f.status + ' · 整改要花 ' + _valMoneyC(f.cost * 100) + ' · 第 ' + f.dueDay + ' 天前做完</small></span>' +
+      return '<div class="kvR"><span>' + _valEsc(f.text) + '<br><small style="color:var(--mut)">' + f.status + ' · 整改要花 ' + _valMoneyC(f.cost * 100) + ' · ' + _valDateTxt(f.dueDay) + ' 前做完</small></span>' +
         '<button class="actBtn blue" style="min-height:44px" data-fd-rectify="' + f.id + '">花钱整改</button></div>';
     }).join('');
     else h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-top:6px">眼下没有待整改的毛病。</div>';

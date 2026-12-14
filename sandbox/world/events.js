@@ -244,7 +244,8 @@ function _wevDay() {
 }
 function _wevDate(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _wevMoney(yuan) {
   var n = Math.round(+yuan || 0);

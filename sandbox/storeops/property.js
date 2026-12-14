@@ -153,7 +153,8 @@ function _propISODate(day) {
 }
 function _propDate(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _propEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

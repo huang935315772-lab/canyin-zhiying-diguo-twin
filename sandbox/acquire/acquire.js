@@ -298,7 +298,11 @@ function acqRoundYuanC(c) { return Math.round((+c || 0) / 100) * 100; }        /
 function acqRoundThousandYuanC(c) { return Math.round((+c || 0) / 100000) * 100000; } // 取整到千元
 function acqMoneyC(c) { return '¥' + (((+c || 0) / 100)).toLocaleString('zh-CN', { maximumFractionDigits: 0 }); }
 function acqMoneyWanC(c) { var w = (+c || 0) / 1000000; return '¥' + (Math.round(w * 10) / 10) + ' 万'; }
-function acqFmtDate(day) { try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {} return '第 ' + day + ' 天'; }
+function acqFmtDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function acqEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 function acqKinds() { try { if (typeof STORE_KINDS !== 'undefined' && Array.isArray(STORE_KINDS) && STORE_KINDS.length) return STORE_KINDS; } catch (e) {} return ACQ_KIND_FALLBACK; }
 function acqZoneCat(zone) {

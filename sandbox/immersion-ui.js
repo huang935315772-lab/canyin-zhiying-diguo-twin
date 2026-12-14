@@ -1323,6 +1323,233 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.87 界面手感：账表钉住这一行 ----------
+ * 纯排版层，只上色、不改字不改数、不绑按键：账目、门店
+ * 这类表，每行头一格添一颗小钉钮，点一下就把这一行钉住
+ * ——整行亮金底、左边一道金边，横着对这一家的数，眼睛
+ * 离开一会儿回来也不怕看串行；点别的行的小钉钮换一行
+ * 钉，再点同一颗放开。一张表同时只钉一行，两张表互不
+ * 沾；排顺序时钉跟着这一行走，只看这一列照常，两样一
+ * 起用正好十字对数。钉只记在这一行上，换页重画、刷新
+ * 页面都放开，这是看账的习惯，不进存档。点小钉钮不顺
+ * 带点中这一行（免得跳去别处），点行里别的钮、点标题
+ * 排顺序、拖细金边改列宽、疏密切换照常。系统开了「减
+ * 少动态」就直接上色、不带过渡。
+ * 本块放在 v2.86 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_PIN_CSS = [
+  'table.pl td .ui-pin-btn{display:inline-block;margin-right:6px;width:16px;height:16px;line-height:15px;text-align:center;border:1px solid rgba(245,200,107,.3);border-radius:50%;color:rgba(245,200,107,.45);font-size:9px;cursor:pointer;vertical-align:middle;transition:color .15s ease,background .15s ease,border-color .15s ease}',
+  'table.pl td .ui-pin-btn::before{content:"◆"}',
+  'table.pl td .ui-pin-btn:hover{color:#F5C86B;border-color:rgba(245,200,107,.8);background:rgba(232,137,12,.16)}',
+  'table.pl td .ui-pin-btn.ui-pin-on{background:#F5C86B;border-color:#F5C86B;color:#2A1D05}',
+  'table.pl tbody tr.ui-row-pin td,table.pl tr.ui-row-pin>td{background:rgba(245,200,107,.17)}',
+  'table.pl tbody tr.ui-row-pin td:first-child,table.pl tr.ui-row-pin>td:first-child{box-shadow:inset 3px 0 0 #F5C86B}',
+  'table.pl tr.ui-row-pin td{transition:background .15s ease}',
+  '@media (prefers-reduced-motion:reduce){table.pl td .ui-pin-btn,table.pl tr.ui-row-pin td{transition:none}}'
+].join('\n');
+var UI_PIN_TITLES = ['钉住这一行', '这一行钉住了，再点放开'];
+function uiPinTag(el) {
+  return el && el.tagName ? String(el.tagName).toUpperCase() : '';
+}
+function uiPinHasCls(el, name) {
+  return (' ' + String((el && el.className) || '') + ' ').indexOf(' ' + name + ' ') >= 0;
+}
+function uiPinCells(row) {
+  var out = [], kids = (row && row.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var t = uiPinTag(kids[i]);
+    if (t === 'TD' || t === 'TH') out.push(kids[i]);
+  }
+  return out;
+}
+function uiPinSpan(cell) {
+  var v = cell && cell.colSpan;
+  if (v == null && cell && cell.getAttribute) v = cell.getAttribute('colspan');
+  v = parseInt(v, 10);
+  return isFinite(v) && v > 0 ? v : 1;
+}
+function uiPinBtnOf(row) {
+  var cells = uiPinCells(row);
+  if (!cells.length) return null;
+  var kids = cells[0].children || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (uiPinHasCls(kids[i], 'ui-pin-btn')) return kids[i];
+  }
+  return null;
+}
+/* 拆一张表，挑出能钉的行：有表头、格数跟表头对得上、
+ * 没跨列、头一格写了字且里面没有按钮/输入框这类自己
+ * 能点的东西。合计行、跨列的空态行、形状对不上的行
+ * 就跳过这一行，不挡整张表——钉是一行一行的事。 */
+function uiPinTableInfo(table) {
+  if (!table || uiPinTag(table) !== 'TABLE' || !uiPinHasCls(table, 'pl')) return null;
+  var trs = [];
+  (function walk(node, isRoot) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var t = uiPinTag(kids[i]);
+      if (t === 'TABLE' && !isRoot) continue;
+      if (t === 'TR') trs.push(kids[i]);
+      walk(kids[i], false);
+    }
+  })(table, true);
+  var head = null, heads = [], rows = [];
+  for (var i = 0; i < trs.length; i++) {
+    var cells = uiPinCells(trs[i]);
+    if (!head) {
+      if (cells.some(function (c) { return uiPinTag(c) === 'TH'; })) {
+        head = trs[i]; heads = cells;
+      }
+      continue;
+    }
+    if (!cells.length || cells.length !== heads.length) continue;
+    if (cells.some(function (c) { return uiPinTag(c) !== 'TD' || uiPinSpan(c) > 1; })) continue;
+    var first = String(cells[0].textContent || '').trim();
+    if (!first) continue;
+    if (uiPinHasCls(trs[i], 'tot') || uiPinHasCls(trs[i], 'total') ||
+        /^(已入账合计|合计|总计|小计)/.test(first)) continue;
+    var bad = false;
+    (function walk2(node) {
+      var kids = (node && node.children) || [];
+      for (var j = 0; j < kids.length; j++) {
+        if (/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(uiPinTag(kids[j]))) bad = true;
+        walk2(kids[j]);
+      }
+    })(cells[0]);
+    if (bad) continue;
+    rows.push(trs[i]);
+  }
+  if (!head || heads.length < 2 || !rows.length) return null;
+  return { head: head, heads: heads, rows: rows };
+}
+/* 按眼下钉的是哪一行上色：一张表同时只钉一行，别的行
+ * 全放开；没钉就全收起。只挂记号，格子里的字与数一
+ * 个不动。 */
+function uiPinPaint(table, info, pinnedRow) {
+  info.rows.forEach(function (r) {
+    var on = r === pinnedRow;
+    if (r.classList) {
+      if (on) r.classList.add('ui-row-pin');
+      else r.classList.remove('ui-row-pin');
+    }
+    var btn = uiPinBtnOf(r);
+    if (!btn) return;
+    if (btn.classList) {
+      if (on) btn.classList.add('ui-pin-on');
+      else btn.classList.remove('ui-pin-on');
+    }
+    btn.title = on ? UI_PIN_TITLES[1] : UI_PIN_TITLES[0];
+  });
+  return pinnedRow ? info.rows.indexOf(pinnedRow) : -1;
+}
+/* 点一颗小钉钮：没钉就钉这一行，钉着这一行就放开，
+ * 钉着别的行就换过来。 */
+function uiPinDo(table, row) {
+  var info = uiPinTableInfo(table);
+  if (!info || info.rows.indexOf(row) < 0) return null;
+  var was = uiPinHasCls(row, 'ui-row-pin');
+  var at = uiPinPaint(table, info, was ? null : row);
+  return at < 0 ? 'pin-off' : 'pin-row-' + at;
+}
+/* 给能钉的行挂小钉钮；已经挂好的不动，眼下钉着的那一
+ * 行也不动（排过顺序、新添了行也跟得上）。 */
+function uiPinMark(table) {
+  var info = uiPinTableInfo(table);
+  if (!info) return 0;
+  var added = 0;
+  info.rows.forEach(function (r) {
+    if (uiPinBtnOf(r)) return;
+    if (typeof document === 'undefined' || !document ||
+        typeof document.createElement !== 'function') return;
+    var cell = uiPinCells(r)[0];
+    if (!cell || !cell.insertBefore || !cell.firstChild && !cell.appendChild) return;
+    var btn = document.createElement('span');
+    btn.className = 'ui-pin-btn';
+    btn.title = UI_PIN_TITLES[0];
+    if (btn.setAttribute) btn.setAttribute('aria-label', UI_PIN_TITLES[0]);
+    if (cell.insertBefore && cell.firstChild) cell.insertBefore(btn, cell.firstChild);
+    else if (cell.appendChild) cell.appendChild(btn);
+    else return;
+    added++;
+  });
+  return added;
+}
+function uiPinScan() {
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('table.pl') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) n += uiPinMark(list[i]);
+  return n;
+}
+var _uiPinScanTimer = null;
+function uiPinSchedule() {
+  if (_uiPinScanTimer != null) return;
+  try {
+    _uiPinScanTimer = setTimeout(function () {
+      _uiPinScanTimer = null;
+      uiPinScan();
+    }, 120);
+  } catch (e) { uiPinScan(); }
+}
+/* 从小钉钮往上找它在哪一行、哪张表；找不着就不管。 */
+function uiPinLocate(node) {
+  var btn = null, row = null, table = null, guard = 0;
+  while (node && guard++ < 30) {
+    if (uiPinHasCls(node, 'ui-pin-btn')) btn = node;
+    else if (!row && uiPinTag(node) === 'TR') row = node;
+    else if (uiPinTag(node) === 'TABLE') { table = node; break; }
+    node = node.parentNode;
+  }
+  if (!btn || !row || !table) return null;
+  var info = uiPinTableInfo(table);
+  if (!info || info.rows.indexOf(row) < 0) return null;
+  return { btn: btn, row: row, table: table };
+}
+/* 点在小钉钮上才钉这一行，并拦下这一下，免得顺带点中
+ * 这一行跳去别处；点格子、点标题一律放行照常。 */
+function uiPinOnClick(e) {
+  var at = uiPinLocate(e && e.target);
+  if (!at) return null;
+  if (e.stopPropagation) e.stopPropagation();
+  if (e.preventDefault) e.preventDefault();
+  return uiPinDo(at.table, at.row);
+}
+var _uiPinInstalled = false;
+function uiInstallPinRow() {
+  if (_uiPinInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiPinStyle')) {
+      _uiPinInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiPinStyle';
+    style.textContent = UI_PIN_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiPinInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('click', uiPinOnClick, true);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', uiPinSchedule);
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiPinSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { uiPinScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallPinRow(); } catch (e) {}
+
 /* ---------- v2.86 界面手感：账表只看这一列 ----------
  * 纯排版层，只明暗、不改字不改数、不绑按键：账目、门店这类
  * 表，每列标题旁添一颗小圆钮，点一下就只看这一列——这一列

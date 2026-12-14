@@ -1961,7 +1961,7 @@ function emp3RecruitPublish(storeId) {
   var rs = _recruitStoreState(e3, storeId, true);
   if (rs.posting) {
     return { ok: false, reason: rs.posting.status === 'waiting'
-      ? '招聘已经发布了，候选人第 ' + rs.posting.arriveDay + ' 天到店，不用重复发布。'
+      ? '招聘已经发布了，候选人 ' + _emp3DateTxt(rs.posting.arriveDay) + ' 到店，不用重复发布。'
       : '候选人已经到店了，先把这一轮的人定下来。' };
   }
   if (!rs.vacancies.length) return { ok: false, reason: '店里人齐了，没有缺口，不用发布招聘。' };
@@ -1986,7 +1986,7 @@ function emp3RecruitPublish(storeId) {
     feeYuan: fee, roles: rs.vacancies.map(function (v) { return v.role; }),
     candidates: candidates,
   };
-  _recruitLog(rs, day, '发布了招聘，缺 ' + rs.vacancies.length + ' 人，发布费 ¥' + fee.toLocaleString() + '，候选人约第 ' + (day + wait) + ' 天到店。');
+  _recruitLog(rs, day, '发布了招聘，缺 ' + rs.vacancies.length + ' 人，发布费 ¥' + fee.toLocaleString() + '，候选人约 ' + _emp3DateTxt(day + wait) + ' 到店。');
   return { ok: true, feeYuan: fee, arriveDay: day + wait, gap: rs.vacancies.length };
 }
 function _recruitFindCandidate(rs, storeId, candId) {
@@ -2015,7 +2015,7 @@ function emp3RecruitHire(storeId, candId) {
   var rs = _recruitStoreState(e3, storeId, false);
   if (!rs || !rs.posting) return { ok: false, reason: '现在没有在招的人，先发布招聘。' };
   if (rs.posting.status !== 'arrived') {
-    return { ok: false, reason: '候选人还没到店，要等到第 ' + rs.posting.arriveDay + ' 天。' };
+    return { ok: false, reason: '候选人还没到店，要等到 ' + _emp3DateTxt(rs.posting.arriveDay) + '。' };
   }
   if (!rs.vacancies.length || list.length >= staffN) {
     return { ok: false, reason: '店里编制已经满了，缺口没了，这位先不录用，也不用付培训费。' };
@@ -2080,7 +2080,7 @@ function emp3RecruitAbandon(storeId, candId) {
   var rs = _recruitStoreState(e3, storeId, false);
   if (!rs || !rs.posting) return { ok: false, reason: '现在没有在招的人。' };
   if (rs.posting.status !== 'arrived') {
-    return { ok: false, reason: '候选人还没到店，要等到第 ' + rs.posting.arriveDay + ' 天。' };
+    return { ok: false, reason: '候选人还没到店，要等到 ' + _emp3DateTxt(rs.posting.arriveDay) + '。' };
   }
   var cand = _recruitFindCandidate(rs, storeId, candId);
   if (!cand) return { ok: false, reason: '这位候选人已经不在等了。' };
@@ -2180,6 +2180,11 @@ var _TD_LEVEL_RANK = { '初级': 1, '中级': 2, '高级': 3, '资深': 4, '主�
 var _TD_SURN = ['沈', '顾', '陆', '苏', '程', '傅', '谢', '韩', '唐', '冯', '董', '萧', '袁', '邓', '许', '彭', '吕', '卢', '蒋', '蔡', '贾', '丁', '魏', '薛', '叶', '阎', '余', '潘', '杜', '戴'];
 var _TD_GIVEN = ['子涵', '雨泽', '思远', '一诺', '浩然', '欣怡', '嘉琪', '梓航', '天宇', '雨萱', '俊杰', '婉婷', '子豪', '诗涵', '宇轩', '梦琪', '天翔', '雪儿', '博文', '思琪', '嘉豪', '晓彤', '志豪', '丽娟', '建华', '晓峰', '丽丽', '海涛', '春梅', '文杰'];
 
+function _emp3DateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _tdDay() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
   try { if (typeof gDay === 'number') return gDay; } catch (e) {}
@@ -2547,7 +2552,7 @@ function talentDeepPostVacancy(opts) {
   t.vacancies.unshift(vac);
   if (t.vacancies.length > 30) t.vacancies.length = 30;
   t.stats.vacancyPosted++;
-  _tdLog('竞聘', dept.name + ' · ' + pos + '（' + level + '，月薪 ' + _tdMoney(salary) + '）发布内部竞聘，报名到第 ' + vac.deadlineDay + ' 天；从外面招这样的人大约要花 ' + _tdMoney(vac.externalCostYuan));
+  _tdLog('竞聘', dept.name + ' · ' + pos + '（' + level + '，月薪 ' + _tdMoney(salary) + '）发布内部竞聘，报名到 ' + _emp3DateTxt(vac.deadlineDay) + '；从外面招这样的人大约要花 ' + _tdMoney(vac.externalCostYuan));
   _tdFeed(dept.name, '内部竞聘', pos + '（' + level + '）岗位空出来了，内部员工可以报名竞聘');
   _tdNotice(t, '竞聘', dept.name + ' · ' + pos + ' 已发布内部竞聘。');
   if (opts.autoApply !== false) _tdVacancyAutoApply(t, vac);
@@ -3501,7 +3506,7 @@ function hrV249HoldCalibration(opts) {
   var s = _hrState(true);
   if (!s) return { ok: false, reason: '员工名册还没准备好，校准会开不起来。' };
   if (day - s.lastCalibDay < P.cooldownDays)
-    return { ok: false, reason: '上一场校准会是第 ' + s.lastCalibDay + ' 天开的，绩效校准一季度一次，至少隔 ' + P.cooldownDays + ' 天，第 ' + (s.lastCalibDay + P.cooldownDays) + ' 天再开。' };
+    return { ok: false, reason: '上一场校准会是 ' + _emp3DateTxt(s.lastCalibDay) + ' 开的，绩效校准一季度一次，至少隔 ' + P.cooldownDays + ' 天，' + _emp3DateTxt(s.lastCalibDay + P.cooldownDays) + ' 再开。' };
   var forced = !!opts.forced;
   var bonusPool = Math.max(0, Math.round(+opts.bonusPoolYuan || 0));
   var cost = P.baseCostYuan + roster.length * P.perHeadYuan;
@@ -3587,7 +3592,7 @@ function hrV249HoldCalibration(opts) {
   deptRows.sort(function (a, b) { return b.n - a.n; });
   var companyAvgAfter = _hrAvg(roster);
   var sorted = changes.slice().sort(function (a, b) { return b.after - a.after; });
-  var minutes = '第 ' + day + ' 天绩效校准会：' + roster.length + ' 人参评，' +
+  var minutes = _emp3DateTxt(day) + ' 绩效校准会：' + roster.length + ' 人参评，' +
     (forced ? '各部门按强制分布排档，' : '各部门打分宽严拉平，') +
     changedCount + ' 人绩效分有变化，全公司平均 ' + companyAvgBefore + ' 分校为 ' + companyAvgAfter + ' 分；' +
     eligible.length + ' 人达到晋升考察线（' + P.promotePerfMin + ' 分以上）；' +
@@ -3691,7 +3696,7 @@ function hrV249CreateRetention(empId, opts) {
   if (!s) return { ok: false, reason: '员工名册还没准备好，保留包签不了。' };
   var old = s.retention[String(e.id)];
   if (old && old.status === '生效中')
-    return { ok: false, reason: e.name + ' 已经有一份生效中的保留包（到第 ' + old.endDay + ' 天），不用重复签。' };
+    return { ok: false, reason: e.name + ' 已经有一份生效中的保留包（到 ' + _emp3DateTxt(old.endDay) + '），不用重复签。' };
   var months = _emp3Clamp(Math.round(+opts.months || P.defaultMonths), 3, 24);
   var bonusYuan = Math.max(0, Math.round(+opts.bonusYuan || e.salary * P.bonusMonthsSalary));
   var nonCompeteYuan = opts.nonCompeteYuan != null
@@ -3801,7 +3806,7 @@ function _hrMaybePoach(s, day) {
     if (s.poach.length > 20) s.poach.length = 20;
     s.lastPoachDay = day;
     s.stats.poachSeen++;
-    _hrNotice(s, '挖角', '同行开出月薪 ' + _tdMoney(offer) + ' 挖 ' + e.name + '（' + k.deptName + ' · ' + e.pos + '，现月薪 ' + _tdMoney(e.salary) + '），第 ' + ev.deadlineDay + ' 天前要给个说法。');
+    _hrNotice(s, '挖角', '同行开出月薪 ' + _tdMoney(offer) + ' 挖 ' + e.name + '（' + k.deptName + ' · ' + e.pos + '，现月薪 ' + _tdMoney(e.salary) + '），' + _emp3DateTxt(ev.deadlineDay) + ' 前要给个说法。');
     _tdFeed('人力资源中心', '人力资源中心', '同行在挖 ' + e.name + '，开价月薪 ' + _tdMoney(offer) + '，得尽快拿主意');
     return 1;
   }

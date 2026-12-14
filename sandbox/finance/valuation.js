@@ -194,9 +194,9 @@ function valRunValuation(opts) {
   };
   var report = {
     id: 'VAL-' + (++st._repSeq),
-    day: dayNow, dateLabel: (function () { try { return typeof fmtDate === 'function' ? fmtDate(dayNow) : String(dayNow); } catch (e) { return String(dayNow); } })(),
+    day: dayNow, dateLabel: _valDateTxt(dayNow),
     ym: _valYmOf(dayNow),
-    versions: { data: _valYmOf(dayNow) + ' · 第 ' + dayNow + ' 天', paramVer: ps.ver, caliberVer: v.caliberVer },
+    versions: { data: _valYmOf(dayNow) + ' · ' + _valDateTxt(dayNow), paramVer: ps.ver, caliberVer: v.caliberVer },
     inputHash: '', // 下方回填（含报告自身关键输入）
     periodLabel: base.months ? ('依据最近 ' + base.months + ' 个月的经营账目' + (histStats.stitchedMonths ? '（其中 ' + histStats.stitchedMonths + ' 个月为公司早年账目，按月估算）' : '')) : '尚无成月的经营账目，先按未来一年的预计数起算',
     baseSource: base.baseSource, baseMonths: base.months, histStats: histStats,

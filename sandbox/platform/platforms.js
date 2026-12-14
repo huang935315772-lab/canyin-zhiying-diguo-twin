@@ -166,7 +166,11 @@ function platNow() {
 function platDay() { return platNow().day; }
 function platClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function platMoney(n) { try { if (typeof fmt === 'function') return fmt(n); } catch (e) {} return '¥' + Math.round(n || 0).toLocaleString(); }
-function platFmtDate(day) { try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {} return '第 ' + day + ' 天'; }
+function platFmtDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function platStoreList() { try { return (GAME.state.stores && GAME.state.stores.list) || []; } catch (e) { return []; } }
 function platStoreById(id) { try { if (GAME.sel && GAME.sel.storeById) return GAME.sel.storeById(id); } catch (e) {} var l = platStoreList(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
 function platEvent(st, kind, text) { st.events.push({ day: platDay(), kind: kind, text: text }); if (st.events.length > PLAT_PARAMS.eventsCap) st.events.splice(0, st.events.length - PLAT_PARAMS.eventsCap); }

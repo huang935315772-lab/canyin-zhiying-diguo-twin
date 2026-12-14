@@ -63,7 +63,8 @@ function _fdrUiDate(day) {
   var n = _fdrNum(day);
   if (n == null) return '—';
   try { if (typeof fmtDate === 'function') return fmtDate(n); } catch (e) {}
-  return '第 ' + n + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(n) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _fdrToast(msg) {
   try { if (typeof toastMsg === 'function' && msg) toastMsg(msg); } catch (e) {}

@@ -22,6 +22,11 @@
  * 界面文案只写游戏世界的事。
  */
 var FDR2_READY = false;
+function _fdr2DateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 
 /* ================= 参数区（数值集中放置） ================= */
 var FDR2_PARAMS = {
@@ -4792,10 +4797,10 @@ function fdr2RecordMajorConfirm(kind, amountYuan, note, opts) {
   return { ok: true, record: rec, mode: rec.mode, modeLabel: rec.modeLabel,
     count: v.legacy.succession.majorConfirmLog.length,
     note: mode === 'reign'
-      ? '记下了：第 ' + rec.day + ' 天亲政时办了' + rec.label +
+      ? '记下了：' + _fdr2DateTxt(rec.day) + ' 亲政时办了' + rec.label +
         (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
         '，留档在任命卡上查得到。'
-      : '记下了：第 ' + rec.day + ' 天你亲手拍板放行了' + rec.label +
+      : '记下了：' + _fdr2DateTxt(rec.day) + ' 你亲手拍板放行了' + rec.label +
         (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
         '，任命卡上查得到。' };
 }
@@ -4903,9 +4908,9 @@ function fdr2MajorConfirmExport(format) {
   var log = _fdr2MajorConfirmClean(rawLog);
   var content;
   if (fmt === 'csv') {
-    var lines = ['天,类别,金额（元）,当时情形,说明'];
+    var lines = ['日期,类别,金额（元）,当时情形,说明'];
     log.forEach(function (e) {
-      lines.push([e.day, e.label,
+      lines.push([_fdr2DateTxt(e.day), e.label,
         e.amountYuan != null ? e.amountYuan : '',
         _fdr2MajorConfirmModeLabel(e.mode), e.note || '']
         .map(_fdr2CsvCell).join(','));
@@ -4915,7 +4920,7 @@ function fdr2MajorConfirmExport(format) {
     var rows = ['你亲手拍板过的大事（共 ' + log.length + ' 笔）'];
     if (!log.length) rows.push('还没有留档的大事。');
     log.forEach(function (e) {
-      rows.push('第 ' + e.day + ' 天 · ' + e.label +
+      rows.push(_fdr2DateTxt(e.day) + ' · ' + e.label +
         (e.amountYuan != null ? ' · ' + _fdrMoneyTxt(e.amountYuan) : '') +
         ' · ' + _fdr2MajorConfirmModeLabel(e.mode) +
         (e.note ? ' · ' + e.note : ''));
@@ -5324,7 +5329,7 @@ function fdr2ResolveAppointmentAlert(choice) {
     return { ok: false, reason: '处置要在定观察期和撤销任命里选一个' };
   }
   if (alert.status === '观察期') {
-    return { ok: false, reason: alert.candidateName + '已经在观察期里了，到 ' + alert.observeUntilDay + ' 天那天再看定级回没回到「可接班」' };
+    return { ok: false, reason: alert.candidateName + '已经在观察期里了，到 ' + _fdr2DateTxt(alert.observeUntilDay) + ' 再看定级回没回到「可接班」' };
   }
   var today = _fdrDay();
   var v = _fdr2Ensure();
@@ -5333,8 +5338,8 @@ function fdr2ResolveAppointmentAlert(choice) {
   live.status = '观察期';
   live.observeUntilDay = today + FDR2_PARAMS.succession.alertObserveDays;
   live.note = alert.candidateName + '定级「' + alert.gradeAfter + '」的预警先定 ' +
-    FDR2_PARAMS.succession.alertObserveDays + ' 天观察期：任命留着，' + live.observeUntilDay +
-    ' 天那天再看定级回没回到「可接班」，回不来再处置。';
+    FDR2_PARAMS.succession.alertObserveDays + ' 天观察期：任命留着，' + _fdr2DateTxt(live.observeUntilDay) +
+    ' 再看定级回没回到「可接班」，回不来再处置。';
   _fdr2AppointmentHist(v.legacy.succession, today, '定观察期', appt, 0, live.note);
   _fdrLedger(v.st, today, 'succession', 0, live.note);
   _fdrEmit();
@@ -5366,7 +5371,7 @@ function fdr2SetDelegateLimit(limit) {
   v.legacy.succession.delegateLimitNotice = null; // 重新定了范围，旧的恢复提示作废
   var note = alert.candidateName + '定级「' + alert.gradeAfter + '」预警期间，代行范围定为「' + def.name + '」：' +
     def.desc + (alert.status === '观察期'
-      ? '观察期到 ' + alert.observeUntilDay + ' 天那天，期满限制自动失效；定级回到「可接班」预警解除，限制也随之解除。'
+      ? '观察期到 ' + _fdr2DateTxt(alert.observeUntilDay) + '，期满限制自动失效；定级回到「可接班」预警解除，限制也随之解除。'
       : '预警解除后限制随之解除，恢复照常代行。');
   _fdr2AppointmentHist(v.legacy.succession, today, '代行限制', appt, 0, note);
   _fdrLedger(v.st, today, 'succession', 0, note);
@@ -5401,7 +5406,7 @@ function fdr2HoldAdvisorMeeting() {
   if (succ.appointmentAlert) {
     topic = '先谈他的定级：眼下「' + succ.appointmentAlert.gradeAfter + '」，够不上「可接班」门槛，' +
       (succ.appointmentAlert.status === '观察期'
-        ? '观察期到 ' + succ.appointmentAlert.observeUntilDay + ' 天那天，回来之前要拿实事说话'
+        ? '观察期到 ' + _fdr2DateTxt(succ.appointmentAlert.observeUntilDay) + '，回来之前要拿实事说话'
         : '预警还等着处置，观察还是撤销，你当面把话说清');
   } else if (succ.backstageLog.length) {
     var latest = succ.backstageLog[succ.backstageLog.length - 1];
@@ -5482,7 +5487,7 @@ function fdr2AppointSuccessor(candidateId, roleId) {
   if (succ.appointment) {
     var cur = succ.appointment;
     return { ok: false, reason: cur.candidateName + (cur.status === '交接中'
-      ? '正在办出任' + cur.roleName + '的交接，' + cur.effectiveDay + ' 天那天正式在任；想换人或换职，先撤销这次任命'
+      ? '正在办出任' + cur.roleName + '的交接，' + _fdr2DateTxt(cur.effectiveDay) + ' 正式在任；想换人或换职，先撤销这次任命'
       : '已经正式出任' + cur.roleName + '了；想换人或换职，先撤销任命，隔 ' + FDR2_PARAMS.succession.reappointCooldownDays + ' 天再任命') };
   }
   var today = _fdrDay();
@@ -5703,8 +5708,8 @@ function fdr2SuccessionHTML() {
        * 本身还在代行日志里；没提示时收起的入口不出现。 */
       (o.delegateLimitNotice && !o.delegateLimitNotice.dismissed
         ? '<div class="alertStrip"><span class="alertChip info">' +
-          '代行范围已恢复照常：第 ' + o.delegateLimitNotice.day +
-          ' 天起，之前定的「' +
+          '代行范围已恢复照常：' + _fdr2DateTxt(o.delegateLimitNotice.day) +
+          ' 起，之前定的「' +
           _fdr2SuccEsc(o.delegateLimitNotice.previousLimitName) +
           '」不再限着' + _fdr2SuccEsc(o.delegateLimitNotice.candidateName) +
           '，日常事照旧由他代行，你只看大事。</span> ' +
@@ -5724,7 +5729,7 @@ function fdr2SuccessionHTML() {
               o.appointmentAlert.observeDays + ' 天观察期</button> ' +
               '<button class="actBtn" data-fdr-act="succ-alert-revoke">撤销任命 · 文书费 ' +
               _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>'
-            : '<div class="cpNote">观察期到 ' + o.appointmentAlert.observeUntilDay + ' 天那天，定级回不到「可接班」再处置。</div>') +
+            : '<div class="cpNote">观察期到 ' + _fdr2DateTxt(o.appointmentAlert.observeUntilDay) + '，定级回不到「可接班」再处置。</div>') +
           '<div class="cpNote">预警期间他代行的范围，眼下是「' + _fdr2SuccEsc(o.appointmentAlert.delegateLimitName) +
           '」。预警解除或观察期满，自动恢复照常代行。</div>' +
           '<div style="margin-top:8px">' + o.appointmentAlert.delegateLimitOptions.map(function (l) {
@@ -5784,7 +5789,7 @@ function fdr2SuccessionHTML() {
       (o.backstage.on
         ? '<div class="cpNote">' + _fdr2SuccEsc(o.advisor.energyNote) + '</div>' : '') +
       (o.backstage.on && !o.advisor.canHold && o.advisor.nextDay != null
-        ? '<div class="cpNote">顾问会议隔 ' + o.advisor.cooldownDays + ' 天开一次，下一回 ' + o.advisor.nextDay + ' 天那天之后。</div>' : '') +
+        ? '<div class="cpNote">顾问会议隔 ' + o.advisor.cooldownDays + ' 天开一次，下一回 ' + _fdr2DateTxt(o.advisor.nextDay) + ' 之后。</div>' : '') +
       '<div class="cpNote">撤销后已花的交接仪式费不退，隔 90 天才能再任命；退居二线时撤销，你随之恢复亲政。</div>';
   } else {
     var ready = o.candidates.filter(function (c) { return c.grade === '可接班' && !c.gone; });
@@ -5836,7 +5841,7 @@ function fdr2SuccessionHTML() {
       : '') +
     (o.majorConfirmLog.length
       ? o.majorConfirmLog.slice().reverse().map(function (e) {
-          return '<div class="kvR"><span>第 ' + e.day + ' 天 · ' +
+          return '<div class="kvR"><span>' + _fdr2DateTxt(e.day) + ' · ' +
             _fdr2SuccEsc(e.label) + ' · ' +
             _fdr2SuccEsc(e.modeLabel || _fdr2MajorConfirmModeLabel(e.mode)) +
             '</span><span>' +

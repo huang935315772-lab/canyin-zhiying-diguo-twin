@@ -77,7 +77,7 @@ function _replayUIDate(day) {
 function _replayUIDateLabel(day) {
   var d = _replayUIDate(day);
   var wd = REPLAYUI_WEEKDAYS[d.getDay()];
-  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + ' ' + wd + '（第 ' + day + ' 天）';
+  return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + wd;
 }
 function _replayUIShortDate(day) {
   var d = _replayUIDate(day);

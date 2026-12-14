@@ -250,6 +250,35 @@ var STOREOPS_PARAMS = {
   thanksRepPerUplift: 10,         // 营收比办之前每涨 1%，口碑约 +0.1 分
   thanksHistoryCap: 60,           // 办过的答谢周至多留 60 条
   thanksSatMin: 5, thanksSatMax: 98, // 与店员满意度同一钳制口径
+  /* ===== v2.87 单店员工家属日 =====
+   * 老板请一家店的店员家属来店里坐坐：简单办/热闹办两档，
+   * 价钱按座位数算（店越大来的人越多、花得越多），向上取整
+   * 到 ¥500，真扣现金。当天家属来吃饭、看后厨，往后一周
+   * 大家心气热着、招呼客人更勤，来客多一截（只乘
+   * storeOpsTrafficFactor 这一处、封顶 +4%），到期回落。
+   * 因果双向咬合：店里人眼下心气就低（在岗店员平均满意度
+   * 低于 55 分），家属来了看见大家累，提振只兑现一半——
+   * 来客增益与满意度回升都减半，确认框先说清；办着的这一
+   * 周店员满意度按天真回升到人头上（5–98 分同一口径），
+   * 心气好了往后留人、开晚档都跟着受益，都是现成的链。
+   * 来客是这一周的热乎劲、满意度是往后的心气，不重复记
+   * 同一笔。一家店 90 天办一次、全公司同时至多 3 家；与
+   * 店庆、团餐包场、晚档、答谢周、施工撞期都办不了。
+   * 没办过的店一切照旧。 */
+  kinTiers: {
+    simple: { name: '简单办', desc: '请家属来店里吃一顿，看看大家平时干活的地方',
+      base: 1200, perSeat: 20, days: 7, traffic: 1.02, satGainPerDay: 0.2 },
+    lively: { name: '热闹办', desc: '大厅摆开招待家属，孩子有小礼物，店长挨桌敬茶',
+      base: 3000, perSeat: 35, days: 7, traffic: 1.04, satGainPerDay: 0.4 },
+  },
+  kinCostRound: 500,              // 家属日花费向上取整到 ¥500
+  kinTrafficCap: 1.04,            // 家属日来客封顶 +4%，只乘一次
+  kinCooldownDays: 90,            // 同一家店两次家属日至少隔 90 天（按开办日算）
+  kinMaxConcurrent: 3,            // 全公司同时办家属日至多 3 家
+  kinHistoryCap: 60,              // 办过的家属日至多留 60 条
+  kinSatMin: 5, kinSatMax: 98,    // 与店员满意度同一钳制口径
+  kinWeakSatLine: 55,             // 店员平均满意度低于此线，家属来了提振减半
+  kinWeakGainMul: 0.5,            // 心气低时来客增益与满意度回升只兑现一半
 };
 
 /* ================= 工具 ================= */
@@ -281,6 +310,7 @@ function _soAnnivTier(tier) { return (tier === 'simple' || tier === 'lively') ? 
 function _soBanquetTier(tier) { return (tier === 'half' || tier === 'full') ? tier : null; }
 function _soNightTier(tier) { return (tier === 'late' || tier === 'night') ? tier : null; }
 function _soThanksTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
+function _soKinTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 /* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
 function _soSeatsCapped(store) {
   return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
@@ -297,7 +327,8 @@ function _soMoney(n) {
 }
 function _soDate(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _soEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -374,6 +405,7 @@ function storeOpsRestore() {
   if (st.banquet) _soBanquetClean(true); // v2.80：旧档没订过团餐就不建，有则洗净坏字段、防串档
   if (st.night) _soNightClean(true); // v2.84：旧档没开过晚档就不建，有则洗净坏字段、防串档
   if (st.thanks) _soThanksClean(true); // v2.86：旧档没办过答谢周就不建，有则洗净坏字段、防串档
+  if (st.kin) _soKinClean(true); // v2.87：旧档没办过家属日就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -471,6 +503,13 @@ function storeRenoPlan(storeOrId) {
     plan.ok = false;
     plan.reason = '这家店正办着老客答谢周，' + _soDate(thanksPending.endDay) + '才答谢完，' +
       '老客人正往店里来，先把这一周办好，再关门装修。';
+    return plan;
+  }
+  var kinPending = _soKinPendingOf(store.id);
+  if (kinPending) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending.endDay) + '才过这一周，' +
+      '先把这一周的热乎劲用在招呼客人上，再关门装修。';
     return plan;
   }
   if (plan.lastDoneDay != null && day - plan.lastDoneDay < P.renoCooldownDays) {
@@ -718,6 +757,13 @@ function storeDesignPlan(storeOrId, sel) {
     plan.ok = false;
     plan.reason = '这家店正办着老客答谢周，' + _soDate(thanksPending2.endDay) + '才答谢完，' +
       '老客人正往店里来，先把这一周办好，再动工改样子。';
+    return plan;
+  }
+  var kinPending2 = _soKinPendingOf(store.id);
+  if (kinPending2) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着，' + _soDate(kinPending2.endDay) + '才过这一周，' +
+      '先把这一周的热乎劲用在招呼客人上，再动工改样子。';
     return plan;
   }
   if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
@@ -1142,6 +1188,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
   /* v2.86 老客答谢周：办着的那一周老客人回访多一截，只乘这
    * 一次并封顶；没办答谢周恒 1。口碑回馈办完才结，不在这里另算。 */
   f *= _soThanksTrafficFactor(store, d);
+  /* v2.87 员工家属日：家属来过之后这一周大家心气热、招呼
+   * 更勤，来客多一截，只乘这一次并封顶；没办家属日恒 1。
+   * 满意度回升走店员那条链，不在这里另算。 */
+  f *= _soKinTrafficFactor(store, d);
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -1224,8 +1274,10 @@ function storeOpsDayTick(day) {
   try { nightDone = _soNightTick(d); } catch (e) {}
   var thanksDone = [];
   try { thanksDone = _soThanksTick(d); } catch (e) {}
+  var kinDone = [];
+  try { kinDone = _soKinTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone, thanksDone: thanksDone, kinDone: kinDone };
 }
 
 
@@ -1818,6 +1870,13 @@ function storeAnnivPlan(storeOrId, tier) {
       '店庆和答谢周叠在一起两头都招呼不好，等答谢周办完再办店庆。';
     return plan;
   }
+  var kinClash = _soKinPendingOf(store.id);
+  if (kinClash && kinClash.endDay >= day && kinClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
+      '店庆和家属日叠在一起店里人转不开身，等这一周过完再办店庆。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，办店庆客人也进不来，等重新开业稳下来再办。';
@@ -2210,6 +2269,13 @@ function storeBanquetPlan(storeOrId, tier) {
     plan.ok = false;
     plan.reason = '这家店正办着老客答谢周到' + _soDate(thanksClash.endDay) + '，' + _soDate(plan.eventDay) +
       '包场那天老客人正往店里来，座位都留给团餐客人了对不住老客，等答谢周办完再接。';
+    return plan;
+  }
+  var kinClash = _soKinPendingOf(store.id);
+  if (kinClash && plan.eventDay >= kinClash.startDay && plan.eventDay <= kinClash.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
+      _soDate(plan.eventDay) + '包场那天店里人转不开身，等这一周过完再接。';
     return plan;
   }
   if (lastBook != null && day - lastBook < P.banquetCooldownDays) {
@@ -2606,6 +2672,13 @@ function storeNightPlan(storeOrId, tier) {
       '答谢周和晚档叠在一起两头都招呼不好，等答谢周办完再开晚档。';
     return plan;
   }
+  var kinClash = _soKinPendingOf(store.id);
+  if (kinClash && kinClash.endDay >= day && kinClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
+      '家属日和晚档叠在一起，夜里熬着反而把心气熬散了，等这一周过完再开晚档。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，夜里开档客人也进不来，等重新开业稳下来再开晚档。';
@@ -2969,6 +3042,13 @@ function storeThanksPlan(storeOrId, tier) {
       '答谢周和晚档叠在一起两头都招呼不好，等晚档收档再办答谢周。';
     return plan;
   }
+  var kinClash = _soKinPendingOf(store.id);
+  if (kinClash && kinClash.endDay >= day && kinClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日，大家心气正热着到' + _soDate(kinClash.endDay) + '，' +
+      '答谢周和家属日叠在一起两头都招呼不好，等这一周过完再办答谢周。';
+    return plan;
+  }
   if (_soRenoing(store) || store.designProject) {
     plan.ok = false;
     plan.reason = '这家店正施工，门口围着，办答谢周老客人也进不来，等重新开业稳下来再办。';
@@ -3142,6 +3222,377 @@ function _soThanksHTML(store, day) {
   return html;
 }
 
+/* ================= v2.87 单店员工家属日 =================
+ * 老板在单店详情里请一家店的店员家属来店里坐坐：简单办/
+ * 热闹办两档，花费按座位数算、真扣现金（GAME.mut.money.spend，
+ * 与店庆/答谢周同一现金出口）。当天家属来吃饭、看大家干活
+ * 的地方，往后一周大家心气热着、招呼客人更勤，来客多一截
+ * （只乘 storeOpsTrafficFactor 一处、封顶 +4%），到期回落。
+ * 因果双向咬合：店里人眼下心气就低（在岗店员平均满意度
+ * 低于 55 分），家属来了看见大家累，提振只兑现一半——
+ * 来客增益与满意度回升都减半，界面先说清；办着的这一周
+ * 店员满意度按天真回升到人头上，心气好了往后留人、开晚
+ * 档都跟着受益。来客是这一周的热乎劲、满意度是往后的
+ * 心气，不重复记同一笔。状态挂 GAME.state.storeops.kin
+ * （懒种子）：没办过就没有这个字段，预检/看详情/算来客
+ * 都不替它建档，开局数字逐位不变；旧档缺字段自愈，坏记录
+ * 洗掉，记录有界。90 天冷却 + 全公司同时至多 3 家；与
+ * 店庆、团餐包场、晚档、答谢周、施工撞期都办不了。 */
+function _soKinPeek() {
+  var st = _soPeekState();
+  return (st && st.kin && typeof st.kin === 'object') ? st.kin : null;
+}
+function _soKinRecOk(rec) {
+  return !!(_soIsObj(rec) && rec.storeId != null && _soKinTier(rec.tier) &&
+    typeof rec.startDay === 'number' && isFinite(rec.startDay) &&
+    typeof rec.endDay === 'number' && isFinite(rec.endDay) && rec.endDay >= rec.startDay);
+}
+/* 未过完这一周的家属日记录（装修/设计/店庆/团餐/晚档/答谢周预检互斥用，只读不建档） */
+function _soKinPendingOf(storeId) {
+  var a = _soKinPeek();
+  if (!a || !_soIsObj(a.active)) return null;
+  var rec = a.active[String(storeId)];
+  return (_soKinRecOk(rec) && rec.startDay <= storeOpsDay()) ? rec : null; /* 未来在途不拦装修（同 v2.85 B3） */
+}
+function _soKinCost(store, tier) {
+  var P = STOREOPS_PARAMS;
+  if (!_soKinTier(tier)) return 0;
+  var t = P.kinTiers[tier];
+  return Math.ceil((t.base + _soSeatsCapped(store) * t.perSeat) / P.kinCostRound) * P.kinCostRound;
+}
+/* 洗净家属日状态（会写回）：坏记录丢弃、数值钳制、历史有界；
+ * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
+function _soKinClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!_soIsObj(st.kin)) {
+    st.kin = { seq: 0, active: {}, lastStart: {}, history: [] };
+  }
+  var a = st.kin;
+  a.seq = _soSeqClean(a.seq);
+  if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
+  if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
+  if (!Array.isArray(a.history)) a.history = [];
+  var known = null;
+  if (prune) {
+    var list = _soStoreList();
+    if (list.length) {
+      known = {};
+      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
+    }
+  }
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (!_soKinRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
+        rec.startDay < 0 || rec.startDay > storeOpsDay()) { /* 开办日在将来是串档（同 v2.85 B3） */
+      delete a.active[k]; return;
+    }
+    var t = P.kinTiers[rec.tier];
+    /* 时长与花费按档位/座位复算：改坏的 endDay 不能热乎十年、
+     * 改坏的 cost 不能冒充真花过、改坏的增益不能超档位 */
+    rec.startDay = Math.floor(rec.startDay);
+    rec.endDay = rec.startDay + t.days - 1;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
+    rec.satGainPerDay = _soClamp(_soNum(rec.satGainPerDay, t.satGainPerDay), 0, t.satGainPerDay);
+    rec.weak = !!rec.weak;
+    rec.avgSat = (typeof rec.avgSat === 'number' && isFinite(rec.avgSat))
+      ? _soClamp(rec.avgSat, 0, 100) : null;
+    var store = _soStoreById(rec.storeId);
+    rec.cost = store ? _soKinCost(store, rec.tier)
+      : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
+          Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.kinCostRound) * P.kinCostRound);
+    if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
+    rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+    rec.satDays = _soClamp(Math.floor(_soNum(rec.satDays, 0)), 0, t.days);
+  });
+  /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
+  var keys = Object.keys(a.active);
+  if (keys.length > P.kinMaxConcurrent) {
+    keys.sort(function (x, y) { return a.active[x].startDay - a.active[y].startDay; });
+    keys.slice(P.kinMaxConcurrent).forEach(function (k) { delete a.active[k]; });
+  }
+  Object.keys(a.lastStart).forEach(function (k) {
+    if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
+        a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
+      delete a.lastStart[k]; /* 冷却起点在将来是串档，不等 9.99 亿天（同 v2.85 B3） */
+    } else a.lastStart[k] = Math.floor(a.lastStart[k]);
+  });
+  var lk = Object.keys(a.lastStart);
+  if (lk.length > 200) {
+    lk.sort(function (x, y) { return a.lastStart[x] - a.lastStart[y]; });
+    lk.slice(0, lk.length - 200).forEach(function (k) { delete a.lastStart[k]; });
+  }
+  a.history = _soCleanHistory(a.history, P.kinHistoryCap);
+  return a;
+}
+function _soKinState() { return _soKinClean(false); }
+/* 家属来过之后心气回升：同一口径（5–98 分）真涨到人头上。 */
+function _soKinApplySat(storeId, gain) {
+  if (!(gain > 0)) return 0;
+  var P = STOREOPS_PARAMS, crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    e.satisfaction = _soClamp(Math.round((e.satisfaction + gain) * 10) / 10,
+      P.kinSatMin, P.kinSatMax);
+  });
+  return crew.length;
+}
+/* 眼下正热乎着的店数（只读，不建档）：过期的记录不占名额。 */
+function _soKinActiveCount(day) {
+  var a = _soKinPeek();
+  if (!a || !a.active || typeof a.active !== 'object') return 0;
+  var n = 0;
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    if (_soKinRecOk(rec) && day >= rec.startDay && day <= rec.endDay) n++;
+  });
+  return n;
+}
+function _soKinActiveOf(storeId, day) {
+  var a = _soKinPeek();
+  if (!a || !a.active || typeof a.active !== 'object') return null;
+  var rec = a.active[String(storeId)];
+  return (_soKinRecOk(rec) && day >= rec.startDay && day <= rec.endDay) ? rec : null;
+}
+/* 家属日来客系数：只供 storeOpsTrafficFactor 乘入这一处，封顶 +4%；
+ * 没办/不在这一周里恒 1（只读，不建档）。店没在营业热乎劲也用不上。 */
+function _soKinTrafficFactor(store, day) {
+  if (!store) return 1;
+  if (_soStatus(store) !== '营业中') return 1;
+  var rec = _soKinActiveOf(store.id, day);
+  if (!rec) return 1;
+  return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.kinTiers[rec.tier].traffic),
+    1, STOREOPS_PARAMS.kinTrafficCap);
+}
+/* 家属日预检（纯读，不动钱不动店不建档）：花费/热乎几天/预计
+ * 来客/满意度回升多少/心气低时提振减半，一次算清，界面与
+ * 真办理共用同一份 plan。 */
+function storeKinPlan(storeOrId, tier) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  var t = _soKinTier(tier) ? P.kinTiers[tier] : null;
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
+  if (!t) {
+    return { ok: false, reason: '先定个办法：简单办还是热闹办。', day: day,
+      storeId: store.id, storeName: store.name || '', tier: tier || '' };
+  }
+  var cost = _soKinCost(store, tier);
+  var a = _soKinPeek();
+  var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number' &&
+      isFinite(a.lastStart[String(store.id)]) && a.lastStart[String(store.id)] <= day)
+    ? a.lastStart[String(store.id)] : null; /* 未来冷却起点不认（同 v2.85 B3） */
+  /* 因果一头：店里人眼下心气低，家属来了看见大家累，提振减半 */
+  var avgSat = _soNightAvgSat(store.id);
+  var weak = avgSat != null && avgSat < P.kinWeakSatLine;
+  var mul = weak ? P.kinWeakGainMul : 1;
+  var traffic = Math.round((1 + (t.traffic - 1) * mul) * 10000) / 10000;
+  var satGainPerDay = Math.round(t.satGainPerDay * mul * 100) / 100;
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
+    startDay: day, endDay: day + t.days - 1,
+    traffic: traffic, trafficPct: Math.round((traffic - 1) * 100),
+    satGainPerDay: satGainPerDay,
+    satGainTotal: Math.round(satGainPerDay * t.days * 10) / 10,
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat, weak: weak,
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastStartDay: lastStart, cooldownLeft: 0,
+    activeCount: _soKinActiveCount(day), maxConcurrent: P.kinMaxConcurrent,
+    active: _soKinActiveOf(store.id, day),
+  };
+  if (plan.active) {
+    plan.ok = false;
+    plan.reason = '这家店刚办完员工家属日（' + P.kinTiers[plan.active.tier].name + '），大家心气正热着，' +
+      _soDate(plan.active.endDay) + '才过这一周，先把热乎劲用在招呼客人上，不重复收费。';
+    return plan;
+  }
+  var annivPending = _soAnnivPendingOf(store.id);
+  if (annivPending && annivPending.endDay >= day && annivPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆到' + _soDate(annivPending.endDay) + '，店里人已经够忙了，' +
+      '家属日和店庆叠在一起两头都招呼不好，等店庆热闹完再请家属来。';
+    return plan;
+  }
+  var banquetClash = _soBanquetClashDay(store.id, day, plan.endDay);
+  if (banquetClash != null) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetClash) + '订了团餐包场，那天座位都留给团餐客人了，' +
+      '家属日和包场撞在一起没地方招待家里人，等这单办完再请家属来。';
+    return plan;
+  }
+  var nightPending = _soNightPendingOf(store.id);
+  if (nightPending && nightPending.endDay >= day && nightPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightPending.endDay) + '，店里人夜里已经够熬了，' +
+      '家属日和晚档叠在一起，家里人来了也说不上几句话，等晚档收档再请家属来。';
+    return plan;
+  }
+  var thanksPending = _soThanksPendingOf(store.id);
+  if (thanksPending && thanksPending.endDay >= day && thanksPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着老客答谢周到' + _soDate(thanksPending.endDay) + '，老客人正往店里来，' +
+      '家属日和答谢周叠在一起两头都招呼不好，等答谢周办完再请家属来。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，门口围着，请家属来也没地方坐，等重新开业稳下来再办。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再请家属来。';
+    return plan;
+  }
+  if (lastStart != null && day - lastStart < P.kinCooldownDays) {
+    plan.cooldownLeft = P.kinCooldownDays - (day - lastStart);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastStart) + '刚办过员工家属日，家里人的热乎劲还没散，再过 ' +
+      plan.cooldownLeft + ' 天（满 ' + P.kinCooldownDays + ' 天）再办下一次。';
+    return plan;
+  }
+  if (plan.activeCount >= P.kinMaxConcurrent) {
+    plan.ok = false;
+    plan.reason = '眼下已有 ' + plan.activeCount + ' 家店在办员工家属日，人手和场面都铺不开；' +
+      '全公司同时至多办 ' + P.kinMaxConcurrent + ' 家，等一家过完这一周再轮这家。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，' + t.name + '要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再办。';
+    return plan;
+  }
+  return plan;
+}
+/* 开办：预检通过才真扣现金、挂上这一周；扣钱失败整笔拒绝、
+ * 什么都不改（连家属日状态都不建）。重复点在预检就被拦下。 */
+function storeKinStart(storeOrId, tier) {
+  var plan = storeKinPlan(storeOrId, tier);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '员工家属日（' + plan.tierName + '）');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
+      '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
+  }
+  var a = _soKinState();
+  a.seq++;
+  var rec = {
+    id: a.seq, storeId: store.id, tier: plan.tier, status: '热乎着',
+    startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
+    traffic: plan.traffic, satGainPerDay: plan.satGainPerDay,
+    avgSat: plan.avgSat, weak: plan.weak,
+    satThrough: plan.startDay - 1, satDays: 0,
+  };
+  a.active[String(store.id)] = rec;
+  a.lastStart[String(store.id)] = plan.startDay;
+  /* 家属当天就来：心气先回升一天，余下日子日推进补 */
+  _soKinApplySat(store.id, plan.satGainPerDay);
+  rec.satThrough = plan.startDay;
+  rec.satDays = 1;
+  var note = (store.name || '门店') + '办起员工家属日了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
+    _soMoney(plan.cost) + '。往后 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
+    '，大家心气热着、招呼客人更勤，来客预计多约 ' + plan.trafficPct + '%，' +
+    '店员满意度合计约回升 ' + plan.satGainTotal + ' 分。' +
+    (plan.weak
+      ? '店里人眼下心气低，家属来了看见大家累，这次提振只兑现一半，先把大家的状态养回来。'
+      : '家里人来过一趟，大家干起活来更有劲了。');
+  _soLog('kinStart', store, note);
+  _soFeed(note);
+  _soEmit('kinStart', store);
+  return { ok: true, plan: plan, kin: rec, note: note };
+}
+/* 日推进结算家属日：心气按天回升（跳天补齐、封顶总天数），
+ * 这一周过完收场进历史。状态翻转保证只结算一次，重复
+ * tick/读档补跑不重复涨满意度。店没在营业的日子不回升，
+ * 日子照常走过，复业后不补记停业那截。 */
+function _soKinTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soKinPeek()) return done;
+  var a = _soKinState();
+  Object.keys(a.active).forEach(function (k) {
+    var rec = a.active[k];
+    var t = P.kinTiers[rec.tier];
+    if (day < rec.startDay) return;
+    var store = _soStoreById(rec.storeId);
+    var open = !!(store && _soStatus(store) === '营业中');
+    var satTo = Math.min(day, rec.endDay);
+    if (satTo > rec.satThrough) {
+      if (open) {
+        _soKinApplySat(rec.storeId, rec.satGainPerDay * (satTo - rec.satThrough));
+        rec.satDays += satTo - rec.satThrough;
+      }
+      rec.satThrough = satTo;
+    }
+    if (day <= rec.endDay) return;
+    /* 收场：先摘下在办记录再记历史，防重复结算。办完日固定
+     * 为这一周过完次日，跳天不落快进终点。 */
+    delete a.active[k];
+    var doneDay = rec.endDay + 1;
+    var hist = {
+      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
+      startDay: rec.startDay, endDay: rec.endDay, doneDay: doneDay, cost: rec.cost,
+      weak: !!rec.weak,
+      satGainTotal: Math.round(rec.satGainPerDay * rec.satDays * 10) / 10,
+    };
+    a.history.push(hist);
+    if (a.history.length > P.kinHistoryCap) a.history.splice(0, a.history.length - P.kinHistoryCap);
+    var name = (store && store.name) || '门店';
+    var note = name + '的员工家属日这一周过完了（' + t.name + '，花了 ' + _soMoney(rec.cost) + '）。' +
+      (hist.satGainTotal > 0
+        ? '家里人来过一趟，大家心气回升了约 ' + hist.satGainTotal + ' 分，往后干活更踏实。'
+        : '这一周店里没怎么开门，家属日的热乎劲没用上，照常经营。');
+    _soLog('kinDone', store || { id: rec.storeId, name: name }, note, doneDay);
+    _soFeed(note);
+    _soEmit('kinDone', store || { id: rec.storeId });
+    done.push(rec.storeId);
+  });
+  return done;
+}
+/* 单店详情里的家属日一节：热乎着/冷却/可办三种样子，价钱与
+ * 预计来客、满意度回升、心气低提振减半的说法摆明处。 */
+function _soKinHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var simple = storeKinPlan(store, 'simple');
+  var lively = storeKinPlan(store, 'lively');
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">给' +
+    _soEsc(store.name || '这家店') + '办员工家属日</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (simple.active) {
+    var rec = simple.active, t = P.kinTiers[rec.tier];
+    var left = Math.max(0, rec.endDay - day + 1);
+    html += '<b>员工家属日刚办完 · 心气还热着，还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
+      '），' + _soDate(rec.endDay) + '过完这一周。这几天大家招呼客人更勤，来客多约 ' +
+      Math.round((rec.traffic - 1) * 100) + '%，店员满意度按天回升。' +
+      (rec.weak ? '店里人眼下心气低，这次提振只兑现一半，先把大家的状态养回来。' : '') +
+      '这次花了 ' + _soMoney(rec.cost) + '。';
+  } else {
+    html += '简单办 ' + _soMoney(simple.cost) + '（' + _soEsc(P.kinTiers.simple.desc) +
+      '），热闹办 ' + _soMoney(lively.cost) + '（' + _soEsc(P.kinTiers.lively.desc) +
+      '）。家属当天来，往后 ' + simple.days + ' 天大家心气热着、招呼客人更勤：简单办来客预计多约 ' +
+      simple.trafficPct + '%、店员满意度合计约回升 ' + simple.satGainTotal +
+      ' 分，热闹办多约 ' + lively.trafficPct + '%、回升约 ' + lively.satGainTotal + ' 分。' +
+      (simple.weak
+        ? '店里人眼下心气低（平均满意度 ' + simple.avgSat + ' 分），家属来了看见大家累，这次提振只兑现一半，先把大家的状态养回来更划算。'
+        : '店里人心气跟得上，家里人来一趟，提振能足额兑现。') +
+      '一家店 ' + P.kinCooldownDays + ' 天办一次，全公司同时至多 ' + P.kinMaxConcurrent + ' 家。';
+    if (!simple.ok && simple.reason) html += '<br>' + _soEsc(simple.reason);
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button id="sdKinSimpleBtn" class="actBtn" style="min-height:44px">简单办家属日 · 花 ' +
+    _soMoney(simple.cost) + '</button>' +
+    '<button id="sdKinLivelyBtn" class="actBtn" style="min-height:44px">热闹办家属日 · 花 ' +
+    _soMoney(lively.cost) + '</button></div>';
+  return html;
+}
+
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -3199,6 +3650,9 @@ function storeOpsDetailHTML(storeOrId) {
 
   /* --- v2.86 单店老客答谢周 --- */
   html += _soThanksHTML(store, day);
+
+  /* --- v2.87 单店员工家属日 --- */
+  html += _soKinHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -3483,6 +3937,31 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         '办完看这周真实生意：老客回来得热络、生意比办之前旺，往后口碑会好一点；生意没起来，口碑也不硬涨。');
       if (!sure) return;
       var r = storeThanksStart(store.id, pair[1]);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  });
+  /* v2.87 员工家属日：两档按钮，确认前摆清花费、热乎几天、
+   * 预计来客、满意度回升与心气低时提振减半的说法 */
+  [['#sdKinSimpleBtn', 'simple'], ['#sdKinLivelyBtn', 'lively']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      var plan = storeKinPlan(store, pair[1]);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '办员工家属日（' + plan.tierName + '）？\n' +
+        plan.tierDesc + '。家属当天来，往后 ' + plan.days + ' 天大家心气热着，到' + _soDate(plan.endDay) + '。\n' +
+        '这次花 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) + '，付完还剩 ' +
+        _soMoney(plan.cashAfter) + '）。\n' +
+        '这几天大家招呼客人更勤，来客预计多约 ' + plan.trafficPct + '%。' +
+        (plan.crewCount ? '店员满意度合计约回升 ' + plan.satGainTotal + ' 分，心气好了往后留人也更容易。' : '') + '\n' +
+        (plan.weak
+          ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），家属来了看见大家累，这次提振只兑现一半，先把大家的状态养回来更划算。'
+          : '店里人心气跟得上，家里人来一趟，提振能足额兑现。'));
+      if (!sure) return;
+      var r = storeKinStart(store.id, pair[1]);
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -4439,6 +4918,9 @@ try {
       thanksPlan: storeThanksPlan,
       startThanks: storeThanksStart,
       thanksTrafficFactor: _soThanksTrafficFactor,
+      kinPlan: storeKinPlan,
+      startKin: storeKinStart,
+      kinTrafficFactor: _soKinTrafficFactor,
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
@@ -4448,6 +4930,7 @@ try {
     GAME.sel.opsGradeOf = function (id) { return opsGradeOf(id); };
     GAME.sel.storeNightPlan = function (id, tier) { return storeNightPlan(id, tier); };
     GAME.sel.storeThanksPlan = function (id, tier) { return storeThanksPlan(id, tier); };
+    GAME.sel.storeKinPlan = function (id, tier) { return storeKinPlan(id, tier); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */

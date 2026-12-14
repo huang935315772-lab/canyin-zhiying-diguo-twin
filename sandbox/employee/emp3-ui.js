@@ -57,6 +57,11 @@ function _e3uEsc(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 function _e3uNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _e3uDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _e3uDay() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time && typeof GAME.state.time.day === 'number') return GAME.state.time.day; } catch (e) {}
   try { if (typeof gDay === 'number') return gDay; } catch (e) {}
@@ -375,7 +380,7 @@ function emp3RecruitHTML(store) {
       '<span style="' + note + '">发布后约 ' + o.waitDays + ' 天候选人到店，到时再挑人录用。</span></div>';
   } else if (p && p.status === 'waiting') {
     h += '<div style="' + note + '">招聘已发布（发布费 ' + _e3uMoney(p.feeYuan) +
-      ' 已付），候选人约第 ' + p.arriveDay + ' 天到店，到时回这家店挑人。</div>';
+      ' 已付），候选人约 ' + _e3uDateTxt(p.arriveDay) + ' 到店，到时回这家店挑人。</div>';
   } else if (p && p.status === 'arrived') {
     h += '<div style="' + note + '">候选人到店了。录用要付入职培训费（约期望月薪一半），' +
       '新人到岗头 ' + o.rampDays + ' 天还在上手，手脚比熟手慢些，之后就跟上来了。' +
@@ -419,7 +424,7 @@ function emp3RecruitBind(B, store, after) {
       var id = b.getAttribute('data-recruit-id');
       if (act === 'publish') {
         var r1 = mut.publish(storeId);
-        done(r1, r1 && r1.ok ? '✔ 招聘发布了，候选人约第 ' + r1.arriveDay + ' 天到店。' : '没办成。');
+        done(r1, r1 && r1.ok ? '✔ 招聘发布了，候选人约 ' + _e3uDateTxt(r1.arriveDay) + ' 到店。' : '没办成。');
       } else if (act === 'hire') {
         var r2 = mut.hire(storeId, id);
         done(r2, r2 && r2.ok ? '✔ ' + r2.emp.name + ' 录用了，今天到岗，头 ' + r2.rampDays + ' 天还在上手。' : '没办成。');
@@ -530,7 +535,7 @@ function emp3TalentDeepHTML() {
     o.trainees.slice(-8).forEach(function (rec) {
       var rot = rec.rotations && rec.rotations[Math.min(rec.rotationIx, rec.rotations.length - 1)];
       var line = rec.status === '轮岗中'
-        ? '正在' + (rot ? rot.label : '轮岗') + '，这一段到第 ' + (rot ? rot.endDay : '') + ' 天'
+        ? '正在' + (rot ? rot.label : '轮岗') + '，这一段到 ' + (rot ? _e3uDateTxt(rot.endDay) : '')
         : rec.status === '已结业定岗'
           ? '结业' + rec.grade + '，已定岗' + (rec.fastTrack ? '，在晋升快车道上' : '')
           : rec.status;
@@ -550,7 +555,7 @@ function emp3TalentDeepHTML() {
   } else {
     o.vacancies.slice(0, 6).forEach(function (vac) {
       var line = vac.status;
-      if (vac.status === '报名中') line = vac.applicants.length + ' 人已报名，报名到第 ' + vac.deadlineDay + ' 天';
+      if (vac.status === '报名中') line = vac.applicants.length + ' 人已报名，报名到 ' + _e3uDateTxt(vac.deadlineDay);
       else if (vac.winnerName) line = vac.winnerName + ' 已上岗' +
         (vac.savedYuan != null && vac.savedYuan > 0 ? '，比外招省 ' + _e3uTdMoney(vac.savedYuan) : '');
       h += '<div class="kvR"><span>' + _e3uEsc(vac.deptName) + ' · ' + _e3uEsc(vac.pos) + '（' + _e3uEsc(vac.level) +
@@ -730,7 +735,7 @@ function emp3HrV249HTML() {
     });
     if (o.adjustments.length) {
       var adj = o.adjustments[0];
-      h += '<div class="kvR"><span>最近一次调薪（第 ' + adj.day + ' 天）</span><b>' + adj.people + ' 人，每月' +
+      h += '<div class="kvR"><span>最近一次调薪（' + _e3uDateTxt(adj.day) + '）</span><b>' + adj.people + ' 人，每月' +
         (adj.monthlyDeltaYuan >= 0 ? '多花 ' : '少花 ') + _e3uTdMoney(Math.abs(adj.monthlyDeltaYuan)) + '</b></div>';
     }
     h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">';
@@ -774,7 +779,7 @@ function emp3HrV249HTML() {
       '<button class="actBtn" data-hr-act="calibrate">召开校准会（费用 ' + _e3uTdMoney(c.costEstimateYuan) + '）</button></div>' +
       '<div style="' + note + '">' + c.participants + ' 人参评，负责人半天耗在会上。A 档奖金半个月薪、B 档四分之一个月薪，从奖金池里发，池子不够等比缩。</div>';
   } else {
-    h += '<div style="' + note + '">下一场校准会第 ' + c.nextEligibleDay + ' 天才能开（一季度一次）。</div>';
+    h += '<div style="' + note + '">下一场校准会 ' + _e3uDateTxt(c.nextEligibleDay) + ' 才能开（一季度一次）。</div>';
   }
   h += '</div>';
   /* ---- 关键人才保留 ---- */
@@ -782,7 +787,7 @@ function emp3HrV249HTML() {
   o.poachPending.forEach(function (p) {
     h += '<div style="font-size:13px;font-weight:800;line-height:1.8;color:#F5C66B">同行开出月薪 ' + _e3uTdMoney(p.offerSalaryYuan) +
       ' 挖 ' + _e3uEsc(p.empName) + '（' + _e3uEsc(p.deptName) + ' · ' + _e3uEsc(p.pos) + '，现月薪 ' + _e3uTdMoney(p.salaryYuan) +
-      '），第 ' + p.deadlineDay + ' 天前要给个说法' + (p.hasPlan ? '。他有保留包在身，逾期不理也不会走，但心里会有疙瘩。' : '，逾期不理人就走了。') + '</div>' +
+      '），' + _e3uDateTxt(p.deadlineDay) + ' 前要给个说法' + (p.hasPlan ? '。他有保留包在身，逾期不理也不会走，但心里会有疙瘩。' : '，逾期不理人就走了。') + '</div>' +
       '<div style="display:flex;gap:8px;margin:4px 0 8px;flex-wrap:wrap">' +
       '<button class="actBtn" data-hr-act="poachMatch" data-hr-id="' + _e3uEsc(p.id) + '">月薪跟涨到 ' + _e3uTdMoney(p.offerSalaryYuan) + '</button>' +
       '<button class="actBtn" data-hr-act="poachBonus" data-hr-id="' + _e3uEsc(p.id) + '">发安抚奖金 ' + _e3uTdMoney(p.salaryYuan) + '</button>' +
@@ -808,9 +813,9 @@ function emp3HrV249HTML() {
   }
   o.retention.filter(function (p) { return p.status === '生效中' || p.status === '已暂停核对'; }).forEach(function (p) {
     var next = p.tranches.filter(function (tr) { return !tr.paid; })[0];
-    h += '<div class="kvR"><span>' + _e3uEsc(p.empName) + ' 的保留包（到第 ' + p.endDay + ' 天）</span><b>已兑现 ' +
+    h += '<div class="kvR"><span>' + _e3uEsc(p.empName) + ' 的保留包（到 ' + _e3uDateTxt(p.endDay) + '）</span><b>已兑现 ' +
       _e3uTdMoney(p.paidBonusYuan + p.nonCompetePaidYuan) + ' / 共 ' + _e3uTdMoney(p.committedYuan) +
-      (next ? ' · 下一期第 ' + next.dueDay + ' 天付 ' + _e3uTdMoney(next.yuan) + (next.overdue ? '（已逾期）' : '') : '') +
+      (next ? ' · 下一期 ' + _e3uDateTxt(next.dueDay) + ' 付 ' + _e3uTdMoney(next.yuan) + (next.overdue ? '（已逾期）' : '') : '') +
       (p.status === '已暂停核对' ? ' · 暂停付款核对中' : '') + '</b></div>';
   });
   h += '</div>';
