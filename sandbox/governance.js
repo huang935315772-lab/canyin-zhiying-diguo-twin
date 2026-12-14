@@ -13,6 +13,12 @@
  *     gate 一律放行，开局与旧玩法零变化。大事金额线（现行
  *     ¥500,000）立了董事会后可提议调整（¥100,000–¥2,000,000），
  *     同样上会表决、通过当场生效并留档，没立董事会改不了。
+ *     改线生效后另记一笔复盘账（majorLineReview）：退居二线时
+ *     大事拦到创始人面前的次数、亲手确认放行的次数、各类别
+ *     分布，只记次数与金额档（两条线之下 / 两条线之间 / 两条
+ *     线之上 / 不论金额），不改变拦不拦；没改过线不落这笔账，
+ *     评估只读现算（governanceMajorLineReview），数据不够标
+ *     暂无不编数。
  *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
  *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
  *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
@@ -483,7 +489,13 @@ function gvHoldBoardMeeting() {
        * 没通过都留档（旧线/新线/日子/票数），没通过线不
        * 动。生效后各处读 governanceMajorLineYuan() 自动
        * 跟新线。 */
-      if (passed) { g.majorLineYuan = p.newLineYuan; p.consumedDay = day; }
+      if (passed) {
+        g.majorLineYuan = p.newLineYuan; p.consumedDay = day;
+        /* 改线生效当场开一笔新的复盘账：往后退居二线时
+         * 大事拦到面前、亲手放行都记在这笔账上（见
+         * gvNoteMajorLineGateEvent）；没通过不换账。 */
+        g.majorLineReview = _gvReviewFresh(day, p.oldLineYuan, p.newLineYuan, false, day);
+      }
       if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
       g.majorLineHist.push({ day: day, proposalId: p.id, oldLineYuan: p.oldLineYuan,
         newLineYuan: p.newLineYuan, passed: passed, approve: p.approve, oppose: p.oppose });
@@ -551,6 +563,199 @@ function gvConsumeMajor(kind, amount) {
   _gvLog(g, '按董事会通过的「' + (p ? p.title : '') + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
   _gvBump();
   return { ok: true, required: true, proposalId: gate.proposalId, reason: gate.reason };
+}
+
+/* ================= 2b) 改线复盘 =================
+ * 董事会把大事金额线调过之后，这条线拦得合不合用，要有
+ * 账可看：改线生效当场在本域开一笔复盘账（majorLineReview，
+ * 随 governance 域保存、format 仍为 1），退居二线时大事
+ * 拦到创始人面前、亲手确认放行、以及送来核对没到新线
+ * 的投资与或有承诺，都只记次数、类别与金额档（两条线之
+ * 下 / 两条线之间 / 两条线之上；收购、分红、股权变动不
+ * 论金额单列一档），不记具体事项、不改变拦不拦。没改过
+ * 线、没退居二线一概不记、不落键；旧档改过线却没这笔
+ * 账的，评估明说暂无，往后头一件事送来核对时才懒补齐
+ * 并标明只算那天起的（partial），不把没记下的编出来。
+ * 每次改线通过都换一笔新账（只复盘最近一次改线），没
+ * 通过旧账照旧接着记。 */
+var GV_REVIEW_KINDS = { acquire: '收购', dividend: '分红', equity: '股权变动',
+  invest: '大额投资', contingent: '或有承诺' };
+var GV_REVIEW_BANDS = ['always', 'belowBoth', 'between', 'aboveBoth', 'unknownAmount'];
+function _gvReviewBucket() { return { total: 0, byKind: {}, byBand: {} }; }
+function _gvReviewFresh(day, oldLineYuan, newLineYuan, partial, sinceDay) {
+  return { day: day, oldLineYuan: oldLineYuan, newLineYuan: newLineYuan,
+    sinceDay: sinceDay, partial: !!partial,
+    blocked: _gvReviewBucket(), confirmed: _gvReviewBucket(),
+    passedDaily: _gvReviewBucket() };
+}
+function _gvReviewCount(v) {
+  return (typeof v === 'number' && isFinite(v) && v > 0)
+    ? Math.min(1000000, Math.floor(v)) : 0;
+}
+function _gvReviewBucketClean(raw) {
+  var out = _gvReviewBucket();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.keys(GV_REVIEW_KINDS).forEach(function (k) {
+    var n = _gvReviewCount(raw.byKind && raw.byKind[k]);
+    if (n) { out.byKind[k] = n; out.total += n; }
+  });
+  GV_REVIEW_BANDS.forEach(function (b) {
+    var n = _gvReviewCount(raw.byBand && raw.byBand[b]);
+    if (n) out.byBand[b] = Math.min(n, out.total);
+  });
+  return out;
+}
+/* 复盘账自愈（纯读构造，不写状态）：日子与两条线对不上
+ * 眼下这条线的整笔不认（防串档），次数只认非负整数、
+ * 类别与金额档只认清单里的，总数按类别重算。 */
+function _gvReviewClean(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  var day = _gvNum(raw.day), sinceDay = _gvNum(raw.sinceDay);
+  var oldLine = _gvNum(raw.oldLineYuan);
+  var newLine = _gvMajorLineValid(raw.newLineYuan);
+  if (day == null || oldLine == null || oldLine <= 0 || newLine == null) return null;
+  oldLine = Math.round(oldLine);
+  if (oldLine === newLine || newLine !== governanceMajorLineYuan()) return null;
+  var out = _gvReviewFresh(Math.round(day), oldLine, newLine, raw.partial === true,
+    sinceDay == null ? Math.round(day) : Math.round(sinceDay));
+  out.blocked = _gvReviewBucketClean(raw.blocked);
+  out.confirmed = _gvReviewBucketClean(raw.confirmed);
+  out.passedDaily = _gvReviewBucketClean(raw.passedDaily);
+  return out;
+}
+function _gvLatestPassedMajorLine(g) {
+  var hist = (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist : [];
+  for (var i = hist.length - 1; i >= 0; i--) {
+    var r = hist[i];
+    if (r && r.passed && _gvNum(r.day) != null &&
+        _gvMajorLineValid(r.newLineYuan) != null &&
+        typeof r.oldLineYuan === 'number' && isFinite(r.oldLineYuan) && r.oldLineYuan > 0) {
+      return { day: Math.round(r.day), oldLineYuan: Math.round(r.oldLineYuan),
+        newLineYuan: r.newLineYuan,
+        approve: _gvNum(r.approve) || 0, oppose: _gvNum(r.oppose) || 0 };
+    }
+  }
+  return null;
+}
+function _gvReviewBand(review, kind, amountYuan) {
+  if (kind === 'acquire' || kind === 'dividend' || kind === 'equity') return 'always';
+  var amount = _gvNum(amountYuan);
+  if (amount == null || amount < 0) return 'unknownAmount';
+  var lo = Math.min(review.oldLineYuan, review.newLineYuan);
+  var hi = Math.max(review.oldLineYuan, review.newLineYuan);
+  if (amount < lo) return 'belowBoth';
+  if (amount < hi) return 'between';
+  return 'aboveBoth';
+}
+/* 创始人那边送来一笔：退居二线时大事拦到面前（blocked）、
+ * 亲手确认放行办成（confirmed）、送来核对没到新线当日常
+ * 事代行（passedDaily）。只在改过线之后才记；旧档改过线
+ * 没这笔账的，从头一笔起懒补齐并标 partial。没改过线、
+ * 类别认不出、董事会那份状态不在场，一概不记不落键。 */
+function gvNoteMajorLineGateEvent(outcome, kind, amountYuan) {
+  if (outcome !== 'blocked' && outcome !== 'confirmed' && outcome !== 'passedDaily') return false;
+  if (!GV_REVIEW_KINDS[kind]) return false;
+  var g = _gvPeek();
+  if (!g) return false;
+  var review = _gvReviewClean(g.majorLineReview);
+  if (!review) {
+    var last = _gvLatestPassedMajorLine(g);
+    if (!last || last.newLineYuan !== governanceMajorLineYuan() ||
+        last.oldLineYuan === last.newLineYuan) return false;
+    review = _gvReviewFresh(last.day, last.oldLineYuan, last.newLineYuan, true, _gvToday());
+  }
+  var bucket = review[outcome];
+  var band = _gvReviewBand(review, kind, amountYuan);
+  bucket.total += 1;
+  bucket.byKind[kind] = (bucket.byKind[kind] || 0) + 1;
+  bucket.byBand[band] = (bucket.byBand[band] || 0) + 1;
+  g.majorLineReview = review;
+  return true;
+}
+function _gvReviewKindText(bucket) {
+  return Object.keys(GV_REVIEW_KINDS).filter(function (k) { return bucket.byKind[k]; })
+    .map(function (k) { return GV_REVIEW_KINDS[k] + ' ' + bucket.byKind[k] + ' 件'; }).join('、');
+}
+/* 改线影响评估（只读现算，不落键）：改线前后线值、改线
+ * 日子、改线后被拦与亲手放行数及类别分布、若仍按旧线
+ * 会有多少笔本会被拦 / 本不会被拦（只算退居二线时送到
+ * 创始人跟前核对过的投资与或有承诺，没送来核对的日常
+ * 投入不在里面，明说不硬凑）。没改过线明示；改过线却
+ * 没记下这笔账的，被拦 / 放行 / 旧线对照一律暂无。 */
+function governanceMajorLineReview() {
+  var g = _gvPeek();
+  var cur = governanceMajorLineYuan();
+  var review = g ? _gvReviewClean(g.majorLineReview) : null;
+  var last = g ? _gvLatestPassedMajorLine(g) : null;
+  if (!review && !last) {
+    var saved = g ? _gvMajorLineValid(g.majorLineYuan) : null;
+    if (saved != null && saved !== GV_PARAMS.majorInvestYuan) {
+      return { changed: true, currentLineYuan: cur, lastChange: null,
+        stats: null, counterfactual: null,
+        note: '这条线调过，眼下是满 ' + _gvMoney(cur) + ' 算大事；哪天从多少调过来的、' +
+          '改线后有几件大事拦到你面前，眼下暂无记录，不硬凑。往后拦到你面前的大事会逐件记在这里。' };
+    }
+    return { changed: false, currentLineYuan: cur, lastChange: null,
+      stats: null, counterfactual: null,
+      note: '这条线还没调过，一直是满 ' + _gvMoney(cur) + ' 算大事，没有改线后的事可复盘。' };
+  }
+  var change = last && (!review || last.day >= review.day) ? last
+    : { day: review.day, oldLineYuan: review.oldLineYuan,
+        newLineYuan: review.newLineYuan, approve: null, oppose: null };
+  var head = '第 ' + change.day + ' 天董事会把大事金额线从 ' + _gvMoney(change.oldLineYuan) +
+    ' 调到 ' + _gvMoney(change.newLineYuan) + '。';
+  if (!review) {
+    return { changed: true, currentLineYuan: cur, lastChange: change,
+      stats: null, counterfactual: null,
+      note: head + '改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无；' +
+        '往后拦到你面前的大事会逐件记在这里，再回头看这条线调得合不合用。' };
+  }
+  var raised = review.newLineYuan > review.oldLineYuan;
+  var wouldBlock = raised ? (review.passedDaily.byBand.between || 0) : 0;
+  var wouldNotBlock = raised ? 0 : (review.blocked.byBand.between || 0);
+  var byKind = Object.keys(GV_REVIEW_KINDS).map(function (k) {
+    return { kind: k, label: GV_REVIEW_KINDS[k],
+      blocked: review.blocked.byKind[k] || 0,
+      confirmed: review.confirmed.byKind[k] || 0,
+      passedDaily: review.passedDaily.byKind[k] || 0 };
+  });
+  var note = head;
+  if (review.partial) {
+    note += '这笔账是第 ' + review.sinceDay + ' 天才开始记的，改线后到那之前拦下、放行多少暂无，下面只算第 ' +
+      review.sinceDay + ' 天起的。';
+  }
+  if (!review.blocked.total && !review.confirmed.total) {
+    note += (review.partial ? '记账以来' : '改线后') +
+      '还没有大事拦到你面前，你也没有亲手确认放行过。';
+  } else {
+    note += (review.partial ? '记账以来' : '改线后') + '，退居二线时有 ' + review.blocked.total +
+      ' 件大事拦到你面前' +
+      (review.blocked.total ? '（' + _gvReviewKindText(review.blocked) + '）' : '') +
+      '，你亲手确认放行了 ' + review.confirmed.total + ' 件' +
+      (review.confirmed.total ? '（' + _gvReviewKindText(review.confirmed) + '）' : '') + '。';
+  }
+  if (raised) {
+    note += wouldBlock
+      ? '若还按旧线 ' + _gvMoney(review.oldLineYuan) + '，这期间送到你跟前核对过的投资与或有承诺里，有 ' +
+        wouldBlock + ' 件本会被拦下，如今没到新线、不用拦到你面前。'
+      : '若还按旧线 ' + _gvMoney(review.oldLineYuan) +
+        '，这期间送到你跟前核对过的投资与或有承诺里，还没有哪件是旧线会拦、新线放过去的。';
+  } else {
+    note += wouldNotBlock
+      ? '若还按旧线 ' + _gvMoney(review.oldLineYuan) + '，拦下的里面有 ' + wouldNotBlock +
+        ' 件本不会拦到你面前，是线压低后才拦下的。'
+      : '若还按旧线 ' + _gvMoney(review.oldLineYuan) +
+        '，拦下的这些照样会拦到你面前，还没有哪件是线压低后才多拦下的。';
+  }
+  return { changed: true, currentLineYuan: cur, lastChange: change,
+    stats: { sinceDay: review.sinceDay, partial: review.partial,
+      blocked: review.blocked, confirmed: review.confirmed,
+      passedDaily: review.passedDaily, byKind: byKind },
+    counterfactual: { raised: raised,
+      wouldHaveBlockedUnderOld: wouldBlock,
+      wouldNotHaveBlockedUnderOld: wouldNotBlock,
+      confirmedInBetween: review.confirmed.byBand.between || 0 },
+    note: note };
 }
 
 /* ================= 3) 监事会 ================= */
@@ -758,7 +963,8 @@ function gvOverview() {
       canPropose: !!b,
       pending: proposals.filter(function (p) {
         return p && p.kind === 'majorline' && p.status === 'pending'; })[0] || null,
-      hist: (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist.slice(-6).reverse() : [] },
+      hist: (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist.slice(-6).reverse() : [],
+      review: governanceMajorLineReview() },
     board: b ? { establishedDay: b.establishedDay, termEndDay: b.termEndDay,
       termExpired: day >= b.termEndDay, termDaysLeft: Math.max(0, b.termEndDay - day),
       nextMeetingDay: b.nextMeetingDay, meetingOverdue: day > b.nextMeetingDay,
@@ -897,6 +1103,13 @@ function governanceRestore() {
     if (_gvNum(r.oppose) == null) r.oppose = 0;
     return r;
   }).slice(-40);
+  /* 改线复盘账同样自愈：与眼下这条线对不上的整笔清掉
+   * （防串档），旧档没这笔账不补、不编，评估那边明说暂无。 */
+  if (g.majorLineReview != null) {
+    var cleanReview = _gvReviewClean(g.majorLineReview);
+    if (cleanReview) g.majorLineReview = cleanReview;
+    else delete g.majorLineReview;
+  }
   if (!Array.isArray(g.proposals)) g.proposals = [];
   g.proposals = g.proposals.filter(function (p) {
     return p && typeof p === 'object' && p.id && GV_KINDS[p.kind] && p.title &&
@@ -938,6 +1151,8 @@ function governanceHTML() {
       '再请独立董事把关；往后大额投资、收购、分红、股权变动都要先上会表决，通过了才能办。' +
       '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，这条线也得等董事会立起来、表决通过才能调。' +
       '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+      '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>' +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
       '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
   } else {
@@ -1009,7 +1224,9 @@ function governanceHTML() {
         return '<div class="kvR"><span>第 ' + r.day + ' 天表决：金额线 ' + _gvMoney(r.oldLineYuan) +
           ' → ' + _gvMoney(r.newLineYuan) + '，' + (r.passed ? '通过，已生效' : '未通过，线没动') +
           '（赞成 ' + r.approve + '、反对 ' + r.oppose + '）</span></div>';
-      }).join('');
+      }).join('') +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+      '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>';
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
@@ -1110,6 +1327,9 @@ try {
     if (GAME.sel && !GAME.sel.governanceMajorLine) {
       GAME.sel.governanceMajorLine = governanceMajorLineYuan;
     }
+    if (GAME.sel && !GAME.sel.governanceMajorLineReview) {
+      GAME.sel.governanceMajorLineReview = governanceMajorLineReview;
+    }
     if (GAME.mut && !GAME.mut.governance) {
       GAME.mut.governance = { establishBoard: gvEstablishBoard,
         appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
@@ -1127,7 +1347,11 @@ try {
  *    GAME.state.capital.equityStruct，表决守卫调用 histRecord）。
  *    全局名：GV_PARAMS / GV_CANDIDATES / GV_KINDS / gv* 函数 /
  *    governanceMajorGate / governanceFinanceEffect /
+ *    governanceMajorLineYuan / governanceMajorLineReview /
  *    governanceV250Tick / governanceRestore / governanceHTML。
+ *    改线复盘挂在 governanceHTML 的大事金额线一节里（hq
+ *    已拼这张卡，不用另挂）；创始人那边判定口记账走
+ *    gvNoteMajorLineGateEvent，守卫调用、缺席零变化。
  * 2) 日界 tick：在日界推进处调 governanceV250Tick(day)（幂等、跨天
  *    补齐；玩家没动过时零变化）。
  * 3) 重大事项拦截：收购交割 / 分红执行 / 股权变动 / 大额投资执行前
@@ -1144,7 +1368,9 @@ try {
  *    supervisory / proposals / meetings / decisions / arrears /
  *    lastDay / seq / log 全在里面；表决改过的大事金额线
  *    majorLineYuan 与改线留档 majorLineHist 也在里面，
- *    governanceRestore 自愈，旧档没这两个字段照常读）。
+ *    governanceRestore 自愈，旧档没这两个字段照常读；
+ *    改线复盘账 majorLineReview 同样在里面，没改过线
+ *    不落这个字段，旧档改过线没这笔账评估明说暂无）。
  * 5) 界面挂载：CEO 办公室工作台拼 governanceHTML()；宿主给
  *    [data-gv-board] / [data-gv-appoint="候选人id"] /
  *    [data-gv-remove="席位id"] / [data-gv-reelect] / [data-gv-propose]

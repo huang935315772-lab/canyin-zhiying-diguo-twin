@@ -88,6 +88,12 @@
  * 为记住草稿而落键则整键清掉回到没动过的样子。新开局
  * 回预设数且不勾。存档格式仍为 1，旧档没有这一项照常
  * 读、默认不勾。
+ *
+ * v2.71 金额草稿记住状态明示：勾选框旁当场写清眼下是
+ * 已记住还是未记住、刷新或读档后这两个数会怎么样，勾
+ * 选切换时这句话随之变（不靠重摆整张卡）。只是把已有
+ * 行为说清，记住/忘掉的规矩与 v2.70 一字不变，默认不
+ * 勾、开局数值与存档样子照旧。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -153,6 +159,18 @@ function scfAmountDraftUI() {
 }
 /* 眼下勾没勾「记住我填的数」。 */
 function scfAmountDraftRememberUI() { return !!_scfUiDraftRemember; }
+/* 勾选框旁那句状态话（v2.71）：只说眼下这一刻记没记住、
+ * 刷新或读档后这两个数会怎么样、怎么改主意。两种说法
+ * 互斥，界面摆哪句就说明眼下是哪种，不用老板自己猜勾
+ * 没勾。预设数读草稿默认值，改预设时这句话跟着走。 */
+function scfAmountDraftRememberStatusText() {
+  if (_scfUiDraftRemember) {
+    return '眼下已记住：刷新或读档后，票面金额和担保金额还是你填的这两个数；取消勾选就忘掉记下的数。';
+  }
+  return '眼下未记住：这两个数只在本次游玩里留着，刷新或读档后回到 ' +
+    _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
+    _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) + '；勾上就记住。';
+}
 /* 把眼下草稿与勾选摆回界面上正摆着的输入框、预览与勾选框
  * （不在界面上就什么都不动）。 */
 function _scfUiApplyDraft() {
@@ -164,6 +182,9 @@ function _scfUiApplyDraft() {
     if (typeof document !== 'undefined' && document && document.getElementById) {
       var el = document.getElementById('scfRememberAmountDraft');
       if (el) el.checked = !!_scfUiDraftRemember;
+      /* 状态话与勾选同进退：切换当场变，不等整张卡重摆 */
+      var st = document.getElementById('scfRememberAmountDraftStatus');
+      if (st) st.textContent = scfAmountDraftRememberStatusText();
     }
   } catch (e) {}
 }
@@ -1336,6 +1357,8 @@ function scfinanceOverview() {
     noteAmountDraft: _scfUiDraft.noteAmount,
     guaranteeAmountDraft: _scfUiDraft.guaranteeAmount,
     amountDraftRemember: !!_scfUiDraftRemember,
+    /* v2.71 眼下记没记住的那句话（只读现算，不落键） */
+    amountDraftStatusText: scfAmountDraftRememberStatusText(),
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
     guaranteeAmountPreview: scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount),
     trust: null,
@@ -1392,9 +1415,9 @@ function scfinanceHTML() {
   h += '<p>货款可以开票延期付，加盟店借钱可以替它担保收担保费，员工可以经信托持有公司份额。三件事都由你亲手开，不开就什么都不动。</p>';
   h += '<p><label><input id="scfRememberAmountDraft" type="checkbox"' +
     (ov.amountDraftRemember ? ' checked' : '') +
-    ' onchange="scfSetAmountDraftRememberUI(this.checked)">记住我填的数</label>' +
-    ' 勾上后，下次打开时票面金额和担保金额还是你填的这两个数；' +
-    '不勾就回到 ¥100,000 和 ¥200,000。取消勾选就忘掉记下的数。</p>';
+    ' onchange="scfSetAmountDraftRememberUI(this.checked)">记住我填的数</label> ' +
+    '<span id="scfRememberAmountDraftStatus">' +
+    _scfEsc(ov.amountDraftStatusText) + '</span></p>';
 
   h += '<h4>供应商票据</h4>';
   h += '<p>向供应商开承兑票据，这笔货款就延期到票面日子再付（90 天或 180 天），到期整笔从账上兑付。开票后供应商那边关系热络些，采购价照旧。供应商等不及可以自己拿票去贴现提前拿钱，那是它和银行的事，不动公司的钱。到期现金不够，票据记逾期，罚息按票面万分之五按日计。</p>';
@@ -1521,7 +1544,8 @@ try {
  *    全局名：SCF_PARAMS / scf* 函数（含金额预览 scfAmountPreview、
  *    界面联动 scfNoteAmountUI / scfGuaranteeAmountUI、草稿
  *    scfAmountDraftUI / scfResetAmountDraftUI、记住草稿
- *    scfAmountDraftRememberUI / scfSetAmountDraftRememberUI 等）/
+ *    scfAmountDraftRememberUI / scfSetAmountDraftRememberUI /
+ *    状态话 scfAmountDraftRememberStatusText 等）/
  *    scfinanceV254Tick / scfinanceRestore / scfinanceHTML /
  *    scfinanceOverview。
  * 2) 日界 tick：在日界推进处调 scfinanceV254Tick(day)（幂等；玩家
@@ -1552,7 +1576,11 @@ try {
  *    起卡上多「记住我填的数」勾选（默认不勾、零变化；勾上
  *    草稿随账保存、改数同步、刷新读档恢复，取消勾选清掉已
  *    存草稿），overview 带 amountDraftRemember，mut 带
- *    setAmountDraftRemember。满大事
+ *    setAmountDraftRemember。v2.71 起勾选框旁 span
+ *    #scfRememberAmountDraftStatus 明示眼下已记住/未记住
+ *    及刷新读档后这两个数的去向，勾选切换、读档、新开局
+ *    时由 _scfUiApplyDraft 当场换话，不靠宿主重摆整卡；
+ *    overview 另带 amountDraftStatusText 同一句话。满大事
  *    线退居二线被拦下时，确认文案带面额 / 担保额、敞口、到期
  *    日子 / 每季担保费与「或有承诺将来可能真出钱」。信托每月 ¥30,000 持
  *    2%、补记分红 ¥1,000,000 仍是按钮上的预设数。

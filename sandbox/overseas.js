@@ -211,6 +211,15 @@
  *     全部归档轮次的总花费、总提前与来客对照汇总明示
  *     清楚，两笔数不混。没挤出过的店照旧不落归档键、
  *     零变化。
+ * 22) 海外归档明细存成文件（v2.71）：每家海外店收进
+ *     累计的赶信誉明细可以存成一份文件带走，表格与文
+ *     字两种，文件名带上今天的日子；也可以先摆出来整
+ *     段复制留底。逐轮起止日子、走完作罢没走完、花
+ *     费、提前天数与来客对照，更早合起来的一段与全
+ *     部轮次的总数都在里面，数与店卡归档那段话对平；
+ *     旧档当时没记下的标暂无，不反推；还没收进累计
+ *     的店存出来只有表头、明说空着。存文件不花钱、
+ *     不改记录、不落新键，存不了明说、请整段复制。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -1331,6 +1340,421 @@ function _ovStandingArchiveView(archive) {
     lastScoreAfter: a.lastScoreAfter,
     peakScore: a.peakScore, troughScore: a.troughScore,
     text: text, summaryText: text };
+}
+
+/* ---- 海外归档明细存成一份文件带走（v2.71） ----
+ * 按店抄：店卡本来就是一家店一张卡、归档也是一家店
+ * 一本账，抄哪家就只抄哪家，不把几家混在一份里。
+ * 抄的内容只读归档里已经记下的数，与店卡归档那段
+ * 话同一口径对平：记下日子的最近几轮逐轮列（起止
+ * 日子、走完/作罢/没走完、花费、提前天数、来客对
+ * 照），更早合起来的一段与早先没记下日子的几轮各
+ * 列一行，末尾再列收进累计的全部轮次总数。旧档当
+ * 时没记下的（旧条目只有起止三格、总区间没记下花
+ * 费、走完没记下开始时的样子）标暂无，不拿总数往
+ * 回推。还没收进累计的店抄出来只有表头、明说空着。
+ * 表格的逗号/引号/换行都包好，存成文件时打头带个
+ * 记号，表格软件打开时中文不乱；文件名带上今天的
+ * 日子。抄与存都不花钱、不改记录、不落新键；存不
+ * 了文件明说，请整段复制留底。纯的那几支只算内容
+ * 与文件名，谁都能测；真存的那支才碰存文件的本事。 */
+function _ovCsvCell(text) {
+  var s = String(text == null ? '' : text);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function _ovArchiveStatusText(completed, interrupted, unfinished) {
+  var parts = [];
+  if (completed) parts.push('走完 ' + completed + ' 轮');
+  if (interrupted) parts.push('作罢 ' + interrupted + ' 轮');
+  if (unfinished) parts.push('没走完 ' + unfinished + ' 轮');
+  return parts.length ? parts.join('、') : '暂无';
+}
+/* 来客对照六格：恢复多少天、平均约少几成、少丢多少
+ * 天的平常来客，不做活动那边同样三格。没记下对照
+ * 的整排标暂无。 */
+function _ovArchiveComparisonCells(cmp) {
+  if (!cmp) return ['暂无', '暂无', '暂无', '暂无', '暂无', '暂无'];
+  return [cmp.actualDays, cmp.actualShortfallPct,
+    cmp.actualGuestDaysLost, cmp.counterfactualDays,
+    cmp.counterfactualShortfallPct,
+    cmp.counterfactualGuestDaysLost];
+}
+/* 对照的说明：几轮记下了、各轮约少几成的最低最高、
+ * 少丢了多少天的平常来客，没记下的几轮标暂无。 */
+function _ovArchiveComparisonNote(cmp, unknownCompleted,
+    interrupted, unfinished) {
+  var text = '';
+  if (cmp) {
+    var rangeText = function (min, max, lead) {
+      if (cmp.count <= 1 || min == null || max == null) return '';
+      return lead + (min === max ? '每一轮都是约少 ' + min + '%'
+        : '各轮约少 ' + min + '% 到 ' + max + '%');
+    };
+    text += '有 ' + cmp.count + ' 轮记下了来客对照' +
+      rangeText(cmp.actualShortfallPctMin,
+        cmp.actualShortfallPctMax, '，') +
+      rangeText(cmp.counterfactualShortfallPctMin,
+        cmp.counterfactualShortfallPctMax,
+        '；要是不做活动，') +
+      (cmp.savedGuestDays > 0
+        ? '，相当于一共少丢了约 ' + cmp.savedGuestDays +
+          ' 天的平常来客。'
+        : cmp.savedGuestDays < 0
+          ? '，相当于一共多丢了约 ' + (-cmp.savedGuestDays) +
+            ' 天的平常来客。'
+          : '，相当于少丢的天数正好抵平。');
+  }
+  if (unknownCompleted) {
+    text += (cmp ? '另有 ' : '走完的 ') + unknownCompleted +
+      ' 轮当时没记下开始时的样子，来客对照暂无。';
+  }
+  var noCmpParts = [];
+  if (interrupted) noCmpParts.push('作罢的 ' + interrupted + ' 轮');
+  if (unfinished) noCmpParts.push('没走完的 ' + unfinished + ' 轮');
+  if (noCmpParts.length) {
+    text += noCmpParts.join('和') + '来客对照暂无。';
+  }
+  if (!text) text = '来客对照暂无。';
+  return text;
+}
+function _ovStoreArchiveExportData(store) {
+  var label = store ? _ovStoreLabel(store) : null;
+  var archive = store
+    ? _ovReputationBoostState(store).episodeArchive
+    : _ovEpisodeArchiveNorm(null);
+  var view = _ovEpisodeArchiveView(archive);
+  var header = ['店', '段', '第几轮', '开始日子', '结束日子',
+    '原定回到平常日子', '这一轮怎么样', '花费（元）', '提前天数',
+    '恢复一共多少天', '来客平均约少（%）',
+    '少丢了多少天的平常来客', '要是不做活动一共要等多少天',
+    '要是不做活动来客平均约少（%）',
+    '要是不做活动会少丢多少天的平常来客', '说明'];
+  var data = { label: label, count: archive.count, view: view,
+    header: header, rows: [], textLines: [] };
+  if (!view) return data;
+  var ranges = Array.isArray(archive.ranges) ? archive.ranges : [];
+  ranges.forEach(function (r, i) {
+    var status = r[2] === 1 ? '作罢' : r[2] === 2 ? '没走完' : '走完';
+    /* 逐轮留下的都是最近归档的那几轮，轮次接着全部
+     * 归档轮数往回数，与店卡往轮编号同一口径。 */
+    var roundNo = archive.count - ranges.length + i + 1;
+    var known = r.length >= 11;
+    var cmp = (known && r[5] >= 0) ? {
+      count: 1, actualDays: r[5], counterfactualDays: r[6],
+      actualGuestDaysLost: r[7] / 100,
+      counterfactualGuestDaysLost: r[8] / 100,
+      savedGuestDays: (r[8] - r[7]) / 100,
+      actualShortfallPct: r[9] / 10,
+      counterfactualShortfallPct: r[10] / 10,
+      actualShortfallPctMin: null, actualShortfallPctMax: null,
+      counterfactualShortfallPctMin: null,
+      counterfactualShortfallPctMax: null } : null;
+    var note = !known
+      ? '这一轮当时只记下起止日子，花费、提前天数与来客对照暂无。'
+      : cmp ? ''
+      : status === '走完'
+        ? '这一轮走完了，可当时没记下开始时的样子，来客对照暂无。'
+        : status + '的这一轮来客对照暂无。';
+    data.rows.push([label, '逐轮', roundNo, '第 ' + r[0] + ' 天',
+      status === '没走完' ? '暂无' : '第 ' + r[1] + ' 天',
+      status === '没走完' ? '第 ' + r[1] + ' 天' : '',
+      status, known ? r[3] : '暂无', known ? r[4] : '暂无']
+      .concat(_ovArchiveComparisonCells(cmp), [note]));
+    data.textLines.push('第 ' + roundNo + ' 轮：第 ' + r[0] +
+      ' 天开始，' + (status === '走完'
+        ? '第 ' + r[1] + ' 天走完'
+        : status === '作罢' ? '第 ' + r[1] + ' 天作罢'
+        : '没走完（原定第 ' + r[1] + ' 天回到平常，结束日子暂无）') +
+      (known ? '，花了 ' + _ovMoney(r[3]) + '，完全恢复提前了 ' +
+          r[4] + ' 天'
+        : '，花费与提前天数暂无') +
+      (cmp ? '；恢复一共 ' + cmp.actualDays +
+          ' 天，来客平均约少 ' + cmp.actualShortfallPct +
+          '%，少丢了约 ' + cmp.actualGuestDaysLost +
+          ' 天的平常来客；要是不做活动一共要等 ' +
+          cmp.counterfactualDays + ' 天，来客平均约少 ' +
+          cmp.counterfactualShortfallPct + '%，会少丢约 ' +
+          cmp.counterfactualGuestDaysLost + ' 天的平常来客。'
+        : '；来客对照暂无。'));
+  });
+  if (view.olderRange) {
+    var or = view.olderRange;
+    var orNote = or.detailKnown
+      ? _ovArchiveComparisonNote(or.comparison,
+          or.comparison ? or.comparison.unknownCompletedCount
+            : (or.completedCount || 0),
+          or.interruptedCount || 0, or.unfinishedCount || 0)
+      : '这一段一共花了多少、提前了多少天、来客对照怎么样，' +
+        '当时没记下，暂无，不拿收进累计的全部轮次往回推。';
+    data.rows.push([label, '更早合起来的一段',
+      '共 ' + or.count + ' 轮',
+      or.earliestStartDay != null
+        ? '第 ' + or.earliestStartDay + ' 天' : '暂无',
+      or.latestEndDay != null
+        ? '第 ' + or.latestEndDay + ' 天' : '暂无', '',
+      or.detailKnown ? _ovArchiveStatusText(or.completedCount,
+        or.interruptedCount, or.unfinishedCount) : '暂无',
+      or.detailKnown ? or.totalCny : '暂无',
+      or.detailKnown ? or.advancedDays : '暂无']
+      .concat(_ovArchiveComparisonCells(
+        or.detailKnown ? or.comparison : null), [orNote]));
+    data.textLines.push(or.text);
+  }
+  if (view.unknownRangeCount) {
+    data.rows.push([label, '早先没记下日子的',
+      '共 ' + view.unknownRangeCount + ' 轮', '暂无', '暂无', '',
+      '暂无', '暂无', '暂无']
+      .concat(_ovArchiveComparisonCells(null),
+        ['当时没记下起止日子，暂无，不拿现在的样子往回推。']));
+    data.textLines.push('另有 ' + view.unknownRangeCount +
+      ' 轮是早先收进来的，当时没记下起止日子，暂无，' +
+      '不拿现在的样子往回推。');
+  }
+  var totalNote = '一共做了 ' + view.boostCount + ' 回。' +
+    (view.unknownRangeCount && view.latestKnownEndDay != null
+      ? '记下日子的几轮最晚第 ' + view.latestKnownEndDay +
+        ' 天结束，全部轮次最晚哪天结束暂无。' : '') +
+    _ovArchiveComparisonNote(view.comparison,
+      view.comparisonUnknownCompletedCount,
+      view.interruptedCount, view.unfinishedCount);
+  data.rows.push([label, '收进累计的全部轮次',
+    view.count ? '共 ' + view.count + ' 轮' : '暂无',
+    view.earliestStartDay != null
+      ? '第 ' + view.earliestStartDay + ' 天' : '暂无',
+    view.latestEndDay != null
+      ? '第 ' + view.latestEndDay + ' 天' : '暂无', '',
+    _ovArchiveStatusText(view.completedCount,
+      view.interruptedCount, view.unfinishedCount),
+    view.totalCny, view.advancedDays]
+    .concat(_ovArchiveComparisonCells(view.comparison),
+      [totalNote]));
+  data.textLines.push('全部合起来：' +
+    (view.count ? '共 ' + view.count + ' 轮，' : '') +
+    '一共做了 ' + view.boostCount + ' 回、一共花了 ' +
+    _ovMoney(view.totalCny) + '，完全恢复一共提前了 ' +
+    view.advancedDays + ' 天' +
+    (view.completedCount || view.interruptedCount ||
+        view.unfinishedCount
+      ? '，其中' + _ovArchiveStatusText(view.completedCount,
+          view.interruptedCount, view.unfinishedCount) : '') +
+    '。' + _ovArchiveComparisonNote(view.comparison,
+      view.comparisonUnknownCompletedCount,
+      view.interruptedCount, view.unfinishedCount));
+  return data;
+}
+/* 把这家店收进累计的明细抄成一份可以整段复制的内
+ * 容：表格的逐行列清，文字的逐句念清。还没收进累
+ * 计时表格只有表头、文字明说空着。只读，不落键。 */
+function overseasStoreArchiveExport(storeId, format) {
+  var fmt = format == null ? 'csv' : String(format);
+  if (fmt !== 'csv' && fmt !== 'text') {
+    return { ok: false,
+      reason: '导出要说清抄成表格还是文字，眼下这两种都能抄，记录本身不动。' };
+  }
+  var o = _ovPeek();
+  var store = null;
+  if (storeId) {
+    store = o ? _ovFindStore(o, storeId) : null;
+    if (!store) {
+      return { ok: false,
+        reason: '没找到这家海外店，这份归档明细先不抄，记录本身不动。' };
+    }
+  } else {
+    store = o ? _ovFindStore(o, null) : null;
+  }
+  var data = _ovStoreArchiveExportData(store);
+  var content;
+  if (fmt === 'csv') {
+    var lines = [data.header.map(_ovCsvCell).join(',')];
+    data.rows.forEach(function (row) {
+      lines.push(row.map(_ovCsvCell).join(','));
+    });
+    content = lines.join('\n');
+  } else {
+    var rows = [(data.label ? data.label : '海外店') +
+      '赶信誉收进累计的明细' +
+      (data.view
+        ? (data.count ? '（共 ' + data.count + ' 轮）'
+          : '（更早的账已经收进累计里）')
+        : '')];
+    if (!data.view) {
+      rows.push(store
+        ? '这家店还没有收进累计的赶信誉轮次，这份是空的。'
+        : '眼下还没有海外店，这份是空的。');
+    }
+    content = rows.concat(data.textLines).join('\n');
+  }
+  return {
+    ok: true, format: fmt,
+    storeId: store ? store.id : null, storeLabel: data.label,
+    count: data.count, rowCount: data.rows.length,
+    content: content,
+    filename: (data.label ? data.label + '-' : '') +
+      '赶信誉归档明细' + (fmt === 'csv' ? '.csv' : '.txt'),
+    note: data.view
+      ? '抄好了：' + data.label + '收进累计的' +
+        (data.count ? ' ' + data.count + ' 轮' : '账') +
+        '都在里面，整段复制就能留底。抄这份不花钱，记录本身不动。'
+      : (store
+          ? '这家店还没有收进累计的赶信誉轮次，这份' +
+            (fmt === 'csv' ? '只有表头' : '是空的') + '。'
+          : '眼下还没有海外店，这份' +
+            (fmt === 'csv' ? '只有表头' : '是空的') + '。') +
+        '抄这份不花钱，记录本身不动。',
+  };
+}
+/* 店卡上眼下摆不摆抄好的那一份、摆哪家哪一种：只换
+ * 这一页的看法，不进存档、不动账。 */
+var _ovArchiveExportShown = null;
+function overseasShowStoreArchiveExport(storeId, format) {
+  if (format == null || format === '' || format === 'hide') {
+    _ovArchiveExportShown = null;
+    return { ok: true, format: null,
+      note: '抄好的那一份收起来了，记录照旧留着。' };
+  }
+  var exp = overseasStoreArchiveExport(storeId, format);
+  if (!exp.ok) return exp;
+  _ovArchiveExportShown = { storeId: exp.storeId, format: exp.format };
+  return exp;
+}
+function _ovArchiveFileDate(dateStr) {
+  if (typeof dateStr === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  try {
+    if (typeof gameDate === 'function') {
+      var dt = gameDate(_ovDay());
+      if (dt && typeof dt.getFullYear === 'function') {
+        var mm = String(dt.getMonth() + 1);
+        var dd = String(dt.getDate());
+        return dt.getFullYear() + '-' +
+          (mm.length < 2 ? '0' + mm : mm) + '-' +
+          (dd.length < 2 ? '0' + dd : dd);
+      }
+    }
+  } catch (e) {}
+  var now = new Date();
+  var m2 = String(now.getMonth() + 1);
+  var d2 = String(now.getDate());
+  return now.getFullYear() + '-' +
+    (m2.length < 2 ? '0' + m2 : m2) + '-' +
+    (d2.length < 2 ? '0' + d2 : d2);
+}
+/* 存成一份文件的样子：抄内容走上面同一支导出，这里
+ * 只管起名与防乱码的记号。 */
+function overseasStoreArchiveDownloadFile(storeId, format, dateStr) {
+  var exp = overseasStoreArchiveExport(storeId, format);
+  if (!exp.ok) return exp;
+  var isCsv = exp.format === 'csv';
+  return {
+    ok: true, format: exp.format,
+    storeId: exp.storeId, storeLabel: exp.storeLabel,
+    count: exp.count, rowCount: exp.rowCount,
+    filename: (exp.storeLabel ? exp.storeLabel + '-' : '') +
+      '赶信誉归档明细-' + _ovArchiveFileDate(dateStr) +
+      (isCsv ? '.csv' : '.txt'),
+    /* 表格文件打头带个记号，表格软件打开时中文不乱 */
+    content: isCsv ? '\ufeff' + exp.content : exp.content,
+    mimeType: isCsv ? 'text/csv;charset=utf-8'
+      : 'text/plain;charset=utf-8',
+    note: exp.rowCount
+      ? exp.storeLabel + '收进累计的' +
+        (exp.count ? ' ' + exp.count + ' 轮' : '账') +
+        '存成一份文件带走；存文件不花钱，记录本身不动。'
+      : (exp.storeId
+          ? '这家店还没有收进累计的赶信誉轮次，这份文件'
+          : '眼下还没有海外店，这份文件') +
+        (isCsv ? '只有表头' : '是空的') +
+        '；存文件不花钱，记录本身不动。',
+  };
+}
+function _ovDownloadPick(opts, name) {
+  if (opts && Object.prototype.hasOwnProperty.call(opts, name)) {
+    return opts[name];
+  }
+  try {
+    if (name === 'document' &&
+        typeof document !== 'undefined') return document;
+    if (name === 'Blob' && typeof Blob !== 'undefined') return Blob;
+    if (name === 'URL' && typeof URL !== 'undefined') return URL;
+    if (typeof window !== 'undefined' && window) return window[name];
+  } catch (e) {}
+  return null;
+}
+/* 真存成一份文件带走：存不了就明说、请整段复制留
+ * 底，不崩，记录本身不动。 */
+function overseasDownloadStoreArchive(storeId, format, opts) {
+  var file = overseasStoreArchiveDownloadFile(storeId, format,
+    opts && opts.date);
+  if (!file.ok) return file;
+  var fail = {
+    ok: false, format: file.format,
+    storeId: file.storeId, storeLabel: file.storeLabel,
+    count: file.count, rowCount: file.rowCount,
+    filename: file.filename, content: file.content,
+    reason: '眼下这台机器存不了文件，先把这份归档明细整段复制留底，记录本身不动。',
+  };
+  var url = null;
+  var link = null;
+  var doc = null;
+  try {
+    doc = _ovDownloadPick(opts, 'document');
+    var BlobCtor = _ovDownloadPick(opts, 'Blob');
+    var urlApi = _ovDownloadPick(opts, 'URL');
+    if (!doc || typeof doc.createElement !== 'function' ||
+        typeof BlobCtor !== 'function' || !urlApi ||
+        typeof urlApi.createObjectURL !== 'function') {
+      return fail;
+    }
+    url = urlApi.createObjectURL(
+      new BlobCtor([file.content], { type: file.mimeType }));
+    link = doc.createElement('a');
+    link.href = url;
+    link.download = file.filename;
+    if (link.style) link.style.display = 'none';
+    if (doc.body && typeof doc.body.appendChild === 'function') {
+      doc.body.appendChild(link);
+    }
+    link.click();
+    if (link.parentNode &&
+        typeof link.parentNode.removeChild === 'function') {
+      link.parentNode.removeChild(link);
+    } else if (typeof link.remove === 'function') {
+      link.remove();
+    }
+    link = null;
+    if (typeof urlApi.revokeObjectURL === 'function') {
+      var revoke = function () {
+        try { urlApi.revokeObjectURL(url); } catch (e) {}
+      };
+      if (typeof setTimeout === 'function') setTimeout(revoke, 1000);
+      else revoke();
+    }
+    return {
+      ok: true, format: file.format,
+      storeId: file.storeId, storeLabel: file.storeLabel,
+      count: file.count, rowCount: file.rowCount,
+      filename: file.filename, content: file.content,
+      note: file.rowCount
+        ? '存好了：' + file.storeLabel + '收进累计的' +
+          (file.count ? ' ' + file.count + ' 轮' : '账') +
+          '已经存成「' + file.filename +
+          '」带走。存文件不花钱，记录本身不动。'
+        : '存好了：' + (file.storeId
+            ? '这家店还没有收进累计的赶信誉轮次，'
+            : '眼下还没有海外店，') +
+          '「' + file.filename + '」' +
+          (file.format === 'csv' ? '只有表头' : '是空的') +
+          '。存文件不花钱，记录本身不动。',
+    };
+  } catch (e) {
+    try {
+      if (link && link.parentNode &&
+          typeof link.parentNode.removeChild === 'function') {
+        link.parentNode.removeChild(link);
+      }
+    } catch (e2) {}
+    return fail;
+  }
 }
 
 function _ovState() {
@@ -6438,6 +6862,43 @@ function overseasHTML() {
           h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
         }
       }
+      /* 收进累计的明细存成文件带走（v2.71）：表格与
+       * 文字两种，也可以先摆出来整段复制留底；还没收
+       * 进累计时明说存出来只有表头。都不花钱、记录
+       * 本身不动，存不了会明说。 */
+      h += '<p>' + (_rev.episodeArchive
+        ? '这家店收进累计的赶信誉明细可以存成一份文件带走，' +
+          '也可以先摆出来整段复制留底。'
+        : '这家店还没有收进累计的赶信誉轮次，眼下存出来只有' +
+          '表头；往后收进累计的轮次都在这份明细里。') +
+        '存文件不花钱，记录本身不动。</p>';
+      h += '<p><button onclick="GAME.mut.overseas.' +
+        'downloadStoreArchive(\'' + so.id +
+        '\',\'csv\')">下载归档明细（表格）</button> ' +
+        '<button onclick="GAME.mut.overseas.' +
+        'downloadStoreArchive(\'' + so.id +
+        '\',\'text\')">下载归档明细（文字）</button> ' +
+        '<button onclick="GAME.mut.overseas.' +
+        'showStoreArchiveExport(\'' + so.id +
+        '\',\'csv\')">导出归档明细（表格）</button> ' +
+        '<button onclick="GAME.mut.overseas.' +
+        'showStoreArchiveExport(\'' + so.id +
+        '\',\'text\')">导出归档明细（文字）</button></p>';
+      if (_ovArchiveExportShown &&
+          _ovArchiveExportShown.storeId === so.id) {
+        var _exp = overseasStoreArchiveExport(so.id,
+          _ovArchiveExportShown.format);
+        if (_exp.ok) {
+          h += '<p>' + _ovEsc(_exp.note) +
+            '下面这份整段复制就能留底。</p>' +
+            '<textarea readonly rows="8" style="width:100%;' +
+            'box-sizing:border-box;padding:6px;font-size:13px">' +
+            _ovEsc(_exp.content) + '</textarea>' +
+            '<p><button onclick="GAME.mut.overseas.' +
+            'showStoreArchiveExport(\'' + so.id +
+            '\',\'hide\')">收起这一份</button></p>';
+        }
+      }
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
@@ -6802,6 +7263,18 @@ try {
         GAME.sel.overseasStoreReputationReview =
           overseasStoreReputationReview;
       }
+      if (!GAME.sel.overseasStoreArchiveExport) {
+        GAME.sel.overseasStoreArchiveExport =
+          overseasStoreArchiveExport;
+      }
+      if (!GAME.sel.overseasStoreArchiveDownloadFile) {
+        GAME.sel.overseasStoreArchiveDownloadFile =
+          overseasStoreArchiveDownloadFile;
+      }
+      if (!GAME.sel.overseasDownloadStoreArchive) {
+        GAME.sel.overseasDownloadStoreArchive =
+          overseasDownloadStoreArchive;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -6827,6 +7300,11 @@ try {
         injectDebtCapital: overseasInjectDebtCapital,
         negotiateDebtExtension: overseasNegotiateDebtExtension,
         boostReputation: overseasBoostReputation,
+        /* 归档明细导出与存文件只读、不动账，挂在这里
+         * 是为了店卡按钮直调后宿主照旧重渲染、失败时
+         * 把明说的话显示给老板。 */
+        showStoreArchiveExport: overseasShowStoreArchiveExport,
+        downloadStoreArchive: overseasDownloadStoreArchive,
         tick: overseasV256Tick };
       Object.keys(_ovMut).forEach(function (k) {
         if (typeof GAME.mut.overseas[k] !== 'function') GAME.mut.overseas[k] = _ovMut[k];
@@ -7066,4 +7544,23 @@ try {
  *    来客口径与现金账不变，集成组无需新增接线，
  *    save.js 不用改，存档格式仍为 1。注意 v269 体积/
  *    键数/条目形状断言需按新口径同步（归档键 24→25、
- *    ranges 条目 3 格→11 格、体积界放宽）。 */
+ *    ranges 条目 3 格→11 格、体积界放宽）。
+ * 17) 海外归档明细存成文件（v2.71）：按店抄、只读，
+ *    新增全局 overseasStoreArchiveExport(storeId,
+ *    'csv'|'text') / overseasStoreArchiveDownloadFile
+ *    (storeId, format, dateStr?) /
+ *    overseasDownloadStoreArchive(storeId, format,
+ *    opts?)（亦挂 GAME.sel 同名；店卡按钮走
+ *    GAME.mut.overseas.downloadStoreArchive /
+ *    showStoreArchiveExport，只读不动账，挂 mut 是为
+ *    了宿主照旧重渲染并显示失败明说）。逐轮（最近
+ *    至多 48 轮）起止/走完作罢没走完/花费/提前/来
+ *    客对照、更早合起来的一段（olderRange 明细）、
+ *    早先没记下日子的几轮、全部轮次总数各列一行，
+ *    数与 episodeArchive 只读出口对平；旧档没记下
+ *    的标暂无不反推；没收进累计的店表格只有表头、
+ *    文字明说空着。表格带防乱码头、逗号引号换行转
+ *    义，文件名带店名与游戏内日子；存不了明说请整
+ *    段复制（店卡导出按钮摆出来复制），记录不动。
+ *    无新增落键字段、不扣钱、不改档，集成组无需新
+ *    增接线，save.js 不用改，存档格式仍为 1。 */

@@ -1921,7 +1921,7 @@ function fdr2TransferFamilyEquity(pct, opts) {
    * 明是亲政时办的；关着时照旧不记。 */
   var _famConfirmMode = null;
   try {
-    var _cg = fdr2BackstageMajorGate('equity', _famAmtYuan);
+    var _cg = _fdr2MajorGateProbe('equity', _famAmtYuan);
     if (_cg && _cg.founderMustDecide && opts && opts.founderConfirmed) {
       _famConfirmMode = 'backstage';
     } else if (_cg && !_cg.backstageOn && _cg.major &&
@@ -4223,6 +4223,27 @@ function _fdr2MajorMattersView(succ) {
       : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
   };
 }
+/* 改线复盘记账：董事会改过大事金额线之后，退居二线时
+ * 大事拦到你面前、送来核对没到新线当日常事代行，都往
+ * 董事会那笔复盘账上记一次（只记次数、类别、金额档，
+ * 不改变拦不拦的判定与说法）。没改过线、董事会那份不
+ * 在场，一概不记。自己核对清单、记确认记录前的复核走
+ * _fdr2MajorGateProbe，不算真拦下、不记账，免得自检把
+ * 复盘账刷花。 */
+var _fdr2MajorGateProbeDepth = 0;
+function _fdr2NoteMajorLineEvent(outcome, kind, amountYuan) {
+  if (_fdr2MajorGateProbeDepth > 0) return;
+  try {
+    if (typeof gvNoteMajorLineGateEvent === 'function') {
+      gvNoteMajorLineGateEvent(outcome, kind, amountYuan);
+    }
+  } catch (e) {}
+}
+function _fdr2MajorGateProbe(kind, amountYuan) {
+  _fdr2MajorGateProbeDepth += 1;
+  try { return fdr2BackstageMajorGate(kind, amountYuan); }
+  finally { _fdr2MajorGateProbeDepth -= 1; }
+}
 /* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
  * 退居二线时大事拦下明示须创始人亲手拍板，日常事放行代行。
  * 董事会那道表决守卫只读并排核对，不在这里替它做决定。 */
@@ -4261,6 +4282,7 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
       reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
   }
   if (major) {
+    _fdr2NoteMajorLineEvent('blocked', kind, amount);
     return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
       canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
       reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
@@ -4268,6 +4290,7 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
           : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
         '，不由' + who + '代行，须你亲手拍板' };
   }
+  _fdr2NoteMajorLineEvent('passedDaily', kind, amount);
   return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
     canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
     reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
@@ -4347,7 +4370,7 @@ function fdr2MajorMattersSelfCheck(candidate) {
       : [expectedLine - 1, expectedLine,
          expectedLine + 1];
     probes.forEach(function (amt) {
-      var gate = fdr2BackstageMajorGate(exp.kind, amt);
+      var gate = _fdr2MajorGateProbe(exp.kind, amt);
       var wantMajor = exp.always || amt >= expectedLine;
       if (!gate.ok || gate.kind !== exp.kind ||
           gate.label !== exp.label || gate.major !== wantMajor ||
@@ -4361,13 +4384,13 @@ function fdr2MajorMattersSelfCheck(candidate) {
   });
   /* 或有承诺的四种说法都归到同一条，认不出的不硬猜 */
   ['acceptance', 'guarantee', 'credit', 'framework'].forEach(function (alias) {
-    var gate = fdr2BackstageMajorGate(alias, expectedLine);
+    var gate = _fdr2MajorGateProbe(alias, expectedLine);
     if (!gate.ok || gate.kind !== 'contingent' || !gate.major) {
       problems.push('判定口对不上：「' + alias +
         '」满线时没归到或有承诺那一条大事');
     }
   });
-  var unknown = fdr2BackstageMajorGate('party', expectedLine);
+  var unknown = _fdr2MajorGateProbe('party', expectedLine);
   if (unknown.ok) {
     problems.push('判定口对不上：认不出的类别也放行了，该先说清是哪一类大事');
   }
@@ -4417,6 +4440,9 @@ function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day, mode) {
   if (succ.majorConfirmLog.length > max) {
     succ.majorConfirmLog.splice(0, succ.majorConfirmLog.length - max);
   }
+  /* 退居二线时亲手确认放行的，往董事会改线复盘账上也
+   * 记一次（改过线才记，亲政时办的不算放行、不记）。 */
+  if (recMode === 'backstage') _fdr2NoteMajorLineEvent('confirmed', def.kind, amount);
   return rec;
 }
 /* 各处大事办成后记一笔：类别与清单同一套说法（收购
@@ -4432,7 +4458,7 @@ function fdr2RecordMajorConfirm(kind, amountYuan, note) {
     amountYuan = kind.amountYuan;
     kind = kind.kind;
   }
-  var gate = fdr2BackstageMajorGate(kind, amountYuan);
+  var gate = _fdr2MajorGateProbe(kind, amountYuan);
   if (!gate.ok) return { ok: false, reason: gate.reason };
   var mode = null;
   if (gate.founderMustDecide) {
