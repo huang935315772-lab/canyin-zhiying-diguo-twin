@@ -808,6 +808,14 @@ var QA_PARAMS = {
   recheckCost: 1000,         /* 整改后请人复查的花费 */
   recallDeadlineDays: 3,     /* 真实召回要在几天内把货收回来 */
   recallPassRate: 85,        /* 召回完成率到这个数才算按时收尾 */
+  /* v2.73 食安口碑进外卖平台：口碑满分 100 为平常，掉 1 分平台上
+   * 愿意点开咱们店的人少约 0.4%，最多压到八成二（口碑 55 分及
+   * 以下封顶）。只经 qaPlatformFactor 一处进平台曝光，堂食那边
+   * 召回降的门店评分是另一笔，不在这里重复算；没出过事、口碑
+   * 没掉时恒为 1，开局数字不变。口碑靠按时收尾召回、拿到证书
+   * 往回涨，平台那边的人气跟着回来。 */
+  repPlatformSlope: 0.004,
+  repPlatformFloor: 0.82,
   fixByLevel: {              /* 问题单整改：花多少钱、改几天 */
     '一般': { cost: 2000, days: 2 },
     '较重': { cost: 6000, days: 4 },
@@ -1188,6 +1196,16 @@ function qaStats() {
       .reduce((m, r) => Math.max(m, r.score), 0),
   };
 }
+/* v2.73 食安口碑 → 外卖平台人气（单一出口）：只读现有口碑分，
+ * 不落键、不改分。平台域 platExposureOf 只乘这一个值；没建过
+ * 质量安全账、口碑还是满分时恒为 1。 */
+function qaPlatformFactor() {
+  if (!_qaHasState()) return 1;
+  const rep = qaState(false).repScore;
+  if (!(typeof rep === 'number' && isFinite(rep)) || rep >= 100) return 1;
+  const f = 1 - (100 - Math.max(0, rep)) * QA_PARAMS.repPlatformSlope;
+  return Math.round(Math.max(QA_PARAMS.repPlatformFloor, f) * 1000) / 1000;
+}
 function qaIssues() { qaTick(); return qaState(false).issues.slice(); }
 function qaFixIssue(issueId) {
   qaTick();
@@ -1300,7 +1318,7 @@ function qaStartRecall(categoryId) {
     units: quote.units, score: null, rate: null, onTime: null, repHit: repHit };
   st.recalls.unshift(rec);
   _qaTask(quote.name + '批次召回收尾', rec.dueDay, { qaRecallId: rec.id });
-  _qaFeed('一批' + quote.name + '查出问题，周敏当场拍板召回：' + quote.units + ' 份全部下架，退款 ' + _qaMoney(quote.refund) + '、赔偿 ' + _qaMoney(quote.comp) + ' 已付出去。客人们有点慌，口碑掉了 ' + repHit + ' 分（现 ' + st.repScore + ' 分），' + QA_PARAMS.recallDeadlineDays + ' 天内要把货收干净。');
+  _qaFeed('一批' + quote.name + '查出问题，周敏当场拍板召回：' + quote.units + ' 份全部下架，退款 ' + _qaMoney(quote.refund) + '、赔偿 ' + _qaMoney(quote.comp) + ' 已付出去。客人们有点慌，口碑掉了 ' + repHit + ' 分（现 ' + st.repScore + ' 分），外卖平台上愿意点开咱们店的人也跟着少了；' + QA_PARAMS.recallDeadlineDays + ' 天内要把货收干净，口碑才能往回补。');
   _qaToast('已召回 ' + quote.name + '：下架 ' + quote.units + ' 份，退款赔偿物流共花 ' + _qaMoney(quote.total) + '，口碑掉 ' + repHit + ' 分。' + QA_PARAMS.recallDeadlineDays + ' 天内收尾。');
   return { ok: true, recall: rec, quote: quote, cost: quote.total, repHit: repHit, dueDay: rec.dueDay };
 }
@@ -1458,7 +1476,10 @@ function renderFoodSafety(el, B, dept) {
     (benefits.certCount
       ? '现在手里有 ' + benefits.certCount + ' 张证，团餐和加盟客户每 30 天多下约 ' + _qaMoney(benefits.trustIncome30d) + ' 的单，监管飞检大约每 ' + benefits.flyIntervalDays + ' 天才来一次' + (benefits.benefitEarned ? '，到今天好处已落账 ' + _qaMoney(benefits.benefitEarned) : '') + '。'
       : '还没拿到证，团餐和加盟客户总要多问几句，监管飞检大约每 ' + benefits.flyIntervalDays + ' 天就来一次。') +
-    '眼下口碑 ' + stats.repScore + ' 分，巡检覆盖了 ' + stats.coveredStores + ' / ' + stats.storeCount + ' 家店，问题单关闭率 ' + stats.closureRate + '%。</div>';
+    '眼下口碑 ' + stats.repScore + ' 分，巡检覆盖了 ' + stats.coveredStores + ' / ' + stats.storeCount + ' 家店，问题单关闭率 ' + stats.closureRate + '%。' +
+    (qaPlatformFactor() < 1
+      ? '口碑还没补回来，外卖平台上愿意点开咱们店的人比平常少约 ' + Math.round((1 - qaPlatformFactor()) * 100) + '%，把召回收干净、把证拿到手，口碑涨回来，人气也跟着回来。'
+      : '口碑是满的，外卖平台上的人气没受影响。') + '</div>';
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>两条认证线</h4>' +
     certs.map(v => {
       let action = '';

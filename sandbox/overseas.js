@@ -220,6 +220,15 @@
  *     旧档当时没记下的标暂无，不反推；还没收进累计
  *     的店存出来只有表头、明说空着。存文件不花钱、
  *     不改记录、不落新键，存不了明说、请整段复制。
+ * 23) 海外归档明细几家合起来带走（v2.72，v2.73
+ *     扩围）：现有几家店加正在筹备还没开业的那家，
+ *     逐家分段抄成一份，带店名、市场与眼下怎么样，
+ *     每家行与话走单店同一支逐行对平。v2.73 起早先
+ *     关了、已经留档的那几家也算在里面（排在前面，
+ *     已关店明示，关店日子记下的写明、没记下的标
+ *     暂无不反推）；还没收进累计的、还没开业的占
+ *     一行/一段明说空着，不跳过。只读不花钱、记录
+ *     不动，存不了文件明说整段复制留底。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -1342,11 +1351,13 @@ function _ovStandingArchiveView(archive) {
     text: text, summaryText: text };
 }
 
-/* ---- 海外归档明细存成一份文件带走（v2.71，v2.72 扩围） ----
+/* ---- 海外归档明细存成一份文件带走（v2.71，v2.72、v2.73 扩围） ----
  * 按店抄：店卡本来就是一家店一张卡、归档也是一家店
  * 一本账，抄哪家就只抄哪家；v2.72 另可把现有几家店
- * 合起来抄一份，逐家分段、带店名与市场，数走单店同
- * 一支对平，空店与还没开业的也逐家列明，不混账。
+ * 合起来抄一份，v2.73 起早先关了留档的那几家也合
+ * 进来，逐家分段、带店名与市场，数走单店同一支对
+ * 平，空店与还没开业的也逐家列明，不混账。单店抄
+ * 按店号也能抄到早先留档的那家，只读不改记录。
  * 抄的内容只读归档里已经记下的数，与店卡归档那段
  * 话同一口径对平：记下日子的最近几轮逐轮列（起止
  * 日子、走完/作罢/没走完、花费、提前天数、来客对
@@ -1362,6 +1373,9 @@ function _ovStandingArchiveView(archive) {
  * 与文件名，谁都能测；真存的那支才碰存文件的本事。 */
 function _ovCsvCell(text) {
   var s = String(text == null ? '' : text);
+  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；数字本身（含负数）照旧。 */
+  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function _ovArchiveStatusText(completed, interrupted, unfinished) {
@@ -1557,6 +1571,16 @@ function overseasStoreArchiveExport(storeId, format) {
   var store = null;
   if (storeId) {
     store = o ? _ovFindStore(o, storeId) : null;
+    if (!store && o && Array.isArray(o.storeHistory)) {
+      /* 早先关了留档的那家也照单店口径抄（v2.73）：
+       * 只在抄归档明细时认它，关店、暂停那些事仍只认
+       * 现有几家店，不拿留档的店再动。 */
+      for (var hi = 0; hi < o.storeHistory.length; hi++) {
+        var hs = o.storeHistory[hi];
+        if (hs && typeof hs === 'object' && !Array.isArray(hs) &&
+            hs.id === storeId) { store = hs; break; }
+      }
+    }
     if (!store) {
       return { ok: false,
         reason: '没找到这家海外店，这份归档明细先不抄，记录本身不动。' };
@@ -1764,33 +1788,76 @@ function overseasDownloadStoreArchive(storeId, format, opts) {
   return out;
 }
 
-/* ---- 几家海外店归档明细合起来带走（v2.72） ----
- * 现有海外店（至多三家在开着，关了留档的也在里面）
- * 加上正在筹备、还没开业的那一家，逐家分段抄成一
- * 份：每家的行与话都走单店同一支，数与逐家下载的
- * 那份逐行对平，只在表格里多一列市场、文字里每段
- * 抬头带店名、市场与眼下怎么样。还没收进累计的店
- * 与还没开业的那家不跳过，表格里占一行、文字里占
- * 一段明说空着；旧档当时没记下的照单店口径标暂
- * 无，不往回推。一家都没有时表格只有表头、文字明
- * 说是空的。只读：不花钱、不改记录、不落新键；存
+/* ---- 几家海外店归档明细合起来带走（v2.72，v2.73 扩围） ----
+ * 早先关了、已经留档的那几家（排在前面），加上现有
+ * 海外店（至多三家在开着，关了留档的也在里面）与正
+ * 在筹备、还没开业的那一家，逐家分段抄成一份：每家
+ * 的行与话都走单店同一支，数与逐家下载的那份逐行对
+ * 平，只在表格里多一列市场、文字里每段抬头带店名、
+ * 市场与眼下怎么样。早先留档的那几家是整家店留档，
+ * 收进累计的明细还在账里，照单店口径抄；已关店明
+ * 示，关店日子记下的写明、没记下的标暂无，不往回
+ * 推。还没收进累计的店与还没开业的那家不跳过，表格
+ * 里占一行、文字里占一段明说空着；旧档当时没记下的
+ * 照单店口径标暂无。一家都没有时表格只有表头、文字
+ * 明说是空的。只读：不花钱、不改记录、不落新键；存
  * 不了文件明说，请整段复制留底。 */
 function _ovStoresArchiveSegments(o) {
   var segments = [];
-  _ovStores(o).forEach(function (store) {
+  /* 店号记账用没底子的对象：旧档店号写成 constructor 这类
+   * 字样时，也不当成已经抄过、不漏店。 */
+  var seenIds = Object.create(null);
+  var pushStore = function (store, history) {
     if (!store || typeof store !== 'object' ||
         Array.isArray(store)) return;
+    /* 同一家店只抄一遍：留档里与现有几家重了号的，
+     * 以现有那家为准，不双计。 */
+    if (store.id) {
+      if (seenIds[store.id]) return;
+      seenIds[store.id] = true;
+    }
     var market = _ovMarket(store.marketId);
     var data = _ovStoreArchiveExportData(store);
+    var closedDay = _ovNum(store.closedDay) != null
+      ? Math.floor(store.closedDay) : null;
+    var statusText;
+    if (history && store.status === 'closed') {
+      statusText = '已经关店，账留档' +
+        (closedDay != null
+          ? '，第 ' + closedDay + ' 天关店'
+          : '，关店日子暂无');
+    } else if (history) {
+      statusText = '早先留档' +
+        (store.status === 'open' ? '，留档时正在营业'
+          : store.status === 'paused' ? '，留档时暂停营业'
+          : '，眼下怎么样暂无');
+    } else {
+      statusText = store.status === 'open' ? '正在营业'
+        : store.status === 'paused' ? '暂停营业'
+        : store.status === 'closed' ? '已经关店，账留档'
+        : '眼下怎么样暂无';
+    }
     segments.push({
       storeId: store.id || null, label: data.label,
       marketName: market ? market.name : null,
-      status: store.status || null,
-      statusText: store.status === 'open' ? '正在营业'
-        : store.status === 'paused' ? '暂停营业'
-        : store.status === 'closed' ? '已经关店，账留档'
-        : '眼下怎么样暂无',
+      status: store.status || null, statusText: statusText,
+      history: !!history, closedDay: closedDay,
       unopened: false, empty: !data.view, data: data });
+  };
+  /* 早先的排前面，现有几家接着，筹备中的最后。 */
+  var historyStores = (o && Array.isArray(o.storeHistory))
+    ? o.storeHistory : [];
+  var currentStores = _ovStores(o);
+  var currentIds = Object.create(null);
+  currentStores.forEach(function (store) {
+    if (store && store.id) currentIds[store.id] = true;
+  });
+  historyStores.forEach(function (store) {
+    if (store && store.id && currentIds[store.id]) return;
+    pushStore(store, true);
+  });
+  currentStores.forEach(function (store) {
+    pushStore(store, false);
   });
   if (o && o.prep && typeof o.prep === 'object' &&
       _ovPrepActive(o)) {
@@ -1804,6 +1871,7 @@ function _ovStoresArchiveSegments(o) {
         ? '筹备完成，待择日开业'
         : prep.status === 'paused' ? '筹备暂停着，还没开业'
         : '正在筹备，还没开业',
+      history: false, closedDay: null,
       unopened: true, empty: true,
       data: _ovStoreArchiveExportData(null) });
   }
@@ -1812,6 +1880,13 @@ function _ovStoresArchiveSegments(o) {
 function _ovStoresArchiveEmptyNote(seg) {
   if (seg.unopened) {
     return seg.statusText + '，没有赶信誉的轮次，这一段是空的。';
+  }
+  if (seg.history && seg.status === 'closed') {
+    return '这家店早先已经关了，账留档' +
+      (seg.closedDay != null
+        ? '，第 ' + seg.closedDay + ' 天关店'
+        : '，关店日子暂无') +
+      '，还没有收进累计的赶信誉轮次，这一段是空的。';
   }
   return (seg.status === 'closed' ? '这家店已经关了，' : '这家店') +
     '还没有收进累计的赶信誉轮次，这一段是空的。';
@@ -1833,10 +1908,12 @@ function overseasStoresArchiveExport(format) {
   var rows = [];
   var count = 0, archiveRowCount = 0;
   var emptyCount = 0, unopenedCount = 0, storeCount = 0;
+  var historyCount = 0;
   segments.forEach(function (seg) {
     count += seg.data.count;
     archiveRowCount += seg.data.rows.length;
     if (seg.empty) emptyCount += 1;
+    if (seg.history) historyCount += 1;
     if (seg.unopened) unopenedCount += 1;
     else storeCount += 1;
     if (seg.data.rows.length) {
@@ -1867,7 +1944,7 @@ function overseasStoresArchiveExport(format) {
       (count ? '、合起来 ' + count + ' 轮' : '') + '）'];
     if (!segments.length) {
       textLines.push('眼下还没有海外店，也没有正在筹备的' +
-        '海外店，这份是空的。');
+        '海外店，早先也没有关了留档的海外店，这份是空的。');
     }
     segments.forEach(function (seg) {
       textLines.push('');
@@ -1891,6 +1968,7 @@ function overseasStoresArchiveExport(format) {
     ok: true, format: fmt,
     storeCount: storeCount, segmentCount: segments.length,
     unopenedCount: unopenedCount, emptyCount: emptyCount,
+    historyCount: historyCount,
     count: count,
     rowCount: segments.length ? rows.length : 0,
     archiveRowCount: archiveRowCount,
@@ -1900,22 +1978,30 @@ function overseasStoresArchiveExport(format) {
     stores: segments.map(function (seg) {
       return { storeId: seg.storeId, storeLabel: seg.label,
         marketName: seg.marketName, status: seg.status,
-        statusText: seg.statusText, unopened: seg.unopened,
+        statusText: seg.statusText, history: seg.history,
+        closedDay: seg.closedDay, unopened: seg.unopened,
         empty: seg.empty, count: seg.data.count,
         archiveRowCount: seg.data.rows.length };
     }),
     note: !segments.length
-      ? '眼下还没有海外店，也没有正在筹备的海外店，这份' +
+      ? '眼下还没有海外店，也没有正在筹备的海外店，早先' +
+        '也没有关了留档的海外店，这份' +
         (fmt === 'csv' ? '只有表头' : '是空的') +
         '。抄这份不花钱，记录本身不动。'
       : !archiveRowCount
         ? '抄好了：这' + segWord +
           '还没有收进累计的赶信誉轮次，逐家列明了哪家还空着' +
           (unopenedCount ? '、哪家还没开业' : '') +
+          (historyCount
+            ? '，早先关了留档的 ' + historyCount + ' 家也算在里面'
+            : '') +
           '，整段复制就能留底。抄这份不花钱，记录本身不动。'
         : '抄好了：这' + segWord + '收进累计的' +
           (count ? '共 ' + count + ' 轮' : '账') +
           '都在里面，逐家分开列' +
+          (historyCount
+            ? '，早先关了留档的 ' + historyCount + ' 家也算在里面'
+            : '') +
           (emptyCount
             ? '，其中 ' + emptyCount +
               ' 家还没有收进累计或还没开业，也逐家列明了'
@@ -1948,6 +2034,7 @@ function overseasStoresArchiveDownloadFile(format, dateStr) {
     ok: true, format: exp.format,
     storeCount: exp.storeCount, segmentCount: exp.segmentCount,
     unopenedCount: exp.unopenedCount, emptyCount: exp.emptyCount,
+    historyCount: exp.historyCount,
     count: exp.count, rowCount: exp.rowCount,
     archiveRowCount: exp.archiveRowCount,
     filename: '海外店-赶信誉归档明细-' +
@@ -1961,11 +2048,15 @@ function overseasStoresArchiveDownloadFile(format, dateStr) {
       ? '这' + _ovCountWord(exp.segmentCount) + '家店收进累计的' +
         (exp.count ? '共 ' + exp.count + ' 轮' : '明细') +
         '合起来存成一份文件带走，逐家分开列' +
+        (exp.historyCount
+          ? '，早先关了留档的 ' + exp.historyCount + ' 家也算在里面'
+          : '') +
         (exp.emptyCount
           ? '，还没有收进累计的、还没开业的也逐家列明'
           : '') +
         '；存文件不花钱，记录本身不动。'
-      : '眼下还没有海外店，也没有正在筹备的海外店，这份文件' +
+      : '眼下还没有海外店，也没有正在筹备的海外店，早先' +
+        '也没有关了留档的海外店，这份文件' +
         (isCsv ? '只有表头' : '是空的') +
         '；存文件不花钱，记录本身不动。',
   };
@@ -1980,6 +2071,7 @@ function overseasDownloadStoresArchive(format, opts) {
     format: file.format,
     storeCount: file.storeCount, segmentCount: file.segmentCount,
     unopenedCount: file.unopenedCount, emptyCount: file.emptyCount,
+    historyCount: file.historyCount,
     count: file.count, rowCount: file.rowCount,
     archiveRowCount: file.archiveRowCount,
     filename: file.filename, content: file.content,
@@ -1997,8 +2089,13 @@ function overseasDownloadStoresArchive(format, opts) {
       '家店收进累计的' +
       (file.count ? '共 ' + file.count + ' 轮' : '明细') +
       '已经合起来存成「' + file.filename +
-      '」带走，逐家分开列。存文件不花钱，记录本身不动。'
+      '」带走，逐家分开列' +
+      (file.historyCount
+        ? '，早先关了留档的 ' + file.historyCount + ' 家也算在里面'
+        : '') +
+      '。存文件不花钱，记录本身不动。'
     : '存好了：眼下还没有海外店，也没有正在筹备的海外店，' +
+      '早先也没有关了留档的海外店，' +
       '「' + file.filename + '」' +
       (file.format === 'csv' ? '只有表头' : '是空的') +
       '。存文件不花钱，记录本身不动。';
@@ -2799,7 +2896,29 @@ function _ovHeal(o) {
   }
   if (!Array.isArray(o.storeHistory)) o.storeHistory = [];
   o.storeHistory = o.storeHistory.filter(function (e) {
-    return e && typeof e === 'object' && _ovMarket(e.marketId);
+    return e && typeof e === 'object' && !Array.isArray(e) &&
+      _ovMarket(e.marketId);
+  });
+  /* 早先留档的那几家（v2.73）：整家店留档，赶信誉小账
+   * 还在账里；旧档里小账轮次超了留存上限、还没折进累
+   * 计的，照现有几家店同一口径折进去，免得合并抄归档
+   * 明细时把这几轮漏掉。只折这一项，它别的账不动；没
+   * 超上限、没做过活动的不补键。 */
+  o.storeHistory.forEach(function (hs) {
+    var _hb = hs.debtReputationBoosts;
+    if (!_hb || typeof _hb !== 'object' || Array.isArray(_hb)) return;
+    var _hState = _ovReputationBoostState(hs);
+    var _hCap = OVERSEAS_DEBT_PARAMS.reputationEpisodeCap;
+    if (_hState.episodes.length <= _hCap) return;
+    var _hFolded = _hState.episodes.slice(
+      0, _hState.episodes.length - _hCap);
+    var _hArchive = _ovEpisodeArchiveFold(
+      _hState.episodeArchive, _hFolded, _ovDay(), hs.status);
+    _hArchive = _ovEpisodeArchivePrune(_hArchive, _hState.records);
+    _hb.episodes = _hState.episodes.slice(_hFolded.length);
+    if (_ovEpisodeArchiveHas(_hArchive)) {
+      _hb.episodeArchive = _hArchive;
+    }
   });
   if (!Array.isArray(o.log)) o.log = [];
   o.log = o.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
@@ -6931,20 +7050,27 @@ function overseasHTML() {
     }
   }
 
-  /* 几家店的归档明细合起来带走（v2.72）：两家以上
-   * （含正在筹备还没开业的那家）才摆这一段，逐家分
-   * 开列，还没收进累计的、还没开业的也逐家列明。存
-   * 文件不花钱、记录本身不动，存不了明说整段复制。 */
+  /* 几家店的归档明细合起来带走（v2.72，v2.73 扩围）：
+   * 两家以上（含正在筹备还没开业的那家、早先关了留
+   * 档的那几家）才摆这一段；只剩早先留档的一家时也
+   * 摆，免得那家的明细没处带走。逐家分开列，还没收
+   * 进累计的、还没开业的也逐家列明。存文件不花钱、
+   * 记录本身不动，存不了明说整段复制。 */
   var _segAll = _ovStoresArchiveSegments(_ovPeek());
-  if (_segAll.length >= 2) {
+  var _segHistory = _segAll.filter(function (seg) {
+    return seg.history;
+  }).length;
+  if (_segAll.length >= 2 || _segHistory >= 1) {
     var _segRows = 0, _segEmpty = 0, _segUnopened = 0;
     _segAll.forEach(function (seg) {
       _segRows += seg.data.rows.length;
       if (seg.empty) _segEmpty += 1;
       if (seg.unopened) _segUnopened += 1;
     });
-    h += '<h4>' + _ovCountWord(_segAll.length) +
-      '家海外店的归档明细合起来带走</h4>';
+    h += '<h4>' + (_segAll.length >= 2
+      ? _ovCountWord(_segAll.length) +
+        '家海外店的归档明细合起来带走'
+      : '早先关了的海外店归档明细带走') + '</h4>';
     h += '<p>' + _segAll.map(function (seg) {
         return _ovEsc(seg.label) + '（' +
           _ovEsc(seg.marketName || '市场暂无') + '，' +
@@ -6956,6 +7082,10 @@ function overseasHTML() {
         : '眼下都还没有收进累计的赶信誉轮次，合起来存出来' +
           '会逐家列明哪家还空着' +
           (_segUnopened ? '、哪家还没开业' : '') + '。') +
+      (_segHistory
+        ? '早先关了留档的 ' + _segHistory +
+          ' 家也算在里面，已关店的逐家写明。'
+        : '') +
       (_segRows && _segEmpty
         ? '其中还没有收进累计的、还没开业的也逐家列明，不会漏掉。'
         : '') +
@@ -7894,4 +8024,21 @@ try {
  *    名带游戏内日子，表格带防乱码头，存不了明说请
  *    整段复制。无新增落键字段、不扣钱、不改档，集
  *    成组无需新增接线，save.js 不用改，存档格式仍
- *    为 1。 */
+ *    为 1。
+ * 19) 海外合并导出扩围（v2.73）：早先关了、已经移
+ *    入 storeHistory 留档的那几家纳入几家合起来抄
+ *    的那一份，排在现有几家前面，逐家分段带店名、
+ *    市场与状态（已关店明示，关店日子记下的写明、
+ *    没记下的标暂无不反推）；留档的是整家店对象，
+ *    debtReputationBoosts.episodeArchive 明细完整
+ *    还在（旧档小账超上限还没折的，_ovHeal 照现有
+ *    店口径只折这一项），每家行与话走单店同一支逐
+ *    行对平，单店抄
+ *    按店号也能抄到留档那家（只读，关店/暂停等动
+ *    作仍只认现有几家）。还没收进累计的留档店占一
+ *    行/一段明说空着；同店号与现有几家重了的只抄
+ *    现有那家，不双计。合并出口增 historyCount 与
+ *    每家 history/closedDay。界面入口：两家以上或
+ *    有留档店时摆，文案明示留档的算在里面。无新增
+ *    落键字段、不扣钱、不改档，集成组无需新增接
+ *    线，save.js 不用改，存档格式仍为 1。 */

@@ -229,7 +229,7 @@ test('详情卡：设计入口齐全、报价随样子写清、文案无实现�
 test('结账客单钩子在 sim 三处（聚合/聚合流/逐客），守卫调用未设计恒 1', () => {
   const sim = fs.readFileSync(path.join(SB, 'sim.js'), 'utf8');
   const hits = sim.split('storeDesignTicketFactor').length - 1;
-  expect(hits).toBe(6); // 每处守卫 typeof + 调用各一次
+  expect(hits).toBe(6); // 切片环境解析 typeof + 引用各一次，两处切片外回退守卫 typeof + 调用各一次；第三处走环境引用
   const cust2 = fs.readFileSync(path.join(SB, 'customer', 'cust2.js'), 'utf8');
   expect(cust2).toContain('storeDesignTrafficFactor');
   const cust = fs.readFileSync(path.join(SB, 'customer', 'customers.js'), 'utf8');

@@ -1284,3 +1284,140 @@ function immStoreOpsClick(action, storeId, arg) {
   try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
   return r;
 }
+
+/* ---------- v2.73 界面手感：按压反馈 · 待办角标 · 数字变化 ----------
+ * 纯视觉层，不读不写经营状态、不改任何入口与绑定：
+ *  1) 按钮按下去有回弹，底部卡片悬停微微抬起，左导航悬停向右探一点；
+ *  2) 待办为零时红角标收起，有新待办时角标跳一下，顶栏铃铛同步挂数；
+ *  3) 今日营收/订单/客流数字变了闪一下金光，涨跌一眼能分。
+ * 样式只注入一次；观察只盯角标与四个数字的文字变化，不回写它们，
+ * 不会自己触发自己。系统开了「减少动态」就全部静止。 */
+var UI_POLISH_CSS = [
+  'button:active:not(:disabled){transform:translateY(1px) scale(.98);filter:brightness(1.12)}',
+  'button:disabled{opacity:.45;cursor:not-allowed}',
+  '#rail button:hover{transform:translateX(2px)}',
+  '#rail button:active:not(:disabled){transform:translateX(2px) scale(.97)}',
+  '.bcard{transition:border-color .2s ease,box-shadow .2s ease,transform .2s ease}',
+  '.bcard:hover{border-color:rgba(245,200,107,.45);box-shadow:0 10px 28px rgba(1,4,10,.45),0 0 0 1px rgba(245,200,107,.12);transform:translateY(-2px)}',
+  '#immBell{position:relative}',
+  '.uiBellBadge{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#E5484D;color:#fff;font-size:10px;font-weight:900;line-height:16px;text-align:center;box-shadow:0 0 10px rgba(229,72,77,.55);pointer-events:none}',
+  '@keyframes uiBadgePop{0%{transform:scale(1)}40%{transform:scale(1.45)}100%{transform:scale(1)}}',
+  '.ui-badge-pop{animation:uiBadgePop .45s ease}',
+  '@keyframes uiNumUp{0%{color:#FFD98A;text-shadow:0 0 14px rgba(245,200,107,.85)}100%{text-shadow:none}}',
+  '@keyframes uiNumDown{0%{color:#FF9A8A;text-shadow:0 0 14px rgba(229,72,77,.7)}100%{text-shadow:none}}',
+  '.ui-num-up{animation:uiNumUp .65s ease}',
+  '.ui-num-down{animation:uiNumDown .65s ease}',
+  '@media (prefers-reduced-motion:reduce){button:active:not(:disabled),#rail button:hover,#rail button:active:not(:disabled),.bcard:hover{transform:none}.ui-badge-pop,.ui-num-up,.ui-num-down{animation:none}}'
+].join('\n');
+
+/* 角标显隐口径：零收起，正数挂数，读不出数也收起（不编数）。 */
+function uiBadgeState(text) {
+  var n = parseInt(String(text == null ? '' : text).replace(/[^0-9-]/g, ''), 10);
+  if (isNaN(n) || n <= 0) return { show: false, count: 0, label: '' };
+  return { show: true, count: n, label: n > 99 ? '99+' : String(n) };
+}
+/* 数字文字取值：¥97,186 / 8.1 / 0.018% 都能读；读不出返回 null。 */
+function uiParseNum(text) {
+  var m = /-?[0-9][0-9,]*(\.[0-9]+)?/.exec(String(text == null ? '' : text));
+  if (!m) return null;
+  var n = parseFloat(m[0].replace(/,/g, ''));
+  return isNaN(n) ? null : n;
+}
+
+var _uiPolishInstalled = false;
+function uiInstallPolish() {
+  if (_uiPolishInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiPolishStyle')) { _uiPolishInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiPolishStyle';
+    style.textContent = UI_POLISH_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiPolishInstalled = true;
+
+  var prevTodo = null;
+  function syncBadges(pop) {
+    try {
+      var todo = document.getElementById('bkTodoBadge');
+      var st = uiBadgeState(todo ? todo.textContent : '');
+      if (todo) {
+        todo.style.display = st.show ? '' : 'none';
+        if (pop && st.show && prevTodo !== null && st.count > prevTodo && todo.classList) {
+          todo.classList.remove('ui-badge-pop');
+          void todo.offsetWidth;
+          todo.classList.add('ui-badge-pop');
+        }
+      }
+      var bell = document.getElementById('immBell');
+      if (bell) {
+        var tag = bell.querySelector ? bell.querySelector('.uiBellBadge') : null;
+        if (st.show) {
+          if (!tag) {
+            tag = document.createElement('span');
+            tag.className = 'uiBellBadge';
+            bell.appendChild(tag);
+          }
+          tag.textContent = st.label;
+          tag.style.display = '';
+          if (pop && prevTodo !== null && st.count > prevTodo && tag.classList) {
+            tag.classList.remove('ui-badge-pop');
+            void tag.offsetWidth;
+            tag.classList.add('ui-badge-pop');
+          }
+          bell.title = '待办 ' + st.count + ' 件';
+        } else {
+          if (tag) tag.style.display = 'none';
+          bell.title = '待办';
+        }
+      }
+      prevTodo = st.count;
+      var ev = document.getElementById('evBadge');
+      if (ev) ev.style.display = uiBadgeState(ev.textContent).show ? '' : 'none';
+    } catch (e) {}
+  }
+
+  var numPrev = {}, numLast = {};
+  function watchNum(id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    numPrev[id] = uiParseNum(el.textContent);
+    if (typeof MutationObserver !== 'function') return;
+    new MutationObserver(function () {
+      try {
+        var now = uiParseNum(el.textContent);
+        var before = numPrev[id];
+        numPrev[id] = now;
+        if (now === null || before === null || now === before) return;
+        var t = Date.now();
+        if (numLast[id] && t - numLast[id] < 2500) return;
+        numLast[id] = t;
+        var cls = now > before ? 'ui-num-up' : 'ui-num-down';
+        el.classList.remove('ui-num-up', 'ui-num-down');
+        void el.offsetWidth;
+        el.classList.add(cls);
+        setTimeout(function () { try { el.classList.remove(cls); } catch (e) {} }, 700);
+      } catch (e) {}
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+  }
+
+  function arm() {
+    syncBadges(false);
+    if (typeof MutationObserver === 'function') {
+      ['bkTodoBadge', 'evBadge'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) new MutationObserver(function () { syncBadges(true); })
+          .observe(el, { childList: true, characterData: true, subtree: true });
+      });
+    }
+    ['bkRev', 'bkOrd', 'bkFlow', 'cpOurRev'].forEach(watchNum);
+  }
+  try {
+    if (document.readyState === 'loading' && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', arm);
+    } else arm();
+  } catch (e) {}
+  return true;
+}
+try { uiInstallPolish(); } catch (e) {}

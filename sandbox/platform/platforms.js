@@ -1343,8 +1343,16 @@ function platExposureOf(f, day) {
    * 移除后回升）同样真实进曝光。 */
   var dispatch = PLAT_PARAMS.dispatchTiers[platDispatchTier(f.platformId)];
   var ratingFactor = platClamp(1 + ((typeof f.rating === 'number' ? f.rating : PLAT_PARAMS.neutralRating) - PLAT_PARAMS.neutralRating) * 0.1, 0.9, 1.05);
+  /* v2.73 食安口碑进平台人气：只乘 qaPlatformFactor() 这一截
+   * （口碑满分或质量安全那边没出过事恒为 1，封顶见 cross.js）。
+   * 平台评分是客人给这家线上店打的分，与食安口碑是两回事，
+   * 各乘一次不重复；曝光的两个去处（总单量与渠道分流）都读
+   * 这里算出的 f.exposure，不再另乘。 */
+  var qaF = 1;
+  try { if (typeof qaPlatformFactor === 'function') qaF = qaPlatformFactor(); } catch (e) { qaF = 1; }
+  if (!(qaF > 0) || !isFinite(qaF)) qaF = 1;
   var v = band * platCampaignFactor(f.platformId, day) * platBidFactor(f.platformId, day) * platDualPriceFactor(f.platformId)
-    * (dispatch ? dispatch.exposureFactor : 1) * ratingFactor;
+    * (dispatch ? dispatch.exposureFactor : 1) * ratingFactor * qaF;
   var c = platActiveContract(f.platformId);
   if (c && day <= (c.supportUntil || 0)) v *= PLAT_PARAMS.newStoreSupportFactor;
   return Math.round(v * 1000) / 1000;
@@ -2089,7 +2097,12 @@ function platStorefrontHTML(storeId) {
   var day = platDay();
   var fs = st.storefronts.filter(function (f) { return f.storeId === storeId; });
   if (!fs.length) return '<div style="font-size:12px;color:var(--mut);font-weight:700">这家店还没有线上店，先在配送管理中心的平台运营里谈入驻。</div>';
-  return fs.map(function (f) {
+  var qaF = 1;
+  try { if (typeof qaPlatformFactor === 'function') qaF = qaPlatformFactor(); } catch (e) { qaF = 1; }
+  var qaNote = (qaF > 0 && qaF < 1)
+    ? '<div style="font-size:12px;color:#F5C86B;font-weight:700">食安口碑还没补回来，平台上愿意点开咱们店的人比平常少约 ' + Math.round((1 - qaF) * 100) + '%；把召回收干净、把证书拿到手，人气会跟着回来。</div>'
+    : '';
+  return qaNote + fs.map(function (f) {
     var today = st.orders.filter(function (o) { return o.storeId === storeId && o.platformId === f.platformId && o.day === day; });
     var net = today.reduce(function (n, o) { return n + (o.netReceivable || 0); }, 0);
     return '<div class="kvR"><span>' + (PLAT_PROFILES[f.platformId] ? PLAT_PROFILES[f.platformId].name : f.platformId) + ' · ' + f.status + '</span>' +

@@ -21,7 +21,11 @@
  *     暂无不编数。多次改线时，先前每一次的复盘账收进历次
  *     账（majorLineReviewPast，连同眼下这笔至多留最近 20
  *     次），日子、旧线、新线、票数与当时的拦下 / 放行 /
- *     日常事都留着可回看；没通过的改线不添历次。
+ *     日常事都留着可回看；没通过的改线不添历次。历次
+ *     复盘（含最近一次）可下载表格 / 文字两份文件带走
+ *     留底，也可摆出来整段复制，只读不扣钱不改档；历
+ *     次账接近记满时董事会卡明说还剩几次、更早的会被
+ *     顶掉。
  *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
  *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
  *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
@@ -539,6 +543,14 @@ function gvHoldBoardMeeting() {
  * 没立董事会 / 不是重大事项 → 放行（开局零变化）；
  * 立了董事会且是重大事项 → 须有一份已通过、未用过、未过期、金额
  * 够覆盖的同类议案，否则拦下并说清下一步。 */
+function _gvMajorGateHit(kind, amount) {
+  var day = _gvToday();
+  var g = _gvPeek();
+  return (g && Array.isArray(g.proposals) ? g.proposals : []).filter(function (p) {
+    return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
+      p.validUntilDay != null && day <= p.validUntilDay && (p.amount || 0) >= amount;
+  })[0] || null;
+}
 function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
   var def = GV_KINDS[kind];
@@ -547,12 +559,7 @@ function governanceMajorGate(kind, amount) {
     reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
   if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
-  var day = _gvToday();
-  var g = _gvPeek();
-  var hit = (g && Array.isArray(g.proposals) ? g.proposals : []).filter(function (p) {
-    return p && p.kind === kind && p.status === 'approved' && !p.consumedDay &&
-      p.validUntilDay != null && day <= p.validUntilDay && (p.amount || 0) >= amount;
-  })[0] || null;
+  var hit = _gvMajorGateHit(kind, amount);
   if (hit) {
     return { allowed: true, required: true, proposalId: hit.id,
       reason: '董事会已通过「' + hit.title + '」（赞成 ' + hit.approve + '、反对 ' + hit.oppose + '），可以执行。' };
@@ -560,17 +567,23 @@ function governanceMajorGate(kind, amount) {
   return { allowed: false, required: true,
     reason: def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
 }
-/* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。 */
+/* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。
+ * 销的就是核对时命中的那一份本身，不按议案号再找一遍——旧档
+ * 议案号重了时，按号找会销错排在前面的没通过那份，真通过的
+ * 反而能拿去用第二遍。 */
 function gvConsumeMajor(kind, amount) {
+  amount = Math.round(_gvNum(amount) || 0);
   var gate = governanceMajorGate(kind, amount);
   if (!gate.allowed) return { ok: false, reason: gate.reason, required: gate.required };
   if (!gate.required) return { ok: true, required: false, reason: gate.reason };
   var g = _gvEnsure();
-  var p = g.proposals.filter(function (x) { return x && x.id === gate.proposalId; })[0];
-  if (p) p.consumedDay = _gvToday();
-  _gvLog(g, '按董事会通过的「' + (p ? p.title : '') + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
+  var p = _gvMajorGateHit(kind, amount);
+  if (!p) return { ok: false, required: true,
+    reason: '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
+  p.consumedDay = _gvToday();
+  _gvLog(g, '按董事会通过的「' + p.title + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
   _gvBump();
-  return { ok: true, required: true, proposalId: gate.proposalId, reason: gate.reason };
+  return { ok: true, required: true, proposalId: p.id, reason: gate.reason };
 }
 
 /* ================= 2b) 改线复盘 =================
@@ -600,6 +613,25 @@ var GV_REVIEW_KINDS = { acquire: '收购', dividend: '分红', equity: '股权�
   invest: '大额投资', contingent: '或有承诺' };
 var GV_REVIEW_BANDS = ['always', 'belowBoth', 'between', 'aboveBoth', 'unknownAmount'];
 var GV_REVIEW_HIST_MAX = 20; /* 历次复盘连同眼下这笔至多留最近 20 次改线 */
+var GV_REVIEW_HIST_NEAR_SLOTS = 3; /* 还能再记这么多次就到上限时，界面先提醒一句 */
+/* 历次账离上限还差多少（只读现算）：还没接近时 note
+ * 为空、界面什么都不摆；接近或记满时明说还剩几次、
+ * 更早的会被顶掉，想留底先下载一份。 */
+function _gvReviewHistoryCap(kept) {
+  kept = Math.max(0, Math.min(GV_REVIEW_HIST_MAX, Math.round(_gvNum(kept) || 0)));
+  var slotsLeft = GV_REVIEW_HIST_MAX - kept;
+  var nearLimit = kept > 0 && slotsLeft <= GV_REVIEW_HIST_NEAR_SLOTS;
+  var note = '';
+  if (nearLimit && slotsLeft > 0) {
+    note = '历次改线账已记下 ' + kept + ' 次，最多留最近 ' + GV_REVIEW_HIST_MAX +
+      ' 次，还能再记 ' + slotsLeft + ' 次；记满后再改线，最早那次会被顶掉，想留底先下载一份。';
+  } else if (nearLimit) {
+    note = '历次改线账已记满 ' + GV_REVIEW_HIST_MAX +
+      ' 次，下一次改线通过时，最早那次会被顶掉，想留底先下载一份。';
+  }
+  return { max: GV_REVIEW_HIST_MAX, kept: kept, slotsLeft: slotsLeft,
+    nearLimit: nearLimit, note: note };
+}
 function _gvReviewBucket() { return { total: 0, byKind: {}, byBand: {} }; }
 function _gvReviewVotes(v) {
   var n = _gvNum(v);
@@ -862,11 +894,13 @@ function governanceMajorLineReview() {
     if (saved != null && saved !== GV_PARAMS.majorInvestYuan) {
       return { changed: true, currentLineYuan: cur, lastChange: null,
         stats: null, counterfactual: null, history: [],
+        historyCap: _gvReviewHistoryCap(0),
         note: '这条线调过，眼下是满 ' + _gvMoney(cur) + ' 算大事；哪天从多少调过来的、' +
           '改线后有几件大事拦到你面前，眼下暂无记录，不硬凑。往后拦到你面前的大事会逐件记在这里。' };
     }
     return { changed: false, currentLineYuan: cur, lastChange: null,
       stats: null, counterfactual: null, history: [],
+      historyCap: _gvReviewHistoryCap(0),
       note: '这条线还没调过，一直是满 ' + _gvMoney(cur) + ' 算大事，没有改线后的事可复盘。' };
   }
   var change = last && (!review || last.day >= review.day) ? last
@@ -886,6 +920,7 @@ function governanceMajorLineReview() {
       : [];
     return { changed: true, currentLineYuan: cur, lastChange: change,
       stats: null, counterfactual: null, history: only,
+      historyCap: _gvReviewHistoryCap(only.length),
       note: head + '改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无；' +
         '往后拦到你面前的大事会逐件记在这里，再回头看这条线调得合不合用。' };
   }
@@ -898,7 +933,289 @@ function governanceMajorLineReview() {
   history.push(current);
   return { changed: true, currentLineYuan: cur, lastChange: change,
     stats: current.stats, counterfactual: current.counterfactual,
-    history: history, note: current.note };
+    history: history, historyCap: _gvReviewHistoryCap(history.length),
+    note: current.note };
+}
+
+/* ---- 历次改线复盘导出一份留底（v2.73） ----
+ * 把历次复盘账（含最近一次，从早到晚）抄成一份可以
+ * 整段复制的内容：表格逐次逐格列清（日子、两条线、
+ * 票数、拦下 / 放行 / 日常事三笔数与类别分布、若仍
+ * 按旧线的对照、说明），文字逐次念清。数全走上面同
+ * 一份评估，与董事会卡上摆的对平；当时没记下的那一
+ * 次三笔数与对照标暂无，不拿零冒充。没改过线、旧档
+ * 没记下时表格只有表头、文字明说暂无，不补造。只读
+ * 抄写：不花钱、不改记录、不落键。另可存成一份真文
+ * 件带走（表格打头带个记号，表格软件打开时中文不
+ * 乱；文件名带上今天的日子）；存不了文件明说，请整
+ * 段复制留底，不崩。纯的那几支只算内容与文件名，谁
+ * 都能测；真存的那支才碰存文件的本事。 */
+function _gvCsvCell(text) {
+  var s = String(text == null ? '' : text);
+  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；数字本身（含负数）照旧。 */
+  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function _gvReviewExportHeader() {
+  var header = ['第几次改线', '改线日子（第几天）', '记到哪天（第几天）',
+    '旧线（元）', '新线（元）', '赞成票', '反对票', '记账情形',
+    '拦到你面前（件）', '亲手确认放行（件）', '没到新线当日常事代行（件）',
+    '若还按旧线本会被拦下（件）', '若还按旧线本不会拦下（件）'];
+  Object.keys(GV_REVIEW_KINDS).forEach(function (k) {
+    header.push(GV_REVIEW_KINDS[k] + '拦下（件）',
+      GV_REVIEW_KINDS[k] + '放行（件）',
+      GV_REVIEW_KINDS[k] + '日常代行（件）');
+  });
+  header.push('说明');
+  return header;
+}
+function _gvReviewExportRow(e, idx) {
+  var row = [idx + 1, e.day,
+    e.untilDay != null ? e.untilDay : '眼下这条线',
+    e.oldLineYuan, e.newLineYuan,
+    e.approve != null ? e.approve : '暂无',
+    e.oppose != null ? e.oppose : '暂无'];
+  if (!e.recorded || !e.stats) {
+    row.push('当时没记下，暂无');
+    for (var i = 0; i < 5; i++) row.push('暂无');
+    Object.keys(GV_REVIEW_KINDS).forEach(function () {
+      row.push('暂无', '暂无', '暂无');
+    });
+  } else {
+    var s = e.stats, cf = e.counterfactual;
+    row.push(s.partial
+      ? '第 ' + s.sinceDay + ' 天才开始记，只算那天起'
+      : '改线后一直记着');
+    row.push(s.blocked.total, s.confirmed.total, s.passedDaily.total,
+      cf ? cf.wouldHaveBlockedUnderOld : '暂无',
+      cf ? cf.wouldNotHaveBlockedUnderOld : '暂无');
+    s.byKind.forEach(function (k) {
+      row.push(k.blocked, k.confirmed, k.passedDaily);
+    });
+  }
+  row.push(e.note || '');
+  return row;
+}
+function _gvReviewExportTextLines(review) {
+  var history = review.history || [];
+  var lines = ['董事会历次改线复盘（共 ' + history.length + ' 次' +
+    (history.length ? '，含最近一次' : '') + '）'];
+  if (!history.length) {
+    lines.push(review.note);
+    return lines;
+  }
+  history.forEach(function (e, idx) {
+    lines.push('第 ' + (idx + 1) + ' 次：第 ' + e.day +
+      ' 天董事会把大事金额线从 ' + _gvMoney(e.oldLineYuan) +
+      ' 调到 ' + _gvMoney(e.newLineYuan) +
+      (e.approve != null && e.oppose != null
+        ? '（赞成 ' + e.approve + '、反对 ' + e.oppose + '）'
+        : '（票数暂无）') +
+      (e.untilDay != null ? '，记到第 ' + e.untilDay + ' 天' : '，是眼下这条线') + '。');
+    if (!e.recorded || !e.stats) {
+      lines.push('改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无。');
+      return;
+    }
+    var s = e.stats, cf = e.counterfactual;
+    var line = (s.partial
+        ? '这笔账第 ' + s.sinceDay + ' 天才开始记，只算那天起的：' : '改线后') +
+      '拦到你面前 ' + s.blocked.total + ' 件' +
+      (s.blocked.total ? '（' + _gvReviewKindText(s.blocked) + '）' : '') +
+      '，你亲手确认放行 ' + s.confirmed.total + ' 件' +
+      (s.confirmed.total ? '（' + _gvReviewKindText(s.confirmed) + '）' : '') +
+      '，没到新线当日常事代行 ' + s.passedDaily.total + ' 件' +
+      (s.passedDaily.total ? '（' + _gvReviewKindText(s.passedDaily) + '）' : '') + '。';
+    if (cf && cf.raised) {
+      line += cf.wouldHaveBlockedUnderOld
+        ? '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，有 ' + cf.wouldHaveBlockedUnderOld + ' 件本会被拦下。'
+        : '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，还没有哪件是旧线会拦、新线放过去的。';
+    } else if (cf) {
+      line += cf.wouldNotHaveBlockedUnderOld
+        ? '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，拦下的里面有 ' +
+          cf.wouldNotHaveBlockedUnderOld + ' 件本不会拦到你面前，是线压低后才拦下的。'
+        : '若还按旧线 ' + _gvMoney(e.oldLineYuan) + '，还没有哪件是线压低后才多拦下的。';
+    }
+    lines.push(line);
+  });
+  return lines;
+}
+function governanceMajorLineReviewExport(format) {
+  var fmt = format == null ? 'csv' : String(format);
+  if (fmt !== 'csv' && fmt !== 'text') {
+    return { ok: false,
+      reason: '导出要说清抄成表格还是文字，眼下这两种都能抄，记录本身不动。' };
+  }
+  var review = governanceMajorLineReview();
+  var history = review.history || [];
+  var content;
+  if (fmt === 'csv') {
+    var lines = [_gvReviewExportHeader().map(_gvCsvCell).join(',')];
+    history.forEach(function (e, idx) {
+      lines.push(_gvReviewExportRow(e, idx).map(_gvCsvCell).join(','));
+    });
+    content = lines.join('\n');
+  } else {
+    content = _gvReviewExportTextLines(review).join('\n');
+  }
+  return {
+    ok: true, format: fmt, count: history.length,
+    rowCount: history.length, historyCap: review.historyCap,
+    content: content,
+    filename: '董事会改线复盘' + (fmt === 'csv' ? '.csv' : '.txt'),
+    note: history.length
+      ? '抄好了：历次改线复盘共 ' + history.length +
+        ' 次（含最近一次）都在里面，整段复制就能留底。抄这份不花钱，记录本身不动。'
+      : '眼下没有记下的改线复盘，这份' +
+        (fmt === 'csv' ? '只有表头' : '明说暂无') +
+        '；抄这份不花钱，记录本身不动。',
+  };
+}
+/* 董事会卡上眼下摆不摆抄好的那一份、摆哪一种：只换
+ * 这一页的看法，不进存档、不动账。 */
+var _gvReviewExportShown = null;
+function gvShowMajorLineReviewExport(format) {
+  if (format == null || format === '' || format === 'hide') {
+    _gvReviewExportShown = null;
+    return { ok: true, format: null,
+      note: '抄好的那一份收起来了，记录照旧留着。' };
+  }
+  var exp = governanceMajorLineReviewExport(format);
+  if (!exp.ok) return exp;
+  _gvReviewExportShown = exp.format;
+  return exp;
+}
+function _gvReviewFileDate(dateStr) {
+  if (typeof dateStr === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  try {
+    if (typeof gameDate === 'function') {
+      var dt = gameDate(_gvToday());
+      if (dt && typeof dt.getFullYear === 'function') {
+        var mm = String(dt.getMonth() + 1);
+        var dd = String(dt.getDate());
+        return dt.getFullYear() + '-' +
+          (mm.length < 2 ? '0' + mm : mm) + '-' +
+          (dd.length < 2 ? '0' + dd : dd);
+      }
+    }
+  } catch (e) {}
+  var now = new Date();
+  var m2 = String(now.getMonth() + 1);
+  var d2 = String(now.getDate());
+  return now.getFullYear() + '-' +
+    (m2.length < 2 ? '0' + m2 : m2) + '-' +
+    (d2.length < 2 ? '0' + d2 : d2);
+}
+/* 存成一份文件的样子：抄内容走上面同一支导出，这里
+ * 只管起名与防乱码的记号。 */
+function governanceMajorLineReviewDownloadFile(format, dateStr) {
+  var exp = governanceMajorLineReviewExport(format);
+  if (!exp.ok) return exp;
+  var isCsv = exp.format === 'csv';
+  return {
+    ok: true, format: exp.format, count: exp.count,
+    rowCount: exp.rowCount, historyCap: exp.historyCap,
+    filename: '董事会改线复盘-' + _gvReviewFileDate(dateStr) +
+      (isCsv ? '.csv' : '.txt'),
+    /* 表格文件打头带个记号，表格软件打开时中文不乱 */
+    content: isCsv ? '\ufeff' + exp.content : exp.content,
+    mimeType: isCsv ? 'text/csv;charset=utf-8'
+      : 'text/plain;charset=utf-8',
+    note: exp.count
+      ? '历次改线复盘共 ' + exp.count +
+        ' 次（含最近一次），存成一份文件带走；存文件不花钱，记录本身不动。'
+      : '眼下没有记下的改线复盘，这份文件' +
+        (isCsv ? '只有表头' : '明说暂无') +
+        '；存文件不花钱，记录本身不动。',
+  };
+}
+function _gvDownloadPick(opts, name) {
+  if (opts && Object.prototype.hasOwnProperty.call(opts, name)) {
+    return opts[name];
+  }
+  try {
+    if (name === 'document' &&
+        typeof document !== 'undefined') return document;
+    if (name === 'Blob' && typeof Blob !== 'undefined') return Blob;
+    if (name === 'URL' && typeof URL !== 'undefined') return URL;
+    if (typeof window !== 'undefined' && window) return window[name];
+  } catch (e) {}
+  return null;
+}
+/* 真存成一份文件带走：存不了返回 false，由上头明说、
+ * 请整段复制留底，不崩，记录本身不动。 */
+function _gvTryDownloadFile(file, opts) {
+  var url = null;
+  var link = null;
+  try {
+    var doc = _gvDownloadPick(opts, 'document');
+    var BlobCtor = _gvDownloadPick(opts, 'Blob');
+    var urlApi = _gvDownloadPick(opts, 'URL');
+    if (!doc || typeof doc.createElement !== 'function' ||
+        typeof BlobCtor !== 'function' || !urlApi ||
+        typeof urlApi.createObjectURL !== 'function') {
+      return false;
+    }
+    url = urlApi.createObjectURL(
+      new BlobCtor([file.content], { type: file.mimeType }));
+    link = doc.createElement('a');
+    link.href = url;
+    link.download = file.filename;
+    if (link.style) link.style.display = 'none';
+    if (doc.body && typeof doc.body.appendChild === 'function') {
+      doc.body.appendChild(link);
+    }
+    link.click();
+    if (link.parentNode &&
+        typeof link.parentNode.removeChild === 'function') {
+      link.parentNode.removeChild(link);
+    } else if (typeof link.remove === 'function') {
+      link.remove();
+    }
+    link = null;
+    if (typeof urlApi.revokeObjectURL === 'function') {
+      var revoke = function () {
+        try { urlApi.revokeObjectURL(url); } catch (e) {}
+      };
+      if (typeof setTimeout === 'function') setTimeout(revoke, 1000);
+      else revoke();
+    }
+    return true;
+  } catch (e) {
+    try {
+      if (link && link.parentNode &&
+          typeof link.parentNode.removeChild === 'function') {
+        link.parentNode.removeChild(link);
+      }
+    } catch (e2) {}
+    return false;
+  }
+}
+function governanceDownloadMajorLineReview(format, opts) {
+  var file = governanceMajorLineReviewDownloadFile(format,
+    opts && opts.date);
+  if (!file.ok) return file;
+  var out = {
+    format: file.format, count: file.count,
+    rowCount: file.rowCount, historyCap: file.historyCap,
+    filename: file.filename, content: file.content,
+  };
+  if (!_gvTryDownloadFile(file, opts)) {
+    out.ok = false;
+    out.reason = '眼下这台机器存不了文件，先把历次改线复盘' +
+      '整段复制留底，记录本身不动。';
+    return out;
+  }
+  out.ok = true;
+  out.note = file.count
+    ? '存好了：历次改线复盘共 ' + file.count +
+      ' 次（含最近一次）已经存成「' + file.filename +
+      '」带走。存文件不花钱，记录本身不动。'
+    : '存好了：眼下没有记下的改线复盘，「' + file.filename + '」' +
+      (file.format === 'csv' ? '只有表头' : '明说暂无') +
+      '。存文件不花钱，记录本身不动。';
+  return out;
 }
 
 /* ================= 3) 监事会 ================= */
@@ -1152,19 +1469,22 @@ function governanceV250Tick(day) {
   if (day <= last) return { changed: false, reason: 'already' };
   var events = [];
   var due = 0;
+  /* 到期几期一次算清（与逐月推进同口径）：付薪日子被写坏
+   * 成很早的日子时，也不逐期空转。月薪只认正数，写坏的
+   * 不抵扣别人的费用。 */
+  var settlePay = function (holder) {
+    if (!holder || _gvNum(holder.nextPayDay) == null ||
+        holder.nextPayDay > day) return;
+    var periods = Math.floor((day - holder.nextPayDay) /
+      GV_PARAMS.payEveryDays) + 1;
+    var monthly = Math.max(0, Math.round(_gvNum(holder.monthlyYuan) || 0));
+    due += monthly * periods;
+    holder.nextPayDay += periods * GV_PARAMS.payEveryDays;
+  };
   _gvSeats().forEach(function (seat) {
-    if (!seat || seat.type !== 'independent') return;
-    while (seat.nextPayDay != null && seat.nextPayDay <= day) {
-      due += seat.monthlyYuan || 0;
-      seat.nextPayDay += GV_PARAMS.payEveryDays;
-    }
+    if (seat && seat.type === 'independent') settlePay(seat);
   });
-  if (g.supervisory) {
-    while (g.supervisory.nextPayDay != null && g.supervisory.nextPayDay <= day) {
-      due += g.supervisory.monthlyYuan || 0;
-      g.supervisory.nextPayDay += GV_PARAMS.payEveryDays;
-    }
-  }
+  if (g.supervisory) settlePay(g.supervisory);
   due = Math.round(due);
   var paid = 0;
   if (due > 0) {
@@ -1201,12 +1521,19 @@ function governanceRestore() {
   if (g.board && (typeof g.board !== 'object' || Array.isArray(g.board) || !Array.isArray(g.board.seats))) g.board = null;
   if (g.board) {
     g.board.seats = g.board.seats.filter(function (s) {
-      return s && typeof s === 'object' && GV_SEAT_LABEL[s.type] && s.name;
+      if (!(s && typeof s === 'object' && GV_SEAT_LABEL[s.type] && s.name)) return false;
+      /* 独立董事只认候选人名单上的人：认不出的席位整席清掉，
+       * 免得残缺档里负数/天价月薪抵扣费用或造出天价欠费。 */
+      if (s.type === 'independent' && !_gvCandidate(s.candidateId)) return false;
+      return true;
     }).map(function (s) {
       if (s.type === 'independent') {
         var cand = _gvCandidate(s.candidateId);
-        if (cand) { s.annualYuan = cand.annualYuan; s.monthlyYuan = Math.round(cand.annualYuan / 12); }
-        if (_gvNum(s.nextPayDay) == null) s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+        s.annualYuan = cand.annualYuan;
+        s.monthlyYuan = Math.round(cand.annualYuan / 12);
+        if (_gvNum(s.nextPayDay) == null || s.nextPayDay < 0) {
+          s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+        }
       }
       return s;
     });
@@ -1220,8 +1547,11 @@ function governanceRestore() {
   if (g.supervisory && (typeof g.supervisory !== 'object' || Array.isArray(g.supervisory))) g.supervisory = null;
   if (g.supervisory) {
     var s = g.supervisory;
-    if (_gvNum(s.monthlyYuan) == null || s.monthlyYuan <= 0) s.monthlyYuan = GV_PARAMS.supMonthlyCost;
-    if (_gvNum(s.nextPayDay) == null) s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+    /* 运营费是定额，写坏/写偏的都校回定额，不造天价欠费 */
+    s.monthlyYuan = GV_PARAMS.supMonthlyCost;
+    if (_gvNum(s.nextPayDay) == null || s.nextPayDay < 0) {
+      s.nextPayDay = _gvDay() + GV_PARAMS.payEveryDays;
+    }
     if (_gvNum(s.nextCheckDay) == null) s.nextCheckDay = _gvDay();
     if (!Array.isArray(s.findings)) s.findings = [];
     s.findings = s.findings.filter(function (f) {
@@ -1288,7 +1618,18 @@ function governanceRestore() {
   g.decisions = g.decisions.filter(function (d) { return d && typeof d === 'object' && d.title; }).slice(-100);
   if (_gvNum(g.arrears) == null || g.arrears < 0) g.arrears = 0;
   if (_gvNum(g.lastDay) == null) g.lastDay = _gvDay();
-  if (_gvNum(g.seq) == null) g.seq = g.proposals.length;
+  /* 序号接续：至少抬到现有议案/整改单号的最大后缀，序号
+   * 写坏或议案被清掉几份时，新单号也不与旧的撞号。 */
+  var maxSeq = 0;
+  var scanSeq = function (id) {
+    var m = /^gv[pf]-(\d+)$/.exec(String(id || ''));
+    if (m) maxSeq = Math.max(maxSeq, +m[1]);
+  };
+  g.proposals.forEach(function (p) { scanSeq(p && p.id); });
+  if (g.supervisory && Array.isArray(g.supervisory.findings)) {
+    g.supervisory.findings.forEach(function (f) { scanSeq(f && f.id); });
+  }
+  if (_gvNum(g.seq) == null || g.seq < maxSeq) g.seq = maxSeq;
   if (!Array.isArray(g.log)) g.log = [];
   return true;
 }
@@ -1339,6 +1680,42 @@ function _gvReviewPastHTML(review) {
   }
   return h;
 }
+/* 历次改线复盘带走（v2.73）：接近记满时先明说还剩几
+ * 次、更早的会被顶掉；还没接近什么都不摆。下载与摆
+ * 出来整段复制两种都给，存不了会明说。文案只写这份
+ * 账记了几次、怎么带走。 */
+function _gvReviewExportHTML(review) {
+  var history = (review && Array.isArray(review.history)) ? review.history : [];
+  var cap = (review && review.historyCap) || _gvReviewHistoryCap(history.length);
+  var h = '';
+  if (cap.note) {
+    h += '<div style="font-size:12.5px;font-weight:800;color:#FFD98A;line-height:1.7;margin-top:8px">' +
+      _gvEsc(cap.note) + '</div>';
+  }
+  h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+    (history.length
+      ? '历次改线复盘共 ' + history.length +
+        ' 次（含最近一次），可以存成一份文件带走，也可以先摆出来整段复制留底。'
+      : '眼下没有记下的改线复盘可带走：现在下载，表格只有表头，文字会明说暂无。') +
+    '存文件不花钱，记录本身不动，存不了会明说请整段复制。</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' +
+    '<button class="actBtn" style="min-height:44px" data-gv-review-download="csv">下载改线复盘（表格）</button>' +
+    '<button class="actBtn" style="min-height:44px" data-gv-review-download="text">下载改线复盘（文字）</button>' +
+    '<button class="actBtn" style="min-height:44px" data-gv-review-export="csv">导出改线复盘（表格）</button>' +
+    '<button class="actBtn" style="min-height:44px" data-gv-review-export="text">导出改线复盘（文字）</button></div>';
+  if (_gvReviewExportShown) {
+    var exp = governanceMajorLineReviewExport(_gvReviewExportShown);
+    if (exp.ok) {
+      h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:8px">' +
+        _gvEsc(exp.note) + '下面这份整段复制就能留底。</div>' +
+        '<textarea readonly rows="8" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px">' +
+        _gvEsc(exp.content) + '</textarea>' +
+        '<div style="margin-top:6px"><button class="actBtn" style="min-height:44px" ' +
+        'data-gv-review-export="hide">收起这一份</button></div>';
+    }
+  }
+  return h;
+}
 function governanceHTML() {
   var ov = gvOverview();
   var h = '<div class="miniCard glass" style="margin-top:12px"><h4>董事会</h4>';
@@ -1351,6 +1728,7 @@ function governanceHTML() {
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
       '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>' +
       _gvReviewPastHTML(ov.majorLine.review) +
+      _gvReviewExportHTML(ov.majorLine.review) +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
       '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
   } else {
@@ -1425,7 +1803,8 @@ function governanceHTML() {
       }).join('') +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
       '<b>改线复盘</b>：' + _gvEsc(ov.majorLine.review.note) + '</div>' +
-      _gvReviewPastHTML(ov.majorLine.review);
+      _gvReviewPastHTML(ov.majorLine.review) +
+      _gvReviewExportHTML(ov.majorLine.review);
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
@@ -1529,6 +1908,18 @@ try {
     if (GAME.sel && !GAME.sel.governanceMajorLineReview) {
       GAME.sel.governanceMajorLineReview = governanceMajorLineReview;
     }
+    if (GAME.sel && !GAME.sel.governanceMajorLineReviewExport) {
+      GAME.sel.governanceMajorLineReviewExport =
+        governanceMajorLineReviewExport;
+    }
+    if (GAME.sel && !GAME.sel.governanceMajorLineReviewDownloadFile) {
+      GAME.sel.governanceMajorLineReviewDownloadFile =
+        governanceMajorLineReviewDownloadFile;
+    }
+    if (GAME.sel && !GAME.sel.governanceDownloadMajorLineReview) {
+      GAME.sel.governanceDownloadMajorLineReview =
+        governanceDownloadMajorLineReview;
+    }
     if (GAME.mut && !GAME.mut.governance) {
       GAME.mut.governance = { establishBoard: gvEstablishBoard,
         appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
@@ -1536,6 +1927,19 @@ try {
         holdMeeting: gvHoldBoardMeeting,
         consumeMajor: gvConsumeMajor, establishSupervisory: gvEstablishSupervisory,
         runCheck: gvRunSupervisoryCheck, fixFinding: gvFixFinding, payArrears: gvPayArrears };
+    }
+    if (GAME.mut && GAME.mut.governance) {
+      /* 历次改线复盘导出与存文件只读、不动账，挂在这里
+       * 是为了董事会卡按钮直调后宿主照旧重渲染、失败时
+       * 把明说的话显示给老板。 */
+      if (!GAME.mut.governance.showMajorLineReviewExport) {
+        GAME.mut.governance.showMajorLineReviewExport =
+          gvShowMajorLineReviewExport;
+      }
+      if (!GAME.mut.governance.downloadMajorLineReview) {
+        GAME.mut.governance.downloadMajorLineReview =
+          governanceDownloadMajorLineReview;
+      }
     }
   }
 } catch (e) {}
@@ -1547,9 +1951,13 @@ try {
  *    全局名：GV_PARAMS / GV_CANDIDATES / GV_KINDS / gv* 函数 /
  *    governanceMajorGate / governanceFinanceEffect /
  *    governanceMajorLineYuan / governanceMajorLineReview /
+ *    governanceMajorLineReviewExport /
+ *    governanceMajorLineReviewDownloadFile /
+ *    governanceDownloadMajorLineReview /
  *    governanceV250Tick / governanceRestore / governanceHTML。
  *    改线复盘挂在 governanceHTML 的大事金额线一节里（hq
- *    已拼这张卡，不用另挂）；创始人那边判定口记账走
+ *    已拼这张卡，不用另挂），历次导出与接近记满的提醒
+ *    也在同一节；创始人那边判定口记账走
  *    gvNoteMajorLineGateEvent，守卫调用、缺席零变化。
  * 2) 日界 tick：在日界推进处调 governanceV250Tick(day)（幂等、跨天
  *    补齐；玩家没动过时零变化）。
@@ -1580,4 +1988,11 @@ try {
  *    （读 #gvMajorLine 的数，调 proposeMajorLine）/ [data-gv-meeting] /
  *    [data-gv-sup] / [data-gv-check] / [data-gv-fix="问题id"] /
  *    [data-gv-arrears] 接点击，分别调 GAME.mut.governance.* 对应
- *    方法，之后重渲染本卡片，失败时把 reason 写进 #gvMsg。 */
+ *    方法，之后重渲染本卡片，失败时把 reason 写进 #gvMsg。
+ *    历次改线复盘带走：[data-gv-review-export="csv|text|hide"]
+ *    调 showMajorLineReviewExport 后重渲染（摆出来整段复制
+ *    或收起）；[data-gv-review-download="csv|text"] 调
+ *    downloadMajorLineReview，存好了把 note 写进 #gvMsg，
+ *    存不了把 reason 写进 #gvMsg 并摆出同一份整段复制。
+ *    导出与存文件只读：不扣钱、不改档、不落新键，集成
+ *    组不用另加存档字段。 */

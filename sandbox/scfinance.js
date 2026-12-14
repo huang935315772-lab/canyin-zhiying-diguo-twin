@@ -94,6 +94,13 @@
  * 选切换时这句话随之变（不靠重摆整张卡）。只是把已有
  * 行为说清，记住/忘掉的规矩与 v2.70 一字不变，默认不
  * 勾、开局数值与存档样子照旧。
+ *
+ * v2.73 设置页草稿可改：设置页「票据与担保金额」卡（suite.js）
+ * 直接可改票面/担保金额与勾选「记住我填的数」，与本页同一
+ * 份草稿双向一致（两边框、预览、勾选、状态话互跟）；非法
+ * 输入逐样明说、原样留着、零副作用，记住口径与 v2.70 一
+ * 致，改数不开票、不担保。设置页框 id 为 suiteScf* 前缀，
+ * 勾选传 fromSettings 以设置页框里的数为准。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -176,15 +183,25 @@ function scfAmountDraftRememberStatusText() {
 function _scfUiApplyDraft() {
   _scfUiSetInput('scfNoteAmount', _scfUiDraft.noteAmount);
   _scfUiSetInput('scfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
+  /* v2.73 设置页那张卡与本页共用同一份草稿：两边的框、预览、
+   * 勾选与状态话一并摆齐，改一处另一处跟上。 */
+  _scfUiSetInput('suiteScfNoteAmount', _scfUiDraft.noteAmount);
+  _scfUiSetInput('suiteScfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
   _scfUiSetPreview('scfNotePreview', scfNoteAmountPreview(_scfUiDraft.noteAmount).text);
   _scfUiSetPreview('scfGuaranteePreview', scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount).text);
+  _scfUiSetPreview('suiteScfNotePreview', scfNoteAmountPreview(_scfUiDraft.noteAmount).text);
+  _scfUiSetPreview('suiteScfGuaranteePreview', scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount).text);
   try {
     if (typeof document !== 'undefined' && document && document.getElementById) {
       var el = document.getElementById('scfRememberAmountDraft');
       if (el) el.checked = !!_scfUiDraftRemember;
+      var el2 = document.getElementById('suiteScfRememberAmountDraft');
+      if (el2) el2.checked = !!_scfUiDraftRemember;
       /* 状态话与勾选同进退：切换当场变，不等整张卡重摆 */
       var st = document.getElementById('scfRememberAmountDraftStatus');
       if (st) st.textContent = scfAmountDraftRememberStatusText();
+      var st2 = document.getElementById('suiteScfRememberAmountDraftStatus');
+      if (st2) st2.textContent = scfAmountDraftRememberStatusText();
     }
   } catch (e) {}
 }
@@ -240,11 +257,26 @@ function _scfClearSavedAmountDraft() {
  * 改数同步更新、刷新读档恢复。取消：清掉已存草稿，这一
  * 局框里的数先留着，往后刷新读档回预设数。不动现金、
  * 不动已办的票据担保。 */
-function scfSetAmountDraftRememberUI(checked) {
+/* 两页框里可能有还没触发联动的数，勾「记住」前先记进草稿。
+ * 先把四个框眼下的数都读下来再依次记：记一页会把另一页的
+ * 框也摆齐，不先读下来就会把另一页还没记的数冲掉。在哪一
+ * 页勾的就以哪一页框里的数为准（后记），另一页随后跟上。 */
+function _scfSyncAmountDraftInputsUI(fromSettings) {
+  var note = _scfUiReadInput('scfNoteAmount');
+  var guarantee = _scfUiReadInput('scfGuaranteeAmount');
+  var sNote = _scfUiReadInput('suiteScfNoteAmount');
+  var sGuarantee = _scfUiReadInput('suiteScfGuaranteeAmount');
+  var order = fromSettings
+    ? [[note, guarantee], [sNote, sGuarantee]]
+    : [[sNote, sGuarantee], [note, guarantee]];
+  order.forEach(function (pair) {
+    if (pair[0] != null) scfNoteAmountUI(pair[0]);
+    if (pair[1] != null) scfGuaranteeAmountUI(pair[1]);
+  });
+}
+function scfSetAmountDraftRememberUI(checked, fromSettings) {
   if (checked) {
-    /* 框里可能有还没触发联动的数，先记下来再保存 */
-    if (typeof scfSyncNoteAmountDraftUI === 'function') scfSyncNoteAmountDraftUI();
-    if (typeof scfSyncGuaranteeAmountDraftUI === 'function') scfSyncGuaranteeAmountDraftUI();
+    _scfSyncAmountDraftInputsUI(fromSettings);
     _scfUiDraftRemember = true;
     _scfPersistAmountDraft();
   } else {
@@ -953,7 +985,9 @@ function _scfParseAmount(raw, minYuan, maxYuan, label) {
   return { ok: true, amount: amount };
 }
 /* 大事那条线与眼下退没退居二线（只读问老板那边；问不到就按
- * ¥500,000 那条线摆，退没退居标不知道、只说退居后怎么办）。 */
+ * ¥500,000 那条线摆，退没退居标不知道、只说退居后怎么办）。
+ * 这只是填金额时先看一眼，走 probe 核对：不算真拦下、不往
+ * 董事会改线复盘账上记数，真去办被拦才记。 */
 function _scfMajorLineInfo(kind, amountYuan) {
   var fn = null;
   try {
@@ -963,7 +997,7 @@ function _scfMajorLineInfo(kind, amountYuan) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (fn) {
     try {
-      var g = fn(kind, Math.round(amountYuan || 0));
+      var g = fn(kind, Math.round(amountYuan || 0), { probe: true });
       if (g && _scfNum(g.investLineYuan) != null) {
         return { lineYuan: Math.round(g.investLineYuan), backstageOn: !!g.backstageOn,
           founderMustDecide: !!g.founderMustDecide };
@@ -1078,15 +1112,24 @@ function _scfUiSetInput(id, value) {
   try {
     if (typeof document !== 'undefined' && document && document.getElementById) {
       var el = document.getElementById(id);
-      if (el) el.value = String(value);
+      /* 正填着的框不重写，免得光标被打断；填错也原样留着 */
+      if (el && String(el.value == null ? '' : el.value) !== String(value)) {
+        el.value = String(value);
+      }
     }
   } catch (e) {}
 }
+/* 改数只改草稿（勾了记住才随账保存），不开票、不担保、不动
+ * 现金；填错逐样明说、原样留着。票据担保页与设置页两个框
+ * 与两处预览一并跟上。 */
 function scfNoteAmountUI(rawAmount) {
   _scfUiDraft.noteAmount = String(rawAmount == null ? '' : rawAmount);
   _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfNoteAmountPreview(rawAmount);
   _scfUiSetPreview('scfNotePreview', p.text);
+  _scfUiSetPreview('suiteScfNotePreview', p.text);
+  _scfUiSetInput('scfNoteAmount', _scfUiDraft.noteAmount);
+  _scfUiSetInput('suiteScfNoteAmount', _scfUiDraft.noteAmount);
   return p;
 }
 function scfGuaranteeAmountUI(rawAmount) {
@@ -1094,6 +1137,9 @@ function scfGuaranteeAmountUI(rawAmount) {
   _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfGuaranteeAmountPreview(rawAmount);
   _scfUiSetPreview('scfGuaranteePreview', p.text);
+  _scfUiSetPreview('suiteScfGuaranteePreview', p.text);
+  _scfUiSetInput('scfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
+  _scfUiSetInput('suiteScfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
   return p;
 }
 function scfSetNoteAmountUI(amountYuan) {

@@ -2030,7 +2030,9 @@ function capopsHolderSupport() {
  * GAME.sel.fdrBackstageMajorGate，只读）。首次执行整笔拦下、
  * 零副作用并返回 needFounderConfirm；玩家亲手点确认后带
  * { founderConfirmed: true } 再执行才放行。没退居二线照旧。
- * 日界自动补付新股东分红同样停下等老板确认，不代行。 */
+ * 日界自动补付新股东分红同样停下等老板确认，不代行；日界
+ * 自己核对走 probe，不算真拦到老板面前、不往改线复盘账
+ * 上逐日记数，亲手支付被拦才记。 */
 function _coFounderGate(kind, amountYuan, opts) {
   if (opts && opts.founderConfirmed) return null;
   var fn = null;
@@ -2041,7 +2043,10 @@ function _coFounderGate(kind, amountYuan, opts) {
   if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
   if (!fn) return null;
   var g = null;
-  try { g = fn(kind, Math.round(amountYuan || 0)); } catch (e) {
+  try {
+    g = fn(kind, Math.round(amountYuan || 0),
+      (opts && opts.probe) ? { probe: true } : undefined);
+  } catch (e) {
     return { ok: false, blockedBy: ['founder'], majorKind: kind,
       amountYuan: Math.round(amountYuan || 0),
       reason: '老板那边还没核对清楚，这件大事先放一放，核对完再办。' };
@@ -2317,7 +2322,8 @@ function capopsV255Tick(day) {
     /* v2.65：退居二线时分红是大事，日界不自动补付，留着等
      * 老板亲手确认支付；没退居二线照旧自动补付。 */
     if (s.newHolderDiv.payableYuan > 0 &&
-        !_coFounderGate('dividend', s.newHolderDiv.payableYuan, null) &&
+        !_coFounderGate('dividend', s.newHolderDiv.payableYuan,
+          { probe: true }) &&
         _coPayNewHolderDiv(s, s.newHolderDiv.payableYuan, d, true).changed) changed = true;
     s.lastTickDay = d;
   }

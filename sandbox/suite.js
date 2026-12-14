@@ -340,37 +340,36 @@ function secDevelop(B, tab) {
     '<div class="miniCard glass"><h4>扩张管线</h4><div class="kvR"><span>科学城新店</span><b>选址已立项</b></div><div class="kvR"><span>杭州湖滨店</span><b>装修 82%</b></div><div class="kvR"><span>成都太古里</span><b>商务谈判中</b></div><div class="kvR"><span>全国版图</span><b>覆盖 5 省 · 68 家</b></div></div></div></div>';
 }
 /* ================= 系统设置 ================= */
-/* v2.72 票据/担保金额草稿状态进设置页：只读看一眼眼下记没记住、
- * 两个数眼下是多少。只读 scfinance 的两个现成读口
- * （scfAmountDraftUI 拿副本、scfAmountDraftRememberUI 看勾没勾），
- * 不调同步/勾选/重置，摆这张卡绝不改草稿、不落键；改数与勾选
- * 仍在票据、担保那一页。集成拼版时本函数须与 secSettings 的
- * 调用一同带上，只带调用会找不到函数。 */
+/* v2.72 票据/担保金额草稿状态进设置页；v2.73 设置页这张卡
+ * 直接可改：票面/担保金额与「记住我填的数」勾选都走
+ * scfinance 同一份草稿（scfNoteAmountUI / scfGuaranteeAmountUI /
+ * scfSetAmountDraftRememberUI），与票据、担保那一页双向一致，
+ * 改一处另一处跟上；填错逐样明说、原样留着，改数不开票、
+ * 不担保。摆卡本身只读草稿、不改草稿、不落键。集成拼版时
+ * 本函数须与 secSettings 的调用一同带上，只带调用会找不到
+ * 函数。 */
 function suiteScfDraftEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-/* 眼下填的数摆法：没填（空）明说暂无，不拿预设数冒充；填的是
- * 正经数字就带千分位摆金额（小数原样留着）；填错的原样摆出
- * （转义后），老板一眼能认出自己填了什么。 */
-function suiteScfDraftAmountText(v) {
-  var s = String(v == null ? '' : v).trim();
-  if (!s) return '暂无';
-  var m = /^(-?)(\d+)(\.\d+)?$/.exec(s);
-  if (!m) return suiteScfDraftEsc(s);
-  var intPart = m[2].replace(/^0+(?=\d)/, '')
-    .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return (m[1] ? '-¥' : '¥') + intPart + (m[3] || '');
-}
 function suiteScfDraftSettingsHTML() {
   var head = '<div class="miniCard glass" style="max-width:640px;margin-top:12px">' +
     '<h4>票据与担保金额</h4>';
-  var draft = null, remembered = null;
+  var draft = null, remembered = null, noteText = '', guaranteeText = '', statusText = '';
   try {
     if (typeof scfAmountDraftUI === 'function' &&
         typeof scfAmountDraftRememberUI === 'function') {
       draft = scfAmountDraftUI();
       remembered = !!scfAmountDraftRememberUI();
+      if (typeof scfNoteAmountPreview === 'function') {
+        noteText = scfNoteAmountPreview(draft.noteAmount).text;
+      }
+      if (typeof scfGuaranteeAmountPreview === 'function') {
+        guaranteeText = scfGuaranteeAmountPreview(draft.guaranteeAmount).text;
+      }
+      if (typeof scfAmountDraftRememberStatusText === 'function') {
+        statusText = scfAmountDraftRememberStatusText();
+      }
     }
   } catch (e) { draft = null; remembered = null; }
   if (!draft || typeof draft !== 'object') {
@@ -382,17 +381,22 @@ function suiteScfDraftSettingsHTML() {
       '票据与担保的金额眼下暂无，等那一页摆出来再看。</div></div>';
   }
   return head +
-    '<div class="kvR"><span>记住我填的数</span><b>' +
-      (remembered ? '已记住' : '未记住') + '</b></div>' +
-    '<div class="kvR"><span>票面金额（眼下填的数）</span><b>' +
-      suiteScfDraftAmountText(draft.noteAmount) + '</b></div>' +
-    '<div class="kvR"><span>担保金额（眼下填的数）</span><b>' +
-      suiteScfDraftAmountText(draft.guaranteeAmount) + '</b></div>' +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">' +
-    (remembered
-      ? '刷新或读档后，票面金额和担保金额还是上面这两个数。要忘掉，去票据、担保那一页取消勾选「记住我填的数」。'
-      : '这两个数只在本次游玩里留着，刷新或读档后回到预设数。要记住，去票据、担保那一页勾上「记住我填的数」。') +
-    '这里只能看，改数和勾选都在那一页。</div></div>';
+    '在这里改的数，票据、担保那一页也跟着改；那一页改了，这里也跟着改。' +
+    '只改填的数，不会开票，也不会替加盟店担保。</div>' +
+    '<p><label>票面金额（元）<input id="suiteScfNoteAmount" type="text" inputmode="numeric" value="' +
+      suiteScfDraftEsc(draft.noteAmount) +
+      '" oninput="scfNoteAmountUI(this.value)" onchange="scfNoteAmountUI(this.value)"></label></p>' +
+    '<p id="suiteScfNotePreview">' + suiteScfDraftEsc(noteText) + '</p>' +
+    '<p><label>担保金额（元）<input id="suiteScfGuaranteeAmount" type="text" inputmode="numeric" value="' +
+      suiteScfDraftEsc(draft.guaranteeAmount) +
+      '" oninput="scfGuaranteeAmountUI(this.value)" onchange="scfGuaranteeAmountUI(this.value)"></label></p>' +
+    '<p id="suiteScfGuaranteePreview">' + suiteScfDraftEsc(guaranteeText) + '</p>' +
+    '<p><label><input id="suiteScfRememberAmountDraft" type="checkbox"' +
+      (remembered ? ' checked' : '') +
+      ' onchange="scfSetAmountDraftRememberUI(this.checked,true)">记住我填的数</label> ' +
+      '<span id="suiteScfRememberAmountDraftStatus">' +
+      suiteScfDraftEsc(statusText) + '</span></p></div>';
 }
 function secSettings(B) {
   setTabs([], '');

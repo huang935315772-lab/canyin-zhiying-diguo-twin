@@ -415,6 +415,26 @@ function frBrandRep() {
   } catch (e) {}
   return null;
 }
+/* v2.73 客人评价 → 大会与代理带来的人（单一出口）：各方客人
+ * 评价综合 60–74 分是寻常日子，大会现场与代理带来的人数照旧
+ * （加盟刚开放时评价本就在这一段，开局与旧账不变）；75 分起
+ * 牌子在客人嘴里传开了，多认识 1 位，85 分起多 2 位；跌破
+ * 60 分，想加盟的人先观望，少 1 位，跌破 50 分少 2 位。招商
+ * 期次那边看的是牌子响不响、来登记的人多不多，是另一批人，
+ * 这里只管大会现场与代理带来的，不重复算。评价还没攒起来
+ * 时增减为 0。 */
+function frBrandLeadDelta() {
+  var rep = frBrandRep();
+  if (!rep || typeof rep.avg !== 'number' || !isFinite(rep.avg)) return { delta: 0, avg: null, text: '' };
+  var avg = rep.avg;
+  var delta = avg >= 85 ? 2 : avg >= 75 ? 1 : avg < 50 ? -2 : avg < 60 ? -1 : 0;
+  var text = delta > 0
+    ? '客人评价综合 ' + avg + ' 分，牌子在客人嘴里传开了，这回多认识了 ' + delta + ' 位想加盟的人'
+    : delta < 0
+      ? '客人评价综合只有 ' + avg + ' 分，想加盟的人先观望，这回少来了 ' + (-delta) + ' 位'
+      : '';
+  return { delta: delta, avg: avg, text: text };
+}
 function frCreditGate() {
   var grade = null, tier = null;
   try { if (GAME && GAME.sel && typeof GAME.sel.creditTaxGrade === 'function') grade = GAME.sel.creditTaxGrade(); } catch (e) {}
@@ -1982,12 +2002,13 @@ function frHoldConference(st, conf, day) {
     var s = p.storeId ? frStore(p.storeId) : null;
     if (s && s.state === '营业中') { s.estRev = frEstRevFor(p, s); s.lastRev = s.estRev; }
   });
-  var leadCount = cfg.leads + ag.leads + Math.round(extraK * 4);
+  var leadDelta = frBrandLeadDelta();
+  var leadCount = Math.max(1, cfg.leads + ag.leads + Math.round(extraK * 4) + leadDelta.delta);
   var made = [];
   for (var i = 0; i < leadCount; i++) made.push(frMakeLead(st, FR_PARAMS.phase1Cities[0], '加盟商大会', { conferenceId: conf.id, brandId: conf.brandId || 'main', brandName: conf.brandName || '行无疆' }));
   conf.state = '已召开'; conf.heldDay = day; conf.attendees = attendees; conf.leads = made.length;
   conf.satGain = satGain; conf.renewGain = renewGain;
-  conf.note = attendees + ' 位加盟商到场，满意度人均涨 ' + satGain + ' 分、续约意愿涨 ' + renewGain + ' 分；现场有 ' + made.length + ' 位有意向的人留了联系方式';
+  conf.note = attendees + ' 位加盟商到场，满意度人均涨 ' + satGain + ' 分、续约意愿涨 ' + renewGain + ' 分；现场有 ' + made.length + ' 位有意向的人留了联系方式' + (leadDelta.text ? '（' + leadDelta.text + '）' : '');
   frFeed(conf.label + '开完了', conf.note);
   frEmit('conferenceHeld', { conference: conf, leads: made.length });
   return conf;
@@ -2091,7 +2112,8 @@ function franchiseAgentRecruit(agentId, opts) {
   if (agent.lastRecruitDay && day - agent.lastRecruitDay < FR_PARAMS.agentRecruitGapDays) {
     return { ok: false, reason: agent.name + '刚带来一批人，先把这批谈完，' + (FR_PARAMS.agentRecruitGapDays - (day - agent.lastRecruitDay)) + ' 天后再带来下一批' };
   }
-  var count = 2 + (frHash(agent.id + '|' + day) % 2);
+  var leadDelta = frBrandLeadDelta();
+  var count = Math.max(1, 2 + (frHash(agent.id + '|' + day) % 2) + leadDelta.delta);
   var made = [];
   for (var i = 0; i < count; i++) {
     var c = frMakeLead(st, agent.city, '区域代理', { agentId: agent.id, brandId: recruitBrand.brandId, brandName: recruitBrand.brandName });
@@ -2099,7 +2121,7 @@ function franchiseAgentRecruit(agentId, opts) {
     made.push(c);
   }
   agent.lastRecruitDay = day; agent.recruited = (agent.recruited || 0) + made.length;
-  frFeed(agent.name + '带来了 ' + made.length + ' 位有意向的加盟商', '谈成签约的'
+  frFeed(agent.name + '带来了 ' + made.length + ' 位有意向的加盟商', (leadDelta.text ? leadDelta.text + '；' : '') + '谈成签约的'
     + (recruitBrand.brandId !== 'main' ? '挂「' + recruitBrand.brandName + '」的招牌，' : '') + '加盟费分他 ' + Math.round(agent.shareRate * 100) + '%');
   frBump(); frEmit('agentRecruit', { agent: agent, candidates: made });
   return { ok: true, agent: agent, candidates: made };

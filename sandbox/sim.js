@@ -188,6 +188,7 @@ SIM._mkSliceEnv = function () {
     digitalFn: (typeof digitalStoreEffect === 'function') ? digitalStoreEffect : null,
     riskFn: (typeof riskmgmtStoreTrafficFactor === 'function') ? riskmgmtStoreTrafficFactor : null,
     dlgFn: (typeof fdr2DelegatedOpsFactor === 'function') ? fdr2DelegatedOpsFactor : null,
+    staffFn: (typeof staffServiceFactor === 'function') ? staffServiceFactor : null,
     mealFn: (typeof CUST_READY !== 'undefined' && CUST_READY && typeof custJourneyMealMin === 'function') ? custJourneyMealMin : null,
     evObj: evlog,
     evRecord: (evlog && typeof evlog.record === 'function') ? evlog.record : null,
@@ -574,14 +575,20 @@ SIM.expectedTraffic = function (store, day, f) {
   var _dlgF = 1;
   try { if (_env) { if (_env.dlgFn) _dlgF = _env.dlgFn.call(undefined, day); } else if (typeof fdr2DelegatedOpsFactor === 'function') _dlgF = fdr2DelegatedOpsFactor(day); } catch (e) {}
   if (!(_dlgF > 0) || !isFinite(_dlgF)) _dlgF = 1;
+  /* v2.73 员工满意度进门店来客：只乘 staffServiceFactor() 这一
+   * 截（平均 65–80 分寻常日子恒 1，开局不变；封顶见 talent.js）。
+   * 与 cust2 需求基数乘同一个值，两条路径互斥不叠乘。 */
+  var _staffF = 1;
+  try { if (_env) { if (_env.staffFn) _staffF = _env.staffFn.call(undefined); } else if (typeof staffServiceFactor === 'function') _staffF = staffServiceFactor(); } catch (e) {}
+  if (!(_staffF > 0) || !isFinite(_staffF)) _staffF = 1;
   if (!(_opsF > 0)) return 0;
   const repKey = Math.round(repF * 1000);
   if (f._expDay === day && f._expHealth === health && f._expSeats === seats
-    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF);
+    && f._expComp === comp && f._expRep === repKey && f._expMenuF === menuF && f._expMenuVer === menuVer) return Math.round(f._expTraffic * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
   const v = Math.max(0, Math.round(seats * 4.5 * SIM.trafficFactor(day, health) * comp * repF * menuF));
   f._expDay = day; f._expHealth = health; f._expSeats = seats;
   f._expComp = comp; f._expRep = repKey; f._expMenuF = menuF; f._expMenuVer = menuVer; f._expTraffic = v;
-  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF);
+  return Math.round(v * _opsF * _abF * _brandF * _wevF * _dgF * _riskF * _dlgF * _staffF);
 };
 
 /* ================= 连续时间推进 ================= */

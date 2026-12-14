@@ -4224,12 +4224,14 @@ function _fdr2MajorMattersView(succ) {
   };
 }
 /* 改线复盘记账：董事会改过大事金额线之后，退居二线时
- * 大事拦到你面前、送来核对没到新线当日常事代行，都往
- * 董事会那笔复盘账上记一次（只记次数、类别、金额档，
- * 不改变拦不拦的判定与说法）。没改过线、董事会那份不
- * 在场，一概不记。自己核对清单、记确认记录前的复核走
- * _fdr2MajorGateProbe，不算真拦下、不记账，免得自检把
- * 复盘账刷花。 */
+ * 大事真拦到你面前（真去办被拦下）、送来核对没到新线
+ * 当日常事代行，都往董事会那笔复盘账上记一次（只记次
+ * 数、类别、金额档，不改变拦不拦的判定与说法）。没改
+ * 过线、董事会那份不在场，一概不记。只是先看一眼的核
+ * 对——填金额时预览、总览重摆、日界自己核对要不要自动
+ * 补付、自己核对清单、记确认记录前的复核——走 probe
+ * （第三个参数 { probe: true } 或 _fdr2MajorGateProbe），
+ * 不算真拦下、不记账，免得看一眼就把复盘账刷花。 */
 var _fdr2MajorGateProbeDepth = 0;
 function _fdr2NoteMajorLineEvent(outcome, kind, amountYuan) {
   if (_fdr2MajorGateProbeDepth > 0) return;
@@ -4247,7 +4249,8 @@ function _fdr2MajorGateProbe(kind, amountYuan) {
 /* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
  * 退居二线时大事拦下明示须创始人亲手拍板，日常事放行代行。
  * 董事会那道表决守卫只读并排核对，不在这里替它做决定。 */
-function fdr2BackstageMajorGate(kind, amountYuan) {
+function fdr2BackstageMajorGate(kind, amountYuan, opts) {
+  var probe = !!(opts && opts.probe);
   var def = _fdr2MajorDef(kind);
   if (!def) {
     return { ok: false, kind: kind || null, label: null, major: false, backstageOn: false,
@@ -4282,7 +4285,7 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
       reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
   }
   if (major) {
-    _fdr2NoteMajorLineEvent('blocked', kind, amount);
+    if (!probe) _fdr2NoteMajorLineEvent('blocked', kind, amount);
     return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
       canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
       reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事'
@@ -4290,7 +4293,7 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
           : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
         '，不由' + who + '代行，须你亲手拍板' };
   }
-  _fdr2NoteMajorLineEvent('passedDaily', kind, amount);
+  if (!probe) _fdr2NoteMajorLineEvent('passedDaily', kind, amount);
   return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
     canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
     reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
@@ -4537,6 +4540,9 @@ function fdr2MajorConfirmLogView(limit) {
  * 还没留过档时也抄得出表头，明说眼下是空的。 */
 function _fdr2CsvCell(text) {
   var s = String(text == null ? '' : text);
+  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；数字本身（含负数）照旧。 */
+  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function fdr2MajorConfirmExport(format) {

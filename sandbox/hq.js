@@ -660,6 +660,18 @@ function renderMod(el, d, mod) {
     _gvBind('[data-gv-arrears]', () => GAME.mut.governance.payArrears());
     _gvBind('[data-gv-propose]', () => { const k = el.querySelector('#gvKind'), t = el.querySelector('#gvTitle'), am = el.querySelector('#gvAmount'); return GAME.mut.governance.propose(k && k.value, t && t.value, +(am && am.value)); });
     _gvBind('[data-gv-majorline]', () => { const m = el.querySelector('#gvMajorLine'); return GAME.mut.governance.proposeMajorLine(+(m && m.value)); });
+    // v2.73 历次改线复盘带走：摆出来整段复制/收起照旧重渲染；下载存好了只报一句不重渲染，存不了明说并摆出同一份整段复制
+    _gvBind('[data-gv-review-export]', b => GAME.mut.governance.showMajorLineReviewExport(b.dataset.gvReviewExport));
+    el.querySelectorAll('[data-gv-review-download]').forEach(b => b.addEventListener('click', () => {
+      const fmt = b.dataset.gvReviewDownload;
+      let r = null;
+      try { r = GAME.mut.governance.downloadMajorLineReview(fmt); } catch (e) {}
+      if (r && r.ok) { const m = el.querySelector('#gvMsg'); if (m) m.textContent = r.note || '存好了。'; return; }
+      try { GAME.mut.governance.showMajorLineReviewExport(fmt); } catch (e) {}
+      renderMod(el, d, mod);
+      const m2 = el.querySelector('#gvMsg');
+      if (m2) m2.textContent = (r && r.reason) || '眼下这台机器存不了文件，先把历次改线复盘整段复制留底，记录本身不动。';
+    }));
     // v2.50 公司做的好事（csr.js）
     if (typeof csrHTML === 'function') { try { el.innerHTML += csrHTML(); } catch (e) {} }
     const _csrMsg = r => { const m = el.querySelector('#csrMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };

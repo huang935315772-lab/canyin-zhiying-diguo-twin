@@ -85,6 +85,36 @@ function deptEffLive(d) {
   const orgMod = (typeof orgEffMod === 'function') ? orgEffMod(d) : 0;
   return Math.max(50, Math.min(98, Math.round(30 + ab * 0.5 + ratio * 22 + (wl > 100 ? -(wl - 100) * 0.15 : (100 - wl) * 0.06) - at * 1.0 + (sat - 75) * 0.05 + (en - 70) * 0.03) + orgMod));
 }
+/* v2.73 员工满意度 → 门店来客（单一出口）：大家平均满意度在
+ * 65–80 分之间是寻常日子，来客不动（开局平均约 72 分，数字
+ * 与旧版逐位一致）；跌破 65 分，店里人手提不起劲、招呼客人
+ * 慢半拍，来客按每低 1 分少约 0.25% 往下走，最多压到九成五
+ * 五；涨过 80 分，大家干劲足、客人更愿意常来，每高 1 分多
+ * 约 0.2%，最多多 3%。部门效率里满意度那一截算的是总部各
+ * 中心办事快慢，这里算的是门店招呼客人，两件事各算一次。
+ * 只读名册现有满意度，不落新键；没人登记满意度时恒为 1。 */
+var STAFF_SERVICE_PARAMS = { calmLo: 65, calmHi: 80, downSlope: 0.0025, upSlope: 0.002, floor: 0.955, ceil: 1.03 };
+function staffServiceView() {
+  var list = [];
+  try { seedTalent(); list = (typeof EMP !== 'undefined' && Array.isArray(EMP)) ? EMP : []; } catch (e) { list = []; }
+  var sum = 0, n = 0;
+  list.forEach(function (e) {
+    if (e && typeof e.satisfaction === 'number' && isFinite(e.satisfaction)) { sum += e.satisfaction; n++; }
+  });
+  if (!n) return { avg: null, count: 0, factor: 1, text: '' };
+  var avg = Math.round(sum / n * 10) / 10;
+  var P = STAFF_SERVICE_PARAMS, f = 1;
+  if (avg < P.calmLo) f = Math.max(P.floor, 1 - (P.calmLo - avg) * P.downSlope);
+  else if (avg > P.calmHi) f = Math.min(P.ceil, 1 + (avg - P.calmHi) * P.upSlope);
+  f = Math.round(f * 1000) / 1000;
+  var text = f < 1
+    ? '大家平均满意度 ' + avg + ' 分，店里招呼客人慢了半拍，来客比平常少约 ' + Math.round((1 - f) * 100) + '%；把负荷与待遇理顺，满意度回来，来客也回来。'
+    : f > 1
+      ? '大家平均满意度 ' + avg + ' 分，干劲足，客人更愿意常来，来客比平常多约 ' + Math.round((f - 1) * 100) + '%。'
+      : '大家平均满意度 ' + avg + ' 分，日子过得寻常，招呼客人没受影响。';
+  return { avg: avg, count: n, factor: f, text: text };
+}
+function staffServiceFactor() { return staffServiceView().factor; }
 function collabScore(a, b) {
   if (a === b) return 100;
   seedTalent(); seedProj();
@@ -1768,6 +1798,7 @@ function secHR(B, tab) {
   $('#sheetSub').textContent = '总部 ' + totStaff + ' 人 · 月人力成本 ¥' + (totCost / 10000).toFixed(1) + ' 万 · 平均能力 ' + avgAb;
   if (tab === '人才总览') {
     B.innerHTML = '<div class="kpiRow">' + [['总部在岗', totStaff + '<small> 人</small>', '编制 ' + DEPTS.reduce((n, d) => n + d.hc, 0) + ' 人 · 在岗率 ' + Math.round(totStaff / DEPTS.reduce((n, d) => n + d.hc, 0) * 100) + '%'], ['平均能力', avgAb + '<small> 分</small>', '平均绩效 ' + avgPf + ' 分'], ['月人力成本', '¥' + (totCost / 10000).toFixed(1) + '<small> 万</small>', '人均 ¥' + Math.round(totCost / totStaff).toLocaleString() + ' · 总部 ' + totStaff + ' 人'], ['平均月流失率', avgAt + '<small> %</small>', '行业均值 3.4% · 留意负荷高的部门'], ['平均工作负荷', Math.round(EMP.reduce((n, e) => n + e.workload, 0) / totStaff) + '<small> %</small>', '超过 115% 为高负荷'], ['协作效率均值', Math.round(DEPTS.reduce((n, d) => n + deptCollabIdx(d), 0) / DEPTS.length) + '<small> 分</small>', '跨部门共享项目越多越高']].map(x => '<div class="kpiS glass"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>').join('') + '</div>' +
+      '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:10px">' + staffServiceView().text + '</div>' +
       plCard('部门人力健康', [{ t: '部门' }, { t: '编制 / 在岗 / 空缺', r: 1 }, { t: '平均能力', r: 1 }, { t: '平均负荷', r: 1 }, { t: '效率（实时）', r: 1 }, { t: '月流失率', r: 1 }, { t: '协作', r: 1 }, { t: '状态' }], DEPTS.map(d => { const st = deptStaffed(d.id), at = deptAttrition(d), ef = deptEffLive(d); return [d.name, d.hc + ' / ' + st + ' / ' + Math.max(0, d.hc - st), deptAvgAbility(d) + ' 分', deptAvgWorkload(d) + '%', '<b style="color:' + (ef >= 88 ? '#7BC98F' : ef >= 78 ? '#F5C86B' : '#FF9D9D') + '">' + ef + '</b>', at + '%', deptCollabIdx(d) + ' 分', ef < 78 || at > 3 ? '<span class="pill warn">关注</span>' : '<span class="pill">健康</span>']; })) +
       plCard('离职风险 · 前 5 名', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '能力', r: 1 }, { t: '负荷', r: 1 }, { t: '绩效', r: 1 }, { t: '风险' }, { t: '' }], EMP.filter(e => e.risk === '高').sort((a, b) => b.workload - a.workload).slice(0, 5).map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, e.ability + ' 分', '<b style="color:#FF9D9D">' + e.workload + '%</b>', e.perf + ' 分', '<span class="pill warn">高</span>', '<button class="actBtn" data-risk="' + e.id + '">面谈挽留</button><button class="actBtn" data-raise="' + e.id + '" style="margin-left:5px">加薪 10%</button>'])) +
       (function () { const gapList = EMP.filter(e => careerGapPct(e) > CAREER_PARAMS.payGapFree).sort((a, b) => careerGapPct(b) - careerGapPct(a)).slice(0, 5); return gapList.length ? plCard('期望月薪差距拉开的人', [{ t: '员工' }, { t: '部门 / 岗位' }, { t: '现月薪', r: 1 }, { t: '期望月薪', r: 1 }, { t: '差距', r: 1 }, { t: '' }], gapList.map(e => [portraitImg(e, 24) + ' ' + '<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>' + _poachPill(e), deptById(e.dept).name + ' · ' + e.pos, _talentMoney(e.salary), _talentMoney(e.payWant), '<b style="color:#FF9D9D">高 ' + Math.round(careerGapPct(e)) + '%</b>', '<button class="actBtn" data-raise="' + e.id + '">加薪 10%</button>'])) : ''; })() +

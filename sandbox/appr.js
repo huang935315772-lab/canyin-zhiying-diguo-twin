@@ -141,7 +141,12 @@ function execAppr(id, opts) {
         if (_hg.blockedBy.indexOf('board') >= 0 && _hr.indexOf('另外，') >= 0) _hr = _hr.split('另外，')[0];
         _blocks.push({ by: 'holderObjection', reason: _hr });
       }
-    } catch (e) {}
+    } catch (e) {
+      /* 核对出错就停下（与分红、收购两处同口径），不悄悄
+       * 放行划款；单子留着待执行，核对完再办。 */
+      _blocks.push({ by: 'holderObjection',
+        reason: '新股东那边还没核对清楚，这笔投资先放一放，核对完再办。' });
+    }
   }
   /* 资本通道单：董事会那道门提前并排核对，拦下时单子留着待执行 */
   if (_chanRec && _majorKind && typeof governanceMajorGate === 'function') {
