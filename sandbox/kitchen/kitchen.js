@@ -4940,7 +4940,9 @@ function kitchenQualitySummaryHtml() {
   return html
     + '<div class="kvR"><span>定期审核到期</span><b>' + (ov.autoAudit
       ? '自动派人去厂里查，费用照实扣，不用每次点'
-      : '只提醒你，派不派人你说了算') + '</b></div>'
+      : '只提醒你，派不派人你说了算') + '</b>'
+    + '<button class="actBtn' + (ov.autoAudit ? ' blue' : '') + '" data-ksauditauto="' + (ov.autoAudit ? '0' : '1') + '">'
+    + (ov.autoAudit ? '改成到期只提醒' : '改成到期自动派人去查') + '</button></div>'
     + '<div class="kvR"><span>眼下的麻烦</span><b>' + (fixing || paused
       ? fixing + ' 家在整改' + (paused ? '，' + paused + ' 家暂停供货' : '')
       : '没有供应商在整改，也没有暂停供货的') + '</b></div></div>';
@@ -5378,6 +5380,7 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-ksclaim]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenClaimOutageCompensation(b.dataset.ksclaim), '✔ 索赔到账'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksaudit]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaudit.split(':'); toast(kitchenAuditSupplier(p[0], p[1]), '✔ 审核完了，看结论'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksauditrectify]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenRectifySupplierAudit(b.dataset.ksauditrectify), '✔ 整改开始了'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksauditauto]').forEach(function (b) { b.addEventListener('click', function () { var on = b.dataset.ksauditauto === '1'; toast(kitchenSetSupplierAuditAuto(on), on ? '✔ 定期审核到期就自动派人去查' : '✔ 定期审核到期只提醒，派不派人你说了算'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksrectify]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenDemandRectification(b.dataset.ksrectify), '✔ 整改通知下了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kselim]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenEliminateSupplier(b.dataset.kselim), '✔ 换上备选供应商了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksstockpile]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenStockpile(b.dataset.ksstockpile, qty()), '✔ 囤好了'); kitchenCenterHome(el, B, d); }); });

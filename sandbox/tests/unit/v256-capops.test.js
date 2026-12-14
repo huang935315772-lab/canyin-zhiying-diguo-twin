@@ -178,7 +178,8 @@ test('划给二期与二期认购：划转入账、认购先顶库存股不双�
   expectPctSum100(ov);
   expect(ov.equity.history.map(x => x.kind)).toEqual(['回购', '划转', '二期认购']);
 
-  // 离职回购：份额回池仍记二期名下，总份额不变
+  // 离职回购：份额回池仍记二期名下，总份额不变（v2.81 先真离职再补办）
+  ev(g, `GAME.state.employees.list = GAME.state.employees.list.filter(e => e.name !== '李四')`);
   const lv = J(g, `GAME.mut.capops.esop2Leave('李四')`);
   expect(lv.ok).toBe(true);
   ov = J(g, 'capopsOverview()');

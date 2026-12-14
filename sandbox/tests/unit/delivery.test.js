@@ -157,7 +157,7 @@ test('异常处理 8 种：每种都有发生、处理与后果', () => {
   // 骑手迟到：eta +8
   let id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
   let eta0 = ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').etaMin`);
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'rider_late')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'rider_late')`)).toBe(true);
   expect(ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').etaMin`)).toBe(eta0 + 8);
   // 骑手取消：改派另一位骑手（手动推到已派单态，避免 30 分钟后已签收）
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
@@ -167,19 +167,19 @@ test('异常处理 8 种：每种都有发生、处理与后果', () => {
   ev(g, `var _o2 = GAME.state.delivery.orders.find(x => x.id === '${id}'); _o2.anomaly = null;`); // 派单时若已 roll 出迟到，先清掉再测取消
   const r0 = ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').riderId`);
   expect(r0).not.toBeNull();
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'rider_cancel')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'rider_cancel')`)).toBe(true);
   const r1 = ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').riderId`);
   expect(r1).not.toBe(r0);
   expect(r1).not.toBeNull();
   // 出餐延迟：eta +8
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
   eta0 = ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').etaMin`);
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'cook_delay')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'cook_delay')`)).toBe(true);
   expect(ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').etaMin`)).toBe(eta0 + 8);
   // 地址错误（联系不上）：取消并全额退款
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
   const cash0 = ev(g, 'GAME_CASH');
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'address_wrong', { refund: true })`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'address_wrong', { refund: true })`)).toBe(true);
   expect(orderState(id)).toBe('cancelled');
   expect(ev(g, 'GAME_CASH') - cash0).toBe(-(40 + 8)); // 全额退款：菜品 + 配送费
   // 商品损坏：回厨房重做 + 补偿 ¥5（手动推到已取餐态）
@@ -189,21 +189,24 @@ test('异常处理 8 种：每种都有发生、处理与后果', () => {
   ev(g, `delivDispatchOrder('${id}');`);
   ev(g, `delivPickupOrder('${id}');`);
   expect(orderState(id)).toBe('picked');
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'damaged')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'damaged')`)).toBe(true);
   expect(ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').cost.compensation`)).toBe(5);
   // 顾客拒收：取消，全额退款
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'refused')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'refused')`)).toBe(true);
   expect(orderState(id)).toBe('cancelled');
-  // 配送超时：赔 ¥10，todayTimeout +1
+  // 配送超时：赔 ¥10，todayTimeout +1（v2.81 手动口只认超时升级，
+  // 且须真超预计才受理；其余异常上面走店里自己处理的内部路子）
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
+  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'timeout')`)).toBe(false); // 还没超预计
+  ev(g, `var _ot = GAME.state.delivery.orders.find(x => x.id === '${id}'); _ot.timeline.placed -= (_ot.etaMin + 5);`);
   expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'timeout')`)).toBe(true);
   expect(ev(g, `GAME.state.delivery.orders.find(x => x.id === '${id}').cost.compensation`)).toBe(10);
   expect(ev(g, 'GAME.state.delivery.stats.todayTimeout')).toBe(1);
   expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'timeout')`)).toBe(false); // 超时只记一次
   // 订单丢失：状态 lost，全额退款
   id = ev(g, `GAME.mut.delivery.placeOrder({ storeId: 1, type: 'delivery', amount: 40, distKm: 2 }).id`);
-  expect(ev(g, `GAME.mut.delivery.anomalyHandle('${id}', 'lost')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(GAME.state.delivery.orders.find(x => x.id === '${id}'), 'lost')`)).toBe(true);
   expect(orderState(id)).toBe('lost');
 });
 

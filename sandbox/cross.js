@@ -1123,8 +1123,16 @@ function _qaInspect(st, store, kind, day) {
   }
   return { record: rec, issue: issue };
 }
-/* 老板主动请第三方来迎检演练：花钱，查哪家由老板点。 */
-function qaFlyInspect(storeId) {
+/* 老板主动请第三方来迎检演练：花钱，查哪家由老板点。
+ * v2.84：这笔 ¥3,000 与手动巡检费同进大事聚合口径（见
+ * _qaInspectMajorGate）——满线先上会、退居二线亲手拍板、
+ * 近 30 天同类投入加起来满线也一样，一家一家请也累计；
+ * 被拦整笔不动，付款失败撤凭据、成功销账。监管飞检自动
+ * 上门不花这笔钱，不在此门。opts.founderConfirmed 为老板
+ * 亲手确认后再请。 */
+function qaFlyInspect(storeId, opts) {
+  if (storeId && typeof storeId === 'object') { opts = storeId; storeId = null; }
+  opts = opts || {};
   qaTick();
   const store = _qaStore(storeId) || _qaStores()[0] || null;
   if (!store) return { ok: false, reason: 'none' };
@@ -1134,7 +1142,14 @@ function qaFlyInspect(storeId) {
   if (dup) { _qaToast((store.name || '这家店') + ' 今天已经查过了，结果摆在下面，明天再查才有新情况。'); return { ok: false, reason: 'dup' }; }
   const cash = _qaCash();
   if (cash == null || cash < QA_PARAMS.flyDrillCost) { _qaToast('现金不够请第三方迎检演练：可用 ' + _qaMoney(cash || 0) + '，请一次要 ' + _qaMoney(QA_PARAMS.flyDrillCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.flyDrillCost }; }
-  if (!_qaSpend(QA_PARAMS.flyDrillCost, '食品安全迎检演练：' + (store.name || '门店'))) { _qaToast('现金不够迎检演练，要 ' + _qaMoney(QA_PARAMS.flyDrillCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.flyDrillCost }; }
+  const gateBlock = _qaInspectMajorGate(opts, QA_PARAMS.flyDrillCost, '请第三方迎检演练');
+  if (gateBlock) {
+    gateBlock.cost = QA_PARAMS.flyDrillCost;
+    if (!gateBlock.needFounderConfirm) _qaToast(gateBlock.reason);
+    return gateBlock;
+  }
+  if (!_qaSpend(QA_PARAMS.flyDrillCost, '食品安全迎检演练：' + (store.name || '门店'))) { _qaInspectGateRollback(opts); _qaToast('现金不够迎检演练，要 ' + _qaMoney(QA_PARAMS.flyDrillCost) + '。'); return { ok: false, reason: 'cash', cost: QA_PARAMS.flyDrillCost }; }
+  _qaInspectGateCommit(opts);
   const st = qaState(true);
   const r = _qaInspect(st, store, '迎检演练', today);
   _qaToast(r.record.level === '重大'
@@ -1142,20 +1157,22 @@ function qaFlyInspect(storeId) {
     : '✔ 迎检演练查完 ' + r.record.storeName + '，卫生 ' + r.record.score + ' 分' + (r.issue ? '，' + r.record.level + '问题单已下。' : '，没查出问题。'));
   return { ok: true, cost: QA_PARAMS.flyDrillCost, record: r.record, issue: r.issue };
 }
-/* 手动巡检费进大事聚合口径（v2.83）：老板点「跑一轮巡
- * 检」是亲手拍板的投入，与品牌那边现金出口同走 'invest'
- * 一类——满线先上会、退居二线亲手拍板、近 30 天同类投
- * 入加起来满线也一样，拆着一家一家巡也累计。被拦整笔
- * 不动：不扣钱、不落巡检记录、不下问题单。付款失败回
- * 滚凭据、成功 commit 进聚合账。监管飞检自动上门不花
- * 这笔钱，不在此门。董事会那份不在场时退回只核创始人
- * 那道，与品牌那边同口径。 */
-function _qaPatrolMajorGate(opts, cost) {
+/* 手动巡检费进大事聚合口径（v2.83），迎检演练费同口径
+ * （v2.84）：老板点「跑一轮巡检」/「迎检演练」都是亲手
+ * 拍板的投入，与品牌那边现金出口同走 'invest' 一类——
+ * 满线先上会、退居二线亲手拍板、近 30 天同类投入加起
+ * 来满线也一样，拆着一家一家巡/请也累计。被拦整笔不
+ * 动：不扣钱、不落记录、不下问题单。付款失败回滚凭
+ * 据、成功 commit 进聚合账。监管飞检自动上门不花这笔
+ * 钱，不在此门。董事会那份不在场时退回只核创始人那
+ * 道，与品牌那边同口径。what 只进被拦时的话里。 */
+function _qaInspectMajorGate(opts, cost, what) {
+  what = what || '派人巡检';
   if (typeof governanceMajorExecuteGate === 'function') {
     try { return governanceMajorExecuteGate('invest', cost, opts, { boardCheck: true, boardConsume: true }); }
     catch (e) {
       return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
-        reason: '老板那边还没核对清楚，派人巡检这笔钱先放一放，核对完再办。' };
+        reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
     }
   }
   if (opts && opts.founderConfirmed) {
@@ -1172,7 +1189,7 @@ function _qaPatrolMajorGate(opts, cost) {
   let g = null;
   try { g = fn('invest', cost, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
     return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
-      reason: '老板那边还没核对清楚，派人巡检这笔钱先放一放，核对完再办。' };
+      reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
   }
   if (g && g.founderMustDecide) {
     return { ok: false, needFounderConfirm: true, founderMustDecide: true,
@@ -1186,16 +1203,20 @@ function _qaPatrolMajorGate(opts, cost) {
   }
   return null;
 }
-function _qaPatrolGateRollback(opts) {
+function _qaInspectGateRollback(opts) {
   if (typeof governanceMajorGateRollback === 'function') {
     try { governanceMajorGateRollback(opts); } catch (e) {}
   }
 }
-function _qaPatrolGateCommit(opts) {
+function _qaInspectGateCommit(opts) {
   if (typeof governanceMajorGateCommit === 'function') {
     try { governanceMajorGateCommit(opts); } catch (e) {}
   }
 }
+/* 巡检旧名保留，免得别处引用断掉。 */
+function _qaPatrolMajorGate(opts, cost) { return _qaInspectMajorGate(opts, cost, '派人巡检'); }
+function _qaPatrolGateRollback(opts) { _qaInspectGateRollback(opts); }
+function _qaPatrolGateCommit(opts) { _qaInspectGateCommit(opts); }
 /* 巡检计划：不点店就先跑最久没查过的几家，覆盖率与关闭率都按真记录算。
  * opts.founderConfirmed：老板退居二线时亲手确认后再跑（见上）。 */
 function qaRunPatrol(storeId, opts) {
@@ -1626,7 +1647,12 @@ function renderFoodSafety(el, B, dept) {
     const act = btn.dataset.qaAct, id = btn.dataset.qaId;
     if (act === 'cert') qaAdvanceCert(id);
     else if (act === 'surv') qaStartSurveillance(id);
-    else if (act === 'fly') qaFlyInspect(id);
+    else if (act === 'fly') {
+      let flyR = qaFlyInspect(id);
+      if (flyR && !flyR.ok && flyR.needFounderConfirm
+          && ask(flyR.reason + '\n\n你确认亲手拍板请第三方迎检演练吗？'))
+        flyR = qaFlyInspect(id, { founderConfirmed: true });
+    }
     else if (act === 'patrol') {
       let patrolR = qaRunPatrol();
       if (patrolR && !patrolR.ok && patrolR.needFounderConfirm

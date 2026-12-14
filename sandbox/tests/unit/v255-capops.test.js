@@ -238,7 +238,8 @@ test('二期设立认购与分批解锁：设立费真扣、认购真进账、�
   expect(m.unlockedShares).toBe(10000);
   expect(J(g, 'capopsV255Tick(934)').changed).toBe(false); // 幂等
   expect(cash(g)).toBe(20320000); // 解锁不动现金
-  // 离职按原认购价买回
+  // 离职按原认购价买回（v2.81：在职不能按离职回购，先真离职再补办）
+  ev(g, `GAME.state.employees.list = GAME.state.employees.list.filter(e => e.name !== '张三')`);
   const lv = J(g, `GAME.mut.capops.esop2Leave('张三')`);
   expect(lv.ok).toBe(true);
   expect(lv.paidYuan).toBe(400000);

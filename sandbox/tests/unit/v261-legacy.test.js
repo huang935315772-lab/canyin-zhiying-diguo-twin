@@ -280,7 +280,7 @@ test('保险校准：同城详细店真实日营收均值回锚，估算值与�
     [d.city, d.estimatedDailyRevenueYuan, d.previousEstimatedDailyRevenueYuan, d.basis]))
     .toEqual([['广州', 9000, 6000, 'same-city'], ['成都', 3645, 2430, 'overall']]);
   expect(pq.estimatedRevenueDetails[0].basisLabel)
-    .toContain('广州 2 家详细店真实日营收均值 ¥9,000 对照');
+    .toContain('广州 2 家逐店记账门店的真实日营收均值 ¥9,000 对照');
   expect(pq.tierBreakdown.map(e => [e.tier, e.storeCount]))
     .toEqual([['low', 1], ['mid', 0], ['high', 3]]);
   expect(pq.premiumYuan).toBe(1900 + 3 * 2300);
@@ -288,8 +288,8 @@ test('保险校准：同城详细店真实日营收均值回锚，估算值与�
     estimatedAvgDailyRevenueYuan: 6323, previousAvgDailyRevenueYuan: 4215,
     detailedStoreCount: 2 });
   const html = ev(g, 'riskmgmtHTML()');
-  expect(html).toContain('2 家聚合店估算日营收平均 ¥6,323（校准前平均 ¥4,215）');
-  expect(html).toContain('1 家按同城详细店真实日营收均值对照估算');
+  expect(html).toContain('2 家没逐店记账的店估算日营收平均 ¥6,323（校准前平均 ¥4,215）');
+  expect(html).toContain('1 家按同城逐店记账门店的真实日营收均值对照估算');
   expect(ev(g, `'riskmgmt' in GAME.state`)).toBe(false); // 只读不落键
   // 投保把估算依据记进保单
   const buy = J(g, `GAME.mut.riskmgmt.buyInsurance('property')`);
@@ -316,7 +316,7 @@ test('保险校准：读不到真实数维持城市规模估算并明示，估�
     estimatedDailyRevenueYuan: 6000, previousEstimatedDailyRevenueYuan: 6000,
     basis: 'fallback' });
   expect(pq.estimatedRevenueDetails[0].basisLabel)
-    .toContain('读不到详细店真实日营收，维持按所在城市与店面规模估算');
+    .toContain('读不到逐店记账门店的真实日营收，维持按所在城市与店面规模估算');
   expect(pq).toMatchObject({ estimatedRevenueCount: 1, unknownRevenueCount: 1,
     premiumYuan: 2 * 2100 });
   expect(ev(g, 'riskmgmtHTML()')).toContain('维持按所在城市与店面规模估算');
@@ -349,7 +349,7 @@ test('保险校准：聚合店出险理赔记录够三起参一截实际停业�
     estimatedDailyRevenueYuan: 7800, previousEstimatedDailyRevenueYuan: 6000,
     claimsBlended: true, claimsIncidentCount: 3 });
   expect(pq.estimatedRevenueDetails[0].basisLabel)
-    .toContain('参了聚合店以往 3 起出险理赔记录');
+    .toContain('参了这些店以往 3 起出险理赔记录');
   expect(pq.estimatedRevenueBasis).toMatchObject({ claimsIncidentCount: 3,
     claimsPayoutYuan: 34200 });
   expect(pq.estimatedRevenueBasis.text).toContain('已经参进估算');

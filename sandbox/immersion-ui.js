@@ -1317,6 +1317,308 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.84 界面手感：账表列宽拖一拖 ----------
+ * 纯排版层，只改列宽、不改字不改数、不绑按键：
+ * 账目、门店这类表，表头右边添一道细金边，鼠标按住左右拖，
+ * 这一列就跟着宽窄走——店名太长看不全就拉宽，钱那列太占地方
+ * 就收窄；双击细金边恢复原样。拖过的宽窄只记在这一页里，
+ * 同一张表换页回来、重画一遍还按你拖的样子摆；刷新页面就
+ * 回到原样，这是看账的习惯，不进存档。拖的时候不触发点表头
+ * 排顺序，排序、疏密、表头粘住照常。系统开了「减少动态」
+ * 金边静止变色、不带过渡。
+ * 本块放在 v2.83 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_COL_CSS = [
+  'table.pl th .ui-col-grip{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:6}',
+  'table.pl th .ui-col-grip::after{content:"";position:absolute;top:22%;right:4px;width:2px;height:56%;border-radius:2px;background:rgba(245,200,107,0);transition:background .15s ease}',
+  'table.pl th:hover .ui-col-grip::after{background:rgba(245,200,107,.45)}',
+  'table.pl th .ui-col-grip:hover::after,table.pl th .ui-col-grip.ui-col-dragging::after{background:#F5C86B}',
+  'table.pl .ui-col-sized{box-sizing:border-box}',
+  'body.ui-col-resizing{cursor:col-resize;user-select:none}',
+  '@media (prefers-reduced-motion:reduce){table.pl th .ui-col-grip::after{transition:none}}'
+].join('\n');
+var UI_COL_MIN = 56; /* 再窄钱数就挤成一团了 */
+var UI_COL_MAX = 480; /* 再宽一列占掉大半张表 */
+var _uiColWidths = {}; /* 表头样子 -> {列号: 宽}，只活在这一页 */
+var _uiColDrag = null;
+function uiColTag(el) {
+  return el && el.tagName ? String(el.tagName).toUpperCase() : '';
+}
+function uiColHasCls(el, name) {
+  return (' ' + String((el && el.className) || '') + ' ').indexOf(' ' + name + ' ') >= 0;
+}
+function uiColCells(row) {
+  var out = [], kids = (row && row.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var t = uiColTag(kids[i]);
+    if (t === 'TD' || t === 'TH') out.push(kids[i]);
+  }
+  return out;
+}
+function uiColSpan(cell) {
+  var v = cell && cell.colSpan;
+  if (v == null && cell && cell.getAttribute) v = cell.getAttribute('colspan');
+  v = parseInt(v, 10);
+  return isFinite(v) && v > 0 ? v : 1;
+}
+/* 拆一张表：表头行与形状对得上的数据行。有一行对不上
+ * （跨列的空态行之类）就整表不挂，宁可不拖不可拖乱。 */
+function uiColTableInfo(table) {
+  if (!table || uiColTag(table) !== 'TABLE' || !uiColHasCls(table, 'pl')) return null;
+  var trs = [];
+  (function walk(node, isRoot) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var t = uiColTag(kids[i]);
+      if (t === 'TABLE' && !isRoot) continue;
+      if (t === 'TR') trs.push(kids[i]);
+      walk(kids[i], false);
+    }
+  })(table, true);
+  var head = null, heads = [], rows = [];
+  for (var i = 0; i < trs.length; i++) {
+    var cells = uiColCells(trs[i]);
+    if (!head) {
+      if (cells.some(function (c) { return uiColTag(c) === 'TH'; })) {
+        head = trs[i]; heads = cells;
+      }
+      continue;
+    }
+    if (!cells.length) continue;
+    if (cells.length !== heads.length) return null;
+    for (var j = 0; j < cells.length; j++) {
+      if (uiColSpan(cells[j]) > 1) return null;
+    }
+    rows.push(trs[i]);
+  }
+  if (!head || heads.length < 2 || !rows.length) return null;
+  return { head: head, heads: heads, rows: rows };
+}
+/* 哪些列能拖：表头写了字、没跨列、里面没有按钮/输入框这类
+ * 自己能点的东西。细金边本身是空字，不改表头原话。 */
+function uiColEligibleTh(th, info) {
+  if (!th || uiColTag(th) !== 'TH' || !info) return false;
+  if (info.heads.indexOf(th) < 0) return false;
+  if (!String(th.textContent || '').trim()) return false;
+  if (uiColSpan(th) > 1) return false;
+  var bad = false;
+  (function walk(node) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(uiColTag(kids[i]))) bad = true;
+      walk(kids[i]);
+    }
+  })(th);
+  return !bad;
+}
+function uiColGripOf(th) {
+  var kids = (th && th.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (uiColHasCls(kids[i], 'ui-col-grip')) return kids[i];
+  }
+  return null;
+}
+/* 这张表的样子：表头几列写的是什么，换页回来还是它就认得。 */
+function uiColSig(info) {
+  return info.heads.map(function (th) {
+    return String(th.textContent || '').trim();
+  }).join('\u0001');
+}
+function uiColClamp(w) {
+  w = Math.round(+w || 0);
+  return w < UI_COL_MIN ? UI_COL_MIN : (w > UI_COL_MAX ? UI_COL_MAX : w);
+}
+/* 把一列摆成某个宽窄（width 给空就恢复原样）；只动样子，
+ * 格子里的字与数一个不动。 */
+function uiColApply(table, col, width) {
+  var info = uiColTableInfo(table);
+  if (!info || col < 0 || col >= info.heads.length) return null;
+  var px = width == null ? null : uiColClamp(width);
+  var cells = [info.heads[col]].concat(info.rows.map(function (r) {
+    return uiColCells(r)[col];
+  }));
+  cells.forEach(function (cell) {
+    if (!cell || !cell.style) return;
+    cell.style.width = px == null ? '' : px + 'px';
+    cell.style.minWidth = px == null ? '' : px + 'px';
+    cell.style.maxWidth = px == null ? '' : px + 'px';
+    if (cell.classList) {
+      if (px == null) cell.classList.remove('ui-col-sized');
+      else cell.classList.add('ui-col-sized');
+    }
+  });
+  var sig = uiColSig(info);
+  if (px == null) {
+    if (_uiColWidths[sig]) {
+      delete _uiColWidths[sig][col];
+      if (!Object.keys(_uiColWidths[sig]).length) delete _uiColWidths[sig];
+    }
+    return 'col-reset';
+  }
+  if (!_uiColWidths[sig]) {
+    var sigs = Object.keys(_uiColWidths);
+    if (sigs.length >= 40) delete _uiColWidths[sigs[0]]; /* 记太多就忘最早的 */
+    _uiColWidths[sig] = {};
+  }
+  _uiColWidths[sig][col] = px;
+  return 'col-width-' + px;
+}
+/* 给能拖的列挂细金边，并把这一页里拖过的宽窄摆回去；
+ * 已经挂好的不动，免得页面一动就反复改。 */
+function uiColMark(table) {
+  var info = uiColTableInfo(table);
+  if (!info) return 0;
+  var added = 0;
+  info.heads.forEach(function (th) {
+    if (!uiColEligibleTh(th, info) || uiColGripOf(th)) return;
+    if (typeof document === 'undefined' || !document ||
+        typeof document.createElement !== 'function' || !th.appendChild) return;
+    var grip = document.createElement('span');
+    grip.className = 'ui-col-grip';
+    grip.title = '拖动改这一列的宽，双击恢复原样';
+    if (grip.setAttribute) grip.setAttribute('aria-hidden', 'true');
+    th.appendChild(grip);
+    added++;
+  });
+  var saved = _uiColWidths[uiColSig(info)];
+  if (saved) {
+    Object.keys(saved).forEach(function (col) {
+      uiColApply(table, +col, saved[col]);
+    });
+  }
+  return added;
+}
+function uiColScan() {
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('table.pl') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) n += uiColMark(list[i]);
+  return n;
+}
+var _uiColScanTimer = null;
+function uiColSchedule() {
+  if (_uiColScanTimer != null) return;
+  try {
+    _uiColScanTimer = setTimeout(function () {
+      _uiColScanTimer = null;
+      uiColScan();
+    }, 120);
+  } catch (e) { uiColScan(); }
+}
+/* 从细金边往上找它在哪一列、哪张表；找不着就不管。 */
+function uiColLocate(node) {
+  var grip = null, th = null, table = null, guard = 0;
+  while (node && guard++ < 30) {
+    if (uiColHasCls(node, 'ui-col-grip')) grip = node;
+    else if (!th && uiColTag(node) === 'TH') th = node;
+    else if (uiColTag(node) === 'TABLE') { table = node; break; }
+    node = node.parentNode;
+  }
+  if (!grip || !th || !table) return null;
+  var info = uiColTableInfo(table);
+  if (!info || !uiColEligibleTh(th, info)) return null;
+  return { grip: grip, th: th, table: table, col: info.heads.indexOf(th) };
+}
+function uiColOnDown(e) {
+  if (!e || (e.button != null && e.button !== 0)) return null;
+  var at = uiColLocate(e.target);
+  if (!at) return null;
+  var startW = +at.th.offsetWidth ||
+    parseInt(at.th.style && at.th.style.width, 10) || 140;
+  _uiColDrag = {
+    table: at.table, col: at.col, grip: at.grip,
+    startX: +e.clientX || 0, startW: startW, moved: false
+  };
+  if (at.grip.classList) at.grip.classList.add('ui-col-dragging');
+  try {
+    if (document.body && document.body.classList) {
+      document.body.classList.add('ui-col-resizing');
+    }
+  } catch (err) {}
+  if (e.preventDefault) e.preventDefault(); /* 拖的时候不选中表里的字 */
+  return 'col-drag-start';
+}
+function uiColOnMove(e) {
+  if (!_uiColDrag || !e) return null;
+  var dx = (+e.clientX || 0) - _uiColDrag.startX;
+  if (Math.abs(dx) > 2) _uiColDrag.moved = true;
+  return uiColApply(_uiColDrag.table, _uiColDrag.col, _uiColDrag.startW + dx);
+}
+function uiColOnUp() {
+  if (!_uiColDrag) return null;
+  var moved = _uiColDrag.moved;
+  if (_uiColDrag.grip && _uiColDrag.grip.classList) {
+    _uiColDrag.grip.classList.remove('ui-col-dragging');
+  }
+  _uiColDrag = null;
+  try {
+    if (document.body && document.body.classList) {
+      document.body.classList.remove('ui-col-resizing');
+    }
+  } catch (err) {}
+  return moved ? 'col-drag-end' : 'col-drag-none';
+}
+/* 拖完松手那一下、或点在细金边上，不算点表头排顺序。 */
+function uiColOnClick(e) {
+  var node = e && e.target, guard = 0;
+  while (node && guard++ < 30) {
+    if (uiColHasCls(node, 'ui-col-grip')) {
+      if (e.stopPropagation) e.stopPropagation();
+      if (e.preventDefault) e.preventDefault();
+      return 'col-click-block';
+    }
+    if (uiColTag(node) === 'TH' || uiColTag(node) === 'TABLE') return null;
+    node = node.parentNode;
+  }
+  return null;
+}
+function uiColOnDblClick(e) {
+  var at = uiColLocate(e && e.target);
+  if (!at) return null;
+  if (e.stopPropagation) e.stopPropagation();
+  if (e.preventDefault) e.preventDefault();
+  return uiColApply(at.table, at.col, null);
+}
+var _uiColInstalled = false;
+function uiInstallColResize() {
+  if (_uiColInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiColStyle')) {
+      _uiColInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiColStyle';
+    style.textContent = UI_COL_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiColInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('mousedown', uiColOnDown, true);
+      document.addEventListener('mousemove', uiColOnMove, true);
+      document.addEventListener('mouseup', uiColOnUp, true);
+      document.addEventListener('click', uiColOnClick, true);
+      document.addEventListener('dblclick', uiColOnDblClick, true);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', uiColSchedule);
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiColSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { uiColScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallColResize(); } catch (e) {}
+
 /* ---------- v2.83 界面手感：账表疏密一键切换 ----------
  * 纯排版层，只收放行距、不改字不改数、不落存档键、不绑按键：
  * 左导航添一颗「疏密」小钮，点一下账目、门店这类表行距收紧、

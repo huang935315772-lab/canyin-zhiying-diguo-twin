@@ -98,8 +98,8 @@ test('防重复：同一事件只登记一次、只打一次折，手动登记�
   expect(r2.savedYuan).toBe(0);
   expect(J(g, 'riskmgmtOverview()').claims.length).toBe(1);
   const manual = J(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-DUP', 92500, '食安')`);
-  expect(manual.ok).toBe(false);
-  expect(manual.reason).toContain('不能赔两遍');
+  expect(manual.ok).toBe(false); // v2.81 补登记只认出事记录行，这笔对不上先挡下
+  expect(manual.reason).toContain('对不上');
 });
 
 test('没投保只登记不赔付并明示，事后补投也不能倒签这笔', () => {
@@ -135,7 +135,7 @@ test('拒赔写明缘由：没过免赔、保额封顶与赔满、待审占保�
   const next = auto(g, { eventKind: '顾客受伤', eventId: 'EV-C', lossYuan: 50000, source: '顾客摔伤' });
   expect(next.status).toBe('拒赔');
   expect(next.reason).toContain('保额已经赔满');
-  expect(J(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-D', 50000, '食安')`).payoutYuan).toBe(0);
+  expect(auto(g, { eventKind: '食安', eventId: 'EV-D', lossYuan: 50000, source: '又一笔投诉' }).payoutYuan).toBe(0);
   ev(g, 'riskmgmtV255Tick(221);');
   expect(cash(g)).toBe(998800 + 300000);
   const ov = J(g, 'riskmgmtOverview()');
@@ -245,7 +245,7 @@ test('台账界面三列齐全写依据，无禁词', () => {
   ev(g, `GAME.mut.riskmgmt.buyInsurance('public');`);
   auto(g, { eventKind: '食安', eventId: 'EV-H1', lossYuan: 53000, source: '吃出异物安抚赔偿' });
   auto(g, { eventKind: '火灾', eventId: 'EV-H2', lossYuan: 90000, source: '后厨起火' });
-  ev(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-H3', 23000, '食安');`);
+  auto(g, { eventKind: '食安', eventId: 'EV-H3', lossYuan: 23000, source: '顾客投诉安抚' });
   const html = ev(g, 'riskmgmtHTML()');
   for (const t of ['理赔台账', '待审', '已赔', '拒赔', '预计赔 ¥50,000',
     '公众责任险预计赔 ¥20,000', '还没投保财产险', '吃出异物安抚赔偿', '后厨起火']) {

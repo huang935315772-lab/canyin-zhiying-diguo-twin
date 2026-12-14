@@ -192,6 +192,39 @@ var STOREOPS_PARAMS = {
   banquetRepCap: 1,               // 办完口碑封顶 ±1 分（四层客人同分）
   banquetHistoryCap: 60,          // 办过的团餐至多留 60 条
   banquetSatMin: 5, banquetSatMax: 98, // 与店员满意度同一钳制口径
+  /* ===== v2.84 延长营业 · 宵夜档 =====
+   * 老板给一家店开一周晚档：延到十一点/宵夜到凌晨一点两档，
+   * 夜班补贴与备料钱按座位数算、真扣现金，开着的 7 天晚来
+   * 的客人多一截（只乘 storeOpsTrafficFactor 一处、封顶 +6%）。
+   * 因果双向咬合：店里人状态跟不上（在岗店员平均满意度低于
+   * 55 分），深夜招呼不过来，来客增益只兑现一半，确认框先
+   * 说清；开着的日子店员熬夜，满意度按天承压、疲劳按天往上
+   * 走（疲劳高了出餐慢、满意度漂移目标也低，都是现成的链，
+   * 忙完靠日常恢复缓回来）。收档那天看店里状态给评分回馈：
+   * 健康与店员状态都好，夜里客人记着好、评分 +0.1；状态差
+   * 还硬开宵夜，客人等得久吃得糙，评分 −0.1（封顶封底）。
+   * 来客是当下的热闹、评分是往后的记性，不重复记同一笔。
+   * 一家店 30 天开一轮、全公司同时至多 3 家；与店庆、团餐
+   * 包场、施工撞期都开不了。没开过晚档的店一切照旧。 */
+  nightTiers: {
+    late:  { name: '延时到十一点', desc: '晚市多开两小时，下班晚的人顺路吃口热的',
+      closeLabel: '晚上十一点', base: 2000, perSeat: 25, days: 7,
+      traffic: 1.03, satDropPerDay: 0.3, fatiguePerDay: 3 },
+    night: { name: '宵夜档到凌晨一点', desc: '支起宵夜档口，夜里的人有个落脚吃饭的地方',
+      closeLabel: '凌晨一点', base: 4500, perSeat: 45, days: 7,
+      traffic: 1.06, satDropPerDay: 0.5, fatiguePerDay: 5 },
+  },
+  nightCostRound: 500,            // 夜班补贴与备料钱向上取整到 ¥500
+  nightTrafficCap: 1.06,          // 晚档来客封顶 +6%，只乘一次
+  nightCooldownDays: 30,          // 同一家店两轮晚档至少隔 30 天（按开档日算）
+  nightMaxConcurrent: 3,          // 全公司同时开晚档至多 3 家
+  nightHistoryCap: 60,            // 开过的晚档至多留 60 条
+  nightSatMin: 5, nightSatMax: 98, // 与店员满意度同一钳制口径
+  nightWeakSatLine: 55,           // 店员平均满意度低于此线，深夜招呼不过来
+  nightWeakGainMul: 0.5,          // 状态跟不上时来客增益只兑现一半
+  nightRatingDelta: 0.1,          // 收档评分回馈 ±0.1（2.5–5 分封顶封底）
+  nightGoodHealth: 80, nightGoodSat: 65,  // 健康与店员状态都好才涨评分
+  nightBadHealth: 65, nightBadSat: 50,    // 任一太差，硬开宵夜要跌评分
 };
 
 /* ================= 工具 ================= */
@@ -205,6 +238,7 @@ function _soIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v);
 /* 档位白名单：原型键（__proto__/constructor/toString）不是档位（v2.81 B8） */
 function _soAnnivTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soBanquetTier(tier) { return (tier === 'half' || tier === 'full') ? tier : null; }
+function _soNightTier(tier) { return (tier === 'late' || tier === 'night') ? tier : null; }
 /* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
 function _soSeatsCapped(store) {
   return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
@@ -296,6 +330,7 @@ function storeOpsRestore() {
   if (st.aggLicense) _soAggLicenseState(); // v2.48：旧档没抽查过就不建，有则补齐缺字段
   if (st.anniv) _soAnnivClean(true); // v2.79：旧档没办过店庆就不建，有则洗净坏字段、防串档
   if (st.banquet) _soBanquetClean(true); // v2.80：旧档没订过团餐就不建，有则洗净坏字段、防串档
+  if (st.night) _soNightClean(true); // v2.84：旧档没开过晚档就不建，有则洗净坏字段、防串档
   var list = _soStoreList();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
@@ -379,6 +414,13 @@ function storeRenoPlan(storeOrId) {
     plan.ok = false;
     plan.reason = '这家店正办着店庆，' + _soDate(annivPending.endDay) + '才热闹完，' +
       '先把这一场办好，再关门装修。';
+    return plan;
+  }
+  var nightPending = _soNightPendingOf(store.id);
+  if (nightPending) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightPending.endDay) + '，夜里还有客人来，' +
+      '先把这一轮晚档开完，再关门装修。';
     return plan;
   }
   if (plan.lastDoneDay != null && day - plan.lastDoneDay < P.renoCooldownDays) {
@@ -612,6 +654,13 @@ function storeDesignPlan(storeOrId, sel) {
     plan.ok = false;
     plan.reason = '这家店正办着店庆，' + _soDate(annivPending2.endDay) + '才热闹完，' +
       '先把这一场办好，再动工改样子。';
+    return plan;
+  }
+  var nightPending2 = _soNightPendingOf(store.id);
+  if (nightPending2) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightPending2.endDay) + '，夜里还有客人来，' +
+      '先把这一轮晚档开完，再动工改样子。';
     return plan;
   }
   if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
@@ -1029,6 +1078,10 @@ function storeOpsTrafficFactor(storeOrId, day) {
    * 并有下限；没订团餐/不是包场那天恒 1。团餐款走次日到账那条链，
    * 不在这里另算。 */
   f *= _soBanquetWalkinFactor(store, d);
+  /* v2.84 延长营业·宵夜档：开着晚档的日子晚来的客人多一截，
+   * 只乘这一次并封顶；店员熬夜的代价走满意度/疲劳那条链，
+   * 不在这里另扣。没开晚档恒 1。 */
+  f *= _soNightTrafficFactor(store, d);
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
@@ -1107,8 +1160,10 @@ function storeOpsDayTick(day) {
   try { annivDone = _soAnnivTick(d); } catch (e) {}
   var banquetDone = [];
   try { banquetDone = _soBanquetTick(d); } catch (e) {}
+  var nightDone = [];
+  try { nightDone = _soNightTick(d); } catch (e) {}
   if (d > st._day) st._day = d;
-  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone };
+  return { ok: true, day: d, renoDone: done.reno, handoverDone: done.handover, designDone: done.design, deep: deep, legacy: legacy, annivDone: annivDone, banquetDone: banquetDone, nightDone: nightDone };
 }
 
 
@@ -2234,6 +2289,371 @@ function _soBanquetHTML(store, day) {
   return html;
 }
 
+/* ================= v2.84 延长营业 · 宵夜档 =================
+ * 老板在单店详情里给一家店开一周晚档：延到十一点/宵夜到
+ * 凌晨一点两档，夜班补贴与备料钱按座位数算、真扣现金
+ * （GAME.mut.money.spend），开着的 7 天晚来的客人多一截
+ * （只乘 storeOpsTrafficFactor 一处、封顶 +6%）。因果双向
+ * 咬合：开档时店员平均满意度低于 55 分，深夜招呼不过来，
+ * 来客增益只兑现一半；开着的日子店员熬夜，满意度按天承压、
+ * 疲劳按天往上走（出餐慢、满意度漂移目标低都是现成的链）；
+ * 收档看店里健康与店员状态给评分 ±0.1，状态差硬开要跌。
+ * 状态挂 GAME.state.storeops.night（懒种子）：没开过就没有
+ * 这个字段，预检/看详情/算来客都不替它建档，开局数字逐位
+ * 不变；旧档缺字段自愈，坏记录洗掉，记录有界。30 天冷却 +
+ * 全公司同时至多 3 家，防连开刷来客、防全店齐熬夜。 */
+function _soNightPeek() {
+  var st = _soPeekState();
+  return (st && st.night && typeof st.night === 'object') ? st.night : null;
+}
+function _soNightRecOk(rec) {
+  return !!(_soIsObj(rec) && rec.storeId != null && _soNightTier(rec.tier) &&
+    typeof rec.startDay === 'number' && isFinite(rec.startDay) &&
+    typeof rec.endDay === 'number' && isFinite(rec.endDay) && rec.endDay >= rec.startDay);
+}
+/* 未收档的晚档记录（装修/设计预检互斥用，只读不建档） */
+function _soNightPendingOf(storeId) {
+  var n = _soNightPeek();
+  if (!n || !_soIsObj(n.active)) return null;
+  var rec = n.active[String(storeId)];
+  return _soNightRecOk(rec) ? rec : null;
+}
+function _soNightCost(store, tier) {
+  var P = STOREOPS_PARAMS;
+  if (!_soNightTier(tier)) return 0;
+  var t = P.nightTiers[tier];
+  return Math.ceil((t.base + _soSeatsCapped(store) * t.perSeat) / P.nightCostRound) * P.nightCostRound;
+}
+/* 洗净晚档状态（会写回）：坏记录丢弃、数值钳制、历史有界；
+ * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
+function _soNightClean(prune) {
+  var P = STOREOPS_PARAMS;
+  var st = storeOpsState();
+  if (!st.night || typeof st.night !== 'object' || Array.isArray(st.night)) {
+    st.night = { seq: 0, active: {}, lastStart: {}, history: [] };
+  }
+  var n = st.night;
+  if (typeof n.seq !== 'number' || !isFinite(n.seq) || n.seq < 0) n.seq = 0;
+  if (!n.active || typeof n.active !== 'object' || Array.isArray(n.active)) n.active = {};
+  if (!n.lastStart || typeof n.lastStart !== 'object' || Array.isArray(n.lastStart)) n.lastStart = {};
+  if (!Array.isArray(n.history)) n.history = [];
+  var known = null;
+  if (prune) {
+    var list = _soStoreList();
+    if (list.length) {
+      known = {};
+      for (var i = 0; i < list.length; i++) if (list[i]) known[String(list[i].id)] = true;
+    }
+  }
+  Object.keys(n.active).forEach(function (k) {
+    var rec = n.active[k];
+    if (!_soNightRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+      delete n.active[k]; return;
+    }
+    var t = P.nightTiers[rec.tier];
+    /* 时长与花费按档位/座位复算：改坏的 endDay 不能宵夜十年、
+     * 改坏的 cost 不能冒充真花过、改坏的来客增益不能超档位 */
+    rec.startDay = Math.floor(rec.startDay);
+    rec.endDay = rec.startDay + t.days - 1;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, t.traffic);
+    var store = _soStoreById(rec.storeId);
+    rec.cost = store ? _soNightCost(store, rec.tier)
+      : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
+          Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.nightCostRound) * P.nightCostRound);
+    rec.weak = rec.weak === true;
+    if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
+    rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
+  });
+  /* 同时开着晚档的店数有界：残缺档塞再多也只留开档最早的几家 */
+  var keys = Object.keys(n.active);
+  if (keys.length > P.nightMaxConcurrent) {
+    keys.sort(function (x, y) { return n.active[x].startDay - n.active[y].startDay; });
+    keys.slice(P.nightMaxConcurrent).forEach(function (k) { delete n.active[k]; });
+  }
+  Object.keys(n.lastStart).forEach(function (k) {
+    if (typeof n.lastStart[k] !== 'number' || !isFinite(n.lastStart[k]) || (known && !known[k])) {
+      delete n.lastStart[k];
+    }
+  });
+  var lk = Object.keys(n.lastStart);
+  if (lk.length > 200) {
+    lk.sort(function (x, y) { return n.lastStart[x] - n.lastStart[y]; });
+    lk.slice(0, lk.length - 200).forEach(function (k) { delete n.lastStart[k]; });
+  }
+  n.history = n.history.filter(function (h) { return h && typeof h === 'object'; });
+  if (n.history.length > P.nightHistoryCap) n.history.splice(0, n.history.length - P.nightHistoryCap);
+  return n;
+}
+function _soNightState() { return _soNightClean(false); }
+/* 在岗店员平均满意度（emp3 个体分那一份）：读不到返回 null，不编分。 */
+function _soNightAvgSat(storeId) {
+  var crew = _soAnnivCrew(storeId);
+  if (!crew.length) return null;
+  var sum = 0;
+  crew.forEach(function (e) { sum += e.satisfaction; });
+  return Math.round(sum / crew.length * 10) / 10;
+}
+/* 熬夜代价真落到人头上：满意度承压（5–98 分同一口径）、
+ * 疲劳往上走（0–100，与出餐快慢、轮休线同一口径）。 */
+function _soNightApplyCrew(storeId, satDrop, fatigueAdd) {
+  var P = STOREOPS_PARAMS, crew = _soAnnivCrew(storeId);
+  crew.forEach(function (e) {
+    if (satDrop > 0) {
+      e.satisfaction = _soClamp(Math.round((e.satisfaction - satDrop) * 10) / 10,
+        P.nightSatMin, P.nightSatMax);
+    }
+    if (fatigueAdd > 0 && typeof e.fatigue === 'number' && isFinite(e.fatigue)) {
+      e.fatigue = _soClamp(Math.round((e.fatigue + fatigueAdd) * 10) / 10, 0, 100);
+    }
+  });
+  return crew.length;
+}
+/* 眼下正开着晚档的店数（只读，不建档）：过期的记录不占名额。 */
+function _soNightActiveCount(day) {
+  var n = _soNightPeek();
+  if (!n || !n.active || typeof n.active !== 'object') return 0;
+  var c = 0;
+  Object.keys(n.active).forEach(function (k) {
+    var rec = n.active[k];
+    if (_soNightRecOk(rec) && day >= rec.startDay && day <= rec.endDay) c++;
+  });
+  return c;
+}
+function _soNightActiveOf(storeId, day) {
+  var n = _soNightPeek();
+  if (!n || !n.active || typeof n.active !== 'object') return null;
+  var rec = n.active[String(storeId)];
+  return (_soNightRecOk(rec) && day >= rec.startDay && day <= rec.endDay) ? rec : null;
+}
+/* 晚档来客系数：只供 storeOpsTrafficFactor 乘入这一处，封顶 +6%；
+ * 没开晚档/不在开着的日子里恒 1（只读，不建档）。 */
+function _soNightTrafficFactor(store, day) {
+  if (!store) return 1;
+  var rec = _soNightActiveOf(store.id, day);
+  if (!rec) return 1;
+  return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.nightTiers[rec.tier].traffic),
+    1, STOREOPS_PARAMS.nightTrafficCap);
+}
+/* 收档评分回馈预估：健康与店员状态都好才涨，任一太差要跌，
+ * 其余照常。avgSat 读不到时只看健康，不编店员状态。 */
+function _soNightRatingEst(store, avgSat) {
+  var P = STOREOPS_PARAMS;
+  var health = _soNum(store && store.health, 0);
+  if (health < P.nightBadHealth || (avgSat != null && avgSat < P.nightBadSat)) return -P.nightRatingDelta;
+  if (health >= P.nightGoodHealth && (avgSat == null || avgSat >= P.nightGoodSat)) return P.nightRatingDelta;
+  return 0;
+}
+/* 晚档预检（纯读，不动钱不动店不建档）：花费/开几天/预计来客/
+ * 店员要熬到什么程度/收档评分说法一次算清，界面与真办理共用。 */
+function storeNightPlan(storeOrId, tier) {
+  var P = STOREOPS_PARAMS;
+  var store = _soResolveStore(storeOrId);
+  var day = storeOpsDay();
+  var t = _soNightTier(tier) ? P.nightTiers[tier] : null;
+  if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
+  if (!t) {
+    return { ok: false, reason: '先定个开法：延时到十一点，还是宵夜档到凌晨一点。', day: day,
+      storeId: store.id, storeName: store.name || '', tier: tier || '' };
+  }
+  var cost = _soNightCost(store, tier);
+  var n = _soNightPeek();
+  var lastStart = (n && n.lastStart && typeof n.lastStart[String(store.id)] === 'number')
+    ? n.lastStart[String(store.id)] : null;
+  var avgSat = _soNightAvgSat(store.id);
+  var weak = avgSat != null && avgSat < P.nightWeakSatLine;
+  var traffic = Math.round((1 + (t.traffic - 1) * (weak ? P.nightWeakGainMul : 1)) * 10000) / 10000;
+  var plan = {
+    ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
+    tier: tier, tierName: t.name, tierDesc: t.desc, closeLabel: t.closeLabel,
+    cost: cost, days: t.days, startDay: day, endDay: day + t.days - 1,
+    traffic: traffic, trafficPct: Math.round((traffic - 1) * 100),
+    satDropPerDay: t.satDropPerDay, satDropTotal: Math.round(t.satDropPerDay * t.days * 10) / 10,
+    fatiguePerDay: t.fatiguePerDay,
+    crewCount: _soAnnivCrew(store.id).length, avgSat: avgSat, weak: weak,
+    health: _soNum(store.health, 0), rating: _soNum(store.rating, 0),
+    ratingEst: _soNightRatingEst(store, avgSat),
+    cash: _soCash(), cashAfter: _soCash() - cost,
+    lastStartDay: lastStart, cooldownLeft: 0,
+    activeCount: _soNightActiveCount(day), maxConcurrent: P.nightMaxConcurrent,
+    active: _soNightActiveOf(store.id, day),
+  };
+  if (plan.active) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档（' + P.nightTiers[plan.active.tier].name + '），' +
+      _soDate(plan.active.endDay) + '收档，先把这一轮开好，不重复收费。';
+    return plan;
+  }
+  var annivPending = _soAnnivPendingOf(store.id);
+  if (annivPending && annivPending.endDay >= day && annivPending.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆到' + _soDate(annivPending.endDay) + '，店里人已经够忙了，' +
+      '店庆和晚档叠在一起两头都招呼不好，等店庆热闹完再开晚档。';
+    return plan;
+  }
+  var banquetClash = _soBanquetClashDay(store.id, day, plan.endDay);
+  if (banquetClash != null) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetClash) + '订了团餐包场，那天座位都留给团餐客人了，' +
+      '晚档和包场撞在一起招呼不过来，等这单办完再开晚档。';
+    return plan;
+  }
+  if (_soRenoing(store) || store.designProject) {
+    plan.ok = false;
+    plan.reason = '这家店正施工，门口围着，夜里开档客人也进不来，等重新开业稳下来再开晚档。';
+    return plan;
+  }
+  if (_soStatus(store) !== '营业中') {
+    plan.ok = false;
+    plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再开晚档。';
+    return plan;
+  }
+  if (lastStart != null && day - lastStart < P.nightCooldownDays) {
+    plan.cooldownLeft = P.nightCooldownDays - (day - lastStart);
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(lastStart) + '刚开过一轮晚档，店里人得缓一缓，' +
+      '再过 ' + plan.cooldownLeft + ' 天（满 ' + P.nightCooldownDays + ' 天）再开下一轮。';
+    return plan;
+  }
+  if (plan.activeCount >= P.nightMaxConcurrent) {
+    plan.ok = false;
+    plan.reason = '眼下已有 ' + plan.activeCount + ' 家店在开晚档，夜班人手铺不开；' +
+      '全公司同时至多开 ' + P.nightMaxConcurrent + ' 家，等一家收档再轮这家。';
+    return plan;
+  }
+  if (plan.cash < cost) {
+    plan.ok = false;
+    plan.reason = '账上现金只有 ' + _soMoney(plan.cash) + '，' + t.name + '要 ' + _soMoney(cost) +
+      '，还差 ' + _soMoney(cost - plan.cash) + '，等现金宽裕些再开。';
+    return plan;
+  }
+  return plan;
+}
+/* 开档：预检通过才真扣现金、挂上晚档日子；扣钱失败整笔拒绝、
+ * 什么都不改（连晚档状态都不建）。重复点在预检就被拦下。 */
+function storeNightStart(storeOrId, tier) {
+  var plan = storeNightPlan(storeOrId, tier);
+  if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
+  var store = _soResolveStore(storeOrId);
+  var spent = false;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
+      spent = GAME.mut.money.spend(plan.cost, (store.name || '门店') + '延长营业（' + plan.tierName + '）');
+    }
+  } catch (e) { spent = false; }
+  if (!spent) {
+    return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
+      '要 ' + _soMoney(plan.cost) + '，没能开成。', plan: plan };
+  }
+  var n = _soNightState();
+  n.seq++;
+  var rec = {
+    id: n.seq, storeId: store.id, tier: plan.tier, status: '开着',
+    startDay: plan.startDay, endDay: plan.endDay, cost: plan.cost,
+    traffic: plan.traffic, weak: plan.weak, satThrough: plan.startDay - 1,
+  };
+  n.active[String(store.id)] = rec;
+  n.lastStart[String(store.id)] = plan.startDay;
+  /* 开档当天夜里就熬上了：满意度与疲劳先落一天，余下日子日推进补 */
+  _soNightApplyCrew(store.id, plan.satDropPerDay, plan.fatiguePerDay);
+  rec.satThrough = plan.startDay;
+  var note = (store.name || '门店') + '开起晚档了（' + plan.tierName + '：' + plan.tierDesc + '），花了 ' +
+    _soMoney(plan.cost) + '，连开 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
+    '，这几天晚来的客人预计多约 ' + plan.trafficPct + '%' +
+    (plan.weak ? '（店里人状态没跟上，深夜招呼不过来，增益只兑现一半）' : '') +
+    '，店里人夜里也辛苦一些。';
+  _soLog('nightStart', store, note);
+  _soFeed(note);
+  _soEmit('nightStart', store);
+  return { ok: true, plan: plan, night: rec, note: note };
+}
+/* 日推进结算晚档：熬夜代价按天落到人头上（跳天补齐、封顶总
+ * 天数），开满收档时按店里健康与店员状态给评分回馈。状态
+ * 翻转保证只结算一次，重复 tick/读档补跑不重复扣分不重复涨评分。 */
+function _soNightTick(day) {
+  var P = STOREOPS_PARAMS;
+  var done = [];
+  if (!_soNightPeek()) return done;
+  var n = _soNightState();
+  Object.keys(n.active).forEach(function (k) {
+    var rec = n.active[k];
+    var t = P.nightTiers[rec.tier];
+    if (day < rec.startDay) return;
+    var store = _soStoreById(rec.storeId);
+    var satTo = Math.min(day, rec.endDay);
+    if (satTo > rec.satThrough) {
+      _soNightApplyCrew(rec.storeId,
+        t.satDropPerDay * (satTo - rec.satThrough),
+        t.fatiguePerDay * (satTo - rec.satThrough));
+      rec.satThrough = satTo;
+    }
+    if (day <= rec.endDay) return;
+    /* 收档：先摘下在开记录，再给评分，防重复结算。收档日固定
+     * 为开满次日，跳天不落快进终点。店没在营业就不涨评分。 */
+    delete n.active[k];
+    var doneDay = rec.endDay + 1;
+    var avgSat = _soNightAvgSat(rec.storeId);
+    var ratingDelta = (store && _soStatus(store) === '营业中')
+      ? _soNightRatingEst(store, avgSat) : 0;
+    if (store && ratingDelta !== 0) {
+      store.rating = _soClamp(_soR2(_soNum(store.rating, 0) + ratingDelta), 2.5, 5);
+    }
+    var hist = {
+      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已收档',
+      startDay: rec.startDay, endDay: rec.endDay, doneDay: doneDay, cost: rec.cost,
+      traffic: rec.traffic, weak: rec.weak, ratingDelta: ratingDelta,
+    };
+    n.history.push(hist);
+    if (n.history.length > P.nightHistoryCap) n.history.splice(0, n.history.length - P.nightHistoryCap);
+    var name = (store && store.name) || '门店';
+    var note = name + '的晚档收档了（' + t.name + '，花了 ' + _soMoney(rec.cost) + '）。' +
+      (ratingDelta > 0
+        ? '夜里客人吃得顺心，记着这家店开得晚，评分好了一点；店里人熬了几天，慢慢缓回来。'
+        : ratingDelta < 0
+          ? '店里状态没跟上，夜里客人等得久，评分受了一点影响；先把店里稳下来再开宵夜。'
+          : '夜里照常散了；店里人熬了几天，慢慢缓回来。');
+    _soLog('nightDone', store || { id: rec.storeId, name: name }, note, doneDay);
+    _soFeed(note);
+    _soEmit('nightDone', store || { id: rec.storeId });
+    done.push(rec.storeId);
+  });
+  return done;
+}
+/* 单店详情里的晚档一节：开着/冷却/可开三种样子，价钱与预计
+ * 好处、熬夜代价、状态跟不上的折扣都摆明处。 */
+function _soNightHTML(store, day) {
+  var P = STOREOPS_PARAMS;
+  var late = storeNightPlan(store, 'late');
+  var night = storeNightPlan(store, 'night');
+  var html = '<div style="margin-top:14px;font-size:13px;font-weight:800">给' +
+    _soEsc(store.name || '这家店') + '开一周晚档</div>';
+  html += '<div style="margin-top:4px;font-size:12.5px;line-height:1.8">';
+  if (late.active) {
+    var rec = late.active, t = P.nightTiers[rec.tier];
+    var left = Math.max(0, rec.endDay - day + 1);
+    html += '<b>晚档正开着 · 还剩 ' + left + ' 天</b>（' + t.name + '：' + _soEsc(t.desc) +
+      '），' + _soDate(rec.endDay) + '收档。这几天晚来的客人多约 ' +
+      Math.round((rec.traffic - 1) * 100) + '%，店里人夜里辛苦一些，满意度会小幅承压、' +
+      '人也累一些，收档后慢慢缓回来。这次花了 ' + _soMoney(rec.cost) + '。';
+  } else {
+    html += '延时到十一点 ' + _soMoney(late.cost) + '（' + _soEsc(P.nightTiers.late.desc) +
+      '），宵夜档到凌晨一点 ' + _soMoney(night.cost) + '（' + _soEsc(P.nightTiers.night.desc) +
+      '），都是连开 ' + late.days + ' 天。延时晚来的客人预计多约 ' + late.trafficPct +
+      '%，宵夜档多约 ' + night.trafficPct + '%；店里人夜里辛苦一些，满意度小幅承压、人也累一些。' +
+      (late.weak
+        ? '眼下店里人状态没跟上（平均满意度 ' + late.avgSat + ' 分），深夜招呼不过来，' +
+          '来客增益只兑现一半，先让大家缓缓再开更划算。'
+        : '收档时店里状态好，夜里客人记着好，评分会好一点；状态差还硬开宵夜，评分要受影响。') +
+      '一家店 ' + P.nightCooldownDays + ' 天开一轮，全公司同时至多 ' + P.nightMaxConcurrent + ' 家。';
+    if (!late.ok && late.reason) html += '<br>' + _soEsc(late.reason);
+  }
+  html += '</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button id="sdNightLateBtn" class="actBtn" style="min-height:44px">延时到十一点 · 花 ' +
+    _soMoney(late.cost) + ' · 连开 ' + late.days + ' 天</button>' +
+    '<button id="sdNightNightBtn" class="actBtn" style="min-height:44px">宵夜档到凌晨一点 · 花 ' +
+    _soMoney(night.cost) + ' · 连开 ' + night.days + ' 天</button></div>';
+  return html;
+}
+
 function _soSetMsg(store, ok, text) {
   _storeOpsMsg = { storeId: store ? store.id : null, ok: !!ok, text: text || '' };
 }
@@ -2285,6 +2705,9 @@ function storeOpsDetailHTML(storeOrId) {
 
   /* --- v2.80 企业团餐包场 --- */
   html += _soBanquetHTML(store, day);
+
+  /* --- v2.84 延长营业 · 宵夜档 --- */
+  html += _soNightHTML(store, day);
 
   /* --- 换店长 --- */
   html += '<div style="margin-top:14px;font-size:13px;font-weight:800">谁来接' + name + '？</div>';
@@ -2516,6 +2939,36 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
             : '办完看客人吃得怎么样，口碑照实走。'));
       if (!sure) return;
       var r = storeBanquetStart(store.id, pair[1]);
+      if (!r.ok) { say(false, r.reason); return; }
+      say(true, r.note);
+      refresh();
+    });
+  });
+  /* v2.84 延长营业·宵夜档：两档按钮，确认前摆清花费、开几天、
+   * 预计来客、熬夜代价与状态跟不上增益打折、收档评分说法 */
+  [['#sdNightLateBtn', 'late'], ['#sdNightNightBtn', 'night']].forEach(function (pair) {
+    var btn = _soFind(root, pair[0]);
+    if (!btn || typeof btn.addEventListener !== 'function') return;
+    btn.addEventListener('click', function () {
+      var plan = storeNightPlan(store, pair[1]);
+      if (!plan.ok) { say(false, plan.reason); return; }
+      var sure = _soConfirm(
+        '给' + (store.name || '这家店') + '开晚档（' + plan.tierName + '）？\n' +
+        plan.tierDesc + '，连开 ' + plan.days + ' 天到' + _soDate(plan.endDay) +
+        '，每天开到' + plan.closeLabel + '。\n' +
+        '夜班补贴与备料先花 ' + _soMoney(plan.cost) + '（账上现金 ' + _soMoney(plan.cash) +
+        '，付完还剩 ' + _soMoney(plan.cashAfter) + '）。\n' +
+        '这几天晚来的客人预计多约 ' + plan.trafficPct + '%' +
+        (plan.weak ? '（店里人状态没跟上，深夜招呼不过来，增益只兑现一半）' : '') + '。' +
+        '店里人夜里辛苦一些' +
+        (plan.crewCount ? '，大家满意度合计约降 ' + plan.satDropTotal + ' 分、人也累一些，收档后慢慢缓回来' : '') + '。\n' +
+        (plan.ratingEst > 0
+          ? '店里状态不错，夜里客人吃得顺心，收档后评分会好一点。'
+          : plan.ratingEst < 0
+            ? '店里状态眼下一般，夜里客人要是等得久，收档后评分会受一点影响。'
+            : '收档看夜里客人吃得怎么样，评分照实走。'));
+      if (!sure) return;
+      var r = storeNightStart(store.id, pair[1]);
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -3466,6 +3919,9 @@ try {
       banquetPlan: storeBanquetPlan,
       bookBanquet: storeBanquetStart,
       banquetWalkinFactor: _soBanquetWalkinFactor,
+      nightPlan: storeNightPlan,
+      startNight: storeNightStart,
+      nightTrafficFactor: _soNightTrafficFactor,
       aggLicenseView: aggLicenseView,
       inspectAggLicense: aggLicenseInspect,
       legacyV248Tick: legacyV248Tick,
@@ -3473,6 +3929,7 @@ try {
     GAME.sel.aggLicenseView = function () { return aggLicenseView(); };
     GAME.sel.opsDeepOverview = function () { return opsDeepOverview(); };
     GAME.sel.opsGradeOf = function (id) { return opsGradeOf(id); };
+    GAME.sel.storeNightPlan = function (id, tier) { return storeNightPlan(id, tier); };
   }
 } catch (e) {}
 /* 日推进订阅：time 事件在推进天数/分钟时都会发，storeOpsDayTick 幂等自跑。 */

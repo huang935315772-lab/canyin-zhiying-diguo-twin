@@ -277,14 +277,14 @@ test('保险：聚合店无日营收按城市/规模估算分档并明示估算�
   expect(quote(g, 'public')).toMatchObject({ premiumYuan: 5 * 1200,
     estimatedRevenueCount: null }); // 公众责任险照旧一口价
   const html = ev(g, 'riskmgmtHTML()');
-  expect(html).toContain('其中 3 家聚合店没有日营收账，按所在城市与店面规模估算分档');
+  expect(html).toContain('其中 3 家店没逐店记日营收账，按所在城市与店面规模估算分档');
   expect(html).not.toContain('先按中档算');
   expect(ev(g, `'riskmgmt' in GAME.state`)).toBe(false); // 只读不落键
   // 投保把估算家数记进保单，日志明示
   const buy = J(g, `GAME.mut.riskmgmt.buyInsurance('property')`);
   expect(buy.ok).toBe(true);
   expect(buy.policy).toMatchObject({ premiumYuan: 10300, estimatedRevenueCount: 3 });
-  expect(buy.text).toContain('3 家聚合店没有日营收账');
+  expect(buy.text).toContain('3 家店没逐店记日营收账');
   expect(cash(g)).toBe(5000000 - 10300);
 });
 
@@ -305,7 +305,7 @@ test('保险：聚合店有真实日营收按真实数，详细店读不到仍�
     .toEqual([['low', 1], ['mid', 2], ['high', 1]]);
   expect(pq).toMatchObject({ estimatedRevenueCount: 1, unknownRevenueCount: 1 });
   expect(ev(g, 'riskmgmtHTML()')).toContain(
-    '其中 1 家聚合店没有日营收账，按所在城市与店面规模估算分档，另有 1 家店的日营收读不到，先按中档算');
+    '其中 1 家店没逐店记日营收账，按所在城市与店面规模估算分档，另有 1 家店的日营收读不到，先按中档算');
   // 没有聚合名册时照旧：读不到全按中档、估算家数 0
   ev(g, 'delete GAME.state.sim2;');
   expect(quote(g, 'property')).toMatchObject({ estimatedRevenueCount: 0,
