@@ -1317,6 +1317,155 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.78 界面手感：长页回到页首 ----------
+ * 纯滚动位置层，不读不写经营数字、不落存档键、不抢任何按键：
+ * 长页往下翻过一段，右下角浮出一颗「回到页首」，还标着这一页
+ * 读到了几成；点它滑回开头，翻回上段它自己收起。小窗里的短
+ * 清单不算长页，不打扰。页面关掉后它跟着收，不留在地图上。
+ * 系统开了「减少动态」就静止出现、一步回顶，不滑不动。
+ * 本块放在 v2.77 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_BACKTOP_CSS = [
+  '#uiBackTop{position:fixed;right:22px;bottom:22px;z-index:680;padding:9px 14px;border-radius:999px;border:1px solid rgba(245,200,107,.55);background:rgba(10,24,44,.94);color:#FFF3D6;font:inherit;font-size:12.5px;font-weight:900;cursor:pointer;box-shadow:0 10px 28px rgba(1,4,10,.5);opacity:0;visibility:hidden;transform:translateY(8px);pointer-events:none;transition:opacity .2s ease,transform .2s ease,visibility 0s linear .2s}',
+  '#uiBackTop.ui-top-show{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .2s ease,transform .2s ease}',
+  '#uiBackTop:hover{border-color:#F5C86B;background:rgba(18,40,68,.96)}',
+  '#uiBackTop:focus-visible{outline:2px solid #F5C86B;outline-offset:2px}',
+  '@media (prefers-reduced-motion:reduce){#uiBackTop{transition:none;transform:none}}'
+].join('\n');
+var UI_BACKTOP_MIN = 480; /* 翻过这么多才浮出来，短页不打扰 */
+var _uiBackTop = { btn: null, target: null, shown: false, label: '' };
+/* 算不算长页：够高、内容比一屏长出一大截的滚动区才算，
+ * 小窗清单、页内小表这类短滚动不挂浮钮。 */
+function uiBackTopEligible(el) {
+  if (!el || typeof el.scrollTop !== 'number') return false;
+  var view = +el.clientHeight || 0;
+  var total = +el.scrollHeight || 0;
+  return view >= 320 && total - view > UI_BACKTOP_MIN;
+}
+/* 这一页读到了几成：按能翻的距离算，封顶 100。 */
+function uiBackTopPct(el) {
+  if (!el) return 0;
+  var room = (+el.scrollHeight || 0) - (+el.clientHeight || 0);
+  if (room <= 0) return 0;
+  var pct = Math.round((+el.scrollTop || 0) / room * 100);
+  return pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+}
+function uiBackTopReduced() {
+  try {
+    return !!(typeof matchMedia === 'function' &&
+      matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch (e) { return false; }
+}
+function uiBackTopRender() {
+  var btn = _uiBackTop.btn;
+  if (!btn) return;
+  if (_uiBackTop.shown && _uiBackTop.target) {
+    var label = '↑ 回到页首 · ' + uiBackTopPct(_uiBackTop.target) + '%';
+    if (label !== _uiBackTop.label) { _uiBackTop.label = label; btn.textContent = label; }
+  }
+  if (btn.classList) {
+    if (_uiBackTop.shown) btn.classList.add('ui-top-show');
+    else btn.classList.remove('ui-top-show');
+  }
+}
+function uiBackTopHide() {
+  if (!_uiBackTop.shown) return null;
+  _uiBackTop.shown = false;
+  _uiBackTop.target = null;
+  uiBackTopRender();
+  return 'top-hide';
+}
+/* 页面还开着吗：关掉的页面高度归零或已不在页面里，浮钮就收。 */
+function uiBackTopAlive(el) {
+  if (!el || (+el.clientHeight || 0) < 320) return false;
+  try {
+    if (typeof document !== 'undefined' && document && document.contains) {
+      return !!document.contains(el);
+    }
+  } catch (e) {}
+  var n = el;
+  while (n && n.parentNode) n = n.parentNode;
+  return n === el ? false : true;
+}
+function uiBackTopSync() {
+  if (!_uiBackTop.shown) return null;
+  var el = _uiBackTop.target;
+  if (!uiBackTopAlive(el) || !uiBackTopEligible(el) ||
+      (+el.scrollTop || 0) <= UI_BACKTOP_MIN) return uiBackTopHide();
+  uiBackTopRender();
+  return null;
+}
+function uiBackTopOnScroll(e) {
+  var el = e && e.target;
+  try {
+    if (typeof document !== 'undefined' && el === document) {
+      el = document.scrollingElement || document.documentElement;
+    }
+  } catch (err) {}
+  if (!uiBackTopEligible(el)) return null;
+  if ((+el.scrollTop || 0) > UI_BACKTOP_MIN) {
+    var fresh = !_uiBackTop.shown || _uiBackTop.target !== el;
+    _uiBackTop.target = el;
+    _uiBackTop.shown = true;
+    uiBackTopRender();
+    return fresh ? 'top-show' : null;
+  }
+  if (_uiBackTop.shown && _uiBackTop.target === el) return uiBackTopHide();
+  return null;
+}
+function uiBackTopGo() {
+  var el = _uiBackTop.target;
+  if (!_uiBackTop.shown || !el) return null;
+  if (!uiBackTopAlive(el)) return uiBackTopHide();
+  var behavior = uiBackTopReduced() ? 'auto' : 'smooth';
+  try {
+    if (typeof el.scrollTo === 'function') el.scrollTo({ top: 0, behavior: behavior });
+    else el.scrollTop = 0;
+  } catch (e) { try { el.scrollTop = 0; } catch (err) {} }
+  uiBackTopHide();
+  try { if (_uiBackTop.btn && _uiBackTop.btn.blur) _uiBackTop.btn.blur(); } catch (e) {}
+  return 'top-go';
+}
+/* 关页多半由一次点击或按键引起：等这一按办完再核对浮钮该不该收。 */
+function uiBackTopRecheck() {
+  if (!_uiBackTop.shown) return;
+  try { setTimeout(uiBackTopSync, 0); } catch (e) { uiBackTopSync(); }
+}
+var _uiBackTopInstalled = false;
+function uiInstallBackTop() {
+  if (_uiBackTopInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiBackTopStyle')) {
+      _uiBackTopInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiBackTopStyle';
+    style.textContent = UI_BACKTOP_CSS;
+    (document.head || document.documentElement).appendChild(style);
+    var btn = document.createElement('button');
+    btn.id = 'uiBackTop';
+    btn.type = 'button';
+    btn.textContent = '↑ 回到页首';
+    btn.title = '回到这一页的开头';
+    if (btn.setAttribute) btn.setAttribute('aria-label', '回到这一页的开头');
+    btn.addEventListener('click', function () { uiBackTopGo(); });
+    (document.body || document.documentElement).appendChild(btn);
+    _uiBackTop.btn = btn;
+  } catch (e) { return false; }
+  _uiBackTopInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('scroll', uiBackTopOnScroll, true);
+      document.addEventListener('click', uiBackTopRecheck, true);
+      document.addEventListener('keydown', uiBackTopRecheck, true);
+    }
+  } catch (e) {}
+  return true;
+}
+try { uiInstallBackTop(); } catch (e) {}
+
 /* ---------- v2.77 界面手感：执行按钮防连点 ----------
  * 纯按键与按钮状态层，不读不写经营数字、不落存档键：
  * 办事情的按钮（actBtn）点下后短暂禁用、字改「办理中…」，

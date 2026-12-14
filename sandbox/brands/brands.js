@@ -527,9 +527,18 @@ function brandStanceOf(b) {
   }
   var sinceDay = (s && typeof s.sinceDay === 'number' && isFinite(s.sinceDay))
     ? brandClamp(Math.floor(s.sinceDay), 0, brandDay()) : null;
+  /* 客人适应从哪天算、适应多少天（v2.78 合并保留定位）：
+   * sinceDay 记上回换打法的日子（四周内不再换看它），适应
+   * 进度另记 rampStartDay/rampDays——合并时两边适应到哪一步
+   * 就从哪一步接着走，不跳变也不从头再来。旧档没有这两个
+   * 字段，就按 sinceDay 起算两周，与改版前一模一样。 */
+  var rampStartDay = (s && typeof s.rampStartDay === 'number' && isFinite(s.rampStartDay))
+    ? brandClamp(Math.floor(s.rampStartDay), 0, brandDay()) : sinceDay;
+  var rampDays = (s && typeof s.rampDays === 'number' && isFinite(s.rampDays))
+    ? brandClamp(Math.round(s.rampDays), 1, P.stanceRampDays) : P.stanceRampDays;
   return {
     key: key, label: BRAND_STANCES[key].label,
-    sinceDay: sinceDay,
+    sinceDay: sinceDay, rampStartDay: rampStartDay, rampDays: rampDays,
     fromFactor: num(s && s.fromFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
     targetFactor: key === 'steady' ? 1
       : num(s && s.targetFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
@@ -545,11 +554,92 @@ function brandStanceOf(b) {
  * 到期就是新走法的数；照旧恒为 1。 */
 function brandStanceFactor(b, day) {
   var s = brandStanceOf(b);
-  /* 没换过打法（照旧默认）恒为 1；换回照旧也两周慢慢退干净 */
-  if (s.sinceDay == null) return s.targetFactor;
+  /* 没换过打法（照旧默认）恒为 1；换回照旧也慢慢退干净 */
+  if (s.rampStartDay == null) return s.targetFactor;
   if (typeof day !== 'number') day = brandDay();
-  var t = brandClamp((day - s.sinceDay) / BRAND_PARAMS.stanceRampDays, 0, 1);
+  var t = brandClamp((day - s.rampStartDay) / s.rampDays, 0, 1);
   return Math.round((s.fromFactor + (s.targetFactor - s.fromFactor) * t) * 10000) / 10000;
+}
+/* 上回换打法后还要等多少天才能再换（四周内不再折腾） */
+function brandStanceCooldownLeft(b, day) {
+  var s = brandStanceOf(b);
+  if (s.sinceDay == null) return 0;
+  if (typeof day !== 'number') day = brandDay();
+  return Math.max(0, s.sinceDay + BRAND_PARAMS.stanceCooldownDays - day);
+}
+/* 客人还要适应多少天，来客才走到新打法的数 */
+function brandStanceAdaptLeft(b, day) {
+  var s = brandStanceOf(b);
+  if (s.rampStartDay == null) return 0;
+  if (typeof day !== 'number') day = brandDay();
+  return Math.max(0, s.rampStartDay + s.rampDays - day);
+}
+/* 合并后定位怎么留（v2.78 定案，同名去重、子品牌合并、
+ * 同名收购并入三条路共用，只算不改，预检与拍板同一口径）：
+ * 留下的招牌走什么打法，合并后还走什么打法，价钱带跟着
+ * 留下的招牌走；但来客与美誉的那份好处按两边店数摊到全部
+ * 店上——小牌子先花钱换了打法，再把大牌子的店并进来，新
+ * 店只能分到摊薄后的一份，想让全部店足份走新打法，等能
+ * 调整时按全部店数再花一回钱，免不了每店那份。反过来，
+ * 并出去那边的打法不再带过去，它那份来客影响随客人适应
+ * 慢慢退掉，不一夜跳变。等待期取两边更严的：哪边上回换
+ * 打法更晚，合并后就从那天算满四周，借合并把等待抹掉或
+ * 提前再换都不行。适应进度接着两边眼下的数走：合并当天
+ * 来客与合并前按店数摊完的数一致，之后在两边剩下适应天
+ * 数里较长的那段里走到摊完的数（两边都适应完了、但打法
+ * 换了招牌的，给两周慢慢退/爬）。两边换打法的记录都留
+ * 下，只留最近几回。旧档没有定位记录的一边按照旧算，
+ * 不崩、不凭空生好处。 */
+function brandMergeStanceCalc(keep, keepStores, dup, dupStores, day) {
+  if (typeof day !== 'number') day = brandDay();
+  var P = BRAND_PARAMS;
+  var wk = Math.max(0, Math.floor(keepStores) || 0);
+  var wd = Math.max(0, Math.floor(dupStores) || 0);
+  if (wk + wd === 0) { wk = 1; wd = 1; }
+  var ks = brandStanceOf(keep), ds = brandStanceOf(dup);
+  var round4 = function (v) { return Math.round(v * 10000) / 10000; };
+  var factorNow = round4((brandStanceFactor(keep, day) * wk
+    + brandStanceFactor(dup, day) * wd) / (wk + wd));
+  var key = ks.key;
+  var targetFactor = key === 'steady' ? 1 : round4(brandClamp(
+    (ks.targetFactor * wk + ds.targetFactor * wd) / (wk + wd),
+    P.stanceTrafficMin, P.stanceTrafficMax));
+  var repDelta = key === 'steady' ? 0 : Math.round(brandClamp(
+    (ks.repDelta * wk + ds.repDelta * wd) / (wk + wd),
+    -P.stanceRepDeltaCap, P.stanceRepDeltaCap) * 100) / 100;
+  var sinceDay = null;
+  [ks.sinceDay, ds.sinceDay].forEach(function (d) {
+    if (d != null && (sinceDay == null || d > sinceDay)) sinceDay = d;
+  });
+  if (sinceDay == null && key !== 'steady') sinceDay = day - P.stanceRampDays;
+  var rampStartDay, rampDays;
+  if (Math.abs(factorNow - targetFactor) < 0.00005) {
+    rampStartDay = sinceDay; rampDays = P.stanceRampDays;
+  } else {
+    var remain = Math.max(brandStanceAdaptLeft(keep, day), brandStanceAdaptLeft(dup, day));
+    rampStartDay = day;
+    rampDays = remain > 0 ? remain : P.stanceRampDays;
+  }
+  var history = ks.history.concat(ds.history)
+    .sort(function (a, b2) { return a.day - b2.day; })
+    .slice(-P.stanceHistoryCap);
+  var stance = {
+    key: key, sinceDay: sinceDay,
+    rampStartDay: rampStartDay, rampDays: rampDays,
+    fromFactor: factorNow, targetFactor: targetFactor,
+    repDelta: repDelta, history: history,
+  };
+  return {
+    stance: stance, key: key, label: BRAND_STANCES[key].label,
+    keepKey: ks.key, keepLabel: ks.label, dupKey: ds.key, dupLabel: ds.label,
+    keepTargetFactor: ks.targetFactor, dupTargetFactor: ds.targetFactor,
+    factorNow: factorNow, targetFactor: targetFactor, repDelta: repDelta,
+    cooldownLeft: sinceDay == null ? 0
+      : Math.max(0, sinceDay + P.stanceCooldownDays - day),
+    adaptDays: rampStartDay == null ? 0 : Math.max(0, rampStartDay + rampDays - day),
+    diluted: key !== 'steady'
+      && Math.abs(targetFactor - 1) < Math.abs(ks.targetFactor - 1) - 0.00005,
+  };
 }
 
 /* ================= 状态：GAME.state.brands 懒种子（§2.1 / §12） ================= */
@@ -567,7 +657,7 @@ function brandMainSeed(day) {
     asset: null, /* 知名度/美誉度家底，brandNormalize 按当下门店补齐起点 */
     memberLink: { joined: true, joinedDay: null }, /* 行无疆默认参加会员互通，总开关另算 */
     valueHistory: [], mergedInto: null, mergedDay: null, closedDay: null, /* v2.46 招牌价钱走势与合并/关停记录 */
-    stance: { key: 'steady', sinceDay: null, fromFactor: 1, targetFactor: 1, repDelta: 0, history: [] }, /* v2.76 定位走法，默认照旧 */
+    stance: { key: 'steady', sinceDay: null, rampStartDay: null, rampDays: 14, fromFactor: 1, targetFactor: 1, repDelta: 0, history: [] }, /* v2.76 定位走法，默认照旧 */
   };
 }
 function _brandFin(v) { return typeof v === 'number' && isFinite(v); }
@@ -668,6 +758,10 @@ function brandNormalize(b, day) {
     key: _st.key,
     sinceDay: _st.sinceDay != null ? _st.sinceDay
       : (_st.key === 'steady' ? null : day - BRAND_PARAMS.stanceRampDays),
+    /* 适应进度原样保留（v2.78）：合并摊完的打法读档后接着
+     * 适应，不因存读一轮跳变或从头再来；旧档没记就按上回
+     * 换打法的日子起算。 */
+    rampStartDay: _st.rampStartDay, rampDays: _st.rampDays,
     fromFactor: _st.fromFactor, targetFactor: _st.targetFactor,
     repDelta: _st.repDelta,
     history: _st.history.slice(-BRAND_PARAMS.stanceHistoryCap),
@@ -680,6 +774,18 @@ function brandNormalize(b, day) {
  * 留下的那个。主品牌行无疆不参与合并。 */
 function brandNormName(n) { return String(n || '').trim().replace(/\s+/g, '').replace(/（\d+\s*家店）$/, ''); }
 function brandMergeInto(keep, dup) {
+  /* 定位先按合并前两边店数算好（v2.78）：留下的招牌走什么
+   * 打法还走什么，来客与美誉的好处按店数摊到全部店，等待
+   * 期取两边更严的——同名合并也不能把等待抹掉、不能让没
+   * 花过换打法钱的店白占足份好处。店归属改完再数就数不
+   * 准了，所以先算后并。 */
+  var _stanceCalc = (keep.id !== 'main')
+    ? brandMergeStanceCalc(keep,
+        Math.max(brandStoresRaw(keep).length, (keep.storeIds || []).length),
+        dup,
+        Math.max(brandStoresRaw(dup).length, (dup.storeIds || []).length),
+        brandDay())
+    : null;
   (dup.storeIds || []).forEach(function (sid) {
     if (!keep.storeIds.some(function (x) { return String(x) === String(sid); })) keep.storeIds.push(sid);
   });
@@ -728,6 +834,7 @@ function brandMergeInto(keep, dup) {
       keep.handover.storeIds = keep.storeIds.slice();
     }
   }
+  if (_stanceCalc) keep.stance = _stanceCalc.stance;
   return keep;
 }
 function brandDedupList(st) {
@@ -2441,6 +2548,17 @@ function brandAcceptHandover(h) {
   st.list.forEach(function (b) { if (b && b.id !== 'main' && brandNormName(b.name) === brandNormName(h.name)) existing = b; });
   if (existing) {
     var addCount = (typeof h.storeCount === 'number') ? h.storeCount : (Array.isArray(h.storeIds) ? h.storeIds.length : 0);
+    /* 同名新店并进来也按合并口径留定位（v2.78）：新店照这
+     * 块招牌眼下的打法卖，但原先那份来客与美誉好处按店数
+     * 摊到全部店，不让新店白占足份；等待期照原牌子的算，
+     * 接新店不把等待抹掉。先按并入前店数算好再并店。 */
+    var _existStance = brandStanceOf(existing);
+    var _stanceCalc2 = addCount > 0
+      ? brandMergeStanceCalc(existing,
+          Math.max(brandStoresRaw(existing).length, (existing.storeIds || []).length),
+          { stance: { key: 'steady', sinceDay: null, fromFactor: 1, targetFactor: 1, repDelta: 0, history: [] } },
+          addCount, day)
+      : null;
     (Array.isArray(h.storeIds) ? h.storeIds : []).forEach(function (sid) {
       if (!existing.storeIds.some(function (x) { return String(x) === String(sid); })) existing.storeIds.push(sid);
       var s0 = brandStoreById(sid);
@@ -2456,8 +2574,12 @@ function brandAcceptHandover(h) {
     if (h.reviewNote) existing.handover.reviewNote = existing.handover.reviewNote ? existing.handover.reviewNote + '；' + h.reviewNote : h.reviewNote;
     if (existing.stage === 'closed' || existing.stage === 'shelved') { existing.stage = 'replicate'; existing.bornDay = day; }
     else if (existing.stage === 'replicate' && existing.storeIds.length + addCount >= 5 && brandPLPositive(h.recentPL)) existing.stage = 'scale';
+    if (_stanceCalc2) existing.stance = _stanceCalc2.stance;
     brandBump();
-    brandFeed('又买下「' + existing.name + '」的 ' + addCount + ' 家店，并进原有牌子一起管，名下共 ' + Math.max(existing.storeIds.length, existing.handover.storeCount) + ' 家。');
+    brandFeed('又买下「' + existing.name + '」的 ' + addCount + ' 家店，并进原有牌子一起管，名下共 ' + Math.max(existing.storeIds.length, existing.handover.storeCount) + ' 家。'
+      + (_existStance.key !== 'steady'
+        ? '新店也照「' + existing.name + '」眼下走的' + _existStance.label + '打法卖，原先那份来客好处摊到全部店上，每家店分到的比原来少一点。'
+        : ''));
     return { ok: true, brand: existing, merged: true };
   }
   if (brandActiveCount() >= BRAND_PARAMS.maxBrands) return { ok: false, reason: '集团同时在管的牌子已经满 ' + BRAND_PARAMS.maxBrands + ' 个了，这个牌子先接不进来。' };
@@ -3799,10 +3921,7 @@ function brandStancePreview(brandId, toKey) {
     out.reasons.push('「' + b.name + '」眼下就是' + cur.label + '，不用再换，什么都不改、一分钱不动。');
     return out;
   }
-  var cooldownLeft = 0;
-  if (cur.sinceDay != null) {
-    cooldownLeft = Math.max(0, cur.sinceDay + BRAND_PARAMS.stanceCooldownDays - day);
-  }
+  var cooldownLeft = brandStanceCooldownLeft(b, day);
   out.cooldownLeft = cooldownLeft;
   if (cooldownLeft > 0) {
     out.reasons.push('「' + b.name + '」上回换打法还没满四周，客人刚适应，再等 ' + cooldownLeft + ' 天再说。这回什么都不改、一分钱不动。');
@@ -3917,7 +4036,8 @@ function brandSetStance(brandId, toKey, opts) {
   var history = cur.history.slice(-(BRAND_PARAMS.stanceHistoryCap - 1));
   history.push({ day: day, from: cur.key, to: toKey, cost: pv.cost });
   b.stance = {
-    key: toKey, sinceDay: day,
+    key: toKey, sinceDay: day, rampStartDay: day,
+    rampDays: BRAND_PARAMS.stanceRampDays,
     fromFactor: pv.trafficNow, targetFactor: pv.trafficTarget,
     repDelta: pv.repDelta, history: history,
   };
@@ -4531,6 +4651,51 @@ function brandMergePreview(fromId, toId) {
       + '，「' + from.name + '」账上还能花 ' + brandMoney(available) + '、集团现金 ' + brandMoney(brandCash())
       + '，还差 ' + brandMoney(pv.shortfall) + '。');
   }
+  /* 合并后定位如何，拍板前明说（v2.78）：按留下的招牌的
+   * 打法走，好处按店数摊，等待期取两边更严的。 */
+  var _ms = (to.id !== 'main')
+    ? brandMergeStanceCalc(to, pv.toStoreCount, from, pv.fromStoreCount, brandDay())
+    : null;
+  pv.stanceKey = _ms ? _ms.key : 'steady';
+  pv.stanceLabel = _ms ? _ms.label : '照旧';
+  pv.stanceFactorNow = _ms ? _ms.factorNow : 1;
+  pv.stanceTargetFactor = _ms ? _ms.targetFactor : 1;
+  pv.stanceRepDelta = _ms ? _ms.repDelta : 0;
+  pv.stanceCooldownLeft = _ms ? _ms.cooldownLeft : 0;
+  pv.stanceAdaptDays = _ms ? _ms.adaptDays : 0;
+  pv.stanceDiluted = _ms ? _ms.diluted : false;
+  var _stanceLine;
+  if (!_ms) {
+    var _fromStance = brandStanceOf(from);
+    _stanceLine = '合并后店按行无疆照旧打法走，行无疆的打法不动'
+      + (_fromStance.key !== 'steady'
+        ? '；「' + from.name + '」原先走' + _fromStance.label + '的那份来客好处不再带过去。'
+        : '。');
+  } else if (_ms.key === 'steady' && Math.abs(_ms.factorNow - 1) < 0.0005
+      && _ms.dupKey === 'steady') {
+    _stanceLine = '合并后「' + to.name + '」还是照旧打法，客人一单的价钱不变'
+      + (_ms.cooldownLeft > 0
+        ? '；两边上回换打法还没满四周，合并后还要等 ' + _ms.cooldownLeft + ' 天才能再调整打法，合并不会把这段等待抹掉。'
+        : '；合并完想调整打法不用再等。');
+  } else {
+    _stanceLine = '合并后按「' + to.name + '」眼下走的' + _ms.label + '打法走，「' + from.name
+      + '」的店换招牌后也照这个打法卖'
+      + (_ms.dupKey !== _ms.key
+        ? '，「' + from.name + '」原先走' + _ms.dupLabel + '的那份好处随客人适应慢慢退掉'
+        : '')
+      + '。来客与美誉的好处按两边店数摊到全部店上：眼下日常来客比寻常' + brandPctText(_ms.factorNow)
+      + (Math.abs(_ms.targetFactor - _ms.factorNow) >= 0.0005
+        ? '，客人适应 ' + _ms.adaptDays + ' 天后走到比寻常' + brandPctText(_ms.targetFactor)
+        : '，之后大体就这个数')
+      + (_ms.repDelta > 0 ? '，美誉度慢慢往上涨' : _ms.repDelta < 0 ? '，美誉度慢慢往下掉' : '')
+      + '。'
+      + (_ms.diluted
+        ? '「' + to.name + '」原先那份好处摊到更多店上，每家店分到的比原来少；想让全部店都按足份打法走，等能调整时按全部店数再花一回换菜单价签培训的钱。'
+        : '')
+      + (_ms.cooldownLeft > 0
+        ? '两边上回换打法还没满四周，合并后还要等 ' + _ms.cooldownLeft + ' 天才能再调整打法，合并不会把这段等待抹掉。'
+        : '合并完想调整打法不用再等。');
+  }
   pv.lines = [
     '把「' + from.name + '」并进「' + to.name + '」：' + pv.fromStoreCount + ' 家店换上「' + to.name + '」的招牌接着开，'
       + '换招牌门头 ' + brandMoney(pv.signCost) + '、菜单与培训换过来 ' + brandMoney(pv.menuCost)
@@ -4540,6 +4705,7 @@ function brandMergePreview(fromId, toId) {
       + (pv.franchiseCount ? '挂「' + from.name + '」招牌的 ' + pv.franchiseCount + ' 家加盟店也跟着换上「' + to.name + '」的招牌，合同照旧。' : ''),
     '「' + from.name + '」账上的钱、攒下的名气都并到「' + to.name + '」名下，原招牌停用；钱先花「' + from.name + '」账上的，差的 '
       + brandMoney(pv.fromCash) + ' 从集团现金补。',
+    _stanceLine,
   ];
   pv.ok = pv.reasons.length === 0;
   return pv;
@@ -4559,6 +4725,13 @@ function brandMergeBrand(fromId, toId) {
   if (pv.licenseFee > 0) bill.push({ type: '授权合同换招牌', amount: pv.licenseFee, why: '「' + from.name + '」授权合同跟着换成「' + to.name + '」' });
   var paid = brandPayBill(from, bill, '把「' + from.name + '」并进「' + to.name + '」补款');
   if (!paid.ok) return { ok: false, reason: paid.reason, preview: pv };
+  /* 定位按预检同一口径留（v2.78），店换招牌前先算好：
+   * 按「to」的打法走、好处按店数摊、等待取更严的。并进
+   * 行无疆则按行无疆照旧走，原打法不带过去。 */
+  var _mergeStance = (to.id !== 'main')
+    ? brandMergeStanceCalc(to, pv.toStoreCount, from, pv.fromStoreCount, day)
+    : null;
+  if (_mergeStance) to.stance = _mergeStance.stance;
   /* 店换招牌接着开 */
   fromStores.forEach(function (s) {
     s.brandId = to.id;
@@ -4652,11 +4825,19 @@ function brandMergeBrand(fromId, toId) {
   brandValueTickDay(to, day);
   brandBump();
   brandFeed('「' + from.name + '」并进「' + to.name + '」了：' + pv.fromStoreCount + ' 家店换上新招牌接着开，一共花了 '
-    + brandMoney(pv.totalCost) + '，「' + to.name + '」现在 ' + toCount + ' 家店。');
+    + brandMoney(pv.totalCost) + '，「' + to.name + '」现在 ' + toCount + ' 家店。'
+    + (_mergeStance && _mergeStance.key !== 'steady'
+      ? '合并后按「' + to.name + '」走的' + _mergeStance.label + '打法卖，来客好处摊到全部店上。'
+      : _mergeStance && _mergeStance.cooldownLeft > 0
+        ? '合并后还要等 ' + _mergeStance.cooldownLeft + ' 天才能再调整打法。'
+        : ''));
   return {
     ok: true, from: from, to: to, preview: pv, totalCost: pv.totalCost,
     fromBrandAccount: paid.fromBrandAccount, fromCash: paid.fromCash,
     cashBack: pv.cashBack || 0, storeCount: toCount,
+    stanceKey: pv.stanceKey, stanceLabel: pv.stanceLabel,
+    stanceFactorNow: pv.stanceFactorNow, stanceTargetFactor: pv.stanceTargetFactor,
+    stanceCooldownLeft: pv.stanceCooldownLeft, stanceAdaptDays: pv.stanceAdaptDays,
   };
 }
 
@@ -5439,8 +5620,7 @@ function brandsCardHTML(b) {
   if (_stance.key === 'steady' && Math.abs(_stanceFactor - 1) < 0.0005) {
     lines.push('打法照旧，客人一单约 ' + _band.low + '–' + _band.high + ' 元。开了店站稳后，可以改走亲民走量或品质升级。');
   } else {
-    var _adaptLeft = _stance.sinceDay != null
-      ? Math.max(0, _stance.sinceDay + BRAND_PARAMS.stanceRampDays - day) : 0;
+    var _adaptLeft = brandStanceAdaptLeft(b, day);
     lines.push('眼下走' + _stance.label + '，客人一单约 ' + _band.low + '–' + _band.high + ' 元；这个打法让日常来客比寻常'
       + brandPctText(_stanceFactor)
       + (_adaptLeft > 0 ? '，客人还在适应，再过 ' + _adaptLeft + ' 天到位' : '')

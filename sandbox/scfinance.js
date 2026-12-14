@@ -113,6 +113,16 @@
  * 掉回预设数（或读那份档记下的数），不串档；新开局入
  * 口可传 { newGame: true } 明说清掉。这一页留不住数时
  * （浏览器不让留）状态话明说刷新回预设数，不假装留得住。
+ *
+ * v2.78 金额草稿绑定存档记号：没勾选留进这一页的草稿
+ * 带上填数时眼下这局的记号（第几天、账上现金、欠款、
+ * 门店数，都是存档里现成的数，不新增存档格式）。刷新
+ * 后读档第一声先对记号：对得上才是接着玩同一局，草稿
+ * 接回来；对不上（刷新后先读了另一份存档、或记号缺
+ * 失损坏）就不接回，回到预设数并在状态话里明说上一局
+ * 填的数没带过来，不串档。经营中天数现金变了，草稿记
+ * 号随日界与看总览跟上眼下这局，刷新续玩仍接得回。勾
+ * 选「记住我填的数」的口径与 v2.70 一字不变。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -184,6 +194,25 @@ var _scfPageToken = 'p' + Date.now().toString(36) + '-' +
   Math.floor(Math.random() * 1e9).toString(36);
 var _scfDraftBound = false;
 var _scfSessionOk = null; /* 这一页留不留得住数，探一次记下 */
+/* v2.78 刷新后读的档与填数时不是同一局、草稿没接回时
+ * 记下，状态话明说；老板再填数或勾选记住就清掉。 */
+var _scfDraftDropped = false;
+/* 眼下这局的记号（v2.78）：第几天、账上现金、欠款、门
+ * 店数拼成一串，都是存档里现成的数。读档时这几个数已
+ * 换成那份存档的，记号对得上才是同一局；天数或现金读
+ * 不到就没记号（返回空），宁可不接草稿也不猜。 */
+function _scfDraftSaveMark() {
+  var st = _scfState();
+  if (!st) return '';
+  var day = (st.time && typeof st.time === 'object') ? _scfNum(st.time.day) : null;
+  var cash = (st.money && typeof st.money === 'object') ? _scfNum(st.money.cash) : null;
+  if (day == null || cash == null) return '';
+  var loan = (st.money && typeof st.money === 'object') ? _scfNum(st.money.loan) : null;
+  var stores = (st.stores && typeof st.stores === 'object') ? _scfNum(st.stores.total) : null;
+  return Math.round(day) + '|' + Math.round(cash) + '|' +
+    (loan == null ? '' : Math.round(loan)) + '|' +
+    (stores == null ? '' : Math.round(stores));
+}
 function _scfSessionStorage() {
   try {
     if (typeof sessionStorage !== 'undefined' && sessionStorage) {
@@ -209,7 +238,9 @@ function _scfSessionAvailable() {
 }
 /* 读这一页留着的草稿：只认自己写的那一份样子（两个数是
  * 短字符串，填错的原样也算）；残缺或对不上的整份清掉按
- * 没留处理，不猜老板填的是什么。 */
+ * 没留处理，不猜老板填的是什么。存档记号（mark，v2.78）
+ * 缺失先留着交给接回那步明说不接，样子坏了（不是短字
+ * 符串）整份清掉。 */
 function _scfSessionDraftRead() {
   var st = _scfSessionStorage();
   if (!st) return null;
@@ -225,7 +256,8 @@ function _scfSessionDraftRead() {
   };
   if (!d || typeof d !== 'object' || Array.isArray(d) || d.v !== 1 ||
       !okVal(d.noteAmount) || !okVal(d.guaranteeAmount) ||
-      typeof d.page !== 'string' || !d.page) {
+      typeof d.page !== 'string' || !d.page ||
+      (d.mark != null && (typeof d.mark !== 'string' || d.mark.length > 128))) {
     _scfSessionDraftClear();
     return null;
   }
@@ -241,6 +273,7 @@ function _scfSessionDraftWrite() {
   try {
     st.setItem(_SCF_SESSION_DRAFT_KEY, JSON.stringify({ v: 1,
       page: _scfPageToken,
+      mark: _scfDraftSaveMark(),
       noteAmount: String(_scfUiDraft.noteAmount).slice(0, 256),
       guaranteeAmount: String(_scfUiDraft.guaranteeAmount).slice(0, 256) }));
     _scfSessionOk = true;
@@ -254,16 +287,37 @@ function _scfSessionDraftClear() {
   catch (e) { return false; }
 }
 /* 刷新后把这一页留着的草稿接回来（没勾选、填错原样）。
- * 接不回来返回假，调用方回预设数。 */
+ * 先对存档记号（v2.78）：记号与眼下这局对得上才是刷新
+ * 后接着玩同一局；对不上、缺失或眼下这局读不出记号，
+ * 就是读了另一份存档（或分不清），草稿整份清掉不接回、
+ * 记下没带过来让状态话明说，返回假，调用方回预设数。 */
 function _scfSessionDraftAdopt() {
   var d = _scfSessionDraftRead();
   if (!d) return false;
+  var mark = _scfDraftSaveMark();
+  if (!mark || d.mark !== mark) {
+    _scfSessionDraftClear();
+    _scfDraftDropped = true;
+    return false;
+  }
+  _scfDraftDropped = false;
   _scfUiDraftRemember = false;
   _scfUiDraft.noteAmount = d.noteAmount;
   _scfUiDraft.guaranteeAmount = d.guaranteeAmount;
   _scfDraftBound = true;
   _scfUiApplyDraft();
   return true;
+}
+/* 经营中天数现金变了，草稿记号跟上眼下这局（v2.78）：
+ * 这一页已经填过/接过草稿、没勾记住、这一页还留着草稿
+ * 时，日界与看总览把记号刷新成眼下的，之后刷新续玩仍
+ * 对得上。刷新后还没读档的第一声不跟（草稿还没归到眼
+ * 下这局，跟了就分不清是不是另一份档）。不动存档、不动
+ * 现金，只改这一页留的那份记号。 */
+function _scfSessionDraftRebind() {
+  if (!_scfDraftBound || _scfUiDraftRemember) return false;
+  if (!_scfSessionDraftRead()) return false;
+  return _scfSessionDraftWrite();
 }
 /* 眼下两份草稿（只读副本，改副本不动真草稿）。 */
 function scfAmountDraftUI() {
@@ -282,14 +336,21 @@ function scfAmountDraftRememberStatusText() {
   if (_scfUiDraftRemember) {
     return '眼下已记住：刷新或读档后，票面金额和担保金额还是你填的这两个数；取消勾选就忘掉记下的数。';
   }
+  /* v2.78 读的档与填数时不是同一局：先明说上一局填的
+   * 数没带过来、已回预设数，再说眼下未记住的规矩。 */
+  var dropped = _scfDraftDropped
+    ? '读的这份存档和刚才填数时不是同一局，上一局填的两个数没带过来，已回到 ' +
+      _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
+      _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) + '。'
+    : '';
   if (_scfSessionAvailable()) {
-    return '眼下未记住：这两个数只在这一页开着的时候留着，刷新后还是这两个数；' +
+    return dropped + '眼下未记住：这两个数只在这一页开着的时候留着，刷新后还是这两个数；' +
       '关掉这一页再打开、读另一份存档或新开局，就回到 ' +
       _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
       _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) +
       '。勾上就记住，关掉再打开也还在。';
   }
-  return '眼下未记住：这两个数只在这一页开着的时候留着，刷新、' +
+  return dropped + '眼下未记住：这两个数只在这一页开着的时候留着，刷新、' +
     '关掉再打开、读另一份存档或新开局，就回到 ' +
     _scfMoney(+_SCF_DRAFT_DEFAULTS.noteAmount) + ' 和 ' +
     _scfMoney(+_SCF_DRAFT_DEFAULTS.guaranteeAmount) + '；勾上就记住。';
@@ -393,6 +454,7 @@ function _scfSyncAmountDraftInputsUI(fromSettings) {
 }
 function scfSetAmountDraftRememberUI(checked, fromSettings) {
   _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
+  _scfDraftDropped = false; /* 老板已按眼下这局重新拿主意 */
   if (checked) {
     _scfSyncAmountDraftInputsUI(fromSettings);
     _scfUiDraftRemember = true;
@@ -423,11 +485,16 @@ function scfSetAmountDraftRememberUI(checked, fromSettings) {
 function scfResetAmountDraftUI(opts) {
   var forceClear = !!(opts && (opts.newGame === true ||
     opts.clearSessionDraft === true));
+  var wasBound = _scfDraftBound;
+  if (forceClear) _scfDraftDropped = false; /* 明说新开局，不提上一局 */
   if (!forceClear && !_scfDraftBound &&
       _scfSessionDraftRead()) {
     _scfClearSavedAmountDraft();
+    /* v2.78 记号对不上 adopt 已记下没带过来，下面回预设
+     * 数时保留那句明说；对得上直接接回。 */
     if (_scfSessionDraftAdopt()) return scfAmountDraftUI();
   }
+  if (wasBound) _scfDraftDropped = false;
   _scfDraftBound = true;
   _scfUiDraftRemember = false;
   _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
@@ -583,10 +650,13 @@ function scfinanceRestore() {
   /* 读档：勾了「记住我填的数」且存档里记下了草稿，就恢复
    * 勾选与两个数（填错也原样恢复，预览继续明说问题），
    * 这一页留的那份清掉，记下的那份为准（v2.70 口径不
-   * 变）。没记下草稿时分两种（v2.76）：刷新后这一页还没
-   * 填过数、没接过草稿的第一声读档，是刷新后接着玩同一
-   * 局，把这一页留着的没勾选草稿接回来（填错原样），刷
-   * 新不丢数；同一页里已经填过/接过草稿再读档，是读了
+   * 变）。没记下草稿时分两种（v2.76，v2.78 加记号分辨）：
+   * 刷新后这一页还没填过数、没接过草稿的第一声读档，先
+   * 对草稿带的那局记号与这份存档对不对得上：对得上是刷
+   * 新后接着玩同一局，把这一页留着的没勾选草稿接回来
+   * （填错原样），刷新不丢数；对不上是刷新后先读了另一
+   * 份存档，草稿不接回、回预设数并明说没带过来。同一页
+   * 里已经填过/接过草稿再读档，是读了
    * 另一份存档，清掉这一页留的草稿回预设数且不勾，上一
    * 局填的不串过来。旧档没这一项/残缺的照没记下处理。
    * 存档里没有这一域时走重置同一套分辨（仍不落键）。 */
@@ -596,6 +666,7 @@ function scfinanceRestore() {
   var saved = s.amountDraft || null;
   if (saved && saved.remember === true) {
     _scfDraftBound = true;
+    _scfDraftDropped = false; /* 以这份档记下的数为准 */
     _scfUiDraftRemember = true;
     _scfUiDraft.noteAmount = saved.noteAmount;
     _scfUiDraft.guaranteeAmount = saved.guaranteeAmount;
@@ -1320,6 +1391,7 @@ function _scfUiSetInput(id, value) {
  * 着。票据担保页与设置页两个框与两处预览一并跟上。 */
 function scfNoteAmountUI(rawAmount) {
   _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
+  _scfDraftDropped = false; /* 已按眼下这局重新填数 */
   _scfUiDraft.noteAmount = String(rawAmount == null ? '' : rawAmount);
   _scfPersistAmountDraft(); /* 勾了记住才同步保存 */
   _scfSessionDraftWrite(); /* 没勾留进这一页，勾着时不写 */
@@ -1332,6 +1404,7 @@ function scfNoteAmountUI(rawAmount) {
 }
 function scfGuaranteeAmountUI(rawAmount) {
   _scfDraftBound = true; /* 这一页的草稿已归到眼下这局 */
+  _scfDraftDropped = false; /* 已按眼下这局重新填数 */
   _scfUiDraft.guaranteeAmount = String(rawAmount == null ? '' : rawAmount);
   _scfPersistAmountDraft(); /* 勾了记住才同步保存 */
   _scfSessionDraftWrite(); /* 没勾留进这一页，勾着时不写 */
@@ -1560,6 +1633,7 @@ function _scfTrustDay(s, day) {
 
 /* ================= 日界推进（幂等） ================= */
 function scfinanceV254Tick(day) {
+  _scfSessionDraftRebind(); /* v2.78 草稿记号跟上眼下这局 */
   var s = _scfPeek();
   if (!s) return { ok: true, changed: false }; /* 没动过就零变化 */
   _scfHeal(s);
@@ -1580,6 +1654,7 @@ function scfinanceV254Tick(day) {
 
 /* ================= 只读总览（不落键） ================= */
 function scfinanceOverview() {
+  _scfSessionDraftRebind(); /* v2.78 草稿记号跟上眼下这局（不动存档现金） */
   var s = _scfPeek();
   var suppliers = _scfSuppliers();
   var stores = _scfFranchiseStores();
@@ -1609,6 +1684,8 @@ function scfinanceOverview() {
     /* v2.76 没勾选时这一页留不留得住草稿（只读现算） */
     amountDraftSessionKept: !_scfUiDraftRemember &&
       _scfSessionAvailable(),
+    /* v2.78 读的档不是填数时那一局、草稿没带过来（状态话明说） */
+    amountDraftDropped: !!_scfDraftDropped && !_scfUiDraftRemember,
     /* v2.71 眼下记没记住的那句话（只读现算，不落键） */
     amountDraftStatusText: scfAmountDraftRememberStatusText(),
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
@@ -1819,6 +1896,10 @@ try {
  *    把它接回来（存档里没有 scfinance 键时 save.js 调的
  *    scfResetAmountDraftUI() 也走这一套，刷新不丢数）；同
  *    一页里再读另一份档或新开局则清掉回预设数，不串档。
+ *    v2.78 起草稿带填数时那局的记号（天数/现金/欠款/门
+ *    店数，读档时这几个数已换成存档的）：刷新后第一声先
+ *    对记号，对得上才接回，对不上回预设数并明说没带过
+ *    来，save.js 无需为此改动、存档格式仍为 1。
  *    集成组请把新开局那声改传 scfResetAmountDraftUI(
  *    { newGame: true }) 明说清掉（删档后刷新开新局时才不
  *    会把上一局没勾选的草稿接进新局）；不传时同页新开局

@@ -45,6 +45,11 @@
  *   些、也可降价上市或回炉改配方；正式上市可先给金卡黑金卖一周
  *   再全员开卖，试卖这一周的账进上市评估。试吃菜不占专享位两道
  *   名额，试吃/试卖后可转入专享位候选（口径见参数区 tasting*）。
+ * v2.78 积分快作废时给个说法：放满两年要作废的积分，提前两个月
+ *   摆到台面上，玩家可花钱提醒会员回来用掉（回来的人真消费、用掉
+ *   的分真冲账，三周后约三成多还会再来一趟），也可花钱给这批分
+ *   延期三个月（欠账还在，只是晚点作废）；都不办就照旧作废。
+ *   同一批分只提醒一次、只延期一次，办一回歇 14 天。
  * 红线：现金只走 GAME.mut.money；口碑只走 GAME.mut.customers.addImpulse
  * （一期不调用）；不新造需求系数——会员对客流的影响只经宽容垫数据源
  * sel.memberShare 与既有营销活动两条既有路；不存 12 万会员个体，一律
@@ -411,6 +416,35 @@ var MEMB_PARAMS = {
     gift:   { name: '回店礼',   couponMult: 1,   rateMult: 1.1 },
     friend: { name: '老友专享', couponMult: 1.5, rateMult: 1.25 },
   },
+  /* v2.78 积分快作废处置定案数值（依据写在此处，函数内不散写）：
+   * 提醒窗口用既有 expireWarnDays 60 天——早于此会员不急、晚于此
+   *   来不及。快作废的不足 5 万分（值 ¥500）不值得专门招呼，台面
+   *   上只报数不给按钮。积分是全网聚合账、没有逐人余额，攒着这批
+   *   分的人数按人均 600 分估（值 ¥6，约一顿饭攒分的量级，封顶
+   *   不超过会员总数）；招呼费 ¥0.8/人同召回。回来比例 12% 起、
+   *   越临近作废越急、最高 20%（比沉睡召回高——分是自己的钱，
+   *   提醒一句比发券更管用；比流失挽回低——这批人未必久没来）。
+   *   回来的人客单 ¥52（同群拼单量级），用掉自己那份分的八成半
+   *   （总有点零头凑不整），且不超过一单抵两成的老规矩；现金只
+   *   进实付部分，积分抵掉的记让利、冲积分账，食材三成二同召回。
+   *   14 天内回来结账（作废日更近就赶在作废前一天结）；回来的人
+   *   约 35% 三周内再来一趟、客单 ¥47 略低——用分那趟是被提醒
+   *   来的，再来这趟才是真把人拉回来了，只记这一趟、不连环算。
+   * 延期三个月：花这批分面值的 5%、最少 ¥1,500（逐人改账与客服
+   *   说明的开销），欠会员的账一分不少、只是晚三个月作废；同一
+   *   批分只延一次，免得年年延期把作废规矩延没了。延期后这批分
+   *   重新进 60 天窗口时仍可提醒回来用掉。
+   * 口碑：提醒回来用掉最讨喜（家庭客 1.0、上班族 0.7、学生 0.4、
+   *   游客 0.2，按回来人数缩放、600 人封顶），延期只有一半——
+   *   人没回来，只是没生气。两种处置共用 14 天歇期防连办刷好感。 */
+  pointsDueMinPoints: 50000, pointsDueHolderPoints: 600, pointsDueTouchEach: 0.8,
+  pointsDueReturnBase: 0.12, pointsDueReturnUrgency: 0.08, pointsDueTicket: 52,
+  pointsDueUseRate: 0.85, pointsDueWindowDays: 14,
+  pointsDueRepeatRate: 0.35, pointsDueRepeatTicket: 47, pointsDueRepeatDays: 21,
+  pointsDueExtendDays: 90, pointsDueExtendRate: 0.05, pointsDueExtendMinCost: 1500,
+  pointsDueCooldownDays: 14,
+  pointsDueRepRemind: { office: 0.7, student: 0.4, family: 1.0, tourist: 0.2 },
+  pointsDueRepExtend: { office: 0.35, student: 0.2, family: 0.5, tourist: 0.1 },
   graceDays: 30,                    // 稿 §11：接管 / 读档后 30 天只演化不惩罚
   storedPayShareSeed: 0.25,         // 日结推导口径：会员消费中经储值支付的种子占比（推导用，集中于此）
   logCap: 120,                      // 会员大事记上限（稿 §2.1）
@@ -538,6 +572,7 @@ function memberState() {
       exclusiveDishes: membExclusiveDishSeed(), // v2.26 专属菜专享位：两个位子与归属账（随存档走）
       dishTastings: membTastingSeed(), // v2.27 黑金试吃/试卖分层/上市反馈账（随存档走）
       deep: membDeepSeed(),            // v2.44 会员深化：四件事默认全关（随存档走）
+      pointsDue: membPointsDueSeed(),  // v2.78 积分快作废处置账（随存档走，默认没办过）
       log: [],
       seq: 0, _day: -1, _seedDay: day, _seedStored: src.stored,
       graceUntil: day + MEMB_PARAMS.graceDays - 1, // 接管宽限期（含首尾 30 天）：只演化不惩罚
@@ -577,6 +612,7 @@ function memberState() {
   membExclusiveDishEnsure(st); // v2.26：专属菜位子懒补齐（旧档无此字段 = 两个空位）
   membTastingEnsure(st); // v2.27：试吃账懒补齐（旧档无此字段 = 没试吃过）
   membDeepEnsure(st); // v2.44：会员深化字段懒补齐（旧档无此字段 = 四件事全关）
+  membPointsDueEnsure(st); // v2.78：积分快作废处置账懒补齐（旧档无此字段 = 没办过）
   return st;
 }
 /* v2.23 沉睡池盘点与字段补齐。沉睡人数是会员总数的子集（人还在册上，
@@ -1076,6 +1112,7 @@ function memberDayTick(day) {
     membExclusiveDishDayTick(st, d); // v2.26：专属菜放满一周落一笔口碑
     membTastingDayTick(st, d);       // v2.27：试吃出反馈 / 分层试卖到期全员上市（只认已结完账的日子）
     membDeepDayTick(st, d);          // v2.44：会员日结算 / 分等级招呼 / 群日常 / 认真请老会员到期复盘
+    membPointsDueDayTick(st, d);     // v2.78：提醒回来用分与再来一趟的到期结算
     st._day = d;
   }
   membSyncCustomers(st);
@@ -4271,6 +4308,251 @@ function membDeepDayTick(st, day) {
   membPrivGroupDaily(st, day, isMemberDay);
   return st;
 }
+/* ================= v2.78 积分快作废处置 =================
+ * 放满两年（pointsExpireDays）的积分此前只会悄悄作废，expireWarnDays
+ * 的 60 天提醒一直没接上。现在这批分提前摆到台面上，玩家二选一：
+ * 提醒会员回来用掉，或给这批分延期三个月；都不办照旧作废、数字
+ * 与从前逐位一致。账只认增量：回来的人多花的钱真进现金、食材真
+ * 出账，用掉的分只从这批快作废的分里扣（不吃还早的分），积分账
+ * 与让利账同额动；同一批分只提醒一次、只延期一次，防重复算。 */
+function membPointsDueTotals() {
+  return { runs: 0, cost: 0, spend: 0, cashIn: 0, food: 0, redeemedPoints: 0, concession: 0, returned: 0, repeatReturned: 0, extendedPoints: 0, netCash: 0 };
+}
+function membPointsDueSeed() {
+  return { lastDay: -10000, seq: 0, campaigns: [], totals: membPointsDueTotals() };
+}
+function membPointsDueEnsure(st) {
+  if (!st.pointsDue || typeof st.pointsDue !== 'object') st.pointsDue = membPointsDueSeed();
+  var pd = st.pointsDue;
+  if (typeof pd.lastDay !== 'number') pd.lastDay = -10000;
+  if (!Array.isArray(pd.campaigns)) pd.campaigns = [];
+  if (typeof pd.seq !== 'number') pd.seq = pd.campaigns.length;
+  if (!pd.totals || typeof pd.totals !== 'object') pd.totals = membPointsDueTotals();
+  Object.keys(membPointsDueTotals()).forEach(function (k) {
+    if (typeof pd.totals[k] !== 'number' || !isFinite(pd.totals[k])) pd.totals[k] = 0;
+  });
+  return st;
+}
+/* 快作废的批次：60 天内作废、还有余量；提醒过的不能再提醒，
+ * 延期过的不能再延期（两种处置各认各的标记，互不挡路）。 */
+function membPointsDueLots(st, kind, day) {
+  return st.pointsLots.filter(function (lot) {
+    if (!(lot.left > 0) || typeof lot.day !== 'number') return false;
+    var daysLeft = lot.day + MEMB_PARAMS.pointsExpireDays - day;
+    if (daysLeft < 0 || daysLeft > MEMB_PARAMS.expireWarnDays) return false;
+    if (kind === 'remind' && typeof lot.dueRemindedDay === 'number') return false;
+    if (kind === 'extend' && lot.dueExtended) return false;
+    return true;
+  }).sort(function (a, b) { return a.day - b.day; });
+}
+function membPointsDuePlan(kind) {
+  if (kind !== 'remind' && kind !== 'extend') return null;
+  var st = memberState();
+  var P = MEMB_PARAMS, day = membDay();
+  var lots = membPointsDueLots(st, kind, day);
+  var points = lots.reduce(function (n, l) { return n + l.left; }, 0);
+  var valueYuan = membR2(points / P.pointsPerYuanValue);
+  var holders = points > 0 ? Math.max(1, Math.min(st.total || 1, Math.round(points / P.pointsDueHolderPoints))) : 0;
+  var minDaysLeft = lots.length ? lots[0].day + P.pointsExpireDays - day : null;
+  var maxDaysLeft = lots.length ? lots[lots.length - 1].day + P.pointsExpireDays - day : null;
+  var plan = {
+    kind: kind, points: points, valueYuan: valueYuan, holders: holders,
+    minDaysLeft: minDaysLeft, maxDaysLeft: maxDaysLeft,
+    lots: lots.length, cooldownLeft: membPointsDueCooldownLeft(),
+  };
+  if (kind === 'remind') {
+    var urgency = minDaysLeft == null ? 0 : 1 - minDaysLeft / P.expireWarnDays;
+    plan.rate = Math.round((P.pointsDueReturnBase + P.pointsDueReturnUrgency * urgency) * 10000) / 10000;
+    plan.returned = Math.floor(holders * plan.rate);
+    plan.spend = plan.returned * P.pointsDueTicket;
+    plan.redeemPoints = Math.min(points,
+      Math.floor(plan.returned * P.pointsDueHolderPoints * P.pointsDueUseRate),
+      Math.floor(plan.spend * P.pointsCashCap * P.pointsPerYuanValue));
+    plan.redeemYuan = membR2(plan.redeemPoints / P.pointsPerYuanValue);
+    plan.touch = Math.round(holders * P.pointsDueTouchEach);
+    plan.upfront = plan.touch;
+    plan.food = Math.round(plan.spend * P.foodCostRate);
+    plan.cashIn = Math.round(plan.spend - plan.redeemYuan);
+    plan.repeatPeople = Math.floor(plan.returned * P.pointsDueRepeatRate);
+    plan.repeatSpend = plan.repeatPeople * P.pointsDueRepeatTicket;
+    plan.repeatFood = Math.round(plan.repeatSpend * P.foodCostRate);
+    plan.settleDay = lots.length ? Math.min(day + P.pointsDueWindowDays, lots[0].day + P.pointsExpireDays - 1) : day;
+    plan.netCash = plan.cashIn + plan.repeatSpend - plan.touch - plan.food - plan.repeatFood;
+  } else {
+    plan.extendDays = P.pointsDueExtendDays;
+    plan.cost = points > 0 ? Math.max(P.pointsDueExtendMinCost, Math.round(valueYuan * P.pointsDueExtendRate)) : 0;
+    plan.upfront = plan.cost;
+    plan.netCash = -plan.cost;
+  }
+  return plan;
+}
+function membPointsDueCooldownLeft() {
+  var st = memberState();
+  var left = MEMB_PARAMS.pointsDueCooldownDays - (membDay() - st.pointsDue.lastDay);
+  return left > 0 ? left : 0;
+}
+/* 只读预检：没这回事 / 太少不值得 / 歇期 / 太赶 / 现金。拒绝零副作用。 */
+function membPointsDuePreview(kind) {
+  var plan = membPointsDuePlan(kind);
+  if (!plan) return { ok: false, reason: '没这件事' };
+  if (!(plan.points > 0)) {
+    return { ok: false, plan: plan, reason: kind === 'extend'
+      ? '眼下没有能延期的积分，要么还早，要么已经延过一次了'
+      : '眼下没有快作废的积分，大家攒的分都还早' };
+  }
+  if (plan.points < MEMB_PARAMS.pointsDueMinPoints) {
+    return { ok: false, plan: plan, reason: '快作废的只有 ' + plan.points.toLocaleString() + ' 分（值 ' + membMoney(plan.valueYuan) + '），还不值得专门招呼，等攒成一笔再说' };
+  }
+  if (plan.cooldownLeft > 0) {
+    return { ok: false, plan: plan, cooldownLeft: plan.cooldownLeft, reason: '上一回刚为积分招呼过会员，歇 ' + plan.cooldownLeft + ' 天再办，免得人家嫌烦' };
+  }
+  if (kind === 'remind' && plan.minDaysLeft < 2) {
+    return { ok: false, plan: plan, reason: '这批分明后天就作废了，现在提醒也来不及回来用；想留住就给它延期' };
+  }
+  if (membCash() < plan.upfront) {
+    return { ok: false, plan: plan, reason: '手头现金只有 ' + membMoney(membCash()) + '，办这件事要先花 ' + membMoney(plan.upfront) + '，先等现金回上来' };
+  }
+  return { ok: true, plan: plan };
+}
+function membPointsDueConfirmText(kind) {
+  var plan = membPointsDuePlan(kind);
+  if (!plan) return '';
+  if (kind === 'remind') {
+    return '提醒会员回来把快作废的积分用掉？\n' +
+      '有 ' + plan.points.toLocaleString() + ' 分（值 ' + membMoney(plan.valueYuan) + '）' + plan.minDaysLeft + ' 天内就要作废，约 ' + plan.holders.toLocaleString() + ' 位会员攒着。挨个提醒要先花 ' + membMoney(plan.touch) + '。\n' +
+      '预计约 ' + plan.returned.toLocaleString() + ' 人回来吃一顿、一共花约 ' + membMoney(plan.spend) + '，用掉约 ' + plan.redeemPoints.toLocaleString() + ' 分抵账；回来的人里约 ' + plan.repeatPeople.toLocaleString() + ' 人三周内还会再来一趟。\n' +
+      '没回来的人，他们的分到日子照样作废。';
+  }
+  return '给这批快作废的积分延期三个月？\n' +
+    '有 ' + plan.points.toLocaleString() + ' 分（值 ' + membMoney(plan.valueYuan) + '）' + plan.minDaysLeft + ' 天内就要作废，约 ' + plan.holders.toLocaleString() + ' 位会员攒着。逐人改账、客服说明要花 ' + membMoney(plan.cost) + '。\n' +
+    '延完这批分晚三个月作废，欠会员的账一分不少，日后真用掉时让利照记。同一批分只能延这一次。';
+}
+function membPointsDueImpulse(repMap, scale) {
+  if (!(scale > 0)) return;
+  membStores().forEach(function (s) {
+    MEMB_SEGS.forEach(function (sg, i) {
+      var d = (repMap[sg] || 0) * scale;
+      if (d > 0) membImpulse(s.id, sg, d, [2, 1, 3, 2][i], 'campaign');
+    });
+  });
+}
+function membPointsDueAddTotals(st, d) {
+  var t = st.pointsDue.totals;
+  ['runs', 'cost', 'spend', 'cashIn', 'food', 'redeemedPoints', 'concession', 'returned', 'repeatReturned', 'extendedPoints'].forEach(function (k) {
+    t[k] += d[k] || 0;
+  });
+  t.concession = membR2(t.concession);
+  t.netCash = t.cashIn - t.cost - t.food;
+}
+/* 真办：先付钱、付不出去就什么都不动；付成再落标记与账。 */
+function membPointsDueRun(kind) {
+  var pre = membPointsDuePreview(kind);
+  if (!pre.ok) return { ok: false, reason: pre.reason, plan: pre.plan };
+  var st = memberState();
+  var plan = pre.plan, day = membDay();
+  var lots = membPointsDueLots(st, kind, day);
+  if (!membDeepPay(plan.upfront, kind === 'remind' ? '提醒会员回来用积分' : '给快作废的积分延期')) {
+    return { ok: false, plan: plan, reason: '现金没付出去，这件事先不办了' };
+  }
+  st.pointsDue.lastDay = day;
+  if (kind === 'extend') {
+    lots.forEach(function (lot) { lot.day += MEMB_PARAMS.pointsDueExtendDays; lot.dueExtended = true; lot.dueExtendedDay = day; });
+    membPointsDueImpulse(MEMB_PARAMS.pointsDueRepExtend, Math.min(1, plan.holders / 3000));
+    membPointsDueAddTotals(st, { runs: 1, cost: plan.cost, extendedPoints: plan.points });
+    membLog(st, '积分延期', '给 ' + plan.points.toLocaleString() + ' 分快作废的积分延了三个月，花了 ' + membMoney(plan.cost) + '，约 ' + plan.holders.toLocaleString() + ' 位会员不用白攒了');
+    return { ok: true, plan: plan, note: plan.points.toLocaleString() + ' 分已经延期三个月，约 ' + plan.holders.toLocaleString() + ' 位会员的分保住了' };
+  }
+  lots.forEach(function (lot) { lot.dueRemindedDay = day; });
+  st.pointsDue.seq += 1;
+  var camp = {
+    id: 'pdue-' + st.pointsDue.seq, kind: 'remind', state: 'open',
+    startDay: day, settleDay: plan.settleDay,
+    points: plan.points, holders: plan.holders, returned: plan.returned,
+    spend: plan.spend, redeemPoints: plan.redeemPoints, food: plan.food, touch: plan.touch,
+    repeatPeople: plan.repeatPeople, repeatSpend: plan.repeatSpend, repeatFood: plan.repeatFood,
+  };
+  st.pointsDue.campaigns.push(camp);
+  while (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.shift();
+  membPointsDueAddTotals(st, { runs: 1, cost: plan.touch });
+  membLog(st, '提醒用积分', '提醒了约 ' + plan.holders.toLocaleString() + ' 位会员：' + plan.points.toLocaleString() + ' 分快作废了，回来吃一顿能抵账，先花 ' + membMoney(plan.touch));
+  return { ok: true, plan: plan, campaignId: camp.id, note: '已经提醒约 ' + plan.holders.toLocaleString() + ' 位会员，预计约 ' + plan.returned.toLocaleString() + ' 人回来把分用掉' };
+}
+/* 提醒结账：用掉的分只扣被提醒的这批（期间已被别的活动用掉的
+ * 不重复算），现金只进实付，积分账与让利账同额；结完约三成多
+ * 的人三周后再来一趟，另记一笔到期结。幂等：结过的不再结。 */
+function membPointsDueSettleRemind(st, camp, day) {
+  if (!camp || camp.state !== 'open') return null;
+  camp.state = 'settled';
+  camp.settledDay = day;
+  var lots = st.pointsLots.filter(function (l) { return l.dueRemindedDay === camp.startDay && l.left > 0; })
+    .sort(function (a, b) { return a.day - b.day; });
+  var alive = lots.reduce(function (n, l) { return n + l.left; }, 0);
+  var redeem = Math.min(camp.redeemPoints, alive);
+  var left = redeem;
+  lots.forEach(function (l) { var take = Math.min(l.left, left); l.left -= take; left -= take; });
+  var redeemYuan = membR2(redeem / MEMB_PARAMS.pointsPerYuanValue);
+  if (redeem > 0) {
+    st.points.redeemed += redeem;
+    membPointsSyncLiability(st);
+    membAddConcession(st, redeemYuan);
+  }
+  var cashIn = Math.max(0, Math.round(camp.spend - redeemYuan));
+  membDeepEarn(cashIn, '会员回来用积分消费');
+  if (camp.food > 0) membDeepPay(camp.food, '会员回来用积分的食材');
+  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, redeemYuan);
+  membPointsDueImpulse(MEMB_PARAMS.pointsDueRepRemind, Math.min(1, camp.returned / 600));
+  camp.redeemedPoints = redeem;
+  camp.cashIn = cashIn;
+  membPointsDueAddTotals(st, {
+    spend: camp.spend, cashIn: cashIn, food: camp.food,
+    redeemedPoints: redeem, concession: redeemYuan, returned: camp.returned,
+  });
+  if (camp.repeatPeople > 0) {
+    st.pointsDue.seq += 1;
+    st.pointsDue.campaigns.push({
+      id: 'pdue-' + st.pointsDue.seq, kind: 'repeat', state: 'open',
+      startDay: day, settleDay: day + MEMB_PARAMS.pointsDueRepeatDays,
+      people: camp.repeatPeople, spend: camp.repeatSpend, food: camp.repeatFood,
+    });
+    while (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.shift();
+  }
+  membLog(st, '会员回来用积分', '被提醒的会员里约 ' + camp.returned.toLocaleString() + ' 人回来了，一共花了 ' + membMoney(camp.spend) + '，用掉 ' + redeem.toLocaleString() + ' 分抵账，没白攒');
+  membSyncCustomers(st);
+  return camp;
+}
+/* 再来一趟结账：真进现金、食材真出账、成长积分按实付记。 */
+function membPointsDueSettleRepeat(st, camp, day) {
+  if (!camp || camp.state !== 'open') return null;
+  camp.state = 'settled';
+  camp.settledDay = day;
+  membDeepEarn(camp.spend, '用积分的会员又来了一趟');
+  if (camp.food > 0) membDeepPay(camp.food, '用积分的会员再来一趟的食材');
+  if (camp.spend > 0) membDeepBookSpendAll(st, camp.spend, 0);
+  membPointsDueAddTotals(st, { spend: camp.spend, cashIn: camp.spend, food: camp.food, repeatReturned: camp.people });
+  membLog(st, '会员又来了一趟', '上回回来用积分的会员里约 ' + camp.people.toLocaleString() + ' 人又来了一趟，一共花了 ' + membMoney(camp.spend));
+  membSyncCustomers(st);
+  return camp;
+}
+function membPointsDueDayTick(st, day) {
+  membPointsDueEnsure(st);
+  st.pointsDue.campaigns.slice().forEach(function (c) {
+    if (c.state !== 'open' || day < c.settleDay) return;
+    if (c.kind === 'repeat') membPointsDueSettleRepeat(st, c, day);
+    else membPointsDueSettleRemind(st, c, day);
+  });
+  return st;
+}
+function membPointsDueView() {
+  var st = memberState();
+  return {
+    remind: membPointsDuePlan('remind'),
+    extend: membPointsDuePlan('extend'),
+    cooldownLeft: membPointsDueCooldownLeft(),
+    open: st.pointsDue.campaigns.filter(function (c) { return c.state === 'open'; }),
+    totals: st.pointsDue.totals,
+  };
+}
+
 /* ================= 注册 GAME.sel / GAME.mut（不改 store.js） ================= */
 function memberInstall() {
   try {
@@ -4302,6 +4584,7 @@ function memberInstall() {
       GAME.sel.memberPrivGroups = membPrivGroupList;
       GAME.sel.memberDayPlan = membMemberDayPlan;
       GAME.sel.memberWinback = membWinbackList;
+      GAME.sel.memberPointsDue = membPointsDueView;
     }
     if (GAME.mut && !GAME.mut.member) {
       GAME.mut.member = {
@@ -4348,6 +4631,8 @@ function memberInstall() {
         memberDayPreview: function (opts) { return membMemberDayPreview(opts); },
         winbackStart: function (opts) { return membWinbackStart(opts); },
         winbackPreview: function (opts) { return membWinbackPreview(opts); },
+        pointsDuePreview: function (kind) { return membPointsDuePreview(kind); },
+        pointsDueRun: function (kind) { return membPointsDueRun(kind); },
       };
     }
     /* 旧会话里 member 已注册时，补上 v2.44 的口，不覆盖已有 */
@@ -4368,6 +4653,12 @@ function memberInstall() {
       GAME.mut.member.memberDayPreview = function (opts) { return membMemberDayPreview(opts); };
       GAME.mut.member.winbackStart = function (opts) { return membWinbackStart(opts); };
       GAME.mut.member.winbackPreview = function (opts) { return membWinbackPreview(opts); };
+    }
+    /* 旧会话里 member 已注册时，补上 v2.78 的口，不覆盖已有 */
+    if (GAME.sel && !GAME.sel.memberPointsDue) GAME.sel.memberPointsDue = membPointsDueView;
+    if (GAME.mut && GAME.mut.member && !GAME.mut.member.pointsDueRun) {
+      GAME.mut.member.pointsDuePreview = function (kind) { return membPointsDuePreview(kind); };
+      GAME.mut.member.pointsDueRun = function (kind) { return membPointsDueRun(kind); };
     }
     return true;
   } catch (e) { return false; }
@@ -4836,10 +5127,48 @@ function memberCenterHome(el, B, d) {
     '<div style="font-size:12px;line-height:1.7;color:var(--mut)">给每个等级定下规矩，客服就照着招呼：什么时候招呼、至少隔几天、每月最多花多少。' +
     '回来的人多花的钱真进账，券只按真回来的人算，到了每月上限就停一停。</div>' + autoRows + '</div>' +
     privGroupCard + memberDayCard + winbackCard;
+  /* v2.78 快作废的积分：多少、值多少钱、还有几天、两种处置各花
+   * 多少、办了会怎样、不办会怎样，都写在按钮旁。 */
+  var pdView = membPointsDueView();
+  var pdRemind = pdView.remind, pdExtend = pdView.extend;
+  var pdOpen = pdView.open.filter(function (c) { return c.kind === 'remind'; })[0];
+  var pdRepeat = pdView.open.filter(function (c) { return c.kind === 'repeat'; })[0];
+  var pdDuePoints = Math.max(pdRemind.points, pdExtend.points);
+  var pdMinDays = pdRemind.minDaysLeft != null ? pdRemind.minDaysLeft : pdExtend.minDaysLeft;
+  var pdBody;
+  if (!(pdDuePoints > 0)) {
+    pdBody = '<div style="font-size:12px;color:var(--mut);line-height:1.7">眼下没有快作废的积分，大家攒的分都还早。积分放满两年没用会作废，快到日子时这里会提醒你处置。</div>';
+  } else if (pdDuePoints < MEMB_PARAMS.pointsDueMinPoints) {
+    pdBody = '<div style="font-size:12px;color:var(--mut);line-height:1.7">有 ' + pdDuePoints.toLocaleString() + ' 分' + pdMinDays + ' 天内就要作废，还不值得专门招呼，等攒成一笔再说。</div>';
+  } else {
+    pdBody = '<div style="font-size:12px;color:var(--mut);line-height:1.7">有 <b>' + pdDuePoints.toLocaleString() + ' 分</b>（值 ' + membMoney(Math.max(pdRemind.valueYuan, pdExtend.valueYuan)) + '）' +
+      pdMinDays + ' 天内就要作废，约 ' + Math.max(pdRemind.holders, pdExtend.holders).toLocaleString() + ' 位会员攒着。不管它，到日子就作废，会员白攒了两年。</div>' +
+      '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line,#2a3444)">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">提醒他们回来用掉</b><br><span style="color:var(--mut)">挨个提醒先花 ' + membMoney(pdRemind.touch) +
+      '，预计约 ' + pdRemind.returned.toLocaleString() + ' 人回来吃一顿、花约 ' + membMoney(pdRemind.spend) + '，用掉约 ' + pdRemind.redeemPoints.toLocaleString() +
+      ' 分抵账；回来的人里约 ' + pdRemind.repeatPeople.toLocaleString() + ' 人三周内还会再来一趟。没回来的人，分照样作废。</span></div>' +
+      '<div><button class="actBtn" style="' + btnStyle + '" data-memb-pdue="remind">提醒回来用分</button></div></div>' +
+      '<div style="display:flex;align-items:center;gap:12px;padding:8px 0">' +
+      '<div style="flex:1;font-size:12px;line-height:1.7"><b style="font-size:13px">给这批分延期三个月</b><br><span style="color:var(--mut)">逐人改账、客服说明花 ' + membMoney(pdExtend.cost) +
+      '，这批分晚三个月作废，会员不用白攒；欠会员的账一分不少，日后真用掉时让利照记。同一批分只能延一次。</span></div>' +
+      '<div><button class="actBtn" style="' + btnStyle + '" data-memb-pdue="extend">延期三个月</button></div></div>' +
+      (pdView.cooldownLeft > 0 ? '<div style="font-size:12px;color:var(--mut);line-height:1.7">上一回刚为积分招呼过会员，歇 ' + pdView.cooldownLeft + ' 天再办，免得人家嫌烦。</div>' : '');
+  }
+  if (pdOpen) {
+    pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">已经提醒了约 ' + pdOpen.holders.toLocaleString() + ' 位会员，到' + membFmtDate(pdOpen.settleDay) + '看回来多少、用掉多少分。</div>';
+  }
+  if (pdRepeat) {
+    pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">上回回来用分的会员里，约 ' + pdRepeat.people.toLocaleString() + ' 人这阵子还会再来一趟。</div>';
+  }
+  if (pdView.totals.runs > 0) {
+    pdBody += '<div style="font-size:12px;color:var(--mut);line-height:1.7;padding-top:6px">到现在办过 ' + pdView.totals.runs + ' 回：回来用分约 ' + pdView.totals.returned.toLocaleString() +
+      ' 人、用掉 ' + pdView.totals.redeemedPoints.toLocaleString() + ' 分，延期保住 ' + pdView.totals.extendedPoints.toLocaleString() + ' 分。</div>';
+  }
+  var pointsDueCard = '<div class="revCard" style="margin:0 0 12px"><div class="rh"><span>快作废的积分</span></div>' + pdBody + '</div>';
   el.innerHTML =
     '<h4>会员运营</h4>' +
     '<div style="font-size:12px;color:var(--mut);margin:2px 0 10px">共 ' + st.total.toLocaleString() + ' 位会员。会员花的钱约占全店生意的 45%，老会员回来的次数是非会员的两三倍。</div>' +
-    opsCard + deepCard + seatCard + dishCard + tasteCard + churnCard + festCard + recallCard + groupCard +
+    opsCard + pointsDueCard + deepCard + seatCard + dishCard + tasteCard + churnCard + festCard + recallCard + groupCard +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
     '<div class="revCard" style="margin:0"><div class="rh"><span>会员等级</span></div>' +
     '<table style="width:100%;font-size:12px;border-collapse:collapse">' + tierRows + '</table>' +
@@ -5122,6 +5451,19 @@ function memberCenterHome(el, B, d) {
         if (!pre.ok) { say2(pre.reason); return; }
         if (!confirmed(membWinbackConfirmText(opts))) return;
         var r = membWinbackStart(opts);
+        say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
+        memberCenterHome(el, B, d);
+      });
+    });
+    /* v2.78 快作废积分按钮：同范式——预检说清原因、确认写清分数
+     * 金额与后果、取消确认零副作用、办完重画本页。 */
+    el.querySelectorAll('[data-memb-pdue]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.dataset.membPdue;
+        var pre = membPointsDuePreview(kind);
+        if (!pre.ok) { say2(pre.reason); return; }
+        if (!confirmed(membPointsDueConfirmText(kind))) return;
+        var r = membPointsDueRun(kind);
         say2(r.ok ? ('✔ ' + r.note) : (r.reason || '没能办成'));
         memberCenterHome(el, B, d);
       });
