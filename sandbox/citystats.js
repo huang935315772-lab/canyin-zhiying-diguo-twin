@@ -736,7 +736,7 @@ function cityHistRecord(city) {
   var mkt = cityMarketDay(day, k);
   if (!(mkt > 0)) return hist;
   hist.push({ day: day, cityName: k, ourRev: Math.round(last.rev || 0), city: Math.round(mkt) });
-  while (hist.length > 30) hist.shift();
+  if (hist.length > 30) hist.splice(0, hist.length - 30); /* v2.81 超长一次截断 */
   cityHistSave(hist);
   return hist;
 }

@@ -493,10 +493,12 @@ function membCash() {
 /* dayOpt：快进补跑中间日子时传事情真正发生的那天，日志落在那天；
  * 不传按今天记，旧调用一字不变。 */
 function membLog(st, kind, note, dayOpt) {
-  var logDay = (typeof dayOpt === 'number') ? dayOpt : membDay();
+  var logDay = (typeof dayOpt === 'number' && isFinite(dayOpt)) ? dayOpt : membDay();
+  if (typeof st.seq !== 'number' || !isFinite(st.seq) || st.seq < 0) st.seq = 0;
+  if (!Array.isArray(st.log)) st.log = [];
   st.seq++;
   st.log.push({ day: logDay, kind: kind, note: note });
-  while (st.log.length > MEMB_PARAMS.logCap) st.log.shift();
+  if (st.log.length > MEMB_PARAMS.logCap) st.log.splice(0, st.log.length - MEMB_PARAMS.logCap); /* v2.81 超长一次截断，不逐条 shift */
   try { if (typeof EVLOG !== 'undefined' && EVLOG && typeof EVLOG.record === 'function') EVLOG.record({ day: logDay, type: 'member', kind: kind, note: note }); } catch (e) {}
   try { if (typeof feedAdd === 'function') feedAdd('会员', note); } catch (e) {}
 }
@@ -529,10 +531,406 @@ function membSeedCells(total, bySeg) {
   });
   return { cells: cells, tierCounts: tierCounts };
 }
+/* ================= 子表清洗（v2.81 A7/B2） =================
+ * 残缺/改坏的存档子表统一在此收回：null 条目丢弃、NaN/负数钳制、
+ * 金额按各自计划公式封顶、账目恒等复算。清洗不抛错，日推进不被
+ * 一条坏记录冻结。memberState 用签名缓存避免每次全表扫描，
+ * memberRestore/memberDayTick 强制清洗一遍。 */
+function _membIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function _membFin(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : dft; }
+function _membNonNeg(v, dft) { return Math.max(0, _membFin(v, dft || 0)); }
+function _membClampNum(v, lo, hi, dft) {
+  v = _membFin(v, dft);
+  return Math.max(lo, Math.min(hi, v));
+}
+function _membFilterTable(arr, keep) {
+  if (!Array.isArray(arr)) return [];
+  var bad = false;
+  for (var i = 0; i < arr.length; i++) if (!keep(arr[i])) { bad = true; break; }
+  return bad ? arr.filter(keep) : arr;
+}
+var _membCleanCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+function _membCleanSig(st) {
+  /* 只认引用不认长度：合法 push（发分/日志/活动）不触发全表清洗，
+   * 整表替换才重洗；原地塞坏条目由日结/读档强制清洗兜底 */
+  return {
+    lots: st.pointsLots, sleep: st.sleep, churnWatch: st.churnWatch,
+    calendar: st.calendar, recall: st.recallCampaigns, log: st.log,
+    stored: st.stored, cells: st.cells, concession: st.concession,
+    points: st.points, pointsDue: st.pointsDue,
+    pdCamp: _membIsObj(st.pointsDue) ? st.pointsDue.campaigns : null,
+    deep: st.deep,
+  };
+}
+function _membSigSame(a, b) {
+  if (!a || !b) return false;
+  for (var k in a) if (a[k] !== b[k]) return false;
+  return true;
+}
+function _membScalarBad(st) {
+  if (!(typeof st.total === 'number' && isFinite(st.total) && st.total >= 0)) return true;
+  if (!(typeof st.seq === 'number' && isFinite(st.seq) && st.seq >= 0)) return true;
+  var bal = _membIsObj(st.stored) ? st.stored.balance : null;
+  if (!(typeof bal === 'number' && isFinite(bal) && bal >= 0)) return true;
+  var con = _membIsObj(st.concession) ? st.concession.totalYuan : null;
+  if (!(typeof con === 'number' && isFinite(con) && con >= 0)) return true;
+  var iss = _membIsObj(st.points) ? st.points.issued : null;
+  if (!(typeof iss === 'number' && isFinite(iss) && iss >= 0)) return true;
+  return false;
+}
+function _membMaybeClean(st, force, dayRef) {
+  if (!force && _membCleanCache && !_membScalarBad(st) &&
+      _membSigSame(_membCleanCache.get(st), _membCleanSig(st))) return st;
+  _membCleanState(st, dayRef);
+  if (_membCleanCache) _membCleanCache.set(st, _membCleanSig(st));
+  return st;
+}
+function _membCleanState(st, dayRef) {
+  var P = MEMB_PARAMS;
+  /* 日期参考取今天与日结水位较晚者：快进 tick 到未来日后，
+   * 普通 memberState 清洗不能把 _day 钳回去导致重复结算 */
+  var today = (typeof dayRef === 'number' && isFinite(dayRef)) ? Math.floor(dayRef)
+    : Math.max(membDay(), Math.floor(_membFin(st._day, -1)));
+  var seedShare = { office: 0.42, student: 0.13, family: 0.38, tourist: 0.07 };
+  var totalHint = Math.floor(_membNonNeg(st.total, 0));
+  ['bySeg', 'shareBySeg'].forEach(function (key) {
+    if (!_membIsObj(st[key])) st[key] = { office: seedShare.office, student: seedShare.student, family: seedShare.family, tourist: seedShare.tourist };
+    var sum = 0;
+    MEMB_SEGS.forEach(function (sg) {
+      st[key][sg] = _membClampNum(st[key][sg], 0, 1, seedShare[sg]);
+      sum += st[key][sg];
+    });
+    if (!(sum > 0)) { MEMB_SEGS.forEach(function (sg) { st[key][sg] = seedShare[sg]; }); }
+    else if (Math.abs(sum - 1) > 0.01) {
+      MEMB_SEGS.forEach(function (sg) { st[key][sg] = Math.round(st[key][sg] / sum * 10000) / 10000; });
+    }
+  });
+  if (!_membIsObj(st.cells)) {
+    var tot0 = Math.floor(_membNonNeg(st.total, 124380)) || 124380;
+    st.cells = membSeedCells(tot0, st.bySeg).cells;
+  }
+  Object.keys(st.cells).forEach(function (k) {
+    var okKey = MEMB_SEGS.some(function (sg) {
+      return MEMB_TIERS.some(function (t) { return k === sg + '|' + t; });
+    });
+    if (!okKey) delete st.cells[k];
+  });
+  MEMB_SEGS.forEach(function (sg) {
+    MEMB_TIERS.forEach(function (t) {
+      var k = sg + '|' + t, c = st.cells[k];
+      if (!_membIsObj(c)) c = st.cells[k] = { seg: sg, tier: t, n: 0, growth12: 0, probationSince: 0 };
+      c.seg = sg; c.tier = t;
+      c.n = Math.floor(_membNonNeg(c.n, 0));
+      c.growth12 = _membNonNeg(c.growth12, 0);
+      c.probationSince = Math.floor(_membNonNeg(c.probationSince, 0));
+    });
+  });
+  membRecountTiers(st);
+  if (st.total === 0 && totalHint > 0) { // 旧档只有总人数、格子全空：按总数重种
+    st.cells = membSeedCells(totalHint, st.bySeg).cells;
+    membRecountTiers(st);
+  }
+  if (!_membIsObj(st.growth)) st.growth = { issuedTotal: 0, refundClaw: 0 };
+  st.growth.issuedTotal = _membNonNeg(st.growth.issuedTotal, 0);
+  st.growth.refundClaw = _membNonNeg(st.growth.refundClaw, 0);
+  /* 积分批次：坏批次丢弃、未来日钳回今天、已作废空批次回收（B3） */
+  if (!_membIsObj(st.points)) st.points = { issued: 0, redeemed: 0, expired: 0, liabilityYuan: 0 };
+  st.pointsLots = _membFilterTable(st.pointsLots, function (l) {
+    return _membIsObj(l) && typeof l.day === 'number' && isFinite(l.day);
+  });
+  st.pointsLots.forEach(function (l) {
+    l.day = Math.min(Math.floor(l.day), today + P.pointsDueExtendDays);
+    l.left = Math.floor(_membNonNeg(l.left, 0));
+    l.points = Math.max(l.left, Math.floor(_membNonNeg(l.points, l.left)));
+    if (typeof l.dueRemindedDay !== 'number' || !isFinite(l.dueRemindedDay)) delete l.dueRemindedDay;
+    if (l.dueExtended !== true) delete l.dueExtended; // 不新增字段，免快进/逐日状态形状不一致
+    if (typeof l.dueExtendedDay !== 'number' || !isFinite(l.dueExtendedDay)) delete l.dueExtendedDay;
+  });
+  if (st.pointsLots.length > 1000) { // 超量才回收已作废空批次，小量保留原形状
+    st.pointsLots = _membFilterTable(st.pointsLots, function (l) {
+      return !(l.left === 0 && today - l.day >= P.pointsExpireDays);
+    });
+  }
+  if (st.pointsLots.length > 12000) {
+    st.pointsLots = st.pointsLots.slice().sort(function (a, b) { return a.day - b.day; }).slice(0, 12000);
+  }
+  ['issued', 'redeemed', 'expired'].forEach(function (k) {
+    st.points[k] = Math.floor(_membNonNeg(st.points[k], 0));
+  });
+  var lotsLeft = st.pointsLots.reduce(function (n, l) { return n + l.left; }, 0);
+  if (st.points.issued - st.points.redeemed - st.points.expired !== lotsLeft) {
+    st.points.expired = st.points.issued - st.points.redeemed - lotsLeft;
+    if (st.points.expired < 0) {
+      st.points.expired = 0;
+      st.points.issued = st.points.redeemed + lotsLeft;
+    }
+  }
+  membPointsSyncLiability(st);
+  /* 储值账：坏表按种子基线重建，余额按构成复算，流水恒等收回 */
+  if (!_membIsObj(st.stored)) {
+    var seedBal = membR2(_membNonNeg(st._seedStored, 0));
+    st.stored = { balance: seedBal, principal: 0, gift: 0, seedEstimated: seedBal,
+      historyEstimated: true, cards: 0, maxCard: 0,
+      dayFlow: { day: today, chargedPrincipal: 0, chargedGift: 0, consumed: 0, refundPrincipal: 0, refundGiftVoid: 0 },
+      flowTotal: { chargedPrincipal: 0, chargedGift: 0, consumed: 0, consumedRevenue: 0, giftWrittenOff: 0, refundPrincipal: 0, refundGiftVoid: 0 },
+      pendingRefunds: [] };
+  }
+  var so = st.stored;
+  ['principal', 'gift', 'seedEstimated', 'maxCard'].forEach(function (k) { so[k] = membR2(_membNonNeg(so[k], 0)); });
+  so.cards = Math.floor(_membNonNeg(so.cards, 0));
+  so.historyEstimated = !!so.historyEstimated;
+  if (!_membIsObj(so.dayFlow)) so.dayFlow = { day: today, chargedPrincipal: 0, chargedGift: 0, consumed: 0, refundPrincipal: 0, refundGiftVoid: 0 };
+  if (!_membIsObj(so.flowTotal)) so.flowTotal = { chargedPrincipal: 0, chargedGift: 0, consumed: 0, consumedRevenue: 0, giftWrittenOff: 0, refundPrincipal: 0, refundGiftVoid: 0 };
+  ['chargedPrincipal', 'chargedGift', 'consumed', 'refundPrincipal', 'refundGiftVoid'].forEach(function (k) {
+    so.dayFlow[k] = membR2(_membNonNeg(so.dayFlow[k], 0));
+  });
+  so.dayFlow.day = Math.floor(_membFin(so.dayFlow.day, today));
+  ['chargedPrincipal', 'chargedGift', 'consumed', 'consumedRevenue', 'giftWrittenOff', 'refundPrincipal', 'refundGiftVoid'].forEach(function (k) {
+    so.flowTotal[k] = membR2(_membNonNeg(so.flowTotal[k], 0));
+  });
+  var ft = so.flowTotal;
+  if (membR2(ft.consumedRevenue + ft.giftWrittenOff) !== membR2(ft.consumed)) {
+    ft.giftWrittenOff = membR2(ft.consumed - ft.consumedRevenue);
+    if (ft.giftWrittenOff < 0) { ft.giftWrittenOff = 0; ft.consumed = ft.consumedRevenue; }
+  }
+  if (so.seedEstimated + so.principal + so.gift === 0 &&
+      typeof so.balance === 'number' && isFinite(so.balance) && so.balance > 0) {
+    so.seedEstimated = membR2(so.balance); // 旧档只有余额：按估算剩余认，不清零负债
+  }
+  so.balance = membR2(so.seedEstimated + so.principal + so.gift);
+  st._seedStored = membR2(_membNonNeg(st._seedStored, so.balance));
+  var expectBal = membR2(st._seedStored + ft.chargedPrincipal + ft.chargedGift -
+    ft.consumed - ft.refundPrincipal - ft.refundGiftVoid);
+  if (expectBal !== so.balance) {
+    st._seedStored = membR2(so.balance - ft.chargedPrincipal - ft.chargedGift +
+      ft.consumed + ft.refundPrincipal + ft.refundGiftVoid);
+    if (st._seedStored < 0) {
+      ft.chargedPrincipal = membR2(ft.chargedPrincipal - st._seedStored);
+      st._seedStored = 0;
+    }
+  }
+  so.pendingRefunds = _membFilterTable(so.pendingRefunds, function (r) {
+    return _membIsObj(r) && typeof r.dueDay === 'number' && isFinite(r.dueDay) &&
+      _membNonNeg(r.principal, 0) > 0;
+  });
+  so.pendingRefunds.forEach(function (r) {
+    r.dueDay = Math.floor(r.dueDay);
+    r.principal = membR2(_membNonNeg(r.principal, 0));
+    r.giftVoid = membR2(_membNonNeg(r.giftVoid, 0));
+  });
+  if (so.pendingRefunds.length > 500) so.pendingRefunds = so.pendingRefunds.slice(-500);
+  /* 让利账：累计按等级复算 */
+  if (!_membIsObj(st.concession)) {
+    st.concession = { monthKey: '', monthYuan: 0, totalYuan: 0,
+      byTier: { normal: 0, silver: 0, gold: 0, black: 0 }, lastDayYuan: 0 };
+  }
+  var co = st.concession;
+  if (typeof co.monthKey !== 'string') co.monthKey = '';
+  if (!_membIsObj(co.byTier)) co.byTier = { normal: 0, silver: 0, gold: 0, black: 0 };
+  MEMB_TIERS.forEach(function (t) { co.byTier[t] = membR2(_membNonNeg(co.byTier[t], 0)); });
+  var tierConSum = MEMB_TIERS.reduce(function (n, t) { return n + co.byTier[t]; }, 0);
+  if (tierConSum === 0 && typeof co.totalYuan === 'number' && isFinite(co.totalYuan) && co.totalYuan > 0) {
+    co.byTier.normal = membR2(co.totalYuan); tierConSum = co.byTier.normal;
+  }
+  co.totalYuan = membR2(tierConSum);
+  co.monthYuan = Math.min(co.totalYuan, membR2(_membNonNeg(co.monthYuan, 0)));
+  co.lastDayYuan = Math.min(co.totalYuan, membR2(_membNonNeg(co.lastDayYuan, 0)));
+  st.rev12mYuan = (typeof st.rev12mYuan === 'number' && isFinite(st.rev12mYuan) && st.rev12mYuan > 0)
+    ? st.rev12mYuan : null;
+  if (!_membIsObj(st.community)) st.community = {};
+  Object.keys(st.community).forEach(function (k) {
+    if (!_membIsObj(st.community[k])) delete st.community[k];
+  });
+  /* 沉睡池：只认客层×等级批次，人数不超该格在册 */
+  st.sleep = _membFilterTable(st.sleep, function (b) {
+    return _membIsObj(b) && MEMB_SEGS.indexOf(b.seg) >= 0 && MEMB_TIERS.indexOf(b.tier) >= 0;
+  });
+  var sleepSeen = {};
+  st.sleep = st.sleep.filter(function (b) {
+    var id = b.seg + '|' + b.tier;
+    if (sleepSeen[id]) return false;
+    sleepSeen[id] = true; b.id = id; return true;
+  });
+  st.sleep.forEach(function (b) {
+    /* 上限只认会员总数：该格人数会因升降级缩水，按格钳会让
+     * 逐日清洗与快进清洗结果不一致 */
+    b.count = Math.min(st.total, Math.floor(_membNonNeg(b.count, 0)));
+    b.lost = Math.min(st.total, Math.floor(_membNonNeg(b.lost, 0)));
+    b.sleepDays = _membClampNum(b.sleepDays, 0, P.lostDays, P.sleepDays);
+    b.lastRecallDay = Math.floor(_membFin(b.lastRecallDay, -10000));
+    b.recalls = Math.floor(_membNonNeg(b.recalls, 0));
+    b.returnedTotal = Math.floor(_membNonNeg(b.returnedTotal, 0));
+    if (typeof b.winbackAttempts !== 'number' || !isFinite(b.winbackAttempts) || b.winbackAttempts < 0) {
+      delete b.winbackAttempts;
+    }
+  });
+  /* 流失工单 */
+  st.churnWatch = _membFilterTable(st.churnWatch, function (t) {
+    return _membIsObj(t) && MEMB_SEGS.indexOf(t.seg) >= 0 && MEMB_TIERS.indexOf(t.tier) >= 0;
+  });
+  st.churnWatch.forEach(function (t) {
+    t.batchId = t.seg + '|' + t.tier;
+    if (['待处理', '处理中', '已挽回', '没挽回'].indexOf(t.state) < 0) t.state = '没挽回';
+    t.count = Math.min(P.churnTicketCap, Math.floor(_membNonNeg(t.count, 0)));
+    t.createdDay = Math.floor(_membFin(t.createdDay, today));
+    t.dueDay = Math.floor(_membFin(t.dueDay, t.createdDay + P.churnDueDays));
+    ['dispatchDay', 'settleDay', 'settledDay'].forEach(function (k) {
+      t[k] = (typeof t[k] === 'number' && isFinite(t[k])) ? Math.floor(t[k]) : null;
+    });
+    if (t.state === '处理中' && t.settleDay == null) t.settleDay = t.dueDay;
+    t.targeted = Math.min(t.count, Math.floor(_membNonNeg(t.targeted, 0)));
+    t.rescued = Math.min(t.targeted || t.count, Math.floor(_membNonNeg(t.rescued, 0)));
+    t.unrescued = Math.min(t.count, Math.floor(_membNonNeg(t.unrescued, 0)));
+    t.spend = Math.min(t.rescued * (P.recallTicket[t.tier] || 42), _membNonNeg(t.spend, 0));
+    t.food = Math.min(Math.round(t.spend * P.foodCostRate), _membNonNeg(t.food, 0));
+    t.coupon = Math.min(t.rescued * (P.recallCoupon[t.tier] || 15), _membNonNeg(t.coupon, 0));
+    t.cost = Math.min((t.targeted || t.count) * 3, _membNonNeg(t.cost, 0));
+  });
+  while (st.churnWatch.length > 60) {
+    var ci = -1;
+    for (var i = 0; i < st.churnWatch.length; i++) {
+      if (st.churnWatch[i].state !== '待处理' && st.churnWatch[i].state !== '处理中') { ci = i; break; }
+    }
+    st.churnWatch.splice(ci >= 0 ? ci : 0, 1);
+  }
+  /* 节日排期 */
+  st.calendar = _membFilterTable(st.calendar, function (e) { return _membIsObj(e); });
+  st.calendar.forEach(function (e) {
+    if (['已排期', '已办完', '已取消'].indexOf(e.planState) < 0) e.planState = '已取消';
+    if (typeof e.festDay !== 'number' || !isFinite(e.festDay)) {
+      e.festDay = today; if (e.planState === '已排期') e.planState = '已取消';
+    }
+    e.festDay = Math.floor(e.festDay);
+    if (['light', 'standard', 'grand'].indexOf(e.tier) < 0) e.tier = 'standard';
+    var def = P.festTiers[e.tier], heatCap = 1.3;
+    e.budget = Math.min(def.cost, _membNonNeg(e.budget, 0));
+    e.enroll = Math.min(Math.ceil(def.enroll * heatCap), Math.floor(_membNonNeg(e.enroll, 0)));
+    e.spend = Math.min(Math.ceil(def.spend * heatCap), _membNonNeg(e.spend, 0));
+    e.food = Math.min(Math.round(e.spend * P.foodCostRate), _membNonNeg(e.food, 0));
+    e.concession = Math.min(Math.ceil(def.concession * heatCap), _membNonNeg(e.concession, 0));
+    e.sleepBack = Math.min(Math.ceil(def.sleepBack * heatCap), Math.floor(_membNonNeg(e.sleepBack, 0)));
+    e.refund = Math.min(e.budget, _membNonNeg(e.refund, 0));
+  });
+  while (st.calendar.length > 48) {
+    var fi = -1;
+    for (var j = 0; j < st.calendar.length; j++) {
+      if (st.calendar[j].planState !== '已排期') { fi = j; break; }
+    }
+    st.calendar.splice(fi >= 0 ? fi : 0, 1);
+  }
+  /* 召回活动 */
+  st.recallCampaigns = _membFilterTable(st.recallCampaigns, function (c) {
+    return _membIsObj(c) && typeof c.settleDay === 'number' && isFinite(c.settleDay);
+  });
+  st.recallCampaigns.forEach(function (c) {
+    if (c.state !== 'open' && c.state !== 'settled') c.state = 'settled';
+    c.startDay = Math.floor(_membFin(c.startDay, c.settleDay));
+    c.settleDay = Math.floor(c.settleDay);
+    c.targeted = Math.min(P.recallCap, Math.floor(_membNonNeg(c.targeted, 0)));
+    c.returned = Math.min(Math.ceil(c.targeted * 0.2), Math.floor(_membNonNeg(c.returned, 0)));
+    c.touch = Math.min(Math.round(c.targeted * P.recallTouchCost), _membNonNeg(c.touch, 0));
+    c.coupon = Math.min(c.returned * 40, _membNonNeg(c.coupon, 0));
+    c.spend = Math.min(c.returned * 85, _membNonNeg(c.spend, 0));
+    c.food = Math.min(Math.round(c.spend * P.foodCostRate), _membNonNeg(c.food, 0));
+    c.rows = _membFilterTable(c.rows, function (r) {
+      return _membIsObj(r) && MEMB_SEGS.indexOf(r.seg) >= 0 && MEMB_TIERS.indexOf(r.tier) >= 0;
+    });
+    c.rows.forEach(function (r) {
+      r.batchId = r.seg + '|' + r.tier;
+      r.targeted = Math.min(P.recallCap, Math.floor(_membNonNeg(r.targeted, 0)));
+      r.returned = Math.min(Math.ceil(r.targeted * 0.2), Math.floor(_membNonNeg(r.returned, 0)));
+      r.spend = Math.min(r.returned * (P.recallTicket[r.tier] || 42), _membNonNeg(r.spend, 0));
+      r.coupon = Math.min(r.returned * (P.recallCoupon[r.tier] || 15), _membNonNeg(r.coupon, 0));
+    });
+    if (typeof c.scopeName !== 'string') c.scopeName = '老会员';
+  });
+  if (st.recallCampaigns.length > 24) st.recallCampaigns = st.recallCampaigns.slice(-24);
+  /* 大事记与标量 */
+  st.log = _membFilterTable(st.log, function (l) { return _membIsObj(l); });
+  st.log.forEach(function (l) {
+    l.day = Math.floor(_membFin(l.day, today));
+    if (typeof l.kind !== 'string') l.kind = '';
+    if (typeof l.note !== 'string') l.note = '';
+  });
+  if (st.log.length > P.logCap) st.log.splice(0, st.log.length - P.logCap);
+  st.seq = Math.floor(_membNonNeg(st.seq, 0));
+  st.calSeq = Math.floor(_membNonNeg(st.calSeq, st.calendar.length));
+  st._day = Math.floor(_membFin(st._day, -1));
+  if (st._day > today) st._day = today;
+  st._seedDay = Math.floor(_membFin(st._seedDay, today));
+  st.graceUntil = Math.floor(_membFin(st.graceUntil, 0));
+  st._lastDemoteYear = Math.floor(_membNonNeg(st._lastDemoteYear, 0));
+  if (_membIsObj(st.ops)) {
+    ['enroll', 'stored', 'points', 'refund'].forEach(function (k) {
+      st.ops[k + 'LastDay'] = Math.floor(_membFin(st.ops[k + 'LastDay'], -10000));
+      st.ops[k + 'Runs'] = Math.floor(_membNonNeg(st.ops[k + 'Runs'], 0));
+    });
+  }
+  if (_membIsObj(st.recall)) {
+    st.recall.lastDay = Math.floor(_membFin(st.recall.lastDay, -10000));
+    ['runs', 'seq', 'returnedTotal', 'spendTotal', 'couponTotal'].forEach(function (k) {
+      st.recall[k] = _membNonNeg(st.recall[k], 0);
+    });
+  }
+  if (_membIsObj(st.churn)) {
+    ['seq', 'runs', 'rescuedTotal', 'lostTotal', 'spendTotal', 'dispatchCount'].forEach(function (k) {
+      st.churn[k] = _membNonNeg(st.churn[k], 0);
+    });
+    ['lastScanDay', 'dispatchDay'].forEach(function (k) {
+      st.churn[k] = Math.floor(_membFin(st.churn[k], -10000));
+    });
+    if (!_membIsObj(st.churn.pool)) st.churn.pool = {};
+    Object.keys(st.churn.pool).forEach(function (k) {
+      var p = st.churn.pool[k];
+      if (!_membIsObj(p)) { delete st.churn.pool[k]; return; }
+      p.count = Math.floor(_membNonNeg(p.count, 0));
+      p.attempts = Math.floor(_membNonNeg(p.attempts, 0));
+      p.lastSettledDay = Math.floor(_membFin(p.lastSettledDay, -10000));
+    });
+  }
+  if (typeof membPointsDueClean === 'function') membPointsDueClean(st);
+  if (_membIsObj(st.deep) && _membIsObj(st.deep.winback)) {
+    var wb = st.deep.winback;
+    wb.campaigns = _membFilterTable(wb.campaigns, function (c) {
+      return _membIsObj(c) && typeof c.settleDay === 'number' && isFinite(c.settleDay);
+    });
+    wb.campaigns.forEach(function (c) {
+      if (c.state !== 'open' && c.state !== 'settled') c.state = 'settled';
+      c.startDay = Math.floor(_membFin(c.startDay, c.settleDay));
+      c.settleDay = Math.floor(c.settleDay);
+      c.budget = Math.min(40000, _membNonNeg(c.budget, 0));
+      c.targeted = Math.min(P.winbackCap, Math.floor(_membNonNeg(c.targeted, 0)));
+      c.touch = Math.min(c.budget, _membNonNeg(c.touch, 0));
+      ['estReturned', 'estCoupon', 'estSpend', 'estFood'].forEach(function (k) {
+        c[k] = _membNonNeg(c[k], 0);
+      });
+      c.estRate = _membClampNum(c.estRate, 0, 1, 0);
+      c.rows = _membFilterTable(c.rows, function (r) {
+        return _membIsObj(r) && MEMB_SEGS.indexOf(r.seg) >= 0 && MEMB_TIERS.indexOf(r.tier) >= 0;
+      });
+      c.rows.forEach(function (r) {
+        r.batchId = r.seg + '|' + r.tier;
+        r.targeted = Math.min(P.winbackCap, Math.floor(_membNonNeg(r.targeted, 0)));
+        r.returned = Math.min(Math.ceil(r.targeted * P.winbackRateCap), Math.floor(_membNonNeg(r.returned, 0)));
+        r.couponEach = Math.min(40, _membNonNeg(r.couponEach, 0));
+      });
+    });
+    if (wb.campaigns.length > 24) wb.campaigns = wb.campaigns.slice(-24);
+    wb.seq = Math.floor(_membNonNeg(wb.seq, wb.campaigns.length));
+    wb.lastDay = Math.floor(_membFin(wb.lastDay, -10000));
+  }
+  if (_membIsObj(st.deep) && _membIsObj(st.deep.memberDay) &&
+      Array.isArray(st.deep.memberDay.history)) {
+    st.deep.memberDay.history = _membFilterTable(st.deep.memberDay.history, function (h) {
+      return _membIsObj(h);
+    });
+  }
+  return st;
+}
 function memberState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.member : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     /* 接管迁移：首次访问读一次 customers.members 作初值（稿 §2.1）。
      * customers 域不存在时用稿内种子常量同值兜底（124380 / 3860000 / 同 bySeg）。 */
     var src = { total: 124380, stored: 3860000, bySeg: { office: 0.42, student: 0.13, family: 0.38, tourist: 0.07 } };
@@ -591,6 +989,7 @@ function memberState() {
     try { GAME.state.member = st; } catch (e) {}
     membSyncCustomers(st);
   }
+  _membMaybeClean(st, false); // v2.81 A7/B2：子表 null/NaN/负数清洗（签名缓存，见上）
   /* 读档 / 旧档缺字段补齐（不覆盖已有台账，稿 §13） */
   if (!st.cells) { var sd = membSeedCells(st.total || 0, st.bySeg || { office: 0.42, student: 0.13, family: 0.38, tourist: 0.07 }); st.cells = sd.cells; st.byTier = sd.tierCounts; }
   if (!st.byTier) st.byTier = { normal: 0, silver: 0, gold: 0, black: 0 };
@@ -611,11 +1010,11 @@ function memberState() {
    * lastDay 用远古哨兵表示「从没办过」，免得开局头几天被冷却误拦。 */
   if (!st.ops || typeof st.ops !== 'object') st.ops = membOpsSeed();
   ['enroll', 'stored', 'points', 'refund'].forEach(function (k) {
-    if (typeof st.ops[k + 'LastDay'] !== 'number') st.ops[k + 'LastDay'] = -10000;
-    if (typeof st.ops[k + 'Runs'] !== 'number') st.ops[k + 'Runs'] = 0;
+    if (typeof st.ops[k + 'LastDay'] !== 'number' || !isFinite(st.ops[k + 'LastDay'])) st.ops[k + 'LastDay'] = -10000;
+    if (typeof st.ops[k + 'Runs'] !== 'number' || !isFinite(st.ops[k + 'Runs']) || st.ops[k + 'Runs'] < 0) st.ops[k + 'Runs'] = 0;
   });
-  if (typeof st.seq !== 'number') st.seq = 0;
-  if (typeof st.graceUntil !== 'number') st.graceUntil = 0;
+  if (typeof st.seq !== 'number' || !isFinite(st.seq) || st.seq < 0) st.seq = 0;
+  if (typeof st.graceUntil !== 'number' || !isFinite(st.graceUntil)) st.graceUntil = 0;
   membPhase2Ensure(st); // v2.23：沉睡池 / 召回 / 店群字段懒补齐（旧档可读）
   membChurnCalEnsure(st); // v2.24：预警池 / 工单 / 节日排期懒补齐（旧档可读）
   membSeatEnsure(st); // v2.25：高峰留座字段懒补齐（旧档可读）
@@ -651,16 +1050,16 @@ function membPhase2Ensure(st) {
     }
   }
   ['lastDay', 'runs', 'seq', 'returnedTotal', 'spendTotal', 'couponTotal'].forEach(function (k) {
-    if (typeof st.recall[k] !== 'number') st.recall[k] = (k === 'lastDay') ? -10000 : 0;
+    if (typeof st.recall[k] !== 'number' || !isFinite(st.recall[k])) st.recall[k] = (k === 'lastDay') ? -10000 : 0;
   });
   st.sleep.forEach(function (b) {
     if (!b.id) b.id = (b.seg || 'office') + '|' + (b.tier || 'normal');
-    if (typeof b.count !== 'number' || b.count < 0) b.count = 0;
-    if (typeof b.lost !== 'number' || b.lost < 0) b.lost = 0;
-    if (typeof b.sleepDays !== 'number') b.sleepDays = MEMB_PARAMS.sleepDays;
-    if (typeof b.lastRecallDay !== 'number') b.lastRecallDay = -10000;
-    if (typeof b.recalls !== 'number') b.recalls = 0;
-    if (typeof b.returnedTotal !== 'number') b.returnedTotal = 0;
+    if (typeof b.count !== 'number' || !isFinite(b.count) || b.count < 0) b.count = 0;
+    if (typeof b.lost !== 'number' || !isFinite(b.lost) || b.lost < 0) b.lost = 0;
+    if (typeof b.sleepDays !== 'number' || !isFinite(b.sleepDays)) b.sleepDays = MEMB_PARAMS.sleepDays;
+    if (typeof b.lastRecallDay !== 'number' || !isFinite(b.lastRecallDay)) b.lastRecallDay = -10000;
+    if (typeof b.recalls !== 'number' || !isFinite(b.recalls) || b.recalls < 0) b.recalls = 0;
+    if (typeof b.returnedTotal !== 'number' || !isFinite(b.returnedTotal) || b.returnedTotal < 0) b.returnedTotal = 0;
   });
   return st;
 }
@@ -683,6 +1082,7 @@ function membSyncCustomers(st) {
  * customers.members，并给 30 天读档宽限（稿 §11），日推进基线对齐到今天。 */
 function memberRestore() {
   var st = memberState();
+  _membMaybeClean(st, true); // 读档后子表强制清洗一遍（v2.81 B2）
   var day = membDay();
   st.graceUntil = Math.max(st.graceUntil || 0, day + MEMB_PARAMS.graceDays - 1);
   st._day = day;
@@ -848,8 +1248,19 @@ function membPointsIssue(points, opts) {
   if (points <= 0) return false;
   var st = memberState();
   st.points.issued += points;
-  /* 批次发放日决定它哪天作废：快进补跑时传 opts.day 落在消费那天 */
-  st.pointsLots.push({ day: (typeof opts.day === 'number') ? opts.day : membDay(), points: points, left: points });
+  /* 批次发放日决定它哪天作废：快进补跑时传 opts.day 落在消费那天。
+   * 同日新发的分并进同日未标记批次，批次数量按天有界、不按
+   * 客层×等级笔数线性膨胀（v2.81 B3） */
+  var issueDay = (typeof opts.day === 'number' && isFinite(opts.day)) ? Math.floor(opts.day) : membDay();
+  var last = st.pointsLots[st.pointsLots.length - 1];
+  if (last && last.day === issueDay && !last.dueExtended &&
+      typeof last.dueRemindedDay !== 'number' &&
+      typeof last.left === 'number' && isFinite(last.left) && last.left >= 0) {
+    last.points = _membNonNeg(last.points, last.left) + points;
+    last.left += points;
+  } else {
+    st.pointsLots.push({ day: issueDay, points: points, left: points });
+  }
   membPointsSyncLiability(st);
   return true;
 }
@@ -870,6 +1281,7 @@ function membPointsRedeem(points, opts) {
   var left = points;
   for (var i = 0; i < st.pointsLots.length && left > 0; i++) {
     var lot = st.pointsLots[i];
+    if (!_membIsObj(lot) || typeof lot.left !== 'number' || !isFinite(lot.left) || lot.left <= 0) continue;
     var take = Math.min(lot.left, left);
     lot.left -= take; left -= take;
   }
@@ -884,10 +1296,19 @@ function membPointsRedeem(points, opts) {
  * 已往后挪，跨过原作废日自然不作废。 */
 function membPointsExpire(dayOpt) {
   var st = memberState();
-  var day = (typeof dayOpt === 'number') ? dayOpt : membDay(), n = 0;
+  var day = (typeof dayOpt === 'number' && isFinite(dayOpt)) ? dayOpt : membDay(), n = 0;
   st.pointsLots.forEach(function (lot) {
-    if (lot.left > 0 && day - lot.day >= MEMB_PARAMS.pointsExpireDays) { n += lot.left; lot.left = 0; }
+    if (_membIsObj(lot) && typeof lot.day === 'number' && isFinite(lot.day) &&
+        typeof lot.left === 'number' && isFinite(lot.left) && lot.left > 0 &&
+        day - lot.day >= MEMB_PARAMS.pointsExpireDays) { n += lot.left; lot.left = 0; }
   });
+  /* 已作废且余量为 0 的批次超量回收，批次表有界、存档不线性膨胀（v2.81 B3） */
+  if (st.pointsLots.length > 1000) {
+    st.pointsLots = _membFilterTable(st.pointsLots, function (lot) {
+      return _membIsObj(lot) && typeof lot.day === 'number' && isFinite(lot.day) &&
+        !(lot.left === 0 && day - lot.day >= MEMB_PARAMS.pointsExpireDays);
+    });
+  }
   if (n > 0) {
     st.points.expired += n;
     membPointsSyncLiability(st);
@@ -1114,8 +1535,10 @@ function membDeriveDaySpend(st, day) {
 }
 function memberDayTick(day) {
   var st = memberState();
-  if (typeof day !== 'number') day = membDay();
-  if (st._day === day) return st;
+  if (typeof day !== 'number' || !isFinite(day)) day = membDay();
+  day = Math.floor(day);
+  if (st._day === day) { _membMaybeClean(st, false, day); return st; }
+  _membMaybeClean(st, true, day); // 日结前强制清洗，坏记录不冻结推进（v2.81 A7/B2）
   /* 逐日补跑：快进多日时按天循环，与单步推进结果一致（稿 §10-2） */
   var from = (st._day >= 0 && st._day < day) ? st._day + 1 : day;
   for (var d = from; d <= day; d++) {
@@ -1158,7 +1581,9 @@ function membReconcile() {
   chk('储值消费 = 转收入 + 赠额核销', revGift === membR2(ft.consumed), revGift + ' vs ' + ft.consumed);
   /* ③ 积分台账：期末未用 = 发放 − 核销 − 过期；负债 = 未用 ÷ 100 */
   var outstanding = membPointsOutstanding(st);
-  var lotsLeft = st.pointsLots.reduce(function (n, l) { return n + l.left; }, 0);
+  var lotsLeft = (Array.isArray(st.pointsLots) ? st.pointsLots : []).reduce(function (n, l) {
+    return n + ((_membIsObj(l) && typeof l.left === 'number' && isFinite(l.left)) ? l.left : 0);
+  }, 0);
   chk('积分未用 = 发放 − 核销 − 过期 = 批次余量合计', outstanding === lotsLeft, outstanding + ' vs ' + lotsLeft);
   chk('积分负债 = 未用积分 ÷ 100', membR2(outstanding / MEMB_PARAMS.pointsPerYuanValue) === membR2(st.points.liabilityYuan), st.points.liabilityYuan + '');
   /* 等级人数恒等 */
@@ -1498,7 +1923,7 @@ function membRecallStart(scope, couponYuan) {
     rows: plan.rows,
   };
   st.recallCampaigns.push(camp);
-  while (st.recallCampaigns.length > 24) st.recallCampaigns.shift();
+  if (st.recallCampaigns.length > 24) st.recallCampaigns.splice(0, st.recallCampaigns.length - 24); /* v2.81 超长一次截断，不逐条 shift */
   st.recall.lastDay = day;
   st.recall.runs += 1;
   membLog(st, '请老会员回来', '找了 ' + plan.targeted.toLocaleString() + ' 位' + plan.scopeName + '，发了回店券，先花 ' + membMoney(plan.upfront) + '，等他们这 ' + plan.windowDays + ' 天回来');
@@ -1759,10 +2184,10 @@ function membChurnCalEnsure(st) {
   /* 旧桩排期没有节日日期、没花过钱，作废处理，不冒充已排活动 */
   st.calendar.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
-    if (typeof e.festDay !== 'number' && e.planState === '已排期') { e.planState = '已取消'; e.legacy = true; }
-    if (typeof e.budget !== 'number') e.budget = 0;
+    if ((typeof e.festDay !== 'number' || !isFinite(e.festDay)) && e.planState === '已排期') { e.planState = '已取消'; e.legacy = true; }
+    if (typeof e.budget !== 'number' || !isFinite(e.budget) || e.budget < 0) e.budget = 0;
   });
-  if (typeof st.calSeq !== 'number') st.calSeq = st.calendar.length;
+  if (typeof st.calSeq !== 'number' || !isFinite(st.calSeq) || st.calSeq < 0) st.calSeq = st.calendar.length;
   var fresh = !st.churn || typeof st.churn !== 'object';
   if (fresh) {
     st.churn = {
@@ -1780,27 +2205,27 @@ function membChurnCalEnsure(st) {
     membChurnScan(st, membDay()); // 开局盘点：已有快要不来的人先建单
   }
   ['seq', 'runs', 'rescuedTotal', 'lostTotal', 'spendTotal', 'dispatchCount'].forEach(function (k) {
-    if (typeof st.churn[k] !== 'number') st.churn[k] = 0;
+    if (typeof st.churn[k] !== 'number' || !isFinite(st.churn[k]) || st.churn[k] < 0) st.churn[k] = 0;
   });
   ['lastScanDay', 'dispatchDay'].forEach(function (k) {
-    if (typeof st.churn[k] !== 'number') st.churn[k] = -10000;
+    if (typeof st.churn[k] !== 'number' || !isFinite(st.churn[k])) st.churn[k] = -10000;
   });
   if (!st.churn.pool || typeof st.churn.pool !== 'object') st.churn.pool = {};
   MEMB_SEGS.forEach(function (sg) {
     MEMB_PARAMS.churnTiers.forEach(function (t) {
       var p = st.churn.pool[sg + '|' + t];
       if (!p) { st.churn.pool[sg + '|' + t] = { seg: sg, tier: t, count: 0, attempts: 0, lastSettledDay: -10000 }; return; }
-      if (typeof p.count !== 'number' || p.count < 0) p.count = 0;
-      if (typeof p.attempts !== 'number') p.attempts = 0;
-      if (typeof p.lastSettledDay !== 'number') p.lastSettledDay = -10000;
+      if (typeof p.count !== 'number' || !isFinite(p.count) || p.count < 0) p.count = 0;
+      if (typeof p.attempts !== 'number' || !isFinite(p.attempts) || p.attempts < 0) p.attempts = 0;
+      if (typeof p.lastSettledDay !== 'number' || !isFinite(p.lastSettledDay)) p.lastSettledDay = -10000;
     });
   });
   st.churnWatch.forEach(function (t) {
     if (!t || typeof t !== 'object') return;
     if (!t.state) t.state = '待处理';
-    if (typeof t.count !== 'number' || t.count < 0) t.count = 0;
-    if (typeof t.createdDay !== 'number') t.createdDay = membDay();
-    if (typeof t.dueDay !== 'number') t.dueDay = t.createdDay + MEMB_PARAMS.churnDueDays;
+    if (typeof t.count !== 'number' || !isFinite(t.count) || t.count < 0) t.count = 0;
+    if (typeof t.createdDay !== 'number' || !isFinite(t.createdDay)) t.createdDay = membDay();
+    if (typeof t.dueDay !== 'number' || !isFinite(t.dueDay)) t.dueDay = t.createdDay + MEMB_PARAMS.churnDueDays;
   });
   return st;
 }
@@ -2286,13 +2711,13 @@ function membSeatEnsure(st) {
   var ex = st.exclusive;
   if (!ex.byStore || typeof ex.byStore !== 'object') ex.byStore = {};
   ['runs', 'unpaidYuan', 'benefitTotal', 'lostTotal', 'opsTotal', 'netTotal'].forEach(function (k) {
-    if (typeof ex[k] !== 'number') ex[k] = 0;
+    if (typeof ex[k] !== 'number' || !isFinite(ex[k])) ex[k] = 0;
   });
   Object.keys(ex.byStore).forEach(function (sid) {
     var r = ex.byStore[sid];
     if (!r || typeof r !== 'object' || !MEMB_PARAMS.seatLevels[r.level]) { delete ex.byStore[sid]; return; }
     ['seats', 'sinceDay', 'lastChangeDay', 'days', 'benefitYuan', 'lostYuan', 'opsYuan', 'netYuan'].forEach(function (k) {
-      if (typeof r[k] !== 'number') r[k] = (k === 'lastChangeDay' || k === 'sinceDay') ? -10000 : 0;
+      if (typeof r[k] !== 'number' || !isFinite(r[k])) r[k] = (k === 'lastChangeDay' || k === 'sinceDay') ? -10000 : 0;
     });
   });
   return st;
@@ -3516,24 +3941,24 @@ function membDeepEnsure(st) {
     if (!(r.freqDays >= 1 && r.freqDays <= 30)) r.freqDays = MEMB_PARAMS.autoFreqDefault[t];
     if (!(r.budgetCap >= 0)) r.budgetCap = MEMB_PARAMS.autoBudgetDefault[t];
     if (typeof r.monthKey !== 'string') r.monthKey = '';
-    ['spentMonth', 'runs', 'targeted', 'returned'].forEach(function (k) { if (typeof r[k] !== 'number' || r[k] < 0) r[k] = 0; });
-    ['lastRunDay', 'lastSkipDay'].forEach(function (k) { if (typeof r[k] !== 'number') r[k] = -10000; });
+    ['spentMonth', 'runs', 'targeted', 'returned'].forEach(function (k) { if (typeof r[k] !== 'number' || !isFinite(r[k]) || r[k] < 0) r[k] = 0; });
+    ['lastRunDay', 'lastSkipDay'].forEach(function (k) { if (typeof r[k] !== 'number' || !isFinite(r[k])) r[k] = -10000; });
     if (typeof r.lastSkipReason !== 'string') r.lastSkipReason = '';
   });
   dp.auto.totals = membDeepFixTotals(dp.auto.totals);
   if (!dp.groups || typeof dp.groups !== 'object') dp.groups = seed.groups;
   if (!dp.groups.byKey || typeof dp.groups.byKey !== 'object') dp.groups.byKey = {};
-  if (typeof dp.groups.seq !== 'number') dp.groups.seq = Object.keys(dp.groups.byKey).length;
+  if (typeof dp.groups.seq !== 'number' || !isFinite(dp.groups.seq) || dp.groups.seq < 0) dp.groups.seq = Object.keys(dp.groups.byKey).length;
   dp.groups.totals = membDeepFixTotals(dp.groups.totals);
   Object.keys(dp.groups.byKey).forEach(function (k) {
     var g = dp.groups.byKey[k];
     if (!g || typeof g !== 'object') { delete dp.groups.byKey[k]; return; }
     if (!Array.isArray(g.storeIds)) g.storeIds = [];
     if (!Array.isArray(g.storeNames)) g.storeNames = [];
-    ['members', 'runs', 'ordersTotal', 'unpaidYuan'].forEach(function (f) { if (typeof g[f] !== 'number' || g[f] < 0) g[f] = 0; });
-    if (typeof g.activity !== 'number') g.activity = MEMB_PARAMS.privGroupActivitySeed;
+    ['members', 'runs', 'ordersTotal', 'unpaidYuan'].forEach(function (f) { if (typeof g[f] !== 'number' || !isFinite(g[f]) || g[f] < 0) g[f] = 0; });
+    if (typeof g.activity !== 'number' || !isFinite(g.activity)) g.activity = MEMB_PARAMS.privGroupActivitySeed;
     g.activity = Math.max(MEMB_PARAMS.privGroupActivityFloor, Math.min(100, g.activity));
-    ['createdDay', 'lastActionDay', 'lastDailyDay'].forEach(function (f) { if (typeof g[f] !== 'number') g[f] = -10000; });
+    ['createdDay', 'lastActionDay', 'lastDailyDay'].forEach(function (f) { if (typeof g[f] !== 'number' || !isFinite(g[f])) g[f] = -10000; });
     if (!g.kindLastDay || typeof g.kindLastDay !== 'object') g.kindLastDay = {};
   });
   if (!dp.memberDay || typeof dp.memberDay !== 'object') dp.memberDay = seed.memberDay;
@@ -3543,14 +3968,14 @@ function membDeepEnsure(st) {
   if ([0, 0.05, 0.10].indexOf(md.extraDiscount) < 0) md.extraDiscount = 0.05;
   if (typeof md.doublePoints !== 'boolean') md.doublePoints = true;
   if (typeof md.exclusiveDish !== 'boolean') md.exclusiveDish = true;
-  if (typeof md.enabledDay !== 'number') md.enabledDay = -10000;
+  if (typeof md.enabledDay !== 'number' || !isFinite(md.enabledDay)) md.enabledDay = -10000;
   if (typeof md.lastSettledMonthKey !== 'string') md.lastSettledMonthKey = '';
   if (!Array.isArray(md.history)) md.history = [];
   md.totals = membDeepFixTotals(md.totals);
   if (!dp.winback || typeof dp.winback !== 'object') dp.winback = seed.winback;
   if (!Array.isArray(dp.winback.campaigns)) dp.winback.campaigns = [];
-  if (typeof dp.winback.seq !== 'number') dp.winback.seq = dp.winback.campaigns.length;
-  if (typeof dp.winback.lastDay !== 'number') dp.winback.lastDay = -10000;
+  if (typeof dp.winback.seq !== 'number' || !isFinite(dp.winback.seq) || dp.winback.seq < 0) dp.winback.seq = dp.winback.campaigns.length;
+  if (typeof dp.winback.lastDay !== 'number' || !isFinite(dp.winback.lastDay)) dp.winback.lastDay = -10000;
   dp.winback.totals = membDeepFixTotals(dp.winback.totals);
   dp.totals = membDeepFixTotals(dp.totals);
   return st;
@@ -4099,7 +4524,7 @@ function membMemberDaySettle(st, day) {
   if (membCash() < plan.prep || !membDeepPay(plan.prep, '会员日备货与宣传')) {
     var skipped = { day: day, monthKey: mk, skipped: true, people: 0, gross: 0, paid: 0, prep: 0, food: 0, concession: 0, extraPoints: 0, net: 0 };
     md.history.push(skipped);
-    while (md.history.length > 24) md.history.shift();
+    if (md.history.length > 24) md.history.splice(0, md.history.length - 24); /* v2.81 超长一次截断，不逐条 shift */
     membLog(st, '会员日', '这个月会员日手头现金不够备货，先不办了', day);
     return skipped;
   }
@@ -4117,7 +4542,7 @@ function membMemberDaySettle(st, day) {
     rows: plan.rows,
   };
   md.history.push(entry);
-  while (md.history.length > 24) md.history.shift();
+  if (md.history.length > 24) md.history.splice(0, md.history.length - 24); /* v2.81 超长一次截断，不逐条 shift */
   membDeepAdd(st, 'memberDay', { spend: plan.paid, cost: plan.prep, food: plan.food, concession: plan.concession, returned: plan.people, runs: 1 });
   membStores().forEach(function (s) { membImpulse(s.id, 'family', 0.8, 1); });
   membLog(st, '会员日', '会员日办完了，多回来约 ' + plan.people.toLocaleString() + ' 位会员，多花约 ' + membMoney(plan.gross) +
@@ -4339,26 +4764,73 @@ function membPointsDueTotals() {
 function membPointsDueSeed() {
   return { lastDay: -10000, seq: 0, campaigns: [], totals: membPointsDueTotals() };
 }
-function membPointsDueEnsure(st) {
-  if (!st.pointsDue || typeof st.pointsDue !== 'object') st.pointsDue = membPointsDueSeed();
+/* 积分处置账清洗（v2.81 A7）：活动逐字段按计划公式封顶——
+ * 负数核销不反增积分、超大 spend 不直变现金、null 活动丢弃。 */
+function membPointsDueClean(st) {
+  var P = MEMB_PARAMS;
+  if (!_membIsObj(st.pointsDue)) st.pointsDue = membPointsDueSeed();
   var pd = st.pointsDue;
-  if (typeof pd.lastDay !== 'number') pd.lastDay = -10000;
-  if (!Array.isArray(pd.campaigns)) pd.campaigns = [];
-  if (typeof pd.seq !== 'number') pd.seq = pd.campaigns.length;
-  if (!pd.totals || typeof pd.totals !== 'object') pd.totals = membPointsDueTotals();
+  pd.lastDay = Math.floor(_membFin(pd.lastDay, -10000));
+  pd.campaigns = _membFilterTable(pd.campaigns, function (c) {
+    return _membIsObj(c) && (c.kind === 'remind' || c.kind === 'repeat') &&
+      typeof c.startDay === 'number' && isFinite(c.startDay) &&
+      typeof c.settleDay === 'number' && isFinite(c.settleDay);
+  });
+  if (pd.campaigns.length > 24) pd.campaigns = pd.campaigns.slice(-24);
+  pd.seq = Math.floor(_membNonNeg(pd.seq, pd.campaigns.length));
+  if (!_membIsObj(pd.totals)) pd.totals = membPointsDueTotals();
   Object.keys(membPointsDueTotals()).forEach(function (k) {
-    if (typeof pd.totals[k] !== 'number' || !isFinite(pd.totals[k])) pd.totals[k] = 0;
+    if (k === 'netCash') return;
+    pd.totals[k] = _membNonNeg(pd.totals[k], 0);
+  });
+  pd.totals.concession = membR2(pd.totals.concession);
+  pd.totals.netCash = pd.totals.cashIn - pd.totals.cost - pd.totals.food;
+  var totalMembers = Math.max(0, Math.floor(_membNonNeg(st.total, 0)));
+  pd.campaigns.forEach(function (c) {
+    if (c.state !== 'open' && c.state !== 'settled') c.state = 'settled';
+    c.startDay = Math.floor(c.startDay);
+    var maxWindow = (c.kind === 'repeat') ? P.pointsDueRepeatDays : P.pointsDueWindowDays;
+    c.settleDay = _membClampNum(Math.floor(c.settleDay), c.startDay, c.startDay + maxWindow, c.startDay);
+    if (c.kind === 'remind') {
+      c.points = Math.floor(_membNonNeg(c.points, 0));
+      c.holders = Math.min(totalMembers, Math.floor(_membNonNeg(c.holders, 0)));
+      var maxRate = P.pointsDueReturnBase + P.pointsDueReturnUrgency;
+      c.returned = Math.min(Math.ceil(c.holders * maxRate), Math.floor(_membNonNeg(c.returned, 0)));
+      c.spend = Math.min(c.returned * P.pointsDueTicket, _membNonNeg(c.spend, 0));
+      c.redeemPoints = Math.min(c.points,
+        Math.floor(c.returned * P.pointsDueHolderPoints * P.pointsDueUseRate),
+        Math.floor(c.spend * P.pointsCashCap * P.pointsPerYuanValue),
+        Math.floor(_membNonNeg(c.redeemPoints, 0)));
+      c.food = Math.min(Math.round(c.spend * P.foodCostRate), _membNonNeg(c.food, 0));
+      c.touch = Math.min(Math.round(c.holders * P.pointsDueTouchEach), _membNonNeg(c.touch, 0));
+      c.repeatPeople = Math.min(Math.ceil(c.returned * P.pointsDueRepeatRate),
+        Math.floor(_membNonNeg(c.repeatPeople, 0)));
+      c.repeatSpend = Math.min(c.repeatPeople * P.pointsDueRepeatTicket, _membNonNeg(c.repeatSpend, 0));
+      c.repeatFood = Math.min(Math.round(c.repeatSpend * P.foodCostRate), _membNonNeg(c.repeatFood, 0));
+    } else {
+      /* 再来一趟人数上限 = 会员总数 × 最高回来率 × 再来率（计划量级） */
+      var maxPeople = Math.ceil(totalMembers *
+        (P.pointsDueReturnBase + P.pointsDueReturnUrgency) * P.pointsDueRepeatRate);
+      c.people = Math.min(maxPeople, Math.floor(_membNonNeg(c.people, 0)));
+      c.spend = Math.min(c.people * P.pointsDueRepeatTicket, _membNonNeg(c.spend, 0));
+      c.food = Math.min(Math.round(c.spend * P.foodCostRate), _membNonNeg(c.food, 0));
+    }
   });
   return st;
+}
+function membPointsDueEnsure(st) {
+  return membPointsDueClean(st);
 }
 /* 快作废的批次：60 天内作废、还有余量；提醒过的不能再提醒，
  * 延期过的不能再延期（两种处置各认各的标记，互不挡路）。 */
 function membPointsDueLots(st, kind, day) {
-  return st.pointsLots.filter(function (lot) {
-    if (!(lot.left > 0) || typeof lot.day !== 'number') return false;
+  return (Array.isArray(st.pointsLots) ? st.pointsLots : []).filter(function (lot) {
+    /* NaN 批次两比较皆 false 会被误放行，必须先验有限数（v2.81 A7） */
+    if (!_membIsObj(lot) || typeof lot.day !== 'number' || !isFinite(lot.day) ||
+        typeof lot.left !== 'number' || !isFinite(lot.left) || !(lot.left > 0)) return false;
     var daysLeft = lot.day + MEMB_PARAMS.pointsExpireDays - day;
     if (daysLeft < 0 || daysLeft > MEMB_PARAMS.expireWarnDays) return false;
-    if (kind === 'remind' && typeof lot.dueRemindedDay === 'number') return false;
+    if (kind === 'remind' && typeof lot.dueRemindedDay === 'number' && isFinite(lot.dueRemindedDay)) return false;
     if (kind === 'extend' && lot.dueExtended) return false;
     return true;
   }).sort(function (a, b) { return a.day - b.day; });
@@ -4457,7 +4929,7 @@ function membPointsDueImpulse(repMap, scale) {
 function membPointsDueAddTotals(st, d) {
   var t = st.pointsDue.totals;
   ['runs', 'cost', 'spend', 'cashIn', 'food', 'redeemedPoints', 'concession', 'returned', 'repeatReturned', 'extendedPoints'].forEach(function (k) {
-    t[k] += d[k] || 0;
+    t[k] = _membNonNeg(t[k], 0) + _membNonNeg(d[k], 0);
   });
   t.concession = membR2(t.concession);
   t.netCash = t.cashIn - t.cost - t.food;
@@ -4490,7 +4962,7 @@ function membPointsDueRun(kind) {
     repeatPeople: plan.repeatPeople, repeatSpend: plan.repeatSpend, repeatFood: plan.repeatFood,
   };
   st.pointsDue.campaigns.push(camp);
-  while (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.shift();
+  if (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.splice(0, st.pointsDue.campaigns.length - 24); /* v2.81 超长一次截断，不逐条 shift */
   membPointsDueAddTotals(st, { runs: 1, cost: plan.touch });
   membLog(st, '提醒用积分', '提醒了约 ' + plan.holders.toLocaleString() + ' 位会员：' + plan.points.toLocaleString() + ' 分快作废了，回来吃一顿能抵账，先花 ' + membMoney(plan.touch));
   return { ok: true, plan: plan, campaignId: camp.id, note: '已经提醒约 ' + plan.holders.toLocaleString() + ' 位会员，预计约 ' + plan.returned.toLocaleString() + ' 人回来把分用掉' };
@@ -4499,13 +4971,18 @@ function membPointsDueRun(kind) {
  * 不重复算），现金只进实付，积分账与让利账同额；结完约三成多
  * 的人三周后再来一趟，另记一笔到期结。幂等：结过的不再结。 */
 function membPointsDueSettleRemind(st, camp, day) {
-  if (!camp || camp.state !== 'open') return null;
+  if (!_membIsObj(camp) || camp.state !== 'open') return null;
+  membPointsDueClean(st); // 结算入口再清洗，负数/超大字段 fail-closed 封顶
+  if (camp.state !== 'open' || st.pointsDue.campaigns.indexOf(camp) < 0) return null;
   camp.state = 'settled';
   camp.settledDay = day;
-  var lots = st.pointsLots.filter(function (l) { return l.dueRemindedDay === camp.startDay && l.left > 0; })
-    .sort(function (a, b) { return a.day - b.day; });
+  var lots = (Array.isArray(st.pointsLots) ? st.pointsLots : []).filter(function (l) {
+    return _membIsObj(l) && l.dueRemindedDay === camp.startDay &&
+      typeof l.left === 'number' && isFinite(l.left) && l.left > 0 &&
+      typeof l.day === 'number' && isFinite(l.day);
+  }).sort(function (a, b) { return a.day - b.day; });
   var alive = lots.reduce(function (n, l) { return n + l.left; }, 0);
-  var redeem = Math.min(camp.redeemPoints, alive);
+  var redeem = Math.max(0, Math.min(Math.floor(_membNonNeg(camp.redeemPoints, 0)), alive));
   var left = redeem;
   lots.forEach(function (l) { var take = Math.min(l.left, left); l.left -= take; left -= take; });
   var redeemYuan = membR2(redeem / MEMB_PARAMS.pointsPerYuanValue);
@@ -4532,7 +5009,7 @@ function membPointsDueSettleRemind(st, camp, day) {
       startDay: day, settleDay: day + MEMB_PARAMS.pointsDueRepeatDays,
       people: camp.repeatPeople, spend: camp.repeatSpend, food: camp.repeatFood,
     });
-    while (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.shift();
+    if (st.pointsDue.campaigns.length > 24) st.pointsDue.campaigns.splice(0, st.pointsDue.campaigns.length - 24); /* v2.81 超长一次截断，不逐条 shift */
   }
   membLog(st, '会员回来用积分', '被提醒的会员里约 ' + camp.returned.toLocaleString() + ' 人回来了，一共花了 ' + membMoney(camp.spend) + '，用掉 ' + redeem.toLocaleString() + ' 分抵账，没白攒', day);
   membSyncCustomers(st);
@@ -4540,7 +5017,9 @@ function membPointsDueSettleRemind(st, camp, day) {
 }
 /* 再来一趟结账：真进现金、食材真出账、成长积分按实付记。 */
 function membPointsDueSettleRepeat(st, camp, day) {
-  if (!camp || camp.state !== 'open') return null;
+  if (!_membIsObj(camp) || camp.state !== 'open') return null;
+  membPointsDueClean(st);
+  if (camp.state !== 'open' || st.pointsDue.campaigns.indexOf(camp) < 0) return null;
   camp.state = 'settled';
   camp.settledDay = day;
   membDeepEarn(camp.spend, '用积分的会员又来了一趟');
@@ -4554,9 +5033,12 @@ function membPointsDueSettleRepeat(st, camp, day) {
 function membPointsDueDayTick(st, day) {
   membPointsDueEnsure(st);
   st.pointsDue.campaigns.slice().forEach(function (c) {
-    if (c.state !== 'open' || day < c.settleDay) return;
-    if (c.kind === 'repeat') membPointsDueSettleRepeat(st, c, day);
-    else membPointsDueSettleRemind(st, c, day);
+    if (!_membIsObj(c) || c.state !== 'open' || day < c.settleDay) return;
+    /* 单条活动异常不拖死整日水位（v2.81 A7） */
+    try {
+      if (c.kind === 'repeat') membPointsDueSettleRepeat(st, c, day);
+      else membPointsDueSettleRemind(st, c, day);
+    } catch (e) { c.state = 'settled'; }
   });
   return st;
 }

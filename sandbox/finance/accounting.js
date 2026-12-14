@@ -486,7 +486,7 @@ function valFinalizeMonth() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.member && typeof GAME.mut.member.setRev12m === 'function') { var _r12 = 0; for (var _ri = Math.max(0, st.finHistory.length - 12); _ri < st.finHistory.length; _ri++) _r12 += (st.finHistory[_ri].group ? st.finHistory[_ri].group.revC : 0) || 0; GAME.mut.member.setRev12m(Math.round(_r12 / 100)); } } catch (e) {}
   /* 环形保留（稿 §2.2）：只留最近 snapshotKeepMonths 个月 */
   var keep = (valEnsureParamSet().values || VAL_PARAMS).snapshotKeepMonths || 120;
-  while (st.finHistory.length > keep) st.finHistory.shift();
+  if (st.finHistory.length > keep) st.finHistory.splice(0, st.finHistory.length - keep); /* v2.81 超长一次截断 */
   st._acc = null;
   return snap;
 }
@@ -1372,7 +1372,7 @@ function _fdCostCaptureMonth(ym) {
   fd.cost.monthly[ym] = entry;
   /* 落账只留最近 36 个月，免得存档越滚越大；已结报告另有留档。 */
   var keys = Object.keys(fd.cost.monthly).sort();
-  while (keys.length > 36) { delete fd.cost.monthly[keys.shift()]; }
+  if (keys.length > 36) keys.splice(0, keys.length - 36).forEach(function (k) { delete fd.cost.monthly[k]; }); /* v2.81 超长一次截断 */
   return entry;
 }
 /* 月份过完定格：部门行用落账那一份不动；门店行按预算考核同一份实际

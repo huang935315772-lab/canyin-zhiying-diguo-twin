@@ -362,7 +362,7 @@ function kitchenEarn(amount, why, bizId, acct) {
 function kitchenLedger(st, entry) {
   entry.day = (typeof entry.day === 'number') ? entry.day : kitchenDay();
   st.ledger.push(entry);
-  while (st.ledger.length > KITCHEN_PARAMS.ledgerCap) st.ledger.shift();
+  if (st.ledger.length > KITCHEN_PARAMS.ledgerCap) st.ledger.splice(0, st.ledger.length - KITCHEN_PARAMS.ledgerCap); /* v2.81 超长一次截断 */
   return entry;
 }
 
@@ -372,7 +372,7 @@ function kitchenLedger(st, entry) {
 function kitchenState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.kitchen : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       kitchens: [],      // 中央厨房实体（§2.2）
       parks: JSON.parse(JSON.stringify(KITCHEN_PARAMS.parks)), // 候选园区（种子快照，存档自带）

@@ -1317,6 +1317,40 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.81 界面手感：长表表头粘住 · 行高亮 ----------
+ * 纯样式层，不读不写经营数字、不落存档键、不绑任何按键：
+ * 账目、订单这类长表往下翻时，表头粘在表顶不跟着滚走，
+ * 每一列是什么始终看得清；鼠标滑到哪行、键盘焦点落到哪行，
+ * 那行就亮一层暖底，横着对数不容易看串行。
+ * 样式只注入一次；系统开了「减少动态」就去掉高亮过渡。
+ * 本块放在 v2.80 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_TABLE_CSS = [
+  'table.pl th{position:sticky;top:0;z-index:5;background:rgba(10,24,44,.97);box-shadow:0 1px 0 rgba(245,200,107,.35)}',
+  'table.pl tr{transition:background .15s ease}',
+  'table.pl tr:hover td{background:rgba(232,137,12,.08)}',
+  'table.pl tr:focus-within td{background:rgba(232,137,12,.14);box-shadow:inset 3px 0 0 #F5C86B}',
+  '@media (prefers-reduced-motion:reduce){table.pl tr{transition:none}}'
+].join('\n');
+var _uiTableInstalled = false;
+function uiInstallTableHead() {
+  if (_uiTableInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiTableStyle')) {
+      _uiTableInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiTableStyle';
+    style.textContent = UI_TABLE_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiTableInstalled = true;
+  return true;
+}
+try { uiInstallTableHead(); } catch (e) {}
+
 /* ---------- v2.80 界面手感：数字框大步进钮 ----------
  * 纯数字框小钮层，不读不写经营数字、不落存档键、不绑任何按键：
  * 数字框内右侧浮一对深蓝金「− / ＋」大钮（浏览器自带的小箭头

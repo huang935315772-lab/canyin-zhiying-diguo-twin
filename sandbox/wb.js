@@ -280,10 +280,91 @@ function wbSalary(el, d, x) {
     plCard('薪资构成（月）', [{ t: '构成' }, { t: '金额', r: 1 }, { t: '占比', r: 1 }], [['基本工资', '¥' + (m * .62).toFixed(1) + ' 万', '62%'], ['绩效奖金', '¥' + (m * .22).toFixed(1) + ' 万', '22%'], ['补贴及其他', '¥' + (m * .16).toFixed(1) + ' 万', '16%']]) +
     '<div style="font-size:11.5px;color:var(--mut);font-weight:700">社保公积金（公司缴纳）另计，约为薪资总额的 32%。</div>';
 }
+/* 涨薪规矩（v2.81）：涨过的人身上留办理日（跟着员工档案走，
+ * 切页重渲染也认），90 天内不再涨；月薪不超所在岗位薪资带
+ * 上限，临顶只涨到顶；金额不是正数整笔拒绝，工资与离职
+ * 风险都不动。界面按钮与校验走同一口径。 */
+var WB_RAISE_AMOUNT = 500;
+var WB_RAISE_COOLDOWN_DAYS = 90;
+function wbRaiseDay() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time
+        && typeof GAME.state.time.day === 'number' && isFinite(GAME.state.time.day)) {
+      return Math.floor(GAME.state.time.day);
+    }
+  } catch (e) {}
+  return (typeof gDay === 'number' && isFinite(gDay)) ? Math.floor(gDay) : 0;
+}
+function wbSalaryCap(emp) {
+  if (!emp) return null;
+  const rows = (typeof DEPT_POS !== 'undefined' && DEPT_POS[emp.dept]) || [];
+  const capOf = row => {
+    const m = /–\s*(\d+(?:\.\d+)?)\s*k/i.exec(String((row && row[3]) || ''));
+    return m ? Math.round(parseFloat(m[1]) * 1000) : null;
+  };
+  const mine = rows.find(r => r[0] === emp.pos);
+  if (mine && capOf(mine)) return capOf(mine);
+  const caps = rows.map(capOf).filter(v => v != null);
+  return caps.length ? Math.max(...caps) : null;
+}
+function wbRaiseState(emp) {
+  const day = wbRaiseDay();
+  const last = (emp && typeof emp.lastRaiseDay === 'number' && isFinite(emp.lastRaiseDay))
+    ? Math.floor(emp.lastRaiseDay) : null;
+  const cap = wbSalaryCap(emp);
+  const salary = (emp && typeof emp.salary === 'number' && isFinite(emp.salary)) ? emp.salary : 0;
+  return {
+    day, lastRaiseDay: last,
+    cooldownLeft: last == null ? 0 : Math.max(0, last + WB_RAISE_COOLDOWN_DAYS - day),
+    cap, salary, atCap: cap != null && salary >= cap,
+  };
+}
+function wbRaiseTry(emp, amount) {
+  if (!emp) return { ok: false, reason: '没找到这个人，这次先不涨。' };
+  if (typeof amount !== 'number' || !isFinite(amount) || amount <= 0) {
+    return { ok: false, reason: emp.name + '这次涨薪的金额不对，工资没动。' };
+  }
+  if (!(emp.perf >= 88)) {
+    return { ok: false, reason: emp.name + '绩效 ' + emp.perf + ' 分，还没到 A（88 分），这次先不涨。' };
+  }
+  const st = wbRaiseState(emp);
+  if (st.cooldownLeft > 0) {
+    return { ok: false, cooldownLeft: st.cooldownLeft,
+      reason: emp.name + '这阵子已经涨过薪了，再等 ' + st.cooldownLeft + ' 天再说，工资没动。' };
+  }
+  if (st.atCap) {
+    return { ok: false, cap: st.cap,
+      reason: emp.name + '月薪已经到这个岗位薪资带的上限 ¥' + st.cap.toLocaleString('zh-CN') + '，这次先不涨。' };
+  }
+  let amt = Math.round(amount);
+  if (st.cap != null) amt = Math.min(amt, st.cap - st.salary);
+  if (!(amt > 0)) return { ok: false, reason: emp.name + '这次没涨成，工资没动。' };
+  if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.employees
+      || typeof GAME.mut.employees.raise !== 'function') {
+    return { ok: false, reason: '涨薪这事现在办不了，稍后再试。' };
+  }
+  const before = st.salary;
+  if (GAME.mut.employees.raise(emp, amt) !== true) {
+    return { ok: false, reason: emp.name + '这次没涨成，工资没动。' };
+  }
+  emp.lastRaiseDay = st.day;
+  emp.raiseCount = (typeof emp.raiseCount === 'number' && isFinite(emp.raiseCount) ? emp.raiseCount : 0) + 1;
+  return { ok: true, amount: amt, before, after: emp.salary, cap: st.cap };
+}
+function wbRaiseBtn(e) {
+  const st = wbRaiseState(e);
+  if (st.cooldownLeft > 0) {
+    return '<button class="actBtn" data-wb280-raise="' + e.id + '" disabled>已涨薪</button>';
+  }
+  if (st.atCap) {
+    return '<button class="actBtn" data-wb280-raise="' + e.id + '" disabled>已到上限</button>';
+  }
+  return '<button class="actBtn" data-wb280-raise="' + e.id + '">涨薪 ¥500</button>';
+}
 function wbPerf(el, d, x) {
   let rows;
   if (typeof EMP !== 'undefined' && EMP) {
-    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0'), '<span data-wb280-sal="' + e.id + '">¥' + Number(e.salary || 0).toLocaleString('zh-CN') + '</span>', '<button class="actBtn" data-wb280-raise="' + e.id + '">涨薪 ¥500</button>']);
+    rows = EMP.filter(e => e.dept === d.id).sort((a, b) => b.perf - a.perf).slice(0, 5).map(e => ['<span data-prof="' + e.id + '" style="color:#FFD98A;cursor:pointer;font-weight:800">' + e.name + '</span>', e.pos, e.perf, e.perf >= 92 ? '<span class="pill">S · 优秀</span>' : e.perf >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (e.perf >= 92 ? '1.5' : e.perf >= 88 ? '1.2' : '1.0'), '<span data-wb280-sal="' + e.id + '">¥' + Number(e.salary || 0).toLocaleString('zh-CN') + '</span>', wbRaiseBtn(e)]);
   } else {
     const names = ['陈晓', '李明', '王芳', '张伟', '刘洋', '赵静', '孙强', '周洁'];
     rows = x.pos.slice(0, 5).map((p, i) => { const sc = 96 - i * 3 - (d.id.charCodeAt(1) % 3); const who = i === 0 ? leadName(d) : i === 1 ? x.vp : names[(d.id.charCodeAt(0) + i) % names.length]; return [who, p[0], sc, sc >= 92 ? '<span class="pill">S · 优秀</span>' : sc >= 88 ? '<span class="pill">A · 良好</span>' : '<span class="pill mid">B · 合格</span>', '×' + (sc >= 92 ? '1.5' : sc >= 88 ? '1.2' : '1.0'), '—', '']; });
@@ -301,15 +382,13 @@ function wbPerf(el, d, x) {
     const msg = el.querySelector('#wb280RaiseMsg');
     const emp = (typeof EMP !== 'undefined' && EMP) ? EMP.find(e => String(e.id) === String(b.dataset.wb280Raise)) : null;
     if (!emp) { if (msg) msg.textContent = '没找到这个人，这次先不涨。'; return; }
-    if (b.disabled) { if (msg) msg.textContent = emp.name + '这次已经涨过了。'; return; }
-    if (!(emp.perf >= 88)) { if (msg) msg.textContent = emp.name + '绩效 ' + emp.perf + ' 分，还没到 A（88 分），这次先不涨。'; return; }
-    if (typeof GAME === 'undefined' || !GAME || !GAME.mut || !GAME.mut.employees || typeof GAME.mut.employees.raise !== 'function') { if (msg) msg.textContent = '涨薪这事现在办不了，稍后再试。'; return; }
-    const before = emp.salary || 0;
-    if (GAME.mut.employees.raise(emp, 500) !== true) { if (msg) msg.textContent = emp.name + '这次没涨成，工资没动。'; return; }
+    /* 冷却/薪资带/金额校验都在 wbRaiseTry，按钮禁用只是样子 */
+    const r = wbRaiseTry(emp, WB_RAISE_AMOUNT);
+    if (!r.ok) { if (msg) msg.textContent = r.reason; return; }
     b.disabled = true; b.textContent = '已涨薪';
     const sal = el.querySelector('[data-wb280-sal="' + emp.id + '"]');
     if (sal) sal.textContent = '¥' + Number(emp.salary || 0).toLocaleString('zh-CN');
-    if (msg) msg.textContent = '✔ ' + emp.name + '月薪 ¥' + Number(before).toLocaleString('zh-CN') + ' → ¥' + Number(emp.salary).toLocaleString('zh-CN') + '，从下个月工资起算。';
+    if (msg) msg.textContent = '✔ ' + emp.name + '月薪 ¥' + Number(r.before).toLocaleString('zh-CN') + ' → ¥' + Number(r.after).toLocaleString('zh-CN') + '，从下个月工资起算。';
   }));
 }
 function wbTasks(el, d) {

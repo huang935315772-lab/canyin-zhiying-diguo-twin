@@ -421,7 +421,7 @@ function abSettle() {
     days: t.days, winner: result.winner, recommended: result.recommended, tie: tie,
     A: result.A, B: result.B, archivedLoser: result.archivedLoser, rolloutPlan: null,
   });
-  while (st.history.length > ABTEST_PARAMS.historyCap) st.history.shift();
+  if (st.history.length > ABTEST_PARAMS.historyCap) st.history.splice(0, st.history.length - ABTEST_PARAMS.historyCap); /* v2.81 超长一次截断 */
   abFeed(tie
     ? '两种优惠试完了，赚得差不多：满60减15让利 ' + abMoney(result.A.discount) + '，全场8.8折让利 ' + abMoney(result.B.discount) + '。'
     : '两种优惠试完了，「' + ABTEST_PARAMS.plans[result.winner].name + '」更赚钱，另一套的牌子收起来了。');
@@ -930,7 +930,7 @@ function abBrandRestore() {
   b._day = abDay();
   return b;
 }
-function _abBrandTrim(list) { while (list.length > AB_BRAND_PARAMS.historyCap) list.shift(); }
+function _abBrandTrim(list) { if (list.length > AB_BRAND_PARAMS.historyCap) list.splice(0, list.length - AB_BRAND_PARAMS.historyCap); /* v2.81 超长一次截断 */ }
 function _abBrandActive(list, day) {
   return list.filter(function (x) { return x && x.status === '进行中' && day >= x.startDay && day <= x.endDay; });
 }

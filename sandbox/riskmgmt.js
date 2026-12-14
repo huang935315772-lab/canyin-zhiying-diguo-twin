@@ -63,12 +63,12 @@
  *     开支；来客变少而少卖的钱由客流出口体现在那家店的营业额里，
  *     本文件不再另扣一遍。营业中断险赔的也是这笔固定开支（扣免赔）。
  *
- *  8) 聚合门店抽查（v2.58）：聚合门店名册只读守卫读取
+ *  8) 没逐店记账的门店抽查（v2.58）：没逐店记账的门店名册只读守卫读取
  *     GAME.state.sim2.aggStores（sim.js 维护，含城市），名册不在
- *     就不抽查、不编店。每家聚合店每周轮到抽查一次，抽查那天按
- *     七天累计的出险机会演算，折回每天与详细店同一口径；出事
- *     真扣、按城市逐笔列示、理赔走既有台账，客流出口对聚合店
- *     同样有效。跳天不补抽查，同一天详细店与聚合店合计出事
+ *     就不抽查、不编店。每家没逐店记账的店每周轮到抽查一次，抽查那天按
+ *     七天累计的出险机会演算，折回每天与逐店记账的店同一口径；出事
+ *     真扣、按城市逐笔列示、理赔走既有台账，客流出口对没逐店记账的店
+ *     同样有效。跳天不补抽查，同一天逐店记账的店与没逐店记账的店合计出事
  *     不超过 incidentMaxPerDay 家。
  *
  *  9) 保费按店分档（v2.59）：财产险与营业中断险的保费按每家
@@ -80,26 +80,26 @@
  *     续保时才按眼下营收重新分档。各档期望赔付率大致均衡，
  *     测算见顶部参数注释，riskmgmtExpectedPayout().tiers 可复算。
  *
- * 10) 聚合店估算分档（v2.60）：聚合店没有日营收账时，不再
+ * 10) 没逐店记账的店估算分档（v2.60）：没逐店记账的店没有日营收账时，不再
  *     一律按中档——按所在城市与店面规模（座位、面积、员工）
  *     估算日营收再分档，估算家数在报价、投保记录与界面明示；
- *     聚合店若有真实日营收就按真实数分档、不算估算。详细店
+ *     没逐店记账的店若有真实日营收就按真实数分档、不算估算。逐店记账的店
  *     日营收读不到仍按中档并明示。已投保旧保单保费与档位
  *     构成不回改，续保时才按眼下（含估算）重新分档。
  *
- * 11) 聚合店估算校准（v2.61）：估算不再只靠城市系数与规模——
- *     先拿同城详细店的真实日营收均值回锚（同城没有就用全部
- *     详细店均值，再读不到才维持 v2.60 的城市与规模估算并
- *     明示），聚合店以往出险理赔记录够三起时再参一截实际
+ * 11) 没逐店记账的店估算校准（v2.61）：估算不再只靠城市系数与规模——
+ *     先拿同城逐店记账的店的真实日营收均值回锚（同城没有就用全部
+ *     逐店记账的店均值，再读不到才维持 v2.60 的城市与规模估算并
+ *     明示），这些店以往出险理赔记录够三起时再参一截实际
  *     停业损失折回的日营收。估算值与依据逐家记在报价里、
  *     汇总随投保记进保单，界面明示；已投保旧保单不回改，
- *     续保才按眼下真实数重算。聚合店真出事时停业损失也按
+ *     续保才按眼下真实数重算。这些店真出事时停业损失也按
  *     同一份校准估算日营收折算，保费档位与赔付基数对齐：
  *     校准前各档期望赔付率约 89% / 68% / 47%，校准后约
  *     75% / 68% / 64%，都在 55%–85% 里大致均衡
  *     （riskmgmtExpectedPayout().aggregateTiers 复算）。
  *
- * 12) 保险旧记录参算迁移（v2.62）：v2.61 前聚合店停业损失
+ * 12) 保险旧记录参算迁移（v2.62）：v2.61 前没逐店记账的店停业损失
  *     一律按 ¥6,000 日营收折算的旧记录，不再与按真实/校准
  *     日营收折算的记录同等参算。记录字段能还原真实停业
  *     损失的（记着当时日营收、理赔单损失与天数对得上、或
@@ -112,7 +112,7 @@
  *     现算、不落账，重复读档不重复迁移、不重复降权。旧档
  *     没记号的记录按早先折算处理并明示。
  *
- * 13) 理赔记录来历记号补全（v2.63）：每起聚合店停业理赔
+ * 13) 理赔记录来历记号补全（v2.63）：每起没逐店记账的店停业理赔
  *     除参算记号 claimBasis 外再带 claimBasisSource，写清
  *     这笔的折算来历是怎么定下的——出事当时就记下的
  *     （recorded）、按台账上留下的数判读补记的（ledger）、
@@ -153,7 +153,7 @@ var RISK_PARAMS = {
   premiumTierThresholdsYuan: { lowBelowDailyRevenueYuan: 4000, highFromDailyRevenueYuan: 8000 },
   premiumTierRepresentativeDailyRevenueYuan: { low: 3000, mid: 6000, high: 12000 },
   premiumTierLabels: { low: '低档', mid: '中档', high: '高档' },
-  /* 聚合店日营收估算（v2.60，数值集中于此可调）：聚合店没有
+  /* 没逐店记账的店日营收估算（v2.60，数值集中于此可调）：没逐店记账的店没有
    * 日营收账，按所在城市与店面规模估算——基准日营收取中档
    * 代表值 ¥6,000，乘城市系数，再乘规模系数。规模系数按
    * 座位（权重五成）、面积（三成）、员工（两成）与参照店
@@ -171,10 +171,10 @@ var RISK_PARAMS = {
     seatsRef: 50, areaRef: 180, staffRef: 12,
     seatsWeight: 0.5, areaWeight: 0.3, staffWeight: 0.2,
     scaleMin: 0.45, scaleMax: 1.9,
-    /* 校准（v2.61，数值集中于此可调）：同城详细店真实日营收
-     * 均值优先回锚，没有同城用全部详细店均值，都读不到维持
+    /* 校准（v2.61，数值集中于此可调）：同城逐店记账的店真实日营收
+     * 均值优先回锚，没有同城用全部逐店记账的店均值，都读不到维持
      * 上面的城市与规模估算。锚点封顶在基准的 0.5–2 倍，免得
-     * 一两家详细店的极端营收把估算带飞。聚合店以往出险满
+     * 一两家逐店记账的店的极端营收把估算带飞。这些店以往出险满
      * claimMinIncidents 起时，按实际停业损失折回的日营收
      * 参 claimBlendWeight 一截。各档期望赔付率测算落在
      * payoutRatioBand 里算大致均衡。
@@ -236,7 +236,7 @@ var RISK_PARAMS = {
                  desc: '主力设备突然趴窝，维修与换件都要花钱，出餐也跟着受影响。' }
   },
   incidentFallbackDailyRevenueYuan: 6000, // 门店日营收读不到时停业损失的折算基数，也是期望赔付测算的基准日营收
-  aggregateCheckIntervalDays: 7, // 聚合门店抽查轮次：每家每周轮到一次，抽查日按七天累计机会演算
+  aggregateCheckIntervalDays: 7, // 没逐店记账的门店抽查轮次：每家每周轮到一次，抽查日按七天累计机会演算
   incidentMaxPerDay: 3,        // 同一天最多几家店出事，免得一天塌一片
   incidentLogCap: 60,          // 出事记录留最近多少笔
   drills: {
@@ -302,6 +302,18 @@ function _riskMoney(yuan) {
 }
 function _riskEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+/* 拼进按钮 onclick 单引号里的编号：引号与反斜杠先躲开。 */
+function _riskJsStr(s) {
+  return _riskEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+}
+/* v2.81 文案：旧档里存下的记录正文若还带着店面记账方式的说法，
+ * 上屏前换成店里的话（只换说法，不改损失与赔付的数）。 */
+function _riskWorldText(s) {
+  return String(s == null ? '' : s)
+    .replace(/聚合店/g, '没逐店记账的店')
+    .replace(/详细店/g, '逐店记账的店')
+    .replace(/双计/g, '重复算一遍');
 }
 function _riskCash() { var st = _riskState(); return st && st.money ? _riskNum(st.money.cash) : null; }
 function _riskSpend(amount, why) {
@@ -517,7 +529,7 @@ function _riskHealClaim(c) {
   if (typeof c.city !== 'string') c.city = '';
   if (typeof c.incidentType !== 'string') c.incidentType = '';
   if (_riskNum(c.affectedDays) == null || c.affectedDays < 0) c.affectedDays = null;
-  /* 聚合店停业理赔的参算记号（v2.62）与来历记号（v2.63）：
+  /* 没逐店记账的店停业理赔的参算记号（v2.62）与来历记号（v2.63）：
    * 只留认得出的记号，没记号的旧单由迁移按字段判读后补记，
    * 不在这里乱添键；来历不明只配旧记录，配错了清掉重判。 */
   if (['current', 'restored', 'legacy'].indexOf(c.claimBasis) < 0) delete c.claimBasis;
@@ -552,7 +564,7 @@ function _riskHealIncident(x) {
   } else x.dailyRevenueYuan = Math.round(x.dailyRevenueYuan);
   x.dailyRevenueEstimated = !!x.dailyRevenueEstimated;
   x.aggregate = !!x.aggregate;
-  /* 参算记号只挂聚合店记录；详细店不参这份估算，记号清掉
+  /* 参算记号只挂没逐店记账的店记录；逐店记账的店不参这份估算，记号清掉
    * 免得串档。没记号的旧聚合记录由迁移补记（见下）。 */
   if (!x.aggregate || ['current', 'restored', 'legacy'].indexOf(x.claimBasis) < 0) {
     delete x.claimBasis;
@@ -632,7 +644,7 @@ function _riskHeal(s) {
   if (_riskNum(s.lastDay) == null) s.lastDay = _riskDay();
   if (_riskNum(s.lastTickDay) == null) s.lastTickDay = _riskDay();
   if (_riskNum(s.seq) == null) s.seq = 0;
-  /* 旧记录参算迁移：只给聚合店记录补记号，幂等（有记号的
+  /* 旧记录参算迁移：只给没逐店记账的店记录补记号，幂等（有记号的
    * 原样留着），不改损失与赔付。函数在下方定义（声明提升）。 */
   _riskMigrateAggregateClaimBasis(s);
   return s;
@@ -760,8 +772,8 @@ function riskmgmtMap() {
 }
 
 /* ================= 2) 保险组合 ================= */
-/* 一家店日营收落哪一档：读不到或不是正数返回 null。详细店
- * 读不到时调用方按中档算并明示家数；聚合店读不到时先按
+/* 一家店日营收落哪一档：读不到或不是正数返回 null。逐店记账的店
+ * 读不到时调用方按中档算并明示家数；没逐店记账的店读不到时先按
  * 城市与规模估算（见 _riskAggregateEstimatedRevenueYuan）。 */
 function _riskPremiumTierOf(dailyRevenueYuan) {
   var rev = _riskNum(dailyRevenueYuan);
@@ -837,7 +849,7 @@ function _riskAggregatePreviousEstimatedRevenueYuan(store) {
   return Math.round(cfg.baseDailyRevenueYuan *
     _riskAggregateCityFactor(store) * _riskAggregateScaleFactor(store));
 }
-/* 详细店真实日营收锚点：守卫读取门店档案，读不到就是没有，
+/* 逐店记账的店真实日营收锚点：守卫读取门店档案，读不到就是没有，
  * 不编数。同城均值与全部均值都备着，调用方优先用同城。 */
 function _riskDetailedRevenueAnchors() {
   var list = _riskStoreList() || [];
@@ -865,7 +877,7 @@ function _riskDetailedRevenueAnchors() {
     overallMeanDailyRevenueYuan: totalCount
       ? Math.round(totalSum / totalCount) : null };
 }
-/* 聚合店以往出险理赔记录的参算判读（v2.62 旧记录迁移）：
+/* 这些店以往出险理赔记录的参算判读（v2.62 旧记录迁移）：
  * 每起记录分三类——
  *  current：出事时就按真实日营收或校准估算日营收折算
  *    （记录里记着当时日营收，或文案里写着校准估算日营收）；
@@ -1035,7 +1047,7 @@ function _riskClassifyAggregateRecord(src, linkedClaim) {
     affectedDays: days != null ? Math.round(days) : null,
     eligible: implied != null && implied > 0 };
 }
-/* 逐起聚合店出险记录（含出事记录已滚出留存、只剩理赔单的
+/* 逐起没逐店记账的店出险记录（含出事记录已滚出留存、只剩理赔单的
  * 孤单：按理赔单的损失与天数判读，不与出事记录重复算）。 */
 function _riskAggregateClaimRecords(state) {
   var incidents = state && Array.isArray(state.incidents) ? state.incidents : [];
@@ -1162,7 +1174,7 @@ function _riskAggregateClaimCompositionText(a) {
   }
   return text;
 }
-/* 聚合店以往出险理赔实际记录：停业损失按受影响天数与固定
+/* 这些店以往出险理赔实际记录：停业损失按受影响天数与固定
  * 开支比例折回日营收，理赔金额照台账加。记录不够三起只
  * 明示、不拿来改估算，免得一两起事故带偏整份报价。旧记录
  * 按上方判读分新旧加权：真实记录全额，旧记录逐步降权，
@@ -1250,7 +1262,7 @@ function _riskAggregateClaimAnchor() {
 function riskmgmtAggregateClaimComposition() {
   return _riskAggregateClaimAnchor();
 }
-/* 旧记录迁移落记号：只给还没记号的聚合店出事记录与停业
+/* 旧记录迁移落记号：只给还没记号的没逐店记账的店出事记录与停业
  * 理赔单补参算记号与来历记号（v2.63），有记号的原样留着
  * （幂等）；不改任何损失、赔付与日期。降权不落账、按眼下
  * 记录现算，重复迁移不会重复降权。返回这次新补了几起的
@@ -1298,7 +1310,7 @@ function riskmgmtMigrateAggregateClaims() {
     return { ok: true, changed: false, migratedCount: 0,
       sourceMarkedCount: 0,
       composition: _riskAggregateClaimAnchor(),
-      text: '还没有聚合店出险理赔记录，没有旧记录要迁移。' };
+      text: '还没有这类店的出险理赔记录，没有旧记录要迁移。' };
   }
   var before = _riskAggregateClaimRecords(s).records;
   var unstamped = before.filter(function (r) { return !r.marked; }).length;
@@ -1318,9 +1330,9 @@ function riskmgmtMigrateAggregateClaims() {
         (composition.compositionText
           ? composition.compositionText + '。' : '') };
 }
-/* 一家聚合店的校准估算明细：估算值、校准前估算值、依据都
- * 明示。锚点优先同城详细店真实日营收均值（城市影响已经在
- * 均值里，不再乘城市系数），没有同城用全部详细店均值再乘
+/* 一家没逐店记账的店的校准估算明细：估算值、校准前估算值、依据都
+ * 明示。锚点优先同城逐店记账的店真实日营收均值（城市影响已经在
+ * 均值里，不再乘城市系数），没有同城用全部逐店记账的店均值再乘
  * 城市系数，都读不到维持校准前估算。 */
 function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
   var cfg = RISK_PARAMS.aggregatePremiumEstimate;
@@ -1338,34 +1350,34 @@ function _riskAggregateEstimateDetail(store, anchors, claimAnchor) {
     anchorCount = sameCity.count;
     cityApplied = 1;
     basisLabel = '按' + city + ' ' + sameCity.count +
-      ' 家详细店真实日营收均值 ' + _riskMoney(anchorRaw) +
+      ' 家逐店记账门店的真实日营收均值 ' + _riskMoney(anchorRaw) +
       ' 对照，再按这家店的座位、面积与员工规模估算';
   } else if (anchors.overallMeanDailyRevenueYuan != null) {
     basis = 'overall';
     anchorRaw = anchors.overallMeanDailyRevenueYuan;
     anchorCount = anchors.detailedStoreCount;
     cityApplied = cityFactor;
-    basisLabel = (city ? city + '没有详细店真实日营收可对，' : '') +
-      '按全部 ' + anchors.detailedStoreCount + ' 家详细店真实日营收均值 ' +
+    basisLabel = (city ? city + '没有逐店记账门店的真实日营收可对照，' : '') +
+      '按全部 ' + anchors.detailedStoreCount + ' 家逐店记账门店的真实日营收均值 ' +
       _riskMoney(anchorRaw) + ' 对照，再按所在城市与这家店规模估算';
   } else {
     basis = 'fallback';
     anchorRaw = cfg.baseDailyRevenueYuan;
     anchorCount = 0;
     cityApplied = cityFactor;
-    basisLabel = '读不到详细店真实日营收，维持按所在城市与店面规模估算' +
+    basisLabel = '读不到逐店记账门店的真实日营收，维持按所在城市与店面规模估算' +
       '（基准日营收 ' + _riskMoney(cfg.baseDailyRevenueYuan) + '）';
   }
   if (claimAnchor.blended && claimAnchor.impliedDailyRevenueMeanYuan != null) {
     anchorRaw = anchorRaw * (1 - claimAnchor.blendWeight) +
       claimAnchor.impliedDailyRevenueMeanYuan * claimAnchor.blendWeight;
-    basisLabel += '，并参了聚合店以往 ' + claimAnchor.incidentCount +
+    basisLabel += '，并参了这些店以往 ' + claimAnchor.incidentCount +
       ' 起出险理赔记录（停业损失折回日营收约 ' +
       _riskMoney(claimAnchor.impliedDailyRevenueMeanYuan) + '；' +
       claimAnchor.compositionText + '）';
     if (basis === 'fallback') basis = 'claims';
   } else if (claimAnchor.incidentCount > 0) {
-    basisLabel += '；聚合店以往出险理赔记录还少，先不拿来改估算（' +
+    basisLabel += '；这些店以往出险理赔记录还少，先不拿来改估算（' +
       claimAnchor.compositionText + '）';
   }
   var anchorYuan = Math.round(Math.max(
@@ -1413,26 +1425,26 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
   details.forEach(function (d) { byBasis[d.basis] = (byBasis[d.basis] || 0) + 1; });
   var parts = [];
   if (byBasis['same-city']) {
-    parts.push(byBasis['same-city'] + ' 家按同城详细店真实日营收均值对照估算');
+    parts.push(byBasis['same-city'] + ' 家按同城逐店记账门店的真实日营收均值对照估算');
   }
   if (byBasis.overall) {
-    parts.push(byBasis.overall + ' 家同城没有详细店可对，按全部详细店真实日营收均值与城市规模估算');
+    parts.push(byBasis.overall + ' 家同城没有逐店记账的店可对照，按全部逐店记账门店的真实日营收均值与城市规模估算');
   }
   if (byBasis.claims) {
-    parts.push(byBasis.claims + ' 家按聚合店以往出险理赔记录与城市规模估算');
+    parts.push(byBasis.claims + ' 家按这些店以往出险理赔记录与城市规模估算');
   }
   if (byBasis.fallback) {
-    parts.push(byBasis.fallback + ' 家读不到详细店真实日营收，维持按所在城市与店面规模估算');
+    parts.push(byBasis.fallback + ' 家读不到逐店记账门店的真实日营收，维持按所在城市与店面规模估算');
   }
-  var text = count + ' 家聚合店估算日营收平均 ' + _riskMoney(estAvg) +
+  var text = count + ' 家没逐店记账的店估算日营收平均 ' + _riskMoney(estAvg) +
     '（校准前平均 ' + _riskMoney(prevAvg) + '）：' + parts.join('，') +
     '，再按各家座位、面积与员工规模分档';
   if (claimAnchor.incidentCount > 0 && !claimAnchor.blended) {
-    text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
+    text += '；这些店以往出险 ' + claimAnchor.incidentCount +
       ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
       '，记录还少，先不拿来改估算；' + claimAnchor.compositionText;
   } else if (claimAnchor.blended) {
-    text += '；聚合店以往出险 ' + claimAnchor.incidentCount +
+    text += '；这些店以往出险 ' + claimAnchor.incidentCount +
       ' 起、理赔预计与已赔一共 ' + _riskMoney(claimAnchor.payoutYuan) +
       '，已经参进估算；' + claimAnchor.compositionText;
   }
@@ -1451,14 +1463,14 @@ function _riskAggregateEstimateSummary(details, anchors, claimAnchor) {
     claimsBlendWeight: claimAnchor.blendWeight,
     basisCounts: byBasis, text: text };
 }
-/* 聚合店估算日营收（校准后）：同城详细店真实日营收均值回锚
+/* 没逐店记账的店估算日营收（校准后）：同城逐店记账的店真实日营收均值回锚
  * 优先，依据见 _riskAggregateEstimateDetail。只用来分档定
  * 保费与折算停业损失，不冒充真实营收。 */
 function _riskAggregateEstimatedRevenueYuan(store) {
   return _riskAggregateEstimateDetail(store).estimatedDailyRevenueYuan;
 }
 /* 档位构成一句话：低档几家、中档几家、高档几家，各档每店
- * 多少钱；聚合店按城市与规模估算分档的家数、日营收读不到
+ * 多少钱；没逐店记账的店按城市与规模估算分档的家数、日营收读不到
  * 按中档算的家数都一并明示。 */
 function _riskTierBreakdownText(breakdown, unknownRevenueCount, estimatedRevenueCount, estimateBasis) {
   var clean = _riskCleanTierBreakdown(breakdown);
@@ -1469,14 +1481,14 @@ function _riskTierBreakdownText(breakdown, unknownRevenueCount, estimatedRevenue
   }).join('、');
   if (estimatedRevenueCount > 0) {
     text += '，其中 ' + estimatedRevenueCount +
-      ' 家聚合店没有日营收账，按所在城市与店面规模估算分档';
+      ' 家店没逐店记日营收账，按所在城市与店面规模估算分档';
   }
   if (unknownRevenueCount > 0) {
     text += (estimatedRevenueCount > 0 ? '，另有 ' : '，其中 ') +
       unknownRevenueCount + ' 家店的日营收读不到，先按中档算';
   }
   if (estimatedRevenueCount > 0 && estimateBasis && estimateBasis.text) {
-    text += '；' + estimateBasis.text;
+    text += '；' + _riskWorldText(estimateBasis.text);
   }
   return text;
 }
@@ -1500,8 +1512,8 @@ function _riskQuote(kind) {
     base.premiumYuan = cfg.premiumPerStoreYuan * stores;
     return base;
   }
-  /* 分档险种逐店看日营收：详细店读得到的按真实日营收分档；
-   * 聚合店有真实日营收的同样按真实数，没有的按所在城市与
+  /* 分档险种逐店看日营收：逐店记账的店读得到的按真实日营收分档；
+   * 没逐店记账的店有真实日营收的同样按真实数，没有的按所在城市与
    * 店面规模估算分档并记下估算家数；余下读不到的（含名册
    * 之外的店）按中档算并记下家数，界面都明示。三边合计
    * 不超过门店总数，不重复算同一家。 */
@@ -1513,8 +1525,8 @@ function _riskQuote(kind) {
       ? _riskPremiumTierOf(list[i].revenue) : null;
     if (tier) { counts[tier] += 1; classified += 1; }
   }
-  /* 聚合店只占总数减去详细店名册家数的名额：详细店里日营收
-   * 读不到的那几家仍占着自己的名额按中档算，不被聚合店挤掉。 */
+  /* 没逐店记账的店只占总数减去逐店记账的店名册家数的名额：逐店记账的店里日营收
+   * 读不到的那几家仍占着自己的名额按中档算，不被没逐店记账的店挤掉。 */
   var aggSlots = Math.max(0, stores - Math.min(list.length, stores));
   var aggClassified = 0;
   var aggList = _riskAggregateStores() || [];
@@ -1607,10 +1619,15 @@ function riskBuyInsurance(kind) {
       '，保额 ' + _riskMoney(quote.coverYuan) + '，免赔额 ' + _riskMoney(cfg.deductibleYuan) +
       '，保到第 ' + policy.endDay + ' 天。' };
 }
-/* 出险理赔（手动登记）：按事件登记，同一事件只赔一次；没投保/
- * 已到期零赔付不登记。赔付 = 损失 − 免赔额，保期内累计封顶保额
- * （待审先占保额）。与自动登记同一口径：登记待审、审核 7 天，
- * 到期日界赔款真进现金，预计到账日明示；旧档已赔记录不受影响。 */
+/* 出险理赔补登记（v2.81 绑真实出事记录）：店里真出事时理赔本会
+ * 自己登记；这颗口只补登记漏掉的那笔——出事记录行上哪类理赔
+ * 缺了，就按那笔记录的损失补报哪类，老板一个数都不用填。硬校验：
+ * 事件编号必须对得上出事记录里的财产/停业那一笔，险种与保障名
+ * 必须与那笔对得上，报的损失不得超过记录里的真实损失，出事日
+ * 必须落在保单保期内（出事后才投保的补报不赔），同一事件只赔
+ * 一次。对不上任何一笔真实出事记录的，一律不登记、不赔付。
+ * 赔付 = 损失 − 免赔额，保期内累计封顶保额（待审先占保额）；
+ * 登记待审、审核 7 天，到期日界赔款真进现金。 */
 function riskFileClaim(kind, eventId, lossYuan, eventKind) {
   var cfg = RISK_PARAMS.insurance[kind];
   if (!cfg) return { ok: false, payoutYuan: 0, reason: '没有这一类保险，理赔先不登记。' };
@@ -1627,10 +1644,51 @@ function riskFileClaim(kind, eventId, lossYuan, eventKind) {
   var peek = _riskPeek();
   var policy = peek && peek.policies ? peek.policies[kind] : null;
   var day = _riskDay();
+  /* v2.81 防套保：先对真实出事记录，再看保单。编号须是某笔出事
+   * 记录的财产笔（-property）或停业笔（-interruption），险种与
+   * 保障名须与那笔对得上，损失封顶到记录里的真实损失。 */
+  var inc281 = null, part281 = null;
+  var m281 = /^(.*)-(property|interruption)$/.exec(eventId);
+  if (m281 && peek && Array.isArray(peek.incidents)) {
+    part281 = m281[2];
+    for (var i281 = 0; i281 < peek.incidents.length; i281++) {
+      if (peek.incidents[i281] && peek.incidents[i281].id === m281[1]) {
+        inc281 = peek.incidents[i281]; break;
+      }
+    }
+  }
+  if (!inc281) {
+    return { ok: false, payoutYuan: 0,
+      reason: '这笔理赔对不上店里任何一笔真实出事记录，先不登记。店里真出事的记录都在下面，缺了哪笔理赔就在那一行补报。' };
+  }
+  var incCfg281 = RISK_PARAMS.incidents[inc281.type] || {};
+  var wantKind281 = part281 === 'property' ? 'property' : 'interruption';
+  var wantCover281 = part281 === 'property'
+    ? incCfg281.propertyCover : incCfg281.interruptionCover;
+  var realLoss281 = Math.round(+(part281 === 'property'
+    ? inc281.propertyLossYuan : inc281.interruptionLossYuan) || 0);
+  if (kind !== wantKind281 || (wantCover281 && ek !== wantCover281)) {
+    return { ok: false, payoutYuan: 0,
+      reason: '这笔是' + inc281.storeName + '第 ' + inc281.day + ' 天出事的' +
+        (part281 === 'property' ? '财产' : '停业') + '损失，走' +
+        RISK_PARAMS.insurance[wantKind281].name + '（' + (wantCover281 || '') +
+        '），不能报到' + cfg.name + '头上。' };
+  }
+  if (loss > realLoss281) {
+    return { ok: false, payoutYuan: 0,
+      reason: '报的损失 ' + _riskMoney(loss) + ' 超过了出事记录里的真实损失 ' +
+        _riskMoney(realLoss281) + '，理赔只能按真实损失报，先不登记。' };
+  }
   if (!policy || policy.status !== '生效中' || day > policy.endDay || day < policy.startDay) {
     return { ok: false, payoutYuan: 0,
       reason: cfg.name + (policy ? '已经到期了' : '还没投保') + '，这次「' + ek + '」的损失 ' +
         _riskMoney(loss) + ' 没有赔付，只能自己扛。' };
+  }
+  if (inc281.day < policy.startDay || inc281.day > policy.endDay) {
+    return { ok: false, payoutYuan: 0,
+      reason: '这件事出在第 ' + inc281.day + ' 天，不在' + cfg.name +
+        '保期内（第 ' + policy.startDay + ' 天到第 ' + policy.endDay +
+        ' 天），出事之后才投的保不能回头赔这笔。' };
   }
   var dup = (Array.isArray(peek.claims) ? peek.claims : [])
     .some(function (c) { return c && c.eventId === eventId; });
@@ -1645,7 +1703,11 @@ function riskFileClaim(kind, eventId, lossYuan, eventKind) {
   if (!s) return { ok: false, payoutYuan: 0, reason: '理赔先不登记，回头再办。' };
   var claim = { eventId: eventId, kind: kind, eventKind: ek, lossYuan: loss,
     rawLossYuan: loss, savedYuan: 0, mitigationRate: 0,
-    payoutYuan: payout, day: day, auto: false, source: '手动登记',
+    payoutYuan: payout, day: day, auto: false,
+    source: inc281.storeName + (inc281.label || '') +
+      (part281 === 'property' ? '财产损失' : '停业损失') + '（补登记）',
+    storeName: inc281.storeName, city: inc281.city || '',
+    incidentType: inc281.type, affectedDays: inc281.affectedDays,
     status: payout > 0 ? '待审' : '拒赔',
     reason: payout > 0
       ? '损失 ' + _riskMoney(loss) + ' 扣免赔额 ' + _riskMoney(policy.deductibleYuan) +
@@ -1810,7 +1872,7 @@ function _riskAutoClaimInner(opts) {
     city: typeof opts.city === 'string' ? opts.city : '',
     incidentType: typeof opts.incidentType === 'string' ? opts.incidentType : '',
     affectedDays: _riskNum(opts.affectedDays) != null ? Math.round(opts.affectedDays) : null };
-  /* 聚合店停业理赔带参算记号、来历记号与当时日营收，往后
+  /* 没逐店记账的店停业理赔带参算记号、来历记号与当时日营收，往后
    * 参算不用再猜这笔是按真实数还是按 ¥6,000 折的。 */
   if (['current', 'restored', 'legacy'].indexOf(opts.claimBasis) >= 0) {
     claim.claimBasis = opts.claimBasis;
@@ -2029,8 +2091,8 @@ function _riskTrafficText(factor) {
   if (!(factor > 0)) return '几乎没有来客';
   return '来客大约只剩平时的 ' + (Math.round(factor * 100) / 10) + ' 成';
 }
-/* 聚合门店名册：只读守卫读取 sim.js 维护的 sim2.aggStores
- * （每家含 id / name / city）。名册不在或为空就不抽查——聚合店
+/* 没逐店记账的门店名册：只读守卫读取 sim.js 维护的 sim2.aggStores
+ * （每家含 id / name / city）。名册不在或为空就不抽查——没逐店记账的店
  * 的城市与名单以那份名册为准，这里不另编一份。 */
 function _riskAggregateStores() {
   var st = _riskState();
@@ -2038,10 +2100,10 @@ function _riskAggregateStores() {
   if (!list || !list.length) return null;
   return list;
 }
-/* 聚合门店抽查纯演算（不落键不动现金）：每家聚合店按名册次序
+/* 没逐店记账的门店抽查纯演算（不落键不动现金）：每家没逐店记账的店按名册次序
  * 每 aggregateCheckIntervalDays 天轮到抽查一次，抽查日按这段
  * 时间累计的出险机会演算（1-(1-每日机会)^天数，乘难度倍率），
- * 折回每天与详细店同一口径，不双计也不漏算。只算当天轮到的
+ * 折回每天与逐店记账的店同一口径，不双计也不漏算。只算当天轮到的
  * 店，跳天不补抽。同一天最多 incidentMaxPerDay 家。 */
 function riskmgmtAggregateIncidentsForDay(day) {
   var at = _riskNum(day) != null ? Math.floor(day) : _riskDay();
@@ -2070,7 +2132,7 @@ function riskmgmtAggregateIncidentsForDay(day) {
       var daysRoll = _riskHash01('risk258-agg-days|' + at + '|' + key + '|' + type);
       var affectedDays = cfg.affectedDaysMin + Math.floor(daysRoll *
         (cfg.affectedDaysMax - cfg.affectedDaysMin + 1));
-      /* 聚合店没有真实日营收时，停业损失按与保费分档同一份
+      /* 没逐店记账的店没有真实日营收时，停业损失按与保费分档同一份
        * 校准估算日营收折算，档位与赔付基数对齐。 */
       var hasRealRevenue = _riskNum(store.revenue) != null && store.revenue > 0;
       var dailyRevenue = hasRealRevenue
@@ -2096,7 +2158,7 @@ function riskmgmtAggregateIncidentsForDay(day) {
 /* 单一出口：某家店某天的来客比例。停业期内（出事日到恢复日
  * 前一天，共 affectedDays 天）返回小于 1 的比例，严重程度分档
  * 见 RISK_PARAMS.incidents 的 trafficFactor 区间；无出险、查无
- * 此店、没出过事恒 1。storeId 认详细店 id、聚合店 id（如
+ * 此店、没出过事恒 1。storeId 认逐店记账的店 id、没逐店记账的店 id（如
  * agg_3）或店名；day 省略为当天。只读，不落键不动现金。
  * 分工防双计：出事真扣的停业损失只算照付的固定开支，来客变少
  * 而少卖的钱由调用方把本出口乘进客流后体现在营业额里。 */
@@ -2136,8 +2198,8 @@ function riskmgmtStoreTrafficFactor(storeId, day) {
  * 均匀、受影响天数在区间内等可能、一家店一天最多出一件事
  * （按火灾→停水停电→设备故障的先后折算机会）；保额封顶只在
  * 一年赔很多次时才碰得到，测算里不计。dailyRevenueYuan 省略时
- * 用基准日营收 incidentFallbackDailyRevenueYuan。聚合店抽查
- * 折回每天与详细店同口径，测算同样适用。 */
+ * 用基准日营收 incidentFallbackDailyRevenueYuan。没逐店记账的店抽查
+ * 折回每天与逐店记账的店同口径，测算同样适用。 */
 function _riskExpectedAt(rev) {
   var propCfg = RISK_PARAMS.insurance.property;
   var intCfg = RISK_PARAMS.insurance.interruption;
@@ -2195,7 +2257,7 @@ function riskmgmtExpectedPayout(dailyRevenueYuan) {
         payoutRatio: (tAt.propertyExpectedYuan + tAt.interruptionExpectedYuan) /
           (propPrem + intPrem) } };
   });
-  /* 聚合店校准前后各档测算：校准前保费按估算分档、停业损失
+  /* 没逐店记账的店校准前后各档测算：校准前保费按估算分档、停业损失
    * 却一律按基准日营收折算，低档赔付率冲高、高档明显偏低；
    * 校准后停业损失按同一份校准估算折算，各档代表日营收下
    * 期望赔付率回到大致均衡（参数 payoutRatioBand）。 */
@@ -2232,8 +2294,8 @@ function riskmgmtExpectedPayout(dailyRevenueYuan) {
       payoutRatio: (propYear + intYear) /
         (propCfg.premiumPerStoreYuan + intCfg.premiumPerStoreYuan) } };
 }
-/* 聚合店估算校准只读出口：眼下锚点（同城/全部详细店真实
- * 日营收均值）、聚合店以往出险理赔记录、逐家估算值与依据、
+/* 没逐店记账的店估算校准只读出口：眼下锚点（同城/全部逐店记账的店真实
+ * 日营收均值）、这些店以往出险理赔记录、逐家估算值与依据、
  * 校准前后各档期望赔付率。只读不落键不动现金。 */
 function riskmgmtAggregateCalibration() {
   var anchors = _riskDetailedRevenueAnchors();
@@ -2258,13 +2320,13 @@ function riskmgmtAggregateCalibration() {
     aggregateTiers: expected.aggregateTiers,
     payoutRatioBand: expected.payoutRatioBand,
     note: details.length
-      ? '聚合店估算日营收先按同城详细店真实日营收均值对照估算，' +
-        '同城没有用全部详细店均值，都读不到维持按城市与规模估算；' +
+      ? '没逐店记日营收账的店，保费先对照同城逐店记账门店的真实日营收估算分档，' +
+        '同城没有用全部逐店记账门店的均值，都读不到维持按城市与规模估算；' +
         '出险理赔记录够三起时再参一截停业损失。' +
         (claimAnchor.compositionText
           ? claimAnchor.compositionText + '。' : '') +
         '已投保的保单不回改，续保时才按眼下真实数重算。'
-      : '眼下没有需要估算日营收的聚合店。' +
+      : '眼下没有需要估算日营收的店。' +
         (claimAnchor.compositionText
           ? claimAnchor.compositionText + '。' : '') };
 }
@@ -2276,8 +2338,8 @@ function _riskIncidentClaimText(name, r) {
   return name + '拒赔：' + r.reason;
 }
 function _riskApplyIncidents(day) {
-  /* 详细店逐家演算 + 聚合店轮抽，同一天合计不超过上限，
-   * 详细店优先；只算日界当天，跳天不补中间日也不补抽查。 */
+  /* 逐店记账的店逐家演算 + 没逐店记账的店轮抽，同一天合计不超过上限，
+   * 逐店记账的店优先；只算日界当天，跳天不补中间日也不补抽查。 */
   var planned = riskmgmtIncidentsForDay(day)
     .concat(riskmgmtAggregateIncidentsForDay(day));
   if (!planned.length) return [];
@@ -2335,7 +2397,7 @@ function _riskApplyIncidents(day) {
       '，少卖的钱体现在这家店的营业额里，这里扣的停业损失是房租、人工这些' +
       '照付的开支，两笔不重复算' +
       (x.dailyRevenueEstimated
-        ? '；这家聚合店没有日营收账，停业损失按校准估算日营收 ' +
+        ? '；这家店没逐店记日营收账，停业损失按校准估算日营收 ' +
           _riskMoney(x.dailyRevenueYuan) + ' 折算' : '') +
       '），合计 ' + _riskMoney(x.totalLossYuan) + '，' +
       (pay > 0 ? '已从公司账上扣 ' + _riskMoney(pay) : '账上现金一分没扣动') +
@@ -2562,8 +2624,8 @@ function riskmgmtOverview() {
         savedYuan: _riskNum(c.savedYuan) != null ? c.savedYuan : 0,
         mitigationRate: _riskNum(c.mitigationRate) != null ? c.mitigationRate : 0,
         payoutYuan: status === '拒赔' ? 0 : c.payoutYuan, day: c.day,
-        auto: !!c.auto, source: c.source || (c.auto ? '出事登记' : '手动登记'),
-        status: status, reason: c.reason || '',
+        auto: !!c.auto, source: _riskWorldText(c.source || (c.auto ? '出事登记' : '补登记')),
+        status: status, reason: _riskWorldText(c.reason || ''),
         dueDay: _riskNum(c.dueDay) != null ? c.dueDay : null,
         paidDay: _riskNum(c.paidDay) != null ? c.paidDay : null,
         deductibleYuan: _riskNum(c.deductibleYuan) != null ? c.deductibleYuan : 0,
@@ -2593,7 +2655,9 @@ function riskmgmtOverview() {
         ov.claimSummary.paidYuan += c.payoutYuan;
       } else ov.claimSummary.rejectedCount += 1;
     });
-    ov.log = Array.isArray(s.log) ? s.log.slice() : [];
+    ov.log = Array.isArray(s.log) ? s.log.map(function (e) {
+      return { id: e.id, day: e.day, text: _riskWorldText(e.text), amount: e.amount };
+    }) : [];
     var claimById = {};
     ov.claims.forEach(function (c) { claimById[c.eventId] = c; });
     ov.incidents = (Array.isArray(s.incidents) ? s.incidents : []).map(function (x) {
@@ -2622,7 +2686,24 @@ function riskmgmtOverview() {
         claimBasisSourceLabel: basisByIncident[x.id]
           ? basisByIncident[x.id].claimBasisSourceLabel : '',
         claimWeight: basisByIncident[x.id] ? basisByIncident[x.id].weight : null,
-        text: x.text || '',
+        text: _riskWorldText(x.text || ''),
+        /* v2.81 只读现算：这笔出事哪类理赔还没登记（补登记钮的数据，
+         * 数全来自出事记录本身，玩家不用填）。 */
+        missingClaims: (function () {
+          var cfg281 = RISK_PARAMS.incidents[x.type] || {};
+          var out281 = [];
+          [['property', x.propertyLossYuan, cfg281.propertyCover],
+           ['interruption', x.interruptionLossYuan, cfg281.interruptionCover]
+          ].forEach(function (part) {
+            var eid281 = x.id + '-' + part[0];
+            if (part[1] > 0 && !claimById[eid281]) {
+              out281.push({ kind: part[0], eventId: eid281,
+                lossYuan: part[1], eventKind: part[2] || '',
+                insuranceName: RISK_PARAMS.insurance[part[0]].name });
+            }
+          });
+          return out281;
+        })(),
         claims: (x.claimEventIds || []).map(function (id) {
           var c = claimById[id];
           return c ? { eventId: id, insuranceName: c.insuranceName,
@@ -2670,8 +2751,8 @@ function riskmgmtHTML() {
         ' 的中档每店每年保费 ' + _riskMoney(cfg.premiumTiersYuan.mid) + '，' +
         _riskMoney(th.highFromDailyRevenueYuan) + ' 起的高档每店每年保费 ' +
         _riskMoney(cfg.premiumTiersYuan.high) +
-        '。聚合店没有日营收账的，先对照同城详细店真实日营收均值估算分档' +
-        '（同城没有用全部详细店均值，都读不到才按所在城市与店面规模估算分档），' +
+        '。没逐店记日营收账的店，保费先对照同城逐店记账门店的真实日营收估算分档' +
+        '（同城没有用全部逐店记账门店的均值，都读不到才按所在城市与店面规模估算分档），' +
         '估算值与依据在下面明示。';
     } else {
       h += '每店每年保费 ' + _riskMoney(cfg.premiumPerStoreYuan) + '。';
@@ -2714,9 +2795,9 @@ function riskmgmtHTML() {
   var cal = ov.aggregateCalibration;
   if (cal && cal.estimate && cal.estimate.count > 0) {
     var pct = function (r) { return Math.round(r * 100) + '%'; };
-    h += '<p>聚合店估算校准：' +
-      _riskEsc(cal.estimate.summary ? cal.estimate.summary.text : '') +
-      '。聚合店真出事时，停业损失也按这份估算日营收折算，' +
+    h += '<p>没逐店记账门店的估算日营收：' +
+      _riskEsc(_riskWorldText(cal.estimate.summary ? cal.estimate.summary.text : '')) +
+      '。这些店真出事时，停业损失也按这份估算日营收折算，' +
       '保费档位与赔付对得上。按各档代表日营收估算，校准前低、中、高三档' +
       '往后一年大约能赔回保费的 ' +
       cal.aggregateTiers.map(function (t) { return pct(t.before.payoutRatio); }).join('、') +
@@ -2725,8 +2806,8 @@ function riskmgmtHTML() {
       '，三档大致均衡。已投保的保单不回改，续保时才按眼下真实数重算。</p>';
   }
   h += '<p>真出事时理赔会自己登记下来：投了保的先待审，损失减免赔额、封顶保额，审核 ' +
-    RISK_PARAMS.claimReviewDays + ' 天后赔款进公司账上；自己登记的理赔也一样，先待审、审核 ' +
-    RISK_PARAMS.claimReviewDays + ' 天。同一件事只赔一次。没投保的那类只登记、没有赔付，缘由都写在台账里。</p>';
+    RISK_PARAMS.claimReviewDays + ' 天后赔款进公司账上。哪笔出事漏登记了理赔，就在下面出事记录那一行按真实损失补报，不用自己填数；补报的也先待审、审核 ' +
+    RISK_PARAMS.claimReviewDays + ' 天，出事那天不在保期内的补报了也不赔。同一件事只赔一次。没投保的那类只登记、没有赔付，缘由都写在台账里。</p>';
   h += '<h4>理赔台账</h4>';
   if (!ov.claims.length) {
     h += '<p>还没有理赔记录。食安、财产、停业这类事真造成损失时，这里会记下每一笔：损失多少、赔不赔、为什么。</p>';
@@ -2795,6 +2876,13 @@ function riskmgmtHTML() {
             (c.paidDay != null ? '已在第 ' + c.paidDay + ' 天进账' : '已进账') + '。';
         }
       });
+      (x.missingClaims || []).forEach(function (mc) {
+        h += ' 这笔' + _riskEsc(mc.insuranceName) + '还没登记理赔。 ' +
+          '<button onclick="riskFileClaimUI(\'' + mc.kind + '\',\'' +
+          _riskJsStr(mc.eventId) + '\',' + mc.lossYuan + ',\'' +
+          _riskJsStr(mc.eventKind) + '\')">按这笔损失报' +
+          _riskEsc(mc.insuranceName) + ' · ' + _riskMoney(mc.lossYuan) + '</button>';
+      });
       h += '</li>';
     });
     h += '</ul>';
@@ -2836,6 +2924,21 @@ function riskmgmtHTML() {
   }
   h += '</div>';
   return h;
+}
+
+/* v2.81 理赔补登记钮的回话：数全来自出事记录行，办完把结果说给
+ * 老板听，办不成也明说原因（不在保期、损失对不上都在这里露面）。 */
+function riskFileClaimUI(kind, eventId, lossYuan, eventKind) {
+  var r = null;
+  try { r = GAME.mut.riskmgmt.fileClaim(kind, eventId, lossYuan, eventKind); }
+  catch (e) { r = null; }
+  if (!r) r = { ok: false, reason: '这笔理赔眼下登记不了，回头再试。' };
+  try {
+    if (typeof toastMsg === 'function') {
+      toastMsg(r.ok ? r.text : (r.reason || '这笔理赔先不登记。'));
+    }
+  } catch (e) {}
+  return r;
 }
 
 /* ---------------- sel / mut 薄注册 ---------------- */
@@ -2918,7 +3021,7 @@ try {
  * 9) 停客流接线（集成组）：客流演算处乘单一出口
  *      客流 *= (typeof riskmgmtStoreTrafficFactor === 'function')
  *        ? riskmgmtStoreTrafficFactor(store.id, day) : 1;
- *    storeId 认详细店 id、聚合店 id（agg_N）或店名，day 省略为
+ *    storeId 认逐店记账的店 id、没逐店记账的店 id（agg_N）或店名，day 省略为
  *    当天；停业期（出事日到恢复日前一天）返回 0–0.7 的来客
  *    比例（火灾 0–0.15、停水停电 0–0.3、设备故障 0.35–0.7，
  *    损失越大越低），无出险恒 1，只读不落键。分工防双计：
@@ -2941,21 +3044,21 @@ try {
  *    字段照常读、保费不回改；状态仍只有 GAME.state.riskmgmt
  *    一键，save.js 不用改。riskmgmtExpectedPayout() 新增
  *    tiers 逐档复算，原有字段不变。
- * 12) 聚合店估算分档（v2.60）：报价时只读 sim2.aggStores
- *    名册，聚合店无日营收按城市与规模估算分档（参数在
+ * 12) 没逐店记账的店估算分档（v2.60）：报价时只读 sim2.aggStores
+ *    名册，没逐店记账的店无日营收按城市与规模估算分档（参数在
  *    RISK_PARAMS.aggregatePremiumEstimate），估算家数记
  *    quote.estimatedRevenueCount 并随投保记进保单同名字段，
  *    界面明示；旧保单没有该字段读作暂无、保费不回改，续保
  *    才重算。集成组无需新增接线，save.js 不用改。
- * 13) 聚合店估算校准（v2.61）：估算先按同城详细店真实日
- *    营收均值回锚（没有同城用全部详细店均值，都读不到
- *    维持 v2.60 估算并明示），聚合店出险理赔记录满三起
+ * 13) 没逐店记账的店估算校准（v2.61）：估算先按同城逐店记账的店真实日
+ *    营收均值回锚（没有同城用全部逐店记账的店均值，都读不到
+ *    维持 v2.60 估算并明示），没逐店记账的店出险理赔记录满三起
  *    再参一截实际停业损失折回的日营收；参数在
  *    RISK_PARAMS.aggregatePremiumEstimate.calibration。
  *    quote 新增 estimatedRevenueDetails（逐家估算值与依据）
  *    与 estimatedRevenueBasis（汇总），随投保记进保单同名
  *    字段，旧保单读作暂无、保费不回改，续保才重算。
- *    聚合店出事停业损失改按校准估算日营收折算，出事记录
+ *    没逐店记账的店出事停业损失改按校准估算日营收折算，出事记录
  *    新增 dailyRevenueYuan / dailyRevenueEstimated。
  *    riskmgmtExpectedPayout() 新增 aggregateTiers（校准
  *    前后各档期望赔付率）与 payoutRatioBand；新增只读
@@ -2965,7 +3068,7 @@ try {
  *    GAME.state.riskmgmt 一键，save.js 不用改，存档格式
  *    仍为 1，集成组无需新增接线。
  * 14) 保险旧记录参算迁移（v2.62）：v2.61 前按 ¥6,000
- *    折算的聚合店旧记录，能从台账字段算回真实停业损失的
+ *    折算的没逐店记账的店旧记录，能从台账字段算回真实停业损失的
  *    按真实数全额参算，还原不了的记作旧记录逐步降权
  *    （每多一起真实记录减半，满三起退出），参数在
  *    calibration.legacyClaim*。迁移在 riskmgmtRestore()
@@ -2981,7 +3084,7 @@ try {
  *    新增接线。
  * 15) 理赔记录来历记号（v2.63）：出事记录与停业理赔单
  *    新增 claimBasisSource（recorded / ledger /
- *    prior-mark / unknown），新聚合店出事出生记 recorded，
+ *    prior-mark / unknown），新没逐店记账的店出事出生记 recorded，
  *    旧记录在 riskmgmtRestore() 自愈里按台账字段补记、
  *    判不了的记 unknown 并在台账逐笔明示来历不明，仍按
  *    旧记录降权。riskmgmtAggregateClaimComposition()

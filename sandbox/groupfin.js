@@ -1565,7 +1565,7 @@ function _gfSubConsolidation(sub) {
       (d.debtYuan != null && d.debtYuan > 0 ? '（含母公司替它垫付、它还欠着的 ' + _gfMoney(Math.round(d.debtYuan)) + '）' : '') +
       (d.receivableYuan != null && d.receivableYuan > 0 ? '（含母公司还欠它的 ' + _gfMoney(Math.round(d.receivableYuan)) + '）' : '') +
       (sub.arrearsYuan > 0 ? '，再减欠着的管理费 ' + _gfMoney(sub.arrearsYuan) : '') +
-      '。这是集团内部的往来，合并现金里不另算。';
+      '。这是集团内部的往来，合并现金里已经含着，不再加一遍。';
   } else {
     base.lines.push({ label: '协同累计省下的钱', amountYuan: Math.round(d.savingsGotYuan),
       source: '这个区域总部自己的账，省下的钱已进母公司现金' });
@@ -1586,7 +1586,7 @@ function _gfSubConsolidation(sub) {
     base.unsettledNote = '尚未结清 ' + _gfMoney(base.unsettledYuan) + '：' +
       (d.arrearsYuan > 0 ? '区域运营费欠账 ' + _gfMoney(Math.round(d.arrearsYuan)) : '区域运营费没欠账') +
       (sub.arrearsYuan > 0 ? '，管理费欠账 ' + _gfMoney(sub.arrearsYuan) : '，管理费没欠账') +
-      '，都还没付出去，合并现金里不另算。';
+      '，都还没付出去，合并现金里已经含着，不再加一遍。';
   }
   /* v2.58：设立筹备费纳入累计贡献；调拨与分红只挪钱的位置，
    * 不改变累计贡献——下拨的钱留在子公司账上（尚未结清），
@@ -1701,7 +1701,7 @@ function _gfSubConsolidation(sub) {
       '，一共分红上缴过 ' + _gfMoney(base.dividendsPaidYuan) +
       (base.credit && base.credit.debtYuan > 0 ? '，它自己的授信借款还欠 ' +
         _gfMoney(base.credit.debtYuan) + '（与母公司贷款分开）' : '') +
-      '。集团内部的往来，合并现金里按母公司现金加子公司账上现金算，不另算一遍。';
+      '。集团内部的往来，合并现金就按母公司现金加子公司账上现金算，不再加一遍。';
   }
   base.lines.push({ label: '登记费与管理费（已付）', amountYuan: -feesPaid,
     source: '登记这家子公司时与往后每期从母公司现金付出的' });
@@ -1788,8 +1788,8 @@ function groupfinOverview() {
       monthPartial: parent.monthPartial,
       monthNote: parent.monthNetYuan == null
         ? '母公司本月账目暂无，合并的本月营收与净利润先标暂无，不拿子公司的累计数顶替。'
-        : '子公司的钱发生时已经流进母公司的月账，本月合并净利润就是母公司当月净利润，再加一遍就是双计。' +
-          '下面每家子公司的本月单列只是把这笔钱拆开看，不再加进合并数；读不到的标暂无。',
+        : '子公司的钱已经算进母公司这个月的账里，本月合并净利润就是母公司当月净利润。' +
+          '下面每家子公司的本月单列只是拆开看这笔钱，不再加一遍；读不到的标暂无。',
       monthSubs: monthSubs,
       monthSubProfitTotalYuan: monthProfitTotal,
       monthSubComplete: activeSubs.length ? monthCounted.length === activeSubs.length : true,

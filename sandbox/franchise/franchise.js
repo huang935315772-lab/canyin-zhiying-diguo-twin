@@ -249,7 +249,7 @@ function frInferStoreBrand(st, s) {
 function franchiseState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.franchise : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       enabled: false, openDay: 0, filed: false, filedDay: 0, paused: false, pauseNote: '',
       openApprovalId: null, openState: '', // '' | '审批中' | '已驳回'
@@ -470,7 +470,7 @@ function frLedger(st, kind, amount, partnerId, storeId, ref) {
   st.seq++;
   var e = { id: 'FR' + st.seq, day: frDay(), kind: kind, amount: Math.round(amount), partnerId: partnerId || null, storeId: storeId || null, ref: ref || '' };
   st.ledger.push(e);
-  while (st.ledger.length > FR_PARAMS.ledgerCap) st.ledger.shift();
+  if (st.ledger.length > FR_PARAMS.ledgerCap) st.ledger.splice(0, st.ledger.length - FR_PARAMS.ledgerCap); /* v2.81 超长一次截断 */
   return e;
 }
 
@@ -1332,7 +1332,7 @@ function franchiseInspect(storeId, opts) {
     openTaskCount: openTasks.length, rectifyDue: s.rectifyDue,
   };
   s.inspectHistory.push(entry);
-  while (s.inspectHistory.length > FR_PARAMS.inspectHistoryCap) s.inspectHistory.shift();
+  if (s.inspectHistory.length > FR_PARAMS.inspectHistoryCap) s.inspectHistory.splice(0, s.inspectHistory.length - FR_PARAMS.inspectHistoryCap); /* v2.81 超长一次截断 */
   frBump(); frEmit('inspect', { storeId: storeId, score: score, disposition: disp, fine: fine, reinspect: !!opts.reinspect });
   return { ok: true, store: s, score: score, parts: parts, dimensions: dimensions, disposition: disp, fine: fine, tasks: openTasks, history: entry };
 }

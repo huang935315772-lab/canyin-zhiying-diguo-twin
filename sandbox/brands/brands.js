@@ -544,7 +544,11 @@ function brandStanceOf(b) {
       : num(s && s.targetFactor, 1, P.stanceTrafficMin, P.stanceTrafficMax),
     repDelta: key === 'steady' ? 0
       : num(s && s.repDelta, 0, -P.stanceRepDeltaCap, P.stanceRepDeltaCap),
-    ticketFactor: BRAND_STANCES[key].ticketFactor,
+    /* 客单因子：合并摊薄后记在 stance 上（v2.81），没记的
+     * 按打法足份走；钳在亲民 0.88 与品质 1.15 之间，改档
+     * 也刷不出格。照旧恒为 1，不留半截红利。 */
+    ticketFactor: key === 'steady' ? 1
+      : num(s && s.ticketFactor, BRAND_STANCES[key].ticketFactor, 0.88, 1.15),
     history: (s && Array.isArray(s.history)) ? s.history.filter(function (h) {
       return h && typeof h.day === 'number' && isFinite(h.day) && brandStanceKeyOk(h.to);
     }) : [],
@@ -576,8 +580,8 @@ function brandStanceAdaptLeft(b, day) {
 }
 /* 合并后定位怎么留（v2.78 定案，同名去重、子品牌合并、
  * 同名收购并入三条路共用，只算不改，预检与拍板同一口径）：
- * 留下的招牌走什么打法，合并后还走什么打法，价钱带跟着
- * 留下的招牌走；但来客与美誉的那份好处按两边店数摊到全部
+ * 留下的招牌走什么打法，合并后还走什么打法；来客、美誉
+ * 与价钱带的那份好处都按两边店数摊到全部
  * 店上——小牌子先花钱换了打法，再把大牌子的店并进来，新
  * 店只能分到摊薄后的一份，想让全部店足份走新打法，等能
  * 调整时按全部店数再花一回钱，免不了每店那份。反过来，
@@ -607,6 +611,12 @@ function brandMergeStanceCalc(keep, keepStores, dup, dupStores, day) {
   var repDelta = key === 'steady' ? 0 : Math.round(brandClamp(
     (ks.repDelta * wk + ds.repDelta * wd) / (wk + wd),
     -P.stanceRepDeltaCap, P.stanceRepDeltaCap) * 100) / 100;
+  /* 客单因子同样按店数摊（v2.81）：9 家亲民走量并进 1 家
+   * 品质升级，流量好处大部保留、价钱却按品质足份收，营
+   * 收好处就超过足份品质了——好处总量不多不少，价钱带
+   * 也摊到全部店上。照旧恒为 1，与来客/美誉同口径。 */
+  var ticketFactor = key === 'steady' ? 1 : round4(brandClamp(
+    (ks.ticketFactor * wk + ds.ticketFactor * wd) / (wk + wd), 0.88, 1.15));
   var sinceDay = null;
   [ks.sinceDay, ds.sinceDay].forEach(function (d) {
     if (d != null && (sinceDay == null || d > sinceDay)) sinceDay = d;
@@ -627,10 +637,11 @@ function brandMergeStanceCalc(keep, keepStores, dup, dupStores, day) {
     key: key, sinceDay: sinceDay,
     rampStartDay: rampStartDay, rampDays: rampDays,
     fromFactor: factorNow, targetFactor: targetFactor,
-    repDelta: repDelta, history: history,
+    repDelta: repDelta, ticketFactor: ticketFactor, history: history,
   };
   return {
     stance: stance, key: key, label: BRAND_STANCES[key].label,
+    ticketFactor: ticketFactor,
     keepKey: ks.key, keepLabel: ks.label, dupKey: ds.key, dupLabel: ds.label,
     keepTargetFactor: ks.targetFactor, dupTargetFactor: ds.targetFactor,
     factorNow: factorNow, targetFactor: targetFactor, repDelta: repDelta,
@@ -763,7 +774,7 @@ function brandNormalize(b, day) {
      * 换打法的日子起算。 */
     rampStartDay: _st.rampStartDay, rampDays: _st.rampDays,
     fromFactor: _st.fromFactor, targetFactor: _st.targetFactor,
-    repDelta: _st.repDelta,
+    repDelta: _st.repDelta, ticketFactor: _st.ticketFactor,
     history: _st.history.slice(-BRAND_PARAMS.stanceHistoryCap),
   };
   return b;
@@ -2454,6 +2465,26 @@ function _brandFounderGate(kind, amountYuan, opts, what) {
     try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
   }
   return null;
+}
+/* 现金补差额过大事门（v2.81，与换定位同口径）：只按从集
+ * 团现金出的那份走 _brandFounderGate('invest')——董事会
+ * 表决、退居二线亲手拍板、近 30 天同类聚合一并核；品牌
+ * 账上已批到账的钱花时不再过一遍（批的时候已经过过）。
+ * 被拦返回拦截结果、放行返回 null；付款失败回滚凭据、
+ * 付款成功 commit，拆单也进聚合账、绕不过去。 */
+function _brandGateCash(opts, fromCash, what) {
+  if (!(fromCash > 0)) return null;
+  return _brandFounderGate('invest', fromCash, opts, what);
+}
+function _brandGateRollback(opts, fromCash) {
+  if (fromCash > 0 && typeof governanceMajorGateRollback === 'function') {
+    try { governanceMajorGateRollback(opts); } catch (e) {}
+  }
+}
+function _brandGateCommit(opts, fromCash) {
+  if (fromCash > 0 && typeof governanceMajorGateCommit === 'function') {
+    try { governanceMajorGateCommit(opts); } catch (e) {}
+  }
 }
 function brandAllocateBudget(brandId, amount, stage, opts) {
   if (stage && typeof stage === 'object') { opts = stage; stage = null; }
@@ -4326,10 +4357,14 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
         + '，这个牌子的账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(cashNeeded)
         + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。先凑齐钱，店和合同都没动。', cost: cost };
     }
+    var _fgRebrand = _brandGateCash(opts, cashNeeded,
+      '给' + item.name + '换挂「' + target.name + '」招牌这笔花费');
+    if (_fgRebrand) return _fgRebrand;
     var paid = brandPayBill(b, [{ type: '加盟店换挂招牌', amount: cost,
       why: item.name + '从「' + b.name + '」换挂「' + target.name + '」（门头、菜单与培训）' }],
       '加盟店换挂「' + target.name + '」补款');
-    if (!paid.ok) return { ok: false, reason: paid.reason, cost: cost };
+    if (!paid.ok) { _brandGateRollback(opts, cashNeeded); return { ok: false, reason: paid.reason, cost: cost }; }
+    _brandGateCommit(opts, cashNeeded);
     if (store) {
       store.brandId = target.id; store.brandName = target.name; renameStore(target.name);
       if (!Array.isArray(store.brandHistory)) store.brandHistory = [];
@@ -4356,11 +4391,16 @@ function brandShutdownFranchiseDispose(brandId, key, action, opts) {
         + '，这个牌子的账上还能花 ' + brandMoney(available) + '，集团现金要出 ' + brandMoney(cashNeed2)
         + '，可账上只有 ' + brandMoney(brandCash()) + '。先凑齐钱，店和合同都没动。', compensation: comp, depositRefund: refund };
     }
+    /* 解约现金出口 = 赔付现金差额 + 退保证金，一并过大事门 */
+    var _fgTerm = _brandGateCash(opts, cashNeed2,
+      '跟' + item.name + '协商解约赔付退保证金这笔花费');
+    if (_fgTerm) return _fgTerm;
     var paid2 = comp > 0
       ? brandPayBill(b, [{ type: '加盟解约赔付', amount: comp, why: '「' + b.name + '」关停前跟' + item.name + '协商解约赔付' }],
           '加盟解约赔付补款')
       : { ok: true, fromBrandAccount: 0, fromCash: 0 };
-    if (!paid2.ok) return { ok: false, reason: paid2.reason, compensation: comp, depositRefund: refund };
+    if (!paid2.ok) { _brandGateRollback(opts, cashNeed2); return { ok: false, reason: paid2.reason, compensation: comp, depositRefund: refund }; }
+    _brandGateCommit(opts, cashNeed2);
     var refundPaid = 0, refundPending = 0;
     if (refund > 0) {
       var okRefund = false;
@@ -4534,10 +4574,14 @@ function brandShutdownPreview(brandId) {
   }
   if (pv.franchiseCount) pv.lines.push('招牌下 ' + pv.franchiseCount + ' 家加盟店还没定去处，处置完才能关停。');
   pv.lines.push('钱先花这个牌子账上的（还能花 ' + brandMoney(available) + '），差的 ' + brandMoney(pv.fromCash) + ' 从集团现金补；净花约 ' + brandMoney(pv.netCost) + '。商标留着，以后想再做这个招牌还在。');
+  if (pv.cashNeeded >= 500000) {
+    pv.lines.push('从集团现金出的这笔不小，要先上会定下来（老板退居二线时要他亲手拍板），定不下来一分不动。');
+  }
   pv.ok = pv.reasons.length === 0;
   return pv;
 }
-function brandShutdownBrand(brandId) {
+function brandShutdownBrand(brandId, opts) {
+  opts = opts || {};
   var pv = brandShutdownPreview(brandId);
   if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
   var b = pv.brand;
@@ -4551,8 +4595,12 @@ function brandShutdownBrand(brandId) {
   if (pv.licenseCompensation > 0) {
     bill.push({ type: '授权赔偿', amount: pv.licenseCompensation, why: '关停「' + b.name + '」，赔借招牌开店的对方' });
   }
+  /* 关停现金出口 = 补款差额 + 退授权保证金，一并过大事门（v2.81） */
+  var _fgShut = _brandGateCash(opts, pv.cashNeeded, '关停「' + b.name + '」这笔花费');
+  if (_fgShut) { _fgShut.preview = pv; return _fgShut; }
   var paid = brandPayBill(b, bill, '关停「' + b.name + '」补款');
-  if (!paid.ok) return { ok: false, reason: paid.reason, preview: pv };
+  if (!paid.ok) { _brandGateRollback(opts, pv.cashNeeded); return { ok: false, reason: paid.reason, preview: pv }; }
+  _brandGateCommit(opts, pv.cashNeeded);
   if (pv.recovery > 0) {
     b.budget.spent -= pv.recovery;
     brandLedgerPush(b, { type: '关停设备回收', amount: -pv.recovery, why: '「' + b.name + '」各店设备回收进这个牌子的账' });
@@ -4627,6 +4675,7 @@ function brandMergePreview(fromId, toId) {
   if (from.stage === 'closed' || from.stage === 'shelved') pv.reasons.push('「' + from.name + '」已经收起来了，没什么可并的。');
   if (to.stage === 'closed' || to.stage === 'shelved') pv.reasons.push('「' + to.name + '」已经收起来了，店并过去也没人管。');
   if (from.frozen) pv.reasons.push('「' + from.name + '」的钱先停住了，等评审结论再谈合并。');
+  if (to.frozen) pv.reasons.push('「' + to.name + '」的钱先停住了，等评审结论再谈合并，不能借合并把店并过去长大。');
   var fromStores = brandStoresRaw(from), toStores = brandStoresRaw(to);
   if (to.id !== 'main' && !toStores.length) pv.reasons.push('「' + to.name + '」还没开出店来，先让它站稳再接店。');
   pv.fromStoreCount = fromStores.length;
@@ -4664,6 +4713,7 @@ function brandMergePreview(fromId, toId) {
   pv.stanceCooldownLeft = _ms ? _ms.cooldownLeft : 0;
   pv.stanceAdaptDays = _ms ? _ms.adaptDays : 0;
   pv.stanceDiluted = _ms ? _ms.diluted : false;
+  pv.stanceTicketFactor = _ms ? _ms.ticketFactor : 1;
   var _stanceLine;
   if (!_ms) {
     var _fromStance = brandStanceOf(from);
@@ -4683,7 +4733,7 @@ function brandMergePreview(fromId, toId) {
       + (_ms.dupKey !== _ms.key
         ? '，「' + from.name + '」原先走' + _ms.dupLabel + '的那份好处随客人适应慢慢退掉'
         : '')
-      + '。来客与美誉的好处按两边店数摊到全部店上：眼下日常来客比寻常' + brandPctText(_ms.factorNow)
+      + '。来客、美誉与客人一单价钱的好处都按两边店数摊到全部店上：眼下日常来客比寻常' + brandPctText(_ms.factorNow)
       + (Math.abs(_ms.targetFactor - _ms.factorNow) >= 0.0005
         ? '，客人适应 ' + _ms.adaptDays + ' 天后走到比寻常' + brandPctText(_ms.targetFactor)
         : '，之后大体就这个数')
@@ -4707,10 +4757,14 @@ function brandMergePreview(fromId, toId) {
       + brandMoney(pv.fromCash) + ' 从集团现金补。',
     _stanceLine,
   ];
+  if (pv.fromCash >= 500000) {
+    pv.lines.push('从集团现金补的这笔不小，要先上会定下来（老板退居二线时要他亲手拍板），定不下来一分不动。');
+  }
   pv.ok = pv.reasons.length === 0;
   return pv;
 }
-function brandMergeBrand(fromId, toId) {
+function brandMergeBrand(fromId, toId, opts) {
+  opts = opts || {};
   var pv = brandMergePreview(fromId, toId);
   if (!pv.ok) return { ok: false, reason: pv.reasons.join(''), preview: pv };
   var from = pv.from, to = pv.to;
@@ -4723,8 +4777,14 @@ function brandMergeBrand(fromId, toId) {
     { type: '商标过户', amount: pv.trademarkFee, why: '「' + from.name + '」商标过户到「' + to.name + '」名下' },
   ].filter(function (x) { return x.amount > 0; });
   if (pv.licenseFee > 0) bill.push({ type: '授权合同换招牌', amount: pv.licenseFee, why: '「' + from.name + '」授权合同跟着换成「' + to.name + '」' });
+  /* 合并现金差额过大事门（v2.81，同定位口径）：满线先上会、
+   * 退居二线亲手拍板、近 30 天同类聚合，拆单绕不过去 */
+  var _fgMerge = _brandGateCash(opts, pv.fromCash,
+    '把「' + from.name + '」并进「' + to.name + '」这笔花费');
+  if (_fgMerge) { _fgMerge.preview = pv; return _fgMerge; }
   var paid = brandPayBill(from, bill, '把「' + from.name + '」并进「' + to.name + '」补款');
-  if (!paid.ok) return { ok: false, reason: paid.reason, preview: pv };
+  if (!paid.ok) { _brandGateRollback(opts, pv.fromCash); return { ok: false, reason: paid.reason, preview: pv }; }
+  _brandGateCommit(opts, pv.fromCash);
   /* 定位按预检同一口径留（v2.78），店换招牌前先算好：
    * 按「to」的打法走、好处按店数摊、等待取更严的。并进
    * 行无疆则按行无疆照旧走，原打法不带过去。 */
@@ -5293,7 +5353,7 @@ function brandLicenseView() {
   return {
     licenses: rows, totals: totals,
     candidateGeneration: candInfo.generation, candidateRefreshDay: candInfo.refreshDay,
-    lines: ['授权是把招牌借给别人用，店是对方自己开的、盈亏对方自己担，不算加盟店，分成也不进加盟的账；加盟是别人按集团的店型开店，两边分开记，不双计。']
+    lines: ['授权是把招牌借给别人用，店是对方自己开的、盈亏对方自己担，不算加盟店，分成也不进加盟的账；加盟是别人按集团的店型开店，两边分开记，不混在一本账里。']
       .concat(candInfo.lines),
   };
 }
@@ -6167,12 +6227,21 @@ function brandsCenterHome(el, B, d) {
             if (!brandsConfirm(frConfirm)) return;
             var frR = brandShutdownFranchiseDispose(id, frKey, frAct,
               { targetBrandId: frAct === 'transfer' ? frTransferId : frTargetId });
+            if (frR && !frR.ok && frR.needFounderConfirm
+                && brandsConfirm(frR.reason + '\n\n你确认亲手拍板处置这家加盟店吗？')) {
+              frR = brandShutdownFranchiseDispose(id, frKey, frAct,
+                { targetBrandId: frAct === 'transfer' ? frTransferId : frTargetId, founderConfirmed: true });
+            }
             done(frR, frR.ok ? '✔ ' + frItem.name + '的去处定好了' + (frR.remaining ? '，还剩 ' + frR.remaining + ' 家加盟店没处置。' : '，加盟店都处置完了，可以关停这个牌子了。') : '没能办成。');
           } else if (act === 'shutdown-brand') {
             var shutPv = brandShutdownPreview(id);
             if (!shutPv.ok) { say(shutPv.reasons.join('')); return; }
             if (!brandsConfirm(shutPv.lines.join('') + '关停了店就全关了，招牌停用。定吗？')) return;
             var shutR = brandShutdownBrand(id);
+            if (shutR && !shutR.ok && shutR.needFounderConfirm
+                && brandsConfirm(shutR.reason + '\n\n你确认亲手拍板关停这个牌子吗？')) {
+              shutR = brandShutdownBrand(id, { founderConfirmed: true });
+            }
             done(shutR, shutR.ok ? '「' + b.name + '」关停了，净花 ' + brandMoney(shutR.netCost) + '，商标留着。' : '没能办成。');
           } else if (act === 'merge-brand') {
             var targetSel = pick('[data-merge-target="' + id + '"]');
@@ -6182,6 +6251,10 @@ function brandsCenterHome(el, B, d) {
             if (!mergePv.ok) { say(mergePv.reasons.join('')); return; }
             if (!brandsConfirm(mergePv.lines.join('') + '定吗？')) return;
             var mergeR = brandMergeBrand(id, targetId);
+            if (mergeR && !mergeR.ok && mergeR.needFounderConfirm
+                && brandsConfirm(mergeR.reason + '\n\n你确认亲手拍板把这个牌子并过去吗？')) {
+              mergeR = brandMergeBrand(id, targetId, { founderConfirmed: true });
+            }
             done(mergeR, mergeR.ok ? '✔ 「' + b.name + '」并进「' + mergeR.to.name + '」了，现在 ' + mergeR.storeCount + ' 家店。' : '没能办成。');
           } else if (act === 'set-stance') {
             var stanceSel = pick('[data-brand-stance="' + id + '"]');

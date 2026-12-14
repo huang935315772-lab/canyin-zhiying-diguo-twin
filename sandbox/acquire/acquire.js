@@ -317,7 +317,7 @@ function acqEmit(type, payload) { try { if (typeof GAME !== 'undefined' && GAME 
 function acqState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.acquire : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       market: [], deals: [], bids: [], holdings: [], inbound: [],
       watch: {}, seq: 0, _day: -1,
@@ -1864,9 +1864,18 @@ function acqCloseKeep(deal, t) {
   var sameSnap = null;
   try {
     var bl0 = (GAME.state.brands && GAME.state.brands.list) || [];
+    /* 名字按 brands 同名合并的同一口径认（去空格/展示后缀），
+     * 免得接纳认了同名、快照却没留，失败回滚无从退起 */
+    var _norm = (typeof brandNormName === 'function')
+      ? brandNormName
+      : function (n) { return String(n || '').trim().replace(/\s+/g, '').replace(/（\d+\s*家店）$/, ''); };
     bl0.forEach(function (b) {
-      if (b && b.id !== 'main' && String(b.name || '').trim() === String(handover0.name || '').trim())
+      if (b && b.id !== 'main' && _norm(b.name) === _norm(handover0.name))
         sameSnap = { brand: b, stage: b.stage, bornDay: b.bornDay, storeIds: (b.storeIds || []).slice(),
+          /* 定位一并留快照（v2.81）：接纳时按店数摊薄，交割款
+           * 付不出要整份退回，不然失败一次摊薄一次、反复侵蚀 */
+          stance: b.stance ? JSON.parse(JSON.stringify(b.stance)) : null,
+          hadHandover: !!b.handover,
           hStoreCount: b.handover ? b.handover.storeCount : null,
           hKeyPeople: b.handover && Array.isArray(b.handover.keyPeople) ? b.handover.keyPeople.slice() : null,
           hReviewNote: b.handover ? b.handover.reviewNote : null,
@@ -1883,7 +1892,9 @@ function acqCloseKeep(deal, t) {
     try {
       if (acc.merged && sameSnap && sameSnap.brand === brand) {
         brand.stage = sameSnap.stage; brand.bornDay = sameSnap.bornDay; brand.storeIds = sameSnap.storeIds;
-        if (brand.handover) {
+        brand.stance = sameSnap.stance;
+        if (!sameSnap.hadHandover) brand.handover = null;
+        else if (brand.handover) {
           brand.handover.storeCount = sameSnap.hStoreCount;
           if (sameSnap.hKeyPeople) brand.handover.keyPeople = sameSnap.hKeyPeople;
           brand.handover.reviewNote = sameSnap.hReviewNote;
@@ -1894,6 +1905,7 @@ function acqCloseKeep(deal, t) {
         if (Array.isArray(bl)) for (var bi = bl.length - 1; bi >= 0; bi--) if (bl[bi] && bl[bi].id === brand.id) bl.splice(bi, 1);
       }
     } catch (e) {}
+    if (acc.merged) acqFeed('「' + t.name + '」交割款没付出去，这回没买成，原有牌子照旧、店也没并进来。');
     return pay;
   }
   acqDealLedger(deal, 'closing', restC, acqClosingLedgerNote(deal));

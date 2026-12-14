@@ -175,7 +175,7 @@ function platEvent(st, kind, text) { st.events.push({ day: platDay(), kind: kind
 function platformState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.platforms : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       channels: PLAT_IDS.map(function (id) {
         var p = PLAT_PROFILES[id];

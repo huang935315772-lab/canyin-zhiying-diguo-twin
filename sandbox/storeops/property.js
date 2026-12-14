@@ -250,7 +250,7 @@ function _propLog(kind, store, note) {
   var st = propState();
   st.seq++;
   st.log.push({ id: st.seq, day: propDay(), kind: kind, storeId: store ? store.id : null, note: note });
-  while (st.log.length > PROPERTY_PARAMS.logCap) st.log.shift();
+  if (st.log.length > PROPERTY_PARAMS.logCap) st.log.splice(0, st.log.length - PROPERTY_PARAMS.logCap); /* v2.81 超长一次截断 */
 }
 /* 读档恢复后调用：只补缺、不洗状态；日结水位对齐读档当天之前已结到的日子，
  * 读档前没结的租金不回头补扣（与装修完工补办不同，租金是流水不是状态翻转）。 */

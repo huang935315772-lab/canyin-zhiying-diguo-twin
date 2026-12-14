@@ -90,7 +90,7 @@ function creditEsc(s) { return String(s == null ? '' : s); }
 function creditState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.credit : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       ledger: [],        // 事实流水（唯一底账）：{ id, day, cat, kind, ref, amount?, days?, level, note }
       loanNotes: {},     // 信贷账户索引：{ [loanRef]: { src:'op385'|'old180'|'bank', takenDay, dueDay|null } }，金额永远读原台账

@@ -195,8 +195,20 @@ var STOREOPS_PARAMS = {
 };
 
 /* ================= 工具 ================= */
-function _soClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function _soClamp(v, lo, hi) {
+  /* NaN 兜底回中性/下限，绝不让 NaN 漏进客流系数与金额（v2.81 B8） */
+  if (typeof v !== 'number' || v !== v) v = (lo <= 0 && hi >= 0) ? 0 : lo;
+  return Math.max(lo, Math.min(hi, v));
+}
 function _soNum(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : dft; }
+function _soIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/* 档位白名单：原型键（__proto__/constructor/toString）不是档位（v2.81 B8） */
+function _soAnnivTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
+function _soBanquetTier(tier) { return (tier === 'half' || tier === 'full') ? tier : null; }
+/* 参与金额计算的座位封顶到设计上限，座位写坏不放大报价（v2.81 A6） */
+function _soSeatsCapped(store) {
+  return _soClamp(Math.floor(_soNum(store && store.seats, 0)), 0, STOREOPS_PARAMS.designSeatsMax);
+}
 function _soR2(v) { return Math.round(v * 100) / 100; }
 function storeOpsDay() {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time) return GAME.state.time.day; } catch (e) {}
@@ -253,20 +265,26 @@ function _soPeekState() {
 }
 function storeOpsState() {
   var st = _soPeekState();
-  if (!st) {
+  if (!_soIsObj(st)) { // 整域坏类型自愈重建，不原样返回字符串（v2.81 B2 同类）
     st = { seq: 0, log: [], _day: storeOpsDay() };
     try { GAME.state.storeops = st; } catch (e) {}
   }
-  if (typeof st.seq !== 'number') st.seq = 0;
+  if (typeof st.seq !== 'number' || !isFinite(st.seq) || st.seq < 0) st.seq = 0;
   if (!Array.isArray(st.log)) st.log = [];
-  if (typeof st._day !== 'number') st._day = storeOpsDay();
+  else if (st.log.some(function (l) { return !_soIsObj(l); })) {
+    st.log = st.log.filter(function (l) { return _soIsObj(l); });
+  }
+  if (st.log.length > STOREOPS_PARAMS.logCap) st.log.splice(0, st.log.length - STOREOPS_PARAMS.logCap);
+  if (typeof st._day !== 'number' || !isFinite(st._day)) st._day = storeOpsDay();
   return st;
 }
-function _soLog(kind, store, note) {
+/* dayOpt：跳天补结算时日志落在事情真正办完那天，不落快进终点（v2.81 B7） */
+function _soLog(kind, store, note, dayOpt) {
   var st = storeOpsState();
   st.seq++;
-  st.log.push({ id: st.seq, day: storeOpsDay(), kind: kind, storeId: store ? store.id : null, note: note });
-  while (st.log.length > STOREOPS_PARAMS.logCap) st.log.shift();
+  st.log.push({ id: st.seq, day: (typeof dayOpt === 'number' && isFinite(dayOpt)) ? dayOpt : storeOpsDay(),
+    kind: kind, storeId: store ? store.id : null, note: note });
+  if (st.log.length > STOREOPS_PARAMS.logCap) st.log.splice(0, st.log.length - STOREOPS_PARAMS.logCap); /* v2.81 超长一次截断，不逐条 shift */
 }
 /* 读档恢复后调用：补齐台账与每家店的装修/店长字段，日推进基线对齐今天。
  * 只补缺、不洗已有状态：施工中的店仍是施工中，交接中的仍在交接，
@@ -345,6 +363,22 @@ function storeRenoPlan(storeOrId) {
   if (_soStatus(store) !== '营业中') {
     plan.ok = false;
     plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再谈装修升级。';
+    return plan;
+  }
+  /* 订了团餐/办着店庆先办完再施工：包场那天散客受压的代价与客人
+   * 真来吃的前提都得成立，不能订完就关门躲掉（v2.81 A3） */
+  var banquetPending = _soBanquetPendingOf(store.id);
+  if (banquetPending) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetPending.eventDay) + '订了团餐包场，座位都留给团餐客人了，' +
+      '先把这单办完、结了款，再关门装修。';
+    return plan;
+  }
+  var annivPending = _soAnnivPendingOf(store.id);
+  if (annivPending) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆，' + _soDate(annivPending.endDay) + '才热闹完，' +
+      '先把这一场办好，再关门装修。';
     return plan;
   }
   if (plan.lastDoneDay != null && day - plan.lastDoneDay < P.renoCooldownDays) {
@@ -564,6 +598,20 @@ function storeDesignPlan(storeOrId, sel) {
   if (_soStatus(store) !== '营业中') {
     plan.ok = false;
     plan.reason = '这家店眼下是「' + _soStatus(store) + '」，先把店恢复营业、稳下来，再设计新样子。';
+    return plan;
+  }
+  var banquetPending2 = _soBanquetPendingOf(store.id);
+  if (banquetPending2) {
+    plan.ok = false;
+    plan.reason = '这家店' + _soDate(banquetPending2.eventDay) + '订了团餐包场，座位都留给团餐客人了，' +
+      '先把这单办完、结了款，再动工改样子。';
+    return plan;
+  }
+  var annivPending2 = _soAnnivPendingOf(store.id);
+  if (annivPending2) {
+    plan.ok = false;
+    plan.reason = '这家店正办着店庆，' + _soDate(annivPending2.endDay) + '才热闹完，' +
+      '先把这一场办好，再动工改样子。';
     return plan;
   }
   if (lastDoneDay != null && day - lastDoneDay < P.renoCooldownDays) {
@@ -875,7 +923,7 @@ function storeMgrChange(storeId, empId, opts) {
     fromEmpId: fate.emp ? fate.emp.id : null, toEmpId: emp.id,
     fee: P.mgrChangeFee, fate: fate.fate,
   });
-  while (store.mgrHistory.length > P.mgrHistoryCap) store.mgrHistory.shift();
+  if (store.mgrHistory.length > P.mgrHistoryCap) store.mgrHistory.splice(0, store.mgrHistory.length - P.mgrHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
   store.mgr = emp.name;
   store.mgrEmpId = emp.id;
   store.mgrSinceDay = day;
@@ -942,7 +990,7 @@ function storeOpsTrafficFactor(storeOrId, day) {
   var P = STOREOPS_PARAMS;
   var store = _soResolveStore(storeOrId);
   if (!store) return 1;
-  var d = (typeof day === 'number') ? day : storeOpsDay();
+  var d = (typeof day === 'number' && isFinite(day)) ? day : storeOpsDay();
   if (_soRenoing(store)) return 0;
   var f = 1;
   /* v2.38 设计店面：半停业施工来客打五五折；已完工的新样子按定位/配比/
@@ -984,7 +1032,8 @@ function storeOpsTrafficFactor(storeOrId, day) {
   var reno = store.reno;
   if (reno && reno.status === '已完工' && typeof reno.doneDay === 'number' &&
       d >= reno.doneDay && d < reno.doneDay + P.renoBoostDays) f *= P.renoBoostFactor;
-  return _soR2(f * 10000) / 10000;
+  var out = _soR2(f * 10000) / 10000;
+  return (typeof out === 'number' && isFinite(out) && out >= 0) ? out : 1; // NaN 绝不进客流（v2.81 B8）
 }
 function _soCompleteReno(store, day) {
   var P = STOREOPS_PARAMS;
@@ -1461,10 +1510,16 @@ function _soAnnivPeek() {
   return (st && st.anniv && typeof st.anniv === 'object') ? st.anniv : null;
 }
 function _soAnnivRecOk(rec) {
-  return !!(rec && typeof rec === 'object' && rec.storeId != null &&
-    STOREOPS_PARAMS.annivTiers[rec.tier] &&
+  return !!(_soIsObj(rec) && rec.storeId != null && _soAnnivTier(rec.tier) &&
     typeof rec.startDay === 'number' && isFinite(rec.startDay) &&
     typeof rec.endDay === 'number' && isFinite(rec.endDay) && rec.endDay >= rec.startDay);
+}
+/* 未结算的店庆记录（装修/设计预检互斥用，只读不建档） */
+function _soAnnivPendingOf(storeId) {
+  var a = _soAnnivPeek();
+  if (!a || !_soIsObj(a.active)) return null;
+  var rec = a.active[String(storeId)];
+  return _soAnnivRecOk(rec) ? rec : null;
 }
 /* 洗净店庆状态（会写回）：坏记录丢弃、数值钳制、历史有界；
  * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
@@ -1492,14 +1547,26 @@ function _soAnnivClean(prune) {
     if (!_soAnnivRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
       delete a.active[k]; return;
     }
-    rec.traffic = _soClamp(_soNum(rec.traffic, P.annivTiers[rec.tier].traffic), 1, P.annivTrafficCap);
-    rec.cost = Math.max(0, _soNum(rec.cost, 0));
+    var t = P.annivTiers[rec.tier];
+    /* 时长与花费按档位/座位复算：改坏的 endDay 不能热闹十年、
+     * 改坏的 cost 不能冒充真花过（v2.81 A6） */
+    rec.startDay = Math.floor(rec.startDay);
+    rec.endDay = rec.startDay + t.days - 1;
+    rec.traffic = _soClamp(_soNum(rec.traffic, t.traffic), 1, P.annivTrafficCap);
+    var store = _soStoreById(rec.storeId);
+    rec.cost = store ? _soAnnivCost(store, rec.tier)
+      : _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
+          Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.annivCostRound) * P.annivCostRound);
     rec.baselineRev = Math.max(0, _soNum(rec.baselineRev, 0));
-    rec.revSum = Math.max(0, _soNum(rec.revSum, 0));
-    rec.revDays = _soClamp(Math.floor(_soNum(rec.revDays, 0)), 0, P.annivTiers[rec.tier].days);
-    if (typeof rec.lastRevDay !== 'number') rec.lastRevDay = rec.startDay;
-    if (typeof rec.satThrough !== 'number') rec.satThrough = rec.startDay - 1;
-    rec.satThrough = _soClamp(rec.satThrough, rec.startDay - 1, rec.endDay);
+    rec.revDays = _soClamp(Math.floor(_soNum(rec.revDays, 0)), 0,
+      Math.min(t.days, Math.max(0, storeOpsDay() - rec.startDay)));
+    rec.revSum = rec.revDays > 0 ? Math.max(0, _soNum(rec.revSum, 0)) : 0;
+    if (typeof rec.lastRevDay !== 'number' || !isFinite(rec.lastRevDay)) {
+      rec.lastRevDay = rec.startDay + rec.revDays;
+    }
+    rec.lastRevDay = _soClamp(Math.floor(rec.lastRevDay), rec.startDay, rec.endDay + 1);
+    if (typeof rec.satThrough !== 'number' || !isFinite(rec.satThrough)) rec.satThrough = rec.startDay - 1;
+    rec.satThrough = _soClamp(Math.floor(rec.satThrough), rec.startDay - 1, rec.endDay);
   });
   /* 同时在办的店数有界：残缺档塞再多也只留开办最早的几家 */
   var keys = Object.keys(a.active);
@@ -1518,7 +1585,7 @@ function _soAnnivClean(prune) {
     lk.slice(0, lk.length - 200).forEach(function (k) { delete a.lastStart[k]; });
   }
   a.history = a.history.filter(function (h) { return h && typeof h === 'object'; });
-  while (a.history.length > P.annivHistoryCap) a.history.shift();
+  if (a.history.length > P.annivHistoryCap) a.history.splice(0, a.history.length - P.annivHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
   return a;
 }
 function _soAnnivState() { return _soAnnivClean(false); }
@@ -1544,9 +1611,10 @@ function _soAnnivApplySat(storeId, drop) {
   return crew.length;
 }
 function _soAnnivCost(store, tier) {
-  var P = STOREOPS_PARAMS, t = P.annivTiers[tier];
-  var seats = Math.max(0, _soNum(store && store.seats, 0));
-  return Math.ceil((t.base + seats * t.perSeat) / P.annivCostRound) * P.annivCostRound;
+  var P = STOREOPS_PARAMS;
+  if (!_soAnnivTier(tier)) return 0;
+  var t = P.annivTiers[tier];
+  return Math.ceil((t.base + _soSeatsCapped(store) * t.perSeat) / P.annivCostRound) * P.annivCostRound;
 }
 /* 眼下正办着店庆的店数（只读，不建档）：过期的记录不占名额。 */
 function _soAnnivActiveCount(day) {
@@ -1580,7 +1648,7 @@ function storeAnnivPlan(storeOrId, tier) {
   var P = STOREOPS_PARAMS;
   var store = _soResolveStore(storeOrId);
   var day = storeOpsDay();
-  var t = P.annivTiers[tier];
+  var t = _soAnnivTier(tier) ? P.annivTiers[tier] : null;
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
   if (!t) {
     return { ok: false, reason: '先定个办法：简单办还是热闹办。', day: day,
@@ -1702,26 +1770,30 @@ function _soAnnivTick(day) {
       _soAnnivApplySat(rec.storeId, t.satDropPerDay * (satTo - rec.satThrough));
       rec.satThrough = satTo;
     }
-    /* 真实营收：热闹日子里每天记一笔店里当天的营收（至多记满天数） */
-    if (store && day > rec.lastRevDay && rec.revDays < t.days) {
-      rec.revSum += Math.max(0, _soNum(store.revenue, 0));
-      rec.revDays++;
-      rec.lastRevDay = day;
+    /* 真实营收：热闹日子里每天记一笔（至多记满天数）。跳天一次
+     * 补齐缺的采样天数，revDays 与逐日一致，不因快进少采（v2.81 B7） */
+    var targetRevDays = _soClamp(day - rec.startDay, 0, t.days);
+    if (store && targetRevDays > rec.revDays) {
+      rec.revSum += Math.max(0, _soNum(store.revenue, 0)) * (targetRevDays - rec.revDays);
+      rec.revDays = targetRevDays;
+      rec.lastRevDay = rec.startDay + rec.revDays;
     }
     if (day <= rec.endDay) return;
-    /* 收场：先翻状态摘下在办记录，再给口碑，防重复结算 */
+    /* 收场：先翻状态摘下在办记录，再给口碑，防重复结算。
+     * 办完日固定为热闹完次日，跳天不落快进终点（v2.81 B7） */
     delete a.active[k];
+    var doneDay = rec.endDay + 1;
     var avgRev = rec.revDays > 0 ? rec.revSum / rec.revDays : 0;
     var uplift = (rec.baselineRev > 0 && rec.revDays > 0) ? (avgRev / rec.baselineRev - 1) : 0;
     var repDelta = Math.round(_soClamp(uplift * P.annivRepPerUplift, 0, P.annivRepCap) * 100) / 100;
     var hist = {
       id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
-      startDay: rec.startDay, endDay: rec.endDay, doneDay: day, cost: rec.cost,
+      startDay: rec.startDay, endDay: rec.endDay, doneDay: doneDay, cost: rec.cost,
       baselineRev: rec.baselineRev, avgRev: Math.round(avgRev), revDays: rec.revDays,
       repDelta: repDelta,
     };
     a.history.push(hist);
-    while (a.history.length > P.annivHistoryCap) a.history.shift();
+    if (a.history.length > P.annivHistoryCap) a.history.splice(0, a.history.length - P.annivHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
     if (repDelta > 0) {
       try {
         if (typeof custAddImpulse === 'function') custAddImpulse(rec.storeId, null, repDelta, null, 'anniv');
@@ -1736,7 +1808,7 @@ function _soAnnivTick(day) {
       (repDelta > 0
         ? '这几天生意比办之前旺，客人记着这份热闹，往后口碑好一点；店里人忙了几天，慢慢缓回来。'
         : '这几天生意没比平常旺多少，热闹过后照常经营；店里人忙了几天，慢慢缓回来。');
-    _soLog('annivDone', store || { id: rec.storeId, name: name }, note);
+    _soLog('annivDone', store || { id: rec.storeId, name: name }, note, doneDay);
     _soFeed(note);
     _soEmit('annivDone', store || { id: rec.storeId });
     done.push(rec.storeId);
@@ -1794,10 +1866,16 @@ function _soBanquetPeek() {
   return (st && st.banquet && typeof st.banquet === 'object') ? st.banquet : null;
 }
 function _soBanquetRecOk(rec) {
-  return !!(rec && typeof rec === 'object' && rec.storeId != null &&
-    STOREOPS_PARAMS.banquetTiers[rec.tier] &&
+  return !!(_soIsObj(rec) && rec.storeId != null && _soBanquetTier(rec.tier) &&
     typeof rec.bookDay === 'number' && isFinite(rec.bookDay) &&
     typeof rec.eventDay === 'number' && isFinite(rec.eventDay) && rec.eventDay >= rec.bookDay);
+}
+/* 未结算的团餐记录（装修/设计预检互斥用，只读不建档） */
+function _soBanquetPendingOf(storeId) {
+  var b = _soBanquetPeek();
+  if (!b || !_soIsObj(b.active)) return null;
+  var rec = b.active[String(storeId)];
+  return _soBanquetRecOk(rec) ? rec : null;
 }
 /* 洗净团餐状态（会写回）：坏记录丢弃、数值钳制、历史有界；
  * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
@@ -1826,11 +1904,28 @@ function _soBanquetClean(prune) {
       delete b.active[k]; return;
     }
     var t = P.banquetTiers[rec.tier];
+    /* 包场日、人数、团餐款、备菜钱按档位/座位复算：改坏的
+     * revenue 不能直接变现金、eventDay 不能拖到十年后（v2.81 A6） */
+    rec.bookDay = Math.floor(rec.bookDay);
+    rec.eventDay = rec.bookDay + P.banquetLeadDays;
     rec.walkin = _soClamp(_soNum(rec.walkin, t.walkin), P.banquetWalkinFloor, 1);
-    rec.cost = Math.max(0, _soNum(rec.cost, 0));
-    rec.revenue = Math.max(0, _soNum(rec.revenue, 0));
-    rec.guests = Math.max(0, Math.floor(_soNum(rec.guests, 0)));
+    var store = _soStoreById(rec.storeId);
+    if (store) {
+      rec.guests = _soBanquetGuests(store, rec.tier);
+      rec.revenue = rec.guests * t.perGuest;
+      rec.cost = _soBanquetCost(store, rec.tier);
+    } else {
+      rec.guests = _soClamp(Math.floor(_soNum(rec.guests, 0)), 0,
+        Math.floor(P.designSeatsMax * t.occupyPct / 100));
+      rec.revenue = _soClamp(Math.max(0, _soNum(rec.revenue, 0)), 0, rec.guests * t.perGuest);
+      rec.cost = _soClamp(Math.max(0, _soNum(rec.cost, 0)), 0,
+        Math.ceil((t.base + P.designSeatsMax * t.perSeat) / P.banquetCostRound) * P.banquetCostRound);
+    }
     rec.satApplied = !!rec.satApplied;
+    /* 旧档记录没有 served 键：已过包场日处理过的按真办了算，不误取消 */
+    rec.served = (rec.served === undefined && rec.satApplied && !rec.cancelled)
+      ? true : !!rec.served;
+    rec.cancelled = !!rec.cancelled;
   });
   /* 同时在订的单数有界：残缺档塞再多也只留预订最早的几单 */
   var keys = Object.keys(b.active);
@@ -1849,24 +1944,27 @@ function _soBanquetClean(prune) {
     lk.slice(0, lk.length - 200).forEach(function (k) { delete b.lastBook[k]; });
   }
   b.history = b.history.filter(function (h) { return h && typeof h === 'object'; });
-  while (b.history.length > P.banquetHistoryCap) b.history.shift();
+  if (b.history.length > P.banquetHistoryCap) b.history.splice(0, b.history.length - P.banquetHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
   return b;
 }
 function _soBanquetState() { return _soBanquetClean(false); }
 function _soBanquetGuests(store, tier) {
+  if (!_soBanquetTier(tier)) return 0;
   var t = STOREOPS_PARAMS.banquetTiers[tier];
-  var seats = Math.max(0, _soNum(store && store.seats, 0));
-  return Math.floor(seats * t.occupyPct / 100);
+  return Math.floor(_soSeatsCapped(store) * t.occupyPct / 100);
 }
 function _soBanquetCost(store, tier) {
-  var P = STOREOPS_PARAMS, t = P.banquetTiers[tier];
-  var seats = Math.max(0, _soNum(store && store.seats, 0));
-  return Math.ceil((t.base + seats * t.perSeat) / P.banquetCostRound) * P.banquetCostRound;
+  var P = STOREOPS_PARAMS;
+  if (!_soBanquetTier(tier)) return 0;
+  var t = P.banquetTiers[tier];
+  return Math.ceil((t.base + _soSeatsCapped(store) * t.perSeat) / P.banquetCostRound) * P.banquetCostRound;
 }
 /* 办完口碑看店里状态：健康 75 分为界，高了客人记着好、低了
  * 容易砸口碑，整店包场记性更深，封顶 ±1 分。 */
 function _soBanquetRepDelta(store, tier) {
-  var P = STOREOPS_PARAMS, t = P.banquetTiers[tier];
+  var P = STOREOPS_PARAMS;
+  if (!_soBanquetTier(tier)) return 0;
+  var t = P.banquetTiers[tier];
   var health = _soNum(store && store.health, 75);
   var raw = _soClamp((health - 75) / 25, -1, 1) * t.repScale;
   return Math.round(_soClamp(raw, -P.banquetRepCap, P.banquetRepCap) * 100) / 100;
@@ -1913,7 +2011,7 @@ function storeBanquetPlan(storeOrId, tier) {
   var P = STOREOPS_PARAMS;
   var store = _soResolveStore(storeOrId);
   var day = storeOpsDay();
-  var t = P.banquetTiers[tier];
+  var t = _soBanquetTier(tier) ? P.banquetTiers[tier] : null;
   if (!store) return { ok: false, reason: '没找到这家店，先刷新门店列表再看。', day: day, tier: tier || '' };
   if (!t) {
     return { ok: false, reason: '先定个接法：半场包场还是整店包场。', day: day,
@@ -2004,7 +2102,7 @@ function storeBanquetStart(storeOrId, tier) {
     id: b.seq, storeId: store.id, tier: plan.tier, status: '已订',
     bookDay: plan.day, eventDay: plan.eventDay, cost: plan.cost,
     guests: plan.guests, revenue: plan.revenue, walkin: plan.walkin,
-    satApplied: false,
+    satApplied: false, served: false, cancelled: false,
   };
   b.active[String(store.id)] = rec;
   b.lastBook[String(store.id)] = plan.day;
@@ -2031,28 +2129,47 @@ function _soBanquetTick(day) {
     if (day < rec.eventDay) return;
     var store = _soStoreById(rec.storeId);
     if (!rec.satApplied) {
-      var crew = _soAnnivCrew(rec.storeId);
-      crew.forEach(function (e) {
-        e.satisfaction = _soClamp(Math.round((e.satisfaction - t.satDrop) * 10) / 10,
-          P.banquetSatMin, P.banquetSatMax);
-      });
+      /* 包场日复核门店还在、还开着门接待：店没了/停业/施工中
+       * 客人根本吃不上，这单取消、备菜钱退回，不全额到账（v2.81 A3） */
+      var canServe = !!store && _soStatus(store) === '营业中' &&
+        !_soRenoing(store) && !store.designProject;
+      if (canServe) {
+        rec.served = true;
+        var crew = _soAnnivCrew(rec.storeId);
+        crew.forEach(function (e) {
+          e.satisfaction = _soClamp(Math.round((e.satisfaction - t.satDrop) * 10) / 10,
+            P.banquetSatMin, P.banquetSatMax);
+        });
+      } else {
+        rec.cancelled = true;
+      }
       rec.satApplied = true;
     }
     if (day <= rec.eventDay) return;
-    /* 收场：先翻状态摘下在订记录，再到账给口碑，防重复结算 */
+    /* 收场：先翻状态摘下在订记录，再到账/退款给口碑，防重复结算。
+     * 办完日固定为包场次日，跳天不落快进终点（v2.81 B7） */
     delete b.active[k];
-    var repDelta = store ? _soBanquetRepDelta(store, rec.tier) : 0;
+    var doneDay = rec.eventDay + 1;
+    var cancelled = !!rec.cancelled || !rec.served;
+    var repDelta = (!cancelled && store) ? _soBanquetRepDelta(store, rec.tier) : 0;
     var hist = {
-      id: rec.id, storeId: rec.storeId, tier: rec.tier, status: '已办完',
-      bookDay: rec.bookDay, eventDay: rec.eventDay, doneDay: day,
-      cost: rec.cost, guests: rec.guests, revenue: rec.revenue, repDelta: repDelta,
+      id: rec.id, storeId: rec.storeId, tier: rec.tier,
+      status: cancelled ? '已取消' : '已办完',
+      bookDay: rec.bookDay, eventDay: rec.eventDay, doneDay: doneDay,
+      cost: rec.cost, guests: rec.guests,
+      revenue: cancelled ? 0 : rec.revenue,
+      refund: cancelled ? rec.cost : 0, repDelta: repDelta,
     };
     b.history.push(hist);
-    while (b.history.length > P.banquetHistoryCap) b.history.shift();
+    if (b.history.length > P.banquetHistoryCap) b.history.splice(0, b.history.length - P.banquetHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
     try {
       if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money &&
-          typeof GAME.mut.money.earn === 'function' && rec.revenue > 0) {
-        GAME.mut.money.earn(rec.revenue, ((store && store.name) || '门店') + '团餐包场款（' + t.name + '）');
+          typeof GAME.mut.money.earn === 'function') {
+        if (cancelled && rec.cost > 0) {
+          GAME.mut.money.earn(rec.cost, ((store && store.name) || '门店') + '团餐包场取消退备菜钱（' + t.name + '）');
+        } else if (!cancelled && rec.revenue > 0) {
+          GAME.mut.money.earn(rec.revenue, ((store && store.name) || '门店') + '团餐包场款（' + t.name + '）');
+        }
       }
     } catch (e) {}
     if (repDelta !== 0) {
@@ -2065,14 +2182,17 @@ function _soBanquetTick(day) {
       } catch (e) {}
     }
     var name = (store && store.name) || '门店';
-    var note = name + '的团餐包场办完了（' + t.name + '，' + rec.guests + ' 位客人），团餐款 ' +
-      _soMoney(rec.revenue) + ' 已到账，备菜花了 ' + _soMoney(rec.cost) + '。' +
-      (repDelta > 0
-        ? '客人吃得满意，往后口碑好一点；店里人忙了一天，慢慢缓回来。'
-        : repDelta < 0
-          ? '店里状态没跟上，客人有些不满意，往后口碑受一点影响；先把店里稳下来再接大单。'
-          : '客人吃完照常散了；店里人忙了一天，慢慢缓回来。');
-    _soLog('banquetDone', store || { id: rec.storeId, name: name }, note);
+    var note = cancelled
+      ? name + '的团餐包场没办成（' + t.name + '）：包场那天店里没开门接待客人，' +
+        '团餐款不收，备菜钱 ' + _soMoney(rec.cost) + ' 已退回。'
+      : name + '的团餐包场办完了（' + t.name + '，' + rec.guests + ' 位客人），团餐款 ' +
+        _soMoney(rec.revenue) + ' 已到账，备菜花了 ' + _soMoney(rec.cost) + '。' +
+        (repDelta > 0
+          ? '客人吃得满意，往后口碑好一点；店里人忙了一天，慢慢缓回来。'
+          : repDelta < 0
+            ? '店里状态没跟上，客人有些不满意，往后口碑受一点影响；先把店里稳下来再接大单。'
+            : '客人吃完照常散了；店里人忙了一天，慢慢缓回来。');
+    _soLog('banquetDone', store || { id: rec.storeId, name: name }, note, doneDay);
     _soFeed(note);
     _soEmit('banquetDone', store || { id: rec.storeId });
     done.push(rec.storeId);
@@ -2493,7 +2613,7 @@ function _soSetGrade(d, store, grade, day, via) {
     d.grades[String(store.id)] = rec;
   } else {
     rec.history.push({ day: day, from: rec.grade, to: grade, via: via });
-    while (rec.history.length > 20) rec.history.shift();
+    if (rec.history.length > 20) rec.history.splice(0, rec.history.length - 20); /* v2.81 超长一次截断，不逐条 shift */
     rec.grade = grade; rec.sinceDay = day; rec.lastChangeDay = day; rec.warning = null;
     /* 月费节奏不因换级重排：已排好的 nextFeeDay 照旧，到期按新等级收。 */
     if (typeof rec.nextFeeDay !== 'number') rec.nextFeeDay = day + 30;
@@ -2909,7 +3029,7 @@ function opsHoldMeeting(kind, opts) {
     '会上定了 ' + built.resolutions.length + ' 件事：' +
     built.resolutions.map(function (r) { return r.text + '（' + _soDate(r.dueDay) + '前）'; }).join('；') + '。';
   d.meetings.push(m);
-  while (d.meetings.length > P.deepMeetingCap) d.meetings.shift();
+  if (d.meetings.length > P.deepMeetingCap) d.meetings.splice(0, d.meetings.length - P.deepMeetingCap); /* v2.81 超长一次截断，不逐条 shift */
   d.lastMeetingDay[kind] = day;
   _soLog('meeting', null, m.minutes); _soFeed(m.minutes); _soEmit('meeting', null);
   return { ok: true, meeting: m, cost: cost, note: m.minutes };

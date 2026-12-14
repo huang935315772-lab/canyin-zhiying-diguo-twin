@@ -1612,6 +1612,19 @@ function _scfTrustAutoDividends(s, day) {
 function scfTrustMemberLeave(name) {
   var peek = _scfPeek();
   if (!peek || !peek.trust) return { ok: false, reason: '员工持股信托还没设立。' };
+  if (!peek.trust.members.some(function (m) { return m.name === name; })) {
+    return { ok: false, reason: '信托名单里没有这个人。' };
+  }
+  /* v2.81 补办口硬校验：还在职的人不能被移出信托——这颗钮只补办
+   * 已经离职、份额还挂着没回池的那笔（日界本会自动清）。在职
+   * 名单读不到时一律先不办、明说，不乱清人（与日界同一口径）。 */
+  var names281 = _scfEmployees();
+  if (!names281) {
+    return { ok: false, reason: '在职名单眼下对不上，先不办' + name + '的离职回池，免得把还在职的人份额误清掉。' };
+  }
+  if (names281.indexOf(name) >= 0) {
+    return { ok: false, reason: name + '还在职，不能把他的信托份额清回池里。等他真离职了，份额再回池。' };
+  }
   var s = _scfEnsure();
   var t = s.trust;
   for (var i = 0; i < t.members.length; i++) {
@@ -1742,12 +1755,15 @@ function scfinanceOverview() {
     });
     ov.guaranteesActiveYuan = _scfGuaranteesActive(s);
     if (s.trust) {
+      var emp281 = _scfEmployees(); /* v2.81 在职名单只读一次 */
       ov.trust = { setupDay: s.trust.setupDay, monthlyYuan: s.trust.monthlyYuan,
         sharePct: s.trust.sharePct, poolYuan: s.trust.poolYuan,
         totalAccruedYuan: s.trust.totalAccrued, totalDividendInYuan: s.trust.totalDividendIn,
         totalPaidOutYuan: s.trust.totalPaidOut, memberCount: s.trust.members.length,
         members: s.trust.members.map(function (m) {
-          return { name: m.name, units: m.units, paidTotalYuan: m.paidTotal };
+          return { name: m.name, units: m.units, paidTotalYuan: m.paidTotal,
+            /* v2.81 只读现算、不落键：还在不在职（名单读不到为 null） */
+            employed: emp281 ? emp281.indexOf(m.name) >= 0 : null };
         }),
         unallocatedUnits: s.trust.unallocatedUnits, leftCount: s.trust.leftCount,
         autoDividendNote: '公司一分红，信托按 ' + s.trust.sharePct +
@@ -1862,6 +1878,37 @@ function scfinanceHTML() {
         ? '；眼下还有 ' + t.pendingDividendCount + ' 笔分红（共 ' + _scfMoney(t.pendingDividendTotalYuan) +
           '）信托那份还没发到，现金宽裕了自动补发'
         : '') + '。</p>';
+    /* v2.81 信托成员名单摆上卡：姓名/份额/已分到手。在职的只显示；
+     * 已经离职、份额还没回池的才有补办钮——这不是踢人钮。份额回池
+     * 后记为未分配，往后分红只分给还在职的人，每人那份随之变厚，
+     * 未分配的那截留池里不发。 */
+    if (t.members && t.members.length) {
+      /* 待补办的排前面摆；名单封顶 12 行，免得整卡被名单占满 */
+      var shownTrust = t.members.filter(function (m) { return m.employed === false; })
+        .concat(t.members.filter(function (m) { return m.employed !== false; }))
+        .slice(0, 12);
+      h += '<ul>';
+      shownTrust.forEach(function (m) {
+        h += '<li>' + _scfEsc(m.name) + ' 持有 ' + m.units + ' 份，已分到手 ' +
+          _scfMoney(m.paidTotalYuan);
+        if (m.employed === false) {
+          h += '。已离职，份额待回池：每天自动办，也可以现在补办；' +
+            '回池后往后分红只分给还在职的人。 ' +
+            '<button onclick="scfTrustMemberLeaveUI(\'' + _scfJsStr(m.name) +
+            '\')">办理离职回池</button>';
+        } else if (m.employed === null) {
+          h += '。在职名单眼下对不上，先不办离职回池。';
+        } else {
+          h += '，在职持有。';
+        }
+        h += '</li>';
+      });
+      h += '</ul>';
+      if (t.members.length > shownTrust.length) {
+        h += '<p>名单里还有 ' + (t.members.length - shownTrust.length) +
+          ' 人没摆出来，要办离职回池的都排在前面了。</p>';
+      }
+    }
     if (ov.dividendSourceReadable) {
       h += '<p><button onclick="scfTrustDividendUI(1000000)">补记一笔公司分红 ¥1,000,000，信托那份进池分配</button></p>';
     } else if (ov.dividendRecordsReadable) {
@@ -1883,6 +1930,24 @@ function scfinanceHTML() {
   }
   h += '</div>';
   return h;
+}
+
+/* v2.81 信托离职回池补办钮的回话：先确认、办完把结果说给老板听，
+ * 办不成也明说原因（在职拒绝、名单对不上都在这里露面，不静默）。 */
+function scfTrustMemberLeaveUI(name) {
+  try {
+    if (typeof confirm === 'function' &&
+        !confirm('办理' + name + '的离职回池吗？他在信托里的份额回到池里，往后分红不再算他那份。')) {
+      return { ok: false, reason: '先不办。' };
+    }
+  } catch (e) {}
+  var r = null;
+  try { r = GAME.mut.scfinance.trustMemberLeave(name); } catch (e) { r = null; }
+  if (!r) r = { ok: false, reason: '这笔回池眼下办不了，回头再试。' };
+  try {
+    if (typeof toastMsg === 'function') toastMsg(r.ok ? r.text : r.reason);
+  } catch (e) {}
+  return r;
 }
 
 /* ---------------- sel / mut 薄注册 ---------------- */

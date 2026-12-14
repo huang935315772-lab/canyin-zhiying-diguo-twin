@@ -219,7 +219,7 @@
       if (last && last.day === day) last.score = score;          /* 同日重记只更新 */
       else if (!last || day > last.day) arr.push({ day: day, score: score });
       else return;                                               /* 不往过去补编 */
-      while (arr.length > HIST_CAP) arr.shift();
+      if (arr.length > HIST_CAP) arr.splice(0, arr.length - HIST_CAP); /* v2.81 超长一次截断 */
     });
     return d.streetHist;
   }
@@ -737,7 +737,7 @@
   var TREND_MARK = { up: '↑', down: '↓', flat: '→' };
   function overviewHTML(o) {
     var ov = dynOverview(o);
-    var html = '<div class="dyn-overview"><h4>城市五动态' +
+    var html = '<div class="dyn-overview"><h4>城里今天的样子' +
       (ov.festival ? ' · ' + esc(ov.festival) + '期间' : '') + '</h4>';
     html += ov.items.map(function (it) {
       return '<p><b>' + esc(it.name) + '</b> ' + it.level + ' ' + TREND_MARK[it.trend] + ' ' +

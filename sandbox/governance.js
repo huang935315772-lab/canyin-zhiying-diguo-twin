@@ -1330,9 +1330,11 @@ function governanceMajorLineReview() {
  * 都能测；真存的那支才碰存文件的本事。 */
 function _gvCsvCell(text) {
   var s = String(text == null ? '' : text);
-  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
-   * 文字看、不当公式算；数字本身（含负数）照旧。 */
-  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  /* 文字格以 = + - @ | % 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；前导空白/全角空格/BOM 后跟公式符
+   * 同样防（表格软件会先剥空白再认公式）；数字本身照旧。 */
+  if (typeof text === 'string' &&
+      /^[\s\u3000\ufeff]*[=+\-@|%]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function _gvReviewExportHeader() {

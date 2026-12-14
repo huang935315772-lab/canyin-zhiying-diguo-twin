@@ -142,9 +142,9 @@ const SIM2 = {
       seqNext: s2.seqNext
     };
     s2.snapshots.push(snap);
-    while (s2.snapshots.length > 5) s2.snapshots.shift();
+    if (s2.snapshots.length > 5) s2.snapshots.splice(0, s2.snapshots.length - 5); /* v2.81 超长一次截断 */
     s2.snapMarks.push(snap.day);
-    while (s2.snapMarks.length > 5) s2.snapMarks.shift();
+    if (s2.snapMarks.length > 5) s2.snapMarks.splice(0, s2.snapMarks.length - 5); /* v2.81 超长一次截断 */
     return snap;
   },
 

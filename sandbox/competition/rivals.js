@@ -409,7 +409,7 @@ function _rivalCoMomentumLabel(brand) {
 function rivalState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.rivals : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = rivalSeed(_rivalNowDay());
     try { GAME.state.rivals = st; } catch (e) {}
     rivalRecomputePressure(st, _rivalNowDay());

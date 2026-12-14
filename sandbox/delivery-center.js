@@ -266,6 +266,10 @@ function dlvDeskFlags(o) {
     canDispatch: o.state === 'ready' && o.type !== 'pickup',
     canCompensate: !compensated && trouble,
     canApologize: !o._complaint && trouble,
+    /* v2.81 提前认账升级：已超预计、还没自动超时（超预计 10 分钟）
+     * 的在途单才有这颗钮；自动超时后补偿已记，不再给钮防重复赔。 */
+    canEscalateTimeout: active && !o._timeoutFlag && overdue,
+    elapsedMin: elapsed,
   };
 }
 /* 处置队列：超时单最上面（超得越久越靠前），然后异常与出餐慢的单，
@@ -486,6 +490,7 @@ function dlvDeskButtonsHTML(o) {
   if (f.urgeKind === 'rider') btns.push('<button class="actBtn" data-desk-urge="' + o.id + '"' + (f.canUrge ? '' : ' disabled') + '>' + (f.cooldownLeft > 0 ? '刚催过 · ' + f.cooldownLeft + ' 分钟后再催' : '催骑手 ¥' + DLV_URGE.riderFee) + '</button>');
   if (f.canDispatch) btns.push('<button class="actBtn" data-desk-dispatch="' + o.id + '">派骑手</button>');
   if (f.canReassign) btns.push('<button class="actBtn blue" data-desk-reassign="' + o.id + '">改派</button>');
+  if (f.canEscalateTimeout) btns.push('<button class="actBtn" data-desk-escalate="' + o.id + '" title="已经超了预计送达。现在提前认账补顾客 ¥10，顾客气消一些，签收评分少扣一分；等自动超时就没这个好处">升级处理 · 补偿顾客 ¥10</button>');
   if (f.canApologize) btns.push('<button class="actBtn blue" data-desk-apo="' + o.id + '">道歉</button>');
   if (f.canCompensate) btns.push('<button class="actBtn blue" data-desk-comp="' + o.id + '">赔偿 ¥' + DLV_URGE.compensate + '</button>');
   return btns.join(' ');
@@ -517,7 +522,7 @@ function dlvDeskHTML() {
     : (plan.timeoutCount ? '<span style="font-size:12px;color:var(--mut);font-weight:700">超时的单刚都催过，先等几分钟</span>' : '');
   return '<div class="miniCard glass" id="dlvDesk" style="margin-bottom:12px"><h4>现在要处理' + (queue.length ? ' · ' + queue.length + ' 单' : '') + '</h4>' +
     (queue.length
-      ? '<div class="cpNote" style="margin:6px 0">超时和出问题的单都在这里，最急的排最上面。催厨房不花钱，催骑手每单给 ¥' + DLV_URGE.riderFee + ' 激励、预计快 ' + DLV_URGE.riderMin + ' 分钟送到；同一单催过后 ' + DLV_URGE.cooldownMin + ' 分钟内不能再催。</div>' +
+      ? '<div class="cpNote" style="margin:6px 0">超时和出问题的单都在这里，最急的排最上面。催厨房不花钱，催骑手每单给 ¥' + DLV_URGE.riderFee + ' 激励、预计快 ' + DLV_URGE.riderMin + ' 分钟送到；同一单催过后 ' + DLV_URGE.cooldownMin + ' 分钟内不能再催。已经超了预计送达的单，趁还没自动超时先点「升级处理」提前认账补顾客 ¥10，顾客气消一些、签收评分少扣一分；拖到自动超时，补偿照赔，好感就没了。</div>' +
         '<div class="toolRow">' + batchBtn + '<span class="cnt dlvDeskMsg">' + msg + '</span></div>' +
         '<table class="pl"><tr><th>单号</th><th>门店</th><th>情况</th><th>状态</th><th>骑手</th><th class="r">时间</th><th class="r">金额</th><th class="r"></th></tr>' + rows + '</table>' +
         (queue.length > shown.length ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">后面还有 ' + (queue.length - shown.length) + ' 单，先把上面这些处理掉。</div>' : '')
@@ -536,6 +541,18 @@ function dlvDeskBind(root, rerender) {
   };
   root.querySelectorAll('[data-desk-urge]').forEach(function (b) {
     b.addEventListener('click', function () { var r = delivUrgeOrder(b.dataset.deskUrge); done(r ? r.msg : '催单失败，请再试一次。'); });
+  });
+  root.querySelectorAll('[data-desk-escalate]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var ok281 = false;
+      try {
+        ok281 = !!(GAME && GAME.mut && GAME.mut.delivery &&
+          GAME.mut.delivery.anomalyHandle(b.dataset.deskEscalate, 'timeout'));
+      } catch (e) { ok281 = false; }
+      done(ok281
+        ? '✔ ' + b.dataset.deskEscalate + ' 已提前认账升级处理，补偿顾客 ¥10（签收时扣）；顾客先收到致歉与补偿，签收评分少扣一分。'
+        : '这单眼下升级不了：还没超预计送达，或已经升级处理过了，钱一分没动。');
+    });
   });
   root.querySelectorAll('[data-desk-reassign]').forEach(function (b) {
     b.addEventListener('click', function () {

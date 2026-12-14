@@ -125,7 +125,7 @@ function delivIsPeak() { return DELIV_PEAK_HOURS.indexOf(delivHour()) >= 0; }
 function delivState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.delivery : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       orders: [], riders: [], providers: JSON.parse(JSON.stringify(DELIV_PROVIDERS)),
       zones: [], ledger: [],
@@ -616,11 +616,20 @@ function _delivAnomaly(order, type, opts) {
   if (type === 'timeout') {
     if (order._timeoutFlag) return false;
     order._timeoutFlag = true;
+    /* v2.81 因果：老板在自动超时（超预计 10 分钟）之前亲手提前认账
+     * 升级的，记下这一笔。补偿还是同一笔 ¥10、只记一次（单一出口，
+     * 签收结算时扣）；好处在签收评分——顾客先收到致歉与补偿，气消
+     * 一些，异常那一分不再扣（迟到那一分照扣，封顶只免一分）。
+     * 等自动超时才处理的没有这个好处；没人动手时一切照旧。 */
+    if (opts.manualEarly) order._timeoutManualEarly = true;
     var st0 = delivState();
     st0.stats.todayTimeout++;
     order.cost.compensation += 10; // 超时赔付 ¥10 券（签收时从现金扣）
-    if (!order.anomaly) { order.anomaly = { type: type, at: delivNowAbs(), handled: '配送超时，已升级处理' }; st0.stats.todayAnomaly++; }
-    else order.anomaly.handled += '；配送超时，已升级处理';
+    var timeoutHandled281 = opts.manualEarly
+      ? '配送超时，老板提前认账升级处理并补偿顾客 ¥10，顾客气消一些'
+      : '配送超时，已升级处理';
+    if (!order.anomaly) { order.anomaly = { type: type, at: delivNowAbs(), handled: timeoutHandled281 }; st0.stats.todayAnomaly++; }
+    else order.anomaly.handled += '；' + timeoutHandled281;
     if (['placed', 'ready', 'dispatched'].indexOf(order.state) >= 0) delivReassignOrder(order.id); // 未取走的改派
     _delivFeed(order.id + ' 配送超时，已升级处理并补偿顾客 ¥10');
     // v1.6 沉浸感 #9：超时单调度主管当面递到面前（只入队，不改异常逻辑）
@@ -679,12 +688,28 @@ function _delivAnomaly(order, type, opts) {
   try { if ((type === 'rider_late' || type === 'cook_delay') && typeof IMMERSION_READY !== 'undefined' && IMMERSION_READY && typeof immDeliveryAlert === 'function') immDeliveryAlert(order.id); } catch (e) {}
   return true;
 }
-/* 手动处理异常入口（异常单也可在界面上点处理）。 */
+/* 手动处置入口（v2.81 改语义）：处置台上老板亲手点的只有一件事——
+ * 这单已经超了预计送达、还没到自动超时（超预计 10 分钟）那一步时，
+ * 提前认账升级处理、补偿顾客 ¥10。其余异常（骑手取消/迟到、出餐
+ * 慢、地址错、损坏、拒收、丢失）都是店里真发生了才由店里自己
+ * 处理（_delivAnomaly 内部路子），手动口一律不受理，免得没出事
+ * 先把异常造出来。超时也须真超了预计才受理，没超时点了不动、
+ * 不扣钱；已经升级过的只记一次。 */
 function delivAnomalyHandle(id, type, opts) {
   var o = delivOrderById(id);
   if (!o || DELIV_ACTIVE_STATES.indexOf(o.state) < 0) return false;
-  if (type === 'timeout' && o._timeoutFlag) return false;
-  return _delivAnomaly(o, type, opts || {});
+  if (type !== 'timeout') return false; /* 白名单：手动口只认超时升级 */
+  if (o._timeoutFlag) return false;
+  var elapsed281 = (o.timeline && o.timeline.placed != null)
+    ? delivNowAbs() - o.timeline.placed : null;
+  if (elapsed281 == null || !(elapsed281 > (o.etaMin || 0))) return false;
+  var o281 = {};
+  var src281 = opts || {};
+  for (var k281 in src281) o281[k281] = src281[k281];
+  /* 自动超时线之前亲手办的才算提前认账；已经过了自动线、只是
+   * 还没轮到推进结算的，照自动口径办，不给提前的好处。 */
+  o281.manualEarly = elapsed281 <= (o.etaMin || 0) + 10;
+  return _delivAnomaly(o, 'timeout', o281);
 }
 
 /* ---- 取消 ---- */
@@ -736,7 +761,12 @@ function _delivSettle(order, elapsedMin) {
   } catch (e) {}
   /* 评分：准时 5 分；迟到、异常各扣 1 分（最低 1 分）。 */
   var late = elapsedMin > order.etaMin;
-  var penalties = (late ? 1 : 0) + (order.anomaly ? 1 : 0) + ((order._cookMin || 0) >= 15 ? 1 : 0);
+  /* v2.81：提前认账升级的那单，异常那一分免扣（顾客先收到致歉与
+   * ¥10 补偿）；迟到、出餐慢照扣。异常是别的事（骑手迟到等）时
+   * 不免——免的只是这次超时本身，封顶一分。 */
+  var anomalyPenalty281 = (order.anomaly &&
+    !(order._timeoutManualEarly && order.anomaly.type === 'timeout')) ? 1 : 0;
+  var penalties = (late ? 1 : 0) + anomalyPenalty281 + ((order._cookMin || 0) >= 15 ? 1 : 0);
   order.rating = _delivClamp(5 - penalties, 1, 5);
   /* 复购率与门店健康（因果链的后半段）：差评扣复购、扣健康；好评缓慢回升。 */
   var rep = st.stats.repurchase;

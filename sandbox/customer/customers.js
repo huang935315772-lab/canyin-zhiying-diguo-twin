@@ -330,7 +330,7 @@ function custInitRepOf(store) {
 function custState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.customers : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       mix: {}, rep: {}, pending: [], complaints: [],
       members: { total: CUST_MEMBER_TOTAL, stored: CUST_MEMBER_STORED, bySeg: { office: CUST_MEMBER_BY_SEG.office, student: CUST_MEMBER_BY_SEG.student, family: CUST_MEMBER_BY_SEG.family, tourist: CUST_MEMBER_BY_SEG.tourist } },

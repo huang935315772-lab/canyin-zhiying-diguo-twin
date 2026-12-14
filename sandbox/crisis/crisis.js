@@ -359,7 +359,7 @@ function crisisFeed(text, kind) {
 function crisisState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.crisis : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     var day = crisisDay();
     st = {
       active: [], omens: [], log: [],

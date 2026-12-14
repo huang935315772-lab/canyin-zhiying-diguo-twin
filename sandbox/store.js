@@ -485,8 +485,9 @@ const GAME = (function () {
       },
       raise: function (emp, amount) {
         if (!emp) return false;
-        amount = Math.round(+amount || 0);
-        emp.salary = (emp.salary || 0) + amount;
+        amount = Math.round(+amount);
+        if (!isFinite(amount) || amount <= 0) return false; /* v2.81: 负数/坏数不许把月薪打负 */
+        emp.salary = Math.max(0, (emp.salary || 0) + amount);
         emp.risk = '低';
         bump(); emit('employees', { type: 'raise', emp: emp, amount: amount });
         return true;
@@ -548,7 +549,8 @@ const GAME = (function () {
       pickupOrder: function (id) { if (typeof delivPickupOrder === 'function') { var ok = delivPickupOrder(id); if (ok) { bump(); emit('delivery', { type: 'pickup', id: id }); } return ok; } return false; },
       signOrder: function (id) { if (typeof delivSignOrder === 'function') { var ok = delivSignOrder(id); if (ok) { bump(); emit('delivery', { type: 'sign', id: id }); } return ok; } return false; },
       cancelOrder: function (id, reason) { if (typeof delivCancelOrder === 'function') { var ok = delivCancelOrder(id, reason); if (ok) { bump(); emit('delivery', { type: 'cancel', id: id, reason: reason }); } return ok; } return false; },
-      anomalyHandle: function (id, type, opts) { if (typeof delivAnomalyHandle === 'function') { var ok = delivAnomalyHandle(id, type, opts); if (ok) { bump(); emit('delivery', { type: 'anomaly', id: id, anomaly: type }); } return ok; } return false; },
+      /* v2.81 手动口只认超时升级（处置台提前认账）；其余异常由店里真发生时自己处理，手动口不受理。真超没超预计由 delivAnomalyHandle 再核。 */
+      anomalyHandle: function (id, type, opts) { if (type !== 'timeout') return false; if (typeof delivAnomalyHandle === 'function') { var ok = delivAnomalyHandle(id, type, opts); if (ok) { bump(); emit('delivery', { type: 'anomaly', id: id, anomaly: type }); } return ok; } return false; },
       reassignOrder: function (id) { if (typeof delivReassignOrder === 'function') { var r = delivReassignOrder(id); if (r) { bump(); emit('delivery', { type: 'reassign', id: id, rider: r.id }); } return r; } return null; },
     },
   };

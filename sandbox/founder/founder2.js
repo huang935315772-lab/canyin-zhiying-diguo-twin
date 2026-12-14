@@ -2378,7 +2378,7 @@ function _fdr2NormSuccession(raw) {
         gradeBefore: e.gradeBefore ? String(e.gradeBefore) : null,
         gradeAfter: e.gradeAfter ? String(e.gradeAfter) : null,
         pilotId: e.pilotId ? String(e.pilotId) : null,
-        note: String(e.note || ''),
+        note: String(e.note || '').slice(0, 256),
       };
     }).slice(-20);
   }
@@ -2513,11 +2513,11 @@ function _fdr2NormSuccession(raw) {
       var mode = e.mode === 'reign' ? 'reign' : 'backstage';
       return {
         day: e.day, kind: def.kind,
-        label: String(e.label || def.label),
+        label: String(e.label || def.label).slice(0, 64), /* v2.81 限长，防超长进导出 */
         amountYuan: (typeof e.amountYuan === 'number' &&
           isFinite(e.amountYuan) && e.amountYuan >= 0)
           ? Math.round(e.amountYuan) : null,
-        note: String(e.note || ''),
+        note: String(e.note || '').slice(0, 256),
         mode: mode, modeLabel: _fdr2MajorConfirmModeLabel(mode),
       };
     }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
@@ -4687,7 +4687,7 @@ function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day, mode) {
     day: (typeof day === 'number') ? day : _fdrDay(),
     kind: def.kind, label: def.label, amountYuan: amount,
     note: String(note || (def.label + (recMode === 'reign'
-      ? '，亲政时办的，留档记下' : '，你亲手拍板放行办了'))),
+      ? '，亲政时办的，留档记下' : '，你亲手拍板放行办了'))).slice(0, 256),
     mode: recMode, modeLabel: _fdr2MajorConfirmModeLabel(recMode),
   };
   succ.majorConfirmLog.push(rec);
@@ -4811,9 +4811,11 @@ function fdr2MajorConfirmLogView(limit) {
  * 还没留过档时也抄得出表头，明说眼下是空的。 */
 function _fdr2CsvCell(text) {
   var s = String(text == null ? '' : text);
-  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
-   * 文字看、不当公式算；数字本身（含负数）照旧。 */
-  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  /* 文字格以 = + - @ | % 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；前导空白/全角空格/BOM 后跟公式符
+   * 同样防（表格软件会先剥空白再认公式）；数字本身照旧。 */
+  if (typeof text === 'string' &&
+      /^[\s\u3000\ufeff]*[=+\-@|%]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function fdr2MajorConfirmExport(format) {

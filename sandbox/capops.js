@@ -162,6 +162,10 @@ function _coPrice(priceC) { /* 分 → ¥x.xx */
 function _coEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+/* 拼进按钮 onclick 单引号里的名字：引号与反斜杠先躲开。 */
+function _coJsStr(s) {
+  return _coEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+}
 function _coCash() { var st = _coState(); return st && st.money ? _coNum(st.money.cash) : null; }
 function _coSpend(amount, why) {
   amount = Math.round(+amount || 0);
@@ -1254,6 +1258,17 @@ function capopsEsop2Leave(name) {
     if (peek.esop2.members[i].name === name && peek.esop2.members[i].status !== '已离职回购') member = peek.esop2.members[i];
   }
   if (!member) return { ok: false, reason: '二期名单里没有' + name + '（或他的份额已经买回了）。' };
+  /* v2.81 补办口硬校验：还在职的人不能按离职回购——这颗钮只补办
+   * 已经离职、份额还挂着没买回的那笔（日界本会自动办，现金不够
+   * 记待回购后也可在卡上亲手补办）。在职名单读不到时，只认已经
+   * 记成「待回购」的人，其余先不办，不乱清人。 */
+  var names281 = _coEmployees();
+  if (names281 && names281.indexOf(name) >= 0) {
+    return { ok: false, reason: name + '还在职，不能按离职把他的二期份额买回。等他真离职了，公司再按原认购价买回。' };
+  }
+  if (!names281 && member.status !== '待回购') {
+    return { ok: false, reason: '在职名单眼下对不上，先不办' + name + '的离职回购，免得把还在职的人份额误买回来。' };
+  }
   var amount = Math.round(member.shares * peek.esop2.priceC / 100);
   var cash = _coCash();
   if (cash == null || cash < amount) {
@@ -2405,7 +2420,11 @@ function capopsOverview() {
         lockUntilDay: e.setupDay + CAPOPS_PARAMS.esop2LockDays,
         members: e.members.map(function (m) {
           return { name: m.name, shares: m.shares, paidYuan: m.paidYuan,
-            unlockedShares: m.unlockedShares, status: m.status };
+            unlockedShares: m.unlockedShares, status: m.status,
+            /* v2.81 只读现算、不落键：还在不在职（名单读不到为 null）、
+             * 现在补办离职回购要付多少（份额 × 原认购价）。 */
+            employed: names ? names.indexOf(m.name) >= 0 : null,
+            repurchaseYuan: Math.round(m.shares * e.priceC / 100) };
         }) };
     }
     ov.log = s.log.slice();
@@ -2525,12 +2544,37 @@ function capopsHTML() {
       h += '<p>在职员工名单眼下暂无，认购先办不了。</p>';
     }
     if (e.members.length) {
+      /* 待补办的排前面摆，名单再长也不会把补办行截掉 */
+      var shownMembers = e.members.filter(function (m) {
+        return m.status !== '已离职回购' && m.shares > 0 &&
+          (m.status === '待回购' || m.employed === false);
+      }).concat(e.members.filter(function (m) {
+        return !(m.status !== '已离职回购' && m.shares > 0 &&
+          (m.status === '待回购' || m.employed === false));
+      })).slice(0, 12);
       h += '<ul>';
-      e.members.slice(-8).forEach(function (m) {
+      shownMembers.forEach(function (m) {
         h += '<li>' + _coEsc(m.name) + ' 持有 ' + m.shares.toLocaleString('en-US') + ' 份，已解锁 ' +
-          m.unlockedShares.toLocaleString('en-US') + ' 份，' + _coEsc(m.status) + '</li>';
+          m.unlockedShares.toLocaleString('en-US') + ' 份，' + _coEsc(m.status);
+        /* v2.81 补办钮：只给已经离职、份额还没买回的人。在职持有
+         * 只显示状态，没有钮——这不是踢人钮。办成后份额回池，
+         * 池里可认购的份额随之多出来，下一位员工能认购。 */
+        if (m.status !== '已离职回购' && m.shares > 0 &&
+            (m.status === '待回购' || m.employed === false)) {
+          h += '。已离职，份额待买回：现金够了每天自动办，也可以现在补办，' +
+            '买回的份额回到池里，下一位员工就能认购。 ' +
+            '<button onclick="capopsEsop2LeaveUI(\'' + _coJsStr(m.name) +
+            '\')">补办离职回购 · ' + _coMoney(m.repurchaseYuan) + '</button>';
+        } else if (m.status !== '已离职回购' && m.employed === null) {
+          h += '。在职名单眼下对不上，先不办离职回购。';
+        }
+        h += '</li>';
       });
       h += '</ul>';
+      if (e.members.length > shownMembers.length) {
+        h += '<p>名单里还有 ' + (e.members.length - shownMembers.length) +
+          ' 人没摆出来，要补办离职回购的都排在前面了。</p>';
+      }
     }
   }
 
@@ -2658,6 +2702,24 @@ function capopsHTML() {
   return h;
 }
 
+/* v2.81 二期离职回购补办钮的回话：先确认、办完把结果说给老板听，
+ * 办不成也明说原因（在职拒绝、现金不够都在这里露面，不静默）。 */
+function capopsEsop2LeaveUI(name) {
+  try {
+    if (typeof confirm === 'function' &&
+        !confirm('补办' + name + '的离职回购吗？公司按原认购价把他的二期份额买回，钱从公司账上出，份额回到池里。')) {
+      return { ok: false, reason: '先不办。' };
+    }
+  } catch (e) {}
+  var r = null;
+  try { r = GAME.mut.capops.esop2Leave(name); } catch (e) { r = null; }
+  if (!r) r = { ok: false, reason: '这笔回购眼下办不了，回头再试。' };
+  try {
+    if (typeof toastMsg === 'function') toastMsg(r.ok ? r.text : r.reason);
+  } catch (e) {}
+  return r;
+}
+
 /* ---------------- sel / mut 薄注册 ---------------- */
 try {
   if (typeof GAME !== 'undefined' && GAME) {
@@ -2680,7 +2742,11 @@ try {
         subscribeEsop2: function (name, n, opts) { return capopsMajorAct('subscribeEsop2', name, n, opts); },
         esop2Leave: capopsEsop2Leave,
         payNewHolderDividend: function (amt, opts) { return capopsMajorAct('payNewHolderDividend', amt, null, opts); },
-        holderRelationAction: capopsNewHolderRelationAction, majorAct: capopsMajorAct,
+        holderRelationAction: capopsNewHolderRelationAction,
+        /* v2.81：capopsMajorAct 是七个子动作共用的内部入口（转股/回购/
+         * 注销/划转/设立二期/认购/支付新股东分红各自有钮、各自从
+         * 真实对象行取参数），不再单独挂出来，免得绕过子动作那道
+         * 大事确认与参数来源。函数本身保留，供上面的包装层调用。 */
         tick: capopsV255Tick };
     }
   }

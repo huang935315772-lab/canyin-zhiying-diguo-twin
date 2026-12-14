@@ -671,7 +671,7 @@ function _recruitStoreState(e3, storeId, create) {
 function _recruitLog(rs, day, text) {
   if (!rs) return;
   rs.log.push({ day: day, text: text });
-  while (rs.log.length > EMP3_RECRUIT_LOG_MAX) rs.log.shift();
+  if (rs.log.length > EMP3_RECRUIT_LOG_MAX) rs.log.splice(0, rs.log.length - EMP3_RECRUIT_LOG_MAX); /* v2.81 超长一次截断 */
 }
 /* 按岗位差推缺口角色（厨师→收银→服务员；店长缺了不算招聘缺口，
  * 由 emp3EnsureStore 直接补齐——店长去留不走走人这条路）。 */
@@ -1481,7 +1481,7 @@ function emp3DayClose(day) {
       if (revByStore[st.id] != null) {
         if (!Array.isArray(e3.revHist[st.id])) e3.revHist[st.id] = [];
         e3.revHist[st.id].push(revByStore[st.id]);
-        while (e3.revHist[st.id].length > EMP3_REVHIST_DAYS) e3.revHist[st.id].shift();
+        if (e3.revHist[st.id].length > EMP3_REVHIST_DAYS) e3.revHist[st.id].splice(0, e3.revHist[st.id].length - EMP3_REVHIST_DAYS); /* v2.81 超长一次截断 */
       }
       var ds = _emp3DayStat(day, st.id);
       if (ds) {

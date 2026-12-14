@@ -238,7 +238,7 @@ function _immAddTask(task) {
 function immState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.immersion : null; } catch (e) { st = null; }
-  if (!st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) { /* v2.81 整域损坏（字符串/数字/布尔/数组）同样重建种子，不抛错不毒档自续 */
     st = {
       queue: [], current: null, doneLog: [], lastMorningDay: -1,
       prestige: { value: 60, title: '稳健经营者', pressLine: '', day: -1 },
@@ -1491,7 +1491,7 @@ function immSupplierScan(day) {
     var next = _immClamp(prev + delta, 85, 115);
     st.supplier.index[cat] = next;
     st.supplier.hist[cat].push({ day: day, idx: next });
-    if (st.supplier.hist[cat].length > 30) st.supplier.hist[cat].shift();
+    if (st.supplier.hist[cat].length > 30) st.supplier.hist[cat].splice(0, st.supplier.hist[cat].length - 30); /* v2.81 超长一次截断 */
     var t = _immSupplierMaybeTalk(cat, day);
     if (t) talked.push(cat);
   }
@@ -1783,7 +1783,7 @@ function immPressScan(day) {
   var last = st.repHistory.length ? st.repHistory[st.repHistory.length - 1] : null;
   if (!last || last.day !== day) {
     st.repHistory.push({ day: day, rep: rep });
-    if (st.repHistory.length > 30) st.repHistory.shift();
+    if (st.repHistory.length > 30) st.repHistory.splice(0, st.repHistory.length - 30); /* v2.81 超长一次截断 */
   }
   var old = null;
   for (var j = st.repHistory.length - 1; j >= 0; j--) if (day - st.repHistory[j].day >= 7) { old = st.repHistory[j]; break; }

@@ -1685,7 +1685,7 @@ function _ovStoreHistorySummaryEntryNorm(raw) {
     id: typeof raw.id === 'string' && raw.id ? raw.id : null,
     storeNo: storeNo,
     label: typeof raw.label === 'string' && raw.label
-      ? raw.label
+      ? raw.label.slice(0, 64) /* v2.81 汇总 label 限长，防超长进导出/文件名 */
       : market.name + (storeNo === 1 || storeNo == null
           ? '首店' : '第' + storeNo + '家店'),
     marketId: raw.marketId, marketName: market.name,
@@ -2036,10 +2036,20 @@ function _ovStoreHistoryTotalCount(o) {
  * 与文件名，谁都能测；真存的那支才碰存文件的本事。 */
 function _ovCsvCell(text) {
   var s = String(text == null ? '' : text);
-  /* 文字格以 = + - @ 打头时加个记号，表格软件打开只当
-   * 文字看、不当公式算；数字本身（含负数）照旧。 */
-  if (typeof text === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  /* 文字格以 = + - @ | % 打头时加个记号，表格软件打开只当
+   * 文字看、不当公式算；前导空白/全角空格/BOM 后跟公式符
+   * 同样防（表格软件会先剥空白再认公式）；数字本身照旧。 */
+  if (typeof text === 'string' &&
+      /^[\s\u3000\ufeff]*[=+\-@|%]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+/* v2.81 导出文件名里的店名清洗：路径分隔符与非法字符换成 -、
+ * 去掉打头点号、截到 48 字，超长/带 ../ 的 label 不进文件名。 */
+function _ovSafeFileLabel(label) {
+  var s = String(label == null ? '' : label)
+    .replace(/[\/\\:*?"<>|\u0000-\u001f]/g, '-')
+    .replace(/^\.+/, '').trim();
+  return s.length > 48 ? s.slice(0, 48) : s;
 }
 function _ovArchiveStatusText(completed, interrupted, unfinished) {
   var parts = [];
@@ -2358,7 +2368,7 @@ function overseasStoreArchiveExport(storeId, format) {
     standingScore: standing ? standing.score : null,
     standingText: standing ? standing.text : '',
     content: content,
-    filename: (data.label ? data.label + '-' : '') +
+    filename: (_ovSafeFileLabel(data.label) ? _ovSafeFileLabel(data.label) + '-' : '') +
       '赶信誉归档明细' + (fmt === 'csv' ? '.csv' : '.txt'),
     note: (summaryEntry
       ? '抄好了：' + data.label + '整家账已经合起来留底，' +
@@ -2679,7 +2689,7 @@ function overseasStoreArchiveDownloadFile(storeId, format, dateStr) {
     standingScore: exp.standingScore != null
       ? exp.standingScore : null,
     standingText: exp.standingText || '',
-    filename: (exp.storeLabel ? exp.storeLabel + '-' : '') +
+    filename: (_ovSafeFileLabel(exp.storeLabel) ? _ovSafeFileLabel(exp.storeLabel) + '-' : '') +
       '赶信誉归档明细-' + _ovArchiveFileDate(dateStr) +
       (isCsv ? '.csv' : '.txt'),
     /* 表格文件打头带个记号，表格软件打开时中文不乱 */
