@@ -985,11 +985,20 @@ function _lstReduceHtml(bank) {
       : '<span style="color:#FF9D9D">窗口关着</span>') +
     (w.reason ? '<div style="font-size:12.5px;line-height:1.8">' + _lstEsc(w.reason) + '</div>' : '') +
     (quota != null ? _lstKv('这一轮最多能减', _lstShares(quota)) : '') +
+    (w.plan ? _lstKv('已预披露的计划', _lstShares(w.plan.shares) + '，' +
+      (w.plan.canSellNow ? '已经可以开始卖' : w.plan.sellFromDateLabel + '起可以开始卖')) : '') +
     '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
     '减持要提前 15 个交易日公开披露计划，披露了才能卖；卖多少、什么价卖，' +
     '市场都看着，减得急了股价先跌给你看。</div>' +
-    '<div style="margin-top:10px"><button class="actBtn" id="lstReduceBtn" ' +
-    'style="min-height:44px">预披露减持计划</button></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' +
+    '<label style="font-size:12.5px;font-weight:700">打算减 ' +
+    '<input id="lstReduceShares" type="number" min="0" step="1000" placeholder="股数" ' +
+    'style="width:110px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> 股</label>' +
+    '<select id="lstReduceMethod" style="min-height:40px;background:rgba(255,255,255,.08);color:var(--ink);' +
+    'border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:0 6px">' +
+    '<option value="auction">集中竞价</option><option value="block">大宗交易</option></select>' +
+    '<button class="actBtn" id="lstReduceBtn" style="min-height:44px">预披露减持计划</button></div>' +
     '<div id="lstReduceMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
 }
@@ -1020,12 +1029,14 @@ function _lstCreditHtml(bank) {
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
   var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
     '<h4>授信与家族办公室</h4>';
-  if (limit != null) {
+  if (limit != null && credit.approved) {
     h += _lstKv('私人银行授信额度', _lstMoneyC(limit)) +
-      _lstKv('已经用了', _lstMoneyC(used || 0)) +
-      _lstKv('还能用', _lstMoneyC(Math.max(0, limit - (used || 0))));
+      _lstKv('质押融资占用', _lstMoneyC(used || 0)) +
+      _lstKv('还能用', _lstMoneyC(Math.max(0, limit - (used || 0)))) +
+      (credit.expireDateLabel ? _lstKv('额度用到', credit.expireDateLabel) : '');
   } else {
-    h += _lstEmpty('私人银行还没给你批授信额度，申请之后银行会看你的持股与身家再定。');
+    h += _lstEmpty('私人银行还没给你批授信额度，申请之后银行会看你的持股与身家再定。' +
+      (credit.note ? '<br>' + _lstEsc(credit.note) : ''));
   }
   var foRows = _lstFamilyOfficeRows(bank.familyOffice);
   h += foRows || '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:6px">' +
@@ -1118,11 +1129,18 @@ function capRenderFounderBank(body, st, el, B, d) {
     reduceBtn.addEventListener('click', function () {
       var w = bank.reduceWindow || {};
       var quota = _lstNum(w.quotaShares);
+      var inpS = _lstQ(body, '#lstReduceShares'), inpM = _lstQ(body, '#lstReduceMethod');
+      var shares = inpS ? parseFloat(inpS.value) : NaN;
+      var msg0 = _lstQ(body, '#lstReduceMsg');
+      if (!isFinite(shares) || shares <= 0) {
+        if (msg0) { msg0.textContent = '先填这一轮打算减多少股。'; msg0.style.color = '#FF9D9D'; }
+        return;
+      }
       if (!_lstConfirm('预披露减持计划？\n披露之后要等 15 个交易日才能开始卖' +
         (quota != null ? '，这一轮最多减 ' + _lstShares(quota) : '') +
         '。公告一出，市场都看得见。')) return;
       var r = null, hasEntry = typeof capFounderReducePreclose === 'function';
-      if (hasEntry) { try { r = capFounderReducePreclose(); } catch (e) { r = null; } }
+      if (hasEntry) { try { r = capFounderReducePreclose(shares, inpM ? inpM.value : 'auction'); } catch (e) { r = null; } }
       var msg = _lstQ(body, '#lstReduceMsg');
       if (hasEntry && r && r.ok) {
         _lstToast(r.reason || '减持计划已经预披露，15 个交易日后可以开始卖');

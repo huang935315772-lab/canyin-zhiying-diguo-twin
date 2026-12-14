@@ -1,4 +1,4 @@
-/* ================= 上市后引擎（sandbox/capital/listed.js）v2.91 =================
+/* ================= 上市后引擎（sandbox/capital/listed.js）v2.92 =================
  * 承接 capital.js 的 IPO 筹备（只到「定价完成」）：本文件负责发行申购缴款、
  * 挂牌上市、上市后行情（日线/K线/分时）、前十大股东、公告披露、大宗交易与
  * 主力资金、IR/合规日程、创始人私人银行与股权质押。
@@ -129,6 +129,21 @@ function capListedNormalize(st) {
   L.divHist = L.divHist.filter(function (x) { return x && x.dpsC > 0; }).slice(-40);
   if (!Array.isArray(L.reductions)) L.reductions = [];
   L.reductions = L.reductions.slice(-60);
+  if (!L.reducePlan || typeof L.reducePlan !== 'object' || Array.isArray(L.reducePlan)) L.reducePlan = null;
+  if (L.reducePlan) {
+    L.reducePlan.shares = Math.max(0, _capListedInt(L.reducePlan.shares, 0));
+    L.reducePlan.day = Math.max(0, _capListedInt(L.reducePlan.day, 0));
+    L.reducePlan.sellFromDay = Math.max(0, _capListedInt(L.reducePlan.sellFromDay, 0));
+    if (L.reducePlan.method !== 'block') L.reducePlan.method = 'auction';
+    if (!(L.reducePlan.shares > 0 && L.reducePlan.day > 0)) L.reducePlan = null;
+  }
+  if (!L.creditApp || typeof L.creditApp !== 'object' || Array.isArray(L.creditApp)) L.creditApp = null;
+  if (L.creditApp) {
+    L.creditApp.day = Math.max(0, _capListedInt(L.creditApp.day, 0));
+    L.creditApp.limitC = Math.max(0, _capListedInt(L.creditApp.limitC, 0));
+    L.creditApp.expireDay = Math.max(0, _capListedInt(L.creditApp.expireDay, 0));
+    if (!(L.creditApp.day > 0 && L.creditApp.limitC > 0)) L.creditApp = null;
+  }
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
   L.reportedKeys = L.reportedKeys.slice(-40);
   if (typeof L.lastAbnormalHaltDay !== 'number') L.lastAbnormalHaltDay = 0;
@@ -821,7 +836,10 @@ function capFounderBank() {
     { label: '其他私人资产', amountC: otherC, note: otherC == null ? '暂缺' : '' },
   ];
   alloc.forEach(function (a) { a.pct = (a.amountC != null && totalC > 0) ? Math.round(a.amountC / totalC * 10000) / 100 : null; });
-  var creditLineC = listed ? Math.max(0, Math.round(equityMktC * CAP_LISTED_PARAMS.creditLinePct / 100) - L.pledge.loanC) : 0;
+  var creditCapC = listed ? Math.round(equityMktC * CAP_LISTED_PARAMS.creditLinePct / 100) : 0;
+  var creditApproved = !!(listed && L.creditApp && L.creditApp.expireDay >= day);
+  var creditLimitC = creditApproved ? Math.min(L.creditApp.limitC, creditCapC) : null;
+  var creditLineC = creditApproved ? Math.max(0, creditLimitC - L.pledge.loanC) : 0;
   return {
     listed: listed, code: L.code || '', totalNetWorthC: totalC,
     equityValueC: equityMktC, bankC: nw.bankC, secCashC: nw.secCashC, secPosValueC: nw.posValueC,
@@ -849,13 +867,25 @@ function capFounderBank() {
       auctionQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100),
       blockQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100),
       sold90dShares: sold90,
+      remainingAuctionShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - sold90),
+      remainingBlockShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - sold90),
+      plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
+        day: L.reducePlan.day, dateLabel: _capListedDateLabel(L.reducePlan.day),
+        sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
+        canSellNow: day >= L.reducePlan.sellFromDay } : null,
       preDiscloseNote: '减持计划须提前 ' + CAP_LISTED_PARAMS.reducePreDiscloseTradingDays
         + ' 个交易日预披露；集中竞价任意连续90日不超过总股本1%，大宗交易不超过2%',
     } : { canReduce: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' },
     credit: {
-      creditLineC: creditLineC, limitC: creditLineC + L.pledge.loanC, usedC: L.pledge.loanC,
-      note: listed ? '授信额度按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定，已扣质押融资 ' + capMoneyC(L.pledge.loanC)
-        : '挂牌上市后按持股市值核定授信额度',
+      approved: creditApproved, creditLineC: creditLineC,
+      limitC: creditLimitC, usedC: L.pledge.loanC,
+      capC: creditCapC,
+      appliedDay: L.creditApp ? L.creditApp.day : null,
+      expireDay: L.creditApp ? L.creditApp.expireDay : null,
+      expireDateLabel: L.creditApp ? _capListedDateLabel(L.creditApp.expireDay) : '',
+      note: !listed ? '挂牌上市后按持股市值核定授信额度'
+        : creditApproved ? '授信额度按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定并随市值浮动，已扣质押融资 ' + capMoneyC(L.pledge.loanC) + '；额度用到 ' + _capListedDateLabel(L.creditApp.expireDay)
+        : '还没批授信额度，申请后银行按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定（当前市值可核约 ' + capMoneyC(Math.max(0, creditCapC - L.pledge.loanC)) + '）',
       familyOffice: trustC > 0 ? '家族信托已设立，家族办公室可统筹信托、税务与传承安排'
         : '家族信托尚未设立，设立后由家族办公室统筹资产与传承',
     },
@@ -873,8 +903,11 @@ function capFounderBank() {
     }),
     reduceWindow: listed ? { open: !locked && !sens && !_capListedIsHalted(L, day),
       reason: locked ? '限售期内不能减持' : sens ? '披露前窗口期不能买卖' : '窗口开放',
-      quotaShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) }
-      : { open: false, reason: '还没挂牌上市', quotaShares: 0 },
+      quotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - sold90),
+      plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
+        sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
+        canSellNow: day >= L.reducePlan.sellFromDay } : null }
+      : { open: false, reason: '还没挂牌上市', quotaShares: 0, plan: null },
     familyOffice: { trustC: trustC, note: trustC > 0 ? '家族信托已设立' : '家族信托尚未设立' },
     note: '个人资金与公司账户严格分开：分红、薪酬、股权交易所得才进个人账户',
   };
@@ -915,6 +948,58 @@ function capFounderPledge(pct) {
       + ' 元触发预警、跌破 ' + capPriceC(liqPriceC) + ' 元触及平仓线，须追加担保或提前还款' };
 }
 
+/* v2.92 减持预披露 / 授信申请接真单：只落计划与批复，不卖股、不提款
+ * （成交与提款另版）；预披露公告照常触发股价冲击，授信额度随持股市值浮动。 */
+function capFounderReducePreclose(shares, method) {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' };
+  var day = capDay();
+  if (day < L.listDay + CAP_LISTED_PARAMS.founderLockDays)
+    return { ok: false, reason: '限售期内不能减持，' + _capListedDateLabel(L.listDay + CAP_LISTED_PARAMS.founderLockDays) + '解禁后再说' };
+  var sens = _capListedSensitivePeriod();
+  if (sens) return { ok: false, reason: '正处' + sens.label + '披露前窗口期，窗口期内不能买卖本公司股票' };
+  if (_capListedIsHalted(L, day)) return { ok: false, reason: '股票停牌中，预披露等复牌再发' };
+  if (L.reducePlan && day < L.reducePlan.sellFromDay)
+    return { ok: false, reason: '上一份减持计划已在' + _capListedDateLabel(L.reducePlan.day) + '预披露，' + _capListedDateLabel(L.reducePlan.sellFromDay) + '起才能开始卖，这段时间不能再发新计划' };
+  method = method === 'block' ? 'block' : 'auction';
+  shares = Math.floor(_capListedNum(shares, 0));
+  if (!(shares > 0)) return { ok: false, reason: '先填这一轮打算减多少股' };
+  var sold90 = 0;
+  L.reductions.forEach(function (r) { if (day - r.day <= 90) sold90 += r.shares || 0; });
+  var quotaPct = method === 'block' ? CAP_LISTED_PARAMS.reduceBlock90dPct : CAP_LISTED_PARAMS.reduceAuction90dPct;
+  var remain = Math.round(L.sharesTotal * quotaPct / 100) - sold90;
+  if (shares > remain)
+    return { ok: false, reason: (method === 'block' ? '大宗交易' : '集中竞价') + '任意连续90日最多减总股本 ' + quotaPct + '%，这一轮最多还能减 ' + Math.max(0, remain).toLocaleString() + ' 股' };
+  var freeShares = _capListedFounderShares(st) - L.pledge.shares;
+  if (shares > freeShares)
+    return { ok: false, reason: '能减的只有没押出去的股份，你现在没质押的持股是 ' + Math.max(0, freeShares).toLocaleString() + ' 股' };
+  var sellFromDay = capAddTradingDays(day, CAP_LISTED_PARAMS.reducePreDiscloseTradingDays);
+  L.reducePlan = { shares: shares, method: method, day: day, sellFromDay: sellFromDay };
+  capListedDisclose('减持', '行无疆控股股东减持股份预披露公告',
+    '创始人计划自' + _capListedDateLabel(sellFromDay) + '起以' + (method === 'block' ? '大宗交易' : '集中竞价')
+    + '方式减持不超过 ' + shares.toLocaleString() + ' 股（占总股本 '
+    + Math.round(shares / L.sharesTotal * 10000) / 100 + '%），减持所得用于个人资金安排。');
+  capEmit('reduce-plan');
+  return { ok: true, shares: shares, method: method, sellFromDay: sellFromDay,
+    reason: '减持计划已预披露：' + _capListedDateLabel(sellFromDay) + '起可以开始卖，最多减 ' + shares.toLocaleString() + ' 股；公告一出，股价先承压' };
+}
+function capFounderCreditApply() {
+  var st = capState(), L = capListedNormalize(st);
+  if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份没有市价，银行没法按股价授信' };
+  var day = capDay();
+  if (L.creditApp && L.creditApp.expireDay >= day)
+    return { ok: false, reason: '授信额度已经批了：' + capMoneyC(L.creditApp.limitC) + '，用到 ' + _capListedDateLabel(L.creditApp.expireDay) + '，到期再续' };
+  var mktC = _capListedFounderShares(st) * _capListedLastPriceC(st);
+  var limitC = Math.round(mktC * CAP_LISTED_PARAMS.creditLinePct / 100);
+  if (!(limitC > 0)) return { ok: false, reason: '按当前股价算不出额度，先等行情恢复' };
+  L.creditApp = { day: day, limitC: limitC, expireDay: day + 365 };
+  try { _capLedger(st, 'founderBank', '授信批复', 0,
+    '私人银行批复授信额度 ' + capMoneyC(limitC) + '（按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定），用到 ' + _capListedDateLabel(day + 365), L.code); } catch (e) {}
+  capEmit('credit');
+  return { ok: true, limitC: limitC, expireDay: day + 365,
+    reason: '授信批下来了：额度 ' + capMoneyC(limitC) + '，按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定、随市值浮动，用到 ' + _capListedDateLabel(day + 365) + '；已质押融资会占用额度' };
+}
+
 /* ================= 注册入口（集成组拼接后自动生效，守卫式） ================= */
 function capListedInstall() {
   try {
@@ -938,6 +1023,10 @@ function capListedInstall() {
       GAME.mut.capital.listedHalt = capListedHalt;
       GAME.mut.capital.listedDisclose = capListedDisclose;
       GAME.mut.capital.founderPledge = capFounderPledge;
+    }
+    if (GAME.mut && GAME.mut.capital && !GAME.mut.capital.founderReducePreclose) {
+      GAME.mut.capital.founderReducePreclose = capFounderReducePreclose;
+      GAME.mut.capital.founderCreditApply = capFounderCreditApply;
     }
     if (typeof GAME.on === 'function' && !GAME._capListedHook) {
       GAME._capListedHook = true;

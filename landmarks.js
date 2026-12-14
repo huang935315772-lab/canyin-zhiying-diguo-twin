@@ -1,4 +1,5 @@
 // 地标建筑真模型：广州塔 / 西塔(IFC) / 东塔(CTF) / 中信广场 / 天河体育中心
+// v2.92 建模组：广州塔斜交格构化、地标立面窗格纹理、接触阴影、高度夸张与周边楼同口径。
 // 程序化建模（真实高度与轮廓比例），通过 MapLibre 自定义图层与地图共享 GL 上下文渲染。
 // v2.30 精细化：体育场碗体/看台分层/跑道球场/泛光灯，塔楼裙楼、冠部光带、竖向光条、
 // 航空障碍灯；夜间亮灯随昼夜过渡的暗度连续点亮（读 CITYREAL.state().dark），不瞬间跳变。
@@ -38,6 +39,40 @@ function beaconMat() {
   beaconMats.push(m);
   return m;
 }
+let _facadeTex = null;
+function facadeTex() {
+  if (_facadeTex) return _facadeTex;
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
+  let seed = 23; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let y = 3; y < 124; y += 9) for (let x = 3; x < 124; x += 7) {
+    const r = rnd();
+    g.fillStyle = r < 0.16 ? 'rgba(255,255,255,0.85)' : r < 0.3 ? 'rgba(120,150,180,0.55)' : 'rgba(52,72,96,0.62)';
+    g.fillRect(x, y, 4.6, 6.2);
+  }
+  g.fillStyle = 'rgba(240,244,248,0.9)';
+  for (let x = 0; x <= 128; x += 14) g.fillRect(x, 0, 1.6, 128);
+  _facadeTex = new THREE.CanvasTexture(cv);
+  _facadeTex.wrapS = _facadeTex.wrapT = THREE.RepeatWrapping;
+  _facadeTex.repeat.set(6, 18);
+  _facadeTex.colorSpace = THREE.SRGBColorSpace;
+  return _facadeTex;
+}
+function facadeMat(color, metalness, roughness) {
+  const m = stdMat(color, metalness, roughness);
+  try { m.map = facadeTex(); m.needsUpdate = true; } catch (e) {}
+  return m;
+}
+function contactShadow(rx, rz, op) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(1, 40),
+    new THREE.MeshBasicMaterial({ color: 0x2A3646, transparent: true, opacity: op || 0.22, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.scale.set(rx, rz, 1);
+  m.position.set(rx * 0.34, 0.6, -rz * 0.18);
+  m.renderOrder = -1;
+  return m;
+}
 function beacon(x, y, z, r) {
   const b = new THREE.Mesh(new THREE.SphereGeometry(r || 1.6, 10, 8), beaconMat());
   b.position.set(x, y, z);
@@ -47,12 +82,13 @@ function beacon(x, y, z, r) {
 // 通用放样：cross(θ)->[x,z] 单位轮廓，sections=[{y, s}] 逐层缩放；cap=false 时不封顶
 // （体育场碗体/光带是开口环面，封顶会盖住看台与球场）
 function loft(cross, sections, seg = 72, cap = true) {
-  const pos = [], idx = [];
+  const pos = [], idx = [], uv = [];
   for (const sec of sections) {
     for (let i = 0; i < seg; i++) {
       const th = (i / seg) * Math.PI * 2;
       const [x, z] = cross(th);
       pos.push(x * sec.s, sec.y, z * sec.s);
+      uv.push(i / seg, sec.y / 26);
     }
   }
   for (let r = 0; r < sections.length - 1; r++) {
@@ -64,12 +100,13 @@ function loft(cross, sections, seg = 72, cap = true) {
   if (cap) {
     const topY = sections[sections.length - 1].y;
     const centerIdx = pos.length / 3;
-    pos.push(0, topY, 0);
+    pos.push(0, topY, 0); uv.push(0.5, topY / 26);
     const last = (sections.length - 1) * seg;
     for (let i = 0; i < seg; i++) idx.push(last + i, centerIdx, last + (i + 1) % seg);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -78,8 +115,47 @@ function loft(cross, sections, seg = 72, cap = true) {
 function cantonTower() {
   const grp = new THREE.Group();
   const steel = stdMat(0xD6DEE6, 0.24, 0.44);
-  const prof = [[25, 0], [25.5, 24], [22, 84], [17.5, 164], [13, 244], [11.2, 292], [12.2, 344], [15, 404], [16.8, 444], [14.5, 454], [2, 458]].map(p => new THREE.Vector2(p[0], p[1]));
-  grp.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 56), steel));
+  const profPts = [[25, 0], [25.5, 24], [22, 84], [17.5, 164], [13, 244], [11.2, 292], [12.2, 344], [15, 404], [16.8, 444], [14.5, 454], [2, 458]];
+  const prof = profPts.map(p => new THREE.Vector2(p[0], p[1]));
+  const coreMat = stdMat(0x8FA6BC, 0.12, 0.5);
+  coreMat.transparent = true; coreMat.opacity = 0.2;
+  const core = new THREE.Mesh(new THREE.LatheGeometry(prof, 40), coreMat);
+  core.scale.set(0.8, 1, 0.8);
+  grp.add(core);
+  // 斜交格构：沿剖面半径布双向斜杆（实例化一次绘制），细腰双曲面剪影
+  const radiusAt = y => {
+    for (let i = 0; i < profPts.length - 1; i++) {
+      const a = profPts[i], b = profPts[i + 1];
+      if (y >= a[1] && y <= b[1]) return a[0] + (b[0] - a[0]) * ((y - a[1]) / Math.max(1, b[1] - a[1]));
+    }
+    return 12;
+  };
+  const LEVELS = 13, AROUND = 24;
+  const rods = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.55, 0.55, 1, 6), steel, LEVELS * AROUND * 2);
+  {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const va = new THREE.Vector3(), vb = new THREE.Vector3(), mid = new THREE.Vector3(), dir = new THREE.Vector3(), scl = new THREE.Vector3();
+    let n = 0;
+    for (let lv = 0; lv < LEVELS; lv++) {
+      const y0 = 6 + lv * 35, y1 = y0 + 35;
+      const r0 = radiusAt(y0) + 0.4, r1 = radiusAt(y1) + 0.4;
+      for (let i = 0; i < AROUND; i++) {
+        for (const sgn of [1, -1]) {
+          const a0 = (i / AROUND) * Math.PI * 2, a1 = ((i + sgn) / AROUND) * Math.PI * 2;
+          va.set(Math.cos(a0) * r0, y0, Math.sin(a0) * r0);
+          vb.set(Math.cos(a1) * r1, y1, Math.sin(a1) * r1);
+          mid.addVectors(va, vb).multiplyScalar(0.5);
+          dir.subVectors(vb, va);
+          const len = dir.length();
+          q.setFromUnitVectors(up, dir.normalize());
+          scl.set(1, len, 1);
+          m4.compose(mid, q, scl);
+          rods.setMatrixAt(n++, m4);
+        }
+      }
+    }
+  }
+  grp.add(rods);
   for (const [h, r] of [[64, 21.6], [144, 16.2], [224, 12.6], [292, 11.4], [364, 13.2], [424, 16.2]]) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r + 0.5, 0.85, 8, 48), steel);
     ring.rotation.x = Math.PI / 2; ring.position.y = h;
@@ -109,7 +185,7 @@ function ifcTower() {
   const grp = new THREE.Group();
   const cross = th => { const r = 34 * (0.86 + 0.14 * Math.cos(3 * th)); return [r * Math.cos(th), r * Math.sin(th)]; };
   const geo = loft(cross, [{ y: 0, s: 1.0 }, { y: 110, s: 0.97 }, { y: 220, s: 0.93 }, { y: 330, s: 0.88 }, { y: 439, s: 0.83 }]);
-  grp.add(new THREE.Mesh(geo, stdMat(0x9DBFD9, 0.16, 0.32)));
+  grp.add(new THREE.Mesh(geo, facadeMat(0xB9D2E6, 0.16, 0.32)));
   // 裙楼 + 冠部光带（沿三瓣轮廓放样）+ 三瓣竖向光条 + 障碍灯
   const podium = new THREE.Mesh(new THREE.BoxGeometry(92, 13, 92), stdMat(0xC4B498, 0.08, 0.58));
   podium.position.y = 6.5; grp.add(podium);
@@ -128,7 +204,7 @@ function ctfTower() {
   const grp = new THREE.Group();
   const cross = th => { const c = Math.cos(th), s = Math.sin(th); const px = 31 * Math.sign(c) * Math.pow(Math.abs(c), 0.5), pz = 31 * Math.sign(s) * Math.pow(Math.abs(s), 0.5); return [px, pz]; };
   const geo = loft(cross, [{ y: 0, s: 1.0 }, { y: 150, s: 0.95 }, { y: 300, s: 0.89 }, { y: 450, s: 0.84 }, { y: 500, s: 0.80 }, { y: 530, s: 0.72 }]);
-  grp.add(new THREE.Mesh(geo, stdMat(0xADC4D6, 0.16, 0.34)));
+  grp.add(new THREE.Mesh(geo, facadeMat(0xC2D6E6, 0.16, 0.34)));
   // 裙楼 + 冠部光带 + 四角竖向光条 + 障碍灯
   const podium = new THREE.Mesh(new THREE.BoxGeometry(88, 14, 88), stdMat(0xBCAE94, 0.08, 0.58));
   podium.position.y = 7; grp.add(podium);
@@ -204,7 +280,7 @@ function tianheStadium() {
 function citicTower() {
   const grp = new THREE.Group();
   const stone = stdMat(0xAFA393, 0.08, 0.62);
-  const glass = stdMat(0x87A8C2, 0.16, 0.36);
+  const glass = facadeMat(0xA9C2D8, 0.16, 0.36);
   const body = new THREE.Mesh(new THREE.BoxGeometry(46, 330, 34), glass); body.position.y = 165; grp.add(body);
   const t2 = new THREE.Mesh(new THREE.BoxGeometry(38, 28, 28), stone); t2.position.y = 344; grp.add(t2);
   const t3 = new THREE.Mesh(new THREE.BoxGeometry(29, 18, 22), stone); t3.position.y = 367; grp.add(t3);
@@ -226,7 +302,7 @@ function citicTower() {
   return grp;
 }
 
-let renderer = null, scene = null, camera = null, curMap = null, darkSmooth = 0;
+let renderer = null, scene = null, camera = null, curMap = null, darkSmooth = 0, siteInners = [];
 let hemiLight = null, sunLight = null;
 const SUN_DAY = new THREE.Color(0xFFF1D8), SUN_NIGHT = new THREE.Color(0x7E96C4);
 
@@ -238,8 +314,14 @@ function buildScene(map) {
   sunLight.position.set(-0.55, 0.85, 0.5);
   scene.add(sunLight);
   camera = new THREE.Camera();
+  siteInners = [];
   for (const site of SITES) {
-    const obj = site.build();
+    const inner = site.build();
+    const shadowR = site.name.includes('体育') ? [150, 118] : site.name.includes('广州塔') ? [58, 44] : [72, 54];
+    inner.add(contactShadow(shadowR[0], shadowR[1], 0.2));
+    const obj = new THREE.Group();
+    obj.add(inner);
+    siteInners.push(inner);
     const mc = maplibregl.MercatorCoordinate.fromLngLat(site.lngLat, 0);
     const s = mc.meterInMercatorCoordinateUnits() * 1.05;
     const m = new THREE.Matrix4().makeTranslation(mc.x, mc.y, mc.z)
@@ -289,6 +371,18 @@ const layer = {
       sunLight.color.copy(SUN_DAY).lerp(SUN_NIGHT, darkSmooth);
     }
     if (scene.environmentIntensity !== undefined) scene.environmentIntensity = 0.68 - darkSmooth * 0.38;
+    // 高度夸张与周边楼同口径（HEXAG 停靠点折算六成，超高层不冲天）
+    try {
+      const z = curMap ? curMap.getZoom() : 13.7;
+      const stops = [[12.2, 3.0], [13.0, 2.2], [13.8, 1.65], [14.6, 1.35], [15.5, 1.18], [16.5, 1.08]];
+      let f = stops[stops.length - 1][1];
+      for (let i = 0; i < stops.length - 1; i++) {
+        if (z >= stops[i][0] && z <= stops[i + 1][0]) { f = stops[i][1] + (stops[i + 1][1] - stops[i][1]) * ((z - stops[i][0]) / (stops[i + 1][0] - stops[i][0])); break; }
+      }
+      if (z < stops[0][0]) f = stops[0][1];
+      const sy = 1 + (f - 1) * 0.6;
+      for (const inner of siteInners) inner.scale.y = sy;
+    } catch (e) {}
     camera.projectionMatrix = new THREE.Matrix4().fromArray(Array.isArray(args) ? args : args.defaultProjectionData.mainMatrix);
     renderer.resetState();
     renderer.render(scene, camera);
