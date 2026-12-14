@@ -216,7 +216,7 @@ function approvePlanStage(p, opts) {
   if (p.cur === 3) {
     const _fg = _expandFounderGate(p.cost, opts);
     if (_fg) { toastMsg('⚠ ' + _fg.reason); return _fg; }
-    if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { toastMsg('现金不足，无法支付预算。'); return { ok: false, reason: '现金不足，无法支付预算' }; }
+    if (!GAME.mut.money.spend(p.cost, '扩张计划预算')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); toastMsg('现金不足，无法支付预算。'); return { ok: false, reason: '现金不足，无法支付预算' }; }
     p.spent = p.cost;
   }
   s.status = 'done'; s.note = '已审批通过';
@@ -678,7 +678,7 @@ function exitCity(city, opts) {
   const _fgExit = _expandFounderGate(pv.gross, opts);
   if (_fgExit) { _fgExit.preview = pv; return _fgExit; }
   /* 先付后收：违约金与安置费一次付清，设备回收随后入账；付不出去零副作用 */
-  if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv };
+  if (!GAME.mut.money.spend(pv.gross, city + '整城撤出处置')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够，这笔钱付不出去。', preview: pv }; }
   if (pv.recovery > 0) GAME.mut.money.earn(pv.recovery, city + '撤出设备回收');
   const closing = pv.detailed.slice();
   const closingIds = new Set(closing.map(s => String(s.id)));

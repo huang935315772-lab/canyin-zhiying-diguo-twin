@@ -162,7 +162,7 @@ test('分红账读不到不编数不误发；旧档信托已有分红不回头�
   expect(cash(g2)).toBe(980000); // 新分红自动跟随，20000 全给张三
   expect(J(g2, 'scfinanceOverview()').trust.members[0].paidTotalYuan).toBe(20000);
   const html = ev(g2, 'scfinanceHTML()');
-  expect(html).toContain('自动进池分配');
+  expect(html).toContain('自动领自己那份进池');
   for (const banned of ['状态机', '决策引擎', '规则引擎', '内部模型', '模型口径', 'LLM', 'GOAP']) {
     expect(html).not.toContain(banned);
   }

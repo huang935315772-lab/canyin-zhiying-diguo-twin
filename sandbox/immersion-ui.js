@@ -352,7 +352,7 @@ function immQueueListUI(items, categoryId) {
   }).join('');
   return '<div class="imm-queue glass">' + head +
     '<div class="imm-q-list">' + rows + '</div>' +
-    '<div class="imm-q-note">一件一件来，急的排在前面。</div></div>';
+    '<div class="imm-q-note">一件一件来，急的排在前面。↑↓ 选一件，回车打开。</div></div>';
 }
 function immOpenQueue(categoryId) {
   var api = ImmUI.resolveApi();
@@ -1291,6 +1291,143 @@ function immStoreOpsClick(action, storeId, arg) {
   try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
   return r;
 }
+
+/* ---------- v2.75 界面手感：待办清单键盘选件 ---------- 
+ * 纯按键与选中态，不读不写经营状态、不落存档键：
+ *  1) 待办清单打开就选中第一件（金色左边线 + 暖底），↑↓ 上下选、
+ *     首尾绕回，Home/End 直达头尾，回车打开选中的那件——
+ *     走该行「处理」按钮原有的点击路子，打开口径一字不变；
+ *  2) 鼠标滑到哪行选中跟到哪行，点行身只选中不打开，
+ *     点「处理」照旧；选中不抢焦点，空格暂停不受影响；
+ *  3) 打字、组合键、递事弹窗或键盘小卡开着时一律不抢键，
+ *     清单没开（无行）时方向键与回车原样放行。
+ * 系统开了「减少动态」就去掉选中过渡，滚动也一步到位。
+ * 本块放在 v2.74 块之前：v274/v273 测试按各自标记切片断言，
+ * 新块的绑定不该算进那两段。 */
+var UI_QUEUE_CSS = [
+  '.imm-qrow{border-radius:8px;padding-left:8px;padding-right:8px;cursor:pointer;transition:background .15s ease,box-shadow .15s ease}',
+  '.imm-qrow.ui-q-sel{background:rgba(232,137,12,.14);box-shadow:inset 3px 0 0 #F5C86B}',
+  '.imm-qrow.ui-q-sel .imm-q-title{color:#FFF3D6}',
+  '.imm-qrow.ui-q-sel [data-imm-qgo]{border-color:rgba(245,200,107,.75);color:#FFD98A}',
+  '@media (prefers-reduced-motion:reduce){.imm-qrow{transition:none}}'
+].join('\n');
+
+var _uiQueueSel = 0;
+function uiQueueRows() {
+  if (typeof document === 'undefined' || !document || !document.getElementById) return [];
+  var host = document.getElementById('immQueueHost');
+  if (!host || !host.querySelectorAll) return [];
+  var rows = host.querySelectorAll('.imm-qrow');
+  var out = [];
+  for (var i = 0; i < rows.length; i++) out.push(rows[i]);
+  return out;
+}
+function uiQueuePaint(rows, scroll) {
+  if (!rows.length) { _uiQueueSel = 0; return -1; }
+  if (_uiQueueSel < 0) _uiQueueSel = rows.length - 1;
+  if (_uiQueueSel >= rows.length) _uiQueueSel = 0;
+  rows.forEach(function (row, i) {
+    if (!row.classList) return;
+    if (i === _uiQueueSel) row.classList.add('ui-q-sel');
+    else row.classList.remove('ui-q-sel');
+  });
+  var cur = rows[_uiQueueSel];
+  if (scroll && cur && cur.scrollIntoView) {
+    var calm = false;
+    try {
+      calm = !!(typeof window !== 'undefined' && window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) {}
+    try { cur.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }); } catch (e) {}
+  }
+  return _uiQueueSel;
+}
+/* 清单刚摆好时调用：选中回到第一件，行身滑过/点选跟随选中。
+ * 行是每次打开新摆的节点，绑定随行一起换，不会叠。 */
+function uiQueueArm() {
+  var rows = uiQueueRows();
+  _uiQueueSel = 0;
+  rows.forEach(function (row, i) {
+    if (!row.addEventListener) return;
+    row.addEventListener('mouseenter', function () {
+      if (_uiQueueSel === i) return;
+      _uiQueueSel = i;
+      uiQueuePaint(uiQueueRows(), false);
+    });
+    row.addEventListener('click', function (e) {
+      var t = e && e.target;
+      if (t && t !== row && t.dataset && t.dataset.immQgo != null) return; /* 「处理」走原路 */
+      _uiQueueSel = i;
+      uiQueuePaint(uiQueueRows(), false);
+    });
+  });
+  return uiQueuePaint(rows, false);
+}
+function uiQueueOnKey(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return null;
+  var k = e.key;
+  if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Enter' &&
+      k !== 'Home' && k !== 'End') return null;
+  var t = e.target || {};
+  var tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null;
+  if (k === 'Enter' && tag === 'BUTTON') return null; /* 焦点在按钮上，回车归按钮自己 */
+  var rows = uiQueueRows();
+  if (!rows.length) return null;
+  /* 眼前有递事弹窗或键盘小卡时，键归它们，清单在底下不抢 */
+  if (document.querySelector && document.querySelector('.imm-overlay')) return null;
+  if (document.getElementById && document.getElementById('uiKeysHelp')) return null;
+  if (k === 'Enter') {
+    uiQueuePaint(rows, false); /* 行数变过先把选中收回界内 */
+    var btn = rows[_uiQueueSel] && rows[_uiQueueSel].querySelector
+      ? rows[_uiQueueSel].querySelector('[data-imm-qgo]') : null;
+    if (!btn || !btn.click) return null;
+    if (e.preventDefault) e.preventDefault();
+    if (e.stopPropagation) e.stopPropagation();
+    btn.click();
+    return 'queue-open';
+  }
+  if (e.preventDefault) e.preventDefault();
+  if (e.stopPropagation) e.stopPropagation();
+  if (k === 'ArrowDown') _uiQueueSel += 1;
+  else if (k === 'ArrowUp') _uiQueueSel -= 1;
+  else if (k === 'Home') _uiQueueSel = 0;
+  else _uiQueueSel = rows.length - 1;
+  uiQueuePaint(rows, true);
+  return 'queue-move';
+}
+
+var _uiQueueInstalled = false;
+function uiInstallQueueKeys() {
+  if (_uiQueueInstalled) return false;
+  if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiQueueStyle')) { _uiQueueInstalled = true; return false; }
+    var style = document.createElement('style');
+    style.id = 'uiQueueStyle';
+    style.textContent = UI_QUEUE_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiQueueInstalled = true;
+  try {
+    if (document.addEventListener) document.addEventListener('keydown', uiQueueOnKey, true);
+  } catch (e) {}
+  /* 打开清单后选中第一件：包一层原入口，参数与返回值原样透传，
+   * 类别页签重摆清单也走这里，选中随之回到新清单第一件。 */
+  try {
+    if (typeof immOpenQueue === 'function' && !immOpenQueue._uiQueueWrapped) {
+      var origOpenQueue = immOpenQueue;
+      immOpenQueue = function (categoryId) {
+        var r = origOpenQueue(categoryId);
+        try { uiQueueArm(); } catch (e) {}
+        return r;
+      };
+      immOpenQueue._uiQueueWrapped = true;
+    }
+  } catch (e) {}
+  return true;
+}
+try { uiInstallQueueKeys(); } catch (e) {}
 
 /* ---------- v2.74 界面手感：弹窗入场 · Esc 关窗 · 键盘小卡 ----------
  * 纯视觉与按键层，不读不写经营状态、不落存档键：

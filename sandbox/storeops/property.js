@@ -776,7 +776,7 @@ function propBuyStore(storeOrId, opts) {
   var _fgBuy = _propFounderGate('invest', plan.price + plan.fees, opts, '买下这间铺子');
   if (_fgBuy) { _fgBuy.plan = plan; return _fgBuy; }
   if (!_propSpend(plan.downPayment + plan.fees, '买下' + (store.name || '门店') + '物业（首付+税费）', 'capex', { type: 'store', id: store.id })) {
-    return { ok: false, reason: '买房钱没能付出去，铺子先没买成。', plan: plan };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '买房钱没能付出去，铺子先没买成。', plan: plan };
   }
   if (plan.depositBack > 0) _propEarn(plan.depositBack, (store.name || '门店') + '押金退回（铺子已买下）', 'misc', { type: 'store', id: store.id });
   var mortgage = null;
@@ -1559,7 +1559,7 @@ function propDevStart(city, area, scaleKey, opts) {
   var st = propState();
   var name = city + area + plan.scaleName;
   if (!_propSpend(plan.firstPayment, name + '拿地+第一笔工程款', 'capex', { type: 'property' })) {
-    return { ok: false, reason: '拿地钱没能付出去，地先没拿。', plan: plan };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '拿地钱没能付出去，地先没拿。', plan: plan };
   }
   var proj = {
     id: 'dev-' + (++st.seq), name: name, city: city, zoneName: area, scaleKey: plan.scaleKey,

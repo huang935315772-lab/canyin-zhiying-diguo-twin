@@ -1980,7 +1980,7 @@ function franchisePlanConference(opts) {
   if (_fgConf) return _fgConf;
   var paid = false;
   try { paid = GAME.mut.money.spend(budget, '加盟商大会筹备') !== false; } catch (e) { paid = false; }
-  if (!paid) return { ok: false, reason: '现金不够办这届大会（要 ' + frMoney(budget) + '），先不筹备，也没扣钱' };
+  if (!paid) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '现金不够办这届大会（要 ' + frMoney(budget) + '），先不筹备，也没扣钱' }; }
   st.seq++;
   var conf = {
     id: 'FRCONF' + st.seq, scale: scale, label: cfg.label, agenda: agenda,

@@ -229,6 +229,20 @@
  *     暂无不反推）；还没收进累计的、还没开业的占
  *     一行/一段明说空着，不跳过。只读不花钱、记录
  *     不动，存不了文件明说整段复制留底。
+ * 24) 海外留档上限与历史店口碑自愈（v2.75）：早先关了
+ *     整家留档的店只留最近 12 家整本账，更早的合起来
+ *     留底——逐家一行留店名、市场、开业与关店日子和关
+ *     键数（经营天数、营收、净额、欠账、赶信誉花了多
+ *     少、收进累计几轮、记下的本地口碑分），这样的行
+ *     留最近 48 家，再早的只剩合起来的关键数，界面与
+ *     合并明细里都明说，不悄悄没掉；合并明细的轮数把
+ *     合起来留底的那几家也算在里面，逐家对得上，单店
+ *     按店号也能抄到合起来留底的那一行。店号接着往下
+ *     数不重号。历史店本地口碑分记下的对不上时自愈：
+ *     超出满分/低于最低分收回界内并标已修正，分数本身
+ *     对不上标暂无、按中性收好，不编精确数；没记下分
+ *     数的标暂无。没超上限、口碑没毛病的店照旧不落新
+ *     键，开局零变化。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -285,6 +299,12 @@ var OVERSEAS_SUPPLY_MODES = [
 ];
 var OVERSEAS_SUPPLY_GOODS_MONTH = 300000; // 估算关税时假定的每月货值
 var OVERSEAS_LOG_CAP = 60;
+/* 早先关了整家留档的店（v2.75）：整本账只留最近这么多家，
+ * 更早的合起来留底（逐家一行留店名/市场/关店日子/关键数，
+ * 这样的行留最近 48 家，再早的只剩合起来的关键数），界面
+ * 与合并明细明说，不悄悄没掉。 */
+var OVERSEAS_STORE_HISTORY_CAP = 12;
+var OVERSEAS_STORE_HISTORY_SUMMARY_ENTRY_CAP = 48;
 /* ---- 首店开业与经营（v2.55） ---- */
 var OVERSEAS_OPEN_COST = 150000;      // 择日开业真扣的开业费
 var OVERSEAS_FOOD_RATE = 0.32;        // 食材货值约占当日营收的比例
@@ -1351,6 +1371,555 @@ function _ovStandingArchiveView(archive) {
     text: text, summaryText: text };
 }
 
+/* ---- 早先关了的店合起来留底 + 历史店口碑自愈（v2.75） ----
+ * 整家留档的店整本账只留最近 12 家（每家店历轮小账本
+ * 来就有上限，整家账再加界，免得关一家留一家越攒越
+ * 长）。超了的把最早留档的那几家合起来留底：一家一
+ * 行，店名、市场、开业与关店日子、关键数（经营多少
+ * 天、营收、净额、还欠多少、赶信誉一共花了多少、收
+ * 进累计几轮、记下的本地口碑分）都留着，这样的行留
+ * 最近 48 家；再早的逐家店名没再留，只剩合起来的关
+ * 键数。界面与合并明细里明说哪几家合起来留底了，不
+ * 悄悄没掉；店号把合起来留底的家数也算在里面接着往
+ * 下数，不重号。没超上限时不落这个键，开局零变化。
+ * 历史店本地口碑分（localStanding）记下的对不上时自
+ * 愈：超出满分/低于最低分收回界内、记分日子或涨跌来
+ * 历对不上的收好，都标已修正；分数本身对不上（不是
+ * 数、缺了）标暂无、按中性收好，不编精确数；压根没
+ * 记下分数的标暂无、不补键。判定只读现算，读档自愈
+ * 时才把收好的样子写回去，合并明细与归档列表照判定
+ * 标注，不崩。 */
+function _ovStoreHistoryCap() {
+  var cap = OVERSEAS_STORE_HISTORY_CAP;
+  return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 12;
+}
+function _ovStoreHistorySummaryEntryCap() {
+  var cap = OVERSEAS_STORE_HISTORY_SUMMARY_ENTRY_CAP;
+  return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 48;
+}
+function _ovDayOrNull(v) {
+  return _ovNum(v) == null ? null : Math.floor(v);
+}
+function _ovNonNegInt(v) {
+  return _ovNum(v) == null || v < 0 ? 0 : Math.floor(v);
+}
+function _ovMoneyOrNull(v) {
+  return _ovNum(v) == null ? null : Math.round(v);
+}
+/* 历史店记下的本地口碑分眼下算哪一种（只读判定，不改
+ * 记录）：none 没记下、unknown 记下的分数对不上标暂无、
+ * corrected 能收好标已修正、known 照记下的。score 是
+ * 收好后的分数，暂无时为 null，不拿中性冒充真分数。 */
+function _ovHistoryStandingView(store) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var raw = store ? store.localStanding : null;
+  if (raw == null) {
+    return { status: 'none', score: null,
+      neutralScore: p.neutralScore,
+      text: '本地口碑分暂无：这家店早先没记下本地口碑分。' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+      _ovNum(raw.score) == null || raw.healed === 'unknown') {
+    return { status: 'unknown', score: null,
+      neutralScore: p.neutralScore,
+      text: '本地口碑分暂无：早先记下的分数对不上，已经按中性' +
+        '收好，不拿编的分数顶替。' };
+  }
+  var score = Math.max(p.minScore,
+    Math.min(p.maxScore, Math.round(raw.score)));
+  var reasons = [];
+  if (raw.score > p.maxScore) reasons.push('超出满分');
+  else if (raw.score < p.minScore) reasons.push('低于最低分');
+  else if (raw.score !== score) reasons.push('不是整数分');
+  if (_ovNum(raw.updatedDay) == null || raw.updatedDay < 0) {
+    reasons.push('记分的日子对不上');
+  }
+  if (raw.historyArchive != null &&
+      (typeof raw.historyArchive !== 'object' ||
+       Array.isArray(raw.historyArchive))) {
+    reasons.push('更早的涨跌来历对不上');
+  }
+  if (raw.history != null && !Array.isArray(raw.history)) {
+    reasons.push('涨跌来历对不上');
+  } else if (Array.isArray(raw.history)) {
+    var knownKind = { debt: true, relapse: true };
+    OVERSEAS_DEBT_PARAMS.reputationBoosts.forEach(function (b) {
+      knownKind[b.id] = true;
+    });
+    var badHistory = raw.history.some(function (e) {
+      return !e || typeof e !== 'object' || Array.isArray(e) ||
+        !knownKind[e.kind] ||
+        _ovNum(e.day) == null || _ovNum(e.delta) == null ||
+        _ovNum(e.scoreAfter) == null ||
+        e.scoreAfter < p.minScore || e.scoreAfter > p.maxScore ||
+        Math.round(e.scoreAfter) !== e.scoreAfter;
+    });
+    if (badHistory) reasons.push('涨跌来历里有对不上的');
+  }
+  if (reasons.length || raw.healed === 'corrected') {
+    return { status: 'corrected', score: score,
+      neutralScore: p.neutralScore,
+      text: '本地口碑分已修正为 ' + score + ' 分' +
+        (reasons.length
+          ? '：早先记下的' + reasons.join('、') + '，已经收好。'
+          : '：早先记下的对不上，已经收好。') };
+  }
+  return { status: 'known', score: score,
+    neutralScore: p.neutralScore,
+    text: '记下的本地口碑分 ' + score + ' 分。' };
+}
+function _ovStandingStatusText(status, score) {
+  if (status === 'known' && score != null) {
+    return '记下的本地口碑分 ' + score + ' 分。';
+  }
+  if (status === 'corrected' && score != null) {
+    return '本地口碑分已修正为 ' + score +
+      ' 分：早先记下的对不上，已经收好。';
+  }
+  if (status === 'unknown') {
+    return '本地口碑分暂无：早先记下的分数对不上，已经按中性' +
+      '收好，不拿编的分数顶替。';
+  }
+  return '本地口碑分暂无：这家店早先没记下本地口碑分。';
+}
+/* 把历史店对不上的本地口碑分收好写回去（读档自愈时
+ * 调）：暂无的按中性收、留个记号免得往后把中性当真分
+ * 数；已修正的收回界内、来历逐笔收好，留记号接着标
+ * 已修正。没记下分数的不补键。 */
+function _ovHealHistoryStanding(hs) {
+  if (!hs || hs.localStanding == null) return;
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var view = _ovHistoryStandingView(hs);
+  var fallbackDay = _ovDayOrNull(hs.closedDay);
+  if (fallbackDay == null) fallbackDay = _ovDayOrNull(hs.openedDay);
+  if (fallbackDay == null) fallbackDay = _ovDay();
+  if (view.status === 'unknown') {
+    hs.localStanding = { score: p.neutralScore,
+      updatedDay: fallbackDay, history: [], healed: 'unknown' };
+    return;
+  }
+  var raw = hs.localStanding;
+  var knownKind = { debt: true, relapse: true };
+  OVERSEAS_DEBT_PARAMS.reputationBoosts.forEach(function (b) {
+    knownKind[b.id] = true;
+  });
+  var history = (Array.isArray(raw.history) ? raw.history : [])
+    .filter(function (e) {
+      return e && typeof e === 'object' && !Array.isArray(e) &&
+        knownKind[e.kind] && _ovNum(e.day) != null &&
+        _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+    }).map(function (e) {
+      return { day: Math.floor(e.day), kind: e.kind,
+        label: typeof e.label === 'string' ? e.label : '',
+        delta: Math.round(e.delta),
+        scoreAfter: Math.max(p.minScore,
+          Math.min(p.maxScore, Math.round(e.scoreAfter))) };
+    });
+  var archive = _ovStandingArchiveNorm(raw.historyArchive);
+  if (history.length > p.historyCap) {
+    archive = _ovStandingArchiveFold(archive,
+      history.slice(0, history.length - p.historyCap));
+    history = history.slice(history.length - p.historyCap);
+  }
+  hs.localStanding = { score: view.score,
+    updatedDay: _ovNum(raw.updatedDay) == null ||
+        raw.updatedDay < 0
+      ? fallbackDay : Math.floor(raw.updatedDay),
+    history: history };
+  if (_ovStandingArchiveHas(archive)) {
+    hs.localStanding.historyArchive = archive;
+  }
+  if (view.status === 'corrected') {
+    hs.localStanding.healed = 'corrected';
+  }
+}
+
+/* 一家店合起来留底的那一行：只留店名、市场、日子与关
+ * 键数，逐日账与逐轮日子没再逐家留。关键数记不下的标
+ * 暂无（null），不拿估算顶替。 */
+function _ovStoreHistorySummaryEntry(store) {
+  var market = _ovMarket(store.marketId);
+  var boosts = _ovReputationBoostState(store);
+  var archive = boosts.episodeArchive;
+  var standing = _ovHistoryStandingView(store);
+  var totals = null;
+  if (store.totals && typeof store.totals === 'object' &&
+      !Array.isArray(store.totals) &&
+      _ovNum(store.totals.days) != null) {
+    totals = { days: _ovNonNegInt(store.totals.days),
+      revenueCny: _ovMoneyOrNull(store.totals.revenueCny),
+      costCny: _ovMoneyOrNull(store.totals.costCny),
+      netCny: _ovMoneyOrNull(store.totals.netCny),
+      cashDeltaCny: _ovMoneyOrNull(store.totals.cashDeltaCny) };
+  } else if (Array.isArray(store.ledger) && store.ledger.length) {
+    var acc = { days: 0, revenueCny: 0, netCny: 0, cashDeltaCny: 0 };
+    store.ledger.forEach(function (e) {
+      if (!e || typeof e !== 'object' || _ovNum(e.netCny) == null) {
+        return;
+      }
+      acc.days += 1;
+      acc.revenueCny += Math.round(_ovNum(e.revenueCny) || 0);
+      acc.netCny += Math.round(e.netCny);
+      acc.cashDeltaCny += Math.round(_ovNum(e.cashDeltaCny) || 0);
+    });
+    if (acc.days) {
+      totals = { days: acc.days, revenueCny: acc.revenueCny,
+        costCny: acc.revenueCny - acc.netCny, netCny: acc.netCny,
+        cashDeltaCny: acc.cashDeltaCny };
+    }
+  }
+  if (!totals) {
+    totals = { days: null, revenueCny: null, costCny: null,
+      netCny: null, cashDeltaCny: null };
+  }
+  return {
+    id: typeof store.id === 'string' && store.id ? store.id : null,
+    storeNo: _ovNum(store.storeNo) != null && store.storeNo >= 1
+      ? Math.floor(store.storeNo) : null,
+    label: _ovStoreLabel(store),
+    marketId: store.marketId,
+    marketName: market ? market.name : null,
+    status: typeof store.status === 'string' ? store.status : null,
+    openedDay: _ovDayOrNull(store.openedDay),
+    closedDay: _ovDayOrNull(store.closedDay),
+    totals: totals,
+    debtCny: _ovMoneyOrNull(store.debtCny),
+    receivableCny: _ovMoneyOrNull(store.receivableCny),
+    boostTotalCny: boosts.totalCny, boostCount: boosts.count,
+    episodeCount: archive.count + boosts.episodes.length,
+    archiveCount: archive.count,
+    archiveTotalCny: archive.totalCny,
+    archiveAdvancedDays: archive.advancedDays,
+    archiveBoostCount: archive.boostCount,
+    standingScore: standing.score,
+    standingStatus: standing.status
+  };
+}
+function _ovStoreHistorySummaryEntryNorm(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+      !_ovMarket(raw.marketId)) return null;
+  var market = _ovMarket(raw.marketId);
+  var t = raw.totals && typeof raw.totals === 'object' &&
+      !Array.isArray(raw.totals) ? raw.totals : {};
+  var status = ['known', 'corrected', 'unknown', 'none']
+      .indexOf(raw.standingStatus) >= 0 ? raw.standingStatus : 'none';
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var score = (status === 'known' || status === 'corrected') &&
+      _ovNum(raw.standingScore) != null
+    ? Math.max(p.minScore,
+        Math.min(p.maxScore, Math.round(raw.standingScore)))
+    : null;
+  if ((status === 'known' || status === 'corrected') &&
+      score == null) status = 'unknown';
+  var storeNo = _ovNum(raw.storeNo) != null && raw.storeNo >= 1
+    ? Math.floor(raw.storeNo) : null;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : null,
+    storeNo: storeNo,
+    label: typeof raw.label === 'string' && raw.label
+      ? raw.label
+      : market.name + (storeNo === 1 || storeNo == null
+          ? '首店' : '第' + storeNo + '家店'),
+    marketId: raw.marketId, marketName: market.name,
+    status: typeof raw.status === 'string' ? raw.status : null,
+    openedDay: _ovDayOrNull(raw.openedDay),
+    closedDay: _ovDayOrNull(raw.closedDay),
+    totals: { days: _ovNum(t.days) == null ? null
+        : _ovNonNegInt(t.days),
+      revenueCny: _ovMoneyOrNull(t.revenueCny),
+      costCny: _ovMoneyOrNull(t.costCny),
+      netCny: _ovMoneyOrNull(t.netCny),
+      cashDeltaCny: _ovMoneyOrNull(t.cashDeltaCny) },
+    debtCny: _ovMoneyOrNull(raw.debtCny),
+    receivableCny: _ovMoneyOrNull(raw.receivableCny),
+    boostTotalCny: _ovNonNegInt(raw.boostTotalCny),
+    boostCount: _ovNonNegInt(raw.boostCount),
+    episodeCount: _ovNonNegInt(raw.episodeCount),
+    archiveCount: _ovNonNegInt(raw.archiveCount),
+    archiveTotalCny: _ovNonNegInt(raw.archiveTotalCny),
+    archiveAdvancedDays: _ovNonNegInt(raw.archiveAdvancedDays),
+    archiveBoostCount: _ovNonNegInt(raw.archiveBoostCount),
+    standingScore: score, standingStatus: status
+  };
+}
+/* 再早那一段只剩合起来的关键数：一共几家、经营与赶信
+ * 誉合起来多少、最早哪天开业、最晚哪天关店。 */
+function _ovStoreHistorySummaryOlderBlank() {
+  return { count: 0,
+    totals: { days: 0, revenueCny: 0, costCny: 0, netCny: 0,
+      cashDeltaCny: 0 },
+    totalsUnknownCount: 0, debtCny: 0, receivableCny: 0,
+    boostTotalCny: 0, boostCount: 0, episodeCount: 0,
+    archiveCount: 0, archiveTotalCny: 0, archiveAdvancedDays: 0,
+    archiveBoostCount: 0,
+    earliestOpenedDay: null, latestClosedDay: null,
+    unknownClosedDayCount: 0,
+    standingUnknownCount: 0, standingCorrectedCount: 0,
+    standingNoneCount: 0 };
+}
+function _ovStoreHistorySummaryOlderNorm(raw) {
+  var out = _ovStoreHistorySummaryOlderBlank();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  out.count = _ovNonNegInt(raw.count);
+  var t = raw.totals && typeof raw.totals === 'object' &&
+      !Array.isArray(raw.totals) ? raw.totals : {};
+  out.totals = { days: _ovNonNegInt(t.days),
+    revenueCny: Math.round(_ovNum(t.revenueCny) || 0),
+    costCny: Math.round(_ovNum(t.costCny) || 0),
+    netCny: Math.round(_ovNum(t.netCny) || 0),
+    cashDeltaCny: Math.round(_ovNum(t.cashDeltaCny) || 0) };
+  ['totalsUnknownCount', 'debtCny', 'receivableCny',
+   'boostTotalCny', 'boostCount', 'episodeCount', 'archiveCount',
+   'archiveTotalCny', 'archiveAdvancedDays', 'archiveBoostCount',
+   'unknownClosedDayCount', 'standingUnknownCount',
+   'standingCorrectedCount', 'standingNoneCount'].forEach(
+    function (k) { out[k] = _ovNonNegInt(raw[k]); });
+  out.earliestOpenedDay = _ovDayOrNull(raw.earliestOpenedDay);
+  out.latestClosedDay = _ovDayOrNull(raw.latestClosedDay);
+  if (!out.count) return _ovStoreHistorySummaryOlderBlank();
+  return out;
+}
+function _ovStoreHistorySummaryOlderAdd(older, entry) {
+  var out = _ovStoreHistorySummaryOlderNorm(older);
+  out.count += 1;
+  var t = entry.totals || {};
+  var unknown = false;
+  ['days', 'revenueCny', 'costCny', 'netCny', 'cashDeltaCny']
+    .forEach(function (k) {
+      if (_ovNum(t[k]) == null) unknown = true;
+      else out.totals[k] += Math.round(t[k]);
+    });
+  if (unknown) out.totalsUnknownCount += 1;
+  out.debtCny += Math.max(0, _ovNum(entry.debtCny) || 0);
+  out.receivableCny += Math.max(0, _ovNum(entry.receivableCny) || 0);
+  out.boostTotalCny += entry.boostTotalCny || 0;
+  out.boostCount += entry.boostCount || 0;
+  out.episodeCount += entry.episodeCount || 0;
+  out.archiveCount += entry.archiveCount || 0;
+  out.archiveTotalCny += entry.archiveTotalCny || 0;
+  out.archiveAdvancedDays += entry.archiveAdvancedDays || 0;
+  out.archiveBoostCount += entry.archiveBoostCount || 0;
+  if (entry.openedDay != null &&
+      (out.earliestOpenedDay == null ||
+       entry.openedDay < out.earliestOpenedDay)) {
+    out.earliestOpenedDay = entry.openedDay;
+  }
+  if (entry.closedDay != null) {
+    if (out.latestClosedDay == null ||
+        entry.closedDay > out.latestClosedDay) {
+      out.latestClosedDay = entry.closedDay;
+    }
+  } else out.unknownClosedDayCount += 1;
+  if (entry.standingStatus === 'unknown') {
+    out.standingUnknownCount += 1;
+  } else if (entry.standingStatus === 'corrected') {
+    out.standingCorrectedCount += 1;
+  } else if (entry.standingStatus === 'none') {
+    out.standingNoneCount += 1;
+  }
+  return out;
+}
+/* 合起来留底那一本收好：逐家一行至多 48 家，超了的先
+ * 折进再早那一段；一本空的返回 null，不落键。 */
+function _ovStoreHistorySummaryNorm(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  var entries = (Array.isArray(raw.entries) ? raw.entries : [])
+    .map(_ovStoreHistorySummaryEntryNorm)
+    .filter(function (e) { return !!e; });
+  var older = _ovStoreHistorySummaryOlderNorm(raw.older);
+  var cap = _ovStoreHistorySummaryEntryCap();
+  while (entries.length > cap) {
+    older = _ovStoreHistorySummaryOlderAdd(older, entries.shift());
+  }
+  if (!entries.length && !older.count) return null;
+  return { entries: entries, older: older };
+}
+function _ovStoreHistorySummaryEntryText(entry) {
+  var t = entry.totals || {};
+  var parts = [];
+  parts.push(entry.label + '（' +
+    (entry.marketName || '市场暂无') +
+    (entry.openedDay != null
+      ? '，第 ' + entry.openedDay + ' 天开业' : '，开业日子暂无') +
+    (entry.closedDay != null
+      ? '，第 ' + entry.closedDay + ' 天关店' : '，关店日子暂无') +
+    '）');
+  parts.push(t.days != null
+    ? '经营 ' + t.days + ' 天，营收 ' + _ovMoney(t.revenueCny) +
+      '，净额 ' + _ovMoney(t.netCny)
+    : '经营天数与营收净额暂无');
+  if (entry.debtCny != null && entry.debtCny > 0) {
+    parts.push('还欠 ' + _ovMoney(entry.debtCny));
+  }
+  if (entry.receivableCny != null && entry.receivableCny > 0) {
+    parts.push('还有 ' + _ovMoney(entry.receivableCny) +
+      ' 盈利没进到公司现金');
+  }
+  parts.push(entry.boostCount
+    ? '赶信誉一共做过 ' + entry.boostCount + ' 回、花了 ' +
+      _ovMoney(entry.boostTotalCny) + '，其中收进累计 ' +
+      entry.archiveCount + ' 轮'
+    : '没做过赶信誉的活动');
+  return parts.join('；') + '。' +
+    _ovStandingStatusText(entry.standingStatus,
+      entry.standingScore) +
+    '整家账没再逐家留着，只剩这一行关键数。';
+}
+function _ovStoreHistorySummaryOlderText(older) {
+  return '更早关了的 ' + older.count + ' 家店' +
+    (older.earliestOpenedDay != null
+      ? '，最早第 ' + older.earliestOpenedDay + ' 天开业'
+      : '，开业日子暂无') +
+    (older.latestClosedDay != null
+      ? '，最晚第 ' + older.latestClosedDay + ' 天关店'
+      : '，关店日子暂无') +
+    (older.unknownClosedDayCount
+      ? '（其中 ' + older.unknownClosedDayCount +
+        ' 家关店日子暂无）' : '') +
+    '：合起来经营 ' + older.totals.days + ' 天，营收 ' +
+    _ovMoney(older.totals.revenueCny) + '，净额 ' +
+    _ovMoney(older.totals.netCny) +
+    (older.totalsUnknownCount
+      ? '（其中 ' + older.totalsUnknownCount +
+        ' 家经营关键数暂无，没算进合起来的数）' : '') +
+    (older.debtCny > 0
+      ? '，还欠 ' + _ovMoney(older.debtCny) : '') +
+    '；赶信誉一共做过 ' + older.boostCount + ' 回、花了 ' +
+    _ovMoney(older.boostTotalCny) + '，其中收进累计 ' +
+    older.archiveCount + ' 轮。逐家店名没再留，只剩合起来的' +
+    '关键数。';
+}
+/* 合起来留底那一本眼下什么样（只读现算）：一共几家、
+ * 逐家一行还留着几家、再早只剩合计数几家，关键数合
+ * 起来多少，口碑暂无/已修正各几家。没有返回 null。 */
+function _ovStoreHistorySummaryView(raw) {
+  var s = _ovStoreHistorySummaryNorm(raw);
+  if (!s) return null;
+  var older = s.older;
+  var totals = { days: older.totals.days,
+    revenueCny: older.totals.revenueCny,
+    costCny: older.totals.costCny, netCny: older.totals.netCny,
+    cashDeltaCny: older.totals.cashDeltaCny };
+  var agg = { totalsUnknownCount: older.totalsUnknownCount,
+    debtCny: older.debtCny, receivableCny: older.receivableCny,
+    boostTotalCny: older.boostTotalCny,
+    boostCount: older.boostCount,
+    episodeCount: older.episodeCount,
+    archiveCount: older.archiveCount,
+    archiveTotalCny: older.archiveTotalCny,
+    archiveAdvancedDays: older.archiveAdvancedDays,
+    archiveBoostCount: older.archiveBoostCount,
+    earliestOpenedDay: older.earliestOpenedDay,
+    latestClosedDay: older.latestClosedDay,
+    unknownClosedDayCount: older.unknownClosedDayCount,
+    standingUnknownCount: older.standingUnknownCount,
+    standingCorrectedCount: older.standingCorrectedCount,
+    standingNoneCount: older.standingNoneCount };
+  var entries = s.entries.map(function (entry) {
+    var t = entry.totals || {};
+    var unknown = false;
+    ['days', 'revenueCny', 'costCny', 'netCny', 'cashDeltaCny']
+      .forEach(function (k) {
+        if (_ovNum(t[k]) == null) unknown = true;
+        else totals[k] += Math.round(t[k]);
+      });
+    if (unknown) agg.totalsUnknownCount += 1;
+    agg.debtCny += Math.max(0, _ovNum(entry.debtCny) || 0);
+    agg.receivableCny +=
+      Math.max(0, _ovNum(entry.receivableCny) || 0);
+    agg.boostTotalCny += entry.boostTotalCny || 0;
+    agg.boostCount += entry.boostCount || 0;
+    agg.episodeCount += entry.episodeCount || 0;
+    agg.archiveCount += entry.archiveCount || 0;
+    agg.archiveTotalCny += entry.archiveTotalCny || 0;
+    agg.archiveAdvancedDays += entry.archiveAdvancedDays || 0;
+    agg.archiveBoostCount += entry.archiveBoostCount || 0;
+    if (entry.openedDay != null &&
+        (agg.earliestOpenedDay == null ||
+         entry.openedDay < agg.earliestOpenedDay)) {
+      agg.earliestOpenedDay = entry.openedDay;
+    }
+    if (entry.closedDay != null) {
+      if (agg.latestClosedDay == null ||
+          entry.closedDay > agg.latestClosedDay) {
+        agg.latestClosedDay = entry.closedDay;
+      }
+    } else agg.unknownClosedDayCount += 1;
+    if (entry.standingStatus === 'unknown') {
+      agg.standingUnknownCount += 1;
+    } else if (entry.standingStatus === 'corrected') {
+      agg.standingCorrectedCount += 1;
+    } else if (entry.standingStatus === 'none') {
+      agg.standingNoneCount += 1;
+    }
+    var copy = {};
+    Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
+    copy.standingText = _ovStandingStatusText(
+      entry.standingStatus, entry.standingScore);
+    copy.text = _ovStoreHistorySummaryEntryText(entry);
+    return copy;
+  });
+  var count = older.count + entries.length;
+  var view = { count: count, entryCount: entries.length,
+    olderCount: older.count, entries: entries, older: older,
+    totals: totals,
+    text: '更早关了的 ' + count + ' 家店，整家账没再逐家留着，' +
+      '已经合起来留底' +
+      (entries.length
+        ? '：最近的 ' + entries.length +
+          ' 家逐家留了店名、市场、关店日子和关键数'
+        : '') +
+      (older.count
+        ? (entries.length ? '；' : '：') + '再早的 ' +
+          older.count + ' 家逐家店名没再留，只剩合起来的关键数'
+        : '') + '。' };
+  Object.keys(agg).forEach(function (k) { view[k] = agg[k]; });
+  return view;
+}
+/* 整家留档超了上限，把最早留档的合起来留底（读档自愈
+ * 与重新筹备时调）；没超上限只把留底那一本收好，空的
+ * 不落键。返回留底那一本的样子，没有返回 null。 */
+function _ovFoldStoreHistory(o) {
+  if (!o || !Array.isArray(o.storeHistory)) return null;
+  var summary = _ovStoreHistorySummaryNorm(o.storeHistorySummary);
+  var cap = _ovStoreHistoryCap();
+  if (o.storeHistory.length <= cap) {
+    if (summary) o.storeHistorySummary = summary;
+    else delete o.storeHistorySummary;
+    return summary
+      ? _ovStoreHistorySummaryView(summary) : null;
+  }
+  if (!summary) {
+    summary = { entries: [],
+      older: _ovStoreHistorySummaryOlderBlank() };
+  }
+  var entryCap = _ovStoreHistorySummaryEntryCap();
+  while (o.storeHistory.length > cap) {
+    var hs = o.storeHistory.shift();
+    _ovHealHistoryStanding(hs);
+    summary.entries.push(_ovStoreHistorySummaryEntry(hs));
+    while (summary.entries.length > entryCap) {
+      summary.older = _ovStoreHistorySummaryOlderAdd(
+        summary.older, summary.entries.shift());
+    }
+  }
+  o.storeHistorySummary = summary;
+  return _ovStoreHistorySummaryView(summary);
+}
+/* 早先关了的一共几家：整家留档的加上合起来留底的，店
+ * 号接着这个数往下数，不重号。 */
+function _ovStoreHistoryTotalCount(o) {
+  var summary = o
+    ? _ovStoreHistorySummaryNorm(o.storeHistorySummary) : null;
+  return (o && Array.isArray(o.storeHistory)
+      ? o.storeHistory.length : 0) +
+    (summary ? summary.entries.length + summary.older.count : 0);
+}
+
 /* ---- 海外归档明细存成一份文件带走（v2.71，v2.72、v2.73 扩围） ----
  * 按店抄：店卡本来就是一家店一张卡、归档也是一家店
  * 一本账，抄哪家就只抄哪家；v2.72 另可把现有几家店
@@ -1558,6 +2127,49 @@ function _ovStoreArchiveExportData(store) {
       view.interruptedCount, view.unfinishedCount));
   return data;
 }
+/* 合起来留底的那一家抄成一行（v2.75）：收进累计几轮、
+ * 花了多少、提前多少天照留底的关键数列，逐轮起止日
+ * 子没再逐家留、标暂无，说明里把店名、市场、关店日
+ * 子与关键数念清。单店与合并走同一支，逐行对平。 */
+function _ovSummaryEntryExportData(entry) {
+  var header = _ovStoreArchiveExportData(null).header;
+  var note = _ovStoreHistorySummaryEntryText(entry);
+  return { label: entry.label, count: entry.archiveCount,
+    view: { summary: true }, header: header, summary: true,
+    standingStatus: entry.standingStatus,
+    standingScore: entry.standingScore,
+    standingText: _ovStandingStatusText(entry.standingStatus,
+      entry.standingScore),
+    rows: [[entry.label, '更早合起来留底',
+      entry.archiveCount ? '共 ' + entry.archiveCount + ' 轮'
+        : '暂无',
+      '暂无', '暂无', '', '已经关店', entry.archiveTotalCny,
+      entry.archiveAdvancedDays]
+      .concat(_ovArchiveComparisonCells(null), [note])],
+    textLines: [note] };
+}
+function _ovSummaryOlderExportData(older) {
+  var header = _ovStoreArchiveExportData(null).header;
+  var label = '更早关了的 ' + older.count + ' 家店';
+  var note = _ovStoreHistorySummaryOlderText(older);
+  return { label: label, count: older.archiveCount,
+    view: { summary: true }, header: header, summary: true,
+    standingStatus: older.standingUnknownCount ? 'unknown'
+      : older.standingCorrectedCount ? 'corrected' : 'none',
+    standingScore: null,
+    standingText: (older.standingUnknownCount ||
+        older.standingCorrectedCount)
+      ? '这几家里本地口碑分暂无的 ' +
+        older.standingUnknownCount + ' 家、已修正的 ' +
+        older.standingCorrectedCount + ' 家。' : '',
+    rows: [[label, '更早合起来留底',
+      older.archiveCount ? '共 ' + older.archiveCount + ' 轮'
+        : '暂无',
+      '暂无', '暂无', '', '已经关店', older.archiveTotalCny,
+      older.archiveAdvancedDays]
+      .concat(_ovArchiveComparisonCells(null), [note])],
+    textLines: [note] };
+}
 /* 把这家店收进累计的明细抄成一份可以整段复制的内
  * 容：表格的逐行列清，文字的逐句念清。还没收进累
  * 计时表格只有表头、文字明说空着。只读，不落键。 */
@@ -1569,6 +2181,8 @@ function overseasStoreArchiveExport(storeId, format) {
   }
   var o = _ovPeek();
   var store = null;
+  var historyStore = false;
+  var summaryEntry = null;
   if (storeId) {
     store = o ? _ovFindStore(o, storeId) : null;
     if (!store && o && Array.isArray(o.storeHistory)) {
@@ -1578,17 +2192,44 @@ function overseasStoreArchiveExport(storeId, format) {
       for (var hi = 0; hi < o.storeHistory.length; hi++) {
         var hs = o.storeHistory[hi];
         if (hs && typeof hs === 'object' && !Array.isArray(hs) &&
-            hs.id === storeId) { store = hs; break; }
+            hs.id === storeId) {
+          store = hs; historyStore = true; break;
+        }
       }
     }
-    if (!store) {
+    if (!store && o) {
+      /* 整家账已经合起来留底的那家（v2.75）：按店号抄
+       * 到留底的那一行，关键数都在，逐轮日子明说没再
+       * 逐家留。 */
+      var summaryView = _ovStoreHistorySummaryView(
+        o.storeHistorySummary);
+      if (summaryView) {
+        for (var si = 0; si < summaryView.entries.length; si++) {
+          if (summaryView.entries[si].id === storeId) {
+            summaryEntry = summaryView.entries[si]; break;
+          }
+        }
+      }
+    }
+    if (!store && !summaryEntry) {
       return { ok: false,
         reason: '没找到这家海外店，这份归档明细先不抄，记录本身不动。' };
     }
   } else {
     store = o ? _ovFindStore(o, null) : null;
   }
-  var data = _ovStoreArchiveExportData(store);
+  var data = summaryEntry
+    ? _ovSummaryEntryExportData(summaryEntry)
+    : _ovStoreArchiveExportData(store);
+  /* 历史店本地口碑分对不上的，抄的时候一并标注暂无/
+   * 已修正（v2.75），不崩、不编精确数。 */
+  var standing = summaryEntry
+    ? { status: data.standingStatus, score: data.standingScore,
+        text: data.standingText }
+    : historyStore ? _ovHistoryStandingView(store) : null;
+  var standingIssue = !!(standing &&
+    (standing.status === 'unknown' ||
+     standing.status === 'corrected'));
   var content;
   if (fmt === 'csv') {
     var lines = [data.header.map(_ovCsvCell).join(',')];
@@ -1608,16 +2249,32 @@ function overseasStoreArchiveExport(storeId, format) {
         ? '这家店还没有收进累计的赶信誉轮次，这份是空的。'
         : '眼下还没有海外店，这份是空的。');
     }
-    content = rows.concat(data.textLines).join('\n');
+    content = rows.concat(data.textLines,
+      standingIssue && !summaryEntry ? [standing.text] : [])
+      .join('\n');
   }
   return {
     ok: true, format: fmt,
-    storeId: store ? store.id : null, storeLabel: data.label,
+    storeId: summaryEntry ? summaryEntry.id
+      : store ? store.id : null,
+    storeLabel: data.label,
     count: data.count, rowCount: data.rows.length,
+    summary: !!summaryEntry, history: historyStore,
+    standingStatus: standing ? standing.status : null,
+    standingScore: standing ? standing.score : null,
+    standingText: standing ? standing.text : '',
     content: content,
     filename: (data.label ? data.label + '-' : '') +
       '赶信誉归档明细' + (fmt === 'csv' ? '.csv' : '.txt'),
-    note: data.view
+    note: (summaryEntry
+      ? '抄好了：' + data.label + '整家账已经合起来留底，' +
+        '这一行关键数都在里面' +
+        (data.count
+          ? '，收进累计的 ' + data.count + ' 轮也算在里面'
+          : '') +
+        '，逐轮日子没再逐家留。整段复制就能留底。' +
+        '抄这份不花钱，记录本身不动。'
+      : data.view
       ? '抄好了：' + data.label + '收进累计的' +
         (data.count ? ' ' + data.count + ' 轮' : '账') +
         '都在里面，整段复制就能留底。抄这份不花钱，记录本身不动。'
@@ -1626,7 +2283,8 @@ function overseasStoreArchiveExport(storeId, format) {
             (fmt === 'csv' ? '只有表头' : '是空的') + '。'
           : '眼下还没有海外店，这份' +
             (fmt === 'csv' ? '只有表头' : '是空的') + '。') +
-        '抄这份不花钱，记录本身不动。',
+        '抄这份不花钱，记录本身不动。') +
+      (standingIssue && !summaryEntry ? standing.text : ''),
   };
 }
 /* 店卡上眼下摆不摆抄好的那一份、摆哪家哪一种：只换
@@ -1676,6 +2334,11 @@ function overseasStoreArchiveDownloadFile(storeId, format, dateStr) {
     ok: true, format: exp.format,
     storeId: exp.storeId, storeLabel: exp.storeLabel,
     count: exp.count, rowCount: exp.rowCount,
+    summary: !!exp.summary, history: !!exp.history,
+    standingStatus: exp.standingStatus || null,
+    standingScore: exp.standingScore != null
+      ? exp.standingScore : null,
+    standingText: exp.standingText || '',
     filename: (exp.storeLabel ? exp.storeLabel + '-' : '') +
       '赶信誉归档明细-' + _ovArchiveFileDate(dateStr) +
       (isCsv ? '.csv' : '.txt'),
@@ -1683,7 +2346,11 @@ function overseasStoreArchiveDownloadFile(storeId, format, dateStr) {
     content: isCsv ? '\ufeff' + exp.content : exp.content,
     mimeType: isCsv ? 'text/csv;charset=utf-8'
       : 'text/plain;charset=utf-8',
-    note: exp.rowCount
+    note: (exp.summary
+      ? exp.storeLabel + '整家账已经合起来留底，' +
+        '这一行关键数存成一份文件带走，逐轮日子没再逐家留；' +
+        '存文件不花钱，记录本身不动。'
+      : exp.rowCount
       ? exp.storeLabel + '收进累计的' +
         (exp.count ? ' ' + exp.count + ' 轮' : '账') +
         '存成一份文件带走；存文件不花钱，记录本身不动。'
@@ -1691,7 +2358,10 @@ function overseasStoreArchiveDownloadFile(storeId, format, dateStr) {
           ? '这家店还没有收进累计的赶信誉轮次，这份文件'
           : '眼下还没有海外店，这份文件') +
         (isCsv ? '只有表头' : '是空的') +
-        '；存文件不花钱，记录本身不动。',
+        '；存文件不花钱，记录本身不动。') +
+      ((exp.standingStatus === 'unknown' ||
+        exp.standingStatus === 'corrected') && !exp.summary
+        ? exp.standingText : ''),
   };
 }
 function _ovDownloadPick(opts, name) {
@@ -1765,16 +2435,29 @@ function overseasDownloadStoreArchive(storeId, format, opts) {
     format: file.format,
     storeId: file.storeId, storeLabel: file.storeLabel,
     count: file.count, rowCount: file.rowCount,
+    summary: !!file.summary, history: !!file.history,
+    standingStatus: file.standingStatus || null,
+    standingScore: file.standingScore != null
+      ? file.standingScore : null,
+    standingText: file.standingText || '',
     filename: file.filename, content: file.content,
   };
   if (!_ovTryDownloadFile(file, opts)) {
     out.ok = false;
     out.reason = '眼下这台机器存不了文件，先把这份归档明细' +
-      '整段复制留底，记录本身不动。';
+      '整段复制留底，记录本身不动。' +
+      (file.summary
+        ? '这家店整家账已经合起来留底，这一行关键数都在里面。'
+        : '');
     return out;
   }
   out.ok = true;
-  out.note = file.rowCount
+  out.note = (file.summary
+    ? '存好了：' + file.storeLabel +
+      '整家账已经合起来留底，这一行关键数已经存成「' +
+      file.filename + '」带走，逐轮日子没再逐家留。' +
+      '存文件不花钱，记录本身不动。'
+    : file.rowCount
     ? '存好了：' + file.storeLabel + '收进累计的' +
       (file.count ? ' ' + file.count + ' 轮' : '账') +
       '已经存成「' + file.filename +
@@ -1784,7 +2467,10 @@ function overseasDownloadStoreArchive(storeId, format, opts) {
         : '眼下还没有海外店，') +
       '「' + file.filename + '」' +
       (file.format === 'csv' ? '只有表头' : '是空的') +
-      '。存文件不花钱，记录本身不动。';
+      '。存文件不花钱，记录本身不动。') +
+    ((file.standingStatus === 'unknown' ||
+      file.standingStatus === 'corrected') && !file.summary
+      ? file.standingText : '');
   return out;
 }
 
@@ -1837,14 +2523,25 @@ function _ovStoresArchiveSegments(o) {
         : store.status === 'closed' ? '已经关店，账留档'
         : '眼下怎么样暂无';
     }
+    var standing = history
+      ? _ovHistoryStandingView(store) : null;
     segments.push({
       storeId: store.id || null, label: data.label,
       marketName: market ? market.name : null,
       status: store.status || null, statusText: statusText,
       history: !!history, closedDay: closedDay,
+      summary: false, summaryStoreCount: 0,
+      standingStatus: standing ? standing.status : null,
+      standingScore: standing ? standing.score : null,
+      standingText: standing ? standing.text : '',
+      standingIssueCount: standing &&
+        (standing.status === 'unknown' ||
+         standing.status === 'corrected') ? 1 : 0,
       unopened: false, empty: !data.view, data: data });
   };
-  /* 早先的排前面，现有几家接着，筹备中的最后。 */
+  /* 合起来留底的最早、整家留档的接着、现有几家再接
+   * 着，筹备中的最后。同店号重了的以现有、整家留档
+   * 的为准，合起来留底的那行不双计。 */
   var historyStores = (o && Array.isArray(o.storeHistory))
     ? o.storeHistory : [];
   var currentStores = _ovStores(o);
@@ -1852,6 +2549,53 @@ function _ovStoresArchiveSegments(o) {
   currentStores.forEach(function (store) {
     if (store && store.id) currentIds[store.id] = true;
   });
+  var historyIds = Object.create(null);
+  historyStores.forEach(function (store) {
+    if (store && store.id) historyIds[store.id] = true;
+  });
+  var summaryView = o
+    ? _ovStoreHistorySummaryView(o.storeHistorySummary) : null;
+  if (summaryView && summaryView.olderCount) {
+    var olderData = _ovSummaryOlderExportData(summaryView.older);
+    segments.push({
+      storeId: null, label: olderData.label,
+      marketName: '几处市场', status: 'closed',
+      statusText: '已经关店，更早合起来留底，逐家店名没再留',
+      history: true, closedDay: summaryView.older.latestClosedDay,
+      summary: true, summaryStoreCount: summaryView.olderCount,
+      standingStatus: olderData.standingStatus,
+      standingScore: null,
+      standingText: olderData.standingText,
+      standingIssueCount: summaryView.older.standingUnknownCount +
+        summaryView.older.standingCorrectedCount,
+      unopened: false, empty: false, data: olderData });
+  }
+  if (summaryView) {
+    summaryView.entries.forEach(function (entry) {
+      if (entry.id && (currentIds[entry.id] ||
+          historyIds[entry.id] || seenIds[entry.id])) return;
+      if (entry.id) seenIds[entry.id] = true;
+      var entryData = _ovSummaryEntryExportData(entry);
+      segments.push({
+        storeId: entry.id, label: entry.label,
+        marketName: entry.marketName,
+        status: entry.status,
+        statusText: (entry.status === 'closed'
+            ? '已经关店，更早合起来留底'
+            : '早先留档，更早合起来留底') +
+          (entry.closedDay != null
+            ? '，第 ' + entry.closedDay + ' 天关店'
+            : '，关店日子暂无'),
+        history: true, closedDay: entry.closedDay,
+        summary: true, summaryStoreCount: 1,
+        standingStatus: entry.standingStatus,
+        standingScore: entry.standingScore,
+        standingText: entryData.standingText,
+        standingIssueCount: entry.standingStatus === 'unknown' ||
+          entry.standingStatus === 'corrected' ? 1 : 0,
+        unopened: false, empty: false, data: entryData });
+    });
+  }
   historyStores.forEach(function (store) {
     if (store && store.id && currentIds[store.id]) return;
     pushStore(store, true);
@@ -1872,6 +2616,9 @@ function _ovStoresArchiveSegments(o) {
         : prep.status === 'paused' ? '筹备暂停着，还没开业'
         : '正在筹备，还没开业',
       history: false, closedDay: null,
+      summary: false, summaryStoreCount: 0,
+      standingStatus: null, standingScore: null, standingText: '',
+      standingIssueCount: 0,
       unopened: true, empty: true,
       data: _ovStoreArchiveExportData(null) });
   }
@@ -1908,14 +2655,21 @@ function overseasStoresArchiveExport(format) {
   var rows = [];
   var count = 0, archiveRowCount = 0;
   var emptyCount = 0, unopenedCount = 0, storeCount = 0;
-  var historyCount = 0;
+  var historyCount = 0, summaryCount = 0;
+  var standingIssueCount = 0;
   segments.forEach(function (seg) {
     count += seg.data.count;
     archiveRowCount += seg.data.rows.length;
     if (seg.empty) emptyCount += 1;
-    if (seg.history) historyCount += 1;
+    if (seg.history) {
+      historyCount += seg.summary
+        ? seg.summaryStoreCount : 1;
+    }
+    if (seg.summary) summaryCount += seg.summaryStoreCount;
+    standingIssueCount += seg.standingIssueCount || 0;
     if (seg.unopened) unopenedCount += 1;
-    else storeCount += 1;
+    else storeCount += seg.summary
+      ? seg.summaryStoreCount : 1;
     if (seg.data.rows.length) {
       seg.data.rows.forEach(function (row) {
         rows.push([row[0], seg.marketName || '暂无']
@@ -1926,7 +2680,9 @@ function overseasStoresArchiveExport(format) {
         seg.unopened ? '还没开业' : '还没有收进累计',
         '暂无', '暂无', '暂无', '', '暂无', '暂无', '暂无']
         .concat(_ovArchiveComparisonCells(null),
-          [_ovStoresArchiveEmptyNote(seg)]));
+          [_ovStoresArchiveEmptyNote(seg) +
+            (seg.standingIssueCount && seg.standingText
+              ? seg.standingText : '')]));
     }
   });
   var content;
@@ -1940,7 +2696,7 @@ function overseasStoresArchiveExport(format) {
     content = lines.join('\n');
   } else {
     var textLines = ['海外店赶信誉收进累计的明细（共 ' +
-      segments.length + ' 家' +
+      (storeCount + unopenedCount) + ' 家' +
       (count ? '、合起来 ' + count + ' 轮' : '') + '）'];
     if (!segments.length) {
       textLines.push('眼下还没有海外店，也没有正在筹备的' +
@@ -1960,15 +2716,28 @@ function overseasStoresArchiveExport(format) {
       } else {
         textLines = textLines.concat(seg.data.textLines);
       }
+      if (seg.standingIssueCount && !seg.summary &&
+          seg.standingText) {
+        textLines.push(seg.standingText);
+      }
     });
     content = textLines.join('\n');
   }
-  var segWord = _ovCountWord(segments.length) + '家店';
+  var segWord = _ovCountWord(storeCount + unopenedCount) + '家店';
+  var summaryNote = summaryCount
+    ? '更早关了的 ' + summaryCount +
+      ' 家整家账没再逐家留着，已经合起来留底，' +
+      '逐家关键数都在里面。' : '';
+  var standingNote = standingIssueCount
+    ? '有 ' + standingIssueCount +
+      ' 家早先留档的店本地口碑分对不上，能修正的已经修正、' +
+      '实在对不上的标暂无。' : '';
   return {
     ok: true, format: fmt,
     storeCount: storeCount, segmentCount: segments.length,
     unopenedCount: unopenedCount, emptyCount: emptyCount,
-    historyCount: historyCount,
+    historyCount: historyCount, summaryCount: summaryCount,
+    standingIssueCount: standingIssueCount,
     count: count,
     rowCount: segments.length ? rows.length : 0,
     archiveRowCount: archiveRowCount,
@@ -1981,9 +2750,15 @@ function overseasStoresArchiveExport(format) {
         statusText: seg.statusText, history: seg.history,
         closedDay: seg.closedDay, unopened: seg.unopened,
         empty: seg.empty, count: seg.data.count,
+        summary: !!seg.summary,
+        summaryStoreCount: seg.summaryStoreCount || 0,
+        standingStatus: seg.standingStatus || null,
+        standingScore: seg.standingScore != null
+          ? seg.standingScore : null,
+        standingText: seg.standingText || '',
         archiveRowCount: seg.data.rows.length };
     }),
-    note: !segments.length
+    note: (!segments.length
       ? '眼下还没有海外店，也没有正在筹备的海外店，早先' +
         '也没有关了留档的海外店，这份' +
         (fmt === 'csv' ? '只有表头' : '是空的') +
@@ -2006,7 +2781,8 @@ function overseasStoresArchiveExport(format) {
             ? '，其中 ' + emptyCount +
               ' 家还没有收进累计或还没开业，也逐家列明了'
             : '') +
-          '，整段复制就能留底。抄这份不花钱，记录本身不动。',
+          '，整段复制就能留底。抄这份不花钱，记录本身不动。') +
+      summaryNote + standingNote,
   };
 }
 /* 合起来抄好的那一份眼下摆不摆：只换这一页的看
@@ -2035,6 +2811,8 @@ function overseasStoresArchiveDownloadFile(format, dateStr) {
     storeCount: exp.storeCount, segmentCount: exp.segmentCount,
     unopenedCount: exp.unopenedCount, emptyCount: exp.emptyCount,
     historyCount: exp.historyCount,
+    summaryCount: exp.summaryCount || 0,
+    standingIssueCount: exp.standingIssueCount || 0,
     count: exp.count, rowCount: exp.rowCount,
     archiveRowCount: exp.archiveRowCount,
     filename: '海外店-赶信誉归档明细-' +
@@ -2044,8 +2822,9 @@ function overseasStoresArchiveDownloadFile(format, dateStr) {
     mimeType: isCsv ? 'text/csv;charset=utf-8'
       : 'text/plain;charset=utf-8',
     stores: exp.stores,
-    note: exp.segmentCount
-      ? '这' + _ovCountWord(exp.segmentCount) + '家店收进累计的' +
+    note: (exp.segmentCount
+      ? '这' + _ovCountWord(exp.storeCount + exp.unopenedCount) +
+        '家店收进累计的' +
         (exp.count ? '共 ' + exp.count + ' 轮' : '明细') +
         '合起来存成一份文件带走，逐家分开列' +
         (exp.historyCount
@@ -2058,7 +2837,15 @@ function overseasStoresArchiveDownloadFile(format, dateStr) {
       : '眼下还没有海外店，也没有正在筹备的海外店，早先' +
         '也没有关了留档的海外店，这份文件' +
         (isCsv ? '只有表头' : '是空的') +
-        '；存文件不花钱，记录本身不动。',
+        '；存文件不花钱，记录本身不动。') +
+      (exp.summaryCount
+        ? '更早关了的 ' + exp.summaryCount +
+          ' 家整家账没再逐家留着，已经合起来留底，' +
+          '逐家关键数都在里面。' : '') +
+      (exp.standingIssueCount
+        ? '有 ' + exp.standingIssueCount +
+          ' 家早先留档的店本地口碑分对不上，能修正的已经修正、' +
+          '实在对不上的标暂无。' : ''),
   };
 }
 /* 几家合起来真存成一份文件带走：存不了就明说、请
@@ -2072,6 +2859,8 @@ function overseasDownloadStoresArchive(format, opts) {
     storeCount: file.storeCount, segmentCount: file.segmentCount,
     unopenedCount: file.unopenedCount, emptyCount: file.emptyCount,
     historyCount: file.historyCount,
+    summaryCount: file.summaryCount || 0,
+    standingIssueCount: file.standingIssueCount || 0,
     count: file.count, rowCount: file.rowCount,
     archiveRowCount: file.archiveRowCount,
     filename: file.filename, content: file.content,
@@ -2080,12 +2869,16 @@ function overseasDownloadStoresArchive(format, opts) {
   if (!_ovTryDownloadFile(file, opts)) {
     out.ok = false;
     out.reason = '眼下这台机器存不了文件，先把这份几家店' +
-      '合起来的归档明细整段复制留底，记录本身不动。';
+      '合起来的归档明细整段复制留底，记录本身不动。' +
+      (file.summaryCount
+        ? '更早关了的 ' + file.summaryCount +
+          ' 家已经合起来留底，逐家关键数都在里面。' : '');
     return out;
   }
   out.ok = true;
-  out.note = file.segmentCount
-    ? '存好了：这' + _ovCountWord(file.segmentCount) +
+  out.note = (file.segmentCount
+    ? '存好了：这' +
+      _ovCountWord(file.storeCount + file.unopenedCount) +
       '家店收进累计的' +
       (file.count ? '共 ' + file.count + ' 轮' : '明细') +
       '已经合起来存成「' + file.filename +
@@ -2098,7 +2891,15 @@ function overseasDownloadStoresArchive(format, opts) {
       '早先也没有关了留档的海外店，' +
       '「' + file.filename + '」' +
       (file.format === 'csv' ? '只有表头' : '是空的') +
-      '。存文件不花钱，记录本身不动。';
+      '。存文件不花钱，记录本身不动。') +
+    (file.summaryCount
+      ? '更早关了的 ' + file.summaryCount +
+        ' 家整家账没再逐家留着，已经合起来留底，' +
+        '逐家关键数都在里面。' : '') +
+    (file.standingIssueCount
+      ? '有 ' + file.standingIssueCount +
+        ' 家早先留档的店本地口碑分对不上，能修正的已经修正、' +
+        '实在对不上的标暂无。' : '');
   return out;
 }
 
@@ -2903,8 +3704,11 @@ function _ovHeal(o) {
    * 还在账里；旧档里小账轮次超了留存上限、还没折进累
    * 计的，照现有几家店同一口径折进去，免得合并抄归档
    * 明细时把这几轮漏掉。只折这一项，它别的账不动；没
-   * 超上限、没做过活动的不补键。 */
+   * 超上限、没做过活动的不补键。本地口碑分记下的对不
+   * 上的照 v2.75 收好标注暂无/已修正；整家留档超了
+   * 12 家的，最早的合起来留底，不悄悄没掉。 */
   o.storeHistory.forEach(function (hs) {
+    _ovHealHistoryStanding(hs);
     var _hb = hs.debtReputationBoosts;
     if (!_hb || typeof _hb !== 'object' || Array.isArray(_hb)) return;
     var _hState = _ovReputationBoostState(hs);
@@ -2920,6 +3724,7 @@ function _ovHeal(o) {
       _hb.episodeArchive = _hArchive;
     }
   });
+  _ovFoldStoreHistory(o);
   if (!Array.isArray(o.log)) o.log = [];
   o.log = o.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
   if (o.log.length > OVERSEAS_LOG_CAP) o.log = o.log.slice(o.log.length - OVERSEAS_LOG_CAP);
@@ -3164,7 +3969,7 @@ function overseasStartPrep(marketId) {
   }
   var gate = _ovNextStoreGate(o, day);
   if (!gate.eligible) return { ok: false, reason: gate.reason, gate: gate };
-  var ordinal = _ovStores(o).length + (o && o.storeHistory ? o.storeHistory.length : 0) + 1;
+  var ordinal = _ovStores(o).length + _ovStoreHistoryTotalCount(o) + 1;
   var label = m.name + (ordinal === 1 ? '首店' : '第' + ordinal + '家店');
   /* 第一步的钱先验好再落任何状态：现金不够整笔拒绝、零副作用。 */
   var first = OVERSEAS_STAGES[0];
@@ -3177,6 +3982,7 @@ function overseasStartPrep(marketId) {
      * 给旧店送货的线路跟着停，往后不再扣维护费。 */
     if (o.prep) { o.prepHistory.push(o.prep); o.prep = null; }
     _ovStores(o).forEach(function (st) { o.storeHistory.push(st); });
+    _ovFoldStoreHistory(o);
     o.stores = [];
     o.store = null;
     _ovSupplies(o).forEach(function (s) {
@@ -3186,7 +3992,7 @@ function overseasStartPrep(marketId) {
         s.stoppedDay = day;
       }
     });
-    ordinal = o.storeHistory.length + 1;
+    ordinal = _ovStoreHistoryTotalCount(o) + 1;
   } else if (o.prep) {
     /* 上一家的筹备（已开业或已放弃）留档，腾地方给这一家。 */
     o.prepHistory.push(o.prep);
@@ -3866,8 +4672,13 @@ function _ovStandingView(store, day, reputationBand) {
   var band = Math.max(0, Math.min(3, Math.floor(reputationBand || 0)));
   var applied = band > 0 ? 0 : deltaRaw;
   var pct = Math.round(Math.abs(deltaRaw) * 1000) / 10;
+  /* 记下的分数对不上的照 v2.75 标注：暂无的按中性收好
+   * 不编精确数，已修正的明说修正过。 */
+  var recorded = _ovHistoryStandingView(store);
   var text;
-  if (!raw) {
+  if (recorded.status === 'unknown') {
+    text = recorded.text + '来客不受影响。';
+  } else if (!raw) {
     text = '本地口碑分 ' + p.neutralScore + ' 分（中性）：还没做过' +
       '本地公益、品控投入或本地口碑活动，来客不受影响。';
   } else {
@@ -3882,10 +4693,15 @@ function _ovStandingView(store, day, reputationBand) {
         : deltaRaw > 0 ? '街坊认这家店，来客约多 ' + pct + '%。'
         : deltaRaw < 0 ? '本地人心里还有些疙瘩，来客约少 ' + pct + '%。'
         : '眼下回到中性，来客不受影响。') +
-      '久不维护会慢慢回到中性。';
+      '久不维护会慢慢回到中性。' +
+      (recorded.status === 'corrected' ? recorded.text : '');
   }
   var trend = _ovStandingTrend(raw, history, score, at);
-  return { tracked: !!raw, score: score, neutralScore: p.neutralScore,
+  return { tracked: !!raw || recorded.status === 'unknown' ||
+      recorded.status === 'corrected',
+    standingStatus: recorded.status,
+    recordedScore: recorded.score,
+    score: score, neutralScore: p.neutralScore,
     updatedDay: raw ? Math.floor(raw.updatedDay) : null,
     guestDelta: applied, guestDeltaRaw: deltaRaw,
     guestDeltaCap: p.guestDeltaCap,
@@ -4311,6 +5127,8 @@ function _ovDebtInfo(store, day) {
     reputationBoostOptions: boosts.options,
     reputationBoostRecords: boosts.records,
     standingTracked: standing.tracked,
+    standingStatus: standing.standingStatus,
+    standingRecordedScore: standing.recordedScore,
     standingScore: standing.score,
     standingNeutralScore: standing.neutralScore,
     standingGuestDelta: standing.guestDelta,
@@ -4359,7 +5177,8 @@ function overseasStoreDebt(storeId, day) {
       recoveryActive: false, recoveryDaysRemaining: 0,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
-      standingTracked: false,
+      standingTracked: false, standingStatus: 'none',
+      standingRecordedScore: null,
       standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingGuestDelta: 0, standingGuestDeltaRaw: 0,
@@ -4392,7 +5211,8 @@ function overseasStoreReputation(storeId, day) {
       recoveryDaysRemaining: 0, recoveryFullDay: null,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
-      standingTracked: false,
+      standingTracked: false, standingStatus: 'none',
+      standingRecordedScore: null,
       standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       standingGuestDelta: 0, standingGuestDeltaRaw: 0,
@@ -4426,6 +5246,8 @@ function overseasStoreReputation(storeId, day) {
     reputationBoostCount: info.reputationBoostCount,
     reputationBoostOptions: info.reputationBoostOptions,
     standingTracked: info.standingTracked,
+    standingStatus: info.standingStatus,
+    standingRecordedScore: info.standingRecordedScore,
     standingScore: info.standingScore,
     standingNeutralScore: info.standingNeutralScore,
     standingGuestDelta: info.standingGuestDelta,
@@ -4450,9 +5272,44 @@ function overseasStoreReputation(storeId, day) {
  * 活动的店恒中性，查无此店标暂无。 */
 function overseasStoreStanding(storeId, day) {
   var info = overseasStoreDebt(storeId, day);
+  if (!info.available && storeId) {
+    /* 整家账已经合起来留底的那家（v2.75）：记下的本地
+     * 口碑分照留底那一行念，暂无/已修正明说，不编数。 */
+    var o = _ovPeek();
+    var summaryView = o
+      ? _ovStoreHistorySummaryView(o.storeHistorySummary) : null;
+    var entry = summaryView ? summaryView.entries.filter(
+      function (e) { return e.id === storeId; })[0] : null;
+    if (entry) {
+      var neutral = OVERSEAS_DEBT_PARAMS.standing.neutralScore;
+      return { available: true, storeId: entry.id,
+        label: entry.label, status: entry.status,
+        tracked: entry.standingStatus !== 'none',
+        standingStatus: entry.standingStatus,
+        recordedScore: entry.standingScore,
+        score: entry.standingScore != null
+          ? entry.standingScore : neutral,
+        neutralScore: neutral, summary: true,
+        reputationBand: 0, trafficFactor: 1,
+        guestDelta: 0, guestDeltaRaw: 0, guestFactor: 1,
+        distanceFromNeutral: entry.standingScore != null
+          ? entry.standingScore - neutral : 0,
+        distanceText: entry.standingScore == null ? '暂无'
+          : entry.standingScore > neutral
+            ? '高出中性 ' + (entry.standingScore - neutral) + ' 分'
+            : entry.standingScore < neutral
+              ? '低于中性 ' + (neutral - entry.standingScore) + ' 分'
+              : '正好中性',
+        trend: _ovStandingTrend(null, [], neutral, 0),
+        historyArchive: null, archivedHistoryCount: 0,
+        retainedHistoryCount: 0, history: [], lastEvent: null,
+        text: entry.standingText +
+          '这家店整家账已经合起来留底，只剩关键数。' };
+    }
+  }
   if (!info.available) {
     return { available: false, storeId: storeId || null, label: null,
-      tracked: false,
+      tracked: false, standingStatus: 'none', recordedScore: null,
       score: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       neutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
       guestDelta: 0, guestDeltaRaw: 0, guestFactor: 1,
@@ -4466,6 +5323,8 @@ function overseasStoreStanding(storeId, day) {
   }
   return { available: true, storeId: info.storeId, label: info.label,
     status: info.status, tracked: info.standingTracked,
+    standingStatus: info.standingStatus,
+    recordedScore: info.standingRecordedScore,
     score: info.standingScore, neutralScore: info.standingNeutralScore,
     reputationBand: info.reputationBand,
     trafficFactor: info.trafficFactor,
@@ -6854,6 +7713,14 @@ function overseasOverview() {
     started: !!o, day: day, markets: markets, prep: prep,
     supply: supply, supplies: supplies,
     store: stores.length ? stores[0] : null, stores: stores,
+    /* 早先关了的店（v2.75）：整家留档几家、合起来留底
+     * 那一本什么样，只读现算，没有留底时为 null。 */
+    storeHistoryCount: o && Array.isArray(o.storeHistory)
+      ? o.storeHistory.length : 0,
+    storeHistoryCap: _ovStoreHistoryCap(),
+    storeHistoryTotalCount: _ovStoreHistoryTotalCount(o),
+    storeHistorySummary: o
+      ? _ovStoreHistorySummaryView(o.storeHistorySummary) : null,
     liveStoreCount: liveStores.length, maxStores: OVERSEAS_MAX_STORES,
     nextStoreGate: gate,
     thirdStoreMinDays: OVERSEAS_THIRD_STORE_MIN_DAYS,
@@ -7057,9 +7924,20 @@ function overseasHTML() {
    * 进累计的、还没开业的也逐家列明。存文件不花钱、
    * 记录本身不动，存不了明说整段复制。 */
   var _segAll = _ovStoresArchiveSegments(_ovPeek());
-  var _segHistory = _segAll.filter(function (seg) {
-    return seg.history;
-  }).length;
+  var _segHistory = 0, _segStores = 0, _segSummary = 0;
+  var _segSummaryOlder = 0, _segStandingIssue = 0;
+  _segAll.forEach(function (seg) {
+    var segStores = seg.summary ? seg.summaryStoreCount : 1;
+    _segStores += segStores;
+    if (seg.history) _segHistory += segStores;
+    if (seg.summary) {
+      _segSummary += segStores;
+      if (seg.summaryStoreCount > 1) {
+        _segSummaryOlder += seg.summaryStoreCount;
+      }
+    }
+    _segStandingIssue += seg.standingIssueCount || 0;
+  });
   if (_segAll.length >= 2 || _segHistory >= 1) {
     var _segRows = 0, _segEmpty = 0, _segUnopened = 0;
     _segAll.forEach(function (seg) {
@@ -7067,8 +7945,8 @@ function overseasHTML() {
       if (seg.empty) _segEmpty += 1;
       if (seg.unopened) _segUnopened += 1;
     });
-    h += '<h4>' + (_segAll.length >= 2
-      ? _ovCountWord(_segAll.length) +
+    h += '<h4>' + (_segStores >= 2
+      ? _ovCountWord(_segStores) +
         '家海外店的归档明细合起来带走'
       : '早先关了的海外店归档明细带走') + '</h4>';
     h += '<p>' + _segAll.map(function (seg) {
@@ -7090,6 +7968,21 @@ function overseasHTML() {
         ? '其中还没有收进累计的、还没开业的也逐家列明，不会漏掉。'
         : '') +
       '存文件不花钱，记录本身不动，存不了会明说请整段复制。</p>';
+    if (_segSummary) {
+      h += '<p>整家账只留最近 ' + _ovStoreHistoryCap() +
+        ' 家；更早关了的 ' + _segSummary +
+        ' 家整家账没再逐家留着，已经合起来留底，店名、市场、' +
+        '关店日子和关键数都在这份明细里逐家列着，不会悄悄没掉' +
+        (_segSummaryOlder
+          ? '；其中最早的 ' + _segSummaryOlder +
+            ' 家逐家店名没再留，只剩合起来的关键数，也列明了'
+          : '') + '。</p>';
+    }
+    if (_segStandingIssue) {
+      h += '<p>有 ' + _segStandingIssue +
+        ' 家早先留档的店，本地口碑分记下的对不上：能修正的' +
+        '已经修正，实在对不上的标暂无，不拿编的分数顶替。</p>';
+    }
     h += '<p><button onclick="GAME.mut.overseas.' +
       'downloadStoresArchive(\'csv\')">下载几家店归档明细（表格）</button> ' +
       '<button onclick="GAME.mut.overseas.' +
@@ -8041,4 +8934,23 @@ try {
  *    每家 history/closedDay。界面入口：两家以上或
  *    有留档店时摆，文案明示留档的算在里面。无新增
  *    落键字段、不扣钱、不改档，集成组无需新增接
- *    线，save.js 不用改，存档格式仍为 1。 */
+ *    线，save.js 不用改，存档格式仍为 1。
+ * 20) 海外留档上限与历史店口碑自愈（v2.75）：整家
+ *    留档只留最近 12 家（OVERSEAS_STORE_HISTORY_
+ *    CAP），超了最早的合起来留底进新增落键字段
+ *    overseas.storeHistorySummary（逐家一行最近
+ *    48 家：店名/市场/开业关店日子/关键数；再早
+ *    的进 older 合计数），_ovHeal 与重新筹备移入
+ *    留档时折叠，店号把留底家数算在内不重号。合
+ *    并/单店归档导出把留底的算在里面逐家对平，
+ *    界面明示合起来留底几家；overseasOverview 增
+ *    storeHistoryCount/Cap/TotalCount/Summary 只
+ *    读出口，databoard 海外累计把留底关键数算进
+ *    去。历史店 localStanding 对不上的自愈标注：
+ *    越界收回界内标已修正（healed:'corrected'），
+ *    分数本身对不上标暂无按中性收（healed:
+ *    'unknown'），没记下的不补键标暂无；导出/列
+ *    表/overseasStoreStanding 照判定标注。没超上
+ *    限、口碑没毛病时不落新键，开局零变化；集成
+ *    组无需新增接线，save.js 不用改（新字段随
+ *    overseas 整体进档），存档格式仍为 1。 */

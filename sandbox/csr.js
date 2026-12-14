@@ -293,7 +293,7 @@ function csrStartKitchenBatch(itemId, storeIds, opts) {
   var _fgBatch = _csrFounderGate('invest', total, opts, '这批透明厨房改造');
   if (_fgBatch) { _fgBatch.total = total; _fgBatch.skipped = skipped; return _fgBatch; }
   if (!_csrSpend(total, todo.length + ' 家店一起做' + def.label + '（公司出钱）', 'kitchen-batch-' + itemId, 'capex')) {
-    return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。', total: total, skipped: skipped };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。', total: total, skipped: skipped };
   }
   var d = _csrEnsure();
   var day = _csrToday();
@@ -345,7 +345,7 @@ function csrFundInject(amount, opts) {
   var _fgFund = _csrFounderGate('invest', amount, opts, '往员工关怀基金注这笔钱');
   if (_fgFund) return _fgFund;
   if (!_csrSpend(amount, '公司往员工关怀基金注资', 'fund-inject', 'misc')) {
-    return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。' };
   }
   var d = _csrEnsure();
   _csrFundStart(d);
@@ -428,7 +428,7 @@ function csrStartCommunity(storeId, projectId, budget, opts) {
   if (_fgComm) return _fgComm;
   if (!_csrSpend(budget, _csrStoreName(store) + '社区共建：' + def.label + '（公司出钱）',
       'community-' + store.id + '-' + projectId, 'misc')) {
-    return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，先看看公司账上现金。' };
   }
   var d = _csrEnsure();
   d.seq += 1;

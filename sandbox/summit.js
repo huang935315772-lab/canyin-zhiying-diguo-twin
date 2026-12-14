@@ -1743,7 +1743,7 @@ function summitTrackInvest(itemId, amountYuan, note, opts) {
   var _fgTrack = _smFounderGate('invest', amount, opts, '给「' + gate0.item.title + '」追加这笔投入');
   if (_fgTrack) return _fgTrack;
   if (!_smSpend(amount, '战略执行严重偏离追加投入：' + gate0.item.title)) {
-    return { ok: false, reason: '这笔钱没付出去，投入先缓一缓。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，投入先缓一缓。' };
   }
   var s = _smEnsure();
   var day = _smDay();

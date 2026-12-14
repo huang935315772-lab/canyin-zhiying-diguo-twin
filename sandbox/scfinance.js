@@ -575,7 +575,7 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   var _fgNote = _scfFounderGate('acceptance', amount, opts, '开这张承兑票据');
   if (_fgNote) return _scfContingentConfirm(_fgNote, 'acceptance', amount, term);
   var s = _scfEnsure();
-  if (!s) return { ok: false, reason: '眼下还开不了票。' };
+  if (!s) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '眼下还开不了票。' }; }
   var day = _scfDay();
   s.seq += 1;
   var note = { id: 'note-' + s.seq, supId: sup.id != null ? sup.id : sup.name, supName: String(sup.name),
@@ -685,7 +685,7 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
   var _fgGuarantee = _scfFounderGate('guarantee', amount, opts, '替这家加盟店担保这笔贷款');
   if (_fgGuarantee) return _scfContingentConfirm(_fgGuarantee, 'guarantee', amount);
   var s = _scfEnsure();
-  if (!s) return { ok: false, reason: '眼下还签不了担保。' };
+  if (!s) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '眼下还签不了担保。' }; }
   var day = _scfDay();
   s.seq += 1;
   var g = { id: 'guarantee-' + s.seq, storeId: store.id != null ? store.id : store.name,
@@ -878,6 +878,10 @@ function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
         (trustShare - paid > 0 ? '，零头 ' + _scfMoney(trustShare - paid) + ' 留在池里' : '')
       : '，眼下份额没记在任何员工头上，整份先留在池里') +
     '。这份与员工行权持股那份分红是两笔账，没有重复拿。' +
+    (auto
+      ? '这笔不用再另议：公司分红定下那回已经定过，信托只是按 ' + t.sharePct +
+        '% 份额领自己那份 ' + _scfMoney(trustShare) + '，进池后分到员工手里，不静默划走。'
+      : '') +
     (matched ? '这笔已与公司分红记录对上，不会再自动发一遍。' : ''), -trustShare);
   return { ok: true, trustShareYuan: trustShare, paidOutYuan: paid, poolYuan: t.poolYuan };
 }
@@ -1261,7 +1265,7 @@ function scfTrustDividend(totalDividendYuan, opts) {
     }
   }
   var res = _scfTrustPayDividend(s, total, _scfDay(), false, null, !!matched);
-  if (!res.ok) return { ok: false, reason: '分红的钱没划出去，先不发。' };
+  if (!res.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '分红的钱没划出去，先不发。' }; }
   if (matched) {
     t.divDoneSeqs.push(matched.seq);
     /* 水位顺着已发的记录往前推，后面的新分红照常自动跟随 */
@@ -1465,6 +1469,9 @@ function scfinanceOverview() {
           return { name: m.name, units: m.units, paidTotalYuan: m.paidTotal };
         }),
         unallocatedUnits: s.trust.unallocatedUnits, leftCount: s.trust.leftCount,
+        autoDividendNote: '公司一分红，信托按 ' + s.trust.sharePct +
+          '% 份额自动领自己那份进池再分到员工手里：分红定下那回已经定过，' +
+          '发放这一步不再另议，但每一笔的金额与去向都记在往来记录里',
         pendingDividendCount: null, pendingDividendTotalYuan: null };
       /* 还没自动发到信托的分红（只读现算，不落键）：分红账读不到
        * 或水位还没对齐时标暂无，不编数。 */
@@ -1568,7 +1575,8 @@ function scfinanceHTML() {
     h += '<p>信托持有公司 ' + t.sharePct + '% 份额，每月计提 ' + _scfMoney(t.monthlyYuan) + ' 进池。池里眼下 ' +
       _scfMoney(t.poolYuan) + '（与公司现金分开记），' + t.memberCount + ' 名员工持有份额' +
       (t.unallocatedUnits > 0 ? '，池内未分配份额 ' + t.unallocatedUnits + ' 份' : '') +
-      '，已分到员工手里共 ' + _scfMoney(t.totalPaidOutYuan) + '。公司一分红，信托那份自动进池分配，不用再填数' +
+      '，已分到员工手里共 ' + _scfMoney(t.totalPaidOutYuan) + '。' +
+      _scfEsc(t.autoDividendNote || '公司一分红，信托那份自动进池分配，不用再填数') +
       (t.pendingDividendCount > 0
         ? '；眼下还有 ' + t.pendingDividendCount + ' 笔分红（共 ' + _scfMoney(t.pendingDividendTotalYuan) +
           '）信托那份还没发到，现金宽裕了自动补发'

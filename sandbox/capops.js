@@ -1000,7 +1000,7 @@ function capopsBuyback(sharesWanted, opts) {
   }
   var _bbGate = _coFounderGate('equity', cost, opts);
   if (_bbGate) return _bbGate;
-  if (!_coSpend(cost, '股份回购')) return { ok: false, reason: '回购的钱没划出去，先不办。' };
+  if (!_coSpend(cost, '股份回购')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '回购的钱没划出去，先不办。' }; }
   var s = _coEnsure();
   if (!s) return { ok: false, reason: '眼下还办不了回购。' };
   var day = _coDay();
@@ -1130,7 +1130,7 @@ function capopsSetupEsop2(opts) {
   var _esop2Gate = _coFounderGate('equity', Math.round(pool * val.perShareC / 100), opts);
   if (_esop2Gate) return _esop2Gate;
   if (!_coSpend(CAPOPS_PARAMS.esop2SetupFeeYuan, '员工持股计划二期设立费')) {
-    return { ok: false, reason: '设立费没付出去，二期先不设立。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '设立费没付出去，二期先不设立。' };
   }
   var s = _coEnsure();
   if (!s) return { ok: false, reason: '眼下还设立不了二期。' };
@@ -1174,7 +1174,7 @@ function capopsSubscribeEsop2(name, sharesWanted, opts) {
   var _subGate = _coFounderGate('equity', amount, opts);
   if (_subGate) return _subGate;
   if (!_coEarn(amount, '员工持股计划二期认购款 · ' + name)) {
-    return { ok: false, reason: '认购款没进账，这笔认购先不办。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '认购款没进账，这笔认购先不办。' };
   }
   var s = _coEnsure();
   e = s.esop2;
@@ -1672,6 +1672,7 @@ function capopsPayNewHolderDividend(amountYuan, opts) {
     ? Math.min(Math.round(amountYuan), s.newHolderDiv.payableYuan)
     : s.newHolderDiv.payableYuan;
   var r = _coPayNewHolderDiv(s, wanted, _coDay(), false);
+  if (!(r.paidYuan > 0)) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); }
   _coBump();
   return { ok: r.paidYuan > 0, paidYuan: r.paidYuan, shortfallYuan: r.shortfallYuan,
     payableYuan: s.newHolderDiv.payableYuan, totalPaidYuan: s.newHolderDiv.paidYuan,

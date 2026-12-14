@@ -617,6 +617,119 @@ function governanceMajorGate(kind, amount) {
         '），再开董事会表决。'
       : def.label + (amount ? ' ' + _gvMoney(amount) : '') + ' 是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。' };
 }
+/* ---- v2.75 过门记账回滚/对账（统一口径） ----
+ * 过门放行时先记的账都是「先记、办成才算数」：董事会
+ * 通过记录销掉、同类累计记一笔，同时留一张凭据（只在
+ * 眼下这次办事里用，不进存档、不摆到界面上）。随后真
+ * 办成了，这笔账就落定（执行处成功后自己销账的——收
+ * 购交割、分红注资等——销账那一刻自动落定）；随后没
+ * 办成（钱没付出去、交割没成等），执行处调
+ * governanceMajorGateRollback(opts) 把这一笔撤回：通过
+ * 记录恢复可用、同类累计里这一笔撤掉不占窗口，事情
+ * 回到过门之前，改天条件够了可以原样再办。凭据只认
+ * 一次：撤过或已落定的再撤什么都不动，防重复回滚把
+ * 别笔账也撤掉；同日同类同金额的别笔凭记号分开，不
+ * 会误撤。没立董事会、没退居二线时过门本来就不记
+ * 账，回滚同样什么都不动，开局零变化。凭据至多留最
+ * 近 200 张，更早的当作已办成落定、不再回滚。 */
+var _gvGateTickets = [];
+var _gvGateTicketSeq = 0;
+var _gvLastConsumedProposal = null;
+function _gvGateTicketNew(kind, amount, awaitingConsume) {
+  _gvGateTicketSeq += 1;
+  var t = { id: 'gvgt-' + _gvToday() + '-' + _gvGateTicketSeq,
+    kind: kind, amountYuan: amount, day: _gvToday(),
+    status: 'pending', awaitingConsume: !!awaitingConsume,
+    proposal: null, proposalId: null, consumedDay: null,
+    spendRecorded: false };
+  _gvGateTickets.push(t);
+  if (_gvGateTickets.length > 200) {
+    _gvGateTickets.splice(0, _gvGateTickets.length - 200);
+  }
+  return t;
+}
+function _gvGateTicketFind(ref) {
+  var id = null;
+  if (typeof ref === 'string') id = ref;
+  else if (ref && typeof ref === 'object') {
+    id = ref.gateTicket || ref.id || null;
+  }
+  if (id) {
+    for (var i = _gvGateTickets.length - 1; i >= 0; i--) {
+      if (_gvGateTickets[i].id === id) return _gvGateTickets[i];
+    }
+    return null;
+  }
+  /* opts 上凭据已被清掉（撤过/落定过/被拦下）：不再
+   * 退回去认别张凭据，防重复回滚误撤别笔。 */
+  if (ref && typeof ref === 'object' && 'gateTicket' in ref) return null;
+  /* 没带凭据时认最近一张还没落定的：执行处没把 opts
+   * 传进来时也撤得掉刚过门这一笔。 */
+  for (var j = _gvGateTickets.length - 1; j >= 0; j--) {
+    if (_gvGateTickets[j].status === 'pending') return _gvGateTickets[j];
+  }
+  return null;
+}
+/* 办成了落账：这笔账从此算数，再回滚也不撤。 */
+function governanceMajorGateCommit(ref) {
+  var t = _gvGateTicketFind(ref);
+  if (!t) return { ok: true, committed: false, already: true };
+  if (t.status !== 'pending') {
+    return { ok: true, committed: false, already: true, status: t.status };
+  }
+  t.status = 'committed';
+  t.awaitingConsume = false;
+  if (ref && typeof ref === 'object' && ref.gateTicket === t.id) {
+    ref.gateTicket = null;
+  }
+  return { ok: true, committed: true, kind: t.kind, amountYuan: t.amountYuan };
+}
+/* 没办成撤账：通过记录恢复、同类累计撤这一笔。只撤
+ * 一次，重复调、或办成落账后再调，都什么都不动。 */
+function governanceMajorGateRollback(ref) {
+  var t = _gvGateTicketFind(ref);
+  if (!t) return { ok: true, rolledBack: false, already: true };
+  if (ref && typeof ref === 'object' && ref.gateTicket === t.id) {
+    ref.gateTicket = null;
+  }
+  if (t.status !== 'pending') {
+    return { ok: true, rolledBack: false, already: true, status: t.status };
+  }
+  t.status = 'rolledBack';
+  t.awaitingConsume = false;
+  var spendRemoved = false;
+  if (t.spendRecorded) {
+    try {
+      var r = null;
+      if (typeof fdr2RollbackMajorSpend === 'function') {
+        r = fdr2RollbackMajorSpend(t.id);
+      } else if (typeof GAME !== 'undefined' && GAME && GAME.mut &&
+          GAME.mut.founder &&
+          typeof GAME.mut.founder.rollbackMajorSpend === 'function') {
+        r = GAME.mut.founder.rollbackMajorSpend(t.id);
+      }
+      spendRemoved = !!(r && r.removed);
+    } catch (e) {}
+  }
+  var proposalRestored = false;
+  if (t.proposal && t.consumedDay != null) {
+    var g = _gvPeek();
+    var stillThere = !!(g && Array.isArray(g.proposals) &&
+      g.proposals.indexOf(t.proposal) >= 0);
+    if (stillThere && t.proposal.consumedDay === t.consumedDay) {
+      t.proposal.consumedDay = null;
+      proposalRestored = true;
+      try {
+        _gvLog(_gvEnsure(), '「' + t.proposal.title +
+          '」这件事没办成，董事会通过的记录先恢复留着，条件够了再按这份通过办。');
+        _gvBump();
+      } catch (e) {}
+    }
+  }
+  return { ok: true, rolledBack: true, kind: t.kind,
+    amountYuan: t.amountYuan, spendRemoved: spendRemoved,
+    proposalRestored: proposalRestored, proposalId: t.proposalId };
+}
 /* 执行时销掉通过记录（一事一议，用过作废）；拦得住就什么都不改。
  * 销的就是核对时命中的那一份本身，不按议案号再找一遍——旧档
  * 议案号重了时，按号找会销错排在前面的没通过那份，真通过的
@@ -631,8 +744,22 @@ function gvConsumeMajor(kind, amount) {
   if (!p) return { ok: false, required: true,
     reason: '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
   p.consumedDay = _gvToday();
+  _gvLastConsumedProposal = p;
   _gvLog(g, '按董事会通过的「' + p.title + '」执行了' + GV_KINDS[kind].label + '，这份通过记录就此用完。');
   _gvBump();
+  /* 执行处成功后自己销账的（收购交割、分红注资等），
+   * 销账这一刻就是办成了：过门时留的凭据随之落定，
+   * 往后回滚也撤不掉这笔。 */
+  for (var i = _gvGateTickets.length - 1; i >= 0; i--) {
+    var t = _gvGateTickets[i];
+    if (t.status === 'pending' && t.awaitingConsume &&
+        t.kind === kind && t.amountYuan === amount) {
+      t.proposal = p; t.proposalId = p.id;
+      t.consumedDay = p.consumedDay;
+      governanceMajorGateCommit(t.id);
+      break;
+    }
+  }
   return { ok: true, required: true, proposalId: p.id, reason: gate.reason };
 }
 
@@ -698,6 +825,7 @@ function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
   }
   if (founderBlock) blocks.push(founderBlock);
   if (blocks.length) {
+    if (!probe) { try { opts.gateTicket = null; } catch (e) {} }
     var out = { ok: false,
       blockedBy: blocks.map(function (b) { return b.by; }),
       majorKind: kind, amountYuan: amount,
@@ -721,23 +849,42 @@ function governanceMajorExecuteGate(kind, amountYuan, opts, cfg) {
     return out;
   }
   if (probe) return null;
+  /* v2.75 先记后办、办成才算数：放行时销账/记账都先
+   * 记下并留一张凭据挂在 opts 上，随后没办成执行处凭
+   * 这张凭据整笔撤回（见 governanceMajorGateRollback）。
+   * cfg.boardConsume 为 false 的执行处成功后自己销账，
+   * 销账时凭据自动落定；没办成、没走到销账，凭据还
+   * 在，撤回时只撤同类累计那一笔，通过记录本来就没
+   * 销、原样留着。 */
+  var ticket = _gvGateTicketNew(kind, amount,
+    cfg.boardConsume === false);
+  try { opts.gateTicket = ticket.id; } catch (e) {}
   if (cfg.boardConsume !== false && boardGate && boardGate.required) {
+    _gvLastConsumedProposal = null;
     var consumed = gvConsumeMajor(kind, amount);
     if (!consumed.ok) {
+      ticket.status = 'rolledBack';
+      try { opts.gateTicket = null; } catch (e) {}
       return { ok: false, blockedBy: ['board'], majorKind: kind,
         amountYuan: amount,
         reason: consumed.reason ||
           '董事会通过的那份记录眼下找不到了，这件事先放一放，重新提议上会。' };
     }
+    ticket.proposal = _gvLastConsumedProposal;
+    ticket.proposalId = consumed.proposalId || null;
+    ticket.consumedDay = ticket.proposal
+      ? ticket.proposal.consumedDay : _gvToday();
   }
   try {
+    var noted = null;
     if (typeof fdr2NoteMajorSpend === 'function') {
-      fdr2NoteMajorSpend(kind, amount);
+      noted = fdr2NoteMajorSpend(kind, amount, ticket.id);
     } else if (typeof GAME !== 'undefined' && GAME && GAME.mut &&
         GAME.mut.founder &&
         typeof GAME.mut.founder.noteMajorSpend === 'function') {
-      GAME.mut.founder.noteMajorSpend(kind, amount);
+      noted = GAME.mut.founder.noteMajorSpend(kind, amount, ticket.id);
     }
+    ticket.spendRecorded = !!(noted && noted.recorded);
   } catch (e) {}
   return null;
 }
@@ -2058,6 +2205,8 @@ try {
       GAME.sel.governanceFinanceEffect = governanceFinanceEffect;
       GAME.sel.governanceMajorGate = governanceMajorGate;
       GAME.sel.governanceMajorExecuteGate = governanceMajorExecuteGate;
+      GAME.sel.governanceMajorGateRollback = governanceMajorGateRollback;
+      GAME.sel.governanceMajorGateCommit = governanceMajorGateCommit;
     }
     if (GAME.sel && !GAME.sel.governanceMajorLine) {
       GAME.sel.governanceMajorLine = governanceMajorLineYuan;
@@ -2082,7 +2231,10 @@ try {
         appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
         reelectBoard: gvReelectBoard, propose: gvPropose, proposeMajorLine: gvProposeMajorLine,
         holdMeeting: gvHoldBoardMeeting,
-        consumeMajor: gvConsumeMajor, establishSupervisory: gvEstablishSupervisory,
+        consumeMajor: gvConsumeMajor,
+        rollbackMajorGate: governanceMajorGateRollback,
+        commitMajorGate: governanceMajorGateCommit,
+        establishSupervisory: gvEstablishSupervisory,
         runCheck: gvRunSupervisoryCheck, fixFinding: gvFixFinding, payArrears: gvPayArrears };
     }
     if (GAME.mut && GAME.mut.governance) {

@@ -194,9 +194,12 @@ test('自选金额执行：满线先拦下零副作用，确认重试放行并�
   expect(log.entries[1]).toMatchObject({ kind: 'contingent', amountYuan: 750000 });
   expect(log.entries[1].note).toContain('担保贷款');
 
-  /* 没到线的自选金额退居二线也照旧办，不留档 */
-  expect(J(g, `GAME.mut.scfinance.issueNote('sup-meat', 123456, 90)`).note.amount).toBe(123456);
-  expect(J(g, 'fdr2MajorConfirmLogView(10)').totalCount).toBe(2);
+  /* v2.74 反拆分：刚办过 60 万+75 万承诺，近 30 天同类已满线，123,456 也得老板拍板 */
+  const r3 = J(g, `GAME.mut.scfinance.issueNote('sup-meat', 123456, 90)`);
+  expect(r3.ok).toBe(false);
+  expect(r3.needFounderConfirm).toBe(true);
+  expect(J(g, `GAME.mut.scfinance.issueNote('sup-meat', 123456, 90, { founderConfirmed: true })`).note.amount).toBe(123456);
+  expect(J(g, 'fdr2MajorConfirmLogView(10)').totalCount).toBe(3);
 });
 
 test('界面按钮真点：读输入框金额，满线确认重试，填错当场明说', () => {

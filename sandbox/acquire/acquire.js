@@ -2118,6 +2118,7 @@ function acqChooseIntegMode(dealId, mode, opts) {
       : mode === 'close' ? acqCloseClose(deal, t, opts || {})
       : acqCloseRebrand(deal, t);
     if (r0 && r0.ok) _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账，失败议案留着
+    else { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); }
     return r0;
   }
   /* 品牌整体交割（v2.27）：先预检交割款+整合成本（+换牌装修），
@@ -2126,14 +2127,14 @@ function acqChooseIntegMode(dealId, mode, opts) {
   var integCostC = mode === 'close' ? 0 : ACQ_PARAMS.brandIntegCostPerStoreYuan * t.storeCount * 100;
   var rebrandC = mode === 'rebrand' ? Math.round(ACQ_PARAMS.renovYuanPerStore * ACQ_PARAMS.rebrandCostRate) * 100 * t.storeCount : 0;
   var needC = acqClosingDueC(deal) + integCostC + rebrandC;
-  if (acqCashYuan() * 100 < needC)
-    return { ok: false, reason: '交割要付 ' + acqMoneyC(acqClosingDueC(deal)) + '，整合成本 ' + acqMoneyC(integCostC) +
+  if (acqCashYuan() * 100 < needC) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '交割要付 ' + acqMoneyC(acqClosingDueC(deal)) + '，整合成本 ' + acqMoneyC(integCostC) +
       (rebrandC ? '，换牌装修 ' + acqMoneyC(rebrandC) : '') + '，一共 ' + acqMoneyC(needC) +
-      '，公司账户现有 ' + acqMoneyC(acqCashYuan() * 100) + '，不够交割。等并购贷放款或现金回笼再交割。' };
+      '，公司账户现有 ' + acqMoneyC(acqCashYuan() * 100) + '，不够交割。等并购贷放款或现金回笼再交割。' }; }
   var r = mode === 'keep' ? acqCloseKeep(deal, t)
     : mode === 'close' ? acqCloseClose(deal, t, opts || {})
     : acqCloseRebrand(deal, t);
-  if (!r.ok) return r;
+  if (!r.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return r; }
   _acqConsumeMajor(_acqAmtYuan); // 交割成功才销账
   var st = acqState();
   var holding = null;

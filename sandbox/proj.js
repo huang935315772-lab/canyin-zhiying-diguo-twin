@@ -2399,6 +2399,15 @@ function _s248Norm(v) {
         blockedForDueDay: (p.blockedForDueDay == null || !isFinite(+p.blockedForDueDay)) ? null : Math.floor(+p.blockedForDueDay),
         blockedCount: Math.max(0, Math.floor(+p.blockedCount) || 0),
         missedCount: Math.max(0, Math.floor(+p.missedCount) || 0),
+        /* v2.75 月度划拨大事门：超线拦下等确认的那一笔与
+         * 老板已亲手确认的那一笔，旧档没有就是没有。 */
+        gatePendingDueDay: (p.gatePendingDueDay == null || !isFinite(+p.gatePendingDueDay)) ? null : Math.floor(+p.gatePendingDueDay),
+        gatePendingAmount: Math.max(0, Math.round(+p.gatePendingAmount) || 0),
+        gatePendingReason: typeof p.gatePendingReason === 'string' ? p.gatePendingReason.slice(0, 300) : '',
+        gatePendingBlockedBy: Array.isArray(p.gatePendingBlockedBy)
+          ? p.gatePendingBlockedBy.filter(x => x === 'board' || x === 'founder').slice(0, 2) : [],
+        gatePendingNeedFounder: p.gatePendingNeedFounder === true,
+        gateConfirmedDueDay: (p.gateConfirmedDueDay == null || !isFinite(+p.gateConfirmedDueDay)) ? null : Math.floor(+p.gateConfirmedDueDay),
         active: p.active !== false,
       };
     }
@@ -2573,6 +2582,10 @@ function strategyPortfolioView() {
     nextDueDay: p && p.active ? p.nextDueDay : null,
     lastAllocDay: p ? p.lastAllocDay : null,
     blockedCount: p ? p.blockedCount : 0, missedCount: p ? p.missedCount : 0,
+    pendingGate: (p && p.active && p.gatePendingDueDay != null && p.gatePendingDueDay === p.nextDueDay)
+      ? { dueDay: p.gatePendingDueDay, amount: p.gatePendingAmount || monthlyTotal,
+          reason: p.gatePendingReason || '', blockedBy: (p.gatePendingBlockedBy || []).slice(),
+          needFounderConfirm: !!p.gatePendingNeedFounder } : null,
     totalInvested: directions.reduce((n, d) => n + d.invested, 0),
     totalReturns: directions.reduce((n, d) => n + d.returnsEarned, 0),
     totalDeployed: directions.reduce((n, d) => n + d.deployed, 0),
@@ -2612,6 +2625,8 @@ function strategySetPortfolio(input) {
     cyclesDone: old ? old.cyclesDone : 0, spentYear: old ? old.spentYear : 0,
     nextDueDay, lastAllocDay: old ? old.lastAllocDay : null,
     blockedForDueDay: null, blockedCount: old ? old.blockedCount : 0, missedCount: old ? old.missedCount : 0,
+    gatePendingDueDay: null, gatePendingAmount: 0, gatePendingReason: '',
+    gatePendingBlockedBy: [], gatePendingNeedFounder: false, gateConfirmedDueDay: null,
     active: true,
   };
   keys.forEach(k => {
@@ -2629,6 +2644,9 @@ function strategyStopPortfolio() {
   const v = _s248State();
   if (!v.portfolio || !v.portfolio.active) return { ok: false, msg: '投资组合已经停了。', reason: '已经停了' };
   v.portfolio.active = false;
+  v.portfolio.gatePendingDueDay = null; v.portfolio.gatePendingAmount = 0;
+  v.portfolio.gatePendingReason = ''; v.portfolio.gatePendingBlockedBy = [];
+  v.portfolio.gatePendingNeedFounder = false; v.portfolio.gateConfirmedDueDay = null;
   strategyLog('停下战略投资组合逐月划拨，已投的 ' + fmt(strategyPortfolioView().totalInvested) + ' 还在各方向里，回报照常回。');
   return { ok: true, portfolio: strategyPortfolioView() };
 }
@@ -2873,6 +2891,57 @@ function _s248BrandInvest(amount) {
   }
   return paid;
 }
+/* v2.75 月度自动划拨大事门口径：组合是老板定下的，
+ * 但逐月真划出去的钱按整月总额过大事门一次，不按各
+ * 方向拆开算——月划满大事线、或近 30 天同类投资加
+ * 起来满线，立了董事会要先表决通过，退居二线要老板
+ * 亲手确认；没过门整笔拦下等确认，不划、不落空、不
+ * 欠账，确认/表决通过后照常划这一笔。没到线、没立
+ * 董事会、没退居，照旧逐月自动划，开局零变化。先只
+ * 看不记核对一遍，拦下时不记账；放行才真过门记账，
+ * 随后一分没划出去再把这笔账撤回。 */
+function _s248PortfolioMajorGate(amount, opts) {
+  if (typeof governanceMajorExecuteGate !== 'function') return null;
+  try {
+    const probe = governanceMajorExecuteGate('invest', amount,
+      Object.assign({}, opts, { probe: true }),
+      { boardCheck: true, boardConsume: true });
+    if (probe) return probe;
+    return governanceMajorExecuteGate('invest', amount, opts,
+      { boardCheck: true, boardConsume: true });
+  } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest',
+      amountYuan: amount,
+      reason: '老板那边还没核对清楚，这个月的战略投资先放一放，核对完再划。' };
+  }
+}
+function _s248ClearGatePending(p) {
+  p.gatePendingDueDay = null; p.gatePendingAmount = 0;
+  p.gatePendingReason = ''; p.gatePendingBlockedBy = [];
+  p.gatePendingNeedFounder = false;
+}
+/* 老板亲手确认等着的那一笔月度划拨：确认只认这一笔
+ * （到期日对得上），确认后马上划；董事会那边还没表
+ * 决通过的，确认先留着，通过后日界自动划这一笔。 */
+function strategyConfirmPortfolioAlloc() {
+  if (!_s248Has() || !_s248Peek().portfolio) {
+    return { ok: false, msg: '还没定投资组合，没有等着确认的划拨。', reason: '没有组合' };
+  }
+  const v = _s248State();
+  const p = v.portfolio;
+  if (!p || !p.active) return { ok: false, msg: '投资组合停着，没有等着确认的划拨。', reason: '已经停了' };
+  if (p.gatePendingDueDay == null || p.gatePendingDueDay !== p.nextDueDay) {
+    return { ok: false, msg: '眼下没有等你拍板的月度划拨。', reason: '没有待确认' };
+  }
+  p.gateConfirmedDueDay = p.nextDueDay;
+  const t = strategyV248Tick(_s248Day());
+  if (t.allocated > 0) {
+    return { ok: true, allocated: t.allocated, tick: t,
+      msg: '你确认了，这个月的战略投资 ' + fmt(t.allocated) + ' 已划进各方向。' };
+  }
+  return { ok: false, allocated: 0, tick: t, gateBlocked: t.gateBlocked || null,
+    msg: t.blocked || '这一笔还没划出去。', reason: t.blocked || '还没划' };
+}
 function _s248AllocateMonth(v, p, day) {
   const monthlyTotal = _s248MonthlyTotal(p);
   if (!(monthlyTotal > 0)) return { allocated: 0, blocked: false };
@@ -2883,6 +2952,22 @@ function _s248AllocateMonth(v, p, day) {
     return { allocated: 0, blocked: true, reason: '本月要划 ' + fmt(monthlyTotal) + '，账上现金只有 ' + fmt(_s248Cash()) + '，这一笔先拦下，等回款到账再划。' };
   }
   const amounts = _s248DirectionAmounts(p, monthlyTotal);
+  /* 整月总额过大事门一次（不按方向拆）：超线拦下等
+   * 确认/表决，回报与划拨都不动，免得拦着还月月回钱。 */
+  const gateOpts = { founderConfirmed: p.gateConfirmedDueDay === day };
+  const gateBlock = _s248PortfolioMajorGate(monthlyTotal, gateOpts);
+  if (gateBlock) {
+    p.gatePendingDueDay = day;
+    p.gatePendingAmount = monthlyTotal;
+    p.gatePendingReason = gateBlock.reason || '这个月的战略投资先等一等。';
+    p.gatePendingBlockedBy = Array.isArray(gateBlock.blockedBy) ? gateBlock.blockedBy.slice() : [];
+    p.gatePendingNeedFounder = !!gateBlock.needFounderConfirm;
+    return { allocated: 0, blocked: true, gateBlocked: true,
+      amount: monthlyTotal, needFounderConfirm: !!gateBlock.needFounderConfirm,
+      blockedBy: p.gatePendingBlockedBy.slice(),
+      reason: '这个月要划的战略投资一共 ' + fmt(monthlyTotal) + '，先拦下等确认，一分没划、也不落空。' + p.gatePendingReason };
+  }
+  _s248ClearGatePending(p);
   /* 先回上月以前已投的钱的回报，再划本月的钱，账目顺序不含糊 */
   let returnTotal = 0;
   const returnParts = [];
@@ -2913,6 +2998,13 @@ function _s248AllocateMonth(v, p, day) {
     lines.push({ key: k, amount: amt, connected });
   });
   const allocated = lines.reduce((n, x) => n + x.amount, 0);
+  if (!(allocated > 0)) {
+    /* 过了门却一分没划出去：过门记的账整笔撤回 */
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(gateOpts);
+  } else if (typeof governanceMajorGateCommit === 'function') {
+    governanceMajorGateCommit(gateOpts);
+  }
+  if (p.gateConfirmedDueDay === day) p.gateConfirmedDueDay = null;
   p.spentYear += allocated;
   p.cyclesDone += 1;
   p.lastAllocDay = day;
@@ -3258,10 +3350,25 @@ function strategyV248Tick(day) {
   v.lastTickDay = today;
   const fundReconciled = _s248ReconcileAcquireFund(v);
   if (!p || !p.active) return { ok: true, idle: true, allocated: 0, fundReconciled, reason: '投资组合停着，今天不划钱。' };
-  let allocated = 0, returnTotal = 0, cycles = 0, blocked = null;
+  let allocated = 0, returnTotal = 0, cycles = 0, blocked = null, gateBlocked = null;
   while (today >= p.nextDueDay && cycles < 12) {
     const dueDay = p.nextDueDay;
+    const wasGatePending = p.gatePendingDueDay === dueDay;
     const r = _s248AllocateMonth(v, p, dueDay);
+    if (r.gateBlocked) {
+      /* 超线等确认：不落空、不欠账、不推进到期日，确认
+       * 或董事会表决通过后日界自动划这一笔。只记一次。 */
+      if (!wasGatePending) {
+        _s248Ledger(v, { kind: '划拨拦截', amount: 0, text: r.reason });
+        strategyLog('战略投资这个月的划拨先拦下等确认：' + r.reason);
+        _s248Feed('这个月的战略投资 ' + fmt(r.amount) + ' 先拦下了，等你确认再划，一分没动、也不落空。');
+      }
+      blocked = r.reason;
+      gateBlocked = { dueDay, amount: r.amount,
+        needFounderConfirm: !!r.needFounderConfirm,
+        blockedBy: r.blockedBy || [], reason: r.reason };
+      break;
+    }
     if (r.blocked) {
       if (today - dueDay >= STRAT248_PARAMS.portfolioCycleDays) {
         /* 拖满一个月还没钱划：这一笔落空，不攒欠账，下一笔照常 */
@@ -3288,12 +3395,13 @@ function strategyV248Tick(day) {
     returnTotal += r.returnTotal || 0;
     cycles++;
   }
-  return { ok: true, idle: cycles === 0 && !blocked, allocated, returnTotal, cycles, blocked, fundReconciled, nextDueDay: p.nextDueDay, portfolio: strategyPortfolioView() };
+  return { ok: true, idle: cycles === 0 && !blocked, allocated, returnTotal, cycles, blocked, gateBlocked, fundReconciled, nextDueDay: p.nextDueDay, portfolio: strategyPortfolioView() };
 }
 if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.strategy) {
   Object.assign(GAME.mut.strategy, {
     rollingRevise: strategyRollingRevise, reviseEligibility: strategyReviseEligibility,
     setPortfolio: strategySetPortfolio, portfolioView: strategyPortfolioView, stopPortfolio: strategyStopPortfolio,
+    confirmPortfolioAlloc: strategyConfirmPortfolioAlloc,
     deployView: strategyDeployView, expandDraft: strategyExpandDraft,
     deployExpand: strategyDeployExpand, deployAcquire: strategyDeployAcquire, deployKitchen: strategyDeployKitchen,
     exitAssess: strategyExitAssess, exitStore: strategyExitStore,
@@ -3342,12 +3450,17 @@ function strategyV248HTML() {
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>战略投资组合</h4>' +
     '<div style="' + muted + '">' + (pf.hasPortfolio
       ? '一年投 ' + fmt(pf.annualTotal) + '，逐月划 ' + fmt(pf.monthlyTotal) + '，今年已投 ' + fmt(pf.spentYear) + '、还剩 ' + fmt(pf.remainingYear) + '；累计投出 ' + fmt(pf.totalInvested) + '，已回回报 ' + fmt(pf.totalReturns) + '。' + (pf.active ? '下一笔 ' + fmtDate(pf.nextDueDay) + ' 划。' : '现在停着，不再逐月划钱，已投的回报照常回。') + (pf.blockedCount ? '有 ' + pf.blockedCount + ' 次被现金拦下' + (pf.missedCount ? '、' + pf.missedCount + ' 笔落空' : '') + '。' : '')
-      : '把一年的钱分到几个方向上，逐月真划过去：投出去的钱攒进度，也会慢慢回本。现金不够的那一笔会拦下，不硬撑。') + '</div>' +
+      : '把一年的钱分到几个方向上，逐月真划过去：投出去的钱攒进度，也会慢慢回本。现金不够的那一笔会拦下，不硬撑；一个月划的钱满了大事线，先等你确认或董事会表决通过再划，不会悄悄划走。') + '</div>' +
     '<div class="formGrid" style="margin-top:10px"><div><label>年度投入总额（万元）</label><input id="stgPfTotal" type="number" min="0" value="' + (pf.hasPortfolio ? Math.round(pf.annualTotal / 10000) : 240) + '"></div>' +
     pf.directions.map(d => '<div><label>' + d.label + '占比（%）</label><input id="stgPf-' + d.key + '" type="number" min="0" max="100" value="' + (pf.hasPortfolio ? d.share : { expand: 40, acquire: 15, kitchen: 15, brand: 15, digital: 15 }[d.key]) + '"></div>').join('') + '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="actBtn" id="stgPfSet">' + (pf.hasPortfolio ? '按新占比调整组合' : '定下组合，首笔立即划') + '</button>' +
     (pf.active ? '<button class="actBtn blue" id="stgPfStop">停下逐月划拨</button>' : '') +
     '<span style="font-size:12px;color:var(--mut);font-weight:700">各方向占比要凑满 100%。</span></div>' +
+    (pf.pendingGate ? '<div style="' + muted + ';margin-top:8px;color:#FFD98A">' +
+      strategyEsc(pf.pendingGate.reason) +
+      (pf.pendingGate.needFounderConfirm
+        ? ' <button class="actBtn" id="stgPfConfirm">确认划这一笔 ' + fmt(pf.pendingGate.amount) + '</button>'
+        : '') + '</div>' : '') +
     (pf.hasPortfolio ? '<table class="pl" style="margin-top:10px"><tr><th>方向</th><th class="r">占比</th><th class="r">每月划</th><th class="r">累计投出</th><th class="r">已回回报</th><th>进度</th></tr>' +
       pf.directions.map(d => '<tr><td>' + d.label + '<small style="color:var(--mut)"> · ' + d.dept + '</small></td><td class="r">' + d.share + '%</td><td class="r">' + fmt(d.monthlyAmount) + '</td><td class="r">' + fmt(d.invested) + '</td><td class="r">' + fmt(d.returnsEarned) + '</td><td>' + strategyEsc(d.progressText) + '</td></tr>').join('') + '</table>' +
       (pf.ledger.length ? '<div style="' + muted + ';margin-top:8px">' + pf.ledger.slice(0, 4).map(x => fmtDate(x.day) + ' ' + strategyEsc(x.text)).join('<br>') + '</div>' : '') : '') +
@@ -3399,6 +3512,11 @@ function strategyV248Bind(el, B, dept, rerender) {
   if (pfStop) pfStop.addEventListener('click', () => {
     const r = strategyStopPortfolio();
     rerender(r.ok ? '✔ 已停下逐月划拨，已投的钱回报照常回。' : r.msg);
+  });
+  const pfConfirm = el.querySelector('#stgPfConfirm');
+  if (pfConfirm) pfConfirm.addEventListener('click', () => {
+    const r = strategyConfirmPortfolioAlloc();
+    rerender(r.ok ? '✔ ' + r.msg : r.msg);
   });
   const depExpand = el.querySelector('#stgDeployExpand');
   if (depExpand) depExpand.addEventListener('click', () => {

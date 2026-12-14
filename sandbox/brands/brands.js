@@ -2257,7 +2257,7 @@ function brandAllocateBudget(brandId, amount, stage, opts) {
     if (_fgAlloc) return _fgAlloc;
     var paid = false;
     try { paid = GAME.mut.money.spend(amount, opts.why || ('批给「' + b.name + '」的钱')); } catch (e) { paid = false; }
-    if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
+    if (!paid) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' }; }
   }
   b.budget.approved += amount;
   b.budget.funded += amount;
@@ -2285,11 +2285,11 @@ function brandSpendBudget(brandId, amount, why, opts) {
     var _fgSpend = _brandFounderGate('invest', fromCash, opts, '「' + b.name + '」这笔花费');
     if (_fgSpend) return _fgSpend;
     if (brandCash() < fromCash) {
-      return { ok: false, reason: '这个牌子账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。' };
+      if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这个牌子账上还能花 ' + brandMoney(available) + '，差的 ' + brandMoney(fromCash) + ' 要从集团现金补，可集团账上只有 ' + brandMoney(brandCash()) + '。' };
     }
     var paid = false;
     try { paid = GAME.mut.money.spend(fromCash, why || ('「' + b.name + '」的花费')); } catch (e) { paid = false; }
-    if (!paid) return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' };
+    if (!paid) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '集团账上现金不够，这笔钱付不出去。' }; }
   }
   b.budget.spent += amount;
   brandLedgerPush(b, { type: opts.type || '花费', amount: amount, fromBrandAccount: fromBrandAccount, fromCash: fromCash, why: why || ('「' + b.name + '」的花费') });

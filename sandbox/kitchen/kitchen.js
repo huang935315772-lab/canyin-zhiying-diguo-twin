@@ -1612,7 +1612,7 @@ function kitchenSetFleetMode(mode, kitchenId, opts) {
     var cost = KITCHEN_PARAMS.vehiclePrice * KITCHEN_PARAMS.defaultVehicles;
     var _fgFleet = _kitchenFounderGate('invest', cost, opts, '买这批冷藏车');
     if (_fgFleet) return _fgFleet;
-    if (!kitchenSpend(cost, '购置冷藏车 ' + KITCHEN_PARAMS.defaultVehicles + ' 辆（中央厨房自营车队）', k ? k.id : 'fleet')) return false;
+    if (!kitchenSpend(cost, '购置冷藏车 ' + KITCHEN_PARAMS.defaultVehicles + ' 辆（中央厨房自营车队）', k ? k.id : 'fleet')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return false; }
     for (var i = 0; i < KITCHEN_PARAMS.defaultVehicles; i++) {
       st.seq++;
       st.fleet.vehicles.push({ id: 'truck' + st.seq, boughtDay: kitchenDay(), price: KITCHEN_PARAMS.vehiclePrice });
@@ -2117,7 +2117,7 @@ function kitchenPlaceOrder(supId, qty, opts) {
   if (_fgOrder) return _fgOrder;
   if (effTerms === 0) {
     if (!kitchenSpend(amount, '现款采购 ' + sup.inv + ' ' + qty + ' · ' + sup.name, sup.id, 'food')) {
-      return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
+      if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
     }
     sup.totalPaid = (sup.totalPaid || 0) + amount;
   }
@@ -2198,7 +2198,7 @@ function kitchenLockPrice(inv, qty, days, opts) {
   var _fgLock = _kitchenFounderGate('invest', margin, opts, '这笔锁价保证金');
   if (_fgLock) return _fgLock;
   if (!kitchenSpend(margin, '原料锁价保证金 · ' + inv + ' ' + qty + ' 锁 ' + days + ' 天 @' + lock, 'lock-' + inv, 'food')) {
-    return { ok: false, reason: '账上现金不够交锁价保证金（' + kitchenMoney(margin) + '）' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够交锁价保证金（' + kitchenMoney(margin) + '）' };
   }
   var day = kitchenDay();
   st.seq++;
@@ -2252,7 +2252,7 @@ function kitchenEmergencyBuy(cat, qty, fast, opts) {
   if (_fgEmg) return _fgEmg;
   if (premiumAmt > 0) amount -= globalThis.riskmgmtAutoClaim ? riskmgmtAutoClaim({ eventKind: '断供', eventId: 'kitchen-emg-' + (st.seq + 1) + '-' + kitchenDay(), lossYuan: premiumAmt, source: sup.name + '断供应急采购溢价', guardCashBaseYuan: amount - premiumAmt }).savedYuan : 0;
   if (!kitchenSpend(amount, '应急采购 ' + sup.inv + ' ' + qty + ' · 备选' + sup.alt + '（溢价 ' + Math.round(premium * 100) + '%）', sup.id, 'food')) {
-    return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够付应急货款（' + kitchenMoney(amount) + '，备选只收现款）' };
   }
   var day = kitchenDay();
   st.seq++;
@@ -2328,7 +2328,7 @@ function kitchenSignFramework(supId, annualQty, opts) {
   }
   var deposit = Math.min(F.depositCap, Math.round(commitValue * F.depositPct));
   if (!kitchenSpend(deposit, '年框保证金 · ' + sup.name + '（一年承诺 ' + annualQty + ' ' + sup.inv + '）', sup.id, 'food')) {
-    return { ok: false, reason: '账上现金不够交年框保证金（' + kitchenMoney(deposit) + '）' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够交年框保证金（' + kitchenMoney(deposit) + '）' };
   }
   var day = kitchenDay();
   st.seq++;
@@ -2524,7 +2524,7 @@ function kitchenAwardBid(bidId, bidderIdx, opts) {
   if (_fgBid) return _fgBid;
   var sup = winner.supId ? kitchenSupplierById(winner.supId) : null;
   if (winner.termsDays === 0 && !kitchenSpend(amount, '竞标定标现款 ' + tender.inv + ' ' + tender.qty + ' · ' + winner.name, winner.supId || tender.id, 'food')) {
-    return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够付这笔现款（' + kitchenMoney(amount) + '）' };
   }
   st.seq++;
   var lead = sup ? kitchenLeadDays(sup) : KITCHEN_PARAMS.supply.leadDays;
@@ -3346,7 +3346,7 @@ function kitchenPlaceImportOrder(itemId, qty, opts) {
   var why = '进口采购 ' + item.name + ' ' + qty + ' · ' + item.supplier + '（' +
     (fxMode === '锁汇' ? '锁汇付清货款' : '敞口付两成定金') + '，含运费 ' + freight + '）';
   if (!kitchenSpend(upfront, why, item.id, 'food')) {
-    return { ok: false, reason: '账上现金不够付这笔进口款（' + kitchenMoney(upfront) + '）' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '账上现金不够付这笔进口款（' + kitchenMoney(upfront) + '）' };
   }
   st.seq++;
   var leadToWh = Math.max(3, Math.round(item.shipDays / 4));

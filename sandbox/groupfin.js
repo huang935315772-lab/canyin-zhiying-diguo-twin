@@ -825,7 +825,7 @@ function groupfinTransfer(idOrSource, dir, amount, opts) {
     var _fgDown = _gfFounderGate('invest', amt, opts, '往' + sub.name + '下拨这笔钱');
     if (_fgDown) return _fgDown;
     if (!_gfSpend(amt, '母公司下拨给' + sub.name)) {
-      return { ok: false, reason: '下拨没办成，钱没动。' };
+      if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '下拨没办成，钱没动。' };
     }
     _gfHeal(s);
     var settleDown = Math.min(amt, _gfOverseasSettleCap(sub, 'down'));

@@ -283,7 +283,7 @@ function dgStartEquipBatch(equipId, storeIds, opts) {
   var _fgBatch = _dgFounderGate('invest', total, opts, '这批设备');
   if (_fgBatch) { _fgBatch.total = total; _fgBatch.skipped = skipped; return _fgBatch; }
   if (!_dgSpend(total, todo.length + ' 家店一起装' + def.label, 'equip-batch-' + equipId, 'capex')) {
-    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。', total: total, skipped: skipped };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，先看看账上现金。', total: total, skipped: skipped };
   }
   var d = _dgEnsure();
   var day = _dgToday();
@@ -325,7 +325,7 @@ function dgUpgradePlatform(opts) {
   var _fgPf = _dgFounderGate('invest', pf.next.cost, opts, '把账目汇到「' + pf.next.label + '」');
   if (_fgPf) return _fgPf;
   if (!_dgSpend(pf.next.cost, '账目汇聚走到「' + pf.next.label + '」', 'platform-' + pf.next.level, 'capex')) {
-    return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
   }
   var d = _dgEnsure();
   var day = _dgToday();

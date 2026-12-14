@@ -1097,7 +1097,7 @@ function _capExecDividend(st, totalC, opts) {
    * 支付时再真扣；没有新股东时计划为 null，与从前完全一致。 */
   var _nhPlan = (typeof capopsNewHolderDividendPlan === 'function') ? capopsNewHolderDividendPlan(yuan * 100) : null;
   var _divSpendYuan = yuan - (_nhPlan ? _nhPlan.amountYuan : 0);
-  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) return { ok: false, reason: '公司现金划出失败' };
+  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司现金划出失败' }; }
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
   /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
@@ -1195,7 +1195,7 @@ function _capExecInject(st, amountC, opts) {
   var eq = st.equityStruct;
   var founderCapitalC = Math.round(eq.regCapitalC * eq.founderPct / 100);
   f.bankC -= paidC;
-  if (!_capCompanyEarnYuan(yuan, '创始人注资')) { f.bankC += paidC; return { ok: false, reason: '公司入账失败，已退回个人账户' }; }
+  if (!_capCompanyEarnYuan(yuan, '创始人注资')) { f.bankC += paidC; if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司入账失败，已退回个人账户' }; }
   eq.regCapitalC += paidC;
   var _founderOldPct = eq.founderPct;
   eq.founderPct = Math.round((founderCapitalC + paidC) / eq.regCapitalC * 10000) / 100;
@@ -2790,7 +2790,7 @@ function capEsopSetupPool(addPct, opts) {
   var first = !prep.esop.poolSetupDay;
   var cost = first ? CAP_PREP_PARAMS.esop.setupCostYuan : CAP_PREP_PARAMS.esop.expandCostYuan;
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
-  if (!pay.ok) return pay;
+  if (!pay.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return pay; }
   var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
   ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
     eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
@@ -2965,9 +2965,9 @@ function capMafundSetup(partnerId, sizeYuan, ourPct, opts) {
     nextFeeDay: capDay() + CAP_PREP_PARAMS.mafund.quarterDays,
     distributedOurC: 0, distributedTotalC: 0, realizedPnlOurC: 0, status: '运作中', closedDay: null };
   var paySetup = _capPrepSpend(st, setupYuan, '合设并购基金设立费用（' + partner.name + '）', null);
-  if (!paySetup.ok) return paySetup;
+  if (!paySetup.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return paySetup; }
   var payOur = _capPrepSpend(st, ourYuan, '并购基金出资（我们占 ' + ourPct + '%，与' + partner.name + '合设）', null);
-  if (!payOur.ok) return payOur; // 现金已预检，正常不会走到
+  if (!payOur.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return payOur; } // 现金已预检，正常不会走到
   prep.mafund.active = f;
   _capFundLedger(st, f, '基金成立', f.cashC, '我们出资 ' + capMoneyC(f.ourContribC) + '，' + partner.name + '出资 ' + capMoneyC(f.extContribC) + '（外部出资进基金账户，不进公司现金）');
   capNews(st, '行无疆与' + partner.name + '合设并购基金，规模 ' + capMoneyC(f.sizeC) + '，我们占 ' + ourPct + '%，为上市后并购做准备');

@@ -4258,7 +4258,14 @@ function _fdr2MajorSpendClean(raw) {
       ? Math.round(e.amountYuan) : null;
     if (day == null || day < 0 || day > today) return;
     if (amt == null || amt <= 0 || amt > 100000000) return;
-    out.push({ day: day, kind: def.kind, amountYuan: amt });
+    var entry = { day: day, kind: def.kind, amountYuan: amt };
+    /* v2.75 过门先记的这一笔带个记号：事后没办成时凭记号
+     * 只撤这一笔，同日同类同金额的别笔不动。旧档没有记号
+     * 照旧认，记号写坏的只丢记号、这笔账照记。 */
+    if (typeof e.ticket === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(e.ticket)) {
+      entry.ticket = e.ticket;
+    }
+    out.push(entry);
   });
   out.sort(function (a, b) { return a.day - b.day; });
   return out.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
@@ -4291,7 +4298,7 @@ function _fdr2BoardEstablished() {
  * 人看，开局与旧玩法零变化）；收购、分红、股权变动
  * 不论金额本来就是大事，不进这笔账。记完顺手把窗口
  * 外的旧笔清掉，账不会越攒越大。 */
-function fdr2NoteMajorSpend(kind, amountYuan) {
+function fdr2NoteMajorSpend(kind, amountYuan, ticketId) {
   var def = _fdr2MajorDef(kind);
   if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) {
     return { ok: false, recorded: false, reason: '这类事不论金额都是大事，不进同类累计的账。' };
@@ -4313,12 +4320,50 @@ function fdr2NoteMajorSpend(kind, amountYuan) {
   var v = _fdr2Ensure();
   var log = _fdr2MajorSpendClean(v.legacy.succession.majorSpendLog)
     .filter(function (e) { return today - e.day < winDays; });
-  log.push({ day: today, kind: def.kind, amountYuan: amount });
+  var entry = { day: today, kind: def.kind, amountYuan: amount };
+  if (typeof ticketId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(ticketId)) {
+    entry.ticket = ticketId;
+  }
+  log.push(entry);
   v.legacy.succession.majorSpendLog =
     log.slice(-FDR2_PARAMS.succession.majorSpendLogMax);
   _fdrEmit();
   var win = fdr2MajorSpendWindow(def.kind);
   return { ok: true, recorded: true, kind: def.kind, amountYuan: amount,
+    windowSumYuan: win.sumYuan, windowCount: win.count,
+    windowDays: win.windowDays };
+}
+/* v2.75 过门记账回滚：过门放行时先记的这一笔，若随后
+ * 没办成（钱没付出去等），凭记号把这一笔从同类累计里
+ * 撤掉，不占近 30 天窗口，免得没办成的事也算一笔、把
+ * 后面的日常事误拦成大事。只撤带这个记号的那一笔；
+ * 已经撤过、或账上没有这一笔，再撤什么都不动（防重复
+ * 回滚把别笔也撤掉）。没退居、没立董事会时本来就没记
+ * 账，这里同样什么都不动。 */
+function fdr2RollbackMajorSpend(ticketId) {
+  if (typeof ticketId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(ticketId)) {
+    return { ok: false, removed: false, reason: '这笔没留记号，撤不了。' };
+  }
+  var peek = _fdr2Peek();
+  var log = _fdr2MajorSpendClean(
+    peek.legacy.succession.majorSpendLog);
+  var idx = -1;
+  for (var i = log.length - 1; i >= 0; i--) {
+    if (log[i].ticket === ticketId) { idx = i; break; }
+  }
+  if (idx < 0) {
+    return { ok: true, removed: false, already: true,
+      reason: '这一笔不在同类累计账上，不用再撤。' };
+  }
+  var removed = log[idx];
+  log.splice(idx, 1);
+  var v = _fdr2Ensure();
+  v.legacy.succession.majorSpendLog = log;
+  _fdrEmit();
+  var win = fdr2MajorSpendWindow(removed.kind);
+  return { ok: true, removed: true, kind: removed.kind,
+    amountYuan: removed.amountYuan,
     windowSumYuan: win.sumYuan, windowCount: win.count,
     windowDays: win.windowDays };
 }
@@ -5756,7 +5801,8 @@ function fdr2Install() {
       if (!m.dismissDelegateLimitNotice) m.dismissDelegateLimitNotice = function () { return fdr2DismissDelegateLimitNotice(); };
       if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note, opts) { return fdr2RecordMajorConfirm(kind, amountYuan, note, opts); };
       if (!m.setMajorConfirmReignRecord) m.setMajorConfirmReignRecord = function (on) { return fdr2SetMajorConfirmReignRecord(on); };
-      if (!m.noteMajorSpend) m.noteMajorSpend = function (kind, amountYuan) { return fdr2NoteMajorSpend(kind, amountYuan); };
+      if (!m.noteMajorSpend) m.noteMajorSpend = function (kind, amountYuan, ticketId) { return fdr2NoteMajorSpend(kind, amountYuan, ticketId); };
+      if (!m.rollbackMajorSpend) m.rollbackMajorSpend = function (ticketId) { return fdr2RollbackMajorSpend(ticketId); };
     }
     return true;
   } catch (e) { return false; }

@@ -499,7 +499,22 @@ function dbOverseasSummary() {
   var cur = (ov && ov.store) ? ov.store : ((raw && raw.store) ? raw.store : null);
   var history = (raw && Array.isArray(raw.storeHistory))
     ? raw.storeHistory.filter(function (s) { return s && typeof s === 'object'; }) : [];
-  if (!cur && !history.length) {
+  /* 更早关了、整家账已经合起来留底的那几家（v2.75）：
+   * 逐家一行关键数与再早合起来的关键数都在留底那一本
+   * 里，累计与关掉家数把它们也算进去，不悄悄少算。 */
+  var summary = (raw && raw.storeHistorySummary &&
+      typeof raw.storeHistorySummary === 'object' &&
+      !Array.isArray(raw.storeHistorySummary))
+    ? raw.storeHistorySummary : null;
+  var summaryEntries = summary && Array.isArray(summary.entries)
+    ? summary.entries.filter(function (e) {
+        return e && typeof e === 'object'; }) : [];
+  var summaryOlder = summary && summary.older &&
+      typeof summary.older === 'object' &&
+      _dbNum(summary.older.count) > 0 ? summary.older : null;
+  var summaryCount = summaryEntries.length +
+    (summaryOlder ? Math.floor(summaryOlder.count) : 0);
+  if (!cur && !history.length && !summaryCount) {
     /* 没开过海外店：整块不显示，开局零变化。 */
     return { hasStore: false, operatingCount: 0, closedCount: 0, openedCount: 0,
       store: null, recent: [], lastSettledDay: null, lastDayNetCny: null,
@@ -517,6 +532,29 @@ function dbOverseasSummary() {
     debtCny += Math.max(0, _dbNum(s.debtCny) || 0);
     receivableCny += Math.max(0, _dbNum(s.receivableCny) || 0);
   });
+  summaryEntries.forEach(function (e) {
+    var t = e.totals && typeof e.totals === 'object' ? e.totals : {};
+    totals.days += Math.max(0, _dbNum(t.days) || 0);
+    totals.revenueCny += Math.round(_dbNum(t.revenueCny) || 0);
+    totals.costCny += Math.round(_dbNum(t.costCny) || 0);
+    totals.netCny += Math.round(_dbNum(t.netCny) || 0);
+    totals.cashDeltaCny += Math.round(_dbNum(t.cashDeltaCny) || 0);
+    debtCny += Math.max(0, _dbNum(e.debtCny) || 0);
+    receivableCny += Math.max(0, _dbNum(e.receivableCny) || 0);
+  });
+  if (summaryOlder) {
+    var ot = summaryOlder.totals &&
+        typeof summaryOlder.totals === 'object'
+      ? summaryOlder.totals : {};
+    totals.days += Math.max(0, _dbNum(ot.days) || 0);
+    totals.revenueCny += Math.round(_dbNum(ot.revenueCny) || 0);
+    totals.costCny += Math.round(_dbNum(ot.costCny) || 0);
+    totals.netCny += Math.round(_dbNum(ot.netCny) || 0);
+    totals.cashDeltaCny += Math.round(_dbNum(ot.cashDeltaCny) || 0);
+    debtCny += Math.max(0, _dbNum(summaryOlder.debtCny) || 0);
+    receivableCny +=
+      Math.max(0, _dbNum(summaryOlder.receivableCny) || 0);
+  }
   var ledger = ((cur && Array.isArray(cur.ledger)) ? cur.ledger : [])
     .filter(function (e) { return e && _dbNum(e.day) != null && _dbNum(e.netCny) != null; })
     .slice().sort(function (a, b) { return a.day - b.day; });
@@ -527,7 +565,8 @@ function dbOverseasSummary() {
   });
   var last = recent.length ? recent[recent.length - 1] : null;
   var operatingCount = (cur && (cur.status === 'open' || cur.status === 'paused')) ? 1 : 0;
-  var closedCount = ((cur && cur.status === 'closed') ? 1 : 0) + history.length;
+  var closedCount = ((cur && cur.status === 'closed') ? 1 : 0) +
+    history.length + summaryCount;
   return {
     hasStore: true,
     operatingCount: operatingCount, closedCount: closedCount,
@@ -544,7 +583,8 @@ function dbOverseasSummary() {
     lastDayCashDeltaCny: last ? last.cashDeltaCny : null,
     last7NetCny: recent.length ? recent.reduce(function (n, e) { return n + e.netCny; }, 0) : null,
     last7CashDeltaCny: recent.length ? recent.reduce(function (n, e) { return n + e.cashDeltaCny; }, 0) : null,
-    totals: totals, debtCny: debtCny, receivableCny: receivableCny
+    totals: totals, debtCny: debtCny, receivableCny: receivableCny,
+    summaryCount: summaryCount
   };
 }
 function _dbOverseasHTML() {

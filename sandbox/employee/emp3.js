@@ -34,6 +34,16 @@
  *   本文件禁 Math.random / Date.now。
  * - 存档 format 仍为 1；老存档读入由 emp3Ensure() 懒种子补齐，不得丢档；
  *   sim2.emp3 随 GAME.state.sim2 整体克隆进存档，不另起保存字段。
+ * - 店员满意度（v2.75）：个体 satisfaction 随个体进存档，生成时按
+ *   (SIM.seed, storeId, seq) 确定性种子取 68–77 分（整店平均必在
+ *   65–80 寻常区间内，开局来客零变化）；老档缺字段由 emp3EnsureStore
+ *   按同一种子幂等补齐，已有记录不动。日界按当日疲劳与缺编向
+ *   负荷对应的分数漂移（过劳/缺人顶班靠向低分，单日最多掉 2 分；
+ *   寻常日子向 72 分慢慢回），休息中被提前召回当场 −2 分。店员
+ *   满意度跌到 35 分及以下
+ *   当晚走人（店长除外、每店每天至多走 1 人），排班出现真实缺口；
+ *   来客那一截仍只走 talent.js staffServiceFactor 一个出口，人走
+ *   了影响的是人手，不再另乘来客。
  * - 班次（v2.22）：个体 shift ∈ 'early'（早班）/ 'late'（晚班），随个体进存档。
  *   店长计早班（开档到店）；其余岗位分配时先补全店人数少的一边，平局补同
  *   岗位人数少的一边，再平局取早班——全店早晚差 ≤1、同岗位差 ≤1（减员后
@@ -105,6 +115,30 @@ var EMP3_ESCALATION_BONUS = 10;       // 区域经理打分：有待处理升级
 var EMP3_AGG_FATIGUE_BASE = 25;       // 聚合店班次汇总：avgFatigue = 25 + 50 × loadRatio
 var EMP3_AGG_FATIGUE_LOAD = 50;
 var EMP3_AGG_FATIGUE_MAX = 90;
+/* 店员满意度（v2.75）：初值 68–77 分，整店平均必在来客寻常区间
+ * 65–80 内（talent.js STAFF_SERVICE_PARAMS 死区），开局来客零变化。
+ * 漂移是向「当日负荷对应的分数」靠、不是天天累扣（忙店厨师天
+ * 天累到轮休线是常态，累扣会把正常经营拖成螺旋）：寻常日子靠
+ * 向 72 分、每日至多动 0.6 分；当日疲劳 ≥70（累到要轮休）靠向
+ * 63 分、≥85（透支）靠向 56 分，缺编顶班目标再低 6 分，过劳/
+ * 缺编日单日最多掉 2 分（封顶）。休息中被提前召回 −2。店员
+ * （店长除外）满意度 ≤35 分当晚走人，每店每天至多 1 人。 */
+var EMP3_SAT_INIT_LO = 68;
+var EMP3_SAT_INIT_SPAN = 10;          // 68 + floor(rng × 10) → 68–77
+var EMP3_SAT_MIN = 5;
+var EMP3_SAT_MAX = 98;
+var EMP3_SAT_BASE = 72;               // 寻常日子慢慢回到的分数
+var EMP3_SAT_RECOVER_MAX = 0.6;       // 寻常日子每日至多动 0.6 分
+var EMP3_SAT_FATIGUE_HI = 85;         // 当日疲劳到此算透支
+var EMP3_SAT_FATIGUE_MID = 70;        // 与轮休线 EMP3_REST_AT 同值：累到要轮休
+var EMP3_SAT_TARGET_HI = 56;          // 透支日靠向的分数
+var EMP3_SAT_TARGET_MID = 63;         // 累到轮休线靠向的分数
+var EMP3_SAT_UNDERSTAFFED_DROP = 6;   // 缺编顶班时目标再低这么多
+var EMP3_SAT_DRIFT_RATE = 0.25;       // 每日向目标靠的比例
+var EMP3_SAT_DAY_DROP_MAX = 2;        // 过劳/缺编日单日最多掉 2 分
+var EMP3_SAT_RECALL_DROP = 2;         // 休息中被提前召回
+var EMP3_SAT_QUIT_LINE = 35;          // 店员跌到此分及以下当晚走人
+var EMP3_SAT_QUIT_PER_DAY = 1;        // 每店每天至多走 1 人
 var EMP3_READY = false;
 
 /* ---- 运行时缓冲（模块级，不进存档） ---- */
@@ -402,6 +436,49 @@ function emp3ShiftCounts(storeId) {
   };
 }
 
+/* ---- 店员满意度（v2.75）----
+ * 初值只由 (SIM.seed, storeId, seq) 决定，与技能/疲劳的取数流分开
+ * 派生：老档补齐与新生成逐人同值，且不挪动既有技能/疲劳的种子位。
+ * _emp3SatEnsureOne 只补缺失/非法值，已有记录一律不动（幂等）。 */
+function _emp3SatInit(storeId, seq) {
+  var rng = _emp3Rng(_emp3Hash(_emp3Seed() + '|sat|' + storeId + '|' + seq));
+  return EMP3_SAT_INIT_LO + Math.floor(rng() * EMP3_SAT_INIT_SPAN);
+}
+function _emp3SatValid(v) { return typeof v === 'number' && isFinite(v); }
+function _emp3SatEnsureOne(storeId, e, fallbackSeq) {
+  if (!e) return null;
+  if (!_emp3SatValid(e.satisfaction)) {
+    var seq = (typeof e.seq === 'number') ? e.seq
+      : (typeof fallbackSeq === 'number' ? fallbackSeq : 0);
+    e.satisfaction = _emp3SatInit(storeId != null ? storeId : e.storeId, seq);
+  }
+  return e.satisfaction;
+}
+function _emp3SatAdd(e, delta) {
+  if (!e) return null;
+  var sat = _emp3SatEnsureOne(e.storeId, e);
+  e.satisfaction = _emp3Clamp(_emp3Round1(sat + delta), EMP3_SAT_MIN, EMP3_SAT_MAX);
+  return e.satisfaction;
+}
+/* 日界漂移（过夜疲劳恢复前调用，读当日收工时的疲劳）：向当日
+ * 负荷对应的分数靠——寻常日子靠向 72 分、每日至多动 0.6 分；
+ * 过劳/缺编靠向更低的目标、单日最多掉 2 分。负荷解除后目标
+ * 回到 72 分，满意度随之慢慢回来，不累扣成螺旋。 */
+function _emp3SatDayDrift(e, understaffed) {
+  if (!e) return null;
+  var sat = _emp3SatEnsureOne(e.storeId, e);
+  var target = EMP3_SAT_BASE;
+  if (e.fatigue >= EMP3_SAT_FATIGUE_HI) target = EMP3_SAT_TARGET_HI;
+  else if (e.fatigue >= EMP3_SAT_FATIGUE_MID) target = EMP3_SAT_TARGET_MID;
+  if (understaffed) target -= EMP3_SAT_UNDERSTAFFED_DROP;
+  var strained = target < EMP3_SAT_BASE;
+  var delta = _emp3Clamp((target - sat) * EMP3_SAT_DRIFT_RATE,
+    strained ? -EMP3_SAT_DAY_DROP_MAX : -EMP3_SAT_RECOVER_MAX,
+    EMP3_SAT_RECOVER_MAX);
+  e.satisfaction = _emp3Clamp(_emp3Round1(sat + delta), EMP3_SAT_MIN, EMP3_SAT_MAX);
+  return e.satisfaction;
+}
+
 /* 岗位个体字面量一次建好全部字段，运行时不加属性（仿阶段 2 池对象教训）。
  * shift 由调用方按班次规则选定传入（店长 'early'，其余 _emp3PickShift）。 */
 function _emp3MakeEmp(storeId, role, perRoleIdx, seq, shift) {
@@ -417,6 +494,7 @@ function _emp3MakeEmp(storeId, role, perRoleIdx, seq, shift) {
     name: role === 'manager' ? '店长' : _emp3RoleName(role) + ' ' + nn,
     skill: skill, fatigue: fatigue, state: 'idle', activeOrders: 0, dishesDone: 0,
     seq: seq, restAfter: false, shift: _emp3ShiftValid(shift) ? shift : 'early',
+    satisfaction: _emp3SatInit(storeId, seq),
   };
 }
 /* 目标配比：厨师数与 _storeCfg 的 chefs 同表达式（硬约束）；staff 极小时先保
@@ -446,6 +524,10 @@ function emp3EnsureStore(store) {
    * 计早班），保证整店早晚差 ≤1；预留只影响选班，不进个体表。 */
   var shiftSt = _emp3ShiftState(list);
   _emp3BackfillShifts(list, shiftSt);
+  /* 满意度（v2.75）：老档个体缺字段/非法值按生成种子幂等补齐
+   * （与新生成逐人同值），已有记录不动；补齐后整店平均仍在
+   * 68–77 分寻常区间内，读老档不改变来客。 */
+  for (var si = 0; si < list.length; si++) _emp3SatEnsureOne(store.id, list[si], si);
   var mgrReserve = !shiftSt.hasManager;
   if (mgrReserve) _emp3ShiftNote(shiftSt, 'manager', 'early');
   var counts = _emp3CountRoles(list);
@@ -715,6 +797,8 @@ function emp3RecallChef(storeId, empId) {
   chef.state = 'idle';
   chef.restAfter = false;
   chef.fatigue = Math.min(100, chef.fatigue + EMP3_RECALL_FATIGUE);
+  /* 休息没歇够就被叫回来干活，心里不痛快（v2.75 满意度驱动） */
+  _emp3SatAdd(chef, -EMP3_SAT_RECALL_DROP);
   _emp3EvB('emp.rest.end', storeId, { empId: chef.id, role: chef.role, fatigue: _emp3Round1(chef.fatigue) }, 0);
   return true;
 }
@@ -1134,6 +1218,37 @@ function emp3DayClose(day) {
         if (list) for (var j = 0; j < list.length; j++) { fSum += list[j].fatigue; fN++; }
         ds.avgFatigue = fN ? _emp3Round1(fSum / fN) : 0;
       }
+      /* 店员满意度日界漂移 + 走人（v2.75）：先按当日收工疲劳与缺编
+       * 漂移（过夜恢复前读疲劳），再看有没有店员跌到走人线——店长
+       * 去留不走这里，每店每天至多走 1 人（最不满意的先走），排班
+       * 随即出现真实缺口。来客那一截仍只走 staffServiceFactor 一个
+       * 出口，人走了不再另乘来客。 */
+      var satList = _emp3StaffOf(st.id);
+      if (satList && satList.length) {
+        var satTarget = (typeof st.staff === 'number' && st.staff > 0)
+          ? Math.floor(st.staff) : satList.length;
+        var understaffed = satList.length < satTarget;
+        for (var sj = 0; sj < satList.length; sj++) {
+          _emp3SatDayDrift(satList[sj], understaffed);
+        }
+        var quitCand = null;
+        for (var qj = 0; qj < satList.length; qj++) {
+          var qe = satList[qj];
+          if (!qe || qe.role === 'manager') continue;
+          if (!_emp3SatValid(qe.satisfaction) || qe.satisfaction > EMP3_SAT_QUIT_LINE) continue;
+          if (!quitCand || qe.satisfaction < quitCand.satisfaction
+            || (qe.satisfaction === quitCand.satisfaction && (qe.seq || 0) < (quitCand.seq || 0))) {
+            quitCand = qe;
+          }
+        }
+        if (quitCand && EMP3_SAT_QUIT_PER_DAY > 0) {
+          var qIdx = satList.indexOf(quitCand);
+          if (qIdx >= 0) satList.splice(qIdx, 1);
+          if (ds) ds.quits = (typeof ds.quits === 'number' ? ds.quits : 0) + 1;
+          _emp3EvB('emp.quit', st.id,
+            { empId: quitCand.id, role: quitCand.role, satisfaction: quitCand.satisfaction }, 0);
+        }
+      }
       var payload = null;
       try { payload = JSON.parse(JSON.stringify(ds || {})); } catch (err2) { payload = ds || {}; }
       payload.storeId = st.id;
@@ -1398,6 +1513,7 @@ var EMP3 = {
   emitPlanCompleted: emp3EmitPlanCompleted, emitPlanEscalated: emp3EmitPlanEscalated,
   resetRuntime: emp3ResetRuntime, resetRng: emp3ResetRng,
   clearOrphanedOrders: emp3ClearOrphanedOrders,
+  satInit: _emp3SatInit,
   count: emp3Count, avgFatigue: emp3AvgFatigue, cookAvgMinToday: emp3CookAvgMinToday,
   cookMinAvgToday: emp3CookMinAvgToday, queueWaitToday: emp3QueueWaitToday,
 };
@@ -2176,7 +2292,13 @@ function talentDeepEsopExercise(grantId, sharesWanted) {
 }
 /* 持股分红到员工：poolYuan 是公司这次分红总额，员工按已行权比例拿
  * 自己那份，代扣 20% 个税。若 capital 分红已把这份记进公司应付，
- * 冲应付不重复扣现金；否则从公司现金真付。opts.key 防重复发放。 */
+ * 冲应付不重复扣现金；否则从公司现金真付。opts.key 防重复发放。
+ * v2.75 大事门口径：从公司现金真付的，是新定一笔分红，按分红
+ * 总额过大事门（立了董事会先表决、退居二线老板亲手拍板），被
+ * 拦一分不动；冲应付发放的，是公司分红定下那回已经定过的钱，
+ * 发放只是把已定的那份发到员工手里，不再另议一遍，但账上与
+ * 界面明说这笔的来历、金额与去向，不静默发放。没立董事会、
+ * 没退居照旧发放，开局零变化。 */
 function talentDeepEsopDividend(poolYuan, opts) {
   opts = opts || {};
   var grants = _tdGrants();
@@ -2199,8 +2321,28 @@ function talentDeepEsopDividend(poolYuan, opts) {
   var fromPayable = !!(cap && typeof cap.payablesC === 'number' && cap.payablesC >= grossTotal * 100);
   if (!fromPayable && _tdCash() < grossTotal)
     return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，员工持股分红要付 ' + _tdMoney(grossTotal) + '，付不出。' };
+  var gateOpts = { founderConfirmed: !!opts.founderConfirmed };
+  if (!fromPayable && typeof governanceMajorExecuteGate === 'function') {
+    var gateBlock = null;
+    try {
+      gateBlock = governanceMajorExecuteGate('dividend', poolYuan, gateOpts,
+        { boardCheck: true, boardConsume: true });
+    } catch (e) {
+      gateBlock = { ok: false, blockedBy: ['founder'], majorKind: 'dividend',
+        amountYuan: poolYuan,
+        reason: '老板那边还没核对清楚，这笔持股分红先放一放，核对完再发。' };
+    }
+    if (gateBlock) {
+      gateBlock.reachable = true;
+      gateBlock.grossYuan = grossTotal;
+      return gateBlock;
+    }
+  }
   if (fromPayable) cap.payablesC -= grossTotal * 100;
-  else if (!_tdSpend(grossTotal, '员工持股分红')) return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
+  else if (!_tdSpend(grossTotal, '员工持股分红')) {
+    if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(gateOpts);
+    return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
+  }
   var taxRate = TALENT_DEEP_PARAMS.esop.divTaxRate;
   var paid = [], grossLeft = grossTotal, taxTotal = 0, netTotal = 0;
   holders.forEach(function (g, ix) {
@@ -2220,13 +2362,22 @@ function talentDeepEsopDividend(poolYuan, opts) {
   t.stats.divGrossYuan += grossTotal;
   t.stats.divNetYuan += netTotal;
   _tdSyncGrantLedger(t);
-  _tdLedger(t, '持股分红', -grossTotal, '公司分红 ' + _tdMoney(poolYuan) + '，员工持股那份 ' + _tdMoney(grossTotal) + ' 分到 ' + paid.length + ' 人（代扣个税 ' + _tdMoney(taxTotal) + '）' + (fromPayable ? '，从公司应付里冲' : ''), opts.key || null);
+  var gateNote = fromPayable
+    ? '这笔不用再另议：公司分红定下那回已经把员工持股那份 ' + _tdMoney(grossTotal) +
+      ' 记进公司应付，这回只是把已定的钱发到 ' + paid.length + ' 名员工手里（税后 ' +
+      _tdMoney(netTotal) + '，代扣个税 ' + _tdMoney(taxTotal) + '），不重复扣公司现金。'
+    : '';
+  _tdLedger(t, '持股分红', -grossTotal, '公司分红 ' + _tdMoney(poolYuan) + '，员工持股那份 ' + _tdMoney(grossTotal) + ' 分到 ' + paid.length + ' 人（代扣个税 ' + _tdMoney(taxTotal) + '）' + (fromPayable ? '，从公司应付里冲。' + gateNote : ''), opts.key || null);
   _tdLog('股权激励', '员工持股分红：' + paid.map(function (p) { return p.empName + ' 到账 ' + _tdMoney(p.netYuan); }).join('、') + '（已代扣个税）');
   _tdNotice(t, '股权激励', '持股分红已发到 ' + paid.length + ' 名员工手里，共 ' + _tdMoney(netTotal) + '（税后）。');
+  if (!fromPayable && typeof governanceMajorGateCommit === 'function') {
+    try { governanceMajorGateCommit(gateOpts); } catch (e) {}
+  }
   return {
     ok: true, poolYuan: poolYuan, employeePct: Math.round(employeePct * 10000) / 10000,
     grossYuan: grossTotal, taxYuan: taxTotal, netYuan: netTotal,
-    fromPayable: fromPayable, paid: paid, cashYuan: _tdCash(),
+    fromPayable: fromPayable, gateExempt: !!fromPayable,
+    gateNote: gateNote, paid: paid, cashYuan: _tdCash(),
   };
 }
 /* 离职回购结算：公司按行权价与每股估值孰高买回已行权股份，份额回池 */

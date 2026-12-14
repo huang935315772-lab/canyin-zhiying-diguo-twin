@@ -496,7 +496,7 @@ function emp3TalentDeepHTML() {
     h += '<div style="display:flex;gap:8px;margin-top:9px;flex-wrap:wrap;align-items:center">' +
       '<input id="tdDivPool" type="number" placeholder="公司分红总额" style="width:160px;background:rgba(18,40,68,.6);border:1px solid var(--line);border-radius:7px;color:#EAF2FB;padding:8px 10px;font:inherit;font-size:12.5px">' +
       '<button class="actBtn" data-td-act="dividend">按持股分红到员工</button>' +
-      '<span style="font-size:12px;color:var(--mut);font-weight:700">员工按已行权比例拿自己那份，代扣个税后到账。</span></div>';
+      '<span style="font-size:12px;color:var(--mut);font-weight:700">员工按已行权比例拿自己那份，代扣个税后到账。分红是大事：立了董事会先表决，退居二线要你亲手拍板；已记进公司应付的那份发放时账上会明说来历与去向。</span></div>';
   }
   h += '</div>';
   if (o.notices && o.notices.length) {
@@ -550,8 +550,17 @@ function emp3TalentDeepBind(B, after) {
         var r4 = mut.esopBuyback(id);
         done(r4, r4 && r4.ok ? '✔ 回购结算完成，付了 ' + _e3uTdMoney(r4.amountYuan) + '。' : '没办成。');
       } else if (act === 'dividend') {
-        var r5 = mut.esopDividend(+val('tdDivPool') || 0);
-        done(r5, r5 && r5.ok ? '✔ 持股分红已发到员工手里，共 ' + _e3uTdMoney(r5.netYuan) + '（税后）。' : '没办成。');
+        var pool5 = +val('tdDivPool') || 0;
+        var r5 = mut.esopDividend(pool5);
+        if (r5 && !r5.ok && r5.needFounderConfirm &&
+            typeof confirm === 'function' &&
+            confirm(r5.reason + '\n\n你确认亲手拍板发这笔持股分红吗？')) {
+          r5 = mut.esopDividend(pool5, { founderConfirmed: true });
+        }
+        done(r5, r5 && r5.ok
+          ? '✔ 持股分红已发到员工手里，共 ' + _e3uTdMoney(r5.netYuan) + '（税后）。' +
+            (r5.gateNote ? r5.gateNote : '')
+          : '没办成。');
       }
     });
   });
