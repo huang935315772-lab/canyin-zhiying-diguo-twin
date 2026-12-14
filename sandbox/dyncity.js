@@ -170,28 +170,37 @@
     try { if (typeof GAME !== 'undefined' && GAME && GAME.state) return GAME; } catch (e) {}
     return (root && root.GAME && root.GAME.state) ? root.GAME : null;
   }
+  /* v2.93 C4 坏档形状：数组也算 typeof object，旧守卫会把数组形
+   * 子表当正经对象用（streetHist 数组、wxPrep 数组等），后面按
+   * 键读写就串味。统一只认普通对象，坏形状回空表懒重建。 */
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   function dynState() {
     var G = gameRef(); if (!G) return null;
-    if (!G.state.eco || typeof G.state.eco !== 'object') {
+    if (!isObj(G.state.eco)) {
       G.state.eco = { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 };
     }
     var d = G.state.eco.dyn242;
-    if (!d || typeof d !== 'object') d = G.state.eco.dyn242 = {};
-    if (!d.streetHist || typeof d.streetHist !== 'object') d.streetHist = {};
+    if (!isObj(d)) d = G.state.eco.dyn242 = {};
+    if (!isObj(d.streetHist)) d.streetHist = {};
     if (!Array.isArray(d.traj)) d.traj = [];
-    if (!d.wxPrep || typeof d.wxPrep !== 'object') d.wxPrep = {};
+    if (d.traj.length > 30) d.traj = d.traj.slice(0, 30);
+    if (!isObj(d.wxPrep)) d.wxPrep = {};
     if (!Array.isArray(d.wxLog)) d.wxLog = [];
-    if (!d.settled || typeof d.settled !== 'object') d.settled = {};
-    if (typeof d.wxLat !== 'number') d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
-    if (typeof d.lastDay !== 'number') d.lastDay = null;
+    if (d.wxLog.length > 30) d.wxLog = d.wxLog.slice(0, 30);
+    if (!isObj(d.settled)) d.settled = {};
+    if (typeof d.wxLat !== 'number' || !isFinite(d.wxLat)) d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
+    if (typeof d.lastDay !== 'number' || !isFinite(d.lastDay)) d.lastDay = null;
     /* v2.44：夜景灯光秀与节假日装饰（旧档懒补齐，不编造历史） */
-    if (!d.v244 || typeof d.v244 !== 'object') d.v244 = {};
-    if (!d.v244.light || typeof d.v244.light !== 'object') d.v244.light = { mode: 'auto', charged: {}, log: [] };
-    if (!d.v244.light.charged || typeof d.v244.light.charged !== 'object') d.v244.light.charged = {};
+    if (!isObj(d.v244)) d.v244 = {};
+    if (!isObj(d.v244.light)) d.v244.light = { mode: 'auto', charged: {}, log: [] };
+    if (['auto', 'on', 'off'].indexOf(d.v244.light.mode) < 0) d.v244.light.mode = 'auto';
+    if (!isObj(d.v244.light.charged)) d.v244.light.charged = {};
     if (!Array.isArray(d.v244.light.log)) d.v244.light.log = [];
-    if (!d.v244.fest || typeof d.v244.fest !== 'object') d.v244.fest = { decor: {}, log: [] };
-    if (!d.v244.fest.decor || typeof d.v244.fest.decor !== 'object') d.v244.fest.decor = {};
+    if (d.v244.light.log.length > 30) d.v244.light.log = d.v244.light.log.slice(0, 30);
+    if (!isObj(d.v244.fest)) d.v244.fest = { decor: {}, log: [] };
+    if (!isObj(d.v244.fest.decor)) d.v244.fest.decor = {};
     if (!Array.isArray(d.v244.fest.log)) d.v244.fest.log = [];
+    if (d.v244.fest.log.length > 20) d.v244.fest.log = d.v244.fest.log.slice(0, 20);
     return d;
   }
   function nowDay() {
@@ -212,9 +221,14 @@
     var d = dynState(); if (!d || !scores) return null;
     day = Math.round(num(day, nowDay()));
     Object.keys(scores).slice(0, HIST_DISTRICT_CAP).forEach(function (name) {
+      /* 原型键街区名不记：往 __proto__ 写会换掉 streetHist 的原型 */
+      if (name === '__proto__' || name === 'constructor' || name === 'prototype') return;
       var score = clamp(Math.round(num(scores[name], NaN)), 0, 100);
       if (!isFinite(score)) return;
-      var arr = d.streetHist[name] || (d.streetHist[name] = []);
+      if (!Array.isArray(d.streetHist[name])) d.streetHist[name] = [];
+      var arr = d.streetHist[name];
+      /* 尾巴是坏条目先清掉再比日子，免得 last.day 读到坏值 */
+      while (arr.length && (!isObj(arr[arr.length - 1]) || !isFinite(num(arr[arr.length - 1].day, NaN)))) arr.pop();
       var last = arr[arr.length - 1];
       if (last && last.day === day) last.score = score;          /* 同日重记只更新 */
       else if (!last || day > last.day) arr.push({ day: day, score: score });
@@ -225,12 +239,22 @@
   }
   function prosperitySeries(name) {
     var d = dynState(); if (!d) return [];
-    if (name && Array.isArray(d.streetHist[name])) return d.streetHist[name].slice();
-    var keys = Object.keys(d.streetHist);
-    return keys.length ? d.streetHist[keys[0]].slice() : [];
+    var raw = null;
+    if (name && Array.isArray(d.streetHist[name])) raw = d.streetHist[name];
+    else {
+      var keys = Object.keys(d.streetHist).filter(function (k) { return Array.isArray(d.streetHist[k]); });
+      raw = keys.length ? d.streetHist[keys[0]] : [];
+    }
+    /* 坏条目（日子/分数不是数）不进走势图，免得画出 NaN */
+    return raw.filter(function (p) {
+      return isObj(p) && isFinite(num(p.day, NaN)) && isFinite(num(p.score, NaN));
+    }).slice(-HIST_CAP).map(function (p) {
+      return { day: Math.round(num(p.day, 0)), score: clamp(Math.round(num(p.score, 0)), 0, 100) };
+    });
   }
   function prosperityDistricts() {
-    var d = dynState(); return d ? Object.keys(d.streetHist) : [];
+    var d = dynState();
+    return d ? Object.keys(d.streetHist).filter(function (k) { return Array.isArray(d.streetHist[k]); }) : [];
   }
   /* 走势小图：纯 SVG 折线；没记录时诚实说从今天起记。 */
   function prosperityHTML(name) {
@@ -262,9 +286,10 @@
   /* ---- 3. 配送轨迹回放（只存真实送完/在途单的路线） ---- */
   var TRAJ_CAP = 30, TRAJ_PTS = 24;
   function samplePts(coords) {
-    var pts = (coords || []).filter(function (c) {
-      return Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]);
-    }).map(function (c) { return [+c[0].toFixed(5), +c[1].toFixed(5)]; });
+    var pts = (Array.isArray(coords) ? coords : []).filter(function (c) {
+      return Array.isArray(c) && isFinite(Number(c[0])) && isFinite(Number(c[1])) &&
+        Math.abs(Number(c[0])) <= 180 && Math.abs(Number(c[1])) <= 90;
+    }).map(function (c) { return [+Number(c[0]).toFixed(5), +Number(c[1]).toFixed(5)]; });
     if (pts.length <= TRAJ_PTS) return pts;
     var out = [], step = (pts.length - 1) / (TRAJ_PTS - 1);
     for (var i = 0; i < TRAJ_PTS; i++) out.push(pts[Math.round(i * step)]);
@@ -287,7 +312,7 @@
       distKm: order.distKm != null ? +num(order.distKm, 0).toFixed(1) : null,
       amount: order.amount != null ? Math.round(num(order.amount, 0)) : null, pts: pts
     };
-    var i = d.traj.findIndex(function (r) { return r.id === rec.id; });
+    var i = d.traj.findIndex(function (r) { return isObj(r) && r.id === rec.id; });
     if (i >= 0) d.traj[i] = rec; else d.traj.unshift(rec);
     while (d.traj.length > TRAJ_CAP) d.traj.pop();
     return rec;
@@ -311,16 +336,22 @@
     });
     return n;
   }
-  function trajList() { var d = dynState(); return d ? d.traj.slice() : []; }
+  function trajList() {
+    var d = dynState();
+    return d ? d.traj.filter(function (r) { return isObj(r); }) : [];
+  }
   function trajGet(id) {
     var d = dynState(); if (!d) return null;
-    return d.traj.filter(function (r) { return r.id === String(id); })[0] || null;
+    return d.traj.filter(function (r) { return isObj(r) && r.id === String(id); })[0] || null;
   }
-  /* 回放取点：frac 0 出店、1 送达；带上走到这一步花了几分钟。 */
+  /* 回放取点：frac 0 出店、1 送达；带上走到这一步花了几分钟。
+   * 路线点写坏（不是数组/坐标不是数/只剩一个点）回 null 不崩。 */
   function trajReplay(id, frac) {
     var r = trajGet(id); if (!r) return null;
     frac = clamp(num(frac, 0), 0, 1);
-    var pts = r.pts, lens = [0], total = 0, i;
+    var pts = samplePts(r.pts);
+    if (pts.length < 2) return null;
+    var lens = [0], total = 0, i;
     for (i = 1; i < pts.length; i++) {
       var dx = (pts[i][0] - pts[i - 1][0]) * 95500, dy = (pts[i][1] - pts[i - 1][1]) * 111320;
       total += Math.hypot(dx, dy); lens.push(total);
@@ -330,10 +361,12 @@
     var f = total > 0 ? (target - lens[i - 1]) / Math.max(1e-9, lens[i] - lens[i - 1]) : 0;
     var pt = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f,
               pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f];
+    var actualMin = r.actualMin != null && isFinite(num(r.actualMin, NaN)) ? Math.round(num(r.actualMin, 0)) : null;
     return {
       id: r.id, frac: frac, point: pt, routeM: Math.round(total),
-      elapsedMin: r.actualMin != null ? Math.round(r.actualMin * frac) : null,
-      etaMin: r.etaMin, actualMin: r.actualMin, late: r.late, pts: pts
+      elapsedMin: actualMin != null ? Math.round(actualMin * frac) : null,
+      etaMin: r.etaMin != null && isFinite(num(r.etaMin, NaN)) ? Math.round(num(r.etaMin, 0)) : null,
+      actualMin: actualMin, late: !!r.late, pts: pts
     };
   }
 
@@ -412,17 +445,19 @@
   };
   function wxPrepOf(forDay) {
     var d = dynState(); if (!d) return null;
-    return d.wxPrep[String(Math.round(num(forDay, nowDay() + 1)))] || null;
+    var p = d.wxPrep[String(Math.round(num(forDay, nowDay() + 1)))];
+    return isObj(p) ? p : null;
   }
   /* 应对后的真实系数：损失打几折、骑手快几成。没应对就是 1。 */
   function wxPrepFactors(forDay) {
     /* 不指定日子时读「现在生效的」：今天的安排优先，没有再看明天的 */
     var p = forDay != null ? wxPrepOf(forDay) : (wxPrepOf(nowDay()) || wxPrepOf(nowDay() + 1));
     var lossMul = 1, speed = 1;
-    if (p && p.actions) Object.keys(p.actions).forEach(function (k) {
+    if (p && isObj(p.actions)) Object.keys(p.actions).forEach(function (k) {
       if (WX_ACTIONS[k]) { lossMul *= WX_ACTIONS[k].lossMul; speed *= WX_ACTIONS[k].riderSpeedMul; }
     });
-    return { lossMul: +clamp(lossMul, 0.35, 1).toFixed(3), riderSpeedMul: +clamp(speed, 1, 1.25).toFixed(3), spent: p ? (p.spent || 0) : 0 };
+    return { lossMul: +clamp(lossMul, 0.35, 1).toFixed(3), riderSpeedMul: +clamp(speed, 1, 1.25).toFixed(3),
+      spent: p ? Math.max(0, Math.round(num(p.spent, 0))) : 0 };
   }
   /* 花真钱应对：按在营门店数收费，走公司现金账；同一项同一天只安排一次。 */
   function wxRespond(action, opts) {
@@ -434,7 +469,11 @@
     if (forDay < nowDay()) return { ok: false, reason: '那天的天气已经过去了。' };
     if (d.settled[String(forDay)]) return { ok: false, reason: '那天的账已经结了。' };
     if (!wxOfDay(forDay, opts).severe) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
-    var p = d.wxPrep[String(forDay)] || (d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 });
+    var p = d.wxPrep[String(forDay)];
+    if (!isObj(p) || !isObj(p.actions)) {
+      p = d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 };
+    }
+    p.spent = Math.max(0, Math.round(num(p.spent, 0)));
     if (p.actions[action]) return { ok: false, reason: def.name + '已经安排过了。' };
     var stores = Math.max(1, openStores().length);
     var cost = def.perStore * stores;
@@ -474,10 +513,30 @@
     return rec;
   }
 
+  /* v2.93 C4 按日记账老键回收：settled/charged 是「这天结过账」
+   * 的记号，留最近 400 天（与日汇总保留窗同口径）足够防重复结；
+   * wxPrep 只对近三天结账与明天预警有用，留 -2..+30 天。未来
+   * 日子的 settled/charged 是串档记号（会挡住那天真结账），清掉。
+   * 不回收的话三张表随天数线性涨进存档。 */
+  function pruneDayKeys(d, today) {
+    var floor = today - 400;
+    [d.settled, d.v244.light.charged].forEach(function (tbl) {
+      Object.keys(tbl).forEach(function (k) {
+        var day = Number(k);
+        if (!isFinite(day) || Math.floor(day) !== day || day <= floor || day > today) delete tbl[k];
+      });
+    });
+    Object.keys(d.wxPrep).forEach(function (k) {
+      var day = Number(k);
+      if (!isFinite(day) || Math.floor(day) !== day || day < today - 2 || day > today + 30) delete d.wxPrep[k];
+    });
+  }
+
   /* ---- 日推进：记繁荣度、收轨迹、结天气账（按 day 去重，快进只补近三天账） ---- */
   function dynDayTick(today) {
     var d = dynState(); if (!d) return null;
     today = Math.round(num(today, nowDay()));
+    pruneDayKeys(d, today);
     if (d.lastDay != null && today <= d.lastDay) return d;
     var from = d.lastDay == null ? today : d.lastDay + 1;
     for (var day = Math.max(from, today - 2); day <= today; day++) { wxSettle(day); lightSettle(day); }
@@ -558,10 +617,12 @@
     var f = festivalOf(day);
     if (!f) return { festival: null, decorated: false, cost: 0, boost: 1 };
     var d = dynState();
-    var rec = d ? d.v244.fest.decor[f.key] : null;
+    var rec = d && isObj(d.v244.fest.decor[f.key]) ? d.v244.fest.decor[f.key] : null;
     var stores = Math.max(1, openStores().length);
-    return { festival: f, decorated: !!rec, cost: rec ? rec.cost : f.perStore * stores,
-      stores: stores, boost: rec ? f.boost : 1, boughtDay: rec ? rec.day : null };
+    return { festival: f, decorated: !!rec,
+      cost: rec ? Math.max(0, Math.round(num(rec.cost, f.perStore * stores))) : f.perStore * stores,
+      stores: stores, boost: rec ? f.boost : 1,
+      boughtDay: rec && isFinite(num(rec.day, NaN)) ? Math.round(num(rec.day, 0)) : null };
   }
   function festDecorBuy(opts) {
     opts = opts || {};
@@ -670,7 +731,8 @@
     var rev = stores.reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
     var flow = o.flow != null ? clamp(num(o.flow, 1), 0.2, 2.2)
       : clamp(stores.length ? (rev / stores.length) / 6000 : 1, 0.2, 2.2);
-    var wx = o.weather || wxOfDay(day, o).weather;
+    /* 坏天气名回退当天唯一口径，坏单量归零，不出 undefined/NaN */
+    var wx = WX_NAME[o.weather] ? o.weather : wxOfDay(day, o).weather;
     var fest = festivalOf(day);
     var holiday = o.holiday != null ? !!o.holiday : !!fest;
     var orders = o.orders;
@@ -679,6 +741,7 @@
       var list = (G && G.state.delivery && Array.isArray(G.state.delivery.orders)) ? G.state.delivery.orders : [];
       orders = list.filter(function (x) { return x && x.day === day; }).length;
     }
+    orders = Math.max(0, Math.round(num(orders, 0)));
     /* 交通 */
     var cong = congestionIndex({ hour: hour, flow: flow, weather: wx, holiday: holiday });
     var congNext = congestionIndex({ hour: hour + 1, flow: flow, weather: wx, holiday: holiday });
@@ -791,10 +854,13 @@
     html += '<div class="dyn-sec"><h4>最近送完的单</h4>';
     if (!traj.length) html += '<p>还没有可回放的配送记录，送完第一单就能在这里看路线。</p>';
     else html += traj.map(function (r) {
+      var distKm = r.distKm != null && isFinite(num(r.distKm, NaN)) ? +num(r.distKm, 0).toFixed(1) : null;
+      var actualMin = r.actualMin != null && isFinite(num(r.actualMin, NaN)) ? Math.round(num(r.actualMin, 0)) : null;
+      var etaMin = r.etaMin != null && isFinite(num(r.etaMin, NaN)) ? Math.round(num(r.etaMin, 0)) : null;
       return '<p><button data-dyn-traj="' + esc(r.id) + '">回放 ' + esc(r.id) + '</button> ' +
-        (r.city ? esc(r.city) + ' · ' : '') + (r.distKm != null ? r.distKm + ' 公里 · ' : '') +
-        (r.actualMin != null ? '用了 ' + r.actualMin + ' 分钟' : '用时未记') +
-        (r.etaMin != null ? '（预计 ' + r.etaMin + ' 分钟）' : '') + (r.late ? ' · 超时了' : ' · 准时') + '</p>';
+        (r.city ? esc(r.city) + ' · ' : '') + (distKm != null ? distKm + ' 公里 · ' : '') +
+        (actualMin != null ? '用了 ' + actualMin + ' 分钟' : '用时未记') +
+        (etaMin != null ? '（预计 ' + etaMin + ' 分钟）' : '') + (r.late ? ' · 超时了' : ' · 准时') + '</p>';
     }).join('');
     html += '</div>';
     html += '<div class="dyn-sec"><h4>明天天气</h4>';
@@ -810,9 +876,13 @@
           (done ? def.name + '已安排' : def.name + ' ¥' + cost.toLocaleString()) + '</button> ' + def.note + '。</p>';
       }).join('');
     }
-    var lastWx = (dynState() || { wxLog: [] }).wxLog[0];
-    if (lastWx) html += '<p>上回' + esc(lastWx.name) + '：损耗扣了 ¥' + lastWx.charged.toLocaleString() +
-      (lastWx.avoided > 0 ? '，提前安排省下约 ¥' + lastWx.avoided.toLocaleString() : '') + '。</p>';
+    var lastWx = (dynState() || { wxLog: [] }).wxLog.filter(function (x) { return isObj(x); })[0];
+    if (lastWx) {
+      var chargedTxt = Math.max(0, Math.round(num(lastWx.charged, 0))).toLocaleString();
+      var avoidedN = Math.max(0, Math.round(num(lastWx.avoided, 0)));
+      html += '<p>上回' + esc(lastWx.name || '坏天气') + '：损耗扣了 ¥' + chargedTxt +
+        (avoidedN > 0 ? '，提前安排省下约 ¥' + avoidedN.toLocaleString() : '') + '。</p>';
+    }
     html += '</div></div>';
     return html;
   }

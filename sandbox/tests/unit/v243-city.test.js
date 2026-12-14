@@ -213,7 +213,7 @@ test('零变化：默认开局仍是广州，广州面板数字与改前一致',
   expect(v.city).toBe('广州');
   expect(v.pop).toBe(18978000);
   expect(v.gdp).toBe(3103250000000);
-  expect(v.stores).toBe(188988);
+  expect(v.stores).toBe(192036);
   expect(v.mktDay).toBeCloseTo(1e11 * Math.pow(1.021, 2) / 365 * 0.684, 0);
   expect(v.entities).toBe(248000);
   expect(v.districts.map(r => r.id)).toEqual(['tianhe', 'yuexiu', 'haizhu', 'baiyun', 'panyu']);

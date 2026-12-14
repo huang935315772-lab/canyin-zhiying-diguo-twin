@@ -720,6 +720,11 @@ function _fdrConsumeMajor(amountYuan) {
 function fdrSellEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要卖多少个百分点，先写清楚' };
+  /* 上市后股份在市场上交易：限售、窗口期、预披露与90日额度都得走减持那条路，
+   * 不能再按未上市估值私下卖给早期投资人绕过去。 */
+  var _capListed = _fdrCapRead();
+  if (_capListed && _capListed.listed && _capListed.listed.listed && _capListed.listed.code)
+    return { ok: false, reason: '公司已经挂牌上市，股份要卖只能走减持：限售期满、避开披露窗口期、提前15个交易日预披露，再在90日额度内卖，不能私下转让' };
   var founderPct = _fdrFounderPct();
   if (founderPct - pct < FDR_PARAMS.equityKeepPct) {
     return { ok: false, reason: '卖完只剩 ' + (Math.round((founderPct - pct) * 100) / 100) + '%，低于 51% 就保不住控股了，最多能卖 ' + (Math.round((founderPct - FDR_PARAMS.equityKeepPct) * 100) / 100) + ' 个百分点' };

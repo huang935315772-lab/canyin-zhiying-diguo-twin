@@ -165,7 +165,7 @@ function cityMarketBlocksHTML() {
       : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们门店数与营收。</div>') +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：' + v.source +
     (v.city === '广州'
-      ? '；门店数 18.6 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
+      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
       : '；餐饮收入、门店数等暂无官方公布数。') + '</div></div>';
   h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
   return h;

@@ -65,22 +65,22 @@ test('SPLICE §5 冒烟全程：分红/薪酬/注资/调拨数字逐项对上', 
   const cash0 = ev(g, 'GAME.state.money.cash');
   const div = ev(g, `capTransfer('dividend', 10000000, { approved: true, profitC: 30000000 })`);
   expect(div.ok).toBe(true);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 100000); // 公司现金 -¥10 万（元口径）
+  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 78000); // v2.93：现金只划创始人毛额¥7.8万，其余¥2.2万记应付留账
   expect(ev(g, 'capState().accounts.founder.bankC')).toBe(150000000 + 6240000); // 78% 扣 20% 税
   const sal = ev(g, 'capPayFounderSalary({})');
   expect(sal.ok).toBe(true);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 100000 - 60000);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 78000 - 60000);
   expect(ev(g, 'capPayFounderSalary({})').ok).toBe(false); // 同月防重
   const inj = ev(g, `capTransfer('inject', 5000000, {})`);
   expect(inj.ok).toBe(true);
-  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 100000 - 60000 + 50000);
+  expect(ev(g, 'GAME.state.money.cash')).toBe(cash0 - 78000 - 60000 + 50000);
   expect(ev(g, 'capState().equityStruct.founderPct')).toBeGreaterThan(78);
   expect(ev(g, `capState().equityStruct.history.some(function(h){return h.kind==='注资';})`)).toBe(true);
-  // 此时公司现金 ¥155,700：划 ¥5 万后仓位 32.1% 超三成 → 按定案「或」口径未批必拒（冒烟预期已同步新口径，旧 AND 口径下此步可直过）
-  expect(ev(g, `capTransfer('internal', 5000000, { dir: 'in' })`).ok).toBe(false);
-  const internal = ev(g, `capTransfer('internal', 5000000, { dir: 'in', approved: true })`);
+  // 此时公司现金 ¥187,700：划 ¥6 万后仓位 32.0% 超三成 → 按定案「或」口径未批必拒（冒烟预期已同步新口径，旧 AND 口径下此步可直过）
+  expect(ev(g, `capTransfer('internal', 6000000, { dir: 'in' })`).ok).toBe(false);
+  const internal = ev(g, `capTransfer('internal', 6000000, { dir: 'in', approved: true })`);
   expect(internal.ok).toBe(true);
-  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(5000000);
+  expect(ev(g, 'capState().accounts.corp.sec.availC')).toBe(6000000);
 });
 
 /* ================= A1 买入必扣资金 ================= */

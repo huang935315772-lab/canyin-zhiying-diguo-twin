@@ -653,7 +653,7 @@ function dlvModMap(body, el, B, d) {
   }).join('');
   body.innerHTML = '<h4>实时配送地图</h4>' +
     dlvKpiRow([['在途订单', (a ? a.active : 0) + ' 单', '正在做与正在送的单'], ['在线骑手', (a ? a.ridersIdle : 0) + ' 人待命', '共 ' + (a ? a.riders : 0) + ' 名骑手'], ['今日配送', (a ? a.todayDeliv : 0) + ' 单', '准时率 ' + (a ? a.onTimeRate : 100) + '%']]) +
-    '<div class="cpNote" style="margin:8px 0">' + (mapReady ? '地图图层已接上：骑手位置、配送路线与配送区都在城市地图上实时画出来。' : '城市地图的配送图层正在接线，这里先看实时列表；图层接好后，同一页直接在地图上看骑手与路线。') + '</div>' +
+    '<div class="cpNote" style="margin:8px 0">' + (mapReady ? '骑手位置、配送路线与配送区都在城市地图上实时画出来。' : '城市地图还没打开，这里先看实时列表；打开地图后能直接看骑手与路线。') + '</div>' +
     '<div class="toolRow"><button class="actBtn" id="dlvOpenMap">在城市地图上看</button><span class="cnt" id="dlvMapMsg"></span></div>' +
     '<h4 style="margin-top:12px">在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>骑手</th><th>状态</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="6">现在没有在途的单</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">骑手位置 · ' + riders.length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>归属</th><th>状态</th><th class="r">手头</th><th class="r">评分</th></tr>' + (rrows || '<tr><td colspan="5">暂无骑手</td></tr>') + '</table>';
@@ -661,7 +661,7 @@ function dlvModMap(body, el, B, d) {
   if (btn) btn.addEventListener('click', function () {
     if (mapReady) { try { DeliveryMap.refresh(); } catch (e) {} }
     var msg = body.querySelector('#dlvMapMsg');
-    if (msg) msg.textContent = mapReady ? '✔ 已刷新地图上的骑手与路线，正在打开城市地图。' : '地图图层还在接线，先在列表里看实时位置。';
+    if (msg) msg.textContent = mapReady ? '✔ 已刷新地图上的骑手与路线，正在打开城市地图。' : '城市地图还没打开，先在列表里看实时位置。';
     if (mapReady) {
       try { if (typeof closeSheet === 'function') closeSheet(); } catch (e) {}
       try { if (typeof openSheet === 'function') { openSheet('map', '城市地图'); return; } } catch (e) {}

@@ -119,7 +119,7 @@ function _d3Emit(store) {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('stores', { type: 'decor3d', storeId: store && store.id }); } catch (e) {}
 }
 function _d3NewUid(items) {
-  var taken = {};
+  var taken = Object.create(null);
   (items || []).forEach(function (it) { if (it && it.uid != null) taken[String(it.uid)] = true; });
   var uid;
   do {
@@ -130,8 +130,29 @@ function _d3NewUid(items) {
 }
 function _d3CloneItems(items) {
   return (items || []).map(function (it) {
+    if (!it || typeof it !== 'object') return it;
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
+}
+/* 认门店表里的真店（v2.93 A1）：传进来的对象只认 id，面积/状态/
+ * 已付造价一律读真店那份；表里没有这家店就不办，不给不存在的店
+ * 真扣钱挂摆法。门店表还没建起来时（独立测算）才认对象本身。 */
+function _d3ResolveStore(store) {
+  if (!store || typeof store !== 'object') return null;
+  var list = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores &&
+        Array.isArray(GAME.state.stores.list)) list = GAME.state.stores.list;
+  } catch (e) {}
+  if (!list || !list.length) return store;
+  if (store.id == null) return null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && String(list[i].id) === String(store.id)) return list[i];
+  }
+  return null;
+}
+function _d3Closed(store) {
+  return !!(store && (store.status === '已关店' || store.status === '已关闭'));
 }
 /* 一件家具实际占的格子尺寸：rot 90/270 时宽深互换。 */
 function _d3Foot(item) {
@@ -229,13 +250,20 @@ function decor3dMetrics(items, store) {
   var occ = [], x, z, i;
   for (z = 0; z < DECOR3D_ROWS; z++) { occ.push([]); for (x = 0; x < DECOR3D_COLS; x++) occ[z].push(false); }
   var occCells = 0;
-  for (i = 0; i < list.length; i++) {
+  /* 测算有界（v2.93 A10）：超量输入只算前 1000 件；没落在格子上、
+   * 朝向不对、摆到店外的坏件不计价不计座，与校验同一口径。 */
+  for (i = 0; i < list.length && i < 1000; i++) {
     var it = list[i], c = it && _d3ById[it.id];
     if (!c) continue;
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) continue;
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) continue;
+    var f = _d3Foot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > DECOR3D_COLS || it.z + f.d > DECOR3D_ROWS) continue;
     cost += c.price;
     seats += c.seats;
     comfortSum += c.comfort;
-    var f = _d3Foot(it);
     for (var dz = 0; dz < f.d; dz++) {
       for (var dx = 0; dx < f.w; dx++) {
         var cx = it.x + dx, cz = it.z + dz;
@@ -333,19 +361,42 @@ function decor3dMetrics(items, store) {
  * 预检全过才动钱：摆法合法 → 整店造价不超预算限额 → 差额不超过账上现金。
  * charged = max(0, 整店造价 − 上次已付造价)，真扣现金；摆得比上次便宜
  * 不退钱。失败零副作用：不扣钱、不改店。 */
+var _d3ApplyGuard = Object.create(null);
 function decor3dApply(store, items) {
-  if (!store || typeof store !== 'object') {
+  var real = _d3ResolveStore(store);
+  if (!real) {
     return { ok: false, reason: '没找到这家店，请回门店列表重新进来。' };
   }
-  var v = decor3dValidate(items);
+  if (_d3Closed(real)) {
+    return { ok: false, reason: '这家店已经关了，店堂不用再摆，先回门店列表看看还在营业的店。' };
+  }
+  /* 防重入（v2.93 A4）：扣钱会同步发账目消息，消息里再点同一家店
+   * 不能双扣；这一笔落定前同店再应用直接拦下。 */
+  var key = 's:' + String(real.id);
+  if (_d3ApplyGuard[key]) {
+    return { ok: false, reason: '这家店的装修正在应用，等这一笔落定再点。' };
+  }
+  _d3ApplyGuard[key] = true;
+  try {
+    return _d3ApplyInner(real, items);
+  } finally {
+    delete _d3ApplyGuard[key];
+  }
+}
+function _d3ApplyInner(store, items) {
+  /* 先把摆法抄一份再测算扣款：扣款消息里改原数组，混不进店里。 */
+  var savedItems = Array.isArray(items) ? _d3CloneItems(items) : items;
+  var v = decor3dValidate(savedItems);
   if (!v.ok) return { ok: false, reason: v.reason };
-  var metrics = decor3dMetrics(items, store);
+  var metrics = decor3dMetrics(savedItems, store);
   if (metrics.cost > metrics.budgetLimit) {
     return { ok: false, reason: '这套摆法造价 ' + _d3Money(metrics.cost) + '，超过这家店 ' +
       _d3Money(metrics.budgetLimit) + ' 的装修预算，先撤掉几件贵的再应用。' };
   }
+  /* 已付造价按整数认、封顶预算限额：小数/负数/天价坏数不造差额。 */
   var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
-    isFinite(store.decor3d.appliedCost)) ? Math.max(0, store.decor3d.appliedCost) : 0;
+    isFinite(store.decor3d.appliedCost))
+    ? Math.min(Math.max(0, Math.round(store.decor3d.appliedCost)), metrics.budgetLimit) : 0;
   var charged = Math.max(0, metrics.cost - prevCost);
   if (charged > 0) {
     var cash = _d3CashInfo();
@@ -364,8 +415,10 @@ function decor3dApply(store, items) {
       return { ok: false, reason: '账上现金不够补这次的 ' + _d3Money(charged) + '，摆法还没应用，店里照旧营业。' };
     }
   }
-  var savedItems = _d3CloneItems(items);
-  savedItems.forEach(function (it) { if (it.uid == null) it.uid = _d3NewUid(savedItems); });
+  savedItems.forEach(function (it) {
+    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _d3NewUid(savedItems);
+  });
   store.decor3d = {
     items: savedItems,
     appliedCost: metrics.cost,
@@ -383,13 +436,15 @@ function decor3dApply(store, items) {
   return { ok: true, charged: charged, metrics: metrics };
 }
 
-/* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按快照钳 0.92–1.10。 */
+/* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按店里真摆法
+ * 现算并钳 0.92–1.10（v2.93 A8：不认存档里的旧快照，摆法本身
+ * 不合法时回 1，等进店清洗后再算）。 */
 function decor3dTrafficFactor(store) {
-  if (!store || !store.decor3d || typeof store.decor3d !== 'object') return 1;
-  var m = store.decor3d.metrics;
-  var tf = (m && typeof m.trafficFactor === 'number' && isFinite(m.trafficFactor))
-    ? m.trafficFactor
-    : decor3dMetrics(store.decor3d.items, store).trafficFactor;
+  var real = _d3ResolveStore(store);
+  if (!real || !real.decor3d || typeof real.decor3d !== 'object') return 1;
+  if (!Array.isArray(real.decor3d.items)) return 1;
+  if (!decor3dValidate(real.decor3d.items).ok) return 1;
+  var tf = decor3dMetrics(real.decor3d.items, real).trafficFactor;
   return _d3Clamp(tf, DECOR3D_PARAMS.trafficMin, DECOR3D_PARAMS.trafficMax);
 }
 
@@ -404,14 +459,23 @@ function decor3dEnsure(store) {
     return store;
   }
   var d = store.decor3d;
-  var raw = Array.isArray(d.items) ? d.items : [];
-  var clean = [], uids = {};
-  for (var i = 0; i < raw.length; i++) {
+  /* 摆法本身读不出来（不是一列家具）整段丢弃回未应用，不拿坏档
+   * 罚来客、也不留一笔说不清的已付造价。 */
+  if (!Array.isArray(d.items)) {
+    delete store.decor3d;
+    return store;
+  }
+  var raw = d.items;
+  var clean = [], uids = Object.create(null);
+  /* 清洗有界（v2.93 A6）：最多扫 2000 件，店堂摆满就停。 */
+  for (var i = 0; i < raw.length && i < 2000 && clean.length < DECOR3D_COLS * DECOR3D_ROWS; i++) {
     var it = raw[i];
     if (!it || typeof it !== 'object' || !_d3ById[it.id]) continue;
     var rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    var uidOk = (typeof it.uid === 'string' && it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
     var cand = {
-      uid: (it.uid != null && !uids[String(it.uid)]) ? it.uid : _d3NewUid(clean),
+      uid: (uidOk && !uids[String(it.uid)]) ? it.uid : _d3NewUid(clean),
       id: it.id,
       x: Math.floor(_d3Num(it.x, -99)),
       z: Math.floor(_d3Num(it.z, -99)),
@@ -423,13 +487,18 @@ function decor3dEnsure(store) {
   }
   var metrics = decor3dMetrics(clean, store);
   var appliedCost = _d3Num(d.appliedCost, NaN);
+  /* 只留摆法/已付造价/测算/应用日子四样，坏档塞的杂字段不进存档。 */
+  Object.keys(d).forEach(function (k) {
+    if (k !== 'items' && k !== 'appliedCost' && k !== 'metrics' && k !== 'appliedDay') delete d[k];
+  });
   d.items = clean;
-  /* 已付造价认原数（摆便宜了不退钱），但封顶到预算限额，坏档写出天价也不占便宜 */
+  /* 已付造价认原数（摆便宜了不退钱），按整数封顶到预算限额，
+   * 坏档写出天价也不占便宜；负数/读不出按当前摆法造价对齐。 */
   d.appliedCost = (isFinite(appliedCost) && appliedCost >= 0)
-    ? Math.min(appliedCost, Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
+    ? Math.min(Math.round(appliedCost), Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
   d.metrics = metrics;
   d.appliedDay = (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) && d.appliedDay > 0)
-    ? Math.floor(d.appliedDay) : _d3Day();
+    ? Math.min(Math.floor(d.appliedDay), 36500) : _d3Day();
   return store;
 }
 
@@ -444,18 +513,43 @@ function _d3Templates() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.state) {
       if (!Array.isArray(GAME.state.decorTemplates)) GAME.state.decorTemplates = [];
-      return GAME.state.decorTemplates;
+      /* 模板清洗（v2.93 A7）：最多留 12 套，摆不进店堂的坏模板丢弃，
+       * 名字截到 24 字，杂字段不进存档；最多扫 100 条防坏档拖慢。 */
+      var raw = GAME.state.decorTemplates, clean = [];
+      for (var i = 0; i < raw.length && i < 100 && clean.length < DECOR3D_PARAMS.templateCap; i++) {
+        var t = raw[i];
+        if (!t || typeof t !== 'object' || !Array.isArray(t.items)) continue;
+        if (!decor3dValidate(t.items).ok) continue;
+        var items = _d3CloneItems(t.items);
+        items.forEach(function (it) {
+          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+              (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _d3NewUid(items);
+        });
+        clean.push({
+          name: (typeof t.name === 'string' && t.name.trim())
+            ? t.name.trim().slice(0, 24) : ('模板' + (clean.length + 1)),
+          items: items,
+          savedDay: (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0)
+            ? Math.min(Math.floor(t.savedDay), 36500) : _d3Day(),
+        });
+      }
+      GAME.state.decorTemplates = clean;
+      return clean;
     }
   } catch (e) {}
   return null;
 }
 
 function openDecor3D(store) {
-  if (!store || typeof store !== 'object') return false;
-  if (typeof document === 'undefined') return false;
+  var real = _d3ResolveStore(store);
+  if (!real || _d3Closed(real)) return false;
+  store = real;
+  if (typeof document === 'undefined' || !document.body) return false;
   decor3dEnsure(store);
   var old = document.getElementById('decor3dRoot');
-  if (old) { if (old._d3Close) old._d3Close(); else old.remove(); }
+  if (old) {
+    try { if (old._d3Close) old._d3Close(); else old.remove(); } catch (e) {}
+  }
 
   var S = {
     store: store,
@@ -525,7 +619,8 @@ function openDecor3D(store) {
     '<div class="d3-top">' +
       '<div class="d3-title">门店管理 · 3D门店装修与动线布局 · ' + _d3Esc(store.name || '门店') + '</div>' +
       '<span class="d3-store">' + _d3Esc(store.name || '门店') +
-        (store.area ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
+        ((typeof store.area === 'number' && isFinite(store.area) && store.area > 0)
+          ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
       '<div class="d3-tools">' +
         '<button class="d3-btn" data-act="iso">等轴视角</button>' +
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
@@ -811,8 +906,12 @@ function openDecor3D(store) {
     S.closed = true;
     document.removeEventListener('keydown', onKey);
     if (toastTimer) clearTimeout(toastTimer);
-    if (sceneApi) sceneApi.dispose();
-    if (root.parentNode) root.parentNode.removeChild(root);
+    try {
+      if (sceneApi) sceneApi.dispose();
+    } finally {
+      sceneApi = null;
+      if (root.parentNode) root.parentNode.removeChild(root);
+    }
   }
   root._d3Close = closeDecor;
 
@@ -1050,6 +1149,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
             }
             return g;
           }
+          /* 没用上的样子当场放掉，免得每次重摆都漏一份。 */
+          if (g && g.isObject3D) disposeObj(g);
         } catch (e) {}
       }
     }
@@ -1349,11 +1450,15 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       window.removeEventListener('resize', resize);
       clearGroup(furniture);
       clearGroup(heatGroup);
-      if (selBox) disposeObj(selBox);
-      if (ghost) disposeObj(ghost);
+      if (selBox) { scene.remove(selBox); disposeObj(selBox); selBox = null; }
+      if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
       disposeObj(room);
       disposeObj(grid);
+      /* 灯光的阴影贴图与画布上下文一并放掉（v2.93 A11）：
+       * 反复进出装修不攒着占地方，关了就真停。 */
+      if (sun.shadow && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
       renderer.dispose();
+      try { if (renderer.forceContextLoss) renderer.forceContextLoss(); } catch (e) {}
       if (el.parentNode) el.parentNode.removeChild(el);
     },
   };

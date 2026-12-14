@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.92）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.93）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -34237,10 +34237,20 @@ var MAPTABS = (function () {
     var k = _cityKey(city) || '广州';
     return CITY_CENTER[k] || CITY_CENTER['广州'];
   }
+  function _validCenter(c) {
+    return Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]) &&
+      Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90 ? [c[0], c[1]] : null;
+  }
   function _districts(city) {
     var k = _cityKey(city) || '广州';
     try {
-      if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY && CITY_DISTRICTS_BY_CITY[k]) return CITY_DISTRICTS_BY_CITY[k];
+      if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY &&
+          Array.isArray(CITY_DISTRICTS_BY_CITY[k])) {
+        /* 坏条目（非对象/没名字）跳过，不让一颗坏 tab 拖崩整排 */
+        return CITY_DISTRICTS_BY_CITY[k].filter(function (d) {
+          return d && typeof d === 'object' && d.id != null && d.name != null;
+        });
+      }
     } catch (e) {}
     return [];
   }
@@ -34255,7 +34265,7 @@ var MAPTABS = (function () {
       var d = dists[i];
       tabs.push({
         id: d.id, label: d.name,
-        center: (d.center && isFinite(d.center[0]) && isFinite(d.center[1])) ? d.center : cc,
+        center: _validCenter(d.center) || cc,
         zoom: (k === '广州') ? (GZ_ZOOM[d.id] || 12.4) : 13.2,
         trade: (k === '广州') ? (d.trade || null) : null,
       });
@@ -34269,10 +34279,11 @@ var MAPTABS = (function () {
     return TRADES_GZ[trade] || null;
   }
   function _tradeCenter(name, city, center) {
-    if (center && isFinite(center[0]) && isFinite(center[1])) return center;
+    var vc = _validCenter(center);
+    if (vc) return vc;
     var dists = _districts(city);
     for (var i = 0; i < dists.length; i++) {
-      if (dists[i].trade === name && dists[i].center) return dists[i].center;
+      if (dists[i].trade === name && _validCenter(dists[i].center)) return _validCenter(dists[i].center);
     }
     if (name === '科学城商圈') return [113.443, 23.172];
     return _cityCenter(city);
@@ -34633,7 +34644,7 @@ function cityMarketBlocksHTML() {
       : '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">各区客流、人均消费与竞品数暂无可信来源，只列我们门店数与营收。</div>') +
     '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:6px">数据来源：' + v.source +
     (v.city === '广州'
-      ? '；门店数 18.6 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
+      ? '；门店数 18.9 万家出自' + v.storeSource + '，来自行业报告，非政府统计；登记主体 24.8 万家为' + v.entitiesSource + '，登记主体≠门店。'
       : '；餐饮收入、门店数等暂无官方公布数。') + '</div></div>';
   h += '<div class="miniCard glass"><h4>份额走势</h4><div style="display:flex;gap:8px;margin-bottom:8px"><button class="actBtn" data-share="7">近 7 天</button><button class="actBtn" data-share="30">近 30 天</button><span id="chShareNote" style="font-size:12px;color:var(--mut);font-weight:700;align-self:center"></span></div><div id="chShare" style="height:260px"></div></div>';
   return h;
@@ -46715,7 +46726,7 @@ function dlvModMap(body, el, B, d) {
   }).join('');
   body.innerHTML = '<h4>实时配送地图</h4>' +
     dlvKpiRow([['在途订单', (a ? a.active : 0) + ' 单', '正在做与正在送的单'], ['在线骑手', (a ? a.ridersIdle : 0) + ' 人待命', '共 ' + (a ? a.riders : 0) + ' 名骑手'], ['今日配送', (a ? a.todayDeliv : 0) + ' 单', '准时率 ' + (a ? a.onTimeRate : 100) + '%']]) +
-    '<div class="cpNote" style="margin:8px 0">' + (mapReady ? '地图图层已接上：骑手位置、配送路线与配送区都在城市地图上实时画出来。' : '城市地图的配送图层正在接线，这里先看实时列表；图层接好后，同一页直接在地图上看骑手与路线。') + '</div>' +
+    '<div class="cpNote" style="margin:8px 0">' + (mapReady ? '骑手位置、配送路线与配送区都在城市地图上实时画出来。' : '城市地图还没打开，这里先看实时列表；打开地图后能直接看骑手与路线。') + '</div>' +
     '<div class="toolRow"><button class="actBtn" id="dlvOpenMap">在城市地图上看</button><span class="cnt" id="dlvMapMsg"></span></div>' +
     '<h4 style="margin-top:12px">在途订单 · ' + actives.length + ' 单</h4><table class="pl"><tr><th>单号</th><th>门店</th><th>骑手</th><th>状态</th><th class="r">预计送达</th><th>异常</th></tr>' + (orows || '<tr><td colspan="6">现在没有在途的单</td></tr>') + '</table>' +
     '<h4 style="margin-top:12px">骑手位置 · ' + riders.length + ' 人</h4><table class="pl"><tr><th>骑手</th><th>归属</th><th>状态</th><th class="r">手头</th><th class="r">评分</th></tr>' + (rrows || '<tr><td colspan="5">暂无骑手</td></tr>') + '</table>';
@@ -46723,7 +46734,7 @@ function dlvModMap(body, el, B, d) {
   if (btn) btn.addEventListener('click', function () {
     if (mapReady) { try { DeliveryMap.refresh(); } catch (e) {} }
     var msg = body.querySelector('#dlvMapMsg');
-    if (msg) msg.textContent = mapReady ? '✔ 已刷新地图上的骑手与路线，正在打开城市地图。' : '地图图层还在接线，先在列表里看实时位置。';
+    if (msg) msg.textContent = mapReady ? '✔ 已刷新地图上的骑手与路线，正在打开城市地图。' : '城市地图还没打开，先在列表里看实时位置。';
     if (mapReady) {
       try { if (typeof closeSheet === 'function') closeSheet(); } catch (e) {}
       try { if (typeof openSheet === 'function') { openSheet('map', '城市地图'); return; } } catch (e) {}
@@ -52874,7 +52885,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.92</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.93</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>' +
     suiteScfDraftSettingsHTML();
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
@@ -60681,7 +60692,7 @@ function renderAppr(B) {
  * 的城市状态定，见 _cityCurrent；无参调用默认广州，老调用兼容）。
  * 规则：
  *  - 真实城市数据只用已核实的官方/公开数（2024 年广州市统计公报等），
- *    门店数 18.6 万家另见《2024年广州国际美食餐饮产业大数据报告》
+ *    门店数 18.9 万家另见《2024年广州国际美食餐饮产业大数据报告》
  *    （2024 年上半年在营门店数，非政府统计口径），登记主体 24.8 万家
  *    为广州市商务局口径（登记主体≠门店）；查不到的数宁可不写；
  *    所有游戏内数字只读 GAME / SIM / BIZ / CITYREAL 等已有系统算出来的，
@@ -60708,11 +60719,11 @@ var CITY_REAL = {
   /* 2024 年全市餐饮营业额超 ¥1,000 亿（已公布的是下限，取 1,000 亿为基数），
    * 增速居一线城市第一；住宿餐饮业零售额 964.93 亿（+1.8%） */
   cateringTurnover: 100000000000, cateringRetail: 96493000000,
-  /* 餐饮门店 2024 年上半年近 18.6 万家，一线城市第一。
+  /* 餐饮门店 18.9 万家，一线城市第一。
    * 口径注意：该数出自《2024年广州国际美食餐饮产业大数据报告》
    * （2024 年上半年在营门店数；时代周报/格隆汇 2025-04-13 报道），
    * 不是政府统计口径，不要把它写成统计局数。 */
-  cateringStores: 186000,
+  cateringStores: 189000,
   storeSource: '《2024年广州国际美食餐饮产业大数据报告》（2024年上半年在营门店数）',
   /* 餐饮商事登记市场主体 24.8 万家（广州市商务局口径，截至 2024 年底）。
    * 这是登记主体数，不是门店数，两者不要混用；面板上如提，单写「登记主体」。 */
@@ -61891,28 +61902,37 @@ var CITYSTATS = {
     try { if (typeof GAME !== 'undefined' && GAME && GAME.state) return GAME; } catch (e) {}
     return (root && root.GAME && root.GAME.state) ? root.GAME : null;
   }
+  /* v2.93 C4 坏档形状：数组也算 typeof object，旧守卫会把数组形
+   * 子表当正经对象用（streetHist 数组、wxPrep 数组等），后面按
+   * 键读写就串味。统一只认普通对象，坏形状回空表懒重建。 */
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   function dynState() {
     var G = gameRef(); if (!G) return null;
-    if (!G.state.eco || typeof G.state.eco !== 'object') {
+    if (!isObj(G.state.eco)) {
       G.state.eco = { feed: [], plans: [], planSeq: 0, trend: null, lastDay: null, lastPayDay: -1, resignMonth: -1 };
     }
     var d = G.state.eco.dyn242;
-    if (!d || typeof d !== 'object') d = G.state.eco.dyn242 = {};
-    if (!d.streetHist || typeof d.streetHist !== 'object') d.streetHist = {};
+    if (!isObj(d)) d = G.state.eco.dyn242 = {};
+    if (!isObj(d.streetHist)) d.streetHist = {};
     if (!Array.isArray(d.traj)) d.traj = [];
-    if (!d.wxPrep || typeof d.wxPrep !== 'object') d.wxPrep = {};
+    if (d.traj.length > 30) d.traj = d.traj.slice(0, 30);
+    if (!isObj(d.wxPrep)) d.wxPrep = {};
     if (!Array.isArray(d.wxLog)) d.wxLog = [];
-    if (!d.settled || typeof d.settled !== 'object') d.settled = {};
-    if (typeof d.wxLat !== 'number') d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
-    if (typeof d.lastDay !== 'number') d.lastDay = null;
+    if (d.wxLog.length > 30) d.wxLog = d.wxLog.slice(0, 30);
+    if (!isObj(d.settled)) d.settled = {};
+    if (typeof d.wxLat !== 'number' || !isFinite(d.wxLat)) d.wxLat = null; /* v2.43：最近一次看天气的城市纬度，预报/结账同口径 */
+    if (typeof d.lastDay !== 'number' || !isFinite(d.lastDay)) d.lastDay = null;
     /* v2.44：夜景灯光秀与节假日装饰（旧档懒补齐，不编造历史） */
-    if (!d.v244 || typeof d.v244 !== 'object') d.v244 = {};
-    if (!d.v244.light || typeof d.v244.light !== 'object') d.v244.light = { mode: 'auto', charged: {}, log: [] };
-    if (!d.v244.light.charged || typeof d.v244.light.charged !== 'object') d.v244.light.charged = {};
+    if (!isObj(d.v244)) d.v244 = {};
+    if (!isObj(d.v244.light)) d.v244.light = { mode: 'auto', charged: {}, log: [] };
+    if (['auto', 'on', 'off'].indexOf(d.v244.light.mode) < 0) d.v244.light.mode = 'auto';
+    if (!isObj(d.v244.light.charged)) d.v244.light.charged = {};
     if (!Array.isArray(d.v244.light.log)) d.v244.light.log = [];
-    if (!d.v244.fest || typeof d.v244.fest !== 'object') d.v244.fest = { decor: {}, log: [] };
-    if (!d.v244.fest.decor || typeof d.v244.fest.decor !== 'object') d.v244.fest.decor = {};
+    if (d.v244.light.log.length > 30) d.v244.light.log = d.v244.light.log.slice(0, 30);
+    if (!isObj(d.v244.fest)) d.v244.fest = { decor: {}, log: [] };
+    if (!isObj(d.v244.fest.decor)) d.v244.fest.decor = {};
     if (!Array.isArray(d.v244.fest.log)) d.v244.fest.log = [];
+    if (d.v244.fest.log.length > 20) d.v244.fest.log = d.v244.fest.log.slice(0, 20);
     return d;
   }
   function nowDay() {
@@ -61933,9 +61953,14 @@ var CITYSTATS = {
     var d = dynState(); if (!d || !scores) return null;
     day = Math.round(num(day, nowDay()));
     Object.keys(scores).slice(0, HIST_DISTRICT_CAP).forEach(function (name) {
+      /* 原型键街区名不记：往 __proto__ 写会换掉 streetHist 的原型 */
+      if (name === '__proto__' || name === 'constructor' || name === 'prototype') return;
       var score = clamp(Math.round(num(scores[name], NaN)), 0, 100);
       if (!isFinite(score)) return;
-      var arr = d.streetHist[name] || (d.streetHist[name] = []);
+      if (!Array.isArray(d.streetHist[name])) d.streetHist[name] = [];
+      var arr = d.streetHist[name];
+      /* 尾巴是坏条目先清掉再比日子，免得 last.day 读到坏值 */
+      while (arr.length && (!isObj(arr[arr.length - 1]) || !isFinite(num(arr[arr.length - 1].day, NaN)))) arr.pop();
       var last = arr[arr.length - 1];
       if (last && last.day === day) last.score = score;          /* 同日重记只更新 */
       else if (!last || day > last.day) arr.push({ day: day, score: score });
@@ -61946,12 +61971,22 @@ var CITYSTATS = {
   }
   function prosperitySeries(name) {
     var d = dynState(); if (!d) return [];
-    if (name && Array.isArray(d.streetHist[name])) return d.streetHist[name].slice();
-    var keys = Object.keys(d.streetHist);
-    return keys.length ? d.streetHist[keys[0]].slice() : [];
+    var raw = null;
+    if (name && Array.isArray(d.streetHist[name])) raw = d.streetHist[name];
+    else {
+      var keys = Object.keys(d.streetHist).filter(function (k) { return Array.isArray(d.streetHist[k]); });
+      raw = keys.length ? d.streetHist[keys[0]] : [];
+    }
+    /* 坏条目（日子/分数不是数）不进走势图，免得画出 NaN */
+    return raw.filter(function (p) {
+      return isObj(p) && isFinite(num(p.day, NaN)) && isFinite(num(p.score, NaN));
+    }).slice(-HIST_CAP).map(function (p) {
+      return { day: Math.round(num(p.day, 0)), score: clamp(Math.round(num(p.score, 0)), 0, 100) };
+    });
   }
   function prosperityDistricts() {
-    var d = dynState(); return d ? Object.keys(d.streetHist) : [];
+    var d = dynState();
+    return d ? Object.keys(d.streetHist).filter(function (k) { return Array.isArray(d.streetHist[k]); }) : [];
   }
   /* 走势小图：纯 SVG 折线；没记录时诚实说从今天起记。 */
   function prosperityHTML(name) {
@@ -61983,9 +62018,10 @@ var CITYSTATS = {
   /* ---- 3. 配送轨迹回放（只存真实送完/在途单的路线） ---- */
   var TRAJ_CAP = 30, TRAJ_PTS = 24;
   function samplePts(coords) {
-    var pts = (coords || []).filter(function (c) {
-      return Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]);
-    }).map(function (c) { return [+c[0].toFixed(5), +c[1].toFixed(5)]; });
+    var pts = (Array.isArray(coords) ? coords : []).filter(function (c) {
+      return Array.isArray(c) && isFinite(Number(c[0])) && isFinite(Number(c[1])) &&
+        Math.abs(Number(c[0])) <= 180 && Math.abs(Number(c[1])) <= 90;
+    }).map(function (c) { return [+Number(c[0]).toFixed(5), +Number(c[1]).toFixed(5)]; });
     if (pts.length <= TRAJ_PTS) return pts;
     var out = [], step = (pts.length - 1) / (TRAJ_PTS - 1);
     for (var i = 0; i < TRAJ_PTS; i++) out.push(pts[Math.round(i * step)]);
@@ -62008,7 +62044,7 @@ var CITYSTATS = {
       distKm: order.distKm != null ? +num(order.distKm, 0).toFixed(1) : null,
       amount: order.amount != null ? Math.round(num(order.amount, 0)) : null, pts: pts
     };
-    var i = d.traj.findIndex(function (r) { return r.id === rec.id; });
+    var i = d.traj.findIndex(function (r) { return isObj(r) && r.id === rec.id; });
     if (i >= 0) d.traj[i] = rec; else d.traj.unshift(rec);
     while (d.traj.length > TRAJ_CAP) d.traj.pop();
     return rec;
@@ -62032,16 +62068,22 @@ var CITYSTATS = {
     });
     return n;
   }
-  function trajList() { var d = dynState(); return d ? d.traj.slice() : []; }
+  function trajList() {
+    var d = dynState();
+    return d ? d.traj.filter(function (r) { return isObj(r); }) : [];
+  }
   function trajGet(id) {
     var d = dynState(); if (!d) return null;
-    return d.traj.filter(function (r) { return r.id === String(id); })[0] || null;
+    return d.traj.filter(function (r) { return isObj(r) && r.id === String(id); })[0] || null;
   }
-  /* 回放取点：frac 0 出店、1 送达；带上走到这一步花了几分钟。 */
+  /* 回放取点：frac 0 出店、1 送达；带上走到这一步花了几分钟。
+   * 路线点写坏（不是数组/坐标不是数/只剩一个点）回 null 不崩。 */
   function trajReplay(id, frac) {
     var r = trajGet(id); if (!r) return null;
     frac = clamp(num(frac, 0), 0, 1);
-    var pts = r.pts, lens = [0], total = 0, i;
+    var pts = samplePts(r.pts);
+    if (pts.length < 2) return null;
+    var lens = [0], total = 0, i;
     for (i = 1; i < pts.length; i++) {
       var dx = (pts[i][0] - pts[i - 1][0]) * 95500, dy = (pts[i][1] - pts[i - 1][1]) * 111320;
       total += Math.hypot(dx, dy); lens.push(total);
@@ -62051,10 +62093,12 @@ var CITYSTATS = {
     var f = total > 0 ? (target - lens[i - 1]) / Math.max(1e-9, lens[i] - lens[i - 1]) : 0;
     var pt = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f,
               pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f];
+    var actualMin = r.actualMin != null && isFinite(num(r.actualMin, NaN)) ? Math.round(num(r.actualMin, 0)) : null;
     return {
       id: r.id, frac: frac, point: pt, routeM: Math.round(total),
-      elapsedMin: r.actualMin != null ? Math.round(r.actualMin * frac) : null,
-      etaMin: r.etaMin, actualMin: r.actualMin, late: r.late, pts: pts
+      elapsedMin: actualMin != null ? Math.round(actualMin * frac) : null,
+      etaMin: r.etaMin != null && isFinite(num(r.etaMin, NaN)) ? Math.round(num(r.etaMin, 0)) : null,
+      actualMin: actualMin, late: !!r.late, pts: pts
     };
   }
 
@@ -62133,17 +62177,19 @@ var CITYSTATS = {
   };
   function wxPrepOf(forDay) {
     var d = dynState(); if (!d) return null;
-    return d.wxPrep[String(Math.round(num(forDay, nowDay() + 1)))] || null;
+    var p = d.wxPrep[String(Math.round(num(forDay, nowDay() + 1)))];
+    return isObj(p) ? p : null;
   }
   /* 应对后的真实系数：损失打几折、骑手快几成。没应对就是 1。 */
   function wxPrepFactors(forDay) {
     /* 不指定日子时读「现在生效的」：今天的安排优先，没有再看明天的 */
     var p = forDay != null ? wxPrepOf(forDay) : (wxPrepOf(nowDay()) || wxPrepOf(nowDay() + 1));
     var lossMul = 1, speed = 1;
-    if (p && p.actions) Object.keys(p.actions).forEach(function (k) {
+    if (p && isObj(p.actions)) Object.keys(p.actions).forEach(function (k) {
       if (WX_ACTIONS[k]) { lossMul *= WX_ACTIONS[k].lossMul; speed *= WX_ACTIONS[k].riderSpeedMul; }
     });
-    return { lossMul: +clamp(lossMul, 0.35, 1).toFixed(3), riderSpeedMul: +clamp(speed, 1, 1.25).toFixed(3), spent: p ? (p.spent || 0) : 0 };
+    return { lossMul: +clamp(lossMul, 0.35, 1).toFixed(3), riderSpeedMul: +clamp(speed, 1, 1.25).toFixed(3),
+      spent: p ? Math.max(0, Math.round(num(p.spent, 0))) : 0 };
   }
   /* 花真钱应对：按在营门店数收费，走公司现金账；同一项同一天只安排一次。 */
   function wxRespond(action, opts) {
@@ -62155,7 +62201,11 @@ var CITYSTATS = {
     if (forDay < nowDay()) return { ok: false, reason: '那天的天气已经过去了。' };
     if (d.settled[String(forDay)]) return { ok: false, reason: '那天的账已经结了。' };
     if (!wxOfDay(forDay, opts).severe) return { ok: false, reason: '那天天气不严重，不用额外花钱。' };
-    var p = d.wxPrep[String(forDay)] || (d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 });
+    var p = d.wxPrep[String(forDay)];
+    if (!isObj(p) || !isObj(p.actions)) {
+      p = d.wxPrep[String(forDay)] = { forDay: forDay, actions: {}, spent: 0 };
+    }
+    p.spent = Math.max(0, Math.round(num(p.spent, 0)));
     if (p.actions[action]) return { ok: false, reason: def.name + '已经安排过了。' };
     var stores = Math.max(1, openStores().length);
     var cost = def.perStore * stores;
@@ -62195,10 +62245,30 @@ var CITYSTATS = {
     return rec;
   }
 
+  /* v2.93 C4 按日记账老键回收：settled/charged 是「这天结过账」
+   * 的记号，留最近 400 天（与日汇总保留窗同口径）足够防重复结；
+   * wxPrep 只对近三天结账与明天预警有用，留 -2..+30 天。未来
+   * 日子的 settled/charged 是串档记号（会挡住那天真结账），清掉。
+   * 不回收的话三张表随天数线性涨进存档。 */
+  function pruneDayKeys(d, today) {
+    var floor = today - 400;
+    [d.settled, d.v244.light.charged].forEach(function (tbl) {
+      Object.keys(tbl).forEach(function (k) {
+        var day = Number(k);
+        if (!isFinite(day) || Math.floor(day) !== day || day <= floor || day > today) delete tbl[k];
+      });
+    });
+    Object.keys(d.wxPrep).forEach(function (k) {
+      var day = Number(k);
+      if (!isFinite(day) || Math.floor(day) !== day || day < today - 2 || day > today + 30) delete d.wxPrep[k];
+    });
+  }
+
   /* ---- 日推进：记繁荣度、收轨迹、结天气账（按 day 去重，快进只补近三天账） ---- */
   function dynDayTick(today) {
     var d = dynState(); if (!d) return null;
     today = Math.round(num(today, nowDay()));
+    pruneDayKeys(d, today);
     if (d.lastDay != null && today <= d.lastDay) return d;
     var from = d.lastDay == null ? today : d.lastDay + 1;
     for (var day = Math.max(from, today - 2); day <= today; day++) { wxSettle(day); lightSettle(day); }
@@ -62279,10 +62349,12 @@ var CITYSTATS = {
     var f = festivalOf(day);
     if (!f) return { festival: null, decorated: false, cost: 0, boost: 1 };
     var d = dynState();
-    var rec = d ? d.v244.fest.decor[f.key] : null;
+    var rec = d && isObj(d.v244.fest.decor[f.key]) ? d.v244.fest.decor[f.key] : null;
     var stores = Math.max(1, openStores().length);
-    return { festival: f, decorated: !!rec, cost: rec ? rec.cost : f.perStore * stores,
-      stores: stores, boost: rec ? f.boost : 1, boughtDay: rec ? rec.day : null };
+    return { festival: f, decorated: !!rec,
+      cost: rec ? Math.max(0, Math.round(num(rec.cost, f.perStore * stores))) : f.perStore * stores,
+      stores: stores, boost: rec ? f.boost : 1,
+      boughtDay: rec && isFinite(num(rec.day, NaN)) ? Math.round(num(rec.day, 0)) : null };
   }
   function festDecorBuy(opts) {
     opts = opts || {};
@@ -62391,7 +62463,8 @@ var CITYSTATS = {
     var rev = stores.reduce(function (a, s) { return a + Math.max(0, num(s.revenue, 0)); }, 0);
     var flow = o.flow != null ? clamp(num(o.flow, 1), 0.2, 2.2)
       : clamp(stores.length ? (rev / stores.length) / 6000 : 1, 0.2, 2.2);
-    var wx = o.weather || wxOfDay(day, o).weather;
+    /* 坏天气名回退当天唯一口径，坏单量归零，不出 undefined/NaN */
+    var wx = WX_NAME[o.weather] ? o.weather : wxOfDay(day, o).weather;
     var fest = festivalOf(day);
     var holiday = o.holiday != null ? !!o.holiday : !!fest;
     var orders = o.orders;
@@ -62400,6 +62473,7 @@ var CITYSTATS = {
       var list = (G && G.state.delivery && Array.isArray(G.state.delivery.orders)) ? G.state.delivery.orders : [];
       orders = list.filter(function (x) { return x && x.day === day; }).length;
     }
+    orders = Math.max(0, Math.round(num(orders, 0)));
     /* 交通 */
     var cong = congestionIndex({ hour: hour, flow: flow, weather: wx, holiday: holiday });
     var congNext = congestionIndex({ hour: hour + 1, flow: flow, weather: wx, holiday: holiday });
@@ -62512,10 +62586,13 @@ var CITYSTATS = {
     html += '<div class="dyn-sec"><h4>最近送完的单</h4>';
     if (!traj.length) html += '<p>还没有可回放的配送记录，送完第一单就能在这里看路线。</p>';
     else html += traj.map(function (r) {
+      var distKm = r.distKm != null && isFinite(num(r.distKm, NaN)) ? +num(r.distKm, 0).toFixed(1) : null;
+      var actualMin = r.actualMin != null && isFinite(num(r.actualMin, NaN)) ? Math.round(num(r.actualMin, 0)) : null;
+      var etaMin = r.etaMin != null && isFinite(num(r.etaMin, NaN)) ? Math.round(num(r.etaMin, 0)) : null;
       return '<p><button data-dyn-traj="' + esc(r.id) + '">回放 ' + esc(r.id) + '</button> ' +
-        (r.city ? esc(r.city) + ' · ' : '') + (r.distKm != null ? r.distKm + ' 公里 · ' : '') +
-        (r.actualMin != null ? '用了 ' + r.actualMin + ' 分钟' : '用时未记') +
-        (r.etaMin != null ? '（预计 ' + r.etaMin + ' 分钟）' : '') + (r.late ? ' · 超时了' : ' · 准时') + '</p>';
+        (r.city ? esc(r.city) + ' · ' : '') + (distKm != null ? distKm + ' 公里 · ' : '') +
+        (actualMin != null ? '用了 ' + actualMin + ' 分钟' : '用时未记') +
+        (etaMin != null ? '（预计 ' + etaMin + ' 分钟）' : '') + (r.late ? ' · 超时了' : ' · 准时') + '</p>';
     }).join('');
     html += '</div>';
     html += '<div class="dyn-sec"><h4>明天天气</h4>';
@@ -62531,9 +62608,13 @@ var CITYSTATS = {
           (done ? def.name + '已安排' : def.name + ' ¥' + cost.toLocaleString()) + '</button> ' + def.note + '。</p>';
       }).join('');
     }
-    var lastWx = (dynState() || { wxLog: [] }).wxLog[0];
-    if (lastWx) html += '<p>上回' + esc(lastWx.name) + '：损耗扣了 ¥' + lastWx.charged.toLocaleString() +
-      (lastWx.avoided > 0 ? '，提前安排省下约 ¥' + lastWx.avoided.toLocaleString() : '') + '。</p>';
+    var lastWx = (dynState() || { wxLog: [] }).wxLog.filter(function (x) { return isObj(x); })[0];
+    if (lastWx) {
+      var chargedTxt = Math.max(0, Math.round(num(lastWx.charged, 0))).toLocaleString();
+      var avoidedN = Math.max(0, Math.round(num(lastWx.avoided, 0)));
+      html += '<p>上回' + esc(lastWx.name || '坏天气') + '：损耗扣了 ¥' + chargedTxt +
+        (avoidedN > 0 ? '，提前安排省下约 ¥' + avoidedN.toLocaleString() : '') + '。</p>';
+    }
     html += '</div></div>';
     return html;
   }
@@ -63233,7 +63314,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.92';
+var TWIN_GAME_VERSION = 'v2.93';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -63361,6 +63442,21 @@ function _saveStripUnknownKeys(obj) {
     }
   });
   return removed;
+}
+/* v2.93 C1 摆法模板清洗（恢复与构建共用）：只认数组，最多扫
+ * 100 条、留 12 套（与装修页模板上限同数），坏条目（非对象/
+ * items 不是数组）丢弃；家具摆法本身合不合规矩由装修页打开时
+ * 再洗，这里只保形状与量。动过返回清洗后数组，未动返回原样。 */
+var _SAVE_DECOR_TPL_CAP = 12;
+function _saveCleanDecorTemplates(v) {
+  if (!Array.isArray(v)) return null;
+  var out = [];
+  for (var i = 0; i < v.length && i < 100 && out.length < _SAVE_DECOR_TPL_CAP; i++) {
+    var t = v[i];
+    if (!_saveIsObj(t) || !Array.isArray(t.items)) continue;
+    out.push(t);
+  }
+  return out;
 }
 /* 日汇总清洗（恢复与构建共用）：只留保留窗内日子，未来日
  * （串档）与坏条目丢弃，金额分口径封顶；动过返回 true。 */
@@ -63680,6 +63776,13 @@ function _saveTrimPayloadArrays(payload) {
       applied.push('journal-daily'); /* v2.85 B5 构建侧同裁保留窗 */
     }
     if (_saveStripUnknownKeys(g)) applied.push('unknown-keys'); /* v2.85 B9 */
+    if (g.decorTemplates !== undefined) {
+      var tplClean = _saveCleanDecorTemplates(g.decorTemplates);
+      if (!tplClean) { delete g.decorTemplates; applied.push('decor-templates'); }
+      else if (tplClean.length !== g.decorTemplates.length) {
+        g.decorTemplates = tplClean; applied.push('decor-templates');
+      }
+    }
     if (_saveIsObj(g.inventory)) {
       if (Array.isArray(g.inventory.items) && g.inventory.items.length > _SAVE_STORE_CAP) {
         g.inventory.items = g.inventory.items.slice(0, _SAVE_STORE_CAP);
@@ -64182,6 +64285,10 @@ function twinSaveRestorePayload(payload, opts) {
     if (g.evlog !== undefined && g.evlog !== null && !Array.isArray(g.evlog)) {
       notePartial('domain:evlog');
     }
+    if (g.decorTemplates !== undefined && g.decorTemplates !== null &&
+        !Array.isArray(g.decorTemplates)) {
+      notePartial('domain:decorTemplates');
+    }
   }
   /* ① 时钟先拨到存档天数，再种子基线：缺失域用种子值补齐。
    * 活状态 time 本身被写坏时先换回普通对象，种子才落得下去。 */
@@ -64378,6 +64485,17 @@ function twinSaveRestorePayload(payload, opts) {
   if (g && _saveIsObj(g.immersion)) {
     try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) { notePartial('domain:immersion:restore-threw'); try { delete GAME.state.immersion; } catch (e2) {} }
   } else { try { delete GAME.state.immersion; } catch (e) {} }
+  /* ②k-3 v2.93 C1 摆法模板：此前只登记了已知键、恢复从不读——
+   * 新会话读档模板丢失，同会话读旧档上一局模板串档。以存档为
+   * 准：有数组清洗后恢复（封顶 12 套），无键/整键写坏清残留
+   * 懒重建（装修页打开时自建空表），format 仍为 1。 */
+  if (g && Array.isArray(g.decorTemplates)) {
+    try {
+      var tplKept = _saveCleanDecorTemplates(g.decorTemplates);
+      GAME.state.decorTemplates = _saveClone(tplKept);
+      if (tplKept.length !== g.decorTemplates.length) notePartial('domain:decorTemplates:cleaned');
+    } catch (e) { notePartial('domain:decorTemplates:restore-threw'); try { delete GAME.state.decorTemplates; } catch (e2) {} }
+  } else { try { delete GAME.state.decorTemplates; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;
@@ -91217,7 +91335,7 @@ function talentDeepEsopExercise(grantId, sharesWanted) {
 }
 /* 持股分红到员工：poolYuan 是公司这次分红总额，员工按已行权比例拿
  * 自己那份，代扣 20% 个税。若 capital 分红已把这份记进公司应付，
- * 冲应付不重复扣现金；否则从公司现金真付。opts.key 防重复发放。
+ * 冲应付发放、现金这回真划出（v2.93 起分红定下时其余股东那份现金留账背应付，不再全额划出又记应付双计）；否则从公司现金真付。opts.key 防重复发放。
  * v2.75 大事门口径：从公司现金真付的，是新定一笔分红，按分红
  * 总额过大事门（立了董事会先表决、退居二线老板亲手拍板），被
  * 拦一分不动；冲应付发放的，是公司分红定下那回已经定过的钱，
@@ -91269,7 +91387,7 @@ function talentDeepEsopDividend(poolYuan, opts) {
     }
   }
   var fromPayable = !!(payableEntry || legacyClaim);
-  if (!fromPayable && _tdCash() < grossTotal)
+  if (_tdCash() < grossTotal)
     return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，员工持股分红要付 ' + _tdMoney(grossTotal) + '，付不出。' };
   var gateOpts = { founderConfirmed: !!opts.founderConfirmed };
   if (!fromPayable && typeof governanceMajorExecuteGate === 'function') {
@@ -91289,6 +91407,9 @@ function talentDeepEsopDividend(poolYuan, opts) {
     }
   }
   if (fromPayable) {
+    if (!_tdSpend(grossTotal, '员工持股分红')) {
+      return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
+    }
     cap.payablesC -= grossTotal * 100;
     if (payableEntry) payableEntry.remainingC -= grossTotal * 100;
     if (legacyClaim) {
@@ -91323,8 +91444,8 @@ function talentDeepEsopDividend(poolYuan, opts) {
   _tdSyncGrantLedger(t);
   var gateNote = fromPayable
     ? '这笔不用再另议：公司分红定下那回已经把员工持股那份 ' + _tdMoney(grossTotal) +
-      ' 记进公司应付，这回只是把已定的钱发到 ' + paid.length + ' 名员工手里（税后 ' +
-      _tdMoney(netTotal) + '，代扣个税 ' + _tdMoney(taxTotal) + '），不重复扣公司现金。'
+      ' 记进公司应付、现金留账背着，这回把已定的钱发到 ' + paid.length + ' 名员工手里（税后 ' +
+      _tdMoney(netTotal) + '，代扣个税 ' + _tdMoney(taxTotal) + '），现金这回真划出。'
     : '';
   _tdLedger(t, '持股分红', -grossTotal, '公司分红 ' + _tdMoney(poolYuan) + '，员工持股那份 ' + _tdMoney(grossTotal) + ' 分到 ' + paid.length + ' 人（代扣个税 ' + _tdMoney(taxTotal) + '）' + (fromPayable ? '，从公司应付里冲。' + gateNote : ''), opts.key || null);
   _tdLog('股权激励', '员工持股分红：' + paid.map(function (p) { return p.empName + ' 到账 ' + _tdMoney(p.netYuan); }).join('、') + '（已代扣个税）');
@@ -101664,10 +101785,8 @@ function _capExecDividend(st, totalC, opts) {
   var _divGate = _capMajorGate('dividend', yuan, opts);
   if (_divGate) return _divGate;
   /* 新股东分红单独账户（v2.57）：转股股东/二期那份先计提不划现金，
-   * 支付时再真扣；没有新股东时计划为 null，与从前完全一致。 */
+   * 支付时再真扣；没有新股东时计划为 null。 */
   var _nhPlan = (typeof capopsNewHolderDividendPlan === 'function') ? capopsNewHolderDividendPlan(yuan * 100) : null;
-  var _divSpendYuan = yuan - (_nhPlan ? _nhPlan.amountYuan : 0);
-  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司现金划出失败' }; }
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
   /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
@@ -101676,6 +101795,11 @@ function _capExecDividend(st, totalC, opts) {
   var familyPct = Math.max(0, Math.min(100, +st.equityStruct.familyPct || 0));
   var familyGrossC = Math.min(Math.max(0, totalPaidC - founderGrossC),
     Math.round(totalPaidC * familyPct / 100));
+  /* v2.93 深查跨域修复：现金只划出这回真付出去的创始人+家族毛额；
+   * 其余股东份额记应付、现金留账背着应付，支付时再真划——
+   * 原先全额划出又记应付，净资产把其他股东那份扣了两遍。 */
+  var _divSpendYuan = Math.round((founderGrossC + familyGrossC) / 100);
+  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司现金划出失败' }; }
   var divRate = (st.ipo && st.ipo.stage === '已上市')
     ? capDividendTaxRate(9999, true) : CAP_PARAMS.dividendTaxRatePreIPO; // 公司层面持股期按长期计，未上市/筹备中 20%
   var taxC = Math.round(founderGrossC * divRate);
@@ -101727,7 +101851,8 @@ function _capExecDividend(st, totalC, opts) {
   }
   var _nhDiv = (_nhPlan && typeof capopsRecordNewHolderDividend === 'function') ? capopsRecordNewHolderDividend(_nhPlan, st) : null; // 新股东那份摘进单独账户，不混其他股东应付
   st.taxPayableC += taxC + familyTaxC;
-  _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
+  /* 公司一侧账记分红总额（信托跟随等按总额读这条）；现金这回只划创始人/家族毛额，其余记应付留账 */
+  _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额（创始人/家族那份已划出，其余股东记应付待付）', opts.channelId || 'dividend');
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
   if (familyGrossC > 0) {
     _capLedger(st, familyToTrust ? 'familyTrust' : 'familyBank', '家族分红', familyNetC,
@@ -101788,10 +101913,17 @@ function _capExecInject(st, amountC, opts) {
    * 不再只重算平台与投资人——否则设了期权池或家族持股后注资会把总和算穿。
    * 开局口径（家族/期权池/员工皆 0）下与旧公式结果一致（平台:投资人仍 12:10）。 */
   var _othersOld = 100 - _founderOldPct, _scale = _othersOld > 0 ? (100 - eq.founderPct) / _othersOld : 0;
-  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
+  /* v2.93 深查跨域修复：上市后公众股 publicPct 同样等比稀释并在
+   * 投资人残差里扣除——原公式漏扣，公众股 25% 被投资人吞掉、
+   * 持股合计穿 100%。总股本按面值 ¥1/股同步增发创始人新股。 */
+  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
     eq[k] = Math.round((+eq[k] || 0) * _scale * 10000) / 10000;
   });
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0)) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0) - (eq.publicPct || 0)) * 10000) / 10000;
+  if (st.listed && st.listed.sharesTotal > 0) {
+    st.listed.sharesTotal += Math.round(paidC / 100);
+    if (st.listed.sharesFloat > 0) st.listed.floatPct = Math.round(st.listed.sharesFloat / st.listed.sharesTotal * 10000) / 100;
+  }
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
@@ -103354,10 +103486,11 @@ function capEsopOverview() {
     bondholderPct: _capPrepNum(eq.bondholderPct, 0),
     treasuryPct: _capPrepNum(eq.treasuryPct, 0),
     esop2Pct: _capPrepNum(eq.esop2Pct, 0),
+    publicPct: _capPrepNum(eq.publicPct, 0),
   };
   breakdown.totalPct = Math.round((breakdown.founderPct + breakdown.familyPct + breakdown.platformPct +
     breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct +
-    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct) * 10000) / 10000;
+    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct + breakdown.publicPct) * 10000) / 10000;
   return { poolPct: poolPct, grantedPct: grantedPct,
     availablePct: Math.round(Math.max(0, poolPct - grantedPct) * 10000) / 10000,
     grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
@@ -103383,12 +103516,12 @@ function capEsopSetupPool(addPct, opts) {
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
   if (!pay.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return pay; }
   var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
-  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
+  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
     eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
   });
   eq.optionPoolPct = Math.round(poolAfter * 10000) / 10000;
-  /* 尾差归投资人，保证总和恒 100（对账不双计） */
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0)) * 10000) / 10000;
+  /* 尾差归投资人，保证总和恒 100（对账不双计）；公众股同样扣除（v2.93） */
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0) - _capPrepNum(eq.publicPct, 0)) * 10000) / 10000;
   if (first) prep.esop.poolSetupDay = capDay();
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });
@@ -103977,6 +104110,7 @@ var CAP_LISTED_PARAMS = {
   reduceBlock90dPct: 2,       // 大宗交易减持：任意连续90日不超过总股本 2%
   reducePreDiscloseTradingDays: 15, // 减持计划提前 15 个交易日预披露
   blockTradeBandPct: 30,      // 大宗交易成交价在前收盘 ±30% 内
+  reducePlanValidDays: 180,   // 减持计划实施期（自可卖日起 6 个月，期内不发新计划）
 };
 /* 发行时机构配售名册（虚构机构名，确定性分配；权重为占新股比例，余下为公众股东） */
 var CAP_LISTED_INSTITUTIONS = [
@@ -104017,6 +104151,7 @@ function capListedNormalize(st) {
   st = st || capState();
   if (!st.listed || typeof st.listed !== 'object' || Array.isArray(st.listed)) st.listed = {};
   var L = st.listed;
+  var today = (typeof capDay === 'function') ? capDay() : 0;
   L.listed = !!L.listed && typeof L.code === 'string' && !!L.code;
   if (typeof L.code !== 'string') L.code = '';
   if (typeof L.name !== 'string' || !L.name) L.name = '行无疆';
@@ -104024,6 +104159,15 @@ function capListedNormalize(st) {
    'raiseC', 'underwriteFeeC', 'netRaiseC', 'netRaiseYuan', 'lastBarDay', 'seq'].forEach(function (k) {
     L[k] = Math.max(0, _capListedInt(L[k], 0));
   });
+  /* 旧档 publicPct 是 0.25 小数单位，迁到百分数 25（v2.93） */
+  if (st.equityStruct && typeof st.equityStruct.publicPct === 'number'
+      && st.equityStruct.publicPct > 0 && st.equityStruct.publicPct <= 1)
+    st.equityStruct.publicPct = Math.round(st.equityStruct.publicPct * 10000) / 100;
+  if (L.sharesTotal > 0) {
+    L.sharesFloat = Math.min(L.sharesFloat, L.sharesTotal);
+    L.newShares = Math.min(L.newShares, L.sharesTotal);
+    if (L.newShares > 0) L.sharesOld = L.sharesTotal - L.newShares;
+  }
   if (!Array.isArray(L.bars)) L.bars = [];
   var seen = {};
   L.bars = L.bars.filter(function (b) {
@@ -104033,52 +104177,120 @@ function capListedNormalize(st) {
     b.amtC = Math.max(0, _capListedInt(b.amtC, 0));
     b.turnover = Math.max(0, _capListedNum(b.turnover, 0));
     if (!(b.d > 0 && b.c > 0) || seen[b.d]) return false;
+    if (today > 0 && b.d > today) return false;               // 未来行情不算数
+    if (L.listDay > 0 && b.d < L.listDay) return false;       // 挂牌前没有行情
+    if (typeof capIsTradingDay === 'function' && !capIsTradingDay(b.d)) return false;
     seen[b.d] = 1;
     if (!(b.o > 0)) b.o = b.c;
     b.h = Math.max(b.h, b.o, b.c); b.l = b.l > 0 ? Math.min(b.l, b.o, b.c) : Math.min(b.o, b.c);
     return true;
   }).sort(function (a, b) { return a.d - b.d; });
+  /* 逐根核对涨跌幅封顶：坏数据里的价格钳回当日涨跌停内，前收盘以真实上一根为准 */
+  var prevC = (L.bars.length && L.listDay > 0 && L.bars[0].d !== L.listDay && _capListedInt(L.bars[0].prevCloseC, 0) > 0)
+    ? _capListedInt(L.bars[0].prevCloseC, 0)
+    : (L.issuePriceC > 0 ? L.issuePriceC : (L.bars.length ? L.bars[0].c : 0));
+  L.bars.forEach(function (b, i) {
+    var first = (L.listDay > 0 && b.d === L.listDay) || (L.listDay === 0 && i === 0);
+    var up = first ? CAP_LISTED_PARAMS.firstDayUpPct : CAP_LISTED_PARAMS.limitPct;
+    var down = first ? CAP_LISTED_PARAMS.firstDayDownPct : -CAP_LISTED_PARAMS.limitPct;
+    b.prevCloseC = prevC;
+    b.limitUpC = Math.max(1, Math.round(prevC * (1 + up)));
+    b.limitDownC = Math.max(1, Math.round(prevC * (1 + down)));
+    b.o = _capClamp(b.o, b.limitDownC, b.limitUpC);
+    b.c = _capClamp(b.c, b.limitDownC, b.limitUpC);
+    b.h = _capClamp(Math.max(b.h, b.o, b.c), b.limitDownC, b.limitUpC);
+    b.l = _capClamp(Math.min(b.l, b.o, b.c), b.limitDownC, b.limitUpC);
+    prevC = b.c;
+  });
   if (L.bars.length > CAP_LISTED_PARAMS.barsCap) L.bars.splice(0, L.bars.length - CAP_LISTED_PARAMS.barsCap);
-  if (L.bars.length) L.lastBarDay = Math.max(L.lastBarDay, L.bars[L.bars.length - 1].d);
+  L.lastBarDay = L.bars.length ? L.bars[L.bars.length - 1].d : 0;
   if (!Array.isArray(L.disclosures)) L.disclosures = [];
-  L.disclosures = L.disclosures.filter(function (x) { return x && typeof x === 'object' && x.title; })
-    .slice(-CAP_LISTED_PARAMS.disclosuresCap);
+  L.disclosures = L.disclosures.filter(function (x) {
+    if (!x || typeof x !== 'object' || !x.title) return false;
+    x.day = _capListedInt(x.day, 0);
+    if (!(x.day > 0) || (today > 0 && x.day > today)) return false;
+    x.kind = String(x.kind || '其他'); x.title = String(x.title); x.body = String(x.body || '');
+    return true;
+  }).slice(-CAP_LISTED_PARAMS.disclosuresCap);
   if (!Array.isArray(L.shocks)) L.shocks = [];
-  L.shocks = L.shocks.filter(function (x) { return x && typeof x === 'object' && x.effDay > 0; })
-    .slice(-CAP_LISTED_PARAMS.shocksCap);
+  L.shocks = L.shocks.filter(function (x) {
+    if (!x || typeof x !== 'object') return false;
+    x.effDay = _capListedInt(x.effDay, 0);
+    x.ret = _capClamp(_capListedNum(x.ret, 0), -0.09, 0.09);
+    return x.effDay > 0 && x.ret !== 0;
+  }).slice(-CAP_LISTED_PARAMS.shocksCap);
   if (!Array.isArray(L.institutions)) L.institutions = [];
-  L.institutions = L.institutions.filter(function (x) { return x && x.name && x.shares0 > 0; }).slice(0, 20);
-  if (!L.halt || typeof L.halt !== 'object') L.halt = null;
-  if (L.halt && !(_capListedInt(L.halt.untilDay, 0) >= _capListedInt(L.halt.fromDay, 0) && L.halt.fromDay > 0)) L.halt = null;
+  L.institutions = L.institutions.filter(function (x) {
+    if (!x || !x.name) return false;
+    x.shares0 = Math.max(0, _capListedInt(x.shares0, 0));
+    if (L.sharesFloat > 0) x.shares0 = Math.min(x.shares0, L.sharesFloat);
+    return x.shares0 > 0;
+  }).slice(0, 20);
+  if (!L.halt || typeof L.halt !== 'object' || Array.isArray(L.halt)) L.halt = null;
+  if (L.halt) {
+    L.halt.fromDay = _capListedInt(L.halt.fromDay, 0);
+    L.halt.untilDay = _capListedInt(L.halt.untilDay, 0);
+    L.halt.reason = String(L.halt.reason || '重大事项待披露');
+    if (!(L.halt.fromDay > 0 && L.halt.untilDay >= L.halt.fromDay)) L.halt = null;
+  }
   if (!Array.isArray(L.halts)) L.halts = [];
-  L.halts = L.halts.slice(-60);
-  if (!L.pledge || typeof L.pledge !== 'object') L.pledge = { shares: 0, loanC: 0, day: 0, hist: [] };
+  L.halts = L.halts.filter(function (x) {
+    return x && _capListedInt(x.fromDay, 0) > 0 && _capListedInt(x.untilDay, 0) >= _capListedInt(x.fromDay, 0);
+  }).slice(-60);
+  if (!L.pledge || typeof L.pledge !== 'object' || Array.isArray(L.pledge)) L.pledge = { shares: 0, loanC: 0, day: 0, hist: [] };
   L.pledge.shares = Math.max(0, _capListedInt(L.pledge.shares, 0));
+  if (L.sharesTotal > 0 && st.equityStruct) {
+    var founderCap = Math.round(L.sharesTotal * _capClamp(_capListedNum(st.equityStruct.founderPct, 0), 0, 100) / 100);
+    L.pledge.shares = Math.min(L.pledge.shares, founderCap);
+  }
   L.pledge.loanC = Math.max(0, _capListedInt(L.pledge.loanC, 0));
+  L.pledge.day = Math.max(0, _capListedInt(L.pledge.day, 0));
   if (!Array.isArray(L.pledge.hist)) L.pledge.hist = [];
-  L.pledge.hist = L.pledge.hist.slice(-60);
+  L.pledge.hist = L.pledge.hist.filter(function (x) { return x && _capListedInt(x.day, 0) > 0; }).slice(-60);
+  L.pledgeWarnLevel = _capClamp(_capListedInt(L.pledgeWarnLevel, 0), 0, 2);
   if (!Array.isArray(L.divHist)) L.divHist = [];
-  L.divHist = L.divHist.filter(function (x) { return x && x.dpsC > 0; }).slice(-40);
+  L.divHist = L.divHist.filter(function (x) {
+    if (!x || typeof x !== 'object') return false;
+    x.day = _capListedInt(x.day, 0); x.dpsC = _capListedInt(x.dpsC, 0);
+    x.exDay = _capListedInt(x.exDay, 0); x.totalC = Math.max(0, _capListedInt(x.totalC, 0));
+    return x.day > 0 && x.dpsC > 0 && !(today > 0 && x.day > today);
+  }).slice(-40);
+  if (!Array.isArray(L.divKeys)) L.divKeys = [];
+  L.divKeys = L.divKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
   if (!Array.isArray(L.reductions)) L.reductions = [];
-  L.reductions = L.reductions.slice(-60);
+  L.reductions = L.reductions.filter(function (x) {
+    if (!x || typeof x !== 'object') return false;
+    x.day = _capListedInt(x.day, 0); x.shares = Math.max(0, _capListedInt(x.shares, 0));
+    if (x.method !== 'block' && x.method !== 'auction') x.method = '';
+    return x.day > 0 && x.shares > 0 && !(today > 0 && x.day > today);
+  }).slice(-60);
   if (!L.reducePlan || typeof L.reducePlan !== 'object' || Array.isArray(L.reducePlan)) L.reducePlan = null;
   if (L.reducePlan) {
     L.reducePlan.shares = Math.max(0, _capListedInt(L.reducePlan.shares, 0));
     L.reducePlan.day = Math.max(0, _capListedInt(L.reducePlan.day, 0));
     L.reducePlan.sellFromDay = Math.max(0, _capListedInt(L.reducePlan.sellFromDay, 0));
     if (L.reducePlan.method !== 'block') L.reducePlan.method = 'auction';
-    if (!(L.reducePlan.shares > 0 && L.reducePlan.day > 0)) L.reducePlan = null;
+    L.reducePlan.expireDay = _capListedInt(L.reducePlan.expireDay, 0)
+      || (L.reducePlan.sellFromDay + CAP_LISTED_PARAMS.reducePlanValidDays);
+    var earliest = (typeof capAddTradingDays === 'function' && L.reducePlan.day > 0)
+      ? capAddTradingDays(L.reducePlan.day, CAP_LISTED_PARAMS.reducePreDiscloseTradingDays) : 0;
+    if (!(L.reducePlan.shares > 0 && L.reducePlan.day > 0)
+        || (today > 0 && L.reducePlan.day > today)
+        || (earliest > 0 && L.reducePlan.sellFromDay < earliest)
+        || (L.sharesTotal > 0 && L.reducePlan.shares > L.sharesTotal)
+        || (today > 0 && L.reducePlan.expireDay < today)) L.reducePlan = null;
   }
   if (!L.creditApp || typeof L.creditApp !== 'object' || Array.isArray(L.creditApp)) L.creditApp = null;
   if (L.creditApp) {
     L.creditApp.day = Math.max(0, _capListedInt(L.creditApp.day, 0));
     L.creditApp.limitC = Math.max(0, _capListedInt(L.creditApp.limitC, 0));
     L.creditApp.expireDay = Math.max(0, _capListedInt(L.creditApp.expireDay, 0));
-    if (!(L.creditApp.day > 0 && L.creditApp.limitC > 0)) L.creditApp = null;
+    if (!(L.creditApp.day > 0 && L.creditApp.limitC > 0 && L.creditApp.expireDay >= L.creditApp.day)
+        || (today > 0 && (L.creditApp.day > today || L.creditApp.expireDay < today))) L.creditApp = null;
   }
   if (!Array.isArray(L.reportedKeys)) L.reportedKeys = [];
-  L.reportedKeys = L.reportedKeys.slice(-40);
-  if (typeof L.lastAbnormalHaltDay !== 'number') L.lastAbnormalHaltDay = 0;
+  L.reportedKeys = L.reportedKeys.filter(function (x) { return typeof x === 'string'; }).slice(-120);
+  L.lastAbnormalHaltDay = Math.max(0, _capListedInt(L.lastAbnormalHaltDay, 0));
   return L;
 }
 
@@ -104108,7 +104320,7 @@ function capListedStatus() {
   var el = null;
   try { el = capIpoEligibility(p ? p.board : 'SH'); } catch (e) {}
   var stage = p ? p.stage : '未启动';
-  return { listed: false, stage: stage, canGoListed: !!(p && p.stage === '定价完成' && p.pricing),
+  return { listed: false, stage: stage, canGoListed: !!(p && p.stage === '定价完成' && p.pricing && !L.code && !(L.netRaiseC > 0)),
     pricing: p ? p.pricing : null, eligibility: el,
     remaining: _capListedRemainingSteps(stage),
     gaps: _capListedRemainingSteps(stage).concat(el && el.checks ? el.checks.filter(function (c) { return !c.ok && c.gap; }).map(function (c) { return c.label + '：' + c.gap; }) : []),
@@ -104128,7 +104340,7 @@ function _capListedCode(day) { // 主板 60xxxx.SH，确定性生成且避开现
 }
 function capIpoGoListed() {
   var st = capState(), L = capListedNormalize(st), day = capDay();
-  if (_capListedIsListed(st) || (st.ipo && st.ipo.stage === '已上市'))
+  if (_capListedIsListed(st) || L.listed || L.code || L.netRaiseC > 0 || (st.ipo && st.ipo.stage === '已上市'))
     return { ok: false, reason: '已经挂牌上市了（' + (L.code || '') + '），不能重复发行' };
   var p = (typeof capIpoNormalize === 'function') ? capIpoNormalize(st) : null;
   if (!p) return { ok: false, reason: '还没有启动上市筹备，还差：' + _capListedRemainingSteps('未启动').join('、') };
@@ -104139,6 +104351,22 @@ function capIpoGoListed() {
   if (!(priceC > 0 && newShares > 0))
     return { ok: false, reason: '发行定价记录不完整（发行价或新股股数缺失），先重新定价' };
   var sharesOld = Math.max(1, Math.round((st.equityStruct.regCapitalC || 0) / CAP_LISTED_PARAMS.faceValueC));
+  /* 定价记录须与当前股本对得上：新股占发行后总股本 25%，发行价在定价区间内。
+   * 定价后股本变过（注资等）或记录被改动，都先重新定价，绝不按错账发行。 */
+  var expectNew = Math.round(sharesOld * 25 / 75);
+  if (Math.abs(newShares - expectNew) > Math.max(1, Math.round(expectNew * 0.001)))
+    return { ok: false, reason: '发行股数与当前股本对不上（新股应占发行后总股本 25%），先重新定价再发行' };
+  if ((_capListedInt(pr.lowC, 0) > 0 && priceC < _capListedInt(pr.lowC, 0))
+      || (_capListedInt(pr.highC, 0) > 0 && priceC > _capListedInt(pr.highC, 0)))
+    return { ok: false, reason: '发行价不在定价区间内，先重新定价再发行' };
+  var pctSum = 0, pctBad = false;
+  CAP_LISTED_EQUITY_KEYS.forEach(function (kv) {
+    var v = _capListedNum(st.equityStruct[kv[0]], 0);
+    if (v < 0 || v > 100) pctBad = true;
+    pctSum += Math.max(0, v);
+  });
+  if (pctBad || pctSum > 100.01)
+    return { ok: false, reason: '上市前股权登记对不上（各方持股合计超过 100%），先把股权账核清再发行' };
   var sharesTotal = sharesOld + newShares;
   var raiseC = priceC * newShares;
   var feeC = _capListedInt(pr.underwriteFeeEstC, -1);
@@ -104161,7 +104389,7 @@ function capIpoGoListed() {
     before[kv[0]] = _capListedNum(st.equityStruct[kv[0]], 0);
     st.equityStruct[kv[0]] = Math.round(before[kv[0]] * dilute * 10000) / 10000;
   });
-  st.equityStruct.publicPct = Math.round(newShares / sharesTotal * 10000) / 10000;
+  st.equityStruct.publicPct = Math.round(newShares / sharesTotal * 10000) / 100; // 百分数单位，与其他持股一致（v2.93 修：原 0.25 小数使合计缺 24.75）
   st.equityStruct.regCapitalC = (st.equityStruct.regCapitalC || 0) + newShares * CAP_LISTED_PARAMS.faceValueC;
   if (!Array.isArray(st.equityStruct.history)) st.equityStruct.history = [];
   st.equityStruct.history.push({ day: day, kind: '上市发行',
@@ -104234,39 +104462,108 @@ function capListedDisclose(kind, title, body, opts) {
 }
 function capListedDisclosures(limit) {
   var st = capState(), L = capListedNormalize(st);
-  var out = L.disclosures.slice().reverse();
+  var out = L.disclosures.slice().sort(function (a, b) { return a.day - b.day; }).reverse();
   return limit ? out.slice(0, limit) : out;
 }
-/* 定期报告到期自动生成（年报4月末前、一季报4月末前、半年报8月末前、三季报10月末前） */
+/* 定期报告到期自动生成（年报4月末前、一季报4月末前、半年报8月末前、三季报10月末前）。
+ * 按到期日逐年补齐：快进跳过年份与逐日推进生成的报告与冲击一致。 */
 function _capListedReportDue(st, day) {
   var L = st.listed;
   if (!_capListedIsListed(st)) return;
-  var dt = capDate(day), y = dt.getFullYear();
-  var dues = [
-    { key: (y - 1) + '年报', m: 4, d: 30, label: (y - 1) + '年年度报告' },
-    { key: y + '一季报', m: 4, d: 30, label: y + '年第一季度报告' },
-    { key: y + '半年报', m: 8, d: 31, label: y + '年半年度报告' },
-    { key: y + '三季报', m: 10, d: 31, label: y + '年第三季度报告' },
-  ];
-  dues.forEach(function (x) {
-    if (L.reportedKeys.indexOf(x.key) >= 0) return;
-    var dueDay = day + Math.round((new Date(y, x.m - 1, x.d) - new Date(dt.getFullYear(), dt.getMonth(), dt.getDate())) / 86400000);
-    if (dueDay > day || dueDay < L.listDay) return;
-    L.reportedKeys.push(x.key);
-    var fin = _capListedFin();
-    var shock = fin.net12C > 0 ? 0.02 : fin.net12C < 0 ? -0.04 : 0;
-    capListedDisclose('定期报告', '行无疆' + x.label,
-      '近12个月营收 ' + capMoneyC(fin.rev12C) + '，净利润 ' + capMoneyC(fin.net12C)
-      + '（账目 ' + fin.months + ' 个月）。报告全文在公司投资者关系页面查阅。', { shock: shock, day: day });
+  var listYear = capDate(L.listDay).getFullYear();
+  var endYear = capDate(day).getFullYear();
+  for (var y = listYear; y <= endYear + 1; y++) {
+    var dues = [
+      { key: (y - 1) + '年报', yy: y, m: 4, d: 30, label: (y - 1) + '年年度报告' },
+      { key: y + '一季报', yy: y, m: 4, d: 30, label: y + '年第一季度报告' },
+      { key: y + '半年报', yy: y, m: 8, d: 31, label: y + '年半年度报告' },
+      { key: y + '三季报', yy: y, m: 10, d: 31, label: y + '年第三季度报告' },
+    ];
+    dues.forEach(function (x) {
+      if (L.reportedKeys.indexOf(x.key) >= 0) return;
+      var base = capDate(day);
+      var dueDay = day + Math.round((new Date(x.yy, x.m - 1, x.d)
+        - new Date(base.getFullYear(), base.getMonth(), base.getDate())) / 86400000);
+      if (dueDay > day || dueDay < L.listDay) return;
+      L.reportedKeys.push(x.key);
+      var fin = _capListedFin();
+      var shock = fin.net12C > 0 ? 0.02 : fin.net12C < 0 ? -0.04 : 0;
+      capListedDisclose('定期报告', '行无疆' + x.label,
+        '近12个月营收 ' + capMoneyC(fin.rev12C) + '，净利润 ' + capMoneyC(fin.net12C)
+        + '（账目 ' + fin.months + ' 个月）。报告全文在公司投资者关系页面查阅。', { shock: shock, day: dueDay });
+    });
+  }
+  if (L.reportedKeys.length > 120) L.reportedKeys.splice(0, L.reportedKeys.length - 120);
+}
+/* 上市后公司分红同步成公告：分红执行在资本通道里，这里按创始人到账记录
+ * 补齐披露与每股派息，除息影响进次一交易日价格；同一笔只同步一次。 */
+function _capListedSyncDividends(st, uptoDay) {
+  var L = st.listed;
+  if (!_capListedIsListed(st)) return;
+  var hist = (st.accounts && st.accounts.founder && st.accounts.founder.divTaxHist) || [];
+  var occ = {};
+  hist.forEach(function (x) {
+    if (!x || x.kind !== '公司分红') return;
+    var day = _capListedInt(x.day, 0), grossC = _capListedInt(x.grossC, 0), taxC = _capListedInt(x.taxC, 0);
+    if (!(day >= L.listDay && day <= uptoDay && grossC > 0)) return;
+    var baseKey = day + '|' + grossC + '|' + taxC;
+    occ[baseKey] = (occ[baseKey] || 0) + 1;
+    var key = baseKey + '|' + occ[baseKey];
+    if (L.divKeys.indexOf(key) >= 0) return;
+    L.divKeys.push(key);
+    var founderShares = _capListedFounderShares(st);
+    var dpsC = founderShares > 0 ? Math.round(grossC / founderShares) : 0;
+    var priceC = L.bars.length ? L.bars[L.bars.length - 1].c : L.issuePriceC;
+    var shock = dpsC > 0 && priceC > 0 ? _capClamp(0.015 - dpsC / priceC, -0.09, 0.09) : 0.015;
+    capListedDisclose('分红', '行无疆现金分红公告',
+      '公司实施现金分红，每股派 ' + capPriceC(dpsC) + ' 元；创始人按持股应得 ' + capMoneyC(grossC)
+      + '，代扣个人所得税 ' + capMoneyC(taxC) + '，税后 ' + capMoneyC(grossC - taxC) + ' 已进个人账户。',
+      { shock: shock, day: day, dpsC: dpsC, exDay: capNextTradingDay(day) });
   });
+  if (L.divKeys.length > 120) L.divKeys.splice(0, L.divKeys.length - 120);
+}
+/* 质押风险：质押市值/融资本金跌破预警线 160% / 平仓线 130% */
+function _capListedPledgeRisk(st, priceC) {
+  var L = st.listed;
+  if (!(L.pledge.shares > 0 && L.pledge.loanC > 0))
+    return { level: 'none', ratio: null, warnPriceC: 0, liquidPriceC: 0, note: '没有质押融资' };
+  priceC = priceC || _capListedLastPriceC(st);
+  var ratio = L.pledge.shares * priceC / L.pledge.loanC;
+  var warnPriceC = Math.round(L.pledge.loanC * CAP_LISTED_PARAMS.pledgeWarnLine / L.pledge.shares);
+  var liquidPriceC = Math.round(L.pledge.loanC * CAP_LISTED_PARAMS.pledgeLiquidLine / L.pledge.shares);
+  var level = ratio <= CAP_LISTED_PARAMS.pledgeLiquidLine ? 'liquid'
+    : ratio <= CAP_LISTED_PARAMS.pledgeWarnLine ? 'warn' : 'safe';
+  return { level: level, ratio: Math.round(ratio * 10000) / 10000, priceC: priceC,
+    warnPriceC: warnPriceC, liquidPriceC: liquidPriceC,
+    pledgedValueC: L.pledge.shares * priceC, loanC: L.pledge.loanC,
+    note: level === 'liquid' ? '股价已跌破平仓线 ' + capPriceC(liquidPriceC) + ' 元，银行可要求立即追加担保、提前还款，补不上可能被强制处置'
+      : level === 'warn' ? '股价已跌破预警线 ' + capPriceC(warnPriceC) + ' 元，银行会要求追加担保或提前还款'
+      : '质押市值是融资本金的 ' + ratio.toFixed(2) + ' 倍，股价跌破 ' + capPriceC(warnPriceC) + ' 元触发预警、跌破 ' + capPriceC(liquidPriceC) + ' 元触及平仓线' };
+}
+function _capListedPledgeWarnCheck(st, day, priceC) {
+  var L = st.listed;
+  if (!_capListedIsListed(st)) return;
+  var risk = _capListedPledgeRisk(st, priceC);
+  var lvl = risk.level === 'liquid' ? 2 : risk.level === 'warn' ? 1 : 0;
+  if (lvl > (L.pledgeWarnLevel || 0)) {
+    capListedDisclose('质押', '行无疆控股股东股份质押' + (lvl === 2 ? '触及平仓线' : '预警') + '公告',
+      '创始人质押 ' + L.pledge.shares.toLocaleString() + ' 股，融资 ' + capMoneyC(L.pledge.loanC)
+      + '；当前股价 ' + capPriceC(risk.priceC) + ' 元，' + risk.note + '。',
+      { shock: lvl === 2 ? -0.03 : -0.01, day: day });
+  }
+  L.pledgeWarnLevel = lvl;
 }
 
 /* ================= 3. 行情：日线生成 / 停牌 ================= */
 function capListedHalt(reason, days) {
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return { ok: false, reason: '还没挂牌上市，没有停牌一说' };
+  if (capDay() < L.listDay) return { ok: false, reason: '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），没有停牌一说' };
+  if (L.halt && L.halt.untilDay >= capDay())
+    return { ok: false, reason: '股票已经停牌（' + L.halt.reason + '，到' + _capListedDateLabel(L.halt.untilDay) + '），不能再叠一层停牌' };
   days = _capClamp(_capListedInt(days, 1), 1, 20);
-  var from = capNextTradingDay(Math.max(capDay(), L.lastBarDay || L.listDay - 1));
+  var from = (capIsTradingDay(capDay()) && L.lastBarDay < capDay() && capMin() < 570)
+    ? capDay() : capNextTradingDay(Math.max(capDay(), L.lastBarDay || L.listDay - 1));
   var until = from;
   for (var i = 1; i < days; i++) until = capNextTradingDay(until);
   L.halt = { fromDay: from, untilDay: until, reason: String(reason || '重大事项待披露') };
@@ -104345,7 +104642,7 @@ function _capListedGenBar(st, day) {
   if (L.bars.length >= 3 && day - (L.lastAbnormalHaltDay || 0) > CAP_LISTED_PARAMS.abnormalCooldownDays) {
     var b3 = L.bars[L.bars.length - 3];
     var cum = b3.prevCloseC > 0 ? closeC / b3.prevCloseC - 1 : 0;
-    if (Math.abs(cum) >= CAP_LISTED_PARAMS.abnormal3dPct) {
+    if (Math.abs(cum) >= CAP_LISTED_PARAMS.abnormal3dPct && !(L.halt && L.halt.untilDay >= day)) {
       L.lastAbnormalHaltDay = day;
       var from = capNextTradingDay(day), until = from;
       L.halt = { fromDay: from, untilDay: until, reason: '股票交易异常波动，停牌核查' };
@@ -104355,6 +104652,7 @@ function _capListedGenBar(st, day) {
         + '%，属异常波动，自' + _capListedDateLabel(from) + '起停牌核查 1 个交易日。', { shock: 0, day: day });
     }
   }
+  _capListedPledgeWarnCheck(st, day, closeC);
   return bar;
 }
 function capListedDaily(st, day) {
@@ -104362,33 +104660,39 @@ function capListedDaily(st, day) {
   var L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   day = _capListedInt(day, capDay());
+  if (day > capDay()) return null; // 未来的行情不提前生成
   if (day < L.listDay || !capIsTradingDay(day)) return null;
   for (var i = 0; i < L.bars.length; i++) if (L.bars[i].d === day) return L.bars[i]; // 同日重算一致
-  if (_capListedIsHalted(L, day)) return null; // 停牌日无新线
-  /* 逐日补齐缺口（快进与逐日推进结果一致），有界防失控 */
+  /* 逐日补齐缺口（快进与逐日推进结果一致），有界防失控。
+   * 每根K线生成前先把到期报告/已实施分红/复牌按其真实日期落公告，
+   * 冲击进次一交易日——快进跳过这些日子也不会漏掉或错位。 */
   var d = L.bars.length ? capNextTradingDay(L.bars[L.bars.length - 1].d)
     : (capIsTradingDay(L.listDay) ? L.listDay : capNextTradingDay(L.listDay));
   var guard = 0, out = null;
-  while (d <= day && guard++ < 900) {
+  while (d <= day && guard++ < 4000) {
+    if (L.halt && d > L.halt.untilDay) {
+      var h = L.halt; L.halt = null;
+      capListedDisclose('复牌', '行无疆股票复牌公告',
+        '停牌事项已披露（' + h.reason + '），公司股票自' + _capListedDateLabel(d) + '起复牌交易。',
+        { day: capPrevTradingDay(d) });
+    }
+    _capListedReportDue(st, d - 1);
+    _capListedSyncDividends(st, d - 1);
     if (!_capListedIsHalted(L, d)) out = _capListedGenBar(st, d);
     if (d === day) break;
     d = capNextTradingDay(d);
   }
-  _capListedReportDue(st, day);
   return out;
 }
-function capListedTick() { // 日推进入口：补齐到今天的日线与到期定期报告
+function capListedTick() { // 日推进入口：补齐到今天的日线、到期报告、分红公告与质押预警
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return null;
   var day = capDay();
-  if (L.halt && day > L.halt.untilDay) {
-    var h = L.halt; L.halt = null;
-    capListedDisclose('复牌', '行无疆股票复牌公告',
-      '停牌核查事项已披露，公司股票自' + _capListedDateLabel(capNextTradingDay(h.untilDay)) + '起复牌交易。', { day: day });
-  }
   var target = capIsTradingDay(day) ? day : capPrevTradingDay(day);
   var bar = target >= L.listDay ? capListedDaily(st, target) : null;
   _capListedReportDue(st, day);
+  _capListedSyncDividends(st, day);
+  _capListedPledgeWarnCheck(st, day);
   return bar;
 }
 
@@ -104400,14 +104704,16 @@ function _capListedMinutePoints(bar) { // 当日分时点由日线确定性派�
   for (var m2 = 780; m2 <= 900; m2++) mins.push(m2);
   var steps = mins.length - 1, walk = [0], acc = 0;
   for (var i = 1; i <= steps; i++) { acc += (rng() - 0.5); walk.push(acc); }
+  var weights = mins.map(function (min, idx) { return 0.6 + Math.abs(idx / steps - 0.5) * 1.6; }); // 量能两头大、中间小
+  var wSum = weights.reduce(function (a, b) { return a + b; }, 0);
   var pts = [], amt = 0, vol = 0;
   mins.forEach(function (min, idx) {
     var t = idx / steps;
     var bridge = (walk[idx] - walk[steps] * t) / Math.sqrt(steps) * (bar.h - bar.l) * 0.55;
     var px = Math.round(_capClamp(bar.o + (bar.c - bar.o) * t + bridge, bar.l, bar.h));
     if (idx === steps) px = bar.c;
-    var w = 0.6 + Math.abs(t - 0.5) * 1.6; // 量能两头大、中间小
-    var v = Math.round(bar.v * w / (steps * 1.0));
+    /* 分时量能合计须等于日成交量，尾差落最后一分钟 */
+    var v = idx === steps ? Math.max(0, bar.v - vol) : Math.round(bar.v * weights[idx] / wSum);
     vol += v; amt += v * px;
     pts.push({ min: min, priceC: px, avgC: vol > 0 ? Math.round(amt / vol) : px, v: v });
   });
@@ -104549,22 +104855,29 @@ function capListedQuote() {
   var knownLiabC = ((st.accounts.corp && st.accounts.corp.bondLiabC) || 0)
     + (st.payablesC || 0) + (st.taxPayableC || 0);
   var dps12C = 0;
-  L.divHist.forEach(function (x) { if (capDay() - x.day <= 365) dps12C += x.dpsC; });
+  L.divHist.forEach(function (x) { var age = capDay() - x.day; if (age >= 0 && age <= 365) dps12C += x.dpsC; });
   var prev5 = L.bars.slice(-6, -1);
   var avgV5 = prev5.length ? prev5.reduce(function (s, b) { return s + b.v; }, 0) / prev5.length : 0;
   var founderShares = Math.round(L.sharesTotal * _capListedNum(st.equityStruct.founderPct, 0) / 100);
   var halted = _capListedIsHalted(L, capDay());
+  var tradingState = capDay() < L.listDay ? '待挂牌（' + _capListedDateLabel(L.listDay) + '起交易）'
+    : halted ? '停牌中'
+    : !capIsTradingDay(capDay()) ? '休市'
+    : (typeof capIsMarketOpen === 'function' && capIsMarketOpen(capDay(), capMin())) ? '交易中'
+    : capMin() < 570 ? '未开盘' : capMin() < 780 ? '午间休市' : '已收盘';
   return {
     listed: true, code: L.code, name: L.name, board: CAP_LISTED_PARAMS.boardName,
     day: bar ? bar.d : L.listDay, dateLabel: _capListedDateLabel(bar ? bar.d : L.listDay),
-    halted: halted, haltReason: halted ? L.halt.reason : '',
+    halted: halted, haltReason: halted ? L.halt.reason : '', tradingState: tradingState,
     priceC: priceC, prevCloseC: prevCloseC,
     changeC: priceC - prevCloseC,
     changePct: prevCloseC > 0 ? Math.round((priceC / prevCloseC - 1) * 10000) / 100 : 0,
     openC: bar ? bar.o : L.issuePriceC, highC: bar ? bar.h : L.issuePriceC, lowC: bar ? bar.l : L.issuePriceC,
     avgC: bar && bar.v > 0 ? Math.round(bar.amtC / bar.v) : priceC,
-    limitUpC: bar ? bar.limitUpC : Math.round(prevCloseC * 1.10),
-    limitDownC: bar ? bar.limitDownC : Math.round(prevCloseC * 0.90),
+    limitUpC: bar ? bar.limitUpC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayUpPct)),
+    limitDownC: bar ? bar.limitDownC : Math.round(prevCloseC * (1 + CAP_LISTED_PARAMS.firstDayDownPct)),
+    nextLimitUpC: Math.round((bar ? bar.c : prevCloseC) * (1 + (bar ? CAP_LISTED_PARAMS.limitPct : CAP_LISTED_PARAMS.firstDayUpPct))),
+    nextLimitDownC: Math.round((bar ? bar.c : prevCloseC) * (1 + (bar ? -CAP_LISTED_PARAMS.limitPct : CAP_LISTED_PARAMS.firstDayDownPct))),
     volume: bar ? bar.v : 0, amountC: bar ? bar.amtC : 0,
     turnoverPct: bar ? Math.round(bar.turnover * 10000) / 100 : 0,
     amplitudePct: bar && prevCloseC > 0 ? Math.round((bar.h - bar.l) / prevCloseC * 10000) / 100 : 0,
@@ -104710,15 +105023,28 @@ function _capListedFounderShares(st) {
 function _capListedTrustC() {
   try { return Math.max(0, _capListedInt(GAME.state.founderLife.legacy.trust.balanceC, 0)); } catch (e) { return 0; }
 }
-function _capListedOtherAssetsC() { // 私人资产（房产/车辆等）守卫式读取，缺席按暂缺
+function _capListedPersonalAssetsC() { // 私人资产与欠款：已售/租入的不算自己的，欠款要扣
   try {
     var fl = GAME.state.founderLife;
-    var arr = (fl && (fl.assets || (fl.wealth && fl.wealth.assets))) || null;
-    if (Array.isArray(arr)) return arr.reduce(function (s, a) {
-      return s + Math.max(0, _capListedInt(a && (a.valueC != null ? a.valueC : a.priceC), 0));
-    }, 0);
+    if (fl && Array.isArray(fl.assets)) {
+      var assetsC = fl.assets.reduce(function (sum, a) {
+        if (!a || (a.status !== '持有' && a.status !== '出售中')) return sum;
+        return sum + Math.max(0, _capListedInt(a.valueC != null ? a.valueC : a.priceC, 0));
+      }, 0);
+      var debtC = Array.isArray(fl.debts) ? fl.debts.reduce(function (sum, d) {
+        return sum + Math.max(0, _capListedInt(d && d.balanceC, 0));
+      }, 0) : 0;
+      return { assetsC: assetsC, debtC: debtC };
+    }
   } catch (e) {}
-  return null;
+  try { // 个人生活账还没落键时读种子视图（自住房/车/房贷），与个人财务页同一口径
+    if (typeof fdrOverview === 'function') {
+      var ov = fdrOverview();
+      if (ov && typeof ov.assetsValueYuan === 'number')
+        return { assetsC: Math.round(ov.assetsValueYuan * 100), debtC: Math.round((ov.debtYuan || 0) * 100) };
+    }
+  } catch (e) {}
+  return { assetsC: null, debtC: 0 };
 }
 function _capListedSensitivePeriod() { // 定期报告披露前窗口期（年报/半年报前30日、季报前10日不得买卖本公司股票）
   var day = capDay(), dt = capDate(day), y = dt.getFullYear();
@@ -104742,16 +105068,29 @@ function capFounderBank() {
   var founderShares = _capListedFounderShares(st);
   var equityMktC = listed ? founderShares * priceC : nw.equityValueC; // 上市后按市值，未上市按估值口径，不双计
   var trustC = _capListedTrustC();
-  var otherC = _capListedOtherAssetsC();
-  var totalC = nw.netC - nw.equityValueC + equityMktC + trustC + (otherC || 0);
+  var personal = _capListedPersonalAssetsC();
+  var otherC = personal.assetsC, personalDebtC = personal.debtC;
+  /* 身家只读派生：股权按市值、现金/证券/信托/私人资产相加，
+   * 质押融资与个人欠款是负债必须扣——借来的钱进账不等于身家涨了。 */
+  var totalC = nw.netC - nw.equityValueC + equityMktC + trustC + (otherC || 0)
+    - L.pledge.loanC - personalDebtC;
   var day = capDay();
   var founderUnlockDay = listed ? L.listDay + CAP_LISTED_PARAMS.founderLockDays : null;
   var platformShares = listed ? Math.round(L.sharesTotal * _capListedNum(st.equityStruct.platformPct, 0) / 100) : 0;
   var optionShares = listed ? Math.round(L.sharesTotal * _capListedNum(st.equityStruct.optionPoolPct, 0) / 100) : 0;
   var sens = listed ? _capListedSensitivePeriod() : null;
   var locked = listed && day < founderUnlockDay;
-  var sold90 = 0;
-  L.reductions.forEach(function (r) { if (day - r.day <= 90) sold90 += r.shares || 0; });
+  var sold90 = 0, soldAuction90 = 0, soldBlock90 = 0;
+  L.reductions.forEach(function (r) {
+    var age = day - r.day;
+    if (age < 0 || age >= 90) return; // 任意连续90日窗口
+    sold90 += r.shares || 0;
+    if (r.method !== 'block') soldAuction90 += r.shares || 0;
+    if (r.method !== 'auction') soldBlock90 += r.shares || 0;
+  });
+  var planCanSell = !!(L.reducePlan && day >= L.reducePlan.sellFromDay
+    && day <= (L.reducePlan.expireDay || L.reducePlan.sellFromDay + CAP_LISTED_PARAMS.reducePlanValidDays)
+    && !locked && !sens && !_capListedIsHalted(L, day) && day >= L.listDay);
   var divByYear = {};
   (st.accounts.founder.divTaxHist || []).forEach(function (x) {
     var yy = capDate(x.day || day).getFullYear();
@@ -104766,16 +105105,26 @@ function capFounderBank() {
     { label: '家族信托', amountC: trustC },
     { label: '大额存单/国债', amountC: 0, note: '尚未开立' },
     { label: '其他私人资产', amountC: otherC, note: otherC == null ? '暂缺' : '' },
+    { label: '股权质押融资（负债）', amountC: -L.pledge.loanC },
+    { label: '个人欠款（负债）', amountC: -personalDebtC },
   ];
   alloc.forEach(function (a) { a.pct = (a.amountC != null && totalC > 0) ? Math.round(a.amountC / totalC * 10000) / 100 : null; });
   var creditCapC = listed ? Math.round(equityMktC * CAP_LISTED_PARAMS.creditLinePct / 100) : 0;
   var creditApproved = !!(listed && L.creditApp && L.creditApp.expireDay >= day);
   var creditLimitC = creditApproved ? Math.min(L.creditApp.limitC, creditCapC) : null;
-  var creditLineC = creditApproved ? Math.max(0, creditLimitC - L.pledge.loanC) : 0;
+  /* 因果联动（v2.93）：质押跌破预警线，银行先收紧授信可用额一半；
+   * 跌破平仓线，可用额冻结为零。只在 creditLineC 一处出口收紧，
+   * 额度批复与质押占用照旧，不另记账、不双计；股价回升自动恢复。 */
+  var _pledgeRiskNow = _capListedPledgeRisk(st);
+  var creditRiskFactor = _pledgeRiskNow.level === 'liquid' ? 0
+    : _pledgeRiskNow.level === 'warn' ? 0.5 : 1;
+  var creditLineC = creditApproved
+    ? Math.floor(Math.max(0, creditLimitC - L.pledge.loanC) * creditRiskFactor) : 0;
   return {
     listed: listed, code: L.code || '', totalNetWorthC: totalC,
     equityValueC: equityMktC, bankC: nw.bankC, secCashC: nw.secCashC, secPosValueC: nw.posValueC,
-    trustC: trustC, otherAssetsC: otherC,
+    trustC: trustC, otherAssetsC: otherC, personalDebtC: personalDebtC, pledgeLoanC: L.pledge.loanC,
+    pledgeRisk: _pledgeRiskNow,
     holding: listed ? {
       shares: founderShares, pct: Math.round(_capListedNum(st.equityStruct.founderPct, 0) * 100) / 100,
       priceC: priceC, marketValueC: equityMktC,
@@ -104791,32 +105140,38 @@ function capFounderBank() {
     allocation: alloc,
     divTaxByYear: Object.keys(divByYear).sort().map(function (k) { return divByYear[k]; }),
     reduction: listed ? {
-      canReduce: !locked && !sens && !_capListedIsHalted(L, day),
-      reason: locked ? '限售期内不能减持，' + _capListedDateLabel(founderUnlockDay) + '解禁'
+      canReduce: day >= L.listDay && !locked && !sens && !_capListedIsHalted(L, day),
+      reason: day < L.listDay ? '还没到挂牌交易日'
+        : locked ? '限售期内不能减持，' + _capListedDateLabel(founderUnlockDay) + '解禁'
         : sens ? '正处' + sens.label + '披露前窗口期，窗口期内不能买卖本公司股票'
         : _capListedIsHalted(L, day) ? '股票停牌中' : '窗口开放',
       sensitivePeriod: sens ? sens.label : '',
       auctionQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100),
       blockQuota90dShares: Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100),
-      sold90dShares: sold90,
-      remainingAuctionShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - sold90),
-      remainingBlockShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - sold90),
+      sold90dShares: sold90, soldAuction90dShares: soldAuction90, soldBlock90dShares: soldBlock90,
+      remainingAuctionShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - soldAuction90),
+      remainingBlockShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - soldBlock90),
       plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
         day: L.reducePlan.day, dateLabel: _capListedDateLabel(L.reducePlan.day),
         sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
-        canSellNow: day >= L.reducePlan.sellFromDay } : null,
+        expireDay: L.reducePlan.expireDay, expireDateLabel: _capListedDateLabel(L.reducePlan.expireDay),
+        canSellNow: planCanSell } : null,
       preDiscloseNote: '减持计划须提前 ' + CAP_LISTED_PARAMS.reducePreDiscloseTradingDays
         + ' 个交易日预披露；集中竞价任意连续90日不超过总股本1%，大宗交易不超过2%',
     } : { canReduce: false, reason: '公司还没挂牌上市，股份不能在二级市场减持' },
     credit: {
-      approved: creditApproved, creditLineC: creditLineC,
-      limitC: creditLimitC, usedC: L.pledge.loanC,
+      approved: creditApproved, creditLineC: creditLineC, availableC: creditLineC,
+      riskFactor: creditRiskFactor,
+      limitC: creditLimitC, approvedLimitC: L.creditApp ? L.creditApp.limitC : null, usedC: L.pledge.loanC,
       capC: creditCapC,
       appliedDay: L.creditApp ? L.creditApp.day : null,
       expireDay: L.creditApp ? L.creditApp.expireDay : null,
       expireDateLabel: L.creditApp ? _capListedDateLabel(L.creditApp.expireDay) : '',
       note: !listed ? '挂牌上市后按持股市值核定授信额度'
-        : creditApproved ? '授信额度按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定并随市值浮动，已扣质押融资 ' + capMoneyC(L.pledge.loanC) + '；额度用到 ' + _capListedDateLabel(L.creditApp.expireDay)
+        : creditApproved ? '授信额度按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定并随市值浮动，已扣质押融资 ' + capMoneyC(L.pledge.loanC)
+          + (creditRiskFactor === 0 ? '；质押已跌破平仓线，银行把授信可用额冻结为零，补押或还款、股价回升后恢复'
+            : creditRiskFactor < 1 ? '；质押已跌破预警线，银行先把授信可用额收紧一半，股价回升后恢复' : '')
+          + '；额度用到 ' + _capListedDateLabel(L.creditApp.expireDay)
         : '还没批授信额度，申请后银行按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定（当前市值可核约 ' + capMoneyC(Math.max(0, creditCapC - L.pledge.loanC)) + '）',
       familyOffice: trustC > 0 ? '家族信托已设立，家族办公室可统筹信托、税务与传承安排'
         : '家族信托尚未设立，设立后由家族办公室统筹资产与传承',
@@ -104831,14 +105186,17 @@ function capFounderBank() {
       { kind: '期权激励预留', shares: optionShares, valueC: optionShares * priceC, unlockDay: null, status: '分期归属中' },
     ] : [],
     dividends: (st.accounts.founder.divTaxHist || []).slice(-12).map(function (x) {
-      return { day: x.day, amtC: x.grossC || 0, taxC: x.taxC || 0, note: x.note || '分红到账' };
+      var grossC = _capListedInt(x.grossC, 0), taxC = _capListedInt(x.taxC, 0);
+      return { day: x.day, amtC: grossC - taxC, grossC: grossC, taxC: taxC, kind: x.kind || '公司分红', note: x.note || ((x.kind === '股息' ? '持股分红' : '公司分红') + '到账（税后）') };
     }),
-    reduceWindow: listed ? { open: !locked && !sens && !_capListedIsHalted(L, day),
+    reduceWindow: listed ? { open: day >= L.listDay && !locked && !sens && !_capListedIsHalted(L, day),
       reason: locked ? '限售期内不能减持' : sens ? '披露前窗口期不能买卖' : '窗口开放',
-      quotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - sold90),
+      quotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceAuction90dPct / 100) - soldAuction90),
+      blockQuotaShares: Math.max(0, Math.round(L.sharesTotal * CAP_LISTED_PARAMS.reduceBlock90dPct / 100) - soldBlock90),
       plan: L.reducePlan ? { shares: L.reducePlan.shares, method: L.reducePlan.method,
         sellFromDay: L.reducePlan.sellFromDay, sellFromDateLabel: _capListedDateLabel(L.reducePlan.sellFromDay),
-        canSellNow: day >= L.reducePlan.sellFromDay } : null }
+        expireDay: L.reducePlan.expireDay, expireDateLabel: _capListedDateLabel(L.reducePlan.expireDay),
+        canSellNow: planCanSell } : null }
       : { open: false, reason: '还没挂牌上市', quotaShares: 0, plan: null },
     familyOffice: { trustC: trustC, note: trustC > 0 ? '家族信托已设立' : '家族信托尚未设立' },
     note: '个人资金与公司账户严格分开：分红、薪酬、股权交易所得才进个人账户',
@@ -104848,6 +105206,7 @@ function capFounderPledge(pct) {
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份质押融资要等挂牌后' };
   pct = _capListedNum(pct, 0);
+  if (capDay() < L.listDay) return { ok: false, reason: '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），股份没有市价，质押融资办不了' };
   if (!(pct > 0 && pct <= 100)) return { ok: false, reason: '质押比例要在 0–100% 之间（按创始人持股计）' };
   if (_capListedIsHalted(L, capDay())) return { ok: false, reason: '股票停牌中，质押登记先等复牌' };
   var founderShares = _capListedFounderShares(st);
@@ -104857,6 +105216,8 @@ function capFounderPledge(pct) {
     return { ok: false, reason: '累计质押不能超过创始人持股的 ' + CAP_LISTED_PARAMS.pledgeMaxOfHoldingPct
       + '%（已质押 ' + L.pledge.shares.toLocaleString() + ' 股，本次最多再质押 '
       + Math.max(0, maxShares - L.pledge.shares).toLocaleString() + ' 股）' };
+  if (L.reducePlan && founderShares - L.pledge.shares - shares < L.reducePlan.shares)
+    return { ok: false, reason: '已预披露的减持计划还要留 ' + L.reducePlan.shares.toLocaleString() + ' 股没押出去的股份，这次质押会把计划的股份押掉' };
   var priceC = _capListedLastPriceC(st);
   var loanC = Math.round(shares * priceC * CAP_LISTED_PARAMS.pledgeRate);
   if (!(loanC > 0)) return { ok: false, reason: '按当前股价算不出融资额，先等行情恢复' };
@@ -104891,13 +105252,19 @@ function capFounderReducePreclose(shares, method) {
   var sens = _capListedSensitivePeriod();
   if (sens) return { ok: false, reason: '正处' + sens.label + '披露前窗口期，窗口期内不能买卖本公司股票' };
   if (_capListedIsHalted(L, day)) return { ok: false, reason: '股票停牌中，预披露等复牌再发' };
-  if (L.reducePlan && day < L.reducePlan.sellFromDay)
-    return { ok: false, reason: '上一份减持计划已在' + _capListedDateLabel(L.reducePlan.day) + '预披露，' + _capListedDateLabel(L.reducePlan.sellFromDay) + '起才能开始卖，这段时间不能再发新计划' };
+  if (L.reducePlan)
+    return { ok: false, reason: '上一份减持计划已在' + _capListedDateLabel(L.reducePlan.day) + '预披露，'
+      + _capListedDateLabel(L.reducePlan.sellFromDay) + '起可以开始卖，计划到'
+      + _capListedDateLabel(L.reducePlan.expireDay) + '才结束；这一份没走完，不能再发新计划' };
   method = method === 'block' ? 'block' : 'auction';
   shares = Math.floor(_capListedNum(shares, 0));
   if (!(shares > 0)) return { ok: false, reason: '先填这一轮打算减多少股' };
   var sold90 = 0;
-  L.reductions.forEach(function (r) { if (day - r.day <= 90) sold90 += r.shares || 0; });
+  L.reductions.forEach(function (r) {
+    var age = day - r.day;
+    if (age < 0 || age >= 90) return;
+    if (method === 'block' ? r.method !== 'auction' : r.method !== 'block') sold90 += r.shares || 0;
+  });
   var quotaPct = method === 'block' ? CAP_LISTED_PARAMS.reduceBlock90dPct : CAP_LISTED_PARAMS.reduceAuction90dPct;
   var remain = Math.round(L.sharesTotal * quotaPct / 100) - sold90;
   if (shares > remain)
@@ -104906,24 +105273,30 @@ function capFounderReducePreclose(shares, method) {
   if (shares > freeShares)
     return { ok: false, reason: '能减的只有没押出去的股份，你现在没质押的持股是 ' + Math.max(0, freeShares).toLocaleString() + ' 股' };
   var sellFromDay = capAddTradingDays(day, CAP_LISTED_PARAMS.reducePreDiscloseTradingDays);
-  L.reducePlan = { shares: shares, method: method, day: day, sellFromDay: sellFromDay };
+  L.reducePlan = { shares: shares, method: method, day: day, sellFromDay: sellFromDay,
+    expireDay: sellFromDay + CAP_LISTED_PARAMS.reducePlanValidDays };
   capListedDisclose('减持', '行无疆控股股东减持股份预披露公告',
     '创始人计划自' + _capListedDateLabel(sellFromDay) + '起以' + (method === 'block' ? '大宗交易' : '集中竞价')
     + '方式减持不超过 ' + shares.toLocaleString() + ' 股（占总股本 '
     + Math.round(shares / L.sharesTotal * 10000) / 100 + '%），减持所得用于个人资金安排。');
   capEmit('reduce-plan');
-  return { ok: true, shares: shares, method: method, sellFromDay: sellFromDay,
+  return { ok: true, shares: shares, method: method, sellFromDay: sellFromDay, expireDay: L.reducePlan.expireDay,
     reason: '减持计划已预披露：' + _capListedDateLabel(sellFromDay) + '起可以开始卖，最多减 ' + shares.toLocaleString() + ' 股；公告一出，股价先承压' };
 }
 function capFounderCreditApply() {
   var st = capState(), L = capListedNormalize(st);
   if (!_capListedIsListed(st)) return { ok: false, reason: '公司还没挂牌上市，股份没有市价，银行没法按股价授信' };
   var day = capDay();
+  if (day < L.listDay) return { ok: false, reason: '还没到挂牌交易日（' + _capListedDateLabel(L.listDay) + '），股份没有市价，银行没法按股价授信' };
+  if (_capListedIsHalted(L, day)) return { ok: false, reason: '股票停牌中，银行先等复牌看清股价再核额度' };
   if (L.creditApp && L.creditApp.expireDay >= day)
     return { ok: false, reason: '授信额度已经批了：' + capMoneyC(L.creditApp.limitC) + '，用到 ' + _capListedDateLabel(L.creditApp.expireDay) + '，到期再续' };
   var mktC = _capListedFounderShares(st) * _capListedLastPriceC(st);
   var limitC = Math.round(mktC * CAP_LISTED_PARAMS.creditLinePct / 100);
   if (!(limitC > 0)) return { ok: false, reason: '按当前股价算不出额度，先等行情恢复' };
+  if (limitC - L.pledge.loanC <= 0)
+    return { ok: false, reason: '按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定的额度 ' + capMoneyC(limitC)
+      + ' 已被质押融资 ' + capMoneyC(L.pledge.loanC) + ' 占满，眼下批下来也用不了，先还一部分质押融资或等市值回升' };
   L.creditApp = { day: day, limitC: limitC, expireDay: day + 365 };
   try { _capLedger(st, 'founderBank', '授信批复', 0,
     '私人银行批复授信额度 ' + capMoneyC(limitC) + '（按持股市值 ' + CAP_LISTED_PARAMS.creditLinePct + '% 核定），用到 ' + _capListedDateLabel(day + 365), L.code); } catch (e) {}
@@ -105557,7 +105930,9 @@ function _lstQuoteStripHtml(status, q) {
     (code ? ' <span style="color:var(--mut);font-size:13px">（' + _lstEsc(code) + '）</span>' : '') + '</h4>' +
     (q && q.halted
       ? _lstPill('停牌中' + (q.haltReason ? '：' + q.haltReason : ''), 'red')
-      : _lstPill('正常交易中', 'green')) +
+      : q && q.tradingState && q.tradingState !== '交易中'
+        ? _lstPill(q.tradingState, 'gold')
+        : _lstPill('交易中', 'green')) +
     '<span style="flex:1"></span>' +
     '<span style="font-size:11.5px;color:var(--mut)">餐饮</span></div>';
   if (!q) {
@@ -105617,9 +105992,10 @@ function _lstHoldersHtml() {
   h += '<div style="overflow-x:auto"><table class="tbl"><tr><th>股东</th><th>持股</th>' +
     '<th>占比</th><th>增减</th></tr>' +
     rows.slice(0, 10).map(function (r, i) {
-      var chg = _lstNum(r && r.chgShares);
+      var chg = _lstNum(r && (r.changeShares != null ? r.changeShares : r.chgShares));
       return '<tr><td>' + (i + 1) + '. ' + _lstEsc((r && r.name) || '—') +
-        ((r && r.kind) ? '<br><small style="color:var(--mut)">' + _lstEsc(r.kind) + '</small>' : '') +
+        ((r && r.kind) ? '<br><small style="color:var(--mut)">' + _lstEsc(r.kind)
+          + ((r && r.lockNote) ? ' · ' + _lstEsc(r.lockNote) : '') + '</small>' : '') +
         '</td><td style="white-space:nowrap">' + _lstShares(r && r.shares) +
         '</td><td style="white-space:nowrap">' + _lstPct(r && r.pct) +
         '</td><td style="white-space:nowrap;color:' + _lstChgColor(chg) + ';font-weight:700">' +
@@ -105652,10 +106028,11 @@ function _lstFlowHtml() {
         _lstSignedMoneyC(c) + '</span>');
     };
     h += flowKv('今日主力净流入', f.mainNetC) +
-      flowKv('超大单净流入', f.superNetC) +
-      flowKv('大单净流入', f.bigNetC) +
-      _lstKv('融资余额', _lstMoneyC(f.marginC)) +
-      _lstKv('融券余额', _lstMoneyC(f.shortC));
+      flowKv('超大单净流入', f.superLargeNetC) +
+      flowKv('大单净流入', f.largeNetC) +
+      flowKv('中单净流入', f.mediumNetC) +
+      flowKv('小单净流入', f.smallNetC) +
+      (f.note ? '<div style="font-size:11.5px;color:var(--mut);line-height:1.7">' + _lstEsc(f.note) + '</div>' : '');
   } else {
     h += _lstEmpty('今天的资金进出还没送到，稍后再看。');
   }
@@ -105668,10 +106045,10 @@ function _lstFlowHtml() {
         'border-bottom:1px solid rgba(255,255,255,.06)">' +
         '<span style="color:var(--mut)">' + _lstDate(t && t.day) + '</span> ' +
         _lstPriceC(t && t.priceC) + ' 元 × ' + _lstShares(t && t.qty) +
-        '，共 ' + _lstMoneyC(t && t.amtC) +
-        (_lstNum(t && t.discountPct) != null
-          ? '（' + (_lstNum(t.discountPct) >= 0 ? '折价 ' : '溢价 ') +
-            Math.abs(_lstNum(t.discountPct)).toFixed(2) + '%）' : '') +
+        '，共 ' + _lstMoneyC(t && (t.amountC != null ? t.amountC : t.amtC)) +
+        (_lstNum(t && t.premiumPct) != null
+          ? '（' + (_lstNum(t.premiumPct) >= 0 ? '溢价 ' : '折价 ') +
+            Math.abs(_lstNum(t.premiumPct)).toFixed(2) + '%）' : '') +
         '<br><small style="color:var(--mut)">买方 ' + _lstEsc((t && t.buyer) || '—') +
         ' · 卖方 ' + _lstEsc((t && t.seller) || '—') + '</small></div>';
     }).join('');
@@ -105830,8 +106207,8 @@ function _lstHoldingsHtml(bank) {
     return h + _lstEmpty('持股明细还没送到，稍后再看。') + '</div>';
   var totalShares = 0;
   rows.forEach(function (r) { totalShares += _lstNum(r && r.shares) || 0; });
-  h += '<div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">手里一共 ' +
-    _lstShares(totalShares) + '，锁定期内的股份卖不了，也转不出去。</div>' +
+  h += '<div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">下表合计 ' +
+    _lstShares(totalShares) + '（含员工持股平台与期权预留，不全是创始人本人的），锁定期内的股份卖不了，也转不出去。</div>' +
     '<div style="overflow-x:auto"><table class="tbl"><tr><th>股份</th><th>数量</th>' +
     '<th>市值</th><th>解禁</th><th>状态</th></tr>' +
     rows.map(function (r) {
@@ -105843,32 +106220,33 @@ function _lstHoldingsHtml(bank) {
         '<td style="white-space:nowrap">' + _lstShares(r && r.shares) + '</td>' +
         '<td style="white-space:nowrap">' + _lstMoneyC(r && r.valueC) + '</td>' +
         '<td style="white-space:nowrap">' +
-        (unlock == null || unlock <= 0 ? '已解禁' : _lstDateFull(unlock)) + '</td>' +
+        (unlock == null || unlock <= 0
+          ? (/可交易|已解禁/.test(statusTxt) ? '已解禁' : '—') : _lstDateFull(unlock)) + '</td>' +
         '<td>' + (statusTxt ? _lstPill(statusTxt, tone) : '—') + '</td></tr>';
     }).join('') + '</table></div></div>';
   return h;
 }
 function _lstAllocationHtml(bank) {
   var rows = (Array.isArray(bank.allocation) ? bank.allocation : [])
-    .filter(function (r) { return r && _lstNum(r.amtC) != null; });
+    .filter(function (r) { return r && _lstNum((r.amountC != null ? r.amountC : r.amtC)) != null; });
   var h = '<div class="miniCard glass" style="flex:1 1 360px;min-width:300px">' +
     '<h4>私人银行资产配置</h4>';
   if (!rows.length)
     return h + _lstEmpty('资产配置的明细还没送到，稍后再看。') + '</div>';
   var total = 0;
-  rows.forEach(function (r) { total += Math.abs(_lstNum(r.amtC) || 0); });
+  rows.forEach(function (r) { total += Math.abs(_lstNum((r.amountC != null ? r.amountC : r.amtC)) || 0); });
   h += '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">' +
     '<canvas id="lstAllocCanvas" style="display:block;width:190px;height:190px;flex:0 0 auto"></canvas>' +
     '<div style="flex:1;min-width:200px">' +
     rows.map(function (r, i) {
       var pct = _lstNum(r.pct);
-      if (pct == null && total > 0) pct = Math.abs(_lstNum(r.amtC) || 0) / total * 100;
+      if (pct == null && total > 0) pct = Math.abs(_lstNum((r.amountC != null ? r.amountC : r.amtC)) || 0) / total * 100;
       return '<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0;' +
         'border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px">' +
         '<span style="width:10px;height:10px;border-radius:50%;flex:0 0 auto;align-self:center;' +
         'background:' + _LST_ALLOC_COLORS[i % _LST_ALLOC_COLORS.length] + '"></span>' +
-        '<span style="flex:1">' + _lstEsc(r.name || '其他') + '</span>' +
-        '<b style="font-variant-numeric:tabular-nums">' + _lstMoneyC(r.amtC) + '</b>' +
+        '<span style="flex:1">' + _lstEsc(r.label || r.name || '其他') + ((r.note) ? '（' + _lstEsc(r.note) + '）' : '') + '</span>' +
+        '<b style="font-variant-numeric:tabular-nums">' + _lstMoneyC((r.amountC != null ? r.amountC : r.amtC)) + '</b>' +
         '<span style="color:var(--mut);min-width:52px;text-align:right">' +
         _lstPct(pct) + '</span></div>';
     }).join('') +
@@ -105881,9 +106259,9 @@ function _lstDrawAllocation(body, bank) {
   var canvas = _lstQ(body, '#lstAllocCanvas');
   if (!canvas) return;
   var rows = (Array.isArray(bank.allocation) ? bank.allocation : [])
-    .filter(function (r) { return r && (_lstNum(r.amtC) || 0) > 0; });
+    .filter(function (r) { return r && (_lstNum((r.amountC != null ? r.amountC : r.amtC)) || 0) > 0; });
   var total = 0;
-  rows.forEach(function (r) { total += _lstNum(r.amtC) || 0; });
+  rows.forEach(function (r) { total += _lstNum((r.amountC != null ? r.amountC : r.amtC)) || 0; });
   var setup = _lstSetupCanvas(canvas, 190);
   if (!setup) return;
   var ctx = setup.ctx, W = setup.w, H = setup.h;
@@ -105899,7 +106277,7 @@ function _lstDrawAllocation(body, bank) {
   }
   var angle = -Math.PI / 2;
   rows.forEach(function (r, i) {
-    var sweep = (_lstNum(r.amtC) || 0) / total * Math.PI * 2;
+    var sweep = (_lstNum((r.amountC != null ? r.amountC : r.amtC)) || 0) / total * Math.PI * 2;
     /* 间隙不能超过本段弧长，否则小份额段会反向画满整圈 */
     var gap = rows.length > 1 ? Math.min(0.015, sweep * 0.2) : 0;
     ctx.beginPath();
@@ -105911,7 +106289,7 @@ function _lstDrawAllocation(body, bank) {
     angle += sweep;
   });
   ctx.fillStyle = _LST_MUT; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('配置总额', cx, cy - 4);
+  ctx.fillText('资产合计', cx, cy - 4);
   ctx.fillStyle = _LST_GOLD; ctx.font = 'bold 15px sans-serif';
   ctx.fillText(_lstMoneyC(total), cx, cy + 16);
   ctx.textAlign = 'left';
@@ -105926,16 +106304,16 @@ function _lstDividendsHtml(bank) {
   }
   var sumAmt = 0, sumTax = 0;
   rows.forEach(function (r) {
-    sumAmt += _lstNum(r && r.amtC) || 0;
+    sumAmt += _lstNum(r && (r.amountC != null ? r.amountC : r.amtC)) || 0;
     sumTax += _lstNum(r && r.taxC) || 0;
   });
-  h += _lstKv('累计到账分红', _lstMoneyC(sumAmt)) +
+  h += _lstKv('累计到账分红（税后）', _lstMoneyC(sumAmt)) +
     _lstKv('累计已缴税', _lstMoneyC(sumTax)) +
     rows.slice().reverse().slice(0, 6).map(function (r) {
       return '<div style="font-size:12.5px;line-height:1.7;padding:5px 0;' +
         'border-bottom:1px solid rgba(255,255,255,.06)">' +
         '<span style="color:var(--mut)">' + _lstDate(r && r.day) + '</span> ' +
-        '到账 <b>' + _lstMoneyC(r && r.amtC) + '</b>' +
+        '到账 <b>' + _lstMoneyC(r && (r.amountC != null ? r.amountC : r.amtC)) + '</b>' +
         (_lstNum(r && r.taxC) ? '，已扣税 ' + _lstMoneyC(r.taxC) : '') +
         ((r && r.note) ? '<br><small style="color:var(--mut)">' + _lstEsc(r.note) +
           '</small>' : '') + '</div>';
@@ -105954,9 +106332,11 @@ function _lstReduceHtml(bank) {
       ? '<span style="color:#7BC98F">窗口开着</span>'
       : '<span style="color:#FF9D9D">窗口关着</span>') +
     (w.reason ? '<div style="font-size:12.5px;line-height:1.8">' + _lstEsc(w.reason) + '</div>' : '') +
-    (quota != null ? _lstKv('这一轮最多能减', _lstShares(quota)) : '') +
+    (quota != null ? _lstKv('集中竞价90日最多能减', _lstShares(quota)) : '') +
+    (_lstNum(w.blockQuotaShares) != null ? _lstKv('大宗交易90日最多能减', _lstShares(w.blockQuotaShares)) : '') +
     (w.plan ? _lstKv('已预披露的计划', _lstShares(w.plan.shares) + '，' +
-      (w.plan.canSellNow ? '已经可以开始卖' : w.plan.sellFromDateLabel + '起可以开始卖')) : '') +
+      (w.plan.canSellNow ? '已经可以开始卖' : w.plan.sellFromDateLabel + '起可以开始卖')
+      + (w.plan.expireDateLabel ? '，计划到' + w.plan.expireDateLabel + '结束' : '')) : '') +
     '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
     '减持要提前 15 个交易日公开披露计划，披露了才能卖；卖多少、什么价卖，' +
     '市场都看着，减得急了股价先跌给你看。</div>' +
@@ -105997,12 +106377,21 @@ function _lstFamilyOfficeRows(fo) {
 function _lstCreditHtml(bank) {
   var credit = bank.credit || {};
   var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
+  var _pr = bank.pledgeRisk || {};
+  var _prBadge = _pr.level === 'liquid'
+      ? '<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:rgba(255,90,90,.18);color:#FF9D9D;border:1px solid rgba(255,90,90,.45)">质押平仓风险 · 授信冻结</span>'
+    : _pr.level === 'warn'
+      ? '<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:rgba(255,190,80,.16);color:#FFCF87;border:1px solid rgba(255,190,80,.45)">质押预警 · 授信收紧一半</span>'
+    : _pr.level === 'safe'
+      ? '<span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:rgba(90,200,140,.14);color:#8FE3B0;border:1px solid rgba(90,200,140,.4)">质押安全</span>'
+      : '';
   var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
-    '<h4>授信与家族办公室</h4>';
+    '<h4>授信与家族办公室</h4>' +
+    (_prBadge ? '<div style="margin:2px 0 8px">' + _prBadge + '</div>' : '');
   if (limit != null && credit.approved) {
     h += _lstKv('私人银行授信额度', _lstMoneyC(limit)) +
       _lstKv('质押融资占用', _lstMoneyC(used || 0)) +
-      _lstKv('还能用', _lstMoneyC(Math.max(0, limit - (used || 0)))) +
+      _lstKv('还能用', _lstMoneyC(_lstNum(credit.creditLineC) != null ? credit.creditLineC : Math.max(0, limit - (used || 0)))) +
       (credit.expireDateLabel ? _lstKv('额度用到', credit.expireDateLabel) : '');
   } else {
     h += _lstEmpty('私人银行还没给你批授信额度，申请之后银行会看你的持股与身家再定。' +
@@ -106016,12 +106405,15 @@ function _lstCreditHtml(bank) {
     '<h4 style="margin-top:14px">股权质押</h4>' +
     '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
     '把股份押给银行换一笔钱，押出去的股份锁着动不了；股价跌得太狠，' +
-    '银行会让你补押或提前还款，补不上可能被强制处置。</div>' +
+    '银行会让你补押或提前还款，补不上可能被强制处置。' +
+    ((bank.pledgeRisk && bank.pledgeRisk.note && bank.pledgeRisk.level !== 'none')
+      ? '<br><b style="color:' + (bank.pledgeRisk.level === 'safe' ? 'var(--mut)' : '#FF9D9D') + '">'
+        + _lstEsc(bank.pledgeRisk.note) + '</b>' : '') + '</div>' +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
-    '<label style="font-size:12.5px;font-weight:700">质押率调到 ' +
+    '<label style="font-size:12.5px;font-weight:700">再质押持股的 ' +
     '<input id="lstPledgePct" type="number" min="0" max="80" step="1" placeholder="如 10" ' +
     'style="width:76px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
-    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> %</label>' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> %（累计不超过持股一半）</label>' +
     '<button class="actBtn" id="lstPledgeBtn" style="min-height:44px">办理质押</button></div>' +
     '<div id="lstCreditMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
   return h;
@@ -106151,10 +106543,10 @@ function capRenderFounderBank(body, st, el, B, d) {
       var pct = inp ? parseFloat(inp.value) : NaN;
       var msg = _lstQ(body, '#lstCreditMsg');
       if (!isFinite(pct) || pct < 0) {
-        if (msg) { msg.textContent = '先填一个质押率，如 10 表示押出一成股份。'; msg.style.color = '#FF9D9D'; }
+        if (msg) { msg.textContent = '先填再质押的比例，如 10 表示再押出持股的一成。'; msg.style.color = '#FF9D9D'; }
         return;
       }
-      if (!_lstConfirm('把股权质押率调到 ' + pct + '%？\n押出去的股份锁着动不了，' +
+      if (!_lstConfirm('再质押持股的 ' + pct + '%？\n这是新押一笔，累计质押不超过持股一半；押出去的股份锁着动不了，' +
         '股价大跌时银行会让你补押或提前还款。')) return;
       var r = null;
       if (typeof capFounderPledge === 'function') {
@@ -106897,6 +107289,11 @@ function _fdrConsumeMajor(amountYuan) {
 function fdrSellEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要卖多少个百分点，先写清楚' };
+  /* 上市后股份在市场上交易：限售、窗口期、预披露与90日额度都得走减持那条路，
+   * 不能再按未上市估值私下卖给早期投资人绕过去。 */
+  var _capListed = _fdrCapRead();
+  if (_capListed && _capListed.listed && _capListed.listed.listed && _capListed.listed.code)
+    return { ok: false, reason: '公司已经挂牌上市，股份要卖只能走减持：限售期满、避开披露窗口期、提前15个交易日预披露，再在90日额度内卖，不能私下转让' };
   var founderPct = _fdrFounderPct();
   if (founderPct - pct < FDR_PARAMS.equityKeepPct) {
     return { ok: false, reason: '卖完只剩 ' + (Math.round((founderPct - pct) * 100) / 100) + '%，低于 51% 就保不住控股了，最多能卖 ' + (Math.round((founderPct - FDR_PARAMS.equityKeepPct) * 100) / 100) + ' 个百分点' };
@@ -109023,6 +109420,12 @@ function _fdr2ConsumeMajor(amountYuan) {
 function fdr2TransferFamilyEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要转多少个百分点到家族名下，先写清楚' };
+  /* 上市后发起人股在限售与披露规矩之下，家族间划转也得等解禁并公告，
+   * 不能在限售期内把股份划走（押出去的股份更动不了）。 */
+  var _capListed = null;
+  try { _capListed = (typeof _fdrCapRead === 'function') ? _fdrCapRead() : null; } catch (e) {}
+  if (_capListed && _capListed.listed && _capListed.listed.listed && _capListed.listed.code)
+    return { ok: false, reason: '公司已经挂牌上市，发起人股还在限售与披露规矩之下，家族间划转也要等解禁并公告，眼下划不了' };
   var founderPct = _fdrFounderPct();
   var familyPct = _fdr2FamilyPct();
   if (pct > founderPct) return { ok: false, reason: '你名下只有 ' + founderPct + '%，转不出 ' + pct + ' 个百分点' };
@@ -144838,7 +145241,7 @@ function _d3Emit(store) {
   try { if (typeof GAME !== 'undefined' && GAME && GAME.emit) GAME.emit('stores', { type: 'decor3d', storeId: store && store.id }); } catch (e) {}
 }
 function _d3NewUid(items) {
-  var taken = {};
+  var taken = Object.create(null);
   (items || []).forEach(function (it) { if (it && it.uid != null) taken[String(it.uid)] = true; });
   var uid;
   do {
@@ -144849,8 +145252,29 @@ function _d3NewUid(items) {
 }
 function _d3CloneItems(items) {
   return (items || []).map(function (it) {
+    if (!it || typeof it !== 'object') return it;
     return { uid: it.uid, id: it.id, x: it.x, z: it.z, rot: it.rot || 0 };
   });
+}
+/* 认门店表里的真店（v2.93 A1）：传进来的对象只认 id，面积/状态/
+ * 已付造价一律读真店那份；表里没有这家店就不办，不给不存在的店
+ * 真扣钱挂摆法。门店表还没建起来时（独立测算）才认对象本身。 */
+function _d3ResolveStore(store) {
+  if (!store || typeof store !== 'object') return null;
+  var list = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.stores &&
+        Array.isArray(GAME.state.stores.list)) list = GAME.state.stores.list;
+  } catch (e) {}
+  if (!list || !list.length) return store;
+  if (store.id == null) return null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && String(list[i].id) === String(store.id)) return list[i];
+  }
+  return null;
+}
+function _d3Closed(store) {
+  return !!(store && (store.status === '已关店' || store.status === '已关闭'));
 }
 /* 一件家具实际占的格子尺寸：rot 90/270 时宽深互换。 */
 function _d3Foot(item) {
@@ -144948,13 +145372,20 @@ function decor3dMetrics(items, store) {
   var occ = [], x, z, i;
   for (z = 0; z < DECOR3D_ROWS; z++) { occ.push([]); for (x = 0; x < DECOR3D_COLS; x++) occ[z].push(false); }
   var occCells = 0;
-  for (i = 0; i < list.length; i++) {
+  /* 测算有界（v2.93 A10）：超量输入只算前 1000 件；没落在格子上、
+   * 朝向不对、摆到店外的坏件不计价不计座，与校验同一口径。 */
+  for (i = 0; i < list.length && i < 1000; i++) {
     var it = list[i], c = it && _d3ById[it.id];
     if (!c) continue;
+    var rot = (it.rot == null) ? 0 : it.rot;
+    if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) continue;
+    if (typeof it.x !== 'number' || typeof it.z !== 'number' ||
+        Math.floor(it.x) !== it.x || Math.floor(it.z) !== it.z) continue;
+    var f = _d3Foot(it);
+    if (it.x < 0 || it.z < 0 || it.x + f.w > DECOR3D_COLS || it.z + f.d > DECOR3D_ROWS) continue;
     cost += c.price;
     seats += c.seats;
     comfortSum += c.comfort;
-    var f = _d3Foot(it);
     for (var dz = 0; dz < f.d; dz++) {
       for (var dx = 0; dx < f.w; dx++) {
         var cx = it.x + dx, cz = it.z + dz;
@@ -145052,19 +145483,42 @@ function decor3dMetrics(items, store) {
  * 预检全过才动钱：摆法合法 → 整店造价不超预算限额 → 差额不超过账上现金。
  * charged = max(0, 整店造价 − 上次已付造价)，真扣现金；摆得比上次便宜
  * 不退钱。失败零副作用：不扣钱、不改店。 */
+var _d3ApplyGuard = Object.create(null);
 function decor3dApply(store, items) {
-  if (!store || typeof store !== 'object') {
+  var real = _d3ResolveStore(store);
+  if (!real) {
     return { ok: false, reason: '没找到这家店，请回门店列表重新进来。' };
   }
-  var v = decor3dValidate(items);
+  if (_d3Closed(real)) {
+    return { ok: false, reason: '这家店已经关了，店堂不用再摆，先回门店列表看看还在营业的店。' };
+  }
+  /* 防重入（v2.93 A4）：扣钱会同步发账目消息，消息里再点同一家店
+   * 不能双扣；这一笔落定前同店再应用直接拦下。 */
+  var key = 's:' + String(real.id);
+  if (_d3ApplyGuard[key]) {
+    return { ok: false, reason: '这家店的装修正在应用，等这一笔落定再点。' };
+  }
+  _d3ApplyGuard[key] = true;
+  try {
+    return _d3ApplyInner(real, items);
+  } finally {
+    delete _d3ApplyGuard[key];
+  }
+}
+function _d3ApplyInner(store, items) {
+  /* 先把摆法抄一份再测算扣款：扣款消息里改原数组，混不进店里。 */
+  var savedItems = Array.isArray(items) ? _d3CloneItems(items) : items;
+  var v = decor3dValidate(savedItems);
   if (!v.ok) return { ok: false, reason: v.reason };
-  var metrics = decor3dMetrics(items, store);
+  var metrics = decor3dMetrics(savedItems, store);
   if (metrics.cost > metrics.budgetLimit) {
     return { ok: false, reason: '这套摆法造价 ' + _d3Money(metrics.cost) + '，超过这家店 ' +
       _d3Money(metrics.budgetLimit) + ' 的装修预算，先撤掉几件贵的再应用。' };
   }
+  /* 已付造价按整数认、封顶预算限额：小数/负数/天价坏数不造差额。 */
   var prevCost = (store.decor3d && typeof store.decor3d.appliedCost === 'number' &&
-    isFinite(store.decor3d.appliedCost)) ? Math.max(0, store.decor3d.appliedCost) : 0;
+    isFinite(store.decor3d.appliedCost))
+    ? Math.min(Math.max(0, Math.round(store.decor3d.appliedCost)), metrics.budgetLimit) : 0;
   var charged = Math.max(0, metrics.cost - prevCost);
   if (charged > 0) {
     var cash = _d3CashInfo();
@@ -145083,8 +145537,10 @@ function decor3dApply(store, items) {
       return { ok: false, reason: '账上现金不够补这次的 ' + _d3Money(charged) + '，摆法还没应用，店里照旧营业。' };
     }
   }
-  var savedItems = _d3CloneItems(items);
-  savedItems.forEach(function (it) { if (it.uid == null) it.uid = _d3NewUid(savedItems); });
+  savedItems.forEach(function (it) {
+    if (it.uid == null || (typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+        (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _d3NewUid(savedItems);
+  });
   store.decor3d = {
     items: savedItems,
     appliedCost: metrics.cost,
@@ -145102,13 +145558,15 @@ function decor3dApply(store, items) {
   return { ok: true, charged: charged, metrics: metrics };
 }
 
-/* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按快照钳 0.92–1.10。 */
+/* 来客系数唯一出口：没应用过摆法的店恒 1；应用过的按店里真摆法
+ * 现算并钳 0.92–1.10（v2.93 A8：不认存档里的旧快照，摆法本身
+ * 不合法时回 1，等进店清洗后再算）。 */
 function decor3dTrafficFactor(store) {
-  if (!store || !store.decor3d || typeof store.decor3d !== 'object') return 1;
-  var m = store.decor3d.metrics;
-  var tf = (m && typeof m.trafficFactor === 'number' && isFinite(m.trafficFactor))
-    ? m.trafficFactor
-    : decor3dMetrics(store.decor3d.items, store).trafficFactor;
+  var real = _d3ResolveStore(store);
+  if (!real || !real.decor3d || typeof real.decor3d !== 'object') return 1;
+  if (!Array.isArray(real.decor3d.items)) return 1;
+  if (!decor3dValidate(real.decor3d.items).ok) return 1;
+  var tf = decor3dMetrics(real.decor3d.items, real).trafficFactor;
   return _d3Clamp(tf, DECOR3D_PARAMS.trafficMin, DECOR3D_PARAMS.trafficMax);
 }
 
@@ -145123,14 +145581,23 @@ function decor3dEnsure(store) {
     return store;
   }
   var d = store.decor3d;
-  var raw = Array.isArray(d.items) ? d.items : [];
-  var clean = [], uids = {};
-  for (var i = 0; i < raw.length; i++) {
+  /* 摆法本身读不出来（不是一列家具）整段丢弃回未应用，不拿坏档
+   * 罚来客、也不留一笔说不清的已付造价。 */
+  if (!Array.isArray(d.items)) {
+    delete store.decor3d;
+    return store;
+  }
+  var raw = d.items;
+  var clean = [], uids = Object.create(null);
+  /* 清洗有界（v2.93 A6）：最多扫 2000 件，店堂摆满就停。 */
+  for (var i = 0; i < raw.length && i < 2000 && clean.length < DECOR3D_COLS * DECOR3D_ROWS; i++) {
     var it = raw[i];
     if (!it || typeof it !== 'object' || !_d3ById[it.id]) continue;
     var rot = (it.rot === 90 || it.rot === 180 || it.rot === 270) ? it.rot : 0;
+    var uidOk = (typeof it.uid === 'string' && it.uid.length <= 64) ||
+      (typeof it.uid === 'number' && isFinite(it.uid));
     var cand = {
-      uid: (it.uid != null && !uids[String(it.uid)]) ? it.uid : _d3NewUid(clean),
+      uid: (uidOk && !uids[String(it.uid)]) ? it.uid : _d3NewUid(clean),
       id: it.id,
       x: Math.floor(_d3Num(it.x, -99)),
       z: Math.floor(_d3Num(it.z, -99)),
@@ -145142,13 +145609,18 @@ function decor3dEnsure(store) {
   }
   var metrics = decor3dMetrics(clean, store);
   var appliedCost = _d3Num(d.appliedCost, NaN);
+  /* 只留摆法/已付造价/测算/应用日子四样，坏档塞的杂字段不进存档。 */
+  Object.keys(d).forEach(function (k) {
+    if (k !== 'items' && k !== 'appliedCost' && k !== 'metrics' && k !== 'appliedDay') delete d[k];
+  });
   d.items = clean;
-  /* 已付造价认原数（摆便宜了不退钱），但封顶到预算限额，坏档写出天价也不占便宜 */
+  /* 已付造价认原数（摆便宜了不退钱），按整数封顶到预算限额，
+   * 坏档写出天价也不占便宜；负数/读不出按当前摆法造价对齐。 */
   d.appliedCost = (isFinite(appliedCost) && appliedCost >= 0)
-    ? Math.min(appliedCost, Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
+    ? Math.min(Math.round(appliedCost), Math.max(metrics.cost, metrics.budgetLimit)) : metrics.cost;
   d.metrics = metrics;
   d.appliedDay = (typeof d.appliedDay === 'number' && isFinite(d.appliedDay) && d.appliedDay > 0)
-    ? Math.floor(d.appliedDay) : _d3Day();
+    ? Math.min(Math.floor(d.appliedDay), 36500) : _d3Day();
   return store;
 }
 
@@ -145163,18 +145635,43 @@ function _d3Templates() {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.state) {
       if (!Array.isArray(GAME.state.decorTemplates)) GAME.state.decorTemplates = [];
-      return GAME.state.decorTemplates;
+      /* 模板清洗（v2.93 A7）：最多留 12 套，摆不进店堂的坏模板丢弃，
+       * 名字截到 24 字，杂字段不进存档；最多扫 100 条防坏档拖慢。 */
+      var raw = GAME.state.decorTemplates, clean = [];
+      for (var i = 0; i < raw.length && i < 100 && clean.length < DECOR3D_PARAMS.templateCap; i++) {
+        var t = raw[i];
+        if (!t || typeof t !== 'object' || !Array.isArray(t.items)) continue;
+        if (!decor3dValidate(t.items).ok) continue;
+        var items = _d3CloneItems(t.items);
+        items.forEach(function (it) {
+          if ((typeof it.uid !== 'string' && typeof it.uid !== 'number') ||
+              (typeof it.uid === 'string' && it.uid.length > 64)) it.uid = _d3NewUid(items);
+        });
+        clean.push({
+          name: (typeof t.name === 'string' && t.name.trim())
+            ? t.name.trim().slice(0, 24) : ('模板' + (clean.length + 1)),
+          items: items,
+          savedDay: (typeof t.savedDay === 'number' && isFinite(t.savedDay) && t.savedDay > 0)
+            ? Math.min(Math.floor(t.savedDay), 36500) : _d3Day(),
+        });
+      }
+      GAME.state.decorTemplates = clean;
+      return clean;
     }
   } catch (e) {}
   return null;
 }
 
 function openDecor3D(store) {
-  if (!store || typeof store !== 'object') return false;
-  if (typeof document === 'undefined') return false;
+  var real = _d3ResolveStore(store);
+  if (!real || _d3Closed(real)) return false;
+  store = real;
+  if (typeof document === 'undefined' || !document.body) return false;
   decor3dEnsure(store);
   var old = document.getElementById('decor3dRoot');
-  if (old) { if (old._d3Close) old._d3Close(); else old.remove(); }
+  if (old) {
+    try { if (old._d3Close) old._d3Close(); else old.remove(); } catch (e) {}
+  }
 
   var S = {
     store: store,
@@ -145244,7 +145741,8 @@ function openDecor3D(store) {
     '<div class="d3-top">' +
       '<div class="d3-title">门店管理 · 3D门店装修与动线布局 · ' + _d3Esc(store.name || '门店') + '</div>' +
       '<span class="d3-store">' + _d3Esc(store.name || '门店') +
-        (store.area ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
+        ((typeof store.area === 'number' && isFinite(store.area) && store.area > 0)
+          ? '（' + Math.round(store.area) + '㎡）' : '') + '</span>' +
       '<div class="d3-tools">' +
         '<button class="d3-btn" data-act="iso">等轴视角</button>' +
         '<button class="d3-btn" data-act="top">俯视动线</button>' +
@@ -145530,8 +146028,12 @@ function openDecor3D(store) {
     S.closed = true;
     document.removeEventListener('keydown', onKey);
     if (toastTimer) clearTimeout(toastTimer);
-    if (sceneApi) sceneApi.dispose();
-    if (root.parentNode) root.parentNode.removeChild(root);
+    try {
+      if (sceneApi) sceneApi.dispose();
+    } finally {
+      sceneApi = null;
+      if (root.parentNode) root.parentNode.removeChild(root);
+    }
   }
   root._d3Close = closeDecor;
 
@@ -145769,6 +146271,8 @@ function _d3BuildScene(THREE, stage, S, hooks) {
             }
             return g;
           }
+          /* 没用上的样子当场放掉，免得每次重摆都漏一份。 */
+          if (g && g.isObject3D) disposeObj(g);
         } catch (e) {}
       }
     }
@@ -146068,11 +146572,15 @@ function _d3BuildScene(THREE, stage, S, hooks) {
       window.removeEventListener('resize', resize);
       clearGroup(furniture);
       clearGroup(heatGroup);
-      if (selBox) disposeObj(selBox);
-      if (ghost) disposeObj(ghost);
+      if (selBox) { scene.remove(selBox); disposeObj(selBox); selBox = null; }
+      if (ghost) { scene.remove(ghost); disposeObj(ghost); ghost = null; }
       disposeObj(room);
       disposeObj(grid);
+      /* 灯光的阴影贴图与画布上下文一并放掉（v2.93 A11）：
+       * 反复进出装修不攒着占地方，关了就真停。 */
+      if (sun.shadow && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
       renderer.dispose();
+      try { if (renderer.forceContextLoss) renderer.forceContextLoss(); } catch (e) {}
       if (el.parentNode) el.parentNode.removeChild(el);
     },
   };

@@ -71,7 +71,7 @@ test('门店数漂移：锚点日为 0、确定性、有界、每天最多 ±2',
     const prev = ev(g, `cityCompetitorNet(${day - 1})`);
     return Math.abs(net) <= 600 && Math.abs(net - prev) <= 2;
   }), { numRuns: 40 });
-  expect(ev(g, `cityStoreCount(214)`)).toBe(188988); // 186000×1.008²
+  expect(ev(g, `cityStoreCount(214)`)).toBe(192036); // 189000×1.008²
 });
 
 test('份额计算：今日营收 ÷ 同一时段全市消费，零营收为 0', () => {
@@ -216,7 +216,7 @@ test('面板聚合值：真实数进、旧数出，GAME.sel 薄代理一致', ()
   expect(v.gdp).toBe(3103250000000);
   expect(v.mktDay).toBeCloseTo(1e11 * Math.pow(1.021, 2) / 365 * 0.684, 0); // 第 214 天系数 0.684
   expect(v.mktDay).not.toBeCloseTo(51200000000, -9); // 不是旧的 ¥512 亿
-  expect(v.stores).toBe(188988); // 不是旧的 12.8 万家
+  expect(v.stores).toBe(192036); // 不是旧的 12.8 万家
   expect(v.districts.length).toBe(5);
   expect(v.curve.hours.length).toBe(24);
   expect(v.categories.length).toBe(8);
@@ -236,8 +236,8 @@ test('面板聚合值：真实数进、旧数出，GAME.sel 薄代理一致', ()
   expect(ev(g, `GAME.sel.cityFacts().year`)).toBe(2024);
 });
 
-test('数据口径：门店数 18.6 万家是产业报告数（非政府统计），登记主体 24.8 万家是商务局口径', () => {
-  expect(ev(g, `CITY_REAL.cateringStores`)).toBe(186000);
+test('数据口径：门店数 18.9 万家是产业报告数（非政府统计），登记主体 24.8 万家是商务局口径', () => {
+  expect(ev(g, `CITY_REAL.cateringStores`)).toBe(189000);
   expect(ev(g, `CITY_REAL.storeSource`)).toContain('2024年广州国际美食餐饮产业大数据报告');
   expect(ev(g, `CITY_REAL.storeSource`)).toContain('2024年上半年在营');
   expect(ev(g, `CITY_REAL.cateringEntities`)).toBe(248000);

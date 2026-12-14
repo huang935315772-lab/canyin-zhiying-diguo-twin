@@ -68,10 +68,20 @@ var MAPTABS = (function () {
     var k = _cityKey(city) || '广州';
     return CITY_CENTER[k] || CITY_CENTER['广州'];
   }
+  function _validCenter(c) {
+    return Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]) &&
+      Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90 ? [c[0], c[1]] : null;
+  }
   function _districts(city) {
     var k = _cityKey(city) || '广州';
     try {
-      if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY && CITY_DISTRICTS_BY_CITY[k]) return CITY_DISTRICTS_BY_CITY[k];
+      if (typeof CITY_DISTRICTS_BY_CITY !== 'undefined' && CITY_DISTRICTS_BY_CITY &&
+          Array.isArray(CITY_DISTRICTS_BY_CITY[k])) {
+        /* 坏条目（非对象/没名字）跳过，不让一颗坏 tab 拖崩整排 */
+        return CITY_DISTRICTS_BY_CITY[k].filter(function (d) {
+          return d && typeof d === 'object' && d.id != null && d.name != null;
+        });
+      }
     } catch (e) {}
     return [];
   }
@@ -86,7 +96,7 @@ var MAPTABS = (function () {
       var d = dists[i];
       tabs.push({
         id: d.id, label: d.name,
-        center: (d.center && isFinite(d.center[0]) && isFinite(d.center[1])) ? d.center : cc,
+        center: _validCenter(d.center) || cc,
         zoom: (k === '广州') ? (GZ_ZOOM[d.id] || 12.4) : 13.2,
         trade: (k === '广州') ? (d.trade || null) : null,
       });
@@ -100,10 +110,11 @@ var MAPTABS = (function () {
     return TRADES_GZ[trade] || null;
   }
   function _tradeCenter(name, city, center) {
-    if (center && isFinite(center[0]) && isFinite(center[1])) return center;
+    var vc = _validCenter(center);
+    if (vc) return vc;
     var dists = _districts(city);
     for (var i = 0; i < dists.length; i++) {
-      if (dists[i].trade === name && dists[i].center) return dists[i].center;
+      if (dists[i].trade === name && _validCenter(dists[i].center)) return _validCenter(dists[i].center);
     }
     if (name === '科学城商圈') return [113.443, 23.172];
     return _cityCenter(city);

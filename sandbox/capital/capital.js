@@ -1094,10 +1094,8 @@ function _capExecDividend(st, totalC, opts) {
   var _divGate = _capMajorGate('dividend', yuan, opts);
   if (_divGate) return _divGate;
   /* 新股东分红单独账户（v2.57）：转股股东/二期那份先计提不划现金，
-   * 支付时再真扣；没有新股东时计划为 null，与从前完全一致。 */
+   * 支付时再真扣；没有新股东时计划为 null。 */
   var _nhPlan = (typeof capopsNewHolderDividendPlan === 'function') ? capopsNewHolderDividendPlan(yuan * 100) : null;
-  var _divSpendYuan = yuan - (_nhPlan ? _nhPlan.amountYuan : 0);
-  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司现金划出失败' }; }
   var totalPaidC = yuan * 100;
   var founderGrossC = Math.round(totalPaidC * st.equityStruct.founderPct / 100);
   /* 家族持股那份单独算、单独走账（v2.38）：按 familyPct 分，个税同口径代扣，
@@ -1106,6 +1104,11 @@ function _capExecDividend(st, totalC, opts) {
   var familyPct = Math.max(0, Math.min(100, +st.equityStruct.familyPct || 0));
   var familyGrossC = Math.min(Math.max(0, totalPaidC - founderGrossC),
     Math.round(totalPaidC * familyPct / 100));
+  /* v2.93 深查跨域修复：现金只划出这回真付出去的创始人+家族毛额；
+   * 其余股东份额记应付、现金留账背着应付，支付时再真划——
+   * 原先全额划出又记应付，净资产把其他股东那份扣了两遍。 */
+  var _divSpendYuan = Math.round((founderGrossC + familyGrossC) / 100);
+  if (_divSpendYuan > 0 && !_capCompanySpendYuan(_divSpendYuan, '公司分红')) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return { ok: false, reason: '公司现金划出失败' }; }
   var divRate = (st.ipo && st.ipo.stage === '已上市')
     ? capDividendTaxRate(9999, true) : CAP_PARAMS.dividendTaxRatePreIPO; // 公司层面持股期按长期计，未上市/筹备中 20%
   var taxC = Math.round(founderGrossC * divRate);
@@ -1157,7 +1160,8 @@ function _capExecDividend(st, totalC, opts) {
   }
   var _nhDiv = (_nhPlan && typeof capopsRecordNewHolderDividend === 'function') ? capopsRecordNewHolderDividend(_nhPlan, st) : null; // 新股东那份摘进单独账户，不混其他股东应付
   st.taxPayableC += taxC + familyTaxC;
-  _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额', opts.channelId || 'dividend');
+  /* 公司一侧账记分红总额（信托跟随等按总额读这条）；现金这回只划创始人/家族毛额，其余记应付留账 */
+  _capLedger(st, 'company', '分红', -totalPaidC, '公司分红总额（创始人/家族那份已划出，其余股东记应付待付）', opts.channelId || 'dividend');
   _capLedger(st, 'founderBank', '分红', founderNetC, '公司分红到账（已代扣个税 ' + capMoneyC(taxC) + '）', opts.channelId || 'dividend');
   if (familyGrossC > 0) {
     _capLedger(st, familyToTrust ? 'familyTrust' : 'familyBank', '家族分红', familyNetC,
@@ -1218,10 +1222,17 @@ function _capExecInject(st, amountC, opts) {
    * 不再只重算平台与投资人——否则设了期权池或家族持股后注资会把总和算穿。
    * 开局口径（家族/期权池/员工皆 0）下与旧公式结果一致（平台:投资人仍 12:10）。 */
   var _othersOld = 100 - _founderOldPct, _scale = _othersOld > 0 ? (100 - eq.founderPct) / _othersOld : 0;
-  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
+  /* v2.93 深查跨域修复：上市后公众股 publicPct 同样等比稀释并在
+   * 投资人残差里扣除——原公式漏扣，公众股 25% 被投资人吞掉、
+   * 持股合计穿 100%。总股本按面值 ¥1/股同步增发创始人新股。 */
+  ['familyPct', 'platformPct', 'optionPoolPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
     eq[k] = Math.round((+eq[k] || 0) * _scale * 10000) / 10000;
   });
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0)) * 10000) / 10000;
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - (eq.bondholderPct || 0) - (eq.treasuryPct || 0) - (eq.esop2Pct || 0) - (eq.publicPct || 0)) * 10000) / 10000;
+  if (st.listed && st.listed.sharesTotal > 0) {
+    st.listed.sharesTotal += Math.round(paidC / 100);
+    if (st.listed.sharesFloat > 0) st.listed.floatPct = Math.round(st.listed.sharesFloat / st.listed.sharesTotal * 10000) / 100;
+  }
   eq.history.push({ day: capDay(), kind: '注资', note: '创始人注资 ' + capMoneyC(paidC) + '，持股升至 ' + eq.founderPct + '%' });
   _capLedger(st, 'founderBank', '注资', -paidC, '注资行无疆餐饮管理有限公司（不可撤回）', 'inject');
   _capLedger(st, 'company', '注资', paidC, '创始人注资到账', 'inject');
@@ -2784,10 +2795,11 @@ function capEsopOverview() {
     bondholderPct: _capPrepNum(eq.bondholderPct, 0),
     treasuryPct: _capPrepNum(eq.treasuryPct, 0),
     esop2Pct: _capPrepNum(eq.esop2Pct, 0),
+    publicPct: _capPrepNum(eq.publicPct, 0),
   };
   breakdown.totalPct = Math.round((breakdown.founderPct + breakdown.familyPct + breakdown.platformPct +
     breakdown.investorPct + breakdown.optionPoolPct + breakdown.employeePct +
-    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct) * 10000) / 10000;
+    breakdown.bondholderPct + breakdown.treasuryPct + breakdown.esop2Pct + breakdown.publicPct) * 10000) / 10000;
   return { poolPct: poolPct, grantedPct: grantedPct,
     availablePct: Math.round(Math.max(0, poolPct - grantedPct) * 10000) / 10000,
     grants: prep.esop.grants, spentC: prep.esop.spentC, poolSetupDay: prep.esop.poolSetupDay,
@@ -2813,12 +2825,12 @@ function capEsopSetupPool(addPct, opts) {
   var pay = _capPrepSpend(st, cost, first ? '设立股权激励期权池（律师与持股平台手续）' : '扩充股权激励期权池（手续）', prep.esop);
   if (!pay.ok) { if (typeof governanceMajorGateRollback === 'function') governanceMajorGateRollback(opts); return pay; }
   var founderBefore = eq.founderPct, familyBefore = _capPrepNum(eq.familyPct, 0);
-  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct'].forEach(function (k) {
+  ['founderPct', 'familyPct', 'platformPct', 'investorPct', 'employeePct', 'bondholderPct', 'treasuryPct', 'esop2Pct', 'publicPct'].forEach(function (k) {
     eq[k] = Math.round(_capPrepNum(eq[k], 0) * scale * 10000) / 10000;
   });
   eq.optionPoolPct = Math.round(poolAfter * 10000) / 10000;
-  /* 尾差归投资人，保证总和恒 100（对账不双计） */
-  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0)) * 10000) / 10000;
+  /* 尾差归投资人，保证总和恒 100（对账不双计）；公众股同样扣除（v2.93） */
+  eq.investorPct = Math.round((100 - eq.founderPct - eq.familyPct - eq.platformPct - eq.optionPoolPct - eq.employeePct - _capPrepNum(eq.bondholderPct, 0) - _capPrepNum(eq.treasuryPct, 0) - _capPrepNum(eq.esop2Pct, 0) - _capPrepNum(eq.publicPct, 0)) * 10000) / 10000;
   if (first) prep.esop.poolSetupDay = capDay();
   if (!Array.isArray(eq.history)) eq.history = [];
   eq.history.push({ day: capDay(), kind: '期权池', note: '期权池' + (first ? '设立' : '扩充') + '至 ' + eq.optionPoolPct + '%，创始人持股 ' + founderBefore + '% → ' + eq.founderPct + '%' });

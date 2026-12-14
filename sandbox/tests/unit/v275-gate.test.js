@@ -260,7 +260,7 @@ test('员工持股分红从现金真付过大事门：董事会没表决拦下�
   expect(cash(g)).toBe(cashBeforeDiv - 10000);
 });
 
-test('员工持股分红冲应付发放明示豁免：不再另议，金额去向写清，不重复扣现金', () => {
+test('员工持股分红冲应付发放明示豁免：不再另议，金额去向写清，现金这回真划出', () => {
   const g = fresh();
   esopHolder(g);
   boardWithInd(g); // 立了董事会、没为这笔再表决
@@ -274,7 +274,7 @@ test('员工持股分红冲应付发放明示豁免：不再另议，金额去�
   expect(div.gateNote).toContain('记进公司应付');
   expect(div.gateNote).toContain('员工手里');
   expect(div.gateNote).not.toMatch(ARCH);
-  expect(cash(g)).toBe(cash0);
+  expect(cash(g)).toBe(cash0 - 10000); // v2.93：分红定下时现金留账背应付，发放这回真划出
   expect(ev(g, 'GAME.state.capital.payablesC')).toBe(0);
   const ledger = ev(g, `GAME.state.employees.talentDeep.ledger
     .map(x => x.text).join('\\n')`);

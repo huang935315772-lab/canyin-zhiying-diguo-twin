@@ -82,13 +82,13 @@ test('跟随 capital 真执行分红：分红记录一落账，信托那份自�
   // 公司真分红 100 万（走资本通道，账上落公司一侧总额记录）
   const r = J(g, "capTransfer('dividend', 100000000, { approved: true, profitC: 200000000 })");
   expect(r.ok).toBe(true);
-  expect(cash(g)).toBe(2000000 - 50000 - 1000000);
+  expect(cash(g)).toBe(2000000 - 50000 - 780000); // 现金只划创始人毛额，其余记应付（v2.93）
   ev(g, 'scfinanceV254Tick(215)');
-  expect(cash(g)).toBe(930000); // 信托 2% = 20000 自动真扣分配
+  expect(cash(g)).toBe(1150000); // 信托 2% = 20000 自动真扣分配
   const t = J(g, 'scfinanceOverview()').trust;
   expect(t.members.map(m => m.paidTotalYuan)).toEqual([5000, 5000, 5000, 5000]);
   ev(g, 'scfinanceV254Tick(216)');
-  expect(cash(g)).toBe(930000); // 不双发（创始人到账记录不算第二笔）
+  expect(cash(g)).toBe(1150000); // 不双发（创始人到账记录不算第二笔）
 });
 
 test('手填补记仍可用：与真实记录对上记为已发，日界不双发', () => {

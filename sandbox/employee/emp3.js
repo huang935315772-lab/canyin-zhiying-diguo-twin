@@ -2908,7 +2908,7 @@ function talentDeepEsopExercise(grantId, sharesWanted) {
 }
 /* 持股分红到员工：poolYuan 是公司这次分红总额，员工按已行权比例拿
  * 自己那份，代扣 20% 个税。若 capital 分红已把这份记进公司应付，
- * 冲应付不重复扣现金；否则从公司现金真付。opts.key 防重复发放。
+ * 冲应付发放、现金这回真划出（v2.93 起分红定下时其余股东那份现金留账背应付，不再全额划出又记应付双计）；否则从公司现金真付。opts.key 防重复发放。
  * v2.75 大事门口径：从公司现金真付的，是新定一笔分红，按分红
  * 总额过大事门（立了董事会先表决、退居二线老板亲手拍板），被
  * 拦一分不动；冲应付发放的，是公司分红定下那回已经定过的钱，
@@ -2960,7 +2960,7 @@ function talentDeepEsopDividend(poolYuan, opts) {
     }
   }
   var fromPayable = !!(payableEntry || legacyClaim);
-  if (!fromPayable && _tdCash() < grossTotal)
+  if (_tdCash() < grossTotal)
     return { ok: false, reachable: true, reason: '公司现金只有 ' + _tdMoney(_tdCash()) + '，员工持股分红要付 ' + _tdMoney(grossTotal) + '，付不出。' };
   var gateOpts = { founderConfirmed: !!opts.founderConfirmed };
   if (!fromPayable && typeof governanceMajorExecuteGate === 'function') {
@@ -2980,6 +2980,9 @@ function talentDeepEsopDividend(poolYuan, opts) {
     }
   }
   if (fromPayable) {
+    if (!_tdSpend(grossTotal, '员工持股分红')) {
+      return { ok: false, reachable: true, reason: '分红的钱没付出去。' };
+    }
     cap.payablesC -= grossTotal * 100;
     if (payableEntry) payableEntry.remainingC -= grossTotal * 100;
     if (legacyClaim) {
@@ -3014,8 +3017,8 @@ function talentDeepEsopDividend(poolYuan, opts) {
   _tdSyncGrantLedger(t);
   var gateNote = fromPayable
     ? '这笔不用再另议：公司分红定下那回已经把员工持股那份 ' + _tdMoney(grossTotal) +
-      ' 记进公司应付，这回只是把已定的钱发到 ' + paid.length + ' 名员工手里（税后 ' +
-      _tdMoney(netTotal) + '，代扣个税 ' + _tdMoney(taxTotal) + '），不重复扣公司现金。'
+      ' 记进公司应付、现金留账背着，这回把已定的钱发到 ' + paid.length + ' 名员工手里（税后 ' +
+      _tdMoney(netTotal) + '，代扣个税 ' + _tdMoney(taxTotal) + '），现金这回真划出。'
     : '';
   _tdLedger(t, '持股分红', -grossTotal, '公司分红 ' + _tdMoney(poolYuan) + '，员工持股那份 ' + _tdMoney(grossTotal) + ' 分到 ' + paid.length + ' 人（代扣个税 ' + _tdMoney(taxTotal) + '）' + (fromPayable ? '，从公司应付里冲。' + gateNote : ''), opts.key || null);
   _tdLog('股权激励', '员工持股分红：' + paid.map(function (p) { return p.empName + ' 到账 ' + _tdMoney(p.netYuan); }).join('、') + '（已代扣个税）');

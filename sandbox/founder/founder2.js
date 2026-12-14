@@ -1886,6 +1886,12 @@ function _fdr2ConsumeMajor(amountYuan) {
 function fdr2TransferFamilyEquity(pct, opts) {
   pct = Math.round((+pct || 0) * 100) / 100;
   if (!(pct > 0)) return { ok: false, reason: '要转多少个百分点到家族名下，先写清楚' };
+  /* 上市后发起人股在限售与披露规矩之下，家族间划转也得等解禁并公告，
+   * 不能在限售期内把股份划走（押出去的股份更动不了）。 */
+  var _capListed = null;
+  try { _capListed = (typeof _fdrCapRead === 'function') ? _fdrCapRead() : null; } catch (e) {}
+  if (_capListed && _capListed.listed && _capListed.listed.listed && _capListed.listed.code)
+    return { ok: false, reason: '公司已经挂牌上市，发起人股还在限售与披露规矩之下，家族间划转也要等解禁并公告，眼下划不了' };
   var founderPct = _fdrFounderPct();
   var familyPct = _fdr2FamilyPct();
   if (pct > founderPct) return { ok: false, reason: '你名下只有 ' + founderPct + '%，转不出 ' + pct + ' 个百分点' };

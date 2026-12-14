@@ -68,8 +68,8 @@ test('调研：广州有真实餐饮盘子与竞争密度；上海人口已补�
   ev(g, `startCityResearch('广州'); startCityResearch('上海'); gDay += 5;`);
   const gz = J(`cityResearchReport('广州')`);
   expect(gz.scale.population).toBe(18978000);
-  expect(gz.market.cateringStores).toBe(186000);
-  expect(gz.market.compPer10k).toBeCloseTo(98.0, 0);
+  expect(gz.market.cateringStores).toBe(189000);
+  expect(gz.market.compPer10k).toBeCloseTo(99.6, 0);
   expect(gz.conclusion).toMatch(/竞争很挤/);
   const sh = J(`cityResearchReport('上海')`);
   expect(sh.done).toBe(true);

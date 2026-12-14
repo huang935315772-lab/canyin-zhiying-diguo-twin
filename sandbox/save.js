@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.92';
+var TWIN_GAME_VERSION = 'v2.93';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -229,6 +229,21 @@ function _saveStripUnknownKeys(obj) {
     }
   });
   return removed;
+}
+/* v2.93 C1 摆法模板清洗（恢复与构建共用）：只认数组，最多扫
+ * 100 条、留 12 套（与装修页模板上限同数），坏条目（非对象/
+ * items 不是数组）丢弃；家具摆法本身合不合规矩由装修页打开时
+ * 再洗，这里只保形状与量。动过返回清洗后数组，未动返回原样。 */
+var _SAVE_DECOR_TPL_CAP = 12;
+function _saveCleanDecorTemplates(v) {
+  if (!Array.isArray(v)) return null;
+  var out = [];
+  for (var i = 0; i < v.length && i < 100 && out.length < _SAVE_DECOR_TPL_CAP; i++) {
+    var t = v[i];
+    if (!_saveIsObj(t) || !Array.isArray(t.items)) continue;
+    out.push(t);
+  }
+  return out;
 }
 /* 日汇总清洗（恢复与构建共用）：只留保留窗内日子，未来日
  * （串档）与坏条目丢弃，金额分口径封顶；动过返回 true。 */
@@ -548,6 +563,13 @@ function _saveTrimPayloadArrays(payload) {
       applied.push('journal-daily'); /* v2.85 B5 构建侧同裁保留窗 */
     }
     if (_saveStripUnknownKeys(g)) applied.push('unknown-keys'); /* v2.85 B9 */
+    if (g.decorTemplates !== undefined) {
+      var tplClean = _saveCleanDecorTemplates(g.decorTemplates);
+      if (!tplClean) { delete g.decorTemplates; applied.push('decor-templates'); }
+      else if (tplClean.length !== g.decorTemplates.length) {
+        g.decorTemplates = tplClean; applied.push('decor-templates');
+      }
+    }
     if (_saveIsObj(g.inventory)) {
       if (Array.isArray(g.inventory.items) && g.inventory.items.length > _SAVE_STORE_CAP) {
         g.inventory.items = g.inventory.items.slice(0, _SAVE_STORE_CAP);
@@ -1050,6 +1072,10 @@ function twinSaveRestorePayload(payload, opts) {
     if (g.evlog !== undefined && g.evlog !== null && !Array.isArray(g.evlog)) {
       notePartial('domain:evlog');
     }
+    if (g.decorTemplates !== undefined && g.decorTemplates !== null &&
+        !Array.isArray(g.decorTemplates)) {
+      notePartial('domain:decorTemplates');
+    }
   }
   /* ① 时钟先拨到存档天数，再种子基线：缺失域用种子值补齐。
    * 活状态 time 本身被写坏时先换回普通对象，种子才落得下去。 */
@@ -1246,6 +1272,17 @@ function twinSaveRestorePayload(payload, opts) {
   if (g && _saveIsObj(g.immersion)) {
     try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) { notePartial('domain:immersion:restore-threw'); try { delete GAME.state.immersion; } catch (e2) {} }
   } else { try { delete GAME.state.immersion; } catch (e) {} }
+  /* ②k-3 v2.93 C1 摆法模板：此前只登记了已知键、恢复从不读——
+   * 新会话读档模板丢失，同会话读旧档上一局模板串档。以存档为
+   * 准：有数组清洗后恢复（封顶 12 套），无键/整键写坏清残留
+   * 懒重建（装修页打开时自建空表），format 仍为 1。 */
+  if (g && Array.isArray(g.decorTemplates)) {
+    try {
+      var tplKept = _saveCleanDecorTemplates(g.decorTemplates);
+      GAME.state.decorTemplates = _saveClone(tplKept);
+      if (tplKept.length !== g.decorTemplates.length) notePartial('domain:decorTemplates:cleaned');
+    } catch (e) { notePartial('domain:decorTemplates:restore-threw'); try { delete GAME.state.decorTemplates; } catch (e2) {} }
+  } else { try { delete GAME.state.decorTemplates; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
   var twinOk = false;

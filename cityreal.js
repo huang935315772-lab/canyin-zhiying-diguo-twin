@@ -161,7 +161,7 @@
     <button class="crchip on" data-l="rivals">竞品</button>
     <button class="crchip on" data-l="cand">候选铺位</button>
   </div>
-  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备底图</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量与远景楼群为街区示意；塔冠、桥梁拉索与江面倒影为近似示意，裙楼、屋顶、招牌、标线与绿化亦为示意，不代表真实楼栋与位置</div></div>`;
+  <div id="crStage"><div id="crMap"></div><div id="crAtmo"></div><canvas id="crWxCanvas"></canvas><div id="crFog"></div><div id="crFlash"></div><div id="crLoad"><div class="cr-load-card"><div class="cr-load-t">正在加载地图…</div><div class="cr-load-bar"><i></i></div><div class="cr-load-s">正在准备城市街道</div></div></div><div id="crSheet"></div><div id="crBlockNote">浅色体量与远景楼群为街区示意；塔冠、桥梁拉索与江面倒影为近似示意，裙楼、屋顶、招牌、标线与绿化亦为示意，不代表真实楼栋与位置</div></div>`;
   document.body.appendChild(overlay);
   const sheet = overlay.querySelector('#crSheet');
   const clockEl = overlay.querySelector('#crClock');
@@ -665,7 +665,7 @@
           let v = savedVis && savedVis[id] != null ? savedVis[id] : 'visible';
           if (id === 'heat') v = layers.heat ? 'visible' : 'none'; // 热力以图层开关为准，不强行打开玩家关掉的
           if (id === 'congestion' || id === 'traffic-glow' || id === 'traffic-flow') v = layers.traffic ? 'visible' : 'none';
-          if (id === 'blockmass' || id === 'skyline' || id === 'reflect' || id === 'crowns' || id === 'bridges') v = layers.d3 ? 'visible' : 'none';
+          if (id === 'blockmass' || id === 'skyline' || id === 'reflect' || id === 'crowns' || id === 'bridges' || id === 'tree-canopy') v = layers.d3 ? 'visible' : 'none';
           if ((id === 'delivery' || id === 'riders' || id === 'riders-label') && !layers.delivery) v = 'none';
           if ((id === 'peds' || id === 'street-sign' || id === 'street-vacant') && !layers.street) v = 'none';
           map.setLayoutProperty(id, 'visibility', v);
@@ -861,7 +861,7 @@
   // v2.33 行道树点阵（绿化示意）：沿主干道两侧与公园边缘程序生成，位置不代表真实树木。
   // 密度随 zoom 分级（<13.55 不生成、13.55–14.4 间距 95m 上限 520、≥14.4 间距 60m
   // 上限 920），只在 collectRoads 的既有节流节奏里重建，不进动画循环。
-  let treeCount = 0, lastTreeBand = -1;
+  let treeCount = 0, canopyCount = 0, lastTreeBand = -1;
   function treeBandOf(z) { return z < 13.55 ? 0 : z < 14.4 ? 1 : 2; }
   function buildGreenery() {
     if (!map) return;
@@ -870,7 +870,7 @@
     const z = map.getZoom();
     lastTreeBand = treeBandOf(z);
     if (lastTreeBand === 0 || curTier !== 'city' || !segments.length) {
-      if (treeCount) { treeCount = 0; src.setData({ type: 'FeatureCollection', features: [] }); const cs0 = map.getSource('canopy'); if (cs0) cs0.setData({ type: 'FeatureCollection', features: [] }); }
+      if (treeCount) { treeCount = 0; canopyCount = 0; src.setData({ type: 'FeatureCollection', features: [] }); const cs0 = map.getSource('canopy'); if (cs0) cs0.setData({ type: 'FeatureCollection', features: [] }); }
       return;
     }
     try {
@@ -878,6 +878,7 @@
       const cap = lastTreeBand === 1 ? 520 : 920;
       const feats = []; const seen = new Set();
       const push = (lng, lat, salt) => {
+        if (!isFinite(lng) || !isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) return;
         const key = Math.round(lng * 95500 / 20) + ':' + Math.round(lat * 111320 / 20);
         if (seen.has(key) || feats.length >= cap) return;
         seen.add(key);
@@ -921,9 +922,15 @@
       treeCount = feats.length;
       src.setData({ type: 'FeatureCollection', features: feats });
       // v2.92 树冠体积：同点位生成六边形挤出树冠（上限 650），圆点层退作树影底
+      // v2.93 C2：近景档树位上限 920 > 树冠 650，只取前 650 会让
+      // 排在路边树之后的公园边树永远没树冠；在全部树位里等距取，
+      // 路边与公园都分得到，上限仍是 650 不放宽。
       const csrc = map.getSource('canopy');
       if (csrc) {
-        const cfeats = feats.slice(0, 650).map(f => {
+        const picked = feats.length <= 650 ? feats
+          : Array.from({ length: 650 }, (_, i) => feats[Math.floor(i * feats.length / 650)]);
+        canopyCount = picked.length;
+        const cfeats = picked.map(f => {
           const c = f.geometry.coordinates, r = 5.5 + (hashN(c[0].toFixed(4), 'canopy') % 30) / 10;
           const ring = [];
           for (let i = 0; i < 6; i++) {
@@ -2183,7 +2190,7 @@
   function apply3D() {
     if (!map) return;
     try {
-      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'b3-skyline-halo', 'b3-podium', 'b3-roof', 'b3-sign', 'blockmass', 'skyline', 'reflect', 'crowns', 'bridges']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
+      for (const id of ['b3-shadow', 'b3-base', 'b3-resi', 'b3-hotel', 'b3-comm', 'b3-office', 'b3-landmark', 'b3-skyline-halo', 'b3-podium', 'b3-roof', 'b3-sign', 'blockmass', 'skyline', 'reflect', 'crowns', 'bridges', 'tree-canopy']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', layers.d3 ? 'visible' : 'none');
       syncBlockNote();
       if (window.LANDMARKS) window.LANDMARKS.setVisible(layers.d3);
       if (map.getLayer('buildings')) map.setLayoutProperty('buildings', 'visibility', layers.d3 ? 'none' : 'visible');
@@ -2288,6 +2295,9 @@
 
   let protocolAdded = false;
   function openCity(c) {
+    /* 未知城市先拒绝再动任何状态：此前 cfg/标题先改、cityCfg
+     * 为空才抛，切城失败后顶栏与地图对不上。 */
+    if (!c || !CITIES[c.city]) return false;
     if (MAP_BASE && window.pmtiles && window.maplibregl && !window.__pmReg) { try { const pr = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', pr.tile); window.__pmReg = true; } catch (e) {} }
     cfg = c; applyGeoCenters(); cityCfg = CITIES[c.city];
     lmAttached = false; riders = []; roadGraph = null;
@@ -2337,12 +2347,12 @@
     // 首屏加载进度：每次建图都重新起一轮，由真实加载事件推进，idle 收尾；15 秒兜底，不一直挡地图
     loadTiles = 0; loadPct = 0; loadDone = false;
     clearTimeout(loadTimer); clearTimeout(loadHideTimer);
-    loadShow('正在准备底图', 8);
+    loadShow('正在准备城市街道', 8);
     loadTimer = setTimeout(() => { loadHide(); }, 15000);
-    map.on('styledata', () => { if (!loadDone) loadShow('正在加载底图样式', 30); });
-    map.on('sourcedata', e => { if (loadDone) return; if (e.sourceId === 'basemap' && e.isSourceLoaded) loadShow('正在加载城市道路与建筑', 68); else if (e.sourceId === 'natmap' && e.isSourceLoaded) loadShow('正在加载全国底图', 45); });
+    map.on('styledata', () => { if (!loadDone) loadShow('正在加载城市道路与建筑', 30); });
+    map.on('sourcedata', e => { if (loadDone) return; if (e.sourceId === 'basemap' && e.isSourceLoaded) loadShow('正在加载城市道路与建筑', 68); else if (e.sourceId === 'natmap' && e.isSourceLoaded) loadShow('正在加载全国城市', 45); });
     // 注意：本版 MapLibre 的瓦片加载事件 dataType 是 'source'（tile/coord 挂在事件上），不是 'tile'
-    map.on('data', e => { if (loadDone) return; if (e.dataType === 'source' && e.tile) { loadTiles++; if (loadTiles < 5 || loadTiles % 3 === 0) loadShow('已加载 ' + loadTiles + ' 块地图瓦片', Math.min(92, 30 + loadTiles * 2)); } });
+    map.on('data', e => { if (loadDone) return; if (e.dataType === 'source' && e.tile) { loadTiles++; if (loadTiles < 5 || loadTiles % 3 === 0) loadShow('已加载 ' + loadTiles + ' 片街区', Math.min(92, 30 + loadTiles * 2)); } });
     map.on('load', () => { if (!loadDone) loadShow('正在加载地图', 85); });
     map.on('idle', () => { loadHide(); });
     map.on('error', () => { if (!loadDone && loadSubEl) loadSubEl.textContent = '地图加载较慢，请稍候…'; });
@@ -2383,7 +2393,7 @@
       // 行道树点阵（绿化示意，压在楼体之下；低 zoom 由 minzoom 与生成分级双重关闭）
       map.addSource('greenery', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addSource('canopy', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({ id: 'tree-canopy', type: 'fill-extrusion', source: 'canopy', minzoom: 13.6, paint: { 'fill-extrusion-color': ['match', ['get', 's'], 0, '#4E7D3A', 1, '#5F8F46', '#5FA04A'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 3.2, 'fill-extrusion-opacity': 0.94, 'fill-extrusion-vertical-gradient': true } }, 'b3-base');
+      map.addLayer({ id: 'tree-canopy', type: 'fill-extrusion', source: 'canopy', minzoom: 13.6, layout: { visibility: layers.d3 ? 'visible' : 'none' }, paint: { 'fill-extrusion-color': ['match', ['get', 's'], 0, '#4E7D3A', 1, '#5F8F46', '#5FA04A'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 3.2, 'fill-extrusion-opacity': 0.94, 'fill-extrusion-vertical-gradient': true } }, 'b3-base');
       map.addLayer({ id: 'trees', type: 'circle', source: 'greenery', minzoom: 13.2, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.2, 2.8, 14.4, 4.2, 15.5, 6.0, 16.5, 7.6], 'circle-color': ['match', ['get', 's'], 0, '#4E7D3A', 1, '#5F8F46', '#5FA04A'], 'circle-opacity': 0.92, 'circle-stroke-color': 'rgba(46,74,38,0.55)', 'circle-stroke-width': 0.7 } }, 'b3-base');
       // 道路车流光带（辉光底 + 虚线光点，虚线相位在动画循环里节流推进）
       map.addSource('trafficflow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -2711,7 +2721,7 @@
     if (flashOp !== lastFlashOp) { lastFlashOp = flashOp; flashEl.style.opacity = flashOp; }
     const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60);
     const phase = hour < 5 ? '打烊' : hour < 10 ? '早市' : hour < 14 ? '午市' : hour < 17 ? '下午茶' : hour < 21 ? '晚市' : '夜宵';
-    const clockStr = `第 ${day} 天 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}${curHoliday ? ' · ' + curHoliday.name : ''}`;
+    const clockStr = `${curDate.y}年${curDate.m}月${curDate.d}日 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}${curHoliday ? ' · ' + curHoliday.name : ''}`;
     if (clockStr !== lastClockStr) { lastClockStr = clockStr; clockEl.textContent = clockStr; }
     const tOff = { sun: 2, cloud: 0, rain: -3, storm: -4, snow: -11, fog: -2 }[wx.k];
     const wxStr = `${wx.icon} ${wx.name} ${Math.round(tempBase + tOff + (dayF - 0.5) * 3)}°`;
@@ -2970,18 +2980,19 @@
     },
     glow() { return !!layers.glow; },
     open(c) {
-      openCity(c);
+      if (openCity(c) === false) return false;
       sheet.classList.remove('on');
       overlay.classList.add('on');
       isOpen = true;
       requestAnimationFrame(() => { if (map) map.resize(); resizeWx(); seedParticles(WXS[wxIdx].k); });
       lastT = 0; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+      return true;
     },
     close() { isOpen = false; cancelAnimationFrame(raf); clearInterval(sheetTimer); overlay.classList.remove('on'); if (map) { map.remove(); map = null; } },
-    setTime(h) { hour = h; },
-    syncClock(d, h) { extClock = true; if (d && d !== day) { day = d; refreshCalendar(); refreshHeat(); } if (typeof h === 'number' && isFinite(h)) hour = ((h % 24) + 24) % 24; },
-    setWx(i) { wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); },
-    setDay(n) { day = n; refreshCalendar(); refreshHeat(); if (map) applyCycle(); },
+    setTime(h) { if (isFinite(h)) hour = ((h % 24) + 24) % 24; },
+    syncClock(d, h) { extClock = true; if (isFinite(d) && d >= 1 && d !== day) { day = Math.floor(d); refreshCalendar(); refreshHeat(); } if (typeof h === 'number' && isFinite(h)) hour = ((h % 24) + 24) % 24; },
+    setWx(i) { if (!WXS[i]) return false; wxIdx = i; wxTimer = 0; wxHold = 600; seedParticles(WXS[i].k); return true; },
+    setDay(n) { if (!isFinite(n) || n < 1) return false; day = Math.floor(n); refreshCalendar(); refreshHeat(); if (map) applyCycle(); return true; },
     setTradeAnchor(lng, lat) {
       if (typeof lng !== 'number' || typeof lat !== 'number' || !isFinite(lng) || !isFinite(lat)) return false;
       tradeAnchor = [lng, lat];
@@ -2995,9 +3006,26 @@
       if (card) { card.style.left = ''; card.style.top = ''; card.style.right = ''; card.style.bottom = ''; delete card.dataset.crSide; }
     },
     tradeAnchor() { return tradeAnchor ? tradeAnchor.slice() : null; },
-    flyTo(lng, lat, zoom, pitch) { if (map) map.flyTo({ center: [lng, lat], zoom: zoom || 12.4, pitch: pitch != null ? pitch : 56, bearing: -14, duration: 1900, essential: true }); },
-    viewPreset(name) { if (!map) return false; const c = (cityCfg && cityCfg.center) || [113.33, 23.133]; const cur = map.getCenter().toArray(); if (name === 'aerial') map.flyTo({ center: [c[0] - 0.0015, c[1] - 0.0115], zoom: 14.05, pitch: 58, bearing: -14, duration: 1600, essential: true }); else if (name === 'street') map.flyTo({ center: cur, zoom: 15.6, pitch: 60, bearing: -24, duration: 1600, essential: true }); else if (name === 'top') map.flyTo({ center: c, zoom: 13.2, pitch: 0, bearing: 0, duration: 1200, essential: true }); else return false; return true; },
-    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), congestion: +congestionNow().toFixed(3), detourCars: detourCarsOn(), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, pedLevel: +pedLevelNow().toFixed(3), pedsOn: peds.filter(p => p.tier <= pedLevelNow()).length, pedConvRate: pedConvNow().rate, pedsEntered: pedsEnteredOn(), arrivedToday: pedConvNow().arrived, wxWarnTomorrow: (() => { try { const D = dyn(); const w = D && D.wxWarning ? D.wxWarning(day + 1, { lat: curLat }) : null; return w ? w.weather : null; } catch (e) { return null; } })(), ridersByPhase: riders.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + 1; return a; }, {}), riderDelivered: riderStats.delivered, riderOnTime: riderStats.delivered ? +(riderStats.onTime / riderStats.delivered).toFixed(3) : null, streetScore: streetNow().score, streetSign: +streetNow().sign.toFixed(3), vacantShown: streetNow().vacantShown, env: envNow(), trees: treeCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
+    flyTo(lng, lat, zoom, pitch) {
+      if (!map || !isFinite(lng) || !isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) return false;
+      const z = isFinite(zoom) ? Math.max(3.6, Math.min(16.5, zoom)) : 12.4;
+      const p = isFinite(pitch) ? Math.max(0, Math.min(70, pitch)) : 56;
+      map.flyTo({ center: [lng, lat], zoom: z, pitch: p, bearing: -14, duration: 1900, essential: true });
+      return true;
+    },
+    viewPreset(name) {
+      if (name !== 'aerial' && name !== 'street' && name !== 'top') return false;
+      if (!map) return false;
+      const c = (cityCfg && cityCfg.center) || [113.33, 23.133];
+      if (!isFinite(c[0]) || !isFinite(c[1])) return false;
+      const cur = map.getCenter().toArray();
+      if (!isFinite(cur[0]) || !isFinite(cur[1])) return false;
+      if (name === 'aerial') map.flyTo({ center: [c[0] - 0.0015, c[1] - 0.0115], zoom: 14.05, pitch: 58, bearing: -14, duration: 1600, essential: true });
+      else if (name === 'street') map.flyTo({ center: cur, zoom: 15.6, pitch: 60, bearing: -24, duration: 1600, essential: true });
+      else map.flyTo({ center: c, zoom: 13.2, pitch: 0, bearing: 0, duration: 1200, essential: true });
+      return true;
+    },
+    state() { const z = map ? map.getZoom() : null; return { hour, dispHour: dispHour == null ? hour : +dispHour.toFixed(3), dark: +curDark.toFixed(3), wx: WXS[wxIdx].name, night: isNight, segs: segments.length, cars: cars.length, clock: clockEl.textContent, trains: trains.length, busVeh: busVehicles.length, metroLines: metroData ? metroData.lines.length : 0, riders: riders.length, pois: poisInView, poisRendered: poisRendered, poiVisible: poiVisCount, poiDim: poiDimCount, poiDensHi, poiDensVHi, poiDensMax, glow: !!layers.glow, alerts: alertQueue.length, frame, season: curSeason, holiday: curHoliday ? curHoliday.name : '', sunrise: +curSun.sunrise.toFixed(1), sunset: +curSun.sunset.toFixed(1), temp: tempBase, zoom: z == null ? null : +z.toFixed(1), tier: z == null ? curTier : tierOf(z), natEntered: countEnteredCities(), pins: storePins.map(sp => ({ name: sp.name, coord: sp.coord })), busRoutes: busInView, busStops: busStopsInView, busStopsRendered: busStopsRendered, busNoData: busNoData, loadTiles: loadTiles, blockMass: blockMassCount, skyline: skylineCount, crowns: crownCount, bridges: bridgeCount, reflect: reflectCount, traffic: +trafficLevel().toFixed(3), congestion: +congestionNow().toFixed(3), detourCars: detourCarsOn(), carsOnRoad: cars.filter(c => c.tier <= trafficLevel()).length, pedLevel: +pedLevelNow().toFixed(3), pedsOn: peds.filter(p => p.tier <= pedLevelNow()).length, pedConvRate: pedConvNow().rate, pedsEntered: pedsEnteredOn(), arrivedToday: pedConvNow().arrived, wxWarnTomorrow: (() => { try { const D = dyn(); const w = D && D.wxWarning ? D.wxWarning(day + 1, { lat: curLat }) : null; return w ? w.weather : null; } catch (e) { return null; } })(), ridersByPhase: riders.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + 1; return a; }, {}), riderDelivered: riderStats.delivered, riderOnTime: riderStats.delivered ? +(riderStats.onTime / riderStats.delivered).toFixed(3) : null, streetScore: streetNow().score, streetSign: +streetNow().sign.toFixed(3), vacantShown: streetNow().vacantShown, env: envNow(), trees: treeCount, canopies: canopyCount, flowSegs: flowSegCount, tradeAnchor: tradeAnchor ? tradeAnchor.slice() : null }; },
     _map() { return map; },
     hiBus(ref) { hiBusLine(ref); },
     hiMetro(ref) { hiMetroLine(ref); },
