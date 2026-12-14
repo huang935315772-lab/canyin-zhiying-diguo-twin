@@ -23,7 +23,7 @@ var IMMERSION_READY = false;
 var IMM_PRIORITY = {
   crisisUrgent: 100, payroll: 90, delivery: 80, talkLeave: 75, crisis: 70,
   meeting: 65, rival: 60, supplier: 55, complaint: 50, pay: 48,
-  askCash: 45, ask: 40, letter: 30, morning: 10,
+  askCash: 45, summit: 42, ask: 40, letter: 30, morning: 10,
 };
 var IMM_PRESTIGE_WEIGHTS = { rep: 0.35, val: 0.30, stores: 0.20, cash: 0.15 };
 var IMM_PRESTIGE_TITLES = [
@@ -2095,6 +2095,12 @@ function _immExecute(item, optionId, opts) {
         return rv && rv.ok ? { ok: true, cost: rv.cost || 0, note: '核查了一遍，还得再选赔付或声明' } : { ok: false, reason: ((ri && ri.reason) || (rv && rv.reason) || '调查失败') };
       }
       return { ok: false, reason: '没有这个选项' };
+    }
+    case 'summit': {
+      /* 战略峰会季度追踪待办（v2.63）：去 CEO 经营总览对账，
+       * 追踪本身仍由老板在峰会卡上亲手办，这里只带路。 */
+      if (optionId === 'see') return { ok: true, goto: 'summit', note: '去 CEO 经营总览的集团战略峰会卡上，对这一季的账' };
+      return { ok: true, note: '先放一放，季度追踪的日子还摆在峰会卡上' };
     }
     case 'rival': {
       if (optionId === 'follow') return _immRivalFollowPrice(p.storeId);

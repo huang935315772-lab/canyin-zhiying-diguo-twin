@@ -1095,6 +1095,20 @@ function immJumpTo(target) {
     }
     if (target === 'appr' || target === 'appr-exec') { open('hq', '总部管理', '审批中心'); return true; }
     if (target === 'rival' || target === 'rivalry') { open('analysis', '经营分析', '城市市场'); return true; }
+    if (target === 'summit') {
+      /* 战略峰会卡在 CEO 经营总览里（v2.63 待办带路） */
+      try {
+        var _cd = (typeof deptById === 'function') ? deptById('ceo') : null;
+        if (_cd) {
+          curDept = _cd;
+          if (typeof openSheet === 'function') openSheet('hq', '总部管理');
+          curDept = _cd;
+          var _cB = (typeof $ === 'function') ? $('#sheetBody') : null;
+          if (_cB && typeof deptWorkbench === 'function') deptWorkbench(_cB, _cd, 0);
+        }
+      } catch (e) {}
+      return true;
+    }
     return false;
   } catch (e) { return false; }
 }

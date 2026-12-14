@@ -34,7 +34,10 @@
  *     并明示不与既有奖金、绩效重复计算。决议跨了年，营收
  *     与利润按年分段读真实账目再合起来对总目标，逐年摆出
  *     总目标、这一年实际与占总目标多少，读不到的年份标暂无、
- *     不拿别的年份顶替；规划里还没到的年份可以提前看目标、
+ *     不拿别的年份顶替；首年这一年实际含立决议之前月份，
+ *     另把立决议所在月起的后段单独摆出来与全年数并列，
+ *     对总目标合计仍按全年数算、后段只作参考不另加，免得
+ *     同一笔账算两遍；规划里还没到的年份可以提前看目标、
  *     责任人、距那一年还有多少天与眼下家底的差距，不下达成
  *     判定、不发奖金、不记考核。季度节点快到、到日子与逾期
  *     时在卡片与日界提醒里明说，只提醒，不替老板追踪。
@@ -1047,6 +1050,174 @@ function _smTrackValue(metric, v) {
   if (metric === 'rev' || metric === 'profit') return _smMoney(v);
   return v + (metric === 'stores' ? ' 家' : ' 分');
 }
+/* 决议首年双口径：首年实际是这一年全年账目（含立决议之前
+ * 月份），对总目标的合计仍按这个全年数算，与既有行为一致；
+ * 另把立决议所在月起的后段单独算一段并列摆出，只作参考、
+ * 不另加进合计。定案按月切：立决议那个月整月算在后段里
+ * （账目按月留存，月内拆不开，界面上明说）。分段账沿用
+ * 既有账目链：月账（finLedgerMonths）→ 每日总账
+ * （journalDaily）→ 每日营业留存（SIM.cashHistory），与
+ * _smYearFinance 同一顺序、同一取数（营收只计 rev_store），
+ * 这样前后两段加起来能与全年数对平；哪段读不到哪段标
+ * 暂无，不拿全年数按比例摊、不编数。门店与口碑看的是
+ * 当下多少家、多少分，不按月份攒，不拆首年。只读现算，
+ * 不落键、不动现金，存档格式不变。 */
+function _smFirstYearSplit(item, day, fullActual) {
+  if (!item || item.kind !== 'resolution') return null;
+  var metric = item.metric;
+  if (metric !== 'rev' && metric !== 'profit') return null;
+  var targetKey = metric === 'rev' ? 'revYuan' : 'profitYuan';
+  var target = item.targets[targetKey];
+  var created = _smDateOfDay(item.anchorDay);
+  var year = created.getFullYear();
+  var startMonth = created.getMonth() + 1;
+  var curYear = _smYearOfDay(day);
+  var label = metric === 'rev' ? '营收' : '利润';
+  var preActual = null, postActual = null;
+  var preCount = 0, postCount = 0, countUnit = '个月';
+  var splitNote = '';
+  if (day < item.anchorDay) {
+    splitNote = '决议还没到立下的日子，立下之后这一段先标暂无。';
+  } else if (year <= curYear) {
+    var monthStartDay = _smDayOfDate(year, startMonth, 1);
+    var got = false;
+    try {
+      if (typeof finLedgerMonths === 'function') {
+        var rows = [];
+        finLedgerMonths(year, '').forEach(function (r) {
+          if (!r || _smNum(r.revC) == null || _smNum(r.netC) == null ||
+              !(r.days > 0)) return;
+          var m = _smNum(r.m) != null ? Math.round(r.m) : null;
+          if (m == null && typeof r.ym === 'string') {
+            var p = r.ym.split('-');
+            if (+p[0] !== year) return;
+            m = +p[1];
+          }
+          if (m >= 1 && m <= 12) rows.push({ month: m, revC: r.revC, netC: r.netC });
+        });
+        if (rows.length) {
+          got = true;
+          var preC = 0, postC = 0;
+          rows.forEach(function (r) {
+            var c = metric === 'rev' ? r.revC : r.netC;
+            if (r.month < startMonth) { preC += c; preCount += 1; }
+            else { postC += c; postCount += 1; }
+          });
+          if (preCount) preActual = Math.round(preC / 100);
+          if (postCount) postActual = Math.round(postC / 100);
+          splitNote = '立下之前留了 ' + preCount + ' 个月账，立下之后留了 ' +
+            postCount + ' 个月账。';
+        }
+      }
+    } catch (e) {}
+    if (!got) {
+      var st = _smState();
+      var jd = (st && st.money && st.money.journalDaily &&
+        typeof st.money.journalDaily === 'object') ? st.money.journalDaily : {};
+      var jdays = Object.keys(jd).map(function (k) { return +k; }).filter(function (d) {
+        return isFinite(d) && jd[d] && jd[d].byAcct && _smYearOfDay(d) === year;
+      });
+      if (jdays.length) {
+        got = true;
+        countUnit = '天';
+        var preJ = 0, postJ = 0, preRev = false, postRev = false;
+        jdays.forEach(function (d) {
+          var ba = jd[d].byAcct;
+          var v, has = true;
+          if (metric === 'rev') {
+            has = !!(ba.rev_store && _smNum(ba.rev_store.inC) != null);
+            v = has ? ba.rev_store.inC : 0;
+          } else {
+            v = (_smNum(jd[d].inC) || 0) - (_smNum(jd[d].outC) || 0);
+          }
+          if (d < monthStartDay) { preJ += v; preCount += 1; if (has) preRev = true; }
+          else { postJ += v; postCount += 1; if (has) postRev = true; }
+        });
+        if (preCount && (metric !== 'rev' || preRev)) preActual = Math.round(preJ / 100);
+        if (postCount && (metric !== 'rev' || postRev)) postActual = Math.round(postJ / 100);
+        splitNote = '立下之前留了 ' + preCount + ' 天账，立下之后留了 ' +
+          postCount + ' 天账。';
+      }
+    }
+    if (!got) {
+      try {
+        if (typeof SIM !== 'undefined' && SIM && Array.isArray(SIM.cashHistory)) {
+          var hs = SIM.cashHistory.filter(function (h) {
+            return h && typeof h.day === 'number' && _smYearOfDay(h.day) === year;
+          });
+          if (hs.length) {
+            countUnit = '天';
+            var preH = 0, postH = 0;
+            hs.forEach(function (h) {
+              var v = metric === 'rev' ? (h.rev || 0) : (h.profit || 0);
+              if (h.day < monthStartDay) { preH += v; preCount += 1; }
+              else { postH += v; postCount += 1; }
+            });
+            if (preCount) preActual = Math.round(preH);
+            if (postCount) postActual = Math.round(postH);
+            splitNote = '立下之前留了 ' + preCount + ' 天账，立下之后留了 ' +
+              postCount + ' 天账。';
+          }
+        }
+      } catch (e) {}
+    }
+    if (startMonth === 1) {
+      /* 一开年就立下：之前没有月份，全年都在后段里。 */
+      preActual = 0; preCount = 0;
+      if (postActual == null && fullActual != null) postActual = fullActual;
+      splitNote = '决议一开年就立下了，这一年都在立下之后这一段里。';
+    }
+    /* 前后两段都读到却与全年数对不上（差超过取整的 1 元），
+     * 说明两边账不是同一本，后段先标暂无，不摆对不平的数。 */
+    if (preActual != null && postActual != null && fullActual != null &&
+        Math.abs(preActual + postActual - fullActual) > 1) {
+      postActual = null;
+      splitNote = '立下之后这一段的账与这一年全年账对不上，先标暂无，等账齐了再看。';
+    }
+  } else {
+    splitNote = '这一年还没到，立下之后这一段先标暂无。';
+  }
+  function doneOf(v) {
+    return (v == null || !(target > 0)) ? null
+      : Math.round(v / target * 1000) / 1000;
+  }
+  var fullDone = doneOf(fullActual), postDone = doneOf(postActual);
+  var preRange = startMonth <= 2 ? '1 月' : '1—' + (startMonth - 1) + ' 月';
+  var yearLabel = year < curYear ? year + ' 年全年' + label + '实际 '
+    : year === curYear ? year + ' 年这一年到眼下' + label + '实际 '
+    : year + ' 年全年' + label + '实际 ';
+  var text = yearLabel + _smTrackValue(metric, fullActual) +
+    (startMonth > 1 ? '（立决议之前月份也算在内）' : '') +
+    (fullDone == null ? '，占总目标多少暂无' : '，占总目标 ' + _smPct(fullDone)) +
+    '，对总目标按这个全年数算；这条决议是 ' + startMonth + ' 月立下的，' +
+    '只看立下之后（' + startMonth + ' 月起）' + label + ' ' +
+    _smTrackValue(metric, postActual) +
+    (postDone == null ? '，占总目标多少暂无' : '，占总目标 ' + _smPct(postDone)) +
+    '，摆出来参考，不再加进合计，免得同一笔账算两遍。' +
+    (startMonth > 1
+      ? '立下之前（' + preRange + '）' + label + ' ' +
+        _smTrackValue(metric, preActual) + '。'
+      : '') +
+    (startMonth > 1 && postActual != null
+      ? '立决议的那个月整月算在立下之后这一段里。' : '') +
+    splitNote;
+  return { itemId: item.id, metric: metric, year: year,
+    createdDay: item.anchorDay, startMonth: startMonth,
+    startYm: year + '-' + (startMonth < 10 ? '0' : '') + startMonth,
+    target: target, fullActual: fullActual, fullDone: fullDone,
+    preActual: preActual, postActual: postActual, postDone: postDone,
+    preCount: preCount, postCount: postCount, countUnit: countUnit,
+    targetBasis: 'fullYear', note: splitNote, text: text };
+}
+/* 决议首年双口径（只读现算，不落键、不动现金）：营收与
+ * 利润决议才有，门店与口碑决议、查不到的条目记 null。 */
+function summitResolutionFirstYear(itemId, atDay) {
+  var item = _smFindTrackItem(itemId);
+  if (!item || item.kind !== 'resolution') return null;
+  var day = _smNum(atDay) != null ? Math.floor(atDay) : _smDay();
+  var segs = _smResolutionSegments(item, day);
+  return (segs.length && segs[0].firstYear) ? segs[0].firstYear : null;
+}
 /* 决议逐年分段：从立下那年到约定了结那年逐年摆开。
  * 营收与利润是攒着往总目标走的数，每一年读那一年的真实
  * 账目（企业档案年度账目 → 月账 → 每日总账 → 每日营业
@@ -1098,9 +1269,16 @@ function _smResolutionSegments(item, day) {
         _smTrackValue(metric, actual) +
         (done == null ? '，完成暂无' : '，完成 ' + _smPct(done));
     }
-    out.push({ year: year, state: state, target: target, actual: actual,
+    var seg = { year: year, state: state, target: target, actual: actual,
       done: done == null ? null : Math.round(done * 1000) / 1000,
-      note: note, text: text });
+      note: note, text: text };
+    if (year === startYear) {
+      /* 首年另摆立决议所在月起的后段，与全年数并列；
+       * 合计仍用 actual 这个全年数，后段不另加。 */
+      var fy = _smFirstYearSplit(item, day, actual);
+      if (fy) seg.firstYear = fy;
+    }
+    out.push(seg);
   }
   return out;
 }
@@ -1280,17 +1458,22 @@ function summitTrackProgress(itemId, atDay) {
       (item.metric === 'rev' || item.metric === 'profit'))
     ? '逐年看：' + segments.map(function (sg) { return sg.text; }).join('；') + '。'
     : '';
+  /* 首年双口径明示：全年数对总目标，后段只并列参考。 */
+  var firstYear = (segments.length && segments[0].firstYear)
+    ? segments[0].firstYear : null;
+  var firstYearText = firstYear ? firstYear.text : '';
   var text = futurePlan ? preview.text
     : item.title + '，' + _smOwnerText(item.owner) + '。' +
       (parts.length ? parts.map(function (p) { return p.text; }).join('；') + '。'
-        : '这条还没有定下能对着账看的目标。') + segText +
+        : '这条还没有定下能对着账看的目标。') + segText + firstYearText +
       '眼下应到进度 ' + _smPct(expected) +
       (doneAvg == null ? '，完成进度暂无，账齐了再判定。'
         : '，完成进度 ' + _smPct(doneAvg) + '，' + _smDevText(dev) + '，判定：' + band + '。');
   var reminder = _smTrackReminder(item, day, nextDueDay, checks.length);
   return { itemId: item.id, kind: item.kind, title: item.title, year: item.year,
     owner: item.owner, targets: item.targets, actuals: actuals, parts: parts,
-    segments: segments, preview: preview, reminder: reminder,
+    segments: segments, firstYear: firstYear,
+    preview: preview, reminder: reminder,
     expected: Math.round(expected * 1000) / 1000,
     done: doneAvg == null ? null : Math.round(doneAvg * 1000) / 1000,
     dev: dev == null ? null : Math.round(dev * 1000) / 1000, band: band,
@@ -1642,6 +1825,24 @@ function summitV260Tick(day) {
     if (it.reviewedDay || it.status === '已了结') return;
     var prog = summitTrackProgress(it.id, target);
     var rem = prog && prog.reminder;
+    /* 战略提醒进待办（v2.63）：季度节点快到/到日子/逾期时
+     * 递一件待办到老板桌上，同条目同季度只占一件，逾期
+     * 再提醒只更新这一件的内容，不刷屏；只提醒，不替
+     * 老板追踪、不扣钱。待办队列不在场时照旧只发提醒。 */
+    if (rem && typeof immEnqueue === 'function') {
+      try {
+        immEnqueue({ kind: 'summit',
+          title: '「' + rem.title + '」季度追踪' + rem.state,
+          body: rem.text, dueDay: rem.nextDueDay,
+          sourceKey: 'summit-track:' + rem.itemId + ':' + rem.quarterNo,
+          speaker: { name: (rem.owner && rem.owner.name) || '林静姝',
+            role: (rem.owner && rem.owner.role) || '董事会秘书',
+            from: 'CEO 办公室' },
+          options: [{ id: 'see', label: '去对这一季的账', primary: true },
+            { id: 'later', label: '先放一放' }],
+          payload: { itemId: rem.itemId, quarterNo: rem.quarterNo } });
+      } catch (e) {}
+    }
     if (rem && rem.state === '快到了') {
       notice('track-quarter-soon:' + it.id + ':' + rem.quarterNo, rem.text);
     }
@@ -1777,7 +1978,9 @@ function _smTrackingHTML(ov) {
           h += '<details><summary>逐年看看这条决议的账</summary><ul>';
           p.segments.forEach(function (sg) {
             h += '<li>' + _smEsc(sg.text) + '。' +
-              (sg.note ? _smEsc(sg.note) : '') + '</li>';
+              (sg.note ? _smEsc(sg.note) : '') +
+              (sg.firstYear ? '<br>' + _smEsc(sg.firstYear.text) : '') +
+              '</li>';
           });
           h += '</ul></details>';
         }
@@ -1999,6 +2202,7 @@ try {
       GAME.sel.summitTrackProgress = summitTrackProgress;
       GAME.sel.summitTrackOwners = summitTrackOwners;
       GAME.sel.summitResolutionYearSegments = summitResolutionYearSegments;
+      GAME.sel.summitResolutionFirstYear = summitResolutionFirstYear;
       GAME.sel.summitPlanYearPreview = summitPlanYearPreview;
       GAME.sel.summitTrackReminders = summitTrackReminders;
     }
@@ -2036,6 +2240,7 @@ try {
  *    summitOverview / summitReviewMaterial / summitBrandMap /
  *    summitTrackingOverview / summitTrackProgress /
  *    summitTrackOwners / summitResolutionYearSegments /
+ *    summitResolutionFirstYear /
  *    summitPlanYearPreview / summitTrackReminders /
  *    summitAssignTrackOwner /
  *    summitAddResolution / summitRunQuarterCheck /

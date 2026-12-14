@@ -113,7 +113,7 @@ function _fdrLedgerKindCn(kind) {
     upkeep: '资产维护', upgrade: '升级改造', gift: '赠与', other: '其他往来',
     life: '家里安排', family: '家庭开销', 'family-dividend': '家族分红', travel: '旅行', social: '社交人脉',
     hobby: '爱好', team: '私人团队', will: '遗嘱', trust: '家族信托', legacy: '家族持股',
-    health: '身子骨', charity: '慈善捐赠', brand: '个人形象', 'family-office': '家族办公室'
+    health: '身子骨', charity: '慈善捐赠', brand: '个人形象', 'family-office': '家族办公室', succession: '接班安排'
   };
   return m[kind] || (kind ? String(kind) : '往来');
 }
@@ -1031,6 +1031,18 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.setAllocTarget({ cash: ac, steady: asv, growth: ag }); }, '目标配置定下了');
       } else if (act === 'succ-rebalance') {
         _fdrDo(B, tab, function () { return m.rebalance(); }, '按目标调完仓了');
+      } else if (act === 'succ-appoint') {
+        var roleId = btn.getAttribute('data-fdr-role');
+        if (!_fdrConfirm('正式任命他？交接仪式费从个人账户出，交接期满才正式在任。')) return;
+        _fdrDo(B, tab, function () { return m.appointSuccessor(id, roleId); }, '交接开始了');
+      } else if (act === 'succ-revoke-appointment') {
+        if (!_fdrConfirm('撤销这次任命？文书费从个人账户出，已花的交接仪式费不退，隔 90 天才能再任命。')) return;
+        _fdrDo(B, tab, function () { return m.revokeSuccessorAppointment(); }, '任命撤销了');
+      } else if (act === 'succ-backstage-on') {
+        if (!_fdrConfirm('退居二线？日常决策由接班人代行，你只看大事，精力慢慢养回来。随时可以恢复亲政。')) return;
+        _fdrDo(B, tab, function () { return m.setFounderBackstage(true); }, '退居二线了');
+      } else if (act === 'succ-backstage-off') {
+        _fdrDo(B, tab, function () { return m.setFounderBackstage(false); }, '恢复亲政了');
       }
     });
   });
