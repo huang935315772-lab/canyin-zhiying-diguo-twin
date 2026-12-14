@@ -64,6 +64,16 @@
  *     旧档缺哪笔记录哪笔标暂无，不拿估算顶替。母公司下拨补欠账、
  *     上划盈利待收的现金在集团账那边进出，这边只记店里的往来
  *     （overseasRecordTransfer），不重复动现金、不与逐日净额双计。
+ * 10) 海外店周转金预拨（v2.59）：母公司亲手预拨一笔周转金到
+ *     海外店，真扣公司现金、进店里自己的口袋，店账记一笔欠
+ *     母公司的往来；每家店欠着的预拨最多是它三个月租金工资。
+ *     抵扣顺序写死：店里亏损先花口袋里的周转金，不够再从公司
+ *     现金付、还不够记欠账；店里盈利先还欠账，再自动归还预拨，
+ *     余下才进公司现金。老板也可亲手收回口袋里还没花掉的
+ *     周转金。关店时口袋先抵遣散退租，剩下的自动收回母公司。
+ *     预拨与收回只是集团内部挪钱，不算营收利润，与逐日净额、
+ *     母公司下拨上划都分开记，不双计；累计贡献对平里尚未结清
+ *     = 盈利待收 − 欠账 + 店里口袋现金。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -157,6 +167,10 @@ var OVERSEAS_LOCAL_SUPPLY_KINDS = [
     localShareFloor: 0.3, premiumRate: 0.15,
     desc: '签当地的供货商按周送货，当地买的食材比国内送贵约 15%，至少三成食材在当地买。' }
 ];
+/* ---- 海外店周转金预拨（v2.59） ---- */
+var OVERSEAS_WORKING_CAP_MONTHS = 3;   // 每家店欠着的预拨最多几个月租金工资
+var OVERSEAS_WORKING_PRESET = 50000;   // 界面一键预拨/收回的金额
+var OVERSEAS_WORKING_RECORD_CAP = 30;  // 每家店留多少笔预拨往来记录
 
 function _ovState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -563,6 +577,20 @@ function _ovHeal(o) {
         return a + (e.direction === 'out' ? Math.round(e.amountCny) : 0);
       }, 0);
     }
+    /* 周转金预拨（v2.59）：旧档没有这本账是真没有预拨过，补零；
+     * 口袋现金、欠母公司的预拨、累计预拨/亲手收回/盈利自动归还
+     * 各记各的，往来记录只留预拨与收回（自动归还逐日在经营账）。 */
+    ['workingCashCny', 'advanceOutstandingCny', 'advanceGivenCny',
+     'advanceRecalledCny', 'advanceAutoRepaidCny'].forEach(function (k) {
+      if (_ovNum(st2[k]) == null || st2[k] < 0) st2[k] = 0;
+      st2[k] = Math.round(st2[k]);
+    });
+    if (!Array.isArray(st2.advanceRecords)) st2.advanceRecords = [];
+    st2.advanceRecords = st2.advanceRecords.filter(function (e) {
+      return e && typeof e === 'object' &&
+        ['advance', 'recall', 'close-return'].indexOf(e.kind) >= 0 &&
+        _ovNum(e.amountCny) != null && e.amountCny > 0;
+    }).slice(-OVERSEAS_WORKING_RECORD_CAP);
     var loc = st2.localization;
     if (!loc || typeof loc !== 'object' || Array.isArray(loc)) {
       st2.localization = { tier: 'original', pendingTier: null, fromTier: null,
@@ -1172,36 +1200,61 @@ function _ovCloseCost(store) {
   var leaseExit = Math.round((_ovNum(store.rentMonth) || 0) * OVERSEAS_CLOSE_LEASE_MONTHS);
   return { severance: severance, leaseExit: leaseExit, total: severance + leaseExit };
 }
-/* 该付的钱真付：现金够多少付多少，不够的部分记欠账明示，不藏账。
- * 返回 { paid, debtAdded }，paid + debtAdded = amount。 */
+/* 该付的钱真付，顺序写死：先花店里口袋的周转金（预拨时已经
+ * 从公司现金出去过，这会儿不再扣一遍），不够再从公司现金付，
+ * 还不够记欠账明示，不藏账。返回 { pocketUsed, paid, debtAdded }，
+ * 三者相加 = amount；paid 只是公司现金真付的那截。 */
 function _ovPayOrDebt(store, amount, why) {
   amount = Math.round(+amount || 0);
-  if (amount <= 0) return { paid: 0, debtAdded: 0 };
+  if (amount <= 0) return { pocketUsed: 0, paid: 0, debtAdded: 0 };
+  var pocket = Math.max(0, Math.round(_ovNum(store.workingCashCny) || 0));
+  var pocketUsed = Math.min(pocket, amount);
+  var rest = amount - pocketUsed;
   var cash = _ovCash();
-  var paid = Math.max(0, Math.min(cash == null ? 0 : cash, amount));
+  var paid = Math.max(0, Math.min(cash == null ? 0 : cash, rest));
   if (paid > 0 && !_ovSpend(paid, why)) paid = 0;
-  var debtAdded = amount - paid;
+  var debtAdded = rest - paid;
+  if (pocketUsed > 0) store.workingCashCny = pocket - pocketUsed;
   if (debtAdded > 0) store.debtCny += debtAdded;
-  return { paid: paid, debtAdded: debtAdded };
+  return { pocketUsed: pocketUsed, paid: paid, debtAdded: debtAdded };
 }
-/* 当日净额（人民币）真进/真出现金：盈利先还欠账、余下进账；
- * 亏损真扣、现金不够记欠账。对平关系：
- * netCny = cashDeltaCny + debtRepaidCny - debtAddedCny + receivableAddedCny。 */
+/* 当日净额（人民币）真进/真出现金，抵扣顺序写死不双计：
+ * 盈利先还欠账，再自动归还欠母公司的周转金预拨，余下才进公司
+ * 现金；亏损先花店里口袋的周转金，不够再从公司现金付、还不够
+ * 记欠账。对平关系：netCny = cashDeltaCny + debtRepaidCny
+ * - debtAddedCny - pocketUsedCny + receivableAddedCny
+ * （自动归还的那截已经含在 cashDeltaCny 里，不另加一遍）。 */
 function _ovApplyNetCny(store, netCny, why) {
-  var out = { cashDeltaCny: 0, debtAddedCny: 0, debtRepaidCny: 0, receivableAddedCny: 0 };
+  var out = { cashDeltaCny: 0, debtAddedCny: 0, debtRepaidCny: 0,
+    receivableAddedCny: 0, pocketUsedCny: 0, advanceRepaidCny: 0 };
   netCny = Math.round(+netCny || 0);
   if (netCny > 0) {
     out.debtRepaidCny = Math.min(store.debtCny, netCny);
     store.debtCny -= out.debtRepaidCny;
     var rest = netCny - out.debtRepaidCny;
     if (rest > 0) {
-      if (_ovEarn(rest, why)) out.cashDeltaCny = rest;
-      else { store.receivableCny += rest; out.receivableAddedCny = rest; }
+      var advancePart = Math.min(
+        Math.max(0, Math.round(_ovNum(store.advanceOutstandingCny) || 0)), rest);
+      if (_ovEarn(rest, why)) {
+        out.cashDeltaCny = rest;
+        if (advancePart > 0) {
+          store.advanceOutstandingCny -= advancePart;
+          store.advanceAutoRepaidCny =
+            Math.max(0, Math.round(_ovNum(store.advanceAutoRepaidCny) || 0)) + advancePart;
+          out.advanceRepaidCny = advancePart;
+        }
+      } else {
+        /* 钱没能进公司现金：整截记盈利待收，预拨先不算归还，
+         * 往后盈利或亲手收回时再结，不重复算这笔盈利。 */
+        store.receivableCny += rest;
+        out.receivableAddedCny = rest;
+      }
     }
   } else if (netCny < 0) {
     var r = _ovPayOrDebt(store, -netCny, why);
     out.cashDeltaCny = -r.paid;
     out.debtAddedCny = r.debtAdded;
+    out.pocketUsedCny = r.pocketUsed;
   }
   return out;
 }
@@ -1252,6 +1305,8 @@ function overseasOpenStore() {
     prepStartedDay: _ovNum(p.startedDay), prepReadyDay: _ovNum(p.readyDay),
     regionSetupAllocCny: 0,
     transfers: [], transferInCny: 0, transferOutCny: 0,
+    workingCashCny: 0, advanceOutstandingCny: 0, advanceGivenCny: 0,
+    advanceRecalledCny: 0, advanceAutoRepaidCny: 0, advanceRecords: [],
     lastSettledDay: day, pausedDay: null, closedDay: null, closeCost: 0,
     localization: { tier: 'original', pendingTier: null, fromTier: null,
       transitionStartDay: null, effectiveDay: null, lastAdjustCost: 0 },
@@ -1315,9 +1370,11 @@ function overseasResumeStore(storeId) {
   _ovBump();
   return { ok: true, storeId: s.id, text: label + '恢复营业了。' };
 }
-/* 关店（逐店独立）：遣散与退租真扣，现金不够的部分记欠账明示
- * （收摊不被现金卡住，但账不藏）；本地供应链跟着停，跨境线路
- * 没别的店在用才停，往后不再结算，记录留档。 */
+/* 关店（逐店独立）：遣散与退租先花店里口袋的周转金，再从公司
+ * 现金付，现金不够的部分记欠账明示（收摊不被现金卡住，但账
+ * 不藏）；口袋里剩下的周转金自动收回母公司，还欠着的预拨
+ * 留在账上明示。本地供应链跟着停，跨境线路没别的店在用才停，
+ * 往后不再结算，记录留档。 */
 function overseasCloseStore(storeId) {
   var o = _ovPeek();
   if (!o) return { ok: false, reason: '眼下没有开业的海外门店。' };
@@ -1337,6 +1394,29 @@ function overseasCloseStore(storeId) {
   s.closeLeaseExitCny = cc.leaseExit;
   s.closePaidCny = r.paid;
   s.closeDebtCny = r.debtAdded;
+  s.closePocketPaidCny = r.pocketUsed;
+  /* 口袋里剩下的周转金自动收回母公司；钱没能进公司现金时记
+   * 盈利待收等着收，预拨欠账相应结掉，不重复算。 */
+  var pocketLeft = Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0));
+  var pocketReturned = 0, pocketReceivable = 0;
+  if (pocketLeft > 0) {
+    if (_ovEarn(pocketLeft, '海外门店关店收回周转金：' + label)) {
+      pocketReturned = pocketLeft;
+      s.advanceRecalledCny += pocketLeft;
+    } else {
+      pocketReceivable = pocketLeft;
+      s.receivableCny += pocketLeft;
+    }
+    s.workingCashCny = 0;
+    s.advanceOutstandingCny = Math.max(0, s.advanceOutstandingCny - pocketLeft);
+    s.advanceRecords.push({ id: 'ov-advance-' + day + '-close-' + s.advanceRecords.length,
+      day: day, kind: 'close-return', amountCny: pocketLeft,
+      cashMoved: pocketReturned > 0,
+      workingCashAfterCny: 0, outstandingAfterCny: s.advanceOutstandingCny });
+    if (s.advanceRecords.length > OVERSEAS_WORKING_RECORD_CAP) {
+      s.advanceRecords.splice(0, s.advanceRecords.length - OVERSEAS_WORKING_RECORD_CAP);
+    }
+  }
   var notes = '';
   if (s.localSupply && s.localSupply.status !== 'stopped') {
     s.localSupply.status = 'stopped';
@@ -1362,16 +1442,27 @@ function overseasCloseStore(storeId) {
   }
   _ovLog(o, day, label + '关了。遣散本地团队 ' + s.teamSize + ' 人花 ' +
     _ovMoney(cc.severance) + '，退租花 ' + _ovMoney(cc.leaseExit) + '，一共 ' +
-    _ovMoney(cc.total) + '：现金付了 ' + _ovMoney(r.paid) +
+    _ovMoney(cc.total) + '：' +
+    (r.pocketUsed > 0 ? '店里周转金先抵了 ' + _ovMoney(r.pocketUsed) + '，' : '') +
+    '现金付了 ' + _ovMoney(r.paid) +
     (r.debtAdded > 0 ? '，还欠 ' + _ovMoney(r.debtAdded) + ' 记在账上，往后有钱先还这笔。' : '，全付清了。') +
+    (pocketReturned > 0 ? '口袋里剩下的周转金 ' + _ovMoney(pocketReturned) + ' 已收回母公司。' : '') +
+    (pocketReceivable > 0 ? '口袋里剩下的周转金 ' + _ovMoney(pocketReceivable) +
+      ' 没能进到公司现金，记在账上等着收。' : '') +
+    (s.advanceOutstandingCny > 0 ? '这家店还欠母公司预拨的周转金 ' +
+      _ovMoney(s.advanceOutstandingCny) + '，记在账上。' : '') +
     notes + '这家店的账留档，不再结算。', r.paid);
   _ovBump();
   return { ok: true, storeId: s.id, label: label, marketId: m.id, closedDay: day,
     closeCost: cc.total, severance: cc.severance, leaseExit: cc.leaseExit,
-    paid: r.paid, debtAdded: r.debtAdded, debtCny: s.debtCny,
+    paid: r.paid, pocketUsed: r.pocketUsed, debtAdded: r.debtAdded, debtCny: s.debtCny,
+    workingCashReturnedCny: pocketReturned, workingCashReceivableCny: pocketReceivable,
+    advanceOutstandingCny: s.advanceOutstandingCny,
     text: label + '关了，遣散与退租一共 ' + _ovMoney(cc.total) +
+      (r.pocketUsed > 0 ? '，店里周转金先抵了 ' + _ovMoney(r.pocketUsed) : '') +
       '，现金付了 ' + _ovMoney(r.paid) +
-      (r.debtAdded > 0 ? '，还欠 ' + _ovMoney(r.debtAdded) + ' 记在账上。' : '，全付清了。') };
+      (r.debtAdded > 0 ? '，还欠 ' + _ovMoney(r.debtAdded) + ' 记在账上。' : '，全付清了。') +
+      (pocketReturned > 0 ? '剩下的周转金 ' + _ovMoney(pocketReturned) + ' 已收回母公司。' : '') };
 }
 
 /* ================= 海外区域办公室 ================= */
@@ -1759,6 +1850,9 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     revenueCny: revenueCny, costCny: revenueCny - netCny, netCny: netCny,
     cashDeltaCny: applied.cashDeltaCny, debtAddedCny: applied.debtAddedCny,
     debtRepaidCny: applied.debtRepaidCny, receivableAddedCny: applied.receivableAddedCny,
+    pocketUsedCny: applied.pocketUsedCny, advanceRepaidCny: applied.advanceRepaidCny,
+    workingCashCny: Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0)),
+    advanceOutstandingCny: Math.max(0, Math.round(_ovNum(s.advanceOutstandingCny) || 0)),
     debtCny: s.debtCny
   };
   s.ledger.push(entry);
@@ -1952,6 +2046,7 @@ function overseasV256Tick(day) {
  * 两个都挂也幂等，第二回零变化。 */
 var overseasV255Tick = overseasV256Tick;
 var overseasV254Tick = overseasV256Tick;
+var overseasV259Tick = overseasV256Tick; /* 周转金抵扣在逐日结算里，同一推进 */
 
 /* ================= 集团账配合：累计贡献 / 本月单列 / 往来记账（v2.58） =================
  * 只读出口不落键、不动现金、不改店账；哪笔旧记录缺了哪笔标暂无
@@ -1960,7 +2055,10 @@ var overseasV254Tick = overseasV256Tick;
  *          分摊 − 关店花费（没关店为零）
  *   已进出现金 = 净额里已进出公司现金的那截 − 筹备 − 开业费
  *          − 设立费分摊 − 关店已付 − 母公司下拨 + 上划盈利待收
- *   尚未结清 = 贡献 − 已进出现金（应等于盈利待收 − 欠账）
+ *          − 周转金预拨 + 亲手/关店收回（盈利自动归还已含在
+ *          逐日现金变化里，不另加）
+ *   尚未结清 = 贡献 − 已进出现金（应等于盈利待收 − 欠账
+ *          + 店里口袋的周转金）
  * 区域办公室月运营费、跨境线路与本地供应链的钱不在这家店的
  * 贡献里扣（那些钱另有账），设立费只扣分到这家的那份。 */
 function _ovAllStores(o) {
@@ -2112,6 +2210,17 @@ function _ovContribution(o, store) {
   };
   var debt = num(store.debtCny), receivable = num(store.receivableCny);
   var transfers = _ovTransfersFor(store);
+  /* 周转金预拨（v2.59）：旧档没有这本账就是真没有预拨过，按零算。 */
+  var working = {
+    cashCny: Math.max(0, Math.round(_ovNum(store.workingCashCny) || 0)),
+    outstandingCny: Math.max(0, Math.round(_ovNum(store.advanceOutstandingCny) || 0)),
+    givenCny: Math.max(0, Math.round(_ovNum(store.advanceGivenCny) || 0)),
+    recalledCny: Math.max(0, Math.round(_ovNum(store.advanceRecalledCny) || 0)),
+    autoRepaidCny: Math.max(0, Math.round(_ovNum(store.advanceAutoRepaidCny) || 0)),
+    capCny: _ovAdvanceCapCny(store),
+    records: Array.isArray(store.advanceRecords) ? store.advanceRecords.slice() : []
+  };
+  working.headroomCny = Math.max(0, working.capCny - working.outstandingCny);
   var closed = store.status === 'closed';
   var closeCost = closed ? num(store.closeCost) : 0;
   var closePaid = closed ? num(store.closePaidCny) : 0;
@@ -2119,11 +2228,16 @@ function _ovContribution(o, store) {
     ? prep.spentCny + Math.round(openCost) + region.allocCny : null;
   var contribution = (operating.netCny != null && invested != null && closeCost != null)
     ? operating.netCny - invested - closeCost : null;
+  /* 已进出现金再算周转金：预拨出去的还没回来（given − 亲手/关店
+   * 收回）先扣掉；盈利自动归还的那截已经含在逐日现金变化里，
+   * 不再加一遍。尚未结清应等于盈利待收 − 欠账 + 店里口袋现金。 */
   var settled = (operating.cashDeltaCny != null && invested != null && closePaid != null)
     ? operating.cashDeltaCny - invested - closePaid - transfers.inCny + transfers.outCny
+      - working.givenCny + working.recalledCny
     : null;
   var unsettled = (contribution != null && settled != null) ? contribution - settled : null;
-  var unsettledCheck = (receivable != null && debt != null) ? receivable - debt : null;
+  var unsettledCheck = (receivable != null && debt != null)
+    ? receivable - debt + working.cashCny : null;
   var notes = [];
   if (prep.note) notes.push(prep.note);
   if (openCost == null) notes.push('开业费花了多少，旧记录暂无。');
@@ -2154,8 +2268,15 @@ function _ovContribution(o, store) {
     investedCny: invested,
     operating: operating,
     debtCny: debt, receivableCny: receivable,
+    workingCapital: working,
+    workingCashCny: working.cashCny,
+    advanceOutstandingCny: working.outstandingCny,
+    advanceGivenCny: working.givenCny,
+    advanceRecalledCny: working.recalledCny,
+    advanceAutoRepaidCny: working.autoRepaidCny,
     close: { closed: closed, closeCostCny: closeCost, closePaidCny: closePaid,
-      closeDebtCny: closed ? num(store.closeDebtCny) : 0 },
+      closeDebtCny: closed ? num(store.closeDebtCny) : 0,
+      closePocketPaidCny: closed ? Math.max(0, Math.round(_ovNum(store.closePocketPaidCny) || 0)) : 0 },
     transfers: transfers,
     contributionCny: contribution,
     settledCashCny: settled,
@@ -2199,6 +2320,8 @@ function _ovMonth(o, store, ym) {
     netFx: null, netCny: null, cashDeltaCny: null,
     debtAddedCny: null, debtRepaidCny: null, receivableAddedCny: null,
     transferInCny: null, transferOutCny: null,
+    advanceGivenCny: null, advanceRecalledCny: null, advanceAutoRepaidCny: null,
+    pocketUsedCny: null,
     cashChangeWithTransfersCny: null, setupPaidCny: null, notes: [] };
   if (!range) { base.notes.push('这个月的账暂无。'); return base; }
   if (range.ym > _ovYmOfDay(_ovDay())) {
@@ -2248,6 +2371,18 @@ function _ovMonth(o, store, ym) {
   base.transferOutCny = transfers.records.reduce(function (a, e) {
     return a + (e.direction === 'out' && inMonth(e.day) ? e.amountCny : 0);
   }, 0);
+  /* 本月周转金预拨与收回另列：预拨出去、亲手/关店收回都真动
+   * 公司现金；盈利自动归还已经含在逐日现金变化里，只单列看。 */
+  var advRecords = Array.isArray(store.advanceRecords) ? store.advanceRecords : [];
+  base.advanceGivenCny = advRecords.reduce(function (a, e) {
+    return a + (e && e.kind === 'advance' && inMonth(e.day) && _ovNum(e.amountCny) != null
+      ? Math.round(e.amountCny) : 0);
+  }, 0);
+  base.advanceRecalledCny = advRecords.reduce(function (a, e) {
+    return a + (e && (e.kind === 'recall' ||
+      (e.kind === 'close-return' && e.cashMoved !== false)) &&
+      inMonth(e.day) && _ovNum(e.amountCny) != null ? Math.round(e.amountCny) : 0);
+  }, 0);
   var prep = _ovPrepFor(o, store), region = _ovRegionAllocFor(o, store);
   if (prep.available && _ovNum(store.openCost) != null && region.available &&
       (!prep.stages || prep.stages.every(function (e) {
@@ -2276,8 +2411,15 @@ function _ovMonth(o, store, ym) {
   base.debtAddedCny = sumOrNull('debtAddedCny');
   base.debtRepaidCny = sumOrNull('debtRepaidCny');
   base.receivableAddedCny = sumOrNull('receivableAddedCny');
+  base.advanceAutoRepaidCny = entries.reduce(function (a, e) {
+    return a + (_ovNum(e.advanceRepaidCny) != null ? Math.round(e.advanceRepaidCny) : 0);
+  }, 0);
+  base.pocketUsedCny = entries.reduce(function (a, e) {
+    return a + (_ovNum(e.pocketUsedCny) != null ? Math.round(e.pocketUsedCny) : 0);
+  }, 0);
   base.cashChangeWithTransfersCny =
-    base.cashDeltaCny - base.transferInCny + base.transferOutCny;
+    base.cashDeltaCny - base.transferInCny + base.transferOutCny
+    - base.advanceGivenCny + base.advanceRecalledCny;
   return base;
 }
 function overseasStoreMonth(storeId, ym) {
@@ -2379,6 +2521,160 @@ function overseasRecordTransfer(storeId, direction, amountCny, opts) {
         _ovMoney(store.receivableCny) + '。' };
 }
 
+/* ================= 海外店周转金预拨（v2.59） =================
+ * 母公司预拨周转金到海外店：真扣公司现金、进店里口袋，店账记
+ * 欠母公司一笔往来。每家店欠着的预拨上限是它三个月租金工资。
+ * 抵扣顺序：亏损先花口袋、不够公司现金付、还不够记欠账；盈利
+ * 先还欠账、再自动归还预拨、余下进公司现金。老板亲手收回的
+ * 只能是口袋里还没花掉的；已经花掉的那截等盈利自动归还。
+ * 现金不够、超上限、金额不对，整笔拒绝、什么都不改。 */
+function _ovAdvanceCapCny(store) {
+  var m = store ? _ovMarket(store.marketId) : null;
+  var rent = store && _ovNum(store.rentMonth) != null && store.rentMonth >= 0
+    ? store.rentMonth : (m ? m.rentMonth : 0);
+  var labor = store && _ovNum(store.laborMonth) != null && store.laborMonth >= 0
+    ? store.laborMonth : (m ? m.laborMonth : 0);
+  return Math.round((rent + labor) * OVERSEAS_WORKING_CAP_MONTHS);
+}
+function _ovWorkingOf(store) {
+  var cap = _ovAdvanceCapCny(store);
+  var outstanding = Math.max(0, Math.round(_ovNum(store.advanceOutstandingCny) || 0));
+  return {
+    capCny: cap,
+    headroomCny: Math.max(0, cap - outstanding),
+    outstandingCny: outstanding,
+    cashCny: Math.max(0, Math.round(_ovNum(store.workingCashCny) || 0)),
+    givenCny: Math.max(0, Math.round(_ovNum(store.advanceGivenCny) || 0)),
+    recalledCny: Math.max(0, Math.round(_ovNum(store.advanceRecalledCny) || 0)),
+    autoRepaidCny: Math.max(0, Math.round(_ovNum(store.advanceAutoRepaidCny) || 0)),
+    records: Array.isArray(store.advanceRecords) ? store.advanceRecords.slice() : []
+  };
+}
+/* 只读出口：不落键、不动现金；没有这家店标暂无。 */
+function overseasWorkingCapital(storeId) {
+  var o = _ovPeek();
+  var store = o ? _ovFindAnyStore(o, storeId) : null;
+  if (!store) {
+    return { available: false, storeId: storeId || null, label: null,
+      capCny: null, headroomCny: null, outstandingCny: null, cashCny: null,
+      presetCny: OVERSEAS_WORKING_PRESET,
+      notes: ['这家海外店的周转金账暂无。'] };
+  }
+  var w = _ovWorkingOf(store);
+  return { available: true, storeId: store.id || null, label: _ovStoreLabel(store),
+    status: store.status || null, presetCny: OVERSEAS_WORKING_PRESET,
+    capCny: w.capCny, headroomCny: w.headroomCny,
+    outstandingCny: w.outstandingCny, cashCny: w.cashCny,
+    givenCny: w.givenCny, recalledCny: w.recalledCny,
+    autoRepaidCny: w.autoRepaidCny, records: w.records,
+    note: '母公司预拨的周转金放在店里口袋，店里欠母公司这笔往来。' +
+      '亏损先花口袋里的钱；盈利先还欠账，再自动归还预拨，余下才进公司现金。' };
+}
+function _ovAdvanceAmountArg(amount, preset) {
+  if (amount == null) return preset;
+  var n = Math.round(+amount);
+  return (isFinite(n) && n > 0) ? n : null;
+}
+function overseasAdvanceWorkingCapital(storeId, amount) {
+  var o = _ovPeek();
+  if (!o) return { ok: false, reason: '眼下没有开业的海外门店，先把店开起来再预拨周转金。' };
+  var store = _ovFindAnyStore(o, storeId);
+  if (!store) {
+    return { ok: false, reason: storeId ? '没有这家海外店。' : '眼下没有开业的海外门店。' };
+  }
+  var label = _ovStoreLabel(store);
+  if (store.status === 'closed') {
+    return { ok: false, reason: label + '已经关了，不再预拨周转金。' };
+  }
+  var w = _ovWorkingOf(store);
+  var amt = _ovAdvanceAmountArg(amount,
+    Math.min(OVERSEAS_WORKING_PRESET, w.headroomCny));
+  if (amt == null || amt <= 0) {
+    return { ok: false, reason: w.headroomCny <= 0
+      ? label + '欠母公司的周转金已经到上限 ' + _ovMoney(w.capCny) +
+        '（三个月租金工资），先等它盈利归还或亲手收回再预拨。'
+      : '预拨金额要填一个正数，这回什么都没动。' };
+  }
+  if (amt > w.headroomCny) {
+    return { ok: false, reason: label + '最多还能预拨 ' + _ovMoney(w.headroomCny) +
+      '（欠着的预拨上限是三个月租金工资 ' + _ovMoney(w.capCny) + '，眼下欠着 ' +
+      _ovMoney(w.outstandingCny) + '），填的 ' + _ovMoney(amt) +
+      ' 超了，整笔先不拨，什么都没动。' };
+  }
+  if (!_ovCanPay(amt)) return _ovNoCash(amt, '预拨给' + label + '的周转金');
+  if (!_ovSpend(amt, '预拨周转金给' + label)) {
+    return { ok: false, reason: '周转金没拨成，钱没动。' };
+  }
+  _ovHeal(o);
+  var day = _ovDay();
+  store.workingCashCny += amt;
+  store.advanceOutstandingCny += amt;
+  store.advanceGivenCny += amt;
+  store.advanceRecords.push({ id: 'ov-advance-' + day + '-' + store.advanceRecords.length,
+    day: day, kind: 'advance', amountCny: amt, cashMoved: true,
+    workingCashAfterCny: store.workingCashCny,
+    outstandingAfterCny: store.advanceOutstandingCny });
+  if (store.advanceRecords.length > OVERSEAS_WORKING_RECORD_CAP) {
+    store.advanceRecords.splice(0, store.advanceRecords.length - OVERSEAS_WORKING_RECORD_CAP);
+  }
+  _ovLog(o, day, '母公司预拨周转金 ' + _ovMoney(amt) + ' 给' + label +
+    '，钱进了店里口袋（口袋里现在 ' + _ovMoney(store.workingCashCny) +
+    '），店里欠母公司预拨一共 ' + _ovMoney(store.advanceOutstandingCny) +
+    '。往后店里亏损先花这笔钱，盈利先还欠账、再自动归还预拨。', amt);
+  _ovBump();
+  return { ok: true, storeId: store.id, label: label, amountCny: amt,
+    workingCashCny: store.workingCashCny,
+    advanceOutstandingCny: store.advanceOutstandingCny,
+    capCny: w.capCny, headroomCny: w.headroomCny - amt,
+    text: '已预拨周转金 ' + _ovMoney(amt) + ' 给' + label +
+      '，店里欠母公司预拨一共 ' + _ovMoney(store.advanceOutstandingCny) + '。' };
+}
+function overseasRecallWorkingCapital(storeId, amount) {
+  var o = _ovPeek();
+  if (!o) return { ok: false, reason: '眼下没有海外门店，没有周转金可收回。' };
+  var store = _ovFindAnyStore(o, storeId);
+  if (!store) {
+    return { ok: false, reason: storeId ? '没有这家海外店。' : '眼下没有海外门店。' };
+  }
+  var label = _ovStoreLabel(store);
+  var w = _ovWorkingOf(store);
+  if (w.cashCny <= 0) {
+    return { ok: false, reason: label + '口袋里眼下没有周转金可收回' +
+      (w.outstandingCny > 0 ? '，欠母公司的预拨 ' + _ovMoney(w.outstandingCny) +
+        ' 已经花在店里，等它盈利了自动归还。' : '。') };
+  }
+  var amt = _ovAdvanceAmountArg(amount, w.cashCny);
+  if (amt == null) return { ok: false, reason: '收回金额要填一个正数，这回什么都没动。' };
+  if (amt > w.cashCny) {
+    return { ok: false, reason: label + '口袋里只有 ' + _ovMoney(w.cashCny) +
+      ' 周转金，收回 ' + _ovMoney(amt) + ' 不够，整笔先不收，什么都没动。' +
+      (w.outstandingCny > w.cashCny ? '欠着的预拨里已经花掉的那截，等店里盈利自动归还。' : '') };
+  }
+  if (!_ovEarn(amt, '收回' + label + '的周转金')) {
+    return { ok: false, reason: '周转金没收成，钱没动。' };
+  }
+  _ovHeal(o);
+  var day = _ovDay();
+  store.workingCashCny -= amt;
+  store.advanceOutstandingCny = Math.max(0, store.advanceOutstandingCny - amt);
+  store.advanceRecalledCny += amt;
+  store.advanceRecords.push({ id: 'ov-advance-' + day + '-recall-' + store.advanceRecords.length,
+    day: day, kind: 'recall', amountCny: amt, cashMoved: true,
+    workingCashAfterCny: store.workingCashCny,
+    outstandingAfterCny: store.advanceOutstandingCny });
+  if (store.advanceRecords.length > OVERSEAS_WORKING_RECORD_CAP) {
+    store.advanceRecords.splice(0, store.advanceRecords.length - OVERSEAS_WORKING_RECORD_CAP);
+  }
+  _ovLog(o, day, '母公司收回' + label + '的周转金 ' + _ovMoney(amt) +
+    '，已经进公司现金；店里口袋还剩 ' + _ovMoney(store.workingCashCny) +
+    '，欠母公司的预拨还剩 ' + _ovMoney(store.advanceOutstandingCny) + '。', 0);
+  _ovBump();
+  return { ok: true, storeId: store.id, label: label, amountCny: amt,
+    workingCashCny: store.workingCashCny,
+    advanceOutstandingCny: store.advanceOutstandingCny,
+    text: '已收回' + label + '的周转金 ' + _ovMoney(amt) + '，进了公司现金。' };
+}
+
 /* ================= 只读总览（不落键、不动现金） ================= */
 function _ovStoreOverview(o, st3, day) {
   var stm = _ovMarket(st3.marketId);
@@ -2397,6 +2693,13 @@ function _ovStoreOverview(o, st3, day) {
     teamSize: st3.teamSize, wageMonth: st3.wageMonth,
     openCost: st3.openCost, debtCny: st3.debtCny || 0,
     receivableCny: st3.receivableCny || 0,
+    workingCapital: (function () {
+      var w = _ovWorkingOf(st3);
+      return { capCny: w.capCny, headroomCny: w.headroomCny,
+        outstandingCny: w.outstandingCny, cashCny: w.cashCny,
+        givenCny: w.givenCny, recalledCny: w.recalledCny,
+        autoRepaidCny: w.autoRepaidCny, presetCny: OVERSEAS_WORKING_PRESET };
+    })(),
     lastSettledDay: st3.lastSettledDay,
     closeCost: st3.status === 'closed' ? st3.closeCost : cc.total,
     closeSeverance: cc.severance, closeLeaseExit: cc.leaseExit,
@@ -2769,6 +3072,28 @@ function overseasHTML() {
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
     }
+    var wc = so.workingCapital;
+    if (wc) {
+      h += '<p>周转金：母公司可以预拨一笔钱放在店里口袋，店里欠母公司这笔往来，' +
+        '欠着的最多是三个月租金工资 ' + _ovMoney(wc.capCny) +
+        '。店里亏损先花口袋里的钱，不够再从公司现金付；盈利先还欠账，' +
+        '再自动归还预拨，余下才进公司现金。眼下口袋里 ' + _ovMoney(wc.cashCny) +
+        '，欠母公司预拨 ' + _ovMoney(wc.outstandingCny) +
+        (wc.autoRepaidCny > 0 ? '，盈利已经自动归还过 ' + _ovMoney(wc.autoRepaidCny) : '') +
+        '。</p>';
+      if (so.status !== 'closed' && wc.headroomCny > 0) {
+        var advAmt = Math.min(wc.presetCny, wc.headroomCny);
+        h += '<p><button onclick="GAME.mut.overseas.advanceWorkingCapital(\'' + so.id +
+          '\',' + advAmt + ')">预拨周转金 ' + _ovMoney(advAmt) + '</button> ' +
+          '真扣公司现金、进店里口袋，还能预拨 ' + _ovMoney(wc.headroomCny) + '。</p>';
+      }
+      if (wc.cashCny > 0) {
+        var recAmt = Math.min(wc.presetCny, wc.cashCny);
+        h += '<p><button onclick="GAME.mut.overseas.recallWorkingCapital(\'' + so.id +
+          '\',' + recAmt + ')">收回周转金 ' + _ovMoney(recAmt) + '</button> ' +
+          '口袋里还没花掉的钱收回母公司，已经花掉的那截等盈利自动归还。</p>';
+      }
+    }
     var contrib = so.contribution, month = so.month;
     if (contrib && contrib.complete) {
       h += '<p>这家店开业前筹备花了 ' + _ovMoney(contrib.prep.spentCny) +
@@ -2821,6 +3146,7 @@ function overseasHTML() {
             '，当日汇率 ' + _ovRateText(smk, e.rate) + '，折人民币亏 ' +
             _ovMoney(-e.netCny) + '，现金' +
             (e.cashDeltaCny < 0 ? '付了 ' + _ovMoney(-e.cashDeltaCny) : '没付') +
+            (e.pocketUsedCny > 0 ? '，店里周转金先抵了 ' + _ovMoney(e.pocketUsedCny) : '') +
             (e.debtAddedCny > 0 ? '，欠账添了 ' + _ovMoney(e.debtAddedCny) : '') + '。</li>';
         } else {
           h += '<li>第 ' + e.day + ' 天：营收 ' + _ovFxText(smk, e.revenueFx) +
@@ -2839,6 +3165,8 @@ function overseasHTML() {
             '，现金' + (e.cashDeltaCny > 0 ? '进了 ' + _ovMoney(e.cashDeltaCny)
               : e.cashDeltaCny < 0 ? '付了 ' + _ovMoney(-e.cashDeltaCny) : '没进没出') +
             (e.debtRepaidCny > 0 ? '，先还了欠账 ' + _ovMoney(e.debtRepaidCny) : '') +
+            (e.advanceRepaidCny > 0 ? '，自动归还了周转金预拨 ' + _ovMoney(e.advanceRepaidCny) : '') +
+            (e.pocketUsedCny > 0 ? '，店里周转金先抵了 ' + _ovMoney(e.pocketUsedCny) : '') +
             (e.debtAddedCny > 0 ? '，欠账添了 ' + _ovMoney(e.debtAddedCny) : '') + '。</li>';
         }
       });
@@ -3062,6 +3390,9 @@ try {
       }
       if (!GAME.sel.overseasStoreMonth) GAME.sel.overseasStoreMonth = overseasStoreMonth;
       if (!GAME.sel.overseasStoresMonth) GAME.sel.overseasStoresMonth = overseasStoresMonth;
+      if (!GAME.sel.overseasWorkingCapital) {
+        GAME.sel.overseasWorkingCapital = overseasWorkingCapital;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -3082,6 +3413,8 @@ try {
         stopLocalSupply: overseasStopLocalSupply,
         resumeLocalSupply: overseasResumeLocalSupply,
         recordTransfer: overseasRecordTransfer,
+        advanceWorkingCapital: overseasAdvanceWorkingCapital,
+        recallWorkingCapital: overseasRecallWorkingCapital,
         tick: overseasV256Tick };
       Object.keys(_ovMut).forEach(function (k) {
         if (typeof GAME.mut.overseas[k] !== 'function') GAME.mut.overseas[k] = _ovMut[k];
@@ -3105,7 +3438,11 @@ try {
  *    overseasStoresMonth(ym?) /
  *    overseasRecordTransfer(storeId, 'in'|'out', amountCny, {transferId})
  *    ——往来记账只记店账不动现金，现金由集团账那边进出后调用，
- *    同一 transferId 只记一次）/ overseasV256Tick / overseasRestore /
+ *    同一 transferId 只记一次）/ overseasAdvanceWorkingCapital(storeId, 金额?)
+ *    与 overseasRecallWorkingCapital(storeId, 金额?)（周转金预拨与
+ *    亲手收回，真动公司现金；不填金额预拨一键五万、收回口袋全部）
+ *    / overseasWorkingCapital(storeId) 只读 / overseasV256Tick
+ *    （别名 overseasV259Tick）/ overseasRestore /
  *    overseasHTML / overseasOverview（每家店带 contribution 与
  *    month 本月单列）；GAME.mut.overseas.*（含 recordTransfer，含
  *    startSecondPrep / startThirdPrep / setupRegionOffice /

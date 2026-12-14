@@ -691,6 +691,26 @@ function renderMod(el, d, mod) {
     if (typeof groupfinHTML === 'function') { try { el.innerHTML += '<div data-v257-card="groupfin">' + groupfinHTML() + '</div>'; } catch (e) {} }
     el.querySelectorAll('[data-v257-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
 
+    // v2.59 税务申报（taxfile.js）：办不了时把原因说给老板听，办完重渲染本页
+    if (typeof taxfileHTML === 'function') { try { el.innerHTML += '<div data-v259-card="taxfile">' + taxfileHTML() + '</div>'; } catch (e) {} }
+    try {
+      if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.taxfile) {
+        ['fileWithholding', 'prepayQuarter', 'annualSettle', 'hireAdvisor', 'applySuggestion'].forEach(k => {
+          const fn = GAME.mut.taxfile[k];
+          if (typeof fn === 'function' && !fn._v259Msg) {
+            const wrapped = function () {
+              const r = fn.apply(this, arguments);
+              if (r && r.ok === false && r.reason && typeof toastMsg === 'function') toastMsg('⚠ ' + r.reason);
+              return r;
+            };
+            wrapped._v259Msg = true;
+            GAME.mut.taxfile[k] = wrapped;
+          }
+        });
+      }
+    } catch (e) {}
+    el.querySelectorAll('[data-v259-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {

@@ -57,6 +57,24 @@
  *     贡献（已付的钱合并时抵消）；读不到的那截标暂无、不编数，
  *     累计贡献 = 已进出母公司现金 + 尚未结清仍逐分对平。
  *
+ * v2.59 子公司独立授信（全部老板亲手点、默认零变化）：
+ *  8) 已登记子公司可亲手申请独立授信额度，按它自己的累计净
+ *     贡献核额：母公司担保的额度是净贡献八成、利息低些；不
+ *     担保的额度是净贡献一半、利息高些，风险当场明示——担保
+ *     了到期子公司还不上，母公司要替它还、钱从母公司现金出；
+ *     不担保银行只找子公司，还不上就欠在子公司账上、不能再
+ *     提款也不能分红。净贡献还没回正、欠着管理费的，先不给
+ *     额度，还差多少明示。提款真进子公司账上现金、记子公司
+ *     自己的借款，与母公司贷款分开列、合并时相加不双计；每
+ *     满 30 天利息从子公司账上真扣，账上不够的记欠息。还款
+ *     先还欠息、再还本金，从子公司账上出。额度 180 天到期：
+ *     到期先从子公司账上还，担保的差多少母公司替还多少（子
+ *     公司往后上划先补管理费欠账、再还母公司替还的钱），不
+ *     担保的差额欠在子公司账上、利息照算。利息是这家子公司
+ *     的花费，进它累计贡献；提款还款本金只是借钱还钱，不算
+ *     营收利润。海外子公司的周转金预拨也并进合并账：店里
+ *     口袋的钱算子公司账上现金，预拨出去还没回来的逐笔抵消。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、办不
  * 动整笔拒绝、零副作用。日界推进走 groupfinV257Tick(day)，
  * 幂等；没这个键时直接返回、零变化。旧档残缺字段由
@@ -75,6 +93,16 @@ var GROUPFIN_PARAMS = {
   assessmentValidDays: 90,  // 一次考核达标后多久内可凭它分红
   transferLogCap: 30,       // 每家子公司留多少笔调拨记录
   assessmentCap: 12,        // 每家子公司留多少次考核记录
+  /* v2.59 子公司独立授信 */
+  creditLimitRatioGuaranteed: 0.8, // 母公司担保：额度占净贡献的份额
+  creditLimitRatioPlain: 0.5,      // 不担保：额度占净贡献的份额
+  creditLimitCapYuan: 2000000,     // 一家子公司额度上限
+  creditRateGuaranteed: 0.048,     // 担保年息
+  creditRatePlain: 0.066,          // 不担保年息
+  creditTermDays: 180,             // 额度期限（天），到期本金要还清
+  creditInterestCycleDays: 30,     // 每满这么多天扣一次利息
+  creditDrawPresetYuan: 50000,     // 界面一键提款/还款的金额
+  creditLogCap: 30,                // 每家子公司留多少笔提款还款记录
   logCap: 60
 };
 /* 候选生意的叫法：只认这几个已有的市场与城市群，读不到不编。 */
@@ -182,6 +210,42 @@ function _gfHealSub(sub) {
     return e && typeof e === 'object' && (e.grade === '达标' || e.grade === '待改进');
   }).slice(-GROUPFIN_PARAMS.assessmentCap);
   if (_gfNum(sub.lastDividendDay) == null) sub.lastDividendDay = null;
+  /* v2.59 独立授信懒补齐：旧档没有这本账是真没申请过，留空；
+   * 有账的把残缺字段补齐，不编额度、不编借款。 */
+  if (sub.credit != null) {
+    var cr = sub.credit;
+    if (!cr || typeof cr !== 'object' || Array.isArray(cr) ||
+        _gfNum(cr.limitYuan) == null || cr.limitYuan <= 0) {
+      sub.credit = null;
+    } else {
+      cr.limitYuan = Math.round(cr.limitYuan);
+      cr.guaranteed = !!cr.guaranteed;
+      if (_gfNum(cr.annualRate) == null || cr.annualRate <= 0) {
+        cr.annualRate = cr.guaranteed
+          ? GROUPFIN_PARAMS.creditRateGuaranteed : GROUPFIN_PARAMS.creditRatePlain;
+      }
+      if (_gfNum(cr.approvedDay) == null) cr.approvedDay = _gfDay();
+      if (_gfNum(cr.dueDay) == null) cr.dueDay = cr.approvedDay + GROUPFIN_PARAMS.creditTermDays;
+      ['debtYuan', 'interestArrearsYuan', 'interestPaidYuan', 'drawnTotalYuan',
+       'repaidTotalYuan', 'guaranteePaidYuan', 'guaranteeOwedYuan',
+       'guaranteeArrearsYuan', 'interestGuaranteePaidYuan',
+       'guaranteeArrearsInterestYuan'].forEach(function (k) {
+        if (_gfNum(cr[k]) == null || cr[k] < 0) cr[k] = 0;
+        cr[k] = Math.round(cr[k]);
+      });
+      if (_gfNum(cr.nextInterestDay) == null) cr.nextInterestDay = null;
+      cr.overdue = !!cr.overdue && (cr.debtYuan > 0 || cr.interestArrearsYuan > 0);
+      cr.maturityHandled = !!cr.maturityHandled;
+      if (!Array.isArray(cr.records)) cr.records = [];
+      cr.records = cr.records.filter(function (e) {
+        return e && typeof e === 'object' &&
+          ['draw', 'repay', 'interest', 'guarantee'].indexOf(e.kind) >= 0 &&
+          _gfNum(e.amountYuan) != null && e.amountYuan > 0;
+      }).slice(-GROUPFIN_PARAMS.creditLogCap);
+    }
+  } else {
+    sub.credit = null;
+  }
   return sub;
 }
 function _gfHeal(s) {
@@ -319,7 +383,13 @@ function _gfOverseasDetail(store) {
     netYuan: t ? _gfNum(t.netCny) : null,
     cashSettledYuan: t ? _gfNum(t.cashDeltaCny) : null,
     debtYuan: _gfNum(store.debtCny),
-    receivableYuan: _gfNum(store.receivableCny)
+    receivableYuan: _gfNum(store.receivableCny),
+    /* v2.59 周转金预拨：旧店账没有这几笔就是真没预拨过，按零读。 */
+    workingCashYuan: Math.max(0, Math.round(_gfNum(store.workingCashCny) || 0)),
+    advanceOutstandingYuan: Math.max(0, Math.round(_gfNum(store.advanceOutstandingCny) || 0)),
+    advanceGivenYuan: Math.max(0, Math.round(_gfNum(store.advanceGivenCny) || 0)),
+    advanceRecalledYuan: Math.max(0, Math.round(_gfNum(store.advanceRecalledCny) || 0)),
+    advanceAutoRepaidYuan: Math.max(0, Math.round(_gfNum(store.advanceAutoRepaidCny) || 0))
   };
 }
 function _gfRegionDetail(rec) {
@@ -366,21 +436,51 @@ function _gfOverseasFounding(store) {
           : '筹备费 ' + _gfMoney(prepYuan) + ' 与开业费 ' +
             _gfMoney(Math.round(openYuan)) + ' 都已算进累计贡献。')) };
 }
-/* 区域总部设立费：读它自己的往来记录里设立那几笔实付数；
- * 记录里找不到就标暂无，不拿现行价钱冒充当年实付。 */
+/* 区域总部设立费：先读它自己逐笔留下的设立费账（v2.59 起
+ * 独立留账，不随往来记录滚动丢失），逐笔相加；留账还没补过
+ * 的旧档退回往来记录里认设立那几笔实付数。两处都找不到就
+ * 标暂无，不拿现行价钱冒充当年实付；留账标着不全的，读得
+ * 到的那截算进累计贡献，更早那截仍标暂无。 */
 function _gfRegionFounding(clusterId) {
   var r = _gfRegionRaw(), name = GROUPFIN_CLUSTER_NAMES[clusterId] || '';
-  var total = null;
+  var rec = _gfRegionRec(clusterId);
+  if (rec && Array.isArray(rec.setupFeeRecords)) {
+    var kept = rec.setupFeeRecords.filter(function (e) {
+      return e && typeof e === 'object' && _gfNum(e.amount) != null && e.amount > 0;
+    });
+    if (kept.length) {
+      var keptTotal = kept.reduce(function (a, e) { return a + Math.round(e.amount); }, 0);
+      var keptComplete = rec.setupFeeComplete === true;
+      return { knownYuan: keptTotal, prepYuan: null, openYuan: keptTotal,
+        complete: keptComplete, label: '区域总部设立费（已付）',
+        preserved: true, recordCount: kept.length,
+        note: keptComplete
+          ? '设立费 ' + _gfMoney(keptTotal) + ' 已算进累计贡献（按区域总部自己的记录）。'
+          : '设立费里读得到的 ' + _gfMoney(keptTotal) +
+            ' 已算进累计贡献；更早那截暂无（记录没留下来），还没算。' };
+    }
+    if (rec.setupFeeComplete === true && _gfNum(rec.setupFeesPaid) != null &&
+        rec.setupFeesPaid >= 0) {
+      var paidTotal = Math.round(rec.setupFeesPaid);
+      return { knownYuan: paidTotal, prepYuan: null, openYuan: paidTotal,
+        complete: true, label: '区域总部设立费（已付）',
+        preserved: true, recordCount: 0,
+        note: '设立费 ' + _gfMoney(paidTotal) + ' 已算进累计贡献（按区域总部自己的记录）。' };
+    }
+  }
+  var total = null, count = 0;
   if (r && Array.isArray(r.log) && name) {
     r.log.forEach(function (e) {
       if (e && typeof e.text === 'string' && _gfNum(e.amount) != null && e.amount < 0 &&
           e.text.indexOf(name + '区域总部设立了') === 0) {
         total = (total || 0) + Math.round(-e.amount);
+        count += 1;
       }
     });
   }
   return { knownYuan: total, prepYuan: null, openYuan: total,
     complete: total != null, label: '区域总部设立费（已付）',
+    preserved: false, recordCount: count,
     note: total == null ? '这个区域总部的设立费暂无（记录读不到），累计贡献还没算这截。'
       : '设立费 ' + _gfMoney(total) + ' 已算进累计贡献（按区域总部自己的记录）。' };
 }
@@ -556,7 +656,8 @@ function groupfinRegister(sourceId) {
       setupFeesPaidYuan: GROUPFIN_PARAMS.setupFeeYuan,
       mgmtFeesPaidYuan: 0, arrearsYuan: 0, registerCount: 1,
       cashYuan: 0, transfersDownYuan: 0, transfersUpYuan: 0,
-      dividendsPaidYuan: 0, lastDividendDay: null, transfers: [], assessments: [] };
+      dividendsPaidYuan: 0, lastDividendDay: null, transfers: [], assessments: [],
+      credit: null };
     s.subs.push(sub);
   }
   s.lastDay = day;
@@ -573,6 +674,14 @@ function groupfinRevoke(idOrSource) {
   var s = _gfPeek();
   var sub = _gfFindSub(s, idOrSource);
   if (!sub || !sub.active) return { ok: false, reason: '眼下没有这家登记着的子公司。' };
+  var cr0 = (sub.credit && typeof sub.credit === 'object') ? sub.credit : null;
+  if (cr0 && ((cr0.debtYuan || 0) > 0 || (cr0.interestArrearsYuan || 0) > 0 ||
+      (cr0.guaranteeArrearsYuan || 0) > 0)) {
+    return { ok: false, reason: sub.name + '的独立授信还没结清（借款 ' +
+      _gfMoney(Math.round(cr0.debtYuan || 0)) + '、欠息 ' +
+      _gfMoney(Math.round(cr0.interestArrearsYuan || 0)) +
+      '），先把借款还清了再撤销登记，什么都没动。' };
+  }
   _gfHeal(s);
   sub.active = false;
   sub.closedDay = _gfDay();
@@ -683,7 +792,8 @@ function groupfinTransfer(idOrSource, dir, amount) {
       text: '已往' + sub.name + '下拨 ' + _gfMoney(amt) +
         (settleDown > 0 ? '，先补清了店里欠账 ' + _gfMoney(settleDown) : '') + '。' };
   }
-  /* 上划：撤销了的也能上划清账；欠着管理费先补清欠账。
+  /* 上划：撤销了的也能上划清账；抵扣顺序：先补清欠着的管理费，
+   * 再还母公司替它还授信借款的那笔，剩下的才算上划。
    * 海外店先结盈利待收那一截不从账上现金出。 */
   var settleUp = Math.min(amt, _gfOverseasSettleCap(sub, 'up'));
   if (subCash < amt - settleUp) {
@@ -696,13 +806,20 @@ function groupfinTransfer(idOrSource, dir, amount) {
   }
   _gfHeal(s);
   var arrearsPaid = Math.min(arrears, amt - settleUp);
+  var guaranteeOwed0 = (sub.credit && _gfNum(sub.credit.guaranteeOwedYuan) != null)
+    ? Math.max(0, Math.round(sub.credit.guaranteeOwedYuan)) : 0;
+  var guaranteeRecovered = Math.min(guaranteeOwed0, amt - settleUp - arrearsPaid);
   sub.cashYuan -= amt - settleUp;
   sub.transfersUpYuan += amt;
   if (arrearsPaid > 0) {
     sub.arrearsYuan -= arrearsPaid;
     sub.mgmtFeesPaidYuan += arrearsPaid;
   }
+  if (guaranteeRecovered > 0 && sub.credit) {
+    sub.credit.guaranteeOwedYuan -= guaranteeRecovered;
+  }
   sub.transfers.push({ day: _gfDay(), dir: 'up', amountYuan: amt, arrearsPaidYuan: arrearsPaid,
+    guaranteeRecoveredYuan: guaranteeRecovered,
     overseasSettledYuan: settleUp });
   if (sub.transfers.length > GROUPFIN_PARAMS.transferLogCap) {
     sub.transfers.splice(0, sub.transfers.length - GROUPFIN_PARAMS.transferLogCap);
@@ -712,13 +829,17 @@ function groupfinTransfer(idOrSource, dir, amount) {
   _gfLog(s, _gfDay(), sub.name + '往母公司上划 ' + _gfMoney(amt) +
     (settleUp > 0 ? '，其中结清盈利待收 ' + _gfMoney(settleUp) : '') +
     (arrearsPaid > 0 ? '，先补清欠着的管理费 ' + _gfMoney(arrearsPaid) : '') +
+    (guaranteeRecovered > 0 ? '，再还母公司替它还借款的 ' + _gfMoney(guaranteeRecovered) : '') +
     '，已经进母公司现金，它账上现金现在 ' + _gfMoney(sub.cashYuan) + '。', amt);
   _gfBump();
   return { ok: true, sub: sub, dir: dir, amountYuan: amt,
-    arrearsPaidYuan: arrearsPaid, overseasSettledYuan: settleUp, subCashYuan: sub.cashYuan,
+    arrearsPaidYuan: arrearsPaid, guaranteeRecoveredYuan: guaranteeRecovered,
+    overseasSettledYuan: settleUp, subCashYuan: sub.cashYuan,
     text: sub.name + '已上划 ' + _gfMoney(amt) +
       (settleUp > 0 ? '，结清了盈利待收 ' + _gfMoney(settleUp) : '') +
-      (arrearsPaid > 0 ? '，先补清了欠着的管理费 ' + _gfMoney(arrearsPaid) : '') + '。' };
+      (arrearsPaid > 0 ? '，先补清了欠着的管理费 ' + _gfMoney(arrearsPaid) : '') +
+      (guaranteeRecovered > 0 ? '，再还了母公司替它还借款的 ' + _gfMoney(guaranteeRecovered) : '') +
+      '。' };
 }
 function groupfinAssess(idOrSource) {
   var s = _gfPeek();
@@ -765,6 +886,14 @@ function groupfinDividend(idOrSource, amount) {
     return { ok: false, reason: sub.name + '上回考核已经过了 ' +
       GROUPFIN_PARAMS.assessmentValidDays + ' 天，先重新考核再分红。' };
   }
+  if (cons.creditBlocksDividend) {
+    return { ok: false, reason: sub.name + '的授信还没结清（借款 ' +
+      _gfMoney(cons.credit.debtYuan) + '、欠息 ' +
+      _gfMoney(cons.credit.interestArrearsYuan) +
+      (cons.credit.guaranteeOwedYuan > 0 ? '、还欠母公司替还的 ' +
+        _gfMoney(cons.credit.guaranteeOwedYuan) : '') +
+      '），先还清了再分红，什么都没动。' };
+  }
   var available = cons.dividendAvailableYuan;
   if (!(available > 0)) {
     return { ok: false, reason: sub.name + '眼下没有可分红上缴的留存净贡献了，什么都没动。' };
@@ -794,9 +923,277 @@ function groupfinDividend(idOrSource, amount) {
     text: sub.name + '分红上缴 ' + _gfMoney(amt) + '，已进母公司现金。' };
 }
 
+/* ================= v2.59 子公司独立授信 =================
+ * 申请、提款、还款全由老板亲手点；先验完每一道关才记账，
+ * 办不动整笔拒绝、零副作用。额度按这家子公司自己的累计净
+ * 贡献核：担保八成、不担保一半，上限 ¥2,000,000。提款进子
+ * 公司账上现金、记它自己的借款，与母公司贷款分开；利息每
+ * 满 30 天从子公司账上真扣（日界推进里办），账上不够记欠息；
+ * 还款先还欠息、再还本金。 */
+function _gfCreditLimitYuan(standaloneYuan, guaranteed) {
+  if (standaloneYuan == null || standaloneYuan <= 0) return 0;
+  var ratio = guaranteed ? GROUPFIN_PARAMS.creditLimitRatioGuaranteed
+    : GROUPFIN_PARAMS.creditLimitRatioPlain;
+  return Math.min(GROUPFIN_PARAMS.creditLimitCapYuan,
+    Math.floor(standaloneYuan * ratio));
+}
+function _gfCreditRate(guaranteed) {
+  return guaranteed ? GROUPFIN_PARAMS.creditRateGuaranteed
+    : GROUPFIN_PARAMS.creditRatePlain;
+}
+function _gfCreditRecord(cr, day, kind, amountYuan) {
+  cr.records.push({ day: day, kind: kind, amountYuan: Math.round(amountYuan),
+    debtAfterYuan: cr.debtYuan, interestArrearsAfterYuan: cr.interestArrearsYuan });
+  if (cr.records.length > GROUPFIN_PARAMS.creditLogCap) {
+    cr.records.splice(0, cr.records.length - GROUPFIN_PARAMS.creditLogCap);
+  }
+}
+function _gfCreditRiskText(name, guaranteed, limitYuan) {
+  return guaranteed
+    ? '母公司给' + name + '担保：额度 ' + _gfMoney(limitYuan) + '、年息 ' +
+      (GROUPFIN_PARAMS.creditRateGuaranteed * 100).toFixed(1) +
+      '%。要说清的是，到期它还不上，母公司要替它还，钱从母公司现金出，' +
+      '往后它上划时先把替还的钱还回来。'
+    : name + '自己借、母公司不担保：额度 ' + _gfMoney(limitYuan) + '、年息 ' +
+      (GROUPFIN_PARAMS.creditRatePlain * 100).toFixed(1) +
+      '%，比担保的额度低、利息高。到期它还不上，银行只找它，欠款留在它账上、' +
+      '利息照算，不能再提款也不能分红，母公司现金不替它出。';
+}
+function groupfinApplyCredit(idOrSource, guaranteed) {
+  var s = _gfPeek();
+  var sub = _gfFindSub(s, idOrSource);
+  if (!sub || !sub.active) {
+    return { ok: false, reason: '眼下没有这家登记着的子公司，先登记了再申请授信。' };
+  }
+  var wantGuarantee = guaranteed === true ||
+    (guaranteed && typeof guaranteed === 'object' && guaranteed.guaranteed === true);
+  var cons = _gfSubConsolidation(sub);
+  if (!cons.sourceAvailable || cons.standaloneYuan == null) {
+    return { ok: false, reason: sub.name + '的账眼下读不到（暂无），先不核额度，什么都没记。' };
+  }
+  if (sub.arrearsYuan > 0) {
+    return { ok: false, reason: sub.name + '还欠着管理费 ' + _gfMoney(sub.arrearsYuan) +
+      '，先补清欠账再申请授信，什么都没动。' };
+  }
+  var old = (sub.credit && typeof sub.credit === 'object') ? sub.credit : null;
+  if (old && ((old.debtYuan || 0) > 0 || (old.interestArrearsYuan || 0) > 0 ||
+      (old.guaranteeArrearsYuan || 0) > 0)) {
+    return { ok: false, reason: sub.name + '眼下的授信还没结清（借款 ' +
+      _gfMoney(Math.round(old.debtYuan || 0)) + '、欠息 ' +
+      _gfMoney(Math.round(old.interestArrearsYuan || 0)) +
+      '），先还清了再重新申请，额度与担保先不改。' };
+  }
+  if (old && (old.guaranteeOwedYuan || 0) > 0) {
+    return { ok: false, reason: '母公司替' + sub.name + '还过借款，它还欠母公司 ' +
+      _gfMoney(Math.round(old.guaranteeOwedYuan)) +
+      ' 没还回来，先上划还清了再申请新的授信。' };
+  }
+  if (cons.standaloneYuan <= 0) {
+    return { ok: false, reason: sub.name + '累计净贡献还是 ' +
+      _gfMoney(cons.standaloneYuan) + '，还没回正' +
+      (cons.standaloneYuan < 0 ? '，还差 ' + _gfMoney(-cons.standaloneYuan) : '') +
+      '；银行按它自己的净贡献核额度，眼下先不给额度，什么都没动。' };
+  }
+  var limit = _gfCreditLimitYuan(cons.standaloneYuan, wantGuarantee);
+  if (limit <= 0) {
+    return { ok: false, reason: sub.name + '眼下核不出授信额度，什么都没动。' };
+  }
+  _gfHeal(s);
+  var day = _gfDay();
+  var keep = old || { interestPaidYuan: 0, drawnTotalYuan: 0, repaidTotalYuan: 0,
+    guaranteePaidYuan: 0, guaranteeOwedYuan: 0, records: [] };
+  sub.credit = {
+    limitYuan: limit, guaranteed: wantGuarantee,
+    annualRate: _gfCreditRate(wantGuarantee),
+    approvedDay: day, dueDay: day + GROUPFIN_PARAMS.creditTermDays,
+    debtYuan: 0, interestArrearsYuan: 0,
+    interestPaidYuan: Math.max(0, Math.round(keep.interestPaidYuan || 0)),
+    drawnTotalYuan: Math.max(0, Math.round(keep.drawnTotalYuan || 0)),
+    repaidTotalYuan: Math.max(0, Math.round(keep.repaidTotalYuan || 0)),
+    guaranteePaidYuan: Math.max(0, Math.round(keep.guaranteePaidYuan || 0)),
+    interestGuaranteePaidYuan: Math.max(0, Math.round(keep.interestGuaranteePaidYuan || 0)),
+    guaranteeOwedYuan: 0, guaranteeArrearsYuan: 0, guaranteeArrearsInterestYuan: 0,
+    nextInterestDay: null, overdue: false, maturityHandled: false,
+    records: Array.isArray(keep.records) ? keep.records : []
+  };
+  s.lastDay = day;
+  var risk = _gfCreditRiskText(sub.name, wantGuarantee, limit);
+  _gfLog(s, day, sub.name + '申请到独立授信额度 ' + _gfMoney(limit) +
+    '（按它累计净贡献 ' + _gfMoney(cons.standaloneYuan) + ' 核的，' +
+    (wantGuarantee ? '母公司担保' : '母公司不担保') + '，年息 ' +
+    (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
+    ' 天到期）。' + risk + '提款进它自己账上、记它自己的借款，与母公司贷款分开。', 0);
+  _gfBump();
+  return { ok: true, sub: sub, credit: sub.credit, limitYuan: limit,
+    guaranteed: wantGuarantee, annualRate: sub.credit.annualRate,
+    dueDay: sub.credit.dueDay, standaloneYuan: cons.standaloneYuan,
+    text: sub.name + '的独立授信额度批下来了：' + _gfMoney(limit) + '，' +
+      (wantGuarantee ? '母公司担保' : '母公司不担保') + '，年息 ' +
+      (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
+      ' 天到期。' + risk };
+}
+function groupfinDrawCredit(idOrSource, amount) {
+  var s = _gfPeek();
+  var sub = _gfFindSub(s, idOrSource);
+  if (!sub || !sub.active) {
+    return { ok: false, reason: '眼下没有这家登记着的子公司，不能提款。' };
+  }
+  var cr = (sub.credit && typeof sub.credit === 'object') ? sub.credit : null;
+  if (!cr || !(cr.limitYuan > 0)) {
+    return { ok: false, reason: sub.name + '还没申请独立授信额度，先申请了再提款。' };
+  }
+  if (cr.overdue || (cr.interestArrearsYuan || 0) > 0) {
+    return { ok: false, reason: sub.name + '的授信借款已经逾期（欠款 ' +
+      _gfMoney(Math.round(cr.debtYuan || 0)) + '、欠息 ' +
+      _gfMoney(Math.round(cr.interestArrearsYuan || 0)) +
+      '），先还清欠息与借款，不能再提款。' };
+  }
+  if (_gfDay() > cr.dueDay) {
+    return { ok: false, reason: sub.name + '的授信额度第 ' + cr.dueDay +
+      ' 天已经到期，先把借款还清、重新申请额度再提款。' };
+  }
+  var headroom = Math.max(0, Math.round(cr.limitYuan) - Math.round(cr.debtYuan || 0));
+  var amt = _gfAmountArg(amount, Math.min(GROUPFIN_PARAMS.creditDrawPresetYuan, headroom));
+  if (amt == null || amt <= 0) {
+    return { ok: false, reason: headroom <= 0
+      ? sub.name + '的授信额度已经提满了（额度 ' + _gfMoney(cr.limitYuan) +
+        '、借款 ' + _gfMoney(Math.round(cr.debtYuan || 0)) + '），先还款再提。'
+      : '提款金额要填一个正数，这回什么都没动。' };
+  }
+  if (amt > headroom) {
+    return { ok: false, reason: sub.name + '最多还能提 ' + _gfMoney(headroom) +
+      '（额度 ' + _gfMoney(cr.limitYuan) + '、已经借了 ' +
+      _gfMoney(Math.round(cr.debtYuan || 0)) + '），填的 ' + _gfMoney(amt) +
+      ' 超了，整笔先不提，什么都没动。' };
+  }
+  _gfHeal(s);
+  cr = sub.credit;
+  var day = _gfDay();
+  if (!(cr.debtYuan > 0)) {
+    cr.nextInterestDay = day + GROUPFIN_PARAMS.creditInterestCycleDays;
+  }
+  cr.debtYuan += amt;
+  cr.drawnTotalYuan += amt;
+  sub.cashYuan += amt;
+  _gfCreditRecord(cr, day, 'draw', amt);
+  s.lastDay = day;
+  _gfLog(s, day, sub.name + '从自己的授信额度里提款 ' + _gfMoney(amt) +
+    '，钱进了它账上现金（现在 ' + _gfMoney(sub.cashYuan) +
+    '），它自己的借款一共 ' + _gfMoney(cr.debtYuan) + '，与母公司贷款分开记；' +
+    '利息每满 ' + GROUPFIN_PARAMS.creditInterestCycleDays + ' 天从它账上扣，第 ' +
+    cr.dueDay + ' 天到期还清。', 0);
+  _gfBump();
+  return { ok: true, sub: sub, credit: cr, amountYuan: amt,
+    debtYuan: cr.debtYuan, subCashYuan: sub.cashYuan,
+    headroomYuan: Math.max(0, cr.limitYuan - cr.debtYuan),
+    text: sub.name + '提款 ' + _gfMoney(amt) + ' 已进它账上，它自己的借款一共 ' +
+      _gfMoney(cr.debtYuan) + '。' };
+}
+function groupfinRepayCredit(idOrSource, amount) {
+  var s = _gfPeek();
+  var sub = _gfFindSub(s, idOrSource);
+  if (!sub) return { ok: false, reason: '眼下没有这家子公司。' };
+  var cr = (sub.credit && typeof sub.credit === 'object') ? sub.credit : null;
+  if (!cr) return { ok: false, reason: sub.name + '没有独立授信借款，不用还。' };
+  var debt = Math.max(0, Math.round(cr.debtYuan || 0));
+  var arrearsInt = Math.max(0, Math.round(cr.interestArrearsYuan || 0));
+  var guaranteeArrears = Math.max(0, Math.round(cr.guaranteeArrearsYuan || 0));
+  var owed = debt + arrearsInt;
+  if (owed <= 0 && guaranteeArrears <= 0) {
+    return { ok: false, reason: sub.name + '的授信借款已经还清了，不用再还。' };
+  }
+  var subCash = Math.max(0, Math.round(_gfNum(sub.cashYuan) || 0));
+  if (owed <= 0) {
+    /* 母公司担保替还时现金不够留下的欠账，从母公司现金补。 */
+    var gAmt = _gfAmountArg(amount, guaranteeArrears);
+    if (gAmt == null) return { ok: false, reason: '还款金额要填一个正数，这回什么都没动。' };
+    if (gAmt > guaranteeArrears) {
+      return { ok: false, reason: '母公司替' + sub.name + '还借款还欠着 ' +
+        _gfMoney(guaranteeArrears) + '，填的 ' + _gfMoney(gAmt) +
+        ' 超了，整笔先不还，什么都没动。' };
+    }
+    var cash0 = _gfCash();
+    if (cash0 == null || cash0 < gAmt) {
+      return { ok: false, reason: '母公司现金不够补这笔替还欠账 ' + _gfMoney(gAmt) +
+        '，整笔先不还，什么都没动。' };
+    }
+    if (!_gfSpend(gAmt, '补付替' + sub.name + '还授信借款的欠账')) {
+      return { ok: false, reason: '这笔替还欠账没补成，钱没动。' };
+    }
+    _gfHeal(s);
+    cr = sub.credit;
+    var gInt = Math.min(gAmt, cr.guaranteeArrearsInterestYuan || 0);
+    cr.guaranteeArrearsInterestYuan -= gInt;
+    cr.interestGuaranteePaidYuan += gInt;
+    cr.guaranteeArrearsYuan -= gAmt;
+    cr.guaranteePaidYuan += gAmt;
+    cr.guaranteeOwedYuan += gAmt;
+    _gfCreditRecord(cr, _gfDay(), 'guarantee', gAmt);
+    s.lastDay = _gfDay();
+    _gfLog(s, _gfDay(), '母公司补付了替' + sub.name + '还授信借款的欠账 ' +
+      _gfMoney(gAmt) + '，还欠 ' + _gfMoney(cr.guaranteeArrearsYuan) +
+      '；替还的钱记在' + sub.name + '账上，往后上划先还回来。', -gAmt);
+    _gfBump();
+    return { ok: true, sub: sub, credit: cr, amountYuan: gAmt,
+      guaranteeArrearsYuan: cr.guaranteeArrearsYuan,
+      guaranteeOwedYuan: cr.guaranteeOwedYuan,
+      text: '母公司已补付替' + sub.name + '还借款的欠账 ' + _gfMoney(gAmt) + '。' };
+  }
+  var amt = _gfAmountArg(amount,
+    Math.min(GROUPFIN_PARAMS.creditDrawPresetYuan, subCash, owed));
+  if (amt == null || amt <= 0) {
+    return { ok: false, reason: subCash <= 0
+      ? sub.name + '账上现金是 ' + _gfMoney(subCash) +
+        '，还不了授信借款；先往它账上拨钱再还，什么都没动。'
+      : '还款金额要填一个正数，这回什么都没动。' };
+  }
+  if (amt > owed) {
+    return { ok: false, reason: sub.name + '授信借款加欠息一共 ' + _gfMoney(owed) +
+      '，填的 ' + _gfMoney(amt) + ' 超了，整笔先不还，什么都没动。' };
+  }
+  if (amt > subCash) {
+    return { ok: false, reason: sub.name + '账上现金只有 ' + _gfMoney(subCash) +
+      '，还款 ' + _gfMoney(amt) + ' 不够，整笔先不还，什么都没动。' };
+  }
+  _gfHeal(s);
+  cr = sub.credit;
+  var day = _gfDay();
+  var interestPart = Math.min(cr.interestArrearsYuan, amt);
+  var principalPart = amt - interestPart;
+  sub.cashYuan -= amt;
+  cr.interestArrearsYuan -= interestPart;
+  cr.interestPaidYuan += interestPart;
+  cr.debtYuan -= principalPart;
+  cr.repaidTotalYuan += principalPart;
+  if (cr.debtYuan <= 0 && cr.interestArrearsYuan <= 0) {
+    cr.overdue = false;
+    cr.nextInterestDay = null;
+  }
+  _gfCreditRecord(cr, day, 'repay', amt);
+  s.lastDay = day;
+  _gfLog(s, day, sub.name + '还授信借款 ' + _gfMoney(amt) + '，从它账上现金出' +
+    (interestPart > 0 ? '，先还欠息 ' + _gfMoney(interestPart) : '') +
+    (principalPart > 0 ? (interestPart > 0 ? '、再还本金 ' : '，还本金 ') +
+      _gfMoney(principalPart) : '') +
+    '；还欠借款 ' + _gfMoney(cr.debtYuan) + '、欠息 ' +
+    _gfMoney(cr.interestArrearsYuan) + '。', 0);
+  _gfBump();
+  return { ok: true, sub: sub, credit: cr, amountYuan: amt,
+    interestPaidYuan: interestPart, principalPaidYuan: principalPart,
+    debtYuan: cr.debtYuan, interestArrearsYuan: cr.interestArrearsYuan,
+    subCashYuan: sub.cashYuan,
+    text: sub.name + '已还授信借款 ' + _gfMoney(amt) +
+      (interestPart > 0 ? '，先还了欠息 ' + _gfMoney(interestPart) : '') +
+      '，还欠借款 ' + _gfMoney(cr.debtYuan) + '。' };
+}
+
 /* ================= 日界推进（幂等） =================
  * 每家登记着的子公司每满 30 天扣一次管理费；现金不够记欠账，
- * 欠账往后每天重试整笔补付。撤销了的不再扣，欠账照样重试。 */
+ * 欠账往后每天重试整笔补付。撤销了的不再扣，欠账照样重试。
+ * v2.59 授信也在日界里办，顺序写死：先补母公司替还留下的
+ * 欠账，再补管理费欠账，再扣到期的授信利息（子公司账上真
+ * 扣、不够记欠息），再办授信到期还款（先欠息、再本金；担保
+ * 的差额母公司替还），最后扣当期管理费。 */
 function groupfinV257Tick(day) {
   var s = _gfPeek();
   if (!s) return { ok: true, changed: false }; /* 没登记过就零变化 */
@@ -804,9 +1201,30 @@ function groupfinV257Tick(day) {
   var target = _gfNum(day) != null ? Math.floor(day) : _gfDay();
   if (target <= s.lastTickDay) return { ok: true, changed: false };
   var charged = 0, arrearsAdded = 0, arrearsPaid = 0;
+  var creditInterestPaid = 0, creditInterestArrearsAdded = 0;
+  var creditRepaid = 0, guaranteePaid = 0;
   while (s.lastTickDay < target) {
     var d = s.lastTickDay + 1;
     s.subs.forEach(function (sub) {
+      var cr = sub.credit;
+      if (cr && cr.guaranteeArrearsYuan > 0) {
+        var gcash = _gfCash();
+        var gpay = Math.max(0, Math.min(gcash == null ? 0 : gcash,
+          cr.guaranteeArrearsYuan));
+        if (gpay > 0 && _gfSpend(gpay, '补付替' + sub.name + '还授信借款的欠账')) {
+          var gint = Math.min(gpay, cr.guaranteeArrearsInterestYuan || 0);
+          cr.guaranteeArrearsInterestYuan -= gint;
+          cr.interestGuaranteePaidYuan += gint;
+          cr.guaranteeArrearsYuan -= gpay;
+          cr.guaranteePaidYuan += gpay;
+          cr.guaranteeOwedYuan += gpay;
+          guaranteePaid += gpay;
+          _gfCreditRecord(cr, d, 'guarantee', gpay);
+          _gfLog(s, d, '母公司补付了替' + sub.name + '还授信借款的欠账 ' +
+            _gfMoney(gpay) + '，还欠 ' + _gfMoney(cr.guaranteeArrearsYuan) +
+            '；替还的钱记在它账上，往后上划先还回来。', -gpay);
+        }
+      }
       if (sub.arrearsYuan > 0) {
         var cash0 = _gfCash();
         if (cash0 != null && cash0 >= sub.arrearsYuan &&
@@ -815,6 +1233,99 @@ function groupfinV257Tick(day) {
           arrearsPaid += sub.arrearsYuan;
           sub.mgmtFeesPaidYuan += sub.arrearsYuan;
           sub.arrearsYuan = 0;
+        }
+      }
+      if (cr && cr.debtYuan > 0 && cr.nextInterestDay != null) {
+        var iguard = 0;
+        while (cr.debtYuan > 0 && cr.nextInterestDay != null &&
+            cr.nextInterestDay <= d && iguard < 400) {
+          iguard += 1;
+          var iDay = cr.nextInterestDay;
+          cr.nextInterestDay = iDay + GROUPFIN_PARAMS.creditInterestCycleDays;
+          var interest = Math.round(cr.debtYuan * cr.annualRate / 12);
+          if (interest <= 0) continue;
+          var ipay = Math.min(sub.cashYuan, interest);
+          sub.cashYuan -= ipay;
+          cr.interestPaidYuan += ipay;
+          creditInterestPaid += ipay;
+          var iowed = interest - ipay;
+          if (iowed > 0) {
+            cr.interestArrearsYuan += iowed;
+            creditInterestArrearsAdded += iowed;
+          }
+          _gfCreditRecord(cr, iDay, 'interest', interest);
+          _gfLog(s, iDay, sub.name + '授信借款这一期利息 ' + _gfMoney(interest) +
+            '：它账上真扣了 ' + _gfMoney(ipay) +
+            (iowed > 0 ? '，账上不够，还欠息 ' + _gfMoney(iowed) +
+              ' 记在它账上，还款时先还欠息' : '，全付清了') +
+            '。借款还欠 ' + _gfMoney(cr.debtYuan) + '。', 0);
+          if (iowed > 0) {
+            _gfFeed('子公司授信欠息', sub.name + '欠息 ' +
+              _gfMoney(cr.interestArrearsYuan) + '，先还欠息再谈提款分红。');
+          }
+        }
+      }
+      if (cr && !cr.maturityHandled && d >= cr.dueDay) {
+        cr.maturityHandled = true;
+        var owedAtDue = cr.debtYuan + cr.interestArrearsYuan;
+        if (owedAtDue > 0) {
+          var payFromSub = Math.min(sub.cashYuan, owedAtDue);
+          var intPart = Math.min(cr.interestArrearsYuan, payFromSub);
+          var prinPart = payFromSub - intPart;
+          sub.cashYuan -= payFromSub;
+          cr.interestArrearsYuan -= intPart;
+          cr.interestPaidYuan += intPart;
+          creditInterestPaid += intPart;
+          cr.debtYuan -= prinPart;
+          cr.repaidTotalYuan += prinPart;
+          creditRepaid += prinPart;
+          var leftAtDue = cr.debtYuan + cr.interestArrearsYuan;
+          if (leftAtDue <= 0) {
+            cr.overdue = false;
+            cr.nextInterestDay = null;
+            _gfLog(s, cr.dueDay, sub.name + '的授信借款到期了，从它账上还清了' +
+              (intPart > 0 ? '（先还欠息 ' + _gfMoney(intPart) + '）' : '') +
+              '，借款与欠息都结清。', 0);
+          } else if (cr.guaranteed) {
+            var pcash = _gfCash();
+            var ppay = Math.max(0, Math.min(pcash == null ? 0 : pcash, leftAtDue));
+            if (ppay > 0 && !_gfSpend(ppay, '母公司替' + sub.name + '还授信借款')) {
+              ppay = 0;
+            }
+            var leftInt = cr.interestArrearsYuan, leftPrin = cr.debtYuan;
+            /* 替还先结欠息、再结本金；替还的利息截仍是这家子公司
+             * 的花费，记清免得从累计贡献里消失。没替上的利息截
+             * 留在替还欠账里，补付时先结它。 */
+            var intCovered = Math.min(ppay, leftInt);
+            cr.interestGuaranteePaidYuan += intCovered;
+            cr.guaranteeArrearsInterestYuan += leftInt - intCovered;
+            cr.interestArrearsYuan = 0;
+            cr.debtYuan = 0;
+            cr.overdue = false;
+            cr.nextInterestDay = null;
+            cr.guaranteePaidYuan += ppay;
+            cr.guaranteeOwedYuan += ppay;
+            cr.guaranteeArrearsYuan += leftAtDue - ppay;
+            guaranteePaid += ppay;
+            if (ppay > 0) _gfCreditRecord(cr, cr.dueDay, 'guarantee', ppay);
+            _gfLog(s, cr.dueDay, sub.name + '的授信借款到期，它账上只够还 ' +
+              _gfMoney(payFromSub) + '，还差 ' + _gfMoney(leftAtDue) +
+              '（欠息 ' + _gfMoney(leftInt) + '、本金 ' + _gfMoney(leftPrin) +
+              '）。母公司担保在先，替它还了 ' + _gfMoney(ppay) +
+              (leftAtDue - ppay > 0 ? '，母公司现金还不够，剩下 ' +
+                _gfMoney(leftAtDue - ppay) + ' 记成替还欠账，现金宽裕了马上补' : '') +
+              '；替还的钱记在它账上，往后上划先还回来。', -ppay);
+            _gfFeed('母公司替子公司还借款', sub.name + '到期还差 ' +
+              _gfMoney(leftAtDue) + '，母公司按担保替还。');
+          } else {
+            cr.overdue = true;
+            _gfLog(s, cr.dueDay, sub.name + '的授信借款到期，它账上只够还 ' +
+              _gfMoney(payFromSub) + '，还差 ' + _gfMoney(leftAtDue) +
+              '。母公司没有担保，这笔欠款留在它账上、利息照算，' +
+              '不能再提款也不能分红；往它账上拨钱后亲手还款，先还欠息、再还本金。', 0);
+            _gfFeed('子公司授信逾期', sub.name + '到期还差 ' +
+              _gfMoney(leftAtDue) + '，欠在它自己账上。');
+          }
         }
       }
       if (!sub.active) return;
@@ -842,13 +1353,18 @@ function groupfinV257Tick(day) {
     s.lastTickDay = d;
   }
   s.lastDay = Math.max(s.lastDay, target);
-  var changed = !!(charged || arrearsAdded || arrearsPaid);
+  var changed = !!(charged || arrearsAdded || arrearsPaid ||
+    creditInterestPaid || creditInterestArrearsAdded || creditRepaid || guaranteePaid);
   if (changed) _gfBump();
   return { ok: true, changed: changed, chargedYuan: charged,
-    arrearsAddedYuan: arrearsAdded, arrearsPaidYuan: arrearsPaid };
+    arrearsAddedYuan: arrearsAdded, arrearsPaidYuan: arrearsPaid,
+    creditInterestPaidYuan: creditInterestPaid,
+    creditInterestArrearsAddedYuan: creditInterestArrearsAdded,
+    creditRepaidYuan: creditRepaid, guaranteePaidYuan: guaranteePaid };
 }
 
 var groupfinV258Tick = groupfinV257Tick; /* v2.58 无新增日界事项，沿用同一推进 */
+var groupfinV259Tick = groupfinV257Tick; /* v2.59 授信利息与到期在同一推进里 */
 
 /* ================= 合并账（只读现算，不落键、不动现金） =================
  * 每家登记着的子公司算三笔账，逐分对平：
@@ -864,7 +1380,7 @@ var groupfinV258Tick = groupfinV257Tick; /* v2.58 无新增日界事项，沿用
  * 不与母公司现金再加一遍。 */
 /* 考核怎么定档（只读现算，不留档）：累计净贡献已经回正、没欠
  * 管理费、本月没亏，才算达标；差在哪就把整改话说清。 */
-function _gfAssessCalc(name, standaloneYuan, arrearsYuan, month, founding, dividendsPaidYuan) {
+function _gfAssessCalc(name, standaloneYuan, arrearsYuan, month, founding, dividendsPaidYuan, credit) {
   var fixes = [];
   if (standaloneYuan == null) fixes.push('这家子公司的账眼下读不到，先把账补齐再考核。');
   else if (standaloneYuan <= 0) {
@@ -877,7 +1393,20 @@ function _gfAssessCalc(name, standaloneYuan, arrearsYuan, month, founding, divid
     fixes.push('本月亏了 ' + _gfMoney(-month.profitYuan) + '，先查本月营收与成本，把这个月扭过来。');
   }
   if (founding && !founding.complete) fixes.push(founding.note);
+  var creditOverdue = !!(credit && (credit.overdue || credit.interestArrearsYuan > 0 ||
+    credit.guaranteeArrearsYuan > 0));
+  if (creditOverdue) {
+    fixes.push('授信借款还没结清（借款 ' + _gfMoney(credit.debtYuan) + '、欠息 ' +
+      _gfMoney(credit.interestArrearsYuan) +
+      (credit.guaranteeArrearsYuan > 0 ? '、母公司替还欠账 ' +
+        _gfMoney(credit.guaranteeArrearsYuan) : '') +
+      '），先还清欠息与借款，不能提款也不能分红。');
+  } else if (credit && credit.guaranteeOwedYuan > 0) {
+    fixes.push('母公司替它还过借款，它还欠母公司 ' +
+      _gfMoney(credit.guaranteeOwedYuan) + '，先上划还回来再谈分红。');
+  }
   var grade = (standaloneYuan != null && standaloneYuan > 0 && !(arrearsYuan > 0) &&
+    !creditOverdue &&
     !(month && month.available && month.profitYuan != null && month.profitYuan < 0))
     ? '达标' : '待改进';
   var distributable = standaloneYuan == null ? null
@@ -913,6 +1442,30 @@ function _gfSubConsolidation(sub) {
     assessments: Array.isArray(sub.assessments) ? sub.assessments.slice() : [],
     founding: src.available ? src.founding : null,
     month: src.available ? src.month : null,
+    credit: (sub.credit && typeof sub.credit === 'object') ? {
+      limitYuan: Math.round(sub.credit.limitYuan || 0),
+      guaranteed: !!sub.credit.guaranteed,
+      annualRate: _gfNum(sub.credit.annualRate),
+      approvedDay: _gfNum(sub.credit.approvedDay),
+      dueDay: _gfNum(sub.credit.dueDay),
+      debtYuan: Math.max(0, Math.round(_gfNum(sub.credit.debtYuan) || 0)),
+      interestArrearsYuan: Math.max(0, Math.round(_gfNum(sub.credit.interestArrearsYuan) || 0)),
+      interestPaidYuan: Math.max(0, Math.round(_gfNum(sub.credit.interestPaidYuan) || 0)),
+      drawnTotalYuan: Math.max(0, Math.round(_gfNum(sub.credit.drawnTotalYuan) || 0)),
+      repaidTotalYuan: Math.max(0, Math.round(_gfNum(sub.credit.repaidTotalYuan) || 0)),
+      guaranteePaidYuan: Math.max(0, Math.round(_gfNum(sub.credit.guaranteePaidYuan) || 0)),
+      guaranteeOwedYuan: Math.max(0, Math.round(_gfNum(sub.credit.guaranteeOwedYuan) || 0)),
+      guaranteeArrearsYuan: Math.max(0, Math.round(_gfNum(sub.credit.guaranteeArrearsYuan) || 0)),
+      interestGuaranteePaidYuan: Math.max(0, Math.round(_gfNum(sub.credit.interestGuaranteePaidYuan) || 0)),
+      guaranteeArrearsInterestYuan: Math.max(0, Math.round(_gfNum(sub.credit.guaranteeArrearsInterestYuan) || 0)),
+      nextInterestDay: _gfNum(sub.credit.nextInterestDay),
+      overdue: !!sub.credit.overdue,
+      headroomYuan: Math.max(0, Math.round(sub.credit.limitYuan || 0) -
+        Math.max(0, Math.round(_gfNum(sub.credit.debtYuan) || 0))),
+      records: Array.isArray(sub.credit.records) ? sub.credit.records.slice() : []
+    } : null,
+    creditPreview: null,
+    overseasWorkingCashYuan: 0, advanceOutstandingYuan: 0,
     assessment: null, dividendAvailableYuan: 0,
     lines: [], eliminations: [],
     standaloneYuan: null, settledYuan: null, unsettledYuan: null };
@@ -928,6 +1481,8 @@ function _gfSubConsolidation(sub) {
     base.lines.push({ label: '累计净额', amountYuan: Math.round(d.netYuan),
       source: '这家海外店自己的经营账，折人民币' });
     var unsettledOv = Math.round(d.netYuan) - Math.round(d.cashSettledYuan);
+    base.overseasWorkingCashYuan = d.workingCashYuan || 0;
+    base.advanceOutstandingYuan = d.advanceOutstandingYuan || 0;
     base.standaloneYuan = Math.round(d.netYuan) - feesPaid - sub.arrearsYuan;
     base.settledYuan = Math.round(d.cashSettledYuan) - feesPaid;
     base.unsettledYuan = unsettledOv - sub.arrearsYuan;
@@ -974,8 +1529,23 @@ function _gfSubConsolidation(sub) {
       source: base.founding.note });
   }
   var netDownYuan = base.transfersDownYuan - base.transfersUpYuan;
-  base.standaloneYuan -= foundingYuan;
-  base.settledYuan += -foundingYuan + base.dividendsPaidYuan - netDownYuan;
+  /* v2.59：海外周转金预拨出去还没收回的，先从已进出里扣掉
+   * （盈利自动归还已含在逐日现金变化里，不另加）；授信利息
+   * 是这家子公司的花费，进累计贡献（已付的从它账上出、欠息
+   * 还没付，都先记在尚未结清）；母公司担保替还的钱从母公司
+   * 现金出去，记已进出、合并时抵消，子公司欠母公司这笔。 */
+  var advanceNetOutYuan = (sub.kind === 'overseas' && d)
+    ? (d.advanceGivenYuan || 0) - (d.advanceRecalledYuan || 0) : 0;
+  var creditInterestYuan = base.credit
+    ? base.credit.interestPaidYuan + base.credit.interestArrearsYuan +
+      base.credit.interestGuaranteePaidYuan +
+      base.credit.guaranteeArrearsInterestYuan : 0;
+  var guaranteePaidYuan = base.credit ? base.credit.guaranteePaidYuan : 0;
+  base.advanceNetOutYuan = advanceNetOutYuan;
+  base.creditInterestYuan = creditInterestYuan;
+  base.standaloneYuan -= foundingYuan + creditInterestYuan;
+  base.settledYuan += -foundingYuan + base.dividendsPaidYuan - netDownYuan
+    - advanceNetOutYuan - guaranteePaidYuan;
   base.unsettledYuan = base.standaloneYuan - base.settledYuan;
   if (foundingYuan > 0) {
     base.eliminations.push({ label: sub.name + base.founding.label.replace('（已付）', '') +
@@ -996,21 +1566,71 @@ function _gfSubConsolidation(sub) {
       basis: '一共分红上缴 ' + _gfMoney(base.dividendsPaidYuan) +
         '，是把这家子公司留存的净贡献上缴，不是新挣的钱，合并利润里不叠加。' });
   }
+  if (advanceNetOutYuan !== 0) {
+    base.eliminations.push({ label: sub.name + '的周转金预拨，合并时抵消',
+      amountYuan: advanceNetOutYuan,
+      basis: '母公司一共预拨周转金 ' + _gfMoney(d.advanceGivenYuan || 0) +
+        '、亲手与关店收回 ' + _gfMoney(d.advanceRecalledYuan || 0) +
+        '，盈利自动归还的 ' + _gfMoney(d.advanceAutoRepaidYuan || 0) +
+        ' 已经含在逐日现金变化里。店里口袋还放着 ' +
+        _gfMoney(base.overseasWorkingCashYuan) + '，欠母公司预拨 ' +
+        _gfMoney(base.advanceOutstandingYuan) +
+        '，只是集团内部挪钱，合并时不算营收也不算利润。' });
+  }
+  if (guaranteePaidYuan > 0) {
+    base.eliminations.push({ label: '母公司替' + sub.name + '还授信借款，合并时抵消',
+      amountYuan: guaranteePaidYuan,
+      basis: '母公司按担保一共替它还了 ' + _gfMoney(guaranteePaidYuan) +
+        '，钱已经从母公司现金出去；它还欠母公司 ' +
+        _gfMoney(base.credit.guaranteeOwedYuan) +
+        '，往后上划先还回来，合并时同一笔不算两遍。' });
+  }
+  if (creditInterestYuan > 0) {
+    base.lines.push({ label: '授信利息（已付加欠息）', amountYuan: -creditInterestYuan,
+      source: '这家子公司自己的授信借款利息，已付的从它账上出' });
+  }
   base.assessment = _gfAssessCalc(sub.name, base.standaloneYuan, sub.arrearsYuan,
-    base.month, base.founding, base.dividendsPaidYuan);
+    base.month, base.founding, base.dividendsPaidYuan, base.credit);
+  /* 授信核额预览（只读现算）：按眼下净贡献，担保与不担保各能
+   * 申请多少；已经有借款没结清的先不预览新额度。 */
+  var creditBusy = !!(base.credit && (base.credit.debtYuan > 0 ||
+    base.credit.interestArrearsYuan > 0 || base.credit.guaranteeArrearsYuan > 0 ||
+    base.credit.guaranteeOwedYuan > 0));
+  base.creditPreview = {
+    standaloneYuan: base.standaloneYuan,
+    limitGuaranteedYuan: _gfCreditLimitYuan(base.standaloneYuan, true),
+    limitPlainYuan: _gfCreditLimitYuan(base.standaloneYuan, false),
+    rateGuaranteed: GROUPFIN_PARAMS.creditRateGuaranteed,
+    ratePlain: GROUPFIN_PARAMS.creditRatePlain,
+    termDays: GROUPFIN_PARAMS.creditTermDays,
+    canApply: !!(sub.active && !creditBusy && base.standaloneYuan > 0 &&
+      !(sub.arrearsYuan > 0)),
+    busy: creditBusy
+  };
   var latest = base.assessments.length ? base.assessments[base.assessments.length - 1] : null;
   base.latestAssessment = latest;
-  if (latest && latest.grade === '达标' && sub.active &&
+  var creditBlocksDividend = !!(base.credit && (base.credit.overdue ||
+    base.credit.interestArrearsYuan > 0 || base.credit.guaranteeArrearsYuan > 0 ||
+    base.credit.guaranteeOwedYuan > 0));
+  base.creditBlocksDividend = creditBlocksDividend;
+  if (!creditBlocksDividend && latest && latest.grade === '达标' && sub.active &&
       _gfDay() - latest.day <= GROUPFIN_PARAMS.assessmentValidDays) {
     var usedSince = base.dividendsPaidYuan - Math.max(0, Math.round(latest.dividendsPaidAtAssessYuan || 0));
     base.dividendAvailableYuan = Math.max(0, Math.min(
       Math.round(latest.dividendCapYuan || 0) - usedSince,
       base.assessment.dividendCapYuan));
   }
-  if (foundingYuan > 0 || netDownYuan !== 0 || base.dividendsPaidYuan > 0 || base.cashYuan > 0) {
+  if (foundingYuan > 0 || netDownYuan !== 0 || base.dividendsPaidYuan > 0 ||
+      base.cashYuan > 0 || advanceNetOutYuan !== 0 || creditInterestYuan > 0 ||
+      guaranteePaidYuan > 0) {
     base.unsettledNote = '尚未结清一共 ' + _gfMoney(base.unsettledYuan) +
-      '（已算设立筹备费、资金调拨与分红上缴）；这家子公司账上现金 ' +
-      _gfMoney(base.cashYuan) + '，一共分红上缴过 ' + _gfMoney(base.dividendsPaidYuan) +
+      '（已算设立筹备费、资金调拨、分红上缴、周转金预拨与授信利息）；' +
+      '这家子公司账上现金 ' + _gfMoney(base.cashYuan) +
+      (base.overseasWorkingCashYuan > 0 ? '，海外店口袋里周转金 ' +
+        _gfMoney(base.overseasWorkingCashYuan) : '') +
+      '，一共分红上缴过 ' + _gfMoney(base.dividendsPaidYuan) +
+      (base.credit && base.credit.debtYuan > 0 ? '，它自己的授信借款还欠 ' +
+        _gfMoney(base.credit.debtYuan) + '（与母公司贷款分开）' : '') +
       '。集团内部的往来，合并现金里按母公司现金加子公司账上现金算，不另算一遍。';
   }
   base.lines.push({ label: '登记费与管理费（已付）', amountYuan: -feesPaid,
@@ -1040,7 +1660,19 @@ function groupfinOverview() {
   counted.forEach(function (x) { eliminations = eliminations.concat(x.eliminations); });
   var eliminationTotal = eliminations.reduce(function (sum, e) { return sum + e.amountYuan; }, 0);
   var arrearsTotal = subs.reduce(function (sum, x) { return sum + x.arrearsYuan; }, 0);
-  var subCashTotal = activeSubs.reduce(function (sum, x) { return sum + x.cashYuan; }, 0);
+  /* 子公司账上现金含海外店口袋里的周转金，都是集团的钱。 */
+  var subCashTotal = activeSubs.reduce(function (sum, x) {
+    return sum + x.cashYuan + (x.overseasWorkingCashYuan || 0);
+  }, 0);
+  var subCreditDebtTotal = activeSubs.reduce(function (sum, x) {
+    return sum + (x.credit ? x.credit.debtYuan : 0);
+  }, 0);
+  var subCreditInterestArrearsTotal = activeSubs.reduce(function (sum, x) {
+    return sum + (x.credit ? x.credit.interestArrearsYuan : 0);
+  }, 0);
+  var guaranteeOwedTotal = activeSubs.reduce(function (sum, x) {
+    return sum + (x.credit ? x.credit.guaranteeOwedYuan + x.credit.guaranteeArrearsYuan : 0);
+  }, 0);
   var monthSubs = activeSubs.map(function (x) {
     return { id: x.id, name: x.name, month: x.month };
   });
@@ -1054,6 +1686,8 @@ function groupfinOverview() {
     monthlyFeeYuan: GROUPFIN_PARAMS.monthlyFeeYuan,
     billCycleDays: GROUPFIN_PARAMS.billCycleDays,
     transferPresetYuan: GROUPFIN_PARAMS.transferPresetYuan,
+    creditDrawPresetYuan: GROUPFIN_PARAMS.creditDrawPresetYuan,
+    creditTermDays: GROUPFIN_PARAMS.creditTermDays,
     candidates: found.candidates,
     candidateNotes: found.notes,
     subs: subs,
@@ -1071,6 +1705,13 @@ function groupfinOverview() {
       parentCashYuan: parent.cashYuan,
       subCashYuan: subCashTotal,
       loanYuan: parent.loanYuan,
+      /* 子公司自己的授信借款与母公司贷款分开列，合并借款相加，
+       * 同一笔不算两遍；提款进子公司账上现金已含在合并现金里。 */
+      subCreditDebtYuan: subCreditDebtTotal,
+      subCreditInterestArrearsYuan: subCreditInterestArrearsTotal,
+      guaranteeOwedYuan: guaranteeOwedTotal,
+      totalLoanYuan: parent.loanYuan == null ? null
+        : parent.loanYuan + subCreditDebtTotal,
       monthRevYuan: parent.monthRevYuan,
       monthNetYuan: parent.monthNetYuan,
       monthYm: parent.monthYm,
@@ -1195,10 +1836,102 @@ function groupfinHTML() {
     h += '</ul>';
   }
 
+  h += '<h4>子公司独立授信</h4>';
+  if (!ov.subs.length) {
+    h += '<p>登记了子公司之后，它可以按自己的累计净贡献申请独立授信额度，' +
+      '提款进它自己账上、记它自己的借款，与母公司贷款分开。没登记就什么都不动。</p>';
+  } else {
+    h += '<ul>';
+    ov.subs.forEach(function (sub) {
+      var cr = sub.credit, pv = sub.creditPreview;
+      h += '<li>' + _gfEsc(sub.name) + '：';
+      if (cr) {
+        h += '授信额度 ' + _gfMoney(cr.limitYuan) + '，' +
+          (cr.guaranteed ? '母公司担保' : '母公司不担保') + '，年息 ' +
+          (cr.annualRate != null ? (cr.annualRate * 100).toFixed(1) : '暂无') +
+          '%，第 ' + cr.dueDay + ' 天到期；它自己的借款 ' + _gfMoney(cr.debtYuan) +
+          '，还能提 ' + _gfMoney(cr.headroomYuan) +
+          (cr.interestArrearsYuan > 0 ? '，欠息 ' + _gfMoney(cr.interestArrearsYuan) : '') +
+          (cr.overdue ? '，已经逾期，不能再提款也不能分红' : '') +
+          (cr.guaranteeOwedYuan > 0 ? '，还欠母公司替还的 ' +
+            _gfMoney(cr.guaranteeOwedYuan) + '，上划时先还回来' : '') +
+          (cr.guaranteeArrearsYuan > 0 ? '，母公司替还还欠着 ' +
+            _gfMoney(cr.guaranteeArrearsYuan) + ' 没补上' : '') +
+          '。利息每满 30 天从它账上真扣，还款先还欠息、再还本金。';
+        if (cr.guaranteed) {
+          h += '母公司担保在先：到期它还不上，母公司要替它还，钱从母公司现金出。';
+        } else {
+          h += '母公司不担保：到期它还不上，银行只找它，欠款留在它账上、利息照算。';
+        }
+        if (sub.active && !cr.overdue && !(cr.interestArrearsYuan > 0) &&
+            cr.headroomYuan > 0) {
+          var drawAmt = Math.min(ov.creditDrawPresetYuan, cr.headroomYuan);
+          h += ' <button onclick="GAME.mut.groupfin.drawCredit(\'' + _gfJsId(sub.id) +
+            '\',' + drawAmt + ')">提款 ' + _gfMoney(drawAmt) + '</button>';
+        }
+        var owedNow = cr.debtYuan + cr.interestArrearsYuan;
+        if (owedNow > 0 && sub.cashYuan > 0) {
+          var repayAmt = Math.min(ov.creditDrawPresetYuan, sub.cashYuan, owedNow);
+          h += ' <button onclick="GAME.mut.groupfin.repayCredit(\'' + _gfJsId(sub.id) +
+            '\',' + repayAmt + ')">还款 ' + _gfMoney(repayAmt) + '</button>';
+        } else if (owedNow > 0) {
+          h += '它账上现金不够还款，先往它账上拨钱再还。';
+        }
+        if (cr.guaranteeArrearsYuan > 0) {
+          h += ' <button onclick="GAME.mut.groupfin.repayCredit(\'' + _gfJsId(sub.id) +
+            '\')">补付替还欠账 ' + _gfMoney(cr.guaranteeArrearsYuan) + '</button>';
+        }
+      } else if (pv && sub.active) {
+        if (pv.canApply) {
+          h += '累计净贡献 ' + _gfMoney(pv.standaloneYuan) +
+            '，可以按它自己的净贡献申请独立授信：母公司担保额度 ' +
+            _gfMoney(pv.limitGuaranteedYuan) + '、年息 ' +
+            (pv.rateGuaranteed * 100).toFixed(1) +
+            '%，但到期它还不上母公司要替它还；不担保额度 ' +
+            _gfMoney(pv.limitPlainYuan) + '、年息 ' +
+            (pv.ratePlain * 100).toFixed(1) +
+            '%，额度低、利息高，还不上欠在它自己账上。期限 ' + pv.termDays +
+            ' 天，提款进它账上、记它自己的借款，与母公司贷款分开。';
+          h += ' <button onclick="GAME.mut.groupfin.applyCredit(\'' + _gfJsId(sub.id) +
+            '\',true)">申请授信（母公司担保，额度 ' +
+            _gfMoney(pv.limitGuaranteedYuan) + '）</button>';
+          h += ' <button onclick="GAME.mut.groupfin.applyCredit(\'' + _gfJsId(sub.id) +
+            '\',false)">申请授信（不担保，额度 ' +
+            _gfMoney(pv.limitPlainYuan) + '）</button>';
+        } else {
+          h += '眼下还申请不了独立授信：' +
+            (pv.standaloneYuan == null ? '它的账暂无。'
+              : pv.standaloneYuan <= 0
+                ? '累计净贡献还是 ' + _gfMoney(pv.standaloneYuan) + '，还没回正' +
+                  (pv.standaloneYuan < 0 ? '，还差 ' + _gfMoney(-pv.standaloneYuan) : '') +
+                  '，银行按净贡献核额度，眼下先不给。'
+                : sub.arrearsYuan > 0
+                  ? '还欠着管理费 ' + _gfMoney(sub.arrearsYuan) + '，先补清欠账。'
+                  : '先把眼下的账结清。');
+        }
+      } else {
+        h += '已经撤销登记，不再申请授信。';
+      }
+      if (sub.overseasWorkingCashYuan > 0 || sub.advanceOutstandingYuan > 0) {
+        h += '海外店口袋里周转金 ' + _gfMoney(sub.overseasWorkingCashYuan) +
+          '，欠母公司预拨 ' + _gfMoney(sub.advanceOutstandingYuan) +
+          '，盈利先还欠账、再自动归还预拨。';
+      }
+      h += '</li>';
+    });
+    h += '</ul>';
+  }
+
   h += '<h4>合并报表</h4>';
   h += '<table><tr><th>账目</th><th>金额</th><th>这笔数从哪来</th></tr>';
   h += '<tr><td>母公司现金</td><td>' + _gfMoney(ov.parent.cashYuan) + '</td><td>公司总账</td></tr>';
   h += '<tr><td>母公司贷款</td><td>' + _gfMoney(ov.parent.loanYuan) + '</td><td>公司总账</td></tr>';
+  h += '<tr><td>子公司自己的授信借款</td><td>' + _gfMoney(con.subCreditDebtYuan) +
+    '</td><td>各家子公司自己的借款，与母公司贷款分开' +
+    (con.subCreditInterestArrearsYuan > 0 ? '，另欠息 ' +
+      _gfMoney(con.subCreditInterestArrearsYuan) : '') + '</td></tr>';
+  h += '<tr><td>合并借款</td><td>' + _gfMoney(con.totalLoanYuan) +
+    '</td><td>母公司贷款加子公司自己的借款，同一笔不算两遍</td></tr>';
   h += '<tr><td>母公司本月营收' + (ov.parent.monthYm ? '（' + _gfEsc(ov.parent.monthYm) + '）' : '') +
     '</td><td>' + _gfMoney(ov.parent.monthRevYuan) + '</td><td>' +
     (ov.parent.monthRevYuan == null ? '本月账目暂无' : '母公司当月账目') + '</td></tr>';
@@ -1289,6 +2022,9 @@ try {
       GAME.mut.groupfin.transfer = groupfinTransfer;
       GAME.mut.groupfin.assess = groupfinAssess;
       GAME.mut.groupfin.dividend = groupfinDividend;
+      GAME.mut.groupfin.applyCredit = groupfinApplyCredit;
+      GAME.mut.groupfin.drawCredit = groupfinDrawCredit;
+      GAME.mut.groupfin.repayCredit = groupfinRepayCredit;
       GAME.mut.groupfin.tick = groupfinV257Tick;
     }
   }
@@ -1301,26 +2037,34 @@ try {
  *    全局名：GROUPFIN_PARAMS / GROUPFIN_MARKET_NAMES /
  *    GROUPFIN_CLUSTER_NAMES / groupfinRegister / groupfinRevoke /
  *    groupfinPayArrears / groupfinTransfer / groupfinAssess /
- *    groupfinDividend / groupfinV257Tick / groupfinV258Tick /
- *    groupfinRestore /
+ *    groupfinDividend / groupfinApplyCredit / groupfinDrawCredit /
+ *    groupfinRepayCredit / groupfinV257Tick / groupfinV258Tick /
+ *    groupfinV259Tick / groupfinRestore /
  *    groupfinOverview / groupfinHTML。
  * 2) 日界 tick：在日界推进处调 groupfinV257Tick(day)（幂等；
  *    没登记过时零变化）。每家子公司每满 30 天管理费 ¥12,000
- *    真扣，现金不够记欠账、往后每天重试整笔补付。
+ *    真扣，现金不够记欠账、往后每天重试整笔补付；授信利息
+ *    每满 30 天从子公司账上真扣、到期还款与担保替还也在
+ *    同一推进里（groupfinV259Tick 是同一函数）。
  * 3) save.js：白名单加 groupfin 一键，恢复段调 groupfinRestore()
  *    （没这个键不落键；只自愈自己的登记账，不碰海外与区域的
  *    账，防串档重放）。format 不用升。
  * 4) 界面挂载：财务或总览拼 groupfinHTML()；按钮 onclick 直调
  *    GAME.mut.groupfin.*（register / revoke / payArrears /
- *    transfer / assess / dividend），宿主
+ *    transfer / assess / dividend / applyCredit / drawCredit /
+ *    repayCredit），宿主
  *    在调用后重渲染本卡片，失败时把返回的 reason 显示给老板。
  *    只读入口 groupfinOverview() / GAME.sel.groupfinOverview()，
  *    合并数与抵消明细都在 overview.consolidated 里，每家子公司的
  *    本月单列在 subs[].month、设立筹备费在 subs[].founding、
  *    账上现金与考核分红在 subs[].cashYuan / assessment /
- *    latestAssessment / dividendAvailableYuan。save 白名单仍只
+ *    latestAssessment / dividendAvailableYuan、独立授信在
+ *    subs[].credit / creditPreview，合并借款在
+ *    consolidated.totalLoanYuan（母公司贷款 loanYuan 与子公司
+ *    借款 subCreditDebtYuan 分开列）。save 白名单仍只
  *    groupfin 一键，新字段都在里面，format 不用升。
  * 5) 母公司本月营收与净利润守卫式读 finMonthPL（年月经
  *    finYmOfDay 或 SIM._taxYm 取），读不到标暂无；现金与贷款
  *    读 GAME.state.money。合并只读现算不动现金，只有登记费、
- *    管理费与欠账补付真扣。 */
+ *    管理费、欠账补付与担保替还真扣母公司现金，授信提款进
+ *    子公司账上、利息与还款从子公司账上出。 */

@@ -2007,10 +2007,21 @@ function _acqMajorGate(amountYuan) {
     if (typeof governanceMajorGate === 'function') {
       var g = governanceMajorGate('acquire', Math.round(amountYuan || 0));
       if (g && !g.allowed) return { ok: false, reason: g.reason || '收购是重大事项，须先上董事会表决通过才能交割：先提议案，再开董事会表决。' };
-      return null;
     }
   } catch (e) {
     return { ok: false, reason: '董事会那边还没核对清楚，这笔交割先放一放，核对完再办。' };
+  }
+  /* v2.59 新股东异议扩围：收购交割前并排核对，任一户提着异议
+   * 就拦下、一分不动；没立董事会时董事会那边照旧放行。 */
+  try {
+    if (typeof capopsHolderMajorGate === 'function') {
+      var hg = capopsHolderMajorGate('acquire', Math.round(amountYuan || 0));
+      if (hg && !hg.allowed && hg.blockedBy && hg.blockedBy.indexOf('holderObjection') >= 0) {
+        return { ok: false, reason: hg.reason || '新股东正提着异议，收购交割先停一停，把提异议那一户维护回来再办。' };
+      }
+    }
+  } catch (e) {
+    return { ok: false, reason: '新股东那边还没核对清楚，这笔交割先放一放，核对完再办。' };
   }
   return null;
 }

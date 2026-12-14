@@ -20,6 +20,12 @@
  *  4) 欠费：结算日现金不够付运营费，这笔记成欠账，协同省下
  *     的钱那一期停发（不补发）；老板亲手补清欠账后，从下一
  *     期起协同照常。补付现金不够同样整笔拒绝、零副作用。
+ *  5) 设立费留账（v2.59）：每一次设立实付多少、第几天付的，
+ *     逐笔记在这一片自己的账上（setupFeeRecords），不随往来
+ *     记录滚动丢失；撤销再设立接着往后记，累计数逐笔相加。
+ *     旧档往来记录里还找得到设立那笔的，读档时补进这本账；
+ *     已经找不到了就标暂无，绝不拿眼下设立费的价钱冒充当年
+ *     实付。往后新设立的那笔照常记上，只是更早那截仍标暂无。
  * 状态挂 GAME.state.region，玩家第一次成功设立才落键；只读、
  * 渲染、被拒绝的操作都不落键、不动现金；旧档没有这个键照常
  * 读（regionRestore 自愈残缺字段）。日界推进走
@@ -133,7 +139,74 @@ function _regionEnsure() {
   _regionHeal(st.region);
   return st.region;
 }
-/* 自愈残缺字段（原地修，不新建键）。 */
+/* 设立费逐笔留账：从往来记录里认设立那几笔实付（旧档补账用）。
+ * 认不出、金额不对的都不算，绝不拿眼下价钱冒充。 */
+function _regionSetupFeesFromLog(log, def) {
+  var out = [];
+  if (!Array.isArray(log) || !def) return out;
+  log.forEach(function (e) {
+    if (e && typeof e.text === 'string' && _regionNum(e.amount) != null && e.amount < 0 &&
+        e.text.indexOf(def.name + '区域总部设立了') === 0) {
+      out.push({ day: _regionNum(e.day) != null ? Math.floor(e.day) : null,
+        amount: Math.round(-e.amount) });
+    }
+  });
+  return out;
+}
+function _regionCleanSetupRecords(list) {
+  if (!Array.isArray(list)) return null;
+  var out = [];
+  list.forEach(function (e) {
+    if (e && typeof e === 'object' && _regionNum(e.amount) != null && e.amount > 0) {
+      out.push({ day: _regionNum(e.day) != null ? Math.floor(e.day) : null,
+        amount: Math.round(e.amount) });
+    }
+  });
+  return out;
+}
+/* 这一片设立费眼下读得到的账（只读现算，不落键、不改账）：
+ * 先读逐笔留下的账，留账还没补过的旧档退回往来记录里认；
+ * 两处都找不到了标暂无（totalYuan 为 null），不编数。 */
+function _regionSetupFeeView(r, id) {
+  var def = _regionDef(id);
+  var rec = _regionRec(r, id);
+  if (!def || !rec) {
+    return { clusterId: id, available: false, totalYuan: null, complete: false,
+      records: [], note: '这一片还没设过区域总部，设立费暂无。' };
+  }
+  var records = _regionCleanSetupRecords(rec.setupFeeRecords);
+  if (records && records.length) {
+    var total = records.reduce(function (a, e) { return a + e.amount; }, 0);
+    var complete = rec.setupFeeComplete === true;
+    return { clusterId: id, available: true, totalYuan: total, complete: complete,
+      records: records,
+      note: complete
+        ? def.name + '设立费一共付过 ' + _regionMoney(total) + '，逐笔都留着账。'
+        : def.name + '设立费里读得到的 ' + _regionMoney(total) +
+          ' 逐笔留着账；更早那截记录没留下来，先标暂无。' };
+  }
+  if (records && rec.setupFeeComplete === true) {
+    return { clusterId: id, available: true, totalYuan: 0, complete: true,
+      records: [], note: def.name + '还没付过设立费。' };
+  }
+  var fromLog = _regionSetupFeesFromLog(r && r.log, def);
+  if (fromLog.length) {
+    var logTotal = fromLog.reduce(function (a, e) { return a + e.amount; }, 0);
+    return { clusterId: id, available: true, totalYuan: logTotal, complete: true,
+      records: fromLog,
+      note: def.name + '设立费一共付过 ' + _regionMoney(logTotal) + '，按往来记录里设立那笔算。' };
+  }
+  return { clusterId: id, available: false, totalYuan: null, complete: false,
+    records: [],
+    note: def.name + '早先设立费的记录没留下来，这截先标暂无，不拿眼下的价钱顶替。' };
+}
+function regionSetupFeeHistory(clusterId) {
+  return _regionSetupFeeView(_regionPeek(), clusterId);
+}
+/* 自愈残缺字段（原地修，不新建键）。设立费留账在这里补齐：
+ * 旧档没有逐笔账的，从往来记录里把设立那笔补进来；往来记录
+ * 里也找不到了就留空并标不全，往后新设立只往后记，不回头
+ * 编更早那截。已经有逐笔账的绝不从往来记录重复补。 */
 function _regionHeal(r) {
   if (!r.clusters || typeof r.clusters !== 'object' || Array.isArray(r.clusters)) r.clusters = {};
   Object.keys(r.clusters).forEach(function (id) {
@@ -150,6 +223,17 @@ function _regionHeal(r) {
     c.arrears = Math.max(0, Math.round(_regionNum(c.arrears) || 0));
     c.feesPaid = Math.max(0, Math.round(_regionNum(c.feesPaid) || 0));
     c.savingsGot = Math.max(0, Math.round(_regionNum(c.savingsGot) || 0));
+    var kept = _regionCleanSetupRecords(c.setupFeeRecords);
+    if (kept == null) {
+      kept = _regionSetupFeesFromLog(r.log, _regionDef(id));
+      c.setupFeeComplete = kept.length > 0;
+    } else if (c.setupFeeComplete !== true) {
+      c.setupFeeComplete = false;
+    }
+    c.setupFeeRecords = kept;
+    c.setupFeesPaid = kept.length
+      ? kept.reduce(function (a, e) { return a + e.amount; }, 0)
+      : (c.setupFeeComplete ? 0 : null);
   });
   if (!Array.isArray(r.log)) r.log = [];
   r.log = r.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
@@ -186,6 +270,7 @@ function regionOverview() {
     var covered = counts ? cities.filter(function (x) { return x.stores > 0; }).length : null;
     var rec = _regionRec(r, def.id);
     var active = !!(rec && rec.active);
+    var setupFeeView = _regionSetupFeeView(r, def.id);
     return {
       id: def.id, name: def.name, desc: def.desc, cities: cities,
       storeCount: total, coveredCities: covered, cityCount: def.cities.length,
@@ -200,6 +285,10 @@ function regionOverview() {
         savingsGot: rec.savingsGot || 0
       } : null,
       arrears: rec ? (rec.arrears || 0) : 0,
+      setupFeesPaidTotal: setupFeeView.totalYuan,
+      setupFeeComplete: setupFeeView.complete,
+      setupFeeRecords: setupFeeView.records,
+      setupFeeNote: rec ? setupFeeView.note : '',
       synergyMonthly: _regionSynergySaving(total),
       setupFee: REGION_HQ_SETUP_FEE, monthlyFee: REGION_HQ_MONTHLY_FEE
     };
@@ -238,10 +327,19 @@ function regionSetupHQ(clusterId) {
   var r = _regionEnsure();
   if (!r) return { ok: false, reason: '眼下还设不了区域总部。' };
   var day = _regionDay();
+  /* 设立费逐笔留账：以前付过的接着记，这一笔实付多少记多少；
+   * 更早那截旧档找不到了仍标不全，不因为新设立就冒充齐全。 */
+  var prev = _regionRec(r, clusterId);
+  var setupRecords = prev ? (_regionCleanSetupRecords(prev.setupFeeRecords) || []) : [];
+  var setupComplete = prev ? prev.setupFeeComplete === true : true;
+  setupRecords.push({ day: day, amount: REGION_HQ_SETUP_FEE });
   r.clusters[clusterId] = {
     active: true, synergy: false, sinceDay: day, closedDay: null,
     nextBillDay: day + REGION_BILL_CYCLE_DAYS, arrears: 0,
-    feesPaid: (rec && rec.feesPaid) || 0, savingsGot: (rec && rec.savingsGot) || 0
+    feesPaid: (prev && prev.feesPaid) || 0, savingsGot: (prev && prev.savingsGot) || 0,
+    setupFeeRecords: setupRecords,
+    setupFeesPaid: setupRecords.reduce(function (a, e) { return a + e.amount; }, 0),
+    setupFeeComplete: setupComplete
   };
   r.lastDay = day;
   _regionLog(r, day, def.name + '区域总部设立了，设立费 ' + _regionMoney(REGION_HQ_SETUP_FEE) +
@@ -249,6 +347,8 @@ function regionSetupHQ(clusterId) {
     _regionMoney(REGION_HQ_MONTHLY_FEE) + '。', -REGION_HQ_SETUP_FEE);
   _regionBump();
   return { ok: true, clusterId: clusterId, setupFee: REGION_HQ_SETUP_FEE,
+    setupFeesPaidTotal: r.clusters[clusterId].setupFeesPaid,
+    setupFeeComplete: setupComplete,
     nextBillDay: day + REGION_BILL_CYCLE_DAYS,
     text: def.name + '区域总部设立了，设立费 ' + _regionMoney(REGION_HQ_SETUP_FEE) + ' 已付清。' };
 }
@@ -403,6 +503,9 @@ function regionHTML() {
         '），' + c.cityCount + ' 座城里占了 ' + c.coveredCities + ' 座。' +
         _regionEsc(c.rating) + '</p>';
     }
+    if (c.setupFeeNote) {
+      h += '<p>' + _regionEsc(c.setupFeeNote) + '</p>';
+    }
     if (c.hq) {
       h += '<p>区域总部开着（第 ' + _regionEsc(c.hq.sinceDay) + ' 天设立），运营费每月 ' +
         _regionMoney(c.hq.monthlyFee) + '，下一期第 ' + _regionEsc(c.hq.nextBillDay) + ' 天结算。' +
@@ -474,6 +577,9 @@ try {
     if (GAME.sel && !GAME.sel.regionOverview) {
       GAME.sel.regionOverview = regionOverview;
     }
+    if (GAME.sel && !GAME.sel.regionSetupFeeHistory) {
+      GAME.sel.regionSetupFeeHistory = regionSetupFeeHistory;
+    }
     if (GAME.mut && !GAME.mut.region) {
       GAME.mut.region = { setupHQ: regionSetupHQ, closeHQ: regionCloseHQ,
         payArrears: regionPayArrears, setSynergy: regionSetSynergy,
@@ -486,7 +592,9 @@ try {
  * 1) build-twin.mjs 加区块 sandbox/region.js，store.js 之后即可（全守卫）。
  *    全局名：REGION_CLUSTERS / REGION_* 常量 / regionOverview /
  *    regionSetupHQ / regionCloseHQ / regionPayArrears /
- *    regionSetSynergy / regionV254Tick / regionRestore / regionHTML。
+ *    regionSetSynergy / regionV254Tick / regionRestore / regionHTML /
+ *    regionSetupFeeHistory（设立费逐笔留账只读出口，v2.59；
+ *    状态仍只有 GAME.state.region 一键，save.js 不用改）。
  * 2) 日界 tick：在日界推进处调 regionV254Tick(day)（幂等；玩家没
  *    设立过时零变化）。运营费、欠账、协同省钱都在里面结算，
  *    每满 30 天一期，同一期只算一次。

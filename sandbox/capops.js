@@ -75,6 +75,22 @@
  *     界面明示基准日；旧报告没留这份记录的，如实标注
  *     按眼下持股拆分。
  *
+ *  8) 新股东分户关系（v2.59）：转股股东与员工持股计划二期
+ *     分开记关系分，各自入账 60 分，沟通分别花钱、分别
+ *     耗时，久不沟通与分红欠账分别掉分，异议逐户提、
+ *     逐户解除、逐户留档。任一户掉到 40 分以下提异议，
+ *     除发可转债、股份回购、设立二期外，大额投资、
+ *     收购交割与分红方案也先停（capopsHolderMajorGate，
+ *     与董事会表决那道守卫并排核对；没立董事会时董事会
+ *     那边照旧放行、不另设表决，异议这边照旧拦）。可转债
+ *     上限放宽只按转股股东这一户判并明示，二期关系再好
+ *     也不算进那条上限。旧档两户共用一本关系账的迁移：
+ *     只有一户在册时那一户整本承下；两户都在册时旧关系
+ *     分、异议、沟通间隔两户各承一份（不增不减），旧记录
+ *     两户各留一份并加一条分户记录，旧沟通花费记在分户
+ *     前的账上不重复算；一户都不在册时旧账先原样留着，
+ *     等哪一户在册再承，不丢档。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 capopsV255Tick(day)，
  * 幂等；没这个键时直接返回、零变化。旧档残缺字段由
@@ -116,14 +132,15 @@ var CAPOPS_PARAMS = {
   relDecayEveryDays: 30,       // 久不沟通：每满 30 天关系分掉一截
   relDecayPoints: 3,
   relOwedDividendPenalty: 5,   // 新股东分红欠账记下时关系分掉一截
-  relSupportCbCapRatio: 0.55,  // 关系好时可转债合计上限放宽到估值 55%（平常一半）
+  relSupportCbCapRatio: 0.55,  // 转股股东户关系好时可转债合计上限放宽到估值 55%（平常一半，只看这一户）
+  relMajorInvestYuan: 500000,  // 异议扩围的大额投资线（与董事会重大事项投资线同数）
   relActions: {                // 沟通动作：真花钱、真耗时，同一件事有间隔
     call:    { label: '沟通拜访', costYuan: 20000, days: 1, gain: 4, cooldownDays: 7,
-               desc: '登门或约饭聊一聊近况，听听新股东的想法。' },
+               desc: '登门或约饭聊一聊近况，听听对方的想法。' },
     briefing: { label: '业绩通报', costYuan: 30000, days: 2, gain: 6, cooldownDays: 30,
-               desc: '把本期经营情况整理成文，正式通报给新股东。' },
+               desc: '把本期经营情况整理成文，正式通报过去。' },
     meeting: { label: '说明会', costYuan: 80000, days: 3, gain: 9, cooldownDays: 45,
-               desc: '请新股东到公司开说明会，账目与打算当面讲清、答疑。' }
+               desc: '请对方到公司开说明会，账目与打算当面讲清、答疑。' }
   },
   logCap: 60
 };
@@ -294,7 +311,7 @@ function _coHealNewHolderDiv(d) {
   if (d.entries.length > 120) d.entries = d.entries.slice(d.entries.length - 120);
   return d;
 }
-function _coHealHolderRel(r) {
+function _coHealRelAccount(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
   if (_coNum(r.score) == null) r.score = CAPOPS_PARAMS.relInitialScore;
   r.score = Math.max(0, Math.min(100, Math.round(r.score)));
@@ -322,6 +339,7 @@ function _coHealHolderRel(r) {
   r.records.forEach(function (x) {
     if (_coNum(x.day) == null) x.day = _coDay();
     if (typeof x.kind !== 'string') x.kind = '';
+    if (typeof x.holderKey !== 'string') delete x.holderKey;
     ['costYuan', 'scoreAfter'].forEach(function (k) {
       if (_coNum(x[k]) == null) x[k] = 0;
       x[k] = Math.round(x[k]);
@@ -329,6 +347,35 @@ function _coHealHolderRel(r) {
   });
   if (r.records.length > 60) r.records = r.records.slice(r.records.length - 60);
   return r;
+}
+/* 关系账分户自愈与旧档迁移（只在动手/日界/恢复时跑，只读
+ * 视图走 _coRelAccounts 投影、不落键）：新档是两户各一本
+ * { bondholder, esop2 }；旧档是两户共用的一本（带 score）。
+ * 迁移见文件头第 8 条：一户在册整本承下，两户在册各承一份，
+ * 一户不在册旧账原样留着等承接，不丢档、不重复算花费。 */
+function _coHealHolderRel(s) {
+  var raw = s.holderRel;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { s.holderRel = null; return null; }
+  var box;
+  if (raw.bondholder !== undefined || raw.esop2 !== undefined || raw.legacy !== undefined) {
+    box = { bondholder: _coHealRelAccount(raw.bondholder),
+      esop2: _coHealRelAccount(raw.esop2),
+      legacySpentYuan: (_coNum(raw.legacySpentYuan) == null || raw.legacySpentYuan < 0)
+        ? 0 : Math.round(raw.legacySpentYuan),
+      migratedDay: _coNum(raw.migratedDay) == null ? null : raw.migratedDay };
+    if (raw.legacy) {
+      var oldPending = _coHealRelAccount(raw.legacy);
+      if (oldPending) _coDistributeLegacyRel(box, oldPending, s, _coDay());
+    }
+  } else {
+    var old = _coHealRelAccount(raw);
+    if (!old) { s.holderRel = null; return null; }
+    box = { bondholder: null, esop2: null, legacySpentYuan: 0, migratedDay: null };
+    _coDistributeLegacyRel(box, old, s, _coDay());
+  }
+  if (box.legacyPending) { box.legacy = box.legacyPending; delete box.legacyPending; }
+  s.holderRel = (box.bondholder || box.esop2 || box.legacy) ? box : null;
+  return s.holderRel;
 }
 function _coHeal(s) {
   if (!Array.isArray(s.bonds)) s.bonds = [];
@@ -341,7 +388,7 @@ function _coHeal(s) {
   });
   s.esop2 = _coHealEsop2(s.esop2);
   s.newHolderDiv = _coHealNewHolderDiv(s.newHolderDiv); /* 旧档无此键按零补，不动别处 */
-  s.holderRel = _coHealHolderRel(s.holderRel); /* 旧档无此键为 null，有新股东时才懒建 */
+  _coHealHolderRel(s); /* 旧档无此键为 null；旧共用账在此分户迁移，有新股东时才懒建 */
   /* 持股回写补记账：equityApplied 记已写回持股结构的量。旧档没有
    * 这个键时全按 0，restore 时把此前转股/回购/注销/划转一次性
    * 补记进持股结构；补记过就不再重复（防双计、防串档重放）。 */
@@ -722,10 +769,11 @@ function capopsIssueBond(amountYuan) {
   var cap = Math.floor(val.valuationYuan * capRatio);
   if (outstanding + amount > cap) {
     return { ok: false, reason: '未了结的可转债已经有 ' + _coMoney(outstanding) + '，再发这笔就超过' +
-      (support.level === '支持'
-        ? '上限（' + _coMoney(cap) + '，公司估值的 55%，这已经是新股东支持下放宽过的上限）'
+      (support.cbCapRatio > CAPOPS_PARAMS.cbCapValuationRatio
+        ? '上限（' + _coMoney(cap) + '，公司估值的 55%，这已经是转股股东这一户关系好、支持下放宽过的上限）'
         : '公司估值的一半（' + _coMoney(cap) + '）') +
-      '了。债主将来全转成份额，原股东会被摊薄太多，这笔先不发行。' };
+      '了。' + support.cbCapNote +
+      '债主将来全转成份额，原股东会被摊薄太多，这笔先不发行。' };
   }
   if (!_coEarn(amount, '可转债发行款到账')) {
     return { ok: false, reason: '发行款没进账，这笔可转债先不发行。' };
@@ -746,11 +794,14 @@ function capopsIssueBond(amountYuan) {
   _coLog(s, day, '发行了一笔 ' + _coMoney(amount) + ' 的可转债，发行款已进账。票面年息 1.2%（普通公司债约 4.2%，便宜是因为债主将来能换份额），每半年付息 ' +
     _coMoney(couponHalf) + '，第 ' + bond.maturityDay + ' 天到期。转股价定为每份 ' + _coPrice(convPriceC) +
     '（按' + val.source + '的每份 ' + _coPrice(val.perShareC) + ' 上浮两成），满半年后债主可按这个价换成公司份额。' +
-    (support.level === '支持' ? '新股东关系不错、支持这次发行，未了结可转债上限按公司估值的 55% 算。' : ''), amount);
+    (support.cbCapRatio > CAPOPS_PARAMS.cbCapValuationRatio
+      ? '转股股东这一户关系不错、支持这次发行，未了结可转债上限按公司估值的 55% 算（放宽只看转股股东这一户，员工持股计划二期那一户不算进这条上限）。' : ''), amount);
   _coBump();
   return { ok: true, bond: bond, couponHalfYuan: couponHalf,
+    cbCapRatio: capRatio, cbCapBasis: 'bondholder', cbCapNote: support.cbCapNote,
     text: '可转债发行了：' + _coMoney(amount) + ' 已进账，年息 1.2%，每半年付息 ' + _coMoney(couponHalf) +
-      '，第 ' + bond.maturityDay + ' 天到期；转股价每份 ' + _coPrice(convPriceC) + '。' };
+      '，第 ' + bond.maturityDay + ' 天到期；转股价每份 ' + _coPrice(convPriceC) + '。' +
+      (support.cbCapRatio > CAPOPS_PARAMS.cbCapValuationRatio ? support.cbCapNote : '') };
 }
 function _coFindBond(s, bondId) {
   if (!s) return null;
@@ -782,8 +833,8 @@ function capopsConvertBond(bondId) {
   s.convertedShares += shares;
   s.lastDay = day;
   var sync = _coSyncEquity(s);
-  _coEnsureHolderRel(s, day, '可转债转股股东作为新股东入账了，往后要常沟通，关系分从 ' +
-    CAPOPS_PARAMS.relInitialScore + ' 分起。');
+  _coEnsureHolderRel(s, day, '可转债转股股东作为新股东入账了，往后要常沟通，这一户的关系分从 ' +
+    CAPOPS_PARAMS.relInitialScore + ' 分起，与员工持股计划二期那一户分开记。', 'bondholder');
   var dilutionPct = (sync && sync.synced)
     ? Math.round(shares / sync.totalAfter * 10000) / 100 : null;
   var controlTxt = sync && sync.synced ? _coControlTxt(sync) : '';
@@ -1133,8 +1184,8 @@ function capopsSubscribeEsop2(name, sharesWanted) {
   var needIssued = Math.max(0, e.subscribedShares - e.treasuryBackedShares - (s.esop2IssuedShares || 0));
   s.esop2IssuedShares = (s.esop2IssuedShares || 0) + needIssued;
   var sync = needIssued > 0 ? _coSyncEquity(s) : null;
-  _coEnsureHolderRel(s, _coDay(), '员工持股计划二期认购份额入账了，二期作为新股东在册，往后要常沟通，关系分从 ' +
-    CAPOPS_PARAMS.relInitialScore + ' 分起。');
+  _coEnsureHolderRel(s, _coDay(), '员工持股计划二期认购份额入账了，二期作为新股东在册，往后要常沟通，这一户的关系分从 ' +
+    CAPOPS_PARAMS.relInitialScore + ' 分起，与转股股东那一户分开记。', 'esop2');
   var eqTxt = needIssued > 0
     ? (sync && sync.synced
       ? '其中 ' + needIssued.toLocaleString('en-US') + ' 份是新发的，已经写进持股结构，总份额升到 ' +
@@ -1460,7 +1511,8 @@ function capopsNewHolderDividendPlan(totalPaidC) {
   return { amountYuan: netYuan, grossYuan: grossYuan, taxYuan: taxYuan,
     netYuan: netYuan, taxRate: CAPOPS_PARAMS.newHolderDivTaxRate,
     amountC: grossYuan * 100, grossC: grossYuan * 100,
-    taxC: taxYuan * 100, netC: netYuan * 100, holders: holders };
+    taxC: taxYuan * 100, netC: netYuan * 100, holders: holders,
+    holderGate: capopsHolderMajorGate('dividend', totalYuan) };
 }
 /* 计提（税后口径）：把新股东税前那份从其他股东应付里摘
  * 出来，单独记进新股东分红账户；按 20% 代扣个税，税款随
@@ -1497,7 +1549,11 @@ function capopsRecordNewHolderDividend(plan, capSt) {
   div.taxWithheldYuan += taxYuan;
   div.taxPayableYuan += taxYuan;
   div.owedNotedYuan = 0;
-  _coEnsureHolderRel(s, day);
+  if (holders.length) {
+    holders.forEach(function (h) { _coEnsureHolderRel(s, day, null, h.key); });
+  } else {
+    _coEnsureHolderRel(s, day);
+  }
   var who = holders.map(function (h) {
     return h.label + '（' + _coPctTxt(h.pct) + '%）税前应得 ' + _coMoney(h.grossYuan) +
       '，代扣个税 ' + _coMoney(h.taxYuan) + '，到手 ' + _coMoney(h.netYuan);
@@ -1554,14 +1610,31 @@ function _coPayNewHolderDiv(s, wantedYuan, day, quietOwed) {
       (paid > 0 ? '，先付了 ' + _coMoney(paid) : '') + '，仍欠 ' + _coMoney(shortfall) +
       '，记欠账明说，不假装付清了。现金宽裕了会在日界自动重试支付。', 0);
     _coFeed('新股东分红欠账', '新股东分红仍欠 ' + _coMoney(shortfall) + '，等现金宽裕在日界自动重试支付。');
-    /* 分红欠账伤关系：记下欠账这一刻掉一截，掉到线下提异议 */
-    var rel = _coEnsureHolderRel(s, day);
-    if (rel && rel.score > 0) {
-      rel.score = Math.max(0, rel.score - CAPOPS_PARAMS.relOwedDividendPenalty);
-      _coRelRecord(s, day, '分红欠账',
-        '新股东分红欠账 ' + _coMoney(shortfall) + '，新股东心里不痛快，关系分掉到 ' + rel.score + '。', 0);
-      _coRelCheckObjection(s, day);
+    /* 分红欠账伤关系：欠着哪一户的钱，哪一户掉一截（计提
+     * 记录里写明了户；旧记录没写户时，在册的两户都算欠着），
+     * 掉到线下那一户提异议，另一户不连带。 */
+    var owedKeys = [];
+    div.entries.forEach(function (e) {
+      if (e.kind !== '计提') return;
+      (e.holders || []).forEach(function (h) {
+        if (CO_NEW_HOLDER_KEYS.indexOf(h.key) >= 0 && owedKeys.indexOf(h.key) < 0) {
+          owedKeys.push(h.key);
+        }
+      });
+    });
+    if (!owedKeys.length) {
+      owedKeys = CO_NEW_HOLDER_KEYS.filter(function (k) { return _coHolderPresent(k, s); });
     }
+    owedKeys.forEach(function (k) {
+      var rel = _coEnsureHolderRel(s, day, null, k);
+      if (rel && rel.score > 0) {
+        rel.score = Math.max(0, rel.score - CAPOPS_PARAMS.relOwedDividendPenalty);
+        _coRelRecord(s, day, '分红欠账',
+          _coHolderLabel(k) + '的分红欠账了，新股东分红账户还欠 ' + _coMoney(shortfall) +
+          '，' + _coHolderLabel(k) + '心里不痛快，这一户的关系分掉到 ' + rel.score + '。', 0, k);
+        _coRelCheckObjection(s, day, k);
+      }
+    });
     changed = true;
   }
   if (div.entries.length > 120) div.entries = div.entries.slice(div.entries.length - 120);
@@ -1594,11 +1667,19 @@ function _coNewHolderDivView() {
     return { payableYuan: 0, paidYuan: 0, grossAccruedYuan: 0,
       taxWithheldYuan: 0, taxPayableYuan: 0, entries: [] };
   }
+  /* v2.59 待缴展示扣减：税务申报那边已缴清的本金不再算待缴，
+   * 只扣视图展示数，代缴账本身的累计数不动，三边对平。 */
+  var _taxFiledPaid = 0;
+  try {
+    if (typeof taxfileWithholdingPaidYuan === 'function') {
+      _taxFiledPaid = Math.max(0, Math.round(+taxfileWithholdingPaidYuan() || 0));
+    }
+  } catch (e) {}
   return { payableYuan: Math.max(0, Math.round(+div.payableYuan || 0)),
     paidYuan: Math.max(0, Math.round(+div.paidYuan || 0)),
     grossAccruedYuan: Math.max(0, Math.round(+div.grossAccruedYuan || 0)),
     taxWithheldYuan: Math.max(0, Math.round(+div.taxWithheldYuan || 0)),
-    taxPayableYuan: Math.max(0, Math.round(+div.taxPayableYuan || 0)),
+    taxPayableYuan: Math.max(0, Math.round(+div.taxPayableYuan || 0) - _taxFiledPaid),
     entries: (Array.isArray(div.entries) ? div.entries : []).map(function (e) {
       return { day: e.day, kind: e.kind, amountYuan: e.amountYuan,
         grossYuan: e.grossYuan != null ? e.grossYuan : e.amountYuan,
@@ -1615,140 +1696,443 @@ function _coNewHolderDivView() {
     }) };
 }
 
-/* ================= 6) 新股东沟通与关系 =================
- * 关系分只在真有新股东（转股股东或二期认购份额在册）时才
- * 存在；没有新股东不落键、动作直接拒绝。沟通真花钱真耗时，
- * 久不沟通掉分，分红欠账也掉分；掉到异议线以下新股东提
- * 异议，异议化解前新的资本运作（发可转债、回购、设立
- * 二期）先停并明说；关系好时支持后续资本运作，可转债
- * 合计上限放宽。每一轮沟通与异议留档。 */
-function _coHasNewHolder() {
+/* ================= 6) 新股东沟通与关系（分户） =================
+ * 转股股东与员工持股计划二期分开记关系分，各自入账 60 分，
+ * 只在那一户真有份额在册时才建账；没有新股东不落键、动作
+ * 直接拒绝。沟通真花钱真耗时，两户分别花、分别忙、分别算
+ * 间隔；久不沟通那一户掉分，分红欠着哪一户哪一户掉分。
+ * 任一户掉到 40 分以下提异议，异议没化解前，新的可转债
+ * 发行、股份回购、二期设立先停，大额投资、收购交割与
+ * 分红方案也先停（capopsHolderMajorGate 与董事会表决那道
+ * 守卫并排核对）；把提异议那一户维护回来异议才解除，另一
+ * 户关系好不能替它解除。可转债上限放宽只按转股股东这一
+ * 户判。每一户的沟通与异议逐户留档。旧档共用一本账的
+ * 迁移见文件头第 8 条。 */
+var CO_REL_HOLDER_LABEL = { bondholder: '可转债转股股东', esop2: '员工持股计划二期' };
+var CO_REL_BLOCKED_TXT = '新的可转债发行、股份回购、员工持股计划二期设立、大额投资、收购交割与分红方案';
+function _coHolderLabel(key) { return CO_REL_HOLDER_LABEL[key] || '新股东'; }
+/* 这一户眼下在不在册：持股账里有份额，或本域账里转过股/
+ * 认过购（持股账读不到时也不漏）。 */
+function _coHolderPresent(key, s) {
   var proj = _coProjectedEquity();
-  if (proj) {
-    return (proj.shares.bondholder || 0) + (proj.shares.esop2 || 0) > 0;
-  }
-  var s = _coPeek(); /* 持股账读不到时看本域账：转过股或二期认过购就算有 */
+  if (proj && (proj.shares[key] || 0) > 0) return true;
+  s = s || _coPeek();
   if (!s) return false;
-  return (s.convertedShares || 0) > 0 ||
-    !!(s.esop2 && s.esop2.subscribedShares > 0);
+  return key === 'bondholder' ? (s.convertedShares || 0) > 0
+    : !!(s.esop2 && s.esop2.subscribedShares > 0);
 }
-function _coRelRecord(s, day, kind, text, costYuan) {
-  var r = s.holderRel;
+function _coHasNewHolder() {
+  return CO_NEW_HOLDER_KEYS.some(function (k) { return _coHolderPresent(k); });
+}
+/* 旧共用账分到在册的户头上（迁移与只读投影共用同一套
+ * 说法）：只有一户在册且另一户没账时整本承下；两户都在册
+ * 时旧分、异议、间隔各承一份，旧记录各留一份并加分户
+ * 记录，旧花费记 legacySpentYuan 不重复算；一户不在册时
+ * 挂 legacyPending 原样留着。box 是要填的两户账，old 不改。 */
+function _coDistributeLegacyRel(box, old, s, day) {
+  var present = CO_NEW_HOLDER_KEYS.filter(function (k) {
+    return _coHolderPresent(k, s) && !box[k];
+  });
+  if (!present.length) { box.legacyPending = old; return box; }
+  if (present.length === 1 && !box.bondholder && !box.esop2) {
+    box[present[0]] = old;
+    return box;
+  }
+  present.forEach(function (k) {
+    var label = _coHolderLabel(k);
+    var records = (old.records || []).map(function (x) {
+      return { day: x.day, kind: x.kind, text: x.text,
+        costYuan: x.costYuan, scoreAfter: x.scoreAfter,
+        holderKey: x.holderKey || k };
+    });
+    records.push({ day: day, kind: '分户',
+      text: '以前转股股东与员工持股计划二期共用一本关系账，从今天起两户分开记：旧关系分 ' +
+        old.score + ' 分两户各承一份，不增不减；往后' + label +
+        '的沟通、掉分与异议都记在这一户账上，另一户不连带。',
+      costYuan: 0, scoreAfter: old.score, holderKey: k });
+    box[k] = { score: old.score, sinceDay: old.sinceDay,
+      lastContactDay: old.lastContactDay, busyUntilDay: old.busyUntilDay,
+      totalSpentYuan: 0,
+      lastActionDay: Object.assign({}, old.lastActionDay || {}),
+      objection: old.objection ? { day: old.objection.day, kind: old.objection.kind,
+        note: old.objection.note +
+          '（分户后这一户的异议照旧挂着，把这一户维护回来才解除。）',
+        resolvedDay: null, holderKey: k } : null,
+      records: records.slice(-60) };
+  });
+  box.legacySpentYuan = (box.legacySpentYuan || 0) +
+    Math.max(0, Math.round(+old.totalSpentYuan || 0));
+  box.migratedDay = day;
+  return box;
+}
+/* 只读投影（不落键、不改旧账）：把眼下关系账读成两户账。
+ * 旧共用账按迁移说法投影展示，真正落键等动手/日界/恢复。 */
+function _coRelAccounts(s) {
+  var empty = { bondholder: null, esop2: null, legacySpentYuan: 0, migratedDay: null };
+  if (!s || !s.holderRel || typeof s.holderRel !== 'object' || Array.isArray(s.holderRel)) {
+    return empty;
+  }
+  var raw = s.holderRel;
+  if (raw.bondholder !== undefined || raw.esop2 !== undefined || raw.legacy !== undefined) {
+    var box = { bondholder: raw.bondholder || null, esop2: raw.esop2 || null,
+      legacySpentYuan: Math.max(0, Math.round(+raw.legacySpentYuan || 0)),
+      migratedDay: raw.migratedDay != null ? raw.migratedDay : null };
+    if (raw.legacy) _coDistributeLegacyRel(box, raw.legacy, s, _coDay());
+    return box;
+  }
+  var projected = { bondholder: null, esop2: null, legacySpentYuan: 0, migratedDay: null };
+  _coDistributeLegacyRel(projected, raw, s, _coDay());
+  return projected;
+}
+function _coRelRecord(s, day, kind, text, costYuan, holderKey) {
+  var box = s && s.holderRel;
+  var r = (box && holderKey) ? box[holderKey] : null;
   if (!r) return;
   r.records.push({ day: day, kind: kind, text: text,
-    costYuan: Math.round(+costYuan || 0), scoreAfter: r.score });
+    costYuan: Math.round(+costYuan || 0), scoreAfter: r.score, holderKey: holderKey });
   if (r.records.length > 60) r.records = r.records.slice(r.records.length - 60);
 }
-function _coEnsureHolderRel(s, day, whyText) {
+/* 建某一户的账（或在册两户都建）：新入账 60 分；已经有账
+ * 的不重新起算，另一户不受影响。旧共用账先迁移再建缺的。 */
+function _coEnsureHolderRel(s, day, whyText, holderKey) {
   if (!s) return null;
+  if (holderKey && CO_NEW_HOLDER_KEYS.indexOf(holderKey) < 0) return null;
+  if (s.holderRel) _coHealHolderRel(s);
+  var keys = holderKey ? [holderKey]
+    : CO_NEW_HOLDER_KEYS.filter(function (k) { return _coHolderPresent(k, s); });
+  if (!keys.length) return null;
   if (!s.holderRel) {
-    if (!_coHasNewHolder()) return null;
-    s.holderRel = { score: CAPOPS_PARAMS.relInitialScore, sinceDay: day,
-      lastContactDay: day, busyUntilDay: 0, totalSpentYuan: 0,
-      lastActionDay: {}, objection: null, records: [] };
-    _coRelRecord(s, day, '入账',
-      whyText || '新股东入账了，往后要常沟通，关系分从 ' + CAPOPS_PARAMS.relInitialScore + ' 分起。', 0);
+    s.holderRel = { bondholder: null, esop2: null, legacySpentYuan: 0, migratedDay: null };
   }
-  return s.holderRel;
+  keys.forEach(function (k) {
+    if (!s.holderRel[k]) {
+      if (!_coHolderPresent(k, s)) return;
+      s.holderRel[k] = { score: CAPOPS_PARAMS.relInitialScore, sinceDay: day,
+        lastContactDay: day, busyUntilDay: 0, totalSpentYuan: 0,
+        lastActionDay: {}, objection: null, records: [] };
+      _coRelRecord(s, day, '入账',
+        (holderKey && whyText) ? whyText
+          : _coHolderLabel(k) + '入账了，往后要常沟通，这一户的关系分从 ' +
+            CAPOPS_PARAMS.relInitialScore + ' 分起，与另一户分开记。', 0, k);
+    } else if (holderKey && whyText) {
+      _coRelRecord(s, day, '入账',
+        _coHolderLabel(k) + '又有新份额入账，这一户的关系分照旧 ' + s.holderRel[k].score +
+        ' 分，不重新起算，另一户也不受影响。', 0, k);
+    }
+  });
+  if (!s.holderRel.bondholder && !s.holderRel.esop2 && !s.holderRel.legacy) {
+    s.holderRel = null;
+  }
+  return holderKey ? (s.holderRel ? s.holderRel[holderKey] : null) : s.holderRel;
 }
 function _coRelLevel(score, objection) {
   if (objection || score < CAPOPS_PARAMS.relObjectionBelow) return '异议';
   if (score >= CAPOPS_PARAMS.relSupportAt) return '支持';
   return '中立';
 }
-/* 异议检查：掉到线下就提异议并留档；已挂着异议不重复提。 */
-function _coRelCheckObjection(s, day) {
-  var r = s && s.holderRel;
-  if (!r || r.objection || r.score >= CAPOPS_PARAMS.relObjectionBelow) return false;
-  var kind = r.score < 30 ? '暂缓追加投入' : '要求说明';
-  var note = kind === '暂缓追加投入'
-    ? '新股东把话说得很直：关系已经凉到这个地步，在说明清楚、关系缓和之前，他们要求暂缓追加投入，新的可转债发行、股份回购、员工持股计划二期设立都先停一停。'
-    : '新股东提了异议，要求公司就近来的经营与分红安排给出说明；在说明清楚、关系缓和之前，新的可转债发行、股份回购、员工持股计划二期设立都先停一停。';
-  r.objection = { day: day, kind: kind, note: note, resolvedDay: null };
-  _coRelRecord(s, day, '异议', note + '（关系分 ' + r.score + '）', 0);
-  _coLog(s, day, note, 0);
-  _coFeed('新股东提异议', '新股东关系分 ' + r.score + '，已提异议（' + kind + '），新的资本运作先停，等沟通缓和。');
-  return true;
+/* 异议检查（逐户）：掉到线下就提异议并留档；已挂着不重复提。 */
+function _coRelCheckObjection(s, day, holderKey) {
+  var box = s && s.holderRel;
+  if (!box) return false;
+  var keys = holderKey ? [holderKey] : CO_NEW_HOLDER_KEYS;
+  var changed = false;
+  keys.forEach(function (k) {
+    var r = box[k];
+    if (!r || r.objection || r.score >= CAPOPS_PARAMS.relObjectionBelow) return;
+    var label = _coHolderLabel(k);
+    var kind = r.score < 30 ? '暂缓追加投入' : '要求说明';
+    var note = kind === '暂缓追加投入'
+      ? label + '把话说得很直：关系已经凉到这个地步，在说明清楚、关系缓和之前，他们要求暂缓追加投入，' +
+        CO_REL_BLOCKED_TXT + '都先停一停。'
+      : label + '提了异议，要求公司就近来的经营与分红安排给出说明；在说明清楚、关系缓和之前，' +
+        CO_REL_BLOCKED_TXT + '都先停一停。';
+    r.objection = { day: day, kind: kind, note: note, resolvedDay: null, holderKey: k };
+    _coRelRecord(s, day, '异议', note + '（关系分 ' + r.score + '）', 0, k);
+    _coLog(s, day, note, 0);
+    _coFeed(label + '提异议', label + '关系分 ' + r.score + '，已提异议（' + kind +
+      '），新的资本运作与大额事项先停，等把这一户沟通缓和。');
+    changed = true;
+  });
+  return changed;
 }
-/* 只读视图（不落键）：没有新股东 score 为 null；有新股东但
- * 还没建关系账时按入账分展示，不为了看一眼就落键。 */
-function capopsHolderRelationView() {
-  var has = _coHasNewHolder();
-  var s = _coPeek();
-  var r = (s && s.holderRel) ? s.holderRel : null;
-  if (!has && !r) {
-    return { hasNewHolder: false, score: null, level: '无新股东', objection: null,
-      busyUntilDay: 0, lastContactDay: null, totalSpentYuan: 0, records: [],
-      note: '眼下没有新股东，不用维护这层关系。转股或员工持股计划二期认购之后，新股东入账，沟通与关系从那时起算。' };
+/* 可转债上限放宽的说法：只看转股股东这一户，明示给老板。 */
+function _coCbCapNote(bondView, esopView) {
+  if (bondView && bondView.level === '支持') {
+    return '未了结可转债合计上限放宽到公司估值的 55%，是按转股股东这一户判的（关系分 ' +
+      bondView.score + '，已到支持线）；员工持股计划二期那一户关系如何，不算进这条上限。';
   }
+  if (bondView) {
+    return '未了结可转债合计上限按公司估值的一半算：放宽只看转股股东这一户，眼下转股股东关系分 ' +
+      bondView.score + '，还没到 ' + CAPOPS_PARAMS.relSupportAt + ' 分的支持线' +
+      (esopView && esopView.level === '支持'
+        ? '；员工持股计划二期关系再好，也不算进这条上限。' : '。');
+  }
+  return '未了结可转债合计上限按公司估值的一半算：放宽只看转股股东这一户，眼下还没有转股股东' +
+    (esopView && esopView.level === '支持'
+      ? '，员工持股计划二期关系再好也不算进这条上限。' : '。');
+}
+function _coHolderRelViewOne(key, box) {
+  var present = _coHolderPresent(key);
+  var r = box ? box[key] : null;
+  if (!present && !r) return null;
+  var label = _coHolderLabel(key);
   var score = r ? r.score : CAPOPS_PARAMS.relInitialScore;
-  var objection = (r && r.objection) ? { day: r.objection.day, kind: r.objection.kind, note: r.objection.note } : null;
+  var objection = null;
+  if (r && r.objection) {
+    objection = { day: r.objection.day, kind: r.objection.kind, note: r.objection.note,
+      holderKey: key, label: label, score: score };
+  } else if (score < CAPOPS_PARAMS.relObjectionBelow) {
+    objection = { day: null, kind: score < 30 ? '暂缓追加投入' : '要求说明',
+      note: label + '关系分已掉到 ' + score + '，异议已经摆在桌面上，' +
+        CO_REL_BLOCKED_TXT + '都先停一停。',
+      holderKey: key, label: label, score: score };
+  }
   var level = _coRelLevel(score, objection);
-  return { hasNewHolder: true, score: score, level: level, objection: objection,
+  return { key: key, holderKey: key, label: label, hasNewHolder: true,
+    present: present, score: score, level: level, objection: objection,
     busyUntilDay: r ? r.busyUntilDay : 0,
     lastContactDay: r ? r.lastContactDay : null,
     totalSpentYuan: r ? r.totalSpentYuan : 0,
     records: r ? r.records.map(function (x) {
-      return { day: x.day, kind: x.kind, text: x.text, costYuan: x.costYuan, scoreAfter: x.scoreAfter };
+      return { day: x.day, kind: x.kind, text: x.text, costYuan: x.costYuan,
+        scoreAfter: x.scoreAfter, holderKey: key, label: label };
     }) : [],
     note: level === '异议'
-      ? '新股东正提着异议（' + (objection ? objection.kind : '要求说明') + '），新的可转债发行、股份回购、员工持股计划二期设立先停一停。把沟通做起来、关系分维护回来，异议才解除。'
+      ? label + '正提着异议（' + objection.kind + '），' + CO_REL_BLOCKED_TXT +
+        '先停一停。把这一户的沟通做起来、关系分维护回来，异议才解除；另一户维护得再好，也不能替这一户解除。'
       : (level === '支持'
-        ? '新股东关系不错，支持公司后续的资本运作；这份支持在发行可转债时看得见——未了结可转债合计上限放宽到公司估值的 55%。'
-        : '新股东关系平稳。常沟通、及时通报，关系分就涨；久不联系，慢慢就凉了。') };
+        ? (key === 'bondholder'
+          ? label + '关系不错，支持公司后续的资本运作；未了结可转债合计上限放宽到公司估值的 55%，正是按这一户判的。'
+          : label + '关系不错，支持公司后续的资本运作；不过可转债上限放宽只看转股股东那一户，这一户关系好不算进那条上限。')
+        : label + '关系平稳。常沟通、及时通报，这一户的关系分就涨；久不联系，慢慢就凉了。') };
 }
-/* 给集成组消费的出口：眼下新股东支不支持后续资本运作。 */
+/* 只读视图（不落键）：不带户头看两户合起来的样子（score
+ * 取两户里低的那户，level 取差的那户，holders 里逐户分开
+ * 给）；带户头只看那一户。没有新股东 score 为 null；有新
+ * 股东但还没建账时按入账分展示，不为了看一眼就落键。 */
+function capopsHolderRelationView(holderKey) {
+  var box = _coRelAccounts(_coPeek());
+  if (holderKey) {
+    var one = CO_NEW_HOLDER_KEYS.indexOf(holderKey) >= 0
+      ? _coHolderRelViewOne(holderKey, box) : null;
+    if (one) return one;
+    return { key: holderKey, holderKey: holderKey, label: _coHolderLabel(holderKey),
+      hasNewHolder: false, present: false, score: null, level: '无新股东',
+      objection: null, busyUntilDay: 0, lastContactDay: null,
+      totalSpentYuan: 0, records: [],
+      note: _coHolderLabel(holderKey) + '还没入账，这一户不用维护。' };
+  }
+  var holders = { bondholder: _coHolderRelViewOne('bondholder', box),
+    esop2: _coHolderRelViewOne('esop2', box) };
+  var list = CO_NEW_HOLDER_KEYS.map(function (k) { return holders[k]; }).filter(Boolean);
+  var cbCapNote = _coCbCapNote(holders.bondholder, holders.esop2);
+  if (!list.length) {
+    if (box.legacyPending) {
+      var old = box.legacyPending;
+      var oldObjection = old.objection
+        ? { day: old.objection.day, kind: old.objection.kind, note: old.objection.note,
+            holderKey: null, label: '新股东', score: old.score } : null;
+      return { hasNewHolder: true, score: old.score,
+        level: _coRelLevel(old.score, oldObjection), objection: oldObjection,
+        objections: oldObjection ? [oldObjection] : [],
+        holders: holders, holderList: [], cbCapNote: cbCapNote,
+        busyUntilDay: old.busyUntilDay, lastContactDay: old.lastContactDay,
+        totalSpentYuan: old.totalSpentYuan,
+        records: (old.records || []).map(function (x) {
+          return { day: x.day, kind: x.kind, text: x.text, costYuan: x.costYuan,
+            scoreAfter: x.scoreAfter, holderKey: x.holderKey || null, label: '新股东' };
+        }),
+        note: '以前两户共用一本关系账，眼下两户都不在册，旧账先原样留着；等哪一户在册，这本账就由那一户承下，不丢。' };
+    }
+    return { hasNewHolder: false, score: null, level: '无新股东', objection: null,
+      objections: [], holders: holders, holderList: [], cbCapNote: cbCapNote,
+      busyUntilDay: 0, lastContactDay: null, totalSpentYuan: 0, records: [],
+      note: '眼下没有新股东，不用维护这层关系。转股或员工持股计划二期认购之后，新股东入账，沟通与关系从那时起算。' };
+  }
+  var objections = list.filter(function (v) { return v.objection; })
+    .map(function (v) { return v.objection; });
+  var level = objections.length ? '异议'
+    : (list.every(function (v) { return v.level === '支持'; }) ? '支持' : '中立');
+  var records = [];
+  list.forEach(function (v) { records = records.concat(v.records); });
+  records.sort(function (a, b) { return a.day - b.day; });
+  var note;
+  if (objections.length) {
+    note = objections.map(function (o) {
+      return o.label + '正提着异议（' + o.kind + '，关系分 ' + o.score + '）';
+    }).join('、') + '，' + CO_REL_BLOCKED_TXT +
+      '先停一停。把提异议那一户的沟通做起来、关系分维护回来，异议才解除；另一户关系好也不能替它解除。';
+  } else if (list.length > 1) {
+    note = '转股股东与员工持股计划二期分开记关系分：转股股东 ' + holders.bondholder.score +
+      ' 分（' + holders.bondholder.level + '），员工持股计划二期 ' + holders.esop2.score +
+      ' 分（' + holders.esop2.level + '）。沟通、掉分与异议各记各的。' + cbCapNote;
+  } else {
+    note = list[0].note + (list[0].key === 'esop2' ? cbCapNote : '');
+  }
+  return { hasNewHolder: true,
+    score: Math.min.apply(null, list.map(function (v) { return v.score; })),
+    level: level, objection: objections[0] || null, objections: objections,
+    holders: holders, holderList: list, cbCapNote: cbCapNote,
+    legacySpentYuan: box.legacySpentYuan, migratedDay: box.migratedDay,
+    busyUntilDay: Math.min.apply(null, list.map(function (v) { return v.busyUntilDay; })),
+    lastContactDay: Math.max.apply(null, list.map(function (v) {
+      return v.lastContactDay == null ? 0 : v.lastContactDay;
+    })) || null,
+    totalSpentYuan: box.legacySpentYuan + list.reduce(function (sum, v) {
+      return sum + v.totalSpentYuan;
+    }, 0),
+    records: records, note: note };
+}
+/* 给集成组消费的出口：眼下新股东支不支持后续资本运作。
+ * blocksCapitalOps / blocksMajorOps 看任一户异议；
+ * cbCapRatio 只按转股股东这一户判并明示。 */
 function capopsHolderSupport() {
   var v = capopsHolderRelationView();
+  var bond = v.holders ? v.holders.bondholder : null;
+  var esop = v.holders ? v.holders.esop2 : null;
+  var blocked = !!(v.objections && v.objections.length);
   return { hasNewHolder: v.hasNewHolder, score: v.score, level: v.level,
-    objection: v.objection,
-    blocksCapitalOps: v.level === '异议',
-    cbCapRatio: v.level === '支持'
+    objection: v.objection, objections: v.objections || [],
+    holders: v.holders, holderList: v.holderList,
+    blocksCapitalOps: blocked, blocksMajorOps: blocked,
+    cbCapRatio: (bond && bond.level === '支持')
       ? CAPOPS_PARAMS.relSupportCbCapRatio : CAPOPS_PARAMS.cbCapValuationRatio,
+    cbCapBasis: 'bondholder', cbCapBasisLabel: '可转债转股股东',
+    cbCapNote: v.cbCapNote,
+    bondholderScore: bond ? bond.score : null,
+    bondholderLevel: bond ? bond.level : null,
+    esop2Score: esop ? esop.score : null,
+    esop2Level: esop ? esop.level : null,
     note: v.note };
 }
-/* 异议拦截：挂着异议时新的资本运作先停，明说原因、零副作用。 */
+/* 异议拦截（既有三件事）：任一户挂着异议就先停，明说哪
+ * 一户、零副作用。 */
 function _coRelGate() {
-  var s = _coPeek();
-  if (!s || !s.holderRel) return null;
-  if (s.holderRel.objection || s.holderRel.score < CAPOPS_PARAMS.relObjectionBelow) {
-    var kind = s.holderRel.objection ? s.holderRel.objection.kind : '要求说明';
-    return '新股东正提着异议（' + kind + '，关系分 ' + s.holderRel.score +
-      '），这件事先停一停。先把沟通做起来——沟通拜访、业绩通报或开说明会，关系分维护回来、异议解除后再办。';
-  }
-  return null;
+  var v = capopsHolderRelationView();
+  if (!v.objections || !v.objections.length) return null;
+  return v.objections.map(function (o) {
+    return o.label + '正提着异议（' + o.kind + '，关系分 ' + o.score + '）';
+  }).join('、') + '，这件事先停一停。先把提异议那一户的沟通做起来——沟通拜访、业绩通报或开说明会，' +
+    '关系分维护回来、异议解除后再办；另一户关系好也不能替这一户解除。';
 }
-/* 亲手沟通：真花钱、真耗时（忙完前不能再办下一轮），同一件
- * 事有间隔，不能靠连开说明会把关系分买满。 */
-function capopsNewHolderRelationAction(kind) {
+/* 异议扩围守卫（只读，不落键）：大额投资 / 收购交割 /
+ * 分红方案执行前核对。任一户提着异议就拦下并明说哪一户；
+ * 同时并排核对董事会表决那道守卫（governanceMajorGate 在
+ * 场才核）——没立董事会时董事会那边照旧放行、不另设表决，
+ * 异议这边照旧拦；两边都拦时两条原因都写明。投资没到大额
+ * 线（与董事会重大事项投资线同数）不拦。执行处须在动钱
+ * 之前调，拦下时一分不动。 */
+function capopsHolderMajorGate(kind, amountYuan) {
+  var labels = { invest: '大额投资', acquire: '收购交割', dividend: '分红方案' };
+  var amount = Math.round(+amountYuan || 0);
+  if (!labels[kind]) {
+    return { allowed: false, required: true, kind: kind, amountYuan: amount,
+      blockedBy: ['kind'], objectionHolders: [], boardGate: null,
+      reason: '事项种类不对，先说清是大额投资、收购交割还是分红方案。' };
+  }
+  var threshold = CAPOPS_PARAMS.relMajorInvestYuan;
+  try {
+    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS &&
+        typeof GV_PARAMS.majorInvestYuan === 'number' && GV_PARAMS.majorInvestYuan > 0) {
+      threshold = GV_PARAMS.majorInvestYuan;
+    }
+  } catch (e) {}
+  var boardGate = null, boardBlock = null;
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      boardGate = governanceMajorGate(kind, amount);
+      if (boardGate && !boardGate.allowed) {
+        boardBlock = boardGate.reason ||
+          '这件事是重大事项，须先上董事会表决通过才能执行：先提议案，再开董事会表决。';
+      }
+    }
+  } catch (e) {
+    boardBlock = '董事会那边还没核对清楚，这件事先放一放，核对完再办。';
+  }
+  var v = capopsHolderRelationView();
+  var objections = (kind === 'invest' && amount < threshold) ? [] : (v.objections || []);
+  var holderBlock = objections.length
+    ? objections.map(function (o) {
+        return o.label + '正提着异议（' + o.kind + '，关系分 ' + o.score + '）';
+      }).join('、') + '，' + labels[kind] + '先停一停。先把提异议那一户的沟通做起来——' +
+      '沟通拜访、业绩通报或开说明会，关系分维护回来、异议解除后再办；另一户关系好也不能替这一户解除。'
+    : null;
+  var blockedBy = [];
+  if (holderBlock) blockedBy.push('holderObjection');
+  if (boardBlock) blockedBy.push('board');
+  var reason;
+  if (holderBlock && boardBlock) {
+    reason = holderBlock + '另外，' + boardBlock;
+  } else if (holderBlock) {
+    reason = holderBlock + (boardGate && !boardGate.required
+      ? '董事会还没立起来，那边照旧不用表决，这次是新股东异议拦下的。' : '');
+  } else if (boardBlock) {
+    reason = boardBlock;
+  } else if (kind === 'invest' && amount < threshold) {
+    reason = '这笔投资没到大额的那条线（' + _coMoney(threshold) +
+      '），新股东异议不拦这一笔，照常推进。';
+  } else {
+    reason = '新股东没有提异议' +
+      (boardGate ? '，董事会那边也放行' : '') + '，' + labels[kind] + '照常推进。';
+  }
+  return { allowed: !blockedBy.length,
+    required: !!holderBlock || !!(boardGate && boardGate.required),
+    kind: kind, label: labels[kind], amountYuan: amount,
+    thresholdYuan: kind === 'invest' ? threshold : null,
+    blockedBy: blockedBy,
+    objectionHolders: objections.map(function (o) {
+      return { key: o.holderKey, holderKey: o.holderKey, label: o.label,
+        score: o.score, kind: o.kind };
+    }),
+    boardGate: boardGate, reason: reason };
+}
+/* 亲手沟通（分户）：真花钱、真耗时，忙与间隔都按那一户
+ * 算，另一户同一天照样能沟通。两户都在册时必须指明跟哪
+ * 一户沟通；只有一户在册时不指明就办那一户（旧按钮照用）。 */
+function capopsNewHolderRelationAction(kind, holderKey) {
   var act = CAPOPS_PARAMS.relActions[kind];
   if (!act) return { ok: false, reason: '没有这种沟通方式。' };
-  if (!_coHasNewHolder()) {
+  if (holderKey && typeof holderKey === 'object') holderKey = holderKey.holder || holderKey.holderKey;
+  var presentKeys = CO_NEW_HOLDER_KEYS.filter(function (k) { return _coHolderPresent(k); });
+  if (!presentKeys.length) {
     return { ok: false, reason: '眼下没有新股东，这层关系不用维护。转股或员工持股计划二期认购之后再来。' };
   }
+  if (!holderKey) {
+    if (presentKeys.length > 1) {
+      return { ok: false, reason: '眼下转股股东与员工持股计划二期都在册，沟通要分开办：' +
+        '先选跟哪一户沟通，两户的花费、耗时与关系分各记各的。' };
+    }
+    holderKey = presentKeys[0];
+  }
+  if (CO_NEW_HOLDER_KEYS.indexOf(holderKey) < 0 || presentKeys.indexOf(holderKey) < 0) {
+    return { ok: false, reason: _coHolderLabel(holderKey) + '还没入账，这一户不用维护。' };
+  }
+  var label = _coHolderLabel(holderKey);
   var day = _coDay();
-  var peek = _coPeek();
-  var r0 = peek && peek.holderRel;
+  var box0 = _coRelAccounts(_coPeek());
+  var r0 = box0[holderKey];
   if (r0 && day < r0.busyUntilDay) {
-    return { ok: false, reason: '上一轮沟通还没收尾，要到第 ' + r0.busyUntilDay +
-      ' 天才腾得出手。沟通要花时间，急不来。' };
+    return { ok: false, holderKey: holderKey, reason: '跟' + label +
+      '的上一轮沟通还没收尾，要到第 ' + r0.busyUntilDay +
+      ' 天才腾得出手。沟通要花时间，急不来；另一户的沟通不受这一轮影响。' };
   }
   if (r0 && r0.lastActionDay && r0.lastActionDay[kind] != null &&
       day < r0.lastActionDay[kind] + act.cooldownDays) {
-    return { ok: false, reason: act.label + '刚办过不久，下一次要等到第 ' +
-      (r0.lastActionDay[kind] + act.cooldownDays) + ' 天。太勤了新股东也吃不消，换一种沟通方式，或等几天。' };
+    return { ok: false, holderKey: holderKey, reason: '跟' + label + '的' + act.label +
+      '刚办过不久，下一次要等到第 ' + (r0.lastActionDay[kind] + act.cooldownDays) +
+      ' 天。太勤了对方也吃不消，换一种沟通方式，或等几天。' };
   }
   var cash = _coCash();
   if (cash == null || cash < act.costYuan) {
-    return { ok: false, reason: '办一轮' + act.label + '要花 ' + _coMoney(act.costYuan) +
-      '，账上现金不够，这轮先不办，一分没动。' };
+    return { ok: false, holderKey: holderKey, reason: '跟' + label + '办一轮' + act.label +
+      '要花 ' + _coMoney(act.costYuan) + '，账上现金不够，这轮先不办，一分没动。' };
   }
-  if (!_coSpend(act.costYuan, '新股东沟通 · ' + act.label)) {
-    return { ok: false, reason: act.label + '的钱没划出去，这轮先不办。' };
+  if (!_coSpend(act.costYuan, '新股东沟通 · ' + label + ' · ' + act.label)) {
+    return { ok: false, holderKey: holderKey, reason: act.label + '的钱没划出去，这轮先不办。' };
   }
   var s = _coEnsure();
   if (!s) return { ok: false, reason: '眼下还办不了。' };
-  var r = _coEnsureHolderRel(s, day);
+  var r = _coEnsureHolderRel(s, day, null, holderKey);
   if (!r) return { ok: false, reason: '眼下没有新股东，这层关系不用维护。' };
   var before = r.score;
   r.score = Math.max(0, Math.min(100, r.score + act.gain));
@@ -1763,43 +2147,62 @@ function capopsNewHolderRelationAction(kind) {
     if (r.score >= need) {
       resolved = true;
       _coRelRecord(s, day, '异议解除',
-        '这一轮' + act.label + '把话说开了，新股东的异议（' + r.objection.kind +
-        '）解除，新的资本运作可以照常办了。', 0);
+        '这一轮' + act.label + '把话说开了，' + label + '的异议（' + r.objection.kind +
+        '）解除。', 0, holderKey);
       r.objection = null;
     }
   }
-  var text = '办了一轮' + act.label + '，花了 ' + _coMoney(act.costYuan) + '，前后忙了 ' +
-    act.days + ' 天。新股东关系分从 ' + before + ' 涨到 ' + r.score +
-    (resolved ? '，异议已经解除。' : (r.objection
-      ? '，但异议（' + r.objection.kind + '）还挂着，关系分要维护到 ' +
-        CAPOPS_PARAMS.relResolveAt + ' 分才解除，新的资本运作还得再停一停。'
-      : (r.score >= CAPOPS_PARAMS.relSupportAt
-        ? '，新股东明确支持公司后续的资本运作。' : '。')));
-  _coRelRecord(s, day, act.label, text, act.costYuan);
+  var otherKey = holderKey === 'bondholder' ? 'esop2' : 'bondholder';
+  var other = s.holderRel ? s.holderRel[otherKey] : null;
+  var otherObjection = (other && (other.objection ||
+    other.score < CAPOPS_PARAMS.relObjectionBelow))
+    ? _coHolderLabel(otherKey) : null;
+  var text = '跟' + label + '办了一轮' + act.label + '，花了 ' + _coMoney(act.costYuan) +
+    '，前后忙了 ' + act.days + ' 天。' + label + '关系分从 ' + before + ' 涨到 ' + r.score +
+    (resolved ? '，这一户的异议已经解除' +
+        (otherObjection ? '；不过' + otherObjection + '的异议还挂着，' +
+          CO_REL_BLOCKED_TXT + '还得再停一停。' : '，新的资本运作与大额事项可以照常办了。')
+      : (r.objection
+        ? '，但这一户的异议（' + r.objection.kind + '）还挂着，关系分要维护到 ' +
+          CAPOPS_PARAMS.relResolveAt + ' 分才解除，' + CO_REL_BLOCKED_TXT + '还得再停一停。'
+        : (r.score >= CAPOPS_PARAMS.relSupportAt
+          ? '，' + label + '明确支持公司后续的资本运作' +
+            (holderKey === 'bondholder'
+              ? '，未了结可转债上限按公司估值的 55% 算（只看这一户）。'
+              : '；可转债上限放宽只看转股股东那一户，这一户关系好不算进那条上限。')
+          : '。')));
+  _coRelRecord(s, day, act.label, text, act.costYuan, holderKey);
   _coLog(s, day, text, -act.costYuan);
   s.lastDay = day;
   _coBump();
-  return { ok: true, kind: kind, label: act.label, costYuan: act.costYuan,
-    days: act.days, busyUntilDay: r.busyUntilDay,
+  return { ok: true, kind: kind, label: act.label,
+    holderKey: holderKey, holderLabel: label,
+    costYuan: act.costYuan, days: act.days, busyUntilDay: r.busyUntilDay,
     scoreBefore: before, scoreAfter: r.score,
     level: _coRelLevel(r.score, r.objection),
-    objection: r.objection ? { day: r.objection.day, kind: r.objection.kind, note: r.objection.note } : null,
+    objection: r.objection ? { day: r.objection.day, kind: r.objection.kind,
+      note: r.objection.note, holderKey: holderKey, label: label, score: r.score } : null,
     objectionResolved: resolved, text: text };
 }
-/* 日界：久不沟通掉分，掉到线下提异议。 */
+/* 日界：久不沟通逐户掉分，掉到线下那一户提异议。 */
 function _coHolderRelDay(s, day) {
-  var r = s.holderRel;
-  if (!r) return false;
+  var box = s.holderRel;
+  if (!box) return false;
   var changed = false;
-  var gap = day - r.lastContactDay;
-  if (gap > 0 && gap % CAPOPS_PARAMS.relDecayEveryDays === 0 && r.score > 0) {
-    r.score = Math.max(0, r.score - CAPOPS_PARAMS.relDecayPoints);
-    var text = '已经 ' + gap + ' 天没跟新股东沟通了，关系凉了一截，关系分掉到 ' + r.score + '。';
-    _coRelRecord(s, day, '久未沟通', text, 0);
-    _coLog(s, day, text, 0);
-    changed = true;
-  }
-  if (_coRelCheckObjection(s, day)) changed = true;
+  CO_NEW_HOLDER_KEYS.forEach(function (k) {
+    var r = box[k];
+    if (!r) return;
+    var gap = day - r.lastContactDay;
+    if (gap > 0 && gap % CAPOPS_PARAMS.relDecayEveryDays === 0 && r.score > 0) {
+      r.score = Math.max(0, r.score - CAPOPS_PARAMS.relDecayPoints);
+      var text = '已经 ' + gap + ' 天没跟' + _coHolderLabel(k) +
+        '沟通了，关系凉了一截，这一户的关系分掉到 ' + r.score + '。';
+      _coRelRecord(s, day, '久未沟通', text, 0, k);
+      _coLog(s, day, text, 0);
+      changed = true;
+    }
+    if (_coRelCheckObjection(s, day, k)) changed = true;
+  });
   return changed;
 }
 
@@ -1812,10 +2215,15 @@ function capopsV255Tick(day) {
   var target = _coNum(day) != null ? Math.floor(day) : _coDay();
   if (target <= s.lastTickDay) return { ok: true, changed: !!(sync && sync.synced) };
   var changed = !!(sync && sync.synced);
-  /* 有新股东但关系账还没建（旧档）：从眼下起算，不追溯掉分 */
-  if (!s.holderRel && _coHasNewHolder()) {
+  /* 有新股东但某一户关系账还没建（旧档或后入账的那一户）：
+   * 那一户从眼下起算 60 分，不追溯掉分，另一户照旧。 */
+  if (_coHasNewHolder()) {
+    var relAccounts = _coRelAccounts(s);
+    var relMissing = CO_NEW_HOLDER_KEYS.some(function (k) {
+      return _coHolderPresent(k, s) && !relAccounts[k];
+    });
     _coEnsureHolderRel(s, target);
-    changed = true;
+    if (relMissing) changed = true;
   }
   while (s.lastTickDay < target) {
     var d = s.lastTickDay + 1;
@@ -2047,8 +2455,15 @@ function capopsHTML() {
   h += '<h4>新股东分红账户</h4>';
   h += '<p>转股进来的新股东、员工持股计划二期应得的分红单独记在这个账户，不混进其他股东应付。分红时按 20% 代扣个人所得税，税款随分红现金一并划出、记进代缴账，应付只记税后到手额；到手这笔现金先留公司，支付时真扣现金。应付余额会在日界自动支付，现金不够记欠账明说、等现金宽裕重试，也可以亲手提前支付。员工持股信托与期权的分红不在这个账户里，不重复计算。</p>';
   var nhd = ov.newHolderDiv || { payableYuan: 0, paidYuan: 0, grossAccruedYuan: 0, taxWithheldYuan: 0, taxPayableYuan: 0, entries: [] };
+  var _taxFiledPaidHtml = 0;
+  try {
+    if (typeof taxfileWithholdingPaidYuan === 'function') {
+      _taxFiledPaidHtml = Math.max(0, Math.round(+taxfileWithholdingPaidYuan() || 0));
+    }
+  } catch (e) {}
   h += '<p>累计税前应得 ' + _coMoney(nhd.grossAccruedYuan || 0) + '，累计代扣个税 ' +
     _coMoney(nhd.taxWithheldYuan || 0) + '（待缴 ' + _coMoney(nhd.taxPayableYuan || 0) +
+    (_taxFiledPaidHtml > 0 ? '，已申报缴清 ' + _coMoney(_taxFiledPaidHtml) : '') +
     '），累计已付到手 ' + _coMoney(nhd.paidYuan) + '，应付余额（税后）' + _coMoney(nhd.payableYuan) + '。</p>';
   if (nhd.payableYuan > 0) {
     h += '<p><button onclick="GAME.mut.capops.payNewHolderDividend()">支付新股东分红 ' + _coMoney(nhd.payableYuan) + '</button></p>';
@@ -2073,34 +2488,46 @@ function capopsHTML() {
   if (!rel.hasNewHolder) {
     h += '<p>眼下没有新股东，不用维护这层关系。转股或员工持股计划二期认购之后，新股东入账，沟通与关系从那时起算。</p>';
   } else {
-    h += '<p>新股东关系分 ' + rel.score + ' 分（满分 100），眼下是「' + _coEsc(rel.level) + '」。' +
-      _coEsc(rel.note) + '</p>';
-    if (rel.objection) {
-      h += '<p>异议挂着：第 ' + _coEsc(rel.objection.day) + ' 天新股东提了「' +
-        _coEsc(rel.objection.kind) + '」。' + _coEsc(rel.objection.note) + '</p>';
-    }
+    h += '<p>' + _coEsc(rel.note) + '</p>';
     if (rel.totalSpentYuan > 0) {
-      h += '<p>为维护这层关系，沟通上累计花了 ' + _coMoney(rel.totalSpentYuan) + '。</p>';
+      h += '<p>为维护这两层关系，沟通上累计花了 ' + _coMoney(rel.totalSpentYuan) +
+        (rel.legacySpentYuan > 0
+          ? '（其中分户之前共用一本账时花了 ' + _coMoney(rel.legacySpentYuan) + '）' : '') +
+        '。</p>';
     }
-    h += '<p>沟通要花钱也要花时间：办一轮期间腾不出手办下一轮，同一件事也不能连着办。久不联系，关系慢慢就凉；分红欠账，也伤关系。</p>';
-    h += '<p>' + Object.keys(CAPOPS_PARAMS.relActions).map(function (k) {
-      var a = CAPOPS_PARAMS.relActions[k];
-      return '<button onclick="GAME.mut.capops.holderRelationAction(\'' + k + '\')">' +
-        _coEsc(a.label) + ' · ' + _coMoney(a.costYuan) + ' · 忙 ' + a.days + ' 天</button>';
-    }).join(' ') + '</p>';
+    h += '<p>沟通要花钱也要花时间：跟一户办一轮期间，腾不出手再跟这一户办下一轮，同一件事也不能连着办；另一户的沟通不受影响。久不联系，那一户的关系慢慢就凉；分红欠着哪一户，哪一户心里不痛快。任一户提了异议，新的可转债发行、股份回购、员工持股计划二期设立、大额投资、收购交割与分红方案都先停一停，把提异议那一户维护回来才解除。</p>';
+    (rel.holderList || []).forEach(function (one) {
+      h += '<h5>' + _coEsc(one.label) + '</h5>';
+      h += '<p>' + _coEsc(one.label) + '关系分 ' + one.score + ' 分（满分 100），眼下是「' +
+        _coEsc(one.level) + '」。' + _coEsc(one.note) + '</p>';
+      if (one.objection) {
+        h += '<p>异议挂着：' + (one.objection.day != null
+          ? '第 ' + _coEsc(one.objection.day) + ' 天' : '') + _coEsc(one.label) + '提了「' +
+          _coEsc(one.objection.kind) + '」。' + _coEsc(one.objection.note) + '</p>';
+      }
+      if (one.totalSpentYuan > 0) {
+        h += '<p>跟' + _coEsc(one.label) + '沟通累计花了 ' + _coMoney(one.totalSpentYuan) + '。</p>';
+      }
+      h += '<p>' + Object.keys(CAPOPS_PARAMS.relActions).map(function (k) {
+        var a = CAPOPS_PARAMS.relActions[k];
+        return '<button onclick="GAME.mut.capops.holderRelationAction(\'' + k + '\',\'' +
+          one.key + '\')">' + _coEsc(a.label) + ' · ' + _coMoney(a.costYuan) +
+          ' · 忙 ' + a.days + ' 天</button>';
+      }).join(' ') + '</p>';
+      if (one.records.length) {
+        h += '<ul>';
+        one.records.slice(-8).reverse().forEach(function (x) {
+          h += '<li>第 ' + _coEsc(x.day) + ' 天 · ' + _coEsc(x.kind) + '：' + _coEsc(x.text) + '</li>';
+        });
+        h += '</ul>';
+      } else {
+        h += '<p>还没有跟' + _coEsc(one.label) + '沟通过。先登门聊一聊，或把本期经营情况通报过去。</p>';
+      }
+    });
     h += '<p>' + Object.keys(CAPOPS_PARAMS.relActions).map(function (k) {
       var a = CAPOPS_PARAMS.relActions[k];
       return _coEsc(a.label) + '：' + _coEsc(a.desc);
     }).join('<br>') + '</p>';
-    if (rel.records.length) {
-      h += '<ul>';
-      rel.records.slice(-8).reverse().forEach(function (x) {
-        h += '<li>第 ' + _coEsc(x.day) + ' 天 · ' + _coEsc(x.kind) + '：' + _coEsc(x.text) + '</li>';
-      });
-      h += '</ul>';
-    } else {
-      h += '<p>还没有沟通过。先登门聊一聊，或把本期经营情况通报过去。</p>';
-    }
   }
 
   h += '<h4>往来记录</h4>';
@@ -2126,6 +2553,7 @@ try {
     if (GAME.sel && !GAME.sel.capopsNewHolderDivView) GAME.sel.capopsNewHolderDivView = _coNewHolderDivView;
     if (GAME.sel && !GAME.sel.capopsHolderRelationView) GAME.sel.capopsHolderRelationView = capopsHolderRelationView;
     if (GAME.sel && !GAME.sel.capopsHolderSupport) GAME.sel.capopsHolderSupport = capopsHolderSupport;
+    if (GAME.sel && !GAME.sel.capopsHolderMajorGate) GAME.sel.capopsHolderMajorGate = capopsHolderMajorGate;
     if (GAME.sel && !GAME.sel.capopsEquitySnapshot) GAME.sel.capopsEquitySnapshot = capopsEquitySnapshot;
     if (GAME.mut && !GAME.mut.capops) {
       GAME.mut.capops = { issueBond: capopsIssueBond, convertBond: capopsConvertBond,
@@ -2192,4 +2620,24 @@ try {
  *    capopsV255Tick 内。估值基准日快照：报告生成处调
  *    capopsEquitySnapshot() 存进报告 holderSnapshot（估值
  *    报告页已接 valAttachHolderSnapshot），拆分调
- *    capopsEquitySplit(equityC, rep.holderSnapshot)。 */
+ *    capopsEquitySplit(equityC, rep.holderSnapshot)。
+ * 7) v2.59 分户：capops.holderRel 改为两户各一本
+ *    { bondholder, esop2, legacySpentYuan, migratedDay }
+ *    （旧共用账在 restore/tick/动手时迁移，迁移说法见文件
+ *    头第 8 条；只读视图投影展示、不落键）。沟通动作
+ *    GAME.mut.capops.holderRelationAction(kind, holderKey)，
+ *    holderKey 为 'bondholder' / 'esop2'，两户都在册时
+ *    必传、只有一户时可省。视图 capopsHolderRelationView()
+ *    带 holders/holderList/objections 逐户给，带 holderKey
+ *    只看一户；capopsHolderSupport() 的 cbCapRatio 只按
+ *    转股股东户判（cbCapBasis/cbCapNote 明示），
+ *    blocksCapitalOps/blocksMajorOps 看任一户异议。异议
+ *    扩围守卫 GAME.sel.capopsHolderMajorGate(kind,
+ *    amountYuan)，kind 为 invest/acquire/dividend，只读
+ *    不落键，与 governanceMajorGate 并排核对（没立董事会
+ *    时董事会那边照旧放行）；集成组须在动钱之前把它接进
+ *    大额投资、收购交割（acquire 交割处）、分红方案
+ *    （capital 分红处，分红计划 plan.holderGate 已带这份
+ *    核对结果）三处执行点，拦下时把 reason 显示给老板、
+ *    一分不动。发可转债/回购/设立二期的异议拦截已在
+ *    capops 内生效，不用另接。 */

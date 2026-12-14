@@ -79,6 +79,18 @@ function resubmitAppr(id) {
 }
 function execAppr(id) {
   const a = APPR.find(x => x.id === id); if (!a || a.status !== '已批准' || a.execDone) return;
+  /* v2.59 新股东异议扩围：大额投资划款之前并排核对（资本通道单
+   * 的分红在资本账那边另行核对，这里不重复拦）；任一户提着异议
+   * 就先停、一分不动，审批单留着待执行。没到大额线不拦。 */
+  if (a.type === '重大投资' && !a.capitalChannelId && typeof capopsHolderMajorGate === 'function') {
+    try {
+      const _hg = capopsHolderMajorGate('invest', Math.round(a.amount || 0));
+      if (_hg && !_hg.allowed && _hg.blockedBy && _hg.blockedBy.indexOf('holderObjection') >= 0) {
+        toastMsg('⚠ ' + (_hg.reason || '新股东正提着异议，大额投资先停一停，把提异议那一户维护回来再办。'));
+        return;
+      }
+    } catch (e) {}
+  }
   // v1.6 沉浸感 #10（组长拍板 1）：采购单按供应商价格指数结算——采购单价读 immPriceFor(cat) 乘基准价；
   // 指数未偏离 100 时系数为 1，结算额与原口径完全一致
   let _immAmt = a.amount;
