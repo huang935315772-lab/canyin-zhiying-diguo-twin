@@ -1043,6 +1043,15 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.setFounderBackstage(true); }, '退居二线了');
       } else if (act === 'succ-backstage-off') {
         _fdrDo(B, tab, function () { return m.setFounderBackstage(false); }, '恢复亲政了');
+      } else if (act === 'succ-alert-observe') {
+        if (!_fdrConfirm('先定观察期？任命留着，看他定级能不能回到「可接班」，回不来再处置。')) return;
+        _fdrDo(B, tab, function () { return m.resolveSuccessorAppointmentAlert('observe'); }, '观察期定下了');
+      } else if (act === 'succ-alert-revoke') {
+        if (!_fdrConfirm('撤销这次任命？文书费从个人账户出，已花的交接仪式费不退，隔 90 天才能再任命。')) return;
+        _fdrDo(B, tab, function () { return m.resolveSuccessorAppointmentAlert('revoke'); }, '任命撤销了');
+      } else if (act === 'succ-advisor-meeting') {
+        if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力。')) return;
+        _fdrDo(B, tab, function () { return m.holdAdvisorMeeting(); }, '顾问会议开完了');
       }
     });
   });

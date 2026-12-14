@@ -25,6 +25,27 @@ var IMM_PRIORITY = {
   meeting: 65, rival: 60, supplier: 55, complaint: 50, pay: 48,
   askCash: 45, summit: 42, ask: 40, letter: 30, morning: 10,
 };
+/* 待办类别（v2.64）：老板翻待办时按类别看，只影响摆出来
+ * 哪几件，不进存档、不落键、不动现金，队列本身一字不动。
+ * 战略类就是季度追踪提醒（kind summit）；其余既有事项按
+ * 事情落在哪儿分组；没见过的事项归「其他」，只在真有这类
+ * 待办时才摆这一类。空态只写游戏世界里的话。 */
+var IMM_TODO_CATEGORIES = [
+  { id: 'all', label: '全部', kinds: null,
+    empty: '眼下没有等着你拿主意的事，有新情况会有人来找你。' },
+  { id: 'strategy', label: '战略', kinds: ['summit'],
+    empty: '眼下没有战略上的事等着你，季度追踪到日子了，秘书会把这一季的账送到你桌上。' },
+  { id: 'urgent', label: '急事', kinds: ['crisis', 'delivery'],
+    empty: '眼下没有火烧眉毛的事，店里还算太平。' },
+  { id: 'money', label: '钱的事', kinds: ['pay', 'payroll'],
+    empty: '眼下没有等着你签字的钱，账房还没把单子送上来。' },
+  { id: 'store', label: '店里事', kinds: ['complaint', 'supplier', 'rival', 'letter'],
+    empty: '眼下没有店里的事等着你，顾客、供货和对手那边都还安静。' },
+  { id: 'people', label: '自己人', kinds: ['talk', 'ask', 'meeting', 'morning'],
+    empty: '眼下自己人没事找你，晨报和例会到点会有人来请。' },
+  { id: 'other', label: '其他', kinds: [],
+    empty: '眼下没有这一类的事等着你。' },
+];
 var IMM_PRESTIGE_WEIGHTS = { rep: 0.35, val: 0.30, stores: 0.20, cash: 0.15 };
 var IMM_PRESTIGE_TITLES = [
   [90, '传奇董事长'], [80, '餐饮大亨'], [60, '城中名号'], [40, '稳健经营者'], [0, '新锐掌舵人'],
@@ -420,6 +441,48 @@ function immQueueList() {
   var out = st.queue.filter(function (q) { return ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0; });
   out.sort(function (a, b) { return (b.priority - a.priority) || (a.createdDay - b.createdDay) || (a.id < b.id ? -1 : 1); });
   return out;
+}
+/* ---------- 待办按类别看（v2.64，只读现算） ----------
+ * 传了事项清单就只看清单、不碰状态；没传才读眼下队列
+ * （与打开待办读的是同一份）。筛选不改顺序、不改事项、
+ * 不落键，选了哪一类只记在界面手里，不进存档。 */
+function _immTodoCatDef(categoryId) {
+  for (var i = 0; i < IMM_TODO_CATEGORIES.length; i++) {
+    if (IMM_TODO_CATEGORIES[i].id === categoryId) return IMM_TODO_CATEGORIES[i];
+  }
+  return IMM_TODO_CATEGORIES[0]; /* 不认识的类别按全部看，不白屏 */
+}
+function immTodoCategoryOf(kind) {
+  for (var i = 1; i < IMM_TODO_CATEGORIES.length; i++) {
+    var c = IMM_TODO_CATEGORIES[i];
+    if (c.kinds && c.kinds.indexOf(kind) >= 0) return c.id;
+  }
+  return 'other';
+}
+function immTodoFilter(categoryId, items) {
+  var list = Array.isArray(items) ? items : immQueueList();
+  var def = _immTodoCatDef(categoryId);
+  if (def.id === 'all') return list.slice();
+  return list.filter(function (q) {
+    return q && immTodoCategoryOf(q.kind) === def.id;
+  });
+}
+function immTodoCategories(items) {
+  var list = Array.isArray(items) ? items : immQueueList();
+  var counts = { all: list.length };
+  list.forEach(function (q) {
+    var id = immTodoCategoryOf(q && q.kind);
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  return IMM_TODO_CATEGORIES.filter(function (c) {
+    return c.id !== 'other' || counts.other > 0;
+  }).map(function (c) {
+    return { id: c.id, label: c.label, count: counts[c.id] || 0,
+      kinds: c.kinds ? c.kinds.slice() : null, empty: c.empty };
+  });
+}
+function immTodoEmptyText(categoryId) {
+  return _immTodoCatDef(categoryId).empty;
 }
 function immCloseCurrent(result) {
   var st = immState();
@@ -2529,6 +2592,9 @@ function immBudgetHoldActive(deptId, day) {
 /* ================= IMMERSION API（给界面组 immersion-ui.js 的调用入口） =================
  * immGetCurrent()            当前正弹的事项（无则 null）
  * immQueueList()             待办清单（按优先级排好）
+ * immTodoCategories(items?)  待办类别与每类几件（战略类含 kind summit，只读现算）
+ * immTodoFilter(cat, items?) 按类别挑待办（只影响展示，不进存档、不落键）
+ * immTodoCategoryOf(kind) / immTodoEmptyText(cat) 事项归哪类 / 该类空态说法
  * immChoose(id, optionId, opts) 选一个选项并执行真实后果，返回 {ok, next}
  * immSnooze(id)              稍后再说（4 小时后重新排队）
  * immShowNext() / immDequeue() 弹下一件

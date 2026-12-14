@@ -124,6 +124,21 @@
  *     把信誉提前缓回来，先还清再说；信誉回到平常后入口
  *     关闭并明示无需再做。现金不够、冷却没到整笔拒绝、
  *     零副作用；没做过活动的店不落新键。
+ * 15) 海外信誉活动效果追踪（v2.64）：每回活动逐笔记下
+ *     花了多少、实际提前多少天、动手时信誉在哪一档，并按
+ *     每一轮恢复留一本小账；恢复走完后店卡上回头看这回
+ *     一共花了多少、提前了多少天、恢复那段日子来客平均
+ *     约少几成、要是不做活动按原日子慢慢缓又会少几成，
+ *     只看不动钱，早先没记下当时档位的标暂无不编数。
+ *     另给每家店记一个本地口碑长期分（中性 50 分）：做
+ *     活动涨分，欠账拖久了还清或谈妥展期时按当时档位跌
+ *     分，恢复期里再欠新账也跌分，久不维护慢慢回落到
+ *     中性。长期分与恢复档位分开记：信誉还在收紧或慢慢
+ *     缓时来客只按档位算、不叠加，回到平常后长期分才小
+ *     幅影响来客（封顶约多/少 3%），合并出口
+ *     overseasStoreGuestFactor 一处算清，逐日结算只乘这
+ *     一个。没做过活动的店长期分恒为中性、来客零变化，
+ *     不落新键；旧档早先的活动不回头补分。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -260,7 +275,23 @@ var OVERSEAS_DEBT_PARAMS = {
       advanceDays: 3, cooldownDays: 7,
       desc: '请老客人试吃、给街坊发些小礼，慢慢把口碑捡回来。' }
   ],
-  reputationBoostRecordCap: 30         // 每家店留多少笔加速恢复记录
+  reputationBoostRecordCap: 30,        // 每家店留多少笔加速恢复记录
+  reputationEpisodeCap: 12,            // 每家店留多少轮恢复的小账（复盘用）
+  /* 本地口碑长期分（v2.64）：中性 50 分，没做过活动的店
+   * 恒中性、来客零变化。做活动涨分（公益涨得最多），欠账
+   * 拖进档位后还清/谈妥展期时按档位跌分，恢复期再欠新账
+   * 跌 relapseDrop 分；久不维护每 decayDaysPerPoint 天往
+   * 中性回落 1 分。信誉回到平常后才影响来客：每高/低中性
+   * 1 分来客约多/少 guestDeltaPerPoint，封顶 guestDeltaCap；
+   * 还在收紧或慢慢缓时不叠加，来客只按档位算。 */
+  standing: {
+    neutralScore: 50, minScore: 0, maxScore: 100,
+    gainByKind: { charity: 10, quality: 7, community: 5 },
+    debtDropPerBand: 4, relapseDrop: 4,
+    decayDaysPerPoint: 30,
+    guestDeltaPerPoint: 0.001, guestDeltaCap: 0.03,
+    historyCap: 30
+  }
 };
 
 function _ovState() {
@@ -777,10 +808,77 @@ function _ovHeal(o) {
               _ovNum(e.day) != null && _ovNum(e.amountCny) != null &&
               e.amountCny > 0;
           }).map(function (e) {
+            /* v2.64 起逐笔多记动手时档位与恢复日子，复盘照着
+             * 算；旧记录没记的留 null，界面标暂无不编数。 */
+            var _band = function (v) {
+              return _ovNum(v) == null ? null
+                : Math.max(0, Math.min(3, Math.floor(v)));
+            };
+            var _dayOrNull = function (v) {
+              return _ovNum(v) == null ? null : Math.floor(v);
+            };
             return { day: Math.floor(e.day), kind: e.kind,
               amountCny: Math.round(e.amountCny),
-              advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)) };
+              advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)),
+              bandBefore: _band(e.bandBefore), bandAfter: _band(e.bandAfter),
+              recoveryDaysRemainingBefore:
+                _dayOrNull(e.recoveryDaysRemainingBefore),
+              recoveryFullDayBefore: _dayOrNull(e.recoveryFullDayBefore),
+              recoveryFullDayAfter: _dayOrNull(e.recoveryFullDayAfter),
+              standingScoreAfter: _ovNum(e.standingScoreAfter) == null ? null
+                : Math.max(0, Math.min(100, Math.round(e.standingScoreAfter))) };
           }).slice(-OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap);
+        /* 每一轮恢复的小账（v2.64 复盘）：旧档没有就是没记过，
+         * 不拿逐笔记录反推一轮的起止；残缺的整轮丢掉。 */
+        var _bEpisodes = (Array.isArray(_bst.episodes) ? _bst.episodes : [])
+          .filter(function (e) {
+            return e && typeof e === 'object' && !Array.isArray(e) &&
+              _ovNum(e.startDay) != null && _ovNum(e.fromBand) != null &&
+              e.fromBand >= 1 && _ovNum(e.currentFullDay) != null;
+          }).map(function (e) {
+            var _eBoosts = (Array.isArray(e.boosts) ? e.boosts : [])
+              .filter(function (b) {
+                return b && typeof b === 'object' && _knownBoost[b.kind] &&
+                  _ovNum(b.day) != null && _ovNum(b.amountCny) != null &&
+                  b.amountCny > 0;
+              }).map(function (b) {
+                return { day: Math.floor(b.day), kind: b.kind,
+                  amountCny: Math.round(b.amountCny),
+                  advanceDays: Math.max(0,
+                    Math.floor(_ovNum(b.advanceDays) || 0)),
+                  bandBefore: _ovNum(b.bandBefore) == null ? null
+                    : Math.max(0, Math.min(3, Math.floor(b.bandBefore))),
+                  bandAfter: _ovNum(b.bandAfter) == null ? null
+                    : Math.max(0, Math.min(3, Math.floor(b.bandAfter))) };
+              });
+            return { id: typeof e.id === 'string' && e.id ? e.id
+                : 'ep-' + Math.floor(e.startDay) + '-' +
+                  Math.min(3, Math.floor(e.fromBand)),
+              startDay: Math.floor(e.startDay),
+              fromBand: Math.min(3, Math.floor(e.fromBand)),
+              reason: e.reason === 'extension' ? 'extension' : 'cleared',
+              snapshotKnown: !!e.snapshotKnown &&
+                _ovNum(e.originalFullDay) != null,
+              originalFullDay: _ovNum(e.originalFullDay) == null ? null
+                : Math.floor(e.originalFullDay),
+              currentFullDay: Math.floor(e.currentFullDay),
+              totalCny: _ovNum(e.totalCny) == null || e.totalCny < 0
+                ? _eBoosts.reduce(function (a, b) {
+                    return a + b.amountCny; }, 0)
+                : Math.round(e.totalCny),
+              advancedDays: _ovNum(e.advancedDays) == null ||
+                  e.advancedDays < 0
+                ? _eBoosts.reduce(function (a, b) {
+                    return a + b.advanceDays; }, 0)
+                : Math.floor(e.advancedDays),
+              boostCount: _ovNum(e.boostCount) == null || e.boostCount < 0
+                ? _eBoosts.length : Math.floor(e.boostCount),
+              completedDay: _ovNum(e.completedDay) == null ? null
+                : Math.floor(e.completedDay),
+              interruptedDay: _ovNum(e.interruptedDay) == null ? null
+                : Math.floor(e.interruptedDay),
+              boosts: _eBoosts };
+          }).slice(-OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
         var _bLast = {};
         if (_bst.lastDayByKind && typeof _bst.lastDayByKind === 'object' &&
             !Array.isArray(_bst.lastDayByKind)) {
@@ -807,7 +905,43 @@ function _ovHeal(o) {
           totalCny: Math.round(_bTotal),
           count: Math.floor(_bCount),
           lastDayByKind: _bLast,
-          records: _bRecords
+          records: _bRecords,
+          episodes: _bEpisodes
+        };
+      }
+    }
+    /* 本地口碑长期分（v2.64）：只在真做过活动后才落这个键
+     * （localStanding：眼下分数、记分的日子与涨跌来历），
+     * 没做过的店不补键、恒中性；旧档早先的活动不回头补分。
+     * 残缺的整笔丢掉回到中性，不猜分数。久不维护的回落
+     * 只读现算，这里不按眼下日子改分，免得补算旧账串档。 */
+    if (st2.localStanding != null) {
+      var _ls = st2.localStanding;
+      var _sp = OVERSEAS_DEBT_PARAMS.standing;
+      if (!_ls || typeof _ls !== 'object' || Array.isArray(_ls) ||
+          _ovNum(_ls.score) == null || _ovNum(_ls.updatedDay) == null) {
+        delete st2.localStanding;
+      } else {
+        var _knownStandingKind = { debt: true, relapse: true };
+        OVERSEAS_DEBT_PARAMS.reputationBoosts.forEach(function (b) {
+          _knownStandingKind[b.id] = true;
+        });
+        st2.localStanding = {
+          score: Math.max(_sp.minScore,
+            Math.min(_sp.maxScore, Math.round(_ls.score))),
+          updatedDay: Math.floor(_ls.updatedDay),
+          history: (Array.isArray(_ls.history) ? _ls.history : [])
+            .filter(function (e) {
+              return e && typeof e === 'object' &&
+                _knownStandingKind[e.kind] && _ovNum(e.day) != null &&
+                _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+            }).map(function (e) {
+              return { day: Math.floor(e.day), kind: e.kind,
+                label: typeof e.label === 'string' ? e.label : '',
+                delta: Math.round(e.delta),
+                scoreAfter: Math.max(_sp.minScore,
+                  Math.min(_sp.maxScore, Math.round(e.scoreAfter))) };
+            }).slice(-_sp.historyCap)
         };
       }
     }
@@ -1599,7 +1733,8 @@ function _ovReputationBoostKind(kind) {
 function _ovReputationBoostState(store) {
   var b = store && store.debtReputationBoosts;
   if (!b || typeof b !== 'object' || Array.isArray(b)) {
-    return { totalCny: 0, count: 0, lastDayByKind: {}, records: [] };
+    return { totalCny: 0, count: 0, lastDayByKind: {}, records: [],
+      episodes: [] };
   }
   var last = {};
   if (b.lastDayByKind && typeof b.lastDayByKind === 'object' &&
@@ -1615,9 +1750,67 @@ function _ovReputationBoostState(store) {
       return e && typeof e === 'object' && _ovReputationBoostKind(e.kind) &&
         _ovNum(e.day) != null && _ovNum(e.amountCny) != null && e.amountCny > 0;
     }).map(function (e) {
+      var band = function (v) {
+        return _ovNum(v) == null ? null
+          : Math.max(0, Math.min(3, Math.floor(v)));
+      };
+      var dayOrNull = function (v) {
+        return _ovNum(v) == null ? null : Math.floor(v);
+      };
       return { day: Math.floor(e.day), kind: e.kind,
         amountCny: Math.round(e.amountCny),
-        advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)) };
+        advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)),
+        bandBefore: band(e.bandBefore), bandAfter: band(e.bandAfter),
+        recoveryDaysRemainingBefore: dayOrNull(e.recoveryDaysRemainingBefore),
+        recoveryFullDayBefore: dayOrNull(e.recoveryFullDayBefore),
+        recoveryFullDayAfter: dayOrNull(e.recoveryFullDayAfter),
+        standingScoreAfter: _ovNum(e.standingScoreAfter) == null ? null
+          : Math.max(0, Math.min(100, Math.round(e.standingScoreAfter))) };
+    });
+  var episodes = (Array.isArray(b.episodes) ? b.episodes : [])
+    .filter(function (e) {
+      return e && typeof e === 'object' && !Array.isArray(e) &&
+        _ovNum(e.startDay) != null && _ovNum(e.fromBand) != null &&
+        e.fromBand >= 1 && _ovNum(e.currentFullDay) != null;
+    }).map(function (e) {
+      var boosts = (Array.isArray(e.boosts) ? e.boosts : [])
+        .filter(function (x) {
+          return x && typeof x === 'object' &&
+            _ovReputationBoostKind(x.kind) && _ovNum(x.day) != null &&
+            _ovNum(x.amountCny) != null && x.amountCny > 0;
+        }).map(function (x) {
+          return { day: Math.floor(x.day), kind: x.kind,
+            amountCny: Math.round(x.amountCny),
+            advanceDays: Math.max(0, Math.floor(_ovNum(x.advanceDays) || 0)),
+            bandBefore: _ovNum(x.bandBefore) == null ? null
+              : Math.max(0, Math.min(3, Math.floor(x.bandBefore))),
+            bandAfter: _ovNum(x.bandAfter) == null ? null
+              : Math.max(0, Math.min(3, Math.floor(x.bandAfter))) };
+        });
+      return { id: typeof e.id === 'string' && e.id ? e.id
+          : 'ep-' + Math.floor(e.startDay) + '-' +
+            Math.min(3, Math.floor(e.fromBand)),
+        startDay: Math.floor(e.startDay),
+        fromBand: Math.min(3, Math.floor(e.fromBand)),
+        reason: e.reason === 'extension' ? 'extension' : 'cleared',
+        snapshotKnown: !!e.snapshotKnown &&
+          _ovNum(e.originalFullDay) != null,
+        originalFullDay: _ovNum(e.originalFullDay) == null ? null
+          : Math.floor(e.originalFullDay),
+        currentFullDay: Math.floor(e.currentFullDay),
+        totalCny: _ovNum(e.totalCny) == null || e.totalCny < 0
+          ? boosts.reduce(function (a, x) { return a + x.amountCny; }, 0)
+          : Math.round(e.totalCny),
+        advancedDays: _ovNum(e.advancedDays) == null || e.advancedDays < 0
+          ? boosts.reduce(function (a, x) { return a + x.advanceDays; }, 0)
+          : Math.floor(e.advancedDays),
+        boostCount: _ovNum(e.boostCount) == null || e.boostCount < 0
+          ? boosts.length : Math.floor(e.boostCount),
+        completedDay: _ovNum(e.completedDay) == null ? null
+          : Math.floor(e.completedDay),
+        interruptedDay: _ovNum(e.interruptedDay) == null ? null
+          : Math.floor(e.interruptedDay),
+        boosts: boosts };
     });
   records.forEach(function (e) {
     if (last[e.kind] == null || e.day > last[e.kind]) last[e.kind] = e.day;
@@ -1629,7 +1822,234 @@ function _ovReputationBoostState(store) {
   var count = _ovNum(b.count);
   if (count == null || count < 0) count = records.length;
   return { totalCny: Math.round(total), count: Math.floor(count),
-    lastDayByKind: last, records: records };
+    lastDayByKind: last, records: records, episodes: episodes };
+}
+/* ---- 本地口碑长期分（v2.64） ----
+ * 与恢复档位分开记：档位管欠账后这段日子收紧多少，长期分
+ * 管这家店在本地街坊供应商心里攒下的底子。没做过活动的
+ * 店不落键、恒中性 50 分、来客零变化；旧档早先做过的活动
+ * 不回头补分，从下回活动起记。久不维护慢慢回落到中性，
+ * 只读现算、不改存档里的分数与日子。 */
+function _ovStandingRaw(store) {
+  var s = store && store.localStanding;
+  if (!s || typeof s !== 'object' || Array.isArray(s) ||
+      _ovNum(s.score) == null || _ovNum(s.updatedDay) == null) return null;
+  return s;
+}
+function _ovStandingScoreAt(store, day) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var s = _ovStandingRaw(store);
+  if (!s) return p.neutralScore;
+  var score = Math.max(p.minScore, Math.min(p.maxScore, Math.round(s.score)));
+  var idleDays = Math.max(0, Math.floor(day) - Math.floor(s.updatedDay));
+  var drift = Math.floor(idleDays / p.decayDaysPerPoint);
+  if (score > p.neutralScore) score = Math.max(p.neutralScore, score - drift);
+  else if (score < p.neutralScore) {
+    score = Math.min(p.neutralScore, score + drift);
+  }
+  return score;
+}
+function _ovStandingGuestDelta(score) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var delta = (score - p.neutralScore) * p.guestDeltaPerPoint;
+  delta = Math.max(-p.guestDeltaCap, Math.min(p.guestDeltaCap, delta));
+  return Math.round(delta * 10000) / 10000;
+}
+/* 长期分眼下什么样、来历是什么。reputationBand 为眼下信誉
+ * 档位：还在收紧/慢慢缓时长期分先不叠加（免得同一回欠账
+ * 罚两遍、活动好处算两遍），回到平常后才小幅影响来客。 */
+function _ovStandingView(store, day, reputationBand) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var raw = _ovStandingRaw(store);
+  var score = _ovStandingScoreAt(store, at);
+  var history = raw && Array.isArray(raw.history) ? raw.history
+    .filter(function (e) {
+      return e && typeof e === 'object' && _ovNum(e.day) != null &&
+        _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+    }).map(function (e) {
+      return { day: Math.floor(e.day), kind: e.kind || '',
+        label: typeof e.label === 'string' ? e.label : '',
+        delta: Math.round(e.delta),
+        scoreAfter: Math.max(p.minScore,
+          Math.min(p.maxScore, Math.round(e.scoreAfter))) };
+    }) : [];
+  var last = history.length ? history[history.length - 1] : null;
+  var deltaRaw = _ovStandingGuestDelta(score);
+  var band = Math.max(0, Math.min(3, Math.floor(reputationBand || 0)));
+  var applied = band > 0 ? 0 : deltaRaw;
+  var pct = Math.round(Math.abs(deltaRaw) * 1000) / 10;
+  var text;
+  if (!raw) {
+    text = '本地口碑分 ' + p.neutralScore + ' 分（中性）：还没做过' +
+      '本地公益、品控投入或本地口碑活动，来客不受影响。';
+  } else {
+    text = '本地口碑分 ' + score + ' 分（中性 ' + p.neutralScore + ' 分）' +
+      (last ? '，上回是第 ' + last.day + ' 天' + last.label +
+        (last.delta >= 0 ? '涨了 ' + last.delta : '跌了 ' + (-last.delta)) +
+        ' 分' : '') + '。' +
+      (band > 0
+        ? '眼下信誉还在收紧或慢慢缓，来客先按眼下档位算，长期分不叠加；' +
+          '回到平常后' + (deltaRaw > 0 ? '来客约多 ' + pct + '%'
+            : deltaRaw < 0 ? '来客约少 ' + pct + '%' : '来客不受影响') + '。'
+        : deltaRaw > 0 ? '街坊认这家店，来客约多 ' + pct + '%。'
+        : deltaRaw < 0 ? '本地人心里还有些疙瘩，来客约少 ' + pct + '%。'
+        : '眼下回到中性，来客不受影响。') +
+      '久不维护会慢慢回到中性。';
+  }
+  return { tracked: !!raw, score: score, neutralScore: p.neutralScore,
+    updatedDay: raw ? Math.floor(raw.updatedDay) : null,
+    guestDelta: applied, guestDeltaRaw: deltaRaw,
+    guestDeltaCap: p.guestDeltaCap,
+    history: history, lastEvent: last, text: text };
+}
+/* 涨跌一笔分（动手时才调用）：先按久不维护回落到这天，
+ * 再加减，封顶封底，来历逐笔记下。create 为真时没记过分
+ * 的店从中性起记（做活动时）；跌分只罚已经记了分的店，
+ * 没做过活动的店恒中性，不因欠账落键。 */
+function _ovStandingApply(store, day, delta, kind, label, create) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var raw = _ovStandingRaw(store);
+  if (!raw && !create) return null;
+  var before = _ovStandingScoreAt(store, day);
+  var after = Math.max(p.minScore, Math.min(p.maxScore, before + delta));
+  var history = raw && Array.isArray(raw.history) ? raw.history.slice() : [];
+  history.push({ day: Math.floor(day), kind: kind, label: label,
+    delta: after - before, scoreAfter: after });
+  if (history.length > p.historyCap) {
+    history = history.slice(history.length - p.historyCap);
+  }
+  store.localStanding = { score: after, updatedDay: Math.floor(day),
+    history: history };
+  return { scoreBefore: before, scoreAfter: after, delta: after - before };
+}
+/* 欠账拖进档位后还清/谈妥展期：按当时档位跌一笔分，一轮
+ * 欠账只跌这一回（展期里还清不再跌，见 _ovRepayDebt）。 */
+function _ovStandingDebtDrop(store, day, band) {
+  if (!_ovStandingRaw(store) || !(band > 0)) return null;
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  return _ovStandingApply(store, day, -p.debtDropPerBand * band, 'debt',
+    '欠账拖久了，本地人心里记了一笔', false);
+}
+/* ---- 活动投入回报复盘（v2.64，只读不动钱） ----
+ * 按每一轮恢复的小账回头看：花了多少、提前了多少天；恢复
+ * 走完后，再对照要是不做活动按原日子慢慢缓，来客平均约
+ * 少几成、多等多少天。对照按记下的起始档位与逐回提前的
+ * 日子现算，不拿估算顶替；早先没记下当时档位的活动只报
+ * 花费与提前天数，对照标暂无。 */
+function _ovEpisodeStatus(ep, store, day) {
+  if (ep.interruptedDay != null) return 'interrupted';
+  if (ep.completedDay != null) return 'completed';
+  if (day >= ep.currentFullDay) return 'completed';
+  if (store && store.status === 'closed') return 'closed';
+  return 'recovering';
+}
+function _ovEpisodeComparison(ep, completedDay) {
+  if (!ep.snapshotKnown || ep.originalFullDay == null ||
+      completedDay == null) return null;
+  var per = OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  var factors = OVERSEAS_DEBT_PARAMS.trafficFactors;
+  var bandAt = function (d, startDay) {
+    return Math.max(0, ep.fromBand -
+      Math.floor(Math.max(0, d - startDay) / per));
+  };
+  var counterDays = Math.max(0, ep.originalFullDay - ep.startDay);
+  var actualDays = Math.max(0, completedDay - ep.startDay);
+  var counterShort = 0, actualShort = 0, d, advanced;
+  for (d = ep.startDay; d < ep.originalFullDay; d++) {
+    counterShort += 1 - factors[bandAt(d, ep.startDay)];
+  }
+  for (d = ep.startDay; d < completedDay; d++) {
+    advanced = 0;
+    ep.boosts.forEach(function (b) {
+      if (b.day <= d) advanced += b.advanceDays;
+    });
+    actualShort += 1 - factors[bandAt(d, ep.startDay - advanced)];
+  }
+  var pct = function (short, days) {
+    return days > 0 ? Math.round(short / days * 1000) / 10 : 0;
+  };
+  return { actualDays: actualDays, counterfactualDays: counterDays,
+    actualShortfallPct: pct(actualShort, actualDays),
+    counterfactualShortfallPct: pct(counterShort, counterDays),
+    actualGuestDaysLost: Math.round(actualShort * 100) / 100,
+    counterfactualGuestDaysLost: Math.round(counterShort * 100) / 100,
+    savedGuestDays: Math.round((counterShort - actualShort) * 100) / 100 };
+}
+function _ovReputationReview(store, day) {
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var state = _ovReputationBoostState(store);
+  var episodes = state.episodes.map(function (ep) {
+    var status = _ovEpisodeStatus(ep, store, at);
+    var completedDay = status === 'completed'
+      ? (ep.completedDay != null ? ep.completedDay : ep.currentFullDay)
+      : null;
+    var comparison = status === 'completed'
+      ? _ovEpisodeComparison(ep, completedDay) : null;
+    var text = '第 ' + ep.startDay + ' 天信誉开始慢慢缓（当时' +
+      _ovReputationLabel(ep.fromBand) + '），这轮赶信誉做了 ' +
+      ep.boostCount + ' 回、一共花了 ' + _ovMoney(ep.totalCny) +
+      '，完全恢复一共提前了 ' + ep.advancedDays + ' 天';
+    if (status === 'completed') {
+      text += '，第 ' + completedDay + ' 天已经完全回到平常。';
+      text += comparison
+        ? '恢复那段日子来客平均约少 ' + comparison.actualShortfallPct +
+          '%；要是不做活动、按原日子慢慢缓，要到第 ' +
+          ep.originalFullDay + ' 天才回到平常，来客平均约少 ' +
+          comparison.counterfactualShortfallPct + '%，相当于少丢了约 ' +
+          comparison.savedGuestDays + ' 天的平常来客。'
+        : '早先的记录没记下这一轮开始时的样子，来客对照暂无。';
+    } else if (status === 'interrupted') {
+      text += '；第 ' + ep.interruptedDay +
+        ' 天又欠上新账，这一轮恢复作罢，来客对照暂无。';
+    } else if (status === 'closed') {
+      text += '；这家店已经关了，这一轮没走完，来客对照暂无。';
+    } else {
+      text += '，眼下还没完全恢复，到第 ' + ep.currentFullDay +
+        ' 天回到平常后，再回头看这笔钱花得值不值。';
+    }
+    return { id: ep.id, startDay: ep.startDay, fromBand: ep.fromBand,
+      fromLabel: _ovReputationLabel(ep.fromBand), reason: ep.reason,
+      snapshotKnown: ep.snapshotKnown,
+      originalFullDay: ep.originalFullDay,
+      currentFullDay: ep.currentFullDay,
+      totalCny: ep.totalCny, advancedDays: ep.advancedDays,
+      boostCount: ep.boostCount, boosts: ep.boosts,
+      status: status, completedDay: completedDay,
+      interruptedDay: ep.interruptedDay,
+      comparison: comparison, text: text };
+  });
+  /* 没记进任何一轮小账的活动（早先的记录）：只报花费与
+   * 提前天数，当时档位与来客对照暂无，不反推。 */
+  var covered = {};
+  state.episodes.forEach(function (ep) {
+    ep.boosts.forEach(function (b) {
+      var k = b.day + '|' + b.kind + '|' + b.amountCny + '|' + b.advanceDays;
+      covered[k] = (covered[k] || 0) + 1;
+    });
+  });
+  var legacyRecords = state.records.filter(function (r) {
+    var k = r.day + '|' + r.kind + '|' + r.amountCny + '|' + r.advanceDays;
+    if (covered[k] > 0) { covered[k] -= 1; return false; }
+    return true;
+  });
+  var legacy = legacyRecords.length ? {
+    count: legacyRecords.length,
+    totalCny: legacyRecords.reduce(function (a, r) {
+      return a + r.amountCny; }, 0),
+    advancedDays: legacyRecords.reduce(function (a, r) {
+      return a + r.advanceDays; }, 0),
+    records: legacyRecords, comparison: null,
+    text: '早先赶信誉做过 ' + legacyRecords.length + ' 回、一共花了 ' +
+      _ovMoney(legacyRecords.reduce(function (a, r) {
+        return a + r.amountCny; }, 0)) + '，一共提前了 ' +
+      legacyRecords.reduce(function (a, r) {
+        return a + r.advanceDays; }, 0) +
+      ' 天；当时没记下信誉在哪一档，来客对照暂无。'
+  } : null;
+  return { episodes: episodes, legacy: legacy,
+    totalCny: state.totalCny, count: state.count,
+    latest: episodes.length ? episodes[episodes.length - 1] : null };
 }
 /* 三类事眼下能不能做、做了预计变成什么样。recovery 为
  * _ovDebtRecoveryView 的结果；只有欠账还清且信誉还在缓
@@ -1652,9 +2072,19 @@ function _ovReputationBoostOptions(store, day, debt, recovery) {
       : 0;
     var remainingAfter = recovering
       ? Math.max(0, recovery.daysRemaining - effective) : 0;
+    var standingGain = OVERSEAS_DEBT_PARAMS.standing.gainByKind[k.id] || 0;
+    var standingAfter = Math.max(
+      OVERSEAS_DEBT_PARAMS.standing.minScore,
+      Math.min(OVERSEAS_DEBT_PARAMS.standing.maxScore,
+        _ovStandingScoreAt(store, day) + standingGain));
     return { id: k.id, label: k.label, desc: k.desc,
       costCny: k.costCny, advanceDays: k.advanceDays,
       cooldownDays: k.cooldownDays,
+      standingGain: standingGain, standingScoreAfter: standingAfter,
+      guestFactorAfter: bandAfter > 0
+        ? OVERSEAS_DEBT_PARAMS.trafficFactors[bandAfter]
+        : Math.round((1 + _ovStandingGuestDelta(standingAfter)) * 10000) /
+          10000,
       lastDay: lastDay == null ? null : lastDay,
       nextAvailableDay: cooling ? nextAvailableDay : null,
       coolingDown: cooling,
@@ -1757,6 +2187,14 @@ function _ovDebtInfo(store, day) {
   }
   var feeInfo = _ovDebtNegotiationFeeInfo(store);
   var boosts = _ovReputationBoostOptions(store, at, debt, recovery);
+  /* 本地口碑长期分与合并来客（v2.64）：档位与长期分开记，
+   * 还在收紧/慢慢缓时来客只按档位（trafficFactor），长期分
+   * 不叠加；回到平常后长期分小幅影响来客。guestFactor 是
+   * 合并后的单一出口，逐日结算只乘它，别处再乘会双计。 */
+  var standing = _ovStandingView(store, at, reputationBand);
+  var guestFactor = Math.round((trafficFactor + standing.guestDelta) *
+    10000) / 10000;
+  var review = _ovReputationReview(store, at);
   return { debtCny: debt, sinceDay: sinceDay, ageDays: ageDays,
     band: band, bandLabel: debt > 0 ? bandLabels[band] : '没有欠账',
     buckets: buckets, agedCny: agedCny, legacyCny: legacyCny,
@@ -1794,6 +2232,16 @@ function _ovDebtInfo(store, day) {
     reputationBoostCount: boosts.count,
     reputationBoostOptions: boosts.options,
     reputationBoostRecords: boosts.records,
+    standingTracked: standing.tracked,
+    standingScore: standing.score,
+    standingNeutralScore: standing.neutralScore,
+    standingGuestDelta: standing.guestDelta,
+    standingGuestDeltaRaw: standing.guestDeltaRaw,
+    standingHistory: standing.history,
+    standingLastEvent: standing.lastEvent,
+    standingText: standing.text,
+    guestFactor: guestFactor,
+    reputationReview: review,
     reminder: reminder, pauseHint: pauseHint,
     records: store && Array.isArray(store.debtRecords) ? store.debtRecords.slice() : [] };
 }
@@ -1818,6 +2266,14 @@ function overseasStoreDebt(storeId, day) {
       recoveryActive: false, recoveryDaysRemaining: 0,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
+      standingTracked: false,
+      standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingGuestDelta: 0, standingGuestDeltaRaw: 0,
+      standingHistory: [], standingLastEvent: null, standingText: '',
+      guestFactor: 1,
+      reputationReview: { episodes: [], legacy: null, totalCny: 0,
+        count: 0, latest: null },
       reminder: '', notes: ['这家海外店的欠账暂无。'] };
   }
   var info = _ovDebtInfo(store, day);
@@ -1838,6 +2294,12 @@ function overseasStoreReputation(storeId, day) {
       recoveryDaysRemaining: 0, recoveryFullDay: null,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
+      standingTracked: false,
+      standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingGuestDelta: 0, standingText: '', guestFactor: 1,
+      reputationReview: { episodes: [], legacy: null, totalCny: 0,
+        count: 0, latest: null },
       text: '', notes: ['这家海外店的本地信誉暂无。'] };
   }
   return { available: true, storeId: info.storeId, label: info.label,
@@ -1859,17 +2321,110 @@ function overseasStoreReputation(storeId, day) {
     reputationBoostTotalCny: info.reputationBoostTotalCny,
     reputationBoostCount: info.reputationBoostCount,
     reputationBoostOptions: info.reputationBoostOptions,
+    standingTracked: info.standingTracked,
+    standingScore: info.standingScore,
+    standingNeutralScore: info.standingNeutralScore,
+    standingGuestDelta: info.standingGuestDelta,
+    standingGuestDeltaRaw: info.standingGuestDeltaRaw,
+    standingHistory: info.standingHistory,
+    standingLastEvent: info.standingLastEvent,
+    standingText: info.standingText,
+    guestFactor: info.guestFactor,
+    reputationReview: info.reputationReview,
     text: info.recoveryActive ? info.recoveryText
       : (info.reputationBand > 0 ? info.reminder
         : '本地信誉回到平常，来客与当地采购差价不受影响。') };
+}
+/* 只读出口（v2.64）：这家店本地口碑长期分眼下多少分、来历
+ * 是什么、合并后来客还剩几成。不落键、不动现金；没做过
+ * 活动的店恒中性，查无此店标暂无。 */
+function overseasStoreStanding(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      tracked: false,
+      score: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      neutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      guestDelta: 0, guestFactor: 1, history: [], lastEvent: null,
+      text: '', notes: ['这家海外店的本地口碑分暂无。'] };
+  }
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, tracked: info.standingTracked,
+    score: info.standingScore, neutralScore: info.standingNeutralScore,
+    reputationBand: info.reputationBand,
+    trafficFactor: info.trafficFactor,
+    guestDelta: info.standingGuestDelta,
+    guestDeltaRaw: info.standingGuestDeltaRaw,
+    guestFactor: info.guestFactor,
+    history: info.standingHistory, lastEvent: info.standingLastEvent,
+    text: info.standingText };
+}
+/* 合并来客单一出口（v2.64）：信誉档位与本地口碑长期分合
+ * 并后这家店来客还剩几成。还在收紧/慢慢缓时只按档位、
+ * 长期分不叠加，回到平常后长期分小幅增减（封顶约 3%）；
+ * 没做过活动恒为档位本身，平常时恒为 1。逐日结算只乘这
+ * 个出口，别处再乘 trafficFactor 会双计。只读不落键。 */
+function overseasStoreGuestFactor(storeId, day) {
+  var o = _ovPeek();
+  if (!o) return 1;
+  var store = _ovFindAnyStore(o, storeId);
+  if (!store) return 1;
+  return _ovDebtInfo(store, day).guestFactor;
+}
+/* 只读出口（v2.64）：赶信誉的活动一共花了多少、提前了多
+ * 少天，恢复走完的那几轮再对照不做活动会少几成来客。
+ * 只看不动钱、不落键；查无此店标暂无。 */
+function overseasStoreReputationReview(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      episodes: [], legacy: null, totalCny: 0, count: 0, latest: null,
+      notes: ['这家海外店赶信誉的记录暂无。'] };
+  }
+  var review = info.reputationReview;
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, episodes: review.episodes,
+    legacy: review.legacy, totalCny: review.totalCny,
+    count: review.count, latest: review.latest };
 }
 function _ovAddDebt(store, amount, day, kind) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return 0;
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
   /* 恢复中又欠上新账：旧恢复作罢，往后按新欠账的账龄重新
-   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。 */
+   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。
+   * 还没缓完就再欠的，本地口碑长期分跌一笔、这一轮恢复
+   * 的小账记作罢（v2.64）；已经缓完的日子再欠不算这一轮。 */
   if (!(Math.max(0, Math.round(_ovNum(store.debtCny) || 0)) > 0)) {
+    var _rec = store.debtReputationRecovery;
+    if (_rec && _ovNum(_rec.startDay) != null &&
+        _ovNum(_rec.fromBand) != null) {
+      var _fullDay = Math.floor(_rec.startDay) +
+        Math.min(3, Math.max(0, Math.floor(_rec.fromBand))) *
+        OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+      if (at < _fullDay) {
+        var _bst = store.debtReputationBoosts;
+        if (_bst && Array.isArray(_bst.episodes)) {
+          for (var _ei = _bst.episodes.length - 1; _ei >= 0; _ei--) {
+            var _ep = _bst.episodes[_ei];
+            if (_ep && _ep.completedDay == null &&
+                _ep.interruptedDay == null &&
+                _ep.currentFullDay === _fullDay &&
+                Math.floor(_ep.startDay) -
+                  Math.floor(_ovNum(_ep.advancedDays) || 0) ===
+                  Math.floor(_rec.startDay)) {
+              _ep.interruptedDay = at;
+              break;
+            }
+          }
+        }
+        if (_ovStandingRaw(store)) {
+          _ovStandingApply(store, at,
+            -OVERSEAS_DEBT_PARAMS.standing.relapseDrop, 'relapse',
+            '信誉还没缓完又欠上新账', false);
+        }
+      }
+    }
     delete store.debtReputationRecovery;
   }
   if (!Array.isArray(store.debtTranches)) store.debtTranches = [];
@@ -1925,6 +2480,9 @@ function _ovRepayDebt(store, amount, day) {
     } else if (infoBefore.band > 0) {
       store.debtReputationRecovery = { startDay: at,
         fromBand: infoBefore.band, reason: 'cleared' };
+      /* 欠账拖进档位才还清：本地口碑长期分按档位跌一笔
+       * （只罚记了分的店，没做过活动的恒中性）。 */
+      _ovStandingDebtDrop(store, at, infoBefore.band);
     } else {
       delete store.debtReputationRecovery;
     }
@@ -2068,6 +2626,9 @@ function overseasNegotiateDebtExtension(storeId) {
   if (info.band > 0) {
     store.debtReputationRecovery = { startDay: day,
       fromBand: info.band, reason: 'extension' };
+    /* 谈妥展期时按当时档位跌一笔长期分；展期里还清不再
+     * 跌第二回，一轮欠账只跌这一回。 */
+    _ovStandingDebtDrop(store, day, info.band);
   } else {
     delete store.debtReputationRecovery;
   }
@@ -2187,20 +2748,80 @@ function overseasBoostReputation(storeId, kind) {
     rec.startDay = Math.floor(rec.startDay) - effective;
   }
   var state = _ovReputationBoostState(store);
+  /* 本地口碑长期分涨一笔（v2.64）：没记过分的店从中性起
+   * 记；还在恢复时长期分先不影响来客，回到平常后才算。 */
+  var standingGain = OVERSEAS_DEBT_PARAMS.standing.gainByKind[kind] || 0;
+  var standingChange = _ovStandingApply(store, day, standingGain, kind,
+    '做了' + def.label, true);
+  var bandAfter = opt ? opt.reputationBandAfter : info.reputationBand;
+  var fullDayAfter = info.recoveryFullDay - effective;
   state.totalCny += def.costCny;
   state.count += 1;
   state.lastDayByKind[kind] = day;
   state.records.push({ day: day, kind: kind, amountCny: def.costCny,
-    advanceDays: effective });
+    advanceDays: effective,
+    bandBefore: info.reputationBand, bandAfter: bandAfter,
+    recoveryDaysRemainingBefore: info.recoveryDaysRemaining,
+    recoveryFullDayBefore: info.recoveryFullDay,
+    recoveryFullDayAfter: fullDayAfter,
+    standingScoreAfter: standingChange ? standingChange.scoreAfter : null });
   if (state.records.length > OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap) {
     state.records = state.records.slice(
       state.records.length - OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap);
   }
+  /* 这一轮恢复的小账（v2.64 复盘）：对得上眼下这轮恢复的
+   * 就接着记，对不上就新开一轮。恢复的起始日子会被活动
+   * 往前挪，所以拿「小账起始日子减已提前天数」对眼下
+   * 恢复的起始日子。早先已经在这一轮做过活动、却没留
+   * 小账的（旧档），这一轮开始时的样子记不全，对照标
+   * 暂无，不反推。 */
+  var episode = null;
+  for (var _ei2 = state.episodes.length - 1; _ei2 >= 0; _ei2--) {
+    var _cand = state.episodes[_ei2];
+    if (_cand.completedDay == null && _cand.interruptedDay == null &&
+        _cand.fromBand === info.recoveryFromBand &&
+        _cand.currentFullDay === info.recoveryFullDay &&
+        _cand.startDay - _cand.advancedDays === info.recoveryStartDay) {
+      episode = _cand;
+      break;
+    }
+  }
+  if (!episode) {
+    var _priorThisRound = state.records.slice(0, -1).some(function (r) {
+      return r.day >= info.recoveryStartDay;
+    });
+    episode = { id: 'ep-' + info.recoveryStartDay + '-' +
+        info.recoveryFromBand + '-' + (state.episodes.length + 1),
+      startDay: info.recoveryStartDay, fromBand: info.recoveryFromBand,
+      reason: info.recoveryReason || 'cleared',
+      snapshotKnown: !_priorThisRound,
+      originalFullDay: _priorThisRound ? null : info.recoveryFullDay,
+      currentFullDay: info.recoveryFullDay,
+      totalCny: 0, advancedDays: 0, boostCount: 0,
+      completedDay: null, interruptedDay: null, boosts: [] };
+    state.episodes.push(episode);
+    if (state.episodes.length >
+        OVERSEAS_DEBT_PARAMS.reputationEpisodeCap) {
+      state.episodes = state.episodes.slice(
+        state.episodes.length -
+        OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
+    }
+  }
+  episode.totalCny += def.costCny;
+  episode.advancedDays += effective;
+  episode.boostCount += 1;
+  episode.currentFullDay = fullDayAfter;
+  episode.boosts.push({ day: day, kind: kind, amountCny: def.costCny,
+    advanceDays: effective, bandBefore: info.reputationBand,
+    bandAfter: bandAfter });
   store.debtReputationBoosts = state;
   var infoAfter = _ovDebtInfo(store, day);
   var completed = !infoAfter.recoveryActive &&
     infoAfter.reputationBand <= 0;
-  if (completed) delete store.debtReputationRecovery;
+  if (completed) {
+    delete store.debtReputationRecovery;
+    episode.completedDay = day;
+  }
   infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '给' + label + '做了' + def.label + '，花了 ' +
     _ovMoney(def.costCny) + '，钱真从公司账上扣了，不动店里口袋、' +
@@ -2210,11 +2831,17 @@ function overseasBoostReputation(storeId, kind) {
       ? '（本来能提前 ' + def.advanceDays + ' 天，眼下只差 ' +
         info.recoveryDaysRemaining + ' 天，提前到平常为止）' : '') +
     (completed
-      ? '，本地信誉已经回到平常，来客与采购差价不受影响，眼下无需再做。'
+      ? '，本地信誉已经回到平常，眼下无需再做。'
       : '：眼下' + infoAfter.reputationLabel + '，来客约少 ' +
         Math.round((1 - infoAfter.trafficFactor) * 100) +
         '%，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到第 ' +
         infoAfter.recoveryFullDay + ' 天完全回到平常。') +
+    (standingChange
+      ? '本地口碑分涨到 ' + standingChange.scoreAfter + ' 分（中性 ' +
+        OVERSEAS_DEBT_PARAMS.standing.neutralScore + ' 分）' +
+        (completed ? '，街坊认这家店，来客会多一点。'
+          : '，信誉回到平常后街坊认这家店，来客会多一点。')
+      : '') +
     '同类' + def.label + '要隔 ' + def.cooldownDays + ' 天，第 ' +
     (day + def.cooldownDays) + ' 天之后才能再做。', def.costCny);
   _ovBump();
@@ -2235,6 +2862,12 @@ function overseasBoostReputation(storeId, kind) {
     recoveryComplete: completed,
     reputationBoostTotalCny: state.totalCny,
     reputationBoostCount: state.count,
+    standingScoreBefore: standingChange ? standingChange.scoreBefore : null,
+    standingScore: infoAfter.standingScore,
+    standingGain: standingChange ? standingChange.delta : 0,
+    guestFactorBefore: info.guestFactor,
+    guestFactor: infoAfter.guestFactor,
+    reputationEpisodeId: episode.id,
     text: '已给' + label + '做' + def.label + '，花了 ' +
       _ovMoney(def.costCny) + '（公司现金），本地信誉完全恢复提前了 ' +
       effective + ' 天' +
@@ -2952,7 +3585,7 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     var revenueCnyBase = (s.rentMonth / 30) * 3 *
       (s.tasteFit / 80) * (1 - (s.competition - 60) / 200) *
       (0.9 + s.sizeYi / 4200) * ramp * wave * at.guestFactor *
-      debtInfo.trafficFactor;
+      debtInfo.guestFactor;
     revenueFx = revenueCnyBase / s.fxBase;
     laborFx = s.laborMonth / s.fxBase / 30;
     foodFx = revenueFx * OVERSEAS_FOOD_RATE;
@@ -3007,6 +3640,8 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     debtReputationBand: debtInfo.reputationBand,
     debtRecoveryDaysRemaining: debtInfo.recoveryDaysRemaining,
     debtTrafficFactor: debtInfo.trafficFactor, debtPenaltyCny: debtPenaltyCny,
+    reputationGuestFactor: debtInfo.guestFactor,
+    standingScore: debtInfo.standingScore,
     workingCashCny: Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0)),
     advanceOutstandingCny: Math.max(0, Math.round(_ovNum(s.advanceOutstandingCny) || 0)),
     debtCny: s.debtCny
@@ -3899,6 +4534,7 @@ function _ovStoreOverview(o, st3, day) {
   var at = _ovLocalizationAt(st3, day);
   var ls = st3.localSupply || null;
   var lk = ls ? _ovLocalKind(ls.kind) : null;
+  var debtInfo = _ovDebtInfo(st3, day);
   return {
     id: st3.id || ('ov-store-' + (st3.storeNo || 1)),
     storeNo: st3.storeNo || 1, label: _ovStoreLabel(st3),
@@ -3909,8 +4545,11 @@ function _ovStoreOverview(o, st3, day) {
     rentMonth: st3.rentMonth, laborMonth: st3.laborMonth,
     teamSize: st3.teamSize, wageMonth: st3.wageMonth,
     openCost: st3.openCost, debtCny: st3.debtCny || 0,
-    debt: _ovDebtInfo(st3, day),
+    debt: debtInfo,
     reputationBoostTotalCny: _ovReputationBoostState(st3).totalCny,
+    standingScore: debtInfo.standingScore,
+    guestFactor: debtInfo.guestFactor,
+    reputationReview: debtInfo.reputationReview,
     monthlyFeesCny: Math.max(0, Math.round(_ovNum(st3.monthlyFeesCny) || 0)),
     receivableCny: st3.receivableCny || 0,
     workingCapital: (function () {
@@ -4364,6 +5003,7 @@ function overseasHTML() {
               '%，还差 ' + b.recoveryDaysRemainingAfter +
               ' 天，到第 ' + b.recoveryFullDayAfter +
               ' 天完全回到平常。') +
+          '做完本地口碑分涨到 ' + b.standingScoreAfter + ' 分。' +
           '同类要隔 ' + b.cooldownDays + ' 天再做。</p>';
       });
     } else if (so.debt && so.debt.reputationBoostTotalCny > 0) {
@@ -4371,6 +5011,28 @@ function overseasHTML() {
         '不受影响，眼下无需再做本地公益、品控投入或本地口碑活动' +
         '赶信誉。这家店赶信誉一共花过 ' +
         _ovMoney(so.debt.reputationBoostTotalCny) + '。</p>';
+    }
+    /* 本地口碑长期分与赶信誉回头看（v2.64）：分数、来历
+     * 与眼下对来客的影响明示；回头看只报记下的花费、提前
+     * 天数与来客对照，读不到的标暂无。关了的店只留有记录
+     * 的那部分。 */
+    if (so.debt && (so.status !== 'closed' || so.debt.standingTracked)) {
+      h += '<p>' + _ovEsc(so.debt.standingText) + '</p>';
+    }
+    if (so.debt && so.debt.reputationReview) {
+      var _rev = so.debt.reputationReview;
+      if (_rev.latest) {
+        h += '<p><b>回头看这回赶信誉：</b>' +
+          _ovEsc(_rev.latest.text) + '</p>';
+        if (_rev.episodes.length > 1) {
+          h += '<p>前面还有 ' + (_rev.episodes.length - 1) +
+            ' 轮赶信誉的记录收着，这家店赶信誉一共花过 ' +
+            _ovMoney(_rev.totalCny) + '。</p>';
+        }
+      }
+      if (_rev.legacy) {
+        h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
+      }
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
@@ -4725,6 +5387,16 @@ try {
       if (!GAME.sel.overseasStoreReputation) {
         GAME.sel.overseasStoreReputation = overseasStoreReputation;
       }
+      if (!GAME.sel.overseasStoreStanding) {
+        GAME.sel.overseasStoreStanding = overseasStoreStanding;
+      }
+      if (!GAME.sel.overseasStoreGuestFactor) {
+        GAME.sel.overseasStoreGuestFactor = overseasStoreGuestFactor;
+      }
+      if (!GAME.sel.overseasStoreReputationReview) {
+        GAME.sel.overseasStoreReputationReview =
+          overseasStoreReputationReview;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -4854,4 +5526,26 @@ try {
  *    reputationBoostTotalCny 并已扣进贡献，month 带本月
  *    reputationBoostCny。状态仍只有 GAME.state.overseas
  *    一键（店账内 debtReputationBoosts 懒落键、随档保存），
- *    save.js 不用改，存档格式仍为 1，集成组无需新增接线。 */
+ *    save.js 不用改，存档格式仍为 1，集成组无需新增接线。
+ * 10) 信誉活动效果追踪（v2.64）：无新增 mut，活动仍走
+ *    boostReputation，动手时逐笔记下当时档位、按轮留小账
+ *    （debtReputationBoosts.records 增 bandBefore/bandAfter
+ *    等、episodes 按轮记花费/提前/起止），并给本地口碑
+ *    长期分涨分（店账内 localStanding 懒落键，没做过活动
+ *    不落键、恒中性 50 分；欠账拖进档位后还清/谈妥展期
+ *    按档位跌分，恢复期再欠新账跌分，久不维护只读现算
+ *    回落到中性；旧档早先活动不回头补分、对照标暂无）。
+ *    新增只读 overseasStoreStanding(storeId, day?) /
+ *    overseasStoreGuestFactor(storeId, day?) /
+ *    overseasStoreReputationReview(storeId, day?)（亦挂
+ *    GAME.sel 同名）；overseasStoreDebt /
+ *    overseasStoreReputation / overview 每家店 debt 与顶层
+ *    带 standingScore / guestFactor / reputationReview，
+ *    店卡已明示分数、来历与回头看。来客合并出口改走
+ *    guestFactor（收紧/恢复期只按档位不叠加、平常后长期
+ *    分封顶约 ±3%），逐日结算已乘 guestFactor、账里另记
+ *    guestFactor 与 standingScore；overseasDebtTrafficFactor
+ *    仍是档位本身，别处消费来客请乘 guestFactor 一处，
+ *    两边都乘会双计。状态仍只有 GAME.state.overseas 一键
+ *    （save.js 整包克隆），save.js 不用改，存档格式仍为 1，
+ *    集成组无需新增接线，拼版带上本文件即可。 */

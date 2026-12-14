@@ -256,31 +256,115 @@ function immRenderPrestige(prestige) {
 }
 
 /* ---------- 顶栏铃铛 / 待办入口：队列清单（§1.1） ---------- */
-function immQueueListUI(items) {
-  var list = items || [];
-  if (!list.length) {
-    return '<div class="imm-queue glass"><h4>待办</h4>' +
-      '<div class="imm-empty">眼下没有等着你拿主意的事，有新情况会有人来找你。</div></div>';
+/* 按类别看待办（v2.64）：类别与挑法以 immersion.js 的
+ * immTodoCategories / immTodoFilter 为准；逻辑层不在场时
+ * 用下面这份同名说法兜底，免得清单白屏。选了哪一类只记
+ * 在 ImmUI._todoCat（界面手里），不进存档、不落键；每次
+ * 从铃铛打开都先回到「全部」，免得以为别的事不见了。 */
+var IMM_UI_TODO_CATS = [
+  { id: 'all', label: '全部', kinds: null,
+    empty: '眼下没有等着你拿主意的事，有新情况会有人来找你。' },
+  { id: 'strategy', label: '战略', kinds: ['summit'],
+    empty: '眼下没有战略上的事等着你，季度追踪到日子了，秘书会把这一季的账送到你桌上。' },
+  { id: 'urgent', label: '急事', kinds: ['crisis', 'delivery'],
+    empty: '眼下没有火烧眉毛的事，店里还算太平。' },
+  { id: 'money', label: '钱的事', kinds: ['pay', 'payroll'],
+    empty: '眼下没有等着你签字的钱，账房还没把单子送上来。' },
+  { id: 'store', label: '店里事', kinds: ['complaint', 'supplier', 'rival', 'letter'],
+    empty: '眼下没有店里的事等着你，顾客、供货和对手那边都还安静。' },
+  { id: 'people', label: '自己人', kinds: ['talk', 'ask', 'meeting', 'morning'],
+    empty: '眼下自己人没事找你，晨报和例会到点会有人来请。' },
+  { id: 'other', label: '其他', kinds: [],
+    empty: '眼下没有这一类的事等着你。' },
+];
+function immUITodoCats(items) {
+  if (typeof immTodoCategories === 'function') return immTodoCategories(items);
+  var counts = { all: items.length };
+  items.forEach(function (q) {
+    var id = 'other';
+    IMM_UI_TODO_CATS.forEach(function (c) {
+      if (c.kinds && c.kinds.indexOf(q && q.kind) >= 0) id = c.id;
+    });
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  return IMM_UI_TODO_CATS.filter(function (c) {
+    return c.id !== 'other' || counts.other > 0;
+  }).map(function (c) {
+    return { id: c.id, label: c.label, count: counts[c.id] || 0,
+      kinds: c.kinds, empty: c.empty };
+  });
+}
+function immUITodoPick(items, categoryId) {
+  if (typeof immTodoFilter === 'function') return immTodoFilter(categoryId, items);
+  var def = null;
+  IMM_UI_TODO_CATS.forEach(function (c) { if (c.id === categoryId) def = c; });
+  if (!def || def.id === 'all') return items.slice();
+  return items.filter(function (q) {
+    var id = 'other';
+    IMM_UI_TODO_CATS.forEach(function (c) {
+      if (c.kinds && c.kinds.indexOf(q && q.kind) >= 0) id = c.id;
+    });
+    return id === def.id;
+  });
+}
+function immUITodoLabel(kind) {
+  var label = '其他';
+  IMM_UI_TODO_CATS.forEach(function (c) {
+    if (c.kinds && c.kinds.indexOf(kind) >= 0) label = c.label;
+  });
+  return label;
+}
+function immQueueListUI(items, categoryId) {
+  var list = Array.isArray(items) ? items : [];
+  var cats = immUITodoCats(list);
+  var cat = null;
+  cats.forEach(function (c) { if (c.id === categoryId) cat = c; });
+  if (!cat) cat = cats[0]; /* 没选或不认识的类别，先看全部 */
+  var shown = immUITodoPick(list, cat.id);
+  var tabs = cats.map(function (c) {
+    var on = c.id === cat.id;
+    return '<button class="actBtn" data-imm-qcat="' + immUIEsc(c.id) + '"' +
+      (on ? ' aria-current="true" style="font-weight:800;opacity:1"'
+          : ' style="opacity:.65"') + '>' +
+      immUIEsc(c.label) + ' · ' + c.count + '</button>';
+  }).join('');
+  var head = '<h4>待办' +
+    (list.length
+      ? (cat.id === 'all' ? ' · ' + list.length + ' 件'
+        : ' · ' + immUIEsc(cat.label) + ' ' + shown.length +
+          ' 件（共 ' + list.length + ' 件）')
+      : '') + '</h4>' +
+    '<div class="imm-q-cats" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px">' +
+    tabs + '</div>';
+  if (!shown.length) {
+    return '<div class="imm-queue glass">' + head +
+      '<div class="imm-empty">' + immUIEsc(cat.empty) + '</div></div>';
   }
-  var rows = list.map(function (it) {
+  var rows = shown.map(function (it) {
     var sp = it.speaker || {};
     return '<div class="imm-qrow">' +
       immUIAvatar(sp.pid != null ? sp.pid : sp.name, 36) +
       '<div class="imm-q-main"><div class="imm-q-title">' + immUIEsc(it.title || '') + '</div>' +
-      '<div class="imm-q-sub">' + immUIEsc((sp.name || '') + (sp.role ? ' · ' + sp.role : '')) +
+      '<div class="imm-q-sub">' + immUIEsc(immUITodoLabel(it.kind) +
+        ((sp.name || sp.role) ? ' · ' + (sp.name || '') + (sp.role ? ' · ' + sp.role : '') : '')) +
       (it.dueDay != null ? ' · 剩 ' + Math.max(0, it.dueDay - (typeof gDay !== 'undefined' ? gDay : 0)) + ' 天' : '') + '</div></div>' +
       '<button class="actBtn" data-imm-qgo="' + immUIEsc(it.id) + '">处理</button></div>';
   }).join('');
-  return '<div class="imm-queue glass"><h4>待办 · ' + list.length + ' 件</h4>' +
+  return '<div class="imm-queue glass">' + head +
     '<div class="imm-q-list">' + rows + '</div>' +
     '<div class="imm-q-note">一件一件来，急的排在前面。</div></div>';
 }
-function immOpenQueue() {
+function immOpenQueue(categoryId) {
   var api = ImmUI.resolveApi();
   var items = (api && typeof api.queueList === 'function') ? api.queueList() : [];
+  /* 从铃铛打开（没带类别）先看全部；点类别页签才换一类看 */
+  ImmUI._todoCat = categoryId || 'all';
   var host = document.getElementById('immQueueHost');
   if (!host) { host = document.createElement('div'); host.id = 'immQueueHost'; document.body.appendChild(host); }
-  host.innerHTML = immQueueListUI(items);
+  host.innerHTML = immQueueListUI(items, ImmUI._todoCat);
+  host.querySelectorAll('[data-imm-qcat]').forEach(function (b) {
+    b.addEventListener('click', function () { immOpenQueue(b.dataset.immQcat); });
+  });
   host.querySelectorAll('[data-imm-qgo]').forEach(function (b) {
     b.addEventListener('click', function () {
       host.innerHTML = '';

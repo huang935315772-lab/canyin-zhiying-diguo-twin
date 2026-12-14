@@ -195,6 +195,20 @@ var FDR2_PARAMS = {
     revokeAppointmentFeeYuan: 20000, // 撤销任命的文书与公告费，个人账户出
     reappointCooldownDays: 90,       // 撤销后隔 90 天才能再任命
     backstageEnergyFloor: 70,        // 退居二线时精力回落底线（平常 55），封顶于此
+    /* v2.64 退居二线深化 / 任命后评估联动：退居二线期间接班人每周代行
+     * 一件日常事并留档，代行长进封顶；创始人以顾问身份被请教要花
+     * 个人钱、耗精力、隔一段日子才能再请；定级掉到「可接班」以下
+     * 先预警给处置选项（观察期 / 撤销），不静默撤销；人离开名单
+     * 则自动撤销任命、退居二线随之关闭，不留悬空。默认没任命、
+     * 没退居二线时全部零变化。 */
+    delegatedEveryDays: 7,           // 退居二线期间每周代行一件日常事
+    delegatedCatchupMax: 4,          // 一次至多补记四周，免得久未打开刷屏
+    delegatedGainCap: 0.3,           // 代行一周本事至多长这么多，封顶
+    advisorFeeYuan: 8000,            // 请创始人顾问把关一次，个人账户出
+    advisorCooldownDays: 30,         // 顾问会议隔 30 天才能再开
+    advisorEnergyCost: 3,            // 开一次顾问会议耗的精力
+    alertObserveDays: 90,            // 定级预警后可选的观察期天数
+    majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
       { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
@@ -1995,6 +2009,14 @@ function fdr2Tick(day) {
   if (v.life.lastTickDay != null && day <= v.life.lastTickDay) return summary;
   var prevDay = (v.life.lastTickDay == null) ? day - 1 : v.life.lastTickDay;
   var gap = (v.life.lastTickDay == null) ? 1 : Math.max(1, day - v.life.lastTickDay);
+  /* v2.64：任命者离开名单先自动处置，退居二线当天就关，精力底线
+   * 不再按二线算；其余联动（预警/代行）在 _fdr2TickSuccession。 */
+  if (v.legacy.succession && v.legacy.succession.appointment) {
+    var presence0 = _fdr2AppointmentPresence(v.life, v.legacy.succession);
+    if (!presence0.present) {
+      summary.successionAutoRevoke = _fdr2AutoDisposeAppointment(v, day, presence0.reason);
+    }
+  }
   /* 退居二线只经这一处起作用：精力回落底线抬高并封顶；默认关时与旧口径一致 */
   var energyFloor = _fdr2BackstageEnergyFloor(v.legacy);
   if (v.life.energy > energyFloor) {
@@ -2109,8 +2131,11 @@ function _fdr2SeedSuccession() {
     familyMeetings: [],  // v2.61 家族会议 {day,feeYuan,topics:[{id,title,detail,resolution}]}
     appointment: null,   // v2.63 正式任命 {candidateId,roleId,status:'交接中'|'在任',...}，默认没任命
     appointmentHist: [], // v2.63 任命/交接完成/撤销/退居二线/恢复亲政留档
-    backstage: { on: false, sinceDay: null }, // v2.63 创始人退居二线，默认关
+    backstage: { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: null }, // v2.63 退居二线默认关；v2.64 记代行与顾问会议的日子
     lastRevokeDay: null, // 上次撤销任命的日子，再任命要隔冷却期
+    backstageLog: [],    // v2.64 退居二线期间接班人代行的日常事 {day,title,detail,impact,...}
+    advisorLog: [],      // v2.64 创始人顾问会议留档 {day,feeYuan,note,...}
+    appointmentAlert: null, // v2.64 任命后定级掉到「可接班」以下的预警，待处置/观察期
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -2306,9 +2331,60 @@ function _fdr2NormSuccession(raw) {
     }).slice(-30);
   }
   out.lastRevokeDay = (typeof raw.lastRevokeDay === 'number') ? raw.lastRevokeDay : null;
-  if (raw.backstage && typeof raw.backstage === 'object' && raw.backstage.on === true &&
-      out.appointment && out.appointment.status === '在任') {
-    out.backstage = { on: true, sinceDay: (typeof raw.backstage.sinceDay === 'number') ? raw.backstage.sinceDay : _fdrDay() };
+  /* v2.64 代行/顾问/预警三账：旧档没有就是没发生过，补空不编；
+   * 预警只认眼下这位任命者，串到别人头上的整条丢弃，防串档。 */
+  if (Array.isArray(raw.backstageLog)) {
+    out.backstageLog = raw.backstageLog.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' && e.title;
+    }).map(function (e) {
+      return {
+        day: e.day, candidateId: e.candidateId ? String(e.candidateId) : null,
+        candidateName: String(e.candidateName || ''),
+        styleId: ['steady', 'enterprising', 'pragmatic'].indexOf(e.styleId) >= 0 ? e.styleId : null,
+        styleName: String(e.styleName || '暂无'),
+        title: String(e.title), detail: String(e.detail || ''), impact: String(e.impact || ''),
+        abilityGain: Math.max(0, Math.min(FDR2_PARAMS.succession.delegatedGainCap, +e.abilityGain || 0)),
+      };
+    }).slice(-30);
+  }
+  if (Array.isArray(raw.advisorLog)) {
+    out.advisorLog = raw.advisorLog.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' && e.note;
+    }).map(function (e) {
+      return {
+        day: e.day, feeYuan: Math.max(0, Math.round(+e.feeYuan || 0)),
+        candidateId: e.candidateId ? String(e.candidateId) : null,
+        candidateName: String(e.candidateName || ''), note: String(e.note),
+      };
+    }).slice(-30);
+  }
+  if (raw.appointmentAlert && typeof raw.appointmentAlert === 'object' && out.appointment &&
+      String(raw.appointmentAlert.candidateId || '') === out.appointment.candidateId &&
+      ['待处置', '观察期'].indexOf(raw.appointmentAlert.status) >= 0) {
+    var al = raw.appointmentAlert;
+    out.appointmentAlert = {
+      day: (typeof al.day === 'number') ? al.day : _fdrDay(),
+      candidateId: out.appointment.candidateId,
+      candidateName: String(al.candidateName || out.appointment.candidateName),
+      gradeBefore: String(al.gradeBefore || '可接班'),
+      gradeAfter: String(al.gradeAfter || '未定级'),
+      status: al.status,
+      observeUntilDay: (al.status === '观察期' && typeof al.observeUntilDay === 'number') ? al.observeUntilDay : null,
+      note: String(al.note || ''),
+    };
+  }
+  var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
+  var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
+  if (rawBs.on === true && out.appointment && out.appointment.status === '在任') {
+    var sinceDay = (typeof rawBs.sinceDay === 'number') ? rawBs.sinceDay : _fdrDay();
+    out.backstage = {
+      on: true, sinceDay: sinceDay,
+      lastDelegatedDay: (typeof rawBs.lastDelegatedDay === 'number') ? rawBs.lastDelegatedDay : sinceDay,
+      lastAdvisorDay: lastAdvisorDay,
+    };
+  } else if (lastAdvisorDay != null) {
+    /* 亲政时也记着上次顾问会议，免得开关一拨就绕过间隔 */
+    out.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay };
   }
   return out;
 }
@@ -2543,6 +2619,31 @@ function _fdr2SuccessionView(v) {
     }),
     revokeAppointmentFeeYuan: P.revokeAppointmentFeeYuan,
     appointmentHist: succ.appointmentHist.slice(-8),
+    /* v2.64 退居二线深化与任命后联动（只读构造，默认全空/关） */
+    successorStyle: succ.appointment ? _fdr2SuccessorStyle(v.life, succ, succ.appointment) : null,
+    appointmentGrade: (function () {
+      if (!succ.appointment) return null;
+      var c = _fdr2FindCandidate(succ, succ.appointment.candidateId);
+      return c ? (c.grade || '未定级') : null;
+    })(),
+    appointmentAlert: succ.appointmentAlert ? {
+      day: succ.appointmentAlert.day, candidateId: succ.appointmentAlert.candidateId,
+      candidateName: succ.appointmentAlert.candidateName,
+      gradeBefore: succ.appointmentAlert.gradeBefore, gradeAfter: succ.appointmentAlert.gradeAfter,
+      status: succ.appointmentAlert.status, observeUntilDay: succ.appointmentAlert.observeUntilDay,
+      observeDays: P.alertObserveDays, note: succ.appointmentAlert.note,
+    } : null,
+    backstageLog: succ.backstageLog.slice(-8),
+    advisor: {
+      feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
+      lastDay: succ.backstage && succ.backstage.lastAdvisorDay != null ? succ.backstage.lastAdvisorDay : null,
+      nextDay: succ.backstage && succ.backstage.lastAdvisorDay != null
+        ? succ.backstage.lastAdvisorDay + P.advisorCooldownDays : null,
+      canHold: !!(succ.backstage && succ.backstage.on && succ.appointment && succ.appointment.status === '在任' &&
+        (succ.backstage.lastAdvisorDay == null || _fdrDay() - succ.backstage.lastAdvisorDay >= P.advisorCooldownDays)),
+      log: succ.advisorLog.slice(-4),
+    },
+    majorMatters: _fdr2MajorMattersView(succ),
     backstage: {
       on: !!(succ.backstage && succ.backstage.on),
       sinceDay: succ.backstage && succ.backstage.on ? succ.backstage.sinceDay : null,
@@ -2558,7 +2659,7 @@ function _fdr2SuccessionView(v) {
  * 没有到期的照旧只读构造、不落键；有到期的才落键结算，重复查看不重复算。 */
 function fdr2SuccessionOverview() {
   fdr2LazySettleDuePilots();
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage(); // 交接到期、定级预警、离开名单、每周代行一并对齐
   return _fdr2SuccessionView(_fdr2Peek());
 }
 
@@ -2653,6 +2754,18 @@ function _fdr2TickSuccession(v, day, summary) {
   if (pilotSettled.length) summary.successionPilots = pilotSettled;
   var apptDone = _fdr2SettleAppointment(v, day);
   if (apptDone) summary.successionAppointment = apptDone;
+  /* v2.64 任命后联动：人离开名单自动撤销、定级掉档预警、退居二线每周代行 */
+  if (succ.appointment) {
+    var presence = _fdr2AppointmentPresence(v.life, succ);
+    if (!presence.present) {
+      summary.successionAutoRevoke = _fdr2AutoDisposeAppointment(v, day, presence.reason);
+    } else {
+      var alertChange = _fdr2SyncAppointmentAlert(v, day);
+      if (alertChange) summary.successionAlert = alertChange;
+      var delegated = _fdr2SettleDelegated(v, day);
+      if (delegated.length) summary.successionDelegated = delegated;
+    }
+  }
   if (!succ.plan) return;
   var settled = [];
   succ.plan.candidates.forEach(function (cand) {
@@ -2711,8 +2824,10 @@ function fdr2AssessSuccessor(candidateId) {
   vc.assessments.push({ day: today, score: score, grade: grade });
   vc.grade = grade; vc.lastAssessDay = today;
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), '给' + cand.name + '做了考核定级：' + score + ' 分，定为「' + grade + '」（已结业 ' + done.length + ' 站轮岗，带教均分 ' + Math.round(rotAvg) + '）。考核费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。');
+  /* v2.64：任命者定级掉到「可接班」以下当场预警，回到门槛当场解除 */
+  var alertChange = _fdr2SyncAppointmentAlert(v, today);
   _fdrEmit();
-  return { ok: true, candidateId: candidateId, name: cand.name, score: score, grade: grade, rotationsDone: done.length, feeYuan: fee, note: cand.name + '考核 ' + score + ' 分，定为「' + grade + '」' };
+  return { ok: true, candidateId: candidateId, name: cand.name, score: score, grade: grade, rotationsDone: done.length, feeYuan: fee, appointmentAlert: v.legacy.succession.appointmentAlert, alertChange: alertChange, note: cand.name + '考核 ' + score + ' 分，定为「' + grade + '」' + (alertChange && alertChange.status && alertChange.candidateId === candidateId ? '；他身上有正式任命，定级预警已经留档，等你处置' : '') };
 }
 function fdr2SetSuccessionPlanB(candidateId, trigger) {
   var peek = _fdr2Peek();
@@ -3170,11 +3285,14 @@ function fdr2BoardEvalSuccessor(candidateId) {
   };
   v.legacy.succession.boardEvals.push(record);
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), record.note + '评估费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。');
+  /* v2.64：任命者评估结论掉到「可接班」以下当场预警，回到门槛当场解除 */
+  var alertChange = _fdr2SyncAppointmentAlert(v, today);
   _fdrEmit();
   return {
     ok: true, candidateId: candidateId, name: cand.name, mode: mode, boardNote: board.note,
     feeYuan: fee, score: score, conclusion: conclusion, gradeBefore: gradeBefore, gradeAfter: conclusion,
-    pilotId: record.pilotId, note: record.note,
+    pilotId: record.pilotId, appointmentAlert: v.legacy.succession.appointmentAlert, alertChange: alertChange,
+    note: record.note + (alertChange && alertChange.status && alertChange.candidateId === candidateId ? '他身上有正式任命，定级预警已经留档，等你处置。' : ''),
   };
 }
 /* 家族会议议题：读眼下真实状态现拟，不写空话 */
@@ -3473,6 +3591,455 @@ function _fdr2BackstageEnergyFloor(legacy) {
   }
   return FDR2_PARAMS.energyFloor;
 }
+
+/* ---- v2.64 退居二线深化 / 任命后评估联动 ----
+ * 接班人的做事路子只从他真实的本事、见识/绩效、轮岗、考核与代管
+ * 成绩里看，读不到就标「暂无」，不编。退居二线期间他每周代行一件
+ * 日常事并留档，路子决定他先抓什么；代行带来的长进只经
+ * _fdr2DelegatedWeeklyGain 这一处、封顶，没退居二线零变化。
+ * 收购、分红、股权变动不论金额，大额投资满那条线，都是大事：
+ * 退居二线时也不由接班人代行，须创始人亲手拍板（与董事会重大
+ * 事项同一口径）。任命后定级掉到「可接班」以下先预警、给观察期
+ * 或撤销两个处置，不静默撤销；人离开名单则自动撤销任命、退居
+ * 二线随之关闭并明示原因，不留悬空任命。顾问会议与撤销文书费
+ * 只扣个人账，公司现金一分不动。 */
+var FDR2_SUCCESSOR_STYLES = [
+  { id: 'steady', name: '稳健', weeklyGain: 0.2,
+    desc: '先守住成本和账面，宁可慢一点，不让小窟窿变大窟窿。',
+    decisions: [
+      { title: '逐店核对食材损耗', detail: '把各店这一周的损耗单拉出来，损耗偏高的店逐家问清原因。', impact: '损耗的口子先堵住，店长们知道这笔账有人盯着。' },
+      { title: '把排班和加班先稳住', detail: '高峰时段的人手先排满，闲时少排人，加班逐笔说清缘由。', impact: '人力花得明明白白，忙时也不至于手忙脚乱。' },
+      { title: '供应商账期逐笔对清', detail: '到期的账一笔笔对，欠着的说清日子，不让供货卡在账上。', impact: '供货稳当，供应商也愿意先紧着咱们的货。' },
+    ] },
+  { id: 'enterprising', name: '进取', weeklyGain: 0.3,
+    desc: '敢试新东西，先小范围试出结果，再决定要不要放大。',
+    decisions: [
+      { title: '挑两家店试新菜', detail: '新菜先在两家店上，卖得动再往其他店推，卖不动就撤。', impact: '试错的代价压在两家店里，成了就是全连锁的新招牌。' },
+      { title: '商圈活动先小范围试', detail: '和商圈谈一场小活动，先看带来多少客人，再谈大的。', impact: '花小钱探路，客人进门了才算数。' },
+      { title: '外卖页面换新图试一周', detail: '招牌菜的图换一版，盯一周下单的变化，不行就换回来。', impact: '线上的门面动一动，下单的人多了少了一目了然。' },
+    ] },
+  { id: 'pragmatic', name: '务实', weeklyGain: 0.25,
+    desc: '盯着一线把事做实，客人、店长、出餐速度，哪样弱补哪样。',
+    decisions: [
+      { title: '盯午市出餐速度', detail: '午市最忙的时段亲自去后厨看，卡在哪一步就补哪一步的人。', impact: '出餐快了，客人等得少，翻台也跟着快。' },
+      { title: '亲自回访投诉的客人', detail: '这一周投诉的客人逐个回访，该赔的赔、该改的改。', impact: '客人气消了，毛病也摆到了明处。' },
+      { title: '带店长复盘一周的账', detail: '把一周的营业额和成本摊开看，哪家店掉队就帮哪家想办法。', impact: '店长心里有数，下一周知道劲往哪儿使。' },
+    ] },
+];
+var FDR2_DELEGATED_ROUTINE = [
+  { title: '听各中心汇报这一周的事', detail: '各中心把这一周的事逐个汇报，能定的当场定下。', impact: '日常事没有积压，大事留着等你拍板。' },
+  { title: '去门店走一圈', detail: '挑几家店实地看看，排班、出餐、客人脸色都看在眼里。', impact: '底下的人知道上头有人盯着，做事不敢糊弄。' },
+];
+function _fdr2StyleById(id) { return _fdr2InList(FDR2_SUCCESSOR_STYLES, id); }
+/* 代行长进的单一出口：路子不同长进略有不同，封顶；看不出路子
+ * 时只按例行公事算，长进减半。没退居二线根本走不到这里。 */
+function _fdr2DelegatedWeeklyGain(styleId) {
+  var st = _fdr2StyleById(styleId);
+  var gain = st ? st.weeklyGain : 0.1;
+  return Math.min(FDR2_PARAMS.succession.delegatedGainCap, gain);
+}
+/* 接班人的做事路子：只读真实底子与履历，依据逐条写明数字；
+ * 人不在名单里、或只有一句定级没有实事可看，就标「暂无」。 */
+function _fdr2SuccessorStyle(life, succ, appt) {
+  if (!appt) return null;
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: appt.candidateName + '已经不在培养名单里，看不出他做事的路子，先标暂无。' };
+  }
+  var live = _fdr2CandidateLive(life, cand);
+  if (live.gone) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: cand.name + '已经不在' + (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里，看不出他做事的路子，先标暂无。' };
+  }
+  var doneRot = cand.rotations.filter(function (r) { return r.status === '已结业' && typeof r.score === 'number'; });
+  var assess = cand.assessments.filter(function (a) { return typeof a.score === 'number'; });
+  var pilotScores = (succ.pilots || []).filter(function (p) {
+    return p.candidateId === cand.id && p.report && typeof p.report.score === 'number';
+  }).map(function (p) { return p.report.score; });
+  if (!doneRot.length && !assess.length && !pilotScores.length) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: cand.name + '还没有轮岗、考核或代管的实事可看，做事的路子先标暂无，历练出成绩再看。' };
+  }
+  var ability = Math.round(live.ability || 0);
+  var secondLabel = cand.kind === 'child' ? '见识' : '绩效';
+  var second = Math.round((cand.kind === 'child' ? live.horizon : live.perf) || 0);
+  var latestScore = assess.length ? assess[assess.length - 1].score
+    : (pilotScores.length ? pilotScores[pilotScores.length - 1] : null);
+  function rotAvgOf(stageIds) {
+    var rows = doneRot.filter(function (r) { return stageIds.indexOf(r.stageId) >= 0; });
+    if (!rows.length) return null;
+    return Math.round(rows.reduce(function (n, r) { return n + r.score; }, 0) / rows.length);
+  }
+  var guardAvg = rotAvgOf(['finance', 'supply']);   // 财务与供应链：守账的本事
+  var storeAvg = rotAvgOf(['store']);               // 门店一线：做实的本事
+  var pilotAvg = pilotScores.length
+    ? Math.round(pilotScores.reduce(function (n, s) { return n + s; }, 0) / pilotScores.length) : null;
+  var assessRange = assess.length >= 2
+    ? Math.max.apply(null, assess.map(function (a) { return a.score; })) -
+      Math.min.apply(null, assess.map(function (a) { return a.score; })) : null;
+  var basis = ['本事 ' + ability + '、' + secondLabel + ' ' + second];
+  if (guardAvg != null) basis.push('财务与供应链轮岗均分 ' + guardAvg);
+  if (storeAvg != null) basis.push('门店一线轮岗 ' + storeAvg + ' 分');
+  if (latestScore != null) basis.push('最近一次考核/评估 ' + latestScore + ' 分');
+  if (pilotAvg != null) basis.push('代管成绩单均分 ' + pilotAvg);
+  var styleId;
+  if (second >= 70 && latestScore != null && latestScore >= 88) styleId = 'enterprising';
+  else if ((guardAvg != null && guardAvg >= 82) || (assessRange != null && assessRange <= 5 && latestScore >= 85)) styleId = 'steady';
+  else if ((storeAvg != null && storeAvg >= 80) || (pilotAvg != null && pilotAvg >= 80)) styleId = 'pragmatic';
+  else if (second > ability + 8) styleId = 'enterprising';
+  else if (ability > second + 8) styleId = 'pragmatic';
+  else styleId = 'steady';
+  var st = _fdr2StyleById(styleId);
+  return {
+    id: st.id, name: st.name, desc: st.desc, basis: basis,
+    weeklyGain: _fdr2DelegatedWeeklyGain(st.id),
+    note: cand.name + '做事的路子偏「' + st.name + '」：' + st.desc + '（看的是' + basis.join('、') + '。）',
+  };
+}
+/* 大事清单：与董事会重大事项同一口径——收购、分红、股权变动
+ * 不论金额，大额投资满那条线（董事会那边改了线，这里跟着读）。 */
+function _fdr2MajorInvestLineYuan() {
+  try {
+    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS && typeof GV_PARAMS.majorInvestYuan === 'number') {
+      return GV_PARAMS.majorInvestYuan;
+    }
+  } catch (e) {}
+  return FDR2_PARAMS.succession.majorInvestYuan;
+}
+var FDR2_MAJOR_MATTERS = [
+  { kind: 'acquire', label: '收购', always: true },
+  { kind: 'dividend', label: '分红', always: true },
+  { kind: 'equity', label: '股权变动', always: true },
+  { kind: 'invest', label: '大额投资', always: false },
+];
+function _fdr2MajorMattersView(succ) {
+  var line = _fdr2MajorInvestLineYuan();
+  var on = !!(succ.backstage && succ.backstage.on && succ.appointment);
+  var who = succ.appointment ? succ.appointment.candidateName : '接班人';
+  return {
+    investLineYuan: line,
+    items: FDR2_MAJOR_MATTERS.map(function (m) {
+      return {
+        kind: m.kind, label: m.label, alwaysMajor: m.always,
+        lineYuan: m.always ? null : line,
+        note: m.always ? '不论金额，都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 算大事',
+      };
+    }),
+    note: on
+      ? '这些大事不由' + who + '代行，须你亲手拍板；日常事才由他代行。'
+      : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
+  };
+}
+/* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
+ * 退居二线时大事拦下明示须创始人亲手拍板，日常事放行代行。
+ * 董事会那道表决守卫只读并排核对，不在这里替它做决定。 */
+function fdr2BackstageMajorGate(kind, amountYuan) {
+  var def = null;
+  FDR2_MAJOR_MATTERS.forEach(function (m) { if (m.kind === kind) def = m; });
+  if (!def) {
+    return { ok: false, kind: kind || null, label: null, major: false, backstageOn: false,
+      canDelegate: false, founderMustDecide: false,
+      reason: '先说清是收购、分红、股权变动还是大额投资，才知道这件事算不算大事' };
+  }
+  var amount = (typeof amountYuan === 'number' && isFinite(amountYuan)) ? Math.round(amountYuan) : null;
+  var line = _fdr2MajorInvestLineYuan();
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var on = !!(succ.backstage && succ.backstage.on && succ.appointment && succ.appointment.status === '在任');
+  var who = succ.appointment ? succ.appointment.candidateName : '接班人';
+  var boardReason = null;
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate(kind, amount || 0);
+      if (g && g.reason) boardReason = g.reason;
+    }
+  } catch (e) {}
+  if (!def.always && amount == null) {
+    return { ok: false, kind: kind, label: def.label, amountYuan: null, major: false, backstageOn: on,
+      canDelegate: false, founderMustDecide: on, investLineYuan: line, boardReason: boardReason,
+      reason: '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
+  }
+  var major = def.always || amount >= line;
+  if (!on) {
+    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
+      canDelegate: false, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
+      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
+  }
+  if (major) {
+    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
+      canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
+      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
+        '，不由' + who + '代行，须你亲手拍板' };
+  }
+  return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
+    canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
+    reason: '这笔投资没到 ' + _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+}
+/* 任命者眼下还在不在名单里：培养名单、家里成员表、公司花名册
+ * 三处有一处对不上，就不能再让他占着这个职位。 */
+function _fdr2AppointmentPresence(life, succ) {
+  var appt = succ.appointment;
+  if (!appt) return { present: false, reason: '眼下没有正式任命' };
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return { present: false, reason: appt.candidateName + '已经不在接班人培养名单里' };
+  var live = _fdr2CandidateLive(life, cand);
+  if (live.gone) {
+    return { present: false, reason: appt.candidateName + '已经不在' +
+      (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里' };
+  }
+  return { present: true, candidate: cand, live: live };
+}
+/* 人离开名单的自动处置：撤销任命、退居二线随之关闭、预警一并
+ * 清掉，留档明示原因。不收文书费——人不是你赶走的，这笔账不
+ * 该你出；也不设再任命的间隔，职位空出来就该能重新挑人。 */
+function _fdr2AutoDisposeAppointment(v, day, reason) {
+  var succ = v.legacy.succession;
+  var gone = succ.appointment;
+  if (!gone) return null;
+  var wasBackstage = !!(succ.backstage && succ.backstage.on);
+  var lastAdvisorDay = succ.backstage ? succ.backstage.lastAdvisorDay : null;
+  succ.appointment = null;
+  succ.appointmentAlert = null;
+  succ.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
+  var note = reason + '，他的' + gone.roleName + '任命自动撤销，职位空出来了' +
+    (wasBackstage ? '；没人代行日常决策，你随之恢复亲政' : '') +
+    '。这一步不收文书费，也不设再任命的间隔——重新挑一位「可接班」的人就能再任命。';
+  _fdr2AppointmentHist(succ, day, '自动撤销', gone, 0, note);
+  _fdrLedger(v.st, day, 'succession', 0, note);
+  try { if (typeof histRecord === 'function') histRecord('组织', gone.candidateName + '的' + gone.roleName + '任命自动撤销', note, 0); } catch (e) {}
+  return { candidateId: gone.candidateId, name: gone.candidateName, roleName: gone.roleName,
+    wasStatus: gone.status, backstageOff: wasBackstage, feeYuan: 0, reason: reason, note: note };
+}
+/* 定级预警同步：任命者定级掉到「可接班」以下就预警留档（同档
+ * 不重复刷），回到门槛就解除留档；观察期满还没回到门槛，重新
+ * 摆到你面前待处置。任命本身不动——撤不撤由你处置。 */
+function _fdr2SyncAppointmentAlert(v, day) {
+  var succ = v.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) { succ.appointmentAlert = null; return null; }
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return null; // 人不在名单走自动处置，不在这里预警
+  var gradeLabel = cand.grade || '未定级';
+  var existing = succ.appointmentAlert;
+  if (cand.grade === '可接班') {
+    if (!existing) return null;
+    succ.appointmentAlert = null;
+    var clearNote = appt.candidateName + '的定级回到「可接班」了，先前的预警解除，' + appt.roleName + '任命照旧。';
+    _fdr2AppointmentHist(succ, day, '预警解除', appt, 0, clearNote);
+    _fdrLedger(v.st, day, 'succession', 0, clearNote);
+    return { cleared: true, candidateId: appt.candidateId, name: appt.candidateName, note: clearNote };
+  }
+  if (existing && existing.candidateId === appt.candidateId && existing.gradeAfter === gradeLabel) {
+    if (existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay) {
+      existing.status = '待处置';
+      existing.observeUntilDay = null;
+      existing.day = day;
+      existing.note = appt.candidateName + '的观察期满了，定级还是「' + gradeLabel + '」，没回到「可接班」。任命还留着，等你处置：再定一期观察，还是撤销任命。';
+      _fdr2AppointmentHist(succ, day, '观察期满', appt, 0, existing.note);
+      _fdrLedger(v.st, day, 'succession', 0, existing.note);
+      return existing;
+    }
+    return null; // 同一档已经预警过，不刷屏
+  }
+  var alert = {
+    day: day, candidateId: appt.candidateId, candidateName: appt.candidateName,
+    gradeBefore: existing && existing.candidateId === appt.candidateId ? existing.gradeAfter : '可接班',
+    gradeAfter: gradeLabel, status: '待处置', observeUntilDay: null,
+    note: appt.candidateName + '身上有' + appt.roleName + '的正式任命，眼下定级是「' + gradeLabel +
+      '」，够不上任命时的「可接班」门槛了。任命先留着不静默撤销，等你处置：定 ' +
+      FDR2_PARAMS.succession.alertObserveDays + ' 天观察期看他能不能回到门槛，还是撤销任命。',
+  };
+  succ.appointmentAlert = alert;
+  _fdr2AppointmentHist(succ, day, '定级预警', appt, 0, alert.note);
+  _fdrLedger(v.st, day, 'succession', 0, alert.note);
+  try { if (typeof histRecord === 'function') histRecord('组织', appt.candidateName + '定级降到「' + gradeLabel + '」，任命待处置', alert.note, 0); } catch (e) {}
+  return alert;
+}
+function _fdr2AlertSyncNeeded(peek, day) {
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) return false;
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return false;
+  var existing = succ.appointmentAlert;
+  if (cand.grade === '可接班') return !!existing;
+  var gradeLabel = cand.grade || '未定级';
+  if (!existing || existing.candidateId !== appt.candidateId || existing.gradeAfter !== gradeLabel) return true;
+  return existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay;
+}
+/* 退居二线期间每周代行一件日常事：路子决定先抓什么，做完留档
+ * 并长一点本事（封顶）。一次至多补记四周，久未打开不刷屏；
+ * 没退居二线、没人在任，一件都不代行。 */
+function _fdr2SettleDelegated(v, day) {
+  var succ = v.legacy.succession;
+  var appt = succ.appointment;
+  var out = [];
+  if (!appt || appt.status !== '在任' || !succ.backstage || !succ.backstage.on) return out;
+  var P = FDR2_PARAMS.succession;
+  var last = succ.backstage.lastDelegatedDay != null ? succ.backstage.lastDelegatedDay : succ.backstage.sinceDay;
+  if (last == null) last = day;
+  while (day - last >= P.delegatedEveryDays && out.length < P.delegatedCatchupMax) {
+    var dueDay = last + P.delegatedEveryDays;
+    var style = _fdr2SuccessorStyle(v.life, succ, appt);
+    var catalogue = style && style.id ? _fdr2StyleById(style.id).decisions : FDR2_DELEGATED_ROUTINE;
+    var decision = catalogue[_fdrHash('delegated:' + appt.candidateId + ':' + dueDay) % catalogue.length];
+    var gain = _fdr2DelegatedWeeklyGain(style ? style.id : null);
+    var cand = _fdr2FindCandidate(succ, appt.candidateId);
+    if (cand && cand.kind === 'child') {
+      var m = _fdr2FindMember(v.life, cand.refId);
+      if (m) m.ability = Math.min(100, Math.round((m.ability + gain) * 100) / 100);
+    } else if (cand && cand.kind === 'exec') {
+      try {
+        if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+          EMP.forEach(function (e) { if (e.id === cand.refId) e.ability = Math.min(98, Math.round(((e.ability || 0) + gain) * 100) / 100); });
+        }
+      } catch (e) {}
+    }
+    var entry = {
+      day: dueDay, candidateId: appt.candidateId, candidateName: appt.candidateName,
+      styleId: style ? style.id : null, styleName: style ? style.name : '暂无',
+      title: decision.title, detail: decision.detail,
+      impact: decision.impact + appt.candidateName + '亲自盯了一周，本事也长了一点。',
+      abilityGain: gain,
+    };
+    succ.backstageLog.push(entry);
+    out.push(entry);
+    last = dueDay;
+  }
+  if (out.length) {
+    succ.backstage.lastDelegatedDay = last;
+    if (succ.backstageLog.length > 30) succ.backstageLog.splice(0, succ.backstageLog.length - 30);
+  }
+  return out;
+}
+/* 打开传承页/动手前先把联动对齐：交接到期、离开名单、定级预警、
+ * 每周代行。什么都不用办时只读不落键，默认开局零变化。 */
+function fdr2LazySettleSuccessionLinkage() {
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) return null;
+  var today = _fdrDay();
+  var P = FDR2_PARAMS.succession;
+  var settleDue = appt.status === '交接中' && today >= appt.effectiveDay;
+  var presence = _fdr2AppointmentPresence(peek.life, succ);
+  var delegatedDue = false;
+  if (presence.present && succ.backstage && succ.backstage.on && (appt.status === '在任' || settleDue)) {
+    var last = succ.backstage.lastDelegatedDay != null ? succ.backstage.lastDelegatedDay : succ.backstage.sinceDay;
+    delegatedDue = last != null && today - last >= P.delegatedEveryDays;
+  }
+  if (!settleDue && presence.present && !_fdr2AlertSyncNeeded(peek, today) && !delegatedDue) return null;
+  var v = _fdr2Ensure();
+  var out = {};
+  var done = _fdr2SettleAppointment(v, today);
+  if (done) out.settled = done;
+  var now = _fdr2AppointmentPresence(v.life, v.legacy.succession);
+  if (!now.present) {
+    out.autoRevoked = _fdr2AutoDisposeAppointment(v, today, now.reason);
+  } else {
+    var alertChange = _fdr2SyncAppointmentAlert(v, today);
+    if (alertChange) out.alert = alertChange;
+    var delegated = _fdr2SettleDelegated(v, today);
+    if (delegated.length) out.delegated = delegated;
+  }
+  _fdrEmit();
+  return out;
+}
+/* 定级预警的处置：定观察期（不收费，看他能不能回到门槛）或
+ * 撤销任命（走既有撤销，文书费与间隔照旧）。 */
+function fdr2ResolveAppointmentAlert(choice) {
+  fdr2LazySettleSuccessionLinkage();
+  var peek = _fdr2Peek();
+  var alert = peek.legacy.succession.appointmentAlert;
+  if (!alert) return { ok: false, reason: '眼下没有待处置的定级预警' };
+  if (choice === 'revoke') {
+    var r = fdr2RevokeSuccessorAppointment();
+    if (r.ok) r.alertResolved = 'revoke';
+    return r;
+  }
+  if (choice !== 'observe') {
+    return { ok: false, reason: '处置要在定观察期和撤销任命里选一个' };
+  }
+  if (alert.status === '观察期') {
+    return { ok: false, reason: alert.candidateName + '已经在观察期里了，到 ' + alert.observeUntilDay + ' 天那天再看定级回没回到「可接班」' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var live = v.legacy.succession.appointmentAlert;
+  var appt = v.legacy.succession.appointment;
+  live.status = '观察期';
+  live.observeUntilDay = today + FDR2_PARAMS.succession.alertObserveDays;
+  live.note = alert.candidateName + '定级「' + alert.gradeAfter + '」的预警先定 ' +
+    FDR2_PARAMS.succession.alertObserveDays + ' 天观察期：任命留着，' + live.observeUntilDay +
+    ' 天那天再看定级回没回到「可接班」，回不来再处置。';
+  _fdr2AppointmentHist(v.legacy.succession, today, '定观察期', appt, 0, live.note);
+  _fdrLedger(v.st, today, 'succession', 0, live.note);
+  _fdrEmit();
+  return { ok: true, choice: 'observe', candidateId: alert.candidateId, name: alert.candidateName,
+    gradeAfter: alert.gradeAfter, observeUntilDay: live.observeUntilDay, feeYuan: 0,
+    note: alert.candidateName + '先观察 ' + FDR2_PARAMS.succession.alertObserveDays + ' 天，任命留着' };
+}
+/* 创始人顾问会议：退居二线后接班人请你以顾问身份把关。真花
+ * 个人钱、真耗精力、隔 30 天才能再开；谈什么看眼下真实的事——
+ * 有预警先谈预警，有代行留档就着最近一件谈，都没有就谈交接
+ * 至今的局面，不编数字。 */
+function fdr2HoldAdvisorMeeting() {
+  fdr2LazySettleSuccessionLinkage();
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt || appt.status !== '在任' || !succ.backstage || !succ.backstage.on) {
+    return { ok: false, reason: '你还在亲政，日常事都过你的手，用不着顾问会议——退居二线后，' +
+      (appt ? appt.candidateName : '接班人') + '拿不准的事再请你以顾问身份把关' };
+  }
+  var P = FDR2_PARAMS.succession;
+  var today = _fdrDay();
+  var lastDay = succ.backstage.lastAdvisorDay;
+  if (lastDay != null && today - lastDay < P.advisorCooldownDays) {
+    return { ok: false, reason: '上次顾问会议才过去 ' + (today - lastDay) + ' 天，隔 ' + P.advisorCooldownDays +
+      ' 天再开——你退居二线是养身子的，天天开会和亲政没两样' };
+  }
+  var short = _fdr2RefuseIfShort(_fdrC(P.advisorFeeYuan), '开一次顾问会议（场地与记录）');
+  if (short) return short;
+  var style = _fdr2SuccessorStyle(peek.life, succ, appt);
+  var topic;
+  if (succ.appointmentAlert) {
+    topic = '先谈他的定级：眼下「' + succ.appointmentAlert.gradeAfter + '」，够不上「可接班」门槛，' +
+      (succ.appointmentAlert.status === '观察期'
+        ? '观察期到 ' + succ.appointmentAlert.observeUntilDay + ' 天那天，回来之前要拿实事说话'
+        : '预警还等着处置，观察还是撤销，你当面把话说清');
+  } else if (succ.backstageLog.length) {
+    var latest = succ.backstageLog[succ.backstageLog.length - 1];
+    topic = '就着他最近代行的「' + latest.title + '」谈：' + latest.impact +
+      '你提醒他' + (style && style.id === 'enterprising' ? '试新东西可以，放大之前先看试出来的结果'
+        : style && style.id === 'steady' ? '账守得住是好事，也别把机会都守没了'
+        : style && style.id === 'pragmatic' ? '一线盯得紧是好事，大方向也要抬头看'
+        : '日常事自己拿主意，大事再来找你');
+  } else {
+    var cand = _fdr2FindCandidate(succ, appt.candidateId);
+    topic = '谈交接至今的局面：他定级「' + ((cand && cand.grade) || '未定级') + '」，你退居二线 ' +
+      Math.max(0, today - (succ.backstage.sinceDay || today)) + ' 天了，日常事由他代行，大事须你亲手拍板，这条线当面再说清一遍';
+  }
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(P.advisorFeeYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.life.energy = Math.max(0, Math.round(v.life.energy) - P.advisorEnergyCost);
+  v.legacy.succession.backstage.lastAdvisorDay = today;
+  var note = appt.candidateName + '请你以顾问身份把关，开了一次顾问会议：' + topic +
+    '。场地与记录费 ' + _fdrMoneyTxt(P.advisorFeeYuan) + ' 从个人账户出，公司账上不动；你也耗了些精力，散会后歇着。';
+  v.legacy.succession.advisorLog.push({
+    day: today, feeYuan: P.advisorFeeYuan, candidateId: appt.candidateId,
+    candidateName: appt.candidateName, note: note,
+  });
+  if (v.legacy.succession.advisorLog.length > 30) {
+    v.legacy.succession.advisorLog.splice(0, v.legacy.succession.advisorLog.length - 30);
+  }
+  _fdrLedger(v.st, today, 'succession', -_fdrC(P.advisorFeeYuan), note);
+  try { if (typeof histRecord === 'function') histRecord('组织', '创始人顾问会议', note, -P.advisorFeeYuan); } catch (e) {}
+  _fdrEmit();
+  return { ok: true, feeYuan: P.advisorFeeYuan, energyCost: P.advisorEnergyCost,
+    nextDay: today + P.advisorCooldownDays, candidateId: appt.candidateId, name: appt.candidateName, note: note };
+}
 function _fdr2AppointmentHist(succ, day, action, appt, feeYuan, note) {
   succ.appointmentHist.push({
     day: day, action: action,
@@ -3506,7 +4073,7 @@ function fdr2LazySettleAppointment() {
   return done;
 }
 function fdr2AppointSuccessor(candidateId, roleId) {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage(); // 先任命者离开名单的，先自动处置再谈新任命
   var role = _fdr2InList(FDR2_PARAMS.succession.appointmentRoles, roleId);
   if (!role) return { ok: false, reason: '任命的职位要在副董事长和联席 CEO 里选一个' };
   var peek = _fdr2Peek();
@@ -3546,6 +4113,7 @@ function fdr2AppointSuccessor(candidateId, roleId) {
     ceremonyFeeYuan: fee, ceremonyDays: role.ceremonyDays,
   };
   v.legacy.succession.appointment = appt;
+  v.legacy.succession.appointmentAlert = null; // 新任命从干净的账开始
   var note = '任命' + cand.name + '出任' + role.name + '，权力交接仪式开始：文书、公告、向各中心交代清楚要 ' + role.ceremonyDays + ' 天，仪式费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动。期满那天正式在任。';
   _fdr2AppointmentHist(v.legacy.succession, today, '任命', appt, fee, note);
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), note);
@@ -3554,7 +4122,7 @@ function fdr2AppointSuccessor(candidateId, roleId) {
   return { ok: true, candidateId: cand.id, name: cand.name, roleId: role.id, roleName: role.name, status: '交接中', appointedDay: today, effectiveDay: appt.effectiveDay, ceremonyDays: role.ceremonyDays, feeYuan: fee, note: cand.name + '出任' + role.name + '的交接开始了，' + role.ceremonyDays + ' 天后正式在任' };
 }
 function fdr2RevokeSuccessorAppointment() {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage();
   var peek = _fdr2Peek();
   var appt = peek.legacy.succession.appointment;
   if (!appt) return { ok: false, reason: '眼下没有正式任命，无从撤销' };
@@ -3566,8 +4134,10 @@ function fdr2RevokeSuccessorAppointment() {
   if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
   var gone = v.legacy.succession.appointment;
   var wasBackstage = !!(v.legacy.succession.backstage && v.legacy.succession.backstage.on);
+  var lastAdvisorDay = v.legacy.succession.backstage ? v.legacy.succession.backstage.lastAdvisorDay : null;
   v.legacy.succession.appointment = null;
-  v.legacy.succession.backstage = { on: false, sinceDay: null };
+  v.legacy.succession.appointmentAlert = null; // 任命撤销，预警一并了结
+  v.legacy.succession.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   v.legacy.succession.lastRevokeDay = today;
   var note = '撤销了' + gone.candidateName + '的' + gone.roleName + '任命' + (gone.status === '交接中' ? '（交接还没办完就叫停）' : '') +
     '，文书与公告费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，已花的交接仪式费不退' +
@@ -3579,7 +4149,7 @@ function fdr2RevokeSuccessorAppointment() {
   return { ok: true, candidateId: gone.candidateId, name: gone.candidateName, roleName: gone.roleName, wasStatus: gone.status, feeYuan: fee, backstageOff: wasBackstage, nextAppointDay: today + FDR2_PARAMS.succession.reappointCooldownDays, note: gone.candidateName + '的' + gone.roleName + '任命撤销了' + (wasBackstage ? '，你恢复亲政' : '') };
 }
 function fdr2SetFounderBackstage(on) {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage();
   on = !!on;
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
@@ -3593,7 +4163,10 @@ function fdr2SetFounderBackstage(on) {
   var today = _fdrDay();
   var v = _fdr2Ensure();
   var appt = v.legacy.succession.appointment;
-  v.legacy.succession.backstage = on ? { on: true, sinceDay: today } : { on: false, sinceDay: null };
+  var lastAdvisorDay = v.legacy.succession.backstage ? v.legacy.succession.backstage.lastAdvisorDay : null;
+  v.legacy.succession.backstage = on
+    ? { on: true, sinceDay: today, lastDelegatedDay: today, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null }
+    : { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   var note = on
     ? '你退居二线了：日常决策由' + appt.candidateName + '（' + appt.roleName + '）代行，你只看大事；歇得着了，精力回落底线抬到 ' + FDR2_PARAMS.succession.backstageEnergyFloor + '（平常 ' + FDR2_PARAMS.energyFloor + '），身子慢慢养回来。'
     : '你恢复亲政了：日常决策重新过你的手' + (appt ? '，' + appt.candidateName + '仍是' + appt.roleName + '，大事小事一起商量' : '') + '；精力忙起来会照常往下掉。';
@@ -3721,13 +4294,51 @@ function fdr2SuccessionHTML() {
       ? '正在办出任' + _fdr2SuccEsc(ap.roleName) + '的权力交接，还有 ' + ap.daysLeft + ' 天正式在任。仪式费 ' + _fdrMoneyTxt(ap.ceremonyFeeYuan) + ' 已从个人账户出。'
       : '已经正式出任' + _fdr2SuccEsc(ap.roleName) + '，各中心先向他汇报，大事再到你这里。') + '</div>' +
       '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.note) + '</div>' +
+      (o.successorStyle
+        ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '做事的路子：' + _fdr2SuccEsc(o.successorStyle.name) +
+          (o.successorStyle.desc ? '。' + _fdr2SuccEsc(o.successorStyle.desc) : '。') +
+          (o.successorStyle.basis && o.successorStyle.basis.length
+            ? '看的是' + _fdr2SuccEsc(o.successorStyle.basis.join('、')) + '。'
+            : _fdr2SuccEsc(o.successorStyle.note || '')) + '</div>'
+        : '') +
+      (o.appointmentAlert
+        ? '<div class="cpNote">' + _fdr2SuccEsc(o.appointmentAlert.note) + '</div>' +
+          (o.appointmentAlert.status === '待处置'
+            ? '<div style="margin-top:8px"><button class="actBtn blue" data-fdr-act="succ-alert-observe">定 ' +
+              o.appointmentAlert.observeDays + ' 天观察期</button> ' +
+              '<button class="actBtn" data-fdr-act="succ-alert-revoke">撤销任命 · 文书费 ' +
+              _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>'
+            : '<div class="cpNote">观察期到 ' + o.appointmentAlert.observeUntilDay + ' 天那天，定级回不到「可接班」再处置。</div>')
+        : '') +
+      '<div class="cpNote">须你亲手拍板的大事：</div>' +
+      o.majorMatters.items.map(function (m) {
+        return '<div class="kvR"><span>' + _fdr2SuccEsc(m.label) + '</span><span>' + _fdr2SuccEsc(m.note) + '，须你亲手拍板</span></div>';
+      }).join('') +
+      '<div class="cpNote">' + _fdr2SuccEsc(o.majorMatters.note) + '</div>' +
+      (o.backstageLog.length
+        ? o.backstageLog.slice().reverse().map(function (e) {
+            return '<div class="cpNote">' + _fdr2SuccEsc(e.candidateName) + '代行：' + _fdr2SuccEsc(e.title) +
+              '。' + _fdr2SuccEsc(e.detail) + _fdr2SuccEsc(e.impact) + '</div>';
+          }).join('')
+        : (o.backstage.on
+          ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '代行的日常事会逐件留在这里，一周一件。</div>' : '')) +
+      (o.advisor.log.length
+        ? o.advisor.log.slice().reverse().map(function (e) {
+            return '<div class="cpNote">顾问会议：' + _fdr2SuccEsc(e.note) + '</div>';
+          }).join('')
+        : '') +
       '<div style="margin-top:8px">' +
       (ap.status === '在任'
         ? (o.backstage.on
-          ? '<button class="actBtn blue" data-fdr-act="succ-backstage-off">恢复亲政</button> '
+          ? '<button class="actBtn blue" data-fdr-act="succ-backstage-off">恢复亲政</button> ' +
+            (o.advisor.canHold
+              ? '<button class="actBtn" data-fdr-act="succ-advisor-meeting">请你以顾问身份把关 · ' + _fdrMoneyTxt(o.advisor.feeYuan) + '</button> '
+              : '')
           : '<button class="actBtn blue" data-fdr-act="succ-backstage-on">退居二线</button> ')
         : '') +
       '<button class="actBtn" data-fdr-act="succ-revoke-appointment">撤销任命 · 文书费 ' + _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>' +
+      (o.backstage.on && !o.advisor.canHold && o.advisor.nextDay != null
+        ? '<div class="cpNote">顾问会议隔 ' + o.advisor.cooldownDays + ' 天开一次，下一回 ' + o.advisor.nextDay + ' 天那天之后。</div>' : '') +
       '<div class="cpNote">撤销后已花的交接仪式费不退，隔 90 天才能再任命；退居二线时撤销，你随之恢复亲政。</div>';
   } else {
     var ready = o.candidates.filter(function (c) { return c.grade === '可接班' && !c.gone; });
@@ -3777,6 +4388,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrFamilyOfficeOverview) GAME.sel.fdrFamilyOfficeOverview = fdr2FamilyOfficeOverview;
     if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
+    if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -3823,6 +4435,8 @@ function fdr2Install() {
       if (!m.appointSuccessor) m.appointSuccessor = function (candidateId, roleId) { return fdr2AppointSuccessor(candidateId, roleId); };
       if (!m.revokeSuccessorAppointment) m.revokeSuccessorAppointment = function () { return fdr2RevokeSuccessorAppointment(); };
       if (!m.setFounderBackstage) m.setFounderBackstage = function (on) { return fdr2SetFounderBackstage(on); };
+      if (!m.resolveSuccessorAppointmentAlert) m.resolveSuccessorAppointmentAlert = function (choice) { return fdr2ResolveAppointmentAlert(choice); };
+      if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
     }
     return true;
   } catch (e) { return false; }

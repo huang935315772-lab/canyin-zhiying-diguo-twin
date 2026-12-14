@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.63）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.64）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -10357,6 +10357,21 @@ try {
  *     把信誉提前缓回来，先还清再说；信誉回到平常后入口
  *     关闭并明示无需再做。现金不够、冷却没到整笔拒绝、
  *     零副作用；没做过活动的店不落新键。
+ * 15) 海外信誉活动效果追踪（v2.64）：每回活动逐笔记下
+ *     花了多少、实际提前多少天、动手时信誉在哪一档，并按
+ *     每一轮恢复留一本小账；恢复走完后店卡上回头看这回
+ *     一共花了多少、提前了多少天、恢复那段日子来客平均
+ *     约少几成、要是不做活动按原日子慢慢缓又会少几成，
+ *     只看不动钱，早先没记下当时档位的标暂无不编数。
+ *     另给每家店记一个本地口碑长期分（中性 50 分）：做
+ *     活动涨分，欠账拖久了还清或谈妥展期时按当时档位跌
+ *     分，恢复期里再欠新账也跌分，久不维护慢慢回落到
+ *     中性。长期分与恢复档位分开记：信誉还在收紧或慢慢
+ *     缓时来客只按档位算、不叠加，回到平常后长期分才小
+ *     幅影响来客（封顶约多/少 3%），合并出口
+ *     overseasStoreGuestFactor 一处算清，逐日结算只乘这
+ *     一个。没做过活动的店长期分恒为中性、来客零变化，
+ *     不落新键；旧档早先的活动不回头补分。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -10493,7 +10508,23 @@ var OVERSEAS_DEBT_PARAMS = {
       advanceDays: 3, cooldownDays: 7,
       desc: '请老客人试吃、给街坊发些小礼，慢慢把口碑捡回来。' }
   ],
-  reputationBoostRecordCap: 30         // 每家店留多少笔加速恢复记录
+  reputationBoostRecordCap: 30,        // 每家店留多少笔加速恢复记录
+  reputationEpisodeCap: 12,            // 每家店留多少轮恢复的小账（复盘用）
+  /* 本地口碑长期分（v2.64）：中性 50 分，没做过活动的店
+   * 恒中性、来客零变化。做活动涨分（公益涨得最多），欠账
+   * 拖进档位后还清/谈妥展期时按档位跌分，恢复期再欠新账
+   * 跌 relapseDrop 分；久不维护每 decayDaysPerPoint 天往
+   * 中性回落 1 分。信誉回到平常后才影响来客：每高/低中性
+   * 1 分来客约多/少 guestDeltaPerPoint，封顶 guestDeltaCap；
+   * 还在收紧或慢慢缓时不叠加，来客只按档位算。 */
+  standing: {
+    neutralScore: 50, minScore: 0, maxScore: 100,
+    gainByKind: { charity: 10, quality: 7, community: 5 },
+    debtDropPerBand: 4, relapseDrop: 4,
+    decayDaysPerPoint: 30,
+    guestDeltaPerPoint: 0.001, guestDeltaCap: 0.03,
+    historyCap: 30
+  }
 };
 
 function _ovState() {
@@ -11010,10 +11041,77 @@ function _ovHeal(o) {
               _ovNum(e.day) != null && _ovNum(e.amountCny) != null &&
               e.amountCny > 0;
           }).map(function (e) {
+            /* v2.64 起逐笔多记动手时档位与恢复日子，复盘照着
+             * 算；旧记录没记的留 null，界面标暂无不编数。 */
+            var _band = function (v) {
+              return _ovNum(v) == null ? null
+                : Math.max(0, Math.min(3, Math.floor(v)));
+            };
+            var _dayOrNull = function (v) {
+              return _ovNum(v) == null ? null : Math.floor(v);
+            };
             return { day: Math.floor(e.day), kind: e.kind,
               amountCny: Math.round(e.amountCny),
-              advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)) };
+              advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)),
+              bandBefore: _band(e.bandBefore), bandAfter: _band(e.bandAfter),
+              recoveryDaysRemainingBefore:
+                _dayOrNull(e.recoveryDaysRemainingBefore),
+              recoveryFullDayBefore: _dayOrNull(e.recoveryFullDayBefore),
+              recoveryFullDayAfter: _dayOrNull(e.recoveryFullDayAfter),
+              standingScoreAfter: _ovNum(e.standingScoreAfter) == null ? null
+                : Math.max(0, Math.min(100, Math.round(e.standingScoreAfter))) };
           }).slice(-OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap);
+        /* 每一轮恢复的小账（v2.64 复盘）：旧档没有就是没记过，
+         * 不拿逐笔记录反推一轮的起止；残缺的整轮丢掉。 */
+        var _bEpisodes = (Array.isArray(_bst.episodes) ? _bst.episodes : [])
+          .filter(function (e) {
+            return e && typeof e === 'object' && !Array.isArray(e) &&
+              _ovNum(e.startDay) != null && _ovNum(e.fromBand) != null &&
+              e.fromBand >= 1 && _ovNum(e.currentFullDay) != null;
+          }).map(function (e) {
+            var _eBoosts = (Array.isArray(e.boosts) ? e.boosts : [])
+              .filter(function (b) {
+                return b && typeof b === 'object' && _knownBoost[b.kind] &&
+                  _ovNum(b.day) != null && _ovNum(b.amountCny) != null &&
+                  b.amountCny > 0;
+              }).map(function (b) {
+                return { day: Math.floor(b.day), kind: b.kind,
+                  amountCny: Math.round(b.amountCny),
+                  advanceDays: Math.max(0,
+                    Math.floor(_ovNum(b.advanceDays) || 0)),
+                  bandBefore: _ovNum(b.bandBefore) == null ? null
+                    : Math.max(0, Math.min(3, Math.floor(b.bandBefore))),
+                  bandAfter: _ovNum(b.bandAfter) == null ? null
+                    : Math.max(0, Math.min(3, Math.floor(b.bandAfter))) };
+              });
+            return { id: typeof e.id === 'string' && e.id ? e.id
+                : 'ep-' + Math.floor(e.startDay) + '-' +
+                  Math.min(3, Math.floor(e.fromBand)),
+              startDay: Math.floor(e.startDay),
+              fromBand: Math.min(3, Math.floor(e.fromBand)),
+              reason: e.reason === 'extension' ? 'extension' : 'cleared',
+              snapshotKnown: !!e.snapshotKnown &&
+                _ovNum(e.originalFullDay) != null,
+              originalFullDay: _ovNum(e.originalFullDay) == null ? null
+                : Math.floor(e.originalFullDay),
+              currentFullDay: Math.floor(e.currentFullDay),
+              totalCny: _ovNum(e.totalCny) == null || e.totalCny < 0
+                ? _eBoosts.reduce(function (a, b) {
+                    return a + b.amountCny; }, 0)
+                : Math.round(e.totalCny),
+              advancedDays: _ovNum(e.advancedDays) == null ||
+                  e.advancedDays < 0
+                ? _eBoosts.reduce(function (a, b) {
+                    return a + b.advanceDays; }, 0)
+                : Math.floor(e.advancedDays),
+              boostCount: _ovNum(e.boostCount) == null || e.boostCount < 0
+                ? _eBoosts.length : Math.floor(e.boostCount),
+              completedDay: _ovNum(e.completedDay) == null ? null
+                : Math.floor(e.completedDay),
+              interruptedDay: _ovNum(e.interruptedDay) == null ? null
+                : Math.floor(e.interruptedDay),
+              boosts: _eBoosts };
+          }).slice(-OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
         var _bLast = {};
         if (_bst.lastDayByKind && typeof _bst.lastDayByKind === 'object' &&
             !Array.isArray(_bst.lastDayByKind)) {
@@ -11040,7 +11138,43 @@ function _ovHeal(o) {
           totalCny: Math.round(_bTotal),
           count: Math.floor(_bCount),
           lastDayByKind: _bLast,
-          records: _bRecords
+          records: _bRecords,
+          episodes: _bEpisodes
+        };
+      }
+    }
+    /* 本地口碑长期分（v2.64）：只在真做过活动后才落这个键
+     * （localStanding：眼下分数、记分的日子与涨跌来历），
+     * 没做过的店不补键、恒中性；旧档早先的活动不回头补分。
+     * 残缺的整笔丢掉回到中性，不猜分数。久不维护的回落
+     * 只读现算，这里不按眼下日子改分，免得补算旧账串档。 */
+    if (st2.localStanding != null) {
+      var _ls = st2.localStanding;
+      var _sp = OVERSEAS_DEBT_PARAMS.standing;
+      if (!_ls || typeof _ls !== 'object' || Array.isArray(_ls) ||
+          _ovNum(_ls.score) == null || _ovNum(_ls.updatedDay) == null) {
+        delete st2.localStanding;
+      } else {
+        var _knownStandingKind = { debt: true, relapse: true };
+        OVERSEAS_DEBT_PARAMS.reputationBoosts.forEach(function (b) {
+          _knownStandingKind[b.id] = true;
+        });
+        st2.localStanding = {
+          score: Math.max(_sp.minScore,
+            Math.min(_sp.maxScore, Math.round(_ls.score))),
+          updatedDay: Math.floor(_ls.updatedDay),
+          history: (Array.isArray(_ls.history) ? _ls.history : [])
+            .filter(function (e) {
+              return e && typeof e === 'object' &&
+                _knownStandingKind[e.kind] && _ovNum(e.day) != null &&
+                _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+            }).map(function (e) {
+              return { day: Math.floor(e.day), kind: e.kind,
+                label: typeof e.label === 'string' ? e.label : '',
+                delta: Math.round(e.delta),
+                scoreAfter: Math.max(_sp.minScore,
+                  Math.min(_sp.maxScore, Math.round(e.scoreAfter))) };
+            }).slice(-_sp.historyCap)
         };
       }
     }
@@ -11832,7 +11966,8 @@ function _ovReputationBoostKind(kind) {
 function _ovReputationBoostState(store) {
   var b = store && store.debtReputationBoosts;
   if (!b || typeof b !== 'object' || Array.isArray(b)) {
-    return { totalCny: 0, count: 0, lastDayByKind: {}, records: [] };
+    return { totalCny: 0, count: 0, lastDayByKind: {}, records: [],
+      episodes: [] };
   }
   var last = {};
   if (b.lastDayByKind && typeof b.lastDayByKind === 'object' &&
@@ -11848,9 +11983,67 @@ function _ovReputationBoostState(store) {
       return e && typeof e === 'object' && _ovReputationBoostKind(e.kind) &&
         _ovNum(e.day) != null && _ovNum(e.amountCny) != null && e.amountCny > 0;
     }).map(function (e) {
+      var band = function (v) {
+        return _ovNum(v) == null ? null
+          : Math.max(0, Math.min(3, Math.floor(v)));
+      };
+      var dayOrNull = function (v) {
+        return _ovNum(v) == null ? null : Math.floor(v);
+      };
       return { day: Math.floor(e.day), kind: e.kind,
         amountCny: Math.round(e.amountCny),
-        advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)) };
+        advanceDays: Math.max(0, Math.floor(_ovNum(e.advanceDays) || 0)),
+        bandBefore: band(e.bandBefore), bandAfter: band(e.bandAfter),
+        recoveryDaysRemainingBefore: dayOrNull(e.recoveryDaysRemainingBefore),
+        recoveryFullDayBefore: dayOrNull(e.recoveryFullDayBefore),
+        recoveryFullDayAfter: dayOrNull(e.recoveryFullDayAfter),
+        standingScoreAfter: _ovNum(e.standingScoreAfter) == null ? null
+          : Math.max(0, Math.min(100, Math.round(e.standingScoreAfter))) };
+    });
+  var episodes = (Array.isArray(b.episodes) ? b.episodes : [])
+    .filter(function (e) {
+      return e && typeof e === 'object' && !Array.isArray(e) &&
+        _ovNum(e.startDay) != null && _ovNum(e.fromBand) != null &&
+        e.fromBand >= 1 && _ovNum(e.currentFullDay) != null;
+    }).map(function (e) {
+      var boosts = (Array.isArray(e.boosts) ? e.boosts : [])
+        .filter(function (x) {
+          return x && typeof x === 'object' &&
+            _ovReputationBoostKind(x.kind) && _ovNum(x.day) != null &&
+            _ovNum(x.amountCny) != null && x.amountCny > 0;
+        }).map(function (x) {
+          return { day: Math.floor(x.day), kind: x.kind,
+            amountCny: Math.round(x.amountCny),
+            advanceDays: Math.max(0, Math.floor(_ovNum(x.advanceDays) || 0)),
+            bandBefore: _ovNum(x.bandBefore) == null ? null
+              : Math.max(0, Math.min(3, Math.floor(x.bandBefore))),
+            bandAfter: _ovNum(x.bandAfter) == null ? null
+              : Math.max(0, Math.min(3, Math.floor(x.bandAfter))) };
+        });
+      return { id: typeof e.id === 'string' && e.id ? e.id
+          : 'ep-' + Math.floor(e.startDay) + '-' +
+            Math.min(3, Math.floor(e.fromBand)),
+        startDay: Math.floor(e.startDay),
+        fromBand: Math.min(3, Math.floor(e.fromBand)),
+        reason: e.reason === 'extension' ? 'extension' : 'cleared',
+        snapshotKnown: !!e.snapshotKnown &&
+          _ovNum(e.originalFullDay) != null,
+        originalFullDay: _ovNum(e.originalFullDay) == null ? null
+          : Math.floor(e.originalFullDay),
+        currentFullDay: Math.floor(e.currentFullDay),
+        totalCny: _ovNum(e.totalCny) == null || e.totalCny < 0
+          ? boosts.reduce(function (a, x) { return a + x.amountCny; }, 0)
+          : Math.round(e.totalCny),
+        advancedDays: _ovNum(e.advancedDays) == null || e.advancedDays < 0
+          ? boosts.reduce(function (a, x) { return a + x.advanceDays; }, 0)
+          : Math.floor(e.advancedDays),
+        boostCount: _ovNum(e.boostCount) == null || e.boostCount < 0
+          ? boosts.length : Math.floor(e.boostCount),
+        completedDay: _ovNum(e.completedDay) == null ? null
+          : Math.floor(e.completedDay),
+        interruptedDay: _ovNum(e.interruptedDay) == null ? null
+          : Math.floor(e.interruptedDay),
+        boosts: boosts };
     });
   records.forEach(function (e) {
     if (last[e.kind] == null || e.day > last[e.kind]) last[e.kind] = e.day;
@@ -11862,7 +12055,234 @@ function _ovReputationBoostState(store) {
   var count = _ovNum(b.count);
   if (count == null || count < 0) count = records.length;
   return { totalCny: Math.round(total), count: Math.floor(count),
-    lastDayByKind: last, records: records };
+    lastDayByKind: last, records: records, episodes: episodes };
+}
+/* ---- 本地口碑长期分（v2.64） ----
+ * 与恢复档位分开记：档位管欠账后这段日子收紧多少，长期分
+ * 管这家店在本地街坊供应商心里攒下的底子。没做过活动的
+ * 店不落键、恒中性 50 分、来客零变化；旧档早先做过的活动
+ * 不回头补分，从下回活动起记。久不维护慢慢回落到中性，
+ * 只读现算、不改存档里的分数与日子。 */
+function _ovStandingRaw(store) {
+  var s = store && store.localStanding;
+  if (!s || typeof s !== 'object' || Array.isArray(s) ||
+      _ovNum(s.score) == null || _ovNum(s.updatedDay) == null) return null;
+  return s;
+}
+function _ovStandingScoreAt(store, day) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var s = _ovStandingRaw(store);
+  if (!s) return p.neutralScore;
+  var score = Math.max(p.minScore, Math.min(p.maxScore, Math.round(s.score)));
+  var idleDays = Math.max(0, Math.floor(day) - Math.floor(s.updatedDay));
+  var drift = Math.floor(idleDays / p.decayDaysPerPoint);
+  if (score > p.neutralScore) score = Math.max(p.neutralScore, score - drift);
+  else if (score < p.neutralScore) {
+    score = Math.min(p.neutralScore, score + drift);
+  }
+  return score;
+}
+function _ovStandingGuestDelta(score) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var delta = (score - p.neutralScore) * p.guestDeltaPerPoint;
+  delta = Math.max(-p.guestDeltaCap, Math.min(p.guestDeltaCap, delta));
+  return Math.round(delta * 10000) / 10000;
+}
+/* 长期分眼下什么样、来历是什么。reputationBand 为眼下信誉
+ * 档位：还在收紧/慢慢缓时长期分先不叠加（免得同一回欠账
+ * 罚两遍、活动好处算两遍），回到平常后才小幅影响来客。 */
+function _ovStandingView(store, day, reputationBand) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var raw = _ovStandingRaw(store);
+  var score = _ovStandingScoreAt(store, at);
+  var history = raw && Array.isArray(raw.history) ? raw.history
+    .filter(function (e) {
+      return e && typeof e === 'object' && _ovNum(e.day) != null &&
+        _ovNum(e.delta) != null && _ovNum(e.scoreAfter) != null;
+    }).map(function (e) {
+      return { day: Math.floor(e.day), kind: e.kind || '',
+        label: typeof e.label === 'string' ? e.label : '',
+        delta: Math.round(e.delta),
+        scoreAfter: Math.max(p.minScore,
+          Math.min(p.maxScore, Math.round(e.scoreAfter))) };
+    }) : [];
+  var last = history.length ? history[history.length - 1] : null;
+  var deltaRaw = _ovStandingGuestDelta(score);
+  var band = Math.max(0, Math.min(3, Math.floor(reputationBand || 0)));
+  var applied = band > 0 ? 0 : deltaRaw;
+  var pct = Math.round(Math.abs(deltaRaw) * 1000) / 10;
+  var text;
+  if (!raw) {
+    text = '本地口碑分 ' + p.neutralScore + ' 分（中性）：还没做过' +
+      '本地公益、品控投入或本地口碑活动，来客不受影响。';
+  } else {
+    text = '本地口碑分 ' + score + ' 分（中性 ' + p.neutralScore + ' 分）' +
+      (last ? '，上回是第 ' + last.day + ' 天' + last.label +
+        (last.delta >= 0 ? '涨了 ' + last.delta : '跌了 ' + (-last.delta)) +
+        ' 分' : '') + '。' +
+      (band > 0
+        ? '眼下信誉还在收紧或慢慢缓，来客先按眼下档位算，长期分不叠加；' +
+          '回到平常后' + (deltaRaw > 0 ? '来客约多 ' + pct + '%'
+            : deltaRaw < 0 ? '来客约少 ' + pct + '%' : '来客不受影响') + '。'
+        : deltaRaw > 0 ? '街坊认这家店，来客约多 ' + pct + '%。'
+        : deltaRaw < 0 ? '本地人心里还有些疙瘩，来客约少 ' + pct + '%。'
+        : '眼下回到中性，来客不受影响。') +
+      '久不维护会慢慢回到中性。';
+  }
+  return { tracked: !!raw, score: score, neutralScore: p.neutralScore,
+    updatedDay: raw ? Math.floor(raw.updatedDay) : null,
+    guestDelta: applied, guestDeltaRaw: deltaRaw,
+    guestDeltaCap: p.guestDeltaCap,
+    history: history, lastEvent: last, text: text };
+}
+/* 涨跌一笔分（动手时才调用）：先按久不维护回落到这天，
+ * 再加减，封顶封底，来历逐笔记下。create 为真时没记过分
+ * 的店从中性起记（做活动时）；跌分只罚已经记了分的店，
+ * 没做过活动的店恒中性，不因欠账落键。 */
+function _ovStandingApply(store, day, delta, kind, label, create) {
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  var raw = _ovStandingRaw(store);
+  if (!raw && !create) return null;
+  var before = _ovStandingScoreAt(store, day);
+  var after = Math.max(p.minScore, Math.min(p.maxScore, before + delta));
+  var history = raw && Array.isArray(raw.history) ? raw.history.slice() : [];
+  history.push({ day: Math.floor(day), kind: kind, label: label,
+    delta: after - before, scoreAfter: after });
+  if (history.length > p.historyCap) {
+    history = history.slice(history.length - p.historyCap);
+  }
+  store.localStanding = { score: after, updatedDay: Math.floor(day),
+    history: history };
+  return { scoreBefore: before, scoreAfter: after, delta: after - before };
+}
+/* 欠账拖进档位后还清/谈妥展期：按当时档位跌一笔分，一轮
+ * 欠账只跌这一回（展期里还清不再跌，见 _ovRepayDebt）。 */
+function _ovStandingDebtDrop(store, day, band) {
+  if (!_ovStandingRaw(store) || !(band > 0)) return null;
+  var p = OVERSEAS_DEBT_PARAMS.standing;
+  return _ovStandingApply(store, day, -p.debtDropPerBand * band, 'debt',
+    '欠账拖久了，本地人心里记了一笔', false);
+}
+/* ---- 活动投入回报复盘（v2.64，只读不动钱） ----
+ * 按每一轮恢复的小账回头看：花了多少、提前了多少天；恢复
+ * 走完后，再对照要是不做活动按原日子慢慢缓，来客平均约
+ * 少几成、多等多少天。对照按记下的起始档位与逐回提前的
+ * 日子现算，不拿估算顶替；早先没记下当时档位的活动只报
+ * 花费与提前天数，对照标暂无。 */
+function _ovEpisodeStatus(ep, store, day) {
+  if (ep.interruptedDay != null) return 'interrupted';
+  if (ep.completedDay != null) return 'completed';
+  if (day >= ep.currentFullDay) return 'completed';
+  if (store && store.status === 'closed') return 'closed';
+  return 'recovering';
+}
+function _ovEpisodeComparison(ep, completedDay) {
+  if (!ep.snapshotKnown || ep.originalFullDay == null ||
+      completedDay == null) return null;
+  var per = OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+  var factors = OVERSEAS_DEBT_PARAMS.trafficFactors;
+  var bandAt = function (d, startDay) {
+    return Math.max(0, ep.fromBand -
+      Math.floor(Math.max(0, d - startDay) / per));
+  };
+  var counterDays = Math.max(0, ep.originalFullDay - ep.startDay);
+  var actualDays = Math.max(0, completedDay - ep.startDay);
+  var counterShort = 0, actualShort = 0, d, advanced;
+  for (d = ep.startDay; d < ep.originalFullDay; d++) {
+    counterShort += 1 - factors[bandAt(d, ep.startDay)];
+  }
+  for (d = ep.startDay; d < completedDay; d++) {
+    advanced = 0;
+    ep.boosts.forEach(function (b) {
+      if (b.day <= d) advanced += b.advanceDays;
+    });
+    actualShort += 1 - factors[bandAt(d, ep.startDay - advanced)];
+  }
+  var pct = function (short, days) {
+    return days > 0 ? Math.round(short / days * 1000) / 10 : 0;
+  };
+  return { actualDays: actualDays, counterfactualDays: counterDays,
+    actualShortfallPct: pct(actualShort, actualDays),
+    counterfactualShortfallPct: pct(counterShort, counterDays),
+    actualGuestDaysLost: Math.round(actualShort * 100) / 100,
+    counterfactualGuestDaysLost: Math.round(counterShort * 100) / 100,
+    savedGuestDays: Math.round((counterShort - actualShort) * 100) / 100 };
+}
+function _ovReputationReview(store, day) {
+  var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var state = _ovReputationBoostState(store);
+  var episodes = state.episodes.map(function (ep) {
+    var status = _ovEpisodeStatus(ep, store, at);
+    var completedDay = status === 'completed'
+      ? (ep.completedDay != null ? ep.completedDay : ep.currentFullDay)
+      : null;
+    var comparison = status === 'completed'
+      ? _ovEpisodeComparison(ep, completedDay) : null;
+    var text = '第 ' + ep.startDay + ' 天信誉开始慢慢缓（当时' +
+      _ovReputationLabel(ep.fromBand) + '），这轮赶信誉做了 ' +
+      ep.boostCount + ' 回、一共花了 ' + _ovMoney(ep.totalCny) +
+      '，完全恢复一共提前了 ' + ep.advancedDays + ' 天';
+    if (status === 'completed') {
+      text += '，第 ' + completedDay + ' 天已经完全回到平常。';
+      text += comparison
+        ? '恢复那段日子来客平均约少 ' + comparison.actualShortfallPct +
+          '%；要是不做活动、按原日子慢慢缓，要到第 ' +
+          ep.originalFullDay + ' 天才回到平常，来客平均约少 ' +
+          comparison.counterfactualShortfallPct + '%，相当于少丢了约 ' +
+          comparison.savedGuestDays + ' 天的平常来客。'
+        : '早先的记录没记下这一轮开始时的样子，来客对照暂无。';
+    } else if (status === 'interrupted') {
+      text += '；第 ' + ep.interruptedDay +
+        ' 天又欠上新账，这一轮恢复作罢，来客对照暂无。';
+    } else if (status === 'closed') {
+      text += '；这家店已经关了，这一轮没走完，来客对照暂无。';
+    } else {
+      text += '，眼下还没完全恢复，到第 ' + ep.currentFullDay +
+        ' 天回到平常后，再回头看这笔钱花得值不值。';
+    }
+    return { id: ep.id, startDay: ep.startDay, fromBand: ep.fromBand,
+      fromLabel: _ovReputationLabel(ep.fromBand), reason: ep.reason,
+      snapshotKnown: ep.snapshotKnown,
+      originalFullDay: ep.originalFullDay,
+      currentFullDay: ep.currentFullDay,
+      totalCny: ep.totalCny, advancedDays: ep.advancedDays,
+      boostCount: ep.boostCount, boosts: ep.boosts,
+      status: status, completedDay: completedDay,
+      interruptedDay: ep.interruptedDay,
+      comparison: comparison, text: text };
+  });
+  /* 没记进任何一轮小账的活动（早先的记录）：只报花费与
+   * 提前天数，当时档位与来客对照暂无，不反推。 */
+  var covered = {};
+  state.episodes.forEach(function (ep) {
+    ep.boosts.forEach(function (b) {
+      var k = b.day + '|' + b.kind + '|' + b.amountCny + '|' + b.advanceDays;
+      covered[k] = (covered[k] || 0) + 1;
+    });
+  });
+  var legacyRecords = state.records.filter(function (r) {
+    var k = r.day + '|' + r.kind + '|' + r.amountCny + '|' + r.advanceDays;
+    if (covered[k] > 0) { covered[k] -= 1; return false; }
+    return true;
+  });
+  var legacy = legacyRecords.length ? {
+    count: legacyRecords.length,
+    totalCny: legacyRecords.reduce(function (a, r) {
+      return a + r.amountCny; }, 0),
+    advancedDays: legacyRecords.reduce(function (a, r) {
+      return a + r.advanceDays; }, 0),
+    records: legacyRecords, comparison: null,
+    text: '早先赶信誉做过 ' + legacyRecords.length + ' 回、一共花了 ' +
+      _ovMoney(legacyRecords.reduce(function (a, r) {
+        return a + r.amountCny; }, 0)) + '，一共提前了 ' +
+      legacyRecords.reduce(function (a, r) {
+        return a + r.advanceDays; }, 0) +
+      ' 天；当时没记下信誉在哪一档，来客对照暂无。'
+  } : null;
+  return { episodes: episodes, legacy: legacy,
+    totalCny: state.totalCny, count: state.count,
+    latest: episodes.length ? episodes[episodes.length - 1] : null };
 }
 /* 三类事眼下能不能做、做了预计变成什么样。recovery 为
  * _ovDebtRecoveryView 的结果；只有欠账还清且信誉还在缓
@@ -11885,9 +12305,19 @@ function _ovReputationBoostOptions(store, day, debt, recovery) {
       : 0;
     var remainingAfter = recovering
       ? Math.max(0, recovery.daysRemaining - effective) : 0;
+    var standingGain = OVERSEAS_DEBT_PARAMS.standing.gainByKind[k.id] || 0;
+    var standingAfter = Math.max(
+      OVERSEAS_DEBT_PARAMS.standing.minScore,
+      Math.min(OVERSEAS_DEBT_PARAMS.standing.maxScore,
+        _ovStandingScoreAt(store, day) + standingGain));
     return { id: k.id, label: k.label, desc: k.desc,
       costCny: k.costCny, advanceDays: k.advanceDays,
       cooldownDays: k.cooldownDays,
+      standingGain: standingGain, standingScoreAfter: standingAfter,
+      guestFactorAfter: bandAfter > 0
+        ? OVERSEAS_DEBT_PARAMS.trafficFactors[bandAfter]
+        : Math.round((1 + _ovStandingGuestDelta(standingAfter)) * 10000) /
+          10000,
       lastDay: lastDay == null ? null : lastDay,
       nextAvailableDay: cooling ? nextAvailableDay : null,
       coolingDown: cooling,
@@ -11990,6 +12420,14 @@ function _ovDebtInfo(store, day) {
   }
   var feeInfo = _ovDebtNegotiationFeeInfo(store);
   var boosts = _ovReputationBoostOptions(store, at, debt, recovery);
+  /* 本地口碑长期分与合并来客（v2.64）：档位与长期分开记，
+   * 还在收紧/慢慢缓时来客只按档位（trafficFactor），长期分
+   * 不叠加；回到平常后长期分小幅影响来客。guestFactor 是
+   * 合并后的单一出口，逐日结算只乘它，别处再乘会双计。 */
+  var standing = _ovStandingView(store, at, reputationBand);
+  var guestFactor = Math.round((trafficFactor + standing.guestDelta) *
+    10000) / 10000;
+  var review = _ovReputationReview(store, at);
   return { debtCny: debt, sinceDay: sinceDay, ageDays: ageDays,
     band: band, bandLabel: debt > 0 ? bandLabels[band] : '没有欠账',
     buckets: buckets, agedCny: agedCny, legacyCny: legacyCny,
@@ -12027,6 +12465,16 @@ function _ovDebtInfo(store, day) {
     reputationBoostCount: boosts.count,
     reputationBoostOptions: boosts.options,
     reputationBoostRecords: boosts.records,
+    standingTracked: standing.tracked,
+    standingScore: standing.score,
+    standingNeutralScore: standing.neutralScore,
+    standingGuestDelta: standing.guestDelta,
+    standingGuestDeltaRaw: standing.guestDeltaRaw,
+    standingHistory: standing.history,
+    standingLastEvent: standing.lastEvent,
+    standingText: standing.text,
+    guestFactor: guestFactor,
+    reputationReview: review,
     reminder: reminder, pauseHint: pauseHint,
     records: store && Array.isArray(store.debtRecords) ? store.debtRecords.slice() : [] };
 }
@@ -12051,6 +12499,14 @@ function overseasStoreDebt(storeId, day) {
       recoveryActive: false, recoveryDaysRemaining: 0,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
+      standingTracked: false,
+      standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingGuestDelta: 0, standingGuestDeltaRaw: 0,
+      standingHistory: [], standingLastEvent: null, standingText: '',
+      guestFactor: 1,
+      reputationReview: { episodes: [], legacy: null, totalCny: 0,
+        count: 0, latest: null },
       reminder: '', notes: ['这家海外店的欠账暂无。'] };
   }
   var info = _ovDebtInfo(store, day);
@@ -12071,6 +12527,12 @@ function overseasStoreReputation(storeId, day) {
       recoveryDaysRemaining: 0, recoveryFullDay: null,
       reputationBoostEligible: false, reputationBoostTotalCny: 0,
       reputationBoostCount: 0, reputationBoostOptions: [],
+      standingTracked: false,
+      standingScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingNeutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      standingGuestDelta: 0, standingText: '', guestFactor: 1,
+      reputationReview: { episodes: [], legacy: null, totalCny: 0,
+        count: 0, latest: null },
       text: '', notes: ['这家海外店的本地信誉暂无。'] };
   }
   return { available: true, storeId: info.storeId, label: info.label,
@@ -12092,17 +12554,110 @@ function overseasStoreReputation(storeId, day) {
     reputationBoostTotalCny: info.reputationBoostTotalCny,
     reputationBoostCount: info.reputationBoostCount,
     reputationBoostOptions: info.reputationBoostOptions,
+    standingTracked: info.standingTracked,
+    standingScore: info.standingScore,
+    standingNeutralScore: info.standingNeutralScore,
+    standingGuestDelta: info.standingGuestDelta,
+    standingGuestDeltaRaw: info.standingGuestDeltaRaw,
+    standingHistory: info.standingHistory,
+    standingLastEvent: info.standingLastEvent,
+    standingText: info.standingText,
+    guestFactor: info.guestFactor,
+    reputationReview: info.reputationReview,
     text: info.recoveryActive ? info.recoveryText
       : (info.reputationBand > 0 ? info.reminder
         : '本地信誉回到平常，来客与当地采购差价不受影响。') };
+}
+/* 只读出口（v2.64）：这家店本地口碑长期分眼下多少分、来历
+ * 是什么、合并后来客还剩几成。不落键、不动现金；没做过
+ * 活动的店恒中性，查无此店标暂无。 */
+function overseasStoreStanding(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      tracked: false,
+      score: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      neutralScore: OVERSEAS_DEBT_PARAMS.standing.neutralScore,
+      guestDelta: 0, guestFactor: 1, history: [], lastEvent: null,
+      text: '', notes: ['这家海外店的本地口碑分暂无。'] };
+  }
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, tracked: info.standingTracked,
+    score: info.standingScore, neutralScore: info.standingNeutralScore,
+    reputationBand: info.reputationBand,
+    trafficFactor: info.trafficFactor,
+    guestDelta: info.standingGuestDelta,
+    guestDeltaRaw: info.standingGuestDeltaRaw,
+    guestFactor: info.guestFactor,
+    history: info.standingHistory, lastEvent: info.standingLastEvent,
+    text: info.standingText };
+}
+/* 合并来客单一出口（v2.64）：信誉档位与本地口碑长期分合
+ * 并后这家店来客还剩几成。还在收紧/慢慢缓时只按档位、
+ * 长期分不叠加，回到平常后长期分小幅增减（封顶约 3%）；
+ * 没做过活动恒为档位本身，平常时恒为 1。逐日结算只乘这
+ * 个出口，别处再乘 trafficFactor 会双计。只读不落键。 */
+function overseasStoreGuestFactor(storeId, day) {
+  var o = _ovPeek();
+  if (!o) return 1;
+  var store = _ovFindAnyStore(o, storeId);
+  if (!store) return 1;
+  return _ovDebtInfo(store, day).guestFactor;
+}
+/* 只读出口（v2.64）：赶信誉的活动一共花了多少、提前了多
+ * 少天，恢复走完的那几轮再对照不做活动会少几成来客。
+ * 只看不动钱、不落键；查无此店标暂无。 */
+function overseasStoreReputationReview(storeId, day) {
+  var info = overseasStoreDebt(storeId, day);
+  if (!info.available) {
+    return { available: false, storeId: storeId || null, label: null,
+      episodes: [], legacy: null, totalCny: 0, count: 0, latest: null,
+      notes: ['这家海外店赶信誉的记录暂无。'] };
+  }
+  var review = info.reputationReview;
+  return { available: true, storeId: info.storeId, label: info.label,
+    status: info.status, episodes: review.episodes,
+    legacy: review.legacy, totalCny: review.totalCny,
+    count: review.count, latest: review.latest };
 }
 function _ovAddDebt(store, amount, day, kind) {
   amount = Math.round(+amount || 0);
   if (amount <= 0) return 0;
   var at = _ovNum(day) != null ? Math.floor(day) : _ovDay();
   /* 恢复中又欠上新账：旧恢复作罢，往后按新欠账的账龄重新
-   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。 */
+   * 收紧，不跟旧档叠着算（罚息添在已有欠账上不算新欠）。
+   * 还没缓完就再欠的，本地口碑长期分跌一笔、这一轮恢复
+   * 的小账记作罢（v2.64）；已经缓完的日子再欠不算这一轮。 */
   if (!(Math.max(0, Math.round(_ovNum(store.debtCny) || 0)) > 0)) {
+    var _rec = store.debtReputationRecovery;
+    if (_rec && _ovNum(_rec.startDay) != null &&
+        _ovNum(_rec.fromBand) != null) {
+      var _fullDay = Math.floor(_rec.startDay) +
+        Math.min(3, Math.max(0, Math.floor(_rec.fromBand))) *
+        OVERSEAS_DEBT_PARAMS.recoveryDaysPerBand;
+      if (at < _fullDay) {
+        var _bst = store.debtReputationBoosts;
+        if (_bst && Array.isArray(_bst.episodes)) {
+          for (var _ei = _bst.episodes.length - 1; _ei >= 0; _ei--) {
+            var _ep = _bst.episodes[_ei];
+            if (_ep && _ep.completedDay == null &&
+                _ep.interruptedDay == null &&
+                _ep.currentFullDay === _fullDay &&
+                Math.floor(_ep.startDay) -
+                  Math.floor(_ovNum(_ep.advancedDays) || 0) ===
+                  Math.floor(_rec.startDay)) {
+              _ep.interruptedDay = at;
+              break;
+            }
+          }
+        }
+        if (_ovStandingRaw(store)) {
+          _ovStandingApply(store, at,
+            -OVERSEAS_DEBT_PARAMS.standing.relapseDrop, 'relapse',
+            '信誉还没缓完又欠上新账', false);
+        }
+      }
+    }
     delete store.debtReputationRecovery;
   }
   if (!Array.isArray(store.debtTranches)) store.debtTranches = [];
@@ -12158,6 +12713,9 @@ function _ovRepayDebt(store, amount, day) {
     } else if (infoBefore.band > 0) {
       store.debtReputationRecovery = { startDay: at,
         fromBand: infoBefore.band, reason: 'cleared' };
+      /* 欠账拖进档位才还清：本地口碑长期分按档位跌一笔
+       * （只罚记了分的店，没做过活动的恒中性）。 */
+      _ovStandingDebtDrop(store, at, infoBefore.band);
     } else {
       delete store.debtReputationRecovery;
     }
@@ -12301,6 +12859,9 @@ function overseasNegotiateDebtExtension(storeId) {
   if (info.band > 0) {
     store.debtReputationRecovery = { startDay: day,
       fromBand: info.band, reason: 'extension' };
+    /* 谈妥展期时按当时档位跌一笔长期分；展期里还清不再
+     * 跌第二回，一轮欠账只跌这一回。 */
+    _ovStandingDebtDrop(store, day, info.band);
   } else {
     delete store.debtReputationRecovery;
   }
@@ -12420,20 +12981,80 @@ function overseasBoostReputation(storeId, kind) {
     rec.startDay = Math.floor(rec.startDay) - effective;
   }
   var state = _ovReputationBoostState(store);
+  /* 本地口碑长期分涨一笔（v2.64）：没记过分的店从中性起
+   * 记；还在恢复时长期分先不影响来客，回到平常后才算。 */
+  var standingGain = OVERSEAS_DEBT_PARAMS.standing.gainByKind[kind] || 0;
+  var standingChange = _ovStandingApply(store, day, standingGain, kind,
+    '做了' + def.label, true);
+  var bandAfter = opt ? opt.reputationBandAfter : info.reputationBand;
+  var fullDayAfter = info.recoveryFullDay - effective;
   state.totalCny += def.costCny;
   state.count += 1;
   state.lastDayByKind[kind] = day;
   state.records.push({ day: day, kind: kind, amountCny: def.costCny,
-    advanceDays: effective });
+    advanceDays: effective,
+    bandBefore: info.reputationBand, bandAfter: bandAfter,
+    recoveryDaysRemainingBefore: info.recoveryDaysRemaining,
+    recoveryFullDayBefore: info.recoveryFullDay,
+    recoveryFullDayAfter: fullDayAfter,
+    standingScoreAfter: standingChange ? standingChange.scoreAfter : null });
   if (state.records.length > OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap) {
     state.records = state.records.slice(
       state.records.length - OVERSEAS_DEBT_PARAMS.reputationBoostRecordCap);
   }
+  /* 这一轮恢复的小账（v2.64 复盘）：对得上眼下这轮恢复的
+   * 就接着记，对不上就新开一轮。恢复的起始日子会被活动
+   * 往前挪，所以拿「小账起始日子减已提前天数」对眼下
+   * 恢复的起始日子。早先已经在这一轮做过活动、却没留
+   * 小账的（旧档），这一轮开始时的样子记不全，对照标
+   * 暂无，不反推。 */
+  var episode = null;
+  for (var _ei2 = state.episodes.length - 1; _ei2 >= 0; _ei2--) {
+    var _cand = state.episodes[_ei2];
+    if (_cand.completedDay == null && _cand.interruptedDay == null &&
+        _cand.fromBand === info.recoveryFromBand &&
+        _cand.currentFullDay === info.recoveryFullDay &&
+        _cand.startDay - _cand.advancedDays === info.recoveryStartDay) {
+      episode = _cand;
+      break;
+    }
+  }
+  if (!episode) {
+    var _priorThisRound = state.records.slice(0, -1).some(function (r) {
+      return r.day >= info.recoveryStartDay;
+    });
+    episode = { id: 'ep-' + info.recoveryStartDay + '-' +
+        info.recoveryFromBand + '-' + (state.episodes.length + 1),
+      startDay: info.recoveryStartDay, fromBand: info.recoveryFromBand,
+      reason: info.recoveryReason || 'cleared',
+      snapshotKnown: !_priorThisRound,
+      originalFullDay: _priorThisRound ? null : info.recoveryFullDay,
+      currentFullDay: info.recoveryFullDay,
+      totalCny: 0, advancedDays: 0, boostCount: 0,
+      completedDay: null, interruptedDay: null, boosts: [] };
+    state.episodes.push(episode);
+    if (state.episodes.length >
+        OVERSEAS_DEBT_PARAMS.reputationEpisodeCap) {
+      state.episodes = state.episodes.slice(
+        state.episodes.length -
+        OVERSEAS_DEBT_PARAMS.reputationEpisodeCap);
+    }
+  }
+  episode.totalCny += def.costCny;
+  episode.advancedDays += effective;
+  episode.boostCount += 1;
+  episode.currentFullDay = fullDayAfter;
+  episode.boosts.push({ day: day, kind: kind, amountCny: def.costCny,
+    advanceDays: effective, bandBefore: info.reputationBand,
+    bandAfter: bandAfter });
   store.debtReputationBoosts = state;
   var infoAfter = _ovDebtInfo(store, day);
   var completed = !infoAfter.recoveryActive &&
     infoAfter.reputationBand <= 0;
-  if (completed) delete store.debtReputationRecovery;
+  if (completed) {
+    delete store.debtReputationRecovery;
+    episode.completedDay = day;
+  }
   infoAfter = _ovDebtInfo(store, day);
   _ovLog(o, day, '给' + label + '做了' + def.label + '，花了 ' +
     _ovMoney(def.costCny) + '，钱真从公司账上扣了，不动店里口袋、' +
@@ -12443,11 +13064,17 @@ function overseasBoostReputation(storeId, kind) {
       ? '（本来能提前 ' + def.advanceDays + ' 天，眼下只差 ' +
         info.recoveryDaysRemaining + ' 天，提前到平常为止）' : '') +
     (completed
-      ? '，本地信誉已经回到平常，来客与采购差价不受影响，眼下无需再做。'
+      ? '，本地信誉已经回到平常，眼下无需再做。'
       : '：眼下' + infoAfter.reputationLabel + '，来客约少 ' +
         Math.round((1 - infoAfter.trafficFactor) * 100) +
         '%，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到第 ' +
         infoAfter.recoveryFullDay + ' 天完全回到平常。') +
+    (standingChange
+      ? '本地口碑分涨到 ' + standingChange.scoreAfter + ' 分（中性 ' +
+        OVERSEAS_DEBT_PARAMS.standing.neutralScore + ' 分）' +
+        (completed ? '，街坊认这家店，来客会多一点。'
+          : '，信誉回到平常后街坊认这家店，来客会多一点。')
+      : '') +
     '同类' + def.label + '要隔 ' + def.cooldownDays + ' 天，第 ' +
     (day + def.cooldownDays) + ' 天之后才能再做。', def.costCny);
   _ovBump();
@@ -12468,6 +13095,12 @@ function overseasBoostReputation(storeId, kind) {
     recoveryComplete: completed,
     reputationBoostTotalCny: state.totalCny,
     reputationBoostCount: state.count,
+    standingScoreBefore: standingChange ? standingChange.scoreBefore : null,
+    standingScore: infoAfter.standingScore,
+    standingGain: standingChange ? standingChange.delta : 0,
+    guestFactorBefore: info.guestFactor,
+    guestFactor: infoAfter.guestFactor,
+    reputationEpisodeId: episode.id,
     text: '已给' + label + '做' + def.label + '，花了 ' +
       _ovMoney(def.costCny) + '（公司现金），本地信誉完全恢复提前了 ' +
       effective + ' 天' +
@@ -13185,7 +13818,7 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     var revenueCnyBase = (s.rentMonth / 30) * 3 *
       (s.tasteFit / 80) * (1 - (s.competition - 60) / 200) *
       (0.9 + s.sizeYi / 4200) * ramp * wave * at.guestFactor *
-      debtInfo.trafficFactor;
+      debtInfo.guestFactor;
     revenueFx = revenueCnyBase / s.fxBase;
     laborFx = s.laborMonth / s.fxBase / 30;
     foodFx = revenueFx * OVERSEAS_FOOD_RATE;
@@ -13240,6 +13873,8 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
     debtReputationBand: debtInfo.reputationBand,
     debtRecoveryDaysRemaining: debtInfo.recoveryDaysRemaining,
     debtTrafficFactor: debtInfo.trafficFactor, debtPenaltyCny: debtPenaltyCny,
+    reputationGuestFactor: debtInfo.guestFactor,
+    standingScore: debtInfo.standingScore,
     workingCashCny: Math.max(0, Math.round(_ovNum(s.workingCashCny) || 0)),
     advanceOutstandingCny: Math.max(0, Math.round(_ovNum(s.advanceOutstandingCny) || 0)),
     debtCny: s.debtCny
@@ -14132,6 +14767,7 @@ function _ovStoreOverview(o, st3, day) {
   var at = _ovLocalizationAt(st3, day);
   var ls = st3.localSupply || null;
   var lk = ls ? _ovLocalKind(ls.kind) : null;
+  var debtInfo = _ovDebtInfo(st3, day);
   return {
     id: st3.id || ('ov-store-' + (st3.storeNo || 1)),
     storeNo: st3.storeNo || 1, label: _ovStoreLabel(st3),
@@ -14142,8 +14778,11 @@ function _ovStoreOverview(o, st3, day) {
     rentMonth: st3.rentMonth, laborMonth: st3.laborMonth,
     teamSize: st3.teamSize, wageMonth: st3.wageMonth,
     openCost: st3.openCost, debtCny: st3.debtCny || 0,
-    debt: _ovDebtInfo(st3, day),
+    debt: debtInfo,
     reputationBoostTotalCny: _ovReputationBoostState(st3).totalCny,
+    standingScore: debtInfo.standingScore,
+    guestFactor: debtInfo.guestFactor,
+    reputationReview: debtInfo.reputationReview,
     monthlyFeesCny: Math.max(0, Math.round(_ovNum(st3.monthlyFeesCny) || 0)),
     receivableCny: st3.receivableCny || 0,
     workingCapital: (function () {
@@ -14597,6 +15236,7 @@ function overseasHTML() {
               '%，还差 ' + b.recoveryDaysRemainingAfter +
               ' 天，到第 ' + b.recoveryFullDayAfter +
               ' 天完全回到平常。') +
+          '做完本地口碑分涨到 ' + b.standingScoreAfter + ' 分。' +
           '同类要隔 ' + b.cooldownDays + ' 天再做。</p>';
       });
     } else if (so.debt && so.debt.reputationBoostTotalCny > 0) {
@@ -14604,6 +15244,28 @@ function overseasHTML() {
         '不受影响，眼下无需再做本地公益、品控投入或本地口碑活动' +
         '赶信誉。这家店赶信誉一共花过 ' +
         _ovMoney(so.debt.reputationBoostTotalCny) + '。</p>';
+    }
+    /* 本地口碑长期分与赶信誉回头看（v2.64）：分数、来历
+     * 与眼下对来客的影响明示；回头看只报记下的花费、提前
+     * 天数与来客对照，读不到的标暂无。关了的店只留有记录
+     * 的那部分。 */
+    if (so.debt && (so.status !== 'closed' || so.debt.standingTracked)) {
+      h += '<p>' + _ovEsc(so.debt.standingText) + '</p>';
+    }
+    if (so.debt && so.debt.reputationReview) {
+      var _rev = so.debt.reputationReview;
+      if (_rev.latest) {
+        h += '<p><b>回头看这回赶信誉：</b>' +
+          _ovEsc(_rev.latest.text) + '</p>';
+        if (_rev.episodes.length > 1) {
+          h += '<p>前面还有 ' + (_rev.episodes.length - 1) +
+            ' 轮赶信誉的记录收着，这家店赶信誉一共花过 ' +
+            _ovMoney(_rev.totalCny) + '。</p>';
+        }
+      }
+      if (_rev.legacy) {
+        h += '<p>' + _ovEsc(_rev.legacy.text) + '</p>';
+      }
     }
     if (so.receivableCny > 0) {
       h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
@@ -14958,6 +15620,16 @@ try {
       if (!GAME.sel.overseasStoreReputation) {
         GAME.sel.overseasStoreReputation = overseasStoreReputation;
       }
+      if (!GAME.sel.overseasStoreStanding) {
+        GAME.sel.overseasStoreStanding = overseasStoreStanding;
+      }
+      if (!GAME.sel.overseasStoreGuestFactor) {
+        GAME.sel.overseasStoreGuestFactor = overseasStoreGuestFactor;
+      }
+      if (!GAME.sel.overseasStoreReputationReview) {
+        GAME.sel.overseasStoreReputationReview =
+          overseasStoreReputationReview;
+      }
     }
     if (GAME.mut) {
       if (!GAME.mut.overseas) GAME.mut.overseas = {};
@@ -15087,7 +15759,29 @@ try {
  *    reputationBoostTotalCny 并已扣进贡献，month 带本月
  *    reputationBoostCny。状态仍只有 GAME.state.overseas
  *    一键（店账内 debtReputationBoosts 懒落键、随档保存），
- *    save.js 不用改，存档格式仍为 1，集成组无需新增接线。 */
+ *    save.js 不用改，存档格式仍为 1，集成组无需新增接线。
+ * 10) 信誉活动效果追踪（v2.64）：无新增 mut，活动仍走
+ *    boostReputation，动手时逐笔记下当时档位、按轮留小账
+ *    （debtReputationBoosts.records 增 bandBefore/bandAfter
+ *    等、episodes 按轮记花费/提前/起止），并给本地口碑
+ *    长期分涨分（店账内 localStanding 懒落键，没做过活动
+ *    不落键、恒中性 50 分；欠账拖进档位后还清/谈妥展期
+ *    按档位跌分，恢复期再欠新账跌分，久不维护只读现算
+ *    回落到中性；旧档早先活动不回头补分、对照标暂无）。
+ *    新增只读 overseasStoreStanding(storeId, day?) /
+ *    overseasStoreGuestFactor(storeId, day?) /
+ *    overseasStoreReputationReview(storeId, day?)（亦挂
+ *    GAME.sel 同名）；overseasStoreDebt /
+ *    overseasStoreReputation / overview 每家店 debt 与顶层
+ *    带 standingScore / guestFactor / reputationReview，
+ *    店卡已明示分数、来历与回头看。来客合并出口改走
+ *    guestFactor（收紧/恢复期只按档位不叠加、平常后长期
+ *    分封顶约 ±3%），逐日结算已乘 guestFactor、账里另记
+ *    guestFactor 与 standingScore；overseasDebtTrafficFactor
+ *    仍是档位本身，别处消费来客请乘 guestFactor 一处，
+ *    两边都乘会双计。状态仍只有 GAME.state.overseas 一键
+ *    （save.js 整包克隆），save.js 不用改，存档格式仍为 1，
+ *    集成组无需新增接线，拼版带上本文件即可。 */
 /* ================= 资本运作深化（sandbox/capops.js）v2.55 =================
  * 老板亲手开的三件事，默认开局零变化，玩家第一次动手才落键
  * （GAME.state.capops），只读与渲染不落键、不动现金：
@@ -24925,7 +25619,10 @@ function _smTrackValue(metric, v) {
  * 这样前后两段加起来能与全年数对平；哪段读不到哪段标
  * 暂无，不拿全年数按比例摊、不编数。门店与口碑看的是
  * 当下多少家、多少分，不按月份攒，不拆首年。只读现算，
- * 不落键、不动现金，存档格式不变。 */
+ * 不落键、不动现金，存档格式不变。v2.64 只把月内粒度
+ * 说明说清（立决议日期、后段从哪个月起共几个月、当月
+ * 立决议之前那几天也算在内、财务按月结账拆不到哪一天），
+ * 数字与按月切法不变。 */
 function _smFirstYearSplit(item, day, fullActual) {
   if (!item || item.kind !== 'resolution') return null;
   var metric = item.metric;
@@ -25047,6 +25744,26 @@ function _smFirstYearSplit(item, day, fullActual) {
   }
   var fullDone = doneOf(fullActual), postDone = doneOf(postActual);
   var preRange = startMonth <= 2 ? '1 月' : '1—' + (startMonth - 1) + ' 月';
+  /* 月内粒度说明（v2.64，只把话说清，数字与切法一字不动）：
+   * 后段从立决议那个月算起、到年底共几个月，立决议日期是哪
+   * 天，当月立决议之前那几天也含在后段里，为什么拆不开——
+   * 财务按月结账、账本只留每个月的合计数。 */
+  var createdDate = _smDateText(item.anchorDay);
+  var createdDayOfMonth = created.getDate();
+  var preDaysInStartMonth = createdDayOfMonth - 1;
+  var postMonthCount = 12 - startMonth + 1;
+  var postRange = startMonth >= 12 ? '12 月' : startMonth + '—12 月';
+  var granularityNote = '这条决议是 ' + createdDate + ' 立下的，' +
+    '立下之后这一段从 ' + year + ' 年 ' + startMonth + ' 月算起，' +
+    '到年底（' + postRange + '）共 ' + postMonthCount + ' 个月；' +
+    startMonth + ' 月整月都算在这一段里' +
+    (preDaysInStartMonth > 0
+      ? '，连 ' + startMonth + ' 月 1 日到立决议前一天那 ' +
+        preDaysInStartMonth + ' 天也算在内'
+      : '，正好赶在 ' + startMonth + ' 月 1 日立下，' +
+        '这个月没有立决议之前的日子') +
+    '。财务按月结账，账本上只留每个月的合计数，拆不到哪一天，' +
+    '所以只能整月算，没法只从立决议那天起算。';
   var yearLabel = year < curYear ? year + ' 年全年' + label + '实际 '
     : year === curYear ? year + ' 年这一年到眼下' + label + '实际 '
     : year + ' 年全年' + label + '实际 ';
@@ -25064,14 +25781,18 @@ function _smFirstYearSplit(item, day, fullActual) {
       : '') +
     (startMonth > 1 && postActual != null
       ? '立决议的那个月整月算在立下之后这一段里。' : '') +
-    splitNote;
+    granularityNote + splitNote;
   return { itemId: item.id, metric: metric, year: year,
-    createdDay: item.anchorDay, startMonth: startMonth,
+    createdDay: item.anchorDay, createdDate: createdDate,
+    createdDayOfMonth: createdDayOfMonth, startMonth: startMonth,
     startYm: year + '-' + (startMonth < 10 ? '0' : '') + startMonth,
+    postRange: postRange, postMonthCount: postMonthCount,
+    preDaysInStartMonth: preDaysInStartMonth,
     target: target, fullActual: fullActual, fullDone: fullDone,
     preActual: preActual, postActual: postActual, postDone: postDone,
     preCount: preCount, postCount: postCount, countUnit: countUnit,
-    targetBasis: 'fullYear', note: splitNote, text: text };
+    targetBasis: 'fullYear', note: splitNote,
+    granularityNote: granularityNote, text: text };
 }
 /* 决议首年双口径（只读现算，不落键、不动现金）：营收与
  * 利润决议才有，门店与口碑决议、查不到的条目记 null。 */
@@ -30664,6 +31385,27 @@ var IMM_PRIORITY = {
   meeting: 65, rival: 60, supplier: 55, complaint: 50, pay: 48,
   askCash: 45, summit: 42, ask: 40, letter: 30, morning: 10,
 };
+/* 待办类别（v2.64）：老板翻待办时按类别看，只影响摆出来
+ * 哪几件，不进存档、不落键、不动现金，队列本身一字不动。
+ * 战略类就是季度追踪提醒（kind summit）；其余既有事项按
+ * 事情落在哪儿分组；没见过的事项归「其他」，只在真有这类
+ * 待办时才摆这一类。空态只写游戏世界里的话。 */
+var IMM_TODO_CATEGORIES = [
+  { id: 'all', label: '全部', kinds: null,
+    empty: '眼下没有等着你拿主意的事，有新情况会有人来找你。' },
+  { id: 'strategy', label: '战略', kinds: ['summit'],
+    empty: '眼下没有战略上的事等着你，季度追踪到日子了，秘书会把这一季的账送到你桌上。' },
+  { id: 'urgent', label: '急事', kinds: ['crisis', 'delivery'],
+    empty: '眼下没有火烧眉毛的事，店里还算太平。' },
+  { id: 'money', label: '钱的事', kinds: ['pay', 'payroll'],
+    empty: '眼下没有等着你签字的钱，账房还没把单子送上来。' },
+  { id: 'store', label: '店里事', kinds: ['complaint', 'supplier', 'rival', 'letter'],
+    empty: '眼下没有店里的事等着你，顾客、供货和对手那边都还安静。' },
+  { id: 'people', label: '自己人', kinds: ['talk', 'ask', 'meeting', 'morning'],
+    empty: '眼下自己人没事找你，晨报和例会到点会有人来请。' },
+  { id: 'other', label: '其他', kinds: [],
+    empty: '眼下没有这一类的事等着你。' },
+];
 var IMM_PRESTIGE_WEIGHTS = { rep: 0.35, val: 0.30, stores: 0.20, cash: 0.15 };
 var IMM_PRESTIGE_TITLES = [
   [90, '传奇董事长'], [80, '餐饮大亨'], [60, '城中名号'], [40, '稳健经营者'], [0, '新锐掌舵人'],
@@ -31059,6 +31801,48 @@ function immQueueList() {
   var out = st.queue.filter(function (q) { return ['queued', 'showing', 'snoozed'].indexOf(q.status) >= 0; });
   out.sort(function (a, b) { return (b.priority - a.priority) || (a.createdDay - b.createdDay) || (a.id < b.id ? -1 : 1); });
   return out;
+}
+/* ---------- 待办按类别看（v2.64，只读现算） ----------
+ * 传了事项清单就只看清单、不碰状态；没传才读眼下队列
+ * （与打开待办读的是同一份）。筛选不改顺序、不改事项、
+ * 不落键，选了哪一类只记在界面手里，不进存档。 */
+function _immTodoCatDef(categoryId) {
+  for (var i = 0; i < IMM_TODO_CATEGORIES.length; i++) {
+    if (IMM_TODO_CATEGORIES[i].id === categoryId) return IMM_TODO_CATEGORIES[i];
+  }
+  return IMM_TODO_CATEGORIES[0]; /* 不认识的类别按全部看，不白屏 */
+}
+function immTodoCategoryOf(kind) {
+  for (var i = 1; i < IMM_TODO_CATEGORIES.length; i++) {
+    var c = IMM_TODO_CATEGORIES[i];
+    if (c.kinds && c.kinds.indexOf(kind) >= 0) return c.id;
+  }
+  return 'other';
+}
+function immTodoFilter(categoryId, items) {
+  var list = Array.isArray(items) ? items : immQueueList();
+  var def = _immTodoCatDef(categoryId);
+  if (def.id === 'all') return list.slice();
+  return list.filter(function (q) {
+    return q && immTodoCategoryOf(q.kind) === def.id;
+  });
+}
+function immTodoCategories(items) {
+  var list = Array.isArray(items) ? items : immQueueList();
+  var counts = { all: list.length };
+  list.forEach(function (q) {
+    var id = immTodoCategoryOf(q && q.kind);
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  return IMM_TODO_CATEGORIES.filter(function (c) {
+    return c.id !== 'other' || counts.other > 0;
+  }).map(function (c) {
+    return { id: c.id, label: c.label, count: counts[c.id] || 0,
+      kinds: c.kinds ? c.kinds.slice() : null, empty: c.empty };
+  });
+}
+function immTodoEmptyText(categoryId) {
+  return _immTodoCatDef(categoryId).empty;
 }
 function immCloseCurrent(result) {
   var st = immState();
@@ -33168,6 +33952,9 @@ function immBudgetHoldActive(deptId, day) {
 /* ================= IMMERSION API（给界面组 immersion-ui.js 的调用入口） =================
  * immGetCurrent()            当前正弹的事项（无则 null）
  * immQueueList()             待办清单（按优先级排好）
+ * immTodoCategories(items?)  待办类别与每类几件（战略类含 kind summit，只读现算）
+ * immTodoFilter(cat, items?) 按类别挑待办（只影响展示，不进存档、不落键）
+ * immTodoCategoryOf(kind) / immTodoEmptyText(cat) 事项归哪类 / 该类空态说法
  * immChoose(id, optionId, opts) 选一个选项并执行真实后果，返回 {ok, next}
  * immSnooze(id)              稍后再说（4 小时后重新排队）
  * immShowNext() / immDequeue() 弹下一件
@@ -33447,31 +34234,115 @@ function immRenderPrestige(prestige) {
 }
 
 /* ---------- 顶栏铃铛 / 待办入口：队列清单（§1.1） ---------- */
-function immQueueListUI(items) {
-  var list = items || [];
-  if (!list.length) {
-    return '<div class="imm-queue glass"><h4>待办</h4>' +
-      '<div class="imm-empty">眼下没有等着你拿主意的事，有新情况会有人来找你。</div></div>';
+/* 按类别看待办（v2.64）：类别与挑法以 immersion.js 的
+ * immTodoCategories / immTodoFilter 为准；逻辑层不在场时
+ * 用下面这份同名说法兜底，免得清单白屏。选了哪一类只记
+ * 在 ImmUI._todoCat（界面手里），不进存档、不落键；每次
+ * 从铃铛打开都先回到「全部」，免得以为别的事不见了。 */
+var IMM_UI_TODO_CATS = [
+  { id: 'all', label: '全部', kinds: null,
+    empty: '眼下没有等着你拿主意的事，有新情况会有人来找你。' },
+  { id: 'strategy', label: '战略', kinds: ['summit'],
+    empty: '眼下没有战略上的事等着你，季度追踪到日子了，秘书会把这一季的账送到你桌上。' },
+  { id: 'urgent', label: '急事', kinds: ['crisis', 'delivery'],
+    empty: '眼下没有火烧眉毛的事，店里还算太平。' },
+  { id: 'money', label: '钱的事', kinds: ['pay', 'payroll'],
+    empty: '眼下没有等着你签字的钱，账房还没把单子送上来。' },
+  { id: 'store', label: '店里事', kinds: ['complaint', 'supplier', 'rival', 'letter'],
+    empty: '眼下没有店里的事等着你，顾客、供货和对手那边都还安静。' },
+  { id: 'people', label: '自己人', kinds: ['talk', 'ask', 'meeting', 'morning'],
+    empty: '眼下自己人没事找你，晨报和例会到点会有人来请。' },
+  { id: 'other', label: '其他', kinds: [],
+    empty: '眼下没有这一类的事等着你。' },
+];
+function immUITodoCats(items) {
+  if (typeof immTodoCategories === 'function') return immTodoCategories(items);
+  var counts = { all: items.length };
+  items.forEach(function (q) {
+    var id = 'other';
+    IMM_UI_TODO_CATS.forEach(function (c) {
+      if (c.kinds && c.kinds.indexOf(q && q.kind) >= 0) id = c.id;
+    });
+    counts[id] = (counts[id] || 0) + 1;
+  });
+  return IMM_UI_TODO_CATS.filter(function (c) {
+    return c.id !== 'other' || counts.other > 0;
+  }).map(function (c) {
+    return { id: c.id, label: c.label, count: counts[c.id] || 0,
+      kinds: c.kinds, empty: c.empty };
+  });
+}
+function immUITodoPick(items, categoryId) {
+  if (typeof immTodoFilter === 'function') return immTodoFilter(categoryId, items);
+  var def = null;
+  IMM_UI_TODO_CATS.forEach(function (c) { if (c.id === categoryId) def = c; });
+  if (!def || def.id === 'all') return items.slice();
+  return items.filter(function (q) {
+    var id = 'other';
+    IMM_UI_TODO_CATS.forEach(function (c) {
+      if (c.kinds && c.kinds.indexOf(q && q.kind) >= 0) id = c.id;
+    });
+    return id === def.id;
+  });
+}
+function immUITodoLabel(kind) {
+  var label = '其他';
+  IMM_UI_TODO_CATS.forEach(function (c) {
+    if (c.kinds && c.kinds.indexOf(kind) >= 0) label = c.label;
+  });
+  return label;
+}
+function immQueueListUI(items, categoryId) {
+  var list = Array.isArray(items) ? items : [];
+  var cats = immUITodoCats(list);
+  var cat = null;
+  cats.forEach(function (c) { if (c.id === categoryId) cat = c; });
+  if (!cat) cat = cats[0]; /* 没选或不认识的类别，先看全部 */
+  var shown = immUITodoPick(list, cat.id);
+  var tabs = cats.map(function (c) {
+    var on = c.id === cat.id;
+    return '<button class="actBtn" data-imm-qcat="' + immUIEsc(c.id) + '"' +
+      (on ? ' aria-current="true" style="font-weight:800;opacity:1"'
+          : ' style="opacity:.65"') + '>' +
+      immUIEsc(c.label) + ' · ' + c.count + '</button>';
+  }).join('');
+  var head = '<h4>待办' +
+    (list.length
+      ? (cat.id === 'all' ? ' · ' + list.length + ' 件'
+        : ' · ' + immUIEsc(cat.label) + ' ' + shown.length +
+          ' 件（共 ' + list.length + ' 件）')
+      : '') + '</h4>' +
+    '<div class="imm-q-cats" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px">' +
+    tabs + '</div>';
+  if (!shown.length) {
+    return '<div class="imm-queue glass">' + head +
+      '<div class="imm-empty">' + immUIEsc(cat.empty) + '</div></div>';
   }
-  var rows = list.map(function (it) {
+  var rows = shown.map(function (it) {
     var sp = it.speaker || {};
     return '<div class="imm-qrow">' +
       immUIAvatar(sp.pid != null ? sp.pid : sp.name, 36) +
       '<div class="imm-q-main"><div class="imm-q-title">' + immUIEsc(it.title || '') + '</div>' +
-      '<div class="imm-q-sub">' + immUIEsc((sp.name || '') + (sp.role ? ' · ' + sp.role : '')) +
+      '<div class="imm-q-sub">' + immUIEsc(immUITodoLabel(it.kind) +
+        ((sp.name || sp.role) ? ' · ' + (sp.name || '') + (sp.role ? ' · ' + sp.role : '') : '')) +
       (it.dueDay != null ? ' · 剩 ' + Math.max(0, it.dueDay - (typeof gDay !== 'undefined' ? gDay : 0)) + ' 天' : '') + '</div></div>' +
       '<button class="actBtn" data-imm-qgo="' + immUIEsc(it.id) + '">处理</button></div>';
   }).join('');
-  return '<div class="imm-queue glass"><h4>待办 · ' + list.length + ' 件</h4>' +
+  return '<div class="imm-queue glass">' + head +
     '<div class="imm-q-list">' + rows + '</div>' +
     '<div class="imm-q-note">一件一件来，急的排在前面。</div></div>';
 }
-function immOpenQueue() {
+function immOpenQueue(categoryId) {
   var api = ImmUI.resolveApi();
   var items = (api && typeof api.queueList === 'function') ? api.queueList() : [];
+  /* 从铃铛打开（没带类别）先看全部；点类别页签才换一类看 */
+  ImmUI._todoCat = categoryId || 'all';
   var host = document.getElementById('immQueueHost');
   if (!host) { host = document.createElement('div'); host.id = 'immQueueHost'; document.body.appendChild(host); }
-  host.innerHTML = immQueueListUI(items);
+  host.innerHTML = immQueueListUI(items, ImmUI._todoCat);
+  host.querySelectorAll('[data-imm-qcat]').forEach(function (b) {
+    b.addEventListener('click', function () { immOpenQueue(b.dataset.immQcat); });
+  });
   host.querySelectorAll('[data-imm-qgo]').forEach(function (b) {
     b.addEventListener('click', function () {
       host.innerHTML = '';
@@ -40955,7 +41826,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.63</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.64</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -50593,7 +51464,7 @@ function twinMigrateBrand(G, opts) {
 /* ================= twin 独立存档系统 · 本地存档 v1.0 =================
  * 目标：给独立桌面游戏 twin（一份 localStorage 存档，离线可用）做完整
  * 的本地存档：启动自动读档、每天自动保存、页面隐藏/关闭前保存、手动保存。
- * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.63；
+ * 与手机游戏完全分开：存档键 twin_save_v1、存档格式版本 1、游戏版本 v2.64；
  * 绝不复用手机游戏的 SAVE_SCHEMA_VERSION=3，也绝不读写 G / G.twin。
  *
  * ---------- 方案（新建 save.js，twinsave.js 的快照函数为其服务） ----------
@@ -50609,7 +51480,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.63',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.64',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -50681,7 +51552,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.63';
+var TWIN_GAME_VERSION = 'v2.64';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -89336,6 +90207,20 @@ var FDR2_PARAMS = {
     revokeAppointmentFeeYuan: 20000, // 撤销任命的文书与公告费，个人账户出
     reappointCooldownDays: 90,       // 撤销后隔 90 天才能再任命
     backstageEnergyFloor: 70,        // 退居二线时精力回落底线（平常 55），封顶于此
+    /* v2.64 退居二线深化 / 任命后评估联动：退居二线期间接班人每周代行
+     * 一件日常事并留档，代行长进封顶；创始人以顾问身份被请教要花
+     * 个人钱、耗精力、隔一段日子才能再请；定级掉到「可接班」以下
+     * 先预警给处置选项（观察期 / 撤销），不静默撤销；人离开名单
+     * 则自动撤销任命、退居二线随之关闭，不留悬空。默认没任命、
+     * 没退居二线时全部零变化。 */
+    delegatedEveryDays: 7,           // 退居二线期间每周代行一件日常事
+    delegatedCatchupMax: 4,          // 一次至多补记四周，免得久未打开刷屏
+    delegatedGainCap: 0.3,           // 代行一周本事至多长这么多，封顶
+    advisorFeeYuan: 8000,            // 请创始人顾问把关一次，个人账户出
+    advisorCooldownDays: 30,         // 顾问会议隔 30 天才能再开
+    advisorEnergyCost: 3,            // 开一次顾问会议耗的精力
+    alertObserveDays: 90,            // 定级预警后可选的观察期天数
+    majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
     stages: [
       { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
       { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
@@ -91136,6 +92021,14 @@ function fdr2Tick(day) {
   if (v.life.lastTickDay != null && day <= v.life.lastTickDay) return summary;
   var prevDay = (v.life.lastTickDay == null) ? day - 1 : v.life.lastTickDay;
   var gap = (v.life.lastTickDay == null) ? 1 : Math.max(1, day - v.life.lastTickDay);
+  /* v2.64：任命者离开名单先自动处置，退居二线当天就关，精力底线
+   * 不再按二线算；其余联动（预警/代行）在 _fdr2TickSuccession。 */
+  if (v.legacy.succession && v.legacy.succession.appointment) {
+    var presence0 = _fdr2AppointmentPresence(v.life, v.legacy.succession);
+    if (!presence0.present) {
+      summary.successionAutoRevoke = _fdr2AutoDisposeAppointment(v, day, presence0.reason);
+    }
+  }
   /* 退居二线只经这一处起作用：精力回落底线抬高并封顶；默认关时与旧口径一致 */
   var energyFloor = _fdr2BackstageEnergyFloor(v.legacy);
   if (v.life.energy > energyFloor) {
@@ -91250,8 +92143,11 @@ function _fdr2SeedSuccession() {
     familyMeetings: [],  // v2.61 家族会议 {day,feeYuan,topics:[{id,title,detail,resolution}]}
     appointment: null,   // v2.63 正式任命 {candidateId,roleId,status:'交接中'|'在任',...}，默认没任命
     appointmentHist: [], // v2.63 任命/交接完成/撤销/退居二线/恢复亲政留档
-    backstage: { on: false, sinceDay: null }, // v2.63 创始人退居二线，默认关
+    backstage: { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: null }, // v2.63 退居二线默认关；v2.64 记代行与顾问会议的日子
     lastRevokeDay: null, // 上次撤销任命的日子，再任命要隔冷却期
+    backstageLog: [],    // v2.64 退居二线期间接班人代行的日常事 {day,title,detail,impact,...}
+    advisorLog: [],      // v2.64 创始人顾问会议留档 {day,feeYuan,note,...}
+    appointmentAlert: null, // v2.64 任命后定级掉到「可接班」以下的预警，待处置/观察期
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -91447,9 +92343,60 @@ function _fdr2NormSuccession(raw) {
     }).slice(-30);
   }
   out.lastRevokeDay = (typeof raw.lastRevokeDay === 'number') ? raw.lastRevokeDay : null;
-  if (raw.backstage && typeof raw.backstage === 'object' && raw.backstage.on === true &&
-      out.appointment && out.appointment.status === '在任') {
-    out.backstage = { on: true, sinceDay: (typeof raw.backstage.sinceDay === 'number') ? raw.backstage.sinceDay : _fdrDay() };
+  /* v2.64 代行/顾问/预警三账：旧档没有就是没发生过，补空不编；
+   * 预警只认眼下这位任命者，串到别人头上的整条丢弃，防串档。 */
+  if (Array.isArray(raw.backstageLog)) {
+    out.backstageLog = raw.backstageLog.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' && e.title;
+    }).map(function (e) {
+      return {
+        day: e.day, candidateId: e.candidateId ? String(e.candidateId) : null,
+        candidateName: String(e.candidateName || ''),
+        styleId: ['steady', 'enterprising', 'pragmatic'].indexOf(e.styleId) >= 0 ? e.styleId : null,
+        styleName: String(e.styleName || '暂无'),
+        title: String(e.title), detail: String(e.detail || ''), impact: String(e.impact || ''),
+        abilityGain: Math.max(0, Math.min(FDR2_PARAMS.succession.delegatedGainCap, +e.abilityGain || 0)),
+      };
+    }).slice(-30);
+  }
+  if (Array.isArray(raw.advisorLog)) {
+    out.advisorLog = raw.advisorLog.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' && e.note;
+    }).map(function (e) {
+      return {
+        day: e.day, feeYuan: Math.max(0, Math.round(+e.feeYuan || 0)),
+        candidateId: e.candidateId ? String(e.candidateId) : null,
+        candidateName: String(e.candidateName || ''), note: String(e.note),
+      };
+    }).slice(-30);
+  }
+  if (raw.appointmentAlert && typeof raw.appointmentAlert === 'object' && out.appointment &&
+      String(raw.appointmentAlert.candidateId || '') === out.appointment.candidateId &&
+      ['待处置', '观察期'].indexOf(raw.appointmentAlert.status) >= 0) {
+    var al = raw.appointmentAlert;
+    out.appointmentAlert = {
+      day: (typeof al.day === 'number') ? al.day : _fdrDay(),
+      candidateId: out.appointment.candidateId,
+      candidateName: String(al.candidateName || out.appointment.candidateName),
+      gradeBefore: String(al.gradeBefore || '可接班'),
+      gradeAfter: String(al.gradeAfter || '未定级'),
+      status: al.status,
+      observeUntilDay: (al.status === '观察期' && typeof al.observeUntilDay === 'number') ? al.observeUntilDay : null,
+      note: String(al.note || ''),
+    };
+  }
+  var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
+  var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
+  if (rawBs.on === true && out.appointment && out.appointment.status === '在任') {
+    var sinceDay = (typeof rawBs.sinceDay === 'number') ? rawBs.sinceDay : _fdrDay();
+    out.backstage = {
+      on: true, sinceDay: sinceDay,
+      lastDelegatedDay: (typeof rawBs.lastDelegatedDay === 'number') ? rawBs.lastDelegatedDay : sinceDay,
+      lastAdvisorDay: lastAdvisorDay,
+    };
+  } else if (lastAdvisorDay != null) {
+    /* 亲政时也记着上次顾问会议，免得开关一拨就绕过间隔 */
+    out.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay };
   }
   return out;
 }
@@ -91684,6 +92631,31 @@ function _fdr2SuccessionView(v) {
     }),
     revokeAppointmentFeeYuan: P.revokeAppointmentFeeYuan,
     appointmentHist: succ.appointmentHist.slice(-8),
+    /* v2.64 退居二线深化与任命后联动（只读构造，默认全空/关） */
+    successorStyle: succ.appointment ? _fdr2SuccessorStyle(v.life, succ, succ.appointment) : null,
+    appointmentGrade: (function () {
+      if (!succ.appointment) return null;
+      var c = _fdr2FindCandidate(succ, succ.appointment.candidateId);
+      return c ? (c.grade || '未定级') : null;
+    })(),
+    appointmentAlert: succ.appointmentAlert ? {
+      day: succ.appointmentAlert.day, candidateId: succ.appointmentAlert.candidateId,
+      candidateName: succ.appointmentAlert.candidateName,
+      gradeBefore: succ.appointmentAlert.gradeBefore, gradeAfter: succ.appointmentAlert.gradeAfter,
+      status: succ.appointmentAlert.status, observeUntilDay: succ.appointmentAlert.observeUntilDay,
+      observeDays: P.alertObserveDays, note: succ.appointmentAlert.note,
+    } : null,
+    backstageLog: succ.backstageLog.slice(-8),
+    advisor: {
+      feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
+      lastDay: succ.backstage && succ.backstage.lastAdvisorDay != null ? succ.backstage.lastAdvisorDay : null,
+      nextDay: succ.backstage && succ.backstage.lastAdvisorDay != null
+        ? succ.backstage.lastAdvisorDay + P.advisorCooldownDays : null,
+      canHold: !!(succ.backstage && succ.backstage.on && succ.appointment && succ.appointment.status === '在任' &&
+        (succ.backstage.lastAdvisorDay == null || _fdrDay() - succ.backstage.lastAdvisorDay >= P.advisorCooldownDays)),
+      log: succ.advisorLog.slice(-4),
+    },
+    majorMatters: _fdr2MajorMattersView(succ),
     backstage: {
       on: !!(succ.backstage && succ.backstage.on),
       sinceDay: succ.backstage && succ.backstage.on ? succ.backstage.sinceDay : null,
@@ -91699,7 +92671,7 @@ function _fdr2SuccessionView(v) {
  * 没有到期的照旧只读构造、不落键；有到期的才落键结算，重复查看不重复算。 */
 function fdr2SuccessionOverview() {
   fdr2LazySettleDuePilots();
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage(); // 交接到期、定级预警、离开名单、每周代行一并对齐
   return _fdr2SuccessionView(_fdr2Peek());
 }
 
@@ -91794,6 +92766,18 @@ function _fdr2TickSuccession(v, day, summary) {
   if (pilotSettled.length) summary.successionPilots = pilotSettled;
   var apptDone = _fdr2SettleAppointment(v, day);
   if (apptDone) summary.successionAppointment = apptDone;
+  /* v2.64 任命后联动：人离开名单自动撤销、定级掉档预警、退居二线每周代行 */
+  if (succ.appointment) {
+    var presence = _fdr2AppointmentPresence(v.life, succ);
+    if (!presence.present) {
+      summary.successionAutoRevoke = _fdr2AutoDisposeAppointment(v, day, presence.reason);
+    } else {
+      var alertChange = _fdr2SyncAppointmentAlert(v, day);
+      if (alertChange) summary.successionAlert = alertChange;
+      var delegated = _fdr2SettleDelegated(v, day);
+      if (delegated.length) summary.successionDelegated = delegated;
+    }
+  }
   if (!succ.plan) return;
   var settled = [];
   succ.plan.candidates.forEach(function (cand) {
@@ -91852,8 +92836,10 @@ function fdr2AssessSuccessor(candidateId) {
   vc.assessments.push({ day: today, score: score, grade: grade });
   vc.grade = grade; vc.lastAssessDay = today;
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), '给' + cand.name + '做了考核定级：' + score + ' 分，定为「' + grade + '」（已结业 ' + done.length + ' 站轮岗，带教均分 ' + Math.round(rotAvg) + '）。考核费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。');
+  /* v2.64：任命者定级掉到「可接班」以下当场预警，回到门槛当场解除 */
+  var alertChange = _fdr2SyncAppointmentAlert(v, today);
   _fdrEmit();
-  return { ok: true, candidateId: candidateId, name: cand.name, score: score, grade: grade, rotationsDone: done.length, feeYuan: fee, note: cand.name + '考核 ' + score + ' 分，定为「' + grade + '」' };
+  return { ok: true, candidateId: candidateId, name: cand.name, score: score, grade: grade, rotationsDone: done.length, feeYuan: fee, appointmentAlert: v.legacy.succession.appointmentAlert, alertChange: alertChange, note: cand.name + '考核 ' + score + ' 分，定为「' + grade + '」' + (alertChange && alertChange.status && alertChange.candidateId === candidateId ? '；他身上有正式任命，定级预警已经留档，等你处置' : '') };
 }
 function fdr2SetSuccessionPlanB(candidateId, trigger) {
   var peek = _fdr2Peek();
@@ -92311,11 +93297,14 @@ function fdr2BoardEvalSuccessor(candidateId) {
   };
   v.legacy.succession.boardEvals.push(record);
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), record.note + '评估费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。');
+  /* v2.64：任命者评估结论掉到「可接班」以下当场预警，回到门槛当场解除 */
+  var alertChange = _fdr2SyncAppointmentAlert(v, today);
   _fdrEmit();
   return {
     ok: true, candidateId: candidateId, name: cand.name, mode: mode, boardNote: board.note,
     feeYuan: fee, score: score, conclusion: conclusion, gradeBefore: gradeBefore, gradeAfter: conclusion,
-    pilotId: record.pilotId, note: record.note,
+    pilotId: record.pilotId, appointmentAlert: v.legacy.succession.appointmentAlert, alertChange: alertChange,
+    note: record.note + (alertChange && alertChange.status && alertChange.candidateId === candidateId ? '他身上有正式任命，定级预警已经留档，等你处置。' : ''),
   };
 }
 /* 家族会议议题：读眼下真实状态现拟，不写空话 */
@@ -92614,6 +93603,455 @@ function _fdr2BackstageEnergyFloor(legacy) {
   }
   return FDR2_PARAMS.energyFloor;
 }
+
+/* ---- v2.64 退居二线深化 / 任命后评估联动 ----
+ * 接班人的做事路子只从他真实的本事、见识/绩效、轮岗、考核与代管
+ * 成绩里看，读不到就标「暂无」，不编。退居二线期间他每周代行一件
+ * 日常事并留档，路子决定他先抓什么；代行带来的长进只经
+ * _fdr2DelegatedWeeklyGain 这一处、封顶，没退居二线零变化。
+ * 收购、分红、股权变动不论金额，大额投资满那条线，都是大事：
+ * 退居二线时也不由接班人代行，须创始人亲手拍板（与董事会重大
+ * 事项同一口径）。任命后定级掉到「可接班」以下先预警、给观察期
+ * 或撤销两个处置，不静默撤销；人离开名单则自动撤销任命、退居
+ * 二线随之关闭并明示原因，不留悬空任命。顾问会议与撤销文书费
+ * 只扣个人账，公司现金一分不动。 */
+var FDR2_SUCCESSOR_STYLES = [
+  { id: 'steady', name: '稳健', weeklyGain: 0.2,
+    desc: '先守住成本和账面，宁可慢一点，不让小窟窿变大窟窿。',
+    decisions: [
+      { title: '逐店核对食材损耗', detail: '把各店这一周的损耗单拉出来，损耗偏高的店逐家问清原因。', impact: '损耗的口子先堵住，店长们知道这笔账有人盯着。' },
+      { title: '把排班和加班先稳住', detail: '高峰时段的人手先排满，闲时少排人，加班逐笔说清缘由。', impact: '人力花得明明白白，忙时也不至于手忙脚乱。' },
+      { title: '供应商账期逐笔对清', detail: '到期的账一笔笔对，欠着的说清日子，不让供货卡在账上。', impact: '供货稳当，供应商也愿意先紧着咱们的货。' },
+    ] },
+  { id: 'enterprising', name: '进取', weeklyGain: 0.3,
+    desc: '敢试新东西，先小范围试出结果，再决定要不要放大。',
+    decisions: [
+      { title: '挑两家店试新菜', detail: '新菜先在两家店上，卖得动再往其他店推，卖不动就撤。', impact: '试错的代价压在两家店里，成了就是全连锁的新招牌。' },
+      { title: '商圈活动先小范围试', detail: '和商圈谈一场小活动，先看带来多少客人，再谈大的。', impact: '花小钱探路，客人进门了才算数。' },
+      { title: '外卖页面换新图试一周', detail: '招牌菜的图换一版，盯一周下单的变化，不行就换回来。', impact: '线上的门面动一动，下单的人多了少了一目了然。' },
+    ] },
+  { id: 'pragmatic', name: '务实', weeklyGain: 0.25,
+    desc: '盯着一线把事做实，客人、店长、出餐速度，哪样弱补哪样。',
+    decisions: [
+      { title: '盯午市出餐速度', detail: '午市最忙的时段亲自去后厨看，卡在哪一步就补哪一步的人。', impact: '出餐快了，客人等得少，翻台也跟着快。' },
+      { title: '亲自回访投诉的客人', detail: '这一周投诉的客人逐个回访，该赔的赔、该改的改。', impact: '客人气消了，毛病也摆到了明处。' },
+      { title: '带店长复盘一周的账', detail: '把一周的营业额和成本摊开看，哪家店掉队就帮哪家想办法。', impact: '店长心里有数，下一周知道劲往哪儿使。' },
+    ] },
+];
+var FDR2_DELEGATED_ROUTINE = [
+  { title: '听各中心汇报这一周的事', detail: '各中心把这一周的事逐个汇报，能定的当场定下。', impact: '日常事没有积压，大事留着等你拍板。' },
+  { title: '去门店走一圈', detail: '挑几家店实地看看，排班、出餐、客人脸色都看在眼里。', impact: '底下的人知道上头有人盯着，做事不敢糊弄。' },
+];
+function _fdr2StyleById(id) { return _fdr2InList(FDR2_SUCCESSOR_STYLES, id); }
+/* 代行长进的单一出口：路子不同长进略有不同，封顶；看不出路子
+ * 时只按例行公事算，长进减半。没退居二线根本走不到这里。 */
+function _fdr2DelegatedWeeklyGain(styleId) {
+  var st = _fdr2StyleById(styleId);
+  var gain = st ? st.weeklyGain : 0.1;
+  return Math.min(FDR2_PARAMS.succession.delegatedGainCap, gain);
+}
+/* 接班人的做事路子：只读真实底子与履历，依据逐条写明数字；
+ * 人不在名单里、或只有一句定级没有实事可看，就标「暂无」。 */
+function _fdr2SuccessorStyle(life, succ, appt) {
+  if (!appt) return null;
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: appt.candidateName + '已经不在培养名单里，看不出他做事的路子，先标暂无。' };
+  }
+  var live = _fdr2CandidateLive(life, cand);
+  if (live.gone) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: cand.name + '已经不在' + (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里，看不出他做事的路子，先标暂无。' };
+  }
+  var doneRot = cand.rotations.filter(function (r) { return r.status === '已结业' && typeof r.score === 'number'; });
+  var assess = cand.assessments.filter(function (a) { return typeof a.score === 'number'; });
+  var pilotScores = (succ.pilots || []).filter(function (p) {
+    return p.candidateId === cand.id && p.report && typeof p.report.score === 'number';
+  }).map(function (p) { return p.report.score; });
+  if (!doneRot.length && !assess.length && !pilotScores.length) {
+    return { id: null, name: '暂无', desc: null, basis: [], weeklyGain: _fdr2DelegatedWeeklyGain(null),
+      note: cand.name + '还没有轮岗、考核或代管的实事可看，做事的路子先标暂无，历练出成绩再看。' };
+  }
+  var ability = Math.round(live.ability || 0);
+  var secondLabel = cand.kind === 'child' ? '见识' : '绩效';
+  var second = Math.round((cand.kind === 'child' ? live.horizon : live.perf) || 0);
+  var latestScore = assess.length ? assess[assess.length - 1].score
+    : (pilotScores.length ? pilotScores[pilotScores.length - 1] : null);
+  function rotAvgOf(stageIds) {
+    var rows = doneRot.filter(function (r) { return stageIds.indexOf(r.stageId) >= 0; });
+    if (!rows.length) return null;
+    return Math.round(rows.reduce(function (n, r) { return n + r.score; }, 0) / rows.length);
+  }
+  var guardAvg = rotAvgOf(['finance', 'supply']);   // 财务与供应链：守账的本事
+  var storeAvg = rotAvgOf(['store']);               // 门店一线：做实的本事
+  var pilotAvg = pilotScores.length
+    ? Math.round(pilotScores.reduce(function (n, s) { return n + s; }, 0) / pilotScores.length) : null;
+  var assessRange = assess.length >= 2
+    ? Math.max.apply(null, assess.map(function (a) { return a.score; })) -
+      Math.min.apply(null, assess.map(function (a) { return a.score; })) : null;
+  var basis = ['本事 ' + ability + '、' + secondLabel + ' ' + second];
+  if (guardAvg != null) basis.push('财务与供应链轮岗均分 ' + guardAvg);
+  if (storeAvg != null) basis.push('门店一线轮岗 ' + storeAvg + ' 分');
+  if (latestScore != null) basis.push('最近一次考核/评估 ' + latestScore + ' 分');
+  if (pilotAvg != null) basis.push('代管成绩单均分 ' + pilotAvg);
+  var styleId;
+  if (second >= 70 && latestScore != null && latestScore >= 88) styleId = 'enterprising';
+  else if ((guardAvg != null && guardAvg >= 82) || (assessRange != null && assessRange <= 5 && latestScore >= 85)) styleId = 'steady';
+  else if ((storeAvg != null && storeAvg >= 80) || (pilotAvg != null && pilotAvg >= 80)) styleId = 'pragmatic';
+  else if (second > ability + 8) styleId = 'enterprising';
+  else if (ability > second + 8) styleId = 'pragmatic';
+  else styleId = 'steady';
+  var st = _fdr2StyleById(styleId);
+  return {
+    id: st.id, name: st.name, desc: st.desc, basis: basis,
+    weeklyGain: _fdr2DelegatedWeeklyGain(st.id),
+    note: cand.name + '做事的路子偏「' + st.name + '」：' + st.desc + '（看的是' + basis.join('、') + '。）',
+  };
+}
+/* 大事清单：与董事会重大事项同一口径——收购、分红、股权变动
+ * 不论金额，大额投资满那条线（董事会那边改了线，这里跟着读）。 */
+function _fdr2MajorInvestLineYuan() {
+  try {
+    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS && typeof GV_PARAMS.majorInvestYuan === 'number') {
+      return GV_PARAMS.majorInvestYuan;
+    }
+  } catch (e) {}
+  return FDR2_PARAMS.succession.majorInvestYuan;
+}
+var FDR2_MAJOR_MATTERS = [
+  { kind: 'acquire', label: '收购', always: true },
+  { kind: 'dividend', label: '分红', always: true },
+  { kind: 'equity', label: '股权变动', always: true },
+  { kind: 'invest', label: '大额投资', always: false },
+];
+function _fdr2MajorMattersView(succ) {
+  var line = _fdr2MajorInvestLineYuan();
+  var on = !!(succ.backstage && succ.backstage.on && succ.appointment);
+  var who = succ.appointment ? succ.appointment.candidateName : '接班人';
+  return {
+    investLineYuan: line,
+    items: FDR2_MAJOR_MATTERS.map(function (m) {
+      return {
+        kind: m.kind, label: m.label, alwaysMajor: m.always,
+        lineYuan: m.always ? null : line,
+        note: m.always ? '不论金额，都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 算大事',
+      };
+    }),
+    note: on
+      ? '这些大事不由' + who + '代行，须你亲手拍板；日常事才由他代行。'
+      : '你还在亲政，这些大事本来就过你的手；退居二线后也不由' + who + '代行，须你亲手拍板。',
+  };
+}
+/* 退居二线时这件事能不能代行：没退居二线照旧亲政、零变化；
+ * 退居二线时大事拦下明示须创始人亲手拍板，日常事放行代行。
+ * 董事会那道表决守卫只读并排核对，不在这里替它做决定。 */
+function fdr2BackstageMajorGate(kind, amountYuan) {
+  var def = null;
+  FDR2_MAJOR_MATTERS.forEach(function (m) { if (m.kind === kind) def = m; });
+  if (!def) {
+    return { ok: false, kind: kind || null, label: null, major: false, backstageOn: false,
+      canDelegate: false, founderMustDecide: false,
+      reason: '先说清是收购、分红、股权变动还是大额投资，才知道这件事算不算大事' };
+  }
+  var amount = (typeof amountYuan === 'number' && isFinite(amountYuan)) ? Math.round(amountYuan) : null;
+  var line = _fdr2MajorInvestLineYuan();
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var on = !!(succ.backstage && succ.backstage.on && succ.appointment && succ.appointment.status === '在任');
+  var who = succ.appointment ? succ.appointment.candidateName : '接班人';
+  var boardReason = null;
+  try {
+    if (typeof governanceMajorGate === 'function') {
+      var g = governanceMajorGate(kind, amount || 0);
+      if (g && g.reason) boardReason = g.reason;
+    }
+  } catch (e) {}
+  if (!def.always && amount == null) {
+    return { ok: false, kind: kind, label: def.label, amountYuan: null, major: false, backstageOn: on,
+      canDelegate: false, founderMustDecide: on, investLineYuan: line, boardReason: boardReason,
+      reason: '这笔投资先说清金额：满 ' + _fdrMoneyTxt(line) + ' 是大事，须你亲手拍板；没到那条线，日常事' + (on ? '由' + who + '代行' : '照旧过你的手') };
+  }
+  var major = def.always || amount >= line;
+  if (!on) {
+    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: major, backstageOn: false,
+      canDelegate: false, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
+      reason: '你还在亲政，' + def.label + '照旧过你的手' + (major ? '，这是大事' : '，这笔没到大事那条线') };
+  }
+  if (major) {
+    return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: true, backstageOn: true,
+      canDelegate: false, founderMustDecide: true, investLineYuan: line, boardReason: boardReason,
+      reason: '你退居二线了，但' + def.label + (def.always ? '不论金额都是大事' : '满 ' + _fdrMoneyTxt(line) + ' 是大事') +
+        '，不由' + who + '代行，须你亲手拍板' };
+  }
+  return { ok: true, kind: kind, label: def.label, amountYuan: amount, major: false, backstageOn: true,
+    canDelegate: true, founderMustDecide: false, investLineYuan: line, boardReason: boardReason,
+    reason: '这笔投资没到 ' + _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
+}
+/* 任命者眼下还在不在名单里：培养名单、家里成员表、公司花名册
+ * 三处有一处对不上，就不能再让他占着这个职位。 */
+function _fdr2AppointmentPresence(life, succ) {
+  var appt = succ.appointment;
+  if (!appt) return { present: false, reason: '眼下没有正式任命' };
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return { present: false, reason: appt.candidateName + '已经不在接班人培养名单里' };
+  var live = _fdr2CandidateLive(life, cand);
+  if (live.gone) {
+    return { present: false, reason: appt.candidateName + '已经不在' +
+      (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里' };
+  }
+  return { present: true, candidate: cand, live: live };
+}
+/* 人离开名单的自动处置：撤销任命、退居二线随之关闭、预警一并
+ * 清掉，留档明示原因。不收文书费——人不是你赶走的，这笔账不
+ * 该你出；也不设再任命的间隔，职位空出来就该能重新挑人。 */
+function _fdr2AutoDisposeAppointment(v, day, reason) {
+  var succ = v.legacy.succession;
+  var gone = succ.appointment;
+  if (!gone) return null;
+  var wasBackstage = !!(succ.backstage && succ.backstage.on);
+  var lastAdvisorDay = succ.backstage ? succ.backstage.lastAdvisorDay : null;
+  succ.appointment = null;
+  succ.appointmentAlert = null;
+  succ.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
+  var note = reason + '，他的' + gone.roleName + '任命自动撤销，职位空出来了' +
+    (wasBackstage ? '；没人代行日常决策，你随之恢复亲政' : '') +
+    '。这一步不收文书费，也不设再任命的间隔——重新挑一位「可接班」的人就能再任命。';
+  _fdr2AppointmentHist(succ, day, '自动撤销', gone, 0, note);
+  _fdrLedger(v.st, day, 'succession', 0, note);
+  try { if (typeof histRecord === 'function') histRecord('组织', gone.candidateName + '的' + gone.roleName + '任命自动撤销', note, 0); } catch (e) {}
+  return { candidateId: gone.candidateId, name: gone.candidateName, roleName: gone.roleName,
+    wasStatus: gone.status, backstageOff: wasBackstage, feeYuan: 0, reason: reason, note: note };
+}
+/* 定级预警同步：任命者定级掉到「可接班」以下就预警留档（同档
+ * 不重复刷），回到门槛就解除留档；观察期满还没回到门槛，重新
+ * 摆到你面前待处置。任命本身不动——撤不撤由你处置。 */
+function _fdr2SyncAppointmentAlert(v, day) {
+  var succ = v.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) { succ.appointmentAlert = null; return null; }
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return null; // 人不在名单走自动处置，不在这里预警
+  var gradeLabel = cand.grade || '未定级';
+  var existing = succ.appointmentAlert;
+  if (cand.grade === '可接班') {
+    if (!existing) return null;
+    succ.appointmentAlert = null;
+    var clearNote = appt.candidateName + '的定级回到「可接班」了，先前的预警解除，' + appt.roleName + '任命照旧。';
+    _fdr2AppointmentHist(succ, day, '预警解除', appt, 0, clearNote);
+    _fdrLedger(v.st, day, 'succession', 0, clearNote);
+    return { cleared: true, candidateId: appt.candidateId, name: appt.candidateName, note: clearNote };
+  }
+  if (existing && existing.candidateId === appt.candidateId && existing.gradeAfter === gradeLabel) {
+    if (existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay) {
+      existing.status = '待处置';
+      existing.observeUntilDay = null;
+      existing.day = day;
+      existing.note = appt.candidateName + '的观察期满了，定级还是「' + gradeLabel + '」，没回到「可接班」。任命还留着，等你处置：再定一期观察，还是撤销任命。';
+      _fdr2AppointmentHist(succ, day, '观察期满', appt, 0, existing.note);
+      _fdrLedger(v.st, day, 'succession', 0, existing.note);
+      return existing;
+    }
+    return null; // 同一档已经预警过，不刷屏
+  }
+  var alert = {
+    day: day, candidateId: appt.candidateId, candidateName: appt.candidateName,
+    gradeBefore: existing && existing.candidateId === appt.candidateId ? existing.gradeAfter : '可接班',
+    gradeAfter: gradeLabel, status: '待处置', observeUntilDay: null,
+    note: appt.candidateName + '身上有' + appt.roleName + '的正式任命，眼下定级是「' + gradeLabel +
+      '」，够不上任命时的「可接班」门槛了。任命先留着不静默撤销，等你处置：定 ' +
+      FDR2_PARAMS.succession.alertObserveDays + ' 天观察期看他能不能回到门槛，还是撤销任命。',
+  };
+  succ.appointmentAlert = alert;
+  _fdr2AppointmentHist(succ, day, '定级预警', appt, 0, alert.note);
+  _fdrLedger(v.st, day, 'succession', 0, alert.note);
+  try { if (typeof histRecord === 'function') histRecord('组织', appt.candidateName + '定级降到「' + gradeLabel + '」，任命待处置', alert.note, 0); } catch (e) {}
+  return alert;
+}
+function _fdr2AlertSyncNeeded(peek, day) {
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) return false;
+  var cand = _fdr2FindCandidate(succ, appt.candidateId);
+  if (!cand) return false;
+  var existing = succ.appointmentAlert;
+  if (cand.grade === '可接班') return !!existing;
+  var gradeLabel = cand.grade || '未定级';
+  if (!existing || existing.candidateId !== appt.candidateId || existing.gradeAfter !== gradeLabel) return true;
+  return existing.status === '观察期' && existing.observeUntilDay != null && day > existing.observeUntilDay;
+}
+/* 退居二线期间每周代行一件日常事：路子决定先抓什么，做完留档
+ * 并长一点本事（封顶）。一次至多补记四周，久未打开不刷屏；
+ * 没退居二线、没人在任，一件都不代行。 */
+function _fdr2SettleDelegated(v, day) {
+  var succ = v.legacy.succession;
+  var appt = succ.appointment;
+  var out = [];
+  if (!appt || appt.status !== '在任' || !succ.backstage || !succ.backstage.on) return out;
+  var P = FDR2_PARAMS.succession;
+  var last = succ.backstage.lastDelegatedDay != null ? succ.backstage.lastDelegatedDay : succ.backstage.sinceDay;
+  if (last == null) last = day;
+  while (day - last >= P.delegatedEveryDays && out.length < P.delegatedCatchupMax) {
+    var dueDay = last + P.delegatedEveryDays;
+    var style = _fdr2SuccessorStyle(v.life, succ, appt);
+    var catalogue = style && style.id ? _fdr2StyleById(style.id).decisions : FDR2_DELEGATED_ROUTINE;
+    var decision = catalogue[_fdrHash('delegated:' + appt.candidateId + ':' + dueDay) % catalogue.length];
+    var gain = _fdr2DelegatedWeeklyGain(style ? style.id : null);
+    var cand = _fdr2FindCandidate(succ, appt.candidateId);
+    if (cand && cand.kind === 'child') {
+      var m = _fdr2FindMember(v.life, cand.refId);
+      if (m) m.ability = Math.min(100, Math.round((m.ability + gain) * 100) / 100);
+    } else if (cand && cand.kind === 'exec') {
+      try {
+        if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+          EMP.forEach(function (e) { if (e.id === cand.refId) e.ability = Math.min(98, Math.round(((e.ability || 0) + gain) * 100) / 100); });
+        }
+      } catch (e) {}
+    }
+    var entry = {
+      day: dueDay, candidateId: appt.candidateId, candidateName: appt.candidateName,
+      styleId: style ? style.id : null, styleName: style ? style.name : '暂无',
+      title: decision.title, detail: decision.detail,
+      impact: decision.impact + appt.candidateName + '亲自盯了一周，本事也长了一点。',
+      abilityGain: gain,
+    };
+    succ.backstageLog.push(entry);
+    out.push(entry);
+    last = dueDay;
+  }
+  if (out.length) {
+    succ.backstage.lastDelegatedDay = last;
+    if (succ.backstageLog.length > 30) succ.backstageLog.splice(0, succ.backstageLog.length - 30);
+  }
+  return out;
+}
+/* 打开传承页/动手前先把联动对齐：交接到期、离开名单、定级预警、
+ * 每周代行。什么都不用办时只读不落键，默认开局零变化。 */
+function fdr2LazySettleSuccessionLinkage() {
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt) return null;
+  var today = _fdrDay();
+  var P = FDR2_PARAMS.succession;
+  var settleDue = appt.status === '交接中' && today >= appt.effectiveDay;
+  var presence = _fdr2AppointmentPresence(peek.life, succ);
+  var delegatedDue = false;
+  if (presence.present && succ.backstage && succ.backstage.on && (appt.status === '在任' || settleDue)) {
+    var last = succ.backstage.lastDelegatedDay != null ? succ.backstage.lastDelegatedDay : succ.backstage.sinceDay;
+    delegatedDue = last != null && today - last >= P.delegatedEveryDays;
+  }
+  if (!settleDue && presence.present && !_fdr2AlertSyncNeeded(peek, today) && !delegatedDue) return null;
+  var v = _fdr2Ensure();
+  var out = {};
+  var done = _fdr2SettleAppointment(v, today);
+  if (done) out.settled = done;
+  var now = _fdr2AppointmentPresence(v.life, v.legacy.succession);
+  if (!now.present) {
+    out.autoRevoked = _fdr2AutoDisposeAppointment(v, today, now.reason);
+  } else {
+    var alertChange = _fdr2SyncAppointmentAlert(v, today);
+    if (alertChange) out.alert = alertChange;
+    var delegated = _fdr2SettleDelegated(v, today);
+    if (delegated.length) out.delegated = delegated;
+  }
+  _fdrEmit();
+  return out;
+}
+/* 定级预警的处置：定观察期（不收费，看他能不能回到门槛）或
+ * 撤销任命（走既有撤销，文书费与间隔照旧）。 */
+function fdr2ResolveAppointmentAlert(choice) {
+  fdr2LazySettleSuccessionLinkage();
+  var peek = _fdr2Peek();
+  var alert = peek.legacy.succession.appointmentAlert;
+  if (!alert) return { ok: false, reason: '眼下没有待处置的定级预警' };
+  if (choice === 'revoke') {
+    var r = fdr2RevokeSuccessorAppointment();
+    if (r.ok) r.alertResolved = 'revoke';
+    return r;
+  }
+  if (choice !== 'observe') {
+    return { ok: false, reason: '处置要在定观察期和撤销任命里选一个' };
+  }
+  if (alert.status === '观察期') {
+    return { ok: false, reason: alert.candidateName + '已经在观察期里了，到 ' + alert.observeUntilDay + ' 天那天再看定级回没回到「可接班」' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var live = v.legacy.succession.appointmentAlert;
+  var appt = v.legacy.succession.appointment;
+  live.status = '观察期';
+  live.observeUntilDay = today + FDR2_PARAMS.succession.alertObserveDays;
+  live.note = alert.candidateName + '定级「' + alert.gradeAfter + '」的预警先定 ' +
+    FDR2_PARAMS.succession.alertObserveDays + ' 天观察期：任命留着，' + live.observeUntilDay +
+    ' 天那天再看定级回没回到「可接班」，回不来再处置。';
+  _fdr2AppointmentHist(v.legacy.succession, today, '定观察期', appt, 0, live.note);
+  _fdrLedger(v.st, today, 'succession', 0, live.note);
+  _fdrEmit();
+  return { ok: true, choice: 'observe', candidateId: alert.candidateId, name: alert.candidateName,
+    gradeAfter: alert.gradeAfter, observeUntilDay: live.observeUntilDay, feeYuan: 0,
+    note: alert.candidateName + '先观察 ' + FDR2_PARAMS.succession.alertObserveDays + ' 天，任命留着' };
+}
+/* 创始人顾问会议：退居二线后接班人请你以顾问身份把关。真花
+ * 个人钱、真耗精力、隔 30 天才能再开；谈什么看眼下真实的事——
+ * 有预警先谈预警，有代行留档就着最近一件谈，都没有就谈交接
+ * 至今的局面，不编数字。 */
+function fdr2HoldAdvisorMeeting() {
+  fdr2LazySettleSuccessionLinkage();
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  var appt = succ.appointment;
+  if (!appt || appt.status !== '在任' || !succ.backstage || !succ.backstage.on) {
+    return { ok: false, reason: '你还在亲政，日常事都过你的手，用不着顾问会议——退居二线后，' +
+      (appt ? appt.candidateName : '接班人') + '拿不准的事再请你以顾问身份把关' };
+  }
+  var P = FDR2_PARAMS.succession;
+  var today = _fdrDay();
+  var lastDay = succ.backstage.lastAdvisorDay;
+  if (lastDay != null && today - lastDay < P.advisorCooldownDays) {
+    return { ok: false, reason: '上次顾问会议才过去 ' + (today - lastDay) + ' 天，隔 ' + P.advisorCooldownDays +
+      ' 天再开——你退居二线是养身子的，天天开会和亲政没两样' };
+  }
+  var short = _fdr2RefuseIfShort(_fdrC(P.advisorFeeYuan), '开一次顾问会议（场地与记录）');
+  if (short) return short;
+  var style = _fdr2SuccessorStyle(peek.life, succ, appt);
+  var topic;
+  if (succ.appointmentAlert) {
+    topic = '先谈他的定级：眼下「' + succ.appointmentAlert.gradeAfter + '」，够不上「可接班」门槛，' +
+      (succ.appointmentAlert.status === '观察期'
+        ? '观察期到 ' + succ.appointmentAlert.observeUntilDay + ' 天那天，回来之前要拿实事说话'
+        : '预警还等着处置，观察还是撤销，你当面把话说清');
+  } else if (succ.backstageLog.length) {
+    var latest = succ.backstageLog[succ.backstageLog.length - 1];
+    topic = '就着他最近代行的「' + latest.title + '」谈：' + latest.impact +
+      '你提醒他' + (style && style.id === 'enterprising' ? '试新东西可以，放大之前先看试出来的结果'
+        : style && style.id === 'steady' ? '账守得住是好事，也别把机会都守没了'
+        : style && style.id === 'pragmatic' ? '一线盯得紧是好事，大方向也要抬头看'
+        : '日常事自己拿主意，大事再来找你');
+  } else {
+    var cand = _fdr2FindCandidate(succ, appt.candidateId);
+    topic = '谈交接至今的局面：他定级「' + ((cand && cand.grade) || '未定级') + '」，你退居二线 ' +
+      Math.max(0, today - (succ.backstage.sinceDay || today)) + ' 天了，日常事由他代行，大事须你亲手拍板，这条线当面再说清一遍';
+  }
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(P.advisorFeeYuan))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.life.energy = Math.max(0, Math.round(v.life.energy) - P.advisorEnergyCost);
+  v.legacy.succession.backstage.lastAdvisorDay = today;
+  var note = appt.candidateName + '请你以顾问身份把关，开了一次顾问会议：' + topic +
+    '。场地与记录费 ' + _fdrMoneyTxt(P.advisorFeeYuan) + ' 从个人账户出，公司账上不动；你也耗了些精力，散会后歇着。';
+  v.legacy.succession.advisorLog.push({
+    day: today, feeYuan: P.advisorFeeYuan, candidateId: appt.candidateId,
+    candidateName: appt.candidateName, note: note,
+  });
+  if (v.legacy.succession.advisorLog.length > 30) {
+    v.legacy.succession.advisorLog.splice(0, v.legacy.succession.advisorLog.length - 30);
+  }
+  _fdrLedger(v.st, today, 'succession', -_fdrC(P.advisorFeeYuan), note);
+  try { if (typeof histRecord === 'function') histRecord('组织', '创始人顾问会议', note, -P.advisorFeeYuan); } catch (e) {}
+  _fdrEmit();
+  return { ok: true, feeYuan: P.advisorFeeYuan, energyCost: P.advisorEnergyCost,
+    nextDay: today + P.advisorCooldownDays, candidateId: appt.candidateId, name: appt.candidateName, note: note };
+}
 function _fdr2AppointmentHist(succ, day, action, appt, feeYuan, note) {
   succ.appointmentHist.push({
     day: day, action: action,
@@ -92647,7 +94085,7 @@ function fdr2LazySettleAppointment() {
   return done;
 }
 function fdr2AppointSuccessor(candidateId, roleId) {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage(); // 先任命者离开名单的，先自动处置再谈新任命
   var role = _fdr2InList(FDR2_PARAMS.succession.appointmentRoles, roleId);
   if (!role) return { ok: false, reason: '任命的职位要在副董事长和联席 CEO 里选一个' };
   var peek = _fdr2Peek();
@@ -92687,6 +94125,7 @@ function fdr2AppointSuccessor(candidateId, roleId) {
     ceremonyFeeYuan: fee, ceremonyDays: role.ceremonyDays,
   };
   v.legacy.succession.appointment = appt;
+  v.legacy.succession.appointmentAlert = null; // 新任命从干净的账开始
   var note = '任命' + cand.name + '出任' + role.name + '，权力交接仪式开始：文书、公告、向各中心交代清楚要 ' + role.ceremonyDays + ' 天，仪式费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，公司账上不动。期满那天正式在任。';
   _fdr2AppointmentHist(v.legacy.succession, today, '任命', appt, fee, note);
   _fdrLedger(v.st, today, 'succession', -_fdrC(fee), note);
@@ -92695,7 +94134,7 @@ function fdr2AppointSuccessor(candidateId, roleId) {
   return { ok: true, candidateId: cand.id, name: cand.name, roleId: role.id, roleName: role.name, status: '交接中', appointedDay: today, effectiveDay: appt.effectiveDay, ceremonyDays: role.ceremonyDays, feeYuan: fee, note: cand.name + '出任' + role.name + '的交接开始了，' + role.ceremonyDays + ' 天后正式在任' };
 }
 function fdr2RevokeSuccessorAppointment() {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage();
   var peek = _fdr2Peek();
   var appt = peek.legacy.succession.appointment;
   if (!appt) return { ok: false, reason: '眼下没有正式任命，无从撤销' };
@@ -92707,8 +94146,10 @@ function fdr2RevokeSuccessorAppointment() {
   if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
   var gone = v.legacy.succession.appointment;
   var wasBackstage = !!(v.legacy.succession.backstage && v.legacy.succession.backstage.on);
+  var lastAdvisorDay = v.legacy.succession.backstage ? v.legacy.succession.backstage.lastAdvisorDay : null;
   v.legacy.succession.appointment = null;
-  v.legacy.succession.backstage = { on: false, sinceDay: null };
+  v.legacy.succession.appointmentAlert = null; // 任命撤销，预警一并了结
+  v.legacy.succession.backstage = { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   v.legacy.succession.lastRevokeDay = today;
   var note = '撤销了' + gone.candidateName + '的' + gone.roleName + '任命' + (gone.status === '交接中' ? '（交接还没办完就叫停）' : '') +
     '，文书与公告费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出，已花的交接仪式费不退' +
@@ -92720,7 +94161,7 @@ function fdr2RevokeSuccessorAppointment() {
   return { ok: true, candidateId: gone.candidateId, name: gone.candidateName, roleName: gone.roleName, wasStatus: gone.status, feeYuan: fee, backstageOff: wasBackstage, nextAppointDay: today + FDR2_PARAMS.succession.reappointCooldownDays, note: gone.candidateName + '的' + gone.roleName + '任命撤销了' + (wasBackstage ? '，你恢复亲政' : '') };
 }
 function fdr2SetFounderBackstage(on) {
-  fdr2LazySettleAppointment();
+  fdr2LazySettleSuccessionLinkage();
   on = !!on;
   var peek = _fdr2Peek();
   var succ = peek.legacy.succession;
@@ -92734,7 +94175,10 @@ function fdr2SetFounderBackstage(on) {
   var today = _fdrDay();
   var v = _fdr2Ensure();
   var appt = v.legacy.succession.appointment;
-  v.legacy.succession.backstage = on ? { on: true, sinceDay: today } : { on: false, sinceDay: null };
+  var lastAdvisorDay = v.legacy.succession.backstage ? v.legacy.succession.backstage.lastAdvisorDay : null;
+  v.legacy.succession.backstage = on
+    ? { on: true, sinceDay: today, lastDelegatedDay: today, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null }
+    : { on: false, sinceDay: null, lastDelegatedDay: null, lastAdvisorDay: lastAdvisorDay != null ? lastAdvisorDay : null };
   var note = on
     ? '你退居二线了：日常决策由' + appt.candidateName + '（' + appt.roleName + '）代行，你只看大事；歇得着了，精力回落底线抬到 ' + FDR2_PARAMS.succession.backstageEnergyFloor + '（平常 ' + FDR2_PARAMS.energyFloor + '），身子慢慢养回来。'
     : '你恢复亲政了：日常决策重新过你的手' + (appt ? '，' + appt.candidateName + '仍是' + appt.roleName + '，大事小事一起商量' : '') + '；精力忙起来会照常往下掉。';
@@ -92862,13 +94306,51 @@ function fdr2SuccessionHTML() {
       ? '正在办出任' + _fdr2SuccEsc(ap.roleName) + '的权力交接，还有 ' + ap.daysLeft + ' 天正式在任。仪式费 ' + _fdrMoneyTxt(ap.ceremonyFeeYuan) + ' 已从个人账户出。'
       : '已经正式出任' + _fdr2SuccEsc(ap.roleName) + '，各中心先向他汇报，大事再到你这里。') + '</div>' +
       '<div class="cpNote">' + _fdr2SuccEsc(o.backstage.note) + '</div>' +
+      (o.successorStyle
+        ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '做事的路子：' + _fdr2SuccEsc(o.successorStyle.name) +
+          (o.successorStyle.desc ? '。' + _fdr2SuccEsc(o.successorStyle.desc) : '。') +
+          (o.successorStyle.basis && o.successorStyle.basis.length
+            ? '看的是' + _fdr2SuccEsc(o.successorStyle.basis.join('、')) + '。'
+            : _fdr2SuccEsc(o.successorStyle.note || '')) + '</div>'
+        : '') +
+      (o.appointmentAlert
+        ? '<div class="cpNote">' + _fdr2SuccEsc(o.appointmentAlert.note) + '</div>' +
+          (o.appointmentAlert.status === '待处置'
+            ? '<div style="margin-top:8px"><button class="actBtn blue" data-fdr-act="succ-alert-observe">定 ' +
+              o.appointmentAlert.observeDays + ' 天观察期</button> ' +
+              '<button class="actBtn" data-fdr-act="succ-alert-revoke">撤销任命 · 文书费 ' +
+              _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>'
+            : '<div class="cpNote">观察期到 ' + o.appointmentAlert.observeUntilDay + ' 天那天，定级回不到「可接班」再处置。</div>')
+        : '') +
+      '<div class="cpNote">须你亲手拍板的大事：</div>' +
+      o.majorMatters.items.map(function (m) {
+        return '<div class="kvR"><span>' + _fdr2SuccEsc(m.label) + '</span><span>' + _fdr2SuccEsc(m.note) + '，须你亲手拍板</span></div>';
+      }).join('') +
+      '<div class="cpNote">' + _fdr2SuccEsc(o.majorMatters.note) + '</div>' +
+      (o.backstageLog.length
+        ? o.backstageLog.slice().reverse().map(function (e) {
+            return '<div class="cpNote">' + _fdr2SuccEsc(e.candidateName) + '代行：' + _fdr2SuccEsc(e.title) +
+              '。' + _fdr2SuccEsc(e.detail) + _fdr2SuccEsc(e.impact) + '</div>';
+          }).join('')
+        : (o.backstage.on
+          ? '<div class="cpNote">' + _fdr2SuccEsc(ap.candidateName) + '代行的日常事会逐件留在这里，一周一件。</div>' : '')) +
+      (o.advisor.log.length
+        ? o.advisor.log.slice().reverse().map(function (e) {
+            return '<div class="cpNote">顾问会议：' + _fdr2SuccEsc(e.note) + '</div>';
+          }).join('')
+        : '') +
       '<div style="margin-top:8px">' +
       (ap.status === '在任'
         ? (o.backstage.on
-          ? '<button class="actBtn blue" data-fdr-act="succ-backstage-off">恢复亲政</button> '
+          ? '<button class="actBtn blue" data-fdr-act="succ-backstage-off">恢复亲政</button> ' +
+            (o.advisor.canHold
+              ? '<button class="actBtn" data-fdr-act="succ-advisor-meeting">请你以顾问身份把关 · ' + _fdrMoneyTxt(o.advisor.feeYuan) + '</button> '
+              : '')
           : '<button class="actBtn blue" data-fdr-act="succ-backstage-on">退居二线</button> ')
         : '') +
       '<button class="actBtn" data-fdr-act="succ-revoke-appointment">撤销任命 · 文书费 ' + _fdrMoneyTxt(o.revokeAppointmentFeeYuan) + '</button></div>' +
+      (o.backstage.on && !o.advisor.canHold && o.advisor.nextDay != null
+        ? '<div class="cpNote">顾问会议隔 ' + o.advisor.cooldownDays + ' 天开一次，下一回 ' + o.advisor.nextDay + ' 天那天之后。</div>' : '') +
       '<div class="cpNote">撤销后已花的交接仪式费不退，隔 90 天才能再任命；退居二线时撤销，你随之恢复亲政。</div>';
   } else {
     var ready = o.candidates.filter(function (c) { return c.grade === '可接班' && !c.gone; });
@@ -92918,6 +94400,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrFamilyOfficeOverview) GAME.sel.fdrFamilyOfficeOverview = fdr2FamilyOfficeOverview;
     if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.sel && !GAME.sel.fdrPilotTargets) GAME.sel.fdrPilotTargets = fdr2PilotTargetsView;
+    if (GAME.sel && !GAME.sel.fdrBackstageMajorGate) GAME.sel.fdrBackstageMajorGate = fdr2BackstageMajorGate;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -92964,6 +94447,8 @@ function fdr2Install() {
       if (!m.appointSuccessor) m.appointSuccessor = function (candidateId, roleId) { return fdr2AppointSuccessor(candidateId, roleId); };
       if (!m.revokeSuccessorAppointment) m.revokeSuccessorAppointment = function () { return fdr2RevokeSuccessorAppointment(); };
       if (!m.setFounderBackstage) m.setFounderBackstage = function (on) { return fdr2SetFounderBackstage(on); };
+      if (!m.resolveSuccessorAppointmentAlert) m.resolveSuccessorAppointmentAlert = function (choice) { return fdr2ResolveAppointmentAlert(choice); };
+      if (!m.holdAdvisorMeeting) m.holdAdvisorMeeting = function () { return fdr2HoldAdvisorMeeting(); };
     }
     return true;
   } catch (e) { return false; }
@@ -94949,6 +96434,15 @@ function _fdrBind(B, tab) {
         _fdrDo(B, tab, function () { return m.setFounderBackstage(true); }, '退居二线了');
       } else if (act === 'succ-backstage-off') {
         _fdrDo(B, tab, function () { return m.setFounderBackstage(false); }, '恢复亲政了');
+      } else if (act === 'succ-alert-observe') {
+        if (!_fdrConfirm('先定观察期？任命留着，看他定级能不能回到「可接班」，回不来再处置。')) return;
+        _fdrDo(B, tab, function () { return m.resolveSuccessorAppointmentAlert('observe'); }, '观察期定下了');
+      } else if (act === 'succ-alert-revoke') {
+        if (!_fdrConfirm('撤销这次任命？文书费从个人账户出，已花的交接仪式费不退，隔 90 天才能再任命。')) return;
+        _fdrDo(B, tab, function () { return m.resolveSuccessorAppointmentAlert('revoke'); }, '任命撤销了');
+      } else if (act === 'succ-advisor-meeting') {
+        if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力。')) return;
+        _fdrDo(B, tab, function () { return m.holdAdvisorMeeting(); }, '顾问会议开完了');
       }
     });
   });

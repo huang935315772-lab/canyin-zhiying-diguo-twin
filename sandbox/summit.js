@@ -1061,7 +1061,10 @@ function _smTrackValue(metric, v) {
  * 这样前后两段加起来能与全年数对平；哪段读不到哪段标
  * 暂无，不拿全年数按比例摊、不编数。门店与口碑看的是
  * 当下多少家、多少分，不按月份攒，不拆首年。只读现算，
- * 不落键、不动现金，存档格式不变。 */
+ * 不落键、不动现金，存档格式不变。v2.64 只把月内粒度
+ * 说明说清（立决议日期、后段从哪个月起共几个月、当月
+ * 立决议之前那几天也算在内、财务按月结账拆不到哪一天），
+ * 数字与按月切法不变。 */
 function _smFirstYearSplit(item, day, fullActual) {
   if (!item || item.kind !== 'resolution') return null;
   var metric = item.metric;
@@ -1183,6 +1186,26 @@ function _smFirstYearSplit(item, day, fullActual) {
   }
   var fullDone = doneOf(fullActual), postDone = doneOf(postActual);
   var preRange = startMonth <= 2 ? '1 月' : '1—' + (startMonth - 1) + ' 月';
+  /* 月内粒度说明（v2.64，只把话说清，数字与切法一字不动）：
+   * 后段从立决议那个月算起、到年底共几个月，立决议日期是哪
+   * 天，当月立决议之前那几天也含在后段里，为什么拆不开——
+   * 财务按月结账、账本只留每个月的合计数。 */
+  var createdDate = _smDateText(item.anchorDay);
+  var createdDayOfMonth = created.getDate();
+  var preDaysInStartMonth = createdDayOfMonth - 1;
+  var postMonthCount = 12 - startMonth + 1;
+  var postRange = startMonth >= 12 ? '12 月' : startMonth + '—12 月';
+  var granularityNote = '这条决议是 ' + createdDate + ' 立下的，' +
+    '立下之后这一段从 ' + year + ' 年 ' + startMonth + ' 月算起，' +
+    '到年底（' + postRange + '）共 ' + postMonthCount + ' 个月；' +
+    startMonth + ' 月整月都算在这一段里' +
+    (preDaysInStartMonth > 0
+      ? '，连 ' + startMonth + ' 月 1 日到立决议前一天那 ' +
+        preDaysInStartMonth + ' 天也算在内'
+      : '，正好赶在 ' + startMonth + ' 月 1 日立下，' +
+        '这个月没有立决议之前的日子') +
+    '。财务按月结账，账本上只留每个月的合计数，拆不到哪一天，' +
+    '所以只能整月算，没法只从立决议那天起算。';
   var yearLabel = year < curYear ? year + ' 年全年' + label + '实际 '
     : year === curYear ? year + ' 年这一年到眼下' + label + '实际 '
     : year + ' 年全年' + label + '实际 ';
@@ -1200,14 +1223,18 @@ function _smFirstYearSplit(item, day, fullActual) {
       : '') +
     (startMonth > 1 && postActual != null
       ? '立决议的那个月整月算在立下之后这一段里。' : '') +
-    splitNote;
+    granularityNote + splitNote;
   return { itemId: item.id, metric: metric, year: year,
-    createdDay: item.anchorDay, startMonth: startMonth,
+    createdDay: item.anchorDay, createdDate: createdDate,
+    createdDayOfMonth: createdDayOfMonth, startMonth: startMonth,
     startYm: year + '-' + (startMonth < 10 ? '0' : '') + startMonth,
+    postRange: postRange, postMonthCount: postMonthCount,
+    preDaysInStartMonth: preDaysInStartMonth,
     target: target, fullActual: fullActual, fullDone: fullDone,
     preActual: preActual, postActual: postActual, postDone: postDone,
     preCount: preCount, postCount: postCount, countUnit: countUnit,
-    targetBasis: 'fullYear', note: splitNote, text: text };
+    targetBasis: 'fullYear', note: splitNote,
+    granularityNote: granularityNote, text: text };
 }
 /* 决议首年双口径（只读现算，不落键、不动现金）：营收与
  * 利润决议才有，门店与口碑决议、查不到的条目记 null。 */
