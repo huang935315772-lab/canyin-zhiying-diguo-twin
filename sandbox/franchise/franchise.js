@@ -260,6 +260,18 @@ function frInferStoreBrand(st, s) {
 }
 
 /* ================= 状态：GAME.state.franchise 懒种子（§2.1） ================= */
+/* v2.85 B2 子表只认普通对象条目：null/字符串/数组条目滤掉，
+ * 不让残缺档把 franchiseState 打抛、加盟页整域打不开。
+ * 无坏条目时不换引用（与 member _membFilterTable 同口径）。 */
+function frPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function frCleanTable(st, key) {
+  if (!Array.isArray(st[key])) { st[key] = []; return; }
+  var bad = false;
+  for (var i = 0; i < st[key].length; i++) {
+    if (!frPlainObj(st[key][i])) { bad = true; break; }
+  }
+  if (bad) st[key] = st[key].filter(frPlainObj);
+}
 function franchiseState() {
   var st = null;
   try { st = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.franchise : null; } catch (e) { st = null; }
@@ -273,20 +285,25 @@ function franchiseState() {
     };
     try { GAME.state.franchise = st; } catch (e) {}
   }
-  if (!Array.isArray(st.quota)) st.quota = [];
-  if (!Array.isArray(st.candidates)) st.candidates = [];
-  if (!Array.isArray(st.partners)) st.partners = [];
-  if (!Array.isArray(st.stores)) st.stores = [];
-  if (!Array.isArray(st.ledger)) st.ledger = [];
-  if (!Array.isArray(st.disputes)) st.disputes = [];
-  if (!Array.isArray(st.regionConflicts)) st.regionConflicts = []; // v2.29 区域保护协商单，旧档懒补齐
-  if (!Array.isArray(st.conferences)) st.conferences = []; // v2.44 大会，旧档懒补齐
-  if (!Array.isArray(st.agents)) st.agents = [];           // v2.44 区域代理
-  if (!Array.isArray(st.transfers)) st.transfers = [];     // v2.44 转让挂牌
-  if (!st.settlements) st.settlements = {};
-  if (!st.deposits) st.deposits = {};
-  if (typeof st.seq !== 'number') st.seq = 0;
-  if (typeof st._day !== 'number') st._day = -1;
+  ['quota', 'candidates', 'partners', 'stores', 'ledger', 'disputes',
+   'regionConflicts', 'conferences', 'agents', 'transfers'].forEach(function (k) {
+    frCleanTable(st, k); // v2.85 B2 null/字符串条目先滤，懒补齐不再抛错
+  });
+  if (st.ledger.length > FR_PARAMS.ledgerCap) {
+    st.ledger = st.ledger.slice(-FR_PARAMS.ledgerCap);
+  }
+  if (!frPlainObj(st.settlements)) st.settlements = {};
+  if (!frPlainObj(st.deposits)) st.deposits = {};
+  else Object.keys(st.deposits).forEach(function (k) {
+    var bal = st.deposits[k];
+    if (typeof bal !== 'number' || !isFinite(bal) || bal < 0) delete st.deposits[k];
+    else if (bal > 1e12) st.deposits[k] = 1e12;
+  });
+  if (typeof st.seq !== 'number' || !isFinite(st.seq) || st.seq < 0) st.seq = 0;
+  else st.seq = Math.min(1000000000, Math.floor(st.seq));
+  if (typeof st._day !== 'number' || !isFinite(st._day)) st._day = -1;
+  else if (st._day > frDay()) st._day = frDay(); // 基线在将来会堵住日推进
+  if (typeof st._monthKey !== 'number' || !isFinite(st._monthKey)) st._monthKey = 0;
   /* v2.19 新增字段旧档容忍：欠款/停业/解约字段缺失时补默认值，不丢存量店 */
   st.candidates.forEach(function (c) {
     if (typeof c.checked !== 'number') c.checked = 0;
@@ -298,7 +315,7 @@ function franchiseState() {
     if (typeof c.deepState !== 'string') c.deepState = ''; // '' | '法务审批中' | '查证中' | '待法务复核' | '已出报告'
     if (typeof c.deepStartDay !== 'number') c.deepStartDay = 0;
     if (typeof c.deepDueDay !== 'number') c.deepDueDay = 0;
-    if (!c.deepReport || typeof c.deepReport !== 'object') c.deepReport = null;
+    if (!frPlainObj(c.deepReport)) c.deepReport = null;
     if (typeof c.deepApprId !== 'number') c.deepApprId = null;
     if (typeof c.deepApprDay !== 'number') c.deepApprDay = 0;
     if (typeof c.deepApprReadyDay !== 'number') c.deepApprReadyDay = 0;
@@ -326,11 +343,13 @@ function franchiseState() {
     if (typeof p.contractState !== 'string') p.contractState = ''; // '' | '宽限期' | '已到期退出' | '未开业到期了结'
     /* v2.30 旧档懒补齐：未开业到期提醒与了结明细，旧合同为空 */
     if (typeof p.unopenedWarnedFor !== 'number') p.unopenedWarnedFor = 0;
-    if (!p.expirySettlement || typeof p.expirySettlement !== 'object') p.expirySettlement = null;
+    if (!frPlainObj(p.expirySettlement)) p.expirySettlement = null;
     if (FR_PROTECTION_SCOPES.indexOf(p.protectionScope) < 0) p.protectionScope = '同商圈';
     if (!Array.isArray(p.regionWaivers)) p.regionWaivers = []; // 已协商放行的新店名单，不重复拦
-    if (typeof p.satisfaction !== 'number') p.satisfaction = 60; // v2.44 满意度（60 为寻常，开局零变化）
-    if (typeof p.renewIntent !== 'number') p.renewIntent = 50;   // v2.44 续约意愿
+    if (typeof p.satisfaction !== 'number' || !isFinite(p.satisfaction)) p.satisfaction = 60; // v2.44 满意度（60 为寻常，开局零变化）
+    else p.satisfaction = Math.max(0, Math.min(100, p.satisfaction));
+    if (typeof p.renewIntent !== 'number' || !isFinite(p.renewIntent)) p.renewIntent = 50;   // v2.44 续约意愿
+    else p.renewIntent = Math.max(0, Math.min(100, p.renewIntent));
     if (typeof p.agentId !== 'string') p.agentId = '';           // v2.44 发展这家店的区域代理
     if (typeof p.conferenceCount !== 'number') p.conferenceCount = 0;
     /* v2.47 合同挂的招牌：旧合同按候选人认领，认不出来是行无疆 */
@@ -344,33 +363,100 @@ function franchiseState() {
   });
   st.stores.forEach(function (s) {
     frInferStoreBrand(st, s); // v2.47 加盟店品牌归属懒补齐（合同/店名认领）
-    if (typeof s.arrears !== 'number') s.arrears = 0;
-    if (typeof s.arrearsSinceDay !== 'number') s.arrearsSinceDay = 0;
-    if (typeof s.suspendUntil !== 'number') s.suspendUntil = 0;
-    if (typeof s.suspendCount !== 'number') s.suspendCount = 0;
-    if (typeof s.terminatedDay !== 'number') s.terminatedDay = 0;
+    var today = frDay();
+    if (typeof s.arrears !== 'number' || !isFinite(s.arrears) || s.arrears < 0) s.arrears = 0;
+    else if (s.arrears > 1e12) s.arrears = 1e12;
+    if (typeof s.arrearsSinceDay !== 'number' || !isFinite(s.arrearsSinceDay) ||
+        s.arrearsSinceDay < 0 || s.arrearsSinceDay > today) s.arrearsSinceDay = 0;
+    if (typeof s.suspendUntil !== 'number' || !isFinite(s.suspendUntil) || s.suspendUntil < 0) s.suspendUntil = 0;
+    else if (s.suspendUntil > today + FR_PARAMS.suspendDays) {
+      s.suspendUntil = today + FR_PARAMS.suspendDays;
+    }
+    if (typeof s.suspendCount !== 'number' || !isFinite(s.suspendCount) || s.suspendCount < 0) s.suspendCount = 0;
+    if (typeof s.terminatedDay !== 'number' || !isFinite(s.terminatedDay) ||
+        s.terminatedDay < 0 || s.terminatedDay > today) s.terminatedDay = 0;
     if (!s.state) s.state = '营业中';
-    /* v2.29 旧档懒补齐：辅导/巡店历史/整改任务缺失时补空，不丢存量店 */
-    if (!s.coach || typeof s.coach !== 'object') s.coach = null;
+    /* v2.29 旧档懒补齐：辅导/巡店历史/整改任务缺失时补空，不丢存量店。
+     * v2.85 B3 辅导与帮扶同口径清洗：开始日在将来（串档）整单丢弃，
+     * 结束日不得晚于今天+本档时长+停业顺延宽限，加成按档位复算，
+     * 不让坏档永久占辅导位/帮扶名额、加成永久生效。 */
+    var frSlack = 90; /* 停业顺延宽限：顺延多次也不该越过这个量级 */
+    if (!frPlainObj(s.coach)) s.coach = null;
+    else {
+      var coachKey = frCoachTierOf(s.coach.tier || s.coach.label);
+      var coachCfg = coachKey ? FR_PARAMS.coach[coachKey] : null;
+      var coachStart = (typeof s.coach.startDay === 'number' && isFinite(s.coach.startDay))
+        ? Math.floor(s.coach.startDay) : null;
+      var coachEnd = (typeof s.coach.endDay === 'number' && isFinite(s.coach.endDay))
+        ? Math.floor(s.coach.endDay) : null;
+      if (!coachCfg || coachStart == null || coachEnd == null ||
+          coachStart < 0 || coachStart > today || coachEnd < coachStart ||
+          coachEnd > today + coachCfg.days + frSlack ||
+          coachEnd - coachStart > coachCfg.days + frSlack) {
+        s.coach = null;
+      } else {
+        s.coach.tier = coachKey;
+        s.coach.label = coachCfg.label;
+        s.coach.fee = coachCfg.fee;
+        s.coach.days = coachCfg.days;
+        s.coach.startDay = coachStart;
+        s.coach.endDay = coachEnd;
+        s.coach.revK = coachCfg.revK;
+        s.coach.inspectAdj = coachCfg.inspectAdj;
+        s.coach.abilityBonus = coachCfg.abilityBonus;
+        if (['进行中', '已完成', '已终止'].indexOf(s.coach.state) < 0) {
+          s.coach.state = coachEnd > today ? '进行中' : '已完成';
+        }
+      }
+    }
     if (!Array.isArray(s.coachHistory)) s.coachHistory = [];
+    else s.coachHistory = s.coachHistory.slice(-FR_PARAMS.help.historyCap).filter(frPlainObj);
     if (!Array.isArray(s.inspectHistory)) s.inspectHistory = [];
+    else s.inspectHistory = s.inspectHistory.slice(-FR_PARAMS.inspectHistoryCap).filter(frPlainObj);
     if (!Array.isArray(s.rectifyTasks)) s.rectifyTasks = [];
+    else s.rectifyTasks = s.rectifyTasks.slice(-50).filter(frPlainObj);
     /* v2.83 旧档懒补齐：临时帮扶没记过就是没帮扶过，开局零变化；
      * 记坏了的帮扶单洗掉、加成钳回参数内，不让坏档刷出天价月报数。 */
-    if (!s.help || typeof s.help !== 'object' || Array.isArray(s.help)
+    if (!frPlainObj(s.help)
       || typeof s.help.endDay !== 'number' || !isFinite(s.help.endDay)) s.help = null;
     else {
-      if (typeof s.help.state !== 'string') s.help.state = '进行中';
-      s.help.revK = Math.max(1, Math.min(FR_PARAMS.help.revK, typeof s.help.revK === 'number' && isFinite(s.help.revK) ? s.help.revK : FR_PARAMS.help.revK));
-      s.help.inspectAdj = Math.max(0, Math.min(FR_PARAMS.help.inspectAdj, typeof s.help.inspectAdj === 'number' && isFinite(s.help.inspectAdj) ? s.help.inspectAdj : FR_PARAMS.help.inspectAdj));
-      if (typeof s.help.startDay !== 'number' || !isFinite(s.help.startDay)) s.help.startDay = Math.max(0, s.help.endDay - FR_PARAMS.help.days);
-      if (typeof s.help.label !== 'string' || !s.help.label) s.help.label = FR_PARAMS.help.label;
+      var helpCfg = FR_PARAMS.help;
+      var helpEnd = Math.floor(s.help.endDay);
+      var helpStart = (typeof s.help.startDay === 'number' && isFinite(s.help.startDay))
+        ? Math.floor(s.help.startDay)
+        : Math.max(0, helpEnd - helpCfg.days);
+      if (helpStart < 0 || helpStart > today || helpEnd < helpStart ||
+          helpEnd > today + helpCfg.days + frSlack ||
+          helpEnd - helpStart > helpCfg.days + frSlack) {
+        s.help = null;
+      } else {
+        if (['进行中', '已完成', '已终止'].indexOf(s.help.state) < 0) {
+          s.help.state = helpEnd > today ? '进行中' : '已完成';
+        }
+        s.help.startDay = helpStart;
+        s.help.endDay = helpEnd;
+        s.help.label = helpCfg.label;
+        s.help.fee = helpCfg.fee;
+        s.help.days = helpCfg.days;
+        s.help.revK = helpCfg.revK;
+        s.help.inspectAdj = helpCfg.inspectAdj;
+        s.help.satGain = helpCfg.satGain;
+        s.help.renewGain = helpCfg.renewGain;
+      }
     }
     if (!Array.isArray(s.helpHistory)) s.helpHistory = [];
-    if (s.helpHistory.length > FR_PARAMS.help.historyCap) s.helpHistory.splice(0, s.helpHistory.length - FR_PARAMS.help.historyCap);
-    if (typeof s.lastHelpDay !== 'number' || !isFinite(s.lastHelpDay) || s.lastHelpDay < 0) {
+    else s.helpHistory = s.helpHistory.slice(-FR_PARAMS.help.historyCap).filter(frPlainObj);
+    if (typeof s.lastHelpDay !== 'number' || !isFinite(s.lastHelpDay) ||
+        s.lastHelpDay < 0 || s.lastHelpDay > today) {
       s.lastHelpDay = s.help ? (s.help.startDay || 0) : 0;
-      s.helpHistory.forEach(function (x) { if (x && typeof x.startDay === 'number' && x.startDay > s.lastHelpDay) s.lastHelpDay = x.startDay; });
+      s.helpHistory.forEach(function (x) {
+        if (typeof x.startDay === 'number' && isFinite(x.startDay) &&
+            x.startDay > s.lastHelpDay && x.startDay <= today) {
+          s.lastHelpDay = Math.floor(x.startDay);
+        }
+      });
+    } else {
+      s.lastHelpDay = Math.floor(s.lastHelpDay);
     }
     if (typeof s.rectifyOverdueCount !== 'number') s.rectifyOverdueCount = 0;
     if (typeof s.lastFineDay !== 'number') s.lastFineDay = 0;
@@ -398,7 +484,7 @@ function franchiseState() {
   });
   /* v2.45 旧档懒补齐：转让挂牌没有议价记录就是还没谈过，不动挂牌本身 */
   st.transfers.forEach(function (tr) {
-    if (!tr.negotiation || typeof tr.negotiation !== 'object') tr.negotiation = null;
+    if (!frPlainObj(tr.negotiation)) tr.negotiation = null;
     else if (!Array.isArray(tr.negotiation.history)) tr.negotiation.history = [];
     if (typeof tr.negotiationCount !== 'number') tr.negotiationCount = 0;
   });
@@ -1138,7 +1224,10 @@ function franchiseSuspendStore(storeId, opts) {
   if (!s) return { ok: false, reason: '加盟店不存在' };
   if (s.state === '停业整顿') return { ok: false, reason: s.name + '已经在停业整顿了，' + frFmtDate(s.suspendUntil) + '复业' };
   if (s.state !== '营业中') return { ok: false, reason: s.name + '已经摘牌，不能再下停业整顿' };
-  var days = (typeof opts.days === 'number' && opts.days > 0) ? Math.round(opts.days) : FR_PARAMS.suspendDays;
+  /* 停业天数钳在 90 天内（v2.85 疑似6）：界面不传天数，内部口
+   * 传个天文数字也不能把帮扶/辅导顺延到天荒地老。 */
+  var days = (typeof opts.days === 'number' && isFinite(opts.days) && opts.days > 0)
+    ? Math.min(90, Math.round(opts.days)) : FR_PARAMS.suspendDays;
   s.state = '停业整顿';
   s.disposition = '停业整顿';
   s.suspendUntil = frDay() + days;

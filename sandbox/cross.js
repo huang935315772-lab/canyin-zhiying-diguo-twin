@@ -843,6 +843,11 @@ var QA_CATEGORIES = [
 ];
 function _qaDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
 function _qaMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
+/* 上屏日子写年月日，同全游戏口径；日期函数不在场才退回天数。 */
+function _qaDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '第 ' + day + ' 天';
+}
 function _qaEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function _qaStores() {
   try { if (typeof GAME !== 'undefined' && GAME.state && GAME.state.stores && Array.isArray(GAME.state.stores.list) && GAME.state.stores.list.length) return GAME.state.stores.list; } catch (e) {}
@@ -1107,11 +1112,29 @@ function _qaInspect(st, store, kind, day) {
   st.inspections.unshift(rec);
   let issue = null;
   if (level !== '合格') {
-    issue = { id: 'issue-' + (++st.seq), source: kind, storeId: store.id, storeName: store.name || '门店',
-      level: level, title: (store.name || '门店') + ' ' + findings[0], score: score, findings: findings,
-      status: '待整改', openDay: day, dueDay: day + QA_PARAMS.fixByLevel[level].days + 2, fixDueDay: null, closedDay: null };
-    st.issues.unshift(issue);
-    _qaTask((store.name || '门店') + '食品安全整改（' + level + '）', issue.dueDay, { qaIssueId: issue.id });
+    /* 同店已有未关闭的问题单就并到原单（v2.85 A7）：同一问题
+     * 不下两张单、整改费不付两遍；新查出的问题更重且原单还没
+     * 开改的，等级与期限按更重的那档走。 */
+    const sev = { '一般': 1, '较重': 2, '重大': 3 };
+    const open = st.issues.find(x => x && String(x.storeId) === String(store.id) && x.status !== '已关闭');
+    if (open) {
+      issue = open;
+      issue.merged = true;
+      if (sev[level] > (sev[open.level] || 0) && open.status === '待整改') {
+        open.level = level;
+        open.dueDay = day + QA_PARAMS.fixByLevel[level].days + 2;
+      }
+      open.score = score;
+      open.findings = findings;
+      open.title = (store.name || '门店') + ' ' + findings[0];
+      open.lastInspectDay = day;
+    } else {
+      issue = { id: 'issue-' + (++st.seq), source: kind, storeId: store.id, storeName: store.name || '门店',
+        level: level, title: (store.name || '门店') + ' ' + findings[0], score: score, findings: findings,
+        status: '待整改', openDay: day, dueDay: day + QA_PARAMS.fixByLevel[level].days + 2, fixDueDay: null, closedDay: null };
+      st.issues.unshift(issue);
+      _qaTask((store.name || '门店') + '食品安全整改（' + level + '）', issue.dueDay, { qaIssueId: issue.id });
+    }
   }
   if (level === '重大') {
     store.status = '停业整顿';
@@ -1119,7 +1142,8 @@ function _qaInspect(st, store, kind, day) {
   } else if (level === '合格') {
     _qaFeed(kind + '去了' + (store.name || '门店') + '，卫生 ' + score + ' 分，留样和温度记录都齐全，没查出问题。');
   } else {
-    _qaFeed(kind + '查到' + (store.name || '门店') + '卫生 ' + score + ' 分（' + level + '问题）：' + findings.join('；') + '。问题单已下，限期整改。');
+    _qaFeed(kind + '查到' + (store.name || '门店') + '卫生 ' + score + ' 分（' + level + '问题）：' + findings.join('；') + '。' +
+      (issue && issue.merged ? '这家店的问题单还没关闭，新查出的并到原单一起改，不另下单。' : '问题单已下，限期整改。'));
   }
   return { record: rec, issue: issue };
 }
@@ -1134,10 +1158,23 @@ function qaFlyInspect(storeId, opts) {
   if (storeId && typeof storeId === 'object') { opts = storeId; storeId = null; }
   opts = opts || {};
   qaTick();
-  const store = _qaStore(storeId) || _qaStores()[0] || null;
+  /* 点了哪家就查哪家（v2.85 A7）：店对不上/已经关了直接拒绝，
+   * 不静默改查第一家、不对关了的店扣费下单。没点店才查第一家
+   * 还开着的。 */
+  let store = null;
+  if (storeId != null && storeId !== '') {
+    store = _qaStore(storeId);
+    if (!store) { _qaToast('没找到这家店，先刷新门店列表再请迎检。'); return { ok: false, reason: 'none' }; }
+    if (store.status === '已关店') { _qaToast((store.name || '这家店') + ' 已经关了，不用再请迎检演练。'); return { ok: false, reason: 'closed' }; }
+  } else {
+    store = _qaStores().find(s => s && s.status !== '已关店') || null;
+  }
   if (!store) return { ok: false, reason: 'none' };
   const today = _qaDay();
-  const dup = qaState(false).inspections.some(x => (x.kind === '飞检' || x.kind === '迎检演练') &&
+  /* 同店同日只查一回（v2.85 A7）：飞检/迎检/巡检任一查过，
+   * 另一入口同日不再重复扣费下单。 */
+  const dup = qaState(false).inspections.some(x =>
+    (x.kind === '飞检' || x.kind === '迎检演练' || x.kind === '巡检') &&
     String(x.storeId) === String(store.id) && x.day === today);
   if (dup) { _qaToast((store.name || '这家店') + ' 今天已经查过了，结果摆在下面，明天再查才有新情况。'); return { ok: false, reason: 'dup' }; }
   const cash = _qaCash();
@@ -1176,7 +1213,10 @@ function _qaInspectMajorGate(opts, cost, what) {
     }
   }
   if (opts && opts.founderConfirmed) {
-    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {}
+    /* 只看不办的核对不记账（v2.85 疑似2），真办才记这一笔 */
+    if (!opts.probe) {
+      try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {}
+    }
     return null;
   }
   let fn = null;
@@ -1231,6 +1271,7 @@ function qaRunPatrol(storeId, opts) {
   if (storeId != null) {
     const one = _qaStore(storeId);
     if (!one) return { ok: false, reason: 'none' };
+    if (one.status === '已关店') { _qaToast((one.name || '这家店') + ' 已经关了，不用再巡检。'); return { ok: false, reason: 'closed' }; }
     targets = [one];
   } else {
     const lastDay = {};
@@ -1241,8 +1282,12 @@ function qaRunPatrol(storeId, opts) {
     targets = stores.slice().sort((a, b) => (lastDay[String(a.id)] == null ? -1 : lastDay[String(a.id)]) -
       (lastDay[String(b.id)] == null ? -1 : lastDay[String(b.id)])).slice(0, QA_PARAMS.patrolBatch);
   }
-  targets = targets.filter(s => !peek.inspections.some(x => x.kind === '巡检' && String(x.storeId) === String(s.id) && x.day === today));
-  if (!targets.length) { _qaToast('这几家店今天已经巡检过了，明天再跑才有新情况。'); return { ok: false, reason: 'dup' }; }
+  /* 同店同日只查一回（v2.85 A7）：今天飞检/迎检/巡检任一
+   * 查过的店，巡检不再重复扣费下单。 */
+  targets = targets.filter(s => !peek.inspections.some(x =>
+    (x.kind === '巡检' || x.kind === '飞检' || x.kind === '迎检演练') &&
+    String(x.storeId) === String(s.id) && x.day === today));
+  if (!targets.length) { _qaToast('这几家店今天已经查过了，明天再跑才有新情况。'); return { ok: false, reason: 'dup' }; }
   const cost = QA_PARAMS.patrolCostPerStore * targets.length;
   const cash = _qaCash();
   if (cash == null || cash < cost) { _qaToast('现金不够跑巡检：可用 ' + _qaMoney(cash || 0) + '，跑 ' + targets.length + ' 家店要 ' + _qaMoney(cost) + '。'); return { ok: false, reason: 'cash', cost: cost }; }
@@ -1342,9 +1387,18 @@ function qaRecheckIssue(issueId) {
         if (t) t.pr = 100;
       }
     } catch (e) {}
-    _qaFeed(issue.storeName + '整改复查通过，卫生回到 ' + score + ' 分，问题单关闭' + (reopened ? '，门店恢复营业' : '') + '。');
-    _qaToast('✔ ' + issue.storeName + ' 复查通过（' + score + ' 分），问题单关闭' + (reopened ? '，恢复营业。' : '。'));
-    return { ok: true, passed: true, score: score, reopened: reopened, issue: issue, cost: QA_PARAMS.recheckCost };
+    /* 因果小链（v2.85）：问题真改干净、复查关闭，客人们看在
+     * 眼里，食安口碑回 1 分（封顶 100），外卖平台上愿意点开
+     * 咱们店的人经 qaPlatformFactor 一处跟着多一点；只在关闭
+     * 这一回结，重复点复查不重复涨。口碑满分时零变化。 */
+    const repBefore = st.repScore;
+    st.repScore = Math.min(100, st.repScore + 1);
+    const repGain = st.repScore - repBefore;
+    _qaFeed(issue.storeName + '整改复查通过，卫生回到 ' + score + ' 分，问题单关闭' + (reopened ? '，门店恢复营业' : '') +
+      (repGain > 0 ? '。问题改干净了，客人们看在眼里，口碑回了 ' + repGain + ' 分（现 ' + st.repScore + ' 分），外卖平台上愿意点开咱们店的人也跟着多一点。' : '。'));
+    _qaToast('✔ ' + issue.storeName + ' 复查通过（' + score + ' 分），问题单关闭' + (reopened ? '，恢复营业。' : '。') +
+      (repGain > 0 ? '口碑回了 ' + repGain + ' 分。' : ''));
+    return { ok: true, passed: true, score: score, reopened: reopened, issue: issue, cost: QA_PARAMS.recheckCost, repGain: repGain, repScore: st.repScore };
   }
   issue.status = '待整改';
   issue.score = score;
@@ -1435,7 +1489,7 @@ function qaTick(day) {
           c.nextSurvDay = today + QA_PARAMS.survIntervalDays; c.survWarnedFor = null;
           c.lastBenefitDay = today;
           st.repScore = Math.min(100, st.repScore + 3);
-          _qaFeed(def.name + ' 外审过了（' + score + ' 分），证书到手，有效期到第 ' + c.expireDay + ' 天。团餐和加盟客户听说后更愿意下单，监管抽检也会来得没那么勤。');
+          _qaFeed(def.name + ' 外审过了（' + score + ' 分），证书到手，有效期到' + _qaDateTxt(c.expireDay) + '。团餐和加盟客户听说后更愿意下单，监管抽检也会来得没那么勤。');
           out.certs.push({ certId: def.id, stage: '外审', result: '获证', score: score, expireDay: c.expireDay });
         } else {
           c.stageIdx = 3;
@@ -1454,7 +1508,7 @@ function qaTick(day) {
         c.nextSurvDay = Math.max(c.nextSurvDay || today, today) + QA_PARAMS.survIntervalDays;
         c.survWarnedFor = null;
         if (c.expireDay != null && c.expireDay - today < 60) c.expireDay += QA_PARAMS.certValidDays;
-        _qaFeed(def.name + ' 监督审核通过，证书继续有效，下一次监督审核在第 ' + c.nextSurvDay + ' 天。');
+        _qaFeed(def.name + ' 监督审核通过，证书继续有效，下一次监督审核在' + _qaDateTxt(c.nextSurvDay) + '。');
         out.surveillance.push({ certId: def.id, result: '通过', nextSurvDay: c.nextSurvDay, expireDay: c.expireDay });
       }
     }
@@ -1476,7 +1530,7 @@ function qaTick(day) {
     if (c.status === '已获证' && c.nextSurvDay != null && c.survBusyUntil == null &&
         c.nextSurvDay - today <= QA_PARAMS.survWarnDays && c.survWarnedFor !== c.nextSurvDay) {
       c.survWarnedFor = c.nextSurvDay;
-      _qaFeed('提醒一句：' + def.name + ' 监督审核第 ' + c.nextSurvDay + ' 天到期' + (c.nextSurvDay < today ? '，已经逾期了' : '，还剩 ' + (c.nextSurvDay - today) + ' 天') + '，记得提前约审，拖久了证书要出问题。');
+      _qaFeed('提醒一句：' + def.name + ' 监督审核' + _qaDateTxt(c.nextSurvDay) + '到期' + (c.nextSurvDay < today ? '，已经逾期了' : '，还剩 ' + (c.nextSurvDay - today) + ' 天') + '，记得提前约审，拖久了证书要出问题。');
       out.warnings.push({ certId: def.id, nextSurvDay: c.nextSurvDay });
     }
   });
@@ -1565,7 +1619,7 @@ function renderFoodSafety(el, B, dept) {
       : '还没拿到证，团餐和加盟客户总要多问几句，监管飞检大约每 ' + benefits.flyIntervalDays + ' 天就来一次。') +
     '眼下口碑 ' + stats.repScore + ' 分，巡检覆盖了 ' + stats.coveredStores + ' / ' + stats.storeCount + ' 家店，问题单关闭率 ' + stats.closureRate + '%。' +
     (qaPlatformFactor() < 1
-      ? '口碑还没补回来，外卖平台上愿意点开咱们店的人比平常少约 ' + Math.round((1 - qaPlatformFactor()) * 100) + '%，把召回收干净、把证拿到手，口碑涨回来，人气也跟着回来。'
+      ? '口碑还没补回来，外卖平台上愿意点开咱们店的人比平常少约 ' + Math.round((1 - qaPlatformFactor()) * 100) + '%，把问题单整改复查关闭、把召回收干净、把证拿到手，口碑涨回来，人气也跟着回来。'
       : '口碑是满的，外卖平台上的人气没受影响。') + '</div>';
   html += '<div class="miniCard glass" style="margin-bottom:12px"><h4>两条认证线</h4>' +
     certs.map(v => {
@@ -1580,7 +1634,7 @@ function renderFoodSafety(el, B, dept) {
           _qaMoney(v.nextCost) + ' / ' + v.nextDays + ' 天</button>';
       }
       const detail = v.status === '已获证'
-        ? '证书有效期到第 ' + v.expireDay + ' 天，监督审核第 ' + v.nextSurvDay + ' 天到期' +
+        ? '证书有效期到' + _qaDateTxt(v.expireDay) + '，监督审核' + _qaDateTxt(v.nextSurvDay) + '到期' +
           (v.survDaysLeft != null && v.survDaysLeft < 0 ? '（已逾期，赶紧约审）' : v.survDaysLeft != null && v.survDaysLeft <= QA_PARAMS.survWarnDays ? '（快到期了，记得约审）' : '') +
           '。获证后每 30 天多接约 ' + _qaMoney(v.trustIncome30d) + ' 信任订单。'
         : v.status === '已过期'
@@ -1619,7 +1673,7 @@ function renderFoodSafety(el, B, dept) {
     return '<div class="revCard" style="margin:8px 0"><div class="rh"><span>' + _qaEsc(x.storeName) + ' · ' + _qaEsc(x.source) + '查出</span>' + _qaPill(x.level) +
       '<span class="pill mid">' + x.status + '</span><span style="margin-left:auto">' + action + '</span></div>' +
       '<div class="rc">卫生 ' + x.score + ' 分：' + x.findings.map(_qaEsc).join('；') + '。' +
-      (x.level === '重大' ? '这家店已经停业整顿，复查过了才能开门。' : '限第 ' + x.dueDay + ' 天前改完。') + '</div></div>';
+      (x.level === '重大' ? '这家店已经停业整顿，复查过了才能开门。' : '限' + _qaDateTxt(x.dueDay) + '前改完。') + '</div></div>';
   }).join('');
   const closedN = issues.length - open.length;
   if (closedN) html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">已经改完关闭 ' + closedN + ' 张问题单。</div>';

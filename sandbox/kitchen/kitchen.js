@@ -247,6 +247,7 @@ var KITCHEN_PARAMS = {
   v248: {
     audit: {
       feeRegular: 4000, feeSurprise: 6500,   // 派人到厂审核：定期 / 突击（突击多带抽样检验）
+      manualGapDays: 30,                     // 老板亲手派人审核的最小间隔：刚审过隔 30 天再审才看得出变化（整改验收后的复审除外）
       scoreQuality: 0.7, scoreOnTime: 0.2, scoreRel: 0.1, strikePenalty: 5, openCasePenalty: 6,
       passLine: 78, minorLine: 70, majorLine: 58, // ≥78 合格 / ≥70 一般问题 / ≥58 较重 / 以下严重
       qualityDelta: { '合格': 2, '一般': -2, '较重': -5, '严重': -8 }, // 审核结论只落质量分与记过
@@ -1574,7 +1575,10 @@ function _kitchenFounderGate(kind, amountYuan, opts, what) {
     }
   }
   if (opts && opts.founderConfirmed) {
-    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    /* 只看不办的核对不记账（v2.85 疑似2），真办才记这一笔 */
+    if (!opts.probe) {
+      try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend(_kind, _amt); } catch (e) {}
+    }
     return null;
   }
   var fn = null;
@@ -4097,18 +4101,39 @@ function kitchenV246Overview() {
  * GAME.state.kitchen.v248，随存档走；老档懒补齐只补空与开局星基准。 */
 function kitchenV248Ensure(st) {
   st = st || kitchenState();
-  if (!st.v248 || typeof st.v248 !== 'object') st.v248 = {};
+  /* v2.85 B4 子域只认普通对象：数组形 v248/supAudit/stars/trace
+   * 上挂字段 JSON 序列化全丢（开关开了存不进档），一律重建；
+   * 数值逐项 isFinite+范围钳，残缺 finding 按等级参数复算，
+   * 缺 nextDueDay 按等级间隔补排，audits/servings 一次截断。 */
+  var plain = function (x) { return !!x && typeof x === 'object' && !Array.isArray(x); };
+  var fin = function (x) { return (typeof x === 'number' && isFinite(x)) ? x : null; };
+  var A = KITCHEN_PARAMS.v248.audit;
+  if (!plain(st.v248)) st.v248 = {};
   var v = st.v248;
-  if (!v.supAudit || typeof v.supAudit !== 'object') v.supAudit = {}; // supId -> 审核档案
+  /* 本域游标 _day 是它自己的时钟：tick 推进过的日子算「今天」，
+   * 免得刚排的到期日/预警期被按游戏当天钳回去；游标写成天文
+   * 数字时至多认到游戏当天往后 400 天（tick 单次上限），其余
+   * 日期照样钳回有界窗，不让串档日期永久生效。 */
+  var gameDay = kitchenDay();
+  var today = Math.max(gameDay,
+    Math.min(fin(v._day) == null ? gameDay : Math.floor(v._day), gameDay + 400));
+  if (!plain(v.supAudit)) v.supAudit = {}; // supId -> 审核档案
   if (!Array.isArray(v.audits)) v.audits = [];                        // 审核流水
+  else v.audits = v.audits.slice(-200).filter(plain);
   if (typeof v.autoAudit !== 'boolean') v.autoAudit = false;          // 定期审核到期自动派人（默认关）
-  if (!v.stars || typeof v.stars !== 'object') v.stars = {};          // storeId -> 星级档案
-  if (!v.trace || typeof v.trace !== 'object') v.trace = { level: 0, lastUpkeepDay: 0, arrears: false, servings: [] };
-  if (typeof v.trace.level !== 'number') v.trace.level = 0;
-  if (typeof v.trace.lastUpkeepDay !== 'number') v.trace.lastUpkeepDay = 0;
+  if (!plain(v.stars)) v.stars = {};          // storeId -> 星级档案
+  if (!plain(v.trace)) v.trace = { level: 0, lastUpkeepDay: 0, arrears: false, servings: [] };
+  v.trace.level = fin(v.trace.level) == null ? 0
+    : Math.max(0, Math.min(KITCHEN_PARAMS.v248.trace.levels.length - 1,
+        Math.floor(v.trace.level)));
+  v.trace.lastUpkeepDay = fin(v.trace.lastUpkeepDay) == null ? 0
+    : Math.max(0, Math.min(today, Math.floor(v.trace.lastUpkeepDay)));
   if (typeof v.trace.arrears !== 'boolean') v.trace.arrears = false;
   if (!Array.isArray(v.trace.servings)) v.trace.servings = [];
-  if (typeof v._day !== 'number') v._day = -1;
+  else v.trace.servings = v.trace.servings
+    .slice(-KITCHEN_PARAMS.v248.trace.servingCap).filter(plain);
+  if (fin(v._day) == null) v._day = -1; /* NaN 不再吃掉一整天 tick */
+  else if (v._day > today) v._day = today; /* 基线在将来对齐今天 */
   if (v._ensuring) return v; // 星级播种要读店况，防 kitchenState 互相套娃
   v._ensuring = true;
   /* 供应商换了备选（generation 变）审核档案重置；首次见到只补空档案，
@@ -4116,28 +4141,101 @@ function kitchenV248Ensure(st) {
   (st.suppliers || []).forEach(function (sup) {
     if (!sup || !sup.id) return;
     var rec = v.supAudit[sup.id];
-    if (!rec || rec.generation !== (sup.generation || 1)) {
-      var gradeRec = kitchenV246Ensure(st).grades[sup.id];
-      var auditDays = gradeRec ? KITCHEN_PARAMS.v246.grade.auditDays[gradeRec.grade] : 60;
+    var auditDays = null;
+    var getAuditDays = function () {
+      if (auditDays != null) return auditDays;
+      auditDays = 60;
+      try {
+        var gradeRec = kitchenV246Ensure(st).grades[sup.id];
+        if (gradeRec && KITCHEN_PARAMS.v246.grade.auditDays[gradeRec.grade]) {
+          auditDays = KITCHEN_PARAMS.v246.grade.auditDays[gradeRec.grade];
+        }
+      } catch (e) {}
+      return auditDays;
+    };
+    if (!plain(rec) || rec.generation !== (sup.generation || 1)) {
       v.supAudit[sup.id] = { supId: sup.id, generation: sup.generation || 1, lastDay: 0, lastMode: '',
         lastScore: null, level: '', finding: null, suspendedUntil: 0,
-        nextDueDay: kitchenDay() + auditDays, dueWarnedDay: 0, history: [] };
+        nextDueDay: today + getAuditDays(), dueWarnedDay: 0, history: [] };
+      rec = v.supAudit[sup.id];
     }
-    if (!Array.isArray(v.supAudit[sup.id].history)) v.supAudit[sup.id].history = [];
+    rec.supId = sup.id;
+    rec.lastDay = fin(rec.lastDay) == null ? 0
+      : Math.max(0, Math.min(today, Math.floor(rec.lastDay)));
+    if (typeof rec.lastMode !== 'string') rec.lastMode = '';
+    rec.lastScore = fin(rec.lastScore) == null ? null
+      : kitchenClamp(rec.lastScore, 0, 100);
+    if (['', '合格', '一般', '较重', '严重'].indexOf(rec.level) < 0) rec.level = '';
+    rec.suspendedUntil = fin(rec.suspendedUntil) == null ? 0
+      : Math.max(0, Math.min(today + A.suspendDays, Math.floor(rec.suspendedUntil)));
+    /* 缺/坏 nextDueDay 按等级间隔补排：上次审核日+间隔，
+     * 没审过从今天起排；排到将来天文日子钳回一个间隔内，
+     * 自动审核开关开着就真会到期派人，不再永不触发。 */
+    if (fin(rec.nextDueDay) == null || rec.nextDueDay <= 0) {
+      rec.nextDueDay = (rec.lastDay > 0 ? rec.lastDay : today) + getAuditDays();
+    } else {
+      rec.nextDueDay = Math.min(today + 90, Math.floor(rec.nextDueDay));
+    }
+    rec.dueWarnedDay = fin(rec.dueWarnedDay) == null ? 0
+      : Math.max(0, Math.floor(rec.dueWarnedDay));
+    if (!Array.isArray(rec.history)) rec.history = [];
+    else rec.history = rec.history.slice(-30).filter(plain);
+    /* finding 残缺按等级参数表复算整改价/工期/回补：
+     * 负价免费整改、天价回补、负工期都不成立。 */
+    if (!plain(rec.finding) || !A.rectify[rec.finding.level]) {
+      rec.finding = null;
+    } else {
+      var f = rec.finding, plan = A.rectify[f.level];
+      f.score = fin(f.score) == null ? rec.lastScore : kitchenClamp(f.score, 0, 100);
+      f.day = fin(f.day) == null ? rec.lastDay
+        : Math.max(0, Math.min(today, Math.floor(f.day)));
+      if (['待整改', '整改中', '待复审'].indexOf(f.state) < 0) f.state = '待整改';
+      f.rectifyCost = plan.cost;
+      f.rectifyDays = plan.days;
+      f.restore = plan.restore;
+      if (f.state === '整改中') {
+        f.dueDay = (fin(f.dueDay) == null || f.dueDay <= 0 ||
+            f.dueDay > today + plan.days)
+          ? today + plan.days : Math.floor(f.dueDay);
+      } else if (fin(f.dueDay) == null) {
+        f.dueDay = 0;
+      }
+    }
   });
   /* 门店首次见到按当时店况公示星级并记为开局基准（来客因子相对基准算，
-   * 开局恒 1）；老档已有档案的不动。 */
+   * 开局恒 1）；老档已有档案的不动，星数写坏的钳回 1–5。 */
   kitchenAllStores().forEach(function (store) {
     if (!store || store.id == null) return;
     var rec = v.stars[store.id];
-    if (!rec || typeof rec.stars !== 'number') {
+    if (!plain(rec) || fin(rec.stars) == null) {
       var score = kitchenStoreStarScore(store).score;
       var stars = kitchenStarsOf(score);
       v.stars[store.id] = { storeId: store.id, stars: stars, baseStars: stars, score: score,
-        sinceDay: kitchenDay(), warnUntil: 0, invest: null, history: [{ day: kitchenDay(), from: 0, to: stars, score: score, why: '按眼下店况首次公示' }] };
+        sinceDay: today, warnUntil: 0, invest: null, history: [{ day: today, from: 0, to: stars, score: score, why: '按眼下店况首次公示' }] };
+      rec = v.stars[store.id];
     }
-    if (!Array.isArray(v.stars[store.id].history)) v.stars[store.id].history = [];
-    if (typeof v.stars[store.id].baseStars !== 'number') v.stars[store.id].baseStars = v.stars[store.id].stars;
+    rec.stars = Math.max(1, Math.min(5, Math.round(rec.stars)));
+    rec.baseStars = fin(rec.baseStars) == null ? rec.stars
+      : Math.max(1, Math.min(5, Math.round(rec.baseStars)));
+    rec.score = fin(rec.score) == null ? kitchenStoreStarScore(store).score
+      : kitchenClamp(rec.score, 0, 100);
+    rec.sinceDay = fin(rec.sinceDay) == null ? today
+      : Math.max(0, Math.min(today, Math.floor(rec.sinceDay)));
+    rec.warnUntil = fin(rec.warnUntil) == null ? 0
+      : Math.max(0, Math.min(today + KITCHEN_PARAMS.v248.star.warnDays,
+          Math.floor(rec.warnUntil)));
+    if (!plain(rec.invest)) rec.invest = null;
+    else {
+      var SP = KITCHEN_PARAMS.v248.star;
+      rec.invest.cost = SP.investBase * rec.stars;
+      rec.invest.startDay = fin(rec.invest.startDay) == null ? today
+        : Math.max(0, Math.min(today, Math.floor(rec.invest.startDay)));
+      rec.invest.dueDay = (fin(rec.invest.dueDay) == null ||
+          rec.invest.dueDay <= 0 || rec.invest.dueDay > today + SP.investDays)
+        ? today + SP.investDays : Math.floor(rec.invest.dueDay);
+    }
+    if (!Array.isArray(rec.history)) rec.history = [];
+    else rec.history = rec.history.slice(-30).filter(plain);
   });
   delete v._ensuring;
   return v;
@@ -4196,13 +4294,38 @@ function kitchenAuditSupplier(supId, mode, opts) {
   if (rec.finding && rec.finding.state === '整改中') {
     return { ok: false, reason: sup.name + '正在整改，到' + kitchenFmtDate(rec.finding.dueDay) + '验收，验收过了再复审' };
   }
+  /* 老板亲手派人审核（v2.85 A3）：查出问题待整改的先整改、
+   * 不许连审覆盖结论刷记过；没问题的刚审过隔 30 天再审才看
+   * 得出变化，不许连点把质量分刷到顶（整改验收后的复审除外，
+   * 那是等整改结果）。审核费与手动巡检同进大事聚合：满线先
+   * 上会、退居二线亲手拍板、近 30 天同类投入加起来满线也一
+   * 样；被拦整笔零副作用，付款失败撤凭据、成功销账。到期
+   * 自动派人（opts.auto）照旧不入门、不受手动冷却挡。 */
+  var manual = !opts.auto;
+  var isReaudit = !!(rec.finding && rec.finding.state === '待复审');
+  if (manual && rec.finding && rec.finding.state === '待整改') {
+    return { ok: false, reason: sup.name + '上回审核查出' + rec.finding.level + '问题还没整改，先把问题改完、验收过了再复审' };
+  }
+  if (manual && !isReaudit && typeof rec.lastDay === 'number' && rec.lastDay > 0
+      && day - rec.lastDay < A.manualGapDays) {
+    return { ok: false, reason: sup.name + '刚审核过不久，隔 ' + A.manualGapDays + ' 天再去才看得出变化（下回最早' + kitchenFmtDate(rec.lastDay + A.manualGapDays) + '）' };
+  }
   var fee = mode === '突击' ? A.feeSurprise : A.feeRegular;
+  if (manual) {
+    var _fgAudit = _kitchenFounderGate('invest', fee, opts, '派人审核' + sup.name + '这笔钱');
+    if (_fgAudit) return _fgAudit;
+  }
   if (!kitchenSpend(fee, '供应商质量审核·' + sup.name + '（' + mode + '派人到厂）', sup.id, 'food')) {
+    if (manual && typeof governanceMajorGateRollback === 'function') {
+      try { governanceMajorGateRollback(opts); } catch (e) {}
+    }
     return { ok: false, reason: '账上现金不够派人去' + sup.name + '审核（' + kitchenMoney(fee) + '）' };
+  }
+  if (manual && typeof governanceMajorGateCommit === 'function') {
+    try { governanceMajorGateCommit(opts); } catch (e) {}
   }
   var score = kitchenAuditScore(sup);
   var level = kitchenAuditLevel(score);
-  var isReaudit = !!(rec.finding && rec.finding.state === '待复审');
   sup.qualityScore = kitchenClamp((sup.qualityScore || 90) + (A.qualityDelta[level] || 0), 40, 99);
   if (level === '较重' || level === '严重') sup.strikes = (sup.strikes || 0) + 1;
   rec.lastDay = day; rec.lastMode = mode; rec.lastScore = score; rec.level = level; rec.dueWarnedDay = 0;
@@ -4507,7 +4630,10 @@ function qualityV248Tick(day) {
   if (day <= v._day) return v;
   var cursor = v._day < 0 ? day - 1 : v._day;
   var guard = 0;
-  while (cursor < day && guard < 400) { cursor++; guard++; kitchenV248AdvanceOneDay(st, v, cursor); }
+  /* 游标先走到这一天再结算：结算里排的到期日/预警期按这一天
+   * 算，ensure 的日期钳制认游标为「今天」，不会把刚排好的日子
+   * 按游戏当天钳回去。 */
+  while (cursor < day && guard < 400) { cursor++; guard++; v._day = cursor; kitchenV248AdvanceOneDay(st, v, cursor); }
   v._day = day;
   return v;
 }
@@ -4533,7 +4659,7 @@ function kitchenV248AdvanceOneDay(st, v, day) {
     }
     if (day >= rec.nextDueDay && !(rec.finding && rec.finding.state === '整改中')) {
       if (v.autoAudit) {
-        kitchenAuditSupplier(sup.id, '定期', { day: day });
+        kitchenAuditSupplier(sup.id, '定期', { day: day, auto: true });
       } else if (rec.dueWarnedDay !== rec.nextDueDay) {
         rec.dueWarnedDay = rec.nextDueDay;
         kitchenFeed(sup.name + '的定期审核到期了，派人去厂里看看，还是先放一放，老板拿主意。');
@@ -4749,7 +4875,7 @@ function kitchenInstall() {
         regradeSupplier: function (supId, why) { return kitchenRegradeSupplier(supId, why); },
         gradeRectify: function (supId) { return kitchenGradeRectify(supId); },
         /* v2.48 派人审核与整改复审 / 星级整改 / 追溯升级与精准召回 */
-        auditSupplier: function (supId, mode) { return kitchenAuditSupplier(supId, mode); },
+        auditSupplier: function (supId, mode, opts) { return kitchenAuditSupplier(supId, mode, opts); },
         rectifySupplierAudit: function (supId) { return kitchenRectifySupplierAudit(supId); },
         setSupplierAuditAuto: function (on) { return kitchenSetSupplierAuditAuto(on); },
         investStoreStar: function (storeId) { return kitchenInvestStoreStar(storeId); },
@@ -5378,7 +5504,7 @@ function kitchenTabSupply(body, el, B, d) {
   body.querySelectorAll('[data-ksjoint]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenStartJointRd(b.dataset.ksjoint), '✔ 联合研发开工了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-kspcat]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.kspcat.split(':'); toast(kitchenSetPartnerCategory(p[0], p[1] === '1'), '✔ 专供安排好了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksclaim]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenClaimOutageCompensation(b.dataset.ksclaim), '✔ 索赔到账'); kitchenCenterHome(el, B, d); }); });
-  body.querySelectorAll('[data-ksaudit]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaudit.split(':'); toast(kitchenAuditSupplier(p[0], p[1]), '✔ 审核完了，看结论'); kitchenCenterHome(el, B, d); }); });
+  body.querySelectorAll('[data-ksaudit]').forEach(function (b) { b.addEventListener('click', function () { var p = b.dataset.ksaudit.split(':'); act(function (o) { return kitchenAuditSupplier(p[0], p[1], o); }, '✔ 审核完了，看结论'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksauditrectify]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenRectifySupplierAudit(b.dataset.ksauditrectify), '✔ 整改开始了'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksauditauto]').forEach(function (b) { b.addEventListener('click', function () { var on = b.dataset.ksauditauto === '1'; toast(kitchenSetSupplierAuditAuto(on), on ? '✔ 定期审核到期就自动派人去查' : '✔ 定期审核到期只提醒，派不派人你说了算'); kitchenCenterHome(el, B, d); }); });
   body.querySelectorAll('[data-ksrectify]').forEach(function (b) { b.addEventListener('click', function () { toast(kitchenDemandRectification(b.dataset.ksrectify), '✔ 整改通知下了'); kitchenCenterHome(el, B, d); }); });

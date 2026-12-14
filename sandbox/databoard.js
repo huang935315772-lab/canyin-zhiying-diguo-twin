@@ -52,7 +52,13 @@ function _dbState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
 function _dbDay() { var st = _dbState(); return (st && st.time && typeof st.time.day === 'number') ? st.time.day : 0; }
+/* 上屏日子写年月日，同全游戏口径；日期函数不在场才退回天数。 */
+function _dbDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  return '第 ' + day + ' 天';
+}
 function _dbNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+function _dbPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function _dbMoney(yuan) {
   if (yuan == null) return '暂无';
   var n = Math.round(yuan);
@@ -80,6 +86,22 @@ function _dbAcctC(day, acct, dir) {
   var ba = (jd && jd.byAcct) ? jd.byAcct[acct] : null;
   if (!ba) return 0;
   return _dbNum(ba[dir]) || 0;
+}
+/* 异动判定专用读数（v2.85 A6）：派人盯一周的费用记在其他开支
+ * 里，账本总额照旧，但判定异动时把这笔自家派人的钱剔掉，免得
+ * 一次真异动自造一桩其他开支异动、再派一趟白拿满意度。逐笔
+ * 账里按 bizRef 认这笔钱；认不到（旧账淘汰）就按原数读。 */
+function _dbAcctCAnom(day, acct, dir) {
+  var v = _dbAcctC(day, acct, dir);
+  if (acct !== 'misc' || dir !== 'outC' || v <= 0) return v;
+  var st = _dbState();
+  var journal = (st && st.money && Array.isArray(st.money.journal)) ? st.money.journal : [];
+  var followC = 0;
+  journal.forEach(function (e) {
+    if (e && e.day === day && e.acct === 'misc' && e.amountC < 0 &&
+        e.bizRef && e.bizRef.type === 'databoard-follow') followC += -e.amountC;
+  });
+  return Math.max(0, v - followC);
 }
 function _dbMedian(arr) {
   if (!arr.length) return null;
@@ -209,7 +231,7 @@ function _dbCleanLayout(ids) {
 }
 function dbLayout() {
   var st = _dbState();
-  var saved = (st && st.databoard && typeof st.databoard === 'object') ? _dbCleanLayout(st.databoard.layout) : null;
+  var saved = (st && _dbPlainObj(st.databoard)) ? _dbCleanLayout(st.databoard.layout) : null;
   return { ids: saved || DB_LAYOUT_DEFAULT.slice(), custom: !!saved };
 }
 function dbSetLayout(ids) {
@@ -217,7 +239,7 @@ function dbSetLayout(ids) {
   if (!clean) return { ok: false, reason: '至少留一个想看的数。' };
   var st = _dbState();
   if (!st) return { ok: false, reason: '眼下存不下，稍后再试。' };
-  if (!st.databoard || typeof st.databoard !== 'object') st.databoard = {};
+  if (!_dbPlainObj(st.databoard)) st.databoard = {}; /* v2.85 S1 数组形不挂字段，序列化不丢 */
   st.databoard.layout = clean;
   st.databoard.savedDay = _dbDay();
   try { if (GAME._bump) GAME._bump(); } catch (e) {}
@@ -246,7 +268,7 @@ function dbMoveMetric(id, dir) {
 }
 function dbResetLayout() {
   var st = _dbState();
-  if (st && st.databoard && typeof st.databoard === 'object') {
+  if (st && _dbPlainObj(st.databoard)) {
     delete st.databoard.layout;
     /* 只清布局：异动跟进账（follow）不是布局，恢复默认排法不误删。 */
     if (st.databoard.benchStoreId == null && st.databoard.follow == null) delete st.databoard;
@@ -259,7 +281,7 @@ function dbSetBenchStore(id) {
   if (!st) return { ok: false, reason: '眼下存不下，稍后再试。' };
   var found = _dbStores().some(function (s) { return String(s.id) === String(id); });
   if (!found) return { ok: false, reason: '没有这家门店。' };
-  if (!st.databoard || typeof st.databoard !== 'object') st.databoard = {};
+  if (!_dbPlainObj(st.databoard)) st.databoard = {}; /* v2.85 S1 数组形不挂字段，序列化不丢 */
   st.databoard.benchStoreId = id;
   st.databoard.savedDay = _dbDay();
   try { if (GAME._bump) GAME._bump(); } catch (e) {}
@@ -396,8 +418,8 @@ function dbAnomalies() {
   var revAvg = priorDays.reduce(function (n, d) { return n + _dbAcctC(d, 'rev_store', 'inC'); }, 0) / priorDays.length;
   var revDeltaPct = revAvg > 0 ? (revLatest - revAvg) / revAvg * 100 : null;
   DB_ACCT_LABELS.forEach(function (def) {
-    var latestC = _dbAcctC(latestDay, def.acct, def.dir);
-    var avgC = priorDays.reduce(function (n, d) { return n + _dbAcctC(d, def.acct, def.dir); }, 0) / priorDays.length;
+    var latestC = _dbAcctCAnom(latestDay, def.acct, def.dir);
+    var avgC = priorDays.reduce(function (n, d) { return n + _dbAcctCAnom(d, def.acct, def.dir); }, 0) / priorDays.length;
     var deltaC = latestC - avgC;
     var isNew = avgC <= 0 && latestC >= DB_ANOM_NEW_C;
     var pct = avgC > 0 ? deltaC / avgC * 100 : null;
@@ -441,7 +463,7 @@ var DB_ANOM_FOLLOW_PARAMS = {
 };
 function _dbFollowPeek() {
   var st = _dbState();
-  var f = (st && st.databoard && typeof st.databoard === 'object') ? st.databoard.follow : null;
+  var f = (st && _dbPlainObj(st.databoard)) ? st.databoard.follow : null;
   return (f && typeof f === 'object' && !Array.isArray(f)) ? f : null;
 }
 function _dbFollowCost(excessC) {
@@ -456,51 +478,63 @@ function _dbFollowLabel(acct) {
   return null;
 }
 /* 清洗一份跟进账（旧档 / 改坏的数）：只认派得动的项，金额与日子
- * 按规矩复算封顶，假异动与坏记录丢弃；清洗后什么都不剩返回 null。 */
+ * 按规矩复算封顶，假异动与坏记录丢弃；清洗后什么都不剩返回 null。
+ * v2.85 B3 开始日/结账日在将来（串档）整条丢弃，不永久占名额、
+ * 不永久冷却；B6 先截最近若干条再清洗、只遍历派得动的项，
+ * 超长坏账不全量建对象（20 万条曾卡 1.8 秒）。 */
 function _dbCleanFollow(raw) {
   var P = DB_ANOM_FOLLOW_PARAMS;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!_dbPlainObj(raw)) return null;
+  var today = _dbDay();
+  var amtCapC = 1e14; /* 与现金封顶同口径：¥1e12 折成分 */
   var out = { seq: 0, active: {}, history: [], lastSettle: {} };
   if (_dbNum(raw.seq) != null && raw.seq > 0) out.seq = Math.min(1000000, Math.floor(raw.seq));
-  var act = (raw.active && typeof raw.active === 'object' && !Array.isArray(raw.active)) ? raw.active : {};
-  Object.keys(act).forEach(function (acct) {
+  var act = _dbPlainObj(raw.active) ? raw.active : {};
+  P.accts.forEach(function (acct) {
     if (Object.keys(out.active).length >= P.maxActive) return;
     var r = act[acct], def = _dbFollowLabel(acct);
-    if (!r || typeof r !== 'object' || !def || P.accts.indexOf(acct) < 0) return;
+    if (!_dbPlainObj(r) || !def) return;
     var startDay = _dbNum(r.startDay), baseC = _dbNum(r.baselineAvgC);
     var anomC = _dbNum(r.anomalyC), excessC = _dbNum(r.excessC);
     if (startDay == null || baseC == null || anomC == null || excessC == null) return;
     if (excessC <= 0 || baseC < 0 || anomC < 0) return;
     startDay = Math.floor(startDay);
+    if (startDay < 0 || (today > 0 && startDay > today)) return;
     out.active[acct] = {
       id: (typeof r.id === 'string' && r.id) ? r.id.slice(0, 40) : ('dbf-' + acct + '-' + startDay),
       acct: acct, label: def.label, income: !!def.income,
       startDay: startDay, settleDay: startDay + P.days,
       cost: Math.min(P.costCap, Math.max(0, Math.round(_dbNum(r.cost) || _dbFollowCost(excessC)))),
-      baselineAvgC: Math.round(baseC), anomalyC: Math.round(anomC),
-      excessC: Math.round(excessC)
+      baselineAvgC: Math.min(amtCapC, Math.round(baseC)),
+      anomalyC: Math.min(amtCapC, Math.round(anomC)),
+      excessC: Math.min(amtCapC, Math.round(excessC))
     };
   });
-  var hist = Array.isArray(raw.history) ? raw.history : [];
+  var hist = Array.isArray(raw.history) ? raw.history.slice(-P.historyCap) : [];
   hist.forEach(function (r) {
-    if (!r || typeof r !== 'object' || P.accts.indexOf(r.acct) < 0) return;
+    if (!_dbPlainObj(r) || P.accts.indexOf(r.acct) < 0) return;
+    var hStart = _dbNum(r.startDay), hSettle = _dbNum(r.settleDay);
+    if (today > 0 && ((hStart != null && hStart > today) ||
+        (hSettle != null && hSettle > today))) return;
     var def = _dbFollowLabel(r.acct);
+    var favg = _dbNum(r.followAvgYuan);
     out.history.push({
-      acct: r.acct, label: def ? def.label : String(r.label || r.acct),
-      startDay: _dbNum(r.startDay), settleDay: _dbNum(r.settleDay),
+      acct: r.acct, label: def ? def.label : String(r.label || r.acct).slice(0, 64),
+      startDay: hStart == null ? null : Math.max(0, Math.floor(hStart)),
+      settleDay: hSettle == null ? null : Math.max(0, Math.floor(hSettle)),
       cost: Math.min(P.costCap, Math.max(0, Math.round(_dbNum(r.cost) || 0))),
-      followAvgYuan: _dbNum(r.followAvgYuan),
+      followAvgYuan: favg == null ? null
+        : Math.max(-1e12, Math.min(1e12, Math.round(favg))),
       outcome: ['改出样子', '改了一点', '没改出样子', '账没记够'].indexOf(r.outcome) >= 0 ? r.outcome : '没改出样子',
       satDelta: Math.max(-1, Math.min(1, Math.round(_dbNum(r.satDelta) || 0))),
-      people: Math.max(0, Math.floor(_dbNum(r.people) || 0))
+      people: Math.min(1000000, Math.max(0, Math.floor(_dbNum(r.people) || 0)))
     });
   });
-  out.history = out.history.slice(-P.historyCap);
-  var last = (raw.lastSettle && typeof raw.lastSettle === 'object' && !Array.isArray(raw.lastSettle))
-    ? raw.lastSettle : {};
-  Object.keys(last).forEach(function (acct) {
-    if (P.accts.indexOf(acct) >= 0 && _dbNum(last[acct]) != null) {
-      out.lastSettle[acct] = Math.floor(last[acct]);
+  var last = _dbPlainObj(raw.lastSettle) ? raw.lastSettle : {};
+  P.accts.forEach(function (acct) {
+    var v = _dbNum(last[acct]);
+    if (v != null && v >= 0 && (today <= 0 || v <= today)) {
+      out.lastSettle[acct] = Math.floor(v);
     }
   });
   if (!Object.keys(out.active).length && !out.history.length &&
@@ -525,17 +559,32 @@ function _dbFollowPlanFor(anom, acct) {
       reason: def.label + '眼下没有不对劲的地方，不用派人。' };
   }
   var today = _dbDay();
-  var f = _dbFollowPeek();
-  var active = (f && f.active && typeof f.active === 'object') ? f.active : {};
-  if (active[acct]) {
-    return { ok: false, acct: acct, label: def.label, active: true,
-      reason: def.label + '正有人盯着改，第 ' + active[acct].settleDay + ' 天复算，先等结果。' };
+  /* 账本停记多日（v2.85 疑似5）：异动是好几天前的旧账了，
+   * 眼下这项到底什么样看不出来，不按旧数派人白花钱。 */
+  if (_dbNum(anom.day) != null && today - anom.day > 2) {
+    return { ok: false, acct: acct, label: def.label,
+      reason: '最近一笔账还是第 ' + anom.day + ' 天的，账停记了好几天，' +
+        def.label + '眼下什么样看不出来，等账记上来了再派人。' };
   }
-  if (Object.keys(active).length >= P.maxActive) {
+  var f = _dbFollowPeek();
+  var active = (f && _dbPlainObj(f.active)) ? f.active : {};
+  /* v2.85 B3 开始日在将来的在途记录是串档，不占名额 */
+  var activeCount = P.accts.filter(function (k) {
+    var rec = active[k];
+    return _dbPlainObj(rec) && _dbNum(rec.startDay) != null &&
+      rec.startDay >= 0 && rec.startDay <= today;
+  }).length;
+  if (_dbPlainObj(active[acct]) && _dbNum(active[acct].startDay) != null &&
+      active[acct].startDay >= 0 && active[acct].startDay <= today) {
+    return { ok: false, acct: acct, label: def.label, active: true,
+      reason: def.label + '正有人盯着改，' + _dbDateTxt(active[acct].settleDay) + '复算，先等结果。' };
+  }
+  if (activeCount >= P.maxActive) {
     return { ok: false, acct: acct, label: def.label,
       reason: '眼下已经派了两趟，人手排满了，先等一趟结完再派。' };
   }
-  var lastDay = (f && f.lastSettle) ? _dbNum(f.lastSettle[acct]) : null;
+  var lastDay = (f && _dbPlainObj(f.lastSettle)) ? _dbNum(f.lastSettle[acct]) : null;
+  if (lastDay != null && lastDay > today) lastDay = null; /* 串档的未来结账日不算冷却 */
   if (lastDay != null && today - lastDay < P.cooldownDays) {
     return { ok: false, acct: acct, label: def.label,
       reason: def.label + '刚盯过一趟，店里先照新法子做着，过 ' +
@@ -546,8 +595,8 @@ function _dbFollowPlanFor(anom, acct) {
     ok: true, acct: acct, label: def.label, income: !!def.income,
     cost: cost, days: P.days, settleDay: today + P.days,
     baselineAvgC: anom.avgC, anomalyC: anom.latestC, excessC: excessC,
-    note: '派人盯着改一周，花 ' + _dbMoney(cost) + '，第 ' + (today + P.days) +
-      ' 天拿真实账本复算：' + def.label + '往平日回落过半，店里活儿顺了，店员满意度约涨 1 分；' +
+    note: '派人盯着改一周，花 ' + _dbMoney(cost) + '，' + _dbDateTxt(today + P.days) +
+      '拿真实账本复算：' + def.label + '往平日回落过半，店里活儿顺了，店员满意度约涨 1 分；' +
       '没改出样子，这一周算白忙，满意度约跌 1 分。不派也行，账照旧记，不花这笔钱。'
   };
 }
@@ -582,7 +631,7 @@ function dbAnomFollowStart(acct) {
     return { ok: false, acct: acct, label: plan.label, cost: plan.cost,
       reason: '账上现金不够，这一趟没派成。' };
   }
-  if (!st.databoard || typeof st.databoard !== 'object') st.databoard = {};
+  if (!_dbPlainObj(st.databoard)) st.databoard = {}; /* v2.85 S1 数组形不挂字段，序列化不丢 */
   var f = _dbCleanFollow(st.databoard.follow) ||
     { seq: 0, active: {}, history: [], lastSettle: {} };
   f.seq += 1;
@@ -597,7 +646,7 @@ function dbAnomFollowStart(acct) {
   try {
     if (typeof feedAdd === 'function') {
       feedAdd('经营总览', '老板', '派人盯着改' + plan.label + '一周，花了 ' +
-        _dbMoney(plan.cost) + '，第 ' + plan.settleDay + ' 天拿账本复算。', '经营');
+        _dbMoney(plan.cost) + '，' + _dbDateTxt(plan.settleDay) + '拿账本复算。', '经营');
     }
   } catch (e) {}
   return { ok: true, acct: acct, label: plan.label, cost: plan.cost,
@@ -646,7 +695,7 @@ function dbAnomFollowTick(day) {
         ? _dbState().money.journalDaily[d] : null;
       if (jd && jd.byAcct) {
         recorded.push(d);
-        sumC += _dbAcctC(d, acct, def.income ? 'inC' : 'outC');
+        sumC += _dbAcctCAnom(d, acct, def.income ? 'inC' : 'outC');
       }
     }
     if (recorded.length < P.minRecordedDays && today < rec.startDay + P.waitDays) return;
@@ -1064,8 +1113,8 @@ function dbBoardHTML() {
             '<br><small style="color:var(--mut)">' + _dbEsc(plan.note) + '</small>';
         } else if (plan.active) {
           row += '<br><small style="color:#F5C86B;font-weight:800">' + _dbEsc(a.label) +
-            '正盯着改，第 ' + (_dbFollowPeek().active[a.acct].settleDay) +
-            ' 天拿账本复算，往平日回落过半才算改出样子。</small>';
+            '正盯着改，' + _dbDateTxt(_dbFollowPeek().active[a.acct].settleDay) +
+            '拿账本复算，往平日回落过半才算改出样子。</small>';
         } else {
           row += '<br><small style="color:var(--mut)">' + _dbEsc(plan.reason) + '</small>';
         }

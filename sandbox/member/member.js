@@ -93,6 +93,10 @@ var MEMB_PARAMS = {
   pointsCashCap: 0.20,              // MEMB_POINTS_CASH_CAP：单笔抵现 ≤ 应付 20%
   pointsExpireMonths: 24,           // MEMB_POINTS_EXPIRE_MONTHS：24 个月滚动过期
   pointsExpireDays: 730,            // 过期天数口径（24 个月按 730 天落账，提前 60 天提醒见 expireWarnDays）
+  /* v2.85 B7 积分封顶：单批是一天全网发放量级、总量对应负债
+   * ¥100 亿封顶、累计计数再放宽十倍，坏档天文数洗回界内。 */
+  pointsLotMax: 100000000, pointsTotalMax: 1000000000000,
+  pointsCounterMax: 10000000000000,
   expireWarnDays: 60,
   storedTiers: [                    // MEMB_STORED_TIERS：充值档 → 赠额
     { pay: 100, gift: 8 }, { pay: 300, gift: 30 }, { pay: 500, gift: 60 }, { pay: 1000, gift: 150 },
@@ -590,7 +594,8 @@ function _membScalarBad(st) {
   var con = _membIsObj(st.concession) ? st.concession.totalYuan : null;
   if (!(typeof con === 'number' && isFinite(con) && con >= 0)) return true;
   var iss = _membIsObj(st.points) ? st.points.issued : null;
-  if (!(typeof iss === 'number' && isFinite(iss) && iss >= 0)) return true;
+  if (!(typeof iss === 'number' && isFinite(iss) && iss >= 0 &&
+      iss <= MEMB_PARAMS.pointsCounterMax)) return true;
   return false;
 }
 function _membMaybeClean(st, force, dayRef) {
@@ -655,8 +660,9 @@ function _membCleanState(st, dayRef) {
   });
   st.pointsLots.forEach(function (l) {
     l.day = Math.min(Math.floor(l.day), today + P.pointsDueExtendDays);
-    l.left = Math.floor(_membNonNeg(l.left, 0));
-    l.points = Math.max(l.left, Math.floor(_membNonNeg(l.points, l.left)));
+    l.left = Math.min(P.pointsLotMax, Math.floor(_membNonNeg(l.left, 0)));
+    l.points = Math.min(P.pointsLotMax,
+      Math.max(l.left, Math.floor(_membNonNeg(l.points, l.left))));
     if (typeof l.dueRemindedDay !== 'number' || !isFinite(l.dueRemindedDay)) delete l.dueRemindedDay;
     if (l.dueExtended !== true) delete l.dueExtended; // 不新增字段，免快进/逐日状态形状不一致
     if (typeof l.dueExtendedDay !== 'number' || !isFinite(l.dueExtendedDay)) delete l.dueExtendedDay;
@@ -667,10 +673,25 @@ function _membCleanState(st, dayRef) {
     });
   }
   if (st.pointsLots.length > 12000) {
-    st.pointsLots = st.pointsLots.slice().sort(function (a, b) { return a.day - b.day; }).slice(0, 12000);
+    /* v2.85 B7 截断留最新批次，丢掉的最旧余量由下面恒等
+     * 折进 expired，不静默丢最新发放。 */
+    st.pointsLots = st.pointsLots.slice()
+      .sort(function (a, b) { return a.day - b.day; }).slice(-12000);
+  }
+  var lotsSum = st.pointsLots.reduce(function (n, l) { return n + l.left; }, 0);
+  if (lotsSum > P.pointsTotalMax) {
+    var excessPts = lotsSum - P.pointsTotalMax;
+    var oldestFirst = st.pointsLots.slice()
+      .sort(function (a, b) { return a.day - b.day; });
+    for (var li = 0; li < oldestFirst.length && excessPts > 0; li++) {
+      var cut = Math.min(oldestFirst[li].left, excessPts);
+      oldestFirst[li].left -= cut;
+      excessPts -= cut;
+    }
   }
   ['issued', 'redeemed', 'expired'].forEach(function (k) {
-    st.points[k] = Math.floor(_membNonNeg(st.points[k], 0));
+    st.points[k] = Math.min(P.pointsCounterMax,
+      Math.floor(_membNonNeg(st.points[k], 0)));
   });
   var lotsLeft = st.pointsLots.reduce(function (n, l) { return n + l.left; }, 0);
   if (st.points.issued - st.points.redeemed - st.points.expired !== lotsLeft) {

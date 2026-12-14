@@ -53,6 +53,7 @@
  */
 const LEDGER_ACCTS = ['opening', 'rev_store', 'rev_dlv', 'food', 'labor', 'rent', 'util', 'tax', 'loan_in', 'loan_out', 'interest', 'capex', 'refund', 'misc'];
 const LEDGER_JOURNAL_MAX = 4000;
+const LEDGER_JOURNAL_DAILY_KEEP = 400; /* v2.85 B5 日汇总保留窗，与 save.js 同口径 */
 const EVLOG_TIERA_DAYS = 30;
 const EVLOG_TIERB_DAYS = 7;
 const EVLOG_TIERB_MAX = 120000;
@@ -202,7 +203,16 @@ const LEDGER = {
       m.journalDroppedC = (m.journalDroppedC || 0) + (dropped.amountC || 0);
       if (typeof dropped.day === 'number') m.journalDroppedDay = Math.max(m.journalDroppedDay || 0, dropped.day);
     }
-    var jd = m.journalDaily[day] || (m.journalDaily[day] = { inC: 0, outC: 0, byAcct: {} });
+    var jd = m.journalDaily[day];
+    if (!jd) {
+      jd = m.journalDaily[day] = { inC: 0, outC: 0, byAcct: {} };
+      /* v2.85 B5 新的一天顺手淘汰保留窗外的日汇总（每天至多
+       * 扫一遍约 400 个键），正常游玩也不再线性涨。 */
+      var floorDay = day - LEDGER_JOURNAL_DAILY_KEEP;
+      Object.keys(m.journalDaily).forEach(function (k) {
+        if (+k <= floorDay) delete m.journalDaily[k];
+      });
+    }
     var ba = jd.byAcct[acct] || (jd.byAcct[acct] = { inC: 0, outC: 0 });
     if (amountC >= 0) { jd.inC += amountC; ba.inC += amountC; } else { jd.outC += -amountC; ba.outC += -amountC; }
     try { if (typeof GAME !== 'undefined' && GAME && GAME._bump) GAME._bump(); } catch (e) {}

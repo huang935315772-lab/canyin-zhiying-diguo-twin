@@ -1341,6 +1341,8 @@ var UI_COL_MIN = 56; /* 再窄钱数就挤成一团了 */
 var UI_COL_MAX = 480; /* 再宽一列占掉大半张表 */
 var _uiColWidths = {}; /* 表头样子 -> {列号: 宽}，只活在这一页 */
 var _uiColDrag = null;
+var _uiColSuppressUntil = 0; /* 拖完松手那一下 click 的抑制截止时刻 */
+var _uiColSuppressTable = null; /* 抑制只认刚拖过的那张表 */
 function uiColTag(el) {
   return el && el.tagName ? String(el.tagName).toUpperCase() : '';
 }
@@ -1385,6 +1387,11 @@ function uiColTableInfo(table) {
       continue;
     }
     if (!cells.length) continue;
+    /* 合计行常跨列写总数，同排序口径豁免：不挡整表挂金边，
+     * 摆宽窄时也不动它；别的跨列行（空态之类）照旧整表不挂。 */
+    var first = String(cells[0].textContent || '').trim();
+    if (uiColHasCls(trs[i], 'tot') || uiColHasCls(trs[i], 'total') ||
+        /^(已入账合计|合计|总计|小计)/.test(first)) continue;
     if (cells.length !== heads.length) return null;
     for (var j = 0; j < cells.length; j++) {
       if (uiColSpan(cells[j]) > 1) return null;
@@ -1418,10 +1425,12 @@ function uiColGripOf(th) {
   }
   return null;
 }
-/* 这张表的样子：表头几列写的是什么，换页回来还是它就认得。 */
+/* 这张表的样子：表头几列写的是什么，换页回来还是它就认得。
+ * 表头里的数字不算样子（营收（12月）换到 1 月还是同一张表），
+ * 免得换月就把拖过的宽窄丢了。 */
 function uiColSig(info) {
   return info.heads.map(function (th) {
-    return String(th.textContent || '').trim();
+    return String(th.textContent || '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
   }).join('\u0001');
 }
 function uiColClamp(w) {
@@ -1542,6 +1551,12 @@ function uiColOnDown(e) {
 }
 function uiColOnMove(e) {
   if (!_uiColDrag || !e) return null;
+  /* 在窗外松了手、鼠标移回来时左键已经不在了：只收尾，
+   * 不再跟着鼠标改列宽（松手那一下没送到页面）。 */
+  if (e.buttons != null && !(e.buttons & 1)) {
+    _uiColDrag.lost = true;
+    return uiColOnUp();
+  }
   var dx = (+e.clientX || 0) - _uiColDrag.startX;
   if (Math.abs(dx) > 2) _uiColDrag.moved = true;
   return uiColApply(_uiColDrag.table, _uiColDrag.col, _uiColDrag.startW + dx);
@@ -1549,6 +1564,14 @@ function uiColOnMove(e) {
 function uiColOnUp() {
   if (!_uiColDrag) return null;
   var moved = _uiColDrag.moved;
+  /* 真拖动过、又是在页内松的手：紧接着那一下 click 不算点
+   * 表头。收窄时 click 落在表头格上（按下与松开的共同祖先），
+   * 不在细金边内，只认细金边会漏、误触发排顺序。窗外丢了
+   * 松手的收尾没有 click 跟着，不抑制下一次真点击。 */
+  if (moved && !_uiColDrag.lost) {
+    _uiColSuppressUntil = Date.now() + 350;
+    _uiColSuppressTable = _uiColDrag.table;
+  }
   if (_uiColDrag.grip && _uiColDrag.grip.classList) {
     _uiColDrag.grip.classList.remove('ui-col-dragging');
   }
@@ -1560,18 +1583,38 @@ function uiColOnUp() {
   } catch (err) {}
   return moved ? 'col-drag-end' : 'col-drag-none';
 }
+/* 窗口失焦（切走/弹窗抢走）时拖拽一并收尾，光标与选字状态
+ * 不卡在页面上。 */
+function uiColOnBlur() {
+  if (!_uiColDrag) return null;
+  _uiColDrag.lost = true;
+  return uiColOnUp();
+}
 /* 拖完松手那一下、或点在细金边上，不算点表头排顺序。 */
 function uiColOnClick(e) {
-  var node = e && e.target, guard = 0;
+  var node = e && e.target, guard = 0, table = null, onGrip = false;
   while (node && guard++ < 30) {
-    if (uiColHasCls(node, 'ui-col-grip')) {
+    if (uiColHasCls(node, 'ui-col-grip')) onGrip = true;
+    else if (uiColTag(node) === 'TABLE') { table = node; break; }
+    node = node.parentNode;
+  }
+  if (onGrip) {
+    if (e.stopPropagation) e.stopPropagation();
+    if (e.preventDefault) e.preventDefault();
+    return 'col-click-block';
+  }
+  if (_uiColSuppressTable && Date.now() <= _uiColSuppressUntil) {
+    if (table && table === _uiColSuppressTable) {
+      _uiColSuppressUntil = 0;
+      _uiColSuppressTable = null;
       if (e.stopPropagation) e.stopPropagation();
       if (e.preventDefault) e.preventDefault();
       return 'col-click-block';
     }
-    if (uiColTag(node) === 'TH' || uiColTag(node) === 'TABLE') return null;
-    node = node.parentNode;
+    return null; /* 别的表的点击不误伤，抑制留给拖完那一下 */
   }
+  _uiColSuppressUntil = 0;
+  _uiColSuppressTable = null;
   return null;
 }
 function uiColOnDblClick(e) {
@@ -1603,6 +1646,10 @@ function uiInstallColResize() {
       document.addEventListener('mouseup', uiColOnUp, true);
       document.addEventListener('click', uiColOnClick, true);
       document.addEventListener('dblclick', uiColOnDblClick, true);
+      if (typeof window !== 'undefined' && window &&
+          typeof window.addEventListener === 'function') {
+        window.addEventListener('blur', uiColOnBlur);
+      }
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', uiColSchedule);
       }
@@ -1696,6 +1743,14 @@ function uiInstallDensity() {
       document.addEventListener('DOMContentLoaded', armChip);
     } else armChip();
   } catch (e) {}
+  /* 左导航被重画时钮会被摘掉：盯着页面，钮没了就挂回去，
+   * 紧凑状态还在身上、样子照状态画，不会无钮可切回。 */
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { armChip(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
   return true;
 }
 try { uiInstallDensity(); } catch (e) {}
@@ -1705,7 +1760,7 @@ try { uiInstallDensity(); } catch (e) {}
  * 账目、门店这类表，点一下表头就按这一列排——钱和分数这类
  * 数先从大到小（谁挣得多一眼看清），名字这类字先从小到大；
  * 再点一下倒过来，第三下恢复原来的顺序。表头亮金箭头标着
- * 眼下按哪列排、往哪头排。合计行始终钉在表底，空着的格
+ * 眼下按哪列排、往哪头排，那一列整列淡金底。合计行始终钉在表底，空着的格
  * （—）始终沉底，不跟真数混排。表头里有按钮、跨了列的、
  * 没写字的、行数太少的表不挂，免得点错。系统开了「减少
  * 动态」就静止变色。换页重画后是新表，顺序自然回到原样。
@@ -1718,6 +1773,7 @@ var UI_SORT_CSS = [
   'table.pl th.ui-sort-asc,table.pl th.ui-sort-desc{color:#F5C86B}',
   'table.pl th.ui-sort-asc::after{content:" ▲";color:#F5C86B}',
   'table.pl th.ui-sort-desc::after{content:" ▼";color:#F5C86B}',
+  'table.pl td.ui-sort-col{background:rgba(245,200,107,.07)}',
   '@media (prefers-reduced-motion:reduce){table.pl th.ui-sortable{transition:none}}'
 ].join('\n');
 var UI_SORT_TITLES = ['点一下按这一列排', '再点一下倒过来排', '再点一下恢复原来的顺序'];
@@ -1848,6 +1904,16 @@ function uiSortSetTitle(th, title) {
   th.title = title;
 }
 function uiSortPaintHeads(info, activeTh, dir, nextTitle) {
+  /* 按哪列排，那一列整列淡金底，横着对数一眼找得到；
+   * 换列金底跟走，恢复原样就收起。只挂记号，不动字与数。 */
+  var activeCol = (activeTh && dir) ? info.heads.indexOf(activeTh) : -1;
+  info.rows.concat(info.pinned).forEach(function (r) {
+    uiSortCells(r).forEach(function (cell, ci) {
+      if (!cell.classList) return;
+      if (ci === activeCol) cell.classList.add('ui-sort-col');
+      else cell.classList.remove('ui-sort-col');
+    });
+  });
   info.heads.forEach(function (th) {
     if (!th.classList) return;
     th.classList.remove('ui-sort-asc');
@@ -3458,6 +3524,13 @@ function uiInstallKeys() {
       document.addEventListener('DOMContentLoaded', armChip);
     } else armChip();
   } catch (e) {}
+  /* 左导航被重画时钮会被摘掉：盯着页面，钮没了就挂回去。 */
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { armChip(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
   return true;
 }
 try { uiInstallKeys(); } catch (e) {}
@@ -3484,7 +3557,7 @@ var UI_POLISH_CSS = [
   '@keyframes uiNumDown{0%{color:#FF9A8A;text-shadow:0 0 14px rgba(229,72,77,.7)}100%{text-shadow:none}}',
   '.ui-num-up{animation:uiNumUp .65s ease}',
   '.ui-num-down{animation:uiNumDown .65s ease}',
-  '@media (prefers-reduced-motion:reduce){button:active:not(:disabled),#rail button:hover,#rail button:active:not(:disabled),.bcard:hover{transform:none}.ui-badge-pop,.ui-num-up,.ui-num-down{animation:none}}'
+  '@media (prefers-reduced-motion:reduce){button:active:not(:disabled),#rail button:hover,#rail button:active:not(:disabled),.bcard:hover{transform:none}button:active:not(:disabled){filter:none}.bcard{transition:none}.ui-badge-pop,.ui-num-up,.ui-num-down{animation:none}}'
 ].join('\n');
 
 /* 角标显隐口径：零收起，正数挂数，读不出数也收起（不编数）。 */

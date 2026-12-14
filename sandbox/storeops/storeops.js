@@ -235,6 +235,22 @@ function _soClamp(v, lo, hi) {
 }
 function _soNum(v, dft) { return (typeof v === 'number' && isFinite(v)) ? v : dft; }
 function _soIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/* v2.85 B3 历史先截最近若干条再清洗，说明文字限长，不让超长
+ * note 原样进档；序号封顶，1e308 不原样保留。 */
+function _soCleanHistory(hist, cap) {
+  if (!Array.isArray(hist)) return [];
+  var out = hist.slice(-cap).filter(_soIsObj);
+  out.forEach(function (h) {
+    ['note', 'label', 'text'].forEach(function (k) {
+      if (typeof h[k] === 'string' && h[k].length > 256) h[k] = h[k].slice(0, 256);
+    });
+  });
+  return out;
+}
+function _soSeqClean(v) {
+  return (typeof v === 'number' && isFinite(v) && v > 0)
+    ? Math.min(1000000, Math.floor(v)) : 0;
+}
 /* 档位白名单：原型键（__proto__/constructor/toString）不是档位（v2.81 B8） */
 function _soAnnivTier(tier) { return (tier === 'simple' || tier === 'lively') ? tier : null; }
 function _soBanquetTier(tier) { return (tier === 'half' || tier === 'full') ? tier : null; }
@@ -1574,18 +1590,18 @@ function _soAnnivPendingOf(storeId) {
   var a = _soAnnivPeek();
   if (!a || !_soIsObj(a.active)) return null;
   var rec = a.active[String(storeId)];
-  return _soAnnivRecOk(rec) ? rec : null;
+  return (_soAnnivRecOk(rec) && rec.startDay <= storeOpsDay()) ? rec : null; /* v2.85 B3 未来在途不拦装修 */
 }
 /* 洗净店庆状态（会写回）：坏记录丢弃、数值钳制、历史有界；
  * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
 function _soAnnivClean(prune) {
   var P = STOREOPS_PARAMS;
   var st = storeOpsState();
-  if (!st.anniv || typeof st.anniv !== 'object') {
+  if (!_soIsObj(st.anniv)) {
     st.anniv = { seq: 0, active: {}, lastStart: {}, history: [] };
   }
   var a = st.anniv;
-  if (typeof a.seq !== 'number' || !isFinite(a.seq)) a.seq = 0;
+  a.seq = _soSeqClean(a.seq);
   if (!a.active || typeof a.active !== 'object' || Array.isArray(a.active)) a.active = {};
   if (!a.lastStart || typeof a.lastStart !== 'object' || Array.isArray(a.lastStart)) a.lastStart = {};
   if (!Array.isArray(a.history)) a.history = [];
@@ -1599,7 +1615,8 @@ function _soAnnivClean(prune) {
   }
   Object.keys(a.active).forEach(function (k) {
     var rec = a.active[k];
-    if (!_soAnnivRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+    if (!_soAnnivRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
+        rec.startDay < 0 || rec.startDay > storeOpsDay()) { /* v2.85 B3 开始日在将来是串档 */
       delete a.active[k]; return;
     }
     var t = P.annivTiers[rec.tier];
@@ -1630,17 +1647,17 @@ function _soAnnivClean(prune) {
     keys.slice(P.annivMaxConcurrent).forEach(function (k) { delete a.active[k]; });
   }
   Object.keys(a.lastStart).forEach(function (k) {
-    if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k])) {
-      delete a.lastStart[k];
-    }
+    if (typeof a.lastStart[k] !== 'number' || !isFinite(a.lastStart[k]) || (known && !known[k]) ||
+        a.lastStart[k] < 0 || a.lastStart[k] > storeOpsDay()) {
+      delete a.lastStart[k]; /* v2.85 B3 冷却起点在将来是串档，不等 9.99 亿天 */
+    } else a.lastStart[k] = Math.floor(a.lastStart[k]);
   });
   var lk = Object.keys(a.lastStart);
   if (lk.length > 200) {
     lk.sort(function (x, y) { return a.lastStart[x] - a.lastStart[y]; });
     lk.slice(0, lk.length - 200).forEach(function (k) { delete a.lastStart[k]; });
   }
-  a.history = a.history.filter(function (h) { return h && typeof h === 'object'; });
-  if (a.history.length > P.annivHistoryCap) a.history.splice(0, a.history.length - P.annivHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
+  a.history = _soCleanHistory(a.history, P.annivHistoryCap);
   return a;
 }
 function _soAnnivState() { return _soAnnivClean(false); }
@@ -1711,8 +1728,9 @@ function storeAnnivPlan(storeOrId, tier) {
   }
   var cost = _soAnnivCost(store, tier);
   var a = _soAnnivPeek();
-  var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number')
-    ? a.lastStart[String(store.id)] : null;
+  var lastStart = (a && a.lastStart && typeof a.lastStart[String(store.id)] === 'number' &&
+      isFinite(a.lastStart[String(store.id)]) && a.lastStart[String(store.id)] <= day)
+    ? a.lastStart[String(store.id)] : null; /* v2.85 B3 未来冷却起点不认 */
   var plan = {
     ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
     tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost, days: t.days,
@@ -1736,6 +1754,15 @@ function storeAnnivPlan(storeOrId, tier) {
     plan.ok = false;
     plan.reason = '这家店' + _soDate(banquetClash) + '订了团餐包场，座位都留给团餐客人了，' +
       '店庆和团餐撞在一起两头都招呼不好，等这单办完再办店庆。';
+    return plan;
+  }
+  /* 晚档互斥双向（v2.85 A5）：开着晚档再办店庆，来客两头叠
+   * 乘、店里人两头熬，与开晚档时查店庆同一口径拦下。 */
+  var nightClash = _soNightPendingOf(store.id);
+  if (nightClash && nightClash.endDay >= day && nightClash.startDay <= plan.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightClash.endDay) + '，店里人夜里已经够熬了，' +
+      '店庆和晚档叠在一起两头都招呼不好，等晚档收档再办店庆。';
     return plan;
   }
   if (_soRenoing(store) || store.designProject) {
@@ -1930,18 +1957,18 @@ function _soBanquetPendingOf(storeId) {
   var b = _soBanquetPeek();
   if (!b || !_soIsObj(b.active)) return null;
   var rec = b.active[String(storeId)];
-  return _soBanquetRecOk(rec) ? rec : null;
+  return (_soBanquetRecOk(rec) && rec.bookDay <= storeOpsDay()) ? rec : null; /* v2.85 B3 未来在途不拦装修 */
 }
 /* 洗净团餐状态（会写回）：坏记录丢弃、数值钳制、历史有界；
  * prune=true（读档恢复时）再把不在当前门店表里的记录清掉防串档。 */
 function _soBanquetClean(prune) {
   var P = STOREOPS_PARAMS;
   var st = storeOpsState();
-  if (!st.banquet || typeof st.banquet !== 'object') {
+  if (!_soIsObj(st.banquet)) {
     st.banquet = { seq: 0, active: {}, lastBook: {}, history: [] };
   }
   var b = st.banquet;
-  if (typeof b.seq !== 'number' || !isFinite(b.seq)) b.seq = 0;
+  b.seq = _soSeqClean(b.seq);
   if (!b.active || typeof b.active !== 'object' || Array.isArray(b.active)) b.active = {};
   if (!b.lastBook || typeof b.lastBook !== 'object' || Array.isArray(b.lastBook)) b.lastBook = {};
   if (!Array.isArray(b.history)) b.history = [];
@@ -1955,7 +1982,8 @@ function _soBanquetClean(prune) {
   }
   Object.keys(b.active).forEach(function (k) {
     var rec = b.active[k];
-    if (!_soBanquetRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+    if (!_soBanquetRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
+        rec.bookDay < 0 || rec.bookDay > storeOpsDay()) { /* v2.85 B3 预订日在将来是串档 */
       delete b.active[k]; return;
     }
     var t = P.banquetTiers[rec.tier];
@@ -1989,17 +2017,17 @@ function _soBanquetClean(prune) {
     keys.slice(P.banquetMaxActive).forEach(function (k) { delete b.active[k]; });
   }
   Object.keys(b.lastBook).forEach(function (k) {
-    if (typeof b.lastBook[k] !== 'number' || !isFinite(b.lastBook[k]) || (known && !known[k])) {
-      delete b.lastBook[k];
-    }
+    if (typeof b.lastBook[k] !== 'number' || !isFinite(b.lastBook[k]) || (known && !known[k]) ||
+        b.lastBook[k] < 0 || b.lastBook[k] > storeOpsDay()) {
+      delete b.lastBook[k]; /* v2.85 B3 冷却起点在将来是串档，不等 9.99 亿天 */
+    } else b.lastBook[k] = Math.floor(b.lastBook[k]);
   });
   var lk = Object.keys(b.lastBook);
   if (lk.length > 200) {
     lk.sort(function (x, y) { return b.lastBook[x] - b.lastBook[y]; });
     lk.slice(0, lk.length - 200).forEach(function (k) { delete b.lastBook[k]; });
   }
-  b.history = b.history.filter(function (h) { return h && typeof h === 'object'; });
-  if (b.history.length > P.banquetHistoryCap) b.history.splice(0, b.history.length - P.banquetHistoryCap); /* v2.81 超长一次截断，不逐条 shift */
+  b.history = _soCleanHistory(b.history, P.banquetHistoryCap);
   return b;
 }
 function _soBanquetState() { return _soBanquetClean(false); }
@@ -2076,8 +2104,9 @@ function storeBanquetPlan(storeOrId, tier) {
   var guests = _soBanquetGuests(store, tier);
   var revenue = guests * t.perGuest;
   var b = _soBanquetPeek();
-  var lastBook = (b && b.lastBook && typeof b.lastBook[String(store.id)] === 'number')
-    ? b.lastBook[String(store.id)] : null;
+  var lastBook = (b && b.lastBook && typeof b.lastBook[String(store.id)] === 'number' &&
+      isFinite(b.lastBook[String(store.id)]) && b.lastBook[String(store.id)] <= day)
+    ? b.lastBook[String(store.id)] : null; /* v2.85 B3 未来冷却起点不认 */
   var plan = {
     ok: true, reason: '', storeId: store.id, storeName: store.name || '', day: day,
     tier: tier, tierName: t.name, tierDesc: t.desc, cost: cost,
@@ -2112,6 +2141,15 @@ function storeBanquetPlan(storeOrId, tier) {
     plan.ok = false;
     plan.reason = '这家店' + _soDate(plan.eventDay) + '正办店庆，店里热闹得转不开身，' +
       '团餐和店庆撞在一起两头都招呼不好，等店庆热闹完再接。';
+    return plan;
+  }
+  /* 晚档互斥双向（v2.85 A5）：包场日落在晚档里，占座压散客
+   * 的代价会被晚档增益抵掉，与开晚档时查团餐同一口径拦下。 */
+  var nightClash = _soNightPendingOf(store.id);
+  if (nightClash && plan.eventDay >= nightClash.startDay && plan.eventDay <= nightClash.endDay) {
+    plan.ok = false;
+    plan.reason = '这家店正开着晚档到' + _soDate(nightClash.endDay) + '，' + _soDate(plan.eventDay) +
+      '包场那天夜里还要接着开档，团餐和晚档撞在一起招呼不过来，等晚档收档再接。';
     return plan;
   }
   if (lastBook != null && day - lastBook < P.banquetCooldownDays) {
@@ -2316,7 +2354,7 @@ function _soNightPendingOf(storeId) {
   var n = _soNightPeek();
   if (!n || !_soIsObj(n.active)) return null;
   var rec = n.active[String(storeId)];
-  return _soNightRecOk(rec) ? rec : null;
+  return (_soNightRecOk(rec) && rec.startDay <= storeOpsDay()) ? rec : null; /* v2.85 B3 未来在途不拦装修 */
 }
 function _soNightCost(store, tier) {
   var P = STOREOPS_PARAMS;
@@ -2333,7 +2371,7 @@ function _soNightClean(prune) {
     st.night = { seq: 0, active: {}, lastStart: {}, history: [] };
   }
   var n = st.night;
-  if (typeof n.seq !== 'number' || !isFinite(n.seq) || n.seq < 0) n.seq = 0;
+  n.seq = _soSeqClean(n.seq);
   if (!n.active || typeof n.active !== 'object' || Array.isArray(n.active)) n.active = {};
   if (!n.lastStart || typeof n.lastStart !== 'object' || Array.isArray(n.lastStart)) n.lastStart = {};
   if (!Array.isArray(n.history)) n.history = [];
@@ -2347,7 +2385,8 @@ function _soNightClean(prune) {
   }
   Object.keys(n.active).forEach(function (k) {
     var rec = n.active[k];
-    if (!_soNightRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k])) {
+    if (!_soNightRecOk(rec) || String(rec.storeId) !== String(k) || (known && !known[k]) ||
+        rec.startDay < 0 || rec.startDay > storeOpsDay()) { /* v2.85 B3 开档日在将来是串档 */
       delete n.active[k]; return;
     }
     var t = P.nightTiers[rec.tier];
@@ -2371,17 +2410,17 @@ function _soNightClean(prune) {
     keys.slice(P.nightMaxConcurrent).forEach(function (k) { delete n.active[k]; });
   }
   Object.keys(n.lastStart).forEach(function (k) {
-    if (typeof n.lastStart[k] !== 'number' || !isFinite(n.lastStart[k]) || (known && !known[k])) {
-      delete n.lastStart[k];
-    }
+    if (typeof n.lastStart[k] !== 'number' || !isFinite(n.lastStart[k]) || (known && !known[k]) ||
+        n.lastStart[k] < 0 || n.lastStart[k] > storeOpsDay()) {
+      delete n.lastStart[k]; /* v2.85 B3 冷却起点在将来是串档，不等 9.99 亿天 */
+    } else n.lastStart[k] = Math.floor(n.lastStart[k]);
   });
   var lk = Object.keys(n.lastStart);
   if (lk.length > 200) {
     lk.sort(function (x, y) { return n.lastStart[x] - n.lastStart[y]; });
     lk.slice(0, lk.length - 200).forEach(function (k) { delete n.lastStart[k]; });
   }
-  n.history = n.history.filter(function (h) { return h && typeof h === 'object'; });
-  if (n.history.length > P.nightHistoryCap) n.history.splice(0, n.history.length - P.nightHistoryCap);
+  n.history = _soCleanHistory(n.history, P.nightHistoryCap);
   return n;
 }
 function _soNightState() { return _soNightClean(false); }
@@ -2429,6 +2468,8 @@ function _soNightActiveOf(storeId, day) {
  * 没开晚档/不在开着的日子里恒 1（只读，不建档）。 */
 function _soNightTrafficFactor(store, day) {
   if (!store) return 1;
+  /* 店停业/关了门夜里没客人（v2.85 疑似4），晚档增益先停 */
+  if (_soStatus(store) !== '营业中') return 1;
   var rec = _soNightActiveOf(store.id, day);
   if (!rec) return 1;
   return _soClamp(_soNum(rec.traffic, STOREOPS_PARAMS.nightTiers[rec.tier].traffic),
@@ -2457,8 +2498,9 @@ function storeNightPlan(storeOrId, tier) {
   }
   var cost = _soNightCost(store, tier);
   var n = _soNightPeek();
-  var lastStart = (n && n.lastStart && typeof n.lastStart[String(store.id)] === 'number')
-    ? n.lastStart[String(store.id)] : null;
+  var lastStart = (n && n.lastStart && typeof n.lastStart[String(store.id)] === 'number' &&
+      isFinite(n.lastStart[String(store.id)]) && n.lastStart[String(store.id)] <= day)
+    ? n.lastStart[String(store.id)] : null; /* v2.85 B3 未来冷却起点不认 */
   var avgSat = _soNightAvgSat(store.id);
   var weak = avgSat != null && avgSat < P.nightWeakSatLine;
   var traffic = Math.round((1 + (t.traffic - 1) * (weak ? P.nightWeakGainMul : 1)) * 10000) / 10000;
@@ -2581,9 +2623,13 @@ function _soNightTick(day) {
     var store = _soStoreById(rec.storeId);
     var satTo = Math.min(day, rec.endDay);
     if (satTo > rec.satThrough) {
-      _soNightApplyCrew(rec.storeId,
-        t.satDropPerDay * (satTo - rec.satThrough),
-        t.fatiguePerDay * (satTo - rec.satThrough));
+      /* 店没在营业的日子夜里没开档（v2.85 疑似4），熬夜代价
+       * 不往人头上扣；日子照常走过，复业后不补扣停业那截。 */
+      if (store && _soStatus(store) === '营业中') {
+        _soNightApplyCrew(rec.storeId,
+          t.satDropPerDay * (satTo - rec.satThrough),
+          t.fatiguePerDay * (satTo - rec.satThrough));
+      }
       rec.satThrough = satTo;
     }
     if (day <= rec.endDay) return;

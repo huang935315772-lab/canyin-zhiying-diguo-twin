@@ -101,7 +101,7 @@
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.84';
+var TWIN_GAME_VERSION = 'v2.85';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -201,6 +201,71 @@ var _SAVE_EVLOG_CAP = 20000;
 var _SAVE_STORE_CAP = 5000;
 var _SAVE_JOURNAL_CAP = 4000;
 var _SAVE_BASELINE_SPAN = 370;
+/* v2.85 B5 日汇总保留窗：异动/跟进只读最近约 21 天、月报与
+ * 年报读最近一年多，留最近 400 天足够；再老的日汇总恢复与
+ * 构建两侧同裁，不再线性涨进存档。分口径封顶与现金同界。 */
+var _SAVE_JOURNAL_DAILY_KEEP = 400;
+var _SAVE_CENTS_MAX = 1e14;
+/* v2.85 B9 已知顶层键集：核心域 + 企业 7 域 + 恢复清单各域。
+ * 恢复清掉 live 未知键、构建不写未知键，新增域漏登记时
+ * 至少不串上一局；新增域须同步登记到这里与恢复清单。 */
+var _SAVE_KNOWN_KEYS = [
+  'time', 'money', 'stores', 'inventory', 'employees', 'depts',
+  'approvals', 'projects', 'plans', 'cross', 'eco', 'evlog', 'sim2',
+  'delivery', 'credit', 'bank', 'rivals', 'customers', 'dishes',
+  'capital', 'founderLife', 'history', 'worldEvents', 'valuation',
+  'kitchen', 'crisis', 'acquire', 'franchise', 'platforms', 'member',
+  'brands', 'storeops', 'databoard', 'digital', 'annual',
+  'governance', 'csr', 'guide', 'pace', 'monthreport', 'region',
+  'scfinance', 'overseas', 'capops', 'riskmgmt', 'groupfin',
+  'taxfile', 'summit', 'abtest', 'immersion',
+];
+function _saveStripUnknownKeys(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  var removed = 0;
+  Object.keys(obj).forEach(function (k) {
+    if (_SAVE_KNOWN_KEYS.indexOf(k) < 0) {
+      try { delete obj[k]; removed++; } catch (e) {}
+    }
+  });
+  return removed;
+}
+/* 日汇总清洗（恢复与构建共用）：只留保留窗内日子，未来日
+ * （串档）与坏条目丢弃，金额分口径封顶；动过返回 true。 */
+function _saveCleanJournalDaily(m, today) {
+  if (!_saveIsObj(m.journalDaily)) { m.journalDaily = {}; return true; }
+  var changed = false;
+  var jd = m.journalDaily;
+  var dayCap = _saveDay(today) || _SAVE_DAY_MAX;
+  var floorDay = dayCap - _SAVE_JOURNAL_DAILY_KEEP;
+  Object.keys(jd).forEach(function (k) {
+    var d = Number(k);
+    if (!isFinite(d) || Math.floor(d) !== d || d < 1 || d > dayCap ||
+        d <= floorDay || !_saveIsObj(jd[k])) {
+      delete jd[k]; changed = true; return;
+    }
+    var rec = jd[k];
+    ['inC', 'outC'].forEach(function (f) {
+      var v = _saveNum(rec[f]);
+      var clean = v === null ? 0 : _saveClampNum(Math.round(v), 0, _SAVE_CENTS_MAX);
+      if (clean !== rec[f]) { rec[f] = clean; changed = true; }
+    });
+    if (!_saveIsObj(rec.byAcct)) { rec.byAcct = {}; changed = true; return; }
+    var accts = Object.keys(rec.byAcct);
+    accts.forEach(function (acct, idx) {
+      var ba = rec.byAcct[acct];
+      if (idx >= 128 || acct.length > 64 || !_saveIsObj(ba)) {
+        delete rec.byAcct[acct]; changed = true; return;
+      }
+      ['inC', 'outC'].forEach(function (f) {
+        var v = _saveNum(ba[f]);
+        var clean = v === null ? 0 : _saveClampNum(Math.round(v), 0, _SAVE_CENTS_MAX);
+        if (clean !== ba[f]) { ba[f] = clean; changed = true; }
+      });
+    });
+  });
+  return changed;
+}
 function _saveNum(v) {
   if (typeof v === 'number') return isFinite(v) ? v : null;
   if (typeof v === 'string' && v.trim() !== '') {
@@ -286,16 +351,67 @@ function _saveCleanTime(t, fallbackDay) {
   t.speed = speed;
   return changed;
 }
-function _saveCleanMoney(m) {
+function _saveCleanMoney(m, today) {
   var changed = false;
-  if (!Array.isArray(m.journal)) { m.journal = []; changed = true; }
+  var ledgerChanged = false; /* 总账动过才反推期初保恒等，正常档不动锚点 */
+  if (!Array.isArray(m.journal)) { m.journal = []; changed = true; ledgerChanged = true; }
   else {
-    var kept = m.journal.filter(function (e) { return _saveIsObj(e); });
-    if (kept.length !== m.journal.length) { m.journal = kept; changed = true; }
+    var kept = [];
+    m.journal.forEach(function (e) {
+      if (!_saveIsObj(e)) { changed = true; ledgerChanged = true; return; }
+      var amt = _saveNum(e.amountC);
+      if (amt === null) { changed = true; ledgerChanged = true; return; }
+      var cleanAmt = _saveClampNum(Math.round(amt), -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+      if (cleanAmt !== e.amountC) { e.amountC = cleanAmt; changed = true; ledgerChanged = true; }
+      if (e.balanceAfterC !== undefined) {
+        var bal = _saveNum(e.balanceAfterC);
+        if (bal === null) { delete e.balanceAfterC; changed = true; }
+        else {
+          var cleanBal = _saveClampNum(Math.round(bal), -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+          if (cleanBal !== e.balanceAfterC) { e.balanceAfterC = cleanBal; changed = true; }
+        }
+      }
+      if (e.day !== undefined) {
+        var ed = _saveDay(e.day);
+        if (ed === null) { delete e.day; changed = true; }
+        else if (ed !== e.day) { e.day = ed; changed = true; }
+      }
+      if (e.seq !== undefined) {
+        var sq = _saveNum(e.seq);
+        if (sq === null) { delete e.seq; changed = true; }
+        else {
+          var cleanSeq = _saveClampNum(Math.floor(sq), 0, _SAVE_SEQ_MAX);
+          if (cleanSeq !== e.seq) { e.seq = cleanSeq; changed = true; }
+        }
+      }
+      kept.push(e);
+    });
+    m.journal = kept;
   }
-  if (!_saveIsObj(m.journalDaily)) { m.journalDaily = {}; changed = true; }
-  if (_saveNum(m.journalDroppedC) === null) { m.journalDroppedC = 0; changed = true; }
-  if (_saveTrimJournal(m)) changed = true;
+  if (_saveCleanJournalDaily(m, today)) changed = true;
+  var dropped = _saveNum(m.journalDroppedC);
+  if (dropped === null) { m.journalDroppedC = 0; changed = true; ledgerChanged = true; }
+  else {
+    var cleanDropped = _saveClampNum(Math.round(dropped), -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+    if (cleanDropped !== m.journalDroppedC) {
+      m.journalDroppedC = cleanDropped; changed = true; ledgerChanged = true;
+    }
+  }
+  if (m.journalDroppedDay !== undefined) {
+    var dd = _saveDay(m.journalDroppedDay);
+    if (dd === null) { delete m.journalDroppedDay; changed = true; }
+    else if (dd !== m.journalDroppedDay) { m.journalDroppedDay = dd; changed = true; }
+  }
+  if (_saveTrimJournal(m)) { changed = true; ledgerChanged = true; }
+  m.journalDroppedC = _saveClampNum(Math.round(_saveNum(m.journalDroppedC) || 0),
+    -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+  var opening = _saveNum(m.openingC);
+  if (opening !== null) {
+    var cleanOpening = _saveClampNum(Math.round(opening), -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+    if (cleanOpening !== m.openingC) {
+      m.openingC = cleanOpening; changed = true; ledgerChanged = true;
+    }
+  }
   var cash = _saveMoney(m.cash);
   if (cash === null) {
     var derived = _saveCashFromJournal(m);
@@ -338,11 +454,19 @@ function _saveCleanMoney(m) {
   var loanClamped = _saveClampNum(loan, 0, _SAVE_MONEY_MAX);
   if (loanClamped !== m.loan) changed = true;
   m.loan = loanClamped;
-  if (_saveNum(m.openingC) === null) {
-    /* 期初写坏：按现金反推，保 openingC+淘汰+Σ流水 == 现金分 */
+  if (opening === null || ledgerChanged) {
+    /* 期初写坏或总账清洗动过：按现金反推期初，
+     * 保 openingC+淘汰+Σ流水 == 现金分（v2.85 B5） */
     var sum = m.journal.reduce(function (n, e) { return n + (_saveNum(e.amountC) || 0); }, 0);
-    m.openingC = Math.round(m.cash * 100) - (_saveNum(m.journalDroppedC) || 0) - sum;
-    changed = true;
+    var expectOpening = Math.round(m.cash * 100) - m.journalDroppedC - sum;
+    var clampedOpening = _saveClampNum(expectOpening, -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+    if (clampedOpening !== expectOpening) {
+      /* 期初也顶到封顶时改淘汰累计兜住恒等，两头都不越界 */
+      m.journalDroppedC = _saveClampNum(
+        Math.round(m.cash * 100) - clampedOpening - sum,
+        -_SAVE_CENTS_MAX, _SAVE_CENTS_MAX);
+    }
+    if (m.openingC !== clampedOpening) { m.openingC = clampedOpening; changed = true; }
   }
   return changed;
 }
@@ -418,6 +542,12 @@ function _saveTrimPayloadArrays(payload) {
       g.stores.list = g.stores.list.slice(0, _SAVE_STORE_CAP); applied.push('stores');
     }
     if (_saveIsObj(g.money) && _saveTrimJournal(g.money)) applied.push('journal');
+    if (_saveIsObj(g.money) &&
+        _saveCleanJournalDaily(g.money, payload.savedDay ||
+          (_saveIsObj(g.time) ? g.time.day : null))) {
+      applied.push('journal-daily'); /* v2.85 B5 构建侧同裁保留窗 */
+    }
+    if (_saveStripUnknownKeys(g)) applied.push('unknown-keys'); /* v2.85 B9 */
     if (_saveIsObj(g.inventory)) {
       if (Array.isArray(g.inventory.items) && g.inventory.items.length > _SAVE_STORE_CAP) {
         g.inventory.items = g.inventory.items.slice(0, _SAVE_STORE_CAP);
@@ -942,7 +1072,7 @@ function twinSaveRestorePayload(payload, opts) {
   restoreCore('time', _saveSeedTime(savedDay));
   if (_saveCleanTime(GAME.state.time, savedDay)) notePartial('core:time:cleaned');
   restoreCore('money', _saveSeedMoney());
-  if (_saveCleanMoney(GAME.state.money)) notePartial('core:money:cleaned');
+  if (_saveCleanMoney(GAME.state.money, savedDay)) notePartial('core:money:cleaned');
   restoreCore('stores', _saveSeedStores());
   if (_saveCleanStores(GAME.state.stores)) notePartial('core:stores:cleaned');
   restoreCore('inventory', _saveSeedInventory());
@@ -956,13 +1086,13 @@ function twinSaveRestorePayload(payload, opts) {
    * 不存，恢复后由 delivRestore() 重建为待命，进行中的订单重新挂回骑手。
    * 旧档没有 delivery 时清残留、懒种子重建，不凭空造订单。 */
   if (g && _saveIsObj(g.delivery)) {
-    try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) {}
+    try { GAME.state.delivery = _saveClone(g.delivery); if (typeof delivRestore === 'function') delivRestore(); } catch (e) { notePartial('domain:delivery:restore-threw'); try { delete GAME.state.delivery; } catch (e2) {} }
   } else { try { delete GAME.state.delivery; } catch (e) {} }
   /* ②c 企业信用域：game 克隆整体恢复（事实流水 / 纳税等级 / 公共记录）；
    * 恢复后 creditRestore() 对齐巡查基线并给 7 天读档宽限（CREDIT-SPLICE §2.2 确切代码）。
    * 旧档没有 credit 时清残留、懒种子重建，不编造历史。 */
   if (g && _saveIsObj(g.credit)) {
-    try { GAME.state.credit = _saveClone(g.credit); if (typeof creditRestore === 'function') creditRestore(); } catch (e) {}
+    try { GAME.state.credit = _saveClone(g.credit); if (typeof creditRestore === 'function') creditRestore(); } catch (e) { notePartial('domain:credit:restore-threw'); try { delete GAME.state.credit; } catch (e2) {} }
   } else { try { delete GAME.state.credit; } catch (e) {} }
   /* ②d 银行域：game 克隆整体恢复（存款 / 银行贷款 / LPR / 基本户）；
    * 无专用 restore 函数，bankStateData() 访问时逐字段补齐缺省（BANK-SPLICE §2.1 确切代码）。
@@ -972,7 +1102,7 @@ function twinSaveRestorePayload(payload, opts) {
    * 恢复后 rivalSyncBIZ() 按品牌名把动态字段回写 BIZ.rivals（COMPETITION-SPLICE §C 确切代码）。
    * 旧档没有 rivals 时清残留、懒种子重建；压力缓存不调也会在下一次日推进时重算。 */
   if (g && _saveIsObj(g.rivals)) {
-    try { GAME.state.rivals = _saveClone(g.rivals); if (typeof rivalSyncBIZ === 'function') rivalSyncBIZ(); } catch (e) {}
+    try { GAME.state.rivals = _saveClone(g.rivals); if (typeof rivalSyncBIZ === 'function') rivalSyncBIZ(); } catch (e) { notePartial('domain:rivals:restore-threw'); try { delete GAME.state.rivals; } catch (e2) {} }
   } else { try { delete GAME.state.rivals; } catch (e) {} }
   /* ②f 顾客口碑域：game 克隆整体恢复（客层构成 / 口碑 / 投诉 / 会员）；
    * 无 restore 回调，custState() 访问时按缺省补齐缺失字段（CUSTOMER-SPLICE §B 确切代码）。
@@ -984,25 +1114,25 @@ function twinSaveRestorePayload(payload, opts) {
    * 恢复后 dishRestore() 走 dishState() 补齐缺失字段（DISH-SPLICE §D 确切代码）。
    * 旧档没有 dishes 时清残留、懒种子重建。 */
   if (g && _saveIsObj(g.dishes)) {
-    try { GAME.state.dishes = _saveClone(g.dishes); if (typeof dishRestore === 'function') dishRestore(); } catch (e) {}
+    try { GAME.state.dishes = _saveClone(g.dishes); if (typeof dishRestore === 'function') dishRestore(); } catch (e) { notePartial('domain:dishes:restore-threw'); try { delete GAME.state.dishes; } catch (e2) {} }
   } else { try { delete GAME.state.dishes; } catch (e) {} }
   /* ②h 资本市场域：game 克隆整体恢复（双账户/持仓/订单/流水/股权结构）；
    * 恢复后 capRestore() 清行情运行时缓存并按 T+1 口径重对齐可卖股数
    * （CAPITAL-SPLICE §2.1 确切代码）。旧档没有 capital 时清残留、懒种子重建，不凭空造账户流水。 */
   if (g && _saveIsObj(g.capital)) {
-    try { GAME.state.capital = _saveClone(g.capital); if (typeof capRestore === 'function') capRestore(); } catch (e) {}
+    try { GAME.state.capital = _saveClone(g.capital); if (typeof capRestore === 'function') capRestore(); } catch (e) { notePartial('domain:capital:restore-threw'); try { delete GAME.state.capital; } catch (e2) {} }
   } else { try { delete GAME.state.capital; } catch (e) {} }
   /* ②h2 v2.36 创始人财富与企业档案：整体恢复；旧档没有时清掉 live 残留
    * （同会话先动过再读旧档防串档，同 cross.ictrl 路子），保持懒种子。 */
-  try { if (g && _saveIsObj(g.founderLife)) GAME.state.founderLife = _saveClone(g.founderLife); else delete GAME.state.founderLife; } catch (e) {}
-  try { if (g && _saveIsObj(g.history)) GAME.state.history = _saveClone(g.history); else delete GAME.state.history; } catch (e) {}
+  try { if (g && _saveIsObj(g.founderLife)) GAME.state.founderLife = _saveClone(g.founderLife); else delete GAME.state.founderLife; } catch (e) { notePartial('domain:founderLife:restore-threw'); try { delete GAME.state.founderLife; } catch (e2) {} }
+  try { if (g && _saveIsObj(g.history)) GAME.state.history = _saveClone(g.history); else delete GAME.state.history; } catch (e) { notePartial('domain:history:restore-threw'); try { delete GAME.state.history; } catch (e2) {} }
   /* ②h3 v2.37 动态世界事件：整体恢复并对齐基线；旧档没有时清残留防串档。 */
-  try { if (g && _saveIsObj(g.worldEvents)) { GAME.state.worldEvents = _saveClone(g.worldEvents); if (typeof wevRestore === 'function') wevRestore(GAME.state.worldEvents); } else delete GAME.state.worldEvents; } catch (e) {}
+  try { if (g && _saveIsObj(g.worldEvents)) { GAME.state.worldEvents = _saveClone(g.worldEvents); if (typeof wevRestore === 'function') wevRestore(GAME.state.worldEvents); } else delete GAME.state.worldEvents; } catch (e) { notePartial('domain:worldEvents:restore-threw'); try { delete GAME.state.worldEvents; } catch (e2) {} }
   /* ②i 估值域：game 克隆整体恢复（快照/调整/参数版本/报告/可比交易/期初表）；
    * 恢复后 valRestore() 清掉日采集累加器与去重位，避免半月数据跨档接错
    * （VALUATION-SPLICE ②-2 确切代码）。旧档没有 valuation 时清残留、懒种子重建，不凭空造快照。 */
   if (g && _saveIsObj(g.valuation)) {
-    try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) {}
+    try { GAME.state.valuation = _saveClone(g.valuation); if (typeof valRestore === 'function') valRestore(); } catch (e) { notePartial('domain:valuation:restore-threw'); try { delete GAME.state.valuation; } catch (e2) {} }
   } else { try { delete GAME.state.valuation; } catch (e) {} }
   /* ②j SIM V2 阶段 0：事件日志 Tier A 与 V2 引擎状态随 money 一并恢复
    * （ledger.js 文件头规格 2）；旧档缺失时清残留，sim2Ensure() 首次调用时懒种子接管。 */
@@ -1026,95 +1156,95 @@ function twinSaveRestorePayload(payload, opts) {
   /* ②k v1.5 七系统 + 会员域：game 克隆整体恢复；各域恢复函数只补齐缺失字段并
    * 把日推进基线对齐到今天，不重放历史。旧档没有这些域时清残留、懒种子重建，不凭空造历史。 */
   if (g && _saveIsObj(g.kitchen)) {
-    try { GAME.state.kitchen = _saveClone(g.kitchen); if (typeof kitchenRestore === 'function') kitchenRestore(); } catch (e) {}
+    try { GAME.state.kitchen = _saveClone(g.kitchen); if (typeof kitchenRestore === 'function') kitchenRestore(); } catch (e) { notePartial('domain:kitchen:restore-threw'); try { delete GAME.state.kitchen; } catch (e2) {} }
   } else { try { delete GAME.state.kitchen; } catch (e) {} }
   if (g && _saveIsObj(g.crisis)) {
-    try { GAME.state.crisis = _saveClone(g.crisis); if (typeof crisisRestore === 'function') crisisRestore(); } catch (e) {}
+    try { GAME.state.crisis = _saveClone(g.crisis); if (typeof crisisRestore === 'function') crisisRestore(); } catch (e) { notePartial('domain:crisis:restore-threw'); try { delete GAME.state.crisis; } catch (e2) {} }
   } else { try { delete GAME.state.crisis; } catch (e) {} }
   if (g && _saveIsObj(g.acquire)) {
-    try { GAME.state.acquire = _saveClone(g.acquire); if (typeof acqRestore === 'function') acqRestore(); } catch (e) {}
+    try { GAME.state.acquire = _saveClone(g.acquire); if (typeof acqRestore === 'function') acqRestore(); } catch (e) { notePartial('domain:acquire:restore-threw'); try { delete GAME.state.acquire; } catch (e2) {} }
   } else { try { delete GAME.state.acquire; } catch (e) {} }
   if (g && _saveIsObj(g.franchise)) {
-    try { GAME.state.franchise = _saveClone(g.franchise); if (typeof franchiseRestore === 'function') franchiseRestore(); } catch (e) {}
+    try { GAME.state.franchise = _saveClone(g.franchise); if (typeof franchiseRestore === 'function') franchiseRestore(); } catch (e) { notePartial('domain:franchise:restore-threw'); try { delete GAME.state.franchise; } catch (e2) {} }
   } else { try { delete GAME.state.franchise; } catch (e) {} }
   if (g && _saveIsObj(g.platforms)) {
-    try { GAME.state.platforms = _saveClone(g.platforms); if (typeof platformRestore === 'function') platformRestore(); } catch (e) {}
+    try { GAME.state.platforms = _saveClone(g.platforms); if (typeof platformRestore === 'function') platformRestore(); } catch (e) { notePartial('domain:platforms:restore-threw'); try { delete GAME.state.platforms; } catch (e2) {} }
   } else { try { delete GAME.state.platforms; } catch (e) {} }
   if (g && _saveIsObj(g.member)) {
-    try { GAME.state.member = _saveClone(g.member); if (typeof memberRestore === 'function') memberRestore(); } catch (e) {}
+    try { GAME.state.member = _saveClone(g.member); if (typeof memberRestore === 'function') memberRestore(); } catch (e) { notePartial('domain:member:restore-threw'); try { delete GAME.state.member; } catch (e2) {} }
   } else { try { delete GAME.state.member; } catch (e) {} }
   if (g && _saveIsObj(g.brands)) {
-    try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) {}
+    try { GAME.state.brands = _saveClone(g.brands); if (typeof brandRestore === 'function') brandRestore(); } catch (e) { notePartial('domain:brands:restore-threw'); try { delete GAME.state.brands; } catch (e2) {} }
   } else { try { delete GAME.state.brands; } catch (e) {} }
   if (g && _saveIsObj(g.storeops)) {
-    try { GAME.state.storeops = _saveClone(g.storeops); if (typeof storeOpsRestore === 'function') storeOpsRestore(); if (typeof propRestore === 'function') propRestore(); } catch (e) {}
+    try { GAME.state.storeops = _saveClone(g.storeops); if (typeof storeOpsRestore === 'function') storeOpsRestore(); if (typeof propRestore === 'function') propRestore(); } catch (e) { notePartial('domain:storeops:restore-threw'); try { delete GAME.state.storeops; } catch (e2) {} }
   } else { try { delete GAME.state.storeops; } catch (e) {} }
   if (g && _saveIsObj(g.databoard)) {
-    try { GAME.state.databoard = _saveClone(g.databoard); if (typeof dbRestore === 'function') dbRestore(); } catch (e) {}
+    try { GAME.state.databoard = _saveClone(g.databoard); if (typeof dbRestore === 'function') dbRestore(); } catch (e) { notePartial('domain:databoard:restore-threw'); try { delete GAME.state.databoard; } catch (e2) {} }
   } else { try { delete GAME.state.databoard; } catch (e) {} }
   /* v2.49 换新设备/账目汇聚/选址报告以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.digital)) {
-    try { GAME.state.digital = _saveClone(g.digital); if (typeof digitalRestore === 'function') digitalRestore(); } catch (e) {}
+    try { GAME.state.digital = _saveClone(g.digital); if (typeof digitalRestore === 'function') digitalRestore(); } catch (e) { notePartial('domain:digital:restore-threw'); try { delete GAME.state.digital; } catch (e2) {} }
   } else if (GAME.state && GAME.state.digital) { try { delete GAME.state.digital; } catch (e) {}
   }
   /* v2.50 年度大会/董事会监事会/公司做的好事以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.annual)) {
-    try { GAME.state.annual = _saveClone(g.annual); if (typeof annualRestore === 'function') annualRestore(); } catch (e) {}
+    try { GAME.state.annual = _saveClone(g.annual); if (typeof annualRestore === 'function') annualRestore(); } catch (e) { notePartial('domain:annual:restore-threw'); try { delete GAME.state.annual; } catch (e2) {} }
   } else if (GAME.state && GAME.state.annual) { try { delete GAME.state.annual; } catch (e) {} }
   if (g && _saveIsObj(g.governance)) {
-    try { GAME.state.governance = _saveClone(g.governance); if (typeof governanceRestore === 'function') governanceRestore(); } catch (e) {}
+    try { GAME.state.governance = _saveClone(g.governance); if (typeof governanceRestore === 'function') governanceRestore(); } catch (e) { notePartial('domain:governance:restore-threw'); try { delete GAME.state.governance; } catch (e2) {} }
   } else if (GAME.state && GAME.state.governance) { try { delete GAME.state.governance; } catch (e) {} }
   if (g && _saveIsObj(g.csr)) {
-    try { GAME.state.csr = _saveClone(g.csr); if (typeof csrRestore === 'function') csrRestore(); } catch (e) {}
+    try { GAME.state.csr = _saveClone(g.csr); if (typeof csrRestore === 'function') csrRestore(); } catch (e) { notePartial('domain:csr:restore-threw'); try { delete GAME.state.csr; } catch (e2) {} }
   } else if (GAME.state && GAME.state.csr) { try { delete GAME.state.csr; } catch (e) {} }
   /* v2.52 新手引导/难度节奏/月度经营分析以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.guide)) {
-    try { GAME.state.guide = _saveClone(g.guide); if (typeof guideRestore === 'function') guideRestore(); } catch (e) {}
+    try { GAME.state.guide = _saveClone(g.guide); if (typeof guideRestore === 'function') guideRestore(); } catch (e) { notePartial('domain:guide:restore-threw'); try { delete GAME.state.guide; } catch (e2) {} }
   } else if (GAME.state && GAME.state.guide) { try { delete GAME.state.guide; } catch (e) {} }
   if (g && _saveIsObj(g.pace)) {
-    try { GAME.state.pace = _saveClone(g.pace); if (typeof paceRestore === 'function') paceRestore(); } catch (e) {}
+    try { GAME.state.pace = _saveClone(g.pace); if (typeof paceRestore === 'function') paceRestore(); } catch (e) { notePartial('domain:pace:restore-threw'); try { delete GAME.state.pace; } catch (e2) {} }
   } else if (GAME.state && GAME.state.pace) { try { delete GAME.state.pace; } catch (e) {} }
   if (g && _saveIsObj(g.monthreport)) {
-    try { GAME.state.monthreport = _saveClone(g.monthreport); if (typeof monthreportRestore === 'function') monthreportRestore(); } catch (e) {}
+    try { GAME.state.monthreport = _saveClone(g.monthreport); if (typeof monthreportRestore === 'function') monthreportRestore(); } catch (e) { notePartial('domain:monthreport:restore-threw'); try { delete GAME.state.monthreport; } catch (e2) {} }
   } else if (GAME.state && GAME.state.monthreport) { try { delete GAME.state.monthreport; } catch (e) {} }
   /* v2.54 区域总部/供应链金融/品牌出海以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.region)) {
-    try { GAME.state.region = _saveClone(g.region); if (typeof regionRestore === 'function') regionRestore(); } catch (e) {}
+    try { GAME.state.region = _saveClone(g.region); if (typeof regionRestore === 'function') regionRestore(); } catch (e) { notePartial('domain:region:restore-threw'); try { delete GAME.state.region; } catch (e2) {} }
   } else if (GAME.state && GAME.state.region) { try { delete GAME.state.region; } catch (e) {} }
   if (g && _saveIsObj(g.scfinance)) {
-    try { GAME.state.scfinance = _saveClone(g.scfinance); if (typeof scfinanceRestore === 'function') scfinanceRestore(); } catch (e) {}
+    try { GAME.state.scfinance = _saveClone(g.scfinance); if (typeof scfinanceRestore === 'function') scfinanceRestore(); } catch (e) { notePartial('domain:scfinance:restore-threw'); try { delete GAME.state.scfinance; } catch (e2) {} }
   } else if (GAME.state && GAME.state.scfinance) { try { delete GAME.state.scfinance; } catch (e) {} }
   /* v2.69：金额输入草稿不进存档，读档无供应链金融键时也要回预设数，上一局草稿不串过来。 */
   if (!(g && _saveIsObj(g.scfinance))) { try { if (typeof scfResetAmountDraftUI === 'function') scfResetAmountDraftUI(); } catch (e) {} }
   if (g && _saveIsObj(g.overseas)) {
-    try { GAME.state.overseas = _saveClone(g.overseas); if (typeof overseasRestore === 'function') overseasRestore(); } catch (e) {}
+    try { GAME.state.overseas = _saveClone(g.overseas); if (typeof overseasRestore === 'function') overseasRestore(); } catch (e) { notePartial('domain:overseas:restore-threw'); try { delete GAME.state.overseas; } catch (e2) {} }
   } else if (GAME.state && GAME.state.overseas) { try { delete GAME.state.overseas; } catch (e) {} }
   /* v2.55 资本运作/风险管理以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.capops)) {
-    try { GAME.state.capops = _saveClone(g.capops); if (typeof capopsRestore === 'function') capopsRestore(); } catch (e) {}
+    try { GAME.state.capops = _saveClone(g.capops); if (typeof capopsRestore === 'function') capopsRestore(); } catch (e) { notePartial('domain:capops:restore-threw'); try { delete GAME.state.capops; } catch (e2) {} }
   } else if (GAME.state && GAME.state.capops) { try { delete GAME.state.capops; } catch (e) {} }
   if (g && _saveIsObj(g.riskmgmt)) {
-    try { GAME.state.riskmgmt = _saveClone(g.riskmgmt); if (typeof riskmgmtRestore === 'function') riskmgmtRestore(); } catch (e) {}
+    try { GAME.state.riskmgmt = _saveClone(g.riskmgmt); if (typeof riskmgmtRestore === 'function') riskmgmtRestore(); } catch (e) { notePartial('domain:riskmgmt:restore-threw'); try { delete GAME.state.riskmgmt; } catch (e2) {} }
   } else if (GAME.state && GAME.state.riskmgmt) { try { delete GAME.state.riskmgmt; } catch (e) {} }
   /* v2.57 集团财务以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.groupfin)) {
-    try { GAME.state.groupfin = _saveClone(g.groupfin); if (typeof groupfinRestore === 'function') groupfinRestore(); } catch (e) {}
+    try { GAME.state.groupfin = _saveClone(g.groupfin); if (typeof groupfinRestore === 'function') groupfinRestore(); } catch (e) { notePartial('domain:groupfin:restore-threw'); try { delete GAME.state.groupfin; } catch (e2) {} }
   } else if (GAME.state && GAME.state.groupfin) { try { delete GAME.state.groupfin; } catch (e) {} }
   /* v2.59 税务申报以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.taxfile)) {
-    try { GAME.state.taxfile = _saveClone(g.taxfile); if (typeof taxfileRestore === 'function') taxfileRestore(); } catch (e) {}
+    try { GAME.state.taxfile = _saveClone(g.taxfile); if (typeof taxfileRestore === 'function') taxfileRestore(); } catch (e) { notePartial('domain:taxfile:restore-threw'); try { delete GAME.state.taxfile; } catch (e2) {} }
   } else if (GAME.state && GAME.state.taxfile) { try { delete GAME.state.taxfile; } catch (e) {} }
   /* v2.60 集团战略峰会以存档为准，旧档无键清残留防串档。 */
   if (g && _saveIsObj(g.summit)) {
-    try { GAME.state.summit = _saveClone(g.summit); if (typeof summitRestore === 'function') summitRestore(); } catch (e) {}
+    try { GAME.state.summit = _saveClone(g.summit); if (typeof summitRestore === 'function') summitRestore(); } catch (e) { notePartial('domain:summit:restore-threw'); try { delete GAME.state.summit; } catch (e2) {} }
   } else if (GAME.state && GAME.state.summit) { try { delete GAME.state.summit; } catch (e) {} }
   if (g && _saveIsObj(g.abtest)) {
-    try { GAME.state.abtest = _saveClone(g.abtest); if (typeof abRestore === 'function') abRestore(); } catch (e) {}
+    try { GAME.state.abtest = _saveClone(g.abtest); if (typeof abRestore === 'function') abRestore(); } catch (e) { notePartial('domain:abtest:restore-threw'); try { delete GAME.state.abtest; } catch (e2) {} }
   } else { try { delete GAME.state.abtest; } catch (e) {} }
   /* ②k-2 v1.6 沉浸感域：game 克隆整体恢复；旧档缺失时清残留、懒种子重建，
    * 读档调 immRestore()（进行中事项改回排队、过期结算一次），format 仍为 1。 */
   if (g && _saveIsObj(g.immersion)) {
-    try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) {}
+    try { GAME.state.immersion = _saveClone(g.immersion); if (typeof immRestore === 'function') immRestore(); } catch (e) { notePartial('domain:immersion:restore-threw'); try { delete GAME.state.immersion; } catch (e2) {} }
   } else { try { delete GAME.state.immersion; } catch (e) {} }
   /* ③ 企业 7 域：优先 payload.twin，缺失/损坏时从 game 现场拼 twin 形。 */
   var tw = _saveIsObj(payload.twin) ? payload.twin : null;
@@ -1205,11 +1335,14 @@ function twinSaveRestorePayload(payload, opts) {
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'law');
   _saveForceSubkey(GAME.state.cross, g && g.cross, 'qa');
   /* v2.48 组织深化状态以存档为准强制覆盖，旧档无键清残留防串档。 */
-  try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) {}
+  try { if (typeof org248Restore === 'function') org248Restore(g && g.cross ? _saveClone(g.cross.org248) : undefined); else _saveForceSubkey(GAME.state.cross, g && g.cross, 'org248'); } catch (e) { notePartial('domain:cross:restore-threw'); }
   _saveForceSubkey(GAME.state.eco, g && g.eco, 'dyn242');
   /* ④b 补跑基线跨度封顶：各域 _day/_tickDay 与今天差超 370 天
    * 对齐今天，不让下一次日推进逐日重放远古跨度挂死。 */
   if (_saveAlignBaselines(savedDay)) notePartial('baseline-aligned');
+  /* ④c v2.85 B9 未登记顶层键清残留：上一局的界面习惯键/
+   * 未来域键不串进这一局，存档里的未知键也不进 live。 */
+  if (_saveStripUnknownKeys(GAME.state)) notePartial('unknown-keys-cleared');
   /* ⑤ SIM。 */
   var simR = _saveRestoreSim(payload.sim, savedDay);
   if (simR && simR.partial) notePartial('sim:cleaned');

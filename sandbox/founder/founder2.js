@@ -2505,22 +2505,7 @@ function _fdr2NormSuccession(raw) {
    * 记退居二线确认放行的，照那一类认，不编。亲政留档
    * 的开关旧档没有就是关着，写坏的也回关着。 */
   if (Array.isArray(raw.majorConfirmLog)) {
-    out.majorConfirmLog = raw.majorConfirmLog.filter(function (e) {
-      return e && typeof e === 'object' && typeof e.day === 'number' &&
-        _fdr2MajorDef(e.kind);
-    }).map(function (e) {
-      var def = _fdr2MajorDef(e.kind);
-      var mode = e.mode === 'reign' ? 'reign' : 'backstage';
-      return {
-        day: e.day, kind: def.kind,
-        label: String(e.label || def.label).slice(0, 64), /* v2.81 限长，防超长进导出 */
-        amountYuan: (typeof e.amountYuan === 'number' &&
-          isFinite(e.amountYuan) && e.amountYuan >= 0)
-          ? Math.round(e.amountYuan) : null,
-        note: String(e.note || '').slice(0, 256),
-        mode: mode, modeLabel: _fdr2MajorConfirmModeLabel(mode),
-      };
-    }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
+    out.majorConfirmLog = _fdr2MajorConfirmClean(raw.majorConfirmLog);
   }
   out.majorConfirmReignRecord = raw.majorConfirmReignRecord === true;
   /* v2.74 聚合账自愈：旧档没有就是空表、从眼下起记，不
@@ -4240,7 +4225,8 @@ function _fdr2MajorMattersView(succ) {
  * 线，就按大事看：退居二线时拦到创始人面前亲手拍
  * 板，立了董事会时也要先上会表决。聚合账只记日子、
  * 类别、金额，有界保留；旧档没有这笔账就从眼下起
- * 记，不把以前的编进来。判定只读这笔账、绝不写；
+ * 记，不把以前的编进来。判定不记新笔；读到超长坏账时
+ * 只把清洗折叠后的有界结果写回，同一份坏账只洗一次。
  * 只有真去办（执行处过门放行、或亲手确认后放行）才
  * 由 fdr2NoteMajorSpend 记一笔，被拦下没确认的不记、
  * 先看一眼的预览不记，免得看一眼就把账刷花。没退
@@ -4255,14 +4241,15 @@ function _fdr2MajorSpendClean(raw) {
   var out = [];
   raw.forEach(function (e) {
     if (!e || typeof e !== 'object') return;
-    var def = _fdr2MajorDef(e.kind);
-    if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return;
+    var kind = (e.kind === 'invest' || e.kind === 'contingent') ? e.kind
+      : (_fdr2MajorDef(e.kind) || {}).kind;
+    if (kind !== 'invest' && kind !== 'contingent') return;
     var day = (typeof e.day === 'number' && isFinite(e.day)) ? Math.round(e.day) : null;
     var amt = (typeof e.amountYuan === 'number' && isFinite(e.amountYuan))
       ? Math.round(e.amountYuan) : null;
     if (day == null || day < 0 || day > today) return;
     if (amt == null || amt <= 0) return;
-    var entry = { day: day, kind: def.kind,
+    var entry = { day: day, kind: kind,
       amountYuan: Math.min(amt, FDR2_MAJOR_SPEND_AMT_MAX) };
     /* 折叠条目（v2.77）：条数超上限时旧笔折进一条，金额
      * 与笔数都留着（folded = 折了几笔），不静默丢金额。 */
@@ -4278,7 +4265,7 @@ function _fdr2MajorSpendClean(raw) {
     }
     if (Array.isArray(e.tickets)) {
       var tks = [];
-      e.tickets.forEach(function (tk) {
+      e.tickets.slice(-200).forEach(function (tk) {
         if (!tk || typeof tk !== 'object') return;
         if (typeof tk.ticket !== 'string' ||
             !/^[A-Za-z0-9_-]{1,64}$/.test(tk.ticket)) return;
@@ -4292,53 +4279,102 @@ function _fdr2MajorSpendClean(raw) {
     }
     out.push(entry);
   });
-  out.sort(function (a, b) { return a.day - b.day; });
   /* 条数超上限不截断丢金额（v2.77）：先把同日同类的旧笔
    * 折成一条（日子不变、金额笔数相加）；还超就把最旧的
    * 同类两笔折一条，日子取较晚那天——金额在窗口里只会
-   * 多留几天、不会提前掉出，刷小额挤不掉大额那笔。 */
+   * 多留几天、不会提前掉出，刷小额挤不掉大额那笔。
+   * v2.85 B1：一遍分组 + 按类队列并最旧，整体 O(n)，
+   * 不再逐对找同日同类再 splice（异日异类 2 万条曾卡
+   * 十几秒且每次过门重算）。 */
   var max = FDR2_PARAMS.succession.majorSpendLogMax;
-  var foldPair = function (i, j) {
-    var a = out[i], b = out[j];
-    var tks = [];
-    [a, b].forEach(function (e) {
-      if (e.tickets) tks = tks.concat(e.tickets);
-      else if (e.ticket) tks.push({ ticket: e.ticket, amountYuan: e.amountYuan });
-    });
-    var merged = { day: Math.max(a.day, b.day), kind: a.kind,
-      amountYuan: Math.min(FDR2_MAJOR_SPEND_AMT_MAX,
-        a.amountYuan + b.amountYuan),
-      folded: (a.folded || 1) + (b.folded || 1) };
-    if (tks.length) merged.tickets = tks.slice(-200);
-    out.splice(j, 1);
-    out[i] = merged;
-  };
-  while (out.length > max) {
-    var done = false;
-    for (var i = 0; i < out.length && !done; i++) {
-      for (var j = i + 1; j < out.length; j++) {
-        if (out[j].kind === out[i].kind && out[j].day === out[i].day) {
-          foldPair(i, j); done = true; break;
-        }
-      }
-    }
-    if (done) continue;
-    for (var k = 1; k < out.length; k++) {
-      if (out[k].kind === out[0].kind) { foldPair(0, k); done = true; break; }
-    }
-    if (!done) foldPair(0, 1); /* 两类各一条还超上限不会发生，兜底折最旧两笔 */
+  if (out.length <= max) {
+    out.sort(function (a, b) { return a.day - b.day; });
+    return out;
   }
-  return out;
+  var mergeInto = function (dst, src) {
+    var srcTks = src.tickets || (src.ticket
+      ? [{ ticket: src.ticket, amountYuan: src.amountYuan }] : null);
+    if (srcTks) {
+      var dstTks = dst.tickets || (dst.ticket
+        ? [{ ticket: dst.ticket, amountYuan: dst.amountYuan }] : []);
+      dst.tickets = dstTks.concat(srcTks).slice(-200);
+      delete dst.ticket;
+    }
+    dst.amountYuan = Math.min(FDR2_MAJOR_SPEND_AMT_MAX,
+      dst.amountYuan + src.amountYuan);
+    dst.folded = (dst.folded || 1) + (src.folded || 1);
+    return dst;
+  };
+  var groups = {}, grouped = [];
+  out.forEach(function (e) {
+    var key = e.kind + '|' + e.day;
+    if (groups[key]) mergeInto(groups[key], e);
+    else { groups[key] = e; grouped.push(e); }
+  });
+  grouped.sort(function (a, b) { return a.day - b.day; });
+  if (grouped.length <= max) return grouped;
+  /* 还超：按类排队，最旧的那笔并进同类下一笔（日子取
+   * 较晚那天），直到条数落回上限；指针推进不 shift。 */
+  var queues = { invest: [], contingent: [] };
+  grouped.forEach(function (e) { queues[e.kind].push(e); });
+  var heads = { invest: 0, contingent: 0 };
+  var excess = grouped.length - max;
+  while (excess > 0) {
+    var pick = null;
+    ['invest', 'contingent'].forEach(function (kind) {
+      var q = queues[kind], h = heads[kind];
+      if (q.length - h < 2) return;
+      if (!pick || q[h].day < queues[pick][heads[pick]].day) pick = kind;
+    });
+    if (!pick) break; /* 两类各一条还超上限不会发生 */
+    var q2 = queues[pick], h2 = heads[pick];
+    /* 记号按时间先后留：最旧那笔的记号排在下一笔前面 */
+    var older = q2[h2], newer = q2[h2 + 1];
+    var olderTks = older.tickets || (older.ticket
+      ? [{ ticket: older.ticket, amountYuan: older.amountYuan }] : []);
+    var newerTks = newer.tickets || (newer.ticket
+      ? [{ ticket: newer.ticket, amountYuan: newer.amountYuan }] : []);
+    mergeInto(newer, older);
+    if (olderTks.length || newerTks.length) {
+      newer.tickets = olderTks.concat(newerTks).slice(-200);
+      delete newer.ticket;
+    }
+    heads[pick] = h2 + 1;
+    excess--;
+  }
+  var foldedOut = [];
+  ['invest', 'contingent'].forEach(function (kind) {
+    for (var i = heads[kind]; i < queues[kind].length; i++) {
+      foldedOut.push(queues[kind][i]);
+    }
+  });
+  foldedOut.sort(function (a, b) { return a.day - b.day; });
+  return foldedOut;
 }
-/* 近 30 天同类已办多少（只读现算，不落键）：日子在
- * 窗口外（满 30 天以前）的不算，过期自然掉出。 */
+/* 近 30 天同类已办多少（现算，不落新键）：日子在窗口外
+ * （满 30 天以前）的不算，过期自然掉出。v2.85 B1 直读
+ * 原始账不经播种视图；清洗折叠后条数变了就把有界结果
+ * 写回原处，同一份超长坏账只洗一次、不再每次过门重折。 */
 function fdr2MajorSpendWindow(kind) {
   var def = _fdr2MajorDef(kind);
   var win = { kind: def ? def.kind : null, sumYuan: 0, count: 0,
     windowDays: FDR2_PARAMS.succession.majorSpendWindowDays };
   if (!def || (def.kind !== 'invest' && def.kind !== 'contingent')) return win;
   var today = _fdrDay();
-  var log = _fdr2MajorSpendClean(_fdr2Peek().legacy.succession.majorSpendLog);
+  var succ = null;
+  try {
+    var fl = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state.founderLife : null;
+    if (fl && typeof fl === 'object' && !Array.isArray(fl) &&
+        fl.legacy && typeof fl.legacy === 'object' && !Array.isArray(fl.legacy) &&
+        fl.legacy.succession && typeof fl.legacy.succession === 'object' &&
+        !Array.isArray(fl.legacy.succession)) succ = fl.legacy.succession;
+  } catch (e) { succ = null; }
+  var rawLog = succ ? succ.majorSpendLog : null;
+  var log = _fdr2MajorSpendClean(rawLog);
+  if (succ && Array.isArray(rawLog) && log.length !== rawLog.length) {
+    try { succ.majorSpendLog = log; } catch (e) {}
+  }
   log.forEach(function (e) {
     if (e.kind === def.kind && today - e.day < win.windowDays) {
       win.sumYuan += e.amountYuan;
@@ -4818,13 +4854,53 @@ function _fdr2CsvCell(text) {
       /^[\s\u3000\ufeff]*[=+\-@|%]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
+/* 确认记录清洗（恢复与导出共用同一口径）：v2.85 B6 先截
+ * 最近若干笔再逐条清洗，超长坏账不全量建对象；B8 金额与
+ * 聚合账同口径封顶，天文日子整条丢弃（串档）；确认记录
+ * 是历史账，只钳到存档日子上限，不按今天截（旧档往返）。 */
+function _fdr2MajorConfirmClean(rawLog) {
+  if (!Array.isArray(rawLog)) return [];
+  return rawLog
+    .slice(-FDR2_PARAMS.succession.majorConfirmLogMax)
+    .filter(function (e) {
+      return e && typeof e === 'object' && typeof e.day === 'number' &&
+        isFinite(e.day) && e.day >= 0 && e.day <= 36500 &&
+        _fdr2MajorDef(e.kind);
+    }).map(function (e) {
+      var def = _fdr2MajorDef(e.kind);
+      var mode = e.mode === 'reign' ? 'reign' : 'backstage';
+      return {
+        day: Math.round(e.day), kind: def.kind,
+        label: String(e.label || def.label).slice(0, 64), /* v2.81 限长，防超长进导出 */
+        amountYuan: (typeof e.amountYuan === 'number' &&
+          isFinite(e.amountYuan) && e.amountYuan >= 0)
+          ? Math.min(FDR2_MAJOR_SPEND_AMT_MAX, Math.round(e.amountYuan)) : null,
+        note: String(e.note || '').slice(0, 256),
+        mode: mode, modeLabel: _fdr2MajorConfirmModeLabel(mode),
+      };
+    });
+}
 function fdr2MajorConfirmExport(format) {
   var fmt = format == null ? 'csv' : String(format);
   if (fmt !== 'csv' && fmt !== 'text') {
     return { ok: false,
       reason: '导出要说清抄成表格还是文字，眼下这两种都能抄' };
   }
-  var log = _fdr2Peek().legacy.succession.majorConfirmLog || [];
+  /* v2.85 B8 导出只读：直读原始记录清洗抄写，不经播种
+   * 视图——残缺 founderLife 导出前后逐位不变，种子资产
+   * 不顺手写进活状态随下一次保存落盘。 */
+  var rawLog = null;
+  try {
+    var fl = (typeof GAME !== 'undefined' && GAME && GAME.state)
+      ? GAME.state.founderLife : null;
+    if (fl && typeof fl === 'object' && !Array.isArray(fl) &&
+        fl.legacy && typeof fl.legacy === 'object' && !Array.isArray(fl.legacy) &&
+        fl.legacy.succession && typeof fl.legacy.succession === 'object' &&
+        !Array.isArray(fl.legacy.succession)) {
+      rawLog = fl.legacy.succession.majorConfirmLog;
+    }
+  } catch (e) { rawLog = null; }
+  var log = _fdr2MajorConfirmClean(rawLog);
   var content;
   if (fmt === 'csv') {
     var lines = ['天,类别,金额（元）,当时情形,说明'];

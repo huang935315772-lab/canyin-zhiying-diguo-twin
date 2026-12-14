@@ -2876,7 +2876,9 @@ function strategyDeployKitchen(opts) {
 }
 
 /* 品牌方向接既有营销投入：它自己真花钱涨声量，这里只记账不重复扣；
- * 接不上（没加载/金额太小/牌子收起来了）就退回自己扣钱记投入账。 */
+ * 接不上（没加载/金额太小/牌子收起来了）就退回自己扣钱记投入账。
+ * 这笔钱已随整月总额过过大事门（v2.85 A1），透传 preGated 让营销
+ * 那边不再重复过门——同一笔钱聚合账只记一遍，满线时营销也真投。 */
 function _s248BrandInvest(amount) {
   if (typeof brandInvestMarketing !== 'function' || amount < 1000) return 0;
   let left = amount, paid = 0;
@@ -2884,7 +2886,7 @@ function _s248BrandInvest(amount) {
     let chunk = Math.min(left, 200000);
     if (left - chunk > 0 && left - chunk < 1000) chunk = left - 1000;
     let r = null;
-    try { r = brandInvestMarketing('main', chunk); } catch (e) { r = null; }
+    try { r = brandInvestMarketing('main', chunk, { preGated: true }); } catch (e) { r = null; }
     if (!r || !r.ok) break;
     paid += chunk;
     left -= chunk;
@@ -3311,9 +3313,9 @@ function strategyExitCityAssess(city) {
     sellNetGainTotal: rows.reduce((n, r) => n + r.sell.netGain, 0),
     cash: _s248Cash(),
     lines: [
-      '我们在' + city + '有 ' + totals.storeCount + ' 家店' + (aggCount ? '（含 ' + aggCount + ' 家不在明细册上的聚合店）' : '') + '，其中 ' + losingRows.length + ' 家在亏损，明细店月利润合计 ' + fmt(rows.reduce((n, r) => n + r.monthlyProfit, 0)) + '。',
+      '我们在' + city + '有 ' + totals.storeCount + ' 家店' + (aggCount ? '（含 ' + aggCount + ' 家没逐店记账的店）' : '') + '，其中 ' + losingRows.length + ' 家在亏损，逐店记账的店月利润合计 ' + fmt(rows.reduce((n, r) => n + r.monthlyProfit, 0)) + '。',
       '整城撤出要先付 ' + fmt(totals.gross) + '（违约金 ' + fmt(totals.penalty) + ' + 员工安置 ' + fmt(totals.severance) + '，共 ' + totals.staff + ' 人），设备回收 ' + fmt(totals.recovery) + '，净花 ' + fmt(totals.netCost) + '。',
-      totals.franchiseStores ? city + '的 ' + totals.franchiseStores + ' 家加盟店不受撤出影响，照常营业。' : '逐店卖掉的话，明细店估价净回合计约 ' + fmt(rows.reduce((n, r) => n + r.sell.netGain, 0)) + '，可以和整城关店比一比。',
+      totals.franchiseStores ? city + '的 ' + totals.franchiseStores + ' 家加盟店不受撤出影响，照常营业。' : '逐店卖掉的话，逐店估价净回合计约 ' + fmt(rows.reduce((n, r) => n + r.sell.netGain, 0)) + '，可以和整城关店比一比。',
     ].concat(reasons),
   };
 }
@@ -3474,7 +3476,7 @@ function strategyV248HTML() {
       '<button class="actBtn" id="stgExitAssess">免费评估这家店</button>' +
       (assess && assess.ok ? '<button class="actBtn red" id="stgExitClose">关掉这家店</button><button class="actBtn" id="stgExitSell">卖掉这家店</button>' : '') + '</div>' +
       (assess && assess.ok ? '<div style="' + muted + ';margin-top:8px"><b style="color:#FFD98A">' + strategyEsc(assess.recommendation) + '</b><br>' + assess.lines.map(l => strategyEsc(l)).join('<br>') + '</div>' : '')
-      : '<div style="' + muted + ';margin-top:8px">明细册上还没有门店可评估。</div>') +
+      : '<div style="' + muted + ';margin-top:8px">还没有门店可评估。</div>') +
     (cities.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><select id="stgExitCity">' +
       cities.map(c => '<option value="' + strategyEsc(c) + '"' + (cityAssess && cityAssess.city === c ? ' selected' : '') + '>' + strategyEsc(c) + '</option>').join('') + '</select>' +
       '<button class="actBtn" id="stgExitCityAssess">评估整城退出</button>' +
