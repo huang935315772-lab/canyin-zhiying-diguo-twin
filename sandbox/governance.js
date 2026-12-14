@@ -49,6 +49,17 @@ var GV_PARAMS = {
   supCheckEveryDays: 90,      /* 每季度查一次 */
   payEveryDays: 30            /* 独董年薪、监事运营费按月摊扣 */
 };
+/* v2.69 重大事项金额线单一事实源：线只在上面
+ * GV_PARAMS.majorInvestYuan 定一处，董事会判定、界面
+ * 文案与创始人大事清单/自检都读这里；日后改线只改
+ * 那一个数，各处跟着走。读到的数写坏了（不是正数）
+ * 就回退到现行线，不崩、不误判。 */
+var GV_MAJOR_LINE_FALLBACK_YUAN = 500000;
+function governanceMajorLineYuan() {
+  var v = GV_PARAMS.majorInvestYuan;
+  return (typeof v === 'number' && isFinite(v) && v > 0)
+    ? Math.round(v) : GV_MAJOR_LINE_FALLBACK_YUAN;
+}
 /* 独立董事候选人：年薪按月摊扣（年薪须能被 12 整除，月薪不带零头） */
 var GV_CANDIDATES = [
   { id: 'chen', name: '陈守正', from: '做了二十年审计，账目上的事瞒不过他', annualYuan: 180000 },
@@ -142,7 +153,7 @@ function gvIsMajor(kind, amount) {
   var def = GV_KINDS[kind];
   if (!def) return false;
   if (def.alwaysMajor) return true;
-  return kind === 'invest' && (_gvNum(amount) || 0) >= GV_PARAMS.majorInvestYuan;
+  return kind === 'invest' && (_gvNum(amount) || 0) >= governanceMajorLineYuan();
 }
 
 /* ================= 1) 董事会构成 ================= */
@@ -829,7 +840,7 @@ function governanceHTML() {
       '<button class="actBtn" style="min-height:44px" data-gv-propose="1">把议案放上桌</button></div>' +
       '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
       '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
-      _gvMoney(GV_PARAMS.majorInvestYuan) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
+      _gvMoney(governanceMajorLineYuan()) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
@@ -927,6 +938,9 @@ try {
       GAME.sel.governanceOverview = gvOverview;
       GAME.sel.governanceFinanceEffect = governanceFinanceEffect;
       GAME.sel.governanceMajorGate = governanceMajorGate;
+    }
+    if (GAME.sel && !GAME.sel.governanceMajorLine) {
+      GAME.sel.governanceMajorLine = governanceMajorLineYuan;
     }
     if (GAME.mut && !GAME.mut.governance) {
       GAME.mut.governance = { establishBoard: gvEstablishBoard,

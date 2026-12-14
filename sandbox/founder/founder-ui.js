@@ -887,6 +887,24 @@ function _fdrBind(B, tab) {
         fdrHome(B, tab);
         return;
       }
+      /* 确认记录存成一份文件带走（v2.69）：表格/文字
+       * 两种，文件名带日子；不花钱、不改记录。存不了
+       * 就明说，请整段复制留底。 */
+      if (act === 'succ-major-download') {
+        try {
+          if (typeof fdr2DownloadMajorConfirm === 'function') {
+            var dl = fdr2DownloadMajorConfirm(id);
+            if (dl && dl.ok && dl.note) _fdrToast(dl.note);
+            if (dl && !dl.ok && dl.reason) _fdrToast(dl.reason);
+          } else {
+            _fdrToast('眼下存不了文件，先把确认记录整段复制留底。');
+          }
+        } catch (e) {
+          _fdrToast('眼下存不了文件，先把确认记录整段复制留底。');
+        }
+        fdrHome(B, tab);
+        return;
+      }
       if (!_fdrNeedMut(B, tab)) return;
       var m = _fdrMut();
 

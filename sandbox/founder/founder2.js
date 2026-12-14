@@ -243,7 +243,7 @@ var FDR2_PARAMS = {
       { id: 'skipped', name: '暂停跳过' },
       { id: 'limit', name: '限制相关' },
     ],
-    majorInvestYuan: 500000,         // 大额投资那条线，与董事会重大事项同口径
+    majorInvestYuan: 500000,         // 旧口径留痕，不再读它定线：判定线 v2.69 起只读董事会那处
     /* v2.67 你亲手拍板放行的大事留档：只留最近这么多笔，
      * 更早的自然顶掉；没确认过就是空表，不编记录。 */
     majorConfirmLogMax: 50,
@@ -4150,14 +4150,30 @@ function _fdr2SuccessorStyle(life, succ, appt) {
   };
 }
 /* 大事清单：与董事会重大事项同一口径——收购、分红、股权变动
- * 不论金额，大额投资满那条线（董事会那边改了线，这里跟着读）。 */
+ * 不论金额，大额投资满那条线。v2.69 金额线单一事实源在
+ * 董事会那边（governanceMajorLineYuan）：任命卡清单文案、
+ * 判定口、自检基准全读这一支，董事会改线各处跟着走；
+ * 董事会那份没拼进来或读到的数写坏了，回退现行线
+ * ¥500,000，不崩、开局零变化。 */
+var FDR2_MAJOR_LINE_FALLBACK_YUAN = 500000;
+function _fdr2MajorLineValid(v) {
+  return (typeof v === 'number' && isFinite(v) && v > 0)
+    ? Math.round(v) : null;
+}
 function _fdr2MajorInvestLineYuan() {
   try {
-    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS && typeof GV_PARAMS.majorInvestYuan === 'number') {
-      return GV_PARAMS.majorInvestYuan;
+    if (typeof governanceMajorLineYuan === 'function') {
+      var fromBoard = _fdr2MajorLineValid(governanceMajorLineYuan());
+      if (fromBoard != null) return fromBoard;
     }
   } catch (e) {}
-  return FDR2_PARAMS.succession.majorInvestYuan;
+  try {
+    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS) {
+      var fromParams = _fdr2MajorLineValid(GV_PARAMS.majorInvestYuan);
+      if (fromParams != null) return fromParams;
+    }
+  } catch (e) {}
+  return FDR2_MAJOR_LINE_FALLBACK_YUAN;
 }
 /* v2.67 大事清单摆全：收购、分红、股权变动不论金额；
  * 大额投资满那条线；或有承诺——开承兑票据、签担保、
@@ -4260,12 +4276,15 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
 /* ---- v2.68 大事清单与判定口对不对得上，自己先核一遍 ----
  * 任命卡上摆的五条，与办大事时拦不拦的那道判定，类别
  * 与金额线须一字不差：收购、分红、股权变动不论金额，
- * 大额投资满 ¥500,000，或有承诺敞口满 ¥500,000。核的
- * 法子是拿清单逐条对着判定口试：线下、线上、线上的
- * 金额各试一遍，认不出的类别须拦下说清。哪一条对不
- * 上，就把对不上的地方一条条列出来，不含糊带过。只
- * 读不写，不落键、不动账；也可以把一份待核的清单递
- * 进来核（items / investLineYuan），不递就核眼下这份。 */
+ * 大额投资与或有承诺敞口满董事会那条线。核的法子是
+ * 拿清单逐条对着判定口试：线下、线上、线上的金额各
+ * 试一遍，认不出的类别须拦下说清。哪一条对不上，就
+ * 把对不上的地方一条条列出来，不含糊带过。只读不写，
+ * 不落键、不动账；也可以把一份待核的清单递进来核
+ * （items / investLineYuan），不递就核眼下这份。
+ * v2.69 自检基准不再写死：跟任命卡清单、判定口一样
+ * 读董事会那条线（_fdr2MajorInvestLineYuan），董事会
+ * 改线自检自动跟上，读不到回退 ¥500,000。 */
 var FDR2_MAJOR_MATTERS_EXPECTED = [
   { kind: 'acquire', label: '收购', always: true },
   { kind: 'dividend', label: '分红', always: true },
@@ -4274,18 +4293,18 @@ var FDR2_MAJOR_MATTERS_EXPECTED = [
   { kind: 'contingent', label: '或有承诺', always: false,
     detailParts: ['开承兑票据', '签担保', '给子公司授信', '跟供应商签框架协议'] },
 ];
-var FDR2_MAJOR_LINE_YUAN = 500000;
 function fdr2MajorMattersSelfCheck(candidate) {
   var problems = [];
+  var expectedLine = _fdr2MajorInvestLineYuan();
   var peek = _fdr2Peek();
   var view = _fdr2MajorMattersView(peek.legacy.succession);
   var items = (candidate && Array.isArray(candidate.items))
     ? candidate.items : view.items;
   var line = (candidate && typeof candidate.investLineYuan === 'number')
     ? candidate.investLineYuan : view.investLineYuan;
-  if (line !== FDR2_MAJOR_LINE_YUAN) {
+  if (line !== expectedLine) {
     problems.push('金额线对不上：清单上是 ' + _fdrMoneyTxt(line) +
-      '，该是 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN));
+      '，该是 ' + _fdrMoneyTxt(expectedLine));
   }
   if (items.length !== FDR2_MAJOR_MATTERS_EXPECTED.length) {
     problems.push('清单条数对不上：摆了 ' + items.length +
@@ -4312,10 +4331,10 @@ function fdr2MajorMattersSelfCheck(candidate) {
       problems.push('「' + exp.label + '」不论金额都是大事，清单上却摆了金额线 ' +
         _fdrMoneyTxt(itemLine));
     }
-    if (!exp.always && itemLine !== FDR2_MAJOR_LINE_YUAN) {
+    if (!exp.always && itemLine !== expectedLine) {
       problems.push('「' + exp.label + '」的金额线对不上：清单上是 ' +
         (itemLine == null ? '没摆' : _fdrMoneyTxt(itemLine)) +
-        '，该是 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN));
+        '，该是 ' + _fdrMoneyTxt(expectedLine));
     }
     (exp.detailParts || []).forEach(function (part) {
       if (String(item.detail || '').indexOf(part) < 0) {
@@ -4324,15 +4343,15 @@ function fdr2MajorMattersSelfCheck(candidate) {
     });
     /* 判定口逐档试：线下不算、满线算；不论金额的，
      * 一块钱也是大事。判定说的大事与否须与清单一致。 */
-    var probes = exp.always ? [0, 1, FDR2_MAJOR_LINE_YUAN]
-      : [FDR2_MAJOR_LINE_YUAN - 1, FDR2_MAJOR_LINE_YUAN,
-         FDR2_MAJOR_LINE_YUAN + 1];
+    var probes = exp.always ? [0, 1, expectedLine]
+      : [expectedLine - 1, expectedLine,
+         expectedLine + 1];
     probes.forEach(function (amt) {
       var gate = fdr2BackstageMajorGate(exp.kind, amt);
-      var wantMajor = exp.always || amt >= FDR2_MAJOR_LINE_YUAN;
+      var wantMajor = exp.always || amt >= expectedLine;
       if (!gate.ok || gate.kind !== exp.kind ||
           gate.label !== exp.label || gate.major !== wantMajor ||
-          gate.investLineYuan !== FDR2_MAJOR_LINE_YUAN) {
+          gate.investLineYuan !== expectedLine) {
         problems.push('判定口对不上：「' + exp.label + '」' +
           _fdrMoneyTxt(amt) + ' 判定为' + (gate.major ? '大事' : '日常事') +
           '，按清单该是' + (wantMajor ? '大事' : '日常事') +
@@ -4342,13 +4361,13 @@ function fdr2MajorMattersSelfCheck(candidate) {
   });
   /* 或有承诺的四种说法都归到同一条，认不出的不硬猜 */
   ['acceptance', 'guarantee', 'credit', 'framework'].forEach(function (alias) {
-    var gate = fdr2BackstageMajorGate(alias, FDR2_MAJOR_LINE_YUAN);
+    var gate = fdr2BackstageMajorGate(alias, expectedLine);
     if (!gate.ok || gate.kind !== 'contingent' || !gate.major) {
       problems.push('判定口对不上：「' + alias +
         '」满线时没归到或有承诺那一条大事');
     }
   });
-  var unknown = fdr2BackstageMajorGate('party', FDR2_MAJOR_LINE_YUAN);
+  var unknown = fdr2BackstageMajorGate('party', expectedLine);
   if (unknown.ok) {
     problems.push('判定口对不上：认不出的类别也放行了，该先说清是哪一类大事');
   }
@@ -4356,13 +4375,14 @@ function fdr2MajorMattersSelfCheck(candidate) {
     ok: problems.length === 0,
     problems: problems,
     investLineYuan: line,
+    expectedLineYuan: expectedLine,
     items: items,
     note: problems.length
       ? '大事清单与判定口有 ' + problems.length + ' 处对不上：' +
         problems.join('；')
       : '大事清单五条与判定口对得上：收购、分红、股权变动不论金额，' +
-        '大额投资满 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN) +
-        '，或有承诺敞口满 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN) + '。',
+        '大额投资满 ' + _fdrMoneyTxt(expectedLine) +
+        '，或有承诺敞口满 ' + _fdrMoneyTxt(expectedLine) + '。',
   };
 }
 /* ---- v2.67 你亲手拍板放行的大事留档 ----
@@ -4539,6 +4559,131 @@ function fdr2ShowMajorConfirmExport(format) {
   if (!exp.ok) return exp;
   _fdr2MajorExportFormat = exp.format;
   return exp;
+}
+/* ---- v2.69 确认记录存成一份文件带走 ----
+ * 整段复制留底照旧不动；另给一份真文件：表格的存
+ * 成表格文件、文字的存成文字文件，文件名带上今天
+ * 的日子。抄内容走上面同一支导出（表格的逗号/引号/
+ * 换行都已包好，还没留过档时只有表头），这里只管
+ * 起名与存文件；存文件不花钱、不改记录、不落键。
+ * 纯的那支只算文件名与内容，谁都能测；真存的那支
+ * 才碰存文件的本事，碰不到就明说存不了、请整段复
+ * 制留底，不崩。 */
+function _fdr2MajorConfirmFileDate(dateStr) {
+  if (typeof dateStr === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  try {
+    if (typeof gameDate === 'function') {
+      var dt = gameDate(_fdrDay());
+      if (dt && typeof dt.getFullYear === 'function') {
+        var mm = String(dt.getMonth() + 1);
+        var dd = String(dt.getDate());
+        return dt.getFullYear() + '-' +
+          (mm.length < 2 ? '0' + mm : mm) + '-' +
+          (dd.length < 2 ? '0' + dd : dd);
+      }
+    }
+  } catch (e) {}
+  var now = new Date();
+  var m2 = String(now.getMonth() + 1);
+  var d2 = String(now.getDate());
+  return now.getFullYear() + '-' +
+    (m2.length < 2 ? '0' + m2 : m2) + '-' +
+    (d2.length < 2 ? '0' + d2 : d2);
+}
+function fdr2MajorConfirmDownloadFile(format, dateStr) {
+  var exp = fdr2MajorConfirmExport(format);
+  if (!exp.ok) return exp;
+  var isCsv = exp.format === 'csv';
+  return {
+    ok: true, format: exp.format, count: exp.count,
+    filename: '确认记录-' + _fdr2MajorConfirmFileDate(dateStr) +
+      (isCsv ? '.csv' : '.txt'),
+    /* 表格文件打头带个记号，表格软件打开时中文不乱 */
+    content: isCsv ? '\ufeff' + exp.content : exp.content,
+    mimeType: isCsv ? 'text/csv;charset=utf-8'
+      : 'text/plain;charset=utf-8',
+    note: exp.count
+      ? '一共 ' + exp.count + ' 笔，存成一份文件带走；存文件不花钱，记录本身不动。'
+      : '眼下还没有留档的大事，这份文件是空的；存文件不花钱，记录本身不动。',
+  };
+}
+function _fdr2DownloadPick(opts, name) {
+  if (opts && Object.prototype.hasOwnProperty.call(opts, name)) {
+    return opts[name];
+  }
+  try {
+    if (name === 'document' &&
+        typeof document !== 'undefined') return document;
+    if (name === 'Blob' && typeof Blob !== 'undefined') return Blob;
+    if (name === 'URL' && typeof URL !== 'undefined') return URL;
+    if (typeof window !== 'undefined' && window) return window[name];
+  } catch (e) {}
+  return null;
+}
+function fdr2DownloadMajorConfirm(format, opts) {
+  var file = fdr2MajorConfirmDownloadFile(format,
+    opts && opts.date);
+  if (!file.ok) return file;
+  var fail = {
+    ok: false, format: file.format, count: file.count,
+    filename: file.filename, content: file.content,
+    reason: '眼下这台机器存不了文件，先把确认记录整段复制留底，记录本身不动。',
+  };
+  var url = null;
+  var link = null;
+  var doc = null;
+  try {
+    doc = _fdr2DownloadPick(opts, 'document');
+    var BlobCtor = _fdr2DownloadPick(opts, 'Blob');
+    var urlApi = _fdr2DownloadPick(opts, 'URL');
+    if (!doc || typeof doc.createElement !== 'function' ||
+        typeof BlobCtor !== 'function' || !urlApi ||
+        typeof urlApi.createObjectURL !== 'function') {
+      return fail;
+    }
+    url = urlApi.createObjectURL(
+      new BlobCtor([file.content], { type: file.mimeType }));
+    link = doc.createElement('a');
+    link.href = url;
+    link.download = file.filename;
+    if (link.style) link.style.display = 'none';
+    if (doc.body && typeof doc.body.appendChild === 'function') {
+      doc.body.appendChild(link);
+    }
+    link.click();
+    if (link.parentNode &&
+        typeof link.parentNode.removeChild === 'function') {
+      link.parentNode.removeChild(link);
+    } else if (typeof link.remove === 'function') {
+      link.remove();
+    }
+    link = null;
+    if (typeof urlApi.revokeObjectURL === 'function') {
+      var revoke = function () {
+        try { urlApi.revokeObjectURL(url); } catch (e) {}
+      };
+      if (typeof setTimeout === 'function') setTimeout(revoke, 1000);
+      else revoke();
+    }
+    return {
+      ok: true, format: file.format, count: file.count,
+      filename: file.filename, content: file.content,
+      note: file.count
+        ? '存好了：一共 ' + file.count + ' 笔，已经存成「' +
+          file.filename + '」带走。存文件不花钱，记录本身不动。'
+        : '存好了：眼下还没有留档的大事，「' + file.filename +
+          '」是空的。存文件不花钱，记录本身不动。',
+    };
+  } catch (e) {
+    try {
+      if (link && link.parentNode &&
+          typeof link.parentNode.removeChild === 'function') {
+        link.parentNode.removeChild(link);
+      }
+    } catch (e2) {}
+    return fail;
+  }
 }
 /* 任命者眼下还在不在名单里：培养名单、家里成员表、公司花名册
  * 三处有一处对不上，就不能再让他占着这个职位。 */
@@ -5273,7 +5418,9 @@ function fdr2SuccessionHTML() {
    * 的；任命了结了记录也留着。还没确认过时明说空着。
    * v2.68 亲政留档开关摆在这里，默认关：打开后亲政
    * 时办的满线大事也逐笔留档，每笔标明当时情形；有
-   * 记录时可以导出一份整段复制留底，导出不花钱。 */
+   * 记录时可以导出一份整段复制留底，导出不花钱。
+   * v2.69 另可把确认记录存成一份文件带走（表格/文
+   * 字两种，文件名带日子），整段复制照旧留着。 */
   h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
     '<div class="cpNote">' + (o.majorConfirmReignRecordOn
       ? '亲政留档开着：亲政时办的满线大事也逐笔留在这里，和退居二线时确认放行的分开标注。'
@@ -5284,7 +5431,9 @@ function fdr2SuccessionHTML() {
       : '<button class="actBtn" data-fdr-act="succ-major-reign-record-on">打开亲政留档</button> ') +
     (o.majorConfirmCount
       ? '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button>'
+        '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button> ' +
+        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="csv">下载确认记录（表格）</button> ' +
+        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="text">下载确认记录（文字）</button>'
       : '') +
     '</div>' +
     (o.majorConfirmCount && _fdr2MajorExportFormat
@@ -5359,6 +5508,8 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrMajorConfirmLog) GAME.sel.fdrMajorConfirmLog = fdr2MajorConfirmLogView;
     if (GAME.sel && !GAME.sel.fdrMajorConfirmExport) GAME.sel.fdrMajorConfirmExport = fdr2MajorConfirmExport;
     if (GAME.sel && !GAME.sel.fdrMajorMattersSelfCheck) GAME.sel.fdrMajorMattersSelfCheck = fdr2MajorMattersSelfCheck;
+    if (GAME.sel && !GAME.sel.fdrMajorConfirmDownloadFile) GAME.sel.fdrMajorConfirmDownloadFile = fdr2MajorConfirmDownloadFile;
+    if (GAME.sel && !GAME.sel.fdrMajorConfirmDownload) GAME.sel.fdrMajorConfirmDownload = fdr2DownloadMajorConfirm;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;

@@ -306,7 +306,7 @@ test('旧档归档没记下结束日子：标暂无不反推，接着折新轮�
     '另有 2 轮是早先收进来的，当时没记下起止日子，暂无');
 });
 
-test('归档体积有界：挤出 76 轮逐轮只留最近 24 轮、更早折总区间', () => {
+test('归档体积有界：挤出 76 轮逐轮只留最近 48 轮、更早折总区间（v2.69 扩容）', () => {
   const build = (n) => {
     const g = overseasGame();
     injectOverseas(g);
@@ -320,14 +320,14 @@ test('归档体积有界：挤出 76 轮逐轮只留最近 24 轮、更早折总
   const st = store(g);
   expect(st.debtReputationBoosts.episodes).toHaveLength(24);
   const arc = st.debtReputationBoosts.episodeArchive;
-  // 归档 76 轮：最近 24 轮逐轮留（第 530 天开始那轮起），
-  // 更早 52 轮折成总区间（第 10 天开始、最晚第 527 天结束）
+  // 归档 76 轮：最近 48 轮逐轮留（第 290 天开始那轮起），
+  // 更早 28 轮折成总区间（第 10 天开始、最晚第 287 天结束）
   expect(arc).toMatchObject({ count: 76, completedCount: 76,
     firstStartDay: 10, lastStartDay: 760, lastEndDay: 767,
-    olderRangeCount: 52, olderFirstStartDay: 10, olderLastEndDay: 527 });
-  expect(arc.ranges).toHaveLength(24);
-  expect(arc.ranges[0]).toEqual([530, 537, 0]);
-  expect(arc.ranges[23]).toEqual([760, 767, 0]);
+    olderRangeCount: 28, olderFirstStartDay: 10, olderLastEndDay: 287 });
+  expect(arc.ranges).toHaveLength(48);
+  expect(arc.ranges[0]).toEqual([290, 297, 0]);
+  expect(arc.ranges[47]).toEqual([760, 767, 0]);
   expect(Object.keys(arc).sort()).toEqual([
     'advancedDays', 'boostCount', 'comparisonActualDays',
     'comparisonActualGuestDaysLostX100',
@@ -345,21 +345,21 @@ test('归档体积有界：挤出 76 轮逐轮只留最近 24 轮、更早折总
   const view = review(g).episodeArchive;
   expect(view).toMatchObject({ earliestStartDay: 10, latestEndDay: 767,
     knownRangeCount: 76, unknownRangeCount: 0, daysKnown: true,
-    rangeCount: 24, olderRangeCount: 52,
-    olderRange: { count: 52, earliestStartDay: 10, latestEndDay: 527 } });
+    rangeCount: 48, olderRangeCount: 28,
+    olderRange: { count: 28, earliestStartDay: 10, latestEndDay: 287 } });
   expect(view.text).toContain('最早第 10 天开始、最晚第 767 天结束');
-  expect(view.text).toContain('记下日子的最近 24 轮逐轮起止是');
-  expect(view.text).toContain('第 530 天开始、第 537 天走完');
+  expect(view.text).toContain('记下日子的最近 48 轮逐轮起止是');
+  expect(view.text).toContain('第 290 天开始、第 297 天走完');
   expect(view.text).toContain('第 760 天开始、第 767 天走完');
   expect(view.text).toContain(
-    '更早的 52 轮只留合起来的日子：从第 10 天开始、到第 527 天结束，不再逐轮列');
+    '更早的 28 轮只留合起来的日子：从第 10 天开始、到第 287 天结束，不再逐轮列');
 
   // 再挤出更多轮次，逐轮条数与体积仍封顶，只总区间轮数涨
   const g2 = build(200);
   const arc2 = store(g2).debtReputationBoosts.episodeArchive;
   expect(arc2.count).toBe(176);
-  expect(arc2.ranges).toHaveLength(24);
-  expect(arc2.olderRangeCount).toBe(152);
+  expect(arc2.ranges).toHaveLength(48);
+  expect(arc2.olderRangeCount).toBe(128);
   expect(JSON.stringify(arc2).length).toBeLessThan(1400);
   const view2 = review(g2).episodeArchive;
   expect(view2).toMatchObject({ earliestStartDay: 10,

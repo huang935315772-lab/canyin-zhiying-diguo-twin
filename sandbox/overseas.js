@@ -187,6 +187,16 @@
  *     没记下结束日子的标暂无，不拿开始日子往回推；接着
  *     折进新轮次时旧的那几轮仍标暂无。没挤出过的店照
  *     旧不落归档键、零变化。
+ * 20) 海外归档扩容（v2.69）：归档里逐轮留起止日子的
+ *     最近轮数由 24 轮扩到 48 轮，起止日子与走完/作罢/
+ *     没走完的标注口径不变；超过 48 轮的更早轮次仍折
+ *     成总区间，累计数口径不变，体积仍有界。店卡归档
+ *     折叠区照实际记下的轮数列示最近逐轮起止、更早的
+ *     明示总区间。旧档已有归档读档不丢、不重号：早先
+ *     已折进总区间的轮次不展开反推，早先没记下日子的
+ *     仍标暂无；接着折进新轮次时，逐轮日子先长到 48
+ *     轮才再往总区间里折。没挤出过的店照旧不落归档
+ *     键、零变化。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -325,7 +335,7 @@ var OVERSEAS_DEBT_PARAMS = {
   ],
   reputationBoostRecordCap: 30,        // 每家店留多少笔加速恢复记录
   reputationEpisodeCap: 24,            // 每家店留多少轮恢复的小账（复盘用，v2.66 由 12 扩到 24，更早的折进累计归档）
-  reputationArchiveRangeCap: 24,       // 归档里逐轮留起止日子的最近轮数（v2.68，更早的折成总区间，体积有界）
+  reputationArchiveRangeCap: 48,       // 归档里逐轮留起止日子的最近轮数（v2.68 定 24 轮，v2.69 扩到 48 轮，更早的折成总区间，体积有界）
   /* 本地口碑长期分（v2.64）：中性 50 分，没做过活动的店
    * 恒中性、来客零变化。做活动涨分（公益涨得最多），欠账
    * 拖进档位后还清/谈妥展期时按档位跌分，恢复期再欠新账
@@ -343,7 +353,7 @@ var OVERSEAS_DEBT_PARAMS = {
   }
 };
 
-/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子） ----
+/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子，v2.69 逐轮日子扩到 48 轮） ----
  * 小账与来历都只留最近若干轮/笔，被挤出去的不再整段
  * 丢掉：折进归档累计里（几轮、总花费、总提前天数、
  * 走完/作罢各几轮；来历几笔、净涨跌、最高最低到过
@@ -361,18 +371,20 @@ var OVERSEAS_DEBT_PARAMS = {
  * 旧档归档里没有这几项，就是当时没记下对照：有对照
  * 的轮数记零，走完却没对照的轮数拿走完轮数减它，
  * 明示暂无，不反推。
- * 逐轮日子（v2.68）：最近归档的 24 轮在 ranges 里逐轮
- * 留紧凑起止 [开始日, 结束日, 状态码]（0 走完、1 作
- * 罢、2 没走完——没走完那格记的是原定回到平常的日
- * 子，不是结束日），超出的更早轮次折进总区间
- * （olderRangeCount/olderFirstStartDay/
- * olderLastEndDay），lastEndDay 记已记下日子的轮次里
- * 最晚的结束日（没走完的不算结束）。旧档归档没有
- * ranges 就是当时没记下结束日子：归档总轮数减去记下
- * 日子的轮数，差的那几轮标暂无，不反推。 */
+ * 逐轮日子（v2.68，v2.69 由 24 轮扩到 48 轮）：最近
+ * 归档的 48 轮在 ranges 里逐轮留紧凑起止 [开始日,
+ * 结束日, 状态码]（0 走完、1 作罢、2 没走完——没走
+ * 完那格记的是原定回到平常的日子，不是结束日），超
+ * 出的更早轮次折进总区间（olderRangeCount/
+ * olderFirstStartDay/olderLastEndDay），lastEndDay
+ * 记已记下日子的轮次里最晚的结束日（没走完的不算结
+ * 束）。旧档归档没有 ranges 就是当时没记下结束日子：
+ * 归档总轮数减去记下日子的轮数，差的那几轮标暂无，
+ * 不反推；旧档早先已折进总区间的轮次也不展开，接着
+ * 折新轮次时逐轮日子先长到 48 轮才再往总区间折。 */
 function _ovEpisodeArchiveRangeCap() {
   var cap = OVERSEAS_DEBT_PARAMS.reputationArchiveRangeCap;
-  return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 24;
+  return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 48;
 }
 /* 逐轮起止超了上限，最旧的折进总区间：只留几轮、最早
  * 哪天开始、最晚哪天结束，体积有界。 */
@@ -398,7 +410,7 @@ function _ovEpisodeArchiveNorm(raw) {
   var out = { count: 0, totalCny: 0, advancedDays: 0, boostCount: 0,
     completedCount: 0, interruptedCount: 0, unfinishedCount: 0,
     firstStartDay: null, lastStartDay: null, coveredBoosts: [],
-    /* 逐轮日子（v2.68）：最近归档至多 24 轮的紧凑起止、
+    /* 逐轮日子（v2.68，v2.69 扩容）：最近归档至多 48 轮的紧凑起止、
      * 更早轮次的总区间、已记下日子的轮次最晚结束日。
      * 旧档没这几项就是当时没记下结束日子，留空标暂无。 */
     lastEndDay: null, ranges: [],
@@ -666,7 +678,7 @@ function _ovEpisodeArchiveFold(archive, folded, day, status) {
         advanceDays: Math.max(0, Math.floor(_ovNum(b.advanceDays) || 0)) });
     });
   });
-  /* 逐轮起止只留最近归档的 24 轮，更早的折成总区间。 */
+  /* 逐轮起止只留最近归档的 48 轮（v2.69 扩容），更早的折成总区间。 */
   _ovEpisodeArchiveRollRanges(out);
   return out;
 }
@@ -685,9 +697,11 @@ function _ovEpisodeArchiveView(archive) {
   if (a.unfinishedCount) parts.push(a.unfinishedCount + ' 轮没走完');
   if (parts.length) text += '，其中' + parts.join('、');
   text += '。';
-  /* 逐轮日子（v2.68）：最早开始、最晚结束与最近归档
-   * 24 轮的逐轮起止明示，更早的只念总区间；旧档早先
-   * 没记下日子的几轮标暂无，不反推。没走完的轮次结束
+  /* 逐轮日子（v2.68，v2.69 扩容）：最早开始、最晚结束
+   * 与最近归档至多 48 轮的逐轮起止明示（照实际记下
+   * 的轮数念，旧档只记下 24 轮就念 24 轮），更早的只
+   * 念总区间；旧档早先没记下日子的几轮标暂无，不反
+   * 推。没走完的轮次结束
    * 日子暂无，只念原定回到平常那天。 */
   var ranges = Array.isArray(a.ranges) ? a.ranges : [];
   var olderRangeCount = a.olderRangeCount || 0;
@@ -1529,7 +1543,8 @@ function _ovHeal(o) {
           });
         /* 历轮扩容（v2.66）：留最近 24 轮，更早的折进累计
          * 归档不丢数，来客对照一并折进汇总（v2.67），逐轮
-         * 起止日子一并留（v2.68）；旧档
+         * 起止日子一并留（v2.68，v2.69 归档逐轮日子扩到
+         * 最近 48 轮）；旧档
          * 已有归档照旧保留接着折，没有归档的不拿累计花费
          * 反推早先挤掉的轮数，旧归档没记下的对照标暂无。 */
         var _bArchive = _ovEpisodeArchiveNorm(_bst.episodeArchive);
@@ -3757,7 +3772,7 @@ function overseasBoostReputation(storeId, kind) {
     state.episodes.push(episode);
     /* 留最近 24 轮，更早的折进累计归档（v2.66），来客
      * 对照一并折进汇总（v2.67），逐轮起止日子一并留
-     * （v2.68）。 */
+     * （v2.68，v2.69 归档逐轮日子扩到最近 48 轮）。 */
     if (state.episodes.length >
         OVERSEAS_DEBT_PARAMS.reputationEpisodeCap) {
       var _foldedNow = state.episodes.slice(0,
@@ -6638,4 +6653,19 @@ try {
  *    记下结束日子，标暂无不反推，接着折新轮次旧的那
  *    几轮仍暂无。没挤出过的店不落归档键、零变化。来
  *    客口径与现金账不变，集成组无需新增接线，save.js
- *    不用改，存档格式仍为 1。 */
+ *    不用改，存档格式仍为 1。
+ * 15) 海外归档扩容（v2.69）：无新增 mut、无新增落键
+ *    字段，reputationArchiveRangeCap 24→48（历轮小账
+ *    reputationEpisodeCap 仍为 24 不动）。归档 ranges
+ *    逐轮留最近 48 轮紧凑起止，状态码与走完/作罢/没
+ *    走完标注口径不变；超过 48 轮的更早轮次仍折进
+ *    olderRangeCount/olderFirstStartDay/
+ *    olderLastEndDay 总区间，累计数与来客对照汇总口径
+ *    不变，归档键数不变、体积仍有界。只读出口与店卡
+ *    归档折叠区照实际记下的轮数列示（满 48 轮念最近
+ *    48 轮，更早明示总区间）。旧档已有归档读档不丢、
+ *    不重号：早先已折进总区间的轮次不展开反推、早先
+ *    没记下日子的仍标暂无，接着折新轮次时 ranges 先
+ *    长到 48 轮才再往总区间折。没挤出过的店不落归档
+ *    键、零变化。来客口径与现金账不变，集成组无需新
+ *    增接线，save.js 不用改，存档格式仍为 1。 */

@@ -69,6 +69,14 @@
  * 什么都不动。满大事线仍走 v2.67 那道拦截：先拦下请老板确认，
  * 亲手确认才再办，办成后确认留档。没填过时仍是原来的
  * ¥100,000 票 / ¥200,000 担保，存档样子不变、旧档照常读。
+ *
+ * v2.69 金额草稿跨页签保留 + 敞口预览进确认弹窗：填的金额记在
+ * 这一页的内存里（票据、担保各记各的，填错也原样留着并明说
+ * 问题），切页签、重摆界面都不丢；不进存档、不落键，读档或
+ * 新开局回到 ¥100,000 / ¥200,000。满大事线退居二线被拦下请
+ * 老板亲手确认时，确认的话里带上这笔的面额 / 担保额、敞口、
+ * 到期日子 / 每季担保费，并说清这是或有承诺、将来可能真出钱；
+ * 没退居、没到线照旧，确认后仍走原来的放行与留档，不双记。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -114,9 +122,31 @@ function _scfEsc(s) {
 function _scfJsStr(s) {
   return _scfEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
-/* 界面上正填着的金额（v2.68 自选）：只记在这一页上、不进存档，
- * 没填过就是原来的预设数，开局样子照旧。 */
-var _scfUiDraft = { noteAmount: '100000', guaranteeAmount: '200000' };
+/* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留）：
+ * 只记在这一页的内存里、不进存档、不落键，票据与担保各记各的，
+ * 填错也原样留着（预览继续明说问题，不悄悄改数）；切页签、
+ * 重摆界面都按草稿摆回。没填过就是原来的预设数，开局样子
+ * 照旧；读档（scfinanceRestore）或新开局（scfResetAmountDraftUI）
+ * 回到预设数，上一局填的数不串过来。 */
+var _SCF_DRAFT_DEFAULTS = { noteAmount: '100000', guaranteeAmount: '200000' };
+var _scfUiDraft = { noteAmount: _SCF_DRAFT_DEFAULTS.noteAmount,
+  guaranteeAmount: _SCF_DRAFT_DEFAULTS.guaranteeAmount };
+/* 眼下两份草稿（只读副本，改副本不动真草稿）。 */
+function scfAmountDraftUI() {
+  return { noteAmount: _scfUiDraft.noteAmount,
+    guaranteeAmount: _scfUiDraft.guaranteeAmount };
+}
+/* 草稿回到预设数：读档、新开局时调。界面上正摆着输入框就一并
+ * 摆回预设数与对应预览；不落键、不动现金、不动已办的票据担保。 */
+function scfResetAmountDraftUI() {
+  _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
+  _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+  _scfUiSetInput('scfNoteAmount', _scfUiDraft.noteAmount);
+  _scfUiSetInput('scfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
+  _scfUiSetPreview('scfNotePreview', scfNoteAmountPreview(_scfUiDraft.noteAmount).text);
+  _scfUiSetPreview('scfGuaranteePreview', scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount).text);
+  return scfAmountDraftUI();
+}
 function _scfCash() { var st = _scfState(); return st && st.money ? _scfNum(st.money.cash) : null; }
 function _scfSpend(amount, why) {
   amount = Math.round(+amount || 0);
@@ -248,9 +278,13 @@ function _scfHeal(s) {
   return s;
 }
 function scfinanceRestore() {
+  /* 读档：金额草稿不进存档，回到预设数，上一局填的不串过来。
+   * 存档里没有这一域时也照样重置（仍不落键），免得集成那边
+   * 无条件调本函数时草稿还留着上一局的数。 */
   var s = _scfPeek();
-  if (!s) return false; /* 没这个键就不落键，开局样子照旧 */
-  _scfHeal(s);
+  if (!s) { scfResetAmountDraftUI(); return false; } /* 没这个键就不落键，开局样子照旧 */
+  _scfHeal(s); /* 先自愈再重置草稿，预览读到的都是摆正的数 */
+  scfResetAmountDraftUI();
   return true;
 }
 function _scfLog(s, day, text, amount) {
@@ -369,7 +403,7 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   /* v2.67 或有承诺：开票当下不付钱，但到期要整笔兑付，敞口按
    * 票据面额算；满 ¥500,000 退居二线时须老板亲手拍板。 */
   var _fgNote = _scfFounderGate('acceptance', amount, opts, '开这张承兑票据');
-  if (_fgNote) { _fgNote.exposureYuan = amount; return _fgNote; }
+  if (_fgNote) return _scfContingentConfirm(_fgNote, 'acceptance', amount, term);
   var s = _scfEnsure();
   if (!s) return { ok: false, reason: '眼下还开不了票。' };
   var day = _scfDay();
@@ -479,7 +513,7 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
    * 整笔代偿，敞口按担保额算；满 ¥500,000 退居二线时须老板
    * 亲手拍板。 */
   var _fgGuarantee = _scfFounderGate('guarantee', amount, opts, '替这家加盟店担保这笔贷款');
-  if (_fgGuarantee) { _fgGuarantee.exposureYuan = amount; return _fgGuarantee; }
+  if (_fgGuarantee) return _scfContingentConfirm(_fgGuarantee, 'guarantee', amount);
   var s = _scfEnsure();
   if (!s) return { ok: false, reason: '眼下还签不了担保。' };
   var day = _scfDay();
@@ -711,6 +745,40 @@ function _scfFounderGate(kind, amountYuan, opts, what) {
   }
   return null;
 }
+/* v2.69 敞口预览进确认弹窗：满大事线退居二线被拦下、请老板
+ * 亲手确认时，把这笔的面额 / 担保额、敞口、到期日子 / 每季
+ * 担保费摆进确认的话里，并说清这是或有承诺、将来可能真出钱，
+ * 让老板拍板前看清。只丰富被拦下那一次的确认文案（reason 与
+ * confirmText 同文，界面弹窗读 confirmText）；没退居、没到线
+ * 不走这里，行为照旧；确认后仍走原来的放行与留档，不双记。 */
+function _scfContingentConfirm(blocked, kind, amount, termDays) {
+  if (!blocked) return blocked;
+  if (!blocked.needFounderConfirm) { blocked.exposureYuan = amount; return blocked; }
+  var day = _scfDay();
+  var preview;
+  if (kind === 'acceptance') {
+    var term = Math.round(+termDays || 0);
+    preview = { kind: kind, amountYuan: amount, exposureYuan: amount,
+      termDays: term, dueDay: day + term,
+      text: '拍板前先看清这笔：票面 ' + _scfMoney(amount) + '，敞口 ' + _scfMoney(amount) +
+        '，' + term + ' 天后到期（第 ' + (day + term) + ' 天）要整笔兑付。' +
+        '这是一笔或有承诺：眼下不付钱，将来可能真要从账上出钱。' };
+  } else {
+    var feeQ = Math.round(amount * SCF_PARAMS.guaranteeFeeRate / 4);
+    var endDay = day + SCF_PARAMS.guaranteeTermDays;
+    preview = { kind: kind, amountYuan: amount, exposureYuan: amount,
+      feePerQuarterYuan: feeQ, endDay: endDay,
+      text: '拍板前先看清这笔：担保额 ' + _scfMoney(amount) + '，敞口 ' + _scfMoney(amount) +
+        '，每季担保费 ' + _scfMoney(feeQ) + ' 进账，担保到第 ' + endDay + ' 天；' +
+        '它要是还不上，公司要整笔代偿。' +
+        '这是一笔或有承诺：眼下不付钱，将来可能真要从账上出钱。' };
+  }
+  blocked.exposureYuan = amount;
+  blocked.exposurePreview = preview;
+  blocked.confirmText = blocked.reason + '\n' + preview.text;
+  blocked.reason = blocked.confirmText;
+  return blocked;
+}
 /* ---- v2.68 金额自选：填多少办多少，填错当场明说、零副作用 ---- */
 /* 把界面上填的（或调用方传的）金额读成整数元：不是数字、是零
  * 或负数、太小、超过上限，逐样明说为什么不办。数字串可以带
@@ -898,15 +966,39 @@ function scfSetGuaranteeAmountUI(amountYuan) {
   _scfUiSetInput('scfGuaranteeAmount', amountYuan);
   return p;
 }
+/* 点开票 / 担保按钮前先把输入框眼下的数记进草稿（v2.69）：
+ * 万一填数时没触发联动，确认取消、填错被拒、重摆界面后，
+ * 框里还是老板刚填的那个数，不退回旧草稿。框不在界面上时
+ * 什么都不动，草稿原样留着。 */
+function _scfUiReadInput(id) {
+  try {
+    if (typeof document !== 'undefined' && document && document.getElementById) {
+      var el = document.getElementById(id);
+      if (el && el.value != null) return String(el.value);
+    }
+  } catch (e) {}
+  return null;
+}
+function scfSyncNoteAmountDraftUI() {
+  var v = _scfUiReadInput('scfNoteAmount');
+  if (v != null) scfNoteAmountUI(v);
+  return _scfUiDraft.noteAmount;
+}
+function scfSyncGuaranteeAmountDraftUI() {
+  var v = _scfUiReadInput('scfGuaranteeAmount');
+  if (v != null) scfGuaranteeAmountUI(v);
+  return _scfUiDraft.guaranteeAmount;
+}
 /* 界面按钮入口：开大额票据、签大额担保先拦下请老板确认，
  * 亲手点确认才带 founderConfirmed 再办（v2.67 或有承诺，
- * 敞口按面额/担保额算；v2.68 金额读界面上填的数）。办不成
- * （填错金额、家底兜不住等）把原因当场摆给老板看。
- * baseCall 是不带收尾括号的调用串。 */
-function _scfGateOnclick(baseCall, what) {
-  return '(function(){var r=' + baseCall + ');' +
+ * 敞口按面额/担保额算；v2.68 金额读界面上填的数；v2.69 点
+ * 按钮先把框里的数记进草稿，确认文案带敞口预览要点）。办不
+ * 成（填错金额、家底兜不住等）把原因当场摆给老板看。
+ * baseCall 是不带收尾括号的调用串，syncFn 是记草稿的函数名。 */
+function _scfGateOnclick(baseCall, what, syncFn) {
+  return '(function(){' + (syncFn ? syncFn + '();' : '') + 'var r=' + baseCall + ');' +
     "if(r&&!r.ok&&r.needFounderConfirm&&typeof confirm==='function'&&" +
-    "confirm(r.reason+'\\n\\n你确认亲手拍板" + what + "吗？'))" +
+    "confirm((r.confirmText||r.reason)+'\\n\\n你确认亲手拍板" + what + "吗？'))" +
     'r=' + baseCall + ',{founderConfirmed:true});' +
     "if(r&&!r.ok&&!r.needFounderConfirm&&r.reason&&typeof alert==='function')alert(r.reason);" +
     'return r;})()';
@@ -1119,7 +1211,8 @@ function scfinanceOverview() {
     notes: [], notesOutstandingYuan: 0,
     guarantees: [], guaranteesActiveYuan: 0,
     guaranteeCapYuan: cash != null ? Math.floor(cash * SCF_PARAMS.guaranteeCapCashRatio) : null,
-    /* v2.68 界面上正填的金额与预览（只读现算，不落键） */
+    /* v2.68 界面上正填的金额与预览（只读现算，不落键）；
+     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数 */
     noteAmountDraft: _scfUiDraft.noteAmount,
     guaranteeAmountDraft: _scfUiDraft.guaranteeAmount,
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
@@ -1184,7 +1277,7 @@ function scfinanceHTML() {
   } else {
     h += '<p><label>票面金额（元）<input id="scfNoteAmount" type="number" min="' +
       SCF_PARAMS.noteMinYuan + '" max="' + SCF_PARAMS.noteMaxYuan + '" step="10000" value="' +
-      _scfEsc(_scfUiDraft.noteAmount) + '" oninput="scfNoteAmountUI(this.value)"></label> ' +
+      _scfEsc(_scfUiDraft.noteAmount) + '" oninput="scfNoteAmountUI(this.value)" onchange="scfNoteAmountUI(this.value)"></label> ' +
       SCF_PARAMS.noteAmountTiers.map(function (tier) {
         return '<button onclick="scfSetNoteAmountUI(' + tier + ')">' + _scfMoney(tier) + '</button>';
       }).join(' ') + '</p>';
@@ -1192,9 +1285,9 @@ function scfinanceHTML() {
     ov.suppliers.slice(0, 6).forEach(function (sup) {
       h += '<div>' + _scfEsc(sup.name) + ' ' +
         '<button onclick="' + _scfGateOnclick("GAME.mut.scfinance.issueNote('" + _scfJsStr(sup.id) +
-          "',document.getElementById('scfNoteAmount').value,90", '开这张承兑票据') + '">按填的金额开票 · 90 天</button> ' +
+          "',document.getElementById('scfNoteAmount').value,90", '开这张承兑票据', 'scfSyncNoteAmountDraftUI') + '">按填的金额开票 · 90 天</button> ' +
         '<button onclick="' + _scfGateOnclick("GAME.mut.scfinance.issueNote('" + _scfJsStr(sup.id) +
-          "',document.getElementById('scfNoteAmount').value,180", '开这张承兑票据') + '">按填的金额开票 · 180 天</button></div>';
+          "',document.getElementById('scfNoteAmount').value,180", '开这张承兑票据', 'scfSyncNoteAmountDraftUI') + '">按填的金额开票 · 180 天</button></div>';
     });
   }
   if (ov.notes.length) {
@@ -1219,7 +1312,7 @@ function scfinanceHTML() {
   } else {
     h += '<p><label>担保金额（元）<input id="scfGuaranteeAmount" type="number" min="' +
       SCF_PARAMS.guaranteeMinYuan + '" max="' + SCF_PARAMS.guaranteeMaxYuan + '" step="10000" value="' +
-      _scfEsc(_scfUiDraft.guaranteeAmount) + '" oninput="scfGuaranteeAmountUI(this.value)"></label> ' +
+      _scfEsc(_scfUiDraft.guaranteeAmount) + '" oninput="scfGuaranteeAmountUI(this.value)" onchange="scfGuaranteeAmountUI(this.value)"></label> ' +
       SCF_PARAMS.guaranteeAmountTiers.map(function (tier) {
         return '<button onclick="scfSetGuaranteeAmountUI(' + tier + ')">' + _scfMoney(tier) + '</button>';
       }).join(' ') + '</p>';
@@ -1227,7 +1320,7 @@ function scfinanceHTML() {
     ov.franchiseStores.slice(0, 6).forEach(function (st) {
       h += '<div>' + _scfEsc(st.name) + (st.arrearsYuan > 0 ? '（还欠 ' + _scfMoney(st.arrearsYuan) + '）' : '') + ' ' +
         '<button onclick="' + _scfGateOnclick("GAME.mut.scfinance.signGuarantee('" + _scfJsStr(st.id) +
-          "',document.getElementById('scfGuaranteeAmount').value", '替这家加盟店担保这笔贷款') + '">按填的金额担保</button></div>';
+          "',document.getElementById('scfGuaranteeAmount').value", '替这家加盟店担保这笔贷款', 'scfSyncGuaranteeAmountDraftUI') + '">按填的金额担保</button></div>';
     });
   }
   if (ov.guarantees.length) {
@@ -1283,20 +1376,23 @@ try {
   if (typeof GAME !== 'undefined' && GAME) {
     if (GAME.sel && !GAME.sel.scfinanceOverview) GAME.sel.scfinanceOverview = scfinanceOverview;
     if (GAME.sel && !GAME.sel.scfinanceAmountPreview) GAME.sel.scfinanceAmountPreview = scfAmountPreview;
+    if (GAME.sel && !GAME.sel.scfinanceAmountDraft) GAME.sel.scfinanceAmountDraft = scfAmountDraftUI;
     if (GAME.mut && !GAME.mut.scfinance) {
       GAME.mut.scfinance = { issueNote: scfIssueNote, signGuarantee: scfSignGuarantee,
         setupTrust: scfSetupTrust, trustDividend: scfTrustDividend,
         trustMemberLeave: scfTrustMemberLeave, tick: scfinanceV254Tick,
         amountPreview: scfAmountPreview, noteAmountPreview: scfNoteAmountPreview,
-        guaranteeAmountPreview: scfGuaranteeAmountPreview };
+        guaranteeAmountPreview: scfGuaranteeAmountPreview,
+        resetAmountDraft: scfResetAmountDraftUI };
     }
   }
 } catch (e) {}
 
 /* 接线说明（集成组）：
  * 1) build-twin.mjs 加区块 sandbox/scfinance.js，store.js 之后即可（全守卫）。
- *    全局名：SCF_PARAMS / scf* 函数（含金额预览 scfAmountPreview
- *    与界面联动 scfNoteAmountUI / scfGuaranteeAmountUI 等）/
+ *    全局名：SCF_PARAMS / scf* 函数（含金额预览 scfAmountPreview、
+ *    界面联动 scfNoteAmountUI / scfGuaranteeAmountUI、草稿
+ *    scfAmountDraftUI / scfResetAmountDraftUI 等）/
  *    scfinanceV254Tick / scfinanceRestore / scfinanceHTML /
  *    scfinanceOverview。
  * 2) 日界 tick：在日界推进处调 scfinanceV254Tick(day)（幂等；玩家
@@ -1305,7 +1401,11 @@ try {
  * 3) save.js 恢复段加一行（format 仍为 1）：
  *      if (g && g.scfinance) { try { GAME.state.scfinance = _saveClone(g.scfinance);
  *        if (typeof scfinanceRestore === 'function') scfinanceRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.scfinance 一个。
+ *    需持久化的状态键只有 GAME.state.scfinance 一个。金额草稿
+ *    不进存档：scfinanceRestore 已把草稿回预设数；存档里没有
+ *    scfinance 键的读档、以及同会话新开局，集成组另调一次
+ *    scfResetAmountDraftUI()（或无条件调 scfinanceRestore()），
+ *    上一局填的数才不串过来。
  * 4) 界面挂载：财务或总览拼 scfinanceHTML()；按钮 onclick 直调
  *    GAME.mut.scfinance.*（issueNote / signGuarantee / setupTrust /
  *    trustDividend / trustMemberLeave），宿主在调用后重渲染本卡片，
@@ -1313,7 +1413,11 @@ try {
  *    由界面输入框自选（另有快捷档位，填时预览这笔将来要出的
  *    钱、到没到大事线、到期日子 / 每季担保费），没填过仍是
  *    ¥100,000 票 / ¥200,000 担保；填错当场明说拒绝、零副作用，
- *    满大事线走确认重试、办成后确认留档。信托每月 ¥30,000 持
+ *    满大事线走确认重试、办成后确认留档。v2.69 起填的金额草稿
+ *    在同一次游玩里跨页签保留（内存里，票据 / 担保各记各的，
+ *    填错原样留着并明说问题），读档 / 新开局回预设数；满大事
+ *    线退居二线被拦下时，确认文案带面额 / 担保额、敞口、到期
+ *    日子 / 每季担保费与「或有承诺将来可能真出钱」。信托每月 ¥30,000 持
  *    2%、补记分红 ¥1,000,000 仍是按钮上的预设数。
  * 5) 守卫读取（只读，不改对方的账，唯开票后供应商 rel +2 是本
  *    文件写明的口径）：供应商名单 GAME.state.kitchen.suppliers
