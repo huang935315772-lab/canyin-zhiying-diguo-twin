@@ -335,7 +335,7 @@ test('旧档归档没记下对照：标暂无不反推，接着折新轮也不�
     '另有 2 轮走完了，可当时没记下开始时的样子，来客对照暂无');
 });
 
-test('归档体积有界：挤出 76 轮也只多九个累计数', () => {
+test('归档体积有界：挤出 76 轮累计数与逐轮日子都有界（v2.68）', () => {
   const g = overseasGame();
   injectOverseas(g);
   const eps = Array.from({ length: 100 }, (_, i) => episode(10 + i * 10));
@@ -364,9 +364,11 @@ test('归档体积有界：挤出 76 轮也只多九个累计数', () => {
     'comparisonCounterfactualShortfallPctMax',
     'comparisonCounterfactualShortfallPctMin', 'completedCount',
     'count', 'coveredBoosts', 'firstStartDay', 'interruptedCount',
-    'lastStartDay', 'totalCny', 'unfinishedCount']);
+    'lastEndDay', 'lastStartDay', 'olderFirstStartDay',
+    'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
+    'unfinishedCount']);
   expect(arc.coveredBoosts).toHaveLength(0);
-  expect(JSON.stringify(arc).length).toBeLessThan(700);
+  expect(JSON.stringify(arc).length).toBeLessThan(1400); // v2.68 逐轮日子上限 24 轮
   const view = review(g).episodeArchive;
   expect(view.comparison).toMatchObject({ count: 76,
     actualShortfallPct: 0, counterfactualShortfallPct: 2.5,

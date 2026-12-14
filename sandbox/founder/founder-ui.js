@@ -872,6 +872,21 @@ function _fdrBind(B, tab) {
         fdrHome(B, tab);
         return;
       }
+      /* 确认记录导出一份留底（v2.68）：只把抄好的那一
+       * 份摆出来供整段复制，不花钱、不改记录；收起也
+       * 只是不再摆，留档照旧。 */
+      if (act === 'succ-major-export' || act === 'succ-major-export-hide') {
+        try {
+          if (typeof fdr2ShowMajorConfirmExport === 'function') {
+            var exp = fdr2ShowMajorConfirmExport(
+              act === 'succ-major-export-hide' ? 'hide' : id);
+            if (exp && exp.note) _fdrToast(exp.note);
+            if (exp && !exp.ok && exp.reason) _fdrToast(exp.reason);
+          }
+        } catch (e) {}
+        fdrHome(B, tab);
+        return;
+      }
       if (!_fdrNeedMut(B, tab)) return;
       var m = _fdrMut();
 
@@ -1077,6 +1092,20 @@ function _fdrBind(B, tab) {
       } else if (act === 'succ-advisor-meeting') {
         if (!_fdrConfirm('开一次顾问会议？你以顾问身份把关，场地与记录费从个人账户出，也耗些精力，往后慢慢养回来。')) return;
         _fdrDo(B, tab, function () { return m.holdAdvisorMeeting(); }, '顾问会议开完了');
+      } else if (act === 'succ-major-reign-record-on') {
+        /* 亲政留档打开：往后亲政时办的满线大事也逐笔
+         * 留档，与退居二线确认放行的分开标注。不花钱。 */
+        _fdrDo(B, tab, function () {
+          return m.setMajorConfirmReignRecord
+            ? m.setMajorConfirmReignRecord(true)
+            : { ok: false, reason: '亲政留档眼下定不了，稍后再试' };
+        }, '亲政留档打开了');
+      } else if (act === 'succ-major-reign-record-off') {
+        _fdrDo(B, tab, function () {
+          return m.setMajorConfirmReignRecord
+            ? m.setMajorConfirmReignRecord(false)
+            : { ok: false, reason: '亲政留档眼下定不了，稍后再试' };
+        }, '亲政留档关掉了');
       } else if (act === 'succ-dismiss-delegate-notice') {
         /* 代行范围恢复的提醒看过了，亲手收起：卡上不再
          * 摆这条，留档本身还在代行日志里查得到。 */

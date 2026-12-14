@@ -1916,15 +1916,19 @@ function fdr2TransferFamilyEquity(pct, opts) {
   if (_famFounderGate) return _famFounderGate;
   if (_famGate) return _famGate;
   /* v2.67 你亲手确认放行的，办成后留一笔记录可查；
-   * 还在亲政时确认不算拦到你面前，不记。董事会那道
-   * 还没过时上面已经拦下，这里走不到，不会误记。 */
-  var _famConfirmedMajor = false;
-  if (opts && opts.founderConfirmed) {
-    try {
-      var _cg = fdr2BackstageMajorGate('equity', _famAmtYuan);
-      _famConfirmedMajor = !!(_cg && _cg.founderMustDecide);
-    } catch (e) {}
-  }
+   * 董事会那道还没过时上面已经拦下，这里走不到，不
+   * 会误记。v2.68 还在亲政时，开了亲政留档才记，标
+   * 明是亲政时办的；关着时照旧不记。 */
+  var _famConfirmMode = null;
+  try {
+    var _cg = fdr2BackstageMajorGate('equity', _famAmtYuan);
+    if (_cg && _cg.founderMustDecide && opts && opts.founderConfirmed) {
+      _famConfirmMode = 'backstage';
+    } else if (_cg && !_cg.backstageOn && _cg.major &&
+        _fdr2Peek().legacy.succession.majorConfirmReignRecord === true) {
+      _famConfirmMode = 'reign';
+    }
+  } catch (e) {}
   var today = _fdrDay();
   var v = _fdr2Ensure();
   cap.equityStruct.founderPct = Math.round((cap.equityStruct.founderPct - pct) * 100) / 100;
@@ -1935,11 +1939,13 @@ function fdr2TransferFamilyEquity(pct, opts) {
   _fdrLedger(v.st, today, 'legacy', 0, '把 ' + pct + ' 个百分点股权转到家族成员名下：你还剩 ' + cap.equityStruct.founderPct + '%、家族持有 ' + cap.equityStruct.familyPct + '%，合计 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%，控股还稳稳在自家人手里。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人转 ' + pct + ' 个百分点股权到家族名下', '创始人 ' + cap.equityStruct.founderPct + '% + 家族 ' + cap.equityStruct.familyPct + '%，合计守住控股', 0); } catch (e) {}
   _fdr2ConsumeMajor(_famAmtYuan);
-  var _famConfirmRec = _famConfirmedMajor
+  var _famConfirmRec = _famConfirmMode
     ? _fdr2PushMajorConfirm(v.legacy.succession, 'equity',
         _famAmtYuan > 0 ? _famAmtYuan : null,
-        '把 ' + pct + ' 个百分点股权转到家族成员名下，你亲手拍板放行。',
-        today)
+        _famConfirmMode === 'reign'
+          ? '把 ' + pct + ' 个百分点股权转到家族成员名下，亲政时办的，留档记下。'
+          : '把 ' + pct + ' 个百分点股权转到家族成员名下，你亲手拍板放行。',
+        today, _famConfirmMode)
     : null;
   _fdrEmit();
   return { ok: true, pct: pct, founderPct: cap.equityStruct.founderPct, familyPct: cap.equityStruct.familyPct, combinedPct: Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100, majorConfirmRecorded: !!_famConfirmRec, note: pct + ' 个百分点股权转到家族名下了，你和家族合计还握着 ' + (Math.round((cap.equityStruct.founderPct + cap.equityStruct.familyPct) * 100) / 100) + '%' };
@@ -2216,7 +2222,8 @@ function _fdr2SeedSuccession() {
     advisorLog: [],      // v2.64 创始人顾问会议留档 {day,feeYuan,note,...}
     appointmentAlert: null, // v2.64 任命后定级掉到「可接班」以下的预警，待处置/观察期
     delegateLimitNotice: null, // v2.66 代行限制自动失效的提示 {day,previousLimit,reason,note,dismissedDay}；v2.67 你亲手收起后记 dismissedDay，卡上不再摆，留档本身还在
-    majorConfirmLog: [], // v2.67 你亲手拍板放行的大事 {day,kind,label,amountYuan,note}，有界保留；没确认过是空表
+    majorConfirmLog: [], // v2.67 你亲手拍板放行的大事 {day,kind,label,amountYuan,note,mode}，有界保留；没确认过是空表
+    majorConfirmReignRecord: false, // v2.68 亲政时办的大事也逐笔留档，默认关；关着时亲政办的不记，与旧口径一致
   };
 }
 function _fdr2NormSuccession(raw) {
@@ -2486,13 +2493,18 @@ function _fdr2NormSuccession(raw) {
   }
   /* v2.67 你亲手拍板放行的大事留档：旧档没有就是没确认
    * 过，补空表不编；残缺的整条丢弃，只留最近若干笔。
-   * 记录不挂在某位接班人头上，任命了结了也留着可查。 */
+   * 记录不挂在某位接班人头上，任命了结了也留着可查。
+   * v2.68 每笔标明当时情形：亲政时办的，还是退居二线
+   * 时拦到面前确认放行的；旧档没有这个标记的，当年只
+   * 记退居二线确认放行的，照那一类认，不编。亲政留档
+   * 的开关旧档没有就是关着，写坏的也回关着。 */
   if (Array.isArray(raw.majorConfirmLog)) {
     out.majorConfirmLog = raw.majorConfirmLog.filter(function (e) {
       return e && typeof e === 'object' && typeof e.day === 'number' &&
         _fdr2MajorDef(e.kind);
     }).map(function (e) {
       var def = _fdr2MajorDef(e.kind);
+      var mode = e.mode === 'reign' ? 'reign' : 'backstage';
       return {
         day: e.day, kind: def.kind,
         label: String(e.label || def.label),
@@ -2500,9 +2512,11 @@ function _fdr2NormSuccession(raw) {
           isFinite(e.amountYuan) && e.amountYuan >= 0)
           ? Math.round(e.amountYuan) : null,
         note: String(e.note || ''),
+        mode: mode, modeLabel: _fdr2MajorConfirmModeLabel(mode),
       };
     }).slice(-FDR2_PARAMS.succession.majorConfirmLogMax);
   }
+  out.majorConfirmReignRecord = raw.majorConfirmReignRecord === true;
   var rawBs = (raw.backstage && typeof raw.backstage === 'object') ? raw.backstage : {};
   var lastAdvisorDay = (typeof rawBs.lastAdvisorDay === 'number') ? rawBs.lastAdvisorDay : null;
   if (rawBs.on === true && out.appointment && out.appointment.status === '在任') {
@@ -2785,9 +2799,15 @@ function _fdr2SuccessionView(v) {
       dismissedDay: succ.delegateLimitNotice.dismissedDay != null
         ? succ.delegateLimitNotice.dismissedDay : null,
     } : null,
-    /* v2.67 你亲手拍板放行的大事，最近若干笔；没确认过是空表 */
+    /* v2.67 你亲手拍板放行的大事，最近若干笔；没确认过是空表。
+     * v2.68 亲政留档开关默认关，亲政办的与退居确认的分开数。 */
     majorConfirmLog: (succ.majorConfirmLog || []).slice(-10),
     majorConfirmCount: (succ.majorConfirmLog || []).length,
+    majorConfirmReignRecordOn: succ.majorConfirmReignRecord === true,
+    majorConfirmReignCount: (succ.majorConfirmLog || []).filter(function (e) {
+      return e.mode === 'reign'; }).length,
+    majorConfirmBackstageCount: (succ.majorConfirmLog || []).filter(function (e) {
+      return e.mode !== 'reign'; }).length,
     advisor: {
       feeYuan: P.advisorFeeYuan, cooldownDays: P.advisorCooldownDays, energyCost: P.advisorEnergyCost,
       energyRecoverDaysPerPoint: P.advisorEnergyRecoverDaysPerPoint,
@@ -4237,23 +4257,140 @@ function fdr2BackstageMajorGate(kind, amountYuan) {
     reason: (def.kind === 'contingent' ? '这笔或有承诺的敞口没到 ' : '这笔投资没到 ') +
       _fdrMoneyTxt(line) + ' 那条线，是日常事，由' + who + '代行，你不用出面' };
 }
+/* ---- v2.68 大事清单与判定口对不对得上，自己先核一遍 ----
+ * 任命卡上摆的五条，与办大事时拦不拦的那道判定，类别
+ * 与金额线须一字不差：收购、分红、股权变动不论金额，
+ * 大额投资满 ¥500,000，或有承诺敞口满 ¥500,000。核的
+ * 法子是拿清单逐条对着判定口试：线下、线上、线上的
+ * 金额各试一遍，认不出的类别须拦下说清。哪一条对不
+ * 上，就把对不上的地方一条条列出来，不含糊带过。只
+ * 读不写，不落键、不动账；也可以把一份待核的清单递
+ * 进来核（items / investLineYuan），不递就核眼下这份。 */
+var FDR2_MAJOR_MATTERS_EXPECTED = [
+  { kind: 'acquire', label: '收购', always: true },
+  { kind: 'dividend', label: '分红', always: true },
+  { kind: 'equity', label: '股权变动', always: true },
+  { kind: 'invest', label: '大额投资', always: false },
+  { kind: 'contingent', label: '或有承诺', always: false,
+    detailParts: ['开承兑票据', '签担保', '给子公司授信', '跟供应商签框架协议'] },
+];
+var FDR2_MAJOR_LINE_YUAN = 500000;
+function fdr2MajorMattersSelfCheck(candidate) {
+  var problems = [];
+  var peek = _fdr2Peek();
+  var view = _fdr2MajorMattersView(peek.legacy.succession);
+  var items = (candidate && Array.isArray(candidate.items))
+    ? candidate.items : view.items;
+  var line = (candidate && typeof candidate.investLineYuan === 'number')
+    ? candidate.investLineYuan : view.investLineYuan;
+  if (line !== FDR2_MAJOR_LINE_YUAN) {
+    problems.push('金额线对不上：清单上是 ' + _fdrMoneyTxt(line) +
+      '，该是 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN));
+  }
+  if (items.length !== FDR2_MAJOR_MATTERS_EXPECTED.length) {
+    problems.push('清单条数对不上：摆了 ' + items.length +
+      ' 条，该是 ' + FDR2_MAJOR_MATTERS_EXPECTED.length + ' 条');
+  }
+  FDR2_MAJOR_MATTERS_EXPECTED.forEach(function (exp, i) {
+    var item = items[i];
+    if (!item) {
+      problems.push('清单少了第 ' + (i + 1) + ' 条「' + exp.label + '」');
+      return;
+    }
+    if (item.kind !== exp.kind || item.label !== exp.label) {
+      problems.push('清单第 ' + (i + 1) + ' 条对不上：摆的是「' +
+        (item.label || item.kind || '没写清') + '」，该是「' + exp.label + '」');
+    }
+    var always = item.alwaysMajor != null ? item.alwaysMajor : item.always;
+    if (!!always !== exp.always) {
+      problems.push('「' + exp.label + '」对不上：清单上' +
+        (always ? '不论金额都是大事' : '满那条线才算大事') + '，该是' +
+        (exp.always ? '不论金额都是大事' : '满那条线才算大事'));
+    }
+    var itemLine = item.lineYuan != null ? item.lineYuan : null;
+    if (exp.always && itemLine != null) {
+      problems.push('「' + exp.label + '」不论金额都是大事，清单上却摆了金额线 ' +
+        _fdrMoneyTxt(itemLine));
+    }
+    if (!exp.always && itemLine !== FDR2_MAJOR_LINE_YUAN) {
+      problems.push('「' + exp.label + '」的金额线对不上：清单上是 ' +
+        (itemLine == null ? '没摆' : _fdrMoneyTxt(itemLine)) +
+        '，该是 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN));
+    }
+    (exp.detailParts || []).forEach(function (part) {
+      if (String(item.detail || '').indexOf(part) < 0) {
+        problems.push('「' + exp.label + '」清单上少写了「' + part + '」');
+      }
+    });
+    /* 判定口逐档试：线下不算、满线算；不论金额的，
+     * 一块钱也是大事。判定说的大事与否须与清单一致。 */
+    var probes = exp.always ? [0, 1, FDR2_MAJOR_LINE_YUAN]
+      : [FDR2_MAJOR_LINE_YUAN - 1, FDR2_MAJOR_LINE_YUAN,
+         FDR2_MAJOR_LINE_YUAN + 1];
+    probes.forEach(function (amt) {
+      var gate = fdr2BackstageMajorGate(exp.kind, amt);
+      var wantMajor = exp.always || amt >= FDR2_MAJOR_LINE_YUAN;
+      if (!gate.ok || gate.kind !== exp.kind ||
+          gate.label !== exp.label || gate.major !== wantMajor ||
+          gate.investLineYuan !== FDR2_MAJOR_LINE_YUAN) {
+        problems.push('判定口对不上：「' + exp.label + '」' +
+          _fdrMoneyTxt(amt) + ' 判定为' + (gate.major ? '大事' : '日常事') +
+          '，按清单该是' + (wantMajor ? '大事' : '日常事') +
+          '（判定口的线是 ' + _fdrMoneyTxt(gate.investLineYuan || 0) + '）');
+      }
+    });
+  });
+  /* 或有承诺的四种说法都归到同一条，认不出的不硬猜 */
+  ['acceptance', 'guarantee', 'credit', 'framework'].forEach(function (alias) {
+    var gate = fdr2BackstageMajorGate(alias, FDR2_MAJOR_LINE_YUAN);
+    if (!gate.ok || gate.kind !== 'contingent' || !gate.major) {
+      problems.push('判定口对不上：「' + alias +
+        '」满线时没归到或有承诺那一条大事');
+    }
+  });
+  var unknown = fdr2BackstageMajorGate('party', FDR2_MAJOR_LINE_YUAN);
+  if (unknown.ok) {
+    problems.push('判定口对不上：认不出的类别也放行了，该先说清是哪一类大事');
+  }
+  return {
+    ok: problems.length === 0,
+    problems: problems,
+    investLineYuan: line,
+    items: items,
+    note: problems.length
+      ? '大事清单与判定口有 ' + problems.length + ' 处对不上：' +
+        problems.join('；')
+      : '大事清单五条与判定口对得上：收购、分红、股权变动不论金额，' +
+        '大额投资满 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN) +
+        '，或有承诺敞口满 ' + _fdrMoneyTxt(FDR2_MAJOR_LINE_YUAN) + '。',
+  };
+}
 /* ---- v2.67 你亲手拍板放行的大事留档 ----
  * 退居二线时大事先拦下、你亲手确认才放行；放行那一
  * 笔留一条记录：哪天、什么类别、多少钱、一句说明，
  * 任命卡上查得到最近确认过的。只留最近若干笔，更早
- * 的自然顶掉。没退居二线、没到大事那条线、类别说不
- * 清的都不记——那本来就没拦到你面前，记了反倒乱账；
- * 不记时什么都不动、不落键。 */
-function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day) {
+ * 的自然顶掉。没到大事那条线、类别说不清的都不记；
+ * 不记时什么都不动、不落键。
+ * v2.68 亲政时办的大事可以可选留档：开关默认关，关
+ * 着时亲政办的一概不记、与旧口径一字不差；你亲手打
+ * 开后，亲政时办的满线大事也逐笔留档，并与退居二线
+ * 时确认放行的分开标注，一眼分得清是哪一情形办的。 */
+function _fdr2MajorConfirmModeLabel(mode) {
+  return mode === 'reign' ? '亲政时办的' : '退居二线时确认放行';
+}
+function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day, mode) {
   var def = _fdr2MajorDef(kind);
   if (!succ || !def) return null;
   if (!Array.isArray(succ.majorConfirmLog)) succ.majorConfirmLog = [];
   var amount = (typeof amountYuan === 'number' && isFinite(amountYuan) &&
     amountYuan >= 0) ? Math.round(amountYuan) : null;
+  var recMode = mode === 'reign' ? 'reign' : 'backstage';
   var rec = {
     day: (typeof day === 'number') ? day : _fdrDay(),
     kind: def.kind, label: def.label, amountYuan: amount,
-    note: String(note || (def.label + '，你亲手拍板放行办了')),
+    note: String(note || (def.label + (recMode === 'reign'
+      ? '，亲政时办的，留档记下' : '，你亲手拍板放行办了'))),
+    mode: recMode, modeLabel: _fdr2MajorConfirmModeLabel(recMode),
   };
   succ.majorConfirmLog.push(rec);
   var max = FDR2_PARAMS.succession.majorConfirmLogMax;
@@ -4262,11 +4399,13 @@ function _fdr2PushMajorConfirm(succ, kind, amountYuan, note, day) {
   }
   return rec;
 }
-/* 各处大事放行后记一笔：类别与清单同一套说法（收购
+/* 各处大事办成后记一笔：类别与清单同一套说法（收购
  * acquire / 分红 dividend / 股权变动 equity / 大额投资
  * invest / 或有承诺 contingent，金额是那笔的金额或敞
  * 口，说明写清办的是什么事）。也可以把三样装在一个
- * 对象里传。记上了返回那条记录，没记上明说为什么。 */
+ * 对象里传。退居二线时确认放行的照常记；亲政时办的
+ * 满线大事，只在你打开亲政留档后才记，关着时一概不
+ * 记。记上了返回那条记录，没记上明说为什么。 */
 function fdr2RecordMajorConfirm(kind, amountYuan, note) {
   if (kind && typeof kind === 'object') {
     note = kind.note;
@@ -4275,25 +4414,59 @@ function fdr2RecordMajorConfirm(kind, amountYuan, note) {
   }
   var gate = fdr2BackstageMajorGate(kind, amountYuan);
   if (!gate.ok) return { ok: false, reason: gate.reason };
-  if (!gate.founderMustDecide) {
+  var mode = null;
+  if (gate.founderMustDecide) {
+    mode = 'backstage';
+  } else if (!gate.backstageOn && gate.major &&
+      _fdr2Peek().legacy.succession.majorConfirmReignRecord === true) {
+    mode = 'reign';
+  }
+  if (!mode) {
     return { ok: false, kind: gate.kind, label: gate.label,
       reason: gate.backstageOn
         ? '这件事没到大事那条线，是日常事，没拦到你面前，不用留这笔'
-        : '你还在亲政，这件事本来就过你的手，没拦到你面前，不用留这笔' };
+        : gate.major
+          ? '你还在亲政，这件事本来就过你的手，没拦到你面前，不用留这笔'
+          : '这件事没到大事那条线，是日常事，不用留这笔' };
   }
   var v = _fdr2Ensure();
   var rec = _fdr2PushMajorConfirm(v.legacy.succession, gate.kind,
-    gate.amountYuan, note, _fdrDay());
+    gate.amountYuan, note, _fdrDay(), mode);
   _fdrEmit();
-  return { ok: true, record: rec,
+  return { ok: true, record: rec, mode: rec.mode, modeLabel: rec.modeLabel,
     count: v.legacy.succession.majorConfirmLog.length,
-    note: '记下了：第 ' + rec.day + ' 天你亲手拍板放行了' + rec.label +
-      (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
-      '，任命卡上查得到。' };
+    note: mode === 'reign'
+      ? '记下了：第 ' + rec.day + ' 天亲政时办了' + rec.label +
+        (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
+        '，留档在任命卡上查得到。'
+      : '记下了：第 ' + rec.day + ' 天你亲手拍板放行了' + rec.label +
+        (rec.amountYuan != null ? '（' + _fdrMoneyTxt(rec.amountYuan) + '）' : '') +
+        '，任命卡上查得到。' };
+}
+/* 亲政留档开还是关，你亲手定：打开后亲政时办的满线
+ * 大事逐笔留档，关掉后照旧只记退居二线确认放行的；
+ * 已经留下的记录不因开关拨动而删。定成眼下的样子再
+ * 点，什么都不动、不落键。不花钱。 */
+function fdr2SetMajorConfirmReignRecord(on) {
+  var want = on === true;
+  var peek = _fdr2Peek();
+  if ((peek.legacy.succession.majorConfirmReignRecord === true) === want) {
+    return { ok: false, on: want,
+      reason: want ? '亲政留档已经开着，亲政时办的满线大事逐笔留档'
+        : '亲政留档本来就关着，亲政时办的大事不记，退居二线确认放行的照常记' };
+  }
+  var v = _fdr2Ensure();
+  v.legacy.succession.majorConfirmReignRecord = want;
+  _fdrEmit();
+  return { ok: true, on: want,
+    note: want
+      ? '亲政留档打开了：往后亲政时办的满线大事也逐笔留档，和退居二线时确认放行的分开标注。'
+      : '亲政留档关掉了：往后亲政时办的大事不再记，退居二线时确认放行的照常记；已经留下的还在。' };
 }
 /* 最近确认过的大事，只读查看：没确认过是空表，不落键。 */
 function fdr2MajorConfirmLogView(limit) {
-  var log = _fdr2Peek().legacy.succession.majorConfirmLog || [];
+  var succ = _fdr2Peek().legacy.succession;
+  var log = succ.majorConfirmLog || [];
   var n = (typeof limit === 'number' && isFinite(limit) && limit > 0)
     ? Math.min(Math.round(limit),
         FDR2_PARAMS.succession.majorConfirmLogMax)
@@ -4301,9 +4474,71 @@ function fdr2MajorConfirmLogView(limit) {
   return {
     totalCount: log.length,
     entries: log.slice(-n),
+    reignRecordOn: succ.majorConfirmReignRecord === true,
+    reignCount: log.filter(function (e) { return e.mode === 'reign'; }).length,
+    backstageCount: log.filter(function (e) {
+      return e.mode !== 'reign'; }).length,
     emptyText: log.length ? ''
       : '还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。',
   };
+}
+/* ---- v2.68 确认记录导出一份留底 ----
+ * 把留档的每一笔抄成一份可以整段复制的内容：表格的
+ * 一份（逗号分列，贴进表格软件就能看），文字的一份
+ * （逐笔一行）。只读抄写，不花钱、不改记录、不落键；
+ * 还没留过档时也抄得出表头，明说眼下是空的。 */
+function _fdr2CsvCell(text) {
+  var s = String(text == null ? '' : text);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function fdr2MajorConfirmExport(format) {
+  var fmt = format == null ? 'csv' : String(format);
+  if (fmt !== 'csv' && fmt !== 'text') {
+    return { ok: false,
+      reason: '导出要说清抄成表格还是文字，眼下这两种都能抄' };
+  }
+  var log = _fdr2Peek().legacy.succession.majorConfirmLog || [];
+  var content;
+  if (fmt === 'csv') {
+    var lines = ['天,类别,金额（元）,当时情形,说明'];
+    log.forEach(function (e) {
+      lines.push([e.day, e.label,
+        e.amountYuan != null ? e.amountYuan : '',
+        _fdr2MajorConfirmModeLabel(e.mode), e.note || '']
+        .map(_fdr2CsvCell).join(','));
+    });
+    content = lines.join('\n');
+  } else {
+    var rows = ['你亲手拍板过的大事（共 ' + log.length + ' 笔）'];
+    if (!log.length) rows.push('还没有留档的大事。');
+    log.forEach(function (e) {
+      rows.push('第 ' + e.day + ' 天 · ' + e.label +
+        (e.amountYuan != null ? ' · ' + _fdrMoneyTxt(e.amountYuan) : '') +
+        ' · ' + _fdr2MajorConfirmModeLabel(e.mode) +
+        (e.note ? ' · ' + e.note : ''));
+    });
+    content = rows.join('\n');
+  }
+  return {
+    ok: true, format: fmt, count: log.length, content: content,
+    filename: fmt === 'csv' ? '大事确认记录.csv' : '大事确认记录.txt',
+    note: log.length
+      ? '抄好了：一共 ' + log.length + ' 笔，整段复制就能留底。导出不花钱，记录本身不动。'
+      : '眼下还没有留档的大事，这份是空的；导出不花钱，记录本身不动。',
+  };
+}
+/* 任命卡上眼下摆不摆导出那一份、摆哪一种：只换这一
+ * 页的看法，不进存档、不动账，与代行日志翻看同理。 */
+var _fdr2MajorExportFormat = null;
+function fdr2ShowMajorConfirmExport(format) {
+  if (format == null || format === '' || format === 'hide') {
+    _fdr2MajorExportFormat = null;
+    return { ok: true, format: null, note: '导出那一份收起来了，记录照旧留着。' };
+  }
+  var exp = fdr2MajorConfirmExport(format);
+  if (!exp.ok) return exp;
+  _fdr2MajorExportFormat = exp.format;
+  return exp;
 }
 /* 任命者眼下还在不在名单里：培养名单、家里成员表、公司花名册
  * 三处有一处对不上，就不能再让他占着这个职位。 */
@@ -5035,23 +5270,52 @@ function fdr2SuccessionHTML() {
     }
   }
   /* v2.67 你亲手拍板放行的大事，任命卡上查最近确认过
-   * 的；任命了结了记录也留着。还没确认过时明说空着，
-   * 没任命又没记录时这一段不出现。 */
-  if (o.appointment || o.majorConfirmCount) {
-    h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
-      (o.majorConfirmLog.length
-        ? o.majorConfirmLog.slice().reverse().map(function (e) {
-            return '<div class="kvR"><span>第 ' + e.day + ' 天 · ' +
-              _fdr2SuccEsc(e.label) + '</span><span>' +
-              (e.amountYuan != null ? _fdrMoneyTxt(e.amountYuan) + ' · ' : '') +
-              _fdr2SuccEsc(e.note) + '</span></div>';
-          }).join('') +
-          (o.majorConfirmCount > o.majorConfirmLog.length
-            ? '<div class="cpNote">这里摆最近 ' + o.majorConfirmLog.length +
-              ' 笔，一共确认放行过 ' + o.majorConfirmCount + ' 笔大事。</div>'
-            : '')
-        : '<div class="cpNote">还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。</div>');
-  }
+   * 的；任命了结了记录也留着。还没确认过时明说空着。
+   * v2.68 亲政留档开关摆在这里，默认关：打开后亲政
+   * 时办的满线大事也逐笔留档，每笔标明当时情形；有
+   * 记录时可以导出一份整段复制留底，导出不花钱。 */
+  h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
+    '<div class="cpNote">' + (o.majorConfirmReignRecordOn
+      ? '亲政留档开着：亲政时办的满线大事也逐笔留在这里，和退居二线时确认放行的分开标注。'
+      : '亲政留档关着：亲政时办的大事不记，退居二线后拦到你面前确认放行的照常逐笔留档。') +
+    '</div><div style="margin-top:8px">' +
+    (o.majorConfirmReignRecordOn
+      ? '<button class="actBtn" data-fdr-act="succ-major-reign-record-off">关掉亲政留档</button> '
+      : '<button class="actBtn" data-fdr-act="succ-major-reign-record-on">打开亲政留档</button> ') +
+    (o.majorConfirmCount
+      ? '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
+        '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button>'
+      : '') +
+    '</div>' +
+    (o.majorConfirmCount && _fdr2MajorExportFormat
+      ? (function () {
+          var exp = fdr2MajorConfirmExport(_fdr2MajorExportFormat);
+          return '<div class="cpNote">' + _fdr2SuccEsc(exp.note) +
+            '下面这份整段复制就能留底。</div>' +
+            '<textarea readonly rows="8" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px">' +
+            _fdr2SuccEsc(exp.content) + '</textarea>' +
+            '<div style="margin-top:8px"><button class="actBtn" data-fdr-act="succ-major-export-hide">收起这一份</button></div>';
+        })()
+      : '') +
+    (o.majorConfirmLog.length
+      ? o.majorConfirmLog.slice().reverse().map(function (e) {
+          return '<div class="kvR"><span>第 ' + e.day + ' 天 · ' +
+            _fdr2SuccEsc(e.label) + ' · ' +
+            _fdr2SuccEsc(e.modeLabel || _fdr2MajorConfirmModeLabel(e.mode)) +
+            '</span><span>' +
+            (e.amountYuan != null ? _fdrMoneyTxt(e.amountYuan) + ' · ' : '') +
+            _fdr2SuccEsc(e.note) + '</span></div>';
+        }).join('') +
+        (o.majorConfirmCount > o.majorConfirmLog.length
+          ? '<div class="cpNote">这里摆最近 ' + o.majorConfirmLog.length +
+            ' 笔，' + (o.majorConfirmReignCount
+              ? '一共留档 ' + o.majorConfirmCount + ' 笔大事（亲政时办的 ' +
+                o.majorConfirmReignCount + ' 笔、退居二线时确认放行的 ' +
+                o.majorConfirmBackstageCount + ' 笔）。'
+              : '一共确认放行过 ' + o.majorConfirmCount + ' 笔大事。') +
+            '</div>'
+          : '')
+      : '<div class="cpNote">还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。</div>');
   if (o.appointmentHist.length) {
     /* 代行范围定过、解除过的留档已经在上面的代行日志里
      * 按种类翻看，这里不再重复列；没任命时照旧全列。 */
@@ -5093,6 +5357,8 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrDelegatedOpsFactor) GAME.sel.fdrDelegatedOpsFactor = fdr2DelegatedOpsFactor;
     if (GAME.sel && !GAME.sel.fdrDelegateLogView) GAME.sel.fdrDelegateLogView = fdr2DelegateLogView;
     if (GAME.sel && !GAME.sel.fdrMajorConfirmLog) GAME.sel.fdrMajorConfirmLog = fdr2MajorConfirmLogView;
+    if (GAME.sel && !GAME.sel.fdrMajorConfirmExport) GAME.sel.fdrMajorConfirmExport = fdr2MajorConfirmExport;
+    if (GAME.sel && !GAME.sel.fdrMajorMattersSelfCheck) GAME.sel.fdrMajorMattersSelfCheck = fdr2MajorMattersSelfCheck;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -5144,6 +5410,7 @@ function fdr2Install() {
       if (!m.setDelegateLimit) m.setDelegateLimit = function (limit) { return fdr2SetDelegateLimit(limit); };
       if (!m.dismissDelegateLimitNotice) m.dismissDelegateLimitNotice = function () { return fdr2DismissDelegateLimitNotice(); };
       if (!m.recordMajorConfirm) m.recordMajorConfirm = function (kind, amountYuan, note) { return fdr2RecordMajorConfirm(kind, amountYuan, note); };
+      if (!m.setMajorConfirmReignRecord) m.setMajorConfirmReignRecord = function (on) { return fdr2SetMajorConfirmReignRecord(on); };
     }
     return true;
   } catch (e) { return false; }

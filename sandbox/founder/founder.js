@@ -724,8 +724,28 @@ function fdrSellEquity(pct, opts) {
   _fdrLedger(st, today, 'equity', netC, '卖出 ' + pct + ' 个百分点股权给早期投资人，公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '（' + val.note + '），成交 ' + _fdrMoneyTxt(grossYuan) + '，代扣个税 ' + _fdrMoneyTxt(_fdrY(taxC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%。');
   try { if (typeof histRecord === 'function') histRecord('股权', '创始人卖出 ' + pct + ' 个百分点股权', '公司估值 ' + _fdrMoneyTxt(val.valuationYuan) + '，成交 ' + _fdrMoneyTxt(grossYuan) + '，持股还剩 ' + cap.equityStruct.founderPct + '%', grossYuan); } catch (e) {}
   _fdrConsumeMajor(grossYuan);
+  /* 大事确认记录（v2.67/v2.68）：退居二线时亲手确认
+   * 放行的留一笔；亲政时办的只在打开亲政留档后才记，
+   * 关着时记一笔那头会明说不用留、什么都不动。记录
+   * 那头不在场时照旧卖股，不受影响。 */
+  var _sellConfirmRec = null;
+  try {
+    var _recFn = null;
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.founder &&
+        typeof GAME.mut.founder.recordMajorConfirm === 'function') {
+      _recFn = GAME.mut.founder.recordMajorConfirm;
+    } else if (typeof fdr2RecordMajorConfirm === 'function') {
+      _recFn = fdr2RecordMajorConfirm;
+    }
+    if (_recFn) {
+      var _rr = _recFn('equity', grossYuan,
+        '卖出 ' + pct + ' 个百分点股权给早期投资人，成交 ' +
+        _fdrMoneyTxt(grossYuan) + '。');
+      if (_rr && _rr.ok) _sellConfirmRec = _rr.record;
+    }
+  } catch (e) {}
   _fdrEmit();
-  return { ok: true, pct: pct, valuationYuan: val.valuationYuan, valuationNote: val.note, grossYuan: grossYuan, taxYuan: _fdrY(taxC), netYuan: _fdrY(netC), founderPct: cap.equityStruct.founderPct, investorPct: cap.equityStruct.investorPct, note: '股权卖出 ' + pct + ' 个百分点，到账 ' + _fdrMoneyTxt(_fdrY(netC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%' };
+  return { ok: true, pct: pct, valuationYuan: val.valuationYuan, valuationNote: val.note, grossYuan: grossYuan, taxYuan: _fdrY(taxC), netYuan: _fdrY(netC), founderPct: cap.equityStruct.founderPct, investorPct: cap.equityStruct.investorPct, majorConfirmRecorded: !!_sellConfirmRec, note: '股权卖出 ' + pct + ' 个百分点，到账 ' + _fdrMoneyTxt(_fdrY(netC)) + '，持股还剩 ' + cap.equityStruct.founderPct + '%' };
 }
 
 /* ================= 日界推进 fdrTick(day) =================
