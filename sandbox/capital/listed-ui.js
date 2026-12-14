@@ -1,0 +1,1188 @@
+/* ================= 上市公司行情与创始人私人银行界面（sandbox/capital/listed-ui.js，v2.91 界面组+美术组） =================
+ * 只做界面：读上市行情与创始人账户的数、拼 HTML、canvas 画 K 线与资产配置环图，
+ * 把按钮动作转给上市与质押的办理入口；不算钱、不直接写状态。
+ * 集成组挂接建议（本文件不改 twin.html、不拼版）：
+ *   ① 资本市场页签组新增「上市公司」页签，选中时调 capRenderListedMarket(body, st, el, B, d)，
+ *      body 为页签内容区，st/el/B/d 沿 capRenderIpo 的口径原样透传（本文件只用 body，
+ *      其余参数为重绘与将来扩展保留）；
+ *   ② 创始人页签组新增「私人银行」页签，选中时调 capRenderFounderBank(body, st, el, B, d)，
+ *      参数口径同上；未上市时这一页自己显示筹备说明，不必在入口处拦截。
+ * 读数入口（系统组实现，本文件按此调用，全部 typeof 守卫、缺失时明说暂无不崩）：
+ *   capListedStatus / capIpoGoListed / capListedQuote / capListedBars /
+ *   capListedMA / capListedMACD / capListedTopHolders / capListedDisclosures /
+ *   capListedBlockTrades / capListedFundFlow / capListedCalendar /
+ *   capFounderBank / capFounderPledge。金额均为分（C 后缀），占比均为百分点。
+ * 减持预披露与申请授信暂无办理入口：按钮先 confirm 把规则说清，再守卫试调
+ *   capFounderReducePreclose / capFounderCreditApply（系统组若另起名，改这两处即可），
+ *   入口不存在时明说通道还没开通，绝不假装办成。
+ * 交互更新（本版一项）：K 线十字光标悬停读数——鼠标/手指在图上移动，竖线跟随，
+ *   图上方读数行实时显示该根的日期、开高低收、涨跌与成交量，均线与 MACD 读数同步；
+ *   只改画面不落存档、不动任何数字；无动画，偏好减少动态时同样静止。
+ * 文案只写游戏世界里的事；样式复用 miniCard glass / kpiRow / kpiS glass / kvR /
+ *   tbl / actBtn，深蓝金内联补齐，红涨绿跌（A股口径）。
+ * 就绪旗：函数声明会提升、var 初始化不会——守卫只认 LISTEDUI_READY，
+ *   本文件全部执行完才置 true。
+ */
+var LISTEDUI_READY = false;
+
+/* K 线周期（界面状态，不落存档）：分时/五日/日K/周K/月K/季K/15/30/60 分钟 */
+var _lstPeriod = 'day';
+var _lstPeriods = [
+  ['fenshi', '分时'], ['5day', '五日'], ['day', '日K'], ['week', '周K'],
+  ['month', '月K'], ['quarter', '季K'], ['15m', '15分钟'], ['30m', '30分钟'], ['60m', '60分钟']
+];
+/* 当前图的状态（悬停重绘用）：{canvas, readout, legend, bars, period, mas, macd, hover, geom} */
+var _lstChart = null;
+
+var _LST_RED = '#e05252', _LST_GREEN = '#3fa66a', _LST_GOLD = '#e8c15a',
+  _LST_MUT = '#8fa3bf', _LST_GRID = 'rgba(143,163,191,.16)';
+
+/* ================= 小工具 ================= */
+function _lstNum(v) { var n = +v; return isFinite(n) ? n : null; }
+function _lstEsc(s) {
+  if (typeof capEsc === 'function') {
+    try { return String(capEsc(s)).replace(/"/g, '&quot;'); } catch (e) {}
+  }
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+/* 金额（分）：大额按亿/万读，小额走 capMoneyC 的精确写法 */
+function _lstMoneyC(c) {
+  var n = _lstNum(c); if (n == null) return '—';
+  var y = n / 100, a = Math.abs(y);
+  if (a >= 100000000) return (y < 0 ? '−¥' : '¥') + (a / 100000000).toFixed(2) + '亿';
+  if (a >= 10000) {
+    var wan = a / 10000;
+    return (y < 0 ? '−¥' : '¥') + wan.toLocaleString('zh-CN',
+      { minimumFractionDigits: 0, maximumFractionDigits: wan >= 1000 ? 1 : 2 }) + '万';
+  }
+  if (typeof capMoneyC === 'function') { try { return capMoneyC(n); } catch (e) {} }
+  return '¥' + y.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _lstMoneyFullC(c) {
+  var n = _lstNum(c); if (n == null) return '—';
+  if (typeof capMoneyC === 'function') { try { return capMoneyC(n); } catch (e) {} }
+  return '¥' + (n / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _lstSignedMoneyC(c) {
+  var n = _lstNum(c); if (n == null) return '—';
+  if (n === 0) return _lstMoneyC(0);
+  return (n > 0 ? '+' : '−') + _lstMoneyC(Math.abs(n));
+}
+/* 股价（分）→ 元，两位小数 */
+function _lstPriceC(c) {
+  var n = _lstNum(c); if (n == null) return '—';
+  if (typeof capPriceC === 'function') { try { return capPriceC(n); } catch (e) {} }
+  return (n / 100).toFixed(2);
+}
+function _lstSignedPriceC(c) {
+  var n = _lstNum(c); if (n == null) return '—';
+  return (n >= 0 ? '+' : '−') + _lstPriceC(Math.abs(n));
+}
+/* 占比字段已是百分点（如 5.38 表示 5.38%） */
+function _lstPct(v, signed) {
+  var n = _lstNum(v); if (n == null) return '—';
+  return (signed && n > 0 ? '+' : (n < 0 ? '−' : '')) + Math.abs(n).toFixed(2) + '%';
+}
+function _lstRatio(v) { var n = _lstNum(v); return n == null ? '—' : n.toFixed(2); }
+function _lstChgColor(v) {
+  var n = _lstNum(v);
+  return n == null || n === 0 ? _LST_MUT : (n > 0 ? _LST_RED : _LST_GREEN);
+}
+function _lstShares(v) {
+  var n = _lstNum(v); if (n == null) return '—';
+  var a = Math.abs(n);
+  if (a >= 100000000) return (n / 100000000).toFixed(2) + '亿股';
+  if (a >= 10000) return (n / 10000).toLocaleString('zh-CN',
+    { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + '万股';
+  return Math.round(n).toLocaleString('zh-CN') + '股';
+}
+function _lstSignedShares(v) {
+  var n = _lstNum(v); if (n == null) return '—';
+  if (n === 0) return '不变';
+  return (n > 0 ? '+' : '−') + _lstShares(Math.abs(n));
+}
+function _lstVol(v) { /* 成交量（股）→ 手，A股一手 100 股 */
+  var n = _lstNum(v); if (n == null) return '—';
+  if (typeof capFmtVol === 'function') { try { return capFmtVol(n); } catch (e) {} }
+  var hands = n / 100;
+  return hands >= 10000 ? (hands / 10000).toFixed(2) + '万手'
+    : Math.round(hands).toLocaleString('zh-CN') + '手';
+}
+function _lstDate(day) {
+  var n = _lstNum(day); if (n == null) return '—';
+  try { if (typeof fmtDateShort === 'function') return fmtDateShort(n); } catch (e) {}
+  try { if (typeof fmtDate === 'function') return fmtDate(n); } catch (e) {}
+  return '第' + Math.round(n) + '天';
+}
+function _lstDateFull(day) {
+  var n = _lstNum(day); if (n == null) return '—';
+  try { if (typeof fmtDate === 'function') return fmtDate(n); } catch (e) {}
+  return _lstDate(n);
+}
+function _lstToast(msg) {
+  try { if (typeof toastMsg === 'function' && msg) toastMsg(msg); } catch (e) {}
+}
+function _lstConfirm(text) {
+  try {
+    if (typeof window !== 'undefined' && window && typeof window.confirm === 'function')
+      return !!window.confirm(text);
+    if (typeof confirm === 'function') return !!confirm(text);
+  } catch (e) {}
+  return true;
+}
+function _lstQ(root, sel) {
+  try { return root && root.querySelector ? root.querySelector(sel) : null; } catch (e) { return null; }
+}
+function _lstQA(root, sel) {
+  try {
+    var list = root && root.querySelectorAll ? root.querySelectorAll(sel) : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) out.push(list[i]);
+    return out;
+  } catch (e) { return []; }
+}
+function _lstRaf(fn) {
+  try {
+    if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(fn); return; }
+  } catch (e) {}
+  fn();
+}
+function _lstKv(label, valueHTML) {
+  return '<div class="kvR"><span>' + label + '</span><b>' + valueHTML + '</b></div>';
+}
+function _lstEmpty(text) {
+  return '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' + text + '</div>';
+}
+function _lstPill(text, tone) {
+  var bg = tone === 'gold' ? 'background:rgba(201,162,39,.22);color:#F5C86B'
+    : tone === 'red' ? 'background:rgba(224,82,82,.18);color:#FF9D9D'
+    : tone === 'green' ? 'background:rgba(63,166,106,.2);color:#7BC98F'
+    : 'background:rgba(255,255,255,.08);color:var(--mut)';
+  return '<span style="padding:3px 10px;border-radius:99px;font-size:11.5px;font-weight:800;' +
+    bg + '">' + _lstEsc(text) + '</span>';
+}
+
+/* ================= 读数入口守卫 ================= */
+function _lstStatus() {
+  try { if (typeof capListedStatus === 'function') return capListedStatus() || null; } catch (e) {}
+  return null;
+}
+function _lstQuote() {
+  try { if (typeof capListedQuote === 'function') return capListedQuote() || null; } catch (e) {}
+  return null;
+}
+function _lstBars(period) {
+  try {
+    if (typeof capListedBars === 'function') {
+      var b = capListedBars(period);
+      return Array.isArray(b) ? b.filter(function (x) { return x && _lstNum(x.c) != null; }) : [];
+    }
+  } catch (e) {}
+  return [];
+}
+function _lstArr(name, fn) {
+  try {
+    if (typeof fn === 'function') { var v = fn(); return Array.isArray(v) ? v : []; }
+  } catch (e) {}
+  return [];
+}
+function _lstHolders() {
+  return _lstArr('holders', typeof capListedTopHolders === 'function' ? capListedTopHolders : null);
+}
+function _lstDisclosures() {
+  return _lstArr('disc', typeof capListedDisclosures === 'function' ? capListedDisclosures : null);
+}
+function _lstBlockTrades() {
+  return _lstArr('block', typeof capListedBlockTrades === 'function' ? capListedBlockTrades : null);
+}
+function _lstCalendar() {
+  return _lstArr('cal', typeof capListedCalendar === 'function' ? capListedCalendar : null);
+}
+function _lstFundFlow() {
+  try { if (typeof capListedFundFlow === 'function') return capListedFundFlow() || null; } catch (e) {}
+  return null;
+}
+function _lstFounderBank() {
+  try { if (typeof capFounderBank === 'function') return capFounderBank() || null; } catch (e) {}
+  return null;
+}
+/* 均线：优先读数入口；入口缺席时按收盘价现算（只是画法，不造数）。
+ * 入口返回值若是元（量级远小于分价）则换算成分，与 K 线同轴。 */
+function _lstMA(bars, n) {
+  var closes = bars.map(function (b) { return _lstNum(b.c) || 0; });
+  try {
+    if (typeof capListedMA === 'function') {
+      var v = capListedMA(bars, n);
+      if (Array.isArray(v) && v.length) {
+        var probe = null;
+        for (var i = v.length - 1; i >= 0; i--) { if (_lstNum(v[i]) != null) { probe = _lstNum(v[i]); break; } }
+        var lastClose = closes.length ? closes[closes.length - 1] : 0;
+        var scale = (probe != null && lastClose > 0 && Math.abs(probe) < lastClose / 20) ? 100 : 1;
+        return bars.map(function (_, i2) {
+          var x = _lstNum(v[i2]);
+          return x == null ? null : x * scale;
+        });
+      }
+    }
+  } catch (e) {}
+  var out = [], sum = 0;
+  for (var j = 0; j < closes.length; j++) {
+    sum += closes[j];
+    if (j >= n) sum -= closes[j - n];
+    out.push(j >= n - 1 ? sum / n : null);
+  }
+  return out;
+}
+/* MACD(12,26,9)：优先读数入口；缺席时按收盘价现算，单位统一成分 */
+function _lstMACD(bars) {
+  try {
+    if (typeof capListedMACD === 'function') {
+      var m = capListedMACD(bars);
+      if (m && Array.isArray(m.dif) && Array.isArray(m.dea) && Array.isArray(m.hist) && m.dif.length) {
+        var probe = null;
+        for (var i = m.dif.length - 1; i >= 0; i--) {
+          if (_lstNum(m.dif[i]) != null && _lstNum(m.dif[i]) !== 0) { probe = Math.abs(_lstNum(m.dif[i])); break; }
+        }
+        var lastClose = bars.length ? Math.abs(_lstNum(bars[bars.length - 1].c) || 0) : 0;
+        var scale = (probe != null && lastClose > 0 && probe < lastClose / 2000) ? 100 : 1;
+        var norm = function (arr) {
+          return bars.map(function (_, i2) {
+            var x = _lstNum(arr[i2]);
+            return x == null ? null : x * scale;
+          });
+        };
+        return { dif: norm(m.dif), dea: norm(m.dea), hist: norm(m.hist) };
+      }
+    }
+  } catch (e) {}
+  var dif = [], dea = [], hist = [], ema12 = null, ema26 = null, deaV = null;
+  bars.forEach(function (b) {
+    var c = _lstNum(b.c) || 0;
+    ema12 = ema12 == null ? c : ema12 + (c - ema12) * 2 / 13;
+    ema26 = ema26 == null ? c : ema26 + (c - ema26) * 2 / 27;
+    var d = ema12 - ema26;
+    deaV = deaV == null ? d : deaV + (d - deaV) * 2 / 10;
+    dif.push(d); dea.push(deaV); hist.push((d - deaV) * 2);
+  });
+  return { dif: dif, dea: dea, hist: hist };
+}
+
+/* ================= K 线图（canvas，红涨绿跌） ================= */
+function _lstIsMinutePeriod(period) {
+  return period === 'fenshi' || period === '15m' || period === '30m' || period === '60m';
+}
+function _lstBarLabel(bar, period) {
+  var d = _lstNum(bar && bar.d);
+  if (d == null) return '—';
+  if (_lstIsMinutePeriod(period)) {
+    /* 分钟口径：当日分钟数（570 = 9:30）；落在交易时段外则原样标分钟 */
+    if (d >= 0 && d < 1440) {
+      var hh = Math.floor(d / 60), mm = Math.floor(d % 60);
+      return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+    }
+    return _lstDate(d);
+  }
+  return _lstDate(d);
+}
+function _lstBarLabelFull(bar, period) {
+  var d = _lstNum(bar && bar.d);
+  if (d == null) return '—';
+  if (_lstIsMinutePeriod(period) && d >= 0 && d < 1440) return _lstBarLabel(bar, period);
+  return _lstDateFull(d);
+}
+var _LST_MA_DEFS = [
+  [5, '#e8c15a'], [10, '#7fb3d5'], [20, '#c39bd3'], [60, '#e67e22'], [120, '#8fa3bf']
+];
+function _lstChartHtml() {
+  var tabs = _lstPeriods.map(function (p) {
+    return '<button class="actBtn' + (_lstPeriod === p[0] ? '' : ' blue') +
+      '" data-lstperiod="' + p[0] + '" style="min-height:36px;padding:4px 10px;font-size:12.5px">' +
+      p[1] + '</button>';
+  }).join('');
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">' + tabs +
+    '<span style="flex:1"></span><span style="font-size:11px;color:var(--mut)">把鼠标放在图上，看每一根的开高低收</span></div>' +
+    '<div id="lstReadout" style="font-size:12.5px;font-weight:700;min-height:20px;line-height:1.6"></div>' +
+    '<div id="lstLegend" style="font-size:11.5px;color:var(--mut);min-height:18px;line-height:1.6"></div>' +
+    '<div id="lstChartWrap" style="position:relative">' +
+    '<canvas id="lstKCanvas" style="display:block;width:100%;height:440px;touch-action:pan-y;cursor:crosshair"></canvas>' +
+    '</div>';
+}
+function _lstReadoutHtml(ch, idx) {
+  var bars = ch.bars, b = bars[idx];
+  if (!b) return '';
+  var prev = idx > 0 ? _lstNum(bars[idx - 1].c) : _lstNum(b.o);
+  var chgPct = (prev && _lstNum(b.c) != null) ? (_lstNum(b.c) / prev - 1) * 100 : null;
+  var col = _lstChgColor(chgPct);
+  var line = '<span style="color:var(--mut)">' + _lstEsc(_lstBarLabelFull(b, ch.period)) + '</span>　';
+  if (ch.period === 'fenshi' || ch.period === '5day') {
+    line += '价格 <b style="color:' + col + '">' + _lstPriceC(b.c) + '</b>';
+  } else {
+    line += '开 ' + _lstPriceC(b.o) + '　高 ' + _lstPriceC(b.h) +
+      '　低 ' + _lstPriceC(b.l) + '　收 <b style="color:' + col + '">' + _lstPriceC(b.c) + '</b>';
+  }
+  line += '　<span style="color:' + col + '">' + _lstPct(chgPct, true) + '</span>' +
+    '　<span style="color:var(--mut)">成交量</span> ' + _lstVol(b.v);
+  return line;
+}
+function _lstLegendHtml(ch, idx) {
+  var parts = _LST_MA_DEFS.map(function (def, i) {
+    var v = ch.mas[i] ? ch.mas[i][idx] : null;
+    return '<span style="color:' + def[1] + '">MA' + def[0] + '</span> ' +
+      (v == null ? '—' : _lstPriceC(v));
+  });
+  var m = ch.macd;
+  var fmtM = function (arr) {
+    var v = arr ? _lstNum(arr[idx]) : null;
+    return v == null ? '—' : (v / 100).toFixed(2).replace('-', '−');
+  };
+  parts.push('<span style="color:var(--mut)">MACD(12,26,9)</span> DIF ' + fmtM(m.dif) +
+    '　DEA ' + fmtM(m.dea) + '　MACD ' + fmtM(m.hist));
+  return parts.join('　');
+}
+function _lstSetupCanvas(canvas, cssH) {
+  var w = canvas.clientWidth || (canvas.parentNode && canvas.parentNode.clientWidth) || 720;
+  var h = cssH || canvas.clientHeight || 440;
+  var dpr = 1;
+  try { dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1); } catch (e) {}
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  var ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  if (!ctx) return null;
+  if (ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx: ctx, w: w, h: h };
+}
+function _lstDrawChart() {
+  var ch = _lstChart;
+  if (!ch || !ch.canvas) return;
+  var bars = ch.bars;
+  if (ch.readout) ch.readout.innerHTML = bars.length ? _lstReadoutHtml(ch, ch.hover) : '';
+  if (ch.legend) ch.legend.innerHTML = bars.length ? _lstLegendHtml(ch, ch.hover) : '';
+  var cssH = 440;
+  try { if ((ch.canvas.clientWidth || 999) < 560) cssH = 360; } catch (e) {}
+  ch.canvas.style.height = cssH + 'px';
+  var setup = _lstSetupCanvas(ch.canvas, cssH);
+  if (!setup) return;
+  var ctx = setup.ctx, W = setup.w, H = setup.h;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = '11px sans-serif';
+  if (!bars.length) {
+    ctx.fillStyle = _LST_MUT;
+    ctx.fillText('这一段还没有行情，上市交易后这里会画出每一根 K 线。', 12, 32);
+    ch.geom = null;
+    return;
+  }
+  var labelW = 54, left = 6, right = W - labelW, plotW = Math.max(40, right - left);
+  var priceTop = 10, priceH = Math.round(H * 0.52);
+  var volTop = priceTop + priceH + 14, volH = Math.round(H * 0.15);
+  var macdTop = volTop + volH + 14, macdH = H - macdTop - 22;
+  var n = bars.length, step = plotW / n;
+  var xAt = function (i) { return left + step * (i + 0.5); };
+
+  /* 价格轴范围：K 线与均线一起算，留边距 */
+  var lo = Infinity, hi = -Infinity;
+  bars.forEach(function (b) {
+    lo = Math.min(lo, _lstNum(b.l) != null ? _lstNum(b.l) : _lstNum(b.c));
+    hi = Math.max(hi, _lstNum(b.h) != null ? _lstNum(b.h) : _lstNum(b.c));
+  });
+  ch.mas.forEach(function (ma) {
+    ma.forEach(function (v) { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  });
+  if (!(hi > lo)) { hi = lo + 100; }
+  var pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
+  var yAt = function (priceC) { return priceTop + (hi - priceC) / (hi - lo) * priceH; };
+
+  /* 网格与价格刻度（右侧） */
+  ctx.strokeStyle = _LST_GRID; ctx.lineWidth = 1; ctx.fillStyle = _LST_MUT;
+  for (var g = 0; g <= 4; g++) {
+    var gv = lo + (hi - lo) * g / 4, gy = yAt(gv);
+    ctx.beginPath(); ctx.moveTo(left, gy); ctx.lineTo(right, gy); ctx.stroke();
+    ctx.fillText(_lstPriceC(gv), right + 6, gy + 4);
+  }
+  ctx.fillText('成交量', right + 6, volTop + 10);
+  ctx.fillText('MACD', right + 6, macdTop + 10);
+
+  var lineMode = (ch.period === 'fenshi' || ch.period === '5day');
+  if (lineMode) {
+    /* 分时/五日：收盘价连线 + 淡填充，颜色随全段涨跌 */
+    var up = (_lstNum(bars[n - 1].c) || 0) >= (_lstNum(bars[0].c) || 0);
+    var col = up ? _LST_RED : _LST_GREEN;
+    ctx.beginPath();
+    bars.forEach(function (b, i) {
+      var x = xAt(i), y = yAt(_lstNum(b.c) || 0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.lineTo(xAt(n - 1), priceTop + priceH); ctx.lineTo(xAt(0), priceTop + priceH);
+    ctx.closePath();
+    ctx.fillStyle = up ? 'rgba(224,82,82,.12)' : 'rgba(63,166,106,.12)';
+    ctx.fill();
+  } else {
+    var cw = Math.max(1, Math.min(14, step * 0.65));
+    bars.forEach(function (b, i) {
+      var o = _lstNum(b.o), c = _lstNum(b.c), h = _lstNum(b.h), l = _lstNum(b.l);
+      if (c == null) return;
+      if (o == null) o = c; if (h == null) h = Math.max(o, c); if (l == null) l = Math.min(o, c);
+      var col = c >= o ? _LST_RED : _LST_GREEN, x = xAt(i);
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, yAt(h)); ctx.lineTo(x, yAt(l)); ctx.stroke();
+      var yO = yAt(o), yC = yAt(c);
+      ctx.fillRect(x - cw / 2, Math.min(yO, yC), cw, Math.max(1, Math.abs(yC - yO)));
+    });
+  }
+  /* 均线 */
+  _LST_MA_DEFS.forEach(function (def, mi) {
+    var ma = ch.mas[mi];
+    if (!ma) return;
+    ctx.beginPath();
+    var started = false;
+    ma.forEach(function (v, i) {
+      if (v == null) { started = false; return; }
+      var x = xAt(i), y = yAt(v);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = def[1]; ctx.lineWidth = 1.1; ctx.stroke();
+  });
+  /* 最新价标签（右侧金底） */
+  var lastC = _lstNum(bars[n - 1].c);
+  if (lastC != null) {
+    var ly = yAt(lastC);
+    ctx.fillStyle = '#c9a227';
+    ctx.fillRect(right + 2, ly - 9, labelW - 4, 18);
+    ctx.fillStyle = '#1a1405';
+    ctx.fillText(_lstPriceC(lastC), right + 7, ly + 4);
+  }
+  /* 成交量柱 */
+  var vMax = 0;
+  bars.forEach(function (b) { vMax = Math.max(vMax, _lstNum(b.v) || 0); });
+  if (vMax > 0) {
+    var vw = Math.max(1, Math.min(14, step * 0.65));
+    bars.forEach(function (b, i) {
+      var v = _lstNum(b.v) || 0;
+      var vh = v / vMax * volH;
+      ctx.fillStyle = ((_lstNum(b.c) || 0) >= (_lstNum(b.o) != null ? _lstNum(b.o) : _lstNum(b.c) || 0))
+        ? 'rgba(224,82,82,.75)' : 'rgba(63,166,106,.75)';
+      ctx.fillRect(xAt(i) - vw / 2, volTop + volH - vh, vw, Math.max(0, vh));
+    });
+    ctx.fillStyle = _LST_MUT;
+    ctx.fillText(_lstVol(vMax), right + 6, volTop + 24);
+  } else {
+    ctx.fillStyle = _LST_MUT;
+    ctx.fillText('这一段没有成交量记录', left + 4, volTop + 14);
+  }
+  /* MACD：柱 + DIF/DEA 两线 */
+  var m = ch.macd, mMax = 0;
+  [m.dif, m.dea, m.hist].forEach(function (arr) {
+    (arr || []).forEach(function (v) { if (v != null) mMax = Math.max(mMax, Math.abs(v)); });
+  });
+  var mMid = macdTop + macdH / 2;
+  ctx.strokeStyle = _LST_GRID;
+  ctx.beginPath(); ctx.moveTo(left, mMid); ctx.lineTo(right, mMid); ctx.stroke();
+  if (mMax > 0) {
+    var myAt = function (v) { return mMid - v / mMax * (macdH / 2 - 2); };
+    var hw = Math.max(1, Math.min(10, step * 0.55));
+    (m.hist || []).forEach(function (v, i) {
+      if (v == null) return;
+      ctx.fillStyle = v >= 0 ? 'rgba(224,82,82,.8)' : 'rgba(63,166,106,.8)';
+      var y = myAt(v);
+      ctx.fillRect(xAt(i) - hw / 2, Math.min(y, mMid), hw, Math.max(1, Math.abs(mMid - y)));
+    });
+    [[m.dif, _LST_GOLD], [m.dea, '#7fb3d5']].forEach(function (pair) {
+      ctx.beginPath();
+      var started = false;
+      (pair[0] || []).forEach(function (v, i) {
+        if (v == null) { started = false; return; }
+        var x = xAt(i), y = myAt(v);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = pair[1]; ctx.lineWidth = 1.1; ctx.stroke();
+    });
+  }
+  /* 横轴日期/时间刻度 */
+  ctx.fillStyle = _LST_MUT;
+  var ticks = Math.min(6, n);
+  for (var t = 0; t < ticks; t++) {
+    var ti = ticks === 1 ? 0 : Math.round(t * (n - 1) / (ticks - 1));
+    var label = _lstBarLabel(bars[ti], ch.period);
+    var tx = Math.min(Math.max(left, xAt(ti) - 22), right - 44);
+    ctx.fillText(label, tx, H - 6);
+  }
+  /* 十字光标（悬停那一根） */
+  var hi2 = ch.hover;
+  if (hi2 != null && bars[hi2]) {
+    var hx = xAt(hi2);
+    ctx.strokeStyle = 'rgba(232,193,90,.65)';
+    ctx.lineWidth = 1;
+    if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(hx, priceTop); ctx.lineTo(hx, macdTop + macdH); ctx.stroke();
+    var hc = _lstNum(bars[hi2].c);
+    if (hc != null) {
+      var hy = yAt(hc);
+      ctx.beginPath(); ctx.moveTo(left, hy); ctx.lineTo(right, hy); ctx.stroke();
+      ctx.fillStyle = '#e8c15a';
+      ctx.beginPath();
+      if (ctx.arc) ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (ctx.setLineDash) ctx.setLineDash([]);
+  }
+  ch.geom = { left: left, right: right, step: step, n: n };
+}
+function _lstBindChart(body) {
+  var canvas = _lstQ(body, '#lstKCanvas');
+  if (!canvas) { _lstChart = null; return; }
+  var bars = _lstBars(_lstPeriod);
+  _lstChart = {
+    canvas: canvas,
+    readout: _lstQ(body, '#lstReadout'),
+    legend: _lstQ(body, '#lstLegend'),
+    bars: bars,
+    period: _lstPeriod,
+    mas: _LST_MA_DEFS.map(function (def) { return _lstMA(bars, def[0]); }),
+    macd: _lstMACD(bars),
+    hover: bars.length ? bars.length - 1 : null,
+    geom: null
+  };
+  var onMove = function (ev) {
+    var ch = _lstChart;
+    if (!ch || !ch.geom || !ch.bars.length) return;
+    var rect = null;
+    try { rect = canvas.getBoundingClientRect(); } catch (e) {}
+    var clientX = ev && ev.clientX != null ? ev.clientX
+      : (ev && ev.touches && ev.touches[0] ? ev.touches[0].clientX : null);
+    if (clientX == null || !rect) return;
+    var x = clientX - rect.left;
+    var idx = Math.floor((x - ch.geom.left) / ch.geom.step);
+    idx = Math.max(0, Math.min(ch.bars.length - 1, idx));
+    if (idx !== ch.hover) { ch.hover = idx; _lstDrawChart(); }
+  };
+  var onLeave = function () {
+    var ch = _lstChart;
+    if (!ch || !ch.bars.length) return;
+    ch.hover = ch.bars.length - 1;
+    _lstDrawChart();
+  };
+  if (canvas.addEventListener && !canvas._lstBound) {
+    canvas._lstBound = true; /* 周期切换原地重绘，同一块画布只绑一次 */
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerdown', onMove);
+    canvas.addEventListener('pointerleave', onLeave);
+  }
+  _lstRaf(_lstDrawChart);
+}
+
+/* ================= 上市公司行情页 ================= */
+function _lstQuoteStripHtml(status, q) {
+  var name = (status && status.name) || '行无疆餐饮';
+  var code = (status && status.code) || '';
+  var chgCol = q ? _lstChgColor(_lstNum(q.chgPct) != null ? q.chgPct : q.chgC) : _LST_MUT;
+  var stat = function (label, value) {
+    return '<div style="min-width:86px"><div style="font-size:11px;color:var(--mut)">' + label +
+      '</div><div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums">' +
+      value + '</div></div>';
+  };
+  var h = '<div class="miniCard glass" style="border:1px solid rgba(201,162,39,.35)">' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+    '<h4 style="margin:0;font-size:17px">' + _lstEsc(name) +
+    (code ? ' <span style="color:var(--mut);font-size:13px">（' + _lstEsc(code) + '）</span>' : '') + '</h4>' +
+    (q && q.halted
+      ? _lstPill('停牌中' + (q.haltReason ? '：' + q.haltReason : ''), 'red')
+      : _lstPill('正常交易中', 'green')) +
+    '<span style="flex:1"></span>' +
+    '<span style="font-size:11.5px;color:var(--mut)">餐饮</span></div>';
+  if (!q) {
+    h += '<div style="margin-top:8px">' +
+      _lstEmpty('今天的行情还没送到，稍后再打开这一页看看。') + '</div></div>';
+    return h;
+  }
+  h += '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">' +
+    '<div><div style="font-size:11px;color:var(--mut)">现价</div>' +
+    '<div style="font-size:34px;font-weight:900;line-height:1.1;color:' + chgCol +
+    ';font-variant-numeric:tabular-nums">' + _lstPriceC(q.priceC) + '</div></div>' +
+    '<div style="font-size:16px;font-weight:800;color:' + chgCol + ';padding-bottom:4px">' +
+    _lstSignedPriceC(q.chgC) + '（' + _lstPct(q.chgPct, true) + '）</div>' +
+    stat('今开', _lstPriceC(q.openC)) + stat('最高', _lstPriceC(q.highC)) +
+    stat('最低', _lstPriceC(q.lowC)) + stat('均价', _lstPriceC(q.avgC)) +
+    stat('成交量', _lstVol(q.volShares)) + stat('成交额', _lstMoneyC(q.amtC)) +
+    stat('换手率', _lstPct(q.turnoverPct)) + stat('振幅', _lstPct(q.ampPct)) +
+    stat('量比', _lstRatio(q.volRatio)) +
+    '</div>';
+  var idx = Array.isArray(q.indices) ? q.indices : [];
+  if (idx.length) {
+    h += '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;padding-top:8px;' +
+      'border-top:1px solid rgba(255,255,255,.07);font-size:12.5px">' +
+      idx.map(function (x) {
+        var c = _lstChgColor(x && x.chgPct);
+        return '<span><span style="color:var(--mut)">' + _lstEsc((x && x.name) || '指数') +
+          '</span> <b style="font-variant-numeric:tabular-nums">' +
+          (_lstNum(x && x.val) == null ? '—' : _lstNum(x.val).toLocaleString('zh-CN',
+            { minimumFractionDigits: 2, maximumFractionDigits: 2 })) +
+          '</b> <span style="color:' + c + ';font-weight:800">' + _lstPct(x && x.chgPct, true) +
+          '</span></span>';
+      }).join('') + '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+function _lstValuationHtml(q) {
+  var h = '<div class="miniCard glass"><h4>公司估值与财务</h4>';
+  if (!q) return h + _lstEmpty('估值的数还没送到，稍后再看。') + '</div>';
+  h += _lstKv('总市值', _lstMoneyC(q.mktCapC)) +
+    _lstKv('流通市值', _lstMoneyC(q.floatCapC)) +
+    _lstKv('市盈率（TTM）', _lstNum(q.pe) == null ? '—（眼下算不出来）' : _lstRatio(q.pe) + ' 倍') +
+    _lstKv('市净率', _lstNum(q.pb) == null ? '—' : _lstRatio(q.pb) + ' 倍') +
+    _lstKv('市销率', _lstNum(q.ps) == null ? '—' : _lstRatio(q.ps) + ' 倍') +
+    _lstKv('净资产收益率', _lstPct(q.roePct)) +
+    _lstKv('股息率', _lstPct(q.divYieldPct)) +
+    _lstKv('资产负债率', _lstPct(q.debtRatioPct)) +
+    _lstKv('股权质押比例',
+      _lstNum(q.pledgePct) === 0 ? '0.00%（没有质押）' : _lstPct(q.pledgePct)) +
+    '</div>';
+  return h;
+}
+function _lstHoldersHtml() {
+  var rows = _lstHolders();
+  var h = '<div class="miniCard glass" style="margin-top:10px"><h4>前十大股东</h4>';
+  if (!rows.length) return h + _lstEmpty('股东名册还没送到，稍后再看。') + '</div>';
+  h += '<div style="overflow-x:auto"><table class="tbl"><tr><th>股东</th><th>持股</th>' +
+    '<th>占比</th><th>增减</th></tr>' +
+    rows.slice(0, 10).map(function (r, i) {
+      var chg = _lstNum(r && r.chgShares);
+      return '<tr><td>' + (i + 1) + '. ' + _lstEsc((r && r.name) || '—') +
+        ((r && r.kind) ? '<br><small style="color:var(--mut)">' + _lstEsc(r.kind) + '</small>' : '') +
+        '</td><td style="white-space:nowrap">' + _lstShares(r && r.shares) +
+        '</td><td style="white-space:nowrap">' + _lstPct(r && r.pct) +
+        '</td><td style="white-space:nowrap;color:' + _lstChgColor(chg) + ';font-weight:700">' +
+        _lstSignedShares(chg) + '</td></tr>';
+    }).join('') + '</table></div></div>';
+  return h;
+}
+function _lstDisclosuresHtml() {
+  var rows = _lstDisclosures();
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px"><h4>公告披露</h4>';
+  if (!rows.length)
+    return h + _lstEmpty('上市以来还没有发过公告，有了会在这里列出来。') + '</div>';
+  h += rows.slice(0, 8).map(function (r) {
+    return '<div style="font-size:12.5px;line-height:1.7;padding:5px 0;' +
+      'border-bottom:1px solid rgba(255,255,255,.06)">' +
+      '<span style="color:var(--mut)">' + _lstDate(r && r.day) + '</span> ' +
+      ((r && r.kind) ? _lstPill(r.kind, 'gold') + ' ' : '') +
+      _lstEsc((r && r.title) || '—') + '</div>';
+  }).join('') + '</div>';
+  return h;
+}
+function _lstFlowHtml() {
+  var f = _lstFundFlow();
+  var trades = _lstBlockTrades();
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
+    '<h4>大宗交易与主力资金</h4>';
+  if (f) {
+    var flowKv = function (label, c) {
+      return _lstKv(label, '<span style="color:' + _lstChgColor(c) + '">' +
+        _lstSignedMoneyC(c) + '</span>');
+    };
+    h += flowKv('今日主力净流入', f.mainNetC) +
+      flowKv('超大单净流入', f.superNetC) +
+      flowKv('大单净流入', f.bigNetC) +
+      _lstKv('融资余额', _lstMoneyC(f.marginC)) +
+      _lstKv('融券余额', _lstMoneyC(f.shortC));
+  } else {
+    h += _lstEmpty('今天的资金进出还没送到，稍后再看。');
+  }
+  h += '<h4 style="margin-top:12px">最近的大宗交易</h4>';
+  if (!trades.length) {
+    h += _lstEmpty('还没有大宗交易记录，有人整笔买卖股份会在这里留痕。');
+  } else {
+    h += trades.slice(0, 5).map(function (t) {
+      return '<div style="font-size:12.5px;line-height:1.7;padding:5px 0;' +
+        'border-bottom:1px solid rgba(255,255,255,.06)">' +
+        '<span style="color:var(--mut)">' + _lstDate(t && t.day) + '</span> ' +
+        _lstPriceC(t && t.priceC) + ' 元 × ' + _lstShares(t && t.qty) +
+        '，共 ' + _lstMoneyC(t && t.amtC) +
+        (_lstNum(t && t.discountPct) != null
+          ? '（' + (_lstNum(t.discountPct) >= 0 ? '折价 ' : '溢价 ') +
+            Math.abs(_lstNum(t.discountPct)).toFixed(2) + '%）' : '') +
+        '<br><small style="color:var(--mut)">买方 ' + _lstEsc((t && t.buyer) || '—') +
+        ' · 卖方 ' + _lstEsc((t && t.seller) || '—') + '</small></div>';
+    }).join('');
+  }
+  h += '</div>';
+  return h;
+}
+function _lstCalendarHtml() {
+  var rows = _lstCalendar();
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
+    '<h4>投资者关系日程</h4>';
+  if (!rows.length)
+    return h + _lstEmpty('往后一段时间还没有排上投资者活动与披露日程。') + '</div>';
+  h += rows.slice(0, 8).map(function (r) {
+    return '<div style="font-size:12.5px;line-height:1.7;padding:5px 0;' +
+      'border-bottom:1px solid rgba(255,255,255,.06)">' +
+      '<span style="color:#F5C86B;font-weight:800">' + _lstDate(r && r.day) + '</span> ' +
+      _lstEsc((r && r.title) || '—') +
+      ((r && r.kind) ? ' ' + _lstPill(r.kind) : '') + '</div>';
+  }).join('') +
+    '<div style="font-size:11.5px;color:var(--mut);margin-top:8px;line-height:1.7">' +
+    '定期报告与重大事项都要按日子披露，晚了会被交易所问询，股价也跟着受影响。</div></div>';
+  return h;
+}
+function _lstPrepHtml(status) {
+  var stage = status && status.stage ? String(status.stage) : '';
+  var gaps = status && Array.isArray(status.gaps) ? status.gaps : [];
+  var ready = /定价完成|待发行|待上市|可上市/.test(stage) || (!!stage && gaps.length === 0);
+  var h = '<div class="miniCard glass" style="border:1px solid rgba(201,162,39,.35)">' +
+    '<h4>行无疆餐饮还没有上市</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' +
+    '公司股份眼下不在市场上交易，也没有行情可看。' +
+    (stage ? '筹备走到「' + _lstEsc(stage) + '」这一步。' : '上市筹备还没走完。') +
+    '</div>';
+  if (gaps.length) {
+    h += '<h4 style="margin-top:12px">离上市还差这些</h4>' +
+      gaps.map(function (g) {
+        return '<div style="font-size:12.5px;line-height:1.8;padding:3px 0">' +
+          '<span style="color:#F5C86B;font-weight:800">·</span> ' + _lstEsc(g) + '</div>';
+      }).join('');
+  } else if (ready) {
+    h += '<div style="font-size:12.5px;line-height:1.8;margin-top:8px">' +
+      '该走的都走完了，发行价也定好了。点下面的按钮，就正式发行申购、挂牌上市交易：' +
+      '募到的钱进公司账，股份从此在市场上买卖，创始人手里的股份进入锁定期。</div>';
+  } else if (!status) {
+    h += '<div style="margin-top:8px">' +
+      _lstEmpty('筹备走到哪一步，这一页还没收到消息。去「一级市场」页签看看筹备进度。') + '</div>';
+  }
+  if (ready && typeof capIpoGoListed === 'function') {
+    h += '<div style="margin-top:14px"><button class="actBtn" id="lstGoListed" ' +
+      'style="min-height:44px;font-size:14px;padding:8px 22px">发行申购并上市交易</button></div>' +
+      '<div style="font-size:11.5px;color:var(--mut);margin-top:8px;line-height:1.7">' +
+      '上市之后就回不了头：公司要按期披露财报与重大事项，股价涨跌都摆在明面上。</div>';
+  } else if (ready) {
+    h += '<div style="margin-top:10px">' +
+      _lstEmpty('发行申购的通道还没开通，稍后再来点这一按钮。') + '</div>';
+  } else {
+    h += '<div style="font-size:11.5px;color:var(--mut);margin-top:10px;line-height:1.7">' +
+      '筹备的每一步在「一级市场」页签里办，定价完成之后，上市的按钮会出现在这里。</div>';
+  }
+  h += '<div id="lstPrepMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function capRenderListedMarket(body, st, el, B, d) {
+  if (!body) return false;
+  var status = _lstStatus();
+  if (!status || !status.listed) {
+    _lstChart = null;
+    body.innerHTML = _lstPrepHtml(status);
+    var goBtn = _lstQ(body, '#lstGoListed');
+    if (goBtn && goBtn.addEventListener) {
+      goBtn.addEventListener('click', function () {
+        if (!_lstConfirm('确认发行申购并上市交易？\n上市后公司股份在市场上买卖，' +
+          '募资进公司账，创始人股份进入锁定期，这一步回不了头。')) return;
+        var r = null;
+        try { r = capIpoGoListed(); } catch (e) { r = null; }
+        if (!r || !r.ok) {
+          var msg = _lstQ(body, '#lstPrepMsg');
+          var reason = (r && r.reason) || '这一步没走成，稍后再试';
+          if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+          _lstToast(reason);
+          return;
+        }
+        _lstToast((r && r.reason) || '上市了，公司股份开始在市场上交易');
+        capRenderListedMarket(body, st, el, B, d);
+      });
+    }
+    return true;
+  }
+  var q = _lstQuote();
+  var h = _lstQuoteStripHtml(status, q);
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+    '<div class="miniCard glass" style="flex:2.2 1 560px;min-width:320px">' +
+    '<h4>' + _lstEsc(status.name || '行无疆餐饮') + '股价走势</h4>' +
+    _lstChartHtml() + '</div>' +
+    '<div style="flex:1 1 320px;min-width:290px">' +
+    _lstValuationHtml(q) + _lstHoldersHtml() + '</div></div>';
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+    _lstDisclosuresHtml() + _lstFlowHtml() + _lstCalendarHtml() + '</div>';
+  body.innerHTML = h;
+  _lstQA(body, '[data-lstperiod]').forEach(function (btn) {
+    if (!btn.addEventListener) return;
+    btn.addEventListener('click', function () {
+      var p = btn.dataset && btn.dataset.lstperiod;
+      if (!p || p === _lstPeriod) return;
+      _lstPeriod = p;
+      /* 原地换周期：只重画图与页签高亮，不整页刷新、不丢滚动位置 */
+      _lstQA(body, '[data-lstperiod]').forEach(function (b2) {
+        var on = b2.dataset && b2.dataset.lstperiod === p;
+        b2.className = 'actBtn' + (on ? '' : ' blue');
+      });
+      _lstBindChart(body);
+    });
+  });
+  _lstBindChart(body);
+  return true;
+}
+
+/* ================= 创始人私人银行页 ================= */
+var _LST_ALLOC_COLORS = ['#3b82c4', '#e8c15a', '#2ea8a0', '#e67e22',
+  '#7fb3d5', '#c39bd3', '#7BC98F', '#e05252', '#8fa3bf'];
+function _lstHoldingKindCn(kind) {
+  var s = String(kind == null ? '' : kind);
+  var m = {
+    locked: '创始人限售股', lockup: '创始人限售股', restricted: '限售股',
+    free: '可流通股', tradable: '可流通股', circulating: '可流通股',
+    option: '期权激励预留', options: '期权激励预留', esop: '期权激励预留',
+    pledged: '已质押股份', family: '家族持股', founder: '创始人持股'
+  };
+  return m[s] || s || '持股';
+}
+function _lstFounderKpiHtml(bank, status) {
+  var pledge = _lstNum(bank.pledgePct);
+  var cards = [
+    ['创始人总身家', _lstMoneyC(bank.netWorthC), '股权与个人资产加在一起'],
+    ['持有公司股权市值', _lstMoneyC(bank.equityValueC),
+      (status && status.code) ? '按 ' + _lstEsc(status.code) + ' 现价算' : '按公司现价算'],
+    ['个人现金与理财', _lstMoneyC(bank.cashC), '私人开销只能花这里的钱'],
+    ['股权质押率',
+      pledge === 0 ? '0.00%（零质押）' : _lstPct(pledge),
+      pledge === 0 ? '股份没有押出去，控制权安稳'
+        : pledge != null && pledge >= 50 ? '押出去的股份过半，股价大跌会被追保'
+        : '押出去的股份在锁着，解押前动不了']
+  ];
+  return '<div class="kpiRow">' + cards.map(function (x) {
+    return '<div class="kpiS glass"><div class="l">' + x[0] + '</div>' +
+      '<div class="v" style="color:' + _LST_GOLD + '">' + x[1] + '</div>' +
+      '<div class="d">' + x[2] + '</div></div>';
+  }).join('') + '</div>';
+}
+function _lstHoldingsHtml(bank) {
+  var rows = Array.isArray(bank.holdings) ? bank.holdings : [];
+  var h = '<div class="miniCard glass" style="flex:1.6 1 520px;min-width:320px">' +
+    '<h4>持股与锁定期</h4>';
+  if (!rows.length)
+    return h + _lstEmpty('持股明细还没送到，稍后再看。') + '</div>';
+  var totalShares = 0;
+  rows.forEach(function (r) { totalShares += _lstNum(r && r.shares) || 0; });
+  h += '<div style="font-size:12.5px;color:var(--mut);margin-bottom:6px">手里一共 ' +
+    _lstShares(totalShares) + '，锁定期内的股份卖不了，也转不出去。</div>' +
+    '<div style="overflow-x:auto"><table class="tbl"><tr><th>股份</th><th>数量</th>' +
+    '<th>市值</th><th>解禁</th><th>状态</th></tr>' +
+    rows.map(function (r) {
+      var unlock = _lstNum(r && r.unlockDay);
+      var statusTxt = (r && r.status) ? String(r.status) : '';
+      var tone = /可交易|流通|已解禁/.test(statusTxt) ? 'green'
+        : /限售|锁定|归属/.test(statusTxt) ? 'gold' : '';
+      return '<tr><td>' + _lstEsc(_lstHoldingKindCn(r && r.kind)) + '</td>' +
+        '<td style="white-space:nowrap">' + _lstShares(r && r.shares) + '</td>' +
+        '<td style="white-space:nowrap">' + _lstMoneyC(r && r.valueC) + '</td>' +
+        '<td style="white-space:nowrap">' +
+        (unlock == null || unlock <= 0 ? '已解禁' : _lstDateFull(unlock)) + '</td>' +
+        '<td>' + (statusTxt ? _lstPill(statusTxt, tone) : '—') + '</td></tr>';
+    }).join('') + '</table></div></div>';
+  return h;
+}
+function _lstAllocationHtml(bank) {
+  var rows = (Array.isArray(bank.allocation) ? bank.allocation : [])
+    .filter(function (r) { return r && _lstNum(r.amtC) != null; });
+  var h = '<div class="miniCard glass" style="flex:1 1 360px;min-width:300px">' +
+    '<h4>私人银行资产配置</h4>';
+  if (!rows.length)
+    return h + _lstEmpty('资产配置的明细还没送到，稍后再看。') + '</div>';
+  var total = 0;
+  rows.forEach(function (r) { total += Math.abs(_lstNum(r.amtC) || 0); });
+  h += '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">' +
+    '<canvas id="lstAllocCanvas" style="display:block;width:190px;height:190px;flex:0 0 auto"></canvas>' +
+    '<div style="flex:1;min-width:200px">' +
+    rows.map(function (r, i) {
+      var pct = _lstNum(r.pct);
+      if (pct == null && total > 0) pct = Math.abs(_lstNum(r.amtC) || 0) / total * 100;
+      return '<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0;' +
+        'border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px">' +
+        '<span style="width:10px;height:10px;border-radius:50%;flex:0 0 auto;align-self:center;' +
+        'background:' + _LST_ALLOC_COLORS[i % _LST_ALLOC_COLORS.length] + '"></span>' +
+        '<span style="flex:1">' + _lstEsc(r.name || '其他') + '</span>' +
+        '<b style="font-variant-numeric:tabular-nums">' + _lstMoneyC(r.amtC) + '</b>' +
+        '<span style="color:var(--mut);min-width:52px;text-align:right">' +
+        _lstPct(pct) + '</span></div>';
+    }).join('') +
+    '<div style="font-size:11.5px;color:var(--mut);margin-top:8px;line-height:1.7">' +
+    '股权占得越重，身家越跟着股价走；现金与理财留得够，家里与公司有事都不慌。</div>' +
+    '</div></div></div>';
+  return h;
+}
+function _lstDrawAllocation(body, bank) {
+  var canvas = _lstQ(body, '#lstAllocCanvas');
+  if (!canvas) return;
+  var rows = (Array.isArray(bank.allocation) ? bank.allocation : [])
+    .filter(function (r) { return r && (_lstNum(r.amtC) || 0) > 0; });
+  var total = 0;
+  rows.forEach(function (r) { total += _lstNum(r.amtC) || 0; });
+  var setup = _lstSetupCanvas(canvas, 190);
+  if (!setup) return;
+  var ctx = setup.ctx, W = setup.w, H = setup.h;
+  ctx.clearRect(0, 0, W, H);
+  var cx = W / 2, cy = H / 2, radius = Math.min(W, H) / 2 - 8, inner = radius * 0.62;
+  if (!rows.length || total <= 0) {
+    ctx.strokeStyle = 'rgba(143,163,191,.35)'; ctx.lineWidth = radius - inner;
+    ctx.beginPath(); ctx.arc(cx, cy, (radius + inner) / 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = _LST_MUT; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('暂无配置', cx, cy + 4);
+    ctx.textAlign = 'left';
+    return;
+  }
+  var angle = -Math.PI / 2;
+  rows.forEach(function (r, i) {
+    var sweep = (_lstNum(r.amtC) || 0) / total * Math.PI * 2;
+    /* 间隙不能超过本段弧长，否则小份额段会反向画满整圈 */
+    var gap = rows.length > 1 ? Math.min(0.015, sweep * 0.2) : 0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, angle + gap, angle + sweep - gap);
+    ctx.arc(cx, cy, inner, angle + sweep - gap, angle + gap, true);
+    ctx.closePath();
+    ctx.fillStyle = _LST_ALLOC_COLORS[i % _LST_ALLOC_COLORS.length];
+    ctx.fill();
+    angle += sweep;
+  });
+  ctx.fillStyle = _LST_MUT; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('配置总额', cx, cy - 4);
+  ctx.fillStyle = _LST_GOLD; ctx.font = 'bold 15px sans-serif';
+  ctx.fillText(_lstMoneyC(total), cx, cy + 16);
+  ctx.textAlign = 'left';
+}
+function _lstDividendsHtml(bank) {
+  var rows = Array.isArray(bank.dividends) ? bank.dividends : [];
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
+    '<h4>分红与税务</h4>';
+  if (!rows.length) {
+    return h + _lstEmpty('上市以来还没分过红。公司赚了钱、股东大会点头，' +
+      '分红会按你的持股打到个人账户，税先扣好再到账。') + '</div>';
+  }
+  var sumAmt = 0, sumTax = 0;
+  rows.forEach(function (r) {
+    sumAmt += _lstNum(r && r.amtC) || 0;
+    sumTax += _lstNum(r && r.taxC) || 0;
+  });
+  h += _lstKv('累计到账分红', _lstMoneyC(sumAmt)) +
+    _lstKv('累计已缴税', _lstMoneyC(sumTax)) +
+    rows.slice().reverse().slice(0, 6).map(function (r) {
+      return '<div style="font-size:12.5px;line-height:1.7;padding:5px 0;' +
+        'border-bottom:1px solid rgba(255,255,255,.06)">' +
+        '<span style="color:var(--mut)">' + _lstDate(r && r.day) + '</span> ' +
+        '到账 <b>' + _lstMoneyC(r && r.amtC) + '</b>' +
+        (_lstNum(r && r.taxC) ? '，已扣税 ' + _lstMoneyC(r.taxC) : '') +
+        ((r && r.note) ? '<br><small style="color:var(--mut)">' + _lstEsc(r.note) +
+          '</small>' : '') + '</div>';
+    }).join('') +
+    '<div style="font-size:11.5px;color:var(--mut);margin-top:8px;line-height:1.7">' +
+    '持股满一年再分红，个人所得税有减免；拿不准的，先问财务再动手。</div></div>';
+  return h;
+}
+function _lstReduceHtml(bank) {
+  var w = bank.reduceWindow || {};
+  var open = !!w.open;
+  var quota = _lstNum(w.quotaShares);
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
+    '<h4>减持窗口</h4>' +
+    _lstKv('眼下能不能减持', open
+      ? '<span style="color:#7BC98F">窗口开着</span>'
+      : '<span style="color:#FF9D9D">窗口关着</span>') +
+    (w.reason ? '<div style="font-size:12.5px;line-height:1.8">' + _lstEsc(w.reason) + '</div>' : '') +
+    (quota != null ? _lstKv('这一轮最多能减', _lstShares(quota)) : '') +
+    '<div style="font-size:12px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+    '减持要提前 15 个交易日公开披露计划，披露了才能卖；卖多少、什么价卖，' +
+    '市场都看着，减得急了股价先跌给你看。</div>' +
+    '<div style="margin-top:10px"><button class="actBtn" id="lstReduceBtn" ' +
+    'style="min-height:44px">预披露减持计划</button></div>' +
+    '<div id="lstReduceMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstFamilyOfficeRows(fo) {
+  if (!fo || typeof fo !== 'object') return '';
+  var labels = {
+    name: '家族办公室', advisor: '专属顾问', bank: '托管银行', custodian: '托管机构',
+    trustC: '家族信托规模', aumC: '托管资产', assetsC: '托管资产',
+    feePct: '年费率', risk: '风险偏好', riskLevel: '风险偏好', level: '服务等级',
+    online: '顾问状态', status: '状态', sinceDay: '设立于'
+  };
+  var out = '';
+  Object.keys(labels).forEach(function (k) {
+    var v = fo[k];
+    if (v == null || v === '') return;
+    var text;
+    if (/C$/.test(k)) text = _lstMoneyC(v);
+    else if (/Pct$/.test(k)) text = _lstPct(v);
+    else if (k === 'sinceDay') text = _lstDateFull(v);
+    else if (k === 'online') text = v ? '在线，随叫随到' : '暂时联系不上';
+    else text = _lstEsc(v);
+    out += _lstKv(labels[k], text);
+  });
+  return out;
+}
+function _lstCreditHtml(bank) {
+  var credit = bank.credit || {};
+  var limit = _lstNum(credit.limitC), used = _lstNum(credit.usedC);
+  var h = '<div class="miniCard glass" style="flex:1 1 320px;min-width:290px">' +
+    '<h4>授信与家族办公室</h4>';
+  if (limit != null) {
+    h += _lstKv('私人银行授信额度', _lstMoneyC(limit)) +
+      _lstKv('已经用了', _lstMoneyC(used || 0)) +
+      _lstKv('还能用', _lstMoneyC(Math.max(0, limit - (used || 0))));
+  } else {
+    h += _lstEmpty('私人银行还没给你批授信额度，申请之后银行会看你的持股与身家再定。');
+  }
+  var foRows = _lstFamilyOfficeRows(bank.familyOffice);
+  h += foRows || '<div style="font-size:12.5px;color:var(--mut);line-height:1.8;margin-top:6px">' +
+    '家族办公室还没设立，信托、传承这些事眼下自己盯着。</div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
+    '<button class="actBtn blue" id="lstCreditBtn" style="min-height:44px">申请授信</button></div>' +
+    '<h4 style="margin-top:14px">股权质押</h4>' +
+    '<div style="font-size:12px;color:var(--mut);line-height:1.8">' +
+    '把股份押给银行换一笔钱，押出去的股份锁着动不了；股价跌得太狠，' +
+    '银行会让你补押或提前还款，补不上可能被强制处置。</div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+    '<label style="font-size:12.5px;font-weight:700">质押率调到 ' +
+    '<input id="lstPledgePct" type="number" min="0" max="80" step="1" placeholder="如 10" ' +
+    'style="width:76px;min-height:40px;padding:0 8px;background:rgba(255,255,255,.08);' +
+    'color:var(--ink);border:1px solid rgba(255,255,255,.14);border-radius:8px"> %</label>' +
+    '<button class="actBtn" id="lstPledgeBtn" style="min-height:44px">办理质押</button></div>' +
+    '<div id="lstCreditMsg" style="font-size:12.5px;font-weight:800;margin-top:8px"></div></div>';
+  return h;
+}
+function _lstFounderPrepHtml(status, bank) {
+  var stage = status && status.stage ? String(status.stage) : '';
+  var h = '<div class="miniCard glass" style="border:1px solid rgba(201,162,39,.35)">' +
+    '<h4>私人银行要等上市之后</h4>' +
+    '<div style="font-size:12.5px;color:var(--mut);line-height:1.8">' +
+    '公司还没上市，你手里的股份没有市价，银行也没法按股价给你授信。' +
+    (stage ? '筹备走到「' + _lstEsc(stage) + '」这一步，' : '') +
+    '上市之后，这里会摆上你的身家估值、持股锁定期、分红税务与减持窗口。</div></div>';
+  /* 现有个人账户要点：优先私人银行读数，其次个人账户汇总，再其次创始人总览 */
+  var cashC = bank ? _lstNum(bank.cashC) : null;
+  var netC = bank ? _lstNum(bank.netWorthC) : null;
+  if (cashC == null && typeof capAccountSummary === 'function') {
+    try {
+      var sum = capAccountSummary('founder');
+      if (sum) {
+        cashC = _lstNum(sum.bankC);
+        if (sum.netWorth) netC = _lstNum(sum.netWorth.netC);
+      }
+    } catch (e) {}
+  }
+  if (cashC == null && typeof fdrOverview === 'function') {
+    try {
+      var ov = fdrOverview();
+      if (ov) {
+        if (_lstNum(ov.bankYuan) != null) cashC = _lstNum(ov.bankYuan) * 100;
+        if (_lstNum(ov.netWorthYuan) != null) netC = _lstNum(ov.netWorthYuan) * 100;
+      }
+    } catch (e) {}
+  }
+  h += '<div class="miniCard glass" style="margin-top:10px"><h4>眼下的个人账户</h4>';
+  if (cashC != null || netC != null) {
+    if (cashC != null) h += _lstKv('个人银行余额', _lstMoneyC(cashC));
+    if (netC != null) h += _lstKv('个人净资产', _lstMoneyC(netC));
+  } else {
+    h += _lstEmpty('个人账户的数还没送到，去「个人财务」页签能看到流水。');
+  }
+  h += '<div style="font-size:12.5px;line-height:1.8;margin-top:6px">' +
+    '私人开销只能花个人账户的钱；公司的钱要走工资、年终奖、分红这些正路才能进来，' +
+    '直接拿公司的钱买私人东西，会被审计盯上。</div>' +
+    '<div style="font-size:12.5px;line-height:1.8">' +
+    '上市之后，你的股份先锁定期、后分批解禁；想减持要提前披露，' +
+    '分红按持股到账并扣税——这些都会记在这一页。</div></div>';
+  return h;
+}
+function capRenderFounderBank(body, st, el, B, d) {
+  if (!body) return false;
+  var status = _lstStatus();
+  var bank = _lstFounderBank();
+  if (!status || !status.listed || !bank) {
+    body.innerHTML = _lstFounderPrepHtml(status, bank);
+    return true;
+  }
+  var h = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
+    '<h4 style="margin:0;font-size:17px">创始人股权账户</h4>' +
+    _lstPill('控股股东', 'gold') +
+    ((status.name || status.code)
+      ? '<span style="font-size:12.5px;color:var(--mut)">' +
+        _lstEsc(status.name || '') +
+        (status.code ? '（' + _lstEsc(status.code) + '）' : '') + '</span>' : '') +
+    '</div>';
+  h += _lstFounderKpiHtml(bank, status);
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+    _lstHoldingsHtml(bank) + _lstAllocationHtml(bank) + '</div>';
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:flex-start">' +
+    _lstDividendsHtml(bank) + _lstReduceHtml(bank) + _lstCreditHtml(bank) + '</div>';
+  body.innerHTML = h;
+  _lstRaf(function () { _lstDrawAllocation(body, bank); });
+
+  var reduceBtn = _lstQ(body, '#lstReduceBtn');
+  if (reduceBtn && reduceBtn.addEventListener) {
+    reduceBtn.addEventListener('click', function () {
+      var w = bank.reduceWindow || {};
+      var quota = _lstNum(w.quotaShares);
+      if (!_lstConfirm('预披露减持计划？\n披露之后要等 15 个交易日才能开始卖' +
+        (quota != null ? '，这一轮最多减 ' + _lstShares(quota) : '') +
+        '。公告一出，市场都看得见。')) return;
+      var r = null, hasEntry = typeof capFounderReducePreclose === 'function';
+      if (hasEntry) { try { r = capFounderReducePreclose(); } catch (e) { r = null; } }
+      var msg = _lstQ(body, '#lstReduceMsg');
+      if (hasEntry && r && r.ok) {
+        _lstToast(r.reason || '减持计划已经预披露，15 个交易日后可以开始卖');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = hasEntry
+        ? ((r && r.reason) || '预披露没办成，稍后再试')
+        : '预披露的通道还没开通，先把计划想清楚：减多少、为什么减，公告里都要写明。';
+      if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
+      _lstToast(reason);
+    });
+  }
+  var creditBtn = _lstQ(body, '#lstCreditBtn');
+  if (creditBtn && creditBtn.addEventListener) {
+    creditBtn.addEventListener('click', function () {
+      if (!_lstConfirm('向私人银行申请授信？\n银行会看你的持股、市值与质押情况再定额度，' +
+        '批下来的额度用了要付息、到期要还。')) return;
+      var r = null, hasEntry = typeof capFounderCreditApply === 'function';
+      if (hasEntry) { try { r = capFounderCreditApply(); } catch (e) { r = null; } }
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (hasEntry && r && r.ok) {
+        _lstToast(r.reason || '授信申请递上去了，银行看完持股情况会回话');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = hasEntry
+        ? ((r && r.reason) || '申请没递成，稍后再试')
+        : '申请授信的通道还没开通，额度眼下以页面上写的为准。';
+      if (msg) { msg.textContent = reason; msg.style.color = '#F5C86B'; }
+      _lstToast(reason);
+    });
+  }
+  var pledgeBtn = _lstQ(body, '#lstPledgeBtn');
+  if (pledgeBtn && pledgeBtn.addEventListener) {
+    pledgeBtn.addEventListener('click', function () {
+      var inp = _lstQ(body, '#lstPledgePct');
+      var pct = inp ? parseFloat(inp.value) : NaN;
+      var msg = _lstQ(body, '#lstCreditMsg');
+      if (!isFinite(pct) || pct < 0) {
+        if (msg) { msg.textContent = '先填一个质押率，如 10 表示押出一成股份。'; msg.style.color = '#FF9D9D'; }
+        return;
+      }
+      if (!_lstConfirm('把股权质押率调到 ' + pct + '%？\n押出去的股份锁着动不了，' +
+        '股价大跌时银行会让你补押或提前还款。')) return;
+      var r = null;
+      if (typeof capFounderPledge === 'function') {
+        try { r = capFounderPledge(pct); } catch (e) { r = null; }
+      }
+      if (r && r.ok) {
+        _lstToast(r.reason || '质押办好了，钱会进个人账户');
+        capRenderFounderBank(body, st, el, B, d);
+        return;
+      }
+      var reason = (r && r.reason) || '质押没办成，稍后再试';
+      if (msg) { msg.textContent = reason; msg.style.color = '#FF9D9D'; }
+      _lstToast(reason);
+    });
+  }
+  return true;
+}
+
+LISTEDUI_READY = true;

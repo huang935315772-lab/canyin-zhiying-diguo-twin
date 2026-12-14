@@ -28,12 +28,13 @@
  */
 var FDRUI_READY = false;
 
-var FDR_TABS = ['个人财务', '我的资产', '消费商城', '私人生活', '私人团队', '财富传承', '名声与家族', '决策历史', '企业档案'];
+var FDR_TABS = ['个人财务', '我的资产', '消费商城', '私人生活', '私人团队', '财富传承', '名声与家族', '决策历史', '企业档案', '私人银行'];
 var FDR_SUBS = {
   '个人财务': '你自己的账户，和公司的钱分开',
   '我的资产': '房子、车和收藏，都在这儿',
   '消费商城': '花自己的钱，买自己喜欢的',
   '私人生活': '家里过得怎么样，你说了算',
+  '私人银行': '你的股权和钱，单独一本账',
   '私人团队': '身边这几个人，替你把日子打理好',
   '财富传承': '挣下的家业，往后怎么安排',
   '名声与家族': '外面怎么看你，家里怎么安排',
@@ -172,6 +173,7 @@ function fdrHome(B, tab) {
   else if (tab === '名声与家族') _fdrTabBrandFamily(B, tab);
   else if (tab === '决策历史') _fdrTabDecisions(B, tab);
   else if (tab === '企业档案') _fdrTabArchive(B, tab);
+  else if (tab === '私人银行') { if (typeof capRenderFounderBank === 'function') capRenderFounderBank(B, null, B, null, null); else B.innerHTML = _fdrPlaceholder('私人银行'); }
   else _fdrTabFinance(B, tab);
   _fdrBind(B, tab);
   return true;

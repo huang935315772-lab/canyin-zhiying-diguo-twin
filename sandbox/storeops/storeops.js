@@ -3053,6 +3053,81 @@ function _soNightHTML(store, day) {
   return html;
 }
 
+/* 三活动开办现金进大事聚合口径（v2.91，补 v2.89 遗留）：
+ * 老客答谢周（v2.86）/员工家属日（v2.87）/社区试吃日
+ * （v2.88）都是老板亲手拍板的投入，与品牌现金出口
+ * （v2.82）、手动巡检费（v2.83）、迎检演练费（v2.84）
+ * 同走 'invest' 一类——满线先上董事会表决、退居二线
+ * 亲手拍板、近 30 天同类投入加起来满线也一样，拆到
+ * 多家店一家一家办也累计，绕不过大事线。被拦整笔不
+ * 动：不扣钱、不落活动记录、不动店员满意度。付款失
+ * 败回滚凭据、成功 commit 进聚合账。办着的日子里日
+ * 推进结算（满意度/营收采样/口碑收场）不花开办这笔
+ * 钱，不在此门，不卡日推进。董事会那份不在场时退回
+ * 只核创始人那道，与品牌/巡检那边同口径。what 只进
+ * 被拦时的话里。 */
+function _soActivityMajorGate(opts, cost, what) {
+  what = what || '办这场活动';
+  if (typeof governanceMajorExecuteGate === 'function') {
+    try { return governanceMajorExecuteGate('invest', cost, opts, { boardCheck: true, boardConsume: true }); }
+    catch (e) {
+      return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+        reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
+    }
+  }
+  if (opts && opts.founderConfirmed) {
+    /* 只看不办的核对不记账（v2.85 疑似2），真办才记这一笔 */
+    if (!opts.probe) {
+      try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {}
+    }
+    return null;
+  }
+  var fn = null;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.sel &&
+        typeof GAME.sel.fdrBackstageMajorGate === 'function') fn = GAME.sel.fdrBackstageMajorGate;
+  } catch (e) {}
+  if (!fn && typeof fdr2BackstageMajorGate === 'function') fn = fdr2BackstageMajorGate;
+  if (!fn) return null;
+  var g = null;
+  try { g = fn('invest', cost, (opts && opts.probe) ? { probe: true } : undefined); } catch (e) {
+    return { ok: false, blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+      reason: '老板那边还没核对清楚，' + what + '这笔钱先放一放，核对完再办。' };
+  }
+  if (g && g.founderMustDecide) {
+    return { ok: false, needFounderConfirm: true, founderMustDecide: true,
+      blockedBy: ['founder'], majorKind: 'invest', amountYuan: cost,
+      aggregated: !!g.aggregated, windowSumYuan: g.windowSumYuan, totalYuan: g.totalYuan,
+      reason: (g.reason || '这件大事须你亲手拍板') +
+        '。这件大事得等老板亲自拍板：确认要办，请再确认一次；没确认之前一分钱不动、什么都不改。' };
+  }
+  if (!(opts && opts.probe)) {
+    try { if (typeof fdr2NoteMajorSpend === 'function') fdr2NoteMajorSpend('invest', cost); } catch (e) {}
+  }
+  return null;
+}
+function _soActivityGateRollback(opts) {
+  if (typeof governanceMajorGateRollback === 'function') {
+    try { governanceMajorGateRollback(opts); } catch (e) {}
+  }
+}
+function _soActivityGateCommit(opts) {
+  if (typeof governanceMajorGateCommit === 'function') {
+    try { governanceMajorGateCommit(opts); } catch (e) {}
+  }
+}
+/* 被拦的回话：大事门的说法原样带回（needFounderConfirm/
+ * blockedBy/聚合数都在），再附上这场的 plan 与花费，界面
+ * 据此决定是请老板亲手确认再办、还是先上会。 */
+function _soActivityGateBlocked(gateBlock, plan) {
+  var out = {};
+  Object.keys(gateBlock).forEach(function (k) { out[k] = gateBlock[k]; });
+  out.ok = false;
+  out.plan = plan;
+  out.cost = plan.cost;
+  return out;
+}
+
 /* ================= v2.86 单店老客答谢周 =================
  * 老板在单店详情里给一家店办一周老客答谢：简单办/热闹办
  * 两档，花费按座位数算、真扣现金（GAME.mut.money.spend，
@@ -3304,12 +3379,20 @@ function storeThanksPlan(storeOrId, tier) {
   return plan;
 }
 /* 开办：预检通过才真扣现金、挂上答谢日子；扣钱失败整笔拒绝、
- * 什么都不改（连答谢周状态都不建）。重复点在预检就被拦下。 */
-function storeThanksStart(storeOrId, tier) {
+ * 什么都不改（连答谢周状态都不建）。重复点在预检就被拦下。
+ * 开办现金先过大事聚合门（v2.91，见 _soActivityMajorGate）：
+ * 被拦整笔零副作用，opts.founderConfirmed 为老板亲手确认后再办。 */
+function storeThanksStart(storeOrId, tier, opts) {
+  opts = (opts && typeof opts === 'object') ? opts : {};
   var plan = storeThanksPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   if (!_soStartEnter('thanks', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
     return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var gateBlock = _soActivityMajorGate(opts, plan.cost, '办老客答谢周');
+  if (gateBlock) {
+    _soStartLeave('thanks', plan.storeId);
+    return _soActivityGateBlocked(gateBlock, plan);
   }
   var store = _soResolveListedStore(storeOrId);
   var spent = false;
@@ -3319,10 +3402,12 @@ function storeThanksStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soActivityGateRollback(opts); /* 付款失败撤凭据，这笔不占聚合账 */
     _soStartLeave('thanks', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
+  _soActivityGateCommit(opts); /* 钱付出去，聚合账这一笔销账落定 */
   var a = _soThanksState();
   a.seq++;
   var rec = {
@@ -3708,12 +3793,20 @@ function storeKinPlan(storeOrId, tier) {
   return plan;
 }
 /* 开办：预检通过才真扣现金、挂上这一周；扣钱失败整笔拒绝、
- * 什么都不改（连家属日状态都不建）。重复点在预检就被拦下。 */
-function storeKinStart(storeOrId, tier) {
+ * 什么都不改（连家属日状态都不建）。重复点在预检就被拦下。
+ * 开办现金先过大事聚合门（v2.91，见 _soActivityMajorGate）：
+ * 被拦整笔零副作用，opts.founderConfirmed 为老板亲手确认后再办。 */
+function storeKinStart(storeOrId, tier, opts) {
+  opts = (opts && typeof opts === 'object') ? opts : {};
   var plan = storeKinPlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   if (!_soStartEnter('kin', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
     return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var gateBlock = _soActivityMajorGate(opts, plan.cost, '办员工家属日');
+  if (gateBlock) {
+    _soStartLeave('kin', plan.storeId);
+    return _soActivityGateBlocked(gateBlock, plan);
   }
   var store = _soResolveListedStore(storeOrId);
   var spent = false;
@@ -3723,10 +3816,12 @@ function storeKinStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soActivityGateRollback(opts); /* 付款失败撤凭据，这笔不占聚合账 */
     _soStartLeave('kin', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
+  _soActivityGateCommit(opts); /* 钱付出去，聚合账这一笔销账落定 */
   var a = _soKinState();
   a.seq++;
   var rec = {
@@ -4124,12 +4219,20 @@ function storeTastePlan(storeOrId, tier) {
   return plan;
 }
 /* 开办：预检通过才真扣现金、挂上试吃日子；扣钱失败整笔拒绝、
- * 什么都不改（连试吃日状态都不建）。重复点在预检就被拦下。 */
-function storeTasteStart(storeOrId, tier) {
+ * 什么都不改（连试吃日状态都不建）。重复点在预检就被拦下。
+ * 开办现金先过大事聚合门（v2.91，见 _soActivityMajorGate）：
+ * 被拦整笔零副作用，opts.founderConfirmed 为老板亲手确认后再办。 */
+function storeTasteStart(storeOrId, tier, opts) {
+  opts = (opts && typeof opts === 'object') ? opts : {};
   var plan = storeTastePlan(storeOrId, tier);
   if (!plan.ok) return { ok: false, reason: plan.reason, plan: plan };
   if (!_soStartEnter('taste', plan.storeId)) { /* 扣钱事件里重入不双扣（v2.89 A5） */
     return { ok: false, reason: '刚才那一下已经在办了，先等它办完，不重复收费。', plan: plan };
+  }
+  var gateBlock = _soActivityMajorGate(opts, plan.cost, '办社区试吃日');
+  if (gateBlock) {
+    _soStartLeave('taste', plan.storeId);
+    return _soActivityGateBlocked(gateBlock, plan);
   }
   var store = _soResolveListedStore(storeOrId);
   var spent = false;
@@ -4139,10 +4242,12 @@ function storeTasteStart(storeOrId, tier) {
     }
   } catch (e) { spent = false; }
   if (!spent) {
+    _soActivityGateRollback(opts); /* 付款失败撤凭据，这笔不占聚合账 */
     _soStartLeave('taste', plan.storeId);
     return { ok: false, reason: '账上现金只有 ' + _soMoney(_soCash()) + '，' + plan.tierName +
       '要 ' + _soMoney(plan.cost) + '，没能办成。', plan: plan };
   }
+  _soActivityGateCommit(opts); /* 钱付出去，聚合账这一笔销账落定 */
   var a = _soTasteState();
   a.seq++;
   var rec = {
@@ -4623,9 +4728,14 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         (plan.weak
           ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），招呼老客不过来，这次回访增益只兑现一半，先把大家的状态养回来更划算。\n'
           : '') +
-        '办完看这周真实生意：老客回来得热络、生意比办之前旺，往后口碑会好一点；生意没起来，口碑也不硬涨。');
+        '办完看这周真实生意：老客回来得热络、生意比办之前旺，往后口碑会好一点；生意没起来，口碑也不硬涨。\n' +
+        '规矩先说清：这笔钱和近 30 天同类投入加起来满大事线，要先上董事会表决通过才能办；' +
+        '退居二线时得你亲手拍板。拆到多家店一家一家办也累计，绕不过去。');
       if (!sure) return;
       var r = storeThanksStart(store.id, pair[1]);
+      if (r && !r.ok && r.needFounderConfirm &&
+          _soConfirm(r.reason + '\n\n你确认亲手拍板办这场老客答谢周吗？'))
+        r = storeThanksStart(store.id, pair[1], { founderConfirmed: true });
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -4648,9 +4758,14 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         (plan.crewCount ? '店员满意度合计约回升 ' + plan.satGainTotal + ' 分，心气好了往后留人也更容易。' : '') + '\n' +
         (plan.weak
           ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），家属来了看见大家累，这次提振只兑现一半，先把大家的状态养回来更划算。'
-          : '店里人心气跟得上，家里人来一趟，提振能足额兑现。'));
+          : '店里人心气跟得上，家里人来一趟，提振能足额兑现。') + '\n' +
+        '规矩先说清：这笔钱和近 30 天同类投入加起来满大事线，要先上董事会表决通过才能办；' +
+        '退居二线时得你亲手拍板。拆到多家店一家一家办也累计，绕不过去。');
       if (!sure) return;
       var r = storeKinStart(store.id, pair[1]);
+      if (r && !r.ok && r.needFounderConfirm &&
+          _soConfirm(r.reason + '\n\n你确认亲手拍板办这场员工家属日吗？'))
+        r = storeKinStart(store.id, pair[1], { founderConfirmed: true });
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();
@@ -4674,9 +4789,14 @@ function storeOpsBindDetail(root, storeOrId, rerender) {
         (plan.weak
           ? '店里人眼下心气低（平均满意度 ' + plan.avgSat + ' 分），招呼街坊不过来，这次来客增益只兑现一半，先把大家的状态养回来更划算。\n'
           : '') +
-        plan.repNote);
+        plan.repNote + '\n' +
+        '规矩先说清：这笔钱和近 30 天同类投入加起来满大事线，要先上董事会表决通过才能办；' +
+        '退居二线时得你亲手拍板。拆到多家店一家一家办也累计，绕不过去。');
       if (!sure) return;
       var r = storeTasteStart(store.id, pair[1]);
+      if (r && !r.ok && r.needFounderConfirm &&
+          _soConfirm(r.reason + '\n\n你确认亲手拍板办这场社区试吃日吗？'))
+        r = storeTasteStart(store.id, pair[1], { founderConfirmed: true });
       if (!r.ok) { say(false, r.reason); return; }
       say(true, r.note);
       refresh();

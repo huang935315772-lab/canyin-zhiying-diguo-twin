@@ -2087,7 +2087,7 @@ var capUiSortKey = 'chg';    // 默认按涨跌幅降序（拍板 3）
 var capUiSortDir = -1;       // -1 降序 / 1 升序；点同一表头切换方向
 var capUiSearch = '';        // 搜索框内容（名称/代码；不支持拼音首字母，拍板 7）
 var capUiKPeriod = 'daily';  // K 线周期：daily 日K / min5 5分钟 / intraday 分时（拍板 8：仅三档）
-var CAP_TABS = [['overview', '市场总览'], ['stocks', '股票市场'], ['funds', '基金市场'], ['futures', '期货市场'], ['derivatives', '衍生品市场'], ['primary', '一级市场'], ['bankassets', '银行与资产管理']];
+var CAP_TABS = [['overview', '市场总览'], ['stocks', '股票市场'], ['funds', '基金市场'], ['futures', '期货市场'], ['derivatives', '衍生品市场'], ['primary', '一级市场'], ['listed', '上市公司'], ['founderbank', '私人银行'], ['bankassets', '银行与资产管理']];
 function capFmtPct(v) { return (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%'; }
 function capChangeOf(st, sym) {
   var inst = st.inst[sym]; if (!inst || !inst.prevCloseC) return 0;
@@ -2611,6 +2611,12 @@ function capCapitalHome(el, B, d) {
     body.innerHTML = '<h4>衍生品市场</h4><div style="font-size:12px;color:var(--mut)">沪深300ETF 期权尚未对公司与个人开放交易权限，暂无可交易合约。</div>';
   } else if (capUiTab === 'primary') {
     capRenderIpo(body, st, el, B, d); // v2.31：上市筹备区块
+  } else if (capUiTab === 'listed') {
+    if (typeof capRenderListedMarket === 'function') capRenderListedMarket(body, st, el, B, d);
+    else body.innerHTML = '<div style="font-size:12px;color:var(--mut)">上市公司行情正在准备。</div>';
+  } else if (capUiTab === 'founderbank') {
+    if (typeof capRenderFounderBank === 'function') capRenderFounderBank(body, st, el, B, d);
+    else body.innerHTML = '<div style="font-size:12px;color:var(--mut)">私人银行正在准备。</div>';
   } else if (capUiTab === 'bankassets') {
     capRenderBankAssets(body, st);
   }
