@@ -693,6 +693,10 @@ function renderMod(el, d, mod) {
 
     // v2.59 税务申报（taxfile.js）：办不了时把原因说给老板听，办完重渲染本页
     if (typeof taxfileHTML === 'function') { try { el.innerHTML += '<div data-v259-card="taxfile">' + taxfileHTML() + '</div>'; } catch (e) {} }
+
+    // v2.60 集团战略峰会（summit.js）
+    if (typeof summitHTML === 'function') { try { el.innerHTML += '<div data-v260-card="summit">' + summitHTML() + '</div>'; } catch (e) {} }
+    el.querySelectorAll('[data-v260-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
     try {
       if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.taxfile) {
         ['fileWithholding', 'prepayQuarter', 'annualSettle', 'hireAdvisor', 'applySuggestion'].forEach(k => {
@@ -763,7 +767,7 @@ function renderMod(el, d, mod) {
   }
   if (mod.sp === 'bankfin') {
     if (typeof bankFinanceHome === 'function') { bankFinanceHome(el, null, d); return; }
-    el.innerHTML = '<h4>银行与融资</h4><div style="font-size:12px;color:var(--mut);font-weight:700">暂未加载。</div>';
+    el.innerHTML = '<h4>银行与融资</h4><div style="font-size:12px;color:var(--mut);font-weight:700">银行那边的账还没送到，稍后再看。</div>';
     return;
   }
   if (mod.sp === 'credit') {
@@ -999,7 +1003,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'benefits') {
-    if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>五险一金与企业年金</h4><div class="cpNote">数据初始化中…</div>'; return; }
+    if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>五险一金与企业年金</h4><div class="cpNote">薪酬账还没算出来，稍后再看。</div>'; return; }
     const cfg = SIM.benefits, sum = SIM.calcPayrollSummary();
     const fundPct = Math.round(cfg.fundRate * 100);
     const annCorpPct = Math.round(cfg.annuityCorpRate * 100);
@@ -1022,7 +1026,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'payroll') {
-    if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>薪酬与五险一金核发</h4><div class="cpNote">数据初始化中…</div>'; return; }
+    if (typeof SIM === 'undefined' || typeof SIM.calcPayrollSummary !== 'function') { el.innerHTML = '<h4>薪酬与五险一金核发</h4><div class="cpNote">薪酬账还没算出来，稍后再看。</div>'; return; }
     const sum = SIM.calcPayrollSummary(), cfg = SIM.benefits;
     el.innerHTML = '<h4>薪酬与五险一金核发 · 本月用工总支出 ' + fmt(sum.totalCost) + '</h4>' +
       '<div class="kvR"><span>在职人数 / 应发工资总额</span><b>' + sum.count + ' 人 · ' + fmt(sum.gross) + '</b></div>' +
@@ -1041,7 +1045,7 @@ function renderMod(el, d, mod) {
     return;
   }
   if (mod.sp === 'tax') {
-    if (typeof SIM === 'undefined' || typeof SIM.calcTax !== 'function') { el.innerHTML = '<h4>税务筹划与申报</h4><div class="cpNote">税务数据初始化中…</div>'; return; }
+    if (typeof SIM === 'undefined' || typeof SIM.calcTax !== 'function') { el.innerHTML = '<h4>税务筹划与申报</h4><div class="cpNote">税务账还没算出来，稍后再看。</div>'; return; }
     const tx = SIM.tax, am = tx.accruedMonth, aq = tx.accruedQuarter;
     /* 无累计账目时不再用写死旧数回退：读当月账目（finMonthPL）现算；当月无账目或只有汇总时计 0，不编数。 */
     var _taxPL = null;

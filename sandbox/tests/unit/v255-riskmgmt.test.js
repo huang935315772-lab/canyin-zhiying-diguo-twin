@@ -79,24 +79,24 @@ test('投保真扣：保费按门店数、保额与免赔明示，一年期且�
   const g = newGame();
   const r = J(g, `GAME.mut.riskmgmt.buyInsurance('property')`);
   expect(r.ok).toBe(true);
-  expect(r.policy.premiumYuan).toBe(18000); // 10 店 × ¥1,800
+  expect(r.policy.premiumYuan).toBe(21000); // 10 店 × ¥2,100（v2.58 校准）
   expect(r.policy.coverYuan).toBe(5000000); // 10 店 × ¥500,000
   expect(r.policy.deductibleYuan).toBe(5000);
   expect(r.policy.endDay).toBe(214 + 364);
-  expect(cash(g)).toBe(982000);
+  expect(cash(g)).toBe(979000);
   const dup = J(g, `GAME.mut.riskmgmt.buyInsurance('property')`);
   expect(dup.ok).toBe(false);
   expect(dup.reason).toContain('还在保');
-  expect(cash(g)).toBe(982000);
+  expect(cash(g)).toBe(979000);
   // 另外两类逐类投
   expect(J(g, `GAME.mut.riskmgmt.buyInsurance('public')`).policy.premiumYuan).toBe(12000);
-  expect(J(g, `GAME.mut.riskmgmt.buyInsurance('interruption')`).policy.premiumYuan).toBe(15000);
-  expect(cash(g)).toBe(982000 - 12000 - 15000);
+  expect(J(g, `GAME.mut.riskmgmt.buyInsurance('interruption')`).policy.premiumYuan).toBe(7000); // 10 店 × ¥700（v2.58 校准）
+  expect(cash(g)).toBe(979000 - 12000 - 7000);
   const by = Object.fromEntries(J(g, 'riskmgmtMap()').items.map(i => [i.key, i]));
   expect(by.coverage.level).toBe('低'); // 三类全生效
 });
 
-test('理赔真账：损失减免赔真进现金，同一事件防重复，没投保零赔付', () => {
+test('理赔真账：损失减免赔登记待审、审核 7 天真进现金，同一事件防重复，没投保零赔付', () => {
   const g = newGame();
   // 没投保：零赔付、不落键
   const no = J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-1', 105000, '火灾')`);
@@ -105,25 +105,30 @@ test('理赔真账：损失减免赔真进现金，同一事件防重复，没�
   expect(no.reason).toContain('还没投保');
   expect(ev(g, 'GAME.state.riskmgmt')).toBeUndefined();
   expect(cash(g)).toBe(1000000);
-  ev(g, `GAME.mut.riskmgmt.buyInsurance('property');`); // 现金 982000
+  ev(g, `GAME.mut.riskmgmt.buyInsurance('property');`); // 现金 979000
   const r = J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-1', 105000, '火灾')`);
   expect(r.ok).toBe(true);
   expect(r.payoutYuan).toBe(100000); // 105000 − 免赔 5000
-  expect(cash(g)).toBe(1082000);
+  expect(r.dueDay).toBe(221); // v2.57：手动登记统一 7 天审核，先待审不进账
+  expect(cash(g)).toBe(979000);
   const dup = J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-1', 105000, '火灾')`);
   expect(dup.ok).toBe(false);
   expect(dup.reason).toContain('不能赔两遍');
-  expect(cash(g)).toBe(1082000);
+  expect(cash(g)).toBe(979000);
   // 不在保障内的事件赔不了；损失没过免赔不赔但留痕
   expect(J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-2', 50000, '食安')`).ok).toBe(false);
   const small = J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-3', 4000, '水损')`);
   expect(small.ok).toBe(true);
   expect(small.payoutYuan).toBe(0);
-  expect(cash(g)).toBe(1082000);
+  expect(cash(g)).toBe(979000);
   const ov = J(g, 'riskmgmtOverview()');
-  expect(ov.policies.property.policy.paidTotalYuan).toBe(100000);
+  expect(ov.policies.property.policy.paidTotalYuan).toBe(0); // 待审未赔
+  expect(ov.policies.property.policy.pendingYuan).toBe(100000); // 待审先占保额
   expect(ov.policies.property.policy.coverLeftYuan).toBe(4900000);
   expect(ov.claims.length).toBe(2);
+  ev(g, 'riskmgmtV255Tick(221)'); // 审核到期真进现金
+  expect(cash(g)).toBe(1079000);
+  expect(J(g, 'riskmgmtOverview()').policies.property.policy.paidTotalYuan).toBe(100000);
 });
 
 test('理赔封顶保额：累计赔付不超过保额', () => {
@@ -134,11 +139,13 @@ test('理赔封顶保额：累计赔付不超过保额', () => {
   const r1 = J(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-A', 203000, '食安')`);
   expect(r1.payoutYuan).toBe(200000);
   const r2 = J(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-B', 503000, '顾客受伤')`);
-  expect(r2.payoutYuan).toBe(100000); // 保额只剩 100000
-  expect(cash(g)).toBe(998800 + 300000);
+  expect(r2.payoutYuan).toBe(100000); // 待审先占保额，只剩 100000
+  expect(cash(g)).toBe(998800); // 两笔都待审，审核期没到不进账
   const r3 = J(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-C', 50000, '食安')`);
-  expect(r3.payoutYuan).toBe(0); // 保额赔满
-  expect(cash(g)).toBe(1298800);
+  expect(r3.payoutYuan).toBe(0); // 保额被待审占满
+  expect(cash(g)).toBe(998800);
+  ev(g, 'riskmgmtV255Tick(221)'); // 两笔待审到期进账
+  expect(cash(g)).toBe(998800 + 300000);
 });
 
 test('到期提醒、续保不断保、到期失效后零赔付', () => {
@@ -154,7 +161,7 @@ test('到期提醒、续保不断保、到期失效后零赔付', () => {
   expect(r.ok).toBe(true);
   expect(r.renewed).toBe(true);
   expect(r.policy.endDay).toBe(578 + 365);
-  expect(cash(g)).toBe(982000 - 18000);
+  expect(cash(g)).toBe(979000 - 21000);
   // 不续保的那类到期失效
   const g2 = newGame();
   ev(g2, `GAME.mut.riskmgmt.buyInsurance('interruption'); riskmgmtV255Tick(579);`);
@@ -164,12 +171,12 @@ test('到期提醒、续保不断保、到期失效后零赔付', () => {
   expect(late.ok).toBe(false);
   expect(late.payoutYuan).toBe(0);
   expect(late.reason).toContain('已经到期');
-  expect(cash(g2)).toBe(985000);
+  expect(cash(g2)).toBe(993000);
 });
 
 test('现金不够整笔拒绝零副作用，门店数读不到拒绝不编规模', () => {
   const g = newGame();
-  ev(g, 'GAME.state.money.cash = 10000;'); // 财产险保费要 18000
+  ev(g, 'GAME.state.money.cash = 10000;'); // 财产险保费要 21000
   const r = J(g, `GAME.mut.riskmgmt.buyInsurance('property')`);
   expect(r.ok).toBe(false);
   expect(r.reason).toContain('现金不够');
@@ -255,6 +262,8 @@ test('旧档 restore 自愈：残缺字段补齐、坏行剔除，补齐后照�
   expect(J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-OLD', 10000, '火灾')`).ok).toBe(false);
   const r = J(g, `GAME.mut.riskmgmt.fileClaim('property', 'EV-NEW', 15000, '火灾')`);
   expect(r.payoutYuan).toBe(10000);
+  expect(cash(g)).toBe(1000000); // 待审未到账
+  ev(g, 'riskmgmtV255Tick(221)');
   expect(cash(g)).toBe(1010000);
   ev(g, 'riskmgmtV255Tick(579)'); // 保单到期、演练能力衰减推进不报错
   expect(J(g, 'riskmgmtOverview()').policies.property.policy.status).toBe('已到期');
@@ -273,7 +282,7 @@ test('HTML 无禁词且按钮直调 GAME.mut.riskmgmt', () => {
   for (const w of banned) expect(html, '禁词：' + w).not.toContain(w);
   expect(html).toContain('GAME.mut.riskmgmt.buyInsurance');
   expect(html).toContain('GAME.mut.riskmgmt.startDrill');
-  expect(html).toContain('公众责任险赔付 ¥50,000');
+  expect(html).toContain('公众责任险预计赔 ¥50,000'); // v2.57 手动登记先待审
   expect(ev(g, 'typeof GAME.mut.riskmgmt.fileClaim')).toBe('function');
   expect(ev(g, 'typeof GAME.mut.riskmgmt.mitigation')).toBe('function');
   expect(ev(g, 'typeof GAME.sel.riskmgmtOverview')).toBe('function');

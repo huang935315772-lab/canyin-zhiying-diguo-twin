@@ -1,4 +1,4 @@
-/* ================= 税务申报深化（sandbox/taxfile.js）v2.59 =================
+/* ================= 税务申报深化（sandbox/taxfile.js）v2.59 起 =================
  * 老板亲手办三件事，默认开局零变化：没办过就不落键
  * （GAME.state.taxfile），只读与渲染不落键、不动现金；第一次
  * 成功申报 / 预缴 / 聘顾问才落键。
@@ -40,6 +40,12 @@
  *     省钱数。已省的超过估算应缴两成时明示核查风险、提醒
  *     留好凭证；顾问到期不自动续费，老板亲手续聘。
  *
+ *  4) 估算口径标注统一（v2.60）：凡是估算出来的数——估算
+ *     应缴总额与增值税/附加/企税分项、按估算算出的还差多少
+ *     与预缴金额、顾问建议预计省多少与已按估算记下的省税——
+ *     界面与记录里统一标注「估算」，不与已申报、已预缴、
+ *     已缴清这类实缴数混着写；计算本身一点不改。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔
  * 办、办不动整笔拒绝、零副作用。日界推进走
  * taxfileV259Tick(day)，幂等；没这个键时直接返回、零变化，
@@ -67,6 +73,10 @@ var TAXFILE_PARAMS = {
   logCap: 80,
   recordCap: 60
 };
+
+/* 估算数统一标注说法（v2.60）：估算应缴、分项、还差、预缴
+ * 金额、预计省多少都带这个标注，实缴数不带。 */
+var TAXFILE_ESTIMATE_LABEL = '估算';
 
 function _tfState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -440,7 +450,7 @@ function _tfEstimate(year, throughMonth) {
     return { available: false, year: year, months: [], monthCount: 0,
       revYuan: null, preTaxProfitYuan: null, foodYuan: null,
       vatYuan: null, surtaxYuan: null, citYuan: null, totalYuan: null,
-      complete: false,
+      complete: false, basisLabel: TAXFILE_ESTIMATE_LABEL,
       note: year + '年的月账暂无，增值税与企业所得税先标暂无，不编数。' };
   }
   var rev = 0, net = 0, taxPaidInBooks = 0, food = 0, foodKnown = true, taxKnown = true;
@@ -467,11 +477,14 @@ function _tfEstimate(year, throughMonth) {
     preTaxProfitYuan: preTax, foodYuan: foodKnown ? food : null,
     vatYuan: vat, surtaxYuan: surtax, citYuan: cit,
     totalYuan: vat + surtax + cit, complete: complete,
-    note: '这是估算：营收 ' + _tfMoney(rev) + ' 按餐饮增值税 6% 拆税' +
+    basisLabel: TAXFILE_ESTIMATE_LABEL,
+    note: '这是估算（' + TAXFILE_ESTIMATE_LABEL + '）：营收 ' + _tfMoney(rev) +
+      ' 按餐饮增值税 6% 拆税' +
       (foodKnown ? '，食材进项按八成取票抵扣' : '，食材账读不到、进项还没抵，估算偏高') +
       '，附加按增值税的 12%，企业所得税按税前利润 ' + _tfMoney(preTax) +
       ' 的 25%（还没算小微优惠）。' +
-      (complete ? '' : '读到的月账还不全（' + rows.length + ' 个月），估算只算读到的月份。') };
+      (complete ? '' : '读到的月账还不全（' + rows.length + ' 个月），' +
+        TAXFILE_ESTIMATE_LABEL + '只算读到的月份。') };
 }
 /* 财务那边已生成的申报单（只读）：已缴与待缴都算已申报，
  * 预缴与汇算时抵减，不重复缴同一笔税。 */
@@ -546,8 +559,10 @@ function taxfilePrepayQuarter() {
   var bal = _tfBalance(p.y, p.m);
   if (!bal.estimate.available) return { ok: false, reason: bal.estimate.note };
   if (bal.balanceYuan <= 0) {
-    return { ok: false, reason: '今年以来估算应缴 ' + _tfMoney(bal.estimate.totalYuan) +
-      '，已申报、已预缴与顾问已省下的已经够了，这一季不用再预缴，什么都没动。' };
+    return { ok: false, reason: '今年以来估算应缴（' + TAXFILE_ESTIMATE_LABEL + '）' +
+      _tfMoney(bal.estimate.totalYuan) +
+      '，已申报、已预缴与顾问已按' + TAXFILE_ESTIMATE_LABEL +
+      '省下的已经够了，这一季不用再预缴，什么都没动。' };
   }
   var amount = bal.balanceYuan;
   var cash = _tfCash();
@@ -565,10 +580,12 @@ function taxfilePrepayQuarter() {
   var rec = { kind: '季度预缴', year: p.y, quarter: quarter, day: day,
     amountYuan: amount, estimateYuan: bal.estimate.totalYuan,
     note: p.y + '年第' + quarter + '季度预缴 ' + _tfMoney(amount) +
-      '（今年以来估算应缴 ' + _tfMoney(bal.estimate.totalYuan) +
+      '（按' + TAXFILE_ESTIMATE_LABEL + '算：今年以来估算应缴 ' +
+      _tfMoney(bal.estimate.totalYuan) +
       '，扣掉已申报 ' + _tfMoney(bal.simPaidYuan + bal.simPendingYuan) +
       '、此前已预缴 ' + _tfMoney(bal.prepaidYuan) +
-      '、顾问已省下 ' + _tfMoney(bal.savingsYuan) + '），现金已真扣。' };
+      '、顾问已按' + TAXFILE_ESTIMATE_LABEL + '省下 ' +
+      _tfMoney(bal.savingsYuan) + '），现金已真扣。' };
   s.prepayments.push(rec);
   if (s.prepayments.length > TAXFILE_PARAMS.recordCap) {
     s.prepayments.splice(0, s.prepayments.length - TAXFILE_PARAMS.recordCap);
@@ -619,14 +636,17 @@ function taxfileAnnualSettle(year) {
   var day = _tfDay();
   var rec = { kind: '年度汇算', year: y, day: day, balanceYuan: balance,
     amountYuan: balance, estimateYuan: bal.estimate.totalYuan,
-    note: y + '年汇算：全年估算应缴 ' + _tfMoney(bal.estimate.totalYuan) +
+    note: y + '年汇算：全年估算应缴（' + TAXFILE_ESTIMATE_LABEL + '）' +
+      _tfMoney(bal.estimate.totalYuan) +
       '，已申报 ' + _tfMoney(bal.simPaidYuan + bal.simPendingYuan) +
       '、已预缴 ' + _tfMoney(bal.prepaidYuan) +
-      '、顾问已省下 ' + _tfMoney(bal.savingsYuan) + '，' +
+      '、顾问已按' + TAXFILE_ESTIMATE_LABEL + '省下 ' +
+      _tfMoney(bal.savingsYuan) + '，' +
       (balance > 0 ? '少缴的 ' + _tfMoney(balance) + ' 已补缴，现金真扣了。'
         : balance < 0 ? '多缴的 ' + _tfMoney(-balance) + ' 已退回，现金真进账了。'
         : '正好对平，不用补也不用退。') +
-      (bal.estimate.complete ? '' : '月账还不全，这次汇算只算读到的月份。') };
+      (bal.estimate.complete ? '' : '月账还不全，这次汇算按' +
+        TAXFILE_ESTIMATE_LABEL + '只算读到的月份。') };
   s.settlements.push(rec);
   if (s.settlements.length > TAXFILE_PARAMS.recordCap) {
     s.settlements.splice(0, s.settlements.length - TAXFILE_PARAMS.recordCap);
@@ -676,7 +696,8 @@ function taxfileHireAdvisor() {
   s.lastDay = day;
   var text = (renewing ? '税务筹划顾问续聘一年' : '税务筹划顾问聘好了') +
     '，顾问费 ' + _tfMoney(fee) + ' 已付清，聘期到第 ' + s.advisor.untilDay +
-    ' 天。顾问会按真实月账给节税建议，落地一条省一条，省下的记台账。';
+    ' 天。顾问会按真实月账给节税建议，落地一条省一条，省下的按' +
+    TAXFILE_ESTIMATE_LABEL + '记台账。';
   _tfLog(s, day, text, -fee);
   _tfBump();
   return { ok: true, advisor: _tfAdvisorView(), feeYuan: fee, text: text };
@@ -694,13 +715,15 @@ function _tfSuggestions() {
   });
   function item(id, title, saving, desc, risk) {
     return { id: id, year: year, title: title,
-      savingYuan: saving, available: saving != null && saving > 0,
+      savingYuan: saving, basisLabel: TAXFILE_ESTIMATE_LABEL,
+      available: saving != null && saving > 0,
       applied: !!applied[id],
       appliedSavingYuan: applied[id] ? Math.round(applied[id].savingYuan) : 0,
       desc: desc, risk: risk };
   }
   if (!est.available) {
-    var na = '今年的月账暂无，这条建议预计省多少先标暂无，不编数。';
+    var na = '今年的月账暂无，这条建议预计省多少（' + TAXFILE_ESTIMATE_LABEL +
+      '）先标暂无，不编数。';
     return [item('invoice', '补齐食材进项发票', null, na, '发票须是真实交易开的，虚开是大事。'),
       item('smallmicro', '用足小微企业所得税优惠', null, na, '要核对从业人数与资产总额，超了就享不了。'),
       item('surtaxhalf', '附加税费减半', null, na, '减半有政策期限，过期要按全额缴。')];
@@ -718,21 +741,25 @@ function _tfSuggestions() {
   return [
     item('invoice', '补齐食材进项发票', invoiceSaving,
       est.foodYuan == null
-        ? '食材账读不到，这条预计省多少先标暂无。'
-        : '食材取票从八成补到九成半，进项抵扣多一截，增值税与附加一起少缴，预计省 ' +
-          _tfMoney(invoiceSaving) + '。',
+        ? '食材账读不到，这条预计省多少（' + TAXFILE_ESTIMATE_LABEL + '）先标暂无。'
+        : '食材取票从八成补到九成半，进项抵扣多一截，增值税与附加一起少缴，预计省（' +
+          TAXFILE_ESTIMATE_LABEL + '）' + _tfMoney(invoiceSaving) + '。',
       '发票须是真实交易开的，虚开是大事；补票要赶在申报前。'),
     item('smallmicro', '用足小微企业所得税优惠', smallSaving > 0 ? smallSaving : null,
       smallSaving > 0
-        ? '今年税前利润 ' + _tfMoney(est.preTaxProfitYuan) + ' 没超过 ¥3,000,000，' +
-          '企业所得税按小微实际税负 5% 算比 25% 预计省 ' + _tfMoney(smallSaving) + '。'
-        : '今年税前利润 ' + _tfMoney(est.preTaxProfitYuan) +
+        ? '今年税前利润（' + TAXFILE_ESTIMATE_LABEL + '）' +
+          _tfMoney(est.preTaxProfitYuan) + ' 没超过 ¥3,000,000，' +
+          '企业所得税按小微实际税负 5% 算比 25% 预计省（' + TAXFILE_ESTIMATE_LABEL +
+          '）' + _tfMoney(smallSaving) + '。'
+        : '今年税前利润（' + TAXFILE_ESTIMATE_LABEL + '）' +
+          _tfMoney(est.preTaxProfitYuan) +
           '，眼下享不了小微优惠，这条先标暂无。',
       '要核对从业人数与资产总额，任一超了就享不了，顾问会先核对再落地。'),
     item('surtaxhalf', '附加税费减半', surtaxSaving > 0 ? surtaxSaving : null,
       surtaxSaving > 0
-        ? '附加税费按减半缴，预计省 ' + _tfMoney(surtaxSaving) + '。'
-        : '眼下估算附加税费是零，这条先标暂无。',
+        ? '附加税费按减半缴，预计省（' + TAXFILE_ESTIMATE_LABEL + '）' +
+          _tfMoney(surtaxSaving) + '。'
+        : '眼下附加税费估算（' + TAXFILE_ESTIMATE_LABEL + '）是零，这条先标暂无。',
       '减半有政策期限，过期要按全额缴，顾问会盯着期限提醒。')
   ];
 }
@@ -749,11 +776,12 @@ function taxfileApplySuggestion(id) {
   if (!sug) return { ok: false, reason: '顾问清单里没有这条建议。' };
   if (sug.applied) {
     return { ok: false, already: true,
-      reason: '「' + sug.title + '」今年已经落地了，省下的 ' +
-        _tfMoney(sug.appliedSavingYuan) + ' 已记台账，不会重复省。' };
+      reason: '「' + sug.title + '」今年已经落地了，按' + TAXFILE_ESTIMATE_LABEL +
+        '省下的 ' + _tfMoney(sug.appliedSavingYuan) + ' 已记台账，不会重复省。' };
   }
   if (!sug.available) {
-    return { ok: false, reason: '「' + sug.title + '」预计省多少暂无，' + sug.desc };
+    return { ok: false, reason: '「' + sug.title + '」预计省多少（' +
+      TAXFILE_ESTIMATE_LABEL + '）暂无，' + sug.desc };
   }
   var s = _tfEnsure();
   if (!s) return { ok: false, reason: '眼下还落地不了。' };
@@ -766,8 +794,9 @@ function taxfileApplySuggestion(id) {
   }
   s.savingsByYear[sug.year] = _tfSavingsYuan(sug.year) + sug.savingYuan;
   s.lastDay = day;
-  var text = '顾问建议「' + sug.title + '」落地了，' + sug.year + '年预计省下 ' +
-    _tfMoney(sug.savingYuan) + '，已记台账，往后预缴与汇算时抵减。风险提醒：' + sug.risk;
+  var text = '顾问建议「' + sug.title + '」落地了，' + sug.year + '年预计省下（' +
+    TAXFILE_ESTIMATE_LABEL + '）' + _tfMoney(sug.savingYuan) +
+    '，已记台账，往后预缴与汇算时抵减。风险提醒：' + sug.risk;
   _tfLog(s, day, text, 0);
   _tfBump();
   return { ok: true, suggestion: rec, savingYuan: sug.savingYuan,
@@ -843,10 +872,12 @@ function taxfileOverview() {
     suggestions: _tfSuggestions(),
     savingsRiskNote: (estTotal != null && estTotal > 0 &&
         savings > estTotal * TAXFILE_PARAMS.savingsRiskRatio)
-      ? '今年顾问建议已省下的 ' + _tfMoney(savings) + ' 超过估算应缴两成，' +
+      ? '今年顾问建议已按' + TAXFILE_ESTIMATE_LABEL + '省下的 ' +
+        _tfMoney(savings) + ' 超过估算应缴（' + TAXFILE_ESTIMATE_LABEL + '）两成，' +
         '税务核查的风险在涨，发票、合同与申报凭证务必留齐。'
       : '',
     netBenefitYuan: savings - adv.feesPaidYuan,
+    estimateLabel: TAXFILE_ESTIMATE_LABEL,
     log: s && Array.isArray(s.log) ? s.log.slice() : []
   };
 }
@@ -899,20 +930,26 @@ function taxfileHTML() {
   if (!est || !est.available) {
     h += '<p>' + _tfEsc(est ? est.note : '今年的月账暂无，应缴先标暂无，不编数。') + '</p>';
   } else {
-    h += '<p>' + ov.currentYear + '年以来估算应缴 ' + _tfMoney(est.totalYuan) +
-      '：增值税 ' + _tfMoney(est.vatYuan) + '、附加 ' + _tfMoney(est.surtaxYuan) +
-      '、企业所得税 ' + _tfMoney(est.citYuan) + '。' + _tfEsc(est.note) + '</p>';
+    h += '<p>' + ov.currentYear + '年以来估算应缴（' + TAXFILE_ESTIMATE_LABEL + '）' +
+      _tfMoney(est.totalYuan) +
+      '：增值税（' + TAXFILE_ESTIMATE_LABEL + '）' + _tfMoney(est.vatYuan) +
+      '、附加（' + TAXFILE_ESTIMATE_LABEL + '）' + _tfMoney(est.surtaxYuan) +
+      '、企业所得税（' + TAXFILE_ESTIMATE_LABEL + '）' + _tfMoney(est.citYuan) +
+      '。' + _tfEsc(est.note) + '</p>';
     h += '<p>已申报 ' + _tfMoney((ov.simPaidYuan || 0) + (ov.simPendingYuan || 0)) +
       '（已缴 ' + _tfMoney(ov.simPaidYuan) + '、申报单待缴 ' + _tfMoney(ov.simPendingYuan) +
-      '），本域已预缴 ' + _tfMoney(ov.prepaidYuan) + '，顾问已省下 ' +
-      _tfMoney(ov.savingsYuan) + '，还差 ' +
+      '），本域已预缴 ' + _tfMoney(ov.prepaidYuan) + '，顾问已按' +
+      TAXFILE_ESTIMATE_LABEL + '省下 ' + _tfMoney(ov.savingsYuan) +
+      '，按' + TAXFILE_ESTIMATE_LABEL + '还差 ' +
       _tfMoney(Math.max(0, ov.balanceYuan || 0)) + '。已申报的不重复缴。</p>';
     if (ov.balanceYuan > 0) {
       h += '<p><button onclick="GAME.mut.taxfile.prepayQuarter()">第' +
-        ov.currentQuarter + '季度预缴 ' + _tfMoney(ov.balanceYuan) + '</button></p>';
+        ov.currentQuarter + '季度预缴（按' + TAXFILE_ESTIMATE_LABEL + '）' +
+        _tfMoney(ov.balanceYuan) + '</button></p>';
     }
     h += '<p><button onclick="GAME.mut.taxfile.annualSettle(' + (ov.currentYear - 1) +
-      ')">' + (ov.currentYear - 1) + '年汇算多退少补</button></p>';
+      ')">' + (ov.currentYear - 1) + '年汇算多退少补（按全年' +
+      TAXFILE_ESTIMATE_LABEL + '）</button></p>';
   }
   if (ov.prepayments.length || ov.settlements.length) {
     h += '<ul>';
@@ -929,14 +966,16 @@ function taxfileHTML() {
   var adv = ov.advisor;
   if (!adv.hired) {
     h += '<p>还没聘顾问。聘一年 ' + _tfMoney(adv.feeYuan) +
-      '，顾问按真实月账给节税建议，落地一条省一条，省下的记台账抵减预缴与汇算。</p>';
+      '，顾问按真实月账给节税建议，落地一条省一条，省下的按' +
+      TAXFILE_ESTIMATE_LABEL + '记台账抵减预缴与汇算。</p>';
     h += '<p><button onclick="GAME.mut.taxfile.hireAdvisor()">聘请顾问一年（' +
       _tfMoney(adv.feeYuan) + '）</button></p>';
   } else {
     h += '<p>顾问聘期到第 ' + adv.untilDay + ' 天' +
       (adv.active ? '' : '，已经到期，没有自动续费') +
       '，一共付了顾问费 ' + _tfMoney(adv.feesPaidYuan) +
-      '，今年建议已省下 ' + _tfMoney(ov.savingsYuan) + '。</p>';
+      '，今年建议已按' + TAXFILE_ESTIMATE_LABEL + '省下 ' +
+      _tfMoney(ov.savingsYuan) + '。</p>';
     h += '<p><button onclick="GAME.mut.taxfile.hireAdvisor()">续聘顾问一年（' +
       _tfMoney(adv.feeYuan) + '）</button></p>';
     h += '<ul>';
@@ -944,10 +983,12 @@ function taxfileHTML() {
       h += '<li>' + _tfEsc(sg.title) + '：' + _tfEsc(sg.desc) +
         '风险提醒：' + _tfEsc(sg.risk);
       if (sg.applied) {
-        h += '今年已落地，省下的 ' + _tfMoney(sg.appliedSavingYuan) + ' 已记台账。';
+        h += '今年已落地，按' + TAXFILE_ESTIMATE_LABEL + '省下的 ' +
+          _tfMoney(sg.appliedSavingYuan) + ' 已记台账。';
       } else if (sg.available && adv.active) {
         h += ' <button onclick="GAME.mut.taxfile.applySuggestion(\'' + _tfJsId(sg.id) +
-          '\')">落地这条，预计省 ' + _tfMoney(sg.savingYuan) + '</button>';
+          '\')">落地这条，预计省（' + TAXFILE_ESTIMATE_LABEL + '）' +
+          _tfMoney(sg.savingYuan) + '</button>';
       }
       h += '</li>';
     });
@@ -1014,4 +1055,8 @@ try {
  *    capops 界面展示待缴、capital 展示代缴合计时请扣减只读
  *    出口 taxfileWithholdingPaidYuan()（新股东这一截），
  *    否则那边仍显示未扣减的累计数。增值税 / 企税预缴与汇算
- *    已抵减 SIM.tax 已缴与待缴申报单，不与财务申报单双扣。 */
+ *    已抵减 SIM.tax 已缴与待缴申报单，不与财务申报单双扣。
+ * 6) 估算口径标注（v2.60）：估算数统一标注「估算」
+ *    （TAXFILE_ESTIMATE_LABEL，overview.estimateLabel 与
+ *    estimate/suggestions 的 basisLabel 同值），实缴数不带；
+ *    宿主若另行展示本域估算数，请带同一标注，计算未改。 */

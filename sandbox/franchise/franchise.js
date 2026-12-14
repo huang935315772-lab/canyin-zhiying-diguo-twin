@@ -855,7 +855,7 @@ function franchiseInterview(id) {
 }
 function franchiseSetDisclosure(id, mode) {
   var c = frCand(id); if (!c) return { ok: false, reason: '候选人不存在' };
-  if (mode && mode !== '如实') return { ok: false, reason: '一期只按如实披露签约：把单店投资与回本周期照实说清' }; // 乐观/模糊二期（§5.3）
+  if (mode && mode !== '如实') return { ok: false, reason: '加盟披露只能照实说：把单店投资与回本周期照实说清' }; // 乐观/模糊二期（§5.3）
   c.disclose = '如实';
   return { ok: true, cand: c };
 }
@@ -880,7 +880,7 @@ function franchiseSignContract(candId, opts) {
   var rep = (c.deepState === '已出报告' && c.deepReport) ? c.deepReport : null;
   var realFunds = (rep && typeof rep.verifiedFunds === 'number') ? rep.verifiedFunds : c.funds;
   if (realFunds < Math.round(invest * FR_PARAMS.fundsQualifyRatio)) return { ok: false, reason: rep ? '细查核实他实际能投的约 ' + frMoney(realFunds) + '，不够覆盖单店投资，签了也开不起来' : '他的可投现金不够覆盖单店投资，签了也开不起来' };
-  if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '一期只按如实披露签约' };
+  if (opts.disclose && opts.disclose !== '如实') return { ok: false, reason: '加盟披露只能照实说，不能往好里说' };
   /* 挂哪块招牌：签约时定的优先，没定就按候选人登记时想挂的 */
   var brandOpt = frResolveBrandOpt({ brandId: opts.brandId || c.brandId });
   if (!brandOpt.ok) return { ok: false, reason: brandOpt.reason };

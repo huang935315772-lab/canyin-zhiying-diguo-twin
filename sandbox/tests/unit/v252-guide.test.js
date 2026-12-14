@@ -50,7 +50,7 @@ test('旧档无 guide 键可读，Restore 不落键', () => {
   const g = newGame();
   expect(ev(g, 'guideRestore()')).toBe(false);
   expect(ev(g, 'GAME.state.guide')).toBeUndefined();
-  expect(J(g, 'guideOverview()').achievements.length).toBe(12);
+  expect(J(g, 'guideOverview()').achievements.length).toBe(21);
   expect(ev(g, 'guideHTML()')).toContain('还没解锁');
 });
 

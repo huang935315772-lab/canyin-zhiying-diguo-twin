@@ -177,7 +177,7 @@ test('财产/停业/舆情/罚款类别：该赔的进待审，不在保障的�
   const fire = auto(g, { eventKind: '火灾', eventId: 'EV-P1', lossYuan: 105000, source: '后厨起火修缮' });
   expect(fire).toMatchObject({ status: '待审', payoutYuan: 100000 }); // 免赔 5000
   const closed = auto(g, { eventKind: '停业', eventId: 'EV-I1', lossYuan: 110000, source: '封路停业三天' });
-  expect(closed).toMatchObject({ status: '待审', payoutYuan: 100000 }); // 免赔 10000
+  expect(closed).toMatchObject({ status: '待审', payoutYuan: 107000 }); // 免赔 3000（v2.58 校准）
   const opinion = auto(g, { eventKind: '投诉发酵', eventId: 'EV-O1', lossYuan: 5000, source: '差评安抚赔偿' });
   expect(opinion.status).toBe('拒赔');
   expect(opinion.reason).toContain('不在财产险、公众责任险、营业中断险的保障里');
@@ -187,7 +187,7 @@ test('财产/停业/舆情/罚款类别：该赔的进待审，不在保障的�
   expect(fine.status).toBe('拒赔');
   expect(fine.reason).toContain('罚款不在保险保障里');
   ev(g, 'riskmgmtV255Tick(221);');
-  expect(cash(g)).toBe(1000000 - 18000 - 15000 + 200000);
+  expect(cash(g)).toBe(1000000 - 21000 - 7000 + 207000); // v2.58 校准：保费 21000+7000，赔付 100000+107000
 });
 
 test('扣钱前现金不够不登记，钱够了再来照常登记；已扣款的少花钱退回', () => {
@@ -248,7 +248,7 @@ test('台账界面三列齐全写依据，无禁词', () => {
   ev(g, `GAME.mut.riskmgmt.fileClaim('public', 'EV-H3', 23000, '食安');`);
   const html = ev(g, 'riskmgmtHTML()');
   for (const t of ['理赔台账', '待审', '已赔', '拒赔', '预计赔 ¥50,000',
-    '公众责任险赔付 ¥20,000', '还没投保财产险', '吃出异物安抚赔偿', '后厨起火']) {
+    '公众责任险预计赔 ¥20,000', '还没投保财产险', '吃出异物安抚赔偿', '后厨起火']) {
     expect(html).toContain(t);
   }
   const banned = ['架构', '引擎', '模型口径', '内部模型', '指挥中心', '工作台皮肤',

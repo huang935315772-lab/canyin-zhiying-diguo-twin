@@ -2,13 +2,13 @@
 /* v2.4：城市面板订阅（原在扩张计划块内，expand.js 纳入 BLOCKS 前移到块外，行为不变） */
 if (typeof GAME !== 'undefined' && GAME.on && typeof refreshCityPanel === 'function') { GAME.on('stores', refreshCityPanel); GAME.on('time', refreshCityPanel); }
 const CROSS = [
-  { id: 'appr', name: '企业审批中心', ic: 'scale', desc: '采购 · 付款 · 招聘 · 预算 · 合同 · 投资 · 门店建设', stat: () => '待审批 ' + apprCount() + ' 件' },
-  { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '新店建设 · 系统开发 · 品牌活动 · 组织改革', stat: () => '进行中 ' + projAll().filter(p => p.status === '进行中').length + ' 个' },
-  { id: 'meet', name: '企业会议管理中心', ic: 'users', desc: '会议安排 · 议题 · 纪要 · 决议与任务追踪', stat: () => '待召开 ' + XMEET.filter(m => m.st === '待召开').length + ' 场' },
-  { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '制度发布 · 修订 · 版本管理 · 员工签收 · 执行检查', stat: () => '制度 42 项 · 签收率 91%' },
-  { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '合同 · 证照 · 财务凭证 · 员工档案 · 项目文件', stat: () => '已归档 1,786 份' },
-  { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '跨部门任务分配 · 责任人 · 截止日期 · 逾期提醒', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
-  { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '部门 KPI · 员工绩效 · 目标完成率 · 奖金与考核周期', stat: () => '本月考核进行中' },
+  { id: 'appr', name: '企业审批中心', ic: 'scale', desc: '花钱和用人的事，都先过这一关', stat: () => '待审批 ' + apprCount() + ' 件' },
+  { id: 'proj', name: '企业项目管理中心', ic: 'briefcase', desc: '公司的大事小情，都在这儿排着队推进', stat: () => '进行中 ' + projAll().filter(p => p.status === '进行中').length + ' 个' },
+  { id: 'meet', name: '企业会议管理中心', ic: 'users', desc: '开会定下的事，散会后有人盯着落地', stat: () => '待召开 ' + XMEET.filter(m => m.st === '待召开').length + ' 场' },
+  { id: 'reg', name: '企业制度管理中心', ic: 'doc', desc: '规矩定下来，还要确保人人都知道、照着做', stat: () => '制度 42 项 · 签收率 91%' },
+  { id: 'arch', name: '企业档案中心', ic: 'folder', desc: '公司的家底文件，都收在这儿，要用时找得到', stat: () => '已归档 1,786 份' },
+  { id: 'task', name: '企业任务督办中心', ic: 'flag', desc: '派下去的活谁接、几号交、拖没拖，一眼看清', stat: () => '逾期 ' + XTASK.filter(t => t.due < gDay && t.pr < 100).length + ' 件' },
+  { id: 'perf', name: '企业绩效管理中心', ic: 'target', desc: '每个部门、每个人干得怎么样，奖金怎么发，都看这里', stat: () => '本月考核进行中' },
   { id: 'risk', name: '企业风险预警中心', ic: 'alert', desc: '哪家店不对劲、哪件事快出问题，提前给老板提个醒', stat: () => XRISK().filter(r => r.lv >= 3).length + ' 项高风险' },
   { id: 'org248', name: '组织与事业部', ic: 'users', desc: '后台的活集中起来办，一摊生意先试点着单算账', stat: () => (typeof org248Overview === 'function' ? (() => { const o = org248Overview(); return (o.ssc.active ? '共享中心运转中' : '共享中心未设立') + ' · 事业部 ' + o.divisions.filter(d => d.status !== '已叫停').length + ' 个 · 健康度 ' + (o.health.score == null ? '暂无' : o.health.score + ' 分'); })() : '待打开') },
 ];

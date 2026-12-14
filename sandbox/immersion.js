@@ -1124,7 +1124,7 @@ function immPromoActiveFor(storeId, day) {
 function _immRivalFollowPrice(storeId) {
   var s = _immStoreById(storeId);
   if (!s) return { ok: false, reason: '找不到这家店' };
-  if (typeof rivalSetPriceFactor !== 'function' || typeof rivalGetPriceFactor !== 'function') return { ok: false, reason: '竞争系统未加载' };
+  if (typeof rivalSetPriceFactor !== 'function' || typeof rivalGetPriceFactor !== 'function') return { ok: false, reason: '对手那边的动静眼下摸不清，稍后再试' };
   var cur = rivalGetPriceFactor(s);
   var tiers = _immPriceTiers().slice().sort(function (a, b) { return a - b; });
   var target = null;
@@ -2047,7 +2047,7 @@ function _immExecute(item, optionId, opts) {
       return { ok: false, reason: '没有这个选项' };
     }
     case 'crisis': {
-      if (typeof crisisAct !== 'function') return { ok: false, reason: '危机系统未加载' };
+      if (typeof crisisAct !== 'function') return { ok: false, reason: '这件事眼下没人接得住，稍后再试' };
       var target = p.caseId || p.omenId;
       if (!target) return { ok: false, reason: '找不到这条危机' };
       if (optionId === 'watch') return { ok: true, note: '先盯着，过期会自己升级' };
@@ -2107,7 +2107,7 @@ function _immExecute(item, optionId, opts) {
       try { if (typeof delivState === 'function') o = delivState().orders.filter(function (x) { return x.id === p.orderId; })[0] || null; } catch (e) {}
       if (!o) return { ok: true, stale: true, note: '这单已经送完了，不用再处理' };
       if (optionId === 'reassign') {
-        if (typeof delivReassignOrder !== 'function') return { ok: false, reason: '配送系统未加载' };
+        if (typeof delivReassignOrder !== 'function') return { ok: false, reason: '配送那边眼下派不了单，稍后再试' };
         var r = delivReassignOrder(p.orderId);
         if (!r) return { ok: false, reason: '现在没有空闲骑手' };
         _immFeed('配送管理中心', '杨阳', p.orderId + ' 已改派另一位骑手', '经营');
@@ -2161,7 +2161,7 @@ function _immExecute(item, optionId, opts) {
     }
     case 'complaint': {
       if (optionId === 'coupon') {
-        if (typeof custHandleComplaint !== 'function') return { ok: false, reason: '客诉系统未加载' };
+        if (typeof custHandleComplaint !== 'function') return { ok: false, reason: '客服那边眼下接不了这单，稍后再试' };
         var amt = _immClamp(Math.round(opts.amt || IMM_COUPON_DEFAULT), 15, 30);
         var okc = custHandleComplaint(p.complaintId, 'coupon', amt);
         if (!okc) return { ok: false, reason: '现金不够，先想办法' };

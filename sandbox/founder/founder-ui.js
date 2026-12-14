@@ -744,6 +744,9 @@ function _fdrTabLegacy(B, tab) {
     '<div style="margin-top:8px">转 <input id="fdrFamilyPct" type="number" min="0" step="1" placeholder="百分点" style="width:76px;padding:6px;font-size:13px"> 个百分点到家族名下 ' +
     '<button class="actBtn" data-fdr-act="transfer-family-equity">划转</button></div></div>';
 
+  // v2.60 传承深化：接班人培养 / 宪章复盘 / 资产配置（founder2.js 卡片）
+  if (typeof fdr2SuccessionHTML === 'function') { try { h += fdr2SuccessionHTML(); } catch (e) {} }
+
   B.innerHTML = h;
 }
 
@@ -986,6 +989,34 @@ function _fdrBind(B, tab) {
         if (famPct == null || famPct <= 0) { _fdrToast('先填要转几个百分点到家族名下'); return; }
         if (!_fdrConfirm('把 ' + famPct + ' 个百分点股份转到家族成员名下？你和家族合计守住 51%，公司还是自家说了算。')) return;
         _fdrDo(B, tab, function () { return m.transferFamilyEquity(famPct); }, '股份转到家族名下了');
+      } else if (act === 'succ-start-plan') {
+        _fdrDo(B, tab, function () { return m.startSuccessionPlan(); }, '培养计划定下了');
+      } else if (act === 'succ-enroll') {
+        _fdrDo(B, tab, function () { return m.enrollSuccessor(id); }, '进培养名单了');
+      } else if (act === 'succ-rotation') {
+        _fdrDo(B, tab, function () { return m.startRotation(id); }, '轮岗开始了');
+      } else if (act === 'succ-assess') {
+        _fdrDo(B, tab, function () { return m.assessSuccessor(id); }, '考核定级完了');
+      } else if (act === 'succ-planb') {
+        var whoSel = B.querySelector ? B.querySelector('#fdrSuccPlanBWho') : null;
+        var trigInp = B.querySelector ? B.querySelector('#fdrSuccPlanBTrigger') : null;
+        var trig = trigInp ? String(trigInp.value || '').trim() : '';
+        if (!whoSel || !whoSel.value) { _fdrToast('先挑托付的人'); return; }
+        if (!trig) { _fdrToast('先写明什么情形下由他接手'); return; }
+        _fdrDo(B, tab, function () { return m.setSuccessionPlanB(whoSel.value, trig); }, '接班预案落纸了');
+      } else if (act === 'succ-charter-review') {
+        _fdrDo(B, tab, function () { return m.charterReview(); }, '今年的宪章复盘做完了');
+      } else if (act === 'succ-alloc-target') {
+        var acInp = B.querySelector ? B.querySelector('#fdrAllocCash') : null;
+        var asInp = B.querySelector ? B.querySelector('#fdrAllocSteady') : null;
+        var agInp = B.querySelector ? B.querySelector('#fdrAllocGrowth') : null;
+        var ac = acInp ? _fdrNum(acInp.value) : null;
+        var asv = asInp ? _fdrNum(asInp.value) : null;
+        var ag = agInp ? _fdrNum(agInp.value) : null;
+        if (ac == null || asv == null || ag == null) { _fdrToast('现金、稳健、进取三份比例都填上，加起来正好 100%'); return; }
+        _fdrDo(B, tab, function () { return m.setAllocTarget({ cash: ac, steady: asv, growth: ag }); }, '目标配置定下了');
+      } else if (act === 'succ-rebalance') {
+        _fdrDo(B, tab, function () { return m.rebalance(); }, '按目标调完仓了');
       }
     });
   });

@@ -1,4 +1,6 @@
 /* v2.23 加盟深度背调：第三方细查 ¥12,000 / 5 天 / 结论挂钩签约与开店后表现。
+ * v2.25 起下单先经法务审批（核材料 1 天）、报告经法务复核（1 天）才生效，
+ * 本文件流程已按新链更新，法务链本身的用例见 v225-franchise-legal.test.js。
  * 桩注入方式同 v219-franchise.test.js。 */
 import { test, expect } from 'vitest';
 import { runInContext } from 'node:vm';
@@ -41,15 +43,21 @@ function readyCandidate(g) {
 function setCand(g, id, patch) {
   ev(g, `(function(){ var c = franchiseState().candidates.find(x => x.id === '${id}'); Object.assign(c, ${JSON.stringify(patch)}); })()`);
 }
-/* 基础背调 + 发起深调 + 等满 5 天，返回报告 */
+/* 基础背调 + 送法务审批（1 天）+ 批下单 + 等满 5 天报告 + 法务复核（1 天）批过，返回生效报告 */
 function deepReport(g, id) {
   expect(ev(g, `GAME.mut.franchise.checkCandidate('${id}', 1)`).ok).toBe(true);
   expect(ev(g, `GAME.mut.franchise.checkCandidate('${id}', 2)`).ok).toBe(true);
+  adv(g, 1);
+  expect(ev(g, `GAME.mut.franchise.deepApprove('${id}')`).ok).toBe(true);
   adv(g, 5);
+  expect(candOf(g, id).deepState).toBe('待法务复核');
+  adv(g, 1);
+  expect(ev(g, `GAME.mut.franchise.deepApprove('${id}')`).ok).toBe(true);
+  expect(candOf(g, id).deepState).toBe('已出报告');
   return candOf(g, id).deepReport;
 }
 
-test('深调流程：须先基础背调、真扣 ¥12,000、5 天出报告、查证中不可签约、重复深调拦截不扣钱', () => {
+test('深调流程：须先基础背调、法务审批后真扣 ¥12,000、5 天出报告、法务复核后结论生效、期间不可签约、重复深调拦截不扣钱', () => {
   const g = newGame();
   const cand = readyCandidate(g);
   // 没做基础背调不能直接深调，且零扣钱
@@ -61,12 +69,20 @@ test('深调流程：须先基础背调、真扣 ¥12,000、5 天出报告、查
   expect(ev(g, `GAME.mut.franchise.checkCandidate('${cand.id}', 1)`).ok).toBe(true);
   expect(html(g)).toContain('请第三方细查');
   expect(html(g)).toContain('min-height:44px');
-  // 发起深调：扣 12000、状态查证中、到期日 = 今天 + 5
+  // 发起深调：先送法务审批、还没扣钱；法务核材料 1 天后批下单才扣 12000
   const day0 = ev(g, 'GAME.state.time.day');
   const cash1 = ev(g, 'GAME_CASH');
   const start = ev(g, `GAME.mut.franchise.checkCandidate('${cand.id}', 2)`);
   expect(start.ok).toBe(true);
-  expect(start.dueDay).toBe(day0 + 5);
+  expect(start.stage).toBe('法务审批中');
+  expect(start.readyDay).toBe(day0 + 1);
+  expect(ev(g, 'GAME_CASH')).toBe(cash1);
+  expect(candOf(g, cand.id).deepState).toBe('法务审批中');
+  expect(html(g)).toContain('在法务合规中心等批');
+  adv(g, 1);
+  const appr = ev(g, `GAME.mut.franchise.deepApprove('${cand.id}')`);
+  expect(appr.ok).toBe(true);
+  expect(appr.dueDay).toBe(day0 + 1 + 5);
   expect(ev(g, 'GAME_CASH')).toBe(cash1 - 12000);
   expect(candOf(g, cand.id).deepState).toBe('查证中');
   expect(ev(g, `franchiseState().ledger.filter(e => e.kind === '深度背调费').length`)).toBe(1);
@@ -78,10 +94,16 @@ test('深调流程：须先基础背调、真扣 ¥12,000、5 天出报告、查
   expect(again.ok).toBe(false); expect(again.reason).toContain('正在细查');
   expect(ev(g, 'GAME_CASH')).toBe(cash1 - 12000);
   expect(html(g)).toContain('第三方细查中');
-  // 4 天还没报告，第 5 天出报告
+  // 4 天还没报告，第 5 天报告到、送法务复核；复核 1 天后批过结论才生效
   adv(g, 4);
   expect(candOf(g, cand.id).deepState).toBe('查证中');
   adv(g, 1);
+  expect(candOf(g, cand.id).deepState).toBe('待法务复核');
+  expect(candOf(g, cand.id).checked).toBe(1);
+  expect(html(g)).toContain('法务正在复核');
+  expect(html(g)).not.toContain('第三方细查结论');
+  adv(g, 1);
+  expect(ev(g, `GAME.mut.franchise.deepApprove('${cand.id}')`).ok).toBe(true);
   const done = candOf(g, cand.id);
   expect(done.deepState).toBe('已出报告');
   expect(done.checked).toBe(2);
@@ -197,11 +219,14 @@ test('现金不足零副作用 + 旧档字段懒补齐', () => {
   expect(candOf(g, cand.id).deepState).toBe('');
   expect(candOf(g, cand.id).deepReport).toBe(null);
   expect(ev(g, 'franchiseState().ledger.length')).toBe(ledgerLen);
-  // 旧档：删掉深调字段后 franchiseState 懒补齐，不丢候选人
-  ev(g, `(function(){ var c = franchiseState().candidates[0]; delete c.deepState; delete c.deepStartDay; delete c.deepDueDay; delete c.deepReport; })()`);
+  // 旧档：删掉深调字段（含 v2.25 法务链字段）后 franchiseState 懒补齐，不丢候选人
+  ev(g, `(function(){ var c = franchiseState().candidates[0]; delete c.deepState; delete c.deepStartDay; delete c.deepDueDay; delete c.deepReport; delete c.deepApprId; delete c.deepApprReadyDay; delete c.deepReviewApprId; delete c.deepReviewReadyDay; delete c.deepNote; })()`);
   const restored = candOf(g, cand.id);
   expect(restored.deepState).toBe('');
   expect(restored.deepDueDay).toBe(0);
   expect(restored.deepReport).toBe(null);
+  expect(restored.deepApprId).toBe(null);
+  expect(restored.deepReviewReadyDay).toBe(0);
+  expect(restored.deepNote).toBe('');
   expect(restored.checked).toBe(1);
 }, 30000);

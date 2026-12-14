@@ -13,8 +13,9 @@
  *     「筹备完成，待择日开业」：不自动开业、不进国内门店名单、
  *     不产生任何海外营收，等老板亲手择日开业（见第 4 点）。
  *  3) 跨境供应链：给筹备中（或已筹备完成待开业）的海外首店搭一条
- *     线路，冷链海运 / 冷链空运两档，搭建费真扣、月维护费每 30 天
- *     真扣；可以停用，停用后不再扣维护费，恢复时先付一个月维护费
+ *     线路，冷链海运 / 冷链空运两档，搭建费真扣公司现金；月维护费
+ *     每 30 天从店里口袋付（见第 11 点），不再直接扣公司现金；
+ *     可以停用，停用后不再扣维护费，恢复时先付一个月维护费
  *     再接着走（免得停停开开白占便宜）。开业前关税与运费只给估算
  *     并明示估算的算法（按每月约 ¥300,000 货值估），没有真货在走
  *     就不从账上扣；开业后按当日实际货值真算进每日账。这是往外
@@ -48,7 +49,7 @@
  *     再改。每家店可搭本地仓或签本地供应商，搭建与月维护真扣，
  *     当地买的那部分食材价钱不再高 25%（本地仓高 8%、本地供应商
  *     高 15%），跨境那部分才算关税运费，两边分开记、不双计；
- *     本地供应链月费付不起就先停下并明示，恢复先付一个月。
+ *     本地供应链月费从这家店口袋付（见第 11 点），恢复先付一个月。
  *  8) 海外第三家：门槛比第二家更严，先评估、达标才开放筹备——
  *     两家未关的店都在营业（没暂停）、较新一家开业满 90 天、两家
  *     各自累计净额为正且合计满 ¥500,000、两家都没欠账、区域办公
@@ -74,6 +75,18 @@
  *     预拨与收回只是集团内部挪钱，不算营收利润，与逐日净额、
  *     母公司下拨上划都分开记，不双计；累计贡献对平里尚未结清
  *     = 盈利待收 − 欠账 + 店里口袋现金。
+ * 11) 海外月费走店里口袋（v2.60）：本地供应链与跨境线路的
+ *     月维护费（含恢复时先付的那一个月）改从海外店周转金
+ *     口袋付，口袋不够的部分记这家店欠账明示，不再直接扣
+ *     公司现金，也不再因为付不起就把供应链停下。跨境线路
+ *     同市场几家共用时月费只收一次、按家数平摊到各店口袋/
+ *     欠账（余数记第一家）；线路对应的店还没开业时月费先记
+ *     在线路账上欠着，店开业时整笔转到这家店欠账。月费是
+ *     这家店实实在在花掉的钱，逐店累计（monthlyFeesCny）
+ *     并在累计贡献里扣掉：口袋付的那截预拨时已经出过公司
+ *     现金、不再扣一遍，欠账那截往后盈利先还，预拨归还
+ *     照旧，两边不双计，贡献对平仍成立。搭建费、区域办公
+ *     室运营费照旧走公司现金，不在这条里。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -439,6 +452,10 @@ function _ovHeal(o) {
     if (_ovNum(s.monthlyFee) == null) s.monthlyFee = mode.monthlyFee;
     if (_ovNum(s.nextChargeDay) == null) s.nextChargeDay = s.builtDay + 30;
     if (_ovNum(s.totalPaid) == null || s.totalPaid < 0) s.totalPaid = s.buildCost;
+    /* 线路月费欠账（v2.60）：店还没开业时月费先记在线路账上；
+     * 旧档没有这笔是真没有，补零。 */
+    if (_ovNum(s.feeDebtCny) == null || s.feeDebtCny < 0) s.feeDebtCny = 0;
+    s.feeDebtCny = Math.round(s.feeDebtCny);
     if (typeof s.stoppedReason !== 'string') s.stoppedReason = '';
     if (_ovNum(s.stoppedDay) == null) s.stoppedDay = null;
   });
@@ -580,6 +597,12 @@ function _ovHeal(o) {
     /* 周转金预拨（v2.59）：旧档没有这本账是真没有预拨过，补零；
      * 口袋现金、欠母公司的预拨、累计预拨/亲手收回/盈利自动归还
      * 各记各的，往来记录只留预拨与收回（自动归还逐日在经营账）。 */
+    /* 供应链月费累计（v2.60）：旧档月费走的是公司现金、没记
+     * 在店账上，补零不回头改旧账；往后从口袋/欠账付的逐笔添。 */
+    if (_ovNum(st2.monthlyFeesCny) == null || st2.monthlyFeesCny < 0) {
+      st2.monthlyFeesCny = 0;
+    }
+    st2.monthlyFeesCny = Math.round(st2.monthlyFeesCny);
     ['workingCashCny', 'advanceOutstandingCny', 'advanceGivenCny',
      'advanceRecalledCny', 'advanceAutoRepaidCny'].forEach(function (k) {
       if (_ovNum(st2[k]) == null || st2[k] < 0) st2[k] = 0;
@@ -1072,7 +1095,9 @@ function overseasAbandonPrep() {
     s.status = 'stopped';
     s.stoppedReason = '筹备放弃，线路跟着停了';
     s.stoppedDay = day;
-    supplyNote = '给这家店搭的供应链线路也跟着停了，往后不再扣维护费。';
+    supplyNote = '给这家店搭的供应链线路也跟着停了，往后不再扣维护费。' +
+      (s.feeDebtCny > 0
+        ? '线路账上还欠着月费 ' + _ovMoney(s.feeDebtCny) + '，记在账上不藏。' : '');
   }
   _ovLog(o, day, label + '的筹备放弃了，已经花掉的 ' + _ovMoney(p.spent) +
     ' 不退。' + supplyNote, 0);
@@ -1120,24 +1145,32 @@ function overseasBuildSupply(modeId, marketId) {
     o.supplyHistory.push(existing);
     o.supplies = o.supplies.filter(function (x) { return x !== existing; });
   }
+  /* 换线路时旧线路上欠着的月费带到新线路账上，账不因为换线路就没了。 */
+  var carriedFeeDebt = existing
+    ? Math.max(0, Math.round(_ovNum(existing.feeDebtCny) || 0)) : 0;
   var line = { marketId: m.id, mode: mode.id, status: 'active', builtDay: day,
     buildCost: mode.buildCost, monthlyFee: mode.monthlyFee,
-    nextChargeDay: day + 30, totalPaid: mode.buildCost, stoppedReason: '', stoppedDay: null };
+    nextChargeDay: day + 30, totalPaid: mode.buildCost, feeDebtCny: carriedFeeDebt,
+    stoppedReason: '', stoppedDay: null };
   o.supplies.push(line);
   o.supply = o.supplies[0];
   var est = _ovSupplyEstimate(m, mode);
   var sharedCount = _ovLiveStores(o).filter(function (st) { return st.marketId === m.id; }).length;
   _ovLog(o, day, '给' + m.name + '搭好了' + mode.label + '线路，搭建花了 ' +
     _ovMoney(mode.buildCost) + '，往后每 30 天维护费 ' + _ovMoney(mode.monthlyFee) +
-    '，下回第 ' + (day + 30) + ' 天扣。' +
+    '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' + (day + 30) + ' 天扣。' +
+    (carriedFeeDebt > 0
+      ? '旧线路上欠着的月费 ' + _ovMoney(carriedFeeDebt) + ' 带到这条线路账上，店开业时转到店里欠账。' : '') +
     (sharedCount > 1 ? '这条线路' + _ovCountWord(sharedCount) +
       '家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。' : ''),
     mode.buildCost);
   _ovBump();
   return { ok: true, marketId: m.id, mode: mode.id, buildCost: mode.buildCost,
     monthlyFee: mode.monthlyFee, nextChargeDay: day + 30, estimate: est,
+    feeDebtCny: carriedFeeDebt,
     text: m.name + '的' + mode.label + '线路搭好了，搭建 ' + _ovMoney(mode.buildCost) +
-      ' 已付，维护费每 30 天 ' + _ovMoney(mode.monthlyFee) + '。' };
+      ' 已付，维护费每 30 天 ' + _ovMoney(mode.monthlyFee) +
+      '，从店里口袋付、口袋不够记欠账。' };
 }
 function _ovFindSupply(o, marketId) {
   if (marketId) return _ovSupplyFor(o, marketId);
@@ -1175,21 +1208,23 @@ function overseasResumeSupply(marketId) {
     return { ok: false, reason: '这条线路对应的店已经不在了，恢复不了；重新筹备后再搭新线路。' };
   }
   var m = _ovMarket(s.marketId), mode = _ovMode(s.mode);
-  if (!_ovCanPay(s.monthlyFee)) return _ovNoCash(s.monthlyFee, m.name + '线路恢复的一个月维护费');
-  if (!_ovSpend(s.monthlyFee, '跨境供应链维护费：' + m.name + ' · ' + mode.label)) {
-    return { ok: false, reason: '维护费没扣成，线路先不恢复，什么都没动。' };
-  }
+  /* 恢复先付的一个月维护费同样从店里口袋付、口袋不够记欠账，
+   * 不再直接扣公司现金，也不用等现金宽裕才恢复得了。 */
   var day = _ovDay();
+  var feePay = _ovChargeSupplyMonthlyFee(o, s);
   s.status = 'active';
   s.stoppedReason = '';
   s.stoppedDay = null;
   s.totalPaid += s.monthlyFee;
   s.nextChargeDay = day + 30;
   _ovLog(o, day, m.name + '的' + mode.label + '线路恢复了，先付了一个月维护费 ' +
-    _ovMoney(s.monthlyFee) + '，下回第 ' + s.nextChargeDay + ' 天扣。', s.monthlyFee);
+    _ovMoney(s.monthlyFee) + '：' + feePay.text +
+    '下回第 ' + s.nextChargeDay + ' 天扣。', 0);
   _ovBump();
   return { ok: true, marketId: s.marketId, monthlyFee: s.monthlyFee, nextChargeDay: s.nextChargeDay,
-    text: '线路恢复了，一个月维护费 ' + _ovMoney(s.monthlyFee) + ' 已付。' };
+    pocketUsed: feePay.pocketUsed, debtAdded: feePay.debtAdded,
+    feeDebtCny: feePay.feeDebtCny, shares: feePay.shares,
+    text: '线路恢复了，一个月维护费 ' + _ovMoney(s.monthlyFee) + '：' + feePay.text };
 }
 
 /* ================= 首店开业与经营（v2.55） ================= */
@@ -1217,6 +1252,71 @@ function _ovPayOrDebt(store, amount, why) {
   if (pocketUsed > 0) store.workingCashCny = pocket - pocketUsed;
   if (debtAdded > 0) store.debtCny += debtAdded;
   return { pocketUsed: pocketUsed, paid: paid, debtAdded: debtAdded };
+}
+/* 供应链月费从店里口袋付（v2.60）：先花口袋里的周转金
+ * （预拨时已经从公司现金出去过，这会儿不再扣一遍），口袋
+ * 不够的部分记这家店欠账明示，往后盈利先还；不再直接扣
+ * 公司现金。月费逐店累计进 monthlyFeesCny，累计贡献里扣
+ * 掉这一截，与预拨/归还对平、不双计。返回
+ * { pocketUsed, debtAdded }，两者相加 = amount。 */
+function _ovPayMonthlyFeeFromPocket(store, amount) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return { pocketUsed: 0, debtAdded: 0 };
+  var pocket = Math.max(0, Math.round(_ovNum(store.workingCashCny) || 0));
+  var pocketUsed = Math.min(pocket, amount);
+  var debtAdded = amount - pocketUsed;
+  if (pocketUsed > 0) store.workingCashCny = pocket - pocketUsed;
+  if (debtAdded > 0) store.debtCny = Math.max(0, Math.round(_ovNum(store.debtCny) || 0)) + debtAdded;
+  store.monthlyFeesCny =
+    Math.max(0, Math.round(_ovNum(store.monthlyFeesCny) || 0)) + amount;
+  return { pocketUsed: pocketUsed, debtAdded: debtAdded };
+}
+function _ovMonthlyFeePayText(label, amount, r, store) {
+  var parts = [];
+  if (r.pocketUsed > 0) {
+    parts.push(label + '口袋里付了 ' + _ovMoney(r.pocketUsed) +
+      '（口袋还剩 ' + _ovMoney(store.workingCashCny) + '）');
+  }
+  if (r.debtAdded > 0) {
+    parts.push((r.pocketUsed > 0 ? '口袋不够，余下 ' : label + '口袋里没钱，') +
+      _ovMoney(r.debtAdded) + ' 记成这家店的欠账（一共欠 ' +
+      _ovMoney(store.debtCny) + '，往后盈利先还）');
+  }
+  return parts.join('，');
+}
+/* 跨境线路月费：同市场几家店共用只收一次，按家数平摊到各店
+ * 口袋/欠账（余数记第一家）；对应的店还没开业时先记在线路
+ * 账上欠着，店开业时整笔转到店里欠账。没扣公司现金。 */
+function _ovChargeSupplyMonthlyFee(o, supply) {
+  var fee = Math.round(+supply.monthlyFee || 0);
+  var stores = _ovLiveStores(o).filter(function (st) {
+    return st.marketId === supply.marketId;
+  });
+  if (!stores.length) {
+    supply.feeDebtCny =
+      Math.max(0, Math.round(_ovNum(supply.feeDebtCny) || 0)) + fee;
+    return { pocketUsed: 0, debtAdded: fee, lineDebt: true, shares: [],
+      feeDebtCny: supply.feeDebtCny,
+      text: '这条线路对应的店还没开业，店里口袋无从付，这 ' + _ovMoney(fee) +
+        ' 先记在线路账上欠着（一共欠 ' + _ovMoney(supply.feeDebtCny) +
+        '），店开业时转到店里欠账；没扣公司现金。' };
+  }
+  var share = Math.floor(fee / stores.length);
+  var remainder = fee - share * stores.length;
+  var pocketUsed = 0, debtAdded = 0, shares = [], texts = [];
+  stores.forEach(function (st, idx) {
+    var amt = share + (idx === 0 ? remainder : 0);
+    var r = _ovPayMonthlyFeeFromPocket(st, amt);
+    pocketUsed += r.pocketUsed; debtAdded += r.debtAdded;
+    shares.push({ storeId: st.id, label: _ovStoreLabel(st), amount: amt,
+      pocketUsed: r.pocketUsed, debtAdded: r.debtAdded, debtCny: st.debtCny });
+    texts.push((stores.length > 1
+      ? _ovStoreLabel(st) + '摊 ' + _ovMoney(amt) + '，' : '') +
+      _ovMonthlyFeePayText(_ovStoreLabel(st), amt, r, st));
+  });
+  return { pocketUsed: pocketUsed, debtAdded: debtAdded, lineDebt: false,
+    shares: shares, feeDebtCny: Math.max(0, Math.round(_ovNum(supply.feeDebtCny) || 0)),
+    text: texts.join('；') + '。没扣公司现金。' };
 }
 /* 当日净额（人民币）真进/真出现金，抵扣顺序写死不双计：
  * 盈利先还欠账，再自动归还欠母公司的周转金预拨，余下才进公司
@@ -1306,6 +1406,7 @@ function overseasOpenStore() {
     regionSetupAllocCny: 0,
     transfers: [], transferInCny: 0, transferOutCny: 0,
     workingCashCny: 0, advanceOutstandingCny: 0, advanceGivenCny: 0,
+    monthlyFeesCny: 0,
     advanceRecalledCny: 0, advanceAutoRepaidCny: 0, advanceRecords: [],
     lastSettledDay: day, pausedDay: null, closedDay: null, closeCost: 0,
     localization: { tier: 'original', pendingTier: null, fromTier: null,
@@ -1314,6 +1415,16 @@ function overseasOpenStore() {
     ledger: [], totals: { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0,
       revenueFx: 0, costFx: 0, netFx: 0 }
   };
+  /* 线路账上欠着的月费（店没开业时记下的）整笔转到这家店
+   * 欠账，月费累计一并记上，贡献对平不缺这一截。 */
+  var lineForStore = _ovSupplyFor(o, m.id);
+  var transferredFeeDebt = lineForStore
+    ? Math.max(0, Math.round(_ovNum(lineForStore.feeDebtCny) || 0)) : 0;
+  if (transferredFeeDebt > 0) {
+    store.debtCny += transferredFeeDebt;
+    store.monthlyFeesCny += transferredFeeDebt;
+    lineForStore.feeDebtCny = 0;
+  }
   o.stores.push(store);
   o.store = o.stores[0];
   p.openedStoreId = store.id;
@@ -1326,13 +1437,17 @@ function overseasOpenStore() {
       ? '国内的料走跨境线路送，关税运费按实际货量进每日账。'
       : '眼下没有走着的跨境线路，食材先在当地采购，价钱比国内送过去高 ' +
         Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%，这笔差价进每日账。') +
+    (transferredFeeDebt > 0
+      ? '开业前线路账上欠着的月费 ' + _ovMoney(transferredFeeDebt) +
+        ' 转到这家店欠账，往后盈利先还。' : '') +
     '明日起逐日结算进账，这家店的账单独记。', OVERSEAS_OPEN_COST);
   _ovBump();
   return { ok: true, storeId: store.id, storeNo: store.storeNo, label: label,
     marketId: m.id, openedDay: day, cost: OVERSEAS_OPEN_COST,
     currency: m.currency, currencyLabel: m.currencyLabel, rate: rate,
     teamSize: m.teamSize, wageMonth: store.wageMonth, laborMonth: laborMonth,
-    rentMonth: rentMonth,
+    rentMonth: rentMonth, transferredFeeDebtCny: transferredFeeDebt,
+    debtCny: store.debtCny,
     text: label + '开业了，开业费 ' + _ovMoney(OVERSEAS_OPEN_COST) +
       ' 已付，明日起逐日结算。' };
 }
@@ -1690,7 +1805,7 @@ function overseasBuildLocalSupply(kindId, storeId) {
     nextChargeDay: day + 30, totalPaid: kind.buildCost, stoppedReason: '', stoppedDay: null };
   _ovLog(o, day, '给' + label + '搭好了' + kind.label + '，搭建花了 ' +
     _ovMoney(kind.buildCost) + '，往后每 30 天维护费 ' + _ovMoney(kind.monthlyFee) +
-    '，下回第 ' + (day + 30) + ' 天扣。往后至少 ' +
+    '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' + (day + 30) + ' 天扣。往后至少 ' +
     Math.round(kind.localShareFloor * 100) + '% 的食材在当地买，当地买的那部分价钱只比' +
     '国内送贵约 ' + Math.round(kind.premiumRate * 100) + '%（没搭时贵 ' +
     Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%）；跨境送的那部分才算关税运费，' +
@@ -1699,7 +1814,8 @@ function overseasBuildLocalSupply(kindId, storeId) {
   return { ok: true, storeId: s.id, label: label, kind: kind.id, kindLabel: kind.label,
     buildCost: kind.buildCost, monthlyFee: kind.monthlyFee, nextChargeDay: day + 30,
     text: label + '的' + kind.label + '搭好了，搭建 ' + _ovMoney(kind.buildCost) +
-      ' 已付，维护费每 30 天 ' + _ovMoney(kind.monthlyFee) + '。' };
+      ' 已付，维护费每 30 天 ' + _ovMoney(kind.monthlyFee) +
+      '，从这家店口袋付、口袋不够记欠账。' };
 }
 function overseasStopLocalSupply(storeId) {
   var o = _ovPeek();
@@ -1732,27 +1848,25 @@ function overseasResumeLocalSupply(storeId) {
   if (s.localSupply.status === 'active') {
     return { ok: false, already: true, reason: label + '的' + kind.label + '正在走着，不用恢复。' };
   }
-  if (!_ovCanPay(s.localSupply.monthlyFee)) {
-    return _ovNoCash(s.localSupply.monthlyFee, label + kind.label + '恢复的一个月维护费');
-  }
-  if (!_ovSpend(s.localSupply.monthlyFee,
-      '海外门店本地供应链维护费：' + label + ' · ' + kind.label)) {
-    return { ok: false, reason: '维护费没扣成，本地供应链先不恢复，什么都没动。' };
-  }
+  /* 恢复先付的一个月维护费从这家店口袋付、口袋不够记欠账，
+   * 不再直接扣公司现金。 */
   var day = _ovDay();
+  var feePay = _ovPayMonthlyFeeFromPocket(s, s.localSupply.monthlyFee);
+  var feeText = _ovMonthlyFeePayText(label, s.localSupply.monthlyFee, feePay, s);
   s.localSupply.status = 'active';
   s.localSupply.stoppedReason = '';
   s.localSupply.stoppedDay = null;
   s.localSupply.totalPaid += s.localSupply.monthlyFee;
   s.localSupply.nextChargeDay = day + 30;
   _ovLog(o, day, label + '的' + kind.label + '恢复了，先付了一个月维护费 ' +
-    _ovMoney(s.localSupply.monthlyFee) + '，下回第 ' + s.localSupply.nextChargeDay + ' 天扣。',
-    s.localSupply.monthlyFee);
+    _ovMoney(s.localSupply.monthlyFee) + '：' + feeText +
+    '。没扣公司现金。下回第 ' + s.localSupply.nextChargeDay + ' 天扣。', 0);
   _ovBump();
   return { ok: true, storeId: s.id, monthlyFee: s.localSupply.monthlyFee,
     nextChargeDay: s.localSupply.nextChargeDay,
+    pocketUsed: feePay.pocketUsed, debtAdded: feePay.debtAdded, debtCny: s.debtCny,
     text: label + '的' + kind.label + '恢复了，一个月维护费 ' +
-      _ovMoney(s.localSupply.monthlyFee) + ' 已付。' };
+      _ovMoney(s.localSupply.monthlyFee) + '：' + feeText + '。没扣公司现金。' };
 }
 
 /* 逐日结算一家店一天（营业或暂停）：外币营收与成本按底数和确定性
@@ -1887,10 +2001,14 @@ function overseasV256Tick(day) {
   _ovHeal(o);
   var target = _ovNum(day) != null ? Math.floor(day) : _ovDay();
   if (target <= o.lastTickDay) {
-    return { ok: true, changed: false, charged: 0, settledDays: 0, netCny: 0, cashDeltaCny: 0 };
+    return { ok: true, changed: false, charged: 0, settledDays: 0, netCny: 0,
+      cashDeltaCny: 0, monthlyFeePocketUsed: 0, monthlyFeeDebtAdded: 0 };
   }
+  /* charged 只记真从公司现金扣的（眼下只有区域办公室运营费）；
+   * 供应链月费走店里口袋/欠账，另记 pocket/debt 两笔。 */
   var changed = false, charged = 0, settledDays = 0, netCnySum = 0, cashDeltaSum = 0;
   var regionDebtAdded = 0;
+  var monthlyFeePocketUsed = 0, monthlyFeeDebtAdded = 0;
   var fromDay = o.lastTickDay;
 
   /* 调研到期出报告 */
@@ -1937,38 +2055,27 @@ function overseasV256Tick(day) {
     changed = true;
   }
 
-  /* 逐日往前走，按日子先后：跨境线路月维护费（现金不够就先停下
-   * 这条线路并明说，不硬扣、不欠账）、各店本地供应链月维护费
-   * （付不起同样先停下明示）、区域办公室月运营费（现金不够能付
-   * 多少付多少、余下记欠账明示，欠账没还清前协同先停），然后
-   * 各家海外店逐日各自结算。跨多少天补多少天。 */
+  /* 逐日往前走，按日子先后：跨境线路月维护费与各店本地供应链
+   * 月维护费（都从店里口袋付、口袋不够记欠账明示，不直接扣
+   * 公司现金，也不再因付不起停下；跨境同市场共用只收一次
+   * 平摊各店，店还没开业先记线路账）、区域办公室月运营费
+   * （照旧走公司现金，现金不够能付多少付多少、余下记欠账
+   * 明示，欠账没还清前协同先停），然后各家海外店逐日各自
+   * 结算。跨多少天补多少天。 */
   for (var d = fromDay + 1; d <= target; d++) {
     _ovSupplies(o).forEach(function (s) {
       if (s.status !== 'active') return;
       var m3 = _ovMarket(s.marketId), mode = _ovMode(s.mode);
       while (s.status === 'active' && s.nextChargeDay <= d) {
         var chargeDay = s.nextChargeDay;
-        if (!_ovCanPay(s.monthlyFee) ||
-            !_ovSpend(s.monthlyFee, '跨境供应链维护费：' + m3.name + ' · ' + mode.label)) {
-          s.status = 'suspended';
-          s.stoppedReason = '现金不够付维护费，线路先停下了';
-          s.stoppedDay = chargeDay;
-          var anyOpen = _ovLiveStores(o).some(function (st) {
-            return st.marketId === s.marketId && st.status === 'open';
-          });
-          _ovLog(o, chargeDay, '账上现金不够付' + m3.name + '线路的维护费（每 30 天 ' +
-            _ovMoney(s.monthlyFee) + '），线路先停下了，没扣钱也没欠账。' +
-            (anyOpen
-              ? '店里食材先改本地采购，价钱高 ' + Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%。' : '') +
-            '等现金宽裕了，老板亲手恢复。', 0);
-          changed = true;
-          break;
-        }
-        charged += s.monthlyFee;
+        var feePay = _ovChargeSupplyMonthlyFee(o, s);
+        monthlyFeePocketUsed += feePay.pocketUsed;
+        monthlyFeeDebtAdded += feePay.debtAdded;
         s.totalPaid += s.monthlyFee;
         s.nextChargeDay = chargeDay + 30;
         _ovLog(o, chargeDay, m3.name + '的' + mode.label + '线路维护费 ' +
-          _ovMoney(s.monthlyFee) + ' 已付，下回第 ' + s.nextChargeDay + ' 天扣。', s.monthlyFee);
+          _ovMoney(s.monthlyFee) + ' 到了日子：' + feePay.text +
+          '下回第 ' + s.nextChargeDay + ' 天扣。', 0);
         changed = true;
       }
     });
@@ -1978,24 +2085,14 @@ function overseasV256Tick(day) {
       var kind = _ovLocalKind(ls.kind), label = _ovStoreLabel(st);
       while (ls.status === 'active' && ls.nextChargeDay <= d) {
         var chargeDay = ls.nextChargeDay;
-        if (!_ovCanPay(ls.monthlyFee) ||
-            !_ovSpend(ls.monthlyFee,
-              '海外门店本地供应链维护费：' + label + ' · ' + kind.label)) {
-          ls.status = 'suspended';
-          ls.stoppedReason = '现金不够付维护费，本地供应链先停下了';
-          ls.stoppedDay = chargeDay;
-          _ovLog(o, chargeDay, '账上现金不够付' + label + kind.label + '的维护费（每 30 天 ' +
-            _ovMoney(ls.monthlyFee) + '），' + kind.label +
-            '先停下了，没扣钱也没欠账；当地买的食材价钱回到贵 ' +
-            Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%。等现金宽裕了，老板亲手恢复。', 0);
-          changed = true;
-          break;
-        }
-        charged += ls.monthlyFee;
+        var feePay = _ovPayMonthlyFeeFromPocket(st, ls.monthlyFee);
+        monthlyFeePocketUsed += feePay.pocketUsed;
+        monthlyFeeDebtAdded += feePay.debtAdded;
         ls.totalPaid += ls.monthlyFee;
         ls.nextChargeDay = chargeDay + 30;
         _ovLog(o, chargeDay, label + kind.label + '维护费 ' + _ovMoney(ls.monthlyFee) +
-          ' 已付，下回第 ' + ls.nextChargeDay + ' 天扣。', ls.monthlyFee);
+          ' 到了日子：' + _ovMonthlyFeePayText(label, ls.monthlyFee, feePay, st) +
+          '。没扣公司现金。下回第 ' + ls.nextChargeDay + ' 天扣。', 0);
         changed = true;
       }
     });
@@ -2040,7 +2137,9 @@ function overseasV256Tick(day) {
   if (changed) _ovBump();
   return { ok: true, changed: changed, charged: charged,
     settledDays: settledDays, netCny: netCnySum, cashDeltaCny: cashDeltaSum,
-    regionDebtAdded: regionDebtAdded };
+    regionDebtAdded: regionDebtAdded,
+    monthlyFeePocketUsed: monthlyFeePocketUsed,
+    monthlyFeeDebtAdded: monthlyFeeDebtAdded };
 }
 /* 旧名兼容：与 overseasV256Tick 同一个函数，协调员日界挂哪个都行；
  * 两个都挂也幂等，第二回零变化。 */
@@ -2052,15 +2151,18 @@ var overseasV259Tick = overseasV256Tick; /* 周转金抵扣在逐日结算里，
  * 只读出口不落键、不动现金、不改店账；哪笔旧记录缺了哪笔标暂无
  * （null），不拿现价或平摊估算顶替。累计贡献一笔对平：
  *   贡献 = 经营净额累计 − 筹备花费 − 开业费 − 区域办公室设立费
- *          分摊 − 关店花费（没关店为零）
+ *          分摊 − 关店花费（没关店为零）− 供应链月费累计
+ *          （v2.60 起从店里口袋/欠账付的那截，逐店记）
  *   已进出现金 = 净额里已进出公司现金的那截 − 筹备 − 开业费
  *          − 设立费分摊 − 关店已付 − 母公司下拨 + 上划盈利待收
  *          − 周转金预拨 + 亲手/关店收回（盈利自动归还已含在
  *          逐日现金变化里，不另加）
  *   尚未结清 = 贡献 − 已进出现金（应等于盈利待收 − 欠账
  *          + 店里口袋的周转金）
- * 区域办公室月运营费、跨境线路与本地供应链的钱不在这家店的
- * 贡献里扣（那些钱另有账），设立费只扣分到这家的那份。 */
+ * 区域办公室月运营费与供应链搭建费不在这家店的贡献里扣
+ * （那些钱另有账），设立费只扣分到这家的那份；供应链月费
+ * 从这家店口袋/欠账付的在贡献里扣，口袋那截预拨时已出过
+ * 公司现金、欠账那截盈利先还，与预拨/归还不双计。 */
 function _ovAllStores(o) {
   var out = [], seen = {};
   _ovStores(o).concat(o && Array.isArray(o.storeHistory) ? o.storeHistory : [])
@@ -2226,8 +2328,9 @@ function _ovContribution(o, store) {
   var closePaid = closed ? num(store.closePaidCny) : 0;
   var invested = (prep.spentCny != null && openCost != null && region.allocCny != null)
     ? prep.spentCny + Math.round(openCost) + region.allocCny : null;
+  var monthlyFees = Math.max(0, Math.round(_ovNum(store.monthlyFeesCny) || 0));
   var contribution = (operating.netCny != null && invested != null && closeCost != null)
-    ? operating.netCny - invested - closeCost : null;
+    ? operating.netCny - invested - closeCost - monthlyFees : null;
   /* 已进出现金再算周转金：预拨出去的还没回来（given − 亲手/关店
    * 收回）先扣掉；盈利自动归还的那截已经含在逐日现金变化里，
    * 不再加一遍。尚未结清应等于盈利待收 − 欠账 + 店里口袋现金。 */
@@ -2266,6 +2369,7 @@ function _ovContribution(o, store) {
     openCostCny: openCost == null ? null : Math.round(openCost),
     regionSetup: region,
     investedCny: invested,
+    monthlyFeesCny: monthlyFees,
     operating: operating,
     debtCny: debt, receivableCny: receivable,
     workingCapital: working,
@@ -2692,6 +2796,7 @@ function _ovStoreOverview(o, st3, day) {
     rentMonth: st3.rentMonth, laborMonth: st3.laborMonth,
     teamSize: st3.teamSize, wageMonth: st3.wageMonth,
     openCost: st3.openCost, debtCny: st3.debtCny || 0,
+    monthlyFeesCny: Math.max(0, Math.round(_ovNum(st3.monthlyFeesCny) || 0)),
     receivableCny: st3.receivableCny || 0,
     workingCapital: (function () {
       var w = _ovWorkingOf(st3);
@@ -2819,6 +2924,7 @@ function overseasOverview() {
       modeLabel: smode.label, status: s.status,
       builtDay: s.builtDay, buildCost: s.buildCost, monthlyFee: s.monthlyFee,
       nextChargeDay: s.nextChargeDay, totalPaid: s.totalPaid,
+      feeDebtCny: Math.max(0, Math.round(_ovNum(s.feeDebtCny) || 0)),
       stoppedReason: s.stoppedReason || '',
       estimate: _ovSupplyEstimate(sm, smode)
     };
@@ -3076,8 +3182,12 @@ function overseasHTML() {
     if (wc) {
       h += '<p>周转金：母公司可以预拨一笔钱放在店里口袋，店里欠母公司这笔往来，' +
         '欠着的最多是三个月租金工资 ' + _ovMoney(wc.capCny) +
-        '。店里亏损先花口袋里的钱，不够再从公司现金付；盈利先还欠账，' +
-        '再自动归还预拨，余下才进公司现金。眼下口袋里 ' + _ovMoney(wc.cashCny) +
+        '。店里亏损先花口袋里的钱，不够再从公司现金付；本地供应链与' +
+        '跨境线路的月维护费也从口袋付，口袋不够记这家店欠账，不直接扣' +
+        '公司现金；盈利先还欠账，再自动归还预拨，余下才进公司现金。' +
+        (so.monthlyFeesCny > 0
+          ? '这家店供应链月费一共花了 ' + _ovMoney(so.monthlyFeesCny) + '。' : '') +
+        '眼下口袋里 ' + _ovMoney(wc.cashCny) +
         '，欠母公司预拨 ' + _ovMoney(wc.outstandingCny) +
         (wc.autoRepaidCny > 0 ? '，盈利已经自动归还过 ' + _ovMoney(wc.autoRepaidCny) : '') +
         '。</p>';
@@ -3100,6 +3210,9 @@ function overseasHTML() {
         '，开业费 ' + _ovMoney(contrib.openCostCny) +
         '，区域办公室设立费分到这家 ' + _ovMoney(contrib.regionSetup.allocCny) +
         '，一共投入 ' + _ovMoney(contrib.investedCny) +
+        (contrib.monthlyFeesCny > 0
+          ? '，供应链月费一共 ' + _ovMoney(contrib.monthlyFeesCny) +
+            '（从店里口袋付、口袋不够记欠账的都在里面）' : '') +
         '；经营净额累计 ' + _ovMoney(contrib.operating.netCny) +
         (contrib.close.closed ? '，关店花了 ' + _ovMoney(contrib.close.closeCostCny) : '') +
         '，扣掉投入后这家店一共' +
@@ -3197,27 +3310,30 @@ function overseasHTML() {
         if (ls && ls.status === 'stopped') {
           h += '<p>这家店的' + _ovEsc(ls.kindLabel) + '停用着，往后不扣维护费，' +
             '当地买的食材价钱回到贵 ' + Math.round(OVERSEAS_LOCAL_PREMIUM * 100) +
-            '%。恢复要先付一个月维护费 ' + _ovMoney(ls.monthlyFee) + '。</p>';
+            '%。恢复要先付一个月维护费 ' + _ovMoney(ls.monthlyFee) +
+            '，从这家店口袋付、口袋不够记欠账。</p>';
           h += '<p><button onclick="GAME.mut.overseas.resumeLocalSupply(\'' + so.id +
             '\')">恢复' + _ovEsc(ls.kindLabel) + '（先付 ' + _ovMoney(ls.monthlyFee) +
-            '）</button></p>';
+            '，走店里口袋）</button></p>';
         }
         ov.localSupplyKinds.forEach(function (k) {
           h += '<p><button onclick="GAME.mut.overseas.buildLocalSupply(\'' + k.id +
             '\',\'' + so.id + '\')">搭' + _ovEsc(k.label) + '（搭建 ' +
             _ovMoney(k.buildCost) + '）</button> ' + _ovEsc(k.desc) +
-            ' 维护费每 30 天 ' + _ovMoney(k.monthlyFee) + '。</p>';
+            ' 维护费每 30 天 ' + _ovMoney(k.monthlyFee) +
+            '，从这家店口袋付、口袋不够记欠账。</p>';
         });
       } else {
         h += '<p>这家店的' + _ovEsc(ls.kindLabel) +
           (ls.status === 'active'
             ? '正在走着，维护费每 30 天 ' + _ovMoney(ls.monthlyFee) +
-              '，下回第 ' + ls.nextChargeDay + ' 天扣。至少 ' +
+              '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' +
+              ls.nextChargeDay + ' 天扣。至少 ' +
               Math.round(ls.localShareFloor * 100) + '% 的食材在当地买，' +
               '当地买的那部分价钱只比国内送贵约 ' + Math.round(ls.premiumRate * 100) +
               '%；跨境送的那部分才算关税运费，两边分开记。'
             : '停下了：' + _ovEsc(ls.stoppedReason) + '。恢复要先付一个月维护费 ' +
-              _ovMoney(ls.monthlyFee) + '。') +
+              _ovMoney(ls.monthlyFee) + '，从这家店口袋付、口袋不够记欠账。') +
           '这条本地供应链一共花了 ' + _ovMoney(ls.totalPaid) + '。</p>';
         if (ls.status === 'active') {
           h += '<p><button onclick="GAME.mut.overseas.stopLocalSupply(\'' + so.id +
@@ -3225,7 +3341,7 @@ function overseasHTML() {
         } else {
           h += '<p><button onclick="GAME.mut.overseas.resumeLocalSupply(\'' + so.id +
             '\')">恢复' + _ovEsc(ls.kindLabel) + '（先付 ' + _ovMoney(ls.monthlyFee) +
-            '）</button></p>';
+            '，走店里口袋）</button></p>';
         }
       }
     }
@@ -3313,12 +3429,16 @@ function overseasHTML() {
       if (line && line.status === 'stopped') {
         h += '<p>' + _ovEsc(mk.name) + '的' + _ovEsc(line.modeLabel) +
           '线路停用着，往后不扣维护费。恢复要先付一个月维护费 ' +
-          _ovMoney(line.monthlyFee) + '。</p>';
+          _ovMoney(line.monthlyFee) + '，从店里口袋付、口袋不够记欠账。' +
+          (line.feeDebtCny > 0
+            ? '线路账上还欠着月费 ' + _ovMoney(line.feeDebtCny) + '，记在账上不藏。' : '') +
+          '</p>';
         h += '<p><button onclick="GAME.mut.overseas.resumeSupply(' + marketArgOnly +
-          ')">恢复这条线路（先付 ' + _ovMoney(line.monthlyFee) + '）</button></p>';
+          ')">恢复这条线路（先付 ' + _ovMoney(line.monthlyFee) + '，走店里口袋）</button></p>';
       }
       h += '<p>给' + _ovEsc(mk.name) + '的店搭一条线路，往后国内的料往那边送。' +
-        '搭建费和月维护费真从账上扣；搭好后跨境送的那部分食材算关税运费，' +
+        '搭建费真从公司账上扣，月维护费从店里口袋付、口袋不够记欠账；' +
+        '搭好后跨境送的那部分食材算关税运费，' +
         '当地买的那部分付本地采购差价，两边分开记。下面各档的关税运费是按每月约 ' +
         _ovMoney(OVERSEAS_SUPPLY_GOODS_MONTH) + ' 货值估的估算，实际按当日货量算。</p>';
       ov.supplyModes.forEach(function (md) {
@@ -3327,17 +3447,22 @@ function overseasHTML() {
           marketArg + ')">搭' + _ovEsc(mk.name) + _ovEsc(md.label) + '线路（搭建 ' +
           _ovMoney(md.buildCost) + '）</button> ' + _ovEsc(md.desc) +
           ' 维护费每 30 天 ' + _ovMoney(md.monthlyFee) +
-          '；关税估算每月约 ' + _ovMoney(est.tariffMonth) + '，运费估算每月约 ' +
+          '（从店里口袋付、口袋不够记欠账）；关税估算每月约 ' +
+          _ovMoney(est.tariffMonth) + '，运费估算每月约 ' +
           _ovMoney(est.freightMonth) + '，路上约 ' + est.transitDays + ' 天。</p>';
       });
     } else {
       h += '<p>' + _ovEsc(mk.name) + '的' + _ovEsc(line.modeLabel) + '线路' +
         (line.status === 'active'
           ? '正在走着，维护费每 30 天 ' + _ovMoney(line.monthlyFee) +
-            '，下回第 ' + line.nextChargeDay + ' 天扣。'
+            '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' +
+            line.nextChargeDay + ' 天扣。'
           : '停下了：' + _ovEsc(line.stoppedReason) + '。恢复要先付一个月维护费 ' +
-            _ovMoney(line.monthlyFee) + '。') +
+            _ovMoney(line.monthlyFee) + '，从店里口袋付、口袋不够记欠账。') +
         '这条线路一共花了 ' + _ovMoney(line.totalPaid) + '。' +
+        (line.feeDebtCny > 0
+          ? '线路账上还欠着月费 ' + _ovMoney(line.feeDebtCny) +
+            '（店没开业时记下的，店开业时转到店里欠账）。' : '') +
         (storesHere.length > 1
           ? '这条线路' + _ovCountWord(storesHere.length) +
             '家店共用，维护费只扣一次，关税运费按各店自己的货量进各店的账。'
@@ -3356,7 +3481,7 @@ function overseasHTML() {
           ')">停用这条线路（往后不扣维护费）</button></p>';
       } else {
         h += '<p><button onclick="GAME.mut.overseas.resumeSupply(' + marketArgOnly +
-          ')">恢复这条线路（先付 ' + _ovMoney(line.monthlyFee) + '）</button></p>';
+          ')">恢复这条线路（先付 ' + _ovMoney(line.monthlyFee) + '，走店里口袋）</button></p>';
       }
     }
   });
@@ -3472,4 +3597,13 @@ try {
  *    海外净额只以人民币真进/真出公司现金，各家汇总不双计）。
  *    跨境供应链是往外送货的账，与进口原料分开，不双计；当地买
  *    的食材付本地采购差价、跨境送的才算关税运费，两边分开记。
- *    开业前关税运费只是估算展示不扣账，开业后按实际货量进账。 */
+ *    开业前关税运费只是估算展示不扣账，开业后按实际货量进账。
+ * 6) 月费走店里口袋（v2.60）：本地供应链与跨境线路月维护费
+ *    （含恢复先付的一个月）从店里周转金口袋付、口袋不够记
+ *    店欠账，不再直接扣公司现金、不再因付不起停下；跨境共用
+ *    只收一次平摊各店，店没开业先记线路 feeDebtCny、开业时
+ *    转店欠账。tick 返回 charged 只含真扣公司现金的区域办公
+ *    室运营费，月费口袋/欠账另报 monthlyFeePocketUsed /
+ *    monthlyFeeDebtAdded；resumeSupply / resumeLocalSupply
+ *    返回 pocketUsed / debtAdded。逐店月费累计 monthlyFeesCny
+ *    在贡献里扣，旧档补零不回改。集成组无需新增接线。 */

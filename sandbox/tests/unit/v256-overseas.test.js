@@ -46,6 +46,8 @@ function openFirst(g, id = 'singapore', supplyMode = 'sea') {
   const r = J(g, 'GAME.mut.overseas.openStore()');
   expect(r.ok).toBe(true);
   expect(r.openedDay).toBe(359);
+  // 供应链月费走店里口袋：开业后预拨周转金付往后月费
+  expect(J(g, `GAME.mut.overseas.advanceWorkingCapital('ov-store-1', 300000)`).ok).toBe(true);
   return r;
 }
 /* 第二家：首店第 359 天开业，第 419 天满 60 天开筹备，
@@ -72,6 +74,7 @@ function openTwo(g, secondId = 'bangkok', secondSupply = 'sea') {
   expect(r.ok).toBe(true);
   expect(r.openedDay).toBe(534);
   expect(r.storeNo).toBe(2);
+  expect(J(g, `GAME.mut.overseas.advanceWorkingCapital('ov-store-2', 150000)`).ok).toBe(true);
   return r;
 }
 
@@ -153,7 +156,7 @@ test('第二家开在新市场：四步逐步真扣、多店各自记账汇总�
   expect(o.store.label).toBe('新加坡首店'); // 旧读法仍是第一家
   expect(o.supplies.length).toBe(2);
   expect(ev(g, 'GAME.state.stores.list.length')).toBe(8); // 不进国内名单
-  // 逐日结算 10 天：两家各记各的，现金变化 = 两家净额进出 - 线路维护费
+  // 逐日结算 10 天：两家各记各的，现金变化 = 两家净额进出（月费走口袋）
   const cashBefore = cash(g);
   const tick = J(g, '(GAME.state.time.day = 544, overseasV256Tick(544))');
   expect(tick.settledDays).toBe(20);
@@ -185,7 +188,7 @@ test('第二家开在新市场：四步逐步真扣、多店各自记账汇总�
   expect(close.ok).toBe(true);
   expect(close.severance).toBe(11000 * 2);
   expect(close.leaseExit).toBe(46000);
-  expect(cash(g)).toBe(cashClose - close.closeCost);
+  expect(cash(g)).toBe(cashClose - close.paid + close.workingCashReturnedCny);
   o = ov(g);
   expect(o.stores[1].status).toBe('closed');
   expect(o.supplies.find(x => x.marketId === 'bangkok').status).toBe('stopped');
@@ -204,11 +207,12 @@ test('第二家开在同一市场：共用一条线路维护费只扣一次，�
   let o = ov(g);
   expect(o.stores.map(s => s.label)).toEqual(['新加坡首店', '新加坡第2家店']);
   expect(o.supplies.length).toBe(1);
-  // 30 天：维护费只扣一次 ¥18,000，两家关税各按自己的货量
+  // 30 天：维护费只收一次 ¥18,000（平摊两家口袋），两家关税各按自己的货量
   const cashBefore = cash(g);
   const tick = J(g, '(GAME.state.time.day = 564, overseasV256Tick(564))');
-  expect(tick.charged).toBe(18000);
-  expect(cash(g)).toBe(cashBefore + tick.cashDeltaCny - 18000);
+  expect(tick.charged).toBe(0);
+  expect(tick.monthlyFeePocketUsed).toBe(18000);
+  expect(cash(g)).toBe(cashBefore + tick.cashDeltaCny);
   o = ov(g);
   for (const s of o.stores) {
     const es = s.ledger.filter(e => e.day > 534);
@@ -282,7 +286,8 @@ test('区域办公室：满两家才设立、设立与月费真扣、协同封�
   // 撤销后不再扣运营费、协同停
   expect(J(g, 'GAME.mut.overseas.closeRegionOffice()').ok).toBe(true);
   const tick2 = J(g, '(GAME.state.time.day = 594, overseasV256Tick(594))');
-  expect(tick2.charged).toBe(18000); // 只剩线路维护费
+  expect(tick2.charged).toBe(0); // 线路月费走口袋，不扣公司现金
+  expect(tick2.monthlyFeePocketUsed + tick2.monthlyFeeDebtAdded).toBe(18000);
   o = ov(g);
   expect(o.regionOffice.status).toBe('closed');
   expect(o.stores[0].ledger.filter(e => e.day > 564)
@@ -296,8 +301,8 @@ test('区域办公室月费现金不够记欠账明示，还清前协同停，�
   setDay(g, 563);
   ev(g, 'GAME.state.money.cash = 10000;');
   const tick = J(g, '(GAME.state.time.day = 564, overseasV256Tick(564))');
-  // 运营费 ¥45,000 只付得起 ¥10,000（线路维护费同日也到期，先扣线路：
-  // 现金 ¥10,000 不够付线路 ¥18,000，线路先停下不扣，运营费付 ¥10,000）
+  // 运营费 ¥45,000 只付得起 ¥10,000（线路维护费同日也到期，
+  // 但走店里口袋不占公司现金，运营费付 ¥10,000）
   expect(tick.regionDebtAdded).toBe(35000);
   let o = ov(g);
   expect(o.regionOffice.debtCny).toBe(35000);
@@ -413,7 +418,8 @@ test('本地供应链：本地仓/本地供应商真扣、差价降低、跨境�
   // 月维护费第 564 天：本地仓 ¥16,000 + 本地供应商 ¥9,000 + 曼谷线路 ¥18,000
   // （新加坡线路维护费第 539 天已扣过，下回第 569 天）
   const tick = J(g, '(GAME.state.time.day = 564, overseasV256Tick(564))');
-  expect(tick.charged).toBe(16000 + 9000 + 18000);
+  expect(tick.charged).toBe(0); // 月费全走各店口袋
+  expect(tick.monthlyFeePocketUsed).toBe(16000 + 9000 + 18000);
   // 停用本地仓：差价回到 25%、当地占比回到菜单档位（原味 0）
   expect(J(g, `GAME.mut.overseas.stopLocalSupply('ov-store-1')`).ok).toBe(true);
   setDay(g, 565);
@@ -421,11 +427,12 @@ test('本地供应链：本地仓/本地供应商真扣、差价降低、跨境�
   expect(e1.localSupplyKind).toBeNull();
   expect(e1.localShare).toBe(0);
   expect(e1.localPremiumFx).toBe(0);
-  // 恢复先付一个月维护费
+  // 恢复先付一个月维护费，走这家店口袋
   const cashResume = cash(g);
   const resume = J(g, `GAME.mut.overseas.resumeLocalSupply('ov-store-1')`);
   expect(resume.ok).toBe(true);
-  expect(cash(g)).toBe(cashResume - 16000);
+  expect(resume.pocketUsed).toBe(16000);
+  expect(cash(g)).toBe(cashResume);
   // 没走跨境线路时本地仓把全量差价从 25% 降到 8%
   expect(J(g, `GAME.mut.overseas.stopSupply('singapore')`).ok).toBe(true);
   setDay(g, 566);
@@ -438,23 +445,27 @@ test('本地供应链：本地仓/本地供应商真扣、差价降低、跨境�
   expect(e1.localPremiumFx).toBeCloseTo(e1.foodFx * 0.08, 1);
 });
 
-test('本地供应链月费付不起先停下明示，恢复先付一个月', () => {
+test('本地供应链月费走店里口袋：公司现金见底也不停，恢复先付一个月', () => {
   const g = newGame();
-  openFirst(g, 'singapore', null); // 没跨境线路，免干扰
+  openFirst(g, 'singapore', null); // 没跨境线路，免干扰；口袋已预拨
   expect(J(g, `GAME.mut.overseas.buildLocalSupply('warehouse')`).ok).toBe(true);
   setDay(g, 388); // 下回维护费第 389 天
   ev(g, 'GAME.state.money.cash = 100;');
   setDay(g, 389);
   const o = ov(g);
-  expect(o.store.localSupply.status).toBe('suspended');
+  expect(o.store.localSupply.status).toBe('active'); // 月费口袋付，不停
+  expect(o.store.monthlyFeesCny).toBe(16000);
   const e = o.store.ledger.at(-1);
   expect(e.day).toBe(389);
-  expect(e.localPremiumRate).toBe(0.25); // 停下后差价回到 25%
-  expect(ev(g, 'overseasHTML()')).toContain('现金不够付');
-  ev(g, 'GAME.state.money.cash = 100000;');
+  expect(e.localPremiumRate).toBe(0.08);
+  expect(ev(g, 'overseasHTML()')).toContain('从这家店口袋付');
+  // 停用再恢复：先付的一个月走口袋，公司现金不动
+  expect(J(g, 'GAME.mut.overseas.stopLocalSupply()').ok).toBe(true);
   const cashBefore = cash(g);
-  expect(J(g, 'GAME.mut.overseas.resumeLocalSupply()').ok).toBe(true);
-  expect(cash(g)).toBe(cashBefore - 16000);
+  const resume = J(g, 'GAME.mut.overseas.resumeLocalSupply()');
+  expect(resume.ok).toBe(true);
+  expect(resume.pocketUsed).toBe(16000);
+  expect(cash(g)).toBe(cashBefore);
   setDay(g, 390);
   expect(ov(g).store.ledger.at(-1).localPremiumRate).toBe(0.08);
 });

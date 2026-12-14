@@ -80,6 +80,13 @@
  *     续保时才按眼下营收重新分档。各档期望赔付率大致均衡，
  *     测算见顶部参数注释，riskmgmtExpectedPayout().tiers 可复算。
  *
+ * 10) 聚合店估算分档（v2.60）：聚合店没有日营收账时，不再
+ *     一律按中档——按所在城市与店面规模（座位、面积、员工）
+ *     估算日营收再分档，估算家数在报价、投保记录与界面明示；
+ *     聚合店若有真实日营收就按真实数分档、不算估算。详细店
+ *     日营收读不到仍按中档并明示。已投保旧保单保费与档位
+ *     构成不回改，续保时才按眼下（含估算）重新分档。
+ *
  * 现金进出全走公司总账（GAME.mut.money.spend / earn），整笔办、
  * 办不动整笔拒绝、零副作用。日界推进走 riskmgmtV255Tick(day)，
  * 幂等（保单到期与续保提醒、演练完成、能力衰减）；没这个键时
@@ -109,6 +116,25 @@ var RISK_PARAMS = {
   premiumTierThresholdsYuan: { lowBelowDailyRevenueYuan: 4000, highFromDailyRevenueYuan: 8000 },
   premiumTierRepresentativeDailyRevenueYuan: { low: 3000, mid: 6000, high: 12000 },
   premiumTierLabels: { low: '低档', mid: '中档', high: '高档' },
+  /* 聚合店日营收估算（v2.60，数值集中于此可调）：聚合店没有
+   * 日营收账，按所在城市与店面规模估算——基准日营收取中档
+   * 代表值 ¥6,000，乘城市系数，再乘规模系数。规模系数按
+   * 座位（权重五成）、面积（三成）、员工（两成）与参照店
+   * （50 座、180 平、12 人）的比值加权，缺哪项哪项按参照
+   * 店算，整体封顶在 0.45 到 1.9 之间。例：成都小店（20 座、
+   * 60 平、5 人）估算约 ¥2,430 落低档；上海大店（120 座、
+   * 240 平、14 人）估算约 ¥12,650 落高档；广州参照店估算
+   * ¥6,000 落中档。没列出的城市按 0.92 算。估算只用来分档
+   * 定保费，界面明示估算家数，不冒充真实营收。 */
+  aggregatePremiumEstimate: {
+    baseDailyRevenueYuan: 6000,
+    cityFactor: { '北京': 1.15, '上海': 1.15, '深圳': 1.10,
+      '广州': 1.00, '杭州': 0.95, '成都': 0.90 },
+    defaultCityFactor: 0.92,
+    seatsRef: 50, areaRef: 180, staffRef: 12,
+    seatsWeight: 0.5, areaWeight: 0.3, staffWeight: 0.2,
+    scaleMin: 0.45, scaleMax: 1.9
+  },
   insurance: {
     property:    { name: '财产险',     premiumPerStoreYuan: 2100, premiumTiersYuan: { low: 1900, mid: 2100, high: 2300 },
                    coverPerStoreYuan: 500000, deductibleYuan: 5000,
@@ -384,6 +410,10 @@ function _riskHealPolicy(p) {
   p.premiumTierBreakdown = _riskCleanTierBreakdown(p.premiumTierBreakdown);
   p.unknownRevenueCount = (_riskNum(p.unknownRevenueCount) != null && p.unknownRevenueCount >= 0)
     ? Math.round(p.unknownRevenueCount) : null;
+  /* 旧保单没有估算家数这笔记录就留暂无（null），保费不回改。 */
+  p.estimatedRevenueCount = (_riskNum(p.estimatedRevenueCount) != null &&
+      p.estimatedRevenueCount >= 0)
+    ? Math.round(p.estimatedRevenueCount) : null;
   return p;
 }
 function _riskHealClaim(c) {
@@ -645,8 +675,9 @@ function riskmgmtMap() {
 }
 
 /* ================= 2) 保险组合 ================= */
-/* 一家店日营收落哪一档：读不到或不是正数返回 null，调用方
- * 按中档算并明示家数。 */
+/* 一家店日营收落哪一档：读不到或不是正数返回 null。详细店
+ * 读不到时调用方按中档算并明示家数；聚合店读不到时先按
+ * 城市与规模估算（见 _riskAggregateEstimatedRevenueYuan）。 */
 function _riskPremiumTierOf(dailyRevenueYuan) {
   var rev = _riskNum(dailyRevenueYuan);
   if (rev == null || rev <= 0) return null;
@@ -671,17 +702,40 @@ function _riskCleanTierBreakdown(list) {
     .map(function (t) { return byTier[t]; });
   return out.length ? out : null;
 }
+/* 聚合店估算日营收：按所在城市与店面规模（座位、面积、
+ * 员工）估算，参数在 RISK_PARAMS.aggregatePremiumEstimate。
+ * 只用来分档定保费，不冒充真实营收。 */
+function _riskAggregateEstimatedRevenueYuan(store) {
+  var cfg = RISK_PARAMS.aggregatePremiumEstimate;
+  var cityFactor = (store && typeof store.city === 'string' &&
+      _riskNum(cfg.cityFactor[store.city]) != null)
+    ? cfg.cityFactor[store.city] : cfg.defaultCityFactor;
+  function ratio(v, ref) {
+    return (_riskNum(v) != null && v > 0 && ref > 0) ? v / ref : 1;
+  }
+  var scale = cfg.seatsWeight * ratio(store && store.seats, cfg.seatsRef) +
+    cfg.areaWeight * ratio(store && store.area, cfg.areaRef) +
+    cfg.staffWeight * ratio(store && store.staff, cfg.staffRef);
+  scale = Math.max(cfg.scaleMin, Math.min(cfg.scaleMax, scale));
+  return Math.round(cfg.baseDailyRevenueYuan * cityFactor * scale);
+}
 /* 档位构成一句话：低档几家、中档几家、高档几家，各档每店
- * 多少钱；日营收读不到按中档算的家数一并明示。 */
-function _riskTierBreakdownText(breakdown, unknownRevenueCount) {
+ * 多少钱；聚合店按城市与规模估算分档的家数、日营收读不到
+ * 按中档算的家数都一并明示。 */
+function _riskTierBreakdownText(breakdown, unknownRevenueCount, estimatedRevenueCount) {
   var clean = _riskCleanTierBreakdown(breakdown);
   if (!clean) return '';
   var text = clean.map(function (e) {
     return e.label + ' ' + e.storeCount + ' 家（每店每年 ' +
       _riskMoney(e.premiumPerStoreYuan) + '）';
   }).join('、');
+  if (estimatedRevenueCount > 0) {
+    text += '，其中 ' + estimatedRevenueCount +
+      ' 家聚合店没有日营收账，按所在城市与店面规模估算分档';
+  }
   if (unknownRevenueCount > 0) {
-    text += '，其中 ' + unknownRevenueCount + ' 家店的日营收读不到，先按中档算';
+    text += (estimatedRevenueCount > 0 ? '，另有 ' : '，其中 ') +
+      unknownRevenueCount + ' 家店的日营收读不到，先按中档算';
   }
   return text;
 }
@@ -692,24 +746,45 @@ function _riskQuote(kind) {
   if (stores == null) return { kind: kind, name: cfg.name, storeCount: null,
     premiumYuan: null, coverYuan: null, deductibleYuan: cfg.deductibleYuan,
     covers: cfg.covers.slice(), tierBreakdown: null, unknownRevenueCount: null,
+    estimatedRevenueCount: null,
     premiumTiersYuan: cfg.premiumTiersYuan ? Object.assign({}, cfg.premiumTiersYuan) : null };
   var base = { kind: kind, name: cfg.name, storeCount: stores,
     coverYuan: cfg.coverPerStoreYuan * stores,
     deductibleYuan: cfg.deductibleYuan, covers: cfg.covers.slice(),
-    tierBreakdown: null, unknownRevenueCount: null,
+    tierBreakdown: null, unknownRevenueCount: null, estimatedRevenueCount: null,
     premiumTiersYuan: cfg.premiumTiersYuan ? Object.assign({}, cfg.premiumTiersYuan) : null };
   if (!cfg.premiumTiersYuan) {
     base.premiumYuan = cfg.premiumPerStoreYuan * stores;
     return base;
   }
-  /* 分档险种逐店看日营收：名册里读得到的按档算，读不到的
-   * （含名册之外的店）按中档算并记下家数，界面明示。 */
+  /* 分档险种逐店看日营收：详细店读得到的按真实日营收分档；
+   * 聚合店有真实日营收的同样按真实数，没有的按所在城市与
+   * 店面规模估算分档并记下估算家数；余下读不到的（含名册
+   * 之外的店）按中档算并记下家数，界面都明示。三边合计
+   * 不超过门店总数，不重复算同一家。 */
   var counts = { low: 0, mid: 0, high: 0 }, unknown = 0, classified = 0;
+  var estimated = 0;
   var list = _riskStoreList() || [];
   for (var i = 0; i < list.length && classified < stores; i++) {
     var tier = list[i] && typeof list[i] === 'object'
       ? _riskPremiumTierOf(list[i].revenue) : null;
     if (tier) { counts[tier] += 1; classified += 1; }
+  }
+  /* 聚合店只占总数减去详细店名册家数的名额：详细店里日营收
+   * 读不到的那几家仍占着自己的名额按中档算，不被聚合店挤掉。 */
+  var aggSlots = Math.max(0, stores - Math.min(list.length, stores));
+  var aggClassified = 0;
+  var aggList = _riskAggregateStores() || [];
+  for (var j = 0; j < aggList.length && aggClassified < aggSlots; j++) {
+    var agg = aggList[j];
+    if (!agg || typeof agg !== 'object') continue;
+    if (agg.status === '已关闭' || agg.status === '关闭') continue;
+    var aggTier = _riskPremiumTierOf(agg.revenue);
+    if (!aggTier) {
+      aggTier = _riskPremiumTierOf(_riskAggregateEstimatedRevenueYuan(agg));
+      estimated += 1;
+    }
+    counts[aggTier] += 1; classified += 1; aggClassified += 1;
   }
   unknown = stores - classified;
   counts.mid += unknown;
@@ -719,6 +794,7 @@ function _riskQuote(kind) {
       premiumYuan: counts[t] * cfg.premiumTiersYuan[t] };
   });
   base.unknownRevenueCount = unknown;
+  base.estimatedRevenueCount = estimated;
   base.premiumYuan = base.tierBreakdown.reduce(function (a, e) { return a + e.premiumYuan; }, 0);
   return base;
 }
@@ -737,7 +813,8 @@ function riskBuyInsurance(kind) {
     return { ok: false, reason: cfg.name + '还在保，到第 ' + old.endDay + ' 天才到期。到期前 ' +
       RISK_PARAMS.renewRemindDays + ' 天内再续，不用重复投。' };
   }
-  var tierText = _riskTierBreakdownText(quote.tierBreakdown, quote.unknownRevenueCount);
+  var tierText = _riskTierBreakdownText(quote.tierBreakdown, quote.unknownRevenueCount,
+    quote.estimatedRevenueCount);
   var cash = _riskCash();
   if (cash == null || cash < quote.premiumYuan) {
     return { ok: false, reason: cfg.name + '一年保费要 ' + _riskMoney(quote.premiumYuan) + '（' +
@@ -758,6 +835,7 @@ function riskBuyInsurance(kind) {
     premiumTierBreakdown: quote.tierBreakdown
       ? quote.tierBreakdown.map(function (e) { return Object.assign({}, e); }) : null,
     unknownRevenueCount: quote.unknownRevenueCount,
+    estimatedRevenueCount: quote.estimatedRevenueCount,
     startDay: startDay,
     endDay: renewing ? old.endDay + RISK_PARAMS.policyTermDays : day + RISK_PARAMS.policyTermDays - 1,
     status: '生效中', paidTotalYuan: 0, reminded: false };
@@ -1600,6 +1678,8 @@ function riskmgmtOverview() {
         premiumTierBreakdown: _riskCleanTierBreakdown(p.premiumTierBreakdown),
         unknownRevenueCount: (_riskNum(p.unknownRevenueCount) != null &&
           p.unknownRevenueCount >= 0) ? Math.round(p.unknownRevenueCount) : null,
+        estimatedRevenueCount: (_riskNum(p.estimatedRevenueCount) != null &&
+          p.estimatedRevenueCount >= 0) ? Math.round(p.estimatedRevenueCount) : null,
         startDay: p.startDay, endDay: p.endDay, status: p.status,
         paidTotalYuan: p.paidTotalYuan,
         pendingYuan: _riskPendingReserved(s, k, p.endDay),
@@ -1718,14 +1798,16 @@ function riskmgmtHTML() {
         _riskMoney(th.lowBelowDailyRevenueYuan) + ' 到不到 ' + _riskMoney(th.highFromDailyRevenueYuan) +
         ' 的中档每店每年保费 ' + _riskMoney(cfg.premiumTiersYuan.mid) + '，' +
         _riskMoney(th.highFromDailyRevenueYuan) + ' 起的高档每店每年保费 ' +
-        _riskMoney(cfg.premiumTiersYuan.high) + '。';
+        _riskMoney(cfg.premiumTiersYuan.high) +
+        '。聚合店没有日营收账的，按所在城市与店面规模估算分档，估算家数在下面明示。';
     } else {
       h += '每店每年保费 ' + _riskMoney(cfg.premiumPerStoreYuan) + '。';
     }
     h += '每店保额 ' + _riskMoney(cfg.coverPerStoreYuan) +
       '，每次出险先自己承担免赔额 ' + _riskMoney(cfg.deductibleYuan) + '。';
     if (p && p.status === '生效中') {
-      var policyTierText = _riskTierBreakdownText(p.premiumTierBreakdown, p.unknownRevenueCount);
+      var policyTierText = _riskTierBreakdownText(p.premiumTierBreakdown, p.unknownRevenueCount,
+        p.estimatedRevenueCount);
       h += '眼下在保：这份保单投保时保费 ' + _riskMoney(p.premiumYuan) +
         (policyTierText ? '（按当时日营收分档：' + policyTierText + '）' : '') +
         '，保期内就按这个数走，店里营收变了也不回头改。保额 ' + _riskMoney(p.coverYuan) +
@@ -1733,7 +1815,8 @@ function riskmgmtHTML() {
         (p.pendingYuan > 0 ? '，其中 ' + _riskMoney(p.pendingYuan) + ' 已留给待审理赔' : '') +
         '），免赔额 ' + _riskMoney(p.deductibleYuan) + '，保到第 ' + p.endDay + ' 天（还剩 ' + p.daysLeft + ' 天）。';
       if (p.daysLeft <= RISK_PARAMS.renewRemindDays) {
-        var renewTierText = _riskTierBreakdownText(q.tierBreakdown, q.unknownRevenueCount);
+        var renewTierText = _riskTierBreakdownText(q.tierBreakdown, q.unknownRevenueCount,
+          q.estimatedRevenueCount);
         h += ' 快到期了，记得续保' +
           (q.premiumYuan != null ? '：按眼下营收续保一年保费 ' + _riskMoney(q.premiumYuan) +
             (renewTierText ? '（' + renewTierText + '）' : '') : '') +
@@ -1745,7 +1828,8 @@ function riskmgmtHTML() {
       if (q.premiumYuan == null) {
         h += '门店数眼下暂无，保费没法按规模算，先投不了。';
       } else {
-        var quoteTierText = _riskTierBreakdownText(q.tierBreakdown, q.unknownRevenueCount);
+        var quoteTierText = _riskTierBreakdownText(q.tierBreakdown, q.unknownRevenueCount,
+          q.estimatedRevenueCount);
         h += '一年保费 ' + _riskMoney(q.premiumYuan) + '（' + q.storeCount + ' 家店' +
           (quoteTierText ? '，按日营收分档：' + quoteTierText : '') + '），保额 ' +
           _riskMoney(q.coverYuan) + '，每次出险先自己承担免赔额 ' + _riskMoney(q.deductibleYuan) + '。 ' +
@@ -1949,4 +2033,10 @@ try {
  *    unknownRevenueCount 两字段记投保时构成，旧保单没有这两
  *    字段照常读、保费不回改；状态仍只有 GAME.state.riskmgmt
  *    一键，save.js 不用改。riskmgmtExpectedPayout() 新增
- *    tiers 逐档复算，原有字段不变。 */
+ *    tiers 逐档复算，原有字段不变。
+ * 12) 聚合店估算分档（v2.60）：报价时只读 sim2.aggStores
+ *    名册，聚合店无日营收按城市与规模估算分档（参数在
+ *    RISK_PARAMS.aggregatePremiumEstimate），估算家数记
+ *    quote.estimatedRevenueCount 并随投保记进保单同名字段，
+ *    界面明示；旧保单没有该字段读作暂无、保费不回改，续保
+ *    才重算。集成组无需新增接线，save.js 不用改。 */

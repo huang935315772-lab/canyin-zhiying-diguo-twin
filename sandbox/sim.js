@@ -130,7 +130,7 @@ SIM.data = {
   addTask(task) {
     if (typeof seedCross === 'function') { try { seedCross(); } catch (e) {} }
     if (typeof XTASK !== 'undefined' && Array.isArray(XTASK)) { XTASK.unshift(task); return true; }
-    SIM.log('任务', '下发任务未执行（任务中心未加载）：' + task.name);
+    SIM.log('任务', '下发任务未执行（督办那边还没人接）：' + task.name);
     return false;
   },
 };
@@ -1276,6 +1276,7 @@ SIM._onDayBoundary = function (day) {
   try { if (typeof groupfinV257Tick === 'function') groupfinV257Tick(day); } catch (e) {}
   /* v2.59 税务申报同挂日界（幂等、没办过不建键，只提醒逾期与顾问到期）。 */
   try { if (typeof taxfileV259Tick === 'function') taxfileV259Tick(day); } catch (e) {}
+  try { if (typeof summitV260Tick === 'function') summitV260Tick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

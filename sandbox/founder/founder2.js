@@ -163,6 +163,36 @@ var FDR2_PARAMS = {
   ],
   familyCharterFeeYuan: 10000, familyCharterReviseFeeYuan: 5000,
   familyOfficeFinanceDiscount: 0.10,
+  /* v2.60 创始人传承深化：接班人培养 / 宪章复盘 / 资产再平衡。
+   * 全部亲手开启、费用只走个人账户；默认没计划、没目标配置，每月零支出。 */
+  succession: {
+    planSetupFeeYuan: 30000,      // 请顾问把接班人培养计划定下来
+    enrollFeeYuan: 10000,         // 每位候选人入选测评
+    maxCandidates: 4,
+    childMinAge: 12,              // 孩子满 12 岁才进培养名单（先见习历练）
+    rotationDays: 90,             // 每站轮岗 90 天
+    rotationFeeYuan: 20000,       // 每站导师与培训费，个人账户出
+    assessFeeYuan: 15000,         // 考核定级一次
+    assessCooldownDays: 180,
+    planBFeeYuan: 10000,          // 接班预案落纸律师费
+    charterReviewFeeYuan: 8000,   // 家族宪章年度复盘
+    stages: [
+      { id: 'store', name: '门店一线', desc: '去门店跟店长一起排班、出餐、处理客人投诉，先知道钱是怎么一单单挣来的。' },
+      { id: 'supply', name: '供应链与采购', desc: '跟采购跑市场、盯冷链和库存，知道成本藏在哪儿、损耗出在哪儿。' },
+      { id: 'finance', name: '财务与预算', desc: '跟财务看月账和预算，学会分清账上有钱和真赚钱不是一回事。' },
+      { id: 'hq', name: '总部经营', desc: '在总部跟各中心开会、跟进项目，学着站在全公司的盘子上拿主意。' },
+    ],
+    grades: [ // 考核分 -> 定级（从高到低）
+      { min: 85, name: '可接班' }, { min: 72, name: '接班梯队' },
+      { min: 58, name: '可担一面' }, { min: 0, name: '待培养' },
+    ],
+  },
+  alloc: {
+    redeemFeeRate: 0.001,         // 理财赎回手续费 0.1%
+    buyFeeRate: 0.0015,           // 理财申购手续费 0.15%
+    minTradeYuan: 5000,           // 偏离太小不值得调
+    minDeviationPp: 2,            // 任一类偏离不足 2 个百分点不调
+  },
   /* v2.42 个人声誉真影响（有界、防双计）：以 50 分为中性点。
    * 牌子在客人心里最多抬高/压低 2 分（只进口碑那一处，customers.js
    * custRepFactor 消费 brandDelta）；银行新贷款报价最多便宜/贵 30 个
@@ -265,6 +295,7 @@ function _fdr2SeedLegacy() {
     familyEquityPct: 0,     // 已转到家族成员名下的持股（与 equityStruct.familyPct 对账）
     /* v2.44 家族办公室：默认没设立（tier null），每月零管理费 */
     familyOffice: { tier: null, setupDay: null, roles: {}, charter: null, reserveC: 0, feesPaidC: 0, lastCharterYear: 0 },
+    succession: _fdr2SeedSuccession(), // v2.60 接班培养/宪章复盘/资产配置，默认全空
   };
 }
 function _fdr2InList(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
@@ -442,6 +473,7 @@ function _fdr2NormLegacy(raw) {
   }
   out.familyEquityPct = Math.max(0, Math.round((+raw.familyEquityPct || 0) * 100) / 100);
   out.familyOffice = _fdr2NormFamilyOffice(raw.familyOffice);
+  out.succession = _fdr2NormSuccession(raw.succession);
   return out;
 }
 /* 只读窥探：构造自愈后的视图，不落键、不惊动原状态 */
@@ -952,6 +984,7 @@ function fdrLifeOverview() {
     founderPct: founderPct,
     familyPct: familyPct,
     combinedPct: Math.round((founderPct + familyPct) * 100) / 100,
+    succession: _fdr2SuccessionView(v), // v2.60 只读构造，不落键
   };
 }
 
@@ -1904,6 +1937,9 @@ function _fdr2Tick244(v, day, summary) {
       v.life.charityTotalC += charityC;
       _fdr2RecordDonation(v, day, charityC, null);
     }
+    /* v2.60：宪章每年实际划了多少逐年留账，年度复盘照此核对（不靠流水猜） */
+    v.legacy.succession.charterExec = (v.legacy.succession.charterExec || []).filter(function (e) { return e.year !== date.getFullYear(); });
+    v.legacy.succession.charterExec.push({ year: date.getFullYear(), day: day, reserveC: reserveC, charityC: charityC });
     if (reserveC > 0 || charityC > 0) {
       _fdrLedger(v.st, day, 'family-office', -(reserveC + charityC), '照家族宪章办了今年的事：' +
         (reserveC > 0 ? '留存 ' + _fdrMoneyTxt(_fdrY(reserveC)) + ' 进家族储备' : '') +
@@ -2015,6 +2051,8 @@ function fdr2Tick(day) {
     }
   }
 
+  _fdr2TickSuccession(v, day, summary); // v2.60 轮岗到期结业
+
   /* 信托年度分配：设立满周年那天，按余额 4% 分给受益人（家人），信托余额真减少 */
   var trust = v.legacy.trust;
   if (trust && day > trust.setupDay && (day - trust.setupDay) % 365 === 0 && trust.lastDistDay !== day) {
@@ -2030,6 +2068,702 @@ function fdr2Tick(day) {
   return summary;
 }
 
+/* ================= v2.60 创始人传承深化 =================
+ * ①接班人培养计划 ②家族宪章执行复盘 ③个人资产配置再平衡。
+ * 状态挂 legacy.succession（随 founderLife 一起存档，不新增存档键）；
+ * 查看只读构造不落键，全部亲手开启，默认没计划、没目标配置、每月零支出。
+ * 花的每一分都是个人账户的钱，绝不动公司现金；现金不够明确拒绝、零副作用。
+ * 候选人读真实家庭成员与真实高管花名册；资产配置读真实个人资产，
+ * 房产/车/收藏流动性差不在再平衡里硬卖（要卖走挂牌或急售八二折），
+ * 只在现金与理财之间调仓，手续费真扣。 */
+function _fdr2SeedSuccession() {
+  return {
+    plan: null,          // {startedDay, candidates:[...], planB:null|{candidateId,trigger,day}}
+    charterExec: [],     // 宪章逐年实际执行 {year, day, reserveC, charityC}（v2.60 起留账）
+    charterReviews: [],  // {year, day, feeYuan, score, deviations, items:[{id,name,status,note}]}
+    allocTarget: null,   // {cash, steady, growth, day} 百分比，合计 100
+    rebalanceHist: [],   // {day, feeYuan, trades:[{bucket,dir,amountYuan}]}
+  };
+}
+function _fdr2NormSuccession(raw) {
+  var out = _fdr2SeedSuccession();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  if (raw.plan && typeof raw.plan === 'object') {
+    var cands = Array.isArray(raw.plan.candidates) ? raw.plan.candidates.filter(function (c) {
+      return c && typeof c === 'object' && c.id && (c.kind === 'child' || c.kind === 'exec');
+    }).map(function (c) {
+      return {
+        id: String(c.id), kind: c.kind, refId: c.refId != null ? c.refId : null,
+        name: String(c.name || '候选人'),
+        enrolledDay: (typeof c.enrolledDay === 'number') ? c.enrolledDay : _fdrDay(),
+        rotations: (Array.isArray(c.rotations) ? c.rotations : []).filter(function (r) {
+          return r && _fdr2InList(FDR2_PARAMS.succession.stages, r.stageId);
+        }).map(function (r) {
+          return {
+            stageId: r.stageId,
+            startDay: (typeof r.startDay === 'number') ? r.startDay : _fdrDay(),
+            dueDay: (typeof r.dueDay === 'number') ? r.dueDay : _fdrDay(),
+            status: r.status === '已结业' ? '已结业' : '轮岗中',
+            score: (typeof r.score === 'number') ? r.score : null,
+          };
+        }),
+        assessments: (Array.isArray(c.assessments) ? c.assessments : []).filter(function (a) {
+          return a && typeof a.day === 'number' && typeof a.score === 'number';
+        }).map(function (a) { return { day: a.day, score: a.score, grade: String(a.grade || '待培养') }; }).slice(-10),
+        grade: c.grade ? String(c.grade) : null,
+        lastAssessDay: (typeof c.lastAssessDay === 'number') ? c.lastAssessDay : null,
+      };
+    }) : [];
+    var planB = null;
+    if (raw.plan.planB && typeof raw.plan.planB === 'object' && raw.plan.planB.candidateId) {
+      planB = {
+        candidateId: String(raw.plan.planB.candidateId),
+        trigger: String(raw.plan.planB.trigger || '创始人暂时不能理事时'),
+        day: (typeof raw.plan.planB.day === 'number') ? raw.plan.planB.day : _fdrDay(),
+      };
+    }
+    out.plan = {
+      startedDay: (typeof raw.plan.startedDay === 'number') ? raw.plan.startedDay : _fdrDay(),
+      candidates: cands, planB: planB,
+    };
+  }
+  if (Array.isArray(raw.charterExec)) {
+    out.charterExec = raw.charterExec.filter(function (e) { return e && typeof e.year === 'number'; }).map(function (e) {
+      return { year: e.year, day: (typeof e.day === 'number') ? e.day : _fdrDay(), reserveC: Math.max(0, Math.round(+e.reserveC || 0)), charityC: Math.max(0, Math.round(+e.charityC || 0)) };
+    }).slice(-20);
+  }
+  if (Array.isArray(raw.charterReviews)) {
+    out.charterReviews = raw.charterReviews.filter(function (r) { return r && typeof r.year === 'number'; }).map(function (r) {
+      return {
+        year: r.year, day: (typeof r.day === 'number') ? r.day : _fdrDay(),
+        feeYuan: Math.max(0, Math.round(+r.feeYuan || 0)),
+        score: (typeof r.score === 'number') ? r.score : 0,
+        deviations: Math.max(0, Math.round(+r.deviations || 0)),
+        items: (Array.isArray(r.items) ? r.items : []).map(function (i) {
+          return { id: String(i.id || ''), name: String(i.name || ''), status: String(i.status || ''), note: String(i.note || '') };
+        }),
+      };
+    }).slice(-20);
+  }
+  if (raw.allocTarget && typeof raw.allocTarget === 'object') {
+    var t = raw.allocTarget;
+    var cash = +t.cash, steady = +t.steady, growth = +t.growth;
+    if (isFinite(cash) && isFinite(steady) && isFinite(growth) && cash >= 0 && steady >= 0 && growth >= 0 &&
+        Math.abs(cash + steady + growth - 100) < 0.01) {
+      out.allocTarget = { cash: cash, steady: steady, growth: growth, day: (typeof t.day === 'number') ? t.day : _fdrDay() };
+    }
+  }
+  if (Array.isArray(raw.rebalanceHist)) {
+    out.rebalanceHist = raw.rebalanceHist.filter(function (r) { return r && typeof r.day === 'number'; }).map(function (r) {
+      return {
+        day: r.day, feeYuan: Math.max(0, Math.round(+r.feeYuan || 0)),
+        trades: (Array.isArray(r.trades) ? r.trades : []).map(function (x) {
+          return { bucket: String(x.bucket || ''), dir: String(x.dir || ''), amountYuan: Math.round(+x.amountYuan || 0) };
+        }),
+      };
+    }).slice(-20);
+  }
+  return out;
+}
+
+/* ---- 候选人池：真实家庭成员（满 12 岁的孩子）+ 真实高管（总监/副总监/经理） ---- */
+function _fdr2ExecPool() {
+  var out = [];
+  try {
+    if (typeof EMP !== 'undefined' && !EMP && typeof seedTalent === 'function') seedTalent();
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+      EMP.filter(function (e) {
+        return e && ['总监', '副总监', '办公室副主任', '经理'].indexOf(e.level) >= 0;
+      }).sort(function (a, b) {
+        return ((b.ability || 0) * 0.6 + (b.perf || 0) * 0.4) - ((a.ability || 0) * 0.6 + (a.perf || 0) * 0.4);
+      }).slice(0, 8).forEach(function (e) {
+        var deptName = '';
+        try { if (typeof deptById === 'function') deptName = deptById(e.dept).name; } catch (err) {}
+        out.push({
+          id: 'emp:' + e.id, kind: 'exec', refId: e.id, name: e.name,
+          title: (deptName ? deptName + ' · ' : '') + (e.pos || e.level),
+          ability: Math.round(e.ability || 0), perf: Math.round(e.perf || 0),
+          potential: e.potential || null,
+        });
+      });
+    }
+  } catch (e) {}
+  return out;
+}
+function _fdr2CandidatePool(life) {
+  var day = _fdrDay();
+  var pool = [];
+  (life.members || []).forEach(function (m) {
+    if (m.role !== 'child') return;
+    var age = _fdr2MemberAge(m, day);
+    pool.push({
+      id: m.id, kind: 'child', refId: m.id, name: m.name,
+      title: '自家孩子 · ' + Math.floor(age) + ' 岁 · ' + _fdr2MemberStage(m, day),
+      age: Math.floor(age), ability: Math.round(m.ability), horizon: Math.round(m.horizon),
+      eligible: age >= FDR2_PARAMS.succession.childMinAge,
+      ineligibleReason: age >= FDR2_PARAMS.succession.childMinAge ? null
+        : m.name + '才 ' + Math.floor(age) + ' 岁，满 ' + FDR2_PARAMS.succession.childMinAge + ' 岁再进培养名单，先把书读好',
+    });
+  });
+  _fdr2ExecPool().forEach(function (e) { e.eligible = true; e.ineligibleReason = null; pool.push(e); });
+  return pool;
+}
+function _fdr2FindCandidate(succ, candidateId) {
+  if (!succ.plan) return null;
+  var found = null;
+  succ.plan.candidates.forEach(function (c) { if (c.id === candidateId) found = c; });
+  return found;
+}
+function _fdr2CandidateLive(life, cand) {
+  /* 候选人眼下的真实底子：孩子读成员表，高管读花名册；人不在了明示 */
+  if (cand.kind === 'child') {
+    var m = _fdr2FindMember(life, cand.refId);
+    if (!m) return { gone: true, ability: 0, horizon: 0 };
+    return { gone: false, ability: m.ability, horizon: m.horizon, age: Math.floor(_fdr2MemberAge(m, _fdrDay())), career: m.career || null };
+  }
+  var emp = null;
+  try {
+    if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+      EMP.forEach(function (e) { if (e.id === cand.refId) emp = e; });
+    }
+  } catch (e) {}
+  if (!emp) return { gone: true, ability: 0, perf: 0 };
+  return { gone: false, ability: emp.ability || 0, perf: emp.perf || 0, level: emp.level, pos: emp.pos };
+}
+function _fdr2GradeOf(score) {
+  var grades = FDR2_PARAMS.succession.grades;
+  for (var i = 0; i < grades.length; i++) if (score >= grades[i].min) return grades[i].name;
+  return '待培养';
+}
+function _fdr2CandidateView(life, cand) {
+  var live = _fdr2CandidateLive(life, cand);
+  var done = cand.rotations.filter(function (r) { return r.status === '已结业'; });
+  var active = null;
+  cand.rotations.forEach(function (r) { if (r.status === '轮岗中') active = r; });
+  var nextStage = null;
+  FDR2_PARAMS.succession.stages.forEach(function (st) {
+    if (!nextStage && !cand.rotations.some(function (r) { return r.stageId === st.id; })) nextStage = st;
+  });
+  return {
+    id: cand.id, kind: cand.kind, name: cand.name, enrolledDay: cand.enrolledDay,
+    gone: live.gone,
+    goneNote: live.gone ? (cand.kind === 'child' ? '家里成员表里找不到这个人了' : '已经不在公司花名册里了，培养记录留着，人选要重新考虑') : null,
+    ability: Math.round(live.ability || 0),
+    horizon: live.horizon != null ? Math.round(live.horizon) : null,
+    perf: live.perf != null ? Math.round(live.perf) : null,
+    grade: cand.grade,
+    rotationsDone: done.length,
+    rotations: cand.rotations.map(function (r) {
+      var st = _fdr2InList(FDR2_PARAMS.succession.stages, r.stageId);
+      return { stageId: r.stageId, stageName: st ? st.name : r.stageId, startDay: r.startDay, dueDay: r.dueDay, status: r.status, score: r.score };
+    }),
+    activeRotation: active ? { stageId: active.stageId, dueDay: active.dueDay } : null,
+    nextStage: (!active && nextStage) ? { id: nextStage.id, name: nextStage.name, desc: nextStage.desc } : null,
+    assessments: cand.assessments.slice(-3),
+    lastAssessDay: cand.lastAssessDay,
+  };
+}
+
+/* ---- 个人资产配置：读真实个人资产分桶 ---- */
+var FDR2_ALLOC_BUCKETS = [
+  { id: 'cash', name: '现金', liquidNote: '随时能用' },
+  { id: 'steady', name: '稳健理财', liquidNote: '货币/债券基金，赎回约 2 天到账' },
+  { id: 'growth', name: '进取投资', liquidNote: '指数基金与个人证券，赎回约 2 天到账，涨跌大' },
+  { id: 'house', name: '房产', liquidNote: '挂牌卖要 45–90 天，急售只给估值的 82%' },
+  { id: 'other', name: '车与收藏', liquidNote: '挂牌卖要 2–4 周，急售只给估值的 82%' },
+];
+function _fdr2AllocRead(st) {
+  var bucketsC = { cash: Math.max(0, _fdrBankC()), steady: 0, growth: _fdrSecValueC(), house: 0, other: 0 };
+  var finAssets = { steady: [], growth: [] };
+  (st.assets || []).forEach(function (a) {
+    if (a.status !== '持有' && a.status !== '出售中') return;
+    if (a.kind === 'fin') {
+      var b = a.catalogId === 'fin-index' ? 'growth' : 'steady';
+      bucketsC[b] += a.valueC || 0;
+      if (a.status === '持有') finAssets[b].push(a);
+    } else if (a.kind === 'house') bucketsC.house += a.valueC || 0;
+    else bucketsC.other += a.valueC || 0;
+  });
+  var totalC = bucketsC.cash + bucketsC.steady + bucketsC.growth + bucketsC.house + bucketsC.other;
+  var movableC = bucketsC.cash + bucketsC.steady + bucketsC.growth;
+  return { bucketsC: bucketsC, totalC: totalC, movableC: movableC, finAssets: finAssets, secC: _fdrSecValueC() };
+}
+function _fdr2AllocView(st, succ) {
+  var read = _fdr2AllocRead(st);
+  var target = succ.allocTarget;
+  var movable = read.movableC;
+  function pctOf(c, base) { return base > 0 ? Math.round(c / base * 1000) / 10 : 0; }
+  var buckets = FDR2_ALLOC_BUCKETS.map(function (b) {
+    var c = read.bucketsC[b.id];
+    var isMovable = ['cash', 'steady', 'growth'].indexOf(b.id) >= 0;
+    return {
+      id: b.id, name: b.name, amountYuan: _fdrY(c),
+      pctOfTotal: pctOf(c, read.totalC),
+      pctOfMovable: isMovable ? pctOf(c, movable) : null,
+      targetPct: (target && isMovable) ? target[b.id] : null,
+      deviationPp: (target && isMovable) ? Math.round((pctOf(c, movable) - target[b.id]) * 10) / 10 : null,
+      liquidNote: b.liquidNote, movable: isMovable,
+    };
+  });
+  var maxDev = 0;
+  buckets.forEach(function (b) { if (b.deviationPp != null) maxDev = Math.max(maxDev, Math.abs(b.deviationPp)); });
+  return {
+    totalYuan: _fdrY(read.totalC), movableYuan: _fdrY(movable),
+    buckets: buckets,
+    target: target ? { cash: target.cash, steady: target.steady, growth: target.growth, day: target.day } : null,
+    maxDeviationPp: Math.round(maxDev * 10) / 10,
+    needsRebalance: !!target && maxDev >= FDR2_PARAMS.alloc.minDeviationPp,
+    redeemFeeRate: FDR2_PARAMS.alloc.redeemFeeRate, buyFeeRate: FDR2_PARAMS.alloc.buyFeeRate,
+    note: '再平衡只在现金和理财之间调；房产、车和收藏卖起来慢，真要动它们走挂牌出售，急售只给估值的 82%。',
+    hist: succ.rebalanceHist.slice(-5),
+  };
+}
+
+function _fdr2SuccessionView(v) {
+  var succ = _fdr2NormSuccession(v.legacy.succession);
+  var P = FDR2_PARAMS.succession;
+  var pool = _fdr2CandidatePool(v.life);
+  var enrolledIds = succ.plan ? succ.plan.candidates.map(function (c) { return c.id; }) : [];
+  return {
+    planStarted: !!succ.plan,
+    planStartedDay: succ.plan ? succ.plan.startedDay : null,
+    planSetupFeeYuan: P.planSetupFeeYuan, enrollFeeYuan: P.enrollFeeYuan,
+    rotationFeeYuan: P.rotationFeeYuan, rotationDays: P.rotationDays,
+    assessFeeYuan: P.assessFeeYuan, planBFeeYuan: P.planBFeeYuan,
+    charterReviewFeeYuan: P.charterReviewFeeYuan,
+    maxCandidates: P.maxCandidates,
+    stages: P.stages.map(function (s) { return { id: s.id, name: s.name, desc: s.desc }; }),
+    pool: pool.map(function (c) {
+      return {
+        id: c.id, kind: c.kind, name: c.name, title: c.title,
+        ability: c.ability, horizon: c.horizon != null ? c.horizon : null,
+        perf: c.perf != null ? c.perf : null, potential: c.potential || null,
+        eligible: c.eligible, ineligibleReason: c.ineligibleReason,
+        enrolled: enrolledIds.indexOf(c.id) >= 0,
+      };
+    }),
+    candidates: succ.plan ? succ.plan.candidates.map(function (c) { return _fdr2CandidateView(v.life, c); }) : [],
+    planB: succ.plan && succ.plan.planB ? {
+      candidateId: succ.plan.planB.candidateId,
+      candidateName: (function () { var c = _fdr2FindCandidate(succ, succ.plan.planB.candidateId); return c ? c.name : succ.plan.planB.candidateId; })(),
+      trigger: succ.plan.planB.trigger, day: succ.plan.planB.day,
+    } : null,
+    charterReviews: succ.charterReviews.slice(-5),
+    alloc: _fdr2AllocView(v.st, succ),
+  };
+}
+function fdr2SuccessionOverview() { return _fdr2SuccessionView(_fdr2Peek()); }
+
+/* ---- ① 接班人培养计划动作 ---- */
+function fdr2StartSuccessionPlan() {
+  var peek = _fdr2Peek();
+  if (peek.legacy.succession.plan) return { ok: false, reason: '接班人培养计划已经在走了' };
+  var fee = FDR2_PARAMS.succession.planSetupFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '把接班人培养计划定下来');
+  if (short) return short;
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.legacy.succession.plan = { startedDay: today, candidates: [], planB: null };
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), '接班人培养计划定下来了：请顾问费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。往后挑人、轮岗、考核都按这个计划走，家业交到谁手里，提前几年就开始准备。');
+  _fdrEmit();
+  return { ok: true, feeYuan: fee, note: '接班人培养计划定下来了，先从名单里挑候选人' };
+}
+function fdr2EnrollSuccessor(candidateId) {
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  if (!succ.plan) return { ok: false, reason: '接班人培养计划还没定，先把计划定下来再挑人' };
+  if (_fdr2FindCandidate(succ, candidateId)) return { ok: false, reason: '这个人已经在培养名单里了' };
+  if (succ.plan.candidates.length >= FDR2_PARAMS.succession.maxCandidates) {
+    return { ok: false, reason: '培养名单最多 ' + FDR2_PARAMS.succession.maxCandidates + ' 个人，摊子铺太大谁都培养不出来' };
+  }
+  var pool = _fdr2CandidatePool(peek.life);
+  var entry = null;
+  pool.forEach(function (c) { if (c.id === candidateId) entry = c; });
+  if (!entry) return { ok: false, reason: '名单里没有这个人' };
+  if (!entry.eligible) return { ok: false, reason: entry.ineligibleReason };
+  var fee = FDR2_PARAMS.succession.enrollFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '给' + entry.name + '做入选测评');
+  if (short) return short;
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.legacy.succession.plan.candidates.push({
+    id: entry.id, kind: entry.kind, refId: entry.refId, name: entry.name,
+    enrolledDay: today, rotations: [], assessments: [], grade: null, lastAssessDay: null,
+  });
+  if (entry.kind === 'child' && v.legacy.familyOffice.tier) {
+    v.legacy.familyOffice.roles[entry.id] = 'successor';
+  }
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), entry.name + '（' + entry.title + '）进了接班人培养名单，入选测评费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。接下来按站轮岗历练，考核定级看真本事。');
+  _fdrEmit();
+  return { ok: true, candidateId: entry.id, name: entry.name, kind: entry.kind, feeYuan: fee, note: entry.name + '进了培养名单，接下来安排轮岗' };
+}
+function fdr2StartRotation(candidateId, stageId) {
+  var peek = _fdr2Peek();
+  var cand = _fdr2FindCandidate(peek.legacy.succession, candidateId);
+  if (!cand) return { ok: false, reason: '这个人不在培养名单里' };
+  var live = _fdr2CandidateLive(peek.life, cand);
+  if (live.gone) return { ok: false, reason: cand.name + '已经不在' + (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里了，轮岗安排不了' };
+  if (cand.rotations.some(function (r) { return r.status === '轮岗中'; })) {
+    return { ok: false, reason: cand.name + '正在轮岗中，这一站结业了再安排下一站' };
+  }
+  var nextStage = null;
+  FDR2_PARAMS.succession.stages.forEach(function (st) {
+    if (!nextStage && !cand.rotations.some(function (r) { return r.stageId === st.id; })) nextStage = st;
+  });
+  if (!nextStage) return { ok: false, reason: cand.name + '四站轮岗都走完了，接下来看考核定级' };
+  if (stageId && stageId !== nextStage.id) {
+    return { ok: false, reason: '轮岗要一站站来，' + cand.name + '下一站是「' + nextStage.name + '」，不能跳站' };
+  }
+  var fee = FDR2_PARAMS.succession.rotationFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '安排' + cand.name + '去「' + nextStage.name + '」轮岗');
+  if (short) return short;
+  var today = _fdrDay();
+  var dueDay = today + FDR2_PARAMS.succession.rotationDays;
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  var vc = _fdr2FindCandidate(v.legacy.succession, candidateId);
+  vc.rotations.push({ stageId: nextStage.id, startDay: today, dueDay: dueDay, status: '轮岗中', score: null });
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), cand.name + '去「' + nextStage.name + '」轮岗了，为期 ' + FDR2_PARAMS.succession.rotationDays + ' 天，导师与培训费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。' + nextStage.desc);
+  _fdrEmit();
+  return { ok: true, candidateId: candidateId, name: cand.name, stageId: nextStage.id, stageName: nextStage.name, dueDay: dueDay, feeYuan: fee, note: cand.name + '去「' + nextStage.name + '」轮岗了，' + FDR2_PARAMS.succession.rotationDays + ' 天后结业' };
+}
+function _fdr2TickSuccession(v, day, summary) {
+  var succ = v.legacy.succession;
+  if (!succ || !succ.plan) return;
+  var settled = [];
+  succ.plan.candidates.forEach(function (cand) {
+    cand.rotations.forEach(function (r) {
+      if (r.status !== '轮岗中' || day < r.dueDay) return;
+      var live = _fdr2CandidateLive(v.life, cand);
+      var base = live.gone ? 50 : (live.ability || 50);
+      var score = Math.max(30, Math.min(98, Math.round(base * 0.7 + 18 + (_fdrHash('rotation:' + cand.id + ':' + r.stageId + ':' + r.startDay) % 15))));
+      r.status = '已结业'; r.score = score;
+      /* 结业真长本事：孩子涨能力与见识，高管涨能力（封顶） */
+      if (!live.gone && cand.kind === 'child') {
+        var m = _fdr2FindMember(v.life, cand.refId);
+        if (m) {
+          m.ability = Math.min(100, Math.round((m.ability + 2.5) * 100) / 100);
+          m.horizon = Math.min(100, Math.round((m.horizon + 2) * 100) / 100);
+        }
+      } else if (!live.gone && cand.kind === 'exec') {
+        try {
+          if (typeof EMP !== 'undefined' && Array.isArray(EMP)) {
+            EMP.forEach(function (e) { if (e.id === cand.refId) e.ability = Math.min(98, (e.ability || 0) + 1); });
+          }
+        } catch (e) {}
+      }
+      var st = _fdr2InList(FDR2_PARAMS.succession.stages, r.stageId);
+      _fdrLedger(v.st, day, 'succession', 0, cand.name + '在「' + (st ? st.name : r.stageId) + '」的轮岗结业了，带教评价 ' + score + ' 分。' +
+        (score >= 80 ? '这一站学得很扎实，底下的人也服气。' : score >= 60 ? '该看的都看了，还得在实事上多磨。' : '这一站有点吃力，往后要多盯着些。'));
+      settled.push({ candidateId: cand.id, name: cand.name, stageId: r.stageId, score: score });
+    });
+  });
+  if (settled.length) summary.successionRotations = settled;
+}
+function fdr2AssessSuccessor(candidateId) {
+  var peek = _fdr2Peek();
+  var cand = _fdr2FindCandidate(peek.legacy.succession, candidateId);
+  if (!cand) return { ok: false, reason: '这个人不在培养名单里' };
+  var live = _fdr2CandidateLive(peek.life, cand);
+  if (live.gone) return { ok: false, reason: cand.name + '已经不在' + (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里了，考核不了' };
+  var done = cand.rotations.filter(function (r) { return r.status === '已结业'; });
+  if (!done.length) return { ok: false, reason: cand.name + '一站轮岗都还没结业，先历练再考核，光看底子定不了级' };
+  var today = _fdrDay();
+  if (cand.lastAssessDay != null && today - cand.lastAssessDay < FDR2_PARAMS.succession.assessCooldownDays) {
+    return { ok: false, reason: cand.name + '刚考核过没多久，隔 ' + FDR2_PARAMS.succession.assessCooldownDays + ' 天再考，中间先历练' };
+  }
+  var fee = FDR2_PARAMS.succession.assessFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '给' + cand.name + '做考核定级');
+  if (short) return short;
+  var rotAvg = done.reduce(function (n, r) { return n + (r.score || 0); }, 0) / done.length;
+  var base = cand.kind === 'child'
+    ? (live.ability || 0) * 0.55 + (live.horizon || 0) * 0.25
+    : (live.ability || 0) * 0.55 + (live.perf || 0) * 0.25;
+  var score = Math.max(0, Math.min(100, Math.round(base + rotAvg * 0.2 + done.length * 1.5)));
+  var grade = _fdr2GradeOf(score);
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  var vc = _fdr2FindCandidate(v.legacy.succession, candidateId);
+  vc.assessments.push({ day: today, score: score, grade: grade });
+  vc.grade = grade; vc.lastAssessDay = today;
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), '给' + cand.name + '做了考核定级：' + score + ' 分，定为「' + grade + '」（已结业 ' + done.length + ' 站轮岗，带教均分 ' + Math.round(rotAvg) + '）。考核费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。');
+  _fdrEmit();
+  return { ok: true, candidateId: candidateId, name: cand.name, score: score, grade: grade, rotationsDone: done.length, feeYuan: fee, note: cand.name + '考核 ' + score + ' 分，定为「' + grade + '」' };
+}
+function fdr2SetSuccessionPlanB(candidateId, trigger) {
+  var peek = _fdr2Peek();
+  var cand = _fdr2FindCandidate(peek.legacy.succession, candidateId);
+  if (!cand) return { ok: false, reason: '接班预案里的人要先在培养名单里' };
+  if (!cand.grade || cand.grade === '待培养') {
+    return { ok: false, reason: cand.name + '还没通过考核定级（现在是' + (cand.grade || '未定级') + '），预案里托付的人要先证明担得起' };
+  }
+  var live = _fdr2CandidateLive(peek.life, cand);
+  if (live.gone) return { ok: false, reason: cand.name + '已经不在' + (cand.kind === 'child' ? '家里成员表' : '公司花名册') + '里了，预案托付不了' };
+  trigger = String(trigger || '创始人暂时不能理事时').slice(0, 60);
+  var fee = FDR2_PARAMS.succession.planBFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '把接班预案落纸');
+  if (short) return short;
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  v.legacy.succession.plan.planB = { candidateId: candidateId, trigger: trigger, day: today };
+  _fdrLedger(v.st, today, 'succession', -_fdrC(fee), '接班预案落纸了：' + trigger + '，由' + cand.name + '（考核定级「' + cand.grade + '」）临时接手理事，律师费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出。真到了那一天，公司不至于群龙无首。');
+  _fdrEmit();
+  return { ok: true, candidateId: candidateId, name: cand.name, grade: cand.grade, trigger: trigger, feeYuan: fee, note: '接班预案定好了：' + trigger + '，由' + cand.name + '临时接手' };
+}
+
+/* ---- ② 家族宪章执行复盘 ---- */
+function _fdr2CharterReviewItems(v, year) {
+  var fo = v.legacy.familyOffice;
+  var charter = fo.charter;
+  var items = [];
+  var exec = null;
+  (v.legacy.succession.charterExec || []).forEach(function (e) { if (e.year === year) exec = e; });
+  /* 留存：照宪章比例应留多少 vs 逐年留账实际划了多少 */
+  var reserveWantYuan = Math.round(_fdrY(_fdrSalaryMonthlyC()) * 12 * charter.reservePct / 100);
+  if (charter.reservePct <= 0) {
+    items.push({ id: 'reserve', name: '家族储备留存', status: '达标', note: '宪章里没定留存比例，今年不用留。' });
+  } else if (!exec) {
+    items.push({ id: 'reserve', name: '家族储备留存', status: '暂无记录', note: '宪章定了每年留存 ' + charter.reservePct + '%（约 ' + _fdrMoneyTxt(reserveWantYuan) + '），但 ' + year + ' 年实际划了多少没有逐年留账——那一年要么还没到 1 月划账，要么是留账之前的事，复盘不拿猜的数充数。' });
+  } else if (_fdrY(exec.reserveC) >= reserveWantYuan * 0.99) {
+    items.push({ id: 'reserve', name: '家族储备留存', status: '达标', note: '照宪章留存 ' + charter.reservePct + '%，今年实际划入家族储备 ' + _fdrMoneyTxt(_fdrY(exec.reserveC)) + '，储备里一共 ' + _fdrMoneyTxt(_fdrY(fo.reserveC)) + '。' });
+  } else {
+    items.push({ id: 'reserve', name: '家族储备留存', status: '偏离', note: '宪章定了留存 ' + charter.reservePct + '%（约 ' + _fdrMoneyTxt(reserveWantYuan) + '），今年实际只划了 ' + _fdrMoneyTxt(_fdrY(exec.reserveC)) + '，差 ' + _fdrMoneyTxt(reserveWantYuan - _fdrY(exec.reserveC)) + '——多半是划账时个人账户不够，有多少划多少。' });
+  }
+  /* 公益：宪章年度额 vs 当年捐赠账实捐 */
+  var charity = _fdr2NormCharity(v.life.charity);
+  var donatedC = 0;
+  charity.donations.forEach(function (d) { if (d.year === year) donatedC += d.amountC; });
+  if (charter.charityAnnualYuan <= 0) {
+    items.push({ id: 'charity', name: '年度公益', status: '达标', note: '宪章里没定每年公益的钱数' + (donatedC ? '，今年自愿捐了 ' + _fdrMoneyTxt(_fdrY(donatedC)) + '。' : '。') });
+  } else if (_fdrY(donatedC) >= charter.charityAnnualYuan * 0.99) {
+    items.push({ id: 'charity', name: '年度公益', status: '达标', note: '宪章定了每年拿 ' + _fdrMoneyTxt(charter.charityAnnualYuan) + ' 做公益，今年捐赠账上实捐 ' + _fdrMoneyTxt(_fdrY(donatedC)) + '。' });
+  } else {
+    items.push({ id: 'charity', name: '年度公益', status: '偏离', note: '宪章定了每年拿 ' + _fdrMoneyTxt(charter.charityAnnualYuan) + ' 做公益，今年捐赠账上只有 ' + _fdrMoneyTxt(_fdrY(donatedC)) + '，还差 ' + _fdrMoneyTxt(charter.charityAnnualYuan - _fdrY(donatedC)) + '。' });
+  }
+  /* 接班人选：宪章写的人是否还在培养/分工上 */
+  if (!charter.successorId) {
+    items.push({ id: 'successor', name: '接班人选', status: '偏离', note: '宪章里还没写接班人选。家业往后交到谁手里，纸上没定，心里就没底。' });
+  } else {
+    var member = _fdr2FindMember(v.life, charter.successorId);
+    var cand = _fdr2FindCandidate(v.legacy.succession, charter.successorId);
+    var roleOk = fo.roles[charter.successorId] === 'successor';
+    if (cand && (cand.grade || cand.rotations.length)) {
+      items.push({ id: 'successor', name: '接班人选', status: '达标', note: '宪章里定的' + (member ? member.name : charter.successorId) + '正在培养计划里历练' + (cand.grade ? '，考核定级「' + cand.grade + '」' : '') + '，纸上写的和实际在做的对得上。' });
+    } else if (cand || roleOk) {
+      items.push({ id: 'successor', name: '接班人选', status: '偏离', note: '宪章里定的' + (member ? member.name : charter.successorId) + '名分在，但还没真正开始轮岗历练——光写在纸上不算培养。' });
+    } else {
+      items.push({ id: 'successor', name: '接班人选', status: '偏离', note: '宪章里写了接班人选，但培养名单和家里分工里都没有这个人，纸和实际脱节了。' });
+    }
+  }
+  /* 控股线 */
+  var combined = Math.round((_fdrFounderPct() + _fdr2FamilyPct()) * 100) / 100;
+  items.push(combined >= FDR2_PARAMS.familyKeepPct
+    ? { id: 'control', name: '家族控股', status: '达标', note: '你和家族合计持股 ' + combined + '%，守在 51% 控股线之上，公司还是自家说了算。' }
+    : { id: 'control', name: '家族控股', status: '偏离', note: '你和家族合计持股只剩 ' + combined + '%，跌破 51% 控股线——这是宪章里最不该破的一条。' });
+  /* 公私分明：当年有没有动公司钱办私事 */
+  var relatedYear = (v.st.related || []).filter(function (r) { return _fdrDate(r.day).getFullYear() === year; });
+  var warnYear = (v.st.relatedWarnings || []).filter(function (w) { return _fdrDate(w.day).getFullYear() === year && w.status !== '已拦截'; });
+  if (!relatedYear.length && !warnYear.length) {
+    items.push({ id: 'separation', name: '公私分明', status: '达标', note: year + ' 年没有动公司账户办私事，个人的钱和公司的钱分得清清楚楚。' });
+  } else {
+    items.push({ id: 'separation', name: '公私分明', status: '偏离', note: year + ' 年有 ' + Math.max(relatedYear.length, warnYear.length) + ' 笔用公司账户办私事被关联交易审查盯上，宪章里公私分明这条没守住。' });
+  }
+  return items;
+}
+function fdr2CharterReview(year) {
+  var peek = _fdr2Peek();
+  var fo = peek.legacy.familyOffice;
+  if (!fo.tier || !fo.charter) return { ok: false, reason: '家族宪章还没立，复盘无从谈起——先把家族办公室和宪章办起来' };
+  var today = _fdrDay();
+  year = (typeof year === 'number' && isFinite(year)) ? Math.round(year) : _fdrDate(today).getFullYear();
+  if (year > _fdrDate(today).getFullYear()) return { ok: false, reason: year + ' 年还没到，复盘不了将来的事' };
+  if (peek.legacy.succession.charterReviews.some(function (r) { return r.year === year; })) {
+    return { ok: false, reason: year + ' 年的宪章复盘已经做过了，一年一次，结论在记录里' };
+  }
+  var fee = FDR2_PARAMS.succession.charterReviewFeeYuan;
+  var short = _fdr2RefuseIfShort(_fdrC(fee), '做 ' + year + ' 年家族宪章复盘');
+  if (short) return short;
+  var items = _fdr2CharterReviewItems(peek, year);
+  var deviations = items.filter(function (i) { return i.status === '偏离'; }).length;
+  var unknown = items.filter(function (i) { return i.status === '暂无记录'; }).length;
+  var score = Math.max(0, 100 - deviations * 20 - unknown * 8);
+  var v = _fdr2Ensure();
+  if (!_fdrBankAddC(-_fdrC(fee))) return { ok: false, reason: '个人账户这笔钱划不出去' };
+  var record = { year: year, day: today, feeYuan: fee, score: score, deviations: deviations, items: items };
+  v.legacy.succession.charterReviews.push(record);
+  _fdrLedger(v.st, today, 'family-office', -_fdrC(fee), '做了 ' + year + ' 年家族宪章执行复盘（复盘费 ' + _fdrMoneyTxt(fee) + ' 从个人账户出）：逐项核对 ' + items.length + ' 条，' +
+    (deviations ? deviations + ' 条偏离了宪章' : '没有偏离') + (unknown ? '，' + unknown + ' 条暂无逐年记录' : '') + '，执行分 ' + score + '。' +
+    items.filter(function (i) { return i.status !== '达标'; }).map(function (i) { return i.name + '：' + i.note; }).join(' '));
+  _fdrEmit();
+  return { ok: true, year: year, feeYuan: fee, score: score, deviations: deviations, items: items, note: year + ' 年宪章复盘做完了：执行分 ' + score + (deviations ? '，' + deviations + ' 条偏离已明示' : '，条条达标') };
+}
+
+/* ---- ③ 个人资产配置再平衡 ---- */
+function fdr2SetAllocTarget(opts) {
+  opts = opts || {};
+  var cash = Math.round((+opts.cash || 0) * 10) / 10;
+  var steady = Math.round((+opts.steady || 0) * 10) / 10;
+  var growth = Math.round((+opts.growth || 0) * 10) / 10;
+  if (cash < 0 || steady < 0 || growth < 0) return { ok: false, reason: '配置比例不能是负数' };
+  if (Math.abs(cash + steady + growth - 100) > 0.01) {
+    return { ok: false, reason: '现金、稳健理财、进取投资三份加起来是 ' + (Math.round((cash + steady + growth) * 10) / 10) + '%，要正好 100%（房产、车和收藏不在调仓范围里）' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  v.legacy.succession.allocTarget = { cash: cash, steady: steady, growth: growth, day: today };
+  var alloc = _fdr2AllocView(v.st, v.legacy.succession);
+  _fdrLedger(v.st, today, 'alloc', 0, '个人资产目标配置定下了：能随时调动的钱里，现金 ' + cash + '%、稳健理财 ' + steady + '%、进取投资 ' + growth + '%。眼下最大偏离 ' + alloc.maxDeviationPp + ' 个百分点' + (alloc.needsRebalance ? '，可以调一次仓' : '，离目标不远') + '。');
+  _fdrEmit();
+  return { ok: true, target: { cash: cash, steady: steady, growth: growth }, maxDeviationPp: alloc.maxDeviationPp, needsRebalance: alloc.needsRebalance, note: '目标配置定下了：现金 ' + cash + '%、稳健 ' + steady + '%、进取 ' + growth + '%' };
+}
+function fdr2Rebalance() {
+  var peek = _fdr2Peek();
+  var succ = peek.legacy.succession;
+  if (!succ.allocTarget) return { ok: false, reason: '还没定目标配置，先想清楚现金、稳健、进取各占多少再调仓' };
+  var read = _fdr2AllocRead(peek.st);
+  var movableC = read.movableC;
+  if (movableC <= 0) return { ok: false, reason: '能调动的钱一分都没有，调不了仓' };
+  /* 个人证券在进取桶里但不在理财资产里，调仓动不了它：目标按可调部分算，
+   * 证券超配时明示、只调理财那截。 */
+  var secC = read.secC;
+  var targetC = {
+    cash: Math.round(movableC * succ.allocTarget.cash / 100),
+    steady: Math.round(movableC * succ.allocTarget.steady / 100),
+    growth: Math.round(movableC * succ.allocTarget.growth / 100),
+  };
+  var curC = { cash: read.bucketsC.cash, steady: read.bucketsC.steady, growth: read.bucketsC.growth };
+  var deltaC = { steady: targetC.steady - curC.steady, growth: targetC.growth - curC.growth };
+  /* 进取桶里证券那截动不了：可卖的只有理财部分 */
+  var growthFinC = read.finAssets.growth.reduce(function (n, a) { return n + (a.valueC || 0); }, 0);
+  if (deltaC.growth < -growthFinC) deltaC.growth = -growthFinC;
+  var trades = [];
+  ['steady', 'growth'].forEach(function (b) {
+    if (Math.abs(deltaC[b]) >= _fdrC(FDR2_PARAMS.alloc.minTradeYuan)) {
+      trades.push({ bucket: b, deltaC: deltaC[b] });
+    }
+  });
+  var allocView = _fdr2AllocView(peek.st, succ);
+  if (!trades.length || allocView.maxDeviationPp < FDR2_PARAMS.alloc.minDeviationPp) {
+    return { ok: false, reason: '眼下配置离目标最大只偏 ' + allocView.maxDeviationPp + ' 个百分点，不值得来回调仓白付手续费' };
+  }
+  /* 先算清手续费与现金够不够，够了才动手（零副作用拒绝） */
+  var feeC = 0;
+  trades.forEach(function (t) {
+    feeC += Math.round(Math.abs(t.deltaC) * (t.deltaC < 0 ? FDR2_PARAMS.alloc.redeemFeeRate : FDR2_PARAMS.alloc.buyFeeRate));
+  });
+  var sellProceedsC = trades.filter(function (t) { return t.deltaC < 0; }).reduce(function (n, t) { return n - t.deltaC; }, 0);
+  var buyCostC = trades.filter(function (t) { return t.deltaC > 0; }).reduce(function (n, t) { return n + t.deltaC; }, 0);
+  if (curC.cash + sellProceedsC < buyCostC + feeC) {
+    return { ok: false, reason: '现金加上赎回的钱不够申购和手续费，差 ' + _fdrMoneyTxt(_fdrY(buyCostC + feeC - curC.cash - sellProceedsC)) + '；先把目标里的现金留多一点，或等个人账户宽裕些' };
+  }
+  var today = _fdrDay();
+  var v = _fdr2Ensure();
+  var liveRead = _fdr2AllocRead(v.st);
+  var tradeViews = [];
+  /* 先赎回超配的：从持有中的理财资产里按大到小减，赎完的标记已售 */
+  trades.filter(function (t) { return t.deltaC < 0; }).forEach(function (t) {
+    var remainC = -t.deltaC;
+    var assets = liveRead.finAssets[t.bucket].slice().sort(function (a, b) { return (b.valueC || 0) - (a.valueC || 0); });
+    assets.forEach(function (a) {
+      if (remainC <= 0) return;
+      var cutC = Math.min(a.valueC || 0, remainC);
+      a.valueC -= cutC; remainC -= cutC;
+      if (a.valueC <= 0) { a.valueC = 0; a.status = '已售'; }
+    });
+    var gotC = -t.deltaC - remainC;
+    if (gotC > 0) _fdrBankAddC(gotC);
+    tradeViews.push({ bucket: t.bucket, dir: '赎回', amountYuan: _fdrY(gotC) });
+  });
+  /* 再申购低配的：已有同类理财就加仓，没有就新申购一份 */
+  trades.filter(function (t) { return t.deltaC > 0; }).forEach(function (t) {
+    var catalogId = t.bucket === 'growth' ? 'fin-index' : 'fin-money';
+    var existing = null;
+    (v.st.assets || []).forEach(function (a) {
+      if (!existing && a.kind === 'fin' && a.status === '持有' && a.catalogId === catalogId) existing = a;
+    });
+    _fdrBankAddC(-t.deltaC);
+    if (existing) {
+      existing.valueC += t.deltaC; existing.buyPriceC += t.deltaC;
+    } else {
+      var item = _fdrCatalogOf(catalogId);
+      var asset = _fdrNewAsset(v.st, item, today, t.deltaC, '资产再平衡时申购的，收益涨跌都算自己的。');
+      v.st.assets.push(asset);
+    }
+    tradeViews.push({ bucket: t.bucket, dir: '申购', amountYuan: _fdrY(t.deltaC) });
+  });
+  if (feeC > 0) _fdrBankAddC(-feeC);
+  v.legacy.succession.rebalanceHist.push({ day: today, feeYuan: _fdrY(feeC), trades: tradeViews });
+  var bucketName = { steady: '稳健理财', growth: '进取投资' };
+  _fdrLedger(v.st, today, 'alloc', -feeC, '个人资产再平衡调了一次仓：' +
+    tradeViews.map(function (t) { return t.dir + bucketName[t.bucket] + ' ' + _fdrMoneyTxt(t.amountYuan); }).join('，') +
+    '，手续费 ' + _fdrMoneyTxt(_fdrY(feeC)) + ' 从个人账户出。房产、车和收藏没动——它们卖起来慢，真要动走挂牌出售。' +
+    (secC > 0 && succ.allocTarget.growth * movableC / 100 < secC ? '个人证券那截在进取里占比偏高，调仓动不了它，只能靠往后少买。' : ''));
+  _fdrEmit();
+  var after = _fdr2AllocView(v.st, v.legacy.succession);
+  return {
+    ok: true, trades: tradeViews, feeYuan: _fdrY(feeC),
+    maxDeviationPp: after.maxDeviationPp,
+    buckets: after.buckets,
+    note: '调仓完成，手续费 ' + _fdrMoneyTxt(_fdrY(feeC)) + '，现在离目标最大偏 ' + after.maxDeviationPp + ' 个百分点',
+  };
+}
+
+/* ---- 挂载用卡片（财富传承页签追加；按钮 data-fdr-act 由界面层绑定） ---- */
+function _fdr2SuccEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function fdr2SuccessionHTML() {
+  var o = fdr2SuccessionOverview();
+  var h = '<div class="miniCard glass"><h4>接班人培养</h4>';
+  if (!o.planStarted) {
+    h += '<div class="cpNote">家业往后交到谁手里，提前几年就开始准备：从自家孩子和高管里挑候选人，一站站轮岗历练，考核定级。请顾问定计划 ' + _fdrMoneyTxt(o.planSetupFeeYuan) + '，从个人账户出。</div>' +
+      '<div style="margin-top:8px"><button class="actBtn blue" data-fdr-act="succ-start-plan">定下培养计划</button></div>';
+  } else {
+    h += o.candidates.map(function (c) {
+      return '<div class="kvR"><span>' + _fdr2SuccEsc(c.name) + (c.grade ? ' · ' + _fdr2SuccEsc(c.grade) : ' · 未定级') +
+        ' · 轮岗结业 ' + c.rotationsDone + '/4 站' + (c.activeRotation ? ' · 正在轮岗' : '') + (c.goneNote ? ' · ' + _fdr2SuccEsc(c.goneNote) : '') + '</span>' +
+        '<span>' + (c.nextStage ? '<button class="actBtn" data-fdr-act="succ-rotation" data-fdr-id="' + _fdr2SuccEsc(c.id) + '">去「' + _fdr2SuccEsc(c.nextStage.name) + '」轮岗</button> ' : '') +
+        '<button class="actBtn" data-fdr-act="succ-assess" data-fdr-id="' + _fdr2SuccEsc(c.id) + '">考核定级</button></span></div>';
+    }).join('');
+    h += o.pool.filter(function (c) { return !c.enrolled; }).map(function (c) {
+      return '<div class="kvR"><span>' + _fdr2SuccEsc(c.name) + ' · ' + _fdr2SuccEsc(c.title) + (c.eligible ? '' : ' · ' + _fdr2SuccEsc(c.ineligibleReason)) + '</span>' +
+        (c.eligible ? '<button class="actBtn" data-fdr-act="succ-enroll" data-fdr-id="' + _fdr2SuccEsc(c.id) + '">进培养名单</button>' : '') + '</div>';
+    }).join('');
+    h += '<div class="cpNote">' + (o.planB
+      ? '接班预案：' + _fdr2SuccEsc(o.planB.trigger) + '，由' + _fdr2SuccEsc(o.planB.candidateName) + '临时接手理事。'
+      : '接班预案还没落纸：考核过关的人里挑一个，写明什么情形下由他临时接手。') + '</div>';
+    var graded = o.candidates.filter(function (c) { return c.grade && c.grade !== '待培养'; });
+    if (graded.length) {
+      h += '<div style="margin-top:8px"><select id="fdrSuccPlanBWho" style="padding:6px;font-size:13px">' +
+        graded.map(function (c) { return '<option value="' + _fdr2SuccEsc(c.id) + '">' + _fdr2SuccEsc(c.name) + '（' + _fdr2SuccEsc(c.grade) + '）</option>'; }).join('') +
+        '</select> <input id="fdrSuccPlanBTrigger" type="text" placeholder="什么情形下接手，如：我住院超过一个月" style="width:240px;padding:6px;font-size:13px"> ' +
+        '<button class="actBtn blue" data-fdr-act="succ-planb">定接班预案</button></div>';
+    }
+  }
+  h += '</div>';
+  var lastReview = o.charterReviews.length ? o.charterReviews[o.charterReviews.length - 1] : null;
+  h += '<div class="miniCard glass"><h4>家族宪章执行复盘</h4><div class="cpNote">' +
+    (lastReview
+      ? lastReview.year + ' 年复盘：执行分 ' + lastReview.score + (lastReview.deviations ? '，' + lastReview.deviations + ' 条偏离已明示' : '，条条达标') + '。'
+      : '宪章立下之后，每年逐项核对留存、公益、接班人选、控股和公私分明做到了没有，偏离的明说。') +
+    '复盘费 ' + _fdrMoneyTxt(o.charterReviewFeeYuan) + ' 从个人账户出，一年一次。</div>' +
+    '<div style="margin-top:8px"><button class="actBtn blue" data-fdr-act="succ-charter-review">做今年的复盘</button></div></div>';
+  var alloc = o.alloc;
+  h += '<div class="miniCard glass"><h4>个人资产配置</h4>' +
+    alloc.buckets.map(function (b) {
+      return '<div class="kvR"><span>' + b.name + ' · ' + b.liquidNote + '</span><b>' + _fdrMoneyTxt(b.amountYuan) + ' · ' + b.pctOfTotal + '%' +
+        (b.targetPct != null ? '（目标 ' + b.targetPct + '%，偏 ' + b.deviationPp + ' 个百分点）' : '') + '</b></div>';
+    }).join('') +
+    '<div class="cpNote">' + alloc.note + '</div>' +
+    '<div style="margin-top:8px">现金 <input id="fdrAllocCash" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '稳健 <input id="fdrAllocSteady" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '进取 <input id="fdrAllocGrowth" type="number" min="0" max="100" step="5" placeholder="%" style="width:64px;padding:6px;font-size:13px"> % ' +
+    '<button class="actBtn" data-fdr-act="succ-alloc-target">定目标配置</button> ' +
+    '<button class="actBtn blue" data-fdr-act="succ-rebalance">按目标调仓</button></div></div>';
+  return h;
+}
+
 /* ================= 注册（追加，不覆盖上半场） ================= */
 function fdr2Install() {
   try {
@@ -2039,6 +2773,7 @@ function fdr2Install() {
     if (GAME.sel && !GAME.sel.fdrWorkCapacity) GAME.sel.fdrWorkCapacity = fdr2WorkCapacity;
     if (GAME.sel && !GAME.sel.fdrPublicImageImpact) GAME.sel.fdrPublicImageImpact = fdr2PublicImageImpact;
     if (GAME.sel && !GAME.sel.fdrFamilyOfficeOverview) GAME.sel.fdrFamilyOfficeOverview = fdr2FamilyOfficeOverview;
+    if (GAME.sel && !GAME.sel.fdrSuccessionOverview) GAME.sel.fdrSuccessionOverview = fdr2SuccessionOverview;
     if (GAME.mut) {
       if (!GAME.mut.founder) GAME.mut.founder = {};
       var m = GAME.mut.founder;
@@ -2069,6 +2804,14 @@ function fdr2Install() {
       if (!m.setupFamilyOffice) m.setupFamilyOffice = function (tierId) { return fdr2SetupFamilyOffice(tierId); };
       if (!m.assignFamilyRole) m.assignFamilyRole = function (memberId, roleId) { return fdr2AssignFamilyRole(memberId, roleId); };
       if (!m.setFamilyCharter) m.setFamilyCharter = function (opts) { return fdr2SetFamilyCharter(opts); };
+      if (!m.startSuccessionPlan) m.startSuccessionPlan = function () { return fdr2StartSuccessionPlan(); };
+      if (!m.enrollSuccessor) m.enrollSuccessor = function (candidateId) { return fdr2EnrollSuccessor(candidateId); };
+      if (!m.startRotation) m.startRotation = function (candidateId, stageId) { return fdr2StartRotation(candidateId, stageId); };
+      if (!m.assessSuccessor) m.assessSuccessor = function (candidateId) { return fdr2AssessSuccessor(candidateId); };
+      if (!m.setSuccessionPlanB) m.setSuccessionPlanB = function (candidateId, trigger) { return fdr2SetSuccessionPlanB(candidateId, trigger); };
+      if (!m.charterReview) m.charterReview = function (year) { return fdr2CharterReview(year); };
+      if (!m.setAllocTarget) m.setAllocTarget = function (opts) { return fdr2SetAllocTarget(opts); };
+      if (!m.rebalance) m.rebalance = function () { return fdr2Rebalance(); };
     }
     return true;
   } catch (e) { return false; }

@@ -163,13 +163,14 @@ test('逐日结算真账：走跨境线路关税运费按货量，净额折人�
   expect(so.totals.netCny).toBe(so.ledger.reduce((a, x) => a + x.netCny, 0));
   expect(so.totals.revenueCny - so.totals.costCny).toBe(so.totals.netCny);
   expect(cash(g)).toBe(before + so.totals.cashDeltaCny);
-  // 跨过维护费日：第 389 天扣 ¥18,000，结算照常，账仍对平
+  // 跨过维护费日：第 389 天月费 ¥18,000 走店里口袋/欠账，不扣公司现金
   const cash369 = cash(g);
   const net369 = so.totals.cashDeltaCny;
   setDay(g, 389);
   so = store(g);
   expect(so.totals.days).toBe(30);
-  expect(cash(g)).toBe(cash369 + (so.totals.cashDeltaCny - net369) - 18000);
+  expect(so.monthlyFeesCny).toBe(18000);
+  expect(cash(g)).toBe(cash369 + (so.totals.cashDeltaCny - net369));
   const html = ev(g, 'overseasHTML()');
   expect(html).toContain('新加坡首店经营账');
   expect(html).toContain('今日汇率');
@@ -258,10 +259,12 @@ test('亏损现金不够记欠账明示，盈利先还欠账，每日账对平',
   }
   const repaid = so.ledger.reduce((a, x) => a + x.debtRepaidCny, 0);
   const added = so.ledger.reduce((a, x) => a + x.debtAddedCny, 0);
-  expect(so.debtCny).toBe(added - repaid);
+  // 欠账 = 逐日亏损添的 - 盈利还的 + 两期线路月费记的欠账（第 389/419 天）
+  expect(so.monthlyFeesCny).toBe(18000 * 2);
+  expect(so.debtCny).toBe(added - repaid + so.monthlyFeesCny);
   expect(repaid).toBeGreaterThan(0); // 盈利日确实先还了欠账
-  // 起始现金 100 + 结算现金进出 - 两期线路维护费（第 389/419 天各 ¥18,000）
-  expect(cash(g)).toBe(100 + so.totals.cashDeltaCny - 18000 * 2);
+  // 起始现金 100 + 结算现金进出；月费走口袋/欠账，不扣公司现金
+  expect(cash(g)).toBe(100 + so.totals.cashDeltaCny);
 });
 
 test('暂停营业租金照付没营收，恢复后照常结算', () => {
