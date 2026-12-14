@@ -1429,6 +1429,8 @@ SIM._onDayBoundary = function (day) {
   /* v2.59 税务申报同挂日界（幂等、没办过不建键，只提醒逾期与顾问到期）。 */
   try { if (typeof taxfileV259Tick === 'function') taxfileV259Tick(day); } catch (e) {}
   try { if (typeof summitV260Tick === 'function') summitV260Tick(day); } catch (e) {}
+  /* v2.82 异动派人盯着改同挂日界（没派过不建键，到期按账本复算只结一次）。 */
+  try { if (typeof dbAnomFollowTick === 'function') dbAnomFollowTick(day); } catch (e) {}
   /* 阶段 3：员工日汇总（每店每天 1 条 emp.daySummary 进 Tier A）+ revHist 回填
    * （读 SIM.lastSettle.perStore，settleDay 之后才有新值）+ 过夜疲劳 −40；
    * 只清 day-8 及更早的 dayStats，day-1 留给 custDayTick（已在 setDay 的 time 事件里跑完）。 */

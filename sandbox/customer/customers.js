@@ -607,8 +607,9 @@ function custNoteNewDish(storeId) {
   var st = custState();
   st.freshFx[storeId] = { until: custNowDay() + CUST_FRESH_DAYS };
 }
-/* 二期守卫（稿 §6.1 定向营销）：一期不实现，恒返回 false */
-function custApplyCampaign() { return false; }
+/* 定向营销（稿 §6.1）：真实现见下方 custApplyCampaign(storeId, seg)；
+ * 无参调用由真实现首行守卫恒返回 false，不再另留同名桩（v2.82 同名清理：
+ * 同名后定义覆盖先定义，桩函数从未生效，只会误导读码）。 */
 /* 二期守卫（稿 §5.2 分时段曲线）：一期不实现 */
 function custSegCurve() { return null; }
 

@@ -101,12 +101,14 @@ test('读档恢复：showing 改回 queued，current 清空', () => {
 test('toast 缓冲：弹窗期间 toast 不直接渲染，关闭后按序吐出', () => {
   ev(g, `immEnqueue({ kind: 'morning', title: '晨报', sourceKey: 'm-1', options: [{ id: 'ok', label: '知道了' }] })`);
   ev(g, 'immShowNext()');
-  expect(ev(g, 'immToastGuard()')).toBe(true);
+  /* v2.82 同名清理：逻辑层改名 immLogic*，immToastGuard/immFlushToastBuffer
+   * 是界面层（immersion-ui.js）桥接 ImmUI 缓冲的活入口，拼版后覆盖同名者。 */
+  expect(ev(g, 'immLogicToastGuard()')).toBe(true);
   ev(g, `immToastBuffer('消息一'); immToastBuffer('消息二');`);
-  expect(ev(g, 'immFlushToastBuffer()')).toBe(2);
-  expect(ev(g, 'immToastGuard()')).toBe(true);
+  expect(ev(g, 'immLogicFlushToastBuffer()')).toBe(2);
+  expect(ev(g, 'immLogicToastGuard()')).toBe(true);
   ev(g, `immCloseCurrent('ok')`);
-  expect(ev(g, 'immToastGuard()')).toBe(false);
+  expect(ev(g, 'immLogicToastGuard()')).toBe(false);
 });
 
 /* ================= #7 声望 ================= */
@@ -500,7 +502,7 @@ function placeDispatchedOrder() {
 test('#9 配送：迟到异常自动入队（钩子），改派真换骑手', () => {
   const id = placeDispatchedOrder();
   const rider0 = ev(g, '__o.riderId');
-  expect(ev(g, `delivAnomalyHandle('${id}', 'rider_late')`)).toBe(true);
+  expect(ev(g, `_delivAnomaly(delivOrderById('${id}'), 'rider_late') /* v2.81 手动口只认超时，内部异常走内部路 */`)).toBe(true);
   const item = findItem('delivery', q => q.payload.orderId === id);
   expect(item).toBeTruthy();
   const r = ev(g, `immChoose('${item.id}', 'reassign')`);
@@ -509,7 +511,7 @@ test('#9 配送：迟到异常自动入队（钩子），改派真换骑手', ()
 });
 test('#9 配送：补偿 ¥10 进签收结算（cost.compensation +10）', () => {
   const id = placeDispatchedOrder();
-  ev(g, `delivAnomalyHandle('${id}', 'rider_late')`);
+  ev(g, `_delivAnomaly(delivOrderById('${id}'), 'rider_late') /* v2.81 手动口只认超时，内部异常走内部路 */`);
   const item = findItem('delivery', q => q.payload.orderId === id);
   const r = ev(g, `immChoose('${item.id}', 'compensate')`);
   expect(r.ok).toBe(true);
@@ -520,7 +522,7 @@ test('#9 配送：补偿 ¥10 进签收结算（cost.compensation +10）', () =>
 test('#9 返修：入队后源订单消失，immShowNext/immChoose 自动结案丢弃，不返回 ok:false', () => {
   /* 场景 A：出队时复核——订单已签收/清理，immShowNext 直接跳过，进 doneLog 记 expired */
   const idA = placeDispatchedOrder();
-  ev(g, `delivAnomalyHandle('${idA}', 'rider_late')`);
+  ev(g, `_delivAnomaly(delivOrderById('${idA}'), 'rider_late') /* v2.81 手动口只认超时，内部异常走内部路 */`);
   const itemA = findItem('delivery', q => q.payload.orderId === idA);
   expect(itemA).toBeTruthy();
   expect(ev(g, `immQueueList().map(q => q.kind)`)).toContain('delivery');
@@ -531,7 +533,7 @@ test('#9 返修：入队后源订单消失，immShowNext/immChoose 自动结案�
   expect(ev(g, `GAME.state.immersion.doneLog[0].result`)).toBe('expired');
   /* 场景 B：点选项时复核——直接 immChoose 也不报“找不到这单”，弹窗能关掉 */
   const idB = placeDispatchedOrder();
-  ev(g, `delivAnomalyHandle('${idB}', 'rider_late')`);
+  ev(g, `_delivAnomaly(delivOrderById('${idB}'), 'rider_late') /* v2.81 手动口只认超时，内部异常走内部路 */`);
   const itemB = findItem('delivery', q => q.payload.orderId === idB);
   expect(itemB).toBeTruthy();
   ev(g, `delivState().orders.splice(delivState().orders.findIndex(o => o.id === '${idB}'), 1);`);

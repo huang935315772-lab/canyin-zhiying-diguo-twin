@@ -1317,6 +1317,303 @@ function immStoreOpsClick(action, storeId, arg) {
   return r;
 }
 
+/* ---------- v2.82 界面手感：账表点表头排顺序 ----------
+ * 纯排版层，只挪行不改数、不落存档键、不绑任何按键：
+ * 账目、门店这类表，点一下表头就按这一列排——钱和分数这类
+ * 数先从大到小（谁挣得多一眼看清），名字这类字先从小到大；
+ * 再点一下倒过来，第三下恢复原来的顺序。表头亮金箭头标着
+ * 眼下按哪列排、往哪头排。合计行始终钉在表底，空着的格
+ * （—）始终沉底，不跟真数混排。表头里有按钮、跨了列的、
+ * 没写字的、行数太少的表不挂，免得点错。系统开了「减少
+ * 动态」就静止变色。换页重画后是新表，顺序自然回到原样。
+ * 本块放在 v2.81 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_SORT_CSS = [
+  'table.pl th.ui-sortable{cursor:pointer;user-select:none;transition:color .15s ease}',
+  'table.pl th.ui-sortable:hover{color:#FFF3D6}',
+  'table.pl th.ui-sortable::after{content:" ↕";color:rgba(245,200,107,.38);font-size:10px}',
+  'table.pl th.ui-sort-asc,table.pl th.ui-sort-desc{color:#F5C86B}',
+  'table.pl th.ui-sort-asc::after{content:" ▲";color:#F5C86B}',
+  'table.pl th.ui-sort-desc::after{content:" ▼";color:#F5C86B}',
+  '@media (prefers-reduced-motion:reduce){table.pl th.ui-sortable{transition:none}}'
+].join('\n');
+var UI_SORT_TITLES = ['点一下按这一列排', '再点一下倒过来排', '再点一下恢复原来的顺序'];
+function uiSortTag(el) {
+  return el && el.tagName ? String(el.tagName).toUpperCase() : '';
+}
+function uiSortHasCls(el, name) {
+  return (' ' + String((el && el.className) || '') + ' ').indexOf(' ' + name + ' ') >= 0;
+}
+function uiSortCells(row) {
+  var out = [], kids = (row && row.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var t = uiSortTag(kids[i]);
+    if (t === 'TD' || t === 'TH') out.push(kids[i]);
+  }
+  return out;
+}
+/* 只收这张表自己的行，表里套的表不算进来。 */
+function uiSortOwnRows(table) {
+  var out = [];
+  (function walk(node, isRoot) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var t = uiSortTag(kids[i]);
+      if (t === 'TABLE' && !isRoot) continue;
+      if (t === 'TR') out.push(kids[i]);
+      walk(kids[i], false);
+    }
+  })(table, true);
+  return out;
+}
+function uiSortSpan(cell) {
+  var v = cell && cell.colSpan;
+  if (v == null && cell && cell.getAttribute) v = cell.getAttribute('colspan');
+  v = parseInt(v, 10);
+  return isFinite(v) && v > 0 ? v : 1;
+}
+/* 拆一张表：表头行、可排的行、钉在表底的合计行。
+ * 有一行形状对不上（跨列的空态行之类）就整表不排，宁可不排不可排乱。 */
+function uiSortTableInfo(table) {
+  if (!table || uiSortTag(table) !== 'TABLE' || !uiSortHasCls(table, 'pl')) return null;
+  var trs = uiSortOwnRows(table), head = null, heads = [], rows = [], pinned = [];
+  for (var i = 0; i < trs.length; i++) {
+    var cells = uiSortCells(trs[i]);
+    if (!head) {
+      var hasTh = cells.some(function (c) { return uiSortTag(c) === 'TH'; });
+      if (hasTh) { head = trs[i]; heads = cells; }
+      continue;
+    }
+    if (!cells.length) continue;
+    var first = String(cells[0].textContent || '').trim();
+    if (uiSortHasCls(trs[i], 'tot') || uiSortHasCls(trs[i], 'total') ||
+        /^(已入账合计|合计|总计|小计)/.test(first)) { pinned.push(trs[i]); continue; }
+    if (cells.length !== heads.length) return null;
+    for (var j = 0; j < cells.length; j++) {
+      if (uiSortSpan(cells[j]) > 1) return null;
+    }
+    rows.push(trs[i]);
+  }
+  if (!head || heads.length < 2) return null;
+  return { head: head, heads: heads, rows: rows, pinned: pinned };
+}
+/* 哪些表头能点：写了字、没跨列、里面没有按钮/输入框这类
+ * 自己能点的东西，且表里至少有两行可排。 */
+function uiSortEligibleTh(th, info) {
+  if (!th || uiSortTag(th) !== 'TH' || !info || info.rows.length < 2) return false;
+  if (info.heads.indexOf(th) < 0) return false;
+  if (!String(th.textContent || '').trim()) return false;
+  if (uiSortSpan(th) > 1) return false;
+  var bad = false;
+  (function walk(node) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(uiSortTag(kids[i]))) bad = true;
+      walk(kids[i]);
+    }
+  })(th);
+  return !bad;
+}
+/* 格子里的字拆成可比的数：¥1,234、12.5 万、3.2%、在岗/编
+ * 这类分数、2026-12-14 这类日期都认；认不出的按字比；
+ * 空格和「—」记为空，排的时候始终沉底。 */
+function uiSortValue(text) {
+  var s = String(text == null ? '' : text).trim();
+  if (!s || s === '—' || s === '–' || s === '-') return { n: null, t: '', empty: true };
+  var d = s.match(/^(\d{4})[-/年](\d{1,2})(?:[-/月](\d{1,2}))?/);
+  if (d) return { n: (+d[1]) * 10000 + (+d[2]) * 100 + (+(d[3] || 0)), t: s, empty: false };
+  var f = s.match(/^(-?[\d,]+(?:\.\d+)?)\s*\/\s*([\d,]+(?:\.\d+)?)$/);
+  if (f && parseFloat(f[2].replace(/,/g, '')) !== 0) {
+    return { n: parseFloat(f[1].replace(/,/g, '')) / parseFloat(f[2].replace(/,/g, '')),
+      t: s, empty: false };
+  }
+  var negParen = /^\(.*\)$/.test(s);
+  var m = s.replace(/^[▲▼↑↓+]\s*/, '')
+    .match(/^\(?\s*(-)?\s*[¥￥$]?\s*(-?[\d,]+(?:\.\d+)?)\s*(亿|万|千)?\s*(%|元|份|家|人|天|次|分|年|月|个|单|公斤|kg)?\s*\)?$/i);
+  if (m) {
+    var n = parseFloat(m[2].replace(/,/g, ''));
+    if (m[1] === '-') n = -Math.abs(n);
+    if (negParen) n = -Math.abs(n);
+    if (m[3] === '亿') n *= 1e8;
+    else if (m[3] === '万') n *= 1e4;
+    else if (m[3] === '千') n *= 1e3;
+    return { n: n, t: s, empty: false };
+  }
+  return { n: null, t: s, empty: false };
+}
+function uiSortCompare(a, b, dir) {
+  if (a.empty || b.empty) return a.empty === b.empty ? 0 : (a.empty ? 1 : -1);
+  if (a.n != null && b.n != null) return (a.n - b.n) * dir;
+  if (a.n != null || b.n != null) return a.n != null ? -1 : 1; /* 数在前、字在后，不随方向翻 */
+  var c;
+  try { c = a.t.localeCompare(b.t, 'zh-Hans-CN'); }
+  catch (e) { c = a.t < b.t ? -1 : (a.t > b.t ? 1 : 0); }
+  return c * dir;
+}
+var _uiSortState = (typeof WeakMap === 'function') ? new WeakMap() : null;
+function uiSortGetState(table) {
+  var st = _uiSortState ? _uiSortState.get(table) : table._uiSortState;
+  if (!st) {
+    st = { col: -1, dir: 0, firstDir: 0, orig: null };
+    if (_uiSortState) _uiSortState.set(table, st); else table._uiSortState = st;
+  }
+  return st;
+}
+function uiSortSetTitle(th, title) {
+  if (th.title === title) return;
+  if (th.title && UI_SORT_TITLES.indexOf(th.title) < 0) return; /* 别人写的说明不盖掉 */
+  th.title = title;
+}
+function uiSortPaintHeads(info, activeTh, dir, nextTitle) {
+  info.heads.forEach(function (th) {
+    if (!th.classList) return;
+    th.classList.remove('ui-sort-asc');
+    th.classList.remove('ui-sort-desc');
+    if (th.removeAttribute) th.removeAttribute('aria-sort');
+    if (th !== activeTh && uiSortEligibleTh(th, info)) {
+      uiSortSetTitle(th, UI_SORT_TITLES[0]);
+    }
+  });
+  if (activeTh && dir) {
+    if (activeTh.classList) {
+      activeTh.classList.add(dir > 0 ? 'ui-sort-asc' : 'ui-sort-desc');
+    }
+    if (activeTh.setAttribute) {
+      activeTh.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending');
+    }
+    uiSortSetTitle(activeTh, nextTitle);
+  } else if (activeTh) {
+    uiSortSetTitle(activeTh, UI_SORT_TITLES[0]);
+  }
+}
+/* 点表头排顺序：第一下数从大到小、字从小到大，第二下倒过来，
+ * 第三下恢复原样。只挪行，格子里的字一个不动。 */
+function uiSortDo(th) {
+  var table = th, guard = 0;
+  while (table && uiSortTag(table) !== 'TABLE' && guard++ < 30) table = table.parentNode;
+  var info = uiSortTableInfo(table);
+  if (!info || !uiSortEligibleTh(th, info)) return null;
+  var col = info.heads.indexOf(th);
+  var st = uiSortGetState(table);
+  if (!st.orig) st.orig = info.rows.slice();
+  var parent = info.rows[0].parentNode;
+  if (!parent || !parent.appendChild) return null;
+  function layOut(ordered) {
+    ordered.forEach(function (r) { parent.appendChild(r); });
+    info.pinned.forEach(function (r) {
+      if (r.parentNode === parent) parent.appendChild(r); /* 合计钉表底 */
+    });
+  }
+  if (st.col === col && st.dir === -st.firstDir) {
+    var present = st.orig.filter(function (r) { return info.rows.indexOf(r) >= 0; });
+    var extra = info.rows.filter(function (r) { return present.indexOf(r) < 0; });
+    layOut(present.concat(extra));
+    st.col = -1; st.dir = 0; st.firstDir = 0;
+    uiSortPaintHeads(info, th, 0, UI_SORT_TITLES[0]);
+    return 'sort-restore';
+  }
+  var vals = info.rows.map(function (r) {
+    return uiSortValue(uiSortCells(r)[col].textContent);
+  });
+  var numeric = vals.filter(function (v) { return v.n != null; }).length;
+  var dir;
+  if (st.col === col && st.dir) dir = -st.dir;
+  else {
+    dir = numeric * 2 >= vals.length && numeric > 0 ? -1 : 1;
+    st.firstDir = dir;
+  }
+  var decorated = info.rows.map(function (r, i) {
+    var oi = st.orig.indexOf(r);
+    return { row: r, val: vals[i], tie: oi >= 0 ? oi : info.rows.length + i };
+  });
+  decorated.sort(function (a, b) {
+    return uiSortCompare(a.val, b.val, dir) || (a.tie - b.tie);
+  });
+  layOut(decorated.map(function (x) { return x.row; }));
+  st.col = col; st.dir = dir;
+  uiSortPaintHeads(info, th, dir,
+    dir === st.firstDir ? UI_SORT_TITLES[1] : UI_SORT_TITLES[2]);
+  return dir > 0 ? 'sort-asc' : 'sort-desc';
+}
+/* 给能点的表头挂上小箭头和说明；已经挂好的不动，
+ * 免得页面一动就反复改、自己触发自己。 */
+function uiSortMark(table) {
+  var info = uiSortTableInfo(table);
+  if (!info) return 0;
+  var n = 0;
+  info.heads.forEach(function (th) {
+    if (!uiSortEligibleTh(th, info)) return;
+    n++;
+    if (th.classList && !th.classList.contains('ui-sortable')) {
+      th.classList.add('ui-sortable');
+    }
+    if (!uiSortHasCls(th, 'ui-sort-asc') && !uiSortHasCls(th, 'ui-sort-desc')) {
+      uiSortSetTitle(th, UI_SORT_TITLES[0]);
+    }
+  });
+  return n;
+}
+function uiSortScan() {
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('table.pl') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) n += uiSortMark(list[i]);
+  return n;
+}
+var _uiSortScanTimer = null;
+function uiSortSchedule() {
+  if (_uiSortScanTimer != null) return;
+  try {
+    _uiSortScanTimer = setTimeout(function () {
+      _uiSortScanTimer = null;
+      uiSortScan();
+    }, 120);
+  } catch (e) { uiSortScan(); }
+}
+/* 点在表头上才排；点到表头里的按钮、输入框先放行，
+ * 点数据行、点别的表一律不管。 */
+function uiSortOnClick(e) {
+  var node = e && e.target, guard = 0;
+  while (node && guard++ < 30) {
+    var t = uiSortTag(node);
+    if (/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(t)) return null;
+    if (t === 'TH') return uiSortDo(node);
+    if (t === 'TD' || t === 'TABLE') return null;
+    node = node.parentNode;
+  }
+  return null;
+}
+var _uiSortInstalled = false;
+function uiInstallSortHead() {
+  if (_uiSortInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiSortStyle')) {
+      _uiSortInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiSortStyle';
+    style.textContent = UI_SORT_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiSortInstalled = true;
+  try {
+    if (document.addEventListener) document.addEventListener('click', uiSortOnClick, false);
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiSortSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { uiSortScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallSortHead(); } catch (e) {}
+
 /* ---------- v2.81 界面手感：长表表头粘住 · 行高亮 ----------
  * 纯样式层，不读不写经营数字、不落存档键、不绑任何按键：
  * 账目、订单这类长表往下翻时，表头粘在表顶不跟着滚走，

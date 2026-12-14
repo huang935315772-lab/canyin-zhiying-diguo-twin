@@ -619,6 +619,8 @@ function renderMod(el, d, mod) {
     el.querySelectorAll('[data-db-reset]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.reset(); renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-move]').forEach(b => b.addEventListener('click', () => { const p = String(b.dataset.dbMove).split(':'); const r = GAME.mut.databoard.move(p[0], +p[1]); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '已经挪到头了。'; return; } renderMod(el, d, mod); }));
     el.querySelectorAll('[data-db-bench]').forEach(b => b.addEventListener('click', () => { GAME.mut.databoard.setBenchStore(b.dataset.dbBench); renderMod(el, d, mod); }));
+    // v2.82 异动派人盯着改一周：真花钱，失败原因写回看板消息处
+    el.querySelectorAll('[data-db-follow]').forEach(b => b.addEventListener('click', () => { const r = GAME.mut.databoard.followAnomaly(b.dataset.dbFollow); if (r && r.ok === false) { const m = el.querySelector('#dbMsg'); if (m) m.textContent = r.reason || '这一趟暂时派不了'; return; } renderMod(el, d, mod); }));
     // v2.49 门店换新设备/全公司账目汇到一处/选址参谋（digital.js）
     if (typeof digitalHTML === 'function') { try { el.innerHTML += digitalHTML(); } catch (e) {} }
     const _dgMsg = r => { const m = el.querySelector('#dgMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };

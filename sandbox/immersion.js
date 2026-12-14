@@ -559,8 +559,12 @@ function immRestore() {
   return { fixed: fixed, expired: expired.length };
 }
 
-/* ---------- toast 缓冲（§1.2：弹窗期间 toast 不盖弹窗） ---------- */
-function immToastGuard() { return !!immGetCurrent(); }
+/* ---------- toast 缓冲（§1.2：弹窗期间 toast 不盖弹窗） ----------
+ * v2.82 同名清理：界面层 immersion-ui.js 拼在后面，其 immToastGuard(msg) /
+ * immFlushToastBuffer() 桥接 ImmUI 缓冲，是 toastMsg 实际调用的活版本；
+ * 本文件逻辑层这对同名函数长期被覆盖、从未在拼版里生效。改名保留逻辑层
+ * 缓冲（immToastBuffer 入队 + 下方吐出），避免再与界面层同名互相覆盖。 */
+function immLogicToastGuard() { return !!immGetCurrent(); }
 function immToastBuffer(text) {
   var st = immState();
   st.toastBuffer.push(String(text || ''));
@@ -571,7 +575,7 @@ function immToastBuffer(text) {
   }
   return st.toastBuffer.length;
 }
-function immFlushToastBuffer() {
+function immLogicFlushToastBuffer() {
   var st = immState();
   var out = st.toastBuffer.slice();
   st.toastBuffer = [];
@@ -2610,7 +2614,7 @@ function immBudgetHoldActive(deptId, day) {
  * immPayRequest()            请款汇总入队；immPayOne(id) / immPayAll() 逐笔/全部付款
  * immWeeklyMeeting()         周例会入队；immMeetingDecide(id, idx) 逐项拍板；immMeetingClose(id, withMinutes) 散会
  * immPriceFor(cat)           供应商品类结算价系数（采购单创建处读它）
- * immToastGuard() / immToastBuffer(text) / immFlushToastBuffer()  弹窗期间 toast 缓冲
+ * immLogicToastGuard() / immToastBuffer(text) / immLogicFlushToastBuffer()  逻辑层 toast 缓冲（界面层活入口为 immToastGuard(msg) / immFlushToastBuffer()）
  * immRestore()               读档恢复；immDayBoundary(day) 日界总入口
  * immStoreDiag(storeId)      单店诊断（昨日结算逐店账 + 亏损原因 + 整改项）
  * immStoreFixStart(storeId, kind) 拍板整改（真扣钱，到期验收真改善）

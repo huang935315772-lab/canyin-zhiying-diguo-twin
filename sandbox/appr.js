@@ -19,8 +19,8 @@ let apprSeq = 0; /* APPR / BUDGET_HELD 已迁入 GAME.state.approvals（store.js
 function apprCount() { seedAppr(); return APPR.filter(a => a.status === '待审批').length; }
 function gameTimeStr() { const hh = String(Math.floor(gMin / 60)).padStart(2, '0'), mm = String(Math.floor(gMin % 60)).padStart(2, '0'); return fmtDate(gDay) + ' ' + hh + ':' + mm; }
 function deptByName(name) { return DEPTS.find(d => d.name === name) || DEPTS[0]; }
-function leadName(d) { if (!d || !d.lead) return ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return parts[0]; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[1] : parts[0]; }
-function leadRole(d) { if (!d || !d.lead) return d ? d.name + '总监' : ''; const parts = d.lead.split('·').map(s => s.trim()); if (parts.length < 2) return d.name + '总监'; return /总监|总裁|秘书|总$/.test(parts[0]) ? parts[0] : parts[1]; }
+/* leadName / leadRole 唯一定义在 wb.js 文件头（v2.82 同名清理：此处原有
+ * 一字不差的副本，拼版后靠后定义覆盖 wb.js 版；删副本，调用方不变）。 */
 function apprLevels(type, amount, deptName) {
   const d = deptByName(deptName);
   let chain;

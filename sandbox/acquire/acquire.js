@@ -3655,9 +3655,9 @@ if (r.ok) acqTab = 'deals';
 acqMarketHome(el, B, d);
 });});
 body.querySelectorAll('[data-acq-brand-dd]').forEach(function (btn) { btn.addEventListener('click', function () {
-var r = GAME.mut.acquire.startDD('rival:' + btn.dataset.acqBrandDd, 'full');
-if (typeof toastMsg === 'function') toastMsg(r.ok? r.note: r.reason);
-if (r.ok) acqTab = 'deals';
+var rDD = GAME.mut.acquire.startDD('rival:' + btn.dataset.acqBrandDd, 'full');
+if (typeof toastMsg === 'function') toastMsg(rDD.ok? rDD.note: rDD.reason);
+if (rDD.ok) acqTab = 'deals';
 acqMarketHome(el, B, d);
 });});
 body.querySelectorAll('[data-acq-godeals]').forEach(function (btn) { btn.addEventListener('click', function () {
