@@ -9,9 +9,12 @@
  *  2) 三个大目标：站稳脚跟 / 区域龙头 / 全国连锁，各看门店数、
  *     单月营收、客人给的口碑分三样，全够了才算达成，奖励真进现金、
  *     只发一次。口碑或营收读不到就如实标「暂无」，不编数、不误发。
- *  3) 成就墙十二个：首店、十/五十/一百家店、单月营收破百万、
+ *  3) 成就墙二十一个（v2.54 扩容九个：二百家店、单月营收破千万、
+ *     十座城、区域总部、海外落子、票据首开、担保首单、家族信托、
+ *     收单签约）：首店、十/五十/一百家店、单月营收破百万、
  *     口碑九十分、收购一家、加盟首店、上市筹备启动等。解锁时写进
- *     企业档案（histRecord，守卫 typeof），本域也留一份。
+ *     企业档案（histRecord，守卫 typeof），本域也留一份；新成就同
+ *     口径读真实状态守卫判定，读不到不解锁，无奖金不动现金。
  * 状态挂 GAME.state.guide；只读与渲染不落键、不动现金；旧档没有
  * 这个键照常读（guideRestore 自愈残缺字段）。
  * v2.53 遗留收尾：成就与大目标不依赖八步开始。日界走
@@ -61,7 +64,7 @@ var GUIDE_STAGES = [
     desc: '六十家店开遍大江南北，单月营收两千万，口碑九十分，牌子真正立住了。' }
 ];
 
-/* ---- 成就墙十二个：check 为判定名，读不到真实记录时守卫跳过、绝不误发 ---- */
+/* ---- 成就墙二十一个（v2.54 扩容九个）：check 为判定名，读不到真实记录时守卫跳过、绝不误发 ---- */
 var GUIDE_ACHIEVEMENTS = [
   { id: 'first-store', label: '第一家店', check: 'stores:1', desc: '第一家店开门迎客。' },
   { id: 'stores-10', label: '十家店', check: 'stores:10', desc: '门店开到十家。' },
@@ -74,7 +77,19 @@ var GUIDE_ACHIEVEMENTS = [
   { id: 'rep-90', label: '口碑九十分', check: 'reputation:90', desc: '客人给的口碑分到了九十。' },
   { id: 'acquire-first', label: '收购一家', check: 'acquire', desc: '把别人家的店买下来，招牌换成咱们的。' },
   { id: 'franchise-first', label: '加盟首店', check: 'franchise', desc: '第一家加盟店开起来，有人愿意跟着这块牌子干。' },
-  { id: 'ipo-start', label: '上市筹备启动', check: 'ipo', desc: '上市的筹备正式启动，往敲钟那天走。' }
+  { id: 'ipo-start', label: '上市筹备启动', check: 'ipo', desc: '上市的筹备正式启动，往敲钟那天走。' },
+  /* v2.54 成就墙扩容（新增九个）：同旧口径——读真实状态守卫判定，
+   * 读不到不解锁、不误发；解锁进企业档案只记一次，无奖金不动现金；
+   * 旧档已解锁的照常保留。 */
+  { id: 'stores-200', label: '二百家店', check: 'stores:200', desc: '门店开到二百家，招牌连成一片。' },
+  { id: 'rev-10m', label: '单月营收破千万', check: 'monthRev:10000000', desc: '一个月卖出一千万往上。' },
+  { id: 'cities-10', label: '十座城里有店', check: 'cities:10', desc: '十座城里都开上了咱们的店。' },
+  { id: 'region-hq', label: '区域总部设立', check: 'regionHq', desc: '头一个区域总部立起来，一片店有人就近管着。' },
+  { id: 'overseas-first', label: '海外落子', check: 'overseas', desc: '海外的筹备落了地，头一处海外落点有了。' },
+  { id: 'bill-first', label: '票据首开', check: 'bill', desc: '头一回开出票据，账期往来多了一样凭据。' },
+  { id: 'guarantee-first', label: '担保首单', check: 'guarantee', desc: '头一回办成担保，有人肯为咱们的信用站台。' },
+  { id: 'trust-first', label: '家族信托设立', check: 'trust', desc: '家族信托设立好了，一笔钱护住家人。' },
+  { id: 'acquire-sign', label: '门店收单签约', check: 'bankAcquire', desc: '各店扫码刷卡的钱改走银行结算，签下头一份收单约。' }
 ];
 var GUIDE_ARCHIVE_CAP = 60;
 var GUIDE_LOG_CAP = 60;
@@ -335,6 +350,117 @@ function _guideHasIpo() {
   var cap = st && st.capital;
   return !!(cap && typeof cap === 'object' && cap.ipo && typeof cap.ipo === 'object');
 }
+/* ---- v2.54 新增成就的守卫读取：各域还没建起来、字段读不到一律
+ * 当「还没做到」，绝不拿别的数顶替、绝不误发 ---- */
+/* 开了店的城市数：按门店登记表的城市去重；一家店都没记城市时
+ * 记 null（暂无），不编。 */
+function _guideCityCount() {
+  var st = _guideState();
+  var list = (st && st.stores && Array.isArray(st.stores.list)) ? st.stores.list : null;
+  if (!list) return null;
+  var seen = {}, n = 0;
+  list.forEach(function (s) {
+    if (s && typeof s === 'object' && typeof s.city === 'string' && s.city && !seen[s.city]) {
+      seen[s.city] = true; n++;
+    }
+  });
+  return n > 0 ? n : null;
+}
+/* 一处记录算不算「真有一处」：数组非空，或对象里有名单/已设立标记。 */
+function _guideHasRecord(v) {
+  if (Array.isArray(v)) return v.some(function (x) { return x && typeof x === 'object'; });
+  if (!v || typeof v !== 'object') return false;
+  if (Array.isArray(v.list) && v.list.length) return true;
+  if (Array.isArray(v.centers) && v.centers.length) return true;
+  if (Array.isArray(v.stores) && v.stores.length) return true;
+  if (v.established === true || v.done === true || v.prepared === true) return true;
+  if (_guideNum(v.setupDay) != null || _guideNum(v.sinceDay) != null) return true;
+  return false;
+}
+function _guideHasRegionHq() {
+  var st = _guideState();
+  if (!st) return false;
+  if (_guideHasRecord(st.regionHq) || _guideHasRecord(st.regionalHq) ||
+      _guideHasRecord(st.regionHqs) || _guideHasRecord(st.regionalHqs)) return true;
+  var gov = st.governance;
+  if (gov && typeof gov === 'object' &&
+      (_guideHasRecord(gov.regionHqs) || _guideHasRecord(gov.regionalHqs) ||
+       _guideHasRecord(gov.regions))) return true;
+  var hq = st.hq;
+  if (hq && typeof hq === 'object' && _guideHasRecord(hq.regions)) return true;
+  /* v2.54 区域总部真状态：region.clusters 里有设立记录 */
+  var rg = st.region;
+  if (rg && typeof rg === 'object' && rg.clusters && typeof rg.clusters === 'object' &&
+      Object.keys(rg.clusters).some(function (k) {
+        var c = rg.clusters[k];
+        return c && typeof c === 'object' && _guideNum(c.sinceDay) != null;
+      })) return true;
+  return false;
+}
+function _guideHasOverseas() {
+  var st = _guideState();
+  if (!st) return false;
+  if (_guideHasRecord(st.overseas)) return true;
+  /* v2.54 海外首店筹备真状态：prep 在办或筹备史有记录 */
+  var ov = st.overseas;
+  if (ov && typeof ov === 'object' &&
+      ((ov.prep && typeof ov.prep === 'object') ||
+       (Array.isArray(ov.prepHistory) && ov.prepHistory.length))) return true;
+  /* 眼下真实的海外落点：供应链那边在租的海外仓 */
+  try {
+    var whs = st.kitchen && st.kitchen.supply && st.kitchen.supply.global &&
+      st.kitchen.supply.global.warehouses;
+    if (Array.isArray(whs) && whs.some(function (w) {
+      return w && w.kind === '海外仓' && w.state === '在租';
+    })) return true;
+  } catch (e) {}
+  return false;
+}
+/* 银行那边的票据/担保：先看专账名单，没有再看银行流水的类别，
+ * 类别里真写着票据/担保才算，不凭正文里提一句就解锁。 */
+function _guideBankHas(kindWords, listKeys) {
+  var st = _guideState();
+  var bank = st && st.bank;
+  if (!bank || typeof bank !== 'object') return false;
+  for (var i = 0; i < listKeys.length; i++) {
+    if (Array.isArray(bank[listKeys[i]]) &&
+        bank[listKeys[i]].some(function (x) { return x && typeof x === 'object'; })) return true;
+  }
+  if (Array.isArray(bank.ledger)) {
+    return bank.ledger.some(function (e) {
+      if (!e || typeof e.kind !== 'string') return false;
+      return kindWords.some(function (w) { return e.kind.indexOf(w) >= 0; });
+    });
+  }
+  return false;
+}
+function _guideScfHas(key) {
+  var st = _guideState();
+  var scf = st && st.scfinance;
+  return !!(scf && typeof scf === 'object' && Array.isArray(scf[key]) &&
+    scf[key].some(function (x) { return x && typeof x === 'object'; }));
+}
+function _guideHasBill() { return _guideScfHas('notes') || _guideBankHas(['票据', '承兑'], ['bills', 'notes', 'acceptances']); }
+function _guideHasGuarantee() { return _guideScfHas('guarantees') || _guideBankHas(['担保', '保函'], ['guarantees', 'guaranteeList']); }
+function _guideHasTrust() {
+  var st = _guideState();
+  try {
+    var trust = st && st.founderLife && st.founderLife.legacy && st.founderLife.legacy.trust;
+    if (trust && typeof trust === 'object' &&
+      ((_guideNum(trust.balanceC) != null && trust.balanceC > 0) ||
+       _guideNum(trust.setupDay) != null)) return true;
+    /* v2.54 员工持股信托真状态 */
+    var scfTrust = st && st.scfinance && st.scfinance.trust;
+    return !!(scfTrust && typeof scfTrust === 'object' && _guideNum(scfTrust.setupDay) != null);
+  } catch (e) { return false; }
+}
+function _guideHasBankAcquire() {
+  var st = _guideState();
+  var bank = st && st.bank;
+  return !!(bank && typeof bank === 'object' && bank.acquire &&
+    typeof bank.acquire === 'object' && typeof bank.acquire.bankId === 'string' &&
+    bank.acquire.bankId);
+}
 function _guideAutoDone(auto) {
   if (auto === 'dish') return _guideHasDishAction();
   if (auto === 'expand') return _guideHasPlan();
@@ -353,6 +479,13 @@ function _guideAchievementMet(ach, metrics, g) {
   if (kind === 'acquire') return _guideHasAcquire();
   if (kind === 'franchise') return _guideHasFranchiseStore();
   if (kind === 'ipo') return _guideHasIpo();
+  if (kind === 'cities') { var cc = _guideCityCount(); return cc != null && need != null && cc >= need; }
+  if (kind === 'regionHq') return _guideHasRegionHq();
+  if (kind === 'overseas') return _guideHasOverseas();
+  if (kind === 'bill') return _guideHasBill();
+  if (kind === 'guarantee') return _guideHasGuarantee();
+  if (kind === 'trust') return _guideHasTrust();
+  if (kind === 'bankAcquire') return _guideHasBankAcquire();
   if (kind === 'chain') return !!g && GUIDE_STEPS.every(function (s) { return g.doneSteps.indexOf(s.id) >= 0; });
   return false;
 }

@@ -144,6 +144,7 @@ var BANK_PARAMS = {
       gzrcb: { scan: 0.0023, card: 0.0043 },
     },
     historyCap: 90,            // 收单日结留痕上限（天）
+    revHistoryCap: 90,         // v2.54 各店逐日营收历史上限（天），随收单账一起存档
   },
 };
 
@@ -231,15 +232,32 @@ function bankStateData() {
    * 结算基线对齐到今天不回放历史；没签过保持 null，零变化、防串档。 */
   if (st.acquire && (typeof st.acquire !== 'object' || !bankById(st.acquire.bankId))) st.acquire = null;
   if (!st.acquire && st.acquireBankId && bankById(st.acquireBankId)) {
-    st.acquire = { bankId: st.acquireBankId, sinceDay: day, lastSettleDay: day, feeDue: 0, totalFee: 0, totalVolume: 0, history: [] };
+    st.acquire = { bankId: st.acquireBankId, sinceDay: day, lastSettleDay: day, feeDue: 0, totalFee: 0, totalVolume: 0, history: [], revHistory: [] };
   }
   if (st.acquire) {
     st.acquireBankId = st.acquire.bankId;
     if (typeof st.acquire.lastSettleDay !== 'number') st.acquire.lastSettleDay = day;
+    if (typeof st.acquire.sinceDay !== 'number') st.acquire.sinceDay = st.acquire.lastSettleDay;
     if (typeof st.acquire.feeDue !== 'number') st.acquire.feeDue = 0;
     if (typeof st.acquire.totalFee !== 'number') st.acquire.totalFee = 0;
     if (typeof st.acquire.totalVolume !== 'number') st.acquire.totalVolume = 0;
     if (!Array.isArray(st.acquire.history)) st.acquire.history = [];
+    /* v2.54 逐日营收历史懒补齐/自愈：旧档没有就从空开始（旧日子营收
+     * 暂无、绝不回填编数）；残缺条目剔掉、同一天只留头一条、按天
+     * 排序、封顶 90 天，防串档把别的日子算进来。 */
+    if (!Array.isArray(st.acquire.revHistory)) st.acquire.revHistory = [];
+    var seenRevDay = {};
+    st.acquire.revHistory = st.acquire.revHistory.filter(function (r) {
+      if (!r || typeof r !== 'object' || typeof r.day !== 'number' || !isFinite(r.day)) return false;
+      if (typeof r.revenue !== 'number' || !isFinite(r.revenue) || r.revenue < 0) return false;
+      var d = Math.round(r.day);
+      if (seenRevDay[d]) return false;
+      seenRevDay[d] = true; r.day = d; r.revenue = Math.round(r.revenue);
+      if (!Array.isArray(r.stores)) r.stores = [];
+      return true;
+    }).sort(function (a, b) { return a.day - b.day; });
+    if (st.acquire.revHistory.length > BANK_PARAMS.acquire.revHistoryCap)
+      st.acquire.revHistory.splice(0, st.acquire.revHistory.length - BANK_PARAMS.acquire.revHistoryCap);
   } else st.acquireBankId = null;
   if (typeof _bankDeepHeal === 'function') _bankDeepHeal(st);
   if (typeof _bankV249Heal === 'function') _bankV249Heal(st);
@@ -1261,11 +1279,15 @@ function bankSignAcquire(bankId) {
   if (!hasAcct) return { ok: false, reason: '公司在' + prof.name + '还没有户，先开立一般户再签收单' };
   var old = st.acquire ? bankById(st.acquire.bankId) : null;
   var day = _bankDay();
+  /* 换行改签前先把旧约没结清的日子按逐日营收历史结清（旧行费率），
+   * 逐日营收历史随新约带走、不丢也不重算。 */
+  if (st.acquire) bankAcquireSettle(day);
   st.acquire = { bankId: bankId, sinceDay: day, lastSettleDay: day,
     feeDue: st.acquire ? (st.acquire.feeDue || 0) : 0,
     totalFee: st.acquire ? (st.acquire.totalFee || 0) : 0,
     totalVolume: st.acquire ? (st.acquire.totalVolume || 0) : 0,
-    history: st.acquire ? (st.acquire.history || []) : [] };
+    history: st.acquire ? (st.acquire.history || []) : [],
+    revHistory: st.acquire ? (st.acquire.revHistory || []) : [] };
   st.acquireBankId = bankId;
   _bankRel(st, bankId);
   _bankLedger(st, '收单签约', (old ? '门店收单由' + old.name + '改签到' + prof.name + '，旧约作废' :
@@ -1287,44 +1309,104 @@ function _bankStoreRevenueToday() {
     return Math.round(list.reduce(function (n, s) { return n + Math.max(0, (s && s.revenue) || 0); }, 0));
   } catch (e) { return 0; }
 }
-/* 收单按日结算：只在签约后的日子扣；营收按结算当日各店今日营收算
- * （快进补跑的每一天都按当日读数结算）。现金不够扣时手续费先记欠着，
+/* v2.54 逐日营收历史：日界把各店当日营收记进收单账（封顶 90 天，
+ * 随档保存）。没签收单不记、不落任何新东西，开局零变化；同一天
+ * 只记头一回，记过的不改，免得结算过的日子被后来的读数改掉。 */
+function bankRecordStoreRevenue(day) {
+  var st = bankStateData();
+  var acq = st.acquire;
+  if (!acq) return { ok: true, skipped: true, recorded: false };
+  day = (typeof day === 'number' && isFinite(day)) ? Math.round(day) : _bankDay();
+  /* 签约当天及以前不记：手续费从签约次日起算，那些日子不进历史 */
+  if (typeof acq.sinceDay === 'number' && day <= acq.sinceDay && !_bankRevHistoryOf(acq, day))
+    return { ok: true, skipped: true, recorded: false, day: day };
+  if (!Array.isArray(acq.revHistory)) acq.revHistory = [];
+  for (var i = 0; i < acq.revHistory.length; i++) {
+    if (acq.revHistory[i] && acq.revHistory[i].day === day)
+      return { ok: true, recorded: false, already: true, day: day, revenue: acq.revHistory[i].revenue };
+  }
+  var stores = [];
+  try {
+    var list = (GAME.state.stores && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+    stores = list.filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
+      return { id: s.id || null, name: s.name || '', revenue: Math.max(0, Math.round(+s.revenue || 0)) };
+    });
+  } catch (e) { stores = []; }
+  var revenue = _bankStoreRevenueToday();
+  acq.revHistory.push({ day: day, revenue: revenue, stores: stores });
+  acq.revHistory.sort(function (a, b) { return a.day - b.day; });
+  if (acq.revHistory.length > BANK_PARAMS.acquire.revHistoryCap)
+    acq.revHistory.splice(0, acq.revHistory.length - BANK_PARAMS.acquire.revHistoryCap);
+  return { ok: true, recorded: true, day: day, revenue: revenue };
+}
+function _bankRevHistoryOf(acq, day) {
+  var list = (acq && Array.isArray(acq.revHistory)) ? acq.revHistory : [];
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].day === day) return list[i];
+  return null;
+}
+/* 收单按日结算（v2.54 改按逐日营收历史逐日结）：只在签约后的日子
+ * 扣；漏结的日子逐日补结，每一天按那天记下的各店营收算，不拿今天
+ * 的读数顶替旧日子。旧日子营收没记下（签约前/旧档）的如实标
+ * 「暂无」、不收手续费、不编数。现金不够扣时手续费先记欠着，
  * 往后日子连同新手续费一起扣，不丢账也不重复扣。 */
 function bankAcquireSettle(day) {
   var st = bankStateData();
   var acq = st.acquire;
   if (!acq) return { ok: true, skipped: true, fee: 0 };
-  day = (typeof day === 'number') ? day : _bankDay();
+  day = (typeof day === 'number' && isFinite(day)) ? Math.round(day) : _bankDay();
   if (day <= acq.lastSettleDay) return { ok: true, skipped: true, fee: 0 };
   var rate = bankAcquireRate(acq.bankId);
   var prof = bankById(acq.bankId);
-  var revenue = _bankStoreRevenueToday();
   var mix = BANK_PARAMS.acquire.mix;
-  var scanAmt = Math.round(revenue * mix.scan);
-  var cardAmt = Math.round(revenue * mix.card);
-  var fee = rate ? Math.round(scanAmt * rate.scan + cardAmt * rate.card) : 0;
-  acq.lastSettleDay = day;
-  acq.totalVolume += scanAmt + cardAmt;
-  var due = (acq.feeDue || 0) + fee;
-  var paidFee = 0;
-  if (due > 0) {
-    var ok = false;
-    try { ok = GAME.mut.money.spend(due, '门店收单手续费 · ' + (prof ? prof.name : '')); } catch (e) { ok = false; }
-    if (ok) { paidFee = due; acq.feeDue = 0; acq.totalFee += due; }
-    else acq.feeDue = due;
+  var totalRevenue = 0, totalScan = 0, totalCard = 0, totalFee = 0, totalPaid = 0;
+  var settledDays = 0, missingDays = [];
+  /* 单次最多补结 400 天，防异常日子把循环拖死；没结完的留待下回 */
+  var upto = Math.min(day, acq.lastSettleDay + 400);
+  for (var d = acq.lastSettleDay + 1; d <= upto; d++) {
+    var rec = _bankRevHistoryOf(acq, d);
+    /* 结到今天这一天时，今天的营收还没记就当场记下再结；
+     * 更早的日子没记下就是暂无，不拿今天的数顶替。 */
+    if (!rec && d === day) { bankRecordStoreRevenue(d); rec = _bankRevHistoryOf(acq, d); }
+    acq.lastSettleDay = d;
+    settledDays++;
+    if (!rec || typeof rec.revenue !== 'number') {
+      missingDays.push(d);
+      acq.history.push({ day: d, bankId: acq.bankId, revenue: null, missing: true,
+        cashAmt: null, scanAmt: null, cardAmt: null, fee: 0, paidFee: 0, feeDue: acq.feeDue || 0,
+        note: '这一天的各店营收暂无记录，未收手续费' });
+      continue;
+    }
+    var revenue = Math.max(0, Math.round(rec.revenue));
+    var scanAmt = Math.round(revenue * mix.scan);
+    var cardAmt = Math.round(revenue * mix.card);
+    var fee = rate ? Math.round(scanAmt * rate.scan + cardAmt * rate.card) : 0;
+    acq.totalVolume += scanAmt + cardAmt;
+    var due = (acq.feeDue || 0) + fee;
+    var paidFee = 0;
+    if (due > 0) {
+      var ok = false;
+      try { ok = GAME.mut.money.spend(due, '门店收单手续费 · ' + (prof ? prof.name : '')); } catch (e) { ok = false; }
+      if (ok) { paidFee = due; acq.feeDue = 0; acq.totalFee += due; }
+      else acq.feeDue = due;
+    }
+    totalRevenue += revenue; totalScan += scanAmt; totalCard += cardAmt;
+    totalFee += fee; totalPaid += paidFee;
+    acq.history.push({ day: d, bankId: acq.bankId, revenue: revenue,
+      cashAmt: Math.round(revenue * mix.cash), scanAmt: scanAmt, cardAmt: cardAmt,
+      fee: fee, paidFee: paidFee, feeDue: acq.feeDue });
+    if (fee > 0) {
+      var rel = _bankRel(st, acq.bankId); rel.volume += scanAmt + cardAmt;
+      _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算（第 ' + d + ' 天）：各店营收 ' + _bankMoney(revenue) +
+        '（扫码 ' + _bankMoney(scanAmt) + '、刷卡 ' + _bankMoney(cardAmt) + '、现金不收费），手续费 ' + _bankMoney(fee) +
+        (paidFee >= due ? '已扣' : '账上现金不够，先记欠着，往后一起扣'), fee);
+    }
   }
-  acq.history.push({ day: day, bankId: acq.bankId, revenue: revenue,
-    cashAmt: Math.round(revenue * mix.cash), scanAmt: scanAmt, cardAmt: cardAmt,
-    fee: fee, paidFee: paidFee, feeDue: acq.feeDue });
   if (acq.history.length > BANK_PARAMS.acquire.historyCap)
     acq.history.splice(0, acq.history.length - BANK_PARAMS.acquire.historyCap);
-  if (fee > 0) {
-    var rel = _bankRel(st, acq.bankId); rel.volume += scanAmt + cardAmt;
-    _bankLedger(st, '收单手续费', (prof ? prof.name : '') + '收单结算：各店营收 ' + _bankMoney(revenue) +
-      '（扫码 ' + _bankMoney(scanAmt) + '、刷卡 ' + _bankMoney(cardAmt) + '、现金不收费），手续费 ' + _bankMoney(fee) +
-      (paidFee >= due ? '已扣' : '账上现金不够，先记欠着，往后一起扣'), fee);
-  }
-  return { ok: true, day: day, revenue: revenue, scanAmt: scanAmt, cardAmt: cardAmt, fee: fee, paidFee: paidFee, feeDue: acq.feeDue };
+  return { ok: true, day: acq.lastSettleDay, revenue: totalRevenue, scanAmt: totalScan,
+    cardAmt: totalCard, fee: totalFee, paidFee: totalPaid, feeDue: acq.feeDue || 0,
+    settledDays: settledDays, missingDays: missingDays,
+    pendingDays: Math.max(0, day - acq.lastSettleDay) };
 }
 function bankAcquireView() {
   var st = bankStateData();
@@ -1340,6 +1422,10 @@ function bankAcquireView() {
     totalFee: acq ? (acq.totalFee || 0) : 0,
     totalVolume: acq ? (acq.totalVolume || 0) : 0,
     last: acq && acq.history.length ? acq.history[acq.history.length - 1] : null,
+    lastSettleDay: acq ? acq.lastSettleDay : null,
+    /* v2.54 逐日营收历史（只读副本）：没记下的日子不在里面，界面标暂无 */
+    revHistory: acq && Array.isArray(acq.revHistory)
+      ? acq.revHistory.map(function (r) { return { day: r.day, revenue: r.revenue, stores: (r.stores || []).slice() }; }) : [],
     rates: BANK_PARAMS.banks.map(function (p) {
       var r = bankAcquireRate(p.id);
       return { bankId: p.id, bankName: p.name, scan: r ? r.scan : null, card: r ? r.card : null,
@@ -1367,7 +1453,9 @@ function _bankProcessDay(day) {
   /* 债券付息到期、借款约定定期复核（v2.33 银团与债券） */
   if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
-  /* 门店收单按日结算（v2.53：没签约直接跳过，不扣费） */
+  /* 门店收单（v2.54）：日界先把各店当日营收记进逐日历史，再按
+   * 历史逐日结算；没签约两步都直接跳过，不记不扣、零变化。 */
+  bankRecordStoreRevenue(day);
   bankAcquireSettle(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */
   (st.deposits || []).slice().forEach(function (dep) {
@@ -1719,9 +1807,17 @@ function bankFinanceHome(el, B, dept) {
         '<div class="kvR"><span>现在签在哪家行</span><b>' + (acq.signed
           ? _bankEsc(acq.bankName) + '（扫码 ' + _bankPct(acq.rate.scan) + ' · 刷卡 ' + _bankPct(acq.rate.card) + '）'
           : '还没签，各店收款不走银行结算') + '</b></div>' +
-        (acq.signed && acq.last ? '<div class="kvR"><span>上次结算</span><b>各店营收 ' + _bankMoney(acq.last.revenue) +
-          '，手续费 ' + _bankMoney(acq.last.fee) + (acq.feeDue ? '（还欠着 ' + _bankMoney(acq.feeDue) + ' 没扣）' : '') +
+        (acq.signed && acq.last ? '<div class="kvR"><span>上次结算</span><b>' +
+          (acq.last.missing || acq.last.revenue == null
+            ? '第 ' + acq.last.day + ' 天各店营收暂无记录，未收手续费'
+            : '各店营收 ' + _bankMoney(acq.last.revenue) + '，手续费 ' + _bankMoney(acq.last.fee)) +
+          (acq.feeDue ? '（还欠着 ' + _bankMoney(acq.feeDue) + ' 没扣）' : '') +
           ' · 累计手续费 ' + _bankMoney(acq.totalFee) + '</b></div>' : '') +
+        (acq.signed ? '<div class="kvR"><span>逐日营收记录</span><b>' +
+          (acq.revHistory && acq.revHistory.length
+            ? '已记 ' + acq.revHistory.length + ' 天，最近一天各店营收 ' +
+              _bankMoney(acq.revHistory[acq.revHistory.length - 1].revenue)
+            : '暂无，往后每天日界记一笔') + '</b></div>' : '') +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px"><label style="font-size:12px;color:var(--mut);font-weight:700">签约银行<br><select id="bkAcquireBank" style="min-height:36px">' + acqOpts + '</select></label>' +
         '<button class="actBtn" id="bkAcquireGo">签门店收单</button></div>' +
         '<div style="font-size:11.5px;color:var(--mut);font-weight:700;margin-top:6px">签了之后各店扫码、刷卡的钱经这家行结算：营收里现金约占 15% 不收费，扫码约 60%、刷卡约 25% 按这家行的费率按日扣手续费。先在这家行有户才能签；换行改签旧约作废。本地行和零售强的行费率便宜些，签之前比一比。</div>';

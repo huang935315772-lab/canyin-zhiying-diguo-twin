@@ -676,6 +676,12 @@ function renderMod(el, d, mod) {
     if (typeof monthreportHTML === 'function') { try { el.innerHTML += '<div data-v252-card="monthreport">' + monthreportHTML() + '</div>'; } catch (e) {} }
     el.querySelectorAll('[data-v252-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
 
+    // v2.54 区域扩张 / 供应链金融 / 品牌出海预备（region.js / scfinance.js / overseas.js）
+    if (typeof regionHTML === 'function') { try { el.innerHTML += '<div data-v254-card="region">' + regionHTML() + '</div>'; } catch (e) {} }
+    if (typeof scfinanceHTML === 'function') { try { el.innerHTML += '<div data-v254-card="scfinance">' + scfinanceHTML() + '</div>'; } catch (e) {} }
+    if (typeof overseasHTML === 'function') { try { el.innerHTML += '<div data-v254-card="overseas">' + overseasHTML() + '</div>'; } catch (e) {} }
+    el.querySelectorAll('[data-v254-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {

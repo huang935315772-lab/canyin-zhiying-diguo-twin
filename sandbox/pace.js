@@ -50,6 +50,58 @@ var PACE_SCOPES = [
   { id: 'promo',   label: '促销排期' }
 ];
 var PACE_LOG_CAP = 60;
+/* ---- v2.54 托管日志分类：补货 / 巡店 / 促销 / 费用 / 其他。
+ * 新条目落 kind（主类）与 kinds（这条涵盖的全部类，如一天的代管
+ * 日志同时有费用与各范围的事）；旧条目没有这两个字段，按文字认
+ * 类（paceLogKinds），认不出的归「其他」，不改旧条目本身。
+ * 筛选状态只记在本次打开期间（_paceLogFilter），不进存档：读档
+ * 后回到「全部」，筛选本身只读渲染、不落键、不动现金。 ---- */
+var PACE_LOG_KINDS = [
+  { id: 'all', label: '全部' },
+  { id: 'restock', label: '补货' },
+  { id: 'patrol', label: '巡店' },
+  { id: 'promo', label: '促销' },
+  { id: 'fee', label: '费用' },
+  { id: 'other', label: '其他' }
+];
+var _paceLogFilter = 'all';
+function _paceLogKindDef(id) {
+  for (var i = 0; i < PACE_LOG_KINDS.length; i++) if (PACE_LOG_KINDS[i].id === id) return PACE_LOG_KINDS[i];
+  return null;
+}
+/* 一条日志属于哪几类：先认条目自带的 kinds/kind；旧条目按文字认。 */
+function paceLogKinds(entry) {
+  if (!entry || typeof entry !== 'object') return ['other'];
+  var known = function (id) { return id && id !== 'all' && !!_paceLogKindDef(id); };
+  var kinds = [];
+  if (Array.isArray(entry.kinds)) entry.kinds.forEach(function (id) {
+    if (known(id) && kinds.indexOf(id) < 0) kinds.push(id);
+  });
+  if (known(entry.kind) && kinds.indexOf(entry.kind) < 0) kinds.unshift(entry.kind);
+  if (kinds.length) return kinds;
+  var t = String(entry.text || '');
+  if (/补货|库房|订了|下单|供应商/.test(t)) kinds.push('restock');
+  if (/巡了|巡店/.test(t)) kinds.push('patrol');
+  if (/促销/.test(t)) kinds.push('promo');
+  if (/代管费|服务费/.test(t)) kinds.push('fee');
+  return kinds.length ? kinds : ['other'];
+}
+/* 按类筛日志（只读：不落键、不改条目、不动现金）。 */
+function paceLogFiltered(filter) {
+  var f = _paceLogKindDef(filter) ? filter : _paceLogFilter;
+  var p = _pacePeek();
+  var log = (p && Array.isArray(p.log)) ? p.log : [];
+  if (f === 'all') return log.slice();
+  return log.filter(function (e) { return paceLogKinds(e).indexOf(f) >= 0; });
+}
+function paceLogFilter() { return _paceLogFilter; }
+/* 点筛选：只记本次打开期间看哪一类，不进存档、不落 pace 键。 */
+function paceSetLogFilter(id) {
+  if (!_paceLogKindDef(id)) return { ok: false, reason: '没有这一类日志。' };
+  _paceLogFilter = id;
+  _paceBump();
+  return { ok: true, filter: id, count: paceLogFiltered(id).length };
+}
 /* ---- 代管真办的规矩：补货补到约七天的量、单日封顶；促销约每 14 天
  * 一场、单场预算封顶。经理只在这两条线里面花钱，超了就明说不办。 ---- */
 var PACE_RESTOCK_LOW_DAYS = 4;    // 不够用四天算快见底，要补
@@ -136,6 +188,20 @@ function _paceHeal(p) {
   if (typeof d.stoppedReason !== 'string') d.stoppedReason = '';
   if (!Array.isArray(p.log)) p.log = [];
   p.log = p.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
+  /* v2.54 日志分类字段自愈：认得的留下，乱写的剔掉（旧条目没有
+   * 这两个字段照常读，按文字认类，不强行补写）。 */
+  p.log.forEach(function (e) {
+    if (e.kind != null && (e.kind === 'all' || !_paceLogKindDef(e.kind))) delete e.kind;
+    if (e.kinds != null) {
+      if (!Array.isArray(e.kinds)) delete e.kinds;
+      else {
+        e.kinds = e.kinds.filter(function (id, idx) {
+          return id !== 'all' && !!_paceLogKindDef(id) && e.kinds.indexOf(id) === idx;
+        });
+        if (!e.kinds.length) delete e.kinds;
+      }
+    }
+  });
   if (p.log.length > PACE_LOG_CAP) p.log = p.log.slice(p.log.length - PACE_LOG_CAP);
   if (_paceNum(p.lastDay) == null) p.lastDay = _paceDay();
   if (_paceNum(p.lastTickDay) == null) p.lastTickDay = _paceDay();
@@ -148,9 +214,14 @@ function paceRestore() {
   _paceHeal(p);
   return true;
 }
-function _paceLog(p, day, text, cost) {
+function _paceLog(p, day, text, cost, kinds) {
   p.seq += 1;
-  p.log.push({ id: 'pace' + p.seq, day: day, text: text, cost: Math.round(+cost || 0) });
+  var list = (Array.isArray(kinds) ? kinds : [kinds]).filter(function (id) {
+    return id && id !== 'all' && !!_paceLogKindDef(id);
+  });
+  if (!list.length) list = ['other'];
+  p.log.push({ id: 'pace' + p.seq, day: day, text: text, cost: Math.round(+cost || 0),
+    kind: list[0], kinds: list });
   if (p.log.length > PACE_LOG_CAP) p.log.splice(0, p.log.length - PACE_LOG_CAP);
 }
 
@@ -532,7 +603,7 @@ function paceV252Tick(day) {
       p.delegate.on = false;
       p.delegate.stoppedReason = '现金不够付代管费，自动停了';
       _paceLog(p, d, '账上现金不够付区域经理的代管费（每天 ' + _paceMoney(PACE_DELEGATE_FEE) +
-        '），代管自动停了。等现金宽裕了，老板再亲手开。', 0);
+        '），代管自动停了。等现金宽裕了，老板再亲手开。', 0, 'fee');
       stopped = true;
       p.lastTickDay = d;
       break;
@@ -540,22 +611,23 @@ function paceV252Tick(day) {
     if (!_paceSpend(PACE_DELEGATE_FEE, '区域经理代管服务费')) {
       p.delegate.on = false;
       p.delegate.stoppedReason = '代管费没扣成，自动停了';
-      _paceLog(p, d, '区域经理的代管费没扣成，代管先停了，等老板看看账。', 0);
+      _paceLog(p, d, '区域经理的代管费没扣成，代管先停了，等老板看看账。', 0, 'fee');
       stopped = true;
       p.lastTickDay = d;
       break;
     }
     charged += PACE_DELEGATE_FEE;
-    var notes = [], dayCost = PACE_DELEGATE_FEE;
+    var notes = [], dayCost = PACE_DELEGATE_FEE, dayKinds = ['fee'];
     for (var i = 0; i < PACE_SCOPES.length; i++) {
       var sc = PACE_SCOPES[i];
       if (!p.delegate.scopes[sc.id]) continue;
       var done = _PACE_SCOPE_DO[sc.id](p, d);
       notes.push(done.text);
       dayCost += done.cost || 0;
+      dayKinds.push(sc.id); /* 这条日志涵盖费用与今天管的每一件事，筛选时哪类都找得到 */
     }
     _paceLog(p, d, '区域经理代管一天（服务费 ' + _paceMoney(PACE_DELEGATE_FEE) + '）：' +
-      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), dayCost);
+      (notes.length ? notes.join('') : '老板没圈定要管的事，今天就守着。'), dayCost, dayKinds);
     p.lastTickDay = d;
   }
   if (target > p.lastTickDay) p.lastTickDay = target;
@@ -619,13 +691,28 @@ function paceHTML() {
   if (!log.length) {
     h += '<p>还没有托管记录。区域经理替你办过的事、花掉的钱，都会一笔笔记在这里。</p>';
   } else {
-    h += '<ul>';
-    log.slice(-10).reverse().forEach(function (e) {
-      h += '<li>第 ' + _paceEsc(e.day) + ' 天：' + _paceEsc(e.text) +
-        (e.cost ? '（花了 ' + _paceMoney(e.cost) + '）' : '') + '</li>';
+    /* v2.54 按类筛选：点哪类看哪类，条数摆明；筛选只在本次打开
+     * 期间记着，不进存档。 */
+    h += '<p>只看哪一类：';
+    PACE_LOG_KINDS.forEach(function (k) {
+      var n = paceLogFiltered(k.id).length;
+      h += '<button onclick="paceSetLogFilter(\'' + k.id + '\')">' + _paceEsc(k.label) +
+        '（' + n + '）' + (_paceLogFilter === k.id ? '·眼下' : '') + '</button> ';
     });
-    h += '</ul>';
-    if (log.length > 10) h += '<p>更早的还有 ' + (log.length - 10) + ' 条，先收着。</p>';
+    h += '</p>';
+    var shown = paceLogFiltered(_paceLogFilter);
+    if (!shown.length) {
+      var curKind = _paceLogKindDef(_paceLogFilter);
+      h += '<p>「' + _paceEsc(curKind ? curKind.label : '') + '」这一类还没有记录，换一类看看。</p>';
+    } else {
+      h += '<ul>';
+      shown.slice(-10).reverse().forEach(function (e) {
+        h += '<li>第 ' + _paceEsc(e.day) + ' 天：' + _paceEsc(e.text) +
+          (e.cost ? '（花了 ' + _paceMoney(e.cost) + '）' : '') + '</li>';
+      });
+      h += '</ul>';
+      if (shown.length > 10) h += '<p>这一类更早的还有 ' + (shown.length - 10) + ' 条，先收着。</p>';
+    }
   }
   h += '</div>';
   return h;
@@ -640,12 +727,15 @@ try {
       GAME.sel.paceEventFactor = paceEventFactor;
       GAME.sel.paceSpeedFactor = paceSpeedFactor;
       GAME.sel.paceDelegateOn = paceDelegateOn;
+      GAME.sel.paceLogFiltered = paceLogFiltered;
+      GAME.sel.paceLogFilter = paceLogFilter;
     }
     if (GAME.mut && !GAME.mut.pace) {
       GAME.mut.pace = { selectDifficulty: paceSelectDifficulty, confirmRestart: paceConfirmRestart,
         setSpeed: paceSetSpeed, startDelegate: paceStartDelegate, stopDelegate: paceStopDelegate,
-        setDelegateScope: paceSetDelegateScope };
+        setDelegateScope: paceSetDelegateScope, setLogFilter: paceSetLogFilter };
     }
+    if (GAME.mut && GAME.mut.pace && !GAME.mut.pace.setLogFilter) GAME.mut.pace.setLogFilter = paceSetLogFilter;
   }
 } catch (e) {}
 
@@ -667,8 +757,12 @@ try {
  *    代管只在本次打开期间有效，读档回开局样子（不丢档）。
  * 6) 界面挂载：设置或总览拼 paceHTML()；按钮 onclick 直调 pace 前缀
  *    全局函数（paceSelectDifficulty / paceConfirmRestart / paceSetSpeed /
- *    paceStartDelegate / paceStopDelegate / paceSetDelegateScope），
- *    宿主在调用后重渲染本卡片，失败时把返回的 reason 显示给老板。
+ *    paceStartDelegate / paceStopDelegate / paceSetDelegateScope /
+ *    paceSetLogFilter），宿主在调用后重渲染本卡片，失败时把返回的
+ *    reason 显示给老板。托管日志筛选（v2.54）：全部/补货/巡店/促销/
+ *    费用/其他，新条目带 kind/kinds、旧条目按文字认类；筛选状态只
+ *    在本次打开期间记着、不进存档（save.js 无需新增键），只读渲染
+ *    不落键不动现金。
  * 7) 代管真办的入口（v2.53 起真办）：补货读 GAME.state.inventory.items
  *    找不够用四天的东西，向对口供应商走 GAME.mut.kitchen.placeOrder
  *    下单补到约七天的量（单价先问 kitchenSupplyUnitPrice 算现金与
