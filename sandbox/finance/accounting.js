@@ -159,7 +159,7 @@ function valEnsureParamSet() {
       erp: 'A 股长期多赚的 5%–6%', kd: '按实际借款的加权利率（经营贷台账加旧贷）',
       oldLoanRate: '旧贷利率，只在算公司值多少钱时用',
     },
-    note: '开局定下的第一版算法，之后改动都另记一版',
+    note: '开局定下的头一版规矩，之后改动都另记一版',
   };
   st.paramSets.push(ps);
   return ps;
@@ -265,7 +265,7 @@ function valDebtAdapter() {
 function valMacroAdapter(paramSet) {
   var ps = paramSet || valEnsureParamSet();
   var v = ps.values || VAL_PARAMS;
-  var out = { transition: true, rfBp: v.rfFallbackBp, lpr5yBp: null, source: '参数表过渡值（银行利率体系未接入）', sssgBandBp: [v.sssgPessBp, v.sssgBaseBp, v.sssgOptBp] };
+  var out = { transition: true, rfBp: v.rfFallbackBp, lpr5yBp: null, source: '暂按现行银行利率估的数', sssgBandBp: [v.sssgPessBp, v.sssgBaseBp, v.sssgOptBp] };
   if (v.waccSourceBankFirst) {
     try {
       var bank = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;

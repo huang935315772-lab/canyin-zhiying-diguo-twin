@@ -4499,7 +4499,9 @@ function fdr2MajorConfirmLogView(limit) {
     backstageCount: log.filter(function (e) {
       return e.mode !== 'reign'; }).length,
     emptyText: log.length ? ''
-      : '还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。',
+      : '还没有大事拦到你面前亲手拍板过。这里记的是退居二线时' +
+        '亲手拍板放行的大事，往后逐笔留在这里；眼下是空的，' +
+        '下载也只有表头。',
   };
 }
 /* ---- v2.68 确认记录导出一份留底 ----
@@ -4544,7 +4546,9 @@ function fdr2MajorConfirmExport(format) {
     filename: fmt === 'csv' ? '大事确认记录.csv' : '大事确认记录.txt',
     note: log.length
       ? '抄好了：一共 ' + log.length + ' 笔，整段复制就能留底。导出不花钱，记录本身不动。'
-      : '眼下还没有留档的大事，这份是空的；导出不花钱，记录本身不动。',
+      : '眼下还没有留档的大事，这份' +
+        (fmt === 'csv' ? '只有表头' : '是空的') +
+        '；导出不花钱，记录本身不动。',
   };
 }
 /* 任命卡上眼下摆不摆导出那一份、摆哪一种：只换这一
@@ -4605,7 +4609,9 @@ function fdr2MajorConfirmDownloadFile(format, dateStr) {
       : 'text/plain;charset=utf-8',
     note: exp.count
       ? '一共 ' + exp.count + ' 笔，存成一份文件带走；存文件不花钱，记录本身不动。'
-      : '眼下还没有留档的大事，这份文件是空的；存文件不花钱，记录本身不动。',
+      : '眼下还没有留档的大事，这份文件' +
+        (isCsv ? '只有表头' : '是空的') +
+        '；存文件不花钱，记录本身不动。',
   };
 }
 function _fdr2DownloadPick(opts, name) {
@@ -4673,7 +4679,8 @@ function fdr2DownloadMajorConfirm(format, opts) {
         ? '存好了：一共 ' + file.count + ' 笔，已经存成「' +
           file.filename + '」带走。存文件不花钱，记录本身不动。'
         : '存好了：眼下还没有留档的大事，「' + file.filename +
-          '」是空的。存文件不花钱，记录本身不动。',
+          '」' + (file.format === 'csv' ? '只有表头' : '是空的') +
+          '。存文件不花钱，记录本身不动。',
     };
   } catch (e) {
     try {
@@ -5420,7 +5427,9 @@ function fdr2SuccessionHTML() {
    * 时办的满线大事也逐笔留档，每笔标明当时情形；有
    * 记录时可以导出一份整段复制留底，导出不花钱。
    * v2.69 另可把确认记录存成一份文件带走（表格/文
-   * 字两种，文件名带日子），整段复制照旧留着。 */
+   * 字两种，文件名带日子），整段复制照旧留着。
+   * v2.70 还没留过档时也摆导出与下载，并明说这里
+   * 记的是什么、眼下下载只有表头；有记录时照旧。 */
   h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
     '<div class="cpNote">' + (o.majorConfirmReignRecordOn
       ? '亲政留档开着：亲政时办的满线大事也逐笔留在这里，和退居二线时确认放行的分开标注。'
@@ -5429,14 +5438,12 @@ function fdr2SuccessionHTML() {
     (o.majorConfirmReignRecordOn
       ? '<button class="actBtn" data-fdr-act="succ-major-reign-record-off">关掉亲政留档</button> '
       : '<button class="actBtn" data-fdr-act="succ-major-reign-record-on">打开亲政留档</button> ') +
-    (o.majorConfirmCount
-      ? '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="csv">下载确认记录（表格）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="text">下载确认记录（文字）</button>'
-      : '') +
+    '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="csv">下载确认记录（表格）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="text">下载确认记录（文字）</button>' +
     '</div>' +
-    (o.majorConfirmCount && _fdr2MajorExportFormat
+    (_fdr2MajorExportFormat
       ? (function () {
           var exp = fdr2MajorConfirmExport(_fdr2MajorExportFormat);
           return '<div class="cpNote">' + _fdr2SuccEsc(exp.note) +
@@ -5464,7 +5471,14 @@ function fdr2SuccessionHTML() {
               : '一共确认放行过 ' + o.majorConfirmCount + ' 笔大事。') +
             '</div>'
           : '')
-      : '<div class="cpNote">还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。</div>');
+      : '<div class="cpNote">还没有大事拦到你面前亲手拍板过。' +
+        '这里记的是退居二线时拦到你面前、由你亲手拍板放行的大事，' +
+        '往后逐笔留在这里，哪一天、什么事、多少钱、当时情形都写清' +
+        (o.majorConfirmReignRecordOn
+          ? '；亲政留档开着，亲政时办的满线大事也记。'
+          : '。') +
+        '眼下这份记录是空的，现在下载只会得到只有表头的空表，' +
+        '点导出摆出来整段复制的也一样是空的，都不花钱、记录本身不动。</div>');
   if (o.appointmentHist.length) {
     /* 代行范围定过、解除过的留档已经在上面的代行日志里
      * 按种类翻看，这里不再重复列；没任命时照旧全列。 */

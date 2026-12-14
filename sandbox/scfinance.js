@@ -77,6 +77,17 @@
  * 老板亲手确认时，确认的话里带上这笔的面额 / 担保额、敞口、
  * 到期日子 / 每季担保费，并说清这是或有承诺、将来可能真出钱；
  * 没退居、没到线照旧，确认后仍走原来的放行与留档，不双记。
+ *
+ * v2.70 金额草稿刷新保留选项：界面上多一个「记住我填的
+ * 数」，默认不勾、不勾行为与 v2.69 完全一致（草稿只在
+ * 同一次游玩内存里、刷新读档回 ¥100,000 / ¥200,000、
+ * 不落键）。勾上后两份草稿随票据担保那本账一起保存
+ * （scfinance.amountDraft，填错也原样留着），往后改数
+ * 同步更新，刷新或读档恢复勾选与两个数；取消勾选当场
+ * 清掉已存的草稿（这一局框里的数先留着），若这本账只
+ * 为记住草稿而落键则整键清掉回到没动过的样子。新开局
+ * 回预设数且不勾。存档格式仍为 1，旧档没有这一项照常
+ * 读、默认不勾。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -122,29 +133,119 @@ function _scfEsc(s) {
 function _scfJsStr(s) {
   return _scfEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
-/* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留）：
- * 只记在这一页的内存里、不进存档、不落键，票据与担保各记各的，
- * 填错也原样留着（预览继续明说问题，不悄悄改数）；切页签、
- * 重摆界面都按草稿摆回。没填过就是原来的预设数，开局样子
- * 照旧；读档（scfinanceRestore）或新开局（scfResetAmountDraftUI）
- * 回到预设数，上一局填的数不串过来。 */
+/* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留、
+ * v2.70 可选刷新保留）：默认只记在这一页的内存里、不进
+ * 存档、不落键，票据与担保各记各的，填错也原样留着（预
+ * 览继续明说问题，不悄悄改数）；切页签、重摆界面都按草
+ * 稿摆回。没填过就是原来的预设数，开局样子照旧；没勾
+ * 「记住我填的数」时读档（scfinanceRestore）或新开局
+ * （scfResetAmountDraftUI）回到预设数，上一局填的数不串
+ * 过来。勾上后草稿随 scfinance.amountDraft 一起保存、改
+ * 数同步更新、刷新读档恢复；取消勾选清掉已存草稿。 */
 var _SCF_DRAFT_DEFAULTS = { noteAmount: '100000', guaranteeAmount: '200000' };
 var _scfUiDraft = { noteAmount: _SCF_DRAFT_DEFAULTS.noteAmount,
   guaranteeAmount: _SCF_DRAFT_DEFAULTS.guaranteeAmount };
+var _scfUiDraftRemember = false; /* 默认不勾，零变化 */
 /* 眼下两份草稿（只读副本，改副本不动真草稿）。 */
 function scfAmountDraftUI() {
   return { noteAmount: _scfUiDraft.noteAmount,
     guaranteeAmount: _scfUiDraft.guaranteeAmount };
 }
-/* 草稿回到预设数：读档、新开局时调。界面上正摆着输入框就一并
- * 摆回预设数与对应预览；不落键、不动现金、不动已办的票据担保。 */
-function scfResetAmountDraftUI() {
-  _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
-  _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+/* 眼下勾没勾「记住我填的数」。 */
+function scfAmountDraftRememberUI() { return !!_scfUiDraftRemember; }
+/* 把眼下草稿与勾选摆回界面上正摆着的输入框、预览与勾选框
+ * （不在界面上就什么都不动）。 */
+function _scfUiApplyDraft() {
   _scfUiSetInput('scfNoteAmount', _scfUiDraft.noteAmount);
   _scfUiSetInput('scfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
   _scfUiSetPreview('scfNotePreview', scfNoteAmountPreview(_scfUiDraft.noteAmount).text);
   _scfUiSetPreview('scfGuaranteePreview', scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount).text);
+  try {
+    if (typeof document !== 'undefined' && document && document.getElementById) {
+      var el = document.getElementById('scfRememberAmountDraft');
+      if (el) el.checked = !!_scfUiDraftRemember;
+    }
+  } catch (e) {}
+}
+/* 已存草稿自愈：只认勾选为真、两个数是短字符串（数字也
+ * 收，摆回时转成字符串）的那一份；残缺的整份清掉、按没
+ * 勾处理，不猜老板填的是什么。 */
+function _scfHealAmountDraft(s) {
+  var d = s ? s.amountDraft : null;
+  var okVal = function (v) {
+    return (typeof v === 'string' && v.length <= 64) ||
+      (typeof v === 'number' && isFinite(v));
+  };
+  if (!d || typeof d !== 'object' || Array.isArray(d) ||
+      d.remember !== true || !okVal(d.noteAmount) ||
+      !okVal(d.guaranteeAmount)) {
+    if (s) delete s.amountDraft;
+    return null;
+  }
+  s.amountDraft = { remember: true,
+    noteAmount: String(d.noteAmount),
+    guaranteeAmount: String(d.guaranteeAmount) };
+  return s.amountDraft;
+}
+/* 勾着时把眼下草稿写进已存的那一份（改数时调；没勾就
+ * 什么都不动、不落键，与 v2.69 一样）。不触发重摆界面，
+ * 免得正填着数被打断；关页面/刷新前保存照常带上它。 */
+function _scfPersistAmountDraft() {
+  if (!_scfUiDraftRemember) return false;
+  var s = _scfEnsure();
+  if (!s) return false;
+  s.amountDraft = { remember: true,
+    noteAmount: String(_scfUiDraft.noteAmount).slice(0, 64),
+    guaranteeAmount: String(_scfUiDraft.guaranteeAmount).slice(0, 64) };
+  return true;
+}
+/* 清掉已存草稿；这本账若只为记住草稿才落的键（没开过
+ * 票、没签过担保、没设信托、没记录），整键清掉，回到没
+ * 动过的样子。已办的事一概不动。 */
+function _scfClearSavedAmountDraft() {
+  var st = _scfState();
+  var s = _scfPeek();
+  if (!st || !s) return false;
+  delete s.amountDraft;
+  if (!(s.notes && s.notes.length) &&
+      !(s.guarantees && s.guarantees.length) && !s.trust &&
+      !(s.log && s.log.length) && !s.seq) {
+    try { delete st.scfinance; } catch (e) { st.scfinance = undefined; }
+  }
+  return true;
+}
+/* 勾/取消「记住我填的数」（界面勾选框与 mut 入口）。
+ * 勾上：先把两个框里眼下的数记进草稿，再随账保存，往后
+ * 改数同步更新、刷新读档恢复。取消：清掉已存草稿，这一
+ * 局框里的数先留着，往后刷新读档回预设数。不动现金、
+ * 不动已办的票据担保。 */
+function scfSetAmountDraftRememberUI(checked) {
+  if (checked) {
+    /* 框里可能有还没触发联动的数，先记下来再保存 */
+    if (typeof scfSyncNoteAmountDraftUI === 'function') scfSyncNoteAmountDraftUI();
+    if (typeof scfSyncGuaranteeAmountDraftUI === 'function') scfSyncGuaranteeAmountDraftUI();
+    _scfUiDraftRemember = true;
+    _scfPersistAmountDraft();
+  } else {
+    _scfUiDraftRemember = false;
+    _scfClearSavedAmountDraft();
+  }
+  _scfUiApplyDraft();
+  _scfBump();
+  return { remember: !!_scfUiDraftRemember,
+    noteAmount: _scfUiDraft.noteAmount,
+    guaranteeAmount: _scfUiDraft.guaranteeAmount };
+}
+/* 草稿回到预设数且不勾：新开局时调，读档没记下草稿时也
+ * 走这里。界面上正摆着输入框就一并摆回预设数、对应预览
+ * 与没勾的勾选框；清掉已存草稿（新一局不继承上一局记
+ * 下的数），不动现金、不动已办的票据担保。 */
+function scfResetAmountDraftUI() {
+  _scfUiDraftRemember = false;
+  _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
+  _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+  _scfClearSavedAmountDraft();
+  _scfUiApplyDraft();
   return scfAmountDraftUI();
 }
 function _scfCash() { var st = _scfState(); return st && st.money ? _scfNum(st.money.cash) : null; }
@@ -275,16 +376,32 @@ function _scfHeal(s) {
   if (_scfNum(s.lastDay) == null) s.lastDay = _scfDay();
   if (_scfNum(s.lastTickDay) == null) s.lastTickDay = _scfDay();
   if (_scfNum(s.seq) == null) s.seq = 0;
+  _scfHealAmountDraft(s); /* v2.70 记下的草稿残缺就清掉按没勾 */
   return s;
 }
 function scfinanceRestore() {
-  /* 读档：金额草稿不进存档，回到预设数，上一局填的不串过来。
-   * 存档里没有这一域时也照样重置（仍不落键），免得集成那边
-   * 无条件调本函数时草稿还留着上一局的数。 */
+  /* 读档：勾了「记住我填的数」且存档里记下了草稿，就恢复
+   * 勾选与两个数（填错也原样恢复，预览继续明说问题）；
+   * 没勾/旧档没这一项/残缺的，回到预设数且不勾，上一局
+   * 填的不串过来。存档里没有这一域时也照样重置（仍不落
+   * 键），免得集成那边无条件调本函数时草稿还留着上一局
+   * 的数。 */
   var s = _scfPeek();
   if (!s) { scfResetAmountDraftUI(); return false; } /* 没这个键就不落键，开局样子照旧 */
-  _scfHeal(s); /* 先自愈再重置草稿，预览读到的都是摆正的数 */
-  scfResetAmountDraftUI();
+  _scfHeal(s); /* 先自愈，预览读到的都是摆正的数 */
+  var saved = s.amountDraft || null;
+  if (saved && saved.remember === true) {
+    _scfUiDraftRemember = true;
+    _scfUiDraft.noteAmount = saved.noteAmount;
+    _scfUiDraft.guaranteeAmount = saved.guaranteeAmount;
+    _scfUiApplyDraft();
+  } else {
+    /* 没记下草稿：只重置内存草稿与勾选，不动这本账本身 */
+    _scfUiDraftRemember = false;
+    _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
+    _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+    _scfUiApplyDraft();
+  }
   return true;
 }
 function _scfLog(s, day, text, amount) {
@@ -946,12 +1063,14 @@ function _scfUiSetInput(id, value) {
 }
 function scfNoteAmountUI(rawAmount) {
   _scfUiDraft.noteAmount = String(rawAmount == null ? '' : rawAmount);
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfNoteAmountPreview(rawAmount);
   _scfUiSetPreview('scfNotePreview', p.text);
   return p;
 }
 function scfGuaranteeAmountUI(rawAmount) {
   _scfUiDraft.guaranteeAmount = String(rawAmount == null ? '' : rawAmount);
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfGuaranteeAmountPreview(rawAmount);
   _scfUiSetPreview('scfGuaranteePreview', p.text);
   return p;
@@ -1212,9 +1331,11 @@ function scfinanceOverview() {
     guarantees: [], guaranteesActiveYuan: 0,
     guaranteeCapYuan: cash != null ? Math.floor(cash * SCF_PARAMS.guaranteeCapCashRatio) : null,
     /* v2.68 界面上正填的金额与预览（只读现算，不落键）；
-     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数 */
+     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数；
+     * v2.70 勾了「记住我填的数」才随账保存、刷新读档恢复 */
     noteAmountDraft: _scfUiDraft.noteAmount,
     guaranteeAmountDraft: _scfUiDraft.guaranteeAmount,
+    amountDraftRemember: !!_scfUiDraftRemember,
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
     guaranteeAmountPreview: scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount),
     trust: null,
@@ -1269,6 +1390,11 @@ function scfinanceHTML() {
   var h = '<div class="scfinance-card">';
   h += '<h3>票据、担保与员工持股信托</h3>';
   h += '<p>货款可以开票延期付，加盟店借钱可以替它担保收担保费，员工可以经信托持有公司份额。三件事都由你亲手开，不开就什么都不动。</p>';
+  h += '<p><label><input id="scfRememberAmountDraft" type="checkbox"' +
+    (ov.amountDraftRemember ? ' checked' : '') +
+    ' onchange="scfSetAmountDraftRememberUI(this.checked)">记住我填的数</label>' +
+    ' 勾上后，下次打开时票面金额和担保金额还是你填的这两个数；' +
+    '不勾就回到 ¥100,000 和 ¥200,000。取消勾选就忘掉记下的数。</p>';
 
   h += '<h4>供应商票据</h4>';
   h += '<p>向供应商开承兑票据，这笔货款就延期到票面日子再付（90 天或 180 天），到期整笔从账上兑付。开票后供应商那边关系热络些，采购价照旧。供应商等不及可以自己拿票去贴现提前拿钱，那是它和银行的事，不动公司的钱。到期现金不够，票据记逾期，罚息按票面万分之五按日计。</p>';
@@ -1377,12 +1503,14 @@ try {
     if (GAME.sel && !GAME.sel.scfinanceOverview) GAME.sel.scfinanceOverview = scfinanceOverview;
     if (GAME.sel && !GAME.sel.scfinanceAmountPreview) GAME.sel.scfinanceAmountPreview = scfAmountPreview;
     if (GAME.sel && !GAME.sel.scfinanceAmountDraft) GAME.sel.scfinanceAmountDraft = scfAmountDraftUI;
+    if (GAME.sel && !GAME.sel.scfinanceAmountDraftRemember) GAME.sel.scfinanceAmountDraftRemember = scfAmountDraftRememberUI;
     if (GAME.mut && !GAME.mut.scfinance) {
       GAME.mut.scfinance = { issueNote: scfIssueNote, signGuarantee: scfSignGuarantee,
         setupTrust: scfSetupTrust, trustDividend: scfTrustDividend,
         trustMemberLeave: scfTrustMemberLeave, tick: scfinanceV254Tick,
         amountPreview: scfAmountPreview, noteAmountPreview: scfNoteAmountPreview,
         guaranteeAmountPreview: scfGuaranteeAmountPreview,
+        setAmountDraftRemember: scfSetAmountDraftRememberUI,
         resetAmountDraft: scfResetAmountDraftUI };
     }
   }
@@ -1392,7 +1520,8 @@ try {
  * 1) build-twin.mjs 加区块 sandbox/scfinance.js，store.js 之后即可（全守卫）。
  *    全局名：SCF_PARAMS / scf* 函数（含金额预览 scfAmountPreview、
  *    界面联动 scfNoteAmountUI / scfGuaranteeAmountUI、草稿
- *    scfAmountDraftUI / scfResetAmountDraftUI 等）/
+ *    scfAmountDraftUI / scfResetAmountDraftUI、记住草稿
+ *    scfAmountDraftRememberUI / scfSetAmountDraftRememberUI 等）/
  *    scfinanceV254Tick / scfinanceRestore / scfinanceHTML /
  *    scfinanceOverview。
  * 2) 日界 tick：在日界推进处调 scfinanceV254Tick(day)（幂等；玩家
@@ -1401,11 +1530,15 @@ try {
  * 3) save.js 恢复段加一行（format 仍为 1）：
  *      if (g && g.scfinance) { try { GAME.state.scfinance = _saveClone(g.scfinance);
  *        if (typeof scfinanceRestore === 'function') scfinanceRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.scfinance 一个。金额草稿
- *    不进存档：scfinanceRestore 已把草稿回预设数；存档里没有
- *    scfinance 键的读档、以及同会话新开局，集成组另调一次
- *    scfResetAmountDraftUI()（或无条件调 scfinanceRestore()），
- *    上一局填的数才不串过来。
+ *    需持久化的状态键只有 GAME.state.scfinance 一个，save.js
+ *    无需改（整状态克隆、无白名单，amountDraft 随 scfinance
+ *    一起存）。v2.70 起玩家勾了「记住我填的数」草稿才进
+ *    scfinance.amountDraft，scfinanceRestore 恢复勾选与两个
+ *    数；没勾/旧档没这一项 scfinanceRestore 把草稿回预设数
+ *    且不勾。存档里没有 scfinance 键的读档、以及同会话新
+ *    开局，集成组另调一次 scfResetAmountDraftUI()（或无条
+ *    件调 scfinanceRestore()），上一局填的数才不串过来；
+ *    新开局调 reset 也会清掉已存草稿。
  * 4) 界面挂载：财务或总览拼 scfinanceHTML()；按钮 onclick 直调
  *    GAME.mut.scfinance.*（issueNote / signGuarantee / setupTrust /
  *    trustDividend / trustMemberLeave），宿主在调用后重渲染本卡片，
@@ -1415,7 +1548,11 @@ try {
  *    ¥100,000 票 / ¥200,000 担保；填错当场明说拒绝、零副作用，
  *    满大事线走确认重试、办成后确认留档。v2.69 起填的金额草稿
  *    在同一次游玩里跨页签保留（内存里，票据 / 担保各记各的，
- *    填错原样留着并明说问题），读档 / 新开局回预设数；满大事
+ *    填错原样留着并明说问题），读档 / 新开局回预设数。v2.70
+ *    起卡上多「记住我填的数」勾选（默认不勾、零变化；勾上
+ *    草稿随账保存、改数同步、刷新读档恢复，取消勾选清掉已
+ *    存草稿），overview 带 amountDraftRemember，mut 带
+ *    setAmountDraftRemember。满大事
  *    线退居二线被拦下时，确认文案带面额 / 担保额、敞口、到期
  *    日子 / 每季担保费与「或有承诺将来可能真出钱」。信托每月 ¥30,000 持
  *    2%、补记分红 ¥1,000,000 仍是按钮上的预设数。

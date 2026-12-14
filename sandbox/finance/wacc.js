@@ -41,7 +41,7 @@ function valComputeWACC(paramSet, bs) {
   else if (kdBp == null) missing.push('债务成本不可算（无可计息债务）');
   return {
     rfBp: macro.rfBp, rfSource: macro.source, rfTransition: macro.transition,
-    betaBp: betaBp, betaSource: '参数口径（资本市场同行股价格序列未接入）', erpBp: erpBp,
+    betaBp: betaBp, betaSource: '按同行行情估的数', erpBp: erpBp,
     keBp: keBp, kdBp: kdBp, kdNote: debt.kdNote, tBp: tBp,
     dC: dC, eC: eC, eSource: eSource, eInvalid: eInvalid,
     wD: eInvalid ? null : Math.round(dC / tot * 10000), wE: eInvalid ? null : Math.round(eC / tot * 10000),

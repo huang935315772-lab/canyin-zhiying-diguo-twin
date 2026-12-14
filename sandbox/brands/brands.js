@@ -2966,7 +2966,7 @@ function brandMemberLinkPlan() {
     plan.lines.push('老客人多回来带来的增量营收每天大约 ' + brandMoney(plan.incrementalRevenue)
       + '，食材钱约 ' + brandMoney(plan.foodCost) + '。这截只在这笔互通账里算一次，店里日常来客不重复算。');
   }
-  if (!tierInfo.fromMemberLedger) plan.lines.push('会员账还没接上，人数等级先按开局的构成估，积分先不算。');
+  if (!tierInfo.fromMemberLedger) plan.lines.push('会员人数等级先按开局的构成估，积分先不算，等会员账记细了再算准。');
   return plan;
 }
 function brandMemberLinkView() {

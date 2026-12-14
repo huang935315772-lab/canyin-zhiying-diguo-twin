@@ -168,7 +168,7 @@ describe('C2 WACC 与取数', () => {
     ev(g, 'GAME.state.bank = null');
     const m2 = ev(g, 'valMacroAdapter()');
     expect(m2.transition).toBe(true); expect(m2.rfBp).toBe(260);
-    expect(m2.source).toContain('过渡');
+    expect(m2.source).toContain('估'); /* v2.70 文案改游戏世界说法 */
   });
   test('T 读 SIM.calcTax 实际档：calcTax 返回 25% 时 WACC 的 T = 2500bp', () => {
     const g = fresh();

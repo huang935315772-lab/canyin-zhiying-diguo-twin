@@ -2716,7 +2716,7 @@ function strategyDeployExpand(opts) {
     return { ok: false, msg: '新开门店方向还能转 ' + fmt(available) + '，在' + city + '开一家要 ' + fmt(perStore) + '，不够立项；等下个月划拨到账再来。', reason: '可用额不够', available, perStore };
   }
   if (typeof createPlan !== 'function') {
-    return { ok: false, msg: '扩张立项还没接上，这笔钱先留在新开门店方向里，没有动。', reason: '立项未接', available };
+    return { ok: false, msg: '新开门店这笔钱先留在新开门店方向里，等你立项开店时再划过去，眼下没有动。', reason: '立项未接', available };
   }
   const plan = createPlan(city, count, opts.brandId || 'main');
   if (!plan) return { ok: false, msg: city + '这单扩张没能立项，组合的钱没动。', reason: '立项未成', available };
@@ -2818,7 +2818,7 @@ function strategyDeployKitchen(opts) {
       && typeof GAME.mut.kitchen.proposeExpansion === 'function')
     ? GAME.mut.kitchen.proposeExpansion
     : (typeof kitchenProposeExpansion === 'function' ? kitchenProposeExpansion : null);
-  if (!propose) return { ok: false, msg: '中央厨房扩产还没接上，这笔钱先留在中央厨房方向里，没有动。', reason: '扩产未接', available };
+  if (!propose) return { ok: false, msg: '中央厨房扩产这笔钱先留在中央厨房方向里，等你定下扩产时再划过去，眼下没有动。', reason: '扩产未接', available };
   let kitchens = [];
   try { kitchens = (GAME.state.kitchen && Array.isArray(GAME.state.kitchen.kitchens)) ? GAME.state.kitchen.kitchens : []; } catch (e) {}
   const kitchen = opts.kitchenId
@@ -3043,7 +3043,7 @@ function strategyExitAssess(storeId) {
     advice += '租约只剩约 ' + leaseDaysLeft + ' 天，等到期再走能省下违约金 ' + fmt(penalty) + '，不急就等一等。';
   }
   const lines = [
-    s.name + '（' + (s.city || '') + '）：月营收约 ' + fmt(monthlyRev) + '，月利润约 ' + fmt(monthlyProfit) + (losing ? '，在持续亏损' : '') + (revEstimated ? '（这家店没记细账，按全公司口径摊算）' : '') + '。',
+    s.name + '（' + (s.city || '') + '）：月营收约 ' + fmt(monthlyRev) + '，月利润约 ' + fmt(monthlyProfit) + (losing ? '，在持续亏损' : '') + (revEstimated ? '（这家店没记细账，先按全公司平均数估）' : '') + '。',
     '租约：月租 ' + fmt(rentMonthly) + (rentEstimated ? '（按面积估算）' : '') + (leaseDaysLeft == null ? '，到期日没记在册' : leaseDaysLeft < 0 ? '，已经到期约 ' + (-leaseDaysLeft) + ' 天' : '，还剩约 ' + leaseDaysLeft + ' 天') + '；提前解约违约金 ' + fmt(penalty) + '，押金不退。',
     '员工：编制 ' + staff + ' 人' + (staffEstimated ? '（按新店编制估算）' : '') + '，关店安置费 ' + fmt(severance) + '（约 ' + transferred + ' 人转其他店、' + (staff - transferred) + ' 人协商解除）；售店人随店走，留任安置 ' + fmt(sellStaffSettle) + '。',
     '关店：先付 ' + fmt(closeGross) + '，设备回收 ' + fmt(recovery) + '，净花 ' + fmt(closeNetCost) + '。',
@@ -3232,7 +3232,7 @@ function strategyExitCity(city, opts) {
     const msg = '整城撤出' + city + '不可逆：关 ' + assess.totals.storeCount + ' 家店，先付 ' + fmt(assess.totals.gross) + '、设备回收 ' + fmt(assess.totals.recovery) + '、净花 ' + fmt(assess.totals.netCost) + '，其余城市门店口碑会受点影响。想好了带 confirm:true 再执行。';
     return { ok: false, needConfirm: true, reason: msg, msg, assess };
   }
-  if (typeof exitCity !== 'function') return { ok: false, reason: '整城撤出的处置通道还没接上，先逐店关店或售店。', msg: '整城撤出通道未接上。', assess };
+  if (typeof exitCity !== 'function') return { ok: false, reason: '整城撤出眼下办不了，先逐店关店或售店，一家一家处置。', msg: '整城撤出眼下办不了。', assess };
   const r = exitCity(city);
   if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || '整城撤出没执行成。', msg: (r && r.reason) || '整城撤出没执行成。', assess, preview: r && r.preview };
   const v = _s248State();

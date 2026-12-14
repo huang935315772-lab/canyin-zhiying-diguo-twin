@@ -364,11 +364,10 @@ test('归档体积有界：挤出 76 轮累计数与逐轮日子都有界（v2.6
     'comparisonCounterfactualShortfallPctMax',
     'comparisonCounterfactualShortfallPctMin', 'completedCount',
     'count', 'coveredBoosts', 'firstStartDay', 'interruptedCount',
-    'lastEndDay', 'lastStartDay', 'olderFirstStartDay',
-    'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
+    'lastEndDay', 'lastStartDay', 'olderDetail', 'olderFirstStartDay', 'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
     'unfinishedCount']);
   expect(arc.coveredBoosts).toHaveLength(0);
-  expect(JSON.stringify(arc).length).toBeLessThan(1400); // v2.69 逐轮日子上限 48 轮
+  expect(JSON.stringify(arc).length).toBeLessThan(3000) /* v2.70 总区间明细 */; // v2.69 逐轮日子上限 48 轮
   const view = review(g).episodeArchive;
   expect(view.comparison).toMatchObject({ count: 76,
     actualShortfallPct: 0, counterfactualShortfallPct: 2.5,

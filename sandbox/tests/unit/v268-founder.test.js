@@ -93,7 +93,7 @@ test('默认开局零变化：亲政留档关着，亲政大事不记，导出�
   const html = ev(g, 'fdr2SuccessionHTML()');
   expect(html).toContain('亲政留档关着');
   expect(html).toContain('data-fdr-act="succ-major-reign-record-on"');
-  expect(html).not.toContain('succ-major-export');
+  expect(html).toContain('succ-major-export') /* v2.70 空档也摆入口 */;
   expect(html).not.toMatch(ARCH);
   expect(cash(g)).toBe(1000000);
 });

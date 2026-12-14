@@ -659,6 +659,7 @@ function renderMod(el, d, mod) {
     _gvBind('[data-gv-fix]', b => GAME.mut.governance.fixFinding(b.dataset.gvFix));
     _gvBind('[data-gv-arrears]', () => GAME.mut.governance.payArrears());
     _gvBind('[data-gv-propose]', () => { const k = el.querySelector('#gvKind'), t = el.querySelector('#gvTitle'), am = el.querySelector('#gvAmount'); return GAME.mut.governance.propose(k && k.value, t && t.value, +(am && am.value)); });
+    _gvBind('[data-gv-majorline]', () => { const m = el.querySelector('#gvMajorLine'); return GAME.mut.governance.proposeMajorLine(+(m && m.value)); });
     // v2.50 公司做的好事（csr.js）
     if (typeof csrHTML === 'function') { try { el.innerHTML += csrHTML(); } catch (e) {} }
     const _csrMsg = r => { const m = el.querySelector('#csrMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };

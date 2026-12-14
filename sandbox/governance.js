@@ -10,7 +10,9 @@
  *     须先表决通过才可执行：集成方执行前调 governanceMajorGate(kind,
  *     amount) 只读核对、执行时调 gvConsumeMajor(kind, amount) 销掉
  *     这份通过记录（一事一议，用过作废，90 天内有效）。没立董事会时
- *     gate 一律放行，开局与旧玩法零变化。
+ *     gate 一律放行，开局与旧玩法零变化。大事金额线（现行
+ *     ¥500,000）立了董事会后可提议调整（¥100,000–¥2,000,000），
+ *     同样上会表决、通过当场生效并留档，没立董事会改不了。
  *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
  *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
  *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
@@ -49,13 +51,26 @@ var GV_PARAMS = {
   supCheckEveryDays: 90,      /* 每季度查一次 */
   payEveryDays: 30            /* 独董年薪、监事运营费按月摊扣 */
 };
-/* v2.69 重大事项金额线单一事实源：线只在上面
- * GV_PARAMS.majorInvestYuan 定一处，董事会判定、界面
- * 文案与创始人大事清单/自检都读这里；日后改线只改
- * 那一个数，各处跟着走。读到的数写坏了（不是正数）
- * 就回退到现行线，不崩、不误判。 */
+/* v2.69 重大事项金额线单一事实源，v2.70 起可由董事会
+ * 决议调整：没改过线时读上面 GV_PARAMS.majorInvestYuan
+ * 的现行线（¥500,000，开局零变化）；董事会表决通过改
+ * 线后，新线存进本域状态 majorLineYuan，董事会判定、
+ * 界面文案与创始人大事清单/判定/自检都读这一支，各处
+ * 自动跟新线。改线只许在 ¥100,000–¥2,000,000 之间提
+ * 议（下限防日常投入件件等开会、上限防大事绕过董事
+ * 会），区间外与写坏的数一律不认、回退现行线，不崩、
+ * 不误判。 */
 var GV_MAJOR_LINE_FALLBACK_YUAN = 500000;
+var GV_MAJOR_LINE_MIN_YUAN = 100000;
+var GV_MAJOR_LINE_MAX_YUAN = 2000000;
+function _gvMajorLineValid(v) {
+  return (typeof v === 'number' && isFinite(v) && Math.round(v) === v &&
+    v >= GV_MAJOR_LINE_MIN_YUAN && v <= GV_MAJOR_LINE_MAX_YUAN) ? v : null;
+}
 function governanceMajorLineYuan() {
+  var g = _gvPeek();
+  var saved = g ? _gvMajorLineValid(g.majorLineYuan) : null;
+  if (saved != null) return saved;
   var v = GV_PARAMS.majorInvestYuan;
   return (typeof v === 'number' && isFinite(v) && v > 0)
     ? Math.round(v) : GV_MAJOR_LINE_FALLBACK_YUAN;
@@ -72,6 +87,7 @@ var GV_KINDS = {
   acquire:  { label: '收购',     hist: '收购', alwaysMajor: true },
   dividend: { label: '分红',     hist: '分红', alwaysMajor: true },
   equity:   { label: '股权变动', hist: '股权', alwaysMajor: true },
+  majorline: { label: '调整大事金额线', hist: '组织', alwaysMajor: true },
   other:    { label: '其他事项', hist: '其他', alwaysMajor: false }
 };
 var GV_SEAT_LABEL = { founder: '创始人', investor: '投资人代表', independent: '独立董事', employee: '员工代表' };
@@ -269,6 +285,7 @@ function gvPropose(kind, title, amount) {
   var b = _gvBoard();
   if (!b) return { ok: false, reason: '先立董事会，议案才有地方上会。' };
   if (!GV_KINDS[kind]) return { ok: false, reason: '议案种类不对：大额投资、收购、分红、股权变动或其他事项。' };
+  if (kind === 'majorline') return { ok: false, reason: '调整大事金额线单独提议：说清想把线调到多少，董事会表决通过才算数。' };
   title = String(title == null ? '' : title).trim();
   if (!title) return { ok: false, reason: '议案得有个说法，写清要办什么事。' };
   amount = Math.round(_gvNum(amount) || 0);
@@ -284,6 +301,46 @@ function gvPropose(kind, title, amount) {
   _gvBump();
   return { ok: true, proposal: p };
 }
+/* 提议调整大事金额线：没立董事会不可改；新线只许在
+ * ¥100,000–¥2,000,000 之间、须是整元、不能与现行线
+ * 相同，桌上已有一项待表决的改线议案时先等它表决。
+ * 不合规矩一律拒绝、零副作用（不落键、不扣钱、线不
+ * 动）。提议本身不改线——开董事会表决通过才生效，
+ * 没通过线照旧。 */
+function gvProposeMajorLine(newLineYuan) {
+  if (!_gvBoard()) {
+    return { ok: false, reason: '还没有董事会，大事金额线改不了：先立董事会，线调到多少由董事会表决说了算，眼下仍是满 ' +
+      _gvMoney(governanceMajorLineYuan()) + ' 算大事。' };
+  }
+  var valid = _gvMajorLineValid(newLineYuan);
+  if (valid == null) {
+    return { ok: false, reason: '这条线调不到这个数：大事金额线只许在 ' + _gvMoney(GV_MAJOR_LINE_MIN_YUAN) +
+      ' 到 ' + _gvMoney(GV_MAJOR_LINE_MAX_YUAN) + ' 之间、填整元。线太低日常投入件件等开会，线太高大事就绕过董事会了。' };
+  }
+  var oldLine = governanceMajorLineYuan();
+  if (valid === oldLine) {
+    return { ok: false, reason: '大事金额线本来就是满 ' + _gvMoney(oldLine) + ' 算大事，不用再提议。' };
+  }
+  var g0 = _gvPeek();
+  var pending = (g0 && Array.isArray(g0.proposals) ? g0.proposals : []).filter(function (p) {
+    return p && p.kind === 'majorline' && p.status === 'pending';
+  })[0] || null;
+  if (pending) {
+    return { ok: false, reason: '桌上已经有一项「' + pending.title + '」等着表决，先开会把它定下来，再提新的。' };
+  }
+  var g = _gvEnsure();
+  g.seq += 1;
+  var p = { id: 'gvp-' + g.seq, kind: 'majorline',
+    title: '把大事金额线从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(valid),
+    amount: valid, oldLineYuan: oldLine, newLineYuan: valid,
+    major: true, status: 'pending', proposedDay: _gvToday(),
+    decidedDay: null, votes: [], approve: 0, oppose: 0, validUntilDay: null, consumedDay: null };
+  g.proposals.push(p);
+  _gvLog(g, '议案上了桌：「' + p.title + '」，等下次董事会表决；表决通过前，仍是满 ' +
+    _gvMoney(oldLine) + ' 算大事。');
+  _gvBump();
+  return { ok: true, proposal: p, oldLineYuan: oldLine, newLineYuan: valid };
+}
 /* 每席立场（确定性，看账面说话）：
  * 创始人是提议人，赞成；投资人看这笔钱占现金多少、分红是否伤筋动骨；
  * 独立董事更严，还看有没有欠费与未整改的问题；员工代表怕现金被抽干
@@ -294,6 +351,32 @@ function _gvVote(seat, p, ctx) {
   var ratio = (cash != null && cash > 0) ? amount / cash : (amount > 0 ? 99 : 0);
   var pctTxt = cash != null && cash > 0 ? '约占账上现金的 ' + Math.round(ratio * 100) + '%' : '账上现金暂无';
   if (seat.type === 'founder') return { vote: 'approve', why: '提议人，赞成推进。' };
+  if (p.kind === 'majorline') {
+    /* 改线看的是新线高低，不是花多少钱：线抬太高大事绕过
+     * 董事会，投资人与独立董事不答应（公司大了、账上钱
+     * 多了，投资人能接受的线跟着抬；独立董事只认一步步
+     * 抬、一回至多抬到现行线两倍，¥1,000,000 以内不拦）；
+     * 线压太低日常投入件件等开会，员工代表不答应；账还
+     * 没理清时独立董事先不松口。 */
+    var newLine = _gvMajorLineValid(p.newLineYuan) || amount;
+    var oldLine = ctx.majorLineYuan || governanceMajorLineYuan();
+    if (seat.type === 'investor') {
+      var invCap = Math.max(1000000, (cash != null && cash > 0) ? cash * 0.5 : 0);
+      return newLine <= invCap
+        ? { vote: 'approve', why: '满 ' + _gvMoney(newLine) + ' 算大事，该上会的大事还上得了会，赞成。' }
+        : { vote: 'oppose', why: '线抬到 ' + _gvMoney(newLine) + '，太多大事绕过董事会就办了，反对。' };
+    }
+    if (seat.type === 'independent') {
+      if (ctx.arrears > 0) return { vote: 'oppose', why: '公司还欠着 ' + _gvMoney(ctx.arrears) + ' 没付，账没理清先别松这条线，反对。' };
+      if (ctx.openFindings > 0) return { vote: 'oppose', why: '监事会查出的问题还没整改完，先整改再谈松线，反对。' };
+      return newLine <= Math.max(1000000, oldLine * 2)
+        ? { vote: 'approve', why: '从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(newLine) + '，步子稳妥，赞成。' }
+        : { vote: 'oppose', why: '一回从 ' + _gvMoney(oldLine) + ' 抬到 ' + _gvMoney(newLine) + ' 太猛，先小步调、过阵子再议，反对。' };
+    }
+    return newLine >= 200000
+      ? { vote: 'approve', why: '满 ' + _gvMoney(newLine) + ' 算大事，门店日常投入不用件件等开会，赞成。' }
+      : { vote: 'oppose', why: '线压到 ' + _gvMoney(newLine) + '，门店日常投入件件要等开会，周转等不起，反对。' };
+  }
   if (seat.type === 'investor') {
     if (p.kind === 'dividend') {
       return ratio <= 0.5
@@ -336,11 +419,18 @@ function _gvRecordDecision(p, passed) {
   var g = _gvEnsure();
   var def = GV_KINDS[p.kind] || GV_KINDS.other;
   var title = '董事会表决「' + p.title + '」' + (passed ? '通过' : '未通过') + '（' + p.id + '）';
-  var detail = def.label + (p.amount ? ' ' + _gvMoney(p.amount) : '') + '，赞成 ' + p.approve +
-    ' 票、反对 ' + p.oppose + ' 票。' +
-    (passed ? '通过后 ' + GV_PARAMS.approvalValidDays + ' 天内可执行。' : '这件事先放下，条件变了再上会。');
-  g.decisions.push({ day: _gvToday(), proposalId: p.id, kind: p.kind, title: title,
-    detail: detail, amount: p.amount, passed: passed });
+  var detail = p.kind === 'majorline'
+    ? '大事金额线从 ' + _gvMoney(p.oldLineYuan) + ' 调到 ' + _gvMoney(p.newLineYuan) +
+      '，赞成 ' + p.approve + ' 票、反对 ' + p.oppose + ' 票。' +
+      (passed ? '从今往后投资满 ' + _gvMoney(p.newLineYuan) + ' 就要上董事会表决。'
+        : '没通过，金额线还是满 ' + _gvMoney(p.oldLineYuan) + ' 算大事。')
+    : def.label + (p.amount ? ' ' + _gvMoney(p.amount) : '') + '，赞成 ' + p.approve +
+      ' 票、反对 ' + p.oppose + ' 票。' +
+      (passed ? '通过后 ' + GV_PARAMS.approvalValidDays + ' 天内可执行。' : '这件事先放下，条件变了再上会。');
+  var rec = { day: _gvToday(), proposalId: p.id, kind: p.kind, title: title,
+    detail: detail, amount: p.amount, passed: passed };
+  if (p.kind === 'majorline') { rec.oldLineYuan = p.oldLineYuan; rec.newLineYuan = p.newLineYuan; }
+  g.decisions.push(rec);
   if (g.decisions.length > 100) g.decisions.splice(0, g.decisions.length - 100);
   try {
     if (typeof histRecord === 'function') histRecord(def.hist, title, detail, p.amount || null);
@@ -365,11 +455,19 @@ function gvHoldBoardMeeting() {
     return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
   }
   var g = _gvEnsure();
-  var ctx = { cash: _gvCash(), arrears: Math.round(g.arrears || 0), openFindings: _gvOpenFindings().length };
+  var ctx = { cash: _gvCash(), arrears: Math.round(g.arrears || 0), openFindings: _gvOpenFindings().length,
+    majorLineYuan: governanceMajorLineYuan() };
   var voters = g.board.seats.filter(function (s) { return s && !s.vacant; });
   var decided = [];
   g.proposals.forEach(function (p) {
     if (!p || p.status !== 'pending') return;
+    if (p.kind === 'majorline') {
+      /* 留痕记表决当天的现行线；新线写坏了的议案不表决、
+       * 原样留桌上（读档自愈本会清掉，这里再守一道） */
+      if (_gvMajorLineValid(p.newLineYuan) == null) return;
+      p.oldLineYuan = governanceMajorLineYuan();
+      ctx.majorLineYuan = p.oldLineYuan;
+    }
     p.votes = voters.map(function (seat) {
       var v = _gvVote(seat, p, ctx);
       return { seatId: seat.id, seatType: seat.type, name: seat.name, vote: v.vote, why: v.why };
@@ -379,9 +477,27 @@ function gvHoldBoardMeeting() {
     var passed = p.approve > p.oppose;
     p.status = passed ? 'approved' : 'rejected';
     p.decidedDay = day;
-    p.validUntilDay = passed ? day + GV_PARAMS.approvalValidDays : null;
+    p.validUntilDay = (passed && p.kind !== 'majorline') ? day + GV_PARAMS.approvalValidDays : null;
+    if (p.kind === 'majorline') {
+      /* 改线在表决通过当场生效，不留待执行记录；通过与
+       * 没通过都留档（旧线/新线/日子/票数），没通过线不
+       * 动。生效后各处读 governanceMajorLineYuan() 自动
+       * 跟新线。 */
+      if (passed) { g.majorLineYuan = p.newLineYuan; p.consumedDay = day; }
+      if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
+      g.majorLineHist.push({ day: day, proposalId: p.id, oldLineYuan: p.oldLineYuan,
+        newLineYuan: p.newLineYuan, passed: passed, approve: p.approve, oppose: p.oppose });
+      if (g.majorLineHist.length > 40) g.majorLineHist.splice(0, g.majorLineHist.length - 40);
+    }
     decided.push(p);
     _gvRecordDecision(p, passed);
+    if (p.kind === 'majorline') {
+      _gvLog(g, passed
+        ? '大事金额线调好了：从满 ' + _gvMoney(p.oldLineYuan) + ' 算大事，改成满 ' +
+          _gvMoney(p.newLineYuan) + ' 算大事（赞成 ' + p.approve + '、反对 ' + p.oppose + '）。'
+        : '调整大事金额线的议案没通过（赞成 ' + p.approve + '、反对 ' + p.oppose +
+          '），仍是满 ' + _gvMoney(p.oldLineYuan) + ' 算大事。');
+    }
   });
   g.board.lastMeetingDay = day;
   g.board.meetingsHeld = (g.board.meetingsHeld || 0) + 1;
@@ -407,6 +523,8 @@ function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
   var def = GV_KINDS[kind];
   if (!def) return { allowed: false, required: true, reason: '事项种类不对，先说清是大额投资、收购、分红还是股权变动。' };
+  if (kind === 'majorline') return { allowed: false, required: true,
+    reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
   if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
   var day = _gvToday();
@@ -634,6 +752,13 @@ function gvOverview() {
   return {
     started: !!g,
     equity: eq,
+    majorLineYuan: governanceMajorLineYuan(),
+    majorLine: { yuan: governanceMajorLineYuan(),
+      minYuan: GV_MAJOR_LINE_MIN_YUAN, maxYuan: GV_MAJOR_LINE_MAX_YUAN,
+      canPropose: !!b,
+      pending: proposals.filter(function (p) {
+        return p && p.kind === 'majorline' && p.status === 'pending'; })[0] || null,
+      hist: (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist.slice(-6).reverse() : [] },
     board: b ? { establishedDay: b.establishedDay, termEndDay: b.termEndDay,
       termExpired: day >= b.termEndDay, termDaysLeft: Math.max(0, b.termEndDay - day),
       nextMeetingDay: b.nextMeetingDay, meetingOverdue: day > b.nextMeetingDay,
@@ -757,12 +882,35 @@ function governanceRestore() {
     if (!Array.isArray(s.reports)) s.reports = [];
     s.reports = s.reports.filter(function (r) { return r && typeof r === 'object' && r.text; }).slice(-40);
   }
+  /* 改过的金额线随本域保存：合法的原样保留，写坏或越
+   * 出可调区间的清掉、回退现行线；改线留档同样自愈。 */
+  if (_gvMajorLineValid(g.majorLineYuan) == null) delete g.majorLineYuan;
+  if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
+  g.majorLineHist = g.majorLineHist.filter(function (r) {
+    return r && typeof r === 'object' && _gvNum(r.day) != null &&
+      _gvMajorLineValid(r.newLineYuan) != null &&
+      (typeof r.oldLineYuan === 'number' && isFinite(r.oldLineYuan) && r.oldLineYuan > 0);
+  }).map(function (r) {
+    r.oldLineYuan = Math.round(r.oldLineYuan);
+    r.passed = !!r.passed;
+    if (_gvNum(r.approve) == null) r.approve = 0;
+    if (_gvNum(r.oppose) == null) r.oppose = 0;
+    return r;
+  }).slice(-40);
   if (!Array.isArray(g.proposals)) g.proposals = [];
   g.proposals = g.proposals.filter(function (p) {
     return p && typeof p === 'object' && p.id && GV_KINDS[p.kind] && p.title &&
-      ['pending', 'approved', 'rejected'].indexOf(p.status) >= 0;
+      ['pending', 'approved', 'rejected'].indexOf(p.status) >= 0 &&
+      (p.kind !== 'majorline' || _gvMajorLineValid(p.newLineYuan) != null);
   }).map(function (p) {
     p.amount = Math.max(0, Math.round(_gvNum(p.amount) || 0));
+    if (p.kind === 'majorline') {
+      p.amount = p.newLineYuan;
+      if (!(typeof p.oldLineYuan === 'number' && isFinite(p.oldLineYuan) && p.oldLineYuan > 0)) {
+        p.oldLineYuan = governanceMajorLineYuan();
+      }
+      p.oldLineYuan = Math.round(p.oldLineYuan);
+    }
     p.major = gvIsMajor(p.kind, p.amount);
     if (!Array.isArray(p.votes)) p.votes = [];
     if (_gvNum(p.approve) == null) p.approve = 0;
@@ -788,6 +936,7 @@ function governanceHTML() {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
       '眼下公司的大事都由你一个人拍板。立起董事会，创始人、投资人代表、员工代表坐到一张桌上，' +
       '再请独立董事把关；往后大额投资、收购、分红、股权变动都要先上会表决，通过了才能办。' +
+      '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，这条线也得等董事会立起来、表决通过才能调。' +
       '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
       '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
@@ -832,7 +981,7 @@ function governanceHTML() {
     h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">上会议案</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
       '<select id="gvKind" style="min-height:44px">' +
-      Object.keys(GV_KINDS).map(function (k) {
+      Object.keys(GV_KINDS).filter(function (k) { return k !== 'majorline'; }).map(function (k) {
         return '<option value="' + k + '">' + GV_KINDS[k].label + '</option>';
       }).join('') + '</select>' +
       '<input id="gvTitle" placeholder="要办什么事，如：收购邻街一家粉面馆" style="min-height:44px;flex:1;min-width:180px">' +
@@ -842,6 +991,25 @@ function governanceHTML() {
       '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
       _gvMoney(governanceMajorLineYuan()) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
+    /* 大事金额线：现行线摆明，提议调整走同样的上会表决 */
+    h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">大事金额线</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
+      '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，要先上董事会表决。公司大了想把线抬高、' +
+      '或想把关更严把线压低，都可以提议调整（只许在 ' + _gvMoney(ov.majorLine.minYuan) + ' 到 ' +
+      _gvMoney(ov.majorLine.maxYuan) + ' 之间），开会表决通过才生效，没通过照旧。</div>' +
+      (ov.majorLine.pending
+        ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+          '「' + _gvEsc(ov.majorLine.pending.title) + '」已经放上桌了，等开会表决。</div>'
+        : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+          '<input id="gvMajorLine" type="number" min="' + ov.majorLine.minYuan + '" max="' +
+          ov.majorLine.maxYuan + '" step="10000" value="' + ov.majorLineYuan +
+          '" style="min-height:44px;width:150px">' +
+          '<button class="actBtn" style="min-height:44px" data-gv-majorline="1">提议调整金额线</button></div>') +
+      ov.majorLine.hist.map(function (r) {
+        return '<div class="kvR"><span>第 ' + r.day + ' 天表决：金额线 ' + _gvMoney(r.oldLineYuan) +
+          ' → ' + _gvMoney(r.newLineYuan) + '，' + (r.passed ? '通过，已生效' : '未通过，线没动') +
+          '（赞成 ' + r.approve + '、反对 ' + r.oppose + '）</span></div>';
+      }).join('');
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
@@ -945,7 +1113,8 @@ try {
     if (GAME.mut && !GAME.mut.governance) {
       GAME.mut.governance = { establishBoard: gvEstablishBoard,
         appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
-        reelectBoard: gvReelectBoard, propose: gvPropose, holdMeeting: gvHoldBoardMeeting,
+        reelectBoard: gvReelectBoard, propose: gvPropose, proposeMajorLine: gvProposeMajorLine,
+        holdMeeting: gvHoldBoardMeeting,
         consumeMajor: gvConsumeMajor, establishSupervisory: gvEstablishSupervisory,
         runCheck: gvRunSupervisoryCheck, fixFinding: gvFixFinding, payArrears: gvPayArrears };
     }
@@ -973,11 +1142,14 @@ try {
  *        if (typeof governanceRestore === 'function') governanceRestore(); } catch (e) {} }
  *    需持久化的状态键只有 GAME.state.governance 一个（board /
  *    supervisory / proposals / meetings / decisions / arrears /
- *    lastDay / seq / log 全在里面）。
+ *    lastDay / seq / log 全在里面；表决改过的大事金额线
+ *    majorLineYuan 与改线留档 majorLineHist 也在里面，
+ *    governanceRestore 自愈，旧档没这两个字段照常读）。
  * 5) 界面挂载：CEO 办公室工作台拼 governanceHTML()；宿主给
  *    [data-gv-board] / [data-gv-appoint="候选人id"] /
  *    [data-gv-remove="席位id"] / [data-gv-reelect] / [data-gv-propose]
- *    （读 #gvKind / #gvTitle / #gvAmount）/ [data-gv-meeting] /
+ *    （读 #gvKind / #gvTitle / #gvAmount）/ [data-gv-majorline]
+ *    （读 #gvMajorLine 的数，调 proposeMajorLine）/ [data-gv-meeting] /
  *    [data-gv-sup] / [data-gv-check] / [data-gv-fix="问题id"] /
  *    [data-gv-arrears] 接点击，分别调 GAME.mut.governance.* 对应
  *    方法，之后重渲染本卡片，失败时把 reason 写进 #gvMsg。 */

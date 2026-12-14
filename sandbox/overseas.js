@@ -197,6 +197,20 @@
  *     仍标暂无；接着折进新轮次时，逐轮日子先长到 48
  *     轮才再往总区间里折。没挤出过的店照旧不落归档
  *     键、零变化。
+ * 21) 海外归档总区间明细（v2.70）：更早折进总区间的
+ *     那一段不再只念轮数与合起来的起止日子——这一段一
+ *     共花了多少、完全恢复一共提前了多少天、走完/作罢/
+ *     没走完各几轮、来客对照汇总（几轮记下了、恢复与不
+ *     做活动各合起来多少天、平均约少几成与各轮最低最
+ *     高、少丢了多少天的平常来客）都在店卡归档折叠区
+ *     明示。逐轮日子条目顺带记下这一轮的花费、提前与
+ *     对照，折进总区间时累进 olderDetail，体积仍有界
+ *     （逐轮至多 48 条、总区间只多一本小累计）。旧档早
+ *     先已折进总区间、当时没记下这一段花费的标暂无，
+ *     不拿收进累计的全部轮次总数往回推；那段话里另把
+ *     全部归档轮次的总花费、总提前与来客对照汇总明示
+ *     清楚，两笔数不混。没挤出过的店照旧不落归档键、
+ *     零变化。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -353,7 +367,7 @@ var OVERSEAS_DEBT_PARAMS = {
   }
 };
 
-/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子，v2.69 逐轮日子扩到 48 轮） ----
+/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子，v2.69 逐轮日子扩到 48 轮，v2.70 总区间明细） ----
  * 小账与来历都只留最近若干轮/笔，被挤出去的不再整段
  * 丢掉：折进归档累计里（几轮、总花费、总提前天数、
  * 走完/作罢各几轮；来历几笔、净涨跌、最高最低到过
@@ -381,15 +395,45 @@ var OVERSEAS_DEBT_PARAMS = {
  * 束）。旧档归档没有 ranges 就是当时没记下结束日子：
  * 归档总轮数减去记下日子的轮数，差的那几轮标暂无，
  * 不反推；旧档早先已折进总区间的轮次也不展开，接着
- * 折新轮次时逐轮日子先长到 48 轮才再往总区间折。 */
+ * 折新轮次时逐轮日子先长到 48 轮才再往总区间折。
+ * 总区间明细（v2.70）：逐轮条目在起止后顺带记这一轮
+ * 的花费、提前天数与来客对照（[开始, 结束, 状态码,
+ * 花费, 提前, 对照恢复天数, 对照原定天数, 少丢百分之
+ * 一天, 原定少丢百分之一天, 约少成数×10, 原定约少成
+ * 数×10]，没对照时恢复天数记 -1），折进总区间时累进
+ * olderDetail（这一段总花费、总提前、走完/作罢/没走
+ * 完各几轮、对照汇总，口径同上按天加权）。旧条目只
+ * 有起止三格、或旧档总区间里已有轮次却没有
+ * olderDetail，就是当时没记下这一段的花费：known 记
+ * 假、明细标暂无，不拿全部归档总数往回推；往后新折
+ * 进来的轮次照常累加，但整段仍标暂无，免得拿半截数
+ * 冒充整段。体积有界：逐轮至多 48 条、总区间一本小
+ * 累计。 */
 function _ovEpisodeArchiveRangeCap() {
   var cap = OVERSEAS_DEBT_PARAMS.reputationArchiveRangeCap;
   return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 48;
 }
-/* 逐轮起止超了上限，最旧的折进总区间：只留几轮、最早
- * 哪天开始、最晚哪天结束，体积有界。 */
+function _ovOlderDetailBlank(known) {
+  return { known: !!known, totalCny: 0, advancedDays: 0,
+    completedCount: 0, interruptedCount: 0, unfinishedCount: 0,
+    comparisonCount: 0, comparisonActualDays: 0,
+    comparisonCounterfactualDays: 0,
+    comparisonActualGuestDaysLostX100: 0,
+    comparisonCounterfactualGuestDaysLostX100: 0,
+    comparisonActualShortfallPctMin: null,
+    comparisonActualShortfallPctMax: null,
+    comparisonCounterfactualShortfallPctMin: null,
+    comparisonCounterfactualShortfallPctMax: null };
+}
+/* 逐轮起止超了上限，最旧的折进总区间：留几轮、最早哪
+ * 天开始、最晚哪天结束，并把这一轮的花费、提前与对照
+ * 累进总区间明细（v2.70）；旧条目没记下花费的，整段
+ * 明细改记没记下，标暂无不反推。体积有界。 */
 function _ovEpisodeArchiveRollRanges(out) {
   var cap = _ovEpisodeArchiveRangeCap();
+  if (!out.olderDetail || typeof out.olderDetail !== 'object') {
+    out.olderDetail = _ovOlderDetailBlank(out.olderRangeCount === 0);
+  }
   while (out.ranges.length > cap) {
     var r = out.ranges.shift();
     out.olderRangeCount += 1;
@@ -399,6 +443,40 @@ function _ovEpisodeArchiveRollRanges(out) {
     if (r[2] !== 2 && (out.olderLastEndDay == null ||
         r[1] > out.olderLastEndDay)) {
       out.olderLastEndDay = r[1];
+    }
+    var d = out.olderDetail;
+    if (r[2] === 1) d.interruptedCount += 1;
+    else if (r[2] === 2) d.unfinishedCount += 1;
+    else d.completedCount += 1;
+    if (r.length >= 11) {
+      d.totalCny += r[3];
+      d.advancedDays += r[4];
+      if (r[5] >= 0) {
+        d.comparisonCount += 1;
+        d.comparisonActualDays += r[5];
+        d.comparisonCounterfactualDays += r[6];
+        d.comparisonActualGuestDaysLostX100 += r[7];
+        d.comparisonCounterfactualGuestDaysLostX100 += r[8];
+        var aPct = r[9] / 10, cPct = r[10] / 10;
+        if (d.comparisonActualShortfallPctMin == null ||
+            aPct < d.comparisonActualShortfallPctMin) {
+          d.comparisonActualShortfallPctMin = aPct;
+        }
+        if (d.comparisonActualShortfallPctMax == null ||
+            aPct > d.comparisonActualShortfallPctMax) {
+          d.comparisonActualShortfallPctMax = aPct;
+        }
+        if (d.comparisonCounterfactualShortfallPctMin == null ||
+            cPct < d.comparisonCounterfactualShortfallPctMin) {
+          d.comparisonCounterfactualShortfallPctMin = cPct;
+        }
+        if (d.comparisonCounterfactualShortfallPctMax == null ||
+            cPct > d.comparisonCounterfactualShortfallPctMax) {
+          d.comparisonCounterfactualShortfallPctMax = cPct;
+        }
+      }
+    } else {
+      d.known = false; /* 这一轮当时没记下花费，整段标暂无 */
     }
   }
   return out;
@@ -416,6 +494,10 @@ function _ovEpisodeArchiveNorm(raw) {
     lastEndDay: null, ranges: [],
     olderRangeCount: 0, olderFirstStartDay: null,
     olderLastEndDay: null,
+    /* 总区间明细（v2.70）：更早那一段的总花费、总提前、
+     * 走完/作罢/没走完与对照汇总。旧档总区间里已有轮次
+     * 却没这一项就是当时没记下，known 记假、标暂无。 */
+    olderDetail: _ovOlderDetailBlank(true),
     /* 来客对照汇总（v2.67）：有对照几轮、恢复/原定各一共
      * 多少天、来客少丢多少（百分之一天）、各轮约少几成
      * 的最低最高。旧档没这几项就是当时没记下，留零/暂无。 */
@@ -507,14 +589,114 @@ function _ovEpisodeArchiveNorm(raw) {
     out.olderFirstStartDay = null;
     out.olderLastEndDay = null;
   }
+  /* 总区间明细自愈（v2.70）：总区间还没有轮次时明细是
+   * 空的、记下为真，往后折进来照常累；已有轮次却没这
+   * 一项（旧档）或数对不平，就是当时没记下这一段的花
+   * 费，known 记假、标暂无，不拿全部总数往回推。 */
+  var _rawOlder = (raw.olderDetail &&
+    typeof raw.olderDetail === 'object' &&
+    !Array.isArray(raw.olderDetail)) ? raw.olderDetail : null;
+  if (!out.olderRangeCount) {
+    out.olderDetail = _ovOlderDetailBlank(true);
+  } else if (!_rawOlder) {
+    out.olderDetail = _ovOlderDetailBlank(false);
+  } else {
+    var _od = _ovOlderDetailBlank(_rawOlder.known === true);
+    _od.totalCny = _ovArchiveNum(_rawOlder.totalCny);
+    _od.advancedDays = _ovArchiveNum(_rawOlder.advancedDays);
+    _od.completedCount = _ovArchiveNum(_rawOlder.completedCount);
+    _od.interruptedCount = _ovArchiveNum(_rawOlder.interruptedCount);
+    _od.unfinishedCount = _ovArchiveNum(_rawOlder.unfinishedCount);
+    _od.comparisonCount = Math.min(_od.completedCount,
+      _ovArchiveNum(_rawOlder.comparisonCount));
+    _od.comparisonActualDays =
+      _ovArchiveNum(_rawOlder.comparisonActualDays);
+    _od.comparisonCounterfactualDays =
+      _ovArchiveNum(_rawOlder.comparisonCounterfactualDays);
+    _od.comparisonActualGuestDaysLostX100 = Math.min(
+      _od.comparisonActualDays * 100,
+      _ovArchiveNum(_rawOlder.comparisonActualGuestDaysLostX100));
+    _od.comparisonCounterfactualGuestDaysLostX100 = Math.min(
+      _od.comparisonCounterfactualDays * 100,
+      _ovArchiveNum(
+        _rawOlder.comparisonCounterfactualGuestDaysLostX100));
+    _od.comparisonActualShortfallPctMin =
+      _pctOrNull(_rawOlder.comparisonActualShortfallPctMin);
+    _od.comparisonActualShortfallPctMax =
+      _pctOrNull(_rawOlder.comparisonActualShortfallPctMax);
+    _od.comparisonCounterfactualShortfallPctMin =
+      _pctOrNull(_rawOlder.comparisonCounterfactualShortfallPctMin);
+    _od.comparisonCounterfactualShortfallPctMax =
+      _pctOrNull(_rawOlder.comparisonCounterfactualShortfallPctMax);
+    if (!_od.comparisonCount) {
+      _od.comparisonActualDays = 0;
+      _od.comparisonCounterfactualDays = 0;
+      _od.comparisonActualGuestDaysLostX100 = 0;
+      _od.comparisonCounterfactualGuestDaysLostX100 = 0;
+      _od.comparisonActualShortfallPctMin = null;
+      _od.comparisonActualShortfallPctMax = null;
+      _od.comparisonCounterfactualShortfallPctMin = null;
+      _od.comparisonCounterfactualShortfallPctMax = null;
+    } else {
+      if (_od.comparisonActualShortfallPctMin == null ||
+          _od.comparisonActualShortfallPctMax == null) {
+        _od.comparisonActualShortfallPctMin = null;
+        _od.comparisonActualShortfallPctMax = null;
+      } else if (_od.comparisonActualShortfallPctMin >
+          _od.comparisonActualShortfallPctMax) {
+        var _swapOA = _od.comparisonActualShortfallPctMin;
+        _od.comparisonActualShortfallPctMin =
+          _od.comparisonActualShortfallPctMax;
+        _od.comparisonActualShortfallPctMax = _swapOA;
+      }
+      if (_od.comparisonCounterfactualShortfallPctMin == null ||
+          _od.comparisonCounterfactualShortfallPctMax == null) {
+        _od.comparisonCounterfactualShortfallPctMin = null;
+        _od.comparisonCounterfactualShortfallPctMax = null;
+      } else if (_od.comparisonCounterfactualShortfallPctMin >
+          _od.comparisonCounterfactualShortfallPctMax) {
+        var _swapOC = _od.comparisonCounterfactualShortfallPctMin;
+        _od.comparisonCounterfactualShortfallPctMin =
+          _od.comparisonCounterfactualShortfallPctMax;
+        _od.comparisonCounterfactualShortfallPctMax = _swapOC;
+      }
+    }
+    /* 走完/作罢/没走完合起来对不上总区间轮数，整段明细
+     * 就对不平，改记没记下、标暂无。 */
+    if (_od.completedCount + _od.interruptedCount +
+        _od.unfinishedCount !== out.olderRangeCount) {
+      _od.known = false;
+    }
+    out.olderDetail = _od;
+  }
   out.ranges = (Array.isArray(raw.ranges) ? raw.ranges : [])
     .filter(function (r) {
       return Array.isArray(r) && _ovNum(r[0]) != null &&
         _ovNum(r[1]) != null && Math.floor(r[1]) >= Math.floor(r[0]) &&
         (r[2] == null || r[2] === 0 || r[2] === 1 || r[2] === 2);
     }).map(function (r) {
-      return [Math.floor(r[0]), Math.floor(r[1]),
+      var base = [Math.floor(r[0]), Math.floor(r[1]),
         r[2] == null ? 0 : r[2]];
+      /* v2.70 逐轮条目顺带的花费/提前/对照：齐全且对得
+       * 上才留，残缺的退回只有起止三格，折进总区间时整
+       * 段明细标暂无，不编数。没对照时恢复天数记 -1。 */
+      if (r.length >= 11 && _ovNum(r[3]) != null && r[3] >= 0 &&
+          _ovNum(r[4]) != null && r[4] >= 0 &&
+          _ovNum(r[5]) != null && Math.floor(r[5]) >= -1 &&
+          _ovNum(r[6]) != null && r[6] >= 0 &&
+          _ovNum(r[7]) != null && r[7] >= 0 &&
+          _ovNum(r[8]) != null && r[8] >= 0 &&
+          _ovNum(r[9]) != null && r[9] >= 0 && r[9] <= 1000 &&
+          _ovNum(r[10]) != null && r[10] >= 0 && r[10] <= 1000 &&
+          (Math.floor(r[5]) < 0 ||
+            (r[7] <= Math.floor(r[5]) * 100 &&
+             r[8] <= Math.floor(r[6]) * 100))) {
+        return base.concat([Math.round(r[3]), Math.floor(r[4]),
+          Math.floor(r[5]), Math.floor(r[6]),
+          Math.floor(r[7]), Math.floor(r[8]),
+          Math.round(r[9]), Math.round(r[10])]);
+      }
+      return base;
     });
   /* 记下日子的轮数不能超过归档总轮数；残缺的先舍更早
    * 总区间的轮数，再舍逐轮里最旧的，免得念出对不平的数。 */
@@ -523,6 +705,11 @@ function _ovEpisodeArchiveNorm(raw) {
     if (!out.olderRangeCount) {
       out.olderFirstStartDay = null;
       out.olderLastEndDay = null;
+      out.olderDetail = _ovOlderDetailBlank(true);
+    } else if (out.olderDetail.completedCount +
+        out.olderDetail.interruptedCount +
+        out.olderDetail.unfinishedCount !== out.olderRangeCount) {
+      out.olderDetail.known = false; /* 舍掉轮次后明细对不平 */
     }
     if (out.ranges.length > out.count) {
       out.ranges = out.ranges.slice(out.ranges.length - out.count);
@@ -596,13 +783,18 @@ function _ovEpisodeArchivePrune(archive, records) {
  * 走完的轮次不进汇总，往后念的时候标暂无，不反推。
  * 逐轮起止一并记下（v2.68）：走完记走完那天、作罢记
  * 作罢那天、没走完记原定回到平常那天并标明没走完；
- * 起止对不上的轮次不记日子，往后标暂无。 */
+ * 起止对不上的轮次不记日子，往后标暂无。逐轮条目顺
+ * 带记这一轮的花费、提前与对照（v2.70），折进总区
+ * 间时累进总区间明细。 */
 function _ovEpisodeArchiveFold(archive, folded, day, status) {
   var out = _ovEpisodeArchiveNorm(archive);
   (folded || []).forEach(function (ep) {
     out.count += 1;
-    out.totalCny += Math.max(0, Math.round(_ovNum(ep.totalCny) || 0));
-    out.advancedDays += Math.max(0, Math.floor(_ovNum(ep.advancedDays) || 0));
+    var epTotalCny = Math.max(0, Math.round(_ovNum(ep.totalCny) || 0));
+    var epAdvancedDays =
+      Math.max(0, Math.floor(_ovNum(ep.advancedDays) || 0));
+    out.totalCny += epTotalCny;
+    out.advancedDays += epAdvancedDays;
     out.boostCount += Math.max(0, Math.floor(_ovNum(ep.boostCount) || 0));
     var completedDay = null;
     var rangeStatus = 2;
@@ -622,9 +814,11 @@ function _ovEpisodeArchiveFold(archive, folded, day, status) {
       rangeStatus = 0;
       rangeEndDay = completedDay;
     } else out.unfinishedCount += 1;
+    var epComparison = null;
     if (completedDay != null && Array.isArray(ep.boosts)) {
       var cmp = _ovEpisodeComparison(ep, completedDay);
       if (cmp) {
+        epComparison = cmp;
         out.comparisonCount += 1;
         out.comparisonActualDays += cmp.actualDays;
         out.comparisonCounterfactualDays += cmp.counterfactualDays;
@@ -665,7 +859,20 @@ function _ovEpisodeArchiveFold(archive, folded, day, status) {
         out.lastStartDay = sd;
       }
       if (rangeEndDay != null && rangeEndDay >= sd) {
-        out.ranges.push([sd, rangeEndDay, rangeStatus]);
+        /* v2.70 条目顺带记花费/提前/对照，折进总区间时
+         * 累进明细；没对照恢复天数记 -1。 */
+        out.ranges.push(epComparison
+          ? [sd, rangeEndDay, rangeStatus, epTotalCny,
+            epAdvancedDays, epComparison.actualDays,
+            epComparison.counterfactualDays,
+            Math.round(epComparison.actualGuestDaysLost * 100),
+            Math.round(
+              epComparison.counterfactualGuestDaysLost * 100),
+            Math.round(epComparison.actualShortfallPct * 10),
+            Math.round(
+              epComparison.counterfactualShortfallPct * 10)]
+          : [sd, rangeEndDay, rangeStatus, epTotalCny,
+            epAdvancedDays, -1, 0, 0, 0, 0, 0]);
         if (rangeStatus !== 2 && (out.lastEndDay == null ||
             rangeEndDay > out.lastEndDay)) {
           out.lastEndDay = rangeEndDay;
@@ -724,6 +931,162 @@ function _ovEpisodeArchiveView(archive) {
           : '第 ' + r[0] + ' 天开始、没走完（原定第 ' + r[1] +
             ' 天回到平常，结束日子暂无）' };
   });
+  /* 总区间明细（v2.70）：更早那一段的轮数、起止、总
+   * 花费、总提前与来客对照汇总一并明示。明细记下了才
+   * 念这一段的数；旧档当时没记下的标暂无，不拿全部归
+   * 档总数往回推，那段话里另把全部归档轮次的总花费、
+   * 总提前与对照汇总（读现有累计字段）明示清楚。 */
+  var _weightedPct = function (lostX100, days) {
+    return days > 0 ? Math.round(lostX100 / days * 10) / 10 : 0;
+  };
+  var _pctRangeText = function (count, min, max) {
+    if (count <= 1 || min == null || max == null) return '';
+    return min === max ? '，每一轮都是约少 ' + min + '%'
+      : '，各轮约少 ' + min + '% 到 ' + max + '%';
+  };
+  var olderDetailRaw = (a.olderDetail &&
+    typeof a.olderDetail === 'object' &&
+    !Array.isArray(a.olderDetail)) ? a.olderDetail : null;
+  var olderDetailKnown = !!(olderRangeCount && olderDetailRaw &&
+    olderDetailRaw.known === true &&
+    (olderDetailRaw.completedCount || 0) +
+      (olderDetailRaw.interruptedCount || 0) +
+      (olderDetailRaw.unfinishedCount || 0) === olderRangeCount);
+  var olderCmpCount = olderDetailKnown
+    ? (olderDetailRaw.comparisonCount || 0) : null;
+  var olderCmpActualPct = olderCmpCount ? _weightedPct(
+    olderDetailRaw.comparisonActualGuestDaysLostX100 || 0,
+    olderDetailRaw.comparisonActualDays || 0) : null;
+  var olderCmpCounterPct = olderCmpCount ? _weightedPct(
+    olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0,
+    olderDetailRaw.comparisonCounterfactualDays || 0) : null;
+  var olderCmpSavedDays = olderCmpCount
+    ? ((olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0) -
+       (olderDetailRaw.comparisonActualGuestDaysLostX100 || 0)) / 100
+    : null;
+  var olderComparison = olderCmpCount ? {
+    count: olderCmpCount,
+    unknownCompletedCount: Math.max(0,
+      (olderDetailRaw.completedCount || 0) - olderCmpCount),
+    actualDays: olderDetailRaw.comparisonActualDays || 0,
+    counterfactualDays:
+      olderDetailRaw.comparisonCounterfactualDays || 0,
+    actualGuestDaysLost:
+      (olderDetailRaw.comparisonActualGuestDaysLostX100 || 0) / 100,
+    counterfactualGuestDaysLost:
+      (olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0) /
+        100,
+    savedGuestDays: olderCmpSavedDays,
+    actualShortfallPct: olderCmpActualPct,
+    counterfactualShortfallPct: olderCmpCounterPct,
+    actualShortfallPctMin:
+      olderDetailRaw.comparisonActualShortfallPctMin,
+    actualShortfallPctMax:
+      olderDetailRaw.comparisonActualShortfallPctMax,
+    counterfactualShortfallPctMin:
+      olderDetailRaw.comparisonCounterfactualShortfallPctMin,
+    counterfactualShortfallPctMax:
+      olderDetailRaw.comparisonCounterfactualShortfallPctMax } : null;
+  var olderText = '';
+  if (olderRangeCount) {
+    olderText = '更早的 ' + olderRangeCount +
+      ' 轮只留合起来的日子' +
+      (a.olderFirstStartDay != null
+        ? '：从第 ' + a.olderFirstStartDay + ' 天开始'
+        : '：开始日子暂无') +
+      (a.olderLastEndDay != null
+        ? '、到第 ' + a.olderLastEndDay + ' 天结束'
+        : '、结束日子暂无') + '，不再逐轮列。';
+    if (olderDetailKnown) {
+      var olderParts = [];
+      if (olderDetailRaw.completedCount) {
+        olderParts.push(olderDetailRaw.completedCount + ' 轮走完了');
+      }
+      if (olderDetailRaw.interruptedCount) {
+        olderParts.push(olderDetailRaw.interruptedCount + ' 轮作罢');
+      }
+      if (olderDetailRaw.unfinishedCount) {
+        olderParts.push(olderDetailRaw.unfinishedCount + ' 轮没走完');
+      }
+      olderText += '这更早的 ' + olderRangeCount + ' 轮一共花了 ' +
+        _ovMoney(olderDetailRaw.totalCny || 0) +
+        '，完全恢复一共提前了 ' +
+        (olderDetailRaw.advancedDays || 0) + ' 天' +
+        (olderParts.length ? '，其中' + olderParts.join('、') : '') +
+        '。';
+      if (olderCmpCount) {
+        olderText += '这更早的 ' + olderRangeCount + ' 轮里，有 ' +
+          olderCmpCount + ' 轮记下了来客对照：这 ' + olderCmpCount +
+          ' 轮恢复的日子合起来一共 ' +
+          (olderDetailRaw.comparisonActualDays || 0) +
+          ' 天，那段日子来客平均约少 ' + olderCmpActualPct + '%' +
+          _pctRangeText(olderCmpCount,
+            olderDetailRaw.comparisonActualShortfallPctMin,
+            olderDetailRaw.comparisonActualShortfallPctMax) +
+          '；要是不做活动、按原日子慢慢缓，合起来一共要等 ' +
+          (olderDetailRaw.comparisonCounterfactualDays || 0) +
+          ' 天，平均约少 ' + olderCmpCounterPct + '%' +
+          _pctRangeText(olderCmpCount,
+            olderDetailRaw.comparisonCounterfactualShortfallPctMin,
+            olderDetailRaw.comparisonCounterfactualShortfallPctMax) +
+          (olderCmpSavedDays > 0
+            ? '，相当于一共少丢了约 ' + olderCmpSavedDays +
+              ' 天的平常来客。'
+            : olderCmpSavedDays < 0
+              ? '，相当于一共多丢了约 ' + (-olderCmpSavedDays) +
+                ' 天的平常来客。'
+              : '，相当于少丢的天数正好抵平。');
+      }
+      var olderUnknownCompleted = Math.max(0,
+        (olderDetailRaw.completedCount || 0) - (olderCmpCount || 0));
+      if (olderUnknownCompleted) {
+        olderText += olderCmpCount
+          ? '这更早一段另有 ' + olderUnknownCompleted +
+            ' 轮走完了，可当时没记下开始时的样子，来客对照暂无。'
+          : '这更早一段走完的 ' + olderUnknownCompleted +
+            ' 轮当时没记下开始时的样子，来客对照暂无。';
+      }
+      var olderNoCmpParts = [];
+      if (olderDetailRaw.interruptedCount) {
+        olderNoCmpParts.push(
+          '作罢的 ' + olderDetailRaw.interruptedCount + ' 轮');
+      }
+      if (olderDetailRaw.unfinishedCount) {
+        olderNoCmpParts.push(
+          '没走完的 ' + olderDetailRaw.unfinishedCount + ' 轮');
+      }
+      if (olderNoCmpParts.length) {
+        olderText += '这更早一段' + olderNoCmpParts.join('和') +
+          '来客对照暂无。';
+      }
+      if (!olderCmpCount && !olderUnknownCompleted &&
+          !olderNoCmpParts.length) {
+        olderText += '这更早的 ' + olderRangeCount +
+          ' 轮来客对照暂无。';
+      }
+    } else {
+      olderText += '这更早的 ' + olderRangeCount +
+        ' 轮一共花了多少、提前了多少天、来客对照怎么样，' +
+        '当时没记下，暂无，不拿收进累计的全部轮次往回推。';
+      var allCmpCount = a.comparisonCount || 0;
+      olderText += '收进累计的全部 ' + (a.count || olderRangeCount) +
+        ' 轮一共花了 ' + _ovMoney(a.totalCny || 0) +
+        '，完全恢复一共提前了 ' + (a.advancedDays || 0) + ' 天' +
+        (allCmpCount
+          ? '；其中 ' + allCmpCount +
+            ' 轮记下了来客对照，恢复的日子合起来一共 ' +
+            (a.comparisonActualDays || 0) + ' 天、来客平均约少 ' +
+            _weightedPct(a.comparisonActualGuestDaysLostX100 || 0,
+              a.comparisonActualDays || 0) +
+            '%，要是不做活动合起来一共要等 ' +
+            (a.comparisonCounterfactualDays || 0) +
+            ' 天、平均约少 ' +
+            _weightedPct(
+              a.comparisonCounterfactualGuestDaysLostX100 || 0,
+              a.comparisonCounterfactualDays || 0) + '%'
+          : '；这全部轮次的来客对照暂无') + '。';
+    }
+  }
   var daysText;
   if (knownRangeCount > 0) {
     var dayParts = [earliestStartDay != null
@@ -741,16 +1104,7 @@ function _ovEpisodeArchiveView(archive) {
         : '逐轮起止是') +
         rangeViews.map(function (r) { return r.text; }).join('、') + '。';
     }
-    if (olderRangeCount) {
-      daysText += '更早的 ' + olderRangeCount +
-        ' 轮只留合起来的日子' +
-        (a.olderFirstStartDay != null
-          ? '：从第 ' + a.olderFirstStartDay + ' 天开始'
-          : '：开始日子暂无') +
-        (a.olderLastEndDay != null
-          ? '、到第 ' + a.olderLastEndDay + ' 天结束'
-          : '、结束日子暂无') + '，不再逐轮列。';
-    }
+    if (olderRangeCount) daysText += olderText;
     if (unknownRangeCount) {
       daysText += '另有 ' + unknownRangeCount +
         ' 轮是早先收进来的，当时没记下起止日子，暂无，' +
@@ -859,9 +1213,32 @@ function _ovEpisodeArchiveView(archive) {
     unknownRangeCount: unknownRangeCount,
     daysKnown: unknownRangeCount === 0 && a.count > 0,
     olderRangeCount: olderRangeCount,
+    /* 总区间明细（v2.70）：这一段的总花费/总提前/对照
+     * 汇总，记下了才有数、没记下为 null 并标暂无；全部
+     * 归档轮次的总数另列 archive*，两笔数不混。 */
     olderRange: olderRangeCount ? { count: olderRangeCount,
       earliestStartDay: a.olderFirstStartDay,
-      latestEndDay: a.olderLastEndDay } : null,
+      latestEndDay: a.olderLastEndDay,
+      detailKnown: olderDetailKnown,
+      totalCny: olderDetailKnown ? (olderDetailRaw.totalCny || 0) : null,
+      advancedDays: olderDetailKnown
+        ? (olderDetailRaw.advancedDays || 0) : null,
+      completedCount: olderDetailKnown
+        ? (olderDetailRaw.completedCount || 0) : null,
+      interruptedCount: olderDetailKnown
+        ? (olderDetailRaw.interruptedCount || 0) : null,
+      unfinishedCount: olderDetailKnown
+        ? (olderDetailRaw.unfinishedCount || 0) : null,
+      comparisonCount: olderCmpCount,
+      comparisonKnown: !!olderComparison,
+      comparison: olderComparison,
+      archiveCount: a.count || olderRangeCount,
+      archiveTotalCny: a.totalCny || 0,
+      archiveAdvancedDays: a.advancedDays || 0,
+      archiveComparisonCount: cmpCount,
+      archiveComparison: comparison,
+      text: olderText } : null,
+    olderRangeText: olderRangeCount ? olderText : null,
     daysText: daysText,
     comparisonCount: cmpCount,
     comparisonUnknownCompletedCount: unknownCompletedCount,
@@ -6668,4 +7045,25 @@ try {
  *    没记下日子的仍标暂无，接着折新轮次时 ranges 先
  *    长到 48 轮才再往总区间折。没挤出过的店不落归档
  *    键、零变化。来客口径与现金账不变，集成组无需新
- *    增接线，save.js 不用改，存档格式仍为 1。 */
+ *    增接线，save.js 不用改，存档格式仍为 1。
+ * 16) 海外归档总区间明细（v2.70）：无新增 mut，归档
+ *    ranges 逐轮条目由 [开始, 结束, 状态码] 扩为顺带
+ *    记花费/提前/对照的 11 格（没对照恢复天数 -1），
+ *    归档增 olderDetail 一本小累计（known/totalCny/
+ *    advancedDays/走完作罢没走完各几轮/对照汇总九项，
+ *    口径同 v2.67 按天加权），逐轮至多 48 条、体积仍
+ *    有界。只读出口 episodeArchive.olderRange 增
+ *    detailKnown/totalCny/advancedDays/三态轮数/
+ *    comparisonCount/comparison（没记下为 null）与
+ *    archiveCount/archiveTotalCny/archiveAdvancedDays/
+ *    archiveComparisonCount/archiveComparison（全部归
+ *    档总数，读现有累计字段）、text，另 olderRangeText；
+ *    店卡归档折叠区 text 明示总区间轮数、起止、这一段
+ *    总花费/总提前/对照汇总。旧档总区间已有轮次却没
+ *    olderDetail、或旧条目只有起止三格折进来，整段明
+ *    细标暂无不反推，那段话另明示全部归档总数；旧档
+ *    读档不丢不重号。没挤出过的店不落归档键、零变化。
+ *    来客口径与现金账不变，集成组无需新增接线，
+ *    save.js 不用改，存档格式仍为 1。注意 v269 体积/
+ *    键数/条目形状断言需按新口径同步（归档键 24→25、
+ *    ranges 条目 3 格→11 格、体积界放宽）。 */

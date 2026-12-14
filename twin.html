@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>餐饮直营帝国 · 城市数字孪生（v2.69）</title>
+<title>餐饮直营帝国 · 城市数字孪生（v2.70）</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230E2A47'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23E8B84B' font-family='serif' font-weight='bold'%3E%E8%A1%8C%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
@@ -4083,7 +4083,9 @@ try {
  *     须先表决通过才可执行：集成方执行前调 governanceMajorGate(kind,
  *     amount) 只读核对、执行时调 gvConsumeMajor(kind, amount) 销掉
  *     这份通过记录（一事一议，用过作废，90 天内有效）。没立董事会时
- *     gate 一律放行，开局与旧玩法零变化。
+ *     gate 一律放行，开局与旧玩法零变化。大事金额线（现行
+ *     ¥500,000）立了董事会后可提议调整（¥100,000–¥2,000,000），
+ *     同样上会表决、通过当场生效并留档，没立董事会改不了。
  *  2) 监事会：设立真扣、每月运营费真扣；定期翻财务与关联往来的账，
  *     查出问题立整改、整改真扣、报告留档。监事会看的是董事会与股东
  *     层面的账（关联往来、欠费、借债压现金）；门店日常查账与舞弊
@@ -4122,13 +4124,26 @@ var GV_PARAMS = {
   supCheckEveryDays: 90,      /* 每季度查一次 */
   payEveryDays: 30            /* 独董年薪、监事运营费按月摊扣 */
 };
-/* v2.69 重大事项金额线单一事实源：线只在上面
- * GV_PARAMS.majorInvestYuan 定一处，董事会判定、界面
- * 文案与创始人大事清单/自检都读这里；日后改线只改
- * 那一个数，各处跟着走。读到的数写坏了（不是正数）
- * 就回退到现行线，不崩、不误判。 */
+/* v2.69 重大事项金额线单一事实源，v2.70 起可由董事会
+ * 决议调整：没改过线时读上面 GV_PARAMS.majorInvestYuan
+ * 的现行线（¥500,000，开局零变化）；董事会表决通过改
+ * 线后，新线存进本域状态 majorLineYuan，董事会判定、
+ * 界面文案与创始人大事清单/判定/自检都读这一支，各处
+ * 自动跟新线。改线只许在 ¥100,000–¥2,000,000 之间提
+ * 议（下限防日常投入件件等开会、上限防大事绕过董事
+ * 会），区间外与写坏的数一律不认、回退现行线，不崩、
+ * 不误判。 */
 var GV_MAJOR_LINE_FALLBACK_YUAN = 500000;
+var GV_MAJOR_LINE_MIN_YUAN = 100000;
+var GV_MAJOR_LINE_MAX_YUAN = 2000000;
+function _gvMajorLineValid(v) {
+  return (typeof v === 'number' && isFinite(v) && Math.round(v) === v &&
+    v >= GV_MAJOR_LINE_MIN_YUAN && v <= GV_MAJOR_LINE_MAX_YUAN) ? v : null;
+}
 function governanceMajorLineYuan() {
+  var g = _gvPeek();
+  var saved = g ? _gvMajorLineValid(g.majorLineYuan) : null;
+  if (saved != null) return saved;
   var v = GV_PARAMS.majorInvestYuan;
   return (typeof v === 'number' && isFinite(v) && v > 0)
     ? Math.round(v) : GV_MAJOR_LINE_FALLBACK_YUAN;
@@ -4145,6 +4160,7 @@ var GV_KINDS = {
   acquire:  { label: '收购',     hist: '收购', alwaysMajor: true },
   dividend: { label: '分红',     hist: '分红', alwaysMajor: true },
   equity:   { label: '股权变动', hist: '股权', alwaysMajor: true },
+  majorline: { label: '调整大事金额线', hist: '组织', alwaysMajor: true },
   other:    { label: '其他事项', hist: '其他', alwaysMajor: false }
 };
 var GV_SEAT_LABEL = { founder: '创始人', investor: '投资人代表', independent: '独立董事', employee: '员工代表' };
@@ -4342,6 +4358,7 @@ function gvPropose(kind, title, amount) {
   var b = _gvBoard();
   if (!b) return { ok: false, reason: '先立董事会，议案才有地方上会。' };
   if (!GV_KINDS[kind]) return { ok: false, reason: '议案种类不对：大额投资、收购、分红、股权变动或其他事项。' };
+  if (kind === 'majorline') return { ok: false, reason: '调整大事金额线单独提议：说清想把线调到多少，董事会表决通过才算数。' };
   title = String(title == null ? '' : title).trim();
   if (!title) return { ok: false, reason: '议案得有个说法，写清要办什么事。' };
   amount = Math.round(_gvNum(amount) || 0);
@@ -4357,6 +4374,46 @@ function gvPropose(kind, title, amount) {
   _gvBump();
   return { ok: true, proposal: p };
 }
+/* 提议调整大事金额线：没立董事会不可改；新线只许在
+ * ¥100,000–¥2,000,000 之间、须是整元、不能与现行线
+ * 相同，桌上已有一项待表决的改线议案时先等它表决。
+ * 不合规矩一律拒绝、零副作用（不落键、不扣钱、线不
+ * 动）。提议本身不改线——开董事会表决通过才生效，
+ * 没通过线照旧。 */
+function gvProposeMajorLine(newLineYuan) {
+  if (!_gvBoard()) {
+    return { ok: false, reason: '还没有董事会，大事金额线改不了：先立董事会，线调到多少由董事会表决说了算，眼下仍是满 ' +
+      _gvMoney(governanceMajorLineYuan()) + ' 算大事。' };
+  }
+  var valid = _gvMajorLineValid(newLineYuan);
+  if (valid == null) {
+    return { ok: false, reason: '这条线调不到这个数：大事金额线只许在 ' + _gvMoney(GV_MAJOR_LINE_MIN_YUAN) +
+      ' 到 ' + _gvMoney(GV_MAJOR_LINE_MAX_YUAN) + ' 之间、填整元。线太低日常投入件件等开会，线太高大事就绕过董事会了。' };
+  }
+  var oldLine = governanceMajorLineYuan();
+  if (valid === oldLine) {
+    return { ok: false, reason: '大事金额线本来就是满 ' + _gvMoney(oldLine) + ' 算大事，不用再提议。' };
+  }
+  var g0 = _gvPeek();
+  var pending = (g0 && Array.isArray(g0.proposals) ? g0.proposals : []).filter(function (p) {
+    return p && p.kind === 'majorline' && p.status === 'pending';
+  })[0] || null;
+  if (pending) {
+    return { ok: false, reason: '桌上已经有一项「' + pending.title + '」等着表决，先开会把它定下来，再提新的。' };
+  }
+  var g = _gvEnsure();
+  g.seq += 1;
+  var p = { id: 'gvp-' + g.seq, kind: 'majorline',
+    title: '把大事金额线从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(valid),
+    amount: valid, oldLineYuan: oldLine, newLineYuan: valid,
+    major: true, status: 'pending', proposedDay: _gvToday(),
+    decidedDay: null, votes: [], approve: 0, oppose: 0, validUntilDay: null, consumedDay: null };
+  g.proposals.push(p);
+  _gvLog(g, '议案上了桌：「' + p.title + '」，等下次董事会表决；表决通过前，仍是满 ' +
+    _gvMoney(oldLine) + ' 算大事。');
+  _gvBump();
+  return { ok: true, proposal: p, oldLineYuan: oldLine, newLineYuan: valid };
+}
 /* 每席立场（确定性，看账面说话）：
  * 创始人是提议人，赞成；投资人看这笔钱占现金多少、分红是否伤筋动骨；
  * 独立董事更严，还看有没有欠费与未整改的问题；员工代表怕现金被抽干
@@ -4367,6 +4424,32 @@ function _gvVote(seat, p, ctx) {
   var ratio = (cash != null && cash > 0) ? amount / cash : (amount > 0 ? 99 : 0);
   var pctTxt = cash != null && cash > 0 ? '约占账上现金的 ' + Math.round(ratio * 100) + '%' : '账上现金暂无';
   if (seat.type === 'founder') return { vote: 'approve', why: '提议人，赞成推进。' };
+  if (p.kind === 'majorline') {
+    /* 改线看的是新线高低，不是花多少钱：线抬太高大事绕过
+     * 董事会，投资人与独立董事不答应（公司大了、账上钱
+     * 多了，投资人能接受的线跟着抬；独立董事只认一步步
+     * 抬、一回至多抬到现行线两倍，¥1,000,000 以内不拦）；
+     * 线压太低日常投入件件等开会，员工代表不答应；账还
+     * 没理清时独立董事先不松口。 */
+    var newLine = _gvMajorLineValid(p.newLineYuan) || amount;
+    var oldLine = ctx.majorLineYuan || governanceMajorLineYuan();
+    if (seat.type === 'investor') {
+      var invCap = Math.max(1000000, (cash != null && cash > 0) ? cash * 0.5 : 0);
+      return newLine <= invCap
+        ? { vote: 'approve', why: '满 ' + _gvMoney(newLine) + ' 算大事，该上会的大事还上得了会，赞成。' }
+        : { vote: 'oppose', why: '线抬到 ' + _gvMoney(newLine) + '，太多大事绕过董事会就办了，反对。' };
+    }
+    if (seat.type === 'independent') {
+      if (ctx.arrears > 0) return { vote: 'oppose', why: '公司还欠着 ' + _gvMoney(ctx.arrears) + ' 没付，账没理清先别松这条线，反对。' };
+      if (ctx.openFindings > 0) return { vote: 'oppose', why: '监事会查出的问题还没整改完，先整改再谈松线，反对。' };
+      return newLine <= Math.max(1000000, oldLine * 2)
+        ? { vote: 'approve', why: '从 ' + _gvMoney(oldLine) + ' 调到 ' + _gvMoney(newLine) + '，步子稳妥，赞成。' }
+        : { vote: 'oppose', why: '一回从 ' + _gvMoney(oldLine) + ' 抬到 ' + _gvMoney(newLine) + ' 太猛，先小步调、过阵子再议，反对。' };
+    }
+    return newLine >= 200000
+      ? { vote: 'approve', why: '满 ' + _gvMoney(newLine) + ' 算大事，门店日常投入不用件件等开会，赞成。' }
+      : { vote: 'oppose', why: '线压到 ' + _gvMoney(newLine) + '，门店日常投入件件要等开会，周转等不起，反对。' };
+  }
   if (seat.type === 'investor') {
     if (p.kind === 'dividend') {
       return ratio <= 0.5
@@ -4409,11 +4492,18 @@ function _gvRecordDecision(p, passed) {
   var g = _gvEnsure();
   var def = GV_KINDS[p.kind] || GV_KINDS.other;
   var title = '董事会表决「' + p.title + '」' + (passed ? '通过' : '未通过') + '（' + p.id + '）';
-  var detail = def.label + (p.amount ? ' ' + _gvMoney(p.amount) : '') + '，赞成 ' + p.approve +
-    ' 票、反对 ' + p.oppose + ' 票。' +
-    (passed ? '通过后 ' + GV_PARAMS.approvalValidDays + ' 天内可执行。' : '这件事先放下，条件变了再上会。');
-  g.decisions.push({ day: _gvToday(), proposalId: p.id, kind: p.kind, title: title,
-    detail: detail, amount: p.amount, passed: passed });
+  var detail = p.kind === 'majorline'
+    ? '大事金额线从 ' + _gvMoney(p.oldLineYuan) + ' 调到 ' + _gvMoney(p.newLineYuan) +
+      '，赞成 ' + p.approve + ' 票、反对 ' + p.oppose + ' 票。' +
+      (passed ? '从今往后投资满 ' + _gvMoney(p.newLineYuan) + ' 就要上董事会表决。'
+        : '没通过，金额线还是满 ' + _gvMoney(p.oldLineYuan) + ' 算大事。')
+    : def.label + (p.amount ? ' ' + _gvMoney(p.amount) : '') + '，赞成 ' + p.approve +
+      ' 票、反对 ' + p.oppose + ' 票。' +
+      (passed ? '通过后 ' + GV_PARAMS.approvalValidDays + ' 天内可执行。' : '这件事先放下，条件变了再上会。');
+  var rec = { day: _gvToday(), proposalId: p.id, kind: p.kind, title: title,
+    detail: detail, amount: p.amount, passed: passed };
+  if (p.kind === 'majorline') { rec.oldLineYuan = p.oldLineYuan; rec.newLineYuan = p.newLineYuan; }
+  g.decisions.push(rec);
   if (g.decisions.length > 100) g.decisions.splice(0, g.decisions.length - 100);
   try {
     if (typeof histRecord === 'function') histRecord(def.hist, title, detail, p.amount || null);
@@ -4438,11 +4528,19 @@ function gvHoldBoardMeeting() {
     return { ok: false, reason: '这笔钱没付出去，先看看账上现金。' };
   }
   var g = _gvEnsure();
-  var ctx = { cash: _gvCash(), arrears: Math.round(g.arrears || 0), openFindings: _gvOpenFindings().length };
+  var ctx = { cash: _gvCash(), arrears: Math.round(g.arrears || 0), openFindings: _gvOpenFindings().length,
+    majorLineYuan: governanceMajorLineYuan() };
   var voters = g.board.seats.filter(function (s) { return s && !s.vacant; });
   var decided = [];
   g.proposals.forEach(function (p) {
     if (!p || p.status !== 'pending') return;
+    if (p.kind === 'majorline') {
+      /* 留痕记表决当天的现行线；新线写坏了的议案不表决、
+       * 原样留桌上（读档自愈本会清掉，这里再守一道） */
+      if (_gvMajorLineValid(p.newLineYuan) == null) return;
+      p.oldLineYuan = governanceMajorLineYuan();
+      ctx.majorLineYuan = p.oldLineYuan;
+    }
     p.votes = voters.map(function (seat) {
       var v = _gvVote(seat, p, ctx);
       return { seatId: seat.id, seatType: seat.type, name: seat.name, vote: v.vote, why: v.why };
@@ -4452,9 +4550,27 @@ function gvHoldBoardMeeting() {
     var passed = p.approve > p.oppose;
     p.status = passed ? 'approved' : 'rejected';
     p.decidedDay = day;
-    p.validUntilDay = passed ? day + GV_PARAMS.approvalValidDays : null;
+    p.validUntilDay = (passed && p.kind !== 'majorline') ? day + GV_PARAMS.approvalValidDays : null;
+    if (p.kind === 'majorline') {
+      /* 改线在表决通过当场生效，不留待执行记录；通过与
+       * 没通过都留档（旧线/新线/日子/票数），没通过线不
+       * 动。生效后各处读 governanceMajorLineYuan() 自动
+       * 跟新线。 */
+      if (passed) { g.majorLineYuan = p.newLineYuan; p.consumedDay = day; }
+      if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
+      g.majorLineHist.push({ day: day, proposalId: p.id, oldLineYuan: p.oldLineYuan,
+        newLineYuan: p.newLineYuan, passed: passed, approve: p.approve, oppose: p.oppose });
+      if (g.majorLineHist.length > 40) g.majorLineHist.splice(0, g.majorLineHist.length - 40);
+    }
     decided.push(p);
     _gvRecordDecision(p, passed);
+    if (p.kind === 'majorline') {
+      _gvLog(g, passed
+        ? '大事金额线调好了：从满 ' + _gvMoney(p.oldLineYuan) + ' 算大事，改成满 ' +
+          _gvMoney(p.newLineYuan) + ' 算大事（赞成 ' + p.approve + '、反对 ' + p.oppose + '）。'
+        : '调整大事金额线的议案没通过（赞成 ' + p.approve + '、反对 ' + p.oppose +
+          '），仍是满 ' + _gvMoney(p.oldLineYuan) + ' 算大事。');
+    }
   });
   g.board.lastMeetingDay = day;
   g.board.meetingsHeld = (g.board.meetingsHeld || 0) + 1;
@@ -4480,6 +4596,8 @@ function governanceMajorGate(kind, amount) {
   amount = Math.round(_gvNum(amount) || 0);
   var def = GV_KINDS[kind];
   if (!def) return { allowed: false, required: true, reason: '事项种类不对，先说清是大额投资、收购、分红还是股权变动。' };
+  if (kind === 'majorline') return { allowed: false, required: true,
+    reason: '大事金额线在开会表决时就定下来了，不用再拿通过记录去执行；想再调，重新提议上会。' };
   if (!_gvBoard()) return { allowed: true, required: false, reason: '董事会还没立起来，这件事照旧由你拍板。' };
   if (!gvIsMajor(kind, amount)) return { allowed: true, required: false, reason: '这笔数没到上董事会的那条线，照常推进。' };
   var day = _gvToday();
@@ -4707,6 +4825,13 @@ function gvOverview() {
   return {
     started: !!g,
     equity: eq,
+    majorLineYuan: governanceMajorLineYuan(),
+    majorLine: { yuan: governanceMajorLineYuan(),
+      minYuan: GV_MAJOR_LINE_MIN_YUAN, maxYuan: GV_MAJOR_LINE_MAX_YUAN,
+      canPropose: !!b,
+      pending: proposals.filter(function (p) {
+        return p && p.kind === 'majorline' && p.status === 'pending'; })[0] || null,
+      hist: (g && Array.isArray(g.majorLineHist)) ? g.majorLineHist.slice(-6).reverse() : [] },
     board: b ? { establishedDay: b.establishedDay, termEndDay: b.termEndDay,
       termExpired: day >= b.termEndDay, termDaysLeft: Math.max(0, b.termEndDay - day),
       nextMeetingDay: b.nextMeetingDay, meetingOverdue: day > b.nextMeetingDay,
@@ -4830,12 +4955,35 @@ function governanceRestore() {
     if (!Array.isArray(s.reports)) s.reports = [];
     s.reports = s.reports.filter(function (r) { return r && typeof r === 'object' && r.text; }).slice(-40);
   }
+  /* 改过的金额线随本域保存：合法的原样保留，写坏或越
+   * 出可调区间的清掉、回退现行线；改线留档同样自愈。 */
+  if (_gvMajorLineValid(g.majorLineYuan) == null) delete g.majorLineYuan;
+  if (!Array.isArray(g.majorLineHist)) g.majorLineHist = [];
+  g.majorLineHist = g.majorLineHist.filter(function (r) {
+    return r && typeof r === 'object' && _gvNum(r.day) != null &&
+      _gvMajorLineValid(r.newLineYuan) != null &&
+      (typeof r.oldLineYuan === 'number' && isFinite(r.oldLineYuan) && r.oldLineYuan > 0);
+  }).map(function (r) {
+    r.oldLineYuan = Math.round(r.oldLineYuan);
+    r.passed = !!r.passed;
+    if (_gvNum(r.approve) == null) r.approve = 0;
+    if (_gvNum(r.oppose) == null) r.oppose = 0;
+    return r;
+  }).slice(-40);
   if (!Array.isArray(g.proposals)) g.proposals = [];
   g.proposals = g.proposals.filter(function (p) {
     return p && typeof p === 'object' && p.id && GV_KINDS[p.kind] && p.title &&
-      ['pending', 'approved', 'rejected'].indexOf(p.status) >= 0;
+      ['pending', 'approved', 'rejected'].indexOf(p.status) >= 0 &&
+      (p.kind !== 'majorline' || _gvMajorLineValid(p.newLineYuan) != null);
   }).map(function (p) {
     p.amount = Math.max(0, Math.round(_gvNum(p.amount) || 0));
+    if (p.kind === 'majorline') {
+      p.amount = p.newLineYuan;
+      if (!(typeof p.oldLineYuan === 'number' && isFinite(p.oldLineYuan) && p.oldLineYuan > 0)) {
+        p.oldLineYuan = governanceMajorLineYuan();
+      }
+      p.oldLineYuan = Math.round(p.oldLineYuan);
+    }
     p.major = gvIsMajor(p.kind, p.amount);
     if (!Array.isArray(p.votes)) p.votes = [];
     if (_gvNum(p.approve) == null) p.approve = 0;
@@ -4861,6 +5009,7 @@ function governanceHTML() {
     h += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
       '眼下公司的大事都由你一个人拍板。立起董事会，创始人、投资人代表、员工代表坐到一张桌上，' +
       '再请独立董事把关；往后大额投资、收购、分红、股权变动都要先上会表决，通过了才能办。' +
+      '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，这条线也得等董事会立起来、表决通过才能调。' +
       '银行与投资人也爱看这个：桌上有人把关，借钱与估值都好说话些。</div>' +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-board="1">' +
       '立董事会 ' + _gvMoney(GV_PARAMS.boardSetupCost) + '</button></div>';
@@ -4905,7 +5054,7 @@ function governanceHTML() {
     h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">上会议案</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
       '<select id="gvKind" style="min-height:44px">' +
-      Object.keys(GV_KINDS).map(function (k) {
+      Object.keys(GV_KINDS).filter(function (k) { return k !== 'majorline'; }).map(function (k) {
         return '<option value="' + k + '">' + GV_KINDS[k].label + '</option>';
       }).join('') + '</select>' +
       '<input id="gvTitle" placeholder="要办什么事，如：收购邻街一家粉面馆" style="min-height:44px;flex:1;min-width:180px">' +
@@ -4915,6 +5064,25 @@ function governanceHTML() {
       '金额填这件事要花的钱。收购、分红、股权变动无论多少都要表决；投资满 ' +
       _gvMoney(governanceMajorLineYuan()) + ' 也要表决。通过后 ' + GV_PARAMS.approvalValidDays +
       ' 天内可执行，用过一次就作废。</div>';
+    /* 大事金额线：现行线摆明，提议调整走同样的上会表决 */
+    h += '<div style="font-size:12.5px;font-weight:800;margin-top:12px">大事金额线</div>' +
+      '<div style="font-size:12px;color:var(--mut);font-weight:700;line-height:1.6;margin-top:4px">' +
+      '眼下投资满 ' + _gvMoney(ov.majorLineYuan) + ' 算大事，要先上董事会表决。公司大了想把线抬高、' +
+      '或想把关更严把线压低，都可以提议调整（只许在 ' + _gvMoney(ov.majorLine.minYuan) + ' 到 ' +
+      _gvMoney(ov.majorLine.maxYuan) + ' 之间），开会表决通过才生效，没通过照旧。</div>' +
+      (ov.majorLine.pending
+        ? '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7;margin-top:6px">' +
+          '「' + _gvEsc(ov.majorLine.pending.title) + '」已经放上桌了，等开会表决。</div>'
+        : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+          '<input id="gvMajorLine" type="number" min="' + ov.majorLine.minYuan + '" max="' +
+          ov.majorLine.maxYuan + '" step="10000" value="' + ov.majorLineYuan +
+          '" style="min-height:44px;width:150px">' +
+          '<button class="actBtn" style="min-height:44px" data-gv-majorline="1">提议调整金额线</button></div>') +
+      ov.majorLine.hist.map(function (r) {
+        return '<div class="kvR"><span>第 ' + r.day + ' 天表决：金额线 ' + _gvMoney(r.oldLineYuan) +
+          ' → ' + _gvMoney(r.newLineYuan) + '，' + (r.passed ? '通过，已生效' : '未通过，线没动') +
+          '（赞成 ' + r.approve + '、反对 ' + r.oppose + '）</span></div>';
+      }).join('');
     if (ov.pendingProposals.length) {
       var pendingRow = function (p) {
         return '<div class="kvR"><span>待表决：「' + _gvEsc(p.title) + '」（' + GV_KINDS[p.kind].label +
@@ -5018,7 +5186,8 @@ try {
     if (GAME.mut && !GAME.mut.governance) {
       GAME.mut.governance = { establishBoard: gvEstablishBoard,
         appointIndependent: gvAppointIndependent, removeIndependent: gvRemoveIndependent,
-        reelectBoard: gvReelectBoard, propose: gvPropose, holdMeeting: gvHoldBoardMeeting,
+        reelectBoard: gvReelectBoard, propose: gvPropose, proposeMajorLine: gvProposeMajorLine,
+        holdMeeting: gvHoldBoardMeeting,
         consumeMajor: gvConsumeMajor, establishSupervisory: gvEstablishSupervisory,
         runCheck: gvRunSupervisoryCheck, fixFinding: gvFixFinding, payArrears: gvPayArrears };
     }
@@ -5046,11 +5215,14 @@ try {
  *        if (typeof governanceRestore === 'function') governanceRestore(); } catch (e) {} }
  *    需持久化的状态键只有 GAME.state.governance 一个（board /
  *    supervisory / proposals / meetings / decisions / arrears /
- *    lastDay / seq / log 全在里面）。
+ *    lastDay / seq / log 全在里面；表决改过的大事金额线
+ *    majorLineYuan 与改线留档 majorLineHist 也在里面，
+ *    governanceRestore 自愈，旧档没这两个字段照常读）。
  * 5) 界面挂载：CEO 办公室工作台拼 governanceHTML()；宿主给
  *    [data-gv-board] / [data-gv-appoint="候选人id"] /
  *    [data-gv-remove="席位id"] / [data-gv-reelect] / [data-gv-propose]
- *    （读 #gvKind / #gvTitle / #gvAmount）/ [data-gv-meeting] /
+ *    （读 #gvKind / #gvTitle / #gvAmount）/ [data-gv-majorline]
+ *    （读 #gvMajorLine 的数，调 proposeMajorLine）/ [data-gv-meeting] /
  *    [data-gv-sup] / [data-gv-check] / [data-gv-fix="问题id"] /
  *    [data-gv-arrears] 接点击，分别调 GAME.mut.governance.* 对应
  *    方法，之后重渲染本卡片，失败时把 reason 写进 #gvMsg。 */
@@ -9362,6 +9534,17 @@ try {
  * 老板亲手确认时，确认的话里带上这笔的面额 / 担保额、敞口、
  * 到期日子 / 每季担保费，并说清这是或有承诺、将来可能真出钱；
  * 没退居、没到线照旧，确认后仍走原来的放行与留档，不双记。
+ *
+ * v2.70 金额草稿刷新保留选项：界面上多一个「记住我填的
+ * 数」，默认不勾、不勾行为与 v2.69 完全一致（草稿只在
+ * 同一次游玩内存里、刷新读档回 ¥100,000 / ¥200,000、
+ * 不落键）。勾上后两份草稿随票据担保那本账一起保存
+ * （scfinance.amountDraft，填错也原样留着），往后改数
+ * 同步更新，刷新或读档恢复勾选与两个数；取消勾选当场
+ * 清掉已存的草稿（这一局框里的数先留着），若这本账只
+ * 为记住草稿而落键则整键清掉回到没动过的样子。新开局
+ * 回预设数且不勾。存档格式仍为 1，旧档没有这一项照常
+ * 读、默认不勾。
  */
 
 /* ---- 数值集中于此 ---- */
@@ -9407,29 +9590,119 @@ function _scfEsc(s) {
 function _scfJsStr(s) {
   return _scfEsc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
-/* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留）：
- * 只记在这一页的内存里、不进存档、不落键，票据与担保各记各的，
- * 填错也原样留着（预览继续明说问题，不悄悄改数）；切页签、
- * 重摆界面都按草稿摆回。没填过就是原来的预设数，开局样子
- * 照旧；读档（scfinanceRestore）或新开局（scfResetAmountDraftUI）
- * 回到预设数，上一局填的数不串过来。 */
+/* 界面上正填着的金额草稿（v2.68 自选、v2.69 跨页签保留、
+ * v2.70 可选刷新保留）：默认只记在这一页的内存里、不进
+ * 存档、不落键，票据与担保各记各的，填错也原样留着（预
+ * 览继续明说问题，不悄悄改数）；切页签、重摆界面都按草
+ * 稿摆回。没填过就是原来的预设数，开局样子照旧；没勾
+ * 「记住我填的数」时读档（scfinanceRestore）或新开局
+ * （scfResetAmountDraftUI）回到预设数，上一局填的数不串
+ * 过来。勾上后草稿随 scfinance.amountDraft 一起保存、改
+ * 数同步更新、刷新读档恢复；取消勾选清掉已存草稿。 */
 var _SCF_DRAFT_DEFAULTS = { noteAmount: '100000', guaranteeAmount: '200000' };
 var _scfUiDraft = { noteAmount: _SCF_DRAFT_DEFAULTS.noteAmount,
   guaranteeAmount: _SCF_DRAFT_DEFAULTS.guaranteeAmount };
+var _scfUiDraftRemember = false; /* 默认不勾，零变化 */
 /* 眼下两份草稿（只读副本，改副本不动真草稿）。 */
 function scfAmountDraftUI() {
   return { noteAmount: _scfUiDraft.noteAmount,
     guaranteeAmount: _scfUiDraft.guaranteeAmount };
 }
-/* 草稿回到预设数：读档、新开局时调。界面上正摆着输入框就一并
- * 摆回预设数与对应预览；不落键、不动现金、不动已办的票据担保。 */
-function scfResetAmountDraftUI() {
-  _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
-  _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+/* 眼下勾没勾「记住我填的数」。 */
+function scfAmountDraftRememberUI() { return !!_scfUiDraftRemember; }
+/* 把眼下草稿与勾选摆回界面上正摆着的输入框、预览与勾选框
+ * （不在界面上就什么都不动）。 */
+function _scfUiApplyDraft() {
   _scfUiSetInput('scfNoteAmount', _scfUiDraft.noteAmount);
   _scfUiSetInput('scfGuaranteeAmount', _scfUiDraft.guaranteeAmount);
   _scfUiSetPreview('scfNotePreview', scfNoteAmountPreview(_scfUiDraft.noteAmount).text);
   _scfUiSetPreview('scfGuaranteePreview', scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount).text);
+  try {
+    if (typeof document !== 'undefined' && document && document.getElementById) {
+      var el = document.getElementById('scfRememberAmountDraft');
+      if (el) el.checked = !!_scfUiDraftRemember;
+    }
+  } catch (e) {}
+}
+/* 已存草稿自愈：只认勾选为真、两个数是短字符串（数字也
+ * 收，摆回时转成字符串）的那一份；残缺的整份清掉、按没
+ * 勾处理，不猜老板填的是什么。 */
+function _scfHealAmountDraft(s) {
+  var d = s ? s.amountDraft : null;
+  var okVal = function (v) {
+    return (typeof v === 'string' && v.length <= 64) ||
+      (typeof v === 'number' && isFinite(v));
+  };
+  if (!d || typeof d !== 'object' || Array.isArray(d) ||
+      d.remember !== true || !okVal(d.noteAmount) ||
+      !okVal(d.guaranteeAmount)) {
+    if (s) delete s.amountDraft;
+    return null;
+  }
+  s.amountDraft = { remember: true,
+    noteAmount: String(d.noteAmount),
+    guaranteeAmount: String(d.guaranteeAmount) };
+  return s.amountDraft;
+}
+/* 勾着时把眼下草稿写进已存的那一份（改数时调；没勾就
+ * 什么都不动、不落键，与 v2.69 一样）。不触发重摆界面，
+ * 免得正填着数被打断；关页面/刷新前保存照常带上它。 */
+function _scfPersistAmountDraft() {
+  if (!_scfUiDraftRemember) return false;
+  var s = _scfEnsure();
+  if (!s) return false;
+  s.amountDraft = { remember: true,
+    noteAmount: String(_scfUiDraft.noteAmount).slice(0, 64),
+    guaranteeAmount: String(_scfUiDraft.guaranteeAmount).slice(0, 64) };
+  return true;
+}
+/* 清掉已存草稿；这本账若只为记住草稿才落的键（没开过
+ * 票、没签过担保、没设信托、没记录），整键清掉，回到没
+ * 动过的样子。已办的事一概不动。 */
+function _scfClearSavedAmountDraft() {
+  var st = _scfState();
+  var s = _scfPeek();
+  if (!st || !s) return false;
+  delete s.amountDraft;
+  if (!(s.notes && s.notes.length) &&
+      !(s.guarantees && s.guarantees.length) && !s.trust &&
+      !(s.log && s.log.length) && !s.seq) {
+    try { delete st.scfinance; } catch (e) { st.scfinance = undefined; }
+  }
+  return true;
+}
+/* 勾/取消「记住我填的数」（界面勾选框与 mut 入口）。
+ * 勾上：先把两个框里眼下的数记进草稿，再随账保存，往后
+ * 改数同步更新、刷新读档恢复。取消：清掉已存草稿，这一
+ * 局框里的数先留着，往后刷新读档回预设数。不动现金、
+ * 不动已办的票据担保。 */
+function scfSetAmountDraftRememberUI(checked) {
+  if (checked) {
+    /* 框里可能有还没触发联动的数，先记下来再保存 */
+    if (typeof scfSyncNoteAmountDraftUI === 'function') scfSyncNoteAmountDraftUI();
+    if (typeof scfSyncGuaranteeAmountDraftUI === 'function') scfSyncGuaranteeAmountDraftUI();
+    _scfUiDraftRemember = true;
+    _scfPersistAmountDraft();
+  } else {
+    _scfUiDraftRemember = false;
+    _scfClearSavedAmountDraft();
+  }
+  _scfUiApplyDraft();
+  _scfBump();
+  return { remember: !!_scfUiDraftRemember,
+    noteAmount: _scfUiDraft.noteAmount,
+    guaranteeAmount: _scfUiDraft.guaranteeAmount };
+}
+/* 草稿回到预设数且不勾：新开局时调，读档没记下草稿时也
+ * 走这里。界面上正摆着输入框就一并摆回预设数、对应预览
+ * 与没勾的勾选框；清掉已存草稿（新一局不继承上一局记
+ * 下的数），不动现金、不动已办的票据担保。 */
+function scfResetAmountDraftUI() {
+  _scfUiDraftRemember = false;
+  _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
+  _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+  _scfClearSavedAmountDraft();
+  _scfUiApplyDraft();
   return scfAmountDraftUI();
 }
 function _scfCash() { var st = _scfState(); return st && st.money ? _scfNum(st.money.cash) : null; }
@@ -9560,16 +9833,32 @@ function _scfHeal(s) {
   if (_scfNum(s.lastDay) == null) s.lastDay = _scfDay();
   if (_scfNum(s.lastTickDay) == null) s.lastTickDay = _scfDay();
   if (_scfNum(s.seq) == null) s.seq = 0;
+  _scfHealAmountDraft(s); /* v2.70 记下的草稿残缺就清掉按没勾 */
   return s;
 }
 function scfinanceRestore() {
-  /* 读档：金额草稿不进存档，回到预设数，上一局填的不串过来。
-   * 存档里没有这一域时也照样重置（仍不落键），免得集成那边
-   * 无条件调本函数时草稿还留着上一局的数。 */
+  /* 读档：勾了「记住我填的数」且存档里记下了草稿，就恢复
+   * 勾选与两个数（填错也原样恢复，预览继续明说问题）；
+   * 没勾/旧档没这一项/残缺的，回到预设数且不勾，上一局
+   * 填的不串过来。存档里没有这一域时也照样重置（仍不落
+   * 键），免得集成那边无条件调本函数时草稿还留着上一局
+   * 的数。 */
   var s = _scfPeek();
   if (!s) { scfResetAmountDraftUI(); return false; } /* 没这个键就不落键，开局样子照旧 */
-  _scfHeal(s); /* 先自愈再重置草稿，预览读到的都是摆正的数 */
-  scfResetAmountDraftUI();
+  _scfHeal(s); /* 先自愈，预览读到的都是摆正的数 */
+  var saved = s.amountDraft || null;
+  if (saved && saved.remember === true) {
+    _scfUiDraftRemember = true;
+    _scfUiDraft.noteAmount = saved.noteAmount;
+    _scfUiDraft.guaranteeAmount = saved.guaranteeAmount;
+    _scfUiApplyDraft();
+  } else {
+    /* 没记下草稿：只重置内存草稿与勾选，不动这本账本身 */
+    _scfUiDraftRemember = false;
+    _scfUiDraft.noteAmount = _SCF_DRAFT_DEFAULTS.noteAmount;
+    _scfUiDraft.guaranteeAmount = _SCF_DRAFT_DEFAULTS.guaranteeAmount;
+    _scfUiApplyDraft();
+  }
   return true;
 }
 function _scfLog(s, day, text, amount) {
@@ -10231,12 +10520,14 @@ function _scfUiSetInput(id, value) {
 }
 function scfNoteAmountUI(rawAmount) {
   _scfUiDraft.noteAmount = String(rawAmount == null ? '' : rawAmount);
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfNoteAmountPreview(rawAmount);
   _scfUiSetPreview('scfNotePreview', p.text);
   return p;
 }
 function scfGuaranteeAmountUI(rawAmount) {
   _scfUiDraft.guaranteeAmount = String(rawAmount == null ? '' : rawAmount);
+  _scfPersistAmountDraft(); /* 勾了记住才同步保存，没勾零变化 */
   var p = scfGuaranteeAmountPreview(rawAmount);
   _scfUiSetPreview('scfGuaranteePreview', p.text);
   return p;
@@ -10497,9 +10788,11 @@ function scfinanceOverview() {
     guarantees: [], guaranteesActiveYuan: 0,
     guaranteeCapYuan: cash != null ? Math.floor(cash * SCF_PARAMS.guaranteeCapCashRatio) : null,
     /* v2.68 界面上正填的金额与预览（只读现算，不落键）；
-     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数 */
+     * v2.69 草稿跨页签保留在内存里，读档 / 新开局回预设数；
+     * v2.70 勾了「记住我填的数」才随账保存、刷新读档恢复 */
     noteAmountDraft: _scfUiDraft.noteAmount,
     guaranteeAmountDraft: _scfUiDraft.guaranteeAmount,
+    amountDraftRemember: !!_scfUiDraftRemember,
     noteAmountPreview: scfNoteAmountPreview(_scfUiDraft.noteAmount),
     guaranteeAmountPreview: scfGuaranteeAmountPreview(_scfUiDraft.guaranteeAmount),
     trust: null,
@@ -10554,6 +10847,11 @@ function scfinanceHTML() {
   var h = '<div class="scfinance-card">';
   h += '<h3>票据、担保与员工持股信托</h3>';
   h += '<p>货款可以开票延期付，加盟店借钱可以替它担保收担保费，员工可以经信托持有公司份额。三件事都由你亲手开，不开就什么都不动。</p>';
+  h += '<p><label><input id="scfRememberAmountDraft" type="checkbox"' +
+    (ov.amountDraftRemember ? ' checked' : '') +
+    ' onchange="scfSetAmountDraftRememberUI(this.checked)">记住我填的数</label>' +
+    ' 勾上后，下次打开时票面金额和担保金额还是你填的这两个数；' +
+    '不勾就回到 ¥100,000 和 ¥200,000。取消勾选就忘掉记下的数。</p>';
 
   h += '<h4>供应商票据</h4>';
   h += '<p>向供应商开承兑票据，这笔货款就延期到票面日子再付（90 天或 180 天），到期整笔从账上兑付。开票后供应商那边关系热络些，采购价照旧。供应商等不及可以自己拿票去贴现提前拿钱，那是它和银行的事，不动公司的钱。到期现金不够，票据记逾期，罚息按票面万分之五按日计。</p>';
@@ -10662,12 +10960,14 @@ try {
     if (GAME.sel && !GAME.sel.scfinanceOverview) GAME.sel.scfinanceOverview = scfinanceOverview;
     if (GAME.sel && !GAME.sel.scfinanceAmountPreview) GAME.sel.scfinanceAmountPreview = scfAmountPreview;
     if (GAME.sel && !GAME.sel.scfinanceAmountDraft) GAME.sel.scfinanceAmountDraft = scfAmountDraftUI;
+    if (GAME.sel && !GAME.sel.scfinanceAmountDraftRemember) GAME.sel.scfinanceAmountDraftRemember = scfAmountDraftRememberUI;
     if (GAME.mut && !GAME.mut.scfinance) {
       GAME.mut.scfinance = { issueNote: scfIssueNote, signGuarantee: scfSignGuarantee,
         setupTrust: scfSetupTrust, trustDividend: scfTrustDividend,
         trustMemberLeave: scfTrustMemberLeave, tick: scfinanceV254Tick,
         amountPreview: scfAmountPreview, noteAmountPreview: scfNoteAmountPreview,
         guaranteeAmountPreview: scfGuaranteeAmountPreview,
+        setAmountDraftRemember: scfSetAmountDraftRememberUI,
         resetAmountDraft: scfResetAmountDraftUI };
     }
   }
@@ -10677,7 +10977,8 @@ try {
  * 1) build-twin.mjs 加区块 sandbox/scfinance.js，store.js 之后即可（全守卫）。
  *    全局名：SCF_PARAMS / scf* 函数（含金额预览 scfAmountPreview、
  *    界面联动 scfNoteAmountUI / scfGuaranteeAmountUI、草稿
- *    scfAmountDraftUI / scfResetAmountDraftUI 等）/
+ *    scfAmountDraftUI / scfResetAmountDraftUI、记住草稿
+ *    scfAmountDraftRememberUI / scfSetAmountDraftRememberUI 等）/
  *    scfinanceV254Tick / scfinanceRestore / scfinanceHTML /
  *    scfinanceOverview。
  * 2) 日界 tick：在日界推进处调 scfinanceV254Tick(day)（幂等；玩家
@@ -10686,11 +10987,15 @@ try {
  * 3) save.js 恢复段加一行（format 仍为 1）：
  *      if (g && g.scfinance) { try { GAME.state.scfinance = _saveClone(g.scfinance);
  *        if (typeof scfinanceRestore === 'function') scfinanceRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.scfinance 一个。金额草稿
- *    不进存档：scfinanceRestore 已把草稿回预设数；存档里没有
- *    scfinance 键的读档、以及同会话新开局，集成组另调一次
- *    scfResetAmountDraftUI()（或无条件调 scfinanceRestore()），
- *    上一局填的数才不串过来。
+ *    需持久化的状态键只有 GAME.state.scfinance 一个，save.js
+ *    无需改（整状态克隆、无白名单，amountDraft 随 scfinance
+ *    一起存）。v2.70 起玩家勾了「记住我填的数」草稿才进
+ *    scfinance.amountDraft，scfinanceRestore 恢复勾选与两个
+ *    数；没勾/旧档没这一项 scfinanceRestore 把草稿回预设数
+ *    且不勾。存档里没有 scfinance 键的读档、以及同会话新
+ *    开局，集成组另调一次 scfResetAmountDraftUI()（或无条
+ *    件调 scfinanceRestore()），上一局填的数才不串过来；
+ *    新开局调 reset 也会清掉已存草稿。
  * 4) 界面挂载：财务或总览拼 scfinanceHTML()；按钮 onclick 直调
  *    GAME.mut.scfinance.*（issueNote / signGuarantee / setupTrust /
  *    trustDividend / trustMemberLeave），宿主在调用后重渲染本卡片，
@@ -10700,7 +11005,11 @@ try {
  *    ¥100,000 票 / ¥200,000 担保；填错当场明说拒绝、零副作用，
  *    满大事线走确认重试、办成后确认留档。v2.69 起填的金额草稿
  *    在同一次游玩里跨页签保留（内存里，票据 / 担保各记各的，
- *    填错原样留着并明说问题），读档 / 新开局回预设数；满大事
+ *    填错原样留着并明说问题），读档 / 新开局回预设数。v2.70
+ *    起卡上多「记住我填的数」勾选（默认不勾、零变化；勾上
+ *    草稿随账保存、改数同步、刷新读档恢复，取消勾选清掉已
+ *    存草稿），overview 带 amountDraftRemember，mut 带
+ *    setAmountDraftRemember。满大事
  *    线退居二线被拦下时，确认文案带面额 / 担保额、敞口、到期
  *    日子 / 每季担保费与「或有承诺将来可能真出钱」。信托每月 ¥30,000 持
  *    2%、补记分红 ¥1,000,000 仍是按钮上的预设数。
@@ -10915,6 +11224,20 @@ try {
  *     仍标暂无；接着折进新轮次时，逐轮日子先长到 48
  *     轮才再往总区间里折。没挤出过的店照旧不落归档
  *     键、零变化。
+ * 21) 海外归档总区间明细（v2.70）：更早折进总区间的
+ *     那一段不再只念轮数与合起来的起止日子——这一段一
+ *     共花了多少、完全恢复一共提前了多少天、走完/作罢/
+ *     没走完各几轮、来客对照汇总（几轮记下了、恢复与不
+ *     做活动各合起来多少天、平均约少几成与各轮最低最
+ *     高、少丢了多少天的平常来客）都在店卡归档折叠区
+ *     明示。逐轮日子条目顺带记下这一轮的花费、提前与
+ *     对照，折进总区间时累进 olderDetail，体积仍有界
+ *     （逐轮至多 48 条、总区间只多一本小累计）。旧档早
+ *     先已折进总区间、当时没记下这一段花费的标暂无，
+ *     不拿收进累计的全部轮次总数往回推；那段话里另把
+ *     全部归档轮次的总花费、总提前与来客对照汇总明示
+ *     清楚，两笔数不混。没挤出过的店照旧不落归档键、
+ *     零变化。
  * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
  * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
  * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
@@ -11071,7 +11394,7 @@ var OVERSEAS_DEBT_PARAMS = {
   }
 };
 
-/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子，v2.69 逐轮日子扩到 48 轮） ----
+/* ---- 历轮与来历的累计归档（v2.66，v2.67 补来客对照，v2.68 补逐轮日子，v2.69 逐轮日子扩到 48 轮，v2.70 总区间明细） ----
  * 小账与来历都只留最近若干轮/笔，被挤出去的不再整段
  * 丢掉：折进归档累计里（几轮、总花费、总提前天数、
  * 走完/作罢各几轮；来历几笔、净涨跌、最高最低到过
@@ -11099,15 +11422,45 @@ var OVERSEAS_DEBT_PARAMS = {
  * 束）。旧档归档没有 ranges 就是当时没记下结束日子：
  * 归档总轮数减去记下日子的轮数，差的那几轮标暂无，
  * 不反推；旧档早先已折进总区间的轮次也不展开，接着
- * 折新轮次时逐轮日子先长到 48 轮才再往总区间折。 */
+ * 折新轮次时逐轮日子先长到 48 轮才再往总区间折。
+ * 总区间明细（v2.70）：逐轮条目在起止后顺带记这一轮
+ * 的花费、提前天数与来客对照（[开始, 结束, 状态码,
+ * 花费, 提前, 对照恢复天数, 对照原定天数, 少丢百分之
+ * 一天, 原定少丢百分之一天, 约少成数×10, 原定约少成
+ * 数×10]，没对照时恢复天数记 -1），折进总区间时累进
+ * olderDetail（这一段总花费、总提前、走完/作罢/没走
+ * 完各几轮、对照汇总，口径同上按天加权）。旧条目只
+ * 有起止三格、或旧档总区间里已有轮次却没有
+ * olderDetail，就是当时没记下这一段的花费：known 记
+ * 假、明细标暂无，不拿全部归档总数往回推；往后新折
+ * 进来的轮次照常累加，但整段仍标暂无，免得拿半截数
+ * 冒充整段。体积有界：逐轮至多 48 条、总区间一本小
+ * 累计。 */
 function _ovEpisodeArchiveRangeCap() {
   var cap = OVERSEAS_DEBT_PARAMS.reputationArchiveRangeCap;
   return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 48;
 }
-/* 逐轮起止超了上限，最旧的折进总区间：只留几轮、最早
- * 哪天开始、最晚哪天结束，体积有界。 */
+function _ovOlderDetailBlank(known) {
+  return { known: !!known, totalCny: 0, advancedDays: 0,
+    completedCount: 0, interruptedCount: 0, unfinishedCount: 0,
+    comparisonCount: 0, comparisonActualDays: 0,
+    comparisonCounterfactualDays: 0,
+    comparisonActualGuestDaysLostX100: 0,
+    comparisonCounterfactualGuestDaysLostX100: 0,
+    comparisonActualShortfallPctMin: null,
+    comparisonActualShortfallPctMax: null,
+    comparisonCounterfactualShortfallPctMin: null,
+    comparisonCounterfactualShortfallPctMax: null };
+}
+/* 逐轮起止超了上限，最旧的折进总区间：留几轮、最早哪
+ * 天开始、最晚哪天结束，并把这一轮的花费、提前与对照
+ * 累进总区间明细（v2.70）；旧条目没记下花费的，整段
+ * 明细改记没记下，标暂无不反推。体积有界。 */
 function _ovEpisodeArchiveRollRanges(out) {
   var cap = _ovEpisodeArchiveRangeCap();
+  if (!out.olderDetail || typeof out.olderDetail !== 'object') {
+    out.olderDetail = _ovOlderDetailBlank(out.olderRangeCount === 0);
+  }
   while (out.ranges.length > cap) {
     var r = out.ranges.shift();
     out.olderRangeCount += 1;
@@ -11117,6 +11470,40 @@ function _ovEpisodeArchiveRollRanges(out) {
     if (r[2] !== 2 && (out.olderLastEndDay == null ||
         r[1] > out.olderLastEndDay)) {
       out.olderLastEndDay = r[1];
+    }
+    var d = out.olderDetail;
+    if (r[2] === 1) d.interruptedCount += 1;
+    else if (r[2] === 2) d.unfinishedCount += 1;
+    else d.completedCount += 1;
+    if (r.length >= 11) {
+      d.totalCny += r[3];
+      d.advancedDays += r[4];
+      if (r[5] >= 0) {
+        d.comparisonCount += 1;
+        d.comparisonActualDays += r[5];
+        d.comparisonCounterfactualDays += r[6];
+        d.comparisonActualGuestDaysLostX100 += r[7];
+        d.comparisonCounterfactualGuestDaysLostX100 += r[8];
+        var aPct = r[9] / 10, cPct = r[10] / 10;
+        if (d.comparisonActualShortfallPctMin == null ||
+            aPct < d.comparisonActualShortfallPctMin) {
+          d.comparisonActualShortfallPctMin = aPct;
+        }
+        if (d.comparisonActualShortfallPctMax == null ||
+            aPct > d.comparisonActualShortfallPctMax) {
+          d.comparisonActualShortfallPctMax = aPct;
+        }
+        if (d.comparisonCounterfactualShortfallPctMin == null ||
+            cPct < d.comparisonCounterfactualShortfallPctMin) {
+          d.comparisonCounterfactualShortfallPctMin = cPct;
+        }
+        if (d.comparisonCounterfactualShortfallPctMax == null ||
+            cPct > d.comparisonCounterfactualShortfallPctMax) {
+          d.comparisonCounterfactualShortfallPctMax = cPct;
+        }
+      }
+    } else {
+      d.known = false; /* 这一轮当时没记下花费，整段标暂无 */
     }
   }
   return out;
@@ -11134,6 +11521,10 @@ function _ovEpisodeArchiveNorm(raw) {
     lastEndDay: null, ranges: [],
     olderRangeCount: 0, olderFirstStartDay: null,
     olderLastEndDay: null,
+    /* 总区间明细（v2.70）：更早那一段的总花费、总提前、
+     * 走完/作罢/没走完与对照汇总。旧档总区间里已有轮次
+     * 却没这一项就是当时没记下，known 记假、标暂无。 */
+    olderDetail: _ovOlderDetailBlank(true),
     /* 来客对照汇总（v2.67）：有对照几轮、恢复/原定各一共
      * 多少天、来客少丢多少（百分之一天）、各轮约少几成
      * 的最低最高。旧档没这几项就是当时没记下，留零/暂无。 */
@@ -11225,14 +11616,114 @@ function _ovEpisodeArchiveNorm(raw) {
     out.olderFirstStartDay = null;
     out.olderLastEndDay = null;
   }
+  /* 总区间明细自愈（v2.70）：总区间还没有轮次时明细是
+   * 空的、记下为真，往后折进来照常累；已有轮次却没这
+   * 一项（旧档）或数对不平，就是当时没记下这一段的花
+   * 费，known 记假、标暂无，不拿全部总数往回推。 */
+  var _rawOlder = (raw.olderDetail &&
+    typeof raw.olderDetail === 'object' &&
+    !Array.isArray(raw.olderDetail)) ? raw.olderDetail : null;
+  if (!out.olderRangeCount) {
+    out.olderDetail = _ovOlderDetailBlank(true);
+  } else if (!_rawOlder) {
+    out.olderDetail = _ovOlderDetailBlank(false);
+  } else {
+    var _od = _ovOlderDetailBlank(_rawOlder.known === true);
+    _od.totalCny = _ovArchiveNum(_rawOlder.totalCny);
+    _od.advancedDays = _ovArchiveNum(_rawOlder.advancedDays);
+    _od.completedCount = _ovArchiveNum(_rawOlder.completedCount);
+    _od.interruptedCount = _ovArchiveNum(_rawOlder.interruptedCount);
+    _od.unfinishedCount = _ovArchiveNum(_rawOlder.unfinishedCount);
+    _od.comparisonCount = Math.min(_od.completedCount,
+      _ovArchiveNum(_rawOlder.comparisonCount));
+    _od.comparisonActualDays =
+      _ovArchiveNum(_rawOlder.comparisonActualDays);
+    _od.comparisonCounterfactualDays =
+      _ovArchiveNum(_rawOlder.comparisonCounterfactualDays);
+    _od.comparisonActualGuestDaysLostX100 = Math.min(
+      _od.comparisonActualDays * 100,
+      _ovArchiveNum(_rawOlder.comparisonActualGuestDaysLostX100));
+    _od.comparisonCounterfactualGuestDaysLostX100 = Math.min(
+      _od.comparisonCounterfactualDays * 100,
+      _ovArchiveNum(
+        _rawOlder.comparisonCounterfactualGuestDaysLostX100));
+    _od.comparisonActualShortfallPctMin =
+      _pctOrNull(_rawOlder.comparisonActualShortfallPctMin);
+    _od.comparisonActualShortfallPctMax =
+      _pctOrNull(_rawOlder.comparisonActualShortfallPctMax);
+    _od.comparisonCounterfactualShortfallPctMin =
+      _pctOrNull(_rawOlder.comparisonCounterfactualShortfallPctMin);
+    _od.comparisonCounterfactualShortfallPctMax =
+      _pctOrNull(_rawOlder.comparisonCounterfactualShortfallPctMax);
+    if (!_od.comparisonCount) {
+      _od.comparisonActualDays = 0;
+      _od.comparisonCounterfactualDays = 0;
+      _od.comparisonActualGuestDaysLostX100 = 0;
+      _od.comparisonCounterfactualGuestDaysLostX100 = 0;
+      _od.comparisonActualShortfallPctMin = null;
+      _od.comparisonActualShortfallPctMax = null;
+      _od.comparisonCounterfactualShortfallPctMin = null;
+      _od.comparisonCounterfactualShortfallPctMax = null;
+    } else {
+      if (_od.comparisonActualShortfallPctMin == null ||
+          _od.comparisonActualShortfallPctMax == null) {
+        _od.comparisonActualShortfallPctMin = null;
+        _od.comparisonActualShortfallPctMax = null;
+      } else if (_od.comparisonActualShortfallPctMin >
+          _od.comparisonActualShortfallPctMax) {
+        var _swapOA = _od.comparisonActualShortfallPctMin;
+        _od.comparisonActualShortfallPctMin =
+          _od.comparisonActualShortfallPctMax;
+        _od.comparisonActualShortfallPctMax = _swapOA;
+      }
+      if (_od.comparisonCounterfactualShortfallPctMin == null ||
+          _od.comparisonCounterfactualShortfallPctMax == null) {
+        _od.comparisonCounterfactualShortfallPctMin = null;
+        _od.comparisonCounterfactualShortfallPctMax = null;
+      } else if (_od.comparisonCounterfactualShortfallPctMin >
+          _od.comparisonCounterfactualShortfallPctMax) {
+        var _swapOC = _od.comparisonCounterfactualShortfallPctMin;
+        _od.comparisonCounterfactualShortfallPctMin =
+          _od.comparisonCounterfactualShortfallPctMax;
+        _od.comparisonCounterfactualShortfallPctMax = _swapOC;
+      }
+    }
+    /* 走完/作罢/没走完合起来对不上总区间轮数，整段明细
+     * 就对不平，改记没记下、标暂无。 */
+    if (_od.completedCount + _od.interruptedCount +
+        _od.unfinishedCount !== out.olderRangeCount) {
+      _od.known = false;
+    }
+    out.olderDetail = _od;
+  }
   out.ranges = (Array.isArray(raw.ranges) ? raw.ranges : [])
     .filter(function (r) {
       return Array.isArray(r) && _ovNum(r[0]) != null &&
         _ovNum(r[1]) != null && Math.floor(r[1]) >= Math.floor(r[0]) &&
         (r[2] == null || r[2] === 0 || r[2] === 1 || r[2] === 2);
     }).map(function (r) {
-      return [Math.floor(r[0]), Math.floor(r[1]),
+      var base = [Math.floor(r[0]), Math.floor(r[1]),
         r[2] == null ? 0 : r[2]];
+      /* v2.70 逐轮条目顺带的花费/提前/对照：齐全且对得
+       * 上才留，残缺的退回只有起止三格，折进总区间时整
+       * 段明细标暂无，不编数。没对照时恢复天数记 -1。 */
+      if (r.length >= 11 && _ovNum(r[3]) != null && r[3] >= 0 &&
+          _ovNum(r[4]) != null && r[4] >= 0 &&
+          _ovNum(r[5]) != null && Math.floor(r[5]) >= -1 &&
+          _ovNum(r[6]) != null && r[6] >= 0 &&
+          _ovNum(r[7]) != null && r[7] >= 0 &&
+          _ovNum(r[8]) != null && r[8] >= 0 &&
+          _ovNum(r[9]) != null && r[9] >= 0 && r[9] <= 1000 &&
+          _ovNum(r[10]) != null && r[10] >= 0 && r[10] <= 1000 &&
+          (Math.floor(r[5]) < 0 ||
+            (r[7] <= Math.floor(r[5]) * 100 &&
+             r[8] <= Math.floor(r[6]) * 100))) {
+        return base.concat([Math.round(r[3]), Math.floor(r[4]),
+          Math.floor(r[5]), Math.floor(r[6]),
+          Math.floor(r[7]), Math.floor(r[8]),
+          Math.round(r[9]), Math.round(r[10])]);
+      }
+      return base;
     });
   /* 记下日子的轮数不能超过归档总轮数；残缺的先舍更早
    * 总区间的轮数，再舍逐轮里最旧的，免得念出对不平的数。 */
@@ -11241,6 +11732,11 @@ function _ovEpisodeArchiveNorm(raw) {
     if (!out.olderRangeCount) {
       out.olderFirstStartDay = null;
       out.olderLastEndDay = null;
+      out.olderDetail = _ovOlderDetailBlank(true);
+    } else if (out.olderDetail.completedCount +
+        out.olderDetail.interruptedCount +
+        out.olderDetail.unfinishedCount !== out.olderRangeCount) {
+      out.olderDetail.known = false; /* 舍掉轮次后明细对不平 */
     }
     if (out.ranges.length > out.count) {
       out.ranges = out.ranges.slice(out.ranges.length - out.count);
@@ -11314,13 +11810,18 @@ function _ovEpisodeArchivePrune(archive, records) {
  * 走完的轮次不进汇总，往后念的时候标暂无，不反推。
  * 逐轮起止一并记下（v2.68）：走完记走完那天、作罢记
  * 作罢那天、没走完记原定回到平常那天并标明没走完；
- * 起止对不上的轮次不记日子，往后标暂无。 */
+ * 起止对不上的轮次不记日子，往后标暂无。逐轮条目顺
+ * 带记这一轮的花费、提前与对照（v2.70），折进总区
+ * 间时累进总区间明细。 */
 function _ovEpisodeArchiveFold(archive, folded, day, status) {
   var out = _ovEpisodeArchiveNorm(archive);
   (folded || []).forEach(function (ep) {
     out.count += 1;
-    out.totalCny += Math.max(0, Math.round(_ovNum(ep.totalCny) || 0));
-    out.advancedDays += Math.max(0, Math.floor(_ovNum(ep.advancedDays) || 0));
+    var epTotalCny = Math.max(0, Math.round(_ovNum(ep.totalCny) || 0));
+    var epAdvancedDays =
+      Math.max(0, Math.floor(_ovNum(ep.advancedDays) || 0));
+    out.totalCny += epTotalCny;
+    out.advancedDays += epAdvancedDays;
     out.boostCount += Math.max(0, Math.floor(_ovNum(ep.boostCount) || 0));
     var completedDay = null;
     var rangeStatus = 2;
@@ -11340,9 +11841,11 @@ function _ovEpisodeArchiveFold(archive, folded, day, status) {
       rangeStatus = 0;
       rangeEndDay = completedDay;
     } else out.unfinishedCount += 1;
+    var epComparison = null;
     if (completedDay != null && Array.isArray(ep.boosts)) {
       var cmp = _ovEpisodeComparison(ep, completedDay);
       if (cmp) {
+        epComparison = cmp;
         out.comparisonCount += 1;
         out.comparisonActualDays += cmp.actualDays;
         out.comparisonCounterfactualDays += cmp.counterfactualDays;
@@ -11383,7 +11886,20 @@ function _ovEpisodeArchiveFold(archive, folded, day, status) {
         out.lastStartDay = sd;
       }
       if (rangeEndDay != null && rangeEndDay >= sd) {
-        out.ranges.push([sd, rangeEndDay, rangeStatus]);
+        /* v2.70 条目顺带记花费/提前/对照，折进总区间时
+         * 累进明细；没对照恢复天数记 -1。 */
+        out.ranges.push(epComparison
+          ? [sd, rangeEndDay, rangeStatus, epTotalCny,
+            epAdvancedDays, epComparison.actualDays,
+            epComparison.counterfactualDays,
+            Math.round(epComparison.actualGuestDaysLost * 100),
+            Math.round(
+              epComparison.counterfactualGuestDaysLost * 100),
+            Math.round(epComparison.actualShortfallPct * 10),
+            Math.round(
+              epComparison.counterfactualShortfallPct * 10)]
+          : [sd, rangeEndDay, rangeStatus, epTotalCny,
+            epAdvancedDays, -1, 0, 0, 0, 0, 0]);
         if (rangeStatus !== 2 && (out.lastEndDay == null ||
             rangeEndDay > out.lastEndDay)) {
           out.lastEndDay = rangeEndDay;
@@ -11442,6 +11958,162 @@ function _ovEpisodeArchiveView(archive) {
           : '第 ' + r[0] + ' 天开始、没走完（原定第 ' + r[1] +
             ' 天回到平常，结束日子暂无）' };
   });
+  /* 总区间明细（v2.70）：更早那一段的轮数、起止、总
+   * 花费、总提前与来客对照汇总一并明示。明细记下了才
+   * 念这一段的数；旧档当时没记下的标暂无，不拿全部归
+   * 档总数往回推，那段话里另把全部归档轮次的总花费、
+   * 总提前与对照汇总（读现有累计字段）明示清楚。 */
+  var _weightedPct = function (lostX100, days) {
+    return days > 0 ? Math.round(lostX100 / days * 10) / 10 : 0;
+  };
+  var _pctRangeText = function (count, min, max) {
+    if (count <= 1 || min == null || max == null) return '';
+    return min === max ? '，每一轮都是约少 ' + min + '%'
+      : '，各轮约少 ' + min + '% 到 ' + max + '%';
+  };
+  var olderDetailRaw = (a.olderDetail &&
+    typeof a.olderDetail === 'object' &&
+    !Array.isArray(a.olderDetail)) ? a.olderDetail : null;
+  var olderDetailKnown = !!(olderRangeCount && olderDetailRaw &&
+    olderDetailRaw.known === true &&
+    (olderDetailRaw.completedCount || 0) +
+      (olderDetailRaw.interruptedCount || 0) +
+      (olderDetailRaw.unfinishedCount || 0) === olderRangeCount);
+  var olderCmpCount = olderDetailKnown
+    ? (olderDetailRaw.comparisonCount || 0) : null;
+  var olderCmpActualPct = olderCmpCount ? _weightedPct(
+    olderDetailRaw.comparisonActualGuestDaysLostX100 || 0,
+    olderDetailRaw.comparisonActualDays || 0) : null;
+  var olderCmpCounterPct = olderCmpCount ? _weightedPct(
+    olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0,
+    olderDetailRaw.comparisonCounterfactualDays || 0) : null;
+  var olderCmpSavedDays = olderCmpCount
+    ? ((olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0) -
+       (olderDetailRaw.comparisonActualGuestDaysLostX100 || 0)) / 100
+    : null;
+  var olderComparison = olderCmpCount ? {
+    count: olderCmpCount,
+    unknownCompletedCount: Math.max(0,
+      (olderDetailRaw.completedCount || 0) - olderCmpCount),
+    actualDays: olderDetailRaw.comparisonActualDays || 0,
+    counterfactualDays:
+      olderDetailRaw.comparisonCounterfactualDays || 0,
+    actualGuestDaysLost:
+      (olderDetailRaw.comparisonActualGuestDaysLostX100 || 0) / 100,
+    counterfactualGuestDaysLost:
+      (olderDetailRaw.comparisonCounterfactualGuestDaysLostX100 || 0) /
+        100,
+    savedGuestDays: olderCmpSavedDays,
+    actualShortfallPct: olderCmpActualPct,
+    counterfactualShortfallPct: olderCmpCounterPct,
+    actualShortfallPctMin:
+      olderDetailRaw.comparisonActualShortfallPctMin,
+    actualShortfallPctMax:
+      olderDetailRaw.comparisonActualShortfallPctMax,
+    counterfactualShortfallPctMin:
+      olderDetailRaw.comparisonCounterfactualShortfallPctMin,
+    counterfactualShortfallPctMax:
+      olderDetailRaw.comparisonCounterfactualShortfallPctMax } : null;
+  var olderText = '';
+  if (olderRangeCount) {
+    olderText = '更早的 ' + olderRangeCount +
+      ' 轮只留合起来的日子' +
+      (a.olderFirstStartDay != null
+        ? '：从第 ' + a.olderFirstStartDay + ' 天开始'
+        : '：开始日子暂无') +
+      (a.olderLastEndDay != null
+        ? '、到第 ' + a.olderLastEndDay + ' 天结束'
+        : '、结束日子暂无') + '，不再逐轮列。';
+    if (olderDetailKnown) {
+      var olderParts = [];
+      if (olderDetailRaw.completedCount) {
+        olderParts.push(olderDetailRaw.completedCount + ' 轮走完了');
+      }
+      if (olderDetailRaw.interruptedCount) {
+        olderParts.push(olderDetailRaw.interruptedCount + ' 轮作罢');
+      }
+      if (olderDetailRaw.unfinishedCount) {
+        olderParts.push(olderDetailRaw.unfinishedCount + ' 轮没走完');
+      }
+      olderText += '这更早的 ' + olderRangeCount + ' 轮一共花了 ' +
+        _ovMoney(olderDetailRaw.totalCny || 0) +
+        '，完全恢复一共提前了 ' +
+        (olderDetailRaw.advancedDays || 0) + ' 天' +
+        (olderParts.length ? '，其中' + olderParts.join('、') : '') +
+        '。';
+      if (olderCmpCount) {
+        olderText += '这更早的 ' + olderRangeCount + ' 轮里，有 ' +
+          olderCmpCount + ' 轮记下了来客对照：这 ' + olderCmpCount +
+          ' 轮恢复的日子合起来一共 ' +
+          (olderDetailRaw.comparisonActualDays || 0) +
+          ' 天，那段日子来客平均约少 ' + olderCmpActualPct + '%' +
+          _pctRangeText(olderCmpCount,
+            olderDetailRaw.comparisonActualShortfallPctMin,
+            olderDetailRaw.comparisonActualShortfallPctMax) +
+          '；要是不做活动、按原日子慢慢缓，合起来一共要等 ' +
+          (olderDetailRaw.comparisonCounterfactualDays || 0) +
+          ' 天，平均约少 ' + olderCmpCounterPct + '%' +
+          _pctRangeText(olderCmpCount,
+            olderDetailRaw.comparisonCounterfactualShortfallPctMin,
+            olderDetailRaw.comparisonCounterfactualShortfallPctMax) +
+          (olderCmpSavedDays > 0
+            ? '，相当于一共少丢了约 ' + olderCmpSavedDays +
+              ' 天的平常来客。'
+            : olderCmpSavedDays < 0
+              ? '，相当于一共多丢了约 ' + (-olderCmpSavedDays) +
+                ' 天的平常来客。'
+              : '，相当于少丢的天数正好抵平。');
+      }
+      var olderUnknownCompleted = Math.max(0,
+        (olderDetailRaw.completedCount || 0) - (olderCmpCount || 0));
+      if (olderUnknownCompleted) {
+        olderText += olderCmpCount
+          ? '这更早一段另有 ' + olderUnknownCompleted +
+            ' 轮走完了，可当时没记下开始时的样子，来客对照暂无。'
+          : '这更早一段走完的 ' + olderUnknownCompleted +
+            ' 轮当时没记下开始时的样子，来客对照暂无。';
+      }
+      var olderNoCmpParts = [];
+      if (olderDetailRaw.interruptedCount) {
+        olderNoCmpParts.push(
+          '作罢的 ' + olderDetailRaw.interruptedCount + ' 轮');
+      }
+      if (olderDetailRaw.unfinishedCount) {
+        olderNoCmpParts.push(
+          '没走完的 ' + olderDetailRaw.unfinishedCount + ' 轮');
+      }
+      if (olderNoCmpParts.length) {
+        olderText += '这更早一段' + olderNoCmpParts.join('和') +
+          '来客对照暂无。';
+      }
+      if (!olderCmpCount && !olderUnknownCompleted &&
+          !olderNoCmpParts.length) {
+        olderText += '这更早的 ' + olderRangeCount +
+          ' 轮来客对照暂无。';
+      }
+    } else {
+      olderText += '这更早的 ' + olderRangeCount +
+        ' 轮一共花了多少、提前了多少天、来客对照怎么样，' +
+        '当时没记下，暂无，不拿收进累计的全部轮次往回推。';
+      var allCmpCount = a.comparisonCount || 0;
+      olderText += '收进累计的全部 ' + (a.count || olderRangeCount) +
+        ' 轮一共花了 ' + _ovMoney(a.totalCny || 0) +
+        '，完全恢复一共提前了 ' + (a.advancedDays || 0) + ' 天' +
+        (allCmpCount
+          ? '；其中 ' + allCmpCount +
+            ' 轮记下了来客对照，恢复的日子合起来一共 ' +
+            (a.comparisonActualDays || 0) + ' 天、来客平均约少 ' +
+            _weightedPct(a.comparisonActualGuestDaysLostX100 || 0,
+              a.comparisonActualDays || 0) +
+            '%，要是不做活动合起来一共要等 ' +
+            (a.comparisonCounterfactualDays || 0) +
+            ' 天、平均约少 ' +
+            _weightedPct(
+              a.comparisonCounterfactualGuestDaysLostX100 || 0,
+              a.comparisonCounterfactualDays || 0) + '%'
+          : '；这全部轮次的来客对照暂无') + '。';
+    }
+  }
   var daysText;
   if (knownRangeCount > 0) {
     var dayParts = [earliestStartDay != null
@@ -11459,16 +12131,7 @@ function _ovEpisodeArchiveView(archive) {
         : '逐轮起止是') +
         rangeViews.map(function (r) { return r.text; }).join('、') + '。';
     }
-    if (olderRangeCount) {
-      daysText += '更早的 ' + olderRangeCount +
-        ' 轮只留合起来的日子' +
-        (a.olderFirstStartDay != null
-          ? '：从第 ' + a.olderFirstStartDay + ' 天开始'
-          : '：开始日子暂无') +
-        (a.olderLastEndDay != null
-          ? '、到第 ' + a.olderLastEndDay + ' 天结束'
-          : '、结束日子暂无') + '，不再逐轮列。';
-    }
+    if (olderRangeCount) daysText += olderText;
     if (unknownRangeCount) {
       daysText += '另有 ' + unknownRangeCount +
         ' 轮是早先收进来的，当时没记下起止日子，暂无，' +
@@ -11577,9 +12240,32 @@ function _ovEpisodeArchiveView(archive) {
     unknownRangeCount: unknownRangeCount,
     daysKnown: unknownRangeCount === 0 && a.count > 0,
     olderRangeCount: olderRangeCount,
+    /* 总区间明细（v2.70）：这一段的总花费/总提前/对照
+     * 汇总，记下了才有数、没记下为 null 并标暂无；全部
+     * 归档轮次的总数另列 archive*，两笔数不混。 */
     olderRange: olderRangeCount ? { count: olderRangeCount,
       earliestStartDay: a.olderFirstStartDay,
-      latestEndDay: a.olderLastEndDay } : null,
+      latestEndDay: a.olderLastEndDay,
+      detailKnown: olderDetailKnown,
+      totalCny: olderDetailKnown ? (olderDetailRaw.totalCny || 0) : null,
+      advancedDays: olderDetailKnown
+        ? (olderDetailRaw.advancedDays || 0) : null,
+      completedCount: olderDetailKnown
+        ? (olderDetailRaw.completedCount || 0) : null,
+      interruptedCount: olderDetailKnown
+        ? (olderDetailRaw.interruptedCount || 0) : null,
+      unfinishedCount: olderDetailKnown
+        ? (olderDetailRaw.unfinishedCount || 0) : null,
+      comparisonCount: olderCmpCount,
+      comparisonKnown: !!olderComparison,
+      comparison: olderComparison,
+      archiveCount: a.count || olderRangeCount,
+      archiveTotalCny: a.totalCny || 0,
+      archiveAdvancedDays: a.advancedDays || 0,
+      archiveComparisonCount: cmpCount,
+      archiveComparison: comparison,
+      text: olderText } : null,
+    olderRangeText: olderRangeCount ? olderText : null,
     daysText: daysText,
     comparisonCount: cmpCount,
     comparisonUnknownCompletedCount: unknownCompletedCount,
@@ -17386,7 +18072,28 @@ try {
  *    没记下日子的仍标暂无，接着折新轮次时 ranges 先
  *    长到 48 轮才再往总区间折。没挤出过的店不落归档
  *    键、零变化。来客口径与现金账不变，集成组无需新
- *    增接线，save.js 不用改，存档格式仍为 1。 */
+ *    增接线，save.js 不用改，存档格式仍为 1。
+ * 16) 海外归档总区间明细（v2.70）：无新增 mut，归档
+ *    ranges 逐轮条目由 [开始, 结束, 状态码] 扩为顺带
+ *    记花费/提前/对照的 11 格（没对照恢复天数 -1），
+ *    归档增 olderDetail 一本小累计（known/totalCny/
+ *    advancedDays/走完作罢没走完各几轮/对照汇总九项，
+ *    口径同 v2.67 按天加权），逐轮至多 48 条、体积仍
+ *    有界。只读出口 episodeArchive.olderRange 增
+ *    detailKnown/totalCny/advancedDays/三态轮数/
+ *    comparisonCount/comparison（没记下为 null）与
+ *    archiveCount/archiveTotalCny/archiveAdvancedDays/
+ *    archiveComparisonCount/archiveComparison（全部归
+ *    档总数，读现有累计字段）、text，另 olderRangeText；
+ *    店卡归档折叠区 text 明示总区间轮数、起止、这一段
+ *    总花费/总提前/对照汇总。旧档总区间已有轮次却没
+ *    olderDetail、或旧条目只有起止三格折进来，整段明
+ *    细标暂无不反推，那段话另明示全部归档总数；旧档
+ *    读档不丢不重号。没挤出过的店不落归档键、零变化。
+ *    来客口径与现金账不变，集成组无需新增接线，
+ *    save.js 不用改，存档格式仍为 1。注意 v269 体积/
+ *    键数/条目形状断言需按新口径同步（归档键 24→25、
+ *    ranges 条目 3 格→11 格、体积界放宽）。 */
 /* ================= 资本运作深化（sandbox/capops.js）v2.55 =================
  * 老板亲手开的三件事，默认开局零变化，玩家第一次动手才落键
  * （GAME.state.capops），只读与渲染不落键、不动现金：
@@ -19505,9 +20212,9 @@ function capopsHolderMajorGate(kind, amountYuan) {
   }
   var threshold = CAPOPS_PARAMS.relMajorInvestYuan;
   try {
-    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS &&
-        typeof GV_PARAMS.majorInvestYuan === 'number' && GV_PARAMS.majorInvestYuan > 0) {
-      threshold = GV_PARAMS.majorInvestYuan;
+    if (typeof governanceMajorLineYuan === 'function') {
+      var _line = governanceMajorLineYuan();
+      if (typeof _line === 'number' && _line > 0) threshold = _line;
     }
   } catch (e) {}
   var boardGate = null, boardBlock = null;
@@ -30691,6 +31398,7 @@ function renderMod(el, d, mod) {
     _gvBind('[data-gv-fix]', b => GAME.mut.governance.fixFinding(b.dataset.gvFix));
     _gvBind('[data-gv-arrears]', () => GAME.mut.governance.payArrears());
     _gvBind('[data-gv-propose]', () => { const k = el.querySelector('#gvKind'), t = el.querySelector('#gvTitle'), am = el.querySelector('#gvAmount'); return GAME.mut.governance.propose(k && k.value, t && t.value, +(am && am.value)); });
+    _gvBind('[data-gv-majorline]', () => { const m = el.querySelector('#gvMajorLine'); return GAME.mut.governance.proposeMajorLine(+(m && m.value)); });
     // v2.50 公司做的好事（csr.js）
     if (typeof csrHTML === 'function') { try { el.innerHTML += csrHTML(); } catch (e) {} }
     const _csrMsg = r => { const m = el.querySelector('#csrMsg'); if (m && r && r.ok === false) m.textContent = r.reason || '这件事暂时办不了'; return !(r && r.ok === false); };
@@ -34484,7 +35192,7 @@ function immTalkScan(day) {
           payload: { sub: 'leave', empId: e.id, empName: e.name, intent: intent },
           dueDay: day + 3, canSnooze: false,
           options: [
-            { id: 'raise', label: '留下来，我给你加薪', hint: '按薪档上浮一档，进下月发薪口径' },
+            { id: 'raise', label: '留下来，我给你加薪', hint: '按薪档上浮一档，下个月发薪就按新数' },
             { id: 'letgo', label: '好聚好散', hint: '不挽留，按正常流程走' },
           ],
         });
@@ -43642,7 +44350,7 @@ function secSettings(B) {
     '<div id="cloudBox"></div>' +
     '<div id="slotBox"><div class="setSub" style="font-size:12px;color:var(--mut);font-weight:700;margin:10px 0 4px">三个存档位，想留个分支进度时用</div><div id="slotList"></div></div>' +
     [['d3', '🏙', '3D 立体建筑', '地图性能影响：中'], ['wx', '🌦', '天气与昼夜效果', '跟随游戏时间'], ['bgm', '🎵', '背景音乐', '环境音效'], ['events', '🔔', '城市事件推送', '异常与机会实时提醒']].map(r => '<div class="setRow"><span>' + r[1] + ' ' + r[2] + '</span><span class="sd">' + r[3] + '</span><span class="tgl' + (window.__TWIN_PREFS[r[0]] ? ' on' : '') + '" data-pref="' + r[0] + '"></span></div>').join('') +
-    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.69</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
+    '<div class="kvR" style="margin-top:8px"><span>游戏版本</span><b>v2.70</b></div><div class="kvR" style="margin-top:8px"><span>保存进度</span><span><button class="actBtn" id="btnSaveSettings">保存进度</button> <span id="saveInfo" style="color:var(--mut);font-size:12px"></span></span></div></div>';
   B.querySelectorAll('.tgl[data-pref]').forEach(t => t.addEventListener('click', () => {
     const k = t.dataset.pref;
     const on = t.classList.toggle('on');
@@ -43757,12 +44465,12 @@ var GEOBASE = {
 const PER_STORE = 116000; // 单店投资：装修 ¥86,000 + 设备首批 ¥30,000
 const EXP_STAGES = [
   { dept: 'ceo', name: '扩张计划审批', sub: '批准年度扩张计划与投资额度', days: 1, gate: true, collab: '战略数据中心' },
-  { dept: 'str', name: '市场可行性分析', sub: '市场容量 · 竞争密度 · 可行性评分', days: 2, collab: '拓展建设中心' },
-  { dept: 'exp', name: '选址与建设', sub: '选址评分 · 租赁谈判 · 施工建设', days: 0, dyn: c => 3 + c * 0.2, collab: '法务合规中心' },
-  { dept: 'fin', name: '投资预算审核', sub: '投资预算 · 现金流 · 回报周期', days: 1.5, gate: true, collab: 'CEO 办公室' },
-  { dept: 'scm', name: '供应能力确认', sub: '原料 · 设备 · 供应商 · 配送', days: 2, collab: '运营管理中心' },
-  { dept: 'hr', name: '招聘与培训', sub: '店长 · 厨师 · 服务员', days: 0, dyn: c => 2 + c * 0.2, collab: '运营管理中心' },
-  { dept: 'ops', name: '开业准备与验收', sub: '开业筹备 · 运营验收 · 门店接管', days: 2, collab: '质量安全中心' },
+  { dept: 'str', name: '市场可行性分析', sub: '先看这座城容得下多少店、同行挤不挤，值不值得进', days: 2, collab: '拓展建设中心' },
+  { dept: 'exp', name: '选址与建设', sub: '挑铺子、跟房东谈租金，把店面装出来', days: 0, dyn: c => 3 + c * 0.2, collab: '法务合规中心' },
+  { dept: 'fin', name: '投资预算审核', sub: '算清要投多少钱、多久能回本', days: 1.5, gate: true, collab: 'CEO 办公室' },
+  { dept: 'scm', name: '供应能力确认', sub: '把原料、设备和配送都安排妥当', days: 2, collab: '运营管理中心' },
+  { dept: 'hr', name: '招聘与培训', sub: '把店长、厨师、服务员招齐培训好', days: 0, dyn: c => 2 + c * 0.2, collab: '运营管理中心' },
+  { dept: 'ops', name: '开业准备与验收', sub: '开业前逐项验收，交到店长手里', days: 2, collab: '质量安全中心' },
   { dept: 'qa', name: '食品安全检查', sub: '食品卫生 · 设备安全', days: 1, collab: '运营管理中心' },
 ];
 const PLAN_CITIES = { '广州': ['科学城', '番禺大学城', '白云嘉禾', '海珠客村', '荔湾上下九', '天河员村', '黄埔大沙地', '越秀东山口', '海珠江南西', '番禺市桥', '白云同和', '增城新塘'], '深圳': ['海岸城', '福田中心', '南山科技园', '宝安中心', '龙岗大运', '罗湖东门'], '上海': ['陆家嘴', '静安寺', '五角场', '徐家汇', '虹桥', '闵行'], '北京': ['三里屯', '中关村', '望京', '西单', '朝阳大悦城', '通州'], '杭州': ['湖滨', '滨江', '西湖', '下沙'], '成都': ['太古里', '春熙路', '高新', '金牛'] };
@@ -44011,7 +44719,7 @@ function completePlan(p) {
    * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
    * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
   try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
-  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
+  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已经开门迎客，开始有订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
   refreshPlansUI();
 }
 function ffDays(n) {
@@ -44054,12 +44762,12 @@ function renderPlanList() {
       '<div class="pipeChain">' + p.stages.map((s, i) => planStageNode(s, i, p.cur)).join('<div class="pipeArr">→</div>') + '</div>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' + act + '</div>' +
       (p.status === 'active' ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">瓶颈分析（耗时最长的三个环节）: ' + bott.map(s => s.name + ' ' + s.effDays + ' 天（' + deptById(s.dept).name.replace('管理中心', '中心') + '效率 ' + s.factor.eff + ' · 在岗率 ' + Math.round(s.factor.ratio * 100) + '%）').join('；') + '</div>' : '') +
-      (done ? '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">✔ 已正式营业 · ' + p.count + ' 家门店已并入经营系统，开始产生订单、营收、成本与利润；员工绩效已纳入考核。</div>' : '') + '</div>';
+      (done ? '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">✔ 已正式营业 · ' + p.count + ' 家门店已经开门迎客，开始有订单、营收、成本与利润；员工绩效已纳入考核。</div>' : '') + '</div>';
   }).join('');
 }
 function renderPipelineTab(B) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建门店计划 · 跨部门协作流程</h4><div class="formGrid"><div><label>城市</label><select id="npCity"><option>广州</option><option>深圳</option><option>上海</option><option>北京</option><option>杭州</option><option>成都</option></select></div><div><label>新建门店数</label><input id="npCount" type="number" value="10" min="1" max="20"></div><div><label>单店投资</label><input value="¥116,000（装修 8.6 万 + 设备 3 万）" disabled></div><div><label>总投资 / 预计周期</label><input id="npSum" value="" disabled></div></div>' +
-    '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">流程：CEO 审批 → 市场分析 → 选址建设 → 预算审核 → 供应确认 → 招聘培训 → 开业验收 → 安全检查 → 正式营业。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
+    '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">从立项到开业要走好几站：先过你这一关，再看市场、挑铺子、审预算、备供应、招人培训，验收合格、安全检查过关，才能正式开门。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
     '<div id="planList"></div>' + renderCityEntryCard() +
     (typeof renderPropertyPortfolioCard === 'function' ? renderPropertyPortfolioCard() : '') +
     '<div class="miniCard glass"><h4>在建项目（既有）</h4><div class="kanban" style="grid-template-columns:repeat(5,1fr)">' + Object.entries(BIZ.pipe).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + '</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small></div>').join('') + '</div>').join('') + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">全周期平均 74 天：选址 12 天 → 签约 15 天 → 装修 32 天 → 招聘培训 10 天 → 筹备 5 天。</div></div>';
@@ -49914,7 +50622,7 @@ function strategyDeployExpand(opts) {
     return { ok: false, msg: '新开门店方向还能转 ' + fmt(available) + '，在' + city + '开一家要 ' + fmt(perStore) + '，不够立项；等下个月划拨到账再来。', reason: '可用额不够', available, perStore };
   }
   if (typeof createPlan !== 'function') {
-    return { ok: false, msg: '扩张立项还没接上，这笔钱先留在新开门店方向里，没有动。', reason: '立项未接', available };
+    return { ok: false, msg: '新开门店这笔钱先留在新开门店方向里，等你立项开店时再划过去，眼下没有动。', reason: '立项未接', available };
   }
   const plan = createPlan(city, count, opts.brandId || 'main');
   if (!plan) return { ok: false, msg: city + '这单扩张没能立项，组合的钱没动。', reason: '立项未成', available };
@@ -50016,7 +50724,7 @@ function strategyDeployKitchen(opts) {
       && typeof GAME.mut.kitchen.proposeExpansion === 'function')
     ? GAME.mut.kitchen.proposeExpansion
     : (typeof kitchenProposeExpansion === 'function' ? kitchenProposeExpansion : null);
-  if (!propose) return { ok: false, msg: '中央厨房扩产还没接上，这笔钱先留在中央厨房方向里，没有动。', reason: '扩产未接', available };
+  if (!propose) return { ok: false, msg: '中央厨房扩产这笔钱先留在中央厨房方向里，等你定下扩产时再划过去，眼下没有动。', reason: '扩产未接', available };
   let kitchens = [];
   try { kitchens = (GAME.state.kitchen && Array.isArray(GAME.state.kitchen.kitchens)) ? GAME.state.kitchen.kitchens : []; } catch (e) {}
   const kitchen = opts.kitchenId
@@ -50241,7 +50949,7 @@ function strategyExitAssess(storeId) {
     advice += '租约只剩约 ' + leaseDaysLeft + ' 天，等到期再走能省下违约金 ' + fmt(penalty) + '，不急就等一等。';
   }
   const lines = [
-    s.name + '（' + (s.city || '') + '）：月营收约 ' + fmt(monthlyRev) + '，月利润约 ' + fmt(monthlyProfit) + (losing ? '，在持续亏损' : '') + (revEstimated ? '（这家店没记细账，按全公司口径摊算）' : '') + '。',
+    s.name + '（' + (s.city || '') + '）：月营收约 ' + fmt(monthlyRev) + '，月利润约 ' + fmt(monthlyProfit) + (losing ? '，在持续亏损' : '') + (revEstimated ? '（这家店没记细账，先按全公司平均数估）' : '') + '。',
     '租约：月租 ' + fmt(rentMonthly) + (rentEstimated ? '（按面积估算）' : '') + (leaseDaysLeft == null ? '，到期日没记在册' : leaseDaysLeft < 0 ? '，已经到期约 ' + (-leaseDaysLeft) + ' 天' : '，还剩约 ' + leaseDaysLeft + ' 天') + '；提前解约违约金 ' + fmt(penalty) + '，押金不退。',
     '员工：编制 ' + staff + ' 人' + (staffEstimated ? '（按新店编制估算）' : '') + '，关店安置费 ' + fmt(severance) + '（约 ' + transferred + ' 人转其他店、' + (staff - transferred) + ' 人协商解除）；售店人随店走，留任安置 ' + fmt(sellStaffSettle) + '。',
     '关店：先付 ' + fmt(closeGross) + '，设备回收 ' + fmt(recovery) + '，净花 ' + fmt(closeNetCost) + '。',
@@ -50430,7 +51138,7 @@ function strategyExitCity(city, opts) {
     const msg = '整城撤出' + city + '不可逆：关 ' + assess.totals.storeCount + ' 家店，先付 ' + fmt(assess.totals.gross) + '、设备回收 ' + fmt(assess.totals.recovery) + '、净花 ' + fmt(assess.totals.netCost) + '，其余城市门店口碑会受点影响。想好了带 confirm:true 再执行。';
     return { ok: false, needConfirm: true, reason: msg, msg, assess };
   }
-  if (typeof exitCity !== 'function') return { ok: false, reason: '整城撤出的处置通道还没接上，先逐店关店或售店。', msg: '整城撤出通道未接上。', assess };
+  if (typeof exitCity !== 'function') return { ok: false, reason: '整城撤出眼下办不了，先逐店关店或售店，一家一家处置。', msg: '整城撤出眼下办不了。', assess };
   const r = exitCity(city);
   if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || '整城撤出没执行成。', msg: (r && r.reason) || '整城撤出没执行成。', assess, preview: r && r.preview };
   const v = _s248State();
@@ -53437,7 +54145,7 @@ function twinMigrateBrand(G, opts) {
  * ---------- 存档格式 ----------
  *   localStorage['twin_save_v1'] = JSON.stringify({
  *     format: 1,                 // TWIN_SAVE_FORMAT：twin 存档格式版本
- *     gameVersion: 'v2.69',      // TWIN_GAME_VERSION：桌面独立游戏版本
+ *     gameVersion: 'v2.70',      // TWIN_GAME_VERSION：桌面独立游戏版本
  *     savedAt: <ISO 时间>,        // 真实保存时间（new Date().toISOString()）
  *     savedDay: <number>,        // 保存时的游戏天数
  *     game: <GAME.state 全量克隆>,// 11 个域整体序列化，不做白名单：
@@ -53509,7 +54217,7 @@ function twinMigrateBrand(G, opts) {
  * 的存在性守卫）；不改 twinsave.js、twin.html、游戏仓库。
  */
 var TWIN_SAVE_FORMAT = 1;
-var TWIN_GAME_VERSION = 'v2.69';
+var TWIN_GAME_VERSION = 'v2.70';
 var TWIN_SAVE_KEY = 'twin_save_v1';
 /* 阶段 5 整切备份键：v2.1 首次启动检测到待迁移旧档（无 cutover 标记）时，先把
  * 该档 payload 原文抄进本键，再写 cutover 标记与后续保存；回退后保留，不许删。
@@ -57886,7 +58594,7 @@ function bankPaySupplierEarly(opts) {
     else if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.payPayableEarly === 'function')
       payFn = function (id, o) { return GAME.mut.kitchen.payPayableEarly(id, o); };
   } catch (e) {}
-  if (!payFn) return { ok: false, reason: '供应链那边的应付账还没接上，先到供应链中心付这笔货款' };
+  if (!payFn) return { ok: false, reason: '这笔货款先到供应链中心去付，那边账上才对得上' };
   var res = payFn(opts.payableId, { viaBankName: prof.name });
   if (!res || !res.ok) return res || { ok: false, reason: '这笔货款没付成' };
   var rel = _bankRel(st, bankId); rel.volume += res.paid; rel.deals++;
@@ -96700,7 +97408,9 @@ function fdr2MajorConfirmLogView(limit) {
     backstageCount: log.filter(function (e) {
       return e.mode !== 'reign'; }).length,
     emptyText: log.length ? ''
-      : '还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。',
+      : '还没有大事拦到你面前亲手拍板过。这里记的是退居二线时' +
+        '亲手拍板放行的大事，往后逐笔留在这里；眼下是空的，' +
+        '下载也只有表头。',
   };
 }
 /* ---- v2.68 确认记录导出一份留底 ----
@@ -96745,7 +97455,9 @@ function fdr2MajorConfirmExport(format) {
     filename: fmt === 'csv' ? '大事确认记录.csv' : '大事确认记录.txt',
     note: log.length
       ? '抄好了：一共 ' + log.length + ' 笔，整段复制就能留底。导出不花钱，记录本身不动。'
-      : '眼下还没有留档的大事，这份是空的；导出不花钱，记录本身不动。',
+      : '眼下还没有留档的大事，这份' +
+        (fmt === 'csv' ? '只有表头' : '是空的') +
+        '；导出不花钱，记录本身不动。',
   };
 }
 /* 任命卡上眼下摆不摆导出那一份、摆哪一种：只换这一
@@ -96806,7 +97518,9 @@ function fdr2MajorConfirmDownloadFile(format, dateStr) {
       : 'text/plain;charset=utf-8',
     note: exp.count
       ? '一共 ' + exp.count + ' 笔，存成一份文件带走；存文件不花钱，记录本身不动。'
-      : '眼下还没有留档的大事，这份文件是空的；存文件不花钱，记录本身不动。',
+      : '眼下还没有留档的大事，这份文件' +
+        (isCsv ? '只有表头' : '是空的') +
+        '；存文件不花钱，记录本身不动。',
   };
 }
 function _fdr2DownloadPick(opts, name) {
@@ -96874,7 +97588,8 @@ function fdr2DownloadMajorConfirm(format, opts) {
         ? '存好了：一共 ' + file.count + ' 笔，已经存成「' +
           file.filename + '」带走。存文件不花钱，记录本身不动。'
         : '存好了：眼下还没有留档的大事，「' + file.filename +
-          '」是空的。存文件不花钱，记录本身不动。',
+          '」' + (file.format === 'csv' ? '只有表头' : '是空的') +
+          '。存文件不花钱，记录本身不动。',
     };
   } catch (e) {
     try {
@@ -97621,7 +98336,9 @@ function fdr2SuccessionHTML() {
    * 时办的满线大事也逐笔留档，每笔标明当时情形；有
    * 记录时可以导出一份整段复制留底，导出不花钱。
    * v2.69 另可把确认记录存成一份文件带走（表格/文
-   * 字两种，文件名带日子），整段复制照旧留着。 */
+   * 字两种，文件名带日子），整段复制照旧留着。
+   * v2.70 还没留过档时也摆导出与下载，并明说这里
+   * 记的是什么、眼下下载只有表头；有记录时照旧。 */
   h += '<div class="cpNote">你亲手拍板过的大事：</div>' +
     '<div class="cpNote">' + (o.majorConfirmReignRecordOn
       ? '亲政留档开着：亲政时办的满线大事也逐笔留在这里，和退居二线时确认放行的分开标注。'
@@ -97630,14 +98347,12 @@ function fdr2SuccessionHTML() {
     (o.majorConfirmReignRecordOn
       ? '<button class="actBtn" data-fdr-act="succ-major-reign-record-off">关掉亲政留档</button> '
       : '<button class="actBtn" data-fdr-act="succ-major-reign-record-on">打开亲政留档</button> ') +
-    (o.majorConfirmCount
-      ? '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="csv">下载确认记录（表格）</button> ' +
-        '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="text">下载确认记录（文字）</button>'
-      : '') +
+    '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="csv">导出确认记录（表格）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-export" data-fdr-id="text">导出确认记录（文字）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="csv">下载确认记录（表格）</button> ' +
+    '<button class="actBtn" data-fdr-act="succ-major-download" data-fdr-id="text">下载确认记录（文字）</button>' +
     '</div>' +
-    (o.majorConfirmCount && _fdr2MajorExportFormat
+    (_fdr2MajorExportFormat
       ? (function () {
           var exp = fdr2MajorConfirmExport(_fdr2MajorExportFormat);
           return '<div class="cpNote">' + _fdr2SuccEsc(exp.note) +
@@ -97665,7 +98380,14 @@ function fdr2SuccessionHTML() {
               : '一共确认放行过 ' + o.majorConfirmCount + ' 笔大事。') +
             '</div>'
           : '')
-      : '<div class="cpNote">还没有大事拦到你面前亲手拍板过，退居二线后确认放行的会逐笔留在这里。</div>');
+      : '<div class="cpNote">还没有大事拦到你面前亲手拍板过。' +
+        '这里记的是退居二线时拦到你面前、由你亲手拍板放行的大事，' +
+        '往后逐笔留在这里，哪一天、什么事、多少钱、当时情形都写清' +
+        (o.majorConfirmReignRecordOn
+          ? '；亲政留档开着，亲政时办的满线大事也记。'
+          : '。') +
+        '眼下这份记录是空的，现在下载只会得到只有表头的空表，' +
+        '点导出摆出来整段复制的也一样是空的，都不花钱、记录本身不动。</div>');
   if (o.appointmentHist.length) {
     /* 代行范围定过、解除过的留档已经在上面的代行日志里
      * 按种类翻看，这里不再重复列；没任命时照旧全列。 */
@@ -101868,7 +102590,7 @@ function valEnsureParamSet() {
       erp: 'A 股长期多赚的 5%–6%', kd: '按实际借款的加权利率（经营贷台账加旧贷）',
       oldLoanRate: '旧贷利率，只在算公司值多少钱时用',
     },
-    note: '开局定下的第一版算法，之后改动都另记一版',
+    note: '开局定下的头一版规矩，之后改动都另记一版',
   };
   st.paramSets.push(ps);
   return ps;
@@ -101974,7 +102696,7 @@ function valDebtAdapter() {
 function valMacroAdapter(paramSet) {
   var ps = paramSet || valEnsureParamSet();
   var v = ps.values || VAL_PARAMS;
-  var out = { transition: true, rfBp: v.rfFallbackBp, lpr5yBp: null, source: '参数表过渡值（银行利率体系未接入）', sssgBandBp: [v.sssgPessBp, v.sssgBaseBp, v.sssgOptBp] };
+  var out = { transition: true, rfBp: v.rfFallbackBp, lpr5yBp: null, source: '暂按现行银行利率估的数', sssgBandBp: [v.sssgPessBp, v.sssgBaseBp, v.sssgOptBp] };
   if (v.waccSourceBankFirst) {
     try {
       var bank = (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state.bank : null;
@@ -104047,7 +104769,7 @@ function valComputeWACC(paramSet, bs) {
   else if (kdBp == null) missing.push('债务成本不可算（无可计息债务）');
   return {
     rfBp: macro.rfBp, rfSource: macro.source, rfTransition: macro.transition,
-    betaBp: betaBp, betaSource: '参数口径（资本市场同行股价格序列未接入）', erpBp: erpBp,
+    betaBp: betaBp, betaSource: '按同行行情估的数', erpBp: erpBp,
     keBp: keBp, kdBp: kdBp, kdNote: debt.kdNote, tBp: tBp,
     dC: dC, eC: eC, eSource: eSource, eInvalid: eInvalid,
     wD: eInvalid ? null : Math.round(dC / tot * 10000), wE: eInvalid ? null : Math.round(eC / tot * 10000),
@@ -116353,7 +117075,7 @@ function brandMemberLinkPlan() {
     plan.lines.push('老客人多回来带来的增量营收每天大约 ' + brandMoney(plan.incrementalRevenue)
       + '，食材钱约 ' + brandMoney(plan.foodCost) + '。这截只在这笔互通账里算一次，店里日常来客不重复算。');
   }
-  if (!tierInfo.fromMemberLedger) plan.lines.push('会员账还没接上，人数等级先按开局的构成估，积分先不算。');
+  if (!tierInfo.fromMemberLedger) plan.lines.push('会员人数等级先按开局的构成估，积分先不算，等会员账记细了再算准。');
   return plan;
 }
 function brandMemberLinkView() {

@@ -3,12 +3,12 @@
 const PER_STORE = 116000; // 单店投资：装修 ¥86,000 + 设备首批 ¥30,000
 const EXP_STAGES = [
   { dept: 'ceo', name: '扩张计划审批', sub: '批准年度扩张计划与投资额度', days: 1, gate: true, collab: '战略数据中心' },
-  { dept: 'str', name: '市场可行性分析', sub: '市场容量 · 竞争密度 · 可行性评分', days: 2, collab: '拓展建设中心' },
-  { dept: 'exp', name: '选址与建设', sub: '选址评分 · 租赁谈判 · 施工建设', days: 0, dyn: c => 3 + c * 0.2, collab: '法务合规中心' },
-  { dept: 'fin', name: '投资预算审核', sub: '投资预算 · 现金流 · 回报周期', days: 1.5, gate: true, collab: 'CEO 办公室' },
-  { dept: 'scm', name: '供应能力确认', sub: '原料 · 设备 · 供应商 · 配送', days: 2, collab: '运营管理中心' },
-  { dept: 'hr', name: '招聘与培训', sub: '店长 · 厨师 · 服务员', days: 0, dyn: c => 2 + c * 0.2, collab: '运营管理中心' },
-  { dept: 'ops', name: '开业准备与验收', sub: '开业筹备 · 运营验收 · 门店接管', days: 2, collab: '质量安全中心' },
+  { dept: 'str', name: '市场可行性分析', sub: '先看这座城容得下多少店、同行挤不挤，值不值得进', days: 2, collab: '拓展建设中心' },
+  { dept: 'exp', name: '选址与建设', sub: '挑铺子、跟房东谈租金，把店面装出来', days: 0, dyn: c => 3 + c * 0.2, collab: '法务合规中心' },
+  { dept: 'fin', name: '投资预算审核', sub: '算清要投多少钱、多久能回本', days: 1.5, gate: true, collab: 'CEO 办公室' },
+  { dept: 'scm', name: '供应能力确认', sub: '把原料、设备和配送都安排妥当', days: 2, collab: '运营管理中心' },
+  { dept: 'hr', name: '招聘与培训', sub: '把店长、厨师、服务员招齐培训好', days: 0, dyn: c => 2 + c * 0.2, collab: '运营管理中心' },
+  { dept: 'ops', name: '开业准备与验收', sub: '开业前逐项验收，交到店长手里', days: 2, collab: '质量安全中心' },
   { dept: 'qa', name: '食品安全检查', sub: '食品卫生 · 设备安全', days: 1, collab: '运营管理中心' },
 ];
 const PLAN_CITIES = { '广州': ['科学城', '番禺大学城', '白云嘉禾', '海珠客村', '荔湾上下九', '天河员村', '黄埔大沙地', '越秀东山口', '海珠江南西', '番禺市桥', '白云同和', '增城新塘'], '深圳': ['海岸城', '福田中心', '南山科技园', '宝安中心', '龙岗大运', '罗湖东门'], '上海': ['陆家嘴', '静安寺', '五角场', '徐家汇', '虹桥', '闵行'], '北京': ['三里屯', '中关村', '望京', '西单', '朝阳大悦城', '通州'], '杭州': ['湖滨', '滨江', '西湖', '下沙'], '成都': ['太古里', '春熙路', '高新', '金牛'] };
@@ -257,7 +257,7 @@ function completePlan(p) {
    * custSeedNewStores）：此前要等次日界才补种，首日口碑按公式现算；
    * customers.js 未加载时 typeof 守卫静默跳过，次日界仍会补种。 */
   try { if (typeof custSeedNewStores === 'function') custSeedNewStores(); } catch (e) {}
-  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已并入经营系统 · 开始产生订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
+  firePlanToast('🏪', p.city + ' ' + newStores.length + ' 家新店正式营业！', '已经开门迎客，开始有订单、营收与利润 · 全国门店 ' + GAME_STORES + ' 家' + (region.refused.size ? ' · 另有 ' + region.refused.size + ' 家按区域保护协商不开' : ''));
   refreshPlansUI();
 }
 function ffDays(n) {
@@ -300,12 +300,12 @@ function renderPlanList() {
       '<div class="pipeChain">' + p.stages.map((s, i) => planStageNode(s, i, p.cur)).join('<div class="pipeArr">→</div>') + '</div>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">' + act + '</div>' +
       (p.status === 'active' ? '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">瓶颈分析（耗时最长的三个环节）: ' + bott.map(s => s.name + ' ' + s.effDays + ' 天（' + deptById(s.dept).name.replace('管理中心', '中心') + '效率 ' + s.factor.eff + ' · 在岗率 ' + Math.round(s.factor.ratio * 100) + '%）').join('；') + '</div>' : '') +
-      (done ? '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">✔ 已正式营业 · ' + p.count + ' 家门店已并入经营系统，开始产生订单、营收、成本与利润；员工绩效已纳入考核。</div>' : '') + '</div>';
+      (done ? '<div style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px">✔ 已正式营业 · ' + p.count + ' 家门店已经开门迎客，开始有订单、营收、成本与利润；员工绩效已纳入考核。</div>' : '') + '</div>';
   }).join('');
 }
 function renderPipelineTab(B) {
   B.innerHTML = '<div class="miniCard glass" style="margin-bottom:12px"><h4>新建门店计划 · 跨部门协作流程</h4><div class="formGrid"><div><label>城市</label><select id="npCity"><option>广州</option><option>深圳</option><option>上海</option><option>北京</option><option>杭州</option><option>成都</option></select></div><div><label>新建门店数</label><input id="npCount" type="number" value="10" min="1" max="20"></div><div><label>单店投资</label><input value="¥116,000（装修 8.6 万 + 设备 3 万）" disabled></div><div><label>总投资 / 预计周期</label><input id="npSum" value="" disabled></div></div>' +
-    '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">流程：CEO 审批 → 市场分析 → 选址建设 → 预算审核 → 供应确认 → 招聘培训 → 开业验收 → 安全检查 → 正式营业。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
+    '<div style="display:flex;gap:10px;align-items:center"><button class="actBtn" id="npGo">立项启动</button><span style="font-size:12px;color:var(--mut);font-weight:700">从立项到开业要走好几站：先过你这一关，再看市场、挑铺子、审预算、备供应、招人培训，验收合格、安全检查过关，才能正式开门。部门效率、在岗率、现金都会影响进度。</span></div><div id="npMsg" style="font-size:12.5px;color:#7BC98F;font-weight:800;margin-top:8px"></div></div>' +
     '<div id="planList"></div>' + renderCityEntryCard() +
     (typeof renderPropertyPortfolioCard === 'function' ? renderPropertyPortfolioCard() : '') +
     '<div class="miniCard glass"><h4>在建项目（既有）</h4><div class="kanban" style="grid-template-columns:repeat(5,1fr)">' + Object.entries(BIZ.pipe).map(([stage, list]) => '<div class="kbCol glass"><h5>' + stage + '<span>' + list.length + '</span></h5>' + list.map(c => '<div class="kbCard">' + c[0] + '<br><small>' + c[1] + '</small></div>').join('') + '</div>').join('') + '</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:10px">全周期平均 74 天：选址 12 天 → 签约 15 天 → 装修 32 天 → 招聘培训 10 天 → 筹备 5 天。</div></div>';

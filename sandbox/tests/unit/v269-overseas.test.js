@@ -136,10 +136,10 @@ test('归档 40 轮逐轮日子全留：走完/作罢/没走完标注口径不�
     olderRangeCount: 0, olderFirstStartDay: null,
     olderLastEndDay: null });
   expect(arc.ranges).toHaveLength(40);
-  expect(arc.ranges[0]).toEqual([10, 17, 0]);
-  expect(arc.ranges[1]).toEqual([20, 23, 1]);
-  expect(arc.ranges[38]).toEqual([390, 397, 0]);
-  expect(arc.ranges[39]).toEqual([400, 407, 2]);
+  expect(arc.ranges[0].slice(0,3)).toEqual([10, 17, 0]);
+  expect(arc.ranges[1].slice(0,3)).toEqual([20, 23, 1]);
+  expect(arc.ranges[38].slice(0,3)).toEqual([390, 397, 0]);
+  expect(arc.ranges[39].slice(0,3)).toEqual([400, 407, 2]);
 
   const s0 = snap(g), cash0 = cash(g);
   const rev = review(g);
@@ -196,8 +196,8 @@ test('恰好 48 轮全留，第 49 轮起更早的折总区间', () => {
   expect(arc48).toMatchObject({ count: 48, olderRangeCount: 0,
     firstStartDay: 10, lastStartDay: 480, lastEndDay: 487 });
   expect(arc48.ranges).toHaveLength(48);
-  expect(arc48.ranges[0]).toEqual([10, 17, 0]);
-  expect(arc48.ranges[47]).toEqual([480, 487, 0]);
+  expect(arc48.ranges[0].slice(0,3)).toEqual([10, 17, 0]);
+  expect(arc48.ranges[47].slice(0,3)).toEqual([480, 487, 0]);
   const view48 = review(g48).episodeArchive;
   expect(view48).toMatchObject({ rangeCount: 48,
     knownRangeCount: 48, unknownRangeCount: 0, olderRange: null });
@@ -212,8 +212,8 @@ test('恰好 48 轮全留，第 49 轮起更早的折总区间', () => {
     olderFirstStartDay: 10, olderLastEndDay: 17,
     firstStartDay: 10, lastStartDay: 490, lastEndDay: 497 });
   expect(arc49.ranges).toHaveLength(48);
-  expect(arc49.ranges[0]).toEqual([20, 27, 0]);
-  expect(arc49.ranges[47]).toEqual([490, 497, 0]);
+  expect(arc49.ranges[0].slice(0,3)).toEqual([20, 27, 0]);
+  expect(arc49.ranges[47].slice(0,3)).toEqual([490, 497, 0]);
   const view49 = review(g49).episodeArchive;
   expect(view49).toMatchObject({ earliestStartDay: 10,
     latestEndDay: 497, rangeCount: 48, knownRangeCount: 49,
@@ -258,7 +258,7 @@ test('旧档 v2.68 归档读档不丢不重号，总区间不展开，接着折�
     olderFirstStartDay: 10, olderLastEndDay: 527,
     firstStartDay: 10, lastStartDay: 760, lastEndDay: 767 });
   expect(arc.ranges).toHaveLength(24);
-  expect(arc.ranges[0]).toEqual([530, 537, 0]);
+  expect(arc.ranges[0].slice(0,3)).toEqual([530, 537, 0]);
   const rev = review(g);
   expect(rev).toMatchObject({ episodeCount: 100,
     archivedEpisodeCount: 76, retainedEpisodeCount: 24 });
@@ -289,8 +289,8 @@ test('旧档 v2.68 归档读档不丢不重号，总区间不展开，接着折�
     olderFirstStartDay: 10, olderLastEndDay: 527,
     firstStartDay: 10, lastStartDay: 1240, lastEndDay: 1247 });
   expect(arc2.ranges).toHaveLength(48);
-  expect(arc2.ranges[0]).toEqual([530, 537, 0]);
-  expect(arc2.ranges[47]).toEqual([1240, 1247, 0]);
+  expect(arc2.ranges[0].slice(0,3)).toEqual([530, 537, 0]);
+  expect(arc2.ranges[47].slice(0,3)).toEqual([1240, 1247, 0]);
   const rev2 = review(g2);
   expect(rev2.episodeCount).toBe(124);
   expect(rev2.latest.roundNo).toBe(124);
@@ -315,8 +315,8 @@ test('旧档 v2.68 归档读档不丢不重号，总区间不展开，接着折�
     olderFirstStartDay: 10, olderLastEndDay: 537,
     lastStartDay: 1250, lastEndDay: 1257 });
   expect(arc3.ranges).toHaveLength(48);
-  expect(arc3.ranges[0]).toEqual([540, 547, 0]);
-  expect(arc3.ranges[47]).toEqual([1250, 1257, 0]);
+  expect(arc3.ranges[0].slice(0,3)).toEqual([540, 547, 0]);
+  expect(arc3.ranges[47].slice(0,3)).toEqual([1250, 1257, 0]);
   expect(review(g3).latest.roundNo).toBe(125);
 });
 
@@ -373,7 +373,7 @@ test('更旧归档没记下日子仍暂无不反推；逐轮超 48 轮读档折�
   expect(arc3).toMatchObject({ count: 60, olderRangeCount: 12,
     olderFirstStartDay: 10, olderLastEndDay: 127 });
   expect(arc3.ranges).toHaveLength(48);
-  expect(arc3.ranges[0]).toEqual([130, 137, 0]);
+  expect(arc3.ranges[0].slice(0,3)).toEqual([130, 137, 0]);
   expect(review(g3).episodeArchive).toMatchObject({
     knownRangeCount: 60, unknownRangeCount: 0, rangeCount: 48 });
 });
@@ -405,7 +405,7 @@ test('动手做活动挤出最旧一轮：归档逐轮由 47 长到 48 轮不折
   expect(arc).toMatchObject({ count: 48, olderRangeCount: 0,
     firstStartDay: 100, lastStartDay: 600, lastEndDay: 607 });
   expect(arc.ranges).toHaveLength(48);
-  expect(arc.ranges[47]).toEqual([600, 607, 0]);
+  expect(arc.ranges[47].slice(0,3)).toEqual([600, 607, 0]);
   const rev = review(g);
   expect(rev.episodeCount).toBe(72);
   expect(rev.latest.roundNo).toBe(72);
@@ -439,8 +439,8 @@ test('归档体积有界：挤出 76 轮与 976 轮逐轮都封顶 48 轮、键�
     lastEndDay: 767, olderRangeCount: 28,
     olderFirstStartDay: 10, olderLastEndDay: 287 });
   expect(arc.ranges).toHaveLength(48);
-  expect(arc.ranges[0]).toEqual([290, 297, 0]);
-  expect(arc.ranges[47]).toEqual([760, 767, 0]);
+  expect(arc.ranges[0].slice(0,3)).toEqual([290, 297, 0]);
+  expect(arc.ranges[47].slice(0,3)).toEqual([760, 767, 0]);
   expect(Object.keys(arc).sort()).toEqual([
     'advancedDays', 'boostCount', 'comparisonActualDays',
     'comparisonActualGuestDaysLostX100',
@@ -451,11 +451,10 @@ test('归档体积有界：挤出 76 轮与 976 轮逐轮都封顶 48 轮、键�
     'comparisonCounterfactualShortfallPctMax',
     'comparisonCounterfactualShortfallPctMin', 'completedCount',
     'count', 'coveredBoosts', 'firstStartDay', 'interruptedCount',
-    'lastEndDay', 'lastStartDay', 'olderFirstStartDay',
-    'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
+    'lastEndDay', 'lastStartDay', 'olderDetail', 'olderFirstStartDay', 'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
     'unfinishedCount']);
   expect(arc.coveredBoosts).toHaveLength(0);
-  expect(JSON.stringify(arc).length).toBeLessThan(1400);
+  expect(JSON.stringify(arc).length).toBeLessThan(3000) /* v2.70 总区间明细 */;
   const view = review(g).episodeArchive;
   expect(view).toMatchObject({ earliestStartDay: 10,
     latestEndDay: 767, knownRangeCount: 76,
@@ -479,10 +478,10 @@ test('归档体积有界：挤出 76 轮与 976 轮逐轮都封顶 48 轮、键�
     olderLastEndDay: 9287, lastStartDay: 9760,
     lastEndDay: 9767 });
   expect(arc2.ranges).toHaveLength(48);
-  expect(arc2.ranges[0]).toEqual([9290, 9297, 0]);
-  expect(arc2.ranges[47]).toEqual([9760, 9767, 0]);
-  expect(Object.keys(arc2)).toHaveLength(24);
-  expect(JSON.stringify(arc2).length).toBeLessThan(1400);
+  expect(arc2.ranges[0].slice(0,3)).toEqual([9290, 9297, 0]);
+  expect(arc2.ranges[47].slice(0,3)).toEqual([9760, 9767, 0]);
+  expect(Object.keys(arc2)).toHaveLength(25) /* v2.70 olderDetail */;
+  expect(JSON.stringify(arc2).length).toBeLessThan(3000) /* v2.70 总区间明细 */;
   const view2 = review(g2).episodeArchive;
   expect(view2).toMatchObject({ earliestStartDay: 10,
     latestEndDay: 9767, knownRangeCount: 976,

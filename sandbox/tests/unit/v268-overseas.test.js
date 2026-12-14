@@ -153,9 +153,9 @@ test('挤出归档后逐轮日子仍可查：起止与挤出前对平', () => {
   // 存档里逐轮紧凑起止 [开始, 结束, 状态码]，与挤出前对平
   expect(st.debtReputationBoosts.episodeArchive).toMatchObject({
     count: 4, firstStartDay: 100, lastStartDay: 400, lastEndDay: 403,
-    olderRangeCount: 0, olderFirstStartDay: null, olderLastEndDay: null,
-    ranges: [[100, 107, 0], [200, 210, 0], [300, 307, 0],
-      [400, 403, 1]] });
+    olderRangeCount: 0, olderFirstStartDay: null, olderLastEndDay: null });
+  expect(st.debtReputationBoosts.episodeArchive.ranges.map(r => r.slice(0, 3)))
+    .toEqual([[100, 107, 0], [200, 210, 0], [300, 307, 0], [400, 403, 1]]); /* v2.70 条目扩为 11 格 */
 
   const s0 = snap(g), cash0 = cash(g);
   const arc = review(g).episodeArchive;
@@ -213,7 +213,9 @@ test('动手做活动挤出最旧一轮：起止当场记进归档', () => {
   expect(st.debtReputationBoosts.episodes).toHaveLength(24);
   expect(st.debtReputationBoosts.episodeArchive).toMatchObject({
     count: 1, firstStartDay: 10, lastStartDay: 10, lastEndDay: 17,
-    ranges: [[10, 17, 0]], olderRangeCount: 0 });
+    olderRangeCount: 0 });
+  expect(st.debtReputationBoosts.episodeArchive.ranges.map(r => r.slice(0, 3)))
+    .toEqual([[10, 17, 0]]);
   const arc = review(g).episodeArchive;
   expect(arc).toMatchObject({ earliestStartDay: 10, latestEndDay: 17,
     unknownRangeCount: 0, daysKnown: true });
@@ -232,8 +234,9 @@ test('没走完的轮次：结束日子暂无，只念原定回到平常那天',
   const st = store(g);
   expect(st.debtReputationBoosts.episodeArchive).toMatchObject({
     count: 2, completedCount: 1, unfinishedCount: 1,
-    firstStartDay: 100, lastEndDay: 107,
-    ranges: [[100, 107, 0], [400, 407, 2]] });
+    firstStartDay: 100, lastEndDay: 107 });
+  expect(st.debtReputationBoosts.episodeArchive.ranges.map(r => r.slice(0, 3)))
+    .toEqual([[100, 107, 0], [400, 407, 2]]);
   const arc = review(g).episodeArchive;
   // 最晚结束只算真结束的，没走完的原定日子不冒充结束日
   expect(arc).toMatchObject({ earliestStartDay: 100,
@@ -326,8 +329,8 @@ test('归档体积有界：挤出 76 轮逐轮只留最近 48 轮、更早折总
     firstStartDay: 10, lastStartDay: 760, lastEndDay: 767,
     olderRangeCount: 28, olderFirstStartDay: 10, olderLastEndDay: 287 });
   expect(arc.ranges).toHaveLength(48);
-  expect(arc.ranges[0]).toEqual([290, 297, 0]);
-  expect(arc.ranges[47]).toEqual([760, 767, 0]);
+  expect(arc.ranges[0].slice(0,3)).toEqual([290, 297, 0]);
+  expect(arc.ranges[47].slice(0,3)).toEqual([760, 767, 0]);
   expect(Object.keys(arc).sort()).toEqual([
     'advancedDays', 'boostCount', 'comparisonActualDays',
     'comparisonActualGuestDaysLostX100',
@@ -338,10 +341,9 @@ test('归档体积有界：挤出 76 轮逐轮只留最近 48 轮、更早折总
     'comparisonCounterfactualShortfallPctMax',
     'comparisonCounterfactualShortfallPctMin', 'completedCount',
     'count', 'coveredBoosts', 'firstStartDay', 'interruptedCount',
-    'lastEndDay', 'lastStartDay', 'olderFirstStartDay',
-    'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
+    'lastEndDay', 'lastStartDay', 'olderDetail', 'olderFirstStartDay', 'olderLastEndDay', 'olderRangeCount', 'ranges', 'totalCny',
     'unfinishedCount']);
-  expect(JSON.stringify(arc).length).toBeLessThan(1400);
+  expect(JSON.stringify(arc).length).toBeLessThan(3000) /* v2.70 总区间明细 */;
   const view = review(g).episodeArchive;
   expect(view).toMatchObject({ earliestStartDay: 10, latestEndDay: 767,
     knownRangeCount: 76, unknownRangeCount: 0, daysKnown: true,
@@ -360,7 +362,7 @@ test('归档体积有界：挤出 76 轮逐轮只留最近 48 轮、更早折总
   expect(arc2.count).toBe(176);
   expect(arc2.ranges).toHaveLength(48);
   expect(arc2.olderRangeCount).toBe(128);
-  expect(JSON.stringify(arc2).length).toBeLessThan(1400);
+  expect(JSON.stringify(arc2).length).toBeLessThan(3000) /* v2.70 总区间明细 */;
   const view2 = review(g2).episodeArchive;
   expect(view2).toMatchObject({ earliestStartDay: 10,
     latestEndDay: 1767, unknownRangeCount: 0 });

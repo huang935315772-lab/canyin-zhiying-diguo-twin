@@ -1319,7 +1319,7 @@ function immTalkScan(day) {
           payload: { sub: 'leave', empId: e.id, empName: e.name, intent: intent },
           dueDay: day + 3, canSnooze: false,
           options: [
-            { id: 'raise', label: '留下来，我给你加薪', hint: '按薪档上浮一档，进下月发薪口径' },
+            { id: 'raise', label: '留下来，我给你加薪', hint: '按薪档上浮一档，下个月发薪就按新数' },
             { id: 'letgo', label: '好聚好散', hint: '不挽留，按正常流程走' },
           ],
         });

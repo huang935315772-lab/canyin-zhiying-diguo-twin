@@ -1229,7 +1229,7 @@ function bankPaySupplierEarly(opts) {
     else if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.kitchen && typeof GAME.mut.kitchen.payPayableEarly === 'function')
       payFn = function (id, o) { return GAME.mut.kitchen.payPayableEarly(id, o); };
   } catch (e) {}
-  if (!payFn) return { ok: false, reason: '供应链那边的应付账还没接上，先到供应链中心付这笔货款' };
+  if (!payFn) return { ok: false, reason: '这笔货款先到供应链中心去付，那边账上才对得上' };
   var res = payFn(opts.payableId, { viaBankName: prof.name });
   if (!res || !res.ok) return res || { ok: false, reason: '这笔货款没付成' };
   var rel = _bankRel(st, bankId); rel.volume += res.paid; rel.deals++;

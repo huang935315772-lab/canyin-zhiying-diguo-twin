@@ -2116,9 +2116,9 @@ function capopsHolderMajorGate(kind, amountYuan) {
   }
   var threshold = CAPOPS_PARAMS.relMajorInvestYuan;
   try {
-    if (typeof GV_PARAMS !== 'undefined' && GV_PARAMS &&
-        typeof GV_PARAMS.majorInvestYuan === 'number' && GV_PARAMS.majorInvestYuan > 0) {
-      threshold = GV_PARAMS.majorInvestYuan;
+    if (typeof governanceMajorLineYuan === 'function') {
+      var _line = governanceMajorLineYuan();
+      if (typeof _line === 'number' && _line > 0) threshold = _line;
     }
   } catch (e) {}
   var boardGate = null, boardBlock = null;

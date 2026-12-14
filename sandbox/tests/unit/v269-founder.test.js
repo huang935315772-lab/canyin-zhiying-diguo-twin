@@ -105,7 +105,7 @@ test('默认开局零变化：没拼董事会时金额线回退 ¥500,000，自�
   expect(ev(g, 'typeof GAME.sel.fdrMajorConfirmDownload')).toBe('function');
   // 还没留过档：任命卡上不摆下载按钮，空档存文件只有表头、不落键
   const html = ev(g, 'fdr2SuccessionHTML()');
-  expect(html).not.toContain('succ-major-download');
+  expect(html).toContain('succ-major-download') /* v2.70 空档也摆入口 */;
   expect(html).not.toMatch(ARCH);
   const file = J(g, 'GAME.sel.fdrMajorConfirmDownloadFile("csv", "2026-12-14")');
   expect(file).toMatchObject({ ok: true, format: 'csv', count: 0,
