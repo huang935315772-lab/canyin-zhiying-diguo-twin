@@ -1309,9 +1309,61 @@ function _bankStoreRevenueToday() {
     return Math.round(list.reduce(function (n, s) { return n + Math.max(0, (s && s.revenue) || 0); }, 0));
   } catch (e) { return 0; }
 }
+/* 眼下真实的日子（不受补跑处理日影响）：用来分清「今天」与
+ * 快进补跑的旧日子。读不到返回 null。 */
+function _bankTodayRaw() {
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.state && GAME.state.time &&
+        typeof GAME.state.time.day === 'number' && isFinite(GAME.state.time.day))
+      return Math.round(GAME.state.time.day);
+  } catch (e) {}
+  try {
+    if (typeof SIM !== 'undefined' && SIM && typeof SIM.day === 'number' && isFinite(SIM.day))
+      return Math.round(SIM.day);
+  } catch (e) {}
+  return null;
+}
+/* 某一天各店营收的真实记录（v2.55 快进补跑用）：每日结算留下的
+ * 记录里查那一天的营收总额（SIM.cashHistory 的 {day, rev}，结算
+ * 时逐日写入、与各店当日营收合计同一口径），最近一次结算
+ * （SIM.lastSettle 的 {day, rev, perStore}）对得上那天时把各店
+ * 明细一并带上。查不到返回 null——绝不拿推进当刻的读数顶替
+ * 旧日子，也不用估算数。 */
+function _bankRealRevenueOfDay(day) {
+  var stores = null, revenue = null;
+  try {
+    if (typeof SIM !== 'undefined' && SIM) {
+      var ls = SIM.lastSettle;
+      if (ls && ls.day === day && typeof ls.rev === 'number' && isFinite(ls.rev) && ls.rev >= 0) {
+        revenue = Math.round(ls.rev);
+        if (Array.isArray(ls.perStore)) {
+          stores = ls.perStore.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
+            return { id: x.id != null ? x.id : null, name: String(x.store || x.name || ''),
+              revenue: Math.max(0, Math.round(+x.rev || 0)) };
+          });
+        }
+      }
+      if (Array.isArray(SIM.cashHistory)) {
+        for (var i = SIM.cashHistory.length - 1; i >= 0; i--) {
+          var h = SIM.cashHistory[i];
+          if (h && h.day === day && typeof h.rev === 'number' && isFinite(h.rev) && h.rev >= 0) {
+            revenue = Math.round(h.rev);
+            break;
+          }
+        }
+      }
+    }
+  } catch (e) { return null; }
+  if (revenue == null) return null;
+  return { revenue: revenue, stores: stores || [] };
+}
 /* v2.54 逐日营收历史：日界把各店当日营收记进收单账（封顶 90 天，
  * 随档保存）。没签收单不记、不落任何新东西，开局零变化；同一天
- * 只记头一回，记过的不改，免得结算过的日子被后来的读数改掉。 */
+ * 只记头一回，记过的不改，免得结算过的日子被后来的读数改掉。
+ * v2.55 快进修正：补跑旧日子（day 早于今天）时只读那一天的真实
+ * 营收记录（_bankRealRevenueOfDay），读不到就不记、结算时标暂无
+ * 不收费，绝不把推进当刻的读数填进旧日子；正常逐日推进记今天
+ * 的读数，口径不变。 */
 function bankRecordStoreRevenue(day) {
   var st = bankStateData();
   var acq = st.acquire;
@@ -1325,19 +1377,30 @@ function bankRecordStoreRevenue(day) {
     if (acq.revHistory[i] && acq.revHistory[i].day === day)
       return { ok: true, recorded: false, already: true, day: day, revenue: acq.revHistory[i].revenue };
   }
-  var stores = [];
-  try {
-    var list = (GAME.state.stores && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
-    stores = list.filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
-      return { id: s.id || null, name: s.name || '', revenue: Math.max(0, Math.round(+s.revenue || 0)) };
-    });
-  } catch (e) { stores = []; }
-  var revenue = _bankStoreRevenueToday();
+  var stores = [], revenue = null, fromDailyRecord = false;
+  var todayRaw = _bankTodayRaw();
+  if (todayRaw != null && day < todayRaw) {
+    /* 快进补跑的旧日子：只认那一天的真实营收记录，读不到就不记，
+     * 结算时如实标暂无、不收费，不拿当刻读数顶替。 */
+    var real = _bankRealRevenueOfDay(day);
+    if (!real) return { ok: true, skipped: true, recorded: false, missing: true, day: day, revenue: null };
+    revenue = real.revenue;
+    stores = real.stores;
+    fromDailyRecord = true;
+  } else {
+    try {
+      var list = (GAME.state.stores && Array.isArray(GAME.state.stores.list)) ? GAME.state.stores.list : [];
+      stores = list.filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
+        return { id: s.id || null, name: s.name || '', revenue: Math.max(0, Math.round(+s.revenue || 0)) };
+      });
+    } catch (e) { stores = []; }
+    revenue = _bankStoreRevenueToday();
+  }
   acq.revHistory.push({ day: day, revenue: revenue, stores: stores });
   acq.revHistory.sort(function (a, b) { return a.day - b.day; });
   if (acq.revHistory.length > BANK_PARAMS.acquire.revHistoryCap)
     acq.revHistory.splice(0, acq.revHistory.length - BANK_PARAMS.acquire.revHistoryCap);
-  return { ok: true, recorded: true, day: day, revenue: revenue };
+  return { ok: true, recorded: true, day: day, revenue: revenue, fromDailyRecord: fromDailyRecord };
 }
 function _bankRevHistoryOf(acq, day) {
   var list = (acq && Array.isArray(acq.revHistory)) ? acq.revHistory : [];
@@ -1364,9 +1427,14 @@ function bankAcquireSettle(day) {
   var upto = Math.min(day, acq.lastSettleDay + 400);
   for (var d = acq.lastSettleDay + 1; d <= upto; d++) {
     var rec = _bankRevHistoryOf(acq, d);
-    /* 结到今天这一天时，今天的营收还没记就当场记下再结；
-     * 更早的日子没记下就是暂无，不拿今天的数顶替。 */
+    /* 结到今天这一天时，今天的营收还没记就当场记下再结。更早的
+     * 日子（快进补跑）先去每日结算记录里找那天的真实营收，找得
+     * 到按真数结，找不到就是暂无、不收费，不拿今天的数顶替。 */
     if (!rec && d === day) { bankRecordStoreRevenue(d); rec = _bankRevHistoryOf(acq, d); }
+    else if (!rec && d < day) {
+      var todayRaw2 = _bankTodayRaw();
+      if (todayRaw2 != null && d < todayRaw2) { bankRecordStoreRevenue(d); rec = _bankRevHistoryOf(acq, d); }
+    }
     acq.lastSettleDay = d;
     settledDays++;
     if (!rec || typeof rec.revenue !== 'number') {
@@ -1454,7 +1522,9 @@ function _bankProcessDay(day) {
   if (typeof _bankDeepProcessDay === 'function') _bankDeepProcessDay(day);
   bankAccrueDemand(day);
   /* 门店收单（v2.54）：日界先把各店当日营收记进逐日历史，再按
-   * 历史逐日结算；没签约两步都直接跳过，不记不扣、零变化。 */
+   * 历史逐日结算；没签约两步都直接跳过，不记不扣、零变化。
+   * 快进补跑旧日子时记的是那天的真实营收记录，读不到标暂无
+   * 不收费，不拿推进当刻的读数填旧日子（v2.55）。 */
   bankRecordStoreRevenue(day);
   bankAcquireSettle(day);
   /* 存款到期自动赎回（通知存款到期可续：默认赎回入账，玩家可再存） */

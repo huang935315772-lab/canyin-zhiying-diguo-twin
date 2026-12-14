@@ -682,6 +682,11 @@ function renderMod(el, d, mod) {
     if (typeof overseasHTML === 'function') { try { el.innerHTML += '<div data-v254-card="overseas">' + overseasHTML() + '</div>'; } catch (e) {} }
     el.querySelectorAll('[data-v254-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
 
+    // v2.55 资本运作 / 风险管理（capops.js / riskmgmt.js）
+    if (typeof capopsHTML === 'function') { try { el.innerHTML += '<div data-v255-card="capops">' + capopsHTML() + '</div>'; } catch (e) {} }
+    if (typeof riskmgmtHTML === 'function') { try { el.innerHTML += '<div data-v255-card="riskmgmt">' + riskmgmtHTML() + '</div>'; } catch (e) {} }
+    el.querySelectorAll('[data-v255-card] button').forEach(b => b.addEventListener('click', () => { setTimeout(() => renderMod(el, d, mod), 0); }));
+
     // Wire interactions
     const _capMsg = function (txt, color) { const m = (typeof $ === 'function') ? $('#ceoCapMsg') : null; if (m) { if (color) m.style.color = color; m.textContent = txt; } };
     const borrowFn = amt => {

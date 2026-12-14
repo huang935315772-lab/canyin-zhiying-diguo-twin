@@ -36,13 +36,23 @@
  *     一笔（老板设立时定，¥5,000–¥200,000）真扣进信托池，现金
  *     不够当月就不计提并明说，不欠账。信托池的钱与公司现金分开
  *     记：进了池就不再算公司现金，池内余额单独展示。信托持有
- *     公司份额（设立时定，最高 5%）：公司分红时老板把这次分红
- *     总额填进来，信托只按自己那份比例拿钱进池，再按份额分到
- *     员工手里（池里只留凑不整的零头）。这份份额与期权池、员工
- *     行权持股是三笔不同的账，信托只拿自己那份，不重复拿员工
- *     行权持股那份分红；分红来源守卫读资本那边
- *     （GAME.state.capital.equityStruct），读不到就不发分红、只
- *     展示池内余额并明说，绝不编一个分红数。员工离职（不在在职
+ *     公司份额（设立时定，最高 5%）：公司真分红后，信托那份
+ *     自动跟随进池，再按份额分到员工手里（池里只留凑不整的
+ *     零头），不用老板再填分红总额；手填补记入口保留，手填的
+ *     数与一笔还没自动发的真实分红对上时，那笔就记为已发、
+ *     不再自动发第二遍。自动跟随只认资本账里公司一侧那条
+ *     「公司分红总额」记录（GAME.state.capital.ledger 里
+ *     acct='company'、kind='分红'、deltaC 为负的总额，lid 序号
+ *     做已处理水位）：创始人、家族、股票分红的到账记录都不算，
+ *     免得同一笔分红算几遍；设立之前的分红不回头补发，旧档
+ *     信托第一次对齐时把已有记录全部算作已处理（可能已手填
+ *     发过），只跟随此后的新分红。现金不够付信托那份时先
+ *     记着、明说，往后日子现金宽裕了自动补发，不跳过也不
+ *     重复。这份份额与期权池、员工行权持股是三笔不同的账，
+ *     信托只拿自己那份，不重复拿员工行权持股那份分红；手填
+ *     分红来源守卫读资本那边（GAME.state.capital.equityStruct），
+ *     读不到就不发分红、只展示池内余额并明说，绝不编一个
+ *     分红数。员工离职（不在在职
  *     名单里了）份额回池，记为池内未分配份额，不再参与分配；
  *     在职名单读不到时不乱清人。
  *
@@ -189,6 +199,20 @@ function _scfHealTrust(t) {
     if (_scfNum(m.paidTotal) == null || m.paidTotal < 0) m.paidTotal = 0;
     m.units = Math.round(m.units); m.paidTotal = Math.round(m.paidTotal);
   });
+  /* v2.55 分红自动跟随的水位自愈：旧档信托没有水位时先记下基准日
+   * （今天），对齐时把基准日及以前的分红记录全部算作已处理——设立
+   * 以来可能已手填发过，绝不回头再发一遍；只跟随此后的新分红。 */
+  if (!Array.isArray(t.divDoneSeqs)) t.divDoneSeqs = [];
+  t.divDoneSeqs = t.divDoneSeqs.filter(function (x) { return _scfNum(x) != null && x > 0; })
+    .map(function (x) { return Math.round(x); }).slice(-100);
+  if (_scfNum(t.lastDividendSeq) == null) {
+    t.lastDividendSeq = null;
+    if (_scfNum(t.divBaselineDay) == null) t.divBaselineDay = _scfDay();
+  } else {
+    t.lastDividendSeq = Math.round(t.lastDividendSeq);
+    if (_scfNum(t.divBaselineDay) == null) t.divBaselineDay = null;
+  }
+  if (_scfNum(t.divPendingLogSeq) == null) t.divPendingLogSeq = null;
   return t;
 }
 function _scfHeal(s) {
@@ -246,6 +270,49 @@ function _scfEquityStruct() {
   var eq = (st && st.capital && st.capital.equityStruct && typeof st.capital.equityStruct === 'object')
     ? st.capital.equityStruct : null;
   return eq;
+}
+/* 公司真实分红记录（v2.55 自动跟随的唯一口径）：资本账流水里公司
+ * 一侧那条总额——acct='company'、kind='分红'、deltaC 为负（分），
+ * 总额 = -deltaC/100 元，lid 的序号用来防同一笔发两遍。创始人 /
+ * 家族到账、股票分红到账都不是这条，一律不算，免得双计。分红账
+ * 读不到返回 null（不编数、不误发）；读得到但没有分红返回 []。 */
+function _scfDividendRecords() {
+  var st = _scfState();
+  var cap = (st && st.capital && typeof st.capital === 'object') ? st.capital : null;
+  if (!cap || !Array.isArray(cap.ledger)) return null;
+  var out = [], seen = {};
+  cap.ledger.forEach(function (e) {
+    if (!e || typeof e !== 'object' || e.acct !== 'company' || e.kind !== '分红') return;
+    var m = /^L(\d+)$/.exec(String(e.lid || ''));
+    if (!m) return; /* 没有序号就防不了重复，这条不自动发 */
+    var seq = +m[1];
+    if (seen[seq]) return;
+    var deltaC = _scfNum(e.deltaC);
+    var day = _scfNum(e.day);
+    if (deltaC == null || deltaC >= 0 || day == null) return;
+    var totalYuan = Math.floor(-deltaC / 100);
+    if (totalYuan <= 0) return;
+    seen[seq] = true;
+    out.push({ seq: seq, day: Math.round(day), totalYuan: totalYuan });
+  });
+  out.sort(function (a, b) { return a.seq - b.seq; });
+  return out;
+}
+/* 把信托的分红水位与分红账对齐：水位还没定（设立时分红账读不到、
+ * 或旧档信托）时，基准日及以前的记录全部算作已处理，只跟随此后
+ * 的新分红。返回分红记录名单，读不到返回 null。 */
+function _scfTrustDividendBaseline(t) {
+  var recs = _scfDividendRecords();
+  if (!recs) return null;
+  if (_scfNum(t.lastDividendSeq) == null) {
+    var baseDay = _scfNum(t.divBaselineDay) != null ? t.divBaselineDay : _scfDay();
+    var wm = 0;
+    recs.forEach(function (r) { if (r.day <= baseDay && r.seq > wm) wm = r.seq; });
+    t.lastDividendSeq = wm;
+    t.divBaselineDay = null;
+    t.divDoneSeqs = (t.divDoneSeqs || []).filter(function (x) { return x > wm; });
+  }
+  return recs;
 }
 
 /* ================= 1) 供应商票据 ================= */
@@ -525,21 +592,66 @@ function scfSetupTrust(opts) {
   var s = _scfEnsure();
   if (!s) return { ok: false, reason: '眼下还设立不了信托。' };
   var day = _scfDay();
+  /* 分红水位对齐到设立这一刻：设立之前的分红不回头补发；设立时
+   * 分红账读不到就记基准日为设立前一天，往后读得到时只跟随设立
+   * 当天起的新分红。 */
+  var divRecs = _scfDividendRecords();
   s.trust = { setupDay: day, monthlyYuan: monthly, sharePct: sharePct,
     poolYuan: 0, totalAccrued: 0, totalDividendIn: 0, totalPaidOut: 0,
     lastAccrualDay: day, unallocatedUnits: 0, leftCount: 0,
+    lastDividendSeq: divRecs ? (divRecs.length ? divRecs[divRecs.length - 1].seq : 0) : null,
+    divBaselineDay: divRecs ? null : day - 1,
+    divDoneSeqs: [], divPendingLogSeq: null,
     members: names.map(function (n) { return { name: n, units: SCF_PARAMS.trustUnitsEach, paidTotal: 0 }; }) };
   s.lastDay = day;
   _scfLog(s, day, '员工持股信托设立了，设立费 ' + _scfMoney(SCF_PARAMS.trustSetupFeeYuan) + ' 已付。' +
     names.length + ' 名员工每人记 ' + SCF_PARAMS.trustUnitsEach + ' 份，往后每月计提 ' + _scfMoney(monthly) +
-    ' 进信托池，信托持有公司 ' + sharePct + '% 份额，分红时按这份比例进池再分到员工手里。', -SCF_PARAMS.trustSetupFeeYuan);
+    ' 进信托池，信托持有公司 ' + sharePct + '% 份额。往后公司一分红，信托那份自动按这份比例进池再分到员工手里，不用再填数。', -SCF_PARAMS.trustSetupFeeYuan);
   _scfBump();
   return { ok: true, trust: s.trust,
     text: '信托设立了：' + names.length + ' 名员工每人 ' + SCF_PARAMS.trustUnitsEach + ' 份，每月计提 ' +
       _scfMoney(monthly) + ' 进池，持有公司 ' + sharePct + '% 份额。池里的钱与公司现金分开记。' };
 }
-/* 公司分红时信托拿自己那份进池、再按份额分到员工。
- * 分红来源读不到就拒绝，只展示池内余额，不编数。 */
+/* 信托那份分红真扣进池、再按份额分到员工（手填与自动跟随共用
+ * 这一笔账，只拿信托自己的份额，不碰期权池/行权持股那份）。
+ * 调用方先核好份额与现金；份额没记在员工头上时（只自动跟随会
+ * 这样）整份先留池里，不丢也不硬分。 */
+function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
+  var t = s.trust;
+  var trustShare = Math.round(total * t.sharePct / 100);
+  if (trustShare <= 0) return { ok: false, tooSmall: true };
+  var cash = _scfCash();
+  if (cash == null || cash < trustShare) return { ok: false, cashShort: true, trustShareYuan: trustShare };
+  if (!_scfSpend(trustShare, '员工持股信托分红进池')) return { ok: false, cashShort: true, trustShareYuan: trustShare };
+  var unitsTotal = t.members.reduce(function (sum, m) { return sum + m.units; }, 0);
+  t.poolYuan += trustShare;
+  t.totalDividendIn += trustShare;
+  var paid = 0;
+  if (unitsTotal > 0) {
+    t.members.forEach(function (m) {
+      var share = Math.floor(trustShare * m.units / unitsTotal);
+      if (share > 0) { m.paidTotal += share; paid += share; }
+    });
+  }
+  t.poolYuan -= paid;
+  t.totalPaidOut += paid;
+  s.lastDay = Math.max(s.lastDay, day);
+  var head = auto
+    ? '公司第 ' + recDay + ' 天分红 ' + _scfMoney(total) + '，信托那份自动跟随：按 ' + t.sharePct + '% 份额拿到 '
+    : '公司这次分红 ' + _scfMoney(total) + '，信托按 ' + t.sharePct + '% 份额拿到 ';
+  _scfLog(s, day, head + _scfMoney(trustShare) + ' 进池' +
+    (unitsTotal > 0
+      ? '，已按份额分到 ' + t.members.length + ' 名员工手里共 ' + _scfMoney(paid) +
+        (trustShare - paid > 0 ? '，零头 ' + _scfMoney(trustShare - paid) + ' 留在池里' : '')
+      : '，眼下份额没记在任何员工头上，整份先留在池里') +
+    '。这份与员工行权持股那份分红是两笔账，没有重复拿。' +
+    (matched ? '这笔已与公司分红记录对上，不会再自动发一遍。' : ''), -trustShare);
+  return { ok: true, trustShareYuan: trustShare, paidOutYuan: paid, poolYuan: t.poolYuan };
+}
+/* 手填补记入口（保留兼容）：老板把这次分红总额填进来，信托拿
+ * 自己那份。分红来源读不到就拒绝，只展示池内余额，不编数。
+ * 手填数与一笔还没自动发的真实分红记录对上时，那笔记为已发，
+ * 日界不会再自动发第二遍。 */
 function scfTrustDividend(totalDividendYuan) {
   var peek = _scfPeek();
   if (!peek || !peek.trust) return { ok: false, reason: '员工持股信托还没设立，没有份额可分红。' };
@@ -560,29 +672,88 @@ function scfTrustDividend(totalDividendYuan) {
   }
   var unitsTotal = t.members.reduce(function (sum, m) { return sum + m.units; }, 0);
   if (unitsTotal <= 0) return { ok: false, reason: '信托份额眼下没记在任何员工头上，分红先不发。' };
-  if (!_scfSpend(trustShare, '员工持股信托分红进池')) {
-    return { ok: false, reason: '分红的钱没划出去，先不发。' };
-  }
   var s = _scfEnsure();
   t = s.trust;
-  t.poolYuan += trustShare;
-  t.totalDividendIn += trustShare;
-  var paid = 0;
-  t.members.forEach(function (m) {
-    var share = Math.floor(trustShare * m.units / unitsTotal);
-    if (share > 0) { m.paidTotal += share; paid += share; }
-  });
-  t.poolYuan -= paid;
-  t.totalPaidOut += paid;
-  s.lastDay = _scfDay();
-  _scfLog(s, _scfDay(), '公司这次分红 ' + _scfMoney(total) + '，信托按 ' + t.sharePct + '% 份额拿到 ' +
-    _scfMoney(trustShare) + ' 进池，已按份额分到 ' + t.members.length + ' 名员工手里共 ' + _scfMoney(paid) +
-    (trustShare - paid > 0 ? '，零头 ' + _scfMoney(trustShare - paid) + ' 留在池里' : '') +
-    '。这份与员工行权持股那份分红是两笔账，没有重复拿。', -trustShare);
+  /* 先与真实分红记录对账：对上还没自动发的那笔，付完就记为已发 */
+  var recs = _scfTrustDividendBaseline(t);
+  var matched = null;
+  if (recs) {
+    for (var i = 0; i < recs.length; i++) {
+      var r = recs[i];
+      if (r.seq > t.lastDividendSeq && t.divDoneSeqs.indexOf(r.seq) < 0 && r.totalYuan === total) { matched = r; break; }
+    }
+  }
+  var res = _scfTrustPayDividend(s, total, _scfDay(), false, null, !!matched);
+  if (!res.ok) return { ok: false, reason: '分红的钱没划出去，先不发。' };
+  if (matched) {
+    t.divDoneSeqs.push(matched.seq);
+    /* 水位顺着已发的记录往前推，后面的新分红照常自动跟随 */
+    if (recs) {
+      for (var j = 0; j < recs.length; j++) {
+        var r2 = recs[j];
+        if (r2.seq <= t.lastDividendSeq) continue;
+        if (t.divDoneSeqs.indexOf(r2.seq) < 0) break;
+        t.lastDividendSeq = r2.seq;
+      }
+      t.divDoneSeqs = t.divDoneSeqs.filter(function (x) { return x > t.lastDividendSeq; });
+    }
+  } else if (_scfNum(t.lastDividendSeq) == null) {
+    /* 分红账眼下读不到、没法对账：基准日推到今天，免得往后账读
+     * 得到时把这笔再自动发一遍；此后的新分红照常跟随。 */
+    t.divBaselineDay = Math.max(_scfNum(t.divBaselineDay) || 0, _scfDay());
+  }
   _scfBump();
-  return { ok: true, trustShareYuan: trustShare, paidOutYuan: paid, poolYuan: t.poolYuan,
-    text: '信托分红到账 ' + _scfMoney(trustShare) + ' 进池，已分到员工手里 ' + _scfMoney(paid) +
-      '，池里还留着 ' + _scfMoney(t.poolYuan) + '。' };
+  return { ok: true, trustShareYuan: res.trustShareYuan, paidOutYuan: res.paidOutYuan, poolYuan: res.poolYuan,
+    matchedDividendDay: matched ? matched.day : null,
+    text: '信托分红到账 ' + _scfMoney(res.trustShareYuan) + ' 进池，已分到员工手里 ' + _scfMoney(res.paidOutYuan) +
+      '，池里还留着 ' + _scfMoney(res.poolYuan) + '。' +
+      (matched ? '这笔已与公司第 ' + matched.day + ' 天的分红记录对上，不会再自动发一遍。' : '') };
+}
+/* 自动跟随（日界里调）：分红账里水位之后、日子已到的新分红，
+ * 按记录先后一笔笔真扣真分，处理完一笔水位推一格，同一笔绝不
+ * 发两遍。现金不够付信托那份的先记着明说（只说一次），水位不
+ * 越过它，往后日子现金宽裕了自动补发；凑不满一元的记明跳过。
+ * 分红账读不到就不动、不编数。 */
+function _scfTrustAutoDividends(s, day) {
+  var t = s.trust;
+  if (!t) return false;
+  var recs = _scfTrustDividendBaseline(t);
+  if (!recs) return false;
+  var changed = false;
+  for (var i = 0; i < recs.length; i++) {
+    var r = recs[i];
+    if (r.seq <= t.lastDividendSeq) continue;
+    if (r.day > day) break; /* 还没到这笔分红的日子，按先后等着 */
+    if (t.divDoneSeqs.indexOf(r.seq) >= 0) {
+      t.lastDividendSeq = r.seq;
+      t.divDoneSeqs = t.divDoneSeqs.filter(function (x) { return x > r.seq; });
+      changed = true;
+      continue;
+    }
+    var trustShare = Math.round(r.totalYuan * t.sharePct / 100);
+    if (trustShare <= 0) {
+      t.lastDividendSeq = r.seq;
+      _scfLog(s, day, '公司第 ' + r.day + ' 天分红 ' + _scfMoney(r.totalYuan) +
+        '，信托份额太小，分到信托头上凑不满一元，这笔就不发了。', 0);
+      changed = true;
+      continue;
+    }
+    var res = _scfTrustPayDividend(s, r.totalYuan, day, true, r.day, false);
+    if (!res.ok) {
+      if (t.divPendingLogSeq !== r.seq) {
+        t.divPendingLogSeq = r.seq;
+        _scfLog(s, day, '公司第 ' + r.day + ' 天分红 ' + _scfMoney(r.totalYuan) + '，信托那份要 ' +
+          _scfMoney(trustShare) + '，可账上现金不够，先记着。现金宽裕了自动补发进池，不会漏也不会重复。', 0);
+        _scfFeed('信托分红待补发', '公司分红信托那份 ' + _scfMoney(trustShare) + ' 现金不够先记着，宽裕了自动补发。');
+        changed = true;
+      }
+      break; /* 水位不越过没付的这笔，后面的排队等 */
+    }
+    t.lastDividendSeq = r.seq;
+    t.divPendingLogSeq = null;
+    changed = true;
+  }
+  return changed;
 }
 function scfTrustMemberLeave(name) {
   var peek = _scfPeek();
@@ -618,6 +789,8 @@ function _scfTrustDay(s, day) {
       changed = true;
     });
   }
+  /* 公司真分红自动跟随：新分红记录到日子就按信托份额进池分配 */
+  if (_scfTrustAutoDividends(s, day)) changed = true;
   /* 每月计提：满 30 天一笔，现金不够当月不提并明说，不欠账 */
   while (day - t.lastAccrualDay >= 30) {
     t.lastAccrualDay += 30;
@@ -662,6 +835,7 @@ function scfinanceOverview() {
   var suppliers = _scfSuppliers();
   var stores = _scfFranchiseStores();
   var eq = _scfEquityStruct();
+  var divRecs = _scfDividendRecords();
   var cash = _scfCash();
   var ov = {
     started: !!s,
@@ -678,6 +852,7 @@ function scfinanceOverview() {
     guaranteeCapYuan: cash != null ? Math.floor(cash * SCF_PARAMS.guaranteeCapCashRatio) : null,
     trust: null,
     dividendSourceReadable: !!eq,
+    dividendRecordsReadable: !!divRecs,
     log: []
   };
   if (s) {
@@ -702,7 +877,19 @@ function scfinanceOverview() {
         members: s.trust.members.map(function (m) {
           return { name: m.name, units: m.units, paidTotalYuan: m.paidTotal };
         }),
-        unallocatedUnits: s.trust.unallocatedUnits, leftCount: s.trust.leftCount };
+        unallocatedUnits: s.trust.unallocatedUnits, leftCount: s.trust.leftCount,
+        pendingDividendCount: null, pendingDividendTotalYuan: null };
+      /* 还没自动发到信托的分红（只读现算，不落键）：分红账读不到
+       * 或水位还没对齐时标暂无，不编数。 */
+      if (divRecs && _scfNum(s.trust.lastDividendSeq) != null) {
+        var pend = divRecs.filter(function (r) {
+          return r.seq > s.trust.lastDividendSeq &&
+            r.day <= Math.max(_scfDay(), s.lastTickDay || 0) &&
+            (s.trust.divDoneSeqs || []).indexOf(r.seq) < 0;
+        });
+        ov.trust.pendingDividendCount = pend.length;
+        ov.trust.pendingDividendTotalYuan = pend.reduce(function (sum, r) { return sum + r.totalYuan; }, 0);
+      }
     }
     ov.log = s.log.slice();
   }
@@ -765,16 +952,22 @@ function scfinanceHTML() {
   h += '<h4>员工持股信托</h4>';
   if (!ov.trust) {
     h += '<p>设立费 ' + _scfMoney(SCF_PARAMS.trustSetupFeeYuan) + '。设立后每名员工记 ' + SCF_PARAMS.trustUnitsEach +
-      ' 份，每月从账上计提一笔进信托池，信托持有公司 2% 份额，公司分红时按这份比例进池再分到员工手里。池里的钱与公司现金分开记，员工离职份额回池。</p>';
+      ' 份，每月从账上计提一笔进信托池，信托持有公司 2% 份额。往后公司一分红，信托那份自动按这份比例进池再分到员工手里，不用再填数。池里的钱与公司现金分开记，员工离职份额回池。</p>';
     h += '<p><button onclick="GAME.mut.scfinance.setupTrust({monthlyYuan:30000,sharePct:2})">设立员工持股信托</button></p>';
   } else {
     var t = ov.trust;
     h += '<p>信托持有公司 ' + t.sharePct + '% 份额，每月计提 ' + _scfMoney(t.monthlyYuan) + ' 进池。池里眼下 ' +
       _scfMoney(t.poolYuan) + '（与公司现金分开记），' + t.memberCount + ' 名员工持有份额' +
       (t.unallocatedUnits > 0 ? '，池内未分配份额 ' + t.unallocatedUnits + ' 份' : '') +
-      '，已分到员工手里共 ' + _scfMoney(t.totalPaidOutYuan) + '。</p>';
+      '，已分到员工手里共 ' + _scfMoney(t.totalPaidOutYuan) + '。公司一分红，信托那份自动进池分配，不用再填数' +
+      (t.pendingDividendCount > 0
+        ? '；眼下还有 ' + t.pendingDividendCount + ' 笔分红（共 ' + _scfMoney(t.pendingDividendTotalYuan) +
+          '）信托那份还没发到，现金宽裕了自动补发'
+        : '') + '。</p>';
     if (ov.dividendSourceReadable) {
-      h += '<p><button onclick="GAME.mut.scfinance.trustDividend(1000000)">公司分红 ¥1,000,000，信托那份进池分配</button></p>';
+      h += '<p><button onclick="GAME.mut.scfinance.trustDividend(1000000)">补记一笔公司分红 ¥1,000,000，信托那份进池分配</button></p>';
+    } else if (ov.dividendRecordsReadable) {
+      h += '<p>公司分红信托那份照常自动进池；手填补记眼下暂无，先不用填。</p>';
     } else {
       h += '<p>公司持股与分红的账眼下暂无，这回分红先不发，池内余额先原样留着。</p>';
     }
@@ -821,13 +1014,16 @@ try {
  *    GAME.mut.scfinance.*（issueNote / signGuarantee / setupTrust /
  *    trustDividend / trustMemberLeave），宿主在调用后重渲染本卡片，
  *    失败时把返回的 reason 显示给老板。预设金额（票 ¥100,000、
- *    担保 ¥200,000、信托每月 ¥30,000 持 2%、分红总额 ¥1,000,000）
+ *    担保 ¥200,000、信托每月 ¥30,000 持 2%、补记分红 ¥1,000,000）
  *    只是按钮上的数，函数本身接受任意合规金额。
  * 5) 守卫读取（只读，不改对方的账，唯开票后供应商 rel +2 是本
  *    文件写明的口径）：供应商名单 GAME.state.kitchen.suppliers
  *    （没有时请 kitchenState() 摆名册）、加盟店
  *    GAME.state.franchise.stores、在职员工
  *    GAME.state.employees.list、分红来源
- *    GAME.state.capital.equityStruct。读不到分别拒绝/标暂无。
+ *    GAME.state.capital.equityStruct（手填守卫）与
+ *    GAME.state.capital.ledger 公司一侧分红总额记录（自动跟随，
+ *    水位存在 trust.lastDividendSeq，随 scfinance 一起存档）。
+ *    读不到分别拒绝/标暂无、不误发。
  *    与保理的应收是两笔账：票据是公司欠供应商的钱延期付，保理是
  *    公司把别人欠的钱卖给银行，互不占用、互不重复。 */

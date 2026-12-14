@@ -1,5 +1,5 @@
-/* ================= 品牌出海预备（sandbox/overseas.js）v2.54 =================
- * 老板亲手一步步往海外走，本文件只做「预备」，不编假开业：
+/* ================= 品牌出海（sandbox/overseas.js）v2.55 =================
+ * 老板亲手一步步往海外走，从调研、筹备一直到首店真开业、真经营：
  *  1) 海外市场调研：新加坡 / 曼谷 / 吉隆坡 / 悉尼四个候选市场，
  *     调研一家真扣 ¥120,000、真等 30 天，到了日子才出报告。报告里
  *     的市场规模、租金、竞争、口味适配都是确定性估算（同一市场同一
@@ -10,20 +10,33 @@
  *     点开时真扣那一步的钱、真等那一步的天数；走着的一步可以暂停
  *     （剩下的天数留着，恢复后接着等，不再扣钱），整件事可以放弃
  *     （已经花掉的钱不退，界面明说）。四步全走完，状态停在
- *     「筹备完成，待择日开业」：不自动开业、不进门店名单、
- *     不产生任何海外营收——开业是以后版本的事，这里不假装。
+ *     「筹备完成，待择日开业」：不自动开业、不进国内门店名单、
+ *     不产生任何海外营收，等老板亲手择日开业（见第 4 点）。
  *  3) 跨境供应链：给筹备中（或已筹备完成待开业）的海外首店搭一条
  *     线路，冷链海运 / 冷链空运两档，搭建费真扣、月维护费每 30 天
  *     真扣；可以停用，停用后不再扣维护费，恢复时先付一个月维护费
- *     再接着走（免得停停开开白占便宜）。关税与运费只给估算并明示
- *     估算的算法（按每月约 ¥300,000 货值估），眼下没有真货在走，
- *     这两笔不从账上扣，开业后按实际货量另算。这是往外送货的账，
- *     与进口原料那边的账分开记，不双计。
- * 现金不够时整笔拒绝、什么都不改（连状态键都不落）；所有事都得
- * 老板亲手开启，默认开局零变化。状态挂 GAME.state.overseas，
- * 第一次动手才落键；只读与渲染不落键、不动现金；旧档没有这个键
- * 照常读（overseasRestore 自愈残缺字段）。日界推进走
- * overseasV254Tick(day)，幂等；没这个键时直接返回、零变化。
+ *     再接着走（免得停停开开白占便宜）。开业前关税与运费只给估算
+ *     并明示估算的算法（按每月约 ¥300,000 货值估），没有真货在走
+ *     就不从账上扣；开业后按当日实际货值真算进每日账。这是往外
+ *     送货的账，与进口原料那边的账分开记，不双计。
+ *  4) 海外首店开业与经营（v2.55）：筹备完成后老板亲手择日开业，
+ *     开业费真扣、现金不够整笔拒绝。开业后逐日真结算：外币营收
+ *     按市场底数（租金、口味适配、竞争、市场规模）与确定性日波动
+ *     演算，成本含租金、本地团队工资、食材货值，以及跨境线路的
+ *     关税运费（没搭线路或线路停着时改本地采购，价高 25% 明示）；
+ *     外币净额按当日汇率（确定性按日演算、界面明示）折人民币，
+ *     真进/真出公司现金。亏损日真扣，现金不够的部分记欠账明示，
+ *     往后盈利先还欠账。经营账逐日留痕（封顶 90 天），累计可查。
+ *     可以暂停营业（暂停期间没营收、没工资食材，租金照付），也可
+ *     关店（遣散与退租费用真扣，现金不够记欠账；关店后不再结算，
+ *     记录留档，想再来得重新筹备）。
+ * 开业、调研、筹备、搭线路现金不够时整笔拒绝、什么都不改（连
+ * 状态键都不落）；所有事都得老板亲手开启，默认开局零变化，没
+ * 开业就零营收零结算。状态挂 GAME.state.overseas，第一次动手
+ * 才落键；只读与渲染不落键、不动现金；旧档没有这个键照常读
+ * （overseasRestore 自愈残缺字段，含 v2.55 新增的门店字段）。
+ * 日界推进走 overseasV255Tick(day)，幂等；旧名 overseasV254Tick
+ * 保留为同一入口的兼容别名。没这个键时直接返回、零变化。
  * 界面文案只写游戏世界里的事（调研、筹备、线路、钱和日子），
  * 不写实现说法。加载位置建议：store.js 之后即可，其余全守卫。
  */
@@ -32,18 +45,25 @@
 var OVERSEAS_RESEARCH_COST = 120000;  // 调研一家市场真扣这么多
 var OVERSEAS_RESEARCH_DAYS = 30;      // 调研真等这么多天
 var OVERSEAS_RESEARCH_COOLDOWN = 90;  // 报告出来后隔这么多天才能再调研刷新
+/* rentMonth / laborMonth 是折成人民币的估算底数（laborMonth 为本地
+ * 团队一个月工资一共多少）；开业时按 fxBase 折成当地币记账，
+ * 每日再按当日汇率折回人民币进出公司现金。 */
 var OVERSEAS_MARKETS = [
   { id: 'singapore', name: '新加坡', sizeYi: 420, rentMonth: 98000, competition: 78,
     competitionLabel: '很挤', tasteFit: 82, laborMonth: 26000, tariffRate: 0.02, freightFactor: 1,
+    currency: 'SGD', currencyLabel: '新加坡元', fxBase: 5.35, teamSize: 12,
     note: '华人多、口味好接，铺面贵，旁边全是老牌子。' },
   { id: 'bangkok', name: '曼谷', sizeYi: 310, rentMonth: 46000, competition: 64,
     competitionLabel: '偏挤', tasteFit: 76, laborMonth: 11000, tariffRate: 0.08, freightFactor: 0.9,
+    currency: 'THB', currencyLabel: '泰铢', fxBase: 0.21, teamSize: 14,
     note: '游客多、夜市旺，口味要往酸辣上靠一靠。' },
   { id: 'kualalumpur', name: '吉隆坡', sizeYi: 240, rentMonth: 42000, competition: 58,
     competitionLabel: '还算宽松', tasteFit: 84, laborMonth: 13000, tariffRate: 0.06, freightFactor: 0.95,
+    currency: 'MYR', currencyLabel: '马来西亚林吉特', fxBase: 1.55, teamSize: 12,
     note: '华人多、口味最对路，铺面和人工都便宜些。' },
   { id: 'sydney', name: '悉尼', sizeYi: 380, rentMonth: 88000, competition: 70,
     competitionLabel: '偏挤', tasteFit: 68, laborMonth: 30000, tariffRate: 0.05, freightFactor: 1.6,
+    currency: 'AUD', currencyLabel: '澳元', fxBase: 4.7, teamSize: 10,
     note: '路途最远、人工最贵，口味要慢慢养。' }
 ];
 /* ---- 首店筹备四步：每步真扣费、真耗时，老板亲手点开 ---- */
@@ -66,6 +86,13 @@ var OVERSEAS_SUPPLY_MODES = [
 ];
 var OVERSEAS_SUPPLY_GOODS_MONTH = 300000; // 估算关税时假定的每月货值
 var OVERSEAS_LOG_CAP = 60;
+/* ---- 首店开业与经营（v2.55） ---- */
+var OVERSEAS_OPEN_COST = 150000;      // 择日开业真扣的开业费
+var OVERSEAS_FOOD_RATE = 0.32;        // 食材货值约占当日营收的比例
+var OVERSEAS_LOCAL_PREMIUM = 0.25;    // 没走跨境线路时本地采购价高这么多
+var OVERSEAS_LEDGER_CAP = 90;         // 经营账逐日留痕封顶天数
+var OVERSEAS_CLOSE_SEVERANCE_MONTHS = 2; // 关店遣散：两个月团队工资
+var OVERSEAS_CLOSE_LEASE_MONTHS = 1;     // 关店退租：一个月租金
 
 function _ovState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
@@ -92,6 +119,35 @@ function _ovMode(id) {
   for (var i = 0; i < OVERSEAS_SUPPLY_MODES.length; i++) if (OVERSEAS_SUPPLY_MODES[i].id === id) return OVERSEAS_SUPPLY_MODES[i];
   return null;
 }
+/* 确定性种子哈希：同一市场同一天算出来永远一样，不掷骰子。 */
+function _ovHash01(seed) {
+  var h = 2166136261;
+  var s = String(seed);
+  for (var i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+/* 当日汇率：1 单位当地币折多少人民币。围绕开业底数按日小幅涨落
+ * （±3% 内），同一市场同一天永远一个数，界面明示这个数。 */
+function overseasFxRate(marketId, day) {
+  var m = _ovMarket(marketId);
+  if (!m) return null;
+  var d = _ovNum(day) != null ? Math.floor(day) : _ovDay();
+  var drift = (_ovHash01(m.id + '|fx|' + d) - 0.5) * 0.06;
+  return Math.round(m.fxBase * (1 + drift) * 10000) / 10000;
+}
+function _ovFxText(market, amountFx) {
+  if (amountFx == null) return '暂无';
+  var n = Math.round(amountFx * 100) / 100;
+  return (n < 0 ? '-' : '') + market.currency + ' ' +
+    Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _ovRateText(market, rate) {
+  return '1 ' + market.currency + '（' + market.currencyLabel + '）折 ¥' +
+    (rate == null ? '暂无' : rate.toFixed(4));
+}
 function _ovCash() { var st = _ovState(); return st && st.money ? _ovNum(st.money.cash) : null; }
 /* 真扣：走公司总账，办不动返回 false、什么都不改。 */
 function _ovSpend(amount, why) {
@@ -100,6 +156,17 @@ function _ovSpend(amount, why) {
   try {
     if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.spend === 'function') {
       return !!GAME.mut.money.spend(amount, why, { acct: 'misc', bizRef: { type: 'overseas' }, memo: why });
+    }
+  } catch (e) {}
+  return false;
+}
+/* 真进账：走公司总账的 earn 入口（store.js），办不动返回 false。 */
+function _ovEarn(amount, why) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return true;
+  try {
+    if (typeof GAME !== 'undefined' && GAME && GAME.mut && GAME.mut.money && typeof GAME.mut.money.earn === 'function') {
+      return !!GAME.mut.money.earn(amount, why, { acct: 'misc', bizRef: { type: 'overseas' }, memo: why });
     }
   } catch (e) {}
   return false;
@@ -125,7 +192,7 @@ function _ovEnsure() {
   if (!st) return null;
   if (!st.overseas || typeof st.overseas !== 'object' || Array.isArray(st.overseas)) {
     st.overseas = { research: {}, prep: null, prepHistory: [], supply: null, supplyHistory: [],
-      log: [], lastTickDay: _ovDay(), seq: 0 };
+      store: null, storeHistory: [], log: [], lastTickDay: _ovDay(), seq: 0 };
   }
   _ovHeal(st.overseas);
   return st.overseas;
@@ -219,6 +286,69 @@ function _ovHeal(o) {
   o.supplyHistory = o.supplyHistory.filter(function (e) {
     return e && typeof e === 'object' && _ovMarket(e.marketId) && _ovMode(e.mode);
   });
+  /* v2.55 门店字段自愈：v2.54 旧档没有 store，补 null 不编开业；
+   * 残缺的门店按市场底数补齐，累计缺失时由逐日账重算。 */
+  if (o.store != null) {
+    var st2 = o.store, sm2 = (st2 && typeof st2 === 'object' && !Array.isArray(st2))
+      ? _ovMarket(st2.marketId) : null;
+    if (!sm2) {
+      o.store = null;
+    } else {
+      if (['open', 'paused', 'closed'].indexOf(st2.status) < 0) st2.status = 'closed';
+      if (_ovNum(st2.openedDay) == null) st2.openedDay = _ovDay();
+      st2.currency = sm2.currency;
+      st2.currencyLabel = sm2.currencyLabel;
+      if (_ovNum(st2.fxBase) == null || st2.fxBase <= 0) st2.fxBase = sm2.fxBase;
+      if (_ovNum(st2.rentMonth) == null || st2.rentMonth < 0) st2.rentMonth = sm2.rentMonth;
+      if (_ovNum(st2.laborMonth) == null || st2.laborMonth < 0) st2.laborMonth = sm2.laborMonth;
+      if (_ovNum(st2.tasteFit) == null) st2.tasteFit = sm2.tasteFit;
+      if (_ovNum(st2.competition) == null) st2.competition = sm2.competition;
+      if (_ovNum(st2.sizeYi) == null) st2.sizeYi = sm2.sizeYi;
+      if (_ovNum(st2.teamSize) == null || st2.teamSize < 1) st2.teamSize = sm2.teamSize;
+      st2.teamSize = Math.floor(st2.teamSize);
+      if (_ovNum(st2.wageMonth) == null || st2.wageMonth < 0) {
+        st2.wageMonth = Math.round(st2.laborMonth / st2.teamSize);
+      }
+      if (_ovNum(st2.openCost) == null || st2.openCost < 0) st2.openCost = OVERSEAS_OPEN_COST;
+      if (_ovNum(st2.debtCny) == null || st2.debtCny < 0) st2.debtCny = 0;
+      if (_ovNum(st2.receivableCny) == null || st2.receivableCny < 0) st2.receivableCny = 0;
+      if (_ovNum(st2.lastSettledDay) == null) {
+        /* 缺结算水位时不回头补算旧日子，从眼下接着记。 */
+        st2.lastSettledDay = Math.max(st2.openedDay, _ovNum(o.lastTickDay) || _ovDay());
+      }
+      if (_ovNum(st2.pausedDay) == null) st2.pausedDay = null;
+      if (_ovNum(st2.closedDay) == null) st2.closedDay = null;
+      if (_ovNum(st2.closeCost) == null || st2.closeCost < 0) st2.closeCost = 0;
+      if (!Array.isArray(st2.ledger)) st2.ledger = [];
+      st2.ledger = st2.ledger.filter(function (e) {
+        return e && typeof e === 'object' && _ovNum(e.day) != null && _ovNum(e.netCny) != null;
+      });
+      if (st2.ledger.length > OVERSEAS_LEDGER_CAP) {
+        st2.ledger = st2.ledger.slice(st2.ledger.length - OVERSEAS_LEDGER_CAP);
+      }
+      if (!st2.totals || typeof st2.totals !== 'object' || Array.isArray(st2.totals) ||
+          _ovNum(st2.totals.days) == null) {
+        st2.totals = { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 };
+        st2.ledger.forEach(function (e) {
+          st2.totals.days += 1;
+          st2.totals.revenueCny += Math.round(+e.revenueCny || 0);
+          st2.totals.netCny += Math.round(+e.netCny || 0);
+          st2.totals.cashDeltaCny += Math.round(+e.cashDeltaCny || 0);
+        });
+        st2.totals.costCny = st2.totals.revenueCny - st2.totals.netCny;
+      } else {
+        ['revenueCny', 'costCny', 'netCny', 'cashDeltaCny'].forEach(function (k) {
+          if (_ovNum(st2.totals[k]) == null) st2.totals[k] = 0;
+        });
+      }
+    }
+  } else {
+    o.store = null;
+  }
+  if (!Array.isArray(o.storeHistory)) o.storeHistory = [];
+  o.storeHistory = o.storeHistory.filter(function (e) {
+    return e && typeof e === 'object' && _ovMarket(e.marketId);
+  });
   if (!Array.isArray(o.log)) o.log = [];
   o.log = o.log.filter(function (e) { return e && typeof e === 'object' && typeof e.text === 'string'; });
   if (o.log.length > OVERSEAS_LOG_CAP) o.log = o.log.slice(o.log.length - OVERSEAS_LOG_CAP);
@@ -310,12 +440,15 @@ function overseasStartPrep(marketId) {
   if (!r || r.status !== 'done' || !r.report) {
     return { ok: false, reason: m.name + '还没调研完，先把市场摸清楚再谈筹备开店。' };
   }
-  if (_ovPrepActive(o)) {
+  var storeClosed = !!(o && o.store && o.store.status === 'closed');
+  if (_ovPrepActive(o) && !storeClosed) {
     var cur = _ovMarket(o.prep.marketId);
     return { ok: false, already: true,
-      reason: o.prep.status === 'ready'
-        ? cur.name + '首店已经筹备完成、待择日开业，先把这一家安顿好再说下一家。'
-        : cur.name + '首店正在筹备，一次只筹备一家，先把这一家走完。' };
+      reason: (o.store && (o.store.status === 'open' || o.store.status === 'paused'))
+        ? cur.name + '首店正在营业，先把这一家安顿好再说下一家。'
+        : o.prep.status === 'ready'
+          ? cur.name + '首店已经筹备完成、待择日开业，先把这一家安顿好再说下一家。'
+          : cur.name + '首店正在筹备，一次只筹备一家，先把这一家走完。' };
   }
   /* 第一步的钱先验好再落任何状态：现金不够整笔拒绝、零副作用。 */
   var first = OVERSEAS_STAGES[0];
@@ -325,6 +458,17 @@ function overseasStartPrep(marketId) {
   if (o.prep && o.prep.status === 'abandoned') {
     o.prepHistory.push(o.prep);
     o.prep = null;
+  }
+  if (o.store && o.store.status === 'closed') {
+    /* 关掉的首店连同它的筹备一起留档，重新筹备一家新的。 */
+    if (o.prep) { o.prepHistory.push(o.prep); o.prep = null; }
+    o.storeHistory.push(o.store);
+    o.store = null;
+    if (o.supply && o.supply.status !== 'stopped') {
+      o.supply.status = 'stopped';
+      o.supply.stoppedReason = '首店已经关了，线路跟着停了';
+      o.supply.stoppedDay = _ovDay();
+    }
   }
   o.prep = { marketId: marketId, status: 'between', stageIndex: 0,
     startedDay: _ovDay(), spent: 0, stageStartedDay: null, stageDoneDay: null,
@@ -388,6 +532,9 @@ function overseasAbandonPrep() {
   _ovHeal(o);
   var p = o.prep, m = _ovMarket(p.marketId);
   if (p.status === 'abandoned') return { ok: false, already: true, reason: m.name + '首店的筹备已经放弃过了。' };
+  if (o.store && (o.store.status === 'open' || o.store.status === 'paused')) {
+    return { ok: false, reason: m.name + '首店已经开业营业了，不在这里放弃；真要收摊，走关店。' };
+  }
   if (p.status === 'ready') {
     return { ok: false, reason: m.name + '首店已经筹备完成、待择日开业，就差临门一脚，不在这里放弃。' };
   }
@@ -418,6 +565,9 @@ function overseasBuildSupply(modeId) {
     return { ok: false, reason: '先把海外首店的筹备开起来，再给它搭供应链线路。' };
   }
   _ovHeal(o);
+  if (o.store && o.store.status === 'closed') {
+    return { ok: false, reason: '这家首店已经关了，不用再给它搭线路；重新筹备后再搭。' };
+  }
   if (o.supply && o.supply.status !== 'stopped') {
     var curMode = _ovMode(o.supply.mode);
     return { ok: false, already: true,
@@ -464,8 +614,9 @@ function overseasResumeSupply() {
   _ovHeal(o);
   var s = o.supply;
   if (s.status === 'active') return { ok: false, already: true, reason: '这条线路正在走着，不用恢复。' };
-  if (!o.prep || o.prep.status === 'abandoned' || o.prep.marketId !== s.marketId) {
-    return { ok: false, reason: '这条线路对应的首店筹备已经不在了，恢复不了；重新筹备后再搭新线路。' };
+  if (!o.prep || o.prep.status === 'abandoned' || o.prep.marketId !== s.marketId ||
+      (o.store && o.store.status === 'closed')) {
+    return { ok: false, reason: '这条线路对应的首店已经不在了，恢复不了；重新筹备后再搭新线路。' };
   }
   var m = _ovMarket(s.marketId), mode = _ovMode(s.mode);
   if (!_ovCanPay(s.monthlyFee)) return _ovNoCash(s.monthlyFee, m.name + '线路恢复的一个月维护费');
@@ -485,14 +636,261 @@ function overseasResumeSupply() {
     text: '线路恢复了，一个月维护费 ' + _ovMoney(s.monthlyFee) + ' 已付。' };
 }
 
+/* ================= 首店开业与经营（v2.55） ================= */
+/* 关店要花的钱：遣散两个月团队工资 + 退租一个月租金，开店时定下的
+ * 租金与工资底数算，界面提前明示。 */
+function _ovCloseCost(store) {
+  var severance = Math.round((_ovNum(store.laborMonth) || 0) * OVERSEAS_CLOSE_SEVERANCE_MONTHS);
+  var leaseExit = Math.round((_ovNum(store.rentMonth) || 0) * OVERSEAS_CLOSE_LEASE_MONTHS);
+  return { severance: severance, leaseExit: leaseExit, total: severance + leaseExit };
+}
+/* 该付的钱真付：现金够多少付多少，不够的部分记欠账明示，不藏账。
+ * 返回 { paid, debtAdded }，paid + debtAdded = amount。 */
+function _ovPayOrDebt(store, amount, why) {
+  amount = Math.round(+amount || 0);
+  if (amount <= 0) return { paid: 0, debtAdded: 0 };
+  var cash = _ovCash();
+  var paid = Math.max(0, Math.min(cash == null ? 0 : cash, amount));
+  if (paid > 0 && !_ovSpend(paid, why)) paid = 0;
+  var debtAdded = amount - paid;
+  if (debtAdded > 0) store.debtCny += debtAdded;
+  return { paid: paid, debtAdded: debtAdded };
+}
+/* 当日净额（人民币）真进/真出现金：盈利先还欠账、余下进账；
+ * 亏损真扣、现金不够记欠账。对平关系：
+ * netCny = cashDeltaCny + debtRepaidCny - debtAddedCny + receivableAddedCny。 */
+function _ovApplyNetCny(store, netCny, why) {
+  var out = { cashDeltaCny: 0, debtAddedCny: 0, debtRepaidCny: 0, receivableAddedCny: 0 };
+  netCny = Math.round(+netCny || 0);
+  if (netCny > 0) {
+    out.debtRepaidCny = Math.min(store.debtCny, netCny);
+    store.debtCny -= out.debtRepaidCny;
+    var rest = netCny - out.debtRepaidCny;
+    if (rest > 0) {
+      if (_ovEarn(rest, why)) out.cashDeltaCny = rest;
+      else { store.receivableCny += rest; out.receivableAddedCny = rest; }
+    }
+  } else if (netCny < 0) {
+    var r = _ovPayOrDebt(store, -netCny, why);
+    out.cashDeltaCny = -r.paid;
+    out.debtAddedCny = r.debtAdded;
+  }
+  return out;
+}
+/* 筹备完成、待择日开业时老板亲手开业：开业费真扣，现金不够整笔
+ * 拒绝、什么都不改。租金/工资/口味/竞争按最新调研报告定下来，
+ * 本地团队人数与月薪一并定下，往后逐日结算照这个底数走。 */
+function overseasOpenStore() {
+  var o = _ovPeek();
+  if (!o || !o.prep) return { ok: false, reason: '眼下没有筹备好的海外首店，先把筹备走完再谈开业。' };
+  _ovHeal(o);
+  var p = o.prep, m = _ovMarket(p.marketId);
+  if (o.store && (o.store.status === 'open' || o.store.status === 'paused')) {
+    return { ok: false, already: true, reason: m.name + '首店已经开业了，不用重复开。' };
+  }
+  if (o.store && o.store.status === 'closed') {
+    return { ok: false, reason: m.name + '首店已经关了，关掉的店不能直接重开；想再来得重新筹备一家。' };
+  }
+  if (p.status !== 'ready') {
+    return { ok: false, reason: m.name + '首店还没筹备完（四步走完才行），眼下开不了业。' };
+  }
+  if (!_ovCanPay(OVERSEAS_OPEN_COST)) return _ovNoCash(OVERSEAS_OPEN_COST, m.name + '首店的开业费');
+  if (!_ovSpend(OVERSEAS_OPEN_COST, '海外首店开业：' + m.name)) {
+    return { ok: false, reason: '开业费没扣成，这回先不开业，什么都没动。' };
+  }
+  var day = _ovDay();
+  var report = (o.research && o.research[m.id] && o.research[m.id].report) || null;
+  var rentMonth = report && _ovNum(report.rentMonth) != null ? report.rentMonth : m.rentMonth;
+  var laborMonth = report && _ovNum(report.laborMonth) != null ? report.laborMonth : m.laborMonth;
+  o.store = {
+    marketId: m.id, status: 'open', openedDay: day,
+    currency: m.currency, currencyLabel: m.currencyLabel, fxBase: m.fxBase,
+    rentMonth: rentMonth, laborMonth: laborMonth,
+    tasteFit: report && _ovNum(report.tasteFit) != null ? report.tasteFit : m.tasteFit,
+    competition: report && _ovNum(report.competition) != null ? report.competition : m.competition,
+    sizeYi: report && _ovNum(report.sizeYi) != null ? report.sizeYi : m.sizeYi,
+    teamSize: m.teamSize, wageMonth: Math.round(laborMonth / m.teamSize),
+    openCost: OVERSEAS_OPEN_COST, debtCny: 0, receivableCny: 0,
+    lastSettledDay: day, pausedDay: null, closedDay: null, closeCost: 0,
+    ledger: [], totals: { days: 0, revenueCny: 0, costCny: 0, netCny: 0, cashDeltaCny: 0 }
+  };
+  var rate = overseasFxRate(m.id, day);
+  var supplyLive = !!(o.supply && o.supply.status === 'active' && o.supply.marketId === m.id);
+  _ovLog(o, day, m.name + '首店开业了，开业费 ' + _ovMoney(OVERSEAS_OPEN_COST) +
+    ' 已付。本地团队 ' + m.teamSize + ' 人，月工资一共约 ' + _ovMoney(laborMonth) +
+    '；店里收 ' + m.currencyLabel + '（' + m.currency + '），今日汇率 ' +
+    _ovRateText(m, rate) + '。' + (supplyLive
+      ? '国内的料走跨境线路送，关税运费按实际货量进每日账。'
+      : '眼下没有走着的跨境线路，食材先在当地采购，价钱比国内送过去高 ' +
+        Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%，这笔差价进每日账。') +
+    '明日起逐日结算进账。', OVERSEAS_OPEN_COST);
+  _ovBump();
+  return { ok: true, marketId: m.id, openedDay: day, cost: OVERSEAS_OPEN_COST,
+    currency: m.currency, currencyLabel: m.currencyLabel, rate: rate,
+    teamSize: m.teamSize, wageMonth: o.store.wageMonth, laborMonth: laborMonth,
+    rentMonth: rentMonth,
+    text: m.name + '首店开业了，开业费 ' + _ovMoney(OVERSEAS_OPEN_COST) +
+      ' 已付，明日起逐日结算。' };
+}
+function overseasPauseStore() {
+  var o = _ovPeek();
+  if (!o || !o.store) return { ok: false, reason: '眼下没有开业的海外首店。' };
+  _ovHeal(o);
+  var s = o.store, m = _ovMarket(s.marketId);
+  if (s.status === 'paused') return { ok: false, already: true, reason: m.name + '首店已经暂停营业了。' };
+  if (s.status === 'closed') return { ok: false, reason: m.name + '首店已经关了。' };
+  var day = _ovDay();
+  s.status = 'paused';
+  s.pausedDay = day;
+  _ovLog(o, day, m.name + '首店暂停营业。暂停期间没有营收，团队工资和食材也不花，' +
+    '但铺面租金照付（每月 ' + _ovMoney(s.rentMonth) + '，逐日扣），恢复营业随时可以。', 0);
+  _ovBump();
+  return { ok: true, text: m.name + '首店暂停营业，租金照付，恢复随时可以。' };
+}
+function overseasResumeStore() {
+  var o = _ovPeek();
+  if (!o || !o.store) return { ok: false, reason: '眼下没有开业的海外首店。' };
+  _ovHeal(o);
+  var s = o.store, m = _ovMarket(s.marketId);
+  if (s.status === 'open') return { ok: false, already: true, reason: m.name + '首店正在营业，不用恢复。' };
+  if (s.status === 'closed') return { ok: false, reason: m.name + '首店已经关了，恢复不了；想再来得重新筹备。' };
+  var day = _ovDay();
+  s.status = 'open';
+  s.pausedDay = null;
+  _ovLog(o, day, m.name + '首店恢复营业，明日起照常逐日结算。', 0);
+  _ovBump();
+  return { ok: true, text: m.name + '首店恢复营业了。' };
+}
+/* 关店：遣散与退租真扣，现金不够的部分记欠账明示（收摊不被现金
+ * 卡住，但账不藏）；供应链跟着停，往后不再结算，记录留档。 */
+function overseasCloseStore() {
+  var o = _ovPeek();
+  if (!o || !o.store) return { ok: false, reason: '眼下没有开业的海外首店。' };
+  _ovHeal(o);
+  var s = o.store, m = _ovMarket(s.marketId);
+  if (s.status === 'closed') return { ok: false, already: true, reason: m.name + '首店已经关了。' };
+  var day = _ovDay();
+  var cc = _ovCloseCost(s);
+  var r = _ovPayOrDebt(s, cc.total, '海外首店关店：' + m.name + '（遣散与退租）');
+  s.status = 'closed';
+  s.closedDay = day;
+  s.pausedDay = null;
+  s.closeCost = cc.total;
+  s.closeSeveranceCny = cc.severance;
+  s.closeLeaseExitCny = cc.leaseExit;
+  s.closePaidCny = r.paid;
+  s.closeDebtCny = r.debtAdded;
+  var supplyNote = '';
+  if (o.supply && o.supply.marketId === s.marketId && o.supply.status !== 'stopped') {
+    o.supply.status = 'stopped';
+    o.supply.stoppedReason = '首店关了，线路跟着停了';
+    o.supply.stoppedDay = day;
+    supplyNote = '给这家店送货的线路也停了，往后不再扣维护费。';
+  }
+  _ovLog(o, day, m.name + '首店关了。遣散本地团队 ' + s.teamSize + ' 人花 ' +
+    _ovMoney(cc.severance) + '，退租花 ' + _ovMoney(cc.leaseExit) + '，一共 ' +
+    _ovMoney(cc.total) + '：现金付了 ' + _ovMoney(r.paid) +
+    (r.debtAdded > 0 ? '，还欠 ' + _ovMoney(r.debtAdded) + ' 记在账上，往后有钱先还这笔。' : '，全付清了。') +
+    supplyNote + '这家店的账留档，不再结算。', r.paid);
+  _ovBump();
+  return { ok: true, marketId: m.id, closedDay: day, closeCost: cc.total,
+    severance: cc.severance, leaseExit: cc.leaseExit,
+    paid: r.paid, debtAdded: r.debtAdded, debtCny: s.debtCny,
+    text: m.name + '首店关了，遣散与退租一共 ' + _ovMoney(cc.total) +
+      '，现金付了 ' + _ovMoney(r.paid) +
+      (r.debtAdded > 0 ? '，还欠 ' + _ovMoney(r.debtAdded) + ' 记在账上。' : '，全付清了。') };
+}
+/* 逐日结算一天（营业或暂停）：外币营收与成本按底数和确定性日波动
+ * 演算，净额按当日汇率折人民币真进/真出现金，逐日账留痕。
+ * 营业日营收底数：铺面月租折日租的三倍打底，口味越对路、竞争越
+ * 松、市场越大营收越高；新店头一个月慢慢养客（七成半起、三十天
+ * 养满）；当日再带 ±15% 的确定性日波动。食材货值约占营收三成二：
+ * 走跨境线路时关税按货值乘当地税率、运费按实际货量摊（货量以
+ * 每月 ¥300,000 货值为一档线路的满档），没走线路时本地采购
+ * 价高 25%。暂停日只有租金。 */
+function _ovSettleStoreDay(o, day) {
+  var s = o.store;
+  if (!s || (s.status !== 'open' && s.status !== 'paused')) return null;
+  if (day <= s.openedDay || day <= s.lastSettledDay) return null;
+  var m = _ovMarket(s.marketId);
+  var rate = overseasFxRate(s.marketId, day);
+  var paused = s.status === 'paused';
+  var revenueFx = 0, rentFx = s.rentMonth / s.fxBase / 30, laborFx = 0;
+  var foodFx = 0, localPremiumFx = 0, tariffFx = 0, freightFx = 0;
+  var supplyMode = 'local';
+  if (!paused) {
+    var age = day - s.openedDay;
+    var ramp = Math.min(1, 0.75 + 0.25 * age / 30);
+    var wave = 0.85 + 0.3 * _ovHash01(s.marketId + '|trade|' + day);
+    var revenueCnyBase = (s.rentMonth / 30) * 3 *
+      (s.tasteFit / 80) * (1 - (s.competition - 60) / 200) *
+      (0.9 + s.sizeYi / 4200) * ramp * wave;
+    revenueFx = revenueCnyBase / s.fxBase;
+    laborFx = s.laborMonth / s.fxBase / 30;
+    foodFx = revenueFx * OVERSEAS_FOOD_RATE;
+    var supply = (o.supply && o.supply.status === 'active' && o.supply.marketId === s.marketId)
+      ? o.supply : null;
+    if (supply) {
+      var mode = _ovMode(supply.mode);
+      supplyMode = supply.mode;
+      tariffFx = foodFx * m.tariffRate;
+      var goodsMonthCny = foodFx * s.fxBase * 30;
+      freightFx = (mode.freightBase * m.freightFactor / 30) *
+        (goodsMonthCny / OVERSEAS_SUPPLY_GOODS_MONTH) / s.fxBase;
+    } else {
+      localPremiumFx = foodFx * OVERSEAS_LOCAL_PREMIUM;
+    }
+  }
+  var foodCostFx = foodFx + localPremiumFx;
+  var totalCostFx = rentFx + laborFx + foodCostFx + tariffFx + freightFx;
+  var netFx = revenueFx - totalCostFx;
+  var netCny = Math.round(netFx * rate);
+  var revenueCny = Math.round(revenueFx * rate);
+  var applied = _ovApplyNetCny(s, netCny,
+    '海外首店当日结算：' + m.name + '（第 ' + day + ' 天）');
+  var r2 = function (v) { return Math.round(v * 100) / 100; };
+  var entry = {
+    day: day, kind: paused ? 'paused' : 'open', currency: s.currency, rate: rate,
+    revenueFx: r2(revenueFx), rentFx: r2(rentFx), laborFx: r2(laborFx),
+    foodFx: r2(foodFx), localPremiumFx: r2(localPremiumFx),
+    tariffFx: r2(tariffFx), freightFx: r2(freightFx),
+    supplyMode: paused ? 'paused' : supplyMode,
+    totalCostFx: r2(totalCostFx), netFx: r2(netFx),
+    revenueCny: revenueCny, costCny: revenueCny - netCny, netCny: netCny,
+    cashDeltaCny: applied.cashDeltaCny, debtAddedCny: applied.debtAddedCny,
+    debtRepaidCny: applied.debtRepaidCny, receivableAddedCny: applied.receivableAddedCny,
+    debtCny: s.debtCny
+  };
+  s.ledger.push(entry);
+  if (s.ledger.length > OVERSEAS_LEDGER_CAP) {
+    s.ledger.splice(0, s.ledger.length - OVERSEAS_LEDGER_CAP);
+  }
+  s.totals.days += 1;
+  s.totals.revenueCny += revenueCny;
+  s.totals.costCny += entry.costCny;
+  s.totals.netCny += netCny;
+  s.totals.cashDeltaCny += applied.cashDeltaCny;
+  s.lastSettledDay = day;
+  if (applied.debtAddedCny > 0) {
+    _ovLog(o, day, m.name + '首店这天亏了 ' + _ovMoney(-netCny) +
+      '（折人民币），账上现金只够付 ' + _ovMoney(-applied.cashDeltaCny) +
+      '，还欠 ' + _ovMoney(applied.debtAddedCny) + ' 记在账上，一共欠 ' +
+      _ovMoney(s.debtCny) + '，往后盈利先还这笔。', -applied.cashDeltaCny);
+  }
+  return entry;
+}
+
 /* ================= 日界推进（幂等） ================= */
-function overseasV254Tick(day) {
+function overseasV255Tick(day) {
   var o = _ovPeek();
   if (!o) return { ok: true, changed: false }; /* 没动过就零变化 */
   _ovHeal(o);
   var target = _ovNum(day) != null ? Math.floor(day) : _ovDay();
-  if (target <= o.lastTickDay) return { ok: true, changed: false };
-  var changed = false, charged = 0;
+  if (target <= o.lastTickDay) {
+    return { ok: true, changed: false, charged: 0, settledDays: 0, netCny: 0, cashDeltaCny: 0 };
+  }
+  var changed = false, charged = 0, settledDays = 0, netCnySum = 0, cashDeltaSum = 0;
+  var fromDay = o.lastTickDay;
 
   /* 调研到期出报告 */
   Object.keys(o.research).forEach(function (id) {
@@ -539,37 +937,53 @@ function overseasV254Tick(day) {
     changed = true;
   }
 
-  /* 供应链月维护费：到日子真扣，一次跨多个月逐月扣；
-   * 现金不够就先停下这条线路并明说，不硬扣、不欠账。 */
-  var s = o.supply;
-  if (s && s.status === 'active') {
-    var m3 = _ovMarket(s.marketId), mode = _ovMode(s.mode);
-    while (s.status === 'active' && s.nextChargeDay <= target) {
-      var chargeDay = s.nextChargeDay;
-      if (!_ovCanPay(s.monthlyFee) ||
-          !_ovSpend(s.monthlyFee, '跨境供应链维护费：' + m3.name + ' · ' + mode.label)) {
-        s.status = 'suspended';
-        s.stoppedReason = '现金不够付维护费，线路先停下了';
-        s.stoppedDay = chargeDay;
-        _ovLog(o, chargeDay, '账上现金不够付' + m3.name + '线路的维护费（每 30 天 ' +
-          _ovMoney(s.monthlyFee) + '），线路先停下了，没扣钱也没欠账。' +
-          '等现金宽裕了，老板亲手恢复。', 0);
+  /* 逐日往前走：供应链月维护费到日子真扣（现金不够就先停下这条
+   * 线路并明说，不硬扣、不欠账，之后食材改本地采购价进每日账），
+   * 海外首店逐日结算。两笔账按日子先后走，跨多少天补多少天。 */
+  for (var d = fromDay + 1; d <= target; d++) {
+    var s = o.supply;
+    if (s && s.status === 'active') {
+      var m3 = _ovMarket(s.marketId), mode = _ovMode(s.mode);
+      while (s.status === 'active' && s.nextChargeDay <= d) {
+        var chargeDay = s.nextChargeDay;
+        if (!_ovCanPay(s.monthlyFee) ||
+            !_ovSpend(s.monthlyFee, '跨境供应链维护费：' + m3.name + ' · ' + mode.label)) {
+          s.status = 'suspended';
+          s.stoppedReason = '现金不够付维护费，线路先停下了';
+          s.stoppedDay = chargeDay;
+          _ovLog(o, chargeDay, '账上现金不够付' + m3.name + '线路的维护费（每 30 天 ' +
+            _ovMoney(s.monthlyFee) + '），线路先停下了，没扣钱也没欠账。' +
+            (o.store && o.store.status === 'open'
+              ? '店里食材先改本地采购，价钱高 ' + Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%。' : '') +
+            '等现金宽裕了，老板亲手恢复。', 0);
+          changed = true;
+          break;
+        }
+        charged += s.monthlyFee;
+        s.totalPaid += s.monthlyFee;
+        s.nextChargeDay = chargeDay + 30;
+        _ovLog(o, chargeDay, m3.name + '的' + mode.label + '线路维护费 ' +
+          _ovMoney(s.monthlyFee) + ' 已付，下回第 ' + s.nextChargeDay + ' 天扣。', s.monthlyFee);
         changed = true;
-        break;
       }
-      charged += s.monthlyFee;
-      s.totalPaid += s.monthlyFee;
-      s.nextChargeDay = chargeDay + 30;
-      _ovLog(o, chargeDay, m3.name + '的' + mode.label + '线路维护费 ' +
-        _ovMoney(s.monthlyFee) + ' 已付，下回第 ' + s.nextChargeDay + ' 天扣。', s.monthlyFee);
+    }
+    var entry = _ovSettleStoreDay(o, d);
+    if (entry) {
+      settledDays += 1;
+      netCnySum += entry.netCny;
+      cashDeltaSum += entry.cashDeltaCny;
       changed = true;
     }
   }
 
   o.lastTickDay = target;
   if (changed) _ovBump();
-  return { ok: true, changed: changed, charged: charged };
+  return { ok: true, changed: changed, charged: charged,
+    settledDays: settledDays, netCny: netCnySum, cashDeltaCny: cashDeltaSum };
 }
+/* v2.54 旧名兼容：与 overseasV255Tick 同一个入口，协调员日界挂
+ * overseasV255Tick 即可；两个都挂也幂等，第二回零变化。 */
+function overseasV254Tick(day) { return overseasV255Tick(day); }
 
 /* ================= 只读总览（不落键、不动现金） ================= */
 function overseasOverview() {
@@ -580,6 +994,8 @@ function overseasOverview() {
     var status = !r ? 'none' : r.status;
     return {
       id: m.id, name: m.name, status: status,
+      currency: m.currency, currencyLabel: m.currencyLabel,
+      todayRate: overseasFxRate(m.id, day), teamSize: m.teamSize,
       researchCost: OVERSEAS_RESEARCH_COST, researchDays: OVERSEAS_RESEARCH_DAYS,
       startedDay: r ? r.startedDay : null,
       doneDay: r ? r.doneDay : null,
@@ -618,7 +1034,13 @@ function overseasOverview() {
       nextStage: (p.status === 'between' && p.stageIndex < OVERSEAS_STAGES.length)
         ? { id: OVERSEAS_STAGES[p.stageIndex].id, label: OVERSEAS_STAGES[p.stageIndex].label,
             cost: OVERSEAS_STAGES[p.stageIndex].cost, days: OVERSEAS_STAGES[p.stageIndex].days }
-        : null
+        : null,
+      canOpen: p.status === 'ready' && !(o.store &&
+        (o.store.status === 'open' || o.store.status === 'paused' || o.store.status === 'closed')),
+      openCost: OVERSEAS_OPEN_COST,
+      currency: pm ? pm.currency : '', currencyLabel: pm ? pm.currencyLabel : '',
+      todayRate: pm ? overseasFxRate(pm.id, day) : null,
+      teamSize: pm ? pm.teamSize : null
     };
   }
   var supply = null;
@@ -633,8 +1055,36 @@ function overseasOverview() {
       estimate: (sm && smode) ? _ovSupplyEstimate(sm, smode) : null
     };
   }
+  var store = null;
+  if (o && o.store) {
+    var st3 = o.store, stm = _ovMarket(st3.marketId);
+    var cc = _ovCloseCost(st3);
+    store = {
+      marketId: st3.marketId, marketName: stm ? stm.name : '', status: st3.status,
+      openedDay: st3.openedDay, pausedDay: st3.pausedDay, closedDay: st3.closedDay,
+      currency: st3.currency, currencyLabel: st3.currencyLabel,
+      todayRate: overseasFxRate(st3.marketId, day),
+      rentMonth: st3.rentMonth, laborMonth: st3.laborMonth,
+      teamSize: st3.teamSize, wageMonth: st3.wageMonth,
+      openCost: st3.openCost, debtCny: st3.debtCny, receivableCny: st3.receivableCny,
+      lastSettledDay: st3.lastSettledDay,
+      closeCost: st3.status === 'closed' ? st3.closeCost : cc.total,
+      closeSeverance: cc.severance, closeLeaseExit: cc.leaseExit,
+      closePaidCny: st3.closePaidCny || 0, closeDebtCny: st3.closeDebtCny || 0,
+      supplyLive: !!(o.supply && o.supply.status === 'active' &&
+        o.supply.marketId === st3.marketId),
+      localPremiumRate: OVERSEAS_LOCAL_PREMIUM,
+      totals: { days: (st3.totals && st3.totals.days) || 0,
+        revenueCny: (st3.totals && st3.totals.revenueCny) || 0,
+        costCny: (st3.totals && st3.totals.costCny) || 0,
+        netCny: (st3.totals && st3.totals.netCny) || 0,
+        cashDeltaCny: (st3.totals && st3.totals.cashDeltaCny) || 0 },
+      ledger: Array.isArray(st3.ledger) ? st3.ledger.slice() : []
+    };
+  }
   return {
-    started: !!o, day: day, markets: markets, prep: prep, supply: supply,
+    started: !!o, day: day, markets: markets, prep: prep, supply: supply, store: store,
+    openCost: OVERSEAS_OPEN_COST,
     supplyModes: OVERSEAS_SUPPLY_MODES.map(function (md) {
       return { id: md.id, label: md.label, buildCost: md.buildCost,
         monthlyFee: md.monthlyFee, transitDays: md.transitDays, desc: md.desc };
@@ -651,8 +1101,17 @@ function overseasHTML() {
   var ov = overseasOverview();
   var h = '<div class="overseas-card">';
   h += '<h3>品牌出海预备</h3>';
-  h += '<p>先把海外市场摸清楚，再一步步筹备首店。筹备完成也只是待择日开业，' +
-    '不会自己开门，也不会有海外进账——开业的日子由你来定。</p>';
+  if (ov.store && (ov.store.status === 'open' || ov.store.status === 'paused')) {
+    h += '<p>' + _ovEsc(ov.store.marketName) + '首店已经开业，店里收' +
+      _ovEsc(ov.store.currencyLabel) + '，每日的账按当日汇率折成人民币进出公司现金，' +
+      '逐日记在下面。</p>';
+  } else if (ov.store && ov.store.status === 'closed') {
+    h += '<p>' + _ovEsc(ov.store.marketName) + '首店已经关了，账留档在下面。' +
+      '想再往海外走，重新调研、重新筹备一家。</p>';
+  } else {
+    h += '<p>先把海外市场摸清楚，再一步步筹备首店。筹备完成也只是待择日开业，' +
+      '不会自己开门，也不会有海外进账——开业的日子由你来定。</p>';
+  }
 
   h += '<h4>海外市场调研</h4>';
   h += '<p>调研一家市场花 ' + _ovMoney(OVERSEAS_RESEARCH_COST) + '、约 ' +
@@ -667,7 +1126,7 @@ function overseasHTML() {
       h += ' 调研估算：当地餐饮一年约 ' + r.sizeYi + ' 亿元，铺面月租约 ' +
         _ovMoney(r.rentMonth) + '，竞争' + _ovEsc(r.competitionLabel) +
         '（' + r.competition + ' 分），口味适配 ' + r.tasteFit +
-        ' 分，伙计月薪约 ' + _ovMoney(r.laborMonth) + '。' + _ovEsc(r.note);
+        ' 分，本地团队月工资一共约 ' + _ovMoney(r.laborMonth) + '。' + _ovEsc(r.note);
       if (m.canResearch) {
         h += ' <button onclick="GAME.mut.overseas.startResearch(\'' + m.id + '\')">再调研一轮刷新（' +
           _ovMoney(OVERSEAS_RESEARCH_COST) + '）</button>';
@@ -684,8 +1143,13 @@ function overseasHTML() {
 
   h += '<h4>海外首店筹备</h4>';
   var prep = ov.prep;
-  if (!prep || prep.status === 'abandoned') {
-    if (prep && prep.status === 'abandoned') {
+  var storeClosed = !!(ov.store && ov.store.status === 'closed');
+  if (!prep || prep.status === 'abandoned' || storeClosed) {
+    if (storeClosed) {
+      h += '<p>' + _ovEsc(ov.store.marketName) + '首店已经关了（第 ' + ov.store.closedDay +
+        ' 天关的），遣散与退租一共花了 ' + _ovMoney(ov.store.closeCost) +
+        '。想再来，重新选一个调研完的市场筹备新店，筹备的钱重新花。</p>';
+    } else if (prep && prep.status === 'abandoned') {
       h += '<p>' + _ovEsc(prep.marketName) + '首店的筹备已经放弃，花掉的 ' +
         _ovMoney(prep.spent) + ' 不退。想再来，重新选一个调研完的市场开始。</p>';
     }
@@ -714,9 +1178,27 @@ function overseasHTML() {
         ' 花 ' + _ovMoney(st.cost) + '、约 ' + st.days + ' 天。</li>';
     });
     h += '</ul>';
-    if (prep.status === 'ready') {
+    if (prep.status === 'ready' && ov.store &&
+        (ov.store.status === 'open' || ov.store.status === 'paused')) {
+      h += '<p>筹备的四步都走完了，这家店第 ' + ov.store.openedDay + ' 天已经开业，' +
+        '经营账记在下面。</p>';
+    } else if (prep.status === 'ready') {
+      var pmk = _ovMarket(prep.marketId);
+      var supplyLive = !!(ov.supply && ov.supply.status === 'active' &&
+        ov.supply.marketId === prep.marketId);
       h += '<p>筹备完成，待择日开业。眼下还没开门，不在门店名单里，也没有海外进账，' +
-        '等你定开业的日子。</p>';
+        '等你定开业的日子。开业费 ' + _ovMoney(OVERSEAS_OPEN_COST) + '，点开业当天真扣，' +
+        '现金不够就先不开。开业后店里收' + _ovEsc(prep.currencyLabel) + '（' +
+        _ovEsc(prep.currency) + '），今日汇率 ' + _ovRateText(pmk, prep.todayRate) +
+        '，每日净额按当日汇率折人民币进出公司现金；本地团队 ' + prep.teamSize +
+        ' 人，工资逐日扣。' + (supplyLive
+          ? '跨境线路走着，食材关税运费按实际货量进每日账。'
+          : '眼下没有走着的跨境线路，食材先在当地采购，价钱高 ' +
+            Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%，差价进每日账；' +
+            '也可以先在下面把线路搭好再开业。') + '</p>';
+      h += '<p><button onclick="GAME.mut.overseas.openStore()">择日开业：今天开' +
+        _ovEsc(prep.marketName) + '首店（开业费 ' + _ovMoney(OVERSEAS_OPEN_COST) +
+        '）</button></p>';
     } else if (prep.status === 'between' && prep.nextStage) {
       h += '<p><button onclick="GAME.mut.overseas.startNextStage()">开始下一步「' +
         _ovEsc(prep.nextStage.label) + '」（' + _ovMoney(prep.nextStage.cost) + '，约 ' +
@@ -734,10 +1216,94 @@ function overseasHTML() {
     }
   }
 
+  if (ov.store) {
+    var so = ov.store, smk = _ovMarket(so.marketId);
+    h += '<h4>' + _ovEsc(so.marketName) + '首店经营账</h4>';
+    if (so.status === 'closed') {
+      h += '<p>这家店第 ' + so.openedDay + ' 天开业、第 ' + so.closedDay +
+        ' 天关店。遣散本地团队 ' + so.teamSize + ' 人花了 ' + _ovMoney(so.closeSeverance) +
+        '，退租花了 ' + _ovMoney(so.closeLeaseExit) + '，现金付了 ' +
+        _ovMoney(so.closePaidCny) +
+        (so.closeDebtCny > 0 ? '，还欠 ' + _ovMoney(so.closeDebtCny) + ' 记在账上。' : '，全付清了。') +
+        '关店后不再结算，下面的账是留档。</p>';
+    } else {
+      h += '<p>' + (so.status === 'paused'
+          ? '眼下暂停营业：没有营收，团队工资和食材不花，铺面租金照付逐日扣。'
+          : '正在营业，明日起的每一天都逐日结算。') +
+        '第 ' + so.openedDay + ' 天开业，开业费 ' + _ovMoney(so.openCost) +
+        ' 已付。店里收' + _ovEsc(so.currencyLabel) + '（' + _ovEsc(so.currency) +
+        '），今日汇率 ' + _ovRateText(smk, so.todayRate) +
+        '。铺面月租 ' + _ovMoney(so.rentMonth) + '，本地团队 ' + so.teamSize +
+        ' 人、每人月薪约 ' + _ovMoney(so.wageMonth) + '，工资一共每月 ' +
+        _ovMoney(so.laborMonth) + '，租金工资都逐日扣。' +
+        (so.supplyLive
+          ? '食材走跨境线路送，关税运费按实际货量进每日账。'
+          : '眼下没走跨境线路，食材在当地采购，价钱高 ' +
+            Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%，差价进每日账。') + '</p>';
+    }
+    if (so.debtCny > 0) {
+      h += '<p>这家店还欠着 ' + _ovMoney(so.debtCny) +
+        '（亏损或关店时现金不够付的部分），记在账上不藏；往后盈利先还这笔，余下才进公司现金。</p>';
+    }
+    if (so.receivableCny > 0) {
+      h += '<p>还有 ' + _ovMoney(so.receivableCny) + ' 盈利没能进到公司现金，记在账上等着收。</p>';
+    }
+    if (!so.totals.days) {
+      h += '<p>还没有结算过的日子，明日起逐日记账：外币营收、租金、工资、食材、' +
+        '关税运费一笔笔列清，再按当日汇率折人民币。</p>';
+    } else {
+      h += '<p>开业以来结算了 ' + so.totals.days + ' 天：营收折人民币一共 ' +
+        _ovMoney(so.totals.revenueCny) + '，各项花费一共 ' + _ovMoney(so.totals.costCny) +
+        '，净额 ' + _ovMoney(so.totals.netCny) + '，实际进出公司现金 ' +
+        _ovMoney(so.totals.cashDeltaCny) + '。</p>';
+      h += '<ul>';
+      so.ledger.slice(-7).reverse().forEach(function (e) {
+        if (e.kind === 'paused') {
+          h += '<li>第 ' + e.day + ' 天（暂停营业）：租金 ' + _ovFxText(smk, e.rentFx) +
+            '，当日汇率 ' + _ovRateText(smk, e.rate) + '，折人民币亏 ' +
+            _ovMoney(-e.netCny) + '，现金' +
+            (e.cashDeltaCny < 0 ? '付了 ' + _ovMoney(-e.cashDeltaCny) : '没付') +
+            (e.debtAddedCny > 0 ? '，欠账添了 ' + _ovMoney(e.debtAddedCny) : '') + '。</li>';
+        } else {
+          h += '<li>第 ' + e.day + ' 天：营收 ' + _ovFxText(smk, e.revenueFx) +
+            '，租金 ' + _ovFxText(smk, e.rentFx) + '，工资 ' + _ovFxText(smk, e.laborFx) +
+            '，食材 ' + _ovFxText(smk, e.foodFx + e.localPremiumFx) +
+            (e.localPremiumFx > 0
+              ? '（含本地采购价高 ' + Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '% 的差价 ' +
+                _ovFxText(smk, e.localPremiumFx) + '）'
+              : '，关税 ' + _ovFxText(smk, e.tariffFx) + '，运费 ' + _ovFxText(smk, e.freightFx)) +
+            '，净额 ' + _ovFxText(smk, e.netFx) + '，当日汇率 ' + _ovRateText(smk, e.rate) +
+            '，折人民币' + (e.netCny >= 0 ? '赚 ' + _ovMoney(e.netCny) : '亏 ' + _ovMoney(-e.netCny)) +
+            '，现金' + (e.cashDeltaCny > 0 ? '进了 ' + _ovMoney(e.cashDeltaCny)
+              : e.cashDeltaCny < 0 ? '付了 ' + _ovMoney(-e.cashDeltaCny) : '没进没出') +
+            (e.debtRepaidCny > 0 ? '，先还了欠账 ' + _ovMoney(e.debtRepaidCny) : '') +
+            (e.debtAddedCny > 0 ? '，欠账添了 ' + _ovMoney(e.debtAddedCny) : '') + '。</li>';
+        }
+      });
+      h += '</ul>';
+      if (so.ledger.length > 7) {
+        h += '<p>逐日账留了最近 ' + so.ledger.length + ' 天，更早的收进累计里了。</p>';
+      }
+    }
+    if (so.status === 'open') {
+      h += '<p><button onclick="GAME.mut.overseas.pauseStore()">暂停营业（租金照付）</button> ' +
+        '<button onclick="GAME.mut.overseas.closeStore()">关店（遣散与退租一共 ' +
+        _ovMoney(so.closeCost) + '）</button></p>';
+    } else if (so.status === 'paused') {
+      h += '<p><button onclick="GAME.mut.overseas.resumeStore()">恢复营业</button> ' +
+        '<button onclick="GAME.mut.overseas.closeStore()">关店（遣散与退租一共 ' +
+        _ovMoney(so.closeCost) + '）</button></p>';
+    }
+  }
+
   h += '<h4>跨境供应链</h4>';
   var supply = ov.supply;
   var prepLive = prep && prep.status !== 'abandoned';
-  if (!prepLive) {
+  var storeLive = !!(ov.store && (ov.store.status === 'open' || ov.store.status === 'paused'));
+  if (storeClosed) {
+    h += '<p>首店已经关了，给它送货的线路也停了，往后不再扣维护费。' +
+      '重新筹备新店后再搭新线路。</p>';
+  } else if (!prepLive) {
     h += '<p>先把海外首店的筹备开起来，再给它搭送货的线路。</p>';
   } else if (!supply || supply.status === 'stopped') {
     if (supply && supply.status === 'stopped') {
@@ -751,9 +1317,14 @@ function overseasHTML() {
       }
     }
     h += '<p>给' + _ovEsc(prep.marketName) + '首店搭一条线路，往后国内的料往那边送。' +
-      '搭建费和月维护费真从账上扣；关税和运费眼下只是估算——按每月约 ' +
-      _ovMoney(OVERSEAS_SUPPLY_GOODS_MONTH) + ' 货值估，没有真货在走就不扣，' +
-      '开业后按实际货量另算。</p>';
+      '搭建费和月维护费真从账上扣；' + (storeLive
+        ? '搭好后食材改走这条线路，关税运费按实际货量进每日账，' +
+          '不再付本地采购高 ' + Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '% 的差价。' +
+          '下面各档的关税运费是按每月约 ' + _ovMoney(OVERSEAS_SUPPLY_GOODS_MONTH) +
+          ' 货值估的估算，实际按当日货量算。'
+        : '关税和运费眼下只是估算——按每月约 ' +
+          _ovMoney(OVERSEAS_SUPPLY_GOODS_MONTH) + ' 货值估，没有真货在走就不扣，' +
+          '开业后按实际货量另算。') + '</p>';
     var pm = _ovMarket(prep.marketId);
     ov.supplyModes.forEach(function (md) {
       var est = _ovSupplyEstimate(pm, _ovMode(md.id));
@@ -772,11 +1343,17 @@ function overseasHTML() {
         : '停下了：' + _ovEsc(supply.stoppedReason) + '。恢复要先付一个月维护费 ' +
           _ovMoney(supply.monthlyFee) + '。') +
       '这条线路一共花了 ' + _ovMoney(supply.totalPaid) + '。</p>';
-    if (est2) {
+    if (est2 && storeLive && supply.status === 'active') {
+      h += '<p>店里的食材正走这条线路，关税与运费按当日实际货量进每日经营账，' +
+        '逐日列在上面。路上约 ' + est2.transitDays + ' 天。</p>';
+    } else if (est2) {
       h += '<p>关税与运费估算：按每月约 ' + _ovMoney(est2.goodsMonth) + ' 货值估，' +
         '关税每月约 ' + _ovMoney(est2.tariffMonth) + '，运费每月约 ' +
         _ovMoney(est2.freightMonth) + '，路上约 ' + est2.transitDays +
-        ' 天。眼下没有真货在走，这两笔不从账上扣，开业后按实际货量另算。</p>';
+        ' 天。' + (storeLive
+          ? '线路眼下停着，食材改本地采购，价钱高 ' +
+            Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '% 进每日账；恢复线路后关税运费按实际货量算。'
+          : '眼下没有真货在走，这两笔不从账上扣，开业后按实际货量另算。') + '</p>';
     }
     if (supply.status === 'active') {
       h += '<p><button onclick="GAME.mut.overseas.stopSupply()">停用这条线路（往后不扣维护费）</button></p>';
@@ -808,34 +1385,47 @@ try {
     if (GAME.sel && !GAME.sel.overseasOverview) {
       GAME.sel.overseasOverview = overseasOverview;
     }
-    if (GAME.mut && !GAME.mut.overseas) {
-      GAME.mut.overseas = { startResearch: overseasStartResearch, startPrep: overseasStartPrep,
+    if (GAME.mut) {
+      if (!GAME.mut.overseas) GAME.mut.overseas = {};
+      var _ovMut = { startResearch: overseasStartResearch, startPrep: overseasStartPrep,
         startNextStage: overseasStartNextStage, pausePrep: overseasPausePrep,
         resumePrep: overseasResumePrep, abandonPrep: overseasAbandonPrep,
         buildSupply: overseasBuildSupply, stopSupply: overseasStopSupply,
-        resumeSupply: overseasResumeSupply, tick: overseasV254Tick };
+        resumeSupply: overseasResumeSupply, openStore: overseasOpenStore,
+        pauseStore: overseasPauseStore, resumeStore: overseasResumeStore,
+        closeStore: overseasCloseStore, tick: overseasV255Tick };
+      Object.keys(_ovMut).forEach(function (k) {
+        if (typeof GAME.mut.overseas[k] !== 'function') GAME.mut.overseas[k] = _ovMut[k];
+      });
     }
   }
 } catch (e) {}
 
 /* 接线说明（集成组）：
- * 1) build-twin.mjs 加区块 sandbox/overseas.js，store.js 之后即可
- *    （全守卫）。全局名：OVERSEAS_* 常量 / overseas* 函数 /
- *    overseasV254Tick / overseasRestore / overseasHTML /
- *    overseasOverview；GAME.mut.overseas.* 与 GAME.sel.overseasOverview
- *    已薄注册，按钮 onclick 直调 GAME.mut.overseas.*。
- * 2) 日界 tick：在日界推进处调 overseasV254Tick(day)（幂等；玩家
- *    没动过时零变化）。调研出报告、筹备步办完、供应链月维护费
- *    都在里面；筹备下一步不会自动开、不会自动扣，等老板亲手点。
- * 3) save.js 恢复段加一行（format 仍为 1）：
+ * 1) build-twin.mjs 已有区块 sandbox/overseas.js，store.js 之后即可
+ *    （全守卫）。全局名：OVERSEAS_* 常量 / overseas* 函数（含
+ *    overseasOpenStore / overseasPauseStore / overseasResumeStore /
+ *    overseasCloseStore / overseasFxRate）/ overseasV255Tick /
+ *    overseasRestore / overseasHTML / overseasOverview；
+ *    GAME.mut.overseas.*（含 openStore / pauseStore / resumeStore /
+ *    closeStore，tick 指向 overseasV255Tick）与
+ *    GAME.sel.overseasOverview 已薄注册，按钮 onclick 直调
+ *    GAME.mut.overseas.*。
+ * 2) 日界 tick：请把日界推进处改调 overseasV255Tick(day)（幂等；
+ *    玩家没动过时零变化）。调研出报告、筹备步办完、供应链月维护
+ *    费、海外首店逐日结算都在里面；筹备下一步与开业不会自动开、
+ *    不会自动扣，等老板亲手点。旧名 overseasV254Tick 是同一入口
+ *    的兼容别名（sim.js 现挂旧名也能跑通结算），两个都挂也幂等。
+ * 3) save.js 恢复段维持 v2.54 那一行（format 仍为 1）：
  *      if (g && g.overseas) { try { GAME.state.overseas = _saveClone(g.overseas);
  *        if (typeof overseasRestore === 'function') overseasRestore(); } catch (e) {} }
- *    需持久化的状态键只有 GAME.state.overseas 一个。不加这一行，
- *    出海预备只在本次打开期间有效，读档回开局样子（不丢档）。
+ *    需持久化的状态键只有 GAME.state.overseas 一个（门店与逐日账
+ *    都在里面）；overseasRestore 会自愈 v2.54 旧档缺的门店字段。
  * 4) 界面挂载：总部或战略相关页面拼 overseasHTML()；宿主在调用
  *    GAME.mut.overseas.* 后重渲染本卡片，失败时把返回的 reason
  *    显示给老板。
- * 5) 铁律提醒：海外首店只到「筹备完成，待择日开业」，本文件不往
- *    门店名单里加店、不产生海外营收；以后版本真开业时再接经营。
- *    跨境供应链是往外送货的账，与进口原料分开，不双计；关税与
- *    运费眼下只是估算展示，不扣账。 */
+ * 5) 铁律提醒：没开业就零营收零结算；开业后海外首店在本文件里
+ *    单独记账，不往国内门店名单里加店（国内经营账不被它污染，
+ *    海外净额只以人民币真进/真出公司现金）。跨境供应链是往外
+ *    送货的账，与进口原料分开，不双计；开业前关税运费只是估算
+ *    展示不扣账，开业后按实际货量进每日账。 */
