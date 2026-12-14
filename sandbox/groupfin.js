@@ -113,6 +113,12 @@ var GROUPFIN_CLUSTER_NAMES = {
   gba: '粤港澳大湾区', yrd: '长三角', jjj: '京津冀'
 };
 
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _gfDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _gfState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
@@ -1090,8 +1096,7 @@ function groupfinApplyCredit(idOrSource, guaranteed, opts) {
   _gfLog(s, day, sub.name + '申请到独立授信额度 ' + _gfMoney(limit) +
     '（按它累计净贡献 ' + _gfMoney(cons.standaloneYuan) + ' 核的，' +
     (wantGuarantee ? '母公司担保' : '母公司不担保') + '，年息 ' +
-    (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
-    ' 天到期）。' + risk + '提款进它自己账上、记它自己的借款，与母公司贷款分开。', 0);
+    (sub.credit.annualRate * 100).toFixed(1) + '%，' + _gfDateTxt(sub.credit.dueDay) + '到期）。' + risk + '提款进它自己账上、记它自己的借款，与母公司贷款分开。', 0);
   _gfBump();
   try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('credit', limit, '给' + sub.name + '申请独立授信', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, sub: sub, credit: sub.credit, limitYuan: limit,
@@ -1099,8 +1104,7 @@ function groupfinApplyCredit(idOrSource, guaranteed, opts) {
     dueDay: sub.credit.dueDay, standaloneYuan: cons.standaloneYuan,
     text: sub.name + '的独立授信额度批下来了：' + _gfMoney(limit) + '，' +
       (wantGuarantee ? '母公司担保' : '母公司不担保') + '，年息 ' +
-      (sub.credit.annualRate * 100).toFixed(1) + '%，第 ' + sub.credit.dueDay +
-      ' 天到期。' + risk };
+      (sub.credit.annualRate * 100).toFixed(1) + '%，' + _gfDateTxt(sub.credit.dueDay) + '到期。' + risk };
 }
 function groupfinDrawCredit(idOrSource, amount) {
   var s = _gfPeek();
@@ -1119,8 +1123,7 @@ function groupfinDrawCredit(idOrSource, amount) {
       '），先还清欠息与借款，不能再提款。' };
   }
   if (_gfDay() > cr.dueDay) {
-    return { ok: false, reason: sub.name + '的授信额度第 ' + cr.dueDay +
-      ' 天已经到期，先把借款还清、重新申请额度再提款。' };
+    return { ok: false, reason: sub.name + '的授信额度' + _gfDateTxt(cr.dueDay) + '已经到期，先把借款还清、重新申请额度再提款。' };
   }
   var headroom = Math.max(0, Math.round(cr.limitYuan) - Math.round(cr.debtYuan || 0));
   var amt = _gfAmountArg(amount, Math.min(GROUPFIN_PARAMS.creditDrawPresetYuan, headroom));
@@ -1150,8 +1153,7 @@ function groupfinDrawCredit(idOrSource, amount) {
   _gfLog(s, day, sub.name + '从自己的授信额度里提款 ' + _gfMoney(amt) +
     '，钱进了它账上现金（现在 ' + _gfMoney(sub.cashYuan) +
     '），它自己的借款一共 ' + _gfMoney(cr.debtYuan) + '，与母公司贷款分开记；' +
-    '利息每满 ' + GROUPFIN_PARAMS.creditInterestCycleDays + ' 天从它账上扣，第 ' +
-    cr.dueDay + ' 天到期还清。', 0);
+    '利息每满 ' + GROUPFIN_PARAMS.creditInterestCycleDays + ' 天从它账上扣，' + _gfDateTxt(cr.dueDay) + '到期还清。', 0);
   _gfBump();
   return { ok: true, sub: sub, credit: cr, amountYuan: amt,
     debtYuan: cr.debtYuan, subCashYuan: sub.cashYuan,
@@ -1862,8 +1864,8 @@ function groupfinHTML() {
   } else {
     h += '<ul>';
     ov.subs.forEach(function (sub) {
-      h += '<li>' + _gfEsc(sub.name) + '，第 ' + sub.registeredDay + ' 天登记，' +
-        (sub.active ? '登记着，下一次管理费在第 ' + sub.nextBillDay + ' 天' : '已撤销登记') +
+      h += '<li>' + _gfEsc(sub.name) + '，' + _gfDateTxt(sub.registeredDay) + '登记，' +
+        (sub.active ? '登记着，下一次管理费在' + _gfDateTxt(sub.nextBillDay) : '已撤销登记') +
         '。登记费与已付管理费共 ' + _gfMoney(sub.setupFeesPaidYuan + sub.mgmtFeesPaidYuan) +
         (sub.arrearsYuan > 0 ? '，还欠着管理费 ' + _gfMoney(sub.arrearsYuan) : '') + '。';
       if (!sub.sourceAvailable) h += _gfEsc(sub.sourceNote);
@@ -1890,7 +1892,7 @@ function groupfinHTML() {
         '，一共下拨 ' + _gfMoney(sub.transfersDownYuan) + '、上划 ' +
         _gfMoney(sub.transfersUpYuan) + '、分红上缴 ' + _gfMoney(sub.dividendsPaidYuan) + '。';
       if (sub.latestAssessment) {
-        h += '上回考核（第 ' + sub.latestAssessment.day + ' 天）：' +
+        h += '上回考核（' + _gfDateTxt(sub.latestAssessment.day) + '）：' +
           _gfEsc(sub.latestAssessment.grade) + '。' + _gfEsc(sub.latestAssessment.note);
       } else if (sub.active && sub.assessment) {
         h += '还没考核过。眼下看：' + _gfEsc(sub.assessment.note);
@@ -1929,7 +1931,7 @@ function groupfinHTML() {
         h += '授信额度 ' + _gfMoney(cr.limitYuan) + '，' +
           (cr.guaranteed ? '母公司担保' : '母公司不担保') + '，年息 ' +
           (cr.annualRate != null ? (cr.annualRate * 100).toFixed(1) : '暂无') +
-          '%，第 ' + cr.dueDay + ' 天到期；它自己的借款 ' + _gfMoney(cr.debtYuan) +
+          '%，' + _gfDateTxt(cr.dueDay) + '到期；它自己的借款 ' + _gfMoney(cr.debtYuan) +
           '，还能提 ' + _gfMoney(cr.headroomYuan) +
           (cr.interestArrearsYuan > 0 ? '，欠息 ' + _gfMoney(cr.interestArrearsYuan) : '') +
           (cr.overdue ? '，已经逾期，不能再提款也不能分红' : '') +
@@ -2082,7 +2084,7 @@ function groupfinHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (entry) {
-      h += '<li>第 ' + _gfEsc(entry.day) + ' 天：' + _gfEsc(entry.text) + '</li>';
+      h += '<li>' + _gfDateTxt(entry.day) + '：' + _gfEsc(entry.text) + '</li>';
     });
     h += '</ul>';
   }

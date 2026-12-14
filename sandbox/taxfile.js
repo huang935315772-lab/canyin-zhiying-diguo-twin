@@ -78,6 +78,12 @@ var TAXFILE_PARAMS = {
  * 金额、预计省多少都带这个标注，实缴数不带。 */
 var TAXFILE_ESTIMATE_LABEL = '估算';
 
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _tfDateText(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _tfState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
@@ -695,8 +701,7 @@ function taxfileHireAdvisor() {
     renewals: renewing ? Math.max(0, Math.round(_tfNum(s.advisor.renewals) || 0)) + 1 : 0 };
   s.lastDay = day;
   var text = (renewing ? '税务筹划顾问续聘一年' : '税务筹划顾问聘好了') +
-    '，顾问费 ' + _tfMoney(fee) + ' 已付清，聘期到第 ' + s.advisor.untilDay +
-    ' 天。顾问会按真实月账给节税建议，落地一条省一条，省下的按' +
+    '，顾问费 ' + _tfMoney(fee) + ' 已付清，聘期到' + _tfDateText(s.advisor.untilDay) + '。顾问会按真实月账给节税建议，落地一条省一条，省下的按' +
     TAXFILE_ESTIMATE_LABEL + '记台账。';
   _tfLog(s, day, text, -fee);
   _tfBump();
@@ -832,8 +837,7 @@ function taxfileV259Tick(day) {
     var akey = 'advisor-expired:' + adv.untilDay;
     if (!s.notices[akey]) {
       s.notices[akey] = target;
-      _tfLog(s, target, '税务筹划顾问聘期已到（到第 ' + adv.untilDay +
-        ' 天），没有自动续费；要继续用顾问的建议，请亲手续聘。', 0);
+      _tfLog(s, target, '税务筹划顾问聘期已到（到' + _tfDateText(adv.untilDay) + '），没有自动续费；要继续用顾问的建议，请亲手续聘。', 0);
       _tfFeed('顾问聘期已到', '税务筹划顾问聘期已到，没有自动续费。');
       changed = true;
     }
@@ -906,7 +910,7 @@ function taxfileHTML() {
         h += '<li>' + _tfEsc(b.label) + '代扣 ' + _tfMoney(b.withheldYuan) +
           '，已缴 ' + _tfMoney(b.paidYuan) + '，待缴 ' + _tfMoney(b.outstandingYuan);
         if (b.outstandingYuan > 0 && b.dueDay != null) {
-          h += '，申报期限到第 ' + b.dueDay + ' 天';
+          h += '，申报期限到' + _tfDateText(b.dueDay);
         }
         if (b.overdueDays > 0) {
           h += '，已逾期 ' + b.overdueDays + ' 天，滞纳金 ' + _tfMoney(b.lateFeeYuan);
@@ -954,10 +958,10 @@ function taxfileHTML() {
   if (ov.prepayments.length || ov.settlements.length) {
     h += '<ul>';
     ov.prepayments.slice(-4).forEach(function (r) {
-      h += '<li>第 ' + _tfEsc(r.day) + ' 天：' + _tfEsc(r.note) + '</li>';
+      h += '<li>' + _tfDateText(r.day) + '：' + _tfEsc(r.note) + '</li>';
     });
     ov.settlements.slice(-4).forEach(function (r) {
-      h += '<li>第 ' + _tfEsc(r.day) + ' 天：' + _tfEsc(r.note) + '</li>';
+      h += '<li>' + _tfDateText(r.day) + '：' + _tfEsc(r.note) + '</li>';
     });
     h += '</ul>';
   }
@@ -971,7 +975,7 @@ function taxfileHTML() {
     h += '<p><button onclick="GAME.mut.taxfile.hireAdvisor()">聘请顾问一年（' +
       _tfMoney(adv.feeYuan) + '）</button></p>';
   } else {
-    h += '<p>顾问聘期到第 ' + adv.untilDay + ' 天' +
+    h += '<p>顾问聘期到' + _tfDateText(adv.untilDay) +
       (adv.active ? '' : '，已经到期，没有自动续费') +
       '，一共付了顾问费 ' + _tfMoney(adv.feesPaidYuan) +
       '，今年建议已按' + TAXFILE_ESTIMATE_LABEL + '省下 ' +
@@ -1002,7 +1006,7 @@ function taxfileHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (entry) {
-      h += '<li>第 ' + _tfEsc(entry.day) + ' 天：' + _tfEsc(entry.text) + '</li>';
+      h += '<li>' + _tfDateText(entry.day) + '：' + _tfEsc(entry.text) + '</li>';
     });
     h += '</ul>';
   }

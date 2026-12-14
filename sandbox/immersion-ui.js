@@ -31,6 +31,12 @@ function immUIEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function immUIDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function immUIFmt(n) {
   if (n == null || isNaN(+n)) return '—';
   return '¥' + Math.round(+n).toLocaleString('en-US');
@@ -1010,7 +1016,7 @@ var IMM_UI_RENDER = {
       apprTop: p.apprMax || null,
       cashNote: p.cashVerdict || '',
       cash: (typeof p.cash === 'number' ? p.cash : null),
-      dayLabel: (typeof fmtDate === 'function' ? fmtDate(item.createdDay) : '第 ' + item.createdDay + ' 天')
+      dayLabel: immUIDateTxt(item.createdDay)
     };
     return immMorningBriefUI(data, cbs);
   },
@@ -1316,6 +1322,265 @@ function immStoreOpsClick(action, storeId, arg) {
   try { if (typeof renderSection === 'function') renderSection('stores', '门店总览'); } catch (e) {}
   return r;
 }
+
+/* ---------- v2.86 界面手感：账表只看这一列 ----------
+ * 纯排版层，只明暗、不改字不改数、不绑按键：账目、门店这类
+ * 表，每列标题旁添一颗小圆钮，点一下就只看这一列——这一列
+ * 亮金底，别的列淡下去，横着对一列数不被旁边的数晃眼；点
+ * 别的列的小圆钮换一列看，再点同一颗恢复整表。只记在这一
+ * 张表上，换页重画、刷新页面都回到整表，这是看账的习惯，
+ * 不进存档。点小圆钮不排顺序，点标题排顺序、拖细金边改列
+ * 宽、疏密切换照常。系统开了「减少动态」就直接明暗、不带
+ * 过渡。
+ * 本块放在 v2.84 块之前：旧几版测试按各自标记切片断言，
+ * 新块不算进那几段。 */
+var UI_FOCUS_CSS = [
+  'table.pl th .ui-focus-eye{display:inline-block;margin-left:6px;width:16px;height:16px;line-height:15px;text-align:center;border:1px solid rgba(245,200,107,.35);border-radius:50%;color:rgba(245,200,107,.55);font-size:10px;cursor:pointer;vertical-align:middle;transition:color .15s ease,background .15s ease,border-color .15s ease}',
+  'table.pl th .ui-focus-eye::before{content:"◎"}',
+  'table.pl th .ui-focus-eye:hover{color:#F5C86B;border-color:rgba(245,200,107,.8);background:rgba(232,137,12,.16)}',
+  'table.pl th .ui-focus-eye.ui-focus-on{background:#F5C86B;border-color:#F5C86B;color:#2A1D05}',
+  'table.pl th.ui-focus-col{color:#F5C86B}',
+  'table.pl td.ui-focus-col{background:rgba(245,200,107,.12)}',
+  'table.pl td.ui-focus-dim{opacity:.3}',
+  'table.pl th.ui-focus-dim{color:rgba(210,220,235,.38)}',
+  'table.pl td.ui-focus-col,table.pl td.ui-focus-dim{transition:opacity .15s ease}',
+  '@media (prefers-reduced-motion:reduce){table.pl th .ui-focus-eye,table.pl td.ui-focus-col,table.pl td.ui-focus-dim{transition:none}}'
+].join('\n');
+var UI_FOCUS_TITLES = ['只看这一列', '正在只看这一列，再点恢复整表'];
+var _uiFocusState = (typeof WeakMap === 'function') ? new WeakMap() : null;
+function uiFocusTag(el) {
+  return el && el.tagName ? String(el.tagName).toUpperCase() : '';
+}
+function uiFocusHasCls(el, name) {
+  return (' ' + String((el && el.className) || '') + ' ').indexOf(' ' + name + ' ') >= 0;
+}
+function uiFocusCells(row) {
+  var out = [], kids = (row && row.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var t = uiFocusTag(kids[i]);
+    if (t === 'TD' || t === 'TH') out.push(kids[i]);
+  }
+  return out;
+}
+function uiFocusSpan(cell) {
+  var v = cell && cell.colSpan;
+  if (v == null && cell && cell.getAttribute) v = cell.getAttribute('colspan');
+  v = parseInt(v, 10);
+  return isFinite(v) && v > 0 ? v : 1;
+}
+/* 拆一张表：表头行与形状对得上的数据行。有一行对不上
+ * （跨列的空态行之类）就整表不挂，宁可不看不可看乱。
+ * 合计行同排序口径豁免：格数对得上就跟着明暗，对不上
+ * 就原样留着，不挡整表。 */
+function uiFocusTableInfo(table) {
+  if (!table || uiFocusTag(table) !== 'TABLE' || !uiFocusHasCls(table, 'pl')) return null;
+  var trs = [];
+  (function walk(node, isRoot) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var t = uiFocusTag(kids[i]);
+      if (t === 'TABLE' && !isRoot) continue;
+      if (t === 'TR') trs.push(kids[i]);
+      walk(kids[i], false);
+    }
+  })(table, true);
+  var head = null, heads = [], rows = [], pinned = [];
+  for (var i = 0; i < trs.length; i++) {
+    var cells = uiFocusCells(trs[i]);
+    if (!head) {
+      if (cells.some(function (c) { return uiFocusTag(c) === 'TH'; })) {
+        head = trs[i]; heads = cells;
+      }
+      continue;
+    }
+    if (!cells.length) continue;
+    var first = String(cells[0].textContent || '').trim();
+    if (uiFocusHasCls(trs[i], 'tot') || uiFocusHasCls(trs[i], 'total') ||
+        /^(已入账合计|合计|总计|小计)/.test(first)) { pinned.push(trs[i]); continue; }
+    if (cells.length !== heads.length) return null;
+    for (var j = 0; j < cells.length; j++) {
+      if (uiFocusSpan(cells[j]) > 1) return null;
+    }
+    rows.push(trs[i]);
+  }
+  if (!head || heads.length < 2 || !rows.length) return null;
+  return { head: head, heads: heads, rows: rows, pinned: pinned };
+}
+/* 哪些列能只看：标题写了字、没跨列、里面没有按钮/输入框
+ * 这类自己能点的东西。小圆钮是空字，不改标题原话，也不
+ * 挡点标题排顺序、拖细金边改列宽。 */
+function uiFocusEligibleTh(th, info) {
+  if (!th || uiFocusTag(th) !== 'TH' || !info) return false;
+  if (info.heads.indexOf(th) < 0) return false;
+  if (!String(th.textContent || '').trim()) return false;
+  if (uiFocusSpan(th) > 1) return false;
+  var bad = false;
+  (function walk(node) {
+    var kids = (node && node.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(uiFocusTag(kids[i]))) bad = true;
+      walk(kids[i]);
+    }
+  })(th);
+  return !bad;
+}
+function uiFocusEyeOf(th) {
+  var kids = (th && th.children) || [];
+  for (var i = 0; i < kids.length; i++) {
+    if (uiFocusHasCls(kids[i], 'ui-focus-eye')) return kids[i];
+  }
+  return null;
+}
+function uiFocusGetState(table) {
+  var st = _uiFocusState ? _uiFocusState.get(table) : table._uiFocusState;
+  if (!st) {
+    st = { col: -1 };
+    if (_uiFocusState) _uiFocusState.set(table, st); else table._uiFocusState = st;
+  }
+  return st;
+}
+/* 按眼下只看哪一列摆明暗：那一列亮金底，别的列淡下去；
+ * 没在只看就全收起。只挂记号，格子里的字与数一个不动。 */
+function uiFocusPaint(table, info) {
+  var col = uiFocusGetState(table).col;
+  if (col >= info.heads.length) col = -1;
+  var paintRow = function (r) {
+    uiFocusCells(r).forEach(function (cell, ci) {
+      if (!cell.classList) return;
+      if (col < 0) {
+        cell.classList.remove('ui-focus-col');
+        cell.classList.remove('ui-focus-dim');
+      } else if (ci === col) {
+        cell.classList.add('ui-focus-col');
+        cell.classList.remove('ui-focus-dim');
+      } else {
+        cell.classList.remove('ui-focus-col');
+        cell.classList.add('ui-focus-dim');
+      }
+    });
+  };
+  paintRow(info.head);
+  info.rows.forEach(paintRow);
+  info.pinned.forEach(function (r) {
+    if (uiFocusCells(r).length === info.heads.length) paintRow(r);
+  });
+  info.heads.forEach(function (th, ci) {
+    var eye = uiFocusEyeOf(th);
+    if (!eye) return;
+    if (eye.classList) {
+      if (ci === col) eye.classList.add('ui-focus-on');
+      else eye.classList.remove('ui-focus-on');
+    }
+    eye.title = ci === col ? UI_FOCUS_TITLES[1] : UI_FOCUS_TITLES[0];
+  });
+  return col;
+}
+/* 点一颗小圆钮：没在看就只看这一列，看着这一列就恢复
+ * 整表，看着别的列就换过来。 */
+function uiFocusDo(table, col) {
+  var info = uiFocusTableInfo(table);
+  if (!info || col < 0 || col >= info.heads.length) return null;
+  if (!uiFocusEligibleTh(info.heads[col], info)) return null;
+  var st = uiFocusGetState(table);
+  st.col = st.col === col ? -1 : col;
+  uiFocusPaint(table, info);
+  return st.col < 0 ? 'focus-off' : 'focus-col-' + st.col;
+}
+/* 给能看的列挂小圆钮，并按眼下只看的那一列摆明暗（排过
+ * 顺序、新添了行也跟得上）；已经挂好的不动。 */
+function uiFocusMark(table) {
+  var info = uiFocusTableInfo(table);
+  if (!info) return 0;
+  var added = 0;
+  info.heads.forEach(function (th) {
+    if (!uiFocusEligibleTh(th, info) || uiFocusEyeOf(th)) return;
+    if (typeof document === 'undefined' || !document ||
+        typeof document.createElement !== 'function' || !th.appendChild) return;
+    var eye = document.createElement('span');
+    eye.className = 'ui-focus-eye';
+    eye.title = UI_FOCUS_TITLES[0];
+    if (eye.setAttribute) eye.setAttribute('aria-label', UI_FOCUS_TITLES[0]);
+    th.appendChild(eye);
+    added++;
+  });
+  if (uiFocusGetState(table).col >= 0) uiFocusPaint(table, info);
+  return added;
+}
+function uiFocusScan() {
+  if (typeof document === 'undefined' || !document ||
+      typeof document.querySelectorAll !== 'function') return 0;
+  var list = [];
+  try { list = document.querySelectorAll('table.pl') || []; } catch (e) { return 0; }
+  var n = 0;
+  for (var i = 0; i < list.length; i++) n += uiFocusMark(list[i]);
+  return n;
+}
+var _uiFocusScanTimer = null;
+function uiFocusSchedule() {
+  if (_uiFocusScanTimer != null) return;
+  try {
+    _uiFocusScanTimer = setTimeout(function () {
+      _uiFocusScanTimer = null;
+      uiFocusScan();
+    }, 120);
+  } catch (e) { uiFocusScan(); }
+}
+/* 从小圆钮往上找它在哪一列、哪张表；找不着就不管。 */
+function uiFocusLocate(node) {
+  var eye = null, th = null, table = null, guard = 0;
+  while (node && guard++ < 30) {
+    if (uiFocusHasCls(node, 'ui-focus-eye')) eye = node;
+    else if (!th && uiFocusTag(node) === 'TH') th = node;
+    else if (uiFocusTag(node) === 'TABLE') { table = node; break; }
+    node = node.parentNode;
+  }
+  if (!eye || !th || !table) return null;
+  var info = uiFocusTableInfo(table);
+  if (!info || !uiFocusEligibleTh(th, info)) return null;
+  return { eye: eye, th: th, table: table, col: info.heads.indexOf(th) };
+}
+/* 点在小圆钮上才只看这一列，并拦下这一下，免得顺带把
+ * 顺序也排了；点标题、点数据行一律放行照常。 */
+function uiFocusOnClick(e) {
+  var at = uiFocusLocate(e && e.target);
+  if (!at) return null;
+  if (e.stopPropagation) e.stopPropagation();
+  if (e.preventDefault) e.preventDefault();
+  return uiFocusDo(at.table, at.col);
+}
+var _uiFocusInstalled = false;
+function uiInstallFocusCol() {
+  if (_uiFocusInstalled) return false;
+  if (typeof document === 'undefined' || !document ||
+      typeof document.createElement !== 'function') return false;
+  try {
+    if (document.getElementById && document.getElementById('uiFocusStyle')) {
+      _uiFocusInstalled = true; return false;
+    }
+    var style = document.createElement('style');
+    style.id = 'uiFocusStyle';
+    style.textContent = UI_FOCUS_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) { return false; }
+  _uiFocusInstalled = true;
+  try {
+    if (document.addEventListener) {
+      document.addEventListener('click', uiFocusOnClick, true);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', uiFocusSchedule);
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(function () { uiFocusSchedule(); })
+        .observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { uiFocusScan(); } catch (e) {}
+  return true;
+}
+try { uiInstallFocusCol(); } catch (e) {}
 
 /* ---------- v2.84 界面手感：账表列宽拖一拖 ----------
  * 纯排版层，只改列宽、不改字不改数、不绑按键：

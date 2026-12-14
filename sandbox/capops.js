@@ -145,6 +145,12 @@ var CAPOPS_PARAMS = {
   logCap: 60
 };
 
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _coDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _coState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
@@ -796,7 +802,7 @@ function capopsIssueBond(amountYuan) {
   s.lastDay = day;
   var couponHalf = Math.round(amount * CAPOPS_PARAMS.cbCouponRate / 2);
   _coLog(s, day, '发行了一笔 ' + _coMoney(amount) + ' 的可转债，发行款已进账。票面年息 1.2%（普通公司债约 4.2%，便宜是因为债主将来能换份额），每半年付息 ' +
-    _coMoney(couponHalf) + '，第 ' + bond.maturityDay + ' 天到期。转股价定为每份 ' + _coPrice(convPriceC) +
+    _coMoney(couponHalf) + '，' + _coDateTxt(bond.maturityDay) + '到期。转股价定为每份 ' + _coPrice(convPriceC) +
     '（按' + val.source + '的每份 ' + _coPrice(val.perShareC) + ' 上浮两成），满半年后债主可按这个价换成公司份额。' +
     (support.cbCapRatio > CAPOPS_PARAMS.cbCapValuationRatio
       ? '转股股东这一户关系不错、支持这次发行，未了结可转债上限按公司估值的 55% 算（放宽只看转股股东这一户，员工持股计划二期那一户不算进这条上限）。' : ''), amount);
@@ -804,7 +810,7 @@ function capopsIssueBond(amountYuan) {
   return { ok: true, bond: bond, couponHalfYuan: couponHalf,
     cbCapRatio: capRatio, cbCapBasis: 'bondholder', cbCapNote: support.cbCapNote,
     text: '可转债发行了：' + _coMoney(amount) + ' 已进账，年息 1.2%，每半年付息 ' + _coMoney(couponHalf) +
-      '，第 ' + bond.maturityDay + ' 天到期；转股价每份 ' + _coPrice(convPriceC) + '。' +
+      '，' + _coDateTxt(bond.maturityDay) + '到期；转股价每份 ' + _coPrice(convPriceC) + '。' +
       (support.cbCapRatio > CAPOPS_PARAMS.cbCapValuationRatio ? support.cbCapNote : '') };
 }
 function _coFindBond(s, bondId) {
@@ -822,8 +828,7 @@ function capopsConvertBond(bondId, opts) {
   }
   var day = _coDay();
   if (day < bond.issueDay + CAPOPS_PARAMS.cbConvertFromDays) {
-    return { ok: false, reason: '这笔可转债要满半年（第 ' + (bond.issueDay + CAPOPS_PARAMS.cbConvertFromDays) +
-      ' 天）后才能转股，眼下先付息等着。' };
+    return { ok: false, reason: '这笔可转债要满半年（' + _coDateTxt((bond.issueDay + CAPOPS_PARAMS.cbConvertFromDays)) + '）后才能转股，眼下先付息等着。' };
   }
   var shares = Math.floor(bond.principalYuan * 100 / bond.convPriceC);
   if (shares <= 0) return { ok: false, reason: '本金按转股价折不出一份，先不转。' };
@@ -879,7 +884,7 @@ function capopsRepayBond(bondId) {
   }
   var day = _coDay();
   if (day < bond.maturityDay) {
-    return { ok: false, reason: '这笔可转债第 ' + bond.maturityDay + ' 天才到期。想提前了结，走提前赎回，要多付 3% 溢价。' };
+    return { ok: false, reason: '这笔可转债' + _coDateTxt(bond.maturityDay) + '才到期。想提前了结，走提前赎回，要多付 3% 溢价。' };
   }
   var total = bond.principalYuan + bond.couponOwedYuan;
   var cash = _coCash();
@@ -1211,8 +1216,7 @@ function capopsSubscribeEsop2(name, sharesWanted, opts) {
       : '其中 ' + needIssued.toLocaleString('en-US') + ' 份要新发，持股账眼下读不到（暂无），先记在这本账上，读得到时补记。')
     : '这批份额用划进来的库存股顶，不用另外新发，总份额不变。';
   _coLog(s, _coDay(), name + '认购了二期份额 ' + shares.toLocaleString('en-US') + ' 份，按每份 ' + _coPrice(e.priceC) +
-    ' 出了 ' + _coMoney(amount) + '，钱已进公司账。这批份额锁定期到第 ' + (e.setupDay + CAPOPS_PARAMS.esop2LockDays) +
-    ' 天，之后分三批解锁。' + eqTxt, amount);
+    ' 出了 ' + _coMoney(amount) + '，钱已进公司账。这批份额锁定期到' + _coDateTxt((e.setupDay + CAPOPS_PARAMS.esop2LockDays)) + '，之后分三批解锁。' + eqTxt, amount);
   _coBump();
   return { ok: true, member: member, shares: shares, paidYuan: amount,
     issuedShares: needIssued,
@@ -1448,7 +1452,7 @@ function capopsEquitySplit(equityC, snapshot) {
       basisDateLabel = typeof snapshot.dateLabel === 'string' && snapshot.dateLabel
         ? snapshot.dateLabel : null;
       basisNote = '按估值基准日' + (basisDateLabel ? '（' + basisDateLabel + '）'
-        : (basisDay != null ? '（第 ' + basisDay + ' 天）' : '')) +
+        : (basisDay != null ? '（' + _coDateTxt(basisDay) + '）' : '')) +
         '登记的持股拆分，基准日之后持股再有变动，也不改这张表。';
     } else {
       basisNote = '这份报告留下的基准日持股记录读不全，下表按眼下登记的持股拆分，持股若已变动，拆分会随之不同。';
@@ -2238,14 +2242,12 @@ function capopsNewHolderRelationAction(kind, holderKey) {
   var r0 = box0[holderKey];
   if (r0 && day < r0.busyUntilDay) {
     return { ok: false, holderKey: holderKey, reason: '跟' + label +
-      '的上一轮沟通还没收尾，要到第 ' + r0.busyUntilDay +
-      ' 天才腾得出手。沟通要花时间，急不来；另一户的沟通不受这一轮影响。' };
+      '的上一轮沟通还没收尾，要到' + _coDateTxt(r0.busyUntilDay) + '才腾得出手。沟通要花时间，急不来；另一户的沟通不受这一轮影响。' };
   }
   if (r0 && r0.lastActionDay && r0.lastActionDay[kind] != null &&
       day < r0.lastActionDay[kind] + act.cooldownDays) {
     return { ok: false, holderKey: holderKey, reason: '跟' + label + '的' + act.label +
-      '刚办过不久，下一次要等到第 ' + (r0.lastActionDay[kind] + act.cooldownDays) +
-      ' 天。太勤了对方也吃不消，换一种沟通方式，或等几天。' };
+      '刚办过不久，下一次要等到' + _coDateTxt((r0.lastActionDay[kind] + act.cooldownDays)) + '。太勤了对方也吃不消，换一种沟通方式，或等几天。' };
   }
   var cash = _coCash();
   if (cash == null || cash < act.costYuan) {
@@ -2484,7 +2486,7 @@ function capopsHTML() {
   if (ov.bonds.length) {
     h += '<ul>';
     ov.bonds.slice(-8).reverse().forEach(function (b) {
-      h += '<li>' + _coMoney(b.principalYuan) + ' 可转债，第 ' + b.maturityDay + ' 天到期，转股价每份 ' +
+      h += '<li>' + _coMoney(b.principalYuan) + ' 可转债，' + _coDateTxt(b.maturityDay) + '到期，转股价每份 ' +
         _coPrice(b.convPriceC) + '，' + _coEsc(b.status) +
         (b.couponOwedYuan > 0 ? '，欠息 ' + _coMoney(b.couponOwedYuan) : '') +
         (b.status === '已转股' ? '，转出 ' + b.convertedShares.toLocaleString('en-US') + ' 份' : '');
@@ -2534,7 +2536,7 @@ function capopsHTML() {
       '，已认购 ' + e.subscribedShares.toLocaleString('en-US') + ' 份，还剩 ' +
       e.availableShares.toLocaleString('en-US') + ' 份' +
       (e.treasuryBackedShares > 0 ? '（其中 ' + e.treasuryBackedShares.toLocaleString('en-US') + ' 份是划进来的库存股）' : '') +
-      '，锁定期到第 ' + e.lockUntilDay + ' 天，认购款共进账 ' + _coMoney(e.totalSubscribedYuan) + '。</p>';
+      '，锁定期到' + _coDateTxt(e.lockUntilDay) + '，认购款共进账 ' + _coMoney(e.totalSubscribedYuan) + '。</p>';
     if (ov.employees && ov.employees.length) {
       ov.employees.slice(0, 4).forEach(function (name) {
         h += '<div>' + _coEsc(name) + ' <button onclick="GAME.mut.capops.subscribeEsop2(\'' +
@@ -2602,7 +2604,7 @@ function capopsHTML() {
     if (evw.history.length) {
       h += '<ul>';
       evw.history.slice(-8).reverse().forEach(function (x) {
-        h += '<li>第 ' + _coEsc(x.day) + ' 天 · ' + _coEsc(x.kind) + '：' + _coEsc(x.note) + '</li>';
+        h += '<li>' + _coDateTxt(x.day) + ' · ' + _coEsc(x.kind) + '：' + _coEsc(x.note) + '</li>';
       });
       h += '</ul>';
     } else {
@@ -2629,7 +2631,7 @@ function capopsHTML() {
   if (nhd.entries.length) {
     h += '<ul>';
     nhd.entries.slice(-8).reverse().forEach(function (e) {
-      h += '<li>第 ' + _coEsc(e.day) + ' 天 · ' + _coEsc(e.kind) + ' ' + _coMoney(e.amountYuan) +
+      h += '<li>' + _coDateTxt(e.day) + ' · ' + _coEsc(e.kind) + ' ' + _coMoney(e.amountYuan) +
         (e.kind === '计提'
           ? '（税前 ' + _coMoney(e.grossYuan) + '，代扣个税 ' + _coMoney(e.taxYuan) +
             '，到手 ' + _coMoney(e.netYuan) + '）'
@@ -2660,7 +2662,7 @@ function capopsHTML() {
         _coEsc(one.level) + '」。' + _coEsc(one.note) + '</p>';
       if (one.objection) {
         h += '<p>异议挂着：' + (one.objection.day != null
-          ? '第 ' + _coEsc(one.objection.day) + ' 天' : '') + _coEsc(one.label) + '提了「' +
+          ? _coDateTxt(one.objection.day) : '') + _coEsc(one.label) + '提了「' +
           _coEsc(one.objection.kind) + '」。' + _coEsc(one.objection.note) + '</p>';
       }
       if (one.totalSpentYuan > 0) {
@@ -2675,7 +2677,7 @@ function capopsHTML() {
       if (one.records.length) {
         h += '<ul>';
         one.records.slice(-8).reverse().forEach(function (x) {
-          h += '<li>第 ' + _coEsc(x.day) + ' 天 · ' + _coEsc(x.kind) + '：' + _coEsc(x.text) + '</li>';
+          h += '<li>' + _coDateTxt(x.day) + ' · ' + _coEsc(x.kind) + '：' + _coEsc(x.text) + '</li>';
         });
         h += '</ul>';
       } else {
@@ -2694,7 +2696,7 @@ function capopsHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (entry) {
-      h += '<li>第 ' + _coEsc(entry.day) + ' 天：' + _coEsc(entry.text) + '</li>';
+      h += '<li>' + _coDateTxt(entry.day) + '：' + _coEsc(entry.text) + '</li>';
     });
     h += '</ul>';
   }

@@ -52,10 +52,11 @@ function _dbState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
 function _dbDay() { var st = _dbState(); return (st && st.time && typeof st.time.day === 'number') ? st.time.day : 0; }
-/* 上屏日子写年月日，同全游戏口径；日期函数不在场才退回天数。 */
+/* 上屏日子写年月日，同全游戏口径；日期函数不在场时按开局日子现算。 */
 function _dbDateTxt(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _dbNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
 function _dbPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -563,7 +564,7 @@ function _dbFollowPlanFor(anom, acct) {
    * 眼下这项到底什么样看不出来，不按旧数派人白花钱。 */
   if (_dbNum(anom.day) != null && today - anom.day > 2) {
     return { ok: false, acct: acct, label: def.label,
-      reason: '最近一笔账还是第 ' + anom.day + ' 天的，账停记了好几天，' +
+      reason: '最近一笔账还是' + _dbDateTxt(anom.day) + '的，账停记了好几天，' +
         def.label + '眼下什么样看不出来，等账记上来了再派人。' };
   }
   var f = _dbFollowPeek();
@@ -940,18 +941,18 @@ function _dbOverseasHTML() {
     '这里单独列，免得一笔钱算两遍。</div>';
   h += '<div class="kvR"><span>海外在营门店</span><b>' + s.operatingCount + ' 家</b></div>' +
     '<div class="kvR"><span>' + _dbEsc(statusText) +
-    (st && st.openedDay != null ? '（第 ' + st.openedDay + ' 天开业）' : '') + '</span></div>';
+    (st && st.openedDay != null ? '（' + _dbDateTxt(st.openedDay) + '开业）' : '') + '</span></div>';
   if (s.lastSettledDay == null) {
     h += '<div class="kvR"><span>逐日净额</span><b>暂无</b></div>' +
       '<div style="font-size:12.5px;color:var(--mut);font-weight:700;line-height:1.7">' +
       '还没有结算过的日子，明日起逐日记账。</div>';
   } else {
-    h += '<div class="kvR"><span>最近结算（第 ' + s.lastSettledDay + ' 天）净额</span><b>' +
+    h += '<div class="kvR"><span>最近结算（' + _dbDateTxt(s.lastSettledDay) + '）净额</span><b>' +
       _dbMoney(s.lastDayNetCny) + '</b></div>' +
       '<div class="kvR"><span>近 ' + s.recent.length + ' 个结算日净额合计</span><b>' +
       _dbMoney(s.last7NetCny) + '</b></div>' +
       s.recent.slice().reverse().map(function (e) {
-        return '<div class="kvR"><span>第 ' + e.day + ' 天' +
+        return '<div class="kvR"><span>' + _dbDateTxt(e.day) +
           (e.kind === 'paused' ? '（暂停营业）' : '') + '</span><b>' +
           (e.netCny >= 0 ? '赚 ' : '亏 ') + _dbMoney(Math.abs(e.netCny)) +
           ' · 现金' + (e.cashDeltaCny > 0 ? '进了 ' + _dbMoney(e.cashDeltaCny)

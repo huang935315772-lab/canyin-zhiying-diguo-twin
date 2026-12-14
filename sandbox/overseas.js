@@ -458,6 +458,12 @@ var OVERSEAS_DEBT_PARAMS = {
  * 进来的轮次照常累加，但整段仍标暂无，免得拿半截数
  * 冒充整段。体积有界：逐轮至多 48 条、总区间一本小
  * 累计。 */
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _ovDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _ovEpisodeArchiveRangeCap() {
   var cap = OVERSEAS_DEBT_PARAMS.reputationArchiveRangeCap;
   return _ovNum(cap) != null && cap > 0 ? Math.floor(cap) : 48;
@@ -1031,11 +1037,10 @@ function _ovEpisodeArchiveView(archive) {
       expectedEndDay: status === 'unfinished' ? r[1] : null,
       status: status,
       text: status === 'completed'
-        ? '第 ' + r[0] + ' 天开始、第 ' + r[1] + ' 天走完'
+        ? _ovDateTxt(r[0]) + '开始、' + _ovDateTxt(r[1]) + '走完'
         : status === 'interrupted'
-          ? '第 ' + r[0] + ' 天开始、第 ' + r[1] + ' 天作罢'
-          : '第 ' + r[0] + ' 天开始、没走完（原定第 ' + r[1] +
-            ' 天回到平常，结束日子暂无）' };
+          ? _ovDateTxt(r[0]) + '开始、' + _ovDateTxt(r[1]) + '作罢'
+          : _ovDateTxt(r[0]) + '开始、没走完（原定' + _ovDateTxt(r[1]) + '回到平常，结束日子暂无）' };
   });
   /* 总区间明细（v2.70）：更早那一段的轮数、起止、总
    * 花费、总提前与来客对照汇总一并明示。明细记下了才
@@ -1098,10 +1103,10 @@ function _ovEpisodeArchiveView(archive) {
     olderText = '更早的 ' + olderRangeCount +
       ' 轮只留合起来的日子' +
       (a.olderFirstStartDay != null
-        ? '：从第 ' + a.olderFirstStartDay + ' 天开始'
+        ? '：从' + _ovDateTxt(a.olderFirstStartDay) + '开始'
         : '：开始日子暂无') +
       (a.olderLastEndDay != null
-        ? '、到第 ' + a.olderLastEndDay + ' 天结束'
+        ? '、到' + _ovDateTxt(a.olderLastEndDay) + '结束'
         : '、结束日子暂无') + '，不再逐轮列。';
     if (olderDetailKnown) {
       var olderParts = [];
@@ -1196,12 +1201,12 @@ function _ovEpisodeArchiveView(archive) {
   var daysText;
   if (knownRangeCount > 0) {
     var dayParts = [earliestStartDay != null
-      ? '最早第 ' + earliestStartDay + ' 天开始'
+      ? '最早' + _ovDateTxt(earliestStartDay) + '开始'
       : '最早开始的日子暂无'];
     dayParts.push(latestEndDay != null
-      ? '最晚第 ' + latestEndDay + ' 天结束'
+      ? '最晚' + _ovDateTxt(latestEndDay) + '结束'
       : latestKnownEndDay != null
-        ? '记下日子的几轮最晚第 ' + latestKnownEndDay + ' 天结束'
+        ? '记下日子的几轮最晚' + _ovDateTxt(latestKnownEndDay) + '结束'
         : '结束日子暂无');
     daysText = '这几轮的日子：' + dayParts.join('、') + '。';
     if (rangeViews.length) {
@@ -1218,8 +1223,7 @@ function _ovEpisodeArchiveView(archive) {
     }
   } else if (a.count > 0) {
     daysText = (a.firstStartDay != null && a.lastStartDay != null)
-      ? '这几轮只记下是第 ' + a.firstStartDay + ' 天到第 ' +
-        a.lastStartDay + ' 天开始的那几轮，结束日子当时没记下，' +
+      ? '这几轮只记下是' + _ovDateTxt(a.firstStartDay) + '到' + _ovDateTxt(a.lastStartDay) + '开始的那几轮，结束日子当时没记下，' +
         '暂无，不拿开始的日子往回推。'
       : '这几轮的起止日子当时没记下，暂无，不拿现在的样子往回推。';
   } else {
@@ -1421,7 +1425,7 @@ function _ovStandingArchiveView(archive) {
     ? '更早的 ' + a.count + ' 笔涨跌已经收进累计里'
     : '更早涨跌的账已经收进累计里';
   if (a.firstDay != null && a.lastDay != null) {
-    text += '（第 ' + a.firstDay + ' 天到第 ' + a.lastDay + ' 天）';
+    text += '（' + _ovDateTxt(a.firstDay) + '到' + _ovDateTxt(a.lastDay) + '）';
   }
   text += '：一共涨过 ' + a.gainPoints + ' 分、跌过 ' + a.dropPoints +
     ' 分，净' + (a.netDelta > 0 ? '涨 ' + a.netDelta
@@ -1838,9 +1842,9 @@ function _ovStoreHistorySummaryEntryText(entry) {
   parts.push(entry.label + '（' +
     (entry.marketName || '市场暂无') +
     (entry.openedDay != null
-      ? '，第 ' + entry.openedDay + ' 天开业' : '，开业日子暂无') +
+      ? '，' + _ovDateTxt(entry.openedDay) + '开业' : '，开业日子暂无') +
     (entry.closedDay != null
-      ? '，第 ' + entry.closedDay + ' 天关店' : '，关店日子暂无') +
+      ? '，' + _ovDateTxt(entry.closedDay) + '关店' : '，关店日子暂无') +
     '）');
   parts.push(t.days != null
     ? '经营 ' + t.days + ' 天，营收 ' + _ovMoney(t.revenueCny) +
@@ -1866,10 +1870,10 @@ function _ovStoreHistorySummaryEntryText(entry) {
 function _ovStoreHistorySummaryOlderText(older) {
   return '更早关了的 ' + older.count + ' 家店' +
     (older.earliestOpenedDay != null
-      ? '，最早第 ' + older.earliestOpenedDay + ' 天开业'
+      ? '，最早' + _ovDateTxt(older.earliestOpenedDay) + '开业'
       : '，开业日子暂无') +
     (older.latestClosedDay != null
-      ? '，最晚第 ' + older.latestClosedDay + ' 天关店'
+      ? '，最晚' + _ovDateTxt(older.latestClosedDay) + '关店'
       : '，关店日子暂无') +
     (older.unknownClosedDayCount
       ? '（其中 ' + older.unknownClosedDayCount +
@@ -2144,16 +2148,15 @@ function _ovStoreArchiveExportData(store) {
       : status === '走完'
         ? '这一轮走完了，可当时没记下开始时的样子，来客对照暂无。'
         : status + '的这一轮来客对照暂无。';
-    data.rows.push([label, '逐轮', roundNo, '第 ' + r[0] + ' 天',
-      status === '没走完' ? '暂无' : '第 ' + r[1] + ' 天',
-      status === '没走完' ? '第 ' + r[1] + ' 天' : '',
+    data.rows.push([label, '逐轮', roundNo, _ovDateTxt(r[0]),
+      status === '没走完' ? '暂无' : _ovDateTxt(r[1]),
+      status === '没走完' ? _ovDateTxt(r[1]) : '',
       status, known ? r[3] : '暂无', known ? r[4] : '暂无']
       .concat(_ovArchiveComparisonCells(cmp), [note]));
-    data.textLines.push('第 ' + roundNo + ' 轮：第 ' + r[0] +
-      ' 天开始，' + (status === '走完'
-        ? '第 ' + r[1] + ' 天走完'
-        : status === '作罢' ? '第 ' + r[1] + ' 天作罢'
-        : '没走完（原定第 ' + r[1] + ' 天回到平常，结束日子暂无）') +
+    data.textLines.push('第 ' + roundNo + ' 轮：' + _ovDateTxt(r[0]) + '开始，' + (status === '走完'
+        ? _ovDateTxt(r[1]) + '走完'
+        : status === '作罢' ? _ovDateTxt(r[1]) + '作罢'
+        : '没走完（原定' + _ovDateTxt(r[1]) + '回到平常，结束日子暂无）') +
       (known ? '，花了 ' + _ovMoney(r[3]) + '，完全恢复提前了 ' +
           r[4] + ' 天'
         : '，花费与提前天数暂无') +
@@ -2178,9 +2181,9 @@ function _ovStoreArchiveExportData(store) {
     data.rows.push([label, '更早合起来的一段',
       '共 ' + or.count + ' 轮',
       or.earliestStartDay != null
-        ? '第 ' + or.earliestStartDay + ' 天' : '暂无',
+        ? _ovDateTxt(or.earliestStartDay) : '暂无',
       or.latestEndDay != null
-        ? '第 ' + or.latestEndDay + ' 天' : '暂无', '',
+        ? _ovDateTxt(or.latestEndDay) : '暂无', '',
       or.detailKnown ? _ovArchiveStatusText(or.completedCount,
         or.interruptedCount, or.unfinishedCount) : '暂无',
       or.detailKnown ? or.totalCny : '暂无',
@@ -2201,17 +2204,16 @@ function _ovStoreArchiveExportData(store) {
   }
   var totalNote = '一共做了 ' + view.boostCount + ' 回。' +
     (view.unknownRangeCount && view.latestKnownEndDay != null
-      ? '记下日子的几轮最晚第 ' + view.latestKnownEndDay +
-        ' 天结束，全部轮次最晚哪天结束暂无。' : '') +
+      ? '记下日子的几轮最晚' + _ovDateTxt(view.latestKnownEndDay) + '结束，全部轮次最晚哪天结束暂无。' : '') +
     _ovArchiveComparisonNote(view.comparison,
       view.comparisonUnknownCompletedCount,
       view.interruptedCount, view.unfinishedCount);
   data.rows.push([label, '收进累计的全部轮次',
     view.count ? '共 ' + view.count + ' 轮' : '暂无',
     view.earliestStartDay != null
-      ? '第 ' + view.earliestStartDay + ' 天' : '暂无',
+      ? _ovDateTxt(view.earliestStartDay) : '暂无',
     view.latestEndDay != null
-      ? '第 ' + view.latestEndDay + ' 天' : '暂无', '',
+      ? _ovDateTxt(view.latestEndDay) : '暂无', '',
     _ovArchiveStatusText(view.completedCount,
       view.interruptedCount, view.unfinishedCount),
     view.totalCny, view.advancedDays]
@@ -2860,7 +2862,7 @@ function _ovStoresArchiveSegments(o) {
     if (history && store.status === 'closed') {
       statusText = '已经关店，账留档' +
         (closedDay != null
-          ? '，第 ' + closedDay + ' 天关店'
+          ? '，' + _ovDateTxt(closedDay) + '关店'
           : '，关店日子暂无');
     } else if (history) {
       statusText = '早先留档' +
@@ -2934,7 +2936,7 @@ function _ovStoresArchiveSegments(o) {
             ? '已经关店，更早合起来留底'
             : '早先留档，更早合起来留底') +
           (entry.closedDay != null
-            ? '，第 ' + entry.closedDay + ' 天关店'
+            ? '，' + _ovDateTxt(entry.closedDay) + '关店'
             : '，关店日子暂无'),
         history: true, closedDay: entry.closedDay,
         summary: true, summaryStoreCount: 1,
@@ -2981,7 +2983,7 @@ function _ovStoresArchiveEmptyNote(seg) {
   if (seg.history && seg.status === 'closed') {
     return '这家店早先已经关了，账留档' +
       (seg.closedDay != null
-        ? '，第 ' + seg.closedDay + ' 天关店'
+        ? '，' + _ovDateTxt(seg.closedDay) + '关店'
         : '，关店日子暂无') +
       '，还没有收进累计的赶信誉轮次，这一段是空的。';
   }
@@ -4103,13 +4105,12 @@ function overseasStartResearch(marketId) {
   var r = o && o.research ? o.research[marketId] : null;
   if (r && r.status === 'doing') {
     return { ok: false, already: true,
-      reason: m.name + '正在调研，第 ' + r.doneDay + ' 天出报告，不用重复花钱。' };
+      reason: m.name + '正在调研，' + _ovDateTxt(r.doneDay) + '出报告，不用重复花钱。' };
   }
   if (r && r.status === 'done' && r.lastDoneDay != null &&
       day < r.lastDoneDay + OVERSEAS_RESEARCH_COOLDOWN) {
     return { ok: false, cooldown: true,
-      reason: m.name + '的报告刚出来不久，第 ' + (r.lastDoneDay + OVERSEAS_RESEARCH_COOLDOWN) +
-        ' 天之后再调研刷新，眼下先照这份报告看。' };
+      reason: m.name + '的报告刚出来不久，' + _ovDateTxt((r.lastDoneDay + OVERSEAS_RESEARCH_COOLDOWN)) + '之后再调研刷新，眼下先照这份报告看。' };
   }
   if (!_ovCanPay(OVERSEAS_RESEARCH_COST)) return _ovNoCash(OVERSEAS_RESEARCH_COST, m.name + '的市场调研');
   if (!_ovSpend(OVERSEAS_RESEARCH_COST, '海外市场调研：' + m.name)) {
@@ -4122,12 +4123,12 @@ function overseasStartResearch(marketId) {
     doneDay: day + OVERSEAS_RESEARCH_DAYS, cycle: cycle,
     lastDoneDay: r ? r.lastDoneDay : null, report: r ? r.report : null };
   _ovLog(o, day, '派人去' + m.name + '做市场调研，花了 ' + _ovMoney(OVERSEAS_RESEARCH_COST) +
-    '，第 ' + (day + OVERSEAS_RESEARCH_DAYS) + ' 天出报告。', OVERSEAS_RESEARCH_COST);
+    '，' + _ovDateTxt((day + OVERSEAS_RESEARCH_DAYS)) + '出报告。', OVERSEAS_RESEARCH_COST);
   _ovBump();
   return { ok: true, marketId: marketId, cost: OVERSEAS_RESEARCH_COST,
     doneDay: day + OVERSEAS_RESEARCH_DAYS,
     text: m.name + '的调研开始了，花了 ' + _ovMoney(OVERSEAS_RESEARCH_COST) +
-      '，第 ' + (day + OVERSEAS_RESEARCH_DAYS) + ' 天出报告。' };
+      '，' + _ovDateTxt((day + OVERSEAS_RESEARCH_DAYS)) + '出报告。' };
 }
 
 /* ================= 门店筹备（首店、第二家、第三家同一套四步） ================= */
@@ -4177,10 +4178,9 @@ function _ovNextStoreGate(o, day) {
       { id: 'age', label: '开业满 ' + OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天',
         ok: ageDays >= OVERSEAS_SECOND_STORE_MIN_DAYS,
         detail: ageDays >= OVERSEAS_SECOND_STORE_MIN_DAYS
-          ? '第 ' + base.openedDay + ' 天开业，已经开了 ' + ageDays + ' 天。'
-          : '第 ' + base.openedDay + ' 天开业，眼下开了 ' + ageDays + ' 天，还差 ' +
-            (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天（第 ' +
-            gate.earliestDay + ' 天满）。' },
+          ? _ovDateTxt(base.openedDay) + '开业，已经开了 ' + ageDays + ' 天。'
+          : _ovDateTxt(base.openedDay) + '开业，眼下开了 ' + ageDays + ' 天，还差 ' +
+            (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天（' + _ovDateTxt(gate.earliestDay) + '满）。' },
       { id: 'net', label: '累计净额为正', ok: netCny > 0,
         detail: netCny > 0
           ? '开业以来累计净额 ' + _ovMoney(netCny) + '，赚到钱了。'
@@ -4195,9 +4195,8 @@ function _ovNextStoreGate(o, day) {
       if (base.status !== 'open') {
         gate.reason = _ovStoreLabel(base) + '眼下暂停营业，先恢复营业、把生意做稳，再谈第二家。';
       } else if (ageDays < OVERSEAS_SECOND_STORE_MIN_DAYS) {
-        gate.reason = _ovStoreLabel(base) + '第 ' + base.openedDay + ' 天开业，开业满 ' +
-          OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天（第 ' + gate.earliestDay +
-          ' 天）且经营达标后，才能筹备第二家；眼下开了 ' + ageDays + ' 天，还差 ' +
+        gate.reason = _ovStoreLabel(base) + _ovDateTxt(base.openedDay) + '开业，开业满 ' +
+          OVERSEAS_SECOND_STORE_MIN_DAYS + ' 天（' + _ovDateTxt(gate.earliestDay) + '）且经营达标后，才能筹备第二家；眼下开了 ' + ageDays + ' 天，还差 ' +
           (OVERSEAS_SECOND_STORE_MIN_DAYS - ageDays) + ' 天。';
       } else if (gate.debtCny > 0) {
         gate.reason = _ovStoreLabel(base) + '还欠着 ' + _ovMoney(gate.debtCny) +
@@ -4231,11 +4230,11 @@ function _ovNextStoreGate(o, day) {
     { id: 'age', label: '较新一家开业满 ' + OVERSEAS_THIRD_STORE_MIN_DAYS + ' 天',
       ok: newerAge >= OVERSEAS_THIRD_STORE_MIN_DAYS,
       detail: newerAge >= OVERSEAS_THIRD_STORE_MIN_DAYS
-        ? _ovStoreLabel(newer) + '第 ' + newer.openedDay + ' 天开业，已经开了 ' +
+        ? _ovStoreLabel(newer) + _ovDateTxt(newer.openedDay) + '开业，已经开了 ' +
           newerAge + ' 天。'
-        : _ovStoreLabel(newer) + '第 ' + newer.openedDay + ' 天开业，眼下开了 ' +
+        : _ovStoreLabel(newer) + _ovDateTxt(newer.openedDay) + '开业，眼下开了 ' +
           newerAge + ' 天，还差 ' + (OVERSEAS_THIRD_STORE_MIN_DAYS - newerAge) +
-          ' 天（第 ' + (newer.openedDay + OVERSEAS_THIRD_STORE_MIN_DAYS) + ' 天满）。' },
+          ' 天（' + _ovDateTxt((newer.openedDay + OVERSEAS_THIRD_STORE_MIN_DAYS)) + '满）。' },
     { id: 'net', label: '两家各自累计净额为正、合计满 ' +
         _ovMoney(OVERSEAS_THIRD_STORE_MIN_NET_CNY),
       ok: eachNetOk && combinedNet >= OVERSEAS_THIRD_STORE_MIN_NET_CNY,
@@ -4256,7 +4255,7 @@ function _ovNextStoreGate(o, day) {
         : '两家都没有欠账。' },
     { id: 'regionOffice', label: '区域办公室已经设立、运营费没有欠账', ok: regionOk,
       detail: regionOk
-        ? '区域办公室第 ' + ro.openedDay + ' 天设立，运营费没有欠账。'
+        ? '区域办公室' + _ovDateTxt(ro.openedDay) + '设立，运营费没有欠账。'
         : !ro || ro.status !== 'active'
           ? '区域办公室还没设立，先设立起来统筹两家店，再谈第三家。'
           : '区域办公室还欠着运营费 ' + _ovMoney(ro.debtCny) + '，先还清再谈第三家。' }
@@ -4294,12 +4293,12 @@ function _ovBeginStage(o, day) {
   p.history.push({ stageId: stage.id, label: stage.label, cost: stage.cost,
     startedDay: day, doneDay: null });
   _ovLog(o, day, label + '开始「' + stage.label + '」，花了 ' + _ovMoney(stage.cost) +
-    '，第 ' + p.stageDoneDay + ' 天办完这一步。', stage.cost);
+    '，' + _ovDateTxt(p.stageDoneDay) + '办完这一步。', stage.cost);
   _ovBump();
   return { ok: true, marketId: p.marketId, ordinal: p.ordinal, stageId: stage.id,
     cost: stage.cost, doneDay: p.stageDoneDay,
     text: label + '「' + stage.label + '」开始了，花了 ' + _ovMoney(stage.cost) +
-      '，第 ' + p.stageDoneDay + ' 天办完这一步。' };
+      '，' + _ovDateTxt(p.stageDoneDay) + '办完这一步。' };
 }
 function overseasStartPrep(marketId) {
   var m = _ovMarket(marketId);
@@ -4393,7 +4392,7 @@ function overseasStartNextStage() {
   if (p.status === 'ready') return { ok: false, already: true, reason: label + '已经筹备完成，待择日开业，没有下一步了。' };
   if (p.status === 'doing') {
     var stage = OVERSEAS_STAGES[p.stageIndex];
-    return { ok: false, already: true, reason: '「' + stage.label + '」正在办，第 ' + p.stageDoneDay + ' 天办完，办完再开下一步。' };
+    return { ok: false, already: true, reason: '「' + stage.label + '」正在办，' + _ovDateTxt(p.stageDoneDay) + '办完，办完再开下一步。' };
   }
   if (p.status === 'paused') return { ok: false, reason: '筹备正暂停着，先恢复再往下走。' };
   return _ovBeginStage(o, _ovDay());
@@ -4428,10 +4427,10 @@ function overseasResumePrep() {
   p.status = 'doing';
   p.stageDoneDay = day + Math.max(0, p.remainingDays || 0);
   p.remainingDays = null;
-  _ovLog(o, day, label + '的「' + stage.label + '」恢复了，第 ' + p.stageDoneDay + ' 天办完这一步。', 0);
+  _ovLog(o, day, label + '的「' + stage.label + '」恢复了，' + _ovDateTxt(p.stageDoneDay) + '办完这一步。', 0);
   _ovBump();
   return { ok: true, doneDay: p.stageDoneDay,
-    text: '「' + stage.label + '」接着办，第 ' + p.stageDoneDay + ' 天办完。' };
+    text: '「' + stage.label + '」接着办，' + _ovDateTxt(p.stageDoneDay) + '办完。' };
 }
 function overseasAbandonPrep() {
   var o = _ovPeek();
@@ -4519,7 +4518,7 @@ function overseasBuildSupply(modeId, marketId) {
   var sharedCount = _ovLiveStores(o).filter(function (st) { return st.marketId === m.id; }).length;
   _ovLog(o, day, '给' + m.name + '搭好了' + mode.label + '线路，搭建花了 ' +
     _ovMoney(mode.buildCost) + '，往后每 30 天维护费 ' + _ovMoney(mode.monthlyFee) +
-    '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' + (day + 30) + ' 天扣。' +
+    '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回' + _ovDateTxt((day + 30)) + '扣。' +
     (carriedFeeDebt > 0
       ? '旧线路上欠着的月费 ' + _ovMoney(carriedFeeDebt) + ' 带到这条线路账上，店开业时转到店里欠账。' : '') +
     (sharedCount > 1 ? '这条线路' + _ovCountWord(sharedCount) +
@@ -4580,7 +4579,7 @@ function overseasResumeSupply(marketId) {
   s.nextChargeDay = day + 30;
   _ovLog(o, day, m.name + '的' + mode.label + '线路恢复了，先付了一个月维护费 ' +
     _ovMoney(s.monthlyFee) + '：' + feePay.text +
-    '下回第 ' + s.nextChargeDay + ' 天扣。', 0);
+    '下回' + _ovDateTxt(s.nextChargeDay) + '扣。', 0);
   _ovBump();
   return { ok: true, marketId: s.marketId, monthlyFee: s.monthlyFee, nextChargeDay: s.nextChargeDay,
     pocketUsed: feePay.pocketUsed, debtAdded: feePay.debtAdded,
@@ -4925,14 +4924,14 @@ function _ovStandingTrend(raw, history, score, at, archiveRaw) {
       points.push({ day: e.day, kind: 'decay',
         label: '久不维护，慢慢回到中性', delta: decayBefore,
         scoreBefore: prevAfter, scoreAfter: scoreBefore,
-        text: '到第 ' + e.day + ' 天之前久不维护，本地口碑分' +
+        text: '到' + _ovDateTxt(e.day) + '之前久不维护，本地口碑分' +
           (decayBefore > 0 ? '回升 ' + decayBefore
             : '回落 ' + (-decayBefore)) + ' 分，到 ' + scoreBefore + ' 分。' });
     }
     points.push({ day: e.day, kind: e.kind, label: e.label,
       delta: e.delta, scoreBefore: scoreBefore,
       scoreAfter: e.scoreAfter, decayBefore: decayBefore,
-      text: '第 ' + e.day + ' 天' + (e.label || '本地口碑分动了一笔') +
+      text: _ovDateTxt(e.day) + (e.label || '本地口碑分动了一笔') +
         '，' + (e.delta > 0 ? '涨了 ' + e.delta
           : e.delta < 0 ? '跌了 ' + (-e.delta) : '没涨没跌') +
         ' 分，到 ' + e.scoreAfter + ' 分。' });
@@ -4948,7 +4947,7 @@ function _ovStandingTrend(raw, history, score, at, archiveRaw) {
     decaySince = { fromDay: updatedDay, toDay: at,
       days: at - updatedDay, delta: score - rawScore,
       scoreBefore: rawScore, scoreAfter: score,
-      text: '第 ' + updatedDay + ' 天之后久不维护，本地口碑分' +
+      text: _ovDateTxt(updatedDay) + '之后久不维护，本地口碑分' +
         (score > rawScore ? '回升 ' + (score - rawScore)
           : '回落 ' + (rawScore - score)) + ' 分，到眼下 ' +
         score + ' 分。' };
@@ -4970,7 +4969,7 @@ function _ovStandingTrend(raw, history, score, at, archiveRaw) {
   }
   var recentText = recent.length
     ? '近来' + recent.map(function (e) {
-        return '第 ' + e.day + ' 天' + (e.label || '本地口碑分动了一笔') +
+        return _ovDateTxt(e.day) + (e.label || '本地口碑分动了一笔') +
           (e.delta > 0 ? '涨 ' + e.delta
             : e.delta < 0 ? '跌 ' + (-e.delta) : '没涨没跌') +
           ' 分（到 ' + e.scoreAfter + ' 分）';
@@ -5033,7 +5032,7 @@ function _ovStandingView(store, day, reputationBand) {
       '本地公益、品控投入或本地口碑活动，来客不受影响。';
   } else {
     text = '本地口碑分 ' + score + ' 分（中性 ' + p.neutralScore + ' 分）' +
-      (last ? '，上回是第 ' + last.day + ' 天' + last.label +
+      (last ? '，上回是' + _ovDateTxt(last.day) + last.label +
         (last.delta >= 0 ? '涨了 ' + last.delta : '跌了 ' + (-last.delta)) +
         ' 分' : '') + '。' +
       (band > 0
@@ -5166,16 +5165,14 @@ function _ovReputationReview(store, day) {
       : status === 'interrupted' ? ep.interruptedDay
       : ep.currentFullDay;
     var summaryText = '第 ' + (archivedCount + epIdx + 1) +
-      ' 轮：第 ' + ep.startDay +
-      ' 天信誉开始慢慢缓（当时' + _ovReputationLabel(ep.fromBand) + '），' +
+      ' 轮：' + _ovDateTxt(ep.startDay) + '信誉开始慢慢缓（当时' + _ovReputationLabel(ep.fromBand) + '），' +
       (status === 'completed'
-        ? '第 ' + completedDay + ' 天完全回到平常'
+        ? _ovDateTxt(completedDay) + '完全回到平常'
         : status === 'interrupted'
-          ? '第 ' + ep.interruptedDay + ' 天又欠上新账，这一轮作罢'
+          ? _ovDateTxt(ep.interruptedDay) + '又欠上新账，这一轮作罢'
           : status === 'closed'
             ? '这家店已经关了，这一轮没走完'
-            : '眼下还没走完，预计第 ' + ep.currentFullDay +
-              ' 天完全回到平常') +
+            : '眼下还没走完，预计' + _ovDateTxt(ep.currentFullDay) + '完全回到平常') +
       '；这轮做了 ' + ep.boostCount + ' 回、一共花了 ' +
       _ovMoney(ep.totalCny) + '，完全恢复一共提前了 ' +
       ep.advancedDays + ' 天' +
@@ -5187,27 +5184,24 @@ function _ovReputationReview(store, day) {
         : status === 'completed'
           ? '；当时没记下这一轮开始时的样子，来客对照暂无。'
           : '；这一轮还没走完，来客对照暂无。');
-    var text = '第 ' + ep.startDay + ' 天信誉开始慢慢缓（当时' +
+    var text = _ovDateTxt(ep.startDay) + '信誉开始慢慢缓（当时' +
       _ovReputationLabel(ep.fromBand) + '），这轮赶信誉做了 ' +
       ep.boostCount + ' 回、一共花了 ' + _ovMoney(ep.totalCny) +
       '，完全恢复一共提前了 ' + ep.advancedDays + ' 天';
     if (status === 'completed') {
-      text += '，第 ' + completedDay + ' 天已经完全回到平常。';
+      text += '，' + _ovDateTxt(completedDay) + '已经完全回到平常。';
       text += comparison
         ? '恢复那段日子来客平均约少 ' + comparison.actualShortfallPct +
-          '%；要是不做活动、按原日子慢慢缓，要到第 ' +
-          ep.originalFullDay + ' 天才回到平常，来客平均约少 ' +
+          '%；要是不做活动、按原日子慢慢缓，要到' + _ovDateTxt(ep.originalFullDay) + '才回到平常，来客平均约少 ' +
           comparison.counterfactualShortfallPct + '%，相当于少丢了约 ' +
           comparison.savedGuestDays + ' 天的平常来客。'
         : '早先的记录没记下这一轮开始时的样子，来客对照暂无。';
     } else if (status === 'interrupted') {
-      text += '；第 ' + ep.interruptedDay +
-        ' 天又欠上新账，这一轮恢复作罢，来客对照暂无。';
+      text += '；' + _ovDateTxt(ep.interruptedDay) + '又欠上新账，这一轮恢复作罢，来客对照暂无。';
     } else if (status === 'closed') {
       text += '；这家店已经关了，这一轮没走完，来客对照暂无。';
     } else {
-      text += '，眼下还没完全恢复，到第 ' + ep.currentFullDay +
-        ' 天回到平常后，再回头看这笔钱花得值不值。';
+      text += '，眼下还没完全恢复，到' + _ovDateTxt(ep.currentFullDay) + '回到平常后，再回头看这笔钱花得值不值。';
     }
     return { id: ep.id, roundNo: archivedCount + epIdx + 1,
       isLatest: epIdx === state.episodes.length - 1,
@@ -5378,8 +5372,7 @@ function _ovDebtInfo(store, day) {
     recoveryText = '眼下' + _ovReputationLabel(recovery.currentBand) +
       '，来客约少 ' + Math.round((1 - trafficFactor) * 100) +
       '%，当地采购差价还高着；每 ' + recovery.daysPerBand +
-      ' 天缓一档，还差 ' + recovery.daysRemaining + ' 天，到第 ' +
-      recovery.fullRecoveryDay + ' 天完全回到平常。';
+      ' 天缓一档，还差 ' + recovery.daysRemaining + ' 天，到' + _ovDateTxt(recovery.fullRecoveryDay) + '完全回到平常。';
   }
   var penaltyPerDayCny = (debt > 0 && !extensionActive && agedCny > 0)
     ? Math.round(agedCny * OVERSEAS_DEBT_PARAMS.penaltyDailyRate) : 0;
@@ -5387,8 +5380,7 @@ function _ovDebtInfo(store, day) {
   var reminder = '';
   if (debt > 0) {
     if (extensionActive) {
-      reminder = '已经跟本地供应商和房东谈妥展期，到第 ' + extensionUntilDay +
-        ' 天为止这段日子不添罚息，本地人先不催。' +
+      reminder = '已经跟本地供应商和房东谈妥展期，到' + _ovDateTxt(extensionUntilDay) + '为止这段日子不添罚息，本地人先不催。' +
         (recovery && recovery.active
           ? '信誉还没全缓过来：' + recoveryText
           : '本地信誉已经回到平常，来客与采购差价不受影响。') +
@@ -5955,8 +5947,7 @@ function overseasNegotiateDebtExtension(storeId) {
   }
   if (info.extensionActive) {
     return { ok: false, already: true,
-      reason: label + '已经谈妥展期到第 ' + info.extensionUntilDay +
-        ' 天，这段日子不添罚息、本地人先不催，不用重复花谈判费。' };
+      reason: label + '已经谈妥展期到' + _ovDateTxt(info.extensionUntilDay) + '，这段日子不添罚息、本地人先不催，不用重复花谈判费。' };
   }
   var fee = info.negotiationFeeCny;
   if (!_ovCanPay(fee)) return _ovNoCash(fee, '跟本地供应商和房东谈展期的谈判费');
@@ -5991,7 +5982,7 @@ function overseasNegotiateDebtExtension(storeId) {
   _ovLog(o, day, '跟' + label + '的本地供应商和房东谈妥了展期，谈判费 ' +
     _ovMoney(fee) + ' 已付（' + info.negotiationFeeBasis + '）欠账 ' +
     _ovMoney(store.debtCny) +
-    ' 一分不少，但到第 ' + untilDay + ' 天为止这 ' +
+    ' 一分不少，但到' + _ovDateTxt(untilDay) + '为止这 ' +
     OVERSEAS_DEBT_PARAMS.extensionDays +
     ' 天不添罚息，本地人先不催。' +
     (infoAfter.recoveryActive
@@ -6013,7 +6004,7 @@ function overseasNegotiateDebtExtension(storeId) {
     recoveryActive: infoAfter.recoveryActive,
     recoveryDaysRemaining: infoAfter.recoveryDaysRemaining,
     recoveryFullDay: infoAfter.recoveryFullDay,
-    text: '已跟本地供应商和房东谈妥展期到第 ' + untilDay + ' 天，谈判费 ' +
+    text: '已跟本地供应商和房东谈妥展期到' + _ovDateTxt(untilDay) + '，谈判费 ' +
       _ovMoney(fee) + ' 已付，这段日子不添罚息、本地人先不催' +
       (infoAfter.recoveryActive
         ? '，本地信誉每 ' + infoAfter.recoveryDaysPerBand +
@@ -6055,7 +6046,7 @@ function overseasBoostReputation(storeId, kind) {
   if (info.debtCny > 0) {
     return { ok: false, reason: label + '还欠着 ' + _ovMoney(info.debtCny) +
       (info.extensionActive
-        ? '（已经谈妥展期到第 ' + info.extensionUntilDay + ' 天）'
+        ? '（已经谈妥展期到' + _ovDateTxt(info.extensionUntilDay) + '）'
         : '') +
       '，还欠着账时做' + def.label +
       '也不能把信誉提前缓回来。先把欠账还清，信誉恢复期里再做才管用，' +
@@ -6072,9 +6063,7 @@ function overseasBoostReputation(storeId, kind) {
   });
   if (opt && opt.coolingDown) {
     return { ok: false, cooldown: true,
-      reason: label + '的' + def.label + '第 ' + opt.lastDay +
-        ' 天刚做过，同类要隔 ' + def.cooldownDays + ' 天，第 ' +
-        opt.nextAvailableDay + ' 天之后再做；眼下可以换一类，' +
+      reason: label + '的' + def.label + _ovDateTxt(opt.lastDay) + '刚做过，同类要隔 ' + def.cooldownDays + ' 天，' + _ovDateTxt(opt.nextAvailableDay) + '之后再做；眼下可以换一类，' +
         '这回什么都没动。' };
   }
   if (!_ovCanPay(def.costCny)) {
@@ -6193,16 +6182,14 @@ function overseasBoostReputation(storeId, kind) {
       ? '，本地信誉已经回到平常，眼下无需再做。'
       : '：眼下' + infoAfter.reputationLabel + '，来客约少 ' +
         Math.round((1 - infoAfter.trafficFactor) * 100) +
-        '%，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到第 ' +
-        infoAfter.recoveryFullDay + ' 天完全回到平常。') +
+        '%，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到' + _ovDateTxt(infoAfter.recoveryFullDay) + '完全回到平常。') +
     (standingChange
       ? '本地口碑分涨到 ' + standingChange.scoreAfter + ' 分（中性 ' +
         OVERSEAS_DEBT_PARAMS.standing.neutralScore + ' 分）' +
         (completed ? '，街坊认这家店，来客会多一点。'
           : '，信誉回到平常后街坊认这家店，来客会多一点。')
       : '') +
-    '同类' + def.label + '要隔 ' + def.cooldownDays + ' 天，第 ' +
-    (day + def.cooldownDays) + ' 天之后才能再做。', def.costCny);
+    '同类' + def.label + '要隔 ' + def.cooldownDays + ' 天，' + _ovDateTxt((day + def.cooldownDays)) + '之后才能再做。', def.costCny);
   _ovBump();
   return { ok: true, storeId: store.id, label: label,
     kind: kind, kindLabel: def.label, costCny: def.costCny,
@@ -6232,8 +6219,7 @@ function overseasBoostReputation(storeId, kind) {
       effective + ' 天' +
       (completed
         ? '，已经回到平常，眼下无需再做。'
-        : '，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到第 ' +
-          infoAfter.recoveryFullDay + ' 天完全回到平常。') };
+        : '，还差 ' + infoAfter.recoveryDaysRemaining + ' 天，到' + _ovDateTxt(infoAfter.recoveryFullDay) + '完全回到平常。') };
 }
 
 /* ================= 首店开业与经营（v2.55） ================= */
@@ -6650,7 +6636,7 @@ function overseasSetupRegionOffice() {
     debtCny: carriedDebt, closedDay: null, allocations: allocations };
   _ovLog(o, day, '海外区域办公室设立了，设立费 ' + _ovMoney(OVERSEAS_REGION_SETUP_COST) +
     ' 已付，往后每 30 天运营费 ' + _ovMoney(OVERSEAS_REGION_MONTHLY_FEE) +
-    '，下回第 ' + (day + 30) + ' 天扣。' + _ovCountWord(live.length) +
+    '，下回' + _ovDateTxt((day + 30)) + '扣。' + _ovCountWord(live.length) +
     '家店的采买、排班和账目由区域办公室统筹，每天省下' + _ovCountWord(live.length) +
     '家租金工资的约 ' + Math.round(OVERSEAS_REGION_SAVING_RATE * 100) +
     '%，' + _ovCountWord(live.length) + '家合计封顶 ' +
@@ -6770,7 +6756,7 @@ function overseasSetLocalization(tierId, storeId) {
   if (at.transitioning) {
     return { ok: false, already: true,
       reason: label + '的菜单正从「' + at.tierLabel + '」往「' + at.pendingLabel +
-        '」过渡，第 ' + at.effectiveDay + ' 天过渡完，过渡中先不再改。' };
+        '」过渡，' + _ovDateTxt(at.effectiveDay) + '过渡完，过渡中先不再改。' };
   }
   if (at.tier === tier.id) {
     return { ok: false, already: true, reason: label + '眼下就是「' + tier.label + '」档，不用重复花钱。' };
@@ -6788,8 +6774,7 @@ function overseasSetLocalization(tierId, storeId) {
   s.localization.lastAdjustCost = tier.adjustCost;
   _ovLog(o, day, label + '的菜单从「' + at.tierLabel + '」改成「' + tier.label +
     '」，调整费 ' + _ovMoney(tier.adjustCost) + ' 已付（试菜、换菜单、培训伙计）。' +
-    '新菜单用 ' + OVERSEAS_LOCALIZATION_TRANSITION_DAYS + ' 天慢慢过渡，第 ' +
-    s.localization.effectiveDay + ' 天完全按新档走：客人估算' +
+    '新菜单用 ' + OVERSEAS_LOCALIZATION_TRANSITION_DAYS + ' 天慢慢过渡，' + _ovDateTxt(s.localization.effectiveDay) + '完全按新档走：客人估算' +
     (tier.guestFactor > 1 ? '多约 ' + Math.round((tier.guestFactor - 1) * 100) + '%'
       : '照原样') + '，食材约 ' + Math.round(tier.localShare * 100) + '% 在当地买。',
     tier.adjustCost);
@@ -6797,7 +6782,7 @@ function overseasSetLocalization(tierId, storeId) {
   return { ok: true, storeId: s.id, label: label, tier: tier.id, tierLabel: tier.label,
     cost: tier.adjustCost, effectiveDay: s.localization.effectiveDay,
     text: label + '菜单改成「' + tier.label + '」了，调整费 ' + _ovMoney(tier.adjustCost) +
-      ' 已付，第 ' + s.localization.effectiveDay + ' 天完全按新档走。' };
+      ' 已付，' + _ovDateTxt(s.localization.effectiveDay) + '完全按新档走。' };
 }
 
 /* ================= 本地供应链（本地仓 / 本地供应商） ================= */
@@ -6826,7 +6811,7 @@ function overseasBuildLocalSupply(kindId, storeId) {
     nextChargeDay: day + 30, totalPaid: kind.buildCost, stoppedReason: '', stoppedDay: null };
   _ovLog(o, day, '给' + label + '搭好了' + kind.label + '，搭建花了 ' +
     _ovMoney(kind.buildCost) + '，往后每 30 天维护费 ' + _ovMoney(kind.monthlyFee) +
-    '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' + (day + 30) + ' 天扣。往后至少 ' +
+    '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回' + _ovDateTxt((day + 30)) + '扣。往后至少 ' +
     Math.round(kind.localShareFloor * 100) + '% 的食材在当地买，当地买的那部分价钱只比' +
     '国内送贵约 ' + Math.round(kind.premiumRate * 100) + '%（没搭时贵 ' +
     Math.round(OVERSEAS_LOCAL_PREMIUM * 100) + '%）；跨境送的那部分才算关税运费，' +
@@ -6881,7 +6866,7 @@ function overseasResumeLocalSupply(storeId) {
   s.localSupply.nextChargeDay = day + 30;
   _ovLog(o, day, label + '的' + kind.label + '恢复了，先付了一个月维护费 ' +
     _ovMoney(s.localSupply.monthlyFee) + '：' + feeText +
-    '。没扣公司现金。下回第 ' + s.localSupply.nextChargeDay + ' 天扣。', 0);
+    '。没扣公司现金。下回' + _ovDateTxt(s.localSupply.nextChargeDay) + '扣。', 0);
   _ovBump();
   return { ok: true, storeId: s.id, monthlyFee: s.localSupply.monthlyFee,
     nextChargeDay: s.localSupply.nextChargeDay,
@@ -6973,7 +6958,7 @@ function _ovSettleStoreDay(o, day, s, regionSavingCny) {
   var netCny = Math.round(netFx * rate);
   var revenueCny = Math.round(revenueFx * rate);
   var applied = _ovApplyNetCny(s, netCny,
-    '海外门店当日结算：' + label + '（第 ' + day + ' 天）', day);
+    '海外门店当日结算：' + label + '（' + _ovDateTxt(day) + '）', day);
   var r2 = function (v) { return Math.round(v * 100) / 100; };
   var r4 = function (v) { return Math.round(v * 10000) / 10000; };
   var entry = {
@@ -7120,7 +7105,7 @@ function overseasV256Tick(day) {
         s.nextChargeDay = chargeDay + 30;
         _ovLog(o, chargeDay, m3.name + '的' + mode.label + '线路维护费 ' +
           _ovMoney(s.monthlyFee) + ' 到了日子：' + feePay.text +
-          '下回第 ' + s.nextChargeDay + ' 天扣。', 0);
+          '下回' + _ovDateTxt(s.nextChargeDay) + '扣。', 0);
         changed = true;
       }
     });
@@ -7137,7 +7122,7 @@ function overseasV256Tick(day) {
         ls.nextChargeDay = chargeDay + 30;
         _ovLog(o, chargeDay, label + kind.label + '维护费 ' + _ovMoney(ls.monthlyFee) +
           ' 到了日子：' + _ovMonthlyFeePayText(label, ls.monthlyFee, feePay, st) +
-          '。没扣公司现金。下回第 ' + ls.nextChargeDay + ' 天扣。', 0);
+          '。没扣公司现金。下回' + _ovDateTxt(ls.nextChargeDay) + '扣。', 0);
         changed = true;
       }
     });
@@ -7161,7 +7146,7 @@ function overseasV256Tick(day) {
             '；欠账没还清前，各家店的协同节省先停了，老板有钱了亲手还账。', paid);
         } else {
           _ovLog(o, rDay, '海外区域办公室运营费 ' + _ovMoney(ro.monthlyFee) +
-            ' 已付，下回第 ' + ro.nextChargeDay + ' 天扣。', ro.monthlyFee);
+            ' 已付，下回' + _ovDateTxt(ro.nextChargeDay) + '扣。', ro.monthlyFee);
         }
         changed = true;
       }
@@ -8146,7 +8131,7 @@ function overseasHTML() {
   ov.markets.forEach(function (m) {
     h += '<div><strong>' + _ovEsc(m.name) + '</strong>';
     if (m.status === 'doing') {
-      h += ' 正在调研，第 ' + m.doneDay + ' 天出报告。';
+      h += ' 正在调研，' + _ovDateTxt(m.doneDay) + '出报告。';
     } else if (m.status === 'done' && m.report) {
       var r = m.report;
       h += ' 调研估算：当地餐饮一年约 ' + r.sizeYi + ' 亿元，铺面月租约 ' +
@@ -8157,7 +8142,7 @@ function overseasHTML() {
         h += ' <button onclick="GAME.mut.overseas.startResearch(\'' + m.id + '\')">再调研一轮刷新（' +
           _ovMoney(OVERSEAS_RESEARCH_COST) + '）</button>';
       } else {
-        h += ' 第 ' + m.refreshDay + ' 天之后可以再调研刷新。';
+        h += ' ' + _ovDateTxt(m.refreshDay) + '之后可以再调研刷新。';
       }
     } else {
       h += ' 还没调研。 <button onclick="GAME.mut.overseas.startResearch(\'' + m.id +
@@ -8174,7 +8159,7 @@ function overseasHTML() {
     h += '<ul>';
     prep.stages.forEach(function (st) {
       var mark = st.state === 'done' ? '（办完了）'
-        : st.state === 'doing' ? '（正在办，第 ' + prep.stageDoneDay + ' 天办完）'
+        : st.state === 'doing' ? '（正在办，' + _ovDateTxt(prep.stageDoneDay) + '办完）'
         : st.state === 'paused' ? '（暂停着，还剩 ' + prep.remainingDays + ' 天）' : '（还没开）';
       h += '<li>' + _ovEsc(st.label) + mark + '：' + _ovEsc(st.desc) +
         ' 花 ' + _ovMoney(st.cost) + '、约 ' + st.days + ' 天。</li>';
@@ -8362,8 +8347,7 @@ function overseasHTML() {
     var idArg = isFirstLive ? '' : '\'' + so.id + '\'';
     h += '<h4>' + _ovEsc(so.label) + '经营账</h4>';
     if (so.status === 'closed') {
-      h += '<p>这家店第 ' + so.openedDay + ' 天开业、第 ' + so.closedDay +
-        ' 天关店。遣散本地团队 ' + so.teamSize + ' 人花了 ' + _ovMoney(so.closeSeverance) +
+      h += '<p>这家店' + _ovDateTxt(so.openedDay) + '开业、' + _ovDateTxt(so.closedDay) + '关店。遣散本地团队 ' + so.teamSize + ' 人花了 ' + _ovMoney(so.closeSeverance) +
         '，退租花了 ' + _ovMoney(so.closeLeaseExit) + '，现金付了 ' +
         _ovMoney(so.closePaidCny) +
         (so.closeDebtCny > 0 ? '，还欠 ' + _ovMoney(so.closeDebtCny) + ' 记在账上。' : '，全付清了。') +
@@ -8372,7 +8356,7 @@ function overseasHTML() {
       h += '<p>' + (so.status === 'paused'
           ? '眼下暂停营业：没有营收，团队工资和食材不花，铺面租金照付逐日扣。'
           : '正在营业，明日起的每一天都逐日结算。') +
-        '第 ' + so.openedDay + ' 天开业，开业费 ' + _ovMoney(so.openCost) +
+        _ovDateTxt(so.openedDay) + '开业，开业费 ' + _ovMoney(so.openCost) +
         ' 已付。店里收' + _ovEsc(so.currencyLabel) + '（' + _ovEsc(so.currency) +
         '），今日汇率 ' + _ovRateText(smk, so.todayRate) +
         '。铺面月租 ' + _ovMoney(so.rentMonth) + '，本地团队 ' + so.teamSize +
@@ -8388,8 +8372,7 @@ function overseasHTML() {
       var bk = di.buckets || {};
       h += '<p><b>欠账催收：</b>这家店还欠着 ' + _ovMoney(so.debtCny) +
         '（亏损、月费口袋不够或关店时现金不够付的部分），记在账上不藏；' +
-        '往后盈利先还这笔，余下才进公司现金。最久一笔第 ' + di.sinceDay +
-        ' 天欠下，已经欠了 ' + di.ageDays + ' 天（' + _ovEsc(di.bandLabel) + '档）。' +
+        '往后盈利先还这笔，余下才进公司现金。最久一笔' + _ovDateTxt(di.sinceDay) + '欠下，已经欠了 ' + di.ageDays + ' 天（' + _ovEsc(di.bandLabel) + '档）。' +
         '按账龄分：还没满 30 天 ' + _ovMoney(bk.under30Cny || 0) +
         '，欠满 30 天 ' + _ovMoney(bk.d30Cny || 0) +
         '，欠满 60 天 ' + _ovMoney(bk.d60Cny || 0) +
@@ -8430,8 +8413,7 @@ function overseasHTML() {
         (Math.round(rdi.premiumUpliftRate * 1000) / 10) +
         ' 个百分点；每 ' + rdi.recoveryDaysPerBand +
         ' 天缓一档，还差 ' + rdi.recoveryDaysRemaining +
-        ' 天，到第 ' + rdi.recoveryFullDay +
-        ' 天完全回到平常。这段日子再欠上新账，就按新欠账的账龄' +
+        ' 天，到' + _ovDateTxt(rdi.recoveryFullDay) + '完全回到平常。这段日子再欠上新账，就按新欠账的账龄' +
         '重新收紧，不跟这回叠着算。</p>';
       h += '<p>想让信誉早点缓回来，可以亲手做下面三类事，' +
         '钱从公司现金出，不动店里口袋；不同类同一天可各做一回，' +
@@ -8441,9 +8423,7 @@ function overseasHTML() {
             _ovMoney(rdi.reputationBoostTotalCny) + '。' : '') + '</p>';
       (rdi.reputationBoostOptions || []).forEach(function (b) {
         if (b.coolingDown) {
-          h += '<p>' + _ovEsc(b.label) + '第 ' + b.lastDay +
-            ' 天刚做过，同类要隔 ' + b.cooldownDays + ' 天，第 ' +
-            b.nextAvailableDay + ' 天之后再做。</p>';
+          h += '<p>' + _ovEsc(b.label) + _ovDateTxt(b.lastDay) + '刚做过，同类要隔 ' + b.cooldownDays + ' 天，' + _ovDateTxt(b.nextAvailableDay) + '之后再做。</p>';
           return;
         }
         h += '<p><button onclick="GAME.mut.overseas.boostReputation(\'' +
@@ -8459,8 +8439,7 @@ function overseasHTML() {
             : '，做完' + _ovEsc(b.reputationLabelAfter) + '，来客约少 ' +
               Math.round((1 - b.trafficFactorAfter) * 100) +
               '%，还差 ' + b.recoveryDaysRemainingAfter +
-              ' 天，到第 ' + b.recoveryFullDayAfter +
-              ' 天完全回到平常。') +
+              ' 天，到' + _ovDateTxt(b.recoveryFullDayAfter) + '完全回到平常。') +
           '做完本地口碑分涨到 ' + b.standingScoreAfter + ' 分。' +
           '同类要隔 ' + b.cooldownDays + ' 天再做。</p>';
       });
@@ -8671,7 +8650,7 @@ function overseasHTML() {
       h += '<ul>';
       so.ledger.slice(-7).reverse().forEach(function (e) {
         if (e.kind === 'paused') {
-          h += '<li>第 ' + e.day + ' 天（暂停营业）：租金 ' + _ovFxText(smk, e.rentFx) +
+          h += '<li>' + _ovDateTxt(e.day) + '（暂停营业）：租金 ' + _ovFxText(smk, e.rentFx) +
             (e.regionSavingFx > 0
               ? '，区域办公室统筹省了 ' + _ovFxText(smk, e.regionSavingFx) : '') +
             '，当日汇率 ' + _ovRateText(smk, e.rate) + '，折人民币亏 ' +
@@ -8680,7 +8659,7 @@ function overseasHTML() {
             (e.pocketUsedCny > 0 ? '，店里周转金先抵了 ' + _ovMoney(e.pocketUsedCny) : '') +
             (e.debtAddedCny > 0 ? '，欠账添了 ' + _ovMoney(e.debtAddedCny) : '') + '。</li>';
         } else {
-          h += '<li>第 ' + e.day + ' 天：营收 ' + _ovFxText(smk, e.revenueFx) +
+          h += '<li>' + _ovDateTxt(e.day) + '：营收 ' + _ovFxText(smk, e.revenueFx) +
             '，租金 ' + _ovFxText(smk, e.rentFx) + '，工资 ' + _ovFxText(smk, e.laborFx) +
             '，食材 ' + _ovFxText(smk, e.foodFx + e.localPremiumFx) +
             (e.localShare > 0
@@ -8710,8 +8689,7 @@ function overseasHTML() {
       var loc = so.localization;
       h += '<p>这家店的菜单眼下是「' + _ovEsc(loc.tierLabel) + '」档' +
         (loc.transitioning
-          ? '，正往「' + _ovEsc(loc.pendingLabel) + '」档过渡，第 ' + loc.effectiveDay +
-            ' 天完全按新档走，过渡中先不再改。'
+          ? '，正往「' + _ovEsc(loc.pendingLabel) + '」档过渡，' + _ovDateTxt(loc.effectiveDay) + '完全按新档走，过渡中先不再改。'
           : '。') +
         '客人多少和食材在当地买的占比都是估算，改档要真扣调整费，' +
         ov.localizationTransitionDays + ' 天慢慢过渡。</p>';
@@ -8745,8 +8723,7 @@ function overseasHTML() {
         h += '<p>这家店的' + _ovEsc(ls.kindLabel) +
           (ls.status === 'active'
             ? '正在走着，维护费每 30 天 ' + _ovMoney(ls.monthlyFee) +
-              '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' +
-              ls.nextChargeDay + ' 天扣。至少 ' +
+              '，从这家店口袋付、口袋不够记欠账，不直接扣公司现金，下回' + _ovDateTxt(ls.nextChargeDay) + '扣。至少 ' +
               Math.round(ls.localShareFloor * 100) + '% 的食材在当地买，' +
               '当地买的那部分价钱只比国内送贵约 ' + Math.round(ls.premiumRate * 100) +
               '%；跨境送的那部分才算关税运费，两边分开记。'
@@ -8780,9 +8757,9 @@ function overseasHTML() {
     h += '<h4>海外区域办公室</h4>';
     var ro = ov.regionOffice;
     if (ro && ro.status === 'active') {
-      h += '<p>区域办公室第 ' + ro.openedDay + ' 天设立，设立费 ' +
+      h += '<p>区域办公室' + _ovDateTxt(ro.openedDay) + '设立，设立费 ' +
         _ovMoney(ro.setupCost) + ' 已付，运营费每 30 天 ' + _ovMoney(ro.monthlyFee) +
-        '，下回第 ' + ro.nextChargeDay + ' 天扣，一共花了 ' + _ovMoney(ro.totalPaid) + '。' +
+        '，下回' + _ovDateTxt(ro.nextChargeDay) + '扣，一共花了 ' + _ovMoney(ro.totalPaid) + '。' +
         (ro.savingActive
           ? _ovCountWord(live.length) + '家店的采买、排班和账目由它统筹，每天省下' +
             _ovCountWord(live.length) + '家租金工资的约 ' +
@@ -8873,8 +8850,7 @@ function overseasHTML() {
       h += '<p>' + _ovEsc(mk.name) + '的' + _ovEsc(line.modeLabel) + '线路' +
         (line.status === 'active'
           ? '正在走着，维护费每 30 天 ' + _ovMoney(line.monthlyFee) +
-            '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回第 ' +
-            line.nextChargeDay + ' 天扣。'
+            '，从店里口袋付、口袋不够记欠账，不直接扣公司现金，下回' + _ovDateTxt(line.nextChargeDay) + '扣。'
           : '停下了：' + _ovEsc(line.stoppedReason) + '。恢复要先付一个月维护费 ' +
             _ovMoney(line.monthlyFee) + '，从店里口袋付、口袋不够记欠账。') +
         '这条线路一共花了 ' + _ovMoney(line.totalPaid) + '。' +
@@ -8910,7 +8886,7 @@ function overseasHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (e) {
-      h += '<li>第 ' + _ovEsc(e.day) + ' 天：' + _ovEsc(e.text) +
+      h += '<li>' + _ovDateTxt(e.day) + '：' + _ovEsc(e.text) +
         (e.cost ? '（花了 ' + _ovMoney(e.cost) + '）' : '') + '</li>';
     });
     h += '</ul>';

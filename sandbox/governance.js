@@ -76,6 +76,12 @@ var GV_PARAMS = {
 var GV_MAJOR_LINE_FALLBACK_YUAN = 500000;
 var GV_MAJOR_LINE_MIN_YUAN = 100000;
 var GV_MAJOR_LINE_MAX_YUAN = 2000000;
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _gvDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _gvMajorLineValid(v) {
   return (typeof v === 'number' && isFinite(v) && Math.round(v) === v &&
     v >= GV_MAJOR_LINE_MIN_YUAN && v <= GV_MAJOR_LINE_MAX_YUAN) ? v : null;
@@ -302,7 +308,7 @@ function gvReelectBoard() {
   g.board.seats.forEach(function (s) {
     if (s && s.type === 'investor') s.vacant = !(eq.investorPct != null && eq.investorPct > 0);
   });
-  _gvLog(g, '董事会改选完成，在任董事续一届，任期到第 ' + g.board.termEndDay + ' 天。');
+  _gvLog(g, '董事会改选完成，在任董事续一届，任期到' + _gvDateTxt(g.board.termEndDay) + '。');
   _gvBump();
   return { ok: true, cost: cost, termEndDay: g.board.termEndDay };
 }
@@ -1195,7 +1201,7 @@ function _gvReviewKindText(bucket) {
  * 当时没记下拦下 / 放行的那一次（recorded 为 false），
  * 三笔数与对照一律暂无，不拿零冒充没发生过。 */
 function _gvReviewEntry(review, isCurrent) {
-  var head = '第 ' + review.day + ' 天董事会把大事金额线从 ' + _gvMoney(review.oldLineYuan) +
+  var head = _gvDateTxt(review.day) + '董事会把大事金额线从 ' + _gvMoney(review.oldLineYuan) +
     ' 调到 ' + _gvMoney(review.newLineYuan) + '。';
   var entry = { day: review.day, untilDay: review.untilDay != null ? review.untilDay : null,
     oldLineYuan: review.oldLineYuan, newLineYuan: review.newLineYuan,
@@ -1224,8 +1230,7 @@ function _gvReviewEntry(review, isCurrent) {
     confirmedInBetween: review.confirmed.byBand.between || 0 };
   var note = head;
   if (review.partial) {
-    note += '这笔账是第 ' + review.sinceDay + ' 天才开始记的，改线后到那之前拦下、放行多少暂无，下面只算第 ' +
-      review.sinceDay + ' 天起的。';
+    note += '这笔账是' + _gvDateTxt(review.sinceDay) + '才开始记的，改线后到那之前拦下、放行多少暂无，下面只算' + _gvDateTxt(review.sinceDay) + '起的。';
   }
   if (!review.blocked.total && !review.confirmed.total) {
     note += (review.partial ? '记账以来' : '改线后') +
@@ -1285,7 +1290,7 @@ function governanceMajorLineReview() {
     : { day: review.day, oldLineYuan: review.oldLineYuan,
         newLineYuan: review.newLineYuan,
         approve: review.approve, oppose: review.oppose };
-  var head = '第 ' + change.day + ' 天董事会把大事金额线从 ' + _gvMoney(change.oldLineYuan) +
+  var head = _gvDateTxt(change.day) + '董事会把大事金额线从 ' + _gvMoney(change.oldLineYuan) +
     ' 调到 ' + _gvMoney(change.newLineYuan) + '。';
   if (!review) {
     /* 旧档改过线没记下这笔账：历次只摆最近这一次的
@@ -1338,7 +1343,7 @@ function _gvCsvCell(text) {
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function _gvReviewExportHeader() {
-  var header = ['第几次改线', '改线日子（第几天）', '记到哪天（第几天）',
+  var header = ['第几次改线', '改线日子', '记到哪天',
     '旧线（元）', '新线（元）', '赞成票', '反对票', '记账情形',
     '拦到你面前（件）', '亲手确认放行（件）', '没到新线当日常事代行（件）',
     '若还按旧线本会被拦下（件）', '若还按旧线本不会拦下（件）'];
@@ -1351,8 +1356,8 @@ function _gvReviewExportHeader() {
   return header;
 }
 function _gvReviewExportRow(e, idx) {
-  var row = [idx + 1, e.day,
-    e.untilDay != null ? e.untilDay : '眼下这条线',
+  var row = [idx + 1, _gvDateTxt(e.day),
+    e.untilDay != null ? _gvDateTxt(e.untilDay) : '眼下这条线',
     e.oldLineYuan, e.newLineYuan,
     e.approve != null ? e.approve : '暂无',
     e.oppose != null ? e.oppose : '暂无'];
@@ -1365,7 +1370,7 @@ function _gvReviewExportRow(e, idx) {
   } else {
     var s = e.stats, cf = e.counterfactual;
     row.push(s.partial
-      ? '第 ' + s.sinceDay + ' 天才开始记，只算那天起'
+      ? _gvDateTxt(s.sinceDay) + '才开始记，只算那天起'
       : '改线后一直记着');
     row.push(s.blocked.total, s.confirmed.total, s.passedDaily.total,
       cf ? cf.wouldHaveBlockedUnderOld : '暂无',
@@ -1386,20 +1391,19 @@ function _gvReviewExportTextLines(review) {
     return lines;
   }
   history.forEach(function (e, idx) {
-    lines.push('第 ' + (idx + 1) + ' 次：第 ' + e.day +
-      ' 天董事会把大事金额线从 ' + _gvMoney(e.oldLineYuan) +
+    lines.push('第 ' + (idx + 1) + ' 次：' + _gvDateTxt(e.day) + '董事会把大事金额线从 ' + _gvMoney(e.oldLineYuan) +
       ' 调到 ' + _gvMoney(e.newLineYuan) +
       (e.approve != null && e.oppose != null
         ? '（赞成 ' + e.approve + '、反对 ' + e.oppose + '）'
         : '（票数暂无）') +
-      (e.untilDay != null ? '，记到第 ' + e.untilDay + ' 天' : '，是眼下这条线') + '。');
+      (e.untilDay != null ? '，记到' + _gvDateTxt(e.untilDay) : '，是眼下这条线') + '。');
     if (!e.recorded || !e.stats) {
       lines.push('改线后有几件大事拦到你面前、你亲手放行了几件，当时没记下，暂无。');
       return;
     }
     var s = e.stats, cf = e.counterfactual;
     var line = (s.partial
-        ? '这笔账第 ' + s.sinceDay + ' 天才开始记，只算那天起的：' : '改线后') +
+        ? '这笔账' + _gvDateTxt(s.sinceDay) + '才开始记，只算那天起的：' : '改线后') +
       '拦到你面前 ' + s.blocked.total + ' 件' +
       (s.blocked.total ? '（' + _gvReviewKindText(s.blocked) + '）' : '') +
       '，你亲手确认放行 ' + s.confirmed.total + ' 件' +
@@ -1666,7 +1670,7 @@ function gvRunSupervisoryCheck() {
   if (!s) return { ok: false, reason: '先立监事会，才有人翻账。' };
   var day = _gvToday();
   if (s.lastCheckDay != null && day < s.nextCheckDay) {
-    return { ok: false, reason: '上次查账刚过没多久，下次定期查账在第 ' + s.nextCheckDay + ' 天（还剩 ' + (s.nextCheckDay - day) + ' 天）。' };
+    return { ok: false, reason: '上次查账刚过没多久，下次定期查账在' + _gvDateTxt(s.nextCheckDay) + '（还剩 ' + (s.nextCheckDay - day) + ' 天）。' };
   }
   var cost = GV_PARAMS.supCheckCost;
   var cash = _gvCash();
@@ -2024,7 +2028,7 @@ function _gvReviewPastHTML(review) {
     .filter(function (e) { return e && !e.current; }).reverse();
   if (!past.length) return '';
   var row = function (e) {
-    var h = '<div class="kvR"><span>第 ' + e.day + ' 天：金额线 ' +
+    var h = '<div class="kvR"><span>' + _gvDateTxt(e.day) + '：金额线 ' +
       _gvMoney(e.oldLineYuan) + ' → ' + _gvMoney(e.newLineYuan) +
       (e.approve != null && e.oppose != null
         ? '（赞成 ' + e.approve + '、反对 ' + e.oppose + '）' : '（票数暂无）');
@@ -2033,7 +2037,7 @@ function _gvReviewPastHTML(review) {
     }
     var s = e.stats, cf = e.counterfactual;
     h += '。' + (s.partial
-        ? '这笔账第 ' + s.sinceDay + ' 天才开始记，只算那天起的：' : '改线后') +
+        ? '这笔账' + _gvDateTxt(s.sinceDay) + '才开始记，只算那天起的：' : '改线后') +
       '拦到你面前 ' + s.blocked.total + ' 件' +
       (s.blocked.total ? '（' + _gvReviewKindText(s.blocked) + '）' : '') +
       '，你亲手确认放行 ' + s.confirmed.total + ' 件' +
@@ -2122,7 +2126,7 @@ function governanceHTML() {
           '、员工持股平台 ' + (eq.platformPct == null ? '暂无' : eq.platformPct + '%') + '。'
         : '持股暂无记录。') +
       '每季度开一次会，开会花 ' + _gvMoney(GV_PARAMS.meetingCost) + '；' +
-      (b.meetingOverdue ? '这季度的会已经拖过了。' : '下次例会最迟第 ' + b.nextMeetingDay + ' 天。') + '</div>';
+      (b.meetingOverdue ? '这季度的会已经拖过了。' : '下次例会最迟' + _gvDateTxt(b.nextMeetingDay) + '。') + '</div>';
     h += b.seats.map(function (seat) {
       var right = seat.vacant ? '席位空着'
         : seat.type === 'independent'
@@ -2177,7 +2181,7 @@ function governanceHTML() {
           '" style="min-height:44px;width:150px">' +
           '<button class="actBtn" style="min-height:44px" data-gv-majorline="1">提议调整金额线</button></div>') +
       ov.majorLine.hist.map(function (r) {
-        return '<div class="kvR"><span>第 ' + r.day + ' 天表决：金额线 ' + _gvMoney(r.oldLineYuan) +
+        return '<div class="kvR"><span>' + _gvDateTxt(r.day) + '表决：金额线 ' + _gvMoney(r.oldLineYuan) +
           ' → ' + _gvMoney(r.newLineYuan) + '，' + (r.passed ? '通过，已生效' : '未通过，线没动') +
           '（赞成 ' + r.approve + '、反对 ' + r.oppose + '）</span></div>';
       }).join('') +
@@ -2208,7 +2212,7 @@ function governanceHTML() {
         '<div style="font-weight:900">「' + _gvEsc(p.title) + '」' +
         (p.status === 'approved' ? '通过' : '未通过') +
         ' <small style="color:var(--mut)">赞成 ' + p.approve + '、反对 ' + p.oppose +
-        (p.consumedDay ? ' · 已按此执行' : p.status === 'approved' ? ' · 第 ' + p.validUntilDay + ' 天前可执行' : '') +
+        (p.consumedDay ? ' · 已按此执行' : p.status === 'approved' ? ' · ' + _gvDateTxt(p.validUntilDay) + '前可执行' : '') +
         '</small></div>' +
         (p.votes || []).map(function (v) {
           return '<div class="kvR"><span>' + _gvEsc(GV_SEAT_LABEL[v.seatType] || v.seatType) + ' ' +
@@ -2237,7 +2241,7 @@ function governanceHTML() {
       '三位监事在岗，每月运营费 ' + _gvMoney(s.monthlyYuan) + '；每季度翻一次账，一次 ' +
       _gvMoney(GV_PARAMS.supCheckCost) + '。' +
       (s.lastCheckDay == null ? '还没查过账，随时可以请他们翻。'
-        : s.checkDue ? '到定期查账的日子了。' : '下次查账在第 ' + s.nextCheckDay + ' 天。') +
+        : s.checkDue ? '到定期查账的日子了。' : '下次查账在' + _gvDateTxt(s.nextCheckDay) + '。') +
       '门店日常查账仍归审计风控中心，两边各查各的。</div>' +
       '<div style="margin-top:8px"><button class="actBtn blue" style="min-height:44px" data-gv-check="1">' +
       '请监事会查账 ' + _gvMoney(GV_PARAMS.supCheckCost) + '</button></div>';
@@ -2260,7 +2264,7 @@ function governanceHTML() {
         '监事会翻过账了，眼下没有查出要整改的问题；到日子再请他们翻下一回。</div>';
     }
     h += s.reports.map(function (r) {
-      return '<div class="kvR"><span>第 ' + r.day + ' 天查账：' + _gvEsc(r.text) + '</span></div>';
+      return '<div class="kvR"><span>' + _gvDateTxt(r.day) + '查账：' + _gvEsc(r.text) + '</span></div>';
     }).join('');
   }
   if (ov.arrears > 0) {

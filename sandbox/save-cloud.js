@@ -165,6 +165,12 @@ function _cloudParseTime(v) {
   var t = Date.parse(v);
   return Number.isFinite(t) ? t : 0;
 }
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _cloudDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _cloudFmtTime(iso) {
   if (!iso) return '未知时间';
   try {
@@ -824,8 +830,8 @@ function twinCloudRollback(historyId, opts) {
  * 没有 confirm 的环境（单元测试）默认保留本地——最安全的一侧。 */
 function twinCloudAskConflict(local, cloud) {
   var msg = '云端存档比本地新，请选择以哪个版本为准：\n' +
-    '云端版本：' + _cloudFmtTime(cloud.savedAt) + '（第 ' + (cloud.savedDay === null || cloud.savedDay === undefined ? '?' : cloud.savedDay) + ' 天' + (cloud.stores !== null && cloud.stores !== undefined ? ' · ' + cloud.stores + ' 家店' : '') + (cloud.device ? ' · 来自' + cloud.device : '') + '）\n' +
-    '本地版本：' + _cloudFmtTime(local ? local.savedAt : '') + '（第 ' + (!local || local.savedDay === null || local.savedDay === undefined ? '?' : local.savedDay) + ' 天' + (local && local.stores !== null && local.stores !== undefined ? ' · ' + local.stores + ' 家店' : '') + '）\n' +
+    '云端版本：' + _cloudFmtTime(cloud.savedAt) + '（' + (cloud.savedDay === null || cloud.savedDay === undefined ? '日子暂无' : _cloudDateTxt(cloud.savedDay)) + (cloud.stores !== null && cloud.stores !== undefined ? ' · ' + cloud.stores + ' 家店' : '') + (cloud.device ? ' · 来自' + cloud.device : '') + '）\n' +
+    '本地版本：' + _cloudFmtTime(local ? local.savedAt : '') + '（' + (!local || local.savedDay === null || local.savedDay === undefined ? '日子暂无' : _cloudDateTxt(local.savedDay)) + (local && local.stores !== null && local.stores !== undefined ? ' · ' + local.stores + ' 家店' : '') + '）\n' +
     '确定 = 保留云端版本（本地当前存档会先自动备份）；取消 = 保留本地版本（云端不动）。';
   try {
     if (typeof window !== 'undefined' && window && typeof window.confirm === 'function') return window.confirm(msg) ? 'cloud' : 'local';
@@ -1135,7 +1141,7 @@ function twinCloudRenderSettings() {
       if (!r.list.length) { box2.innerHTML = '<div style="color:var(--mut);font-size:12px;margin-top:6px">还没有历史版本。</div>'; return; }
       var hh = '<div style="font-size:12px;margin-top:6px">';
       r.list.forEach(function (x) {
-        hh += '<div style="margin:4px 0">' + _cloudFmtTime(x.savedAt || x.archivedAt) + ' · 第 ' + (x.savedDay === null || x.savedDay === undefined ? '?' : x.savedDay) + ' 天' + (x.stores !== null && x.stores !== undefined ? ' · ' + x.stores + ' 家店' : '') + (x.device ? ' · 来自' + x.device : '') + ' <button class="actBtn" data-hist="' + x.id + '">回到这个版本</button></div>';
+        hh += '<div style="margin:4px 0">' + _cloudFmtTime(x.savedAt || x.archivedAt) + ' · ' + (x.savedDay === null || x.savedDay === undefined ? '日子暂无' : _cloudDateTxt(x.savedDay)) + (x.stores !== null && x.stores !== undefined ? ' · ' + x.stores + ' 家店' : '') + (x.device ? ' · 来自' + x.device : '') + ' <button class="actBtn" data-hist="' + x.id + '">回到这个版本</button></div>';
       });
       hh += '</div>';
       box2.innerHTML = hh;

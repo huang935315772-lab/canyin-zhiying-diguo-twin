@@ -164,6 +164,12 @@ var SCF_PARAMS = {
   logCap: 60
 };
 
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _scfDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _scfState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
@@ -848,14 +854,13 @@ function scfIssueNote(supplierId, amountYuan, termDays, opts) {
   if (_scfNum(sup.rel) != null) sup.rel = Math.min(100, sup.rel + SCF_PARAMS.noteRelBoost);
   s.lastDay = day;
   _scfLog(s, day, '向' + note.supName + '开了一张 ' + _scfMoney(amount) + ' 的承兑票据，' + term +
-    ' 天后到期（第 ' + note.dueDay + ' 天）从账上兑付；这笔货款先延期，' + note.supName + '那边的关系也热络了些。', 0);
+    ' 天后到期（' + _scfDateTxt(note.dueDay) + '）从账上兑付；这笔货款先延期，' + note.supName + '那边的关系也热络了些。', 0);
   _scfBump();
   if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('acceptance', amount, '向' + note.supName + '开承兑票据', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, note: note, amountYuan: amount, exposureYuan: amount,
     discountPreviewYuan: _scfDiscountPreview(amount, term),
-    text: '票开出去了：' + note.supName + ' ' + _scfMoney(amount) + '，第 ' + note.dueDay +
-      ' 天到期兑付。供应商要是等不及，可以自己拿票去贴现提前拿钱（大约到手 ' +
+    text: '票开出去了：' + note.supName + ' ' + _scfMoney(amount) + '，' + _scfDateTxt(note.dueDay) + '到期兑付。供应商要是等不及，可以自己拿票去贴现提前拿钱（大约到手 ' +
       _scfMoney(_scfDiscountPreview(amount, term)) + '），那是它和银行的事，不动公司的钱。' };
 }
 /* 到期 / 逾期处理（日界里逐日调）：够整笔就整笔了结，
@@ -960,15 +965,14 @@ function scfSignGuarantee(storeId, amountYuan, opts) {
   s.guarantees.push(g);
   s.lastDay = day;
   var feeQ = Math.round(amount * SCF_PARAMS.guaranteeFeeRate / 4);
-  _scfLog(s, day, '替' + g.storeName + '担保了一笔 ' + _scfMoney(amount) + ' 的贷款，担保期到第 ' + g.endDay +
-    ' 天。担保费年化 1.5%，每季收 ' + _scfMoney(feeQ) + '；它要是还不上，公司要整笔代偿再向它追偿。', 0);
+  _scfLog(s, day, '替' + g.storeName + '担保了一笔 ' + _scfMoney(amount) + ' 的贷款，担保期到' + _scfDateTxt(g.endDay) + '。担保费年化 1.5%，每季收 ' + _scfMoney(feeQ) + '；它要是还不上，公司要整笔代偿再向它追偿。', 0);
   _scfBump();
   if (typeof governanceMajorGateCommit === 'function') governanceMajorGateCommit(opts);
   try { if (typeof GAME !== 'undefined' && GAME.mut && GAME.mut.founder && typeof GAME.mut.founder.recordMajorConfirm === 'function') GAME.mut.founder.recordMajorConfirm('guarantee', amount, '替' + g.storeName + '担保贷款', { alreadyCounted: true }); } catch (e) {}
   return { ok: true, guarantee: g, amountYuan: amount, exposureYuan: amount,
     feePerQuarterYuan: feeQ,
     text: '担保签了：' + g.storeName + ' ' + _scfMoney(amount) + '，每季担保费 ' + _scfMoney(feeQ) +
-      ' 进账，担保到第 ' + g.endDay + ' 天。' };
+      ' 进账，担保到' + _scfDateTxt(g.endDay) + '。' };
 }
 /* 每季核违约：欠款压到担保额三成以上认定撑不住；
  * 其余按签约时定的风险与固定签号比对，结果不随手气变。 */
@@ -1135,7 +1139,7 @@ function _scfTrustPayDividend(s, total, day, auto, recDay, matched) {
   t.totalPaidOut += paid;
   s.lastDay = Math.max(s.lastDay, day);
   var head = auto
-    ? '公司第 ' + recDay + ' 天分红 ' + _scfMoney(total) + '，信托那份自动跟随：按 ' + t.sharePct + '% 份额拿到 '
+    ? '公司' + _scfDateTxt(recDay) + '分红 ' + _scfMoney(total) + '，信托那份自动跟随：按 ' + t.sharePct + '% 份额拿到 '
     : '公司这次分红 ' + _scfMoney(total) + '，信托按 ' + t.sharePct + '% 份额拿到 ';
   _scfLog(s, day, head + _scfMoney(trustShare) + ' 进池' +
     (unitsTotal > 0
@@ -1223,7 +1227,7 @@ function _scfContingentConfirm(blocked, kind, amount, termDays) {
     preview = { kind: kind, amountYuan: amount, exposureYuan: amount,
       termDays: term, dueDay: day + term,
       text: '拍板前先看清这笔：票面 ' + _scfMoney(amount) + '，敞口 ' + _scfMoney(amount) +
-        '，' + term + ' 天后到期（第 ' + (day + term) + ' 天）要整笔兑付。' +
+        '，' + term + ' 天后到期（' + _scfDateTxt((day + term)) + '）要整笔兑付。' +
         '这是一笔或有承诺：眼下不付钱，将来可能真要从账上出钱。' };
   } else {
     var feeQ = Math.round(amount * SCF_PARAMS.guaranteeFeeRate / 4);
@@ -1231,7 +1235,7 @@ function _scfContingentConfirm(blocked, kind, amount, termDays) {
     preview = { kind: kind, amountYuan: amount, exposureYuan: amount,
       feePerQuarterYuan: feeQ, endDay: endDay,
       text: '拍板前先看清这笔：担保额 ' + _scfMoney(amount) + '，敞口 ' + _scfMoney(amount) +
-        '，每季担保费 ' + _scfMoney(feeQ) + ' 进账，担保到第 ' + endDay + ' 天；' +
+        '，每季担保费 ' + _scfMoney(feeQ) + ' 进账，担保到' + _scfDateTxt(endDay) + '；' +
         '它要是还不上，公司要整笔代偿。' +
         '这是一笔或有承诺：眼下不付钱，将来可能真要从账上出钱。' };
   }
@@ -1366,7 +1370,7 @@ function scfAmountPreview(kind, rawAmount, termDays) {
     out.withinCap = out.capYuan == null ? null :
       out.notesOutstandingYuan + amount <= out.capYuan;
     out.text = '这张票面额 ' + _scfMoney(amount) + '，到期要整笔兑付 ' + _scfMoney(amount) +
-      '：开 90 天到第 ' + out.dueDay90 + ' 天到期，开 180 天到第 ' + out.dueDay180 + ' 天到期。' +
+      '：开 90 天到' + _scfDateTxt(out.dueDay90) + '到期，开 180 天到' + _scfDateTxt(out.dueDay180) + '到期。' +
       _scfMajorPreviewText(info, amount) +
       (out.withinCap === false
         ? '眼下未到期的票加上这张有 ' + _scfMoney(out.notesOutstandingYuan + amount) +
@@ -1382,7 +1386,7 @@ function scfAmountPreview(kind, rawAmount, termDays) {
       out.guaranteesActiveYuan + amount <= out.capYuan;
     out.text = '这笔担保 ' + _scfMoney(amount) + '，它要是还不上，公司要整笔代偿 ' +
       _scfMoney(amount) + '。担保费每季 ' + _scfMoney(out.feePerQuarterYuan) +
-      ' 进账，担保到第 ' + out.endDay + ' 天。' +
+      ' 进账，担保到' + _scfDateTxt(out.endDay) + '。' +
       _scfMajorPreviewText(info, amount) +
       (out.withinCap === false
         ? '眼下在保担保加上这笔有 ' + _scfMoney(out.guaranteesActiveYuan + amount) +
@@ -1561,7 +1565,7 @@ function scfTrustDividend(totalDividendYuan, opts) {
     matchedDividendDay: matched ? matched.day : null,
     text: '信托分红到账 ' + _scfMoney(res.trustShareYuan) + ' 进池，已分到员工手里 ' + _scfMoney(res.paidOutYuan) +
       '，池里还留着 ' + _scfMoney(res.poolYuan) + '。' +
-      (matched ? '这笔已与公司第 ' + matched.day + ' 天的分红记录对上，不会再自动发一遍。' : '') };
+      (matched ? '这笔已与公司' + _scfDateTxt(matched.day) + '的分红记录对上，不会再自动发一遍。' : '') };
 }
 /* 自动跟随（日界里调）：分红账里水位之后、日子已到的新分红，
  * 按记录先后一笔笔真扣真分，处理完一笔水位推一格，同一笔绝不
@@ -1587,7 +1591,7 @@ function _scfTrustAutoDividends(s, day) {
     var trustShare = Math.round(r.totalYuan * t.sharePct / 100);
     if (trustShare <= 0) {
       t.lastDividendSeq = r.seq;
-      _scfLog(s, day, '公司第 ' + r.day + ' 天分红 ' + _scfMoney(r.totalYuan) +
+      _scfLog(s, day, '公司' + _scfDateTxt(r.day) + '分红 ' + _scfMoney(r.totalYuan) +
         '，信托份额太小，分到信托头上凑不满一元，这笔就不发了。', 0);
       changed = true;
       continue;
@@ -1596,7 +1600,7 @@ function _scfTrustAutoDividends(s, day) {
     if (!res.ok) {
       if (t.divPendingLogSeq !== r.seq) {
         t.divPendingLogSeq = r.seq;
-        _scfLog(s, day, '公司第 ' + r.day + ' 天分红 ' + _scfMoney(r.totalYuan) + '，信托那份要 ' +
+        _scfLog(s, day, '公司' + _scfDateTxt(r.day) + '分红 ' + _scfMoney(r.totalYuan) + '，信托那份要 ' +
           _scfMoney(trustShare) + '，可账上现金不够，先记着。现金宽裕了自动补发进池，不会漏也不会重复。', 0);
         _scfFeed('信托分红待补发', '公司分红信托那份 ' + _scfMoney(trustShare) + ' 现金不够先记着，宽裕了自动补发。');
         changed = true;
@@ -1822,7 +1826,7 @@ function scfinanceHTML() {
   if (ov.notes.length) {
     h += '<ul>';
     ov.notes.slice(-8).reverse().forEach(function (n) {
-      h += '<li>' + _scfEsc(n.supName) + ' ' + _scfMoney(n.amountYuan) + '，第 ' + n.dueDay + ' 天到期，' +
+      h += '<li>' + _scfEsc(n.supName) + ' ' + _scfMoney(n.amountYuan) + '，' + _scfDateTxt(n.dueDay) + '到期，' +
         _scfEsc(n.status) +
         (n.status === '逾期' ? '，未付罚息 ' + _scfMoney(n.penaltyOwedYuan) : '') +
         (n.status !== '已兑付' ? '；供应商若拿去贴现，大约到手 ' + _scfMoney(n.discountPreviewYuan) : '') + '</li>';
@@ -1855,7 +1859,7 @@ function scfinanceHTML() {
   if (ov.guarantees.length) {
     h += '<ul>';
     ov.guarantees.slice(-8).reverse().forEach(function (g) {
-      h += '<li>' + _scfEsc(g.storeName) + ' 担保 ' + _scfMoney(g.amountYuan) + '，到第 ' + g.endDay + ' 天，' +
+      h += '<li>' + _scfEsc(g.storeName) + ' 担保 ' + _scfMoney(g.amountYuan) + '，到' + _scfDateTxt(g.endDay) + '，' +
         _scfEsc(g.status) + '，已收担保费 ' + _scfMoney(g.feePaidYuan) +
         (g.recoveryLeftYuan > 0 ? '，追偿还剩 ' + _scfMoney(g.recoveryLeftYuan) : '') + '</li>';
     });
@@ -1924,7 +1928,7 @@ function scfinanceHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (e) {
-      h += '<li>第 ' + _scfEsc(e.day) + ' 天：' + _scfEsc(e.text) + '</li>';
+      h += '<li>' + _scfDateTxt(e.day) + '：' + _scfEsc(e.text) + '</li>';
     });
     h += '</ul>';
   }

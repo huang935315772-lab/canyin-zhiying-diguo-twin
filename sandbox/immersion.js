@@ -143,6 +143,12 @@ var IMM_LINES = {
 };
 
 /* ---------- 小工具（全部内部，无副作用承诺外的写操作） ---------- */
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _immDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _immClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function _immHash(s) { s = String(s == null ? '' : s); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function _immRng(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -1933,7 +1939,7 @@ function immMeetingClose(meetingId, withMinutes) {
       _immAddTask({ name: '周例会纪要：' + ag.title, dept: ag.dept || '运营管理中心', owner: ag.speakerName || '', due: day + 3, pr: 0 });
     }
     try {
-      var rec = { name: '周例会 · 第 ' + (weekNo + 1) + ' 周', when: (typeof fmtDate === 'function' ? fmtDate(day) : '第 ' + day + ' 天'), depts: decided.map(function (a) { return a.dept; }).filter(Boolean).join(' + ') || '总部', host: '董事长', st: '已归档', res: decided.length };
+      var rec = { name: '周例会 · 第 ' + (weekNo + 1) + ' 周', when: _immDateTxt(day), depts: decided.map(function (a) { return a.dept; }).filter(Boolean).join(' + ') || '总部', host: '董事长', st: '已归档', res: decided.length };
       if (typeof GAME !== 'undefined' && GAME.state && GAME.state.cross && Array.isArray(GAME.state.cross.meet)) GAME.state.cross.meet.unshift(rec);
       else if (typeof XMEET !== 'undefined' && Array.isArray(XMEET)) XMEET.unshift(rec);
     } catch (e) {}

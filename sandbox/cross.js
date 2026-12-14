@@ -147,7 +147,7 @@ function taskUrgeWait(t) {
 function taskUrgeGain(t) { return Math.max(4, Math.round(12 * taskUrgeEff(t) / 85)); }
 function taskUrgeReply(t) {
   const who = t.owner || '负责人';
-  const dateTxt = day => (typeof fmtDate === 'function') ? fmtDate(day) : ('第 ' + day + ' 天');
+  const dateTxt = day => (typeof fmtDate === 'function') ? fmtDate(day) : (_qaDateTxt(day));
   if (t.pr >= 100) return who + '回话：「这件交完了，您过目。」';
   if (t.due < gDay) {
     const promise = gDay + Math.max(1, Math.ceil((100 - t.pr) / 25));
@@ -843,10 +843,11 @@ var QA_CATEGORIES = [
 ];
 function _qaDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
 function _qaMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
-/* 上屏日子写年月日，同全游戏口径；日期函数不在场才退回天数。 */
+/* 上屏日子写年月日，同全游戏口径；日期函数不在场时按开局日子现算。 */
 function _qaDateTxt(day) {
   try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
-  return '第 ' + day + ' 天';
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _qaEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function _qaStores() {
@@ -2601,7 +2602,7 @@ function org248HTML() {
       '</select><button class="actBtn" data-o248-act="ssc-setup">设立共享服务中心</button>' +
       '<span style="font-size:11.5px;color:var(--mut);font-weight:700">搭台子先花 ' + _o248Money(ssc.baseSetup) + '，再加各部门交接费</span></div>';
   } else {
-    html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">' + ssc.depts.map(id => { const d = _o248Dept(id); return d ? d.name : id; }).join('、') + '的后台活集中在中心办（' + ssc.tierName + '）。每月运营 ' + _o248Money(ssc.monthlyOps) + '，日常开支每月约省 ' + _o248Money(ssc.monthlySaved) + '，净' + (ssc.monthlyNet >= 0 ? '省 ' + _o248Money(ssc.monthlyNet) : '亏 ' + _o248Money(-ssc.monthlyNet)) + '。已月结 ' + ssc.periods + ' 次，下次月结在第 ' + ssc.nextSettleDay + ' 天。各部门对服务的满意度平均 ' + ssc.overallSat + ' 分' + (ssc.totalErrorCost ? '，至今差错补救共花 ' + _o248Money(ssc.totalErrorCost) : '，至今没出过差错') + '。</div>' +
+    html += '<div style="font-size:12.5px;color:var(--mut);font-weight:700;margin-bottom:8px">' + ssc.depts.map(id => { const d = _o248Dept(id); return d ? d.name : id; }).join('、') + '的后台活集中在中心办（' + ssc.tierName + '）。每月运营 ' + _o248Money(ssc.monthlyOps) + '，日常开支每月约省 ' + _o248Money(ssc.monthlySaved) + '，净' + (ssc.monthlyNet >= 0 ? '省 ' + _o248Money(ssc.monthlyNet) : '亏 ' + _o248Money(-ssc.monthlyNet)) + '。已月结 ' + ssc.periods + ' 次，下次月结在' + _qaDateTxt(ssc.nextSettleDay) + '。各部门对服务的满意度平均 ' + ssc.overallSat + ' 分' + (ssc.totalErrorCost ? '，至今差错补救共花 ' + _o248Money(ssc.totalErrorCost) : '，至今没出过差错') + '。</div>' +
       ssc.eligible.map(e => '<div class="kvR"><span><b>' + _o248Esc(e.name) + '</b> <span style="color:var(--mut);font-size:11.5px">' +
         (e.included ? '已纳入 · 满意度 ' + e.satisfaction + ' 分' : '未纳入 · 纳入交接 ' + _o248Money(e.setupCost)) + '</span></span>' +
         (e.included
@@ -2626,7 +2627,7 @@ function org248HTML() {
       '<span style="margin-left:auto;font-size:12px;color:var(--mut);font-weight:800">负责人 ' + _o248Esc(d.leaderName || '未定') + '</span></div>' +
       '<div class="rc">试点账记了 ' + d.ledger.days + ' 天：营收 ' + _o248Money(d.ledger.revenue) + '，门店利润 ' + _o248Money(d.ledger.profit) + '，内部结算扣 ' + _o248Money(d.ledger.charge) + '（营收的 ' + Math.round(d.settleRate * 1000) / 10 + '%），净' + (d.ledger.net >= 0 ? '赚 ' + _o248Money(d.ledger.net) : '亏 ' + _o248Money(-d.ledger.net)) + '。眼下每天营收约 ' + _o248Money(d.daily.dailyRev) + '、净赚约 ' + _o248Money(d.daily.dailyNet) + '。' +
       (d.status === '试点中' ? '试点还剩 ' + d.daysLeft + ' 天，每月运营费 ' + _o248Money(ORG248_PARAMS.divMonthlyFee) + '。' : '') +
-      (d.eval ? '<br>评估（第 ' + d.eval.day + ' 天）：' + _o248Esc(d.eval.text) : '') +
+      (d.eval ? '<br>评估（' + _qaDateTxt(d.eval.day) + '）：' + _o248Esc(d.eval.text) : '') +
       (d.status !== '已叫停'
         ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
           (d.status === '试点中' ? '<button class="actBtn" data-o248-act="div-eval" data-o248-id="' + d.id + '">出试点评估</button>' : '') +
@@ -2669,7 +2670,7 @@ function org248HTML() {
     health.dims.map(d => '<div class="kvR"><span><b>' + _o248Esc(d.name) + '</b> <span style="color:var(--mut);font-size:11.5px">' + _o248Esc(d.detail) + (d.bonus ? '（整改已回升 ' + d.bonus + ' 分）' : '') + '</span></span>' +
       (d.score == null ? '<span class="pill mid">暂无</span>' : '<span class="pill' + (d.score < 55 ? ' warn' : d.score < 72 ? ' mid' : '') + '">' + d.score + ' 分</span>') + '</div>').join('');
   if (health.report) {
-    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">最近一次诊断在第 ' + health.report.day + ' 天，当时 ' + health.report.score + ' 分。</div>' +
+    html += '<div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:8px">最近一次诊断在' + _qaDateTxt(health.report.day) + '，当时 ' + health.report.score + ' 分。</div>' +
       health.report.issues.map(x => '<div class="kvR"><span><b>' + _o248Esc(x.title) + '</b> <span style="color:var(--mut);font-size:11.5px">' + _o248Esc(x.detail) + ' · 整改约回升 ' + x.gain + ' 分</span></span>' +
         (x.status === '待整改' ? '<button class="actBtn" data-o248-act="health-fix" data-o248-id="' + _o248Esc(x.id) + '">开始整改 · ' + _o248Money(x.fixCost) + ' / ' + x.fixDays + ' 天</button>'
           : x.status === '整改中' ? '<span style="color:#F5C86B;font-size:12px;font-weight:800">整改中 · 还剩 ' + Math.max(0, (x.dueDay || _o248Day()) - _o248Day()) + ' 天</span>'

@@ -208,6 +208,11 @@ var CITY_META = {
   '杭州': { tag: '新一线城市 · 华东中心', sourceShort: '2024年数据 · 杭州市统计局《2024年杭州市国民经济和社会发展统计公报》' },
 };
 /* 城市名归一：短名/全名都认；查不到的城市返回 null（不猜，调用方回退广州） */
+/* 短日子写月/日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _cityDateShortTxt(day) {
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return (dt.getMonth() + 1) + '/' + dt.getDate();
+}
 function _cityKey(city) {
   if (city == null) return null;
   var n = String(city);
@@ -745,7 +750,7 @@ function cityShareTrend(days, city) {
   var hist = cityHistLoad().filter(function (r) { return (r.cityName || '广州') === k; });
   var n = days || 7;
   var rows = hist.slice(-n).map(function (r) {
-    return { day: r.day, date: (typeof fmtDateShort === 'function') ? fmtDateShort(r.day) : ('第' + r.day + '天'), share: r.city > 0 ? r.ourRev / r.city : 0, ourRev: r.ourRev, city: r.city };
+    return { day: r.day, date: (typeof fmtDateShort === 'function') ? fmtDateShort(r.day) : _cityDateShortTxt(r.day), share: r.city > 0 ? r.ourRev / r.city : 0, ourRev: r.ourRev, city: r.city };
   });
   var avg = rows.length ? rows.reduce(function (a, r) { return a + r.share; }, 0) / rows.length : 0;
   return { rows: rows, avg: avg, recorded: hist.length };

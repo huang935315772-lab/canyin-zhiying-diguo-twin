@@ -65,6 +65,12 @@ var PACE_LOG_KINDS = [
   { id: 'other', label: '其他' }
 ];
 var _paceLogFilter = 'all';
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _paceDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _paceLogKindDef(id) {
   for (var i = 0; i < PACE_LOG_KINDS.length; i++) if (PACE_LOG_KINDS[i].id === id) return PACE_LOG_KINDS[i];
   return null;
@@ -505,7 +511,7 @@ function _paceDoRestock() {
     notes.push('向' + (o.supName || sup.name) + '订了 ' + o.qty + (row.unit || '') + row.name +
       '，货款 ' + _paceMoney(o.amount) +
       (o.termsDays > 0 ? '，' + o.termsDays + ' 天账期，到期从账上付' : '，现款已付') +
-      '，第 ' + o.arriveDay + ' 天到货进库房。');
+      '，' + _paceDateTxt(o.arriveDay) + '到货进库房。');
   }
   return { text: notes.join(''), cost: spent };
 }
@@ -553,7 +559,7 @@ function _paceDoPromo(p, day) {
   if (_paceStormOn()) return { text: '眼下风波正盛，促销先不排，免得客人看着别扭，等平息了再办。', cost: 0 };
   var last = p && p.delegate ? p.delegate.lastPromoDay : null;
   if (last != null && day - last < PACE_PROMO_EVERY_DAYS) {
-    return { text: '促销上一场是第 ' + last + ' 天排的，还没到排下一场的时候（约每 ' +
+    return { text: '促销上一场是' + _paceDateTxt(last) + '排的，还没到排下一场的时候（约每 ' +
       PACE_PROMO_EVERY_DAYS + ' 天一场）。', cost: 0 };
   }
   /* 先省着办、预算封顶内挑一场：七天的不行就三天，现金不够也不硬排。 */
@@ -575,7 +581,7 @@ function _paceDoPromo(p, day) {
       return { text: '促销这回没排成：' + ((r && r.reason) ? r.reason : '品牌那边没接') + '，经理没敢硬排。', cost: 0 };
     }
     if (p && p.delegate) p.delegate.lastPromoDay = day;
-    return { text: '排上了「' + r.promo.name + '」：第 ' + r.promo.startDay + ' 天开始办 ' +
+    return { text: '排上了「' + r.promo.name + '」：' + _paceDateTxt(r.promo.startDay) + '开始办 ' +
       r.promo.days + ' 天，预算 ' + _paceMoney(r.cost) + ' 已付清。', cost: r.cost || 0 };
   }
   if (overCap && !firstReason) {
@@ -707,7 +713,7 @@ function paceHTML() {
     } else {
       h += '<ul>';
       shown.slice(-10).reverse().forEach(function (e) {
-        h += '<li>第 ' + _paceEsc(e.day) + ' 天：' + _paceEsc(e.text) +
+        h += '<li>' + _paceDateTxt(e.day) + '：' + _paceEsc(e.text) +
           (e.cost ? '（花了 ' + _paceMoney(e.cost) + '）' : '') + '</li>';
       });
       h += '</ul>';

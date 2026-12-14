@@ -54,6 +54,12 @@ var REGION_SYNERGY_PER_STORE = 12000; // 协同开启后每家店每月省下的
 var REGION_SYNERGY_CAP = 96000;      // 单个城市群每月协同封顶
 var REGION_LOG_CAP = 60;
 
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _regionDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _regionState() {
   try { return (typeof GAME !== 'undefined' && GAME && GAME.state) ? GAME.state : null; } catch (e) { return null; }
 }
@@ -507,8 +513,8 @@ function regionHTML() {
       h += '<p>' + _regionEsc(c.setupFeeNote) + '</p>';
     }
     if (c.hq) {
-      h += '<p>区域总部开着（第 ' + _regionEsc(c.hq.sinceDay) + ' 天设立），运营费每月 ' +
-        _regionMoney(c.hq.monthlyFee) + '，下一期第 ' + _regionEsc(c.hq.nextBillDay) + ' 天结算。' +
+      h += '<p>区域总部开着（' + _regionDateTxt(c.hq.sinceDay) + '设立），运营费每月 ' +
+        _regionMoney(c.hq.monthlyFee) + '，下一期' + _regionDateTxt(c.hq.nextBillDay) + '结算。' +
         '到现在付过运营费 ' + _regionMoney(c.hq.feesPaid) +
         (c.hq.savingsGot ? '，协同一共省下 ' + _regionMoney(c.hq.savingsGot) : '') + '。</p>';
       if (c.hq.arrears > 0) {
@@ -562,7 +568,7 @@ function regionHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (e) {
-      h += '<li>第 ' + _regionEsc(e.day) + ' 天：' + _regionEsc(e.text) + '</li>';
+      h += '<li>' + _regionDateTxt(e.day) + '：' + _regionEsc(e.text) + '</li>';
     });
     h += '</ul>';
     if (ov.log.length > 10) h += '<p>更早的还有 ' + (ov.log.length - 10) + ' 条，先收着。</p>';

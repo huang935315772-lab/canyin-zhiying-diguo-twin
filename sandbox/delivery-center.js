@@ -145,7 +145,7 @@ function delivMarkReconciled(providerId) {
   if (!st._reconciled) st._reconciled = {};
   var day = 0;
   try { day = (typeof delivNow === 'function') ? delivNow().day : 0; } catch (e) {}
-  var rec = { providerId: providerId, amount: bill.payable, orders: bill.orders, day: day, at: (typeof gameTimeStr === 'function') ? gameTimeStr() : ('第' + day + '天') };
+  var rec = { providerId: providerId, amount: bill.payable, orders: bill.orders, day: day, at: (typeof gameTimeStr === 'function') ? gameTimeStr() : _dlvDateTxt(day) };
   st._reconciled[providerId] = rec;
   return rec;
 }
@@ -312,6 +312,12 @@ function delivDeskQueue() {
     return (y.order.amount || 0) - (x.order.amount || 0);
   });
   return out;
+}
+/* 上屏日子写年月日；日期函数不在场时按开局日子现算，不裸报天数。 */
+function _dlvDateTxt(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
 function _dlvMarkUrged(o, kind) {
   o._urgeAtAbs = dlvNowAbs();
@@ -823,7 +829,7 @@ function dlvModFees(body, el, B, d) {
   var days = Object.keys(byDay).map(Number).sort(function (x, y) { return y - x; }).slice(0, 7);
   var drows = days.map(function (day) {
     var s = delivLedgerSum(byDay[day]);
-    return '<tr><td>第 ' + day + ' 天</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + s.providerFee + '</td><td class="r">¥' + s.subsidy + '</td><td class="r">¥' + s.compensation + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
+    return '<tr><td>' + _dlvDateTxt(day) + '</td><td class="r">' + s.count + ' 单</td><td class="r">¥' + s.amount + '</td><td class="r">¥' + s.fee + '</td><td class="r">¥' + s.providerFee + '</td><td class="r">¥' + s.subsidy + '</td><td class="r">¥' + s.compensation + '</td><td class="r">' + (s.profit >= 0 ? '+' : '') + '¥' + s.profit + '</td></tr>';
   }).join('');
   var byStore = {};
   ((st && st.ledger) || []).forEach(function (l) { (byStore[l.storeId] = byStore[l.storeId] || []).push(l); });

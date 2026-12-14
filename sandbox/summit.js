@@ -873,7 +873,7 @@ function summitBrandAudit() {
   var last = s0 && Array.isArray(s0.brandAudits) && s0.brandAudits.length
     ? s0.brandAudits[s0.brandAudits.length - 1] : null;
   if (last && _smDay() - last.day < SUMMIT_PARAMS.brandAuditCooldownDays) {
-    return { ok: false, reason: '上次梳理在第 ' + last.day + ' 天，才过去 ' +
+    return { ok: false, reason: '上次梳理在' + _smDateText(last.day) + '，才过去 ' +
       (_smDay() - last.day) + ' 天。先把台账上的事项办一办，隔 ' +
       SUMMIT_PARAMS.brandAuditCooldownDays + ' 天再梳理下一场。' };
   }
@@ -1383,8 +1383,7 @@ function _smTrackReminder(item, day, nextDueDay, checkpointCount) {
   var overdueDays = Math.max(0, -daysUntil);
   var state = daysUntil > 0 ? '快到了' : overdueDays > 0 ? '逾期了' : '到日子了';
   var text = daysUntil > 0
-    ? '「' + item.title + '」再过 ' + daysUntil + ' 天到季度追踪的日子了（第 ' +
-      nextDueDay + ' 天），' + _smOwnerText(item.owner) +
+    ? '「' + item.title + '」再过 ' + daysUntil + ' 天到季度追踪的日子了（' + _smDateText(nextDueDay) + '），' + _smOwnerText(item.owner) +
       '，到日子把这一季的账摆出来对一对。'
     : overdueDays > 0
       ? '「' + item.title + '」到季度追踪的日子了，已经逾期 ' + overdueDays + ' 天，' +
@@ -1582,8 +1581,7 @@ function summitRunQuarterCheck(itemId) {
   }
   var prog = summitTrackProgress(itemId);
   if (!prog.quarterDue) {
-    return { ok: false, reason: '这一季的追踪节点在第 ' + prog.nextDueDay +
-      ' 天，还差 ' + (prog.nextDueDay - _smDay()) + ' 天，到了日子再对账。' };
+    return { ok: false, reason: '这一季的追踪节点在' + _smDateText(prog.nextDueDay) + '，还差 ' + (prog.nextDueDay - _smDay()) + ' 天，到了日子再对账。' };
   }
   if (prog.done == null) {
     return { ok: false, reason: '这一条的实际账目暂无，先不下判定，等账齐了再追踪这一季。' };
@@ -2059,7 +2057,7 @@ function _smTrackingHTML(ov) {
           _smEsc(p.preview.text) + '</p></details>';
       } else {
         h += '<li>' + _smEsc(p.text) +
-          '下一季追踪在第 ' + p.nextDueDay + ' 天' +
+          '下一季追踪在' + _smDateText(p.nextDueDay) +
           (p.overdueDays > 0 ? '，已经逾期 ' + p.overdueDays + ' 天。'
             : p.quarterDue ? '，今天到日子了。'
             : '，还差 ' + p.daysUntilQuarter + ' 天。');
@@ -2144,7 +2142,7 @@ function _smTrackingHTML(ov) {
   if (tr.disposals.length) {
     h += '<ul>';
     tr.disposals.slice(-3).reverse().forEach(function (d) {
-      h += '<li>第 ' + d.day + ' 天处置「' + _smEsc(d.title) + '」：' +
+      h += '<li>' + _smDateText(d.day) + '处置「' + _smEsc(d.title) + '」：' +
         _smEsc(d.kind) + (d.amountYuan ? ' ' + _smMoney(d.amountYuan) : '') +
         (d.note ? '，' + _smEsc(d.note) : '') + '。</li>';
     });
@@ -2218,7 +2216,7 @@ function summitHTML() {
     if (ov.plan.revisions.length) {
       h += '<ul>';
       ov.plan.revisions.slice(-3).reverse().forEach(function (r) {
-        h += '<li>第 ' + _smEsc(r.day) + ' 天滚动修编' +
+        h += '<li>' + _smDateText(r.day) + '滚动修编' +
           (r.reason ? '，缘由：' + _smEsc(r.reason) : '') +
           '，花了 ' + _smMoney(r.costYuan) + '。</li>';
       });
@@ -2259,7 +2257,7 @@ function summitHTML() {
         h += ' <button onclick="GAME.mut.summit.completeBrandTask(\'' +
           _smJsId(t.id) + '\')">办完了，勾掉</button>';
       } else if (t.doneDay != null) {
-        h += '（第 ' + _smEsc(t.doneDay) + ' 天勾掉）';
+        h += '（' + _smDateText(t.doneDay) + '勾掉）';
       }
       h += '</li>';
     });
@@ -2272,7 +2270,7 @@ function summitHTML() {
   } else {
     h += '<ul>';
     ov.log.slice(-10).reverse().forEach(function (entry) {
-      h += '<li>第 ' + _smEsc(entry.day) + ' 天：' + _smEsc(entry.text) + '</li>';
+      h += '<li>' + _smDateText(entry.day) + '：' + _smEsc(entry.text) + '</li>';
     });
     h += '</ul>';
   }

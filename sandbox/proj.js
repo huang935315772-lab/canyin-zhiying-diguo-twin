@@ -811,7 +811,11 @@ var LAW_CLAIM_STATUS = ['已发现', '已发函', '协商中', '协商未果', '
 var LAW_IP_CASE_STATUS = ['已发现', '取证中', '待投诉', '投诉中', '待诉讼', '诉讼中', '已结案'];
 function _lawDay() { return (typeof gDay !== 'undefined' && isFinite(+gDay)) ? Math.floor(+gDay) : 214; }
 function _lawMoney(n) { return (typeof fmt === 'function') ? fmt(n) : ('¥' + Math.round(n || 0).toLocaleString('zh-CN')); }
-function _lawDate(day) { return (typeof fmtDate === 'function') ? fmtDate(day) : ('第 ' + day + ' 天'); }
+function _lawDate(day) {
+  try { if (typeof fmtDate === 'function') return fmtDate(day); } catch (e) {}
+  var dt = new Date(2026, 4, 4 + (Math.floor(day) - 1));
+  return dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
+}
 function _lawEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function _lawCash() { try { return (typeof GAME !== 'undefined' && GAME.state && GAME.state.money) ? (+GAME.state.money.cash || 0) : null; } catch (e) { return null; } }
 function _lawSpend(amount, why) {
